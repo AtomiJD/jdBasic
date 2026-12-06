@@ -1,0 +1,120 @@
+' PHYSICS demo - a figure walks up a ramp into a zone, next to a stack of
+' boxes it can push over.
+' Arrow keys walk, Space jumps, R builds the stack again, ESC ends it.
+' Needs a build with GFX OPENGL JOLT.
+
+IF NOT OS.FEATURE("JOLT") THEN
+    PRINT "This demo needs a build with the JOLT flag."
+    END
+ENDIF
+
+GL.WINDOW(1000, 680, "PHYSICS - figure, ramp, zone")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [20, 24, 36]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 9, 22]})
+SCENE.SET(eye, "lookat", [0, 2, 0])
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [5, 10, 7], "intensity": 1.0}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [70, 60, 50], "intensity": 0.5}))
+
+DIM stone AS INTEGER = SCENE.CREATE("standard", {"color": [120, 130, 140], "roughness": 0.9})
+DIM wood AS INTEGER = SCENE.CREATE("standard", {"color": [190, 140, 80], "roughness": 0.7})
+DIM cloth AS INTEGER = SCENE.CREATE("standard", {"color": [90, 170, 240], "roughness": 0.5})
+DIM lamp_off AS INTEGER = SCENE.CREATE("standard", {"color": [80, 80, 80], "roughness": 0.6})
+DIM lamp_on AS INTEGER = SCENE.CREATE("standard", {"color": [255, 220, 90], "emissive": [255, 200, 60]})
+
+DIM floor_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 30, "height": 1, "depth": 20}), "material": stone, "position": [0, -0.5, 0]})
+SCENE.ADD(world, floor_node)
+PHYSICS.BODY(floor_node, {"motion": "static"})
+
+DIM ramp AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 8, "height": 0.2, "depth": 3}), "material": stone, "position": [3.4, 1.9, 0], "rotation": [0, 0, 30]})
+SCENE.ADD(world, ramp)
+PHYSICS.BODY(ramp, {"motion": "static"})
+
+DIM deck AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 4, "height": 0.2, "depth": 3}), "material": stone, "position": [8.8, 3.9, 0]})
+SCENE.ADD(world, deck)
+PHYSICS.BODY(deck, {"motion": "static"})
+
+DIM lamp AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.4}), "material": lamp_off, "position": [9.5, 6.4, 0]})
+SCENE.ADD(world, lamp)
+DIM gate_node AS INTEGER = SCENE.CREATE("group", {"position": [9, 5, 0]})
+SCENE.ADD(world, gate_node)
+DIM gate AS INTEGER = PHYSICS.BODY(gate_node, {"size": [2, 2, 3], "sensor": TRUE})
+
+DIM hero_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.3, "radiusbottom": 0.3, "height": 1.8}), "material": cloth})
+DIM hero_feet AS INTEGER = SCENE.CREATE("group", {"position": [-4, 0, 0]})
+SCENE.SET(hero_node, "position", [0, 0.9, 0])
+SCENE.ADD(hero_feet, hero_node)
+SCENE.ADD(world, hero_feet)
+DIM hero AS INTEGER = PHYSICS.FIGURE(hero_feet)
+
+DIM box_geo AS INTEGER = SCENE.CREATE("box", {"width": 0.8, "height": 0.8, "depth": 0.8})
+DIM crates AS ARRAY = []
+
+SUB BuildStack()
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(crates) - 1
+        PHYSICS.FREE(PHYSICS.OF(crates[k]))
+        SCENE.FREE(crates[k])
+    NEXT k
+    crates = []
+    DIM level AS INTEGER = 0
+    DIM col AS INTEGER = 0
+    FOR level = 0 TO 4
+        FOR col = 0 TO 4 - level
+            DIM crate AS INTEGER = SCENE.CREATE("mesh", {"geometry": box_geo, "material": wood, "position": [-9 + level * 0.42 + col * 0.84, 0.4 + level * 0.8, 3]})
+            SCENE.ADD(world, crate)
+            PHYSICS.BODY(crate, {"mass": 4})
+            crates = APPEND(crates, crate)
+        NEXT col
+    NEXT level
+ENDSUB
+
+SUB CameIn(info AS VARIANT)
+    IF info[0]{"other"} = hero THEN SCENE.SET(lamp, "material", lamp_on)
+ENDSUB
+
+SUB WentOut(info AS VARIANT)
+    IF info[0]{"other"} = hero THEN SCENE.SET(lamp, "material", lamp_off)
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+    IF key_name$ = "R" THEN BuildStack()
+    IF key_name$ = "Space" ANDALSO PHYSICS.GET(hero, "ground") = "ground" THEN PHYSICS.SET(hero, "velocity", [0, 5, 0])
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+ON "PHYSICS.ENTER" CALL CameIn@
+ON "PHYSICS.LEAVE" CALL WentOut@
+
+BuildStack()
+
+DO
+    DIM along AS DOUBLE = 0
+    DIM across AS DOUBLE = 0
+    IF GFX.KEYSTATE("Right") THEN along = along + 3
+    IF GFX.KEYSTATE("Left") THEN along = along - 3
+    IF GFX.KEYSTATE("Down") THEN across = across + 3
+    IF GFX.KEYSTATE("Up") THEN across = across - 3
+    PHYSICS.SET(hero, "walk", [along, 0, across])
+    PHYSICS.STEP()
+
+    DIM feet AS ARRAY = PHYSICS.GET(hero, "position")
+    IF feet[1] < -20 THEN
+        SCENE.SET(hero_feet, "position", [-4, 0, 0])
+        PHYSICS.SYNC(hero)
+    ENDIF
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

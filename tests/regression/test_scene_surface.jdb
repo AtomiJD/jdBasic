@@ -1,0 +1,1634 @@
+' The surfaces of SCENE.*: the "texture" kind and the five map properties of
+' the materials, fog, see-through surfaces ("opacity", "transparent") and the
+' meshes a drawing leaves out because they lie outside the picture. Pixels of
+' small snapshots are worked out from the formulas of the reference. The
+' picture files are written and read back as PNG bytes (PACK$, CODEC.*, BYTEAT).
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The mesh and the material PlaneStage and AddPlane made last.
+DIM stMesh AS INTEGER = 0
+DIM stPaint AS INTEGER = 0
+
+' The picture files of the test.
+DIM quadFile$ AS STRING = ""
+DIM pairFile$ AS STRING = ""
+DIM wideFile$ AS STRING = ""
+DIM wide2File$ AS STRING = ""
+DIM flatFile$ AS STRING = ""
+DIM tiltFile$ AS STRING = ""
+DIM splitFile$ AS STRING = ""
+DIM veilFile$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM matTint AS ARRAY = [200, 100, 50]
+DIM halfTint AS ARRAY = [100, 50, 25]
+DIM fogTint AS ARRAY = [40, 80, 240]
+DIM seaTint AS ARRAY = [0, 200, 100]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM quadTL AS ARRAY = [200, 40, 40]
+DIM quadTR AS ARRAY = [40, 200, 40]
+DIM quadBL AS ARRAY = [40, 40, 200]
+DIM quadBR AS ARRAY = [200, 200, 40]
+DIM root3 AS DOUBLE = 1.7320508075688772
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF NOT Near(got, want) THEN PRINT "  got: "; got; " want: "; want
+    Check(Near(got, want), label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+FUNC SameNumbers(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(want) - 1
+        IF NOT Near(CDBL(got[i]), CDBL(want[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB ArrCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameNumbers(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An 8-bit PNG of w x h pixels with n bytes per pixel (3: RGB, 4: RGBA); px
+' holds the bytes row by row from the top row down.
+FUNC PngBytes$(w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM raw$ AS STRING = ""
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        raw$ = raw$ + CHR$(0)
+        FOR i = 0 TO w * n - 1
+            raw$ = raw$ + CHR$(CINT(px[rowNo * w * n + i]))
+        NEXT i
+    NEXT rowNo
+    DIM colourKind AS INTEGER = 2
+    IF n = 4 THEN colourKind = 6
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", w, h, 8, colourKind, 0, 0, 0)
+    RETURN sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDFUNC
+
+' The bytes of one pixel, pixelCount times.
+FUNC Flood(pixelCount AS INTEGER, tint AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 1 TO pixelCount
+        FOR k = 0 TO LEN(tint) - 1
+            px = APPEND(px, CINT(tint[k]))
+        NEXT k
+    NEXT i
+    RETURN px
+ENDFUNC
+
+FUNC Joined(partA AS ARRAY, partB AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(partA) - 1
+        px = APPEND(px, CINT(partA[i]))
+    NEXT i
+    FOR i = 0 TO LEN(partB) - 1
+        px = APPEND(px, CINT(partB[i]))
+    NEXT i
+    RETURN px
+ENDFUNC
+
+FUNC WritePicture$(fileName$, w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, PngBytes$(w, h, n, px)
+    RETURN full$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+' A pixel of the picture read last, give or take slack per channel.
+SUB Pix(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC TypeOfGet$(h AS INTEGER, prop$) AS STRING
+    DIM got AS VARIANT = SCENE.GET(h, prop$)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = st{keyName$}
+    RETURN v
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC AddError$(parentNode AS INTEGER, child AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.ADD(parentNode, child)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.FREE(h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$, w AS INTEGER, h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- building blocks ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z. In a 32 x 32
+' picture the middle of pixel (cx, ry) shows the world point
+' x = (cx + 0.5) / 16 - 1, y = 1 - (ry + 0.5) / 16. A plane 2 wide and 2 high
+' at the origin fills the picture, with u = (cx + 0.5) / 32 and
+' v = 1 - (ry + 0.5) / 32.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' Adds a square plane that faces +z at [0, 0, zPos].
+FUNC AddPlane(world AS INTEGER, matKind$, tint AS ARRAY, size AS DOUBLE, zPos AS DOUBLE) AS INTEGER
+    DIM shape AS INTEGER = SCENE.CREATE("plane")
+    SCENE.SET(shape, "width", size)
+    SCENE.SET(shape, "height", size)
+    stPaint = SCENE.CREATE(matKind$)
+    IF matKind$ <> "normal" THEN SCENE.SET(stPaint, "color", tint)
+    stMesh = SCENE.CREATE("mesh")
+    SCENE.SET(stMesh, "geometry", shape)
+    SCENE.SET(stMesh, "material", stPaint)
+    SCENE.SET(stMesh, "position", [0, 0, zPos])
+    SCENE.ADD(world, stMesh)
+    RETURN stMesh
+ENDFUNC
+
+FUNC NewWorld() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    RETURN world
+ENDFUNC
+
+' A scene with one square plane of the given size at the origin that faces +z.
+FUNC PlaneStage(matKind$, tint AS ARRAY, size AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = NewWorld()
+    DIM body AS INTEGER = AddPlane(world, matKind$, tint, size, 0)
+    RETURN world
+ENDFUNC
+
+FUNC AddLight(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM lamp AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, lamp)
+    RETURN lamp
+ENDFUNC
+
+' Draws 32 x 32 into a new file and reads it back for Pix.
+SUB Shot(world AS INTEGER, viewer AS INTEGER)
+    DIM path$ AS STRING = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32)
+    DIM ok AS BOOLEAN = LoadPicture(path$)
+ENDSUB
+
+FUNC SnapTo$(world AS INTEGER, viewer AS INTEGER, viewName$) AS STRING
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32, viewName$)
+    RETURN path$
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC NearestWord$() AS STRING
+    RETURN "nearest"
+ENDFUNC
+
+FUNC QuarterShift() AS ARRAY
+    RETURN [0.25, -0.5]
+ENDFUNC
+
+FUNC FreshTexture() AS INTEGER
+    RETURN SCENE.CREATE("texture")
+ENDFUNC
+
+SUB TileInside(h AS INTEGER)
+    SCENE.SET(h, "repeat", [4, 0.5])
+ENDSUB
+
+' ---- "texture": defaults ----
+
+SUB TextureDefaults()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    TextCheck(GetText$(tex, "kind"), "texture", "a texture reads its kind back as texture")
+    TextCheck(GetText$(tex, "file"), "", "the default file of a texture is empty")
+    TextCheck(GetText$(tex, "wraps"), "repeat", "the default wraps of a texture is repeat")
+    TextCheck(GetText$(tex, "wrapt"), "repeat", "the default wrapt of a texture is repeat")
+    TextCheck(GetText$(tex, "filter"), "linear", "the default filter of a texture is linear")
+    Check(GetFlag(tex, "mipmaps"), "the default mipmaps of a texture is TRUE")
+    ArrCheck(GetArr(tex, "repeat"), [1, 1], "the default repeat of a texture is [1, 1]")
+    ArrCheck(GetArr(tex, "offset"), [0, 0], "the default offset of a texture is [0, 0]")
+ENDSUB
+
+' ---- "texture": every property written and read back ----
+
+SUB TextureWrites()
+    DIM words AS ARRAY = ["nearest", "linear", "mirror"]
+    DIM fields AS MAP = {"edge": "clamp", "tiles": [2, 3]}
+    DIM wordVar$ AS STRING = "mirror"
+    DIM tileVar AS ARRAY = [3, 2]
+    DIM stepVar AS DOUBLE = 0.25
+
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    SCENE.SET(tex, "file", "wall.png")
+    TextCheck(GetText$(tex, "file"), "wall.png", "the file of a texture reads back a literal")
+    SCENE.SET(tex, "file", "dir" + "/" + "floor.png")
+    TextCheck(GetText$(tex, "file"), "dir/floor.png", "the file of a texture reads back an expression")
+    SCENE.SET(tex, "wraps", "clamp")
+    TextCheck(GetText$(tex, "wraps"), "clamp", "wraps takes clamp and reads it back")
+    SCENE.SET(tex, "wraps", wordVar$)
+    TextCheck(GetText$(tex, "wraps"), "mirror", "wraps takes mirror from a variable and reads it back")
+    SCENE.SET(tex, "wrapt", fields{"edge"})
+    TextCheck(GetText$(tex, "wrapt"), "clamp", "wrapt takes clamp from a field of a map and reads it back")
+    SCENE.SET(tex, "wrapt", words[2])
+    TextCheck(GetText$(tex, "wrapt"), "mirror", "wrapt takes mirror from the last cell of an array and reads it back")
+    SCENE.SET(tex, "wraps", "repeat")
+    SCENE.SET(tex, "filter", NearestWord$())
+    TextCheck(GetText$(tex, "filter"), "nearest", "filter takes nearest from the answer of a function and reads it back")
+    SCENE.SET(tex, "filter", words[1])
+    TextCheck(GetText$(tex, "filter"), "linear", "filter takes linear from a cell of an array and reads it back")
+    SCENE.SET(tex, "mipmaps", FALSE)
+    Check(NOT GetFlag(tex, "mipmaps"), "mipmaps FALSE reads back")
+    SCENE.SET(tex, "repeat", tileVar)
+    ArrCheck(GetArr(tex, "repeat"), [3, 2], "repeat reads back a variable")
+    SCENE.SET(tex, "repeat", fields{"tiles"})
+    TileInside(tex)
+    ArrCheck(GetArr(tex, "repeat"), [4, 0.5], "repeat reads back what a SUB wrote")
+    SCENE.SET(tex, "offset", QuarterShift())
+    ArrCheck(GetArr(tex, "offset"), [0.25, -0.5], "offset reads back the answer of a function")
+    SCENE.SET(tex, "offset", [stepVar * 2, stepVar + 1])
+
+    DIM made AS INTEGER = SCENE.CREATE("texture", {"file": "a.png", "wraps": "clamp", "wrapt": "mirror", "filter": "nearest", "mipmaps": FALSE, "repeat": [2, 2], "offset": [0.5, 0]})
+    DIM madeOk AS BOOLEAN = GetText$(made, "file") = "a.png" ANDALSO GetText$(made, "wraps") = "clamp" ANDALSO GetText$(made, "wrapt") = "mirror"
+    madeOk = madeOk ANDALSO GetText$(made, "filter") = "nearest" ANDALSO NOT GetFlag(made, "mipmaps")
+    madeOk = madeOk ANDALSO SameNumbers(GetArr(made, "repeat"), [2, 2]) ANDALSO SameNumbers(GetArr(made, "offset"), [0.5, 0])
+    Check(madeOk, "SCENE.CREATE applies the seven properties of a texture from its map")
+
+    DIM copy AS ARRAY = GetArr(made, "repeat")
+    copy[0] = 99
+    ArrCheck(GetArr(made, "repeat"), [2, 2], "the answer of SCENE.GET is a new array: changing it does not change the texture")
+ENDSUB
+
+' ---- "texture": wrong values ----
+
+SUB TextureLimits()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    Raises(SetError$(tex, "wraps", "stretch"), "SCENE.SET", "an unknown word for wraps raises")
+    Raises(SetError$(tex, "wrapt", "edge"), "SCENE.SET", "an unknown word for wrapt raises")
+    Raises(SetError$(tex, "filter", "cubic"), "SCENE.SET", "an unknown word for filter raises")
+    Raises(SetError$(tex, "file", 5), "SCENE.SET", "a number for file raises")
+    Raises(SetError$(tex, "repeat", [1, 2, 3]), "SCENE.SET", "3 numbers for repeat raise")
+    Raises(SetError$(tex, "offset", [1]), "SCENE.SET", "1 number for offset raises")
+    DIM kept AS BOOLEAN = GetText$(tex, "wraps") = "repeat" ANDALSO GetText$(tex, "wrapt") = "repeat" ANDALSO GetText$(tex, "filter") = "linear" ANDALSO GetText$(tex, "file") = ""
+    kept = kept ANDALSO SameNumbers(GetArr(tex, "repeat"), [1, 1]) ANDALSO SameNumbers(GetArr(tex, "offset"), [0, 0])
+    Check(kept, "a call that raises changes nothing: the texture has its defaults as before")
+    Raises(CreateWithError$("texture", {"filter": "cubic"}), "SCENE.CREATE", "SCENE.CREATE refuses a texture with an unknown filter and the error names SCENE.CREATE")
+ENDSUB
+
+' ---- a texture is neither a node nor a material ----
+
+SUB TextureIsNoNode()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM rig AS INTEGER = SCENE.CREATE("group")
+    Raises(AddError$(world, tex), "SCENE.ADD", "a texture is not a node: SCENE.ADD refuses it as a child")
+    Raises(AddError$(tex, rig), "SCENE.ADD", "a texture is not a node: SCENE.ADD refuses it as a parent")
+    Raises(GetError$(tex, "position"), "SCENE.GET", "a texture is not a node: it has no position")
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Raises(SetError$(body, "material", tex), "SCENE.SET", "a texture is not a material: a mesh refuses it as its material")
+    Raises(SetError$(body, "geometry", tex), "SCENE.SET", "a mesh refuses a texture as its geometry")
+    Check(GetInt(body, "geometry") = 0 ANDALSO GetInt(body, "material") = 0, "a call that raises changes nothing: the mesh still has geometry 0 and material 0")
+ENDSUB
+
+' ---- "map" of a material: a handle or a path ----
+
+SUB MapProperty()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    DIM cells AS ARRAY = [SCENE.CREATE("texture"), tex]
+    DIM fields AS MAP = {"skin": tex}
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM handleType$ AS STRING = TypeOfGet$(body, "material")
+    DIM textType$ AS STRING = TypeOfGet$(body, "kind")
+
+    TextCheck(GetText$(paint, "map"), "", "the default map of a basic material is empty")
+    SCENE.SET(paint, "map", tex)
+    IntCheck(GetInt(paint, "map"), tex, "map takes the handle of a texture from a variable and reads it back")
+    TextCheck(TypeOfGet$(paint, "map"), handleType$, "a map written as a handle reads back as a handle, of the type a mesh answers for its material")
+    SCENE.SET(paint, "map", "dir/wall.png")
+    TextCheck(GetText$(paint, "map"), "dir/wall.png", "map takes the path of a file and reads the string back")
+    SCENE.SET(paint, "map", cells[1])
+    IntCheck(GetInt(paint, "map"), tex, "map takes a handle from a cell of an array")
+    SCENE.SET(paint, "map", "")
+    Check(TypeOfGet$(paint, "map") = textType$ ANDALSO GetText$(paint, "map") = "", "an empty string takes the picture away: map reads back empty")
+    SCENE.SET(paint, "map", fields{"skin"})
+    IntCheck(GetInt(paint, "map"), tex, "map takes a handle from a field of a map")
+    SCENE.SET(paint, "map", 0)
+    DIM afterZero$ AS STRING = TypeOfGet$(paint, "map")
+    DIM gone AS BOOLEAN = FALSE
+    IF afterZero$ = textType$ THEN
+        gone = GetText$(paint, "map") = ""
+    ELSE
+        gone = GetInt(paint, "map") = 0
+    ENDIF
+    Check(gone, "0 takes the picture away: map reads back empty or 0")
+    SCENE.SET(paint, "map", FreshTexture())
+
+    SCENE.SET(paint, "map", tex)
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM other AS INTEGER = SCENE.CREATE("lambert")
+    DIM rig AS INTEGER = SCENE.CREATE("group")
+    DIM dead AS INTEGER = SCENE.CREATE("texture")
+    SCENE.FREE(dead)
+    Raises(SetError$(paint, "map", shape), "SCENE.SET", "map refuses the handle of a geometry")
+    Raises(SetError$(paint, "map", other), "SCENE.SET", "map refuses the handle of a material")
+    Raises(SetError$(paint, "map", dead), "SCENE.SET", "map refuses the handle of a freed texture")
+    Raises(SetError$(paint, "map", 987654), "SCENE.SET", "map refuses a handle that does not exist")
+    IntCheck(GetInt(paint, "map"), tex, "a call that raises changes nothing: map still names the texture")
+
+    DIM matt AS INTEGER = SCENE.CREATE("lambert", {"map": tex})
+    DIM gloss AS INTEGER = SCENE.CREATE("phong", {"map": tex})
+    DIM metal AS INTEGER = SCENE.CREATE("standard", {"map": tex})
+    Check(GetInt(matt, "map") = tex ANDALSO GetInt(gloss, "map") = tex ANDALSO GetInt(metal, "map") = tex, "lambert, phong and standard take a texture as map in SCENE.CREATE and read the handle back")
+    DIM facing AS INTEGER = SCENE.CREATE("normal")
+    Raises(GetError$(facing, "map"), "SCENE.GET", "a normal material has no map: reading it raises")
+    Raises(SetError$(facing, "map", tex), "SCENE.SET", "a normal material has no map: writing it raises")
+ENDSUB
+
+' ---- the other four map properties and the kinds that have them ----
+
+SUB OtherMaps()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    DIM flatPaint AS INTEGER = SCENE.CREATE("basic")
+    DIM matt AS INTEGER = SCENE.CREATE("lambert")
+    DIM gloss AS INTEGER = SCENE.CREATE("phong")
+    DIM metal AS INTEGER = SCENE.CREATE("standard")
+    DIM facing AS INTEGER = SCENE.CREATE("normal")
+    DIM shape AS INTEGER = SCENE.CREATE("plane")
+
+    Check(GetText$(matt, "emissivemap") = "" ANDALSO GetText$(gloss, "emissivemap") = "" ANDALSO GetText$(metal, "emissivemap") = "", "lambert, phong and standard have emissivemap, empty by default")
+    SCENE.SET(matt, "emissivemap", tex)
+    IntCheck(GetInt(matt, "emissivemap"), tex, "emissivemap of a lambert material reads back a handle")
+    SCENE.SET(gloss, "emissivemap", "glow.png")
+    TextCheck(GetText$(gloss, "emissivemap"), "glow.png", "emissivemap of a phong material reads back a path")
+    SCENE.SET(gloss, "emissivemap", "")
+    Raises(GetError$(flatPaint, "emissivemap"), "SCENE.GET", "a basic material has no emissivemap: reading it raises")
+    Raises(SetError$(facing, "emissivemap", tex), "SCENE.SET", "a normal material has no emissivemap: writing it raises")
+    Raises(SetError$(metal, "emissivemap", shape), "SCENE.SET", "emissivemap refuses the handle of a geometry")
+
+    Check(GetText$(matt, "normalmap") = "" ANDALSO GetText$(gloss, "normalmap") = "" ANDALSO GetText$(metal, "normalmap") = "", "lambert, phong and standard have normalmap, empty by default")
+    SCENE.SET(metal, "normalmap", tex)
+    IntCheck(GetInt(metal, "normalmap"), tex, "normalmap of a standard material reads back a handle")
+    SCENE.SET(matt, "normalmap", "bumps.png")
+    Raises(SetError$(flatPaint, "normalmap", tex), "SCENE.SET", "a basic material has no normalmap: writing it raises")
+
+    Check(Near(GetNum(matt, "normalscale"), 1) ANDALSO Near(GetNum(gloss, "normalscale"), 1) ANDALSO Near(GetNum(metal, "normalscale"), 1), "lambert, phong and standard have normalscale, 1 by default")
+    SCENE.SET(gloss, "normalscale", 0.5)
+    NumCheck(GetNum(gloss, "normalscale"), 0.5, "normalscale reads back")
+    Raises(GetError$(flatPaint, "normalscale"), "SCENE.GET", "a basic material has no normalscale: reading it raises")
+
+    Check(GetText$(metal, "roughnessmap") = "" ANDALSO GetText$(metal, "metalnessmap") = "", "a standard material has roughnessmap and metalnessmap, empty by default")
+    SCENE.SET(metal, "roughnessmap", tex)
+    SCENE.SET(metal, "metalnessmap", tex)
+    Check(GetInt(metal, "roughnessmap") = tex ANDALSO GetInt(metal, "metalnessmap") = tex, "one texture can be roughnessmap and metalnessmap of a standard material: both read the handle back")
+    SCENE.SET(metal, "metalnessmap", "orm.png")
+    Raises(GetError$(gloss, "roughnessmap"), "SCENE.GET", "a phong material has no roughnessmap: reading it raises")
+    Raises(GetError$(matt, "metalnessmap"), "SCENE.GET", "a lambert material has no metalnessmap: reading it raises")
+ENDSUB
+
+' ---- SCENE.FREE and a texture in use ----
+
+SUB FreeRules()
+    DIM tex AS INTEGER = SCENE.CREATE("texture")
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"map": tex})
+    Raises(FreeError$(tex), "SCENE.FREE", "SCENE.FREE refuses a texture a material still uses as map")
+    SCENE.SET(paint, "map", "")
+    NoError(FreeError$(tex), "SCENE.FREE takes the texture once the material let go of it with an empty string")
+    Raises(GetError$(tex, "kind"), "SCENE.GET", "a freed texture is a handle that does not exist")
+
+    DIM glowTex AS INTEGER = SCENE.CREATE("texture")
+    DIM matt AS INTEGER = SCENE.CREATE("lambert", {"emissivemap": glowTex})
+    Raises(FreeError$(glowTex), "SCENE.FREE", "SCENE.FREE refuses a texture a material still uses as emissivemap")
+    SCENE.SET(matt, "emissivemap", 0)
+    NoError(FreeError$(glowTex), "SCENE.FREE takes the texture once the material let go of it with 0")
+
+    DIM pbrTex AS INTEGER = SCENE.CREATE("texture")
+    DIM metal AS INTEGER = SCENE.CREATE("standard", {"normalmap": pbrTex, "roughnessmap": pbrTex, "metalnessmap": pbrTex})
+    SCENE.SET(metal, "normalmap", "")
+    SCENE.SET(metal, "roughnessmap", "")
+    Raises(FreeError$(pbrTex), "SCENE.FREE", "a texture that is still the metalnessmap after normalmap and roughnessmap let go is refused")
+    SCENE.SET(metal, "metalnessmap", "other.png")
+    NoError(FreeError$(pbrTex), "writing a path in its place lets go of the texture: SCENE.FREE takes it")
+
+    DIM shared AS INTEGER = SCENE.CREATE("texture")
+    DIM first AS INTEGER = SCENE.CREATE("basic", {"map": shared})
+    DIM gloss AS INTEGER = SCENE.CREATE("phong", {"map": shared})
+    SCENE.SET(first, "map", "")
+    Raises(FreeError$(shared), "SCENE.FREE", "a texture two materials use is refused while one of them still uses it")
+    SCENE.FREE(gloss)
+    NoError(FreeError$(shared), "after the last material that used it was freed, SCENE.FREE takes the texture")
+ENDSUB
+
+' ---- "opacity" and "transparent" without a drawing ----
+
+SUB OpacityProps()
+    DIM flatPaint AS INTEGER = SCENE.CREATE("basic")
+    DIM matt AS INTEGER = SCENE.CREATE("lambert")
+    DIM gloss AS INTEGER = SCENE.CREATE("phong")
+    DIM metal AS INTEGER = SCENE.CREATE("standard")
+    DIM facing AS INTEGER = SCENE.CREATE("normal")
+    DIM cells AS ARRAY = [0.3, 0.75]
+    DIM fields AS MAP = {"share": 0.125, "glass": TRUE}
+
+    Check(Near(GetNum(flatPaint, "opacity"), 1) ANDALSO Near(GetNum(matt, "opacity"), 1) ANDALSO Near(GetNum(gloss, "opacity"), 1) ANDALSO Near(GetNum(metal, "opacity"), 1), "basic, lambert, phong and standard have opacity, 1 by default")
+    DIM anySet AS BOOLEAN = GetFlag(flatPaint, "transparent") ORELSE GetFlag(matt, "transparent") ORELSE GetFlag(gloss, "transparent") ORELSE GetFlag(metal, "transparent")
+    Check(NOT anySet, "basic, lambert, phong and standard have transparent, FALSE by default")
+    SCENE.SET(flatPaint, "opacity", cells[0])
+    NumCheck(GetNum(flatPaint, "opacity"), 0.3, "opacity reads back the first cell of an array")
+    SCENE.SET(matt, "opacity", fields{"share"})
+    SCENE.SET(gloss, "opacity", cells[1] - 0.25)
+    NumCheck(GetNum(gloss, "opacity"), 0.5, "opacity of a phong material reads back an expression")
+    SCENE.SET(metal, "opacity", 0)
+    NumCheck(GetNum(metal, "opacity"), 0, "an opacity of 0 is allowed and reads back (0 to 1)")
+    NoError(SetError$(metal, "opacity", 1), "an opacity of 1 is allowed (0 to 1)")
+    Raises(SetError$(flatPaint, "opacity", -0.1), "SCENE.SET", "an opacity below 0 raises (0 to 1)")
+    Raises(SetError$(flatPaint, "opacity", 1.1), "SCENE.SET", "an opacity above 1 raises (0 to 1)")
+    Raises(SetError$(flatPaint, "opacity", "half"), "SCENE.SET", "a string for opacity raises")
+    SCENE.SET(flatPaint, "transparent", TRUE)
+    Check(GetFlag(flatPaint, "transparent"), "transparent TRUE reads back")
+    SCENE.SET(matt, "transparent", fields{"glass"})
+    SCENE.SET(gloss, "transparent", TRUE)
+    SCENE.SET(metal, "transparent", TRUE)
+    Check(GetFlag(matt, "transparent") ANDALSO GetFlag(gloss, "transparent") ANDALSO GetFlag(metal, "transparent"), "transparent of lambert, phong and standard reads back TRUE")
+    SCENE.SET(flatPaint, "transparent", FALSE)
+    Raises(GetError$(facing, "opacity"), "SCENE.GET", "a normal material has no opacity: reading it raises")
+    Raises(SetError$(facing, "transparent", TRUE), "SCENE.SET", "a normal material has no transparent: writing it raises")
+    Raises(CreateWithError$("basic", {"opacity": 2}), "SCENE.CREATE", "SCENE.CREATE refuses a basic material with opacity 2 and the error names SCENE.CREATE")
+ENDSUB
+
+' ---- the fog properties of a scene without a drawing ----
+
+SUB FogProps()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM mist$ AS STRING = "exp2"
+    TextCheck(GetText$(world, "fog"), "", "the default fog of a scene is empty")
+    ArrCheck(GetArr(world, "fogcolor"), pureWhite, "the default fogcolor is [255, 255, 255]")
+    NumCheck(GetNum(world, "fognear"), 1, "the default fognear is 1")
+    NumCheck(GetNum(world, "fogfar"), 1000, "the default fogfar is 1000")
+    NumCheck(GetNum(world, "fogdensity"), 0.00025, "the default fogdensity is 0.00025")
+    SCENE.SET(world, "fog", "linear")
+    TextCheck(GetText$(world, "fog"), "linear", "fog takes linear and reads it back")
+    SCENE.SET(world, "fog", mist$)
+    TextCheck(GetText$(world, "fog"), "exp2", "fog takes exp2 from a variable and reads it back")
+    SCENE.SET(world, "fog", "")
+    SCENE.SET(world, "fogcolor", fogTint)
+    ArrCheck(GetArr(world, "fogcolor"), [40, 80, 240], "fogcolor reads back")
+    SCENE.SET(world, "fognear", 2.5)
+    NumCheck(GetNum(world, "fognear"), 2.5, "fognear reads back")
+    SCENE.SET(world, "fogfar", 2.5 * 4)
+    NumCheck(GetNum(world, "fogfar"), 10, "fogfar reads back an expression")
+    SCENE.SET(world, "fogdensity", 0.125)
+    NumCheck(GetNum(world, "fogdensity"), 0.125, "fogdensity reads back")
+    NoError(SetError$(world, "fogdensity", 0), "a fogdensity of 0 is allowed (0 or more)")
+    Raises(SetError$(world, "fogdensity", -0.5), "SCENE.SET", "a fogdensity below 0 raises (0 or more)")
+    Raises(SetError$(world, "fog", "thick"), "SCENE.SET", "an unknown word for fog raises")
+    Raises(SetError$(world, "fogcolor", [1, 2]), "SCENE.SET", "2 numbers for fogcolor raise")
+    Check(GetText$(world, "fog") = "" ANDALSO SameNumbers(GetArr(world, "fogcolor"), fogTint) ANDALSO Near(GetNum(world, "fognear"), 2.5), "a call that raises changes nothing: fog, fogcolor and fognear are as before")
+    DIM rig AS INTEGER = SCENE.CREATE("group")
+    Raises(GetError$(rig, "fog"), "SCENE.GET", "a group has no fog: reading it raises")
+    DIM made AS INTEGER = SCENE.CREATE("scene", {"fog": "linear", "fogcolor": [1, 2, 3], "fognear": 4, "fogfar": 40, "fogdensity": 0.5})
+    DIM madeOk AS BOOLEAN = GetText$(made, "fog") = "linear" ANDALSO SameNumbers(GetArr(made, "fogcolor"), [1, 2, 3])
+    madeOk = madeOk ANDALSO Near(GetNum(made, "fognear"), 4) ANDALSO Near(GetNum(made, "fogfar"), 40) ANDALSO Near(GetNum(made, "fogdensity"), 0.5)
+    Check(madeOk, "SCENE.CREATE applies the five fog properties of a scene from its map")
+ENDSUB
+
+' ---- "frustumculled" and the key "culled" without a drawing ----
+
+SUB CullProps()
+    DIM st AS MAP = SCENE.STATS()
+    Check(MAP.EXISTS(st, "culled"), "the map of SCENE.STATS has the key culled")
+    NumCheck(StatNum("culled"), 0, "before the first drawing culled is 0")
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Check(GetFlag(body, "frustumculled"), "the default frustumculled of a mesh is TRUE")
+    SCENE.SET(body, "frustumculled", FALSE)
+    Check(NOT GetFlag(body, "frustumculled"), "frustumculled FALSE reads back")
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"frustumculled": FALSE})
+    Check(NOT GetFlag(made, "frustumculled"), "SCENE.CREATE applies frustumculled FALSE from its map")
+    DIM rig AS INTEGER = SCENE.CREATE("group")
+    Raises(GetError$(rig, "frustumculled"), "SCENE.GET", "a group has no frustumculled: reading it raises")
+ENDSUB
+
+' ---- the first picture ----
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"), 32, 32)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "SCENE.SNAPSHOT needs no window: the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the picture files of the test ----
+
+SUB WriteFixtures()
+    quadFile$ = WritePicture$("quad.png", 2, 2, 3, Joined(Joined(quadTL, quadTR), Joined(quadBL, quadBR)))
+    pairFile$ = WritePicture$("pair.png", 2, 1, 3, Joined(quadTL, quadTR))
+    wideFile$ = WritePicture$("wide.png", 8, 4, 3, Flood(32, matTint))
+    wide2File$ = WritePicture$("wide2.png", 8, 4, 3, Flood(32, matTint))
+    flatFile$ = WritePicture$("flat.png", 2, 2, 3, Flood(4, [128, 128, 255]))
+    tiltFile$ = WritePicture$("tilt.png", 2, 2, 3, Flood(4, [238, 128, 191]))
+    splitFile$ = WritePicture$("split.png", 2, 1, 3, [0, 0, 255, 0, 255, 0])
+    veilFile$ = WritePicture$("veil.png", 2, 2, 4, Flood(4, [200, 100, 50, 128]))
+
+    DIM quadOk AS BOOLEAN = LoadPicture(quadFile$) ANDALSO picW = 2 ANDALSO picH = 2 ANDALSO picN = 3
+    quadOk = quadOk ANDALSO NearRgb(PixAt(0, 0), quadTL, 0) ANDALSO NearRgb(PixAt(1, 0), quadTR, 0) ANDALSO NearRgb(PixAt(0, 1), quadBL, 0) ANDALSO NearRgb(PixAt(1, 1), quadBR, 0)
+    Check(quadOk, "the 2 x 2 picture the test writes reads back with its four colours")
+    DIM wideOk AS BOOLEAN = LoadPicture(wideFile$) ANDALSO picW = 8 ANDALSO picH = 4 ANDALSO NearRgb(PixAt(7, 3), matTint, 0)
+    Check(wideOk, "the 8 x 4 picture the test writes reads back as 8 x 4 pixels of [200, 100, 50]")
+    DIM veilOk AS BOOLEAN = LoadPicture(veilFile$) ANDALSO picN = 4 ANDALSO LEN(picPx) = 16
+    IF veilOk THEN veilOk = CINT(picPx[3]) = 128 ANDALSO CINT(picPx[15]) = 128 ANDALSO NearRgb(PixAt(1, 1), matTint, 0)
+    Check(veilOk, "the picture with alpha the test writes reads back as RGBA with alpha 128")
+    DIM bytes$ AS STRING = BINREADER$(veilFile$)
+    DIM last AS INTEGER = LEN(bytes$)
+    DIM endOk AS BOOLEAN = last > 12
+    IF endOk THEN endOk = BYTEAT(bytes$, last - 4) = 174 ANDALSO BYTEAT(bytes$, last - 3) = 66 ANDALSO BYTEAT(bytes$, last - 2) = 96 ANDALSO BYTEAT(bytes$, last - 1) = 130
+    Check(endOk, "the PNG the test writes ends with the checksum of an IEND chunk")
+ENDSUB
+
+' ---- "texture_bytes" ----
+
+SUB TextureBytes()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    NumCheck(StatNum("texture_bytes"), 0, "after a drawing without a picture texture_bytes is 0")
+
+    DIM body AS INTEGER = AddPlane(world, "basic", pureWhite, 1, 0)
+    SCENE.SET(stPaint, "map", wideFile$)
+    Shot(world, viewer)
+    NumCheck(StatNum("texture_bytes"), 128, "texture_bytes is 4 bytes for each pixel of one 8 x 4 picture, without its mipmaps: 128")
+    Pix(16, 16, matTint, 2, "the 8 x 4 picture of one colour shows on the plane as [200, 100, 50]")
+
+    DIM smooth AS INTEGER = SCENE.CREATE("texture", {"file": wide2File$, "filter": "linear"})
+    DIM hard AS INTEGER = SCENE.CREATE("texture", {"file": wide2File$, "filter": "nearest"})
+    body = AddPlane(world, "basic", pureWhite, 1, -1)
+    SCENE.SET(stPaint, "map", smooth)
+    body = AddPlane(world, "basic", pureWhite, 1, -2)
+    SCENE.SET(stPaint, "map", hard)
+    Shot(world, viewer)
+    NumCheck(StatNum("texture_bytes"), 256, "a second 8 x 4 file used through two textures with different filter counts once, each file once however it is laid on: 128 + 128")
+
+    DIM hardTwin AS INTEGER = SCENE.CREATE("texture", {"file": wide2File$, "filter": "nearest"})
+    body = AddPlane(world, "basic", pureWhite, 1, -3)
+    SCENE.SET(stPaint, "map", hardTwin)
+    Shot(world, viewer)
+    NumCheck(StatNum("texture_bytes"), 256, "a further texture that lays the same file on in the same way adds nothing: still 256")
+    NumCheck(StatNum("warning_count"), 0, "pictures that can be loaded give no warning")
+ENDSUB
+
+' ---- "map" through a texture: filter, repeat, offset ----
+
+SUB LayPictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", pureWhite, 2)
+    DIM paint AS INTEGER = stPaint
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": quadFile$, "filter": "nearest"})
+    SCENE.SET(paint, "map", tex)
+    Shot(world, viewer)
+    Pix(8, 8, quadTL, 2, "with filter nearest the upper left quarter shows the upper left pixel of the 2 x 2 picture")
+    Pix(24, 8, quadTR, 2, "with filter nearest the upper right quarter shows the upper right pixel of the picture")
+    Pix(8, 24, quadBL, 2, "with filter nearest the lower left quarter shows the lower left pixel of the picture")
+    Pix(24, 24, quadBR, 2, "with filter nearest the lower right quarter shows the lower right pixel of the picture")
+
+    SCENE.SET(paint, "color", [255, 128, 0])
+    Shot(world, viewer)
+    Pix(8, 8, [200, 20, 0], 2, "the picture of a texture is multiplied with color: [200, 40, 40] times [255, 128, 0] shows [200, 20, 0]")
+    SCENE.SET(paint, "color", pureWhite)
+
+    SCENE.SET(tex, "repeat", [2, 2])
+    Shot(world, viewer)
+    Pix(4, 4, quadTL, 2, "repeat [2, 2] shows the pattern twice: its upper left pixel in the corner of the picture")
+    Pix(20, 4, quadTL, 2, "repeat [2, 2]: the pattern starts again in the right half")
+    Pix(4, 12, quadBL, 2, "repeat [2, 2]: the lower left pixel of the pattern is in the second eighth from the top")
+    Pix(28, 28, quadBR, 2, "repeat [2, 2]: the lower right corner shows the lower right pixel of the pattern")
+
+    SCENE.SET(tex, "repeat", [1, 1])
+    SCENE.SET(tex, "offset", [0, 0.5])
+    Shot(world, viewer)
+    Pix(8, 8, quadBL, 2, "offset [0, 0.5] moves the lookup half a picture along v: the upper left quarter shows the lower left pixel")
+
+    ' left and right only, so the checks along u do not depend on v
+    DIM sideTex AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest"})
+    SCENE.SET(paint, "map", sideTex)
+    SCENE.SET(sideTex, "offset", [0.25, 0])
+    Shot(world, viewer)
+    Pix(12, 16, quadTR, 2, "offset [0.25, 0]: at u 0.39 the lookup is at 0.64, the right pixel")
+    Pix(28, 16, quadTL, 2, "offset [0.25, 0]: at u 0.89 the lookup is at 1.14, which repeats the left pixel")
+    SCENE.SET(sideTex, "repeat", [2, 1])
+    SCENE.SET(sideTex, "offset", [0.5, 0])
+    Shot(world, viewer)
+    Pix(4, 16, quadTR, 2, "the picture is looked up at uv * repeat + offset: u 0.14 with repeat 2 and offset 0.5 is 0.78, the right pixel")
+    Pix(12, 16, quadTL, 2, "uv * repeat + offset: u 0.39 with repeat 2 and offset 0.5 is 1.28, the left pixel")
+
+    SCENE.SET(sideTex, "repeat", [1, 1])
+    SCENE.SET(sideTex, "offset", [0, 0])
+    Shot(world, viewer)
+    SCENE.SET(sideTex, "filter", "linear")
+    Shot(world, viewer)
+    ' tolerance 4: the linear filter mixes the two texels by weights the card rounds
+    Pix(15, 16, [125, 115, 40], 4, "with filter linear the pixel before the middle mixes left and right by 0.53 and 0.47")
+ENDSUB
+
+' ---- "wraps" and "wrapt" ----
+
+SUB WrapPictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", pureWhite, 2)
+    DIM paint AS INTEGER = stPaint
+
+    ' along u: left and right pixel, repeat [2, 1], so u runs to 2
+    DIM sideTex AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest", "repeat": [2, 1]})
+    SCENE.SET(paint, "map", sideTex)
+    Shot(world, viewer)
+    Pix(20, 16, quadTL, 2, "wraps repeat: at 1.28 along u the picture starts again with its left pixel")
+    SCENE.SET(sideTex, "wraps", "clamp")
+    Shot(world, viewer)
+    Pix(20, 16, quadTR, 2, "wraps clamp: at 1.28 along u the edge of the picture goes on, the right pixel")
+    SCENE.SET(sideTex, "wraps", "mirror")
+    Shot(world, viewer)
+    Pix(20, 16, quadTR, 2, "wraps mirror: at 1.28 along u the picture runs backwards, the right pixel first")
+    Pix(28, 16, quadTL, 2, "wraps mirror: at 1.78 along u the mirrored picture ends with the left pixel")
+
+    ' along v: the left column of the 2 x 2 picture, repeat [1, 2], so v runs to 2
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": quadFile$, "filter": "nearest", "repeat": [1, 2]})
+    SCENE.SET(paint, "map", tex)
+    Shot(world, viewer)
+    Pix(8, 12, quadBL, 2, "wrapt repeat: at 1.22 along v the picture starts again with its lower row")
+    SCENE.SET(tex, "wrapt", "clamp")
+    Shot(world, viewer)
+    Pix(8, 12, quadTL, 2, "wrapt clamp: at 1.22 along v the upper row of the picture goes on")
+    Pix(8, 28, quadBL, 2, "wrapt clamp: inside 0..1 the picture is as before, the lower row at 0.22")
+    SCENE.SET(tex, "wrapt", "mirror")
+    Shot(world, viewer)
+    Pix(8, 4, quadBL, 2, "wrapt mirror: at 1.72 along v the mirrored picture ends with the lower row")
+    Pix(8, 12, quadTL, 2, "wrapt mirror: at 1.22 along v the picture runs backwards, the upper row first")
+
+    SCENE.SET(tex, "repeat", [2, 2])
+    SCENE.SET(tex, "wraps", "clamp")
+    SCENE.SET(tex, "wrapt", "repeat")
+    Shot(world, viewer)
+    Pix(20, 12, quadBR, 2, "wraps is along u only: clamp along u with repeat along v shows the lower right pixel at [1.28, 1.22]")
+    SCENE.SET(tex, "wraps", "repeat")
+    SCENE.SET(tex, "wrapt", "clamp")
+    Shot(world, viewer)
+    Pix(20, 12, quadTL, 2, "wrapt is along v only: repeat along u with clamp along v shows the upper left pixel at [1.28, 1.22]")
+ENDSUB
+
+' ---- the path of a file as the short form of a texture ----
+
+SUB ShortForm()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM byPath AS INTEGER = PlaneStage("basic", pureWhite, 2)
+    SCENE.SET(stPaint, "map", quadFile$)
+    DIM byTexture AS INTEGER = PlaneStage("basic", pureWhite, 2)
+    SCENE.SET(stPaint, "map", SCENE.CREATE("texture", {"file": quadFile$}))
+    DIM pathShot$ AS STRING = SnapTo$(byPath, viewer, "")
+    DIM texShot$ AS STRING = SnapTo$(byTexture, viewer, "")
+    Check(SameBytes(pathShot$, texShot$), "the path of a file as map gives the same picture as a texture of that file with the defaults")
+    DIM ok AS BOOLEAN = LoadPicture(pathShot$)
+    ' tolerance 12: the default filter linear mixes a little of the neighbours into the middle of a quarter
+    Pix(8, 8, quadTL, 12, "the path short form shows the picture: the upper left quarter is close to the upper left pixel")
+ENDSUB
+
+' ---- "emissivemap" ----
+
+SUB EmissivePictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("lambert", pureWhite, 2)
+    DIM paint AS INTEGER = stPaint
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": quadFile$, "filter": "nearest"})
+    SCENE.SET(paint, "emissive", matTint)
+    SCENE.SET(paint, "emissivemap", tex)
+    Shot(world, viewer)
+    Pix(8, 8, [157, 16, 8], 2, "a lambert mesh without light shows emissive times the picture: [200, 100, 50] times [200, 40, 40] is [157, 16, 8]")
+    Pix(24, 8, [31, 78, 8], 2, "emissive times the picture in the next quarter: [200, 100, 50] times [40, 200, 40] is [31, 78, 8]")
+    DIM amb AS INTEGER = AddLight(world, "ambient", {"intensity": 0.2})
+    Shot(world, viewer)
+    Pix(8, 8, [208, 67, 59], 2, "emissive times its picture is added to the light: a white surface under ambient 0.2 shows [51, 51, 51] more")
+    SCENE.SET(paint, "emissive", pureBlack)
+    Shot(world, viewer)
+    Pix(8, 8, [51, 51, 51], 2, "the emissivemap is times emissive: with a black emissive only the light shows")
+ENDSUB
+
+' ---- "normalmap" and "normalscale" ----
+
+SUB NormalPictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("lambert", matTint, 1)
+    DIM paint AS INTEGER = stPaint
+    DIM sunLamp AS INTEGER = AddLight(world, "directional", {"position": [0, root3, 1]})
+    Shot(world, viewer)
+    Pix(16, 16, halfTint, 2, "without a normalmap a directional light 60 degrees aside gives half the color")
+    SCENE.SET(paint, "normalmap", flatFile$)
+    Shot(world, viewer)
+    ' tolerance 3: 128 of 255 is not exactly the middle, the direction is bent by a quarter of a degree
+    Pix(16, 16, halfTint, 3, "a normalmap of the one colour [128, 128, 255] changes nothing visible")
+
+    SCENE.SET(sunLamp, "position", [0, 0, 5])
+    SCENE.SET(paint, "normalmap", tiltFile$)
+    Shot(world, viewer)
+    ' tolerance 3: the direction is stored in steps of 1 / 127
+    Pix(16, 16, halfTint, 3, "a normalmap of [238, 128, 191] tilts the direction 60 degrees along u: a light straight in front gives half")
+    SCENE.SET(sunLamp, "position", [root3, 0, 1])
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 3, "red of a normalmap is the direction along u: a light 60 degrees towards +x meets the tilted direction squarely")
+    SCENE.SET(sunLamp, "position", [0 - root3, 0, 1])
+    Shot(world, viewer)
+    Pix(16, 16, pureBlack, 3, "a light 60 degrees towards -x is behind the tilted direction and gives nothing")
+    SCENE.SET(sunLamp, "position", [0, 0, 5])
+    SCENE.SET(paint, "normalscale", 0)
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 3, "normalscale scales the bend: with 0 the surface faces the light in front as without a normalmap")
+ENDSUB
+
+' ---- "metalnessmap" and "roughnessmap" ----
+
+SUB MetalPictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("standard", matTint, 2)
+    DIM paint AS INTEGER = stPaint
+    DIM amb AS INTEGER = AddLight(world, "ambient", {})
+    ' left pixel [0, 0, 255], right pixel [0, 255, 0]
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": splitFile$, "filter": "nearest"})
+    SCENE.SET(paint, "metalness", 1)
+    SCENE.SET(paint, "metalnessmap", tex)
+    Shot(world, viewer)
+    Pix(8, 16, pureBlack, 2, "where the blue of the metalnessmap is 255, metalness 1 stays 1 and the matt part is black under ambient light")
+    Pix(24, 16, matTint, 2, "where the blue of the metalnessmap is 0, metalness is 0 and the surface keeps its color under ambient light")
+    SCENE.SET(paint, "metalness", 0.5)
+    Shot(world, viewer)
+    Pix(8, 16, halfTint, 2, "the blue part is times metalness: 255 with metalness 0.5 shows color * 0.5")
+    SCENE.SET(paint, "roughness", 0.5)
+    SCENE.SET(paint, "roughnessmap", tex)
+    Shot(world, viewer)
+    Pix(24, 16, matTint, 2, "one file as roughnessmap and metalnessmap: the matt part under ambient light is as before")
+ENDSUB
+
+' ---- a map file that cannot be loaded ----
+
+SUB MissingPicture()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("lambert", matTint, 1)
+    DIM amb AS INTEGER = AddLight(world, "ambient", {})
+    SCENE.SET(stPaint, "emissive", [30, 40, 50])
+    SCENE.SET(stPaint, "emissivemap", tmpDir$ + "/never_written.png")
+    DIM shot$ AS STRING = NextShot$()
+    NoError(SnapError$(world, viewer, shot$, 32, 32), "an emissivemap file that does not exist does not stop the drawing")
+    NumCheck(StatNum("warning_count"), 1, "an emissivemap file that does not exist gives one warning")
+    NumCheck(StatNum("draw_calls"), 1, "the mesh with the missing emissivemap is drawn")
+    DIM ok AS BOOLEAN = LoadPicture(shot$)
+    Pix(16, 16, [230, 140, 100], 2, "the missing emissivemap is left out: the surface shows its color under the light plus emissive, no checker")
+ENDSUB
+
+' ---- fog ----
+
+' Moves the plane to [0, 0, zPos], draws and checks the middle pixel.
+SUB FogAt(world AS INTEGER, viewer AS INTEGER, body AS INTEGER, zPos AS DOUBLE, want AS ARRAY, label$)
+    SCENE.SET(body, "position", [0, 0, zPos])
+    Shot(world, viewer)
+    Pix(16, 16, want, 2, label$)
+ENDSUB
+
+SUB FogPictures()
+    ' the camera is at z = 5 and looks along -z: a plane at z has d = 5 - z
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    DIM body AS INTEGER = stMesh
+    SCENE.SET(world, "fogcolor", fogTint)
+    SCENE.SET(world, "fognear", 2)
+    SCENE.SET(world, "fogfar", 6)
+    FogAt(world, viewer, body, -3, matTint, "without fog a mesh at d 8 keeps its colour whatever fogcolor says")
+
+    SCENE.SET(world, "fog", "linear")
+    FogAt(world, viewer, body, 4, matTint, "linear fog at d 1, below fognear 2, leaves the colour unchanged")
+    FogAt(world, viewer, body, 3, matTint, "linear fog at d 2, at fognear, leaves the colour unchanged (f is 0)")
+    FogAt(world, viewer, body, 2, [160, 95, 98], "linear fog at d 3 between 2 and 6: f is 0.25, [200, 100, 50] with [40, 80, 240] gives [160, 95, 98]")
+    FogAt(world, viewer, body, 1, [120, 90, 145], "linear fog at d 4 between 2 and 6: f is 0.5, the pixel is [120, 90, 145]")
+    Pix(1, 1, bgTint, 2, "fog leaves the background as it is")
+    FogAt(world, viewer, body, -1, fogTint, "linear fog at d 6, at fogfar, shows the fog colour (f is 1)")
+    FogAt(world, viewer, body, -3, fogTint, "linear fog at d 8, beyond fogfar, shows the fog colour (f is held at 1)")
+
+    SCENE.SET(world, "fog", "exp2")
+    SCENE.SET(world, "fogdensity", 0.25)
+    FogAt(world, viewer, body, 1, [99, 87, 170], "exp2 fog with density 0.25 at d 4: f is 1 - EXP(-1), the pixel is [99, 87, 170]")
+    FogAt(world, viewer, body, 3, [165, 96, 92], "exp2 fog with density 0.25 at d 2: f is 1 - EXP(-0.25), the pixel is [165, 96, 92]")
+    SCENE.SET(world, "fogdensity", 0)
+
+    ' the defaults: fogcolor white, fognear 1, fogfar 1000, fogdensity 0.00025
+    DIM plainWorld AS INTEGER = PlaneStage("basic", matTint, 1)
+    DIM farBody AS INTEGER = stMesh
+    DIM farEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 5000})
+    SCENE.SET(plainWorld, "fog", "linear")
+    FogAt(plainWorld, farEye, farBody, -495.5, [228, 178, 153], "linear fog with the defaults at d 500.5: f is 0.5 between 1 and 1000, half way to white")
+    SCENE.SET(plainWorld, "fog", "exp2")
+    FogAt(plainWorld, farEye, farBody, -3995, [235, 198, 180], "exp2 fog with the default density 0.00025 at d 4000: f is 1 - EXP(-1) towards white")
+ENDSUB
+
+SUB FogKinds()
+    DIM viewer AS INTEGER = FlatEye()
+
+    DIM litWorld AS INTEGER = PlaneStage("lambert", matTint, 1)
+    DIM litBody AS INTEGER = stMesh
+    DIM amb AS INTEGER = AddLight(litWorld, "ambient", {})
+    SCENE.SET(litWorld, "fog", "linear")
+    SCENE.SET(litWorld, "fogcolor", fogTint)
+    SCENE.SET(litWorld, "fognear", 2)
+    SCENE.SET(litWorld, "fogfar", 6)
+    FogAt(litWorld, viewer, litBody, 1, [120, 90, 145], "fog applies to a lit material: a lambert mesh under ambient light at d 4 is mixed by 0.5")
+
+    DIM facingWorld AS INTEGER = PlaneStage("normal", pureWhite, 1)
+    DIM facingBody AS INTEGER = stMesh
+    SCENE.SET(facingWorld, "fog", "linear")
+    SCENE.SET(facingWorld, "fogcolor", fogTint)
+    SCENE.SET(facingWorld, "fognear", 2)
+    SCENE.SET(facingWorld, "fogfar", 6)
+    FogAt(facingWorld, viewer, facingBody, -3, [127, 127, 255], "fog leaves the normal material as it is: beyond fogfar it is still [127, 127, 255]")
+
+    ' debug views of one scene with and without fog
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    SCENE.SET(stMesh, "position", [0, 0, -3])
+    SCENE.SET(world, "fogcolor", fogTint)
+    SCENE.SET(world, "fognear", 2)
+    SCENE.SET(world, "fogfar", 6)
+    DIM clearNormals$ AS STRING = SnapTo$(world, viewer, "normals")
+    DIM clearUv$ AS STRING = SnapTo$(world, viewer, "uv")
+    SCENE.SET(world, "fog", "linear")
+    DIM fogNormals$ AS STRING = SnapTo$(world, viewer, "normals")
+    DIM fogUv$ AS STRING = SnapTo$(world, viewer, "uv")
+    Check(SameBytes(clearNormals$, fogNormals$), "fog leaves the debug view normals as it is: the picture equals the one without fog")
+    Check(SameBytes(clearUv$, fogUv$), "fog leaves the debug view uv as it is: the picture equals the one without fog")
+    DIM ok AS BOOLEAN = LoadPicture(fogNormals$)
+    Pix(16, 16, [127, 127, 255], 2, "the normals view of a face that looks along +z in a scene with fog is [127, 127, 255]")
+
+    ' d is measured along the direction the camera looks, not along the ray of the pixel
+    DIM deepWorld AS INTEGER = PlaneStage("basic", matTint, 4)
+    SCENE.SET(stMesh, "position", [0, 0, 1])
+    SCENE.SET(deepWorld, "fog", "linear")
+    SCENE.SET(deepWorld, "fogcolor", fogTint)
+    SCENE.SET(deepWorld, "fognear", 2)
+    SCENE.SET(deepWorld, "fogfar", 6)
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5]})
+    Shot(deepWorld, lens)
+    Pix(16, 16, [120, 90, 145], 2, "with a perspective camera a plane at d 4 is mixed by 0.5 in the middle of the picture")
+    Pix(2, 2, [120, 90, 145], 2, "d is measured along the direction the camera looks: the corner of the plane is mixed by 0.5 as well")
+ENDSUB
+
+SUB FogErrors()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    SCENE.SET(world, "fognear", 6)
+    SCENE.SET(world, "fogfar", 6)
+    NoError(SnapError$(world, viewer, NextShot$(), 32, 32), "without fog a drawing does not mind a fogfar that is not above fognear")
+    SCENE.SET(world, "fog", "linear")
+    Raises(SnapError$(world, viewer, NextShot$(), 32, 32), "SCENE.SNAPSHOT", "a drawing with linear fog raises when fogfar equals fognear")
+    SCENE.SET(world, "fogfar", 5)
+    Raises(SnapError$(world, viewer, NextShot$(), 32, 32), "SCENE.SNAPSHOT", "a drawing with linear fog raises when fogfar is below fognear")
+    SCENE.SET(world, "fog", "exp2")
+    NoError(SnapError$(world, viewer, NextShot$(), 32, 32), "a drawing with exp2 fog does not use fognear and fogfar and raises nothing")
+    SCENE.SET(world, "fog", "linear")
+    SCENE.SET(world, "fogfar", 6.5)
+    NoError(SnapError$(world, viewer, NextShot$(), 32, 32), "with fogfar above fognear again the drawing with linear fog succeeds")
+ENDSUB
+
+' ---- see-through surfaces ----
+
+SUB SeeThrough()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    DIM paint AS INTEGER = stPaint
+    SCENE.SET(paint, "opacity", 0.3)
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 2, "while transparent is FALSE a surface with opacity 0.3 covers what is behind it")
+    SCENE.SET(paint, "transparent", TRUE)
+    SCENE.SET(paint, "opacity", 0.5)
+    Shot(world, viewer)
+    Pix(16, 16, [105, 60, 40], 2, "transparent with opacity 0.5 over the background [10, 20, 30]: [200, 100, 50] * 0.5 + behind * 0.5 is [105, 60, 40]")
+    Pix(1, 1, bgTint, 2, "beside the see-through mesh the background shows")
+    SCENE.SET(paint, "opacity", 0.25)
+    Shot(world, viewer)
+    SCENE.SET(paint, "opacity", 0)
+    Shot(world, viewer)
+    Pix(16, 16, bgTint, 2, "transparent with opacity 0 shows what is behind alone")
+    SCENE.SET(paint, "opacity", 1)
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 2, "transparent with opacity 1 and no map shows the colour alone")
+
+    ' an opaque plane that comes later in the tree
+    SCENE.SET(paint, "opacity", 0.5)
+    DIM wall AS INTEGER = AddPlane(world, "basic", seaTint, 1, -1)
+    Shot(world, viewer)
+    Pix(16, 16, [100, 150, 75], 2, "an opaque mesh behind a transparent one shows through: [200, 100, 50] * 0.5 + [0, 200, 100] * 0.5")
+    SCENE.SET(wall, "position", [0, 0, 1])
+    Shot(world, viewer)
+    Pix(16, 16, seaTint, 2, "an opaque mesh in front of a transparent one hides it")
+
+    DIM litWorld AS INTEGER = PlaneStage("lambert", matTint, 1)
+    DIM amb AS INTEGER = AddLight(litWorld, "ambient", {})
+    SCENE.SET(stPaint, "transparent", TRUE)
+    SCENE.SET(stPaint, "opacity", 0.5)
+    Shot(litWorld, viewer)
+    Pix(16, 16, [105, 60, 40], 2, "a lit material is see-through as well: a lambert mesh under ambient light with opacity 0.5 over the background")
+ENDSUB
+
+SUB AlphaOfMap()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", pureWhite, 1)
+    DIM paint AS INTEGER = stPaint
+    ' every pixel of the picture is [200, 100, 50] with alpha 128
+    SCENE.SET(paint, "map", veilFile$)
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 2, "while transparent is FALSE the alpha of the map picture does not count: the surface covers the background")
+    SCENE.SET(paint, "transparent", TRUE)
+    Shot(world, viewer)
+    Pix(16, 16, [105, 60, 40], 2, "transparent with a map of alpha 128: a is 128 / 255, the pixel is [105, 60, 40]")
+    SCENE.SET(paint, "opacity", 0.5)
+    Shot(world, viewer)
+    Pix(16, 16, [58, 40, 35], 2, "a is opacity * alpha: 0.5 * 128 / 255 gives [58, 40, 35]")
+    SCENE.SET(paint, "opacity", 1)
+    SCENE.SET(paint, "map", wideFile$)
+    Shot(world, viewer)
+    Pix(16, 16, matTint, 2, "a map picture without alpha has alpha 1: transparent with opacity 1 shows the picture alone")
+ENDSUB
+
+SUB DrawOrder()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM redTint AS ARRAY = [200, 0, 0]
+    DIM blueTint AS ARRAY = [0, 0, 200]
+    ' far first: blue over the background is [5, 10, 115], red over that [103, 5, 58]
+    DIM farFirst AS ARRAY = [103, 5, 58]
+
+    DIM world AS INTEGER = NewWorld()
+    DIM nearPane AS INTEGER = AddPlane(world, "basic", redTint, 1, 1)
+    SCENE.SET(stPaint, "transparent", TRUE)
+    SCENE.SET(stPaint, "opacity", 0.5)
+    DIM farPane AS INTEGER = AddPlane(world, "basic", blueTint, 1, 0)
+    SCENE.SET(stPaint, "transparent", TRUE)
+    SCENE.SET(stPaint, "opacity", 0.5)
+    Shot(world, viewer)
+    Pix(16, 16, farFirst, 2, "two transparent planes, the nearer one first in the tree: the farther is drawn first, [103, 5, 58]")
+
+    SCENE.REMOVE(world, nearPane)
+    SCENE.ADD(world, nearPane)
+    Shot(world, viewer)
+    Pix(16, 16, farFirst, 2, "two transparent planes, the farther one first in the tree: the same result, [103, 5, 58]")
+
+    ' the nearer plane at [0, 0, -3] below a group at [0, 0, 4]: world z 1
+    DIM rig AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 4]})
+    SCENE.ADD(world, rig)
+    SCENE.ADD(rig, nearPane)
+    SCENE.SET(nearPane, "position", [0, 0, -3])
+    Shot(world, viewer)
+    Pix(16, 16, farFirst, 2, "the order goes by the world position: a plane below a moved group counts where it stands in the world")
+
+    ' a box 6 deep at z -2 has its front face at z 1 and counts as the farthest
+    DIM deepWorld AS INTEGER = NewWorld()
+    DIM block AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"depth": 6}), "position": [0, 0, -2]})
+    DIM blockPaint AS INTEGER = SCENE.CREATE("basic", {"color": redTint, "transparent": TRUE, "opacity": 0.5})
+    SCENE.SET(block, "material", blockPaint)
+    SCENE.ADD(deepWorld, block)
+    DIM later AS INTEGER = AddPlane(deepWorld, "basic", blueTint, 1, 0)
+    SCENE.SET(stPaint, "transparent", TRUE)
+    SCENE.SET(stPaint, "opacity", 0.5)
+    Shot(deepWorld, viewer)
+    Pix(16, 16, [53, 5, 108], 2, "a transparent mesh does not hide what is drawn after it: the plane behind the face of the box is laid over it, [53, 5, 108]")
+ENDSUB
+
+' ---- outside the picture ----
+
+' Draws and checks draw_calls, triangles and culled of SCENE.STATS in one check.
+SUB CountCheck(world AS INTEGER, viewer AS INTEGER, wantDrawn AS DOUBLE, wantTriangles AS DOUBLE, wantCulled AS DOUBLE, label$)
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32)
+    DIM st AS MAP = SCENE.STATS()
+    DIM gotDrawn AS DOUBLE = st{"draw_calls"}
+    DIM gotTriangles AS DOUBLE = st{"triangles"}
+    DIM gotCulled AS DOUBLE = st{"culled"}
+    DIM ok AS BOOLEAN = Near(gotDrawn, wantDrawn) ANDALSO Near(gotTriangles, wantTriangles) ANDALSO Near(gotCulled, wantCulled)
+    IF NOT ok THEN
+        PRINT "  got draw_calls "; gotDrawn; ", triangles "; gotTriangles; ", culled "; gotCulled
+        PRINT "  want draw_calls "; wantDrawn; ", triangles "; wantTriangles; ", culled "; wantCulled
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB OutsidePictures()
+    ' a plane 1 x 1 has 2 triangles and a sphere of radius 0.7071 around it;
+    ' the camera sees x and y from -1 to 1 and d from 0.1 to 1000
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = PlaneStage("basic", matTint, 1)
+    DIM body AS INTEGER = stMesh
+    CountCheck(world, viewer, 1, 2, 0, "a mesh in the middle of the picture: draw_calls 1, triangles 2, culled 0")
+
+    SCENE.SET(body, "position", [10, 0, 0])
+    CountCheck(world, viewer, 0, 0, 1, "a mesh far to the side counts in culled and not in draw_calls or triangles")
+    SCENE.SET(body, "position", [0, -10, 0])
+    SCENE.SET(body, "position", [0, 0, 10])
+    CountCheck(world, viewer, 0, 0, 1, "a mesh behind the camera counts in culled and not in draw_calls or triangles")
+
+    SCENE.SET(viewer, "far", 20)
+    SCENE.SET(body, "position", [0, 0, -30])
+    CountCheck(world, viewer, 0, 0, 1, "a mesh at d 35 beyond far 20 counts in culled and not in draw_calls or triangles")
+    SCENE.SET(body, "position", [0, 0, -10])
+    SCENE.SET(viewer, "far", 1000)
+    SCENE.SET(viewer, "near", 2)
+    SCENE.SET(body, "position", [0, 0, 4.5])
+    CountCheck(world, viewer, 0, 0, 1, "a mesh at d 0.5 whose sphere ends at 1.21, nearer than near 2, counts in culled")
+    SCENE.SET(body, "position", [0, 0, 3.5])
+    CountCheck(world, viewer, 1, 2, 0, "a mesh at d 1.5 whose sphere reaches beyond near 2 is not culled")
+    SCENE.SET(viewer, "near", 0.1)
+
+    SCENE.SET(body, "position", [1, 0, 0])
+    CountCheck(world, viewer, 1, 2, 0, "a mesh half inside the picture is drawn: draw_calls 1, culled 0")
+    DIM ok AS BOOLEAN = LoadPicture(madeFiles[LEN(madeFiles) - 1])
+    Pix(28, 16, matTint, 2, "the half of the mesh that is inside shows in the picture")
+    SCENE.SET(body, "position", [1.6, 0, 0])
+    CountCheck(world, viewer, 1, 2, 0, "the check goes by the sphere: a plane from x 1.1 on whose sphere reaches in to 0.89 is not culled")
+    SCENE.SET(body, "position", [1.8, 0, 0])
+
+    ' the sphere is carried to the world
+    SCENE.SET(body, "position", [3, 0, 0])
+    SCENE.SET(body, "scale", 5)
+    CountCheck(world, viewer, 1, 2, 0, "the sphere is carried to the world: a mesh at x 3 scaled by 5 reaches into the picture and is drawn")
+    SCENE.SET(body, "position", [1.2, 0, 0])
+    SCENE.SET(body, "scale", 0.1)
+    CountCheck(world, viewer, 0, 0, 1, "a mesh at x 1.2 scaled by 0.1 has a sphere of 0.07 and is culled")
+    SCENE.SET(body, "scale", 1)
+    SCENE.SET(body, "position", [0, 0, 0])
+    DIM rig AS INTEGER = SCENE.CREATE("group", {"position": [10, 0, 0]})
+    SCENE.ADD(world, rig)
+    SCENE.ADD(rig, body)
+    CountCheck(world, viewer, 0, 0, 1, "a mesh at its parent's origin below a group far to the side is culled")
+    SCENE.ADD(world, body)
+
+    SCENE.SET(body, "position", [10, 0, 0])
+    SCENE.SET(body, "frustumculled", FALSE)
+    CountCheck(world, viewer, 1, 2, 0, "frustumculled FALSE on a mesh outside: it counts in draw_calls and triangles and not in culled")
+    SCENE.SET(body, "frustumculled", TRUE)
+    SCENE.SET(body, "visible", FALSE)
+    CountCheck(world, viewer, 0, 0, 0, "a hidden mesh outside the picture is neither drawn nor culled")
+    SCENE.SET(body, "position", [0, 0, 0])
+    SCENE.SET(body, "visible", TRUE)
+
+    DIM topPane AS INTEGER = AddPlane(world, "basic", seaTint, 1, 0)
+    SCENE.SET(topPane, "position", [0, 10, 0])
+    DIM third AS INTEGER = AddPlane(world, "basic", seaTint, 1, 0)
+    SCENE.SET(third, "position", [-10, 0, 0])
+    CountCheck(world, viewer, 1, 2, 2, "one mesh inside and two outside: draw_calls 1, triangles 2, culled 2")
+    NumCheck(StatNum("warning_count"), 0, "a mesh outside the picture gives no warning")
+
+    ' fov 50 at d 5 sees 2.33 to each side
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5]})
+    CountCheck(world, lens, 1, 2, 2, "a perspective camera culls the two meshes 10 to the side as well")
+ENDSUB
+
+' ---- 1000 meshes in a grid ----
+
+SUB GridOfMeshes()
+    ' spheres of radius 0.2 at -4.5, -3.5 .. 4.5 on every axis. The camera at
+    ' z = 20 sees x in -2..2 (4 columns: -1.5 .. 1.5), y in -3..3 (6 rows:
+    ' -2.5 .. 2.5) and z from 19.9 down to 2 (3 layers: 2.5, 3.5, 4.5).
+    DIM world AS INTEGER = NewWorld()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.2, "widthsegments": 8, "heightsegments": 4})
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"color": matTint})
+    DIM gx AS INTEGER
+    DIM gy AS INTEGER
+    DIM gz AS INTEGER
+    DIM one AS INTEGER = 0
+    FOR gx = 0 TO 9
+        FOR gy = 0 TO 9
+            FOR gz = 0 TO 9
+                one = SCENE.CREATE("mesh")
+                SCENE.SET(one, "geometry", ball)
+                SCENE.SET(one, "material", paint)
+                SCENE.SET(one, "position", [gx - 4.5, gy - 4.5, gz - 4.5])
+                SCENE.ADD(world, one)
+            NEXT gz
+        NEXT gy
+    NEXT gx
+    IntCheck(LEN(GetArr(world, "children")), 1000, "the grid holds 1000 meshes that share one geometry and one material")
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"left": -2, "right": 2, "bottom": -3, "top": 3, "far": 18, "position": [0, 0, 20]})
+    DIM perBall AS DOUBLE = GetNum(ball, "triangles")
+    Shot(world, viewer)
+    DIM drawn AS DOUBLE = StatNum("draw_calls")
+    DIM outside AS DOUBLE = StatNum("culled")
+    NumCheck(drawn + outside, 1000, "of 1000 meshes every one is either drawn or culled: draw_calls + culled is 1000")
+    NumCheck(drawn, 72, "4 columns, 6 rows and 3 layers of the grid lie inside the box of the camera: draw_calls 72")
+    NumCheck(outside, 928, "the other 928 meshes lie wholly outside: culled 928")
+    NumCheck(StatNum("triangles"), 72 * perBall, "triangles counts the 72 meshes that were drawn, each with the triangles of the sphere")
+    ' x 0.5 is pixel column 20 of 32 over -2..2, y 0.5 is 0.5 / 6 of the height above the middle
+    Pix(20, 13, matTint, 2, "a sphere of the grid at [0.5, 0.5] shows in the picture")
+ENDSUB
+
+' ---- running ----
+
+SUB RunPictures()
+    TRY
+        TextureBytes()
+    CATCH
+        Broke("TextureBytes", ERRMSG$)
+    ENDTRY
+    TRY
+        LayPictures()
+    CATCH
+        Broke("LayPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        WrapPictures()
+    CATCH
+        Broke("WrapPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        ShortForm()
+    CATCH
+        Broke("ShortForm", ERRMSG$)
+    ENDTRY
+    TRY
+        EmissivePictures()
+    CATCH
+        Broke("EmissivePictures", ERRMSG$)
+    ENDTRY
+    TRY
+        NormalPictures()
+    CATCH
+        Broke("NormalPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        MetalPictures()
+    CATCH
+        Broke("MetalPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        MissingPicture()
+    CATCH
+        Broke("MissingPicture", ERRMSG$)
+    ENDTRY
+    TRY
+        FogPictures()
+    CATCH
+        Broke("FogPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        FogKinds()
+    CATCH
+        Broke("FogKinds", ERRMSG$)
+    ENDTRY
+    TRY
+        FogErrors()
+    CATCH
+        Broke("FogErrors", ERRMSG$)
+    ENDTRY
+    TRY
+        SeeThrough()
+    CATCH
+        Broke("SeeThrough", ERRMSG$)
+    ENDTRY
+    TRY
+        AlphaOfMap()
+    CATCH
+        Broke("AlphaOfMap", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawOrder()
+    CATCH
+        Broke("DrawOrder", ERRMSG$)
+    ENDTRY
+    TRY
+        OutsidePictures()
+    CATCH
+        Broke("OutsidePictures", ERRMSG$)
+    ENDTRY
+    TRY
+        GridOfMeshes()
+    CATCH
+        Broke("GridOfMeshes", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        CullProps()
+    CATCH
+        Broke("CullProps", ERRMSG$)
+    ENDTRY
+    TRY
+        TextureDefaults()
+    CATCH
+        Broke("TextureDefaults", ERRMSG$)
+    ENDTRY
+    TRY
+        TextureWrites()
+    CATCH
+        Broke("TextureWrites", ERRMSG$)
+    ENDTRY
+    TRY
+        TextureLimits()
+    CATCH
+        Broke("TextureLimits", ERRMSG$)
+    ENDTRY
+    TRY
+        TextureIsNoNode()
+    CATCH
+        Broke("TextureIsNoNode", ERRMSG$)
+    ENDTRY
+    TRY
+        MapProperty()
+    CATCH
+        Broke("MapProperty", ERRMSG$)
+    ENDTRY
+    TRY
+        OtherMaps()
+    CATCH
+        Broke("OtherMaps", ERRMSG$)
+    ENDTRY
+    TRY
+        FreeRules()
+    CATCH
+        Broke("FreeRules", ERRMSG$)
+    ENDTRY
+    TRY
+        OpacityProps()
+    CATCH
+        Broke("OpacityProps", ERRMSG$)
+    ENDTRY
+    TRY
+        FogProps()
+    CATCH
+        Broke("FogProps", ERRMSG$)
+    ENDTRY
+
+    tmpDir$ = MKTEMP$("scn")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN
+        DIM written AS BOOLEAN = FALSE
+        TRY
+            WriteFixtures()
+            written = TRUE
+        CATCH
+            Broke("WriteFixtures", ERRMSG$)
+        ENDTRY
+        IF written THEN RunPictures()
+    ENDIF
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

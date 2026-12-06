@@ -192,7 +192,25 @@ if [ "$WANT_OPENGL" = "1" ]; then
     else
         LDFLAGS="$LDFLAGS -lGL"
     fi
-    OPENGL_SRC="src/opengl.cpp"
+    OPENGL_SRC="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gltf.cpp src/scene_model.cpp src/scene_font.cpp src/scene_pick.cpp src/scene_tape.cpp src/scene_gl.cpp"
+fi
+
+# JOLT: PHYSICS.* on Jolt Physics, built into libs/jolt/out by tools/get_jolt.sh.
+# The JPH_ defines are those the library was built with.
+WANT_JOLT=${JOLT:-0}
+if [ "$WANT_JOLT" = "1" ]; then
+    if [ "$WANT_OPENGL" != "1" ]; then
+        echo "ERROR: JOLT=1 requires OPENGL=1 (the scene graph)"; exit 1
+    fi
+    if [ ! -f libs/jolt/out/libJolt.a ]; then
+        echo "ERROR: libs/jolt/out/libJolt.a is missing - run tools/get_jolt.sh first"; exit 1
+    fi
+    CXXFLAGS="$CXXFLAGS -DJOLT -DJPH_CROSS_PLATFORM_DETERMINISTIC -DJPH_OBJECT_LAYER_BITS=16 -Ilibs/jolt"
+    case "$(uname -m)" in
+        x86_64|amd64) CXXFLAGS="$CXXFLAGS -DJPH_USE_SSE4_1 -DJPH_USE_SSE4_2 -msse4.2 -mpopcnt" ;;
+    esac
+    LDFLAGS="$LDFLAGS libs/jolt/out/libJolt.a"
+    OPENGL_SRC="$OPENGL_SRC src/scene_physics.cpp"
 fi
 
 IMGUI_SRC=""
@@ -385,6 +403,7 @@ features="console"
 [ "$WANT_NET"   = "1" ] && features="$features+NET"
 [ "$WANT_GFX"   = "1" ] && features="$features+GFX"
 [ "$WANT_OPENGL" = "1" ] && features="$features+OPENGL"
+[ "$WANT_JOLT" = "1" ] && features="$features+JOLT"
 [ "$WANT_IMGUI" = "1" ] && features="$features+IMGUI"
 [ "$WANT_LLM"     = "1" ] && features="$features+LLM"
 [ "$WANT_ONNX"    = "1" ] && features="$features+ONNX"

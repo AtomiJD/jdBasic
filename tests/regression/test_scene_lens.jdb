@@ -1,0 +1,1296 @@
+' The lens of a SCENE camera: exposure, tonemap, gamma, vignette, bloom,
+' bloomthreshold, bloomradius, aperture and focus, and emissiveintensity of
+' the lit materials. Pictures are drawn with SCENE.SNAPSHOT into tmp/ and
+' read back pixel by pixel; the files are removed at the end.
+' A channel may be 2 of 255 off its formula: the steps work on half floats
+' and round at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last and the material Flat made last.
+DIM stPath$ AS STRING = ""
+DIM stPaint AS INTEGER = 0
+
+DIM matTint AS ARRAY = [200, 100, 50]
+DIM halfTint AS ARRAY = [100, 50, 25]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/lens_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' One channel (0 red, 1 green, 2 blue) of a pixel, -1 when there is none.
+FUNC Part(cx AS INTEGER, ry AS INTEGER, channel AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[channel])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The largest difference of a channel between two pictures of one size, -1
+' when they cannot be compared.
+FUNC MaxDiff(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE LEN(picPx) <> LEN(keep) THEN RETURN -1
+    DIM worst AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM d AS INTEGER
+    FOR i = 0 TO LEN(keep) - 1
+        d = CINT(ABS(CINT(keep[i]) - CINT(picPx[i])))
+        IF d > worst THEN worst = d
+    NEXT i
+    RETURN worst
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC LensOn() AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CBOOL(st{"lens"})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC List$(values AS ARRAY) AS STRING
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(values) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + TRIM$(STR$(CDBL(values[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+' Two checks for a number property: every value of goods is taken and read
+' back, every value of bads is an error that leaves the last good value.
+SUB RangeCheck(h AS INTEGER, kindName$, prop$, goods AS ARRAY, bads AS ARRAY, rule$)
+    DIM i AS INTEGER
+    DIM taken AS INTEGER = 0
+    DIM refused AS INTEGER = 0
+    DIM msg$ AS STRING
+    DIM v AS DOUBLE
+    FOR i = 0 TO LEN(goods) - 1
+        v = CDBL(goods[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ = "(no error)" ANDALSO NumIs(h, prop$, v) = 1 THEN
+            taken = taken + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; ": "; msg$
+        ENDIF
+    NEXT i
+    Check(taken = LEN(goods), kindName$ + ": " + prop$ + " (" + rule$ + ") takes " + List$(goods))
+    DIM last AS DOUBLE = CDBL(goods[LEN(goods) - 1])
+    FOR i = 0 TO LEN(bads) - 1
+        v = CDBL(bads[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ <> "(no error)" ANDALSO NumIs(h, prop$, last) = 1 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; " was not refused"
+        ENDIF
+    NEXT i
+    Check(refused = LEN(bads), kindName$ + ": " + prop$ + " (" + rule$ + ") refuses " + List$(bads) + " and keeps its value")
+ENDSUB
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1: in a picture of n x n pixels the pixel (cx, ry) shows
+' x = (cx + 0.5) * 2 / n - 1.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' A scene whose picture is filled by one plane of 8 x 8 at the origin with a
+' material of that kind and colour; the material is kept in stPaint.
+FUNC Flat(matKind$, tint AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    stPaint = SCENE.CREATE(matKind$, {"color": tint})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": stPaint}))
+    RETURN world
+ENDFUNC
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' Draws w x h pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, w, h)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' ---- values in several forms ----
+
+FUNC HalfStop() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC FilmWord$() AS STRING
+    RETURN "aces"
+ENDFUNC
+
+SUB Darken(viewer AS INTEGER)
+    SCENE.SET(viewer, "exposure", 0.25)
+ENDSUB
+
+' ---- defaults, ranges and errors ----
+
+SUB CameraProps(kindName$)
+    DIM cam AS INTEGER = SCENE.CREATE(kindName$)
+    DIM good AS INTEGER = NumIs(cam, "exposure", 1) + NumIs(cam, "gamma", 1) + NumIs(cam, "vignette", 0) + NumIs(cam, "bloom", 0) + NumIs(cam, "bloomthreshold", 1) + NumIs(cam, "bloomradius", 0.5) + NumIs(cam, "aperture", 0) + NumIs(cam, "focus", 10)
+    NumCheck(good, 8, kindName$ + ": exposure 1, gamma 1, vignette 0, bloom 0, bloomthreshold 1, bloomradius 0.5, aperture 0 and focus 10 at the start")
+    Check(GetText$(cam, "tonemap") = "", kindName$ + ": tonemap is the empty text at the start")
+
+    RangeCheck(cam, kindName$, "exposure", [0, 100, 2.5], [-0.1, 100.5], "0 to 100")
+    RangeCheck(cam, kindName$, "gamma", [0.1, 5, 2.2], [0.09, 5.1, 0, -1], "0.1 to 5")
+    RangeCheck(cam, kindName$, "vignette", [0, 1, 0.3], [-0.1, 1.1], "0 to 1")
+    RangeCheck(cam, kindName$, "bloom", [0, 10, 1.5], [-1, 10.5], "0 to 10")
+    RangeCheck(cam, kindName$, "bloomthreshold", [0, 50, 0.8], [-0.1], "0 or more")
+    RangeCheck(cam, kindName$, "bloomradius", [0, 1, 0.25], [-0.1, 1.1], "0 to 1")
+    RangeCheck(cam, kindName$, "aperture", [0, 100, 2.8], [-1, 101], "0 to 100")
+    RangeCheck(cam, kindName$, "focus", [0.001, 5000, 3], [0, -1], "above 0")
+
+    DIM words AS ARRAY = ["reinhard", "aces", ""]
+    DIM i AS INTEGER
+    DIM word$ AS STRING
+    DIM taken AS INTEGER = 0
+    FOR i = 0 TO 2
+        word$ = words[i]
+        IF SetError$(cam, "tonemap", word$) = "(no error)" ANDALSO GetText$(cam, "tonemap") = word$ THEN taken = taken + 1
+    NEXT i
+    NumCheck(taken, 3, kindName$ + ": tonemap takes reinhard, aces and the empty text")
+    SCENE.SET(cam, "tonemap", "reinhard")
+    DIM msg$ AS STRING = SetError$(cam, "tonemap", "filmic")
+    Check(msg$ <> "(no error)" ANDALSO GetText$(cam, "tonemap") = "reinhard", kindName$ + ": another tonemap, filmic, is an error and leaves reinhard")
+    Raises(SetError$(cam, "tonemap", 1), kindName$ + ": a tonemap that is a number is an error")
+ENDSUB
+
+SUB Forms()
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"exposure": 2, "tonemap": "aces", "gamma": 2.2, "vignette": 0.4, "bloom": 1.5, "bloomthreshold": 0.8, "bloomradius": 0.7, "aperture": 2, "focus": 6})
+    DIM good AS INTEGER = NumIs(cam, "exposure", 2) + NumIs(cam, "gamma", 2.2) + NumIs(cam, "vignette", 0.4) + NumIs(cam, "bloom", 1.5) + NumIs(cam, "bloomthreshold", 0.8) + NumIs(cam, "bloomradius", 0.7) + NumIs(cam, "aperture", 2) + NumIs(cam, "focus", 6)
+    Check(good = 8 ANDALSO GetText$(cam, "tonemap") = "aces", "the nine lens properties given to SCENE.CREATE of a perspective camera read back")
+    DIM ortho AS INTEGER =SCENE.CREATE("orthographic", {"exposure": 0.5, "tonemap": "reinhard", "aperture": 1})
+    Check(NumIs(ortho,"exposure", 0.5) + NumIs(ortho,"aperture", 1) = 2 ANDALSO GetText$(ortho,"tonemap") = "reinhard", "lens properties given to SCENE.CREATE of an orthographic camera read back")
+    DIM stops AS DOUBLE = 1.5
+    SCENE.SET(ortho,"exposure", stops)
+    NumCheck(GetNum(ortho,"exposure"), 1.5, "exposure from a variable is taken")
+    SCENE.SET(ortho,"exposure", stops * 2 + 1)
+    NumCheck(GetNum(ortho,"exposure"), 4, "exposure from an expression is taken")
+    SCENE.SET(ortho,"vignette", HalfStop())
+    NumCheck(GetNum(ortho,"vignette"), 0.5, "vignette from the answer of a function is taken")
+    DIM cells AS ARRAY = [3, 0.25, 7]
+    SCENE.SET(ortho,"bloom", cells[0])
+    SCENE.SET(ortho,"bloomradius", cells[1])
+    Check(GetNum(ortho,"bloom") = 3 ANDALSO GetNum(ortho,"bloomradius") = 0.25, "bloom and bloomradius from the cells of an array are taken")
+    DIM opts AS MAP = {"near": 7, "curve": "aces"}
+    SCENE.SET(ortho,"focus", opts{"near"})
+    SCENE.SET(ortho,"tonemap", opts{"curve"})
+    Check(GetNum(ortho,"focus") = 7 ANDALSO GetText$(ortho,"tonemap") = "aces", "focus and tonemap from the fields of a map are taken")
+    SCENE.SET(ortho,"tonemap", "")
+    SCENE.SET(ortho,"tonemap", FilmWord$())
+    Check(GetText$(ortho,"tonemap") = "aces", "tonemap from the answer of a function is taken")
+    Darken(ortho)
+    NumCheck(GetNum(ortho,"exposure"), 0.25, "exposure written inside a SUB is taken")
+    Raises(SetError$(SCENE.CREATE("mesh"), "exposure", 2), "a mesh has no exposure: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("directional"), "bloom", 1), "a light has no bloom: writing it is an error")
+
+    ' emissiveintensity
+    DIM kinds AS ARRAY = ["lambert", "phong", "standard"]
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM paint AS INTEGER
+    FOR k = 0 TO 2
+        kindName$ = kinds[k]
+        paint = SCENE.CREATE(kindName$)
+        NumCheck(GetNum(paint, "emissiveintensity"), 1, kindName$ + ": emissiveintensity is 1 at the start")
+        RangeCheck(paint, kindName$, "emissiveintensity", [0, 1000, 2.5], [-0.1, -5], "0 or more")
+    NEXT k
+    paint = SCENE.CREATE("standard", {"emissiveintensity": 4})
+    NumCheck(GetNum(paint, "emissiveintensity"), 4, "emissiveintensity given to SCENE.CREATE reads back")
+    Raises(SetError$(SCENE.CREATE("basic"), "emissiveintensity", 2), "a basic material has no emissiveintensity: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("normal"), "emissiveintensity", 2), "a normal material has no emissiveintensity: writing it is an error")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Flat("basic", matTint)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the lens off and on ----
+
+' Writes one property, draws, expects "lens" as wanted; back at the neutral
+' value the picture is the plain one again.
+SUB Alone(world AS INTEGER, eye AS INTEGER, plain$, prop$, given AS VARIANT, neutral AS VARIANT, wantOn AS BOOLEAN, label$)
+    SCENE.SET(eye, prop$, given)
+    Shot(world, eye, 32, 32)
+    DIM wasOn AS BOOLEAN = LensOn()
+    DIM equalOn AS BOOLEAN = SameBytes(stPath$, plain$)
+    SCENE.SET(eye, prop$, neutral)
+    Shot(world, eye, 32, 32)
+    DIM ok AS BOOLEAN = wasOn = wantOn ANDALSO NOT LensOn() ANDALSO SameBytes(stPath$, plain$)
+    IF NOT wantOn THEN ok = ok ANDALSO equalOn
+    IF NOT ok THEN PRINT "  "; prop$; ": lens with the value "; wasOn; ", after it "; LensOn()
+    Check(ok, label$)
+ENDSUB
+
+SUB OffAndOn()
+    DIM world AS INTEGER = Flat("basic", matTint)
+    DIM eye AS INTEGER = FlatEye()
+    Shot(world, eye, 32, 32)
+    DIM plain$ AS STRING = stPath$
+    Rgb(16, 16, matTint, 0, "the plain picture shows the colour of the basic plane, [200, 100, 50]")
+    Check(NOT LensOn(), "with the nine properties at their start values lens is FALSE")
+    Alone(world, eye, plain$, "exposure", 0.5, 1, TRUE, "exposure 0.5 alone: lens TRUE; back at 1 lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "tonemap", "reinhard", "", TRUE, "tonemap reinhard alone: lens TRUE; back at the empty text lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "tonemap", "aces", "", TRUE, "tonemap aces alone: lens TRUE; back at the empty text lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "gamma", 2, 1, TRUE, "gamma 2 alone: lens TRUE; back at 1 lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "vignette", 0.5, 0, TRUE, "vignette 0.5 alone: lens TRUE; back at 0 lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "bloom", 1, 0, TRUE, "bloom 1 alone: lens TRUE; back at 0 lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "aperture", 1, 0, TRUE, "aperture 1 alone: lens TRUE; back at 0 lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "bloomthreshold", 0.2, 1, FALSE, "bloomthreshold alone does not switch the lens on: lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "bloomradius", 1, 0.5, FALSE, "bloomradius alone does not switch the lens on: lens FALSE and the plain picture byte for byte")
+    Alone(world, eye, plain$, "focus", 2, 10, FALSE, "focus alone does not switch the lens on: lens FALSE and the plain picture byte for byte")
+
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 32, 32)
+    NumCheck(MaxDiff(stPath$, plain$), 100, "the largest difference between the plain picture and the one with exposure 0.5 is the 100 of its red")
+    SCENE.SET(eye, "exposure", 1)
+
+    ' a step that leaves a colour as it is
+    SCENE.SET(eye, "bloom", 1)
+    Shot(world, eye, 32, 32)
+    DIM withBloom$ AS STRING = stPath$
+    DIM worst AS INTEGER = MaxDiff(withBloom$, plain$)
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference: "; worst
+    Check(worst >= 0 ANDALSO worst <= 1, "bloom 1 on a picture with nothing above the threshold: every channel within 1 of the plain picture")
+    SCENE.SET(eye, "bloom", 10)
+    SCENE.SET(eye, "bloomradius", 1)
+    Shot(world, eye, 32, 32)
+    worst = MaxDiff(stPath$, plain$)
+    Check(worst >= 0 ANDALSO worst <= 1, "bloom 10 with bloomradius 1 on that picture: still within 1 of the plain picture")
+    SCENE.SET(eye, "bloom", 0)
+    SCENE.SET(eye, "aperture", 2)
+    SCENE.SET(eye, "focus", 5)
+    Shot(world, eye, 32, 32)
+    worst = MaxDiff(stPath$, plain$)
+    Check(worst >= 0 ANDALSO worst <= 1 ANDALSO LensOn(), "aperture 2 with the whole picture at the distance focus: within 1 of the plain picture")
+
+    ' a second camera of the other kind
+    DIM seer AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "aspect": 1})
+    Shot(world, seer, 32, 32)
+    Check(NOT LensOn() ANDALSO IsRgb(16, 16, matTint, 0), "a perspective camera at its start values: lens FALSE and the plane in its colour")
+    SCENE.SET(seer, "exposure", 0.5)
+    Shot(world, seer, 32, 32)
+    Check(LensOn() ANDALSO IsRgb(16, 16, halfTint, 2) ANDALSO IsRgb(2, 29, halfTint, 2), "a perspective camera with exposure 0.5: lens TRUE and [100, 50, 25] in the middle and near a corner")
+    Shot(world, FlatEye(), 32, 32)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "the lens belongs to the camera: another camera after it draws the plain picture, lens FALSE")
+ENDSUB
+
+' ---- exposure, tone mapping, gamma ----
+
+SUB Curves()
+    DIM world AS INTEGER = Flat("basic", matTint)
+    DIM eye AS INTEGER = FlatEye()
+    ' c = [0.7843, 0.3922, 0.1961]
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, halfTint, 2, "c * exposure: exposure 0.5 shows [200, 100, 50] as [100, 50, 25]")
+    Rgb(0, 0, halfTint, 2, "and the same in the corner of the picture")
+    SCENE.SET(eye, "exposure", 1.2)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [240, 120, 60], 2, "exposure 1.2 shows [240, 120, 60]")
+    SCENE.SET(eye, "exposure", 2)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [255, 200, 100], 2, "exposure 2 with the tone mapping of the start, min(c, 1): [255, 200, 100]")
+    SCENE.SET(eye, "exposure", 0)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [0, 0, 0], 1, "exposure 0 shows black")
+    SCENE.SET(eye, "exposure", 1)
+
+    SCENE.SET(eye, "tonemap", "reinhard")
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [112, 72, 42], 2, "reinhard, c / (1 + c): [200, 100, 50] shows as [112, 72, 42]")
+    SCENE.SET(eye, "tonemap", "aces")
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [191, 136, 75], 2, "aces, c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14): [200, 100, 50] shows as [191, 136, 75]")
+    SCENE.SET(eye, "exposure", 100)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [255, 255, 255], 1, "aces is cut to 0 to 1: with exposure 100 its value of 1.03 shows as 255 in all channels")
+    SCENE.SET(eye, "tonemap", "reinhard")
+    Shot(world, eye, 32, 32)
+    ' c = [78.4, 39.2, 19.6]: c / (1 + c) = [0.987, 0.975, 0.951]
+    Rgb(16, 16, [252, 249, 243], 2, "reinhard never reaches 1: with exposure 100 the plane shows [252, 249, 243]")
+    SCENE.SET(eye, "exposure", 1)
+    SCENE.SET(eye, "tonemap", "")
+
+    SCENE.SET(eye, "gamma", 2)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [226, 160, 113], 2, "c ^ (1 / gamma): gamma 2 shows [200, 100, 50] as its roots, [226, 160, 113]")
+    SCENE.SET(eye, "gamma", 0.5)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [157, 39, 10], 2, "gamma 0.5 shows the squares, [157, 39, 10]")
+
+    ' the order: exposure, tone mapping, gamma
+    SCENE.SET(eye, "exposure", 2)
+    SCENE.SET(eye, "tonemap", "reinhard")
+    SCENE.SET(eye, "gamma", 2)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [199, 169, 135], 2, "the steps in their order: exposure 2, then reinhard, then gamma 2 show [199, 169, 135]")
+
+    ' the background takes part like a surface
+    DIM empty AS INTEGER = SCENE.CREATE("scene", {"background": matTint})
+    DIM plainEye AS INTEGER = FlatEye()
+    SCENE.SET(plainEye, "exposure", 0.5)
+    Shot(empty, plainEye, 32, 32)
+    Rgb(16, 16, halfTint, 2, "the background takes part like a surface: [200, 100, 50] with exposure 0.5 is [100, 50, 25]")
+
+    ' a lit surface
+    world = Flat("lambert", matTint)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.5})
+    plainEye = FlatEye()
+    Shot(world, plainEye, 32, 32)
+    Rgb(16, 16, halfTint, 1, "a lambert plane under an ambient light of 0.5 shows [100, 50, 25] in the plain picture")
+    SCENE.SET(plainEye, "exposure", 2)
+    Shot(world, plainEye, 32, 32)
+    Rgb(16, 16, matTint, 2, "and [200, 100, 50] with exposure 2")
+ENDSUB
+
+' ---- colours above 255 and emissiveintensity ----
+
+SUB AboveWhite()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Flat("lambert", matTint)
+    DIM one AS INTEGER = AddNode(world, "ambient", {})
+    DIM two AS INTEGER = AddNode(world, "ambient", {})
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [255, 200, 100], 1, "two ambient lights of 1 on [200, 100, 50]: the plain picture cuts the red of 400 at 255 and shows [255, 200, 100]")
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, matTint, 2, "with the lens on a colour is not cut at 255 where the surface is drawn: exposure 0.5 brings [400, 200, 100] back to [200, 100, 50]")
+    SCENE.SET(eye, "exposure", 1)
+    SCENE.SET(eye, "tonemap", "reinhard")
+    Shot(world, eye, 32, 32)
+    ' c = [1.569, 0.784, 0.392]
+    Rgb(16, 16, [156, 112, 72], 2, "reinhard on [400, 200, 100] shows [156, 112, 72]")
+
+    ' emissive times emissiveintensity, in the plain picture
+    DIM kinds AS ARRAY = ["lambert", "phong", "standard"]
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM plainEye AS INTEGER = FlatEye()
+    DIM dimEye AS INTEGER = FlatEye()
+    SCENE.SET(dimEye, "exposure", 0.5)
+    FOR k = 0 TO 2
+        kindName$ = kinds[k]
+        world = Flat(kindName$, [0, 0, 0])
+        SCENE.SET(stPaint, "emissive", matTint)
+        Shot(world, plainEye, 32, 32)
+        Rgb(16, 16, matTint, 1, kindName$ + ": a black surface without light shows its emissive, [200, 100, 50], with emissiveintensity 1")
+        SCENE.SET(stPaint, "emissiveintensity", 0.5)
+        Shot(world, plainEye, 32, 32)
+        Rgb(16, 16, halfTint, 1, kindName$ + ": emissive times emissiveintensity 0.5 is [100, 50, 25]")
+        SCENE.SET(stPaint, "emissiveintensity", 2)
+        Shot(world, plainEye, 32, 32)
+        Rgb(16, 16, [255, 200, 100], 1, kindName$ + ": with emissiveintensity 2 the plain picture shows [255, 200, 100], a part above 255 is 255")
+        Shot(world, dimEye, 32, 32)
+        Rgb(16, 16, matTint, 2, kindName$ + ": with the lens on the surface keeps emissive times emissiveintensity above 255: exposure 0.5 shows [200, 100, 50]")
+    NEXT k
+    SCENE.SET(stPaint, "emissiveintensity", 0)
+    Shot(world, plainEye, 32, 32)
+    Rgb(16, 16, [0, 0, 0], 1, "emissiveintensity 0 leaves a black surface black")
+
+    ' emissive beside light
+    world = Flat("lambert", [100, 100, 100])
+    SCENE.SET(stPaint, "emissive", [50, 100, 150])
+    SCENE.SET(stPaint, "emissiveintensity", 2)
+    one = AddNode(world, "ambient", {"intensity": 2})
+    Shot(world, dimEye, 32, 32)
+    ' [200, 200, 200] from the light plus [100, 200, 300], halved
+    Rgb(16, 16, [150, 200, 250], 2, "what its lights and its emissive times emissiveintensity add up to: [300, 400, 500] with exposure 0.5 is [150, 200, 250]")
+
+    ' a half see-through mesh over a surface brighter than 255
+    world = Flat("lambert", [0, 0, 0])
+    SCENE.SET(stPaint, "emissive", [200, 200, 200])
+    SCENE.SET(stPaint, "emissiveintensity", 2)
+    DIM veil AS INTEGER = SCENE.CREATE("basic", {"color": [0, 0, 0], "transparent": TRUE, "opacity": 0.5})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": veil, "position": [0, 0, 1]}))
+    Shot(world, plainEye, 32, 32)
+    DIM plainRed AS INTEGER = Part(16, 16, 0)
+    Check(plainRed = 127 ORELSE plainRed = 128, "without the lens a black mesh of opacity 0.5 over a surface of 400 shows half of the 255 it was cut to: 127 or 128")
+    Shot(world, dimEye, 32, 32)
+    Rgb(16, 16, [100, 100, 100], 2, "with the lens on it shows more of the brighter surface: half of 400, times exposure 0.5, is 100 (64 if the surface were cut first)")
+    DIM softEye AS INTEGER = FlatEye()
+    SCENE.SET(softEye, "vignette", 0.01)
+    Shot(world, softEye, 32, 32)
+    Rgb(16, 16, [200, 200, 200], 2, "with the lens on by a vignette of 0.01 the middle shows half of 400, 200, where the plain picture shows 128")
+ENDSUB
+
+' ---- vignette ----
+
+SUB GreyAt(cx AS INTEGER, ry AS INTEGER, want AS INTEGER, label$)
+    Rgb(cx, ry, [want, want, want], 2, label$)
+ENDSUB
+
+SUB Vignettes()
+    DIM world AS INTEGER = Flat("basic", [200, 200, 200])
+    DIM eye AS INTEGER = FlatEye()
+    SCENE.SET(eye, "vignette", 0.5)
+    Shot(world, eye, 32, 32)
+    GreyAt(16, 16, 200, "vignette 0.5: the middle of the picture is unchanged, 200")
+    GreyAt(15, 15, 200, "the pixel on the other side of the middle is 200 as well")
+    ' r * r of the corner pixel is 480.5 / 512
+    GreyAt(0, 0, 106, "the corner pixel, at 0.969 of the way to the corner, shows 200 * (1 - 0.5 * 0.938) = 106")
+    GreyAt(31, 31, 106, "the opposite corner pixel shows 106 too")
+    GreyAt(31, 0, 106, "and the corner at the top right")
+    GreyAt(8, 16, 189, "halfway to the left edge r * r is 0.110: 189")
+    GreyAt(8, 8, 178, "halfway to the corner r * r is 0.220: 178")
+    SCENE.SET(eye, "vignette", 1)
+    Shot(world, eye, 32, 32)
+    GreyAt(0, 0, 12, "vignette 1: the corner pixel is nearly black, 200 * (1 - 0.938) = 12")
+    GreyAt(16, 16, 200, "vignette 1: the middle is still 200")
+
+    ' a wide picture: the corner is 32 pixels to the side and 8 up
+    SCENE.SET(eye, "vignette", 0.5)
+    Shot(world, eye, 64, 16)
+    GreyAt(32, 8, 200, "a wide picture of 64 x 16: the middle is 200")
+    GreyAt(0, 0, 104, "wide: the corner pixel shows 104")
+    GreyAt(63, 15, 104, "wide: the opposite corner pixel shows 104")
+    GreyAt(0, 8, 109, "wide: the middle of the left edge is nearly as far as the corner, 109")
+    GreyAt(32, 0, 195, "wide: the middle of the top edge is near the middle of the picture, 195")
+    GreyAt(16, 8, 178, "wide: halfway to the left edge r * r is 0.221: 178")
+
+    ' a tall picture
+    Shot(world, eye, 16, 64)
+    GreyAt(8, 32, 200, "a tall picture of 16 x 64: the middle is 200")
+    GreyAt(0, 0, 104, "tall: the corner pixel shows 104")
+    GreyAt(8, 0, 109, "tall: the middle of the top edge is nearly as far as the corner, 109")
+    GreyAt(0, 32, 195, "tall: the middle of the left edge is near the middle of the picture, 195")
+
+    ' after the other steps
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 32, 32)
+    GreyAt(16, 16, 100, "the vignette comes after exposure: the middle is 100")
+    GreyAt(0, 0, 53, "and the corner pixel 100 * 0.531 = 53")
+ENDSUB
+
+' ---- bloom ----
+
+' A square of 0.5 around the origin on a background of [20, 20, 20]: in a
+' picture of 64 x 64 it covers the pixels 24 to 39. Its lambert material is
+' black with the given emissive times 1.5 and is kept in stPaint.
+FUNC GlowStage(tint AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [20, 20, 20]})
+    stPaint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": tint, "emissiveintensity": 1.5})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.5, "height": 0.5}), "material": stPaint}))
+    RETURN world
+ENDFUNC
+
+' How much a channel of the pixel cx in row 32 is above the background's 20.
+FUNC Gain(cx AS INTEGER, channel AS INTEGER) AS INTEGER
+    RETURN Part(cx, 32, channel) - 20
+ENDFUNC
+
+' How many pixels right of the square in row 32 are at least 2 above the background.
+FUNC Reach(channel AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR cx = 40 TO 63
+        IF Gain(cx, channel) >= 2 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+' The glow never grows by more than 1 from a pixel to the next one outwards.
+FUNC FallsOff(channel AS INTEGER) AS BOOLEAN
+    DIM cx AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR cx = 40 TO 62
+        IF Part(cx + 1, 32, channel) > Part(cx, 32, channel) + 1 THEN ok = FALSE
+    NEXT cx
+    RETURN ok
+ENDFUNC
+
+SUB Blooms()
+    ' emissive [250, 125, 0] times 1.5 is c = [1.47, 0.735, 0]; above the
+    ' threshold 1 that is [0.47, 0.235, 0], at most 60 of 255 beside an edge
+    DIM world AS INTEGER = GlowStage([250, 125, 0])
+    DIM eye AS INTEGER = FlatEye()
+    Shot(world, eye, 64, 64)
+    DIM plain$ AS STRING = stPath$
+    Check(IsRgb(32, 32, [255, 188, 0], 1) ANDALSO IsRgb(40, 32, [20, 20, 20], 0) ANDALSO IsRgb(23, 32, [20, 20, 20], 0), "the plain picture: the square shows [255, 188, 0], the pixels beside it the background [20, 20, 20]")
+
+    SCENE.SET(eye, "bloom", 1)
+    Shot(world, eye, 64, 64)
+    DIM nearGain AS INTEGER = Gain(40, 0)
+    DIM nearGreen AS INTEGER = Gain(40, 1)
+    DIM reachHalf AS INTEGER = Reach(0)
+    IF nearGain < 3 THEN PRINT "  red beside the square: "; Part(40, 32, 0)
+    Check(nearGain >= 3, "bloom 1: the pixel beside the bright square is brighter than in the plain picture")
+    Check(Gain(23, 0) >= 3 ANDALSO Part(32, 22, 0) - 20 >= 3 ANDALSO Part(32, 41, 0) - 20 >= 3, "the glow lies on all four sides of the square")
+    Check(FallsOff(0) ANDALSO Gain(40, 0) > Gain(63, 0), "around a bright pixel the glow grows weaker with the distance: red falls from the square to the edge of the picture")
+    Check(Part(32, 32, 0) >= 254, "the square itself stays at 255 in red")
+    IF NOT (nearGain <= 62 ANDALSO nearGreen >= 1) THEN PRINT "  gains red, green, blue: "; nearGain; " "; nearGreen; " "; Gain(40, 2)
+    Check(nearGain <= 62, "the part above the threshold is blurred, not made stronger: beside a straight edge the glow is at most half of 0.47, 60 of 255")
+    Check(nearGreen >= 1 ANDALSO nearGain >= 1.5 * nearGreen - 2 ANDALSO nearGain <= 2.5 * nearGreen + 2 ANDALSO ABS(Gain(40, 2)) <= 1, "the glow has the colour of the part above the threshold, [0.47, 0.235, 0]: red about twice green, no blue")
+    Check(LensOn(), "a drawing with bloom went through the lens: lens TRUE")
+
+    SCENE.SET(eye, "bloom", 2)
+    Shot(world, eye, 64, 64)
+    IF ABS(Gain(40, 0) - 2 * nearGain) > 3 THEN PRINT "  red gain with bloom 1: "; nearGain; " with 2: "; Gain(40, 0)
+    Check(Gain(40, 0) > nearGain ANDALSO ABS(Gain(40, 0) - 2 * nearGain) <= 3, "the blurred parts are added times bloom: bloom 2 gives twice the glow of bloom 1 beside the square")
+    SCENE.SET(eye, "bloom", 1)
+
+    SCENE.SET(eye, "bloomradius", 1)
+    Shot(world, eye, 64, 64)
+    DIM reachWide AS INTEGER = Reach(0)
+    SCENE.SET(eye, "bloomradius", 0)
+    Shot(world, eye, 64, 64)
+    DIM reachTight AS INTEGER = Reach(0)
+    IF NOT (reachWide > reachTight) THEN PRINT "  reach with bloomradius 0: "; reachTight; " 0.5: "; reachHalf; " 1: "; reachWide
+    Check(reachWide > reachTight, "the parts are blurred the wider the larger bloomradius: with 1 the glow reaches over more pixels than with 0")
+    Check(reachHalf >= reachTight ANDALSO reachHalf <= reachWide, "and with 0.5 not less far than with 0 and not farther than with 1")
+    SCENE.SET(eye, "bloomradius", 0.5)
+
+    SCENE.SET(eye, "bloomthreshold", 1.2)
+    Shot(world, eye, 64, 64)
+    Check(Gain(40, 0) >= 1 ANDALSO Gain(40, 0) < nearGain, "a higher threshold leaves less to glow: with bloomthreshold 1.2 the pixel beside the square is less bright than with 1")
+    SCENE.SET(eye, "bloomthreshold", 2)
+    Shot(world, eye, 64, 64)
+    DIM worst AS INTEGER = MaxDiff(stPath$, plain$)
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference: "; worst
+    Check(worst >= 0 ANDALSO worst <= 1, "a picture without a pixel above the threshold does not change: with bloomthreshold 2 above the square's 1.47 every channel is within 1 of the plain picture")
+    SCENE.SET(eye, "bloomthreshold", 1)
+
+    ' the colour of the glow follows the square
+    SCENE.SET(stPaint, "emissive", [0, 125, 250])
+    Shot(world, eye, 64, 64)
+    Check(Gain(40, 2) >= 3 ANDALSO Gain(40, 1) >= 1 ANDALSO Gain(40, 2) >= 1.5 * Gain(40, 1) - 2 ANDALSO ABS(Gain(40, 0)) <= 1, "the colour of the glow follows the square: a square of [0, 125, 250] glows blue about twice green, no red")
+    SCENE.SET(stPaint, "emissive", [200, 200, 200])
+    SCENE.SET(stPaint, "emissiveintensity", 1)
+    Shot(world, eye, 64, 64)
+    Check(Gain(40, 0) <= 1 ANDALSO Gain(40, 1) <= 1 ANDALSO Gain(40, 2) <= 1 ANDALSO IsRgb(32, 32, [200, 200, 200], 1), "a square of [200, 200, 200], below the threshold, does not glow and stays [200, 200, 200]")
+
+    ' bloom before exposure
+    SCENE.SET(stPaint, "emissive", [250, 125, 0])
+    SCENE.SET(stPaint, "emissiveintensity", 1.5)
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 64, 64)
+    IF ABS(2 * (Part(40, 32, 0) - 10) - nearGain) > 3 THEN PRINT "  red beside the square with exposure 0.5: "; Part(40, 32, 0)
+    Check(ABS(2 * (Part(40, 32, 0) - 10) - nearGain) <= 3, "bloom comes before exposure: with exposure 0.5 the glow beside the square and the background under it are both halved")
+ENDSUB
+
+' ---- depth of field ----
+
+' Three white stripes on a background of [0, 0, 100], seen from z 5: one at
+' the distance 4, one at 8 and one at 2. Their materials are basic.
+FUNC StripeStage(farX AS DOUBLE, farWidth AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    DIM white AS INTEGER = SCENE.CREATE("basic")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": white, "position": [0, 0, 1]}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": farWidth, "height": 8}), "material": white, "position": [farX, 0, -3]}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": white, "position": [0.6, 0, 3]}))
+    RETURN world
+ENDFUNC
+
+' How many pixels of row 80 from fromCx to toCx have a red that is neither
+' the background's 0 nor the stripe's 255, give or take 8.
+FUNC InBetween(fromCx AS INTEGER, toCx AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS INTEGER
+    FOR cx = fromCx TO toCx
+        v = Part(cx, 80, 0)
+        IF v > 8 ANDALSO v < 247 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+SUB Depths()
+    ' orthographic, 160 x 160: the stripe at 4 covers the pixels 68 to 91,
+    ' the one at 8 the pixels 20 to 43, the one at 2 the pixels 116 to 139.
+    ' 2 percent of the height is 3.2 pixels.
+    DIM world AS INTEGER = StripeStage(-0.6, 0.3)
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4})
+    Shot(world, eye, 160, 160)
+    Check(InBetween(0, 159) = 0 ANDALSO Part(68, 80, 0) = 255 ANDALSO Part(67, 80, 0) = 0 ANDALSO Part(20, 80, 0) = 255 ANDALSO Part(19, 80, 0) = 0 ANDALSO Part(139, 80, 0) = 255 ANDALSO Part(140, 80, 0) = 0, "the plain picture has the three stripes with hard edges where the test expects them")
+
+    SCENE.SET(eye, "aperture", 1)
+    Shot(world, eye, 160, 160)
+    DIM farOne AS INTEGER = InBetween(8, 56)
+    DIM nearOne AS INTEGER = InBetween(104, 152)
+    Check(LensOn() ANDALSO InBetween(60, 100) <= 2, "aperture 1: what lies at the distance focus stays sharp, at most one in-between pixel at each edge of the stripe at 4")
+
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160, 160)
+    DIM farFour AS INTEGER = InBetween(8, 56)
+    DIM nearFour AS INTEGER = InBetween(104, 152)
+    DIM sharpFour AS INTEGER = InBetween(60, 100)
+    IF NOT (sharpFour <= 2 ANDALSO farFour >= 4 ANDALSO nearFour >= 4) THEN PRINT "  in-between pixels at 4, 8 and 2: "; sharpFour; " "; farFour; " "; nearFour
+    Check(sharpFour <= 2, "aperture 4: the stripe at the distance focus keeps a hard edge")
+    Check(farFour >= 4, "aperture 4: the stripe farther than focus, at 8, gets a soft edge")
+    Check(nearFour >= 4, "aperture 4: the stripe nearer than focus, at 2, gets a soft edge")
+    IF NOT (farFour > farOne ANDALSO nearFour > nearOne) THEN PRINT "  in-between pixels with aperture 1: "; farOne; " "; nearOne; " with 4: "; farFour; " "; nearFour
+    Check(farFour > farOne, "the edge is wider with a larger aperture: the stripe at 8 has more in-between pixels with aperture 4 (radius 3.2 pixels) than with 1 (0.8)")
+    Check(nearFour > nearOne, "and the stripe at 2 more with aperture 4 (3.2 pixels) than with 1 (1.6)")
+    Check(IsRgb(67, 80, [0, 0, 100], 2) ANDALSO IsRgb(92, 80, [0, 0, 100], 2), "a sharp surface does not spread into a blurred one behind it: the pixels just outside the stripe at focus show the background's colour")
+    Check(IsRgb(80, 80, [255, 255, 255], 1) ANDALSO IsRgb(0, 80, [0, 0, 100], 1), "the middle of the sharp stripe is white and the background far from every stripe is [0, 0, 100]")
+    Check(IsRgb(32, 80, [255, 255, 255], 2) ANDALSO IsRgb(128, 80, [255, 255, 255], 2), "the middle of each blurred stripe, 12 pixels from its edges, is still white")
+
+    SCENE.SET(eye, "aperture", 100)
+    Shot(world, eye, 160, 160)
+    DIM farFull AS INTEGER = InBetween(8, 56)
+    DIM pure AS BOOLEAN = Part(14, 80, 0) <= 2 ANDALSO Part(26, 80, 0) >= 253 ANDALSO Part(37, 80, 0) >= 253 ANDALSO Part(49, 80, 0) <= 2
+    pure = pure ANDALSO Part(110, 80, 0) <= 2 ANDALSO Part(122, 80, 0) >= 253 ANDALSO Part(133, 80, 0) >= 253 ANDALSO Part(145, 80, 0) <= 2
+    IF NOT pure THEN PRINT "  red at 14, 26, 37, 49: "; Part(14, 80, 0); " "; Part(26, 80, 0); " "; Part(37, 80, 0); " "; Part(49, 80, 0); " at 110, 122, 133, 145: "; Part(110, 80, 0); " "; Part(122, 80, 0); " "; Part(133, 80, 0); " "; Part(145, 80, 0)
+    Check(pure, "the disc is never wider than 2 percent of the height: with aperture 100 the pixels 5.5 pixels outside and inside the edges of the blurred stripes are pure background and pure white")
+    IF ABS(farFull - farFour) > 1 THEN PRINT "  in-between pixels with aperture 4: "; farFour; " with 100: "; farFull
+    Check(ABS(farFull - farFour) <= 1, "aperture 4 and 100 give the stripe at 8 the same edge: both radii are held at 0.02 of the height")
+    Check(InBetween(60, 100) <= 2, "with aperture 100 the stripe at the distance focus still keeps a hard edge")
+
+    SCENE.SET(eye, "aperture", 4)
+    SCENE.SET(eye, "focus", 8)
+    Shot(world, eye, 160, 160)
+    Check(InBetween(8, 56) <= 2 ANDALSO InBetween(60, 100) >= 4, "focus 8: now the stripe at 8 keeps a hard edge and the one at 4 gets a soft one")
+
+    ' the same with a perspective camera: fov 50, the stripe at 4 lies around
+    ' the pixels 74 to 86, the one at 8 (0.6 wide at x -2.7) around 16 to 28,
+    ' the one at 2 around 119 to 144
+    world = StripeStage(-2.7, 0.6)
+    DIM seer AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "aspect": 1, "far": 20, "focus": 4})
+    Shot(world, seer, 160, 160)
+    Check(InBetween(0, 159) = 0 ANDALSO Part(80, 80, 0) = 255 ANDALSO Part(22, 80, 0) = 255 ANDALSO Part(131, 80, 0) = 255 ANDALSO Part(50, 80, 0) = 0 ANDALSO Part(100, 80, 0) = 0, "perspective: the plain picture has the three stripes with hard edges")
+    SCENE.SET(seer, "aperture", 4)
+    Shot(world, seer, 160, 160)
+    IF NOT (InBetween(60, 100) <= 2 ANDALSO InBetween(4, 40) >= 4 ANDALSO InBetween(105, 158) >= 4) THEN PRINT "  in-between pixels at 4, 8 and 2: "; InBetween(60, 100); " "; InBetween(4, 40); " "; InBetween(105, 158)
+    Check(LensOn() ANDALSO InBetween(60, 100) <= 2, "perspective, aperture 4: the stripe at the distance focus keeps a hard edge")
+    Check(InBetween(4, 40) >= 4 ANDALSO InBetween(105, 158) >= 4, "perspective, aperture 4: the stripes at 8 and at 2 get a soft edge")
+    Check(Part(8, 80, 0) <= 2 ANDALSO Part(36, 80, 0) <= 2 ANDALSO Part(111, 80, 0) <= 2 ANDALSO Part(152, 80, 0) <= 2, "perspective: 7 pixels outside the edges of the blurred stripes the picture is pure background, the disc is at most 3.2 pixels")
+ENDSUB
+
+' ---- depth of field and see-through meshes ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' A white RGBA picture of 2 x 1 pixels with the two alphas.
+FUNC WriteAlphaPair$(fileName$, alphaLeft AS INTEGER, alphaRight AS INTEGER) AS STRING
+    DIM raw$ AS STRING = CHR$(0) + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(alphaLeft) + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(alphaRight)
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 1, 8, 6, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' How many pixels of row 80 from fromCx to toCx have a red between the
+' background's 0 and the stripe's red, more than 8 away from both.
+FUNC Between(fromCx AS INTEGER, toCx AS INTEGER, stripeRed AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS INTEGER
+    FOR cx = fromCx TO toCx
+        v = Part(cx, 80, 0)
+        IF v > 8 ANDALSO v < stripeRed - 8 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+SUB SeeThroughDepths()
+    ' orthographic, 160 x 160, background [0, 0, 100], far 20, focus 4: a
+    ' white see-through stripe 0.3 wide at the distance 4, pixels 68 to 91
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    DIM veil AS INTEGER = SCENE.CREATE("basic", {"transparent": TRUE, "opacity": 0.8})
+    DIM stripe AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": veil, "position": [0, 0, 1]})
+    SCENE.ADD(world, stripe)
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4})
+    Shot(world, eye, 160, 160)
+    Check(ABS(Part(80, 80, 0) - 204) <= 1 ANDALSO Part(67, 80, 0) = 0 ANDALSO Part(92, 80, 0) = 0 ANDALSO Between(0, 159, 204) = 0, "the plain picture: a white stripe of opacity 0.8 shows red 204 with hard edges")
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 204) > 2 THEN PRINT "  in-between pixels with opacity 0.8: "; Between(60, 100, 204)
+    Check(LensOn() ANDALSO Between(60, 100, 204) <= 2, "a see-through mesh counts for d where its opacity is 0.5 or more: with opacity 0.8 at the distance focus the stripe keeps a hard edge")
+    Check(ABS(Part(80, 80, 0) - 204) <= 2, "and its middle still shows red 204")
+    SCENE.SET(veil, "opacity", 0.5)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 128) > 2 THEN PRINT "  in-between pixels with opacity 0.5: "; Between(60, 100, 128)
+    Check(Between(60, 100, 128) <= 2 ANDALSO ABS(Part(80, 80, 0) - 128) <= 2, "0.5 or more: with opacity 0.5 the stripe still counts and keeps a hard edge")
+    SCENE.SET(veil, "opacity", 0.3)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 77) < 4 THEN PRINT "  in-between pixels with opacity 0.3: "; Between(60, 100, 77)
+    Check(Between(60, 100, 77) >= 4, "where it is less, d is that of what lies behind it: with opacity 0.3 the edge of the stripe is soft like the far background behind it")
+    Check(ABS(Part(80, 80, 0) - 77) <= 2, "and the middle of the stripe, 12 pixels from its edges, still shows red 77")
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160, 160)
+    Check(Between(0, 159, 77) = 0, "without an aperture the stripe of opacity 0.3 has hard edges")
+
+    ' far from focus: at the distance 8, where an opaque stripe is blurred by 3.2 pixels
+    SCENE.SET(eye, "aperture", 4)
+    SCENE.SET(veil, "opacity", 0.8)
+    SCENE.SET(stripe, "position", [0, 0, -3])
+    Shot(world, eye, 160, 160)
+    DIM seeThrough AS INTEGER = Between(60, 100, 204)
+    SCENE.SET(veil, "transparent", FALSE)
+    Shot(world, eye, 160, 160)
+    DIM solid AS INTEGER = Between(60, 100, 255)
+    IF NOT (seeThrough >= 4 ANDALSO solid >= 4) THEN PRINT "  in-between pixels at the distance 8: see-through "; seeThrough; " opaque "; solid
+    Check(seeThrough >= 4, "a see-through mesh with opacity 0.8 far from focus, at 8, is blurred: its edge is soft")
+    Check(solid >= 4 ANDALSO ABS(seeThrough - solid) <= 2, "like an opaque one there: both edges are as wide, give or take a pixel each")
+
+    ' the alpha of a map: the left half of the stripe 255, the right half 60
+    DIM pairFile$ AS STRING = WriteAlphaPair$("alpha_pair.png", 255, 60)
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest", "mipmaps": FALSE})
+    world = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    veil = SCENE.CREATE("basic", {"transparent": TRUE, "map": tex})
+    ' 0.6 wide: the pixels 56 to 79 have alpha 1, the pixels 80 to 103 alpha 0.235
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.6, "height": 8}), "material": veil, "position": [0, 0, 1]}))
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160, 160)
+    Check(Part(68, 80, 0) = 255 ANDALSO ABS(Part(92, 80, 0) - 60) <= 1 ANDALSO Part(55, 80, 0) = 0 ANDALSO Part(104, 80, 0) = 0 ANDALSO Part(79, 80, 0) = 255 ANDALSO ABS(Part(80, 80, 0) - 60) <= 1, "the plain picture: the half with alpha 255 shows red 255, the half with alpha 60 red 60, with hard edges")
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160, 160)
+    IF NOT (Between(46, 66, 255) <= 1 ANDALSO Between(94, 114, 60) >= 3) THEN PRINT "  in-between pixels at the edge of the half with alpha 255: "; Between(46, 66, 255); " with alpha 60: "; Between(94, 114, 60)
+    Check(Between(46, 66, 255) <= 1, "opacity times the alpha of its map: where the alpha is 255 the stripe counts for d, its outer edge at the distance focus is hard")
+    Check(Between(94, 114, 60) >= 3, "where the alpha is 60, less than 0.5, d is that of the background behind it: that outer edge is soft")
+    Check(Part(64, 80, 0) >= 253 ANDALSO ABS(Part(92, 80, 0) - 60) <= 2, "8 pixels inside its edge the opaque half is white, and the middle of the faint half still shows red 60")
+ENDSUB
+
+' ---- debug views, SCENE.SHEET and the counters ----
+
+SUB ViewsAndCounters()
+    DIM world AS INTEGER = Flat("lambert", matTint)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {})
+    DIM plainEye AS INTEGER = FlatEye()
+    DIM lensEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "exposure": 0.5, "tonemap": "aces", "gamma": 2, "vignette": 0.5, "bloom": 1, "bloomthreshold": 0.2, "aperture": 2, "focus": 3})
+    Shot(world, plainEye, 32, 32)
+    DIM calls AS DOUBLE = StatNum("draw_calls")
+    DIM tris AS DOUBLE = StatNum("triangles")
+    DIM progs AS DOUBLE = StatNum("programs")
+    Shot(world, lensEye, 32, 32)
+    Check(LensOn(), "a drawing with every step on: lens TRUE")
+    Check(StatNum("draw_calls") = calls ANDALSO StatNum("triangles") = tris, "the steps are not counted in draw_calls and triangles: both are as in the plain drawing")
+    NumCheck(StatNum("programs"), progs, "the steps are not counted in programs")
+    NumCheck(calls, 1, "the plain drawing has one draw call")
+
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    DIM withLens$ AS STRING
+    DIM without$ AS STRING
+    DIM lensOff AS BOOLEAN
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        Shot(world, lensEye, 32, 32)
+        withLens$ = NextShot$()
+        SCENE.SNAPSHOT(world, lensEye, withLens$, 32, 32, viewName$)
+        lensOff = NOT LensOn()
+        without$ = NextShot$()
+        SCENE.SNAPSHOT(world, plainEye, without$, 32, 32, viewName$)
+        Check(lensOff ANDALSO SameBytes(withLens$, without$), "the debug view " + viewName$ + " draws without the lens: lens FALSE and the picture of a camera without lens, byte for byte")
+    NEXT v
+    Shot(world, lensEye, 32, 32)
+    withLens$ = NextShot$()
+    SCENE.SNAPSHOT(world, lensEye, withLens$, 32, 32, "")
+    Check(LensOn() ANDALSO SameBytes(withLens$, stPath$), "the view of the materials given as the empty text goes through the lens like a snapshot without a view")
+
+    Shot(world, lensEye, 32, 32)
+    DIM sheet$ AS STRING = NextShot$()
+    SCENE.SHEET(world, sheet$, 16)
+    Check(NOT LensOn(), "SCENE.SHEET, which has no camera, draws without the lens: lens FALSE after it")
+    Shot(world, plainEye, 32, 32)
+    DIM again$ AS STRING = NextShot$()
+    SCENE.SHEET(world, again$, 16)
+    Check(SameBytes(sheet$, again$), "the sheet after a drawing with the lens is byte for byte the sheet after a plain drawing")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC LensIs(cam AS INTEGER, exposure AS DOUBLE, curve$, gamma AS DOUBLE, vignette AS DOUBLE, bloom AS DOUBLE, threshold AS DOUBLE, radius AS DOUBLE, aperture AS DOUBLE, focus AS DOUBLE) AS BOOLEAN
+    IF cam = 0 THEN RETURN FALSE
+    DIM good AS INTEGER = NumIs(cam, "exposure", exposure) + NumIs(cam, "gamma", gamma) + NumIs(cam, "vignette", vignette) + NumIs(cam, "bloom", bloom) + NumIs(cam, "bloomthreshold", threshold) + NumIs(cam, "bloomradius", radius) + NumIs(cam, "aperture", aperture) + NumIs(cam, "focus", focus)
+    IF GetText$(cam, "tonemap") <> curve$ THEN PRINT "  tonemap got: "; GetText$(cam, "tonemap"); " want: "; curve$
+    RETURN good = 8 ANDALSO GetText$(cam, "tonemap") = curve$
+ENDFUNC
+
+' The lens properties and emissiveintensity below top are the ones Kept gave its tree.
+FUNC KeptAll(top AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = LensIs(FindIn(top, "seer"), 2.5, "aces", 2.25, 0.25, 1.5, 0.75, 0.125, 3.5, 6)
+    ok = LensIs(FindIn(top, "flat"), 0.5, "reinhard", 0.5, 1, 10, 0, 1, 100, 0.25) ANDALSO ok
+    ok = LensIs(FindIn(top, "bare"), 1, "", 1, 0, 0, 1, 0.5, 0, 10) ANDALSO ok
+    DIM body AS INTEGER = FindIn(top, "body")
+    IF body = 0 THEN RETURN FALSE
+    DIM paint AS INTEGER = CINT(SCENE.GET(body, "material"))
+    RETURN NumIs(paint, "emissiveintensity", 2.5) = 1 ANDALSO ok
+ENDFUNC
+
+SUB Kept()
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM seer AS INTEGER = AddNode(top, "perspective", {"name": "seer", "exposure": 2.5, "tonemap": "aces", "gamma": 2.25, "vignette": 0.25, "bloom": 1.5, "bloomthreshold": 0.75, "bloomradius": 0.125, "aperture": 3.5, "focus": 6})
+    DIM ortho AS INTEGER =AddNode(top, "orthographic", {"name": "flat", "exposure": 0.5, "tonemap": "reinhard", "gamma": 0.5, "vignette": 1, "bloom": 10, "bloomthreshold": 0, "bloomradius": 1, "aperture": 100, "focus": 0.25})
+    DIM bare AS INTEGER = AddNode(top, "perspective", {"name": "bare"})
+    DIM body AS INTEGER = AddNode(top, "mesh", {"name": "body", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("standard", {"emissive": [10, 20, 30], "emissiveintensity": 2.5})})
+    Check(KeptAll(top), "the tree of these checks reads back the lens properties and the emissiveintensity it was made with")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(top))
+    Check(twin <> top ANDALSO KeptAll(twin), "SCENE.CLONE copies the nine lens properties of a perspective and an orthographic camera")
+    DIM twinSeer AS INTEGER = FindIn(twin, "seer")
+    SCENE.SET(twinSeer, "exposure", 9)
+    NumCheck(GetNum(seer, "exposure"), 2.5, "writing exposure of the copy leaves the original as it was")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM names AS ARRAY = ["exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold", "bloomradius", "aperture", "focus", "emissiveintensity"]
+    DIM i AS INTEGER
+    DIM oneName$ AS STRING
+    DIM named AS INTEGER = 0
+    FOR i = 0 TO 9
+        oneName$ = names[i]
+        IF INSTR(text$, CHR$(34) + oneName$ + CHR$(34)) >= 0 THEN
+            named = named + 1
+        ELSE
+            PRINT "  not in the file: "; oneName$
+        ENDIF
+    NEXT i
+    NumCheck(named, 10, "the prefab SCENE.SAVE writes names the nine lens properties and emissiveintensity")
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> top ANDALSO KeptAll(again), "SCENE.LOAD of the prefab makes the cameras with their lens and the material with its emissiveintensity again")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(top, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    Check(fromModel <> top ANDALSO KeptAll(fromModel), "the lens properties are saved also into a glTF file: a tree loaded from a .glb has them, and the emissiveintensity of its material")
+ENDSUB
+
+' ---- GL.STATE around a SCENE.RENDER with the lens ----
+
+SUB StateInWindow()
+    TRY
+        DIM world AS INTEGER = GlowStage([250, 125, 0])
+        DIM back AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 1}), "material": SCENE.CREATE("basic", {"color": matTint}), "position": [0.5, 0.5, -3]})
+        DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "exposure": 0.8, "tonemap": "aces", "gamma": 2.2, "vignette": 0.5, "bloom": 1, "aperture": 4, "focus": 5})
+        GL.VIEWPORT(3, 4, 50, 40)
+        GL.CLEAR(7, 8, 9, 10)
+        GL.ENABLE("BLEND")
+        DIM stateA AS MAP = GL.STATE()
+        DIM before$ AS STRING = JSON.STRINGIFY$(stateA)
+        SCENE.RENDER(world, eye)
+        DIM stateB AS MAP = GL.STATE()
+        DIM after$ AS STRING = JSON.STRINGIFY$(stateB)
+        IF after$ <> before$ THEN
+            PRINT "  before: "; before$
+            PRINT "  after:  "; after$
+        ENDIF
+        Check(after$ = before$, "GL.STATE is after a SCENE.RENDER with every step of the lens on as it was before it, the viewport and the framebuffer included")
+        Check(LensOn() ANDALSO StatNum("draw_calls") = 2, "that SCENE.RENDER went through the lens with its two meshes drawn")
+        DIM shot$ AS STRING = NextShot$()
+        GL.SAVE_SCREENSHOT(PATH.ABS$(shot$))
+        DIM ok AS BOOLEAN = LoadPicture(shot$)
+        DIM midRed AS INTEGER = Part(INT(picW / 2), INT(picH / 2), 0)
+        DIM edgeRed AS INTEGER = Part(2, 2, 0)
+        IF NOT (midRed >= 200 ANDALSO edgeRed >= 0 ANDALSO edgeRed < 150) THEN PRINT "  red in the middle: "; midRed; " in the corner: "; edgeRed
+        Check(picW >= 64 ANDALSO midRed >= 200 ANDALSO edgeRed >= 0 ANDALSO edgeRed < 150, "the window shows the finished picture: the bright square in the middle, the dark background in the corner")
+        GL.DISABLE("BLEND")
+        GL.DISABLE("DEPTH_TEST")
+        GL.ENABLE("CULL_FACE")
+        stateA = GL.STATE()
+        before$ = JSON.STRINGIFY$(stateA)
+        SCENE.RENDER(world, eye)
+        SCENE.SNAPSHOT(world, eye, NextShot$(), 32, 32)
+        stateB = GL.STATE()
+        Check(JSON.STRINGIFY$(stateB) = before$, "with the depth test off and cull face on, SCENE.RENDER and SCENE.SNAPSHOT with the lens leave GL.STATE as it was")
+        SCENE.SET(eye, "exposure", 1)
+        SCENE.SET(eye, "tonemap", "")
+        SCENE.SET(eye, "gamma", 1)
+        SCENE.SET(eye, "vignette", 0)
+        SCENE.SET(eye, "bloom", 0)
+        SCENE.SET(eye, "aperture", 0)
+        SCENE.RENDER(world, eye)
+        stateB = GL.STATE()
+        Check(NOT LensOn() ANDALSO JSON.STRINGIFY$(stateB) = before$, "a SCENE.RENDER with the lens off after one with it on: lens FALSE and GL.STATE as it was")
+    CATCH
+        Broke("The part on GL.STATE around a drawing with the lens", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB StateKept()
+    DIM opened AS BOOLEAN = TRUE
+    TRY
+        GL.WINDOW(320, 240, "scene lens test")
+    CATCH
+        opened = FALSE
+        PRINT "this machine gives no GL window: "; ERRMSG$
+    ENDTRY
+    IF opened THEN
+        StateInWindow()
+        TRY
+            GL.CLOSE()
+        CATCH
+            PRINT "the window could not be closed: "; ERRMSG$
+        ENDTRY
+    ENDIF
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        OffAndOn()
+    CATCH
+        Broke("The part on the lens off and on", ERRMSG$)
+    ENDTRY
+    TRY
+        Curves()
+    CATCH
+        Broke("The part on exposure, tone mapping and gamma", ERRMSG$)
+    ENDTRY
+    TRY
+        AboveWhite()
+    CATCH
+        Broke("The part on colours above 255", ERRMSG$)
+    ENDTRY
+    TRY
+        Vignettes()
+    CATCH
+        Broke("The part on the vignette", ERRMSG$)
+    ENDTRY
+    TRY
+        Blooms()
+    CATCH
+        Broke("The part on bloom", ERRMSG$)
+    ENDTRY
+    TRY
+        Depths()
+    CATCH
+        Broke("The part on depth of field", ERRMSG$)
+    ENDTRY
+    TRY
+        SeeThroughDepths()
+    CATCH
+        Broke("The part on depth of field and see-through meshes", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewsAndCounters()
+    CATCH
+        Broke("The part on debug views, sheets and counters", ERRMSG$)
+    ENDTRY
+    StateKept()
+ENDSUB
+
+SUB RunAll()
+    TRY
+        CameraProps("perspective")
+        CameraProps("orthographic")
+        Forms()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "the lens needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

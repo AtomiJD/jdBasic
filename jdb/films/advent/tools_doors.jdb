@@ -1,0 +1,554 @@
+' tools_doors.jdb - draws the pictures the calendar needs, pixel by pixel, and
+' keeps them in assets/: the 23 objects behind the doors (door_01.png to
+' door_23.png, 16 x 16 with transparency), the soft disc of a glow
+' (cal_glow.png), the inside of a lit niche (cal_niche.png) and the grain of
+' the wooden wall (cal_wood.png).
+'
+'   jdBasic jdb/films/advent/tools_doors.jdb [sheet.png]   (from the repository root)
+'
+' With a path it also writes all objects side by side, eight times enlarged.
+' A run takes about 17 seconds.
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM SIDE AS INTEGER = 16
+DIM folder$ AS STRING = "jdb/films/advent/assets"
+
+DIM inks AS MAP = {}
+inks{"k"} = [24, 20, 37]
+inks{"w"} = [255, 255, 255]
+inks{"l"} = [200, 206, 220]
+inks{"g"} = [130, 138, 155]
+inks{"d"} = [70, 76, 92]
+inks{"r"} = [226, 52, 62]
+inks{"R"} = [150, 25, 48]
+inks{"o"} = [246, 140, 40]
+inks{"y"} = [255, 216, 72]
+inks{"Y"} = [218, 158, 32]
+inks{"n"} = [62, 182, 84]
+inks{"N"} = [24, 112, 62]
+inks{"b"} = [70, 130, 236]
+inks{"B"} = [36, 62, 150]
+inks{"c"} = [156, 224, 255]
+inks{"t"} = [204, 134, 72]
+inks{"T"} = [122, 72, 42]
+inks{"s"} = [246, 218, 170]
+
+DIM names AS ARRAY = ["chip", "bauble", "candle", "star", "bell", "parcel", "snowman", "gingerbread", "transistor", "resistor", "floppy", "joystick", "tree", "stocking", "cane", "capacitor", "led", "mouse", "keycap", "snowflake", "sleigh", "mitten", "heart"]
+DIM art AS MAP = {}
+
+art{"chip"} = [ _
+    "................", _
+    "...l.l.l.l.l....", _
+    "...l.l.l.l.l....", _
+    "..kkkkkkkkkkk...", _
+    "..kdddddddddk...", _
+    "..kdwdddddddk...", _
+    "..kdddddddddk...", _
+    "..kddlllllddk...", _
+    "..kdddddddddk...", _
+    "..kddlllldddk...", _
+    "..kdddddddddk...", _
+    "..kkkkkkkkkkk...", _
+    "...l.l.l.l.l....", _
+    "...l.l.l.l.l....", _
+    "................", _
+    "................"]
+
+art{"bauble"} = [ _
+    "......YYYY......", _
+    "......YggY......", _
+    ".......YY.......", _
+    ".....rrrrrr.....", _
+    "....rwwrrrrr....", _
+    "...rwwrrrrrrR...", _
+    "...rwrrrrrrrR...", _
+    "..yyyyyyyyyyyy..", _
+    "..rrrrrrrrrrRR..", _
+    "..wrwrwrwrwrwR..", _
+    "..rrrrrrrrrrRR..", _
+    "..yyyyyyyyyyyY..", _
+    "...rrrrrrrRRR...", _
+    "....rrrrRRRR....", _
+    ".....RRRRRR.....", _
+    "................"]
+
+art{"candle"} = [ _
+    ".......y........", _
+    "......yoy.......", _
+    "......yoy.......", _
+    ".....yowoy......", _
+    "......yoy.......", _
+    ".......k........", _
+    ".....wrrrR......", _
+    ".....rrrrR......", _
+    ".....rwrrR......", _
+    ".....rwrrR......", _
+    ".....rwrrR......", _
+    ".....rwrrR......", _
+    ".....rrrrR......", _
+    "...yyyyyyyyY....", _
+    "..yYYYYYYYYYY...", _
+    "...YYYYYYYYY...."]
+
+art{"star"} = [ _
+    ".......yy.......", _
+    ".......yy.......", _
+    "......yyyy......", _
+    "......ywyy......", _
+    ".yyyyyywyyyyyyY.", _
+    "..yyywwyyyyyyY..", _
+    "...yywyyyyyyY...", _
+    "....yyyyyyyY....", _
+    "....yyyyyyYY....", _
+    "...yyyyyyyyYY...", _
+    "...yyyyYYyyyY...", _
+    "..yyyyY..YyyYY..", _
+    "..yyY......YYY..", _
+    ".yY..........YY.", _
+    "................", _
+    "................"]
+
+art{"bell"} = [ _
+    ".....rr..rr.....", _
+    "....rrRrrRrr....", _
+    ".....rrRRrr.....", _
+    ".......YY.......", _
+    "......yyyY......", _
+    ".....yywyyY.....", _
+    ".....ywyyyY.....", _
+    "....yywyyyyY....", _
+    "....ywyyyyyY....", _
+    "....yyyyyyyY....", _
+    "...yyyyyyyyyY...", _
+    "..yyyyyyyyyyYY..", _
+    "..YYYYYYYYYYYY..", _
+    "......kYYk......", _
+    ".......YY.......", _
+    "................"]
+
+art{"parcel"} = [ _
+    "....rr....rr....", _
+    "...rRRr..rRRr...", _
+    "....rrRrrRrr....", _
+    "......rRRr......", _
+    ".nnnnnnrrnnnnnn.", _
+    ".nnnnnnrrnnnnnN.", _
+    ".rrrrrrrrrrrrrR.", _
+    ".NNNNNNrrNNNNNN.", _
+    "..nnnnnrrnnnnN..", _
+    "..nwnnnrrnnnnN..", _
+    "..nnnnnrrnnnnN..", _
+    "..nnnnnrrnnnnN..", _
+    "..nnnnnrrnnnnN..", _
+    "..nnnnnrrnnnnN..", _
+    "..NNNNNRRNNNNN..", _
+    "................"]
+
+art{"snowman"} = [ _
+    "......kkkk......", _
+    "......kkkk......", _
+    ".....kkkkkk.....", _
+    "......wwww......", _
+    ".....wkwwkw.....", _
+    ".....wwoowl.....", _
+    ".....wwwwwl.....", _
+    "....rrrrrrr.....", _
+    "...wwwwwwrRl....", _
+    "..wwwwkwwrRll...", _
+    "..wwwwwwwwwll...", _
+    "..wwwwkwwwwll...", _
+    "..wwwwwwwwwll...", _
+    "...wwwkwwwll....", _
+    "....wwwwwll.....", _
+    "................"]
+
+art{"gingerbread"} = [ _
+    "......tttt......", _
+    ".....tttttT.....", _
+    ".....tktktT.....", _
+    ".....tttttT.....", _
+    ".....twwwtT.....", _
+    "......tttT......", _
+    "..ttttwwwwtttt..", _
+    ".ttttttrtttttTT.", _
+    "..tttttttttTTT..", _
+    ".....ttrttT.....", _
+    ".....tttttT.....", _
+    ".....ttrttT.....", _
+    "....ttttttTT....", _
+    "...tttt..tttT...", _
+    "...wwtt..ttww...", _
+    "...ttT....ttT..."]
+
+art{"transistor"} = [ _
+    "................", _
+    "....kkkkkkkk....", _
+    "...kddddddddk...", _
+    "..kddwdddddddk..", _
+    "..kdwddddddddk..", _
+    "..kddddddddddk..", _
+    "..kdddlllldddk..", _
+    "..kddddddddddk..", _
+    "..kkkkkkkkkkkk..", _
+    "....l...l...l...", _
+    "....l...l...l...", _
+    "....l...l...l...", _
+    "....l...l...l...", _
+    "....g...g...g...", _
+    "....g...g...g...", _
+    "................"]
+
+art{"resistor"} = [ _
+    "................", _
+    "................", _
+    "................", _
+    "....kkkkkkkk....", _
+    "...kswsssssssk..", _
+    "...ksrsosnsYsk..", _
+    "...ksrsosnsYsk..", _
+    "lllksrsosnsYskll", _
+    "gggksrsosnsYskgg", _
+    "...ksrsosnsYsk..", _
+    "...ksrsosnsYsk..", _
+    "...ktttttttttk..", _
+    "....kkkkkkkk....", _
+    "................", _
+    "................", _
+    "................"]
+
+art{"floppy"} = [ _
+    "................", _
+    ".bbbbbbbbbbbbb..", _
+    ".bBllllllldlBbb.", _
+    ".bBllllllldlBbb.", _
+    ".bBllllllldlBbb.", _
+    ".bBlllllllllBbb.", _
+    ".bbbbbbbbbbbbbb.", _
+    ".bbbbbbbbbbbbbb.", _
+    ".bbwwwwwwwwwwbb.", _
+    ".bbwwwwwwwwwwbb.", _
+    ".bbwggggggggwbb.", _
+    ".bbwwwwwwwwwwbb.", _
+    ".bbwggggggwwwbb.", _
+    ".bbwwwwwwwwwwbb.", _
+    ".BBBBBBBBBBBBBB.", _
+    "................"]
+
+art{"joystick"} = [ _
+    "......rrrr......", _
+    ".....rwrrrr.....", _
+    ".....rrrrrR.....", _
+    ".....rrrrRR.....", _
+    "......RRRR......", _
+    ".......lg.......", _
+    ".......lg.......", _
+    ".......lg.......", _
+    ".......lg.......", _
+    "..rr...lg.......", _
+    ".rrRR.dddd......", _
+    "..kkkkkkkkkkkk..", _
+    ".kddddddddddddk.", _
+    ".kdgddddddddddk.", _
+    ".kkkkkkkkkkkkkk.", _
+    "................"]
+
+art{"tree"} = [ _
+    ".......yy.......", _
+    "......yyyy......", _
+    ".......nn.......", _
+    "......nnnN......", _
+    ".....nnrnNN.....", _
+    "....nnnnnnNN....", _
+    "......nnnN......", _
+    ".....nnnnyNN....", _
+    "...nnbnnnnnNN...", _
+    "..nnnnnnnnnnNN..", _
+    ".....nnnnnNN....", _
+    "...nnynnnrnnNN..", _
+    "..nnnnnnnnnnnNN.", _
+    ".nnnnbnnnnnnnnNN", _
+    "......TTTT......", _
+    "......TTTT......"]
+
+art{"stocking"} = [ _
+    "....wwwwwww.....", _
+    "....wwwwwwl.....", _
+    "....wwwwwwl.....", _
+    ".....rrrrrR.....", _
+    ".....rrrrrR.....", _
+    ".....rnrrrR.....", _
+    ".....rrrrrR.....", _
+    ".....rrrnrR.....", _
+    ".....rrrrrR.....", _
+    "....rrrrrrR.....", _
+    "..rrrrrrrrR.....", _
+    ".rrrrrrrrrR.....", _
+    ".rrrrrrrrRR.....", _
+    ".wwrrrrrRR......", _
+    "..wwRRRRR.......", _
+    "................"]
+
+art{"cane"} = [ _
+    ".....rrwwr......", _
+    "....rwwrrww.....", _
+    "...wwr...rrw....", _
+    "...wr.....wwr...", _
+    "...rr.....wrr...", _
+    "...rw.....rrw...", _
+    "..........rww...", _
+    "..........wwr...", _
+    "..........wrr...", _
+    "..........rrw...", _
+    "..........rww...", _
+    "..........wwr...", _
+    "..........wrr...", _
+    "..........rrw...", _
+    "..........rww...", _
+    "................"]
+
+art{"capacitor"} = [ _
+    "....bbbbbbbb....", _
+    "...bccbbbbblB...", _
+    "...bcbbbbbblB...", _
+    "...bcbbbbbblB...", _
+    "...bcbbbbbblB...", _
+    "...bcbbbbbbkB...", _
+    "...bcbbbbbblB...", _
+    "...bcbbbbbblB...", _
+    "...bcbbbbbblB...", _
+    "...bbbbbbbblB...", _
+    "...kkkkkkkkkk...", _
+    ".....l....l.....", _
+    ".....l....l.....", _
+    ".....l....l.....", _
+    ".....l....g.....", _
+    ".....l.........."]
+
+art{"led"} = [ _
+    "......rrrr......", _
+    ".....rwwrrr.....", _
+    "....rwwrrrrR....", _
+    "....rwrrrrrR....", _
+    "....rrrrrrrR....", _
+    "....rrrrrrrR....", _
+    "....rrrrrrRR....", _
+    "...RRRRRRRRRR...", _
+    "...RRRRRRRRRR...", _
+    ".....l....l.....", _
+    ".....l....l.....", _
+    ".....l....l.....", _
+    ".....l....l.....", _
+    ".....l....g.....", _
+    ".....l..........", _
+    ".....g.........."]
+
+art{"mouse"} = [ _
+    ".........k......", _
+    "........k.......", _
+    ".......k........", _
+    ".......k........", _
+    ".....llkll......", _
+    "....lwwkwwl.....", _
+    "...lwwwkwwwg....", _
+    "...lwwwkwwwg....", _
+    "...lkkkkkkkg....", _
+    "...lwwwwwwwg....", _
+    "...lwwwwwwwg....", _
+    "...lwwwwwwwg....", _
+    "...lwwwwwwwg....", _
+    "....lwwwwwg.....", _
+    ".....ggggg......", _
+    "................"]
+
+art{"keycap"} = [ _
+    "................", _
+    "................", _
+    "..llllllllllll..", _
+    ".lwwwwwwwwwwwwg.", _
+    ".lwwwwwwkwwwwwg.", _
+    ".lwwwwwkkkwwwwg.", _
+    ".lwwwwkwkwkwwwg.", _
+    ".lwwwwwwkwwwwwg.", _
+    ".lwwwwwwkwwwwwg.", _
+    ".lwwwwwwkwwwwwg.", _
+    ".lwwwwwwwwwwwwg.", _
+    ".lggggggggggggg.", _
+    ".dggggggggggggd.", _
+    ".dddddddddddddd.", _
+    "................", _
+    "................"]
+
+art{"snowflake"} = [ _
+    ".......w........", _
+    "......cwc.......", _
+    "..c....w....c...", _
+    "...c...w...c....", _
+    "....c.cwc.c.....", _
+    ".....c.w.c......", _
+    ".c..c.cwc.c..c..", _
+    "wwwwwwwwwwwwwww.", _
+    ".c..c.cwc.c..c..", _
+    ".....c.w.c......", _
+    "....c.cwc.c.....", _
+    "...c...w...c....", _
+    "..c....w....c...", _
+    "......cwc.......", _
+    ".......w........", _
+    "................"]
+
+art{"sleigh"} = [ _
+    "................", _
+    "................", _
+    "..........rr....", _
+    ".r.......rrrr...", _
+    ".rr......rrRr...", _
+    ".rrr.....rrRr...", _
+    ".rrrrrrrrrrRr...", _
+    ".rwrrrrrrrrRr...", _
+    ".ryyyyyyyyyRr...", _
+    "..rrrrrrrrRR....", _
+    "...RRRRRRRR.....", _
+    "....Y.....Y.....", _
+    "....Y.....Y...Y.", _
+    ".YYYYYYYYYYYYYY.", _
+    "................", _
+    "................"]
+
+art{"mitten"} = [ _
+    "................", _
+    ".....nnnn.......", _
+    "....nnnnnn......", _
+    "...nnwnnnnN.....", _
+    "...nnnnnnnN.nn..", _
+    "...nnnnnnnNnnnN.", _
+    "...nnnnnnnnnnN..", _
+    "...nnnnnnnnnN...", _
+    "...nnnnnnnnN....", _
+    "...nnnnnnnNN....", _
+    "...nnnnnnnN.....", _
+    "....NNNNNN......", _
+    "...wwwwwwww.....", _
+    "...wlwlwlwl.....", _
+    "...wwwwwwww.....", _
+    "................"]
+
+art{"heart"} = [ _
+    "................", _
+    "................", _
+    "...rrr....rrr...", _
+    "..rwwrr..rrrrr..", _
+    ".rwwrrrrrrrrrrR.", _
+    ".rwrrrrrrrrrrrR.", _
+    ".rrrrrrrrrrrrrR.", _
+    ".rrrrrrrrrrrrRR.", _
+    "..rrrrrrrrrrRR..", _
+    "...rrrrrrrrRR...", _
+    "....rrrrrrRR....", _
+    ".....rrrrRR.....", _
+    "......rrRR......", _
+    ".......RR.......", _
+    "................", _
+    "................"]
+
+' The pixels of one drawing, four numbers each.
+FUNC Pixels(rows AS ARRAY, title$ AS STRING) AS ARRAY
+    DIM px AS ARRAY = ZEROS([SIDE * SIDE * 4])
+    IF LEN(rows) <> SIDE THEN PRINT title$; ": "; LEN(rows); " rows"
+    DIM y AS INTEGER = 0
+    DIM x AS INTEGER = 0
+    FOR y = 0 TO MIN([SIDE, LEN(rows)]) - 1
+        DIM row$ AS STRING = rows[y]
+        IF LEN(row$) <> SIDE THEN PRINT title$; ": row "; y; " is "; LEN(row$); " wide"
+        FOR x = 0 TO MIN([SIDE, LEN(row$)]) - 1
+            DIM mark$ AS STRING = MID$(row$, x, 1)
+            IF mark$ <> "." THEN
+                IF NOT MAP.EXISTS(inks, mark$) THEN
+                    PRINT title$; ": no ink "; mark$
+                    CONTINUEFOR
+                ENDIF
+                DIM ink AS ARRAY = inks{mark$}
+                DIM at AS INTEGER = (y * SIDE + x) * 4
+                px[at] = ink[0]
+                px[at + 1] = ink[1]
+                px[at + 2] = ink[2]
+                px[at + 3] = 255
+            ENDIF
+        NEXT x
+    NEXT y
+    RETURN px
+ENDFUNC
+
+' Four channels of a square picture, side by side per pixel.
+FUNC Weave(r AS ARRAY, g AS ARRAY, b AS ARRAY, a AS ARRAY) AS ARRAY
+    RETURN FLATTEN(TRANSPOSE(STACK(0, r, g, b, a)))
+ENDFUNC
+
+' A soft white disc that fades to nothing at its rim.
+SUB WriteGlow()
+    DIM n AS INTEGER = 64
+    DIM idx AS ARRAY = IOTA(n * n, 0)
+    DIM dx AS ARRAY = ((idx - INT(idx / n) * n) + 0.5) / n * 2 - 1
+    DIM dy AS ARRAY = (INT(idx / n) + 0.5) / n * 2 - 1
+    DIM far AS ARRAY = CLAMP(SQR(dx * dx + dy * dy), 0, 1)
+    DIM glow AS ARRAY = (1 - far) ^ 2.2 * 255
+    DIM full AS ARRAY = idx * 0 + 255
+    IMG.WRITEPNG(IMG.FROMPIXELS(n, n, 4, Weave(full, full, full, glow)), folder$ + "/cal_glow.png")
+ENDSUB
+
+' The wall of a lit niche: bright in the middle, dark toward its edges, with
+' the faint stripes of tissue paper.
+SUB WriteNiche()
+    DIM n AS INTEGER = 64
+    DIM idx AS ARRAY = IOTA(n * n, 0)
+    DIM col AS ARRAY = idx - INT(idx / n) * n
+    DIM dx AS ARRAY = (col + 0.5) / n * 2 - 1
+    DIM dy AS ARRAY = (INT(idx / n) + 0.5) / n * 2 - 1
+    DIM edge AS ARRAY = CLAMP(1 - (dx ^ 4 + dy ^ 4), 0, 1) ^ 0.6
+    DIM middle AS ARRAY = CLAMP(1 - SQR(dx * dx + dy * dy) * 0.8, 0, 1)
+    DIM stripe AS ARRAY = 0.94 + 0.06 * SIN(col * MATH.PI / 4)
+    DIM v AS ARRAY = (0.22 + 0.38 * edge + 0.4 * middle) * stripe * 255
+    IMG.WRITEPNG(IMG.FROMPIXELS(n, n, 4, Weave(v, v, v, idx * 0 + 255)), folder$ + "/cal_niche.png")
+ENDSUB
+
+' Wood grain that runs along y and repeats in both directions.
+SUB WriteWood()
+    DIM n AS INTEGER = 256
+    DIM dice AS INTEGER = RNG.NEW(2412)
+    DIM idx AS ARRAY = IOTA(n * n, 0)
+    DIM col AS ARRAY = idx - INT(idx / n) * n
+    DIM row AS ARRAY = INT(idx / n)
+    DIM turn AS DOUBLE = 2 * MATH.PI / n
+    DIM v AS ARRAY = idx * 0 + 0.82
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 9
+        ' streaks of many widths; each wanders a little along the plank
+        DIM across AS INTEGER = INT(3 + RNG.NEXT(dice) * 44)
+        DIM along AS INTEGER = INT(RNG.NEXT(dice) * 3)
+        DIM lift AS DOUBLE = RNG.NEXT(dice) * 6.3
+        DIM sway AS DOUBLE = 0.4 + RNG.NEXT(dice) * 1.6
+        v = v + SIN(col * turn * across + SIN(row * turn * (1 + along) + lift) * sway + lift) * (0.085 / SQR(k + 1))
+    NEXT k
+    v = v + (RNG.FILL(dice, n * n) - 0.5) * 0.08
+    RNG.FREE(dice)
+    v = CLAMP(v, 0.45, 1) * 255
+    IMG.WRITEPNG(IMG.FROMPIXELS(n, n, 4, Weave(v, v * 0.95, v * 0.9, idx * 0 + 255)), folder$ + "/cal_wood.png")
+ENDSUB
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM sheet AS MAP = IMG.BLANK(6 * (SIDE + 1) + 1, 4 * (SIDE + 1) + 1, 4, [60, 44, 36, 255])
+DIM i AS INTEGER = 0
+FOR i = 0 TO LEN(names) - 1
+    DIM picture AS MAP = IMG.FROMPIXELS(SIDE, SIDE, 4, Pixels(art{names[i]}, names[i]))
+    IMG.WRITEPNG(picture, folder$ + "/door_" + RIGHT$("0" + STR$(i + 1), 2) + ".png")
+    sheet = IMG.COMPOSITE(sheet, picture, 1 + (i MOD 6) * (SIDE + 1), 1 + INT(i / 6) * (SIDE + 1))
+NEXT i
+PRINT LEN(names); " objects"
+WriteGlow()
+WriteNiche()
+WriteWood()
+PRINT "glow, niche, wood"
+IF LEN(cli) > 1 THEN
+    IMG.WRITEPNG(IMG.RESIZE(sheet, IMG.WIDTH(sheet) * 8, IMG.HEIGHT(sheet) * 8, "nearest"), cli[1])
+    PRINT cli[1]
+ENDIF

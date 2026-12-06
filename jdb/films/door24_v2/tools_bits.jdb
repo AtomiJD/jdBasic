@@ -1,0 +1,45 @@
+' tools_bits.jdb - draws the digits 0 and 1 as 8-bit pictures for the film
+' "Door 24 v2" and writes them as PNG files into assets/ (bit_0.png,
+' bit_1.png).
+'
+' A digit is 5 x 9 pixels in a picture of 12 x 12, white on full
+' transparency; the emitter that shows it gives it its colour. Each design
+' pixel is written as PIXEL x PIXEL pixels of the file, so the squares stay
+' hard under a linear filter.
+'
+' Run from the repository root: build/jdBasic.exe jdb/films/door24_v2/tools_bits.jdb
+
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM GRID AS INTEGER = 12
+DIM PIXEL AS INTEGER = 16
+DIM OUT_DIR$ AS STRING = "jdb/films/door24_v2/assets/"
+MKDIR OUT_DIR$
+
+DIM GLYPHS AS ARRAY = [ _
+    [".###.", "#...#", "#..##", "#.#.#", "#.#.#", "#.#.#", "##..#", "#...#", ".###."], _
+    ["..#..", ".##..", "#.#..", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"]]
+
+FUNC Glyph(rows AS ARRAY) AS MAP
+    ' transparent pixels are white too, so a filter mixes no dark rim in
+    DIM px AS ARRAY = ZEROS([GRID * GRID * 4]) + 255
+    DIM col AS INTEGER = 0
+    DIM row AS INTEGER = 0
+    FOR row = 0 TO GRID - 1
+        FOR col = 0 TO GRID - 1
+            px[(row * GRID + col) * 4 + 3] = 0
+        NEXT col
+    NEXT row
+    FOR row = 0 TO 8
+        FOR col = 0 TO 4
+            IF MID$(rows[row], col, 1) = "#" THEN px[((row + 1) * GRID + col + 3) * 4 + 3] = 255
+        NEXT col
+    NEXT row
+    RETURN IMG.RESIZE(IMG.FROMPIXELS(GRID, GRID, 4, px), GRID * PIXEL, GRID * PIXEL, "nearest")
+ENDFUNC
+
+DIM n AS INTEGER = 0
+FOR n = 0 TO 1
+    PRINT OUT_DIR$ + "bit_" + STR$(n) + ".png  "; IMG.WRITEPNG(Glyph(GLYPHS[n]), OUT_DIR$ + "bit_" + STR$(n) + ".png"); " bytes"
+NEXT n

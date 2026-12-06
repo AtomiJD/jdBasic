@@ -1,0 +1,1638 @@
+' Anti-aliasing of a SCENE camera: the lens properties "antialias" ("",
+' "fxaa", "msaa") and "samples" (2, 4, 8). Pictures are drawn with
+' SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the files are
+' removed at the end.
+' Which pixels count as "without contrast" or "inside a surface" is always
+' decided from the picture of a camera with "antialias" "", never from the
+' smoothed picture.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' Two kept pictures: picA is the one with "antialias" "", picB the smoothed one.
+DIM picA AS ARRAY = []
+DIM picB AS ARRAY = []
+
+' The file Shot wrote last and the material a stage made last.
+DIM stPath$ AS STRING = ""
+DIM stPaint AS INTEGER = 0
+
+' What FxaaRule counted.
+DIM fxQuiet AS INTEGER = 0
+DIM fxQuietBad AS INTEGER = 0
+DIM fxEdges AS INTEGER = 0
+DIM fxMixBad AS INTEGER = 0
+DIM fxShareBad AS INTEGER = 0
+DIM fxChanged AS INTEGER = 0
+
+' What Interior and Levels counted.
+DIM inCount AS INTEGER = 0
+DIM lvMid AS INTEGER = 0
+DIM lvOdd AS INTEGER = 0
+
+' TRUE when the GL context of this machine really draws with samples.
+DIM msaaDraws AS BOOLEAN = FALSE
+
+DIM matTint AS ARRAY = [200, 100, 50]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/aa_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' One channel (0 red, 1 green, 2 blue) of a pixel, -1 when there is none.
+FUNC Part(cx AS INTEGER, ry AS INTEGER, channel AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[channel])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The largest difference of a channel between the kept pictures picA and picB
+' (of the last picture's size), -1 when they cannot be compared.
+FUNC WorstAll() AS INTEGER
+    IF LEN(picA) = 0 ORELSE LEN(picA) <> LEN(picB) THEN RETURN -1
+    DIM worst AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM c AS INTEGER
+    DIM d AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        FOR c = 0 TO 2
+            d = CINT(ABS(CINT(picA[i * picN + c]) - CINT(picB[i * picN + c])))
+            IF d > worst THEN worst = d
+        NEXT c
+    NEXT i
+    RETURN worst
+ENDFUNC
+
+' How many different colours the picture read last has.
+FUNC Colours() AS INTEGER
+    DIM codes AS ARRAY = RESHAPE([0], [picW * picH])
+    DIM i AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        codes[i] = CINT(picPx[i * picN]) * 65536 + CINT(picPx[i * picN + 1]) * 256 + CINT(picPx[i * picN + 2])
+    NEXT i
+    RETURN LEN(UNIQUE(codes))
+ENDFUNC
+
+' How many pixels of the picture read last have a red more than 8 above lo
+' and more than 8 below hi.
+FUNC MidCount(lo AS INTEGER, hi AS INTEGER) AS INTEGER
+    DIM i AS INTEGER
+    DIM v AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR i = 0 TO picW * picH - 1
+        v = CINT(picPx[i * picN])
+        IF v > lo + 8 ANDALSO v < hi - 8 THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' ---- the rules of fxaa ----
+
+FUNC LumaA(first AS INTEGER) AS DOUBLE
+    RETURN 0.299 * CDBL(picA[first]) + 0.587 * CDBL(picA[first + 1]) + 0.114 * CDBL(picA[first + 2])
+ENDFUNC
+
+' Compares picA (antialias "") with picB (fxaa), both of the last picture's
+' size. A pixel of picA whose lumas of itself and its four neighbours span
+' less than max(0.0312, 0.125 * m) is quiet: it counts in fxQuietBad when a
+' channel of picB is more than keepSlack off. Every pixel counts in fxMixBad
+' when no neighbour has all three channels of picB between the pixel's own
+' and the neighbour's, give or take 1, and in fxShareBad when none of those
+' neighbours also holds the three quarters. Lumas are in bytes: 0.0312 is 7.956.
+SUB FxaaRule(keepSlack AS INTEGER)
+    fxQuiet = 0
+    fxQuietBad = 0
+    fxEdges = 0
+    fxMixBad = 0
+    fxShareBad = 0
+    fxChanged = 0
+    DIM w AS INTEGER = picW
+    DIM h AS INTEGER = picH
+    DIM n AS INTEGER = picN
+    DIM nb AS ARRAY = [0, 0, 0, 0]
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM c AS INTEGER
+    DIM j AS INTEGER
+    DIM lo AS DOUBLE
+    DIM hi AS DOUBLE
+    DIM one AS DOUBLE
+    DIM edgeAt AS DOUBLE
+    DIM off AS INTEGER
+    DIM own AS INTEGER
+    DIM other AS INTEGER
+    DIM got AS INTEGER
+    DIM least AS INTEGER
+    DIM most AS INTEGER
+    DIM fits AS BOOLEAN
+    DIM holds AS BOOLEAN
+    DIM between AS BOOLEAN
+    DIM share AS BOOLEAN
+    IF LEN(picA) <> w * h * n ORELSE LEN(picB) <> w * h * n ORELSE w = 0 THEN
+        PRINT "  the two pictures cannot be compared"
+        fxQuietBad = -1
+        fxMixBad = -1
+        fxShareBad = -1
+        RETURN
+    ENDIF
+    FOR ry = 0 TO h - 1
+        FOR cx = 0 TO w - 1
+            i = (ry * w + cx) * n
+            nb[0] = i
+            nb[1] = i
+            nb[2] = i
+            nb[3] = i
+            IF cx > 0 THEN nb[0] = i - n
+            IF cx < w - 1 THEN nb[1] = i + n
+            IF ry > 0 THEN nb[2] = i - w * n
+            IF ry < h - 1 THEN nb[3] = i + w * n
+            lo = LumaA(i)
+            hi = lo
+            FOR k = 0 TO 3
+                one = LumaA(CINT(nb[k]))
+                IF one < lo THEN lo = one
+                IF one > hi THEN hi = one
+            NEXT k
+            edgeAt = 0.125 * hi
+            IF edgeAt < 7.956 THEN edgeAt = 7.956
+            off = 0
+            FOR c = 0 TO 2
+                IF ABS(CINT(picB[i + c]) - CINT(picA[i + c])) > off THEN off = CINT(ABS(CINT(picB[i + c]) - CINT(picA[i + c])))
+            NEXT c
+            IF off > 0 THEN fxChanged = fxChanged + 1
+            IF hi - lo < edgeAt - 0.02 THEN
+                fxQuiet = fxQuiet + 1
+                IF off > keepSlack THEN
+                    fxQuietBad = fxQuietBad + 1
+                    IF fxQuietBad <= 3 THEN PRINT "  quiet pixel "; cx; ","; ry; " changed by "; off
+                ENDIF
+            ENDIF
+            IF hi - lo > edgeAt + 0.02 THEN fxEdges = fxEdges + 1
+            between = FALSE
+            share = FALSE
+            FOR k = 0 TO 3
+                j = CINT(nb[k])
+                fits = TRUE
+                holds = TRUE
+                FOR c = 0 TO 2
+                    own = CINT(picA[i + c])
+                    other = CINT(picA[j + c])
+                    got = CINT(picB[i + c])
+                    least = own
+                    most = own
+                    IF other < least THEN least = other
+                    IF other > most THEN most = other
+                    IF got < least - 1 ORELSE got > most + 1 THEN fits = FALSE
+                    IF ABS(got - own) > 0.75 * ABS(other - own) + 1 THEN holds = FALSE
+                NEXT c
+                IF fits THEN between = TRUE
+                IF fits ANDALSO holds THEN share = TRUE
+            NEXT k
+            IF NOT between THEN
+                fxMixBad = fxMixBad + 1
+                IF fxMixBad <= 3 THEN PRINT "  pixel "; cx; ","; ry; " lies outside itself and each neighbour: "; CINT(picB[i]); " "; CINT(picB[i + 1]); " "; CINT(picB[i + 2]); " own "; CINT(picA[i]); " "; CINT(picA[i + 1]); " "; CINT(picA[i + 2])
+            ENDIF
+            IF between ANDALSO NOT share THEN
+                fxShareBad = fxShareBad + 1
+                IF fxShareBad <= 3 THEN PRINT "  pixel "; cx; ","; ry; " took more than three quarters of its neighbour"
+            ENDIF
+        NEXT cx
+    NEXT ry
+ENDSUB
+
+' ---- the rules of msaa ----
+
+' The largest difference of a channel between picA and picB over the pixels
+' that have, in picA, one colour in the 5 x 5 pixels around them: there no
+' edge of a surface lies within the pixel. inCount is how many such pixels
+' there are; -1 when the pictures cannot be compared.
+FUNC Interior() AS INTEGER
+    inCount = 0
+    DIM w AS INTEGER = picW
+    DIM h AS INTEGER = picH
+    DIM n AS INTEGER = picN
+    IF LEN(picA) <> w * h * n ORELSE LEN(picB) <> w * h * n ORELSE w = 0 THEN RETURN -1
+    DIM codes AS ARRAY = RESHAPE([0], [w * h])
+    DIM i AS INTEGER
+    FOR i = 0 TO w * h - 1
+        codes[i] = CINT(picA[i * n]) * 65536 + CINT(picA[i * n + 1]) * 256 + CINT(picA[i * n + 2])
+    NEXT i
+    DIM worst AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM dx AS INTEGER
+    DIM dy AS INTEGER
+    DIM c AS INTEGER
+    DIM d AS INTEGER
+    DIM own AS INTEGER
+    DIM even AS BOOLEAN
+    FOR ry = 0 TO h - 1
+        FOR cx = 0 TO w - 1
+            own = CINT(codes[ry * w + cx])
+            even = TRUE
+            FOR dy = -2 TO 2
+                FOR dx = -2 TO 2
+                    IF even ANDALSO cx + dx >= 0 ANDALSO cx + dx < w ANDALSO ry + dy >= 0 ANDALSO ry + dy < h THEN
+                        IF CINT(codes[(ry + dy) * w + cx + dx]) <> own THEN even = FALSE
+                    ENDIF
+                NEXT dx
+            NEXT dy
+            IF even THEN
+                inCount = inCount + 1
+                i = (ry * w + cx) * n
+                FOR c = 0 TO 2
+                    d = CINT(ABS(CINT(picA[i + c]) - CINT(picB[i + c])))
+                    IF d > worst THEN
+                        worst = d
+                        IF d > 1 THEN PRINT "  inside pixel "; cx; ","; ry; " differs by "; d
+                    ENDIF
+                NEXT c
+            ENDIF
+        NEXT cx
+    NEXT ry
+    RETURN worst
+ENDFUNC
+
+' The largest difference of a channel between picA and picB in the columns
+' fromCx to toCx, all rows.
+FUNC WorstInColumns(fromCx AS INTEGER, toCx AS INTEGER) AS INTEGER
+    IF LEN(picA) = 0 ORELSE LEN(picA) <> LEN(picB) THEN RETURN -1
+    DIM worst AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM c AS INTEGER
+    DIM d AS INTEGER
+    FOR ry = 0 TO picH - 1
+        FOR cx = fromCx TO toCx
+            FOR c = 0 TO 2
+                d = CINT(ABS(CINT(picA[(ry * picW + cx) * picN + c]) - CINT(picB[(ry * picW + cx) * picN + c])))
+                IF d > worst THEN worst = d
+            NEXT c
+        NEXT cx
+    NEXT ry
+    RETURN worst
+ENDFUNC
+
+' For a white surface on a black background drawn with n samples: how many
+' pixels of the picture read last have a red that is not k / n of 255 for a
+' whole k, give or take slack. lvMid counts the pixels with k from 1 to
+' n - 1, lvOdd those with an odd k.
+FUNC OffLevels(n AS INTEGER, slack AS INTEGER) AS INTEGER
+    lvMid = 0
+    lvOdd = 0
+    DIM bad AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM v AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        v = CINT(picPx[i * picN])
+        k = INT(v * n / 255 + 0.5)
+        IF ABS(v - k * 255 / n) > slack THEN
+            bad = bad + 1
+            IF bad <= 3 THEN PRINT "  red "; v; " is no share of "; n; " samples"
+        ELSE
+            IF k > 0 ANDALSO k < n THEN lvMid = lvMid + 1
+            IF k MOD 2 = 1 THEN lvOdd = lvOdd + 1
+        ENDIF
+    NEXT i
+    RETURN bad
+ENDFUNC
+
+' How many of the columns fromCx to toCx of the picture read last have no
+' pixel with a red of at least least.
+FUNC GapColumns(fromCx AS INTEGER, toCx AS INTEGER, least AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM gaps AS INTEGER = 0
+    DIM top AS INTEGER
+    FOR cx = fromCx TO toCx
+        top = 0
+        FOR ry = 0 TO picH - 1
+            IF CINT(picPx[(ry * picW + cx) * picN]) > top THEN top = CINT(picPx[(ry * picW + cx) * picN])
+        NEXT ry
+        IF top < least THEN gaps = gaps + 1
+    NEXT cx
+    RETURN gaps
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$} ?? -1)
+ENDFUNC
+
+FUNC StatText$(keyName$) AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM v$ AS STRING = st{keyName$} ?? "(absent)"
+    RETURN v$
+ENDFUNC
+
+FUNC LensOn() AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CBOOL(st{"lens"})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+' TRUE when the last drawing says it smoothed with that word and drew with
+' that many samples.
+FUNC Drew(word$, sampleCount AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = StatText$("antialias") = word$ ANDALSO StatNum("samples") = sampleCount
+    IF NOT ok THEN PRINT "  STATS antialias: '"; StatText$("antialias"); "' samples: "; StatNum("samples"); " want: '"; word$; "' "; sampleCount
+    RETURN ok
+ENDFUNC
+
+' What the last drawing of a camera with "msaa" and asked samples tells:
+' 1 "msaa" with the asked samples and no warning, 2 "msaa" with fewer
+' samples, at least 2, and a warning, 3 "fxaa" with 0 samples and a warning,
+' 0 anything else.
+FUNC MsaaKind(asked AS INTEGER) AS INTEGER
+    DIM word$ AS STRING = StatText$("antialias")
+    DIM drawn AS DOUBLE = StatNum("samples")
+    DIM warned AS DOUBLE = StatNum("warning_count")
+    IF word$ = "msaa" ANDALSO drawn = asked ANDALSO warned = 0 THEN RETURN 1
+    IF word$ = "msaa" ANDALSO drawn >= 2 ANDALSO drawn < asked ANDALSO warned >= 1 THEN
+        PRINT "note: this GL context drew "; drawn; " samples where "; asked; " were asked: "; Warnings$()
+        RETURN 2
+    ENDIF
+    IF word$ = "fxaa" ANDALSO drawn = 0 ANDALSO warned >= 1 THEN
+        PRINT "note: this GL context fell back to fxaa where msaa was asked: "; Warnings$()
+        RETURN 3
+    ENDIF
+    PRINT "  STATS antialias: '"; word$; "' samples: "; drawn; " warning_count: "; warned; " warnings: "; Warnings$()
+    RETURN 0
+ENDFUNC
+
+' TRUE when a kind MsaaKind answered is right for this machine: the fallback
+' to fxaa only where its first drawing with msaa fell back too.
+FUNC KindFits(kindOf AS INTEGER) AS BOOLEAN
+    IF kindOf = 1 ORELSE kindOf = 2 THEN RETURN TRUE
+    RETURN kindOf = 3 ANDALSO NOT msaaDraws
+ENDFUNC
+
+FUNC MsaaDrew(asked AS INTEGER) AS BOOLEAN
+    RETURN KindFits(MsaaKind(asked))
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$, w AS INTEGER, h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1: in a picture of n x n pixels the pixel (cx, ry) shows
+' x = (cx + 0.5) * 2 / n - 1.
+FUNC FlatEye(props AS MAP) AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", props)
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' A scene whose picture is filled by one basic plane of 8 x 8.
+FUNC Flat(tint AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    stPaint = SCENE.CREATE("basic", {"color": tint})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": stPaint}))
+    RETURN world
+ENDFUNC
+
+' A basic square of 1 x 1 at the origin, turned by 20 degrees around z, on
+' that background: all four of its edges are slanted, and it stays 9 pixels
+' of 64 away from the border of the picture.
+FUNC Tilted(tint AS ARRAY, ground AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": ground})
+    stPaint = SCENE.CREATE("basic", {"color": tint})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 1}), "material": stPaint, "rotation": [0, 0, 20]}))
+    RETURN world
+ENDFUNC
+
+' The tilted square as a black lambert surface without light whose emissive
+' of 255 times 16 is 16 as a part of 255, on a black background.
+FUNC Blazing() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    stPaint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [255, 255, 255], "emissiveintensity": 16})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 1}), "material": stPaint, "rotation": [0, 0, 20]}))
+    RETURN world
+ENDFUNC
+
+' A white bar 1.6 long and 0.022 thick (0.7 of a pixel in a picture of 64),
+' turned by 10 degrees, on black. Between the columns 10 and 53 it runs
+' through every column.
+FUNC ThinBar() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    stPaint = SCENE.CREATE("basic")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.6, "height": 0.022}), "material": stPaint, "rotation": [0, 0, 10]}))
+    RETURN world
+ENDFUNC
+
+' A basic box turned around x and y, for a camera with perspective.
+FUNC Crate() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    stPaint = SCENE.CREATE("basic")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1.5, "height": 1.5, "depth": 1.5}), "material": stPaint, "rotation": [25, 35, 0]}))
+    RETURN world
+ENDFUNC
+
+' Draws w x h pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, w, h)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' Draws with the first camera into picA and with the second into picB.
+SUB Pair(world AS INTEGER, plainEye AS INTEGER, smoothEye AS INTEGER, w AS INTEGER, h AS INTEGER)
+    Shot(world, plainEye, w, h)
+    picA = picPx + 0
+    Shot(world, smoothEye, w, h)
+    picB = picPx + 0
+ENDSUB
+
+' ---- values in several forms ----
+
+FUNC ManyWord$() AS STRING
+    RETURN "msaa"
+ENDFUNC
+
+FUNC EightOf() AS INTEGER
+    RETURN 8
+ENDFUNC
+
+SUB Smooth(viewer AS INTEGER)
+    SCENE.SET(viewer, "antialias", "fxaa")
+    SCENE.SET(viewer, "samples", 2)
+ENDSUB
+
+FUNC MadeWith(word$, sampleCount AS INTEGER) AS INTEGER
+    RETURN SCENE.CREATE("perspective", {"antialias": word$, "samples": sampleCount})
+ENDFUNC
+
+' ---- defaults, values and errors ----
+
+SUB CameraProps(kindName$)
+    DIM cam AS INTEGER = SCENE.CREATE(kindName$)
+    Check(GetText$(cam, "antialias") = "", kindName$ + ": antialias is the empty text at the start")
+    NumCheck(GetNum(cam, "samples"), 4, kindName$ + ": samples is 4 at the start")
+
+    DIM words AS ARRAY = ["fxaa", "msaa", ""]
+    DIM i AS INTEGER
+    DIM word$ AS STRING
+    DIM taken AS INTEGER = 0
+    FOR i = 0 TO 2
+        word$ = words[i]
+        IF SetError$(cam, "antialias", word$) = "(no error)" ANDALSO GetText$(cam, "antialias") = word$ THEN taken = taken + 1
+    NEXT i
+    NumCheck(taken, 3, kindName$ + ": antialias takes fxaa, msaa and the empty text and reads them back")
+    SCENE.SET(cam, "antialias", "msaa")
+    DIM msg$ AS STRING = SetError$(cam, "antialias", "taa")
+    Check(msg$ <> "(no error)" ANDALSO GetText$(cam, "antialias") = "msaa", kindName$ + ": another value of antialias, taa, is an error and leaves msaa")
+    msg$ = SetError$(cam, "antialias", "smaa")
+    Check(msg$ <> "(no error)" ANDALSO GetText$(cam, "antialias") = "msaa", kindName$ + ": another value of antialias, smaa, is an error and leaves msaa")
+    msg$ = SetError$(cam, "antialias", "msaa4")
+    Check(msg$ <> "(no error)" ANDALSO GetText$(cam, "antialias") = "msaa", kindName$ + ": another value of antialias, msaa4, is an error and leaves msaa")
+    Raises(SetError$(cam, "antialias", "MSAA"), kindName$ + ": another value of antialias, MSAA in large letters, is an error")
+    Raises(SetError$(cam, "antialias", 4), kindName$ + ": an antialias that is a number is an error")
+    Check(GetText$(cam, "antialias") = "msaa", kindName$ + ": after the refused values antialias still reads msaa")
+
+    DIM goods AS ARRAY = [2, 8, 4]
+    DIM perPixel AS INTEGER
+    taken = 0
+    FOR i = 0 TO 2
+        perPixel = CINT(goods[i])
+        IF SetError$(cam, "samples", perPixel) = "(no error)" ANDALSO GetNum(cam, "samples") = perPixel THEN taken = taken + 1
+    NEXT i
+    NumCheck(taken, 3, kindName$ + ": samples takes 2, 8 and 4 and reads them back")
+    SCENE.SET(cam, "samples", 8)
+    DIM bads AS ARRAY = [0, 1, 3, 5, 6, 7, 9, 16, -2, -4, 2.5, 4.5]
+    DIM refused AS INTEGER = 0
+    FOR i = 0 TO LEN(bads) - 1
+        msg$ = SetError$(cam, "samples", CDBL(bads[i]))
+        IF msg$ <> "(no error)" ANDALSO GetNum(cam, "samples") = 8 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  samples "; CDBL(bads[i]); " was not refused, samples reads "; GetNum(cam, "samples")
+        ENDIF
+    NEXT i
+    NumCheck(refused, LEN(bads), kindName$ + ": another number of samples (0, 1, 3, 5, 6, 7, 9, 16, -2, -4, 2.5, 4.5) is an error and leaves 8")
+    Raises(CreateError$(kindName$, {"antialias": "blur"}), kindName$ + ": another value of antialias given to SCENE.CREATE is an error")
+    Raises(CreateError$(kindName$, {"samples": 3}), kindName$ + ": 3 samples given to SCENE.CREATE are an error")
+ENDSUB
+
+SUB Forms()
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"antialias": "msaa", "samples": 8})
+    Check(GetText$(cam, "antialias") = "msaa" ANDALSO GetNum(cam, "samples") = 8, "antialias and samples given to SCENE.CREATE of a perspective camera read back")
+    DIM ortho AS INTEGER = SCENE.CREATE("orthographic", {"antialias": "fxaa", "samples": 2})
+    Check(GetText$(ortho, "antialias") = "fxaa" ANDALSO GetNum(ortho, "samples") = 2, "antialias and samples given to SCENE.CREATE of an orthographic camera read back")
+
+    DIM word$ AS STRING = "msaa"
+    SCENE.SET(ortho, "antialias", word$)
+    Check(GetText$(ortho, "antialias") = "msaa", "antialias from a variable is taken")
+    DIM front$ AS STRING = "fx"
+    SCENE.SET(ortho, "antialias", front$ + "aa")
+    Check(GetText$(ortho, "antialias") = "fxaa", "antialias from an expression is taken")
+    SCENE.SET(ortho, "antialias", ManyWord$())
+    Check(GetText$(ortho, "antialias") = "msaa", "antialias from the answer of a function is taken")
+    DIM words AS ARRAY = ["msaa", "fxaa", ""]
+    SCENE.SET(ortho, "antialias", words[1])
+    Check(GetText$(ortho, "antialias") = "fxaa", "antialias from the cell of an array is taken")
+    SCENE.SET(ortho, "antialias", words[2])
+    Check(GetText$(ortho, "antialias") = "", "the empty text from the last cell of an array takes antialias away")
+    DIM opts AS MAP = {"smooth": "msaa", "per": 8}
+    SCENE.SET(ortho, "antialias", opts{"smooth"})
+    Check(GetText$(ortho, "antialias") = "msaa", "antialias from the field of a map is taken")
+
+    DIM perPixel AS INTEGER = 8
+    SCENE.SET(ortho, "samples", perPixel)
+    NumCheck(GetNum(ortho, "samples"), 8, "samples from a variable is taken")
+    SCENE.SET(ortho, "samples", perPixel / 2 - 2)
+    NumCheck(GetNum(ortho, "samples"), 2, "samples from an expression, 8 / 2 - 2, is taken")
+    SCENE.SET(ortho, "samples", EightOf())
+    NumCheck(GetNum(ortho, "samples"), 8, "samples from the answer of a function is taken")
+    DIM cells AS ARRAY = [2, 4, 8]
+    SCENE.SET(ortho, "samples", cells[1])
+    NumCheck(GetNum(ortho, "samples"), 4, "samples from the cell of an array is taken")
+    SCENE.SET(ortho, "samples", opts{"per"})
+    NumCheck(GetNum(ortho, "samples"), 8, "samples from the field of a map is taken")
+    DIM asDouble AS DOUBLE = 2
+    SCENE.SET(ortho, "samples", asDouble)
+    NumCheck(GetNum(ortho, "samples"), 2, "samples from a DOUBLE that holds 2 is taken")
+    Smooth(ortho)
+    Check(GetText$(ortho, "antialias") = "fxaa" ANDALSO GetNum(ortho, "samples") = 2, "antialias and samples written inside a SUB are taken")
+    DIM made AS INTEGER = MadeWith("msaa", 2)
+    Check(GetText$(made, "antialias") = "msaa" ANDALSO GetNum(made, "samples") = 2, "antialias and samples given to SCENE.CREATE inside a FUNC from its parameters read back")
+
+    Raises(SetError$(SCENE.CREATE("mesh"), "antialias", "fxaa"), "a mesh has no antialias: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("directional"), "samples", 4), "a light has no samples: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("scene"), "antialias", "msaa"), "a scene has no antialias: writing it is an error")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Flat(matTint)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye({}), NewPath$("probe.png"), 32, 32)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the lens off and on ----
+
+SUB OffAndOn()
+    DIM world AS INTEGER = Tilted(matTint, [10, 20, 30])
+    DIM eye AS INTEGER = FlatEye({})
+    Shot(world, eye, 64, 64)
+    DIM plain$ AS STRING = stPath$
+    Check(NOT LensOn() ANDALSO IsRgb(32, 32, matTint, 0) ANDALSO IsRgb(2, 2, [10, 20, 30], 0), "the plain picture: lens FALSE, the square in its colour [200, 100, 50] on the background [10, 20, 30]")
+    Check(Drew("", 0), "a drawing with antialias at its start value: STATS antialias is the empty text and samples 0")
+
+    DIM told AS INTEGER = FlatEye({"antialias": ""})
+    Shot(world, told, 64, 64)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "antialias given as the empty text: the lens is off and the picture is, byte for byte, the one without these properties")
+
+    SCENE.SET(eye, "samples", 8)
+    Shot(world, eye, 64, 64)
+    Check(NOT LensOn(), "samples 8 alone does not turn the lens on: lens FALSE")
+    Check(SameBytes(stPath$, plain$), "samples 8 alone: the picture is the plain one byte for byte")
+    Check(Drew("", 0), "samples 8 alone: STATS says the empty text and 0 samples, the samples of a pixel are 0 without msaa")
+    SCENE.SET(eye, "samples", 2)
+    Shot(world, eye, 64, 64)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "samples 2 alone does not turn the lens on either: lens FALSE and the plain picture byte for byte")
+    SCENE.SET(eye, "samples", 4)
+
+    SCENE.SET(eye, "antialias", "fxaa")
+    Shot(world, eye, 64, 64)
+    Check(LensOn(), "antialias fxaa alone turns the lens on: lens TRUE")
+    Check(Drew("fxaa", 0), "antialias fxaa: STATS antialias is fxaa and samples 0")
+    NumCheck(StatNum("warning_count"), 0, "a drawing with fxaa gives no warning")
+    Check(NOT SameBytes(stPath$, plain$), "fxaa changes the picture of a slanted square")
+    SCENE.SET(eye, "antialias", "")
+    Shot(world, eye, 64, 64)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "back at the empty text after fxaa: lens FALSE and the plain picture byte for byte")
+
+    SCENE.SET(eye, "antialias", "msaa")
+    Shot(world, eye, 64, 64)
+    Check(LensOn(), "antialias msaa alone turns the lens on: lens TRUE")
+    DIM kindOf AS INTEGER = MsaaKind(4)
+    Check(kindOf > 0, "antialias msaa with samples 4: STATS says msaa and 4 samples without a warning (or fewer samples, or fxaa, with a warning)")
+    msaaDraws = kindOf = 1 ORELSE kindOf = 2
+    IF kindOf = 1 THEN Check(NOT SameBytes(stPath$, plain$), "msaa changes the picture of a slanted square")
+    SCENE.SET(eye, "antialias", "")
+    Shot(world, eye, 64, 64)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "back at the empty text after msaa: lens FALSE and the plain picture byte for byte")
+    Check(Drew("", 0), "and STATS says the empty text and 0 samples again")
+
+    ' the lens belongs to the camera
+    DIM smooth AS INTEGER = FlatEye({"antialias": "fxaa"})
+    Shot(world, smooth, 64, 64)
+    Shot(world, FlatEye({}), 64, 64)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$) ANDALSO Drew("", 0), "the lens belongs to the camera: another camera after one with fxaa draws the plain picture, lens FALSE")
+
+    ' samples without msaa
+    DIM few AS INTEGER = FlatEye({"antialias": "fxaa", "samples": 2})
+    DIM many AS INTEGER = FlatEye({"antialias": "fxaa", "samples": 8})
+    Shot(world, few, 64, 64)
+    DIM fewDrew AS BOOLEAN = Drew("fxaa", 0)
+    Shot(world, many, 64, 64)
+    Check(fewDrew ANDALSO Drew("fxaa", 0), "with fxaa the samples of a pixel are 0 in STATS, whether samples is 2 or 8")
+
+    ' a colour is not cut at 255 when antialias alone is not neutral
+    DIM bright AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    DIM glow AS INTEGER = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [200, 200, 200], "emissiveintensity": 2})
+    SCENE.ADD(bright, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": glow}))
+    DIM veil AS INTEGER = SCENE.CREATE("basic", {"color": [0, 0, 0], "transparent": TRUE, "opacity": 0.5})
+    SCENE.ADD(bright, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": veil, "position": [0, 0, 1]}))
+    Shot(bright, FlatEye({}), 32, 32)
+    DIM plainRed AS INTEGER = Part(16, 16, 0)
+    Check(plainRed = 127 ORELSE plainRed = 128, "without the lens a black mesh of opacity 0.5 over a surface of 400 shows half of the 255 it was cut to: 127 or 128")
+    Shot(bright, FlatEye({"antialias": "fxaa"}), 32, 32)
+    Rgb(16, 16, [200, 200, 200], 2, "this holds also when antialias is the only lens property that is not neutral: with fxaa alone the mesh shows half of 400, 200")
+    Shot(bright, FlatEye({"antialias": "msaa"}), 32, 32)
+    Rgb(16, 16, [200, 200, 200], 2, "and with msaa alone it shows half of 400, 200, as well")
+ENDSUB
+
+' ---- fxaa ----
+
+SUB Fxaa()
+    ' a picture without contrast
+    DIM world AS INTEGER = Flat(matTint)
+    DIM plainEye AS INTEGER = FlatEye({})
+    DIM refEye AS INTEGER = FlatEye({"exposure": 0.9})
+    DIM fxEye AS INTEGER = FlatEye({"exposure": 0.9, "antialias": "fxaa"})
+    Pair(world, refEye, fxEye, 64, 64)
+    FxaaRule(0)
+    Check(fxQuiet = 4096 ANDALSO fxEdges = 0, "a plane that fills the picture, with exposure 0.9: no pixel of the picture without fxaa has contrast")
+    NumCheck(WorstAll(), 0, "a picture without edges does not change: with fxaa every byte is that of the camera that differs only by antialias and has its lens on")
+    Check(IsRgb(0, 0, [180, 90, 45], 2) ANDALSO CINT(picA[0]) = CINT(picB[0]) ANDALSO CINT(picA[1]) = CINT(picB[1]) ANDALSO CINT(picA[2]) = CINT(picB[2]), "at the border the pixel itself stands in for a missing neighbour: the corner pixel at the top left keeps its bytes, [180, 90, 45]")
+    DIM lastAt AS INTEGER = (63 * 64 + 63) * picN
+    Check(IsRgb(63, 63, [180, 90, 45], 2) ANDALSO CINT(picA[lastAt]) = CINT(picB[lastAt]) ANDALSO CINT(picA[lastAt + 1]) = CINT(picB[lastAt + 1]) ANDALSO CINT(picA[lastAt + 2]) = CINT(picB[lastAt + 2]), "and so does the last pixel of the picture, at the bottom right")
+    DIM sideAt AS INTEGER = (32 * 64 + 0) * picN
+    Check(IsRgb(0, 32, [180, 90, 45], 2) ANDALSO CINT(picA[sideAt]) = CINT(picB[sideAt]) ANDALSO CINT(picA[sideAt + 1]) = CINT(picB[sideAt + 1]), "and a pixel in the middle of the left border")
+    Check(LensOn() ANDALSO Drew("fxaa", 0), "that drawing went through the lens and smoothed with fxaa")
+
+    ' fxaa alone against the plain picture
+    Pair(world, plainEye, FlatEye({"antialias": "fxaa"}), 64, 64)
+    DIM worst AS INTEGER = WorstAll()
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference: "; worst
+    Check(worst >= 0 ANDALSO worst <= 1, "fxaa alone on a picture without edges: every channel is the value of the plain picture or one next to it")
+
+    ' a vignette makes no edges
+    Pair(world, FlatEye({"vignette": 0.5}), FlatEye({"vignette": 0.5, "antialias": "fxaa"}), 64, 64)
+    FxaaRule(0)
+    Check(fxEdges = 0 ANDALSO fxQuiet = 4096, "a vignette of 0.5 on a plane of [200, 100, 50]: the lumas of no pixel and its four neighbours span the threshold")
+    NumCheck(WorstAll(), 0, "the vignette makes no edges: fxaa after it leaves every byte of the picture with the vignette alone")
+
+    ' a slanted edge of high contrast
+    world = Tilted([220, 180, 90], [20, 40, 60])
+    Pair(world, refEye, fxEye, 64, 64)
+    DIM coloursWith AS INTEGER = Colours()
+    FxaaRule(0)
+    Shot(world, refEye, 64, 64)
+    DIM coloursWithout AS INTEGER = Colours()
+    Check(coloursWithout = 2 ANDALSO fxEdges >= 40, "the picture without fxaa of a slanted square has two colours and pixels on an edge")
+    NumCheck(fxQuietBad, 0, "a pixel whose lumas with its four neighbours span less than max(0.0312, 0.125 * m) keeps the bytes it has after step 6 (slanted square, exposure 0.9)")
+    NumCheck(fxMixBad, 0, "each channel of every pixel lies between the pixel's own and that of one of its four neighbours, give or take 1 (slanted square)")
+    NumCheck(fxShareBad, 0, "the mix takes of that neighbour at most three quarters, give or take 1 (slanted square)")
+    IF coloursWith <= coloursWithout THEN PRINT "  colours without fxaa: "; coloursWithout; " with: "; coloursWith
+    Check(coloursWith > coloursWithout, "a slanted edge has more distinct colours with fxaa than without")
+    Check(fxChanged >= 1 ANDALSO fxChanged <= 4096 - fxQuiet, "fxaa changed pixels of the slanted square, and only pixels on an edge")
+
+    ' against the plain picture, fxaa alone
+    Pair(world, plainEye, FlatEye({"antialias": "fxaa"}), 64, 64)
+    FxaaRule(1)
+    NumCheck(fxQuietBad, 0, "fxaa alone: a pixel without contrast has the value of the plain picture or one next to it")
+
+    ' contrast below the threshold
+    world = Tilted([220, 220, 220], [200, 200, 200])
+    Pair(world, refEye, fxEye, 64, 64)
+    FxaaRule(0)
+    Shot(world, refEye, 64, 64)
+    Check(Colours() = 2 ANDALSO fxEdges = 0 ANDALSO fxQuiet = 4096, "a square of 220 on 200 with exposure 0.9 shows 198 on 180: the span of 18 is below 0.125 * 198, no pixel is on an edge")
+    NumCheck(fxChanged, 0, "an edge of two bright greys below 0.125 * m keeps its stair steps: fxaa leaves every byte")
+    world = Tilted([36, 36, 36], [30, 30, 30])
+    Pair(world, refEye, fxEye, 64, 64)
+    FxaaRule(0)
+    Shot(world, refEye, 64, 64)
+    Check(Colours() = 2 ANDALSO fxEdges = 0 ANDALSO fxQuiet = 4096, "a square of 36 on 30 with exposure 0.9: the span of about 5 of 255 is below 0.0312, no pixel is on an edge")
+    NumCheck(fxChanged, 0, "an edge of two dark greys below 0.0312 keeps its stair steps: fxaa leaves every byte")
+    world = Tilted([60, 60, 60], [30, 30, 30])
+    Pair(world, refEye, fxEye, 64, 64)
+    FxaaRule(0)
+    Check(fxEdges >= 40 ANDALSO fxChanged >= 1 ANDALSO fxQuietBad = 0 ANDALSO fxMixBad = 0, "a square of 60 on 30, a span of 27 of 255 above both thresholds, is smoothed by the rules")
+
+    ' after the other steps, in bytes as shown
+    world = Tilted([220, 180, 90], [20, 40, 60])
+    Pair(world, FlatEye({"exposure": 0.5, "tonemap": "reinhard", "gamma": 2.2, "vignette": 0.3}), FlatEye({"exposure": 0.5, "tonemap": "reinhard", "gamma": 2.2, "vignette": 0.3, "antialias": "fxaa"}), 64, 64)
+    FxaaRule(0)
+    Check(fxEdges >= 40, "with exposure, reinhard, gamma 2.2 and a vignette the slanted square still has pixels on an edge")
+    NumCheck(fxQuietBad, 0, "fxaa works on the picture after step 6: with exposure, reinhard, gamma and vignette a pixel without contrast keeps its bytes")
+    NumCheck(fxMixBad, 0, "and every pixel lies between itself and one of its four neighbours of the picture after step 6, give or take 1")
+
+    ' a picture that is not square
+    Pair(world, refEye, fxEye, 96, 40)
+    FxaaRule(0)
+    Check(fxEdges >= 20 ANDALSO fxQuietBad = 0 ANDALSO fxMixBad = 0 ANDALSO fxShareBad = 0, "a picture of 96 x 40 pixels: quiet pixels keep their bytes, the others lie between themselves and a neighbour")
+
+    ' the thin bar
+    world = ThinBar()
+    Pair(world, refEye, fxEye, 64, 64)
+    FxaaRule(0)
+    Check(fxQuietBad = 0 ANDALSO fxMixBad = 0, "a bar thinner than a pixel: fxaa keeps the quiet pixels and mixes every other with one of its four neighbours")
+ENDSUB
+
+' A surface far brighter than 255 beside a dark one.
+SUB CutEdge()
+    DIM world AS INTEGER = Blazing()
+    Shot(world, FlatEye({}), 64, 64)
+    Check(MidCount(0, 255) = 0 ANDALSO Part(32, 32, 0) = 255 ANDALSO Part(2, 2, 0) = 0, "the plain picture of a square of 16 times 255 on black has only 0 and 255")
+    Shot(world, FlatEye({"antialias": "fxaa"}), 64, 64)
+    DIM soft AS INTEGER = MidCount(0, 255)
+    IF soft < 1 THEN PRINT "  in-between pixels with fxaa: "; soft
+    Check(soft >= 1, "fxaa works after the cut and smooths it: the edge of a surface brighter than 255 gets in-between values")
+    Check(Part(32, 32, 0) >= 254 ANDALSO Part(2, 2, 0) <= 1, "with fxaa the inside of the bright square stays 255 and the background 0")
+    IF msaaDraws THEN
+        Shot(world, FlatEye({"antialias": "msaa"}), 64, 64)
+        DIM kindOf AS INTEGER = MsaaKind(4)
+        DIM hard AS INTEGER = MidCount(0, 255)
+        IF hard > 0 THEN PRINT "  in-between pixels with msaa: "; hard
+        Check(KindFits(kindOf) ANDALSO hard = 0, "where a surface of 16 times 255 meets a dark one, a pixel covered by one sample of 4 is still above 255 and is cut: the edge keeps its stair steps with msaa")
+    ELSE
+        PRINT "msaa does not draw here: the edge of a surface brighter than 255 is not checked"
+    ENDIF
+ENDSUB
+
+' ---- msaa ----
+
+SUB MsaaEdges()
+    DIM world AS INTEGER = Tilted([220, 180, 90], [20, 40, 60])
+    DIM plainEye AS INTEGER = FlatEye({})
+    DIM refEye AS INTEGER = FlatEye({"exposure": 0.9})
+    DIM manyEye AS INTEGER = FlatEye({"exposure": 0.9, "antialias": "msaa"})
+    Pair(world, refEye, manyEye, 64, 64)
+    DIM kindOf AS INTEGER = MsaaKind(4)
+    Check(kindOf = 1 ORELSE kindOf = 2, "msaa with exposure 0.9: STATS says msaa and its samples")
+    Check(LensOn(), "a drawing with msaa went through the lens: lens TRUE")
+    DIM worst AS INTEGER = Interior()
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference inside: "; worst; " over "; inCount; " pixels"
+    Check(inCount >= 1500, "the picture without msaa has pixels with one colour in the 5 x 5 around them, inside the square and on the background")
+    Check(worst >= 0 ANDALSO worst <= 1, "with bloom and aperture 0, msaa and the empty text with exposure 0.9 give the same bytes, or one next to it, where no edge of a surface lies within the pixel")
+    DIM mids AS INTEGER = MidCount(18, 198)
+    IF mids < 20 THEN PRINT "  in-between pixels: "; mids
+    Check(mids >= 20, "a pixel on the edge of a surface mixes the surface with what lies behind it: the slanted square has pixels between the background's red and its own")
+    Check(Colours() > 2, "a slanted edge has more than the two colours of the picture without msaa")
+    Shot(world, refEye, 64, 64)
+    Check(MidCount(18, 198) = 0, "the picture without msaa has no pixel between the two")
+
+    ' msaa alone against the plain picture
+    Pair(world, plainEye, FlatEye({"antialias": "msaa"}), 64, 64)
+    worst = Interior()
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference inside: "; worst
+    Check(worst >= 0 ANDALSO worst <= 1, "msaa alone: a pixel each triangle covers with all of its samples or with none has the value it has with the empty text or one next to it")
+
+    ' the share of samples, white on black
+    world = Tilted([255, 255, 255], [0, 0, 0])
+    DIM asked AS ARRAY = [4, 2, 8]
+    DIM i AS INTEGER
+    DIM want AS INTEGER
+    DIM drawn AS INTEGER
+    DIM bad AS INTEGER
+    DIM eye AS INTEGER
+    FOR i = 0 TO 2
+        want = CINT(asked[i])
+        eye = FlatEye({"antialias": "msaa", "samples": want})
+        Shot(world, eye, 64, 64)
+        kindOf = MsaaKind(want)
+        Check(KindFits(kindOf), "msaa with samples " + TRIM$(STR$(want)) + ": STATS says msaa and " + TRIM$(STR$(want)) + " samples without a warning (or fewer, with a warning)")
+        IF kindOf = 1 ORELSE kindOf = 2 THEN
+            drawn = CINT(StatNum("samples"))
+            bad = OffLevels(drawn, 2)
+            Check(bad = 0, "samples " + TRIM$(STR$(want)) + ": every pixel of a white square on black is a share of its samples, k / " + TRIM$(STR$(drawn)) + " of 255, give or take 2")
+            IF lvMid < 20 THEN PRINT "  pixels with a share between none and all: "; lvMid
+            Check(lvMid >= 20, "samples " + TRIM$(STR$(want)) + ": the slanted edges have pixels covered by some of the samples, neither none nor all")
+            IF drawn = 8 THEN Check(lvOdd >= 1, "with 8 samples a pixel on the edge is covered by an odd number of eighths, a value 4 samples do not have")
+            Check(Part(32, 32, 0) >= 254 ANDALSO Part(2, 2, 0) <= 1, "samples " + TRIM$(STR$(want)) + ": the middle of the square is white and the corner of the picture black")
+        ELSE
+            PRINT "msaa with "; want; " samples does not draw here: its shares are not checked"
+        ENDIF
+    NEXT i
+
+    ' a picture that is not square
+    world = Tilted([220, 180, 90], [20, 40, 60])
+    Pair(world, refEye, manyEye, 96, 40)
+    worst = Interior()
+    Check(inCount >= 500 ANDALSO worst >= 0 ANDALSO worst <= 1 ANDALSO MidCount(18, 198) >= 10, "a picture of 96 x 40 pixels with msaa: inside pixels as without it, give or take 1, and in-between values on the edges")
+
+    ' gamma and tone mapping after the average
+    Pair(world, FlatEye({"tonemap": "aces", "gamma": 2.2, "vignette": 0}), FlatEye({"tonemap": "aces", "gamma": 2.2, "antialias": "msaa"}), 64, 64)
+    worst = Interior()
+    Check(worst >= 0 ANDALSO worst <= 1, "with aces and gamma 2.2 on both cameras the inside pixels agree with msaa, give or take 1")
+ENDSUB
+
+SUB MsaaBar()
+    DIM world AS INTEGER = ThinBar()
+    Shot(world, FlatEye({}), 64, 64)
+    DIM gapsPlain AS INTEGER = GapColumns(10, 53, 128)
+    IF gapsPlain < 3 THEN PRINT "  columns without the bar in the plain picture: "; gapsPlain
+    Check(gapsPlain >= 3 ANDALSO gapsPlain <= 41, "without msaa a slanted bar 0.7 of a pixel thick is broken: at least 3 of the 44 columns it runs through show nothing of it, others show it")
+    Shot(world, FlatEye({"antialias": "msaa"}), 64, 64)
+    DIM kindOf AS INTEGER = MsaaKind(4)
+    IF kindOf = 1 ORELSE kindOf = 2 THEN
+        DIM drawn AS INTEGER = CINT(StatNum("samples"))
+        DIM gaps AS INTEGER = GapColumns(10, 53, INT(255 / drawn) - 8)
+        IF gaps > 0 THEN PRINT "  columns without the bar with msaa: "; gaps
+        NumCheck(gaps, 0, "with msaa a bar thinner than a pixel is drawn faint instead of broken: every column it runs through has a pixel with at least one sample of it")
+        Check(GapColumns(10, 53, 247) >= 1, "faint: in some column the bar's brightest pixel is not fully white")
+        Shot(world, FlatEye({"antialias": "msaa", "samples": 8}), 64, 64)
+        kindOf = MsaaKind(8)
+        IF kindOf = 1 ORELSE kindOf = 2 THEN
+            drawn = CINT(StatNum("samples"))
+            NumCheck(GapColumns(10, 53, INT(255 / drawn) - 8), 0, "and with 8 samples the bar is continuous as well")
+        ENDIF
+    ELSE
+        PRINT "msaa does not draw here: the thin bar is not checked"
+    ENDIF
+ENDSUB
+
+' ---- msaa with the rest of the engine ----
+
+' The glow stage of the lens: a square of 0.5 that covers the pixels 24 to
+' 39 of 64, black lambert with an emissive of [250, 125, 0] times 1.5, on
+' a background of [20, 20, 20].
+FUNC GlowStage() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [20, 20, 20]})
+    stPaint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [250, 125, 0], "emissiveintensity": 1.5})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.5, "height": 0.5}), "material": stPaint}))
+    RETURN world
+ENDFUNC
+
+' Three white stripes on [0, 0, 100], seen from z 5 at the distances 4, 8
+' and 2: in a picture of 160 they cover the pixels 68 to 91, 20 to 43 and
+' 116 to 139.
+FUNC StripeStage() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    DIM white AS INTEGER = SCENE.CREATE("basic")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": white, "position": [0, 0, 1]}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": white, "position": [-0.6, 0, -3]}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": white, "position": [0.6, 0, 3]}))
+    RETURN world
+ENDFUNC
+
+' How many pixels of row 80 from fromCx to toCx have a red that is neither
+' the background's 0 nor the stripe's 255, give or take 8.
+FUNC InBetween(fromCx AS INTEGER, toCx AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS INTEGER
+    FOR cx = fromCx TO toCx
+        v = Part(cx, 80, 0)
+        IF v > 8 ANDALSO v < 247 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+' One check: the last drawing, of a camera with msaa and 4 samples, drew
+' with msaa and gave no warning.
+SUB Clean(what$)
+    DIM kindOf AS INTEGER = MsaaKind(4)
+    IF StatNum("warning_count") <> 0 THEN PRINT "  warnings: "; Warnings$()
+    Check(kindOf = 1 ANDALSO LensOn(), what$ + " with msaa: drawn through the lens with msaa and 4 samples, without a warning")
+ENDSUB
+
+SUB Together()
+    DIM plainEye AS INTEGER = FlatEye({"exposure": 0.9})
+    DIM manyEye AS INTEGER = FlatEye({"exposure": 0.9, "antialias": "msaa"})
+    DIM worst AS INTEGER
+    DIM mids AS INTEGER
+    DIM msg$ AS STRING
+
+    ' depth of field
+    DIM world AS INTEGER = StripeStage()
+    DIM deep AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4, "aperture": 4, "antialias": "msaa"})
+    msg$ = SnapError$(world, deep, NewPath$("deep.png"), 160, 160)
+    NoError(msg$, "msaa together with an aperture of 4 draws without an error")
+    Clean("an aperture")
+    Shot(world, deep, 160, 160)
+    IF NOT (InBetween(60, 100) <= 2 ANDALSO InBetween(8, 56) >= 4 ANDALSO InBetween(104, 152) >= 4) THEN PRINT "  in-between pixels at 4, 8 and 2: "; InBetween(60, 100); " "; InBetween(8, 56); " "; InBetween(104, 152)
+    Check(InBetween(60, 100) <= 2, "msaa with aperture 4: what lies at the distance focus stays sharp, at most one in-between pixel at each edge of the stripe at 4")
+    Check(InBetween(8, 56) >= 4 ANDALSO InBetween(104, 152) >= 4, "msaa with aperture 4: the stripes at 8 and at 2 get a soft edge")
+
+    ' bloom
+    world = GlowStage()
+    DIM glowEye AS INTEGER = FlatEye({"bloom": 1, "antialias": "msaa"})
+    msg$ = SnapError$(world, glowEye, NewPath$("glow.png"), 64, 64)
+    NoError(msg$, "msaa together with bloom 1 draws without an error")
+    Clean("bloom")
+    Shot(world, glowEye, 64, 64)
+    IF Part(40, 32, 0) - 20 < 3 THEN PRINT "  red beside the square: "; Part(40, 32, 0)
+    Check(Part(40, 32, 0) - 20 >= 3 ANDALSO Part(23, 32, 0) - 20 >= 3 ANDALSO Part(32, 32, 0) >= 254, "msaa with bloom 1: the pixels beside the bright square are brighter than the background and the square stays 255 in red")
+
+    ' a see-through mesh
+    world = Tilted([255, 255, 255], [0, 0, 0])
+    SCENE.SET(stPaint, "transparent", TRUE)
+    SCENE.SET(stPaint, "opacity", 0.5)
+    Pair(world, plainEye, manyEye, 64, 64)
+    Clean("a see-through mesh")
+    worst = Interior()
+    mids = MidCount(0, CINT(picA[(32 * 64 + 32) * picN]))
+    IF worst > 1 ORELSE mids < 10 THEN PRINT "  largest difference inside: "; worst; " in-between pixels: "; mids
+    Check(ABS(CINT(picA[(32 * 64 + 32) * picN]) - 115) <= 2, "without msaa a white square of opacity 0.5 on black shows half of 255 times exposure 0.9, 115")
+    Check(inCount >= 1500 ANDALSO worst >= 0 ANDALSO worst <= 1, "a see-through mesh is drawn into the samples like the rest: inside it and on the background the bytes are those without msaa, or one next to it")
+    Check(mids >= 10, "and its slanted edges have pixels between the background and its own value")
+
+    ' an instanced mesh
+    world = SCENE.CREATE("scene", {"background": [20, 40, 60]})
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.5, "height": 0.5}), "material": SCENE.CREATE("basic", {"color": [220, 180, 90]}), "instances": [[-0.5, -0.4, 0, 0, 0, 20, 1, 1, 1], [0.5, -0.4, 0, 0, 0, -30, 1, 1, 1], [0, 0.5, 0, 0, 0, 45, 1.5, 0.5, 1]]})
+    Pair(world, plainEye, manyEye, 64, 64)
+    Clean("an instanced mesh")
+    NumCheck(StatNum("draw_calls"), 1, "three instances with msaa are one draw call")
+    worst = Interior()
+    mids = MidCount(18, 198)
+    IF worst > 1 ORELSE mids < 10 THEN PRINT "  largest difference inside: "; worst; " in-between pixels: "; mids
+    Check(Colours() > 2 ANDALSO inCount >= 1000 ANDALSO worst >= 0 ANDALSO worst <= 1, "instances are drawn into the samples like the rest: inside them and on the background the bytes are those without msaa, or one next to it")
+    Check(mids >= 10, "and the slanted edges of the instances have pixels between the background's red and their own")
+
+    ' an emitter: one white particle of 0.5 whose edges lie 0.4 of a pixel inside a pixel
+    world = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    DIM src AS INTEGER = AddNode(world, "emitter", {"burst": 1, "rate": 0, "life": 4, "velocity": [0.25, 0.25, 0], "size": 0.5, "sizeend": 0.5, "opacityend": 1, "position": [-0.2375, -0.2375, 0]})
+    DIM clock AS DOUBLE = CDBL(SCENE.TIME(1))
+    Pair(world, plainEye, manyEye, 64, 64)
+    Clean("an emitter")
+    worst = Interior()
+    DIM full AS INTEGER = CINT(picA[(32 * 64 + 32) * picN])
+    mids = MidCount(0, full)
+    IF worst > 1 ORELSE mids < 4 THEN PRINT "  largest difference inside: "; worst; " in-between pixels: "; mids; " red of the particle: "; full
+    Check(full >= 200 ANDALSO CINT(picA[0]) = 0, "without msaa the particle covers the middle of the picture and not its corner")
+    Check(inCount >= 1500 ANDALSO worst >= 0 ANDALSO worst <= 1, "particles are drawn into the samples like the rest: inside the particle and on the background the bytes are those without msaa, or one next to it")
+    Check(mids >= 4, "and the pixels its edges run through, 0.4 of a pixel from their border, have a value between the background and the particle")
+
+    ' a shadow: a white ground of 4 x 4 at y 0 seen from above, a box of 0.6
+    ' around [0.5, 0.6, 0], a sun from [3, 3, 0]. Left of the box, in the
+    ' columns 0 to 35, only the ground is seen, with the shadow on it.
+    world = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    DIM ground AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": SCENE.CREATE("lambert"), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM box AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 0.6, "height": 0.6, "depth": 0.6}), "material": SCENE.CREATE("lambert"), "position": [0.5, 0.6, 0], "castshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [3, 3, 0], "intensity": 0.6, "castshadow": TRUE})
+    DIM topPlain AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 5, 0], "rotation": [-90, 0, 0], "exposure": 0.9})
+    DIM topMany AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 5, 0], "rotation": [-90, 0, 0], "exposure": 0.9, "antialias": "msaa"})
+    Pair(world, topPlain, topMany, 64, 64)
+    Clean("a shadow")
+    DIM litRed AS INTEGER = CINT(picA[(5 * 64 + 20) * picN])
+    DIM darkRed AS INTEGER = CINT(picA[(32 * 64 + 20) * picN])
+    IF litRed - darkRed < 30 THEN PRINT "  red of the lit ground: "; litRed; " in the shadow: "; darkRed
+    Check(litRed - darkRed >= 30, "without msaa the ground left of the box lies in its shadow, darker than the lit ground beside it")
+    worst = WorstInColumns(0, 35)
+    IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference on the ground: "; worst
+    Check(worst >= 0 ANDALSO worst <= 1, "shadows are drawn into the samples like the rest: on the ground, where no edge of a surface lies within a pixel, the shadow and its rim are those without msaa, or one next to it")
+    Check(ABS(CINT(picB[(32 * 64 + 20) * picN]) - darkRed) <= 1 ANDALSO ABS(CINT(picB[(5 * 64 + 20) * picN]) - litRed) <= 1, "with msaa the shadow is as dark and the lit ground as bright as without it")
+ENDSUB
+
+' ---- a camera with perspective ----
+
+SUB Perspective()
+    DIM world AS INTEGER = Crate()
+    DIM plainEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "aspect": 1, "gamma": 1.1})
+    DIM fxEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "aspect": 1, "gamma": 1.1, "antialias": "fxaa"})
+    DIM manyEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5], "aspect": 1, "gamma": 1.1, "antialias": "msaa"})
+    Pair(world, plainEye, fxEye, 64, 64)
+    Check(LensOn() ANDALSO Drew("fxaa", 0), "a perspective camera with fxaa: lens TRUE, STATS antialias fxaa and samples 0")
+    DIM coloursWith AS INTEGER = Colours()
+    FxaaRule(0)
+    Check(fxEdges >= 20 ANDALSO CINT(picA[(32 * 64 + 32) * picN]) = 255 ANDALSO CINT(picA[0]) = 0, "perspective: the picture without fxaa shows a white box on black with pixels on its outline")
+    NumCheck(fxQuietBad, 0, "perspective, fxaa: a pixel without contrast keeps the bytes of the camera that differs only by antialias")
+    NumCheck(fxMixBad, 0, "perspective, fxaa: every pixel lies between itself and one of its four neighbours, give or take 1")
+    Check(coloursWith > 2, "perspective, fxaa: the slanted outline of the box has more colours than the two without fxaa")
+
+    Pair(world, plainEye, manyEye, 64, 64)
+    DIM kindOf AS INTEGER = MsaaKind(4)
+    Check(KindFits(kindOf) ANDALSO LensOn(), "a perspective camera with msaa: lens TRUE, STATS antialias msaa and samples 4")
+    IF kindOf = 1 ORELSE kindOf = 2 THEN
+        DIM worst AS INTEGER = Interior()
+        IF worst < 0 ORELSE worst > 1 THEN PRINT "  largest difference inside: "; worst
+        Check(inCount >= 1000 ANDALSO worst >= 0 ANDALSO worst <= 1, "perspective, msaa: inside the box and on the background the bytes are those without msaa, or one next to it")
+        Check(MidCount(0, 255) >= 10, "perspective, msaa: the outline of the box has pixels between black and white")
+    ELSE
+        PRINT "msaa does not draw here: the perspective camera is not checked with it"
+    ENDIF
+ENDSUB
+
+' ---- more than 33177600 samples ----
+
+SUB Large()
+    DIM world AS INTEGER = Tilted([220, 180, 90], [20, 40, 60])
+    DIM fourEye AS INTEGER = FlatEye({"antialias": "msaa"})
+    DIM eightEye AS INTEGER = FlatEye({"antialias": "msaa", "samples": 8})
+    DIM fxEye AS INTEGER = FlatEye({"antialias": "fxaa"})
+    DIM big$ AS STRING = NewPath$("big_a.png")
+    DIM other$ AS STRING = NewPath$("big_b.png")
+    DIM msg$ AS STRING
+
+    msg$ = SnapError$(world, fourEye, big$, 3840, 2160)
+    NoError(msg$, "a drawing of 3840 x 2160 with 4 samples raises nothing")
+    Check(MsaaDrew(4), "3840 x 2160 with 4 samples is 33177600, at most the limit: drawn with msaa and 4 samples, without a warning")
+
+    msg$ = SnapError$(world, fourEye, big$, 3841, 2160)
+    NoError(msg$, "a drawing of 3841 x 2160 with 4 samples raises nothing")
+    Check(Drew("fxaa", 0), "3841 x 2160 with 4 samples is more than 33177600: STATS antialias says fxaa, the one it fell back to, and samples 0")
+    IF StatNum("warning_count") < 1 THEN PRINT "  warning_count: "; StatNum("warning_count")
+    Check(StatNum("warning_count") >= 1 ANDALSO LEN(Warnings$()) > 0, "the larger drawing is smoothed with fxaa instead, with a warning in SCENE.STATS")
+    Check(LensOn(), "the drawing that fell back to fxaa went through the lens")
+    msg$ = SnapError$(world, fxEye, other$, 3841, 2160)
+    DIM same AS MAP = SCENE.COMPARE(big$, other$)
+    IF NOT CBOOL(same{"same"}) THEN PRINT "  differing pixels: "; same{"differing"}; " largest: "; same{"largest"}
+    Check(CBOOL(same{"same"}), "smoothed with fxaa instead: the picture is the one of a camera with antialias fxaa, pixel for pixel")
+    NumCheck(StatNum("warning_count"), 0, "the camera with fxaa itself draws 3841 x 2160 without a warning")
+
+    msg$ = SnapError$(world, eightEye, big$, 2880, 1440)
+    NoError(msg$, "a drawing of 2880 x 1440 with 8 samples raises nothing")
+    Check(MsaaDrew(8), "2880 x 1440 with 8 samples is 33177600, at most the limit: drawn with msaa and 8 samples, without a warning")
+    msg$ = SnapError$(world, eightEye, big$, 2048, 2048)
+    Check(msg$ = "(no error)" ANDALSO Drew("fxaa", 0) ANDALSO StatNum("warning_count") >= 1, "2048 x 2048 with 8 samples is 33554432, more than the limit: fxaa and 0 samples, with a warning")
+    SCENE.SET(eightEye, "samples", 4)
+    msg$ = SnapError$(world, eightEye, big$, 2048, 2048)
+    Check(msg$ = "(no error)" ANDALSO MsaaDrew(4), "the same camera with 4 samples draws 2048 x 2048, 16777216 samples, with msaa")
+    SCENE.SET(eightEye, "samples", 2)
+    msg$ = SnapError$(world, eightEye, big$, 4096, 4051)
+    Check(msg$ = "(no error)" ANDALSO Drew("fxaa", 0) ANDALSO StatNum("warning_count") >= 1, "4096 x 4051 with 2 samples is 33185792, more than the limit: fxaa and 0 samples, with a warning")
+
+    Shot(world, fourEye, 64, 64)
+    Check(MsaaDrew(4), "a small drawing after the large ones is drawn with msaa again, the warning belongs to the drawing")
+ENDSUB
+
+' ---- debug views, SCENE.SHEET and the counters ----
+
+SUB ViewsAndCounters()
+    DIM world AS INTEGER = Tilted(matTint, [10, 20, 30])
+    DIM plainEye AS INTEGER = FlatEye({})
+    DIM fxEye AS INTEGER = FlatEye({"antialias": "fxaa"})
+    DIM manyEye AS INTEGER = FlatEye({"antialias": "msaa", "samples": 8})
+    Shot(world, plainEye, 64, 64)
+    DIM calls AS DOUBLE = StatNum("draw_calls")
+    DIM tris AS DOUBLE = StatNum("triangles")
+    DIM progs AS DOUBLE = StatNum("programs")
+    NumCheck(calls, 1, "the plain drawing of the square has one draw call")
+    Shot(world, fxEye, 64, 64)
+    Check(StatNum("draw_calls") = calls ANDALSO StatNum("triangles") = tris ANDALSO StatNum("programs") = progs, "fxaa is not counted in draw_calls, triangles and programs")
+    Shot(world, manyEye, 64, 64)
+    Check(StatNum("draw_calls") = calls ANDALSO StatNum("triangles") = tris ANDALSO StatNum("programs") = progs, "msaa is not counted in draw_calls, triangles and programs")
+
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM eyes AS ARRAY = [fxEye, manyEye]
+    DIM names AS ARRAY = ["fxaa", "msaa"]
+    DIM v AS INTEGER
+    DIM eyeNo AS INTEGER
+    DIM viewName$ AS STRING
+    DIM eyeName$ AS STRING
+    DIM withLens$ AS STRING
+    DIM without$ AS STRING
+    DIM quiet AS BOOLEAN
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        without$ = NextShot$()
+        SCENE.SNAPSHOT(world, plainEye, without$, 64, 64, viewName$)
+        FOR eyeNo = 0 TO 1
+            eyeName$ = names[eyeNo]
+            Shot(world, CINT(eyes[eyeNo]), 64, 64)
+            withLens$ = NextShot$()
+            SCENE.SNAPSHOT(world, CINT(eyes[eyeNo]), withLens$, 64, 64, viewName$)
+            quiet = NOT LensOn() ANDALSO Drew("", 0)
+            Check(quiet ANDALSO SameBytes(withLens$, without$), "the debug view " + viewName$ + " of a camera with " + eyeName$ + " draws without the lens: lens FALSE, STATS says the empty text and 0, the picture of a camera without lens byte for byte")
+        NEXT eyeNo
+    NEXT v
+    Shot(world, fxEye, 64, 64)
+    withLens$ = NextShot$()
+    SCENE.SNAPSHOT(world, fxEye, withLens$, 64, 64, "")
+    Check(LensOn() ANDALSO Drew("fxaa", 0) ANDALSO SameBytes(withLens$, stPath$), "the view of the materials given as the empty text is smoothed like a snapshot without a view")
+
+    Shot(world, plainEye, 64, 64)
+    DIM sheet$ AS STRING = NextShot$()
+    SCENE.SHEET(world, sheet$, 16)
+    Shot(world, manyEye, 64, 64)
+    DIM again$ AS STRING = NextShot$()
+    SCENE.SHEET(world, again$, 16)
+    Check(NOT LensOn(), "SCENE.SHEET, which has no camera, draws without the lens: lens FALSE after it")
+    Check(Drew("", 0), "SCENE.SHEET says the empty text and 0 samples in STATS, also after a drawing with msaa")
+    Check(SameBytes(sheet$, again$), "the sheet after a drawing with msaa is byte for byte the sheet after a plain drawing")
+    Shot(world, fxEye, 64, 64)
+    again$ = NextShot$()
+    SCENE.SHEET(world, again$, 16)
+    Check(Drew("", 0) ANDALSO SameBytes(sheet$, again$), "and so is the sheet after a drawing with fxaa")
+    DIM camTree AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(camTree, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 1}), "material": stPaint, "rotation": [0, 0, 20]}))
+    again$ = NextShot$()
+    SCENE.SHEET(camTree, again$, 16)
+    DIM bare$ AS STRING = again$
+    SCENE.ADD(camTree, SCENE.CREATE("orthographic", {"position": [0, 0, 5], "antialias": "msaa"}))
+    again$ = NextShot$()
+    SCENE.SHEET(camTree, again$, 16)
+    Check(Drew("", 0) ANDALSO NOT LensOn() ANDALSO SameBytes(bare$, again$), "a camera with msaa below the node of a sheet does not smooth the sheet")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC AaIs(cam AS INTEGER, word$, sampleCount AS INTEGER) AS BOOLEAN
+    IF cam = 0 THEN RETURN FALSE
+    DIM ok AS BOOLEAN = GetText$(cam, "antialias") = word$ ANDALSO GetNum(cam, "samples") = sampleCount
+    IF NOT ok THEN PRINT "  antialias got: '"; GetText$(cam, "antialias"); "' samples: "; GetNum(cam, "samples"); " want: '"; word$; "' "; sampleCount
+    RETURN ok
+ENDFUNC
+
+FUNC KeptAll(top AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = AaIs(FindIn(top, "seer"), "msaa", 8)
+    ok = AaIs(FindIn(top, "flat"), "fxaa", 2) ANDALSO ok
+    ok = AaIs(FindIn(top, "bare"), "", 4) ANDALSO ok
+    ok = AaIs(FindIn(top, "spare"), "", 8) ANDALSO ok
+    RETURN ok
+ENDFUNC
+
+SUB KeptIn(top AS INTEGER, fileName$, what$)
+    DIM path$ AS STRING = NewPath$(fileName$)
+    DIM again AS INTEGER = 0
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(top, path$)
+        again = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+        PRINT "  got: "; msg$
+    ENDTRY
+    Check(msg$ = "(no error)" ANDALSO again <> top ANDALSO KeptAll(again), what$)
+ENDSUB
+
+SUB Kept()
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM seer AS INTEGER = AddNode(top, "perspective", {"name": "seer", "antialias": "msaa", "samples": 8})
+    DIM ortho AS INTEGER = AddNode(top, "orthographic", {"name": "flat", "antialias": "fxaa", "samples": 2})
+    DIM bare AS INTEGER = AddNode(top, "perspective", {"name": "bare"})
+    DIM spare AS INTEGER = AddNode(top, "orthographic", {"name": "spare", "samples": 8})
+    Check(KeptAll(top), "the tree of these checks reads back the antialias and samples it was made with")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(top))
+    Check(twin <> top ANDALSO KeptAll(twin), "SCENE.CLONE copies antialias and samples of a perspective and an orthographic camera")
+    DIM twinSeer AS INTEGER = FindIn(twin, "seer")
+    SCENE.SET(twinSeer, "antialias", "fxaa")
+    SCENE.SET(twinSeer, "samples", 2)
+    Check(AaIs(seer, "msaa", 8), "writing antialias and samples of the copy leaves the original as it was")
+    DIM lone AS INTEGER = CINT(SCENE.CLONE(ortho))
+    Check(lone <> ortho ANDALSO AaIs(lone, "fxaa", 2), "SCENE.CLONE of a camera alone copies its antialias and samples")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    Check(INSTR(text$, CHR$(34) + "antialias" + CHR$(34)) >= 0 ANDALSO INSTR(text$, CHR$(34) + "samples" + CHR$(34)) >= 0, "the prefab SCENE.SAVE writes names antialias and samples")
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> top ANDALSO KeptAll(again), "SCENE.LOAD of the prefab makes the four cameras with their antialias and samples again")
+
+    madeFiles = APPEND(madeFiles, "tmp/aa_tree.bin")
+    KeptIn(top, "tree.gltf", "the lens properties are saved also into a glTF file: a tree loaded from a .gltf has antialias and samples of its cameras")
+    KeptIn(top, "tree.glb", "and a tree loaded from a .glb has them")
+ENDSUB
+
+' A loaded camera smooths as the one that was saved.
+SUB KeptDraws()
+    DIM world AS INTEGER = Tilted(matTint, [10, 20, 30])
+    DIM eye AS INTEGER = FlatEye({"antialias": "fxaa", "name": "eye"})
+    Shot(world, eye, 64, 64)
+    DIM first$ AS STRING = stPath$
+    DIM path$ AS STRING = NewPath$("eye.json")
+    SCENE.SAVE(eye, path$)
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Shot(world, again, 64, 64)
+    Check(Drew("fxaa", 0) ANDALSO SameBytes(stPath$, first$), "a camera with fxaa loaded from its prefab draws the picture of the saved one, byte for byte")
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(eye))
+    Shot(world, twin, 64, 64)
+    Check(Drew("fxaa", 0) ANDALSO SameBytes(stPath$, first$), "and so does its copy by SCENE.CLONE")
+    IF msaaDraws THEN
+        SCENE.SET(eye, "antialias", "msaa")
+        Shot(world, eye, 64, 64)
+        first$ = stPath$
+        twin = CINT(SCENE.CLONE(eye))
+        Shot(world, twin, 64, 64)
+        Check(MsaaDrew(4) ANDALSO SameBytes(stPath$, first$), "the copy of a camera with msaa draws the picture of its original, byte for byte")
+    ELSE
+        PRINT "msaa does not draw here: the copy of a camera with msaa is not drawn"
+    ENDIF
+ENDSUB
+
+' ---- GL.STATE around a SCENE.RENDER with antialias ----
+
+SUB StateInWindow()
+    TRY
+        DIM world AS INTEGER = Tilted(matTint, [10, 20, 30])
+        DIM fxEye AS INTEGER = FlatEye({"antialias": "fxaa"})
+        DIM manyEye AS INTEGER = FlatEye({"antialias": "msaa"})
+        GL.VIEWPORT(3, 4, 50, 40)
+        GL.CLEAR(7, 8, 9, 10)
+        DIM stateA AS MAP = GL.STATE()
+        DIM before$ AS STRING = JSON.STRINGIFY$(stateA)
+        SCENE.RENDER(world, fxEye)
+        DIM stateB AS MAP = GL.STATE()
+        Check(LensOn() ANDALSO Drew("fxaa", 0), "SCENE.RENDER with a camera with fxaa: lens TRUE, STATS antialias fxaa and samples 0")
+        Check(JSON.STRINGIFY$(stateB) = before$, "GL.STATE is after a SCENE.RENDER with fxaa as it was before it")
+        SCENE.RENDER(world, manyEye)
+        stateB = GL.STATE()
+        Check(LensOn() ANDALSO MsaaKind(4) > 0, "SCENE.RENDER with a camera with msaa: lens TRUE, STATS antialias msaa and samples 4")
+        Check(JSON.STRINGIFY$(stateB) = before$, "GL.STATE is after a SCENE.RENDER with msaa as it was before it")
+        SCENE.RENDER(world, FlatEye({}))
+        stateB = GL.STATE()
+        Check(NOT LensOn() ANDALSO Drew("", 0) ANDALSO JSON.STRINGIFY$(stateB) = before$, "a SCENE.RENDER without antialias after one with msaa: lens FALSE, the empty text and 0 samples, GL.STATE as it was")
+    CATCH
+        Broke("The part on GL.STATE around a drawing with antialias", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB StateKept()
+    DIM opened AS BOOLEAN = TRUE
+    TRY
+        GL.WINDOW(320, 240, "scene antialias test")
+    CATCH
+        opened = FALSE
+        PRINT "this machine gives no GL window: "; ERRMSG$
+    ENDTRY
+    IF opened THEN
+        StateInWindow()
+        TRY
+            GL.CLOSE()
+        CATCH
+            PRINT "the window could not be closed: "; ERRMSG$
+        ENDTRY
+    ENDIF
+ENDSUB
+
+' ---- the run ----
+
+SUB RunMsaa()
+    TRY
+        MsaaEdges()
+    CATCH
+        Broke("The part on the pixels of msaa", ERRMSG$)
+    ENDTRY
+    TRY
+        MsaaBar()
+    CATCH
+        Broke("The part on the thin bar", ERRMSG$)
+    ENDTRY
+    TRY
+        Together()
+    CATCH
+        Broke("The part on msaa with aperture, bloom, see-through meshes, instances, particles and shadows", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        OffAndOn()
+    CATCH
+        Broke("The part on the lens off and on", ERRMSG$)
+    ENDTRY
+    TRY
+        Fxaa()
+    CATCH
+        Broke("The part on the pixels of fxaa", ERRMSG$)
+    ENDTRY
+    TRY
+        CutEdge()
+    CATCH
+        Broke("The part on a surface brighter than 255", ERRMSG$)
+    ENDTRY
+    IF msaaDraws THEN
+        RunMsaa()
+    ELSE
+        PRINT "msaa does not draw on this machine: its pixels are not checked"
+    ENDIF
+    TRY
+        Perspective()
+    CATCH
+        Broke("The part on a camera with perspective", ERRMSG$)
+    ENDTRY
+    TRY
+        Large()
+    CATCH
+        Broke("The part on more than 33177600 samples", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewsAndCounters()
+    CATCH
+        Broke("The part on debug views, sheets and counters", ERRMSG$)
+    ENDTRY
+    TRY
+        KeptDraws()
+    CATCH
+        Broke("The part on drawing with a loaded and a copied camera", ERRMSG$)
+    ENDTRY
+    StateKept()
+ENDSUB
+
+SUB RunAll()
+    TRY
+        CameraProps("perspective")
+        CameraProps("orthographic")
+        Forms()
+    CATCH
+        Broke("The part on defaults, values and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "antialias needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,1506 @@
+' The geometry kinds "sphere", "plane", "cylinder", "torus" and "geometry" of
+' SCENE.*: their properties and limits, the four read-only numbers of every
+' geometry, the arrays of a "geometry", SCENE.DUMP, and what they draw.
+' The pictures are read back from their PNG bytes.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM shapeTint AS ARRAY = [200, 100, 50]
+DIM otherTint AS ARRAY = [40, 200, 40]
+DIM sheetGrey AS ARRAY = [32, 32, 32]
+DIM facesZ AS ARRAY = [127, 127, 255]
+DIM facesX AS ARRAY = [255, 127, 127]
+
+' The quad of the reference: four corners in the x-y plane, two triangles.
+DIM quadPositions AS ARRAY = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]
+DIM quadIndices AS ARRAY = [0, 1, 2, 0, 2, 3]
+DIM quadNormals AS ARRAY = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+DIM quadUvs AS ARRAY = [0, 0, 1, 0, 1, 1, 0, 1]
+
+' One triangle around the origin whose corners run counter-clockwise seen from +z.
+DIM frontTriangle AS ARRAY = [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+FUNC SameNums(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF NOT Near(CDBL(a[i]), CDBL(b[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB NumsCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameNums(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF NOT Near(got, want) THEN PRINT "  got: "; got; " want: "; want
+    Check(Near(got, want), label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM oneFile$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        oneFile$ = madeFiles[i]
+        IF FILE.EXISTS(oneFile$) THEN KILL oneFile$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(fileName$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(fileName$) THEN
+        picW = 0
+        picH = 0
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(fileName$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; fileName$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry; row 0 is the top row.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC SameRgb(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    RETURN CINT(got[0]) = CINT(want[0]) ANDALSO CINT(got[1]) = CINT(want[1]) ANDALSO CINT(got[2]) = CINT(want[2])
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB RgbCheck(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = SameRgb(got, want)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB NearRgbCheck(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC CountRgb(want AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM first AS INTEGER
+    DIM r0 AS INTEGER = CINT(want[0])
+    DIM g0 AS INTEGER = CINT(want[1])
+    DIM b0 AS INTEGER = CINT(want[2])
+    FOR i = 0 TO picW * picH - 1
+        first = i * picN
+        IF CINT(picPx[first]) = r0 ANDALSO CINT(picPx[first + 1]) = g0 ANDALSO CINT(picPx[first + 2]) = b0 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+FUNC LightAt(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[0]) + CINT(got[1]) + CINT(got[2])
+ENDFUNC
+
+' The middle pixel of field i, j of an 8 x 8 checker that fills a 64 x 64
+' picture; field 0, 0 is the lower left one.
+FUNC FieldCol(i AS INTEGER) AS INTEGER
+    RETURN 8 * i + 4
+ENDFUNC
+
+FUNC FieldRow(j AS INTEGER) AS INTEGER
+    RETURN 59 - 8 * j
+ENDFUNC
+
+FUNC FieldLight(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN LightAt(FieldCol(i), FieldRow(j))
+ENDFUNC
+
+FUNC FieldRed(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN CINT(PixAt(FieldCol(i), FieldRow(j))[0])
+ENDFUNC
+
+FUNC FieldGreen(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN CINT(PixAt(FieldCol(i), FieldRow(j))[1])
+ENDFUNC
+
+FUNC Grows(a AS INTEGER, b AS INTEGER, c AS INTEGER, d AS INTEGER) AS BOOLEAN
+    RETURN a < b ANDALSO b < c ANDALSO c < d
+ENDFUNC
+
+' ---- typed reads ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetWhole(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = CINT(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC TypeOfGet$(h AS INTEGER, prop$) AS STRING
+    DIM got AS VARIANT = SCENE.GET(h, prop$)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+FUNC CountOf(h AS INTEGER, prop$) AS INTEGER
+    RETURN LEN(GetArr(h, prop$))
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = st{keyName$}
+    RETURN v
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.FREE(h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, fileName$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, fileName$, 64, 64)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SheetError$(top AS INTEGER, fileName$, cellPx AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SHEET(top, fileName$, cellPx)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC HalfOf(given AS DOUBLE) AS DOUBLE
+    RETURN given / 2
+ENDFUNC
+
+FUNC TriangleAt(x0 AS DOUBLE) AS ARRAY
+    RETURN [x0, 0, 0, x0 + 1, 0, 0, x0, 1, 0]
+ENDFUNC
+
+SUB SetInside(h AS INTEGER, prop$, given AS VARIANT)
+    SCENE.SET(h, prop$, given)
+ENDSUB
+
+FUNC MakeInside(kindName$, props AS MAP) AS INTEGER
+    DIM h AS INTEGER = SCENE.CREATE(kindName$, props)
+    RETURN h
+ENDFUNC
+
+' ---- checks every geometry shares ----
+
+' maxx - minx, maxy - miny and maxz - minz of the geometry's "bounds".
+SUB SpanCheck(geo AS INTEGER, wx AS DOUBLE, wy AS DOUBLE, wz AS DOUBLE, label$)
+    DIM b AS ARRAY = GetArr(geo, "bounds")
+    DIM ok AS BOOLEAN = LEN(b) = 6
+    IF ok THEN ok = Near(CDBL(b[3]) - CDBL(b[0]), wx) ANDALSO Near(CDBL(b[4]) - CDBL(b[1]), wy) ANDALSO Near(CDBL(b[5]) - CDBL(b[2]), wz)
+    IF NOT ok THEN PRINT "  bounds: "; b
+    Check(ok, label$)
+ENDSUB
+
+' "boundingsphere" is [x, y, z, radius] with the middle of "bounds" as its centre.
+SUB BallCheck(geo AS INTEGER, wantRadius AS DOUBLE, label$)
+    DIM b AS ARRAY = GetArr(geo, "bounds")
+    DIM s AS ARRAY = GetArr(geo, "boundingsphere")
+    DIM ok AS BOOLEAN = LEN(b) = 6 ANDALSO LEN(s) = 4
+    IF ok THEN
+        ok = Near(CDBL(s[0]), (CDBL(b[0]) + CDBL(b[3])) / 2)
+        ok = ok ANDALSO Near(CDBL(s[1]), (CDBL(b[1]) + CDBL(b[4])) / 2)
+        ok = ok ANDALSO Near(CDBL(s[2]), (CDBL(b[2]) + CDBL(b[5])) / 2)
+        ok = ok ANDALSO Near(CDBL(s[3]), wantRadius)
+    ENDIF
+    IF NOT ok THEN
+        PRINT "  bounds: "; b
+        PRINT "  boundingsphere: "; s; " want radius: "; wantRadius
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' "vertices" and "triangles" are whole numbers above 0.
+SUB CountsCheck(geo AS INTEGER, label$)
+    DIM nv AS DOUBLE = GetNum(geo, "vertices")
+    DIM nt AS DOUBLE = GetNum(geo, "triangles")
+    DIM ok AS BOOLEAN = nv >= 3 ANDALSO nt >= 1 ANDALSO nv = INT(nv) ANDALSO nt = INT(nt)
+    IF NOT ok THEN PRINT "  vertices: "; nv; " triangles: "; nt
+    Check(ok, label$)
+ENDSUB
+
+' Writing one of the four read-only properties raises for each of them.
+SUB ReadOnlyCheck(geo AS INTEGER, kindName$)
+    DIM ok AS BOOLEAN = TRUE
+    DIM msg$ AS STRING = SetError$(geo, "vertices", 3)
+    IF msg$ = "(no error)" ORELSE NOT STARTSWITH(msg$, "SCENE.SET") THEN ok = FALSE
+    msg$ = SetError$(geo, "triangles", 1)
+    IF msg$ = "(no error)" ORELSE NOT STARTSWITH(msg$, "SCENE.SET") THEN ok = FALSE
+    msg$ = SetError$(geo, "bounds", [0, 0, 0, 1, 1, 1])
+    IF msg$ = "(no error)" ORELSE NOT STARTSWITH(msg$, "SCENE.SET") THEN ok = FALSE
+    msg$ = SetError$(geo, "boundingsphere", [0, 0, 0, 1])
+    IF msg$ = "(no error)" ORELSE NOT STARTSWITH(msg$, "SCENE.SET") THEN ok = FALSE
+    Check(ok, "vertices, triangles, bounds and boundingsphere of a " + kindName$ + " are read only: each write raises")
+ENDSUB
+
+' ---- "sphere" ----
+
+SUB SphereProps()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere")
+    Check(ball > 0, "SCENE.CREATE of the kind sphere answers a handle")
+    TextCheck(GetText$(ball, "kind"), "sphere", "kind of a sphere reads sphere")
+    NumCheck(GetNum(ball, "radius"), 1, "radius of a sphere is 1 by default")
+    IntCheck(GetWhole(ball, "widthsegments"), 32, "widthsegments of a sphere is 32 by default")
+    IntCheck(GetWhole(ball, "heightsegments"), 16, "heightsegments of a sphere is 16 by default")
+    Check(TypeOfGet$(ball, "radius") = "FLOAT64", "a property that is one number reads as DOUBLE: radius of a sphere")
+
+    SCENE.SET(ball, "radius", 2.5)
+    NumCheck(GetNum(ball, "radius"), 2.5, "radius written as a literal reads back 2.5")
+    DIM r AS DOUBLE = 1.25
+    SCENE.SET(ball, "radius", r)
+    NumCheck(GetNum(ball, "radius"), 1.25, "radius written from a variable reads back 1.25")
+    SCENE.SET(ball, "radius", r * 2 + 0.5)
+    NumCheck(GetNum(ball, "radius"), 3, "radius written from an expression reads back 3")
+    SCENE.SET(ball, "radius", HalfOf(9))
+    NumCheck(GetNum(ball, "radius"), 4.5, "radius written from the answer of a function reads back 4.5")
+    DIM cells AS ARRAY = [0.5, 7, 1.75]
+    SCENE.SET(ball, "radius", cells[2])
+    NumCheck(GetNum(ball, "radius"), 1.75, "radius written from the last cell of an array reads back 1.75")
+    DIM fields AS MAP = {"r": 6.5, "segs": 8}
+    SCENE.SET(ball, "radius", fields{"r"})
+    NumCheck(GetNum(ball, "radius"), 6.5, "radius written from a field of a map reads back 6.5")
+    SetInside(ball, "radius", 0.125)
+    NumCheck(GetNum(ball, "radius"), 0.125, "radius written from inside a SUB reads back 0.125")
+    SCENE.SET(ball, "widthsegments", fields{"segs"})
+    SCENE.SET(ball, "heightsegments", cells[1] - 1)
+    Check(GetWhole(ball, "widthsegments") = 8 ANDALSO GetWhole(ball, "heightsegments") = 6, "widthsegments and heightsegments of a sphere are written and read back: 8 and 6")
+
+    NoError(SetError$(ball, "radius", 0), "a size may be any number: radius 0 is accepted")
+    NoError(SetError$(ball, "radius", -1.5), "a size may be any number: radius -1.5 is accepted")
+    NumCheck(GetNum(ball, "radius"), -1.5, "radius -1.5 reads back")
+    Raises(SetError$(ball, "radius", "big"), "SCENE.SET", "radius given as a string raises")
+    Raises(SetError$(ball, "radius", [1, 2]), "SCENE.SET", "radius given as an array raises")
+    Raises(SetError$(ball, "widthsegments", "8"), "SCENE.SET", "widthsegments given as a string raises")
+    NumCheck(GetNum(ball, "radius"), -1.5, "a call that raises changes nothing: radius after two refused writes")
+    Raises(SetError$(ball, "depth", 2), "SCENE.SET", "depth is not a property of a sphere: writing it raises")
+    Raises(GetError$(ball, "tube"), "SCENE.GET", "tube is not a property of a sphere: reading it raises")
+
+    DIM made AS INTEGER = SCENE.CREATE("sphere", {"radius": 3, "widthsegments": 12, "heightsegments": 4})
+    Check(Near(GetNum(made, "radius"), 3) ANDALSO GetWhole(made, "widthsegments") = 12 ANDALSO GetWhole(made, "heightsegments") = 4, "SCENE.CREATE applies radius, widthsegments and heightsegments of a sphere")
+    Raises(CreateWithError$("sphere", {"radius": 2, "widthsegments": 2}), "SCENE.CREATE", "a refused entry of SCENE.CREATE names SCENE.CREATE: widthsegments 2 of a sphere")
+    ReadOnlyCheck(made, "sphere")
+ENDSUB
+
+' ---- "plane" ----
+
+SUB PlaneProps()
+    DIM plate AS INTEGER = SCENE.CREATE("plane")
+    TextCheck(GetText$(plate, "kind"), "plane", "kind of a plane reads plane")
+    Check(Near(GetNum(plate, "width"), 1) ANDALSO Near(GetNum(plate, "height"), 1), "width and height of a plane are 1 by default")
+    Check(GetWhole(plate, "widthsegments") = 1 ANDALSO GetWhole(plate, "heightsegments") = 1, "widthsegments and heightsegments of a plane are 1 by default")
+    SCENE.SET(plate, "width", 4)
+    SCENE.SET(plate, "height", 0.5)
+    NumCheck(GetNum(plate, "width"), 4, "width of a plane written as 4 reads back")
+    NumCheck(GetNum(plate, "height"), 0.5, "height of a plane written as 0.5 reads back")
+    Check(TypeOfGet$(plate, "width") = "FLOAT64", "a property that is one number reads as DOUBLE: width of a plane written as 4")
+    SCENE.SET(plate, "widthsegments", 5)
+    SCENE.SET(plate, "heightsegments", 3)
+    Check(GetWhole(plate, "widthsegments") = 5 ANDALSO GetWhole(plate, "heightsegments") = 3, "widthsegments and heightsegments of a plane are written and read back: 5 and 3")
+    Raises(SetError$(plate, "width", "wide"), "SCENE.SET", "width of a plane given as a string raises")
+    Raises(SetError$(plate, "height", [1]), "SCENE.SET", "height of a plane given as an array raises")
+    Raises(SetError$(plate, "depth", 1), "SCENE.SET", "depth is not a property of a plane: writing it raises")
+    Check(Near(GetNum(plate, "width"), 4) ANDALSO Near(GetNum(plate, "height"), 0.5), "a call that raises changes nothing: width and height of the plane")
+
+    DIM made AS INTEGER = MakeInside("plane", {"width": 2, "height": 3, "widthsegments": 4, "heightsegments": 2})
+    Check(Near(GetNum(made, "width"), 2) ANDALSO Near(GetNum(made, "height"), 3) ANDALSO GetWhole(made, "widthsegments") = 4 ANDALSO GetWhole(made, "heightsegments") = 2, "SCENE.CREATE from inside a FUNC applies the four properties of a plane")
+    Raises(CreateWithError$("plane", {"heightsegments": 0}), "SCENE.CREATE", "a refused entry of SCENE.CREATE names SCENE.CREATE: heightsegments 0 of a plane")
+    ReadOnlyCheck(made, "plane")
+ENDSUB
+
+' ---- "cylinder" ----
+
+SUB CylinderProps()
+    DIM drum AS INTEGER = SCENE.CREATE("cylinder")
+    TextCheck(GetText$(drum, "kind"), "cylinder", "kind of a cylinder reads cylinder")
+    Check(Near(GetNum(drum, "radiustop"), 1) ANDALSO Near(GetNum(drum, "radiusbottom"), 1) ANDALSO Near(GetNum(drum, "height"), 1), "radiustop, radiusbottom and height of a cylinder are 1 by default")
+    Check(GetWhole(drum, "radialsegments") = 32 ANDALSO GetWhole(drum, "heightsegments") = 1, "radialsegments of a cylinder is 32 and heightsegments 1 by default")
+    Check(NOT GetFlag(drum, "open"), "open of a cylinder is FALSE by default")
+    Check(TypeOfGet$(drum, "open") = "BOOLEAN", "open of a cylinder reads as a BOOLEAN")
+
+    SCENE.SET(drum, "radiustop", 0.25)
+    SCENE.SET(drum, "radiusbottom", 0.75)
+    SCENE.SET(drum, "height", 3)
+    NumCheck(GetNum(drum, "radiustop"), 0.25, "radiustop written as 0.25 reads back")
+    NumCheck(GetNum(drum, "radiusbottom"), 0.75, "radiusbottom written as 0.75 reads back")
+    NumCheck(GetNum(drum, "height"), 3, "height of a cylinder written as 3 reads back")
+    SCENE.SET(drum, "radialsegments", 8)
+    SCENE.SET(drum, "heightsegments", 4)
+    Check(GetWhole(drum, "radialsegments") = 8 ANDALSO GetWhole(drum, "heightsegments") = 4, "radialsegments and heightsegments of a cylinder are written and read back: 8 and 4")
+    SCENE.SET(drum, "open", TRUE)
+    Check(GetFlag(drum, "open"), "open written as TRUE reads back TRUE")
+    DIM leaveOpen AS BOOLEAN = FALSE
+    SCENE.SET(drum, "open", leaveOpen)
+    Check(NOT GetFlag(drum, "open"), "open written as FALSE from a variable reads back FALSE")
+    SCENE.SET(drum, "open", 2 > 1)
+    Check(GetFlag(drum, "open"), "open written from an expression that is TRUE reads back TRUE")
+    NoError(SetError$(drum, "radiustop", 0), "radiustop 0 makes a cone and is accepted")
+
+    Raises(SetError$(drum, "open", "yes"), "SCENE.SET", "open given as a string raises")
+    Raises(SetError$(drum, "open", [1]), "SCENE.SET", "open given as an array raises")
+    Raises(SetError$(drum, "radiusbottom", "x"), "SCENE.SET", "radiusbottom given as a string raises")
+    Raises(SetError$(drum, "radius", 1), "SCENE.SET", "radius is not a property of a cylinder: writing it raises")
+    Check(GetFlag(drum, "open") ANDALSO Near(GetNum(drum, "radiusbottom"), 0.75), "a call that raises changes nothing: open and radiusbottom of the cylinder")
+
+    DIM made AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 2, "height": 5, "radialsegments": 16, "heightsegments": 2, "open": TRUE})
+    DIM allSix AS BOOLEAN = Near(GetNum(made, "radiustop"), 0) ANDALSO Near(GetNum(made, "radiusbottom"), 2) ANDALSO Near(GetNum(made, "height"), 5)
+    allSix = allSix ANDALSO GetWhole(made, "radialsegments") = 16 ANDALSO GetWhole(made, "heightsegments") = 2 ANDALSO GetFlag(made, "open")
+    Check(allSix, "SCENE.CREATE applies the six properties of a cylinder")
+    Raises(CreateWithError$("cylinder", {"height": 2, "radialsegments": 513}), "SCENE.CREATE", "a refused entry of SCENE.CREATE names SCENE.CREATE: radialsegments 513 of a cylinder")
+    ReadOnlyCheck(made, "cylinder")
+ENDSUB
+
+' ---- "torus" ----
+
+SUB TorusProps()
+    DIM ring AS INTEGER = SCENE.CREATE("torus")
+    TextCheck(GetText$(ring, "kind"), "torus", "kind of a torus reads torus")
+    NumCheck(GetNum(ring, "radius"), 1, "radius of a torus is 1 by default")
+    NumCheck(GetNum(ring, "tube"), 0.4, "tube of a torus is 0.4 by default")
+    Check(GetWhole(ring, "radialsegments") = 12 ANDALSO GetWhole(ring, "tubularsegments") = 48, "radialsegments of a torus is 12 and tubularsegments 48 by default")
+    SCENE.SET(ring, "radius", 3)
+    SCENE.SET(ring, "tube", 0.75)
+    NumCheck(GetNum(ring, "radius"), 3, "radius of a torus written as 3 reads back")
+    NumCheck(GetNum(ring, "tube"), 0.75, "tube written as 0.75 reads back")
+    SCENE.SET(ring, "radialsegments", 6)
+    SCENE.SET(ring, "tubularsegments", 20)
+    Check(GetWhole(ring, "radialsegments") = 6 ANDALSO GetWhole(ring, "tubularsegments") = 20, "radialsegments and tubularsegments of a torus are written and read back: 6 and 20")
+    Raises(SetError$(ring, "tube", "thin"), "SCENE.SET", "tube given as a string raises")
+    Raises(SetError$(ring, "radius", [1, 1, 1]), "SCENE.SET", "radius of a torus given as an array raises")
+    Raises(SetError$(ring, "heightsegments", 4), "SCENE.SET", "heightsegments is not a property of a torus: writing it raises")
+    Check(Near(GetNum(ring, "tube"), 0.75) ANDALSO Near(GetNum(ring, "radius"), 3), "a call that raises changes nothing: tube and radius of the torus")
+
+    DIM made AS INTEGER = SCENE.CREATE("torus", {"radius": 2, "tube": 0.5, "radialsegments": 8, "tubularsegments": 16})
+    Check(Near(GetNum(made, "radius"), 2) ANDALSO Near(GetNum(made, "tube"), 0.5) ANDALSO GetWhole(made, "radialsegments") = 8 ANDALSO GetWhole(made, "tubularsegments") = 16, "SCENE.CREATE applies the four properties of a torus")
+    Raises(CreateWithError$("torus", {"tubularsegments": 2049}), "SCENE.CREATE", "a refused entry of SCENE.CREATE names SCENE.CREATE: tubularsegments 2049 of a torus")
+    ReadOnlyCheck(made, "torus")
+ENDSUB
+
+' ---- the limits of the segment counts ----
+
+SUB LimitRow(kindName$, prop$, lo AS INTEGER, hi AS INTEGER)
+    DIM geo AS INTEGER = SCENE.CREATE(kindName$)
+    DIM what$ AS STRING = prop$ + " of a " + kindName$
+    DIM msgHi$ AS STRING = SetError$(geo, prop$, hi)
+    DIM gotHi AS INTEGER = GetWhole(geo, prop$)
+    DIM msgLo$ AS STRING = SetError$(geo, prop$, lo)
+    DIM gotLo AS INTEGER = GetWhole(geo, prop$)
+    DIM ok AS BOOLEAN = msgHi$ = "(no error)" ANDALSO msgLo$ = "(no error)" ANDALSO gotHi = hi ANDALSO gotLo = lo
+    IF NOT ok THEN PRINT "  "; msgHi$; " / "; msgLo$; " read: "; gotHi; ", "; gotLo
+    Check(ok, what$ + " takes both ends of its range: " + STR$(lo) + " and " + STR$(hi))
+    Raises(SetError$(geo, prop$, lo - 1), "SCENE.SET", what$ + " below its range raises: " + STR$(lo - 1))
+    Raises(SetError$(geo, prop$, hi + 1), "SCENE.SET", what$ + " above its range raises: " + STR$(hi + 1))
+    Raises(SetError$(geo, prop$, lo + 0.5), "SCENE.SET", what$ + " that is not a whole number raises: " + STR$(lo + 0.5))
+    IntCheck(GetWhole(geo, prop$), lo, "a call that raises changes nothing: " + what$ + " after three refused writes")
+ENDSUB
+
+SUB SegmentLimits()
+    LimitRow("sphere", "widthsegments", 3, 512)
+    LimitRow("sphere", "heightsegments", 2, 512)
+    LimitRow("plane", "widthsegments", 1, 512)
+    LimitRow("plane", "heightsegments", 1, 512)
+    LimitRow("cylinder", "radialsegments", 3, 512)
+    LimitRow("cylinder", "heightsegments", 1, 512)
+    LimitRow("torus", "radialsegments", 3, 512)
+    LimitRow("torus", "tubularsegments", 3, 2048)
+    DIM ring AS INTEGER = SCENE.CREATE("torus")
+    NoError(SetError$(ring, "tubularsegments", 513), "tubularsegments of a torus goes beyond 512: 513 is accepted")
+ENDSUB
+
+' ---- vertices, triangles, bounds, boundingsphere of the made shapes ----
+
+SUB SphereNumbers()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere")
+    CountsCheck(ball, "a sphere has vertices and triangles, both whole numbers")
+    NumsCheck(GetArr(ball, "bounds"), [-1, -1, -1, 1, 1, 1], "bounds of a sphere of radius 1 around its origin is -1..1 on every axis")
+    NumsCheck(GetArr(ball, "boundingsphere"), [0, 0, 0, 1], "boundingsphere of a sphere of radius 1 is [0, 0, 0, 1]")
+    Check(TypeOfGet$(ball, "bounds") = "ARRAY" ANDALSO TypeOfGet$(ball, "boundingsphere") = "ARRAY", "bounds and boundingsphere come back as plain arrays")
+    DIM trisBefore AS INTEGER = GetWhole(ball, "triangles")
+    DIM vertsBefore AS INTEGER = GetWhole(ball, "vertices")
+
+    SCENE.SET(ball, "radius", 2)
+    NumsCheck(GetArr(ball, "bounds"), [-2, -2, -2, 2, 2, 2], "a change of radius changes the shape: bounds of a sphere of radius 2 is -2..2")
+    NumsCheck(GetArr(ball, "boundingsphere"), [0, 0, 0, 2], "boundingsphere of a sphere of radius 2 is [0, 0, 0, 2]")
+    IntCheck(GetWhole(ball, "triangles"), trisBefore, "a size does not change how many triangles a sphere has")
+
+    SCENE.SET(ball, "widthsegments", 64)
+    Check(GetWhole(ball, "triangles") > trisBefore ANDALSO GetWhole(ball, "vertices") > vertsBefore, "more fields around the y axis give a sphere more triangles and more vertices")
+    SCENE.SET(ball, "widthsegments", 32)
+    SCENE.SET(ball, "heightsegments", 32)
+    Check(GetWhole(ball, "triangles") > trisBefore ANDALSO GetWhole(ball, "vertices") > vertsBefore, "more fields from pole to pole give a sphere more triangles and more vertices")
+    SCENE.SET(ball, "heightsegments", 16)
+    Check(GetWhole(ball, "triangles") = trisBefore ANDALSO GetWhole(ball, "vertices") = vertsBefore, "the same segment counts give the same number of triangles and vertices again")
+
+    DIM coarse AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 3, "heightsegments": 2})
+    DIM b AS ARRAY = GetArr(coarse, "bounds")
+    Check(LEN(b) = 6 ANDALSO Near(CDBL(b[1]), -0.5) ANDALSO Near(CDBL(b[4]), 0.5), "the poles of a sphere of radius 0.5 with the fewest fields are at y -0.5 and 0.5")
+    Check(GetWhole(coarse, "triangles") < trisBefore, "a sphere of 3 x 2 fields has fewer triangles than one of 32 x 16")
+ENDSUB
+
+SUB PlaneNumbers()
+    DIM plate AS INTEGER = SCENE.CREATE("plane")
+    CountsCheck(plate, "a plane has vertices and triangles, both whole numbers")
+    SpanCheck(plate, 1, 1, 0, "a plane of 1 x 1 is 1 wide along x, 1 high along y and flat along z")
+    DIM b AS ARRAY = GetArr(plate, "bounds")
+    Check(LEN(b) = 6 ANDALSO Near(CDBL(b[2]), 0) ANDALSO Near(CDBL(b[5]), 0), "a plane lies in the x-y plane: minz and maxz of its bounds are 0")
+    NumsCheck(b, [-0.5, -0.5, 0, 0.5, 0.5, 0], "centring: bounds of a plane of 1 x 1 is -0.5..0.5 in x and y")
+    BallCheck(plate, SQR(0.5), "boundingsphere of a plane of 1 x 1: the middle of its box and half its diagonal")
+    DIM trisBefore AS INTEGER = GetWhole(plate, "triangles")
+    DIM vertsBefore AS INTEGER = GetWhole(plate, "vertices")
+
+    SCENE.SET(plate, "width", 4)
+    SCENE.SET(plate, "height", 2)
+    SpanCheck(plate, 4, 2, 0, "a change of width and height changes the shape: a plane of 4 x 2")
+    NumsCheck(GetArr(plate, "bounds"), [-2, -1, 0, 2, 1, 0], "centring: bounds of a plane of 4 x 2 is -2..2 in x and -1..1 in y")
+    BallCheck(plate, SQR(5), "boundingsphere of a plane of 4 x 2 has the radius of half its diagonal")
+    SCENE.SET(plate, "widthsegments", 4)
+    Check(GetWhole(plate, "triangles") > trisBefore ANDALSO GetWhole(plate, "vertices") > vertsBefore, "more widthsegments give a plane more triangles and more vertices")
+    DIM trisWide AS INTEGER = GetWhole(plate, "triangles")
+    SCENE.SET(plate, "heightsegments", 3)
+    Check(GetWhole(plate, "triangles") > trisWide, "more heightsegments give a plane more triangles")
+    SpanCheck(plate, 4, 2, 0, "segment counts do not change the size of a plane")
+ENDSUB
+
+SUB CylinderNumbers()
+    DIM drum AS INTEGER = SCENE.CREATE("cylinder")
+    CountsCheck(drum, "a cylinder has vertices and triangles, both whole numbers")
+    SpanCheck(drum, 2, 1, 2, "a cylinder of radius 1 and height 1 along the y axis is 2 across in x and z and 1 high")
+    DIM b AS ARRAY = GetArr(drum, "bounds")
+    Check(LEN(b) = 6 ANDALSO SameNums([b[0], b[2], b[3], b[5]], [-1, -1, 1, 1]), "a cylinder of radius 1 has the y axis as its axis: x and z of its bounds are -1..1")
+    NumsCheck(b, [-1, -0.5, -1, 1, 0.5, 1], "centring: bounds of a cylinder of height 1 is -0.5..0.5 in y")
+    BallCheck(drum, SQR(1.25), "boundingsphere of a cylinder of radius 1 and height 1 reaches its rims")
+    DIM trisClosed AS INTEGER = GetWhole(drum, "triangles")
+
+    SCENE.SET(drum, "open", TRUE)
+    Check(GetWhole(drum, "triangles") < trisClosed, "open leaves the two ends open: an open cylinder has fewer triangles")
+    SpanCheck(drum, 2, 1, 2, "an open cylinder is as large as a closed one")
+    BallCheck(drum, SQR(1.25), "boundingsphere of an open cylinder is that of the closed one")
+    SCENE.SET(drum, "open", FALSE)
+    IntCheck(GetWhole(drum, "triangles"), trisClosed, "open written back to FALSE gives the triangles of the closed cylinder again")
+
+    SCENE.SET(drum, "radialsegments", 64)
+    Check(GetWhole(drum, "triangles") > trisClosed, "more radialsegments give a cylinder more triangles")
+    SCENE.SET(drum, "radialsegments", 32)
+    SCENE.SET(drum, "heightsegments", 4)
+    Check(GetWhole(drum, "triangles") > trisClosed, "more heightsegments give a cylinder more triangles")
+
+    DIM cone AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 0.5, "height": 2})
+    CountsCheck(cone, "a cone (radiustop 0) has vertices and triangles")
+    SpanCheck(cone, 1, 2, 1, "a cone of radiusbottom 0.5 and height 2 is 1 across in x and z and 2 high")
+    BallCheck(cone, SQR(1.25), "boundingsphere of a cone: the middle of its box and the distance to the rim of its base")
+    DIM taper AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 2, "radiusbottom": 0.5, "height": 4})
+    SpanCheck(taper, 4, 4, 4, "bounds of a cylinder with radiustop 2 and radiusbottom 0.5 follow the larger radius")
+    BallCheck(taper, SQR(8), "boundingsphere of a cylinder with radiustop 2 and height 4 reaches the larger rim")
+ENDSUB
+
+SUB TorusNumbers()
+    DIM ring AS INTEGER = SCENE.CREATE("torus")
+    CountsCheck(ring, "a torus has vertices and triangles, both whole numbers")
+    SpanCheck(ring, 2.8, 2.8, 0.8, "a torus of radius 1 and tube 0.4 in the x-y plane is 2.8 across in x and y and 0.8 thick in z")
+    NumsCheck(GetArr(ring, "bounds"), [-1.4, -1.4, -0.4, 1.4, 1.4, 0.4], "centring: bounds of a torus of radius 1 and tube 0.4 is radius + tube around the origin")
+    BallCheck(ring, 1.4, "boundingsphere of a torus has the radius radius + tube: 1.4")
+    DIM trisBefore AS INTEGER = GetWhole(ring, "triangles")
+
+    SCENE.SET(ring, "radius", 0.5)
+    SCENE.SET(ring, "tube", 0.25)
+    SpanCheck(ring, 1.5, 1.5, 0.5, "a change of radius and tube changes the shape: a torus of radius 0.5 and tube 0.25")
+    BallCheck(ring, 0.75, "boundingsphere of a torus of radius 0.5 and tube 0.25 has the radius 0.75")
+    SCENE.SET(ring, "radialsegments", 24)
+    Check(GetWhole(ring, "triangles") > trisBefore, "more fields around the tube give a torus more triangles")
+    SCENE.SET(ring, "radialsegments", 12)
+    SCENE.SET(ring, "tubularsegments", 96)
+    Check(GetWhole(ring, "triangles") > trisBefore, "more fields along the ring give a torus more triangles")
+ENDSUB
+
+' ---- a mesh takes each kind ----
+
+SUB MeshTakesKinds()
+    DIM kindNames AS ARRAY = ["sphere", "plane", "cylinder", "torus", "geometry"]
+    DIM i AS INTEGER
+    DIM kindName$ AS STRING
+    DIM shape AS INTEGER
+    DIM body AS INTEGER
+    FOR i = 0 TO LEN(kindNames) - 1
+        kindName$ = kindNames[i]
+        shape = SCENE.CREATE(kindName$)
+        body = SCENE.CREATE("mesh")
+        NoError(SetError$(body, "geometry", shape), "a " + kindName$ + " is a geometry: a mesh takes it as its geometry")
+    NEXT i
+    Raises(FreeError$(shape), "SCENE.FREE", "a geometry that a mesh still uses cannot be freed")
+    Raises(SetError$(body, "material", shape), "SCENE.SET", "a geometry is not a material: a mesh refuses it as its material")
+ENDSUB
+
+' ---- "geometry": the arrays ----
+
+SUB OwnDefaults()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry")
+    TextCheck(GetText$(shape, "kind"), "geometry", "kind of a geometry reads geometry")
+    DIM arrayNames AS ARRAY = ["positions", "normals", "uvs", "indices"]
+    DIM i AS INTEGER
+    DIM arrayName$ AS STRING
+    FOR i = 0 TO 3
+        arrayName$ = arrayNames[i]
+        Check(TypeOfGet$(shape, arrayName$) = "ARRAY" ANDALSO CountOf(shape, arrayName$) = 0, arrayName$ + " of a new geometry is an empty array")
+    NEXT i
+    Check(GetWhole(shape, "vertices") = 0 ANDALSO GetWhole(shape, "triangles") = 0, "a new geometry has 0 vertices and 0 triangles")
+    IntCheck(CountOf(shape, "bounds"), 0, "a geometry without a vertex answers an empty array for bounds")
+    IntCheck(CountOf(shape, "boundingsphere"), 0, "a geometry without a vertex answers an empty array for boundingsphere")
+    ReadOnlyCheck(shape, "geometry")
+    Raises(SetError$(shape, "radius", 1), "SCENE.SET", "radius is not a property of a geometry: writing it raises")
+    Raises(SetError$(shape, "normals", [0, 0, 1]), "SCENE.SET", "normals must fit the vertices that are there: three numbers for a geometry without a vertex raise")
+    Raises(SetError$(shape, "uvs", [0, 0]), "SCENE.SET", "uvs must fit the vertices that are there: two numbers for a geometry without a vertex raise")
+    Raises(SetError$(shape, "indices", [0, 1, 2]), "SCENE.SET", "an index must name a vertex that is there: indices for a geometry without a vertex raise")
+    Check(GetWhole(shape, "vertices") = 0 ANDALSO CountOf(shape, "indices") = 0 ANDALSO CountOf(shape, "normals") = 0, "a call that raises changes nothing: the geometry is still empty")
+ENDSUB
+
+SUB OwnExample()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry", { _
+        "positions": [0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0], _
+        "indices": [0, 1, 2,  0, 2, 3]})
+    IntCheck(GetWhole(shape, "triangles"), 2, "the example of the reference: four positions and six indices are 2 triangles")
+    IntCheck(GetWhole(shape, "vertices"), 4, "the example of the reference has 4 vertices")
+    NumsCheck(GetArr(shape, "positions"), quadPositions, "positions reads back the twelve numbers that were written")
+    NumsCheck(GetArr(shape, "indices"), quadIndices, "indices reads back the six numbers that were written")
+    Check(CountOf(shape, "normals") = 0 ANDALSO CountOf(shape, "uvs") = 0, "normals and uvs that were never written read as empty arrays")
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 0, 1, 1, 0], "bounds of the unit quad is [0, 0, 0, 1, 1, 0]")
+    NumsCheck(GetArr(shape, "boundingsphere"), [0.5, 0.5, 0, SQR(0.5)], "boundingsphere of the unit quad: the middle of the box and the distance to a corner")
+
+    DIM late AS INTEGER = SCENE.CREATE("geometry", {"indices": quadIndices, "normals": quadNormals, "uvs": quadUvs, "positions": quadPositions})
+    DIM sameShape AS BOOLEAN = SameNums(GetArr(late, "positions"), quadPositions) ANDALSO SameNums(GetArr(late, "indices"), quadIndices)
+    sameShape = sameShape ANDALSO SameNums(GetArr(late, "normals"), quadNormals) ANDALSO SameNums(GetArr(late, "uvs"), quadUvs)
+    sameShape = sameShape ANDALSO GetWhole(late, "vertices") = 4 ANDALSO GetWhole(late, "triangles") = 2 ANDALSO SameNums(GetArr(late, "bounds"), [0, 0, 0, 1, 1, 0])
+    Check(sameShape, "in the map of SCENE.CREATE the order of the four does not matter: indices, normals and uvs named before positions give the same geometry")
+    Raises(CreateWithError$("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "normals": [0, 0, 1]}), "SCENE.CREATE", "SCENE.CREATE refuses normals of the wrong length and names SCENE.CREATE")
+ENDSUB
+
+SUB OwnWithoutIndices()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry")
+    SCENE.SET(shape, "positions", [1, 2, 3, 4, 2, 3, 1, 6, -1])
+    IntCheck(GetWhole(shape, "vertices"), 3, "nine numbers in positions are 3 vertices")
+    IntCheck(GetWhole(shape, "triangles"), 1, "without indices every three vertices in a row are one triangle: 3 vertices, 1 triangle")
+    NumsCheck(GetArr(shape, "bounds"), [1, 2, -1, 4, 6, 3], "bounds of a hand-made triangle is the box around its three corners")
+    NumsCheck(GetArr(shape, "boundingsphere"), [2.5, 4, 1, SQR(10.25)], "boundingsphere of a hand-made triangle: the middle of its box and the distance to the farthest corner")
+
+    ' the positions in several forms
+    DIM tri AS ARRAY = [0, 0, 0, 2, 0, 0, 0, 2, 0]
+    SCENE.SET(shape, "positions", tri)
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 0, 2, 2, 0], "positions written from a variable: bounds follow")
+    SCENE.SET(shape, "positions", APPEND(tri, TriangleAt(5)))
+    Check(GetWhole(shape, "vertices") = 6 ANDALSO GetWhole(shape, "triangles") = 2, "positions written from an expression: 6 vertices without indices are 2 triangles")
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 0, 6, 2, 0], "bounds of two triangles is the box around both")
+    SCENE.SET(shape, "positions", TriangleAt(-3))
+    NumsCheck(GetArr(shape, "bounds"), [-3, 0, 0, -2, 1, 0], "positions written from the answer of a function: bounds follow")
+    DIM shapes AS ARRAY = [TriangleAt(0), TriangleAt(1), TriangleAt(7)]
+    SCENE.SET(shape, "positions", shapes[2])
+    NumsCheck(GetArr(shape, "bounds"), [7, 0, 0, 8, 1, 0], "positions written from the last cell of an array: bounds follow")
+    DIM fields AS MAP = {"p": [0, 0, 4, 1, 0, 4, 0, 1, 4], "i": [0, 1, 2]}
+    SCENE.SET(shape, "positions", fields{"p"})
+    SCENE.SET(shape, "indices", fields{"i"})
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 4, 1, 1, 4], "positions written from a field of a map: bounds follow")
+    IntCheck(GetWhole(shape, "triangles"), 1, "indices written from a field of a map: 1 triangle")
+    SetInside(shape, "positions", [0, 0, 9, 1, 0, 9, 0, 1, 9])
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 9, 1, 1, 9], "positions written from inside a SUB: bounds follow")
+
+    Raises(SetError$(shape, "positions", [0, 0, 0, 1]), "SCENE.SET", "positions is three numbers for each vertex: four numbers raise")
+    Raises(SetError$(shape, "positions", "0, 0, 0"), "SCENE.SET", "positions given as a string raises")
+    Raises(SetError$(shape, "positions", 3), "SCENE.SET", "positions given as one number raises")
+    Raises(SetError$(shape, "positions", [0, 0, 0, 1, 0, 0, 0, "up", 0]), "SCENE.SET", "positions with a string among its numbers raises")
+    NumsCheck(GetArr(shape, "positions"), [0, 0, 9, 1, 0, 9, 0, 1, 9], "a call that raises changes nothing: positions after four refused writes")
+ENDSUB
+
+FUNC NewQuad() AS INTEGER
+    DIM shape AS INTEGER = SCENE.CREATE("geometry")
+    SCENE.SET(shape, "positions", quadPositions)
+    SCENE.SET(shape, "indices", quadIndices)
+    SCENE.SET(shape, "normals", quadNormals)
+    SCENE.SET(shape, "uvs", quadUvs)
+    RETURN shape
+ENDFUNC
+
+SUB OwnNormalsUvsIndices()
+    DIM shape AS INTEGER = NewQuad()
+    NumsCheck(GetArr(shape, "normals"), quadNormals, "normals of three numbers for each of 4 vertices are taken and read back")
+    NumsCheck(GetArr(shape, "uvs"), quadUvs, "uvs of two numbers for each of 4 vertices are taken and read back")
+    Check(GetWhole(shape, "vertices") = 4 ANDALSO GetWhole(shape, "triangles") = 2, "normals and uvs do not change the 4 vertices and 2 triangles")
+
+    Raises(SetError$(shape, "normals", [0, 0, 1, 0, 0, 1, 0, 0, 1]), "SCENE.SET", "normals of the wrong length raise: 9 numbers for 4 vertices")
+    Raises(SetError$(shape, "normals", [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), "SCENE.SET", "normals of the wrong length raise: 13 numbers for 4 vertices")
+    Raises(SetError$(shape, "uvs", [0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0]), "SCENE.SET", "uvs of the wrong length raise: 12 numbers for 4 vertices")
+    Raises(SetError$(shape, "uvs", [0, 0, 1, 0, 1, 1, 0]), "SCENE.SET", "uvs of the wrong length raise: 7 numbers for 4 vertices")
+    Raises(SetError$(shape, "indices", [0, 1]), "SCENE.SET", "indices is three numbers for each triangle: two numbers raise")
+    Raises(SetError$(shape, "indices", [0, 1, 2, 3]), "SCENE.SET", "indices is three numbers for each triangle: four numbers raise")
+    Raises(SetError$(shape, "indices", [0, 1, 4]), "SCENE.SET", "an index must name a vertex that is there: 4 with 4 vertices raises")
+    Raises(SetError$(shape, "indices", [0, 1, 2, 0, 2, 400]), "SCENE.SET", "an index out of range in the last place raises")
+    Raises(SetError$(shape, "indices", [0, -1, 2]), "SCENE.SET", "an index below 0 raises")
+    Raises(SetError$(shape, "indices", [0, 1, 1.5]), "SCENE.SET", "an index that is not a whole number raises")
+    Raises(SetError$(shape, "indices", "0 1 2"), "SCENE.SET", "indices given as a string raises")
+    NumsCheck(GetArr(shape, "indices"), quadIndices, "a refused write leaves the geometry unchanged: indices")
+    NumsCheck(GetArr(shape, "normals"), quadNormals, "a refused write leaves the geometry unchanged: normals")
+    NumsCheck(GetArr(shape, "uvs"), quadUvs, "a refused write leaves the geometry unchanged: uvs")
+    Check(GetWhole(shape, "vertices") = 4 ANDALSO GetWhole(shape, "triangles") = 2, "a refused write leaves the geometry unchanged: 4 vertices and 2 triangles")
+
+    NoError(SetError$(shape, "indices", [0, 1, 3]), "the number of the last vertex is an index: 3 with 4 vertices is accepted")
+    IntCheck(GetWhole(shape, "triangles"), 1, "three indices are 1 triangle, whatever the number of vertices")
+ENDSUB
+
+SUB OwnRewrite()
+    DIM shape AS INTEGER = NewQuad()
+
+    ' the same number of vertices
+    DIM lifted AS ARRAY = [0, 0, 5, 2, 0, 5, 2, 2, 5, 0, 2, 5]
+    SCENE.SET(shape, "positions", lifted)
+    NumsCheck(GetArr(shape, "positions"), lifted, "positions written with the same number of vertices moves the vertices")
+    NumsCheck(GetArr(shape, "bounds"), [0, 0, 5, 2, 2, 5], "bounds follow the moved vertices")
+    NumsCheck(GetArr(shape, "normals"), quadNormals, "positions written with the same number of vertices keeps normals")
+    NumsCheck(GetArr(shape, "uvs"), quadUvs, "positions written with the same number of vertices keeps uvs")
+    NumsCheck(GetArr(shape, "indices"), quadIndices, "positions written with the same number of vertices keeps indices")
+    IntCheck(GetWhole(shape, "triangles"), 2, "the moved quad still has 2 triangles")
+
+    ' another number of vertices
+    SCENE.SET(shape, "positions", [0, 0, 0, 1, 0, 0, 0, 1, 0])
+    IntCheck(CountOf(shape, "normals"), 0, "positions written with another number of vertices empties normals")
+    IntCheck(CountOf(shape, "uvs"), 0, "positions written with another number of vertices empties uvs")
+    IntCheck(CountOf(shape, "indices"), 0, "positions written with another number of vertices empties indices")
+    Check(GetWhole(shape, "vertices") = 3 ANDALSO GetWhole(shape, "triangles") = 1, "three vertices and no indices left: 1 triangle")
+
+    ' an empty array takes an array away
+    DIM both AS INTEGER = SCENE.CREATE("geometry", {"positions": APPEND(TriangleAt(0), TriangleAt(2)), "indices": [0, 1, 2]})
+    IntCheck(GetWhole(both, "triangles"), 1, "6 vertices with three indices are 1 triangle")
+    SCENE.SET(both, "indices", [])
+    IntCheck(CountOf(both, "indices"), 0, "an empty array takes indices away again")
+    IntCheck(GetWhole(both, "triangles"), 2, "without indices again, 6 vertices are 2 triangles")
+    DIM again AS INTEGER = NewQuad()
+    SCENE.SET(again, "normals", [])
+    IntCheck(CountOf(again, "normals"), 0, "an empty array takes normals away again")
+    SCENE.SET(again, "uvs", [])
+    IntCheck(CountOf(again, "uvs"), 0, "an empty array takes uvs away again")
+    NumsCheck(GetArr(again, "indices"), quadIndices, "taking normals and uvs away keeps indices")
+    SCENE.SET(again, "uvs", quadUvs)
+    SCENE.SET(again, "positions", [])
+    Check(GetWhole(again, "vertices") = 0 ANDALSO GetWhole(again, "triangles") = 0, "an empty array takes positions away: 0 vertices and 0 triangles")
+    Check(CountOf(again, "indices") = 0 ANDALSO CountOf(again, "uvs") = 0, "positions emptied is another number of vertices: indices and uvs are emptied")
+    Check(CountOf(again, "bounds") = 0 ANDALSO CountOf(again, "boundingsphere") = 0, "an emptied geometry answers empty arrays for bounds and boundingsphere")
+ENDSUB
+
+SUB OwnCopies()
+    DIM shape AS INTEGER = NewQuad()
+    DIM arrayNames AS ARRAY = ["positions", "normals", "uvs", "indices", "bounds", "boundingsphere"]
+    DIM i AS INTEGER
+    DIM arrayName$ AS STRING
+    DIM got AS ARRAY = []
+    DIM before AS ARRAY = []
+    FOR i = 0 TO LEN(arrayNames) - 1
+        arrayName$ = arrayNames[i]
+        before = GetArr(shape, arrayName$) + 0
+        got = GetArr(shape, arrayName$)
+        got[0] = 99
+        got[LEN(got) - 1] = 77
+        Check(LEN(before) > 0 ANDALSO SameNums(GetArr(shape, arrayName$), before), "reading " + arrayName$ + " answers a copy: changing it does not change the geometry")
+    NEXT i
+ENDSUB
+
+' ---- SCENE.DUMP ----
+
+SUB DumpShapes()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world"})
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 2})
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"name": "ball", "position": [5, 0, 0], "geometry": ball, "material": paint})
+    SCENE.ADD(world, body)
+    DIM quad AS INTEGER = NewQuad()
+    DIM flat AS INTEGER = SCENE.CREATE("mesh", {"name": "flat", "geometry": quad, "material": paint})
+
+    DIM tree AS MAP = SCENE.DUMP(world)
+    DIM meshMap AS MAP = tree{"children"}[0]
+    NumsCheck(meshMap{"bounds"}, [3, -2, -2, 7, 2, 2], "bounds of a mesh in SCENE.DUMP: the world box of a sphere of radius 2 at [5, 0, 0]")
+    NumsCheck(tree{"bounds"}, [3, -2, -2, 7, 2, 2], "bounds of the scene in SCENE.DUMP is the box around the one sphere below it")
+    DIM geoMap AS MAP = meshMap{"geometry"}
+    IntCheck(CINT(geoMap{"handle"}), ball, "geometry in the dump of a mesh has the handle of the sphere")
+    DIM s$ AS STRING = geoMap{"kind"}
+    TextCheck(s$, "sphere", "geometry in the dump of a mesh has the kind sphere")
+    Check(MAP.EXISTS(geoMap, "radius") ANDALSO MAP.EXISTS(geoMap, "widthsegments") ANDALSO MAP.EXISTS(geoMap, "heightsegments"), "a sphere in the dump has the properties of its kind: radius, widthsegments, heightsegments")
+    Check(Near(CDBL(geoMap{"radius"}), 2) ANDALSO CINT(geoMap{"widthsegments"}) = 32 ANDALSO CINT(geoMap{"heightsegments"}) = 16, "a sphere in the dump has the values SCENE.GET answers: 2, 32, 16")
+    Check(MAP.EXISTS(geoMap, "vertices") ANDALSO MAP.EXISTS(geoMap, "triangles") ANDALSO MAP.EXISTS(geoMap, "bounds"), "a geometry in the dump also has vertices, triangles and bounds")
+    Check(CINT(geoMap{"vertices"}) = GetWhole(ball, "vertices") ANDALSO CINT(geoMap{"triangles"}) = GetWhole(ball, "triangles"), "vertices and triangles in the dump are those SCENE.GET answers")
+    NumsCheck(geoMap{"bounds"}, [-2, -2, -2, 2, 2, 2], "bounds of a geometry in the dump is in its own coordinates: -2..2 for the sphere at [5, 0, 0]")
+
+    DIM flatMap AS MAP = SCENE.DUMP(flat)
+    DIM ownMap AS MAP = flatMap{"geometry"}
+    s$ = ownMap{"kind"}
+    Check(CINT(ownMap{"handle"}) = quad ANDALSO s$ = "geometry", "geometry in the dump of a mesh with a geometry has its handle and the kind geometry")
+    Check(CINT(ownMap{"vertices"}) = 4 ANDALSO CINT(ownMap{"triangles"}) = 2, "a geometry in the dump has its vertices and triangles: 4 and 2")
+    NumsCheck(ownMap{"bounds"}, [0, 0, 0, 1, 1, 0], "a geometry in the dump has its bounds")
+    DIM arrayNames AS ARRAY = ["positions", "normals", "uvs", "indices"]
+    DIM i AS INTEGER
+    DIM arrayName$ AS STRING
+    FOR i = 0 TO 3
+        arrayName$ = arrayNames[i]
+        Check(NOT MAP.EXISTS(ownMap, arrayName$), "a geometry in the dump has none of its four arrays: no " + arrayName$)
+    NEXT i
+    NumsCheck(flatMap{"bounds"}, [0, 0, 0, 1, 1, 0], "bounds of a mesh with a hand-made quad in SCENE.DUMP is the box of the quad")
+
+    DIM drumMap AS MAP = SCENE.DUMP(SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder"), "material": paint})){"geometry"}
+    DIM hasAll AS BOOLEAN = MAP.EXISTS(drumMap, "radiustop") ANDALSO MAP.EXISTS(drumMap, "radiusbottom") ANDALSO MAP.EXISTS(drumMap, "height")
+    hasAll = hasAll ANDALSO MAP.EXISTS(drumMap, "radialsegments") ANDALSO MAP.EXISTS(drumMap, "heightsegments") ANDALSO MAP.EXISTS(drumMap, "open")
+    Check(hasAll, "a cylinder in the dump has the six properties of its kind")
+    DIM plateMap AS MAP = SCENE.DUMP(SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane"), "material": paint})){"geometry"}
+    Check(MAP.EXISTS(plateMap, "width") ANDALSO MAP.EXISTS(plateMap, "height") ANDALSO MAP.EXISTS(plateMap, "widthsegments") ANDALSO MAP.EXISTS(plateMap, "heightsegments"), "a plane in the dump has the four properties of its kind")
+    DIM ringMap AS MAP = SCENE.DUMP(SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus"), "material": paint})){"geometry"}
+    Check(MAP.EXISTS(ringMap, "radius") ANDALSO MAP.EXISTS(ringMap, "tube") ANDALSO MAP.EXISTS(ringMap, "radialsegments") ANDALSO MAP.EXISTS(ringMap, "tubularsegments"), "a torus in the dump has the four properties of its kind")
+ENDSUB
+
+' ---- building blocks of the pictures ----
+
+FUNC NewWorld() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    RETURN world
+ENDFUNC
+
+' An orthographic camera on the +z axis: the picture shows x and y from -1 to 1.
+FUNC FrontEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' The same from the -z axis, looking back at the origin.
+FUNC RearEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, -5])
+    SCENE.SET(viewer, "lookat", [0, 0, 0])
+    RETURN viewer
+ENDFUNC
+
+FUNC ShapeMesh(parentNode AS INTEGER, shape AS INTEGER, tint AS ARRAY) AS INTEGER
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    SCENE.SET(paint, "color", tint)
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(body, "geometry", shape)
+    SCENE.SET(body, "material", paint)
+    IF parentNode > 0 THEN SCENE.ADD(parentNode, body)
+    RETURN body
+ENDFUNC
+
+' A mesh moved so that the middle of its geometry's box is at the parent's origin.
+FUNC MiddledMesh(parentNode AS INTEGER, shape AS INTEGER, tint AS ARRAY) AS INTEGER
+    DIM body AS INTEGER = ShapeMesh(parentNode, shape, tint)
+    DIM s AS ARRAY = GetArr(shape, "boundingsphere")
+    IF LEN(s) = 4 THEN SCENE.SET(body, "position", [0 - CDBL(s[0]), 0 - CDBL(s[1]), 0 - CDBL(s[2])])
+    RETURN body
+ENDFUNC
+
+' Draws 64 x 64 pixels with the named view and reads the picture back.
+FUNC Shot(world AS INTEGER, viewer AS INTEGER, fileName$, viewName$) AS BOOLEAN
+    DIM full$ AS STRING = NewPath$(fileName$)
+    SCENE.SNAPSHOT(world, viewer, full$, 64, 64, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(full$)
+    IF ok THEN ok = picW = 64 ANDALSO picH = 64
+    IF NOT ok THEN Check(FALSE, "the snapshot " + fileName$ + " is a 64 x 64 PNG the test can read")
+    RETURN ok
+ENDFUNC
+
+SUB StatsCheck(shape AS INTEGER, label$)
+    DIM drawn AS INTEGER = CINT(StatNum("triangles"))
+    DIM held AS INTEGER = GetWhole(shape, "triangles")
+    IF drawn <> held THEN PRINT "  stats: "; drawn; " geometry: "; held
+    Check(drawn = held ANDALSO held > 0, label$)
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM body AS INTEGER = ShapeMesh(world, SCENE.CREATE("box"), shapeTint)
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "SCENE.SNAPSHOT needs no window: the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- pictures: the made shapes ----
+
+SUB DrawSphere()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.75})
+    DIM body AS INTEGER = ShapeMesh(world, ball, shapeTint)
+    IF Shot(world, viewer, "sphere.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "a sphere with a basic material shows its colour at the picture centre")
+        RgbCheck(48, 32, shapeTint, "a sphere of radius 0.75 covers the point x 0.5")
+        RgbCheck(60, 32, bgTint, "a sphere of radius 0.75 leaves the point x 0.9 to the background")
+        RgbCheck(2, 2, bgTint, "the background shows in the corner next to a sphere")
+        StatsCheck(ball, "triangles of SCENE.STATS is the triangles of the sphere after drawing one mesh")
+    ENDIF
+    IF Shot(world, viewer, "sphere_normals.png", "normals") THEN
+        NearRgbCheck(32, 32, facesZ, 12, "the surfaces face outwards: the middle of a sphere seen from +z faces +z in the normals view")
+        Check(CINT(PixAt(54, 32)[0]) > CINT(PixAt(10, 32)[0]), "the surfaces face outwards: the +x side of a sphere is redder in the normals view than its -x side")
+    ENDIF
+
+    SCENE.SET(ball, "radius", 0.25)
+    IF Shot(world, viewer, "sphere_small.png", "") THEN
+        RgbCheck(48, 32, bgTint, "a change of radius changes the next picture: the point x 0.5 is background at radius 0.25")
+        RgbCheck(32, 32, shapeTint, "the smaller sphere still shows at the picture centre")
+    ENDIF
+ENDSUB
+
+SUB DrawPlane()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM behind AS INTEGER = RearEye()
+    DIM plate AS INTEGER = SCENE.CREATE("plane")
+    DIM body AS INTEGER = ShapeMesh(world, plate, shapeTint)
+    IF Shot(world, viewer, "plane_front.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "a plane faces +z: seen from +z it shows its colour at the picture centre")
+        RgbCheck(18, 18, shapeTint, "centring: a plane of 1 x 1 reaches the upper left quarter point")
+        RgbCheck(45, 45, shapeTint, "centring: a plane of 1 x 1 reaches the lower right quarter point")
+        RgbCheck(13, 32, bgTint, "a plane of 1 x 1 ends before x -0.58")
+        Check(CountRgb(shapeTint) + CountRgb(bgTint) = 64 * 64, "every pixel is the colour of the plane or the background")
+        StatsCheck(plate, "triangles of SCENE.STATS is the triangles of the plane after drawing one mesh")
+    ENDIF
+    IF Shot(world, behind, "plane_back.png", "") THEN
+        IntCheck(CountRgb(bgTint), 64 * 64, "back faces are culled: a plane seen from -z is not visible")
+    ENDIF
+    IF Shot(world, viewer, "plane_normals.png", "normals") THEN
+        NearRgbCheck(32, 32, facesZ, 2, "a plane faces +z in the normals view")
+    ENDIF
+
+    ' two meshes share one geometry
+    DIM pair AS INTEGER = NewWorld()
+    DIM small AS INTEGER = SCENE.CREATE("plane", {"width": 0.5, "height": 0.5})
+    DIM leftBody AS INTEGER = ShapeMesh(pair, small, shapeTint)
+    DIM rightBody AS INTEGER = ShapeMesh(pair, small, otherTint)
+    SCENE.SET(leftBody, "position", [-0.5, 0, 0])
+    SCENE.SET(rightBody, "position", [0.5, 0, 0])
+    IF Shot(pair, viewer, "pair_before.png", "") THEN
+        Check(SameRgb(PixAt(16, 32), shapeTint) ANDALSO SameRgb(PixAt(48, 32), otherTint), "two meshes with one plane draw it twice, each with its own colour")
+        Check(SameRgb(PixAt(16, 15), bgTint) ANDALSO SameRgb(PixAt(48, 15), bgTint), "a plane 0.5 high does not reach y 0.5")
+    ENDIF
+    SCENE.SET(small, "height", 1.5)
+    IF Shot(pair, viewer, "pair_after.png", "") THEN
+        Check(SameRgb(PixAt(16, 15), shapeTint) ANDALSO SameRgb(PixAt(48, 15), otherTint), "a change of a property changes the shape of every mesh that uses the geometry, from the next drawing on")
+    ENDIF
+ENDSUB
+
+SUB DrawPlaneUv()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM plate AS INTEGER = SCENE.CREATE("plane", {"width": 2, "height": 2})
+    DIM body AS INTEGER = ShapeMesh(world, plate, shapeTint)
+    IF Shot(world, viewer, "plane_uv.png", "uv") THEN
+        DIM origin AS INTEGER = FieldLight(0, 0)
+        Check(origin < FieldLight(7, 0) ANDALSO origin < FieldLight(0, 7) ANDALSO origin < FieldLight(7, 7), "uv on a plane: the corner where u and v are 0 is the darkest and lies at -x -y")
+        Check(Grows(FieldRed(0, 0), FieldRed(2, 0), FieldRed(4, 0), FieldRed(6, 0)), "uv on a plane: u runs along +x, red grows to the right along the bottom row")
+        Check(Grows(FieldRed(1, 5), FieldRed(3, 5), FieldRed(5, 5), FieldRed(7, 5)), "uv on a plane: u runs along +x, red grows to the right along the sixth row")
+        Check(Grows(FieldGreen(0, 0), FieldGreen(0, 2), FieldGreen(0, 4), FieldGreen(0, 6)), "uv on a plane: v runs along +y, green grows upwards along the left column")
+        Check(Grows(FieldGreen(5, 1), FieldGreen(5, 3), FieldGreen(5, 5), FieldGreen(5, 7)), "uv on a plane: v runs along +y, green grows upwards along the sixth column")
+        Check(CountRgb(shapeTint) = 0 ANDALSO CountRgb(bgTint) = 0, "a plane of 2 x 2 fills the picture and the uv view draws no material")
+    ENDIF
+ENDSUB
+
+SUB DrawCylinder()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM drum AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.5, "radiusbottom": 0.5})
+    DIM turner AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(world, turner)
+    DIM body AS INTEGER = MiddledMesh(turner, drum, shapeTint)
+    IF Shot(world, viewer, "cylinder_side.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "a cylinder with a basic material shows its colour at the picture centre")
+        Check(SameRgb(PixAt(18, 32), shapeTint) ANDALSO SameRgb(PixAt(45, 32), shapeTint), "a cylinder of radius 0.5 seen from the side reaches x -0.42 and 0.42")
+        Check(SameRgb(PixAt(13, 32), bgTint) ANDALSO SameRgb(PixAt(50, 32), bgTint), "a cylinder of radius 0.5 seen from the side ends before x -0.58 and 0.58")
+        Check(SameRgb(PixAt(32, 18), shapeTint) ANDALSO SameRgb(PixAt(32, 13), bgTint), "a cylinder of height 1 along the y axis reaches y 0.42 and ends before 0.58")
+        StatsCheck(drum, "triangles of SCENE.STATS is the triangles of the cylinder after drawing one mesh")
+    ENDIF
+
+    ' end-on: the y axis of the cylinder points at the camera
+    SCENE.SET(turner, "rotation", [90, 0, 0])
+    IF Shot(world, viewer, "cylinder_end.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "a closed cylinder seen along its axis shows its end at the picture centre")
+        RgbCheck(18, 18, bgTint, "the end of a cylinder is round: the corner of its box is background")
+    ENDIF
+    SCENE.SET(drum, "open", TRUE)
+    IF Shot(world, viewer, "cylinder_open.png", "") THEN
+        RgbCheck(32, 32, bgTint, "open leaves the two ends open: seen along its axis the picture centre is background")
+    ENDIF
+
+    ' a cone from the side: narrow at +y, wide at -y
+    DIM coneWorld AS INTEGER = NewWorld()
+    DIM cone AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 0.75, "height": 1.5})
+    DIM coneBody AS INTEGER = MiddledMesh(coneWorld, cone, shapeTint)
+    IF Shot(coneWorld, viewer, "cone.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "a cone shows its colour at the picture centre")
+        RgbCheck(41, 48, shapeTint, "radiusbottom is the radius at the -y end: a cone is wide at y -0.5")
+        RgbCheck(41, 15, bgTint, "radiustop is the radius at the +y end: a cone with radiustop 0 is narrow at y 0.5")
+        StatsCheck(cone, "triangles of SCENE.STATS is the triangles of the cone after drawing one mesh")
+    ENDIF
+ENDSUB
+
+SUB DrawTorus()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM ring AS INTEGER = SCENE.CREATE("torus", {"radius": 0.5, "tube": 0.25})
+    DIM body AS INTEGER = ShapeMesh(world, ring, shapeTint)
+    IF Shot(world, viewer, "torus.png", "") THEN
+        RgbCheck(32, 32, bgTint, "a torus is a ring in the x-y plane: seen from +z the picture centre is its hole")
+        Check(SameRgb(PixAt(48, 32), shapeTint) ANDALSO SameRgb(PixAt(15, 32), shapeTint), "a torus of radius 0.5 shows its colour on the ring at x 0.5 and -0.5")
+        Check(SameRgb(PixAt(32, 15), shapeTint) ANDALSO SameRgb(PixAt(32, 48), shapeTint), "a torus of radius 0.5 shows its colour on the ring at y 0.5 and -0.5")
+        Check(SameRgb(PixAt(61, 32), bgTint) ANDALSO SameRgb(PixAt(2, 2), bgTint), "a torus of radius 0.5 and tube 0.25 ends before x 0.9")
+        StatsCheck(ring, "triangles of SCENE.STATS is the triangles of the torus after drawing one mesh")
+    ENDIF
+    IF Shot(world, viewer, "torus_normals.png", "normals") THEN
+        NearRgbCheck(48, 32, facesZ, 16, "the surfaces face outwards: the top of the tube of a torus seen from +z faces +z")
+    ENDIF
+    SCENE.SET(ring, "tube", 0.0625)
+    IF Shot(world, viewer, "torus_thin.png", "") THEN
+        Check(SameRgb(PixAt(48, 32), shapeTint) ANDALSO SameRgb(PixAt(42, 32), bgTint), "a change of tube changes the next picture: a thin ring at x 0.5, background at x 0.33")
+    ENDIF
+ENDSUB
+
+' ---- pictures: hand-made triangles ----
+
+SUB DrawOwn()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM behind AS INTEGER = RearEye()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry", {"positions": frontTriangle})
+    DIM body AS INTEGER = ShapeMesh(world, shape, shapeTint)
+
+    IF Shot(world, viewer, "own_front.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "seen from outside a triangle's corners run counter-clockwise: such a triangle is visible from +z")
+        RgbCheck(32, 40, shapeTint, "the triangle covers the point y -0.27 below the picture centre")
+        RgbCheck(2, 2, bgTint, "the background shows next to the triangle")
+        StatsCheck(shape, "triangles of SCENE.STATS is the triangles of the geometry after drawing one mesh: 1")
+    ENDIF
+    IF Shot(world, behind, "own_back.png", "") THEN
+        IntCheck(CountRgb(bgTint), 64 * 64, "a triangle whose corners run counter-clockwise seen from +z is not visible from -z")
+    ENDIF
+
+    ' computed and given normals
+    IF Shot(world, viewer, "own_normals.png", "normals") THEN
+        NearRgbCheck(32, 32, facesZ, 2, "without normals and indices a vertex gets the direction of its own triangle: +z")
+    ENDIF
+    SCENE.SET(shape, "normals", [1, 0, 0, 1, 0, 0, 1, 0, 0])
+    IF Shot(world, viewer, "own_normals_given.png", "normals") THEN
+        NearRgbCheck(32, 32, facesX, 2, "normals that were written are the direction the surface faces: +x")
+    ENDIF
+    SCENE.SET(shape, "normals", [])
+    SCENE.SET(shape, "indices", [0, 1, 2])
+    IF Shot(world, viewer, "own_normals_indexed.png", "normals") THEN
+        NearRgbCheck(32, 32, facesZ, 2, "an empty array takes normals away, and with indices a vertex gets the mean direction of its triangles: +z")
+    ENDIF
+
+    ' texture coordinates
+    IF Shot(world, viewer, "own_uv_none.png", "uv") THEN
+        Check(SameRgb(PixAt(32, 32), PixAt(26, 44)) ANDALSO SameRgb(PixAt(32, 32), PixAt(32, 20)), "without uvs they are 0: the uv view draws the triangle in one colour")
+    ENDIF
+    SCENE.SET(shape, "uvs", [0, 0, 1, 0, 0.5, 1])
+    IF Shot(world, viewer, "own_uv_given.png", "uv") THEN
+        Check(CINT(PixAt(32, 20)[1]) > CINT(PixAt(32, 44)[1]), "uvs that were written are drawn: green is higher where v is higher")
+    ENDIF
+    SCENE.SET(shape, "uvs", [])
+
+    ' the same number of vertices moves the shape
+    SCENE.SET(shape, "positions", [-0.25, -0.25, 0, 0.25, -0.25, 0, 0, 0.25, 0])
+    IF Shot(world, viewer, "own_moved.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "positions written with the same number of vertices: the smaller triangle still shows at the centre")
+        RgbCheck(32, 40, bgTint, "a change of positions changes the next picture: the point y -0.27 is background now")
+    ENDIF
+
+    ' the corners the other way round
+    SCENE.SET(shape, "positions", frontTriangle)
+    SCENE.SET(shape, "indices", [0, 2, 1])
+    IF Shot(world, viewer, "turned_front.png", "") THEN
+        IntCheck(CountRgb(bgTint), 64 * 64, "indices that run clockwise seen from +z: the triangle is not visible from +z")
+    ENDIF
+    IF Shot(world, behind, "turned_back.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "indices that run clockwise seen from +z: the triangle is visible from -z")
+    ENDIF
+
+    ' the quad of the reference
+    SCENE.SET(shape, "positions", [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0])
+    SCENE.SET(shape, "indices", quadIndices)
+    IF Shot(world, viewer, "own_quad.png", "") THEN
+        Check(SameRgb(PixAt(40, 24), shapeTint) ANDALSO SameRgb(PixAt(24, 40), shapeTint), "four vertices and six indices draw both triangles of a quad")
+        Check(SameRgb(PixAt(18, 18), shapeTint) ANDALSO SameRgb(PixAt(13, 32), bgTint), "the quad is as large as its positions say")
+        StatsCheck(shape, "triangles of SCENE.STATS is the triangles of the geometry after drawing one mesh: 2")
+    ENDIF
+ENDSUB
+
+SUB DrawEmpty()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FrontEye()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry")
+    DIM body AS INTEGER = ShapeMesh(world, shape, shapeTint)
+    DIM full$ AS STRING = NewPath$("empty.png")
+    NoError(SnapError$(world, viewer, full$), "a mesh with an empty geometry does not stop the drawing")
+    IF LoadPicture(full$) THEN
+        IntCheck(CountRgb(bgTint), 64 * 64, "an empty geometry draws nothing: every pixel is the background")
+        IntCheck(CINT(StatNum("triangles")), 0, "an empty geometry draws no triangle: triangles of SCENE.STATS is 0")
+    ELSE
+        Check(FALSE, "the snapshot of an empty geometry is a PNG the test can read")
+    ENDIF
+    SCENE.SET(shape, "positions", frontTriangle)
+    IF Shot(world, viewer, "filled.png", "") THEN
+        RgbCheck(32, 32, shapeTint, "positions written to a geometry a mesh already uses show in the next picture")
+    ENDIF
+    SCENE.SET(shape, "positions", [])
+    IF Shot(world, viewer, "emptied.png", "") THEN
+        IntCheck(CountRgb(bgTint), 64 * 64, "an emptied geometry draws nothing again")
+    ENDIF
+ENDSUB
+
+' ---- SCENE.SHEET of a sphere ----
+
+SUB SheetOfSphere()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 2})
+    DIM body AS INTEGER = ShapeMesh(0, ball, shapeTint)
+    SCENE.SET(body, "position", [5, 0, 0])
+    DIM full$ AS STRING = NewPath$("sheet.png")
+    NoError(SheetError$(body, full$, 32), "SCENE.SHEET of a mesh with a sphere raises nothing")
+    IF LoadPicture(full$) THEN
+        Check(picW = 128 ANDALSO picH = 64, "a sheet of cells of 32 pixels is 128 x 64")
+        DIM cellNo AS INTEGER
+        DIM allMiddle AS BOOLEAN = TRUE
+        DIM allCorner AS BOOLEAN = TRUE
+        FOR cellNo = 0 TO 7
+            IF NOT SameRgb(PixAt((cellNo MOD 4) * 32 + 16, INT(cellNo / 4) * 32 + 16), shapeTint) THEN allMiddle = FALSE
+            IF NOT SameRgb(PixAt((cellNo MOD 4) * 32 + 1, INT(cellNo / 4) * 32 + 1), sheetGrey) THEN allCorner = FALSE
+        NEXT cellNo
+        Check(allMiddle, "each of the eight views is fitted around the world box of the sphere at [5, 0, 0]: its colour is in the middle of every cell")
+        Check(allCorner, "a sphere is round in each of the eight views: the corner of every cell is the sheet background")
+    ELSE
+        Check(FALSE, "the sheet of a sphere is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+' ---- running ----
+
+SUB RunNumbers()
+    TRY
+        SphereProps()
+    CATCH
+        Broke("SphereProps", ERRMSG$)
+    ENDTRY
+    TRY
+        PlaneProps()
+    CATCH
+        Broke("PlaneProps", ERRMSG$)
+    ENDTRY
+    TRY
+        CylinderProps()
+    CATCH
+        Broke("CylinderProps", ERRMSG$)
+    ENDTRY
+    TRY
+        TorusProps()
+    CATCH
+        Broke("TorusProps", ERRMSG$)
+    ENDTRY
+    TRY
+        SegmentLimits()
+    CATCH
+        Broke("SegmentLimits", ERRMSG$)
+    ENDTRY
+    TRY
+        SphereNumbers()
+    CATCH
+        Broke("SphereNumbers", ERRMSG$)
+    ENDTRY
+    TRY
+        PlaneNumbers()
+    CATCH
+        Broke("PlaneNumbers", ERRMSG$)
+    ENDTRY
+    TRY
+        CylinderNumbers()
+    CATCH
+        Broke("CylinderNumbers", ERRMSG$)
+    ENDTRY
+    TRY
+        TorusNumbers()
+    CATCH
+        Broke("TorusNumbers", ERRMSG$)
+    ENDTRY
+    TRY
+        MeshTakesKinds()
+    CATCH
+        Broke("MeshTakesKinds", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnDefaults()
+    CATCH
+        Broke("OwnDefaults", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnExample()
+    CATCH
+        Broke("OwnExample", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnWithoutIndices()
+    CATCH
+        Broke("OwnWithoutIndices", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnNormalsUvsIndices()
+    CATCH
+        Broke("OwnNormalsUvsIndices", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnRewrite()
+    CATCH
+        Broke("OwnRewrite", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnCopies()
+    CATCH
+        Broke("OwnCopies", ERRMSG$)
+    ENDTRY
+    TRY
+        DumpShapes()
+    CATCH
+        Broke("DumpShapes", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        DrawSphere()
+    CATCH
+        Broke("DrawSphere", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawPlane()
+    CATCH
+        Broke("DrawPlane", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawPlaneUv()
+    CATCH
+        Broke("DrawPlaneUv", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawCylinder()
+    CATCH
+        Broke("DrawCylinder", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawTorus()
+    CATCH
+        Broke("DrawTorus", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawOwn()
+    CATCH
+        Broke("DrawOwn", ERRMSG$)
+    ENDTRY
+    TRY
+        DrawEmpty()
+    CATCH
+        Broke("DrawEmpty", ERRMSG$)
+    ENDTRY
+    TRY
+        SheetOfSphere()
+    CATCH
+        Broke("SheetOfSphere", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    RunNumbers()
+    tmpDir$ = MKTEMP$("scg")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN RunPictures()
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

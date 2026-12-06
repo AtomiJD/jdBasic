@@ -1,0 +1,250 @@
+' Film skeleton - a film that the SCENE engine plays live, frame by frame on
+' a grid of 60 frames per second. Copy this folder, keep the part below the
+' line "player" as it is, and write BuildWorld, FilmFrame and StartSound.
+' Start it from its own folder; pictures are read from assets/.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film on the clock of the machine
+'   STILLS   computes every frame without a window and writes check pictures
+'   EXPORT   writes every frame as frames/fNNNNN.png without a window and
+'            without sound, for the case that a video file is needed
+' Other variables: FILM_FROM (PREVIEW: the frame the show starts at, the frames
+' before it are computed but not drawn), FILM_LAST (last frame), FILM_STILLS
+' (STILLS: frame numbers, comma separated), FILM_SIZE (window or still as WxH),
+' FILM_MUTE=1 (no sound; a show that starts after frame 0 is always silent).
+' Escape ends the show; every other key goes to FilmKey.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+CONST FPS = 60
+CONST FILM_END = 599
+DIM film_title$ AS STRING = "Film skeleton"
+DIM default_stills$ AS STRING = "0,150,300,450,599"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM last_frame AS INTEGER = FILM_END
+IF GETENV$("FILM_LAST") <> "" THEN last_frame = CINT(GETENV$("FILM_LAST"))
+DIM first_shown AS INTEGER = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_shown = CINT(GETENV$("FILM_FROM"))
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+' 0 before frame a, 1 after frame b, a smooth step between.
+FUNC Fade(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = Clamp01((f - a) / (b - a))
+    RETURN x * x * (3 - 2 * x)
+ENDFUNC
+
+' ---------------------------------------------------------------- world
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM crate AS INTEGER = 0
+
+' Everything the film shows is made here, before the first frame.
+SUB BuildWorld()
+    world = SCENE.CREATE("scene", {"background": [18, 22, 36]})
+    eye = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 2, 7]})
+    SCENE.SET(eye, "lookat", [0, 0.6, 0])
+    SCENE.SET(eye, "tonemap", "aces")
+    SCENE.SET(eye, "antialias", "msaa")
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [190, 200, 255], "groundcolor": [50, 40, 30], "intensity": 0.6}))
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"intensity": 1.6, "position": [4, 8, 5], "castshadow": TRUE})
+    SCENE.ADD(world, sun)
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 20, "height": 0.2, "depth": 20}), "material": SCENE.CREATE("lambert", {"color": [70, 80, 90]}), "receiveshadow": TRUE})
+    SCENE.SET(ground, "position", [0, -0.1, 0])
+    SCENE.ADD(world, ground)
+    crate = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1.2, "height": 1.2, "depth": 1.2}), "material": SCENE.CREATE("standard", {"color": [230, 150, 60], "roughness": 0.5}), "castshadow": TRUE})
+    SCENE.ADD(world, crate)
+ENDSUB
+
+' Everything of frame f, as a function of f alone where it can be. The frames
+' need not all be computed, but they come in rising order.
+SUB FilmFrame(f AS DOUBLE)
+    SCENE.TIME(f / FPS)
+    SCENE.SET(crate, "position", [0, 0.6 + 0.4 * ABS(SIN(f / 30 * MATH.PI)), 0])
+    SCENE.SET(crate, "rotation", [0, f * 0.6, 0])
+    SCENE.SET(eye, "exposure", Fade(f, 0, 30) - Fade(f, FILM_END - 30, FILM_END))
+ENDSUB
+
+' Before the clock starts, everything the film hides until later is drawn
+' once, so that no picture or shape is loaded in the middle of the show.
+SUB WarmUp()
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+ENDSUB
+
+' A key the viewer pressed during the show, its name in capitals. What it
+' changes is read by FilmFrame; the frame grid itself is never stopped.
+SUB FilmKey(key_name$ AS STRING)
+ENDSUB
+
+' Queues the whole sound before the first note, so it changes on the frame
+' the picture is cut. Answers TRUE when sound was started.
+FUNC StartSound() AS BOOLEAN
+    RETURN FALSE
+ENDFUNC
+
+' ---------------------------------------------------------------- player
+
+DIM running AS BOOLEAN = TRUE
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$)
+    ENDIF
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM cpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    cpu_sum = cpu_sum + stats{"cpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: cpu_ms mean "; cpu_sum / MAX([stat_samples, 1]); ", gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+
+IF run_mode$ = "STILLS" THEN
+    MKDIR "stills"
+    DIM wanted$ AS STRING = default_stills$
+    IF GETENV$("FILM_STILLS") <> "" THEN wanted$ = GETENV$("FILM_STILLS")
+    DIM still_frames AS ARRAY = SPLIT(wanted$, ",")
+    DIM frame AS INTEGER = 0
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    FOR frame = 0 TO last_frame
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(frame)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        DIM still_k AS INTEGER = 0
+        FOR still_k = 0 TO LEN(still_frames) - 1
+            IF frame = CINT(still_frames[still_k]) THEN
+                SCENE.SNAPSHOT(world, eye, "stills/f" + RIGHT$("0000" + STR$(frame), 4) + ".png", view_w, view_h)
+                NoteStats()
+            ENDIF
+        NEXT still_k
+    NEXT frame
+    PrintStats()
+    PRINT "frames computed: "; last_frame + 1; ", script time per frame "; spent / (last_frame + 1); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+IF run_mode$ = "EXPORT" THEN
+    MKDIR "frames"
+    DIM out_frame AS INTEGER = 0
+    FOR out_frame = 0 TO last_frame
+        FilmFrame(out_frame)
+        IF out_frame >= first_shown THEN SCENE.SNAPSHOT(world, eye, "frames/f" + RIGHT$("00000" + STR$(out_frame), 5) + ".png", view_w, view_h)
+    NEXT out_frame
+    PRINT "frames written: "; last_frame - first_shown + 1; " at "; FPS; " per second, "; view_w; "x"; view_h
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+FilmFrame(0)
+WarmUp()
+DIM lead_in AS INTEGER = 0
+FOR lead_in = 1 TO first_shown - 1
+    FilmFrame(lead_in)
+NEXT lead_in
+SCENE.RENDER(world, eye)
+GL.FLIP()
+DIM sound_on AS BOOLEAN = FALSE
+IF GETENV$("FILM_MUTE") <> "1" ANDALSO first_shown = 0 THEN sound_on = StartSound()
+PRINT "show starts after "; TICK() - load_started; " ms"
+
+DIM show_started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_frame AS INTEGER = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DIM current AS INTEGER = first_shown - 1
+' A frame that comes too late is left out, so picture and sound stay
+' together. The swap waits for the screen, so a frame may be drawn up to one
+' ahead of the clock.
+DO WHILE running
+    DIM due AS INTEGER = first_shown + INT((TICK() - show_started) * FPS / 1000)
+    IF due > last_frame ORELSE current >= last_frame THEN EXITDO
+    IF due < current THEN
+        SLEEP 1
+    ELSE
+        current = CINT(MIN([MAX([due, current + 1]), last_frame]))
+        DIM frame_began AS DOUBLE = TICK()
+        FilmFrame(current)
+        DIM frame_took AS DOUBLE = TICK() - frame_began
+        script_ms = script_ms + frame_took
+        IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        DIM flipped AS DOUBLE = TICK()
+        IF shown > 2 THEN
+            IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+            IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+            IF flipped - last_flip > slowest THEN
+                slowest = flipped - last_flip
+                slowest_frame = current
+            ENDIF
+        ENDIF
+        last_flip = flipped
+        shown = shown + 1
+        IF shown MOD 5 = 1 THEN NoteStats()
+    ENDIF
+LOOP
+DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to frame "; current
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at frame "; slowest_frame
+PRINT "frames left out: "; current - first_shown + 1 - shown; ", script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF sound_on THEN SOUND.SHUTDOWN
+GL.CLOSE()

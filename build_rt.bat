@@ -91,9 +91,22 @@ for %%A in (%*) do (
             echo [skip] OPENGL ignored in HEADLESS build
         ) else (
             set DEFS=!DEFS! /DOPENGL
-            set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp
+            set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_model.cpp src\scene_font.cpp src\scene_pick.cpp src\scene_tape.cpp src\scene_gl.cpp
             set EXTRA_LIB=!EXTRA_LIB! opengl32.lib
             echo [+] OpenGL 3.3 Core
+        )
+    )
+    if /I "%%A"=="JOLT" (
+        if defined HEADLESS (
+            echo [skip] JOLT ignored in HEADLESS build
+        ) else (
+            set DEFS=!DEFS! /DJOLT /DJPH_CROSS_PLATFORM_DETERMINISTIC /DJPH_OBJECT_LAYER_BITS=16 /DJPH_USE_SSE4_1 /DJPH_USE_SSE4_2
+            set EXTRA_INC=!EXTRA_INC! /Ilibs\jolt
+            set EXTRA_LIBPATH=!EXTRA_LIBPATH! /LIBPATH:libs\jolt\out\Distribution
+            set EXTRA_LIB=!EXTRA_LIB! Jolt.lib
+            set EXTRA_SRC=!EXTRA_SRC! src\scene_physics.cpp
+            set HAVE_JOLT=1
+            echo [+] Jolt Physics
         )
     )
     if /I "%%A"=="SERIAL" (
@@ -209,6 +222,8 @@ REM ftxui.lib is /MD; mixing /MT vm_bridge with /MD ftxui hits LNK2038.
 REM Match the CRT whenever FTXUI is in the mix.
 set CRT_FLAG=/MT
 if defined HAVE_FTXUI set CRT_FLAG=/MD
+REM Jolt.lib is built /MD as well.
+if defined HAVE_JOLT set CRT_FLAG=/MD
 
 REM SQLITE: the amalgamation obj must match the DLL's CRT, so each CRT
 REM variant gets its own cached obj (build.bat's /MD exe reuses sqlite3.obj).

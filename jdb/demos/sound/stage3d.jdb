@@ -1,0 +1,890 @@
+' stage3d.jdb - the show of STAGE as a room. Two dancers (DANCER3D) on a
+' floor of lit tiles, a crowd with glow sticks around them, a skyline that
+' is the spectrum of the master, speakers that pump on the kick, a mirror
+' ball with its spots on the floor, rings of light during a build, the name
+' of every section as letters in the sky, sparks on the kick and fireworks
+' and confetti on the crash. Every mood of the score has its own dance and
+' its own camera. The SCENE engine draws it live while the song plays.
+'
+'   STAGE3D.OPEN
+'   SOUND.INIT STAGE3D.AUDIO_MODE$()
+'   ... the score ...
+'   STAGE3D.RUN "Kaiku in A minor"
+'
+' OPEN builds the room, opens the window and draws everything once, so that
+' no shape or shader is made after the first note; a song that leaves it out
+' gets it from RUN, with the song already playing. RUN plays the queued
+' score until SCORE.END_BAR() and returns. Everything on
+' screen follows SOUND.CYCLE(), the master scope and the sections of SCORE;
+' the scene clock is the clock of the song, so sparks and confetti keep the
+' beat. The effects look for tracks named KICK, CLAP and CRASH.
+'
+'   L    the next look        C    the camera stays wide or cuts again
+'   Esc  quit
+'   --window       a half-size window
+'   --look name    classic, purple, neon or rainbow
+'   --stills dir   no window and no sound: the mixer runs offline and two
+'                  pictures of every section are written into dir
+'
+' A song opens the sound with SOUND.INIT STAGE3D.AUDIO_MODE$(), so that
+' --stills stays silent. Needs a build with GFX OPENGL.
+
+EXPORT MODULE STAGE3D
+IMPORT SCORE
+IMPORT DANCER3D
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM N_BANDS AS INTEGER = 40
+DIM N_SPARKS AS INTEGER = 4
+DIM N_BEAMS AS INTEGER = 6
+DIM N_ROCKETS AS INTEGER = 5
+DIM N_CROWD AS INTEGER = 500
+DIM N_BEADS AS INTEGER = 320
+DIM N_SPOTS AS INTEGER = 36
+DIM N_RINGS AS INTEGER = 12
+DIM TILES_X AS INTEGER = 16
+DIM TILES_Z AS INTEGER = 12
+DIM FPS AS INTEGER = 60
+DIM TALL AS DOUBLE = 1.9
+
+DIM title$ AS STRING = ""
+DIM subtitle$ AS STRING = ""
+DIM look$ AS STRING = "classic"
+DIM stills$ AS STRING = ""
+DIM half_size AS BOOLEAN = FALSE
+DIM running AS BOOLEAN = TRUE
+DIM wide_only AS BOOLEAN = FALSE
+DIM opened AS BOOLEAN = FALSE
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM disc AS INTEGER = 0
+DIM disc_paint AS INTEGER = 0
+DIM towers AS INTEGER = 0
+DIM grid_paint AS INTEGER = 0
+DIM cone_paint AS INTEGER = 0
+DIM kick_lamp AS INTEGER = 0
+DIM rim_left AS INTEGER = 0
+DIM rim_right AS INTEGER = 0
+DIM caption AS INTEGER = 0
+DIM tiles AS INTEGER = 0
+DIM crowd_bodies AS INTEGER = 0
+DIM crowd_heads AS INTEGER = 0
+DIM crowd_sticks AS INTEGER = 0
+DIM ball AS INTEGER = 0
+DIM beads AS INTEGER = 0
+DIM floor_spots AS INTEGER = 0
+DIM rings AS INTEGER = 0
+DIM sparks AS ARRAY = [0, 0, 0, 0]
+DIM spark_no AS INTEGER = 0
+DIM confetti AS ARRAY = [0, 0, 0]
+DIM confetti_no AS INTEGER = 0
+DIM rockets AS ARRAY = [0, 0, 0, 0, 0]
+DIM rocket_no AS INTEGER = 0
+DIM beams AS ARRAY = [0, 0, 0, 0, 0, 0]
+DIM beam_paint AS INTEGER = 0
+DIM cones AS ARRAY = [0, 0, 0, 0]
+DIM names AS ARRAY = []
+DIM name_paint AS INTEGER = 0
+DIM her AS MAP = {}
+DIM him AS MAP = {}
+
+DIM spec AS ARRAY = ZEROS([40])
+DIM tower_places AS ARRAY = ZEROS([720])
+DIM tower_tints AS ARRAY = ZEROS([240])
+' What does not change from picture to picture: where each tile, each one of
+' the crowd, each bead of the ball and each spot is.
+DIM tile_x AS ARRAY = []
+DIM tile_z AS ARRAY = []
+DIM tile_far AS ARRAY = []
+DIM tile_col AS ARRAY = []
+DIM tile_row AS ARRAY = []
+DIM crowd_x AS ARRAY = []
+DIM crowd_z AS ARRAY = []
+DIM crowd_turn AS ARRAY = []
+DIM crowd_size AS ARRAY = []
+DIM crowd_phase AS ARRAY = []
+DIM bead_phase AS ARRAY = []
+DIM spot_far AS ARRAY = []
+DIM spot_turn AS ARRAY = []
+DIM spot_hue AS ARRAY = []
+
+DIM energy AS DOUBLE = 0
+DIM flash AS DOUBLE = 0
+DIM prev_cyc AS DOUBLE = -1
+DIM sec_i AS INTEGER = -1
+DIM section_bar AS DOUBLE = 0
+DIM sec_name$ AS STRING = ""
+DIM mood$ AS STRING = "groove"
+DIM kick_t AS INTEGER = -1
+DIM clap_t AS INTEGER = -1
+DIM crash_t AS INTEGER = -1
+DIM bar_seconds AS DOUBLE = 2
+
+' The colours of a look: sky, floor grid, the disc at the back, and for each
+' dancer clothes, second colour, hair and glowing trims.
+DIM sky_tint AS ARRAY = [8, 4, 20]
+DIM grid_tint AS ARRAY = [255, 60, 200]
+DIM disc_tint AS ARRAY = [255, 150, 60]
+DIM her_tints AS ARRAY = [[255, 90, 170], [120, 60, 200], [255, 190, 70], [90, 240, 255]]
+DIM his_tints AS ARRAY = [[60, 150, 255], [40, 40, 90], [100, 66, 44], [255, 230, 80]]
+
+FUNC Fract(x AS DOUBLE) AS DOUBLE
+    RETURN x - INT(x)
+ENDFUNC
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+FUNC Smooth01(x AS DOUBLE) AS DOUBLE
+    DIM c AS DOUBLE = Clamp01(x)
+    RETURN c * c * (3 - 2 * c)
+ENDFUNC
+
+' Grows past 1 and settles on it.
+FUNC PopIn(x AS DOUBLE) AS DOUBLE
+    DIM c AS DOUBLE = Clamp01(x)
+    RETURN 1 - EXP(-6 * c) * COS(9 * c)
+ENDFUNC
+
+' A colour of the rainbow as three numbers from 0 to level.
+FUNC HueTint(h AS DOUBLE, level AS DOUBLE) AS ARRAY
+    RETURN [level * (0.5 + 0.5 * SIN(h)), level * (0.5 + 0.5 * SIN(h + 2.1)), level * (0.5 + 0.5 * SIN(h + 4.2))]
+ENDFUNC
+
+' Nine columns of instance rows from nine arrays of one length.
+FUNC Rows9(px AS ARRAY, py AS ARRAY, pz AS ARRAY, rx AS ARRAY, ry AS ARRAY, rz AS ARRAY, sx AS ARRAY, sy AS ARRAY, sz AS ARRAY) AS ARRAY
+    RETURN TRANSPOSE(STACK(0, px, py, pz, rx, ry, rz, sx, sy, sz))
+ENDFUNC
+
+FUNC Rows3(r AS ARRAY, g AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN TRANSPOSE(STACK(0, CLAMP(r, 0, 255), CLAMP(g, 0, 255), CLAMP(b, 0, 255)))
+ENDFUNC
+
+' Numbers from 0 up to 1 that are the same in every run, one for each of n.
+FUNC Scatter(n AS INTEGER, salt AS DOUBLE) AS ARRAY
+    DIM v AS ARRAY = SIN(IOTA(n, 0) * 12.9898 + salt * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+SUB SetLook(name$ AS STRING)
+    look$ = name$
+    IF name$ = "purple" THEN
+        sky_tint = [10, 4, 26]
+        grid_tint = [170, 90, 255]
+        disc_tint = [220, 220, 255]
+        her_tints = [[190, 120, 255], [255, 220, 120], [250, 240, 255], [255, 120, 220]]
+        his_tints = [[90, 70, 200], [30, 20, 70], [40, 30, 60], [200, 160, 255]]
+    ELSEIF name$ = "neon" THEN
+        sky_tint = [2, 10, 8]
+        grid_tint = [40, 255, 120]
+        disc_tint = [60, 255, 160]
+        her_tints = [[30, 30, 40], [255, 240, 60], [255, 70, 200], [255, 240, 60]]
+        his_tints = [[24, 28, 36], [60, 255, 140], [60, 220, 255], [60, 255, 140]]
+    ELSEIF name$ = "rainbow" THEN
+        sky_tint = [20, 30, 60]
+        grid_tint = [255, 200, 80]
+        disc_tint = [255, 255, 255]
+        her_tints = [[255, 255, 255], [255, 120, 170], [255, 150, 210], [120, 230, 255]]
+        his_tints = [[255, 210, 70], [90, 200, 120], [230, 120, 60], [255, 120, 170]]
+    ELSE
+        look$ = "classic"
+        sky_tint = [8, 4, 20]
+        grid_tint = [255, 60, 200]
+        disc_tint = [255, 150, 60]
+        her_tints = [[255, 90, 170], [120, 60, 200], [255, 190, 70], [90, 240, 255]]
+        his_tints = [[60, 150, 255], [40, 40, 90], [100, 66, 44], [255, 230, 80]]
+    ENDIF
+    IF world = 0 THEN RETURN
+    SCENE.SET(world, "background", sky_tint)
+    SCENE.SET(world, "fogcolor", sky_tint)
+    SCENE.SET(grid_paint, "emissive", grid_tint)
+    SCENE.SET(cone_paint, "emissive", grid_tint)
+    SCENE.SET(name_paint, "emissive", disc_tint)
+    SCENE.SET(disc_paint, "emissive", disc_tint)
+    SCENE.SET(beam_paint, "color", grid_tint)
+    SCENE.SET(rim_left, "color", her_tints[3])
+    SCENE.SET(rim_right, "color", his_tints[3])
+    DANCER3D.TINT(her, her_tints[0], her_tints[1], her_tints[2], her_tints[3])
+    DANCER3D.TINT(him, his_tints[0], his_tints[1], his_tints[2], his_tints[3])
+ENDSUB
+
+' The lines of the far floor: thin strips that glow, each direction one mesh.
+SUB MakeGrid()
+    DIM n AS INTEGER = 41
+    DIM at AS ARRAY = (IOTA(n, 0) - 20) * 2
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM one AS ARRAY = ONES([n])
+    grid_paint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": grid_tint, "emissiveintensity": 1.6})
+    DIM strip AS INTEGER = SCENE.CREATE("box", {"width": 80, "height": 0.02, "depth": 0.05})
+    DIM lines_x AS INTEGER = SCENE.CREATE("mesh", {"geometry": strip, "material": grid_paint})
+    SCENE.SET(lines_x, "instances", Rows9(nought, nought + 0.01, at, nought, nought, nought, one, one, one))
+    SCENE.ADD(world, lines_x)
+    DIM lines_z AS INTEGER = SCENE.CREATE("mesh", {"geometry": strip, "material": grid_paint})
+    SCENE.SET(lines_z, "instances", Rows9(at, nought + 0.01, nought, nought, nought + 90, nought, one, one, one))
+    SCENE.ADD(world, lines_z)
+ENDSUB
+
+' The dance floor: tiles that are lit from below, all one mesh.
+SUB MakeTiles()
+    DIM n AS INTEGER = TILES_X * TILES_Z
+    DIM idx AS ARRAY = IOTA(n, 0)
+    tile_col = idx MOD TILES_X
+    tile_row = INT(idx / TILES_X)
+    tile_x = (tile_col - (TILES_X - 1) / 2) * 1.04
+    tile_z = (tile_row - (TILES_Z - 1) / 2) * 1.04 - 0.5
+    tile_far = SQR(tile_x * tile_x + (tile_z + 0.5) * (tile_z + 0.5))
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM one AS ARRAY = ONES([n])
+    tiles = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 0.06, "depth": 1}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.SET(tiles, "instances", Rows9(tile_x, nought + 0.01, tile_z, nought, nought, nought, one, one, one))
+    SCENE.ADD(world, tiles)
+ENDSUB
+
+' The crowd: a ring of small people around the floor, open to the back so
+' the skyline shows. Bodies, heads and glow sticks are one mesh each.
+SUB MakeCrowd()
+    DIM n AS INTEGER = N_CROWD
+    DIM around AS ARRAY = (Scatter(n, 1) * 290 + 35) * MATH.PI / 180
+    DIM far AS ARRAY = 11.5 + SQR(Scatter(n, 2)) * 13
+    crowd_x = SIN(around) * far * -1
+    crowd_z = COS(around) * far * -1
+    crowd_turn = around * 180 / MATH.PI
+    crowd_size = 0.8 + Scatter(n, 3) * 0.45
+    crowd_phase = Scatter(n, 4)
+    DIM hue AS ARRAY = Scatter(n, 5) * TWO_PI
+    DIM shirts AS ARRAY = Rows3(140 + 90 * SIN(hue), 140 + 90 * SIN(hue + 2.1), 150 + 90 * SIN(hue + 4.2))
+    DIM faces AS ARRAY = Rows3(215 + 40 * Scatter(n, 6), 170 + 40 * Scatter(n, 6), 140 + 40 * Scatter(n, 6))
+    DIM sticks AS ARRAY = Rows3(127 + 127 * SIN(hue * 3), 127 + 127 * SIN(hue * 3 + 2.1), 127 + 127 * SIN(hue * 3 + 4.2))
+    DIM blob_geo AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 10, "heightsegments": 8})
+    crowd_bodies = SCENE.CREATE("mesh", {"geometry": blob_geo, "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})})
+    SCENE.SET(crowd_bodies, "instancecolors", shirts)
+    SCENE.ADD(world, crowd_bodies)
+    crowd_heads = SCENE.CREATE("mesh", {"geometry": blob_geo, "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})})
+    SCENE.SET(crowd_heads, "instancecolors", faces)
+    SCENE.ADD(world, crowd_heads)
+    crowd_sticks = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.05, "height": 0.6, "depth": 0.05}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.SET(crowd_sticks, "instancecolors", sticks)
+    SCENE.ADD(world, crowd_sticks)
+ENDSUB
+
+' The mirror ball above the floor and the spots it throws.
+SUB MakeBall()
+    ball = SCENE.CREATE("group", {"position": [0, 6.4, -0.5]})
+    SCENE.ADD(world, ball)
+    DIM core AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.74, "widthsegments": 32, "heightsegments": 20}), "material": SCENE.CREATE("standard", {"color": [150, 160, 190], "roughness": 0.25, "metalness": 0.6})})
+    SCENE.ADD(ball, core)
+    DIM rod AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 0.02, "height": 8, "radialsegments": 8}), "material": SCENE.CREATE("lambert", {"color": [60, 60, 80]})})
+    SCENE.SET(rod, "position", [0, 4.7, 0])
+    SCENE.ADD(ball, rod)
+    DIM k AS ARRAY = IOTA(N_BEADS, 0)
+    DIM high AS ARRAY = 1 - (k + 0.5) * 2 / N_BEADS
+    DIM wide AS ARRAY = SQR(1 - high * high)
+    DIM turn AS ARRAY = k * 2.39996
+    DIM small AS ARRAY = ZEROS([N_BEADS]) + 0.055
+    DIM nought AS ARRAY = ZEROS([N_BEADS])
+    bead_phase = Scatter(N_BEADS, 9) * TWO_PI
+    beads = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 8, "heightsegments": 6}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.SET(beads, "instances", Rows9(COS(turn) * wide * 0.76, high * 0.76, SIN(turn) * wide * 0.76, nought, nought, nought, small, small, small))
+    SCENE.ADD(ball, beads)
+    spot_far = 1.5 + Scatter(N_SPOTS, 11) * 9
+    spot_turn = Scatter(N_SPOTS, 12) * TWO_PI
+    spot_hue = Scatter(N_SPOTS, 13) * TWO_PI
+    floor_spots = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.45, "radiusbottom": 0.45, "height": 0.01, "radialsegments": 20}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "opacity": 0.3, "blending": "additive"})})
+    SCENE.ADD(world, floor_spots)
+ENDSUB
+
+' Two stacks of speakers that face the floor; their cones pump on the kick.
+SUB MakeSpeakers()
+    DIM cabinet AS INTEGER = SCENE.CREATE("box", {"width": 1.7, "height": 1.7, "depth": 1.2})
+    DIM dark AS INTEGER = SCENE.CREATE("standard", {"color": [22, 20, 34], "roughness": 0.5})
+    cone_paint = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": grid_tint, "emissiveintensity": 1.4})
+    DIM cone_geo AS INTEGER = SCENE.MODEL("lathe", {"points": [0.62, 0.0, 0.52, 0.03, 0.25, 0.1, 0.0, 0.13], "segments": 32})
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        DIM stack_x AS DOUBLE = IIF(side = 0, -9.4, 9.4)
+        DIM stand AS INTEGER = SCENE.CREATE("group", {"position": [stack_x, 0, -5.5], "rotation": [0, IIF(side = 0, 38, -38), 0]})
+        SCENE.ADD(world, stand)
+        DIM level AS INTEGER = 0
+        FOR level = 0 TO 1
+            DIM box_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": cabinet, "material": dark, "position": [0, 0.85 + level * 1.74, 0], "castshadow": TRUE})
+            SCENE.ADD(stand, box_node)
+            DIM cone AS INTEGER = SCENE.CREATE("mesh", {"geometry": cone_geo, "material": cone_paint, "position": [0, 0.85 + level * 1.74, 0.62], "rotation": [90, 0, 0]})
+            SCENE.ADD(stand, cone)
+            cones[side * 2 + level] = cone
+        NEXT level
+    NEXT side
+ENDSUB
+
+' The name of every section as letters with a thickness, made before the
+' show so that no section starts with a wait.
+SUB MakeNames()
+    DIM n AS INTEGER = CINT(MIN([SCORE.SECTIONS(), 32]))
+    names = ZEROS([n])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM words$ AS STRING = UCASE$(SCORE.SECTION_NAME$(i))
+        IF INSTR(words$, ":") >= 0 THEN words$ = LEFT$(words$, INSTR(words$, ":"))
+        IF LEN(words$) > 14 THEN words$ = LEFT$(words$, 14)
+        DIM letters AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("text", {"text": words$, "size": 1.7, "depth": 0.4, "bevel": 0.05, "align": "center"}), "material": name_paint})
+        SCENE.SET(letters, "position", [0, 6.6, -20])
+        SCENE.SET(letters, "visible", FALSE)
+        SCENE.ADD(world, letters)
+        names[i] = letters
+    NEXT i
+ENDSUB
+
+SUB BuildWorld()
+    world = SCENE.CREATE("scene", {"background": sky_tint, "fog": "linear", "fogcolor": sky_tint, "fognear": 20, "fogfar": 75})
+    eye = SCENE.CREATE("perspective", {"fov": 48, "position": [0, 2, 9]})
+    SCENE.SET(eye, "tonemap", "aces")
+    SCENE.SET(eye, "antialias", "msaa")
+    SCENE.SET(eye, "bloom", 0.8)
+    SCENE.SET(eye, "bloomthreshold", 1.0)
+    SCENE.SET(eye, "bloomradius", 0.7)
+    SCENE.SET(eye, "vignette", 0.3)
+    SCENE.ADD(world, eye)
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 205, 255], "groundcolor": [90, 60, 120], "intensity": 0.55}))
+    kick_lamp = SCENE.CREATE("point", {"color": [255, 255, 255], "intensity": 0, "position": [0, 3.4, 2.5], "distance": 30})
+    SCENE.ADD(world, kick_lamp)
+    DIM key_lamp AS INTEGER = SCENE.CREATE("spot", {"color": [255, 240, 228], "intensity": 70, "position": [1.5, 8, 7.5], "target": [0, 1, 0], "angle": 24, "penumbra": 0.7, "castshadow": TRUE})
+    SCENE.ADD(world, key_lamp)
+    rim_left = SCENE.CREATE("point", {"color": her_tints[3], "intensity": 16, "position": [-4, 2.6, -3], "distance": 14})
+    SCENE.ADD(world, rim_left)
+    rim_right = SCENE.CREATE("point", {"color": his_tints[3], "intensity": 16, "position": [4, 2.6, -3], "distance": 14})
+    SCENE.ADD(world, rim_right)
+
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 90, "height": 0.2, "depth": 90}), "material": SCENE.CREATE("standard", {"color": [14, 12, 22], "roughness": 0.55, "metalness": 0.2}), "receiveshadow": TRUE})
+    SCENE.SET(ground, "position", [0, -0.1, 0])
+    SCENE.ADD(world, ground)
+    MakeGrid()
+    MakeTiles()
+    MakeCrowd()
+    MakeBall()
+    MakeSpeakers()
+    name_paint = SCENE.CREATE("lambert", {"color": [30, 30, 30], "emissive": disc_tint, "emissiveintensity": 1.5})
+
+    disc_paint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": disc_tint, "emissiveintensity": 1.5})
+    disc = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 6, "radiusbottom": 6, "height": 0.1, "radialsegments": 64}), "material": disc_paint})
+    SCENE.SET(disc, "position", [0, 6, -38])
+    SCENE.SET(disc, "rotation", [90, 0, 0])
+    SCENE.ADD(world, disc)
+
+    towers = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 1, "depth": 1}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.ADD(world, towers)
+
+    her = DANCER3D.BUILD(world, {"girl": TRUE, "skin": [255, 214, 192], "cloth": her_tints[0], "second": her_tints[1], "hair": her_tints[2], "glow": her_tints[3]})
+    him = DANCER3D.BUILD(world, {"girl": FALSE, "skin": [240, 196, 170], "cloth": his_tints[0], "second": his_tints[1], "hair": his_tints[2], "glow": his_tints[3]})
+    SCENE.SET(her{"root"}, "position", [-1.05, 0.05, 0])
+    SCENE.SET(her{"root"}, "scale", [TALL, TALL, TALL])
+    SCENE.SET(her{"root"}, "rotation", [0, 10, 0])
+    SCENE.SET(him{"root"}, "position", [1.05, 0.05, 0])
+    SCENE.SET(him{"root"}, "scale", [TALL, TALL, TALL])
+    SCENE.SET(him{"root"}, "rotation", [0, -10, 0])
+
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO N_SPARKS - 1
+        sparks[k] = SCENE.CREATE("emitter", {"rate": 0, "burst": 500, "start": 1000000, "life": 0.7, "lifespread": 0.5, "velocity": [0, 6, 0], "spread": 60, "speedspread": 0.6, "gravity": [0, -9, 0], "size": 0.035, "sizeend": 0.008, "color": [255, 240, 200], "colorend": [255, 90, 30], "intensity": 2.5, "blending": "additive", "seed": 40 + k})
+        SCENE.SET(sparks[k], "position", [IIF(k MOD 2 = 0, -4.6, 4.6), 0.1, -2.6])
+        SCENE.ADD(world, sparks[k])
+    NEXT k
+    FOR k = 0 TO 2
+        confetti[k] = SCENE.CREATE("emitter", {"rate": 0, "burst": 2600, "start": 1000000, "life": 6, "lifespread": 0.3, "velocity": [0, 14, 0], "spread": 30, "speedspread": 0.5, "gravity": [0, -4, 0], "drag": 1.2, "spin": 240, "spinspread": 0.8, "flutter": 0.8, "floor": 0.1, "landing": TRUE, "size": 0.045, "sizeend": 0.045, "color": HueTint(k * 2.1, 255), "colorend": HueTint(k * 2.1 + 1.4, 255), "intensity": 1.4, "seed": 70 + k})
+        SCENE.SET(confetti[k], "position", [(k - 1) * 5, 0.2, -6.5])
+        SCENE.ADD(world, confetti[k])
+    NEXT k
+    FOR k = 0 TO N_ROCKETS - 1
+        rockets[k] = SCENE.CREATE("emitter", {"rate": 0, "burst": 3500, "start": 1000000, "life": 2.4, "lifespread": 0.45, "velocity": [0, 5, 0], "spread": 180, "speedspread": 0.45, "gravity": [0, -2, 0], "drag": 0.8, "size": 0.14, "sizeend": 0.04, "color": HueTint(k * 1.3, 255), "colorend": HueTint(k * 1.3 + 2, 255), "intensity": 4, "blending": "additive", "seed": 200 + k})
+        SCENE.SET(rockets[k], "position", [(k - 2) * 9, 15 + 3 * (k MOD 2), -24])
+        SCENE.ADD(world, rockets[k])
+    NEXT k
+    beam_paint = SCENE.CREATE("basic", {"color": grid_tint, "opacity": 0.16, "blending": "additive"})
+    DIM ray AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 0.5, "height": 26, "radialsegments": 12, "open": TRUE})
+    FOR k = 0 TO N_BEAMS - 1
+        DIM holder AS INTEGER = SCENE.CREATE("group", {"position": [(k - 2.5) * 2.6, 10, -9]})
+        SCENE.ADD(world, holder)
+        DIM shaft AS INTEGER = SCENE.CREATE("mesh", {"geometry": ray, "material": beam_paint})
+        SCENE.SET(shaft, "position", [0, -13, 0])
+        SCENE.ADD(holder, shaft)
+        SCENE.SET(holder, "visible", FALSE)
+        beams[k] = holder
+    NEXT k
+    rings = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus", {"radius": 1, "tube": 0.012, "radialsegments": 6, "tubularsegments": 64}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.SET(rings, "visible", FALSE)
+    SCENE.ADD(world, rings)
+
+    DIM stars AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 2200, "start": -1, "life": 1000, "radius": 70, "velocity": [0, 0.0001, 0], "size": 0.18, "sizeend": 0.18, "color": [220, 225, 255], "colorend": [220, 225, 255], "intensity": 1.6, "blending": "additive", "seed": 5})
+    SCENE.SET(stars, "position", [0, 72, -20])
+    SCENE.ADD(world, stars)
+
+    caption = SCENE.CREATE("label", {"size": 0.03, "color": [255, 255, 255], "opacity": 0.8, "text": title$})
+    SCENE.SET(caption, "position", [-0.8, -0.4, -1.2])
+    SCENE.ADD(eye, caption)
+    SetLook(look$)
+ENDSUB
+
+' Where the camera stands and what it looks at: every mood has its own way
+' of moving, and on a bar line it may cut to a close shot of one dancer.
+SUB Camera(cyc AS DOUBLE, kick_env AS DOUBLE)
+    DIM into AS DOUBLE = cyc - section_bar
+    DIM cut AS INTEGER = INT(into / 2) MOD 4
+    IF wide_only THEN cut = 0
+    DIM stand AS ARRAY = [0, 2, 9]
+    DIM aim AS ARRAY = [0, 1.2, 0]
+    DIM angle AS DOUBLE = 48
+    DIM near_her AS ARRAY = [-0.2 + 0.3 * SIN(cyc), 1.75, 3.3]
+    DIM near_him AS ARRAY = [0.2 + 0.3 * SIN(cyc), 1.75, 3.3]
+    IF mood$ = "groove" THEN
+        DIM around AS DOUBLE = 0.55 * SIN(TWO_PI * cyc / 16)
+        stand = [8 * SIN(around), 1.9, 8 * COS(around)]
+        IF cut = 1 THEN
+            stand = near_her
+            aim = [-1.05, 1.5, 0]
+            angle = 30
+        ELSEIF cut = 3 THEN
+            stand = near_him
+            aim = [1.05, 1.5, 0]
+            angle = 30
+        ENDIF
+    ELSEIF mood$ = "shuffle" THEN
+        stand = [-5 + 10 * Smooth01(into / 8), 0.5, 6]
+        aim = [0, 1.1, 0]
+        angle = 52
+        IF cut = 1 THEN
+            stand = [0, 0.35, 3.6]
+            aim = [0, 0.5, 0]
+            angle = 40
+        ENDIF
+    ELSEIF mood$ = "jump" THEN
+        DIM swing AS DOUBLE = TWO_PI * cyc / 8
+        stand = [6 * SIN(swing), 1.5 + 0.9 * SIN(swing * 2), 6 * COS(swing) + 0.5]
+        aim = [0, 1.3 + 0.12 * kick_env, 0]
+        angle = 52 - 5 * kick_env
+        IF cut = 2 THEN
+            stand = [0.6 * SIN(cyc), 2.6, 4.2]
+            aim = [0, 1.5, 0]
+            angle = 38 - 3 * kick_env
+        ENDIF
+    ELSEIF mood$ = "wave" THEN
+        DIM lift AS DOUBLE = Smooth01(into / 8)
+        stand = [4 * SIN(TWO_PI * cyc / 16), 2.4 + 6 * lift, 9 + 6 * lift]
+        aim = [0, 1.2, -2]
+        angle = 44
+    ELSEIF mood$ = "rise" THEN
+        DIM closer AS DOUBLE = Clamp01(into / 8)
+        stand = [0, 1.5 + 0.3 * closer, 10 - 6.2 * closer * closer]
+        aim = [0, 1.45, 0]
+        angle = 50 - 20 * closer
+    ELSEIF mood$ = "robot" THEN
+        DIM shot AS INTEGER = INT(cyc) MOD 4
+        IF shot = 0 THEN stand = [0, 1.5, 6.5]
+        IF shot = 1 THEN stand = near_her
+        IF shot = 2 THEN stand = [5, 0.7, 4.5]
+        IF shot = 3 THEN stand = near_him
+        IF shot = 1 THEN aim = [-1.05, 1.5, 0]
+        IF shot = 3 THEN aim = [1.05, 1.5, 0]
+        angle = IIF(shot MOD 2 = 1, 30, 42)
+    ELSEIF mood$ = "pan" THEN
+        DIM side AS DOUBLE = SIN(TWO_PI * cyc / 2)
+        stand = [4.2 * side, 1.6, 7]
+        aim = [1.6 * side, 1.25, 0]
+    ELSE
+        DIM away AS DOUBLE = Smooth01(into / 4)
+        stand = [0, 1.7 + 8 * away, 4.5 + 20 * away]
+        aim = [0, 1.4 + 2 * away, -6 * away]
+        angle = 34 + 14 * away
+    ENDIF
+    SCENE.SET(eye, "fov", angle)
+    SCENE.SET(eye, "position", stand)
+    SCENE.SET(eye, "lookat", aim)
+    SCENE.SET(eye, "aperture", IIF(angle <= 32, 0.35, 0))
+    SCENE.SET(eye, "focus", 3.3)
+ENDSUB
+
+' The spectrum of the master as a half ring of towers behind the stage.
+SUB Skyline(cyc AS DOUBLE)
+    DIM wave AS ARRAY = SOUND.GET_WAVE()
+    DIM n_wave AS INTEGER = LEN(wave)
+    IF n_wave > 8 THEN
+        energy = energy * 0.9 + SQR(SUM(wave * wave) / n_wave) * 0.1
+        DIM fq AS ARRAY = FFT(wave)
+        DIM re AS ARRAY = SLICE(fq, 1, 0)
+        DIM im AS ARRAY = SLICE(fq, 1, 1)
+        DIM mag AS ARRAY = SQR(re * re + im * im)
+        DIM half AS INTEGER = INT(n_wave / 2)
+        DIM i AS INTEGER = 0
+        FOR i = 0 TO N_BANDS - 1
+            DIM lo AS INTEGER = 1 + INT((half - 2) * ((i / N_BANDS) ^ 2.2))
+            DIM hi AS INTEGER = 2 + INT((half - 2) * (((i + 1) / N_BANDS) ^ 2.2))
+            DIM level AS DOUBLE = MAX(TAKE(hi - lo, DROP(lo, mag)))
+            level = Clamp01(LOG(1 + level * (0.3 + i * 0.04)) / 3.4)
+            IF level > spec[i] THEN
+                spec[i] = level
+            ELSE
+                spec[i] = spec[i] * 0.9
+            ENDIF
+        NEXT i
+    ENDIF
+    Towers()
+ENDSUB
+
+SUB Towers()
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2 * N_BANDS - 1
+        DIM band_no AS INTEGER = IIF(k < N_BANDS, N_BANDS - 1 - k, k - N_BANDS)
+        DIM turn AS DOUBLE = (k + 0.5) / (2 * N_BANDS) * MATH.PI - MATH.PI / 2
+        DIM high AS DOUBLE = 0.4 + 12 * spec[band_no]
+        tower_places[k * 9] = 32 * SIN(turn)
+        tower_places[k * 9 + 1] = high / 2
+        tower_places[k * 9 + 2] = -32 * COS(turn) + 4
+        tower_places[k * 9 + 4] = -turn * 180 / MATH.PI
+        tower_places[k * 9 + 6] = 1
+        tower_places[k * 9 + 7] = high
+        tower_places[k * 9 + 8] = 1
+        DIM tint AS ARRAY = HueTint(band_no * 0.16 + section_bar * 0.11, 255)
+        IF look$ <> "rainbow" ANDALSO look$ <> "classic" THEN tint = grid_tint
+        tower_tints[k * 3] = tint[0]
+        tower_tints[k * 3 + 1] = tint[1]
+        tower_tints[k * 3 + 2] = tint[2]
+    NEXT k
+    SCENE.SET(towers, "instances", tower_places)
+    SCENE.SET(towers, "instancecolors", tower_tints)
+ENDSUB
+
+' The light of every tile: a ring that runs outward from the dancers on each
+' beat, and a pattern that belongs to the mood.
+SUB Tiles(cyc AS DOUBLE, bf AS DOUBLE, kick_on AS BOOLEAN)
+    DIM beat_no AS INTEGER = INT(cyc * 4)
+    DIM ripple AS ARRAY = EXP(((tile_far - 9 * bf) ^ 2) * -1.2) * IIF(kick_on, 1.0, 0.35) * (1 - bf)
+    DIM level AS ARRAY = ripple + 0.07
+    IF mood$ = "shuffle" ORELSE mood$ = "robot" THEN
+        level = level + ((tile_col + tile_row + beat_no) MOD 2) * 0.4 * (1 - bf * 0.6)
+    ELSEIF mood$ = "groove" THEN
+        level = level + (1 - CLAMP((tile_col + beat_no) MOD 4, 0, 1)) * 0.35
+    ELSEIF mood$ = "jump" THEN
+        level = level + 0.25 + 0.5 * (1 - CLAMP((tile_col * 7 + tile_row * 13 + beat_no * 5) MOD 5, 0, 1))
+    ELSEIF mood$ = "wave" THEN
+        level = level + 0.3 + 0.3 * SIN(tile_x * 0.7 - cyc * TWO_PI)
+    ELSEIF mood$ = "rise" THEN
+        level = level + (0.5 + 0.5 * SIN(tile_far * 2 - cyc * 40)) * Clamp01((cyc - section_bar) / 8)
+    ELSEIF mood$ = "pan" THEN
+        level = level + EXP(((tile_x - 6 * SIN(TWO_PI * cyc / 2)) ^ 2) * -0.25) * 0.6
+    ENDIF
+    level = level + flash * 0.6
+    DIM hue AS ARRAY = tile_far * 0.45 - cyc * 1.6 + section_bar * 0.11
+    IF look$ = "rainbow" ORELSE look$ = "classic" THEN
+        SCENE.SET(tiles, "instancecolors", Rows3(level * (140 + 115 * SIN(hue)), level * (140 + 115 * SIN(hue + 2.1)), level * (140 + 115 * SIN(hue + 4.2))))
+    ELSE
+        SCENE.SET(tiles, "instancecolors", Rows3(level * grid_tint[0] * 1.1, level * grid_tint[1] * 1.1, level * grid_tint[2] * 1.1))
+    ENDIF
+ENDSUB
+
+' The crowd hops on the beat, the more the louder the master is, and waves
+' its glow sticks; in the wave mood a wave runs around the ring.
+SUB Crowd(cyc AS DOUBLE)
+    DIM n AS INTEGER = N_CROWD
+    DIM loud AS DOUBLE = MIN([0.1 + energy * 2.4, 0.75])
+    DIM hop AS ARRAY = ABS(SIN((crowd_phase * 0.3 + cyc * 4) * MATH.PI)) * loud * crowd_size
+    IF mood$ = "wave" THEN hop = (0.5 + 0.5 * SIN(crowd_turn * MATH.PI / 90 - cyc * TWO_PI)) ^ 6 * 0.9
+    IF mood$ = "robot" THEN hop = hop * 0.2
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM wide AS ARRAY = crowd_size * 0.3
+    SCENE.SET(crowd_bodies, "instances", Rows9(crowd_x, crowd_size * 0.48 + hop, crowd_z, nought, nought, nought, wide, crowd_size * 0.5, wide))
+    DIM head_size AS ARRAY = crowd_size * 0.24
+    SCENE.SET(crowd_heads, "instances", Rows9(crowd_x, crowd_size * 1.14 + hop, crowd_z, nought, nought, nought, head_size, head_size, head_size))
+    DIM sway AS ARRAY = SIN(crowd_phase * IIF(mood$ = "wave" ORELSE mood$ = "pan", 0.3, TWO_PI) + cyc * MATH.PI) * 34
+    DIM lit AS ARRAY = ONES([n])
+    SCENE.SET(crowd_sticks, "instances", Rows9(crowd_x + sway * 0.012, crowd_size * 1.62 + hop * 1.2, crowd_z, nought, crowd_turn, sway, lit, crowd_size, lit))
+ENDSUB
+
+' The ball turns, its beads glitter, and its spots wander over the floor.
+SUB Ball(cyc AS DOUBLE, kick_env AS DOUBLE)
+    SCENE.SET(ball, "rotation", [0, cyc * 45, 0])
+    DIM glitter AS ARRAY = (0.5 + 0.5 * SIN(bead_phase + cyc * 9)) ^ 4 * 215 + 40
+    SCENE.SET(beads, "instancecolors", Rows3(glitter, glitter, glitter * 1.1))
+    DIM turn AS ARRAY = spot_turn + cyc * 0.8
+    DIM nought AS ARRAY = ZEROS([N_SPOTS])
+    DIM size AS ARRAY = ONES([N_SPOTS]) * (1 + 0.3 * kick_env)
+    SCENE.SET(floor_spots, "instances", Rows9(COS(turn) * spot_far, nought + 0.09, SIN(turn) * spot_far - 0.5, nought, nought, nought, size, ONES([N_SPOTS]), size))
+    DIM shade AS ARRAY = spot_hue + cyc
+    SCENE.SET(floor_spots, "instancecolors", Rows3(140 + 115 * SIN(shade), 140 + 115 * SIN(shade + 2.1), 140 + 115 * SIN(shade + 4.2)))
+ENDSUB
+
+' Rings of light that fly from the skyline toward the stage, faster the
+' nearer the end of a build is.
+SUB Rings(cyc AS DOUBLE)
+    DIM shown AS BOOLEAN = (mood$ = "rise")
+    SCENE.SET(rings, "visible", shown)
+    IF NOT shown THEN RETURN
+    DIM up AS DOUBLE = Clamp01((cyc - section_bar) / 8)
+    DIM along AS ARRAY = IOTA(N_RINGS, 0) / N_RINGS + cyc * (0.5 + 2 * up)
+    along = along - FLOOR(along)
+    DIM nought AS ARRAY = ZEROS([N_RINGS])
+    DIM size AS ARRAY = 3 + 5 * (1 - along)
+    SCENE.SET(rings, "instances", Rows9(nought, nought + 2.2, along * 44 - 36, nought, nought, along * 200, size, size, size))
+    DIM bright AS ARRAY = along * (60 + 195 * up)
+    SCENE.SET(rings, "instancecolors", Rows3(bright * grid_tint[0] / 255 + 30, bright * grid_tint[1] / 255 + 30, bright * grid_tint[2] / 255 + 30))
+ENDSUB
+
+' Everything of one picture at the cycle cyc of the song.
+SUB Frame(cyc AS DOUBLE)
+    DIM beat AS DOUBLE = cyc * 4
+    DIM bf AS DOUBLE = Fract(beat)
+    DIM bar AS INTEGER = INT(cyc)
+    DIM clock_s AS DOUBLE = cyc * bar_seconds
+    DIM k AS INTEGER = 0
+    SCENE.TIME(clock_s)
+
+    DIM live AS ARRAY = SCORE.LIVE_AT(cyc)
+    DIM si AS INTEGER = SCORE.SECTION_AT(cyc)
+    IF si <> sec_i ANDALSO si >= 0 THEN
+        IF sec_i >= 0 ANDALSO sec_i < LEN(names) THEN SCENE.SET(names[sec_i], "visible", FALSE)
+        sec_i = si
+        section_bar = SCORE.SECTION_BAR(si)
+        sec_name$ = SCORE.SECTION_NAME$(si)
+        mood$ = SCORE.SECTION_MOOD$(si)
+        IF si < LEN(names) THEN SCENE.SET(names[si], "visible", TRUE)
+        SCENE.SET(caption, "text", title$ + CHR$(10) + subtitle$ + CHR$(10) + "bar " + STR$(section_bar) + "  " + sec_name$)
+    ENDIF
+    DIM into AS DOUBLE = cyc - section_bar
+    IF sec_i >= 0 ANDALSO sec_i < LEN(names) THEN
+        DIM grown AS DOUBLE = MAX([PopIn(into * 1.2) * (1 - Smooth01((into - 3) / 1.5) * 0.999), 0.001])
+        SCENE.SET(names[sec_i], "scale", [grown, grown, grown])
+        SCENE.SET(names[sec_i], "rotation", [0, 14 * SIN(cyc * 1.3), 0])
+    ENDIF
+
+    DIM kick_on AS BOOLEAN = kick_t >= 0 ANDALSO live[MAX([kick_t, 0])] <> 0
+    DIM kick_env AS DOUBLE = 0
+    IF kick_on THEN kick_env = EXP(-bf * 6)
+    DIM drop_on AS BOOLEAN = (mood$ = "jump")
+
+    IF prev_cyc >= 0 ANDALSO INT(beat) > INT(prev_cyc * 4) THEN
+        DIM in_bar AS INTEGER = INT(beat) MOD 4
+        IF drop_on ANDALSO kick_on THEN
+            SCENE.SET(sparks[spark_no], "start", clock_s)
+            SCENE.SET(sparks[(spark_no + 1) MOD N_SPARKS], "start", clock_s)
+            spark_no = (spark_no + 2) MOD N_SPARKS
+        ENDIF
+        IF clap_t >= 0 ANDALSO live[MAX([clap_t, 0])] <> 0 ANDALSO (in_bar = 1 ORELSE in_bar = 3) THEN flash = MAX([flash, 0.25])
+    ENDIF
+    IF prev_cyc >= 0 ANDALSO bar > INT(prev_cyc) ANDALSO crash_t >= 0 ANDALSO live[MAX([crash_t, 0])] <> 0 ANDALSO bar MOD 4 = 0 THEN
+        flash = 1
+        SCENE.SET(confetti[confetti_no], "start", clock_s)
+        confetti_no = (confetti_no + 1) MOD 3
+        FOR k = 0 TO 1
+            SCENE.SET(rockets[rocket_no], "start", clock_s + k * 0.22)
+            rocket_no = (rocket_no + 1) MOD N_ROCKETS
+        NEXT k
+    ENDIF
+    IF mood$ = "rise" THEN
+        DIM prog AS DOUBLE = Clamp01(into / 8)
+        IF prog > 0.75 ANDALSO INT(cyc * 16) > INT(prev_cyc * 16) THEN flash = MAX([flash, (prog - 0.6) * 1.1])
+    ENDIF
+    prev_cyc = cyc
+
+    Skyline(cyc)
+    Tiles(cyc, bf, kick_on)
+    Crowd(cyc)
+    Ball(cyc, kick_env)
+    Rings(cyc)
+    DANCER3D.POSE(her, mood$, cyc, into, energy, 1)
+    DANCER3D.POSE(him, mood$, cyc + 0.125, into, energy, -1)
+    Camera(cyc, kick_env)
+
+    SCENE.SET(disc_paint, "emissiveintensity", 1.2 + 1.3 * kick_env + 2 * flash)
+    SCENE.SET(disc, "scale", [1 + 0.06 * kick_env, 1, 1 + 0.06 * kick_env])
+    SCENE.SET(grid_paint, "emissiveintensity", 1.1 + 1.6 * kick_env)
+    SCENE.SET(cone_paint, "emissiveintensity", 0.8 + 2.4 * kick_env)
+    SCENE.SET(kick_lamp, "intensity", 22 * kick_env + 60 * flash)
+    SCENE.SET(kick_lamp, "color", HueTint(section_bar * 0.11 + 1, 255))
+    SCENE.SET(eye, "exposure", 1 + 0.4 * flash)
+    FOR k = 0 TO 3
+        SCENE.SET(cones[k], "scale", [1 + 0.22 * kick_env, 1 + 1.6 * kick_env, 1 + 0.22 * kick_env])
+    NEXT k
+    FOR k = 0 TO N_BEAMS - 1
+        SCENE.SET(beams[k], "visible", drop_on)
+        IF drop_on THEN SCENE.SET(beams[k], "rotation", [-(34 + 16 * SIN(TWO_PI * cyc / 2 + k)), 0, 30 * SIN(TWO_PI * cyc / 4 + k * 1.1)])
+    NEXT k
+    flash = flash * 0.86
+ENDSUB
+
+' Draws once what the show will draw: every emitter in flight, the beams,
+' the rings and both lens paths, so their shaders and buffers are made now.
+SUB WarmUp()
+    DIM k AS INTEGER = 0
+    DIM flying AS ARRAY = [sparks[0], sparks[1], sparks[2], sparks[3], confetti[0], confetti[1], confetti[2], rockets[0], rockets[1], rockets[2], rockets[3], rockets[4]]
+    FOR k = 0 TO LEN(flying) - 1
+        SCENE.SET(flying[k], "start", 0)
+    NEXT k
+    FOR k = 0 TO N_BEAMS - 1
+        SCENE.SET(beams[k], "visible", TRUE)
+    NEXT k
+    SCENE.TIME(0.3)
+    mood$ = "rise"
+    section_bar = -4
+    Towers()
+    Tiles(0, 0.2, TRUE)
+    Crowd(0)
+    Ball(0, 0.5)
+    Rings(0)
+    DANCER3D.POSE(her, "jump", 0.1, 1, 0.2, 1)
+    DANCER3D.POSE(him, "groove", 0.1, 1, 0.2, -1)
+    SCENE.SET(eye, "position", [0, 9, 27])
+    SCENE.SET(eye, "lookat", [0, 3, -6])
+    FOR k = 0 TO 2
+        SCENE.SET(eye, "aperture", IIF(k = 1, 0.35, 0))
+        SCENE.SET(eye, "exposure", IIF(k = 2, 1, 0.02))
+        IF k = 2 THEN
+            SCENE.TIME(0)
+            FOR EACH node IN flying
+                SCENE.SET(node, "start", 1000000)
+            NEXT node
+            DIM j AS INTEGER = 0
+            FOR j = 0 TO N_BEAMS - 1
+                SCENE.SET(beams[j], "visible", FALSE)
+            NEXT j
+            SCENE.SET(rings, "visible", FALSE)
+            SCENE.SET(eye, "position", [0, 2, 9])
+            SCENE.SET(eye, "lookat", [0, 1.2, 0])
+        ENDIF
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+    NEXT k
+    mood$ = "groove"
+    section_bar = 0
+ENDSUB
+
+SUB OnKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN running = FALSE
+    IF key_name$ = "C" THEN wide_only = NOT wide_only
+    IF key_name$ = "L" THEN
+        DIM all_looks AS ARRAY = ["classic", "purple", "neon", "rainbow"]
+        SetLook(all_looks[(FIND_IN_ARRAY(all_looks, look$) + 1) MOD 4])
+    ENDIF
+ENDSUB
+
+SUB OnQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+SUB ReadOptions()
+    DIM cli AS ARRAY = OS.ARGS()
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO LEN(cli) - 1
+        IF cli[i] = "--window" THEN half_size = TRUE
+        IF cli[i] = "--look" ANDALSO i + 1 < LEN(cli) THEN look$ = LCASE$(cli[i + 1])
+        IF cli[i] = "--stills" ANDALSO i + 1 < LEN(cli) THEN stills$ = cli[i + 1]
+    NEXT i
+ENDSUB
+
+' "PULL" when the show writes stills and no device may sound, else what
+' SCORE answers.
+EXPORT FUNC AUDIO_MODE$() AS STRING
+    DIM cli AS ARRAY = OS.ARGS()
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO LEN(cli) - 1
+        IF cli[i] = "--stills" THEN RETURN "PULL"
+    NEXT i
+    RETURN SCORE.AUDIO_MODE$()
+ENDFUNC
+
+EXPORT SUB SUBTITLE(s$ AS STRING)
+    subtitle$ = s$
+ENDSUB
+
+EXPORT SUB OPEN()
+    IF opened THEN RETURN
+    opened = TRUE
+    ReadOptions()
+    DIM build_began AS DOUBLE = TICK()
+    BuildWorld()
+    IF stills$ = "" THEN
+        GL.WINDOW(IIF(half_size, 960, 1920), IIF(half_size, 540, 1080), "STAGE3D")
+        ON "KEYDOWN" CALL OnKey@
+        ON "QUIT" CALL OnQuit@
+        WarmUp()
+    ENDIF
+    PRINT "stage ready after "; TICK() - build_began; " ms"
+ENDSUB
+
+EXPORT SUB RUN(name$ AS STRING)
+    title$ = name$
+    OPEN()
+    DIM names_began AS DOUBLE = TICK()
+    MakeNames()
+    DIM n AS INTEGER = 0
+    IF stills$ = "" THEN
+        FOR n = 0 TO LEN(names) - 1
+            SCENE.SET(names[n], "visible", TRUE)
+        NEXT n
+        SCENE.SET(eye, "exposure", 0.02)
+        SCENE.RENDER(world, eye)
+        FOR n = 0 TO LEN(names) - 1
+            SCENE.SET(names[n], "visible", FALSE)
+        NEXT n
+    ENDIF
+    PRINT "section names made in "; TICK() - names_began; " ms"
+    kick_t = SCORE.TRACK_OF("KICK")
+    clap_t = SCORE.TRACK_OF("CLAP")
+    crash_t = SCORE.TRACK_OF("CRASH")
+    bar_seconds = 240 / SCORE.BPM_OF()
+    DIM frames AS INTEGER = 0
+    DIM gpu_sum AS DOUBLE = 0
+    DIM gpu_most AS DOUBLE = 0
+    DIM script_sum AS DOUBLE = 0
+    DIM stats AS MAP = {}
+    IF stills$ <> "" THEN
+        MKDIR stills$
+        DIM per_frame AS INTEGER = INT(44100 / FPS)
+        DIM shot_at AS DOUBLE = -1
+        DIM shot_sec AS INTEGER = -1
+        DIM shot_no AS INTEGER = 0
+        DO WHILE SOUND.CYCLE() < SCORE.END_BAR()
+            DIM began AS DOUBLE = TICK()
+            Frame(SOUND.CYCLE())
+            script_sum = script_sum + TICK() - began
+            frames = frames + 1
+            IF sec_i <> shot_sec THEN
+                shot_sec = sec_i
+                shot_at = section_bar + 0.6
+                shot_no = 0
+            ENDIF
+            IF shot_at >= 0 ANDALSO SOUND.CYCLE() >= shot_at THEN
+                SCENE.SNAPSHOT(world, eye, stills$ + "/bar" + RIGHT$("000" + STR$(section_bar), 3) + "_" + mood$ + "_" + STR$(shot_no) + ".png", 960, 540)
+                stats = SCENE.STATS()
+                gpu_sum = gpu_sum + stats{"gpu_ms"}
+                IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+                PRINT "bar "; section_bar; " "; mood$; " "; shot_no; ": draw_calls "; stats{"draw_calls"}; ", triangles "; stats{"triangles"}; ", gpu_ms "; stats{"gpu_ms"}; ", warnings "; LEN(stats{"warnings"})
+                IF LEN(stats{"warnings"}) > 0 THEN PRINT "  warning: "; stats{"warnings"}[0]
+                shot_no = shot_no + 1
+                shot_at = IIF(shot_no < 2, shot_at + 2.0, -1)
+            ENDIF
+            DIM rendered AS ARRAY = SOUND.RENDER(per_frame)
+        LOOP
+        PRINT "frames computed: "; frames; ", script time per frame "; script_sum / MAX([frames, 1]); " ms, largest gpu_ms of a still "; gpu_most
+    ELSE
+        DIM late AS INTEGER = 0
+        DIM last_flip AS DOUBLE = TICK()
+        DO WHILE running ANDALSO SOUND.CYCLE() < SCORE.END_BAR()
+            DIM live_began AS DOUBLE = TICK()
+            Frame(SOUND.CYCLE())
+            script_sum = script_sum + TICK() - live_began
+            SCENE.RENDER(world, eye)
+            GL.FLIP()
+            DIM flipped AS DOUBLE = TICK()
+            IF frames > 2 ANDALSO flipped - last_flip > 17.5 THEN late = late + 1
+            last_flip = flipped
+            frames = frames + 1
+            IF frames MOD 10 = 1 THEN
+                stats = SCENE.STATS()
+                gpu_sum = gpu_sum + stats{"gpu_ms"}
+                IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+            ENDIF
+        LOOP
+        PRINT "frames shown: "; frames; ", longer than 17.5 ms: "; late; ", script time per frame "; script_sum / MAX([frames, 1]); " ms, gpu_ms mean "; gpu_sum / MAX([frames / 10, 1]); ", largest "; gpu_most
+        GL.CLOSE()
+    ENDIF
+    SOUND.RESET
+ENDSUB

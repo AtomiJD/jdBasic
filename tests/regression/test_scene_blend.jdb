@@ -1,0 +1,1523 @@
+' Blending, the alpha test and vertex colours of SCENE: "blending" and
+' "alphatest" of the materials basic, lambert, phong and standard, and
+' "colors" of a "geometry". Pictures are drawn with SCENE.SNAPSHOT into tmp/
+' and read back pixel by pixel; the files are removed at the end.
+' The orthographic camera of these checks sits at [0, 0, 5], looks along -z
+' and sees x and y from -1 to 1: in a picture of 64 x 64 the pixel (cx, ry)
+' covers x from cx / 32 - 1 and y down from 1 - ry / 32.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM bgTint AS ARRAY = [40, 80, 120]
+DIM fourKinds AS ARRAY = ["basic", "lambert", "phong", "standard"]
+DIM fourViews AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/blend_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An RGBA picture of 2 x 1 pixels of the colour tint; the left pixel has the
+' alpha alphaLeft, the right one alphaRight.
+FUNC WriteAlphaPair$(fileName$, tint AS ARRAY, alphaLeft AS INTEGER, alphaRight AS INTEGER) AS STRING
+    DIM one$ AS STRING = CHR$(CINT(tint[0])) + CHR$(CINT(tint[1])) + CHR$(CINT(tint[2]))
+    DIM raw$ AS STRING = CHR$(0) + one$ + CHR$(alphaLeft) + one$ + CHR$(alphaRight)
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 1, 8, 6, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' A "texture" of the file that is read pixel by pixel, without mipmaps.
+FUNC Crisp(file$) AS INTEGER
+    RETURN SCENE.CREATE("texture", {"file": file$, "filter": "nearest", "mipmaps": FALSE})
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CDBL(got[0]) - CDBL(want[0])) <= slack
+    ok = ok ANDALSO ABS(CDBL(got[1]) - CDBL(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CDBL(got[2]) - CDBL(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' How many pixels of row 80 from fromCx to toCx have a red more than 8 above
+' redLow and more than 8 below redHigh.
+FUNC Between(fromCx AS INTEGER, toCx AS INTEGER, redLow AS INTEGER, redHigh AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM one AS ARRAY
+    DIM v AS INTEGER
+    FOR cx = fromCx TO toCx
+        one = PixAt(cx, 80)
+        v = CINT(one[0])
+        IF v > redLow + 8 ANDALSO v < redHigh - 8 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+' How many pixels of two pictures of one size differ by more than 2 in a
+' channel; -1 when they cannot be compared.
+FUNC Unlike(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    DIM keepN AS INTEGER = picN
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE picN <> keepN THEN RETURN -1
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(keep[at]) - CINT(picPx[at])) > 2 ORELSE ABS(CINT(keep[at + 1]) - CINT(picPx[at + 1])) > 2 ORELSE ABS(CINT(keep[at + 2]) - CINT(picPx[at + 2])) > 2 THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' TRUE when got is a flat array of the numbers of want, each within slack.
+FUNC SameList(got AS ARRAY, want AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > slack THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC TextIs(h AS INTEGER, prop$, want$) AS BOOLEAN
+    DIM got$ AS STRING = GetText$(h, prop$)
+    IF got$ <> want$ THEN PRINT "  "; prop$; " is "; got$; ", want "; want$
+    RETURN got$ = want$
+ENDFUNC
+
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS BOOLEAN
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) > 0.000001 THEN PRINT "  "; prop$; " is "; got; ", want "; want
+    RETURN ABS(got - want) <= 0.000001
+ENDFUNC
+
+' ---- scenes ----
+
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC Tile(w AS DOUBLE, h AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("plane", {"width": w, "height": h})
+ENDFUNC
+
+FUNC Paint(matKind$, tint AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(matKind$)
+    SCENE.SET(made, "color", tint)
+    RETURN made
+ENDFUNC
+
+' A mesh of a plane w wide and h high with the material, at the place.
+FUNC Sheet(world AS INTEGER, w AS DOUBLE, h AS DOUBLE, coat AS INTEGER, spotAt AS ARRAY) AS INTEGER
+    RETURN AddNode(world, "mesh", {"geometry": Tile(w, h), "material": coat, "position": spotAt})
+ENDFUNC
+
+' A "geometry" of four vertices and two triangles that faces +z: a sheet
+' w wide and h high around its origin, at the height z. The vertices are
+' bottom left, bottom right, top right, top left; u runs along +x, v along +y.
+FUNC Quad(w AS DOUBLE, h AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("geometry")
+    SCENE.SET(made, "positions", [-w / 2, -h / 2, z, w / 2, -h / 2, z, w / 2, h / 2, z, -w / 2, h / 2, z])
+    SCENE.SET(made, "uvs", [0, 0, 1, 0, 1, 1, 0, 1])
+    SCENE.SET(made, "indices", [0, 1, 2, 0, 2, 3])
+    RETURN made
+ENDFUNC
+
+' The same colour for each of n vertices.
+FUNC AllOf(tint AS ARRAY, n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        out = APPEND(out, tint)
+    NEXT i
+    RETURN FLATTEN(out)
+ENDFUNC
+
+' Draws n x n pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+SUB ViewShot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER, viewName$)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' behind + colour * a, each channel cut at 255.
+FUNC AddOf(behind AS ARRAY, tint AS ARRAY, a AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = [0, 0, 0]
+    DIM i AS INTEGER
+    DIM v AS DOUBLE
+    FOR i = 0 TO 2
+        v = CDBL(behind[i]) + CDBL(tint[i]) * a
+        IF v > 255 THEN v = 255
+        out[i] = v
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' behind * (1 - a + colour * a), colour as a part of 255.
+FUNC MulOf(behind AS ARRAY, tint AS ARRAY, a AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = [0, 0, 0]
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        out[i] = CDBL(behind[i]) * (1 - a + CDBL(tint[i]) / 255 * a)
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC DarkName$() AS STRING
+    RETURN "multiply"
+ENDFUNC
+
+FUNC Quarter() AS DOUBLE
+    RETURN 0.25
+ENDFUNC
+
+SUB MakeGlow(coat AS INTEGER)
+    SCENE.SET(coat, "blending", "additive")
+    SCENE.SET(coat, "alphatest", 0.75)
+ENDSUB
+
+' ---- defaults, read-back and errors of the materials ----
+
+SUB MaterialProps()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM coat AS INTEGER
+    FOR k = 0 TO 3
+        kindName$ = fourKinds[k]
+        coat = SCENE.CREATE(kindName$)
+        Check(TextIs(coat, "blending", "normal"), "a " + kindName$ + " material has blending " + CHR$(34) + "normal" + CHR$(34) + " at the start")
+        Check(NumIs(coat, "alphatest", 0), "a " + kindName$ + " material has alphatest 0 at the start")
+        SCENE.SET(coat, "blending", "multiply")
+        SCENE.SET(coat, "alphatest", 0.5)
+        Check(TextIs(coat, "blending", "multiply") ANDALSO NumIs(coat, "alphatest", 0.5), "a " + kindName$ + " material reads back blending multiply and alphatest 0.5")
+    NEXT k
+
+    coat = SCENE.CREATE("basic")
+    SCENE.SET(coat, "blending", "additive")
+    Check(TextIs(coat, "blending", "additive"), "blending written as the literal additive reads back")
+    DIM chosen$ AS STRING = "multiply"
+    SCENE.SET(coat, "blending", chosen$)
+    Check(TextIs(coat, "blending", "multiply"), "blending from a variable is taken")
+    SCENE.SET(coat, "blending", "addi" + "tive")
+    Check(TextIs(coat, "blending", "additive"), "blending from an expression is taken")
+    SCENE.SET(coat, "blending", DarkName$())
+    Check(TextIs(coat, "blending", "multiply"), "blending from the answer of a function is taken")
+    DIM names AS ARRAY = ["normal", "additive", "multiply"]
+    SCENE.SET(coat, "blending", names[1])
+    Check(TextIs(coat, "blending", "additive"), "blending from the cell of an array is taken")
+    DIM opts AS MAP = {"how": "normal", "cut": 0.125}
+    SCENE.SET(coat, "blending", opts{"how"})
+    Check(TextIs(coat, "blending", "normal"), "blending written back to normal reads back, from the field of a map")
+    MakeGlow(coat)
+    Check(TextIs(coat, "blending", "additive") ANDALSO NumIs(coat, "alphatest", 0.75), "both written inside a SUB are taken")
+    DIM made AS INTEGER = SCENE.CREATE("lambert", {"blending": "multiply", "alphatest": 0.25})
+    Check(TextIs(made, "blending", "multiply") ANDALSO NumIs(made, "alphatest", 0.25), "both given in the map of SCENE.CREATE read back")
+
+    SCENE.SET(coat, "alphatest", 0)
+    Check(NumIs(coat, "alphatest", 0), "alphatest 0, the lower end, is taken")
+    SCENE.SET(coat, "alphatest", 1)
+    Check(NumIs(coat, "alphatest", 1), "alphatest 1, the upper end, is taken")
+    DIM level AS DOUBLE = 0.375
+    SCENE.SET(coat, "alphatest", level)
+    Check(NumIs(coat, "alphatest", 0.375), "alphatest from a variable is taken")
+    SCENE.SET(coat, "alphatest", level * 2)
+    Check(NumIs(coat, "alphatest", 0.75), "alphatest from an expression is taken")
+    SCENE.SET(coat, "alphatest", Quarter())
+    Check(NumIs(coat, "alphatest", 0.25), "alphatest from the answer of a function is taken")
+    SCENE.SET(coat, "alphatest", opts{"cut"})
+    Check(NumIs(coat, "alphatest", 0.125), "alphatest from the field of a map is taken")
+    DIM levels AS ARRAY = [0.5, 0.625]
+    SCENE.SET(coat, "alphatest", levels[1])
+    Check(NumIs(coat, "alphatest", 0.625), "alphatest from the cell of an array is taken")
+
+    ' errors
+    SCENE.SET(coat, "blending", "additive")
+    Raises(SetError$(coat, "blending", "screen"), "blending is normal, additive or multiply: " + CHR$(34) + "screen" + CHR$(34) + " is an error")
+    Raises(SetError$(coat, "blending", "add"), "the name add is an error")
+    Raises(SetError$(coat, "blending", 1), "a number as blending is an error")
+    Check(TextIs(coat, "blending", "additive"), "a refused blending leaves the value as it was")
+    Raises(SetError$(coat, "alphatest", -0.01), "alphatest is 0 to 1: -0.01 is an error")
+    Raises(SetError$(coat, "alphatest", 1.01), "alphatest 1.01 is an error")
+    Raises(SetError$(coat, "alphatest", 2), "alphatest 2 is an error")
+    DIM huge AS DOUBLE = 1e200
+    Raises(SetError$(coat, "alphatest", huge * huge), "an alphatest that is not finite is an error")
+    Raises(SetError$(coat, "alphatest", "half"), "text as alphatest is an error")
+    Check(NumIs(coat, "alphatest", 0.625), "a refused alphatest leaves the value as it was")
+    DIM facing AS INTEGER = SCENE.CREATE("normal")
+    Raises(SetError$(facing, "blending", "additive"), "the same four materials have blending: on a normal material it is an error")
+    Raises(SetError$(facing, "alphatest", 0.5), "and so is alphatest on a normal material")
+ENDSUB
+
+' ---- defaults, read-back and errors of "colors" ----
+
+SUB ColourProps()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry")
+    Check(LEN(GetArr(shape, "colors")) = 0, "colors of a geometry is [] at the start")
+    SCENE.SET(shape, "positions", [0, 0, 0, 1, 0, 0, 0, 1, 0])
+    Check(LEN(GetArr(shape, "colors")) = 0, "a geometry with three vertices and no colors answers []")
+    SCENE.SET(shape, "colors", [255, 0, 0, 0, 128, 0, 10, 20, 30])
+    Check(SameList(GetArr(shape, "colors"), [255, 0, 0, 0, 128, 0, 10, 20, 30], 0.000001), "three numbers for each vertex: nine numbers for three vertices read back")
+    DIM nine AS ARRAY = [0, 0, 0, 255, 255, 255, 1, 2, 3]
+    SCENE.SET(shape, "colors", nine)
+    Check(SameList(GetArr(shape, "colors"), nine, 0.000001), "colors from a variable are taken, 0 and 255 among them")
+    DIM opts AS MAP = {"tints": [9, 8, 7, 6, 5, 4, 3, 2, 1]}
+    SCENE.SET(shape, "colors", opts{"tints"})
+    Check(SameList(GetArr(shape, "colors"), [9, 8, 7, 6, 5, 4, 3, 2, 1], 0.000001), "colors from the field of a map are taken")
+    SCENE.SET(shape, "colors", AllOf([50, 60, 70], 3))
+    Check(SameList(GetArr(shape, "colors"), [50, 60, 70, 50, 60, 70, 50, 60, 70], 0.000001), "colors from the answer of a function are taken")
+
+    ' errors
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, 128, 0, 10, 20]), "an array of the wrong length is an error: 8 numbers for three vertices")
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, 128, 0]), "6 numbers for three vertices are an error")
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, 128, 0, 10, 20, 30, 1, 2, 3]), "12 numbers for three vertices are an error")
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, 128, 0, 10, 20, 30, 255]), "10 numbers for three vertices are an error")
+    Raises(SetError$(shape, "colors", [256, 0, 0, 0, 128, 0, 10, 20, 30]), "numbers from 0 to 255: 256 is an error")
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, -1, 0, 10, 20, 30]), "-1 is an error")
+    DIM huge AS DOUBLE = 1e200
+    Raises(SetError$(shape, "colors", [255, 0, 0, 0, 128, 0, 10, 20, huge * huge]), "a colour that is not finite is an error")
+    Check(SameList(GetArr(shape, "colors"), [50, 60, 70, 50, 60, 70, 50, 60, 70], 0.000001), "refused colors leave the value as it was")
+
+    ' positions and the empty array
+    SCENE.SET(shape, "positions", [0, 0, 1, 1, 0, 1, 0, 1, 1])
+    Check(SameList(GetArr(shape, "colors"), [50, 60, 70, 50, 60, 70, 50, 60, 70], 0.000001), "writing positions with the same number of vertices keeps colors")
+    SCENE.SET(shape, "positions", [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0])
+    Check(LEN(GetArr(shape, "colors")) = 0, "writing positions with another number of vertices empties colors")
+    Raises(SetError$(shape, "colors", [1, 2, 3, 1, 2, 3, 1, 2, 3]), "colors must fit the vertices that are there when they are written: 9 numbers for four vertices are an error")
+    SCENE.SET(shape, "colors", AllOf([1, 2, 3], 4))
+    Check(LEN(GetArr(shape, "colors")) = 12, "12 numbers for four vertices are taken")
+    SCENE.SET(shape, "colors", [])
+    Check(LEN(GetArr(shape, "colors")) = 0, "an empty array takes the colors away again")
+    DIM bare AS INTEGER = SCENE.CREATE("geometry")
+    Raises(SetError$(bare, "colors", [1, 2, 3]), "colors for a geometry without a vertex are an error")
+    NoError(SetError$(bare, "colors", []), "[] for a geometry without a vertex is taken")
+
+    ' the map of SCENE.CREATE
+    DIM first AS INTEGER = SCENE.CREATE("geometry", {"colors": [1, 2, 3, 4, 5, 6, 7, 8, 9], "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0]})
+    Check(SameList(GetArr(first, "colors"), [1, 2, 3, 4, 5, 6, 7, 8, 9], 0.000001), "in the map of SCENE.CREATE the order does not matter: colors named before positions are taken")
+    DIM later AS INTEGER = SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "indices": [0, 1, 2], "colors": [1, 2, 3, 4, 5, 6, 7, 8, 9]})
+    Check(SameList(GetArr(later, "colors"), [1, 2, 3, 4, 5, 6, 7, 8, 9], 0.000001) ANDALSO LEN(GetArr(later, "indices")) = 3, "and colors named after positions and indices too")
+    DIM failedMake$ AS STRING = "(no error)"
+    TRY
+        first = SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "colors": [1, 2, 3]})
+    CATCH
+        failedMake$ = ERRMSG$
+    ENDTRY
+    Raises(failedMake$, "colors of the wrong length in the map of SCENE.CREATE are an error")
+    Raises(SetError$(SCENE.CREATE("box"), "colors", []), "only a geometry of the program's own triangles has colors: on a box it is an error")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the two formulas ----
+
+SUB Formulas()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM coat AS INTEGER = Paint("basic", [100, 50, 25])
+    DIM leaf AS INTEGER = Sheet(world, 1, 1, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 50, 25], 0, "with blending normal, the start, the surface covers: its colour [100, 50, 25]")
+
+    ' additive
+    SCENE.SET(coat, "blending", "additive")
+    Shot(world, eye, 64)
+    DIM addPlain$ AS STRING = stPath$
+    Rgb(32, 32, [140, 130, 145], 1, "additive, pixel = behind + colour * a: [40, 80, 120] + [100, 50, 25] is [140, 130, 145]")
+    Rgb(8, 8, bgTint, 0, "beside the mesh the background is as it was")
+    SCENE.SET(coat, "opacity", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [90, 105, 133], 1, "additive with opacity 0.5: [40, 80, 120] + [50, 25, 12.5] is [90, 105, 132.5]")
+    SCENE.SET(coat, "opacity", 0.2)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [60, 90, 125], 1, "additive with opacity 0.2: [60, 90, 125]")
+    SCENE.SET(coat, "opacity", 0)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "additive with opacity 0 adds nothing")
+    SCENE.SET(coat, "opacity", 1)
+    SCENE.SET(coat, "color", pureWhite)
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureWhite, 0, "additive white on [40, 80, 120] is white: a picture holds no more than 255")
+    SCENE.SET(coat, "color", pureBlack)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "additive black changes nothing")
+    SCENE.SET(coat, "color", [0, 200, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [40, 255, 120], 1, "additive [0, 200, 0]: only green grows, to 255")
+    SCENE.SET(coat, "color", [100, 50, 25])
+    SCENE.SET(coat, "transparent", TRUE)
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, addPlain$), "whatever transparent says: with TRUE the additive picture is the one with FALSE, byte for byte")
+    SCENE.SET(coat, "transparent", FALSE)
+
+    ' multiply
+    SCENE.SET(world, "background", [200, 100, 50])
+    SCENE.SET(coat, "blending", "multiply")
+    SCENE.SET(coat, "color", [128, 255, 0])
+    Shot(world, eye, 64)
+    DIM mulPlain$ AS STRING = stPath$
+    Rgb(32, 32, [100, 100, 0], 1, "multiply, pixel = behind * (1 - a + colour * a): [200, 100, 50] times [128, 255, 0] of 255 is [100, 100, 0]")
+    Rgb(8, 8, [200, 100, 50], 0, "beside the mesh the background is as it was")
+    SCENE.SET(coat, "opacity", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [150, 100, 25], 1, "multiply with opacity 0.5: the factors are 0.75, 1 and 0.5, [150, 100, 25]")
+    SCENE.SET(coat, "opacity", 0.25)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [175, 100, 38], 1, "multiply with opacity 0.25: the factors are 0.875, 1 and 0.75, [175, 100, 37.5]")
+    SCENE.SET(coat, "opacity", 0)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "multiply with opacity 0 changes nothing")
+    SCENE.SET(coat, "opacity", 1)
+    SCENE.SET(coat, "color", pureWhite)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "multiply white changes nothing")
+    SCENE.SET(coat, "color", pureBlack)
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureBlack, 0, "multiply black with opacity 1 leaves black")
+    SCENE.SET(coat, "color", [128, 255, 0])
+    SCENE.SET(coat, "transparent", TRUE)
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, mulPlain$), "with transparent TRUE the multiply picture is the one with FALSE, byte for byte")
+    SCENE.SET(coat, "blending", "normal")
+    SCENE.SET(coat, "transparent", FALSE)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [128, 255, 0], 0, "written back to normal the surface covers again")
+
+    ' behind is another mesh
+    world = Stage(bgTint)
+    DIM wall AS INTEGER = Sheet(world, 2, 1, Paint("basic", [100, 0, 50]), [0, 0, -1])
+    coat = SCENE.CREATE("basic", {"color": [50, 100, 25], "blending": "additive"})
+    leaf = Sheet(world, 0.5, 2, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [150, 100, 75], 1, "additive over a mesh: [100, 0, 50] + [50, 100, 25] is [150, 100, 75]")
+    Rgb(32, 4, [90, 180, 145], 1, "and over the background beside that mesh [90, 180, 145]")
+    SCENE.SET(coat, "blending", "multiply")
+    SCENE.SET(coat, "color", [128, 128, 255])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [50, 0, 50], 1, "multiply over a mesh: [100, 0, 50] times [128, 128, 255] of 255 is [50, 0, 50]")
+    Rgb(32, 4, [20, 40, 120], 1, "and over the background [20, 40, 120]")
+    Rgb(8, 32, [100, 0, 50], 0, "the mesh behind is untouched beside the surface")
+
+    ' the alpha of a map: left half 255, right half 128
+    DIM pairFile$ AS STRING = WriteAlphaPair$("pair_white.png", pureWhite, 255, 128)
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic", {"color": [100, 50, 20], "map": Crisp(pairFile$), "blending": "additive"})
+    leaf = Sheet(world, 1, 0.5, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(24, 32, [140, 130, 140], 1, "a = opacity * alpha: where the map has the alpha 255 the additive surface adds all of [100, 50, 20]")
+    Rgb(40, 32, [90, 105, 130], 1, "where the alpha is 128 it adds half: [90, 105, 130]")
+    SCENE.SET(coat, "opacity", 0.5)
+    Shot(world, eye, 64)
+    Rgb(24, 32, [90, 105, 130], 1, "opacity 0.5 times the alpha 255 adds half")
+    Rgb(40, 32, [65, 93, 125], 1, "opacity 0.5 times the alpha 128 adds a quarter: [65, 92.5, 125]")
+    SCENE.SET(coat, "opacity", 1)
+    SCENE.SET(coat, "blending", "multiply")
+    SCENE.SET(coat, "color", pureBlack)
+    SCENE.SET(world, "background", [200, 100, 50])
+    Shot(world, eye, 64)
+    Rgb(24, 32, pureBlack, 1, "multiply black: where the alpha is 255 nothing is left")
+    Rgb(40, 32, [100, 50, 25], 1, "where the alpha is 128 half is left: [100, 50, 25]")
+
+    ' a map with a colour
+    DIM tintFile$ AS STRING = WriteAlphaPair$("pair_tint.png", [200, 100, 50], 255, 255)
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic", {"map": Crisp(tintFile$), "blending": "additive"})
+    leaf = Sheet(world, 1, 0.5, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(24, 32, [240, 180, 170], 1, "colour is what the material shows: an additive map of [200, 100, 50] on [40, 80, 120] gives [240, 180, 170]")
+    SCENE.SET(coat, "blending", "multiply")
+    SCENE.SET(world, "background", [200, 200, 200])
+    Shot(world, eye, 64)
+    Rgb(24, 32, [157, 78, 39], 1, "a multiplying map of [200, 100, 50] on [200, 200, 200] gives [157, 78, 39]")
+ENDSUB
+
+' ---- the four kinds of material ----
+
+SUB EachKind()
+    DIM eye AS INTEGER = FlatEye()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM world AS INTEGER
+    DIM coat AS INTEGER
+    DIM leaf AS INTEGER
+    DIM fill AS INTEGER
+    DIM sun AS INTEGER
+    DIM shown AS ARRAY = [0, 0, 0]
+    DIM ground AS ARRAY = [60, 90, 120]
+    FOR k = 0 TO 3
+        kindName$ = fourKinds[k]
+        world = Stage(pureBlack)
+        fill = AddNode(world, "ambient", {"intensity": 0.3})
+        sun = AddNode(world, "directional", {"position": [0, 0, 5], "intensity": 0.4})
+        coat = Paint(kindName$, [200, 150, 100])
+        leaf = Sheet(world, 1, 1, coat, [0, 0, 0])
+        Shot(world, eye, 64)
+        shown = PixAt(32, 32) + 0
+        Check(CINT(shown[0]) > 60 ANDALSO CINT(shown[0]) > CINT(shown[1]) ANDALSO CINT(shown[1]) > CINT(shown[2]) ANDALSO CINT(shown[2]) > 20, "a " + kindName$ + " material of [200, 150, 100] under its lights shows a colour of its own with blending normal")
+        SCENE.SET(world, "background", ground)
+        SCENE.SET(coat, "blending", "additive")
+        Shot(world, eye, 64)
+        Rgb(32, 32, AddOf(ground, shown, 1), 2, kindName$ + ", additive: the pixel is the background plus what the material shows, lights included")
+        SCENE.SET(coat, "opacity", 0.5)
+        Shot(world, eye, 64)
+        Rgb(32, 32, AddOf(ground, shown, 0.5), 2, kindName$ + ", additive with opacity 0.5: the background plus half of it")
+        SCENE.SET(coat, "blending", "multiply")
+        Shot(world, eye, 64)
+        Rgb(32, 32, MulOf(ground, shown, 0.5), 2, kindName$ + ", multiply with opacity 0.5: behind * (1 - a + colour * a)")
+        SCENE.SET(coat, "opacity", 1)
+        Shot(world, eye, 64)
+        Rgb(32, 32, MulOf(ground, shown, 1), 2, kindName$ + ", multiply: the background times what the material shows as a part of 255")
+    NEXT k
+ENDSUB
+
+' ---- drawn as a transparent mesh ----
+
+SUB Sorting()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": [0, 50, 50], "blending": "additive"})
+    DIM nearMesh AS INTEGER = Sheet(world, 1, 1, glow, [0, 0, 1])
+    DIM farMesh AS INTEGER = Sheet(world, 1, 1, Paint("basic", [100, 0, 0]), [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 50, 50], 1, "drawn after the meshes that cover, whatever transparent says: an additive mesh in front, first in the tree, is added to the covering mesh behind it, [100, 0, 0] + [0, 50, 50]")
+    SCENE.SET(glow, "blending", "multiply")
+    SCENE.SET(glow, "color", [128, 128, 128])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [50, 0, 0], 1, "a multiplying mesh in front, first in the tree, darkens the covering mesh behind it: [50, 0, 0]")
+    SCENE.SET(nearMesh, "position", [0, 0, -1])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 0, 0], 0, "behind the covering mesh it is hidden by it")
+
+    ' the farthest first: two blending meshes, the nearer one first in the tree
+    world = Stage([200, 100, 50])
+    DIM stain AS INTEGER = SCENE.CREATE("basic", {"color": pureBlack, "opacity": 0.5, "blending": "multiply"})
+    nearMesh = Sheet(world, 1, 1, stain, [0, 0, 1])
+    glow = SCENE.CREATE("basic", {"color": [40, 40, 40], "blending": "additive"})
+    farMesh = Sheet(world, 1, 1, glow, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [120, 70, 45], 1, "the farthest first: the far additive mesh is drawn before the near multiplying one, ([200, 100, 50] + 40) * 0.5 is [120, 70, 45]")
+    SCENE.SET(nearMesh, "position", [0, 0, -1])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [140, 90, 65], 1, "with the multiplying mesh the farther one it is drawn first: [200, 100, 50] * 0.5 + 40 is [140, 90, 65]")
+
+    ' hiding nothing: a mesh at z -1 whose surface lies at z 2 is drawn
+    ' first, the mesh at z 0 after it and behind that surface
+    world = Stage(pureBlack)
+    glow = SCENE.CREATE("basic", {"color": [0, 100, 0], "blending": "additive"})
+    nearMesh = AddNode(world, "mesh", {"geometry": Quad(1, 1, 3), "material": glow, "position": [0, 0, -1]})
+    DIM other AS INTEGER = SCENE.CREATE("basic", {"color": [100, 0, 0], "blending": "additive"})
+    farMesh = Sheet(world, 1, 1, other, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 100, 0], 1, "hiding nothing that is drawn after it: an additive surface drawn first does not hide the additive mesh drawn after it and behind it, [100, 100, 0]")
+    SCENE.SET(glow, "blending", "multiply")
+    SCENE.SET(glow, "color", [128, 128, 128])
+    SCENE.SET(world, "background", [200, 100, 50])
+    SCENE.SET(other, "color", [20, 20, 20])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [120, 70, 45], 1, "a multiplying surface drawn first does not hide the additive mesh drawn after it and behind it: [200, 100, 50] * 0.5 + 20")
+    SCENE.SET(other, "blending", "normal")
+    SCENE.SET(other, "color", [0, 0, 255])
+    SCENE.SET(world, "background", pureBlack)
+    SCENE.SET(glow, "blending", "additive")
+    SCENE.SET(glow, "color", [0, 100, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [0, 100, 255], 1, "a covering mesh behind an additive surface is drawn before it and shows through with the surface added: [0, 100, 255]")
+ENDSUB
+
+' ---- fog ----
+
+SUB InFog()
+    DIM eye AS INTEGER = FlatEye()
+    ' linear fog from 1 to 9 in red: the share f is 0.25 at the distance 3,
+    ' 0.5 at 5, 0.75 at 7 and 1 at 9
+    DIM misty AS MAP = {"background": bgTint, "fog": "linear", "fogcolor": [255, 0, 0], "fognear": 1, "fogfar": 9}
+    DIM world AS INTEGER = SCENE.CREATE("scene", misty)
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": [100, 100, 100], "blending": "additive"})
+    DIM leaf AS INTEGER = Sheet(world, 1, 1, glow, [0, 0, 2])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [115, 155, 195], 1, "in fog an additive surface fades to nothing: at the share 0.25 it adds three quarters of [100, 100, 100] and nothing of the fog's red")
+    SCENE.SET(leaf, "position", [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [90, 130, 170], 1, "at the share 0.5 it adds half")
+    SCENE.SET(leaf, "position", [0, 0, -2])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [65, 105, 145], 1, "at the share 0.75 it adds a quarter")
+    SCENE.SET(leaf, "position", [0, 0, -4])
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 1, "at the share 1 it has faded to nothing: the background, not the colour of the fog")
+    SCENE.SET(glow, "opacity", 0.5)
+    SCENE.SET(leaf, "position", [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [65, 105, 145], 1, "opacity 0.5 at the share 0.5 adds a quarter")
+    SCENE.SET(world, "fog", "")
+    SCENE.SET(glow, "opacity", 1)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [140, 180, 220], 1, "without fog it adds all of it")
+
+    world = SCENE.CREATE("scene", {"background": [200, 100, 50], "fog": "linear", "fogcolor": [255, 0, 0], "fognear": 1, "fogfar": 9})
+    DIM stain AS INTEGER = SCENE.CREATE("basic", {"color": pureBlack, "blending": "multiply"})
+    leaf = Sheet(world, 1, 1, stain, [0, 0, 2])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [50, 25, 13], 1, "in fog a multiplying surface fades to no change: black at the share 0.25 leaves a quarter, [50, 25, 12.5]")
+    SCENE.SET(leaf, "position", [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 50, 25], 1, "at the share 0.5 it leaves half")
+    SCENE.SET(leaf, "position", [0, 0, -2])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [150, 75, 38], 1, "at the share 0.75 it leaves three quarters")
+    SCENE.SET(leaf, "position", [0, 0, -4])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 1, "at the share 1 it changes nothing, and takes nothing of the colour of the fog")
+    SCENE.SET(stain, "color", [128, 128, 128])
+    SCENE.SET(leaf, "position", [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [150, 75, 38], 1, "grey [128, 128, 128] at the share 0.5 leaves three quarters")
+    SCENE.SET(stain, "blending", "normal")
+    Shot(world, eye, 64)
+    Rgb(32, 32, [192, 64, 64], 1, "the same surface with blending normal is mixed half with the fog's red: [191.5, 64, 64]")
+ENDSUB
+
+' ---- the lens ----
+
+SUB LensDepth()
+    ' orthographic, 160 x 160, far 20, focus 4: a stripe 0.3 wide at the
+    ' distance 4, the pixels 68 to 91 of row 80
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4})
+    DIM world AS INTEGER = Stage([0, 0, 100])
+    DIM veil AS INTEGER = SCENE.CREATE("basic", {"transparent": TRUE})
+    DIM stripe AS INTEGER = Sheet(world, 0.3, 8, veil, [0, 0, 1])
+    Shot(world, eye, 160)
+    DIM one AS ARRAY = PixAt(80, 80)
+    Check(CINT(one[0]) = 255 ANDALSO Between(0, 159, 0, 255) = 0, "the plain picture: a white stripe on a background without red, with hard edges")
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160)
+    IF Between(60, 100, 0, 255) > 2 THEN PRINT "  in-between pixels with blending normal: "; Between(60, 100, 0, 255)
+    Check(Between(60, 100, 0, 255) <= 2, "with blending normal a transparent stripe of opacity 1 at the distance focus counts for d and keeps a hard edge")
+    SCENE.SET(veil, "blending", "additive")
+    Shot(world, eye, 160)
+    IF Between(60, 100, 0, 255) < 4 THEN PRINT "  in-between pixels with blending additive: "; Between(60, 100, 0, 255)
+    Check(Between(60, 100, 0, 255) >= 4, "an additive surface does not count for the distance d of the lens's depth of field: its edge is soft like the far background behind it")
+    one = PixAt(80, 80)
+    Check(CINT(one[0]) >= 253, "and the middle of the stripe, 12 pixels from its edges, still shows red 255")
+    SCENE.SET(veil, "transparent", FALSE)
+    Shot(world, eye, 160)
+    Check(Between(60, 100, 0, 255) >= 4, "nor does it count with transparent FALSE")
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160)
+    Check(Between(0, 159, 0, 255) = 0, "without an aperture the additive stripe has hard edges")
+
+    world = Stage([200, 0, 100])
+    veil = SCENE.CREATE("basic", {"color": pureBlack, "transparent": TRUE})
+    stripe = Sheet(world, 0.3, 8, veil, [0, 0, 1])
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160)
+    IF Between(60, 100, 0, 200) > 2 THEN PRINT "  in-between pixels with a black stripe, blending normal: "; Between(60, 100, 0, 200)
+    Check(Between(60, 100, 0, 200) <= 2, "a black stripe with blending normal at the distance focus keeps a hard edge on a background of red 200")
+    SCENE.SET(veil, "blending", "multiply")
+    Shot(world, eye, 160)
+    IF Between(60, 100, 0, 200) < 4 THEN PRINT "  in-between pixels with blending multiply: "; Between(60, 100, 0, 200)
+    Check(Between(60, 100, 0, 200) >= 4, "a multiplying surface does not count for d either: its edge is soft")
+    one = PixAt(80, 80)
+    Check(CINT(one[0]) <= 2, "and the middle of the stripe is still black")
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160)
+    Check(Between(0, 159, 0, 200) = 0, "without an aperture the multiplying stripe has hard edges")
+ENDSUB
+
+' ---- the alpha test ----
+
+SUB AlphaTest()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM coat AS INTEGER = SCENE.CREATE("basic", {"color": [200, 100, 50], "opacity": 0.5})
+    DIM leaf AS INTEGER = Sheet(world, 1, 1, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "with alphatest 0, the start, nothing is cut: a surface of opacity 0.5 with transparent FALSE covers")
+    SCENE.SET(coat, "alphatest", 0.49)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "opacity 0.5 is above the alphatest 0.49: the surface is drawn and covers fully")
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "opacity 0.5 is not below the alphatest 0.5: the surface is drawn")
+    NumCheck(StatNum("draw_calls"), 1, "and counts as one draw call")
+    SCENE.SET(coat, "alphatest", 0.51)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "opacity 0.5 is below the alphatest 0.51: the surface is not drawn at all")
+    SCENE.SET(coat, "alphatest", 1)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "with alphatest 1 a surface of opacity 0.5 is not drawn")
+    SCENE.SET(coat, "opacity", 1)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "opacity 1 is not below the alphatest 1: drawn")
+    SCENE.SET(coat, "opacity", 0)
+    SCENE.SET(coat, "alphatest", 0)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 0, "opacity 0 with alphatest 0: nothing is cut, the surface covers")
+    SCENE.SET(coat, "alphatest", 0.125)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "opacity 0 with alphatest 0.125 is cut")
+
+    ' transparent TRUE
+    SCENE.SET(coat, "transparent", TRUE)
+    SCENE.SET(coat, "opacity", 0.5)
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [120, 90, 85], 1, "with transparent TRUE what is left is laid over with its share: opacity 0.5 at the alphatest 0.5 gives [120, 90, 85]")
+    SCENE.SET(coat, "alphatest", 0.75)
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "and below the alphatest 0.75 nothing of it is drawn")
+
+    ' the four kinds
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM fill AS INTEGER
+    FOR k = 0 TO 3
+        kindName$ = fourKinds[k]
+        world = Stage(bgTint)
+        fill = AddNode(world, "ambient", {})
+        coat = SCENE.CREATE(kindName$, {"color": [200, 100, 50], "opacity": 0.25, "alphatest": 0.5})
+        leaf = Sheet(world, 1, 1, coat, [0, 0, 0])
+        Shot(world, eye, 64)
+        Rgb(32, 32, bgTint, 0, "a " + kindName$ + " surface of opacity 0.25 is not drawn with alphatest 0.5")
+        SCENE.SET(coat, "alphatest", 0.25)
+        Shot(world, eye, 64)
+        Check(NOT IsRgb(32, 32, bgTint, 8), "a " + kindName$ + " surface of opacity 0.25 is drawn with alphatest 0.25")
+    NEXT k
+
+    ' the alpha of a map: left half 255, right half 128 (0.502)
+    DIM pairFile$ AS STRING = WriteAlphaPair$("cut_128.png", pureWhite, 255, 128)
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic", {"color": [200, 100, 50], "map": Crisp(pairFile$), "alphatest": 0.5})
+    leaf = Sheet(world, 1, 0.5, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(24, 32, [200, 100, 50], 0, "cut out of the picture of map: where the alpha is 255 the surface is drawn")
+    Rgb(40, 32, [200, 100, 50], 0, "the alpha 128, 0.502, is above the alphatest 0.5: drawn, and it covers fully")
+    SCENE.SET(coat, "alphatest", 0.51)
+    Shot(world, eye, 64)
+    Rgb(24, 32, [200, 100, 50], 0, "with alphatest 0.51 the half with the alpha 255 is still drawn")
+    Rgb(40, 32, bgTint, 0, "and the half with the alpha 128 is cut")
+    Check(IsRgb(31, 32, [200, 100, 50], 0) ANDALSO IsRgb(32, 32, bgTint, 0), "the cut runs between the two pixels of the map, hard from one pixel to the next")
+    SCENE.SET(coat, "opacity", 0.5)
+    SCENE.SET(coat, "alphatest", 0.3)
+    Shot(world, eye, 64)
+    Check(IsRgb(24, 32, [200, 100, 50], 0) ANDALSO IsRgb(40, 32, bgTint, 0), "opacity * alpha is tested: opacity 0.5 times the alpha 128 is 0.251, below 0.3 and cut; times 255 it is 0.5 and drawn")
+    SCENE.SET(coat, "alphatest", 0.25)
+    Shot(world, eye, 64)
+    Rgb(40, 32, [200, 100, 50], 0, "0.251 is above the alphatest 0.25: drawn")
+
+    ' a far mesh behind a cut-out one, in both orders of the tree
+    DIM cutFile$ AS STRING = WriteAlphaPair$("cut_60.png", pureWhite, 255, 60)
+    DIM order AS INTEGER
+    DIM farMesh AS INTEGER
+    DIM orderName$ AS STRING
+    FOR order = 0 TO 1
+        orderName$ = IIF(order = 0, "the cut-out mesh first in the tree", "the far mesh first in the tree")
+        world = Stage(bgTint)
+        coat = SCENE.CREATE("basic", {"color": [0, 200, 0], "map": Crisp(cutFile$), "alphatest": 0.5})
+        IF order = 0 THEN
+            leaf = Sheet(world, 1, 0.5, coat, [0, 0, 1])
+            farMesh = Sheet(world, 1.5, 0.25, Paint("basic", [255, 0, 0]), [0, 0, 0])
+        ELSE
+            farMesh = Sheet(world, 1.5, 0.25, Paint("basic", [255, 0, 0]), [0, 0, 0])
+            leaf = Sheet(world, 1, 0.5, coat, [0, 0, 1])
+        ENDIF
+        Shot(world, eye, 64)
+        Rgb(24, 32, [0, 200, 0], 0, orderName$ + ": what is left of the surface hides the far mesh behind it")
+        Rgb(40, 32, [255, 0, 0], 0, orderName$ + ": the far mesh shows through the cut-out part, neither colour nor depth were drawn there")
+        Check(IsRgb(40, 26, bgTint, 0) ANDALSO IsRgb(24, 26, [0, 200, 0], 0) ANDALSO IsRgb(12, 32, [255, 0, 0], 0), orderName$ + ": above the far mesh the cut-out part shows the background, and beside the cut-out mesh the far one is seen")
+    NEXT order
+
+    ' transparent TRUE with a map: left alpha 200, right alpha 60
+    DIM softFile$ AS STRING = WriteAlphaPair$("cut_soft.png", pureWhite, 200, 60)
+    world = Stage(pureBlack)
+    coat = SCENE.CREATE("basic", {"map": Crisp(softFile$), "transparent": TRUE})
+    leaf = Sheet(world, 1, 0.5, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Check(IsRgb(24, 32, [200, 200, 200], 1) ANDALSO IsRgb(40, 32, [60, 60, 60], 1), "a transparent white surface over black shows its alphas 200 and 60 without an alpha test")
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, eye, 64)
+    Rgb(24, 32, [200, 200, 200], 1, "with alphatest 0.5 the part with the alpha 200 is laid over as before")
+    Rgb(40, 32, pureBlack, 0, "and the part with the alpha 60 is not drawn at all")
+
+    ' with blending
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic", {"color": [100, 100, 100], "blending": "additive", "opacity": 0.5, "alphatest": 0.75})
+    leaf = Sheet(world, 1, 1, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, bgTint, 0, "an additive surface below the alphatest is not drawn")
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [90, 130, 170], 1, "and at the alphatest it adds its share")
+
+    ' the debug views draw the whole surface
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic", {"color": [0, 200, 0], "map": Crisp(cutFile$)})
+    leaf = Sheet(world, 1, 0.5, coat, [0, 0, 0])
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    DIM whole$ AS STRING
+    FOR v = 0 TO 3
+        viewName$ = fourViews[v]
+        SCENE.SET(coat, "alphatest", 0)
+        ViewShot(world, eye, 64, viewName$)
+        whole$ = stPath$
+        SCENE.SET(coat, "alphatest", 0.5)
+        ViewShot(world, eye, 64, viewName$)
+        Check(SameBytes(stPath$, whole$), "the debug view " + viewName$ + " draws the whole surface: the picture with alphatest 0.5 is the one with alphatest 0, byte for byte")
+    NEXT v
+    ViewShot(world, eye, 64, "normals")
+    Rgb(40, 32, [127, 127, 255], 1, "in the view normals the cut-out part shows the direction of the surface")
+    Shot(world, eye, 64)
+    Rgb(40, 32, bgTint, 0, "and in the picture of the materials it is cut")
+ENDSUB
+
+' ---- the shadow of a cut-out mesh ----
+
+SUB CutShadow()
+    ' the ground is a plane of 4 x 4 at y 0 that faces +y, seen from y 0.2
+    ' along -y with near 0.15; the pixel (cx, ry) of 32 x 32 shows
+    ' x = (cx + 0.5) / 16 - 1. The caster is a sheet 1 wide at y 0.6 that
+    ' faces the light above it: its left half, x below 0, has the alpha 255,
+    ' its right half the alpha 60
+    DIM low AS INTEGER = SCENE.CREATE("orthographic", {"near": 0.15, "position": [0, 0.2, 0], "rotation": [-90, 0, 0]})
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM ground AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(4, 4), "material": Paint("lambert", pureWhite), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.6, "castshadow": TRUE})
+    DIM cutFile$ AS STRING = WriteAlphaPair$("shadow_60.png", pureWhite, 255, 60)
+    DIM coat AS INTEGER = SCENE.CREATE("basic", {"map": Crisp(cutFile$)})
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(1, 0.5), "material": coat, "position": [0, 0.6, 0], "rotation": [-90, 0, 0], "castshadow": TRUE})
+    Shot(world, low, 32)
+    Check(IsRgb(12, 16, [51, 51, 51], 2) ANDALSO IsRgb(20, 16, [51, 51, 51], 2), "without an alpha test the whole sheet throws its shadow: the ground under both halves has only the ambient light, 51")
+    Rgb(16, 4, [204, 204, 204], 2, "beside the sheet the ground is lit, 204")
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, low, 32)
+    Rgb(12, 16, [51, 51, 51], 2, "a mesh with castshadow throws the shadow of what is left: under the kept half the ground is dark, 51")
+    Rgb(20, 16, [204, 204, 204], 2, "under the cut-out half the ground is lit, 204")
+    SCENE.SET(coat, "alphatest", 0.2)
+    Shot(world, low, 32)
+    Check(IsRgb(12, 16, [51, 51, 51], 2) ANDALSO IsRgb(20, 16, [51, 51, 51], 2), "with alphatest 0.2 the half with the alpha 60, 0.235, is left and throws its shadow again")
+    SCENE.SET(coat, "alphatest", 1)
+    SCENE.SET(coat, "opacity", 0.5)
+    Shot(world, low, 32)
+    Check(IsRgb(12, 16, [204, 204, 204], 2) ANDALSO IsRgb(20, 16, [204, 204, 204], 2), "a sheet that is cut altogether throws no shadow")
+ENDSUB
+
+' ---- vertex colours ----
+
+SUB VertexColours()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM shape AS INTEGER = Quad(1, 1, 0)
+    DIM coat AS INTEGER = SCENE.CREATE("basic")
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    Shot(world, eye, 64)
+    DIM untinted$ AS STRING = stPath$
+    Rgb(32, 32, pureWhite, 0, "without colors nothing is tinted: a white basic material shows white")
+
+    SCENE.SET(shape, "colors", AllOf([255, 0, 0], 4))
+    Shot(world, eye, 64)
+    Rgb(32, 32, [255, 0, 0], 0, "the same colour [255, 0, 0] at each vertex tints the white surface red")
+    Check(IsRgb(17, 17, [255, 0, 0], 0) ANDALSO IsRgb(46, 46, [255, 0, 0], 0) ANDALSO IsRgb(8, 8, bgTint, 0), "over the whole surface, and nothing beside it")
+    SCENE.SET(shape, "colors", AllOf([128, 128, 128], 4))
+    SCENE.SET(coat, "color", [200, 100, 50])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 50, 25], 1, "the colour of the material is multiplied with it as a part of 255: [200, 100, 50] times [128, 128, 128] is [100, 50, 25]")
+    SCENE.SET(shape, "colors", AllOf([255, 255, 255], 4))
+    SCENE.SET(coat, "color", pureWhite)
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, untinted$), "[255, 255, 255] at each vertex changes nothing: the picture without colors, byte for byte")
+
+    ' with a map
+    DIM tintFile$ AS STRING = WriteAlphaPair$("vc_map.png", [200, 100, 50], 255, 255)
+    SCENE.SET(coat, "map", Crisp(tintFile$))
+    SCENE.SET(shape, "colors", AllOf([128, 255, 0], 4))
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 100, 0], 1, "and its map: a map of [200, 100, 50] times [128, 255, 0] is [100, 100, 0]")
+    SCENE.SET(coat, "color", [128, 128, 128])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [50, 50, 0], 2, "color, map and vertex colour together: [128, 128, 128] times [200, 100, 50] times [128, 255, 0] is [50, 50, 0]")
+
+    ' blended across each triangle: blue at the left edge, red at the right
+    world = Stage(bgTint)
+    coat = SCENE.CREATE("basic")
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    SCENE.SET(shape, "colors", [0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [4, 0, 251], 2, "blended across each triangle: from blue at the left to red at the right, the pixel 1 / 64 of the way shows [4, 0, 251]")
+    Rgb(31, 32, [124, 0, 131], 2, "the pixel 31 / 64 of the way shows [124, 0, 131]")
+    Rgb(40, 20, [195, 0, 60], 2, "the pixel 49 / 64 of the way shows [195, 0, 60], in the upper triangle")
+    Rgb(40, 44, [195, 0, 60], 2, "and the same in the lower triangle")
+    Rgb(47, 32, [251, 0, 4], 2, "the last pixel shows [251, 0, 4]")
+    SCENE.SET(coat, "color", [128, 128, 128])
+    Shot(world, eye, 64)
+    Rgb(40, 32, [98, 0, 30], 2, "times the colour of the material [128, 128, 128]: [98, 0, 30]")
+
+    ' one triangle: red at the bottom left, green at the bottom right, blue at the top left
+    DIM wedge AS INTEGER = SCENE.CREATE("geometry", {"positions": [-0.5, -0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0], "colors": [255, 0, 0, 0, 255, 0, 0, 0, 255]})
+    world = Stage(pureBlack)
+    leaf = AddNode(world, "mesh", {"geometry": wedge, "material": SCENE.CREATE("basic")})
+    Shot(world, eye, 64)
+    Rgb(24, 40, [128, 68, 60], 2, "three colours in one triangle: the pixel with the shares 0.5, 0.266 and 0.234 shows [128, 68, 60]")
+    Rgb(18, 44, [207, 20, 28], 2, "near the red corner, with the shares 0.813, 0.078 and 0.109: [207, 20, 28]")
+    Rgb(40, 46, [48, 195, 12], 2, "near the green corner, with the shares 0.188, 0.766 and 0.047: [48, 195, 12]")
+    Rgb(44, 20, pureBlack, 0, "outside the triangle nothing is drawn")
+
+    ' [] takes them away, positions keep or empty them
+    SCENE.SET(shape, "colors", AllOf([255, 0, 0], 4))
+    world = Stage(bgTint)
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": SCENE.CREATE("basic")})
+    SCENE.SET(shape, "positions", [-0.25, -0.25, 0, 0.25, -0.25, 0, 0.25, 0.25, 0, -0.25, 0.25, 0])
+    Shot(world, eye, 64)
+    Check(IsRgb(32, 32, [255, 0, 0], 0) ANDALSO IsRgb(20, 32, bgTint, 0), "positions with the same number of vertices move the vertices and keep the colours: a smaller red sheet")
+    SCENE.SET(shape, "colors", [])
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureWhite, 0, "an empty array takes the colours away: the surface is white again")
+    SCENE.SET(shape, "colors", AllOf([0, 255, 0], 4))
+    SCENE.SET(shape, "positions", [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 40, pureWhite, 0, "positions with another number of vertices empty colors: the new triangle is white")
+
+    ' a geometry shared by two meshes
+    shape = Quad(0.5, 0.5, 0)
+    SCENE.SET(shape, "colors", AllOf([128, 128, 128], 4))
+    world = Stage(pureBlack)
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [255, 0, 0]), "position": [-0.5, 0, 0]})
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [0, 0, 255]), "position": [0.5, 0, 0]})
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, [128, 0, 0], 1) ANDALSO IsRgb(48, 32, [0, 0, 128], 1), "a geometry with colors tints every mesh that uses it: [128, 0, 0] and [0, 0, 128]")
+
+    ' with blending
+    world = Stage(bgTint)
+    shape = Quad(1, 1, 0)
+    SCENE.SET(shape, "colors", AllOf([100, 50, 0], 4))
+    coat = SCENE.CREATE("basic", {"blending": "additive"})
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    Shot(world, eye, 64)
+    Rgb(32, 32, [140, 130, 120], 1, "what an additive material shows is tinted too: [40, 80, 120] + [100, 50, 0]")
+    SCENE.SET(coat, "blending", "multiply")
+    Shot(world, eye, 64)
+    Rgb(32, 32, [16, 16, 0], 1, "and what a multiplying one shows: [40, 80, 120] times [100, 50, 0] of 255 is [16, 16, 0]")
+
+    ' the normal material and the debug views
+    world = Stage(bgTint)
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": SCENE.CREATE("normal")})
+    Shot(world, eye, 64)
+    Rgb(32, 32, [127, 127, 255], 1, "not with the normal material: a face that looks at the camera is [127, 127, 255] whatever its colors")
+    world = Stage(bgTint)
+    leaf = AddNode(world, "mesh", {"geometry": shape, "material": SCENE.CREATE("basic")})
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    DIM tinted$ AS STRING
+    FOR v = 0 TO 3
+        viewName$ = fourViews[v]
+        SCENE.SET(shape, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255, 50, 50, 50])
+        ViewShot(world, eye, 64, viewName$)
+        tinted$ = stPath$
+        SCENE.SET(shape, "colors", [])
+        ViewShot(world, eye, 64, viewName$)
+        Check(SameBytes(stPath$, tinted$), "the debug views do not show them: the view " + viewName$ + " of a geometry with colors is that of the geometry without, byte for byte")
+    NEXT v
+ENDSUB
+
+' ---- vertex colours together with instancecolors ----
+
+SUB WithInstances()
+    DIM eye AS INTEGER = FlatEye()
+    DIM shape AS INTEGER = Quad(0.5, 0.5, 0)
+    SCENE.SET(shape, "colors", AllOf([128, 128, 128], 4))
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM coat AS INTEGER = SCENE.CREATE("basic")
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    SCENE.SET(leaf, "instances", [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, [128, 128, 128], 1) ANDALSO IsRgb(48, 32, [128, 128, 128], 1), "every instance of a mesh shows the vertex colours: two grey sheets")
+    SCENE.SET(leaf, "instancecolors", [[255, 0, 0], [128, 255, 0]])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [128, 0, 0], 1, "together with instancecolors: [128, 128, 128] at the vertices times [255, 0, 0] of the instance is [128, 0, 0]")
+    Rgb(48, 32, [64, 128, 0], 2, "times [128, 255, 0] of the other instance it is [64, 128, 0]")
+    SCENE.SET(coat, "color", [200, 200, 200])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [100, 0, 0], 2, "material colour, vertex colour and instance colour together: [200, 200, 200] times [128, 128, 128] times [255, 0, 0] is [100, 0, 0]")
+ENDSUB
+
+' ---- colours read from a glTF file, and a shape of SCENE.MODEL ----
+
+FUNC Floats$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<f", CDBL(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+' Writes a glTF text of one triangle whose COLOR_0 has parts numbers for
+' each vertex, loads it and answers the "colors" of its geometry.
+FUNC ForeignTints(fileName$, parts AS INTEGER, tints AS ARRAY) AS ARRAY
+    DIM blob$ AS STRING = Floats$([0, 0, 0, 1, 0, 0, 0, 1, 0]) + Floats$(tints)
+    DIM doc$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'tri', 'mesh': 0}], "
+    doc$ = doc$ + "'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'COLOR_0': 1}}]}], "
+    doc$ = doc$ + "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [1, 1, 0]}, "
+    doc$ = doc$ + "{'bufferView': 1, 'componentType': 5126, 'count': 3, 'type': 'VEC" + TRIM$(STR$(parts)) + "'}], "
+    doc$ = doc$ + "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 36, 'byteLength': " + TRIM$(STR$(parts * 12)) + "}], "
+    doc$ = doc$ + "'buffers': [{'byteLength': " + TRIM$(STR$(LEN(blob$))) + ", 'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(blob$) + "'}]}"
+    DIM full$ AS STRING = NewPath$(fileName$)
+    TXTWRITER full$, REPLACE$(doc$, "'", CHR$(34))
+    DIM top AS INTEGER = CINT(SCENE.LOAD(full$))
+    DIM mesh AS INTEGER = top
+    IF GetText$(top, "kind") <> "mesh" THEN mesh = FindIn(top, "tri")
+    RETURN GetArr(CINT(SCENE.GET(mesh, "geometry")), "colors")
+ENDFUNC
+
+SUB Foreign()
+    DIM got AS ARRAY = ForeignTints("three.gltf", 3, [1, 0, 0, 0.2, 0.4, 0.6, 0, 0, 1])
+    Check(SameList(got, [255, 0, 0, 51, 102, 153, 0, 0, 255], 0.01), "colors are read from a glTF file: COLOR_0 of three numbers from 0 to 1 for each vertex gives the colours times 255")
+    got = ForeignTints("four.gltf", 4, [1, 0, 0, 0.5, 0.2, 0.4, 0.6, 0.25, 0, 0, 1, 1])
+    Check(SameList(got, [255, 0, 0, 51, 102, 153, 0, 0, 255], 0.01), "a fourth number of a colour there is left out: COLOR_0 of four numbers gives nine numbers for three vertices")
+    DIM solid AS INTEGER = SCENE.MODEL("extrude", {"shape": [0, 0, 4, 0, 0, 3]})
+    Check(GetNum(solid, "vertices") > 0 ANDALSO LEN(GetArr(solid, "colors")) = 0, "a shape of SCENE.MODEL has none: colors of an extruded triangle is []")
+ENDSUB
+
+' ---- vertex colours on the lit materials ----
+
+SUB LitColours()
+    DIM eye AS INTEGER = FlatEye()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM world AS INTEGER
+    DIM fill AS INTEGER
+    DIM sun AS INTEGER
+    DIM leaf AS INTEGER
+    DIM tinted AS INTEGER
+    DIM bare AS INTEGER
+    DIM tintedPath$ AS STRING
+    DIM differing AS INTEGER
+    DIM spot AS ARRAY = [0, 0, 0]
+    FOR k = 0 TO 3
+        kindName$ = fourKinds[k]
+        tinted = Quad(1, 1, 0)
+        SCENE.SET(tinted, "colors", AllOf([200, 100, 50], 4))
+        bare = Quad(1, 1, 0)
+
+        world = Stage(bgTint)
+        fill = AddNode(world, "ambient", {"intensity": 0.3})
+        sun = AddNode(world, "directional", {"position": [2, 3, 4], "intensity": 0.7})
+        leaf = AddNode(world, "mesh", {"geometry": tinted, "material": Paint(kindName$, pureWhite), "rotation": [20, 30, 0]})
+        Shot(world, eye, 64)
+        tintedPath$ = stPath$
+        spot = PixAt(32, 32) + 0
+
+        world = Stage(bgTint)
+        fill = AddNode(world, "ambient", {"intensity": 0.3})
+        sun = AddNode(world, "directional", {"position": [2, 3, 4], "intensity": 0.7})
+        leaf = AddNode(world, "mesh", {"geometry": bare, "material": Paint(kindName$, [200, 100, 50]), "rotation": [20, 30, 0]})
+        Shot(world, eye, 64)
+        differing = Unlike(tintedPath$, stPath$)
+        IF differing <> 0 THEN PRINT "  pixels that differ: "; differing
+        Check(differing = 0, "a white " + kindName$ + " material on a geometry with the colour [200, 100, 50] at each vertex draws the picture of a " + kindName$ + " material of that colour on the geometry without colors")
+        Check(CINT(spot[0]) > CINT(spot[1]) + 20 ANDALSO CINT(spot[1]) > CINT(spot[2]) + 10, "and that picture shows the tint: more red than green than blue in the middle of the sheet")
+
+        SCENE.SET(bare, "colors", AllOf([128, 128, 128], 4))
+        Shot(world, eye, 64)
+        Check(NOT IsRgb(32, 32, spot, 8), "a " + kindName$ + " material of [200, 100, 50] with [128, 128, 128] at each vertex is darker than without")
+    NEXT k
+
+    ' by number under an ambient light of 1
+    world = Stage(pureBlack)
+    fill = AddNode(world, "ambient", {})
+    tinted = Quad(1, 1, 0)
+    SCENE.SET(tinted, "colors", [0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255])
+    leaf = AddNode(world, "mesh", {"geometry": tinted, "material": Paint("lambert", [128, 128, 128])})
+    Shot(world, eye, 64)
+    Rgb(40, 32, [98, 0, 30], 2, "a lambert material of [128, 128, 128] under an ambient light of 1, blended from blue to red: [98, 0, 30] at 49 / 64 of the way")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC CoatOf(top AS INTEGER, nodeName$) AS INTEGER
+    DIM node AS INTEGER = FindIn(top, nodeName$)
+    IF node = 0 THEN RETURN 0
+    RETURN CINT(SCENE.GET(node, "material"))
+ENDFUNC
+
+FUNC ShapeOf(top AS INTEGER, nodeName$) AS INTEGER
+    DIM node AS INTEGER = FindIn(top, nodeName$)
+    IF node = 0 THEN RETURN 0
+    RETURN CINT(SCENE.GET(node, "geometry"))
+ENDFUNC
+
+' Four checks on a tree made from the scene of Kept: the colors of the
+' geometry, the two blendings, the two alpha tests, and the picture, which
+' may differ from firstPath$ in at most maxUnlike pixels.
+SUB KeptChecks(top AS INTEGER, eye AS INTEGER, firstPath$, maxUnlike AS INTEGER, how$)
+    DIM wantTints AS ARRAY = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]
+    DIM shape AS INTEGER = ShapeOf(top, "tinted")
+    DIM glow AS INTEGER = CoatOf(top, "tinted")
+    DIM stain AS INTEGER = CoatOf(top, "stain")
+    DIM leafCoat AS INTEGER = CoatOf(top, "leaf")
+    DIM found AS BOOLEAN = shape <> 0 ANDALSO glow <> 0 ANDALSO stain <> 0 ANDALSO leafCoat <> 0
+    Check(found ANDALSO SameList(GetArr(shape, "colors"), wantTints, 0.01), how$ + ": the geometry has its colors")
+    Check(found ANDALSO TextIs(glow, "blending", "additive") ANDALSO TextIs(stain, "blending", "multiply") ANDALSO TextIs(leafCoat, "blending", "normal"), how$ + ": the materials have their blending, additive, multiply and normal")
+    Check(found ANDALSO NumIs(glow, "alphatest", 0.25) ANDALSO NumIs(stain, "alphatest", 0) ANDALSO NumIs(leafCoat, "alphatest", 0.5), how$ + ": the materials have their alphatest, 0.25, 0 and 0.5")
+    Shot(top, eye, 64)
+    DIM differing AS INTEGER = Unlike(stPath$, firstPath$)
+    IF differing < 0 ORELSE differing > maxUnlike THEN PRINT "  pixels that differ: "; differing
+    Check(differing >= 0 ANDALSO differing <= maxUnlike, how$ + ": the tree draws the picture of the original")
+ENDSUB
+
+SUB Kept()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {})
+    DIM shape AS INTEGER = Quad(0.5, 0.5, 0)
+    SCENE.SET(shape, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0])
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": [100, 100, 100], "blending": "additive", "alphatest": 0.25})
+    DIM tinted AS INTEGER = AddNode(world, "mesh", {"name": "tinted", "geometry": shape, "material": glow, "position": [-0.5, 0.5, 0]})
+    DIM stainCoat AS INTEGER = SCENE.CREATE("lambert", {"color": [128, 200, 255], "blending": "multiply"})
+    DIM stain AS INTEGER = AddNode(world, "mesh", {"name": "stain", "geometry": Tile(0.5, 0.5), "material": stainCoat, "position": [0.5, 0.5, 0]})
+    DIM leafCoat AS INTEGER = SCENE.CREATE("basic", {"color": [0, 200, 0], "opacity": 0.75, "alphatest": 0.5})
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"name": "leaf", "geometry": Tile(0.5, 0.5), "material": leafCoat, "position": [0, -0.5, 0]})
+    Shot(world, eye, 64)
+    DIM first$ AS STRING = stPath$
+    Check(IsRgb(48, 16, [20, 63, 120], 1) ANDALSO IsRgb(32, 48, [0, 200, 0], 0) ANDALSO NOT IsRgb(16, 16, bgTint, 8), "the scene of these checks draws a tinted additive sheet, a multiplying one, [20, 63, 120], and a covering one that passes its alpha test")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(world))
+    Check(twin <> world, "SCENE.CLONE answers another tree")
+    KeptChecks(twin, eye, first$, 0, "copied by SCENE.CLONE")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(world, path$)
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    KeptChecks(again, eye, first$, 0, "saved by SCENE.SAVE as a prefab and loaded")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(world, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    KeptChecks(fromModel, eye, first$, 0, "saved into a .glb and loaded")
+
+    DIM gltfPath$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(world, gltfPath$)
+    madeFiles = APPEND(madeFiles, "tmp/blend_tree.bin")
+    DIM written$ AS STRING = TXTREADER$(gltfPath$)
+    Check(INSTR(written$, "COLOR_0") >= 0, "in a glTF file the colors are saved as COLOR_0: the written .gltf text names it")
+    DIM fromText AS INTEGER = CINT(SCENE.LOAD(gltfPath$))
+    KeptChecks(fromText, eye, first$, 0, "saved into a .gltf and loaded")
+
+    DIM twinShape AS INTEGER = ShapeOf(twin, "tinted")
+    DIM twinGlow AS INTEGER = CoatOf(twin, "tinted")
+    Check(twinShape = shape ANDALSO twinGlow = glow, "the copy of SCENE.CLONE shares geometry and material, so their colors, blending and alphatest are the same objects")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Formulas()
+    CATCH
+        Broke("The part on the two formulas", ERRMSG$)
+    ENDTRY
+    TRY
+        EachKind()
+    CATCH
+        Broke("The part on the four kinds of material", ERRMSG$)
+    ENDTRY
+    TRY
+        Sorting()
+    CATCH
+        Broke("The part on being drawn as a transparent mesh", ERRMSG$)
+    ENDTRY
+    TRY
+        InFog()
+    CATCH
+        Broke("The part on fog", ERRMSG$)
+    ENDTRY
+    TRY
+        LensDepth()
+    CATCH
+        Broke("The part on the lens", ERRMSG$)
+    ENDTRY
+    TRY
+        AlphaTest()
+    CATCH
+        Broke("The part on the alpha test", ERRMSG$)
+    ENDTRY
+    TRY
+        CutShadow()
+    CATCH
+        Broke("The part on the shadow of a cut-out mesh", ERRMSG$)
+    ENDTRY
+    TRY
+        VertexColours()
+    CATCH
+        Broke("The part on vertex colours", ERRMSG$)
+    ENDTRY
+    TRY
+        WithInstances()
+    CATCH
+        Broke("The part on vertex colours together with instancecolors", ERRMSG$)
+    ENDTRY
+    TRY
+        LitColours()
+    CATCH
+        Broke("The part on vertex colours on the lit materials", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SAVE, LOAD and CLONE", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        MaterialProps()
+    CATCH
+        Broke("The part on blending and alphatest as properties", ERRMSG$)
+    ENDTRY
+    TRY
+        ColourProps()
+    CATCH
+        Broke("The part on colors as a property", ERRMSG$)
+    ENDTRY
+    TRY
+        Foreign()
+    CATCH
+        Broke("The part on colours read from a glTF file", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "blending needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

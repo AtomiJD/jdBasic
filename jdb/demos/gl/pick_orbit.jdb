@@ -1,0 +1,128 @@
+' Picking and orbit demo - a field of instanced shapes. Drag with the left
+' button to turn the camera around the field, with the right button to pan,
+' press + and - to zoom. The shape under the mouse
+' lights up, and its path and instance are printed. ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - pick and orbit")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [18, 22, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 50, "position": [0, 14, 26]})
+DIM target AS ARRAY = [0, 0, 0]
+SCENE.SET(eye, "lookat", target)
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [170, 190, 255], "groundcolor": [60, 50, 40], "intensity": 0.7}))
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [8, 20, 10], "intensity": 0.9})
+SCENE.ADD(world, sun)
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"name": "ground", "geometry": SCENE.CREATE("box", {"width": 40, "height": 0.2, "depth": 40}), "material": SCENE.CREATE("standard", {"color": [70, 80, 70], "roughness": 0.9})})
+SCENE.SET(ground, "position", [0, -0.1, 0])
+SCENE.ADD(world, ground)
+
+' Three meshes, each with its shape at every third place of a 36 x 36 grid.
+DIM shapes AS ARRAY = [SCENE.CREATE("box", {"width": 0.6, "height": 0.6, "depth": 0.6}), SCENE.CREATE("sphere", {"radius": 0.38}), SCENE.CREATE("cylinder", {"radiustop": 0.15, "radiusbottom": 0.35, "height": 0.9})]
+DIM names AS ARRAY = ["boxes", "balls", "cones"]
+DIM meshes AS ARRAY = []
+DIM kind AS INTEGER
+DIM cell AS INTEGER
+FOR kind = 0 TO 2
+    DIM places AS ARRAY = []
+    DIM colours AS ARRAY = []
+    FOR cell = kind TO 1295 STEP 3
+        DIM gx AS DOUBLE = (cell MOD 36) - 17.5
+        DIM gz AS DOUBLE = INT(cell / 36) - 17.5
+        DIM tall AS DOUBLE = 0.7 + 0.6 * RND()
+        places = APPEND(places, [gx, 0.4 * tall, gz, 0, RND() * 90, 0, 1, tall, 1])
+        colours = APPEND(colours, [90 + RND() * 120, 110 + RND() * 100, 160 + RND() * 90])
+    NEXT cell
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": names[kind], "geometry": shapes[kind], "material": SCENE.CREATE("standard", {"roughness": 0.5})})
+    SCENE.SET(mesh, "instances", places)
+    SCENE.SET(mesh, "instancecolors", colours)
+    SCENE.ADD(world, mesh)
+    meshes = APPEND(meshes, mesh)
+NEXT kind
+
+DIM running AS BOOLEAN = TRUE
+DIM held AS INTEGER = 0
+DIM lastX AS INTEGER = 0
+DIM lastY AS INTEGER = 0
+DIM pointerX AS INTEGER = -1
+DIM pointerY AS INTEGER = -1
+DIM litNode AS INTEGER = 0
+DIM litInstance AS INTEGER = -1
+DIM litColours AS ARRAY = []
+
+FUNC KindOf(node AS INTEGER) AS INTEGER
+    DIM k AS INTEGER
+    FOR k = 0 TO 2
+        IF meshes[k] = node THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+' Gives the instance under the mouse a bright colour and the last one its own back.
+SUB Highlight(node AS INTEGER, instance AS INTEGER)
+    IF node = litNode ANDALSO instance = litInstance THEN RETURN
+    IF litNode <> 0 THEN SCENE.SET(litNode, "instancecolors", litColours)
+    litNode = 0
+    litInstance = -1
+    IF KindOf(node) < 0 THEN RETURN
+    litColours = SCENE.GET(node, "instancecolors")
+    DIM colours AS ARRAY = litColours + 0
+    colours[instance * 3] = 255
+    colours[instance * 3 + 1] = 200
+    colours[instance * 3 + 2] = 40
+    SCENE.SET(node, "instancecolors", colours)
+    litNode = node
+    litInstance = instance
+    PRINT "under the mouse: "; SCENE.GET(node, "path"); " #"; instance
+ENDSUB
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "=" ORELSE name$ = "+" ORELSE name$ = "KEYPAD +" THEN target = SCENE.ORBIT(eye, target, 0, 0, 0.85)
+    IF name$ = "-" ORELSE name$ = "KEYPAD -" THEN target = SCENE.ORBIT(eye, target, 0, 0, 1 / 0.85)
+ENDSUB
+
+SUB OnDown(ev)
+    held = CINT(ev[0]{"button"})
+    lastX = CINT(ev[0]{"x"})
+    lastY = CINT(ev[0]{"y"})
+ENDSUB
+
+SUB OnUp(ev)
+    held = 0
+ENDSUB
+
+SUB OnMove(ev)
+    DIM dx AS DOUBLE = ev[0]{"x"} - lastX
+    DIM dy AS DOUBLE = ev[0]{"y"} - lastY
+    IF held = 1 THEN target = SCENE.ORBIT(eye, target, -dx * 0.3, dy * 0.3)
+    IF held = 3 THEN target = SCENE.ORBIT(eye, target, 0, 0, 1, -dx / 700, dy / 700)
+    lastX = CINT(ev[0]{"x"})
+    lastY = CINT(ev[0]{"y"})
+    pointerX = CINT(ev[0]{"x"})
+    pointerY = CINT(ev[0]{"y"})
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "MOUSEDOWN" CALL OnDown@
+ON "MOUSEUP" CALL OnUp@
+ON "MOUSEMOVE" CALL OnMove@
+ON "QUIT" CALL OnQuit@
+
+DO
+    IF pointerX >= 0 ANDALSO held = 0 THEN
+        DIM hit AS MAP = SCENE.PICK(world, eye, pointerX, pointerY)
+        Highlight(hit{"node"}, hit{"instance"})
+    ENDIF
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

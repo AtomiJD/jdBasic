@@ -1,0 +1,96 @@
+' beat.jdb - the clock of the film "Door 24": everything on screen is a
+' function of the bar position of the song.
+'
+' bar is 0 at the first note and 80 at the end; a bar has four beats. The
+' screenplay counts bars from 1, so its bar n begins at bar n - 1 here.
+'
+'   0 intro   8 build   16 drop 1   24 walk a   32 walk b   40 breakdown
+'   48 build 2   56 drop 2   72 outro   80 end
+
+EXPORT MODULE BEAT
+
+EXPORT DIM TEMPO AS DOUBLE = 138
+EXPORT DIM BARS AS DOUBLE = 80
+EXPORT DIM BAR_SECONDS AS DOUBLE = 240 / 138
+
+DIM SECTION_BARS AS ARRAY = [0, 8, 16, 24, 32, 40, 48, 56, 72]
+DIM SECTION_NAMES AS ARRAY = ["intro", "build", "drop1", "walk_a", "walk_b", "breakdown", "build2", "drop2", "outro"]
+
+' Where she is on the street: bars and the z and x she has at them.
+DIM WALK_BARS AS ARRAY = [16.0, 36.0, 39.0, 40.0, 41.0, 48.0, 61.0, 80.0]
+DIM WALK_Z AS ARRAY = [-2.0, -32.0, -32.0, -33.5, -35.0, -35.0, -56.0, -56.0]
+DIM SIDE_BARS AS ARRAY = [16.0, 30.0, 36.0, 39.0, 41.0, 48.0, 52.0, 80.0]
+DIM SIDE_X AS ARRAY = [0.0, 0.0, -2.6, -2.6, 1.0, 1.0, 0.0, 0.0]
+
+' The value of a table of rising marks at a position, straight between marks.
+FUNC Along(marks AS ARRAY, values AS ARRAY, at AS DOUBLE) AS DOUBLE
+    DIM n AS INTEGER = LEN(marks)
+    IF at <= marks[0] THEN RETURN values[0]
+    IF at >= marks[n - 1] THEN RETURN values[n - 1]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 2
+        IF at < marks[i + 1] THEN EXITFOR
+    NEXT i
+    RETURN values[i] + (values[i + 1] - values[i]) * (at - marks[i]) / (marks[i + 1] - marks[i])
+ENDFUNC
+
+' The name of the section a bar lies in.
+EXPORT FUNC SECTION$(bar AS DOUBLE) AS STRING
+    DIM i AS INTEGER = 0
+    DIM found AS INTEGER = 0
+    FOR i = 0 TO LEN(SECTION_BARS) - 1
+        IF bar >= SECTION_BARS[i] THEN found = i
+    NEXT i
+    RETURN SECTION_NAMES[found]
+ENDFUNC
+
+' A hit that repeats per_bar times a bar: 1 on the hit, falling off toward
+' the next one; a larger sharp falls faster. bar may be a number or an array.
+EXPORT FUNC PULSE(bar AS VARIANT, per_bar AS DOUBLE, sharp AS DOUBLE) AS VARIANT
+    DIM along AS VARIANT = bar * per_bar
+    RETURN EXP((along - FLOOR(along)) * -sharp)
+ENDFUNC
+
+' How loud the kick drum is: 0 without one, 1 at full strength. It fades in
+' over the build, leaves for the breakdown and the outro.
+EXPORT FUNC KICK_LEVEL(bar AS DOUBLE) AS DOUBLE
+    IF bar < 8 THEN RETURN 0.0
+    IF bar < 12 THEN RETURN (bar - 8) / 4
+    IF bar < 15 THEN RETURN 1.0
+    IF bar < 16 THEN RETURN 0.0
+    IF bar < 36 THEN RETURN 1.0
+    IF bar < 38 THEN RETURN 0.4
+    IF bar < 40 THEN RETURN 1.0
+    IF bar < 48 THEN RETURN 0.0
+    IF bar < 55.75 THEN RETURN 1.0
+    IF bar < 56 THEN RETURN 0.0
+    IF bar < 72 THEN RETURN 1.0
+    RETURN 0.0
+ENDFUNC
+
+' The kick as light: 1 on every beat it plays, falling off after it.
+EXPORT FUNC KICK(bar AS DOUBLE) AS DOUBLE
+    RETURN KICK_LEVEL(bar) * EXP((bar * 4 - FLOOR(bar * 4)) * -5)
+ENDFUNC
+
+' How bright the city is at the places z (a number or an array): dim until
+' the first drop, then switched on by a front that runs from the calendar
+' down the street within one bar; dimmed in the breakdown, fading at the end.
+EXPORT FUNC LIT(bar AS DOUBLE, z AS VARIANT) AS VARIANT
+    DIM front AS DOUBLE = 30 - (bar - 16) * 150
+    DIM ramp AS VARIANT = (z - front) / 6
+    DIM lit_share AS VARIANT = (ABS(ramp) - ABS(ramp - 1) + 1) / 2
+    DIM level AS DOUBLE = 1.0
+    IF bar >= 40 ANDALSO bar < 48 THEN level = 0.55 + 0.45 * CLAMP(ABS(bar - 44) / 4 - 0.5, 0, 1)
+    IF bar >= 76 THEN level = 1 - 0.6 * CLAMP((bar - 76) / 4, 0, 1)
+    RETURN (0.12 + 0.88 * lit_share) * level
+ENDFUNC
+
+' Where she is: z along the street and x across it.
+EXPORT FUNC HER_Z(bar AS DOUBLE) AS DOUBLE
+    RETURN Along(WALK_BARS, WALK_Z, bar)
+ENDFUNC
+
+EXPORT FUNC HER_X(bar AS DOUBLE) AS DOUBLE
+    RETURN Along(SIDE_BARS, SIDE_X, bar)
+ENDFUNC

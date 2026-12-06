@@ -1,0 +1,95 @@
+' Instances demo - a meadow of 60000 blades of grass and 3000 flowers, each
+' kind drawn by one mesh in one draw call, under a sun that throws shadows.
+' Left and Right turn the camera, A cycles the anti-aliasing (off, fxaa,
+' msaa with 4 samples) and prints the GPU time of a frame, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - instances")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [150, 195, 235], "fog": "linear", "fogcolor": [150, 195, 235], "fognear": 30, "fogfar": 70})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 4, 16]})
+SCENE.SET(eye, "lookat", [0, 0.5, 0])
+SCENE.SET(eye, "tonemap", "aces")
+
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [8, 12, 6], "intensity": 1.1, "color": [255, 244, 225]})
+SCENE.SET(sun, "castshadow", TRUE)
+SCENE.SET(sun, "shadowsize", 4096)
+SCENE.SET(sun, "shadowbox", 22)
+SCENE.SET(sun, "shadowfar", 60)
+SCENE.ADD(world, sun)
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [170, 200, 255], "groundcolor": [70, 90, 50], "intensity": 0.6}))
+
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 140, "height": 140}), "material": SCENE.CREATE("lambert", {"color": [70, 105, 50]})})
+SCENE.SET(ground, "rotation", [-90, 0, 0])
+SCENE.SET(ground, "receiveshadow", TRUE)
+SCENE.ADD(world, ground)
+
+' One blade: a thin cone standing on the ground.
+DIM n_blades AS INTEGER = 60000
+DIM dice AS ARRAY = RESHAPE(RNG.FILL(RNG.NEW(7), n_blades * 9), [n_blades, 9])
+DIM spread AS ARRAY = [40, 0, 40, 24, 360, 24, 0.9, 1.4, 0.9]
+DIM base AS ARRAY = [-20, 0, -20, -12, 0, -12, 0.6, 0.5, 0.6]
+DIM blades AS ARRAY = dice * spread + base
+DIM greens AS ARRAY = RESHAPE(RNG.FILL(RNG.NEW(8), n_blades * 3), [n_blades, 3]) * [90, 110, 60] + [70, 130, 40]
+DIM blade AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 0.035, "height": 0.7, "radialsegments": 3, "heightsegments": 1}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})})
+SCENE.SET(blade, "position", [0, 0.35, 0])
+SCENE.SET(blade, "instances", blades)
+SCENE.SET(blade, "instancecolors", greens)
+SCENE.SET(blade, "receiveshadow", TRUE)
+SCENE.ADD(world, blade)
+
+DIM n_flowers AS INTEGER = 3000
+DIM where AS ARRAY = RESHAPE(RNG.FILL(RNG.NEW(9), n_flowers * 9), [n_flowers, 9]) * [40, 0.3, 40, 0, 360, 0, 0.8, 0.8, 0.8] + [-20, 0.7, -20, 0, 0, 0, 0.6, 0.6, 0.6]
+DIM petals AS ARRAY = RESHAPE(RNG.FILL(RNG.NEW(10), n_flowers * 3), [n_flowers, 3]) * [60, 160, 160] + [195, 80, 90]
+DIM flower AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.07, "widthsegments": 10, "heightsegments": 6}), "material": SCENE.CREATE("standard", {"color": [255, 255, 255], "roughness": 0.6})})
+SCENE.SET(flower, "instances", where)
+SCENE.SET(flower, "instancecolors", petals)
+SCENE.SET(flower, "castshadow", TRUE)
+SCENE.ADD(world, flower)
+
+DIM running AS BOOLEAN = TRUE
+DIM turn AS DOUBLE = 0
+DIM turning AS DOUBLE = 6
+DIM smoothing AS ARRAY = ["", "fxaa", "msaa"]
+DIM smoothingNo AS INTEGER = 0
+' The mode hangs in front of the camera, a child of it.
+DIM modeSign AS INTEGER = SCENE.CREATE("label", {"size": 0.05, "color": [25, 40, 70], "text": "A: antialias off"})
+SCENE.SET(modeSign, "position", [-0.72, 0.42, -1.2])
+SCENE.ADD(world, eye)
+SCENE.ADD(eye, modeSign)
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "LEFT" THEN turning = turning - 6
+    IF name$ = "RIGHT" THEN turning = turning + 6
+    IF name$ = "A" THEN
+        DIM before AS MAP = SCENE.STATS()
+        PRINT "antialias "; CHR$(34); smoothing[smoothingNo]; CHR$(34); ": "; before{"gpu_ms"}; " ms of the GPU a frame"
+        smoothingNo = (smoothingNo + 1) MOD 3
+        SCENE.SET(eye, "antialias", smoothing[smoothingNo])
+        PRINT "now "; CHR$(34); smoothing[smoothingNo]; CHR$(34)
+        SCENE.SET(modeSign, "text", "A: antialias " + IIF(smoothingNo = 0, "off", IIF(smoothingNo = 1, "fxaa", "msaa, 4 samples")))
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DIM last_ms AS DOUBLE = TICK()
+DO
+    DIM now_ms AS DOUBLE = TICK()
+    turn = turn + turning * (now_ms - last_ms) / 1000
+    last_ms = now_ms
+    SCENE.SET(eye, "position", [16 * SIN(RADIANS(turn)), 4, 16 * COS(RADIANS(turn))])
+    SCENE.SET(eye, "lookat", [0, 0.5, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

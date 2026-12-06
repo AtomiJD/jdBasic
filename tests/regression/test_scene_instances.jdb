@@ -1,0 +1,1253 @@
+' Instances of a SCENE mesh: "instances" and "instancecolors", where each
+' instance is drawn, how materials, lights, fog, shadows and the debug views
+' work on it, culling, SCENE.STATS, SCENE.DUMP, saving and copying.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end.
+' Two pictures count as alike when at most 41 of their 4096 pixels (1 of
+' 100) differ by more than 2 in a channel: an instance and a child node may
+' round an edge to different pixels.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+' What LitBox found in the picture read last.
+DIM boxLeft AS INTEGER = 0
+DIM boxRight AS INTEGER = 0
+DIM boxTop AS INTEGER = 0
+DIM boxBottom AS INTEGER = 0
+DIM boxCount AS INTEGER = 0
+
+' What BuildPair made last: the scene with the instanced mesh, that mesh,
+' and the scene with one child mesh for each instance.
+DIM pairInst AS INTEGER = 0
+DIM pairHost AS INTEGER = 0
+DIM pairTwin AS INTEGER = 0
+DIM pairInstPath$ AS STRING = ""
+DIM pairTwinPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM bgTint AS ARRAY = [10, 20, 30]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/instances_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An RGB picture of 2 x 2 pixels of one colour.
+FUNC WriteFlat$(fileName$, tint AS ARRAY) AS STRING
+    DIM one$ AS STRING = CHR$(CINT(tint[0])) + CHR$(CINT(tint[1])) + CHR$(CINT(tint[2]))
+    DIM raw$ AS STRING = CHR$(0) + one$ + one$ + CHR$(0) + one$ + one$
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 2, 8, 2, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' Finds the pixels of the picture read last of which a channel is more than
+' 8 away from the colour of the background: their number in boxCount, the
+' columns and rows they span in boxLeft, boxRight, boxTop and boxBottom.
+SUB LitBox(ground AS ARRAY)
+    boxLeft = 9999
+    boxRight = -1
+    boxTop = 9999
+    boxBottom = -1
+    boxCount = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM at AS INTEGER
+    DIM r0 AS INTEGER = CINT(ground[0])
+    DIM g0 AS INTEGER = CINT(ground[1])
+    DIM b0 AS INTEGER = CINT(ground[2])
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            at = (ry * picW + cx) * picN
+            IF ABS(CINT(picPx[at]) - r0) > 8 ORELSE ABS(CINT(picPx[at + 1]) - g0) > 8 ORELSE ABS(CINT(picPx[at + 2]) - b0) > 8 THEN
+                boxCount = boxCount + 1
+                IF cx < boxLeft THEN boxLeft = cx
+                IF cx > boxRight THEN boxRight = cx
+                IF ry < boxTop THEN boxTop = ry
+                IF ry > boxBottom THEN boxBottom = ry
+            ENDIF
+        NEXT cx
+    NEXT ry
+ENDSUB
+
+' The lit pixels of the picture read last are exactly the columns colA to
+' colB and the rows rowA to rowB, all of them.
+FUNC IsBlock(ground AS ARRAY, colA AS INTEGER, colB AS INTEGER, rowA AS INTEGER, rowB AS INTEGER) AS BOOLEAN
+    LitBox(ground)
+    DIM ok AS BOOLEAN = boxLeft = colA ANDALSO boxRight = colB ANDALSO boxTop = rowA ANDALSO boxBottom = rowB ANDALSO boxCount = (colB - colA + 1) * (rowB - rowA + 1)
+    IF NOT ok THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom; ", "; boxCount; " pixels; want columns "; colA; " to "; colB; ", rows "; rowA; " to "; rowB
+    RETURN ok
+ENDFUNC
+
+' How many pixels of two pictures of one size differ by more than 2 in a
+' channel; -1 when they cannot be compared.
+FUNC Unlike(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    DIM keepN AS INTEGER = picN
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE picN <> keepN THEN RETURN -1
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(keep[at]) - CINT(picPx[at])) > 2 ORELSE ABS(CINT(keep[at + 1]) - CINT(picPx[at + 1])) > 2 ORELSE ABS(CINT(keep[at + 2]) - CINT(picPx[at + 2])) > 2 THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' TRUE when got is a flat array of the numbers of want.
+FUNC SameList(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > 0.000001 THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC PropIs(h AS INTEGER, prop$, want AS ARRAY) AS BOOLEAN
+    RETURN SameList(GetArr(h, prop$), want)
+ENDFUNC
+
+' The numbers of specs, flat or an array of arrays, one after the other.
+FUNC Flattened(specs AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = FLATTEN(specs)
+    RETURN out
+ENDFUNC
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1. In a picture of 64 x 64 a pixel is 1 / 32 wide: the pixel
+' (cx, ry) covers x from cx / 32 - 1 and y down from 1 - ry / 32.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC Tile(w AS DOUBLE, h AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("plane", {"width": w, "height": h})
+ENDFUNC
+
+FUNC Paint(matKind$, tint AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(matKind$)
+    IF matKind$ <> "normal" THEN SCENE.SET(made, "color", tint)
+    RETURN made
+ENDFUNC
+
+SUB ApplyProps(h AS INTEGER, props AS MAP)
+    DIM names AS ARRAY = MAP.KEYS(props)
+    DIM i AS INTEGER
+    DIM oneName$ AS STRING
+    FOR i = 0 TO LEN(names) - 1
+        oneName$ = names[i]
+        SCENE.SET(h, oneName$, props{oneName$})
+    NEXT i
+ENDSUB
+
+SUB AddLamps(world AS INTEGER)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.3})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [2, 3, 4], "intensity": 0.7})
+ENDSUB
+
+' Builds two scenes on the background bgTint. pairInst holds one mesh,
+' pairHost, with the geometry, the material, the properties of hostProps and
+' specs as its "instances". pairTwin holds a group with the properties of
+' hostProps and below it one mesh for each 9 numbers of specs, with their
+' position, rotation and scale. specs is flat or an array of arrays.
+SUB BuildPair(shape AS INTEGER, coat AS INTEGER, specs AS ARRAY, hostProps AS MAP, lit AS BOOLEAN)
+    pairInst = Stage(bgTint)
+    pairHost = AddNode(pairInst, "mesh", {"geometry": shape, "material": coat})
+    ApplyProps(pairHost, hostProps)
+    SCENE.SET(pairHost, "instances", specs)
+    pairTwin = Stage(bgTint)
+    DIM holder AS INTEGER = AddNode(pairTwin, "group", {})
+    ApplyProps(holder, hostProps)
+    DIM i AS INTEGER
+    DIM one AS ARRAY = Flattened(specs)
+    DIM at AS INTEGER
+    DIM kid AS INTEGER
+    FOR i = 0 TO INT(LEN(one) / 9) - 1
+        at = i * 9
+        kid = AddNode(holder, "mesh", {"geometry": shape, "material": coat})
+        SCENE.SET(kid, "position", [CDBL(one[at]), CDBL(one[at + 1]), CDBL(one[at + 2])])
+        SCENE.SET(kid, "rotation", [CDBL(one[at + 3]), CDBL(one[at + 4]), CDBL(one[at + 5])])
+        SCENE.SET(kid, "scale", [CDBL(one[at + 6]), CDBL(one[at + 7]), CDBL(one[at + 8])])
+    NEXT i
+    IF lit THEN
+        AddLamps(pairInst)
+        AddLamps(pairTwin)
+    ENDIF
+ENDSUB
+
+' Draws n x n pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' Three checks on the pair BuildPair made: the two pictures are alike, the
+' picture of the instances shows something, and the instanced mesh is one
+' draw call with the triangles of all the child meshes.
+SUB ComparePair(viewer AS INTEGER, viewName$, what$)
+    pairTwinPath$ = NextShot$()
+    SCENE.SNAPSHOT(pairTwin, viewer, pairTwinPath$, 64, 64, viewName$)
+    DIM twinCalls AS DOUBLE = StatNum("draw_calls")
+    DIM twinTris AS DOUBLE = StatNum("triangles")
+    pairInstPath$ = NextShot$()
+    SCENE.SNAPSHOT(pairInst, viewer, pairInstPath$, 64, 64, viewName$)
+    DIM instCalls AS DOUBLE = StatNum("draw_calls")
+    DIM instTris AS DOUBLE = StatNum("triangles")
+    DIM differing AS INTEGER = Unlike(pairInstPath$, pairTwinPath$)
+    IF differing < 0 ORELSE differing > 41 THEN PRINT "  pixels that differ: "; differing
+    Check(differing >= 0 ANDALSO differing <= 41, what$ + ": the picture of the instances is that of child meshes with the same position, rotation and scale")
+    DIM ok AS BOOLEAN = LoadPicture(pairTwinPath$)
+    IF viewName$ = "overdraw" THEN
+        LitBox(pureBlack)
+    ELSE
+        LitBox(bgTint)
+    ENDIF
+    Check(boxCount > 30, what$ + ": the picture of the child meshes shows them")
+    IF NOT (instCalls = 1 ANDALSO instTris = twinTris ANDALSO twinTris > 0) THEN PRINT "  draw_calls "; instCalls; " against "; twinCalls; ", triangles "; instTris; " against "; twinTris
+    Check(instCalls = 1 ANDALSO instTris = twinTris ANDALSO twinTris > 0, what$ + ": the instanced mesh is one in draw_calls, with the triangles of all the child meshes")
+ENDSUB
+
+' ---- values in several forms ----
+
+FUNC TwoRows() AS ARRAY
+    RETURN [[1, 2, 3, 10, 20, 30, 1, 2, 3], [4, 5, 6, 40, 50, 60, 0.5, 0.25, 2]]
+ENDFUNC
+
+SUB GiveOne(h AS INTEGER)
+    SCENE.SET(h, "instances", [7, 8, 9, 0, 0, 90, 1, 1, 1])
+ENDSUB
+
+' ---- defaults, read-back and errors ----
+
+SUB Properties()
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Check(LEN(GetArr(body, "instances")) = 0 ANDALSO LEN(GetArr(body, "instancecolors")) = 0, "instances and instancecolors of a mesh are [] at the start")
+    DIM flatTwo AS ARRAY = [1, 2, 3, 10, 20, 30, 1, 2, 3, 4, 5, 6, 40, 50, 60, 0.5, 0.25, 2]
+
+    SCENE.SET(body, "instances", [1, 2, 3, 10, 20, 30, 1, 2, 3, 4, 5, 6, 40, 50, 60, 0.5, 0.25, 2])
+    Check(PropIs(body, "instances", flatTwo), "instances given flat, 18 numbers for two instances, are read back flat")
+    SCENE.SET(body, "instances", [])
+    Check(LEN(GetArr(body, "instances")) = 0, "instances written as [] read back as []")
+    DIM grid AS ARRAY = RESHAPE(flatTwo, [2, 9])
+    SCENE.SET(body, "instances", grid)
+    Check(PropIs(body, "instances", flatTwo), "instances given as a matrix of 2 rows and 9 columns are read back flat")
+    SCENE.SET(body, "instances", [])
+    SCENE.SET(body, "instances", [[1, 2, 3, 10, 20, 30, 1, 2, 3], [4, 5, 6, 40, 50, 60, 0.5, 0.25, 2]])
+    Check(PropIs(body, "instances", flatTwo), "instances given as an array of two arrays of 9 numbers are read back flat")
+    SCENE.SET(body, "instances", [])
+    SCENE.SET(body, "instances", TwoRows())
+    Check(PropIs(body, "instances", flatTwo), "instances from the answer of a function are taken")
+    DIM opts AS MAP = {"where": [[0, 0, 0, 0, 0, 0, 1, 1, 1]], "tints": [[10, 20, 30]]}
+    SCENE.SET(body, "instances", opts{"where"})
+    Check(PropIs(body, "instances", [0, 0, 0, 0, 0, 0, 1, 1, 1]), "instances from the field of a map are taken: one instance")
+    DIM sets AS ARRAY = [flatTwo, [5, 5, 5, 0, 0, 0, 2, 2, 2]]
+    SCENE.SET(body, "instances", sets[1])
+    Check(PropIs(body, "instances", [5, 5, 5, 0, 0, 0, 2, 2, 2]), "instances from the cell of an array are taken")
+    GiveOne(body)
+    Check(PropIs(body, "instances", [7, 8, 9, 0, 0, 90, 1, 1, 1]), "instances written inside a SUB are taken")
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"instances": [[1, 1, 1, 0, 0, 0, 1, 1, 1]], "instancecolors": [1, 2, 3]})
+    Check(PropIs(made, "instances", [1, 1, 1, 0, 0, 0, 1, 1, 1]) ANDALSO PropIs(made, "instancecolors", [1, 2, 3]), "instances and instancecolors given to SCENE.CREATE read back")
+
+    ' instancecolors in the three forms
+    DIM flatTints AS ARRAY = [255, 0, 0, 0, 128, 255]
+    SCENE.SET(body, "instancecolors", [255, 0, 0, 0, 128, 255])
+    Check(PropIs(body, "instancecolors", flatTints), "instancecolors given flat, 6 numbers for two instances, are read back flat")
+    SCENE.SET(body, "instancecolors", [])
+    Check(LEN(GetArr(body, "instancecolors")) = 0, "instancecolors written as [] read back as []")
+    SCENE.SET(body, "instancecolors", RESHAPE(flatTints, [2, 3]))
+    Check(PropIs(body, "instancecolors", flatTints), "instancecolors given as a matrix of 2 rows and 3 columns are read back flat")
+    SCENE.SET(body, "instancecolors", [])
+    SCENE.SET(body, "instancecolors", [[255, 0, 0], [0, 128, 255]])
+    Check(PropIs(body, "instancecolors", flatTints), "instancecolors given as an array of two arrays of 3 numbers are read back flat")
+    SCENE.SET(body, "instancecolors", opts{"tints"})
+    Check(PropIs(body, "instancecolors", [10, 20, 30]), "instancecolors from the field of a map are taken")
+    SCENE.SET(body, "instancecolors", [0, 0, 0, 255, 255, 255])
+    Check(PropIs(body, "instancecolors", [0, 0, 0, 255, 255, 255]), "the colours 0 and 255 are taken")
+
+    ' the errors of SCENE.SET
+    SCENE.SET(body, "instances", flatTwo)
+    Raises(SetError$(body, "instances", [1, 2, 3, 0, 0, 0, 1, 1, 1, 4]), "10 numbers, another length than 9 for each instance, is an error")
+    Raises(SetError$(body, "instances", [1, 2, 3, 0, 0, 0, 1, 1]), "8 numbers for instances is an error")
+    Raises(SetError$(body, "instances", [[1, 2, 3, 0, 0, 0, 1, 1, 1], [1, 2, 3, 0, 0, 0, 1, 1]]), "an array of arrays with a row of 8 numbers is an error")
+    Raises(SetError$(body, "instances", RESHAPE(flatTwo, [3, 6])), "a matrix of 3 rows and 6 columns is an error for instances")
+    Raises(SetError$(body, "instances", [1, 2, 3, 0, 0, 0, 0, 1, 1]), "a scale of 0 along x is an error")
+    Raises(SetError$(body, "instances", [1, 2, 3, 0, 0, 0, 1, 0, 1]), "a scale of 0 along y is an error")
+    Raises(SetError$(body, "instances", [1, 2, 3, 0, 0, 0, 1, 1, -1]), "a scale below 0 along z is an error")
+    Raises(SetError$(body, "instances", [[0, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, -2, 1]]), "a scale below 0 in the second instance is an error")
+    DIM huge AS DOUBLE = 1e200
+    DIM beyond AS DOUBLE = huge * huge
+    Raises(SetError$(body, "instances", [beyond, 0, 0, 0, 0, 0, 1, 1, 1]), "a position that is not finite is an error")
+    Raises(SetError$(body, "instances", [0, 0, 0, 0, beyond, 0, 1, 1, 1]), "a rotation that is not finite is an error")
+    Raises(SetError$(body, "instances", [0, 0, 0, 0, 0, 0, 1, beyond, 1]), "a scale that is not finite is an error")
+    Raises(SetError$(body, "instances", "many"), "instances given as text are an error")
+    Check(PropIs(body, "instances", flatTwo), "refused instances leave the value as it was")
+
+    SCENE.SET(body, "instancecolors", flatTints)
+    Raises(SetError$(body, "instancecolors", [255, 0, 0, 0]), "4 numbers, another length than 3 for each instance, is an error for instancecolors")
+    Raises(SetError$(body, "instancecolors", [[255, 0, 0], [0, 0]]), "an array of arrays with a row of 2 numbers is an error for instancecolors")
+    Raises(SetError$(body, "instancecolors", [256, 0, 0]), "a colour above 255 is an error")
+    Raises(SetError$(body, "instancecolors", [0, -1, 0]), "a colour below 0 is an error")
+    Raises(SetError$(body, "instancecolors", [0, 0, beyond]), "a colour that is not finite is an error")
+    Check(PropIs(body, "instancecolors", flatTints), "refused instancecolors leave the value as they were")
+    Raises(SetError$(SCENE.CREATE("group"), "instances", [0, 0, 0, 0, 0, 0, 1, 1, 1]), "a group has no instances: writing them is an error")
+    Raises(SetError$(SCENE.CREATE("directional"), "instancecolors", [1, 2, 3]), "a light has no instancecolors: writing them is an error")
+
+    ' more than 1000000 instances
+    DIM crowd AS INTEGER = SCENE.CREATE("mesh")
+    DIM tooMany AS ARRAY = ONES([9000009])
+    Raises(SetError$(crowd, "instances", tooMany), "1000001 instances, more than 1000000, are an error")
+    Check(LEN(GetArr(crowd, "instances")) = 0, "and leave the mesh without instances")
+    tooMany = []
+    SCENE.SET(crowd, "instances", ONES([18]))
+    Check(LEN(GetArr(crowd, "instances")) = 18, "18 ones are two instances and are taken")
+    SCENE.SET(crowd, "instancecolors", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    Check(LEN(GetArr(crowd, "instancecolors")) = 9, "instancecolors for another number of instances are no error of SCENE.SET: three colours on a mesh with two instances are taken")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- where an instance is drawn ----
+
+SUB Places()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": Paint("basic", pureWhite)})
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 28, 35, 28, 35), "with [], the start, the mesh draws its geometry once: a plane of 0.25 is 8 x 8 pixels in the middle")
+    DIM once AS DOUBLE = StatNum("triangles")
+    Check(StatNum("draw_calls") = 1 ANDALSO once = 2, "as one draw call of 2 triangles")
+
+    SCENE.SET(host, "instances", [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 44, 51, 12, 19), "one instance at [0.5, 0.5, 0]: the plane is drawn there and not at the place of the mesh")
+    Check(StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 2, "one instance: one draw call of 2 triangles")
+
+    SCENE.SET(host, "instances", [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.25, 0.25, 0, 0, 0, 0, 1, 1, 1], [0.5, -0.5, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    LitBox(pureBlack)
+    NumCheck(boxCount, 192, "three instances draw the geometry three times: 3 x 64 white pixels")
+    Check(IsRgb(16, 16, pureWhite, 0) ANDALSO IsRgb(40, 24, pureWhite, 0) ANDALSO IsRgb(48, 48, pureWhite, 0) ANDALSO IsRgb(32, 32, pureBlack, 0), "at [-0.5, 0.5], [0.25, 0.25] and [0.5, -0.5], and not in the middle")
+    Check(boxLeft = 12 ANDALSO boxRight = 51 ANDALSO boxTop = 12 ANDALSO boxBottom = 51, "the three planes span the columns and rows 12 to 51")
+    Check(StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 6, "SCENE.STATS counts the mesh as one in draw_calls and its triangles times its instances in triangles: 1 and 6")
+
+    ' scale and rotation of an instance
+    SCENE.SET(host, "instances", [0, 0, 0, 0, 0, 0, 2, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 24, 39, 28, 35), "an instance with the scale [2, 1, 1] is twice as wide: 16 x 8 pixels")
+    SCENE.SET(host, "instances", [0, 0, 0, 0, 0, 0, 0.5, 3, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 30, 33, 20, 43), "a scale of [0.5, 3, 1] gives 4 x 24 pixels")
+    SCENE.SET(host, "instances", [0, 0, 0, 0, 0, 90, 2, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 28, 35, 24, 39), "rotation in degrees, as of a node: the instance scaled [2, 1, 1] and turned 90 degrees around z stands upright, 8 x 16 pixels")
+    SCENE.SET(host, "instances", [0.25, 0, 0, 0, 0, 90, 2, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 36, 43, 24, 39), "the position is not turned by the instance's own rotation: at [0.25, 0, 0] it is 8 pixels to the right")
+    SCENE.SET(host, "instances", [0, 0, 0, 0, 60, 0, 2, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 28, 35, 28, 35), "turned 60 degrees around y the plane of 16 pixels shows half its width, 8")
+
+    ' in the space of the mesh
+    SCENE.SET(host, "instances", [0.25, 0, 0, 0, 0, 0, 1, 1, 1])
+    SCENE.SET(host, "position", [-0.5, 0.5, 0])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 20, 27, 12, 19), "instances are in the space of the mesh: with the mesh at [-0.5, 0.5, 0] the instance at [0.25, 0, 0] is at [-0.25, 0.5]")
+    SCENE.SET(host, "position", [0, 0, 0])
+    SCENE.SET(host, "rotation", [0, 0, 90])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 28, 35, 20, 27), "the rotation of the mesh carries its instances: turned 90 degrees around z the instance at [0.25, 0, 0] is at [0, 0.25]")
+    SCENE.SET(host, "scale", [2, 2, 2])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 24, 39, 8, 23), "the scale of the mesh carries them too: scaled 2 the instance is at [0, 0.5] and 16 x 16 pixels")
+ENDSUB
+
+' ---- instances against child meshes ----
+
+SUB AgainstChildren()
+    DIM eye AS INTEGER = FlatEye()
+    DIM cube AS INTEGER = SCENE.CREATE("box", {"width": 0.3, "height": 0.2, "depth": 0.4})
+    DIM facing AS INTEGER = SCENE.CREATE("normal")
+    DIM plainHost AS MAP = {}
+
+    BuildPair(cube, facing, [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0, -0.5, 0, 0, 0, 0, 1, 1, 1]], plainHost, FALSE)
+    ComparePair(eye, "", "three instances that are only moved")
+
+    BuildPair(cube, facing, [[-0.5, 0.5, 0, 30, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 40, 0, 1, 1, 1], [0, -0.5, 0, 0, 0, 50, 1, 1, 1]], plainHost, FALSE)
+    ComparePair(eye, "", "instances turned around one axis each")
+
+    BuildPair(cube, facing, [[-0.5, 0.5, 0, 30, 40, 50, 1, 1, 1], [0.5, 0.5, 0, 50, 30, 40, 1, 1, 1], [0, -0.5, 0, -70, 110, 200, 1, 1, 1]], plainHost, FALSE)
+    ComparePair(eye, "", "instances turned around all three axes, the order of the rotations as that of a node")
+
+    BuildPair(cube, facing, [[-0.5, 0.5, 0, 0, 0, 0, 2, 0.5, 1], [0.5, 0.5, 0, 0, 0, 0, 0.5, 3, 0.25], [0, -0.5, 0, 0, 0, 0, 1, 1, 4]], plainHost, FALSE)
+    ComparePair(eye, "", "instances with a scale that differs along the axes")
+
+    BuildPair(cube, facing, [[-0.5, 0.5, 0.2, 30, 40, 50, 2, 0.5, 1], [0.5, 0.4, -0.3, 50, 30, 40, 0.5, 3, 1.5], [0, -0.5, 0, -70, 110, 200, 1.5, 1.5, 0.5]], plainHost, FALSE)
+    ComparePair(eye, "", "instances moved, turned and scaled at once")
+
+    DIM turned AS MAP = {"position": [0.1, -0.1, 0], "rotation": [20, 30, 40], "scale": [1.5, 0.5, 1]}
+    BuildPair(cube, facing, [[-0.4, 0.5, 0.2, 30, 40, 50, 2, 0.5, 1], [0.4, 0.4, -0.3, 50, 30, 40, 0.5, 3, 1.5], [0, -0.5, 0, 0, 0, 0, 1, 1, 1]], turned, FALSE)
+    ComparePair(eye, "", "a mesh that is itself moved, turned and scaled unevenly")
+
+    DIM mirrored AS MAP = {"scale": [-1, 1, 1]}
+    DIM matt AS INTEGER = Paint("lambert", [200, 100, 50])
+    BuildPair(cube, matt, [[-0.5, 0.5, 0, 30, 40, 50, 1, 1, 1], [0.5, 0.3, 0, 50, 30, 40, 2, 1, 1], [0, -0.5, 0, 0, 20, 0, 1, 2, 1]], mirrored, TRUE)
+    ComparePair(eye, "", "a mirrored mesh, scale [-1, 1, 1], with a lit material")
+
+    ' a perspective camera
+    DIM seer AS INTEGER = SCENE.CREATE("perspective", {"position": [0.5, 0.8, 3], "aspect": 1})
+    SCENE.SET(seer, "lookat", [0, 0, 0])
+    BuildPair(cube, facing, [[-0.5, 0.5, 0.2, 30, 40, 50, 2, 0.5, 1], [0.5, 0.4, -0.3, 50, 30, 40, 0.5, 3, 1.5], [0, -0.5, 0.5, -70, 110, 200, 1.5, 1.5, 0.5]], turned, FALSE)
+    ComparePair(seer, "", "seen by a perspective camera from the side")
+
+    ' many
+    DIM specs AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO 99
+        specs = APPEND(specs, [(i MOD 10) * 0.18 - 0.81, INT(i / 10) * 0.18 - 0.81, 0, i * 7, i * 11, i * 13, 0.3, 0.3, 0.3])
+    NEXT i
+    BuildPair(cube, facing, specs, plainHost, FALSE)
+    ComparePair(eye, "", "a hundred instances in a grid, each turned another way")
+    NumCheck(StatNum("triangles"), 1200, "a box of 12 triangles times 100 instances is 1200 in triangles")
+ENDSUB
+
+' ---- instancecolors ----
+
+SUB Tints()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM coat AS INTEGER = Paint("basic", pureWhite)
+    DIM three AS ARRAY = [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 1, 1, 1]]
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": coat, "instances": three})
+    Shot(world, eye, 64)
+    DIM untinted$ AS STRING = stPath$
+    Check(IsRgb(16, 32, pureWhite, 0) ANDALSO IsRgb(32, 32, pureWhite, 0) ANDALSO IsRgb(48, 32, pureWhite, 0), "with [] no instance is tinted: three white planes")
+
+    SCENE.SET(host, "instancecolors", [[255, 0, 0], [0, 255, 0], [128, 128, 128]])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [255, 0, 0], 1, "instancecolors: the first instance of a white material shows its colour [255, 0, 0]")
+    Rgb(32, 32, [0, 255, 0], 1, "the second instance shows [0, 255, 0]")
+    Rgb(48, 32, [128, 128, 128], 1, "the third instance shows [128, 128, 128]")
+    NumCheck(StatNum("warning_count"), 0, "colours that fit the number of instances give no warning")
+
+    SCENE.SET(coat, "color", [200, 100, 50])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [200, 0, 0], 1, "the colour of the material is multiplied with it as a part of 255: [200, 100, 50] times [255, 0, 0] is [200, 0, 0]")
+    Rgb(32, 32, [0, 100, 0], 1, "[200, 100, 50] times [0, 255, 0] is [0, 100, 0]")
+    Rgb(48, 32, [100, 50, 25], 1, "[200, 100, 50] times [128, 128, 128] is [100, 50, 25]")
+
+    SCENE.SET(host, "instancecolors", [255, 255, 255, 255, 255, 255, 255, 255, 255])
+    SCENE.SET(coat, "color", pureWhite)
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, untinted$), "[255, 255, 255] changes nothing: the picture is the one without instancecolors, byte for byte")
+
+    ' with a map
+    DIM mapFile$ AS STRING = WriteFlat$("flat.png", [200, 100, 50])
+    SCENE.SET(coat, "map", mapFile$)
+    SCENE.SET(host, "instancecolors", [])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 50], 1, "a map of one colour, [200, 100, 50], shows on every instance")
+    SCENE.SET(host, "instancecolors", [[128, 255, 0], [255, 255, 255], [0, 0, 255]])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [100, 100, 0], 1, "the colour and the map are multiplied with it: the map [200, 100, 50] times [128, 255, 0] is [100, 100, 0]")
+    Rgb(32, 32, [200, 100, 50], 1, "times [255, 255, 255] the map is as it was")
+    Rgb(48, 32, [0, 0, 50], 1, "times [0, 0, 255] only its blue is left, [0, 0, 50]")
+    SCENE.SET(coat, "color", [128, 128, 128])
+    Shot(world, eye, 64)
+    Rgb(16, 32, [50, 50, 0], 2, "color, map and instance colour together: [128, 128, 128] times [200, 100, 50] times [128, 255, 0] is [50, 50, 0]")
+    SCENE.SET(coat, "map", "")
+    SCENE.SET(coat, "color", pureWhite)
+
+    ' colours that do not fit the number of instances
+    SCENE.SET(host, "instancecolors", [[255, 0, 0], [0, 255, 0]])
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, untinted$), "instancecolors that do not fit the number of instances are left out: two colours for three instances draw the untinted picture")
+    NumCheck(StatNum("warning_count"), 1, "with a warning")
+    NumCheck(StatNum("draw_calls"), 1, "and the mesh is still drawn")
+    SCENE.SET(host, "instancecolors", [[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 9, 9]])
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, untinted$) ANDALSO StatNum("warning_count") = 1, "four colours for three instances are left out with a warning too")
+    SCENE.SET(host, "instances", [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0.5, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, [255, 0, 0], 1) ANDALSO IsRgb(32, 16, [9, 9, 9], 1) ANDALSO StatNum("warning_count") = 0, "once the mesh has four instances the four colours fit and are used, without a warning")
+
+    ' a lit material
+    world = Stage(pureBlack)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.5})
+    host = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": Paint("lambert", [200, 100, 50]), "instances": three, "instancecolors": [[255, 255, 255], [128, 128, 128], [255, 0, 255]]})
+    Shot(world, eye, 64)
+    Rgb(16, 32, [100, 50, 25], 1, "a lambert material under an ambient light of 0.5: the untinted instance shows [100, 50, 25]")
+    Rgb(32, 32, [50, 25, 13], 2, "the instance tinted [128, 128, 128] shows half of that")
+    Rgb(48, 32, [100, 0, 25], 1, "the instance tinted [255, 0, 255] shows no green")
+ENDSUB
+
+' ---- lights, fog and the debug views ----
+
+SUB LitAndFog()
+    DIM eye AS INTEGER = FlatEye()
+    DIM cube AS INTEGER = SCENE.CREATE("box", {"width": 0.3, "height": 0.2, "depth": 0.4})
+    DIM specs AS ARRAY = [[-0.5, 0.5, 0.2, 30, 40, 50, 2, 0.5, 1], [0.5, 0.4, -0.3, 50, 30, 40, 0.5, 3, 1.5], [0, -0.5, 0, -70, 110, 200, 1.5, 1.5, 0.5]]
+    DIM plainHost AS MAP = {}
+    DIM kinds AS ARRAY = ["lambert", "phong", "standard"]
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    FOR k = 0 TO 2
+        kindName$ = kinds[k]
+        BuildPair(cube, Paint(kindName$, [200, 100, 50]), specs, plainHost, TRUE)
+        ComparePair(eye, "", "a " + kindName$ + " material under an ambient and a directional light")
+    NEXT k
+    DIM gloss AS INTEGER = SCENE.CREATE("standard", {"color": [200, 200, 200], "metalness": 0.8, "roughness": 0.3})
+    BuildPair(SCENE.CREATE("sphere", {"radius": 0.2}), gloss, specs, plainHost, TRUE)
+    DIM spot AS INTEGER = AddNode(pairInst, "point", {"position": [0, 0, 2]})
+    spot = AddNode(pairTwin, "point", {"position": [0, 0, 2]})
+    ComparePair(eye, "", "spheres of a shiny standard material with a point light as well")
+
+    ' the light on a turned instance, with numbers
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 0, 5]})
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(0.5, 0.25), "material": Paint("lambert", pureWhite), "instances": [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 60, 0, 1, 1, 1]]})
+    Shot(world, eye, 64)
+    Rgb(16, 32, pureWhite, 1, "an instance that looks straight at a directional light of 1 shows the colour of its lambert material, 255")
+    Rgb(48, 32, [128, 128, 128], 2, "an instance turned 60 degrees around y gets the cosine, 0.5: its faces are lit by the direction they have after the turn, 128")
+    SCENE.SET(host, "instances", [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 60, 0, 3, 0.5, 0.25]])
+    Shot(world, eye, 64)
+    Rgb(48, 32, [128, 128, 128], 2, "an uneven scale of the instance does not change the light of its face: still 128")
+
+    ' fog
+    DIM misty AS MAP = {"background": pureBlack, "fog": "linear", "fogcolor": [255, 255, 255], "fognear": 1, "fogfar": 9}
+    world = SCENE.CREATE("scene", misty)
+    host = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": Paint("basic", [200, 0, 0]), "instances": [[-0.5, 0, 2, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, -2, 0, 0, 0, 1, 1, 1]]})
+    Shot(world, eye, 64)
+    Rgb(16, 32, [214, 64, 64], 2, "fog works on every instance by its own distance: at 3 of linear fog from 1 to 9 the red [200, 0, 0] is mixed a quarter with white")
+    Rgb(32, 32, [228, 128, 128], 2, "the instance at the distance 5 is mixed half, [228, 128, 128]")
+    Rgb(48, 32, [241, 191, 191], 2, "the instance at the distance 7 is mixed three quarters, [241, 191, 191]")
+    BuildPair(cube, Paint("lambert", [200, 100, 50]), specs, plainHost, TRUE)
+    SCENE.SET(pairInst, "fog", "exp2")
+    SCENE.SET(pairInst, "fogdensity", 0.15)
+    SCENE.SET(pairTwin, "fog", "exp2")
+    SCENE.SET(pairTwin, "fogdensity", 0.15)
+    ComparePair(eye, "", "lit boxes in exp2 fog")
+
+    ' the debug views
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        BuildPair(cube, Paint("lambert", [200, 100, 50]), specs, plainHost, TRUE)
+        ComparePair(eye, viewName$, "the debug view " + viewName$)
+    NEXT v
+
+    ' SCENE.SHEET
+    BuildPair(cube, Paint("lambert", [200, 100, 50]), [[-2, 0, 0, 0, 0, 0, 1, 1, 1], [2, 0, 0, 0, 30, 0, 1, 1, 1], [0, 3, 0, 0, 0, 0, 1, 1, 1]], plainHost, TRUE)
+    DIM sheetTwin$ AS STRING = NextShot$()
+    SCENE.SHEET(pairTwin, sheetTwin$, 32)
+    DIM sheetInst$ AS STRING = NextShot$()
+    SCENE.SHEET(pairInst, sheetInst$, 32)
+    DIM differing AS INTEGER = Unlike(sheetInst$, sheetTwin$)
+    DIM allowed AS INTEGER = INT(picW * picH / 100)
+    IF differing < 0 ORELSE differing > allowed THEN PRINT "  pixels that differ: "; differing; " of "; picW * picH
+    Check(differing >= 0 ANDALSO differing <= allowed, "the views of SCENE.SHEET take in all instances: the sheet of three instances far apart is that of three child meshes, at most 1 of 100 pixels apart")
+    SCENE.SET(pairHost, "instances", [])
+    DIM sheetOne$ AS STRING = NextShot$()
+    SCENE.SHEET(pairInst, sheetOne$, 32)
+    Check(Unlike(sheetOne$, sheetInst$) > allowed, "and differs from the sheet of the mesh without instances")
+ENDSUB
+
+' ---- shadows ----
+
+SUB Shadows()
+    ' the ground is a plane of 4 x 4 at y 0 that faces +y, seen from y 0.2
+    ' along -y with near 0.15; pixel (cx, ry) of 32 x 32 shows x = (cx + 0.5) / 16 - 1
+    DIM low AS INTEGER = SCENE.CREATE("orthographic", {"near": 0.15, "position": [0, 0.2, 0], "rotation": [-90, 0, 0]})
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM ground AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(4, 4), "material": Paint("lambert", pureWhite), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.6, "castshadow": TRUE})
+    DIM crate AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 0.4, "height": 0.4, "depth": 0.4}), "material": Paint("lambert", pureWhite), "position": [0, 0.6, 0], "instances": [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 1, 1, 1]]})
+    Shot(world, low, 32)
+    Check(IsRgb(8, 16, [204, 204, 204], 2) ANDALSO IsRgb(24, 16, [204, 204, 204], 2), "without castshadow the ground under the two instances is lit, 204")
+    SCENE.SET(crate, "castshadow", TRUE)
+    Shot(world, low, 32)
+    Rgb(8, 16, [51, 51, 51], 2, "castshadow works on every instance: the ground under the first instance, at x -0.5, has only the ambient light, 51")
+    Rgb(24, 16, [51, 51, 51], 2, "the ground under the second instance, at x 0.5, is 51 as well")
+    Rgb(16, 16, [204, 204, 204], 2, "under the place of the mesh itself, where no instance is, the ground is lit, 204")
+    Rgb(8, 4, [204, 204, 204], 2, "beside the instances the ground is lit, 204")
+    Check(StatNum("shadow_maps") = 1 ANDALSO StatNum("shadow_calls") >= 1, "the instances are drawn into the shadow map")
+    SCENE.SET(crate, "instances", [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 2, 1, 1]])
+    Shot(world, low, 32)
+    Check(IsRgb(19, 16, [51, 51, 51], 2) ANDALSO IsRgb(28, 16, [51, 51, 51], 2) ANDALSO IsRgb(14, 16, [204, 204, 204], 2), "the shadow follows the scale of the instance: twice as wide under the second, as before under the first")
+
+    ' a ground of two instances that receive
+    world = Stage(bgTint)
+    ground = AddNode(world, "mesh", {"geometry": Tile(0.75, 1.5), "material": Paint("lambert", pureWhite), "rotation": [-90, 0, 0], "instances": [[-0.5, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0, 0, 0, 0, 0, 1, 1, 1]]})
+    fill = AddNode(world, "ambient", {"intensity": 0.2})
+    sun = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.6, "castshadow": TRUE})
+    DIM bar AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 1.6, "height": 0.2, "depth": 0.4}), "material": Paint("basic", pureWhite), "position": [0, 0.6, 0], "castshadow": TRUE})
+    Shot(world, low, 32)
+    Check(IsRgb(8, 16, [204, 204, 204], 2) ANDALSO IsRgb(24, 16, [204, 204, 204], 2), "without receiveshadow both ground instances are lit under the bar, 204")
+    SCENE.SET(ground, "receiveshadow", TRUE)
+    Shot(world, low, 32)
+    Rgb(8, 16, [51, 51, 51], 2, "receiveshadow works on every instance: the first ground instance is in the bar's shadow, 51")
+    Rgb(24, 16, [51, 51, 51], 2, "the second ground instance is in it as well, 51")
+    Check(IsRgb(8, 6, [204, 204, 204], 2) ANDALSO IsRgb(24, 26, [204, 204, 204], 2), "beside the shadow both instances are lit, 204")
+    Rgb(16, 16, bgTint, 2, "between the two instances there is no ground: the background")
+ENDSUB
+
+' ---- outside the picture ----
+
+SUB Culling()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": Paint("basic", pureWhite), "position": [10, 0, 0]})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 0, "a mesh without instances at [10, 0, 0] is outside the picture: culled 1")
+    SCENE.SET(host, "instances", [-10, 0, 0, 0, 0, 0, 1, 1, 1])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 28, 35, 28, 35), "the origin of the mesh off the picture, its instance on it: the instance is drawn in the middle")
+    Check(StatNum("culled") = 0 ANDALSO StatNum("draw_calls") = 1, "and the mesh counts as drawn, not as culled")
+
+    SCENE.SET(host, "position", [0, 0, 0])
+    SCENE.SET(host, "instances", [10, 0, 0, 0, 0, 0, 1, 1, 1])
+    Shot(world, eye, 64)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 0 ANDALSO StatNum("triangles") = 0, "the mesh is left out as outside the picture when a sphere around all its instances is: the mesh in the middle with its one instance at [10, 0, 0] is culled")
+    SCENE.SET(host, "frustumculled", FALSE)
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 0 ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 2, "with frustumculled FALSE the check is off: the mesh is drawn, culled 0")
+    SCENE.SET(host, "frustumculled", TRUE)
+
+    SCENE.SET(host, "instances", [[10, 0, 0, 0, 0, 0, 1, 1, 1], [-10, 0, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("culled") = 0 ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 4, "a single instance is not culled: two instances off the picture to both sides have a sphere that takes in the picture, so the mesh is drawn with both, 4 triangles")
+    SCENE.SET(host, "instances", [[10, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 44, 51, 12, 19) ANDALSO StatNum("triangles") = 4, "one instance on the picture and one far off it: the one on it shows, and both count in triangles")
+    SCENE.SET(host, "instances", [[10, 0, 0, 0, 0, 0, 1, 1, 1], [12, 3, 0, 0, 0, 0, 1, 1, 1], [11, -3, 0, 0, 0, 0, 5, 5, 5]])
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 0, "three instances that all lie far to the right: culled")
+    SCENE.SET(host, "instances", [[0, 0, 10, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1, "an instance behind the camera, nearer than near: culled")
+ENDSUB
+
+' ---- written anew, shared geometries, back to [] ----
+
+SUB Rewritten()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM shape AS INTEGER = Tile(0.25, 0.25)
+    DIM host AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", pureWhite)})
+    Shot(world, eye, 64)
+    DIM bare$ AS STRING = stPath$
+    DIM setA AS ARRAY = [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0, -0.5, 0, 0, 0, 0, 1, 1, 1]]
+    SCENE.SET(host, "instances", setA)
+    Shot(world, eye, 64)
+    DIM firstA$ AS STRING = stPath$
+    Check(IsRgb(16, 16, pureWhite, 0) ANDALSO IsRgb(48, 16, pureWhite, 0) ANDALSO IsRgb(32, 48, pureWhite, 0), "three instances are drawn at their places")
+    SCENE.SET(host, "instances", [[0.5, -0.5, 0, 0, 0, 0, 1, 1, 1]])
+    Shot(world, eye, 64)
+    Check(IsBlock(pureBlack, 44, 51, 44, 51) ANDALSO StatNum("triangles") = 2, "both arrays can be written anew: after a drawing with three instances, one instance draws one plane, at its place")
+    DIM five AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO 4
+        five = APPEND(five, [i * 0.375 - 0.75, 0, 0, 0, 0, 0, 1, 1, 1])
+    NEXT i
+    SCENE.SET(host, "instances", five)
+    Shot(world, eye, 64)
+    LitBox(pureBlack)
+    Check(boxCount = 320 ANDALSO StatNum("triangles") = 10 ANDALSO boxLeft = 4 ANDALSO boxRight = 59, "then five instances draw five planes in a row: 320 pixels, 10 triangles")
+    SCENE.SET(host, "instances", setA)
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, firstA$), "the first three written again give the first picture again, byte for byte")
+
+    ' a drawing for each frame
+    DIM good AS INTEGER = 0
+    DIM x AS DOUBLE
+    FOR i = 0 TO 7
+        x = i * 0.125 - 0.5
+        SCENE.SET(host, "instances", [x, 0, 0, 0, 0, 0, 1, 1, 1])
+        SCENE.SET(host, "instancecolors", [i * 30, 255 - i * 30, 100])
+        Shot(world, eye, 64)
+        IF IsBlock(pureBlack, 12 + i * 4, 19 + i * 4, 28, 35) ANDALSO IsRgb(16 + i * 4, 32, [i * 30, 255 - i * 30, 100], 1) THEN good = good + 1
+    NEXT i
+    NumCheck(good, 8, "written anew for each of eight drawings, the instance is each time where the array puts it, in the colour of that drawing")
+    SCENE.SET(host, "instancecolors", [])
+
+    ' back to []
+    SCENE.SET(host, "instances", [])
+    Shot(world, eye, 64)
+    Check(SameBytes(stPath$, bare$) ANDALSO StatNum("triangles") = 2 ANDALSO StatNum("draw_calls") = 1, "back at [] the mesh draws its geometry once again: the picture from before the instances, byte for byte")
+
+    ' a geometry shared by an instanced and a plain mesh, in both orders of the tree
+    DIM order AS INTEGER
+    DIM plainMesh AS INTEGER
+    DIM instMesh AS INTEGER
+    DIM okBoth AS BOOLEAN
+    FOR order = 0 TO 1
+        world = Stage(pureBlack)
+        IF order = 0 THEN
+            instMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [255, 0, 0])})
+            plainMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [0, 0, 255])})
+        ELSE
+            plainMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [0, 0, 255])})
+            instMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [255, 0, 0])})
+        ENDIF
+        SCENE.SET(instMesh, "instances", [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1]])
+        SCENE.SET(plainMesh, "position", [0, -0.5, 0])
+        Shot(world, eye, 64)
+        LitBox(pureBlack)
+        okBoth = IsRgb(16, 16, [255, 0, 0], 0) ANDALSO IsRgb(48, 16, [255, 0, 0], 0) ANDALSO IsRgb(32, 48, [0, 0, 255], 0) ANDALSO IsRgb(32, 32, pureBlack, 0) ANDALSO IsRgb(16, 48, pureBlack, 0) ANDALSO IsRgb(48, 48, pureBlack, 0)
+        Check(okBoth ANDALSO boxCount = 192, "a geometry shared by an instanced and a plain mesh, the " + IIF(order = 0, "instanced", "plain") + " one first in the tree: two red instances and one blue plane, each at its place and nothing else")
+        Check(StatNum("draw_calls") = 2 ANDALSO StatNum("triangles") = 6, "that drawing has 2 draw calls and 6 triangles")
+        SCENE.SET(instMesh, "instances", [])
+        Shot(world, eye, 64)
+        LitBox(pureBlack)
+        Check(boxCount = 128 ANDALSO IsRgb(32, 32, [255, 0, 0], 0) ANDALSO IsRgb(32, 48, [0, 0, 255], 0), "and with the instances taken away both meshes draw the geometry once")
+    NEXT order
+
+    ' two instanced meshes on one geometry
+    world = Stage(pureBlack)
+    instMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [255, 0, 0]), "instances": [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 1, 1, 1]]})
+    plainMesh = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", [0, 0, 255]), "instances": [[0, -0.5, 0, 0, 0, 0, 2, 1, 1]]})
+    Shot(world, eye, 64)
+    LitBox(pureBlack)
+    Check(boxCount = 256 ANDALSO IsRgb(16, 16, [255, 0, 0], 0) ANDALSO IsRgb(48, 16, [255, 0, 0], 0) ANDALSO IsRgb(26, 48, [0, 0, 255], 0) ANDALSO IsRgb(38, 48, [0, 0, 255], 0), "two instanced meshes on one geometry keep their own instances: two red planes and one blue plane twice as wide")
+
+    ' see-through: the instances are drawn in the order of the array
+    world = Stage(pureBlack)
+    host = AddNode(world, "mesh", {"geometry": Tile(0.5, 0.5), "material": SCENE.CREATE("basic", {"transparent": TRUE, "opacity": 0.5})})
+    SCENE.SET(host, "instances", [[-0.125, 0, -0.5, 0, 0, 0, 1, 1, 1], [0.125, 0, 0.5, 0, 0, 0, 1, 1, 1]])
+    SCENE.SET(host, "instancecolors", [[255, 0, 0], [0, 0, 255]])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [64, 0, 128], 2, "a see-through mesh draws its instances in the order of the array: the far red one first, the near blue one over it, [64, 0, 128] where they overlap")
+    Check(IsRgb(22, 32, [128, 0, 0], 2) ANDALSO IsRgb(42, 32, [0, 0, 128], 2), "and each alone is half its colour over black")
+    SCENE.SET(host, "instances", [[0.125, 0, 0.5, 0, 0, 0, 1, 1, 1], [-0.125, 0, -0.5, 0, 0, 0, 1, 1, 1]])
+    SCENE.SET(host, "instancecolors", [[0, 0, 255], [255, 0, 0]])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [128, 0, 64], 2, "with the near blue one first in the array the far red one is drawn over it: [128, 0, 64]")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD, SCENE.CLONE and SCENE.DUMP ----
+
+FUNC KeptAll(top AS INTEGER, wantPlaces AS ARRAY, wantTints AS ARRAY) AS BOOLEAN
+    DIM host AS INTEGER = FindIn(top, "host")
+    DIM bare AS INTEGER = FindIn(top, "bare")
+    IF host = 0 ORELSE bare = 0 THEN RETURN FALSE
+    DIM ok AS BOOLEAN = PropIs(host, "instances", wantPlaces)
+    ok = PropIs(host, "instancecolors", wantTints) ANDALSO ok
+    ok = LEN(GetArr(bare, "instances")) = 0 ANDALSO LEN(GetArr(bare, "instancecolors")) = 0 ANDALSO ok
+    RETURN ok
+ENDFUNC
+
+FUNC BoundsOf(node AS INTEGER) AS ARRAY
+    DIM tree AS MAP = SCENE.DUMP(node)
+    DIM box AS ARRAY = tree{"bounds"}
+    RETURN box
+ENDFUNC
+
+SUB Kept()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM specs AS ARRAY = [[-0.5, 0.5, 0.25, 30, 40, 50, 2, 0.5, 1], [0.5, 0.25, -0.25, 50, 30, 40, 0.5, 3, 1.5], [0, -0.5, 0, 0, 0, 0, 1, 1, 1]]
+    DIM tints AS ARRAY = [[255, 0, 0], [0, 255, 0], [64, 128, 255]]
+    DIM wantPlaces AS ARRAY = Flattened(specs)
+    DIM wantTints AS ARRAY = Flattened(tints)
+    DIM cube AS INTEGER = SCENE.CREATE("box", {"width": 0.3, "height": 0.2, "depth": 0.4})
+    DIM host AS INTEGER = AddNode(world, "mesh", {"name": "host", "geometry": cube, "material": Paint("lambert", [200, 200, 200]), "instances": specs, "instancecolors": tints})
+    DIM bare AS INTEGER = AddNode(world, "mesh", {"name": "bare", "geometry": cube, "material": Paint("lambert", [200, 200, 200]), "position": [-0.5, -0.5, 0]})
+    AddLamps(world)
+    Check(KeptAll(world, wantPlaces, wantTints), "the scene of these checks reads back the instances and colours it was made with")
+    Shot(world, eye, 64)
+    DIM first$ AS STRING = stPath$
+    LitBox(bgTint)
+    Check(boxCount > 100 ANDALSO StatNum("triangles") = 48 ANDALSO StatNum("warning_count") = 0, "and draws three instances and a plain box: 48 triangles, no warning")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(world))
+    Check(twin <> world ANDALSO KeptAll(twin, wantPlaces, wantTints), "SCENE.CLONE copies instances and instancecolors")
+    Shot(twin, eye, 64)
+    Check(SameBytes(stPath$, first$), "the copy draws the same picture, byte for byte")
+    DIM twinHost AS INTEGER = FindIn(twin, "host")
+    SCENE.SET(twinHost, "instances", [])
+    Check(PropIs(host, "instances", wantPlaces), "writing the instances of the copy leaves the original as it was")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(world, path$)
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> world ANDALSO KeptAll(again, wantPlaces, wantTints), "both arrays are saved by SCENE.SAVE: SCENE.LOAD of the prefab makes the mesh with them again")
+    Shot(again, eye, 64)
+    Check(SameBytes(stPath$, first$), "the tree loaded from the prefab draws the same picture, byte for byte")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(world, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    Check(fromModel <> world ANDALSO KeptAll(fromModel, wantPlaces, wantTints), "also into a glTF file: the tree loaded from a .glb has both arrays")
+    Shot(fromModel, eye, 64)
+    DIM differing AS INTEGER = Unlike(stPath$, first$)
+    IF differing < 0 ORELSE differing > 41 THEN PRINT "  pixels that differ: "; differing
+    Check(differing >= 0 ANDALSO differing <= 41, "the tree loaded from the .glb draws the same picture, at most 1 of 100 pixels apart")
+
+    DIM text$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(world, text$)
+    madeFiles = APPEND(madeFiles, "tmp/instances_tree.bin")
+    DIM fromText AS INTEGER = CINT(SCENE.LOAD(text$))
+    Check(fromText <> world ANDALSO KeptAll(fromText, wantPlaces, wantTints), "and the tree loaded from a .gltf has them too")
+
+    ' "bounds" of SCENE.DUMP
+    world = Stage(pureBlack)
+    host = AddNode(world, "mesh", {"geometry": Tile(0.25, 0.25), "material": Paint("basic", pureWhite)})
+    Check(SameList(BoundsOf(world), [-0.125, -0.125, 0, 0.125, 0.125, 0]), "bounds of SCENE.DUMP for a plane of 0.25 without instances is the box around it")
+    SCENE.SET(host, "instances", [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [0.5, -0.5, 0.25, 0, 0, 0, 1, 1, 1]])
+    Check(SameList(BoundsOf(world), [-0.625, -0.625, 0, 0.625, 0.625, 0.25]), "bounds of SCENE.DUMP take in all instances: from [-0.625, -0.625, 0] to [0.625, 0.625, 0.25] for two instances")
+    Check(SameList(BoundsOf(host), [-0.625, -0.625, 0, 0.625, 0.625, 0.25]), "the bounds of the mesh itself are the same")
+    SCENE.SET(host, "instances", [[2, 0, 0, 0, 0, 0, 4, 2, 1]])
+    Check(SameList(BoundsOf(world), [1.5, -0.25, 0, 2.5, 0.25, 0]), "the scale of an instance counts: one instance at [2, 0, 0] scaled [4, 2, 1] is 1 wide and 0.5 high")
+    SCENE.SET(host, "instances", [[2, 0, 0, 0, 0, 90, 4, 2, 1]])
+    Check(SameList(BoundsOf(world), [1.75, -0.5, 0, 2.25, 0.5, 0]), "and its rotation: turned 90 degrees around z it is 0.5 wide and 1 high")
+    SCENE.SET(host, "position", [0, 1, 0])
+    SCENE.SET(host, "scale", [2, 2, 2])
+    SCENE.SET(host, "instances", [[1, 0, 0, 0, 0, 0, 1, 1, 1]])
+    Check(SameList(BoundsOf(world), [1.75, 0.75, 0, 2.25, 1.25, 0]), "in the space of the mesh: a mesh at [0, 1, 0] scaled 2 with an instance at [1, 0, 0] has bounds around [2, 1, 0], 0.5 wide and high")
+    SCENE.SET(host, "instances", [])
+    Check(SameList(BoundsOf(world), [-0.25, 0.75, 0, 0.25, 1.25, 0]), "back at [] the bounds are those of the one drawing")
+ENDSUB
+
+' ---- the limit of triangles ----
+
+SUB TooMuch()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 512, "heightsegments": 512})
+    DIM host AS INTEGER = AddNode(world, "mesh", {"name": "heavy", "geometry": ball, "material": Paint("basic", pureWhite)})
+    Shot(world, eye, 32)
+    DIM once AS DOUBLE = StatNum("triangles")
+    Check(once > 100000 ANDALSO IsRgb(16, 16, pureWhite, 0), "a sphere of 512 x 512 fields is drawn once, with more than 100000 triangles")
+    DIM n AS INTEGER = CINT(INT(50000000 / once)) + 1
+    DIM specs AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        specs = APPEND(specs, [0, 0, 0, 0, 0, 0, 1, 1, 1])
+    NEXT i
+    SCENE.SET(host, "instances", [[0, 0, 0, 0, 0, 0, 1, 1, 1], [0.5, 0.5, 0, 0, 0, 0, 0.5, 0.5, 0.5]])
+    Shot(world, eye, 32)
+    Check(StatNum("triangles") = 2 * once ANDALSO StatNum("warning_count") = 0, "two instances of it are drawn: twice its triangles, no warning")
+    SCENE.SET(host, "instances", specs)
+    Shot(world, eye, 32)
+    LitBox(pureBlack)
+    IF NOT (boxCount = 0 ANDALSO StatNum("draw_calls") = 0) THEN PRINT "  instances: "; n; ", lit pixels: "; boxCount; ", triangles: "; StatNum("triangles")
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0 ANDALSO StatNum("triangles") = 0, "a mesh whose triangles times its instances are more than 50000000 is not drawn: the first number of instances over the limit leaves the picture empty")
+    IF StatNum("warning_count") <> 1 THEN PRINT "  warnings: "; Warnings$()
+    NumCheck(StatNum("warning_count"), 1, "with a warning")
+    SCENE.SET(host, "instances", [])
+    Shot(world, eye, 32)
+    Check(StatNum("triangles") = once ANDALSO StatNum("warning_count") = 0, "back at [] it is drawn once again, without a warning")
+ENDSUB
+
+' ---- a body of the physics ----
+
+SUB Bodies()
+    PHYSICS.CLEAR()
+    DIM cube AS INTEGER = SCENE.CREATE("box", {"width": 1, "height": 1, "depth": 1})
+    DIM bare AS INTEGER = SCENE.CREATE("mesh", {"geometry": cube})
+    DIM bareMass AS DOUBLE = CDBL(PHYSICS.GET(PHYSICS.BODY(bare), "mass"))
+    DIM host AS INTEGER = SCENE.CREATE("mesh", {"geometry": cube, "instances": [[5, 0, 0, 0, 0, 0, 3, 3, 3], [-5, 0, 0, 0, 0, 0, 2, 2, 2]]})
+    DIM hostMass AS DOUBLE = CDBL(PHYSICS.GET(PHYSICS.BODY(host), "mass"))
+    IF hostMass <> bareMass THEN PRINT "  mass "; hostMass; " against "; bareMass
+    Check(bareMass > 0 ANDALSO hostMass = bareMass, "a PHYSICS.BODY of the mesh is sized from its geometry, not from its instances: the mass of a box with two large instances far apart is that of the box without")
+    PHYSICS.CLEAR()
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Places()
+    CATCH
+        Broke("The part on where an instance is drawn", ERRMSG$)
+    ENDTRY
+    TRY
+        AgainstChildren()
+    CATCH
+        Broke("The part on instances against child meshes", ERRMSG$)
+    ENDTRY
+    TRY
+        Tints()
+    CATCH
+        Broke("The part on instancecolors", ERRMSG$)
+    ENDTRY
+    TRY
+        LitAndFog()
+    CATCH
+        Broke("The part on lights, fog and the debug views", ERRMSG$)
+    ENDTRY
+    TRY
+        Shadows()
+    CATCH
+        Broke("The part on shadows", ERRMSG$)
+    ENDTRY
+    TRY
+        Culling()
+    CATCH
+        Broke("The part on culling", ERRMSG$)
+    ENDTRY
+    TRY
+        Rewritten()
+    CATCH
+        Broke("The part on arrays written anew and shared geometries", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SAVE, LOAD, CLONE and DUMP", ERRMSG$)
+    ENDTRY
+    TRY
+        TooMuch()
+    CATCH
+        Broke("The part on the limit of triangles", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, read-back and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Bodies()
+    CATCH
+        Broke("The part on a body of the physics", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "instances need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

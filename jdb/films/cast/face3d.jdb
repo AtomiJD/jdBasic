@@ -1,0 +1,732 @@
+' face3d.jdb - a head as one connected mesh, made from numbers.
+'
+' The head is a grid of longitudes and latitudes laid over a soft shape of
+' melted balls. Each eye and the mouth is a slit along one latitude: the
+' vertices on it exist twice, once for the skin above and once for the skin
+' below. A slit is opened by sliding the skin on the surface away from it,
+' so an expression is nothing but the numbers that say how far the upper
+' and the lower edge of each slit stand from its line. The base shape and
+' every morph target come from the same function with other numbers.
+'
+'   DIM head AS MAP = FACE3D.BUILD(FACE3D.CHIBI())
+'   head{"positions"}, {"normals"}, {"uvs"}, {"indices"}, {"outlineweights"}
+'   head{"targets"}{"blink"}     the differences of the positions for a target
+'   head{"inner"}                the shell seen through the openings
+'
+' Angles are radians: lon 0 is the front, positive to the figure's left
+' (+x); lat 0 is the level of the centre, positive upward.
+
+EXPORT MODULE FACE3D
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM watched AS BOOLEAN = FALSE
+DIM watcher AS VARIANT = 0
+
+' Names a SUB with one integer parameter that BUILD calls between its steps,
+' so a program can draw while a head is made.
+EXPORT SUB WATCH(fn AS VARIANT)
+    watcher = fn
+    watched = TRUE
+ENDSUB
+
+' The numbers of a small head with large eyes.
+EXPORT FUNC CHIBI() AS MAP
+    DIM p AS MAP = {}
+    p{"balls"} = [[0, 0.2, 0, 0.196, 0.185, 0.186], [0, 0.11, 0.04, 0.155, 0.1, 0.14], [0, 0.05, 0.07, 0.075, 0.06, 0.075], [0, 0.098, 0.183, 0.014, 0.013, 0.016]]
+    p{"sharp"} = 2.8
+    p{"center"} = [0, 0.17, 0]
+    p{"columns"} = 144
+    p{"rows"} = 120
+    p{"eye_lon"} = [0.08, 0.63]
+    p{"eye_lat"} = -0.1
+    p{"eye_up"} = 0.38
+    p{"eye_down"} = 0.2
+    p{"eye_tilt"} = 0.06
+    p{"iris_at"} = [0.34, 0.0]
+    p{"iris_size"} = [0.2, 0.27]
+    p{"iris_color"} = [60, 215, 110]
+    p{"mouth_lon"} = 0.16
+    p{"mouth_lat"} = -0.62
+    p{"rim"} = 0.012
+    RETURN p
+ENDFUNC
+
+' The head of a grown figure: a longer face with a narrow jaw and a small
+' chin, eyes less tall and a little slanted.
+EXPORT FUNC ADULT() AS MAP
+    DIM p AS MAP = CHIBI()
+    p{"balls"} = [[0, 0.2, 0, 0.192, 0.185, 0.186], [0, 0.108, 0.04, 0.146, 0.104, 0.136], [0, 0.045, 0.068, 0.07, 0.062, 0.072], [0, 0.1, 0.176, 0.017, 0.02, 0.026]]
+    p{"eye_lon"} = [0.09, 0.62]
+    p{"eye_up"} = 0.35
+    p{"eye_down"} = 0.17
+    p{"eye_tilt"} = 0.11
+    p{"iris_at"} = [0.355, 0.0]
+    p{"iris_size"} = [0.19, 0.245]
+    p{"mouth_lon"} = 0.14
+    p{"mouth_lat"} = -0.64
+    RETURN p
+ENDFUNC
+
+' The state of the face at rest: eyes open, mouth shut in a small smile.
+' "eye_open" 1 is the open eye of the head, 0 shut on the lower lid;
+' "eye_arc" lifts both lids into the bow of a happy shut eye;
+' "mouth_open" parts the lips, "mouth_bend" lifts the corners (negative:
+' lowers them), "mouth_wide" 1 is the full width, less gathers the mouth.
+EXPORT FUNC REST() AS MAP
+    RETURN {"eye_open_l": 1, "eye_open_r": 1, "eye_arc_l": 0, "eye_arc_r": 0, "mouth_open": 0, "mouth_bend": 0.25, "mouth_wide": 1, "mouth_cat": 0, "brow_l": 0, "brow_r": 0, "brow_angry": 0, "brow_sad": 0}
+ENDFUNC
+
+DIM balls AS ARRAY = []
+DIM sharp AS DOUBLE = 2.8
+DIM hub AS ARRAY = [0, 0, 0]
+DIM lon AS ARRAY = []
+DIM lat AS ARRAY = []
+DIM rim_flag AS ARRAY = []
+DIM eye_x_l AS ARRAY = []
+DIM eye_x_r AS ARRAY = []
+DIM eye_far AS ARRAY = []
+DIM eye_side AS ARRAY = []
+DIM mouth_x AS ARRAY = []
+DIM mouth_far AS ARRAY = []
+DIM mouth_side AS ARRAY = []
+DIM prm AS MAP = {}
+DIM rest_r AS ARRAY = []
+DIM lat_add AS ARRAY = []
+DIM r_scale AS ARRAY = []
+DIM no_lift AS ARRAY = []
+DIM brow_x AS ARRAY = []
+DIM grid_lon AS ARRAY = []
+DIM grid_lat AS ARRAY = []
+DIM grid_size AS ARRAY = [0, 0]
+
+
+' The field of the melted balls at the distance t along each direction, and
+' its slope along the direction: [field, slope].
+FUNC Field(dx AS ARRAY, dy AS ARRAY, dz AS ARRAY, t AS ARRAY) AS ARRAY
+    DIM total AS ARRAY = t * 0
+    DIM slope AS ARRAY = t * 0
+    DIM b AS INTEGER = 0
+    FOR b = 0 TO LEN(balls) - 1
+        DIM one AS ARRAY = balls[b]
+        DIM ax AS ARRAY = (dx * t + (hub[0] - one[0])) / one[3]
+        DIM ay AS ARRAY = (dy * t + (hub[1] - one[1])) / one[4]
+        DIM az AS ARRAY = (dz * t + (hub[2] - one[2])) / one[5]
+        DIM part AS ARRAY = EXP((1 - (ax * ax + ay * ay + az * az)) * sharp)
+        total = total + part
+        slope = slope - part * (ax * dx / one[3] + ay * dy / one[4] + az * dz / one[5]) * (2 * sharp)
+    NEXT b
+    RETURN [total, slope]
+ENDFUNC
+
+' How far the surface is from the centre along each direction. Without a
+' start it is searched by halving; from a start close by, three steps along
+' the slope are enough.
+FUNC Reach(dx AS ARRAY, dy AS ARRAY, dz AS ARRAY, start AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(dx)
+    DIM pass AS INTEGER = 0
+    DIM both AS ARRAY = []
+    IF LEN(start) = n THEN
+        DIM t AS ARRAY = start + 0
+        FOR pass = 1 TO 3
+            both = Field(dx, dy, dz, t)
+            t = t - CLAMP((both[0] - 1) / both[1], -0.02, 0.02)
+        NEXT pass
+        RETURN t
+    ENDIF
+    DIM near AS ARRAY = ZEROS([n]) + 0.03
+    DIM far AS ARRAY = ZEROS([n]) + 0.4
+    FOR pass = 1 TO 17
+        DIM half AS ARRAY = (near + far) / 2
+        both = Field(dx, dy, dz, half)
+        DIM inside AS ARRAY = both[0] >= 1
+        near = IIF(inside, half, near)
+        far = IIF(inside, far, half)
+    NEXT pass
+    RETURN (near + far) / 2
+ENDFUNC
+
+' The share of an edge's offset the skin at a distance from the slit takes.
+FUNC Follow(far AS ARRAY, edge AS ARRAY) AS ARRAY
+    DIM span AS ARRAY = ABS(edge) * 3 + 0.0001
+    DIM s AS ARRAY = CLAMP(far / span, 0, 1)
+    RETURN edge * (1 - s) * (1 - s)
+ENDFUNC
+
+' The outline of a lid along the slit: 0 at both corners, 1 near the middle,
+' leaning to the outer corner by lean.
+FUNC Lid(x AS ARRAY, lean AS DOUBLE, round_share AS DOUBLE) AS ARRAY
+    DIM u AS ARRAY = CLAMP(x, 0, 1)
+    DIM arch AS ARRAY = (4 * u * (1 - u)) ^ round_share
+    RETURN arch * (1 + lean * (u - 0.5))
+ENDFUNC
+
+' The lift of the skin around one eye for a state of its lids.
+FUNC EyeLift(x AS ARRAY, open_share AS DOUBLE, arc AS DOUBLE) AS ARRAY
+    DIM up_edge AS ARRAY = Lid(x, 0.35, 0.42) * prm{"eye_up"} * open_share
+    DIM down_edge AS ARRAY = Lid(x, 0.3, 0.5) * (0 - prm{"eye_down"})
+    DIM bow AS ARRAY = Lid(x, 0, 0.9) * prm{"eye_up"} * 0.34
+    ' A shut eye lies on the lower lid; the bow of joy lifts both lids.
+    DIM shut AS DOUBLE = CLAMP(1 - open_share, 0, 1)
+    DIM top AS ARRAY = up_edge + (down_edge * (1 - arc) + bow) * shut
+    DIM bottom AS ARRAY = down_edge * (1 - arc * shut) + bow * shut
+    DIM inside AS ARRAY = (x > 0) * (x < 1)
+    RETURN IIF(eye_side > 0, Follow(eye_far, top), Follow(eye_far, bottom)) * inside
+ENDFUNC
+
+' The positions of all vertices for a state of the face, x y z in a row.
+FUNC Shape(state AS MAP) AS ARRAY
+    DIM lift AS ARRAY = EyeLift(eye_x_l, state{"eye_open_l"}, state{"eye_arc_l"}) + EyeLift(eye_x_r, state{"eye_open_r"}, state{"eye_arc_r"})
+    ' The mouth: its line bends, its lips part, and it gathers to the middle.
+    DIM wide AS DOUBLE = state{"mouth_wide"}
+    DIM mx AS ARRAY = (mouth_x - 0.5) / wide + 0.5
+    DIM in_mouth AS ARRAY = (mouth_x > 0) * (mouth_x < 1)
+    DIM along AS ARRAY = CLAMP(mouth_x, 0, 1) * 2 - 1
+    DIM bend AS ARRAY = (along * along - 0.35) * state{"mouth_bend"} * 0.09
+    DIM cat AS ARRAY = (0 - COS(along * TWO_PI)) * (1 - along * along) * state{"mouth_cat"} * 0.03
+    DIM part AS ARRAY = Lid(mx, 0, 0.6) * state{"mouth_open"}
+    DIM lip_up AS ARRAY = bend + cat + part * 0.07
+    DIM lip_down AS ARRAY = bend + cat - part * 0.2
+    lift = lift + IIF(mouth_side > 0, Follow(mouth_far, lip_up), Follow(mouth_far, lip_down)) * in_mouth
+    DIM brow_move AS ARRAY = IIF(lon > 0, state{"brow_l"}, state{"brow_r"}) * 0.06 + (brow_x * 0.1 - 0.07) * state{"brow_angry"} + (0.06 - brow_x * 0.08) * state{"brow_sad"}
+    DIM at_lat AS ARRAY = lat + lift * (1 - no_lift) + lat_add + brow_move * no_lift
+    DIM dx AS ARRAY = COS(at_lat) * SIN(lon)
+    DIM dy AS ARRAY = SIN(at_lat)
+    DIM dz AS ARRAY = COS(at_lat) * COS(lon)
+    DIM r AS ARRAY = Reach(dx, dy, dz, rest_r) * r_scale
+    RETURN FLATTEN(TRANSPOSE(STACK(0, dx * r + hub[0], dy * r + hub[1], dz * r + hub[2])))
+ENDFUNC
+
+' Appends a copy of vertex v to the working lists and answers its number.
+DIM w_lon AS ARRAY = []
+DIM w_lat AS ARRAY = []
+DIM w_src AS ARRAY = []
+DIM w_n AS INTEGER = 0
+DIM w_kind AS ARRAY = []
+DIM w_set AS ARRAY = []
+FUNC Twin(v AS INTEGER) AS INTEGER
+    w_src[w_n] = v
+    w_n = w_n + 1
+    RETURN w_n - 1
+ENDFUNC
+
+EXPORT FUNC BUILD(params AS MAP) AS MAP
+    prm = params
+    balls = params{"balls"}
+    sharp = params{"sharp"}
+    hub = params{"center"}
+    DIM nu AS INTEGER = params{"columns"}
+    DIM nv AS INTEGER = params{"rows"}
+    DIM cols AS INTEGER = nu + 1
+    DIM n_grid AS INTEGER = cols * (nv + 1)
+    ' Columns stand closer in the face than at the back of the head.
+    DIM s AS ARRAY = IOTA(cols, 0) / nu * 2 - 1
+    DIM col_lon AS ARRAY = (s * 0.5 + s * s * s * 0.5) * MATH.PI
+    DIM row_lat AS ARRAY = MATH.PI / 2 - IOTA(nv + 1, 0) / nv * MATH.PI
+    grid_lon = col_lon
+    grid_lat = row_lat
+    grid_size = [nu, nv]
+    ' The row and the columns of each slit, taken from the grid lines nearest.
+    DIM eye_row AS INTEGER = CINT((MATH.PI / 2 - params{"eye_lat"}) / MATH.PI * nv)
+    DIM mouth_row AS INTEGER = CINT((MATH.PI / 2 - params{"mouth_lat"}) / MATH.PI * nv)
+    DIM eye_span AS ARRAY = params{"eye_lon"}
+    DIM c_in AS INTEGER = 0
+    DIM c_out AS INTEGER = 0
+    DIM c_mouth AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR i = nu / 2 TO nu
+        IF col_lon[i] <= eye_span[0] THEN c_in = i
+        IF col_lon[i] <= eye_span[1] THEN c_out = i
+        IF col_lon[i] <= params{"mouth_lon"} THEN c_mouth = i
+    NEXT i
+    DIM half AS INTEGER = nu / 2
+    ' Slits as [row, first column, last column]: left eye (+x), right eye, mouth.
+    DIM slits AS ARRAY = [[eye_row, c_in, c_out], [eye_row, nu - c_out, nu - c_in], [mouth_row, nu - c_mouth, c_mouth]]
+
+    DIM idx AS ARRAY = IOTA(n_grid, 0)
+    DIM g_col AS ARRAY = idx MOD cols
+    DIM g_row AS ARRAY = INT(idx / cols)
+    ' Room for the twins of the slit vertices behind the grid.
+    DIM n_most AS INTEGER = n_grid + 24 * cols
+    w_src = ZEROS([n_most])
+    w_n = n_grid
+    w_kind = ZEROS([n_most])
+    w_set = ZEROS([n_most])
+    w_lon = ZEROS([n_most])
+    w_lat = ZEROS([n_most])
+    DIM lower_of AS ARRAY = IOTA(n_grid, 0)
+    DIM is_lower AS ARRAY = ZEROS([n_most])
+    DIM is_rim AS ARRAY = ZEROS([n_most])
+    DIM rim_up AS ARRAY = ZEROS([3 * cols])
+    DIM rim_down AS ARRAY = ZEROS([3 * cols])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM slit AS ARRAY = slits[k]
+        FOR i = slit[1] TO slit[2]
+            DIM v AS INTEGER = slit[0] * cols + i
+            DIM low AS INTEGER = v
+            IF i > slit[1] ANDALSO i < slit[2] THEN
+                low = Twin(v)
+                is_lower[low] = 1
+                lower_of[v] = low
+            ENDIF
+            DIM r_up AS INTEGER = Twin(v)
+            is_rim[r_up] = 1
+            rim_up[k * cols + i] = r_up
+            DIM r_down AS INTEGER = r_up
+            IF low <> v THEN
+                r_down = Twin(v)
+                is_rim[r_down] = 1
+                is_lower[r_down] = 1
+            ENDIF
+            rim_down[k * cols + i] = r_down
+        NEXT i
+    NEXT k
+    ' Strips that lie on the skin: over each eye a lash with a flick past the
+    ' outer corner, under it a thin line, above it a brow. Kinds: 1 and 2 the
+    ' rows of a lash, 3 and 4 of a lower line, 5 and 6 of a brow.
+    DIM FLICK AS INTEGER = MIN([5, nu - c_out - 1])
+    DIM N_BROW AS INTEGER = 18
+    DIM line_tris AS ARRAY = ZEROS([8 * cols * 6])
+    DIM lt AS INTEGER = 0
+    DIM brow_tris AS ARRAY = ZEROS([4 * N_BROW * 6])
+    DIM bt AS INTEGER = 0
+    DIM row_a AS ARRAY = ZEROS([cols])
+    DIM row_b AS ARRAY = ZEROS([cols])
+    DIM pass AS INTEGER = 0
+    FOR k = 0 TO 1
+        DIM from_col AS INTEGER = IIF(k = 0, c_in, nu - c_out - FLICK)
+        DIM to_col AS INTEGER = IIF(k = 0, c_out + FLICK, nu - c_in)
+        FOR pass = 0 TO 1
+            FOR i = from_col TO to_col
+                row_a[i] = Twin(eye_row * cols + i)
+                row_b[i] = Twin(eye_row * cols + i)
+                w_kind[row_a[i]] = IIF(pass = 0, 2, 3)
+                w_kind[row_b[i]] = IIF(pass = 0, 1, 4)
+                IF pass = 1 THEN
+                    is_lower[row_a[i]] = 1
+                    is_lower[row_b[i]] = 1
+                ENDIF
+            NEXT i
+            FOR i = from_col TO to_col - 1
+                line_tris[lt] = row_a[i]
+                line_tris[lt + 1] = row_b[i]
+                line_tris[lt + 2] = row_b[i + 1]
+                line_tris[lt + 3] = row_a[i]
+                line_tris[lt + 4] = row_b[i + 1]
+                line_tris[lt + 5] = row_a[i + 1]
+                lt = lt + 6
+            NEXT i
+        NEXT pass
+        ' The brow: a band of N_BROW pieces from over the inner corner outward.
+        DIM face_side AS DOUBLE = IIF(k = 0, 1, -1)
+        FOR i = 0 TO N_BROW
+            DIM bx AS DOUBLE = i / N_BROW
+            DIM b_lon AS DOUBLE = (eye_span[0] - 0.03 + (eye_span[1] - eye_span[0] + 0.1) * bx) * face_side
+            DIM b_lat AS DOUBLE = params{"eye_lat"} + params{"eye_up"} + 0.1 + 0.05 * SIN(MATH.PI * bx ^ 0.8)
+            DIM b_half AS DOUBLE = 0.004 + 0.016 * SIN(MATH.PI * (0.15 + 0.85 * bx)) ^ 0.6
+            row_a[i] = Twin(0)
+            row_b[i] = Twin(0)
+            w_kind[row_a[i]] = 5
+            w_kind[row_b[i]] = 6
+            w_set[row_a[i]] = 1
+            w_set[row_b[i]] = 1
+            w_lon[row_a[i]] = b_lon
+            w_lon[row_b[i]] = b_lon
+            w_lat[row_a[i]] = b_lat + b_half
+            w_lat[row_b[i]] = b_lat - b_half
+            w_src[row_a[i]] = i
+            w_src[row_b[i]] = i
+        NEXT i
+        FOR i = 0 TO N_BROW - 1
+            DIM near_a AS INTEGER = IIF(k = 0, i, i + 1)
+            DIM far_a AS INTEGER = IIF(k = 0, i + 1, i)
+            brow_tris[bt] = row_a[near_a]
+            brow_tris[bt + 1] = row_b[near_a]
+            brow_tris[bt + 2] = row_b[far_a]
+            brow_tris[bt + 3] = row_a[near_a]
+            brow_tris[bt + 4] = row_b[far_a]
+            brow_tris[bt + 5] = row_a[far_a]
+            bt = bt + 6
+        NEXT i
+    NEXT k
+    ' The line of the mouth, kinds 7 and 8: a thin band on the upper lip.
+    FOR i = nu - c_mouth TO c_mouth
+        row_a[i] = Twin(mouth_row * cols + i)
+        row_b[i] = Twin(mouth_row * cols + i)
+        w_kind[row_a[i]] = 7
+        w_kind[row_b[i]] = 8
+    NEXT i
+    FOR i = nu - c_mouth TO c_mouth - 1
+        line_tris[lt] = row_a[i]
+        line_tris[lt + 1] = row_b[i]
+        line_tris[lt + 2] = row_b[i + 1]
+        line_tris[lt + 3] = row_a[i]
+        line_tris[lt + 4] = row_b[i + 1]
+        line_tris[lt + 5] = row_a[i + 1]
+        lt = lt + 6
+    NEXT i
+    DIM n AS INTEGER = w_n
+    DIM src AS ARRAY = ZEROS([n])
+    FOR i = 0 TO n - 1
+        src[i] = IIF(i < n_grid ORELSE w_set[i] = 1, IIF(i < n_grid, i, 0), w_src[i])
+    NEXT i
+    DIM v_col AS ARRAY = ZEROS([n])
+    DIM v_row AS ARRAY = ZEROS([n])
+    lon = ZEROS([n])
+    lat = ZEROS([n])
+    DIM lower AS ARRAY = ZEROS([n])
+    rim_flag = ZEROS([n])
+    FOR i = 0 TO n - 1
+        DIM from AS INTEGER = src[i]
+        v_col[i] = g_col[from]
+        v_row[i] = g_row[from]
+        lon[i] = col_lon[g_col[from]]
+        lat[i] = row_lat[g_row[from]]
+        lower[i] = is_lower[i]
+        rim_flag[i] = is_rim[i]
+        IF w_set[i] = 1 THEN
+            lon[i] = w_lon[i]
+            lat[i] = w_lat[i]
+        ENDIF
+    NEXT i
+    DIM kind AS ARRAY = TAKE(n, w_kind)
+    brow_x = (kind >= 5) * (kind <= 6) * TAKE(n, w_src) / N_BROW * (TAKE(n, w_set))
+    no_lift = (kind >= 5) * (kind <= 6)
+
+    ' For each slit: where a vertex stands along it, how far from its line,
+    ' and whether it belongs to the skin above (1) or below (-1).
+    DIM eye_lat AS DOUBLE = row_lat[eye_row]
+    DIM tilt AS DOUBLE = params{"eye_tilt"}
+    eye_x_l = (lon - col_lon[c_in]) / (col_lon[c_out] - col_lon[c_in])
+    eye_x_r = (0 - lon - col_lon[c_in]) / (col_lon[c_out] - col_lon[c_in])
+    eye_far = ABS(lat - eye_lat)
+    eye_side = IIF((v_row < eye_row) + (v_row = eye_row) * (1 - lower) > 0, 1, -1)
+    DIM mouth_lat AS DOUBLE = row_lat[mouth_row]
+    mouth_x = (lon + col_lon[c_mouth]) / (2 * col_lon[c_mouth])
+    mouth_far = ABS(lat - mouth_lat)
+    mouth_side = IIF((v_row < mouth_row) + (v_row = mouth_row) * (1 - lower) > 0, 1, -1)
+    ' The outer corner of an eye stands a little higher than the inner one.
+    lat = lat + (CLAMP(eye_x_l, 0, 1) + CLAMP(eye_x_r, 0, 1)) * tilt * (1 - CLAMP(eye_far / 0.5, 0, 1))
+
+    DIM eye_x AS ARRAY = IIF(lon > 0, eye_x_l, eye_x_r)
+    DIM along_eye AS ARRAY = CLAMP(eye_x, 0, 1)
+    DIM past_most AS DOUBLE = (col_lon[c_out + FLICK] - col_lon[c_out]) / (col_lon[c_out] - col_lon[c_in])
+    DIM past AS ARRAY = CLAMP((eye_x - 1) / past_most, 0, 1)
+    lat_add = (kind = 1) * (0.091 * past ^ 1.5 - 0.006) + (kind = 2) * (0.004 + 0.048 * along_eye ^ 1.5 + 0.033 * past) + (kind = 3) * 0.004 * (past = 0) - (kind = 4) * (0.002 + 0.012 * along_eye) * (past = 0) + (kind = 7) * 0.004 - (kind = 8) * 0.004
+    r_scale = 1 - rim_flag * params{"rim"} / 0.19 + (kind > 0) * 0.012
+
+    ' Triangles: the grid, with the skin below a slit on the twins, then the
+    ' rims that give each edge of a slit its thickness.
+    DIM tris AS ARRAY = ZEROS([(nu * nv + 4 * cols) * 6])
+    DIM t AS INTEGER = 0
+    FOR j = 0 TO nv - 1
+        FOR i = 0 TO nu - 1
+            DIM a AS INTEGER = j * cols + i
+            DIM b AS INTEGER = a + 1
+            DIM c AS INTEGER = a + cols
+            DIM d AS INTEGER = c + 1
+            IF j = eye_row ORELSE j = mouth_row THEN
+                a = lower_of[a]
+                b = lower_of[b]
+            ENDIF
+            tris[t] = a
+            tris[t + 1] = c
+            tris[t + 2] = d
+            tris[t + 3] = a
+            tris[t + 4] = d
+            tris[t + 5] = b
+            t = t + 6
+        NEXT i
+    NEXT j
+    FOR k = 0 TO 2
+        DIM cut AS ARRAY = slits[k]
+        FOR i = cut[1] TO cut[2] - 1
+            DIM e0 AS INTEGER = cut[0] * cols + i
+            DIM e1 AS INTEGER = e0 + 1
+            DIM r0 AS INTEGER = rim_up[k * cols + i]
+            DIM r1 AS INTEGER = rim_up[k * cols + i + 1]
+            tris[t] = e0
+            tris[t + 1] = r0
+            tris[t + 2] = r1
+            tris[t + 3] = e0
+            tris[t + 4] = r1
+            tris[t + 5] = e1
+            DIM f0 AS INTEGER = lower_of[e0]
+            DIM f1 AS INTEGER = lower_of[e1]
+            DIM q0 AS INTEGER = rim_down[k * cols + i]
+            DIM q1 AS INTEGER = rim_down[k * cols + i + 1]
+            tris[t + 6] = f0
+            tris[t + 7] = q1
+            tris[t + 8] = q0
+            tris[t + 9] = f0
+            tris[t + 10] = f1
+            tris[t + 11] = q1
+            t = t + 12
+        NEXT i
+    NEXT k
+    DIM indices AS ARRAY = TAKE(t, tris)
+
+    rest_r = Reach(COS(lat) * SIN(lon), SIN(lat), COS(lat) * COS(lon), [])
+    DIM rest AS MAP = REST()
+    DIM base AS ARRAY = Shape(rest)
+    DIM normals AS ARRAY = NORMALS(base)
+    DIM uvs AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, v_col / nu, v_row / nv)))
+
+    ' Targets: the same shape with other numbers, as differences.
+    DIM looks AS MAP = {}
+    looks{"blink_l"} = {"eye_open_l": 0}
+    looks{"blink_r"} = {"eye_open_r": 0}
+    looks{"joy_l"} = {"eye_open_l": 0, "eye_arc_l": 1}
+    looks{"joy_r"} = {"eye_open_r": 0, "eye_arc_r": 1}
+    looks{"wide"} = {"eye_open_l": 1.18, "eye_open_r": 1.18}
+    looks{"smile"} = {"mouth_bend": 1}
+    looks{"frown"} = {"mouth_bend": -0.8}
+    looks{"open"} = {"mouth_open": 1}
+    looks{"oh"} = {"mouth_open": 0.8, "mouth_wide": 0.5, "mouth_bend": 0}
+    looks{"cat"} = {"mouth_cat": 1}
+    looks{"brow_up_l"} = {"brow_l": 1}
+    looks{"brow_up_r"} = {"brow_r": 1}
+    looks{"brow_low"} = {"brow_l": -0.7, "brow_r": -0.7}
+    looks{"brow_angry"} = {"brow_angry": 1}
+    looks{"brow_sad"} = {"brow_sad": 1}
+    DIM targets AS MAP = {}
+    DIM target_normals AS MAP = {}
+    FOR EACH look_name IN MAP.KEYS(looks)
+        DIM state AS MAP = REST()
+        DIM change AS MAP = looks{look_name}
+        FOR EACH member IN MAP.KEYS(change)
+            state{member} = change{member}
+        NEXT member
+        DIM moved AS ARRAY = Shape(state)
+        targets{look_name} = moved - base
+        target_normals{look_name} = NORMALS(moved) - normals
+        IF watched THEN watcher(0)
+    NEXT look_name
+
+    ' The shell behind the openings: the head a little smaller, without slits.
+    DIM g_lat AS ARRAY = TAKE(n_grid, lat)
+    DIM g_lon AS ARRAY = TAKE(n_grid, lon)
+    DIM sx AS ARRAY = COS(g_lat) * SIN(g_lon)
+    DIM sy AS ARRAY = SIN(g_lat)
+    DIM sz AS ARRAY = COS(g_lat) * COS(g_lon)
+    DIM sr AS ARRAY = TAKE(n_grid, rest_r) * (1 - params{"rim"} / 0.19 * 1.2)
+    DIM inner AS MAP = {}
+    inner{"positions"} = FLATTEN(TRANSPOSE(STACK(0, sx * sr + hub[0], sy * sr + hub[1], sz * sr + hub[2])))
+    inner{"indices"} = InnerGrid(nu, nv)
+    ' The shell is white where the eyes are and dark red behind the mouth.
+    DIM behind_mouth AS ARRAY = (g_lat < (eye_lat + mouth_lat) / 2 - 0.1)
+    inner{"colors"} = FLATTEN(TRANSPOSE(STACK(0, 255 - behind_mouth * 125, 255 - behind_mouth * 205, 255 - behind_mouth * 180)))
+
+    DIM rim_line AS ARRAY = (eye_far < 0.0001) * (eye_x > 0) * (eye_x < 1) + (mouth_far < 0.0001) * (mouth_x > 0) * (mouth_x < 1)
+    DIM lid_wall AS ARRAY = rim_flag * (eye_side > 0) * (eye_far < 0.0001) * (eye_x > 0) * (eye_x < 1)
+    DIM shade AS ARRAY = 255 - lid_wall * 215
+    DIM whole AS MAP = {"colors": FLATTEN(TRANSPOSE(STACK(0, shade, shade, shade + lid_wall * 10))), "positions": base, "normals": normals, "uvs": uvs, "targets": targets, "target_normals": target_normals, "outlineweights": 1 - CLAMP(rim_flag + rim_line, 0, 1)}
+    DIM parts AS MAP = {}
+    parts{"skin"} = Cut(whole, indices, n)
+    parts{"lines"} = Cut(whole, TAKE(lt, line_tris), n)
+    parts{"brows"} = Cut(whole, TAKE(bt, brow_tris), n)
+    DIM head AS MAP = {}
+    head{"parts"} = parts
+    head{"inner"} = inner
+    head{"vertices"} = n
+    RETURN head
+ENDFUNC
+
+' The members of some vertices out of a row of groups of width numbers.
+FUNC Pick(flat AS ARRAY, ids AS ARRAY, n AS INTEGER, width AS INTEGER) AS ARRAY
+    DIM table AS ARRAY = RESHAPE(flat, [n, width])
+    DIM c0 AS ARRAY = SLICE(table, 1, 0)
+    DIM c1 AS ARRAY = SLICE(table, 1, 1)
+    IF width = 2 THEN RETURN FLATTEN(TRANSPOSE(STACK(0, c0[ids], c1[ids])))
+    DIM c2 AS ARRAY = SLICE(table, 1, 2)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, c0[ids], c1[ids], c2[ids])))
+ENDFUNC
+
+' One part of the head as a shape of its own: the vertices its triangles
+' use, and of the targets those that move it.
+FUNC Cut(whole AS MAP, tris AS ARRAY, n AS INTEGER) AS MAP
+    DIM used AS ARRAY = ZEROS([n])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(tris) - 1
+        used[tris[i]] = 1
+    NEXT i
+    DIM n_used AS INTEGER = SUM(used)
+    DIM ids AS ARRAY = ZEROS([n_used])
+    DIM new_no AS ARRAY = ZEROS([n])
+    DIM c AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        IF used[i] = 1 THEN
+            ids[c] = i
+            new_no[i] = c
+            c = c + 1
+        ENDIF
+    NEXT i
+    DIM part AS MAP = {}
+    part{"indices"} = new_no[tris]
+    part{"positions"} = Pick(whole{"positions"}, ids, n, 3)
+    part{"normals"} = Pick(whole{"normals"}, ids, n, 3)
+    part{"colors"} = Pick(whole{"colors"}, ids, n, 3)
+    part{"uvs"} = Pick(whole{"uvs"}, ids, n, 2)
+    DIM weights AS ARRAY = whole{"outlineweights"}
+    part{"outlineweights"} = weights[ids]
+    DIM moves AS MAP = {}
+    DIM turns AS MAP = {}
+    DIM all_moves AS MAP = whole{"targets"}
+    DIM all_turns AS MAP = whole{"target_normals"}
+    FOR EACH target_name IN MAP.KEYS(all_moves)
+        DIM move AS ARRAY = Pick(all_moves{target_name}, ids, n, 3)
+        IF MAX(ABS(move)) > 0.000001 THEN
+            moves{target_name} = move
+            turns{target_name} = Pick(all_turns{target_name}, ids, n, 3)
+        ENDIF
+    NEXT target_name
+    part{"targets"} = moves
+    part{"target_normals"} = turns
+    RETURN part
+ENDFUNC
+
+' The triangles of a whole grid of nu x nv cells.
+FUNC InnerGrid(nu AS INTEGER, nv AS INTEGER) AS ARRAY
+    DIM cells AS ARRAY = IOTA(nu * nv, 0)
+    DIM a AS ARRAY = INT(cells / nu) * (nu + 1) + cells MOD nu
+    DIM c AS ARRAY = a + nu + 1
+    RETURN FLATTEN(TRANSPOSE(STACK(0, a, c, c + 1, a, c + 1, a + 1)))
+ENDFUNC
+
+' Normals for positions: those of a ball around the middle of the head, so
+' the face is shaded as one calm surface wherever its skin has slid to.
+EXPORT FUNC NORMALS(positions AS ARRAY) AS ARRAY
+    DIM p3 AS ARRAY = RESHAPE(positions, [LEN(positions) / 3, 3])
+    DIM px AS ARRAY = SLICE(p3, 1, 0) - hub[0]
+    DIM py AS ARRAY = SLICE(p3, 1, 1) - hub[1]
+    DIM pz AS ARRAY = SLICE(p3, 1, 2) - hub[2] + 0.03
+    DIM p_len AS ARRAY = SQR(px * px + py * py + pz * pz)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, px / p_len, py / p_len, pz / p_len)))
+ENDFUNC
+
+' The hair that lies on the head, as one shape: the head a little larger,
+' down to a hairline. Over the forehead the hairline is a row of points
+' (the fringe), beside the face it comes down in a lock, at the back it
+' ends at the nape. spec: "fringe" the lat of the tips, "brow" the lat of the
+' notches between them, "points" how many, "locks" the lat the side locks
+' reach, "nape" the lat at the back, "volume" how far the hair stands off.
+' BUILD must have run for the head.
+EXPORT FUNC HAIR(spec AS MAP) AS MAP
+    DIM nu AS INTEGER = grid_size[0]
+    DIM nv AS INTEGER = grid_size[1]
+    DIM n AS INTEGER = (nu + 1) * (nv + 1)
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM v_lon AS ARRAY = grid_lon[idx MOD (nu + 1)]
+    DIM v_lat AS ARRAY = grid_lat[INT(idx / (nu + 1))]
+    DIM front AS ARRAY = ABS(v_lon)
+    ' The fringe: a saw of points, each leaning a little, deeper in the middle.
+    DIM saw AS ARRAY = (v_lon / 1.05 + 1) / 2 * spec{"points"}
+    DIM tooth AS ARRAY = ABS((saw - INT(saw)) * 2 - 1) ^ 0.8
+    DIM depth AS ARRAY = 1 - 0.25 * SIN(saw * 2.7 + 1) ^ 2
+    DIM fringe_line AS ARRAY = spec{"brow"} - (spec{"brow"} - spec{"fringe"}) * (1 - tooth) * depth
+    ' Beside the face a lock comes down, then the line climbs over the ear
+    ' and falls to the nape.
+    DIM lock_share AS ARRAY = CLAMP(1 - ABS(front - 1.2) / 0.22, 0, 1) ^ 0.7
+    DIM side_line AS ARRAY = 0.25 - (0.25 - spec{"locks"}) * lock_share
+    DIM back_share AS ARRAY = CLAMP((front - 1.5) / 0.5, 0, 1)
+    DIM back_line AS ARRAY = 0.25 + (spec{"nape"} - 0.25) * back_share * back_share * (3 - 2 * back_share)
+    DIM hairline AS ARRAY = IIF(front < 1.0, fringe_line, IIF(front < 1.45, side_line, back_line))
+    DIM at_lat AS ARRAY = IIF(v_lat > hairline, v_lat, hairline)
+    DIM above AS ARRAY = CLAMP((at_lat - hairline) / 0.3, 0, 1)
+    DIM stand AS ARRAY = 1.012 + spec{"volume"} * above * above * (3 - 2 * above)
+    DIM dx AS ARRAY = COS(at_lat) * SIN(v_lon)
+    DIM dy AS ARRAY = SIN(at_lat)
+    DIM dz AS ARRAY = COS(at_lat) * COS(v_lon)
+    DIM r AS ARRAY = Reach(dx, dy, dz, []) * stand
+    DIM hair AS MAP = {}
+    hair{"positions"} = FLATTEN(TRANSPOSE(STACK(0, dx * r + hub[0], dy * r + hub[1], dz * r + hub[2])))
+    hair{"indices"} = InnerGrid(nu, nv)
+    RETURN hair
+ENDFUNC
+
+' Both eyes as one shape with colours, lying on the shell behind the lids:
+' an iris that is dark at the top and light at the bottom, a dark ring, the
+' pupil and two highlights. gaze is [to the figure's left, up] in radians.
+' BUILD must have run for the head.
+EXPORT FUNC EYES(gaze AS ARRAY) AS MAP
+    DIM SPOKES AS INTEGER = 40
+    DIM rings AS ARRAY = [0, 0.2, 0.4, 0.42, 0.7, 0.88, 0.9, 1]
+    DIM n_rings AS INTEGER = LEN(rings)
+    DIM per_disc AS INTEGER = n_rings * SPOKES
+    ' Discs: for each eye the iris and two highlights, five numbers each: lon, lat, half width, half height, layer.
+    DIM at AS ARRAY = prm{"iris_at"}
+    DIM size AS ARRAY = prm{"iris_size"}
+    DIM tint AS ARRAY = prm{"iris_color"}
+    DIM discs AS ARRAY = []
+    DIM e AS INTEGER = 0
+    FOR e = 0 TO 1
+        DIM face_side AS DOUBLE = IIF(e = 0, 1, -1)
+        DIM c_lon AS DOUBLE = at[0] * face_side + gaze[0]
+        DIM c_lat AS DOUBLE = prm{"eye_lat"} + (prm{"eye_up"} - prm{"eye_down"}) / 2 + at[1] + gaze[1]
+        discs = APPEND(discs, [c_lon, c_lat, size[0], size[1], 0])
+        discs = APPEND(discs, [c_lon + size[0] * 0.42, c_lat + size[1] * 0.45, size[0] * 0.34, size[1] * 0.3, 1])
+        discs = APPEND(discs, [c_lon - size[0] * 0.4, c_lat - size[1] * 0.5, size[0] * 0.16, size[1] * 0.13, 1])
+    NEXT e
+    DIM n_discs AS INTEGER = LEN(discs) / 5
+    DIM n AS INTEGER = n_discs * per_disc
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM disc_no AS ARRAY = INT(idx / per_disc)
+    DIM ring_no AS ARRAY = INT((idx MOD per_disc) / SPOKES)
+    DIM turn AS ARRAY = (idx MOD SPOKES) / SPOKES * TWO_PI
+    DIM d_lon AS ARRAY = ZEROS([n])
+    DIM d_lat AS ARRAY = ZEROS([n])
+    DIM d_w AS ARRAY = ZEROS([n])
+    DIM d_h AS ARRAY = ZEROS([n])
+    DIM layer AS ARRAY = ZEROS([n])
+    DIM d AS INTEGER = 0
+    FOR d = 0 TO n_discs - 1
+        DIM mine AS ARRAY = (disc_no = d)
+        d_lon = d_lon + mine * discs[d * 5]
+        d_lat = d_lat + mine * discs[d * 5 + 1]
+        d_w = d_w + mine * discs[d * 5 + 2]
+        d_h = d_h + mine * discs[d * 5 + 3]
+        layer = layer + mine * discs[d * 5 + 4]
+    NEXT d
+    DIM share AS ARRAY = rings[ring_no]
+    DIM v_lon AS ARRAY = d_lon + COS(turn) * d_w * share
+    DIM v_lat AS ARRAY = d_lat + SIN(turn) * d_h * share
+    DIM dx AS ARRAY = COS(v_lat) * SIN(v_lon)
+    DIM dy AS ARRAY = SIN(v_lat)
+    DIM dz AS ARRAY = COS(v_lat) * COS(v_lon)
+    DIM r AS ARRAY = Reach(dx, dy, dz, []) * (1 - prm{"rim"} / 0.19 * 1.2 + 0.004 + layer * 0.004)
+    ' Colours: the iris runs from dark at the top to light at the bottom,
+    ' inside it the pupil, around it a dark ring; highlights are white.
+    DIM high AS ARRAY = SIN(turn) * share
+    DIM light AS ARRAY = CLAMP(0.62 - high * 0.55, 0.12, 1.25)
+    DIM dark AS ARRAY = (ring_no <= 2) + (ring_no >= 6)
+    light = IIF(dark > 0, 0.14, light)
+    DIM white AS ARRAY = layer
+    DIM red AS ARRAY = CLAMP(tint[0] * light + (255 - tint[0]) * CLAMP(light - 1, 0, 1) * 2, 0, 255) * (1 - white) + white * 255
+    DIM green AS ARRAY = CLAMP(tint[1] * light + (255 - tint[1]) * CLAMP(light - 1, 0, 1) * 2, 0, 255) * (1 - white) + white * 255
+    DIM blue AS ARRAY = CLAMP(tint[2] * light * 1.1 + 30 * dark, 0, 255) * (1 - white) + white * 255
+    ' Triangles: between each ring and the next, around the disc.
+    DIM cells AS ARRAY = IOTA(n_discs * (n_rings - 1) * SPOKES, 0)
+    DIM per_cells AS INTEGER = (n_rings - 1) * SPOKES
+    DIM c_disc AS ARRAY = INT(cells / per_cells)
+    DIM c_ring AS ARRAY = INT((cells MOD per_cells) / SPOKES)
+    DIM c_spoke AS ARRAY = cells MOD SPOKES
+    DIM a AS ARRAY = c_disc * per_disc + c_ring * SPOKES + c_spoke
+    DIM b AS ARRAY = c_disc * per_disc + c_ring * SPOKES + (c_spoke + 1) MOD SPOKES
+    DIM eyes AS MAP = {}
+    eyes{"positions"} = FLATTEN(TRANSPOSE(STACK(0, dx * r + hub[0], dy * r + hub[1], dz * r + hub[2])))
+    eyes{"colors"} = FLATTEN(TRANSPOSE(STACK(0, red, green, blue)))
+    eyes{"indices"} = FLATTEN(TRANSPOSE(STACK(0, a, b + SPOKES, b, a, a + SPOKES, b + SPOKES)))
+    RETURN eyes
+ENDFUNC
+
+' The positions of a part of a head with weights for its targets: the map
+' names a target and gives its share; a target the part lacks is left out.
+EXPORT FUNC MIX(part AS MAP, weights AS MAP) AS ARRAY
+    DIM mixed AS ARRAY = part{"positions"} + 0
+    DIM targets AS MAP = part{"targets"}
+    FOR EACH target_name IN MAP.KEYS(weights)
+        IF weights{target_name} <> 0 ANDALSO MAP.EXISTS(targets, target_name) THEN mixed = mixed + targets{target_name} * weights{target_name}
+    NEXT target_name
+    RETURN mixed
+ENDFUNC

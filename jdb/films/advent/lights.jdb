@@ -1,0 +1,1088 @@
+' lights.jdb - the lights, the snow and the sky of the film "Door 24".
+'
+'   DIM rig AS MAP = LIGHTS.BUILD(world)
+'   SCENE.TIME(LIGHTS.CLOCK(bar))      ' the scene clock is the song's time
+'   LIGHTS.FRAME(rig, bar)
+'   LIGHTS.LOOK(rig, camera_position)  ' turns the glow of the lamps to the camera
+'   LIGHTS.FIREWORK(rig, bar)          ' one more burst, born at that bar
+'   LIGHTS.BREATH(rig, mouth, heading, bar)
+'
+' What stands in the city: LED lamp posts on both sides of Main Street, each
+' with a wreath and, behind it, a striped mast that carries one end of a fir
+' garland across the street; a string of bulbs under each garland; strings
+' and icicle lights along the house fronts and around Transistor Square;
+' snow in four pixel shapes; fireworks behind the sign; a moon and stars.
+'
+' Everything FRAME shows is told by the bar and by the scene clock, which
+' has to be bar * BEAT.BAR_SECONDS: the particles are functions of it.
+'
+' The rig holds nodes the film may hide: "moon", "stars", "snow" and below
+' it "snow_wide", "snow_street", "snow_near", "snow_thick", "snow_front" and
+' "door_snow", "lamps", "garlands", "strings", "fireworks", "breath".
+
+EXPORT MODULE LIGHTS
+IMPORT BEAT
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM ASSETS$ AS STRING = "jdb/films/advent/assets/"
+DIM NEVER AS DOUBLE = 1000000
+
+' A "basic" material shows its colour times this, so a lit bulb is brighter
+' than white and the bloom of the camera catches it.
+DIM GLOW AS DOUBLE = 3.0
+
+DIM LINE_TINT AS ARRAY = [44, 26, 78]
+DIM SNOW_TINT AS ARRAY = [240, 246, 255]
+DIM FIR_DARK AS ARRAY = [12, 88, 40]
+DIM FIR_LIGHT AS ARRAY = [36, 136, 58]
+DIM BOW_RED AS ARRAY = [226, 30, 44]
+DIM GOLD AS ARRAY = [255, 196, 64]
+
+' Lamp posts: 15 on each side, the first at z = -3, one every 6 m.
+DIM POSTS_A_SIDE AS INTEGER = 15
+DIM POST_X AS DOUBLE = 4.1
+DIM MAST_BACK AS DOUBLE = 0.32
+DIM MAST_TOP AS DOUBLE = 4.9
+
+' Garlands hang between the masts; the pairs at z = -57 and z = -63 carry
+' none, so nothing hangs in front of the sign.
+DIM GARLAND_HALF AS DOUBLE = POST_X + MAST_BACK
+DIM GARLAND_CURVE AS DOUBLE = 11.65
+DIM BULBS_A_STRING AS INTEGER = 24
+DIM SWAY_DEGREES AS DOUBLE = 4.5
+
+' The mesh under construction: flat arrays filled by index.
+DIM mesh_p AS ARRAY = []
+DIM mesh_c AS ARRAY = []
+DIM mesh_i AS ARRAY = []
+DIM mesh_v AS INTEGER = 0
+DIM mesh_n AS INTEGER = 0
+
+SUB MeshBegin(max_vertices AS INTEGER, max_triangles AS INTEGER)
+    mesh_p = ZEROS([max_vertices * 3])
+    mesh_c = ZEROS([max_vertices * 3])
+    mesh_i = ZEROS([max_triangles * 3])
+    mesh_v = 0
+    mesh_n = 0
+ENDSUB
+
+FUNC MeshEnd() AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": TAKE(mesh_v * 3, mesh_p), "colors": TAKE(mesh_v * 3, mesh_c), "indices": TAKE(mesh_n, mesh_i)})
+ENDFUNC
+
+' A tube along the points pts (x, y, z each): one ring of `sides` vertices
+' around every point, with the radius and the colour of that point (tints
+' holds one colour for all or one for each point). The rings stand across
+' the path and start in the direction ref x path; squash flattens them
+' along ref. A radius near 0 closes an end; closed joins the last ring to
+' the first.
+SUB Tube(pts AS ARRAY, radii AS ARRAY, tints AS ARRAY, sides AS INTEGER, squash AS DOUBLE, ref AS ARRAY, closed AS BOOLEAN)
+    DIM m AS INTEGER = LEN(radii)
+    DIM first AS INTEGER = mesh_v
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM ka AS INTEGER = 0
+    DIM kb AS INTEGER = 0
+    DIM tx AS DOUBLE = 0
+    DIM ty AS DOUBLE = 0
+    DIM tz AS DOUBLE = 0
+    DIM ux AS DOUBLE = 0
+    DIM uy AS DOUBLE = 0
+    DIM uz AS DOUBLE = 0
+    DIM wx AS DOUBLE = 0
+    DIM wy AS DOUBLE = 0
+    DIM wz AS DOUBLE = 0
+    DIM size AS DOUBLE = 0
+    DIM ca AS DOUBLE = 0
+    DIM sa AS DOUBLE = 0
+    DIM c0 AS INTEGER = 0
+    DIM o AS INTEGER = 0
+    FOR k = 0 TO m - 1
+        ka = k - 1
+        kb = k + 1
+        IF closed THEN
+            ka = (ka + m) MOD m
+            kb = kb MOD m
+        ELSE
+            IF ka < 0 THEN ka = 0
+            IF kb > m - 1 THEN kb = m - 1
+        ENDIF
+        tx = pts[kb * 3] - pts[ka * 3]
+        ty = pts[kb * 3 + 1] - pts[ka * 3 + 1]
+        tz = pts[kb * 3 + 2] - pts[ka * 3 + 2]
+        size = SQR(tx * tx + ty * ty + tz * tz)
+        tx = tx / size
+        ty = ty / size
+        tz = tz / size
+        ux = ref[1] * tz - ref[2] * ty
+        uy = ref[2] * tx - ref[0] * tz
+        uz = ref[0] * ty - ref[1] * tx
+        size = SQR(ux * ux + uy * uy + uz * uz)
+        ux = ux / size
+        uy = uy / size
+        uz = uz / size
+        wx = ty * uz - tz * uy
+        wy = tz * ux - tx * uz
+        wz = tx * uy - ty * ux
+        IF LEN(tints) > 3 THEN c0 = k * 3
+        FOR j = 0 TO sides - 1
+            ca = COS(TWO_PI * j / sides) * radii[k]
+            sa = SIN(TWO_PI * j / sides) * radii[k] * squash
+            o = mesh_v * 3
+            mesh_p[o] = pts[k * 3] + ca * ux + sa * wx
+            mesh_p[o + 1] = pts[k * 3 + 1] + ca * uy + sa * wy
+            mesh_p[o + 2] = pts[k * 3 + 2] + ca * uz + sa * wz
+            mesh_c[o] = tints[c0]
+            mesh_c[o + 1] = tints[c0 + 1]
+            mesh_c[o + 2] = tints[c0 + 2]
+            mesh_v = mesh_v + 1
+        NEXT j
+    NEXT k
+    DIM spans AS INTEGER = m - 1
+    IF closed THEN spans = m
+    DIM r0 AS INTEGER = 0
+    DIM r1 AS INTEGER = 0
+    DIM j1 AS INTEGER = 0
+    FOR k = 0 TO spans - 1
+        r0 = first + k * sides
+        r1 = first + ((k + 1) MOD m) * sides
+        FOR j = 0 TO sides - 1
+            j1 = (j + 1) MOD sides
+            mesh_i[mesh_n] = r0 + j
+            mesh_i[mesh_n + 1] = r0 + j1
+            mesh_i[mesh_n + 2] = r1 + j1
+            mesh_i[mesh_n + 3] = r0 + j
+            mesh_i[mesh_n + 4] = r1 + j1
+            mesh_i[mesh_n + 5] = r1 + j
+            mesh_n = mesh_n + 6
+        NEXT j
+    NEXT k
+ENDSUB
+
+' A ball with its own radius along each axis, `bands` fields from pole to pole.
+SUB Ball(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, tint AS ARRAY, sides AS INTEGER, bands AS INTEGER)
+    DIM pts AS ARRAY = ZEROS([(bands + 1) * 3])
+    DIM radii AS ARRAY = ZEROS([bands + 1])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO bands
+        pts[k * 3] = cx
+        pts[k * 3 + 1] = cy - ry * COS(MATH.PI * k / bands)
+        pts[k * 3 + 2] = cz
+        radii[k] = rx * SIN(MATH.PI * k / bands) + 0.0004
+    NEXT k
+    Tube(pts, radii, tint, sides, rz / rx, [0, 0, 1], FALSE)
+ENDSUB
+
+' A straight tube from one point to another.
+SUB Rod(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, radius AS DOUBLE, tint AS ARRAY, sides AS INTEGER, ref AS ARRAY)
+    Tube([ax, ay, az, bx, by, bz], [radius, radius], tint, sides, 1, ref, FALSE)
+ENDSUB
+
+' A flat disc in the plane z = cz that faces +z.
+SUB Disc(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, radius AS DOUBLE, tint AS ARRAY, sides AS INTEGER)
+    Tube([cx, cy, cz, cx, cy, cz + 0.001], [radius, 0.0004], tint, sides, 1, [0, 1, 0], FALSE)
+ENDSUB
+
+' A ribbon bow: two loops, a knot and two tails. The loops reach out along
+' x, or along z when along_z is TRUE.
+SUB Bow(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, size AS DOUBLE, along_z AS BOOLEAN)
+    DIM side AS INTEGER = 0
+    DIM dark AS ARRAY = [176, 18, 40]
+    FOR side = -1 TO 1 STEP 2
+        IF along_z THEN
+            Ball(cx, cy + 0.12 * size, cz + side * 0.56 * size, 0.2 * size, 0.34 * size, 0.5 * size, BOW_RED, 6, 4)
+            Ball(cx, cy - 0.62 * size, cz + side * 0.3 * size, 0.1 * size, 0.5 * size, 0.17 * size, dark, 5, 3)
+        ELSE
+            Ball(cx + side * 0.56 * size, cy + 0.12 * size, cz, 0.5 * size, 0.34 * size, 0.2 * size, BOW_RED, 6, 4)
+            Ball(cx + side * 0.3 * size, cy - 0.62 * size, cz, 0.17 * size, 0.5 * size, 0.1 * size, dark, 5, 3)
+        ENDIF
+    NEXT side
+    Ball(cx, cy, cz, 0.2 * size, 0.2 * size, 0.2 * size, GOLD, 6, 3)
+ENDSUB
+
+FUNC ToonPaint(boost AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("toon", {"color": [255 * boost, 255 * boost, 255 * boost], "shadecolor": [150 * boost, 126 * boost, 208 * boost], "steps": 2, "edge": 0.03})
+ENDFUNC
+
+FUNC GlowPaint(strength AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("basic", {"color": [255 * strength, 255 * strength, 255 * strength]})
+ENDFUNC
+
+' Nine columns of instance rows from nine arrays of one length.
+FUNC Rows9(px AS ARRAY, py AS ARRAY, pz AS ARRAY, rx AS ARRAY, ry AS ARRAY, rz AS ARRAY, sx AS ARRAY, sy AS ARRAY, sz AS ARRAY) AS ARRAY
+    RETURN TRANSPOSE(STACK(0, px, py, pz, rx, ry, rz, sx, sy, sz))
+ENDFUNC
+
+' Numbers from 0 up to 1 that are the same in every run, one for each of n.
+FUNC Scatter(n AS INTEGER, salt AS DOUBLE) AS ARRAY
+    DIM v AS ARRAY = SIN(IOTA(n, 0) * 12.9898 + salt * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' One number from 0 up to 1 for a whole number and a salt.
+FUNC Hash01(n AS DOUBLE, salt AS DOUBLE) AS DOUBLE
+    DIM v AS DOUBLE = SIN(n * 12.9898 + salt * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' How far a garland hangs below its two ends at x across the street.
+FUNC GarlandDip(x AS DOUBLE) AS DOUBLE
+    RETURN GARLAND_CURVE * (COSH(GARLAND_HALF / GARLAND_CURVE) - COSH(x / GARLAND_CURVE))
+ENDFUNC
+
+' ------------------------------------------------------------ lamp posts
+
+' What does not glow of one lamp post, standing at the origin with the
+' street on +x: two wire legs, snow at the feet and on the LED, a wreath
+' with berries and a bow, and the mast behind it.
+FUNC LampGeometry() AS INTEGER
+    MeshBegin(1400, 2600)
+    DIM wire AS ARRAY = [198, 204, 222]
+    DIM side AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR side = -1 TO 1 STEP 2
+        Tube([0, 0, side * 0.13, 0, 1.96, side * 0.13, 0, 2.0, side * 0.13, 0, 2.1, side * 0.13, 0, 2.14, side * 0.13, 0, 2.42, side * 0.13], _
+             [0.04, 0.04, 0.07, 0.07, 0.04, 0.04], wire, 5, 1, [1, 0, 0], FALSE)
+    NEXT side
+    Ball(0, 0.03, 0, 0.36, 0.13, 0.44, SNOW_TINT, 7, 3)
+    ' the cap on the LED: a dome that hangs over its edge
+    Tube([0, 3.03, 0, 0, 3.06, 0, 0, 3.15, 0, 0, 3.23, 0, 0, 3.27, 0], [0.26, 0.3, 0.24, 0.12, 0.0004], SNOW_TINT, 9, 1, [0, 0, 1], FALSE)
+
+    ' the wreath stands on the street side of the legs
+    DIM n AS INTEGER = 14
+    DIM pts AS ARRAY = ZEROS([n * 3])
+    DIM radii AS ARRAY = ZEROS([n])
+    DIM tints AS ARRAY = ZEROS([n * 3])
+    DIM turn AS DOUBLE = 0
+    DIM shade AS ARRAY = []
+    FOR k = 0 TO n - 1
+        turn = TWO_PI * k / n
+        pts[k * 3] = 0.15
+        pts[k * 3 + 1] = 1.72 + 0.27 * COS(turn)
+        pts[k * 3 + 2] = 0.27 * SIN(turn)
+        radii[k] = 0.085 + 0.03 * (k MOD 2)
+        shade = FIR_DARK
+        IF k MOD 2 = 1 THEN shade = FIR_LIGHT
+        tints[k * 3] = shade[0]
+        tints[k * 3 + 1] = shade[1]
+        tints[k * 3 + 2] = shade[2]
+    NEXT k
+    Tube(pts, radii, tints, 5, 1, [1, 0, 0], TRUE)
+    Ball(0.15, 2.07, 0, 0.09, 0.05, 0.2, SNOW_TINT, 5, 3)
+    FOR k = 0 TO 2
+        turn = 0.9 + k * 2.2
+        Ball(0.25, 1.72 + 0.26 * COS(turn), 0.26 * SIN(turn), 0.04, 0.04, 0.04, BOW_RED, 5, 3)
+    NEXT k
+    Bow(0.26, 1.47, 0, 0.21, TRUE)
+
+    ' the mast: red and white rings, a golden ball with snow on top
+    DIM stripes AS INTEGER = 10
+    pts = ZEROS([stripes * 2 * 3])
+    radii = ZEROS([stripes * 2]) + 0.055
+    tints = ZEROS([stripes * 2 * 3])
+    FOR k = 0 TO stripes * 2 - 1
+        pts[k * 3] = -MAST_BACK
+        pts[k * 3 + 1] = MAST_TOP * INT((k + 1) / 2) / stripes
+        shade = [236, 40, 52]
+        IF INT(k / 2) MOD 2 = 1 THEN shade = [250, 250, 255]
+        tints[k * 3] = shade[0]
+        tints[k * 3 + 1] = shade[1]
+        tints[k * 3 + 2] = shade[2]
+    NEXT k
+    Tube(pts, radii, tints, 5, 1, [0, 0, 1], FALSE)
+    Ball(-MAST_BACK, MAST_TOP + 0.09, 0, 0.12, 0.12, 0.12, GOLD, 7, 4)
+    Ball(-MAST_BACK, MAST_TOP + 0.2, 0, 0.1, 0.05, 0.1, SNOW_TINT, 6, 3)
+    RETURN MeshEnd()
+ENDFUNC
+
+' The LED itself: flange, body and dome, darker toward the flange, with a
+' streak of light on the side of the street.
+FUNC HeadGeometry() AS INTEGER
+    MeshBegin(160, 320)
+    Tube([0, 2.4, 0, 0, 2.41, 0, 0, 2.5, 0, 0, 2.51, 0, 0, 2.72, 0, 0, 2.9, 0, 0, 3.02, 0, 0, 3.12, 0, 0, 3.19, 0, 0, 3.2, 0], _
+         [0.0004, 0.37, 0.37, 0.3, 0.3, 0.3, 0.27, 0.2, 0.09, 0.0004], _
+         [80, 80, 80, 100, 100, 100, 110, 110, 110, 150, 150, 150, 185, 185, 185, 205, 205, 205, 215, 215, 215, 225, 225, 225, 235, 235, 235, 235, 235, 235], _
+         10, 1, [0, 0, 1], FALSE)
+    Ball(0.283, 2.76, 0.1, 0.03, 0.17, 0.05, [255, 255, 255], 5, 3)
+    Ball(0.25, 3.0, 0.09, 0.03, 0.035, 0.04, [255, 255, 255], 5, 3)
+    RETURN MeshEnd()
+ENDFUNC
+
+' The glow around an LED: a disc that faces +z and fades from its middle
+' to its rim, to be added to the picture. LOOK turns it to the camera.
+FUNC HaloGeometry() AS INTEGER
+    MeshBegin(140, 240)
+    DIM share AS ARRAY = [64, 50, 27, 10, 0]
+    DIM pts AS ARRAY = ZEROS([15])
+    DIM tints AS ARRAY = ZEROS([15])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        pts[k * 3 + 2] = -0.001 * k
+        tints[k * 3] = share[k]
+        tints[k * 3 + 1] = share[k]
+        tints[k * 3 + 2] = share[k]
+    NEXT k
+    Tube(pts, [0.0004, 0.42, 0.8, 1.25, 1.75], tints, 24, 1, [0, 1, 0], FALSE)
+    RETURN MeshEnd()
+ENDFUNC
+
+SUB BuildLamps(rig AS MAP, root AS INTEGER)
+    DIM n AS INTEGER = POSTS_A_SIDE * 2
+    DIM k AS ARRAY = IOTA(n, 0)
+    DIM on_right AS ARRAY = FLOOR(k / POSTS_A_SIDE)
+    DIM along AS ARRAY = k - on_right * POSTS_A_SIDE
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM one AS ARRAY = nought + 1
+    DIM post_z AS ARRAY = -3 - along * 6
+    DIM rows AS ARRAY = Rows9((on_right * 2 - 1) * POST_X, nought, post_z, nought, on_right * 180, nought, one, one, one)
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "lamps"})
+    DIM posts AS INTEGER = SCENE.CREATE("mesh", {"geometry": LampGeometry(), "material": ToonPaint(1), "outline": 1.4, "outlinecolor": LINE_TINT})
+    SCENE.SET(posts, "instances", rows)
+    DIM heads AS INTEGER = SCENE.CREATE("mesh", {"geometry": HeadGeometry(), "material": GlowPaint(1.9)})
+    SCENE.SET(heads, "instances", rows)
+    DIM halos AS INTEGER = SCENE.CREATE("mesh", {"geometry": HaloGeometry(), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "additive", "side": "both"})})
+    DIM halo_x AS ARRAY = (on_right * 2 - 1) * POST_X
+    DIM halo_y AS ARRAY = nought + 2.82
+    SCENE.SET(halos, "instances", Rows9(halo_x, halo_y, post_z, nought, nought, nought, one, one, one))
+    rig{"halo_x"} = halo_x
+    rig{"halo_y"} = halo_y
+    rig{"halo_none"} = nought
+    rig{"halo_one"} = one
+    SCENE.ADD(group, posts)
+    SCENE.ADD(group, heads)
+    SCENE.ADD(group, halos)
+    SCENE.ADD(root, group)
+    rig{"lamps"} = group
+    rig{"lamp_heads"} = heads
+    rig{"lamp_halos"} = halos
+    rig{"lamp_z"} = post_z
+    ' 1 where a post is red at rest; neighbours and opposite posts differ
+    DIM odd AS ARRAY = along + on_right
+    rig{"lamp_red"} = odd - FLOOR(odd / 2) * 2
+ENDSUB
+
+' ------------------------------------------------------------ garlands
+
+' One fir garland between its two ends at x = -GARLAND_HALF and
+' +GARLAND_HALF, y = 0: tufts of fir, snow lying on top, a bow at each end.
+FUNC GarlandGeometry() AS INTEGER
+    MeshBegin(1100, 2000)
+    DIM tufts AS INTEGER = 36
+    DIM n AS INTEGER = tufts * 2
+    DIM pts AS ARRAY = ZEROS([n * 3])
+    DIM radii AS ARRAY = ZEROS([n])
+    DIM tints AS ARRAY = ZEROS([n * 3])
+    DIM k AS INTEGER = 0
+    DIM x AS DOUBLE = 0
+    DIM shade AS ARRAY = []
+    ' each tuft widens toward +x and ends at once, like a row of cups
+    FOR k = 0 TO n - 1
+        x = -GARLAND_HALF + 2 * GARLAND_HALF * (INT(k / 2) + (k MOD 2) * 0.96) / tufts
+        pts[k * 3] = x
+        pts[k * 3 + 1] = -GarlandDip(x)
+        radii[k] = 0.09 + 0.1 * (k MOD 2)
+        shade = FIR_DARK
+        IF k MOD 2 = 1 THEN shade = FIR_LIGHT
+        tints[k * 3] = shade[0]
+        tints[k * 3 + 1] = shade[1]
+        tints[k * 3 + 2] = shade[2]
+    NEXT k
+    Tube(pts, radii, tints, 6, 1, [0, 0, 1], FALSE)
+
+    n = 23
+    pts = ZEROS([n * 3])
+    radii = ZEROS([n])
+    FOR k = 0 TO n - 1
+        x = (k / (n - 1) * 2 - 1) * (GARLAND_HALF - 0.5)
+        pts[k * 3] = x
+        pts[k * 3 + 1] = 0.1 - GarlandDip(x)
+        radii[k] = (0.15 + 0.035 * (k MOD 2)) * SIN(MATH.PI * k / (n - 1)) ^ 0.4 + 0.0004
+    NEXT k
+    Tube(pts, radii, SNOW_TINT, 6, 0.62, [0, 0, 1], FALSE)
+
+    Bow(-GARLAND_HALF + 0.12, -0.12, 0.12, 0.3, FALSE)
+    Bow(GARLAND_HALF - 0.12, -0.12, 0.12, 0.3, FALSE)
+    RETURN MeshEnd()
+ENDFUNC
+
+' One bulb hanging from its socket at the origin: the socket is dark, the
+' glass takes the colour of the instance.
+FUNC BulbGeometry() AS INTEGER
+    MeshBegin(60, 110)
+    Tube([0, 0, 0, 0, -0.05, 0, 0, -0.06, 0, 0, -0.11, 0, 0, -0.18, 0, 0, -0.27, 0], _
+         [0.034, 0.034, 0.04, 0.072, 0.08, 0.0004], _
+         [12, 16, 12, 12, 16, 12, 215, 215, 215, 255, 255, 255, 255, 255, 255, 235, 235, 235], _
+         6, 1, [0, 0, 1], FALSE)
+    RETURN MeshEnd()
+ENDFUNC
+
+SUB BuildGarlands(rig AS MAP, root AS INTEGER)
+    DIM spots AS ARRAY = [-3, -9, -15, -21, -27, -33, -39, -45, -51, -69, -75, -81, -87]
+    DIM n AS INTEGER = LEN(spots)
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "garlands"})
+    DIM firs AS INTEGER = SCENE.CREATE("mesh", {"geometry": GarlandGeometry(), "material": ToonPaint(1)})
+    DIM bulbs AS INTEGER = SCENE.CREATE("mesh", {"geometry": BulbGeometry(), "material": GlowPaint(GLOW)})
+    SCENE.ADD(group, firs)
+    SCENE.ADD(group, bulbs)
+    SCENE.ADD(root, group)
+
+    DIM total AS INTEGER = n * BULBS_A_STRING
+    DIM k AS ARRAY = IOTA(total, 0)
+    DIM g AS ARRAY = FLOOR(k / BULBS_A_STRING)
+    DIM i AS ARRAY = k - g * BULBS_A_STRING
+    DIM bulb_x AS ARRAY = (i / (BULBS_A_STRING - 1) * 2 - 1) * (GARLAND_HALF - 0.55)
+    DIM gz AS ARRAY = spots + 0
+    rig{"garlands"} = group
+    rig{"garland_firs"} = firs
+    rig{"garland_bulbs"} = bulbs
+    rig{"fir_z"} = gz
+    rig{"fir_phase"} = Scatter(n, 3) * TWO_PI
+    rig{"fir_none"} = ZEROS([n])
+    rig{"fir_one"} = ZEROS([n]) + 1
+    rig{"fir_y"} = ZEROS([n]) + MAST_TOP
+    rig{"bulb_x"} = bulb_x
+    rig{"bulb_drop"} = GARLAND_CURVE * (COSH(GARLAND_HALF / GARLAND_CURVE) - COSH(bulb_x / GARLAND_CURVE)) + 0.17
+    rig{"bulb_z"} = gz[g]
+    rig{"bulb_g"} = g
+    rig{"bulb_none"} = ZEROS([total])
+    rig{"bulb_one"} = ZEROS([total]) + 1
+    ' the place of a bulb along the chase: every second garland runs back
+    DIM back AS ARRAY = g - FLOOR(g / 2) * 2
+    rig{"bulb_run"} = i * (1 - 2 * back) + g * 3
+    rig{"bulb_spark"} = Scatter(total, 7) * TWO_PI
+
+    ' warm white, red, green and gold in turn; one table for each of the
+    ' four ways the colours can sit on a string
+    DIM palette AS ARRAY = [255, 222, 160, 255, 34, 26, 40, 255, 70, 255, 168, 24]
+    DIM turn AS INTEGER = 0
+    DIM which AS ARRAY = []
+    FOR turn = 0 TO 3
+        which = i + g + turn
+        which = (which - FLOOR(which / 4) * 4) * 3
+        rig{"bulb_r" + STR$(turn)} = palette[which]
+        rig{"bulb_g" + STR$(turn)} = palette[which + 1]
+        rig{"bulb_b" + STR$(turn)} = palette[which + 2]
+    NEXT turn
+ENDSUB
+
+' ------------------------------------------------------------ strings
+
+' The strings of lights along the fronts. A string runs along the corners
+' of `path` (x, z each) at the height `high` in swags from hook to hook; on
+' every swag sit six bulbs, and two strands of icicle lights hang from it.
+' The wires go into the mesh under construction; the lights are counted
+' into the arrays of `lights` (x, y, z, size, kind, place along the path,
+' place on the strand, length of the strand).
+SUB StringAlong(path AS ARRAY, high AS DOUBLE, lights AS MAP)
+    DIM wire AS ARRAY = [20, 60, 40]
+    DIM lx AS ARRAY = lights{"x"}
+    DIM ly AS ARRAY = lights{"y"}
+    DIM lz AS ARRAY = lights{"z"}
+    DIM size AS ARRAY = lights{"size"}
+    DIM kind AS ARRAY = lights{"kind"}
+    DIM along AS ARRAY = lights{"along"}
+    DIM step_no AS ARRAY = lights{"step"}
+    DIM reach AS ARRAY = lights{"reach"}
+    DIM n AS INTEGER = lights{"n"}
+    DIM path_run AS DOUBLE = lights{"run"}
+    DIM strand_no AS INTEGER = lights{"strands"}
+    DIM lengths AS ARRAY = [3, 5, 4, 6, 2, 5, 4, 3, 6, 4]
+    DIM corner AS INTEGER = 0
+    DIM swag AS INTEGER = 0
+    DIM q AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM ax AS DOUBLE = 0
+    DIM az AS DOUBLE = 0
+    DIM bx AS DOUBLE = 0
+    DIM bz AS DOUBLE = 0
+    DIM span AS DOUBLE = 0
+    DIM swags AS INTEGER = 0
+    DIM t AS DOUBLE = 0
+    DIM x0 AS DOUBLE = 0
+    DIM z0 AS DOUBLE = 0
+    DIM x1 AS DOUBLE = 0
+    DIM z1 AS DOUBLE = 0
+    DIM dip AS DOUBLE = 0
+    DIM pts AS ARRAY = ZEROS([7 * 3])
+    DIM radii AS ARRAY = ZEROS([7]) + 0.014
+    DIM ref AS ARRAY = [0, 1, 0]
+    FOR corner = 0 TO LEN(path) / 2 - 2
+        ax = path[corner * 2]
+        az = path[corner * 2 + 1]
+        bx = path[corner * 2 + 2]
+        bz = path[corner * 2 + 3]
+        span = SQR((bx - ax) * (bx - ax) + (bz - az) * (bz - az))
+        swags = INT(span / 2 + 0.5)
+        FOR swag = 0 TO swags - 1
+            x0 = ax + (bx - ax) * swag / swags
+            z0 = az + (bz - az) * swag / swags
+            x1 = ax + (bx - ax) * (swag + 1) / swags
+            z1 = az + (bz - az) * (swag + 1) / swags
+            FOR q = 0 TO 6
+                t = q / 6
+                pts[q * 3] = x0 + (x1 - x0) * t
+                pts[q * 3 + 1] = high - 0.18 * 4 * t * (1 - t)
+                pts[q * 3 + 2] = z0 + (z1 - z0) * t
+            NEXT q
+            Tube(pts, radii, wire, 3, 1, ref, FALSE)
+            FOR q = 0 TO 5
+                t = (q + 0.5) / 6
+                lx[n] = x0 + (x1 - x0) * t
+                ly[n] = high - 0.18 * 4 * t * (1 - t) - 0.05
+                lz[n] = z0 + (z1 - z0) * t
+                size[n] = 1
+                kind[n] = 0
+                along[n] = path_run + span / swags * t
+                n = n + 1
+            NEXT q
+            FOR q = 1 TO 2
+                t = q / 3
+                dip = high - 0.18 * 4 * t * (1 - t)
+                Rod(x0 + (x1 - x0) * t, dip, z0 + (z1 - z0) * t, x0 + (x1 - x0) * t, dip - 0.1 - 0.13 * lengths[strand_no MOD 10], z0 + (z1 - z0) * t, 0.008, wire, 3, [1, 0, 0.3])
+                FOR r = 0 TO lengths[strand_no MOD 10] - 1
+                    lx[n] = x0 + (x1 - x0) * t
+                    ly[n] = dip - 0.16 - 0.13 * r
+                    lz[n] = z0 + (z1 - z0) * t
+                    size[n] = 0.62
+                    kind[n] = 1
+                    along[n] = strand_no
+                    step_no[n] = r
+                    reach[n] = lengths[strand_no MOD 10]
+                    n = n + 1
+                NEXT r
+                strand_no = strand_no + 1
+            NEXT q
+            path_run = path_run + span / swags
+        NEXT swag
+    NEXT corner
+    lights{"x"} = lx
+    lights{"y"} = ly
+    lights{"z"} = lz
+    lights{"size"} = size
+    lights{"kind"} = kind
+    lights{"along"} = along
+    lights{"step"} = step_no
+    lights{"reach"} = reach
+    lights{"n"} = n
+    lights{"run"} = path_run
+    lights{"strands"} = strand_no
+ENDSUB
+
+' A thin striped pole that carries a corner of the string around the square.
+SUB CornerPole(x AS DOUBLE, z AS DOUBLE, high AS DOUBLE)
+    DIM stripes AS INTEGER = 8
+    DIM pts AS ARRAY = ZEROS([stripes * 2 * 3])
+    DIM radii AS ARRAY = ZEROS([stripes * 2]) + 0.05
+    DIM tints AS ARRAY = ZEROS([stripes * 2 * 3])
+    DIM k AS INTEGER = 0
+    DIM shade AS ARRAY = []
+    FOR k = 0 TO stripes * 2 - 1
+        pts[k * 3] = x
+        pts[k * 3 + 1] = high * INT((k + 1) / 2) / stripes
+        pts[k * 3 + 2] = z
+        shade = [236, 40, 52]
+        IF INT(k / 2) MOD 2 = 1 THEN shade = [250, 250, 255]
+        tints[k * 3] = shade[0]
+        tints[k * 3 + 1] = shade[1]
+        tints[k * 3 + 2] = shade[2]
+    NEXT k
+    Tube(pts, radii, tints, 6, 1, [0, 0, 1], FALSE)
+    Ball(x, high + 0.08, z, 0.1, 0.1, 0.1, GOLD, 6, 3)
+    Ball(x, high + 0.17, z, 0.085, 0.04, 0.085, SNOW_TINT, 6, 3)
+    Ball(x, 0.03, z, 0.3, 0.11, 0.3, SNOW_TINT, 6, 3)
+ENDSUB
+
+SUB BuildStrings(rig AS MAP, root AS INTEGER)
+    DIM room AS INTEGER = 1200
+    DIM lights AS MAP = {"x": ZEROS([room]), "y": ZEROS([room]), "z": ZEROS([room]), "size": ZEROS([room]), "kind": ZEROS([room]), _
+        "along": ZEROS([room]), "step": ZEROS([room]), "reach": ZEROS([room]) + 1, "n": 0, "run": 0.0, "strands": 0}
+    DIM high AS DOUBLE = 3.3
+    MeshBegin(5200, 8600)
+    ' RAM Row on the left, the towers on the right, three sides of the square
+    StringAlong([-4.42, -8, -4.42, -34], high, lights)
+    StringAlong([5.42, -4, 5.42, -34], high, lights)
+    StringAlong([5.5, -34.08, 11.92, -34.08, 11.92, -43.92, 5.5, -43.92], high, lights)
+    CornerPole(5.5, -34.08, high)
+    CornerPole(11.92, -34.08, high)
+    CornerPole(11.92, -43.92, high)
+    CornerPole(5.5, -43.92, high)
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "strings"})
+    SCENE.ADD(group, SCENE.CREATE("mesh", {"geometry": MeshEnd(), "material": ToonPaint(1)}))
+
+    DIM n AS INTEGER = lights{"n"}
+    DIM size AS ARRAY = TAKE(n, lights{"size"})
+    DIM kind AS ARRAY = TAKE(n, lights{"kind"})
+    DIM along AS ARRAY = TAKE(n, lights{"along"})
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM dots AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.05, "widthsegments": 5, "heightsegments": 3}), "material": GlowPaint(GLOW)})
+    SCENE.SET(dots, "instances", Rows9(TAKE(n, lights{"x"}), TAKE(n, lights{"y"}), TAKE(n, lights{"z"}), nought, nought, nought, size, size * (1 + 0.5 * kind), size))
+    SCENE.ADD(group, dots)
+    SCENE.ADD(root, group)
+    rig{"strings"} = group
+    rig{"string_dots"} = dots
+    rig{"dot_z"} = TAKE(n, lights{"z"})
+
+    ' One wave for both kinds: a light is bright when the wave passes it. On
+    ' a string the wave runs along the path, on a strand it runs down.
+    DIM wave_at AS ARRAY = along * 0.21 * (1 - kind) + kind * (Scatter(n, 5)[FLOOR(along)] + TAKE(n, lights{"step"}) / (TAKE(n, lights{"reach"}) + 1.5))
+    rig{"dot_place"} = wave_at
+    rig{"dot_floor"} = 0.5 - 0.32 * kind
+    rig{"dot_gain"} = 0.5 + 0.5 * kind
+    rig{"dot_sharp"} = 1.6 + 3.4 * kind
+    ' strings: warm white with every third bulb red, green or gold; icicles: ice blue
+    DIM palette AS ARRAY = [255, 214, 150, 255, 214, 150, 255, 40, 30, 255, 214, 150, 255, 214, 150, 40, 255, 70, 255, 214, 150, 255, 214, 150, 255, 168, 24]
+    DIM which AS ARRAY = IOTA(n, 0)
+    which = (which - FLOOR(which / 9) * 9) * 3
+    rig{"dot_r"} = palette[which] * (1 - kind) + 150 * kind
+    rig{"dot_g"} = palette[which + 1] * (1 - kind) + 215 * kind
+    rig{"dot_b"} = palette[which + 2] * (1 - kind) + 255 * kind
+ENDSUB
+
+' ------------------------------------------------------------ snow
+
+' One emitter of falling flakes: a slab of air at `top` in which they are
+' born, the speed they fall at, how long one lies, and its picture.
+FUNC Flakes(shape AS INTEGER, middle AS ARRAY, half AS ARRAY, fall AS DOUBLE, lie AS DOUBLE, rate AS DOUBLE, size AS DOUBLE, start AS DOUBLE, seed AS INTEGER) AS INTEGER
+    DIM life AS DOUBLE = (middle[1] + half[1]) / fall + 1 + lie
+    RETURN SCENE.CREATE("emitter", {"position": middle, "scale": half, "radius": 1, "rate": rate, "start": start, _
+        "life": life, "lifespread": lie * 0.8 / life, "velocity": [0, 0, 0], "gravity": [0.12 * fall, -2 * fall, 0], "drag": 2, _
+        "wander": 0.45, "wanderspeed": 0.14, "spin": 50, "spinspread": 1, "landing": TRUE, "floor": 0.02, _
+        "size": size, "sizeend": size, "opacity": 1, "opacityend": 1, "intensity": 1, _
+        "map": ASSETS$ + "flake_" + STR$(shape) + ".png", "seed": seed})
+ENDFUNC
+
+SUB BuildSnow(rig AS MAP, root AS INTEGER)
+    DIM snow AS INTEGER = SCENE.CREATE("group", {"name": "snow"})
+    DIM wide AS INTEGER = SCENE.CREATE("group", {"name": "snow_wide"})
+    DIM street AS INTEGER = SCENE.CREATE("group", {"name": "snow_street"})
+    DIM near AS INTEGER = SCENE.CREATE("group", {"name": "snow_near"})
+    DIM thick AS INTEGER = SCENE.CREATE("group", {"name": "snow_thick"})
+    DIM front AS INTEGER = SCENE.CREATE("group", {"name": "snow_front"})
+    DIM door AS INTEGER = SCENE.CREATE("group", {"name": "door_snow"})
+    DIM k AS INTEGER = 0
+    DIM falls AS ARRAY = [0.55, 0.68, 0.8, 0.95]
+    ' no flake of the street is wider than 4 cm, so one that passes close
+    ' to the camera stays small in the picture
+    DIM sizes AS ARRAY = [0.036, 0.03, 0.04, 0.034]
+    DIM thicker AS DOUBLE = 56 * BEAT.BAR_SECONDS
+    FOR k = 0 TO 3
+        ' over the whole board, up to where the flight goes
+        SCENE.ADD(wide, Flakes(k + 1, [0, 27, -30], [26, 1, 78], falls[k] * 1.8, 4, 200, 0.04, -60, 11 + k))
+        ' the street itself, dense, with small flakes
+        SCENE.ADD(street, Flakes(k + 1, [0, 9.5, -30], [4.2, 0.8, 76], falls[k], 7, 210, sizes[k], -60, 21 + k))
+    NEXT k
+    ' a few larger flakes on both sides of the middle of the street, where
+    ' the camera travels, drifting less than the others
+    DIM beside AS INTEGER = 0
+    FOR k = 0 TO 1
+        beside = Flakes(k * 2 + 1, [k * 4.8 - 2.4, 4.2, -32], [1.1, 0.4, 60], 0.6 - 0.1 * k, 3, 16, 0.08 - 0.01 * k, -60, 31 + k)
+        SCENE.SET(beside, "wander", 0.2)
+        SCENE.ADD(near, beside)
+    NEXT k
+    ' more of it, faster, from the second drop on
+    SCENE.ADD(thick, Flakes(2, [0, 27, -40], [26, 1, 66], 2.2, 3, 210, 0.04, thicker, 41))
+    SCENE.ADD(thick, Flakes(4, [0, 27, -40], [26, 1, 66], 2.0, 3, 210, 0.04, thicker, 42))
+    SCENE.ADD(thick, Flakes(1, [0, 10, -45], [4.5, 0.8, 50], 1.8, 5, 270, 0.036, thicker, 43))
+    SCENE.ADD(thick, Flakes(3, [0, 10, -45], [4.5, 0.8, 50], 1.6, 5, 270, 0.04, thicker, 44))
+    ' in front of the calendar, falling past it into the dark
+    FOR k = 0 TO 1
+        SCENE.ADD(front, SCENE.CREATE("emitter", {"position": [0, 32, 47], "scale": [13, 0.6, 16], "radius": 1, "rate": 22, "start": -60, _
+            "life": 30, "velocity": [0, 0, 0], "gravity": [0.1, -1.5 - 0.3 * k, 0], "drag": 2, "wander": 0.5, "wanderspeed": 0.14, _
+            "spin": 50, "spinspread": 1, "size": 0.05 + 0.02 * k, "sizeend": 0.05 + 0.02 * k, "opacity": 1, "opacityend": 0.4, _
+            "map": ASSETS$ + "flake_" + STR$(k * 2 + 2) + ".png", "seed": 51 + k}))
+    NEXT k
+    ' blown out of door 24 toward the camera
+    DIM streams AS ARRAY = [0, 0]
+    FOR k = 0 TO 1
+        streams[k] = SCENE.CREATE("emitter", {"position": [0, 18.4, 28.8], "scale": [1.35, 1.35, 1], "radius": 1, "rate": 60, "start": NEVER, _
+            "duration": 4 * BEAT.BAR_SECONDS, "life": 4.5, "lifespread": 0.3, "velocity": [0, 0.4, 7 + 2 * k], "spread": 13, "speedspread": 0.6, _
+            "gravity": [0, -0.7, 0], "drag": 0.45, "wander": 0.6, "wanderspeed": 0.5, "spin": 160, "spinspread": 1, _
+            "size": 0.035 + 0.01 * k, "sizeend": 0.035 + 0.01 * k, "opacity": 1, "opacityend": 0.5, _
+            "map": ASSETS$ + "flake_" + STR$(k + 2) + ".png", "seed": 61 + k})
+        SCENE.ADD(door, streams[k])
+    NEXT k
+    SCENE.ADD(snow, wide)
+    SCENE.ADD(snow, street)
+    SCENE.ADD(snow, near)
+    SCENE.ADD(snow, thick)
+    SCENE.ADD(snow, front)
+    SCENE.ADD(snow, door)
+    SCENE.ADD(root, snow)
+    rig{"snow"} = snow
+    rig{"snow_wide"} = wide
+    rig{"snow_street"} = street
+    rig{"snow_near"} = near
+    rig{"snow_thick"} = thick
+    rig{"snow_front"} = front
+    rig{"door_snow"} = door
+    rig{"door_streams"} = streams
+    rig{"door_from"} = -1.0
+ENDSUB
+
+' ------------------------------------------------------------ fireworks
+
+' Where the shell of a bar bursts, behind the sign.
+FUNC ShellPlace(bar AS DOUBLE) AS ARRAY
+    RETURN [-6.5 + 13 * Hash01(bar, 1), 11.5 + 5.5 * Hash01(bar, 2), -72 - 6 * Hash01(bar, 3)]
+ENDFUNC
+
+FUNC Shell(first AS ARRAY, last AS ARRAY, sparks AS INTEGER) AS INTEGER
+    RETURN SCENE.CREATE("emitter", {"rate": 0, "burst": sparks, "start": NEVER, "life": 3.3, "lifespread": 0.25, "velocity": [0, 12, 0], "spread": 180, _
+        "speedspread": 0.22, "gravity": [0, -2.4, 0], "drag": 1.5, "size": 0.25, "sizeend": 0.06, "color": first, "colorend": last, _
+        "intensity": 2.6, "opacity": 1, "opacityend": 0, "blending": "additive"})
+ENDFUNC
+
+SUB BuildFireworks(rig AS MAP, root AS INTEGER)
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "fireworks"})
+    DIM firsts AS ARRAY = [255, 70, 50, 80, 255, 100, 255, 205, 80, 235, 242, 255]
+    DIM lasts AS ARRAY = [255, 16, 8, 8, 170, 40, 255, 110, 10, 130, 170, 255]
+    DIM shells AS ARRAY = ZEROS([4])
+    DIM glitter AS ARRAY = ZEROS([2])
+    DIM asked AS ARRAY = ZEROS([4])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        shells[k] = Shell([firsts[k * 3], firsts[k * 3 + 1], firsts[k * 3 + 2]], [lasts[k * 3], lasts[k * 3 + 1], lasts[k * 3 + 2]], 1500)
+        SCENE.ADD(group, shells[k])
+        asked[k] = Shell([firsts[(3 - k) * 3], firsts[(3 - k) * 3 + 1], firsts[(3 - k) * 3 + 2]], [lasts[(3 - k) * 3], lasts[(3 - k) * 3 + 1], lasts[(3 - k) * 3 + 2]], 1000)
+        SCENE.ADD(group, asked[k])
+    NEXT k
+    ' a smaller burst of white and gold beside each shell, a moment later
+    FOR k = 0 TO 1
+        glitter[k] = SCENE.CREATE("emitter", {"rate": 0, "burst": 420, "start": NEVER, "life": 2.6, "lifespread": 0.5, "velocity": [0, 5.5, 0], "spread": 180, _
+            "speedspread": 0.75, "gravity": [0, -3.4, 0], "drag": 1.0, "wander": 0.35, "wanderspeed": 3, "size": 0.1, "sizeend": 0.03, _
+            "color": [255, 250, 230], "colorend": [255, 190, 60], "intensity": 5, "opacity": 1, "opacityend": 0, "blending": "additive"})
+        SCENE.ADD(group, glitter[k])
+    NEXT k
+    SCENE.ADD(root, group)
+    rig{"fireworks"} = group
+    rig{"shells"} = shells
+    rig{"glitter"} = glitter
+    rig{"asked"} = asked
+    ' the bars the viewer asked a burst for, -1 for none, and where the next goes
+    rig{"shots"} = ZEROS([8]) - 1
+    rig{"shot_next"} = 0
+    ' the bar each emitter was last set to
+    rig{"shell_bar"} = ZEROS([4]) - 2
+    rig{"glitter_bar"} = ZEROS([2]) - 2
+    rig{"asked_bar"} = ZEROS([4]) - 2
+ENDSUB
+
+' Sets one burst emitter to the bar it was born at, or to none below 0.
+SUB Fire(node AS INTEGER, born AS DOUBLE, late AS DOUBLE, aside AS ARRAY)
+    IF born < 0 THEN
+        SCENE.SET(node, "start", NEVER)
+        RETURN
+    ENDIF
+    DIM at AS ARRAY = ShellPlace(born)
+    SCENE.SET(node, "position", [at[0] + aside[0], at[1] + aside[1], at[2] + aside[2]])
+    SCENE.SET(node, "seed", INT(born * 16) + 100)
+    SCENE.SET(node, "start", born * BEAT.BAR_SECONDS + late)
+ENDSUB
+
+' ------------------------------------------------------------ sky
+
+' The moon as a flat picture that faces +z: the face, a band of shade along
+' its lower left, craters.
+FUNC MoonGeometry(radius AS DOUBLE) AS INTEGER
+    MeshBegin(700, 900)
+    DIM face AS ARRAY = [255, 246, 218]
+    DIM shade AS ARRAY = [216, 206, 222]
+    DIM pit AS ARRAY = [226, 208, 190]
+    Disc(0, 0, 0, radius, face, 48)
+    ' the band lies between the rim and a circle of the same size moved to
+    ' the upper right
+    DIM moved AS DOUBLE = 0.3 * radius
+    DIM toward AS DOUBLE = RADIANS(38)
+    DIM gap AS DOUBLE = ACOS(moved / (2 * radius))
+    DIM n AS INTEGER = 28
+    DIM k AS INTEGER = 0
+    DIM o AS INTEGER = 0
+    DIM rim AS DOUBLE = 0
+    DIM inner AS DOUBLE = 0
+    DIM first AS INTEGER = mesh_v
+    FOR k = 0 TO n
+        rim = toward + gap + (TWO_PI - 2 * gap) * k / n
+        inner = toward + MATH.PI - gap + 2 * gap * k / n
+        o = mesh_v * 3
+        mesh_p[o] = radius * COS(rim)
+        mesh_p[o + 1] = radius * SIN(rim)
+        mesh_p[o + 2] = 0.05
+        mesh_p[o + 3] = moved * COS(toward) + radius * COS(inner)
+        mesh_p[o + 4] = moved * SIN(toward) + radius * SIN(inner)
+        mesh_p[o + 5] = 0.05
+        mesh_c[o] = shade[0]
+        mesh_c[o + 1] = shade[1]
+        mesh_c[o + 2] = shade[2]
+        mesh_c[o + 3] = shade[0]
+        mesh_c[o + 4] = shade[1]
+        mesh_c[o + 5] = shade[2]
+        mesh_v = mesh_v + 2
+    NEXT k
+    FOR k = 0 TO n - 1
+        o = first + k * 2
+        mesh_i[mesh_n] = o
+        mesh_i[mesh_n + 1] = o + 2
+        mesh_i[mesh_n + 2] = o + 1
+        mesh_i[mesh_n + 3] = o + 1
+        mesh_i[mesh_n + 4] = o + 2
+        mesh_i[mesh_n + 5] = o + 3
+        mesh_n = mesh_n + 6
+    NEXT k
+    ' craters: x, y and radius as shares of the moon's radius
+    DIM craters AS ARRAY = [0.3, 0.42, 0.2, -0.22, 0.52, 0.11, 0.55, -0.12, 0.13, 0.02, -0.02, 0.26, -0.5, 0.12, 0.09, 0.32, -0.55, 0.16, -0.12, -0.6, 0.08, 0.68, 0.3, 0.07]
+    FOR k = 0 TO LEN(craters) / 3 - 1
+        Disc(craters[k * 3] * radius, craters[k * 3 + 1] * radius, 0.1, craters[k * 3 + 2] * radius, pit, 16)
+        Disc((craters[k * 3] + craters[k * 3 + 2] * 0.2) * radius, (craters[k * 3 + 1] + craters[k * 3 + 2] * 0.16) * radius, 0.15, craters[k * 3 + 2] * radius * 0.78, [244, 232, 206], 14)
+    NEXT k
+    RETURN MeshEnd()
+ENDFUNC
+
+' The glow around the moon: rings that fade outwards, to be added.
+FUNC MoonHaloGeometry(radius AS DOUBLE) AS INTEGER
+    MeshBegin(300, 500)
+    DIM wide AS ARRAY = [0.98, 1.12, 1.35, 1.75, 2.4]
+    DIM share AS ARRAY = [0.3, 0.17, 0.085, 0.03, 0]
+    DIM pts AS ARRAY = ZEROS([15])
+    DIM radii AS ARRAY = ZEROS([5])
+    DIM tints AS ARRAY = ZEROS([15])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        pts[k * 3 + 2] = -0.2 - 0.01 * k
+        radii[k] = wide[k] * radius
+        tints[k * 3] = 190 * share[k]
+        tints[k * 3 + 1] = 210 * share[k]
+        tints[k * 3 + 2] = 255 * share[k]
+    NEXT k
+    Tube(pts, radii, tints, 48, 1, [0, 1, 0], FALSE)
+    RETURN MeshEnd()
+ENDFUNC
+
+SUB BuildSky(rig AS MAP, root AS INTEGER)
+    DIM radius AS DOUBLE = 11
+    DIM moon AS INTEGER = SCENE.CREATE("group", {"name": "moon", "position": [-40, 45, -160], "rotation": [13, 16, 0]})
+    SCENE.ADD(moon, SCENE.CREATE("mesh", {"geometry": MoonHaloGeometry(radius), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "additive"})}))
+    SCENE.ADD(moon, SCENE.CREATE("mesh", {"geometry": MoonGeometry(radius), "material": GlowPaint(1.25)}))
+    SCENE.ADD(root, moon)
+    rig{"moon"} = moon
+
+    ' stars on a dome around the middle of the street, in four groups that
+    ' twinkle each at its own pace
+    DIM stars AS INTEGER = SCENE.CREATE("group", {"name": "stars", "position": [0, 0, -30]})
+    DIM per_group AS INTEGER = 150
+    DIM paints AS ARRAY = ZEROS([4])
+    DIM diamond AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 4, "heightsegments": 2})
+    DIM k AS INTEGER = 0
+    DIM turn AS ARRAY = []
+    DIM rise AS ARRAY = []
+    DIM size AS ARRAY = []
+    DIM warm AS ARRAY = []
+    DIM nought AS ARRAY = ZEROS([per_group])
+    DIM node AS INTEGER = 0
+    FOR k = 0 TO 3
+        turn = Scatter(per_group, 20 + k) * TWO_PI
+        rise = 0.2 + 0.78 * Scatter(per_group, 30 + k)
+        size = 0.6 + 1.6 * Scatter(per_group, 40 + k) ^ 3
+        warm = Scatter(per_group, 50 + k)
+        paints[k] = GlowPaint(1.6)
+        node = SCENE.CREATE("mesh", {"geometry": diamond, "material": paints[k]})
+        SCENE.SET(node, "instances", Rows9(COS(turn) * SQR(1 - rise * rise) * 320, rise * 320, SIN(turn) * SQR(1 - rise * rise) * 320, nought, turn * 57.3, nought, size, size * 1.5, size))
+        SCENE.SET(node, "instancecolors", TRANSPOSE(STACK(0, 200 + 55 * warm, 215 + 25 * warm, 255 - 70 * warm)))
+        SCENE.ADD(stars, node)
+    NEXT k
+    SCENE.ADD(root, stars)
+    rig{"stars"} = stars
+    rig{"star_paints"} = paints
+ENDSUB
+
+' ------------------------------------------------------------ the module
+
+' The seconds of the scene clock at a bar. The film sets the clock to this
+' before FRAME and before every drawing.
+EXPORT FUNC CLOCK(bar AS DOUBLE) AS DOUBLE
+    RETURN bar * BEAT.BAR_SECONDS
+ENDFUNC
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "lights"})
+    DIM rig AS MAP = {"root": root}
+    BuildLamps(rig, root)
+    BuildGarlands(rig, root)
+    BuildStrings(rig, root)
+    BuildSnow(rig, root)
+    BuildFireworks(rig, root)
+    BuildSky(rig, root)
+    DIM breath AS INTEGER = SCENE.CREATE("emitter", {"name": "breath", "rate": 26, "start": NEVER, "duration": 0.32, "life": 1.3, "lifespread": 0.3, _
+        "radius": 0.012, "velocity": [0, 0, 0.5], "spread": 15, "speedspread": 0.5, "gravity": [0, 0.14, 0], "drag": 2.2, "wander": 0.03, "wanderspeed": 0.6, _
+        "size": 0.03, "sizeend": 0.17, "color": [255, 255, 255], "colorend": [205, 220, 255], "opacity": 0.42, "opacityend": 0, _
+        "map": ASSETS$ + "puff.png", "seed": 90})
+    SCENE.ADD(root, breath)
+    rig{"breath"} = breath
+    SCENE.ADD(parent, root)
+    FRAME(rig, 0)
+    RETURN rig
+ENDFUNC
+
+' One more burst of fireworks, born at `bar`. The rig remembers the last
+' eight bars asked for.
+EXPORT SUB FIREWORK(rig AS MAP, bar AS DOUBLE)
+    DIM shots AS ARRAY = rig{"shots"}
+    DIM slot AS INTEGER = rig{"shot_next"}
+    shots[slot] = bar
+    rig{"shots"} = shots
+    rig{"shot_next"} = (slot + 1) MOD 8
+ENDSUB
+
+' Turns the glow of every lamp post to the camera at `from`. The film
+' calls it with the place of its camera before each drawing.
+EXPORT SUB LOOK(rig AS MAP, from AS ARRAY)
+    DIM hx AS ARRAY = rig{"halo_x"}
+    DIM hy AS ARRAY = rig{"halo_y"}
+    DIM hz AS ARRAY = rig{"lamp_z"}
+    DIM dx AS ARRAY = from[0] - hx
+    DIM dy AS ARRAY = from[1] - hy
+    DIM dz AS ARRAY = from[2] - hz
+    DIM nought AS ARRAY = rig{"halo_none"}
+    DIM one AS ARRAY = rig{"halo_one"}
+    SCENE.SET(rig{"lamp_halos"}, "instances", Rows9(hx, hy, hz, DEGREES(ATAN2(0 - dy, dz)), DEGREES(ASIN(dx / SQR(dx * dx + dy * dy + dz * dz + 0.000001))), nought, one, one, one))
+ENDSUB
+
+' Her breath: a few soft puffs from the point `at` along `heading`, one
+' cloud at the beginning of every bar.
+EXPORT SUB BREATH(rig AS MAP, at AS ARRAY, heading AS ARRAY, bar AS DOUBLE)
+    DIM node AS INTEGER = rig{"breath"}
+    DIM size AS DOUBLE = SQR(heading[0] * heading[0] + heading[1] * heading[1] + heading[2] * heading[2]) + 0.000001
+    SCENE.SET(node, "position", at)
+    SCENE.SET(node, "velocity", [heading[0] / size * 0.5, heading[1] / size * 0.5, heading[2] / size * 0.5])
+    SCENE.SET(node, "start", FLOOR(bar) * BEAT.BAR_SECONDS)
+ENDSUB
+
+' The picture at a bar. The scene clock must stand at CLOCK(bar).
+EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
+    DIM section$ AS STRING = BEAT.SECTION$(bar)
+    DIM kick AS DOUBLE = BEAT.KICK(bar)
+    DIM seconds AS DOUBLE = bar * BEAT.BAR_SECONDS
+    DIM beat_no AS DOUBLE = FLOOR(bar * 4)
+    DIM in_drop AS BOOLEAN = (section$ = "drop1" ORELSE section$ = "drop2")
+    DIM k AS INTEGER = 0
+
+    ' lamp posts: red and green swap on every beat of the second build
+    DIM swap AS DOUBLE = 0
+    DIM lamp_level AS DOUBLE = 1
+    IF section$ = "build2" THEN
+        swap = beat_no - FLOOR(beat_no / 2) * 2
+        lamp_level = 0.55 + 0.45 * BEAT.PULSE(bar, 4, 2.5)
+    ENDIF
+    IF section$ = "drop2" THEN lamp_level = 0.45 + 0.55 * kick
+    DIM red AS ARRAY = ABS(rig{"lamp_red"} - swap)
+    DIM lamp_lit AS ARRAY = BEAT.LIT(bar, rig{"lamp_z"}) * lamp_level
+    DIM lamp_tints AS ARRAY = TRANSPOSE(STACK(0, (16 + 239 * red) * lamp_lit, (255 - 229 * red) * lamp_lit, (56 - 40 * red) * lamp_lit))
+    SCENE.SET(rig{"lamp_heads"}, "instancecolors", lamp_tints)
+    SCENE.SET(rig{"lamp_halos"}, "instancecolors", lamp_tints)
+
+    ' garlands swing in the wind, each at its own moment
+    DIM fir_phase AS ARRAY = rig{"fir_phase"}
+    DIM swing AS ARRAY = SWAY_DEGREES * (SIN(seconds * 0.9 + fir_phase) + 0.4 * SIN(seconds * 2.3 + fir_phase * 1.7))
+    DIM fir_none AS ARRAY = rig{"fir_none"}
+    DIM fir_one AS ARRAY = rig{"fir_one"}
+    SCENE.SET(rig{"garland_firs"}, "instances", Rows9(fir_none, rig{"fir_y"}, rig{"fir_z"}, swing, fir_none, fir_none, fir_one, fir_one, fir_one))
+    DIM tilt AS ARRAY = swing[rig{"bulb_g"}]
+    DIM lean AS ARRAY = tilt * (MATH.PI / 180)
+    DIM bulb_drop AS ARRAY = rig{"bulb_drop"}
+    DIM bulb_none AS ARRAY = rig{"bulb_none"}
+    DIM bulb_one AS ARRAY = rig{"bulb_one"}
+    DIM bulb_z AS ARRAY = rig{"bulb_z"}
+    SCENE.SET(rig{"garland_bulbs"}, "instances", Rows9(rig{"bulb_x"}, MAST_TOP - bulb_drop * (1 - lean * lean * 0.5), bulb_z - bulb_drop * lean, tilt, bulb_none, bulb_none, bulb_one, bulb_one, bulb_one))
+
+    ' the bulbs under them: a pattern for each part of the song
+    DIM chase_at AS ARRAY = rig{"bulb_run"}
+    DIM behind AS ARRAY = []
+    DIM level AS ARRAY = []
+    DIM turn AS DOUBLE = FLOOR(bar)
+    IF in_drop THEN
+        ' all flash on the kick, and the colours move on with every beat
+        behind = (FLOOR(bar * 8) - chase_at) / 6
+        level = 0.3 + 0.72 * kick + 0.3 * EXP((behind - FLOOR(behind)) * -5)
+        turn = beat_no
+    ELSEIF section$ = "build" ORELSE section$ = "build2" THEN
+        ' a fast chase in sixteenth notes
+        behind = (FLOOR(bar * 16) - chase_at) / 4
+        level = 0.1 + 0.95 * EXP((behind - FLOOR(behind)) * -6)
+    ELSEIF section$ = "breakdown" THEN
+        ' a slow breath that wanders down the street
+        level = 0.52 + 0.4 * SIN(bar * MATH.PI + bulb_z * 0.14)
+    ELSE
+        ' a gentle twinkle, and a light that runs along with the hi-hat
+        behind = (FLOOR(bar * 8) - chase_at) / 6
+        level = 0.4 + 0.2 * SIN(bar * MATH.PI + rig{"bulb_spark"}) + 0.5 * EXP((behind - FLOOR(behind)) * -4) * (0.55 + 0.45 * BEAT.PULSE(bar, 8, 2))
+    ENDIF
+    level = CLAMP(level, 0, 1) * BEAT.LIT(bar, bulb_z)
+    DIM table$ AS STRING = STR$(turn - FLOOR(turn / 4) * 4)
+    SCENE.SET(rig{"garland_bulbs"}, "instancecolors", TRANSPOSE(STACK(0, rig{"bulb_r" + table$} * level, rig{"bulb_g" + table$} * level, rig{"bulb_b" + table$} * level)))
+
+    ' strings and icicles: a wave along the fronts and down every strand
+    DIM wave AS ARRAY = bar * 2 - rig{"dot_place"}
+    DIM dot_level AS ARRAY = rig{"dot_floor"} + rig{"dot_gain"} * EXP((wave - FLOOR(wave)) * (0 - rig{"dot_sharp"}))
+    IF in_drop THEN dot_level = dot_level * (0.55 + 0.45 * kick) + 0.25 * kick
+    IF section$ = "breakdown" THEN dot_level = dot_level * 0.75
+    dot_level = CLAMP(dot_level, 0, 1) * BEAT.LIT(bar, rig{"dot_z"})
+    SCENE.SET(rig{"string_dots"}, "instancecolors", TRANSPOSE(STACK(0, rig{"dot_r"} * dot_level, rig{"dot_g"} * dot_level, rig{"dot_b"} * dot_level)))
+
+    ' stars
+    DIM paints AS ARRAY = rig{"star_paints"}
+    DIM shine AS DOUBLE = 0
+    FOR k = 0 TO 3
+        shine = 255 * 1.6 * (0.72 + 0.28 * SIN(bar * (1.3 + 0.45 * k) * TWO_PI + k * 1.9))
+        SCENE.SET(paints[k], "color", [shine, shine, shine])
+    NEXT k
+
+    ' snow out of the door: bars 12 to 16, and again from bar 76
+    DIM door_from AS DOUBLE = 12
+    IF bar >= 74 THEN door_from = 76
+    IF door_from <> rig{"door_from"} THEN
+        DIM streams AS ARRAY = rig{"door_streams"}
+        SCENE.SET(streams[0], "start", door_from * BEAT.BAR_SECONDS)
+        SCENE.SET(streams[1], "start", door_from * BEAT.BAR_SECONDS)
+        rig{"door_from"} = door_from
+    ENDIF
+
+    ' fireworks: the shell of a colour is born at the last bar of its turn
+    DIM born AS DOUBLE = 0
+    DIM shells AS ARRAY = rig{"shells"}
+    DIM shell_bar AS ARRAY = rig{"shell_bar"}
+    DIM last_bar AS DOUBLE = MIN([FLOOR(bar), 71])
+    FOR k = 0 TO 3
+        born = last_bar - ((last_bar - k) - FLOOR((last_bar - k) / 4) * 4)
+        IF bar < 56 ORELSE born < 56 THEN born = -1
+        IF born <> shell_bar[k] THEN
+            Fire(shells[k], born, 0, [0, 0, 0])
+            shell_bar[k] = born
+        ENDIF
+    NEXT k
+    rig{"shell_bar"} = shell_bar
+    DIM glitter AS ARRAY = rig{"glitter"}
+    DIM glitter_bar AS ARRAY = rig{"glitter_bar"}
+    FOR k = 0 TO 1
+        born = last_bar - ((last_bar - k) - FLOOR((last_bar - k) / 2) * 2)
+        IF bar < 56 ORELSE born < 56 THEN born = -1
+        IF born <> glitter_bar[k] THEN
+            Fire(glitter[k], born, 0.22, [3.5 - 7 * k, 2.2, 1])
+            glitter_bar[k] = born
+        ENDIF
+    NEXT k
+    rig{"glitter_bar"} = glitter_bar
+    ' and what the viewer asked for: each emitter shows the latest of its
+    ' two places in the table that has begun
+    DIM shots AS ARRAY = rig{"shots"}
+    DIM asked AS ARRAY = rig{"asked"}
+    DIM asked_bar AS ARRAY = rig{"asked_bar"}
+    FOR k = 0 TO 3
+        born = -1
+        IF shots[k] >= 0 ANDALSO shots[k] <= bar THEN born = shots[k]
+        IF shots[k + 4] > born ANDALSO shots[k + 4] <= bar THEN born = shots[k + 4]
+        IF born <> asked_bar[k] THEN
+            Fire(asked[k], born, 0, [0, 0, 0])
+            asked_bar[k] = born
+        ENDIF
+    NEXT k
+    rig{"asked_bar"} = asked_bar
+ENDSUB

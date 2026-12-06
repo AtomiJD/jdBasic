@@ -1,0 +1,56 @@
+' SCENE.MODEL demo - a drill and a ball move through a block, and the block
+' is cut anew in every frame ("subtract").
+' Needs a build with GFX OPENGL. ESC or the close button ends it.
+
+GL.WINDOW(900, 640, "SCENE.MODEL - subtract, live")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [18, 22, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [2.6, 2.4, 3.6]})
+SCENE.SET(eye, "lookat", [0, 0, 0])
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 8, 6], "intensity": 1.0}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [70, 60, 50], "intensity": 0.45}))
+
+DIM block AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 2.4, "height": 1, "depth": 1.4})})
+DIM drill AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.3, "radiusbottom": 0.3, "height": 3})})
+DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.55})})
+
+DIM steel AS INTEGER = SCENE.CREATE("standard", {"color": [150, 190, 230], "roughness": 0.4})
+DIM cut_geo AS INTEGER = SCENE.CREATE("box")
+DIM result AS INTEGER = SCENE.CREATE("mesh", {"geometry": cut_geo, "material": steel})
+SCENE.ADD(world, result)
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+DIM t0 AS INTEGER = TICK()
+DO
+    DIM secs AS DOUBLE = (TICK() - t0) / 1000
+    SCENE.SET(drill, "position", [0.8 * SIN(secs * 0.9), 0, 0.3 * COS(secs * 1.7)])
+    SCENE.SET(drill, "rotation", [25 * SIN(secs * 0.6), 0, 0])
+    SCENE.SET(ball, "position", [-0.7 * SIN(secs * 0.9), 0.5, 0.7 * COS(secs * 0.5)])
+
+    DIM once AS INTEGER = SCENE.MODEL("subtract", {"a": block, "b": drill})
+    DIM twice AS INTEGER = SCENE.MODEL("subtract", {"a": once, "b": ball})
+    SCENE.SET(result, "geometry", twice)
+    SCENE.FREE(once)
+    SCENE.FREE(cut_geo)
+    cut_geo = twice
+
+    SCENE.SET(result, "rotation", [0, secs * 12, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 16
+LOOP WHILE running
+
+GL.CLOSE()

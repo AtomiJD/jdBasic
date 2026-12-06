@@ -1,0 +1,1375 @@
+' The material "toon", "side" of the materials and the outline of a mesh in
+' SCENE: the tones of a toon surface, its shade, rim and highlight, which
+' faces a material draws, and the line "outline" puts around a mesh. Pictures
+' are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the
+' files are removed at the end.
+' The orthographic camera of these checks sits at [0, 0, 5], looks along -z
+' and sees x and y from -1 to 1: in a picture of 64 x 64 the pixel (cx, ry)
+' covers x from cx / 32 - 1 and y down from 1 - ry / 32.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/toon_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An RGBA picture of 2 x 1 pixels of the colour tint; the left pixel has the
+' alpha alphaLeft, the right one alphaRight.
+FUNC WriteAlphaPair$(fileName$, tint AS ARRAY, alphaLeft AS INTEGER, alphaRight AS INTEGER) AS STRING
+    DIM one$ AS STRING = CHR$(CINT(tint[0])) + CHR$(CINT(tint[1])) + CHR$(CINT(tint[2]))
+    DIM raw$ AS STRING = CHR$(0) + one$ + CHR$(alphaLeft) + one$ + CHR$(alphaRight)
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 1, 8, 6, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' A "texture" of the file that is read pixel by pixel, without mipmaps.
+FUNC Crisp(file$) AS INTEGER
+    RETURN SCENE.CREATE("texture", {"file": file$, "filter": "nearest", "mipmaps": FALSE})
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CDBL(got[0]) - CDBL(want[0])) <= slack
+    ok = ok ANDALSO ABS(CDBL(got[1]) - CDBL(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CDBL(got[2]) - CDBL(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+
+' How many pixels of two pictures of one size differ by more than 2 in a
+' channel; -1 when they cannot be compared.
+FUNC Unlike(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    DIM keepN AS INTEGER = picN
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE picN <> keepN THEN RETURN -1
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(keep[at]) - CINT(picPx[at])) > 2 ORELSE ABS(CINT(keep[at + 1]) - CINT(picPx[at + 1])) > 2 ORELSE ABS(CINT(keep[at + 2]) - CINT(picPx[at + 2])) > 2 THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' TRUE when got is a flat array of the numbers of want, each within slack.
+FUNC SameList(got AS ARRAY, want AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > slack THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC TextIs(h AS INTEGER, prop$, want$) AS BOOLEAN
+    DIM got$ AS STRING = GetText$(h, prop$)
+    IF got$ <> want$ THEN PRINT "  "; prop$; " is "; got$; ", want "; want$
+    RETURN got$ = want$
+ENDFUNC
+
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS BOOLEAN
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) > 0.000001 THEN PRINT "  "; prop$; " is "; got; ", want "; want
+    RETURN ABS(got - want) <= 0.000001
+ENDFUNC
+
+' ---- scenes ----
+
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC Tile(w AS DOUBLE, h AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("plane", {"width": w, "height": h})
+ENDFUNC
+
+FUNC Paint(matKind$, tint AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(matKind$)
+    SCENE.SET(made, "color", tint)
+    RETURN made
+ENDFUNC
+
+' A mesh of a plane w wide and h high with the material, at the place.
+FUNC Sheet(world AS INTEGER, w AS DOUBLE, h AS DOUBLE, coat AS INTEGER, spotAt AS ARRAY) AS INTEGER
+    RETURN AddNode(world, "mesh", {"geometry": Tile(w, h), "material": coat, "position": spotAt})
+ENDFUNC
+
+' A "geometry" of four vertices and two triangles that faces +z: a sheet
+' w wide and h high around its origin, at the height z. The vertices are
+' bottom left, bottom right, top right, top left; u runs along +x, v along +y.
+FUNC Quad(w AS DOUBLE, h AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("geometry")
+    SCENE.SET(made, "positions", [-w / 2, -h / 2, z, w / 2, -h / 2, z, w / 2, h / 2, z, -w / 2, h / 2, z])
+    SCENE.SET(made, "uvs", [0, 0, 1, 0, 1, 1, 0, 1])
+    SCENE.SET(made, "indices", [0, 1, 2, 0, 2, 3])
+    RETURN made
+ENDFUNC
+
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+SUB ViewShot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER, viewName$)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the two formulas ----
+
+DIM skyTint AS ARRAY = [40, 80, 120]
+DIM pureRed AS ARRAY = [255, 0, 0]
+DIM warmTint AS ARRAY = [200, 100, 50]
+
+FUNC FlagIs(h AS INTEGER, prop$, want AS BOOLEAN) AS BOOLEAN
+    DIM got AS BOOLEAN = SCENE.GET(h, prop$)
+    IF got <> want THEN PRINT "  "; prop$; " is "; got
+    RETURN got = want
+ENDFUNC
+
+' A directional light of intensity 1 whose direction makes the cosine
+' `facing` with a surface that faces +z.
+FUNC SunAt(world AS INTEGER, facing AS DOUBLE) AS INTEGER
+    RETURN AddNode(world, "directional", {"position": [SQR(1 - facing * facing) * 5, 0, facing * 5]})
+ENDFUNC
+
+' A black scene with a sheet of 1 x 1 that faces +z and a sun at `facing`.
+FUNC LitSheet(coat AS INTEGER, facing AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = SunAt(world, facing)
+    DIM part AS INTEGER = Sheet(world, 1, 1, coat, [0, 0, 0])
+    RETURN world
+ENDFUNC
+
+' The middle pixel of a picture of 64 x 64 of LitSheet.
+SUB Middle(coat AS INTEGER, facing AS DOUBLE, want AS ARRAY, label$)
+    Shot(LitSheet(coat, facing), FlatEye(), 64)
+    Rgb(32, 32, want, 1, label$)
+ENDSUB
+
+' How many pixels of row ry from x0 to x1 have the colour, each channel within slack.
+FUNC RunOf(ry AS INTEGER, x0 AS INTEGER, x1 AS INTEGER, want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR cx = x0 TO x1
+        IF IsRgb(cx, ry, want, slack) THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+' How many pixels of the picture read last have the colour, each channel within slack.
+FUNC CountOf(want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM ry AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR ry = 0 TO picH - 1
+        n = n + RunOf(ry, 0, picW - 1, want, slack)
+    NEXT ry
+    RETURN n
+ENDFUNC
+
+' How many different colours the picture read last has.
+FUNC Colours() AS INTEGER
+    DIM seen AS MAP = {}
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        seen{STR$(picPx[at]) + "," + STR$(picPx[at + 1]) + "," + STR$(picPx[at + 2])} = 1
+    NEXT i
+    RETURN MAP.SIZE(seen)
+ENDFUNC
+
+' How many pixels of column cx from row y0 to y1 have the colour, each channel within slack.
+FUNC DownOf(cx AS INTEGER, y0 AS INTEGER, y1 AS INTEGER, want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM ry AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR ry = y0 TO y1
+        IF IsRgb(cx, ry, want, slack) THEN n = n + 1
+    NEXT ry
+    RETURN n
+ENDFUNC
+
+' How many pixels of the picture read last that lie more than r pixels from its middle have the colour.
+FUNC Beyond(r AS DOUBLE, want AS ARRAY) AS INTEGER
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            IF SQR((cx + 0.5 - picW / 2) ^ 2 + (ry + 0.5 - picH / 2) ^ 2) > r ANDALSO IsRgb(cx, ry, want, 0) THEN n = n + 1
+        NEXT cx
+    NEXT ry
+    RETURN n
+ENDFUNC
+
+FUNC BallShape(r AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("sphere", {"radius": r, "widthsegments": 64, "heightsegments": 32})
+ENDFUNC
+
+' ---- properties ----
+
+SUB ToonProps()
+    DIM coat AS INTEGER = SCENE.CREATE("toon")
+    Check(TextIs(coat, "kind", "toon"), "SCENE.CREATE knows the kind toon")
+    Check(NumIs(coat, "steps", 2) ANDALSO NumIs(coat, "edge", 0.01), "a toon material starts with 2 steps and an edge of 0.01")
+    Check(LEN(GetArr(coat, "shadecolor")) = 0, "shadecolor starts as an empty array")
+    Check(NumIs(coat, "rim", 0) ANDALSO SameList(GetArr(coat, "rimcolor"), pureWhite, 0), "rim starts at 0 with a white rimcolor")
+    Check(NumIs(coat, "highlight", 0) ANDALSO SameList(GetArr(coat, "highlightcolor"), pureWhite, 0) ANDALSO NumIs(coat, "highlightsize", 0.3) ANDALSO FlagIs(coat, "highlightband", FALSE), "highlight starts at 0, white, with the size 0.3 and no band")
+    Check(SameList(GetArr(coat, "color"), pureWhite, 0) ANDALSO SameList(GetArr(coat, "emissive"), pureBlack, 0) ANDALSO NumIs(coat, "emissiveintensity", 1) ANDALSO TextIs(coat, "map", ""), "color, emissive, emissiveintensity and map start as those of a lambert material")
+    Check(NumIs(coat, "opacity", 1) ANDALSO FlagIs(coat, "transparent", FALSE) ANDALSO TextIs(coat, "blending", "normal") ANDALSO NumIs(coat, "alphatest", 0) ANDALSO NumIs(coat, "normalscale", 1), "opacity, transparent, blending, alphatest and normalscale start as those of a lambert material")
+
+    SCENE.SET(coat, "steps", 4)
+    SCENE.SET(coat, "edge", 0)
+    SCENE.SET(coat, "shadecolor", [1, 2, 3])
+    SCENE.SET(coat, "rim", 0.25)
+    SCENE.SET(coat, "rimcolor", [4, 5, 6])
+    SCENE.SET(coat, "highlight", 0.5)
+    SCENE.SET(coat, "highlightcolor", [7, 8, 9])
+    SCENE.SET(coat, "highlightsize", 0.75)
+    SCENE.SET(coat, "highlightband", TRUE)
+    Check(NumIs(coat, "steps", 4) ANDALSO NumIs(coat, "edge", 0) ANDALSO SameList(GetArr(coat, "shadecolor"), [1, 2, 3], 0), "steps, edge and shadecolor read back what was written")
+    Check(NumIs(coat, "rim", 0.25) ANDALSO SameList(GetArr(coat, "rimcolor"), [4, 5, 6], 0), "rim and rimcolor read back what was written")
+    Check(NumIs(coat, "highlight", 0.5) ANDALSO SameList(GetArr(coat, "highlightcolor"), [7, 8, 9], 0) ANDALSO NumIs(coat, "highlightsize", 0.75) ANDALSO FlagIs(coat, "highlightband", TRUE), "the four properties of the highlight read back what was written")
+    SCENE.SET(coat, "shadecolor", [])
+    Check(LEN(GetArr(coat, "shadecolor")) = 0, "an empty array takes the shadecolor away again")
+    SCENE.SET(coat, "steps", 1)
+    Check(NumIs(coat, "steps", 1), "steps takes 1")
+
+    Raises(SetError$(coat, "steps", 0), "steps 0 is an error")
+    Raises(SetError$(coat, "steps", 5), "steps 5 is an error")
+    Raises(SetError$(coat, "steps", 2.5), "steps 2.5 is an error")
+    Raises(SetError$(coat, "steps", "two"), "steps as a string is an error")
+    Raises(SetError$(coat, "edge", -0.1), "an edge below 0 is an error")
+    Raises(SetError$(coat, "edge", 1.5), "an edge above 1 is an error")
+    Raises(SetError$(coat, "shadecolor", [1, 2]), "a shadecolor of two numbers is an error")
+    Raises(SetError$(coat, "shadecolor", 7), "a shadecolor that is a number is an error")
+    Raises(SetError$(coat, "rim", 2), "a rim above 1 is an error")
+    Raises(SetError$(coat, "rim", -1), "a rim below 0 is an error")
+    Raises(SetError$(coat, "rimcolor", [1, 2]), "a rimcolor of two numbers is an error")
+    Raises(SetError$(coat, "highlight", 1.1), "a highlight above 1 is an error")
+    Raises(SetError$(coat, "highlightsize", -0.5), "a highlightsize below 0 is an error")
+    Raises(SetError$(coat, "highlightsize", 2), "a highlightsize above 1 is an error")
+    Raises(SetError$(coat, "highlightband", "yes"), "a highlightband that is a string is an error")
+    Raises(SetError$(coat, "roughness", 0.5), "a toon material has no roughness")
+    Raises(SetError$(coat, "shininess", 3), "a toon material has no shininess")
+    Check(NumIs(coat, "steps", 1) ANDALSO NumIs(coat, "edge", 0) ANDALSO NumIs(coat, "rim", 0.25), "a refused value leaves the property as it was")
+
+    DIM matt AS INTEGER = SCENE.CREATE("lambert")
+    Raises(SetError$(matt, "steps", 2), "a lambert material has no steps")
+    Raises(SetError$(matt, "shadecolor", [1, 2, 3]), "a lambert material has no shadecolor")
+    Raises(SetError$(matt, "rim", 0.5), "a lambert material has no rim")
+    Raises(SetError$(SCENE.CREATE("basic"), "highlight", 0.5), "a basic material has no highlight")
+
+    DIM fromMap AS INTEGER = SCENE.CREATE("toon", {"color": [9, 8, 7], "steps": 3, "shadecolor": [3, 2, 1], "rim": 1, "highlightband": TRUE})
+    Check(NumIs(fromMap, "steps", 3) ANDALSO SameList(GetArr(fromMap, "shadecolor"), [3, 2, 1], 0) ANDALSO NumIs(fromMap, "rim", 1) ANDALSO FlagIs(fromMap, "highlightband", TRUE), "the map of SCENE.CREATE sets the properties of a toon material")
+    DIM part AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": fromMap})
+    Check(GetNum(part, "material") = fromMap, "a mesh takes a toon material")
+    DIM listed AS MAP = SCENE.DUMP(part)
+    DIM shown AS MAP = listed{"material"}
+    Check(MAP.EXISTS(shown, "steps") ANDALSO MAP.EXISTS(shown, "shadecolor") ANDALSO MAP.EXISTS(shown, "highlightband") ANDALSO MAP.EXISTS(shown, "side"), "SCENE.DUMP lists steps, shadecolor, highlightband and side of a toon material")
+ENDSUB
+
+SUB SideProps()
+    DIM kinds AS ARRAY = ["basic", "lambert", "phong", "standard", "toon", "normal"]
+    DIM i AS INTEGER
+    DIM coat AS INTEGER
+    DIM kindName$ AS STRING
+    FOR i = 0 TO LEN(kinds) - 1
+        kindName$ = kinds[i]
+        coat = SCENE.CREATE(kindName$)
+        Check(TextIs(coat, "side", "front"), "the side of a " + kindName$ + " material starts as front")
+        SCENE.SET(coat, "side", "back")
+        Check(TextIs(coat, "side", "back"), "the side of a " + kindName$ + " material takes back")
+        SCENE.SET(coat, "side", "both")
+        Check(TextIs(coat, "side", "both"), "the side of a " + kindName$ + " material takes both")
+        Raises(SetError$(coat, "side", "left"), "the side left of a " + kindName$ + " material is an error")
+        Check(TextIs(coat, "side", "both"), "a refused side leaves the one of a " + kindName$ + " material")
+    NEXT i
+    Raises(SetError$(coat, "side", 2), "a side that is a number is an error")
+    Raises(SetError$(SCENE.CREATE("mesh"), "side", "both"), "a mesh has no side")
+    Raises(SetError$(SCENE.CREATE("box"), "side", "both"), "a geometry has no side")
+ENDSUB
+
+SUB OutlineProps()
+    DIM part AS INTEGER = SCENE.CREATE("mesh")
+    Check(NumIs(part, "outline", 0) ANDALSO SameList(GetArr(part, "outlinecolor"), pureBlack, 0), "a mesh starts with the outline 0 and a black outlinecolor")
+    SCENE.SET(part, "outline", 2.5)
+    SCENE.SET(part, "outlinecolor", [10, 20, 30])
+    Check(NumIs(part, "outline", 2.5) ANDALSO SameList(GetArr(part, "outlinecolor"), [10, 20, 30], 0), "outline and outlinecolor read back what was written")
+    Raises(SetError$(part, "outline", -1), "an outline below 0 is an error")
+    Raises(SetError$(part, "outline", 65), "an outline above 64 is an error")
+    Raises(SetError$(part, "outline", "thin"), "an outline that is a string is an error")
+    Raises(SetError$(part, "outlinecolor", [1, 2]), "an outlinecolor of two numbers is an error")
+    Check(NumIs(part, "outline", 2.5), "a refused outline leaves the one that was there")
+    Raises(SetError$(SCENE.CREATE("group"), "outline", 1), "a group has no outline")
+    Raises(SetError$(SCENE.CREATE("lambert"), "outline", 1), "a material has no outline")
+
+    DIM shape AS INTEGER = Quad(1, 1, 0)
+    Check(LEN(GetArr(shape, "outlineweights")) = 0, "a geometry starts without outlineweights")
+    SCENE.SET(shape, "outlineweights", [0, 0.25, 0.5, 1])
+    Check(SameList(GetArr(shape, "outlineweights"), [0, 0.25, 0.5, 1], 0), "outlineweights reads back one number for each vertex")
+    Raises(SetError$(shape, "outlineweights", [1, 1, 1]), "three outlineweights for four vertices are an error")
+    Raises(SetError$(shape, "outlineweights", [1, 1, 1, 2]), "an outlineweight above 1 is an error")
+    Raises(SetError$(shape, "outlineweights", [1, 1, 1, -0.5]), "an outlineweight below 0 is an error")
+    Check(SameList(GetArr(shape, "outlineweights"), [0, 0.25, 0.5, 1], 0), "refused outlineweights leave the ones that were there")
+    SCENE.SET(shape, "positions", [0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0])
+    Check(LEN(GetArr(shape, "outlineweights")) = 4, "writing positions with the same number of vertices keeps the outlineweights")
+    SCENE.SET(shape, "positions", [0, 0, 0, 2, 0, 0, 2, 2, 0])
+    Check(LEN(GetArr(shape, "outlineweights")) = 0, "writing positions with another number of vertices empties the outlineweights")
+    SCENE.SET(shape, "outlineweights", [1, 0.5, 0])
+    SCENE.SET(shape, "outlineweights", [])
+    Check(LEN(GetArr(shape, "outlineweights")) = 0, "an empty array takes the outlineweights away")
+    Raises(SetError$(SCENE.CREATE("box"), "outlineweights", [1]), "a box has no outlineweights")
+    DIM made AS INTEGER = SCENE.CREATE("geometry", {"outlineweights": [1, 0, 1], "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0]})
+    Check(SameList(GetArr(made, "outlineweights"), [1, 0, 1], 0), "the map of SCENE.CREATE takes outlineweights whatever its place among the arrays")
+ENDSUB
+
+' ---- the tones ----
+
+SUB Tones()
+    DIM coat AS INTEGER = SCENE.CREATE("toon", {"color": warmTint, "edge": 0})
+    Middle(coat, 1, warmTint, "a toon surface that faces a white light of intensity 1 shows its color")
+    Middle(coat, 0.5, warmTint, "with 2 steps a surface that gets half of the light shows its color too")
+    Middle(coat, 0.2, [100, 50, 25], "with 2 steps a surface that gets a fifth of the light shows half of its color, the shade")
+    Middle(coat, -0.5, [100, 50, 25], "a surface that faces away from the light shows the shade")
+    SCENE.SET(coat, "shadecolor", [10, 60, 200])
+    Middle(coat, 0.2, [10, 60, 200], "with a shadecolor the shade is that colour")
+    Middle(coat, 1, warmTint, "a shadecolor does not change the part in light")
+    SCENE.SET(coat, "shadecolor", [])
+    Middle(coat, 0.2, [100, 50, 25], "without a shadecolor the shade is half of the color again")
+
+    SCENE.SET(coat, "steps", 3)
+    Middle(coat, 0.1, [100, 50, 25], "with 3 steps a tenth of the light is the shade")
+    Middle(coat, 0.4, [150, 75, 38], "with 3 steps 0.4 of the light is the tone halfway between shade and color")
+    Middle(coat, 0.8, warmTint, "with 3 steps 0.8 of the light is the color")
+    SCENE.SET(coat, "steps", 4)
+    Middle(coat, 0.05, [100, 50, 25], "with 4 steps 0.05 of the light is the shade")
+    Middle(coat, 0.3, [133, 67, 33], "with 4 steps 0.3 of the light is the first tone above the shade")
+    Middle(coat, 0.55, [167, 83, 42], "with 4 steps 0.55 of the light is the second tone above the shade")
+    Middle(coat, 0.9, warmTint, "with 4 steps 0.9 of the light is the color")
+    SCENE.SET(coat, "steps", 1)
+    Middle(coat, 0.05, warmTint, "with 1 step a surface shows its color whatever it gets of the light")
+    Middle(coat, -0.5, warmTint, "with 1 step a surface that faces away shows its color")
+    SCENE.SET(coat, "steps", 2)
+
+    ' a ball lit from the side: two tones and the background
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = SunAt(world, 0.5)
+    DIM ball AS INTEGER = AddNode(world, "mesh", {"geometry": BallShape(0.9), "material": coat})
+    Shot(world, FlatEye(), 64)
+    NumCheck(Colours(), 3, "with an edge of 0 a ball has two colours: with the background the picture has three")
+    Check(CountOf(warmTint, 0) > 200 ANDALSO CountOf([100, 50, 25], 0) > 200, "the two colours of the ball are its color and its shade, each on more than 200 pixels")
+    SCENE.SET(coat, "edge", 0.3)
+    Shot(world, FlatEye(), 64)
+    Check(Colours() > 6, "with an edge of 0.3 the border between the tones has colours in between")
+    SCENE.SET(coat, "edge", 0)
+
+    ' the light's own colour and strength
+    DIM dimWorld AS INTEGER = LitSheet(coat, 1)
+    DIM kids AS ARRAY = SCENE.GET(dimWorld, "children")
+    SCENE.SET(kids[0], "intensity", 0.5)
+    Shot(dimWorld, FlatEye(), 64)
+    Rgb(32, 32, [100, 50, 25], 1, "a light of intensity 0.5 gives half of the color")
+    SCENE.SET(kids[0], "intensity", 1)
+    SCENE.SET(kids[0], "color", [255, 0, 0])
+    Shot(dimWorld, FlatEye(), 64)
+    Rgb(32, 32, [200, 0, 0], 1, "a red light gives the red of the color")
+    SCENE.SET(kids[0], "color", pureWhite)
+    DIM otherSun AS INTEGER = SunAt(dimWorld, 0.2)
+    Shot(dimWorld, FlatEye(), 64)
+    Rgb(32, 32, [255, 150, 75], 1, "a light that puts the surface in light and one that puts it in shade add up: color plus shade")
+
+    DIM only AS INTEGER = Stage(pureBlack)
+    DIM fill AS INTEGER = AddNode(only, "ambient", {"intensity": 0.5})
+    DIM lonePart AS INTEGER = Sheet(only, 1, 1, coat, [0, 0, 0])
+    Shot(only, FlatEye(), 64)
+    Rgb(32, 32, [100, 50, 25], 1, "an ambient light of 0.5 gives half of the color")
+
+    ' a hemisphere: the mean of its two colours whatever the surface faces
+    DIM pale AS INTEGER = SCENE.CREATE("toon")
+    DIM dome AS INTEGER = Stage(pureBlack)
+    DIM above AS INTEGER = AddNode(dome, "hemisphere", {"color": [200, 0, 0], "groundcolor": [0, 0, 200]})
+    DIM tilted AS INTEGER = Sheet(dome, 1, 1, pale, [0, 0, 0])
+    SCENE.SET(tilted, "rotation", [-60, 0, 0])
+    Shot(dome, FlatEye(), 64)
+    Rgb(32, 32, [100, 0, 100], 1, "a hemisphere light gives a toon surface that leans upwards the mean of its two colours")
+    SCENE.SET(tilted, "material", SCENE.CREATE("lambert"))
+    Shot(dome, FlatEye(), 64)
+    Check(NOT IsRgb(32, 32, [100, 0, 100], 20), "the same surface with a lambert material is redder than the mean")
+
+    ' a point light
+    DIM room AS INTEGER = Stage(pureBlack)
+    DIM bulb AS INTEGER = AddNode(room, "point", {"position": [0, 0, 2], "decay": 0})
+    DIM wall AS INTEGER = Sheet(room, 1, 1, coat, [0, 0, 0])
+    Shot(room, FlatEye(), 64)
+    Rgb(32, 32, warmTint, 1, "a point light without decay in front of the surface gives its color")
+    SCENE.SET(bulb, "position", [0, 0, -2])
+    Shot(room, FlatEye(), 64)
+    Rgb(32, 32, [100, 50, 25], 1, "a point light behind the surface gives its shade")
+
+    ' a spot: the fading edge of the cone is a hard one
+    DIM hall AS INTEGER = Stage(pureBlack)
+    DIM torch AS INTEGER = AddNode(hall, "spot", {"position": [0, 0, 3], "angle": 15, "penumbra": 0.8, "decay": 0})
+    DIM back AS INTEGER = Sheet(hall, 2, 2, pale, [0, 0, 0])
+    SCENE.SET(pale, "edge", 0)
+    Shot(hall, FlatEye(), 64)
+    NumCheck(Colours(), 2, "the cone of a spot with a penumbra has a hard edge on a toon surface: white inside, black outside")
+    Check(IsRgb(32, 32, pureWhite, 0) ANDALSO IsRgb(2, 2, pureBlack, 0), "the middle of the cone is white and the corner of the surface outside it black")
+    SCENE.SET(back, "material", SCENE.CREATE("lambert"))
+    Shot(hall, FlatEye(), 64)
+    Check(Colours() > 10, "the same cone on a lambert surface fades over many colours")
+ENDSUB
+
+' ---- cast shadows ----
+
+' A white floor that takes shadows, a red sheet in front of it that throws
+' one to the left, and a sun with a soft shadow.
+FUNC ShadowStage(floorCoat AS INTEGER) AS INTEGER
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [2, 0, 5], "castshadow": TRUE, "shadowsoft": 4, "shadowbox": 2, "shadowfar": 20})
+    DIM ground AS INTEGER = Sheet(world, 2, 2, floorCoat, [0, 0, 0])
+    SCENE.SET(ground, "receiveshadow", TRUE)
+    DIM caster AS INTEGER = Sheet(world, 0.6, 0.6, Paint("basic", pureRed), [0, 0, 1])
+    SCENE.SET(caster, "castshadow", TRUE)
+    SCENE.SET(caster, "name", "caster")
+    RETURN world
+ENDFUNC
+
+SUB CastShadows()
+    DIM pureBlue AS ARRAY = [0, 0, 255]
+    DIM coat AS INTEGER = SCENE.CREATE("toon", {"shadecolor": pureBlue, "edge": 0})
+    DIM world AS INTEGER = ShadowStage(coat)
+    Shot(world, FlatEye(), 128)
+    DIM inLight AS INTEGER = CountOf(pureWhite, 0)
+    DIM inShade AS INTEGER = CountOf(pureBlue, 0)
+    DIM covered AS INTEGER = CountOf(pureRed, 0)
+    Check(inShade > 300, "a cast shadow on a toon floor shows the shadecolor, on more than 300 pixels")
+    NumCheck(128 * 128 - inLight - inShade - covered, 0, "every pixel of the floor is the color or the shadecolor: the soft edge of the shadow is a step")
+    NumCheck(Colours(), 3, "the picture has three colours: floor in light, floor in shade, and the sheet that throws the shadow")
+    DIM kids AS ARRAY = SCENE.GET(world, "children")
+    SCENE.SET(kids[1], "receiveshadow", FALSE)
+    Shot(world, FlatEye(), 128)
+    NumCheck(CountOf(pureBlue, 0), 0, "a toon floor that does not receive shadows shows none")
+
+    DIM matt AS INTEGER = ShadowStage(SCENE.CREATE("lambert"))
+    Shot(matt, FlatEye(), 128)
+    Check(Colours() > 6, "the same shadow on a lambert floor has a soft edge of many colours")
+ENDSUB
+
+' ---- what the other lit materials have ----
+
+SUB Shared()
+    DIM coat AS INTEGER = SCENE.CREATE("toon", {"color": warmTint, "edge": 0})
+    DIM eye AS INTEGER = FlatEye()
+
+    ' vertex colours, in light and in shade
+    DIM shape AS INTEGER = Quad(1, 1, 0)
+    SCENE.SET(shape, "colors", [128, 255, 255, 128, 255, 255, 128, 255, 255, 128, 255, 255])
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = SunAt(world, 1)
+    DIM part AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 100, 50], 1, "the colors of the vertices are multiplied with the color in light")
+    SCENE.SET(sun, "position", [SQR(1 - 0.04) * 5, 0, 1])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [50, 50, 25], 1, "the colors of the vertices are multiplied with the shade")
+    SCENE.SET(coat, "shadecolor", [200, 200, 200])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 200, 200], 1, "the colors of the vertices are multiplied with a shadecolor")
+    SCENE.SET(coat, "shadecolor", [])
+
+    ' instances and their colours
+    SCENE.SET(part, "geometry", Tile(1, 1))
+    SCENE.SET(part, "instances", [[-0.5, 0, 0, 0, 0, 0, 0.5, 0.5, 0.5], [0.5, 0, 0, 0, 0, 0, 0.5, 0.5, 0.5]])
+    SCENE.SET(part, "instancecolors", [[255, 128, 255], [128, 255, 255]])
+    SCENE.SET(sun, "position", [0, 0, 5])
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, [200, 50, 50], 1) ANDALSO IsRgb(48, 32, [100, 100, 50], 1), "each instance of a toon mesh is drawn at its place with its own colour")
+    SCENE.SET(part, "instances", [])
+    SCENE.SET(part, "instancecolors", [])
+
+    ' a map
+    DIM orange$ AS STRING = WriteAlphaPair$("orange.png", [255, 128, 0], 255, 255)
+    SCENE.SET(coat, "map", Crisp(orange$))
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 50, 0], 1, "the picture of map is multiplied with the color in light")
+    SCENE.SET(sun, "position", [SQR(1 - 0.04) * 5, 0, 1])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 25, 0], 1, "the picture of map is multiplied with the shade")
+    SCENE.SET(coat, "map", "")
+    SCENE.SET(sun, "position", [0, 0, 5])
+
+    ' emissive, opacity, the alpha test, blending
+    SCENE.SET(coat, "emissive", [0, 0, 60])
+    Shot(world, eye, 64)
+    Rgb(32, 32, [200, 100, 110], 1, "emissive is added to what the light gives")
+    SCENE.SET(coat, "emissive", pureBlack)
+    SCENE.SET(coat, "transparent", TRUE)
+    SCENE.SET(coat, "opacity", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [100, 50, 25], 1, "a transparent toon surface of opacity 0.5 over black shows half of its colour")
+    SCENE.SET(coat, "transparent", FALSE)
+    SCENE.SET(coat, "opacity", 0.4)
+    SCENE.SET(coat, "alphatest", 0.5)
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureBlack, 0, "a toon surface whose opacity is below alphatest is not drawn")
+    SCENE.SET(coat, "alphatest", 0)
+    SCENE.SET(coat, "opacity", 1)
+    SCENE.SET(world, "background", skyTint)
+    SCENE.SET(coat, "blending", "additive")
+    Shot(world, eye, 64)
+    Rgb(32, 32, [240, 180, 170], 1, "an additive toon surface is added to the background")
+    SCENE.SET(coat, "blending", "multiply")
+    Shot(world, eye, 64)
+    Rgb(32, 32, [31, 31, 24], 1, "a multiplying toon surface darkens the background")
+    SCENE.SET(coat, "blending", "normal")
+
+    ' fog
+    SCENE.SET(world, "fog", "linear")
+    SCENE.SET(world, "fogcolor", [10, 200, 10])
+    SCENE.SET(world, "fognear", 1)
+    SCENE.SET(world, "fogfar", 2)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [10, 200, 10], 1, "a toon surface beyond fogfar has the colour of the fog")
+    SCENE.SET(world, "fogfar", 9)
+    Shot(world, eye, 64)
+    Rgb(32, 32, [105, 150, 30], 1, "halfway between fognear and fogfar it is half its colour and half the fog")
+    SCENE.SET(world, "fog", "")
+
+    ' the debug views take no notice of the kind of material
+    ViewShot(world, eye, 64, "normals")
+    DIM toonView$ AS STRING = stPath$
+    SCENE.SET(part, "material", SCENE.CREATE("lambert"))
+    ViewShot(world, eye, 64, "normals")
+    Check(SameBytes(toonView$, stPath$), "the view normals of a toon mesh is byte for byte that of a lambert mesh")
+ENDSUB
+
+' ---- rim and highlight ----
+
+SUB RimAndHighlight()
+    DIM eye AS INTEGER = FlatEye()
+    DIM pureGreen AS ARRAY = [0, 255, 0]
+    DIM dark AS INTEGER = SCENE.CREATE("toon", {"color": pureBlack, "edge": 0, "rim": 1, "rimcolor": pureGreen})
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = SunAt(world, 1)
+    DIM ball AS INTEGER = AddNode(world, "mesh", {"geometry": BallShape(0.9), "material": dark})
+    Shot(world, eye, 64)
+    Check(IsRgb(59, 32, pureGreen, 0) ANDALSO IsRgb(5, 32, pureGreen, 0) ANDALSO IsRgb(32, 5, pureGreen, 0), "with a rim of 1 the edge of a ball shows the rimcolor, left, right and at the top")
+    Check(IsRgb(32, 32, pureBlack, 0) ANDALSO IsRgb(47, 32, pureBlack, 0), "the middle of the ball and the place halfway to its edge show no rim")
+    NumCheck(Colours(), 2, "with an edge of 0 the rim has a hard border: the picture has the rimcolor and black")
+    SCENE.SET(dark, "rim", 0.5)
+    Shot(world, eye, 64)
+    Rgb(59, 32, [0, 128, 0], 1, "a rim of 0.5 shows half of the rimcolor")
+    SCENE.SET(dark, "rim", 1)
+    SCENE.SET(sun, "intensity", 0.5)
+    Shot(world, eye, 64)
+    Rgb(59, 32, [0, 128, 0], 1, "the rim follows the light: at intensity 0.5 it is half as bright")
+    SCENE.SET(sun, "intensity", 1)
+    SCENE.SET(sun, "position", [0, 0, -5])
+    Shot(world, eye, 64)
+    Rgb(59, 32, pureGreen, 0, "a light behind the ball gives the rim too")
+    SCENE.SET(sun, "visible", FALSE)
+    Shot(world, eye, 64)
+    NumCheck(Colours(), 1, "without a light there is no rim")
+    SCENE.SET(dark, "rim", 0)
+    SCENE.SET(sun, "visible", TRUE)
+    Shot(world, eye, 64)
+    NumCheck(Colours(), 1, "with a rim of 0 there is none")
+
+    DIM grey AS ARRAY = [100, 100, 100]
+    DIM coat AS INTEGER = SCENE.CREATE("toon", {"color": grey, "edge": 0, "highlight": 0.5, "highlightcolor": pureRed})
+    Middle(coat, 1, [228, 100, 100], "a highlight of 0.5 adds half of the highlightcolor where the surface mirrors the light into the camera")
+    Middle(coat, 0.5, grey, "a surface 30 degrees off that direction shows no highlight of the size 0.3")
+    SCENE.SET(coat, "highlightsize", 1)
+    Middle(coat, 0.5, [228, 100, 100], "with the size 1 the highlight reaches 45 degrees and is there")
+    Middle(coat, 0.2, [50, 50, 50], "a surface in shade has no highlight")
+    SCENE.SET(coat, "highlightsize", 0.3)
+    SCENE.SET(coat, "highlight", 1)
+    Middle(coat, 1, [255, 100, 100], "a highlight of 1 adds the whole highlightcolor")
+    SCENE.SET(coat, "highlight", 0)
+    Middle(coat, 1, grey, "a highlight of 0 adds nothing")
+
+    ' a spot on a ball, and a band around its y axis
+    SCENE.SET(coat, "highlight", 1)
+    DIM lit AS INTEGER = Stage(pureBlack)
+    DIM lamp AS INTEGER = AddNode(lit, "directional", {"position": [0, 3, 5]})
+    DIM head AS INTEGER = AddNode(lit, "mesh", {"geometry": BallShape(0.9), "material": coat})
+    Shot(lit, eye, 64)
+    DIM spotPath$ AS STRING = stPath$
+    DIM bright AS ARRAY = [255, 100, 100]
+    DIM spotSize AS INTEGER = CountOf(bright, 0)
+    Check(spotSize > 20 ANDALSO IsRgb(32, 24, bright, 0) ANDALSO NOT IsRgb(14, 24, bright, 0), "the highlight of a ball lit from above is a spot above its middle, not as wide as the ball")
+    SCENE.SET(coat, "highlightband", TRUE)
+    Shot(lit, eye, 64)
+    Check(IsRgb(14, 24, bright, 0) ANDALSO IsRgb(50, 24, bright, 0) ANDALSO CountOf(bright, 0) > spotSize, "with highlightband the highlight is a band that runs across the ball")
+    Check(Unlike(spotPath$, stPath$) > 50, "the band and the spot are different pictures")
+ENDSUB
+
+' ---- side ----
+
+SUB Sides()
+    DIM eye AS INTEGER = FlatEye()
+    DIM coat AS INTEGER = Paint("basic", pureRed)
+    DIM world AS INTEGER = Stage(skyTint)
+    DIM part AS INTEGER = Sheet(world, 1, 1, coat, [0, 0, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureRed, 0, "a sheet that faces the camera is drawn with the side front")
+    DIM frontPath$ AS STRING = stPath$
+    SCENE.SET(coat, "side", "back")
+    Shot(world, eye, 64)
+    Rgb(32, 32, skyTint, 0, "a sheet that faces the camera is not drawn with the side back")
+    ViewShot(world, eye, 64, "wireframe")
+    DIM wireBack$ AS STRING = stPath$
+    SCENE.SET(coat, "side", "both")
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureRed, 0, "a sheet that faces the camera is drawn with the side both")
+    Check(SameBytes(frontPath$, stPath$), "seen from the front, both gives the picture of front byte for byte")
+    SCENE.SET(coat, "side", "front")
+    ViewShot(world, eye, 64, "wireframe")
+    Check(SameBytes(wireBack$, stPath$), "the wireframe view draws both sides whatever the side says")
+
+    SCENE.SET(part, "rotation", [0, 180, 0])
+    Shot(world, eye, 64)
+    Rgb(32, 32, skyTint, 0, "a sheet that faces away is not drawn with the side front")
+    SCENE.SET(coat, "side", "back")
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureRed, 0, "a sheet that faces away is drawn with the side back")
+    SCENE.SET(coat, "side", "both")
+    Shot(world, eye, 64)
+    Rgb(32, 32, pureRed, 0, "a sheet that faces away is drawn with the side both")
+
+    ' the back of a lit surface is lit with the normal turned round
+    DIM kinds AS ARRAY = ["lambert", "phong", "standard", "toon"]
+    DIM i AS INTEGER
+    DIM kindName$ AS STRING
+    DIM lit AS INTEGER
+    DIM room AS INTEGER
+    DIM sun AS INTEGER
+    DIM wall AS INTEGER
+    DIM frontRgb AS ARRAY = []
+    FOR i = 0 TO 3
+        kindName$ = kinds[i]
+        lit = Paint(kindName$, warmTint)
+        room = Stage(skyTint)
+        sun = SunAt(room, 1)
+        wall = Sheet(room, 1, 1, lit, [0, 0, 0])
+        Shot(room, eye, 64)
+        frontPath$ = stPath$
+        frontRgb = PixAt(32, 32)
+        SCENE.SET(lit, "side", "both")
+        Shot(room, eye, 64)
+        Check(SameBytes(frontPath$, stPath$), "a " + kindName$ + " sheet seen from the front is the same picture with front and both")
+        SCENE.SET(wall, "rotation", [0, 180, 0])
+        Shot(room, eye, 64)
+        Rgb(32, 32, frontRgb, 1, "the back of a " + kindName$ + " sheet with the side both is lit as its front would be")
+        SCENE.SET(lit, "side", "back")
+        Shot(room, eye, 64)
+        Rgb(32, 32, frontRgb, 1, "the back of a " + kindName$ + " sheet with the side back is lit the same way")
+        SCENE.SET(sun, "position", [0, 0, -5])
+        Shot(room, eye, 64)
+        Check(NOT IsRgb(32, 32, warmTint, 40), "with the light on the other side that back is not in light")
+    NEXT i
+
+    ' the shadow pass draws both sides whatever the side says
+    DIM floorCoat AS INTEGER = SCENE.CREATE("toon", {"shadecolor": [0, 0, 255], "edge": 0})
+    DIM shadowWorld AS INTEGER = ShadowStage(floorCoat)
+    Shot(shadowWorld, eye, 128)
+    DIM shadeBefore AS INTEGER = CountOf([0, 0, 255], 0)
+    DIM caster AS INTEGER = FindIn(shadowWorld, "caster")
+    SCENE.SET(CINT(SCENE.GET(caster, "material")), "side", "back")
+    Shot(shadowWorld, eye, 128)
+    NumCheck(CountOf(pureRed, 0), 0, "a sheet with the side back that faces the camera is not seen")
+    Check(CountOf([0, 0, 255], 0) > shadeBefore, "it still throws its shadow, now seen whole")
+
+    ' picking
+    DIM hitFront AS MAP = SCENE.RAY(world, [0, 0, 5], [0, 0, -1])
+    DIM hitBack AS MAP = SCENE.RAY(world, [0, 0, -5], [0, 0, 1])
+    SCENE.SET(part, "rotation", [0, 0, 0])
+    SCENE.SET(coat, "side", "front")
+    hitFront = SCENE.RAY(world, [0, 0, 5], [0, 0, -1])
+    hitBack = SCENE.RAY(world, [0, 0, -5], [0, 0, 1])
+    Check(CINT(hitFront{"node"}) = part ANDALSO CINT(hitBack{"node"}) = 0, "a ray finds a sheet with the side front from its front only")
+    SCENE.SET(coat, "side", "back")
+    hitFront = SCENE.RAY(world, [0, 0, 5], [0, 0, -1])
+    hitBack = SCENE.RAY(world, [0, 0, -5], [0, 0, 1])
+    Check(CINT(hitFront{"node"}) = 0 ANDALSO CINT(hitBack{"node"}) = part, "a ray finds a sheet with the side back from behind only")
+    Check(SameList(hitBack{"normal"}, [0, 0, -1], 0.000001), "the normal of a hit from behind points to where the ray came from")
+    SCENE.SET(coat, "side", "both")
+    hitFront = SCENE.RAY(world, [0, 0, 5], [0, 0, -1])
+    hitBack = SCENE.RAY(world, [0, 0, -5], [0, 0, 1])
+    Check(CINT(hitFront{"node"}) = part ANDALSO CINT(hitBack{"node"}) = part, "a ray finds a sheet with the side both from either side")
+    Check(SameList(hitFront{"normal"}, [0, 0, 1], 0.000001) ANDALSO SameList(hitBack{"normal"}, [0, 0, -1], 0.000001), "its normal points to where the ray came from, front or back")
+    Check(SameList(hitBack{"uv"}, [0.5, 0.5], 0.000001) ANDALSO ABS(CDBL(hitBack{"distance"}) - 5) < 0.000001, "a hit from behind has the uv and the distance of the place")
+ENDSUB
+
+' ---- the outline ----
+
+' A black scene with one white ball of the radius in the middle, with a red
+' line of the width around it.
+FUNC BallStage(r AS DOUBLE, lineW AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM ball AS INTEGER = AddNode(world, "mesh", {"name": "ball", "geometry": BallShape(r), "material": Paint("basic", pureWhite), "outline": lineW, "outlinecolor": pureRed})
+    RETURN world
+ENDFUNC
+
+' The red pixels in the left half of the middle row of the picture read last.
+FUNC LeftLine() AS INTEGER
+    RETURN RunOf(picH \ 2, 0, picW \ 2 - 1, pureRed, 0)
+ENDFUNC
+
+SUB WidthIs(want AS INTEGER, label$)
+    DIM got AS INTEGER = LeftLine()
+    IF ABS(got - want) > 1 THEN PRINT "  the line is "; got; " pixels, want "; want
+    Check(ABS(got - want) <= 1, label$)
+ENDSUB
+
+SUB Outlines()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = BallStage(0.5, 4)
+    DIM ball AS INTEGER = FindIn(world, "ball")
+    Shot(world, eye, 128)
+    WidthIs(4, "an outline of 4 is a line of 4 pixels beside a ball in a picture of 128")
+    Check(IsRgb(64, 64, pureWhite, 0) ANDALSO IsRgb(64, 30, pureRed, 0) ANDALSO IsRgb(64, 98, pureRed, 0) ANDALSO IsRgb(98, 64, pureRed, 0), "the line runs around the ball, which stays white")
+    NumCheck(Colours(), 3, "the picture has the ball, the line in its outlinecolor and the background")
+    NumCheck(RunOf(64, 0, 26, pureBlack, 0), 27, "outside the line the background is untouched")
+    NumCheck(StatNum("draw_calls"), 2, "the line is one more draw call")
+    Shot(world, eye, 256)
+    WidthIs(4, "in a picture of 256 the line is 4 pixels too")
+    Shot(world, eye, 64)
+    WidthIs(4, "in a picture of 64 the line is 4 pixels too")
+    SCENE.SET(ball, "outline", 1)
+    Shot(world, eye, 128)
+    WidthIs(1, "an outline of 1 is a line of 1 pixel")
+    SCENE.SET(ball, "outline", 10)
+    Shot(world, eye, 128)
+    WidthIs(10, "an outline of 10 is a line of 10 pixels")
+    SCENE.SET(ball, "outlinecolor", [0, 200, 255])
+    Shot(world, eye, 128)
+    Check(IsRgb(26, 64, [0, 200, 255], 0), "the line has the outlinecolor")
+    SCENE.SET(ball, "outlinecolor", pureRed)
+
+    ' none
+    SCENE.SET(ball, "outline", 0)
+    Shot(world, eye, 128)
+    DIM without$ AS STRING = stPath$
+    NumCheck(CountOf(pureRed, 0), 0, "an outline of 0 draws no line")
+    NumCheck(StatNum("draw_calls"), 1, "and is no draw call")
+    DIM plain AS INTEGER = Stage(pureBlack)
+    DIM same AS INTEGER = AddNode(plain, "mesh", {"geometry": BallShape(0.5), "material": Paint("basic", pureWhite)})
+    Shot(plain, eye, 128)
+    Check(SameBytes(without$, stPath$), "a mesh whose outline was set back to 0 is drawn byte for byte like one that never had one")
+    SCENE.SET(ball, "outline", 4)
+
+    ' near and far, with perspective
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 0, 5]})
+    Shot(world, lens, 128)
+    WidthIs(4, "seen with perspective from 5 away the line is 4 pixels")
+    DIM nearBall AS INTEGER = RunOf(64, 0, 127, pureWhite, 0)
+    SCENE.SET(ball, "position", [0, 0, -10])
+    Shot(world, lens, 128)
+    WidthIs(4, "from 15 away the line is 4 pixels too")
+    Check(RunOf(64, 0, 127, pureWhite, 0) * 2 < nearBall, "while the ball is less than half as wide")
+    SCENE.SET(ball, "position", [0.9, 0, 0])
+    Shot(world, lens, 128)
+    DIM offAxis AS INTEGER = RunOf(64, 0, 127, pureRed, 0)
+    Check(ABS(offAxis - 8) <= 2, "away from the middle of the picture the two sides of the line are 8 pixels together")
+    SCENE.SET(ball, "position", [0, 0, 0])
+
+    ' a scale that is not the same along the axes
+    SCENE.SET(ball, "scale", [1.6, 0.5, 1])
+    Shot(world, eye, 128)
+    WidthIs(4, "beside a ball that is stretched along x the line is 4 pixels")
+    NumCheck(DownOf(64, 0, 63, pureRed, 0), 4, "and above it 4 pixels too")
+    SCENE.SET(ball, "scale", [1, 1, 1])
+
+    ' shapes with edges: the line stays closed at a corner
+    DIM crate AS INTEGER = Stage(pureBlack)
+    DIM block AS INTEGER = AddNode(crate, "mesh", {"geometry": SCENE.CREATE("box"), "material": Paint("basic", pureWhite), "outline": 4, "outlinecolor": pureRed})
+    Shot(crate, eye, 128)
+    WidthIs(4, "beside a box seen from the front the line is 4 pixels")
+    Check(IsRgb(30, 30, pureRed, 0) ANDALSO IsRgb(97, 30, pureRed, 0) ANDALSO IsRgb(30, 97, pureRed, 0) ANDALSO IsRgb(97, 97, pureRed, 0), "the line is closed at the four corners of the box")
+    Check(IsRgb(64, 29, pureRed, 0) ANDALSO IsRgb(64, 98, pureRed, 0) ANDALSO IsRgb(64, 26, pureBlack, 0), "above and below the box the line is there and 4 pixels")
+    SCENE.SET(block, "rotation", [30, 40, 0])
+    Shot(crate, eye, 128)
+    DIM ry AS INTEGER
+    DIM gaps AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM first AS INTEGER
+    FOR ry = 0 TO 127
+        ' the first pixel of a row that is not background must be the line
+        first = -1
+        FOR cx = 0 TO 127
+            IF first < 0 ANDALSO NOT IsRgb(cx, ry, pureBlack, 0) THEN first = cx
+        NEXT cx
+        IF first >= 0 ANDALSO NOT IsRgb(first, ry, pureRed, 0) THEN gaps = gaps + 1
+    NEXT ry
+    NumCheck(gaps, 0, "around a turned box every row starts with the line: it is open nowhere")
+
+    ' unlit, with fog
+    DIM night AS INTEGER = Stage(pureBlack)
+    DIM shade AS INTEGER = AddNode(night, "mesh", {"geometry": BallShape(0.5), "material": Paint("lambert", pureWhite), "outline": 4, "outlinecolor": pureRed})
+    Shot(night, eye, 128)
+    Check(IsRgb(64, 64, pureBlack, 0) ANDALSO LeftLine() >= 3, "without a light a lambert ball is black and its line has the outlinecolor: the line takes no light")
+    SCENE.SET(night, "fog", "linear")
+    SCENE.SET(night, "fogcolor", [10, 200, 10])
+    SCENE.SET(night, "fognear", 1)
+    SCENE.SET(night, "fogfar", 2)
+    Shot(night, eye, 128)
+    Check(IsRgb(29, 64, [10, 200, 10], 1) ANDALSO CountOf(pureRed, 0) = 0, "beyond fogfar the line has the colour of the fog")
+
+    ' instances
+    DIM many AS INTEGER = BallStage(0.5, 4)
+    DIM eachBall AS INTEGER = FindIn(many, "ball")
+    SCENE.SET(eachBall, "instances", [[-0.5, 0, 0, 0, 0, 0, 0.5, 0.5, 0.5], [0.5, 0, 0, 0, 0, 0, 0.5, 1.5, 0.5]])
+    SCENE.SET(eachBall, "instancecolors", [[0, 255, 0], [0, 0, 255]])
+    Shot(many, eye, 128)
+    Check(IsRgb(32, 64, [0, 255, 0], 0) ANDALSO IsRgb(96, 64, [0, 0, 255], 0), "the instances of an outlined mesh are drawn with their colours")
+    Check(ABS(RunOf(64, 0, 31, pureRed, 0) - 4) <= 1 ANDALSO ABS(RunOf(64, 96, 127, pureRed, 0) - 4) <= 1, "each instance has its line of 4 pixels, in the outlinecolor and not in the colour of the instance")
+    Check(ABS(DownOf(96, 0, 63, pureRed, 0) - 4) <= 1, "above an instance that is stretched the line is 4 pixels")
+
+    ' the weights of a geometry
+    DIM pebble AS INTEGER = SCENE.MODEL("subdivide", {"geometry": SCENE.CREATE("box"), "levels": 3})
+    DIM nVerts AS INTEGER = CINT(GetNum(pebble, "vertices"))
+    DIM stone AS INTEGER = Stage(pureBlack)
+    DIM rock AS INTEGER = AddNode(stone, "mesh", {"geometry": pebble, "material": Paint("basic", pureWhite), "outline": 6, "outlinecolor": pureRed})
+    Shot(stone, eye, 128)
+    WidthIs(6, "a geometry of SCENE.MODEL has its line of 6 pixels")
+    DIM edgeBefore AS INTEGER = RunOf(64, 0, 63, pureBlack, 0)
+    SCENE.SET(pebble, "outlineweights", RESHAPE([0.5], [nVerts]))
+    Shot(stone, eye, 128)
+    WidthIs(3, "with outlineweights of 0.5 at every vertex the line is half as wide")
+    SCENE.SET(pebble, "outlineweights", RESHAPE([0], [nVerts]))
+    Shot(stone, eye, 128)
+    NumCheck(CountOf(pureRed, 0), 0, "with outlineweights of 0 there is no line")
+    SCENE.SET(pebble, "outlineweights", [])
+    Shot(stone, eye, 128)
+    WidthIs(6, "without outlineweights the line is whole again")
+    ' moved vertices: the line follows
+    DIM spots AS ARRAY = SCENE.GET(pebble, "positions")
+    SCENE.SET(pebble, "positions", spots * 0.5)
+    Shot(stone, eye, 128)
+    WidthIs(6, "after the positions were written anew the line is 6 pixels around the new shape")
+    Check(RunOf(64, 0, 63, pureBlack, 0) > edgeBefore + 8, "and the shape with its line is smaller")
+
+    ' see-through meshes and the alpha test
+    DIM glassCoat AS INTEGER = CINT(SCENE.GET(ball, "material"))
+    SCENE.SET(glassCoat, "transparent", TRUE)
+    Shot(world, eye, 128)
+    NumCheck(CountOf(pureRed, 0), 0, "a transparent mesh has no line")
+    SCENE.SET(glassCoat, "transparent", FALSE)
+    SCENE.SET(glassCoat, "blending", "additive")
+    Shot(world, eye, 128)
+    NumCheck(CountOf(pureRed, 0), 0, "an additive mesh has no line")
+    SCENE.SET(glassCoat, "blending", "normal")
+    SCENE.SET(glassCoat, "opacity", 0.4)
+    SCENE.SET(glassCoat, "alphatest", 0.5)
+    Shot(world, eye, 128)
+    NumCheck(Colours(), 1, "a mesh that its alpha test cuts away has no line either")
+    SCENE.SET(glassCoat, "opacity", 1)
+    Shot(world, eye, 128)
+    WidthIs(4, "a mesh that passes its alpha test has its line")
+    DIM half$ AS STRING = WriteAlphaPair$("half.png", pureWhite, 0, 255)
+    SCENE.SET(glassCoat, "map", Crisp(half$))
+    SCENE.SET(ball, "rotation", [0, 90, 0])
+    Shot(world, eye, 128)
+    DIM cutRed AS INTEGER = Beyond(33, pureRed)
+    SCENE.SET(glassCoat, "alphatest", 0)
+    Shot(world, eye, 128)
+    Check(cutRed > 50 ANDALSO cutRed < Beyond(33, pureRed) - 50, "where the alpha of map cuts the surface away, the line around that part is cut away too")
+    SCENE.SET(glassCoat, "map", "")
+    SCENE.SET(ball, "rotation", [0, 0, 0])
+
+    ' a see-through sheet in front of the line is blended over it
+    DIM pane AS INTEGER = AddNode(world, "mesh", {"geometry": Tile(2, 2), "material": SCENE.CREATE("basic", {"color": [0, 0, 255], "transparent": TRUE, "opacity": 0.5}), "position": [0, 0, 2]})
+    Shot(world, eye, 128)
+    Rgb(29, 64, [128, 0, 128], 1, "a transparent sheet in front of the line is blended over it")
+    SCENE.SET(pane, "visible", FALSE)
+
+    ' shadows, debug views, anti-aliasing, the lens
+    DIM floorCoat AS INTEGER = SCENE.CREATE("toon", {"shadecolor": [0, 0, 255], "edge": 0})
+    DIM shadowWorld AS INTEGER = ShadowStage(floorCoat)
+    Shot(shadowWorld, eye, 128)
+    DIM shadeBefore AS INTEGER = CountOf([0, 0, 255], 0)
+    DIM callsBefore AS DOUBLE = StatNum("shadow_calls")
+    DIM trianglesBefore AS DOUBLE = StatNum("triangles")
+    DIM caster AS INTEGER = FindIn(shadowWorld, "caster")
+    SCENE.SET(caster, "outline", 6)
+    SCENE.SET(caster, "outlinecolor", [0, 255, 0])
+    Shot(shadowWorld, eye, 128)
+    Check(ABS(CountOf([0, 0, 255], 0) - shadeBefore) = 0 ANDALSO StatNum("shadow_calls") = callsBefore, "a line throws no shadow: the shadow has the pixels it had, drawn with as many shadow calls")
+    NumCheck(StatNum("triangles"), trianglesBefore + 2, "the triangles of the line are in the stats")
+
+    ViewShot(world, eye, 128, "normals")
+    DIM viewWith$ AS STRING = stPath$
+    SCENE.SET(ball, "outline", 0)
+    ViewShot(world, eye, 128, "normals")
+    Check(SameBytes(viewWith$, stPath$), "the debug views draw no line")
+    SCENE.SET(ball, "outline", 4)
+
+    DIM smoothEye AS INTEGER = FlatEye()
+    SCENE.SET(smoothEye, "antialias", "msaa")
+    Shot(world, smoothEye, 128)
+    Check(Colours() > 6 ANDALSO IsRgb(29, 64, pureRed, 0), "with msaa the edges of the line are smoothed and its middle keeps the outlinecolor")
+    DIM deepEye AS INTEGER = FlatEye()
+    SCENE.SET(deepEye, "aperture", 8)
+    SCENE.SET(deepEye, "focus", 5)
+    Shot(world, deepEye, 128)
+    Check(IsRgb(29, 64, pureRed, 2) ANDALSO IsRgb(64, 64, pureWhite, 2), "with a depth of field focused on the ball its line is sharp")
+
+    ' a material that draws both sides
+    SCENE.SET(glassCoat, "side", "both")
+    Shot(world, eye, 128)
+    WidthIs(4, "a ball whose material draws both sides has its line of 4 pixels")
+    Check(IsRgb(64, 64, pureWhite, 0) ANDALSO CountOf(pureWhite, 0) > 3000, "and stays white inside it")
+    SCENE.SET(glassCoat, "side", "front")
+ENDSUB
+
+' ---- saved and copied ----
+
+FUNC CoatOf(top AS INTEGER, nodeName$) AS INTEGER
+    RETURN CINT(SCENE.GET(FindIn(top, nodeName$), "material"))
+ENDFUNC
+
+SUB KeptChecks(top AS INTEGER, eye AS INTEGER, firstPath$, how$)
+    Shot(top, eye, 128)
+    NumCheck(Unlike(firstPath$, stPath$), 0, "a tree " + how$ + " gives the same picture")
+    DIM coat AS INTEGER = CoatOf(top, "head")
+    Check(TextIs(coat, "kind", "toon") ANDALSO NumIs(coat, "steps", 3) ANDALSO NumIs(coat, "edge", 0.05) ANDALSO SameList(GetArr(coat, "shadecolor"), [40, 30, 90], 0), how$ + ": kind, steps, edge and shadecolor are kept")
+    Check(NumIs(coat, "rim", 0.5) ANDALSO SameList(GetArr(coat, "rimcolor"), [255, 240, 200], 0) ANDALSO NumIs(coat, "highlight", 0.75) ANDALSO SameList(GetArr(coat, "highlightcolor"), [200, 255, 255], 0) ANDALSO NumIs(coat, "highlightsize", 0.25) ANDALSO FlagIs(coat, "highlightband", TRUE), how$ + ": rim and highlight are kept")
+    DIM head AS INTEGER = FindIn(top, "head")
+    Check(NumIs(head, "outline", 3) ANDALSO SameList(GetArr(head, "outlinecolor"), [60, 0, 0], 0), how$ + ": outline and outlinecolor of the mesh are kept")
+    Check(TextIs(CoatOf(top, "flag"), "side", "both") ANDALSO LEN(GetArr(CoatOf(top, "flag"), "shadecolor")) = 0, how$ + ": the side both and a shadecolor that was never set are kept")
+ENDSUB
+
+SUB Kept()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(skyTint)
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [3, 4, 5]})
+    DIM coat AS INTEGER = SCENE.CREATE("toon", {"color": [120, 90, 200], "steps": 3, "edge": 0.05, "shadecolor": [40, 30, 90], "rim": 0.5, "rimcolor": [255, 240, 200], "highlight": 0.75, "highlightcolor": [200, 255, 255], "highlightsize": 0.25, "highlightband": TRUE})
+    DIM head AS INTEGER = AddNode(world, "mesh", {"name": "head", "geometry": BallShape(0.5), "material": coat, "position": [-0.3, 0.2, 0], "outline": 3, "outlinecolor": [60, 0, 0]})
+    DIM cloth AS INTEGER = SCENE.CREATE("toon", {"color": [230, 200, 60], "side": "both"})
+    DIM flag AS INTEGER = AddNode(world, "mesh", {"name": "flag", "geometry": Tile(0.6, 0.6), "material": cloth, "position": [0.5, -0.4, 0], "rotation": [0, 150, 0]})
+    Shot(world, eye, 128)
+    DIM first$ AS STRING = stPath$
+    Check(Colours() > 5 ANDALSO CountOf([60, 0, 0], 0) > 100 ANDALSO NOT IsRgb(80, 90, skyTint, 8), "the scene of these checks draws a toon ball with a line and the back of a toon sheet")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(world))
+    KeptChecks(twin, eye, first$, "copied by SCENE.CLONE")
+    Check(CoatOf(twin, "head") = coat, "the copy of SCENE.CLONE shares the toon material")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(world, path$)
+    KeptChecks(CINT(SCENE.LOAD(path$)), eye, first$, "saved by SCENE.SAVE as a prefab and loaded")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(world, model$)
+    KeptChecks(CINT(SCENE.LOAD(model$)), eye, first$, "saved into a .glb and loaded")
+
+    DIM gltfPath$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(world, gltfPath$)
+    madeFiles = APPEND(madeFiles, "tmp/toon_tree.bin")
+    DIM written$ AS STRING = TXTREADER$(gltfPath$)
+    Check(INSTR(written$, CHR$(34) + "doubleSided" + CHR$(34) + ": true") >= 0, "in a glTF file the side both is written as doubleSided")
+    KeptChecks(CINT(SCENE.LOAD(gltfPath$)), eye, first$, "saved into a .gltf and loaded")
+
+    ' the weights of a geometry in a prefab
+    DIM shape AS INTEGER = Quad(1, 1, 0)
+    SCENE.SET(shape, "outlineweights", [0, 0.25, 0.5, 1])
+    DIM lone AS INTEGER = SCENE.CREATE("mesh", {"name": "lone", "geometry": shape, "material": Paint("basic", pureWhite)})
+    DIM lonePath$ AS STRING = NewPath$("lone.json")
+    SCENE.SAVE(lone, lonePath$)
+    DIM back AS INTEGER = CINT(SCENE.LOAD(lonePath$))
+    Check(SameList(GetArr(CINT(SCENE.GET(back, "geometry")), "outlineweights"), [0, 0.25, 0.5, 1], 0), "the outlineweights of a geometry are saved in a prefab and loaded")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Tones()
+    CATCH
+        Broke("The part on the tones", ERRMSG$)
+    ENDTRY
+    TRY
+        CastShadows()
+    CATCH
+        Broke("The part on cast shadows", ERRMSG$)
+    ENDTRY
+    TRY
+        Shared()
+    CATCH
+        Broke("The part on what toon shares with the lit materials", ERRMSG$)
+    ENDTRY
+    TRY
+        RimAndHighlight()
+    CATCH
+        Broke("The part on rim and highlight", ERRMSG$)
+    ENDTRY
+    TRY
+        Sides()
+    CATCH
+        Broke("The part on side", ERRMSG$)
+    ENDTRY
+    TRY
+        Outlines()
+    CATCH
+        Broke("The part on the outline", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on saving and copying", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        ToonProps()
+    CATCH
+        Broke("The part on the properties of toon", ERRMSG$)
+    ENDTRY
+    TRY
+        SideProps()
+    CATCH
+        Broke("The part on the property side", ERRMSG$)
+    ENDTRY
+    TRY
+        OutlineProps()
+    CATCH
+        Broke("The part on the properties of the outline", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "toon, side and outline need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

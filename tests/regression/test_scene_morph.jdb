@@ -1,0 +1,1314 @@
+' Morph targets of SCENE: "morph" and "morphs" of a "geometry", "weights" of
+' a mesh, what a ray finds, prefab and glTF files, clones, and the pictures.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end.
+' The orthographic camera of these checks sits at [0, 0, 5], looks along -z
+' and sees x and y from -1 to 1: in a picture of 64 x 64 the pixel (cx, ry)
+' covers x from cx / 32 - 1 and y down from 1 - ry / 32.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM bgTint AS ARRAY = [40, 80, 120]
+DIM fourKinds AS ARRAY = ["basic", "lambert", "phong", "standard"]
+DIM fourViews AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/morph_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CDBL(got[0]) - CDBL(want[0])) <= slack
+    ok = ok ANDALSO ABS(CDBL(got[1]) - CDBL(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CDBL(got[2]) - CDBL(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' How many pixels of row 80 from fromCx to toCx have a red more than 8 above
+' redLow and more than 8 below redHigh.
+' ---- typed reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' TRUE when got is a flat array of the numbers of want, each within slack.
+FUNC SameList(got AS ARRAY, want AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > slack THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC TextIs(h AS INTEGER, prop$, want$) AS BOOLEAN
+    DIM got$ AS STRING = GetText$(h, prop$)
+    IF got$ <> want$ THEN PRINT "  "; prop$; " is "; got$; ", want "; want$
+    RETURN got$ = want$
+ENDFUNC
+
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS BOOLEAN
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) > 0.000001 THEN PRINT "  "; prop$; " is "; got; ", want "; want
+    RETURN ABS(got - want) <= 0.000001
+ENDFUNC
+
+' ---- scenes ----
+
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC Tile(w AS DOUBLE, h AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("plane", {"width": w, "height": h})
+ENDFUNC
+
+FUNC Paint(matKind$, tint AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(matKind$)
+    SCENE.SET(made, "color", tint)
+    RETURN made
+ENDFUNC
+
+' A mesh of a plane w wide and h high with the material, at the place.
+FUNC Sheet(world AS INTEGER, w AS DOUBLE, h AS DOUBLE, coat AS INTEGER, spotAt AS ARRAY) AS INTEGER
+    RETURN AddNode(world, "mesh", {"geometry": Tile(w, h), "material": coat, "position": spotAt})
+ENDFUNC
+
+' A "geometry" of four vertices and two triangles that faces +z: a sheet
+' w wide and h high around its origin, at the height z. The vertices are
+' bottom left, bottom right, top right, top left; u runs along +x, v along +y.
+FUNC Quad(w AS DOUBLE, h AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("geometry")
+    SCENE.SET(made, "positions", [-w / 2, -h / 2, z, w / 2, -h / 2, z, w / 2, h / 2, z, -w / 2, h / 2, z])
+    SCENE.SET(made, "uvs", [0, 0, 1, 0, 1, 1, 0, 1])
+    SCENE.SET(made, "indices", [0, 1, 2, 0, 2, 3])
+    RETURN made
+ENDFUNC
+
+' The same colour for each of n vertices.
+FUNC AllOf(tint AS ARRAY, n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        out = APPEND(out, tint)
+    NEXT i
+    RETURN FLATTEN(out)
+ENDFUNC
+
+' Draws n x n pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+SUB ViewShot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER, viewName$)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' behind + colour * a, each channel cut at 255.
+
+' ---- morph helpers ----
+
+' The same move for each of n vertices.
+FUNC Moves(n AS INTEGER, dx AS DOUBLE, dy AS DOUBLE, dz AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = ZEROS(n * 3)
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[i * 3] = dx
+        out[i * 3 + 1] = dy
+        out[i * 3 + 2] = dz
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' A sheet of n x n squares in the plane z = 0, from -1 to 1 in x and y,
+' facing +z: (n + 1) * (n + 1) vertices, row by row from y = -1.
+FUNC Grid(n AS INTEGER) AS INTEGER
+    DIM side AS INTEGER = n + 1
+    DIM pos AS ARRAY = ZEROS(side * side * 3)
+    DIM idx AS ARRAY = ZEROS(n * n * 6)
+    DIM row AS INTEGER
+    DIM col AS INTEGER
+    DIM at AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR row = 0 TO n
+        FOR col = 0 TO n
+            at = (row * side + col) * 3
+            pos[at] = col * 2 / n - 1
+            pos[at + 1] = row * 2 / n - 1
+        NEXT col
+    NEXT row
+    FOR row = 0 TO n - 1
+        FOR col = 0 TO n - 1
+            at = row * side + col
+            idx[k] = at
+            idx[k + 1] = at + 1
+            idx[k + 2] = at + side + 1
+            idx[k + 3] = at
+            idx[k + 4] = at + side + 1
+            idx[k + 5] = at + side
+            k = k + 6
+        NEXT col
+    NEXT row
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "indices": idx})
+ENDFUNC
+
+' For each vertex of a geometry a move along z of its x times the factor.
+FUNC TiltOf(shape AS INTEGER, factor AS DOUBLE) AS ARRAY
+    DIM pos AS ARRAY = SCENE.GET(shape, "positions")
+    DIM out AS ARRAY = ZEROS(LEN(pos))
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(pos) / 3 - 1
+        out[i * 3 + 2] = CDBL(pos[i * 3]) * factor
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' For each vertex a move along x of its x times the factor.
+FUNC WidenOf(shape AS INTEGER, factor AS DOUBLE) AS ARRAY
+    DIM pos AS ARRAY = SCENE.GET(shape, "positions")
+    DIM out AS ARRAY = ZEROS(LEN(pos))
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(pos) / 3 - 1
+        out[i * 3] = CDBL(pos[i * 3]) * factor
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The names of the morph targets of a geometry, joined with commas.
+FUNC NamesOf$(shape AS INTEGER) AS STRING
+    DIM names AS ARRAY = SCENE.GET(shape, "morphs")
+    DIM out$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    FOR i = 0 TO LEN(names) - 1
+        one$ = names[i]
+        IF i > 0 THEN out$ = out$ + ","
+        out$ = out$ + one$
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+' "positions" or "normals" of the morph target with a name; [-999] without it.
+FUNC TargetPart(shape AS INTEGER, name$, part$) AS ARRAY
+    DIM every AS ARRAY = SCENE.GET(shape, "morph")
+    DIM i AS INTEGER
+    DIM one AS MAP
+    DIM held$ AS STRING
+    DIM got AS ARRAY = [-999]
+    FOR i = 0 TO LEN(every) - 1
+        one = every[i]
+        held$ = one{"name"}
+        IF held$ = name$ THEN got = one{part$}
+    NEXT i
+    RETURN got
+ENDFUNC
+
+' The weight a mesh holds for a name; -999 without it.
+FUNC WeightOf(mesh AS INTEGER, name$) AS DOUBLE
+    DIM held AS MAP = SCENE.GET(mesh, "weights")
+    IF NOT MAP.EXISTS(held, name$) THEN RETURN -999
+    RETURN CDBL(held{name$})
+ENDFUNC
+
+FUNC WeightCount(mesh AS INTEGER) AS INTEGER
+    DIM held AS MAP = SCENE.GET(mesh, "weights")
+    RETURN CINT(MAP.SIZE(held))
+ENDFUNC
+
+' z of the point a ray along -z through (x, y) finds first; -999 for none.
+FUNC HitZ(root AS INTEGER, x AS DOUBLE, y AS DOUBLE) AS DOUBLE
+    DIM h AS MAP = SCENE.RAY(root, [x, y, 50], [0, 0, -1])
+    IF CINT(h{"node"}) = 0 THEN RETURN -999
+    DIM pt AS ARRAY = h{"point"}
+    RETURN CDBL(pt[2])
+ENDFUNC
+
+SUB ZCheck(root AS INTEGER, x AS DOUBLE, y AS DOUBLE, want AS DOUBLE, label$)
+    DIM got AS DOUBLE = HitZ(root, x, y)
+    IF ABS(got - want) > 0.000001 THEN PRINT "  got z "; got; ", want "; want
+    Check(ABS(got - want) <= 0.000001, label$)
+ENDSUB
+
+FUNC LoadError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM top AS INTEGER = 0
+    TRY
+        top = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = CINT(SCENE.CREATE(kindName$, props))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' TRUE when a warning of the last drawing holds the text.
+FUNC Warned(part$) AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    DIM said AS ARRAY = st{"warnings"}
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    DIM found AS BOOLEAN = FALSE
+    FOR i = 0 TO LEN(said) - 1
+        one$ = said[i]
+        IF INSTR(one$, part$) >= 0 THEN found = TRUE
+    NEXT i
+    RETURN found
+ENDFUNC
+
+FUNC WarningCount() AS INTEGER
+    DIM st AS MAP = SCENE.STATS()
+    DIM said AS ARRAY = st{"warnings"}
+    RETURN LEN(said)
+ENDFUNC
+
+FUNC Mentions(msg$, part$) AS BOOLEAN
+    IF INSTR(msg$, part$) < 0 THEN PRINT "  got: "; msg$
+    RETURN INSTR(msg$, part$) >= 0
+ENDFUNC
+
+' How often a text holds a part.
+FUNC TimesIn(text$, part$) AS INTEGER
+    RETURN LEN(SPLIT(text$, part$)) - 1
+ENDFUNC
+
+' ---- the targets of a geometry ----
+
+SUB GeometryProps()
+    DIM shape AS INTEGER = Quad(2, 2, 0)
+    Check(LEN(GetArr(shape, "morphs")) = 0, "a new geometry has no morph targets: morphs is []")
+    Check(LEN(GetArr(shape, "morph")) = 0, "and morph is []")
+    NoError(SetError$(shape, "morph", {"name": "up", "positions": Moves(4, 0, 1, 0)}), "a target of three numbers for each of the four vertices is taken")
+    Check(NamesOf$(shape) = "up", "morphs answers its name")
+    Check(SameList(TargetPart(shape, "up", "positions"), Moves(4, 0, 1, 0), 0), "morph answers the positions as they were given")
+    Check(LEN(TargetPart(shape, "up", "normals")) = 0, "and [] for the normals of a target without them")
+    NoError(SetError$(shape, "morph", {"name": "Blink", "positions": Moves(4, 0, 0, 0.5), "normals": Moves(4, 1, 0, -1)}), "a target with normals is taken")
+    Check(NamesOf$(shape) = "up,Blink", "the names come in the order the targets were made, in the letters they were given")
+    Check(SameList(TargetPart(shape, "Blink", "normals"), Moves(4, 1, 0, -1), 0), "morph answers the normals of a target")
+    NoError(SetError$(shape, "morph", {"name": "up", "positions": Moves(4, 0, 2, 0)}), "a target of a name that is there replaces it")
+    Check(NamesOf$(shape) = "up,Blink", "and keeps its place among the targets")
+    Check(SameList(TargetPart(shape, "up", "positions"), Moves(4, 0, 2, 0), 0), "with the new positions")
+    NoError(SetError$(shape, "morph", [{"name": "a", "positions": Moves(4, 1, 0, 0)}, {"name": "b", "positions": Moves(4, 2, 0, 0)}]), "an array of maps sets several targets at once")
+    Check(NamesOf$(shape) = "up,Blink,a,b", "both are added")
+    NoError(SetError$(shape, "morph", {"name": "a"}), "a map with a name and without positions is taken")
+    Check(NamesOf$(shape) = "up,Blink,b", "and takes that target away")
+    NoError(SetError$(shape, "morph", {"name": "b", "positions": []}), "so does one with positions []")
+    Check(NamesOf$(shape) = "up,Blink", "the target is gone")
+    NoError(SetError$(shape, "morph", {"name": "never"}), "taking away a name that is not there is no error")
+    Check(NamesOf$(shape) = "up,Blink", "and changes nothing")
+    NoError(SetError$(shape, "morph", SCENE.GET(shape, "morph")), "what morph answers is taken back by SCENE.SET")
+    Check(NamesOf$(shape) = "up,Blink", "and leaves the targets as they are")
+
+    ' errors leave the targets as they were
+    Raises(SetError$(shape, "morph", {"positions": Moves(4, 0, 1, 0)}), "a target without a name is an error")
+    Check(Mentions(SetError$(shape, "morph", {"name": "x", "positions": [0, 1, 0]}), "4 vertices"), "positions of another length than three for each vertex is an error that names the number of vertices")
+    Raises(SetError$(shape, "morph", {"name": "x", "positions": Moves(4, 0, 1, 0), "normals": [1, 2, 3]}), "normals of another length is an error")
+    Raises(SetError$(shape, "morph", {"name": "x", "normals": Moves(4, 0, 1, 0)}), "normals without positions is an error")
+    Raises(SetError$(shape, "morph", {"name": "x", "positions": "high"}), "positions that is no array is an error")
+    Raises(SetError$(shape, "morph", {"name": "x", "positions": Moves(4, 0, 1, 0), "colors": [1]}), "a member a target does not have is an error")
+    Raises(SetError$(shape, "morph", {"name": 7, "positions": Moves(4, 0, 1, 0)}), "a name that is no string is an error")
+    Raises(SetError$(shape, "morph", 5), "a number as morph is an error")
+    Raises(SetError$(shape, "morph", [{"name": "ok", "positions": Moves(4, 0, 1, 0)}, {"name": "bad", "positions": [1]}]), "an array with one wrong target is an error")
+    Check(NamesOf$(shape) = "up,Blink", "after these errors the targets are as they were, none of the array was taken")
+    Raises(SetError$(SCENE.CREATE("box"), "morph", {"name": "x", "positions": []}), "a shape with sizes has no morph")
+    Raises(SetError$(SCENE.CREATE("mesh"), "morph", {"name": "x", "positions": []}), "a mesh has no morph")
+
+    ' keeping and ordering by name
+    NoError(SetError$(shape, "morphs", ["Blink", "up"]), "morphs takes an array of names")
+    Check(NamesOf$(shape) = "Blink,up", "and puts the targets in that order")
+    Check(SameList(TargetPart(shape, "up", "positions"), Moves(4, 0, 2, 0), 0), "a target keeps its numbers when the order changes")
+    Raises(SetError$(shape, "morphs", ["Blink", "nobody"]), "a name that is not there is an error")
+    Raises(SetError$(shape, "morphs", ["up", "up"]), "a name given twice is an error")
+    Raises(SetError$(shape, "morphs", "up"), "a string as morphs is an error")
+    Check(NamesOf$(shape) = "Blink,up", "after these errors the targets are as they were")
+    NoError(SetError$(shape, "morphs", ["up"]), "morphs with one of two names is taken")
+    Check(NamesOf$(shape) = "up", "and drops the other target")
+    NoError(SetError$(shape, "morphs", []), "morphs [] is taken")
+    Check(NamesOf$(shape) = "", "and drops all targets")
+
+    ' what keeps and what drops the targets
+    SCENE.SET(shape, "morph", {"name": "up", "positions": Moves(4, 0, 1, 0)})
+    SCENE.SET(shape, "positions", [-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0])
+    Check(NamesOf$(shape) = "up", "positions with the same number of vertices keeps the targets")
+    SCENE.SET(shape, "indices", [0, 1, 2])
+    SCENE.SET(shape, "normals", Moves(4, 0, 0, 1))
+    SCENE.SET(shape, "uvs", [0, 0, 1, 0, 1, 1, 0, 1])
+    SCENE.SET(shape, "colors", Moves(4, 10, 20, 30))
+    Check(NamesOf$(shape) = "up", "indices, normals, uvs and colors keep the targets")
+    Check(SameList(GetArr(shape, "bounds"), [-2, -2, 0, 2, 2, 0], 0), "bounds of the geometry stays the box of the base")
+    Check(GetNum(shape, "vertices") = 4 ANDALSO GetNum(shape, "triangles") = 1, "vertices and triangles count the base")
+    SCENE.SET(shape, "positions", [0, 0, 0, 1, 0, 0, 0, 1, 0])
+    Check(NamesOf$(shape) = "", "positions with another number of vertices drops the targets")
+
+    ' in the map of SCENE.CREATE
+    DIM made AS INTEGER = SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "morph": {"name": "first", "positions": [0, 0, 1, 0, 0, 1, 0, 0, 1]}})
+    Check(NamesOf$(made) = "first", "SCENE.CREATE takes morph in its map")
+    Raises(CreateError$("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "morph": {"name": "first", "positions": [1, 2]}}), "a wrong target in the map of SCENE.CREATE is an error")
+
+    ' the most targets
+    DIM many AS INTEGER = SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0]})
+    DIM i AS INTEGER
+    DIM msg$ AS STRING = "(no error)"
+    FOR i = 1 TO 64
+        IF msg$ = "(no error)" THEN msg$ = SetError$(many, "morph", {"name": "t" + TRIM$(STR$(i)), "positions": Moves(3, 0, 0, i)})
+    NEXT i
+    NoError(msg$, "a geometry takes 64 targets")
+    Check(LEN(GetArr(many, "morphs")) = 64, "morphs answers 64 names")
+    Check(Mentions(SetError$(many, "morph", {"name": "t65", "positions": Moves(3, 0, 0, 1)}), "64"), "a 65th target is an error that names the limit")
+    Check(LEN(GetArr(many, "morphs")) = 64, "and leaves the 64")
+    NoError(SetError$(many, "morph", {"name": "t64", "positions": Moves(3, 0, 0, 9)}), "with 64 targets one of them can still be replaced")
+    NoError(SetError$(many, "morph", [{"name": "t1"}, {"name": "t65", "positions": Moves(3, 0, 0, 1)}]), "and one taken away makes room for another in the same call")
+    Check(LEN(GetArr(many, "morphs")) = 64, "there are 64 again")
+ENDSUB
+
+' ---- the weights of a mesh ----
+
+SUB MeshProps()
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh")
+    Check(WeightCount(mesh) = 0, "a new mesh has no weights: an empty map")
+    NoError(SetError$(mesh, "weights", {"blink": 1, "Smile": 0.4}), "weights takes a map of names and numbers, also without a geometry")
+    Check(WeightOf(mesh, "blink") = 1 ANDALSO WeightOf(mesh, "Smile") = 0.4, "and answers them under the names as they were given")
+    NoError(SetError$(mesh, "weights", {"Smile": -2.5, "frown": 7}), "weights below 0 and above 1 are taken")
+    Check(WeightOf(mesh, "Smile") = -2.5 ANDALSO WeightOf(mesh, "frown") = 7, "and read back")
+    Check(WeightCount(mesh) = 2 ANDALSO WeightOf(mesh, "blink") = -999, "writing weights replaces the whole map")
+    Raises(SetError$(mesh, "weights", {"blink": "wide"}), "a weight that is no number is an error")
+    Raises(SetError$(mesh, "weights", [1, 2]), "an array as weights is an error")
+    Raises(SetError$(mesh, "weights", 1), "a number as weights is an error")
+    Check(WeightCount(mesh) = 2, "after these errors the weights are as they were")
+    DIM lots AS MAP = {}
+    DIM i AS INTEGER
+    FOR i = 1 TO 256
+        lots{"n" + TRIM$(STR$(i))} = i
+    NEXT i
+    NoError(SetError$(mesh, "weights", lots), "256 names are taken")
+    lots{"one_more"} = 1
+    Raises(SetError$(mesh, "weights", lots), "257 names are an error")
+    NoError(SetError$(mesh, "weights", {}), "an empty map is taken")
+    Check(WeightCount(mesh) = 0, "and leaves no weight")
+    Raises(SetError$(SCENE.CREATE("group"), "weights", {"a": 1}), "a group has no weights")
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"weights": {"a": 0.5}})
+    Check(WeightOf(made, "a") = 0.5, "SCENE.CREATE takes weights in its map")
+ENDSUB
+
+' ---- what a ray finds ----
+
+SUB Picking()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM shape AS INTEGER = Grid(8)
+    Check(GetNum(shape, "triangles") = 128, "the sheet of these checks has 128 triangles")
+    SCENE.SET(shape, "morph", {"name": "lift", "positions": Moves(81, 0, 0, 1)})
+    SCENE.SET(shape, "morph", {"name": "tilt", "positions": TiltOf(shape, 1)})
+    SCENE.SET(shape, "morph", {"name": "wide", "positions": WidenOf(shape, 1)})
+    DIM coat AS INTEGER = Paint("basic", [200, 0, 0])
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    ZCheck(world, 0.3, 0.2, 0, "a mesh without weights is found where the base is: z = 0")
+    SCENE.SET(leaf, "weights", {"lift": 1})
+    ZCheck(world, 0.3, 0.2, 1, "with the weight 1 of a target that lifts every vertex by 1 it is found at z = 1")
+    SCENE.SET(leaf, "weights", {"lift": 0.5})
+    ZCheck(world, 0.3, 0.2, 0.5, "with the weight 0.5 at z = 0.5")
+    SCENE.SET(leaf, "weights", {"lift": -2})
+    ZCheck(world, 0.3, 0.2, -2, "with the weight -2 at z = -2")
+    SCENE.SET(leaf, "weights", {"lift": 3.5})
+    ZCheck(world, 0.3, 0.2, 3.5, "with the weight 3.5 at z = 3.5")
+    SCENE.SET(leaf, "weights", {"lift": 1, "tilt": 1})
+    ZCheck(world, 0.5, 0.2, 1.5, "two targets add up: lifted by 1 and tilted by x, the point above x = 0.5 is at z = 1.5")
+    ZCheck(world, -0.5, 0.2, 0.5, "and the one above x = -0.5 at z = 0.5")
+    DIM h AS MAP = SCENE.RAY(world, [0.5, 0.2, 50], [0, 0, -1])
+    DIM facing AS ARRAY = h{"normal"}
+    Check(ABS(CDBL(facing[0]) + 0.7071068) < 0.00001 ANDALSO ABS(CDBL(facing[2]) - 0.7071068) < 0.00001, "the normal of the hit is that of the mixed triangle: tilted by 45 degrees")
+    SCENE.SET(leaf, "weights", {"nobody": 1})
+    ZCheck(world, 0.3, 0.2, 0, "a weight for a name no target has moves nothing")
+    SCENE.SET(leaf, "weights", {"lift": 0})
+    ZCheck(world, 0.3, 0.2, 0, "a weight of 0 moves nothing")
+
+    ' the boxes of the search follow the mix
+    SCENE.SET(leaf, "weights", {})
+    Check(HitZ(world, 1.4, 0.1) = -999, "beside the base, at x = 1.4, a ray finds nothing")
+    SCENE.SET(leaf, "weights", {"wide": 1})
+    ZCheck(world, 1.4, 0.1, 0, "widened to twice its width the sheet is found at x = 1.4")
+    DIM every AS ARRAY = SCENE.HITS(world, [1.4, 0.1, 50], [0, 0, -1])
+    Check(LEN(every) = 1, "SCENE.HITS finds it there once")
+    SCENE.SET(leaf, "weights", {"wide": -0.5})
+    Check(HitZ(world, 0.8, 0.1) = -999, "narrowed to half its width it is not found at x = 0.8, where the base is")
+    ZCheck(world, 0.4, 0.1, 0, "and still found at x = 0.4")
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"left": -4, "right": 4, "bottom": -4, "top": 4, "position": [0, 0, 5]})
+    SCENE.SET(leaf, "weights", {"wide": 1})
+    DIM picked AS MAP = SCENE.PICK(world, eye, 68, 49, 100, 100)
+    Check(CINT(picked{"node"}) = leaf, "SCENE.PICK finds the widened sheet at a pixel beside the base")
+    SCENE.SET(leaf, "weights", {})
+    picked = SCENE.PICK(world, eye, 68, 49, 100, 100)
+    Check(CINT(picked{"node"}) = 0, "and nothing there without weights")
+
+    ' two meshes of one geometry
+    DIM other AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat, "position": [5, 0, 0], "weights": {"lift": 2}})
+    SCENE.SET(leaf, "weights", {"lift": 1})
+    ZCheck(world, 0.3, 0.2, 1, "of two meshes with one geometry each is found by its own weights: the first at z = 1")
+    ZCheck(world, 5.3, 0.2, 2, "the second at z = 2")
+    SCENE.SET(other, "weights", {})
+    ZCheck(world, 5.3, 0.2, 0, "the second without weights at z = 0 while the first keeps its own")
+    ZCheck(world, 0.3, 0.2, 1, "the first still at z = 1")
+
+    ' the geometry changes under a mesh with weights
+    SCENE.SET(shape, "morph", {"name": "lift", "positions": Moves(81, 0, 0, 4)})
+    ZCheck(world, 0.3, 0.2, 4, "a target that is replaced moves the mesh from the next search on")
+    SCENE.SET(shape, "morph", {"name": "lift"})
+    ZCheck(world, 0.3, 0.2, 0, "a target that is taken away moves it back")
+    SCENE.SET(shape, "morph", {"name": "lift", "positions": Moves(81, 0, 0, 1)})
+
+    ' bounds
+    SCENE.SET(leaf, "weights", {"lift": 1, "wide": 0.5})
+    DIM dumped AS MAP = SCENE.DUMP(leaf)
+    DIM box AS ARRAY = dumped{"bounds"}
+    Check(SameList(box, [-1.5, -1, 1, 1.5, 1, 1], 0.000001), "bounds of the mesh in SCENE.DUMP is the box of the mix: lifted by 1 and half as wide again")
+    Check(MAP.EXISTS(dumped, "weights"), "SCENE.DUMP shows the weights of a mesh that has any")
+    DIM part AS MAP = dumped{"geometry"}
+    DIM names AS ARRAY = []
+    IF MAP.EXISTS(part, "morphs") THEN names = part{"morphs"}
+    Check(LEN(names) = 3, "and the names of the targets in its geometry")
+    box = part{"bounds"}
+    Check(SameList(box, [-1, -1, 0, 1, 1, 0], 0), "bounds of the geometry is the box of the base")
+    dumped = SCENE.DUMP(other)
+    Check(NOT MAP.EXISTS(dumped, "weights"), "SCENE.DUMP shows no weights in a mesh without any")
+    SCENE.SET(leaf, "weights", {"wide": -3})
+    dumped = SCENE.DUMP(leaf)
+    box = dumped{"bounds"}
+    Check(SameList(box, [-4, -1, 0, 4, 1, 0], 0.000001), "with the weight -3 the box holds the mix: the base widened by three times the least and the largest move")
+
+    ' instances
+    DIM crowd AS INTEGER = Stage(pureBlack)
+    DIM many AS INTEGER = AddNode(crowd, "mesh", {"geometry": shape, "material": coat, "instances": [[0, 0, 0, 0, 0, 0, 1, 1, 1], [10, 0, 0, 0, 0, 0, 1, 1, 1]], "weights": {"lift": 1}})
+    ZCheck(crowd, 0.3, 0.2, 1, "every instance shows the weights of its mesh: the first is found at z = 1")
+    ZCheck(crowd, 10.3, 0.2, 1, "the second at z = 1")
+    h = SCENE.RAY(crowd, [10.3, 0.2, 50], [0, 0, -1])
+    Check(CINT(h{"instance"}) = 1, "and the hit names the instance")
+    SCENE.SET(many, "weights", {"wide": 1})
+    ZCheck(crowd, 11.4, 0.1, 0, "a widened instance is found beside its base")
+    SCENE.SET(many, "weights", {})
+    Check(HitZ(crowd, 11.4, 0.1) = -999, "and not there without weights")
+ENDSUB
+
+' ---- prefab files and clones ----
+
+' A group "top" with "one" and "two", meshes of one sheet with two targets,
+' and "plain", a mesh of a box.
+FUNC FaceTree() AS INTEGER
+    DIM shape AS INTEGER = Grid(2)
+    SCENE.SET(shape, "morph", {"name": "lift", "positions": Moves(9, 0, 0, 0.125), "normals": Moves(9, 0.5, 0, 0)})
+    SCENE.SET(shape, "morph", {"name": "Tilt", "positions": TiltOf(shape, 0.25)})
+    DIM coat AS INTEGER = Paint("basic", [200, 0, 0])
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "top"})
+    DIM one AS INTEGER = AddNode(top, "mesh", {"name": "one", "geometry": shape, "material": coat, "weights": {"lift": 0.25, "Tilt": -1, "ghost": 2}})
+    DIM two AS INTEGER = AddNode(top, "mesh", {"name": "two", "geometry": shape, "material": coat, "position": [5, 0, 0]})
+    DIM plain AS INTEGER = AddNode(top, "mesh", {"name": "plain", "geometry": SCENE.CREATE("box"), "material": coat, "position": [0, 5, 0]})
+    RETURN top
+ENDFUNC
+
+' Checks a tree against FaceTree; slack is what a number may differ by.
+SUB TreeCheck(top AS INTEGER, slack AS DOUBLE, what$)
+    DIM want AS INTEGER = FaceTree()
+    DIM wantShape AS INTEGER = CINT(SCENE.GET(FindIn(want, "one"), "geometry"))
+    DIM one AS INTEGER = FindIn(top, "one")
+    DIM two AS INTEGER = FindIn(top, "two")
+    DIM plain AS INTEGER = FindIn(top, "plain")
+    DIM shape AS INTEGER = CINT(SCENE.GET(one, "geometry"))
+    Check(shape <> 0 ANDALSO shape = CINT(SCENE.GET(two, "geometry")), what$ + ": the two meshes share their geometry")
+    Check(NamesOf$(shape) = "lift,Tilt", what$ + ": the geometry has its targets, in their order and letters")
+    Check(SameList(TargetPart(shape, "lift", "positions"), TargetPart(wantShape, "lift", "positions"), slack), what$ + ": the positions of the first target")
+    Check(SameList(TargetPart(shape, "lift", "normals"), TargetPart(wantShape, "lift", "normals"), slack), what$ + ": its normals")
+    Check(SameList(TargetPart(shape, "Tilt", "positions"), TargetPart(wantShape, "Tilt", "positions"), slack), what$ + ": the positions of the second target")
+    Check(LEN(TargetPart(shape, "Tilt", "normals")) = 0, what$ + ": the second target has no normals")
+    Check(WeightCount(one) = 3 ANDALSO ABS(WeightOf(one, "lift") - 0.25) <= slack ANDALSO ABS(WeightOf(one, "Tilt") + 1) <= slack, what$ + ": the first mesh has its weights")
+    Check(WeightOf(one, "ghost") = 2, what$ + ": also the weight for a name no target has")
+    Check(WeightCount(two) = 0, what$ + ": the second mesh has no weights")
+    Check(WeightCount(plain) = 0, what$ + ": the mesh of a box has no weights")
+    DIM wantZ AS DOUBLE = HitZ(want, 0.5, 0.25)
+    DIM gotZ AS DOUBLE = HitZ(top, 0.5, 0.25)
+    IF ABS(gotZ - wantZ) > slack + 0.0000001 THEN PRINT "  got z "; gotZ; ", want "; wantZ
+    Check(ABS(wantZ - (0.03125 - 0.125)) < 0.000001 ANDALSO ABS(gotZ - wantZ) <= slack + 0.0000001, what$ + ": a ray finds the first mesh where its weights put it")
+ENDSUB
+
+SUB Files()
+    DIM top AS INTEGER = FaceTree()
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM q$ AS STRING = CHR$(34)
+    Check(TimesIn(text$, q$ + "morph" + q$) = 1, "a prefab holds the targets once, in the geometry that has them")
+    Check(TimesIn(text$, q$ + "weights" + q$) = 1, "and weights in the one mesh that has any")
+    DIM back AS INTEGER = CINT(SCENE.LOAD(path$))
+    TreeCheck(back, 0, "loaded from a prefab")
+
+    DIM bare AS INTEGER = SCENE.CREATE("group")
+    DIM leaf AS INTEGER = AddNode(bare, "mesh", {"geometry": Quad(1, 1, 0), "material": Paint("basic", [1, 2, 3])})
+    path$ = NewPath$("bare.json")
+    SCENE.SAVE(bare, path$)
+    text$ = TXTREADER$(path$)
+    Check(INSTR(text$, "morph") < 0 ANDALSO INSTR(text$, CHR$(34) + "weights" + CHR$(34)) < 0, "a prefab of a tree without targets and weights names neither")
+
+    ' clones
+    DIM copy AS INTEGER = SCENE.CLONE(top)
+    TreeCheck(copy, 0, "a clone")
+    Check(CINT(SCENE.GET(FindIn(copy, "one"), "geometry")) = CINT(SCENE.GET(FindIn(top, "one"), "geometry")), "a clone shares the geometry of its original")
+    SCENE.SET(FindIn(copy, "one"), "weights", {"lift": 8})
+    Check(WeightOf(FindIn(top, "one"), "lift") = 0.25, "the weights of a clone change without those of its original")
+    ZCheck(copy, 0.5, 0.25, 1, "the clone is found by its own weights")
+    ZCheck(top, 0.5, 0.25, 0.03125 - 0.125, "and the original by its own")
+
+    ' files written by hand
+    DIM head$ AS STRING = "{'prefab': 1, 'geometries': [{'kind': 'geometry', 'positions': [0, 0, 0, 1, 0, 0, 0, 1, 0]"
+    DIM tail$ AS STRING = "}], 'materials': [{'kind': 'basic'}], 'root': {'kind': 'mesh', 'geometry': 0, 'material': 0"
+    path$ = NewPath$("hand.json")
+    TXTWRITER path$, REPLACE$(head$ + ", 'morph': [{'name': 'a', 'positions': [0, 0, 1, 0, 0, 1, 0, 0, 1]}]" + tail$ + ", 'weights': {'a': 2}}}", "'", q$)
+    NoError(LoadError$(path$), "a prefab written by hand with morph and weights loads")
+    back = CINT(SCENE.LOAD(path$))
+    Check(NamesOf$(CINT(SCENE.GET(back, "geometry"))) = "a" ANDALSO WeightOf(back, "a") = 2, "and gives the target and the weight")
+    ZCheck(back, 0.2, 0.2, 2, "its mesh is found at the mix")
+    TXTWRITER path$, REPLACE$(head$ + ", 'morph': [{'name': 'a', 'positions': [0, 0, 1]}]" + tail$ + "}}", "'", q$)
+    Check(Mentions(LoadError$(path$), "hand.json"), "a target of the wrong length in a prefab is an error that names the file")
+    TXTWRITER path$, REPLACE$(head$ + ", 'morph': [{'name': 'a', 'positions': [0, 0, 1, 0, 0, 1, 0, 0, 1], 'weight': 1}]" + tail$ + "}}", "'", q$)
+    Raises(LoadError$(path$), "a member a target does not have is an error in a prefab")
+    TXTWRITER path$, REPLACE$(head$ + ", 'morph': 3" + tail$ + "}}", "'", q$)
+    Raises(LoadError$(path$), "a number as morph is an error in a prefab")
+    TXTWRITER path$, REPLACE$(head$ + tail$ + ", 'weights': {'a': 'much'}}}", "'", q$)
+    Raises(LoadError$(path$), "a weight that is no number is an error in a prefab")
+ENDSUB
+
+' ---- glTF ----
+
+FUNC Floats$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<f", CDBL(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+' Writes a glTF text of one triangle with two morph targets, the second with
+' normals, and two nodes that show it; meshMore$ is put into the mesh,
+' nodeMore$ into the second node, targetMore$ into the accessor of the
+' first target. Answers the path.
+FUNC ForeignFile$(fileName$, meshMore$, nodeMore$, targetMore$) AS STRING
+    DIM blob$ AS STRING = Floats$([0, 0, 0, 1, 0, 0, 0, 1, 0]) + Floats$([0, 0, 1, 0, 0, 1, 0, 0, 1]) + Floats$([0, 0, 0, 2, 0, 0, 0, 0, 0]) + Floats$([1, 0, 0, 1, 0, 0, 1, 0, 0])
+    DIM doc$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0, 1]}], 'nodes': [{'name': 'first', 'mesh': 0}, {'name': 'second', 'mesh': 0, 'translation': [5, 0, 0]" + nodeMore$ + "}], "
+    doc$ = doc$ + "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'targets': [{'POSITION': 1}, {'POSITION': 2, 'NORMAL': 3, 'TANGENT': 3}]}]" + meshMore$ + "}], "
+    doc$ = doc$ + "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [1, 1, 0]}, "
+    doc$ = doc$ + "{'bufferView': 1, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 1], 'max': [0, 0, 1]" + targetMore$ + "}, "
+    doc$ = doc$ + "{'bufferView': 2, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [2, 0, 0]}, "
+    doc$ = doc$ + "{'bufferView': 3, 'componentType': 5126, 'count': 3, 'type': 'VEC3'}], "
+    doc$ = doc$ + "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 72, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 108, 'byteLength': 36}], "
+    doc$ = doc$ + "'buffers': [{'byteLength': " + TRIM$(STR$(LEN(blob$))) + ", 'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(blob$) + "'}]}"
+    DIM full$ AS STRING = NewPath$(fileName$)
+    TXTWRITER full$, REPLACE$(doc$, "'", CHR$(34))
+    RETURN full$
+ENDFUNC
+
+SUB Gltf()
+    DIM top AS INTEGER = FaceTree()
+    DIM path$ AS STRING = NewPath$("tree.gltf")
+    madeFiles = APPEND(madeFiles, "tmp/morph_tree.bin")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM q$ AS STRING = CHR$(34)
+    Check(INSTR(text$, q$ + "targets" + q$) >= 0, "a glTF file holds the targets as morph targets of the primitive")
+    Check(INSTR(text$, q$ + "targetNames" + q$) >= 0 ANDALSO INSTR(text$, q$ + "Tilt" + q$) >= 0, "their names as targetNames in the extras of the mesh")
+    Check(TimesIn(text$, q$ + "weights" + q$) >= 3, "the weights of the first mesh as weights of its node and of the glTF mesh, and weights of the node of the second")
+    DIM back AS INTEGER = CINT(SCENE.LOAD(path$))
+    TreeCheck(back, 0.0000001, "loaded from a .gltf file")
+    path$ = NewPath$("tree.glb")
+    SCENE.SAVE(top, path$)
+    back = CINT(SCENE.LOAD(path$))
+    TreeCheck(back, 0.0000001, "loaded from a .glb file")
+
+    DIM bare AS INTEGER = SCENE.CREATE("group")
+    DIM leaf AS INTEGER = AddNode(bare, "mesh", {"geometry": Quad(1, 1, 0), "material": Paint("basic", [1, 2, 3])})
+    path$ = NewPath$("bare.gltf")
+    madeFiles = APPEND(madeFiles, "tmp/morph_bare.bin")
+    SCENE.SAVE(bare, path$)
+    text$ = TXTREADER$(path$)
+    Check(INSTR(text$, "targets") < 0 ANDALSO INSTR(text$, "weights") < 0 ANDALSO INSTR(text$, "targetNames") < 0, "a glTF file of a tree without targets and weights names none of them")
+
+    ' a file from elsewhere
+    path$ = ForeignFile$("else.gltf", ", 'weights': [0.5, 0.25]", ", 'weights': [1, 0]", "")
+    NoError(LoadError$(path$), "a file from elsewhere with morph targets loads")
+    back = CINT(SCENE.LOAD(path$))
+    DIM first AS INTEGER = FindIn(back, "first")
+    DIM otherNode AS INTEGER = FindIn(back, "second")
+    DIM shape AS INTEGER = CINT(SCENE.GET(first, "geometry"))
+    Check(NamesOf$(shape) = "0,1", "targets without names are named by their numbers")
+    Check(SameList(TargetPart(shape, "0", "positions"), [0, 0, 1, 0, 0, 1, 0, 0, 1], 0) ANDALSO LEN(TargetPart(shape, "0", "normals")) = 0, "POSITION of a target is its positions, and it has no normals")
+    Check(SameList(TargetPart(shape, "1", "positions"), [0, 0, 0, 2, 0, 0, 0, 0, 0], 0) ANDALSO SameList(TargetPart(shape, "1", "normals"), [1, 0, 0, 1, 0, 0, 1, 0, 0], 0), "NORMAL of a target is its normals; another attribute is left out")
+    Check(WeightOf(first, "0") = 0.5 ANDALSO WeightOf(first, "1") = 0.25, "a node without weights takes those of the glTF mesh")
+    Check(WeightOf(otherNode, "0") = 1 ANDALSO WeightOf(otherNode, "1") = 0, "a node with weights takes its own")
+    SCENE.SET(first, "material", SCENE.CREATE("basic"))
+    SCENE.SET(otherNode, "material", SCENE.CREATE("basic"))
+    ZCheck(back, 0.2, 0.2, 0.5, "the first mesh is found at its mix")
+    ZCheck(back, 5.2, 0.2, 1, "the second at its own")
+    path$ = ForeignFile$("named.gltf", ", 'extras': {'targetNames': ['smile', 'smile']}", "", "")
+    back = CINT(SCENE.LOAD(path$))
+    first = FindIn(back, "first")
+    Check(NamesOf$(CINT(SCENE.GET(first, "geometry"))) = "smile,1", "a target takes its name from targetNames; a name that is taken gives way to the number")
+    Check(WeightCount(first) = 0, "without weights in the file a mesh has none")
+    path$ = ForeignFile$("sparse.gltf", "", "", ", 'sparse': {'count': 1, 'indices': {'bufferView': 0, 'componentType': 5125}, 'values': {'bufferView': 1}}")
+    Check(Mentions(LoadError$(path$), "sparse"), "a target given as a sparse accessor is an error that says so")
+ENDSUB
+
+' ---- pictures ----
+
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' A sheet of 0.5 x 0.5 with the targets "right" and "up" (0.5 each), "turn"
+' (the same place, the normal turned to +x) and "corner" (the top right
+' vertex alone by 0.5 to the right and up).
+FUNC Card() AS INTEGER
+    DIM shape AS INTEGER = Quad(0.5, 0.5, 0)
+    SCENE.SET(shape, "normals", Moves(4, 0, 0, 1))
+    SCENE.SET(shape, "morph", {"name": "right", "positions": Moves(4, 0.5, 0, 0)})
+    SCENE.SET(shape, "morph", {"name": "up", "positions": Moves(4, 0, 0.5, 0)})
+    SCENE.SET(shape, "morph", {"name": "turn", "positions": Moves(4, 0, 0, 0), "normals": Moves(4, 1, 0, -1)})
+    SCENE.SET(shape, "morph", {"name": "corner", "positions": [0, 0, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 0]})
+    RETURN shape
+ENDFUNC
+
+SUB Places()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM red AS ARRAY = [200, 40, 20]
+    DIM coat AS INTEGER = Paint("basic", red)
+    DIM shape AS INTEGER = Card()
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": coat})
+    Shot(world, eye, 64)
+    DIM basePath$ AS STRING = stPath$
+    Check(IsRgb(32, 32, red, 0) ANDALSO IsRgb(48, 32, bgTint, 0), "without weights the sheet is drawn where the base is")
+
+    ' the same bytes as a geometry without targets
+    DIM plainWorld AS INTEGER = Stage(bgTint)
+    DIM plainShape AS INTEGER = Quad(0.5, 0.5, 0)
+    SCENE.SET(plainShape, "normals", Moves(4, 0, 0, 1))
+    DIM plainLeaf AS INTEGER = AddNode(plainWorld, "mesh", {"geometry": plainShape, "material": coat})
+    Shot(plainWorld, eye, 64)
+    Check(SameBytes(basePath$, stPath$), "a mesh without weights on a geometry with targets gives the bytes of one on a geometry without")
+    SCENE.SET(leaf, "weights", {"right": 0, "up": 0})
+    Shot(world, eye, 64)
+    Check(SameBytes(basePath$, stPath$), "weights of 0 give the same bytes")
+    Check(WarningCount() = 0, "and no warning")
+    SCENE.SET(leaf, "weights", {"nobody": 1})
+    Shot(world, eye, 64)
+    Check(SameBytes(basePath$, stPath$), "a weight for a name no target has gives the same bytes")
+    Check(Warned("nobody") ANDALSO Warned("mesh " + TRIM$(STR$(leaf))), "with a warning in SCENE.STATS that names the weight and the mesh")
+    Check(WarningCount() = 1, "one warning for the drawing")
+
+    SCENE.SET(leaf, "weights", {"right": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 32, red, 0) ANDALSO IsRgb(32, 32, bgTint, 0), "with the weight 1 the sheet is drawn 0.5 to the right")
+    Check(IsRgb(41, 32, red, 0) ANDALSO IsRgb(38, 32, bgTint, 0) ANDALSO IsRgb(54, 32, red, 0) ANDALSO IsRgb(57, 32, bgTint, 0), "its edges are at x = 0.25 and x = 0.75")
+    Check(WarningCount() = 0, "a drawing with weights for targets that are there warns of nothing")
+    SCENE.SET(leaf, "weights", {"right": 0.5})
+    Shot(world, eye, 64)
+    Check(IsRgb(40, 32, red, 0) ANDALSO IsRgb(30, 32, bgTint, 0) ANDALSO IsRgb(50, 32, bgTint, 0), "with the weight 0.5 it is drawn 0.25 to the right")
+    SCENE.SET(leaf, "weights", {"right": -1})
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, red, 0) ANDALSO IsRgb(32, 32, bgTint, 0), "with the weight -1 it is drawn 0.5 to the left")
+    SCENE.SET(leaf, "weights", {"right": 1.5})
+    Shot(world, eye, 64)
+    Check(IsRgb(56, 32, red, 0) ANDALSO IsRgb(44, 32, bgTint, 0), "with the weight 1.5 it is drawn 0.75 to the right")
+    SCENE.SET(leaf, "weights", {"right": 1, "up": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 16, red, 0) ANDALSO IsRgb(48, 32, bgTint, 0) ANDALSO IsRgb(32, 16, bgTint, 0), "two targets add up: to the right and up")
+    SCENE.SET(leaf, "weights", {"corner": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(46, 18, red, 0) ANDALSO IsRgb(32, 32, red, 0) ANDALSO IsRgb(30, 18, bgTint, 0) ANDALSO IsRgb(46, 34, bgTint, 0), "a target that moves one vertex pulls that corner out and leaves the others")
+    SCENE.SET(shape, "indices", [1, 2, 3])
+    Shot(world, eye, 64)
+    Check(IsRgb(46, 18, red, 0) ANDALSO IsRgb(30, 34, bgTint, 0), "after indices were written the targets still move their own vertices: the corner of the one triangle left is pulled out")
+    SCENE.SET(shape, "indices", [0, 1, 2, 0, 2, 3])
+    Shot(world, eye, 64)
+    Check(IsRgb(46, 18, red, 0) ANDALSO IsRgb(30, 34, red, 0), "and with the first indices again the sheet is whole")
+
+    ' the geometry changes under a mesh with weights
+    SCENE.SET(leaf, "weights", {"right": 1})
+    SCENE.SET(shape, "morph", {"name": "right", "positions": Moves(4, -0.5, 0, 0)})
+    Shot(world, eye, 64)
+    Check(IsRgb(16, 32, red, 0) ANDALSO IsRgb(48, 32, bgTint, 0), "a target that is replaced is drawn from the next drawing on")
+    SCENE.SET(shape, "morphs", ["up", "right"])
+    SCENE.SET(leaf, "weights", {"up": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(32, 16, red, 0) ANDALSO IsRgb(16, 32, bgTint, 0), "after the targets changed their order a weight still moves its own target")
+    SCENE.SET(shape, "positions", [-0.25, -0.25, 0, 0.25, -0.25, 0, 0, 0.25, 0])
+    SCENE.SET(shape, "indices", [0, 1, 2])
+    Shot(world, eye, 64)
+    Check(IsRgb(32, 34, red, 0) ANDALSO IsRgb(32, 16, bgTint, 0) ANDALSO WarningCount() = 1, "after positions with another number of vertices dropped the targets the base is drawn, and the weight is warned of")
+
+    ' the debug views and the kinds of material
+    shape = Card()
+    SCENE.SET(leaf, "geometry", shape)
+    SCENE.SET(leaf, "weights", {"right": 1})
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    DIM there AS ARRAY
+    DIM empty AS ARRAY
+    FOR v = 0 TO 3
+        viewName$ = fourViews[v]
+        IF viewName$ <> "wireframe" THEN
+            ViewShot(world, eye, 64, viewName$)
+            there = PixAt(48, 30) + 0
+            empty = PixAt(32, 30) + 0
+            Check(NOT IsRgb(32, 30, there, 0) ANDALSO IsRgb(16, 30, empty, 0), "the view " + viewName$ + " draws the sheet where the weights put it")
+        ENDIF
+    NEXT v
+    ViewShot(world, eye, 64, "wireframe")
+    empty = PixAt(32, 20) + 0
+    Check(IsRgb(24, 32, empty, 0) ANDALSO IsRgb(23, 32, empty, 0) ANDALSO (NOT IsRgb(39, 32, empty, 0) ORELSE NOT IsRgb(40, 32, empty, 0) ORELSE NOT IsRgb(41, 32, empty, 0)), "the view wireframe draws the left edge where the weights put it, at x = 0.25, and none at x = -0.25")
+    DIM kindName$ AS STRING
+    DIM lamp AS INTEGER = AddNode(world, "ambient", {"intensity": 1})
+    FOR v = 0 TO 4
+        kindName$ = "normal"
+        IF v < 4 THEN kindName$ = fourKinds[v]
+        SCENE.SET(leaf, "material", SCENE.CREATE(kindName$))
+        Shot(world, eye, 64)
+        Check(NOT IsRgb(48, 32, bgTint, 0) ANDALSO IsRgb(32, 32, bgTint, 0), "a " + kindName$ + " material draws the sheet where the weights put it")
+    NEXT v
+ENDSUB
+
+SUB Normals()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM shape AS INTEGER = Card()
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": Paint("lambert", pureWhite), "weights": {"right": 1}})
+    ViewShot(world, eye, 64, "normals")
+    Rgb(48, 32, [128, 128, 255], 2, "a target without normals leaves the normals of the base: the view normals shows +z where the sheet was moved to")
+    SCENE.SET(leaf, "weights", {"right": 1, "turn": 1})
+    ViewShot(world, eye, 64, "normals")
+    Rgb(48, 32, [255, 128, 128], 2, "a target with normals adds them: +z and (1, 0, -1) is +x")
+    SCENE.SET(leaf, "weights", {"right": 1, "turn": 0.5})
+    ViewShot(world, eye, 64, "normals")
+    Rgb(48, 32, [218, 128, 218], 2, "half of it gives the direction between, brought to length 1")
+
+    ' the light follows the normal
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 0, 5], "intensity": 1})
+    SCENE.SET(leaf, "weights", {"right": 1})
+    Shot(world, eye, 64)
+    DIM bright AS ARRAY = PixAt(48, 32) + 0
+    Check(CINT(bright[0]) > 150, "lit from the front the moved sheet is bright")
+    SCENE.SET(leaf, "weights", {"right": 1, "turn": 1})
+    Shot(world, eye, 64)
+    Rgb(48, 32, [0, 0, 0], 1, "with its normals turned to the side it is dark")
+    SCENE.SET(leaf, "weights", {"right": 1, "turn": 0.5})
+    Shot(world, eye, 64)
+    DIM half AS ARRAY = PixAt(48, 32) + 0
+    Check(CINT(half[0]) > 10 ANDALSO CINT(half[0]) < CINT(bright[0]), "and half turned it is between the two")
+ENDSUB
+
+SUB Sharing()
+    DIM eye AS INTEGER = FlatEye()
+    DIM red AS ARRAY = [200, 40, 20]
+    DIM kinds AS ARRAY = ["basic", "lambert"]
+    DIM k AS INTEGER
+    DIM order AS INTEGER
+    DIM world AS INTEGER
+    DIM coat AS INTEGER
+    DIM shape AS INTEGER
+    DIM moved AS INTEGER
+    DIM still AS INTEGER
+    DIM fill AS INTEGER
+    DIM shown AS ARRAY
+    DIM kindName$ AS STRING
+    FOR k = 0 TO 1
+        kindName$ = kinds[k]
+        FOR order = 0 TO 1
+            world = Stage(bgTint)
+            fill = AddNode(world, "ambient", {"intensity": 1})
+            coat = Paint(kindName$, red)
+            shape = Card()
+            moved = AddNode(world, "mesh", {"geometry": shape, "material": coat, "position": [0, -0.5, order], "weights": {"right": 1}})
+            still = AddNode(world, "mesh", {"geometry": shape, "material": coat, "position": [0, 0.5, 1 - order]})
+            Shot(world, eye, 64)
+            shown = PixAt(32, 16) + 0
+            Check(NOT IsRgb(32, 16, bgTint, 0) ANDALSO IsRgb(48, 16, bgTint, 0) ANDALSO IsRgb(48, 48, shown, 0) ANDALSO IsRgb(32, 48, bgTint, 0), "two meshes of one geometry and one " + kindName$ + " material, one with weights: each is drawn by its own, whichever is nearer (" + TRIM$(STR$(order)) + ")")
+        NEXT order
+    NEXT k
+
+    ' instances
+    world = Stage(bgTint)
+    coat = Paint("basic", red)
+    shape = Card()
+    moved = AddNode(world, "mesh", {"geometry": shape, "material": coat, "instances": [[-0.5, 0.5, 0, 0, 0, 0, 1, 1, 1], [-0.5, -0.5, 0, 0, 0, 0, 1, 1, 1]], "instancecolors": [[255, 255, 255], [0, 255, 0]], "weights": {"right": 1}})
+    Shot(world, eye, 64)
+    Check(IsRgb(32, 16, red, 0) ANDALSO IsRgb(32, 48, [0, 40, 0], 0) ANDALSO IsRgb(16, 16, bgTint, 0) ANDALSO IsRgb(16, 48, bgTint, 0), "every instance shows the weights of its mesh: both are drawn 0.5 to the right, each in its colour")
+    Check(StatNum("draw_calls") = 1, "in one draw call")
+    SCENE.SET(moved, "instances", [[0, 0, 0, 0, 0, 90, 1, 1, 1]])
+    SCENE.SET(moved, "instancecolors", [])
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 32, bgTint, 0) ANDALSO IsRgb(32, 32, bgTint, 0) ANDALSO (IsRgb(32, 16, red, 0) ORELSE IsRgb(32, 48, red, 0)), "the mix comes before the place of the instance: turned by 90 degrees the move to the right goes along y")
+
+    ' 64 targets at once
+    world = Stage(bgTint)
+    shape = Quad(0.5, 0.5, 0)
+    DIM every AS MAP = {}
+    DIM i AS INTEGER
+    FOR i = 1 TO 64
+        SCENE.SET(shape, "morph", {"name": "t" + TRIM$(STR$(i)), "positions": Moves(4, i / 4160, 0, 0)})
+        every{"t" + TRIM$(STR$(i))} = 1
+    NEXT i
+    moved = AddNode(world, "mesh", {"geometry": shape, "material": coat, "weights": every})
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 32, red, 0) ANDALSO IsRgb(41, 32, red, 0) ANDALSO IsRgb(38, 32, bgTint, 0) ANDALSO IsRgb(32, 32, bgTint, 0), "64 targets with a weight each add up: 2080 parts of 4160 are 0.5 to the right")
+    every = {}
+    every{"t64"} = 32.5
+    SCENE.SET(moved, "weights", every)
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 32, red, 0) ANDALSO IsRgb(38, 32, bgTint, 0), "the last of 64 targets alone moves it as well")
+ENDSUB
+
+SUB Shadows()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [2, 0, 5], "intensity": 1, "castshadow": TRUE, "shadowsoft": 0})
+    DIM ground AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": Paint("lambert", pureWhite), "position": [0, 0, -1], "receiveshadow": TRUE})
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": Card(), "material": Paint("basic", [200, 40, 20]), "castshadow": TRUE})
+    Shot(world, eye, 64)
+    DIM lit AS ARRAY = PixAt(8, 8) + 0
+    Check(CINT(lit[0]) > 150, "the floor of the shadow checks is bright where nothing shades it")
+    ' The light comes from the right, so a shadow lies 0.4 to the left of what throws it.
+    Check(IsRgb(18, 32, pureBlack, 6) ANDALSO IsRgb(52, 32, lit, 6) ANDALSO IsRgb(34, 16, lit, 6), "without weights the shadow of the sheet lies left of the base")
+    SCENE.SET(leaf, "weights", {"right": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(34, 32, pureBlack, 6) ANDALSO IsRgb(18, 32, lit, 6), "with weights the shadow follows the mix: 0.5 further to the right")
+    Check(StatNum("shadow_calls") = 1, "the sheet was drawn into the depth picture once")
+    SCENE.SET(leaf, "weights", {"right": 1, "up": 1})
+    Shot(world, eye, 64)
+    Check(IsRgb(34, 16, pureBlack, 6) ANDALSO IsRgb(34, 32, lit, 6), "and up with the second target")
+ENDSUB
+
+SUB Culling()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM red AS ARRAY = [200, 40, 20]
+    DIM shape AS INTEGER = Quad(0.5, 0.5, 0)
+    SCENE.SET(shape, "morph", {"name": "far", "positions": Moves(4, 3, 0, 0)})
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "material": Paint("basic", red), "position": [-3, 0, 0]})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 0, "a mesh whose base lies outside the picture is left out")
+    SCENE.SET(leaf, "weights", {"far": 1})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 0 ANDALSO StatNum("draw_calls") = 1 ANDALSO IsRgb(32, 32, red, 0), "with weights that move it into the picture it is drawn")
+    SCENE.SET(leaf, "weights", {"far": 1.2})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 0 ANDALSO IsRgb(51, 32, red, 0), "also with a weight above 1")
+    SCENE.SET(leaf, "position", [0, 0, 0])
+    SCENE.SET(leaf, "weights", {"far": -1})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1 ANDALSO IsRgb(32, 32, bgTint, 0), "and a mesh whose weights move it out of the picture is left out")
+    SCENE.SET(leaf, "weights", {"far": -0.1})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 0 ANDALSO IsRgb(22, 32, red, 0), "with a weight below 0 that keeps it inside it is drawn")
+    ' instances
+    SCENE.SET(leaf, "position", [-3, 0, 0])
+    SCENE.SET(leaf, "instances", [[0, 0.5, 0, 0, 0, 0, 1, 1, 1], [0, -0.5, 0, 0, 0, 0, 1, 1, 1]])
+    SCENE.SET(leaf, "weights", {})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1, "a mesh with instances whose base lies outside the picture is left out")
+    SCENE.SET(leaf, "weights", {"far": 1})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 0 ANDALSO IsRgb(32, 16, red, 0) ANDALSO IsRgb(32, 48, red, 0), "with weights that move its instances into the picture it is drawn")
+    SCENE.SET(leaf, "weights", {})
+    Shot(world, eye, 64)
+    Check(StatNum("culled") = 1, "and left out again without them")
+ENDSUB
+
+SUB Lens()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM red AS ARRAY = [200, 40, 20]
+    DIM wall AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": Paint("basic", [0, 0, 250]), "position": [0, 0, -40]})
+    DIM leaf AS INTEGER = AddNode(world, "mesh", {"geometry": Card(), "material": Paint("basic", red), "weights": {"right": 1}})
+    SCENE.SET(eye, "far", 100)
+    SCENE.SET(eye, "aperture", 4)
+    SCENE.SET(eye, "focus", 5)
+    Shot(world, eye, 64)
+    Check(IsRgb(48, 32, red, 12), "with a depth of field the sheet in focus is sharp where the weights put it")
+    Check(IsRgb(22, 32, [0, 0, 250], 12), "and where the base is the wall behind shows")
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        Places()
+    CATCH
+        Broke("The part on where a mesh with weights is drawn", ERRMSG$)
+    ENDTRY
+    TRY
+        Normals()
+    CATCH
+        Broke("The part on normals", ERRMSG$)
+    ENDTRY
+    TRY
+        Sharing()
+    CATCH
+        Broke("The part on meshes that share and on instances", ERRMSG$)
+    ENDTRY
+    TRY
+        Shadows()
+    CATCH
+        Broke("The part on shadows", ERRMSG$)
+    ENDTRY
+    TRY
+        Culling()
+    CATCH
+        Broke("The part on meshes outside the picture", ERRMSG$)
+    ENDTRY
+    TRY
+        Lens()
+    CATCH
+        Broke("The part on the depth of field", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        GeometryProps()
+    CATCH
+        Broke("The part on the targets of a geometry", ERRMSG$)
+    ENDTRY
+    TRY
+        MeshProps()
+    CATCH
+        Broke("The part on the weights of a mesh", ERRMSG$)
+    ENDTRY
+    TRY
+        Picking()
+    CATCH
+        Broke("The part on what a ray finds", ERRMSG$)
+    ENDTRY
+    TRY
+        Files()
+    CATCH
+        Broke("The part on prefab files and clones", ERRMSG$)
+    ENDTRY
+    TRY
+        Gltf()
+    CATCH
+        Broke("The part on glTF files", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "morph targets need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

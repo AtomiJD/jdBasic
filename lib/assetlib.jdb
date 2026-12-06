@@ -1,0 +1,446 @@
+' assetlib.jdb - a folder of 3D models with a manifest that can be
+' searched: assets.json lists each model with its tags, its bounding box,
+' its preview picture, where it came from and its licence.
+'
+'   IMPORT ASSETLIB
+'   DIM entry = ASSETLIB.STORE("my_assets", "crate", node, {"tags": ["prop"], "licence": "CC0-1.0"})
+'   DIM hits = ASSETLIB.SEARCH("my_assets", "cra", ["prop"])
+'   DIM copy_node = ASSETLIB.LOAD("my_assets", "crate")
+'
+' The list and the search need only files; STORE and LOAD go through
+' SCENE.SAVE, SCENE.SHEET and SCENE.LOAD and need a build with OPENGL.
+' Stands in for: the asset catalogs of Blender, a hand-kept assets.json.
+' version: 1.0.0
+
+EXPORT MODULE ASSETLIB
+
+CONST QUOTE$ = CHR$(34)
+CONST NAME_CHARS$ = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+CONST ENTRY_KEYS$ = ",name,file,tags,bounds,preview,origin,prompt,source,licence,added,"
+
+' ── checks ───────────────────────────────────────────────
+
+SUB Fail(who$, why$)
+    THROW "ASSETLIB." + who$ + ": " + why$
+ENDSUB
+
+FUNC NameOk(asset$) AS BOOLEAN
+    DIM n_chars AS INTEGER = LEN(asset$)
+    IF n_chars < 1 ORELSE n_chars > 64 THEN RETURN FALSE
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n_chars - 1
+        IF INSTR(NAME_CHARS$, MID$(asset$, k, 1)) < 0 THEN RETURN FALSE
+    NEXT k
+    DIM head$ AS STRING = LEFT$(asset$, 1)
+    RETURN head$ <> "_" ANDALSO head$ <> "-"
+ENDFUNC
+
+' A path that stays below the folder: relative, no drive, no "..".
+FUNC BelowOk(path$) AS BOOLEAN
+    IF path$ = "" THEN RETURN FALSE
+    IF INSTR(path$, ":") >= 0 THEN RETURN FALSE
+    DIM head$ AS STRING = LEFT$(path$, 1)
+    IF head$ = "/" ORELSE head$ = "\" THEN RETURN FALSE
+    DIM parts AS ARRAY = SPLIT(REPLACE$(path$, "\", "/"), "/")
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(parts) - 1
+        DIM part$ AS STRING = parts[k]
+        IF part$ = ".." THEN RETURN FALSE
+    NEXT k
+    RETURN TRUE
+ENDFUNC
+
+FUNC DayOk(stamp$) AS BOOLEAN
+    IF LEN(stamp$) <> 10 THEN RETURN FALSE
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 9
+        DIM c$ AS STRING = MID$(stamp$, k, 1)
+        IF k = 4 ORELSE k = 7 THEN
+            IF c$ <> "-" THEN RETURN FALSE
+        ELSE
+            IF INSTR("0123456789", c$) < 0 THEN RETURN FALSE
+        ENDIF
+    NEXT k
+    RETURN TRUE
+ENDFUNC
+
+FUNC IsNumber(v AS VARIANT) AS BOOLEAN
+    RETURN ISNUM(v)
+ENDFUNC
+
+' The tags of an entry: lower case, trimmed, each once, sorted.
+FUNC CleanTags(who$, given AS VARIANT) AS ARRAY
+    DIM out AS ARRAY = []
+    IF TYPEOF(given) <> "ARRAY" THEN Fail(who$, QUOTE$ + "tags" + QUOTE$ + " must be an array of strings")
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(given) - 1
+        IF TYPEOF(given[k]) <> "STRING" THEN Fail(who$, QUOTE$ + "tags" + QUOTE$ + " must be an array of strings")
+        DIM tag$ AS STRING = LCASE$(TRIM$(given[k]))
+        IF tag$ = "" THEN Fail(who$, "a tag is empty")
+        IF INSTR(tag$, " ") >= 0 ORELSE INSTR(tag$, ",") >= 0 THEN Fail(who$, "the tag " + QUOTE$ + tag$ + QUOTE$ + " has a space or a comma in it")
+        IF INDEXOF(out, tag$) < 0 THEN out = APPEND(out, tag$)
+    NEXT k
+    IF LEN(out) > 1 THEN out = SORT(out)
+    RETURN out
+ENDFUNC
+
+FUNC TextOf$(who$, info AS MAP, key$, fallback$)
+    IF NOT MAP.EXISTS(info, key$) THEN RETURN fallback$
+    IF TYPEOF(info{key$}) <> "STRING" THEN Fail(who$, QUOTE$ + key$ + QUOTE$ + " must be a string")
+    DIM text$ AS STRING = info{key$}
+    RETURN text$
+ENDFUNC
+
+' An entry with all its keys from what a caller or the file gives.
+' more$ lists keys that are allowed besides those of an entry.
+FUNC MakeEntry(who$, info AS MAP, more$, stamp$) AS MAP
+    DIM keys AS ARRAY = MAP.KEYS(info)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(keys) - 1
+        DIM key$ AS STRING = keys[k]
+        IF INSTR(ENTRY_KEYS$ + more$, "," + key$ + ",") < 0 THEN Fail(who$, "an entry has no key " + QUOTE$ + key$ + QUOTE$)
+    NEXT k
+    IF NOT MAP.EXISTS(info, "name") THEN Fail(who$, "the entry has no " + QUOTE$ + "name" + QUOTE$)
+    DIM asset$ AS STRING = TextOf$(who$, info, "name", "")
+    IF NOT NameOk(asset$) THEN Fail(who$, "the name " + QUOTE$ + asset$ + QUOTE$ + " must be 1 to 64 characters out of a-z, 0-9, _ and -, the first a letter or a digit")
+
+    DIM model$ AS STRING = TextOf$(who$, info, "file", asset$ + ".glb")
+    IF NOT BelowOk(model$) THEN Fail(who$, "the file " + QUOTE$ + model$ + QUOTE$ + " of " + QUOTE$ + asset$ + QUOTE$ + " must be a path below the folder")
+    model$ = REPLACE$(model$, "\", "/")
+    DIM picture$ AS STRING = TextOf$(who$, info, "preview", "")
+    IF picture$ <> "" THEN
+        IF NOT BelowOk(picture$) THEN Fail(who$, "the preview " + QUOTE$ + picture$ + QUOTE$ + " of " + QUOTE$ + asset$ + QUOTE$ + " must be a path below the folder")
+        picture$ = REPLACE$(picture$, "\", "/")
+    ENDIF
+
+    DIM labels AS ARRAY = []
+    IF MAP.EXISTS(info, "tags") THEN labels = CleanTags(who$, info{"tags"})
+
+    DIM box AS ARRAY = []
+    IF MAP.EXISTS(info, "bounds") THEN
+        IF TYPEOF(info{"bounds"}) <> "ARRAY" THEN Fail(who$, QUOTE$ + "bounds" + QUOTE$ + " must be empty or six numbers")
+        DIM given AS ARRAY = info{"bounds"}
+        IF LEN(given) <> 0 ANDALSO LEN(given) <> 6 THEN Fail(who$, QUOTE$ + "bounds" + QUOTE$ + " must be empty or six numbers")
+        FOR k = 0 TO LEN(given) - 1
+            IF NOT IsNumber(given[k]) THEN Fail(who$, QUOTE$ + "bounds" + QUOTE$ + " must be empty or six numbers")
+            box = APPEND(box, given[k])
+        NEXT k
+    ENDIF
+
+    DIM made$ AS STRING = TextOf$(who$, info, "origin", "code")
+    IF made$ <> "code" ANDALSO made$ <> "generated" ANDALSO made$ <> "imported" THEN Fail(who$, "the origin " + QUOTE$ + made$ + QUOTE$ + " must be code, generated or imported")
+    DIM added$ AS STRING = TextOf$(who$, info, "added", stamp$)
+    IF NOT DayOk(added$) THEN Fail(who$, QUOTE$ + "added" + QUOTE$ + " must be a day as YYYY-MM-DD, not " + QUOTE$ + added$ + QUOTE$)
+
+    DIM item AS MAP
+    item{"name"} = asset$
+    item{"file"} = model$
+    item{"tags"} = labels
+    item{"bounds"} = box
+    item{"preview"} = picture$
+    item{"origin"} = made$
+    item{"prompt"} = TextOf$(who$, info, "prompt", "")
+    item{"source"} = TextOf$(who$, info, "source", "")
+    item{"licence"} = TextOf$(who$, info, "licence", "unknown")
+    item{"added"} = added$
+    RETURN item
+ENDFUNC
+
+' ── the file ─────────────────────────────────────────────
+
+FUNC ListPath$(folder$)
+    RETURN folder$ + "/assets.json"
+ENDFUNC
+
+FUNC Member$(key$, value$)
+    RETURN QUOTE$ + key$ + QUOTE$ + ": " + value$
+ENDFUNC
+
+FUNC Line$(item AS MAP)
+    DIM labels AS ARRAY = item{"tags"}
+    DIM box AS ARRAY = item{"bounds"}
+    DIM tag_text$ AS STRING = "[]"
+    IF LEN(labels) > 0 THEN tag_text$ = "[" + QUOTE$ + JOIN(labels, QUOTE$ + ", " + QUOTE$) + QUOTE$ + "]"
+    DIM box_text$ AS STRING = "[]"
+    IF LEN(box) > 0 THEN box_text$ = REPLACE$(JSON.STRINGIFY$(box), ",", ", ")
+    DIM out$ AS STRING = "  {" + Member$("name", JSON.STRINGIFY$(item{"name"}))
+    out$ = out$ + ", " + Member$("file", JSON.STRINGIFY$(item{"file"}))
+    out$ = out$ + ", " + Member$("tags", tag_text$)
+    out$ = out$ + ", " + Member$("bounds", box_text$)
+    out$ = out$ + ", " + Member$("preview", JSON.STRINGIFY$(item{"preview"}))
+    out$ = out$ + ", " + Member$("origin", JSON.STRINGIFY$(item{"origin"}))
+    out$ = out$ + ", " + Member$("prompt", JSON.STRINGIFY$(item{"prompt"}))
+    out$ = out$ + ", " + Member$("source", JSON.STRINGIFY$(item{"source"}))
+    out$ = out$ + ", " + Member$("licence", JSON.STRINGIFY$(item{"licence"}))
+    out$ = out$ + ", " + Member$("added", JSON.STRINGIFY$(item{"added"})) + "}"
+    RETURN out$
+ENDFUNC
+
+' The entries in the order of their names.
+FUNC Ordered(entries AS ARRAY) AS ARRAY
+    DIM n_entries AS INTEGER = LEN(entries)
+    IF n_entries < 2 THEN RETURN entries
+    DIM names AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n_entries - 1
+        DIM item AS MAP = entries[k]
+        names = APPEND(names, item{"name"})
+    NEXT k
+    DIM order AS ARRAY = GRADE(names)
+    DIM out AS ARRAY = []
+    FOR k = 0 TO n_entries - 1
+        DIM at AS INTEGER = CINT(order[k])
+        out = APPEND(out, entries[at])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+SUB WriteList(folder$, entries AS ARRAY)
+    IF NOT FILE.EXISTS(folder$) THEN MKDIR folder$
+    DIM sorted AS ARRAY = Ordered(entries)
+    DIM text$ AS STRING = "{" + Member$("assetlib", "1") + ", " + Member$("assets", "[") + CHR$(10)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(sorted) - 1
+        DIM item AS MAP = sorted[k]
+        text$ = text$ + Line$(item)
+        IF k < LEN(sorted) - 1 THEN text$ = text$ + ","
+        text$ = text$ + CHR$(10)
+    NEXT k
+    BINWRITER ListPath$(folder$), text$ + "]}" + CHR$(10)
+ENDSUB
+
+FUNC ReadList(who$, folder$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM path$ AS STRING = ListPath$(folder$)
+    IF NOT FILE.EXISTS(path$) THEN RETURN out
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM parsed AS VARIANT = NONE
+    TRY
+        parsed = JSON.PARSE(text$)
+    CATCH
+        parsed = NONE
+    ENDTRY
+    IF TYPEOF(parsed) <> "OBJECT" ORELSE LEFT$(TRIM$(text$), 1) <> "{" THEN Fail(who$, "the file " + QUOTE$ + path$ + QUOTE$ + " is not JSON")
+    DIM doc AS MAP = parsed
+    DIM marked AS BOOLEAN = FALSE
+    IF MAP.EXISTS(doc, "assetlib") THEN
+        IF IsNumber(doc{"assetlib"}) THEN marked = doc{"assetlib"} = 1
+    ENDIF
+    IF NOT marked THEN Fail(who$, "the file " + QUOTE$ + path$ + QUOTE$ + " has no " + QUOTE$ + "assetlib" + QUOTE$ + ": 1")
+    IF NOT MAP.EXISTS(doc, "assets") THEN RETURN out
+    IF TYPEOF(doc{"assets"}) <> "ARRAY" THEN Fail(who$, QUOTE$ + "assets" + QUOTE$ + " is not a list, in the file " + QUOTE$ + path$ + QUOTE$)
+    DIM rows AS ARRAY = doc{"assets"}
+    DIM tostamp$ AS STRING = DATE$()
+    DIM seen$ AS STRING = ","
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(rows) - 1
+        IF TYPEOF(rows[k]) <> "OBJECT" THEN Fail(who$, "an entry is not an object, in the file " + QUOTE$ + path$ + QUOTE$)
+        DIM row AS MAP = rows[k]
+        DIM item AS MAP
+        DIM why$ AS STRING = ""
+        TRY
+            item = MakeEntry(who$, row, "", tostamp$)
+        CATCH
+            why$ = ERRMSG$
+        ENDTRY
+        IF why$ <> "" THEN
+            DIM cut AS INTEGER = INSTR(why$, "ASSETLIB." + who$ + ": ")
+            IF cut >= 0 THEN why$ = MID$(why$, cut + LEN("ASSETLIB." + who$ + ": "))
+            Fail(who$, why$ + ", in the file " + QUOTE$ + path$ + QUOTE$)
+        ENDIF
+        DIM asset$ AS STRING = item{"name"}
+        IF INSTR(seen$, "," + asset$ + ",") >= 0 THEN Fail(who$, "the name " + QUOTE$ + asset$ + QUOTE$ + " is there twice, in the file " + QUOTE$ + path$ + QUOTE$)
+        seen$ = seen$ + asset$ + ","
+        out = APPEND(out, item)
+    NEXT k
+    RETURN Ordered(out)
+ENDFUNC
+
+FUNC PlaceOf(entries AS ARRAY, asset$) AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(entries) - 1
+        DIM item AS MAP = entries[k]
+        IF item{"name"} = asset$ THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+' ── the list ─────────────────────────────────────────────
+
+EXPORT FUNC LIST(folder$) AS ARRAY
+    RETURN ReadList("LIST", folder$)
+ENDFUNC
+
+EXPORT FUNC FIND(folder$, asset$) AS VARIANT
+    DIM entries AS ARRAY = ReadList("FIND", folder$)
+    DIM at AS INTEGER = PlaceOf(entries, asset$)
+    IF at < 0 THEN RETURN NONE
+    RETURN entries[at]
+ENDFUNC
+
+EXPORT FUNC HAS(folder$, asset$) AS BOOLEAN
+    DIM entries AS ARRAY = ReadList("HAS", folder$)
+    RETURN PlaceOf(entries, asset$) >= 0
+ENDFUNC
+
+FUNC PutAs(who$, folder$, info AS MAP, more$) AS MAP
+    DIM entries AS ARRAY = ReadList(who$, folder$)
+    DIM stamp$ AS STRING = DATE$()
+    DIM at AS INTEGER = -1
+    IF MAP.EXISTS(info, "name") ANDALSO TYPEOF(info{"name"}) = "STRING" THEN at = PlaceOf(entries, info{"name"})
+    IF at >= 0 THEN
+        DIM old AS MAP = entries[at]
+        stamp$ = old{"added"}
+    ENDIF
+    DIM item AS MAP = MakeEntry(who$, info, more$, stamp$)
+    DIM kept AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(entries) - 1
+        IF k <> at THEN kept = APPEND(kept, entries[k])
+    NEXT k
+    kept = APPEND(kept, item)
+    WriteList(folder$, kept)
+    RETURN item
+ENDFUNC
+
+EXPORT FUNC PUT(folder$, info AS MAP) AS MAP
+    RETURN PutAs("PUT", folder$, info, "")
+ENDFUNC
+
+EXPORT FUNC DROP(folder$, asset$) AS BOOLEAN
+    DIM entries AS ARRAY = ReadList("DROP", folder$)
+    DIM at AS INTEGER = PlaceOf(entries, asset$)
+    IF at < 0 THEN RETURN FALSE
+    DIM kept AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(entries) - 1
+        IF k <> at THEN kept = APPEND(kept, entries[k])
+    NEXT k
+    WriteList(folder$, kept)
+    RETURN TRUE
+ENDFUNC
+
+EXPORT FUNC TAGS(folder$) AS MAP
+    DIM entries AS ARRAY = ReadList("TAGS", folder$)
+    DIM out AS MAP
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR k = 0 TO LEN(entries) - 1
+        DIM item AS MAP = entries[k]
+        DIM labels AS ARRAY = item{"tags"}
+        FOR j = 0 TO LEN(labels) - 1
+            DIM tag$ AS STRING = labels[j]
+            IF MAP.EXISTS(out, tag$) THEN
+                out{tag$} = out{tag$} + 1
+            ELSE
+                out{tag$} = 1
+            ENDIF
+        NEXT j
+    NEXT k
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC PATH$(folder$, asset$)
+    DIM entries AS ARRAY = ReadList("PATH$", folder$)
+    DIM at AS INTEGER = PlaceOf(entries, asset$)
+    IF at < 0 THEN Fail("PATH$", "the list has no " + QUOTE$ + asset$ + QUOTE$)
+    DIM item AS MAP = entries[at]
+    RETURN folder$ + "/" + item{"file"}
+ENDFUNC
+
+' ── the search ───────────────────────────────────────────
+
+' The points of an entry for the words, or -1 when a word or a tag misses.
+FUNC Points(item AS MAP, words AS ARRAY, wanted AS ARRAY) AS INTEGER
+    DIM asset$ AS STRING = item{"name"}
+    DIM labels AS ARRAY = item{"tags"}
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(wanted) - 1
+        DIM need$ AS STRING = wanted[k]
+        IF INDEXOF(labels, need$) < 0 THEN RETURN -1
+    NEXT k
+    FOR k = 0 TO LEN(words) - 1
+        DIM word$ AS STRING = words[k]
+        DIM at AS INTEGER = INSTR(asset$, word$)
+        IF asset$ = word$ THEN
+            total = total + 3
+        ELSEIF at = 0 THEN
+            total = total + 2
+        ELSEIF at > 0 ORELSE INDEXOF(labels, word$) >= 0 THEN
+            total = total + 1
+        ELSE
+            RETURN -1
+        ENDIF
+    NEXT k
+    RETURN total
+ENDFUNC
+
+EXPORT FUNC SEARCH(folder$, query$ = "", tags AS VARIANT = 0) AS ARRAY
+    DIM entries AS ARRAY = ReadList("SEARCH", folder$)
+    DIM words AS ARRAY = []
+    DIM pieces AS ARRAY = SPLIT(LCASE$(query$), " ")
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(pieces) - 1
+        DIM piece$ AS STRING = pieces[k]
+        IF piece$ <> "" THEN words = APPEND(words, piece$)
+    NEXT k
+    DIM wanted AS ARRAY = []
+    IF TYPEOF(tags) = "ARRAY" THEN wanted = CleanTags("SEARCH", tags)
+
+    DIM out AS ARRAY = []
+    DIM most AS INTEGER = 3 * LEN(words)
+    DIM level AS INTEGER = 0
+    FOR level = most TO 0 STEP -1
+        FOR k = 0 TO LEN(entries) - 1
+            DIM item AS MAP = entries[k]
+            IF Points(item, words, wanted) = level THEN out = APPEND(out, item)
+        NEXT k
+    NEXT level
+    RETURN out
+ENDFUNC
+
+' ── models ───────────────────────────────────────────────
+
+EXPORT FUNC STORE(folder$, asset$, node AS INTEGER, info AS VARIANT = 0) AS MAP
+    IF NOT OS.FEATURE("OPENGL") THEN Fail("STORE", "this build has no OPENGL")
+    IF NOT NameOk(asset$) THEN Fail("STORE", "the name " + QUOTE$ + asset$ + QUOTE$ + " must be 1 to 64 characters out of a-z, 0-9, _ and -, the first a letter or a digit")
+    DIM given AS MAP
+    IF TYPEOF(info) = "OBJECT" THEN
+        DIM keys AS ARRAY = MAP.KEYS(info)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(keys) - 1
+            DIM key$ AS STRING = keys[k]
+            given{key$} = info{key$}
+        NEXT k
+    ENDIF
+    DIM cell AS INTEGER = 128
+    IF MAP.EXISTS(given, "cell") THEN
+        cell = CINT(given{"cell"})
+        MAP.DELETE(given, "cell")
+    ENDIF
+    given{"name"} = asset$
+    given{"file"} = asset$ + ".glb"
+    given{"preview"} = asset$ + ".png"
+    DIM seen AS MAP = SCENE.DUMP(node)
+    DIM box AS ARRAY = seen{"bounds"}
+    given{"bounds"} = box
+    ' Without a mesh there is nothing to draw a sheet of.
+    IF LEN(box) = 0 THEN given{"preview"} = ""
+    ' Refused before a file is written.
+    DIM tried AS MAP = MakeEntry("STORE", given, "", DATE$())
+    IF NOT FILE.EXISTS(folder$) THEN MKDIR folder$
+    SCENE.SAVE(node, folder$ + "/" + asset$ + ".glb")
+    IF LEN(box) > 0 THEN SCENE.SHEET(node, folder$ + "/" + asset$ + ".png", cell)
+    RETURN PutAs("STORE", folder$, given, "")
+ENDFUNC
+
+EXPORT FUNC LOAD(folder$, asset$) AS INTEGER
+    IF NOT OS.FEATURE("OPENGL") THEN Fail("LOAD", "this build has no OPENGL")
+    DIM entries AS ARRAY = ReadList("LOAD", folder$)
+    DIM at AS INTEGER = PlaceOf(entries, asset$)
+    IF at < 0 THEN Fail("LOAD", "the list has no " + QUOTE$ + asset$ + QUOTE$)
+    DIM item AS MAP = entries[at]
+    DIM top AS INTEGER = SCENE.LOAD(folder$ + "/" + item{"file"})
+    RETURN top
+ENDFUNC

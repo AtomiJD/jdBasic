@@ -1418,6 +1418,10 @@ Description: Compiles and links a shader program from GLSL source strings; retur
 Syntax: GL.SHADER.DELETE(program)
 Description: Deletes a shader program (glDeleteProgram).
 
+[GL.STATE]
+Syntax: GL.STATE() -> map
+Description: What the GL context of the window is set to: depth_test, cull_face, blend, depth_mask, front_face, cull_mode, blend_src, blend_dst, clear_color, viewport, program, vao, array_buffer, framebuffer, renderbuffer, active_texture, texture, pack_alignment and unpack_alignment.
+
 [GL.TEX.BIND]
 Syntax: GL.TEX.BIND(tex, slot)
 Description: Binds a texture to GL_TEXTURE0 + slot (slot is 0..N).
@@ -3019,6 +3023,58 @@ Description: A constant holding Euler's number, approx. 2.718281828459045. MATH.
 Syntax: MATH.PI
 Description: A constant holding the value of Pi, approx. 3.141592653589793. MATH.PI() reads it too.
 
+[PHYSICS.BODY]
+Syntax: PHYSICS.BODY(node, [options]) -> body
+Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder", or from the geometry "hull" and "mesh"; a mesh shape is static or kinematic), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity, sensor (a zone, see PHYSICS.TOUCHING). A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
+
+[PHYSICS.CLEAR]
+Syntax: PHYSICS.CLEAR()
+Description: Takes every body out of the physics world and sets gravity, step and the count of steps back; the world's time becomes the scene clock. Body handles keep counting on.
+
+[PHYSICS.FIGURE]
+Syntax: PHYSICS.FIGURE(node, [options]) -> figure
+Description: An upright capsule that walks over the world, for what a player steers. The node's place is the point under its feet; the figure leads the node's position and leaves its rotation alone. Options: radius, height, slope (steepest ground in degrees), stairs (highest step), mass, strength, gravity, walk. PHYSICS.SET(figure, "walk", [x, y, z]) steers it, "velocity" with a y makes it jump; PHYSICS.GET reads position, velocity, walk, ground ("ground", "steep", "air") and standson. Zones notice a figure, and a ray meets it.
+
+[PHYSICS.FREE]
+Syntax: PHYSICS.FREE(body)
+Description: Takes a body out of the physics world. Its node stays where it is.
+
+[PHYSICS.GET]
+Syntax: PHYSICS.GET(body, property$) -> value
+Description: Reads a property of a body: position, velocity, spin, mass, friction, bounce, damping, gravity, active, motion, shape, node.
+
+[PHYSICS.OF]
+Syntax: PHYSICS.OF(node) -> body
+Description: The body of a node, or 0 when it has none.
+
+[PHYSICS.PUSH]
+Syntax: PHYSICS.PUSH(body, impulse, [point])
+Description: Changes the velocity of a dynamic body at once by impulse / mass ([x, y, z] in kilogram metres per second). With a point in the world the push is given there and turns the body as well.
+
+[PHYSICS.RAY]
+Syntax: PHYSICS.RAY(from, to, [skip]) -> map
+Description: The first body on the straight line between two places in the world: a map with hit (TRUE), body, node, point, normal, distance and fraction, or only hit as FALSE. skip is a body the line passes through unseen.
+
+[PHYSICS.SET]
+Syntax: PHYSICS.SET(body, property$, value)
+Description: Writes a property of a body: velocity, spin, mass, friction, bounce, damping, gravity, active. To move a dynamic body, write its node and call PHYSICS.SYNC.
+
+[PHYSICS.STEP]
+Syntax: PHYSICS.STEP([steps]) -> steps
+Description: Moves the physics world on and puts every node of a dynamic body where its body is. Without an argument it makes as many fixed steps (default 1/60 second) as fit between the world's time and SCENE.TIME(), at most 240; with a number it makes exactly that many. Answers the number of steps made. The same program gives the same numbers on every run.
+
+[PHYSICS.SYNC]
+Syntax: PHYSICS.SYNC(body)
+Description: Puts a body where its node is now and keeps its velocity.
+
+[PHYSICS.TOUCHING]
+Syntax: PHYSICS.TOUCHING(zone) -> array
+Description: The handles of the bodies inside a zone, a body made with "sensor": TRUE, in rising order. A zone stops nothing; bodies that come and go raise the events "PHYSICS.ENTER" and "PHYSICS.LEAVE" (ON ... CALL handler@), whose map holds sensor, other, sensornode, othernode and step.
+
+[PHYSICS.WORLD]
+Syntax: PHYSICS.WORLD([options]) -> map
+Description: Answers gravity, step, time, steps, bodies and active of the physics world; with a map it first sets "gravity" ([x, y, z], default [0, -9.81, 0]) and "step" (1/1000 to 1/10 second, default 1/60).
+
 [PLACE]
 Syntax: PLACE(destination_array, source_array, coordinates)
 Description: Places a source array into a destination array of any rank at a given location: one 0-based coordinate per axis, outermost first. Answers a new array; cells outside the destination are dropped.
@@ -3206,6 +3262,102 @@ Description: Saves the current source code and all variables to a workspace file
 [SCAN]
 Syntax: SCAN(operator, array)
 Description: Performs a cumulative scan (prefix sum) operation on an array.
+
+[SCENE.ADD]
+Syntax: SCENE.ADD(parent, child)
+Description: Makes child the last child of parent in the 3D scene graph. A child that already has a parent leaves it first. A "scene" cannot be a child, and a node cannot be added to itself or to one of its descendants.
+
+[SCENE.CREATE]
+Syntax: SCENE.CREATE(kind$, [properties]) -> handle
+Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic", "emitter", "label" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights), "texture" (a picture file with wrap, filter and mipmaps, named by a material in "map", "emissivemap", "normalmap", "roughnessmap" or "metalnessmap"). A "scene" has fog ("fog", "fogcolor", "fognear", "fogfar", "fogdensity"); a material is see-through with "transparent" and "opacity". properties is a map applied entry by entry as SCENE.SET would.
+
+[SCENE.DUMP]
+Syntax: SCENE.DUMP(node) -> map
+Description: The node and everything below it as nested maps: handle, kind, name, path, visible, position, rotation, scale, worldposition, bounds, the properties of the kind, for a mesh its geometry and material, and children. JSON.STRINGIFY$ turns it into JSON.
+
+[SCENE.FIND]
+Syntax: SCENE.FIND(node, path$) -> handle
+Description: The node a path such as "player/arm_l" names below node, or 0 when there is none. A part of the path is the name of a child, or # and the handle of a child.
+
+[SCENE.FREE]
+Syntax: SCENE.FREE(handle)
+Description: Deletes a scene object; its handle is never given out again. A node leaves its parent and its children stay alive without a parent. A geometry or material a mesh still uses cannot be freed.
+
+[SCENE.GET]
+Syntax: SCENE.GET(handle, property$) -> value
+Description: Reads one property of a scene object, such as "position", "rotation", "children", "matrix" or "worldmatrix". Vectors and matrices come back as new plain arrays of numbers.
+
+[SCENE.HITS]
+Syntax: SCENE.HITS(root, origin, direction, [far], [limit]) -> array
+Description: Every front face of a mesh in root or below that the ray from origin along direction meets, as an array of maps like SCENE.RAY answers, the nearest first; at most limit (default 1000). An empty array when nothing is met.
+
+[SCENE.ORBIT]
+Syntax: SCENE.ORBIT(camera, target, turnx, turny, [zoom], [panx, pany]) -> target
+Description: Turns a camera around the point target by turnx degrees around the y axis and turny degrees up (held short of the poles), multiplies its distance by zoom (an orthographic camera: the size of what it sees), moves camera and target sideways by panx and pany times the height of the view, makes the camera look at the target and answers the new target.
+
+[SCENE.PICK]
+Syntax: SCENE.PICK(root, camera, x, y, [width, height]) -> map
+Description: The nearest front face of a mesh in root or below at the point x, y (pixels, y down) of a picture of width x height seen from camera; without width and height the GL window. The map has node (0 when nothing), path, distance, point, normal, triangle, uv, instance, origin, direction and far. Needs no GL.
+
+[SCENE.RAY]
+Syntax: SCENE.RAY(root, origin, direction, [far]) -> map
+Description: The nearest front face of a mesh in root or below that the ray from origin along direction meets, up to the distance far, as the map of SCENE.PICK without far.
+
+[SCENE.PRELOAD]
+Syntax: SCENE.PRELOAD(scene, camera, [options])
+Description: Makes ready what the GL context needs to draw the scene, what is hidden included, by drawing it into a picture that is thrown away: programs, buffers, pictures, shadow pictures, atlases and the pictures of the lens. options is a map: "width" and "height" (without them the size of the GL window), "lens" (an array of lens steps to make ready beyond those the camera has on: "exposure", "tonemap", "gamma", "vignette", "bloom", "aperture", "posterize", "halftone", "speedlines", "grain", "fxaa", "msaa") and "lights" (TRUE draws once more with every hidden light shining).
+
+[SCENE.REMOVE]
+Syntax: SCENE.REMOVE(parent, child)
+Description: Takes child out of parent; the child keeps its own children. An error when child is not a child of parent.
+
+[SCENE.RENDER]
+Syntax: SCENE.RENDER(scene, camera)
+Description: Clears the GL.WINDOW to the scene's "background" and draws every visible mesh below scene as seen from camera, into the whole window. GL.FLIP presents the frame.
+
+[SCENE.SET]
+Syntax: SCENE.SET(handle, property$, value)
+Description: Writes one property of a scene object: "position", "rotation" (Euler degrees), "quaternion", "scale", "lookat", "visible", "name", and the properties of its kind ("fov", "color", "geometry", ...).
+
+[SCENE.CLONE]
+Syntax: SCENE.CLONE(node) -> node
+Description: Makes a copy of a node and of every node below it and answers the copy of the top node, which has no parent. The copy of a mesh uses the same geometry and material as its original.
+
+[SCENE.SAVE]
+Syntax: SCENE.SAVE(node, path$)
+Description: Writes a node and everything below it into a file, with the geometries, materials and textures its meshes use. The ending picks the format: .json is a prefab, readable JSON text; .gltf and .glb are glTF 2.0, which Blender and three.js read.
+
+[SCENE.LIMIT]
+Syntax: SCENE.LIMIT(name$, [value]) -> number
+Description: Reads or sets a limit of the engine. "texture_bytes" is the memory the pictures of one GL context may take together, 1 GB at the start, from 65536 to 17179869184.
+
+[SCENE.LOAD]
+Syntax: SCENE.LOAD(path$) -> node
+Description: Makes the tree a file holds (.json prefab, .gltf or .glb, written by SCENE.SAVE or by another program) and answers its top node, which has no parent. Geometries, materials and textures are made new with each load; SCENE.CLONE makes further copies that share them.
+
+[SCENE.MODEL]
+Syntax: SCENE.MODEL(operation$, options) -> geometry
+Description: Builds a shape from a few numbers and answers it as a new "geometry". "lathe" turns a profile around the y axis (points, segments, angle, smooth); "extrude" gives a 2D outline a thickness along z (shape, holes, depth); "sweep" moves a circle or an outline along a path (path, radius or shape, radialsegments, closed, caps, smooth). "subdivide" rounds a geometry by Catmull-Clark subdivision (geometry, levels); "bevel" rounds the edges and corners of a convex solid (geometry, width, segments). "voxels" wraps the filled cells of a grid in rectangles (size, cells, scale); "field" draws the surface where a grid of numbers crosses a level, as for a distance field (size, values, level, spacing, origin). "union", "subtract" and "intersect" put two closed solids together (a, b: geometries, or meshes taken where they are in the world). The front of every triangle faces outward.
+
+[SCENE.COMPARE]
+Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map
+Description: Compares two picture files (PNG, JPG) pixel by pixel; needs no window. Two pixels differ when one of their red, green, blue or alpha parts is more than tolerance apart (0 to 255, default 0). The map has same, width, height, differing, share (0 to 1), largest (0 to 255) and sizes_differ. Pictures of different sizes are not compared: same is FALSE and sizes_differ TRUE.
+
+[SCENE.SHEET]
+Syntax: SCENE.SHEET(node, path$, [cell], [view$])
+Description: Writes a contact sheet of a node and everything below it as one PNG: eight views (front, right, back, left, top, bottom, two three-quarter views), each cell x cell pixels (default 256). view$ picks a debug view: "normals", "uv", "wireframe", "overdraw". Needs no window.
+
+[SCENE.SNAPSHOT]
+Syntax: SCENE.SNAPSHOT(scene, camera, path$, width, height, [view$])
+Description: Draws the scene as SCENE.RENDER does into a picture of width x height pixels and writes it as a PNG. Needs no window; an open GL.WINDOW keeps its picture. view$ picks a debug view in place of the scene's "view".
+
+[SCENE.STATS]
+Syntax: SCENE.STATS() -> map
+Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT, SCENE.SHEET or SCENE.PRELOAD: draw_calls, triangles, skipped, cpu_ms (the time the program's thread worked on the drawing, without what it waited for the graphics card or the screen), gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, lens, particles, warnings (an array of strings) and warning_count.
+
+[SCENE.TIME]
+Syntax: SCENE.TIME([seconds]) -> seconds
+Description: The scene clock in seconds. It follows the real clock until it is first set; from then on it stands still between writes, so a program that steps it itself computes the same frames on every run.
 
 [SCREEN]
 Syntax: SCREEN width, height, [title$], [scalefactor]
@@ -3797,6 +3949,42 @@ Description: Returns the tangent of an angle.
 [TANH]
 Syntax: TANH(x)
 Description: Hyperbolic tangent. Vectorizes element-wise over arrays.
+
+[TAPE.RECORD]
+Syntax: TAPE.RECORD(path$, [step])
+Description: Starts recording the input of the window frame by frame (step: seconds per frame, default 1/60). The program asks for its input with TAPE.FRAME() once per frame; TAPE.STOP writes the file. Sets the scene clock to 0.
+
+[TAPE.REPLAY]
+Syntax: TAPE.REPLAY(path$)
+Description: Starts playing a recorded file back as the program's input, with or without a window. Handlers and GFX.KEYSTATE, GFX.MOUSEX and the like see what they saw while it was recorded.
+
+[TAPE.BOT]
+Syntax: TAPE.BOT([step])
+Description: Starts a mode in which only the program feeds the input, with TAPE.KEY, TAPE.MOUSE and TAPE.BUTTON.
+
+[TAPE.FRAME]
+Syntax: TAPE.FRAME() -> boolean
+Description: Begins the next frame of a tape: sets the scene clock to frame x step, hands out the frame's input and calls the handlers of KEYDOWN, KEYUP, MOUSEDOWN, MOUSEUP, MOUSEMOVE and QUIT. FALSE when a replay has played every frame.
+
+[TAPE.KEY]
+Syntax: TAPE.KEY(key$, down)
+Description: Presses (TRUE) or lets go (FALSE) a key by its name for the next TAPE.FRAME, in the modes record and bot.
+
+[TAPE.MOUSE]
+Syntax: TAPE.MOUSE(x, y)
+Description: Moves the mouse for the next TAPE.FRAME, in the modes record and bot.
+
+[TAPE.BUTTON]
+Syntax: TAPE.BUTTON(button, down)
+Description: Presses or lets go a mouse button (1 left, 2 middle, 3 right) where the mouse is, for the next TAPE.FRAME.
+
+[TAPE.STOP]
+Syntax: TAPE.STOP() -> frames
+Description: Ends the tape mode, writes the file of a recording and answers the number of frames made; 0 without a mode.
+
+[TAPE.INFO]
+Syntax: TAPE.INFO() -> map
+Description: Answers mode ("off", "record", "replay", "bot"), frame, frames, step and events of the tape.
 
 [TEXT]
 Syntax: TEXT x, y, content$, [r, g, b]

@@ -1,0 +1,80 @@
+' Particle demo - a fountain of sparks, snow, and fireworks that go up one
+' after the other, all drawn by emitters and seen through a camera with bloom.
+' Space fires a rocket now, P stops and starts the clock, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - particles")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [6, 8, 20]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 3, 13]})
+SCENE.SET(eye, "lookat", [0, 3.4, 0])
+SCENE.SET(eye, "bloom", 0.9)
+SCENE.SET(eye, "bloomradius", 0.7)
+SCENE.SET(eye, "tonemap", "aces")
+SCENE.SET(eye, "vignette", 0.35)
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [80, 100, 160], "groundcolor": [30, 26, 22], "intensity": 0.6}))
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 60, "height": 0.4, "depth": 60}), "material": SCENE.CREATE("standard", {"color": [70, 90, 80], "roughness": 0.95})})
+SCENE.SET(ground, "position", [0, -0.2, 0])
+SCENE.ADD(world, ground)
+
+DIM fountain AS INTEGER = SCENE.CREATE("emitter", {"rate": 4000, "life": 2.4, "lifespread": 0.3, "velocity": [0, 7, 0], "spread": 12, "speedspread": 0.25, "gravity": [0, -7, 0], "size": 0.07, "sizeend": 0.02, "color": [255, 225, 130], "colorend": [255, 70, 20], "intensity": 4, "blending": "additive", "seed": 7})
+SCENE.ADD(world, fountain)
+
+DIM snow AS INTEGER = SCENE.CREATE("emitter", {"rate": 600, "life": 9, "velocity": [0.2, -1.1, 0], "spread": 18, "radius": 9, "size": 0.05, "opacity": 0.85, "opacityend": 0.85, "seed": 11})
+SCENE.SET(snow, "position", [0, 9, 0])
+SCENE.ADD(world, snow)
+
+' Eight rockets: each is a burst that is born when its "start" comes.
+DIM tints AS ARRAY = [[255, 120, 160], [120, 200, 255], [190, 255, 140], [255, 230, 120], [220, 150, 255], [255, 160, 90], [140, 255, 230], [255, 255, 255]]
+DIM rockets AS ARRAY = []
+DIM k AS INTEGER = 0
+FOR k = 0 TO 7
+    DIM rocket AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 5000, "start": 1000000, "life": 2.2, "lifespread": 0.45, "velocity": [0, 4.2, 0], "spread": 180, "speedspread": 0.5, "gravity": [0, -2.2, 0], "size": 0.07, "sizeend": 0.03, "color": tints[k], "colorend": tints[(k + 3) MOD 8], "intensity": 5, "blending": "additive", "seed": 100 + k})
+    SCENE.ADD(world, rocket)
+    rockets = APPEND(rockets, rocket)
+NEXT k
+
+DIM running AS BOOLEAN = TRUE
+DIM paused AS BOOLEAN = FALSE
+DIM fired AS INTEGER = 0
+DIM next_at AS DOUBLE = 1.0
+DIM clock_s AS DOUBLE = 0
+DIM last_ms AS DOUBLE = TICK()
+
+SUB Fire()
+    DIM rocket AS INTEGER = rockets[fired MOD 8]
+    SCENE.SET(rocket, "position", [-5 + 10 * RND(), 5 + 2.5 * RND(), -3 + 3 * RND()])
+    SCENE.SET(rocket, "start", clock_s)
+    fired = fired + 1
+ENDSUB
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN Fire()
+    IF name$ = "P" THEN paused = NOT paused
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    DIM now_ms AS DOUBLE = TICK()
+    IF NOT paused THEN clock_s = clock_s + (now_ms - last_ms) / 1000
+    last_ms = now_ms
+    SCENE.TIME(clock_s)
+    IF clock_s >= next_at THEN
+        Fire()
+        next_at = clock_s + 0.9
+    ENDIF
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

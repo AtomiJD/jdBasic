@@ -1,0 +1,209 @@
+' playtest.jdb - bots and checks for a program that takes its input
+' through TAPE: a plan says which key is down in which frame, a run
+' collects what was checked, a budget compares SCENE.STATS with limits.
+'
+'   IMPORT PLAYTEST
+'   DIM plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 1, 120)
+'   DIM run AS MAP = PLAYTEST.START()
+'   TAPE.BOT()
+'   DO WHILE PLAYTEST.ADVANCE(plan)
+'       ' move the world by the keys
+'       run = PLAYTEST.WATCH(run, "above the floor", height, 0, 100)
+'   LOOP
+'   TAPE.STOP()
+'   PRINT PLAYTEST.REPORT$(run)
+'
+' Needs a build with OPENGL (TAPE). The OS_ calls press real keys and
+' move the real mouse through user32 and work on Windows only.
+' Stands in for: input bots of a game engine's test runner.
+' version: 1.0.0
+
+EXPORT MODULE PLAYTEST
+
+DECLARE FUNC keybd_event LIB "user32.dll" ALIAS "keybd_event" (vk AS INTEGER, scan AS INTEGER, flags AS INTEGER, extra AS INTEGER) AS INTEGER
+DECLARE FUNC mouse_event LIB "user32.dll" ALIAS "mouse_event" (flags AS INTEGER, dx AS INTEGER, dy AS INTEGER, wheel AS INTEGER, extra AS INTEGER) AS INTEGER
+DECLARE FUNC SetCursorPos LIB "user32.dll" ALIAS "SetCursorPos" (x AS INTEGER, y AS INTEGER) AS INTEGER
+
+SUB Fail(who$ AS STRING, why$ AS STRING)
+    THROW "PLAYTEST." + who$ + ": " + why$
+ENDSUB
+
+FUNC WholeFrame(who$ AS STRING, v AS VARIANT) AS INTEGER
+    IF NOT ISNUM(v) THEN Fail(who$, "a frame is a whole number from 1")
+    IF v < 1 ORELSE v > 10000000 ORELSE v <> INT(v) THEN Fail(who$, "a frame is a whole number from 1")
+    RETURN INT(v)
+ENDFUNC
+
+' ── plans ────────────────────────────────────────────────
+
+EXPORT FUNC PLAN() AS ARRAY
+    DIM empty AS ARRAY = []
+    RETURN empty
+ENDFUNC
+
+FUNC Held(who$ AS STRING, plan AS ARRAY, key$ AS STRING, first_frame AS VARIANT, last_frame AS VARIANT) AS ARRAY
+    DIM from_frame AS INTEGER = WholeFrame(who$, first_frame)
+    DIM to_frame AS INTEGER = WholeFrame(who$, last_frame)
+    IF to_frame < from_frame THEN Fail(who$, "the last frame is before the first")
+    IF key$ = "" THEN Fail(who$, "the key is empty")
+    DIM out AS ARRAY = plan
+    out = APPEND(out, {"frame": from_frame, "what": "key", "key": key$, "down": TRUE})
+    out = APPEND(out, {"frame": to_frame + 1, "what": "key", "key": key$, "down": FALSE})
+    RETURN out
+ENDFUNC
+
+' The key is down in the frames first to last.
+EXPORT FUNC HOLD(plan AS ARRAY, key$ AS STRING, first_frame AS VARIANT, last_frame AS VARIANT) AS ARRAY
+    RETURN Held("HOLD", plan, key$, first_frame, last_frame)
+ENDFUNC
+
+EXPORT FUNC TAP(plan AS ARRAY, key$ AS STRING, frame AS VARIANT) AS ARRAY
+    RETURN Held("TAP", plan, key$, frame, frame)
+ENDFUNC
+
+' The mouse goes to x, y and the button is down in that one frame.
+EXPORT FUNC CLICK(plan AS ARRAY, button AS INTEGER, x AS DOUBLE, y AS DOUBLE, frame AS VARIANT) AS ARRAY
+    DIM at_frame AS INTEGER = WholeFrame("CLICK", frame)
+    IF button < 1 ORELSE button > 5 THEN Fail("CLICK", "the button is a number from 1 to 5")
+    DIM out AS ARRAY = plan
+    out = APPEND(out, {"frame": at_frame, "what": "move", "x": x, "y": y})
+    out = APPEND(out, {"frame": at_frame, "what": "button", "button": button, "down": TRUE})
+    out = APPEND(out, {"frame": at_frame + 1, "what": "button", "button": button, "down": FALSE})
+    RETURN out
+ENDFUNC
+
+' The last frame in which the plan still has something down.
+EXPORT FUNC LAST(plan AS ARRAY) AS INTEGER
+    DIM latest AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(plan) - 1
+        DIM due AS INTEGER = plan[k]{"frame"}
+        IF NOT plan[k]{"down"} THEN due = due - 1
+        IF due > latest THEN latest = due
+    NEXT k
+    RETURN latest
+ENDFUNC
+
+' Feeds what the plan has for one frame.
+EXPORT SUB FEED(plan AS ARRAY, frame AS VARIANT)
+    DIM wanted AS INTEGER = WholeFrame("FEED", frame)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(plan) - 1
+        DIM entry AS MAP = plan[k]
+        IF entry{"frame"} = wanted THEN
+            IF entry{"what"} = "key" THEN TAPE.KEY(entry{"key"}, entry{"down"})
+            IF entry{"what"} = "move" THEN TAPE.MOUSE(entry{"x"}, entry{"y"})
+            IF entry{"what"} = "button" THEN TAPE.BUTTON(entry{"button"}, entry{"down"})
+        ENDIF
+    NEXT k
+ENDSUB
+
+' Feeds the next frame of the plan and begins it. FALSE after the frame that
+' let the last key go, and when a replay is over.
+EXPORT FUNC ADVANCE(plan AS ARRAY) AS BOOLEAN
+    DIM info AS MAP = TAPE.INFO()
+    IF info{"mode"} = "off" THEN Fail("ADVANCE", "no tape is on")
+    DIM coming AS INTEGER = info{"frame"} + 1
+    IF info{"mode"} = "replay" THEN RETURN TAPE.FRAME()
+    IF coming > LAST(plan) + 1 THEN RETURN FALSE
+    FEED(plan, coming)
+    RETURN TAPE.FRAME()
+ENDFUNC
+
+' ── checks ───────────────────────────────────────────────
+
+EXPORT FUNC START() AS MAP
+    DIM none AS ARRAY = []
+    RETURN {"passed": 0, "failed": 0, "failures": none, "watched": {}}
+ENDFUNC
+
+EXPORT FUNC CHECK(run AS MAP, name$ AS STRING, ok AS BOOLEAN) AS MAP
+    IF ok THEN
+        run{"passed"} = run{"passed"} + 1
+    ELSE
+        run{"failed"} = run{"failed"} + 1
+        run{"failures"} = APPEND(run{"failures"}, name$)
+    ENDIF
+    RETURN run
+ENDFUNC
+
+' A value that must stay between lo and hi in every frame. It counts as one
+' check; the first frame that breaks it is the failure.
+EXPORT FUNC WATCH(run AS MAP, name$ AS STRING, value AS DOUBLE, lo AS DOUBLE, hi AS DOUBLE) AS MAP
+    DIM watched AS MAP = run{"watched"}
+    DIM inside AS BOOLEAN = value >= lo ANDALSO value <= hi
+    IF NOT MAP.EXISTS(watched, name$) THEN
+        watched{name$} = inside
+        run{"watched"} = watched
+        IF inside THEN
+            run{"passed"} = run{"passed"} + 1
+        ELSE
+            run{"failed"} = run{"failed"} + 1
+            run{"failures"} = APPEND(run{"failures"}, name$ + ": " + STR$(value) + " in frame " + STR$(TAPE.INFO(){"frame"}))
+        ENDIF
+        RETURN run
+    ENDIF
+    IF inside ORELSE NOT watched{name$} THEN RETURN run
+    watched{name$} = FALSE
+    run{"watched"} = watched
+    run{"passed"} = run{"passed"} - 1
+    run{"failed"} = run{"failed"} + 1
+    run{"failures"} = APPEND(run{"failures"}, name$ + ": " + STR$(value) + " in frame " + STR$(TAPE.INFO(){"frame"}))
+    RETURN run
+ENDFUNC
+
+' Every key of limits is a most: the number of that name in stats may not
+' be above it.
+EXPORT FUNC BUDGET(run AS MAP, stats AS MAP, limits AS MAP) AS MAP
+    DIM keys AS ARRAY = MAP.KEYS(limits)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(keys) - 1
+        DIM key$ AS STRING = keys[k]
+        IF NOT MAP.EXISTS(stats, key$) THEN
+            run = CHECK(run, "budget " + key$ + ": not in the stats", FALSE)
+        ELSE
+            DIM used AS DOUBLE = stats{key$}
+            DIM most AS DOUBLE = limits{key$}
+            run = CHECK(run, "budget " + key$ + ": " + STR$(used) + " of " + STR$(most), used <= most)
+        ENDIF
+    NEXT k
+    RETURN run
+ENDFUNC
+
+EXPORT FUNC REPORT$(run AS MAP) AS STRING
+    DIM text$ AS STRING = ""
+    DIM failures AS ARRAY = run{"failures"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(failures) - 1
+        text$ = text$ + "FAIL: " + failures[k] + CHR$(10)
+    NEXT k
+    RETURN text$ + "RESULTS: " + STR$(run{"passed"}) + " passed, " + STR$(run{"failed"}) + " failed"
+ENDFUNC
+
+' ── real keys and mouse (Windows) ────────────────────────
+
+' Presses or lets go a key of the real keyboard by its virtual key code.
+EXPORT SUB OS_KEY(vk AS INTEGER, down AS BOOLEAN)
+    IF OS.GETOS$() <> "Windows" THEN Fail("OS_KEY", "real input works on Windows only")
+    IF vk < 1 ORELSE vk > 254 THEN Fail("OS_KEY", "a virtual key code is from 1 to 254")
+    DIM flags AS INTEGER = 0
+    IF NOT down THEN flags = 2
+    DIM done AS INTEGER = keybd_event(vk, 0, flags, 0)
+ENDSUB
+
+' Puts the real mouse at a place of the screen in pixels.
+EXPORT SUB OS_MOUSE(x AS INTEGER, y AS INTEGER)
+    IF OS.GETOS$() <> "Windows" THEN Fail("OS_MOUSE", "real input works on Windows only")
+    DIM done AS INTEGER = SetCursorPos(x, y)
+ENDSUB
+
+' Presses or lets go the left (1) or right (3) button of the real mouse.
+EXPORT SUB OS_BUTTON(button AS INTEGER, down AS BOOLEAN)
+    IF OS.GETOS$() <> "Windows" THEN Fail("OS_BUTTON", "real input works on Windows only")
+    IF button <> 1 ANDALSO button <> 3 THEN Fail("OS_BUTTON", "the button is 1 or 3")
+    DIM flags AS INTEGER = 2
+    IF button = 1 ANDALSO NOT down THEN flags = 4
+    IF button = 3 ANDALSO down THEN flags = 8
+    IF button = 3 ANDALSO NOT down THEN flags = 16
+    DIM done AS INTEGER = mouse_event(flags, 0, 0, 0, 0)
+ENDSUB

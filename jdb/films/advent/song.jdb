@@ -1,0 +1,453 @@
+' song.jdb - the music of the film "Door 24": Jingle Bells (James Lord
+' Pierpont, 1857) as trance in C major, 80 bars at 138 BPM.
+'
+'   0 intro   8 build   16 drop 1   24 walk a   32 walk b   40 breakdown
+'   48 build 2   56 drop 2   72 outro   80 end
+'
+' SONG.SETUP queues the whole score; after it the song plays by itself and
+' SOUND.CYCLE() is the bar position. SCORE is score.jdb in jdb/demos/sound:
+' run with JDBASIC_PATH=jdb/demos/sound from the repository root.
+'
+' A pattern in <> counts the bars of the song, not the bars since it was
+' sent, so every part is laid out by Rotated$ for the bar it starts on.
+
+EXPORT MODULE SONG
+
+IMPORT SCORE
+
+DIM BPM AS DOUBLE = 138
+
+DIM T_KICK AS INTEGER = 0
+DIM T_CLAP AS INTEGER = 1
+DIM T_HATS AS INTEGER = 2
+DIM T_BASS AS INTEGER = 3
+DIM T_PAD AS INTEGER = 4
+DIM T_ARP AS INTEGER = 5
+DIM T_LEAD AS INTEGER = 6
+DIM T_BELLS AS INTEGER = 7
+DIM T_SLEIGH AS INTEGER = 8
+DIM T_SNARE AS INTEGER = 9
+DIM T_CRASH AS INTEGER = 10
+DIM T_RISER AS INTEGER = 11
+DIM TRACK_NAMES AS ARRAY = ["KICK", "CLAP", "HATS", "BASS", "PAD", "ARP", "LEAD", "BELLS", "SLEIGH", "SNARE", "CRASH", "RISER"]
+
+' The chords of the song: the pad voicing, the bass note and the eight
+' eighth notes of the arpeggio of each.
+DIM CHORD_NAMES AS ARRAY = ["C", "F", "G", "G7", "Am", "D7"]
+DIM CHORD_PAD AS ARRAY = ["[c3,g3,c4,e4]", "[f3,a3,c4,f4]", "[g2,g3,b3,d4]", "[g2,f3,b3,d4]", "[a2,a3,c4,e4]", "[d3,a3,c4,f#4]"]
+DIM CHORD_ROOT AS ARRAY = ["c2", "f1", "g1", "g1", "a1", "d2"]
+DIM CHORD_ARP AS ARRAY = ["c4 e4 g4 c5 e5 c5 g4 e4", "c4 f4 a4 c5 f5 c5 a4 f4", "b3 d4 g4 b4 d5 b4 g4 d4", "d4 f4 g4 b4 d5 b4 g4 f4", "c4 e4 a4 c5 e5 c5 a4 e4", "d4 f#4 a4 c5 d5 c5 a4 f#4"]
+
+' The tune, one entry a bar, one syllable a beat.
+DIM VERSE AS ARRAY = ["g4 e5 d5 c5", "g4@3 [g4 g4]", "g4 e5 d5 c5", "a4@4", "a4 f5 e5 d5", "b4@4", "g5 g5 f5 d5", "e5@4", "g4 e5 d5 c5", "g4@4", "g4 e5 d5 c5", "a4@3 a4", "a4 f5 e5 d5", "g5 g5 g5 g5", "a5 g5 f5 d5", "c5@2 g5@2"]
+DIM CHORUS AS ARRAY = ["e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "e5 d5 d5 e5", "d5@2 g5@2", "e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "g5 g5 f5 d5", "c5@4"]
+' The second voice of chorus bars 9 to 16, a third above the tune inside
+' the chord of the bar.
+DIM CHORUS_THIRD AS ARRAY = ["g5 g5 g5@2", "g5 g5 g5@2", "g5 c6 e5@1.5 f5@0.5", "g5@4", "a5 a5 a5@1.5 a5@0.5", "a5 g5 g5 [g5 g5]", "b5 b5 a5 f5", "e5@4"]
+' Chorus bars 1 to 4 at half speed, the last bar left empty.
+DIM CHORUS_SLOW AS ARRAY = ["e5@2 e5@2", "e5@4", "e5@2 e5@2", "e5@4", "e5@2 g5@2", "c5@3 d5", "e5@4", "~"]
+
+' The chords of each part, one entry a bar; "F@1 C@3" is one beat of F and
+' three of C, "G7@3 ~@1" three beats of G7 and one of rest.
+DIM PROG_INTRO AS ARRAY = ["C", "C", "F", "C", "C", "Am", "F", "G"]
+DIM PROG_BUILD AS ARRAY = ["C", "Am", "F", "G", "C", "F", "G", "G7"]
+DIM PROG_CHORUS AS ARRAY = ["C", "C", "C", "C", "F", "F@1 C@3", "D7", "G7", "C", "C", "C", "C", "F", "F@1 C@3", "G7", "C"]
+DIM PROG_VERSE AS ARRAY = ["C", "C", "C", "Am", "F", "G", "G7", "C", "C", "C", "C", "F", "F", "C", "G7", "C@2 G7@2"]
+DIM PROG_BREAK AS ARRAY = ["C", "Am", "F", "C", "C", "F@3 G@1", "Am", "G"]
+DIM PROG_BUILD2 AS ARRAY = ["C", "Am", "F", "G", "C", "Am", "F", "G7@3 ~@1"]
+DIM PROG_OUTRO AS ARRAY = ["C", "Am", "G", "G7"]
+
+' The bars as one pattern for a part that begins on bar first: bars[0] plays
+' on bar first, the pattern repeats after LEN(bars) bars.
+FUNC Rotated$(bars AS ARRAY, first AS INTEGER) AS STRING
+    DIM n AS INTEGER = LEN(bars)
+    DIM placed AS ARRAY = RESHAPE([""], [n])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        placed[(first + i) MOD n] = "[" + bars[i] + "]"
+    NEXT i
+    RETURN "<" + JOIN(placed, " ") + ">"
+ENDFUNC
+
+' n bars from bars[start_i] on
+FUNC Part(bars AS ARRAY, start_i AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM cut AS ARRAY = RESHAPE([""], [n])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        cut[i] = bars[start_i + i]
+    NEXT i
+    RETURN cut
+ENDFUNC
+
+' One bar of chords as the pattern of a voice: kind 0 the pad, 1 the bass on
+' the off-beats, 2 the arpeggio in eighth notes, 3 the arpeggio in sixteenths.
+FUNC ChordBar$(spec$ AS STRING, kind AS INTEGER) AS STRING
+    IF spec$ = "~" THEN RETURN "~"
+    DIM parts AS ARRAY = SPLIT(spec$, " ")
+    DIM bar$ AS STRING = ""
+    ' the slices one beat has in the pattern of this voice
+    DIM per_beat AS INTEGER = 1
+    IF kind = 2 THEN per_beat = 2
+    IF kind = 3 THEN per_beat = 4
+    DIM slice_at AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO LEN(parts) - 1
+        DIM part$ AS STRING = parts[p]
+        DIM beats AS INTEGER = 4
+        DIM mark AS INTEGER = INSTR(part$, "@")
+        IF mark >= 0 THEN
+            beats = CINT(VAL(MID$(part$, mark + 1)))
+            part$ = LEFT$(part$, mark)
+        ENDIF
+        DIM c AS INTEGER = FIND_IN_ARRAY(CHORD_NAMES, part$)
+        IF part$ = "~" THEN
+            bar$ = bar$ + " ~@" + STR$(beats * per_beat)
+        ELSEIF kind = 0 THEN
+            bar$ = bar$ + " " + CHORD_PAD[c] + "@" + STR$(beats)
+        ELSEIF kind = 1 THEN
+            bar$ = bar$ + " [~ " + CHORD_ROOT[c] + "]!" + STR$(beats)
+        ELSE
+            DIM notes AS ARRAY = SPLIT(CHORD_ARP[c], " ")
+            DIM i AS INTEGER = 0
+            FOR i = 0 TO beats * per_beat - 1
+                bar$ = bar$ + " " + notes[(slice_at + i) MOD 8]
+            NEXT i
+        ENDIF
+        slice_at = slice_at + beats * per_beat
+    NEXT p
+    RETURN TRIM$(bar$)
+ENDFUNC
+
+' The chords of a part as the pattern of a voice, begun on bar first.
+FUNC Chords$(prog AS ARRAY, kind AS INTEGER, first AS INTEGER) AS STRING
+    DIM bars AS ARRAY = RESHAPE([""], [LEN(prog)])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(prog) - 1
+        bars[i] = ChordBar$(prog[i], kind)
+    NEXT i
+    RETURN Rotated$(bars, first)
+ENDFUNC
+
+SUB Harmony(prog AS ARRAY, first AS INTEGER)
+    SCORE.PLAY T_PAD, "legato(1, " + Chords$(prog, 0, first) + ")"
+ENDSUB
+
+' One hit of the crash on a bar; the score stands on that bar afterwards.
+SUB CrashAt(bar AS DOUBLE)
+    SCORE.AT bar
+    SCORE.PLAY T_CRASH, "cr@4"
+    SCORE.AT bar + 1
+    SCORE.QUIET T_CRASH
+    SCORE.AT bar
+ENDSUB
+
+SUB Instruments()
+    SOUND.MASTER "FIXED", 0.5
+    SOUND.COMPRESSOR 0.6, 2.5, 6, 160, 1.1
+    SOUND.LIMITER -1.0
+
+    ' orbit 0: a room and a dotted-eighth ping-pong; orbit 1: a long hall
+    SOUND.REVERB 0.7, 0.5, 0.9, 0.25
+    SOUND.DELAY TRUE, "1/8.", 0.4, 0.28, 0, TRUE
+    SOUND.REVERB 0.9, 0.4, 1.0, 0.55, 1
+    SOUND.DELAY TRUE, "1/4", 0.3, 0.2, 1
+
+    SOUND.KIT T_KICK, "SYNTH"
+    SOUND.KIT T_CLAP, "SYNTH"
+    SOUND.GAIN T_CLAP, 0.55
+    SOUND.REVERBSEND T_CLAP, 0.35
+    SOUND.KIT T_HATS, "SYNTH"
+    SOUND.GAIN T_HATS, 0.3
+    SOUND.PAN T_HATS, 0.58
+    SOUND.KIT T_SNARE, "SYNTH"
+    SOUND.GAIN T_SNARE, 0.5
+    SOUND.REVERBSEND T_SNARE, 0.3
+    SOUND.KIT T_CRASH, "SYNTH"
+    SOUND.GAIN T_CRASH, 0.6
+    SOUND.ORBIT T_CRASH, 1
+    SOUND.REVERBSEND T_CRASH, 0.4
+
+    ' sleigh bells: the shaker of the kit with its body filtered away
+    SOUND.KIT T_SLEIGH, "SYNTH"
+    SOUND.FILTER T_SLEIGH, 5000, 0.2, "HP"
+    SOUND.PAN T_SLEIGH, 0.4
+    SOUND.REVERBSEND T_SLEIGH, 0.3
+    SOUND.GAIN T_SLEIGH, 0.3
+
+    ' bass: a filtered saw on the off-beats, ducking under the kick
+    SOUND.VOICE T_BASS, "SAW", 0.002, 0.12, 0.5, 0.05
+    SOUND.FILTER T_BASS, 700, 0.35
+    SOUND.FENV T_BASS, 1.5, 0.002, 0.09
+    SOUND.SIDECHAIN T_BASS, T_KICK, 0.75
+    SOUND.GAIN T_BASS, 0.8
+
+    ' pad: a wide supersaw bed in the hall, pumping with the kick
+    SOUND.VOICE T_PAD, "SAW", 0.5, 0.6, 0.85, 1.4
+    SOUND.UNISON T_PAD, 7, 0.28, 1.0
+    SOUND.FILTER T_PAD, 1400, 0.2
+    SOUND.SIDECHAIN T_PAD, T_KICK, 0.7
+    SOUND.ORBIT T_PAD, 1
+    SOUND.REVERBSEND T_PAD, 0.5
+    SOUND.CHORUS T_PAD, 0.6, 0.5, 4
+    SOUND.WIDTH T_PAD, 1.3
+    SOUND.GAIN T_PAD, 0.2
+
+    ' arp: a saw with a square an octave below, plucked by the filter
+    SOUND.VOICE T_ARP, "SAW", 0.003, 0.15, 0.15, 0.1
+    SOUND.OSC2 T_ARP, "SQUARE", -12, 0.5
+    SOUND.FILTER T_ARP, 1500, 0.4
+    SOUND.FENV T_ARP, 1.5, 0.002, 0.1
+    SOUND.SIDECHAIN T_ARP, T_KICK, 0.4
+    SOUND.PAN T_ARP, 0.42
+    SOUND.DELAYSEND T_ARP, 0.3
+    SOUND.REVERBSEND T_ARP, 0.2
+    SOUND.GAIN T_ARP, 0.28
+
+    ' lead: a supersaw with a dotted-eighth echo
+    SOUND.VOICE T_LEAD, "SAW", 0.01, 0.2, 0.7, 0.3
+    SOUND.UNISON T_LEAD, 7, 0.25, 0.9
+    SOUND.FILTER T_LEAD, 4600, 0.25
+    SOUND.FENV T_LEAD, 1, 0.005, 0.2, 0.3
+    SOUND.SIDECHAIN T_LEAD, T_KICK, 0.2
+    SOUND.REVERBSEND T_LEAD, 0.35
+    SOUND.DELAYSEND T_LEAD, 0.32
+    SOUND.GAIN T_LEAD, 0.52
+
+    ' tubular bells: a sine with an inharmonic modulator, ringing out
+    SOUND.VOICE T_BELLS, "SINE", 0.002, 1.3, 0.0, 1.3
+    SOUND.FM T_BELLS, 0.6, 4
+    SOUND.ORBIT T_BELLS, 1
+    SOUND.REVERBSEND T_BELLS, 0.6
+    SOUND.GAIN T_BELLS, 0.34
+
+    ' riser: noise through a band-pass, opened and raised by the score
+    SOUND.VOICE T_RISER, "NOISE", 0.01, 0.1, 1.0, 0.2
+    SOUND.FILTER T_RISER, 400, 0.4, "BP"
+    SOUND.ORBIT T_RISER, 1
+    SOUND.REVERBSEND T_RISER, 0.3
+    SOUND.GAIN T_RISER, 0
+ENDSUB
+
+SUB RiserOn(hi_gain AS DOUBLE)
+    SCORE.PLAY T_RISER, "legato(1, c4)"
+    SCORE.SWEEP T_RISER, "CUTOFF", "SAW", 400, 8000, 8, 0
+    SCORE.SWEEP T_RISER, "GAIN", "SAW", 0, hi_gain, 8, 0
+ENDSUB
+
+SUB RiserOff()
+    SCORE.QUIET T_RISER
+    SCORE.SWEEP_OFF T_RISER, "CUTOFF"
+    SCORE.SWEEP_OFF T_RISER, "GAIN"
+ENDSUB
+
+SUB WriteScore()
+    DIM HATS16$ AS STRING = "[~ oh]*4, gain([0.4 0.6 0.5 0.75]*4, hh*16)"
+    DIM SLEIGH8$ AS STRING = "gain([0.9 0.5]*4, sh*8)"
+    DIM lead16$ AS STRING = ""
+    DIM i AS INTEGER = 0
+
+    ' ---- 0: pad and sleigh bells; the bells call "jingle bells" twice
+    SCORE.SECTION 0, "intro", "wave"
+    Harmony PROG_INTRO, 0
+    SCORE.PLAY T_SLEIGH, SLEIGH8$
+    SCORE.PLAY T_BELLS, Rotated$(["~", "e5 e5 e5@2", "~", "e5 e5 e5@2"], 0)
+
+    ' 4: the arpeggio in straight eighths, the bass on the off-beats
+    SCORE.AT 4
+    SCORE.QUIET T_BELLS
+    SCORE.PLAY T_ARP, Chords$(PROG_INTRO, 2, 0)
+    SCORE.SWEEP T_ARP, "CUTOFF", "SAW", 600, 2400, 4, 0
+    SCORE.PLAY T_BASS, "gain(0.7, " + Chords$(PROG_INTRO, 1, 0) + ")"
+
+    ' ---- 8: the kick fades in hit by hit, the riser begins
+    SCORE.SECTION 8, "build", "rise"
+    SCORE.SWEEP_OFF T_ARP, "CUTOFF"
+    Harmony PROG_BUILD, 8
+    SCORE.PLAY T_ARP, Chords$(PROG_BUILD, 2, 8)
+    SCORE.PLAY T_BASS, Chords$(PROG_BUILD, 1, 8)
+    DIM fade AS ARRAY = ["", "", "", ""]
+    FOR i = 0 TO 3
+        fade[i] = STR$(i / 4) + " " + STR$(i / 4 + 0.0625) + " " + STR$(i / 4 + 0.125) + " " + STR$(i / 4 + 0.1875)
+    NEXT i
+    SCORE.PLAY T_KICK, "gain(" + Rotated$(fade, 8) + ", bd*4)"
+    SCORE.PLAY T_HATS, "gain(0.6, [~ hh]*4)"
+    RiserOn 0.2
+
+    ' 12: full kick, the snare roll grows
+    SCORE.AT 12
+    SCORE.PLAY T_KICK, Rotated$(["bd*4", "bd*4", "bd*4", "~"], 12)
+    SCORE.PLAY T_SNARE, Rotated$(["gain(0.35, sd*4)", "gain(0.5, sd*8)", "gain([0.55 0.65 0.75 0.9], sd*16)", "~"], 12)
+
+    ' 15: one bar of the held chord alone
+    SCORE.AT 15
+    SCORE.QUIET T_KICK
+    SCORE.QUIET T_SNARE
+    SCORE.QUIET T_HATS
+    SCORE.QUIET T_BASS
+    SCORE.QUIET T_ARP
+    SCORE.QUIET T_SLEIGH
+    RiserOff
+
+    ' ---- 16: the chorus, bars 1 to 8
+    SCORE.SECTION 16, "drop1", "jump"
+    CrashAt 16
+    SCORE.PLAY T_KICK, "bd*4"
+    SCORE.PLAY T_CLAP, "~ cp ~ cp"
+    SCORE.PLAY T_HATS, HATS16$
+    SCORE.PLAY T_SLEIGH, SLEIGH8$
+    Harmony Part(PROG_CHORUS, 0, 8), 16
+    SCORE.PLAY T_BASS, Chords$(Part(PROG_CHORUS, 0, 8), 1, 16)
+    SCORE.PLAY T_ARP, Chords$(Part(PROG_CHORUS, 0, 8), 3, 16)
+    SCORE.PLAY T_LEAD, Rotated$(Part(CHORUS, 0, 8), 16)
+
+    ' ---- 24: the verse, the lead an octave lower; bars 13 and 14 of it
+    ' belong to the bells
+    SCORE.SECTION 24, "walk_a", "groove"
+    Harmony PROG_VERSE, 24
+    SCORE.PLAY T_BASS, Chords$(PROG_VERSE, 1, 24)
+    SCORE.PLAY T_ARP, Chords$(PROG_VERSE, 2, 24)
+    SOUND.FILTER T_ARP, 900, 0.4
+    DIM low AS ARRAY = Part(VERSE, 0, 16)
+    low[12] = "~"
+    low[13] = "~"
+    SCORE.PLAY T_LEAD, "add(-12, " + Rotated$(low, 24) + ")"
+
+    SCORE.SECTION 32, "walk_b", "groove"
+    SCORE.SWEEP T_ARP, "CUTOFF", "SAW", 900, 5000, 8, 0
+
+    ' 36: hats, claps and the arpeggio leave, the kick steps back, the bells
+    ' take the tune
+    SCORE.AT 36
+    SCORE.QUIET T_HATS
+    SCORE.QUIET T_CLAP
+    SCORE.QUIET T_ARP
+    SCORE.PLAY T_KICK, "gain(0.4, bd*4)"
+    SCORE.PLAY T_BASS, "gain(0.6, " + Chords$(PROG_VERSE, 1, 24) + ")"
+    SCORE.PLAY T_BELLS, Rotated$(Part(VERSE, 12, 2), 36)
+
+    SCORE.AT 38
+    SCORE.QUIET T_BELLS
+    SCORE.PLAY T_BASS, Chords$(PROG_VERSE, 1, 24)
+    SCORE.PLAY T_KICK, "bd*4"
+    SCORE.PLAY T_HATS, HATS16$
+    SCORE.PLAY T_CLAP, "~ cp ~ cp"
+    SCORE.PLAY T_ARP, Chords$(PROG_VERSE, 2, 24)
+
+    ' ---- 40: pad and bells, chorus bars 1 to 4 at half speed
+    SCORE.SECTION 40, "breakdown", "wave"
+    SCORE.QUIET T_KICK
+    SCORE.QUIET T_CLAP
+    SCORE.QUIET T_HATS
+    SCORE.QUIET T_BASS
+    SCORE.QUIET T_ARP
+    SCORE.QUIET T_LEAD
+    SCORE.SWEEP_OFF T_ARP, "CUTOFF"
+    Harmony PROG_BREAK, 40
+    SCORE.SWEEP T_PAD, "CUTOFF", "SINE", 900, 2600, 8, 0.75
+    SCORE.PLAY T_SLEIGH, "gain(0.6, sh*4)"
+    DIM slow$ AS STRING = Rotated$(CHORUS_SLOW, 40)
+    SCORE.PLAY T_BELLS, slow$ + ", gain(0.18, add(12, " + slow$ + "))"
+
+    ' 44: the lead joins the bells under a closed filter that opens
+    SCORE.AT 44
+    SCORE.PLAY T_LEAD, "gain(0.5, legato(1, " + slow$ + "))"
+    SCORE.SWEEP T_LEAD, "CUTOFF", "SAW", 700, 3000, 4, 0
+
+    ' ---- 48: kick back, snare on every beat, then twice, then four times
+    SCORE.SECTION 48, "build2", "rise"
+    SCORE.QUIET T_LEAD
+    SCORE.SWEEP_OFF T_LEAD, "CUTOFF"
+    SCORE.SWEEP_OFF T_PAD, "CUTOFF"
+    SCORE.QUIET T_BELLS
+    SCORE.QUIET T_SLEIGH
+    Harmony PROG_BUILD2, 48
+    SCORE.PLAY T_KICK, Rotated$(["bd*4", "bd*4", "bd*4", "bd*4", "bd*4", "bd*4", "bd*4", "bd bd bd ~"], 48)
+    SCORE.PLAY T_BASS, Chords$(PROG_BUILD2, 1, 48)
+    SCORE.PLAY T_ARP, Chords$(PROG_BUILD2, 2, 48)
+    SOUND.FILTER T_ARP, 1500, 0.4
+    SCORE.SWEEP T_ARP, "CUTOFF", "SAW", 600, 6000, 8, 0
+    SCORE.PLAY T_SNARE, Rotated$(["gain(0.3, sd*4)", "gain(0.35, sd*4)", "gain(0.4, sd*4)", "gain(0.45, sd*4)", "gain(0.5, sd*8)", "gain(0.6, sd*8)", "gain(0.7, sd*16)", "gain([0.75 0.85 0.95], [sd*4 sd*4 sd*4])@3 ~"], 48)
+    RiserOn 0.22
+
+    ' 52: the arpeggio an octave up
+    SCORE.AT 52
+    SCORE.PLAY T_ARP, "add(12, " + Chords$(PROG_BUILD2, 2, 48) + ")"
+
+    ' 55.75: the last beat is silent; the pad chord of bar 55 ends there with
+    ' a short release
+    SCORE.AT 54.9
+    SOUND.VOICE T_PAD, "SAW", 0.5, 0.6, 0.85, 0.12
+    SCORE.AT 55.75
+    SCORE.QUIET T_KICK
+    SCORE.QUIET T_SNARE
+    SCORE.QUIET T_BASS
+    SCORE.QUIET T_ARP
+    RiserOff
+    SCORE.AT 55.9
+    SOUND.VOICE T_PAD, "SAW", 0.5, 0.6, 0.85, 1.4
+
+    ' ---- 56: the whole chorus, everything in
+    SCORE.SECTION 56, "drop2", "jump"
+    CrashAt 56
+    SCORE.SWEEP_OFF T_ARP, "CUTOFF"
+    SCORE.PLAY T_KICK, "bd*4"
+    SCORE.PLAY T_CLAP, "~ cp ~ cp"
+    SCORE.PLAY T_HATS, HATS16$
+    SCORE.PLAY T_SLEIGH, SLEIGH8$
+    Harmony PROG_CHORUS, 56
+    SCORE.PLAY T_BASS, Chords$(PROG_CHORUS, 1, 56)
+    SCORE.PLAY T_ARP, Chords$(PROG_CHORUS, 3, 56)
+    SCORE.SWEEP T_ARP, "CUTOFF", "SINE", 1100, 4500, 8, 0
+    lead16$ = Rotated$(CHORUS, 56)
+    SCORE.PLAY T_LEAD, lead16$ + ", gain(0.45, add(-12, " + lead16$ + "))"
+    SCORE.PLAY T_BELLS, Rotated$(["~", "~", "~", "e6@4", "~", "~", "~", "g6@4"], 56)
+
+    ' 64: the second voice above the tune
+    CrashAt 64
+    SCORE.PLAY T_LEAD, lead16$ + ", gain(0.45, add(-12, " + lead16$ + ")), gain(0.6, " + Rotated$(CHORUS_THIRD, 64) + ")"
+    SCORE.PLAY T_BELLS, Rotated$(["~", "~", "~", "e6@4", "~", "~", "~", "c6@4"], 64)
+
+    ' ---- 72: drums leave; pad and bells; the last chord on 76
+    SCORE.SECTION 72, "outro", "bye"
+    SCORE.QUIET T_KICK
+    SCORE.QUIET T_CLAP
+    SCORE.QUIET T_HATS
+    SCORE.QUIET T_BASS
+    SCORE.QUIET T_ARP
+    SCORE.QUIET T_LEAD
+    SCORE.SWEEP_OFF T_ARP, "CUTOFF"
+    Harmony PROG_OUTRO, 72
+    SCORE.PLAY T_SLEIGH, "gain(0.6, sh*4)"
+    SCORE.PLAY T_BELLS, Rotated$(["e5 e5 e5@2", "e5 e5 e5@2", "g5@2 g5@2", "f5@2 d5@2"], 72)
+
+    ' 76: the last chord, two bars long, in a longer hall
+    SCORE.AT 76
+    SCORE.QUIET T_SLEIGH
+    SOUND.REVERB 0.95, 0.3, 1.0, 0.8, 1
+    SOUND.REVERBSEND T_PAD, 0.8
+    SCORE.PLAY T_PAD, "legato(1, [c3,g3,c4,e4,g4]/2)"
+    SCORE.PLAY T_BELLS, "[c5,g5,c6]/2"
+
+    SCORE.AT 78
+    SCORE.QUIET T_PAD
+    SCORE.QUIET T_BELLS
+
+    SCORE.FINE 80
+ENDSUB
+
+' Opens the sound ("" plays on the device, "PULL" renders offline through
+' SOUND.RENDER) and queues the song from bar 0 to bar 80.
+EXPORT SUB SETUP(mode$ AS STRING)
+    DIM t AS INTEGER = 0
+    FOR t = 0 TO LEN(TRACK_NAMES) - 1
+        SCORE.TRACK t, TRACK_NAMES[t]
+    NEXT t
+    IF mode$ = "" THEN
+        SOUND.INIT
+    ELSE
+        SOUND.INIT mode$
+    ENDIF
+    SCORE.TEMPO BPM
+    Instruments
+    WriteScore
+ENDSUB

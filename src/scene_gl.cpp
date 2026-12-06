@@ -1,0 +1,4987 @@
+#ifdef OPENGL
+#include "scene_gl.h"
+#include "scene_core.h"
+#include "scene_font.h"
+#include "errors.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
+
+#define NOMINMAX
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+#include <GL/gl.h>
+#if defined(_WIN32) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// The one place where SCENE.* talks to GL, and the one place for the
+// differences between desktop GL 3.3 and WebGL2 (__EMSCRIPTEN__).
+
+// Defined in opengl.cpp.
+extern bool gl_is_active();
+extern uint64_t gl_context_generation();
+
+#ifndef GL_VERTEX_SHADER
+#define GL_VERTEX_SHADER    0x8B31
+#define GL_FRAGMENT_SHADER  0x8B30
+#define GL_COMPILE_STATUS   0x8B81
+#define GL_LINK_STATUS      0x8B82
+#define GL_INFO_LOG_LENGTH  0x8B84
+#define GL_ARRAY_BUFFER     0x8892
+#define GL_STATIC_DRAW      0x88E4
+#define GL_DYNAMIC_DRAW     0x88E8
+#endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER           0x8D40
+#define GL_RENDERBUFFER          0x8D41
+#define GL_COLOR_ATTACHMENT0     0x8CE0
+#define GL_DEPTH_ATTACHMENT      0x8D00
+#define GL_FRAMEBUFFER_COMPLETE  0x8CD5
+#define GL_MAX_RENDERBUFFER_SIZE 0x84E8
+#endif
+#ifndef GL_TEXTURE0
+#define GL_TEXTURE0 0x84C0
+#ifndef GL_SAMPLER_BINDING
+#define GL_SAMPLER_BINDING 0x8919
+#define GL_CURRENT_PROGRAM 0x8B8D
+#define GL_VERTEX_ARRAY_BINDING 0x85B5
+#define GL_ARRAY_BUFFER_BINDING 0x8894
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
+#define GL_RENDERBUFFER_BINDING 0x8CA7
+#define GL_BLEND_SRC_RGB 0x80C9
+#define GL_BLEND_DST_RGB 0x80C8
+#define GL_BLEND_SRC_ALPHA 0x80CB
+#define GL_BLEND_DST_ALPHA 0x80CA
+#endif
+#ifndef GL_RGBA16F
+#define GL_RGBA16F 0x881A
+#endif
+#ifndef GL_HALF_FLOAT
+#define GL_HALF_FLOAT 0x140B
+#endif
+#ifndef GL_TEXTURE_COMPARE_MODE
+#define GL_TEXTURE_COMPARE_MODE 0x884C
+#define GL_TEXTURE_COMPARE_FUNC 0x884D
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
+#endif
+#define GL_ACTIVE_TEXTURE 0x84E0
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+#ifndef GL_MIRRORED_REPEAT
+#define GL_MIRRORED_REPEAT 0x8370
+#endif
+#ifndef GL_TIME_ELAPSED
+#define GL_TIME_ELAPSED 0x88BF
+#define GL_QUERY_RESULT 0x8866
+#endif
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
+#endif
+#ifndef GL_DEPTH_COMPONENT24
+#define GL_DEPTH_COMPONENT24 0x81A6
+#endif
+#ifndef GL_MAX_SAMPLES
+#define GL_MAX_SAMPLES 0x8D57
+#endif
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
+#endif
+#ifndef GL_TEXTURE_MAX_LEVEL
+#define GL_TEXTURE_MAX_LEVEL 0x813D
+#endif
+#ifndef GL_RGB32F
+#define GL_RGB32F 0x8815
+#endif
+
+namespace scene {
+
+namespace {
+
+typedef char      ShaderChar;
+typedef ptrdiff_t BufferSize;
+
+struct GlFunctions {
+    GLuint (APIENTRY *CreateShader)(GLenum);
+    void   (APIENTRY *ShaderSource)(GLuint, GLsizei, const ShaderChar* const*, const GLint*);
+    void   (APIENTRY *CompileShader)(GLuint);
+    void   (APIENTRY *GetShaderiv)(GLuint, GLenum, GLint*);
+    void   (APIENTRY *GetShaderInfoLog)(GLuint, GLsizei, GLsizei*, ShaderChar*);
+    void   (APIENTRY *DeleteShader)(GLuint);
+    void   (APIENTRY *DeleteProgram)(GLuint);
+    GLuint (APIENTRY *CreateProgram)(void);
+    void   (APIENTRY *AttachShader)(GLuint, GLuint);
+    void   (APIENTRY *LinkProgram)(GLuint);
+    void   (APIENTRY *GetProgramiv)(GLuint, GLenum, GLint*);
+    void   (APIENTRY *GetProgramInfoLog)(GLuint, GLsizei, GLsizei*, ShaderChar*);
+    void   (APIENTRY *UseProgram)(GLuint);
+    void   (APIENTRY *GenBuffers)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteBuffers)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindBuffer)(GLenum, GLuint);
+    void   (APIENTRY *BufferData)(GLenum, BufferSize, const void*, GLenum);
+    void   (APIENTRY *GenVertexArrays)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteVertexArrays)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindVertexArray)(GLuint);
+    void   (APIENTRY *VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
+    void   (APIENTRY *EnableVertexAttribArray)(GLuint);
+    void   (APIENTRY *DisableVertexAttribArray)(GLuint);
+    GLint  (APIENTRY *GetUniformLocation)(GLuint, const ShaderChar*);
+    void   (APIENTRY *Uniform1i)(GLint, GLint);
+    void   (APIENTRY *Uniform3f)(GLint, GLfloat, GLfloat, GLfloat);
+    void   (APIENTRY *Uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+    void   (APIENTRY *Uniform2fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *Uniform3fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *GenerateMipmap)(GLenum);
+    void   (APIENTRY *UniformMatrix3fv)(GLint, GLsizei, GLboolean, const GLfloat*);
+    void   (APIENTRY *UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
+    void   (APIENTRY *GenFramebuffers)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteFramebuffers)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindFramebuffer)(GLenum, GLuint);
+    void   (APIENTRY *GenRenderbuffers)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteRenderbuffers)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindRenderbuffer)(GLenum, GLuint);
+    void   (APIENTRY *RenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
+    void   (APIENTRY *FramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
+    GLenum (APIENTRY *CheckFramebufferStatus)(GLenum);
+    void   (APIENTRY *ActiveTexture)(GLenum);
+    void   (APIENTRY *GenSamplers)(GLsizei, GLuint*);
+    void   (APIENTRY *BindSampler)(GLuint, GLuint);
+    void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
+    void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
+    void   (APIENTRY *Uniform1fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *Uniform1f)(GLint, GLfloat);
+    void   (APIENTRY *BufferSubData)(GLenum, BufferSize, BufferSize, const void*);
+    void   (APIENTRY *VertexAttribDivisor)(GLuint, GLuint);
+    void   (APIENTRY *DrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
+    void   (APIENTRY *FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint);
+    // The timer query is not in every context; these four may be null.
+    void   (APIENTRY *GenQueries)(GLsizei, GLuint*);
+    void   (APIENTRY *BeginQuery)(GLenum, GLuint);
+    void   (APIENTRY *EndQuery)(GLenum);
+    void   (APIENTRY *GetQueryObjectui64v)(GLuint, GLenum, uint64_t*);
+    // Drawing with samples; without them "msaa" falls back to "fxaa".
+    void   (APIENTRY *RenderbufferStorageMultisample)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    void   (APIENTRY *Uniform4i)(GLint, GLint, GLint, GLint, GLint);
+    void   (APIENTRY *BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+};
+
+GlFunctions gl;
+
+struct GpuGeometry {
+    GLuint vao = 0, vbo = 0;
+    GLsizei vertex_count = 0;
+    uint64_t revision = 0;
+    bool colored = false;
+    GLuint outline_vbo = 0;  // for each corner the smoothed normal and the weight of the line, made when first drawn
+};
+
+// The instances of one mesh as a buffer of kInstanceFloats floats for each.
+struct GpuInstances {
+    GLuint buffer = 0;
+    uint64_t revision = 0;
+    int64_t count = 0;
+    bool tinted = false;
+};
+
+const size_t kInstanceFloats = 15;
+const int64_t kMostDrawnTriangles = 50000000;
+
+const int kMostShadows = 4;
+
+// A picture file as a texture. One that could not be loaded keeps the reason.
+struct GpuTexture {
+    GLuint id = 0;
+    int64_t bytes = 0;
+    std::string why_not;
+    uint64_t last_frame = 0;
+    bool mips = false;
+    bool no_room = false;  // refused for the limit; tried again in a later drawing
+};
+
+// The morph targets of a geometry as a picture of floats, 3 for each texel:
+// first for each corner of the triangles the number of its vertex, then one
+// block of a texel for each vertex for the moves of each target, then such
+// blocks for the normals of the targets that have them.
+struct GpuMorph {
+    GLuint texture = 0;
+    uint64_t revision = 0;
+    bool made = false;
+    int width = 0, first = 0, vertices = 0;
+    std::vector<int> normal_block;  // for each target the block of its normals, or -1
+    std::string why_not;
+};
+
+// Where a program takes the mix of morph targets, and whether its last draw mixed.
+struct MorphSlots {
+    GLint u_morph = -1, u_targets = -1, u_map = -1;
+    bool on = false;
+};
+
+// A program for a lit material and where its uniforms are.
+struct LitProgram {
+    GLuint id = 0;
+    uint64_t lights_serial = 0;  // the drawing whose lights it holds
+    GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
+    GLint u_params = -1, u_camera = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
+    GLint u_sampler[kMapSlots] = {-1, -1, -1, -1, -1}, u_uv[kMapSlots] = {-1, -1, -1, -1, -1};
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_instanced = -1, u_blend = -1;
+    uint64_t last_frame = 0;  // the drawing that last used it
+    GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
+    GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
+    GLint u_most = -1;
+    GLint u_dir_shadow = -1, u_spot_shadow = -1, u_shadow_matrix = -1, u_shadow_params = -1, u_receive = -1;
+    GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
+    MorphSlots morph;
+    GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
+};
+
+// The program that draws the line around a mesh: the plain program with the
+// vertices moved outwards on the screen.
+struct OutlineProgram {
+    GLuint id = 0;
+    GLint u_mvp = -1, u_normal_matrix = -1, u_mode = -1, u_color = -1, u_map = -1, u_has_map = -1, u_map_uv = -1;
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_instanced = -1, u_blend = -1;
+    GLint u_projection = -1, u_outline = -1;
+    MorphSlots morph;
+};
+
+// The picture of depths one casting light draws into.
+struct ShadowTarget {
+    GLuint framebuffer = 0, texture = 0;
+    int size = 0;
+};
+
+const int kLensLevels = 6;
+
+struct LensStep {
+    GLuint framebuffer = 0, texture = 0;
+    int width = 0, height = 0;
+};
+
+struct LensTarget {
+    LensStep scene, sharp, down[kLensLevels], up[kLensLevels];
+    GLuint depth = 0, vao = 0, blur = 0, smaller = 0, wider = 0, last = 0, fxaa = 0;
+    int width = 0, height = 0, levels = 0;
+    bool floats = false, ready = false;
+    // The picture after the last step in 8 bits, which FXAA reads.
+    LensStep shown;
+    // The picture with samples that "msaa" draws into, resolved into `scene`.
+    GLuint many = 0, many_color = 0, many_depth = 0;
+    int many_width = 0, many_height = 0, many_samples = 0;
+    bool many_floats = false;
+    // The drawn look: the last step with steps of colour, the step of dots,
+    // lines and grain, and the picture after FXAA that this step reads.
+    GLuint last_steps = 0, look = 0;
+    LensStep smoothed;
+};
+
+// The records of an emitter's particles: the burst first, then the stream,
+// the particle k of it in the slot k modulo stream_slots.
+struct GpuEmitter {
+    GLuint vao = 0, buffer = 0;
+    int64_t slots = 0, stream_slots = 0, first = 0, last = -1;
+    std::vector<double> made_for;
+};
+
+struct ParticleProgram {
+    GLuint id = 0;
+    GLint u_world = -1, u_view = -1, u_proj = -1, u_now = -1, u_gravity = -1, u_from = -1, u_to = -1, u_how = -1;
+    GLint u_move = -1, u_turn = -1;
+    GLint u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
+// One glyph of an atlas: its step, and where its picture is.
+struct LabelGlyph {
+    bool drawn = false;          // has a picture in the atlas
+    double advance = 0;          // in parts of the em
+    float box[4] = {0, 0, 0, 0};   // left, bottom, right, top in parts of the em
+    float cell[4] = {0, 0, 0, 0};  // the same corners in pixels of the atlas
+    std::string why_not;         // why a glyph with an outline has no picture
+};
+
+// The distance pictures of the glyphs of one font file at one resolution,
+// 1 byte for each pixel, row 0 at the bottom.
+struct GlyphAtlas {
+    GLuint texture = 0;
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+    int shelf_x = 0, shelf_y = 0, shelf_h = 0;
+    std::unordered_map<uint32_t, LabelGlyph> glyphs;
+    // Glyphs that found no room since the atlas was emptied, with their steps.
+    std::unordered_map<uint32_t, double> no_room;
+    uint64_t generation = 0, last_frame = 0, emptied_frame = 0;
+};
+
+// The letters of a label as one record for each: box and cell.
+struct GpuLabel {
+    GLuint vao = 0, buffer = 0;
+    std::string made_for;
+    uint64_t generation = 0;
+    GLsizei count = 0;
+    bool unfinished = false;  // letters wait for a later drawing
+    std::vector<std::string> warnings;
+};
+
+struct LabelProgram {
+    GLuint id = 0;
+    GLint u_model_view = -1, u_proj = -1, u_how = -1, u_atlas = -1, u_color = -1, u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
+// A font file that could not be read, and the drawing that tried it.
+struct FontFailure {
+    uint64_t frame = 0;
+    std::string why;
+};
+
+// What lives in one GL context. It is rebuilt when another context is current.
+struct Context {
+    SDL_GLContext owner = nullptr;
+    uint64_t generation = 0;
+    GLuint program = 0;
+    GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
+    GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
+    GLint u_instanced = -1, u_blend = -1;
+    std::unordered_map<uint32_t, LitProgram> lit;
+    std::unordered_map<int64_t, GpuGeometry> geometries;
+    std::unordered_map<std::string, GpuTexture> textures;
+    std::unordered_map<int, GLuint> samplers;
+    ShadowTarget shadow[kMostShadows];
+    LensTarget lens;
+    std::unordered_map<int64_t, GpuEmitter> emitters;
+    std::unordered_map<int64_t, GpuInstances> instances;
+    ParticleProgram particles;
+    std::unordered_map<std::string, GlyphAtlas> atlases;  // by font file and resolution
+    std::unordered_map<int64_t, GpuLabel> labels;
+    std::unordered_map<std::string, FontFailure> font_failures;
+    LabelProgram label_program;
+    std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
+    MorphSlots morph;
+    OutlineProgram outline;
+    GLuint checker = 0;
+    GLuint timer = 0;
+    bool timer_waits = false;
+};
+
+Context g_context;
+
+// The context SCENE.SNAPSHOT and SCENE.SHEET draw in while no GL.WINDOW is open.
+SDL_Window*   g_hidden_window  = nullptr;
+SDL_GLContext g_hidden_context = nullptr;
+bool          g_hidden_holds_video = false;
+
+#ifdef __EMSCRIPTEN__
+const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
+#else
+const char* kShaderHeader = "#version 330 core\n";
+#endif
+
+// The mix of morph targets, for every vertex shader that draws a mesh.
+// uMorph: the number of targets (0: nothing is mixed), the width of the map,
+// the texels before the first block, the vertices. uMorphTargets: for each
+// target its weight and the block of its normals, or -1.
+#define SCENE_MORPH_GLSL \
+    "uniform ivec4 uMorph;\n" \
+    "uniform vec2 uMorphTargets[64];\n" \
+    "uniform highp sampler2D uMorphMap;\n" \
+    "vec3 morphTexel(int at) {\n" \
+    "    return texelFetch(uMorphMap, ivec2(at % uMorph.y, at / uMorph.y), 0).xyz;\n" \
+    "}\n" \
+    "void sceneMorph(inout vec3 position, inout vec3 normal) {\n" \
+    "    if (uMorph.x == 0) return;\n" \
+    "    int vertex = int(morphTexel(gl_VertexID).x + 0.5);\n" \
+    "    for (int i = 0; i < uMorph.x; i++) {\n" \
+    "        vec2 target = uMorphTargets[i];\n" \
+    "        if (target.x == 0.0) continue;\n" \
+    "        position += target.x * morphTexel(uMorph.z + i * uMorph.w + vertex);\n" \
+    "        if (target.y >= 0.0) normal += target.x * morphTexel(uMorph.z + int(target.y + 0.5) * uMorph.w + vertex);\n" \
+    "    }\n" \
+    "}\n"
+
+// The corner of a triangle is taken from the vertex number, so the wireframe
+// needs triangles that are not indexed.
+const char* kVertexShader =
+    "layout(location = 0) in vec3 aPosition;\n"
+    "layout(location = 1) in vec3 aNormal;\n"
+    "layout(location = 2) in vec2 aUv;\n"
+    "uniform mat4 uMvp;\n"
+    "uniform mat3 uNormalMatrix;\n"
+    "uniform mat3 uWorldNormalMatrix;\n"
+    "uniform vec4 uDepthRow;\n"
+    "out float vDepth;\n"
+    "out vec3 vNormal;\n"
+    "out vec3 vWorldNormal;\n"
+    "out vec2 vUv;\n"
+    "out vec3 vCorner;\n"
+    "layout(location = 3) in vec4 aRow0;\n"
+    "layout(location = 4) in vec4 aRow1;\n"
+    "layout(location = 5) in vec4 aRow2;\n"
+    "layout(location = 6) in vec3 aTint;\n"
+    "layout(location = 7) in vec3 aColor;\n"
+    "uniform vec4 uInstanced;\n"
+    "out vec3 vTint;\n"
+    "#ifdef OUTLINE\n"
+    "layout(location = 15) in vec4 aOutline;\n"
+    "uniform mat4 uProjection;\n"
+    "uniform vec4 uOutline;\n"
+    "#endif\n"
+    SCENE_MORPH_GLSL
+    "void main() {\n"
+    "    vec3 basePlace = aPosition;\n"
+    "    vec3 baseNormal = aNormal;\n"
+    // morph mix
+    "    sceneMorph(basePlace, baseNormal);\n"
+    "    vec3 place = basePlace;\n"
+    "    vec3 normal = baseNormal;\n"
+    "    // object-space position final\n"
+    "    vTint = vec3(1.0);\n"
+    "    if (uInstanced.x > 0.5) {\n"
+    "        vec4 p = vec4(basePlace, 1.0);\n"
+    "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), baseNormal), dot(cross(aRow2.xyz, aRow0.xyz), baseNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), baseNormal));\n"
+    "        if (uInstanced.y > 0.5) vTint = aTint;\n"
+    "    }\n"
+    "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
+    "    vNormal = uNormalMatrix * normal;\n"
+    "    vWorldNormal = uWorldNormalMatrix * normal;\n"
+    "    vUv = aUv;\n"
+    "    vDepth = dot(uDepthRow, vec4(place, 1.0));\n"
+    "    int corner = gl_VertexID % 3;\n"
+    "    vCorner = vec3(corner == 0 ? 1.0 : 0.0, corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);\n"
+    "    gl_Position = uMvp * vec4(place, 1.0);\n"
+    // The line: the vertex goes along its smoothed normal as the screen shows
+    // it. A normal that lies across the view moves it by uOutline.x pixels
+    // times its weight and times the length the normal was given, one that
+    // points at the camera not at all. uOutline.yz is half the picture in
+    // pixels. The depth of the vertex stays. The line takes no tint.
+    "#ifdef OUTLINE\n"
+    "    vTint = vec3(1.0);\n"
+    "    float reach = length(aOutline.xyz);\n"
+    "    vec3 away = aOutline.xyz;\n"
+    "    if (uInstanced.x > 0.5)\n"
+    "        away = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aOutline.xyz), dot(cross(aRow2.xyz, aRow0.xyz), aOutline.xyz),\n"
+    "                    dot(cross(aRow0.xyz, aRow1.xyz), aOutline.xyz));\n"
+    "    away = uNormalMatrix * away;\n"
+    "    float turned = length(away);\n"
+    "    if (reach > 0.0 && turned > 0.0 && gl_Position.w > 0.0) {\n"
+    "        vec4 leans = uProjection * vec4(away * (reach / turned), 0.0);\n"
+    "        vec2 across = (leans.xy * gl_Position.w - gl_Position.xy * leans.w) * uOutline.yz /\n"
+    "                      (gl_Position.w * uProjection[1][1] * uOutline.z);\n"
+    "        float far = length(across);\n"
+    "        if (far > reach) across *= reach / far;\n"
+    "        gl_Position.xy += across * (uOutline.x * aOutline.w * gl_Position.w) / uOutline.yz;\n"
+    "    }\n"
+    "#endif\n"
+    "}\n";
+
+// uMode 0: one colour. 1: the view-space normal as a colour. 2: the uv checker.
+// 3: triangle edges only. 4: the same faint white for every surface.
+// 5: the world-space normal as a colour.
+const char* kFragmentShader =
+    "in vec3 vNormal;\n"
+    "in vec3 vWorldNormal;\n"
+    "in vec2 vUv;\n"
+    "in vec3 vCorner;\n"
+    "in vec3 vTint;\n"
+    "uniform float uBlend;\n"
+    "uniform int uMode;\n"
+    "uniform vec3 uColor;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform int uHasMap;\n"
+    "uniform vec4 uMapUv;\n"
+    "uniform vec4 uAlpha;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec3 uFogColor;\n"
+    "in float vDepth;\n"
+    "#if N_SHADOW > 0\n"
+    "#ifdef GL_ES\n"
+    "precision highp sampler2DShadow;\n"
+    "#endif\n"
+    "uniform sampler2DShadow uShadowMap0;\n"
+    "#if N_SHADOW > 1\n"
+    "uniform sampler2DShadow uShadowMap1;\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "uniform sampler2DShadow uShadowMap2;\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "uniform sampler2DShadow uShadowMap3;\n"
+    "#endif\n"
+    "uniform mat4 uShadowMatrix[N_SHADOW];\n"
+    "uniform vec3 uShadowParams[N_SHADOW];\n"
+    "uniform float uReceive;\n"
+    "#if N_DIR > 0\n"
+    "uniform float uDirShadow[N_DIR];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform float uSpotShadow[N_SPOT];\n"
+    "#endif\n"
+    "#endif\n"
+    "out vec4 fragColor;\n"
+    "#if N_SHADOW > 0\n"
+    "float shadowTap(int which, vec3 at) {\n"
+    "#if N_SHADOW > 1\n"
+    "    if (which == 1) return texture(uShadowMap1, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "    if (which == 2) return texture(uShadowMap2, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "    if (which == 3) return texture(uShadowMap3, at);\n"
+    "#endif\n"
+    "    return texture(uShadowMap0, at);\n"
+    "}\n"
+    "float arrives(float which) {\n"
+    "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
+    "    int i = int(which + 0.5);\n"
+    "    vec4 seen = uShadowMatrix[i] * vec4(vWorldPlace, 1.0);\n"
+    "    if (seen.w <= 0.0) return 1.0;\n"
+    "    vec3 at = seen.xyz / seen.w * 0.5 + 0.5;\n"
+    "    if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0 || at.z < 0.0 || at.z > 1.0) return 1.0;\n"
+    "    float nearer = uShadowParams[i].x;\n"
+    "    if (uShadowParams[i].z > 0.0) nearer *= uShadowParams[i].z / (seen.w * seen.w);\n"
+    "    at.z -= nearer;\n"
+    "    float wide = uShadowParams[i].y;\n"
+    "    if (wide <= 0.0) return shadowTap(i, at);\n"
+    "    float sum = 0.0;\n"
+    "    for (int x = -1; x <= 1; x++)\n"
+    "        for (int y = -1; y <= 1; y++) sum += shadowTap(i, at + vec3(float(x) * wide, float(y) * wide, 0.0));\n"
+    "    return sum / 9.0;\n"
+    "}\n"
+    "#endif\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    if (uMode == 1) {\n"
+    "        fragColor = vec4(normalize(vNormal) * 0.5 + 0.5, 1.0);\n"
+    "    } else if (uMode == 2) {\n"
+    "        vec2 field = floor(vUv * 8.0);\n"
+    "        float shade = mod(field.x + field.y, 2.0) < 0.5 ? 0.55 : 1.0;\n"
+    "        fragColor = vec4(vec3(0.15 + 0.85 * vUv.x, 0.15 + 0.85 * vUv.y, 0.25) * shade, 1.0);\n"
+    "    } else if (uMode == 3) {\n"
+    "        vec3 across = vCorner / max(fwidth(vCorner), vec3(1e-6));\n"
+    "        if (min(across.x, min(across.y, across.z)) > 1.0) discard;\n"
+    "        fragColor = vec4(1.0);\n"
+    "    } else if (uMode == 4) {\n"
+    "        fragColor = vec4(vec3(0.125), 1.0);\n"
+    "    } else if (uMode == 5) {\n"
+    "        fragColor = vec4(normalize(vWorldNormal) * 0.5 + 0.5, 1.0);\n"
+    "    } else {\n"
+    "        vec3 base = uColor * vTint;\n"
+    "        float alpha = uAlpha.x;\n"
+    "        float cover = uAlpha.w;\n"
+    "        if (uHasMap == 1) {\n"
+    "            vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "            base *= texel.rgb;\n"
+    "            cover *= texel.a;\n"
+    "            alpha *= mix(1.0, texel.a, uAlpha.y);\n"
+    "        }\n"
+    // The line takes the alpha of the map for the test and none of its colour.
+    "#ifdef OUTLINE\n"
+    "        base = uColor;\n"
+    "#endif\n"
+    "        if (cover < uAlpha.z) discard;\n"
+    "        float fogged = fogShare(vDepth);\n"
+    "        if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), base, alpha), vec3(1.0), fogged), 1.0);\n"
+    "        else if (uBlend > 0.5) fragColor = vec4(base * (1.0 - fogged), alpha);\n"
+    "        else fragColor = vec4(mix(base, uFogColor, fogged), alpha);\n"
+    "    }\n"
+    "}\n";
+
+[[noreturn]] void fail(const char* fn, const std::string& what) {
+    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what);
+}
+
+void load_functions(const char* fn) {
+    #define LOAD(name) \
+        gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name); \
+        if (!gl.name) fail(fn, "the GL context lacks gl" #name);
+    LOAD(CreateShader) LOAD(ShaderSource) LOAD(CompileShader) LOAD(GetShaderiv)
+    LOAD(GetShaderInfoLog) LOAD(DeleteShader) LOAD(DeleteProgram) LOAD(CreateProgram) LOAD(AttachShader)
+    LOAD(LinkProgram) LOAD(GetProgramiv) LOAD(GetProgramInfoLog) LOAD(UseProgram)
+    LOAD(GenBuffers) LOAD(DeleteBuffers) LOAD(BindBuffer) LOAD(BufferData)
+    LOAD(GenVertexArrays) LOAD(DeleteVertexArrays) LOAD(BindVertexArray)
+    LOAD(VertexAttribPointer) LOAD(EnableVertexAttribArray) LOAD(GetUniformLocation)
+    LOAD(Uniform1i) LOAD(Uniform3f) LOAD(UniformMatrix3fv) LOAD(UniformMatrix4fv)
+    LOAD(Uniform4f) LOAD(Uniform2fv) LOAD(Uniform3fv) LOAD(GenerateMipmap)
+    LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
+    LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
+    LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
+    LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
+    LOAD(Uniform1fv) LOAD(Uniform1f) LOAD(FramebufferTexture2D)
+    LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced) LOAD(DisableVertexAttribArray)
+    LOAD(Uniform4i)
+    #undef LOAD
+    #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
+    LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
+    LOAD_IF_THERE(RenderbufferStorageMultisample) LOAD_IF_THERE(BlitFramebuffer)
+    #undef LOAD_IF_THERE
+}
+
+// The compiler's log, followed by the source line its first message points
+// at. Drivers write the place as 0(12) or as 0:12.
+std::string log_with_line(const std::string& log, const std::string& source) {
+    size_t at = std::string::npos;
+    for (const char* mark : {"0(", "0:"}) {
+        size_t found = log.find(mark);
+        if (found != std::string::npos && found + 2 < log.size() &&
+            log[found + 2] >= '0' && log[found + 2] <= '9' && found < at)
+            at = found;
+    }
+    if (at == std::string::npos) return log;
+    long wanted = 0;
+    for (size_t i = at + 2; i < log.size() && log[i] >= '0' && log[i] <= '9' && wanted < 100000; i++)
+        wanted = wanted * 10 + (log[i] - '0');
+    size_t start = 0;
+    for (long line = 1; line < wanted; line++) {
+        start = source.find('\n', start);
+        if (start == std::string::npos) return log;
+        start++;
+    }
+    size_t end = source.find('\n', start);
+    if (end == std::string::npos) end = source.size();
+    return log + "\n  line " + std::to_string(wanted) + ": " + source.substr(start, end - start);
+}
+
+GLuint compile_shader(GLenum type, const char* body, const char* fn) {
+    GLuint shader = gl.CreateShader(type);
+    const std::string source = std::string(kShaderHeader) + body;
+    const ShaderChar* parts[1] = {source.c_str()};
+    gl.ShaderSource(shader, 1, parts, nullptr);
+    gl.CompileShader(shader);
+    GLint ok = 0;
+    gl.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        GLint len = 0;
+        gl.GetShaderiv(shader, GL_INFO_LOG_LENGTH, &len);
+        std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
+        gl.GetShaderInfoLog(shader, len, nullptr, log.data());
+        gl.DeleteShader(shader);
+        fail(fn, "shader compile failed: " + log_with_line(log.data(), source));
+    }
+    return shader;
+}
+
+GLuint link_program(const std::string& vertex, const std::string& fragment, const char* fn) {
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex.c_str(), fn);
+    GLuint fs = 0;
+    try {
+        fs = compile_shader(GL_FRAGMENT_SHADER, fragment.c_str(), fn);
+    } catch (...) {
+        gl.DeleteShader(vs);
+        throw;
+    }
+    GLuint program = gl.CreateProgram();
+    gl.AttachShader(program, vs);
+    gl.AttachShader(program, fs);
+    gl.LinkProgram(program);
+    gl.DeleteShader(vs);
+    gl.DeleteShader(fs);
+    GLint ok = 0;
+    gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        GLint len = 0;
+        gl.GetProgramiv(program, GL_INFO_LOG_LENGTH, &len);
+        std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
+        gl.GetProgramInfoLog(program, len, nullptr, log.data());
+        gl.DeleteProgram(program);
+        fail(fn, std::string("shader link failed: ") + log.data());
+    }
+    return program;
+}
+
+void build_program(const char* fn) {
+    GLuint program = link_program(kVertexShader, kFragmentShader, fn);
+    g_context.program = program;
+    g_context.u_mvp = gl.GetUniformLocation(program, "uMvp");
+    g_context.u_normal_matrix = gl.GetUniformLocation(program, "uNormalMatrix");
+    g_context.u_world_normal_matrix = gl.GetUniformLocation(program, "uWorldNormalMatrix");
+    g_context.u_mode = gl.GetUniformLocation(program, "uMode");
+    g_context.u_color = gl.GetUniformLocation(program, "uColor");
+    g_context.u_map = gl.GetUniformLocation(program, "uMap");
+    g_context.u_has_map = gl.GetUniformLocation(program, "uHasMap");
+    g_context.u_map_uv = gl.GetUniformLocation(program, "uMapUv");
+    g_context.u_alpha = gl.GetUniformLocation(program, "uAlpha");
+    g_context.u_fog = gl.GetUniformLocation(program, "uFog");
+    g_context.u_fog_color = gl.GetUniformLocation(program, "uFogColor");
+    g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
+    g_context.u_instanced = gl.GetUniformLocation(program, "uInstanced");
+    g_context.u_blend = gl.GetUniformLocation(program, "uBlend");
+    g_context.morph.u_morph = gl.GetUniformLocation(program, "uMorph");
+    g_context.morph.u_targets = gl.GetUniformLocation(program, "uMorphTargets");
+    g_context.morph.u_map = gl.GetUniformLocation(program, "uMorphMap");
+}
+
+bool g_keep_video = false;
+
+void drop_hidden_context() {
+    bool video = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+    if (!video) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
+    if (g_context.owner == g_hidden_context) g_context = Context();
+    if (g_hidden_context) SDL_GL_DestroyContext(g_hidden_context);
+    if (g_hidden_window) SDL_DestroyWindow(g_hidden_window);
+    g_hidden_context = nullptr;
+    g_hidden_window = nullptr;
+    if (video && g_hidden_holds_video && !g_keep_video) SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+    g_hidden_holds_video = false;
+}
+
+void use_hidden_context(const char* fn) {
+    // SDL video was shut down under the hidden window: it is gone with it.
+    if (g_hidden_context && !SDL_WasInit(SDL_INIT_VIDEO)) {
+        if (g_context.owner == g_hidden_context) g_context = Context();
+        g_hidden_context = nullptr;
+        g_hidden_window = nullptr;
+        g_hidden_holds_video = false;
+    }
+    if (g_hidden_context) {
+        if (!SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context))
+            fail(fn, std::string("no GL context: ") + SDL_GetError());
+        return;
+    }
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
+        fail(fn, std::string("no GL context: ") + SDL_GetError());
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    g_hidden_holds_video = true;
+    g_hidden_window = SDL_CreateWindow("", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    if (g_hidden_window) g_hidden_context = SDL_GL_CreateContext(g_hidden_window);
+    if (!g_hidden_context) {
+        std::string why = SDL_GetError();
+        drop_hidden_context();
+        fail(fn, "no GL context: " + why);
+    }
+    SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context);
+    g_context = Context();
+    static bool at_exit_set = false;
+    if (!at_exit_set) { std::atexit(drop_hidden_context); at_exit_set = true; }
+}
+
+// Makes g_context describe the context that is current. The ids of a context
+// that is gone are dropped, not deleted. A GL.WINDOW replaces the hidden context.
+void sync_context(const char* fn) {
+    SDL_GLContext current = SDL_GL_GetCurrentContext();
+    if (g_hidden_context && current != g_hidden_context) {
+        SDL_Window* window = SDL_GL_GetCurrentWindow();
+        // The window that took over lives on the video the hidden one started.
+        g_keep_video = true;
+        drop_hidden_context();
+        g_keep_video = false;
+        SDL_GL_MakeCurrent(window, current);
+    }
+    uint64_t generation = gl_context_generation();
+    bool same = g_context.owner == current && g_context.program != 0 &&
+                (current == g_hidden_context || g_context.generation == generation);
+    if (same) return;
+    g_context = Context();
+    g_context.owner = current;
+    g_context.generation = generation;
+    load_functions(fn);
+    build_program(fn);
+}
+
+const int kVertexFloats = 8;
+
+// The triangles laid out corner by corner, three vertices for each: the
+// wireframe view tells the corners of a triangle apart by gl_VertexID.
+std::vector<float> corner_data(const Shape& shape) {
+    std::vector<float> out;
+    const bool colored = shape.colors.size() == shape.positions.size() && !shape.colors.empty();
+    out.reserve(shape.indices.size() * (kVertexFloats + (colored ? 3 : 0)));
+    for (uint32_t i : shape.indices) {
+        for (int axis = 0; axis < 3; axis++) out.push_back((float)shape.positions[i * 3 + axis]);
+        out.insert(out.end(), &shape.normals[i * 3], &shape.normals[i * 3] + 3);
+        out.insert(out.end(), &shape.uvs[i * 2], &shape.uvs[i * 2] + 2);
+        if (colored) out.insert(out.end(), &shape.colors[i * 3], &shape.colors[i * 3] + 3);
+    }
+    return out;
+}
+
+void delete_geometry(GpuGeometry& g) {
+    if (g.outline_vbo) gl.DeleteBuffers(1, &g.outline_vbo);
+    if (g.vbo) gl.DeleteBuffers(1, &g.vbo);
+    if (g.vao) gl.DeleteVertexArrays(1, &g.vao);
+    g = GpuGeometry();
+}
+
+GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
+    GpuGeometry& g = g_context.geometries[handle];
+    if (g.vao != 0 && g.revision == geometry.revision) return g;
+    delete_geometry(g);
+    const Shape& shape = shape_of(geometry);
+    std::vector<float> data = corner_data(shape);
+    g.colored = shape.colors.size() == shape.positions.size() && !shape.colors.empty();
+    const int floats = kVertexFloats + (g.colored ? 3 : 0);
+    gl.GenVertexArrays(1, &g.vao);
+    gl.BindVertexArray(g.vao);
+    gl.GenBuffers(1, &g.vbo);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.vbo);
+    gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
+    const GLsizei stride = floats * sizeof(float);
+    gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void*)0);
+    gl.EnableVertexAttribArray(0);
+    gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(3 * sizeof(float)));
+    gl.EnableVertexAttribArray(1);
+    gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
+    gl.EnableVertexAttribArray(2);
+    if (g.colored) {
+        gl.VertexAttribPointer(7, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(8 * sizeof(float)));
+        gl.EnableVertexAttribArray(7);
+    }
+    g.vertex_count = (GLsizei)(data.size() / floats);
+    g.revision = geometry.revision;
+    return g;
+}
+
+void drop_freed_geometries() {
+    for (auto it = g_context.morphs.begin(); it != g_context.morphs.end();) {
+        const Object* o = find(it->first);
+        if (o && !o->morphs.empty()) { ++it; continue; }
+        if (it->second.texture) glDeleteTextures(1, &it->second.texture);
+        it = g_context.morphs.erase(it);
+    }
+    for (auto it = g_context.geometries.begin(); it != g_context.geometries.end();) {
+        const Object* o = find(it->first);
+        if (o && is_geometry(o->kind)) { ++it; continue; }
+        delete_geometry(it->second);
+        it = g_context.geometries.erase(it);
+    }
+    for (auto it = g_context.instances.begin(); it != g_context.instances.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Mesh && !o->instances.empty()) { ++it; continue; }
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.instances.erase(it);
+    }
+    for (auto it = g_context.emitters.begin(); it != g_context.emitters.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Emitter) { ++it; continue; }
+        gl.DeleteVertexArrays(1, &it->second.vao);
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.emitters.erase(it);
+    }
+    for (auto it = g_context.labels.begin(); it != g_context.labels.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Label) { ++it; continue; }
+        gl.DeleteVertexArrays(1, &it->second.vao);
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.labels.erase(it);
+    }
+}
+
+Stats g_stats;
+uint64_t g_frame = 0;
+// The builtin a drawing runs for, for the errors raised while it draws.
+const char* g_drawing_fn = "SCENE";
+const size_t kMostWarnings = 32;
+
+// The same warning is kept once per drawing.
+void warn(const std::string& text) {
+    for (const std::string& kept : g_stats.warnings)
+        if (kept == text) return;
+    g_stats.warning_count++;
+    if (g_stats.warnings.size() < kMostWarnings) g_stats.warnings.push_back(text);
+}
+
+// Fills the bound texture from rows without padding and leaves the unpack
+// alignment as the program had it.
+void upload_rgba(int w, int h, const unsigned char* texels) {
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+}
+
+// 8 x 8 fields of magenta and black, what a picture that is missing looks like.
+GLuint checker_texture() {
+    if (g_context.checker) return g_context.checker;
+    unsigned char texels[8 * 8 * 4];
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            unsigned char* t = texels + (y * 8 + x) * 4;
+            bool lit = (x + y) % 2 == 0;
+            t[0] = lit ? 255 : 0; t[1] = 0; t[2] = lit ? 255 : 0; t[3] = 255;
+        }
+    glGenTextures(1, &g_context.checker);
+    glBindTexture(GL_TEXTURE_2D, g_context.checker);
+    upload_rgba(8, 8, texels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    return g_context.checker;
+}
+
+// The most pixels along one side and in all that a picture file may have.
+const int64_t kMostSide = 16384;
+const int64_t kMostPixels = 8192LL * 8192LL;
+
+// Reads the size a PNG or JPG file states in its header. false for any other
+// file.
+bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
+    unsigned char head[24];
+    if (SDL_ReadIO(io, head, 2) != 2) return false;
+    if (head[0] == 0x89 && head[1] == 'P') {
+        static const unsigned char rest[6] = {'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        if (SDL_ReadIO(io, head + 2, 22) != 22) return false;
+        if (std::memcmp(head + 2, rest, 6) != 0 || std::memcmp(head + 12, "IHDR", 4) != 0) return false;
+        w = ((int64_t)head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+        h = ((int64_t)head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+        return true;
+    }
+    if (head[0] != 0xFF || head[1] != 0xD8) return false;
+    for (int segment = 0; segment < 4096; segment++) {
+        unsigned char mark[2];
+        if (SDL_ReadIO(io, mark, 2) != 2 || mark[0] != 0xFF) return false;
+        while (mark[1] == 0xFF)
+            if (SDL_ReadIO(io, mark + 1, 1) != 1) return false;
+        const unsigned char m = mark[1];
+        if (m == 0xD9 || m == 0xDA) return false;
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) continue;
+        unsigned char len[2];
+        if (SDL_ReadIO(io, len, 2) != 2) return false;
+        const int length = (len[0] << 8) | len[1];
+        if (length < 2) return false;
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            unsigned char frame[5];
+            if (length < 7 || SDL_ReadIO(io, frame, 5) != 5) return false;
+            h = (frame[1] << 8) | frame[2];
+            w = (frame[3] << 8) | frame[4];
+            return true;
+        }
+        if (SDL_SeekIO(io, length - 2, SDL_IO_SEEK_CUR) < 0) return false;
+    }
+    return false;
+}
+
+// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
+// size is read from the header and checked before the picture is decoded.
+SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) { why = SDL_GetError(); return nullptr; }
+    int64_t w = 0, h = 0;
+    if (!header_size(io, w, h)) {
+        SDL_CloseIO(io);
+        why = "it is not a PNG or JPG picture";
+        return nullptr;
+    }
+    if (w < 1 || h < 1 || w > kMostSide || h > kMostSide || w * h > kMostPixels) {
+        SDL_CloseIO(io);
+        why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", a picture has up to " +
+              std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
+        return nullptr;
+    }
+    if (has_room && !has_room(w * h * 4)) {
+        SDL_CloseIO(io);
+        why.clear();
+        return nullptr;
+    }
+    if (SDL_SeekIO(io, 0, SDL_IO_SEEK_SET) < 0) {
+        SDL_CloseIO(io);
+        why = SDL_GetError();
+        return nullptr;
+    }
+    SDL_Surface* loaded = IMG_Load_IO(io, true);
+    if (!loaded) { why = SDL_GetError(); return nullptr; }
+    if (loaded->format == SDL_PIXELFORMAT_RGBA32) return loaded;
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba) why = SDL_GetError();
+    return rgba;
+}
+
+int64_t g_texture_limit = 1073741824;
+bool g_no_room = false;
+
+// Makes room for a picture of `bytes`: lets go of pictures this drawing has
+// not used, the longest unused first. FALSE when that is not enough.
+bool room_for_picture(int64_t bytes) {
+    int64_t held = 0;
+    for (const auto& entry : g_context.textures) held += entry.second.bytes;
+    while (held + bytes > g_texture_limit) {
+        auto oldest = g_context.textures.end();
+        for (auto it = g_context.textures.begin(); it != g_context.textures.end(); ++it)
+            if (it->second.id && it->second.last_frame != g_frame &&
+                (oldest == g_context.textures.end() || it->second.last_frame < oldest->second.last_frame))
+                oldest = it;
+        if (oldest == g_context.textures.end()) {
+            g_no_room = true;
+            return false;
+        }
+        held -= oldest->second.bytes;
+        glDeleteTextures(1, &oldest->second.id);
+        g_context.textures.erase(oldest);
+    }
+    return true;
+}
+
+// Loads the file once per context. The first row of the texture is the
+// bottom row of the picture, so v grows upwards.
+GpuTexture& gpu_texture(const Lookup& look) {
+    const std::string& path = look.file;
+    auto found = g_context.textures.find(path);
+    if (found != g_context.textures.end()) {
+        if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
+        g_context.textures.erase(found);
+    }
+    // The reference is taken after room_for_picture, which erases entries.
+    std::string why;
+    g_no_room = false;
+    SDL_Surface* rgba = load_picture(path, why, room_for_picture);
+    GpuTexture& t = g_context.textures[path];
+    t.last_frame = g_frame;
+    if (!rgba) {
+        t.no_room = g_no_room;
+        t.why_not = t.no_room ? "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                                " bytes of SCENE.LIMIT(\"texture_bytes\")"
+                              : why;
+        return t;
+    }
+    GLint limit = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    const int w = rgba->w, h = rgba->h;
+    if (w < 1 || h < 1 || w > limit || h > limit) {
+        SDL_DestroySurface(rgba);
+        t.why_not = "the picture is " + std::to_string(w) + " x " + std::to_string(h) +
+                    ", this GL context takes up to " + std::to_string(limit);
+        return t;
+    }
+    std::vector<unsigned char> texels;
+    try {
+        texels.resize((size_t)w * (size_t)h * 4u);
+    } catch (...) {
+        SDL_DestroySurface(rgba);
+        t.why_not = "not enough memory for " + std::to_string(w) + " x " + std::to_string(h) + " pixels";
+        return t;
+    }
+    for (int y = 0; y < h; y++)
+        std::memcpy(texels.data() + (size_t)(h - 1 - y) * (size_t)w * 4u,
+                    (const unsigned char*)rgba->pixels + (size_t)y * (size_t)rgba->pitch, (size_t)w * 4u);
+    SDL_DestroySurface(rgba);
+
+    glGenTextures(1, &t.id);
+    glBindTexture(GL_TEXTURE_2D, t.id);
+    upload_rgba(w, h, texels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    t.bytes = (int64_t)w * (int64_t)h * 4;
+    return t;
+}
+
+// The sampler for one way of laying a picture on; it makes the mipmaps of
+// the bound texture when this is the first use that asks for them.
+GLuint sampler_of(const Lookup& look, GpuTexture& t) {
+    const bool mips = look.mipmaps && gl.GenerateMipmap != nullptr;
+    if (mips && !t.mips) {
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        t.mips = true;
+    }
+    const int key = look.wraps * 100 + look.wrapt * 10 + (look.nearest ? 2 : 0) + (mips ? 1 : 0);
+    GLuint& sampler = g_context.samplers[key];
+    if (sampler) return sampler;
+    static const GLint wraps[3] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
+    gl.GenSamplers(1, &sampler);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER,
+                         look.nearest ? (mips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST)
+                                      : (mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
+    gl.SamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, look.nearest ? GL_NEAREST : GL_LINEAR);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_S, wraps[look.wraps]);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_T, wraps[look.wrapt]);
+    return sampler;
+}
+
+// Keeps the textures of this drawing and, past 64 files, lets go of the rest.
+void close_textures() {
+    const size_t kKept = 64;
+    g_stats.texture_bytes = 0;
+    for (auto it = g_context.textures.begin(); it != g_context.textures.end();) {
+        if (g_context.textures.size() > kKept && it->second.last_frame != g_frame) {
+            if (it->second.id) glDeleteTextures(1, &it->second.id);
+            it = g_context.textures.erase(it);
+            continue;
+        }
+        g_stats.texture_bytes += it->second.bytes;
+        ++it;
+    }
+    const size_t kKeptAtlases = 16;
+    for (auto it = g_context.atlases.begin(); it != g_context.atlases.end();) {
+        if (g_context.atlases.size() > kKeptAtlases && it->second.last_frame != g_frame) {
+            if (it->second.texture) glDeleteTextures(1, &it->second.texture);
+            it = g_context.atlases.erase(it);
+            continue;
+        }
+        g_stats.texture_bytes += (int64_t)it->second.width * it->second.height;
+        ++it;
+    }
+}
+
+// One drawing, from the first clear to the last mesh: it resets the stats,
+// times the drawing and closes the books when it goes.
+// Lets go of the lit programs the drawing did not use, once there are many.
+void close_programs() {
+    const size_t kKept = 64;
+    for (auto it = g_context.lit.begin(); it != g_context.lit.end();) {
+        if (g_context.lit.size() > kKept && it->second.last_frame != g_frame) {
+            if (it->second.id) gl.DeleteProgram(it->second.id);
+            it = g_context.lit.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
+// Tells which share of the time since it was made this thread has worked.
+// The rest it waited: for the graphics card, or for the screen where the
+// driver holds a call back until the picture before is shown. 1 where the
+// system does not tell the two apart.
+struct WorkClock {
+#if defined(_WIN32) && (defined(_M_X64) || defined(_M_IX86))
+    // Both counts are in cycles of the processor's time stamp counter.
+    ULONG64 worked = 0;
+    unsigned __int64 stamp = 0;
+    bool known = false;
+    WorkClock() {
+        known = QueryThreadCycleTime(GetCurrentThread(), &worked) != 0;
+        stamp = __rdtsc();
+    }
+    double share() const {
+        ULONG64 now = 0;
+        if (!known || !QueryThreadCycleTime(GetCurrentThread(), &now)) return 1.0;
+        const unsigned __int64 passed = __rdtsc() - stamp;
+        if (passed == 0 || now < worked) return 1.0;
+        return std::min(1.0, (double)(now - worked) / (double)passed);
+    }
+#elif defined(CLOCK_THREAD_CPUTIME_ID) && !defined(__EMSCRIPTEN__)
+    timespec worked = {0, 0}, stamp = {0, 0};
+    bool known = false;
+    WorkClock() {
+        known = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &worked) == 0 && clock_gettime(CLOCK_MONOTONIC, &stamp) == 0;
+    }
+    double share() const {
+        timespec now, wall;
+        if (!known || clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0 || clock_gettime(CLOCK_MONOTONIC, &wall) != 0)
+            return 1.0;
+        const double did = (double)(now.tv_sec - worked.tv_sec) + (double)(now.tv_nsec - worked.tv_nsec) / 1e9;
+        const double passed = (double)(wall.tv_sec - stamp.tv_sec) + (double)(wall.tv_nsec - stamp.tv_nsec) / 1e9;
+        if (!(passed > 0) || did < 0) return 1.0;
+        return std::min(1.0, did / passed);
+    }
+#else
+    double share() const { return 1.0; }
+#endif
+};
+
+struct Drawing {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    WorkClock work;
+    bool timed = false;
+
+    explicit Drawing(const char* fn) {
+        g_drawing_fn = fn;
+        g_stats = Stats();
+        g_frame++;
+#ifndef __EMSCRIPTEN__
+        if (gl.GenQueries && gl.BeginQuery && gl.EndQuery && gl.GetQueryObjectui64v) {
+            if (!g_context.timer) gl.GenQueries(1, &g_context.timer);
+            if (g_context.timer) {
+                gl.BeginQuery(GL_TIME_ELAPSED, g_context.timer);
+                timed = true;
+            }
+        }
+#endif
+        g_context.timer_waits = false;
+    }
+    ~Drawing() {
+        if (timed) {
+            gl.EndQuery(GL_TIME_ELAPSED);
+            g_context.timer_waits = true;
+        }
+        close_textures();
+        close_programs();
+        g_stats.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() * work.share();
+    }
+    Drawing(const Drawing&) = delete;
+    Drawing& operator=(const Drawing&) = delete;
+};
+
+double current_aspect() {
+    if (!gl_is_active()) return 0;
+    SDL_Window* window = SDL_GL_GetCurrentWindow();
+    int w = 0, h = 0;
+    if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return 0;
+    return (double)w / (double)h;
+}
+
+// The window's size in the coordinates its mouse events carry.
+bool current_size(double& width, double& height) {
+    if (!gl_is_active()) return false;
+    SDL_Window* window = SDL_GL_GetCurrentWindow();
+    int w = 0, h = 0;
+    if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
+    width = w;
+    height = h;
+    return true;
+}
+
+// ── lit materials ────────────────────────────────────────────────────
+
+const int kMostDirectional = 8, kMostPoint = 8, kMostSpot = 8, kMostHemisphere = 4;
+
+// The lights of one drawing, in the world, colours times intensity.
+struct Lights {
+    GLfloat ambient[3] = {0, 0, 0};
+    std::vector<GLfloat> hemi_sky, hemi_ground;
+    std::vector<GLfloat> dir_to_light, dir_color;
+    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay
+    std::vector<GLfloat> spot_place, spot_along, spot_color, spot_range, spot_cone;    // cone: cos outer, cos inner
+    std::vector<GLfloat> dir_shadow, spot_shadow;  // the depth picture of each light, -1 for none
+    uint64_t serial = 0;
+};
+
+// What a casting light asked for in this drawing.
+struct ShadowAsk {
+    double eye[3], to_light[3];
+    bool spot = false;
+    double angle = 60, far_plane = 50, box = 10, bias = 0.002, soft = 1;
+    int size = 1024;
+};
+
+// The depth pictures of one drawing: world to the light's view, and bias,
+// the soft edge in parts of the picture, and a spare.
+struct Shadows {
+    int count = 0;
+    GLfloat matrix[kMostShadows * 16];
+    GLfloat params[kMostShadows * 3];
+    uint64_t frame = 0;
+    int64_t top = 0;
+};
+
+std::vector<ShadowAsk> g_asks;
+Shadows g_shadows;
+bool g_shadows_wanted = true;
+
+Lights g_lights;
+uint64_t g_light_serial = 0;
+// The camera's place in the world and 1, or the direction towards an
+// orthographic camera and 0.
+GLfloat g_camera[4] = {0, 0, 0, 1};
+GLuint g_program_in_use = 0;
+GLfloat g_most = 1.0f;
+// The opacity below which a see-through surface is left out; 0 draws all of it.
+GLfloat g_cut = 0.0f;
+// The lens asks for the depths of see-through meshes.
+bool g_glassy_depths = false;
+// SCENE.PRELOAD draws what is hidden and what lies outside the picture as
+// well; with g_preload_lights the hidden lights shine too.
+bool g_preload = false, g_preload_lights = false;
+// A label of this drawing still waits for letters.
+bool g_labels_wait = false;
+
+void use_program(GLuint program) {
+    if (program == g_program_in_use) return;
+    gl.UseProgram(program);
+    g_program_in_use = program;
+}
+
+const char* kLitVertexShader =
+    "layout(location = 0) in vec3 aPosition;\n"
+    "layout(location = 1) in vec3 aNormal;\n"
+    "layout(location = 2) in vec2 aUv;\n"
+    "uniform mat4 uMvp;\n"
+    "uniform mat4 uWorld;\n"
+    "uniform mat3 uWorldNormalMatrix;\n"
+    "out vec3 vWorldNormal;\n"
+    "uniform vec4 uDepthRow;\n"
+    "out float vDepth;\n"
+    "out vec3 vWorldPlace;\n"
+    "out vec2 vUv;\n"
+    "layout(location = 3) in vec4 aRow0;\n"
+    "layout(location = 4) in vec4 aRow1;\n"
+    "layout(location = 5) in vec4 aRow2;\n"
+    "layout(location = 6) in vec3 aTint;\n"
+    "layout(location = 7) in vec3 aColor;\n"
+    "uniform vec4 uInstanced;\n"
+    "out vec3 vTint;\n"
+    SCENE_MORPH_GLSL
+    "void main() {\n"
+    "    vec3 basePlace = aPosition;\n"
+    "    vec3 baseNormal = aNormal;\n"
+    // morph mix
+    "    sceneMorph(basePlace, baseNormal);\n"
+    "    vec3 place = basePlace;\n"
+    "    vec3 normal = baseNormal;\n"
+    "    // object-space position final\n"
+    "    vTint = vec3(1.0);\n"
+    "    if (uInstanced.x > 0.5) {\n"
+    "        vec4 p = vec4(basePlace, 1.0);\n"
+    "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), baseNormal), dot(cross(aRow2.xyz, aRow0.xyz), baseNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), baseNormal));\n"
+    "        if (uInstanced.y > 0.5) vTint = aTint;\n"
+    "    }\n"
+    "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
+    "    vWorldNormal = uWorldNormalMatrix * normal;\n"
+    "    vWorldPlace = (uWorld * vec4(place, 1.0)).xyz;\n"
+    "    vDepth = dot(uDepthRow, vec4(place, 1.0));\n"
+    "    vUv = aUv;\n"
+    "    gl_Position = uMvp * vec4(place, 1.0);\n"
+    "}\n";
+
+// MATERIAL 4: light in tones. uToon: the number of tones, the softness of
+// their borders, the strength of the rim, the strength of the highlight.
+// uToonSpot: the colour of the highlight and the cosine it starts at.
+// uToonUp: the y axis of the mesh in the world, and 1 for a highlight that is
+// a band around it. A light counts with its tone for the colour in light and
+// with the rest for the colour in shade. FLIPS 1 turns the normal of a face
+// that is seen from behind.
+// MATERIAL 1: matt. 2: matt with a Blinn-Phong highlight. 3: metal and
+// roughness (GGX). uParams: shininess, metalness, roughness. The light
+// colours stand for what a matt white surface shows when it faces the light,
+// so the mirrored part carries the factor pi that the matt part leaves out.
+const char* kLitFragmentShader =
+    "in vec3 vWorldNormal;\n"
+    "in vec3 vWorldPlace;\n"
+    "in vec2 vUv;\n"
+    "in vec3 vTint;\n"
+    "uniform float uBlend;\n"
+    "uniform vec3 uColor;\n"
+    "uniform vec3 uEmissive;\n"
+    "uniform float uMost;\n"
+    "uniform vec3 uSpecular;\n"
+    "uniform vec3 uParams;\n"
+    "uniform vec4 uCamera;\n"
+    "uniform vec3 uAmbient;\n"
+    "uniform vec4 uMapUv;\n"
+    "uniform vec4 uAlpha;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec3 uFogColor;\n"
+    "in float vDepth;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "uniform sampler2D uEmissiveMap;\n"
+    "uniform vec4 uEmissiveUv;\n"
+    "#endif\n"
+    "#if HAS_NORMAL_MAP\n"
+    "uniform sampler2D uNormalMap;\n"
+    "uniform vec4 uNormalUv;\n"
+    "uniform vec4 uNormalScale;\n"
+    "#endif\n"
+    "#if HAS_ROUGH_MAP\n"
+    "uniform sampler2D uRoughMap;\n"
+    "uniform vec4 uRoughUv;\n"
+    "#endif\n"
+    "#if HAS_METAL_MAP\n"
+    "uniform sampler2D uMetalMap;\n"
+    "uniform vec4 uMetalUv;\n"
+    "#endif\n"
+    "#if HAS_MAP\n"
+    "uniform sampler2D uMap;\n"
+    "#endif\n"
+    "#if N_HEMI > 0\n"
+    "uniform vec3 uHemiSky[N_HEMI];\n"
+    "uniform vec3 uHemiGround[N_HEMI];\n"
+    "#endif\n"
+    "#if N_DIR > 0\n"
+    "uniform vec3 uDirToLight[N_DIR];\n"
+    "uniform vec3 uDirColor[N_DIR];\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "uniform vec3 uPointPlace[N_POINT];\n"
+    "uniform vec3 uPointColor[N_POINT];\n"
+    "uniform vec2 uPointRange[N_POINT];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform vec3 uSpotPlace[N_SPOT];\n"
+    "uniform vec3 uSpotAlong[N_SPOT];\n"
+    "uniform vec3 uSpotColor[N_SPOT];\n"
+    "uniform vec2 uSpotRange[N_SPOT];\n"
+    "uniform vec2 uSpotCone[N_SPOT];\n"
+    "#endif\n"
+    "#if N_SHADOW > 0\n"
+    "#ifdef GL_ES\n"
+    "precision highp sampler2DShadow;\n"
+    "#endif\n"
+    "uniform sampler2DShadow uShadowMap0;\n"
+    "#if N_SHADOW > 1\n"
+    "uniform sampler2DShadow uShadowMap1;\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "uniform sampler2DShadow uShadowMap2;\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "uniform sampler2DShadow uShadowMap3;\n"
+    "#endif\n"
+    "uniform mat4 uShadowMatrix[N_SHADOW];\n"
+    "uniform vec3 uShadowParams[N_SHADOW];\n"
+    "uniform float uReceive;\n"
+    "#if N_DIR > 0\n"
+    "uniform float uDirShadow[N_DIR];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform float uSpotShadow[N_SPOT];\n"
+    "#endif\n"
+    "#endif\n"
+    "out vec4 fragColor;\n"
+    "#if N_SHADOW > 0\n"
+    "float shadowTap(int which, vec3 at) {\n"
+    "#if N_SHADOW > 1\n"
+    "    if (which == 1) return texture(uShadowMap1, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "    if (which == 2) return texture(uShadowMap2, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "    if (which == 3) return texture(uShadowMap3, at);\n"
+    "#endif\n"
+    "    return texture(uShadowMap0, at);\n"
+    "}\n"
+    "float arrives(float which) {\n"
+    "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
+    "    int i = int(which + 0.5);\n"
+    "    vec4 seen = uShadowMatrix[i] * vec4(vWorldPlace, 1.0);\n"
+    "    if (seen.w <= 0.0) return 1.0;\n"
+    "    vec3 at = seen.xyz / seen.w * 0.5 + 0.5;\n"
+    "    if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0 || at.z < 0.0 || at.z > 1.0) return 1.0;\n"
+    "    float nearer = uShadowParams[i].x;\n"
+    "    if (uShadowParams[i].z > 0.0) nearer *= uShadowParams[i].z / (seen.w * seen.w);\n"
+    "    at.z -= nearer;\n"
+    "    float wide = uShadowParams[i].y;\n"
+    "    if (wide <= 0.0) return shadowTap(i, at);\n"
+    "    float sum = 0.0;\n"
+    "    for (int x = -1; x <= 1; x++)\n"
+    "        for (int y = -1; y <= 1; y++) sum += shadowTap(i, at + vec3(float(x) * wide, float(y) * wide, 0.0));\n"
+    "    return sum / 9.0;\n"
+    "}\n"
+    "#endif\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "vec3 gNormal;\n"
+    "vec3 gToCamera;\n"
+    "vec3 gMirror0;\n"
+    "vec3 gMatt;\n"
+    "vec3 gMirrored;\n"
+    "float gAlpha;\n"
+    "#if MATERIAL == 4\n"
+    "uniform vec4 uToon;\n"
+    "uniform vec3 uToonShade;\n"
+    "uniform vec3 uToonRim;\n"
+    "uniform vec4 uToonSpot;\n"
+    "uniform vec4 uToonUp;\n"
+    "vec3 gShaded;\n"
+    "vec3 gReaches;\n"
+    "float toonStep(float at, float x) {\n"
+    "    return uToon.y > 0.0 ? smoothstep(at - uToon.y, at + uToon.y, x) : step(at, x);\n"
+    "}\n"
+    // The border k of n tones lies at (2k - 1) / (2n - 1) of what a surface
+    // that faces the light gets.
+    "float toonTone(float x) {\n"
+    "    float n = uToon.x;\n"
+    "    if (n < 1.5) return 1.0;\n"
+    "    float sum = 0.0;\n"
+    "    for (int k = 1; k < 4; k++) {\n"
+    "        if (float(k) > n - 0.5) break;\n"
+    "        sum += toonStep((2.0 * float(k) - 1.0) / (2.0 * n - 1.0), x);\n"
+    "    }\n"
+    "    return sum / (n - 1.0);\n"
+    "}\n"
+    // share: what a shadow or the edge of a cone leaves of the light.
+    "void toon(vec3 toLight, vec3 light, float share) {\n"
+    "    float x = dot(gNormal, toLight) * share;\n"
+    "    float tone = toonTone(x);\n"
+    "    gMatt += light * tone;\n"
+    "    gShaded += light * (1.0 - tone);\n"
+    "    gReaches += light;\n"
+    "    if (uToon.w <= 0.0) return;\n"
+    "    float lit = uToon.x < 1.5 ? 1.0 : toonStep(1.0 / (2.0 * uToon.x - 1.0), x);\n"
+    "    if (lit <= 0.0) return;\n"
+    "    vec3 halfway = toLight + gToCamera;\n"
+    "    if (dot(halfway, halfway) < 1e-12) return;\n"
+    "    halfway = normalize(halfway);\n"
+    "    float aimed = max(dot(gNormal, halfway), 0.0);\n"
+    "    if (uToonUp.w > 0.5) {\n"
+    "        vec3 along = uToonUp.xyz - gNormal * dot(gNormal, uToonUp.xyz);\n"
+    "        float longer = dot(along, along);\n"
+    "        if (longer < 1e-8) return;\n"
+    "        float off = dot(along * inversesqrt(longer), halfway);\n"
+    "        aimed = sqrt(max(1.0 - off * off, 0.0));\n"
+    "    }\n"
+    "    gMirrored += light * uToonSpot.rgb * (uToon.w * lit * toonStep(uToonSpot.a, aimed));\n"
+    "}\n"
+    "#endif\n"
+    "void shade(vec3 toLight, vec3 light) {\n"
+    "    float ndl = max(dot(gNormal, toLight), 0.0);\n"
+    "    gMatt += light * ndl;\n"
+    "#if MATERIAL > 1\n"
+    "    if (ndl <= 0.0) return;\n"
+    "    vec3 halfway = toLight + gToCamera;\n"
+    "    if (dot(halfway, halfway) < 1e-12) return;\n"
+    "    halfway = normalize(halfway);\n"
+    "    float ndh = max(dot(gNormal, halfway), 0.0);\n"
+    "#endif\n"
+    "#if MATERIAL == 2\n"
+    "    gMirrored += light * uSpecular * pow(max(ndh, 1e-4), uParams.x);\n"
+    "#endif\n"
+    "#if MATERIAL == 3\n"
+    "    float ndv = max(dot(gNormal, gToCamera), 1e-4);\n"
+    "    float vdh = max(dot(gToCamera, halfway), 0.0);\n"
+    "    float a2 = gAlpha * gAlpha;\n"
+    "    float d = ndh * ndh * (a2 - 1.0) + 1.0;\n"
+    "    float spread = a2 / (3.14159265 * d * d);\n"
+    "    float seen = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));\n"
+    "    vec3 fresnel = gMirror0 + (1.0 - gMirror0) * pow(1.0 - vdh, 5.0);\n"
+    "    gMirrored += light * (ndl * 3.14159265 * spread * seen) * fresnel;\n"
+    "#endif\n"
+    "}\n"
+    "float reach(float far, vec2 range) {\n"
+    "    float fade = pow(far, -range.y);\n"
+    "    if (range.x > 0.0) {\n"
+    "        float part = far / range.x;\n"
+    "        float window = 1.0 - part * part * part * part;\n"
+    "        fade *= part >= 1.0 ? 0.0 : window * window;\n"
+    "    }\n"
+    "    return fade;\n"
+    "}\n"
+    "void main() {\n"
+    "    vec3 base = uColor * vTint;\n"
+    "    float alpha = uAlpha.x;\n"
+    "    float cover = uAlpha.w;\n"
+    "#if HAS_MAP\n"
+    "    vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "    base *= texel.rgb;\n"
+    "    cover *= texel.a;\n"
+    "    alpha *= mix(1.0, texel.a, uAlpha.y);\n"
+    "#endif\n"
+    "    gNormal = normalize(vWorldNormal);\n"
+    "#if FLIPS\n"
+    "    if (!gl_FrontFacing) gNormal = -gNormal;\n"
+    "#endif\n"
+    "#if HAS_NORMAL_MAP\n"
+    "    vec2 bendUv = vUv * uNormalUv.xy + uNormalUv.zw;\n"
+    "    vec3 q0 = dFdx(vWorldPlace);\n"
+    "    vec3 q1 = dFdy(vWorldPlace);\n"
+    "    vec2 st0 = dFdx(bendUv);\n"
+    "    vec2 st1 = dFdy(bendUv);\n"
+    "    vec3 q1perp = cross(q1, gNormal);\n"
+    "    vec3 q0perp = cross(gNormal, q0);\n"
+    "    vec3 alongU = q1perp * st0.x + q0perp * st1.x;\n"
+    "    vec3 alongV = q1perp * st0.y + q0perp * st1.y;\n"
+    "    float longest = max(dot(alongU, alongU), dot(alongV, alongV));\n"
+    "    float unit = longest == 0.0 ? 0.0 : inversesqrt(longest);\n"
+    "    vec3 bend = texture(uNormalMap, bendUv).xyz * 2.0 - 1.0;\n"
+    "    bend.xy *= uNormalScale.x;\n"
+    "    gNormal = normalize(alongU * (bend.x * unit) + alongV * (bend.y * unit) + gNormal * bend.z);\n"
+    "#endif\n"
+    "    gToCamera = uCamera.w > 0.5 ? normalize(uCamera.xyz - vWorldPlace) : normalize(uCamera.xyz);\n"
+    "    gMatt = uAmbient;\n"
+    "    gMirrored = vec3(0.0);\n"
+    "    float rough = uParams.z;\n"
+    "    float metal = uParams.y;\n"
+    "#if HAS_ROUGH_MAP\n"
+    "    rough *= texture(uRoughMap, vUv * uRoughUv.xy + uRoughUv.zw).g;\n"
+    "#endif\n"
+    "#if HAS_METAL_MAP\n"
+    "    metal *= texture(uMetalMap, vUv * uMetalUv.xy + uMetalUv.zw).b;\n"
+    "#endif\n"
+    "    gAlpha = max(rough * rough, 0.002);\n"
+    "    gMirror0 = mix(vec3(0.04), base, metal);\n"
+    // The tones: a hemisphere gives the mean of its two colours, a directional
+    // light its shadow as a tone, a spot its cone with a hard edge.
+    "#if MATERIAL == 4\n"
+    "    gShaded = vec3(0.0);\n"
+    "#if N_HEMI > 0\n"
+    "    for (int i = 0; i < N_HEMI; i++) gMatt += 0.5 * (uHemiGround[i] + uHemiSky[i]);\n"
+    "#endif\n"
+    "    gReaches = gMatt;\n"
+    "#if N_DIR > 0\n"
+    "    for (int i = 0; i < N_DIR; i++) {\n"
+    "#if N_SHADOW > 0\n"
+    "        toon(uDirToLight[i], uDirColor[i], arrives(uDirShadow[i]));\n"
+    "#else\n"
+    "        toon(uDirToLight[i], uDirColor[i], 1.0);\n"
+    "#endif\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "    for (int i = 0; i < N_POINT; i++) {\n"
+    "        vec3 way = uPointPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), 1.0);\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "    for (int i = 0; i < N_SPOT; i++) {\n"
+    "        vec3 way = uSpotPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        float off = dot(-way / far, uSpotAlong[i]);\n"
+    "        float cone = uSpotCone[i].y > uSpotCone[i].x ? toonStep(0.5, smoothstep(uSpotCone[i].x, uSpotCone[i].y, off))\n"
+    "                                                     : step(uSpotCone[i].x, off);\n"
+    "        float share = 1.0;\n"
+    "#if N_SHADOW > 0\n"
+    "        share = arrives(uSpotShadow[i]);\n"
+    "#endif\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])), share);\n"
+    "    }\n"
+    "#endif\n"
+    "#else\n"
+    "#if N_HEMI > 0\n"
+    "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
+    "#endif\n"
+    "#if N_DIR > 0\n"
+    "    for (int i = 0; i < N_DIR; i++) {\n"
+    "#if N_SHADOW > 0\n"
+    "        shade(uDirToLight[i], uDirColor[i] * arrives(uDirShadow[i]));\n"
+    "#else\n"
+    "        shade(uDirToLight[i], uDirColor[i]);\n"
+    "#endif\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "    for (int i = 0; i < N_POINT; i++) {\n"
+    "        vec3 way = uPointPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        shade(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]));\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "    for (int i = 0; i < N_SPOT; i++) {\n"
+    "        vec3 way = uSpotPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        float off = dot(-way / far, uSpotAlong[i]);\n"
+    "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
+    "                                                     : step(uSpotCone[i].x, off);\n"
+    "#if N_SHADOW > 0\n"
+    "        cone *= arrives(uSpotShadow[i]);\n"
+    "#endif\n"
+    "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "    }\n"
+    "#endif\n"
+    "#endif\n"
+    "#if MATERIAL == 3\n"
+    "    base *= 1.0 - metal;\n"
+    "#endif\n"
+    "    vec3 glow = uEmissive;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "#endif\n"
+    "#if MATERIAL == 4\n"
+    "    vec3 shadeBase = uToonShade * vTint;\n"
+    "#if HAS_MAP\n"
+    "    shadeBase *= texel.rgb;\n"
+    "#endif\n"
+    "    float turned = 1.0 - max(dot(gNormal, gToCamera), 0.0);\n"
+    "    vec3 rim = uToonRim * min(gReaches, vec3(1.0)) * (uToon.z * toonStep(0.6, turned));\n"
+    "    vec3 shown = min(base * gMatt + shadeBase * gShaded + gMirrored + rim + glow, vec3(uMost));\n"
+    "#else\n"
+    "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(uMost));\n"
+    "#endif\n"
+    "    if (cover < uAlpha.z) discard;\n"
+    "    float fogged = fogShare(vDepth);\n"
+    "    if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), shown, alpha), vec3(1.0), fogged), 1.0);\n"
+    "    else if (uBlend > 0.5) fragColor = vec4(shown * (1.0 - fogged), alpha);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor, fogged), alpha);\n"
+    "}\n";
+
+// The program for one material kind, a map or none, and the numbers of lights.
+LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false) {
+    const bool has_map = bound[ColorMap] != 0;
+    const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
+    const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
+    const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
+    // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces.
+    uint32_t key = (uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
+                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u);
+    for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
+    LitProgram& p = g_context.lit[key];
+    if (p.id != 0) return p;
+    const std::string defines =
+        "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
+        "\n#define HAS_EMISSIVE_MAP " + (bound[EmissiveMap] ? "1" : "0") +
+        "\n#define HAS_NORMAL_MAP " + (bound[NormalMap] ? "1" : "0") +
+        "\n#define HAS_ROUGH_MAP " + (bound[RoughnessMap] ? "1" : "0") +
+        "\n#define HAS_METAL_MAP " + (bound[MetalnessMap] ? "1" : "0") +
+        "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
+        "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) +
+        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") + "\n";
+    GLuint id = 0;
+    try {
+        id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
+    } catch (...) {
+        g_context.lit.erase(key);
+        throw;
+    }
+    p.id = id;
+    #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
+    AT(u_instanced, "uInstanced") AT(u_blend, "uBlend")
+    AT(u_mvp, "uMvp") AT(u_world, "uWorld") AT(u_world_normal_matrix, "uWorldNormalMatrix")
+    AT(u_color, "uColor") AT(u_emissive, "uEmissive") AT(u_specular, "uSpecular") AT(u_params, "uParams")
+    AT(u_camera, "uCamera") AT(u_sampler[ColorMap], "uMap") AT(u_ambient, "uAmbient")
+    AT(u_sampler[EmissiveMap], "uEmissiveMap") AT(u_sampler[NormalMap], "uNormalMap")
+    AT(u_sampler[RoughnessMap], "uRoughMap") AT(u_sampler[MetalnessMap], "uMetalMap")
+    AT(u_uv[ColorMap], "uMapUv") AT(u_uv[EmissiveMap], "uEmissiveUv") AT(u_uv[NormalMap], "uNormalUv")
+    AT(u_uv[RoughnessMap], "uRoughUv") AT(u_uv[MetalnessMap], "uMetalUv")
+    AT(u_alpha, "uAlpha") AT(u_fog, "uFog") AT(u_fog_color, "uFogColor") AT(u_depth_row, "uDepthRow")
+    AT(u_normal_scale, "uNormalScale")
+    AT(u_hemi_sky, "uHemiSky") AT(u_hemi_ground, "uHemiGround")
+    AT(u_dir_to_light, "uDirToLight") AT(u_dir_color, "uDirColor")
+    AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
+    AT(u_spot_place, "uSpotPlace") AT(u_spot_along, "uSpotAlong") AT(u_spot_color, "uSpotColor")
+    AT(u_spot_range, "uSpotRange") AT(u_spot_cone, "uSpotCone")
+    AT(u_dir_shadow, "uDirShadow") AT(u_spot_shadow, "uSpotShadow") AT(u_receive, "uReceive") AT(u_most, "uMost")
+    AT(u_shadow_matrix, "uShadowMatrix") AT(u_shadow_params, "uShadowParams")
+    AT(u_shadow_map[0], "uShadowMap0") AT(u_shadow_map[1], "uShadowMap1")
+    AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
+    AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    AT(u_toon, "uToon") AT(u_toon_shade, "uToonShade") AT(u_toon_rim, "uToonRim") AT(u_toon_spot, "uToonSpot")
+    AT(u_toon_up, "uToonUp")
+    #undef AT
+    return p;
+}
+
+// Hands the lights and the camera of this drawing to a program, once.
+void light_program(LitProgram& p) {
+    if (p.lights_serial == g_lights.serial) return;
+    p.lights_serial = g_lights.serial;
+    const Lights& l = g_lights;
+    gl.Uniform4f(p.u_camera, g_camera[0], g_camera[1], g_camera[2], g_camera[3]);
+    gl.Uniform3f(p.u_ambient, l.ambient[0], l.ambient[1], l.ambient[2]);
+    auto threes = [](GLint at, const std::vector<GLfloat>& v) {
+        if (!v.empty()) gl.Uniform3fv(at, (GLsizei)(v.size() / 3), v.data());
+    };
+    auto twos = [](GLint at, const std::vector<GLfloat>& v) {
+        if (!v.empty()) gl.Uniform2fv(at, (GLsizei)(v.size() / 2), v.data());
+    };
+    threes(p.u_hemi_sky, l.hemi_sky); threes(p.u_hemi_ground, l.hemi_ground);
+    threes(p.u_dir_to_light, l.dir_to_light); threes(p.u_dir_color, l.dir_color);
+    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); twos(p.u_point_range, l.point_range);
+    threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
+    twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
+    if (g_shadows.count > 0) {
+        if (!l.dir_shadow.empty()) gl.Uniform1fv(p.u_dir_shadow, (GLsizei)l.dir_shadow.size(), l.dir_shadow.data());
+        if (!l.spot_shadow.empty()) gl.Uniform1fv(p.u_spot_shadow, (GLsizei)l.spot_shadow.size(), l.spot_shadow.data());
+        gl.UniformMatrix4fv(p.u_shadow_matrix, g_shadows.count, GL_FALSE, g_shadows.matrix);
+        gl.Uniform3fv(p.u_shadow_params, g_shadows.count, g_shadows.params);
+        for (int i = 0; i < g_shadows.count; i++) gl.Uniform1i(p.u_shadow_map[i], kMapSlots + i);
+    }
+}
+
+// The fog of the scene that is being drawn.
+struct Fog {
+    int mode = 0;  // 0 none, 1 linear, 2 exp2
+    GLfloat color[3] = {1, 1, 1};
+    GLfloat from = 1, to = 1000, density = 0;
+};
+Fog g_fog;
+
+// The instances of a mesh on the GPU: for each one three rows of its matrix
+// and its colour. Null when the mesh draws its geometry once.
+const GpuInstances* gpu_instances(int64_t handle, const Object& mesh) {
+    if (mesh.instances.empty()) return nullptr;
+    GpuInstances& in = g_context.instances[handle];
+    const int64_t count = (int64_t)(mesh.instances.size() / 9);
+    const bool tinted = mesh.instancecolors.size() == (size_t)count * 3;
+    if (!mesh.instancecolors.empty() && !tinted)
+        warn(label_of(handle) + ": \"instancecolors\" has " + std::to_string(mesh.instancecolors.size() / 3) +
+             " colours for " + std::to_string(count) + " instances, left out");
+    if (in.buffer != 0 && in.revision == mesh.instance_revision) return &in;
+    std::vector<float> data((size_t)count * kInstanceFloats);
+    for (int64_t i = 0; i < count; i++) {
+        double m[16];
+        instance_matrix(&mesh.instances[(size_t)i * 9], m);
+        float* out = &data[(size_t)i * kInstanceFloats];
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 4; col++) out[row * 4 + col] = (float)m[col * 4 + row];
+        for (int c = 0; c < 3; c++) out[12 + c] = tinted ? (float)(mesh.instancecolors[(size_t)i * 3 + c] / 255.0) : 1.0f;
+    }
+    if (in.buffer == 0) gl.GenBuffers(1, &in.buffer);
+    gl.BindBuffer(GL_ARRAY_BUFFER, in.buffer);
+    gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_DYNAMIC_DRAW);
+    in.revision = mesh.instance_revision;
+    in.count = count;
+    in.tinted = tinted;
+    return &in;
+}
+
+// Draws the geometry once, or once for each instance of the mesh, and gives
+// the number drawn; 0 when they are more triangles than a mesh may draw.
+int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const GpuGeometry& g) {
+    const int64_t wanted = mesh.instances.empty() ? 1 : (int64_t)(mesh.instances.size() / 9);
+    if ((int64_t)(g.vertex_count / 3) * wanted > kMostDrawnTriangles) {
+        warn(label_of(handle) + ": more than " + std::to_string(kMostDrawnTriangles) + " triangles with its instances, not drawn");
+        return 0;
+    }
+    const GpuInstances* many = gpu_instances(handle, mesh);
+    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, g.colored ? 1.0f : 0.0f, 0);
+    gl.BindVertexArray(g.vao);
+    if (!many) {
+        glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+        return 1;
+    }
+    const GLsizei stride = (GLsizei)(kInstanceFloats * sizeof(float));
+    gl.BindBuffer(GL_ARRAY_BUFFER, many->buffer);
+    for (GLuint at = 0; at < 4; at++) {
+        gl.EnableVertexAttribArray(3 + at);
+        gl.VertexAttribPointer(3 + at, at < 3 ? 4 : 3, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+        gl.VertexAttribDivisor(3 + at, 1);
+    }
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, g.vertex_count, (GLsizei)many->count);
+    for (GLuint at = 0; at < 4; at++) gl.DisableVertexAttribArray(3 + at);
+    return many->count;
+}
+
+// The texture unit of the morph targets, behind the maps and the depth pictures.
+const int kMorphUnit = kMapSlots + kMostShadows;
+
+// The morph targets of a geometry on the GPU; without a texture when the
+// context cannot hold them, and `why_not` says why.
+GpuMorph& gpu_morph(int64_t handle, const Object& geometry) {
+    GpuMorph& m = g_context.morphs[handle];
+    if (m.made && m.revision == geometry.revision) return m;
+    if (m.texture) glDeleteTextures(1, &m.texture);
+    m = GpuMorph();
+    m.made = true;
+    m.revision = geometry.revision;
+    const Shape& shape = shape_of(geometry);
+    const size_t vertices = shape.positions.size() / 3, corners = shape.indices.size();
+    size_t blocks = geometry.morphs.size();
+    for (const Morph& target : geometry.morphs) {
+        const bool turns = target.normals.size() == vertices * 3;
+        m.normal_block.push_back(turns ? (int)blocks : -1);
+        if (turns) blocks++;
+    }
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+    const size_t width = (size_t)std::min<GLint>(4096, std::max<GLint>(most, 1));
+    const size_t texels = corners + blocks * vertices;
+    const size_t height = std::max<size_t>(1, (texels + width - 1) / width);
+    if (height > (size_t)most) {
+        m.why_not = "the morph targets need a picture of " + std::to_string(width) + " x " + std::to_string(height) +
+                    ", the context makes " + std::to_string(most) + " at most";
+        return m;
+    }
+    std::vector<float> data(width * height * 3, 0.0f);
+    for (size_t c = 0; c < corners; c++) data[c * 3] = (float)shape.indices[c];
+    for (size_t t = 0; t < geometry.morphs.size(); t++) {
+        const Morph& target = geometry.morphs[t];
+        if (target.positions.size() != vertices * 3) continue;
+        float* moves = &data[(corners + t * vertices) * 3];
+        for (size_t i = 0; i < vertices * 3; i++) moves[i] = (float)target.positions[i];
+        if (m.normal_block[t] < 0) continue;
+        float* turns = &data[(corners + (size_t)m.normal_block[t] * vertices) * 3];
+        for (size_t i = 0; i < vertices * 3; i++) turns[i] = (float)target.normals[i];
+    }
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+    glGenTextures(1, &m.texture);
+    glBindTexture(GL_TEXTURE_2D, m.texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, (GLsizei)width, (GLsizei)height, 0, GL_RGB, GL_FLOAT, data.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+    m.width = (int)width;
+    m.first = (int)corners;
+    m.vertices = (int)vertices;
+    return m;
+}
+
+// Hands the weights of the mesh's morph targets to the program in use. A
+// mesh that mixes nothing after one that did sets the number of targets to
+// 0; one after another that mixes nothing costs two comparisons.
+void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Object& geometry) {
+    std::vector<double> weights;
+    std::vector<std::string> unknown;
+    const bool mixes = !mesh.weights.empty() && morph_weights(mesh, geometry, weights, &unknown);
+    for (const std::string& name : unknown)
+        warn(label_of(handle) + ": the weight \"" + name + "\" names no morph target of " + label_of(mesh.geometry) + ", left out");
+    const GpuMorph* m = mixes ? &gpu_morph(mesh.geometry, geometry) : nullptr;
+    if (m && !m->texture) {
+        warn(label_of(mesh.geometry) + ": " + m->why_not + ", drawn without them");
+        m = nullptr;
+    }
+    if (!m) {
+        if (slots.on) gl.Uniform4i(slots.u_morph, 0, 0, 0, 0);
+        slots.on = false;
+        return;
+    }
+    GLfloat pairs[2 * kMostMorphs];
+    const size_t targets = std::min(weights.size(), kMostMorphs);
+    for (size_t t = 0; t < targets; t++) {
+        pairs[t * 2] = (GLfloat)weights[t];
+        pairs[t * 2 + 1] = (GLfloat)m->normal_block[t];
+    }
+    gl.Uniform4i(slots.u_morph, (GLint)targets, m->width, m->first, m->vertices);
+    gl.Uniform2fv(slots.u_targets, (GLsizei)targets, pairs);
+    gl.Uniform1i(slots.u_map, kMorphUnit);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+    glBindTexture(GL_TEXTURE_2D, m->texture);
+    gl.BindSampler((GLuint)kMorphUnit, 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    slots.on = true;
+}
+
+void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
+               const double projection[16], View mode) {
+    const Object* geometry = find(mesh.geometry);
+    const Object* material = find(mesh.material);
+    if (!geometry || !material) return;
+    for (int i = 0; i < 16; i++) {
+        if (std::isfinite(world[i])) continue;
+        g_stats.skipped++;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
+        warn(label_of(handle) + ": the transform is not finite, not drawn");
+        return;
+    }
+
+    double model_view[16], mvp[16], inverse[16];
+    mat4_multiply(model_view, view, world);
+    if (!mat4_invert(inverse, model_view)) return;
+    mat4_multiply(mvp, projection, model_view);
+
+    double world_inverse[16];
+    if (!mat4_invert(world_inverse, world)) return;
+    GLfloat mvp_f[16], normal_f[9], world_normal_f[9];
+    for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
+    for (int col = 0; col < 3; col++)
+        for (int row = 0; row < 3; row++) {
+            normal_f[col*3 + row] = (GLfloat)inverse[row*4 + col];
+            world_normal_f[col*3 + row] = (GLfloat)world_inverse[row*4 + col];
+        }
+
+    // A mirrored transform turns the triangles the other way round.
+    double det = world[0] * (world[5]*world[10] - world[9]*world[6])
+               - world[4] * (world[1]*world[10] - world[9]*world[2])
+               + world[8] * (world[1]*world[6]  - world[5]*world[2]);
+    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+
+    int shader_mode = material->kind == Kind::Normal ? 1 : 0;
+    switch (mode) {
+        case View::Materials: break;
+        case View::Normals:   shader_mode = 5; break;
+        case View::Uv:        shader_mode = 2; break;
+        case View::Wireframe: shader_mode = 3; break;
+        case View::Overdraw:  shader_mode = 4; break;
+    }
+    const bool as_material = shader_mode == 0;
+    const bool lit_kind = as_material && is_lit(material->kind);
+
+    GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
+                        (GLfloat)(material->color[2] / 255.0)};
+    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
+    GLuint bound[kMapSlots] = {0, 0, 0, 0, 0};
+    GLfloat uv[kMapSlots][4];
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        if (!as_material || (slot != ColorMap && !lit_kind)) continue;
+        if ((slot == RoughnessMap || slot == MetalnessMap) && material->kind != Kind::Standard) continue;
+        const Lookup look = lookup_of(*material, slot);
+        if (look.file.empty()) continue;
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            bound[slot] = texture.id;
+        } else if (slot == ColorMap) {
+            bound[slot] = checker_texture();
+            color[0] = color[1] = color[2] = 1.0f;
+            warn(label_of(mesh.material) + ": cannot load the map " + look.file + " (" + texture.why_not +
+                 "), drawn as a checker");
+        } else {
+            warn(label_of(mesh.material) + ": cannot load the " + slot_names[slot] + " " + look.file + " (" +
+                 texture.why_not + "), left out");
+        }
+        if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
+        gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
+        uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
+        uv[slot][2] = (GLfloat)look.offset[0]; uv[slot][3] = (GLfloat)look.offset[1];
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+
+    const bool surface = as_material && material->kind != Kind::Normal;
+    const bool see_through = surface && (material->transparent || material->blend != 0);
+    const bool foggy = surface && g_fog.mode != 0;
+    const GLfloat depth_row[4] = {-(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
+                                  -(GLfloat)model_view[14]};
+
+    // The faces the material draws; the wireframe and the overdraw view draw both anyway.
+    const int side = mode == View::Wireframe || mode == View::Overdraw ? 0 : material->side;
+    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0) : nullptr;
+    use_program(lit ? lit->id : g_context.program);
+    GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
+    GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
+    GLint u_fog = g_context.u_fog, u_fog_color = g_context.u_fog_color, u_depth_row = g_context.u_depth_row;
+    GLint u_color = g_context.u_color;
+    if (lit) {
+        lit->last_frame = g_frame;
+        light_program(*lit);
+        GLfloat world_f[16];
+        for (int i = 0; i < 16; i++) world_f[i] = (GLfloat)world[i];
+        gl.UniformMatrix4fv(lit->u_mvp, 1, GL_FALSE, mvp_f);
+        gl.UniformMatrix4fv(lit->u_world, 1, GL_FALSE, world_f);
+        gl.UniformMatrix3fv(lit->u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
+        const double glows = material->emissiveintensity / 255.0;
+        gl.Uniform3f(lit->u_emissive, (GLfloat)(material->emissive[0] * glows), (GLfloat)(material->emissive[1] * glows),
+                     (GLfloat)(material->emissive[2] * glows));
+        gl.Uniform3f(lit->u_specular, (GLfloat)(material->specular[0] / 255.0), (GLfloat)(material->specular[1] / 255.0),
+                     (GLfloat)(material->specular[2] / 255.0));
+        gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
+                     (GLfloat)material->roughness);
+        gl.Uniform4f(lit->u_normal_scale, (GLfloat)material->normalscale, 0, 0, 0);
+        const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
+        gl.Uniform1fv(lit->u_receive, 1, &receives);
+        gl.Uniform1fv(lit->u_most, 1, &g_most);
+        if (material->kind == Kind::Toon) {
+            const bool own_shade = material->shadecolor.size() == 3;
+            GLfloat shade[3];
+            for (int c = 0; c < 3; c++)
+                shade[c] = own_shade ? (GLfloat)(material->shadecolor[c] / 255.0) : color[c] * 0.5f;
+            gl.Uniform4f(lit->u_toon, (GLfloat)material->steps, (GLfloat)material->edge, (GLfloat)material->rim,
+                         (GLfloat)material->highlight);
+            gl.Uniform3f(lit->u_toon_shade, shade[0], shade[1], shade[2]);
+            gl.Uniform3f(lit->u_toon_rim, (GLfloat)(material->rimcolor[0] / 255.0), (GLfloat)(material->rimcolor[1] / 255.0),
+                         (GLfloat)(material->rimcolor[2] / 255.0));
+            // The highlight reaches up to 45 degrees between the normal and the middle of light and camera.
+            gl.Uniform4f(lit->u_toon_spot, (GLfloat)(material->highlightcolor[0] / 255.0),
+                         (GLfloat)(material->highlightcolor[1] / 255.0), (GLfloat)(material->highlightcolor[2] / 255.0),
+                         (GLfloat)std::cos(material->highlightsize * 0.78539816339744831));
+            const double up = std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
+            const bool band = material->highlightband && up > 0;
+            gl.Uniform4f(lit->u_toon_up, band ? (GLfloat)(world[4] / up) : 0.0f, band ? (GLfloat)(world[5] / up) : 1.0f,
+                         band ? (GLfloat)(world[6] / up) : 0.0f, band ? 1.0f : 0.0f);
+        }
+        for (int slot = 1; slot < kMapSlots; slot++) {
+            if (!bound[slot]) continue;
+            gl.Uniform1i(lit->u_sampler[slot], slot);
+            gl.Uniform4f(lit->u_uv[slot], uv[slot][0], uv[slot][1], uv[slot][2], uv[slot][3]);
+        }
+        u_map = lit->u_sampler[ColorMap]; u_map_uv = lit->u_uv[ColorMap]; u_alpha = lit->u_alpha;
+        u_instanced = lit->u_instanced;
+        u_blend = lit->u_blend;
+        u_fog = lit->u_fog; u_fog_color = lit->u_fog_color; u_depth_row = lit->u_depth_row;
+        u_color = lit->u_color;
+    } else {
+        gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
+        gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
+        gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
+        gl.Uniform1i(g_context.u_mode, shader_mode);
+        gl.Uniform1i(g_context.u_has_map, bound[ColorMap] ? 1 : 0);
+    }
+    if (bound[ColorMap]) {
+        gl.Uniform1i(u_map, 0);
+        gl.Uniform4f(u_map_uv, uv[0][0], uv[0][1], uv[0][2], uv[0][3]);
+    }
+    gl.Uniform3f(u_color, color[0], color[1], color[2]);
+    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f,
+                 surface ? std::max(g_cut, (GLfloat)material->alphatest) : 0.0f, (GLfloat)material->opacity);
+    gl.Uniform1f(u_blend, see_through ? (GLfloat)material->blend : 0.0f);
+    gl.Uniform4f(u_fog, foggy ? (GLfloat)g_fog.mode : 0.0f, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform3f(u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
+    gl.Uniform4f(u_depth_row, depth_row[0], depth_row[1], depth_row[2], depth_row[3]);
+
+    GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
+    if (g.vertex_count == 0) return;
+    use_morph(lit ? lit->morph : g_context.morph, handle, mesh, *geometry);
+    if (side == 1) glCullFace(GL_FRONT);
+    if (side == 2) glDisable(GL_CULL_FACE);
+    const int64_t copies = draw_copies(u_instanced, handle, mesh, g);
+    if (side == 1) glCullFace(GL_BACK);
+    if (side == 2) glEnable(GL_CULL_FACE);
+    if (copies == 0) return;
+    g_stats.draw_calls++;
+    g_stats.triangles += (int64_t)(g.vertex_count / 3) * copies;
+}
+
+// The most a smoothed normal is made longer where faces meet in a sharp edge or a tip.
+const double kLongestOutlineNormal = 3.0;
+
+// For each corner of the triangles the smoothed normal and the weight of the
+// line: the mean of the normals of all vertices at the same place, so the
+// line does not open where a shape has an edge. A place whose normals cancel
+// each other keeps the normal of each vertex.
+std::vector<float> outline_data(const Object& geometry, const Shape& shape) {
+    const size_t n = shape.positions.size() / 3;
+    struct Place { uint32_t bits[3]; uint32_t vertex; };
+    std::vector<Place> places(n);
+    for (size_t v = 0; v < n; v++) {
+        for (int axis = 0; axis < 3; axis++) {
+            const float f = (float)shape.positions[v * 3 + axis] + 0.0f;
+            std::memcpy(&places[v].bits[axis], &f, sizeof(f));
+        }
+        places[v].vertex = (uint32_t)v;
+    }
+    std::sort(places.begin(), places.end(), [](const Place& a, const Place& b) {
+        for (int axis = 0; axis < 3; axis++)
+            if (a.bits[axis] != b.bits[axis]) return a.bits[axis] < b.bits[axis];
+        return a.vertex < b.vertex;
+    });
+    std::vector<float> smooth(n * 3);
+    for (size_t from = 0; from < n;) {
+        size_t to = from + 1;
+        while (to < n && places[to].bits[0] == places[from].bits[0] && places[to].bits[1] == places[from].bits[1] &&
+               places[to].bits[2] == places[from].bits[2])
+            to++;
+        double sum[3] = {0, 0, 0};
+        for (size_t i = from; i < to; i++)
+            for (int axis = 0; axis < 3; axis++) sum[axis] += shape.normals[(size_t)places[i].vertex * 3 + axis];
+        const double len = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        const bool usable = len > 1e-6 && std::isfinite(len);
+        // Where faces meet in an edge the mean leans away from each of them:
+        // it is made longer by as much, so each face still moves out by a full width.
+        double leaning = 0;
+        for (size_t i = from; usable && i < to; i++) {
+            const float* own = &shape.normals[(size_t)places[i].vertex * 3];
+            const double own_len = std::sqrt((double)own[0] * own[0] + (double)own[1] * own[1] + (double)own[2] * own[2]);
+            if (own_len > 0) leaning += (sum[0] * own[0] + sum[1] * own[1] + sum[2] * own[2]) / (len * own_len);
+        }
+        leaning /= (double)(to - from);
+        const double longer = usable ? 1.0 / std::max(leaning, 1.0 / kLongestOutlineNormal) : 1.0;
+        for (size_t i = from; i < to; i++) {
+            const size_t v = places[i].vertex;
+            for (int axis = 0; axis < 3; axis++)
+                smooth[v * 3 + axis] = usable ? (float)(sum[axis] / len * longer) : shape.normals[v * 3 + axis];
+        }
+        from = to;
+    }
+    const bool weighted = geometry.kind == Kind::Geometry && geometry.outlineweights.size() == n;
+    std::vector<float> out;
+    out.reserve(shape.indices.size() * 4);
+    for (uint32_t i : shape.indices) {
+        out.insert(out.end(), &smooth[(size_t)i * 3], &smooth[(size_t)i * 3] + 3);
+        out.push_back(weighted ? (float)geometry.outlineweights[i] : 1.0f);
+    }
+    return out;
+}
+
+const GLuint kOutlineAttribute = 15;
+
+// Gives a geometry on the GPU its buffer for the line, once for each of its revisions.
+void outline_buffer(GpuGeometry& g, const Object& geometry) {
+    if (g.outline_vbo != 0) return;
+    const std::vector<float> data = outline_data(geometry, shape_of(geometry));
+    gl.BindVertexArray(g.vao);
+    gl.GenBuffers(1, &g.outline_vbo);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.outline_vbo);
+    gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
+    gl.VertexAttribPointer(kOutlineAttribute, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (const void*)0);
+    gl.EnableVertexAttribArray(kOutlineAttribute);
+}
+
+OutlineProgram& outline_program(const char* fn) {
+    OutlineProgram& p = g_context.outline;
+    if (p.id != 0) return p;
+    const std::string variant = "#define OUTLINE 1\n";
+    const GLuint id = link_program(variant + kVertexShader, variant + kFragmentShader, fn);
+    p.id = id;
+    #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
+    AT(u_mvp, "uMvp") AT(u_normal_matrix, "uNormalMatrix") AT(u_mode, "uMode") AT(u_color, "uColor") AT(u_map, "uMap")
+    AT(u_has_map, "uHasMap") AT(u_map_uv, "uMapUv") AT(u_alpha, "uAlpha") AT(u_fog, "uFog") AT(u_fog_color, "uFogColor")
+    AT(u_depth_row, "uDepthRow") AT(u_instanced, "uInstanced") AT(u_blend, "uBlend") AT(u_projection, "uProjection")
+    AT(u_outline, "uOutline")
+    AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    #undef AT
+    return p;
+}
+
+// Draws the line around a mesh into a picture of `width` x `height` pixels:
+// the faces its material does not show from the front, each vertex moved
+// outwards on the screen, in one colour, without light, with the fog. The
+// alpha test of the material cuts the line as it cuts the surface.
+void draw_outline(int64_t handle, const Object& mesh, const double world[16], const double view[16],
+                  const double projection[16], int width, int height) {
+    const Object* geometry = find(mesh.geometry);
+    const Object* material = find(mesh.material);
+    if (!geometry || !material || width < 1 || height < 1) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) return;
+
+    double model_view[16], mvp[16], inverse[16];
+    mat4_multiply(model_view, view, world);
+    if (!mat4_invert(inverse, model_view)) return;
+    mat4_multiply(mvp, projection, model_view);
+    GLfloat mvp_f[16], projection_f[16], normal_f[9];
+    for (int i = 0; i < 16; i++) {
+        mvp_f[i] = (GLfloat)mvp[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    for (int col = 0; col < 3; col++)
+        for (int row = 0; row < 3; row++) normal_f[col*3 + row] = (GLfloat)inverse[row*4 + col];
+    const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
+                     - world[4] * (world[1]*world[10] - world[9]*world[2])
+                     + world[8] * (world[1]*world[6]  - world[5]*world[2]);
+    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+
+    OutlineProgram& p = outline_program(g_drawing_fn);
+    use_program(p.id);
+    gl.UniformMatrix4fv(p.u_mvp, 1, GL_FALSE, mvp_f);
+    gl.UniformMatrix4fv(p.u_projection, 1, GL_FALSE, projection_f);
+    gl.UniformMatrix3fv(p.u_normal_matrix, 1, GL_FALSE, normal_f);
+    gl.Uniform4f(p.u_outline, (GLfloat)mesh.outline, (GLfloat)(width * 0.5), (GLfloat)(height * 0.5), 0);
+    gl.Uniform1i(p.u_mode, 0);
+    use_morph(p.morph, handle, mesh, *geometry);
+    gl.Uniform3f(p.u_color, (GLfloat)(mesh.outlinecolor[0] / 255.0), (GLfloat)(mesh.outlinecolor[1] / 255.0),
+                 (GLfloat)(mesh.outlinecolor[2] / 255.0));
+    bool cut = false;
+    if (material->alphatest > 0 && material->kind != Kind::Normal) {
+        const Lookup look = lookup_of(*material, ColorMap);
+        if (!look.file.empty()) {
+            gl.ActiveTexture(GL_TEXTURE0);
+            GpuTexture& texture = gpu_texture(look);
+            texture.last_frame = g_frame;
+            if (texture.id) {
+                glBindTexture(GL_TEXTURE_2D, texture.id);
+                gl.BindSampler(0, sampler_of(look, texture));
+                gl.Uniform1i(p.u_map, 0);
+                gl.Uniform4f(p.u_map_uv, (GLfloat)look.repeat[0], (GLfloat)look.repeat[1], (GLfloat)look.offset[0],
+                             (GLfloat)look.offset[1]);
+                cut = true;
+            }
+        }
+        gl.Uniform4f(p.u_alpha, 1.0f, 0.0f, (GLfloat)material->alphatest, (GLfloat)material->opacity);
+    } else {
+        gl.Uniform4f(p.u_alpha, 1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    gl.Uniform1i(p.u_has_map, cut ? 1 : 0);
+    gl.Uniform1f(p.u_blend, 0.0f);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform3f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
+    gl.Uniform4f(p.u_depth_row, -(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
+                 -(GLfloat)model_view[14]);
+
+    GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
+    if (g.vertex_count == 0) return;
+    outline_buffer(g, *geometry);
+    // A material that shows its back faces draws them at the depth of the
+    // line: there the line is pushed behind them.
+    const bool behind = material->side != 0;
+    glCullFace(GL_FRONT);
+    if (behind) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset((GLfloat)mesh.outline + 1.0f, 2.0f);
+    }
+    const int64_t copies = draw_copies(p.u_instanced, handle, mesh, g);
+    if (behind) glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    if (copies == 0) return;
+    g_stats.draw_calls++;
+    g_stats.triangles += (int64_t)(g.vertex_count / 3) * copies;
+}
+
+struct Visit {
+    int64_t handle;
+    double world[16];
+};
+
+void push3(std::vector<GLfloat>& into, const double v[3], double times = 1) {
+    for (int i = 0; i < 3; i++) into.push_back((GLfloat)(v[i] * times));
+}
+
+// from - to with length 1, or `otherwise` when the two are the same place.
+void unit_between(const double from[3], const double to[3], const double otherwise[3], double out[3]) {
+    for (int i = 0; i < 3; i++) out[i] = from[i] - to[i];
+    const double len = std::sqrt(out[0]*out[0] + out[1]*out[1] + out[2]*out[2]);
+    for (int i = 0; i < 3; i++) out[i] = len > 0 && std::isfinite(len) ? out[i] / len : otherwise[i];
+}
+
+// The number of the depth picture a light gets in this drawing, or -1.
+GLfloat ask_shadow(int64_t handle, const Object& o, const double place[3], const double to_light[3], bool spot) {
+    if (!o.castshadow || !g_shadows_wanted) return -1.0f;
+    if ((int)g_asks.size() >= kMostShadows) {
+        if (g_stats.warnings.size() >= kMostWarnings) g_stats.warning_count++;
+        else warn(label_of(handle) + ": more than " + std::to_string(kMostShadows) + " lights cast shadows, this one shines without");
+        return -1.0f;
+    }
+    ShadowAsk ask;
+    for (int i = 0; i < 3; i++) { ask.eye[i] = place[i]; ask.to_light[i] = to_light[i]; }
+    ask.spot = spot;
+    ask.angle = o.angle;
+    ask.far_plane = spot && o.distance > 0 ? o.distance : o.shadowfar;
+    ask.box = o.shadowbox;
+    ask.bias = o.shadowbias;
+    ask.soft = o.shadowsoft;
+    ask.size = (int)o.shadowsize;
+    g_asks.push_back(ask);
+    return (GLfloat)(g_asks.size() - 1);
+}
+
+void take_light(int64_t handle, const Object& o, const double world[16]) {
+    for (int i = 0; i < 16; i++) {
+        if (std::isfinite(world[i])) continue;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
+        warn(label_of(handle) + ": the transform is not finite, the light is left out");
+        return;
+    }
+    Lights& l = g_lights;
+    const double* place = &world[12];
+    const double shine = o.intensity / 255.0;
+    const double up[3] = {0, 1, 0}, down[3] = {0, -1, 0};
+    auto full = [&](const std::vector<GLfloat>& colors, int most, const char* what) {
+        if ((int)colors.size() / 3 < most) return false;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return true; }
+        warn(label_of(handle) + ": more than " + std::to_string(most) + " " + what + " lights, left out");
+        return true;
+    };
+    const double range[2] = {o.distance, o.decay};
+    switch (o.kind) {
+        case Kind::Ambient:
+            for (int i = 0; i < 3; i++) l.ambient[i] += (GLfloat)(o.color[i] * shine);
+            break;
+        case Kind::Hemisphere:
+            if (full(l.hemi_sky, kMostHemisphere, "hemisphere")) return;
+            push3(l.hemi_sky, o.color, shine);
+            push3(l.hemi_ground, o.groundcolor, shine);
+            break;
+        case Kind::Directional: {
+            if (full(l.dir_color, kMostDirectional, "directional")) return;
+            double to_light[3];
+            unit_between(place, o.target, up, to_light);
+            push3(l.dir_to_light, to_light);
+            push3(l.dir_color, o.color, shine);
+            l.dir_shadow.push_back(ask_shadow(handle, o, place, to_light, false));
+            break;
+        }
+        case Kind::Point:
+            if (full(l.point_color, kMostPoint, "point")) return;
+            push3(l.point_place, place);
+            push3(l.point_color, o.color, shine);
+            for (double r : range) l.point_range.push_back((GLfloat)r);
+            break;
+        case Kind::Spot: {
+            if (full(l.spot_color, kMostSpot, "spot")) return;
+            double along[3];
+            unit_between(o.target, place, down, along);
+            push3(l.spot_place, place);
+            push3(l.spot_along, along);
+            push3(l.spot_color, o.color, shine);
+            {
+                const double to_light[3] = {-along[0], -along[1], -along[2]};
+                l.spot_shadow.push_back(ask_shadow(handle, o, place, to_light, true));
+            }
+            for (double r : range) l.spot_range.push_back((GLfloat)r);
+            const double degree = 3.14159265358979323846 / 180.0;
+            l.spot_cone.push_back((GLfloat)std::cos(o.angle * degree));
+            l.spot_cone.push_back((GLfloat)std::cos(o.angle * (1 - o.penumbra) * degree));
+            break;
+        }
+        default:
+            return;
+    }
+    g_stats.lights++;
+}
+
+// The visible lights of the tree `root` hangs in, in the order of the tree,
+// and where the camera is.
+void collect_lights(int64_t root, const double view[16], const double projection[16]) {
+    g_lights = Lights();
+    g_asks.clear();
+    g_fog = Fog();
+    g_lights.serial = ++g_light_serial;
+    g_stats.lights = 0;
+
+    double eye[16];
+    if (mat4_invert(eye, view)) {
+        const bool flat = projection[15] == 1.0 && projection[11] == 0.0;
+        for (int i = 0; i < 3; i++) g_camera[i] = (GLfloat)eye[(flat ? 8 : 12) + i];
+        g_camera[3] = flat ? 0.0f : 1.0f;
+    }
+
+    int64_t top = root;
+    for (int level = 0; level < 100000; level++) {
+        const Object* o = find(top);
+        if (!o || o->parent == 0 || !find(o->parent)) break;
+        top = o->parent;
+    }
+    if (!find(top)) return;
+    const Object* scene = find(top);
+    if (scene->kind == Kind::Scene && scene->fog != 0) {
+        if (scene->fog == 1 && (!std::isfinite(scene->fognear) || !std::isfinite(scene->fogfar) ||
+                                !(scene->fogfar > scene->fognear)))
+            fail(g_drawing_fn, "linear fog needs a \"fogfar\" above \"fognear\"");
+        g_fog.mode = scene->fog;
+        for (int i = 0; i < 3; i++) g_fog.color[i] = (GLfloat)(scene->fogcolor[i] / 255.0);
+        g_fog.from = (GLfloat)scene->fognear;
+        g_fog.to = (GLfloat)scene->fogfar;
+        g_fog.density = (GLfloat)scene->fogdensity;
+    }
+    std::vector<Visit> pending;
+    {
+        Visit first;
+        first.handle = top;
+        world_matrix(top, first.world);
+        pending.push_back(first);
+    }
+    while (!pending.empty()) {
+        Visit at = pending.back();
+        pending.pop_back();
+        const Object* node = find(at.handle);
+        if (!node || (!node->visible && !g_preload_lights)) continue;
+        if (is_light(node->kind)) take_light(at.handle, *node, at.world);
+        for (size_t i = node->children.size(); i-- > 0;) {
+            const Object* child = find(node->children[i]);
+            if (!child) continue;
+            Visit next;
+            next.handle = node->children[i];
+            double local[16];
+            local_matrix(*child, local);
+            mat4_multiply(next.world, at.world, local);
+            pending.push_back(next);
+        }
+    }
+}
+
+void clear_to(const double background[3], View mode) {
+    if (mode == View::Overdraw) glClearColor(0, 0, 0, 1);
+    else glClearColor((GLfloat)(background[0] / 255.0), (GLfloat)(background[1] / 255.0),
+                      (GLfloat)(background[2] / 255.0), 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+// A mesh on its way to the picture.
+struct Item {
+    int64_t handle = 0;
+    double world[16];
+    double depth = 0;  // from the camera along the direction it looks
+    bool see_through = false;
+};
+
+// The six sides of what the camera sees, each as a plane that points inwards.
+void view_planes(const double view[16], const double projection[16], double planes[6][4]) {
+    double m[16];
+    mat4_multiply(m, projection, view);
+    for (int side = 0; side < 6; side++) {
+        const int row = side / 2;
+        const double sign = side % 2 == 0 ? 1.0 : -1.0;
+        double* p = planes[side];
+        for (int col = 0; col < 4; col++) p[col] = m[col * 4 + 3] + sign * m[col * 4 + row];
+        const double len = std::sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
+        if (len > 0 && std::isfinite(len)) for (int col = 0; col < 4; col++) p[col] /= len;
+    }
+}
+
+// true when the sphere around the mesh lies wholly outside one of the planes.
+bool outside_view(const Object& mesh, const double world[16], const double planes[6][4]) {
+    const Object* geometry = find(mesh.geometry);
+    if (g_preload) return false;
+    if (!mesh.frustumculled || !geometry || !find(mesh.material)) return false;
+    const Shape& shape = shape_of(*geometry);
+    if (!shape.has_bounds) return false;
+    double sphere[4] = {shape.sphere[0], shape.sphere[1], shape.sphere[2], shape.sphere[3]};
+    double lo[3], hi[3];
+    // around all instances, or around the mix of the morph targets
+    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi) || mixed_bounds(mesh, *geometry, lo, hi)) {
+        double across = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            sphere[axis] = (lo[axis] + hi[axis]) * 0.5;
+            across += (hi[axis] - lo[axis]) * (hi[axis] - lo[axis]);
+        }
+        sphere[3] = std::sqrt(across) * 0.5;
+    }
+    double centre[3], largest = 0;
+    for (int row = 0; row < 3; row++)
+        centre[row] = world[row] * sphere[0] + world[4 + row] * sphere[1] +
+                      world[8 + row] * sphere[2] + world[12 + row];
+    for (int col = 0; col < 3; col++) {
+        const double* axis = &world[col * 4];
+        largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
+    }
+    const double radius = sphere[3] * largest;
+    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
+        return false;
+    for (int side = 0; side < 6; side++) {
+        const double* p = planes[side];
+        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    }
+    return false;
+}
+
+void look_from(double view[16], const double eye[3], const double from[3], const double up[3]);
+
+// The depth picture number `at` in the size asked for, bound as the framebuffer.
+void bind_shadow_target(int at, int size) {
+    ShadowTarget& t = g_context.shadow[at];
+    if (t.size != size) {
+        if (t.texture) glDeleteTextures(1, &t.texture);
+        if (t.framebuffer) gl.DeleteFramebuffers(1, &t.framebuffer);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
+        glGenTextures(1, &t.texture);
+        glBindTexture(GL_TEXTURE_2D, t.texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        gl.GenFramebuffers(1, &t.framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.texture, 0);
+#ifndef __EMSCRIPTEN__
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+#endif
+        t.size = size;
+        gl.ActiveTexture(GL_TEXTURE0);
+    }
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+}
+
+// Draws what each casting light sees into its depth picture, once for a
+// drawing and tree, and binds the pictures behind the slots of the maps.
+void make_shadows(int64_t root) {
+    const int count = (int)g_asks.size();
+    if (count == 0) {
+        g_shadows.count = 0;
+        return;
+    }
+    int64_t top = root;
+    for (int level = 0; level < 100000; level++) {
+        const Object* o = find(top);
+        if (!o || o->parent == 0 || !find(o->parent)) break;
+        top = o->parent;
+    }
+    if (g_shadows.frame != g_frame || g_shadows.top != top || g_shadows.count != count) {
+        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; int64_t node; double world[16]; };
+        std::vector<Caster> casters;
+        std::vector<Visit> pending;
+        if (find(top)) {
+            Visit first;
+            first.handle = top;
+            world_matrix(top, first.world);
+            pending.push_back(first);
+        }
+        while (!pending.empty()) {
+            Visit at = pending.back();
+            pending.pop_back();
+            const Object* node = find(at.handle);
+            if (!node || (!node->visible && !g_preload)) continue;
+            if (node->kind == Kind::Mesh && node->castshadow && find(node->geometry) && find(node->material)) {
+                bool finite = true;
+                for (double v : at.world) finite = finite && std::isfinite(v);
+                if (finite) {
+                    Caster c;
+                    c.geometry = find(node->geometry);
+                    c.handle = node->geometry;
+                    c.mesh = node;
+                    c.node = at.handle;
+                    std::memcpy(c.world, at.world, sizeof(c.world));
+                    casters.push_back(c);
+                }
+            }
+            for (size_t i = node->children.size(); i-- > 0;) {
+                const Object* child = find(node->children[i]);
+                if (!child) continue;
+                Visit next;
+                next.handle = node->children[i];
+                double local[16];
+                local_matrix(*child, local);
+                mat4_multiply(next.world, at.world, local);
+                pending.push_back(next);
+            }
+        }
+
+        GLint framebuffer_before = 0, viewport_before[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
+        glGetIntegerv(GL_VIEWPORT, viewport_before);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.5f, 4.0f);
+        gl.UseProgram(g_context.program);
+        g_program_in_use = 0;
+        gl.Uniform1i(g_context.u_mode, 0);
+        gl.Uniform1i(g_context.u_has_map, 0);
+        for (int at = 0; at < count; at++) {
+            const ShadowAsk& ask = g_asks[at];
+            const double up_y[3] = {0, 1, 0}, up_z[3] = {0, 0, 1};
+            double view[16], projection[16] = {0}, both[16];
+            look_from(view, ask.eye, ask.to_light, std::fabs(ask.to_light[1]) > 0.99 ? up_z : up_y);
+            if (ask.spot) {
+                const double degree = 3.14159265358979323846 / 180.0;
+                const double reach = 1.0 / std::tan(std::min(ask.angle, 85.0) * degree);
+                const double near_plane = ask.far_plane / 1000.0;
+                projection[0] = reach;
+                projection[5] = reach;
+                projection[10] = -(ask.far_plane + near_plane) / (ask.far_plane - near_plane);
+                projection[11] = -1.0;
+                projection[14] = -2.0 * ask.far_plane * near_plane / (ask.far_plane - near_plane);
+            } else {
+                projection[0] = 1.0 / ask.box;
+                projection[5] = 1.0 / ask.box;
+                projection[10] = -2.0 / ask.far_plane;
+                projection[14] = -1.0;
+                projection[15] = 1.0;
+            }
+            mat4_multiply(both, projection, view);
+            double planes[6][4];
+            view_planes(view, projection, planes);
+            bind_shadow_target(at, ask.size);
+            glViewport(0, 0, ask.size, ask.size);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            for (const Caster& c : casters) {
+                if (outside_view(*c.mesh, c.world, planes)) continue;
+                GpuGeometry& g = gpu_geometry(c.handle, *c.geometry);
+                if (g.vertex_count == 0) continue;
+                double mvp[16];
+                mat4_multiply(mvp, both, c.world);
+                GLfloat mvp_f[16];
+                for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
+                gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
+                // A caster with an alpha test throws the shadow of what the test leaves.
+                const Object* cover = find(c.mesh->material);
+                bool cut = false;
+                if (cover && cover->alphatest > 0 && cover->kind != Kind::Normal) {
+                    const Lookup look = lookup_of(*cover, ColorMap);
+                    GLfloat seen = 1.0f;
+                    if (!look.file.empty()) {
+                        gl.ActiveTexture(GL_TEXTURE0);
+                        GpuTexture& texture = gpu_texture(look);
+                        texture.last_frame = g_frame;
+                        if (texture.id) {
+                            glBindTexture(GL_TEXTURE_2D, texture.id);
+                            gl.BindSampler(0, sampler_of(look, texture));
+                            gl.Uniform1i(g_context.u_map, 0);
+                            gl.Uniform4f(g_context.u_map_uv, (GLfloat)look.repeat[0], (GLfloat)look.repeat[1],
+                                         (GLfloat)look.offset[0], (GLfloat)look.offset[1]);
+                            cut = true;
+                        }
+                    }
+                    gl.Uniform4f(g_context.u_alpha, seen, 0.0f, (GLfloat)cover->alphatest, (GLfloat)cover->opacity);
+                } else {
+                    gl.Uniform4f(g_context.u_alpha, 1.0f, 0.0f, 0.0f, 1.0f);
+                }
+                gl.Uniform1i(g_context.u_has_map, cut ? 1 : 0);
+                use_morph(g_context.morph, c.node, *c.mesh, *c.geometry);
+                if (draw_copies(g_context.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
+            }
+            for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
+            g_shadows.params[at * 3] = (GLfloat)ask.bias;
+            g_shadows.params[at * 3 + 1] = (GLfloat)(ask.soft / ask.size);
+            // A cone keeps its depths unevenly: the bias, a part of the reach, is
+            // turned into a depth at the distance of the place that asks.
+            g_shadows.params[at * 3 + 2] =
+                ask.spot ? (GLfloat)(-0.5 * projection[14] * ask.far_plane) : 0.0f;
+            g_stats.shadow_maps++;
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
+        glViewport(viewport_before[0], viewport_before[1], viewport_before[2], viewport_before[3]);
+        g_shadows.count = count;
+        g_shadows.frame = g_frame;
+        g_shadows.top = top;
+    }
+    for (int at = 0; at < count; at++) {
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
+        glBindTexture(GL_TEXTURE_2D, g_context.shadow[at].texture);
+        gl.BindSampler((GLuint)(kMapSlots + at), 0);
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+}
+
+const char* kParticleVertex =
+    "layout(location = 0) in vec4 aBorn;\n"
+    "layout(location = 1) in vec4 aGo;\n"
+    "layout(location = 2) in vec4 aTurn;\n"
+    "uniform mat4 uWorld;\n"
+    "uniform mat4 uView;\n"
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uNow;\n"
+    "uniform vec4 uGravity;\n"
+    "uniform vec4 uMove;\n"
+    "uniform vec4 uTurn;\n"
+    "out vec2 vUv;\n"
+    "out float vShare;\n"
+    "out float vDepth;\n"
+    // E and G of the flight at the age a: what the start velocity and gravity
+    // are multiplied with; a short series where drag * a is small.
+    "vec2 slowed(float a) {\n"
+    "    float k = uMove.x;\n"
+    "    if (k <= 0.0) return vec2(a, 0.5 * a * a);\n"
+    "    float x = k * a;\n"
+    "    if (x < 0.1) {\n"
+    "        float e = 1.0 - x * (1.0 / 2.0 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x * (1.0 / 120.0 - x / 720.0))));\n"
+    "        float g = 1.0 / 2.0 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x * (1.0 / 120.0 - x * (1.0 / 720.0 - x / 5040.0))));\n"
+    "        return vec2(a * e, a * a * g);\n"
+    "    }\n"
+    "    float e = (1.0 - exp(-x)) / k;\n"
+    "    return vec2(e, (a - e) / k);\n"
+    "}\n"
+    // The age at which the flight, of world height y0 and upward speed vy at
+    // birth, comes down onto the floor before `life`, or -1. The height turns
+    // at most once; on its falling part Newton steps from the side where the
+    // curve bends away converge without overshooting.
+    "float landingAge(float y0, float vy, float life) {\n"
+    "    float k = uMove.x;\n"
+    "    float g = uGravity.y;\n"
+    "    float f = uMove.y;\n"
+    "    float bend = g - k * vy;\n"
+    "    float lo = 0.0;\n"
+    "    float hi = life;\n"
+    "    float r = g != 0.0 ? k * vy / g : 0.0;\n"
+    "    float top = g == 0.0 ? 0.0 : abs(r) < 0.001 ? -vy / g * (1.0 + r * (0.5 + r / 3.0)) : log(1.0 - r) / k;\n"
+    "    if (bend < 0.0) {\n"
+    "        if (vy > 0.0) {\n"
+    "            if (g >= 0.0) return -1.0;\n"
+    "            lo = top;\n"
+    "        }\n"
+    "    } else if (bend > 0.0) {\n"
+    "        if (vy >= 0.0) return -1.0;\n"
+    "        if (g > 0.0) hi = min(hi, top);\n"
+    "    } else if (vy >= 0.0) {\n"
+    "        return -1.0;\n"
+    "    }\n"
+    "    if (!(lo < hi)) return -1.0;\n"
+    "    vec2 s = slowed(lo);\n"
+    "    if (y0 + vy * s.x + g * s.y < f) return -1.0;\n"
+    // Born on the floor and going down from the start: it lies from its birth.
+    "    if (lo == 0.0 && y0 - f <= 1e-6 * max(1.0, abs(f)) && (vy < 0.0 || (vy == 0.0 && g < 0.0))) return 0.0;\n"
+    "    s = slowed(hi);\n"
+    "    if (y0 + vy * s.x + g * s.y > f) return -1.0;\n"
+    "    float a = bend < 0.0 ? hi : lo;\n"
+    "    for (int i = 0; i < 40; i++) {\n"
+    "        s = slowed(a);\n"
+    "        float fall = vy * exp(-k * a) + g * s.x;\n"
+    "        if (!(fall < 0.0)) break;\n"
+    "        float next = clamp(a - (y0 + vy * s.x + g * s.y - f) / fall, lo, hi);\n"
+    "        if (next == a) break;\n"
+    "        a = next;\n"
+    "    }\n"
+    "    return a;\n"
+    "}\n"
+    "uint mixBits(uint x) {\n"
+    "    x ^= x >> 16;\n"
+    "    x *= 0x7FEB352Du;\n"
+    "    x ^= x >> 15;\n"
+    "    x *= 0x846CA68Bu;\n"
+    "    x ^= x >> 16;\n"
+    "    return x;\n"
+    "}\n"
+    // The wander at the age a: per axis two sines of their own phase, 0 at birth.
+    "vec3 drift(float a) {\n"
+    "    uint key = floatBitsToUint(aTurn.w) ^ (floatBitsToUint(aTurn.z) * 0x9E3779B9u);\n"
+    "    float w1 = 6.2831853 * uTurn.w * a;\n"
+    "    float w2 = 1.618 * w1;\n"
+    "    vec3 d = vec3(0.0);\n"
+    "    for (int j = 0; j < 3; j++) {\n"
+    "        float p = 6.2831853 * float(mixBits(key + uint(2 * j)) >> 8u) / 16777216.0;\n"
+    "        float q = 6.2831853 * float(mixBits(key + uint(2 * j + 1)) >> 8u) / 16777216.0;\n"
+    "        d[j] = sin(w1 + p) - sin(p) + sin(w2 + q) - sin(q);\n"
+    "    }\n"
+    "    return d * (0.25 * uMove.w);\n"
+    "}\n"
+    "void main() {\n"
+    "    float age = uNow.x - aBorn.w;\n"
+    "    vUv = vec2(0.0);\n"
+    "    vShare = 0.0;\n"
+    "    vDepth = 0.0;\n"
+    "    if (aGo.w <= 0.0 || age < 0.0 || age >= aGo.w) {\n"
+    "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vShare = age / aGo.w;\n"
+    "    float flown = age;\n"
+    "    bool lies = false;\n"
+    "    if (uMove.z > 0.5) {\n"
+    "        float landed = landingAge((uWorld * vec4(aBorn.xyz, 1.0)).y, (uWorld * vec4(aGo.xyz, 0.0)).y, aGo.w);\n"
+    "        if (landed >= 0.0 && age >= landed) {\n"
+    "            lies = true;\n"
+    "            flown = landed;\n"
+    "        }\n"
+    "    }\n"
+    "    vec2 s = slowed(flown);\n"
+    "    vec4 place = uWorld * vec4(aBorn.xyz + aGo.xyz * s.x, 1.0);\n"
+    "    place.xyz += uGravity.xyz * s.y;\n"
+    "    if (uMove.w > 0.0 && uTurn.w > 0.0) place.xyz += drift(flown);\n"
+    "    vec2 side = (corner - 0.5) * mix(uNow.y, uNow.z, vShare);\n"
+    "    if (uTurn.x != 0.0 || uTurn.y != 0.0 || uTurn.z != 0.0) {\n"
+    "        float angle = 6.2831853 * uTurn.y * aTurn.x + uTurn.x * (1.0 - 2.0 * uTurn.y * aTurn.y) * flown;\n"
+    "        if (uTurn.z != 0.0 && !lies)\n"
+    "            side.x *= cos(6.2831853 * uTurn.y * aTurn.z + uTurn.z * (1.0 - uTurn.y * aTurn.w) * flown);\n"
+    "        float c = cos(angle);\n"
+    "        float n = sin(angle);\n"
+    "        side = vec2(side.x * c - side.y * n, side.x * n + side.y * c);\n"
+    "    }\n"
+    "    if (lies) {\n"
+    "        place.y = uMove.y;\n"
+    "        place.xyz += vec3(side.x, 0.0, -side.y);\n"
+    "    }\n"
+    "    vec4 seen = uView * place;\n"
+    "    if (!lies) seen.xy += side;\n"
+    "    vDepth = -seen.z;\n"
+    "    vUv = corner;\n"
+    "    gl_Position = uProj * seen;\n"
+    "}\n";
+
+// uHow: 1 with a picture, the most a channel shows, 1 for additive.
+const char* kParticleFragment =
+    "in vec2 vUv;\n"
+    "in float vShare;\n"
+    "in float vDepth;\n"
+    "uniform vec4 uFrom;\n"
+    "uniform vec4 uTo;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "uniform sampler2D uMap;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 c = mix(uFrom, uTo, vShare);\n"
+    "    if (uHow.x > 0.5) c *= texture(uMap, vUv);\n"
+    "    vec3 shown = min(c.rgb, vec3(uHow.y));\n"
+    "    float fog = fogShare(vDepth);\n"
+    "    if (uHow.z > 0.5) fragColor = vec4(shown * (c.a * (1.0 - fog)), 1.0);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), c.a);\n"
+    "}\n";
+
+const int64_t kMostInEmitter = 200000, kMostParticles = 1000000;
+const int kParticleFloats = 12;
+
+uint64_t mixed(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+// The number `which` (0 to 6) of the particle `number` of an emitter with `seed`, from 0 up to 1.
+double drawn(uint64_t seed, uint64_t number, uint64_t which) {
+    const uint64_t x = mixed(mixed(seed) ^ mixed(number * 8u + which + 0x51ull));
+    return (double)(x >> 11) * (1.0 / 9007199254740992.0);
+}
+
+// The number `which` (0 to 3) of the second set of a particle, for turning:
+// 24 bits, so that a float holds it exactly.
+float drawn_turn(uint64_t seed, uint64_t number, uint64_t which) {
+    const uint64_t x = mixed(mixed(seed ^ 0xD1B54A32D192ED03ull) ^ mixed(number * 4u + which + 0x2Bull));
+    return (float)(x >> 40) * (1.0f / 16777216.0f);
+}
+
+double life_of(const Object& e, uint64_t number) {
+    return e.life * (1.0 - e.lifespread * drawn((uint64_t)e.seed, number, 3));
+}
+
+// What a particle is born with: its place, the time of its birth after
+// "start", its velocity, its life and its four numbers for turning.
+void particle_record(const Object& e, uint64_t number, double born, float out[kParticleFloats]) {
+    const uint64_t seed = (uint64_t)e.seed;
+    const double two_pi = 6.283185307179586;
+    const double speed = std::sqrt(e.velocity[0] * e.velocity[0] + e.velocity[1] * e.velocity[1] +
+                                   e.velocity[2] * e.velocity[2]);
+    double w[3] = {0, 1, 0};
+    if (speed > 0) for (int i = 0; i < 3; i++) w[i] = e.velocity[i] / speed;
+    const double a[3] = {std::fabs(w[0]) < 0.9 ? 1.0 : 0.0, std::fabs(w[0]) < 0.9 ? 0.0 : 1.0, 0.0};
+    double u[3] = {a[1] * w[2] - a[2] * w[1], a[2] * w[0] - a[0] * w[2], a[0] * w[1] - a[1] * w[0]};
+    const double u_long = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (double& c : u) c /= u_long;
+    const double t[3] = {w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]};
+    const double cos_most = std::cos(e.spread * two_pi / 360.0);
+    const double cos_off = 1.0 - drawn(seed, number, 0) * (1.0 - cos_most);
+    const double sin_off = std::sqrt(std::max(0.0, 1.0 - cos_off * cos_off));
+    const double around = two_pi * drawn(seed, number, 1);
+    const double fast = speed * (1.0 - e.speedspread * drawn(seed, number, 2));
+    const double far_out = e.emit_radius * std::cbrt(drawn(seed, number, 4));
+    const double up = 1.0 - 2.0 * drawn(seed, number, 5);
+    const double flat = std::sqrt(std::max(0.0, 1.0 - up * up));
+    const double turn = two_pi * drawn(seed, number, 6);
+    out[0] = (float)(far_out * flat * std::cos(turn));
+    out[1] = (float)(far_out * up);
+    out[2] = (float)(far_out * flat * std::sin(turn));
+    out[3] = (float)born;
+    for (int i = 0; i < 3; i++)
+        out[4 + i] = (float)(fast * (w[i] * cos_off + (u[i] * std::cos(around) + t[i] * std::sin(around)) * sin_off));
+    out[7] = (float)life_of(e, number);
+    for (int i = 0; i < 4; i++) out[8 + i] = drawn_turn(seed, number, (uint64_t)i);
+}
+
+void particle_program(const char* fn) {
+    ParticleProgram& p = g_context.particles;
+    if (p.id) return;
+    p.id = link_program(kParticleVertex, kParticleFragment, fn);
+    p.u_world = gl.GetUniformLocation(p.id, "uWorld");
+    p.u_view = gl.GetUniformLocation(p.id, "uView");
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_now = gl.GetUniformLocation(p.id, "uNow");
+    p.u_gravity = gl.GetUniformLocation(p.id, "uGravity");
+    p.u_move = gl.GetUniformLocation(p.id, "uMove");
+    p.u_turn = gl.GetUniformLocation(p.id, "uTurn");
+    p.u_from = gl.GetUniformLocation(p.id, "uFrom");
+    p.u_to = gl.GetUniformLocation(p.id, "uTo");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+}
+
+// Writes the records of the stream particles first to last into their slots.
+void fill_stream(const Object& e, const GpuEmitter& g, int64_t first, int64_t last) {
+    if (last < first) return;
+    const int64_t burst = (int64_t)e.burst;
+    std::vector<float> rows;
+    int64_t k = first;
+    while (k <= last) {
+        const int64_t slot = k % g.stream_slots;
+        const int64_t run = std::min(last - k + 1, g.stream_slots - slot);
+        rows.resize((size_t)run * kParticleFloats);
+        for (int64_t i = 0; i < run; i++)
+            particle_record(e, (uint64_t)(burst + k + i), (double)(k + i) / e.rate, rows.data() + (size_t)i * kParticleFloats);
+        gl.BufferSubData(GL_ARRAY_BUFFER, (BufferSize)((burst + slot) * kParticleFloats * (int64_t)sizeof(float)),
+                         (BufferSize)(rows.size() * sizeof(float)), rows.data());
+        k += run;
+    }
+}
+
+// Draws the particles an emitter has alive at the clock's time.
+void draw_emitter(int64_t handle, const Object& e, const double world[16], const double view[16],
+                  const double projection[16]) {
+    const double now = clock_now() - e.start;
+    const double longest = e.duration > 0 ? std::min(e.life, e.duration) : e.life;
+    const int64_t burst = (int64_t)e.burst;
+    if ((double)burst + e.rate * longest > (double)kMostInEmitter) {
+        warn(label_of(handle) + ": more than " + std::to_string(kMostInEmitter) + " particles alive at once, not drawn");
+        return;
+    }
+    if (g_stats.particles >= kMostParticles) {
+        warn(label_of(handle) + ": the drawing has " + std::to_string(kMostParticles) + " particles, this emitter is left out");
+        return;
+    }
+    if ((!(now >= 0) || !std::isfinite(now)) && !g_preload) return;
+
+    // The stream particles that can be alive: born after now - life, up to now.
+    int64_t first = 0, last = -1;
+    if (e.rate > 0 && now * e.rate < 9.0e15 && now * e.rate > -9.0e15) {
+        last = (int64_t)std::floor(now * e.rate);
+        if (e.duration > 0) last = std::min(last, (int64_t)std::ceil(e.duration * e.rate) - 1);
+        first = std::max<int64_t>(0, (int64_t)std::floor((now - e.life) * e.rate) + 1);
+    }
+    const bool burst_alive = burst > 0 && now < e.life;
+    int64_t alive = 0;
+    if (e.lifespread > 0) {
+        if (burst_alive)
+            for (int64_t j = 0; j < burst; j++) alive += now < life_of(e, (uint64_t)j) ? 1 : 0;
+        for (int64_t k = first; k <= last; k++)
+            alive += now - (double)k / e.rate < life_of(e, (uint64_t)(burst + k)) ? 1 : 0;
+    } else {
+        alive = (burst_alive ? burst : 0) + std::max<int64_t>(0, last - first + 1);
+    }
+    if (alive == 0 && !g_preload) return;
+
+    GpuEmitter& g = g_context.emitters[handle];
+    const std::vector<double> made_for = {e.seed, e.rate, e.burst, e.duration, e.life, e.lifespread, e.emit_radius,
+                                          e.velocity[0], e.velocity[1], e.velocity[2], e.spread, e.speedspread};
+    const int64_t stream_slots = e.rate > 0 ? (int64_t)std::floor(e.rate * longest) + 2 : 0;
+    if (!g.vao) {
+        gl.GenVertexArrays(1, &g.vao);
+        gl.GenBuffers(1, &g.buffer);
+        gl.BindVertexArray(g.vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+        const GLsizei stride = (GLsizei)(kParticleFloats * sizeof(float));
+        for (GLuint at = 0; at < 3; at++) {
+            gl.EnableVertexAttribArray(at);
+            gl.VertexAttribPointer(at, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+            gl.VertexAttribDivisor(at, 1);
+        }
+    }
+    gl.BindVertexArray(g.vao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+    if (g.made_for != made_for) {
+        g.made_for = made_for;
+        g.stream_slots = stream_slots;
+        g.slots = burst + stream_slots;
+        const std::vector<float> nothing((size_t)g.slots * kParticleFloats, 0.0f);
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(nothing.size() * sizeof(float)), nothing.data(), GL_DYNAMIC_DRAW);
+        if (burst > 0) {
+            std::vector<float> rows((size_t)burst * kParticleFloats);
+            for (int64_t j = 0; j < burst; j++) particle_record(e, (uint64_t)j, 0.0, rows.data() + (size_t)j * kParticleFloats);
+            gl.BufferSubData(GL_ARRAY_BUFFER, 0, (BufferSize)(rows.size() * sizeof(float)), rows.data());
+        }
+        g.first = 0;
+        g.last = -1;
+    }
+    if (last >= first) {
+        if (g.last < g.first || first > g.last || last < g.first) {
+            fill_stream(e, g, first, last);
+        } else {
+            fill_stream(e, g, g.last + 1, last);
+            fill_stream(e, g, first, g.first - 1);
+        }
+        g.first = first;
+        g.last = last;
+    }
+
+    particle_program(g_drawing_fn);
+    const ParticleProgram& p = g_context.particles;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    GLfloat world_f[16], view_f[16], projection_f[16];
+    for (int i = 0; i < 16; i++) {
+        world_f[i] = (GLfloat)world[i];
+        view_f[i] = (GLfloat)view[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    gl.UniformMatrix4fv(p.u_world, 1, GL_FALSE, world_f);
+    gl.UniformMatrix4fv(p.u_view, 1, GL_FALSE, view_f);
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_now, (GLfloat)now, (GLfloat)e.size, (GLfloat)e.sizeend, 0);
+    gl.Uniform4f(p.u_gravity, (GLfloat)e.gravity[0], (GLfloat)e.gravity[1], (GLfloat)e.gravity[2], 0);
+    const double radians = 3.141592653589793 / 180.0;
+    gl.Uniform4f(p.u_move, (GLfloat)e.drag, (GLfloat)e.floor_height, e.landing ? 1.0f : 0.0f, (GLfloat)e.wander);
+    gl.Uniform4f(p.u_turn, (GLfloat)(e.spin * radians), (GLfloat)e.spinspread, (GLfloat)(e.flutter * radians),
+                 (GLfloat)e.wanderspeed);
+    const double bright = e.intensity / 255.0;
+    gl.Uniform4f(p.u_from, (GLfloat)(e.color[0] * bright), (GLfloat)(e.color[1] * bright), (GLfloat)(e.color[2] * bright),
+                 (GLfloat)e.opacity);
+    gl.Uniform4f(p.u_to, (GLfloat)(e.colorend[0] * bright), (GLfloat)(e.colorend[1] * bright),
+                 (GLfloat)(e.colorend[2] * bright), (GLfloat)e.opacityend);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    bool has_map = false;
+    gl.ActiveTexture(GL_TEXTURE0);
+    if (!e.maps[0].path.empty()) {
+        Lookup look;
+        look.file = e.maps[0].path;
+        look.wraps = look.wrapt = 1;
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            glBindTexture(GL_TEXTURE_2D, texture.id);
+            gl.BindSampler(0, sampler_of(look, texture));
+            gl.Uniform1i(p.u_map, 0);
+            has_map = true;
+        } else {
+            warn(label_of(handle) + ": cannot load the map " + look.file + " (" + texture.why_not + "), drawn filled");
+        }
+    }
+    gl.Uniform4f(p.u_how, has_map ? 1.0f : 0.0f, g_most, e.additive ? 1.0f : 0.0f, 0);
+    if (e.additive) glBlendFunc(GL_ONE, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Lying squares are pulled a few depth steps nearer than a ground at the floor.
+    if (e.landing) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-1.0f, -4.0f);
+    }
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei)g.slots);
+    if (e.landing) {
+        glPolygonOffset(0.0f, 0.0f);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+    if (has_map) gl.BindSampler(0, 0);
+    g_stats.particles += alive;
+    g_stats.draw_calls++;
+    g_stats.triangles += alive * 2;
+}
+
+// ── labels ───────────────────────────────────────────────────────────
+
+const char* kLabelVertex =
+    "layout(location = 0) in vec4 aBox;\n"
+    "layout(location = 1) in vec4 aCell;\n"
+    "uniform mat4 uModelView;\n"
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uAtlas;\n"
+    "out vec2 vUv;\n"
+    "out vec2 vTexel;\n"
+    "out float vDepth;\n"
+    "void main() {\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vec2 p = mix(aBox.xy, aBox.zw, corner) * uHow.yz;\n"
+    "    vec4 seen;\n"
+    "    if (uHow.x > 0.5) {\n"
+    "        seen = uModelView * vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "        seen.xy += p;\n"
+    "    } else {\n"
+    "        seen = uModelView * vec4(p, 0.0, 1.0);\n"
+    "    }\n"
+    "    vDepth = -seen.z;\n"
+    "    vTexel = mix(aCell.xy, aCell.zw, corner);\n"
+    "    vUv = vTexel / uAtlas.xy;\n"
+    "    gl_Position = uProj * seen;\n"
+    "}\n";
+
+// uAtlas: width and height of the atlas, the distances a byte spans in its pixels.
+// The coverage runs from 0 to 1 across one pixel of the drawing at the outline.
+const char* kLabelFragment =
+    "in vec2 vUv;\n"
+    "in vec2 vTexel;\n"
+    "in float vDepth;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform vec4 uAtlas;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    float inside = (texture(uMap, vUv).r - 0.5) * uAtlas.z;\n"
+    "    float per = max(0.5 * (length(dFdx(vTexel)) + length(dFdy(vTexel))), 1e-4);\n"
+    "    float a = uColor.a * clamp(inside / per + 0.5, 0.0, 1.0);\n"
+    "    if (a <= 0.0) discard;\n"
+    "    fragColor = vec4(mix(uColor.rgb, uFogColor.rgb, fogShare(vDepth)), a);\n"
+    "}\n";
+
+const int kAtlasStart = 512, kAtlasMost = 4096;
+// A glyph larger than this many em on a side gets no picture.
+const double kMostGlyphEm = 4;
+uint64_t g_atlas_serial = 0;
+
+void label_program(const char* fn) {
+    LabelProgram& p = g_context.label_program;
+    if (p.id) return;
+    p.id = link_program(kLabelVertex, kLabelFragment, fn);
+    p.u_model_view = gl.GetUniformLocation(p.id, "uModelView");
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_atlas = gl.GetUniformLocation(p.id, "uAtlas");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+}
+
+// The pixels between the two given ones, a byte each, into the bound texture.
+void upload_red(int x, int y, int w, int h, const uint8_t* texels, bool whole) {
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (whole) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, texels);
+    else glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, texels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+}
+
+// Makes the texture of an atlas from its pixels, in the size it has now.
+void atlas_texture(GlyphAtlas& a) {
+    if (!a.texture) glGenTextures(1, &a.texture);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, a.texture);
+    upload_red(0, 0, a.width, a.height, a.pixels.data(), true);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+}
+
+// Empties an atlas: no glyph, all pixels far outside, a new generation.
+void empty_atlas(GlyphAtlas& a, int side) {
+    a.glyphs.clear();
+    a.no_room.clear();
+    a.width = a.height = side;
+    a.pixels.assign((size_t)side * (size_t)side, 0);
+    a.shelf_x = a.shelf_y = a.shelf_h = 0;
+    a.generation = ++g_atlas_serial;
+    atlas_texture(a);
+}
+
+// A place for a cell of w x h pixels with a free pixel to its right and above
+// it; the atlas doubles while it can. False when there is none.
+bool place_cell(GlyphAtlas& a, int w, int h, int& x, int& y) {
+    for (;;) {
+        if (a.shelf_x + w + 1 > a.width) {
+            a.shelf_y += a.shelf_h + 1;
+            a.shelf_x = 0;
+            a.shelf_h = 0;
+        }
+        if (w + 1 <= a.width && a.shelf_y + h + 1 <= a.height) {
+            x = a.shelf_x;
+            y = a.shelf_y;
+            a.shelf_x += w + 1;
+            a.shelf_h = std::max(a.shelf_h, h);
+            return true;
+        }
+        if (a.width >= kAtlasMost) return false;
+        const int side = a.width * 2;
+        std::vector<uint8_t> bigger((size_t)side * (size_t)side, 0);
+        for (int row = 0; row < a.height; row++)
+            std::memcpy(&bigger[(size_t)row * (size_t)side], &a.pixels[(size_t)row * (size_t)a.width], (size_t)a.width);
+        a.pixels.swap(bigger);
+        a.width = a.height = side;
+        atlas_texture(a);
+    }
+}
+
+// The squared distance from each place of a line to the nearest place whose
+// f is 0: the lower envelope of the parabolas (q - r)^2 + f[r], in one pass.
+// f is read `stride` apart, `out` is written one after the other.
+void distance_line(const double* f, int n, size_t stride, double* out, std::vector<int>& v, std::vector<double>& z) {
+    const double kUnreached = 1e20;
+    v.assign((size_t)n, 0);
+    z.assign((size_t)n + 1, 0);
+    int k = 0;
+    z[0] = -kUnreached;
+    z[1] = kUnreached;
+    for (int q = 1; q < n; q++) {
+        const double fq = f[(size_t)q * stride] + (double)q * q;
+        double s = 0;
+        for (;;) {
+            const int r = v[(size_t)k];
+            s = (fq - (f[(size_t)r * stride] + (double)r * r)) / (2.0 * (q - r));
+            if (s > z[(size_t)k] || k == 0) break;
+            k--;
+        }
+        k++;
+        v[(size_t)k] = q;
+        z[(size_t)k] = s;
+        z[(size_t)k + 1] = kUnreached;
+    }
+    k = 0;
+    for (int q = 0; q < n; q++) {
+        while (z[(size_t)k + 1] < q) k++;
+        const int r = v[(size_t)k];
+        out[q] = (double)(q - r) * (q - r) + f[(size_t)r * stride];
+    }
+}
+
+// Squared distances on a grid of w x h to the nearest place where `grid` is 0;
+// the grid holds 0 or a large number and is overwritten.
+void distance_grid(std::vector<double>& grid, int w, int h) {
+    std::vector<int> v;
+    std::vector<double> z, line((size_t)std::max(w, h));
+    for (int x = 0; x < w; x++) {
+        distance_line(&grid[(size_t)x], h, (size_t)w, line.data(), v, z);
+        for (int y = 0; y < h; y++) grid[(size_t)y * (size_t)w + (size_t)x] = line[(size_t)y];
+    }
+    for (int y = 0; y < h; y++) {
+        double* row = &grid[(size_t)y * (size_t)w];
+        distance_line(row, w, 1, line.data(), v, z);
+        std::memcpy(row, line.data(), (size_t)w * sizeof(double));
+    }
+}
+
+// The distance picture of a glyph with `per_em` pixels per em: each byte is
+// 0.5 + distance / (2 * spread), distances in its pixels, above 0.5 inside.
+// The outline is filled by the non-zero rule on a finer grid and measured
+// there. False with the reason when the glyph is too large.
+bool glyph_field(const GlyphOutline& outline, int per_em, int spread, LabelGlyph& out, std::vector<uint8_t>& field,
+                 int& w, int& h, std::string& why) {
+    double lo[2] = {0, 0}, hi[2] = {0, 0};
+    bool any = false;
+    for (const auto& c : outline.contours)
+        for (const auto& p : c)
+            for (int axis = 0; axis < 2; axis++) {
+                lo[axis] = any ? std::min(lo[axis], p[axis]) : p[axis];
+                hi[axis] = any ? std::max(hi[axis], p[axis]) : p[axis];
+                if (axis == 1) any = true;
+            }
+    if (!any) return true;
+    if (!(hi[0] - lo[0] <= kMostGlyphEm) || !(hi[1] - lo[1] <= kMostGlyphEm)) {
+        why = "it is more than " + std::to_string((int)kMostGlyphEm) + " em wide or high";
+        return false;
+    }
+    const int x0 = (int)std::floor(lo[0] * per_em) - spread - 1, y0 = (int)std::floor(lo[1] * per_em) - spread - 1;
+    const int x1 = (int)std::ceil(hi[0] * per_em) + spread + 1, y1 = (int)std::ceil(hi[1] * per_em) + spread + 1;
+    w = x1 - x0;
+    h = y1 - y0;
+    const int fine = std::max(1, std::min(4, 256 / per_em));
+    const int fw = w * fine, fh = h * fine;
+    const double scale = (double)per_em * fine;
+
+    // The edges of the outline in pixels of the fine grid, the place of pixel (i, j) at (i + 0.5, j + 0.5).
+    struct Edge { double ax, ay, bx, by; };
+    std::vector<Edge> edges;
+    for (const auto& c : outline.contours)
+        for (size_t i = 0; i < c.size(); i++) {
+            const auto& a = c[i];
+            const auto& b = c[(i + 1) % c.size()];
+            edges.push_back({a[0] * scale - (double)x0 * fine, a[1] * scale - (double)y0 * fine,
+                             b[0] * scale - (double)x0 * fine, b[1] * scale - (double)y0 * fine});
+        }
+    std::vector<uint8_t> inside((size_t)fw * (size_t)fh, 0);
+    std::vector<std::pair<double, int>> crossings;
+    for (int j = 0; j < fh; j++) {
+        const double y = j + 0.5;
+        crossings.clear();
+        for (const Edge& e : edges) {
+            if ((e.ay <= y) == (e.by <= y)) continue;
+            const double x = e.ax + (y - e.ay) * (e.bx - e.ax) / (e.by - e.ay);
+            crossings.push_back({x, e.by > e.ay ? 1 : -1});
+        }
+        std::sort(crossings.begin(), crossings.end());
+        int winding = 0;
+        for (size_t k = 0; k + 1 < crossings.size(); k++) {
+            winding += crossings[k].second;
+            if (winding == 0) continue;
+            const int from = std::max(0, (int)std::ceil(crossings[k].first - 0.5));
+            const int to = std::min(fw - 1, (int)std::ceil(crossings[k + 1].first - 0.5) - 1);
+            for (int i = from; i <= to; i++) inside[(size_t)j * (size_t)fw + (size_t)i] = 1;
+        }
+    }
+    const double kUnreached = 1e20;
+    std::vector<double> to_inside(inside.size()), to_outside(inside.size());
+    for (size_t p = 0; p < inside.size(); p++) {
+        to_inside[p] = inside[p] ? 0 : kUnreached;
+        to_outside[p] = inside[p] ? kUnreached : 0;
+    }
+    distance_grid(to_inside, fw, fh);
+    distance_grid(to_outside, fw, fh);
+
+    field.assign((size_t)w * (size_t)h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double sum = 0;
+            for (int j = 0; j < fine; j++)
+                for (int i = 0; i < fine; i++) {
+                    const size_t p = (size_t)(y * fine + j) * (size_t)fw + (size_t)(x * fine + i);
+                    sum += inside[p] ? std::sqrt(to_outside[p]) - 0.5 : 0.5 - std::sqrt(to_inside[p]);
+                }
+            const double d = sum / ((double)fine * fine) / fine;
+            const double v = std::max(0.0, std::min(1.0, 0.5 + d / (2.0 * spread)));
+            field[(size_t)y * (size_t)w + (size_t)x] = (uint8_t)std::lround(v * 255.0);
+        }
+    out.box[0] = (float)((double)x0 / per_em);
+    out.box[1] = (float)((double)y0 / per_em);
+    out.box[2] = (float)((double)x1 / per_em);
+    out.box[3] = (float)((double)y1 / per_em);
+    out.drawn = true;
+    return true;
+}
+
+int spread_of(int per_em) { return std::max(2, per_em / 8); }
+
+// The glyph of an atlas, drawn into it the first time it is asked for.
+// nullptr when the atlas has no room for it (`full`) or the drawing has
+// drawn its share of new letters (`later`); `step` is its step then.
+// What the letters newly drawn into atlases in one drawing may cost: for
+// each its corners times its rows plus its pixels.
+const double kMostRasterWork = 5e8;
+// The most atlases a GL context holds.
+const size_t kMostAtlases = 32;
+uint64_t g_raster_frame = 0;
+double g_raster_work = 0;
+
+const LabelGlyph* atlas_glyph(GlyphAtlas& a, const Font& font, uint32_t glyph, int per_em, bool& full, bool& later, double& step) {
+    auto found = a.glyphs.find(glyph);
+    if (found != a.glyphs.end()) return &found->second;
+    auto refused = a.no_room.find(glyph);
+    if (refused != a.no_room.end()) {
+        full = true;
+        step = refused->second;
+        return nullptr;
+    }
+    if (g_raster_frame != (uint64_t)g_frame) {
+        g_raster_frame = (uint64_t)g_frame;
+        g_raster_work = 0;
+    }
+    LabelGlyph made;
+    std::vector<uint8_t> field;
+    int w = 0, h = 0;
+    try {
+        const GlyphOutline outline = font_outline(font, glyph, per_em <= 64 ? 8 : 16);
+        made.advance = outline.advance;
+        double corners = 0;
+        for (const auto& ring : outline.contours) corners += (double)ring.size();
+        if (g_raster_work > kMostRasterWork) {
+            later = true;
+            step = outline.advance;
+            return nullptr;
+        }
+        g_raster_work += corners * 4.0 * per_em + 16.0 * per_em * per_em;
+        if (!glyph_field(outline, per_em, spread_of(per_em), made, field, w, h, made.why_not)) made.drawn = false;
+    } catch (const std::bad_alloc&) {
+        made.why_not = "not enough memory";
+    } catch (const std::runtime_error& e) {
+        made.why_not = e.what();
+    }
+    if (made.drawn) {
+        int x = 0, y = 0;
+        if (!place_cell(a, w, h, x, y)) {
+            full = true;
+            step = made.advance;
+            a.no_room[glyph] = made.advance;
+            return nullptr;
+        }
+        for (int row = 0; row < h; row++)
+            std::memcpy(&a.pixels[(size_t)(y + row) * (size_t)a.width + (size_t)x], &field[(size_t)row * (size_t)w], (size_t)w);
+        gl.ActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, a.texture);
+        upload_red(x, y, w, h, field.data(), false);
+        made.cell[0] = (float)x;
+        made.cell[1] = (float)y;
+        made.cell[2] = (float)(x + w);
+        made.cell[3] = (float)(y + h);
+    }
+    return &(a.glyphs[glyph] = made);
+}
+
+std::string code_point(uint32_t c) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "U+%04X", (unsigned)c);
+    return text;
+}
+
+// Lays the letters of a label into its buffer as the atlas has them now. The
+// layout is that of SCENE.MODEL("text") with "spacing" 0 and "linespacing" 1.
+// When the atlas runs full: false, or with `partial` the letters without room
+// are left out.
+bool lay_label(int64_t handle, const Object& o, const Font& font, const std::string& path, GlyphAtlas& a, GpuLabel& g,
+               bool partial) {
+    std::vector<uint32_t> letters;
+    characters_of(o.text, letters);
+    std::vector<std::vector<uint32_t>> lines(1);
+    for (uint32_t c : letters) {
+        if (c == 10) lines.emplace_back();
+        else if (c >= 32 && c != 127) lines.back().push_back(c);
+    }
+    std::vector<float> records;
+    g.warnings.clear();
+    g.unfinished = false;
+    bool full = false;
+    const double line_height = font_line_height(font);
+    for (size_t row = 0; row < lines.size(); row++) {
+        // Each letter and its step; a letter without room in the atlas is null and keeps its step.
+        std::vector<std::pair<const LabelGlyph*, double>> shapes;
+        double width = 0;
+        for (uint32_t c : lines[row]) {
+            double step = 0;
+            bool no_room = false, later = false;
+            const LabelGlyph* shape = atlas_glyph(a, font, font_glyph(font, c), o.resolution, no_room, later, step);
+            if (no_room && !partial) return false;
+            full = full || no_room;
+            g.unfinished = g.unfinished || later;
+            if (shape) {
+                step = shape->advance;
+                if (!shape->why_not.empty())
+                    g.warnings.push_back(label_of(handle) + ": the letter " + code_point(c) + " of the font " + path +
+                                         " is left out (" + shape->why_not + ")");
+            }
+            shapes.push_back({shape, step});
+            width += step;
+        }
+        double pen = o.align == 1 ? -width / 2 : (o.align == 2 ? -width : 0);
+        const double base = -(double)row * line_height;
+        for (const auto& placed : shapes) {
+            const LabelGlyph* shape = placed.first;
+            if (shape && shape->drawn) {
+                records.push_back((float)(pen + shape->box[0]));
+                records.push_back((float)(base + shape->box[1]));
+                records.push_back((float)(pen + shape->box[2]));
+                records.push_back((float)(base + shape->box[3]));
+                records.insert(records.end(), shape->cell, shape->cell + 4);
+            }
+            pen += placed.second;
+        }
+    }
+    if (full)
+        g.warnings.push_back(label_of(handle) + ": the atlas of the font " + path + " at the resolution " +
+                             std::to_string(o.resolution) + " is full, letters are left out");
+    if (g.unfinished)
+        g.warnings.push_back(label_of(handle) + ": more new letters than one drawing makes, the rest follow in the next drawing");
+    if (!g.vao) {
+        gl.GenVertexArrays(1, &g.vao);
+        gl.GenBuffers(1, &g.buffer);
+        gl.BindVertexArray(g.vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+        const GLsizei stride = (GLsizei)(8 * sizeof(float));
+        for (GLuint at = 0; at < 2; at++) {
+            gl.EnableVertexAttribArray(at);
+            gl.VertexAttribPointer(at, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+            gl.VertexAttribDivisor(at, 1);
+        }
+    }
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+    if (!records.empty())
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(records.size() * sizeof(float)), records.data(), GL_DYNAMIC_DRAW);
+    g.count = (GLsizei)(records.size() / 8);
+    g.generation = a.generation;
+    return true;
+}
+
+// Draws the letters of a label, all in one call.
+void draw_label(int64_t handle, const Object& o, const double world[16], const double view[16], const double projection[16]) {
+    if (o.text.empty() || !(o.size > 0)) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) {
+            warn(label_of(handle) + ": the transform is not finite, not drawn");
+            return;
+        }
+    double model_view[16];
+    mat4_multiply(model_view, view, world);
+    const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
+                     - world[4] * (world[1]*world[10] - world[9]*world[2])
+                     + world[8] * (world[1]*world[6]  - world[5]*world[2]);
+    if (!o.billboard) {
+        // The side the letters face, in the camera's space; a plane faces the eye everywhere or nowhere.
+        const double* x = &model_view[0];
+        const double* y = &model_view[4];
+        double facing[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+        if (det < 0) for (double& f : facing) f = -f;
+        const bool perspective = projection[15] == 0;
+        const double toward = perspective ? -(facing[0] * model_view[12] + facing[1] * model_view[13] + facing[2] * model_view[14])
+                                          : facing[2];
+        if (!(toward > 0) && !g_preload) return;
+    }
+    std::string path = o.font.empty() ? default_font_path() : o.font;
+    if (path.empty()) {
+        warn(label_of(handle) + ": the font that comes with jdBasic is not found, not drawn");
+        return;
+    }
+    auto failed = g_context.font_failures.find(path);
+    if (failed != g_context.font_failures.end() && failed->second.frame == g_frame) {
+        warn(label_of(handle) + ": cannot load the font " + path + " (" + failed->second.why + "), not drawn");
+        return;
+    }
+    const std::string key = path + "|" + std::to_string(o.resolution);
+    GpuLabel& g = g_context.labels[handle];
+    const std::string made_for = o.text + '\0' + key + '\0' + std::to_string(o.align);
+    GlyphAtlas* atlas = nullptr;
+    try {
+        const Font& font = font_of(path);
+        g_context.font_failures.erase(path);
+        if (!g_context.atlases.count(key) && g_context.atlases.size() >= kMostAtlases) {
+            warn(label_of(handle) + ": the drawing uses more than " + std::to_string(kMostAtlases) +
+                 " pairs of font and resolution, not drawn");
+            return;
+        }
+        atlas = &g_context.atlases[key];
+        if (!atlas->texture) empty_atlas(*atlas, kAtlasStart);
+        if (g.made_for != made_for || g.generation != atlas->generation) {
+            g.made_for.clear();
+            if (!lay_label(handle, o, font, path, *atlas, g, false)) {
+                // Emptied once in a drawing; what finds no room then is left out.
+                if (atlas->emptied_frame != g_frame) {
+                    atlas->emptied_frame = g_frame;
+                    empty_atlas(*atlas, atlas->width);
+                }
+                lay_label(handle, o, font, path, *atlas, g, true);
+            }
+            if (!g.unfinished) g.made_for = made_for;
+            if (g.unfinished) g_labels_wait = true;
+        }
+    } catch (const std::bad_alloc&) {
+        g_context.font_failures[path] = {g_frame, "not enough memory"};
+        warn(label_of(handle) + ": cannot load the font " + path + " (not enough memory), not drawn");
+        return;
+    } catch (const std::runtime_error& e) {
+        g_context.font_failures[path] = {g_frame, e.what()};
+        warn(label_of(handle) + ": cannot load the font " + path + " (" + e.what() + "), not drawn");
+        return;
+    }
+    atlas->last_frame = g_frame;
+    for (const std::string& w : g.warnings) warn(w);
+    if (g.count == 0) return;
+
+    GLfloat model_view_f[16], projection_f[16];
+    for (int i = 0; i < 16; i++) {
+        model_view_f[i] = (GLfloat)model_view[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    double sx = o.size, sy = o.size;
+    if (o.billboard) {
+        sx *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
+        sy *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
+        glFrontFace(GL_CCW);
+    } else {
+        glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    }
+    glEnable(GL_CULL_FACE);
+
+    label_program(g_drawing_fn);
+    const LabelProgram& p = g_context.label_program;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    gl.UniformMatrix4fv(p.u_model_view, 1, GL_FALSE, model_view_f);
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_how, o.billboard ? 1.0f : 0.0f, (GLfloat)sx, (GLfloat)sy, 0);
+    gl.Uniform4f(p.u_atlas, (GLfloat)atlas->width, (GLfloat)atlas->height, (GLfloat)(2 * spread_of(o.resolution)), 0);
+    gl.Uniform4f(p.u_color, (GLfloat)(o.color[0] / 255.0), (GLfloat)(o.color[1] / 255.0), (GLfloat)(o.color[2] / 255.0),
+                 (GLfloat)o.opacity);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, atlas->texture);
+    gl.BindSampler(0, 0);
+    gl.Uniform1i(p.u_map, 0);
+    gl.BindVertexArray(g.vao);
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, g.count);
+    g_stats.draw_calls++;
+    g_stats.triangles += (int64_t)g.count * 2;
+}
+
+// Draws the visible meshes of `root` and below into the viewport that is set:
+// first the ones that cover what is behind them, the nearest first, then the
+// see-through ones, the farthest first.
+void draw_tree(int64_t root, const double root_world[16], const double view[16],
+               const double projection[16], View mode) {
+    g_shadows_wanted = mode == View::Materials;
+    collect_lights(root, view, projection);
+    make_shadows(root);
+
+    GLboolean blend_before = glIsEnabled(GL_BLEND);
+    GLint unit_before = GL_TEXTURE0, textures_before[kMapSlots] = {0, 0, 0, 0, 0};
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures_before[slot]);
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+    auto put_back = [&]() {
+        glFrontFace(GL_CCW);
+        glBlendFunc(GL_ONE, GL_ZERO);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        g_cut = 0.0f;
+        if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_CULL_FACE);
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glBindTexture(GL_TEXTURE_2D, (GLuint)textures_before[slot]);
+        }
+        gl.ActiveTexture((GLenum)unit_before);
+        gl.BindVertexArray(0);
+        gl.UseProgram(0);
+        g_program_in_use = 0;
+        g_stats.programs = 1 + (int64_t)g_context.lit.size() + (g_context.outline.id ? 1 : 0);
+    };
+
+    try {
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        if (mode == View::Wireframe || mode == View::Overdraw) glDisable(GL_CULL_FACE);
+        if (mode == View::Overdraw) {
+            glDisable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE);
+        }
+        g_program_in_use = 0;
+        use_program(g_context.program);
+
+        double planes[6][4];
+        view_planes(view, projection, planes);
+        std::vector<Item> solid, glassy, emitters;
+        std::vector<Visit> pending;
+        {
+            Visit first;
+            first.handle = root;
+            std::memcpy(first.world, root_world, sizeof(first.world));
+            pending.push_back(first);
+        }
+        while (!pending.empty()) {
+            Visit at = pending.back();
+            pending.pop_back();
+            const Object* node = find(at.handle);
+            if (!node || (!node->visible && !g_preload)) continue;
+            if (node->kind == Kind::Mesh) {
+                if (outside_view(*node, at.world, planes)) {
+                    g_stats.culled++;
+                } else {
+                    Item item;
+                    item.handle = at.handle;
+                    std::memcpy(item.world, at.world, sizeof(item.world));
+                    item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
+                    const Object* material = find(node->material);
+                    item.see_through = mode == View::Materials && material && material->kind != Kind::Normal &&
+                                       (material->transparent || material->blend != 0);
+                    (item.see_through ? glassy : solid).push_back(item);
+                }
+            } else if (node->kind == Kind::Emitter && mode == View::Materials) {
+                Item item;
+                item.handle = at.handle;
+                std::memcpy(item.world, at.world, sizeof(item.world));
+                emitters.push_back(item);
+            } else if (node->kind == Kind::Label && mode == View::Materials) {
+                Item item;
+                item.handle = at.handle;
+                std::memcpy(item.world, at.world, sizeof(item.world));
+                item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
+                item.see_through = true;
+                glassy.push_back(item);
+            }
+            for (size_t i = node->children.size(); i-- > 0;) {
+                const Object* child = find(node->children[i]);
+                if (!child) continue;
+                Visit next;
+                next.handle = node->children[i];
+                double local[16];
+                local_matrix(*child, local);
+                mat4_multiply(next.world, at.world, local);
+                pending.push_back(next);
+            }
+        }
+        // A depth that is not a number sorts as 0, so the order stays a strict one.
+        auto key = [](const Item& i) { return std::isfinite(i.depth) ? i.depth : 0.0; };
+        std::stable_sort(solid.begin(), solid.end(), [&](const Item& a, const Item& b) { return key(a) < key(b); });
+        std::stable_sort(glassy.begin(), glassy.end(), [&](const Item& a, const Item& b) { return key(a) > key(b); });
+
+        for (const Item& item : solid)
+            if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+        // The lines around the meshes that cover: after them, so most of a line
+        // is hidden without being shaded, and before the see-through ones.
+        if (mode == View::Materials) {
+            GLint port[4] = {0, 0, 0, 0};
+            bool measured = false;
+            for (const Item& item : solid) {
+                const Object* mesh = find(item.handle);
+                if (!mesh || !(mesh->outline > 0)) continue;
+                if (!measured) glGetIntegerv(GL_VIEWPORT, port);
+                measured = true;
+                draw_outline(item.handle, *mesh, item.world, view, projection, port[2], port[3]);
+            }
+        }
+        if (!glassy.empty()) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            for (const Item& item : glassy) {
+                const Object* mesh = find(item.handle);
+                if (mesh && mesh->kind == Kind::Label) {
+                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    draw_label(item.handle, *mesh, item.world, view, projection);
+                    continue;
+                }
+                const Object* material = mesh ? find(mesh->material) : nullptr;
+                if (!material) continue;
+                if (material->blend == 1) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+                else if (material->blend == 2) gl.BlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ZERO, GL_ONE);
+                else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            }
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
+        if (!emitters.empty()) {
+            glEnable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_CULL_FACE);
+            for (const Item& item : emitters)
+                if (const Object* emitter = find(item.handle)) draw_emitter(item.handle, *emitter, item.world, view, projection);
+        }
+        if (g_glassy_depths && !glassy.empty()) {
+            // For the depth of field: the depths of see-through meshes where they are at least half opaque.
+            const Stats counted = g_stats;
+            glDisable(GL_BLEND);
+            glEnable(GL_CULL_FACE);
+            glDepthMask(GL_TRUE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            g_cut = 0.5f;
+            for (const Item& item : glassy) {
+                const Object* mesh = find(item.handle);
+                const Object* material = mesh ? find(mesh->material) : nullptr;
+                if (material && material->blend == 0) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            }
+            g_cut = 0.0f;
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            const std::vector<std::string> warnings = g_stats.warnings;
+            const int64_t warning_count = g_stats.warning_count;
+            g_stats = counted;
+            g_stats.warnings = warnings;
+            g_stats.warning_count = warning_count;
+        }
+    } catch (...) {
+        put_back();
+        throw;
+    }
+    put_back();
+}
+
+// The GL state a drawing touches, taken when it is made and put back when
+// it goes.
+struct KeptState {
+    GLboolean depth_test, cull_face, blend, depth_mask = GL_TRUE;
+    GLint front_face = 0, cull_mode = 0, src_rgb = 0, dst_rgb = 0, src_alpha = 0, dst_alpha = 0;
+    GLint viewport[4] = {0, 0, 0, 0}, program = 0, vao = 0, array_buffer = 0;
+    GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
+    GLint textures[kMapSlots + kMostShadows], samplers[kMapSlots + kMostShadows];
+    GLint morph_texture = 0, morph_sampler = 0;
+    GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
+    GLboolean offset_fill = GL_FALSE;
+
+    KeptState() {
+        depth_test = glIsEnabled(GL_DEPTH_TEST);
+        cull_face = glIsEnabled(GL_CULL_FACE);
+        blend = glIsEnabled(GL_BLEND);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+        glGetIntegerv(GL_FRONT_FACE, &front_face);
+        glGetIntegerv(GL_CULL_FACE_MODE, &cull_mode);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array_buffer);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_framebuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_framebuffer);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
+        offset_fill = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+        glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &offset_factor);
+        glGetFloatv(GL_POLYGON_OFFSET_UNITS, &offset_units);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+        for (int slot = 0; slot < kMapSlots + kMostShadows; slot++) {
+            textures[slot] = samplers[slot] = 0;
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[slot]);
+            glGetIntegerv(GL_SAMPLER_BINDING, &samplers[slot]);
+        }
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &morph_texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &morph_sampler);
+        gl.ActiveTexture((GLenum)unit);
+    }
+    ~KeptState() {
+        if (depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+        if (cull_face) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        glDepthMask(depth_mask);
+        glFrontFace((GLenum)front_face);
+        glCullFace((GLenum)cull_mode);
+        gl.BlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb, (GLenum)src_alpha, (GLenum)dst_alpha);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        gl.UseProgram((GLuint)program);
+        gl.BindVertexArray((GLuint)vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)array_buffer);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_framebuffer);
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_framebuffer);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)renderbuffer);
+        glPixelStorei(GL_PACK_ALIGNMENT, pack);
+        glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+        if (offset_fill) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(offset_factor, offset_units);
+        for (int slot = 0; slot < kMapSlots + kMostShadows; slot++) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)textures[slot]) ? (GLuint)textures[slot] : 0);
+            gl.BindSampler((GLuint)slot, (GLuint)samplers[slot]);
+        }
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+        glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)morph_texture) ? (GLuint)morph_texture : 0);
+        gl.BindSampler((GLuint)kMorphUnit, (GLuint)morph_sampler);
+        gl.ActiveTexture((GLenum)unit);
+    }
+    KeptState(const KeptState&) = delete;
+    KeptState& operator=(const KeptState&) = delete;
+};
+
+// A picture of its own to draw into. While it lives it is the bound
+// framebuffer; when it goes, the window's framebuffer and the GL state that a
+// drawing changes are as they were.
+struct Picture {
+    GLuint framebuffer = 0, color = 0, depth = 0;
+    int width = 0, height = 0;
+    GLint old_viewport[4] = {0, 0, 0, 0};
+    GLboolean old_depth = GL_FALSE, old_cull = GL_FALSE, old_blend = GL_FALSE;
+
+    Picture(int w, int h, const char* fn) : width(w), height(h) {
+        GLint limit = 0;
+        glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+        if (w < 1 || h < 1) fail(fn, "a picture needs a width and a height of at least 1");
+        if (w > limit || h > limit)
+            fail(fn, "this GL context draws pictures up to " + std::to_string(limit) + " pixels a side");
+        glGetIntegerv(GL_VIEWPORT, old_viewport);
+        old_depth = glIsEnabled(GL_DEPTH_TEST);
+        old_cull = glIsEnabled(GL_CULL_FACE);
+        old_blend = glIsEnabled(GL_BLEND);
+        gl.GenFramebuffers(1, &framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.GenRenderbuffers(1, &color);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, color);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+        gl.GenRenderbuffers(1, &depth);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, depth);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            release();
+            fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+        }
+    }
+    ~Picture() { release(); }
+    Picture(const Picture&) = delete;
+    Picture& operator=(const Picture&) = delete;
+
+    void release() {
+        if (!framebuffer) return;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        gl.DeleteFramebuffers(1, &framebuffer);
+        gl.DeleteRenderbuffers(1, &color);
+        gl.DeleteRenderbuffers(1, &depth);
+        framebuffer = 0;
+        glViewport(old_viewport[0], old_viewport[1], old_viewport[2], old_viewport[3]);
+        if (old_depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+        if (old_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        if (old_blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    }
+
+    // The picture as a PNG, top row first, every pixel opaque.
+    void write_png(const std::string& path, const char* fn) {
+        std::vector<unsigned char> pixels((size_t)width * (size_t)height * 4u);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        SDL_Surface* surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
+        if (!surface) fail(fn, SDL_GetError());
+        for (int y = 0; y < height; y++) {
+            const unsigned char* from = pixels.data() + (size_t)(height - 1 - y) * (size_t)width * 4u;
+            unsigned char* to = (unsigned char*)surface->pixels + (size_t)y * (size_t)surface->pitch;
+            std::memcpy(to, from, (size_t)width * 4u);
+            for (int x = 0; x < width; x++) to[x * 4 + 3] = 255;
+        }
+        bool ok = IMG_SavePNG(surface, path.c_str());
+        std::string why = ok ? "" : SDL_GetError();
+        SDL_DestroySurface(surface);
+        if (!ok) fail(fn, "cannot write " + path + ": " + why);
+    }
+};
+
+// A context to draw a picture in: the GL window's when there is one.
+void picture_context(const char* fn) {
+    if (!gl_is_active() || !SDL_GL_GetCurrentContext()) use_hidden_context(fn);
+    sync_context(fn);
+}
+
+const Object& checked_scene(int64_t handle, const char* fn) {
+    const Object& root = object_at(handle, fn);
+    if (root.kind != Kind::Scene)
+        fail(fn, "the first argument must be a \"scene\", " + std::to_string(handle) +
+                 " is a \"" + kind_name(root.kind) + "\"");
+    return root;
+}
+
+const Object& checked_camera(int64_t handle, const char* fn) {
+    const Object& camera = object_at(handle, fn);
+    if (!is_camera(camera.kind))
+        fail(fn, "the second argument must be a camera, " + std::to_string(handle) +
+                 " is a \"" + kind_name(camera.kind) + "\"");
+    return camera;
+}
+
+// The view matrix of an eye at `eye` that looks against the unit vector
+// `from`, which must not be parallel to `up`.
+void look_from(double view[16], const double eye[3], const double from[3], const double up[3]) {
+    const double z[3] = {from[0], from[1], from[2]};
+    double x[3] = {up[1]*z[2] - up[2]*z[1], up[2]*z[0] - up[0]*z[2], up[0]*z[1] - up[1]*z[0]};
+    double xl = std::sqrt(x[0]*x[0] + x[1]*x[1] + x[2]*x[2]);
+    for (double& c : x) c /= xl;
+    double y[3] = {z[1]*x[2] - z[2]*x[1], z[2]*x[0] - z[0]*x[2], z[0]*x[1] - z[1]*x[0]};
+    const double* axes[3] = {x, y, z};
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) view[col*4 + row] = axes[row][col];
+        view[12 + row] = -(axes[row][0]*eye[0] + axes[row][1]*eye[1] + axes[row][2]*eye[2]);
+        view[row*4 + 3] = 0;
+    }
+    view[15] = 1;
+}
+
+// What the camera's lens does to a finished picture.
+struct Lens {
+    bool on = false;
+    double exposure = 1, gamma = 1, vignette = 0, bloom = 0, threshold = 1, radius = 0.5, aperture = 0, focus = 10;
+    int tonemap = 0, antialias = 0, samples = 4;
+    // The drawn look. `look` is true when dots, lines or grain are drawn.
+    bool look = false;
+    double posterize = 0;
+    double dots = 0, dot_size = 8, dot_angle = 45, dot_range = 1, ink[3] = {0, 0, 0};
+    double lines = 0, lines_radius = 0.4, lines_set = 0, lines_at[2] = {0.5, 0.5}, lines_color[3] = {0, 0, 0};
+    double grain = 0, grain_size = 2, grain_set = 0;
+};
+
+Lens lens_of(const Object& camera, View mode) {
+    Lens l;
+    l.exposure = camera.exposure;
+    l.gamma = camera.gamma;
+    l.vignette = camera.vignette;
+    l.bloom = camera.bloom;
+    l.threshold = camera.bloomthreshold;
+    l.radius = camera.bloomradius;
+    l.aperture = camera.aperture;
+    l.focus = camera.focus;
+    l.tonemap = camera.tonemap;
+    l.antialias = camera.antialias;
+    l.samples = camera.samples;
+    l.on = mode == View::Materials && (l.exposure != 1 || l.gamma != 1 || l.vignette > 0 || l.bloom > 0 ||
+                                       l.aperture > 0 || l.tonemap != 0 || l.antialias != 0);
+    l.posterize = camera.posterize;
+    l.dots = camera.halftone;
+    l.dot_size = camera.halftonesize;
+    l.dot_angle = camera.halftoneangle;
+    l.dot_range = camera.halftonerange;
+    l.lines = camera.speedlines;
+    l.lines_radius = camera.speedradius;
+    l.grain = camera.grain;
+    l.grain_size = camera.grainsize;
+    for (int i = 0; i < 3; i++) {
+        l.ink[i] = camera.halftonecolor[i] / 255.0;
+        l.lines_color[i] = camera.speedcolor[i] / 255.0;
+    }
+    l.lines_at[0] = camera.speedcenter[0];
+    l.lines_at[1] = camera.speedcenter[1];
+    // The clock is read only where a rate asks for it, so a camera without one
+    // draws the same lines and the same grain whatever the clock says.
+    l.lines_set = std::floor(camera.speedseed + (camera.speedrate > 0 ? clock_now() * camera.speedrate : 0.0));
+    l.grain_set = camera.grainspeed > 0 ? std::floor(clock_now() * camera.grainspeed) : 0.0;
+    if (mode == View::Materials) {
+        l.look = l.dots > 0 || l.lines > 0 || l.grain > 0;
+        if (l.look || l.posterize > 0) l.on = true;
+    }
+    return l;
+}
+
+const char* kLensVertex =
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+    "    vUv = p;\n"
+    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+// uLens: aperture / 100, focus, the largest radius as a part of the height, the height in pixels.
+// uProj: the two numbers of the projection that turn a depth into a distance, 1 for orthographic, far.
+const char* kLensBlur =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uDepth;\n"
+    "uniform vec4 uLens;\n"
+    "uniform vec4 uProj;\n"
+    "uniform vec4 uTexel;\n"
+    "out vec4 fragColor;\n"
+    "float distanceAt(vec2 uv) {\n"
+    "    float z = texture(uDepth, uv).r;\n"
+    "    if (z >= 1.0) return uProj.w;\n"
+    "    float ndc = z * 2.0 - 1.0;\n"
+    "    return uProj.z > 0.5 ? (uProj.y - ndc) / uProj.x : uProj.y / (ndc + uProj.x);\n"
+    "}\n"
+    "float spread(float d) {\n"
+    "    return min(uLens.x * abs(1.0 - uLens.y / max(d, 1e-6)), uLens.z) * uLens.w;\n"
+    "}\n"
+    "void main() {\n"
+    "    float most = uLens.z * uLens.w;\n"
+    "    float here = distanceAt(vUv);\n"
+    "    float own = spread(here);\n"
+    "    vec3 sum = texture(uColor, vUv).rgb;\n"
+    "    float count = 1.0;\n"
+    "    float grow = max(most * most / 280.0, 0.25);\n"
+    "    float radius = max(grow, 0.5);\n"
+    "    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
+    "    for (int i = 0; i < 160; i++) {\n"
+    "        if (radius >= most) break;\n"
+    "        vec2 at = vUv + vec2(cos(turn), sin(turn)) * uTexel.xy * radius;\n"
+    "        at = (floor(at / uTexel.xy) + 0.5) * uTexel.xy;\n"
+    "        float there = distanceAt(at);\n"
+    "        float wide = spread(there);\n"
+    "        if (there > here) wide = clamp(wide, 0.0, own * 2.0);\n"
+    "        float share = smoothstep(radius - 0.5, radius + 0.5, wide);\n"
+    "        sum += mix(sum / count, texture(uColor, at).rgb, share);\n"
+    "        count += 1.0;\n"
+    "        radius += grow / radius;\n"
+    "        turn += 2.39996323;\n"
+    "    }\n"
+    "    fragColor = vec4(sum / count, 1.0);\n"
+    "}\n";
+
+// uHow.x: 1 takes the part above the threshold uHow.y, 0 only makes the picture smaller.
+const char* kLensDown =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uHow;\n"
+    "out vec4 fragColor;\n"
+    "vec3 bright(vec2 uv) {\n"
+    "    vec3 c = min(texture(uColor, uv).rgb, vec3(64.0));\n"
+    "    if (uHow.x < 0.5) return c;\n"
+    "    float m = max(c.r, max(c.g, c.b));\n"
+    "    return m > 0.0 ? c * (max(m - uHow.y, 0.0) / m) : vec3(0.0);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 d = uTexel.xy;\n"
+    "    vec3 c = bright(vUv + vec2(-d.x, -d.y)) + bright(vUv + vec2(d.x, -d.y)) +\n"
+    "             bright(vUv + vec2(-d.x, d.y)) + bright(vUv + vec2(d.x, d.y));\n"
+    "    fragColor = vec4(c * 0.25, 1.0);\n"
+    "}\n";
+
+// The smaller picture uWide, spread by a tent, mixed with the one of this size by uHow.x.
+const char* kLensUp =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uWide;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uHow;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec2 d = uTexel.xy;\n"
+    "    vec3 w = texture(uWide, vUv).rgb * 4.0;\n"
+    "    w += (texture(uWide, vUv + vec2(d.x, 0.0)).rgb + texture(uWide, vUv - vec2(d.x, 0.0)).rgb +\n"
+    "          texture(uWide, vUv + vec2(0.0, d.y)).rgb + texture(uWide, vUv - vec2(0.0, d.y)).rgb) * 2.0;\n"
+    "    w += texture(uWide, vUv + d).rgb + texture(uWide, vUv - d).rgb +\n"
+    "         texture(uWide, vUv + vec2(d.x, -d.y)).rgb + texture(uWide, vUv + vec2(-d.x, d.y)).rgb;\n"
+    "    fragColor = vec4(mix(texture(uColor, vUv).rgb, w / 16.0, uHow.x), 1.0);\n"
+    "}\n";
+
+// uTone: exposure, the tone mapping (0, 1, 2), 1 / gamma, vignette. uGlow.x: bloom.
+// uSize: half the width and half the height in pixels.
+// With STEPS defined, uSteps.x is the number of steps of a channel less one.
+const char* kLensLast =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uWide;\n"
+    "uniform vec4 uTone;\n"
+    "uniform vec4 uGlow;\n"
+    "uniform vec4 uSize;\n"
+    "#ifdef STEPS\n"
+    "uniform vec4 uSteps;\n"
+    "#endif\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec3 c = texture(uColor, vUv).rgb;\n"
+    "    if (uGlow.x > 0.0) c += uGlow.x * texture(uWide, vUv).rgb;\n"
+    "    c *= uTone.x;\n"
+    "    if (uTone.y > 1.5) c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);\n"
+    "    else if (uTone.y > 0.5) c = c / (1.0 + c);\n"
+    "    else c = min(c, vec3(1.0));\n"
+    "    if (uTone.z != 1.0) c = pow(max(c, vec3(0.0)), vec3(uTone.z));\n"
+    "#ifdef STEPS\n"
+    "    c = floor(clamp(c, 0.0, 1.0) * uSteps.x + 0.5) / uSteps.x;\n"
+    "#endif\n"
+    "    if (uTone.w > 0.0) {\n"
+    "        vec2 q = (vUv - 0.5) * 2.0 * uSize.xy;\n"
+    "        c *= 1.0 - uTone.w * dot(q, q) / dot(uSize.xy, uSize.xy);\n"
+    "    }\n"
+    "    fragColor = vec4(c, 1.0);\n"
+    "}\n";
+
+// FXAA 3.11 (quality) on the finished 8-bit picture. A pixel without enough
+// contrast to its four neighbours is passed on unchanged; one on an edge is
+// read again, moved across the edge by at most three quarters of a pixel.
+// uTexel: 1 / width, 1 / height, width, height.
+const char* kLensFxaa =
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uTexel;\n"
+    "out vec4 fragColor;\n"
+    "float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    "vec3 pixelAt(ivec2 p) { return texelFetch(uColor, clamp(p, ivec2(0), ivec2(uTexel.zw) - ivec2(1)), 0).rgb; }\n"
+    "float lumaAt(vec2 uv) { return lumaOf(texture(uColor, uv).rgb); }\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    vec3 own = pixelAt(p);\n"
+    "    float lM = lumaOf(own);\n"
+    "    float lN = lumaOf(pixelAt(p + ivec2(0, 1)));\n"
+    "    float lS = lumaOf(pixelAt(p + ivec2(0, -1)));\n"
+    "    float lE = lumaOf(pixelAt(p + ivec2(1, 0)));\n"
+    "    float lW = lumaOf(pixelAt(p + ivec2(-1, 0)));\n"
+    "    float most = max(lM, max(max(lN, lS), max(lE, lW)));\n"
+    "    float range = most - min(lM, min(min(lN, lS), min(lE, lW)));\n"
+    "    if (range < max(0.0312, most * 0.125)) { fragColor = vec4(own, 1.0); return; }\n"
+    "    float lNW = lumaOf(pixelAt(p + ivec2(-1, 1)));\n"
+    "    float lNE = lumaOf(pixelAt(p + ivec2(1, 1)));\n"
+    "    float lSW = lumaOf(pixelAt(p + ivec2(-1, -1)));\n"
+    "    float lSE = lumaOf(pixelAt(p + ivec2(1, -1)));\n"
+    "    float lNS = lN + lS;\n"
+    "    float lWE = lW + lE;\n"
+    "    float lWest = lNW + lSW;\n"
+    "    float lEast = lNE + lSE;\n"
+    "    float acrossRows = abs(lWest - 2.0 * lW) + abs(lNS - 2.0 * lM) * 2.0 + abs(lEast - 2.0 * lE);\n"
+    "    float acrossCols = abs(lNW + lNE - 2.0 * lN) + abs(lWE - 2.0 * lM) * 2.0 + abs(lSW + lSE - 2.0 * lS);\n"
+    "    bool rows = acrossRows >= acrossCols;\n"
+    "    float l1 = rows ? lS : lW;\n"
+    "    float l2 = rows ? lN : lE;\n"
+    "    float g1 = l1 - lM;\n"
+    "    float g2 = l2 - lM;\n"
+    "    float scaled = 0.25 * max(abs(g1), abs(g2));\n"
+    "    float across = rows ? uTexel.y : uTexel.x;\n"
+    "    float average = 0.5 * (l2 + lM);\n"
+    "    if (abs(g1) >= abs(g2)) { across = -across; average = 0.5 * (l1 + lM); }\n"
+    "    vec2 uv = (vec2(p) + 0.5) * uTexel.xy;\n"
+    "    vec2 at = uv;\n"
+    "    if (rows) at.y += across * 0.5; else at.x += across * 0.5;\n"
+    "    vec2 along = rows ? vec2(uTexel.x, 0.0) : vec2(0.0, uTexel.y);\n"
+    "    vec2 uv1 = at - along;\n"
+    "    vec2 uv2 = at + along;\n"
+    "    float end1 = lumaAt(uv1) - average;\n"
+    "    float end2 = lumaAt(uv2) - average;\n"
+    "    bool done1 = abs(end1) >= scaled;\n"
+    "    bool done2 = abs(end2) >= scaled;\n"
+    "    if (!done1) uv1 -= along;\n"
+    "    if (!done2) uv2 += along;\n"
+    "    for (int i = 2; i < 12; i++) {\n"
+    "        if (done1 && done2) break;\n"
+    "        if (!done1) end1 = lumaAt(uv1) - average;\n"
+    "        if (!done2) end2 = lumaAt(uv2) - average;\n"
+    "        done1 = abs(end1) >= scaled;\n"
+    "        done2 = abs(end2) >= scaled;\n"
+    "        float stride = i < 5 ? 1.0 : (i < 8 ? 1.5 : (i < 10 ? 2.0 : (i == 10 ? 4.0 : 8.0)));\n"
+    "        if (!done1) uv1 -= along * stride;\n"
+    "        if (!done2) uv2 += along * stride;\n"
+    "    }\n"
+    "    float d1 = rows ? uv.x - uv1.x : uv.y - uv1.y;\n"
+    "    float d2 = rows ? uv2.x - uv.x : uv2.y - uv.y;\n"
+    "    float nearEnd = d1 < d2 ? end1 : end2;\n"
+    "    float edgeShare = (nearEnd < 0.0) != (lM < average) ? 0.5 - min(d1, d2) / (d1 + d2) : 0.0;\n"
+    "    float sub = clamp(abs((2.0 * (lNS + lWE) + lWest + lEast) / 12.0 - lM) / range, 0.0, 1.0);\n"
+    "    sub = (-2.0 * sub + 3.0) * sub * sub;\n"
+    "    float share = clamp(max(edgeShare, sub * sub * 0.75), 0.0, 0.75);\n"
+    "    vec2 last = uv;\n"
+    "    if (rows) last.y += share * across; else last.x += share * across;\n"
+    "    fragColor = vec4(texture(uColor, last).rgb, 1.0);\n"
+    "}\n";
+
+// The drawn look, on the finished picture in bytes: dots of ink whose size
+// follows the darkness, lines of ink around a centre, and grain.
+// uSize: width, height, half the diagonal in pixels.
+// uDots: strength, the cell in pixels, cos and sin of the grid's angle. uInk: the ink, the range.
+// uLines: strength, the free radius as a part of half the diagonal, the number of the set.
+// uFrom: the centre of the lines in pixels. uLineColor: their ink.
+// uGrain: strength, a grain in pixels, the number of the pattern.
+const char* kLensLook =
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uSize;\n"
+    "uniform vec4 uDots;\n"
+    "uniform vec4 uInk;\n"
+    "uniform vec4 uLines;\n"
+    "uniform vec4 uFrom;\n"
+    "uniform vec4 uLineColor;\n"
+    "uniform vec4 uGrain;\n"
+    "out vec4 fragColor;\n"
+    "uint mixBits(uint x) {\n"
+    "    x ^= x >> 16;\n"
+    "    x *= 0x7FEB352Du;\n"
+    "    x ^= x >> 15;\n"
+    "    x *= 0x846CA68Bu;\n"
+    "    x ^= x >> 16;\n"
+    "    return x;\n"
+    "}\n"
+    "float chance(uint a, uint b) { return float(mixBits(a ^ mixBits(b + 0x9E3779B9u)) >> 8u) / 16777216.0; }\n"
+    "float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    // How dark the picture is around the middle of a cell: 0 at the range and above, 1 at black.
+    "float darkAt(vec2 centre) {\n"
+    "    float q = uDots.y * 0.25;\n"
+    "    vec3 c = texture(uColor, (centre + vec2(-q, -q)) / uSize.xy).rgb + texture(uColor, (centre + vec2(q, -q)) / uSize.xy).rgb +\n"
+    "             texture(uColor, (centre + vec2(-q, q)) / uSize.xy).rgb + texture(uColor, (centre + vec2(q, q)) / uSize.xy).rgb;\n"
+    "    return clamp((uInk.w - lumaOf(c * 0.25)) / uInk.w, 0.0, 1.0);\n"
+    "}\n"
+    // The share of the pixel `here` that the dot of the cell with the middle `cell` (in cells) covers.
+    "float dotCover(vec2 cell, vec2 here) {\n"
+    "    vec2 centre = vec2(uDots.z * cell.x - uDots.w * cell.y, uDots.w * cell.x + uDots.z * cell.y) * uDots.y + uSize.xy * 0.5;\n"
+    "    float radius = uDots.y * sqrt(darkAt(centre) / 3.14159265);\n"
+    "    return clamp(radius - distance(here, centre) + 0.5, 0.0, 1.0) * min(radius, 1.0);\n"
+    "}\n"
+    "float grainAt(vec2 at, uint set) {\n"
+    "    vec2 cell = floor(at);\n"
+    "    vec2 f = at - cell;\n"
+    "    f = f * f * (3.0 - 2.0 * f);\n"
+    "    uint x = uint(int(cell.x));\n"
+    "    uint y = uint(int(cell.y));\n"
+    "    float a = chance(x * 73856093u ^ y * 19349663u, set);\n"
+    "    float b = chance((x + 1u) * 73856093u ^ y * 19349663u, set);\n"
+    "    float c = chance(x * 73856093u ^ (y + 1u) * 19349663u, set);\n"
+    "    float d = chance((x + 1u) * 73856093u ^ (y + 1u) * 19349663u, set);\n"
+    "    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 here = gl_FragCoord.xy;\n"
+    "    vec3 c = texelFetch(uColor, ivec2(here), 0).rgb;\n"
+    "    if (uDots.x > 0.0) {\n"
+    "        vec2 d = here - uSize.xy * 0.5;\n"
+    "        vec2 g = vec2(uDots.z * d.x + uDots.w * d.y, uDots.z * d.y - uDots.w * d.x) / uDots.y;\n"
+    "        vec2 first = floor(g - 0.5) + 0.5;\n"
+    "        float cover = max(max(dotCover(first, here), dotCover(first + vec2(1.0, 0.0), here)),\n"
+    "                          max(dotCover(first + vec2(0.0, 1.0), here), dotCover(first + vec2(1.0, 1.0), here)));\n"
+    // The colour between the dots is lifted by what the dots take, so the picture keeps its brightness.
+    "        float own = clamp((uInk.w - lumaOf(c)) / uInk.w, 0.0, 1.0);\n"
+    "        vec3 paper = clamp(c + (c - uInk.rgb) * min(own / max(1.0 - own, 1e-4), 3.0), 0.0, 1.0);\n"
+    "        c = mix(c, mix(paper, uInk.rgb, cover), uDots.x);\n"
+    "    }\n"
+    "    if (uLines.x > 0.0) {\n"
+    "        vec2 d = here - uFrom.xy;\n"
+    "        float far = length(d);\n"
+    "        float turn = atan(d.y, d.x) / 6.2831853 + 0.5;\n"
+    "        float slot = min(floor(turn * 360.0), 359.0);\n"
+    "        uint key = uint(slot);\n"
+    "        uint set = uint(uLines.z) * 4u;\n"
+    "        float share = uLines.x * mix(0.2, 0.95, chance(key, set + 2u));\n"
+    "        float start = uLines.y * (1.0 + 1.5 * chance(key, set + 1u) * chance(key, set + 1u));\n"
+    "        float grown = clamp((far / uSize.z - start) / max(1.2 - start, 0.2), 0.0, 1.0);\n"
+    "        float wide = 3.14159265 / 360.0 * share * grown;\n"
+    "        float middle = (slot + 0.5 + (chance(key, set + 3u) - 0.5) * (1.0 - share)) / 360.0;\n"
+    "        float off = abs(turn - middle) * 6.2831853;\n"
+    "        float cover = clamp((wide - off) * far + 0.5, 0.0, 1.0) * clamp(wide * far, 0.0, 1.0);\n"
+    "        if (chance(key, set) < 0.75) c = mix(c, uLineColor.rgb, cover);\n"
+    "    }\n"
+    "    if (uGrain.x > 0.0) {\n"
+    "        vec2 at = here / uGrain.y;\n"
+    "        uint set = uint(uGrain.z) * 2u;\n"
+    "        float n = 0.7 * grainAt(at, set) + 0.3 * grainAt(at * 0.23 + 17.0, set + 1u);\n"
+    "        c = clamp(c * (1.0 + uGrain.x * (n - 0.5)), 0.0, 1.0);\n"
+    "    }\n"
+    "    fragColor = vec4(c, 1.0);\n"
+    "}\n";
+
+const int kLargestLensSide = 8192;
+// "msaa" draws pictures of at most this many samples (3840 x 2160 x 4).
+const int64_t kMostLensSamples = 33177600;
+
+void lens_texture(GLuint& texture, int w, int h, bool floats, bool smooth) {
+    if (!texture) glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    if (floats) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+void release_samples() {
+    LensTarget& t = g_context.lens;
+    if (t.many) gl.DeleteFramebuffers(1, &t.many);
+    if (t.many_color) gl.DeleteRenderbuffers(1, &t.many_color);
+    if (t.many_depth) gl.DeleteRenderbuffers(1, &t.many_depth);
+    t.many = t.many_color = t.many_depth = 0;
+    t.many_width = t.many_height = t.many_samples = 0;
+}
+
+// Gives back the pictures of the lens; the next drawing through it makes them again.
+void release_lens() {
+    LensTarget& t = g_context.lens;
+    auto drop = [](LensStep& s) {
+        if (s.texture) glDeleteTextures(1, &s.texture);
+        if (s.framebuffer) gl.DeleteFramebuffers(1, &s.framebuffer);
+        s = LensStep();
+    };
+    drop(t.scene);
+    drop(t.sharp);
+    drop(t.shown);
+    drop(t.smoothed);
+    for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
+    if (t.depth) glDeleteTextures(1, &t.depth);
+    t.depth = 0;
+    release_samples();
+    t.width = t.height = t.levels = 0;
+    t.ready = false;
+}
+
+bool lens_step(LensStep& s, int w, int h, bool floats) {
+    lens_texture(s.texture, w, h, floats, true);
+    if (!s.framebuffer) gl.GenFramebuffers(1, &s.framebuffer);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.texture, 0);
+    s.width = w;
+    s.height = h;
+    return gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+// The pictures the lens draws into, in the size of the drawing: the scene with
+// its depths, the scene after the depth of field, and the smaller ones of bloom.
+bool lens_pictures(int w, int h, bool floats) {
+    LensTarget& t = g_context.lens;
+    gl.ActiveTexture(GL_TEXTURE0);
+    bool ok = lens_step(t.scene, w, h, floats);
+    if (!t.depth) glGenTextures(1, &t.depth);
+    glBindTexture(GL_TEXTURE_2D, t.depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
+    ok = ok && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    ok = ok && lens_step(t.sharp, w, h, floats);
+    t.levels = 0;
+    int lw = w, lh = h;
+    for (int i = 0; ok && i < kLensLevels; i++) {
+        lw = std::max(1, lw / 2);
+        lh = std::max(1, lh / 2);
+        ok = lens_step(t.down[i], lw, lh, floats) && lens_step(t.up[i], lw, lh, floats);
+        t.levels = i + 1;
+        if (lw <= 4 || lh <= 4) break;
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    t.width = w;
+    t.height = h;
+    t.floats = floats;
+    t.ready = ok;
+    return ok;
+}
+
+void lens_programs(const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (t.last) return;
+    t.blur = link_program(kLensVertex, kLensBlur, fn);
+    t.smaller = link_program(kLensVertex, kLensDown, fn);
+    t.wider = link_program(kLensVertex, kLensUp, fn);
+    t.last = link_program(kLensVertex, kLensLast, fn);
+    t.fxaa = link_program(kLensVertex, kLensFxaa, fn);
+    gl.GenVertexArrays(1, &t.vao);
+}
+
+// The programs of the drawn look, each made when a drawing first asks for it.
+void look_programs(const Lens& lens, const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (lens.posterize > 0 && !t.last_steps)
+        t.last_steps = link_program(kLensVertex, std::string("#define STEPS 1\n") + kLensLast, fn);
+    if (lens.look && !t.look) t.look = link_program(kLensVertex, kLensLook, fn);
+}
+
+// An 8-bit picture of the drawing's size that a later step reads.
+void lens_bytes(LensStep& s, int w, int h, GLint outer, const char* fn) {
+    if (s.width == w && s.height == h && s.framebuffer) return;
+    gl.ActiveTexture(GL_TEXTURE0);
+    const bool made = lens_step(s, w, h, false);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (made) return;
+    s.width = s.height = 0;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+}
+
+// Makes the picture with samples for a drawing of w x h with `wanted` samples
+// and gives the number of samples it has, or 0 with the reason in `why`.
+int lens_samples(int w, int h, int wanted, std::string& why) {
+    LensTarget& t = g_context.lens;
+    if (!gl.RenderbufferStorageMultisample || !gl.BlitFramebuffer) {
+        why = "the GL context cannot draw with samples";
+        return 0;
+    }
+    if ((int64_t)w * h * wanted > kMostLensSamples) {
+        why = "\"msaa\" draws at most " + std::to_string(kMostLensSamples) + " samples (width x height x samples), " +
+              std::to_string(w) + " x " + std::to_string(h) + " x " + std::to_string(wanted) + " is more";
+        return 0;
+    }
+    GLint offered = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &offered);
+    int n = wanted;
+    while (n > 2 && n > offered) n /= 2;
+    if (n > offered) {
+        why = "the GL context offers " + std::to_string(offered) + " samples, \"msaa\" needs at least 2";
+        return 0;
+    }
+    if (t.many && t.many_width == w && t.many_height == h && t.many_samples == n && t.many_floats == t.floats) return n;
+    release_samples();
+    gl.GenFramebuffers(1, &t.many);
+    gl.GenRenderbuffers(1, &t.many_color);
+    gl.GenRenderbuffers(1, &t.many_depth);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.many);
+    for (; n >= 2; n /= 2) {
+        for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
+        gl.BindRenderbuffer(GL_RENDERBUFFER, t.many_color);
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, t.floats ? GL_RGBA16F : GL_RGBA8, w, h);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, t.many_depth);
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_DEPTH_COMPONENT24, w, h);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t.many_color);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.many_depth);
+        if (glGetError() == GL_NO_ERROR && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            t.many_width = w;
+            t.many_height = h;
+            t.many_samples = n;
+            t.many_floats = t.floats;
+            return n;
+        }
+    }
+    release_samples();
+    why = "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h) + " with samples";
+    return 0;
+}
+
+// One step: `program` draws a triangle over the whole of `into` (0 for the
+// framebuffer `outer`), reading `first` in slot 0 and `second` in slot 1.
+void lens_draw(GLuint program, GLuint into, int w, int h, GLuint first, GLuint second) {
+    gl.BindFramebuffer(GL_FRAMEBUFFER, into);
+    glViewport(0, 0, w, h);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
+    glBindTexture(GL_TEXTURE_2D, second);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, first);
+    gl.Uniform1i(gl.GetUniformLocation(program, "uColor"), 0);
+    GLint second_at = gl.GetUniformLocation(program, "uWide");
+    if (second_at < 0) second_at = gl.GetUniformLocation(program, "uDepth");
+    if (second_at >= 0) gl.Uniform1i(second_at, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void lens_set(GLuint program, const char* name, double a, double b, double c, double d) {
+    gl.Uniform4f(gl.GetUniformLocation(program, name), (GLfloat)a, (GLfloat)b, (GLfloat)c, (GLfloat)d);
+}
+
+// While it lives, a drawing goes into the lens's picture; finish() takes it
+// through the steps into the framebuffer that was bound before.
+struct LensPass {
+    Lens lens;
+    GLint outer = 0, outer_viewport[4] = {0, 0, 0, 0};
+    int width = 0, height = 0;
+    int antialias = 0, samples = 0;  // what this drawing smooths with, after a fallback
+    bool open = false;
+
+    LensPass(const Lens& l, int w, int h, const char* fn) : lens(l), width(w), height(h) {
+        if (!lens.on) return;
+        if (w > kLargestLensSide || h > kLargestLensSide)
+            fail(fn, "a camera with a lens draws pictures up to " + std::to_string(kLargestLensSide) + " pixels a side");
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &outer);
+        glGetIntegerv(GL_VIEWPORT, outer_viewport);
+        lens_programs(fn);
+        LensTarget& t = g_context.lens;
+        if (!t.ready || t.width != w || t.height != h) {
+            if (!lens_pictures(w, h, true) && !lens_pictures(w, h, false)) {
+                gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+                t.ready = false;
+                fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+            }
+        }
+        antialias = lens.antialias;
+        if (antialias == 2) {
+            std::string why;
+            samples = lens_samples(w, h, lens.samples, why);
+            if (samples == 0) {
+                warn(why + "; the picture is smoothed with \"fxaa\" instead");
+                antialias = 1;
+            } else if (samples < lens.samples) {
+                warn("the GL context draws with " + std::to_string(samples) + " samples, not " +
+                     std::to_string(lens.samples));
+            }
+        }
+        if (antialias == 1 && (t.shown.width != w || t.shown.height != h || !t.shown.framebuffer)) {
+            gl.ActiveTexture(GL_TEXTURE0);
+            bool made = lens_step(t.shown, w, h, false);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            if (!made) {
+                t.shown.width = t.shown.height = 0;
+                gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+                fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+            }
+        }
+        look_programs(lens, fn);
+        if (lens.look) lens_bytes(antialias == 1 ? t.smoothed : t.shown, w, h, outer, fn);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
+        glViewport(0, 0, w, h);
+        g_most = t.floats ? 64.0f : 1.0f;
+        g_glassy_depths = lens.aperture > 0;
+        open = true;
+    }
+    ~LensPass() {
+        if (!open) return;
+        g_most = 1.0f;
+        g_glassy_depths = false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    }
+    LensPass(const LensPass&) = delete;
+    LensPass& operator=(const LensPass&) = delete;
+
+    void finish(const double projection[16], double far_plane) {
+        if (!open) return;
+        open = false;
+        g_most = 1.0f;
+        g_glassy_depths = false;
+        LensTarget& t = g_context.lens;
+        if (antialias == 2) {
+            // Each pixel the average of its samples; the depth of one of them.
+            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, t.many);
+            gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, t.scene.framebuffer);
+            gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                               GL_COLOR_BUFFER_BIT | (lens.aperture > 0 ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        }
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        gl.BindVertexArray(t.vao);
+        gl.BindSampler(0, 0);
+        gl.BindSampler(1, 0);
+        GLuint shown = t.scene.texture;
+        if (lens.aperture > 0) {
+            gl.UseProgram(t.blur);
+            lens_set(t.blur, "uLens", lens.aperture / 100.0, lens.focus, 0.02, height);
+            lens_set(t.blur, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
+            lens_set(t.blur, "uTexel", 1.0 / width, 1.0 / height, 0, 0);
+            lens_draw(t.blur, t.sharp.framebuffer, width, height, shown, t.depth);
+            shown = t.sharp.texture;
+        }
+        GLuint glow = 0;
+        if (lens.bloom > 0 && t.levels > 0) {
+            gl.UseProgram(t.smaller);
+            GLuint from = shown;
+            int from_w = width, from_h = height;
+            for (int i = 0; i < t.levels; i++) {
+                lens_set(t.smaller, "uTexel", 0.5 / from_w, 0.5 / from_h, 0, 0);
+                lens_set(t.smaller, "uHow", i == 0 ? 1 : 0, lens.threshold, 0, 0);
+                lens_draw(t.smaller, t.down[i].framebuffer, t.down[i].width, t.down[i].height, from, 0);
+                from = t.down[i].texture;
+                from_w = t.down[i].width;
+                from_h = t.down[i].height;
+            }
+            gl.UseProgram(t.wider);
+            GLuint wide = t.down[t.levels - 1].texture;
+            int wide_w = t.down[t.levels - 1].width, wide_h = t.down[t.levels - 1].height;
+            for (int i = t.levels - 2; i >= 0; i--) {
+                lens_set(t.wider, "uTexel", 1.0 / wide_w, 1.0 / wide_h, 0, 0);
+                lens_set(t.wider, "uHow", lens.radius, 0, 0, 0);
+                lens_draw(t.wider, t.up[i].framebuffer, t.up[i].width, t.up[i].height, t.down[i].texture, wide);
+                wide = t.up[i].texture;
+                wide_w = t.up[i].width;
+                wide_h = t.up[i].height;
+            }
+            glow = wide;
+        }
+        const GLuint last = lens.posterize > 0 ? t.last_steps : t.last;
+        gl.UseProgram(last);
+        lens_set(last, "uTone", lens.exposure, lens.tonemap, 1.0 / lens.gamma, lens.vignette);
+        lens_set(last, "uGlow", glow ? lens.bloom : 0, 0, 0, 0);
+        lens_set(last, "uSize", width * 0.5, height * 0.5, 0, 0);
+        if (lens.posterize > 0) lens_set(last, "uSteps", lens.posterize - 1, 0, 0, 0);
+        if (antialias == 1) {
+            lens_draw(last, t.shown.framebuffer, width, height, shown, glow);
+            gl.UseProgram(t.fxaa);
+            lens_set(t.fxaa, "uTexel", 1.0 / width, 1.0 / height, width, height);
+            lens_draw(t.fxaa, lens.look ? t.smoothed.framebuffer : (GLuint)outer, width, height, t.shown.texture, 0);
+        } else {
+            lens_draw(last, lens.look ? t.shown.framebuffer : (GLuint)outer, width, height, shown, glow);
+        }
+        if (lens.look) {
+            const double degree = 3.14159265358979323846 / 180.0;
+            // A cell and a grain are given in pixels of a picture 1080 high.
+            const double scale = height / 1080.0;
+            // The numbers of the set and the pattern as whole numbers a float holds.
+            auto whole = [](double n) { const double m = std::fmod(n, 4194304.0); return m < 0 ? m + 4194304.0 : m; };
+            gl.UseProgram(t.look);
+            lens_set(t.look, "uSize", width, height, 0.5 * std::sqrt((double)width * width + (double)height * height), 0);
+            lens_set(t.look, "uDots", lens.dots, std::max(lens.dot_size * scale, 2.0), std::cos(lens.dot_angle * degree),
+                     std::sin(lens.dot_angle * degree));
+            lens_set(t.look, "uInk", lens.ink[0], lens.ink[1], lens.ink[2], lens.dot_range);
+            lens_set(t.look, "uLines", lens.lines, lens.lines_radius, whole(lens.lines_set), 0);
+            lens_set(t.look, "uFrom", lens.lines_at[0] * width, (1.0 - lens.lines_at[1]) * height, 0, 0);
+            lens_set(t.look, "uLineColor", lens.lines_color[0], lens.lines_color[1], lens.lines_color[2], 0);
+            lens_set(t.look, "uGrain", lens.grain, std::max(lens.grain_size * scale, 1.0), whole(lens.grain_set), 0);
+            lens_draw(t.look, (GLuint)outer, width, height, antialias == 1 ? t.smoothed.texture : t.shown.texture, 0);
+        }
+        glViewport(outer_viewport[0], outer_viewport[1], outer_viewport[2], outer_viewport[3]);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
+        glBindTexture(GL_TEXTURE_2D, 0);
+        gl.ActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        gl.UseProgram(0);
+        g_program_in_use = 0;
+        g_stats.lens = true;
+        g_stats.antialias = antialias == 2 ? "msaa" : antialias == 1 ? "fxaa" : "";
+        g_stats.samples = antialias == 2 ? samples : 0;
+    }
+};
+
+}  // namespace
+
+void install_backend() {
+    viewport_aspect = current_aspect;
+    viewport_size = current_size;
+}
+
+const Stats& stats() {
+    bool same_context = g_context.owner && SDL_GL_GetCurrentContext() == g_context.owner &&
+                        (g_context.owner == g_hidden_context || g_context.generation == gl_context_generation());
+    if (g_context.timer_waits && same_context) {
+        uint64_t nanoseconds = 0;
+        gl.GetQueryObjectui64v(g_context.timer, GL_QUERY_RESULT, &nanoseconds);
+        g_stats.gpu_ms = (double)nanoseconds / 1e6;
+    }
+    g_context.timer_waits = false;
+    return g_stats;
+}
+
+int64_t texture_limit() { return g_texture_limit; }
+void set_texture_limit(int64_t bytes) { g_texture_limit = bytes; }
+
+void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
+    if (!window) fail(fn, "no GL window (call GL.WINDOW first)");
+
+    sync_context(fn);
+    KeptState kept;
+
+    int width = 0, height = 0;
+    SDL_GetWindowSizeInPixels(window, &width, &height);
+    glViewport(0, 0, width, height);
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, 0, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+
+    {
+        Drawing drawing(fn);
+        LensPass lens(lens_of(camera, root.view), width, height, fn);
+        clear_to(root.background, root.view);
+        draw_tree(scene_handle, root_world, view, projection, root.view);
+        lens.finish(projection, camera.far_plane);
+    }
+    drop_freed_geometries();
+}
+
+void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& path,
+              int width, int height, const View* view_or_null, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    View mode = view_or_null ? *view_or_null : root.view;
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, (double)width / (double)height, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+
+    picture_context(fn);
+    {
+        KeptState kept;
+        Picture picture(width, height, fn);
+        glViewport(0, 0, width, height);
+        {
+            Drawing drawing(fn);
+            LensPass lens(lens_of(camera, mode), width, height, fn);
+            clear_to(root.background, mode);
+            draw_tree(scene_handle, root_world, view, projection, mode);
+            lens.finish(projection, camera.far_plane);
+        }
+        picture.write_png(path, fn);
+        // Beyond the size of a 4K screen the lens's pictures are not kept for the next drawing.
+        if (g_context.lens.ready && (int64_t)width * height > 3840 * 2160) release_lens();
+    }
+    drop_freed_geometries();
+}
+
+void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& options, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    const View mode = root.view;
+
+    // The lens as the camera has it, then with every listed step switched on,
+    // then that once more for each listed way of smoothing.
+    std::vector<Lens> lenses;
+    lenses.push_back(lens_of(camera, mode));
+    Lens all = lenses[0];
+    bool fxaa = false, msaa = false;
+    for (const std::string& name : options.lens) {
+        if (name == "fxaa") fxaa = true;
+        else if (name == "msaa") msaa = true;
+        else if (name == "bloom") all.bloom = all.bloom > 0 ? all.bloom : 1;
+        else if (name == "aperture") all.aperture = all.aperture > 0 ? all.aperture : 1;
+        else if (name == "posterize") all.posterize = all.posterize > 0 ? all.posterize : 4;
+        else if (name == "halftone") all.dots = all.dots > 0 ? all.dots : 1;
+        else if (name == "speedlines") all.lines = all.lines > 0 ? all.lines : 1;
+        else if (name == "grain") all.grain = all.grain > 0 ? all.grain : 1;
+        else if (name != "exposure" && name != "tonemap" && name != "gamma" && name != "vignette")
+            fail(fn, "\"lens\" takes \"exposure\", \"tonemap\", \"gamma\", \"vignette\", \"bloom\", \"aperture\", "
+                     "\"posterize\", \"halftone\", \"speedlines\", \"grain\", \"fxaa\" and \"msaa\", not \"" + name + "\"");
+    }
+    if (mode == View::Materials && !options.lens.empty()) {
+        all.on = true;
+        all.look = all.dots > 0 || all.lines > 0 || all.grain > 0;
+        lenses.push_back(all);
+        for (int smooth = 1; smooth <= 2; smooth++) {
+            if (!(smooth == 1 ? fxaa : msaa) || all.antialias == smooth) continue;
+            Lens other = all;
+            other.antialias = smooth;
+            lenses.push_back(other);
+        }
+    }
+
+    picture_context(fn);
+    int width = options.width, height = options.height;
+    if (width == 0 || height == 0) {
+        SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
+        if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width < 1 || height < 1)
+            fail(fn, "without a GL window the options need \"width\" and \"height\"");
+    }
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, (double)width / (double)height, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+    {
+        KeptState kept;
+        Picture picture(width, height, fn);
+        struct Shown {
+            ~Shown() { g_preload = g_preload_lights = false; }
+        } shown;
+        g_preload = true;
+        auto draw = [&](const Lens& lens) {
+            glViewport(0, 0, width, height);
+            {
+                Drawing drawing(fn);
+                LensPass pass(lens, width, height, fn);
+                clear_to(root.background, mode);
+                draw_tree(scene_handle, root_world, view, projection, mode);
+                pass.finish(projection, camera.far_plane);
+            }
+            // Reading a pixel makes the graphics card finish what the drawing asked for.
+            unsigned char pixel[4];
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        };
+        for (const Lens& lens : lenses) {
+            g_labels_wait = false;
+            draw(lens);
+            // A label with more new letters than one drawing makes gets the rest here.
+            for (int again = 0; again < 64 && g_labels_wait; again++) {
+                g_labels_wait = false;
+                draw(lens);
+            }
+        }
+        if (options.lights) {
+            g_preload_lights = true;
+            draw(lenses[0]);
+        }
+    }
+    drop_freed_geometries();
+}
+
+void sheet(int64_t node_handle, const std::string& path, int cell, View mode, const char* fn) {
+    const Object& node = object_at(node_handle, fn);
+    if (!is_node(node.kind))
+        fail(fn, "the first argument must be a node, " + std::to_string(node_handle) +
+                 " is a \"" + kind_name(node.kind) + "\"");
+    double lo[3], hi[3];
+    if (!world_bounds(node_handle, lo, hi))
+        fail(fn, "there is no visible mesh at or below " + std::to_string(node_handle));
+
+    double centre[3], radius = 0;
+    for (int i = 0; i < 3; i++) {
+        centre[i] = (lo[i] + hi[i]) * 0.5;
+        radius += (hi[i] - lo[i]) * (hi[i] - lo[i]) * 0.25;
+    }
+    radius = std::sqrt(radius);
+    if (!std::isfinite(radius)) fail(fn, "the meshes at or below " + std::to_string(node_handle) + " are too far apart to draw");
+    if (radius < 1e-9) radius = 1e-9;
+
+    const double third = 0.57735026918962576;
+    static const double up_y[3] = {0, 1, 0}, up_back[3] = {0, 0, -1}, up_front[3] = {0, 0, 1};
+    struct Side { double from[3]; const double* up; };
+    const Side sides[8] = {
+        {{0, 0, 1}, up_y}, {{1, 0, 0}, up_y}, {{0, 0, -1}, up_y}, {{-1, 0, 0}, up_y},
+        {{0, 1, 0}, up_back}, {{0, -1, 0}, up_front},
+        {{third, third, third}, up_y}, {{-third, -third, -third}, up_y},
+    };
+
+    double projection[16] = {0};
+    const double reach = radius * 1.05, far_plane = radius * 4;
+    projection[0] = 1.0 / reach;
+    projection[5] = 1.0 / reach;
+    projection[10] = -2.0 / far_plane;
+    projection[14] = -1.0;
+    projection[15] = 1.0;
+
+    double root_world[16];
+    world_matrix(node_handle, root_world);
+    const double background[3] = {32, 32, 32};
+
+    picture_context(fn);
+    {
+        KeptState kept;
+        Picture picture(cell * 4, cell * 2, fn);
+        glViewport(0, 0, cell * 4, cell * 2);
+        {
+            Drawing drawing(fn);
+            clear_to(background, mode);
+            for (int i = 0; i < 8; i++) {
+                double eye[3], view[16];
+                for (int axis = 0; axis < 3; axis++) eye[axis] = centre[axis] + sides[i].from[axis] * radius * 2;
+                look_from(view, eye, sides[i].from, sides[i].up);
+                glViewport((i % 4) * cell, (1 - i / 4) * cell, cell, cell);
+                draw_tree(node_handle, root_world, view, projection, mode);
+            }
+        }
+        picture.write_png(path, fn);
+    }
+    drop_freed_geometries();
+}
+
+namespace {
+
+// A picture file as RGBA rows; raises with the file's name when it cannot be read.
+SDL_Surface* load_rgba_file(const std::string& path, const char* fn) {
+    std::string why;
+    SDL_Surface* rgba = load_picture(path, why);
+    if (!rgba) fail(fn, "cannot read the picture \"" + path + "\": " + why);
+    return rgba;
+}
+
+}  // namespace
+
+Compared compare_pictures(const std::string& path_a, const std::string& path_b, int tolerance, const char* fn) {
+    SDL_Surface* a = load_rgba_file(path_a, fn);
+    SDL_Surface* b = nullptr;
+    try {
+        b = load_rgba_file(path_b, fn);
+    } catch (...) {
+        SDL_DestroySurface(a);
+        throw;
+    }
+    Compared out;
+    out.width = a->w;
+    out.height = a->h;
+    const int64_t pixels = (int64_t)a->w * (int64_t)a->h;
+    if (a->w != b->w || a->h != b->h) {
+        out.sizes_differ = true;
+        out.differing = pixels;
+        out.largest = 255;
+    } else {
+        for (int y = 0; y < a->h; y++) {
+            const unsigned char* ra = (const unsigned char*)a->pixels + (size_t)y * (size_t)a->pitch;
+            const unsigned char* rb = (const unsigned char*)b->pixels + (size_t)y * (size_t)b->pitch;
+            for (int x = 0; x < a->w; x++) {
+                int far_apart = 0;
+                for (int c = 0; c < 4; c++) {
+                    const int d = std::abs((int)ra[x * 4 + c] - (int)rb[x * 4 + c]);
+                    if (d > far_apart) far_apart = d;
+                }
+                if (far_apart > tolerance) out.differing++;
+                if (far_apart > out.largest) out.largest = far_apart;
+            }
+        }
+    }
+    out.share = pixels > 0 ? (double)out.differing / (double)pixels : (out.sizes_differ ? 1.0 : 0.0);
+    SDL_DestroySurface(a);
+    SDL_DestroySurface(b);
+    return out;
+}
+
+}  // namespace scene
+#endif

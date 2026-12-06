@@ -1,0 +1,152 @@
+' sign_probe.jdb - stills and numbers of the sign, without a window.
+'
+'   build/jdBasic.exe jdb/films/advent/sign_probe.jdb [views] [bars] [width]
+'
+' views is a list of names joined by commas (front, wide, close, back,
+' behind, far) or "all"; bars a list of bar positions or "all". The pictures go
+' to tmp/advent/sign/<view>_<bar>.png. Without arguments it draws every
+' view at every bar at 960x540, two of them also at 1920x1080, and prints
+' the numbers of the module.
+
+OPTION "EXPLICIT"
+
+IMPORT BEAT
+IMPORT SIGN
+
+DIM OUT_DIR$ AS STRING = "tmp/advent/sign/"
+DIM ALL_BARS AS ARRAY = [50.0, 56.1, 57.2, 58.5, 59.3, 60.5, 62.5, 64.5, 66.5, 68.5, 70.5, 75.0]
+DIM ALL_VIEWS AS ARRAY = ["front", "wide", "close", "back", "behind"]
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [14, 16, 40]})
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [255, 255, 255], "intensity": 0.35}))
+' the moon: from the upper right front of the street
+DIM moon AS INTEGER = SCENE.CREATE("directional", {"color": [170, 190, 255], "intensity": 0.5, "position": [14, 22, -40], "target": [0, 5.5, -62]})
+SCENE.ADD(world, moon)
+DIM tower_paint AS INTEGER = SCENE.CREATE("toon", {"color": [70, 80, 130], "shadecolor": [36, 34, 80], "steps": 2})
+DIM tower_geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.9, "radiusbottom": 0.9, "height": 9, "radialsegments": 24})
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": tower_geo, "material": tower_paint, "position": [-6.4, 4.5, -62]}))
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": tower_geo, "material": tower_paint, "position": [6.4, 4.5, -62]}))
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 9, "height": 0.1, "depth": 60}), "material": tower_paint, "position": [0, -0.05, -50]}))
+' a stand-in for the figure where she dances, 1.55 m tall
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.45, "height": 1.55, "depth": 0.3}), "material": SCENE.CREATE("toon", {"color": [220, 60, 70], "shadecolor": [120, 30, 80]}), "position": [0, 0.775, -56]}))
+
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 38, "near": 0.1, "far": 400, "tonemap": "aces", "antialias": "msaa", "samples": 4, "bloom": 0.8, "bloomthreshold": 1.0, "bloomradius": 0.6})
+
+DIM t0 AS DOUBLE = TICK()
+DIM rig AS MAP = SIGN.BUILD(world)
+DIM build_ms AS DOUBLE = TICK() - t0
+SCENE.SET(rig{"root"}, "position", [0, 5.5, -62])
+
+SUB Aim(view$ AS STRING)
+    IF view$ = "front" THEN
+        SCENE.SET(eye, "fov", 38)
+        SCENE.SET(eye, "position", [0, 2.2, -52])
+        SCENE.SET(eye, "lookat", [0, 5.5, -62])
+    ELSEIF view$ = "wide" THEN
+        SCENE.SET(eye, "fov", 55)
+        SCENE.SET(eye, "position", [0, 9, -40])
+        SCENE.SET(eye, "lookat", [0, 4, -62])
+    ELSEIF view$ = "close" THEN
+        ' the d and the B of the name from one metre
+        SCENE.SET(eye, "fov", 50)
+        SCENE.SET(eye, "position", [-0.75, 4.95, -60.95])
+        SCENE.SET(eye, "lookat", [-0.55, 5.1, -62])
+    ELSEIF view$ = "back" THEN
+        SCENE.SET(eye, "fov", 34)
+        SCENE.SET(eye, "position", [0, 4.8, -64])
+        SCENE.SET(eye, "lookat", [0, 1.5, -56])
+    ELSEIF view$ = "far" THEN
+        ' from the doorway of the calendar, as the last shots see it
+        SCENE.SET(eye, "fov", 34)
+        SCENE.SET(eye, "position", [0, 20, 28])
+        SCENE.SET(eye, "lookat", [0, 5.5, -62])
+    ELSE
+        ' the whole back side, which the film's camera sees only the foot of
+        SCENE.SET(eye, "fov", 50)
+        SCENE.SET(eye, "position", [2.5, 4.6, -69])
+        SCENE.SET(eye, "lookat", [0, 5.6, -62])
+    ENDIF
+ENDSUB
+
+SUB Shot(view$ AS STRING, bar AS DOUBLE, wide AS INTEGER)
+    DIM path$ AS STRING = OUT_DIR$ + view$ + "_" + REPLACE$(STR$(bar), ".", "_") + IIF(wide > 960, "_hd", "") + ".png"
+    Aim(view$)
+    SIGN.FRAME(rig, bar)
+    SCENE.SNAPSHOT(world, eye, path$, wide, CINT(wide * 9 / 16))
+ENDSUB
+
+DIM args AS ARRAY = DROP(1, OS.ARGS())
+DIM views AS ARRAY = ALL_VIEWS
+DIM bars AS ARRAY = ALL_BARS
+DIM wide AS INTEGER = 960
+IF LEN(args) > 0 ANDALSO args[0] <> "all" THEN views = SPLIT(args[0], ",")
+IF LEN(args) > 1 ANDALSO args[1] <> "all" THEN
+    DIM words AS ARRAY = SPLIT(args[1], ",")
+    bars = ZEROS([LEN(words)])
+    DIM w AS INTEGER = 0
+    FOR w = 0 TO LEN(words) - 1
+        bars[w] = VAL(words[w])
+    NEXT w
+ENDIF
+IF LEN(args) > 2 THEN wide = CINT(VAL(args[2]))
+
+DIM v AS INTEGER = 0
+DIM b AS INTEGER = 0
+FOR v = 0 TO LEN(views) - 1
+    FOR b = 0 TO LEN(bars) - 1
+        Shot(views[v], bars[b], wide)
+    NEXT b
+NEXT v
+IF LEN(args) = 0 THEN
+    Shot("front", 59.3, 1920)
+    Shot("wide", 68.5, 1920)
+    ' between the beats: the other half of a pattern, a colour wiping in, the hand-over to the steady end
+    DIM between AS ARRAY = [61.25, 63.1, 67.25, 70.04, 72.2]
+    FOR b = 0 TO LEN(between) - 1
+        Shot("front", between[b], 960)
+        Shot("wide", between[b], 960)
+    NEXT b
+    Shot("far", 75, 1920)
+ENDIF
+
+' the numbers: what one drawing of the whole sign costs
+Aim("wide")
+SIGN.FRAME(rig, 68.5)
+SCENE.SNAPSHOT(world, eye, OUT_DIR$ + "stats.png", 960, 540)
+DIM with_sign AS MAP = SCENE.STATS()
+SCENE.SET(rig{"root"}, "visible", FALSE)
+SCENE.SNAPSHOT(world, eye, OUT_DIR$ + "stats.png", 960, 540)
+DIM without AS MAP = SCENE.STATS()
+SCENE.SET(rig{"root"}, "visible", TRUE)
+PRINT "build ms      "; build_ms
+PRINT "bulbs         "; rig{"count"}; " ("; rig{"letter_bulbs"}; " in the letters)"
+PRINT "draw calls    "; with_sign{"draw_calls"} - without{"draw_calls"}
+PRINT "triangles     "; with_sign{"triangles"} - without{"triangles"}
+PRINT "warnings      "; with_sign{"warning_count"}; " "; with_sign{"warnings"}
+
+' FRAME by the section of the song, the slowest of them last
+DIM marks AS ARRAY = [50.0, 56.0, 60.0, 62.0, 64.0, 66.0, 68.0, 70.0, 72.0]
+DIM worst AS DOUBLE = 0
+DIM m AS INTEGER = 0
+DIM k AS INTEGER = 0
+FOR m = 0 TO LEN(marks) - 1
+    t0 = TICK()
+    FOR k = 0 TO 199
+        SIGN.FRAME(rig, marks[m] + k * 0.0097)
+    NEXT k
+    DIM each_ms AS DOUBLE = (TICK() - t0) / 200
+    PRINT "FRAME from bar "; marks[m]; ": "; each_ms; " ms"
+    IF each_ms > worst THEN worst = each_ms
+NEXT m
+PRINT "FRAME worst   "; worst; " ms"
+
+' the same bar gives the same picture whatever was drawn before
+Aim("front")
+SIGN.FRAME(rig, 75)
+SCENE.SNAPSHOT(world, eye, OUT_DIR$ + "pure_a.png", 480, 270)
+SIGN.FRAME(rig, 60.5)
+SIGN.FRAME(rig, 66.3)
+SIGN.FRAME(rig, 75)
+SCENE.SNAPSHOT(world, eye, OUT_DIR$ + "pure_b.png", 480, 270)
+DIM same AS MAP = SCENE.COMPARE(OUT_DIR$ + "pure_a.png", OUT_DIR$ + "pure_b.png")
+PRINT "pure          "; same{"same"}

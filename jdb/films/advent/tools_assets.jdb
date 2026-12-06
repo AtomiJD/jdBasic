@@ -1,0 +1,56 @@
+' tools_assets.jdb - paints the pictures of the film with an image model and
+' keeps them in assets/.
+'
+'   jdBasic jdb/films/advent/tools_assets.jdb [name ...]   (from the repository root)
+'
+' Needs OPENAI_API_KEY in the environment; ADVENT_IMAGE_MODEL picks the model.
+OPTION "EXPLICIT"
+
+DIM key$ AS STRING = GETENV$("OPENAI_API_KEY")
+IF key$ = "" THEN
+    PRINT "OPENAI_API_KEY is not set"
+    END 1
+ENDIF
+HTTP.SETTIMEOUT(300)
+DIM model$ AS STRING = GETENV$("ADVENT_IMAGE_MODEL")
+IF model$ = "" THEN model$ = "gpt-image-2"
+
+DIM rules$ AS STRING = " No people, no animals, no characters, no text, no letters, no numbers, no signature, no watermark, no border, no frame."
+DIM pictures AS MAP = {}
+pictures{"calendar"} = "The printed front of a classic Advent calendar, a painted winter night seen straight from the front, landscape format, filling the whole picture edge to edge. A cosy snowed-in old town on a hill under a deep blue starry sky with a big moon: half-timbered houses with warm glowing windows and thick snow on the roofs, a church tower, snowy fir trees, a frozen pond, strings of lights between the houses, a Christmas market with small stalls in the lower third, soft falling snow. Rich traditional gouache illustration with gold accents, warm and nostalgic, lots of small lovingly painted details evenly spread over the whole picture, slightly flat perspective like a picture book, gentle paper grain." + rules$
+pictures{"sky"} = "A wide winter night sky for a stylised animated film, landscape format: deep blue at the top fading to violet and a faint magenta glow at the horizon, thin layered clouds lit softly from below, many small stars, a hint of aurora in green. Painted in a clean anime background style with soft gradients. Nothing but sky: no moon, no ground, no trees, no buildings." + rules$
+
+FUNC Keep(answer$ AS STRING, path$ AS STRING) AS BOOLEAN
+    TRY
+        DIM j AS MAP = JSON.PARSE(answer$)
+        BINWRITER path$, CODEC.BASE64_DECODE$(j{"data"}[0]{"b64_json"})
+        RETURN TRUE
+    CATCH
+        PRINT "  no picture: "; LEFT$(answer$, 300)
+        RETURN FALSE
+    ENDTRY
+ENDFUNC
+
+FUNC Paint(prompt$ AS STRING, path$ AS STRING) AS BOOLEAN
+    DIM body AS MAP = {"model": model$, "prompt": prompt$, "n": 1, "size": "1536x1024", "output_format": "png", "quality": "high"}
+    HTTP.CLEARHEADERS()
+    HTTP.SETHEADER("Authorization", "Bearer " + key$)
+    DIM answer$ AS STRING = HTTP.POST$("https://api.openai.com/v1/images/generations", JSON.STRINGIFY$(body), "application/json")
+    HTTP.CLEARHEADERS()
+    RETURN Keep(answer$, path$)
+ENDFUNC
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM wanted AS ARRAY = MAP.KEYS(pictures)
+IF LEN(cli) > 1 THEN wanted = DROP(1, cli)
+DIM folder$ AS STRING = PATH.ABS$("jdb/films/advent/assets")
+DIM id$ AS STRING = ""
+FOR EACH id$ IN wanted
+    IF NOT MAP.EXISTS(pictures, id$) THEN
+        PRINT id$; ": no such picture"
+        CONTINUEFOR
+    ENDIF
+    DIM path$ AS STRING = folder$ + "/" + id$ + ".png"
+    PRINT id$; " ... ";
+    IF Paint(pictures{id$}, path$) THEN PRINT FILE.SIZE(path$); " bytes"
+NEXT id$

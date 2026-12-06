@@ -1,0 +1,676 @@
+' dancer3d.jdb - the two dancers of the 3D stage, drawn the way anime draws
+' its small heroes: a big head with a small chin, tall eyes with a dark
+' upper half and two highlights, a fringe of pointed strands, clothes with
+' many parts and glowing trims. She wears a sailor blouse with a bow, a
+' pleated skirt, drop_len socks and a high ponytail with a ribbon; he wears an
+' open jacket over a shirt with a star, wide trousers, spiky hair and
+' headphones. A dancer is built once and posed in every frame.
+'
+'   DIM her AS MAP = DANCER3D.BUILD(parent, {"girl": TRUE, "skin": [...], "cloth": [...], "second": [...], "hair": [...], "glow": [...]})
+'   DANCER3D.POSE(her, mood$, cyc, into, energy, 1)
+'   DANCER3D.TINT(her, cloth, second, hair, glow)
+'
+' The feet stand where the dance puts them: each leg is solved from the hip
+' to the place of its foot, so a bob of the body bends the knees. Arms and
+' head turn at their joints, and what hangs (ponytail, side locks, ribbon,
+' skirt) follows late. Angles are degrees; a limb hangs along -y and a turn
+' around x by a negative angle lifts it to the front.
+
+EXPORT MODULE DANCER3D
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM THIGH AS DOUBLE = 0.19
+DIM SHIN AS DOUBLE = 0.2
+DIM HIP_HIGH AS DOUBLE = 0.42
+DIM N_TAIL AS INTEGER = 7
+
+DIM ball_geo AS INTEGER = 0
+DIM ring_geo AS INTEGER = 0
+DIM hoop_geo AS INTEGER = 0
+DIM lock_geo AS INTEGER = 0
+DIM star_geo AS INTEGER = 0
+DIM smile_geo AS INTEGER = 0
+DIM cat_geo AS INTEGER = 0
+DIM bow_geo AS INTEGER = 0
+DIM lash_geo AS INTEGER = 0
+DIM under_geo AS INTEGER = 0
+DIM brow_geo AS INTEGER = 0
+DIM hatch_geo AS INTEGER = 0
+DIM skirt_geo AS INTEGER = 0
+DIM collar_geo AS INTEGER = 0
+DIM white_mat AS INTEGER = 0
+DIM dark_mat AS INTEGER = 0
+DIM glint_mat AS INTEGER = 0
+DIM mouth_mat AS INTEGER = 0
+DIM tongue_mat AS INTEGER = 0
+DIM blush_mat AS INTEGER = 0
+DIM hatch_mat AS INTEGER = 0
+
+FUNC Fract(x AS DOUBLE) AS DOUBLE
+    RETURN x - INT(x)
+ENDFUNC
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+' A soft shape of balls that melt into each other: each ball is x, y, z and
+' its three radii.
+FUNC Blob(balls AS ARRAY, cell AS DOUBLE, sharp AS DOUBLE) AS INTEGER
+    DIM lo AS ARRAY = [1E9, 1E9, 1E9]
+    DIM hi AS ARRAY = [-1E9, -1E9, -1E9]
+    DIM b AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR b = 0 TO LEN(balls) - 1
+        DIM one_ball AS ARRAY = balls[b]
+        FOR k = 0 TO 2
+            lo[k] = MIN([lo[k], one_ball[k] - one_ball[k + 3] * 1.45])
+            hi[k] = MAX([hi[k], one_ball[k] + one_ball[k + 3] * 1.45])
+        NEXT k
+    NEXT b
+    DIM nx AS INTEGER = INT((hi[0] - lo[0]) / cell) + 2
+    DIM ny AS INTEGER = INT((hi[1] - lo[1]) / cell) + 2
+    DIM nz AS INTEGER = INT((hi[2] - lo[2]) / cell) + 2
+    DIM idx AS ARRAY = IOTA(nx * ny * nz, 0)
+    DIM gx AS ARRAY = (idx MOD nx) * cell + lo[0]
+    DIM gy AS ARRAY = (INT(idx / nx) MOD ny) * cell + lo[1]
+    DIM gz AS ARRAY = INT(idx / (nx * ny)) * cell + lo[2]
+    DIM total AS ARRAY = ZEROS([nx * ny * nz])
+    FOR b = 0 TO LEN(balls) - 1
+        DIM one AS ARRAY = balls[b]
+        DIM dx AS ARRAY = (gx - one[0]) / one[3]
+        DIM dy AS ARRAY = (gy - one[1]) / one[4]
+        DIM dz AS ARRAY = (gz - one[2]) / one[5]
+        total = total + EXP((1 - (dx * dx + dy * dy + dz * dz)) * sharp)
+    NEXT b
+    RETURN SCENE.MODEL("field", {"size": [nx, ny, nz], "values": 1 - total, "spacing": cell, "origin": lo})
+ENDFUNC
+
+' A colour between tint and white.
+FUNC Lighter(tint AS ARRAY, share AS DOUBLE) AS ARRAY
+    RETURN [tint[0] + (255 - tint[0]) * share, tint[1] + (255 - tint[1]) * share, tint[2] + (255 - tint[2]) * share]
+ENDFUNC
+
+FUNC Cloth(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("standard", {"color": tint, "roughness": 0.8, "emissive": tint, "emissiveintensity": 0.16})
+ENDFUNC
+
+FUNC Glow(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("lambert", {"color": [10, 10, 10], "emissive": tint, "emissiveintensity": 2.2})
+ENDFUNC
+
+FUNC Part(parent AS INTEGER, geo AS INTEGER, mat AS INTEGER, at AS ARRAY, size AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": mat, "position": at, "scale": size})
+    IF MAX(size) >= 0.05 THEN SCENE.SET(node, "castshadow", TRUE)
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+' A part that is also turned.
+FUNC Turned(parent AS INTEGER, geo AS INTEGER, mat AS INTEGER, at AS ARRAY, size AS ARRAY, turn AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = Part(parent, geo, mat, at, size)
+    SCENE.SET(node, "rotation", turn)
+    RETURN node
+ENDFUNC
+
+FUNC Joint(parent AS INTEGER, at AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": at})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+' A skirt of pleats: a ring whose hem runs in and out, with an inside so it
+' shows from below. Each triangle has its own direction, so a pleat is a fold.
+FUNC Pleats(n_folds AS INTEGER, top_r AS DOUBLE, hem_r AS DOUBLE, deep AS DOUBLE, drop_len AS DOUBLE) AS INTEGER
+    DIM n AS INTEGER = n_folds * 2
+    DIM places AS ARRAY = ZEROS([n * 36])
+    DIM i AS INTEGER = 0
+    DIM at AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM a0 AS DOUBLE = TWO_PI * i / n
+        DIM a1 AS DOUBLE = TWO_PI * (i + 1) / n
+        DIM r0 AS DOUBLE = hem_r + deep * IIF(i MOD 2 = 0, 1, -1)
+        DIM r1 AS DOUBLE = hem_r + deep * IIF(i MOD 2 = 0, -1, 1)
+        DIM t0 AS DOUBLE = top_r + deep * 0.2 * IIF(i MOD 2 = 0, 1, -1)
+        DIM t1 AS DOUBLE = top_r + deep * 0.2 * IIF(i MOD 2 = 0, -1, 1)
+        DIM p_top0 AS ARRAY = [SIN(a0) * t0, 0, COS(a0) * t0]
+        DIM p_top1 AS ARRAY = [SIN(a1) * t1, 0, COS(a1) * t1]
+        DIM p_hem0 AS ARRAY = [SIN(a0) * r0, -drop_len, COS(a0) * r0]
+        DIM p_hem1 AS ARRAY = [SIN(a1) * r1, -drop_len, COS(a1) * r1]
+        DIM corners AS ARRAY = [p_top0, p_hem0, p_hem1, p_top0, p_hem1, p_top1, p_top0, p_hem1, p_hem0, p_top0, p_top1, p_hem1]
+        DIM c AS INTEGER = 0
+        FOR c = 0 TO 11
+            DIM corner AS ARRAY = corners[c]
+            DIM shrink AS DOUBLE = IIF(c >= 6, 0.985, 1)
+            places[at] = corner[0] * shrink
+            places[at + 1] = corner[1]
+            places[at + 2] = corner[2] * shrink
+            at = at + 3
+        NEXT c
+    NEXT i
+    RETURN SCENE.CREATE("geometry", {"positions": places})
+ENDFUNC
+
+' The shapes and paints every dancer shares.
+SUB Shared()
+    IF ball_geo <> 0 THEN RETURN
+    ball_geo = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 24, "heightsegments": 16})
+    ring_geo = SCENE.CREATE("torus", {"radius": 1, "tube": 0.22, "radialsegments": 8, "tubularsegments": 28})
+    hoop_geo = SCENE.CREATE("torus", {"radius": 1, "tube": 0.035, "radialsegments": 8, "tubularsegments": 48})
+    ' A strand of hair: round at the root, a point at the tip, hanging along -y.
+    lock_geo = SCENE.MODEL("lathe", {"points": [0.0, -1.0, 0.1, -0.86, 0.25, -0.6, 0.36, -0.3, 0.34, -0.08, 0.22, 0.04, 0.0, 0.08], "segments": 12})
+    DIM star AS ARRAY = ZEROS([20])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 9
+        DIM reach AS DOUBLE = IIF(k MOD 2 = 0, 1, 0.45)
+        star[k * 2] = SIN(TWO_PI * k / 10) * reach
+        star[k * 2 + 1] = COS(TWO_PI * k / 10) * reach
+    NEXT k
+    star_geo = SCENE.MODEL("extrude", {"shape": star, "depth": 0.3})
+    smile_geo = SCENE.MODEL("sweep", {"path": [-0.03, 0.01, -0.006, -0.016, -0.004, 0.002, 0, -0.008, 0.004, 0.016, -0.004, 0.002, 0.03, 0.01, -0.006], "radius": 0.0042, "radialsegments": 6, "smooth": 4})
+    cat_geo = SCENE.MODEL("sweep", {"path": [-0.034, 0.008, -0.006, -0.022, -0.008, 0.001, -0.008, -0.004, 0.004, 0, 0.006, 0.005, 0.008, -0.004, 0.004, 0.022, -0.008, 0.001, 0.034, 0.008, -0.006], "radius": 0.004, "radialsegments": 6, "smooth": 4})
+    bow_geo = SCENE.MODEL("sweep", {"path": [-0.045, -0.016, -0.006, -0.024, 0.008, 0.002, 0, 0.018, 0.005, 0.024, 0.008, 0.002, 0.045, -0.016, -0.006], "radius": 0.0065, "radialsegments": 6, "smooth": 4})
+    ' The upper lash: a thick line over the eye that ends in a flick outward.
+    lash_geo = SCENE.MODEL("sweep", {"path": [-0.05, 0.004, -0.01, -0.032, 0.03, 0.0, -0.004, 0.042, 0.004, 0.026, 0.036, 0.002, 0.048, 0.016, -0.006, 0.066, 0.03, -0.014], "radius": 0.0058, "radialsegments": 6, "smooth": 4})
+    under_geo = SCENE.MODEL("sweep", {"path": [-0.026, 0.004, -0.004, 0, -0.004, 0.002, 0.03, 0.006, -0.004], "radius": 0.0026, "radialsegments": 5, "smooth": 4})
+    brow_geo = SCENE.MODEL("sweep", {"path": [-0.04, -0.006, -0.008, -0.01, 0.006, 0.002, 0.036, 0.0, -0.008], "radius": 0.0036, "radialsegments": 5, "smooth": 4})
+    hatch_geo = SCENE.CREATE("cylinder", {"radiustop": 0.0022, "radiusbottom": 0.0022, "height": 0.022, "radialsegments": 5})
+    skirt_geo = Pleats(22, 0.088, 0.25, 0.02, 0.19)
+    collar_geo = SCENE.MODEL("lathe", {"points": [0.05, 0.03, 0.105, 0.0, 0.165, -0.045, 0.158, -0.052, 0.1, -0.012, 0.047, 0.018], "segments": 28})
+    white_mat = SCENE.CREATE("standard", {"color": [250, 250, 255], "roughness": 0.5, "emissive": [255, 255, 255], "emissiveintensity": 0.22})
+    dark_mat = SCENE.CREATE("standard", {"color": [30, 20, 44], "roughness": 0.4})
+    glint_mat = SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 1.8})
+    mouth_mat = SCENE.CREATE("lambert", {"color": [150, 40, 70], "emissive": [150, 40, 70], "emissiveintensity": 0.3})
+    tongue_mat = SCENE.CREATE("lambert", {"color": [255, 130, 150], "emissive": [255, 130, 150], "emissiveintensity": 0.3})
+    blush_mat = SCENE.CREATE("lambert", {"color": [255, 130, 150], "emissive": [255, 110, 140], "emissiveintensity": 0.5, "transparent": TRUE, "opacity": 0.5})
+    hatch_mat = SCENE.CREATE("lambert", {"color": [240, 90, 120], "emissive": [240, 90, 120], "emissiveintensity": 0.4})
+ENDSUB
+
+' An arm or a leg: two tapered pieces with a round joint between them.
+' Answers [first joint, second joint, end joint].
+FUNC Limb(parent AS INTEGER, at AS ARRAY, first_len AS DOUBLE, second_len AS DOUBLE, thick AS DOUBLE, upper_mat AS INTEGER, lower_mat AS INTEGER) AS ARRAY
+    DIM first AS INTEGER = Joint(parent, at)
+    DIM upper_geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": thick, "radiusbottom": thick * 0.84, "height": first_len, "radialsegments": 16})
+    Part(first, upper_geo, upper_mat, [0, -first_len / 2, 0], [1, 1, 1])
+    Part(first, ball_geo, upper_mat, [0, 0, 0], [thick, thick, thick])
+    DIM bend AS INTEGER = Joint(first, [0, -first_len, 0])
+    DIM lower_geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": thick * 0.84, "radiusbottom": thick * 0.68, "height": second_len, "radialsegments": 16})
+    Part(bend, lower_geo, lower_mat, [0, -second_len / 2, 0], [1, 1, 1])
+    Part(bend, ball_geo, lower_mat, [0, 0, 0], [thick * 0.86, thick * 0.86, thick * 0.86])
+    DIM tip AS INTEGER = Joint(bend, [0, -second_len, 0])
+    RETURN [first, bend, tip]
+ENDFUNC
+
+' One eye, flat on the face: the white, a tall iris whose upper half is
+' dark, a lighter crescent below, the pupil, two highlights, a thick upper
+' lash with a flick and a thin lower one. Beside it the bow that shows when
+' the eye is shut with joy. Answers [eye, bow].
+FUNC MakeEye(head AS INTEGER, side AS DOUBLE, iris_mat AS INTEGER, deep_mat AS INTEGER, light_mat AS INTEGER, is_girl AS BOOLEAN) AS ARRAY
+    DIM tall AS DOUBLE = IIF(is_girl, 1.0, 0.86)
+    DIM socket AS INTEGER = Joint(head, [side * 0.088, 0.168, 0.178])
+    SCENE.SET(socket, "rotation", [-3, side * 17, 0])
+    Part(socket, ball_geo, white_mat, [0, 0, 0], [0.05, 0.068 * tall, 0.012])
+    Part(socket, ball_geo, iris_mat, [side * -0.004, -0.004, 0.006], [0.039, 0.057 * tall, 0.01])
+    Part(socket, ball_geo, deep_mat, [side * -0.004, 0.016 * tall, 0.009], [0.037, 0.036 * tall, 0.009])
+    Part(socket, ball_geo, light_mat, [side * -0.004, -0.034 * tall, 0.011], [0.024, 0.016 * tall, 0.008])
+    Part(socket, ball_geo, dark_mat, [side * -0.004, -0.002, 0.013], [0.017, 0.03 * tall, 0.008])
+    Part(socket, ball_geo, glint_mat, [-0.015, 0.03 * tall, 0.019], [0.014, 0.017, 0.006])
+    Part(socket, ball_geo, glint_mat, [0.013, -0.022 * tall, 0.019], [0.007, 0.008, 0.005])
+    Part(socket, lash_geo, dark_mat, [0, 0.026 * tall, 0.012], [side * IIF(is_girl, 1.0, 0.9), IIF(is_girl, 1.0, 0.8), 1])
+    Part(socket, under_geo, dark_mat, [0, -0.066 * tall, 0.008], [side, 1, 1])
+    DIM bow AS INTEGER = Turned(head, bow_geo, dark_mat, [side * 0.088, 0.166, 0.2], [1.15, 1.15, 1.15], [0, side * 17, 0])
+    SCENE.SET(bow, "visible", FALSE)
+    RETURN [socket, bow]
+ENDFUNC
+
+' A strand that hangs from a joint of its own, so it can sway.
+FUNC Strand(parent AS INTEGER, mat AS INTEGER, at AS ARRAY, size AS ARRAY, turn AS ARRAY) AS INTEGER
+    DIM root AS INTEGER = Joint(parent, at)
+    SCENE.SET(root, "rotation", turn)
+    Part(root, lock_geo, mat, [0, 0, 0], size)
+    RETURN root
+ENDFUNC
+
+EXPORT FUNC BUILD(parent AS INTEGER, traits AS MAP) AS MAP
+    Shared()
+    DIM is_girl AS BOOLEAN = traits{"girl"}
+    DIM skin_mat AS INTEGER = SCENE.CREATE("standard", {"color": traits{"skin"}, "roughness": 0.65, "emissive": traits{"skin"}, "emissiveintensity": 0.16})
+    DIM cloth_mat AS INTEGER = Cloth(traits{"cloth"})
+    DIM second_mat AS INTEGER = Cloth(traits{"second"})
+    DIM hair_mat AS INTEGER = SCENE.CREATE("standard", {"color": traits{"hair"}, "roughness": 0.4, "emissive": traits{"hair"}, "emissiveintensity": 0.2})
+    DIM shine_mat AS INTEGER = SCENE.CREATE("lambert", {"color": Lighter(traits{"hair"}, 0.6), "emissive": Lighter(traits{"hair"}, 0.6), "emissiveintensity": 0.7})
+    DIM glow_mat AS INTEGER = Glow(traits{"glow"})
+    DIM iris_mat AS INTEGER = SCENE.CREATE("lambert", {"color": traits{"glow"}, "emissive": traits{"glow"}, "emissiveintensity": 0.55})
+    DIM deep_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [traits{"glow"}[0] * 0.3, traits{"glow"}[1] * 0.3, traits{"glow"}[2] * 0.45], "emissive": traits{"glow"}, "emissiveintensity": 0.08})
+    DIM light_mat AS INTEGER = SCENE.CREATE("lambert", {"color": Lighter(traits{"glow"}, 0.6), "emissive": Lighter(traits{"glow"}, 0.6), "emissiveintensity": 0.9})
+
+    DIM root AS INTEGER = Joint(parent, [0, 0, 0])
+    DIM pelvis AS INTEGER = Joint(root, [0, HIP_HIGH, 0])
+    DIM chest AS INTEGER = Joint(pelvis, [0, 0.015, 0])
+    DIM k AS INTEGER = 0
+    DIM side AS DOUBLE = 0
+
+    ' Trunk and what is worn on it.
+    DIM skirt AS INTEGER = 0
+    DIM ribbon AS INTEGER = 0
+    IF is_girl THEN
+        DIM blouse AS INTEGER = Blob([[0, 0.17, 0, 0.092, 0.1, 0.072], [0, 0.06, 0, 0.074, 0.085, 0.064]], 0.01, 2.6)
+        Part(chest, blouse, white_mat, [0, 0, 0], [1, 1, 1])
+        Part(chest, collar_geo, second_mat, [0, 0.262, 0], [1, 1, 0.84])
+        ' The bow on her chest: two lobes, a knot and two tails that sway.
+        ribbon = Joint(chest, [0, 0.188, 0.086])
+        Turned(ribbon, ball_geo, glow_mat, [-0.036, 0.006, 0], [0.034, 0.022, 0.012], [0, 0, 18])
+        Turned(ribbon, ball_geo, glow_mat, [0.036, 0.006, 0], [0.034, 0.022, 0.012], [0, 0, -18])
+        Part(ribbon, ball_geo, glow_mat, [0, 0, 0.006], [0.014, 0.014, 0.012])
+        Turned(ribbon, lock_geo, glow_mat, [-0.008, -0.004, 0.002], [0.03, 0.062, 0.012], [0, 0, -14])
+        Turned(ribbon, lock_geo, glow_mat, [0.008, -0.004, 0.002], [0.03, 0.062, 0.012], [0, 0, 14])
+        skirt = Joint(pelvis, [0, 0.07, 0])
+        Part(skirt, skirt_geo, cloth_mat, [0, 0, 0], [1, 1, 1])
+        Turned(chest, ring_geo, cloth_mat, [0, 0.062, 0], [0.078, 0.07, 0.06], [90, 0, 0])
+        Part(pelvis, ball_geo, white_mat, [0, 0.0, 0], [0.085, 0.07, 0.072])
+    ELSE
+        DIM jacket AS INTEGER = Blob([[0, 0.17, 0, 0.112, 0.1, 0.086], [0, 0.06, 0, 0.108, 0.09, 0.09]], 0.01, 2.6)
+        Part(chest, jacket, cloth_mat, [0, 0, 0], [1, 1, 1])
+        ' The shirt shows where the jacket is open, with a star on it.
+        Part(chest, ball_geo, white_mat, [0, 0.13, 0.062], [0.05, 0.115, 0.036])
+        Turned(chest, star_geo, glow_mat, [0, 0.15, 0.094], [0.03, 0.03, 0.02], [0, 0, 0])
+        FOR k = 0 TO 1
+            side = IIF(k = 0, -1, 1)
+            Turned(chest, ball_geo, second_mat, [side * 0.052, 0.14, 0.07], [0.012, 0.12, 0.022], [0, 0, side * -7])
+            Turned(chest, ball_geo, second_mat, [side * 0.055, 0.252, 0.05], [0.04, 0.02, 0.03], [0, 0, side * 28])
+            Part(chest, ball_geo, second_mat, [side * 0.075, 0.045, 0.076], [0.03, 0.012, 0.012])
+        NEXT k
+        Turned(chest, ring_geo, second_mat, [0, -0.012, 0], [0.104, 0.088, 0.07], [90, 0, 0])
+        Part(pelvis, ball_geo, second_mat, [0, 0.0, 0], [0.1, 0.075, 0.086])
+    ENDIF
+
+    ' Head: wide at the cheeks, small at the chin; its neck joint is the origin.
+    Part(chest, ball_geo, skin_mat, [0, 0.262, 0], [0.034, 0.04, 0.034])
+    DIM head AS INTEGER = Joint(chest, [0, 0.275, 0])
+    DIM skull AS INTEGER = Blob([[0, 0.2, 0, 0.196, 0.185, 0.186], [0, 0.1, 0.03, 0.13, 0.1, 0.13], [0, 0.04, 0.072, 0.058, 0.05, 0.066]], 0.012, 2.8)
+    Part(head, skull, skin_mat, [0, 0, 0], [1, 1, 1])
+    FOR k = 0 TO 1
+        side = IIF(k = 0, -1, 1)
+        Part(head, ball_geo, skin_mat, [side * 0.196, 0.165, 0.0], [0.026, 0.042, 0.032])
+        Part(head, ball_geo, blush_mat, [side * 0.128, 0.094, 0.158], [0.036, 0.02, 0.01])
+        DIM h AS INTEGER = 0
+        FOR h = 0 TO 2
+            Turned(head, hatch_geo, hatch_mat, [side * (0.112 + h * 0.014), 0.096, 0.172 - ABS(h - 0.4) * 0.006], [1, 1, 1], [0, 0, -28])
+        NEXT h
+    NEXT k
+    Part(head, ball_geo, skin_mat, [0, 0.116, 0.203], [0.009, 0.008, 0.009])
+    DIM eye_l AS ARRAY = MakeEye(head, -1, iris_mat, deep_mat, light_mat, is_girl)
+    DIM eye_r AS ARRAY = MakeEye(head, 1, iris_mat, deep_mat, light_mat, is_girl)
+    DIM brow_l AS INTEGER = Part(head, brow_geo, hair_mat, [-0.09, 0.284, 0.17], [-1, 0.8, 1])
+    DIM brow_r AS INTEGER = Part(head, brow_geo, hair_mat, [0.09, 0.284, 0.17], [1, 0.8, 1])
+    DIM smile AS INTEGER = Part(head, IIF(is_girl, cat_geo, smile_geo), mouth_mat, [0, 0.07, 0.18], [1, 1, 1])
+    DIM open_mouth AS INTEGER = Joint(head, [0, 0.068, 0.168])
+    Part(open_mouth, ball_geo, mouth_mat, [0, 0, 0], [0.026, 0.022, 0.008])
+    Part(open_mouth, ball_geo, tongue_mat, [0, -0.008, 0.004], [0.015, 0.009, 0.005])
+    Part(open_mouth, ball_geo, white_mat, [0, 0.013, 0.004], [0.015, 0.005, 0.004])
+    SCENE.SET(open_mouth, "visible", FALSE)
+
+    ' Hair.
+    DIM tail AS ARRAY = ZEROS([N_TAIL])
+    DIM locks AS ARRAY = [0, 0]
+    IF is_girl THEN
+        DIM cap_hair AS INTEGER = Blob([[0, 0.245, -0.03, 0.212, 0.178, 0.2], [0, 0.17, -0.1, 0.19, 0.16, 0.13], [0, 0.325, 0.08, 0.16, 0.07, 0.11], [-0.165, 0.2, -0.03, 0.07, 0.15, 0.15], [0.165, 0.2, -0.03, 0.07, 0.15, 0.15]], 0.012, 2.8)
+        Part(head, cap_hair, hair_mat, [0, 0, 0], [1, 1, 1])
+        ' The fringe: pointed strands across the forehead, each at its own tilt.
+        DIM fringe AS ARRAY = [[-0.16, 0.31, 0.1, 0.13, 0.17, -38, 30], [-0.1, 0.33, 0.158, 0.15, 0.125, -18, 20], [-0.035, 0.338, 0.182, 0.16, 0.14, -4, -8], [0.035, 0.338, 0.18, 0.15, 0.11, 6, -18], [0.1, 0.33, 0.156, 0.15, 0.13, 18, 12], [0.16, 0.31, 0.098, 0.13, 0.17, 38, -30]]
+        FOR k = 0 TO LEN(fringe) - 1
+            DIM fr AS ARRAY = fringe[k]
+            Strand(head, hair_mat, [CDBL(fr[0]), CDBL(fr[1]), CDBL(fr[2])], [CDBL(fr[3]), CDBL(fr[4]), 0.05], [-10.0, CDBL(fr[5]), CDBL(fr[6])])
+        NEXT k
+        ' Two drop_len locks in front of the ears.
+        locks[0] = Strand(head, hair_mat, [-0.186, 0.25, 0.085], [0.1, 0.25, 0.07], [-4, 0, 3])
+        locks[1] = Strand(head, hair_mat, [0.186, 0.25, 0.085], [0.1, 0.25, 0.07], [-4, 0, -3])
+        ' A strand that stands up on the crown, and the band of light on the hair.
+        Strand(head, hair_mat, [0.01, 0.4, 0.02], [0.024, 0.1, 0.02], [200, 0, 22])
+        Turned(head, hoop_geo, shine_mat, [0, 0.335, 0.0], [0.168, 0.168, 0.168], [72, 0, 0])
+        Turned(head, star_geo, glow_mat, [-0.165, 0.3, 0.13], [0.03, 0.03, 0.03], [0, -40, 12])
+        ' The ponytail: high on the back of the head, tied with a big ribbon.
+        DIM knot AS INTEGER = Joint(head, [0, 0.37, -0.175])
+        SCENE.SET(knot, "rotation", [58, 0, 0])
+        Turned(knot, ball_geo, glow_mat, [-0.07, 0.01, 0.01], [0.07, 0.042, 0.016], [0, 0, 24])
+        Turned(knot, ball_geo, glow_mat, [0.07, 0.01, 0.01], [0.07, 0.042, 0.016], [0, 0, -24])
+        Part(knot, ball_geo, glow_mat, [0, 0, 0.012], [0.024, 0.024, 0.02])
+        DIM hang AS INTEGER = knot
+        FOR k = 0 TO N_TAIL - 1
+            DIM link AS INTEGER = Joint(hang, [0, IIF(k = 0, -0.02, -0.07), 0])
+            DIM wide AS DOUBLE = 0.074 * (1 - 0.13 * k) * IIF(k = 0, 0.82, 1)
+            IF k = N_TAIL - 1 THEN
+                Part(link, lock_geo, hair_mat, [0, 0.03, 0], [0.07, 0.13, 0.07])
+            ELSE
+                Part(link, ball_geo, hair_mat, [0, -0.036, 0], [wide, 0.06, wide * 0.92])
+                Turned(link, lock_geo, hair_mat, [wide * 0.7, -0.01, 0], [0.03, 0.09, 0.03], [0, 0, 16])
+                Turned(link, lock_geo, hair_mat, [wide * -0.7, -0.01, 0], [0.03, 0.09, 0.03], [0, 0, -16])
+            ENDIF
+            tail[k] = link
+            hang = link
+        NEXT k
+    ELSE
+        DIM cap_boy AS INTEGER = Blob([[0, 0.24, -0.03, 0.208, 0.172, 0.196], [0, 0.15, -0.11, 0.17, 0.12, 0.11]], 0.012, 2.8)
+        Part(head, cap_boy, hair_mat, [0, 0, 0], [1, 1, 1])
+        ' Spikes: over the forehead, to the sides and out of the crown.
+        DIM spikes AS ARRAY = [[-0.13, 0.31, 0.14, 0.055, 0.14, -24, 30, -14], [-0.06, 0.33, 0.18, 0.06, 0.12, -8, 12, -12], [0.02, 0.335, 0.185, 0.06, 0.15, 6, -20, -12], [0.1, 0.32, 0.16, 0.055, 0.11, 18, 6, -12], [0.165, 0.29, 0.1, 0.05, 0.13, 34, -30, -8], [-0.15, 0.28, -0.02, 0.2, 0.26, 0, -62, 25], [0.15, 0.28, -0.02, 0.2, 0.26, 0, 62, 25], [-0.08, 0.34, -0.03, 0.2, 0.26, 0, -155, 14], [0.06, 0.35, -0.04, 0.2, 0.29, 0, 160, 18], [0.0, 0.31, -0.1, 0.24, 0.32, 0, 0, 122], [-0.11, 0.25, -0.1, 0.22, 0.28, 0, -32, 104], [0.11, 0.25, -0.1, 0.22, 0.28, 0, 32, 104], [0.0, 0.2, -0.12, 0.24, 0.28, 0, 0, 80], [-0.1, 0.15, -0.11, 0.2, 0.24, 0, -26, 62], [0.1, 0.15, -0.11, 0.2, 0.24, 0, 26, 62], [0.0, 0.11, -0.1, 0.2, 0.2, 0, 0, 48]]
+        FOR k = 0 TO LEN(spikes) - 1
+            DIM sp AS ARRAY = spikes[k]
+            Strand(head, hair_mat, [CDBL(sp[0]), CDBL(sp[1]), CDBL(sp[2])], [CDBL(sp[3]), CDBL(sp[4]), IIF(k < 5, 0.04, 0.1)], [CDBL(sp[7]), CDBL(sp[5]), CDBL(sp[6])])
+        NEXT k
+        Turned(head, hoop_geo, shine_mat, [0, 0.33, 0.0], [0.166, 0.166, 0.166], [72, 0, 0])
+        ' Headphones: a band over the head and a cup with a glowing ring on each ear.
+        DIM band_geo AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.07, "radialsegments": 8, "tubularsegments": 40})
+        Turned(head, band_geo, second_mat, [0, 0.19, -0.01], [0.212, 0.222, 0.212], [0, 0, 0])
+        FOR k = 0 TO 1
+            side = IIF(k = 0, -1, 1)
+            Part(head, ball_geo, second_mat, [side * 0.212, 0.17, -0.01], [0.03, 0.064, 0.064])
+            Turned(head, hoop_geo, glow_mat, [side * 0.238, 0.17, -0.01], [0.044, 0.044, 0.044], [0, 90, 0])
+            Part(head, ball_geo, glow_mat, [side * 0.24, 0.17, -0.01], [0.006, 0.02, 0.02])
+        NEXT k
+    ENDIF
+
+    ' Arms: hers are bare with a puffed sleeve and a frilled cuff, his are
+    ' the sleeves of the jacket.
+    DIM arm_l AS ARRAY = Limb(chest, [-0.108, 0.218, 0], 0.125, 0.12, 0.028, IIF(is_girl, skin_mat, cloth_mat), IIF(is_girl, skin_mat, cloth_mat))
+    DIM arm_r AS ARRAY = Limb(chest, [0.108, 0.218, 0], 0.125, 0.12, 0.028, IIF(is_girl, skin_mat, cloth_mat), IIF(is_girl, skin_mat, cloth_mat))
+    DIM arms AS ARRAY = [arm_l, arm_r]
+    FOR k = 0 TO 1
+        DIM arm AS ARRAY = arms[k]
+        Part(arm[2], ball_geo, skin_mat, [0, -0.02, 0], [0.028, 0.034, 0.026])
+        Part(arm[2], ball_geo, skin_mat, [IIF(k = 0, 0.02, -0.02), -0.016, 0.01], [0.01, 0.016, 0.01])
+        IF is_girl THEN
+            Part(arm[0], ball_geo, white_mat, [0, -0.012, 0], [0.05, 0.044, 0.05])
+            Turned(arm[0], ring_geo, second_mat, [0, -0.046, 0], [0.03, 0.03, 0.03], [90, 0, 0])
+            Turned(arm[2], ring_geo, white_mat, [0, 0.014, 0], [0.03, 0.03, 0.05], [90, 0, 0])
+            Turned(arm[2], hoop_geo, glow_mat, [0, 0.03, 0], [0.03, 0.03, 0.03], [90, 0, 0])
+        ELSE
+            Part(arm[0], ball_geo, cloth_mat, [0, -0.004, 0], [0.04, 0.036, 0.04])
+            Turned(arm[2], ring_geo, second_mat, [0, 0.012, 0], [0.028, 0.028, 0.06], [90, 0, 0])
+            Turned(arm[1], hoop_geo, glow_mat, [0, -0.02, 0], [0.03, 0.03, 0.03], [90, 0, 0])
+        ENDIF
+    NEXT k
+
+    ' Legs. Hers: drop_len socks with a band and shoes with a strap. His: wide
+    ' trousers gathered at the ankle and big sneakers.
+    DIM leg_l AS ARRAY = Limb(pelvis, [-0.05, 0, 0], THIGH, SHIN, IIF(is_girl, 0.036, 0.048), IIF(is_girl, skin_mat, second_mat), IIF(is_girl, white_mat, second_mat))
+    DIM leg_r AS ARRAY = Limb(pelvis, [0.05, 0, 0], THIGH, SHIN, IIF(is_girl, 0.036, 0.048), IIF(is_girl, skin_mat, second_mat), IIF(is_girl, white_mat, second_mat))
+    DIM legs AS ARRAY = [leg_l, leg_r]
+    DIM shoe AS INTEGER = Blob([[0, 0.0, 0.022, 0.044, 0.034, 0.068], [0, 0.012, -0.018, 0.04, 0.042, 0.044]], 0.008, 2.8)
+    FOR k = 0 TO 1
+        DIM leg AS ARRAY = legs[k]
+        Part(leg[2], shoe, IIF(is_girl, second_mat, cloth_mat), [0, 0.0, 0.01], [IIF(is_girl, 1.0, 1.2), 1, IIF(is_girl, 1.0, 1.2)])
+        Part(leg[2], ball_geo, glow_mat, [0, -0.03, 0.024], [IIF(is_girl, 0.046, 0.056), 0.01, IIF(is_girl, 0.074, 0.09)])
+        IF is_girl THEN
+            Turned(leg[1], ring_geo, white_mat, [0, 0.03, 0], [0.036, 0.036, 0.07], [90, 0, 0])
+            Turned(leg[1], hoop_geo, cloth_mat, [0, 0.012, 0], [0.036, 0.036, 0.036], [90, 0, 0])
+            Turned(leg[1], hoop_geo, cloth_mat, [0, -0.004, 0], [0.035, 0.035, 0.035], [90, 0, 0])
+            Turned(leg[2], ring_geo, second_mat, [0, 0.03, 0.0], [0.03, 0.03, 0.03], [90, 0, 0])
+            Part(leg[2], ball_geo, glow_mat, [IIF(k = 0, -0.034, 0.034), 0.03, 0.0], [0.008, 0.008, 0.008])
+        ELSE
+            Turned(leg[2], ring_geo, cloth_mat, [0, 0.036, 0], [0.04, 0.04, 0.07], [90, 0, 0])
+            Part(leg[2], ball_geo, white_mat, [0, 0.02, 0.084], [0.036, 0.022, 0.026])
+            Part(leg[2], ball_geo, white_mat, [0, 0.05, 0.034], [0.026, 0.026, 0.016])
+            Turned(leg[0], ball_geo, cloth_mat, [IIF(k = 0, -0.046, 0.046), -0.08, 0.0], [0.012, 0.04, 0.034], [0, 0, 0])
+        ENDIF
+    NEXT k
+
+    DIM rig AS MAP = {}
+    rig{"girl"} = is_girl
+    rig{"root"} = root
+    rig{"pelvis"} = pelvis
+    rig{"chest"} = chest
+    rig{"head"} = head
+    rig{"skirt"} = skirt
+    rig{"ribbon"} = ribbon
+    rig{"locks"} = locks
+    rig{"arms"} = [arm_l[0], arm_l[1], arm_r[0], arm_r[1]]
+    rig{"legs"} = [leg_l[0], leg_l[1], leg_l[2], leg_r[0], leg_r[1], leg_r[2]]
+    rig{"eyes"} = [eye_l[0], eye_r[0]]
+    rig{"bows"} = [eye_l[1], eye_r[1]]
+    rig{"brows"} = [brow_l, brow_r]
+    rig{"smile"} = smile
+    rig{"open_mouth"} = open_mouth
+    rig{"tail"} = tail
+    rig{"paints"} = [cloth_mat, second_mat, hair_mat, glow_mat, iris_mat, shine_mat, deep_mat, light_mat]
+    RETURN rig
+ENDFUNC
+
+' New colours for the clothes, the hair and the glowing trims.
+EXPORT SUB TINT(rig AS MAP, cloth AS ARRAY, second_tint AS ARRAY, hair AS ARRAY, glow_tint AS ARRAY)
+    DIM paints AS ARRAY = rig{"paints"}
+    DIM tints AS ARRAY = [cloth, second_tint, hair, glow_tint, glow_tint, Lighter(hair, 0.6), [glow_tint[0] * 0.3, glow_tint[1] * 0.3, glow_tint[2] * 0.45], Lighter(glow_tint, 0.6)]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 7
+        IF k <> 3 THEN SCENE.SET(paints[k], "color", tints[k])
+        IF k <> 6 THEN SCENE.SET(paints[k], "emissive", tints[k])
+    NEXT k
+ENDSUB
+
+' Turns hip and knee so that the foot stands at foot (x, y, z from the hip;
+' y is negative below it) and stays level.
+SUB PlaceLeg(hip AS INTEGER, knee AS INTEGER, ankle AS INTEGER, foot AS ARRAY, toe_out AS DOUBLE)
+    DIM down AS DOUBLE = SQR(foot[0] * foot[0] + foot[1] * foot[1])
+    DIM reach AS DOUBLE = SQR(down * down + foot[2] * foot[2])
+    reach = CLAMP(reach, 0.06, THIGH + SHIN - 0.001)
+    DIM inner AS DOUBLE = ACOS(CLAMP((THIGH * THIGH + SHIN * SHIN - reach * reach) / (2 * THIGH * SHIN), -1, 1))
+    DIM lift AS DOUBLE = ACOS(CLAMP((THIGH * THIGH + reach * reach - SHIN * SHIN) / (2 * THIGH * reach), -1, 1))
+    DIM swing AS DOUBLE = DEGREES(ATAN2(foot[2], down) + lift)
+    DIM bend AS DOUBLE = 180 - DEGREES(inner)
+    DIM aside AS DOUBLE = DEGREES(ATAN2(foot[0], -foot[1]))
+    SCENE.SET(hip, "rotation", [-swing, 0, aside])
+    SCENE.SET(knee, "rotation", [bend, 0, 0])
+    SCENE.SET(ankle, "rotation", [swing - bend, toe_out, -aside])
+ENDSUB
+
+' The face: how far the eyes are open (0 to 1), whether they are shut with
+' joy, how high the brows stand, and the mouth (0 smile, 1 open, 2 small).
+SUB Face(rig AS MAP, open_share AS DOUBLE, joy AS BOOLEAN, brow_lift AS DOUBLE, brow_tilt AS DOUBLE, mouth AS INTEGER, mouth_size AS DOUBLE)
+    DIM eyes AS ARRAY = rig{"eyes"}
+    DIM bows AS ARRAY = rig{"bows"}
+    DIM brows AS ARRAY = rig{"brows"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 1
+        DIM side AS DOUBLE = IIF(k = 0, -1, 1)
+        SCENE.SET(eyes[k], "visible", NOT joy)
+        SCENE.SET(bows[k], "visible", joy)
+        SCENE.SET(eyes[k], "scale", [1, MAX([open_share, 0.08]), 1])
+        SCENE.SET(brows[k], "position", [side * 0.09, 0.284 + 0.02 * brow_lift, 0.17])
+        SCENE.SET(brows[k], "rotation", [0, 0, side * brow_tilt])
+    NEXT k
+    SCENE.SET(rig{"smile"}, "visible", mouth = 0)
+    SCENE.SET(rig{"smile"}, "scale", [mouth_size, mouth_size, 1])
+    SCENE.SET(rig{"open_mouth"}, "visible", mouth <> 0)
+    IF mouth = 1 THEN SCENE.SET(rig{"open_mouth"}, "scale", [mouth_size, mouth_size, 1])
+    IF mouth = 2 THEN SCENE.SET(rig{"open_mouth"}, "scale", [0.45, 0.6 * mouth_size, 1])
+ENDSUB
+
+' The whole dancer at the cycle cyc of the song: mood$ is the dance, into
+' the cycles since the section began, energy the level of the master, and
+' mirror 1 or -1 so that two dancers answer each other.
+EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, cyc AS DOUBLE, into AS DOUBLE, energy AS DOUBLE, mirror AS DOUBLE)
+    DIM beat AS DOUBLE = cyc * 4
+    DIM bf AS DOUBLE = Fract(beat)
+    DIM odd AS INTEGER = INT(beat) MOD 2
+    DIM dip AS DOUBLE = 0.5 + 0.5 * COS(TWO_PI * bf)
+    DIM arc AS DOUBLE = SIN(MATH.PI * bf)
+    DIM slow AS DOUBLE = SIN(TWO_PI * cyc / 2)
+    DIM is_girl AS BOOLEAN = rig{"girl"}
+
+    DIM offset AS ARRAY = [0, 0, 0]
+    DIM sink AS DOUBLE = 0.012
+    DIM lean AS ARRAY = [0, 0, 0]
+    DIM nod AS ARRAY = [0, 0, 0]
+    DIM foot_l AS ARRAY = [-0.075, 0, 0]
+    DIM foot_r AS ARRAY = [0.075, 0, 0]
+    DIM arm_l AS ARRAY = [8, 0, -14, -24]
+    DIM arm_r AS ARRAY = [8, 0, 14, -24]
+    DIM squash AS DOUBLE = 0
+    DIM swing_amount AS DOUBLE = 0.4
+    DIM eyes_open AS DOUBLE = 1
+    DIM joy AS BOOLEAN = FALSE
+    DIM brow_lift AS DOUBLE = 0
+    DIM brow_tilt AS DOUBLE = 0
+    DIM mouth AS INTEGER = 0
+    DIM mouth_size AS DOUBLE = 1
+
+    IF mood$ = "groove" THEN
+        sink = 0.02 + 0.045 * dip
+        offset = [0.045 * slow * mirror, 0, 0]
+        lean = [3 * dip, 16 * slow * mirror, -5 * slow * mirror]
+        IF odd = 0 THEN
+            foot_l = [-0.085, 0.03 * arc, 0.02 * arc]
+        ELSE
+            foot_r = [0.085, 0.03 * arc, 0.02 * arc]
+        ENDIF
+        arm_l = [-18 - 34 * dip, 0, -20, -86 + 18 * dip]
+        arm_r = [-18 - 34 * (1 - dip), 0, 20, -86 + 18 * (1 - dip)]
+        nod = [7 * dip - 2, 14 * SIN(TWO_PI * cyc / 4) * mirror, 5 * slow * mirror]
+        swing_amount = 0.7
+    ELSEIF mood$ = "shuffle" THEN
+        DIM travel AS DOUBLE = 0.13 * SIN(MATH.PI * beat / 2) * mirror
+        sink = 0.02 + 0.03 * dip
+        offset = [travel, 0.02 * arc, 0]
+        lean = [4, 22 * COS(MATH.PI * beat / 2) * mirror, -6 * SIN(MATH.PI * beat / 2) * mirror]
+        IF odd = 0 THEN
+            foot_l = [-0.08, 0.07 * arc, 0.1 * arc]
+            arm_r = [-96 * arc, 0, 18, -70]
+            arm_l = [30 * arc, 0, -18, -40]
+        ELSE
+            foot_r = [0.08, 0.07 * arc, 0.1 * arc]
+            arm_l = [-96 * arc, 0, -18, -70]
+            arm_r = [30 * arc, 0, 18, -40]
+        ENDIF
+        nod = [5 * dip, 0, 6 * COS(MATH.PI * beat / 2) * mirror]
+        swing_amount = 1.0
+        mouth = 1
+        mouth_size = 0.7
+    ELSEIF mood$ = "jump" THEN
+        DIM hop AS DOUBLE = 0.26 * arc * (0.7 + MIN([energy * 3, 0.7]))
+        squash = dip * dip
+        sink = 0.07 * squash - 0.01
+        offset = [0, hop, 0]
+        foot_l = [-0.085 - 0.03 * arc, hop * 0.72, -0.04 * arc]
+        foot_r = [0.085 + 0.03 * arc, hop * 0.72, -0.04 * arc]
+        IF Fract(cyc / 4) >= 0.75 THEN
+            arm_l = [-172, 0, -12 - 14 * arc, -10]
+            arm_r = [-172, 0, 12 + 14 * arc, -10]
+        ELSEIF odd = 0 THEN
+            arm_l = [-160 * arc - 10, 0, -26, -30 * (1 - arc)]
+            arm_r = [-60 * arc, 0, 40, -90]
+        ELSE
+            arm_r = [-160 * arc - 10, 0, 26, -30 * (1 - arc)]
+            arm_l = [-60 * arc, 0, -40, -90]
+        ENDIF
+        lean = [-6 * arc, 12 * slow * mirror, 0]
+        nod = [-14 * arc, 0, 0]
+        joy = arc > 0.55
+        mouth = 1
+        mouth_size = 0.8 + 0.5 * arc
+        brow_lift = arc
+        swing_amount = 1.6
+    ELSEIF mood$ = "wave" THEN
+        DIM phase AS DOUBLE = TWO_PI * cyc
+        sink = 0.02
+        offset = [0.08 * SIN(phase / 2) * mirror, 0, 0]
+        lean = [0, 0, -9 * SIN(phase / 2) * mirror]
+        foot_l = [-0.11, 0, 0]
+        foot_r = [0.11, 0, 0]
+        arm_l = [-176, 0, -20 - 26 * SIN(phase / 2) * mirror, -22 * SIN(phase + 1)]
+        arm_r = [-176, 0, 20 - 26 * SIN(phase / 2) * mirror, -22 * SIN(phase + 2.2)]
+        nod = [-6, 0, 12 * SIN(phase / 2) * mirror]
+        joy = TRUE
+        swing_amount = 0.9
+        mouth_size = 1.2
+    ELSEIF mood$ = "rise" THEN
+        DIM up AS DOUBLE = Clamp01(into / 8)
+        DIM shake AS DOUBLE = SIN(TWO_PI * cyc * (4 + 12 * up)) * up
+        sink = 0.14 * (1 - up) + 0.004
+        offset = [0.008 * shake, 0, 0]
+        foot_l = [-0.09, 0, 0.01]
+        foot_r = [0.09, 0, 0.01]
+        arm_l = [-172 * up + 6 * shake, 0, -30 + 10 * up, -80 * (1 - up)]
+        arm_r = [-172 * up - 6 * shake, 0, 30 - 10 * up, -80 * (1 - up)]
+        lean = [14 * (1 - up) - 6 * up, 0, 0]
+        nod = [-20 * up, 0, 3 * shake]
+        brow_lift = up
+        mouth = 2
+        mouth_size = 0.6 + 0.8 * up
+        swing_amount = 0.3 + 1.2 * up
+    ELSEIF mood$ = "robot" THEN
+        DIM pose_no AS INTEGER = INT(cyc * 8) MOD 4
+        DIM snap AS DOUBLE = EXP(-Fract(cyc * 8) * 9)
+        sink = 0.02 + 0.02 * snap
+        foot_l = [-0.11, 0, 0]
+        foot_r = [0.11, 0, 0]
+        arm_l = [IIF(pose_no = 0, -90, 0), 0, IIF(pose_no = 2, -90, -8), IIF(pose_no = 1, -92, 0)]
+        arm_r = [IIF(pose_no = 2, -90, 0), 0, IIF(pose_no = 0, 90, 8), IIF(pose_no = 3, -92, 0)]
+        lean = [0, IIF(pose_no < 2, 26, -26) * mirror, IIF(pose_no MOD 2 = 0, 5, -5)]
+        nod = [0, IIF(pose_no MOD 2 = 0, 30, -30) * mirror, IIF(pose_no = 1, 14, 0)]
+        eyes_open = 0.55
+        brow_tilt = -8
+        mouth_size = 0.6
+        swing_amount = 0.5
+    ELSEIF mood$ = "pan" THEN
+        DIM side AS DOUBLE = SIN(TWO_PI * cyc / 2)
+        sink = 0.05 + 0.03 * ABS(side)
+        offset = [0.15 * side, 0, 0]
+        lean = [0, -20 * side, -10 * side]
+        foot_l = [-0.16, 0, 0]
+        foot_r = [0.16, 0, 0]
+        arm_l = [-50 - 40 * side, 0, -60 + 50 * side, -30]
+        arm_r = [-50 + 40 * side, 0, 60 + 50 * side, -30]
+        nod = [4 * dip, 26 * side, 8 * side]
+        mouth = 1
+        mouth_size = 0.6
+        swing_amount = 1.2
+    ELSE
+        DIM hand AS DOUBLE = SIN(TWO_PI * cyc * 2)
+        sink = 0.015 + 0.012 * dip
+        arm_r = [0, 0, 150 + 18 * hand, -34 - 10 * hand]
+        arm_l = [20, 0, -34, -100]
+        lean = [0, 0, 3 * slow]
+        nod = [0, 0, 8 * slow]
+        eyes_open = IIF(Fract(cyc / 2) > 0.8, 0.1, 1)
+        brow_lift = 0.4
+        mouth_size = 1.3
+        swing_amount = 0.5
+    ENDIF
+
+    ' A blink now and then, each dancer at its own time.
+    DIM wink AS DOUBLE = Fract(cyc * 0.37 + IIF(is_girl, 0.0, 0.43))
+    IF wink > 0.955 THEN eyes_open = MIN([eyes_open, 0.1])
+
+    DIM high AS DOUBLE = HIP_HIGH - sink
+    SCENE.SET(rig{"pelvis"}, "position", [offset[0], high + offset[1], offset[2]])
+    SCENE.SET(rig{"pelvis"}, "scale", [1 + 0.07 * squash, 1 - 0.09 * squash, 1 + 0.07 * squash])
+    SCENE.SET(rig{"chest"}, "rotation", lean)
+    SCENE.SET(rig{"head"}, "rotation", nod)
+    DIM legs AS ARRAY = rig{"legs"}
+    PlaceLeg(legs[0], legs[1], legs[2], [foot_l[0] + 0.05 - offset[0], foot_l[1] + 0.032 - high - offset[1], foot_l[2] - offset[2]], -12)
+    PlaceLeg(legs[3], legs[4], legs[5], [foot_r[0] - 0.05 - offset[0], foot_r[1] + 0.032 - high - offset[1], foot_r[2] - offset[2]], 12)
+    DIM arms AS ARRAY = rig{"arms"}
+    SCENE.SET(arms[0], "rotation", [arm_l[0], arm_l[1], arm_l[2]])
+    SCENE.SET(arms[1], "rotation", [arm_l[3], 0, 0])
+    SCENE.SET(arms[2], "rotation", [arm_r[0], arm_r[1], arm_r[2]])
+    SCENE.SET(arms[3], "rotation", [arm_r[3], 0, 0])
+    Face(rig, eyes_open, joy, brow_lift, brow_tilt, mouth, mouth_size)
+
+    ' What hangs follows late: the ponytail link by link, the skirt as a whole.
+    DIM k AS INTEGER = 0
+    IF is_girl THEN
+        DIM tail AS ARRAY = rig{"tail"}
+        FOR k = 0 TO N_TAIL - 1
+            DIM late AS DOUBLE = TWO_PI * (beat / 2 - 0.09 * (k + 1))
+            DIM whip AS DOUBLE = swing_amount * (5 + 3.2 * k)
+            SCENE.SET(tail[k], "rotation", [IIF(k = 0, -10, -11) + whip * 0.8 * COS(late * 2) + 30 * offset[1] * (k + 1), 0, whip * SIN(late) * mirror])
+        NEXT k
+        DIM after AS DOUBLE = TWO_PI * (beat / 2 - 0.12)
+        SCENE.SET(rig{"skirt"}, "rotation", [4 * swing_amount * COS(after * 2), lean[1] * 0.5, 6 * swing_amount * SIN(after) * mirror])
+        DIM locks AS ARRAY = rig{"locks"}
+        SCENE.SET(locks[0], "rotation", [-4 + 7 * swing_amount * COS(after * 2), 0, 3 + 9 * swing_amount * SIN(after) * mirror])
+        SCENE.SET(locks[1], "rotation", [-4 + 7 * swing_amount * COS(after * 2 + 0.6), 0, -3 + 9 * swing_amount * SIN(after + 0.4) * mirror])
+        SCENE.SET(rig{"ribbon"}, "rotation", [-6 * swing_amount * ABS(COS(after)), 0, 9 * swing_amount * SIN(after) * mirror])
+        SCENE.SET(rig{"skirt"}, "scale", [1 + 0.5 * offset[1], 1 - 0.6 * offset[1], 1 + 0.5 * offset[1]])
+    ENDIF
+ENDSUB

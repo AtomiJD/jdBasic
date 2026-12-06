@@ -1,0 +1,1422 @@
+' Particles of SCENE: the 21 properties of an "emitter", where, how large and
+' in which colour its squares are at a time of the scene clock, how many are
+' alive, and what a drawing leaves of them in SCENE.STATS. The clock is
+' always set with SCENE.TIME(seconds). Pictures are drawn with SCENE.SNAPSHOT
+' into tmp/ and read back pixel by pixel; the files are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+' What LitBox found in the picture read last.
+DIM boxLeft AS INTEGER = 0
+DIM boxRight AS INTEGER = 0
+DIM boxTop AS INTEGER = 0
+DIM boxBottom AS INTEGER = 0
+DIM boxCount AS INTEGER = 0
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM mapFile$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/particles_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An RGBA picture of 2 x 2 pixels: the four pixels as [r, g, b, a] each.
+FUNC WriteQuad$(fileName$, topLeft AS ARRAY, topRight AS ARRAY, bottomLeft AS ARRAY, bottomRight AS ARRAY) AS STRING
+    DIM cells AS ARRAY = [topLeft, topRight, bottomLeft, bottomRight]
+    DIM raw$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM one AS ARRAY
+    FOR i = 0 TO 3
+        IF i MOD 2 = 0 THEN raw$ = raw$ + CHR$(0)
+        one = cells[i]
+        FOR j = 0 TO 3
+            raw$ = raw$ + CHR$(CINT(one[j]))
+        NEXT j
+    NEXT i
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 2, 8, 6, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC Part(cx AS INTEGER, ry AS INTEGER, channel AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[channel])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' Finds the pixels of the picture read last of which a channel is more than
+' 8 away from the colour of the background: their number in boxCount, the
+' columns and rows they span in boxLeft, boxRight, boxTop and boxBottom.
+SUB LitBox(ground AS ARRAY)
+    boxLeft = 9999
+    boxRight = -1
+    boxTop = 9999
+    boxBottom = -1
+    boxCount = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM at AS INTEGER
+    DIM r0 AS INTEGER = CINT(ground[0])
+    DIM g0 AS INTEGER = CINT(ground[1])
+    DIM b0 AS INTEGER = CINT(ground[2])
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            at = (ry * picW + cx) * picN
+            IF ABS(CINT(picPx[at]) - r0) > 8 ORELSE ABS(CINT(picPx[at + 1]) - g0) > 8 ORELSE ABS(CINT(picPx[at + 2]) - b0) > 8 THEN
+                boxCount = boxCount + 1
+                IF cx < boxLeft THEN boxLeft = cx
+                IF cx > boxRight THEN boxRight = cx
+                IF ry < boxTop THEN boxTop = ry
+                IF ry > boxBottom THEN boxBottom = ry
+            ENDIF
+        NEXT cx
+    NEXT ry
+ENDSUB
+
+' The lit pixels of the picture read last (on black) are exactly the columns
+' colA to colB and the rows rowA to rowB, all of them.
+SUB Square(colA AS INTEGER, colB AS INTEGER, rowA AS INTEGER, rowB AS INTEGER, label$)
+    LitBox(pureBlack)
+    DIM ok AS BOOLEAN = boxLeft = colA ANDALSO boxRight = colB ANDALSO boxTop = rowA ANDALSO boxBottom = rowB ANDALSO boxCount = (colB - colA + 1) * (rowB - rowA + 1)
+    IF NOT ok THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom; ", "; boxCount; " pixels; want columns "; colA; " to "; colB; ", rows "; rowA; " to "; rowB
+    Check(ok, label$)
+ENDSUB
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC GetList$(h AS INTEGER, prop$) AS STRING
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(got) - 1
+        IF i > 0 THEN text$ = text$ + ","
+        text$ = text$ + TRIM$(STR$(CDBL(got[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC TextIs(h AS INTEGER, prop$, want$) AS INTEGER
+    DIM got$ AS STRING = GetText$(h, prop$)
+    IF got$ = want$ THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got$; " want: "; want$
+    RETURN 0
+ENDFUNC
+
+' 1 when the array property holds the numbers of want$ ("1,2,3").
+FUNC ListIs(h AS INTEGER, prop$, want$) AS INTEGER
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    DIM parts AS ARRAY = SPLIT(want$, ",")
+    DIM same AS BOOLEAN = LEN(got) = LEN(parts)
+    DIM i AS INTEGER
+    DIM onePart$ AS STRING
+    IF same THEN
+        FOR i = 0 TO LEN(parts) - 1
+            onePart$ = parts[i]
+            IF ABS(CDBL(got[i]) - VAL(onePart$)) > 0.000001 THEN same = FALSE
+        NEXT i
+    ENDIF
+    IF same THEN RETURN 1
+    PRINT "  "; prop$; " got: "; GetList$(h, prop$); " want: "; want$
+    RETURN 0
+ENDFUNC
+
+FUNC List$(values AS ARRAY) AS STRING
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(values) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + TRIM$(STR$(CDBL(values[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+' Two checks for a number property: every value of goods is taken and read
+' back, every value of bads is an error that leaves the last good value.
+SUB RangeCheck(h AS INTEGER, prop$, goods AS ARRAY, bads AS ARRAY, rule$)
+    DIM i AS INTEGER
+    DIM taken AS INTEGER = 0
+    DIM refused AS INTEGER = 0
+    DIM msg$ AS STRING
+    DIM v AS DOUBLE
+    FOR i = 0 TO LEN(goods) - 1
+        v = CDBL(goods[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ = "(no error)" ANDALSO NumIs(h, prop$, v) = 1 THEN
+            taken = taken + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; ": "; msg$
+        ENDIF
+    NEXT i
+    Check(taken = LEN(goods), prop$ + " (" + rule$ + ") takes " + List$(goods))
+    DIM last AS DOUBLE = CDBL(goods[LEN(goods) - 1])
+    FOR i = 0 TO LEN(bads) - 1
+        v = CDBL(bads[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ <> "(no error)" ANDALSO NumIs(h, prop$, last) = 1 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; " was not refused"
+        ENDIF
+    NEXT i
+    Check(refused = LEN(bads), prop$ + " (" + rule$ + ") refuses " + List$(bads) + " and keeps its value")
+ENDSUB
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1. In a picture of 64 x 64 a pixel is 1 / 32 wide: the pixel
+' (cx, ry) covers x from cx / 32 - 1 and y down from 1 - ry / 32.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+' One particle born at 0 that lives 4 seconds, flies with [0.25, 0.25, 0],
+' is 0.25 wide (8 pixels of 64) and keeps its opacity of 1.
+FUNC OneSpark(parentNode AS INTEGER) AS INTEGER
+    RETURN AddNode(parentNode, "emitter", {"burst": 1, "rate": 0, "life": 4, "velocity": [0.25, 0.25, 0], "size": 0.25, "sizeend": 0.25, "opacityend": 1})
+ENDFUNC
+
+' Sets the clock, draws n x n pixels into a new file, keeps its path in
+' stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER, seconds AS DOUBLE)
+    DIM clock AS DOUBLE = CDBL(SCENE.TIME(seconds))
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' The alive particles of a drawing of 16 x 16 pixels at that time.
+FUNC AliveAt(world AS INTEGER, viewer AS INTEGER, seconds AS DOUBLE) AS DOUBLE
+    DIM clock AS DOUBLE = CDBL(SCENE.TIME(seconds))
+    SCENE.SNAPSHOT(world, viewer, NextShot$(), 16, 16)
+    RETURN StatNum("particles")
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC WideCone() AS DOUBLE
+    RETURN 45
+ENDFUNC
+
+SUB MakeAdditive(h AS INTEGER)
+    SCENE.SET(h, "blending", "additive")
+ENDSUB
+
+' ---- defaults, ranges and errors ----
+
+SUB Properties()
+    DIM src AS INTEGER = SCENE.CREATE("emitter")
+    DIM good AS INTEGER = NumIs(src, "rate", 10) + NumIs(src, "burst", 0) + NumIs(src, "start", 0) + NumIs(src, "duration", 0) + NumIs(src, "life", 1) + NumIs(src, "lifespread", 0) + NumIs(src, "radius", 0)
+    NumCheck(good, 7, "an emitter starts with rate 10, burst 0, start 0, duration 0, life 1, lifespread 0 and radius 0")
+    good = ListIs(src, "velocity", "0,1,0") + NumIs(src, "spread", 0) + NumIs(src, "speedspread", 0) + ListIs(src, "gravity", "0,0,0") + NumIs(src, "size", 0.1) + NumIs(src, "sizeend", 0.1)
+    NumCheck(good, 6, "with velocity [0, 1, 0], spread 0, speedspread 0, gravity [0, 0, 0], size 0.1 and sizeend 0.1")
+    good = ListIs(src, "color", "255,255,255") + ListIs(src, "colorend", "255,255,255") + NumIs(src, "intensity", 1) + NumIs(src, "opacity", 1) + NumIs(src, "opacityend", 0) + TextIs(src, "map", "") + TextIs(src, "blending", "normal") + NumIs(src, "seed", 0)
+    NumCheck(good, 8, "with color and colorend [255, 255, 255], intensity 1, opacity 1, opacityend 0, map empty, blending normal and seed 0")
+
+    RangeCheck(src, "rate", [0, 100000, 2.5], [-1, 100001], "0 to 100000")
+    RangeCheck(src, "burst", [0, 200000, 7], [-1, 200001, 1.5], "a whole number from 0 to 200000")
+    SCENE.SET(src, "start", 2.5)
+    Check(NumIs(src, "start", 2.5) = 1, "start takes a time, 2.5")
+    RangeCheck(src, "duration", [0, 0.5, 3600], [-1], "0 or more")
+    RangeCheck(src, "life", [0.001, 1000, 2], [0, -1, 1000.5], "above 0 up to 1000")
+    RangeCheck(src, "lifespread", [0, 1, 0.25], [-0.1, 1.1], "0 to 1")
+    RangeCheck(src, "radius", [0, 50, 0.5], [-0.1], "0 or more")
+    RangeCheck(src, "spread", [0, 180, 30], [-1, 181], "0 to 180")
+    RangeCheck(src, "speedspread", [0, 1, 0.25], [-0.1, 1.1], "0 to 1")
+    RangeCheck(src, "size", [0, 20, 0.25], [-0.1], "0 or more")
+    RangeCheck(src, "sizeend", [0, 20, 0.5], [-1], "0 or more")
+    RangeCheck(src, "intensity", [0, 50, 2], [-0.1], "0 or more")
+    RangeCheck(src, "opacity", [0, 1, 0.75], [-0.1, 1.1], "0 to 1")
+    RangeCheck(src, "opacityend", [0, 1, 0.5], [-0.1, 1.1], "0 to 1")
+    RangeCheck(src, "seed", [0, 2147483647, 42], [-1, 2147483648, 1.5], "a whole number from 0 to 2147483647")
+
+    ' the vectors, the colours and the texts
+    SCENE.SET(src, "velocity", [1, -2, 0.5])
+    SCENE.SET(src, "gravity", [0, -9.75, 0])
+    Check(ListIs(src, "velocity", "1,-2,0.5") + ListIs(src, "gravity", "0,-9.75,0") = 2, "velocity and gravity take three numbers and read them back")
+    Raises(SetError$(src, "velocity", [1, 2]), "a velocity of two numbers is an error")
+    Raises(SetError$(src, "gravity", 9.81), "a gravity that is one number is an error")
+    Check(ListIs(src, "velocity", "1,-2,0.5") = 1, "a refused velocity leaves the value as it was")
+    SCENE.SET(src, "color", [200, 100, 50])
+    SCENE.SET(src, "colorend", [0, 0, 0])
+    Check(ListIs(src, "color", "200,100,50") + ListIs(src, "colorend", "0,0,0") = 2, "color and colorend take a colour and read it back")
+    Raises(SetError$(src, "color", [1, 2]), "a color of two numbers is an error")
+    Raises(SetError$(src, "colorend", "red"), "a colorend that is text is an error")
+    SCENE.SET(src, "blending", "additive")
+    Check(TextIs(src, "blending", "additive") = 1, "blending takes additive")
+    DIM msg$ AS STRING = SetError$(src, "blending", "x")
+    Check(msg$ <> "(no error)" ANDALSO TextIs(src, "blending", "additive") = 1, "another blending, x, is an error and leaves additive")
+    SCENE.SET(src, "blending", "normal")
+    Check(TextIs(src, "blending", "normal") = 1, "blending takes normal again")
+    SCENE.SET(src, "map", "tmp/some.png")
+    Check(TextIs(src, "map", "tmp/some.png") = 1, "map takes the path of a picture and reads it back")
+    SCENE.SET(src, "map", "")
+    Check(TextIs(src, "map", "") = 1, "map takes the empty text again")
+
+    ' the forms a value comes in
+    DIM made AS INTEGER = SCENE.CREATE("emitter", {"rate": 50, "burst": 3, "start": 1, "duration": 2, "life": 3, "lifespread": 0.5, "radius": 0.25, "velocity": [1, 2, 3], "spread": 20, "speedspread": 0.75, "gravity": [0, -1, 0], "size": 0.5, "sizeend": 0.25, "color": [1, 2, 3], "colorend": [4, 5, 6], "intensity": 3, "opacity": 0.5, "opacityend": 0.25, "map": "a.png", "blending": "additive", "seed": 9})
+    good = NumIs(made, "rate", 50) + NumIs(made, "burst", 3) + NumIs(made, "start", 1) + NumIs(made, "duration", 2) + NumIs(made, "life", 3) + NumIs(made, "lifespread", 0.5) + NumIs(made, "radius", 0.25) + ListIs(made, "velocity", "1,2,3") + NumIs(made, "spread", 20) + NumIs(made, "speedspread", 0.75) + ListIs(made, "gravity", "0,-1,0")
+    good = good + NumIs(made, "size", 0.5) + NumIs(made, "sizeend", 0.25) + ListIs(made, "color", "1,2,3") + ListIs(made, "colorend", "4,5,6") + NumIs(made, "intensity", 3) + NumIs(made, "opacity", 0.5) + NumIs(made, "opacityend", 0.25) + TextIs(made, "map", "a.png") + TextIs(made, "blending", "additive") + NumIs(made, "seed", 9)
+    NumCheck(good, 21, "the 21 properties given to SCENE.CREATE read back")
+    DIM perSecond AS DOUBLE = 12.5
+    SCENE.SET(made, "rate", perSecond)
+    SCENE.SET(made, "burst", 2 * 50 + 1)
+    SCENE.SET(made, "spread", WideCone())
+    DIM cells AS ARRAY = [0.125, 77]
+    SCENE.SET(made, "size", cells[0])
+    DIM opts AS MAP = {"seed": 77, "mode": "normal"}
+    SCENE.SET(made, "seed", opts{"seed"})
+    SCENE.SET(made, "blending", opts{"mode"})
+    good = NumIs(made, "rate", 12.5) + NumIs(made, "burst", 101) + NumIs(made, "spread", 45) + NumIs(made, "size", 0.125) + NumIs(made, "seed", 77) + TextIs(made, "blending", "normal")
+    NumCheck(good, 6, "rate from a variable, burst from an expression, spread from a function, size from the cell of an array, seed and blending from the fields of a map are taken")
+    MakeAdditive(made)
+    Check(TextIs(made, "blending", "additive") = 1, "blending written inside a SUB is taken")
+    Raises(SetError$(SCENE.CREATE("mesh"), "rate", 5), "a mesh has no rate: writing it is an error")
+    Raises(SetError$(src, "geometry", 0), "an emitter has no geometry: writing it is an error")
+    Check(CDBL(SCENE.TIME(1.5)) = 1.5 ANDALSO CDBL(SCENE.TIME()) = 1.5, "SCENE.TIME(1.5) sets the clock and answers 1.5, and SCENE.TIME() reads it")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- where a particle is and how large ----
+
+SUB Places()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = OneSpark(world)
+    Shot(world, eye, 64, 0)
+    Square(28, 35, 28, 35, "at the age 0 the particle is at the emitter: a white square of 0.25, 8 x 8 pixels, around the middle")
+    Rgb(32, 32, pureWhite, 1, "a particle with color [255, 255, 255] and opacity 1 is white")
+    NumCheck(StatNum("particles"), 1, "particles is 1 for a burst of 1")
+    Shot(world, eye, 64, 1)
+    Square(36, 43, 20, 27, "at the age 1 it is at p0 + v * a = [0.25, 0.25]: columns 36 to 43, rows 20 to 27")
+    Shot(world, eye, 64, 2)
+    Square(44, 51, 12, 19, "at the age 2 it is at [0.5, 0.5]: columns 44 to 51, rows 12 to 19")
+    Shot(world, eye, 64, 3)
+    Square(52, 59, 4, 11, "at the age 3 it is at [0.75, 0.75]: columns 52 to 59, rows 4 to 11")
+    Shot(world, eye, 64, 2.5)
+    Square(48, 55, 8, 15, "at the age 2.5 it is at [0.625, 0.625]: columns 48 to 55, rows 8 to 15")
+
+    ' size over life
+    SCENE.SET(src, "sizeend", 0.5)
+    Shot(world, eye, 64, 2)
+    Square(42, 53, 10, 21, "size + (sizeend - size) * u: from 0.25 to 0.5 it is 0.375 wide and high at half its life, 12 x 12 pixels around [0.5, 0.5]")
+    Shot(world, eye, 64, 0)
+    Square(28, 35, 28, 35, "at u 0 it has its size, 8 x 8 pixels")
+    SCENE.SET(src, "size", 0.5)
+    SCENE.SET(src, "sizeend", 0)
+    Shot(world, eye, 64, 2)
+    Square(44, 51, 12, 19, "from 0.5 to 0 it is 0.25 wide at half its life")
+    Shot(world, eye, 64, 1)
+    Square(34, 45, 18, 29, "and 0.375 wide after a quarter, around [0.25, 0.25]")
+    SCENE.SET(src, "size", 0.25)
+    SCENE.SET(src, "sizeend", 0.25)
+
+    ' gravity
+    SCENE.SET(src, "gravity", [0, -0.25, 0])
+    Shot(world, eye, 64, 1)
+    Square(36, 43, 24, 31, "gravity * a * a / 2: with gravity [0, -0.25, 0] the particle is 0.125 lower at the age 1, rows 24 to 31")
+    Shot(world, eye, 64, 2)
+    Square(44, 51, 28, 35, "and 0.5 lower at the age 2, at [0.5, 0]: rows 28 to 35")
+    SCENE.SET(src, "gravity", [0.125, 0, 0])
+    Shot(world, eye, 64, 2)
+    Square(52, 59, 12, 19, "gravity along x moves it sideways: 0.25 to the right at the age 2")
+    SCENE.SET(src, "gravity", [0, 0, 0])
+
+    ' start
+    SCENE.SET(src, "start", 1)
+    Shot(world, eye, 64, 2)
+    Square(36, 43, 20, 27, "with start 1 the age at the time 2 is 1: the particle is at [0.25, 0.25]")
+    SCENE.SET(src, "start", 0)
+
+    ' the emitter's own place, rotation and scale
+    SCENE.SET(src, "velocity", [0.25, 0, 0])
+    SCENE.SET(src, "position", [-0.5, 0.5, 0])
+    Shot(world, eye, 64, 1)
+    Square(20, 27, 12, 19, "the position of the emitter carries the particles: from [-0.5, 0.5] the particle is at [-0.25, 0.5] at the age 1")
+    SCENE.SET(src, "position", [0, 0, 0])
+    SCENE.SET(src, "rotation", [0, 0, 90])
+    Shot(world, eye, 64, 1)
+    Square(28, 35, 20, 27, "the rotation of the emitter turns the flight: turned 90 degrees around z, velocity [0.25, 0, 0] leads to [0, 0.25]")
+    SCENE.SET(src, "scale", [2, 2, 2])
+    Shot(world, eye, 64, 1)
+    Square(28, 35, 12, 19, "the scale of the emitter stretches the flight to [0, 0.5] and does not change the size of the square, still 8 x 8 pixels")
+
+    ' below a moved, turned and scaled parent
+    world = Stage(pureBlack)
+    DIM holder AS INTEGER = AddNode(world, "group", {"position": [-0.5, 0, 0], "rotation": [0, 0, 90], "scale": [2, 2, 2]})
+    src = OneSpark(holder)
+    SCENE.SET(src, "velocity", [0.25, 0, 0])
+    Shot(world, eye, 64, 0)
+    Square(12, 19, 28, 35, "below a parent at [-0.5, 0, 0] the particle starts at the parent's place")
+    Shot(world, eye, 64, 1)
+    Square(12, 19, 12, 19, "below a parent moved to [-0.5, 0, 0], turned 90 degrees and scaled 2 the particle is at [-0.5, 0.5] at the age 1, its square still 8 x 8 pixels")
+    SCENE.SET(src, "gravity", [0, -0.25, 0])
+    Shot(world, eye, 64, 1)
+    Square(12, 19, 16, 23, "gravity is in the world: below the turned and scaled parent [0, -0.25, 0] still pulls 0.125 down at the age 1")
+    SCENE.SET(src, "radius", 0)
+    SCENE.SET(src, "position", [0.125, 0, 0])
+    SCENE.SET(src, "gravity", [0, 0, 0])
+    Shot(world, eye, 64, 0)
+    Square(12, 19, 20, 27, "the place of the emitter below the parent is turned and scaled too: [0.125, 0, 0] is 0.25 above the parent")
+
+    ' a stream: two particles a second
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"rate": 2, "life": 1, "velocity": [0, 0.5, 0], "size": 0.125, "sizeend": 0.125, "opacityend": 1})
+    Shot(world, eye, 64, 10.25)
+    LitBox(pureBlack)
+    IF NOT (boxLeft = 30 ANDALSO boxRight = 33 ANDALSO boxTop = 18 ANDALSO boxBottom = 29 ANDALSO boxCount = 32) THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom; ", "; boxCount; " pixels"
+    Check(boxLeft = 30 ANDALSO boxRight = 33 ANDALSO boxTop = 18 ANDALSO boxBottom = 29 ANDALSO boxCount = 32, "the particle k of the stream is born at start + k / rate: at 10.25 the two alive ones are two squares of 4 x 4 pixels that span the rows 18 to 29")
+    Check(IsRgb(31, 20, pureWhite, 1) ANDALSO IsRgb(31, 28, pureWhite, 1) ANDALSO IsRgb(31, 24, pureBlack, 1), "the one born at 9.5 is at y 0.375, the one born at 10 at y 0.125, with black between them")
+    NumCheck(StatNum("particles"), 2, "particles is 2 for that stream")
+ENDSUB
+
+' ---- the three promises ----
+
+FUNC BusyStage(blend$) AS INTEGER
+    DIM world AS INTEGER = Stage([20, 30, 40])
+    DIM src AS INTEGER = AddNode(world, "emitter", {"rate": 200, "burst": 50, "life": 2, "lifespread": 0.5, "radius": 0.2, "velocity": [0.1, 0.4, 0], "spread": 60, "speedspread": 0.5, "gravity": [0, -0.3, 0], "size": 0.06, "sizeend": 0.2, "color": [255, 200, 50], "colorend": [200, 0, 100], "opacity": 0.8, "opacityend": 0, "blending": blend$, "seed": 5})
+    RETURN world
+ENDFUNC
+
+SUB Promises()
+    DIM eye AS INTEGER = FlatEye()
+    DIM kinds AS ARRAY = ["normal", "additive"]
+    DIM k AS INTEGER
+    DIM blend$ AS STRING
+    DIM world AS INTEGER
+    DIM direct$ AS STRING
+    DIM early$ AS STRING
+    FOR k = 0 TO 1
+        blend$ = kinds[k]
+        world = BusyStage(blend$)
+        Shot(world, eye, 64, 2)
+        direct$ = stPath$
+        LitBox([20, 30, 40])
+        Check(boxCount > 100 ANDALSO StatNum("particles") > 100, blend$ + ": the emitter with spread, lifespread, speedspread and radius draws many particles at the time 2")
+        Shot(world, eye, 64, 2)
+        Check(SameBytes(stPath$, direct$), blend$ + ": two drawings at one time are equal, byte for byte")
+        Shot(world, eye, 64, 0.5)
+        early$ = stPath$
+        Shot(world, eye, 64, 1)
+        Shot(world, eye, 64, 1.5)
+        Check(NOT SameBytes(stPath$, direct$), blend$ + ": the picture at the time 1.5 is another one than at 2")
+        Shot(world, eye, 64, 2)
+        Check(SameBytes(stPath$, direct$), blend$ + ": a drawing at the time 2 after drawings at 0.5, 1 and 1.5 is the one drawn at 2 directly, byte for byte")
+        Shot(world, eye, 64, 0.5)
+        Check(SameBytes(stPath$, early$), blend$ + ": a clock set back to 0.5 gives the earlier picture again, byte for byte")
+        Shot(BusyStage(blend$), eye, 64, 2)
+        Check(SameBytes(stPath$, direct$), blend$ + ": a second emitter with the same seed and the same properties draws the same picture")
+    NEXT k
+    world = Stage(pureBlack)
+    DIM src AS INTEGER = OneSpark(world)
+    Shot(world, eye, 64, 3)
+    direct$ = stPath$
+    Shot(world, eye, 64, 1)
+    Shot(world, eye, 64, 3)
+    Check(SameBytes(stPath$, direct$), "one particle: the picture at 3 after one at 1 is the picture at 3")
+ENDSUB
+
+' ---- colour, opacity, blending, intensity ----
+
+' One particle at the origin that does not move, 0.5 wide, living 4 seconds.
+FUNC Still(world AS INTEGER, props AS MAP) AS INTEGER
+    DIM src AS INTEGER = AddNode(world, "emitter", {"burst": 1, "rate": 0, "life": 4, "velocity": [0, 0.000001, 0], "size": 0.5, "sizeend": 0.5})
+    DIM names AS ARRAY = MAP.KEYS(props)
+    DIM i AS INTEGER
+    DIM oneName$ AS STRING
+    FOR i = 0 TO LEN(names) - 1
+        oneName$ = names[i]
+        SCENE.SET(src, oneName$, props{oneName$})
+    NEXT i
+    RETURN src
+ENDFUNC
+
+SUB Colours()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = Still(world, {})
+    Shot(world, eye, 64, 2)
+    Rgb(32, 32, [128, 128, 128], 2, "opacity 1 and opacityend 0 of the start: at half its life a white particle covers black by 0.5, 128")
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [191, 191, 191], 2, "after a quarter of its life its opacity is 0.75: 191")
+    Shot(world, eye, 64, 0)
+    Rgb(32, 32, pureWhite, 1, "at the age 0 its opacity is 1: 255")
+
+    SCENE.SET(src, "color", [200, 100, 0])
+    SCENE.SET(src, "colorend", [0, 100, 200])
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [113, 75, 38], 2, "color + (colorend - color) * u: at u 0.25 the colour is [150, 100, 50], times the opacity 0.75 on black [113, 75, 38]")
+    Shot(world, eye, 64, 2)
+    Rgb(32, 32, [50, 50, 50], 2, "at u 0.5 the colour is [100, 100, 100] with opacity 0.5: [50, 50, 50] on black")
+    Shot(world, eye, 64, 3)
+    Rgb(32, 32, [13, 25, 38], 2, "at u 0.75 the colour is [50, 100, 150] with opacity 0.25: [13, 25, 38] on black")
+
+    ' on a coloured background
+    SCENE.SET(world, "background", [40, 80, 120])
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [123, 95, 68], 2, "normal: the square covers what is behind it by its opacity: [150, 100, 50] by 0.75 over [40, 80, 120] is [123, 95, 68]")
+    Rgb(8, 8, [40, 80, 120], 0, "beside the square the background is as it was")
+    Shot(world, eye, 64, 2)
+    Rgb(32, 32, [70, 90, 110], 2, "normal at u 0.5: [100, 100, 100] by 0.5 over [40, 80, 120] is [70, 90, 110]")
+    SCENE.SET(src, "blending", "additive")
+    Shot(world, eye, 64, 2)
+    Rgb(32, 32, [90, 130, 170], 2, "additive: colour times opacity is added to what is there: [50, 50, 50] on [40, 80, 120] is [90, 130, 170]")
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [153, 155, 158], 2, "additive at u 0.25: [113, 75, 38] added to [40, 80, 120] is [153, 155, 158]")
+    SCENE.SET(src, "opacity", 0.5)
+    SCENE.SET(src, "opacityend", 1)
+    SCENE.SET(src, "blending", "normal")
+    Shot(world, eye, 64, 2)
+    Rgb(32, 32, [85, 95, 105], 2, "opacity + (opacityend - opacity) * u: from 0.5 to 1 it is 0.75 at u 0.5, [100, 100, 100] over [40, 80, 120] is [85, 95, 105]")
+
+    ' two particles at one place
+    world = Stage(pureBlack)
+    src = Still(world, {"burst": 2, "color": [100, 100, 100], "colorend": [100, 100, 100], "opacity": 0.5, "opacityend": 0.5, "blending": "additive"})
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [100, 100, 100], 2, "additive: two particles at one place add up, twice [100, 100, 100] times 0.5 is [100, 100, 100]")
+    NumCheck(StatNum("particles"), 2, "particles is 2 for a burst of 2 at one place")
+    SCENE.SET(src, "blending", "normal")
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [75, 75, 75], 2, "normal: the second covers the first by 0.5: 50 * 0.5 + 50 is [75, 75, 75]")
+    SCENE.SET(src, "burst", 1)
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [50, 50, 50], 2, "and one of them alone is [50, 50, 50]")
+
+    ' intensity and the cut at 255
+    world = Stage(pureBlack)
+    src = Still(world, {"color": [100, 50, 25], "colorend": [100, 50, 25], "opacityend": 1, "intensity": 2})
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [200, 100, 50], 2, "the colour times intensity: [100, 50, 25] times 2 is [200, 100, 50]")
+    SCENE.SET(src, "intensity", 4)
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [255, 200, 100], 2, "cut at 255: times 4 the red of 400 shows as 255, [255, 200, 100]")
+    DIM dimEye AS INTEGER = FlatEye()
+    SCENE.SET(dimEye, "exposure", 0.5)
+    Shot(world, dimEye, 64, 1)
+    Rgb(32, 32, [200, 100, 50], 2, "unless the camera's lens is on: with exposure 0.5 the 400 survives and shows as [200, 100, 50]")
+    SCENE.SET(src, "intensity", 0)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    NumCheck(boxCount, 0, "with intensity 0 a particle on black shows nothing")
+    SCENE.SET(src, "intensity", 0.5)
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [50, 25, 13], 2, "intensity 0.5 halves the colour: [50, 25, 13]")
+
+    ' no light changes a particle
+    DIM lamp AS INTEGER = AddNode(world, "ambient", {"intensity": 3})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 0, 5]})
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [50, 25, 13], 2, "no light changes a particle: with an ambient and a directional light it is still [50, 25, 13]")
+ENDSUB
+
+' ---- born and dead, and how many are alive ----
+
+SUB Counts()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = AddNode(world, "emitter", {"burst": 1, "rate": 0, "start": 1, "life": 2, "velocity": [0, 0.000001, 0], "size": 0.5, "sizeend": 0.5, "opacityend": 1})
+    Shot(world, eye, 64, 0.99)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0, "nothing before start: at 0.99 with start 1 the picture is empty and particles 0")
+    NumCheck(StatNum("draw_calls"), 0, "an emitter without an alive particle is not in draw_calls")
+    Shot(world, eye, 64, 1)
+    Check(StatNum("particles") = 1 ANDALSO IsRgb(32, 32, pureWhite, 1), "alive while b <= t: at the time of its birth the particle is there")
+    Shot(world, eye, 64, 2.99)
+    Check(StatNum("particles") = 1 ANDALSO IsRgb(32, 32, pureWhite, 1), "alive while t < b + life: at 2.99 with life 2 it is still there")
+    Shot(world, eye, 64, 3)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0, "at b + life, 3, it is gone: an empty picture and particles 0")
+    Shot(world, eye, 64, 50)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0, "a burst with rate 0 leaves nothing later")
+
+    ' a burst
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"burst": 500, "rate": 0, "life": 1, "spread": 180, "size": 0.02})
+    NumCheck(AliveAt(world, eye, 0.5), 500, "particles is 500 for a burst of 500 inside its life")
+    NumCheck(StatNum("draw_calls"), 1, "an emitter with at least one alive particle is one in draw_calls")
+    NumCheck(StatNum("triangles"), 1000, "each particle is two in triangles: 1000")
+    NumCheck(AliveAt(world, eye, 1), 0, "and 0 at the end of that life")
+    SCENE.SET(src, "burst", 0)
+    NumCheck(AliveAt(world, eye, 0.5), 0, "with burst 0 and rate 0 there is no particle")
+
+    ' a stream in steady state; the times lie between two births, so the number is exact
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"rate": 10, "life": 1, "size": 0.02})
+    NumCheck(AliveAt(world, eye, 10.05), 10, "a stream of rate 10 with life 1 has rate x life = 10 alive at 10.05")
+    NumCheck(AliveAt(world, eye, 0.05), 1, "at 0.05 only the particle 0 of the stream is born")
+    NumCheck(AliveAt(world, eye, 0.55), 6, "at 0.55 the particles 0 to 5 are born")
+    NumCheck(AliveAt(world, eye, 1.05), 10, "at 1.05 the particle 0 is gone and the particles 1 to 10 are alive")
+    SCENE.SET(src, "rate", 100)
+    SCENE.SET(src, "life", 2.5)
+    NumCheck(AliveAt(world, eye, 7.005), 250, "rate 100 with life 2.5 has 250 alive at 7.005")
+    SCENE.SET(src, "burst", 30)
+    NumCheck(AliveAt(world, eye, 1.005), 131, "burst and stream together: 30 of the burst and the particles 0 to 100 of the stream at 1.005")
+    NumCheck(AliveAt(world, eye, 7.005), 250, "after the life of the burst only the stream is left, 250")
+    SCENE.SET(src, "start", 5)
+    NumCheck(AliveAt(world, eye, 4.995), 0, "nothing of burst and stream before start 5")
+    NumCheck(AliveAt(world, eye, 5.105), 41, "0.105 after start the burst of 30 and the particles 0 to 10 of the stream are alive")
+
+    ' duration
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"rate": 10, "life": 1, "duration": 2, "size": 0.02})
+    NumCheck(AliveAt(world, eye, 1.55), 10, "duration 2: inside it the stream has 10 alive at 1.55")
+    NumCheck(AliveAt(world, eye, 2.55), 4, "as long as k / rate is less than duration: the last particle is number 19, born at 1.9; at 2.55 the particles 16 to 19 are left")
+    NumCheck(AliveAt(world, eye, 2.95), 0, "at 2.95 the last one, born at 1.9, is gone")
+    SCENE.SET(src, "duration", 0)
+    NumCheck(AliveAt(world, eye, 2.95), 10, "duration 0 is a stream without end: 10 alive at 2.95")
+    SCENE.SET(src, "duration", 0.25)
+    NumCheck(AliveAt(world, eye, 0.55), 3, "duration 0.25 lets the particles 0, 1 and 2 be born")
+
+    ' lifespread
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"burst": 1000, "rate": 0, "life": 1, "lifespread": 1, "size": 0.02})
+    NumCheck(AliveAt(world, eye, 0), 1000, "lifespread 1: at the age 0 all 1000 are alive, life times 1 - r is above 0")
+    DIM half AS DOUBLE = AliveAt(world, eye, 0.5)
+    IF NOT (half > 0 ANDALSO half < 1000) THEN PRINT "  alive at 0.5: "; half
+    Check(half > 0 ANDALSO half < 1000, "lifespread 1: at half the life some are gone and some are left")
+    DIM late AS DOUBLE = AliveAt(world, eye, 0.9)
+    Check(late <= half, "at 0.9 not more are alive than at 0.5")
+    SCENE.SET(src, "lifespread", 0.5)
+    NumCheck(AliveAt(world, eye, 0.45), 1000, "lifespread 0.5: no life is shorter than half, at 0.45 all 1000 are alive")
+    DIM some AS DOUBLE = AliveAt(world, eye, 0.75)
+    Check(some > 0 ANDALSO some < 1000, "lifespread 0.5: at 0.75 some are gone")
+    SCENE.SET(src, "lifespread", 0)
+    NumCheck(AliveAt(world, eye, 0.99), 1000, "lifespread 0: all 1000 live the whole life")
+ENDSUB
+
+' ---- seed, spread, speedspread, radius ----
+
+SUB Spreads()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = AddNode(world, "emitter", {"burst": 200, "rate": 0, "life": 2, "velocity": [0, 0.5, 0], "spread": 180, "size": 0.0625, "sizeend": 0.0625, "opacityend": 1})
+    Shot(world, eye, 64, 1)
+    DIM seedZero$ AS STRING = stPath$
+    SCENE.SET(src, "seed", 7)
+    Shot(world, eye, 64, 1)
+    DIM seedSeven$ AS STRING = stPath$
+    Check(NOT SameBytes(seedSeven$, seedZero$), "another seed gives other numbers: the picture with seed 7 differs from the one with seed 0")
+    SCENE.SET(src, "seed", 0)
+    Shot(world, eye, 64, 1)
+    Check(SameBytes(stPath$, seedZero$), "the same seed gives the same picture again")
+    SCENE.SET(src, "seed", 2147483647)
+    Shot(world, eye, 64, 1)
+    Check(NOT SameBytes(stPath$, seedZero$) ANDALSO NOT SameBytes(stPath$, seedSeven$) ANDALSO StatNum("particles") = 200, "the largest seed draws its own picture of 200 particles")
+
+    ' spread 180: to all sides, on a ball of 0.5 at the age 1
+    SCENE.SET(src, "seed", 0)
+    SCENE.SET(src, "burst", 2000)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    IF NOT (boxLeft >= 15 ANDALSO boxRight <= 48 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 48) THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom
+    Check(boxLeft >= 15 ANDALSO boxRight <= 48 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 48, "spread 180 with speed 0.5: at the age 1 no particle is farther than 0.5 from the emitter")
+    Check(boxLeft <= 18 ANDALSO boxRight >= 45 ANDALSO boxTop <= 18 ANDALSO boxBottom >= 45, "with spread 180 they fly to all sides: the lit pixels reach left, right, up and down to near 0.5")
+
+    ' spread 30: a cone around +y
+    SCENE.SET(src, "spread", 30)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    IF NOT (boxLeft >= 23 ANDALSO boxRight <= 40 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 19) THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom
+    Check(boxCount > 0 ANDALSO boxLeft >= 23 ANDALSO boxRight <= 40 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 19, "spread 30 stays inside the cone: at the age 1 no lit pixel is more than 0.25 to the side or below 0.433")
+    Check(boxRight - boxLeft >= 10, "and the 2000 particles fill the cone: the lit pixels are at least 10 columns wide")
+    SCENE.SET(src, "spread", 0)
+    Shot(world, eye, 64, 1)
+    Square(31, 32, 15, 16, "with spread 0 every particle flies along velocity: 2000 particles show one square of 2 x 2 pixels at [0, 0.5]")
+    SCENE.SET(src, "velocity", [0.5, 0, 0])
+    SCENE.SET(src, "spread", 30)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    Check(boxCount > 0 ANDALSO boxTop >= 23 ANDALSO boxBottom <= 40 ANDALSO boxLeft >= 44 ANDALSO boxRight <= 48, "the cone lies around velocity: with velocity [0.5, 0, 0] the particles are to the right, within 0.25 above and below")
+
+    ' speedspread
+    SCENE.SET(src, "velocity", [0, 0.5, 0])
+    SCENE.SET(src, "spread", 0)
+    SCENE.SET(src, "speedspread", 1)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    IF NOT (boxLeft = 31 ANDALSO boxRight = 32 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 32) THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom
+    Check(boxLeft = 31 ANDALSO boxRight = 32 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 32, "speedspread 1 with spread 0: the particles lie on the line of velocity between the emitter and 0.5 above it")
+    Check(boxBottom - boxTop >= 12, "and are spread along it: the lit rows span at least 12")
+    SCENE.SET(src, "speedspread", 0.5)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    Check(boxLeft = 31 ANDALSO boxRight = 32 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 24, "speedspread 0.5: no particle is slower than half, none lies below 0.25")
+    SCENE.SET(src, "speedspread", 0)
+
+    ' radius
+    SCENE.SET(src, "velocity", [0, 0.000001, 0])
+    SCENE.SET(src, "radius", 0.5)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    IF NOT (boxLeft >= 15 ANDALSO boxRight <= 48 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 48) THEN PRINT "  lit: columns "; boxLeft; " to "; boxRight; ", rows "; boxTop; " to "; boxBottom
+    Check(boxLeft >= 15 ANDALSO boxRight <= 48 ANDALSO boxTop >= 15 ANDALSO boxBottom <= 48, "radius 0.5: every particle starts within the ball of 0.5 around the emitter")
+    Check(boxRight - boxLeft >= 24 ANDALSO boxBottom - boxTop >= 24, "and the starts are spread in it: the lit pixels are at least 24 wide and high")
+    Check(Part(31, 31, 0) > 8 ORELSE Part(32, 32, 0) > 8 ORELSE Part(30, 32, 0) > 8 ORELSE Part(33, 31, 0) > 8, "spread evenly in a ball, not on its skin: there are particles near the middle")
+    SCENE.SET(src, "radius", 0)
+    Shot(world, eye, 64, 1)
+    Square(31, 32, 31, 32, "with radius 0 all start at the emitter itself: one square of 2 x 2 pixels")
+ENDSUB
+
+' ---- map ----
+
+SUB Pictures()
+    DIM eye AS INTEGER = FlatEye()
+    mapFile$ = WriteQuad$("quad.png", [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 0])
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = Still(world, {"opacityend": 1})
+    Shot(world, eye, 64, 1)
+    Square(24, 39, 24, 39, "without a map the square is filled: 16 x 16 white pixels")
+    SCENE.SET(src, "map", mapFile$)
+    Shot(world, eye, 64, 1)
+    NumCheck(StatNum("warning_count"), 0, "a map that can be loaded gives no warning")
+    ' the picture is drawn with a soft filter: each quarter is checked near its
+    ' middle and only for the channel that leads
+    DIM topLeft AS ARRAY = PixAt(27, 27)
+    DIM topRight AS ARRAY = PixAt(36, 27)
+    DIM lowLeft AS ARRAY = PixAt(27, 36)
+    DIM lowRight AS ARRAY = PixAt(36, 36)
+    IF NOT (CINT(topLeft[0]) >= 180 ANDALSO CINT(topRight[1]) >= 180 ANDALSO CINT(lowLeft[2]) >= 180) THEN PRINT "  quarters: "; topLeft; " "; topRight; " "; lowLeft; " "; lowRight
+    Check(CINT(topLeft[0]) >= 180 ANDALSO CINT(topLeft[1]) <= 70 ANDALSO CINT(topLeft[2]) <= 70, "map: the picture is laid on the square, its upper left pixel, red, in the upper left quarter")
+    Check(CINT(topRight[1]) >= 180 ANDALSO CINT(topRight[0]) <= 70 ANDALSO CINT(topRight[2]) <= 70, "its upper right pixel, green, in the upper right quarter")
+    Check(CINT(lowLeft[2]) >= 180 ANDALSO CINT(lowLeft[0]) <= 70 ANDALSO CINT(lowLeft[1]) <= 70, "its lower left pixel, blue, in the lower left quarter")
+    Check(CINT(lowRight[0]) <= 70 ANDALSO CINT(lowRight[1]) <= 70 ANDALSO CINT(lowRight[2]) <= 70, "its alpha is multiplied in: the lower right pixel with alpha 0 lets the black background through")
+    SCENE.SET(src, "color", [255, 128, 0])
+    SCENE.SET(src, "colorend", [255, 128, 0])
+    Shot(world, eye, 64, 1)
+    topLeft = PixAt(27, 27)
+    topRight = PixAt(36, 27)
+    lowLeft = PixAt(27, 36)
+    Check(CINT(topLeft[0]) >= 180 ANDALSO CINT(topRight[1]) >= 85 ANDALSO CINT(topRight[1]) <= 135 ANDALSO CINT(lowLeft[2]) <= 30, "its colours are multiplied in: with the colour [255, 128, 0] red stays, green is halved and blue is gone")
+    SCENE.SET(world, "background", [0, 0, 100])
+    SCENE.SET(src, "color", pureWhite)
+    SCENE.SET(src, "colorend", pureWhite)
+    SCENE.SET(src, "opacity", 0.5)
+    SCENE.SET(src, "opacityend", 0.5)
+    Shot(world, eye, 64, 1)
+    topLeft = PixAt(27, 27)
+    Check(CINT(topLeft[0]) >= 85 ANDALSO CINT(topLeft[0]) <= 135 ANDALSO CINT(topLeft[2]) >= 35 ANDALSO CINT(topLeft[2]) <= 70, "the alpha of the picture times the opacity 0.5: the red quarter is half red over half of the blue background")
+    Rgb(36, 36, [0, 0, 100], 12, "and the quarter with alpha 0 shows the background")
+
+    ' a file that is not there
+    world = Stage(pureBlack)
+    src = Still(world, {"opacityend": 1, "map": "tmp/particles_never_written.png", "name": "ghost"})
+    Shot(world, eye, 64, 1)
+    Check(StatNum("warning_count") >= 1, "a map file that cannot be loaded gives a warning")
+    Square(24, 39, 24, 39, "and the square is drawn filled")
+    NumCheck(StatNum("particles"), 1, "the particle counts as alive")
+ENDSUB
+
+' ---- meshes, depth, fog, visible, views ----
+
+' How many pixels of the row ry have a red that is neither 0 nor 255, give or take 8.
+FUNC InBetween(ry AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS INTEGER
+    FOR cx = 0 TO picW - 1
+        v = Part(cx, ry, 0)
+        IF v > 8 ANDALSO v < 247 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+SUB Among()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = Still(world, {"opacityend": 1})
+    ' a red plane over the left half of the picture, in front of the emitter
+    DIM wall AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 2}), "material": SCENE.CREATE("basic", {"color": [200, 0, 0]}), "position": [-0.5, 0, 1]})
+    Shot(world, eye, 64, 1)
+    Rgb(28, 32, [200, 0, 0], 1, "a mesh in front hides the particles: left of the middle the red plane covers the square")
+    Rgb(36, 32, pureWhite, 1, "right of the middle, beside the plane, the square is white")
+    Check(StatNum("particles") = 1 ANDALSO StatNum("draw_calls") = 2 ANDALSO StatNum("triangles") = 4, "the plane and the emitter are 2 in draw_calls, and the plane's 2 triangles and the particle's 2 make 4")
+    SCENE.SET(wall, "position", [-0.5, 0, -1])
+    Shot(world, eye, 64, 1)
+    Rgb(28, 32, pureWhite, 1, "with the plane behind, the square covers it: particles are drawn after all meshes")
+    Rgb(20, 32, [200, 0, 0], 1, "beside the square the plane shows")
+    SCENE.SET(src, "opacity", 0.5)
+    SCENE.SET(src, "opacityend", 0.5)
+    Shot(world, eye, 64, 1)
+    Rgb(28, 32, [228, 128, 128], 2, "a mesh behind stays visible through a half-opaque particle: white by 0.5 over [200, 0, 0] is [228, 128, 128]")
+    Rgb(36, 32, [128, 128, 128], 2, "and over the black background it is [128, 128, 128]")
+
+    ' two emitters at different distances, in both orders of the tree
+    DIM order AS INTEGER
+    DIM nearOne AS INTEGER
+    DIM farOne AS INTEGER
+    DIM overlap AS ARRAY
+    FOR order = 0 TO 1
+        world = Stage(pureBlack)
+        IF order = 0 THEN
+            nearOne = Still(world, {"color": [100, 0, 0], "colorend": [100, 0, 0], "opacityend": 1, "blending": "additive"})
+            farOne = Still(world, {"color": [0, 0, 100], "colorend": [0, 0, 100], "opacityend": 1, "blending": "additive"})
+        ELSE
+            farOne = Still(world, {"color": [0, 0, 100], "colorend": [0, 0, 100], "opacityend": 1, "blending": "additive"})
+            nearOne = Still(world, {"color": [100, 0, 0], "colorend": [100, 0, 0], "opacityend": 1, "blending": "additive"})
+        ENDIF
+        SCENE.SET(nearOne, "position", [-0.125, 0, 2])
+        SCENE.SET(farOne, "position", [0.125, 0, -2])
+        Shot(world, eye, 64, 1)
+        Check(IsRgb(32, 32, [100, 0, 100], 2) ANDALSO IsRgb(22, 32, [100, 0, 0], 2) ANDALSO IsRgb(42, 32, [0, 0, 100], 2), "they write no depth and with additive the order does not show: a near red and a far blue particle add up to [100, 0, 100] where they overlap, the " + IIF(order = 0, "near", "far") + " one first in the tree")
+        SCENE.SET(nearOne, "blending", "normal")
+        SCENE.SET(farOne, "blending", "normal")
+        Shot(world, eye, 64, 1)
+        overlap = PixAt(32, 32)
+        Check(IsRgb(32, 32, [100, 0, 0], 2) ORELSE IsRgb(32, 32, [0, 0, 100], 2), "with normal a square can cover one that lies in front of it: where they overlap the pixel is one of the two colours, whichever was drawn last")
+    NEXT order
+
+    ' the depth of field blurs a particle like what lies behind it
+    world = Stage(pureBlack)
+    src = Still(world, {"opacityend": 1})
+    SCENE.SET(src, "position", [0, 0, 1])
+    DIM lensEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4})
+    Shot(world, lensEye, 160, 1)
+    NumCheck(InBetween(80), 0, "without an aperture the square of a particle at the distance 4 has hard edges")
+    SCENE.SET(lensEye, "aperture", 4)
+    Shot(world, lensEye, 160, 1)
+    IF InBetween(80) < 4 THEN PRINT "  in-between pixels: "; InBetween(80)
+    Check(InBetween(80) >= 4, "the depth of field blurs a particle like what lies behind it: at the distance focus, with only the far background behind it, its edges are soft")
+    DIM back AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": SCENE.CREATE("basic", {"color": pureBlack}), "position": [0, 0, 0.99]})
+    Shot(world, lensEye, 160, 1)
+    IF InBetween(80) > 2 THEN PRINT "  in-between pixels: "; InBetween(80)
+    Check(InBetween(80) <= 2, "with a black plane just behind it at the distance focus, the particle is as sharp as that plane")
+
+    ' fog
+    world = SCENE.CREATE("scene", {"background": pureBlack, "fog": "linear", "fogcolor": [255, 255, 255], "fognear": 1, "fogfar": 9})
+    src = Still(world, {"color": [200, 0, 0], "colorend": [200, 0, 0], "opacityend": 1})
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [228, 128, 128], 2, "fog works on a particle as on a mesh: at the distance 5 of linear fog from 1 to 9 the red [200, 0, 0] is mixed half with the white fog, [228, 128, 128]")
+    Rgb(8, 8, pureBlack, 0, "the fog leaves the background as it is")
+    SCENE.SET(src, "position", [0, 0, 4])
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [200, 0, 0], 2, "at the distance 1, where the fog begins, the particle has its own colour")
+    SCENE.SET(src, "position", [0, 0, 0])
+    SCENE.SET(src, "blending", "additive")
+    Shot(world, eye, 64, 1)
+    Rgb(32, 32, [100, 0, 0], 2, "with additive the particle only fades, its colour times 1 - f, and no fog colour is added: [200, 0, 0] at f 0.5 adds [100, 0, 0] to the black background")
+
+    ' no shadow: a light along [-1, 0, -1] would throw the square's shadow on
+    ' the plane at x -1.25 to -0.75
+    world = Stage(pureBlack)
+    src = Still(world, {"color": [200, 0, 0], "colorend": [200, 0, 0], "opacityend": 1})
+    DIM backdrop AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": SCENE.CREATE("lambert"), "position": [0, 0, -1], "receiveshadow": TRUE})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [3, 0, 3], "castshadow": TRUE})
+    Shot(world, eye, 64, 1)
+    Check(IsRgb(3, 32, [180, 180, 180], 2) ANDALSO IsRgb(3, 8, [180, 180, 180], 2) ANDALSO IsRgb(32, 32, [200, 0, 0], 1), "a particle casts no shadow: the receiving plane is lit by the light at 45 degrees, 180, where the shadow of the square would lie as beside it")
+    NumCheck(StatNum("shadow_calls"), 0, "and no particle is drawn into the shadow map: shadow_calls 0")
+
+    ' visible
+    world = Stage(pureBlack)
+    DIM holder AS INTEGER = AddNode(world, "group", {})
+    src = Still(holder, {"opacityend": 1})
+    Shot(world, eye, 64, 1)
+    NumCheck(StatNum("particles"), 1, "an emitter below a group draws its particle")
+    SCENE.SET(src, "visible", FALSE)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0 ANDALSO StatNum("draw_calls") = 0, "an emitter that is not visible draws nothing: an empty picture, particles 0")
+    SCENE.SET(src, "visible", TRUE)
+    SCENE.SET(holder, "visible", FALSE)
+    Shot(world, eye, 64, 1)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0, "an emitter below a node that is not visible draws nothing")
+    SCENE.SET(holder, "visible", TRUE)
+
+    ' not culled
+    DIM sideEye AS INTEGER = FlatEye()
+    SCENE.SET(sideEye, "position", [10, 0, 5])
+    Shot(world, sideEye, 64, 1)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 1 ANDALSO StatNum("culled") = 0, "particles are not culled: outside what the camera sees the particle still counts as alive and nothing counts as culled")
+
+    ' the debug views; a small plane gives the views and the sheet a mesh
+    DIM tile AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": SCENE.CREATE("basic", {"color": [0, 0, 200]}), "position": [0, 0, -0.5]})
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    DIM without AS INTEGER = 0
+    DIM clock AS DOUBLE = CDBL(SCENE.TIME(1))
+    DIM withOne$ AS STRING
+    DIM withNone$ AS STRING
+    DIM equalViews AS INTEGER = 0
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        SCENE.SET(src, "visible", TRUE)
+        withOne$ = NextShot$()
+        SCENE.SNAPSHOT(world, eye, withOne$, 32, 32, viewName$)
+        IF StatNum("particles") = 0 THEN without = without + 1
+        SCENE.SET(src, "visible", FALSE)
+        withNone$ = NextShot$()
+        SCENE.SNAPSHOT(world, eye, withNone$, 32, 32, viewName$)
+        IF SameBytes(withOne$, withNone$) THEN equalViews = equalViews + 1
+    NEXT v
+    NumCheck(without, 4, "the debug views do not draw particles: particles is 0 for normals, uv, wireframe and overdraw")
+    NumCheck(equalViews, 4, "and each of their pictures is the one with the emitter not visible, byte for byte")
+
+    ' SCENE.SHEET
+    SCENE.SET(src, "visible", FALSE)
+    DIM bare$ AS STRING = NextShot$()
+    SCENE.SHEET(world, bare$, 32)
+    SCENE.SET(src, "visible", TRUE)
+    DIM sheet$ AS STRING = NextShot$()
+    SCENE.SHEET(world, sheet$, 32)
+    DIM onSheet AS DOUBLE = StatNum("particles")
+    Check(NOT SameBytes(sheet$, bare$), "SCENE.SHEET draws the particles: its picture differs from the one with the emitter not visible")
+    IF NOT (onSheet = 1 ORELSE onSheet = 8) THEN PRINT "  particles after the sheet: "; onSheet
+    Check(onSheet = 1 ORELSE onSheet = 8, "after a sheet of an emitter with one alive particle, particles is 1, or 8 for the eight views")
+    clock = CDBL(SCENE.TIME(100))
+    DIM lateSheet$ AS STRING = NextShot$()
+    SCENE.SHEET(world, lateSheet$, 32)
+    Check(SameBytes(lateSheet$, bare$) ANDALSO StatNum("particles") = 0, "SCENE.SHEET draws them for the clock's time: at 100, after the particle's life, the sheet is the one without particles")
+ENDSUB
+
+' ---- the limits ----
+
+SUB Limits()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = Stage(pureBlack)
+    DIM src AS INTEGER = AddNode(world, "emitter", {"name": "crowd", "burst": 100000, "rate": 0, "life": 1, "spread": 180, "size": 0.01, "sizeend": 0.01})
+    NumCheck(AliveAt(world, eye, 0.5), 100000, "one drawing with 100000 alive: particles is 100000")
+    Check(StatNum("warning_count") = 0 ANDALSO StatNum("triangles") = 200000 ANDALSO StatNum("draw_calls") = 1, "without a warning, as 1 in draw_calls and 200000 in triangles")
+    SCENE.SET(src, "burst", 200000)
+    NumCheck(AliveAt(world, eye, 0.5), 200000, "an emitter that can have exactly 200000 alive draws them")
+    NumCheck(StatNum("warning_count"), 0, "and gives no warning")
+
+    SCENE.SET(src, "rate", 10)
+    Shot(world, eye, 32, 0.5)
+    LitBox(pureBlack)
+    Check(boxCount = 0 ANDALSO StatNum("particles") = 0, "an emitter that could have more than 200000 alive at once, burst 200000 plus rate 10 times life 1, draws nothing")
+    DIM warned$ AS STRING = Warnings$()
+    IF INSTR(warned$, "crowd") < 0 THEN PRINT "  warnings: "; warned$
+    Check(StatNum("warning_count") = 1 ANDALSO INSTR(warned$, "crowd") >= 0, "and is named in the warnings")
+
+    ' rate times the smaller of life and a duration above 0
+    SCENE.SET(src, "burst", 0)
+    SCENE.SET(src, "rate", 100000)
+    SCENE.SET(src, "life", 1000)
+    SCENE.SET(src, "duration", 2)
+    NumCheck(AliveAt(world, eye, 1.000005), 100001, "rate 100000 with life 1000 and duration 2 can have 200000 alive and is drawn: 100001 are born by 1.000005")
+    NumCheck(StatNum("warning_count"), 0, "without a warning")
+    SCENE.SET(src, "duration", 2.5)
+    NumCheck(AliveAt(world, eye, 1.000005), 0, "with duration 2.5 it could have 250000 alive and draws nothing")
+    NumCheck(StatNum("warning_count"), 1, "with a warning")
+    SCENE.SET(src, "duration", 0)
+    SCENE.SET(src, "life", 2)
+    NumCheck(AliveAt(world, eye, 0.000005), 1, "with duration 0 the life counts: rate 100000 times life 2 is 200000, and the emitter is drawn")
+    SCENE.SET(src, "life", 2.5)
+    Check(AliveAt(world, eye, 0.000005) = 0 ANDALSO StatNum("warning_count") = 1, "rate 100000 times life 2.5 is more than 200000: nothing drawn, one warning")
+
+    ' the 1000000 of a drawing
+    world = Stage(pureBlack)
+    DIM i AS INTEGER
+    FOR i = 1 TO 6
+        src = AddNode(world, "emitter", {"name": "part" + TRIM$(STR$(i)), "burst": 200000, "rate": 0, "life": 1, "spread": 180, "size": 0.01, "sizeend": 0.01})
+    NEXT i
+    NumCheck(AliveAt(world, eye, 0.5), 1000000, "six emitters of 200000: the drawing has 1000000 particles, those of the first five")
+    warned$ = Warnings$()
+    IF INSTR(warned$, "part6") < 0 THEN PRINT "  warnings: "; warned$
+    Check(StatNum("warning_count") = 1 ANDALSO INSTR(warned$, "part6") >= 0 ANDALSO INSTR(warned$, "part5") < 0, "the further emitter, once the drawing has 1000000, is named in the warnings, and only that one")
+    NumCheck(StatNum("draw_calls"), 5, "five emitters are in draw_calls")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC KeptAll(top AS INTEGER, withMap AS BOOLEAN) AS BOOLEAN
+    DIM src AS INTEGER = FindIn(top, "fount")
+    IF src = 0 THEN RETURN FALSE
+    DIM good AS INTEGER = NumIs(src, "rate", 40) + NumIs(src, "burst", 12) + NumIs(src, "start", 0.25) + NumIs(src, "duration", 8) + NumIs(src, "life", 1.5) + NumIs(src, "lifespread", 0.25) + NumIs(src, "radius", 0.125) + ListIs(src, "velocity", "0.25,0.5,0") + NumIs(src, "spread", 45) + NumIs(src, "speedspread", 0.5) + ListIs(src, "gravity", "0,-0.25,0")
+    good = good + NumIs(src, "size", 0.125) + NumIs(src, "sizeend", 0.25) + ListIs(src, "color", "255,128,0") + ListIs(src, "colorend", "0,64,255") + NumIs(src, "intensity", 1.5) + NumIs(src, "opacity", 0.75) + NumIs(src, "opacityend", 0.25) + TextIs(src, "blending", "additive") + NumIs(src, "seed", 123456)
+    IF withMap THEN
+        good = good + TextIs(src, "map", mapFile$)
+    ELSE
+        IF GetText$(src, "map") <> "" THEN
+            good = good + 1
+        ELSE
+            PRINT "  map is empty"
+        ENDIF
+    ENDIF
+    RETURN good = 21
+ENDFUNC
+
+FUNC Patched$(text$, keyName$, newValue$) AS STRING
+    DIM at AS INTEGER = INSTR(text$, CHR$(34) + keyName$ + CHR$(34))
+    IF at < 0 THEN RETURN ""
+    DIM colon AS INTEGER = INSTR(at, text$, ":")
+    DIM last AS INTEGER = colon + 1
+    DIM c$ AS STRING = MID$(text$, last, 1)
+    DO WHILE last < LEN(text$) ANDALSO c$ <> "," ANDALSO c$ <> "}" ANDALSO c$ <> CHR$(10) ANDALSO c$ <> CHR$(13)
+        last = last + 1
+        c$ = MID$(text$, last, 1)
+    LOOP
+    RETURN LEFT$(text$, colon + 1) + " " + newValue$ + MID$(text$, last)
+ENDFUNC
+
+' Writes the prefab with one value replaced and answers the error of SCENE.LOAD.
+FUNC HostileError$(text$, keyName$, newValue$, fileName$) AS STRING
+    DIM changed$ AS STRING = Patched$(text$, keyName$, newValue$)
+    IF changed$ = "" THEN
+        PRINT "  the prefab has no member "; keyName$
+        RETURN "(no error)"
+    ENDIF
+    DIM path$ AS STRING = NewPath$(fileName$)
+    TXTWRITER path$, changed$
+    RETURN LoadError$(path$)
+ENDFUNC
+
+SUB Kept()
+    DIM eye AS INTEGER = FlatEye()
+    IF mapFile$ = "" THEN mapFile$ = WriteQuad$("quad.png", [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 0])
+    DIM world AS INTEGER = Stage([10, 20, 30])
+    DIM src AS INTEGER = AddNode(world, "emitter", {"name": "fount", "rate": 40, "burst": 12, "start": 0.25, "duration": 8, "life": 1.5, "lifespread": 0.25, "radius": 0.125, "velocity": [0.25, 0.5, 0], "spread": 45, "speedspread": 0.5, "gravity": [0, -0.25, 0], "size": 0.125, "sizeend": 0.25, "color": [255, 128, 0], "colorend": [0, 64, 255], "intensity": 1.5, "opacity": 0.75, "opacityend": 0.25, "map": mapFile$, "blending": "additive", "seed": 123456})
+    Check(KeptAll(world, TRUE), "the scene of these checks reads back the 21 properties its emitter was made with")
+    Shot(world, eye, 64, 1.5)
+    DIM first$ AS STRING = stPath$
+    LitBox([10, 20, 30])
+    Check(boxCount > 50 ANDALSO StatNum("warning_count") = 0, "and its emitter draws a picture with many lit pixels and no warning")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(world))
+    Check(twin <> world ANDALSO KeptAll(twin, TRUE), "SCENE.CLONE copies the 21 properties of an emitter")
+    Shot(twin, eye, 64, 1.5)
+    Check(SameBytes(stPath$, first$), "the copy draws the same picture, byte for byte")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(world, path$)
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> world ANDALSO KeptAll(again, TRUE), "an emitter is saved by SCENE.SAVE: SCENE.LOAD of the prefab makes it again with its 21 properties")
+    Shot(again, eye, 64, 1.5)
+    Check(SameBytes(stPath$, first$), "the tree loaded from the prefab draws the same picture, byte for byte")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(world, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    Check(fromModel <> world ANDALSO KeptAll(fromModel, FALSE), "also into a glTF file: the tree loaded from a .glb has the emitter with its properties and a map")
+    Shot(fromModel, eye, 64, 1.5)
+    Check(SameBytes(stPath$, first$), "the tree loaded from the .glb draws the same picture, byte for byte")
+
+    ' a saved file with values an emitter does not take
+    world = Stage(pureBlack)
+    src = AddNode(world, "emitter", {"name": "fount", "rate": 25, "burst": 3, "life": 2, "size": 0.5, "blending": "additive", "seed": 11})
+    path$ = NewPath$("plain.json")
+    SCENE.SAVE(world, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM changed$ AS STRING = Patched$(text$, "rate", "5")
+    DIM tame$ AS STRING = NewPath$("tame.json")
+    TXTWRITER tame$, changed$
+    DIM tameTop AS INTEGER = 0
+    TRY
+        tameTop = CINT(SCENE.LOAD(tame$))
+    CATCH
+        PRINT "  got: "; ERRMSG$
+    ENDTRY
+    DIM tameSrc AS INTEGER = 0
+    IF tameTop <> 0 THEN tameSrc = FindIn(tameTop, "fount")
+    Check(tameSrc <> 0 ANDALSO NumIs(tameSrc, "rate", 5) = 1, "a prefab changed by hand to rate 5 loads with rate 5")
+    Raises(HostileError$(text$, "rate", "1000000000000", "bad_rate.json"), "a saved file with rate 1e12 is refused by SCENE.LOAD")
+    Raises(HostileError$(text$, "life", "1000000000", "bad_life.json"), "a saved file with life 1e9 is refused by SCENE.LOAD")
+    Raises(HostileError$(text$, "size", "-1", "bad_size.json"), "a saved file with size -1 is refused by SCENE.LOAD")
+    Raises(HostileError$(text$, "burst", "1.5", "bad_burst.json"), "a saved file with burst 1.5 is refused by SCENE.LOAD")
+    Raises(HostileError$(text$, "blending", CHR$(34) + "x" + CHR$(34), "bad_blending.json"), "a saved file with blending x is refused by SCENE.LOAD")
+    Raises(HostileError$(text$, "seed", "-5", "bad_seed.json"), "a saved file with seed -5 is refused by SCENE.LOAD")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Places()
+    CATCH
+        Broke("The part on where a particle is", ERRMSG$)
+    ENDTRY
+    TRY
+        Promises()
+    CATCH
+        Broke("The part on the three promises", ERRMSG$)
+    ENDTRY
+    TRY
+        Colours()
+    CATCH
+        Broke("The part on colour, opacity and blending", ERRMSG$)
+    ENDTRY
+    TRY
+        Counts()
+    CATCH
+        Broke("The part on born and dead", ERRMSG$)
+    ENDTRY
+    TRY
+        Spreads()
+    CATCH
+        Broke("The part on seed, spread and radius", ERRMSG$)
+    ENDTRY
+    TRY
+        Pictures()
+    CATCH
+        Broke("The part on map", ERRMSG$)
+    ENDTRY
+    TRY
+        Among()
+    CATCH
+        Broke("The part on meshes, fog, visible and views", ERRMSG$)
+    ENDTRY
+    TRY
+        Limits()
+    CATCH
+        Broke("The part on the two limits", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "particles need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

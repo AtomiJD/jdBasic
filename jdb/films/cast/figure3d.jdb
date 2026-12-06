@@ -1,0 +1,89 @@
+' figure3d.jdb - shapes a figure is made of besides its head.
+'
+'   FIGURE3D.SPLINE(points, count)             a smooth path through points
+'   FIGURE3D.TUBE(path, widths, flat, sides, lean)   a band of hair, a ribbon
+'   FIGURE3D.TUBE_INDICES(rings, sides)        its triangles
+'
+' A path is x y z in a row for each point. A tube keeps its number of
+' vertices when only the path changes, so a strand is moved by writing new
+' positions into its geometry.
+
+EXPORT MODULE FIGURE3D
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+
+' count points on the curve that runs through the given points.
+EXPORT FUNC SPLINE(points AS ARRAY, n_out AS INTEGER) AS ARRAY
+    DIM m AS INTEGER = LEN(points) / 3
+    DIM path AS ARRAY = ZEROS([n_out * 3])
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR i = 0 TO n_out - 1
+        DIM u AS DOUBLE = i / (n_out - 1) * (m - 1)
+        DIM seg AS INTEGER = MIN([INT(u), m - 2])
+        DIM t AS DOUBLE = u - seg
+        DIM i0 AS INTEGER = MAX([seg - 1, 0]) * 3
+        DIM i1 AS INTEGER = seg * 3
+        DIM i2 AS INTEGER = (seg + 1) * 3
+        DIM i3 AS INTEGER = MIN([seg + 2, m - 1]) * 3
+        FOR c = 0 TO 2
+            DIM p0 AS DOUBLE = points[i0 + c]
+            DIM p1 AS DOUBLE = points[i1 + c]
+            DIM p2 AS DOUBLE = points[i2 + c]
+            DIM p3 AS DOUBLE = points[i3 + c]
+            path[i * 3 + c] = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+        NEXT c
+    NEXT i
+    RETURN path
+ENDFUNC
+
+' The positions of a tube along a path: at each point of the path a ring of
+' sides vertices, widths[i] wide and flat times as thick. lean is the
+' direction the flat side of the tube faces, about.
+EXPORT FUNC TUBE(path AS ARRAY, widths AS ARRAY, flat AS DOUBLE, sides AS INTEGER, lean AS ARRAY) AS ARRAY
+    DIM k AS INTEGER = LEN(path) / 3
+    DIM table AS ARRAY = RESHAPE(path, [k, 3])
+    DIM px AS ARRAY = SLICE(table, 1, 0)
+    DIM py AS ARRAY = SLICE(table, 1, 1)
+    DIM pz AS ARRAY = SLICE(table, 1, 2)
+    DIM ring AS ARRAY = IOTA(k, 0)
+    DIM after AS ARRAY = CLAMP(ring + 1, 0, k - 1)
+    DIM before AS ARRAY = CLAMP(ring - 1, 0, k - 1)
+    DIM tx AS ARRAY = px[after] - px[before]
+    DIM ty AS ARRAY = py[after] - py[before]
+    DIM tz AS ARRAY = pz[after] - pz[before]
+    ' Across the tube: at right angles to its run and to lean.
+    DIM sx AS ARRAY = ty * lean[2] - tz * lean[1]
+    DIM sy AS ARRAY = tz * lean[0] - tx * lean[2]
+    DIM sz AS ARRAY = tx * lean[1] - ty * lean[0]
+    DIM s_len AS ARRAY = SQR(sx * sx + sy * sy + sz * sz) + 0.0000001
+    sx = sx / s_len
+    sy = sy / s_len
+    sz = sz / s_len
+    DIM ux AS ARRAY = sy * tz - sz * ty
+    DIM uy AS ARRAY = sz * tx - sx * tz
+    DIM uz AS ARRAY = sx * ty - sy * tx
+    DIM u_len AS ARRAY = SQR(ux * ux + uy * uy + uz * uz) + 0.0000001
+    DIM idx AS ARRAY = IOTA(k * sides, 0)
+    DIM r AS ARRAY = INT(idx / sides)
+    DIM turn AS ARRAY = (idx MOD sides) / sides * TWO_PI
+    DIM across AS ARRAY = COS(turn) * widths[r]
+    DIM out AS ARRAY = SIN(turn) * widths[r] * flat / u_len[r]
+    RETURN FLATTEN(TRANSPOSE(STACK(0, px[r] + sx[r] * across + ux[r] * out, py[r] + sy[r] * across + uy[r] * out, pz[r] + sz[r] * across + uz[r] * out)))
+ENDFUNC
+
+EXPORT FUNC TUBE_INDICES(rings AS INTEGER, sides AS INTEGER) AS ARRAY
+    DIM cells AS ARRAY = IOTA((rings - 1) * sides, 0)
+    DIM a AS ARRAY = cells
+    DIM b AS ARRAY = INT(cells / sides) * sides + (cells + 1) MOD sides
+    RETURN FLATTEN(TRANSPOSE(STACK(0, a, b + sides, b, a, a + sides, b + sides)))
+ENDFUNC
+
+' Widths of a strand of count rings: thin at the root, widest at the share
+' peak of its length, a point at the tip.
+EXPORT FUNC TAPER(n_rings AS INTEGER, widest AS DOUBLE, peak AS DOUBLE, root AS DOUBLE) AS ARRAY
+    DIM u AS ARRAY = IOTA(n_rings, 0) / (n_rings - 1)
+    DIM rise AS ARRAY = CLAMP(u / peak, 0, 1)
+    DIM fall AS ARRAY = CLAMP((1 - u) / (1 - peak), 0, 1)
+    RETURN widest * (root + (1 - root) * SIN(rise * MATH.PI / 2)) * fall ^ 0.6
+ENDFUNC

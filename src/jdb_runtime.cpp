@@ -574,6 +574,9 @@ int64_t jdb_os_feature(const char* name) {
 #ifdef OPENGL
     if (strcmp(up, "OPENGL")      == 0) return 1;
 #endif
+#if defined(OPENGL) && defined(JOLT)
+    if (strcmp(up, "JOLT")        == 0) return 1;
+#endif
 #ifdef MINIAUDIO
     if (strcmp(up, "MINIAUDIO")   == 0) return 1;
 #endif

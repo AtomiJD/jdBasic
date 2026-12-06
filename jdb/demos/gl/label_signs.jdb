@@ -1,0 +1,106 @@
+' Label demo - flat signs on posts, names that hover over moving balls and
+' always face the camera, and a counter that is written anew in every frame.
+' The camera circles the square; ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - labels")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [16, 20, 34], "fog": "linear", "fognear": 12, "fogfar": 40, "fogcolor": [16, 20, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 50})
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [190, 200, 255], "groundcolor": [50, 40, 30], "intensity": 0.8}))
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"intensity": 1.6, "target": [0, 0, 0]})
+SCENE.SET(sun, "position", [6, 10, 4])
+SCENE.ADD(world, sun)
+
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 40, "height": 0.2, "depth": 40}), "material": SCENE.CREATE("lambert", {"color": [60, 80, 70]})})
+SCENE.SET(ground, "position", [0, -0.1, 0])
+SCENE.ADD(world, ground)
+
+' Four signs: a board on a post, a label just in front of the board and one behind it.
+DIM post AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.06, "radiusbottom": 0.06, "height": 2})
+DIM board AS INTEGER = SCENE.CREATE("box", {"width": 2.4, "height": 0.9, "depth": 0.08})
+DIM wood AS INTEGER = SCENE.CREATE("lambert", {"color": [120, 85, 50]})
+DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [235, 225, 200]})
+DIM places AS ARRAY = ["NORTH", "EAST", "SOUTH", "WEST"]
+DIM k AS INTEGER = 0
+FOR k = 0 TO 3
+    DIM stand AS INTEGER = SCENE.CREATE("group")
+    DIM turn AS DOUBLE = k * 90
+    SCENE.SET(stand, "position", [7 * SIN(turn * MATH.PI / 180), 0, 7 * COS(turn * MATH.PI / 180)])
+    SCENE.SET(stand, "rotation", [0, turn, 0])
+    DIM pole AS INTEGER = SCENE.CREATE("mesh", {"geometry": post, "material": wood})
+    SCENE.SET(pole, "position", [0, 1, -0.1])
+    SCENE.ADD(stand, pole)
+    DIM plate AS INTEGER = SCENE.CREATE("mesh", {"geometry": board, "material": paint})
+    SCENE.SET(plate, "position", [0, 2, 0])
+    SCENE.ADD(stand, plate)
+    DIM words AS INTEGER = SCENE.CREATE("label", {"text": places[k] + CHR$(10) + STR$(k * 90) + " deg", "size": 0.32, "align": "center", "color": [40, 30, 20]})
+    SCENE.SET(words, "position", [0, 2.12, 0.05])
+    SCENE.ADD(stand, words)
+    DIM rear AS INTEGER = SCENE.CLONE(words)
+    SCENE.SET(rear, "position", [0, 2.12, -0.05])
+    SCENE.SET(rear, "rotation", [0, 180, 0])
+    SCENE.ADD(stand, rear)
+    SCENE.ADD(world, stand)
+NEXT k
+
+' Balls that wander about, each with a name above it that faces the camera.
+DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.35})
+DIM names AS ARRAY = ["Ada", "Basil", "Cleo", "Dana", "Emil", "Frida"]
+DIM tints AS ARRAY = [[255, 120, 120], [120, 200, 255], [170, 255, 140], [255, 220, 110], [220, 150, 255], [255, 170, 90]]
+DIM balls AS ARRAY = []
+DIM tags AS ARRAY = []
+FOR k = 0 TO 5
+    DIM b AS INTEGER = SCENE.CREATE("mesh", {"geometry": ball, "material": SCENE.CREATE("standard", {"color": tints[k], "roughness": 0.4})})
+    SCENE.ADD(world, b)
+    DIM t AS INTEGER = SCENE.CREATE("label", {"text": names[k], "size": 0.4, "align": "center", "billboard": TRUE, "color": tints[k]})
+    SCENE.SET(t, "position", [0, 1.05, 0])
+    SCENE.ADD(b, t)
+    balls = APPEND(balls, b)
+    tags = APPEND(tags, t)
+NEXT k
+
+' The counter hangs in front of the camera, a child of it.
+DIM counter AS INTEGER = SCENE.CREATE("label", {"size": 0.04, "color": [255, 255, 255], "opacity": 0.85})
+SCENE.SET(counter, "position", [-0.8, 0.46, -1.2])
+SCENE.ADD(eye, counter)
+SCENE.ADD(world, eye)
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DIM frames AS INTEGER = 0
+DIM started AS DOUBLE = TICK()
+DO
+    DIM secs AS DOUBLE = (TICK() - started) / 1000
+    SCENE.SET(eye, "position", [13 * SIN(secs * 0.15), 4.5, 13 * COS(secs * 0.15)])
+    SCENE.SET(eye, "lookat", [0, 1, 0])
+    FOR k = 0 TO 5
+        DIM a AS DOUBLE = secs * (0.3 + k * 0.07) + k
+        DIM x AS DOUBLE = (2 + k * 0.7) * COS(a)
+        DIM z AS DOUBLE = (2 + k * 0.7) * SIN(a * 1.3)
+        DIM y AS DOUBLE = 0.35 + ABS(SIN(secs * 2 + k)) * 0.8
+        SCENE.SET(balls[k], "position", [x, y, z])
+        SCENE.SET(tags[k], "text", names[k] + CHR$(10) + FORMAT$("{:.2f}", y) + " m")
+    NEXT k
+    DIM st AS MAP = SCENE.STATS()
+    SCENE.SET(counter, "text", "frame " + STR$(frames) + CHR$(10) + "draw calls " + STR$(st{"draw_calls"}) + CHR$(10) + "cpu " + FORMAT$("{:.2f}", st{"cpu_ms"}) + " ms")
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    frames = frames + 1
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

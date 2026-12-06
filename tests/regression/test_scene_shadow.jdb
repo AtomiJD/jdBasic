@@ -1,0 +1,1044 @@
+' Shadows of SCENE: the properties castshadow, receiveshadow, shadowsize,
+' shadowbias, shadowsoft, shadowbox and shadowfar, what a picture shows under
+' and beside a caster, and shadow_maps and shadow_calls of SCENE.STATS.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The scene Stage built last.
+DIM stWorld AS INTEGER = 0
+DIM stGround AS INTEGER = 0
+DIM stCrate AS INTEGER = 0
+DIM stSun AS INTEGER = 0
+DIM stPath$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/shadow_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' TRUE when red, green and blue of the pixel are all within slack of want.
+FUNC IsGrey(cx AS INTEGER, ry AS INTEGER, want AS INTEGER, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - want) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - want) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - want) <= slack
+ENDFUNC
+
+SUB Grey(cx AS INTEGER, ry AS INTEGER, want AS INTEGER, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsGrey(cx, ry, want, slack)
+    IF NOT ok THEN PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry); " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    RETURN CBOOL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT = 0
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- scenes ----
+
+' The ground is a white plane of 4 x 4 at y 0 that faces +y. Both cameras
+' look down along -y without perspective; in a picture of n x n pixels the
+' pixel (cx, ry) shows the ground at x = (cx + 0.5) * 2 / n - 1 and
+' z = (ry + 0.5) * 2 / n - 1.
+
+' From y 5: sees everything above the ground.
+FUNC TopEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 5, 0])
+    SCENE.SET(viewer, "rotation", [-90, 0, 0])
+    RETURN viewer
+ENDFUNC
+
+' From y 0.2 with near 0.15: sees the ground only. The sphere around the
+' crate, 0.52 around y 0.6, ends at y 0.08, above the near plane at y 0.05.
+FUNC LowEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"near": 0.15})
+    SCENE.SET(viewer, "position", [0, 0.2, 0])
+    SCENE.SET(viewer, "rotation", [-90, 0, 0])
+    RETURN viewer
+ENDFUNC
+
+FUNC AddGround(world AS INTEGER, matKind$) AS INTEGER
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": SCENE.CREATE(matKind$), "rotation": [-90, 0, 0]})
+    SCENE.ADD(world, body)
+    RETURN body
+ENDFUNC
+
+' A white box of 0.6 around [0.5, 0.6, 0]: x from 0.2 to 0.8, y from 0.3 to
+' 0.9, z from -0.3 to 0.3.
+FUNC AddCrate(world AS INTEGER, paint AS INTEGER) AS INTEGER
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.6, "height": 0.6, "depth": 0.6}), "material": paint, "position": [0.5, 0.6, 0]})
+    SCENE.ADD(world, body)
+    RETURN body
+ENDFUNC
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' The ground, the crate, an ambient light of 0.2 and one light of 0.6:
+' "above" a directional light straight down, "side" a directional light from
+' [3, 3, 0] (45 degrees, towards -x), "spot" a spot light at [0.5, 4, 0]
+' straight down with angle 30 and decay 0.
+SUB Stage(lightKind$, lightCasts AS BOOLEAN, crateCasts AS BOOLEAN, groundTakes AS BOOLEAN)
+    stWorld = SCENE.CREATE("scene", {"background": bgTint})
+    stGround = AddGround(stWorld, "lambert")
+    stCrate = AddCrate(stWorld, SCENE.CREATE("lambert"))
+    DIM fill AS INTEGER = AddNode(stWorld, "ambient", {"intensity": 0.2})
+    IF lightKind$ = "above" THEN stSun = AddNode(stWorld, "directional", {"position": [0, 5, 0], "intensity": 0.6})
+    IF lightKind$ = "side" THEN stSun = AddNode(stWorld, "directional", {"position": [3, 3, 0], "intensity": 0.6})
+    IF lightKind$ = "spot" THEN stSun = AddNode(stWorld, "spot", {"position": [0.5, 4, 0], "target": [0.5, 0, 0], "angle": 30, "decay": 0, "intensity": 0.6})
+    SCENE.SET(stSun, "castshadow", lightCasts)
+    SCENE.SET(stCrate, "castshadow", crateCasts)
+    SCENE.SET(stGround, "receiveshadow", groundTakes)
+ENDSUB
+
+' Draws n x n pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' How many different values of red the row ry of the picture read last has.
+FUNC ValuesInRow(ry AS INTEGER) AS INTEGER
+    DIM seen AS ARRAY = RESHAPE([0], [256])
+    DIM cx AS INTEGER
+    DIM v AS INTEGER
+    DIM kinds AS INTEGER = 0
+    FOR cx = 0 TO picW - 1
+        v = CINT(PixAt(cx, ry)[0])
+        IF v >= 0 ANDALSO CINT(seen[v]) = 0 THEN
+            seen[v] = 1
+            kinds = kinds + 1
+        ENDIF
+    NEXT cx
+    RETURN kinds
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC SmallMap() AS INTEGER
+    RETURN 64
+ENDFUNC
+
+SUB SwitchOn(h AS INTEGER)
+    SCENE.SET(h, "castshadow", TRUE)
+ENDSUB
+
+' ---- defaults, ranges and errors ----
+
+SUB Properties()
+    DIM sun AS INTEGER = SCENE.CREATE("directional")
+    Check(NOT GetFlag(sun, "castshadow"), "castshadow of a directional light is FALSE at the start")
+    NumCheck(GetNum(sun, "shadowsize"), 1024, "shadowsize of a directional light is 1024 at the start")
+    NumCheck(GetNum(sun, "shadowbias"), 0.002, "shadowbias of a directional light is 0.002 at the start")
+    NumCheck(GetNum(sun, "shadowsoft"), 1, "shadowsoft of a directional light is 1 at the start")
+    NumCheck(GetNum(sun, "shadowbox"), 10, "shadowbox of a directional light is 10 at the start")
+    NumCheck(GetNum(sun, "shadowfar"), 50, "shadowfar of a directional light is 50 at the start")
+    DIM cone AS INTEGER = SCENE.CREATE("spot")
+    Check(NOT GetFlag(cone, "castshadow"), "castshadow of a spot light is FALSE at the start")
+    Check(GetNum(cone, "shadowsize") = 1024 ANDALSO GetNum(cone, "shadowbias") = 0.002 ANDALSO GetNum(cone, "shadowsoft") = 1 ANDALSO GetNum(cone, "shadowfar") = 50, "shadowsize, shadowbias, shadowsoft and shadowfar of a spot light start as those of a directional light")
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Check(NOT GetFlag(body, "castshadow") ANDALSO NOT GetFlag(body, "receiveshadow"), "castshadow and receiveshadow of a mesh are FALSE at the start")
+    Raises(GetError$(cone, "shadowbox"), "a spot light has no shadowbox: reading it is an error")
+    Raises(SetError$(cone, "shadowbox", 5), "a spot light has no shadowbox: writing it is an error")
+    DIM bulb AS INTEGER = SCENE.CREATE("point")
+    Raises(SetError$(bulb, "castshadow", TRUE), "a point light has no castshadow: writing it is an error")
+    Raises(SetError$(sun, "receiveshadow", TRUE), "a light has no receiveshadow: writing it is an error")
+    Raises(SetError$(body, "shadowsize", 512), "a mesh has no shadowsize: writing it is an error")
+
+    ' the switches, written in several forms
+    SCENE.SET(sun, "castshadow", TRUE)
+    Check(GetFlag(sun, "castshadow"), "castshadow of a directional light written TRUE reads TRUE")
+    DIM off AS BOOLEAN = FALSE
+    SCENE.SET(sun, "castshadow", off)
+    Check(NOT GetFlag(sun, "castshadow"), "castshadow written FALSE from a variable reads FALSE")
+    SwitchOn(cone)
+    Check(GetFlag(cone, "castshadow"), "castshadow of a spot light written TRUE inside a SUB reads TRUE")
+    SCENE.SET(body, "castshadow", 2 > 1)
+    DIM opts AS MAP = {"takes": TRUE, "soft": 2.5, "side": 512}
+    SCENE.SET(body, "receiveshadow", opts{"takes"})
+    Check(GetFlag(body, "castshadow") ANDALSO GetFlag(body, "receiveshadow"), "castshadow of a mesh from an expression and receiveshadow from the field of a map read TRUE")
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"castshadow": TRUE, "receiveshadow": TRUE})
+    Check(GetFlag(made, "castshadow") ANDALSO GetFlag(made, "receiveshadow"), "both switches of a mesh given to SCENE.CREATE read TRUE")
+    made = SCENE.CREATE("directional", {"castshadow": TRUE, "shadowsize": 256, "shadowbias": 0.01, "shadowsoft": 3, "shadowbox": 4, "shadowfar": 20})
+    Check(GetFlag(made, "castshadow") ANDALSO GetNum(made, "shadowsize") = 256 ANDALSO GetNum(made, "shadowbias") = 0.01 ANDALSO GetNum(made, "shadowsoft") = 3 ANDALSO GetNum(made, "shadowbox") = 4 ANDALSO GetNum(made, "shadowfar") = 20, "the six shadow properties of a directional light given to SCENE.CREATE read back")
+
+    ' shadowsize: a whole number from 64 to 4096
+    SCENE.SET(sun, "shadowsize", SmallMap())
+    NumCheck(GetNum(sun, "shadowsize"), 64, "shadowsize 64, the smallest, from the answer of a function, is taken")
+    SCENE.SET(sun, "shadowsize", 2048 * 2)
+    NumCheck(GetNum(sun, "shadowsize"), 4096, "shadowsize 4096, the largest, from an expression, is taken")
+    SCENE.SET(sun, "shadowsize", opts{"side"})
+    NumCheck(GetNum(sun, "shadowsize"), 512, "shadowsize 512 from the field of a map is taken")
+    Raises(SetError$(sun, "shadowsize", 63), "shadowsize 63 is an error")
+    Raises(SetError$(sun, "shadowsize", 4097), "shadowsize 4097 is an error")
+    Raises(SetError$(sun, "shadowsize", 100.5), "a shadowsize that is not a whole number is an error")
+    Raises(SetError$(sun, "shadowsize", 0), "shadowsize 0 is an error")
+    Raises(SetError$(cone, "shadowsize", 8192), "shadowsize 8192 of a spot light is an error")
+    NumCheck(GetNum(sun, "shadowsize"), 512, "a refused shadowsize leaves the value as it was")
+
+    ' shadowbias: 0 to 1
+    DIM cells AS ARRAY = [0, 1, 0.25, 8]
+    SCENE.SET(sun, "shadowbias", cells[0])
+    NumCheck(GetNum(sun, "shadowbias"), 0, "shadowbias 0 from the cell of an array is taken")
+    SCENE.SET(sun, "shadowbias", cells[1])
+    NumCheck(GetNum(sun, "shadowbias"), 1, "shadowbias 1 is taken")
+    Raises(SetError$(sun, "shadowbias", -0.001), "a shadowbias below 0 is an error")
+    Raises(SetError$(sun, "shadowbias", 1.001), "a shadowbias above 1 is an error")
+    Raises(SetError$(cone, "shadowbias", 2), "shadowbias 2 of a spot light is an error")
+    NumCheck(GetNum(sun, "shadowbias"), 1, "a refused shadowbias leaves the value as it was")
+
+    ' shadowsoft: 0 to 8
+    SCENE.SET(sun, "shadowsoft", 0)
+    NumCheck(GetNum(sun, "shadowsoft"), 0, "shadowsoft 0 is taken")
+    SCENE.SET(sun, "shadowsoft", cells[3])
+    NumCheck(GetNum(sun, "shadowsoft"), 8, "shadowsoft 8 is taken")
+    Raises(SetError$(sun, "shadowsoft", -1), "a shadowsoft below 0 is an error")
+    Raises(SetError$(sun, "shadowsoft", 8.5), "a shadowsoft above 8 is an error")
+    Raises(SetError$(cone, "shadowsoft", 9), "shadowsoft 9 of a spot light is an error")
+
+    ' shadowbox and shadowfar: above 0
+    DIM narrow AS DOUBLE = 0.001
+    SCENE.SET(sun, "shadowbox", narrow)
+    NumCheck(GetNum(sun, "shadowbox"), 0.001, "shadowbox 0.001 from a variable is taken")
+    Raises(SetError$(sun, "shadowbox", 0), "shadowbox 0 is an error")
+    Raises(SetError$(sun, "shadowbox", -10), "a shadowbox below 0 is an error")
+    SCENE.SET(sun, "shadowfar", 0.5)
+    SCENE.SET(cone, "shadowfar", 1000)
+    Check(GetNum(sun, "shadowfar") = 0.5 ANDALSO GetNum(cone, "shadowfar") = 1000, "shadowfar 0.5 of a directional and 1000 of a spot light are taken")
+    Raises(SetError$(sun, "shadowfar", 0), "shadowfar 0 is an error")
+    Raises(SetError$(cone, "shadowfar", -1), "a shadowfar below 0 of a spot light is an error")
+    Check(GetNum(sun, "shadowbox") = 0.001 ANDALSO GetNum(sun, "shadowfar") = 0.5, "refused values leave shadowbox and shadowfar as they were")
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    Stage("above", FALSE, FALSE, FALSE)
+    DIM msg$ AS STRING = SnapError$(stWorld, LowEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the three switches ----
+
+SUB Switches()
+    DIM low AS INTEGER = LowEye()
+    Stage("above", FALSE, FALSE, FALSE)
+    Shot(stWorld, low, 32)
+    DIM plain$ AS STRING = stPath$
+    Grey(24, 16, 204, 2, "without shadows the ground under the box has ambient 0.2 plus the light of 0.6 from straight above: 204")
+    NumCheck(StatNum("shadow_maps"), 0, "a scene without the three switches makes no shadow map")
+    NumCheck(StatNum("shadow_calls"), 0, "and draws no mesh into one")
+
+    Stage("above", TRUE, TRUE, TRUE)
+    Shot(stWorld, low, 32)
+    DIM full$ AS STRING = stPath$
+    DIM under AS INTEGER = CINT(PixAt(24, 16)[0])
+    DIM beside AS INTEGER = CINT(PixAt(8, 16)[0])
+    Check(under >= 0 ANDALSO under < beside, "a box over a floor: the pixel under the box is darker than beside it")
+    Grey(24, 16, 51, 2, "a place in shadow gets nothing from that light, the other lights stay: under the box only the ambient 0.2, 51")
+    Grey(23, 16, 51, 2, "the pixel next to it under the box is 51 as well")
+    Grey(8, 16, 204, 2, "beside the box the ground has the full sum, 204")
+    Grey(24, 3, 204, 2, "before the box along z the ground has the full sum too")
+    Grey(31, 31, 204, 2, "and in the corner of the picture")
+    Check(NOT SameBytes(full$, plain$), "the picture with the three switches on differs from the one with all off")
+
+    Stage("above", FALSE, TRUE, TRUE)
+    Shot(stWorld, low, 32)
+    Check(SameBytes(stPath$, plain$), "with castshadow of the light off alone the picture is byte for byte the one with all off")
+    Stage("above", TRUE, FALSE, TRUE)
+    Shot(stWorld, low, 32)
+    Check(SameBytes(stPath$, plain$), "with castshadow of the mesh off alone the picture is byte for byte the one with all off")
+    Stage("above", TRUE, TRUE, FALSE)
+    Shot(stWorld, low, 32)
+    Check(SameBytes(stPath$, plain$), "with receiveshadow of the ground off alone the picture is byte for byte the one with all off")
+
+    ' switched in a scene that was already drawn
+    SCENE.SET(stGround, "receiveshadow", TRUE)
+    Shot(stWorld, low, 32)
+    Check(SameBytes(stPath$, full$), "receiveshadow written TRUE after a drawing gives the picture with the shadow")
+    SCENE.SET(stSun, "castshadow", FALSE)
+    Shot(stWorld, low, 32)
+    Check(SameBytes(stPath$, plain$), "castshadow of the light written FALSE again gives the picture without it")
+ENDSUB
+
+' ---- where the shadow lies ----
+
+SUB Directions()
+    DIM low AS INTEGER = LowEye()
+    DIM top AS INTEGER = TopEye()
+    ' light along [-1, -1, 0]: the shadow of the box lies from x -0.7 to 0.5
+    Stage("side", TRUE, TRUE, TRUE)
+    Shot(stWorld, low, 32)
+    Grey(8, 16, 51, 2, "the shadow follows the direction of the light: with the light from [3, 3, 0] the ground at x -0.47 is in shadow, 51")
+    Grey(13, 16, 51, 2, "and at x -0.16")
+    Grey(26, 16, 159, 2, "the ground straight under the box at x 0.66 is lit by that light: 0.2 plus 0.6 times the cosine of 45 degrees, 159")
+    Grey(1, 16, 159, 2, "beyond the end of the shadow at x -0.91 the ground is lit, 159")
+    Grey(8, 3, 159, 2, "beside the shadow along z the ground is lit, 159")
+    Check(StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 1, "the box lies outside what this camera sees: one mesh culled, one drawn")
+
+    Shot(stWorld, top, 32)
+    Grey(12, 16, 51, 2, "seen from above with the box in the picture, the ground beside the box at x -0.22 is in its shadow, 51")
+    Grey(1, 16, 159, 2, "and the ground at x -0.91 is lit, 159")
+    Grey(24, 16, 159, 2, "the top of the box, which casts and does not receive, is lit by the light at 45 degrees, 159")
+    NumCheck(StatNum("draw_calls"), 2, "both meshes are drawn into this picture")
+
+    ' the target moves the direction
+    SCENE.SET(stSun, "position", [0, 5, 0])
+    SCENE.SET(stSun, "target", [0, 0, 5])
+    ' light along [0, -1, 1]: the shadow lies from z 0 to 1.2, x 0.2 to 0.8
+    Shot(stWorld, low, 32)
+    Grey(24, 28, 51, 2, "with the light from [0, 5, 0] towards the target [0, 0, 5] the shadow lies along +z: the ground at z 0.78 is in shadow")
+    Grey(24, 3, 159, 2, "and the ground on the other side at z -0.78 is lit")
+ENDSUB
+
+' ---- a spot light ----
+
+SUB Spots()
+    DIM low AS INTEGER = LowEye()
+    Stage("spot", FALSE, TRUE, TRUE)
+    Shot(stWorld, low, 32)
+    DIM plain$ AS STRING = stPath$
+    Grey(24, 16, 204, 2, "a spot light with decay 0 straight above gives the ground under it 0.6: with ambient 0.2, 204")
+    SCENE.SET(stSun, "castshadow", TRUE)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "a spot light with castshadow TRUE throws shadows: under the box only the ambient light, 51")
+    Grey(22, 20, 51, 2, "inside the widened shadow of the box at x 0.41, z 0.28, 51")
+    Grey(8, 16, 200, 3, "beside the box at x -0.47 the ground has the full sum: 0.2 plus 0.6 times the cosine 0.972, 200")
+    Check(NOT SameBytes(stPath$, plain$), "the picture with the shadow of the spot light differs from the one without")
+    NumCheck(StatNum("shadow_maps"), 1, "a spot light that casts makes one shadow map")
+
+    ' as far as its distance or, when that is 0, as shadowfar
+    SCENE.SET(stSun, "shadowfar", 2)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 204, 2, "a spot light with distance 0 sees as far as shadowfar: with shadowfar 2 the box and the ground lie outside and the ground is lit, 204")
+    SCENE.SET(stSun, "distance", 8)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "a spot light with a distance sees as far as that: with distance 8 and shadowfar 2 the ground under the box is in shadow, 51")
+    ' at 4.12 from the light: (1 - (4.12 / 8) ^ 4) ^ 2 = 0.865, times the cosine 0.972
+    Grey(8, 16, 180, 3, "and beside the box the light of distance 8 gives 0.6 x 0.972 x 0.865: with ambient 180")
+ENDSUB
+
+' ---- two casting lights ----
+
+SUB TwoLights()
+    DIM low AS INTEGER = LowEye()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint})
+    DIM ground AS INTEGER = AddGround(world, "lambert")
+    DIM crate AS INTEGER = AddCrate(world, SCENE.CREATE("lambert"))
+    SCENE.SET(ground, "receiveshadow", TRUE)
+    SCENE.SET(crate, "castshadow", TRUE)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM above AS INTEGER = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.4, "castshadow": TRUE})
+    DIM aside AS INTEGER = AddNode(world, "directional", {"position": [3, 3, 0], "intensity": 0.4, "castshadow": TRUE})
+    Shot(world, low, 32)
+    ' the light from above shadows x 0.2 to 0.8, the one from the side x -0.7 to 0.5
+    Grey(21, 16, 51, 2, "two casting lights: where both shadows lie, at x 0.34, only the ambient 0.2 is left, 51")
+    Grey(26, 16, 123, 2, "each takes away only its own share: in the shadow of the light from above alone the ground keeps 0.2 + 0.4 x 0.707, 123")
+    Grey(8, 16, 153, 2, "in the shadow of the light from the side alone the ground keeps 0.2 + 0.4, 153")
+    Grey(1, 16, 225, 2, "outside both shadows the ground has the full sum 0.2 + 0.4 + 0.283, 225")
+    NumCheck(StatNum("shadow_maps"), 2, "two lights that cast make two shadow maps")
+    NumCheck(StatNum("shadow_calls"), 2, "one caster is drawn into each of the two: shadow_calls 2")
+    NumCheck(StatNum("lights"), 3, "the drawing used three lights")
+
+    SCENE.SET(aside, "castshadow", FALSE)
+    Shot(world, low, 32)
+    Grey(21, 16, 123, 2, "with the light from the side not casting, its share comes back under the box: 123")
+    Grey(8, 16, 225, 2, "and its shadow is gone: 225 at x -0.47")
+    NumCheck(StatNum("shadow_maps"), 1, "one light that casts makes one shadow map")
+    NumCheck(StatNum("shadow_calls"), 1, "with one caster drawn into it: shadow_calls 1")
+
+    ' emissive stays as it is
+    DIM glow AS INTEGER = CINT(SCENE.GET(ground, "material"))
+    SCENE.SET(glow, "emissive", [20, 0, 0])
+    Shot(world, low, 32)
+    DIM got AS ARRAY = PixAt(24, 16)
+    Check(ABS(CINT(got[0]) - 143) <= 2 ANDALSO ABS(CINT(got[1]) - 123) <= 2 ANDALSO ABS(CINT(got[2]) - 123) <= 2, "emissive stays as it is in a shadow: [20, 0, 0] is added to the 123 under the box")
+ENDSUB
+
+' ---- what casts and what receives ----
+
+SUB CastersAndReceivers()
+    DIM low AS INTEGER = LowEye()
+    DIM top AS INTEGER = TopEye()
+    Stage("above", TRUE, TRUE, TRUE)
+    SCENE.SET(stCrate, "material", SCENE.CREATE("basic", {"transparent": TRUE, "opacity": 0.3}))
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "a see-through caster gives a full shadow: 51 under a basic box with opacity 0.3")
+    SCENE.SET(stCrate, "material", SCENE.CREATE("standard", {"transparent": TRUE, "opacity": 0.5}))
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "a see-through standard box gives a full shadow as well, 51")
+    SCENE.SET(stCrate, "material", SCENE.CREATE("basic"))
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "a mesh casts with any material: 51 under a box with a basic material")
+    SCENE.SET(stCrate, "material", SCENE.CREATE("normal"))
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "and under a box with a normal material")
+    Check(StatNum("culled") = 1, "a caster outside what the camera sees still shadows: the box of these pictures is culled")
+
+    SCENE.SET(stCrate, "visible", FALSE)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 204, 2, "a caster that is not visible casts nothing: the ground under it is lit, 204")
+    NumCheck(StatNum("shadow_calls"), 0, "and it is not drawn into the shadow map")
+
+    ' a receiver with a basic material
+    stWorld = SCENE.CREATE("scene", {"background": bgTint})
+    stGround = AddGround(stWorld, "basic")
+    stCrate = AddCrate(stWorld, SCENE.CREATE("lambert"))
+    stSun = AddNode(stWorld, "directional", {"position": [0, 5, 0], "castshadow": TRUE})
+    SCENE.SET(stCrate, "castshadow", TRUE)
+    Shot(stWorld, low, 32)
+    DIM unshaded$ AS STRING = stPath$
+    SCENE.SET(stGround, "receiveshadow", TRUE)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 255, 0, "a receiver with a basic material shows no shadow: the white ground under the box stays 255")
+    Check(SameBytes(stPath$, unshaded$), "and its picture is byte for byte the one with receiveshadow FALSE")
+
+    ' a mesh that casts and receives: a box
+    Stage("above", TRUE, TRUE, TRUE)
+    SCENE.SET(stCrate, "receiveshadow", TRUE)
+    Shot(stWorld, top, 32)
+    Grey(24, 16, 204, 2, "a mesh can cast and receive at once: the top of the box that looks at the light is not darkened by itself, 204")
+    Grey(20, 12, 204, 2, "near the corner of its top the box is 204 as well")
+    Grey(8, 16, 204, 2, "the ground beside it is lit")
+    Stage("side", TRUE, TRUE, TRUE)
+    SCENE.SET(stCrate, "receiveshadow", TRUE)
+    Shot(stWorld, top, 32)
+    Grey(24, 16, 159, 2, "with the light at 45 degrees the top of the box that casts and receives shows 159, not its own shadow")
+    Grey(21, 19, 159, 2, "and near the corner of its top")
+    Grey(12, 16, 51, 2, "while the ground beside the box is in its shadow, 51")
+
+    ' a sphere of radius 0.5 around [0, 1, 0] that casts and receives
+    stWorld = SCENE.CREATE("scene", {"background": bgTint})
+    stGround = AddGround(stWorld, "lambert")
+    SCENE.SET(stGround, "receiveshadow", TRUE)
+    DIM ball AS INTEGER = AddNode(stWorld, "mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.5}), "material": SCENE.CREATE("lambert"), "position": [0, 1, 0], "castshadow": TRUE, "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(stWorld, "ambient", {"intensity": 0.2})
+    stSun = AddNode(stWorld, "directional", {"position": [0, 5, 0], "intensity": 0.6, "castshadow": TRUE})
+    Shot(stWorld, top, 32)
+    Grey(16, 16, 203, 3, "the top of a sphere that casts and receives is lit, not shadowed by itself: 203 in the middle")
+    ' 0.283 from the axis: the cosine is 0.825
+    Grey(20, 16, 177, 5, "and where its surface is tilted by 34 degrees it shows 0.2 + 0.6 x 0.825, 177")
+    Grey(11, 16, 177, 5, "the same on the other side")
+    Grey(28, 16, 204, 2, "the ground outside the sphere is lit, 204")
+    Shot(stWorld, LowEye(), 32)
+    Grey(16, 16, 51, 2, "and the ground under the sphere is in its shadow, 51")
+ENDSUB
+
+' ---- shadowbox, shadowfar ----
+
+SUB Reach()
+    DIM low AS INTEGER = LowEye()
+    Stage("above", TRUE, TRUE, TRUE)
+    SCENE.SET(stSun, "shadowbox", 0.1)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 204, 2, "what lies outside the shadowbox is neither a caster nor in shadow: with shadowbox 0.1 around the y axis the ground under the box at x 0.53 is lit, 204")
+    SCENE.SET(stSun, "shadowbox", 2)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "with shadowbox 2 the box is inside and its shadow is there, 51")
+    Grey(8, 16, 204, 2, "and the ground beside it is lit, 204")
+    SCENE.SET(stSun, "shadowfar", 3)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 204, 2, "beyond shadowfar there is no shadow: with shadowfar 3 the box, 4.1 from the light, and the ground lie outside, 204")
+    SCENE.SET(stSun, "shadowfar", 6)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "with shadowfar 6 the box and the ground are inside, 51")
+    ' the light sees from its own place: moved to y 40 the ground is 40 away
+    SCENE.SET(stSun, "position", [0, 40, 0])
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 204, 2, "the light looks from its world position: at y 40 with shadowfar 6 nothing is in reach, 204")
+    SCENE.SET(stSun, "shadowfar", 50)
+    Shot(stWorld, low, 32)
+    Grey(24, 16, 51, 2, "and with the shadowfar of the start, 50, the shadow is back, 51")
+ENDSUB
+
+' ---- shadowsoft and shadowsize ----
+
+SUB Edges()
+    DIM low AS INTEGER = LowEye()
+    ' 128 pixels: pixel 96 shows x 0.508, the middle under the box; pixel 32 x -0.49
+    Stage("above", TRUE, TRUE, TRUE)
+    SCENE.SET(stSun, "shadowbox", 2)
+    SCENE.SET(stSun, "shadowsize", 128)
+    SCENE.SET(stSun, "shadowsoft", 0)
+    Shot(stWorld, low, 128)
+    DIM hard$ AS STRING = stPath$
+    DIM hardKinds AS INTEGER = ValuesInRow(64)
+    DIM hardMiddle AS BOOLEAN = IsGrey(96, 64, 51, 2) ANDALSO IsGrey(32, 64, 204, 2)
+    SCENE.SET(stSun, "shadowsoft", 4)
+    Shot(stWorld, low, 128)
+    DIM softKinds AS INTEGER = ValuesInRow(64)
+    IF NOT (hardKinds < softKinds) THEN PRINT "  values with shadowsoft 0: "; hardKinds; " with 4: "; softKinds
+    Check(hardKinds >= 2 ANDALSO hardKinds < softKinds, "shadowsoft 0 gives fewer in-between pixel values across the edge than shadowsoft 4")
+    Check(hardMiddle, "with shadowsoft 0 the middle of the shadow is 51 and the ground beside it 204")
+    Check(IsGrey(96, 64, 51, 2) ANDALSO IsGrey(32, 64, 204, 2), "with shadowsoft 4 the middle of the shadow is 51 and the ground beside it 204")
+    Check(NOT SameBytes(stPath$, hard$), "the pictures with shadowsoft 0 and 4 differ")
+
+    SCENE.SET(stSun, "shadowsoft", 1)
+    SCENE.SET(stSun, "shadowsize", 64)
+    Shot(stWorld, low, 128)
+    DIM coarse$ AS STRING = stPath$
+    DIM coarseOk AS BOOLEAN = IsGrey(96, 64, 51, 2) ANDALSO IsGrey(32, 64, 204, 2)
+    SCENE.SET(stSun, "shadowsize", 2048)
+    Shot(stWorld, low, 128)
+    Check(coarseOk, "with shadowsize 64 the middle of the shadow is 51 and the ground beside it 204")
+    Check(IsGrey(96, 64, 51, 2) ANDALSO IsGrey(32, 64, 204, 2), "with shadowsize 2048 the middle of the shadow is 51 and the ground beside it 204")
+    Check(NOT SameBytes(stPath$, coarse$), "shadowsize 64 against 2048 changes the edge: the two pictures differ")
+    ' with 2048 pixels over 4 units the edge at x 0.2 is sharp to a pixel of the picture
+    Check(IsGrey(74, 64, 204, 2) ANDALSO IsGrey(79, 64, 51, 2), "with shadowsize 2048 the edge of the shadow lies at x 0.2: lit at x 0.164, in shadow at x 0.242")
+ENDSUB
+
+' ---- five casting lights ----
+
+SUB FiveLights()
+    DIM low AS INTEGER = LowEye()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint})
+    DIM ground AS INTEGER = AddGround(world, "lambert")
+    DIM crate AS INTEGER = AddCrate(world, SCENE.CREATE("lambert"))
+    SCENE.SET(ground, "receiveshadow", TRUE)
+    SCENE.SET(crate, "castshadow", TRUE)
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM i AS INTEGER
+    DIM lamp AS INTEGER
+    FOR i = 1 TO 4
+        lamp = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.1, "castshadow": TRUE, "name": "lamp" + TRIM$(STR$(i))})
+    NEXT i
+    Shot(world, low, 32)
+    Grey(24, 16, 51, 2, "four casting lights all throw their shadow: under the box only the ambient light, 51")
+    Check(StatNum("shadow_maps") = 4 ANDALSO StatNum("warning_count") = 0, "four casting lights make four shadow maps without a warning")
+    DIM extra AS INTEGER = AddNode(world, "directional", {"position": [0, 5, 0], "intensity": 0.2, "castshadow": TRUE, "name": "fifth"})
+    Shot(world, low, 32)
+    Grey(24, 16, 102, 2, "a drawing takes the first 4 lights that cast, in the order of the tree: the fifth, of 0.2, shines without shadow, 102 under the box")
+    Grey(8, 16, 204, 2, "beside the box all five and the ambient light give 204")
+    NumCheck(StatNum("shadow_maps"), 4, "five casting lights make four shadow maps")
+    NumCheck(StatNum("warning_count"), 1, "the light without shadows gives one warning")
+    DIM warned$ AS STRING = Warnings$()
+    IF INSTR(warned$, "fifth") < 0 THEN PRINT "  warning: "; warned$
+    Check(INSTR(warned$, "fifth") >= 0 ANDALSO INSTR(warned$, "lamp1") < 0, "the further light is named in the warnings, and not one of the first four")
+    NumCheck(StatNum("lights"), 6, "all six lights count in lights")
+ENDSUB
+
+' ---- shadow_maps and shadow_calls ----
+
+SUB Counters()
+    DIM top AS INTEGER = TopEye()
+    Stage("above", FALSE, TRUE, TRUE)
+    Shot(stWorld, top, 32)
+    DIM drawn AS DOUBLE = StatNum("draw_calls")
+    DIM tris AS DOUBLE = StatNum("triangles")
+    NumCheck(drawn, 2, "without a casting light the drawing has 2 draw_calls")
+    Check(StatNum("shadow_maps") = 0 ANDALSO StatNum("shadow_calls") = 0, "and shadow_maps and shadow_calls are 0")
+    SCENE.SET(stSun, "castshadow", TRUE)
+    Shot(stWorld, top, 32)
+    NumCheck(StatNum("shadow_maps"), 1, "shadow_maps is the pictures of depth the drawing made: 1 for one casting light")
+    NumCheck(StatNum("shadow_calls"), 1, "shadow_calls is the meshes drawn into them: 1 for one caster")
+    Check(StatNum("draw_calls") = drawn ANDALSO StatNum("triangles") = tris, "they are not part of draw_calls and triangles: both are as without the shadow")
+
+    DIM crateTwo AS INTEGER = AddCrate(stWorld, SCENE.CREATE("lambert"))
+    SCENE.SET(crateTwo, "position", [-0.5, 0.6, 0])
+    SCENE.SET(crateTwo, "castshadow", TRUE)
+    Shot(stWorld, top, 32)
+    NumCheck(StatNum("shadow_calls"), 2, "two casters and one light: shadow_calls 2")
+    drawn = StatNum("draw_calls")
+    tris = StatNum("triangles")
+    DIM other AS INTEGER = AddNode(stWorld, "spot", {"position": [0, 4, 0], "angle": 40, "decay": 0, "intensity": 0.1})
+    SCENE.SET(other, "castshadow", TRUE)
+    Shot(stWorld, top, 32)
+    Check(StatNum("shadow_maps") = 2 ANDALSO StatNum("shadow_calls") = 4, "two casters and two lights: shadow_maps 2 and shadow_calls 4")
+    Check(StatNum("draw_calls") = drawn ANDALSO StatNum("triangles") = tris, "draw_calls and triangles are as with one casting light")
+    Shot(stWorld, LowEye(), 32)
+    ' at z -0.78 the spot light of 0.1 arrives with the cosine 0.98
+    Check(IsGrey(24, 16, 51, 2) ANDALSO IsGrey(8, 16, 51, 2) ANDALSO IsGrey(16, 3, 229, 2), "both boxes shadow the ground under them for both lights, 51, and the ground before them has the full sum, 229")
+
+    ' the debug views
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM v AS INTEGER
+    DIM without AS INTEGER = 0
+    DIM viewName$ AS STRING
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        SCENE.SNAPSHOT(stWorld, top, NextShot$(), 32, 32, viewName$)
+        IF StatNum("shadow_maps") = 0 ANDALSO StatNum("shadow_calls") = 0 THEN
+            without = without + 1
+        ELSE
+            PRINT "  view "; viewName$; ": shadow_maps "; StatNum("shadow_maps")
+        ENDIF
+    NEXT v
+    NumCheck(without, 4, "the debug views draw no shadows: shadow_maps and shadow_calls are 0 for normals, uv, wireframe and overdraw")
+    SCENE.SNAPSHOT(stWorld, top, NextShot$(), 32, 32, "")
+    NumCheck(StatNum("shadow_maps"), 2, "the view of the materials after them makes the two shadow maps again")
+
+    ' SCENE.SHEET
+    SCENE.SHEET(stWorld, NextShot$(), 16)
+    NumCheck(StatNum("shadow_maps"), 2, "SCENE.SHEET makes the shadow maps once for its eight views: 2 for two casting lights")
+    NumCheck(StatNum("shadow_calls"), 4, "and draws the two casters into each once: shadow_calls 4")
+    SCENE.SET(other, "castshadow", FALSE)
+    SCENE.SHEET(stWorld, NextShot$(), 16)
+    Check(StatNum("shadow_maps") = 1 ANDALSO StatNum("shadow_calls") = 2, "SCENE.SHEET with one casting light: shadow_maps 1 and shadow_calls 2")
+    SCENE.SHEET(stWorld, NextShot$(), 16, "normals")
+    NumCheck(StatNum("shadow_maps"), 0, "SCENE.SHEET of a debug view makes no shadow map")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.0000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC FlagIs(h AS INTEGER, prop$, want AS BOOLEAN) AS INTEGER
+    IF GetFlag(h, prop$) = want THEN RETURN 1
+    PRINT "  "; prop$; " is not "; want
+    RETURN 0
+ENDFUNC
+
+' The shadow properties below top are the ones Kept gave its tree.
+FUNC KeptAll(top AS INTEGER) AS BOOLEAN
+    DIM sun AS INTEGER = FindIn(top, "sun")
+    DIM cone AS INTEGER = FindIn(top, "cone")
+    DIM body AS INTEGER = FindIn(top, "body")
+    DIM bare AS INTEGER = FindIn(top, "bare")
+    IF sun = 0 ORELSE cone = 0 ORELSE body = 0 ORELSE bare = 0 THEN RETURN FALSE
+    DIM good AS INTEGER = FlagIs(sun, "castshadow", TRUE) + NumIs(sun, "shadowsize", 256) + NumIs(sun, "shadowbias", 0.01) + NumIs(sun, "shadowsoft", 3) + NumIs(sun, "shadowbox", 4) + NumIs(sun, "shadowfar", 20)
+    good = good + FlagIs(cone, "castshadow", TRUE) + NumIs(cone, "shadowsize", 128) + NumIs(cone, "shadowbias", 0.25) + NumIs(cone, "shadowsoft", 0) + NumIs(cone, "shadowfar", 7)
+    good = good + FlagIs(body, "castshadow", TRUE) + FlagIs(body, "receiveshadow", TRUE) + FlagIs(bare, "castshadow", FALSE) + FlagIs(bare, "receiveshadow", FALSE)
+    RETURN good = 15
+ENDFUNC
+
+SUB Kept()
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM sun AS INTEGER = AddNode(top, "directional", {"name": "sun", "castshadow": TRUE, "shadowsize": 256, "shadowbias": 0.01, "shadowsoft": 3, "shadowbox": 4, "shadowfar": 20})
+    DIM cone AS INTEGER = AddNode(top, "spot", {"name": "cone", "castshadow": TRUE, "shadowsize": 128, "shadowbias": 0.25, "shadowsoft": 0, "shadowfar": 7})
+    DIM body AS INTEGER = AddNode(top, "mesh", {"name": "body", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("lambert"), "castshadow": TRUE, "receiveshadow": TRUE})
+    DIM bare AS INTEGER = AddNode(top, "mesh", {"name": "bare", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("lambert")})
+    Check(KeptAll(top), "the tree of these checks reads back the shadow properties it was made with")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(top))
+    Check(twin <> top ANDALSO KeptAll(twin), "SCENE.CLONE copies the shadow properties of a directional light, a spot light and a mesh")
+    DIM twinSun AS INTEGER = FindIn(twin, "sun")
+    SCENE.SET(twinSun, "shadowsize", 512)
+    NumCheck(GetNum(sun, "shadowsize"), 256, "writing shadowsize of the copy leaves the original as it was")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    Check(INSTR(text$, "castshadow") >= 0 ANDALSO INSTR(text$, "receiveshadow") >= 0 ANDALSO INSTR(text$, "shadowsize") >= 0 ANDALSO INSTR(text$, "shadowbias") >= 0 ANDALSO INSTR(text$, "shadowsoft") >= 0 ANDALSO INSTR(text$, "shadowbox") >= 0 ANDALSO INSTR(text$, "shadowfar") >= 0, "the file SCENE.SAVE writes names the seven shadow properties")
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> top ANDALSO KeptAll(again), "SCENE.LOAD makes the tree again with the shadow properties that were saved")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(top, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    Check(fromModel <> top ANDALSO KeptAll(fromModel), "the shadow properties are saved by SCENE.SAVE also into a glTF file: a tree loaded from a .glb has the switches of its meshes and the properties of its lights")
+ENDSUB
+
+' ---- GL.STATE around a SCENE.RENDER with shadows ----
+
+SUB StateKept()
+    DIM opened AS BOOLEAN = TRUE
+    TRY
+        GL.WINDOW(320, 240, "scene shadow test")
+    CATCH
+        opened = FALSE
+        PRINT "this machine gives no GL window: "; ERRMSG$
+    ENDTRY
+    IF opened THEN StateInWindow()
+ENDSUB
+
+SUB StateInWindow()
+    TRY
+        Stage("side", TRUE, TRUE, TRUE)
+        DIM cone AS INTEGER = AddNode(stWorld, "spot", {"position": [0.5, 4, 0], "target": [0.5, 0, 0], "angle": 30, "decay": 0, "castshadow": TRUE, "shadowsize": 256})
+        DIM top AS INTEGER = TopEye()
+        GL.VIEWPORT(3, 4, 50, 40)
+        GL.CLEAR(7, 8, 9, 10)
+        GL.ENABLE("BLEND")
+        DIM stateA AS MAP = GL.STATE()
+        DIM before$ AS STRING = JSON.STRINGIFY$(stateA)
+        SCENE.RENDER(stWorld, top)
+        DIM stateB AS MAP = GL.STATE()
+        DIM after$ AS STRING = JSON.STRINGIFY$(stateB)
+        IF after$ <> before$ THEN
+            PRINT "  before: "; before$
+            PRINT "  after:  "; after$
+        ENDIF
+        Check(after$ = before$, "GL.STATE is after a SCENE.RENDER with shadows as it was before it, the viewport and the framebuffer included")
+        Check(StatNum("shadow_maps") = 2 ANDALSO StatNum("shadow_calls") = 2, "that SCENE.RENDER made two shadow maps with one caster each")
+        GL.DISABLE("BLEND")
+        GL.DISABLE("DEPTH_TEST")
+        GL.ENABLE("CULL_FACE")
+        stateA = GL.STATE()
+        before$ = JSON.STRINGIFY$(stateA)
+        SCENE.RENDER(stWorld, top)
+        SCENE.SNAPSHOT(stWorld, top, NextShot$(), 32, 32)
+        SCENE.SHEET(stWorld, NextShot$(), 16)
+        stateB = GL.STATE()
+        Check(JSON.STRINGIFY$(stateB) = before$, "with the depth test off and cull face on, SCENE.RENDER, SCENE.SNAPSHOT and SCENE.SHEET with shadows leave GL.STATE as it was")
+    CATCH
+        Broke("The part on GL.STATE around a drawing with shadows", ERRMSG$)
+    ENDTRY
+    TRY
+        GL.CLOSE()
+    CATCH
+        PRINT "the window could not be closed: "; ERRMSG$
+    ENDTRY
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Switches()
+    CATCH
+        Broke("The part on the three switches", ERRMSG$)
+    ENDTRY
+    TRY
+        Directions()
+    CATCH
+        Broke("The part on where the shadow lies", ERRMSG$)
+    ENDTRY
+    TRY
+        Spots()
+    CATCH
+        Broke("The part on a spot light", ERRMSG$)
+    ENDTRY
+    TRY
+        TwoLights()
+    CATCH
+        Broke("The part on two casting lights", ERRMSG$)
+    ENDTRY
+    TRY
+        CastersAndReceivers()
+    CATCH
+        Broke("The part on what casts and what receives", ERRMSG$)
+    ENDTRY
+    TRY
+        Reach()
+    CATCH
+        Broke("The part on shadowbox and shadowfar", ERRMSG$)
+    ENDTRY
+    TRY
+        Edges()
+    CATCH
+        Broke("The part on shadowsoft and shadowsize", ERRMSG$)
+    ENDTRY
+    TRY
+        FiveLights()
+    CATCH
+        Broke("The part on five casting lights", ERRMSG$)
+    ENDTRY
+    TRY
+        Counters()
+    CATCH
+        Broke("The part on shadow_maps and shadow_calls", ERRMSG$)
+    ENDTRY
+    StateKept()
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "shadows need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

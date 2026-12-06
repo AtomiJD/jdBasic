@@ -155,6 +155,40 @@ static std::vector<SDL_Event> g_pending_sdl_events;
 // its next pump.
 static std::deque<std::string> g_pending_text;
 
+// ── TAPE: input held back for the frame call ─────────────────
+// While a tape mode is on, key, mouse and quit events wait here until
+// TAPE.FRAME hands them out, and the state readers answer from what was
+// handed out.
+static bool g_tape_on = false;
+static std::vector<SDL_Event> g_tape_held;
+static bool g_tape_keys[SDL_SCANCODE_COUNT];
+static float g_tape_mouse[2] = {0, 0};
+static uint32_t g_tape_buttons = 0;
+
+static bool tape_holds(const SDL_Event& ev) {
+    return ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+           ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_MOUSE_MOTION || ev.type == SDL_EVENT_QUIT;
+}
+
+void gfx_tape_switch(bool on) {
+    g_tape_on = on;
+    g_tape_held.clear();
+    for (bool& key : g_tape_keys) key = false;
+    g_tape_mouse[0] = g_tape_mouse[1] = 0;
+    g_tape_buttons = 0;
+}
+bool gfx_tape_active() { return g_tape_on; }
+std::vector<SDL_Event> gfx_tape_take() {
+    std::vector<SDL_Event> out;
+    out.swap(g_tape_held);
+    return out;
+}
+bool gfx_tape_key(int scancode) {
+    return scancode >= 0 && scancode < SDL_SCANCODE_COUNT && g_tape_keys[scancode];
+}
+bool gfx_tape_button(int button) { return button >= 1 && button <= 5 && (g_tape_buttons & (1u << button)) != 0; }
+float gfx_tape_mouse(int axis) { return g_tape_mouse[axis ? 1 : 0]; }
+
 // Mouse coordinates are converted to the renderer's logical space here, at
 // the single queue entry, so ON MOUSEDOWN/... handlers see the same
 // coordinates on a scaled, letterboxed canvas as on a desktop window.
@@ -167,12 +201,35 @@ void gfx_push_event(const SDL_Event& ev) {
          copy.type == SDL_EVENT_MOUSE_WHEEL)) {
         SDL_ConvertEventToRenderCoordinates(g_renderer, &copy);
     }
+    if (g_tape_on && tape_holds(copy)) {
+        if (g_tape_held.size() < 100000) g_tape_held.push_back(copy);
+        return;
+    }
     if (copy.type == SDL_EVENT_TEXT_INPUT) {
         g_pending_text.emplace_back(copy.text.text ? copy.text.text : "");
         copy.text.text = g_pending_text.back().c_str();
     }
     g_pending_sdl_events.push_back(copy);
 }
+// Puts an event of a tape frame into the queue of the handlers and makes it
+// part of what the state readers answer.
+void gfx_tape_hand_out(const SDL_Event& ev) {
+    if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+        const int code = (int)ev.key.scancode;
+        if (code >= 0 && code < SDL_SCANCODE_COUNT) g_tape_keys[code] = ev.type == SDL_EVENT_KEY_DOWN;
+    } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+        g_tape_mouse[0] = ev.motion.x;
+        g_tape_mouse[1] = ev.motion.y;
+    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        g_tape_mouse[0] = ev.button.x;
+        g_tape_mouse[1] = ev.button.y;
+        const uint32_t bit = 1u << (ev.button.button & 31);
+        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) g_tape_buttons |= bit;
+        else g_tape_buttons &= ~bit;
+    }
+    if (g_pending_sdl_events.size() < 100000) g_pending_sdl_events.push_back(ev);
+}
+
 bool gfx_has_pending_events() { return !g_pending_sdl_events.empty(); }
 // Set when SCREENFLIP closed the window on a quit event, so the VM runs
 // ON "QUIT" at the next instruction instead of at its periodic poll.
@@ -253,6 +310,16 @@ static TTF_Font* open_font_cached(const std::string& path, float size) {
     TTF_Font* f = TTF_OpenFont(path.c_str(), size);
     if (f) g_font_cache[key] = f;
     return f;
+}
+
+// The path of the bundled default font, whether or not the file is there.
+std::string jdb_default_font_path() {
+#ifdef __EMSCRIPTEN__
+    return "/jdbasic_default.ttf";
+#else
+    const std::string dir = exe_directory();
+    return dir.empty() ? std::string() : dir + "/jdbasic_default.ttf";
+#endif
 }
 
 // Attempt to load the bundled default font (jdbasic_default.ttf, sits
@@ -1674,6 +1741,11 @@ void register_graphics_builtins(VM& vm) {
     });
 
     vm.register_native("GFX.KEYSTATE", 1, 1, [](const std::vector<Value>& args) -> Value {
+        if (g_tape_on) {
+            if (args[0].type == ValueType::STRING)
+                return Value::make_bool(gfx_tape_key((int)SDL_GetScancodeFromName(args[0].as_string()->data.c_str())));
+            return Value::make_bool(gfx_tape_key((int)args[0].to_int()));
+        }
         const bool* state = SDL_GetKeyboardState(nullptr);
         if (!state) return Value::make_bool(false);
         SDL_Scancode sc;
@@ -1682,6 +1754,7 @@ void register_graphics_builtins(VM& vm) {
         } else {
             sc = (SDL_Scancode)args[0].to_int();
         }
+        if ((int)sc < 0 || (int)sc >= SDL_SCANCODE_COUNT) return Value::make_bool(false);
         return Value::make_bool(state[sc]);
     });
 
@@ -1691,6 +1764,7 @@ void register_graphics_builtins(VM& vm) {
     // window that matches the logical size exactly.
     vm.register_native("GFX.MOUSEX", 0, 0, [](const std::vector<Value>& args) -> Value {
         (void)args;
+        if (g_tape_on) return Value::make_i64((int64_t)gfx_tape_mouse(0));
         float x, y;
         SDL_GetMouseState(&x, &y);
         if (g_renderer) {
@@ -1703,6 +1777,7 @@ void register_graphics_builtins(VM& vm) {
 
     vm.register_native("GFX.MOUSEY", 0, 0, [](const std::vector<Value>& args) -> Value {
         (void)args;
+        if (g_tape_on) return Value::make_i64((int64_t)gfx_tape_mouse(1));
         float x, y;
         SDL_GetMouseState(&x, &y);
         if (g_renderer) {
@@ -1715,6 +1790,7 @@ void register_graphics_builtins(VM& vm) {
 
     vm.register_native("GFX.MOUSEBUTTON", 0, 1, [](const std::vector<Value>& args) -> Value {
         int btn = args.empty() ? 1 : (int)args[0].to_int();
+        if (g_tape_on) return Value::make_bool(gfx_tape_button(btn));
         float x, y;
         SDL_MouseButtonFlags state = SDL_GetMouseState(&x, &y);
         return Value::make_bool((state & SDL_BUTTON_MASK(btn)) != 0);
@@ -2924,6 +3000,7 @@ void register_graphics_builtins(VM& vm) {
 
     vm.register_native("MOUSEX", 0, 0, [](const std::vector<Value>& args) -> Value {
         (void)args;
+        if (g_tape_on) return Value::make_i64((int64_t)gfx_tape_mouse(0));
         float wx, wy;
         SDL_GetMouseState(&wx, &wy);
         if (g_renderer) {
@@ -2935,6 +3012,7 @@ void register_graphics_builtins(VM& vm) {
     });
     vm.register_native("MOUSEY", 0, 0, [](const std::vector<Value>& args) -> Value {
         (void)args;
+        if (g_tape_on) return Value::make_i64((int64_t)gfx_tape_mouse(1));
         float wx, wy;
         SDL_GetMouseState(&wx, &wy);
         if (g_renderer) {
@@ -2946,6 +3024,7 @@ void register_graphics_builtins(VM& vm) {
     });
     vm.register_native("MOUSEB", 1, 1, [](const std::vector<Value>& args) -> Value {
         int btn = (int)args[0].to_int();
+        if (g_tape_on) return Value::make_bool(gfx_tape_button(btn));
         float x, y;
         SDL_MouseButtonFlags state = SDL_GetMouseState(&x, &y);
         return Value::make_bool((state & SDL_BUTTON_MASK(btn)) != 0);

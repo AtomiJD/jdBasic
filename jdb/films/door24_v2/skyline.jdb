@@ -1,0 +1,111 @@
+' skyline.jdb - the spectrum of the song as a skyline of glowing bars in the
+' black sky behind the city of "Door 24 v2".
+'
+' BUILD(parent) makes 64 bars in one instanced mesh beyond the edge of the
+' board. FRAME(rig, bar, live) sets their heights: with live TRUE from the
+' last 1024 samples the sequencer played, each bar falling slowly from its
+' peak; with live FALSE from the beat alone, the same for the same bar, or,
+' after TAPE(path$), from a recording of the song.
+
+EXPORT MODULE SKYLINE
+IMPORT BEAT
+
+DIM N_BARS AS INTEGER = 64
+DIM FAR_Z AS DOUBLE = -150
+DIM PITCH AS DOUBLE = 4.4
+DIM TALLEST AS DOUBLE = 64
+DIM held AS ARRAY = ZEROS([64])
+DIM slot AS ARRAY = IOTA(64, 0)
+DIM place_x AS ARRAY = (IOTA(64, 0) - 31.5) * 4.4
+' The bins of the spectrum the bars read, closer together in the bass.
+DIM bin_of AS ARRAY = INT(1.5 * (300 / 1.5) ^ (IOTA(64, 0) / 63))
+DIM tape AS ARRAY = []
+DIM tape_rate AS DOUBLE = 44100
+DIM tape_lanes AS INTEGER = 1
+DIM hann AS ARRAY = 0.5 - 0.5 * COS(IOTA(1024, 0) * 2 * MATH.PI / 1023)
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "skyline"})
+    SCENE.ADD(parent, root)
+    DIM share AS ARRAY = slot / (N_BARS - 1)
+    ' Green at the left, cyan in the middle, blue at the right.
+    DIM tints AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, 10 + 30 * share, 255 - 175 * share, 70 + 185 * CLAMP(share * 2, 0, 1))))
+    DIM bars AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 1, "depth": 1}), "material": SCENE.CREATE("basic", {"color": [260, 260, 260]}), "frustumculled": FALSE})
+    SCENE.SET(bars, "instancecolors", CLAMP(tints, 0, 255))
+    SCENE.ADD(root, bars)
+    DIM rig AS MAP = {"root": root, "bars": bars}
+    FRAME(rig, 0, FALSE)
+    RETURN rig
+ENDFUNC
+
+' The level of each bar, 0 to 1, from the beat alone.
+FUNC Drawn(bar AS DOUBLE) AS ARRAY
+    DIM step_now AS DOUBLE = INT(bar * 4)
+    DIM fall AS DOUBLE = EXP((bar * 4 - step_now) * -2.2)
+    DIM shape AS ARRAY = 0.25 + 0.75 * ABS(SIN(slot * 0.9 + step_now * 2.3)) * ABS(COS(slot * 0.23 + step_now * 0.7))
+    RETURN shape * (0.2 + 0.8 * BEAT.KICK_LEVEL(bar) * fall) * (1 - 0.5 * slot / N_BARS)
+ENDFUNC
+
+' The level of each bar from 1024 samples.
+FUNC Levels(wave AS ARRAY) AS ARRAY
+    DIM spectrum AS ARRAY = TRANSPOSE(FFT(wave * hann))
+    DIM re AS ARRAY = spectrum[0]
+    DIM im AS ARRAY = spectrum[1]
+    DIM size AS ARRAY = SQR(re * re + im * im)
+    DIM loud AS ARRAY = ZEROS([N_BARS])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO N_BARS - 1
+        loud[k] = size[bin_of[k]]
+    NEXT k
+    ' Higher notes carry less, so they are lifted; then the fall from the peak.
+    DIM level AS ARRAY = CLAMP(LOG10(1 + loud * (0.6 + slot * 0.12)) * 0.55, 0, 1)
+    held = held * 0.9
+    held = held + (level - held) * (level > held)
+    RETURN held
+ENDFUNC
+
+' The level of each bar from what is being played.
+FUNC Heard() AS ARRAY
+    DIM wave AS ARRAY = SOUND.GET_WAVE()
+    IF LEN(wave) <> 1024 THEN RETURN held * 0.9
+    RETURN Levels(wave)
+ENDFUNC
+
+' Reads a recording of the song; with one, FRAME without live sound takes the
+' 1024 samples that end at its bar from it. Frames must then come in order,
+' 60 to a second, as each bar falls from the peak of the frames before.
+EXPORT FUNC TAPE(path$ AS STRING) AS BOOLEAN
+    DIM sound AS VARIANT = WAV.READ(path$)
+    IF NOT ISMAP(sound) THEN RETURN FALSE
+    tape = sound{"samples"}
+    tape_rate = sound{"rate"}
+    tape_lanes = sound{"channels"}
+    RETURN TRUE
+ENDFUNC
+
+FUNC Taped(bar AS DOUBLE) AS ARRAY
+    DIM last AS INTEGER = INT(bar * BEAT.BAR_SECONDS * tape_rate)
+    DIM frames AS INTEGER = INT(LEN(tape) / tape_lanes)
+    DIM wave AS ARRAY = ZEROS([1024])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 1023
+        DIM at AS INTEGER = last - 1023 + i
+        IF at >= 0 ANDALSO at < frames THEN wave[i] = tape[at * tape_lanes]
+    NEXT i
+    RETURN Levels(wave)
+ENDFUNC
+
+EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE, live AS BOOLEAN)
+    DIM level AS ARRAY = ZEROS([N_BARS])
+    IF live THEN
+        level = Heard()
+    ELSEIF LEN(tape) > 0 THEN
+        level = Taped(bar)
+    ELSE
+        level = Drawn(bar)
+    ENDIF
+    ' The bars stay low behind the sign over the street.
+    DIM tall AS ARRAY = 1.5 + level * TALLEST * (0.25 + 0.75 * CLAMP((ABS(place_x) - 12) / 40, 0, 1))
+    DIM nought AS ARRAY = ZEROS([N_BARS])
+    SCENE.SET(rig{"bars"}, "instances", FLATTEN(TRANSPOSE(STACK(0, place_x, tall / 2, nought + FAR_Z, nought, nought, nought, nought + PITCH * 0.78, tall, nought + 1))))
+ENDSUB
