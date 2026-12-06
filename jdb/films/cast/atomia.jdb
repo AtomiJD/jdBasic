@@ -514,10 +514,10 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     ELSEIF mood$ = "wave" THEN
         lean = 0.012 * SIN(seconds * 2)
         roll = 2 * SIN(seconds * 2)
-        arm_out[0] = 100.0
-        arm_front[0] = -15.0
-        elbow[0] = -15.0
-        elbow_out[0] = 70 + 22 * SIN(seconds * 9)
+        arm_out[0] = 148.0
+        arm_front[0] = -12.0
+        elbow[0] = -10.0
+        elbow_out[0] = 8 + 30 * SIN(seconds * 9)
         tilt = 8.0
         looks = {"joy_l": 1, "joy_r": 1, "smile": 1, "open": 0.7}
         shut = TRUE
