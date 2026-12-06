@@ -1,0 +1,2467 @@
+' city.jdb - the city of the film "Door 24", second version: a motherboard
+' seen as a snowed-in town at night, dark, lit by green, cyan and blue.
+'
+'   DIM town AS MAP = CITY.BUILD(parent)     everything below one group node
+'   CITY.FRAME(town, bar)                    the picture at a bar of the song
+'
+' The board reaches from x = -70 to 70 and from z = 30 to -115. Main Street
+' is a bus of nine lines of light along -z; left of it stands RAM Row and
+' behind it the graphics card with its three fans as carousels, right of
+' it the Capacitor Towers, Transistor Square and the CPU Cathedral, and
+' two towers at z = -62 that carry the
+' brackets of the sign. Everything of one kind is one instanced mesh: BUILD
+' collects the instances of all kinds in one pool and hands each kind to
+' its mesh at the end. Lamps (windows, bulbs) are emissive and cut into
+' bands along z, each band with a material of its own, so the front of
+' BEAT.LIT switches them on band by band.
+
+EXPORT MODULE CITY
+IMPORT BEAT
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM POOL_ROWS AS INTEGER = 110000
+DIM MAX_KINDS AS INTEGER = 64
+DIM LINE_TINT AS ARRAY = [10, 110, 130]
+DIM BAND_EDGES AS ARRAY = [40.0, 8.0, -8.0, -22.0, -36.0, -50.0, -66.0, -88.0, -120.0]
+DIM STREET_LEFT AS DOUBLE = -4.5
+DIM TRAIN_Z AS DOUBLE = -32.0
+DIM TREE_X AS DOUBLE = 5.0
+DIM TREE_Z AS DOUBLE = -38.0
+DIM CARD_X AS DOUBLE = -12.6
+DIM CARD_Z AS DOUBLE = -47.9
+DIM FAN_X AS DOUBLE = -12.2
+DIM FAN_Z AS ARRAY = [-39.7, -47.9, -56.1]
+DIM FAN_HIGH AS DOUBLE = 6.6
+DIM FAN_REACH AS DOUBLE = 4.0
+DIM CHURCH_X AS DOUBLE = 13.0
+DIM CHURCH_Z AS DOUBLE = -50.0
+DIM PULSE_REACH AS DOUBLE = 14.0
+DIM TRACE_FROM AS DOUBLE = 8.0
+DIM TRACE_TO AS DOUBLE = -90.0
+
+' A letter of the printed codes: five rows of three dots, top row first.
+DIM GLYPHS AS MAP = {"0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111", "4": "101101111001001", "5": "111100111001111", "6": "111100111101111", "7": "111001010010010", "8": "111101111101111", "9": "111101111001111", "C": "111100100100111", "R": "110101110101101", "U": "101101101101111", "L": "100100100100111", "Q": "111101101111001", "J": "001001001101111", "X": "101101010101101", "D": "110101101101110", "T": "111010010010010", "F": "111100110100100", "A": "010101111101101", "M": "101111111101101", "G": "111100101101111", "B": "110101110101110", "Y": "101101010010010", "K": "101101110101101", "P": "111101111100100", "E": "111100110100111", "N": "110101101101101", "H": "101101111101101", "S": "111100111001111", "O": "111101101101111", "I": "111010010010111", "V": "101101101101010", "-": "000000111000000"}
+
+DIM TOWER_TINTS AS ARRAY = [38, 52, 118, 34, 34, 44, 78, 44, 112, 24, 88, 96, 118, 38, 58, 36, 78, 54, 150, 96, 30]
+DIM CODE_TINTS AS ARRAY = [30, 26, 30, 120, 70, 30, 200, 40, 40, 235, 130, 30, 240, 210, 50, 50, 150, 70, 50, 80, 200, 150, 70, 190, 130, 130, 130, 245, 245, 245]
+DIM GIFT_TINTS AS ARRAY = [200, 40, 46, 40, 140, 70, 240, 200, 70, 245, 245, 240, 50, 90, 190, 180, 60, 140]
+DIM CHIP_TINTS AS ARRAY = [34, 34, 44, 44, 40, 52, 28, 36, 52, 52, 44, 44]
+DIM RING_TINTS AS ARRAY = [40, 255, 120, 0, 215, 255, 50, 120, 255]
+
+' The pool: nine numbers and a colour for every instance, and its kind.
+DIM pool AS ARRAY = []
+DIM pool_tint AS ARRAY = []
+DIM pool_kind AS ARRAY = []
+DIM pool_n AS INTEGER = 0
+DIM dye_r AS DOUBLE = 255
+DIM dye_g AS DOUBLE = 255
+DIM dye_b AS DOUBLE = 255
+DIM roll_n AS INTEGER = 0
+DIM part_no AS INTEGER = 0
+DIM print_yaw AS DOUBLE = 0
+
+' A kind: a geometry with a material. mode 0 is a tinted mesh, 1 a lamp cut
+' into bands, 2 is kept for FRAME, 3 a mesh without tints.
+DIM kind_geo AS ARRAY = ZEROS([64])
+DIM kind_mat AS ARRAY = ZEROS([64])
+DIM kind_line AS ARRAY = ZEROS([64])
+DIM kind_mode AS ARRAY = ZEROS([64])
+DIM kind_base AS ARRAY = ZEROS([64])
+DIM kind_glow AS ARRAY = ZEROS([192])
+DIM kind_count AS ARRAY = ZEROS([64])
+DIM kind_n AS INTEGER = 0
+DIM kept_rows AS MAP = {}
+DIM kept_tints AS MAP = {}
+
+DIM K_BOX AS INTEGER = 0
+DIM K_BOXO AS INTEGER = 0
+DIM K_BOXM AS INTEGER = 0
+DIM K_CYL AS INTEGER = 0
+DIM K_CYLO AS INTEGER = 0
+DIM K_CYLM AS INTEGER = 0
+DIM K_DISC AS INTEGER = 0
+DIM K_BALL AS INTEGER = 0
+DIM K_DOME AS INTEGER = 0
+DIM K_PILL AS INTEGER = 0
+DIM K_DRIFT AS INTEGER = 0
+DIM K_CONE AS INTEGER = 0
+DIM K_RING AS INTEGER = 0
+DIM K_ARC AS INTEGER = 0
+DIM K_PAD AS INTEGER = 0
+DIM K_INK AS INTEGER = 0
+DIM K_GLASS AS INTEGER = 0
+DIM K_STREAK AS INTEGER = 0
+DIM K_POOL AS INTEGER = 0
+DIM K_PIPE AS INTEGER = 0
+DIM K_MINT AS INTEGER = 0
+DIM K_BLUE AS INTEGER = 0
+DIM K_CYAN AS INTEGER = 0
+DIM K_GREEN AS INTEGER = 0
+DIM K_AZURE AS INTEGER = 0
+DIM K_SWALL AS INTEGER = 0
+DIM K_SBOX AS INTEGER = 0
+DIM K_SBALL AS INTEGER = 0
+DIM K_DIAL AS INTEGER = 0
+DIM K_ROSE AS INTEGER = 0
+DIM K_MARK AS INTEGER = 0
+
+' What FRAME moves.
+DIM town_root AS INTEGER = 0
+DIM lamp_mats AS ARRAY = ZEROS([64])
+DIM lamp_base AS ARRAY = ZEROS([64])
+DIM lamp_z AS ARRAY = ZEROS([64])
+DIM lamp_n AS INTEGER = 0
+DIM pool_mat AS INTEGER = 0
+
+DIM seg_mesh AS INTEGER = 0
+DIM seg_x AS ARRAY = []
+DIM seg_z AS ARRAY = []
+DIM seg_no AS ARRAY = []
+DIM seg_u AS ARRAY = []
+DIM seg_slot AS ARRAY = []
+DIM pulse_on AS ARRAY = []
+DIM head_mesh AS INTEGER = 0
+DIM head_mat AS INTEGER = 0
+DIM head_x AS ARRAY = []
+DIM head_no AS ARRAY = []
+DIM head_step AS ARRAY = []
+
+DIM shop_z AS ARRAY = ZEROS([20])
+DIM shop_ends AS ARRAY = ZEROS([60])
+DIM shop_n AS INTEGER = 0
+DIM shop_lit AS ARRAY = [0, 0, 0]
+DIM shop_dim AS ARRAY = [0, 0, 0]
+DIM shop_lit_mat AS ARRAY = [0, 0, 0]
+DIM shop_dim_mat AS ARRAY = [0, 0, 0]
+DIM shop_rows AS MAP = {}
+DIM shop_tints AS MAP = {}
+DIM shop_shown AS INTEGER = -1
+DIM shop_pools AS INTEGER = 0
+
+DIM train_mesh AS INTEGER = 0
+DIM train_up AS ARRAY = []
+DIM train_sx AS ARRAY = []
+DIM train_sy AS ARRAY = []
+DIM train_sz AS ARRAY = []
+DIM train_bit AS ARRAY = []
+DIM train_back AS ARRAY = []
+DIM train_load AS ARRAY = []
+DIM train_tints AS ARRAY = []
+DIM train_n AS INTEGER = 0
+DIM load_mesh AS INTEGER = 0
+DIM load_mat AS INTEGER = 0
+
+DIM tw_x AS ARRAY = ZEROS([1200])
+DIM tw_y AS ARRAY = ZEROS([1200])
+DIM tw_z AS ARRAY = ZEROS([1200])
+DIM tw_size AS ARRAY = ZEROS([1200])
+DIM tw_ring AS ARRAY = ZEROS([1200])
+DIM tw_tint AS ARRAY = ZEROS([1200])
+DIM tw_n AS INTEGER = 0
+DIM tw_phase AS ARRAY = []
+DIM tw_rate AS ARRAY = []
+DIM tw_mesh AS ARRAY = [0, 0, 0, 0]
+DIM tw_mat AS ARRAY = [0, 0, 0, 0]
+DIM tw_from AS ARRAY = [0, 0, 0, 0]
+DIM tw_len AS ARRAY = [0, 0, 0, 0]
+DIM star_node AS INTEGER = 0
+DIM star_mat AS INTEGER = 0
+
+DIM ride_tints AS ARRAY = []
+DIM ride_rows AS ARRAY = []
+DIM fan_node AS ARRAY = [0, 0, 0]
+DIM blade_mat AS ARRAY = [0, 0, 0]
+DIM ride_mat AS ARRAY = [0, 0, 0]
+DIM ride_n AS INTEGER = 0
+DIM led_mesh AS INTEGER = 0
+DIM beam_mesh AS INTEGER = 0
+DIM beam_mat AS INTEGER = 0
+DIM led_u AS ARRAY = []
+DIM led_r AS ARRAY = []
+DIM led_g AS ARRAY = []
+DIM led_b AS ARRAY = []
+
+DIM hand_mesh AS INTEGER = 0
+DIM dial_mat AS INTEGER = 0
+DIM rose_mat AS INTEGER = 0
+DIM mark_mat AS INTEGER = 0
+
+' ---------------------------------------------------------------- the pool
+
+FUNC Roll() AS DOUBLE
+    roll_n = roll_n + 1
+    DIM v AS DOUBLE = SIN(roll_n * 12.9898 + 4.1) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+FUNC Between(low AS DOUBLE, high AS DOUBLE) AS DOUBLE
+    RETURN low + (high - low) * Roll()
+ENDFUNC
+
+SUB Dye(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE)
+    dye_r = r
+    dye_g = g
+    dye_b = b
+ENDSUB
+
+' The colour number no of a table of colours, times a factor.
+SUB DyeOf(table AS ARRAY, no AS INTEGER, factor AS DOUBLE)
+    dye_r = CLAMP(table[no * 3] * factor, 0, 255)
+    dye_g = CLAMP(table[no * 3 + 1] * factor, 0, 255)
+    dye_b = CLAMP(table[no * 3 + 2] * factor, 0, 255)
+ENDSUB
+
+SUB Snow()
+    dye_r = 250
+    dye_g = 252
+    dye_b = 255
+ENDSUB
+
+FUNC Kind(geo AS INTEGER, mat AS INTEGER, mode AS INTEGER, outline AS DOUBLE) AS INTEGER
+    kind_geo[kind_n] = geo
+    kind_mat[kind_n] = mat
+    kind_mode[kind_n] = mode
+    kind_line[kind_n] = outline
+    kind_n = kind_n + 1
+    RETURN kind_n - 1
+ENDFUNC
+
+FUNC Lamp(geo AS INTEGER, glow AS ARRAY, base AS DOUBLE) AS INTEGER
+    DIM k AS INTEGER = Kind(geo, 0, 1, 0.0)
+    kind_glow[k * 3] = glow[0]
+    kind_glow[k * 3 + 1] = glow[1]
+    kind_glow[k * 3 + 2] = glow[2]
+    kind_base[k] = base
+    RETURN k
+ENDFUNC
+
+' The colours of the dark town: what was given as a colour of any hue
+' becomes near black, dark teal or deep blue, a white becomes the blue-grey
+' of snow at night. c is the place of the colour in pool_tint.
+SUB Tone(c AS INTEGER)
+    DIM r AS DOUBLE = pool_tint[c]
+    DIM g AS DOUBLE = pool_tint[c + 1]
+    DIM b AS DOUBLE = pool_tint[c + 2]
+    DIM high AS DOUBLE = MAX([r, g, b])
+    DIM low AS DOUBLE = MIN([r, g, b])
+    IF high < 1 THEN RETURN
+    DIM light AS DOUBLE = high / 255
+    DIM mix AS ARRAY = [8, 74, 80]
+    IF (high - low) / high < 0.3 THEN
+        mix = [64, 86, 116]
+        IF light > 0.8 THEN mix = [84, 108, 146]
+    ELSEIF b >= r ANDALSO b >= g THEN
+        mix = [16, 40, 124]
+    ELSEIF g >= r THEN
+        mix = [6, 84, 56]
+    ELSEIF b > g THEN
+        mix = [12, 48, 100]
+    ENDIF
+    DIM share AS DOUBLE = 0.25 + 0.6 * light
+    pool_tint[c] = mix[0] * share
+    pool_tint[c + 1] = mix[1] * share
+    pool_tint[c + 2] = mix[2] * share
+ENDSUB
+
+SUB Put(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    DIM at AS INTEGER = pool_n * 9
+    pool[at] = x
+    pool[at + 1] = y
+    pool[at + 2] = z
+    pool[at + 3] = rx
+    pool[at + 4] = ry
+    pool[at + 5] = rz
+    pool[at + 6] = sx
+    pool[at + 7] = sy
+    pool[at + 8] = sz
+    DIM c AS INTEGER = pool_n * 3
+    pool_tint[c] = dye_r
+    pool_tint[c + 1] = dye_g
+    pool_tint[c + 2] = dye_b
+    IF kind <> K_SWALL ANDALSO kind <> K_SBOX ANDALSO kind <> K_SBALL ANDALSO kind <> K_POOL THEN Tone(c)
+    pool_kind[pool_n] = kind
+    kind_count[kind] = kind_count[kind] + 1
+    pool_n = pool_n + 1
+ENDSUB
+
+' A box that stands on y0.
+SUB Block(kind AS INTEGER, x AS DOUBLE, y0 AS DOUBLE, z AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    Put(kind, x, y0 + sy / 2, z, 0.0, 0.0, 0.0, sx, sy, sz)
+ENDSUB
+
+' A box that stands on y0 at the place lx, lz of a frame that is turned by
+' deg around the point cx, cz, turned with it.
+SUB BlockR(kind AS INTEGER, cx AS DOUBLE, cz AS DOUBLE, deg AS DOUBLE, lx AS DOUBLE, y0 AS DOUBLE, lz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    DIM a AS DOUBLE = RADIANS(deg)
+    Put(kind, cx + lx * COS(a) + lz * SIN(a), y0 + sy / 2, cz - lx * SIN(a) + lz * COS(a), 0.0, deg, 0.0, sx, sy, sz)
+ENDSUB
+
+' A cylinder that stands on y0.
+SUB Pillar(kind AS INTEGER, x AS DOUBLE, y0 AS DOUBLE, z AS DOUBLE, r AS DOUBLE, h AS DOUBLE)
+    Put(kind, x, y0 + h / 2, z, 0.0, 0.0, 0.0, r, h, r)
+ENDSUB
+
+' A cylinder that lies along x (axis 0) or along z (axis 2).
+SUB Rod(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, r AS DOUBLE, length AS DOUBLE, axis AS INTEGER)
+    IF axis = 0 THEN
+        Put(kind, x, y, z, 0.0, 0.0, 90.0, r, length, r)
+    ELSE
+        Put(kind, x, y, z, 90.0, 0.0, 0.0, r, length, r)
+    ENDIF
+ENDSUB
+
+' Snow on a flat top: a cover with a heap on it.
+SUB SnowTop(x AS DOUBLE, top AS DOUBLE, z AS DOUBLE, sx AS DOUBLE, sz AS DOUBLE)
+    Snow()
+    Block(K_BOX, x, top - 0.01, z, sx + 0.1, 0.1, sz + 0.1)
+    DIM small AS DOUBLE = MIN([sx, sz])
+    Put(K_PILL, x + (Roll() - 0.5) * sx * 0.3, top + 0.08, z + (Roll() - 0.5) * sz * 0.3, 0.0, Roll() * 90, 0.0, sx * 0.4, small * (0.4 + 0.5 * Roll()), sz * 0.4)
+ENDSUB
+
+' A lit pane on a wall: the wall faces the direction deg (0 is +x, 90 is
+' -z, 180 is -x, 270 is +z).
+SUB Pane(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, w AS DOUBLE, h AS DOUBLE, deg AS DOUBLE)
+    Put(kind, x, y, z, 0.0, deg + 90, 0.0, w, h, 1.0)
+ENDSUB
+
+FUNC PaneKind() AS INTEGER
+    IF Roll() < 0.78 THEN RETURN K_MINT
+    RETURN K_BLUE
+ENDFUNC
+
+' A printed code in dots. face 0 lies on the board and reads along +x,
+' 1 stands on a wall that faces +x, 2 on one that faces -x, 3 on one that
+' faces +z, 4 on one that faces -z, 5 on a wall turned by print_yaw.
+SUB Print3(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, px AS DOUBLE, face AS INTEGER)
+    DIM n AS INTEGER = LEN(text$)
+    DIM ux AS DOUBLE = 1.0
+    DIM uz AS DOUBLE = 0.0
+    DIM vy AS DOUBLE = 1.0
+    DIM vz AS DOUBLE = 0.0
+    DIM rx AS DOUBLE = 0.0
+    DIM ry AS DOUBLE = 0.0
+    IF face = 0 THEN
+        vy = 0.0
+        vz = -1.0
+        rx = -90.0
+    ELSEIF face = 1 THEN
+        ux = 0.0
+        uz = -1.0
+        ry = 90.0
+    ELSEIF face = 2 THEN
+        ux = 0.0
+        uz = 1.0
+        ry = -90.0
+    ELSEIF face = 5 THEN
+        ry = print_yaw
+        ux = COS(RADIANS(ry))
+        uz = -SIN(RADIANS(ry))
+    ELSEIF face = 4 THEN
+        ux = -1.0
+        ry = 180.0
+    ENDIF
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM ch$ AS STRING = MID$(text$, i, 1)
+        IF MAP.EXISTS(GLYPHS, ch$) THEN
+            DIM dots$ AS STRING = GLYPHS{ch$}
+            FOR r = 0 TO 4
+                FOR c = 0 TO 2
+                    IF MID$(dots$, r * 3 + c, 1) = "1" THEN
+                        DIM u AS DOUBLE = ((i * 4 + c + 0.5) - (n * 4 - 1) / 2) * px
+                        DIM v AS DOUBLE = (2 - r) * px
+                        Put(K_INK, x + ux * u, y + vy * v, z + uz * u + vz * v, rx, ry, 0.0, px, px, 1.0)
+                    ENDIF
+                NEXT c
+            NEXT r
+        ENDIF
+    NEXT i
+ENDSUB
+
+' The next made-up code of a part: a letter and a number.
+FUNC PartCode$(letter$ AS STRING) AS STRING
+    part_no = part_no + 1
+    RETURN letter$ + STR$(1 + (part_no * 7) MOD 97)
+ENDFUNC
+
+' A light of a tree that FRAME lets twinkle: tint 0 cyan, 1 green, 2 pale,
+' 3 blue; ring is the ring of the great tree it belongs to, or -1.
+SUB Twinkle(tint AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, size AS DOUBLE, ring AS INTEGER)
+    tw_x[tw_n] = x
+    tw_y[tw_n] = y
+    tw_z[tw_n] = z
+    tw_size[tw_n] = size
+    tw_ring[tw_n] = ring
+    tw_tint[tw_n] = tint
+    tw_n = tw_n + 1
+ENDSUB
+
+' ---------------------------------------------------------------- parts
+
+' An electrolytic capacitor as a round tower: sleeve, printed stripe, snow
+' cap, a ledge, rows of windows and a door that faces deg.
+SUB Tower(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, h AS DOUBLE, hue AS INTEGER, deg AS DOUBLE, near AS BOOLEAN)
+    DIM body AS INTEGER = K_CYL
+    IF near THEN body = K_CYLO
+    DyeOf(TOWER_TINTS, hue, 0.85)
+    Pillar(body, x, 0.0, z, r, h)
+    DyeOf(TOWER_TINTS, hue, 0.55)
+    IF near THEN Pillar(K_CYL, x, 0.0, z, r + 0.035, 0.22)
+    Dye(196, 200, 214)
+    IF near THEN Pillar(K_CYL, x, h, z, r * 0.94, 0.05)
+    Snow()
+    Put(K_DOME, x, h + 0.03, z, 0.0, Roll() * 360, 0.0, r * 1.05, r * (0.7 + 0.5 * Roll()), r * 1.05)
+    DIM stripe AS DOUBLE = deg + 58
+    Dye(214, 220, 236)
+    Put(K_ARC, x, 0.3, z, 0.0, stripe - 20, 0.0, r, h - 0.45, r)
+    DIM a AS DOUBLE = RADIANS(stripe)
+    DIM k AS INTEGER = 0
+    Dye(40, 40, 60)
+    FOR k = 0 TO INT(h / 1.6)
+        Put(K_BOX, x + COS(a) * (r + 0.006), 0.9 + k * 1.5, z - SIN(a) * (r + 0.006), 0.0, stripe + 90, 0.0, r * 0.32, 0.07, 0.03)
+    NEXT k
+    DIM ledge AS DOUBLE = h * 0.62
+    DyeOf(TOWER_TINTS, hue, 1.5)
+    Pillar(K_CYL, x, ledge, z, r + 0.09, 0.07)
+    Snow()
+    Pillar(K_CYL, x, ledge + 0.07, z, r + 0.11, 0.04)
+    DIM around AS INTEGER = INT(r * 5) + 3
+    DIM level AS DOUBLE = 1.5
+    DIM j AS INTEGER = 0
+    DO WHILE level < h - 0.5
+        IF ABS(level - ledge) > 0.45 THEN
+            FOR j = 0 TO around - 1
+                DIM aim AS DOUBLE = deg + (j + 0.5 * (INT(level) MOD 2)) * 360 / around
+                DIM apart AS DOUBLE = ABS(aim - stripe - 360 * INT((aim - stripe + 180) / 360))
+                IF apart > 34 ANDALSO Roll() < 0.7 THEN
+                    a = RADIANS(aim)
+                    Pane(PaneKind(), x + COS(a) * (r + 0.012), level, z - SIN(a) * (r + 0.012), 0.25, 0.38, aim)
+                    IF near THEN
+                        Snow()
+                        Put(K_BOX, x + COS(a) * (r + 0.04), level - 0.22, z - SIN(a) * (r + 0.04), 0.0, aim + 90, 0.0, 0.31, 0.045, 0.09)
+                    ENDIF
+                ENDIF
+            NEXT j
+        ENDIF
+        level = level + 1.12
+    LOOP
+    a = RADIANS(deg)
+    Dye(60, 44, 40)
+    Put(K_BOX, x + COS(a) * (r - 0.02), 0.56, z - SIN(a) * (r - 0.02), 0.0, deg + 90, 0.0, 0.68, 1.12, 0.1)
+    Pane(K_MINT, x + COS(a) * (r + 0.036), 0.52, z - SIN(a) * (r + 0.036), 0.48, 0.92, deg)
+    IF near THEN
+        DyeOf(CODE_TINTS, 2 + hue MOD 5, 1.0)
+        Put(K_BOX, x + COS(a) * (r + 0.16), 1.2, z - SIN(a) * (r + 0.16), 0.0, deg + 90, 0.0, 0.86, 0.05, 0.4)
+        Snow()
+        Put(K_PILL, x + COS(a) * (r + 0.16), 1.22, z - SIN(a) * (r + 0.16), 0.0, deg + 90, 0.0, 0.4, 0.22, 0.18)
+        Dye(40, 200, 190)
+        Put(K_POOL, x + COS(a) * (r + 0.9), 0.05, z - SIN(a) * (r + 0.9), 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    ENDIF
+ENDSUB
+
+' A resistor as a bench along z: body with colour bands on two bent legs.
+SUB Bench(x AS DOUBLE, z AS DOUBLE)
+    Dye(208, 184, 146)
+    Rod(K_CYL, x, 0.42, z, 0.16, 1.1, 2)
+    Put(K_BALL, x, 0.42, z - 0.5, 0.0, 0.0, 0.0, 0.19, 0.19, 0.16)
+    Put(K_BALL, x, 0.42, z + 0.5, 0.0, 0.0, 0.0, 0.19, 0.19, 0.16)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        DyeOf(CODE_TINTS, INT(Roll() * 9), 1.0)
+        Rod(K_CYL, x, 0.42, z - 0.3 + k * 0.17 + IIF(k = 3, 0.1, 0.0), 0.168, 0.07, 2)
+    NEXT k
+    Dye(200, 204, 216)
+    Rod(K_CYLM, x, 0.42, z - 0.72, 0.028, 0.22, 2)
+    Rod(K_CYLM, x, 0.42, z + 0.72, 0.028, 0.22, 2)
+    Pillar(K_CYLM, x, 0.0, z - 0.82, 0.028, 0.44)
+    Pillar(K_CYLM, x, 0.0, z + 0.82, 0.028, 0.44)
+    Put(K_PAD, x, 0.0, z - 0.82, 0.0, 0.0, 0.0, 0.12, 0.12, 0.12)
+    Put(K_PAD, x, 0.0, z + 0.82, 0.0, 0.0, 0.0, 0.12, 0.12, 0.12)
+    Snow()
+    Put(K_PILL, x, 0.55, z, 0.0, 0.0, 0.0, 0.13, 0.22, 0.48)
+ENDSUB
+
+' A ceramic capacitor as a kiosk: silver ends, a lit counter and an awning
+' in resistor colours on the side that faces the street (side 1 faces +x).
+SUB Kiosk(x AS DOUBLE, z AS DOUBLE, side AS DOUBLE)
+    Dye(204, 164, 112)
+    Block(K_BOXO, x, 0.0, z, 0.9, 1.55, 1.3)
+    Dye(206, 210, 222)
+    Block(K_BOXM, x, 0.0, z - 0.7, 0.96, 1.6, 0.14)
+    Block(K_BOXM, x, 0.0, z + 0.7, 0.96, 1.6, 0.14)
+    DIM front AS DOUBLE = x + side * 0.45
+    Dye(52, 36, 44)
+    Block(K_BOX, front, 0.72, z, 0.04, 0.62, 0.98)
+    Pane(K_MINT, front + side * 0.025, 1.03, z, 0.9, 0.54, 90 - side * 90)
+    Dye(126, 84, 52)
+    Block(K_BOX, front + side * 0.13, 0.66, z, 0.3, 0.06, 1.12)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        DyeOf(CODE_TINTS, 1 + INT(Roll() * 7), 1.0)
+        IF k MOD 2 = 1 THEN Dye(245, 240, 232)
+        Put(K_BOX, front + side * 0.3, 1.5, z + (k - 2) * 0.24, 0.0, 0.0, side * -20, 0.66, 0.035, 0.24)
+    NEXT k
+    Snow()
+    Put(K_BOX, front + side * 0.27, 1.55, z, 0.0, 0.0, side * -20, 0.54, 0.05, 1.12)
+    SnowTop(x, 1.6, z, 0.9, 1.3)
+    Dye(40, 200, 190)
+    Put(K_POOL, front + side * 0.8, 0.05, z, 0.0, 0.0, 0.0, 0.9, 1.0, 0.8)
+    Dye(245, 245, 250)
+    Print3(PartCode$("C"), front + side * 0.012, 1.42, z, 0.03, IIF(side > 0, 1, 2))
+ENDSUB
+
+' Windows in rows on the four walls of a box.
+SUB WallPanes(x AS DOUBLE, z AS DOUBLE, w AS DOUBLE, d AS DOUBLE, y0 AS DOUBLE, h AS DOUBLE, share AS DOUBLE)
+    DIM rows AS INTEGER = INT((h - 0.25) / 0.8)
+    DIM cols_w AS INTEGER = MAX([1, INT(w / 0.7)])
+    DIM cols_d AS INTEGER = MAX([1, INT(d / 0.7)])
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR r = 0 TO rows - 1
+        DIM y AS DOUBLE = y0 + 0.55 + r * 0.8
+        FOR c = 0 TO cols_w - 1
+            DIM px AS DOUBLE = x - w / 2 + (c + 0.5) * w / cols_w
+            IF Roll() < share THEN Pane(PaneKind(), px, y, z + d / 2 + 0.012, 0.32, 0.42, 270.0)
+            IF Roll() < share THEN Pane(PaneKind(), px, y, z - d / 2 - 0.012, 0.32, 0.42, 90.0)
+        NEXT c
+        FOR c = 0 TO cols_d - 1
+            DIM pz AS DOUBLE = z - d / 2 + (c + 0.5) * d / cols_d
+            IF Roll() < share THEN Pane(PaneKind(), x + w / 2 + 0.012, y, pz, 0.32, 0.42, 0.0)
+            IF Roll() < share THEN Pane(PaneKind(), x - w / 2 - 0.012, y, pz, 0.32, 0.42, 180.0)
+        NEXT c
+    NEXT r
+ENDSUB
+
+' A chip as a house: a dark body on its leads, a snow roof, lit windows.
+' detail 1 gives every lead its own box and prints a code on the wall.
+SUB House(x AS DOUBLE, z AS DOUBLE, w AS DOUBLE, d AS DOUBLE, h AS DOUBLE, detail AS INTEGER)
+    DyeOf(CHIP_TINTS, INT(Roll() * 4), 1.0)
+    Block(K_BOX, x, 0.12, z, w, h, d)
+    Dye(196, 200, 214)
+    IF detail > 0 THEN
+        DIM n AS INTEGER = MAX([2, INT(w / 0.42)])
+        DIM i AS INTEGER = 0
+        FOR i = 0 TO n - 1
+            DIM lx AS DOUBLE = x - w / 2 + (i + 0.5) * w / n
+            Block(K_BOXM, lx, 0.0, z + d / 2 + 0.07, 0.15, 0.3, 0.16)
+            Block(K_BOXM, lx, 0.0, z - d / 2 - 0.07, 0.15, 0.3, 0.16)
+        NEXT i
+        Dye(236, 236, 244)
+        Print3(PartCode$("U"), x, h - 0.12, z + d / 2 + 0.014, 0.05, 3)
+    ELSE
+        Block(K_BOXM, x, 0.0, z + d / 2 + 0.06, w * 0.9, 0.22, 0.12)
+        Block(K_BOXM, x, 0.0, z - d / 2 - 0.06, w * 0.9, 0.22, 0.12)
+    ENDIF
+    SnowTop(x, h + 0.12, z, w, d)
+    WallPanes(x, z, w, d, 0.12, h, 0.6)
+    IF Roll() < 0.4 THEN
+        Dye(60, 56, 70)
+        Pillar(K_CYL, x + w * 0.25, h + 0.12, z - d * 0.2, 0.12, 0.45)
+        Snow()
+        Put(K_DOME, x + w * 0.25, h + 0.57, z - d * 0.2, 0.0, 0.0, 0.0, 0.15, 0.15, 0.15)
+    ENDIF
+    IF Roll() < 0.5 THEN Put(IIF(Roll() < 0.5, K_CYAN, K_GREEN), x - w * 0.3, h + 0.3, z + d * 0.3, 0.0, 0.0, 0.0, 0.09, 0.09, 0.09)
+ENDSUB
+
+' A chip house at the street with a worked front: framed windows with
+' sills, a door, leads, a code. side 1 faces +x.
+SUB StreetHouse(x AS DOUBLE, z AS DOUBLE, w AS DOUBLE, d AS DOUBLE, h AS DOUBLE, side AS DOUBLE)
+    DyeOf(CHIP_TINTS, INT(Roll() * 4), 1.0)
+    Block(K_BOXO, x, 0.12, z, w, h, d)
+    DIM front AS DOUBLE = x + side * w / 2
+    DIM deg AS DOUBLE = 90 - side * 90
+    DIM cols AS INTEGER = MAX([1, INT(d / 0.8)])
+    DIM rows AS INTEGER = MAX([1, INT((h - 0.3) / 0.95)])
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM door AS INTEGER = INT(Roll() * cols)
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            DIM pz AS DOUBLE = z - d / 2 + (c + 0.5) * d / cols
+            DIM y AS DOUBLE = 0.72 + r * 0.95
+            IF r = 0 ANDALSO c = door THEN
+                Dye(92, 60, 48)
+                Block(K_BOX, front + side * 0.012, 0.12, pz, 0.03, 0.98, 0.56)
+                Pane(K_MINT, front + side * 0.03, 0.56, pz, 0.42, 0.8, deg)
+                Dye(40, 200, 190)
+                Put(K_POOL, front + side * 0.75, 0.05, pz, 0.0, 0.0, 0.0, 0.8, 1.0, 0.7)
+            ELSE
+                Dye(84, 76, 104)
+                Block(K_BOX, front + side * 0.012, y - 0.31, pz, 0.03, 0.62, 0.5)
+                IF Roll() < 0.78 THEN
+                    Pane(PaneKind(), front + side * 0.03, y, pz, 0.4, 0.52, deg)
+                ELSE
+                    Dye(24, 28, 58)
+                    Block(K_BOX, front + side * 0.022, y - 0.26, pz, 0.02, 0.52, 0.4)
+                ENDIF
+                Snow()
+                Block(K_BOX, front + side * 0.06, y - 0.34, pz, 0.12, 0.045, 0.54)
+            ENDIF
+        NEXT c
+    NEXT r
+    Dye(196, 200, 214)
+    DIM n AS INTEGER = MAX([2, INT(d / 0.4)])
+    FOR c = 0 TO n - 1
+        Block(K_BOXM, front + side * 0.08, 0.0, z - d / 2 + (c + 0.5) * d / n, 0.18, 0.26, 0.14)
+        Put(K_PAD, front + side * 0.2, 0.0, z - d / 2 + (c + 0.5) * d / n, 0.0, 0.0, 0.0, 0.1, 0.1, 0.1)
+    NEXT c
+    Dye(236, 236, 244)
+    Print3(PartCode$("U"), front + side * 0.014, h - 0.08, z, 0.05, IIF(side > 0, 1, 2))
+    SnowTop(x, h + 0.12, z, w, d)
+    WallPanes(x - side * 0.05, z, w - 0.1, d, 0.12, h, 0.5)
+    Dye(60, 56, 70)
+    Pillar(K_CYL, x - side * w * 0.2, h + 0.12, z + d * 0.2, 0.13, 0.5)
+    Snow()
+    Put(K_DOME, x - side * w * 0.2, h + 0.62, z + d * 0.2, 0.0, 0.0, 0.0, 0.16, 0.16, 0.16)
+ENDSUB
+
+' A Christmas tree made of a transistor: three legs, the body, a stack of
+' cooling fins that get smaller, a light under every corner.
+SUB TransistorTree(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, lively AS BOOLEAN)
+    DIM k AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    Dye(200, 204, 216)
+    FOR k = -1 TO 1
+        Pillar(K_CYLM, x + k * 0.17 * size, 0.0, z, 0.032 * size, 0.6 * size)
+        Put(K_PAD, x + k * 0.17 * size, 0.0, z, 0.0, 0.0, 0.0, 0.09 * size, 0.09 * size, 0.09 * size)
+    NEXT k
+    Dye(36, 34, 46)
+    Pillar(K_CYLO, x, 0.58 * size, z - 0.04 * size, 0.3 * size, 0.56 * size)
+    Block(K_BOX, x, 0.58 * size, z + 0.1 * size, 0.56 * size, 0.56 * size, 0.3 * size)
+    Dye(232, 232, 240)
+    Print3(PartCode$("Q"), x, 0.9 * size, z + 0.254 * size, 0.034 * size, 3)
+    Dye(70, 72, 84)
+    Pillar(K_CYLM, x, 1.1 * size, z, 0.05 * size, 1.75 * size)
+    FOR k = 0 TO 5
+        DIM w AS DOUBLE = (1.2 - k * 0.18) * size
+        DIM y AS DOUBLE = (1.2 + k * 0.28) * size
+        DIM deg AS DOUBLE = k * 15.0
+        Dye(26, 104, 62)
+        BlockR(K_BOX, x, z, deg, 0.0, y, 0.0, w, 0.05 * size, w)
+        Snow()
+        BlockR(K_BOX, x, z, deg, 0.02, y + 0.05 * size, -0.02, w * 0.8, 0.045 * size, w * 0.8)
+        DIM a AS DOUBLE = RADIANS(deg)
+        FOR c = 0 TO 3
+            DIM lx AS DOUBLE = IIF(c MOD 2 = 0, 1, -1) * w / 2
+            DIM lz AS DOUBLE = IIF(c < 2, 1, -1) * w / 2
+            DIM wx AS DOUBLE = x + lx * COS(a) + lz * SIN(a)
+            DIM wz AS DOUBLE = z - lx * SIN(a) + lz * COS(a)
+            IF lively THEN
+                Twinkle((k + c) MOD 4, wx, y - 0.05 * size, wz, 0.05 * size, -1)
+            ELSE
+                Put(IIF((k + c) MOD 2 = 0, K_CYAN, K_AZURE), wx, y - 0.05 * size, wz, 0.0, 0.0, 0.0, 0.06 * size, 0.06 * size, 0.06 * size)
+            ENDIF
+        NEXT c
+    NEXT k
+    IF lively THEN
+        Twinkle(2, x, 2.92 * size, z, 0.09 * size, -1)
+    ELSE
+        Put(K_AZURE, x, 2.92 * size, z, 0.0, 0.0, 0.0, 0.1 * size, 0.1 * size, 0.1 * size)
+    ENDIF
+    Snow()
+    Put(K_PILL, x + 0.3, 0.0, z + 0.2, 0.0, 30.0, 0.0, 0.7 * size, 0.5, 0.5 * size)
+ENDSUB
+
+' ---------------------------------------------------------------- RAM Row
+
+SUB Parcel(x AS DOUBLE, y0 AS DOUBLE, z AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    DIM paper AS INTEGER = INT(Roll() * 6)
+    DyeOf(GIFT_TINTS, paper, 1.0)
+    Block(K_SBOX, x, y0, z, sx, sy, sz)
+    DyeOf(GIFT_TINTS, (paper + 2 + INT(Roll() * 2)) MOD 6, 1.0)
+    Block(K_SBOX, x, y0, z, sx + 0.006, sy + 0.004, sz * 0.16)
+    Block(K_SBOX, x, y0, z, sx * 0.16, sy + 0.004, sz + 0.006)
+    Put(K_SBALL, x - sx * 0.12, y0 + sy + 0.012, z, 0.0, 0.0, 30.0, sx * 0.16, sx * 0.09, sx * 0.09)
+    Put(K_SBALL, x + sx * 0.12, y0 + sy + 0.012, z, 0.0, 0.0, -30.0, sx * 0.16, sx * 0.09, sx * 0.09)
+ENDSUB
+
+' A glass bauble on a thread from the ceiling of a shop.
+SUB Bauble(x AS DOUBLE, low AS DOUBLE, z AS DOUBLE, r AS DOUBLE)
+    Dye(210, 210, 216)
+    Block(K_SBOX, x, low + r * 2, z, 0.004, 1.85 - low - r * 2, 0.004)
+    Dye(236, 190, 70)
+    Block(K_SBOX, x, low + r * 1.9, z, r * 0.4, r * 0.35, r * 0.4)
+    DyeOf(GIFT_TINTS, INT(Roll() * 6), 1.0)
+    Put(K_SBALL, x, low + r, z, 0.0, 0.0, 0.0, r, r, r)
+ENDSUB
+
+' Gingerbread in the shape of a chip, standing on a small foot, its face
+' toward +x: icing leads on both sides and an icing dot.
+SUB Gingerbread(x AS DOUBLE, y0 AS DOUBLE, z AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    Dye(110, 74, 46)
+    Block(K_SBOX, x, y0, z, 0.1, 0.03, w * 0.8)
+    Dye(168, 100, 48)
+    Block(K_SBOX, x, y0 + 0.03, z, 0.035, h, w)
+    Dye(250, 246, 236)
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = INT(h / 0.05)
+    FOR k = 0 TO n - 1
+        Block(K_SBOX, x + 0.018, y0 + 0.045 + k * h / n, z - w / 2 + 0.012, 0.006, 0.018, 0.03)
+        Block(K_SBOX, x + 0.018, y0 + 0.045 + k * h / n, z + w / 2 - 0.012, 0.006, 0.018, 0.03)
+    NEXT k
+    Block(K_SBOX, x + 0.018, y0 + 0.03 + h * 0.45, z, 0.006, 0.012, w * 0.5)
+    Block(K_SBOX, x + 0.018, y0 + 0.03 + h * 0.6, z, 0.006, 0.012, w * 0.5)
+    Put(K_SBALL, x + 0.018, y0 + 0.03 + h * 0.84, z + w * 0.3, 0.0, 0.0, 0.0, 0.006, 0.014, 0.014)
+ENDSUB
+
+' What stands in a shop behind its window at z = wz.
+SUB Goods(wz AS DOUBLE, sort_of AS INTEGER)
+    DIM k AS INTEGER = 0
+    IF sort_of = 0 THEN
+        Parcel(-4.76, 0.55, wz - 0.26, 0.22, 0.2, 0.22)
+        Parcel(-4.76, 0.75, wz - 0.26, 0.14, 0.13, 0.14)
+        Parcel(-4.8, 0.55, wz + 0.04, 0.28, 0.14, 0.2)
+        Parcel(-4.73, 0.55, wz + 0.3, 0.16, 0.3, 0.16)
+        Parcel(-5.2, 0.55, wz - 0.2, 0.3, 0.36, 0.3)
+        Parcel(-5.26, 0.55, wz + 0.22, 0.26, 0.52, 0.26)
+        Parcel(-5.2, 0.91, wz - 0.2, 0.2, 0.2, 0.2)
+        Bauble(-4.7, 1.45, wz + 0.1, 0.07)
+    ELSEIF sort_of = 1 THEN
+        FOR k = 0 TO 6
+            Bauble(Between(-4.85, -4.64), Between(1.0, 1.5), wz - 0.36 + k * 0.12, Between(0.055, 0.095))
+        NEXT k
+        FOR k = 0 TO 2
+            Dye(110, 74, 46)
+            Block(K_SBOX, -4.78, 0.55, wz - 0.26 + k * 0.26, 0.1, 0.1 + k * 0.06, 0.1)
+            DyeOf(GIFT_TINTS, INT(Roll() * 6), 1.0)
+            Put(K_SBALL, -4.78, 0.74 + k * 0.06, wz - 0.26 + k * 0.26, 0.0, 0.0, 0.0, 0.085, 0.085, 0.085)
+        NEXT k
+        Parcel(-5.25, 0.55, wz, 0.3, 0.4, 0.5)
+    ELSEIF sort_of = 2 THEN
+        Gingerbread(-4.74, 0.55, wz - 0.26, 0.26, 0.2)
+        Gingerbread(-4.8, 0.55, wz + 0.06, 0.22, 0.3)
+        Gingerbread(-4.72, 0.55, wz + 0.31, 0.18, 0.16)
+        Dye(118, 78, 48)
+        Block(K_SBOX, -5.3, 0.55, wz, 0.4, 0.3, 0.9)
+        Gingerbread(-5.3, 0.85, wz - 0.1, 0.56, 0.44)
+        Bauble(-4.68, 1.5, wz - 0.2, 0.06)
+        Bauble(-4.72, 1.42, wz + 0.24, 0.07)
+    ELSE
+        Dye(110, 74, 46)
+        Block(K_SBOX, -4.8, 0.55, wz, 0.2, 0.08, 0.2)
+        Dye(60, 58, 70)
+        Block(K_SBOX, -4.8, 0.63, wz, 0.03, 0.42, 0.03)
+        FOR k = 0 TO 4
+            Dye(30, 120, 70)
+            Block(K_SBOX, -4.8, 0.74 + k * 0.07, wz, 0.3 - k * 0.055, 0.02, 0.3 - k * 0.055)
+        NEXT k
+        Dye(250, 210, 80)
+        Put(K_SBALL, -4.8, 1.08, wz, 0.0, 0.0, 0.0, 0.025, 0.025, 0.025)
+        Parcel(-4.74, 0.55, wz - 0.3, 0.16, 0.14, 0.16)
+        Parcel(-4.74, 0.55, wz + 0.3, 0.14, 0.2, 0.14)
+        Parcel(-5.25, 0.55, wz - 0.2, 0.3, 0.3, 0.3)
+        Gingerbread(-5.2, 0.55, wz + 0.25, 0.3, 0.36)
+        Bauble(-4.66, 1.36, wz - 0.16, 0.08)
+        Bauble(-4.7, 1.5, wz + 0.18, 0.06)
+    ENDIF
+ENDSUB
+
+' The shop of the toy train: its track is a loop on posts around the
+' place a camera inside the window sits at; parcels and gingerbread stand
+' at the sides, baubles hang above.
+SUB TrainShop(wz AS DOUBLE)
+    DIM k AS INTEGER = 0
+    Dye(96, 64, 44)
+    Block(K_SBOX, -4.62, 0.9, wz, 0.1, 0.012, 0.62)
+    Block(K_SBOX, -5.18, 0.9, wz, 0.1, 0.012, 0.62)
+    FOR k = 0 TO 7
+        DIM a AS DOUBLE = (k + 0.5) * MATH.PI / 8
+        Put(K_SBOX, -4.9 + 0.28 * COS(a), 0.906, wz + 0.3 + 0.28 * SIN(a), 0.0, -DEGREES(a), 0.0, 0.1, 0.012, 0.13)
+        Put(K_SBOX, -4.9 - 0.28 * COS(a), 0.906, wz - 0.3 - 0.28 * SIN(a), 0.0, -DEGREES(a), 0.0, 0.1, 0.012, 0.13)
+    NEXT k
+    Dye(200, 204, 216)
+    FOR k = 0 TO 3
+        Block(K_SBOX, -4.62 - (k MOD 2) * 0.56, 0.55, wz + IIF(k < 2, -0.3, 0.3), 0.012, 0.35, 0.012)
+    NEXT k
+    ' At the glass, left and right of where the camera looks out: a pile
+    ' of parcels and gingerbread on a stand; baubles hang into the view.
+    Parcel(-4.56, 0.55, wz - 0.27, 0.13, 0.2, 0.15)
+    Parcel(-4.56, 0.75, wz - 0.27, 0.11, 0.18, 0.13)
+    Parcel(-4.56, 0.93, wz - 0.27, 0.09, 0.12, 0.1)
+    Parcel(-4.56, 1.05, wz - 0.27, 0.06, 0.07, 0.07)
+    Dye(110, 74, 46)
+    Block(K_SBOX, -4.55, 0.55, wz + 0.28, 0.08, 0.38, 0.12)
+    Gingerbread(-4.55, 0.93, wz + 0.28, 0.15, 0.2)
+    Parcel(-4.72, 0.55, wz - 0.42, 0.2, 0.18, 0.18)
+    Parcel(-4.72, 0.73, wz - 0.42, 0.16, 0.14, 0.15)
+    Parcel(-4.74, 0.55, wz + 0.42, 0.18, 0.3, 0.16)
+    Parcel(-5.3, 0.55, wz - 0.3, 0.3, 0.2, 0.3)
+    Parcel(-5.32, 0.55, wz + 0.28, 0.26, 0.24, 0.3)
+    Bauble(-4.6, 1.17, wz - 0.13, 0.03)
+    Bauble(-4.58, 1.2, wz + 0.14, 0.032)
+    Bauble(-4.55, 1.25, wz + 0.04, 0.025)
+    Bauble(-4.56, 1.42, wz - 0.3, 0.05)
+    Bauble(-4.56, 1.45, wz + 0.32, 0.045)
+ENDSUB
+
+' One memory module standing on edge with its middle at z = zc: the board
+' with four openings, the gold fingers as the kerb, and behind every chip
+' a shop.
+SUB RamModule(m AS INTEGER, zc AS DOUBLE)
+    DIM board_tints AS ARRAY = [20, 96, 60, 18, 72, 100, 30, 32, 42, 124, 30, 40, 20, 96, 60]
+    DIM awning_tints AS ARRAY = [200, 40, 46, 40, 140, 70, 236, 190, 60, 200, 40, 46, 40, 140, 70]
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM k AS INTEGER = 0
+
+    DyeOf(board_tints, m, 1.0)
+    Block(K_BOXO, -4.55, 0.15, zc, 0.1, 0.4, 5.0)
+    Block(K_BOXO, -4.55, 1.85, zc, 0.1, 1.35, 5.0)
+    Block(K_BOXO, -4.55, 0.55, zc - 2.375, 0.1, 1.3, 0.25)
+    Block(K_BOXO, -4.55, 0.55, zc + 2.375, 0.1, 1.3, 0.25)
+    FOR j = -1 TO 1
+        Block(K_BOXO, -4.55, 0.55, zc + j * 1.2, 0.1, 1.3, 0.3)
+    NEXT j
+    DyeOf(board_tints, m, 0.7)
+    Block(K_BOX, -4.36, 0.0, zc, 0.3, 0.15, 5.0)
+    Block(K_BOX, -5.8, 0.0, zc, 0.08, 1.95, 5.0)
+    Block(K_BOX, -5.2, 0.0, zc - 2.47, 1.28, 1.95, 0.06)
+    Block(K_BOX, -5.2, 0.0, zc + 2.47, 1.28, 1.95, 0.06)
+    Block(K_BOX, -5.2, 1.85, zc, 1.3, 0.12, 5.0)
+    SnowTop(-5.22, 1.97, zc, 1.16, 4.9)
+    Snow()
+    Put(K_PILL, -5.1, 2.0, zc - 1.3, 0.0, 0.0, 0.0, 0.5, 0.5, 0.9)
+    Dye(238, 190, 64)
+    FOR i = 0 TO 37
+        IF i <> 14 ANDALSO i <> 15 THEN
+            DIM fz AS DOUBLE = zc - 2.37 + i * 0.128
+            Block(K_BOXM, -4.36, 0.15, fz, 0.26, 0.012, 0.086)
+            Block(K_BOXM, -4.207, 0.02, fz, 0.012, 0.126, 0.086)
+        ENDIF
+    NEXT i
+
+    ' The upper storey: traces, a sticker with a code and bars, small
+    ' capacitors as lit windows, snow along the top edge.
+    DyeOf(board_tints, m, 1.6)
+    FOR j = 0 TO 3
+        FOR k = -1 TO 1
+            Block(K_BOX, -4.497, 2.28, zc + (j - 1.5) * 1.2 + k * 0.3, 0.006, 0.86, 0.028)
+        NEXT k
+    NEXT j
+    Dye(240, 238, 228)
+    Block(K_BOX, -4.494, 2.4, zc - 1.0, 0.012, 0.62, 1.8)
+    Dye(34, 32, 46)
+    Print3("DR" + STR$(m + 1) + " 24G", -4.486, 2.82, zc - 1.0, 0.044, 1)
+    FOR k = 0 TO 17
+        Block(K_BOX, -4.487, 2.46, zc - 0.2 - k * 0.09, 0.004, 0.16, 0.02 + 0.04 * Roll())
+    NEXT k
+    FOR k = 0 TO 4
+        DIM cz AS DOUBLE = zc + 0.45 + k * 0.44
+        Dye(204, 164, 112)
+        Block(K_BOX, -4.48, 2.5, cz, 0.05, 0.36, 0.28)
+        Dye(206, 210, 222)
+        Block(K_BOXM, -4.478, 2.5, cz - 0.15, 0.056, 0.36, 0.04)
+        Block(K_BOXM, -4.478, 2.5, cz + 0.15, 0.056, 0.36, 0.04)
+        Pane(K_MINT, -4.452, 2.68, cz, 0.2, 0.24, 0.0)
+        Snow()
+        Block(K_BOX, -4.45, 2.49, cz, 0.08, 0.035, 0.3)
+    NEXT k
+    Dye(238, 190, 64)
+    FOR k = 0 TO 11
+        Block(K_BOXM, -4.496, 3.02, zc - 2.2 + k * 0.4, 0.008, 0.06, 0.06)
+    NEXT k
+    Snow()
+    Block(K_BOX, -4.55, 3.2, zc, 0.2, 0.08, 5.02)
+    FOR k = 0 TO 3
+        Put(K_PILL, -4.55, 3.26, zc - 1.9 + k * 1.25 + Roll() * 0.3, 0.0, 0.0, 0.0, 0.11, 0.3 + 0.3 * Roll(), 0.5)
+    NEXT k
+
+    ' A shop sign on an arm over the pavement.
+    Dye(200, 204, 216)
+    Block(K_BOXM, -4.2, 2.5, zc + 2.3, 0.62, 0.03, 0.03)
+    Dye(36, 34, 46)
+    Block(K_BOXO, -4.0, 2.02, zc + 2.3, 0.44, 0.46, 0.06)
+    Dye(238, 190, 64)
+    Block(K_BOXM, -4.0, 2.0, zc + 2.3, 0.48, 0.02, 0.07)
+    Print3(STR$(m + 1), -4.0, 2.25, zc + 2.332, 0.05, 3)
+    Print3(STR$(m + 1), -4.0, 2.25, zc + 2.268, 0.05, 4)
+    Snow()
+    Block(K_BOX, -4.0, 2.48, zc + 2.3, 0.46, 0.04, 0.09)
+
+    FOR j = 0 TO 3
+        DIM wz AS DOUBLE = zc + (j - 1.5) * 1.2
+        ' The chip as the frame of the window, with its leads.
+        Dye(36, 34, 46)
+        Block(K_BOXO, -4.5, 0.5, wz - 0.475, 0.24, 1.4, 0.07)
+        Block(K_BOXO, -4.5, 0.5, wz + 0.475, 0.24, 1.4, 0.07)
+        Block(K_BOXO, -4.5, 1.83, wz, 0.24, 0.08, 1.02)
+        Block(K_BOXO, -4.47, 0.48, wz, 0.3, 0.07, 1.02)
+        Dye(200, 204, 216)
+        FOR k = 0 TO 5
+            Block(K_BOXM, -4.44, 0.66 + k * 0.2, wz - 0.535, 0.07, 0.05, 0.06)
+            Block(K_BOXM, -4.44, 0.66 + k * 0.2, wz + 0.535, 0.07, 0.05, 0.06)
+        NEXT k
+        Dye(236, 236, 244)
+        Print3("U" + STR$(m * 4 + j + 1), -4.378, 1.87, wz, 0.011, 1)
+        Snow()
+        Block(K_BOX, -4.4, 0.55, wz, 0.12, 0.035, 0.88)
+        Put(K_GLASS, -4.47, 1.2, wz, 0.0, 90.0, 0.0, 0.9, 1.3, 1.0)
+        Put(K_STREAK, -4.466, 1.38, wz - 0.12, 0.0, 90.0, 32.0, 0.05, 0.7, 1.0)
+        Put(K_STREAK, -4.466, 1.24, wz + 0.02, 0.0, 90.0, 32.0, 0.02, 0.5, 1.0)
+
+        ' The awning in stripes with a hanging edge and snow on it.
+        FOR k = 0 TO 4
+            DyeOf(awning_tints, m, 1.0)
+            IF k MOD 2 = 1 THEN Dye(246, 242, 234)
+            Put(K_BOX, -4.17, 2.07, wz + (k - 2) * 0.21, 0.0, 0.0, -20.0, 0.74, 0.035, 0.21)
+            DyeOf(awning_tints, m, 1.0)
+            IF k MOD 2 = 0 THEN Dye(246, 242, 234)
+            Block(K_BOX, -3.825, 1.84, wz + (k - 2) * 0.21, 0.02, 0.11, 0.21)
+        NEXT k
+        Snow()
+        Put(K_BOX, -4.2, 2.118, wz, 0.0, 0.0, -20.0, 0.6, 0.05, 1.0)
+        Put(K_PILL, -4.27, 2.15, wz + (Roll() - 0.5) * 0.4, 0.0, 0.0, -20.0, 0.2, 0.3, 0.36)
+
+        ' The shop behind the glass: counter with a cloth, walls, ceiling.
+        Dye(118, 78, 48)
+        Block(K_SBOX, -5.18, 0.15, wz, 1.14, 0.38, 1.16)
+        DyeOf(awning_tints, m, 0.8)
+        Block(K_SBOX, -5.18, 0.53, wz, 1.14, 0.02, 1.16)
+        Dye(170, 96, 70)
+        Block(K_SBOX, -5.18, 0.55, wz - 0.585, 1.14, 1.3, 0.03)
+        Block(K_SBOX, -5.18, 0.55, wz + 0.585, 1.14, 1.3, 0.03)
+        Dye(238, 228, 206)
+        Block(K_SBOX, -5.18, 1.84, wz, 1.14, 0.02, 1.16)
+        Put(K_SWALL, -5.745, 1.2, wz, 0.0, 90.0, 0.0, 1.16, 1.3, 1.0)
+        Dye(118, 78, 48)
+        Block(K_SBOX, -5.64, 1.3, wz, 0.18, 0.02, 1.0)
+        FOR k = 0 TO 2
+            DyeOf(GIFT_TINTS, INT(Roll() * 6), 1.0)
+            Block(K_SBOX, -5.64, 1.32, wz - 0.32 + k * 0.32, 0.12, 0.1 + 0.1 * Roll(), 0.16)
+        NEXT k
+        IF ABS(wz - TRAIN_Z) < 0.1 THEN
+            TrainShop(wz)
+        ELSE
+            Goods(wz, (m * 4 + j) MOD 4)
+        ENDIF
+        shop_z[shop_n] = wz
+        shop_ends[shop_n * 3] = kind_count[K_SWALL]
+        shop_ends[shop_n * 3 + 1] = kind_count[K_SBOX]
+        shop_ends[shop_n * 3 + 2] = kind_count[K_SBALL]
+        shop_n = shop_n + 1
+    NEXT j
+ENDSUB
+
+SUB RamRow()
+    DIM m AS INTEGER = 0
+    FOR m = 0 TO 4
+        RamModule(m, -10.6 - 5.2 * m)
+    NEXT m
+    ' The clips of the sockets stand between the modules.
+    FOR m = 0 TO 5
+        DIM z AS DOUBLE = -8.0 - 5.2 * m
+        Dye(232, 226, 208)
+        Block(K_BOXO, -4.6, 0.0, z, 0.3, 3.36, 0.18)
+        Block(K_BOXO, -4.42, 3.0, z, 0.2, 0.2, 0.22)
+        Dye(180, 174, 160)
+        Block(K_BOX, -4.44, 0.9, z, 0.04, 1.6, 0.1)
+        SnowTop(-4.6, 3.36, z, 0.3, 0.18)
+        Snow()
+        Put(K_PILL, -4.3, 0.0, z, 0.0, 0.0, 0.0, 0.3, 0.5, 0.28)
+    NEXT m
+    ' Behind the row: the long socket bodies and a second row of towers.
+    FOR m = 0 TO 3
+        IF m MOD 2 = 1 THEN Tower(-8.3, -11.5 - m * 6.2, Between(0.8, 1.1), Between(4.5, 7.5), INT(Roll() * 7), 0.0, FALSE)
+    NEXT m
+    FOR m = 0 TO 2
+        House(-7.6, -14.6 - m * 6.2, 1.8, 2.6, Between(2.4, 3.6), 1)
+    NEXT m
+ENDSUB
+
+' ---------------------------------------------------------------- the right side
+
+SUB CapacitorTowers()
+    DIM front_z AS ARRAY = [-5.0, -9.5, -14.0, -18.5, -23.0, -27.5]
+    DIM front_h AS ARRAY = [8.6, 4.6, 5.0, 3.8, 5.6, 5.2]
+    DIM front_r AS ARRAY = [1.15, 1.0, 1.1, 0.95, 1.05, 1.15]
+    DIM back_z AS ARRAY = [-7.2, -11.9, -16.4, -20.8, -25.2, -29.8]
+    DIM back_h AS ARRAY = [6.6, 9.0, 6.4, 7.0, 8.2, 9.0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        IF k MOD 2 = 1 THEN
+            Tower(6.85, front_z[k], front_r[k], front_h[k], k MOD 7, 180.0, TRUE)
+        ELSE
+            StreetHouse(6.9, front_z[k], 1.7, 1.9, 2.0 + 0.3 * k, -1.0)
+        ENDIF
+        IF k = 2 ORELSE k = 5 THEN Tower(10.4, back_z[k], 1.2, back_h[k], (k + 3) MOD 7, 180.0, FALSE)
+        Dye(232, 232, 240)
+        Print3(PartCode$("C"), 5.45, 0.045, front_z[k] + 1.6, 0.06, 0)
+    NEXT k
+    FOR k = 0 TO 4
+        DIM z AS DOUBLE = front_z[k] - 2.25
+        IF k MOD 2 = 0 THEN
+            Kiosk(6.45, z, -1.0)
+        ELSE
+            StreetHouse(6.7, z, 1.3, 1.5, 1.9, -1.0)
+        ENDIF
+        Bench(5.05, front_z[k] + 0.2)
+    NEXT k
+    Bench(5.05, -27.3)
+    ' Small parts between the rows.
+    FOR k = 0 TO 7
+        House(8.7, -4.5 - k * 3.4, 1.0, 1.4, Between(0.8, 1.4), 0)
+    NEXT k
+    FOR k = 0 TO 5
+        IF k MOD 3 = 0 THEN Tower(13.2, -5.5 - k * 4.6, Between(0.7, 1.0), Between(3.0, 6.0), INT(Roll() * 7), 180.0, FALSE)
+    NEXT k
+ENDSUB
+
+' The great tree: seven chips on a socket, each smaller and turned a little
+' against the one below, candles on every ledge, a star LED on two legs.
+SUB GreatTree()
+    DIM wide AS ARRAY = [2.6, 2.25, 1.9, 1.55, 1.22, 0.92, 0.64]
+    DIM i AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    Dye(64, 60, 76)
+    Block(K_BOXO, TREE_X, 0.0, TREE_Z, 1.4, 0.5, 1.4)
+    Dye(200, 204, 216)
+    FOR k = 0 TO 3
+        Block(K_BOXM, TREE_X + IIF(k MOD 2 = 0, 0.76, -0.76), 0.0, TREE_Z + IIF(k < 2, 0.5, -0.5), 0.14, 0.3, 0.2)
+    NEXT k
+    FOR i = 0 TO 6
+        DIM w AS DOUBLE = wide[i]
+        DIM y0 AS DOUBLE = 0.5 + i * 0.94
+        DIM deg AS DOUBLE = i * 18.0
+        DIM a AS DOUBLE = RADIANS(deg)
+        Dye(34, 32, 44)
+        BlockR(K_BOXO, TREE_X, TREE_Z, deg, 0.0, y0, 0.0, w, 0.84, w)
+        Dye(54, 50, 68)
+        BlockR(K_BOX, TREE_X, TREE_Z, deg, 0.0, y0 + 0.84, 0.0, w * 0.94, 0.03, w * 0.94)
+        Snow()
+        BlockR(K_BOX, TREE_X, TREE_Z, deg, 0.0, y0 + 0.86, 0.0, w * 0.99, 0.06, w * 0.99)
+        DIM n AS INTEGER = MAX([2, INT(w / 0.26)])
+        FOR s = 0 TO 3
+            ' side s of the chip: its outward direction and the one along it
+            DIM ox AS DOUBLE = IIF(s = 0, 1, IIF(s = 2, -1, 0))
+            DIM oz AS DOUBLE = IIF(s = 1, 1, IIF(s = 3, -1, 0))
+            ' the code of the chip, printed on two of its sides, and a mark
+            IF s = 1 ORELSE s = 2 THEN
+                DIM tx AS DOUBLE = ox * (w / 2 + 0.012)
+                DIM tz AS DOUBLE = oz * (w / 2 + 0.012)
+                print_yaw = deg + IIF(s = 1, 0, -90)
+                Dye(226, 226, 238)
+                Print3(IIF(i = 0, "U24", PartCode$("U")), TREE_X + tx * COS(a) + tz * SIN(a), y0 + 0.6, TREE_Z - tx * SIN(a) + tz * COS(a), w * 0.034, 5)
+                Dye(120, 116, 140)
+                Print3("JD-" + STR$(24 - i), TREE_X + tx * COS(a) + tz * SIN(a), y0 + 0.6 - w * 0.25, TREE_Z - tx * SIN(a) + tz * COS(a), w * 0.02, 5)
+            ENDIF
+            FOR k = 0 TO n - 1
+                DIM along AS DOUBLE = -w / 2 + (k + 0.5) * w / n
+                DIM lx AS DOUBLE = ox * (w / 2 + 0.07) + oz * along
+                DIM lz AS DOUBLE = oz * (w / 2 + 0.07) + ox * along
+                Dye(200, 204, 216)
+                BlockR(K_BOXM, TREE_X, TREE_Z, deg, lx, y0 + 0.26, lz, 0.09 + ABS(ox) * 0.07, 0.05, 0.09 + ABS(oz) * 0.07)
+            NEXT k
+            FOR k = 0 TO 2
+                DIM edge AS DOUBLE = (k - 1) * (w / 2 - 0.09)
+                DIM cx AS DOUBLE = ox * (w / 2 - 0.09) + oz * edge
+                DIM cz AS DOUBLE = oz * (w / 2 - 0.09) + ox * edge
+                IF k <> 0 ORELSE s MOD 2 = 0 THEN
+                    DIM wx AS DOUBLE = TREE_X + cx * COS(a) + cz * SIN(a)
+                    DIM wz AS DOUBLE = TREE_Z - cx * SIN(a) + cz * COS(a)
+                    Dye(244, 238, 226)
+                    Block(K_BOX, wx, y0 + 0.9, wz, 0.04, 0.15, 0.04)
+                    Twinkle(2, wx, y0 + 1.1, wz, 0.055, i)
+                ENDIF
+            NEXT k
+            FOR k = 0 TO 1
+                DIM face AS DOUBLE = (k - 0.5) * w * 0.5
+                DIM bx AS DOUBLE = ox * (w / 2 + 0.04) + oz * face
+                DIM bz AS DOUBLE = oz * (w / 2 + 0.04) + ox * face
+                DIM bulb_tint AS INTEGER = (s + k + i) MOD 3
+                IF bulb_tint = 2 THEN bulb_tint = 3
+                Twinkle(bulb_tint, TREE_X + bx * COS(a) + bz * SIN(a), y0 + 0.5 + k * 0.14, TREE_Z - bx * SIN(a) + bz * COS(a), 0.065, i)
+            NEXT k
+        NEXT s
+    NEXT i
+    Dye(236, 236, 244)
+    Dye(200, 204, 216)
+    Pillar(K_CYLM, TREE_X - 0.06, 7.08, TREE_Z, 0.022, 0.95)
+    Pillar(K_CYLM, TREE_X + 0.06, 7.08, TREE_Z, 0.022, 0.95)
+    Dye(90, 255, 220)
+    Put(K_POOL, TREE_X - 0.6, 0.06, TREE_Z, 0.0, 0.0, 0.0, 3.6, 1.0, 3.6)
+ENDSUB
+
+SUB TransistorSquare()
+    DIM tx AS ARRAY = [6.3, 8.5, 10.7, 11.7, 10.7, 8.5, 6.3, 8.6]
+    DIM tz AS ARRAY = [-34.7, -35.3, -36.4, -38.9, -41.5, -42.7, -43.3, -39.0]
+    DIM k AS INTEGER = 0
+    GreatTree()
+    FOR k = 0 TO 7
+        TransistorTree(tx[k], tz[k], 0.85 + 0.3 * Roll(), TRUE)
+    NEXT k
+    Bench(9.9, -39.0)
+    ' Pads in rows as the paving of the square.
+    DIM i AS INTEGER = 0
+    Dye(200, 204, 216)
+    FOR i = 0 TO 8
+        FOR k = 0 TO 10
+            IF (i + k) MOD 3 = 0 THEN Put(K_PAD, 5.2 + i * 0.85, 0.0, -34.4 - k * 0.9, 0.0, 0.0, 0.0, 0.1, 0.07, 0.1)
+        NEXT k
+    NEXT i
+    ' A potentiometer as the bandstand at the back.
+    Dye(40, 70, 160)
+    Block(K_BOXO, 11.9, 0.0, -42.9, 1.3, 1.1, 1.3)
+    Dye(214, 180, 90)
+    Pillar(K_CYLM, 11.9, 1.1, -42.9, 0.4, 0.14)
+    Block(K_BOXM, 11.9, 1.24, -42.9, 0.6, 0.03, 0.08)
+    SnowTop(11.9, 1.1, -42.9, 1.2, 1.2)
+    Dye(236, 236, 244)
+    Print3(PartCode$("R"), 11.24, 0.6, -42.9, 0.06, 2)
+    Tower(12.4, -35.2, 0.9, 5.4, 4, 180.0, FALSE)
+ENDSUB
+
+' ---------------------------------------------------------------- the graphics card
+
+' The card lies along the street: the board, the cooler of fins, the deck
+' with the wells of the three fans, their masts, the lit edges, heat pipes,
+' the power plug with its cables at the near end and the bracket at the far
+' end. The fans, the rings of light and the gondolas are made by MakeFans.
+SUB GpuCard()
+    DIM k AS INTEGER = 0
+    DIM f AS INTEGER = 0
+    DIM near_z AS DOUBLE = CARD_Z + 12.5
+    DIM far_z AS DOUBLE = CARD_Z - 12.5
+    DIM street_x AS DOUBLE = CARD_X + 7.0
+    Dye(10, 70, 50)
+    Block(K_BOXO, CARD_X, 0.0, CARD_Z, 14.0, 0.45, 25.0)
+    Dye(150, 160, 180)
+    FOR k = 0 TO 49
+        Block(K_BOXM, CARD_X, 0.45, near_z - 0.25 - k * 0.5, 13.4, 1.55, 0.1)
+    NEXT k
+    Dye(30, 30, 40)
+    Block(K_BOXO, CARD_X, 2.0, CARD_Z, 14.0, 0.45, 25.0)
+    ' Plates over the fins on the street side, one below each fan, the
+    ' name of the card on the middle one.
+    FOR f = 0 TO 2
+        Dye(34, 34, 48)
+        Block(K_BOX, street_x + 0.05, 0.75, FAN_Z[f], 0.12, 1.25, 6.2)
+        Dye(60, 200, 190)
+        Block(K_BOX, street_x + 0.12, 0.75, FAN_Z[f] + 3.0, 0.05, 1.25, 0.1)
+        Block(K_BOX, street_x + 0.12, 0.75, FAN_Z[f] - 3.0, 0.05, 1.25, 0.1)
+        FOR k = 0 TO 5
+            Pane(K_MINT, street_x + 0.115, 0.92, FAN_Z[f] - 2.5 + k * 0.4 + IIF(f = 1, 3.0, 0.0), 0.2, 0.07, 0.0)
+        NEXT k
+    NEXT f
+    Dye(236, 236, 244)
+    Print3("GX 24", street_x + 0.115, 1.42, FAN_Z[1] - 1.0, 0.11, 1)
+    ' The lit edges of the deck: along the street, along the top and
+    ' around the near end.
+    FOR k = 0 TO 5
+        DIM edge_z AS DOUBLE = near_z - 2.1 - k * 4.16
+        Pane(K_BLUE, street_x + 0.012, 2.3, edge_z, 4.1, 0.1, 0.0)
+        Pane(K_MINT, street_x + 0.012, 0.36, edge_z, 4.1, 0.06, 0.0)
+        Put(K_BLUE, street_x - 0.14, 2.462, edge_z, -90.0, 0.0, 0.0, 0.1, 4.1, 1.0)
+        Put(K_MINT, CARD_X - 6.86, 2.462, edge_z, -90.0, 0.0, 0.0, 0.1, 4.1, 1.0)
+    NEXT k
+    FOR k = 0 TO 2
+        Pane(K_BLUE, CARD_X - 4.6 + k * 4.6, 2.3, near_z + 0.012, 4.5, 0.1, 270.0)
+        Put(K_BLUE, CARD_X - 4.6 + k * 4.6, 2.462, near_z - 0.14, -90.0, 0.0, 0.0, 4.5, 0.1, 1.0)
+    NEXT k
+    ' The wells and the masts of the fans, four posts around each well.
+    FOR f = 0 TO 2
+        Dye(20, 26, 34)
+        Pillar(K_CYL, FAN_X, 2.45, FAN_Z[f], FAN_REACH + 0.1, 0.1)
+        Dye(10, 60, 70)
+        Pillar(K_CYL, FAN_X, 2.45, FAN_Z[f], FAN_REACH - 0.25, 0.13)
+        DyeOf(RING_TINTS, f, 1.0)
+        Put(K_POOL, FAN_X, 2.6, FAN_Z[f], 0.0, 0.0, 0.0, FAN_REACH, 1.0, FAN_REACH)
+        Dye(40, 40, 54)
+        Pillar(K_CYLO, FAN_X, 2.45, FAN_Z[f], 1.0, 0.5)
+        Pillar(K_CYLO, FAN_X, 2.95, FAN_Z[f], 0.3, FAN_HIGH - 2.95 + 0.25)
+        Dye(160, 170, 190)
+        Pillar(K_CYLM, FAN_X, FAN_HIGH - 0.3, FAN_Z[f], 0.75, 0.6)
+        Dye(40, 40, 54)
+        Put(K_DOME, FAN_X, FAN_HIGH + 0.3, FAN_Z[f], 0.0, 0.0, 0.0, 0.75, 1.5, 0.75)
+        Put(K_CYAN, FAN_X, FAN_HIGH + 0.98, FAN_Z[f], 0.0, 0.0, 0.0, 0.2, 0.2, 0.2)
+        FOR k = 0 TO 7
+            DIM spoke AS DOUBLE = RADIANS(k * 45.0 + 22.5)
+            Dye(150, 160, 180)
+            Put(K_BOXM, FAN_X + COS(spoke) * 2.4, 2.6, FAN_Z[f] - SIN(spoke) * 2.4, 0.0, k * 45.0 + 22.5, 0.0, 2.9, 0.06, 0.1)
+        NEXT k
+        FOR k = 0 TO 3
+            DIM post AS DOUBLE = RADIANS(k * 90.0 + 45.0)
+            Dye(150, 160, 180)
+            Pillar(K_CYLM, FAN_X + COS(post) * (FAN_REACH + 0.1), 2.45, FAN_Z[f] - SIN(post) * (FAN_REACH + 0.1), 0.07, FAN_HIGH - 2.45)
+        NEXT k
+    NEXT f
+    ' Heat pipes along the far side and across between the fans.
+    Dye(60, 200, 190)
+    FOR k = 0 TO 3
+        Rod(K_CYLM, CARD_X - 6.3 + k * 0.52, 2.72 + (k MOD 2) * 0.12, CARD_Z, 0.2, 23.4, 2)
+        Put(K_BALL, CARD_X - 6.3 + k * 0.52, 2.72 + (k MOD 2) * 0.12, near_z - 0.8, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2)
+        Put(K_BALL, CARD_X - 6.3 + k * 0.52, 2.72 + (k MOD 2) * 0.12, far_z + 0.8, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2)
+    NEXT k
+    FOR k = 0 TO 1
+        Rod(K_CYLM, CARD_X - 0.4, 2.62, (FAN_Z[k] + FAN_Z[k + 1]) / 2, 0.16, 12.6, 0)
+    NEXT k
+    ' The power plug on the deck at the near end, eight cables down to a
+    ' supply that stands on the board.
+    Dye(22, 22, 30)
+    Block(K_BOXO, CARD_X - 4.4, 2.45, near_z - 1.0, 2.7, 0.95, 1.3)
+    Block(K_BOXO, CARD_X - 4.4, 0.0, near_z + 3.4, 3.4, 2.3, 1.9)
+    SnowTop(CARD_X - 4.4, 2.3, near_z + 3.4, 3.4, 1.9)
+    FOR k = 0 TO 7
+        DIM plug_x AS DOUBLE = CARD_X - 5.45 + (k MOD 4) * 0.7
+        DIM plug_y AS DOUBLE = 2.72 + INT(k / 4) * 0.4
+        Pane(K_MINT, plug_x, plug_y, near_z - 0.338, 0.3, 0.22, 270.0)
+        DyeOf(CODE_TINTS, IIF(k < 4, 0, 6), 1.0)
+        Put(K_CYLM, plug_x, plug_y - 0.35, near_z + 1.06, 100.6 + INT(k / 4) * 6.0, 0.0, 0.0, 0.1, 2.9, 0.1)
+    NEXT k
+    Pane(K_BLUE, CARD_X - 4.4, 1.5, near_z + 4.362, 2.6, 0.12, 270.0)
+    Dye(236, 236, 244)
+    Print3("12V", CARD_X - 4.4, 0.9, near_z + 4.362, 0.09, 3)
+    ' The bracket at the far end: a plate with a folded lip, slots and
+    ' three sockets.
+    Dye(170, 176, 196)
+    Block(K_BOXM, CARD_X, 0.0, far_z - 0.1, 14.4, 5.2, 0.14)
+    Block(K_BOXM, CARD_X, 5.2, far_z + 0.1, 14.4, 0.1, 0.55)
+    Dye(16, 16, 22)
+    FOR k = 0 TO 13
+        Block(K_BOX, CARD_X - 6.1 + k * 0.94, 3.0, far_z - 0.02, 0.5, 1.6, 0.04)
+    NEXT k
+    FOR k = 0 TO 2
+        Pane(K_MINT, CARD_X - 3.6 + k * 3.6, 4.85, far_z - 0.02, 1.5, 0.12, 270.0)
+        Pane(K_BLUE, CARD_X - 3.6 + k * 3.6, 1.4, far_z - 0.18, 1.6, 0.5, 90.0)
+    NEXT k
+    ' Snow on the deck, on the plug and on the lip of the bracket.
+    Snow()
+    FOR k = 0 TO 13
+        Put(K_PILL, CARD_X - 6.4 + Roll() * 0.9 + IIF(k MOD 2 = 0, 0.0, 12.0), 2.45, near_z - 1.0 - k * 1.75, 0.0, Roll() * 90, 0.0, Between(0.3, 0.6), Between(0.3, 0.6), Between(0.5, 1.1))
+    NEXT k
+    Put(K_PILL, CARD_X - 4.4, 3.4, near_z - 1.0, 0.0, 0.0, 0.0, 1.1, 0.5, 0.5)
+    FOR k = 0 TO 4
+        Put(K_PILL, CARD_X - 5.6 + k * 2.8, 5.3, far_z + 0.1, 0.0, 0.0, 0.0, 1.1, 0.4, 0.26)
+    NEXT k
+ENDSUB
+
+' ---------------------------------------------------------------- the CPU Cathedral
+
+' A clock face and a round window on the wall that faces deg (180 is the
+' street side, 270 the side toward the calendar).
+SUB ChurchFront(deg AS DOUBLE)
+    DIM a AS DOUBLE = RADIANS(deg)
+    DIM ox AS DOUBLE = COS(a)
+    DIM oz AS DOUBLE = -SIN(a)
+    DIM face AS INTEGER = IIF(deg = 180, 2, 3)
+    DIM k AS INTEGER = 0
+    ' The fan as the front: a frame, the round window with its spokes.
+    Dye(40, 38, 52)
+    Put(K_BOX, CHURCH_X + ox * 2.3, 3.6, CHURCH_Z + oz * 2.3, 0.0, deg + 90, 0.0, 3.4, 4.4, 0.3)
+    Put(K_ROSE, CHURCH_X + ox * 2.47, 4.3, CHURCH_Z + oz * 2.47, 0.0, deg + 90, 0.0, 2.6, 2.6, 1.0)
+    Dye(34, 30, 46)
+    FOR k = 0 TO 7
+        Put(K_BOX, CHURCH_X + ox * 2.5, 4.3, CHURCH_Z + oz * 2.5, 0.0, deg + 90, k * 22.5, 0.07, 2.6, 0.05)
+    NEXT k
+    Put(K_RING, CHURCH_X + ox * 2.5, 4.3, CHURCH_Z + oz * 2.5, 0.0, deg + 90, 0.0, 1.3, 1.3, 0.4)
+    Put(K_RING, CHURCH_X + ox * 2.5, 4.3, CHURCH_Z + oz * 2.5, 0.0, deg + 90, 0.0, 0.5, 0.5, 0.4)
+    ' The door below it.
+    Dye(60, 44, 40)
+    Put(K_BOX, CHURCH_X + ox * 2.47, 2.05, CHURCH_Z + oz * 2.47, 0.0, deg + 90, 0.0, 1.1, 1.3, 0.06)
+    Pane(K_MINT, CHURCH_X + ox * 2.51, 2.0, CHURCH_Z + oz * 2.51, 0.8, 1.1, deg)
+    Dye(40, 200, 190)
+    Put(K_POOL, CHURCH_X + ox * 5.6, 0.05, CHURCH_Z + oz * 5.6, 0.0, 0.0, 0.0, 1.6, 1.0, 1.6)
+    ' The clock: a dial with 24 marks, the figures 6, 12, 18 and 24.
+    Put(K_DIAL, CHURCH_X + ox * 1.86, 7.6, CHURCH_Z + oz * 1.86, 0.0, deg + 90, 0.0, 2.4, 2.4, 1.0)
+    Dye(238, 190, 64)
+    Put(K_RING, CHURCH_X + ox * 1.87, 7.6, CHURCH_Z + oz * 1.87, 0.0, deg + 90, 0.0, 1.22, 1.22, 0.4)
+    FOR k = 0 TO 23
+        DIM turn AS DOUBLE = k * 15.0
+        DIM far AS DOUBLE = IIF(k MOD 6 = 0, 0.9, 1.0)
+        DIM t AS DOUBLE = RADIANS(turn)
+        ' right of the viewer is +z on the street side and +x on the other
+        DIM mx AS DOUBLE = IIF(face = 2, 0.0, SIN(t) * far)
+        DIM mz AS DOUBLE = IIF(face = 2, SIN(t) * far, 0.0)
+        Put(K_MARK, CHURCH_X + ox * 1.88 + mx, 7.6 + COS(t) * far, CHURCH_Z + oz * 1.88 + mz, IIF(face = 2, turn, 0.0), 0.0, IIF(face = 2, 0.0, -turn), 0.04, IIF(k MOD 6 = 0, 0.26, 0.12), 0.04)
+    NEXT k
+    Dye(40, 30, 50)
+    DIM words AS ARRAY = ["24", "6", "12", "18"]
+    FOR k = 0 TO 3
+        DIM t2 AS DOUBLE = RADIANS(k * 90.0)
+        DIM reach AS DOUBLE = IIF(k = 0, 0.56, 0.6)
+        DIM px AS DOUBLE = IIF(k = 0, 0.062, 0.036)
+        Print3(words[k], CHURCH_X + ox * 1.89 + IIF(face = 2, 0.0, SIN(t2) * reach), 7.6 + COS(t2) * reach, CHURCH_Z + oz * 1.89 + IIF(face = 2, SIN(t2) * reach, 0.0), px, face)
+    NEXT k
+ENDSUB
+
+SUB CpuCathedral()
+    DIM k AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    ' The socket with its lever, the processor in it.
+    Dye(226, 216, 190)
+    Block(K_BOXO, CHURCH_X, 0.0, CHURCH_Z, 9.0, 0.45, 9.0)
+    Dye(60, 58, 70)
+    Block(K_BOX, CHURCH_X, 0.45, CHURCH_Z, 7.6, 0.06, 7.6)
+    Dye(200, 204, 216)
+    Rod(K_CYLM, CHURCH_X - 4.2, 0.6, CHURCH_Z + 0.6, 0.07, 7.4, 2)
+    Rod(K_CYLM, CHURCH_X - 3.7, 0.6, CHURCH_Z - 3.1, 0.07, 1.0, 0)
+    Dye(24, 100, 62)
+    Block(K_BOX, CHURCH_X, 0.5, CHURCH_Z, 7.0, 0.1, 7.0)
+    Dye(190, 194, 208)
+    Block(K_BOXM, CHURCH_X, 0.6, CHURCH_Z, 6.0, 0.5, 6.0)
+    Dye(60, 60, 76)
+    Print3("CORE 24", CHURCH_X - 3.005, 0.86, CHURCH_Z, 0.07, 2)
+    Print3("CORE 24", CHURCH_X, 0.86, CHURCH_Z + 3.005, 0.07, 3)
+    Snow()
+    FOR k = 0 TO 3
+        Put(K_PILL, CHURCH_X + IIF(k MOD 2 = 0, 3.9, -3.9), 0.45, CHURCH_Z + IIF(k < 2, 3.7, -3.7), 0.0, k * 40.0, 0.0, 0.8, 0.9, 0.6)
+        Put(K_PILL, CHURCH_X + IIF(k MOD 2 = 0, 2.5, -2.5), 1.1, CHURCH_Z + IIF(k < 2, 2.5, -2.5), 0.0, k * 70.0, 0.0, 0.6, 0.6, 0.5)
+    NEXT k
+    ' The base of the cooler and the stack of fins: the nave to 6.4 m, the
+    ' clock storey, then the spire that narrows to its tip at 14 m.
+    Dye(206, 120, 64)
+    Block(K_BOXM, CHURCH_X, 1.1, CHURCH_Z, 4.4, 0.4, 4.4)
+    FOR k = 0 TO 16
+        Dye(176, 182, 200)
+        Block(K_BOXM, CHURCH_X, 1.7 + k * 0.28, CHURCH_Z, 4.3, 0.07, 4.3)
+    NEXT k
+    Dye(120, 124, 144)
+    Block(K_BOX, CHURCH_X, 1.5, CHURCH_Z, 3.4, 4.9, 3.4)
+    Dye(44, 42, 58)
+    Block(K_BOXO, CHURCH_X, 6.4, CHURCH_Z, 3.6, 2.5, 3.6)
+    Snow()
+    Block(K_BOX, CHURCH_X, 6.3, CHURCH_Z, 4.4, 0.1, 4.4)
+    Block(K_BOX, CHURCH_X, 8.9, CHURCH_Z, 3.8, 0.1, 3.8)
+    FOR k = 0 TO 17
+        DIM share AS DOUBLE = k / 17
+        DIM w AS DOUBLE = 3.5 * (1 - share) ^ 1.5 + 0.3
+        Dye(176, 182, 200)
+        Block(K_BOXM, CHURCH_X, 9.05 + k * 0.26, CHURCH_Z, w, 0.07, w)
+        IF k MOD 3 = 0 THEN
+            Snow()
+            Block(K_BOX, CHURCH_X + 0.03, 9.12 + k * 0.26, CHURCH_Z, w * 0.8, 0.05, w * 0.8)
+        ENDIF
+    NEXT k
+    Dye(120, 124, 144)
+    Block(K_BOX, CHURCH_X, 9.0, CHURCH_Z, 0.5, 4.5, 0.5)
+    Dye(238, 190, 64)
+    Pillar(K_CYLM, CHURCH_X, 13.4, CHURCH_Z, 0.04, 0.5)
+    Put(K_BALL, CHURCH_X, 13.72, CHURCH_Z, 0.0, 0.0, 0.0, 0.14, 0.14, 0.14)
+    Put(K_AZURE, CHURCH_X, 13.94, CHURCH_Z, 0.0, 0.0, 0.0, 0.09, 0.09, 0.09)
+    ' Heat pipes: four that rise through the corners as pinnacles, and
+    ' eight that arch down to the socket as flying buttresses.
+    FOR k = 0 TO 3
+        DIM px AS DOUBLE = CHURCH_X + IIF(k MOD 2 = 0, 1.85, -1.85)
+        DIM pz AS DOUBLE = CHURCH_Z + IIF(k < 2, 1.85, -1.85)
+        Dye(206, 120, 64)
+        Pillar(K_CYLM, px, 1.4, pz, 0.13, 8.9)
+        Put(K_CONE, px, 10.65, pz, 0.0, 0.0, 0.0, 0.2, 0.7, 0.2)
+        Snow()
+        Put(K_DOME, px, 10.26, pz, 0.0, 0.0, 0.0, 0.26, 0.2, 0.26)
+        Put(K_AZURE, px, 11.1, pz, 0.0, 0.0, 0.0, 0.07, 0.07, 0.07)
+    NEXT k
+    FOR s = 0 TO 3
+        FOR k = 0 TO 1
+            DIM deg AS DOUBLE = s * 90.0
+            DIM a AS DOUBLE = RADIANS(deg)
+            DIM side AS DOUBLE = (k - 0.5) * 3.6
+            DIM bx AS DOUBLE = CHURCH_X - side * SIN(a)
+            DIM bz AS DOUBLE = CHURCH_Z - side * COS(a)
+            Dye(206, 120, 64)
+            Put(K_PIPE, bx, 0.0, bz, 0.0, deg, 0.0, 1.0, 1.0, 1.0)
+            Dye(60, 58, 76)
+            Pillar(K_CYL, bx + COS(a) * 4.15, 0.45, bz - SIN(a) * 4.15, 0.3, 1.5)
+            Dye(118, 38, 58)
+            Put(K_CONE, bx + COS(a) * 4.15, 2.3, bz - SIN(a) * 4.15, 0.0, 0.0, 0.0, 0.34, 0.7, 0.34)
+            Snow()
+            Put(K_DOME, bx + COS(a) * 4.15, 1.93, bz - SIN(a) * 4.15, 0.0, 0.0, 0.0, 0.38, 0.2, 0.38)
+            Pane(K_MINT, bx + COS(a) * 4.15 - 0.31, 1.3, bz - SIN(a) * 4.15, 0.2, 0.4, 180.0)
+        NEXT k
+    NEXT s
+    ChurchFront(180.0)
+    ChurchFront(270.0)
+    ' Tall narrow windows on the two other sides, small ones on the clock storey.
+    FOR k = 0 TO 3
+        Pane(K_BLUE, CHURCH_X + 1.71, 3.9, CHURCH_Z - 1.2 + k * 0.8, 0.36, 3.6, 0.0)
+        Pane(K_BLUE, CHURCH_X - 1.2 + k * 0.8, 3.9, CHURCH_Z - 1.71, 0.36, 3.6, 90.0)
+        Pane(K_MINT, CHURCH_X + 1.81, 7.6, CHURCH_Z - 1.2 + k * 0.8, 0.3, 1.2, 0.0)
+        Pane(K_MINT, CHURCH_X - 1.2 + k * 0.8, 7.6, CHURCH_Z - 1.81, 0.3, 1.2, 90.0)
+    NEXT k
+    ' A fence of pin headers along the street with a gate.
+    FOR k = 0 TO 22
+        DIM fz AS DOUBLE = -45.6 - k * 0.42
+        IF ABS(fz - CHURCH_Z) > 1.0 THEN
+            Dye(30, 30, 40)
+            Block(K_BOX, 4.95, 0.0, fz, 0.2, 0.14, 0.4)
+            Dye(238, 190, 64)
+            Block(K_BOXM, 4.95, 0.14, fz, 0.05, 0.5, 0.05)
+        ENDIF
+    NEXT k
+    Dye(200, 60, 60)
+    Block(K_BOX, 4.95, 0.3, CHURCH_Z - 1.25, 0.22, 0.4, 0.3)
+    Block(K_BOX, 4.95, 0.3, CHURCH_Z + 1.25, 0.22, 0.4, 0.3)
+    Dye(236, 236, 244)
+    Print3("J24", 5.6, 0.045, CHURCH_Z + 1.9, 0.07, 0)
+    Bench(7.6, -45.4)
+    TransistorTree(7.2, -55.3, 1.0, FALSE)
+    TransistorTree(6.6, -46.6, 0.8, FALSE)
+ENDSUB
+
+' ---------------------------------------------------------------- along the street
+
+' The two towers that carry the sign, each with a bracket toward the street.
+SUB SignTowers()
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, -1, 1)
+        Tower(side * 5.5, -62.0, 0.9, 7.0, 2 + s * 2, 90 + side * 90, TRUE)
+        Dye(200, 204, 216)
+        Block(K_BOXM, side * 4.05, 5.46, -62.0, 1.3, 0.08, 0.08)
+        Put(K_BOXM, side * 4.2, 5.0, -62.0, 0.0, 0.0, side * 40.0, 1.2, 0.05, 0.05)
+        Pillar(K_CYLM, side * 5.5, 5.3, -62.0, 0.93, 0.32)
+        Put(K_RING, side * 3.4, 5.36, -62.0, 0.0, 90.0, 0.0, 0.1, 0.1, 0.1)
+        Snow()
+        Block(K_BOX, side * 4.1, 5.54, -62.0, 1.1, 0.05, 0.1)
+    NEXT s
+ENDSUB
+
+' What stands along the street outside the named places.
+SUB StreetFronts()
+    DIM s AS INTEGER = 0
+    DIM z AS DOUBLE = 0.0
+    DIM step_no AS INTEGER = 0
+    ' Left, before RAM Row.
+    StreetHouse(-6.3, -1.4, 2.4, 2.4, 3.0, 1.0)
+    Bench(-5.05, -3.4)
+    ' Right, before the towers.
+    StreetHouse(6.4, -1.2, 2.2, 2.2, 2.4, -1.0)
+    ' Both sides from the sign to the end of the street.
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, -1, 1)
+        z = IIF(s = 0, -64.6, -58.6)
+        step_no = 0
+        DO WHILE z > -91
+            IF ABS(z + 62) < 2.2 THEN z = -64.6
+            DIM pick AS DOUBLE = Roll()
+            IF pick < 0.5 THEN
+                DIM d AS DOUBLE = Between(2.0, 3.2)
+                StreetHouse(side * 6.4, z - d / 2, Between(1.8, 2.6), d, Between(1.8, 3.8), -side)
+                z = z - d - 0.5
+            ELSEIF pick < 0.6 THEN
+                Tower(side * 6.6, z - 1.2, Between(0.9, 1.15), Between(4.0, 8.0), INT(Roll() * 7), 90 + side * 90, TRUE)
+                z = z - 2.9
+            ELSE
+                Kiosk(side * 5.9, z - 0.9, -side)
+                z = z - 2.2
+            ENDIF
+            IF step_no MOD 2 = 0 THEN Bench(side * 5.05, z + 1.4)
+            step_no = step_no + 1
+        LOOP
+    NEXT s
+    ' The chip the bus comes from, behind the head of the street.
+    Dye(34, 34, 44)
+    Block(K_BOX, 0.0, 0.2, 12.0, 12.0, 1.6, 7.0)
+    Dye(176, 182, 200)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 13
+        Block(K_BOXM, -5.2 + k * 0.8, 1.8, 12.0, 0.12, 1.0, 5.6)
+    NEXT k
+    Block(K_BOXM, 0.0, 1.8, 12.0, 11.0, 0.2, 5.8)
+    Snow()
+    FOR k = 0 TO 4
+        Put(K_PILL, -4.4 + k * 2.2, 2.78, 12.0 + (Roll() - 0.5) * 3, 0.0, 0.0, 0.0, 1.2, 0.6, 1.6)
+    NEXT k
+    WallPanes(0.0, 12.0, 12.0, 7.0, 0.2, 1.6, 0.7)
+    Dye(236, 236, 244)
+    Print3("U1", 0.0, 1.2, 8.48, 0.12, 4)
+    Dye(196, 200, 214)
+    FOR k = 0 TO 23
+        Block(K_BOXM, -5.75 + k * 0.5, 0.0, 8.4, 0.2, 0.3, 0.2)
+        Block(K_BOXM, -5.75 + k * 0.5, 0.0, 15.6, 0.2, 0.3, 0.2)
+    NEXT k
+    ' The header the bus ends in.
+    Dye(30, 30, 40)
+    Block(K_BOX, 0.0, 0.0, -92.4, 9.6, 0.9, 2.2)
+    FOR k = 0 TO 17
+        Dye(238, 190, 64)
+        Block(K_BOXM, -4.0 + (k MOD 9), 0.9, -92.0 - INT(k / 9) * 0.9, 0.22, 2.4, 0.22)
+        Put(K_AZURE, -4.0 + (k MOD 9), 3.4, -92.0 - INT(k / 9) * 0.9, 0.0, 0.0, 0.0, 0.1, 0.1, 0.1)
+    NEXT k
+    SnowTop(0.0, 0.9, -93.0, 9.4, 0.5)
+    ' The names of the nine lines, printed where the street begins and again
+    ' along it, patches of thin snow between the traces, solder points.
+    FOR k = 0 TO 8
+        Dye(236, 236, 244)
+        Print3("D" + STR$(k), k - 4.0 + 0.36, 0.042, -1.0, 0.035, 0)
+        Print3("D" + STR$(k), k - 4.0 + 0.36, 0.042, -46.0, 0.035, 0)
+        Dye(214, 180, 90)
+        Put(K_DISC, k - 4.0, 0.03, 0.3, 0.0, 0.0, 0.0, 0.2, 0.02, 0.2)
+        Dye(20, 30, 30)
+        Put(K_DISC, k - 4.0, 0.045, 0.3, 0.0, 0.0, 0.0, 0.08, 0.012, 0.08)
+    NEXT k
+    ' Thin snow on the street: flat drifts of many sizes that leave the
+    ' board and the traces free in places and lie over them in others.
+    DIM g AS INTEGER = 0
+    Snow()
+    FOR g = 0 TO 140
+        DIM drift_z AS DOUBLE = 7.5 - g * 0.69 - Roll() * 0.6
+        DIM drift_x AS DOUBLE = Between(-4.6, 4.6)
+        DIM long_way AS DOUBLE = Between(0.5, 1.9)
+        Put(K_DRIFT, drift_x, 0.0, drift_z, 0.0, Between(-25.0, 25.0), 0.0, Between(0.3, 0.85), Between(0.1, 0.16), long_way)
+        IF g MOD 3 = 0 THEN Put(K_DRIFT, drift_x + Between(-0.5, 0.5), 0.0, drift_z - long_way * 0.8, 0.0, Between(0.0, 90.0), 0.0, Between(0.2, 0.5), Between(0.08, 0.12), Between(0.2, 0.5))
+    NEXT g
+ENDSUB
+
+' ---------------------------------------------------------------- the rest of the board
+
+' TRUE when a lot of 4.6 m around cx, cz touches none of the named places.
+FUNC LotFree(cx AS DOUBLE, cz AS DOUBLE) AS BOOLEAN
+    DIM taken AS ARRAY = [-9.6, 9.6, -95.0, 17.0, -10.0, -4.5, -36.0, -6.0, 4.5, 14.6, -32.5, -2.0, 4.5, 13.6, -45.5, -32.5, -20.6, -4.5, -62.0, -34.6, 4.5, 19.6, -57.6, -45.4, -46.0, -26.0, -93.0, -57.0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(taken) / 4 - 1
+        IF cx + 2.3 > taken[k * 4] ANDALSO cx - 2.3 < taken[k * 4 + 1] ANDALSO cz + 2.3 > taken[k * 4 + 2] ANDALSO cz - 2.3 < taken[k * 4 + 3] THEN RETURN FALSE
+    NEXT k
+    RETURN TRUE
+ENDFUNC
+
+' What stands on one lot of the board away from the street.
+SUB Lot(cx AS DOUBLE, cz AS DOUBLE, detail AS INTEGER)
+    DIM pick AS DOUBLE = Roll()
+    DIM k AS INTEGER = 0
+    IF pick < 0.36 THEN
+        DIM w AS DOUBLE = Between(2.0, 3.8)
+        DIM d AS DOUBLE = Between(1.4, 2.6)
+        IF Roll() < 0.5 THEN
+            House(cx, cz + 1.0, w, d * 0.8, Between(1.2, 3.6), detail)
+            House(cx + Between(-0.5, 0.5), cz - 1.2, w * 0.7, 1.4, Between(0.9, 2.2), detail)
+        ELSE
+            House(cx - 1.0, cz, d * 0.8, w, Between(1.2, 3.6), detail)
+            House(cx + 1.2, cz + Between(-0.5, 0.5), 1.4, w * 0.7, Between(0.9, 2.2), detail)
+        ENDIF
+    ELSEIF pick < 0.52 THEN
+        IF Roll() < 0.62 THEN
+            Tower(cx, cz, Between(0.6, 1.1), Between(2.4, 6.0), INT(Roll() * 7), 270.0, FALSE)
+        ELSE
+            House(cx, cz, Between(2.0, 3.0), Between(1.6, 2.6), Between(0.9, 2.4), detail)
+        ENDIF
+    ELSEIF pick < 0.62 THEN
+        ' A large chip with a cooler of fins on it.
+        DIM big AS DOUBLE = Between(3.4, 4.2)
+        Dye(34, 34, 44)
+        Block(K_BOX, cx, 0.12, cz, big, 1.1, big)
+        Dye(196, 200, 214)
+        Block(K_BOXM, cx, 0.0, cz + big / 2 + 0.06, big * 0.92, 0.2, 0.12)
+        Block(K_BOXM, cx, 0.0, cz - big / 2 - 0.06, big * 0.92, 0.2, 0.12)
+        Block(K_BOXM, cx + big / 2 + 0.06, 0.0, cz, 0.12, 0.2, big * 0.92)
+        Block(K_BOXM, cx - big / 2 - 0.06, 0.0, cz, 0.12, 0.2, big * 0.92)
+        Dye(60, 80, 150)
+        FOR k = 0 TO 6
+            Block(K_BOXM, cx - big * 0.3 + k * big * 0.1, 1.22, cz, 0.08, 0.9, big * 0.66)
+        NEXT k
+        Snow()
+        Block(K_BOX, cx, 1.22, cz + big * 0.42, big, 0.1, big * 0.14)
+        Block(K_BOX, cx, 1.22, cz - big * 0.42, big, 0.1, big * 0.14)
+        Put(K_PILL, cx, 2.1, cz, 0.0, 0.0, 0.0, big * 0.3, 0.6, big * 0.3)
+        WallPanes(cx, cz, big, big, 0.12, 1.1, 0.75)
+    ELSEIF pick < 0.7 THEN
+        ' A coil: a ring of copper wire around a dark core.
+        Dye(206, 120, 64)
+        Put(K_RING, cx, 0.62, cz, 90.0, 0.0, 0.0, 1.25, 1.25, 1.9)
+        Dye(50, 50, 62)
+        Pillar(K_CYL, cx, 0.0, cz, 0.85, 1.2)
+        Snow()
+        Put(K_DOME, cx, 1.2, cz, 0.0, 0.0, 0.0, 0.9, 0.6, 0.9)
+        Put(K_PILL, cx + 1.3, 0.9, cz + 0.2, 0.0, 0.0, 0.0, 0.4, 0.5, 0.6)
+        FOR k = 0 TO 5
+            DIM a AS DOUBLE = k * TWO_PI / 6
+            Pane(K_MINT, cx + COS(a) * 0.862, 0.62, cz - SIN(a) * 0.862, 0.22, 0.34, DEGREES(a))
+        NEXT k
+        House(cx - 1.4, cz - 1.6, 1.2, 1.0, 1.0, 0)
+    ELSEIF pick < 0.77 THEN
+        ' A crystal: a silver can lying on its side.
+        Dye(206, 210, 224)
+        Rod(K_CYLM, cx, 0.7, cz, 0.6, 2.4, 0)
+        Put(K_BALL, cx - 1.2, 0.7, cz, 0.0, 0.0, 0.0, 0.4, 0.6, 0.6)
+        Put(K_BALL, cx + 1.2, 0.7, cz, 0.0, 0.0, 0.0, 0.4, 0.6, 0.6)
+        Snow()
+        Put(K_PILL, cx, 1.22, cz, 0.0, 0.0, 0.0, 1.1, 0.4, 0.42)
+        FOR k = 0 TO 3
+            Pane(K_BLUE, cx - 0.9 + k * 0.6, 0.72, cz + 0.61, 0.26, 0.26, 270.0)
+        NEXT k
+        House(cx + 0.6, cz - 1.5, 2.2, 1.0, 1.3, detail)
+    ELSEIF pick < 0.85 THEN
+        ' Pin headers as fences, one pair under a jumper.
+        DIM rows AS INTEGER = 1 + INT(Roll() * 2)
+        DIM r AS INTEGER = 0
+        FOR r = 0 TO rows - 1
+            Dye(30, 30, 40)
+            Block(K_BOX, cx, 0.0, cz - 0.8 + r * 1.6, 3.6, 0.3, 0.7)
+            Dye(238, 190, 64)
+            FOR k = 0 TO 7
+                Block(K_BOXM, cx - 1.54 + k * 0.44, 0.3, cz - 0.96 + r * 1.6, 0.09, 0.8, 0.09)
+                Block(K_BOXM, cx - 1.54 + k * 0.44, 0.3, cz - 0.64 + r * 1.6, 0.09, 0.8, 0.09)
+            NEXT k
+            DyeOf(GIFT_TINTS, INT(Roll() * 6), 1.0)
+            DIM jump AS INTEGER = INT(Roll() * 8)
+            Block(K_BOX, cx - 1.54 + jump * 0.44, 0.5, cz - 0.8 + r * 1.6, 0.36, 0.7, 0.6)
+            SnowTop(cx - 1.54 + jump * 0.44, 1.2, cz - 0.8 + r * 1.6, 0.36, 0.6)
+        NEXT r
+        IF rows = 1 THEN House(cx, cz + 1.2, 2.6, 1.2, 1.5, detail)
+    ELSEIF pick < 0.93 THEN
+        ' A small park: a tree, benches, a kiosk-sized capacitor.
+        TransistorTree(cx - 0.8, cz + 0.6, Between(0.8, 1.3), FALSE)
+        Dye(204, 164, 112)
+        Block(K_BOX, cx + 1.1, 0.0, cz - 0.9, 1.2, 1.0, 0.8)
+        Dye(206, 210, 222)
+        Block(K_BOXM, cx + 0.46, 0.0, cz - 0.9, 0.12, 1.04, 0.84)
+        Block(K_BOXM, cx + 1.74, 0.0, cz - 0.9, 0.12, 1.04, 0.84)
+        SnowTop(cx + 1.1, 1.0, cz - 0.9, 1.2, 0.8)
+        Pane(K_MINT, cx + 1.1, 0.6, cz - 0.49, 0.6, 0.4, 270.0)
+        IF detail > 0 THEN Bench(cx + 1.4, cz + 1.2)
+    ELSE
+        House(cx + 0.8, cz - 0.6, 1.6, 1.6, 0.8, detail)
+        Dye(200, 204, 216)
+        FOR k = 0 TO 5
+            Put(K_PAD, cx - 1.4 + (k MOD 3) * 0.6, 0.0, cz + 0.8 + INT(k / 3) * 0.6, 0.0, 0.0, 0.0, 0.16, 0.12, 0.16)
+        NEXT k
+    ENDIF
+    IF Roll() < 0.4 THEN
+        DIM letters AS ARRAY = ["C", "R", "U", "L", "Q", "D", "J", "X", "T", "F"]
+        Dye(226, 228, 236)
+        Print3(PartCode$(letters[INT(Roll() * 10)]), cx - 1.6, 0.05, cz - 2.2, 0.085, 0)
+    ENDIF
+ENDSUB
+
+' Three expansion slots as long halls, left of the far street.
+SUB Slots()
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR s = 0 TO 2
+        DIM x AS DOUBLE = -30.0 - s * 6.0
+        DyeOf(CHIP_TINTS, s, IIF(s = 1, 4.5, 1.0))
+        Block(K_BOX, x, 0.0, -75.0, 1.9, 2.3, 32.0)
+        Dye(20, 20, 28)
+        Block(K_BOX, x, 2.3, -75.0, 0.5, 0.03, 31.0)
+        Dye(238, 190, 64)
+        Block(K_BOXM, x, 2.3, -75.0, 0.16, 0.05, 30.6)
+        Snow()
+        Block(K_BOX, x - 0.62, 2.3, -75.0, 0.6, 0.12, 32.1)
+        Block(K_BOX, x + 0.62, 2.3, -75.0, 0.6, 0.12, 32.1)
+        FOR k = 0 TO 5
+            Put(K_PILL, x + IIF(k MOD 2 = 0, 0.6, -0.6), 2.4, -62.0 - k * 5.2, 0.0, 0.0, 0.0, 0.3, 0.5, 1.6)
+        NEXT k
+        FOR k = 0 TO 37
+            IF Roll() < 0.8 THEN Pane(PaneKind(), x + 0.962, 1.2, -59.9 - k * 0.8, 0.36, 0.6, 0.0)
+            IF Roll() < 0.8 THEN Pane(PaneKind(), x - 0.962, 1.2, -59.9 - k * 0.8, 0.36, 0.6, 180.0)
+        NEXT k
+        Dye(232, 226, 208)
+        Block(K_BOX, x, 0.0, -58.6, 1.2, 3.0, 0.5)
+        SnowTop(x, 3.0, -58.6, 1.2, 0.5)
+        Dye(236, 236, 244)
+        Print3("PX" + STR$(s + 1), x + 2.2, 0.05, -58.0, 0.1, 0)
+    NEXT s
+ENDSUB
+
+' The edge of the board: tall connector blocks as mountains at the far
+' end, lower ones along both sides.
+SUB Mountains()
+    DIM x AS DOUBLE = -68.0
+    DIM k AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DO WHILE x < 66
+        DIM w AS DOUBLE = Between(7.0, 13.0)
+        DIM h AS DOUBLE = Between(8.0, 19.0)
+        DIM d AS DOUBLE = Between(6.0, 9.0)
+        DIM mx AS DOUBLE = x + w / 2
+        DIM sort_of AS DOUBLE = Roll()
+        IF sort_of < 0.7 THEN
+            Dye(170, 176, 196)
+            Block(K_BOXM, mx, 0.0, -108.0, w, h, d)
+            DIM cols AS INTEGER = MAX([1, INT(w / 3.2)])
+            DIM rows AS INTEGER = MAX([1, INT(h / 3.6)])
+            FOR k = 0 TO rows - 1
+                FOR c = 0 TO cols - 1
+                    DIM px AS DOUBLE = mx - w / 2 + (c + 0.5) * w / cols
+                    Dye(20, 20, 32)
+                    Block(K_BOX, px, 1.2 + k * 3.5, -108.0 + d / 2, w / cols - 0.8, 2.2, 0.2)
+                    Dye(40, 60, 150)
+                    Block(K_BOX, px, 1.9 + k * 3.5, -107.9 + d / 2, w / cols - 1.3, 0.5, 0.1)
+                    Pane(K_BLUE, px, 2.9 + k * 3.5, -107.88 + d / 2, w / cols - 1.6, 0.3, 270.0)
+                NEXT c
+            NEXT k
+            Snow()
+            Block(K_BOX, mx, h, -108.0, w + 0.3, 0.5, d + 0.3)
+            Put(K_PILL, mx - w * 0.15, h + 0.45, -108.0, 0.0, 0.0, 0.0, w * 0.36, 2.5 + 3 * Roll(), d * 0.4)
+            Put(K_PILL, mx + w * 0.25, h + 0.45, -107.0, 0.0, 0.0, 0.0, w * 0.22, 1.5 + 2 * Roll(), d * 0.3)
+        ELSE
+            ' Three round sockets on top of each other.
+            Dye(40, 40, 54)
+            Block(K_BOX, mx, 0.0, -108.0, w * 0.7, h * 0.8, d)
+            FOR k = 0 TO 2
+                DyeOf(GIFT_TINTS, 1 + k * 2, 1.0)
+                Put(K_CYL, mx, (0.2 + k * 0.27) * h * 0.8, -108.0 + d / 2 + 0.3, 90.0, 0.0, 0.0, w * 0.2, 1.0, w * 0.2)
+                Dye(16, 16, 24)
+                Put(K_CYL, mx, (0.2 + k * 0.27) * h * 0.8, -108.0 + d / 2 + 0.36, 90.0, 0.0, 0.0, w * 0.1, 1.0, w * 0.1)
+            NEXT k
+            Snow()
+            Block(K_BOX, mx, h * 0.8, -108.0, w * 0.7 + 0.3, 0.5, d + 0.3)
+            Put(K_PILL, mx, h * 0.8 + 0.45, -108.0, 0.0, 0.0, 0.0, w * 0.26, 3.0, d * 0.4)
+        ENDIF
+        x = x + w + Between(0.3, 1.6)
+    LOOP
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, -1, 1)
+        DIM z AS DOUBLE = 20.0
+        DO WHILE z > -98
+            DIM span_len AS DOUBLE = Between(5.0, 11.0)
+            DIM tall AS DOUBLE = Between(3.0, 8.0)
+            IF Roll() < 0.6 THEN
+                Dye(30 + 30 * Roll(), 30 + 20 * Roll(), 44 + 60 * Roll())
+                Block(K_BOX, side * 66.5, 0.0, z - span_len / 2, 4.6, tall, span_len)
+                Snow()
+                Block(K_BOX, side * 66.5, tall, z - span_len / 2, 4.8, 0.3, span_len + 0.2)
+                Put(K_PILL, side * 66.5, tall + 0.28, z - span_len / 2, 0.0, 0.0, 0.0, 1.8, 1.4, span_len * 0.36)
+                FOR k = 0 TO INT(span_len / 1.1) - 1
+                    FOR c = 0 TO INT(tall / 1.4) - 1
+                        IF Roll() < 0.6 THEN Pane(PaneKind(), side * 66.5 - side * 2.31, 1.0 + c * 1.4, z - 0.6 - k * 1.1, 0.5, 0.7, 90 + side * 90)
+                    NEXT c
+                NEXT k
+            ENDIF
+            z = z - span_len - Between(0.5, 3.0)
+        LOOP
+    NEXT s
+ENDSUB
+
+' The lots, the traces between them with their vias, and the far towers.
+SUB FillBoard()
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR j = 0 TO 26
+        FOR i = 0 TO 25
+            DIM cx AS DOUBLE = -62.5 + i * 5.0
+            DIM cz AS DOUBLE = 27.5 - j * 5.0
+            IF LotFree(cx, cz) THEN
+                Lot(cx, cz, IIF(ABS(cx) < 24 ANDALSO cz > -72 ANDALSO cz < 8, 1, 0))
+            ENDIF
+        NEXT i
+    NEXT j
+    ' Traces in the lanes between the lots: runs of two to four lines that
+    ' end in vias.
+    FOR i = -13 TO 13
+        IF ABS(i) > 1 THEN
+            DIM z AS DOUBLE = 28.0 - Roll() * 6
+            DO WHILE z > -98
+                DIM span_len AS DOUBLE = Between(6.0, 26.0)
+                DIM lines AS INTEGER = 2 + INT(Roll() * 3)
+                FOR k = 0 TO lines - 1
+                    DIM lx AS DOUBLE = i * 5.0 + (k - (lines - 1) / 2) * 0.2
+                    DIM cut AS DOUBLE = k * 0.5
+                    Dye(40, 124, 78)
+                    Block(K_BOX, lx, 0.0, z - span_len / 2, 0.08, 0.04, span_len - cut)
+                    Dye(214, 180, 90)
+                    Put(K_DISC, lx, 0.0, z - cut / 2, 0.0, 0.0, 0.0, 0.11, 0.05, 0.11)
+                    Put(K_DISC, lx, 0.0, z - span_len + cut / 2, 0.0, 0.0, 0.0, 0.11, 0.05, 0.11)
+                    Dye(14, 30, 26)
+                    IF ABS(lx) < 22 ANDALSO z > -70 THEN Put(K_DISC, lx, 0.04, z - cut / 2, 0.0, 0.0, 0.0, 0.045, 0.015, 0.045)
+                    IF ABS(lx) < 22 ANDALSO z > -70 THEN Put(K_DISC, lx, 0.04, z - span_len + cut / 2, 0.0, 0.0, 0.0, 0.045, 0.015, 0.045)
+                NEXT k
+                z = z - span_len - Between(1.0, 8.0)
+            LOOP
+        ENDIF
+    NEXT i
+    FOR j = -19 TO 5
+        DIM x AS DOUBLE = -66.0 + Roll() * 6
+        DO WHILE x < 64
+            DIM span2 AS DOUBLE = Between(6.0, 26.0)
+            DIM lines2 AS INTEGER = 2 + INT(Roll() * 3)
+            IF x + span2 < -5.2 ORELSE x > 5.2 ORELSE j > 3 ORELSE j < -18 THEN
+                FOR k = 0 TO lines2 - 1
+                    DIM lz AS DOUBLE = j * 5.0 + (k - (lines2 - 1) / 2) * 0.2
+                    Dye(40, 124, 78)
+                    Block(K_BOX, x + span2 / 2, 0.0, lz, span2 - k * 0.5, 0.04, 0.08)
+                    Dye(214, 180, 90)
+                    Put(K_DISC, x + k * 0.25, 0.0, lz, 0.0, 0.0, 0.0, 0.11, 0.05, 0.11)
+                    Put(K_DISC, x + span2 - k * 0.25, 0.0, lz, 0.0, 0.0, 0.0, 0.11, 0.05, 0.11)
+                NEXT k
+            ENDIF
+            x = x + span2 + Between(1.0, 8.0)
+        LOOP
+    NEXT j
+ENDSUB
+
+' ---------------------------------------------------------------- the ground
+
+' How high the snow lies at the places x, z: below 0 the board shows.
+FUNC SnowHigh(x AS ARRAY, z AS ARRAY) AS ARRAY
+    DIM n AS ARRAY = 0.5 * SIN(x * 0.31 + z * 0.17 + 1.3) + 0.35 * SIN(x * 0.73 - z * 0.52 + 0.4) + 0.25 * SIN(x * 1.37 + z * 1.71 + 2.2) + 0.15 * SIN(x * 3.1 - z * 2.7)
+    DIM lane_x AS ARRAY = EXP(((x - FLOOR(x / 5 + 0.5) * 5) / 0.75) ^ 2 * -1)
+    DIM lane_z AS ARRAY = EXP(((z - FLOOR(z / 5 + 0.5) * 5) / 0.75) ^ 2 * -1)
+    n = n - lane_x * (0.6 + 0.6 * SIN(z * 0.23 + x * 0.04)) - lane_z * (0.6 + 0.6 * SIN(x * 0.19 + 1.0))
+    DIM h AS ARRAY = CLAMP((n + 0.5) * 0.7, -0.3, 0.1) + 0.04 * SIN(x * 2.3 + 0.3) * SIN(z * 2.1 + 1.1) + 0.03
+    DIM street AS ARRAY = CLAMP((4.75 - ABS(x)) * 20, 0, 1) * CLAMP((9.0 - z) * 20, 0, 1) * CLAMP((z + 92.5) * 20, 0, 1)
+    RETURN h - street * 0.7
+ENDFUNC
+
+' A sheet of snow over a part of the board as one geometry; hollow leaves
+' out the part the finer sheet covers.
+FUNC SnowSheet(x0 AS DOUBLE, x1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE, cell AS DOUBLE, hollow AS BOOLEAN) AS INTEGER
+    DIM nx AS INTEGER = INT((x1 - x0) / cell) + 1
+    DIM nz AS INTEGER = INT((z1 - z0) / cell) + 1
+    DIM idx AS ARRAY = IOTA(nx * nz, 0)
+    DIM x AS ARRAY = x0 + (idx MOD nx) * cell
+    DIM z AS ARRAY = z0 + INT(idx / nx) * cell
+    DIM h AS ARRAY = SnowHigh(x, z)
+    IF hollow THEN h = h - CLAMP((13.9 - ABS(x)) * 20, 0, 1) * CLAMP((3.9 - z) * 20, 0, 1) * CLAMP((z + 65.9) * 20, 0, 1) * 0.9
+    DIM cells AS ARRAY = IOTA((nx - 1) * (nz - 1), 0)
+    DIM a AS ARRAY = INT(cells / (nx - 1)) * nx + (cells MOD (nx - 1))
+    RETURN SCENE.CREATE("geometry", {"positions": FLATTEN(TRANSPOSE(STACK(0, x, h, z))), "indices": FLATTEN(TRANSPOSE(STACK(0, a, a + nx, a + 1, a + 1, a + nx, a + nx + 1)))})
+ENDFUNC
+
+SUB Ground()
+    DIM board AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 140, "height": 0.6, "depth": 145}), "material": SCENE.CREATE("toon", {"color": [5, 44, 32], "shadecolor": [3, 20, 30], "steps": 2, "edge": 0.03}), "position": [0, -0.3, -42.5]})
+    SCENE.ADD(town_root, board)
+    DIM snow_mat AS INTEGER = SCENE.CREATE("toon", {"color": [84, 108, 146], "shadecolor": [28, 44, 84], "steps": 3, "edge": 0.06})
+    SCENE.ADD(town_root, SCENE.CREATE("mesh", {"geometry": SnowSheet(-70.0, 70.0, -115.0, 30.0, 1.6, TRUE), "material": snow_mat}))
+    SCENE.ADD(town_root, SCENE.CREATE("mesh", {"geometry": SnowSheet(-14.2, 14.2, -66.2, 4.2, 0.45, FALSE), "material": snow_mat}))
+ENDSUB
+
+' ---------------------------------------------------------------- what FRAME moves
+
+' The bus: nine traces cut into pieces whose colours FRAME writes,
+' and the bright heads of the pulses.
+SUB MakeTraces(parent AS INTEGER)
+    DIM per_trace AS INTEGER = 56
+    DIM piece AS DOUBLE = (TRACE_FROM - TRACE_TO) / per_trace
+    DIM n AS INTEGER = per_trace * 9
+    DIM idx AS ARRAY = IOTA(n, 0)
+    seg_no = INT(idx / per_trace)
+    seg_x = seg_no - 4.0
+    seg_z = TRACE_FROM - (idx MOD per_trace + 0.5) * piece
+    seg_u = (TRACE_FROM - seg_z) / PULSE_REACH - seg_no * 0.06
+    seg_slot = seg_no + 330 * 9
+    ' which pulses a line carries: one row per pulse number -330 to 10
+    DIM slots AS ARRAY = IOTA(341 * 9, 0)
+    pulse_on = IIF(Dice((INT(slots / 9) - 329) * -7.13 + (slots MOD 9) * 3.17) > 0.3, 1, 0)
+    DIM none AS ARRAY = ZEROS([n])
+    seg_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": [480, 480, 480]})})
+    SCENE.SET(seg_mesh, "instances", TRANSPOSE(STACK(0, seg_x, none + 0.0175, seg_z, none, none, none, none + 0.26, none + 0.035, none + piece)))
+    SCENE.ADD(parent, seg_mesh)
+    DIM heads AS ARRAY = IOTA(72, 0)
+    head_no = INT(heads / 8)
+    head_x = head_no - 4.0
+    head_step = heads MOD 8
+    head_mat = SCENE.CREATE("lambert", {"color": [4, 14, 14], "emissive": [150, 255, 240], "emissiveintensity": 2.0})
+    head_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": head_mat})
+    SCENE.ADD(parent, head_mesh)
+ENDSUB
+
+' One box of the train: the car it belongs to, how far behind the middle
+' of the car it sits, its height above the track, its size across, up and
+' along the track, and its colour. A load carries the bit of its car.
+SUB TrainBox(car AS INTEGER, back AS DOUBLE, up AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, r AS DOUBLE, g AS DOUBLE, b AS DOUBLE)
+    train_back[train_n] = car * 0.095 + back
+    train_up[train_n] = up
+    train_sx[train_n] = sx
+    train_sy[train_n] = sy
+    train_sz[train_n] = sz
+    train_tints[train_n * 3] = r
+    train_tints[train_n * 3 + 1] = g
+    train_tints[train_n * 3 + 2] = b
+    train_n = train_n + 1
+ENDSUB
+
+' The toy train: a locomotive and eight wagons, each wagon one bit. The
+' boxes of the train come first, the eight loads last.
+SUB MakeTrain(parent AS INTEGER)
+    train_back = ZEROS([57])
+    train_up = ZEROS([57])
+    train_sx = ZEROS([57])
+    train_sy = ZEROS([57])
+    train_sz = ZEROS([57])
+    train_bit = ZEROS([57]) + 1
+    train_load = ZEROS([57])
+    train_tints = ZEROS([171])
+    train_n = 0
+    TrainBox(0, 0.0, 0.016, 0.05, 0.012, 0.085, 40, 36, 50)
+    TrainBox(0, -0.012, 0.042, 0.04, 0.04, 0.055, 200, 40, 46)
+    TrainBox(0, 0.028, 0.05, 0.05, 0.056, 0.028, 40, 140, 70)
+    TrainBox(0, -0.028, 0.073, 0.014, 0.022, 0.014, 40, 36, 50)
+    TrainBox(0, 0.028, 0.081, 0.058, 0.006, 0.034, 232, 232, 240)
+    TrainBox(0, -0.044, 0.044, 0.016, 0.016, 0.01, 255, 226, 130)
+    TrainBox(0, -0.028, 0.012, 0.062, 0.018, 0.016, 96, 90, 112)
+    TrainBox(0, 0.0, 0.012, 0.062, 0.018, 0.016, 96, 90, 112)
+    TrainBox(0, 0.028, 0.012, 0.062, 0.018, 0.016, 96, 90, 112)
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 8
+        DIM hue AS INTEGER = ((k - 1) MOD 6) * 3
+        TrainBox(k, 0.0, 0.016, 0.046, 0.012, 0.074, 40, 36, 50)
+        TrainBox(k, 0.0, 0.036, 0.056, 0.028, 0.07, GIFT_TINTS[hue], GIFT_TINTS[hue + 1], GIFT_TINTS[hue + 2])
+        TrainBox(k, 0.0, 0.052, 0.059, 0.005, 0.073, 236, 236, 244)
+        TrainBox(k, -0.022, 0.012, 0.062, 0.018, 0.016, 96, 90, 112)
+        TrainBox(k, 0.022, 0.012, 0.062, 0.018, 0.016, 96, 90, 112)
+    NEXT k
+    FOR k = 1 TO 8
+        train_bit[train_n] = 2 ^ (k - 1)
+        train_load[train_n] = 1
+        TrainBox(k, 0.0, 0.07, 0.036, 0.032, 0.036, 255, 255, 255)
+    NEXT k
+    train_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [110, 150, 210], "steps": 2, "edge": 0.03, "emissive": [150, 230, 255], "emissiveintensity": 0.12})})
+    SCENE.SET(train_mesh, "instancecolors", TAKE(147, train_tints))
+    SCENE.ADD(parent, train_mesh)
+    load_mat = SCENE.CREATE("lambert", {"color": [6, 20, 16], "emissive": [80, 255, 170], "emissiveintensity": 1.6})
+    load_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": load_mat})
+    SCENE.ADD(parent, load_mesh)
+ENDSUB
+
+' One part of a gondola or of its carrier, around the mast of its fan: the
+' direction it lies in, how far from the mast, how high, its size along
+' the turn, up and outward, and its colour.
+SUB RidePart(turn AS DOUBLE, far AS DOUBLE, y AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, r AS DOUBLE, g AS DOUBLE, b AS DOUBLE)
+    DIM at AS INTEGER = ride_n * 9
+    ride_rows[at] = far * COS(RADIANS(turn))
+    ride_rows[at + 1] = y
+    ride_rows[at + 2] = -far * SIN(RADIANS(turn))
+    ride_rows[at + 4] = turn + 90
+    ride_rows[at + 6] = sx
+    ride_rows[at + 7] = sy
+    ride_rows[at + 8] = sz
+    ride_tints[ride_n * 3] = r
+    ride_tints[ride_n * 3 + 1] = g
+    ride_tints[ride_n * 3 + 2] = b
+    ride_n = ride_n + 1
+ENDSUB
+
+' What turns on the card. Each fan is a group that FRAME turns around its
+' mast: nine blades and six gondolas on their carriers. Around each fan
+' two rings of lights, one at the height of the blades and one on the
+' deck, and a beam of light from the top of the mast.
+SUB MakeFans(parent AS INTEGER)
+    DIM glows AS ARRAY = RING_TINTS
+    ' A blade: swept back and pitched, the leading edge high; it lies
+    ' around the z axis. Bright at the tip and at the leading edge.
+    DIM far AS ARRAY = [0.16, 0.45, 0.75, 1.0]
+    DIM lag AS ARRAY = [0.0, 0.05, 0.14, 0.27]
+    DIM chord AS ARRAY = [0.16, 0.34, 0.4, 0.24]
+    DIM shine AS ARRAY = [70, 150, 215, 255]
+    DIM spots AS ARRAY = ZEROS([24])
+    DIM shades AS ARRAY = ZEROS([24])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        spots[k * 6] = far[k]
+        spots[k * 6 + 1] = chord[k] / 2 - lag[k]
+        spots[k * 6 + 2] = chord[k] * 0.26
+        spots[k * 6 + 3] = far[k]
+        spots[k * 6 + 4] = chord[k] / -2 - lag[k]
+        spots[k * 6 + 5] = chord[k] * -0.26
+        shades[k * 6] = shine[k]
+        shades[k * 6 + 1] = shine[k]
+        shades[k * 6 + 2] = shine[k]
+        shades[k * 6 + 3] = shine[k] * 0.4
+        shades[k * 6 + 4] = shine[k] * 0.4
+        shades[k * 6 + 5] = shine[k] * 0.4
+    NEXT k
+    DIM blade AS INTEGER = SCENE.CREATE("geometry", {"positions": spots, "indices": [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5, 5, 6, 7], "colors": shades})
+    DIM nine AS ARRAY = ZEROS([9])
+    DIM blades AS ARRAY = TRANSPOSE(STACK(0, nine, nine + FAN_HIGH, nine, nine - 90, nine, IOTA(9, 0) * 40.0, nine + FAN_REACH, nine + FAN_REACH, nine + FAN_REACH))
+    DIM box AS INTEGER = SCENE.CREATE("box")
+    DIM f AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    FOR f = 0 TO 2
+        DIM lr AS DOUBLE = glows[f * 3]
+        DIM lg AS DOUBLE = glows[f * 3 + 1]
+        DIM lb AS DOUBLE = glows[f * 3 + 2]
+        fan_node[f] = SCENE.CREATE("group", {"position": [FAN_X, 0.0, FAN_Z[f]]})
+        SCENE.ADD(parent, fan_node[f])
+        blade_mat[f] = SCENE.CREATE("basic", {"color": [lr, lg, lb], "side": "both"})
+        DIM blade_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": blade, "material": blade_mat[f]})
+        SCENE.SET(blade_mesh, "instances", blades)
+        SCENE.ADD(fan_node[f], blade_mesh)
+        ' Six gondolas: an arm from the mast, a pole down from it, the
+        ' body with a back, two lit runners, a lit line and a lantern.
+        ride_n = 0
+        ride_rows = ZEROS([432])
+        ride_tints = ZEROS([144])
+        FOR s = 0 TO 5
+            DIM turn AS DOUBLE = s * 60.0 + 20.0
+            RidePart(turn, 1.55, FAN_HIGH - 0.2, 0.08, 0.08, 3.1, 14, 44, 52)
+            RidePart(turn, 3.0, 5.1, 0.05, 2.5, 0.05, 20, 64, 74)
+            RidePart(turn, 3.0, 3.5, 1.3, 0.5, 0.7, 12, 40, 52)
+            RidePart(turn, 2.68, 3.9, 1.3, 0.55, 0.1, 9, 30, 42)
+            RidePart(turn, 3.3, 3.16, 1.7, 0.08, 0.08, lr, lg, lb)
+            RidePart(turn, 2.7, 3.16, 1.7, 0.08, 0.08, lr, lg, lb)
+            RidePart(turn, 3.37, 3.62, 1.32, 0.07, 0.04, lr, lg, lb)
+            RidePart(turn, 3.0, 4.4, 0.16, 0.2, 0.16, 235, 255, 255)
+        NEXT s
+        ride_mat[f] = SCENE.CREATE("basic", {"color": [420, 420, 420]})
+        DIM ride_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": box, "material": ride_mat[f]})
+        SCENE.SET(ride_mesh, "instances", ride_rows)
+        SCENE.SET(ride_mesh, "instancecolors", ride_tints)
+        SCENE.ADD(fan_node[f], ride_mesh)
+    NEXT f
+
+    ' The rings: 40 lights on each, the upper rings first.
+    DIM idx AS ARRAY = IOTA(240, 0)
+    DIM ring AS ARRAY = INT(idx / 40)
+    DIM led_fan AS ARRAY = ring MOD 3
+    DIM upper AS ARRAY = IIF(ring < 3, 1, 0)
+    DIM around AS ARRAY = (idx MOD 40) * (TWO_PI / 40)
+    DIM reach AS DOUBLE = FAN_REACH + 0.1
+    led_u = (idx MOD 40) / 10 * (1 - 2 * (led_fan MOD 2)) * (upper * 2 - 1)
+    led_r = glows[led_fan * 3]
+    led_g = glows[led_fan * 3 + 1]
+    led_b = glows[led_fan * 3 + 2]
+    DIM none AS ARRAY = ZEROS([240])
+    led_mesh = SCENE.CREATE("mesh", {"geometry": box, "material": SCENE.CREATE("basic", {"color": [700, 700, 700]})})
+    SCENE.SET(led_mesh, "instances", TRANSPOSE(STACK(0, FAN_X + COS(around) * reach, 2.56 + upper * (FAN_HIGH - 2.56), FAN_Z[led_fan] - SIN(around) * reach, none, DEGREES(around) + 90, none, none + 0.6, none + 0.16, none + 0.16)))
+    SCENE.ADD(parent, led_mesh)
+
+    ' A beam of light straight up from the top of each mast: two crossed
+    ' sheets, bright at the foot and black at the top, added to the sky.
+    DIM beam AS INTEGER = SCENE.CREATE("geometry", {"positions": [-0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 1.0, 0.0, -0.5, 1.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.0, 1.0, -0.5], "indices": [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7], "colors": [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0]})
+    beam_mat = SCENE.CREATE("basic", {"color": [255, 255, 255], "transparent": TRUE, "blending": "additive", "side": "both"})
+    beam_mesh = SCENE.CREATE("mesh", {"geometry": beam, "material": beam_mat})
+    SCENE.SET(beam_mesh, "instances", [FAN_X, FAN_HIGH + 1.1, FAN_Z[0], 0.0, 0.0, 0.0, 0.7, 38.0, 0.7, FAN_X, FAN_HIGH + 1.1, FAN_Z[1], 0.0, 0.0, 0.0, 0.7, 38.0, 0.7, FAN_X, FAN_HIGH + 1.1, FAN_Z[2], 0.0, 0.0, 0.0, 0.7, 38.0, 0.7])
+    SCENE.SET(beam_mesh, "instancecolors", glows)
+    SCENE.ADD(parent, beam_mesh)
+ENDSUB
+
+' The lights of the trees, one mesh for each colour, and the star.
+SUB MakeTwinkles(parent AS INTEGER)
+    DIM glows AS ARRAY = [0, 230, 255, 40, 255, 110, 150, 255, 230, 50, 110, 255]
+    DIM bulb AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 7, "heightsegments": 5})
+    tw_x = TAKE(tw_n, tw_x)
+    tw_y = TAKE(tw_n, tw_y)
+    tw_z = TAKE(tw_n, tw_z)
+    tw_size = TAKE(tw_n, tw_size)
+    tw_ring = TAKE(tw_n, tw_ring)
+    tw_tint = TAKE(tw_n, tw_tint)
+    DIM order AS ARRAY = GRADE(tw_tint * 100000 + IOTA(tw_n, 0))
+    tw_x = tw_x[order]
+    tw_y = tw_y[order]
+    tw_z = tw_z[order]
+    tw_size = tw_size[order]
+    tw_ring = tw_ring[order]
+    tw_tint = tw_tint[order]
+    DIM v AS ARRAY = SIN(IOTA(tw_n, 0) * 12.9898 + 7.7) * 43758.5453
+    tw_phase = (v - FLOOR(v)) * TWO_PI
+    tw_rate = 2 ^ INT((v * 7.3 - FLOOR(v * 7.3)) * 3)
+    DIM c AS INTEGER = 0
+    FOR c = 0 TO 3
+        tw_from[c] = SUM(IIF(tw_tint < c, 1, 0)) * 9
+        tw_len[c] = SUM(IIF(tw_tint = c, 1, 0)) * 9
+        tw_mat[c] = SCENE.CREATE("lambert", {"color": [4, 12, 12], "emissive": [glows[c * 3], glows[c * 3 + 1], glows[c * 3 + 2]], "emissiveintensity": 2.2})
+        tw_mesh[c] = SCENE.CREATE("mesh", {"geometry": bulb, "material": tw_mat[c]})
+        SCENE.ADD(parent, tw_mesh[c])
+    NEXT c
+    DIM corners AS ARRAY = ZEROS([20])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 9
+        DIM reach AS DOUBLE = IIF(k MOD 2 = 0, 1.0, 0.42)
+        corners[k * 2] = SIN(k * MATH.PI / 5) * reach
+        corners[k * 2 + 1] = COS(k * MATH.PI / 5) * reach
+    NEXT k
+    star_mat = SCENE.CREATE("lambert", {"color": [10, 50, 50], "emissive": [150, 255, 235], "emissiveintensity": 2.0})
+    star_node = SCENE.CREATE("group", {"position": [TREE_X, 8.45, TREE_Z]})
+    SCENE.ADD(star_node, SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": corners, "depth": 0.3}), "material": star_mat, "position": [0, 0, -0.08], "scale": [0.55, 0.55, 0.55], "outline": 1.4, "outlinecolor": [10, 100, 100]}))
+    SCENE.ADD(parent, star_node)
+ENDSUB
+
+' The hands of the two clocks and the lit parts of the cathedral.
+SUB MakeClock(parent AS INTEGER)
+    hand_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": [255, 60, 90]})})
+    SCENE.ADD(parent, hand_mesh)
+ENDSUB
+
+' ---------------------------------------------------------------- from the pool to the meshes
+
+' The rows of an n x 9 matrix, as a flat array, that have a 1 in hit.
+FUNC Sift(rows AS ARRAY, hit AS ARRAY, n AS INTEGER) AS ARRAY
+    DIM picked AS ARRAY = TAKE(SUM(hit), GRADE((1 - hit) * 1000000 + IOTA(n, 0)))
+    RETURN FLATTEN(rows[picked])
+ENDFUNC
+
+SUB Flush()
+    DIM n AS INTEGER = pool_n
+    DIM order AS ARRAY = GRADE(TAKE(n, pool_kind) * 1000000 + IOTA(n, 0))
+    DIM rows AS ARRAY = RESHAPE(TAKE(n * 9, pool), [n, 9])
+    DIM flat_rows AS ARRAY = FLATTEN(rows[order])
+    DIM tints AS ARRAY = RESHAPE(TAKE(n * 3, pool_tint), [n, 3])
+    DIM flat_tints AS ARRAY = FLATTEN(tints[order])
+    DIM row_at AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    FOR k = 0 TO kind_n - 1
+        DIM cnt AS INTEGER = kind_count[k]
+        IF cnt > 0 THEN
+            DIM part AS ARRAY = TAKE(cnt * 9, DROP(row_at * 9, flat_rows))
+            DIM part_tints AS ARRAY = TAKE(cnt * 3, DROP(row_at * 3, flat_tints))
+            DIM geo AS INTEGER = CINT(kind_geo[k])
+            IF kind_mode[k] = 1 THEN
+                DIM grid AS ARRAY = RESHAPE(part, [cnt, 9])
+                DIM zs AS ARRAY = SLICE(grid, 1, 2)
+                FOR b = 0 TO LEN(BAND_EDGES) - 2
+                    DIM hit AS ARRAY = IIF(zs <= BAND_EDGES[b], 1, 0) * IIF(zs > BAND_EDGES[b + 1], 1, 0)
+                    IF SUM(hit) > 0 THEN
+                        DIM mat AS INTEGER = SCENE.CREATE("lambert", {"color": [16, 12, 10], "emissive": [kind_glow[k * 3], kind_glow[k * 3 + 1], kind_glow[k * 3 + 2]], "emissiveintensity": kind_base[k]})
+                        DIM lamp_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": mat})
+                        SCENE.SET(lamp_mesh, "instances", Sift(grid, hit, cnt))
+                        SCENE.ADD(town_root, lamp_mesh)
+                        lamp_mats[lamp_n] = mat
+                        lamp_base[lamp_n] = kind_base[k]
+                        lamp_z[lamp_n] = (BAND_EDGES[b] + BAND_EDGES[b + 1]) / 2
+                        lamp_n = lamp_n + 1
+                    ENDIF
+                NEXT b
+            ELSEIF kind_mode[k] = 2 THEN
+                kept_rows{STR$(k)} = part
+                kept_tints{STR$(k)} = part_tints
+            ELSE
+                DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": CINT(kind_mat[k])})
+                SCENE.SET(mesh, "instances", part)
+                IF kind_mode[k] = 0 THEN SCENE.SET(mesh, "instancecolors", part_tints)
+                IF kind_line[k] > 0 THEN
+                    SCENE.SET(mesh, "outline", kind_line[k])
+                    SCENE.SET(mesh, "outlinecolor", LINE_TINT)
+                ENDIF
+                SCENE.ADD(town_root, mesh)
+            ENDIF
+        ENDIF
+        row_at = row_at + cnt
+    NEXT k
+ENDSUB
+
+' The shops of RAM Row: walls, goods in boxes and goods in balls, each as
+' a lit and a dim mesh that share the rows between them.
+SUB MakeShops(parent AS INTEGER)
+    DIM kinds AS ARRAY = [K_SWALL, K_SBOX, K_SBALL]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM geo AS INTEGER = CINT(kind_geo[kinds[k]])
+        shop_rows{STR$(k)} = kept_rows{STR$(kinds[k])}
+        shop_tints{STR$(k)} = kept_tints{STR$(kinds[k])}
+        IF k = 0 THEN
+            shop_lit_mat[k] = SCENE.CREATE("lambert", {"color": [16, 34, 40], "emissive": [150, 235, 255], "emissiveintensity": 1.0})
+            shop_dim_mat[k] = SCENE.CREATE("lambert", {"color": [16, 34, 40], "emissive": [150, 235, 255], "emissiveintensity": 0.1})
+        ELSE
+            shop_lit_mat[k] = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [130, 160, 200], "steps": 2, "edge": 0.03, "emissive": [150, 230, 255], "emissiveintensity": 0.2, "highlight": IIF(k = 2, 0.7, 0.0), "highlightsize": 0.25})
+            shop_dim_mat[k] = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [110, 150, 210], "steps": 2, "edge": 0.03, "emissive": [150, 230, 255], "emissiveintensity": 0.02, "highlight": IIF(k = 2, 0.7, 0.0), "highlightsize": 0.25})
+        ENDIF
+        shop_lit[k] = SCENE.CREATE("mesh", {"geometry": geo, "material": shop_lit_mat[k]})
+        shop_dim[k] = SCENE.CREATE("mesh", {"geometry": geo, "material": shop_dim_mat[k]})
+        SCENE.ADD(parent, shop_lit[k])
+        SCENE.ADD(parent, shop_dim[k])
+    NEXT k
+    ' The light a lit window throws on the pavement.
+    DIM none AS ARRAY = ZEROS([shop_n])
+    shop_z = TAKE(shop_n, shop_z)
+    DIM zs AS ARRAY = shop_z
+    shop_pools = SCENE.CREATE("mesh", {"geometry": CINT(kind_geo[K_POOL]), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "transparent": TRUE, "blending": "additive", "side": "both"})})
+    SCENE.SET(shop_pools, "instances", TRANSPOSE(STACK(0, none - 3.55, none + 0.045, zs, none, none, none, none + 1.25, none + 1.0, none + 0.62)))
+    SCENE.ADD(parent, shop_pools)
+ENDSUB
+
+' ---------------------------------------------------------------- BUILD
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    town_root = SCENE.CREATE("group", {"name": "city"})
+    SCENE.ADD(parent, town_root)
+    pool = ZEROS([POOL_ROWS * 9])
+    pool_tint = ZEROS([POOL_ROWS * 3])
+    pool_kind = ZEROS([POOL_ROWS])
+
+    DIM toon AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [110, 150, 210], "steps": 2, "edge": 0.03, "rim": 0.25, "rimcolor": [60, 220, 255]})
+    DIM metal AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [100, 140, 190], "steps": 3, "edge": 0.04, "highlight": 0.45, "highlightcolor": [170, 255, 250], "highlightsize": 0.3})
+    DIM box AS INTEGER = SCENE.CREATE("box")
+    DIM tube AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 12})
+    DIM tube_near AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 28})
+    DIM sheet AS INTEGER = SCENE.CREATE("plane")
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 12, "heightsegments": 8})
+    DIM bulb AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 6, "heightsegments": 4})
+    K_BOX = Kind(box, toon, 0, 0.0)
+    K_BOXO = Kind(box, toon, 0, 1.4)
+    K_BOXM = Kind(box, metal, 0, 0.0)
+    K_CYL = Kind(tube, toon, 0, 0.0)
+    K_CYLO = Kind(tube_near, toon, 0, 1.5)
+    K_CYLM = Kind(SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 10}), metal, 0, 0.0)
+    K_DISC = Kind(SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 5}), metal, 0, 0.0)
+    K_BALL = Kind(ball, toon, 0, 0.0)
+    K_DOME = Kind(SCENE.MODEL("lathe", {"points": [0.0, -0.03, 1.0, -0.03, 1.05, 0.06, 0.8, 0.24, 0.0, 0.36], "segments": 8}), toon, 0, 0.0)
+    K_PILL = Kind(SCENE.MODEL("lathe", {"points": [1.0, 0.0, 0.9, 0.2, 0.5, 0.3, 0.0, 0.3], "segments": 6}), toon, 0, 0.0)
+    K_DRIFT = Kind(SCENE.MODEL("lathe", {"points": [1.0, 0.0, 0.93, 0.18, 0.6, 0.3, 0.0, 0.3], "segments": 16}), toon, 0, 0.0)
+    K_CONE = Kind(SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 1, "height": 1, "radialsegments": 16}), toon, 0, 0.0)
+    K_RING = Kind(SCENE.CREATE("torus", {"radius": 1, "tube": 0.12, "radialsegments": 6, "tubularsegments": 20}), toon, 0, 0.0)
+    K_ARC = Kind(SCENE.MODEL("lathe", {"points": [1.008, 0.0, 1.008, 1.0], "segments": 6, "angle": 40}), toon, 0, 0.0)
+    K_PAD = Kind(SCENE.MODEL("lathe", {"points": [1.0, 0.0, 0.8, 0.35, 0.4, 0.55, 0.0, 0.6], "segments": 6}), metal, 0, 0.0)
+    K_INK = Kind(sheet, SCENE.CREATE("basic", {"color": [255, 255, 255]}), 0, 0.0)
+    K_GLASS = Kind(sheet, SCENE.CREATE("basic", {"color": [170, 210, 255], "opacity": 0.05, "transparent": TRUE, "side": "both"}), 3, 0.0)
+    K_STREAK = Kind(sheet, SCENE.CREATE("basic", {"color": [255, 255, 255], "opacity": 0.1, "transparent": TRUE, "side": "both"}), 3, 0.0)
+    ' A round patch of light on the ground: bright in the middle, black at
+    ' the rim, added to what lies under it.
+    DIM spokes AS ARRAY = IOTA(16, 0) * TWO_PI / 16
+    DIM rim AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, COS(spokes), spokes * 0, SIN(spokes))))
+    DIM fan_tris AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, IOTA(16, 0) * 0, (IOTA(16, 0) + 1) MOD 16 + 1, IOTA(16, 0) + 1)))
+    DIM pool_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": FLATTEN([[0.0, 0.0, 0.0], rim]), "indices": fan_tris, "colors": FLATTEN([[150, 150, 150], ZEROS([48])])})
+    pool_mat = SCENE.CREATE("basic", {"color": [255, 255, 255], "transparent": TRUE, "blending": "additive", "side": "both"})
+    K_POOL = Kind(pool_geo, pool_mat, 0, 0.0)
+    K_PIPE = Kind(SCENE.MODEL("sweep", {"path": [1.9, 6.6, 0.0, 3.0, 6.2, 0.0, 4.0, 4.6, 0.0, 4.15, 2.4, 0.0, 4.15, 0.4, 0.0], "radius": 0.13, "radialsegments": 8, "smooth": 4}), metal, 0, 0.0)
+    K_MINT = Lamp(sheet, [30, 255, 140], 1.0)
+    K_BLUE = Lamp(sheet, [40, 130, 255], 1.3)
+    K_CYAN = Lamp(bulb, [0, 230, 255], 1.8)
+    K_GREEN = Lamp(bulb, [30, 255, 90], 1.7)
+    K_AZURE = Lamp(bulb, [50, 110, 255], 2.0)
+    K_SWALL = Kind(sheet, 0, 2, 0.0)
+    K_SBOX = Kind(box, 0, 2, 0.0)
+    K_SBALL = Kind(SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 10, "heightsegments": 6}), 0, 2, 0.0)
+    dial_mat = SCENE.CREATE("lambert", {"color": [20, 60, 60], "emissive": [110, 255, 235], "emissiveintensity": 0.5})
+    DIM turns AS ARRAY = IOTA(32, 0) * TWO_PI / 32
+    DIM disc_face AS INTEGER = SCENE.CREATE("geometry", {"positions": FLATTEN([[0.0, 0.0, 0.0], FLATTEN(TRANSPOSE(STACK(0, COS(turns) * 0.5, SIN(turns) * 0.5, turns * 0)))]), "indices": FLATTEN(TRANSPOSE(STACK(0, IOTA(32, 0) * 0, IOTA(32, 0) + 1, (IOTA(32, 0) + 1) MOD 32 + 1)))})
+    K_DIAL = Kind(disc_face, dial_mat, 3, 0.0)
+    rose_mat = SCENE.CREATE("lambert", {"color": [6, 30, 24], "emissive": [40, 255, 150], "emissiveintensity": 1.2})
+    K_ROSE = Kind(disc_face, rose_mat, 3, 0.0)
+    mark_mat = SCENE.CREATE("basic", {"color": [2, 18, 22]})
+    K_MARK = Kind(box, mark_mat, 3, 0.0)
+
+    Ground()
+    RamRow()
+    CapacitorTowers()
+    TransistorSquare()
+    GpuCard()
+    CpuCathedral()
+    SignTowers()
+    StreetFronts()
+    Slots()
+    Mountains()
+    FillBoard()
+    Flush()
+    lamp_z = TAKE(lamp_n, lamp_z)
+    MakeShops(town_root)
+    MakeTraces(town_root)
+    MakeTrain(town_root)
+    MakeFans(town_root)
+    MakeTwinkles(town_root)
+    MakeClock(town_root)
+
+    DIM rig AS MAP = {}
+    rig{"root"} = town_root
+    rig{"instances"} = pool_n
+    rig{"lamps"} = lamp_n
+    rig{"card"} = [CARD_X - 7.0, CARD_X + 7.0, 0.0, FAN_HIGH + 1.2, CARD_Z - 12.5, CARD_Z + 12.5]
+    rig{"fans"} = [FAN_X, FAN_HIGH, FAN_Z[0], FAN_X, FAN_HIGH, FAN_Z[1], FAN_X, FAN_HIGH, FAN_Z[2]]
+    pool = []
+    pool_tint = []
+    pool_kind = []
+    FRAME(rig, 0.0)
+    RETURN rig
+ENDFUNC
+
+' ---------------------------------------------------------------- FRAME
+
+' Numbers from 0 up to 1 that depend only on q.
+FUNC Dice(q AS ARRAY) AS ARRAY
+    DIM v AS ARRAY = SIN(q * 12.9898) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' The bus: every piece of a trace gets its colour. A pulse leaves on every
+' beat and runs toward -z, each line a little after the one beside it and
+' not every line on every beat, so that the bus carries a pattern.
+SUB Traces(bar AS DOUBLE)
+    DIM beats AS DOUBLE = bar * 4
+    DIM whole AS DOUBLE = FLOOR(beats)
+    DIM amp AS DOUBLE = BEAT.KICK_LEVEL(bar)
+    DIM from_z AS DOUBLE = TRACE_FROM
+    IF bar >= 48 ANDALSO bar < 56 THEN
+        from_z = BEAT.HER_Z(bar) - 0.6
+        amp = amp * 1.3
+    ENDIF
+    DIM u AS ARRAY = seg_u + ((from_z - TRACE_FROM) / PULSE_REACH - beats)
+    DIM whole_u AS ARRAY = FLOOR(u)
+    DIM reach AS DOUBLE = PULSE_REACH / 3.0
+    DIM glow AS ARRAY = EXP((u - whole_u) * reach) * pulse_on[CLAMP(whole_u, -330, 10) * 9 + seg_slot]
+    IF from_z < TRACE_FROM THEN glow = glow * IIF(seg_z < from_z, 1, 0)
+    DIM base AS VARIANT = 0.14 + 0.4 * BEAT.LIT(bar, 0.0)
+    DIM gain AS VARIANT = BEAT.LIT(bar, 0.0) * amp * EXP(-reach)
+    IF bar >= 16 ANDALSO bar < 17.1 THEN
+        ' while the front runs down the street every piece has its own level
+        DIM lit AS ARRAY = BEAT.LIT(bar, seg_z)
+        base = 0.14 + 0.4 * lit
+        gain = lit * (amp * EXP(-reach))
+    ENDIF
+    ' from the green of the line toward a pale cyan
+    glow = CLAMP(glow * gain, 0, 1)
+    DIM red AS VARIANT = base * 8
+    DIM green AS VARIANT = base * 150
+    DIM blue AS VARIANT = base * 104
+    SCENE.SET(seg_mesh, "instancecolors", TRANSPOSE(STACK(0, red + (150 - red) * glow, green + (255 - green) * glow, blue + (250 - blue) * glow)))
+
+    DIM level AS DOUBLE = amp * BEAT.LIT(bar, -30.0)
+    SCENE.SET(head_mesh, "visible", level > 0.01)
+    IF level > 0.01 THEN
+        DIM head_z AS ARRAY = from_z - (beats - whole + head_step + head_no * 0.06) * PULSE_REACH
+        DIM shown AS ARRAY = IIF(Dice((whole - head_step) * 7.13 + head_no * 3.17) > 0.3, 1, 0) * IIF(head_z > TRACE_TO, 1, 0)
+        DIM none AS ARRAY = ZEROS([72])
+        SCENE.SET(head_mesh, "instances", TRANSPOSE(STACK(0, head_x, shown * 3.046 - 3.0, head_z, none, none, none, none + 0.3, none + 0.03, none + 0.7)))
+        SCENE.SET(head_mat, "emissiveintensity", 2.6 * level)
+    ENDIF
+ENDSUB
+
+' The shops: those she has passed are lit, the others glow dimly.
+SUB Shops(bar AS DOUBLE)
+    DIM her_z AS DOUBLE = BEAT.HER_Z(bar)
+    DIM passed AS INTEGER = SUM(IIF(shop_z >= her_z - 0.4, 1, 0))
+    DIM k AS INTEGER = 0
+    IF passed <> shop_shown THEN
+        shop_shown = passed
+        FOR k = 0 TO 2
+            DIM rows AS ARRAY = shop_rows{STR$(k)}
+            DIM tints AS ARRAY = shop_tints{STR$(k)}
+            DIM total AS INTEGER = LEN(rows) / 9
+            DIM cut AS INTEGER = 0
+            IF passed > 0 THEN cut = shop_ends[(passed - 1) * 3 + k]
+            SCENE.SET(shop_lit[k], "visible", cut > 0)
+            SCENE.SET(shop_dim[k], "visible", cut < total)
+            IF cut > 0 THEN
+                SCENE.SET(shop_lit[k], "instances", TAKE(cut * 9, rows))
+                IF k > 0 THEN SCENE.SET(shop_lit[k], "instancecolors", TAKE(cut * 3, tints))
+            ENDIF
+            IF cut < total THEN
+                SCENE.SET(shop_dim[k], "instances", DROP(cut * 9, rows))
+                IF k > 0 THEN SCENE.SET(shop_dim[k], "instancecolors", DROP(cut * 3, tints))
+            ENDIF
+        NEXT k
+    ENDIF
+    DIM high AS DOUBLE = BEAT.LIT(bar, 1000.0) * (1 + 0.08 * BEAT.KICK(bar))
+    DIM low AS DOUBLE = BEAT.LIT(bar, -20.0)
+    SCENE.SET(shop_lit_mat[0], "emissiveintensity", 0.9 * high)
+    SCENE.SET(shop_dim_mat[0], "emissiveintensity", 0.3 * low)
+    FOR k = 1 TO 2
+        SCENE.SET(shop_lit_mat[k], "emissiveintensity", 0.13 * high)
+        SCENE.SET(shop_dim_mat[k], "emissiveintensity", 0.06 * low)
+    NEXT k
+    DIM alight AS ARRAY = IIF(IOTA(shop_n, 0) < passed, 1, 0)
+    DIM glow AS ARRAY = alight * 0.55 * high + (1 - alight) * 0.1 * low
+    SCENE.SET(shop_pools, "instancecolors", TRANSPOSE(STACK(0, 70 * glow, 225 * glow, 255 * glow)))
+ENDSUB
+
+' The train: where each of its boxes is on the loop at this bar. The
+' wagons carry the number of the bar as eight bits.
+SUB Train(bar AS DOUBLE)
+    DIM straight AS DOUBLE = 0.6
+    DIM curve AS DOUBLE = MATH.PI * 0.28
+    DIM lap AS DOUBLE = 2 * straight + 2 * curve
+    DIM s AS ARRAY = bar * 0.5 * lap - train_back
+    s = s - FLOOR(s / lap) * lap
+    DIM m1 AS ARRAY = IIF(s < straight, 1, 0)
+    DIM m2 AS ARRAY = IIF(s >= straight, 1, 0) * IIF(s < straight + curve, 1, 0)
+    DIM m4 AS ARRAY = IIF(s >= 2 * straight + curve, 1, 0)
+    DIM m3 AS ARRAY = 1 - m1 - m2 - m4
+    DIM a2 AS ARRAY = (s - straight) / 0.28
+    DIM a4 AS ARRAY = (s - 2 * straight - curve) / 0.28
+    DIM x AS ARRAY = m1 * -4.62 + m2 * (-4.9 + 0.28 * COS(a2)) + m3 * -5.18 + m4 * (-4.9 - 0.28 * COS(a4))
+    DIM z AS ARRAY = TRAIN_Z + m1 * (s - 0.3) + m2 * (0.3 + 0.28 * SIN(a2)) + m3 * (0.3 - (s - straight - curve)) + m4 * (-0.3 - 0.28 * SIN(a4))
+    DIM yaw AS ARRAY = m2 * a2 * (-180 / MATH.PI) + m3 * 180 + m4 * (180 - a4 * 180 / MATH.PI)
+    DIM bits AS ARRAY = INT(INT(bar) / train_bit) MOD 2
+    DIM y AS ARRAY = 0.912 + train_up - train_load * (1 - bits) * 4
+    DIM none AS ARRAY = ZEROS([57])
+    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, x, y, z, none, yaw, none, train_sx, train_sy, train_sz)))
+    SCENE.SET(train_mesh, "instances", TAKE(441, rows))
+    SCENE.SET(load_mesh, "instances", DROP(441, rows))
+ENDSUB
+
+' How many times the lights have run around their rings at a bar: half a
+' round a bar in the quiet parts, one in the walks, two in the drops.
+FUNC RingRounds(bar AS DOUBLE) AS DOUBLE
+    DIM marks AS ARRAY = [0.0, 16.0, 24.0, 40.0, 48.0, 56.0, 72.0, 80.0]
+    DIM rounds AS ARRAY = [0.0, 8.0, 24.0, 40.0, 44.0, 52.0, 84.0, 88.0]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 5
+        IF bar < marks[i + 1] THEN EXITFOR
+    NEXT i
+    RETURN rounds[i] + (rounds[i + 1] - rounds[i]) * (CLAMP(bar, 0, 80) - marks[i]) / (marks[i + 1] - marks[i])
+ENDFUNC
+
+' The fans stand until the drop, speed up within a bar and then make one
+' turn every two bars, the middle one the other way round. The blades glow
+' in the colour of their fan and with the kick. Four lights run around
+' every ring, one step of a quarter ring for each round.
+SUB Fans(bar AS DOUBLE, kick AS DOUBLE)
+    DIM t AS DOUBLE = bar - 16
+    DIM turns AS DOUBLE = 0.0
+    IF t > 0 ANDALSO t < 1 THEN turns = t * t / 4
+    IF t >= 1 THEN turns = 0.25 + (t - 1) / 2
+    DIM deg AS DOUBLE = turns * 360
+    DIM level AS DOUBLE = BEAT.LIT(bar, CARD_Z)
+    DIM glow AS DOUBLE = 1.3 * level * (0.55 + 0.45 * kick)
+    DIM ride_glow AS DOUBLE = 420 * (0.2 + 0.8 * level)
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO 2
+        SCENE.SET(CINT(fan_node[f]), "rotation", [0.0, deg * (1 - 2 * (f MOD 2)), 0.0])
+        SCENE.SET(CINT(blade_mat[f]), "color", [RING_TINTS[f * 3] * glow, RING_TINTS[f * 3 + 1] * glow, RING_TINTS[f * 3 + 2] * glow])
+        SCENE.SET(CINT(ride_mat[f]), "color", [ride_glow, ride_glow, ride_glow])
+    NEXT f
+    DIM w AS ARRAY = led_u - RingRounds(bar) * 4
+    w = w - FLOOR(w)
+    DIM shine AS ARRAY = (0.2 + 0.8 * w * w * w) * (level * (0.8 + 0.2 * kick))
+    SCENE.SET(led_mesh, "instancecolors", TRANSPOSE(STACK(0, led_r * shine, led_g * shine, led_b * shine)))
+    DIM beam_up AS DOUBLE = CLAMP(255 * level * level * (0.3 + 0.7 * kick), 0, 255)
+    SCENE.SET(beam_mat, "color", [beam_up, beam_up, beam_up])
+ENDSUB
+
+' The lights of the trees twinkle in the rhythm of the song. In bars 40
+' to 44 the lights of the great tree come on ring by ring from below, and
+' the star flares when they reach it.
+SUB Twinkles(bar AS DOUBLE, kick AS DOUBLE)
+    DIM level AS DOUBLE = BEAT.LIT(bar, TREE_Z)
+    DIM tw AS ARRAY = 0.74 + 0.26 * SIN(bar * TWO_PI * tw_rate + tw_phase)
+    DIM size AS ARRAY = tw_size * (tw + 0.18 * kick)
+    DIM star AS DOUBLE = 1.7 * level * (1 + 0.3 * kick)
+    DIM swell AS DOUBLE = 1.0
+    IF bar >= 40 ANDALSO bar < 44 THEN
+        DIM front AS DOUBLE = (bar - 40) * 2
+        DIM alight AS ARRAY = CLAMP((front - tw_ring) * 4, 0, 1)
+        size = IIF(tw_ring >= 0, tw_size * (0.2 + alight * (tw + 0.9 * EXP(CLAMP(tw_ring - front, -20, 0) * 1.5))), size)
+        star = 0.3
+    ENDIF
+    IF bar >= 44 THEN
+        star = star + 7 * EXP((bar - 44) * -1.2)
+        swell = 1 + 0.6 * EXP((bar - 44) * -2.0)
+    ENDIF
+    DIM none AS ARRAY = ZEROS([tw_n])
+    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, tw_x, tw_y, tw_z, none, none, none, size, size, size)))
+    DIM c AS INTEGER = 0
+    FOR c = 0 TO 3
+        SCENE.SET(tw_mesh[c], "instances", TAKE(tw_len[c], DROP(tw_from[c], rows)))
+        SCENE.SET(tw_mat[c], "emissiveintensity", 1.8 * level * (1 + 0.2 * kick))
+    NEXT c
+    SCENE.SET(star_mat, "emissiveintensity", star)
+    SCENE.SET(star_node, "rotation", [0.0, bar * 45, 0.0])
+    SCENE.SET(star_node, "scale", [swell, swell, swell])
+ENDSUB
+
+' The hand of each clock stands one mark before 24 and jumps to 24 at
+' bar 54, swinging out; the dial is brighter from then on.
+SUB Clock(bar AS DOUBLE, kick AS DOUBLE)
+    DIM level AS DOUBLE = BEAT.LIT(bar, CHURCH_Z)
+    DIM deg AS DOUBLE = 345 + 1.5 * kick
+    DIM dial AS DOUBLE = 0.5 * level
+    IF bar >= 54 THEN
+        deg = 360 - 15 * EXP((bar - 54) * -14) * COS((bar - 54) * 46)
+        dial = (1.15 + 2.5 * EXP((bar - 54) * -2)) * level
+    ENDIF
+    DIM a AS DOUBLE = RADIANS(deg)
+    SCENE.SET(hand_mesh, "instances", [CHURCH_X - 1.92, 7.6 + COS(a) * 0.4, CHURCH_Z + SIN(a) * 0.4, deg, 0.0, 0.0, 0.05, 0.98, 0.08, CHURCH_X + SIN(a) * 0.4, 7.6 + COS(a) * 0.4, CHURCH_Z + 1.92, 0.0, 0.0, -deg, 0.08, 0.98, 0.05])
+    SCENE.SET(dial_mat, "emissiveintensity", dial)
+    SCENE.SET(rose_mat, "emissiveintensity", 1.4 * level * (1 + 0.3 * kick))
+ENDSUB
+
+EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
+    DIM kick AS DOUBLE = BEAT.KICK(bar)
+    DIM beat_up AS DOUBLE = 1 + 0.25 * kick
+    DIM levels AS ARRAY = BEAT.LIT(bar, lamp_z) * beat_up
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO lamp_n - 1
+        SCENE.SET(CINT(lamp_mats[k]), "emissiveintensity", lamp_base[k] * levels[k])
+    NEXT k
+    DIM grey AS DOUBLE = CLAMP(255 * BEAT.LIT(bar, -30.0) * (0.85 + 0.15 * kick), 0, 255)
+    SCENE.SET(pool_mat, "color", [grey, grey, grey])
+    Traces(bar)
+    Shops(bar)
+    Train(bar)
+    Fans(bar, kick)
+    Twinkles(bar, kick)
+    Clock(bar, kick)
+ENDSUB
