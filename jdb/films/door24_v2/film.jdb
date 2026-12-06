@@ -86,13 +86,13 @@ DIM load_guess AS DOUBLE = 18
 IF FILE.EXISTS(LOAD_NOTE$) THEN load_guess = VAL(TXTREADER$(LOAD_NOTE$))
 IF load_guess < 1 THEN load_guess = 18
 DIM leader_on AS BOOLEAN = FALSE
-DIM JOBS AS ARRAY = ["mount advent calendar|ok", "print 23 doors|ok", "hide something behind door 24|ok", "pour snow over the circuit board|ok", "solder main street|ok", "decorate RAM row|ok", "grow transistor trees|ok", "spin up GPU carousel|ok", "wind the cathedral clock|set to 24", "screw in 664 light bulbs|ok", "count snowflakes|too many", "load actor ATOMIA|ok", "dye hair red, socks green|ok", "search for mood|found: festive", "teach her to smile|ok", "teach her to blink|ok", "try to run empathy|running", "tune jingle bells to 138 bpm|ok", "warm up the fireworks|ok", "open door 24|"]
+DIM JOBS AS ARRAY = ["mount advent calendar|ok", "print 23 doors|ok", "hide something behind door 24|ok", "pour snow over the circuit board|ok", "solder main street|ok", "decorate RAM row|ok", "grow transistor trees|ok", "spin up GPU carousel|ok", "wind the cathedral clock|set to 24", "screw in 664 light bulbs|ok", "count snowflakes|too many", "load actor ATOMIA|ok", "dye hair red, socks green|ok", "search for mood|found: festive", "teach her to smile|ok", "teach her to blink|ok", "try to run empathy|running", "tune jingle bells to 138 bpm|ok", "mount fireworks on SPACE|ok", "bind H to halftone, G to grain|ok", "let the mouse open doors early|ok", "bind ESC to exit|ok", "open door 24|"]
 
 SUB BuildLeader()
     leader = SCENE.CREATE("scene", {"background": [5, 9, 7]})
     leader_eye = SCENE.CREATE("perspective", {"fov": 30, "position": [0, 0, 9], "vignette": 0.5})
     SCENE.SET(leader_eye, "lookat", [0, 0, 0])
-    leader_text = SCENE.CREATE("label", {"text": "", "size": 0.15, "color": [110, 255, 150], "resolution": 96, "position": [-3.9, 2.0, 0]})
+    leader_text = SCENE.CREATE("label", {"text": "", "size": 0.132, "color": [110, 255, 150], "resolution": 96, "position": [-3.9, 2.0, 0]})
     SCENE.ADD(leader, leader_text)
     leader_on = TRUE
 ENDSUB
@@ -358,9 +358,9 @@ SUB Camera(bar AS DOUBLE)
     ELSEIF bar < 52 THEN
         ' 12: past her at the graphics card she walks along
         u = Fade(bar, 48, 52)
-        at = [hx + 3.8, 1.0 + 0.4 * u, hz + 2.4]
-        aim = [-12.0, 3.4, hz - 7.0]
-        fov = 52
+        at = [hx + 2.4, 0.8 + 0.4 * u, hz + 2.6]
+        aim = [-12.0, 3.6, hz - 7.0]
+        fov = 60
     ELSEIF bar < 56 THEN
         ' 13: over the turning fans, she walks below
         u = Fade(bar, 52, 56)

@@ -63,7 +63,8 @@ DIM B_GREEN AS ARRAY = [0.08, 1.0, 0.26]
 DIM B_CYAN AS ARRAY = [0.05, 0.8, 1.0]
 DIM B_BLUE AS ARRAY = [0.16, 0.4, 1.0]
 DIM B_WHITE AS ARRAY = [0.62, 0.82, 1.0]
-DIM B_NAME AS ARRAY = [0.1, 1.0, 0.92]
+DIM B_NAME AS ARRAY = [0.06, 1.0, 0.22]
+DIM B_ICE AS ARRAY = [0.42, 0.92, 1.0]
 ' The plain letters stay below the name by this much.
 DIM PLAIN_PART AS DOUBLE = 0.78
 
@@ -153,15 +154,15 @@ DIM s_even AS ARRAY = []
 DIM s_odd AS ARRAY = []
 ' For every bulb three times its number, to spread a level over red, green
 ' and blue; and the colours of all bulbs, three numbers each, with the plain
-' letters in green, cyan, blue, cold white, and with a row in cyan and a row
-' in green. hue_step is what leads from one of the four to the next.
+' letters in ice, cyan, blue, cold white, and with a row in cyan and a row
+' in blue. hue_step is what leads from one of the four to the next.
 DIM spread AS ARRAY = []
-DIM hue_green AS ARRAY = []
+DIM hue_ice AS ARRAY = []
 DIM hue_cyan AS ARRAY = []
 DIM hue_blue AS ARRAY = []
 DIM hue_white AS ARRAY = []
 DIM hue_rows AS ARRAY = []
-DIM step_green AS ARRAY = []
+DIM step_ice AS ARRAY = []
 DIM step_cyan AS ARRAY = []
 DIM step_blue AS ARRAY = []
 DIM step_white AS ARRAY = []
@@ -1021,14 +1022,14 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     DIM fix_r AS ARRAY = m_name * B_NAME[0] + m_star * B_WHITE[0] + (c0 + c1 + c2) * B_GREEN[0] + c3 * B_CYAN[0]
     DIM fix_g AS ARRAY = m_name * B_NAME[1] + m_star * B_WHITE[1] + (c0 + c1 + c2) * B_GREEN[1] + c3 * B_CYAN[1]
     DIM fix_b AS ARRAY = m_name * B_NAME[2] + m_star * B_WHITE[2] + (c0 + c1 + c2) * B_GREEN[2] + c3 * B_CYAN[2]
-    hue_green = Hues(fix_r, fix_g, fix_b, m_plain, B_GREEN)
+    hue_ice = Hues(fix_r, fix_g, fix_b, m_plain, B_ICE)
     hue_cyan = Hues(fix_r, fix_g, fix_b, m_plain, B_CYAN)
     hue_blue = Hues(fix_r, fix_g, fix_b, m_plain, B_BLUE)
     hue_white = Hues(fix_r, fix_g, fix_b, m_plain, B_WHITE)
     DIM low_all AS ARRAY = (word = 2) * PLAIN_PART
-    hue_rows = Hues(fix_r, fix_g, fix_b, m_plain - low_all, B_CYAN) + Hues(zero, zero, zero, low_all, B_GREEN)
-    step_green = hue_green - hue_white
-    step_cyan = hue_cyan - hue_green
+    hue_rows = Hues(fix_r, fix_g, fix_b, m_plain - low_all, B_CYAN) + Hues(zero, zero, zero, low_all, B_BLUE)
+    step_ice = hue_ice - hue_white
+    step_cyan = hue_cyan - hue_ice
     step_blue = hue_blue - hue_cyan
     step_white = hue_white - hue_blue
 
@@ -1047,7 +1048,7 @@ EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
     DIM kick AS DOUBLE = BEAT.KICK(bar)
     DIM punch AS DOUBLE = 1.0 + 0.7 * EXP(in_beat * -4)
     DIM breath AS DOUBLE = 0.08 * SIN(TWO_PI * (bar - 72) / 4)
-    ' hue: 0 green, 1 cyan, 2 blue, 3 cold white, 4 a colour for each row,
+    ' hue: 0 ice, 1 cyan, 2 blue, 3 cold white, 4 a colour for each row,
     ' 5 one colour wiping over the last
     DIM hue AS INTEGER = 0
     DIM name_least AS DOUBLE = 0
@@ -1134,7 +1135,7 @@ EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
     DIM both AS ARRAY = CLAMP(APPEND(APPEND(level, garland), stars) + GLASS_DARK, 0, LEVEL_MOST)
     DIM wide AS ARRAY = both[spread]
     IF hue = 0 THEN
-        wide = wide * hue_green
+        wide = wide * hue_ice
     ELSEIF hue = 1 THEN
         wide = wide * hue_cyan
     ELSEIF hue = 2 THEN
@@ -1144,9 +1145,9 @@ EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
     ELSEIF hue = 4 THEN
         wide = wide * hue_rows
     ELSEIF beat_no MOD 4 = 0 THEN
-        wide = wide * (hue_white + step_green * wipe[spread])
+        wide = wide * (hue_white + step_ice * wipe[spread])
     ELSEIF beat_no MOD 4 = 1 THEN
-        wide = wide * (hue_green + step_cyan * wipe[spread])
+        wide = wide * (hue_ice + step_cyan * wipe[spread])
     ELSEIF beat_no MOD 4 = 2 THEN
         wide = wide * (hue_cyan + step_blue * wipe[spread])
     ELSE
