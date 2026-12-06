@@ -78,7 +78,12 @@ ENDFUNC
 DIM leader AS INTEGER = 0
 DIM leader_eye AS INTEGER = 0
 DIM leader_hand AS INTEGER = 0
-DIM leader_digits AS ARRAY = [0, 0, 0, 0, 0, 0]
+DIM LEADER_MOST AS INTEGER = 30
+DIM leader_digits AS ARRAY = ZEROS([31])
+DIM leader_shown AS INTEGER = 0
+DIM LOAD_NOTE$ AS STRING = "jdb/films/advent/stills/load_seconds.txt"
+DIM load_guess AS DOUBLE = 18
+IF FILE.EXISTS(LOAD_NOTE$) THEN load_guess = VAL(TXTREADER$(LOAD_NOTE$))
 DIM leader_on AS BOOLEAN = FALSE
 
 SUB BuildLeader()
@@ -96,27 +101,28 @@ SUB BuildLeader()
     SCENE.ADD(leader_hand, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.05, "height": 2.05, "depth": 0.01}), "material": ink, "position": [0, 1.025, 0.02]}))
     SCENE.ADD(leader, leader_hand)
     DIM n AS INTEGER = 0
-    FOR n = 1 TO 5
+    FOR n = 1 TO LEADER_MOST
         leader_digits[n] = SCENE.CREATE("label", {"text": STR$(n), "size": 2.6, "color": [16, 15, 14], "align": "center", "resolution": 128, "position": [0, -0.95, 0.05], "visible": FALSE})
         SCENE.ADD(leader, leader_digits[n])
     NEXT n
     leader_on = TRUE
 ENDSUB
 
-' Shows a number of the countdown; the hand sweeps a full turn up to it.
-SUB Leader(number AS INTEGER)
+' Shows the seconds that are left until the film starts, as the last start
+' measured them; the hand goes round once a second. It draws one picture.
+SUB Leader(part AS INTEGER)
     IF NOT leader_on THEN EXITSUB
-    DIM n AS INTEGER = 0
-    FOR n = 1 TO 5
-        SCENE.SET(leader_digits[n], "visible", n = number)
-    NEXT n
-    DIM i AS INTEGER = 0
-    FOR i = 0 TO 23
-        SCENE.TIME(TICK() / 1000)
-        SCENE.SET(leader_hand, "rotation", [0, 0, -360 * i / 24])
-        SCENE.RENDER(leader, leader_eye)
-        GL.FLIP()
-    NEXT i
+    DIM left AS DOUBLE = MAX([load_guess - (TICK() - load_started) / 1000, 0.02])
+    DIM number AS INTEGER = CLAMP(CEIL(left), 1, LEADER_MOST)
+    IF number <> leader_shown THEN
+        IF leader_shown > 0 THEN SCENE.SET(leader_digits[leader_shown], "visible", FALSE)
+        SCENE.SET(leader_digits[number], "visible", TRUE)
+        leader_shown = number
+    ENDIF
+    SCENE.TIME(TICK() / 1000)
+    SCENE.SET(leader_hand, "rotation", [0, 0, -360 * (CEIL(left) - left)])
+    SCENE.RENDER(leader, leader_eye)
+    GL.FLIP()
 ENDSUB
 
 ' ---------------------------------------------------------------- world
@@ -172,6 +178,7 @@ SUB BuildWorld()
     ' with a soft shade on the snow under her.
     her_place = SCENE.CREATE("group", {})
     SCENE.ADD(world, her_place)
+    ATOMIA.WATCH(Leader@)
     her = ATOMIA.BUILD_AS(her_place, {"hair": [206, 34, 52], "hair_shade": [140, 18, 66], "hair_light": [255, 170, 160], "tips": [255, 226, 214], "brows": [150, 24, 44], "glow": [255, 196, 70], "top": [214, 30, 44], "skirt": [30, 132, 70], "collar": [250, 250, 255], "collar_shade": [196, 196, 226], "trim": [250, 250, 255], "trim_shade": [196, 196, 226], "dark": [26, 84, 56], "belt": [250, 250, 255], "belt_shade": [196, 196, 226], "sock_r": [30, 132, 70], "rings": [214, 30, 44], "fur": TRUE, "holly": TRUE})
     her{"step_time"} = 1.0
     her{"blend"} = 0.4
@@ -545,8 +552,11 @@ BuildWorld()
 PRINT "world built after "; TICK() - load_started; " ms"
 FilmFrame(0)
 SCENE.PRELOAD(world, eye)
+Leader(0)
 leader_on = FALSE
 PRINT "show starts after "; TICK() - load_started; " ms"
+MKDIR "jdb/films/advent/stills"
+TXTWRITER LOAD_NOTE$, STR$((TICK() - load_started) / 1000)
 
 DIM first_bar AS DOUBLE = 0
 IF GETENV$("FILM_FROM") <> "" THEN first_bar = VAL(GETENV$("FILM_FROM"))

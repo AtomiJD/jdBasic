@@ -19,6 +19,15 @@
 EXPORT MODULE FACE3D
 
 DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM watched AS BOOLEAN = FALSE
+DIM watcher AS VARIANT = 0
+
+' Names a SUB with one integer parameter that BUILD calls between its steps,
+' so a program can draw while a head is made.
+EXPORT SUB WATCH(fn AS VARIANT)
+    watcher = fn
+    watched = TRUE
+ENDSUB
 
 ' The numbers of a small head with large eyes.
 EXPORT FUNC CHIBI() AS MAP
@@ -492,6 +501,7 @@ EXPORT FUNC BUILD(params AS MAP) AS MAP
         DIM moved AS ARRAY = Shape(state)
         targets{look_name} = moved - base
         target_normals{look_name} = NORMALS(moved) - normals
+        IF watched THEN watcher(0)
     NEXT look_name
 
     ' The shell behind the openings: the head a little smaller, without slits.

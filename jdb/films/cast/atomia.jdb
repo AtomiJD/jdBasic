@@ -270,6 +270,12 @@ FUNC Chain(parent AS INTEGER, at AS ARRAY, first_len AS DOUBLE, second_len AS DO
     RETURN [first, bend, tip]
 ENDFUNC
 
+' Names a SUB with one integer parameter that is called between the steps of
+' BUILD, so a program can draw while the figure is made.
+EXPORT SUB WATCH(fn AS VARIANT)
+    FACE3D.WATCH(fn)
+ENDSUB
+
 EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     RETURN BUILD_AS(parent, {})
 ENDFUNC
