@@ -27,7 +27,8 @@
 ' page from flat to open and prints the pieces that cross, stretch or leave
 ' the page), POPUP_PERF=1 (prints the gpu and cpu time of the drawing before
 ' each frame), POPUP_WARM=1 (STILLS: makes the scene ready as the window does
-' before its show, and prints how long that took). POPUP_SHARP=1 turns
+' before its show, and prints how long that took), POPUP_SCORE=1 (prints the
+' bars and events of each voice of the music box, without sound). POPUP_SHARP=1 turns
 ' the depth of field of the close shots off.
 ' Keys: LEFT holds the film on the current double page, RIGHT lets it go on
 ' (and, while it is not held, hurries to the next page). UP and DOWN turn the
@@ -40,9 +41,10 @@
 OPTION "EXPLICIT"
 
 CONST FPS = 60
-CONST FILM_END = 4499
+CONST COVER_HOLD = 240
+CONST FILM_END = 4739
 DIM film_title$ AS STRING = "How a BASIC interpreter makes a film"
-DIM default_stills$ AS STRING = "40,180,300,520,700,860,1140,1300,1560,1900,2000,2140,2500,2800,2960,3140,3300,3440,3520,3575,3760,3900,4150,4390"
+DIM default_stills$ AS STRING = "40,200,420,540,760,940,1100,1380,1540,1800,2140,2240,2380,2740,3040,3200,3380,3540,3680,3760,3815,4000,4140,4390,4630"
 
 DIM run_mode$ AS STRING = "PREVIEW"
 IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
@@ -413,7 +415,9 @@ ENDFUNC
 ' Many copies of one small cut-out as one instanced mesh below parent:
 ' spots holds for each [x, y, turn in degrees, size], tints for each a
 ' colour, all on layer n.
-FUNC Sprinkle(parent AS INTEGER, outline AS ARRAY, mat AS INTEGER, spots AS ARRAY, tints AS ARRAY, n AS DOUBLE) AS INTEGER
+' Spots that may lie over one another: spot i lies rise * (i MOD classes)
+' above the layer n, so two that overlap seldom share a height.
+FUNC SprinkleRising(parent AS INTEGER, outline AS ARRAY, mat AS INTEGER, spots AS ARRAY, tints AS ARRAY, n AS DOUBLE, rise AS DOUBLE, classes AS INTEGER) AS INTEGER
     DIM n_spots AS INTEGER = LEN(spots)
     DIM grid AS ARRAY = RESHAPE(FLATTEN(spots), [n_spots, 4])
     DIM xs AS ARRAY = SLICE(grid, 1, 0)
@@ -421,11 +425,17 @@ FUNC Sprinkle(parent AS INTEGER, outline AS ARRAY, mat AS INTEGER, spots AS ARRA
     DIM turn AS ARRAY = SLICE(grid, 1, 2)
     DIM size AS ARRAY = SLICE(grid, 1, 3)
     DIM zero AS ARRAY = ZEROS([n_spots])
+    DIM k AS ARRAY = IOTA(n_spots, 0)
     DIM part AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": outline, "depth": LAYER_T}), mat)
-    SCENE.SET(part, "instances", TRANSPOSE(STACK(0, xs, ys, zero + n * LAYER_T, zero, zero, turn, size, size, zero + 1)))
+    SCENE.SET(part, "instances", TRANSPOSE(STACK(0, xs, ys, n * LAYER_T + rise * (k - classes * INT(k / classes)), zero, zero, turn, size, size, zero + 1)))
     IF LEN(tints) > 0 THEN SCENE.SET(part, "instancecolors", tints)
     SCENE.ADD(parent, part)
     RETURN part
+ENDFUNC
+
+' The same with every spot at the layer n.
+FUNC Sprinkle(parent AS INTEGER, outline AS ARRAY, mat AS INTEGER, spots AS ARRAY, tints AS ARRAY, n AS DOUBLE) AS INTEGER
+    RETURN SprinkleRising(parent, outline, mat, spots, tints, n, 0, 1)
 ENDFUNC
 
 FUNC Words(text$ AS STRING, size AS DOUBLE, tint AS ARRAY, align$ AS STRING) AS INTEGER
@@ -1034,6 +1044,7 @@ SUB DrawTail(base AS DOUBLE, side AS DOUBLE)
     Lay(base + 1)
     Glue([0.076 * side, -0.42, 0.03 * side, -0.56, -0.012 * side, -0.61, -0.05 * side, -0.45], [222, 46, 58])
     Glue([-0.012 * side, -0.05, 0.022 * side, -0.05, 0.04 * side, -0.36, 0.02 * side, -0.4], [246, 96, 110])
+    Lay(base + 3)
     Glue(OvalN(0, -0.005, 0.05, 0.034, 14), [240, 200, 96])
 ENDSUB
 
@@ -1131,7 +1142,7 @@ FUNC MakeGirl() AS INTEGER
         CollageBegin()
         col_back = g_shade
         DrawTail(0, way)
-        SCENE.SET(PartOn(tie), "position", [0, 0, -LAYER_T])
+        SCENE.SET(PartOn(tie), "position", [0, 0, -2 * LAYER_T])
         DIM hip AS INTEGER = Rivet(node, way * 0.065, 0.36)
         CollageBegin()
         DrawLeg(0)
@@ -1139,7 +1150,7 @@ FUNC MakeGirl() AS INTEGER
         DIM shoulder AS INTEGER = Rivet(node, way * 0.125, 0.555)
         CollageBegin()
         DrawArm(0)
-        SCENE.SET(PartOn(shoulder), "position", [0, 0, 6 * LAYER_T])
+        SCENE.SET(PartOn(shoulder), "position", [0, 0, 10 * LAYER_T])
         IF side = 0 THEN
             d_swing[i] = tie
             d_leg_l[i] = hip
@@ -1366,7 +1377,7 @@ FUNC Scatter(parent AS INTEGER, outline AS ARRAY, n AS INTEGER, x0 AS DOUBLE, y0
         spots[i] = [spot[0], spot[1], lean + 360 * RNG.NEXT(rng), grow * (size0 + (size1 - size0) * RNG.NEXT(rng))]
         hues[i] = tints[i MOD LEN(tints)]
     NEXT i
-    DIM part AS INTEGER = Sprinkle(parent, outline, card_mat, spots, hues, layer)
+    DIM part AS INTEGER = SprinkleRising(parent, outline, card_mat, spots, hues, layer, 0.0005, 12)
     SCENE.SET(part, "castshadow", FALSE)
     RETURN part
 ENDFUNC
@@ -1469,12 +1480,13 @@ FUNC Fan(parent AS INTEGER, x AS DOUBLE, y AS DOUBLE, r AS DOUBLE, layer AS DOUB
     col_back = c_deep
     FOR k = 0 TO 8
         At(0, 0, 40 * k, r, r)
+        Lay(0.3 * k)
         Glue([0.14, -0.06, 0.5, -0.34, 0.92, -0.22, 0.97, 0.12, 0.6, 0.0, 0.2, 0.12], IIF(k MOD 3 = 0, c_ice, c_cyan))
     NEXT k
     AtCard()
-    Lay(1)
+    Lay(4)
     Glue(OvalN(0, 0, 0.27 * r, 0.27 * r, 20), c_ice)
-    Lay(2)
+    Lay(5)
     Glue(Star(0, 0, 0.17 * r, 0.07 * r, 6), c_blue)
     DIM rotor AS INTEGER = PartOn(hub)
     SCENE.SET(rotor, "position", [0, 0, layer * LAYER_T])
@@ -1930,7 +1942,7 @@ SUB BuildSong()
         SCENE.ADD(t_fc[street], head)
     NEXT i
     girl_b = MakeGirl()
-    PutDoll(girl_b, t_fc[street], STREET_FROM, 0.03, 3, 1.0)
+    PutDoll(girl_b, t_fc[street], STREET_FROM, 0.03, 7, 1.0)
     bar_tag = SCENE.CREATE("group")
     SCENE.ADD(t_fc[street], bar_tag)
     CollageBegin()
@@ -2031,9 +2043,9 @@ SUB PlaySong(bar_at AS DOUBLE)
     DIM stride AS DOUBLE = 26 * SIN(bar_at * MATH.PI) * moving
     DIM glee AS DOUBLE = Fade(bar_at, 60, 63)
     SCENE.SET(d_node[girl_b], "visible", grown > 0.02)
-    SCENE.SET(d_node[girl_b], "position", [girl_x, 0.03 + 0.012 * ABS(COS(bar_at * MATH.PI)) * moving, 3 * LAYER_T])
+    SCENE.SET(d_node[girl_b], "position", [girl_x, 0.03 + 0.012 * ABS(COS(bar_at * MATH.PI)) * moving, 7 * LAYER_T])
     SCENE.SET(d_node[girl_b], "scale", [1.0, 1.0 * MAX([grown, 0.02]), 1])
-    SCENE.SET(bar_tag, "position", [girl_x - 0.68, 0.64, 2 * LAYER_T])
+    SCENE.SET(bar_tag, "position", [girl_x - 0.68, 0.64, 3.5 * LAYER_T])
     React(girl_b, bar_at * 34, opened, glee, 0.7 * moving, 0.1 + 0.4 * glee)
     Limbs(girl_b, 10 + 0.6 * stride + 130 * glee + 12 * glee * SIN(bar_at * 5), 10 - 0.6 * stride, stride, 12 * SIN(bar_at * MATH.PI - 0.9) * moving + 4 * SIN(bar_at * 1.3))
     DIM lit AS DOUBLE = 0
@@ -2216,9 +2228,9 @@ SUB BuildFlip()
     SCENE.ADD(sp_root[2], counter)
     CollageBegin()
     col_back = c_deep
-    Card(RoundRect(-0.5, 0, 0.5, 0.4, 0.03), c_night)
+    Card(RoundRect(-0.44, 0, 0.44, 0.4, 0.03), c_night)
     Lay(0)
-    GlueCut(RoundRect(-0.47, 0.03, 0.47, 0.37, 0.03), [RoundRect(-0.45, 0.05, 0.45, 0.35, 0.02)], c_cyan)
+    GlueCut(RoundRect(-0.42, 0.03, 0.42, 0.37, 0.03), [RoundRect(-0.4, 0.05, 0.4, 0.35, 0.02)], c_cyan)
     CollageOn(counter)
     word_font$ = mono_font$
     count_label = Lettering(counter, 2, "60 frames", 0.1, c_ice, 0, 0.215, 1.4 * LAYER_T, "center")
@@ -2251,7 +2263,7 @@ SUB BuildFlip()
     finale = ZEROS([6])
     FOR i = 0 TO 5
         DIM hue AS ARRAY = bulbs[i MOD 4]
-        finale[i] = SCENE.CREATE("emitter", {"rate": 0, "burst": 150, "start": 1000000, "life": 8, "lifespread": 0.25, "radius": 1.6, "velocity": [0, 4.4, 0], "spread": 34, "speedspread": 0.5, "gravity": [0, -3.0, 0], "size": 0.055, "sizeend": 0.055, "color": hue, "colorend": hue, "opacity": 1, "opacityend": 0.8, "seed": 400 + i, "position": [0.2, page_y + 1.2, 0]})
+        finale[i] = SCENE.CREATE("emitter", {"rate": 0, "burst": 150, "start": 1000000, "life": 8, "lifespread": 0.25, "radius": 1.0, "velocity": [-0.5, 4.6, 0], "spread": 20, "speedspread": 0.5, "gravity": [0, -3.0, 0], "size": 0.055, "sizeend": 0.055, "color": hue, "colorend": hue, "opacity": 1, "opacityend": 0.8, "seed": 400 + i, "position": [-1.5, page_y + 1.0, 0]})
         SCENE.SET(finale[i], "drag", 2.4)
         SCENE.SET(finale[i], "spin", 420)
         SCENE.SET(finale[i], "spinspread", 1)
@@ -2329,7 +2341,7 @@ SUB PlayFlip(s AS DOUBLE, f AS DOUBLE)
         Pose(sheets[i], [at_x[i], at_y[i], at_z[i]], [0, 0, -1], [COS(lean[i]), SIN(lean[i]), 0])
     NEXT i
     DIM count_lean AS DOUBLE = RADIANS(180 - 62 * MIN(in_stack))
-    Pose(counter, [2.8, page_y + 0.004, 1.2], [0, 0, -1], [COS(count_lean), SIN(count_lean), 0])
+    Pose(counter, [2.8, page_y + 0.004, 1.3], [0, 0, -1], [COS(count_lean), SIN(count_lean), 0])
     DIM front AS INTEGER = 0
     IF MAX(in_stack) > 0.5 THEN front = MIN([N_SHEETS, 1 + SUM(laid > 0.5)])
     IF front <> count_shown THEN
@@ -2521,7 +2533,7 @@ SUB BuildTable()
             sy = IIF(i MOD 10 = 0, -3.6, 3.5) - 0.6 * RNG.NEXT(rng)
         ENDIF
         At(sx, sy, 360 * RNG.NEXT(rng), 0.5 + 0.8 * RNG.NEXT(rng), 0.5 + 0.8 * RNG.NEXT(rng))
-        Lay(i MOD 3)
+        Lay(i * 0.125)
         DIM pick AS INTEGER = RNG.INT(rng, 0, 4)
         IF pick = 0 THEN
             Glue([-0.4, -0.1, 0.5, -0.16, 0.1, 0.3], tints[i MOD 7])
@@ -2550,7 +2562,7 @@ SUB BuildTable()
         ENDIF
         dot_tints[i] = tints[RNG.INT(rng, 0, 6)]
     NEXT i
-    DIM punched AS INTEGER = Sprinkle(scraps, OvalN(0, 0, 0.05, 0.05, 10), card_mat, dots, dot_tints, 0.2)
+    DIM punched AS INTEGER = SprinkleRising(scraps, OvalN(0, 0, 0.05, 0.05, 10), card_mat, dots, dot_tints, 6.75, 0.0004, 50)
     SCENE.SET(punched, "castshadow", FALSE)
     ' Curls cut off a sheet.
     DIM curl_at AS ARRAY = [[-5.2, 0.9, 40, 1.3, 0.16, 5.5, 0], [-6.6, -1.2, -70, 1.0, 0.12, 6.5, 3], [-1.2, 4.5, 200, 1.5, 0.2, 4.6, 1], [0.6, -4.4, 100, 0.9, 0.1, 7.0, 5], [-4.9, 3.9, 10, 1.2, 0.14, 5.0, 2]]
@@ -2693,6 +2705,7 @@ SUB BuildWorld()
     SCENE.ADD(eye, hint)
 
     IF GETENV$("POPUP_CHECK") <> "" THEN CheckFolds()
+    IF GETENV$("POPUP_SCORE") <> "" ANDALSO OS.FEATURE("SOUND") THEN PrintScore()
     IF GETENV$("POPUP_WARM") <> "" THEN
         DIM warm_began AS DOUBLE = TICK()
         Preheat()
@@ -2726,7 +2739,7 @@ ENDSUB
 
 ' Camera keys: story frame, position, the point it looks at, aperture.
 DIM cam_keys AS ARRAY = [ _
-    [0, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5], _
+    [0, 7.0, 6.8, 0.4, 2.0, 0.2, 0.0, 0.2], _
     [T_OPEN_A, 10.6, 7.6, 2.8, 1.6, 0.3, 0.0, 0.6], _
     [T_OPEN_B, 10.4, 5.4, 1.4, 1.2, 1.3, 0.0, 0.8], _
     [430, 8.6, 3.6, 2.4, 0.5, 1.7, 0.7, 1.1], _
@@ -2750,7 +2763,7 @@ DIM cam_keys AS ARRAY = [ _
     [4100, 7.8, 5.4, 0.2, 0.4, 0.6, 0.0, 1.0], _
     [T_END_A, 9.4, 6.6, 0.8, 0.7, 0.6, 0.0, 0.8], _
     [T_CLOSE_B, 10.6, 7.6, 2.8, 1.6, 0.3, 0.0, 0.6], _
-    [FILM_END + 1, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5]]
+    [FILM_END + 1 - COVER_HOLD, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5]]
 DIM fixed_cam AS ARRAY = []
 DIM lens_open AS DOUBLE = 0.45
 IF GETENV$("POPUP_SHARP") <> "" THEN lens_open = 0
@@ -2792,8 +2805,8 @@ SUB MoveCamera(s AS DOUBLE, f AS DOUBLE)
         look = [fixed_cam[3], fixed_cam[4], fixed_cam[5]]
         opening = 0.5
     ELSEIF riffle_view > 0 THEN
-        pos = pos + ([4.5, 0.64, 1.62] - pos) * riffle_view
-        look = look + ([2.9, 0.3, 1.58] - look) * riffle_view
+        pos = pos + ([4.9, 0.68, 1.86] - pos) * riffle_view
+        look = look + ([2.9, 0.3, 1.86] - look) * riffle_view
         opening = opening + (1.4 - opening) * riffle_view
     ENDIF
     ' The lean turns the camera around the point it looks at, sideways and up.
@@ -2851,7 +2864,7 @@ ENDFUNC
 ' Moves the story clock on by the frames that passed since the last call.
 SUB AdvanceStory(f AS DOUBLE)
     IF prev_f < 0 ORELSE f < prev_f THEN
-        story = f
+        story = f - COVER_HOLD
         prev_f = f
         RETURN
     ENDIF
@@ -2888,7 +2901,8 @@ ENDSUB
 
 ' ---------------------------------------------------------------- frames
 
-' Everything of frame f. Without keys the story frame is f itself.
+' Everything of frame f. Without keys the story frame is f less the frames
+' the closed book is held at the start.
 SUB FilmFrame(f AS DOUBLE)
     DIM k AS INTEGER = 0
     IF perf_on ANDALSO prev_f >= 0 THEN PRINT "perf "; prev_f; " gpu "; SCENE.STATS(){"gpu_ms"}; " cpu "; SCENE.STATS(){"cpu_ms"}; " calls "; SCENE.STATS(){"draw_calls"}; " tris "; SCENE.STATS(){"triangles"}
@@ -2988,7 +3002,7 @@ SUB Preheat()
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(warm) - 1
         prev_f = -1
-        FilmFrame(warm[i])
+        FilmFrame(warm[i] + COVER_HOLD)
         SCENE.PRELOAD(world, eye, {"width": view_w, "height": view_h, "lens": ["aperture", "bloom"]})
     NEXT i
     prev_f = -1
@@ -3057,19 +3071,116 @@ SUB FilmKey(key_name$ AS STRING)
     ENDIF
 ENDSUB
 
-' The music box: the chorus of Jingle Bells (James Lord Pierpont, 1857) as
-' single bell notes, one bar of the tune in each bar of the sequencer, over
-' and over. Answers TRUE when sound was started.
+' The music box plays the chorus of Jingle Bells (James Lord Pierpont,
+' 1857) in C, one bar of the tune in each bar of the sequencer, in four
+' voices: the bells of the tune, a softer and lower comb that breaks the
+' chord of each bar into eighths, a bass note on the first and the third
+' beat, and in the second half of the chorus a third above the tune.
+' The piece: two bars of the comb alone, the chorus, two bars of the comb,
+' the second half of the chorus with the thirds, a last chord, then rests
+' to the end of the film. The harmony of the chorus is C C C C F C D7 G7,
+' C C C C F C G7 C.
+CONST SCORE_BARS = 36
+
+FUNC CombBar$(chord$ AS STRING) AS STRING
+    IF chord$ = "F" THEN RETURN "c3 a3 f4 a3 c4 a3 f4 a3"
+    IF chord$ = "D" THEN RETURN "d3 a3 f#4 a3 c4 a3 f#4 a3"
+    IF chord$ = "G" THEN RETURN "b2 g3 f4 g3 d4 g3 f4 g3"
+    RETURN "c3 g3 e4 g3 c4 g3 e4 g3"
+ENDFUNC
+
+FUNC BassBar$(chord$ AS STRING) AS STRING
+    IF chord$ = "F" THEN RETURN "f2@2 c3@2"
+    IF chord$ = "D" THEN RETURN "d2@2 a2@2"
+    IF chord$ = "G" THEN RETURN "g2@2 d3@2"
+    RETURN "c2@2 g2@2"
+ENDFUNC
+
+' The four voices, each an array of SCORE_BARS bars: tune, comb, bass, thirds.
+FUNC Score() AS ARRAY
+    DIM tune AS ARRAY = ["e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "e5 d5 d5 e5", "d5@2 g5@2", "e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "g5 g5 f5 d5", "c5@4"]
+    DIM chords AS ARRAY = ["C", "C", "C", "C", "F", "C", "D", "G", "C", "C", "C", "C", "F", "C", "G", "C"]
+    DIM above AS ARRAY = ["~", "~", "~", "~", "~", "~", "~", "~", "g5 g5 g5@2", "g5 g5 g5@2", "~", "~", "a5 a5 a5@1.5 a5@0.5", "a5 g5 g5 ~", "~", "~"]
+    DIM lead AS ARRAY = ["~", "~"]
+    DIM comb AS ARRAY = [CombBar$("C"), CombBar$("C")]
+    DIM bass AS ARRAY = [BassBar$("C"), BassBar$("C")]
+    DIM third AS ARRAY = ["~", "~"]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 15
+        lead = APPEND(lead, tune[i])
+        comb = APPEND(comb, CombBar$(chords[i]))
+        bass = APPEND(bass, BassBar$(chords[i]))
+        third = APPEND(third, "~")
+    NEXT i
+    lead = APPEND(APPEND(lead, "~"), "~")
+    comb = APPEND(APPEND(comb, CombBar$("F")), CombBar$("G"))
+    bass = APPEND(APPEND(bass, BassBar$("F")), BassBar$("G"))
+    third = APPEND(APPEND(third, "~"), "~")
+    FOR i = 8 TO 15
+        lead = APPEND(lead, tune[i])
+        comb = APPEND(comb, CombBar$(chords[i]))
+        bass = APPEND(bass, BassBar$(chords[i]))
+        third = APPEND(third, above[i])
+    NEXT i
+    lead = APPEND(lead, "[e5,c6]")
+    comb = APPEND(comb, "c3 g3 c4 e4 g4@4")
+    bass = APPEND(bass, "c2")
+    third = APPEND(third, "~")
+    FOR i = LEN(lead) TO SCORE_BARS - 1
+        lead = APPEND(lead, "~")
+        comb = APPEND(comb, "~")
+        bass = APPEND(bass, "~")
+        third = APPEND(third, "~")
+    NEXT i
+    RETURN [lead, comb, bass, third]
+ENDFUNC
+
+FUNC ScorePattern$(bars AS ARRAY) AS STRING
+    RETURN "<[" + JOIN(bars, "] [") + "]>"
+ENDFUNC
+
+' Prints the bars of each voice and the events its pattern plays in them,
+' without sound.
+SUB PrintScore()
+    DIM voices AS ARRAY = Score()
+    DIM names AS ARRAY = ["tune", "comb", "bass", "thirds"]
+    DIM v AS INTEGER = 0
+    FOR v = 0 TO 3
+        DIM bars AS ARRAY = voices[v]
+        DIM heard AS ARRAY = SPLIT(TRIM$(SOUND.EVENTS$(ScorePattern$(bars), SCORE_BARS)), CHR$(10))
+        PRINT "score "; names[v]; ": bars "; LEN(bars); ", events "; LEN(heard)
+    NEXT v
+ENDSUB
+
+' Starts the music box at 92 beats a minute; the last two bars of the tune
+' slow to 80 and the last chord to 68. Answers TRUE when sound was started.
 FUNC StartSound() AS BOOLEAN
     IF NOT OS.FEATURE("SOUND") THEN RETURN FALSE
-    DIM tune AS ARRAY = ["e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "e5 d5 d5 e5", "d5@2 g5@2", "e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "g5 g5 f5 d5", "c5@4"]
+    DIM voices AS ARRAY = Score()
+    DIM v AS INTEGER = 0
     SOUND.INIT
     SOUND.BPM 92
     SOUND.VOICE 0, "SINE", 0.002, 0.9, 0.0, 0.9
     SOUND.FM 0, 0.5, 5
     SOUND.GAIN 0, 0.3
-    SOUND.REVERBSEND 0, 0.35
-    SOUND.SEQ 0, "<[" + JOIN(tune, "] [") + "]>", "VOICE"
+    SOUND.VOICE 1, "SINE", 0.002, 0.6, 0.0, 0.6
+    SOUND.FM 1, 0.3, 4
+    SOUND.GAIN 1, 0.1
+    SOUND.VOICE 2, "SINE", 0.004, 1.2, 0.0, 1.0
+    SOUND.FM 2, 0.15, 2
+    SOUND.GAIN 2, 0.14
+    SOUND.VOICE 3, "SINE", 0.002, 0.9, 0.0, 0.9
+    SOUND.FM 3, 0.5, 5
+    SOUND.GAIN 3, 0.11
+    FOR v = 0 TO 3
+        SOUND.REVERBSEND v, 0.35
+        SOUND.SEQ v, ScorePattern$(voices[v]), "VOICE"
+    NEXT v
+    SOUND.AT 26
+    SOUND.BPM 80
+    SOUND.AT 28
+    SOUND.BPM 68
+    SOUND.AT
     RETURN TRUE
 ENDFUNC
 
