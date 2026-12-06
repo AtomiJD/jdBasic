@@ -27,9 +27,8 @@
 ' page from flat to open and prints the pieces that cross, stretch or leave
 ' the page), POPUP_PERF=1 (prints the gpu and cpu time of the drawing before
 ' each frame), POPUP_WARM=1 (STILLS: makes the scene ready as the window does
-' before its show, and prints how long that took). The depth of field is the
-' costly part of the lens, so it is on only for a picture up to 720 lines
-' high: POPUP_DOF=1 turns it on for a larger one, POPUP_SHARP=1 turns it off.
+' before its show, and prints how long that took). POPUP_SHARP=1 turns
+' the depth of field of the close shots off.
 ' Keys: LEFT holds the film on the current double page, RIGHT lets it go on
 ' (and, while it is not held, hurries to the next page). UP and DOWN turn the
 ' record of the second double page by hand, two bars at a time. SPACE lets
@@ -2753,7 +2752,7 @@ DIM cam_keys AS ARRAY = [ _
     [T_CLOSE_B, 10.6, 7.6, 2.8, 1.6, 0.3, 0.0, 0.6], _
     [FILM_END + 1, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5]]
 DIM fixed_cam AS ARRAY = []
-DIM lens_open AS DOUBLE = IIF(view_h <= 720 ORELSE GETENV$("POPUP_DOF") <> "", 0.45, 0)
+DIM lens_open AS DOUBLE = 0.45
 IF GETENV$("POPUP_SHARP") <> "" THEN lens_open = 0
 IF GETENV$("POPUP_CAM") <> "" THEN
     DIM cam_parts AS ARRAY = SPLIT(GETENV$("POPUP_CAM"), ",")
