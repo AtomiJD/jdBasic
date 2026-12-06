@@ -2,13 +2,14 @@
 setlocal enabledelayedexpansion
 
 REM build_vibe.bat - Vibe-Game-Pack release bundle for Windows.
-REM Wraps build.bat GFX IMGUI HTTP NET MCPSERVER SQLITE FX RELEASE, then REFRESHES the
+REM Wraps build.bat GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT RELEASE, then REFRESHES the
 REM redistributable bundle in release\ in place: the binary, the SDL3 / OpenSSL
 REM DLLs, the runtime docs, lib\, examples\ and BUILD_INFO.txt are regenerated, while the curated
 REM content (games\, run-*.bat, start-claude.bat, QUICKSTART.md, setup_guide.md,
 REM CLAUDE.md, README.txt) is left untouched. No NATIVEC - the games run
 REM interpreted, so there is no jdbrt.dll in this pack.
-REM SQLite and FX add no redistributable: SQLite links statically and FX is
+REM SQLite, FX, OPENGL and JOLT add no redistributable: SQLite and Jolt link
+REM statically (Jolt needs tools/get_jolt.sh once), OPENGL uses the system GL, FX is
 REM self-contained, so the bundle keeps the same DLL set.
 
 REM Make the script robust against being called from any working directory.
@@ -18,8 +19,8 @@ set BUNDLE=jdbasic-vibe-game-pack-windows-x64
 set OUT=release\%BUNDLE%
 set ZIP=release\%BUNDLE%.zip
 
-echo === build_vibe: compile [GFX IMGUI HTTP NET MCPSERVER SQLITE FX RELEASE] ===
-call .\build.bat GFX IMGUI HTTP NET MCPSERVER SQLITE FX RELEASE
+echo === build_vibe: compile [GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT RELEASE] ===
+call .\build.bat GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT RELEASE
 if errorlevel 1 (
     echo BUILD FAILED - bundle not refreshed.
     exit /b 1
