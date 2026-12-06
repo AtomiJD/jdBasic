@@ -4,7 +4,8 @@
 ' BUILD(parent) makes 64 bars in one instanced mesh beyond the edge of the
 ' board. FRAME(rig, bar, live) sets their heights: with live TRUE from the
 ' last 1024 samples the sequencer played, each bar falling slowly from its
-' peak; with live FALSE from the beat alone, the same for the same bar.
+' peak; with live FALSE from the beat alone, the same for the same bar, or,
+' after TAPE(path$), from a recording of the song.
 
 EXPORT MODULE SKYLINE
 IMPORT BEAT
@@ -18,6 +19,9 @@ DIM slot AS ARRAY = IOTA(64, 0)
 DIM place_x AS ARRAY = (IOTA(64, 0) - 31.5) * 4.4
 ' The bins of the spectrum the bars read, closer together in the bass.
 DIM bin_of AS ARRAY = INT(1.5 * (300 / 1.5) ^ (IOTA(64, 0) / 63))
+DIM tape AS ARRAY = []
+DIM tape_rate AS DOUBLE = 44100
+DIM tape_lanes AS INTEGER = 1
 DIM hann AS ARRAY = 0.5 - 0.5 * COS(IOTA(1024, 0) * 2 * MATH.PI / 1023)
 
 EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
@@ -42,10 +46,8 @@ FUNC Drawn(bar AS DOUBLE) AS ARRAY
     RETURN shape * (0.2 + 0.8 * BEAT.KICK_LEVEL(bar) * fall) * (1 - 0.5 * slot / N_BARS)
 ENDFUNC
 
-' The level of each bar from what is being played.
-FUNC Heard() AS ARRAY
-    DIM wave AS ARRAY = SOUND.GET_WAVE()
-    IF LEN(wave) <> 1024 THEN RETURN held * 0.9
+' The level of each bar from 1024 samples.
+FUNC Levels(wave AS ARRAY) AS ARRAY
     DIM spectrum AS ARRAY = TRANSPOSE(FFT(wave * hann))
     DIM re AS ARRAY = spectrum[0]
     DIM im AS ARRAY = spectrum[1]
@@ -62,10 +64,43 @@ FUNC Heard() AS ARRAY
     RETURN held
 ENDFUNC
 
+' The level of each bar from what is being played.
+FUNC Heard() AS ARRAY
+    DIM wave AS ARRAY = SOUND.GET_WAVE()
+    IF LEN(wave) <> 1024 THEN RETURN held * 0.9
+    RETURN Levels(wave)
+ENDFUNC
+
+' Reads a recording of the song; with one, FRAME without live sound takes the
+' 1024 samples that end at its bar from it. Frames must then come in order,
+' 60 to a second, as each bar falls from the peak of the frames before.
+EXPORT FUNC TAPE(path$ AS STRING) AS BOOLEAN
+    DIM sound AS VARIANT = WAV.READ(path$)
+    IF NOT ISMAP(sound) THEN RETURN FALSE
+    tape = sound{"samples"}
+    tape_rate = sound{"rate"}
+    tape_lanes = sound{"channels"}
+    RETURN TRUE
+ENDFUNC
+
+FUNC Taped(bar AS DOUBLE) AS ARRAY
+    DIM last AS INTEGER = INT(bar * BEAT.BAR_SECONDS * tape_rate)
+    DIM frames AS INTEGER = INT(LEN(tape) / tape_lanes)
+    DIM wave AS ARRAY = ZEROS([1024])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 1023
+        DIM at AS INTEGER = last - 1023 + i
+        IF at >= 0 ANDALSO at < frames THEN wave[i] = tape[at * tape_lanes]
+    NEXT i
+    RETURN Levels(wave)
+ENDFUNC
+
 EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE, live AS BOOLEAN)
     DIM level AS ARRAY = ZEROS([N_BARS])
     IF live THEN
         level = Heard()
+    ELSEIF LEN(tape) > 0 THEN
+        level = Taped(bar)
     ELSE
         level = Drawn(bar)
     ENDIF

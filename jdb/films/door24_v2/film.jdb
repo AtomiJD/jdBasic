@@ -8,6 +8,9 @@
 ' FILM_MODE picks what the program does (environment variable, default PREVIEW):
 '   PREVIEW  opens a window and plays the film with its song
 '   STILLS   no window and no sound: writes pictures of chosen bars to stills/
+'   EXPORT   no window and no sound: writes every sixtieth of a second as a
+'            picture, for a video (FILM_FRAMES first,last; FILM_OUT the folder;
+'            FILM_TAPE a recording of the song for the skyline)
 ' Other variables: FILM_BARS (STILLS: bar positions, comma separated),
 ' FILM_SIZE (window or still as WxH), FILM_MUTE=1 (no sound, the clock of the
 ' machine runs the film), FILM_FROM (the bar a muted show starts at),
@@ -132,6 +135,7 @@ DIM sky_bars AS MAP = {}
 DIM hud AS INTEGER = 0
 DIM heard AS BOOLEAN = FALSE
 DIM frame_ms AS DOUBLE = 16.7
+DIM exporting AS BOOLEAN = FALSE
 DIM town AS MAP = {}
 DIM lamps AS MAP = {}
 DIM banner AS MAP = {}
@@ -407,7 +411,7 @@ SUB Camera(bar AS DOUBLE)
     DIM reach AS DOUBLE = TAN(RADIANS(fov / 2)) / TAN(RADIANS(15))
     SCENE.SET(hud, "position", [-0.44 * reach, -0.245 * reach, -1])
     SCENE.SET(hud, "scale", [reach, reach, reach])
-    SCENE.SET(hud, "text", "DOOR24   BAR " + FORMAT$("{:05.2f}", bar + 1) + "   138 BPM   " + FORMAT$("{:04.1f}", frame_ms) + " MS   LIVE")
+    SCENE.SET(hud, "text", "DOOR24   BAR " + FORMAT$("{:05.2f}", bar + 1) + "   138 BPM" + IIF(exporting, "", "   " + FORMAT$("{:04.1f}", frame_ms) + " MS   LIVE"))
     SCENE.SET(eye, "aperture", blur * blur_scale)
     SCENE.SET(eye, "focus", MAX([sharp_at, 0.2]))
     SCENE.SET(eye, "exposure", Fade(bar, 0, 0.6) - Fade(bar, 79, 80))
@@ -520,6 +524,45 @@ SUB PrintStats()
         PRINT "  warning: "; warned[k]
     NEXT k
 ENDSUB
+
+IF run_mode$ = "EXPORT" THEN
+    BuildWorld()
+    PRINT "world built after "; TICK() - load_started; " ms"
+    DIM tape_path$ AS STRING = "tmp/advent/song/door24.wav"
+    IF GETENV$("FILM_TAPE") <> "" THEN tape_path$ = GETENV$("FILM_TAPE")
+    IF NOT SKYLINE.TAPE(tape_path$) THEN PRINT "no recording at "; tape_path$; ": the skyline follows the beat alone"
+    DIM frames_dir$ AS STRING = "tmp/door24_v2/frames"
+    IF GETENV$("FILM_OUT") <> "" THEN frames_dir$ = GETENV$("FILM_OUT")
+    MKDIR frames_dir$
+    DIM frame_first AS INTEGER = 0
+    DIM frame_last AS INTEGER = INT(BEAT.BARS * BEAT.BAR_SECONDS * 60) - 1
+    IF GETENV$("FILM_FRAMES") <> "" THEN
+        DIM frame_span AS ARRAY = SPLIT(GETENV$("FILM_FRAMES"), ",")
+        frame_first = CINT(frame_span[0])
+        frame_last = CINT(frame_span[1])
+    ENDIF
+    exporting = TRUE
+    DIM frame_k AS INTEGER = 0
+    ' The frames before the first, so moods and the skyline have begun.
+    FOR frame_k = MAX([frame_first - 120, 0]) TO frame_first - 1
+        FilmFrame(frame_k / 60 / BEAT.BAR_SECONDS)
+    NEXT frame_k
+    DIM export_began AS DOUBLE = TICK()
+    DIM written AS INTEGER = 0
+    FOR frame_k = frame_first TO frame_last
+        FilmFrame(frame_k / 60 / BEAT.BAR_SECONDS)
+        DIM frame_file$ AS STRING = frames_dir$ + "/f" + FORMAT$("{:05d}", frame_k) + ".png"
+        IF NOT FILE.EXISTS(frame_file$) THEN
+            SCENE.SNAPSHOT(world, eye, frame_file$, view_w, view_h)
+            written = written + 1
+            IF written MOD 60 = 0 THEN NoteStats()
+            IF written MOD 300 = 0 THEN PRINT "frame "; frame_k; " of "; frame_last; ", "; (TICK() - export_began) / written; " ms each"
+        ENDIF
+    NEXT frame_k
+    PrintStats()
+    PRINT "frames written: "; written; ", "; (TICK() - export_began) / MAX([written, 1]); " ms each"
+    END
+ENDIF
 
 IF run_mode$ = "STILLS" THEN
     BuildWorld()
