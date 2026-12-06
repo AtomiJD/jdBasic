@@ -617,6 +617,8 @@ DIM show_started AS DOUBLE = TICK()
 DIM shown AS INTEGER = 0
 DIM late_17 AS INTEGER = 0
 DIM late_33 AS INTEGER = 0
+DIM late_25 AS INTEGER = 0
+DIM slow_notes AS ARRAY = []
 DIM slowest AS DOUBLE = 0
 DIM slowest_bar AS DOUBLE = 0
 DIM script_ms AS DOUBLE = 0
@@ -636,11 +638,16 @@ DO WHILE running
     script_ms = script_ms + frame_took
     IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
     SCENE.RENDER(world, eye)
+    DIM drawn AS DOUBLE = TICK()
     GL.FLIP()
     DIM flipped AS DOUBLE = TICK()
     IF shown > 2 THEN
         IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
-        IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+        IF flipped - last_flip > 25 THEN late_25 = late_25 + 1
+        IF flipped - last_flip > 33.4 THEN
+            late_33 = late_33 + 1
+            IF LEN(slow_notes) < 40 THEN slow_notes = APPEND(slow_notes, FORMAT$("bar {:.3f}: {:.1f} ms (script {:.1f}, draw {:.1f}, flip {:.1f})", bar_now, flipped - last_flip, frame_took, drawn - frame_began - frame_took, flipped - drawn))
+        ENDIF
         IF flipped - last_flip > slowest THEN
             slowest = flipped - last_flip
             slowest_bar = bar_now
@@ -655,6 +662,8 @@ DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
 PrintStats()
 PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to bar "; bar_now
 PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at bar "; slowest_bar
+PRINT "frames longer than 25 ms: "; late_25
+IF LEN(slow_notes) > 0 THEN PRINT JOIN(slow_notes, CHR$(10))
 PRINT "script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
 IF with_sound THEN SOUND.SHUTDOWN
 GL.CLOSE()
