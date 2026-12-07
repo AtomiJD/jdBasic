@@ -486,6 +486,7 @@ void put_node(int64_t node, const double position[3], const double q[4], bool tu
     for (int k = 0; k < 3; k++) o->position[k] = local_p[k];
     if (turned)
         for (int k = 0; k < 4; k++) o->quaternion[k] = local_q[k];
+    scene::note_edit();
 }
 
 JPH::RVec3 rvec3_of(const double d[3]) { return JPH::RVec3((JPH::Real)d[0], (JPH::Real)d[1], (JPH::Real)d[2]); }

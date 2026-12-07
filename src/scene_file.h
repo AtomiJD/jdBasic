@@ -57,7 +57,7 @@ std::vector<Walked> walk(int64_t root, const char* fn);
 
 // Everything a load has made so far; it is freed again unless `keep` is set.
 struct Made {
-    std::vector<int64_t> nodes, materials, geometries, textures;
+    std::vector<int64_t> nodes, materials, geometries, textures, clips;
     bool keep = false;
     ~Made();
 };
@@ -66,14 +66,20 @@ struct Made {
 // texture), for a node name, position, quaternion, scale and visible, then
 // the properties of its kind. A picture that is a texture is written as
 // {"texture": n} with the place `texture_place` has for its handle.
-// `more` is put before the closing brace as it is.
+// `more` is put before the closing brace as it is. The properties `skip`
+// names are left out. The clip of an animation is written as the place
+// `texture_place` has for its handle.
 std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>& texture_place,
-                       const std::string& more, const char* fn);
+                       const std::string& more, const char* fn, const std::vector<std::string>& skip = {});
 // Writes the members of such an object to `handle`, all but "kind" and
 // those `skip` names. `texture_at` answers the handle for {"texture": n},
 // or 0 for none.
 void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(const Json&)>& texture_at,
                  const std::vector<std::string>& skip, const char* fn);
+
+// The "animations" of a node as a file holds them, each "clip" a place in `clips`.
+struct Prop;
+Prop animations_of(const Json& v, const std::vector<int64_t>& clips, const char* fn);
 
 // The glTF side, in scene_gltf.cpp.
 void save_gltf(int64_t node, const std::string& path, bool binary, const char* fn);

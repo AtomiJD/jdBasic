@@ -112,6 +112,9 @@ extern uint64_t gl_context_generation();
 #ifndef GL_TEXTURE_MAX_LEVEL
 #define GL_TEXTURE_MAX_LEVEL 0x813D
 #endif
+#ifndef GL_RGBA32F
+#define GL_RGBA32F 0x8814
+#endif
 #ifndef GL_RGB32F
 #define GL_RGB32F 0x8815
 #endif
@@ -195,6 +198,7 @@ struct GpuGeometry {
     uint64_t revision = 0;
     bool colored = false;
     GLuint outline_vbo = 0;  // for each corner the smoothed normal and the weight of the line, made when first drawn
+    GLuint skin_vbo = 0;     // for each corner four places in the bones and their shares, with a skin
 };
 
 // The instances of one mesh as a buffer of kInstanceFloats floats for each.
@@ -237,6 +241,16 @@ struct GpuMorph {
 struct MorphSlots {
     GLint u_morph = -1, u_targets = -1, u_map = -1;
     bool on = false;
+    // the same for the bones of a skin
+    GLint u_skin = -1, u_skin_map = -1;
+    bool skin_on = false;
+};
+
+// The matrices of the bones of one mesh in a drawing: 12 numbers for each,
+// the three upper rows. Empty when the mesh is drawn without its skin.
+struct GpuSkin {
+    uint64_t frame = 0;
+    std::vector<GLfloat> rows;
 };
 
 // A program for a lit material and where its uniforms are.
@@ -396,6 +410,10 @@ struct Context {
     std::unordered_map<int64_t, GpuMarks> marks;  // by node
     MarksProgram line_program, point_program;
     std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
+    std::unordered_map<int64_t, GpuSkin> skins;    // by mesh
+    GLuint skin_texture = 0;
+    int64_t skin_holds = 0;         // the mesh whose bones the texture holds
+    uint64_t skin_frame = 0;        // and the drawing it holds them for
     MorphSlots morph;
     OutlineProgram outline;
     GLuint checker = 0;
@@ -415,6 +433,32 @@ const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
 #else
 const char* kShaderHeader = "#version 330 core\n";
 #endif
+
+// The skin, for every vertex shader that draws a mesh. uSkin: the number of
+// bones (0: no skin). uSkinMap: three texels for each bone, the upper rows
+// of its matrix. gSkinTurn turns a direction as the bones turned the vertex.
+#define SCENE_SKIN_GLSL \
+    "layout(location = 8) in vec4 aJoints;\n" \
+    "layout(location = 9) in vec4 aShares;\n" \
+    "uniform int uSkin;\n" \
+    "uniform highp sampler2D uSkinMap;\n" \
+    "mat3 gSkinTurn = mat3(1.0);\n" \
+    "void sceneSkin(inout vec3 position, inout vec3 normal) {\n" \
+    "    if (uSkin == 0) return;\n" \
+    "    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);\n" \
+    "    for (int k = 0; k < 4; k++) {\n" \
+    "        float share = aShares[k];\n" \
+    "        if (share <= 0.0) continue;\n" \
+    "        int at = min(int(aJoints[k] + 0.5), uSkin - 1) * 3;\n" \
+    "        r0 += share * texelFetch(uSkinMap, ivec2(at, 0), 0);\n" \
+    "        r1 += share * texelFetch(uSkinMap, ivec2(at + 1, 0), 0);\n" \
+    "        r2 += share * texelFetch(uSkinMap, ivec2(at + 2, 0), 0);\n" \
+    "    }\n" \
+    "    vec4 p = vec4(position, 1.0);\n" \
+    "    position = vec3(dot(r0, p), dot(r1, p), dot(r2, p));\n" \
+    "    gSkinTurn = mat3(cross(r1.xyz, r2.xyz), cross(r2.xyz, r0.xyz), cross(r0.xyz, r1.xyz));\n" \
+    "    normal = normal * gSkinTurn;\n" \
+    "}\n"
 
 // The mix of morph targets, for every vertex shader that draws a mesh.
 // uMorph: the number of targets (0: nothing is mixed), the width of the map,
@@ -436,7 +480,8 @@ const char* kShaderHeader = "#version 330 core\n";
     "        position += target.x * morphTexel(uMorph.z + i * uMorph.w + vertex);\n" \
     "        if (target.y >= 0.0) normal += target.x * morphTexel(uMorph.z + int(target.y + 0.5) * uMorph.w + vertex);\n" \
     "    }\n" \
-    "}\n"
+    "}\n" \
+    SCENE_SKIN_GLSL
 
 // The corner of a triangle is taken from the vertex number, so the wireframe
 // needs triangles that are not indexed.
@@ -471,6 +516,7 @@ const char* kVertexShader =
     "    vec3 baseNormal = aNormal;\n"
     // morph mix
     "    sceneMorph(basePlace, baseNormal);\n"
+    "    sceneSkin(basePlace, baseNormal);\n"
     "    vec3 place = basePlace;\n"
     "    vec3 normal = baseNormal;\n"
     "    // object-space position final\n"
@@ -498,7 +544,7 @@ const char* kVertexShader =
     "#ifdef OUTLINE\n"
     "    vTint = vec3(1.0);\n"
     "    float reach = length(aOutline.xyz);\n"
-    "    vec3 away = aOutline.xyz;\n"
+    "    vec3 away = aOutline.xyz * gSkinTurn;\n"
     "    if (uInstanced.x > 0.5)\n"
     "        away = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aOutline.xyz), dot(cross(aRow2.xyz, aRow0.xyz), aOutline.xyz),\n"
     "                    dot(cross(aRow0.xyz, aRow1.xyz), aOutline.xyz));\n"
@@ -755,6 +801,8 @@ void build_program(const char* fn) {
     g_context.morph.u_morph = gl.GetUniformLocation(program, "uMorph");
     g_context.morph.u_targets = gl.GetUniformLocation(program, "uMorphTargets");
     g_context.morph.u_map = gl.GetUniformLocation(program, "uMorphMap");
+    g_context.morph.u_skin = gl.GetUniformLocation(program, "uSkin");
+    g_context.morph.u_skin_map = gl.GetUniformLocation(program, "uSkinMap");
 }
 
 bool g_keep_video = false;
@@ -847,6 +895,7 @@ std::vector<float> corner_data(const Shape& shape) {
 
 void delete_geometry(GpuGeometry& g) {
     if (g.outline_vbo) gl.DeleteBuffers(1, &g.outline_vbo);
+    if (g.skin_vbo) gl.DeleteBuffers(1, &g.skin_vbo);
     if (g.vbo) gl.DeleteBuffers(1, &g.vbo);
     if (g.vao) gl.DeleteVertexArrays(1, &g.vao);
     g = GpuGeometry();
@@ -878,6 +927,24 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
     }
     g.vertex_count = (GLsizei)(data.size() / floats);
     g.revision = geometry.revision;
+    // A skin: for each corner the four places in the bones and their shares.
+    const size_t vertices = shape.positions.size() / 3;
+    if (geometry.kind == Kind::Geometry && vertices > 0 && geometry.joints.size() == vertices * 4 &&
+        geometry.jointweights.size() == vertices * 4) {
+        std::vector<float> skin;
+        skin.reserve(shape.indices.size() * 8);
+        for (uint32_t i : shape.indices) {
+            for (size_t k = 0; k < 4; k++) skin.push_back((float)geometry.joints[(size_t)i * 4 + k]);
+            for (size_t k = 0; k < 4; k++) skin.push_back((float)geometry.jointweights[(size_t)i * 4 + k]);
+        }
+        gl.GenBuffers(1, &g.skin_vbo);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.skin_vbo);
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(skin.size() * sizeof(float)), skin.data(), GL_STATIC_DRAW);
+        gl.VertexAttribPointer(8, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (const void*)0);
+        gl.EnableVertexAttribArray(8);
+        gl.VertexAttribPointer(9, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (const void*)(4 * sizeof(float)));
+        gl.EnableVertexAttribArray(9);
+    }
     return g;
 }
 
@@ -887,6 +954,11 @@ void drop_freed_geometries() {
         if (o && !o->morphs.empty()) { ++it; continue; }
         if (it->second.texture) glDeleteTextures(1, &it->second.texture);
         it = g_context.morphs.erase(it);
+    }
+    for (auto it = g_context.skins.begin(); it != g_context.skins.end();) {
+        const Object* o = find(it->first);
+        if (o && !o->bones.empty()) { ++it; continue; }
+        it = g_context.skins.erase(it);
     }
     for (auto it = g_context.geometries.begin(); it != g_context.geometries.end();) {
         const Object* o = find(it->first);
@@ -1363,6 +1435,7 @@ const char* kLitVertexShader =
     "    vec3 baseNormal = aNormal;\n"
     // morph mix
     "    sceneMorph(basePlace, baseNormal);\n"
+    "    sceneSkin(basePlace, baseNormal);\n"
     "    vec3 place = basePlace;\n"
     "    vec3 normal = baseNormal;\n"
     "    // object-space position final\n"
@@ -1793,6 +1866,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_shadow_map[0], "uShadowMap0") AT(u_shadow_map[1], "uShadowMap1")
     AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
     AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    AT(morph.u_skin, "uSkin") AT(morph.u_skin_map, "uSkinMap")
     AT(u_toon, "uToon") AT(u_toon_shade, "uToonShade") AT(u_toon_rim, "uToonRim") AT(u_toon_spot, "uToonSpot")
     AT(u_toon_up, "uToonUp")
     #undef AT
@@ -1951,13 +2025,77 @@ GpuMorph& gpu_morph(int64_t handle, const Object& geometry) {
     return m;
 }
 
+// The texture unit of the bones, behind the morph targets.
+const int kSkinUnit = kMorphUnit + 1;
+
+// The rows of the bones of a mesh, worked out once in a drawing. Empty when
+// the mesh is drawn without its skin, which a warning then says.
+const std::vector<GLfloat>& skin_rows(int64_t handle, const Object& mesh, const Object& geometry) {
+    GpuSkin& skin = g_context.skins[handle];
+    if (skin.frame == g_frame) return skin.rows;
+    skin.frame = g_frame;
+    skin.rows.clear();
+    std::vector<double> matrices;
+    std::string why;
+    if (!skin_matrices(handle, mesh, geometry, matrices, &why)) {
+        if (!why.empty()) warn(label_of(handle) + ": " + why + ", drawn without its skin");
+        return skin.rows;
+    }
+    const size_t bones = matrices.size() / 16;
+    skin.rows.resize(bones * 12);
+    for (size_t b = 0; b < bones; b++)
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 4; col++) skin.rows[b * 12 + row * 4 + col] = (GLfloat)matrices[b * 16 + col * 4 + row];
+    return skin.rows;
+}
+
+// Hands the bones of the mesh to the program in use, as use_morph does the weights.
+void use_skin(MorphSlots& slots, int64_t handle, const Object& mesh, const Object& geometry) {
+    static const std::vector<GLfloat> none;
+    const std::vector<GLfloat>& rows = mesh.bones.empty() ? none : skin_rows(handle, mesh, geometry);
+    if (rows.empty()) {
+        if (slots.skin_on) gl.Uniform1i(slots.u_skin, 0);
+        slots.skin_on = false;
+        return;
+    }
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kSkinUnit));
+    if (g_context.skin_texture == 0) {
+        glGenTextures(1, &g_context.skin_texture);
+        glBindTexture(GL_TEXTURE_2D, g_context.skin_texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, (GLsizei)(kMostBones * 3), 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+        g_context.skin_holds = 0;
+    } else {
+        glBindTexture(GL_TEXTURE_2D, g_context.skin_texture);
+    }
+    if (g_context.skin_holds != handle || g_context.skin_frame != g_frame) {
+        GLint alignment_before = 4;
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)(rows.size() / 4), 1, GL_RGBA, GL_FLOAT, rows.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+        g_context.skin_holds = handle;
+        g_context.skin_frame = g_frame;
+    }
+    gl.BindSampler((GLuint)kSkinUnit, 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    gl.Uniform1i(slots.u_skin, (GLint)(rows.size() / 12));
+    gl.Uniform1i(slots.u_skin_map, kSkinUnit);
+    slots.skin_on = true;
+}
+
 // Hands the weights of the mesh's morph targets to the program in use. A
 // mesh that mixes nothing after one that did sets the number of targets to
 // 0; one after another that mixes nothing costs two comparisons.
 void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Object& geometry) {
+    use_skin(slots, handle, mesh, geometry);
     std::vector<double> weights;
     std::vector<std::string> unknown;
-    const bool mixes = !mesh.weights.empty() && morph_weights(mesh, geometry, weights, &unknown);
+    const bool mixes = morph_weights(mesh, geometry, weights, &unknown);
     for (const std::string& name : unknown)
         warn(label_of(handle) + ": the weight \"" + name + "\" names no morph target of " + label_of(mesh.geometry) + ", left out");
     const GpuMorph* m = mixes ? &gpu_morph(mesh.geometry, geometry) : nullptr;
@@ -2243,6 +2381,7 @@ OutlineProgram& outline_program(const char* fn) {
     AT(u_depth_row, "uDepthRow") AT(u_instanced, "uInstanced") AT(u_blend, "uBlend") AT(u_projection, "uProjection")
     AT(u_outline, "uOutline")
     AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    AT(morph.u_skin, "uSkin") AT(morph.u_skin_map, "uSkinMap")
     #undef AT
     return p;
 }
@@ -2524,7 +2663,7 @@ void view_planes(const double view[16], const double projection[16], double plan
 }
 
 // true when the sphere around the mesh lies wholly outside one of the planes.
-bool outside_view(const Object& mesh, const double world[16], const double planes[6][4]) {
+bool outside_view(int64_t handle, const Object& mesh, const double world[16], const double planes[6][4]) {
     const Object* geometry = find(mesh.geometry);
     if (g_preload) return false;
     if (!mesh.frustumculled || !geometry || !find(mesh.material)) return false;
@@ -2533,7 +2672,8 @@ bool outside_view(const Object& mesh, const double world[16], const double plane
     double sphere[4] = {shape.sphere[0], shape.sphere[1], shape.sphere[2], shape.sphere[3]};
     double lo[3], hi[3];
     // around all instances, or around the mix of the morph targets
-    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi) || mixed_bounds(mesh, *geometry, lo, hi)) {
+    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi, handle) || skin_bounds(handle, mesh, *geometry, lo, hi) ||
+        mixed_bounds(mesh, *geometry, lo, hi)) {
         double across = 0;
         for (int axis = 0; axis < 3; axis++) {
             sphere[axis] = (lo[axis] + hi[axis]) * 0.5;
@@ -2685,7 +2825,7 @@ void make_shadows(int64_t root) {
             glViewport(0, 0, ask.size, ask.size);
             glClear(GL_DEPTH_BUFFER_BIT);
             for (const Caster& c : casters) {
-                if (outside_view(*c.mesh, c.world, planes)) continue;
+                if (outside_view(c.node, *c.mesh, c.world, planes)) continue;
                 GpuGeometry& g = gpu_geometry(c.handle, *c.geometry);
                 if (g.vertex_count == 0) continue;
                 double mvp[16];
@@ -4261,7 +4401,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             const Object* node = find(at.handle);
             if (!node || (!node->visible && !g_preload)) continue;
             if (node->kind == Kind::Mesh) {
-                if (outside_view(*node, at.world, planes)) {
+                if (outside_view(at.handle, *node, at.world, planes)) {
                     g_stats.culled++;
                 } else {
                     Item item;
@@ -4391,7 +4531,7 @@ struct KeptState {
     GLint viewport[4] = {0, 0, 0, 0}, program = 0, vao = 0, array_buffer = 0;
     GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
     GLint textures[kMapSlots + kMostShadows], samplers[kMapSlots + kMostShadows];
-    GLint morph_texture = 0, morph_sampler = 0;
+    GLint morph_texture = 0, morph_sampler = 0, skin_texture = 0, skin_sampler = 0;
     GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
     GLboolean offset_fill = GL_FALSE;
 
@@ -4428,6 +4568,9 @@ struct KeptState {
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &morph_texture);
         glGetIntegerv(GL_SAMPLER_BINDING, &morph_sampler);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kSkinUnit));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &skin_texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &skin_sampler);
         gl.ActiveTexture((GLenum)unit);
     }
     ~KeptState() {
@@ -4457,6 +4600,9 @@ struct KeptState {
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
         glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)morph_texture) ? (GLuint)morph_texture : 0);
         gl.BindSampler((GLuint)kMorphUnit, (GLuint)morph_sampler);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kSkinUnit));
+        glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)skin_texture) ? (GLuint)skin_texture : 0);
+        gl.BindSampler((GLuint)kSkinUnit, (GLuint)skin_sampler);
         gl.ActiveTexture((GLenum)unit);
     }
     KeptState(const KeptState&) = delete;
@@ -5288,6 +5434,7 @@ int64_t texture_limit() { return g_texture_limit; }
 void set_texture_limit(int64_t bytes) { g_texture_limit = bytes; }
 
 void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
+    const ClockHold one_time;
     const Object& root = checked_scene(scene_handle, fn);
     const Object& camera = checked_camera(camera_handle, fn);
     SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
@@ -5316,6 +5463,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
 
 void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& path,
               int width, int height, const View* view_or_null, const char* fn) {
+    const ClockHold one_time;
     const Object& root = checked_scene(scene_handle, fn);
     const Object& camera = checked_camera(camera_handle, fn);
     View mode = view_or_null ? *view_or_null : root.view;
@@ -5344,6 +5492,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
 }
 
 void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& options, const char* fn) {
+    const ClockHold one_time;
     const Object& root = checked_scene(scene_handle, fn);
     const Object& camera = checked_camera(camera_handle, fn);
     const View mode = root.view;
@@ -5428,6 +5577,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
 }
 
 void sheet(int64_t node_handle, const std::string& path, int cell, View mode, const char* fn) {
+    const ClockHold one_time;
     const Object& node = object_at(node_handle, fn);
     if (!is_node(node.kind))
         fail(fn, "the first argument must be a node, " + std::to_string(node_handle) +
