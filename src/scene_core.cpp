@@ -228,7 +228,7 @@ Access access_of(Kind k, const std::string& p) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -237,7 +237,7 @@ Access access_of(Kind k, const std::string& p) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -880,6 +880,8 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "grain")         { out = {&Object::grain, 0, 1, false}; return true; }
     if (p == "grainsize")     { out = {&Object::grainsize, 0.5, 64, false}; return true; }
     if (p == "grainspeed")    { out = {&Object::grainspeed, 0, 1000, false}; return true; }
+    if (p == "occlusion")     { out = {&Object::occlusion, 0, 1, false}; return true; }
+    if (p == "occlusionradius") { out = {&Object::occlusionradius, 0, none, true}; return true; }
     if (p == "rate") { out = {&Object::rate, 0, 100000, false}; return true; }
     if (p == "duration") { out = {&Object::duration, 0, none, false}; return true; }
     if (p == "life") { out = {&Object::life, 0, 1000, true}; return true; }
@@ -2898,12 +2900,12 @@ std::vector<std::string> own_properties(Kind k) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};

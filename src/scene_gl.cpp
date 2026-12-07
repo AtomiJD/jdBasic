@@ -350,6 +350,12 @@ struct LensTarget {
     // lines and grain, and the picture after FXAA that this step reads.
     GLuint last_steps = 0, look = 0;
     LensStep smoothed;
+    // Ambient occlusion: its programs, the amounts, the amounts blurred along
+    // x, and the picture darkened by them that the later steps read; all three
+    // pictures in half floats where `scene` has them.
+    GLuint shade = 0, shade_blur = 0, shade_apply = 0;
+    LensStep amounts, amounts_wide, shaded;
+    bool shaded_floats = false;
 };
 
 // The records of an emitter's particles: the burst first, then the stream,
@@ -5967,6 +5973,7 @@ struct Lens {
     double dots = 0, dot_size = 8, dot_angle = 45, dot_range = 1, ink[3] = {0, 0, 0};
     double lines = 0, lines_radius = 0.4, lines_set = 0, lines_at[2] = {0.5, 0.5}, lines_color[3] = {0, 0, 0};
     double grain = 0, grain_size = 2, grain_set = 0;
+    double occlusion = 0, occlusion_radius = 0.5;
 };
 
 Lens lens_of(const Object& camera, View mode) {
@@ -5982,8 +5989,10 @@ Lens lens_of(const Object& camera, View mode) {
     l.tonemap = camera.tonemap;
     l.antialias = camera.antialias;
     l.samples = camera.samples;
+    l.occlusion = camera.occlusion;
+    l.occlusion_radius = camera.occlusionradius;
     l.on = mode == View::Materials && (l.exposure != 1 || l.gamma != 1 || l.vignette > 0 || l.bloom > 0 ||
-                                       l.aperture > 0 || l.tonemap != 0 || l.antialias != 0);
+                                       l.aperture > 0 || l.tonemap != 0 || l.antialias != 0 || l.occlusion > 0);
     l.posterize = camera.posterize;
     l.dots = camera.halftone;
     l.dot_size = camera.halftonesize;
@@ -6298,6 +6307,116 @@ const char* kLensLook =
     "    fragColor = vec4(c, 1.0);\n"
     "}\n";
 
+// The place in the camera's space that a pixel of the depth picture shows.
+// uProj: the two numbers of the projection that turn a depth into a distance, 1 for orthographic.
+// uScale: the projection's x and y scales and its x and y parts of the depth (0, 5, 8, 9).
+// uShift: the projection's x and y shifts (12, 13), the width and the height in pixels.
+const char* kLensPlace =
+    "uniform sampler2D uDepth;\n"
+    "uniform vec4 uProj;\n"
+    "uniform vec4 uScale;\n"
+    "uniform vec4 uShift;\n"
+    "float depthAt(ivec2 p) { return texelFetch(uDepth, p, 0).r; }\n"
+    "bool inside(ivec2 p) { return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, ivec2(uShift.zw))); }\n"
+    "float distanceOf(float z) {\n"
+    "    float ndc = z * 2.0 - 1.0;\n"
+    "    return uProj.z > 0.5 ? (uProj.y - ndc) / uProj.x : uProj.y / (ndc + uProj.x);\n"
+    "}\n"
+    "vec3 placeAt(ivec2 p, float z) {\n"
+    "    vec2 ndc = (vec2(p) + 0.5) / uShift.zw * 2.0 - 1.0;\n"
+    "    float d = distanceOf(z);\n"
+    "    float w = uProj.z > 0.5 ? 1.0 : d;\n"
+    "    return vec3((ndc.x * w + uScale.z * d - uShift.x) / uScale.x, (ndc.y * w + uScale.w * d - uShift.y) / uScale.y, -d);\n"
+    "}\n";
+
+// The amount of ambient occlusion of each pixel, from sixteen pixels in a disc around it.
+// uShade: the radius in units of the world, the largest radius in pixels.
+const char* kLensShade =
+    "uniform vec4 uShade;\n"
+    "out vec4 fragColor;\n"
+    // The way to the neighbour along `along` or the one against it, whichever is nearer in depth.
+    "vec3 sideOf(vec3 here, ivec2 p, ivec2 along) {\n"
+    "    ivec2 a = p + along;\n"
+    "    ivec2 b = p - along;\n"
+    "    bool hasA = inside(a) && depthAt(a) < 1.0;\n"
+    "    bool hasB = inside(b) && depthAt(b) < 1.0;\n"
+    "    vec3 toA = hasA ? placeAt(a, depthAt(a)) - here : vec3(0.0);\n"
+    "    vec3 fromB = hasB ? here - placeAt(b, depthAt(b)) : vec3(0.0);\n"
+    "    if (!hasA) return fromB;\n"
+    "    if (!hasB) return toA;\n"
+    "    return abs(toA.z) <= abs(fromB.z) ? toA : fromB;\n"
+    "}\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    fragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    float z = depthAt(p);\n"
+    "    if (z >= 1.0) return;\n"
+    "    vec3 here = placeAt(p, z);\n"
+    "    vec3 n = cross(sideOf(here, p, ivec2(1, 0)), sideOf(here, p, ivec2(0, 1)));\n"
+    "    if (dot(n, n) <= 0.0) return;\n"
+    "    n = normalize(n);\n"
+    "    vec3 toward = uProj.z > 0.5 ? vec3(0.0, 0.0, 1.0) : -here;\n"
+    "    if (dot(n, toward) < 0.0) n = -n;\n"
+    "    float r = uShade.x;\n"
+    "    float wide = min(r * uScale.y * 0.5 * uShift.w / (uProj.z > 0.5 ? 1.0 : -here.z), uShade.y);\n"
+    "    if (wide < 1.0) return;\n"
+    // The sixteen turns of a block of 4 x 4 pixels, in the order of a Bayer matrix.
+    "    const float order[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
+    "    float turn = 6.2831853 * (order[(p.x & 3) + 4 * (p.y & 3)] + 0.5) / 16.0;\n"
+    "    float sum = 0.0;\n"
+    "    for (int i = 0; i < 16; i++) {\n"
+    "        vec2 off = vec2(cos(turn), sin(turn)) * (sqrt((float(i) + 0.5) / 16.0) * wide);\n"
+    "        turn += 2.39996323;\n"
+    "        ivec2 q = ivec2(floor(gl_FragCoord.xy + off));\n"
+    "        if (q == p || !inside(q)) continue;\n"
+    "        float zq = depthAt(q);\n"
+    "        if (zq >= 1.0) continue;\n"
+    "        vec3 v = placeAt(q, zq) - here;\n"
+    "        float vv = dot(v, v);\n"
+    "        if (vv >= r * r || vv <= 0.0) continue;\n"
+    "        sum += max(dot(n, v) * inversesqrt(vv) - 0.1, 0.0) * (1.0 - vv / (r * r));\n"
+    "    }\n"
+    "    fragColor = vec4(min(sum / 7.2, 1.0), 0.0, 0.0, 1.0);\n"
+    "}\n";
+
+// The amounts blurred over nine pixels along x; with APPLY, along y, and the
+// colour of the picture uColor darkened by them (uShade.z: the strength).
+// A neighbour counts where its distance differs from the pixel's by less than 5 %.
+const char* kLensShadeBlur =
+    "out vec4 fragColor;\n"
+    "float blurred(sampler2D amounts, ivec2 p, ivec2 along) {\n"
+    "    float z = depthAt(p);\n"
+    "    if (z >= 1.0) return 0.0;\n"
+    "    float d = distanceOf(z);\n"
+    "    float sum = 0.0;\n"
+    "    float weight = 0.0;\n"
+    "    for (int i = -4; i <= 4; i++) {\n"
+    "        ivec2 q = p + along * i;\n"
+    "        if (!inside(q)) continue;\n"
+    "        float zq = depthAt(q);\n"
+    "        if (zq >= 1.0 || abs(distanceOf(zq) - d) >= 0.05 * d) continue;\n"
+    "        float w = exp(-float(i * i) / 8.0);\n"
+    "        sum += w * texelFetch(amounts, q, 0).r;\n"
+    "        weight += w;\n"
+    "    }\n"
+    "    return weight > 0.0 ? sum / weight : 0.0;\n"
+    "}\n"
+    "uniform sampler2D uColor;\n"
+    "#ifdef APPLY\n"
+    "uniform sampler2D uWide;\n"
+    "uniform vec4 uShade;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    vec3 c = texelFetch(uColor, p, 0).rgb;\n"
+    "    float a = blurred(uWide, p, ivec2(0, 1));\n"
+    "    fragColor = vec4(a > 0.0 ? c * (1.0 - uShade.z * a) : c, 1.0);\n"
+    "}\n"
+    "#else\n"
+    "void main() {\n"
+    "    fragColor = vec4(blurred(uColor, ivec2(gl_FragCoord.xy), ivec2(1, 0)), 0.0, 0.0, 1.0);\n"
+    "}\n"
+    "#endif\n";
+
 const int kLargestLensSide = 8192;
 // "msaa" draws pictures of at most this many samples (3840 x 2160 x 4).
 const int64_t kMostLensSamples = 33177600;
@@ -6334,6 +6453,9 @@ void release_lens() {
     drop(t.sharp);
     drop(t.shown);
     drop(t.smoothed);
+    drop(t.amounts);
+    drop(t.amounts_wide);
+    drop(t.shaded);
     for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
     if (t.depth) glDeleteTextures(1, &t.depth);
     t.depth = 0;
@@ -6412,6 +6534,26 @@ void lens_bytes(LensStep& s, int w, int h, GLint outer, const char* fn) {
     glBindTexture(GL_TEXTURE_2D, 0);
     if (made) return;
     s.width = s.height = 0;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+}
+
+// The programs and pictures of the ambient occlusion, made when a drawing first asks for them.
+void shade_pictures(int w, int h, GLint outer, const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (!t.shade) {
+        t.shade = link_program(kLensVertex, std::string(kLensPlace) + kLensShade, fn);
+        t.shade_blur = link_program(kLensVertex, std::string(kLensPlace) + kLensShadeBlur, fn);
+        t.shade_apply = link_program(kLensVertex, std::string("#define APPLY 1\n") + kLensPlace + kLensShadeBlur, fn);
+    }
+    if (t.shaded.width == w && t.shaded.height == h && t.shaded.framebuffer && t.shaded_floats == t.floats) return;
+    gl.ActiveTexture(GL_TEXTURE0);
+    const bool made = lens_step(t.amounts, w, h, t.floats) && lens_step(t.amounts_wide, w, h, t.floats) &&
+                      lens_step(t.shaded, w, h, t.floats);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    t.shaded_floats = t.floats;
+    if (made) return;
+    t.shaded.width = t.shaded.height = 0;
     gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
     fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
 }
@@ -6533,10 +6675,11 @@ struct LensPass {
         }
         look_programs(lens, fn);
         if (lens.look) lens_bytes(antialias == 1 ? t.smoothed : t.shown, w, h, outer, fn);
+        if (lens.occlusion > 0) shade_pictures(w, h, outer, fn);
         gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
-        g_glassy_depths = lens.aperture > 0;
+        g_glassy_depths = lens.aperture > 0 || lens.occlusion > 0;
         open = true;
     }
     ~LensPass() {
@@ -6559,7 +6702,8 @@ struct LensPass {
             gl.BindFramebuffer(GL_READ_FRAMEBUFFER, t.many);
             gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, t.scene.framebuffer);
             gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                               GL_COLOR_BUFFER_BIT | (lens.aperture > 0 ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+                               GL_COLOR_BUFFER_BIT | (lens.aperture > 0 || lens.occlusion > 0 ? GL_DEPTH_BUFFER_BIT : 0),
+                               GL_NEAREST);
         }
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
@@ -6569,6 +6713,30 @@ struct LensPass {
         gl.BindSampler(0, 0);
         gl.BindSampler(1, 0);
         GLuint shown = t.scene.texture;
+        if (lens.occlusion > 0) {
+            const GLuint steps[3] = {t.shade, t.shade_blur, t.shade_apply};
+            for (GLuint program : steps) {
+                gl.UseProgram(program);
+                lens_set(program, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, 0);
+                lens_set(program, "uScale", projection[0], projection[5], projection[8], projection[9]);
+                lens_set(program, "uShift", projection[12], projection[13], width, height);
+                lens_set(program, "uShade", lens.occlusion_radius, 0.1 * height, lens.occlusion, 0);
+            }
+            gl.UseProgram(t.shade);
+            lens_draw(t.shade, t.amounts.framebuffer, width, height, 0, t.depth);
+            gl.UseProgram(t.shade_blur);
+            lens_draw(t.shade_blur, t.amounts_wide.framebuffer, width, height, t.amounts.texture, t.depth);
+            gl.UseProgram(t.shade_apply);
+            gl.Uniform1i(gl.GetUniformLocation(t.shade_apply, "uDepth"), 2);
+            gl.BindSampler(2, 0);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, t.depth);
+            lens_draw(t.shade_apply, t.shaded.framebuffer, width, height, shown, t.amounts_wide.texture);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, 0);
+            gl.ActiveTexture(GL_TEXTURE0);
+            shown = t.shaded.texture;
+        }
         if (lens.aperture > 0) {
             gl.UseProgram(t.blur);
             lens_set(t.blur, "uLens", lens.aperture / 100.0, lens.focus, 0.02, height);
@@ -6750,8 +6918,9 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
         else if (name == "halftone") all.dots = all.dots > 0 ? all.dots : 1;
         else if (name == "speedlines") all.lines = all.lines > 0 ? all.lines : 1;
         else if (name == "grain") all.grain = all.grain > 0 ? all.grain : 1;
+        else if (name == "occlusion") all.occlusion = all.occlusion > 0 ? all.occlusion : 1;
         else if (name != "exposure" && name != "tonemap" && name != "gamma" && name != "vignette")
-            fail(fn, "\"lens\" takes \"exposure\", \"tonemap\", \"gamma\", \"vignette\", \"bloom\", \"aperture\", "
+            fail(fn, "\"lens\" takes \"exposure\", \"tonemap\", \"gamma\", \"vignette\", \"occlusion\", \"bloom\", \"aperture\", "
                      "\"posterize\", \"halftone\", \"speedlines\", \"grain\", \"fxaa\" and \"msaa\", not \"" + name + "\"");
     }
     if (mode == View::Materials && !options.lens.empty()) {

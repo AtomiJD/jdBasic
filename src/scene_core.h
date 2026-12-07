@@ -149,6 +149,8 @@ struct Object {
     double speedcenter[2] = {0.5, 0.5};
     double speedcolor[3] = {0, 0, 0};
     double grain = 0, grainsize = 2, grainspeed = 0;
+    // Ambient occlusion of the lens: the strength and the radius in units of the world.
+    double occlusion = 0, occlusionradius = 0.5;
     double left = -1, right = 1, bottom = -1, top = 1;
     double near_plane = 0.1, far_plane = 1000;
 

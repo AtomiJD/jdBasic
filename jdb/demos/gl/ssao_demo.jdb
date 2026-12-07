@@ -1,0 +1,109 @@
+' Ambient occlusion demo - a corner of a room with crates, a table, balls
+' and a ring, lit by a soft sky and a weak sun, so that most of what the eye
+' reads as depth comes from the darkness in corners, under the table and
+' where things touch the floor. The camera's lens finds that darkness from
+' the depths of the picture alone.
+' O switches the occlusion, R steps the radius through 0.25, 0.5, 1 and 2,
+' S steps the strength through 0.5, 0.8 and 1, ESC ends it.
+' With a path ending in .png as its argument the demo writes one picture
+' with the occlusion on and ends, without a window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM radii AS ARRAY = [0.25, 0.5, 1, 2]
+DIM strengths AS ARRAY = [0.5, 0.8, 1]
+DIM radius_no AS INTEGER = 1
+DIM strength_no AS INTEGER = 1
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [205, 210, 220]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [3.2, 2.6, 5.2], "tonemap": "aces", "exposure": 1.2, _
+    "antialias": "msaa", "occlusion": strengths[strength_no], "occlusionradius": radii[radius_no]})
+SCENE.SET(eye, "lookat", [-0.6, 0.6, -0.6])
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [225, 232, 255], "groundcolor": [120, 110, 100], "intensity": 0.9}))
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 6, 3], "color": [255, 236, 210], "intensity": 0.35}))
+
+FUNC Matt(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("standard", {"color": tint, "roughness": 0.9})
+ENDFUNC
+
+SUB Put(geometry AS INTEGER, material AS INTEGER, spot_at AS ARRAY, turn AS ARRAY)
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": geometry, "material": material, "position": spot_at, "rotation": turn}))
+ENDSUB
+
+' The floor and two walls that meet in the corner at x = -3, z = -3.
+DIM plaster AS INTEGER = Matt([235, 228, 215])
+Put(SCENE.CREATE("box", {"width": 8, "height": 0.2, "depth": 8}), Matt([190, 170, 140]), [0, -0.1, 0], [0, 0, 0])
+Put(SCENE.CREATE("box", {"width": 8, "height": 4, "depth": 0.2}), plaster, [0, 2, -3.1], [0, 0, 0])
+Put(SCENE.CREATE("box", {"width": 0.2, "height": 4, "depth": 8}), plaster, [-3.1, 2, 0], [0, 0, 0])
+
+' Crates stacked in the corner.
+DIM wood AS INTEGER = Matt([200, 150, 95])
+DIM crate AS INTEGER = SCENE.CREATE("box", {"width": 1, "height": 1, "depth": 1})
+Put(crate, wood, [-2.45, 0.5, -2.45], [0, 0, 0])
+Put(crate, wood, [-1.4, 0.5, -2.45], [0, 8, 0])
+Put(crate, wood, [-2.45, 0.5, -1.4], [0, -6, 0])
+Put(crate, wood, [-2.35, 1.5, -2.4], [0, 20, 0])
+
+' A table: a top on four legs, with a ball under it.
+DIM table_tint AS INTEGER = Matt([120, 90, 70])
+Put(SCENE.CREATE("box", {"width": 1.6, "height": 0.08, "depth": 1}), table_tint, [0.4, 0.84, -1.2], [0, 0, 0])
+DIM leg AS INTEGER = SCENE.CREATE("box", {"width": 0.08, "height": 0.8, "depth": 0.08})
+DIM lx AS INTEGER
+DIM lz AS INTEGER
+FOR lx = -1 TO 1 STEP 2
+    FOR lz = -1 TO 1 STEP 2
+        Put(leg, table_tint, [0.4 + lx * 0.72, 0.4, -1.2 + lz * 0.42], [0, 0, 0])
+    NEXT lz
+NEXT lx
+Put(SCENE.CREATE("sphere", {"radius": 0.3}), Matt([90, 150, 220]), [0.3, 0.3, -1.2], [0, 0, 0])
+
+' Things on the floor in the open: two balls that touch, a ring, a low step.
+Put(SCENE.CREATE("sphere", {"radius": 0.4}), Matt([220, 110, 80]), [1.6, 0.4, 0.6], [0, 0, 0])
+Put(SCENE.CREATE("sphere", {"radius": 0.25}), Matt([240, 200, 90]), [2.2, 0.25, 0.9], [0, 0, 0])
+Put(SCENE.CREATE("torus", {"radius": 0.45, "tube": 0.12}), Matt([110, 180, 120]), [-0.6, 0.12, 1.2], [90, 0, 0])
+Put(SCENE.CREATE("box", {"width": 2.4, "height": 0.15, "depth": 0.8}), plaster, [-1.6, 0.075, 0.2], [0, 0, 0])
+
+SUB ShowState()
+    PRINT "occlusion "; SCENE.GET(eye, "occlusion"); ", occlusionradius "; SCENE.GET(eye, "occlusionradius")
+ENDSUB
+
+' Element 0 of OS.ARGS is the program itself.
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) >= 2 ANDALSO ENDSWITH(LCASE$(args[1]), ".png") THEN
+    SCENE.SNAPSHOT(world, eye, args[1], 1280, 720)
+    END
+ENDIF
+
+GL.WINDOW(1280, 720, "SCENE - ambient occlusion")
+
+DIM running AS BOOLEAN = TRUE
+DIM shading AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "O" THEN shading = NOT shading
+    IF name$ = "R" THEN radius_no = (radius_no + 1) MOD LEN(radii)
+    IF name$ = "S" THEN strength_no = (strength_no + 1) MOD LEN(strengths)
+    SCENE.SET(eye, "occlusion", IIF(shading, strengths[strength_no], 0))
+    SCENE.SET(eye, "occlusionradius", radii[radius_no])
+    ShowState()
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+ShowState()
+DO
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()
