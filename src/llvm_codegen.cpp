@@ -6753,6 +6753,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         if (stmt && stmt->kind == StmtKind::DIM && !stmt->label.empty() &&
             type_names.count(stmt->label)) {
             udt_var_names.insert(stmt->var_name);
+            global_udt_dims.insert(stmt->var_name);
             var_udt_type[stmt->var_name] = stmt->label;
         }
         // Same for DIM arr[N] AS TypeName - register the element type so
@@ -6766,6 +6767,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             stmt->expr->args.size() >= 2 &&
             stmt->expr->args[1]->kind == ExprKind::LITERAL_STRING) {
             var_udt_type[stmt->var_name + "[]"] = stmt->expr->args[1]->str_val;
+            global_udt_dims.insert(stmt->var_name + "[]");
         }
     }
 
@@ -9310,8 +9312,12 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     // A parameter declared AS <user type> is that type inside the body,
     // so its fields read and write through the pointer the caller passed.
     std::vector<std::pair<std::string, std::string>> saved_udt;
+    size_t hidden_mark = hidden_udt_types.size();
     for (auto& p : stmt.params()) {
-        if (p.type_name.empty()) continue;
+        if (p.type_name.empty()) {
+            hide_udt_type(p.name);
+            continue;
+        }
         auto it = var_udt_type.find(p.name);
         saved_udt.push_back({ p.name, it == var_udt_type.end() ? std::string() : it->second });
         var_udt_type[p.name] = p.type_name;
@@ -9325,6 +9331,10 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     for (auto& [pname, prev] : saved_udt) {
         if (prev.empty()) var_udt_type.erase(pname);
         else var_udt_type[pname] = prev;
+    }
+    while (hidden_udt_types.size() > hidden_mark) {
+        var_udt_type[hidden_udt_types.back().first] = hidden_udt_types.back().second;
+        hidden_udt_types.pop_back();
     }
 
     // If no terminator yet, branch to the unified exit block. The implicit
@@ -11433,6 +11443,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 stmt.var_type == VarType::ARRAY ? JD_TAG_ARR : JD_TAG_NATIVE_MAP;
         else
             declared_container_locals.erase(stmt.var_name);
+        if (names_no_type(stmt)) hide_udt_type(stmt.var_name);
     }
     struct Declaring {
         std::string& slot;
@@ -27142,6 +27153,15 @@ LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LL
     TypedValue r{ pv, JD_TAG_RUNTIME, pt };
     r.fresh_ptr = cell.cell_vm;
     return r;
+}
+
+void LLVMCodegen::hide_udt_type(const std::string& name) {
+    for (const std::string& key : { name, name + "[]" }) {
+        auto it = var_udt_type.find(key);
+        if (it == var_udt_type.end() || !global_udt_dims.count(key)) continue;
+        hidden_udt_types.push_back(*it);
+        var_udt_type.erase(it);
+    }
 }
 
 std::string LLVMCodegen::dotted_udt_type(const std::string& dotted) {

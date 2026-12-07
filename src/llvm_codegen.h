@@ -980,6 +980,12 @@ private:
 
     // Variable-to-UDT-type mapping: var_name → UDT type name
     std::unordered_map<std::string, std::string> var_udt_type;
+    // Keys of var_udt_type that a global DIM AS a user type declares, and
+    // the entries of those that a FUNC's own parameter or DIM of no user
+    // type shadows; codegen_function puts them back after the body.
+    std::unordered_set<std::string> global_udt_dims;
+    std::vector<std::pair<std::string, std::string>> hidden_udt_types;
+    void hide_udt_type(const std::string& name);
 
     // DISPOSE tracking: per function (current_fn), the list of locals whose
     // type registers a SUB DISPOSE. codegen_function emits cleanup calls
