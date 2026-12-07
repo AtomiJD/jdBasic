@@ -2139,10 +2139,22 @@ void* jdb_slot_map_for_write(double slot) {
     return nullptr;
 }
 
+static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter);
+
 // A position written on a value whose kind only the running program knows.
 // A native array takes the cell with its kind; a map or a VM value goes to
 // the bridge; a value without cells is an error, as in the interpreter.
 void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag) {
+    tagged_arr_put(base, base_tag, idx, bits, tag, false);
+}
+
+// The write of jdb_tagged_arr_set. A scatter replaces each cell outright, as
+// the interpreter does: a number over a row does not fill the row, the array
+// lets go of what the cell held, and a number into an array of plain
+// numbers stays without per-cell tags.
+static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter) {
     g_kept_arr = nullptr;
     if (base_tag == JD_TAG_ARR) {
         JdbArray* arr = (JdbArray*)(intptr_t)base;
@@ -2160,7 +2172,7 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (int_bits ? cell_is_int(arr, idx) && cell_bits(arr, idx) == bits
                      : tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx))
             return;
-        if (write_into_row(arr, idx, d, tag)) return;
+        if (!scatter && write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
         // Off the owner thread the counts are not read: the copy is made
@@ -2171,9 +2183,14 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         }
         // The text the cell held goes, a row of the array is let out; the
         // counts of a container in the cell are the caller's, as they were
-        // when this write went through the bridge.
+        // when this write went through the bridge, except in a scatter.
         rc_drop_cell_text(arr, idx);
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
+        if (scatter && (arr->flags & JDB_ARR_OWNS_CHILDREN)) rc_disown_cell(arr, arr->data[idx]);
+        if (scatter && !int_bits && (tag == JD_TAG_F64 || tag == JD_TAG_I64) && arr_all_num(arr)) {
+            arr->data[idx] = d;
+            return;
+        }
         arr->data[idx] = keep_vm_handle(d, tag);
         if (!ensure_tags(arr)) return;
         int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
@@ -2246,6 +2263,66 @@ static bool decode_key(int64_t key_bits, int32_t key_tag, std::string& key, int6
     return false;
 }
 
+extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t child_bits);
+
+// base[positions] = value, as the interpreter scatters: each position of the
+// array `pos` gets the value, or for an array value its cells in turn,
+// starting over when the positions outnumber them. Positions are read by
+// their cells' kinds, as a gather reads them; each cell written keeps the
+// kind of what it holds. An array value is not stored itself, only its
+// cells, which a container counts as cells read out of it.
+static void scatter_set(int64_t base, int32_t base_tag, JdbArray* pos, int64_t bits, int32_t tag,
+                        int32_t adopt, int32_t literal) {
+    JdbArray* vals = tag == JD_TAG_ARR ? (JdbArray*)(intptr_t)bits : nullptr;
+    int64_t npos = pos ? pos->length : 0;
+    int64_t nvals = vals ? vals->length : 0;
+    if (tag == JD_TAG_ARR && nvals == 0 && npos > 0) {
+        jdb_err_set("scatter: no values to write", 13);
+        npos = 0;
+    }
+    for (int64_t k = 0; k < npos; k++) {
+        int pk = cell_kind(pos, k);
+        int64_t p = !kind_is_num(pk) ? 0 : cell_is_int(pos, k) ? cell_bits(pos, k) : key_position(pos->data[k]);
+        if (base_tag == JD_TAG_ARR) {
+            JdbArray* arr = (JdbArray*)(intptr_t)base;
+            if (!arr) break;
+            if (p < 0 || p >= arr->length) {
+                std::string msg = "scatter: index " + std::to_string(p) + " out of bounds";
+                jdb_err_set(msg.c_str(), 13);
+                break;
+            }
+        }
+        int64_t cbits = bits;
+        int32_t ctag = tag;
+        if (vals) {
+            int64_t j = k % nvals;
+            int ck = cell_kind(vals, j);
+            if (ck == JD_TAG_BOOL) {
+                cbits = vals->data[j] != 0.0 ? 1 : 0;
+                ctag = JD_TAG_BOOL;
+            } else {
+                // An I64 cell holds the integer's bits, any other a double
+                // or a pointer.
+                cbits = cell_bits(vals, j);
+                ctag = ck;
+            }
+        }
+        tagged_arr_put(base, base_tag, p, cbits, ctag, true);
+        if (jdb_err_code()) break;
+        if (ctag == JD_TAG_ARR || ctag == JD_TAG_NATIVE_MAP) {
+            if (base_tag != JD_TAG_ARR) {
+                if (vals || adopt) jdb_rc_pin(cbits);
+            } else if (vals) {
+                jdb_rc_adopt_cell_read(base, p, cbits);
+            } else if (adopt) {
+                jdb_rc_adopt_cell(base, p, cbits);
+            }
+        }
+    }
+    if (literal && vals && base_tag == JD_TAG_ARR)
+        jdb_array_drop_unstored((JdbArray*)(intptr_t)base, -1, vals);
+}
+
 // base{key} = value where neither the base nor the key has a kind the
 // compiler knows: a number is a position, a text (or a VM value holding
 // one) a key, as the interpreter decides it when the line runs. With
@@ -2255,6 +2332,10 @@ static bool decode_key(int64_t key_bits, int32_t key_tag, std::string& key, int6
 // that lays it over a row lets go of.
 void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_t key_tag,
                         int64_t bits, int32_t tag, int32_t adopt, int32_t literal) {
+    if (key_tag == JD_TAG_ARR) {
+        scatter_set(base, base_tag, (JdbArray*)(intptr_t)key_bits, bits, tag, adopt, literal);
+        return;
+    }
     std::string key;
     int64_t idx = -1;
     bool text = decode_key(key_bits, key_tag, key, idx);

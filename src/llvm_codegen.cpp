@@ -11385,6 +11385,11 @@ int LLVMCodegen::declared_container_kind(const std::string& name) {
     return it == kinds.end() ? 0 : it->second;
 }
 
+bool LLVMCodegen::index_admits_array(const Expr& idx) {
+    if (idx.kind == ExprKind::INDEX) return true;
+    return idx.kind == ExprKind::VARIABLE && declared_container_kind(idx.str_val) == JD_TAG_ARR;
+}
+
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type != VarType::NONE && stmt.var_type != VarType::ANY && !stmt.var_name.empty())
         declared_type_vars.insert(stmt.var_name);
@@ -13253,8 +13258,10 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         // A key whose kind only the running program knows (a field of a VM
         // map, a runtime-typed value) is a position when it is a number and
         // a key when it is a text; the runtime decides.
-        bool key_kind_open = vi->tag == JD_TAG_RUNTIME &&
-            ((idx_tv.tag == JD_TAG_RUNTIME && idx_tv.runtime_tag) || idx_tv.tag == JD_TAG_VM_HANDLE);
+        // An array of positions scatters there as well.
+        bool key_kind_open = (vi->tag == JD_TAG_RUNTIME &&
+            ((idx_tv.tag == JD_TAG_RUNTIME && idx_tv.runtime_tag) || idx_tv.tag == JD_TAG_VM_HANDLE)) ||
+            idx_tv.tag == JD_TAG_ARR;
         LLVMValueRef idx = key_kind_open ? nullptr : coerce_to(idx_tv, i64_type);
         bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
         TypedValue v;
@@ -13294,7 +13301,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             emit_err_code_branch();
             if (adopt) rc_adopt(base_bits, v, idx);
         }
-        if (v.tag == JD_TAG_ARR && !stmt.var_name.empty())
+        // A scatter stores the cells of an array value, not the array.
+        if (v.tag == JD_TAG_ARR && !stmt.var_name.empty() && idx_tv.tag != JD_TAG_ARR)
             array_array_vars.insert(stmt.var_name);
         if (v.tag != JD_TAG_DATE && date_array_vars.erase(stmt.var_name))
             mixed_array_vars.insert(stmt.var_name);
@@ -13400,6 +13408,16 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // The holder is the container the chain ends in: the variable's own, or
     // a row or a map in one of its cells.
     bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
+    // An array of positions scatters the value, or the cells of an array
+    // value, over the array; an index declared AS ARRAY or read out of a
+    // cell, whose slot carries its kind at run time, does so when its tag
+    // says array. An array value is not stored itself, so it is counted as
+    // a value the statement made, and the cells count what they take.
+    bool scatter = vi->tag == JD_TAG_ARR && stmt.index_chain.size() == 1 &&
+        (idx_tv.tag == JD_TAG_ARR ||
+         (idx_tv.tag == JD_TAG_RUNTIME && idx_tv.runtime_tag &&
+          index_admits_array(*stmt.index_chain[0])));
+    if (scatter && rc_on) adopt = true;
     {
         // A cell read asks the cell for its own kind, as an array
         // literal's element does.
@@ -13454,6 +13472,38 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         // The map keeps a copy of the key.
         if (val_tv.tag != JD_TAG_STR)
             drop_fresh_temp(*stmt.index_chain.back(), idx_tv);
+        return;
+    }
+
+    // The scatter: the runtime writes each cell with its kind.
+    if (scatter) {
+        auto [bits, tag] = tagged_bits_of(val_tv);
+        auto [kbits, ktag] = tagged_bits_of(idx_tv);
+        auto& any_fn = runtime_funcs["__tagged_any_set"];
+        bool literal = val_tv.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL;
+        LLVMValueRef aargs[] = { LLVMBuildPtrToInt(builder, arr_ptr, i64_type, "scat_base"),
+                                 LLVMConstInt(i32_type, JD_TAG_ARR, 0), kbits, ktag, bits, tag,
+                                 LLVMConstInt(i32_type, adopt && rc_on ? 1 : 0, 0),
+                                 LLVMConstInt(i32_type, literal ? 1 : 0, 0) };
+        LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
+        emit_err_code_branch();
+        // Cells written with a kind other than a number read back by their
+        // own tags from then on.
+        bool plain_numbers = jd_is_f64_tag(val_tv.tag) || val_tv.tag == JD_TAG_I64;
+        if (val_tv.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::VARIABLE) {
+            const std::string& src = stmt.expr->str_val;
+            plain_numbers = !mixed_array_vars.count(src) && !string_array_vars.count(src) &&
+                            !array_array_vars.count(src) && !date_array_vars.count(src);
+        } else if (val_tv.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
+            plain_numbers = true;
+            for (auto& a : stmt.expr->args)
+                if (!a || (a->kind != ExprKind::LITERAL_INT && a->kind != ExprKind::LITERAL_FLOAT))
+                    plain_numbers = false;
+        }
+        // A single position decided at run time stores an array value whole.
+        if (val_tv.tag == JD_TAG_ARR && idx_tv.tag == JD_TAG_RUNTIME) plain_numbers = false;
+        if (!plain_numbers && !stmt.var_name.empty()) mixed_array_vars.insert(stmt.var_name);
+        if (date_array_vars.erase(stmt.var_name)) mixed_array_vars.insert(stmt.var_name);
         return;
     }
 
@@ -13634,7 +13684,10 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
               (pe.right->str_val.back() == '$' ||
                [&] { VarInfo* kv = lookup_var(pe.right->str_val);
                      return kv && kv->tag == JD_TAG_STR; }())));
-        if (pe.kind == ExprKind::INDEX && pe.left && pe.right && !pe_str_key) {
+        // An index declared AS ARRAY, or a cell read, may hold positions whose
+        // kind only its tag tells; the generic index read dispatches on it.
+        if (pe.kind == ExprKind::INDEX && pe.left && pe.right && !pe_str_key &&
+            !index_admits_array(*pe.right)) {
             TypedValue arr = codegen_expr(*pe.left);
             if (arr.tag == JD_TAG_ARR) {
                 TypedValue idx = codegen_expr(*pe.right);
@@ -17342,6 +17395,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (is_bool_field)
                     return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, fv, LLVMConstReal(f64_type, 0.0), "ugetb_nz"), i64_type, "ugetb"), JD_TAG_BOOL };
                 return { fv, JD_TAG_F64 };
+            }
+
+            // An index declared AS ARRAY, or a cell read, that carries its kind at run
+            // time (a row read out of a cell) holds an array of positions or
+            // a single position. The base goes on as a tagged array, so the
+            // dispatch below gathers for the one and reads a cell for the other.
+            if (arr_tv.tag == JD_TAG_ARR && idx_tv.tag == JD_TAG_RUNTIME && idx_tv.runtime_tag &&
+                expr.right && index_admits_array(*expr.right)) {
+                arr_tv = { LLVMBuildPtrToInt(builder, arr_tv.val, i64_type, "pos_base"),
+                           JD_TAG_RUNTIME, LLVMConstInt(i32_type, JD_TAG_ARR, 0) };
             }
 
             // An array of positions gathers, whatever the base's own kind is
