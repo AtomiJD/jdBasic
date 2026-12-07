@@ -1,0 +1,111 @@
+' SCENE demo - light through paper: a shadow theatre whose paper screen is
+' lit from behind, a rabbit puppet hopping between the lamp and the screen,
+' and a paper lampshade with a bulb inside. Both papers have "translucency";
+' the spot behind the screen casts shadows, so the puppet shows on it.
+' Needs a build with GFX OPENGL. ESC or the close button ends it.
+' With a file name as argument it writes one picture and ends:
+'   jdBasic translucency_demo.jdb out.png
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [8, 8, 14]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [1.2, 1.7, 7.5]})
+SCENE.SET(eye, "lookat", [0.6, 1.2, 0])
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [60, 70, 110], "groundcolor": [30, 20, 15], "intensity": 0.35}))
+
+DIM wood AS INTEGER = SCENE.CREATE("standard", {"color": [110, 70, 40], "roughness": 0.7})
+DIM boards AS INTEGER = SCENE.CREATE("lambert", {"color": [70, 55, 45]})
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 30, "height": 30}), _
+    "material": boards, "rotation": [-90, 0, 0], "receiveshadow": TRUE}))
+
+' The screen: rice paper in a wooden frame.
+DIM paper AS INTEGER = SCENE.CREATE("lambert", {"color": [245, 235, 210], "side": "both", _
+    "translucency": 0.85, "translucentcolor": [255, 200, 130]})
+DIM paperScreen AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 3.6, "height": 2.2}), _
+    "material": paper, "position": [0, 1.5, 0], "receiveshadow": TRUE})
+SCENE.ADD(world, paperScreen)
+SUB Beam(w AS DOUBLE, h AS DOUBLE, x AS DOUBLE, y AS DOUBLE)
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": w, "height": h, "depth": 0.12}), _
+        "material": wood, "position": [x, y, 0], "castshadow": TRUE, "receiveshadow": TRUE}))
+ENDSUB
+Beam(3.9, 0.12, 0, 2.66)
+Beam(3.9, 0.12, 0, 0.34)
+Beam(0.12, 2.75, -1.89, 1.375)
+Beam(0.12, 2.75, 1.89, 1.375)
+
+' The lamp behind the screen.
+SCENE.ADD(world, SCENE.CREATE("spot", {"position": [0, 1.6, -4], "target": [0, 1.5, 0], "angle": 38, "penumbra": 0.4, _
+    "intensity": 22, "color": [255, 225, 180], "castshadow": TRUE, "shadowsize": 2048}))
+
+' The puppet: a rabbit of flat black card on a stick.
+DIM card AS INTEGER = SCENE.CREATE("basic", {"color": [10, 10, 10]})
+DIM puppet AS INTEGER = SCENE.CREATE("group", {"position": [0, 1.2, -1.4]})
+SCENE.ADD(world, puppet)
+SUB Part(shape AS INTEGER, x AS DOUBLE, y AS DOUBLE, turn AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE)
+    SCENE.ADD(puppet, SCENE.CREATE("mesh", {"geometry": shape, "material": card, "position": [x, y, 0], _
+        "rotation": [0, 0, turn], "scale": [sx, sy, 0.05], "castshadow": TRUE}))
+ENDSUB
+DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 24, "heightsegments": 12})
+Part(ball, 0, 0, 0, 0.62, 0.42)
+Part(ball, 0.34, 0.3, 0, 0.3, 0.26)
+Part(ball, 0.3, 0.62, -12, 0.08, 0.36)
+Part(ball, 0.42, 0.6, -28, 0.08, 0.34)
+Part(ball, -0.33, 0.06, 0, 0.12, 0.12)
+Part(ball, -0.12, -0.22, 0, 0.3, 0.1)
+Part(ball, 0.2, -0.2, 0, 0.12, 0.1)
+SCENE.ADD(puppet, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.03, "height": 1.2, "depth": 0.03}), _
+    "material": card, "position": [0, -0.75, 0], "castshadow": TRUE}))
+
+' The lampshade on a small table, a bulb inside.
+DIM lampTable AS INTEGER = SCENE.CREATE("group", {"position": [2.9, 0, 1.6]})
+SCENE.ADD(world, lampTable)
+SCENE.ADD(lampTable, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.45, "radiusbottom": 0.45, "height": 0.06}), _
+    "material": wood, "position": [0, 0.8, 0], "castshadow": TRUE, "receiveshadow": TRUE}))
+SCENE.ADD(lampTable, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.05, "radiusbottom": 0.05, "height": 0.8}), _
+    "material": wood, "position": [0, 0.4, 0], "castshadow": TRUE}))
+SCENE.ADD(lampTable, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 0.08, "height": 0.35}), _
+    "material": wood, "position": [0, 1.0, 0]}))
+DIM shade AS INTEGER = SCENE.CREATE("lambert", {"color": [240, 225, 190], "side": "both", "translucency": 0.6, _
+    "translucentcolor": [255, 190, 110]})
+SCENE.ADD(lampTable, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.22, "radiusbottom": 0.36, _
+    "height": 0.42, "radialsegments": 48, "open": TRUE}), "material": shade, "position": [0, 1.3, 0]}))
+SCENE.ADD(lampTable, SCENE.CREATE("point", {"position": [0, 1.28, 0], "intensity": 0.4, "decay": 1, "color": [255, 210, 150], "distance": 8}))
+
+SUB Hop(seconds AS DOUBLE)
+    DIM along AS DOUBLE = SIN(seconds * 0.6) * 0.9
+    DIM up AS DOUBLE = ABS(SIN(seconds * 3.2)) * 0.25
+    SCENE.SET(puppet, "position", [along, 1.2 + up, -1.4])
+    SCENE.SET(puppet, "rotation", [0, 0, COS(seconds * 3.2) * 8])
+ENDSUB
+
+' Element 0 of OS.ARGS is the program itself.
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) >= 2 ANDALSO ENDSWITH(LCASE$(args[1]), ".png") THEN
+    Hop(0.4)
+    SCENE.SNAPSHOT(world, eye, args[1], 960, 540)
+    END
+ENDIF
+
+GL.WINDOW(960, 540, "SCENE - light through paper")
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+DO
+    Hop(SCENE.TIME())
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 16
+LOOP WHILE running
+
+GL.CLOSE()

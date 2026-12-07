@@ -117,7 +117,7 @@ struct Writer {
     // A texture object by its handle; a path by its text.
     std::unordered_map<int64_t, size_t> texture_of;
     std::unordered_map<std::string, size_t> path_texture_of;
-    bool uses_unlit = false, uses_transform = false;
+    bool uses_unlit = false, uses_transform = false, uses_transmission = false;
 
     size_t view(size_t offset, size_t length, int target) {
         views.push_back("{\"buffer\": 0, \"byteOffset\": " + std::to_string(offset) + ", \"byteLength\": " +
@@ -345,6 +345,14 @@ struct Writer {
             if (!bumps.empty()) out += ", \"normalTexture\": " + bumps;
             const std::string glow_map = texture_info(m, EmissiveMap, "");
             if (!glow_map.empty()) out += ", \"emissiveTexture\": " + glow_map;
+            if (m.translucency > 0) {
+                const double tint[3] = {m.translucentcolor[0] / 255.0, m.translucentcolor[1] / 255.0,
+                                        m.translucentcolor[2] / 255.0};
+                for (const double c : tint) finite(c, handle, "translucentcolor");
+                out += ", \"extensions\": {\"KHR_materials_diffuse_transmission\": {\"diffuseTransmissionFactor\": " +
+                       json_number(m.translucency) + ", \"diffuseTransmissionColorFactor\": " + numbers_json(tint, 3) + "}}";
+                uses_transmission = true;
+            }
         } else {
             out += ", \"extensions\": {\"KHR_materials_unlit\": {}}";
             uses_unlit = true;
@@ -607,6 +615,7 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
     if (!w.lights.empty()) used.push_back("\"KHR_lights_punctual\"");
     if (w.uses_unlit) used.push_back("\"KHR_materials_unlit\"");
     if (w.uses_transform) used.push_back("\"KHR_texture_transform\"");
+    if (w.uses_transmission) used.push_back("\"KHR_materials_diffuse_transmission\"");
     if (!used.empty()) {
         json += ",\n  \"extensionsUsed\": [";
         for (size_t i = 0; i < used.size(); i++) json += (i ? ", " : "") + used[i];

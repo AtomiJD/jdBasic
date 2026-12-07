@@ -398,6 +398,12 @@ std::vector<std::string> saved_properties(const Object& o) {
         out.erase(std::remove_if(out.begin(), out.end(),
                                  [](const std::string& p) { return p.compare(0, 11, "environment") == 0; }),
                   out.end());
+    // The light through a surface is written only when it differs from the start.
+    if (is_lit(o.kind) && o.translucency == 0 && o.translucentcolor[0] == 255 && o.translucentcolor[1] == 255 &&
+        o.translucentcolor[2] == 255)
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
+                  out.end());
     if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
