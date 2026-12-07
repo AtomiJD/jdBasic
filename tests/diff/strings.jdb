@@ -19,7 +19,7 @@ PRINT "concat: "; "a" + "b"; " "; "n=" + STR$(5); " "; "x" + 5; " "; 5 + "x"
 PRINT "mult: "; "-" * 5; " "; 3 * "ab"
 PRINT "minus: "; "abababac" - "ab"
 PRINT "slice: "; 5 / "Welcome"; " "; "Welcome" / 4
-DIM parts = SPLIT("a,b,,c", ",")
+DIM parts AS ARRAY = SPLIT("a,b,,c", ",")
 PRINT "split: "; LEN(parts); " "; parts
 PRINT "split2: "; SPLIT("abc", ""); " "; SPLIT("", ","); " "; SPLIT("a--b--c", "--")
 PRINT "join: "; JOIN(["x", "y", "z"], "+"); " "; JOIN([1, 2, 3], ","); " "; JOIN([], ",")

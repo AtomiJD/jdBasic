@@ -1,0 +1,65 @@
+' playtest_demo.jdb - a bot plays a small runner and the run is checked.
+'
+' The runner moves right while the Right key is down and jumps when Space
+' is pressed; gravity pulls it back to the floor. PLAYTEST writes a plan of
+' keys per frame, TAPE.BOT feeds it to the program frame by frame without
+' a window, WATCH keeps an eye on the height in every frame, and CHECK
+' asks at the end whether the runner reached the goal. REPORT$ prints the
+' result the way a test runner would.
+'
+'   jdBasic playtest_demo.jdb
+'
+' Needs a build with OPENGL (TAPE).
+
+OPTION "EXPLICIT"
+
+IMPORT PLAYTEST
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "This demo needs a build with OPENGL (TAPE.*)."
+    END
+ENDIF
+
+CONST GOAL = 6
+CONST SPEED = 0.05
+CONST JUMP_SPEED = 0.3
+CONST GRAVITY = 0.02
+
+' Right is held from frame 1 to 120, Space is tapped twice to jump.
+DIM plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 1, 120)
+plan = PLAYTEST.TAP(plan, "Space", 30)
+plan = PLAYTEST.TAP(plan, "Space", 80)
+
+DIM run AS MAP = PLAYTEST.START()
+DIM x AS DOUBLE = 0
+DIM height AS DOUBLE = 0
+DIM rise AS DOUBLE = 0
+DIM jumps AS INTEGER = 0
+DIM highest AS DOUBLE = 0
+
+TAPE.BOT()
+DO WHILE PLAYTEST.ADVANCE(plan)
+    IF GFX.KEYSTATE("Right") THEN x = x + SPEED
+    IF GFX.KEYSTATE("Space") ANDALSO height = 0 THEN
+        rise = JUMP_SPEED
+        jumps = jumps + 1
+    ENDIF
+    height = height + rise
+    rise = rise - GRAVITY
+    IF height <= 0 THEN
+        height = 0
+        rise = 0
+    ENDIF
+    IF height > highest THEN highest = height
+    run = PLAYTEST.WATCH(run, "the runner stays between floor and sky", height, 0, 3)
+LOOP
+DIM frames AS INTEGER = TAPE.STOP()
+
+run = PLAYTEST.CHECK(run, "the runner reached the goal", x >= GOAL - 0.000001)
+run = PLAYTEST.CHECK(run, "both taps made a jump", jumps = 2)
+run = PLAYTEST.CHECK(run, "the runner landed again", height = 0)
+
+PRINT "frames played: "; frames
+PRINT "distance:      "; ROUND(x, 2)
+PRINT "highest jump:  "; ROUND(highest, 2)
+PRINT PLAYTEST.REPORT$(run)

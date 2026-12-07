@@ -1,0 +1,52 @@
+' A directory file of a node whose process is gone is removed by the next
+' scan. Only the socket the node made beside it may go with it, never a
+' file elsewhere that the directory file names as its socket.
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+FUNC Quoted$(s$ AS STRING) AS STRING
+    RETURN CHR$(34) + REPLACE$(s$, "\", "\\") + CHR$(34)
+ENDFUNC
+
+FUNC Entry$(id$ AS STRING, sock$ AS STRING) AS STRING
+    RETURN "{" + Quoted$("version") + ": 1, " + Quoted$("id") + ": " + Quoted$(id$) + ", " + Quoted$("name") + ": " + Quoted$(id$) + ", " + Quoted$("display") + ": " + Quoted$(id$) + ", " + Quoted$("pid") + ": 999999, " + Quoted$("host") + ": " + Quoted$("h") + ", " + Quoted$("sock") + ": " + Quoted$(sock$) + ", " + Quoted$("tcp") + ": 0, " + Quoted$("started") + ": 0, " + Quoted$("topics") + ": []}"
+ENDFUNC
+
+DIM root$ AS STRING = PATH.ABS$("tmp/node_dead_sock")
+DIM nodes$ AS STRING = PATH.JOIN$(root$, "nodes")
+DIM victim$ AS STRING = PATH.JOIN$(root$, "victim.txt")
+DIM ownSock$ AS STRING = PATH.JOIN$(nodes$, "deadbeef.sock")
+MKDIR root$
+MKDIR nodes$
+TXTWRITER victim$, "keep me"
+TXTWRITER ownSock$, ""
+TXTWRITER PATH.JOIN$(nodes$, "foreign.json"), Entry$("foreign", victim$)
+TXTWRITER PATH.JOIN$(nodes$, "deadbeef.json"), Entry$("deadbeef", ownSock$)
+SETENV "JDB_NODE_DIR", nodes$
+
+DIM peers AS ARRAY = NODE.PEERS()
+Check(LEN(peers) = 0, "no node of a dead process is listed")
+Check(NOT FILE.EXISTS(PATH.JOIN$(nodes$, "foreign.json")), "the directory file of a dead node is removed")
+Check(NOT FILE.EXISTS(PATH.JOIN$(nodes$, "deadbeef.json")), "the second directory file of a dead node is removed")
+Check(FILE.EXISTS(victim$), "a file outside the node directory named as a socket stays")
+Check(NOT FILE.EXISTS(ownSock$), "the socket the dead node made in the directory goes with its file")
+
+' A JDB_NODE_DIR written with a separator at its end is the same directory.
+DIM ownSock2$ AS STRING = PATH.JOIN$(nodes$, "cafe.sock")
+TXTWRITER ownSock2$, ""
+TXTWRITER PATH.JOIN$(nodes$, "cafe.json"), Entry$("cafe", ownSock2$)
+SETENV "JDB_NODE_DIR", nodes$ + "/"
+peers = NODE.PEERS()
+Check(NOT FILE.EXISTS(ownSock2$), "with a separator at the end of JDB_NODE_DIR the dead node's socket goes as well")
+
+IF FILE.EXISTS(victim$) THEN KILL victim$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

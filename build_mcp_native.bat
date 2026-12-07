@@ -13,8 +13,8 @@ set BUNDLE=jdbasic-mcp-native-windows-x64
 set OUT=release\%BUNDLE%
 set ZIP=release\%BUNDLE%.zip
 
-echo === build_mcp_native: compile EXE (MCPSERVER HTTP NET GFX IMGUI NATIVEC RELEASE) ===
-call .\build.bat MCPSERVER HTTP NET GFX IMGUI NATIVEC RELEASE
+echo === build_mcp_native: compile EXE (MCPSERVER HTTP NET GFX IMGUI NATIVEC OPENGL JOLT RELEASE) ===
+call .\build.bat MCPSERVER HTTP NET GFX IMGUI NATIVEC OPENGL JOLT RELEASE
 if errorlevel 1 (
     echo EXE BUILD FAILED - bundle not assembled.
     exit /b 1
@@ -25,8 +25,8 @@ if not exist build\jdBasic.exe (
 )
 
 echo.
-echo === build_mcp_native: build runtime DLL (HTTP NET GFX IMGUI) ===
-call .\build_rt.bat HTTP NET GFX IMGUI
+echo === build_mcp_native: build runtime DLL (HTTP NET GFX IMGUI OPENGL JOLT) ===
+call .\build_rt.bat HTTP NET GFX IMGUI OPENGL JOLT
 if errorlevel 1 (
     echo RT BUILD FAILED - bundle not assembled.
     exit /b 1

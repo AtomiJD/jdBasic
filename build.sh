@@ -448,11 +448,14 @@ fi
 if [ "$WANT_NATIVEC" = "1" ]; then
     # The object is built with its own flags, so it carries its own stamp: a
     # switch of compiler or sanitizers rebuilds it even when the source is
-    # older than the object.
-    RT_OBJ_STAMP="build/.jdb_runtime.flags-$(echo "$CXX $SAN_FLAGS" | sha1sum | cut -c1-12)"
+    # older than the object. It gets the feature macros of the main build,
+    # so OS.FEATURE in a compiled program answers what the build carries.
+    RT_DEFS=""
+    for f in $CXXFLAGS; do if [ "${f#-D}" != "$f" ]; then RT_DEFS="$RT_DEFS $f"; fi; done
+    RT_OBJ_STAMP="build/.jdb_runtime.flags-$(echo "$CXX $SAN_FLAGS $RT_DEFS" | sha1sum | cut -c1-12)"
     if needs_build src/jdb_runtime.cpp build/jdb_runtime.o || [ ! -f "$RT_OBJ_STAMP" ]; then
         echo "== Precompiling jdb_runtime.o =="
-        $CXX -std=c++17 -O2 -DNDEBUG -MMD -MP -Isrc -Ilibs/eigen $SAN_FLAGS -c src/jdb_runtime.cpp -o build/jdb_runtime.o
+        $CXX -std=c++17 -O2 -DNDEBUG -MMD -MP -Isrc -Ilibs/eigen $SAN_FLAGS $RT_DEFS -c src/jdb_runtime.cpp -o build/jdb_runtime.o
         rm -f build/.jdb_runtime.flags-*
         touch "$RT_OBJ_STAMP"
     fi

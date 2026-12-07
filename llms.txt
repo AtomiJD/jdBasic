@@ -1,6 +1,6 @@
 # jdBasic
 
-> jdBasic is a BASIC dialect with a bytecode VM, APL-style arrays and a native compiler (`jdbasic -c`, through LLVM, to a Windows .exe). Graphics, GUI (Win32 forms, ImGui, terminal UI), sound, HTTP client and server, SQLite, JSON, COM automation and local LLMs are built in. `jdbasic --mcp` is a Model Context Protocol server: an AI agent runs code in a persistent VM and can pause a running program, change a SUB and resume it. Created by Atomi JD, MIT licensed, current release line 1.3.
+> jdBasic is a BASIC dialect with a bytecode VM, APL-style arrays and a native compiler (`jdbasic -c`, through LLVM, to a Windows .exe). Graphics, GUI (Win32 forms, ImGui, terminal UI), sound, a 3D scene graph with physics (OpenGL, Jolt), HTTP client and server, SQLite, JSON, COM automation and local LLMs are built in. `jdbasic --mcp` is a Model Context Protocol server: an AI agent runs code in a persistent VM and can pause a running program, change a SUB and resume it. Created by Atomi JD, MIT licensed, current release line 1.4.
 
 Facts a model needs before it writes jdBasic:
 
@@ -10,7 +10,7 @@ Facts a model needs before it writes jdBasic:
 - `AND`/`OR` are logical and evaluate both sides; `ANDALSO`/`ORELSE` short-circuit; bitwise is `BAND`, `BOR`, `BXOR`, `SHL`, `SHR`.
 - `APPEND` is a function (`a = APPEND(a, v)`); `SELECT(fn@, arr)` maps, `FILTER`, `REDUCE`, `LAMBDA x -> x * 2`; `MAP` is the dictionary type, indexed `m{"key"}`.
 - `MAX`, `MIN`, `SUM`, `MEAN` reduce one array: `MAX([a, b])`. Constants are `MATH.PI` and `MATH.E`. Timing is `TICK()` in milliseconds.
-- Absence: `x = NONE` is also true for `0` and `""`; test `TYPEOF(x) = "NONE"` or use `x ?? default`. `TYPEOF` of a map is `"OBJECT"`, of numbers `"INT64"` / `"FLOAT64"`.
+- Absence: `x = NONE` is true only for NONE (`0 = NONE` is FALSE); `m{"k"} = NONE` tests for a missing key; `x ?? default` supplies a default. `TYPEOF` of a map is `"OBJECT"`, of numbers `"INT64"` / `"FLOAT64"`.
 - A SUB or FUNC writes a global only if that global already exists; otherwise it creates a local. A `FOR` or `FOR EACH` inside a FUNC counts with a global only when the top level declares it with `DIM`. Builtin names are reserved as identifiers, case-insensitively.
 - `jdbasic -c` always applies STRICT and EXPLICIT: declare every variable (`DIM total AS INTEGER = 0`).
 - When unsure whether a builtin exists, check `HELP "NAME"`, the language reference, or the MCP tool `jdb_doc`. A name found in none of them does not exist.
@@ -18,7 +18,7 @@ Facts a model needs before it writes jdBasic:
 ## Start here
 
 - [jdBasic for language models](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/doc/llms-primer.md): what jdBasic is, the rules models get wrong, the syntax with tested examples, the MCP server
-- [Full documentation in one file](https://www.jdbasic.org/llms-full.txt): the primer, tour, guides, MCP reference, module library, full language reference and HELP text, about 900 KB
+- [Full documentation in one file](https://www.jdbasic.org/llms-full.txt): the primer, tour, guides, MCP reference, module library, full language reference and HELP text, about 1.1 MB
 - [A tour of jdBasic](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/doc/tour.md): from the first PRINT to a compiled .exe in fifteen minutes; every example is CI-checked
 - [Name changes in 1.2](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/doc/name-changes.md): the names that changed in the 1.2 refresh (a name ends in $ exactly when it answers a string, lower-case keys in builtin maps, handlers as funcrefs, degrees for graphics) and tools/jdb-fix.jdb, which rewrites old code
 - [Idioms from Python](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/doc/idioms-from-python.md): Python-to-jdBasic cheat sheet with the gotchas
@@ -27,7 +27,7 @@ Facts a model needs before it writes jdBasic:
 
 - [Language reference](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/doc/languages.md): every statement, operator and builtin, with an A-Z index
 - [Builtin HELP text](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/help.txt): syntax and description of every builtin, as `HELP "NAME"` prints it
-- [Module library](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/lib/README.md): 64 importable modules (TESTKIT, JDWEB, TMPL, data frames, SQLite, XLSX, DOCX, PDF, QR, YAML, CELLS)
+- [Module library](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/lib/README.md): 66 importable modules (TESTKIT, JDWEB, TMPL, data frames, SQLite, XLSX, DOCX, PDF, QR, YAML, CELLS)
 - [CELLS: sheets and notebooks](https://raw.githubusercontent.com/AtomiJD/jdBasic/main/lib/cells_lib_readme.md): cells in Excel notation that compute themselves, `.jdsheet` files, Markdown notebooks of `jdb` blocks checked in CI, CSV and xlsx values in and out, served in the browser by `tools/cells_cli.jdb`
 
 ## AI agents and MCP

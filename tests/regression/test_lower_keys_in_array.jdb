@@ -1,0 +1,28 @@
+' A map a builtin returns inside an array keeps its lower-case keys and,
+' for one release, answers a read of the old upper-case key with the
+' lower-case one, interpreted and compiled alike.
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+DIM tag$ AS STRING = "lk" + STR$(OS.PID())
+DIM first AS DOUBLE = NODE.JOIN(tag$ + "a")
+DIM second AS DOUBLE = NODE.OPEN(tag$ + "b")
+DIM peers AS ARRAY = NODE.PEERS(tag$ + "*")
+Check(LEN(peers) = 1, "one other node")
+Check(peers[0]{"name"} = tag$ + "b", "the lower-case key reads the name")
+Check(peers[0]{"NAME"} = tag$ + "b", "the old upper-case key reads it too")
+Check(peers[0]{"PID"} = OS.PID(), "and the pid by its old key")
+DIM one AS MAP = peers[0]
+Check(one{"Name"} = tag$ + "b", "a map taken out of the array keeps the fallback")
+Check(TYPEOF(peers[0]{"NOPE"}) = "NONE", "a key that is in no case reads NONE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
