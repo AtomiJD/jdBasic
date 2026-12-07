@@ -1,0 +1,11 @@
+' -c refuses an instance of a TYPE for a member declared AS ARRAY or AS MAP:
+' an instance is no container.
+TYPE Foo
+    rows AS ARRAY
+    data AS MAP
+ENDTYPE
+DIM a AS Foo
+DIM b AS Foo
+b.rows = a
+b.data = a
+PRINT LEN(b.rows)

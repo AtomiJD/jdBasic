@@ -15120,6 +15120,16 @@ void LLVMCodegen::udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedV
                                  LLVMConstInt(i64_type, 99, 0) };
         LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
     };
+    // An instance of a TYPE carries the array tag as well, so the static
+    // type of the right-hand side decides: an instance never goes into a
+    // member declared AS ARRAY or AS MAP.
+    if (src && !expr_udt_type(*src).empty()) {
+        report_error(m_current_stmt_file, m_current_stmt_line,
+            "Type mismatch: member " + fld.name + " AS " + (is_map ? "MAP" : "ARRAY") +
+            " cannot hold an instance of " + expr_udt_type(*src));
+        drop_read_temp(val);
+        return;
+    }
     if (val.tag == JD_TAG_VM_HANDLE) {
         // The member owns the container built for it.
         ScopedRcEscape _own(this, true);
