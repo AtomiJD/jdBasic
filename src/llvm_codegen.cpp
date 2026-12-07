@@ -25310,10 +25310,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // rpg_engine.jdb uses to build per-NPC data from Tiled properties.
     if (upper == "MAP.EXISTS" && expr.args.size() == 2) {
         TypedValue mtv = arg_cache[0];
+        // Map keys are text: a number key looks up the empty text, as in the
+        // interpreter; a key typed at run time decides on its tag.
+        auto key_ptr = [&](TypedValue ktv) -> LLVMValueRef {
+            LLVMValueRef empty = LLVMBuildGlobalStringPtr(builder, "", ".mexk");
+            if (ktv.tag == JD_TAG_I64 || ktv.tag == JD_TAG_BOOL || jd_is_f64_tag(ktv.tag))
+                return empty;
+            LLVMValueRef kp = coerce_to(ktv, i8_ptr_type);
+            if (ktv.tag != JD_TAG_RUNTIME || !ktv.runtime_tag) return kp;
+            LLVMValueRef rtag = ktv.runtime_tag;
+            LLVMValueRef num = nullptr;
+            for (int t : { (int)JD_TAG_I64, (int)JD_TAG_F64, (int)JD_TAG_BOOL, (int)JD_TAG_DATE }) {
+                LLVMValueRef c = LLVMBuildICmp(builder, LLVMIntEQ, rtag, LLVMConstInt(i32_type, t, 0), "mexk_num");
+                num = num ? LLVMBuildOr(builder, num, c, "mexk_or") : c;
+            }
+            return LLVMBuildSelect(builder, num, empty, kp, "mexk_sel");
+        };
         bool is_var = (expr.args[0]->kind == ExprKind::VARIABLE);
         if (mtv.tag == JD_TAG_NATIVE_MAP || (is_var && jd_is_f64_tag(mtv.tag)) || (is_var && mtv.tag == JD_TAG_I64)) {
             TypedValue ktv = arg_cache[1];
-            LLVMValueRef kptr = coerce_to(ktv, i8_ptr_type);
+            LLVMValueRef kptr = key_ptr(ktv);
             LLVMValueRef mptr;
             if (mtv.tag == JD_TAG_NATIVE_MAP) {
                 mptr = coerce_to(mtv, i8_ptr_type);
@@ -25335,7 +25351,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // the handle's tag mapping into the typed-args helper loses info.
         if (mtv.tag == JD_TAG_VM_HANDLE) {
             TypedValue ktv = arg_cache[1];
-            LLVMValueRef kptr = coerce_to(ktv, i8_ptr_type);
+            LLVMValueRef kptr = key_ptr(ktv);
             LLVMValueRef handle_g = LLVMGetNamedGlobal(module, "__jdrt_handle");
             LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, handle_g, "rt");
             auto& fn = runtime_funcs["__jdrt_obj_exists"];
@@ -25346,7 +25362,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // obj_exists; else fall to __map_has on the punned pointer.
         if (mtv.tag == JD_TAG_RUNTIME && mtv.runtime_tag) {
             TypedValue ktv = arg_cache[1];
-            LLVMValueRef kptr = coerce_to(ktv, i8_ptr_type);
+            LLVMValueRef kptr = key_ptr(ktv);
             LLVMValueRef is_vm = LLVMBuildICmp(builder, LLVMIntEQ, mtv.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "isvm");
             LLVMBasicBlockRef vm_bb  = LLVMAppendBasicBlock(current_fn, "mex_vm");

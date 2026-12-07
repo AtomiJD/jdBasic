@@ -2162,7 +2162,7 @@ These functions work on `Map` data structures.
 
 #### `MAP.EXISTS(map, key$) -> Boolean`
 
-Checks if a given key exists within a map.
+Checks if a given key exists within a map. A number as the key answers a Boolean and never an error; which answer it gets is not settled.
 
 * **`map`**: The Map variable to check.
 * **`key$`**: The string key to look for.
