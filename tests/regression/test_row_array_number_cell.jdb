@@ -1,0 +1,84 @@
+' An array that holds a row in one cell and a number in another answers each
+' cell with its own kind: the number cell is a number as an index, in
+' arithmetic, into DIM AS DOUBLE and into DIM AS ARRAY, and the row cell is a
+' row. At top level and with locals in a SUB, both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM store AS ARRAY = [10, 20, 30, 40, 50]
+DIM rec AS ARRAY = ZEROS([2])
+DIM members AS ARRAY = [1, 2]
+rec[0] = members
+rec[1] = 4
+
+DIM one AS ARRAY = rec[1]
+Check(store[one] = 50, "number cell in AS ARRAY as an index")
+Check(store[rec[1]] = 50, "number cell as an index")
+Check(rec[1] + 1 = 5, "number cell in arithmetic")
+DIM n AS DOUBLE = rec[1]
+Check(n = 4, "number cell into AS DOUBLE")
+Check(TYPEOF(rec[1]) <> "ARRAY", "number cell is no array: " + TYPEOF(rec[1]))
+Check(STR$(rec[1]) = "4", "number cell prints as 4: " + STR$(rec[1]))
+DIM row AS ARRAY = rec[0]
+Check(LEN(row) = 2, "row cell into AS ARRAY keeps its length")
+Check(row[1] = 2, "row cell into AS ARRAY reads its numbers")
+Check(rec[0][0] + rec[0][1] = 3, "row cell indexed directly")
+Check(LEN(rec[0]) = 2, "row cell length")
+Check(TYPEOF(rec[0]) = "ARRAY", "row cell is an array: " + TYPEOF(rec[0]))
+DIM g AS ARRAY = store[rec[0]]
+Check(LEN(g) = 2 AND g[0] = 20 AND g[1] = 30, "row cell as positions")
+DIM up AS ARRAY = rec[0] + 1
+Check(LEN(up) = 2 AND up[0] = 2 AND up[1] = 3, "row cell in arithmetic")
+
+' A number written before the row.
+DIM early AS ARRAY = ZEROS([3])
+early[2] = 3
+early[0] = members
+early[1] = 4
+Check(early[2] * early[1] = 12, "number written before the row in arithmetic")
+Check(store[early[2]] = 40, "number written before the row as an index")
+DIM e2 AS DOUBLE = early[2]
+Check(e2 = 3, "number written before the row into AS DOUBLE")
+Check(TYPEOF(early[2]) <> "ARRAY", "number written before the row is no array: " + TYPEOF(early[2]))
+Check(LEN(early[0]) = 2, "row beside numbers written before it")
+
+SUB InSub()
+    DIM st AS ARRAY = [10, 20, 30, 40, 50]
+    DIM r AS ARRAY = ZEROS([3])
+    DIM m AS ARRAY = [7, 8, 9]
+    r[0] = m
+    r[1] = 3
+    r[2] = m
+    DIM o AS ARRAY = r[1]
+    Check(st[o] = 40, "SUB: number cell in AS ARRAY as an index")
+    Check(st[r[1]] = 40, "SUB: number cell as an index")
+    Check(r[1] * 2 = 6, "SUB: number cell in arithmetic")
+    DIM d AS DOUBLE = r[1]
+    Check(d = 3, "SUB: number cell into AS DOUBLE")
+    Check(TYPEOF(r[1]) <> "ARRAY", "SUB: number cell is no array: " + TYPEOF(r[1]))
+    DIM w AS ARRAY = r[2]
+    Check(LEN(w) = 3, "SUB: row cell into AS ARRAY keeps its length")
+    Check(w[2] = 9, "SUB: row cell into AS ARRAY reads its numbers")
+    Check(r[0][1] = 8, "SUB: row cell indexed directly")
+    Check(TYPEOF(r[2]) = "ARRAY", "SUB: row cell is an array: " + TYPEOF(r[2]))
+    DIM pos AS ARRAY = r[2] - 6
+    DIM gs AS ARRAY = st[pos]
+    Check(LEN(gs) = 3 AND gs[0] = 20 AND gs[2] = 40, "SUB: row cell as positions")
+    Check(LEN(pos) = 3 AND pos[0] = 1 AND pos[2] = 3, "SUB: row cell in arithmetic")
+    DIM gd AS ARRAY = st[r[0] - 6]
+    Check(LEN(gd) = 3 AND gd[0] = 20 AND gd[2] = 40, "SUB: row cell as positions directly")
+ENDSUB
+InSub()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

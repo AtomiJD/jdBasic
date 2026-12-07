@@ -835,8 +835,9 @@ private:
     std::unordered_map<std::string, int> declared_container_locals;
     int declared_container_kind(const std::string& name);
     // An index expression that is a variable declared AS ARRAY or a cell
-    // read: it may hold an array of positions, so a runtime-tagged value of
-    // it is dispatched on its tag instead of being read as one position.
+    // read, or arithmetic over one: it may hold an array of positions, so a
+    // runtime-tagged value of it is dispatched on its tag instead of being
+    // read as one position.
     bool index_admits_array(const Expr& idx);
     // Globals DIMmed AS DATE.
     std::unordered_set<std::string> declared_date_globals;

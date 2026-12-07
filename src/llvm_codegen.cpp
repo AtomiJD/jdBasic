@@ -11387,6 +11387,11 @@ int LLVMCodegen::declared_container_kind(const std::string& name) {
 
 bool LLVMCodegen::index_admits_array(const Expr& idx) {
     if (idx.kind == ExprKind::INDEX) return true;
+    // Arithmetic over such a value answers an array when the value is one.
+    if (idx.kind == ExprKind::BINARY)
+        return (idx.left && index_admits_array(*idx.left)) ||
+               (idx.right && index_admits_array(*idx.right));
+    if (idx.kind == ExprKind::UNARY) return idx.right && index_admits_array(*idx.right);
     return idx.kind == ExprKind::VARIABLE && declared_container_kind(idx.str_val) == JD_TAG_ARR;
 }
 
@@ -17911,14 +17916,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef as_i64 = pun_f64_to_i64(result);
                 return { as_i64, JD_TAG_VM_HANDLE };
             }
-            // Array-of-arrays (matrix cache pattern, e.g. glyph_cache[ch]
-            // holding 8x7 RGB matrices). Pun the punned-f64 back to an
-            // i8* so the outer caller (PLOTRAW, arr ops) sees an ARR.
+            // An array that holds rows (matrix cache pattern, e.g.
+            // glyph_cache[ch] holding 8x7 RGB matrices) may hold numbers
+            // in other cells: the cell answers with its own tag.
             if (expr.left && expr.left->kind == ExprKind::VARIABLE &&
                 array_array_vars.count(expr.left->str_val)) {
-                LLVMValueRef as_i64 = pun_f64_to_i64(result);
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i64, i8_ptr_type, "elem_a");
-                return { as_ptr, JD_TAG_ARR };
+                auto& gtg = runtime_funcs["__arr_get_tagged"];
+                LLVMValueRef out_tag = scratch_alloca(i32_type, "row_gt_tag");
+                LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
+                LLVMValueRef val = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn,
+                    getargs, 3, "row_gt");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "row_gt_tagv");
+                return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
             }
             // Caller wants the cell's own type rather than a decode into one
             // it named: recover the per-element JdTag at runtime. Set by
