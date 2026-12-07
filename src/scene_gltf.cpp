@@ -272,9 +272,10 @@ struct Writer {
             if (found != path_texture_of.end()) return (long long)found->second;
         }
         std::error_code ec;
-        std::filesystem::path picture = std::filesystem::absolute(std::filesystem::u8path(look.file), ec);
-        std::filesystem::path relative = ec ? std::filesystem::u8path(look.file) : picture.lexically_relative(folder);
-        if (relative.empty()) relative = std::filesystem::u8path(look.file);
+        const std::filesystem::path named = file_path(look.file, fn);
+        std::filesystem::path picture = std::filesystem::absolute(named, ec);
+        std::filesystem::path relative = ec ? named : picture.lexically_relative(folder);
+        if (relative.empty()) relative = named;
         images.push_back("{\"uri\": " + json_text(uri_of(relative.generic_u8string())) + "}");
         static const int wraps[3] = {10497, 33071, 33648};
         const int mag = look.nearest ? 9728 : 9729;
@@ -528,7 +529,7 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
     Writer w;
     w.fn = fn;
     std::error_code ec;
-    const std::filesystem::path target = std::filesystem::u8path(path);
+    const std::filesystem::path target = file_path(path, fn);
     w.folder = std::filesystem::absolute(target, ec).parent_path();
 
     std::unordered_map<int64_t, size_t> index_of;
@@ -709,12 +710,22 @@ std::string decoded(const char* uri) {
     return copy;
 }
 
+// Whether a decoded URI is text a file function takes: valid UTF-8 without a NUL.
+bool is_path(const std::string& uri) {
+    try {
+        file_path(uri, "");
+        return true;
+    } catch (const jdError&) {
+        return false;
+    }
+}
+
 // The "scene" member of the extras of an object, parsed; false without one.
 // Pictures the extras name by a path: one is kept when it lies below the
 // folder of the glTF file, or is relative without ".."; any other is taken
 // out, so the object is made without that picture. With `of_node` the
 // same holds for the "font" of a label, the "map" of an emitter and the "environment" of a scene.
-void keep_pictures_below(Json& extras, const std::string& folder, bool of_node = false) {
+void keep_pictures_below(Json& extras, const std::string& folder, const char* fn, bool of_node = false) {
     auto slashed = [](std::string t) {
         for (char& c : t)
             if (c == '\\') c = '/';
@@ -726,7 +737,7 @@ void keep_pictures_below(Json& extras, const std::string& folder, bool of_node =
     std::string full_home;
     if (!folder.empty()) {
         std::error_code ec;
-        const std::filesystem::path full = std::filesystem::absolute(std::filesystem::u8path(folder), ec);
+        const std::filesystem::path full = std::filesystem::absolute(file_path(folder, fn), ec);
         if (!ec) full_home = slashed(full.lexically_normal().u8string());
         if (!full_home.empty() && full_home.back() != '/' && !home.empty() && home.back() == '/') full_home += '/';
     }
@@ -916,11 +927,11 @@ struct Reader {
         if (own) {
             h = make("texture", made.textures);
             move_picture(extras, "file", t);
-            keep_pictures_below(extras, folder);
+            keep_pictures_below(extras, folder, fn);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
         } else if (t->image && t->image->uri && std::strncmp(t->image->uri, "data:", 5) != 0) {
             const std::string uri = decoded(t->image->uri);
-            if (stays_below(uri)) {
+            if (stays_below(uri) && !names_device(uri) && is_path(uri)) {
                 h = make("texture", made.textures);
                 put(h, "file", folder + uri);
                 if (const cgltf_sampler* s = t->sampler) {
@@ -964,7 +975,7 @@ struct Reader {
             move_picture(extras, "metalnessmap", m->has_pbr_metallic_roughness ? look.metallic_roughness_texture.texture : nullptr);
             move_picture(extras, "emissivemap", m->emissive_texture.texture);
             move_picture(extras, "normalmap", m->normal_texture.texture);
-            keep_pictures_below(extras, folder);
+            keep_pictures_below(extras, folder, fn);
             apply_entry(h, extras, [&](const Json& n) -> int64_t {
                 if (n.type != Json::Number || !std::isfinite(n.number) || n.number != std::floor(n.number) ||
                     n.number < 0 || n.number >= (double)d->textures_count)
@@ -1094,6 +1105,21 @@ struct Reader {
         if (p.targets_count > kMostMorphs)
             fail(fn, "a mesh has " + std::to_string(p.targets_count) + " morph targets, at most " +
                      std::to_string(kMostMorphs) + " are read");
+        // Each target holds its moves, also a target without them, and its normals when it has them.
+        size_t blocks = 0;
+        for (cgltf_size t = 0; t < p.targets_count; t++) {
+            bool turns = false;
+            for (cgltf_size i = 0; i < p.targets[t].attributes_count; i++) {
+                const cgltf_attribute& a = p.targets[t].attributes[i];
+                if (!a.data) continue;
+                turns = turns || a.type == cgltf_attribute_type_normal;
+            }
+            blocks += turns ? 2 : 1;
+        }
+        if (blocks * (size_t)positions->count > kMostMorphVertices)
+            fail(fn, "the morph targets of a geometry hold at most " + std::to_string(kMostMorphVertices) +
+                     " vertices in all (a target counts its vertices once, and once more with \"normals\"), these would hold " +
+                     std::to_string(blocks * (size_t)positions->count));
         Prop all;
         all.type = Prop::Morphs;
         for (cgltf_size t = 0; t < p.targets_count; t++) {
@@ -1199,7 +1225,7 @@ struct Reader {
             if (!kind || kind->type != Json::Text) fail(fn, "the extras of a node have no \"kind\"");
             const int64_t h = make(kind->text, made.nodes);
             if (!is_node(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a node is not a node");
-            keep_pictures_below(extras, folder, true);
+            keep_pictures_below(extras, folder, fn, true);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; },
                         {"geometry", "material", "children", "lookat", "bones", "bindmatrices", "animations"}, fn);
             if (const Json* held = extras.member("animations")) playing.emplace_back(h, *held);
@@ -1616,6 +1642,7 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
         const std::string uri = decoded(b.uri);
         if (!stays_below(uri))
             fail(fn, "the buffer \"" + uri + "\" does not lie beside or below the file");
+        if (names_device(uri)) fail(fn, "the buffer \"" + uri + "\" names a device, which a file may not name");
         const std::string held = read_file(folder + uri, kMostGltfBytes, fn);
         if (held.size() < b.size)
             fail(fn, "the buffer \"" + uri + "\" has " + std::to_string(held.size()) + " bytes, the file asks for " +

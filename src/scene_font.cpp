@@ -45,6 +45,8 @@ struct Font {
     uint32_t n_glyphs = 0, n_steps = 0;
     size_t map_at = 0;
     int map_format = 0;
+    // The file under its canonical path, as bytes.
+    std::string name;
 
     // Reads inside a table; a place beyond its end is a damaged file.
     uint32_t u8(const Table& t, size_t at) const {
@@ -440,6 +442,7 @@ const Font& font_of(const std::string& path) {
         c.failures[key] = Failure{stamp, e.what()};
         throw;
     }
+    font->name.assign(reinterpret_cast<const char*>(key.data()), key.size() * sizeof(Key::value_type));
     make_room(c, font->bytes.size());
     c.bytes += font->bytes.size();
     Kept& kept = c.fonts[key];
@@ -449,6 +452,8 @@ const Font& font_of(const std::string& path) {
 }
 
 double font_line_height(const Font& font) { return font.line_height; }
+
+const std::string& font_name(const Font& font) { return font.name; }
 
 uint32_t font_glyph(const Font& f, uint32_t codepoint) {
     try {
