@@ -398,7 +398,7 @@ SUB Properties()
     Raises(GetError$(cone, "shadowbox"), "a spot light has no shadowbox: reading it is an error")
     Raises(SetError$(cone, "shadowbox", 5), "a spot light has no shadowbox: writing it is an error")
     DIM bulb AS INTEGER = SCENE.CREATE("point")
-    Raises(SetError$(bulb, "castshadow", TRUE), "a point light has no castshadow: writing it is an error")
+    NoError(SetError$(bulb, "castshadow", TRUE), "a point light has castshadow too: writing it is no error")
     Raises(SetError$(sun, "receiveshadow", TRUE), "a light has no receiveshadow: writing it is an error")
     Raises(SetError$(body, "shadowsize", 512), "a mesh has no shadowsize: writing it is an error")
 

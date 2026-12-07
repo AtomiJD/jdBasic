@@ -1,0 +1,1322 @@
+' The environment of a SCENE scene: "environment", "environmentintensity",
+' "environmentrotation", "background" as "environment" and the "files" of a
+' cube map. The pictures of the surroundings are made here, as PNG and as
+' Radiance (.hdr) bytes, drawn with SCENE.SNAPSHOT into a temporary directory
+' and read back pixel by pixel; a channel may be a few of 255 off, as the
+' cube map holds half floats and mixes neighbouring pixels.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The picture files of the test.
+DIM bandsPng$ AS STRING = ""
+DIM bandsHdr$ AS STRING = ""
+DIM whitePng$ AS STRING = ""
+DIM greyPng$ AS STRING = ""
+DIM halfPng$ AS STRING = ""
+DIM brightHdr$ AS STRING = ""
+DIM squarePng$ AS STRING = ""
+DIM sidePaths AS ARRAY = []
+
+' The colours of the bands picture by the direction they lie in.
+DIM tintAhead AS ARRAY = [0, 255, 0]
+DIM tintRight AS ARRAY = [255, 0, 0]
+DIM tintBehind AS ARRAY = [0, 0, 255]
+DIM tintLeft AS ARRAY = [255, 255, 0]
+DIM tintAbove AS ARRAY = [255, 255, 255]
+DIM tintBelow AS ARRAY = [0, 0, 0]
+DIM greyTint AS ARRAY = [128, 64, 32]
+DIM matTint AS ARRAY = [200, 100, 50]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM pureBlack AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF NOT Near(got, want) THEN PRINT "  got: "; got; " want: "; want
+    Check(Near(got, want), label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+FUNC SameNumbers(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(want) - 1
+        IF NOT Near(CDBL(got[i]), CDBL(want[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB ArrCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameNumbers(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An 8-bit PNG of w x h pixels with n bytes per pixel (3: RGB, 4: RGBA); px
+' holds the bytes row by row from the top row down.
+FUNC PngBytes$(w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM raw$ AS STRING = ""
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        raw$ = raw$ + CHR$(0)
+        FOR i = 0 TO w * n - 1
+            raw$ = raw$ + CHR$(CINT(px[rowNo * w * n + i]))
+        NEXT i
+    NEXT rowNo
+    DIM colourKind AS INTEGER = 2
+    IF n = 4 THEN colourKind = 6
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", w, h, 8, colourKind, 0, 0, 0)
+    RETURN sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDFUNC
+
+' The bytes of one pixel, pixelCount times.
+FUNC Flood(pixelCount AS INTEGER, tint AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 1 TO pixelCount
+        FOR k = 0 TO LEN(tint) - 1
+            px = APPEND(px, CINT(tint[k]))
+        NEXT k
+    NEXT i
+    RETURN px
+ENDFUNC
+
+FUNC Joined(partA AS ARRAY, partB AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(partA) - 1
+        px = APPEND(px, CINT(partA[i]))
+    NEXT i
+    FOR i = 0 TO LEN(partB) - 1
+        px = APPEND(px, CINT(partB[i]))
+    NEXT i
+    RETURN px
+ENDFUNC
+
+FUNC WritePicture$(fileName$, w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, PngBytes$(w, h, n, px)
+    RETURN full$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+' A pixel of the picture read last, give or take slack per channel.
+SUB Pix(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC TypeOfGet$(h AS INTEGER, prop$) AS STRING
+    DIM got AS VARIANT = SCENE.GET(h, prop$)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = st{keyName$}
+    RETURN v
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC AddError$(parentNode AS INTEGER, child AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.ADD(parentNode, child)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.FREE(h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$, w AS INTEGER, h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- pictures of the surroundings ----
+
+FUNC Quote$(saved$) AS STRING
+    RETURN CHR$(34) + saved$ + CHR$(34)
+ENDFUNC
+
+' The colour of the bands picture at column cx, row ry of w x h pixels: the
+' top quarter lies above, the bottom quarter below, and in between four
+' bands lie ahead (-z, the middle), to the right (+x), behind and to the left.
+FUNC BandTint(cx AS INTEGER, ry AS INTEGER, w AS INTEGER, h AS INTEGER) AS ARRAY
+    IF ry * 4 < h THEN RETURN tintAbove
+    IF ry * 4 >= h * 3 THEN RETURN tintBelow
+    DIM eighth AS INTEGER = CINT(FLOOR(cx * 8 / w))
+    IF eighth = 3 ORELSE eighth = 4 THEN RETURN tintAhead
+    IF eighth = 5 ORELSE eighth = 6 THEN RETURN tintRight
+    IF eighth = 1 ORELSE eighth = 2 THEN RETURN tintLeft
+    RETURN tintBehind
+ENDFUNC
+
+FUNC BandsPixels(w AS INTEGER, h AS INTEGER) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM k AS INTEGER
+    DIM tint AS ARRAY = []
+    FOR ry = 0 TO h - 1
+        FOR cx = 0 TO w - 1
+            tint = BandTint(cx, ry, w, h)
+            FOR k = 0 TO 2
+                px = APPEND(px, CINT(tint[k]))
+            NEXT k
+        NEXT cx
+    NEXT ry
+    RETURN px
+ENDFUNC
+
+' One pixel of a Radiance picture: three mantissas and the exponent they share.
+FUNC Rgbe$(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE) AS STRING
+    DIM peak AS DOUBLE = r
+    IF g > peak THEN peak = g
+    IF b > peak THEN peak = b
+    IF peak < 0.000001 THEN RETURN REPEAT$(CHR$(0), 4)
+    DIM expo AS INTEGER = CINT(FLOOR(LOG(peak) / LOG(2))) + 1
+    DIM factor AS DOUBLE = 256 / (2 ^ expo)
+    IF peak * factor >= 256 THEN
+        expo = expo + 1
+        factor = factor / 2
+    ENDIF
+    IF peak * factor < 128 THEN
+        expo = expo - 1
+        factor = factor * 2
+    ENDIF
+    RETURN CHR$(CINT(FLOOR(r * factor))) + CHR$(CINT(FLOOR(g * factor))) + CHR$(CINT(FLOOR(b * factor))) + CHR$(expo + 128)
+ENDFUNC
+
+FUNC TintRgbe$(tint AS ARRAY) AS STRING
+    RETURN Rgbe$(CDBL(tint[0]) / 255, CDBL(tint[1]) / 255, CDBL(tint[2]) / 255)
+ENDFUNC
+
+FUNC HdrHead$(w AS INTEGER, h AS INTEGER) AS STRING
+    RETURN "#?RADIANCE" + CHR$(10) + "FORMAT=32-bit_rle_rgbe" + CHR$(10) + CHR$(10) + _
+           "-Y " + TRIM$(STR$(h)) + " +X " + TRIM$(STR$(w)) + CHR$(10)
+ENDFUNC
+
+' The bands picture as the rows of a Radiance file, every pixel written out.
+FUNC BandsRows$(w AS INTEGER, h AS INTEGER) AS STRING
+    DIM rows AS ARRAY = []
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM rowText$ AS STRING = ""
+    FOR ry = 0 TO h - 1
+        rowText$ = ""
+        FOR cx = 0 TO w - 1
+            rowText$ = rowText$ + TintRgbe$(BandTint(cx, ry, w, h))
+        NEXT cx
+        rows = APPEND(rows, rowText$)
+    NEXT ry
+    RETURN JOIN(rows, "")
+ENDFUNC
+
+' The four bytes that open a run-length coded row of w pixels.
+FUNC RunMark$(w AS INTEGER) AS STRING
+    RETURN CHR$(2) + CHR$(2) + CHR$(CINT(FLOOR(w / 256))) + CHR$(w MOD 256)
+ENDFUNC
+
+' A row of w (up to 127) pixels of one colour, run-length coded.
+FUNC RunRow$(w AS INTEGER, pixel$) AS STRING
+    DIM coded$ AS STRING = RunMark$(w)
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        coded$ = coded$ + CHR$(128 + w) + CHR$(BYTEAT(pixel$, k))
+    NEXT k
+    RETURN coded$
+ENDFUNC
+
+FUNC WriteBytes$(fileName$, bytes$) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, bytes$
+    RETURN full$
+ENDFUNC
+
+' A side of the cube map: four fields; red tells the side, green the field
+' (top left, top right, bottom left, bottom right).
+FUNC FieldTint(sideNo AS INTEGER, fieldNo AS INTEGER) AS ARRAY
+    RETURN [40 + sideNo * 40, 60 + fieldNo * 60, 100]
+ENDFUNC
+
+FUNC SidePixels(sideNo AS INTEGER) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM k AS INTEGER
+    DIM fieldNo AS INTEGER
+    DIM tint AS ARRAY = []
+    FOR ry = 0 TO 7
+        FOR cx = 0 TO 7
+            fieldNo = 0
+            IF cx >= 4 THEN fieldNo = 1
+            IF ry >= 4 THEN fieldNo = fieldNo + 2
+            tint = FieldTint(sideNo, fieldNo)
+            FOR k = 0 TO 2
+                px = APPEND(px, CINT(tint[k]))
+            NEXT k
+        NEXT cx
+    NEXT ry
+    RETURN px
+ENDFUNC
+
+SUB WriteFixtures()
+    bandsPng$ = WritePicture$("bands.png", 64, 32, 3, BandsPixels(64, 32))
+    bandsHdr$ = WriteBytes$("bands.hdr", HdrHead$(64, 32) + BandsRows$(64, 32))
+    whitePng$ = WritePicture$("white.png", 8, 4, 3, Flood(32, pureWhite))
+    greyPng$ = WritePicture$("grey.png", 8, 4, 3, Flood(32, greyTint))
+    halfPng$ = WritePicture$("half.png", 8, 4, 3, Joined(Flood(16, pureWhite), Flood(16, pureBlack)))
+    brightHdr$ = WriteBytes$("bright.hdr", HdrHead$(8, 4) + REPEAT$(Rgbe$(2, 1, 0.5), 32))
+    squarePng$ = WritePicture$("square.png", 8, 8, 3, Flood(64, pureWhite))
+    DIM sideNo AS INTEGER
+    sidePaths = []
+    FOR sideNo = 0 TO 5
+        sidePaths = APPEND(sidePaths, WritePicture$("side_" + TRIM$(STR$(sideNo)) + ".png", 8, 8, 3, SidePixels(sideNo)))
+    NEXT sideNo
+ENDSUB
+
+' ---- building blocks ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z. A ball of radius 1
+' at the origin fills a 64 x 64 picture: the middle of pixel (cx, ry) shows
+' x = (cx + 0.5) / 32 - 1, y = 1 - (ry + 0.5) / 32, and the ball faces
+' [x, y, sqrt(1 - x * x - y * y)] there.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "near": 0.1, "far": 20})
+    RETURN viewer
+ENDFUNC
+
+' A camera in the middle of the world that sees 90 degrees, turned by `turn`.
+FUNC LookEye(turn AS ARRAY) AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective", {"fov": 90, "aspect": 1, "rotation": turn})
+    RETURN viewer
+ENDFUNC
+
+FUNC BallWorld(matKind$, props AS MAP) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    DIM ballShape AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 64, "heightsegments": 32})
+    DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": ballShape, "material": SCENE.CREATE(matKind$, props)})
+    SCENE.ADD(world, ball)
+    RETURN world
+ENDFUNC
+
+' Draws into a new file, reads it back and answers its path.
+FUNC Shot$(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER) AS STRING
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, w, h)
+    DIM ok AS BOOLEAN = LoadPicture(path$)
+    RETURN path$
+ENDFUNC
+
+FUNC FirstWarning$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM notes AS ARRAY = st{"warnings"}
+    IF LEN(notes) = 0 THEN RETURN ""
+    DIM note$ AS STRING = notes[0]
+    RETURN note$
+ENDFUNC
+
+SUB NoWarning(label$)
+    DIM note$ AS STRING = FirstWarning$()
+    IF note$ <> "" THEN PRINT "  warning: "; note$
+    Check(note$ = "", label$)
+ENDSUB
+
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = BallWorld("basic", {"color": matTint})
+    DIM viewer AS INTEGER = FlatEye()
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"), 32, 32)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "SCENE.SNAPSHOT needs no window: the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- the properties, without a drawing ----
+
+SUB SceneProps()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    TextCheck(GetText$(world, "environment"), "", "environment starts as an empty string")
+    NumCheck(GetNum(world, "environmentintensity"), 1, "environmentintensity starts at 1")
+    NumCheck(GetNum(world, "environmentrotation"), 0, "environmentrotation starts at 0")
+    ArrCheck(GetArr(world, "background"), [0, 0, 0], "background starts as black")
+
+    SCENE.SET(world, "environment", "sky.hdr")
+    TextCheck(GetText$(world, "environment"), "sky.hdr", "environment reads back the path that was written")
+    DIM sky AS INTEGER = SCENE.CREATE("texture", {"file": "a.png"})
+    SCENE.SET(world, "environment", sky)
+    IntCheck(GetInt(world, "environment"), sky, "environment reads back the handle of a texture")
+    Raises(FreeError$(sky), "SCENE.FREE", "SCENE.FREE refuses a texture a scene uses as its environment")
+    SCENE.SET(world, "environment", 0)
+    TextCheck(GetText$(world, "environment"), "", "environment 0 takes the picture away")
+    NoError(FreeError$(sky), "a texture no scene uses any more can be freed")
+    SCENE.SET(world, "environment", "sky.hdr")
+    SCENE.SET(world, "environment", "")
+    TextCheck(GetText$(world, "environment"), "", "an empty string takes the picture away")
+
+    SCENE.SET(world, "environmentintensity", 2.5)
+    NumCheck(GetNum(world, "environmentintensity"), 2.5, "environmentintensity reads back")
+    SCENE.SET(world, "environmentintensity", 0)
+    NumCheck(GetNum(world, "environmentintensity"), 0, "environmentintensity takes 0")
+    Raises(SetError$(world, "environmentintensity", -1), "SCENE.SET", "environmentintensity below 0 is an error")
+    Raises(SetError$(world, "environmentintensity", "bright"), "SCENE.SET", "environmentintensity needs a number")
+    SCENE.SET(world, "environmentrotation", -450)
+    NumCheck(GetNum(world, "environmentrotation"), -450, "environmentrotation reads back any angle")
+    Raises(SetError$(world, "environmentrotation", "left"), "SCENE.SET", "environmentrotation needs a number")
+    Raises(SetError$(world, "environmentrotation", [1, 2, 3]), "SCENE.SET", "environmentrotation takes one angle, not three")
+
+    SCENE.SET(world, "background", "environment")
+    TextCheck(GetText$(world, "background"), "environment", "background reads back environment")
+    SCENE.SET(world, "background", [1, 2, 3])
+    ArrCheck(GetArr(world, "background"), [1, 2, 3], "writing a colour ends background environment")
+    Raises(SetError$(world, "background", "sky"), "SCENE.SET", "background takes no other word than environment")
+    Raises(SetError$(world, "background", [1, 2]), "SCENE.SET", "background needs three numbers")
+
+    Raises(SetError$(world, "environment", [1, 2, 3]), "SCENE.SET", "environment takes no array")
+    Raises(SetError$(world, "environment", world), "SCENE.SET", "environment takes no handle but that of a texture")
+    Raises(SetError$(world, "environment", 99999), "SCENE.SET", "environment takes no handle that does not exist")
+    DIM crowd AS INTEGER = SCENE.CREATE("group")
+    Raises(SetError$(crowd, "environment", "sky.hdr"), "SCENE.SET", "only a scene has an environment")
+    Raises(GetError$(crowd, "environmentintensity"), "SCENE.GET", "only a scene has an environmentintensity")
+ENDSUB
+
+SUB CubeProps()
+    DIM cube AS INTEGER = SCENE.CREATE("texture")
+    IntCheck(LEN(GetArr(cube, "files")), 0, "files starts empty")
+    DIM six AS ARRAY = ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"]
+    SCENE.SET(cube, "file", "one.png")
+    SCENE.SET(cube, "files", six)
+    DIM got AS ARRAY = GetArr(cube, "files")
+    IntCheck(LEN(got), 6, "files reads back six paths")
+    DIM lastPath$ AS STRING = got[5]
+    TextCheck(lastPath$, "f.png", "files keeps the order of the paths")
+    TextCheck(GetText$(cube, "file"), "", "writing files empties file")
+    SCENE.SET(cube, "file", "one.png")
+    IntCheck(LEN(GetArr(cube, "files")), 0, "writing file empties files")
+    SCENE.SET(cube, "files", six)
+    SCENE.SET(cube, "files", [])
+    IntCheck(LEN(GetArr(cube, "files")), 0, "an empty array takes the files away")
+    Raises(SetError$(cube, "files", ["a.png", "b.png", "c.png", "d.png", "e.png"]), "SCENE.SET", "five paths are an error")
+    Raises(SetError$(cube, "files", [1, 2, 3, 4, 5, 6]), "SCENE.SET", "six numbers are an error")
+    Raises(SetError$(cube, "files", "a.png"), "SCENE.SET", "one path is an error")
+
+    SCENE.SET(cube, "files", six)
+    DIM paint AS INTEGER = SCENE.CREATE("lambert")
+    Raises(SetError$(paint, "map", cube), "SCENE.SET", "a material cannot take a cube map as its map")
+    Raises(SetError$(paint, "normalmap", cube), "SCENE.SET", "a material cannot take a cube map as its normalmap")
+    DIM flat AS INTEGER = SCENE.CREATE("texture", {"file": "one.png"})
+    SCENE.SET(paint, "map", flat)
+    Raises(SetError$(flat, "files", six), "SCENE.SET", "a texture a material shows cannot become a cube map")
+
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"environment": cube, "environmentintensity": 0.5, _
+        "environmentrotation": 30, "background": "environment"})
+    IntCheck(GetInt(world, "environment"), cube, "SCENE.CREATE takes the environment among its properties")
+    DIM cloned AS INTEGER = SCENE.CLONE(world)
+    IntCheck(GetInt(cloned, "environment"), cube, "SCENE.CLONE copies environment")
+    NumCheck(GetNum(cloned, "environmentintensity"), 0.5, "SCENE.CLONE copies environmentintensity")
+    NumCheck(GetNum(cloned, "environmentrotation"), 30, "SCENE.CLONE copies environmentrotation")
+    TextCheck(GetText$(cloned, "background"), "environment", "SCENE.CLONE copies background environment")
+    SCENE.FREE(world)
+    Raises(FreeError$(cube), "SCENE.FREE", "the clone of a scene still uses its texture")
+    SCENE.FREE(cloned)
+    NoError(FreeError$(cube), "the texture is free once both scenes are gone")
+ENDSUB
+
+' ---- without an environment nothing changes ----
+
+SUB Neutral()
+    DIM world AS INTEGER = BallWorld("standard", {"color": matTint, "roughness": 0.3, "metalness": 0.5})
+    SCENE.ADD(world, SCENE.CREATE("directional", {"position": [3, 4, 5], "intensity": 0.8}))
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.2}))
+    DIM viewer AS INTEGER = FlatEye()
+    DIM plain$ AS STRING = Shot$(world, viewer, 64, 64)
+    DIM programs AS DOUBLE = StatNum("programs")
+    DIM bytesBefore AS DOUBLE = StatNum("texture_bytes")
+    SCENE.SET(world, "environmentintensity", 3)
+    SCENE.SET(world, "environmentrotation", 40)
+    Check(SameBytes(plain$, Shot$(world, viewer, 64, 64)), "intensity and rotation without an environment leave the picture byte for byte")
+    NumCheck(StatNum("programs"), programs, "without an environment no further program is made")
+    SCENE.SET(world, "background", "environment")
+    Check(SameBytes(plain$, Shot$(world, viewer, 64, 64)), "background environment without an environment keeps the colour, byte for byte")
+    NoWarning("a scene without an environment has no warning about it")
+    SCENE.SET(world, "background", [10, 20, 30])
+    SCENE.SET(world, "environment", whitePng$)
+    Check(NOT SameBytes(plain$, Shot$(world, viewer, 64, 64)), "an environment changes the picture")
+    NoWarning("a picture that can be used gives no warning")
+    Check(StatNum("texture_bytes") > bytesBefore, "the environment counts in texture_bytes")
+    SCENE.SET(world, "environment", "")
+    Check(SameBytes(plain$, Shot$(world, viewer, 64, 64)), "taking the environment away gives the first picture again, byte for byte")
+ENDSUB
+
+' ---- the matt part ----
+
+SUB MattLight()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = BallWorld("lambert", {"color": pureWhite})
+    SCENE.SET(world, "environment", greyPng$)
+    DIM path$ AS STRING = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, greyTint, 1, "a white matt ball under a picture of one colour has that colour in its middle")
+    Pix(32, 4, greyTint, 1, "and at its top")
+    Pix(6, 40, greyTint, 1, "and at its side")
+    Pix(0, 0, [10, 20, 30], 0, "the background keeps its colour")
+
+    world = BallWorld("lambert", {"color": matTint})
+    SCENE.SET(world, "environment", whitePng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, matTint, 1, "under a white picture a matt ball has its color, as under an ambient light of intensity 1")
+    DIM lit AS INTEGER = BallWorld("lambert", {"color": matTint})
+    SCENE.ADD(lit, SCENE.CREATE("ambient", {"intensity": 1}))
+    DIM other$ AS STRING = Shot$(lit, viewer, 64, 64)
+    DIM judged AS MAP = SCENE.COMPARE(path$, other$, 1)
+    IntCheck(CINT(judged{"differing"}), 0, "the whole picture is that of an ambient light, give or take 1")
+
+    SCENE.SET(world, "environmentintensity", 0.5)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [100, 50, 25], 1, "environmentintensity 0.5 halves the light")
+    SCENE.SET(world, "environmentintensity", 2)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [255, 200, 100], 1, "environmentintensity 2 doubles it, cut at 255")
+    SCENE.SET(world, "environmentintensity", 0.5)
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.5}))
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, matTint, 1, "the light of the picture is added to that of the lights")
+
+    ' The top half of the picture white, the bottom half black: a surface
+    ' that faces up sees white only, one that faces the horizon half of it.
+    world = BallWorld("lambert", {"color": pureWhite})
+    SCENE.SET(world, "environment", halfPng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [127, 127, 127], 8, "a matt surface that faces the horizon of a half white picture gets half")
+    Pix(32, 3, [241, 241, 241], 10, "one that faces up gets nearly all")
+    Pix(32, 60, [14, 14, 14], 10, "one that faces down nearly nothing")
+
+    world = BallWorld("toon", {"color": pureWhite})
+    SCENE.SET(world, "environment", halfPng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [127, 127, 127], 4, "a toon ball takes the mean colour of the picture in its middle")
+    Pix(32, 3, [127, 127, 127], 4, "and the same at its top")
+    Pix(32, 60, [127, 127, 127], 4, "and at its bottom")
+
+    world = BallWorld("phong", {"color": matTint, "specular": [255, 255, 255], "shininess": 5})
+    SCENE.SET(world, "environment", whitePng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, matTint, 1, "a phong ball takes the matt part and mirrors nothing of the picture")
+
+    world = BallWorld("basic", {"color": matTint})
+    SCENE.SET(world, "environment", greyPng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, matTint, 0, "a basic ball takes no notice of the environment")
+ENDSUB
+
+' ---- the mirrored part ----
+
+' The five places of the ball that mirror the directions +x, -x, +y, -y and +z.
+SUB MirrorPlaces(atRight AS ARRAY, atLeft AS ARRAY, above AS ARRAY, below AS ARRAY, behind AS ARRAY, slack AS INTEGER, what$)
+    Pix(54, 32, atRight, slack, what$ + ": the right flank mirrors +x")
+    Pix(9, 32, atLeft, slack, what$ + ": the left flank mirrors -x")
+    Pix(32, 10, above, slack, what$ + ": the upper part mirrors +y")
+    Pix(32, 53, below, slack, what$ + ": the lower part mirrors -y")
+    Pix(32, 32, behind, slack, what$ + ": the middle mirrors +z, behind the camera")
+ENDSUB
+
+SUB MirrorLight()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM chrome AS MAP = {"color": pureWhite, "metalness": 1, "roughness": 0}
+    DIM world AS INTEGER = BallWorld("standard", chrome)
+    SCENE.SET(world, "environment", bandsPng$)
+    DIM path$ AS STRING = Shot$(world, viewer, 64, 64)
+    MirrorPlaces(tintRight, tintLeft, tintAbove, tintBelow, tintBehind, 6, "a metal ball under a PNG")
+    NoWarning("the PNG gives no warning")
+
+    DIM hdrWorld AS INTEGER = BallWorld("standard", chrome)
+    SCENE.SET(hdrWorld, "environment", bandsHdr$)
+    DIM hdrPath$ AS STRING = Shot$(hdrWorld, viewer, 64, 64)
+    MirrorPlaces(tintRight, tintLeft, tintAbove, tintBelow, tintBehind, 6, "a metal ball under a Radiance picture")
+    NoWarning("the Radiance picture gives no warning")
+    DIM judged AS MAP = SCENE.COMPARE(path$, hdrPath$, 2)
+    IntCheck(CINT(judged{"differing"}), 0, "the same picture as PNG and as Radiance file gives the same light")
+
+    DIM sky AS INTEGER = SCENE.CREATE("texture", {"file": bandsPng$, "wraps": "mirror", "repeat": [3, 3]})
+    SCENE.SET(world, "environment", sky)
+    Check(SameBytes(path$, Shot$(world, viewer, 64, 64)), "a texture as environment gives its file, however it is laid on")
+
+    SCENE.SET(world, "environmentrotation", 90)
+    path$ = Shot$(world, viewer, 64, 64)
+    MirrorPlaces(tintBehind, tintAhead, tintAbove, tintBelow, tintLeft, 6, "turned by 90 degrees")
+    SCENE.SET(world, "environmentrotation", 0)
+
+    world = BallWorld("standard", {"color": [255, 128, 0], "metalness": 1, "roughness": 0})
+    SCENE.SET(world, "environment", whitePng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [255, 128, 0], 3, "a metal tints what it mirrors with its color")
+    SCENE.SET(world, "environmentintensity", 0.5)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [127, 64, 0], 3, "environmentintensity scales the mirrored part")
+
+    ' Straight ahead a surface that is no metal mirrors 0.04 of the picture,
+    ' and the fit adds a little: 0.04 * 0.994 + 0.006 = 0.046, 12 of 255.
+    world = BallWorld("standard", {"color": pureBlack, "metalness": 0, "roughness": 0})
+    SCENE.SET(world, "environment", whitePng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [12, 12, 12], 3, "a black surface that is no metal mirrors a faint 12 of 255 straight ahead")
+    DIM rim AS ARRAY = PixAt(1, 32)
+    Check(CINT(rim[0]) > 30, "and several times as much at its rim")
+    world = BallWorld("standard", {"color": pureBlack, "metalness": 1, "roughness": 0})
+    SCENE.SET(world, "environment", whitePng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [1, 1, 1], 2, "a black metal mirrors next to nothing straight ahead")
+
+    world = BallWorld("standard", {"color": pureWhite, "metalness": 1, "roughness": 1})
+    SCENE.SET(world, "environment", bandsPng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    DIM blurred AS ARRAY = PixAt(54, 32)
+    Check(CINT(blurred[0]) < 235 ANDALSO (CINT(blurred[1]) > 10 ORELSE CINT(blurred[2]) > 10), _
+          "a rough metal ball mixes the bands where a smooth one shows one of them")
+    Check(CINT(blurred[0]) > CINT(blurred[2]), "and still shows more of the band it faces")
+    world = BallWorld("standard", {"color": pureWhite, "metalness": 1, "roughness": 0.5})
+    SCENE.SET(world, "environment", bandsPng$)
+    path$ = Shot$(world, viewer, 64, 64)
+    DIM between AS ARRAY = PixAt(54, 32)
+    Check(CINT(between[0]) > CINT(blurred[0]) ANDALSO CINT(between[0]) < 250, "a roughness in between lies in between")
+ENDSUB
+
+' ---- the picture as background ----
+
+SUB Backdrop()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30], "environment": bandsPng$})
+    DIM viewer AS INTEGER = LookEye([0, 0, 0])
+    DIM path$ AS STRING = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, [10, 20, 30], 0, "an environment alone leaves the background its colour")
+    SCENE.SET(world, "background", "environment")
+    path$ = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, tintAhead, 4, "a camera that was not turned sees the middle of the picture")
+    Pix(5, 16, tintAhead, 4, "and the same band near its left edge")
+    path$ = Shot$(world, LookEye([0, -90, 0]), 32, 32)
+    Pix(16, 16, tintRight, 4, "towards +x lies what is right of the middle")
+    path$ = Shot$(world, LookEye([0, 90, 0]), 32, 32)
+    Pix(16, 16, tintLeft, 4, "towards -x lies what is left of the middle")
+    path$ = Shot$(world, LookEye([0, 180, 0]), 32, 32)
+    Pix(16, 16, tintBehind, 4, "towards +z lie the two edges of the picture")
+    path$ = Shot$(world, LookEye([90, 0, 0]), 32, 32)
+    Pix(16, 16, tintAbove, 4, "towards +y lies the top row")
+    path$ = Shot$(world, LookEye([-90, 0, 0]), 32, 32)
+    Pix(16, 16, tintBelow, 4, "towards -y lies the bottom row")
+
+    SCENE.SET(world, "environmentrotation", 90)
+    path$ = Shot$(world, LookEye([0, 90, 0]), 32, 32)
+    Pix(16, 16, tintAhead, 4, "environmentrotation 90 turns the middle of the picture towards -x")
+    path$ = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, tintRight, 4, "and what was towards +x towards -z")
+    SCENE.SET(world, "environmentrotation", 0)
+
+    SCENE.SET(world, "environmentintensity", 0.5)
+    path$ = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, [0, 127, 0], 2, "environmentintensity scales the background")
+    SCENE.SET(world, "environmentintensity", 1)
+
+    SCENE.SET(world, "fog", "linear")
+    SCENE.SET(world, "fognear", 1)
+    SCENE.SET(world, "fogfar", 2)
+    SCENE.SET(world, "fogcolor", [200, 200, 200])
+    path$ = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, tintAhead, 4, "fog leaves the background as it is")
+    SCENE.SET(world, "fog", "")
+
+    path$ = Shot$(world, FlatEye(), 32, 32)
+    Pix(1, 1, tintAhead, 4, "an orthographic camera sees one direction: its corner")
+    Pix(30, 30, tintAhead, 4, "and the opposite corner have one colour")
+
+    DIM overPath$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, overPath$, 32, 32, "overdraw")
+    DIM ok AS BOOLEAN = LoadPicture(overPath$)
+    Pix(16, 16, pureBlack, 0, "the overdraw view shows no environment")
+    DIM normalsPath$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, normalsPath$, 32, 32, "normals")
+    ok = LoadPicture(normalsPath$)
+    Pix(16, 16, tintAhead, 4, "the other debug views keep the background")
+
+    SCENE.SET(world, "environment", "")
+    path$ = Shot$(world, viewer, 32, 32)
+    Pix(16, 16, [10, 20, 30], 0, "without a picture the colour written before is the background")
+ENDSUB
+
+' ---- six files as a cube map ----
+
+SUB CubeFiles()
+    DIM cube AS INTEGER = SCENE.CREATE("texture", {"files": sidePaths})
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"environment": cube, "background": "environment"})
+    ' The camera that draws each side, in the order of the files.
+    DIM turns AS ARRAY = [[0, -90, 0], [0, 90, 0], [90, 0, 0], [-90, 0, 0], [0, 180, 0], [0, 0, 0]]
+    DIM sideNames AS ARRAY = ["+x", "-x", "+y", "-y", "+z", "-z"]
+    DIM sideNo AS INTEGER
+    DIM path$ AS STRING = ""
+    DIM which$ AS STRING = ""
+    FOR sideNo = 0 TO 5
+        which$ = sideNames[sideNo]
+        path$ = Shot$(world, LookEye(turns[sideNo]), 32, 32)
+        Pix(8, 8, FieldTint(sideNo, 0), 6, "the camera towards " + which$ + " sees the top left field of its file top left")
+        Pix(24, 8, FieldTint(sideNo, 1), 6, "towards " + which$ + ": the top right field top right")
+        Pix(8, 24, FieldTint(sideNo, 2), 6, "towards " + which$ + ": the bottom left field bottom left")
+        Pix(24, 24, FieldTint(sideNo, 3), 6, "towards " + which$ + ": the bottom right field bottom right")
+    NEXT sideNo
+    NoWarning("six square files of one size give no warning")
+
+    DIM ballWorld AS INTEGER = BallWorld("standard", {"color": pureWhite, "metalness": 1, "roughness": 0})
+    SCENE.SET(ballWorld, "environment", cube)
+    path$ = Shot$(ballWorld, FlatEye(), 64, 64)
+    DIM seen AS ARRAY = PixAt(54, 32)
+    Check(ABS(CINT(seen[0]) - 40) <= 6, "a metal ball mirrors the +x file on its right flank")
+    seen = PixAt(9, 32)
+    Check(ABS(CINT(seen[0]) - 80) <= 6, "and the -x file on its left flank")
+ENDSUB
+
+' ---- pictures that cannot be used ----
+
+DIM badWorld AS INTEGER = 0
+DIM badEye AS INTEGER = 0
+DIM badPlain$ AS STRING = ""
+
+' The drawing raises nothing, warns with `fragment$` and is the one without an environment.
+SUB Refused(given AS VARIANT, fragment$, label$)
+    SCENE.SET(badWorld, "environment", given)
+    DIM path$ AS STRING = NextShot$()
+    DIM msg$ AS STRING = SnapError$(badWorld, badEye, path$, 64, 64)
+    NoError(msg$, label$ + ": the drawing raises nothing")
+    DIM note$ AS STRING = FirstWarning$()
+    DIM told AS BOOLEAN = INSTR(note$, "cannot use the environment") >= 0 ANDALSO INSTR(note$, fragment$) >= 0
+    IF NOT told THEN PRINT "  warning: "; note$
+    Check(told, label$ + ": the warning says why")
+    Check(SameBytes(badPlain$, path$), label$ + ": the scene is drawn as without an environment")
+ENDSUB
+
+SUB BadPictures()
+    badWorld = BallWorld("standard", {"color": matTint, "metalness": 0.5, "roughness": 0.4})
+    SCENE.ADD(badWorld, SCENE.CREATE("ambient", {"intensity": 0.5}))
+    SCENE.SET(badWorld, "background", "environment")
+    badEye = FlatEye()
+    badPlain$ = Shot$(badWorld, badEye, 64, 64)
+    DIM lf$ AS STRING = CHR$(10)
+    DIM headText$ AS STRING = "#?RADIANCE" + lf$ + "FORMAT=32-bit_rle_rgbe" + lf$ + lf$
+    DIM onePix$ AS STRING = Rgbe$(1, 1, 1)
+
+    DIM missing$ AS STRING = NewPath$("missing.hdr")
+    Refused(missing$, "missing.hdr", "a file that is not there")
+    DIM note$ AS STRING = FirstWarning$()
+    Check(INSTR(note$, "scene") >= 0, "the warning names the scene")
+    BINWRITER missing$, HdrHead$(8, 4) + REPEAT$(onePix$, 32)
+    Refused(missing$, "missing.hdr", "a file that appears later is not read again: the reason is kept")
+
+    Refused(WriteBytes$("words.png", "these are words, not a picture"), "it is not a PNG, JPG or Radiance picture", "a file that is no picture")
+    Refused(WriteBytes$("empty.hdr", ""), "it is not a PNG, JPG or Radiance picture", "an empty file")
+    Refused(squarePng$, "twice as wide as high", "a PNG that is not twice as wide as high")
+
+    Refused(WriteBytes$("magic.hdr", "#?FOO" + lf$ + "FORMAT=32-bit_rle_rgbe" + lf$ + lf$ + "-Y 4 +X 8" + lf$ + REPEAT$(onePix$, 32)), _
+            "its first line is not #?RADIANCE", "a Radiance file with another first line")
+    Refused(WriteBytes$("xyze.hdr", "#?RADIANCE" + lf$ + "FORMAT=32-bit_rle_xyze" + lf$ + lf$ + "-Y 4 +X 8" + lf$ + REPEAT$(onePix$, 32)), _
+            "only 32-bit_rle_rgbe is read", "a Radiance file in another format")
+    Refused(WriteBytes$("noformat.hdr", "#?RADIANCE" + lf$ + "EXPOSURE=1" + lf$ + lf$ + "-Y 4 +X 8" + lf$ + REPEAT$(onePix$, 32)), _
+            "names no FORMAT", "a Radiance file without a format")
+    Refused(WriteBytes$("flipped.hdr", headText$ + "+Y 4 +X 8" + lf$ + REPEAT$(onePix$, 32)), "only -Y h +X w is read", "rows from the bottom up")
+    Refused(WriteBytes$("digits.hdr", headText$ + "-Y 99999999999999999999 +X 8" + lf$ + REPEAT$(onePix$, 32)), _
+            "only -Y h +X w is read", "a height of twenty digits")
+    Refused(WriteBytes$("minus.hdr", headText$ + "-Y -4 +X 8" + lf$ + REPEAT$(onePix$, 32)), "only -Y h +X w is read", "a height below 0")
+    Refused(WriteBytes$("tail.hdr", headText$ + "-Y 4 +X 8 and more" + lf$ + REPEAT$(onePix$, 32)), "only -Y h +X w is read", "a size with more behind it")
+    Refused(WriteBytes$("zero.hdr", headText$ + "-Y 0 +X 0" + lf$), "a picture has up to", "a size of 0")
+    Refused(WriteBytes$("huge.hdr", headText$ + "-Y 16384 +X 32768" + lf$ + REPEAT$(onePix$, 32)), "a picture has up to", "a size beyond the limits")
+    Refused(WriteBytes$("ratio.hdr", headText$ + "-Y 4 +X 4" + lf$ + REPEAT$(onePix$, 16)), "twice as wide as high", "a Radiance file that is not twice as wide as high")
+    Refused(WriteBytes$("headcut.hdr", "#?RADIANCE" + lf$ + "FORMAT=32-bit_rle_rgbe"), "the file ends inside its head", "a head that is cut off")
+    Refused(WriteBytes$("nosize.hdr", headText$), "the file ends inside its head", "a head without a size")
+    Refused(WriteBytes$("longline.hdr", "#?RADIANCE" + lf$ + REPEAT$("x", 5000) + lf$ + lf$ + "-Y 4 +X 8" + lf$), _
+            "more than 1024 bytes", "a line of 5000 bytes in the head")
+    Refused(WriteBytes$("manylines.hdr", "#?RADIANCE" + lf$ + REPEAT$("a=b" + lf$, 1500) + lf$ + "-Y 4 +X 8" + lf$), _
+            "more than 1000 lines", "a head of 1500 lines")
+    Refused(WriteBytes$("rowscut.hdr", HdrHead$(8, 4) + REPEAT$(onePix$, 16)), "the file ends inside row 2 of 4", "rows that are cut off")
+    Refused(WriteBytes$("pixelcut.hdr", HdrHead$(8, 4) + REPEAT$(onePix$, 9) + CHR$(7)), "the file ends inside row 1 of 4", "a pixel that is cut off")
+    Refused(WriteBytes$("promise.hdr", HdrHead$(8192, 4096)), "the file ends inside row 0 of 4096", "a large size with no rows at all")
+
+    ' Run-length coded rows of a picture 64 wide.
+    DIM wide$ AS STRING = HdrHead$(64, 32)
+    Refused(WriteBytes$("runwidth.hdr", wide$ + RunMark$(32) + REPEAT$(CHR$(160) + CHR$(9), 4)), "says it has 32 pixels", "a row that names another width")
+    Refused(WriteBytes$("plainzero.hdr", wide$ + RunMark$(64) + CHR$(0) + CHR$(9)), "a run of length 0", "plain bytes of length 0")
+    Refused(WriteBytes$("count128.hdr", wide$ + RunMark$(64) + CHR$(128) + REPEAT$(CHR$(9), 128)), "goes beyond the row", "a count of 128, which is 128 plain bytes, in a row of 64")
+    Refused(WriteBytes$("runedge.hdr", wide$ + RunMark$(64) + CHR$(188) + CHR$(9) + CHR$(138) + CHR$(9)), "goes beyond the row", "a run of 10 where 4 pixels of the row are left")
+    Refused(WriteBytes$("runover.hdr", wide$ + RunMark$(64) + CHR$(228) + CHR$(9)), "goes beyond the row", "a run of 100 in a row of 64")
+    Refused(WriteBytes$("plainover.hdr", wide$ + RunMark$(64) + CHR$(60) + REPEAT$(CHR$(9), 60) + CHR$(60) + REPEAT$(CHR$(9), 60)), _
+            "goes beyond the row", "plain bytes that go beyond the row")
+    Refused(WriteBytes$("runcut.hdr", wide$ + RunMark$(64) + CHR$(192)), "the file ends inside row 0 of 32", "a run without its value")
+    Refused(WriteBytes$("plaincut.hdr", wide$ + RunMark$(64) + CHR$(60) + REPEAT$(CHR$(9), 20)), "the file ends inside row 0 of 32", "plain bytes that are cut off")
+    Refused(WriteBytes$("rowsshort.hdr", wide$ + REPEAT$(RunRow$(64, onePix$), 31)), "the file ends inside row 31 of 32", "a last row that is missing")
+
+    ' Cube maps.
+    DIM cube AS INTEGER = SCENE.CREATE("texture")
+    DIM paths AS ARRAY = []
+    DIM sideNo AS INTEGER
+    FOR sideNo = 0 TO 5
+        paths = APPEND(paths, sidePaths[sideNo])
+    NEXT sideNo
+    paths[5] = NewPath$("no_side.png")
+    SCENE.SET(cube, "files", paths)
+    Refused(cube, "no_side.png", "a cube map with a file that is not there")
+    paths[5] = whitePng$
+    SCENE.SET(cube, "files", paths)
+    Refused(cube, "a side of a cube map is square", "a cube map with a side that is not square")
+    paths[5] = WritePicture$("side_big.png", 16, 16, 3, Flood(256, pureWhite))
+    SCENE.SET(cube, "files", paths)
+    Refused(cube, "the first side is 8 x 8", "a cube map with a side of another size")
+    SCENE.SET(badWorld, "environment", "")
+
+    ' The same picture run-length coded and written out gives the same light.
+    DIM tinted$ AS STRING = Rgbe$(0.5, 0.25, 1)
+    DIM plainFile$ AS STRING = WriteBytes$("tint_plain.hdr", wide$ + REPEAT$(tinted$, 64 * 32))
+    DIM runFile$ AS STRING = WriteBytes$("tint_runs.hdr", wide$ + REPEAT$(RunRow$(64, tinted$), 32))
+    DIM world AS INTEGER = BallWorld("lambert", {"color": pureWhite})
+    DIM viewer AS INTEGER = FlatEye()
+    SCENE.SET(world, "environment", plainFile$)
+    DIM plainShot$ AS STRING = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [127, 64, 255], 1, "a Radiance picture written out pixel by pixel gives its colour")
+    SCENE.SET(world, "environment", runFile$)
+    DIM runShot$ AS STRING = Shot$(world, viewer, 64, 64)
+    NoWarning("a run-length coded Radiance picture gives no warning")
+    Check(SameBytes(plainShot$, runShot$), "the same picture run-length coded gives the same drawing, byte for byte")
+ENDSUB
+
+' ---- light above 255, with and without the lens ----
+
+SUB BrightLight()
+    DIM world AS INTEGER = BallWorld("standard", {"color": pureWhite, "metalness": 1, "roughness": 0})
+    SCENE.SET(world, "environment", brightHdr$)
+    SCENE.SET(world, "background", "environment")
+    DIM viewer AS INTEGER = FlatEye()
+    DIM path$ AS STRING = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [255, 255, 127], 2, "without the lens the mirrored light is cut at 255")
+    Pix(1, 1, [255, 255, 127], 2, "and so is the background")
+    SCENE.SET(viewer, "exposure", 0.25)
+    path$ = Shot$(world, viewer, 64, 64)
+    Check(StatNum("lens") <> 0, "the exposure turns the lens on")
+    Pix(32, 32, [127, 64, 32], 3, "with the lens the ball keeps the light above 255: a quarter of 2, 1 and 0.5")
+    Pix(1, 1, [127, 64, 32], 3, "and so does the background")
+    SCENE.SET(viewer, "antialias", "msaa")
+    path$ = Shot$(world, viewer, 64, 64)
+    Pix(32, 32, [127, 64, 32], 3, "the same with samples in each pixel")
+    Pix(1, 1, [127, 64, 32], 3, "also for the background")
+    SCENE.SET(viewer, "antialias", "")
+    SCENE.SET(viewer, "exposure", 1)
+    SCENE.SET(viewer, "tonemap", "aces")
+    SCENE.SET(viewer, "bloom", 0.5)
+    DIM msg$ AS STRING = SnapError$(world, viewer, NextShot$(), 64, 64)
+    NoError(msg$, "tone mapping and bloom draw an environment without an error")
+    NoWarning("and without a warning")
+
+    DIM matt AS INTEGER = BallWorld("lambert", {"color": [100, 100, 100]})
+    SCENE.SET(matt, "environment", brightHdr$)
+    path$ = Shot$(matt, FlatEye(), 64, 64)
+    Pix(32, 32, [200, 100, 50], 2, "a matt ball gets 2, 1 and 0.5 times its color from a picture that bright")
+ENDSUB
+
+' ---- the memory of the cube maps ----
+
+SUB Memory()
+    DIM before AS DOUBLE = SCENE.LIMIT("texture_bytes")
+    DIM viewer AS INTEGER = FlatEye()
+    ' 256 x 128 pixels make a cube map of 64 pixels a side:
+    ' 8 * 6 * (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8) = 261120 bytes.
+    DIM large$ AS STRING = WriteBytes$("large.hdr", HdrHead$(256, 128) + REPEAT$(Rgbe$(0.5, 0.5, 0.5), 256 * 128))
+    DIM world AS INTEGER = BallWorld("lambert", {"color": pureWhite})
+    DIM plain$ AS STRING = Shot$(world, viewer, 64, 64)
+    DIM wasSet AS DOUBLE = SCENE.LIMIT("texture_bytes", 65536)
+    SCENE.SET(world, "environment", large$)
+    DIM path$ AS STRING = NextShot$()
+    NoError(SnapError$(world, viewer, path$, 64, 64), "an environment beyond the limit raises nothing")
+    DIM note$ AS STRING = FirstWarning$()
+    Check(INSTR(note$, "texture_bytes") >= 0 ANDALSO INSTR(note$, "65536") >= 0, "the warning names the limit")
+    Check(SameBytes(plain$, path$), "and the scene is drawn without the environment")
+    wasSet = SCENE.LIMIT("texture_bytes", before)
+    path$ = Shot$(world, viewer, 64, 64)
+    NoWarning("with room it is made in the next drawing")
+    Pix(32, 32, [127, 127, 127], 1, "and lights the ball")
+    NumCheck(StatNum("texture_bytes"), 261120, "texture_bytes counts 8 bytes for each pixel of all sides and levels")
+    path$ = Shot$(world, viewer, 64, 64)
+    NumCheck(StatNum("texture_bytes"), 261120, "a second drawing makes nothing new")
+    DIM twin AS INTEGER = BallWorld("lambert", {"color": pureWhite})
+    SCENE.SET(twin, "environment", large$)
+    SCENE.SET(twin, "environmentintensity", 0.5)
+    SCENE.SET(twin, "environmentrotation", 77)
+    path$ = Shot$(twin, viewer, 64, 64)
+    NumCheck(StatNum("texture_bytes"), 261120, "a second scene with the same file, another intensity and rotation shares the cube map")
+
+    ' 8 x 4 pixels make the smallest cube map, 32 pixels a side: 64512 bytes.
+    DIM third AS INTEGER = BallWorld("lambert", {"color": pureWhite})
+    DIM small$ AS STRING = WriteBytes$("small.hdr", HdrHead$(8, 4) + REPEAT$(Rgbe$(1, 1, 1), 32))
+    SCENE.SET(third, "environment", small$)
+    SCENE.PRELOAD(third, viewer, {"width": 64, "height": 64})
+    NumCheck(StatNum("texture_bytes"), 261120 + 64512, "SCENE.PRELOAD makes the cube map of the environment")
+    path$ = Shot$(third, viewer, 64, 64)
+    NumCheck(StatNum("texture_bytes"), 261120 + 64512, "the drawing after it finds it made")
+    Pix(32, 32, pureWhite, 1, "and shows its light")
+ENDSUB
+
+' ---- SCENE.SAVE and SCENE.LOAD ----
+
+SUB Saved()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"environment": bandsPng$, "environmentintensity": 0.5, _
+        "environmentrotation": 30, "background": "environment"})
+    DIM savePath$ AS STRING = NewPath$("with_env.json")
+    SCENE.SAVE(world, savePath$)
+    DIM saved$ AS STRING = TXTREADER$(savePath$)
+    Check(INSTR(saved$, Quote$("environmentrotation") + ": 30") >= 0, "a prefab holds the properties of a scene with an environment")
+    DIM loaded AS INTEGER = SCENE.LOAD(savePath$)
+    TextCheck(GetText$(loaded, "environment"), bandsPng$, "SCENE.LOAD gives the path back")
+    NumCheck(GetNum(loaded, "environmentintensity"), 0.5, "and the intensity")
+    NumCheck(GetNum(loaded, "environmentrotation"), 30, "and the rotation")
+    TextCheck(GetText$(loaded, "background"), "environment", "and background environment")
+
+    DIM bare AS INTEGER = SCENE.CREATE("scene", {"environmentintensity": 2})
+    DIM flat AS INTEGER = SCENE.CREATE("texture", {"file": whitePng$})
+    SCENE.ADD(bare, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"map": flat})}))
+    savePath$ = NewPath$("without_env.json")
+    SCENE.SAVE(bare, savePath$)
+    saved$ = TXTREADER$(savePath$)
+    Check(INSTR(saved$, "environment") < 0, "a prefab of a scene without an environment names none of the properties")
+    Check(INSTR(saved$, Quote$("files")) < 0, "and a texture without files has none in the prefab")
+
+    DIM cube AS INTEGER = SCENE.CREATE("texture", {"files": sidePaths})
+    DIM boxed AS INTEGER = SCENE.CREATE("scene", {"environment": cube})
+    savePath$ = NewPath$("cube_env.json")
+    SCENE.SAVE(boxed, savePath$)
+    saved$ = TXTREADER$(savePath$)
+    Check(INSTR(saved$, Quote$("environment") + ": {" + Quote$("texture") + ": 0}") >= 0, "a texture as environment is named by its place in textures")
+    loaded = SCENE.LOAD(savePath$)
+    DIM made AS INTEGER = GetInt(loaded, "environment")
+    Check(made <> 0 ANDALSO made <> cube, "SCENE.LOAD makes a texture of its own for the environment")
+    DIM gotFiles AS ARRAY = GetArr(made, "files")
+    IntCheck(LEN(gotFiles), 6, "with its six files")
+    DIM lastFile$ AS STRING = ""
+    DIM wantFile$ AS STRING = sidePaths[5]
+    IF LEN(gotFiles) = 6 THEN lastFile$ = gotFiles[5]
+    TextCheck(lastFile$, wantFile$, "in their order")
+    DIM again$ AS STRING = NewPath$("cube_env_again.json")
+    SCENE.SAVE(loaded, again$)
+    Check(SameBytes(savePath$, again$), "saved again, the prefab is the same byte for byte")
+
+    savePath$ = NewPath$("env.gltf")
+    DIM binFile$ AS STRING = NewPath$("env.bin")
+    SCENE.SAVE(world, savePath$)
+    loaded = SCENE.LOAD(savePath$)
+    Check(INSTR(GetText$(loaded, "environment"), "bands.png") >= 0, "a glTF file keeps the path of an environment beside it")
+    NumCheck(GetNum(loaded, "environmentrotation"), 30, "and its rotation")
+ENDSUB
+
+' ---- all of it ----
+
+SUB RunPictures()
+    TRY
+        Neutral()
+    CATCH
+        Broke("Neutral", ERRMSG$)
+    ENDTRY
+    TRY
+        MattLight()
+    CATCH
+        Broke("MattLight", ERRMSG$)
+    ENDTRY
+    TRY
+        MirrorLight()
+    CATCH
+        Broke("MirrorLight", ERRMSG$)
+    ENDTRY
+    TRY
+        Backdrop()
+    CATCH
+        Broke("Backdrop", ERRMSG$)
+    ENDTRY
+    TRY
+        CubeFiles()
+    CATCH
+        Broke("CubeFiles", ERRMSG$)
+    ENDTRY
+    TRY
+        BadPictures()
+    CATCH
+        Broke("BadPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        BrightLight()
+    CATCH
+        Broke("BrightLight", ERRMSG$)
+    ENDTRY
+    TRY
+        Memory()
+    CATCH
+        Broke("Memory", ERRMSG$)
+    ENDTRY
+    TRY
+        Saved()
+    CATCH
+        Broke("Saved", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        SceneProps()
+    CATCH
+        Broke("SceneProps", ERRMSG$)
+    ENDTRY
+    TRY
+        CubeProps()
+    CATCH
+        Broke("CubeProps", ERRMSG$)
+    ENDTRY
+    tmpDir$ = MKTEMP$("scn")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN
+        DIM written AS BOOLEAN = FALSE
+        TRY
+            WriteFixtures()
+            written = TRUE
+        CATCH
+            Broke("WriteFixtures", ERRMSG$)
+        ENDTRY
+        IF written THEN RunPictures()
+    ENDIF
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
