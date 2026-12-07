@@ -20,6 +20,13 @@ INC="-Isrc -Ilibs/eigen -Ilibs/imgui -Ilibs/imgui/backends \
      -Ilibs/SDL3_image/include -Ilibs/SDL3_mixer/include/SDL3_mixer \
      -Ibridges/sqlitebridge"
 DEF="-DGFX -DIMGUI -DSQLITE -DFX"
+# OPENGL=1 adds the SCENE engine on WebGL2 (GLSL ES 3.00).
+SCENE=""
+if [ "${OPENGL:-0}" = "1" ]; then
+    DEF="$DEF -DOPENGL"
+    SCENE="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gltf.cpp src/scene_model.cpp src/scene_font.cpp src/scene_pick.cpp src/scene_tape.cpp src/scene_gl.cpp"
+    LINKEXTRA="${LINKEXTRA:-} -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2"
+fi
 # -O2: the interpreter dispatch + APL array ops are hot; -O0 makes compute
 # demos (universe, mandelbrot, ...) crawl in the browser. -O2 is the sweet
 # spot (much faster than -O0, smaller .wasm than -O3).
@@ -140,6 +147,6 @@ BDATE=$(date +%Y-%m-%d)
 
 emcc $CXXFLAGS $EMFLAGS \
   -DJDBASIC_BUILD_NUM="\"$BNUM\"" -DJDBASIC_BUILD_DATE="\"$BDATE\"" \
-  $CORE $GFX $IMGUI $SQL $ENTRY "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ \
+  $CORE $GFX $SCENE $IMGUI $SQL $ENTRY "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ \
   -o "$OUT/jdbasic.js"
 echo "BUILD OK: $OUT/jdbasic.{js,wasm} (Build $BNUM, $BDATE, factory: createJdBasic)"
