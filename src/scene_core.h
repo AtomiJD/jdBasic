@@ -226,6 +226,8 @@ struct Object {
     mutable uint64_t box_weights = 0;
     // which faces a material draws: 0 front, 1 back, 2 both
     int side = 0;
+    // a lit material: the share of the light behind the surface it shows, and its tint
+    double translucency = 0, translucentcolor[3] = {255, 255, 255};
     // a "toon" material: the number of tones, the softness of their borders,
     // the light on the silhouette and the highlight
     int steps = 2;

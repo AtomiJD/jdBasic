@@ -109,7 +109,8 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
 
 // What every lit material has beyond its own row.
 bool lit_extra(const std::string& p) {
-    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
+    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale",
+                      "translucency", "translucentcolor"});
 }
 
 Access access_of(Kind k, const std::string& p) {
@@ -905,6 +906,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "dash") { out = {&Object::dash, 0, none, false}; return true; }
     if (p == "gap") { out = {&Object::gap, 0, none, false}; return true; }
     if (p == "soft") { out = {&Object::soft, 0, 1, false}; return true; }
+    if (p == "translucency") { out = {&Object::translucency, 0, 1, false}; return true; }
     return false;
 }
 
@@ -923,6 +925,7 @@ double* triple_of(Object& o, const std::string& p) {
     if (p == "rimcolor")    return o.rimcolor;
     if (p == "highlightcolor") return o.highlightcolor;
     if (p == "outlinecolor") return o.outlinecolor;
+    if (p == "translucentcolor") return o.translucentcolor;
     return nullptr;
 }
 
@@ -2929,16 +2932,18 @@ std::vector<std::string> own_properties(Kind k) {
                                          "shadowfar"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
-                                         "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "opacity", "transparent", "blending", "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
-                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest", "side"};
         case Kind::Toon:         return {"color", "map", "emissive", "emissiveintensity", "shadecolor", "steps", "edge", "rim",
                                          "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
                                          "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
-                                         "alphatest", "side"};
+                                         "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Normal:       return {"side"};
         default:                 return {};
     }

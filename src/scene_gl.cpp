@@ -309,6 +309,7 @@ struct LitProgram {
     MorphSlots morph;
     GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
     GLint u_env = -1, u_env_map = -1, u_env_matt = -1;
+    GLint u_through = -1;
 };
 
 // The program that draws the line around a mesh: the plain program with the
@@ -2543,6 +2544,29 @@ const char* kLitFragmentShader =
     "vec3 gMatt;\n"
     "vec3 gMirrored;\n"
     "float gAlpha;\n"
+    // The light through a surface. uThrough: "translucency" times
+    // "translucentcolor". gFacing: the side the camera sees, without the normal
+    // map; gThrough: the light that falls on the other side.
+    "#if TRANSLUCENT\n"
+    "uniform vec3 uThrough;\n"
+    "vec3 gFacing;\n"
+    "vec3 gThrough;\n"
+    "void through(vec3 toLight, vec3 light) {\n"
+    "    gThrough += light * max(-dot(gFacing, toLight), 0.0);\n"
+    "}\n"
+    "#if MATERIAL != 4\n"
+    "vec3 throughAround() {\n"
+    "    vec3 sum = vec3(0.0);\n"
+    "#if N_HEMI > 0\n"
+    "    for (int i = 0; i < N_HEMI; i++) sum += mix(uHemiGround[i], uHemiSky[i], -gFacing.y * 0.5 + 0.5);\n"
+    "#endif\n"
+    "#if HAS_ENV\n"
+    "    sum += envMatt(-gFacing);\n"
+    "#endif\n"
+    "    return sum;\n"
+    "}\n"
+    "#endif\n"
+    "#endif\n"
     "#if MATERIAL == 4\n"
     "uniform vec4 uToon;\n"
     "uniform vec3 uToonShade;\n"
@@ -2568,6 +2592,9 @@ const char* kLitFragmentShader =
     "}\n"
     // share: what a shadow or the edge of a cone leaves of the light.
     "void toon(vec3 toLight, vec3 light, float share) {\n"
+    "#if TRANSLUCENT\n"
+    "    through(toLight, light * share);\n"
+    "#endif\n"
     "    float x = dot(gNormal, toLight) * share;\n"
     "    float tone = toonTone(x);\n"
     "    gMatt += light * tone;\n"
@@ -2591,6 +2618,9 @@ const char* kLitFragmentShader =
     "}\n"
     "#endif\n"
     "void shade(vec3 toLight, vec3 light) {\n"
+    "#if TRANSLUCENT\n"
+    "    through(toLight, light);\n"
+    "#endif\n"
     "    float ndl = max(dot(gNormal, toLight), 0.0);\n"
     "    gMatt += light * ndl;\n"
     "#if MATERIAL > 1\n"
@@ -2636,6 +2666,10 @@ const char* kLitFragmentShader =
     "    gNormal = normalize(vWorldNormal);\n"
     "#if FLIPS\n"
     "    if (!gl_FrontFacing) gNormal = -gNormal;\n"
+    "#endif\n"
+    "#if TRANSLUCENT\n"
+    "    gFacing = gNormal;\n"
+    "    gThrough = vec3(0.0);\n"
     "#endif\n"
     "#if HAS_NORMAL_MAP\n"
     "    vec2 bendUv = vUv * uNormalUv.xy + uNormalUv.zw;\n"
@@ -2770,8 +2804,14 @@ const char* kLitFragmentShader =
     "    }\n"
     "#endif\n"
     "#endif\n"
+    "#if TRANSLUCENT && MATERIAL != 4\n"
+    "    gThrough += throughAround();\n"
+    "#endif\n"
     "#if MATERIAL == 3\n"
     "    base *= 1.0 - metal;\n"
+    "#endif\n"
+    "#if TRANSLUCENT\n"
+    "    gMatt += gThrough * uThrough;\n"
     "#endif\n"
     "    vec3 glow = uEmissive;\n"
     "#if HAS_EMISSIVE_MAP\n"
@@ -2796,17 +2836,19 @@ const char* kLitFragmentShader =
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
-LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false) {
+LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false,
+                        bool through = false) {
     const bool has_map = bound[ColorMap] != 0;
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
     // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces,
     // bit 27 one that takes the light of an environment, bit 28 one that reads the six faces of a point light,
-    // bit 29 one that reads cascades.
+    // bit 29 one that reads cascades, bit 31 one that adds the light through the surface.
     uint32_t key = (uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
                    (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u) |
-                   (g_env.map ? 1u << 27 : 0u) | (g_asks_around ? 1u << 28 : 0u) | (g_asks_cascades ? 1u << 29 : 0u);
+                   (g_env.map ? 1u << 27 : 0u) | (g_asks_around ? 1u << 28 : 0u) | (g_asks_cascades ? 1u << 29 : 0u) |
+                   (through ? 1u << 31 : 0u);
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
@@ -2820,7 +2862,8 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) +
         "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") +
         "\n#define HAS_ENV " + (g_env.map ? "1" : "0") + "\n#define HAS_CUBE " + (g_asks_around ? "1" : "0") +
-        "\n#define HAS_CASCADES " + (g_asks_cascades ? "1" : "0") + "\n";
+        "\n#define HAS_CASCADES " + (g_asks_cascades ? "1" : "0") + "\n#define TRANSLUCENT " + (through ? "1" : "0") +
+        "\n";
     GLuint id = 0;
     try {
         id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
@@ -2856,6 +2899,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_toon, "uToon") AT(u_toon_shade, "uToonShade") AT(u_toon_rim, "uToonRim") AT(u_toon_spot, "uToonSpot")
     AT(u_toon_up, "uToonUp")
     AT(u_env, "uEnv") AT(u_env_map, "uEnvMap") AT(u_env_matt, "uEnvMatt")
+    AT(u_through, "uThrough")
     #undef AT
     return p;
 }
@@ -3214,7 +3258,8 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     // The faces the material draws; the wireframe and the overdraw view draw both anyway.
     const int side = mode == View::Wireframe || mode == View::Overdraw ? 0 : material->side;
-    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0) : nullptr;
+    const bool through = lit_kind && material->translucency > 0;
+    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0, through) : nullptr;
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
     GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
@@ -3239,6 +3284,11 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
         gl.Uniform1fv(lit->u_receive, 1, &receives);
         gl.Uniform1fv(lit->u_most, 1, &g_most);
+        if (through) {
+            const double share = material->translucency / 255.0;
+            gl.Uniform3f(lit->u_through, (GLfloat)(material->translucentcolor[0] * share),
+                         (GLfloat)(material->translucentcolor[1] * share), (GLfloat)(material->translucentcolor[2] * share));
+        }
         if (material->kind == Kind::Toon) {
             const bool own_shade = material->shadecolor.size() == 3;
             GLfloat shade[3];
