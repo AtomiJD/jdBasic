@@ -137,6 +137,24 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
     return out;
 }
 
+// "positions" and "colors" of a "lines" or "points" node are also given as a matrix of 3 columns.
+scene::Prop prop_for(int64_t handle, const std::string& name, const Value& v, const char* fn) {
+    const bool rows = (name == "positions" || name == "colors") && v.type == ValueType::ARRAY && v.as_array() &&
+                      !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
+    if (!rows) return prop_for(name, v, fn);
+    const std::string kind = scene::get(handle, "kind", fn).text;
+    if (kind != "lines" && kind != "points") return prop_for(name, v, fn);
+    scene::Prop out;
+    out.type = scene::Prop::Vector;
+    for (auto& e : v.as_array()->elements) {
+        const scene::Prop inner = prop_of(e);
+        if (inner.type != scene::Prop::Vector || inner.vector.size() != 3)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs 3 numbers in each row");
+        out.vector.insert(out.vector.end(), inner.vector.begin(), inner.vector.end());
+    }
+    return out;
+}
+
 Value value_of(const scene::Prop& p) {
     switch (p.type) {
         case scene::Prop::Number:  return Value::make_f64(p.number);
@@ -363,9 +381,9 @@ void register_scene_builtins(VM& vm) {
                 // The other arrays of a "geometry" are measured against its vertices.
                 auto& fields = args[1].as_object()->fields;
                 for (auto& field : fields)
-                    if (field.first == "positions") scene::set(h, field.first, prop_of(field.second), fn);
+                    if (field.first == "positions") scene::set(h, field.first, prop_for(h, field.first, field.second, fn), fn);
                 for (auto& field : fields)
-                    if (field.first != "positions") scene::set(h, field.first, prop_for(field.first, field.second, fn), fn);
+                    if (field.first != "positions") scene::set(h, field.first, prop_for(h, field.first, field.second, fn), fn);
             } catch (...) {
                 scene::free_object(h, fn);
                 throw;
@@ -377,7 +395,8 @@ void register_scene_builtins(VM& vm) {
     vm.register_native("SCENE.SET", 3, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.SET";
         const std::string name = text_arg(args[1], fn, "the property name");
-        scene::set(handle_arg(args[0], fn), name, prop_for(name, args[2], fn), fn);
+        const int64_t h = handle_arg(args[0], fn);
+        scene::set(h, name, prop_for(h, name, args[2], fn), fn);
         return Value::make_none();
     });
 

@@ -349,6 +349,23 @@ struct LabelProgram {
     GLint u_model_view = -1, u_proj = -1, u_how = -1, u_atlas = -1, u_color = -1, u_fog = -1, u_fog_color = -1, u_map = -1;
 };
 
+// The records of a "lines" or "points" node in one buffer, each instance a
+// view of it.
+struct GpuMarks {
+    GLuint vao = 0, buffer = 0;
+    bool lines = false, made = false;
+    uint64_t revision = 0;
+    std::vector<double> seen;  // the view the lengths of pixel dashes were measured in, or none
+    GLsizei count = 0;         // instances
+    int64_t drawn = 0;         // segments or dots among them
+};
+
+struct MarksProgram {
+    GLuint id = 0;
+    GLint u_mvp = -1, u_port = -1, u_size = -1, u_depth_row = -1, u_dash = -1, u_color = -1, u_how = -1;
+    GLint u_fog = -1, u_fog_color = -1;
+};
+
 // A font file that could not be read, and the drawing that tried it.
 struct FontFailure {
     uint64_t frame = 0;
@@ -376,6 +393,8 @@ struct Context {
     std::unordered_map<int64_t, GpuLabel> labels;
     std::unordered_map<std::string, FontFailure> font_failures;
     LabelProgram label_program;
+    std::unordered_map<int64_t, GpuMarks> marks;  // by node
+    MarksProgram line_program, point_program;
     std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
     MorphSlots morph;
     OutlineProgram outline;
@@ -887,6 +906,13 @@ void drop_freed_geometries() {
         gl.DeleteVertexArrays(1, &it->second.vao);
         gl.DeleteBuffers(1, &it->second.buffer);
         it = g_context.emitters.erase(it);
+    }
+    for (auto it = g_context.marks.begin(); it != g_context.marks.end();) {
+        const Object* o = find(it->first);
+        if (o && (o->kind == Kind::Lines || o->kind == Kind::Points)) { ++it; continue; }
+        gl.DeleteVertexArrays(1, &it->second.vao);
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.marks.erase(it);
     }
     for (auto it = g_context.labels.begin(); it != g_context.labels.end();) {
         const Object* o = find(it->first);
@@ -3650,6 +3676,521 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
     g_stats.triangles += (int64_t)g.count * 2;
 }
 
+// ── lines and points ─────────────────────────────────────────────────
+
+// What the two vertex shaders share. uPort: the corner and the size of the
+// viewport in pixels. uSize: the width or size, 1 when it is in units of the
+// world, the pixels one such unit takes at the distance 1 (or anywhere,
+// without perspective), a spare.
+#define SCENE_MARKS_GLSL \
+    "uniform mat4 uMvp;\n" \
+    "uniform vec4 uPort;\n" \
+    "uniform vec4 uSize;\n" \
+    "uniform vec4 uDepthRow;\n" \
+    "vec2 screenOf(vec4 c) {\n" \
+    "    return (c.xy / c.w * 0.5 + 0.5) * uPort.zw;\n" \
+    "}\n" \
+    "float halfOf(float factor, float w) {\n" \
+    "    return 0.5 * uSize.x * factor * (uSize.y > 0.5 ? uSize.z / w : 1.0);\n" \
+    "}\n"
+
+// One segment for each instance, as a band of two triangles on the screen.
+// The four points of an instance are four views of one buffer: the vertex
+// before the segment, its two ends and the vertex after it. aFlags of the
+// first end: 1 draws the segment, 2 it has a neighbour before, 4 one after.
+// The position has w = 1, so everything is blended evenly across the screen.
+const char* kLineVertex =
+    "layout(location = 0) in vec4 aPrev;\n"
+    "layout(location = 1) in vec4 aA;\n"
+    "layout(location = 2) in vec4 aB;\n"
+    "layout(location = 3) in vec4 aNext;\n"
+    "layout(location = 4) in vec4 aTintA;\n"
+    "layout(location = 5) in vec4 aTintB;\n"
+    "layout(location = 6) in float aFlags;\n"
+    SCENE_MARKS_GLSL
+    "uniform vec4 uDash;\n"
+    "flat out vec4 vEnds;\n"
+    "flat out vec4 vHalf;\n"
+    "flat out vec3 vJoinA;\n"
+    "flat out vec3 vJoinB;\n"
+    "flat out vec4 vPrev;\n"
+    "flat out vec4 vNext;\n"
+    "flat out vec4 vTintA;\n"
+    "flat out vec4 vTintB;\n"
+    "flat out vec2 vDepths;\n"
+    // The part of the segment p q that lies before the near plane, as its
+    // two ends on the screen with their half widths; cut: where along p q
+    // they are. False when nothing is left.
+    "bool ends(vec4 p, vec4 q, out vec4 cp, out vec4 cq, out vec2 sp, out vec2 sq, out vec2 halves, out vec2 cut) {\n"
+    "    vec4 a = uMvp * vec4(p.xyz, 1.0);\n"
+    "    vec4 b = uMvp * vec4(q.xyz, 1.0);\n"
+    "    float da = a.z + a.w;\n"
+    "    float db = b.z + b.w;\n"
+    "    cut = vec2(0.0, 1.0);\n"
+    "    cp = a; cq = b; sp = vec2(0.0); sq = vec2(0.0); halves = vec2(0.0);\n"
+    "    if (da < 0.0 && db < 0.0) return false;\n"
+    "    if (!(a.w > 0.0) && !(b.w > 0.0)) return false;\n"
+    "    if (da < 0.0) cut.x = da / (da - db);\n"
+    "    if (db < 0.0) cut.y = da / (da - db);\n"
+    "    cp = mix(a, b, cut.x);\n"
+    "    cq = mix(a, b, cut.y);\n"
+    "    if (!(cp.w > 0.0) || !(cq.w > 0.0)) return false;\n"
+    "    sp = screenOf(cp);\n"
+    "    sq = screenOf(cq);\n"
+    "    halves = vec2(halfOf(mix(p.w, q.w, cut.x), cp.w), halfOf(mix(p.w, q.w, cut.y), cq.w));\n"
+    "    return true;\n"
+    "}\n"
+    "vec2 along(vec2 from, vec2 to) {\n"
+    "    vec2 d = to - from;\n"
+    "    float l = length(d);\n"
+    "    return l > 1e-5 ? d / l : vec2(1.0, 0.0);\n"
+    "}\n"
+    // The normal of the line through a join that parts two neighbours, from
+    // the directions of the earlier and the later one.
+    "vec2 parting(vec2 d0, vec2 d1) {\n"
+    "    vec2 m = d0 + d1;\n"
+    "    float l = length(m);\n"
+    "    return l > 1e-3 ? m / l : d0;\n"
+    "}\n"
+    "void main() {\n"
+    "    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "    vEnds = vec4(0.0); vHalf = vec4(0.0); vJoinA = vec3(0.0); vJoinB = vec3(0.0);\n"
+    "    vPrev = vec4(0.0); vNext = vec4(0.0); vTintA = vec4(0.0); vTintB = vec4(0.0); vDepths = vec2(0.0);\n"
+    "    int flags = int(aFlags + 0.5);\n"
+    "    if ((flags & 1) == 0) return;\n"
+    "    vec4 ca, cb;\n"
+    "    vec2 sa, sb, hw, cut;\n"
+    "    if (!ends(aA, aB, ca, cb, sa, sb, hw, cut)) return;\n"
+    "    vec2 dir = along(sa, sb);\n"
+    "    float len = length(sb - sa);\n"
+    "    vec4 c0, c1;\n"
+    "    vec2 s0, s1, h, k;\n"
+    "    if ((flags & 2) != 0 && cut.x == 0.0 && ends(aPrev, aA, c0, c1, s0, s1, h, k) && k.y == 1.0) {\n"
+    "        vJoinA = vec3(parting(along(s0, s1), dir), 1.0);\n"
+    "        vPrev = vec4(s0, h);\n"
+    "    }\n"
+    "    if ((flags & 4) != 0 && cut.y == 1.0 && ends(aB, aNext, c0, c1, s0, s1, h, k) && k.x == 0.0) {\n"
+    "        vJoinB = vec3(parting(dir, along(s0, s1)), 1.0);\n"
+    "        vNext = vec4(s1, h);\n"
+    "    }\n"
+    // Cut straight, a segment without a length on the screen and without a neighbour shows nothing.
+    "    if (uSize.w > 0.5 && len < 1e-5 && vJoinA.z < 0.5 && vJoinB.z < 0.5) return;\n"
+    "    int id = gl_VertexID;\n"
+    "    bool second = id == 1 || id == 2 || id == 4;\n"
+    "    float side = (id == 2 || id == 4 || id == 5) ? 1.0 : -1.0;\n"
+    "    float x = second ? len + hw.y + 1.0 : -(hw.x + 1.0);\n"
+    "    vec2 at = sa + dir * x + vec2(-dir.y, dir.x) * (side * (max(hw.x, hw.y) + 1.0));\n"
+    "    vEnds = vec4(sa, sb);\n"
+    "    vHalf = vec4(hw, ca.w, cb.w);\n"
+    "    vTintA = vec4(mix(aTintA.rgb, aTintB.rgb, cut.x), mix(aTintA.a, aTintB.a, cut.x));\n"
+    "    vTintB = vec4(mix(aTintA.rgb, aTintB.rgb, cut.y), mix(aTintA.a, aTintB.a, cut.y));\n"
+    "    float depthA = dot(uDepthRow, vec4(aA.xyz, 1.0));\n"
+    "    float depthB = dot(uDepthRow, vec4(aB.xyz, 1.0));\n"
+    "    vDepths = vec2(mix(depthA, depthB, cut.x), mix(depthA, depthB, cut.y));\n"
+    "    gl_Position = vec4(at / uPort.zw * 2.0 - 1.0, second ? cb.z / cb.w : ca.z / ca.w, 1.0);\n"
+    "}\n";
+
+// A pixel takes the share of the colour that the band covers of it, across
+// the band. Of two neighbours that both cover a pixel, the one on whose side
+// of the join it lies draws it. uDash: the length of a dash, of dash and gap,
+// the shift, 1 for lengths along the line itself. uHow: the most a channel
+// shows, 1 for additive, 1 for ends cut straight.
+const char* kLineFragment =
+    "flat in vec4 vEnds;\n"
+    "flat in vec4 vHalf;\n"
+    "flat in vec3 vJoinA;\n"
+    "flat in vec3 vJoinB;\n"
+    "flat in vec4 vPrev;\n"
+    "flat in vec4 vNext;\n"
+    "flat in vec4 vTintA;\n"
+    "flat in vec4 vTintB;\n"
+    "flat in vec2 vDepths;\n"
+    "uniform vec4 uPort;\n"
+    "uniform vec4 uDash;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    // The share of the pixel at p that the band from a to b covers, with the
+    // half widths ha and hb; t: where along a b the pixel lies.
+    "float cover(vec2 p, vec2 a, vec2 b, float ha, float hb, out float t) {\n"
+    "    vec2 d = b - a;\n"
+    "    float l2 = dot(d, d);\n"
+    "    t = l2 > 1e-10 ? clamp(dot(p - a, d) / l2, 0.0, 1.0) : 0.0;\n"
+    "    float away = length(p - (a + d * t));\n"
+    "    float h = mix(ha, hb, t);\n"
+    "    return max(0.0, min(away + 0.5, h) - max(away - 0.5, -h));\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 p = gl_FragCoord.xy - uPort.xy;\n"
+    "    float t, other;\n"
+    "    float c = cover(p, vEnds.xy, vEnds.zw, vHalf.x, vHalf.y, t);\n"
+    // Where the pixel lies along the segment itself, not along its picture.
+    "    float nearer = (1.0 - t) / vHalf.z;\n"
+    "    float farther = t / vHalf.w;\n"
+    "    float tp = farther / max(nearer + farther, 1e-30);\n"
+    "    float run = mix(vTintA.a, vTintB.a, uDash.w > 0.5 ? tp : t);\n"
+    "    float per = uDash.w > 0.5 ? max(length(vec2(dFdx(run), dFdy(run))), 1e-6) : 1.0;\n"
+    "    if (c <= 0.0) discard;\n"
+    "    vec2 d = vEnds.zw - vEnds.xy;\n"
+    "    float len = length(d);\n"
+    "    vec2 dir = len > 1e-5 ? d / len : vec2(1.0, 0.0);\n"
+    "    float x = dot(p - vEnds.xy, dir);\n"
+    "    if (vJoinA.z > 0.5) {\n"
+    "        if (dot(p - vEnds.xy, vJoinA.xy) < 0.0 && cover(p, vPrev.xy, vEnds.xy, vPrev.z, vPrev.w, other) > 0.0) discard;\n"
+    "    } else if (uHow.z > 0.5) {\n"
+    "        c *= clamp(x + 0.5, 0.0, 1.0);\n"
+    "    }\n"
+    "    if (vJoinB.z > 0.5) {\n"
+    "        if (dot(p - vEnds.zw, vJoinB.xy) >= 0.0 && cover(p, vEnds.zw, vNext.xy, vNext.z, vNext.w, other) > 0.0) discard;\n"
+    "    } else if (uHow.z > 0.5) {\n"
+    "        c *= clamp(len - x + 0.5, 0.0, 1.0);\n"
+    "    }\n"
+    "    if (uDash.x > 0.0) {\n"
+    "        float m = mod(run + uDash.z, uDash.y) - 0.5 * uDash.x;\n"
+    "        if (m > 0.5 * uDash.y) m -= uDash.y;\n"
+    "        c *= clamp((0.5 * uDash.x - abs(m)) / per + 0.5, 0.0, 1.0);\n"
+    "    }\n"
+    "    if (c <= 0.0) discard;\n"
+    "    vec3 shown = min(mix(vTintA.rgb, vTintB.rgb, t) * uColor.rgb, vec3(uHow.x));\n"
+    "    float fog = fogShare(mix(vDepths.x, vDepths.y, tp));\n"
+    "    if (uHow.y > 0.5) fragColor = vec4(shown * (1.0 - fog), c * uColor.a);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), c * uColor.a);\n"
+    "}\n";
+
+// One dot for each instance: a square on the screen around the vertex.
+const char* kPointVertex =
+    "layout(location = 0) in vec4 aAt;\n"
+    "layout(location = 1) in vec3 aTint;\n"
+    SCENE_MARKS_GLSL
+    "flat out vec4 vDot;\n"
+    "flat out vec4 vTint;\n"
+    "void main() {\n"
+    "    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "    vDot = vec4(0.0);\n"
+    "    vTint = vec4(0.0);\n"
+    "    vec4 c = uMvp * vec4(aAt.xyz, 1.0);\n"
+    "    if (c.z + c.w < 0.0 || !(c.w > 0.0)) return;\n"
+    "    float r = halfOf(aAt.w, c.w);\n"
+    "    if (!(r > 0.0)) return;\n"
+    // A dot below a pixel keeps the pixel and takes the share of it that it covers.
+    "    float shown = max(r, 0.5);\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : -1.0, (id == 2 || id == 4 || id == 5) ? 1.0 : -1.0);\n"
+    "    vec2 s = screenOf(c);\n"
+    // The smoothed edge adds to the area of a dot, which counts while the dot is small.
+    "    vDot = vec4(s, shown, r < 0.5 ? 3.0 * r * r : min(1.0, 0.5 + 0.5 * r));\n"
+    "    vTint = vec4(aTint, dot(uDepthRow, vec4(aAt.xyz, 1.0)));\n"
+    "    gl_Position = vec4((s + corner * (shown + 1.0)) / uPort.zw * 2.0 - 1.0, c.z / c.w, 1.0);\n"
+    "}\n";
+
+// uHow: the most a channel shows, 1 for additive, 1 for a square, the part
+// of the radius the dot fades over.
+const char* kPointFragment =
+    "flat in vec4 vDot;\n"
+    "flat in vec4 vTint;\n"
+    "uniform vec4 uPort;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 q = abs(gl_FragCoord.xy - uPort.xy - vDot.xy);\n"
+    "    float away = uHow.z > 0.5 ? max(q.x, q.y) : length(q);\n"
+    "    float c = clamp((vDot.z + 0.5 - away) / (uHow.w * vDot.z + 1.0), 0.0, 1.0) * vDot.w;\n"
+    "    if (c <= 0.0) discard;\n"
+    "    vec3 shown = min(vTint.rgb * uColor.rgb, vec3(uHow.x));\n"
+    "    float fog = fogShare(vTint.a);\n"
+    "    if (uHow.y > 0.5) fragColor = vec4(shown * (1.0 - fog), c * uColor.a);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), c * uColor.a);\n"
+    "}\n";
+
+const size_t kLineFloats = 9, kPointFloats = 7;
+
+void marks_program(MarksProgram& p, const char* vertex, const char* fragment, const char* fn) {
+    if (p.id) return;
+    p.id = link_program(vertex, fragment, fn);
+    p.u_mvp = gl.GetUniformLocation(p.id, "uMvp");
+    p.u_port = gl.GetUniformLocation(p.id, "uPort");
+    p.u_size = gl.GetUniformLocation(p.id, "uSize");
+    p.u_depth_row = gl.GetUniformLocation(p.id, "uDepthRow");
+    p.u_dash = gl.GetUniformLocation(p.id, "uDash");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+}
+
+// The length on the screen of the part of a segment before the near plane.
+double screen_length(const double mvp[16], const double* a, const double* b, double width, double height) {
+    double ca[4], cb[4];
+    for (int row = 0; row < 4; row++) {
+        ca[row] = mvp[row] * a[0] + mvp[4 + row] * a[1] + mvp[8 + row] * a[2] + mvp[12 + row];
+        cb[row] = mvp[row] * b[0] + mvp[4 + row] * b[1] + mvp[8 + row] * b[2] + mvp[12 + row];
+    }
+    const double da = ca[2] + ca[3], db = cb[2] + cb[3];
+    if (da < 0 && db < 0) return 0;
+    const double ta = da < 0 ? da / (da - db) : 0, tb = db < 0 ? da / (da - db) : 1;
+    double ends[2][2];
+    const double cuts[2] = {ta, tb};
+    for (int e = 0; e < 2; e++) {
+        const double w = ca[3] + (cb[3] - ca[3]) * cuts[e];
+        if (!(w > 0)) return 0;
+        ends[e][0] = (ca[0] + (cb[0] - ca[0]) * cuts[e]) / w * 0.5 * width;
+        ends[e][1] = (ca[1] + (cb[1] - ca[1]) * cuts[e]) / w * 0.5 * height;
+    }
+    const double length = std::hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]);
+    return std::isfinite(length) ? length : 0;
+}
+
+// The vertices of a "lines" node as the records its segments are drawn from:
+// each stroke with one record before and one after it, a closed stroke with
+// its last vertex before and its first two after it. With `mvp` the lengths
+// along a stroke are those on a screen of width x height, else those in the
+// space of the node. Answers the number of segments.
+int64_t line_records(const Object& o, const double* mvp, double width, double height, std::vector<float>& out) {
+    const size_t vertices = o.positions.size() / 3;
+    out.clear();
+    int64_t segments = 0;
+    double run = 0;
+    const double* last = nullptr;
+    auto put = [&](size_t vertex, int flags, bool measured) {
+        const double* at = &o.positions[vertex * 3];
+        if (measured && last) {
+            run += mvp ? screen_length(mvp, last, at, width, height)
+                       : std::sqrt((at[0] - last[0]) * (at[0] - last[0]) + (at[1] - last[1]) * (at[1] - last[1]) +
+                                   (at[2] - last[2]) * (at[2] - last[2]));
+        }
+        if (measured) last = at;
+        const bool tinted = o.colors.size() == vertices * 3;
+        const float record[kLineFloats] = {
+            (float)at[0], (float)at[1], (float)at[2],
+            (float)(o.factors.size() == vertices ? o.factors[vertex] : 1.0),
+            tinted ? (float)(o.colors[vertex * 3] / 255.0) : 1.0f,
+            tinted ? (float)(o.colors[vertex * 3 + 1] / 255.0) : 1.0f,
+            tinted ? (float)(o.colors[vertex * 3 + 2] / 255.0) : 1.0f,
+            (float)run, (float)flags};
+        out.insert(out.end(), record, record + kLineFloats);
+        if (flags & 1) segments++;
+    };
+    auto fresh = [&]() { run = 0; last = nullptr; };
+    if (o.line_mode == 2) {
+        out.reserve((vertices + 2) * kLineFloats);
+        if (vertices >= 2) put(0, 0, false);
+        for (size_t i = 0; i + 1 < vertices; i += 2) {
+            fresh();
+            put(i, 1, true);
+            put(i + 1, 0, true);
+        }
+        if (vertices >= 2) put(vertices - 1, 0, false);
+        return segments;
+    }
+    double listed = 0;
+    for (double n : o.strips) listed += n;
+    const bool cut = !o.strips.empty() && listed == (double)vertices;
+    const size_t strokes = cut ? o.strips.size() : (vertices > 0 ? 1 : 0);
+    out.reserve((vertices + strokes * 3) * kLineFloats);
+    size_t first = 0;
+    for (size_t s = 0; s < strokes; s++) {
+        const size_t count = cut ? (size_t)o.strips[s] : vertices;
+        const bool closed = o.line_mode == 1 && count >= 3;
+        fresh();
+        if (count == 1) {
+            put(first, 0, false);
+            put(first, 1, true);
+            put(first, 0, true);
+            put(first, 0, false);
+        } else if (closed) {
+            put(first + count - 1, 0, false);
+            for (size_t i = 0; i < count; i++) put(first + i, 7, true);
+            put(first, 0, true);
+            put(first + 1, 0, false);
+        } else {
+            put(first, 0, false);
+            for (size_t i = 0; i < count; i++) {
+                int flags = 0;
+                if (i + 1 < count) flags = 1 | (i > 0 ? 2 : 0) | (i + 2 < count ? 4 : 0);
+                put(first + i, flags, true);
+            }
+            put(first + count - 1, 0, false);
+        }
+        first += count;
+    }
+    return segments;
+}
+
+// The buffer and the vertex array of a "lines" or "points" node, made on first use.
+GpuMarks& gpu_marks(int64_t handle, bool lines) {
+    GpuMarks& g = g_context.marks[handle];
+    if (g.vao && g.lines != lines) {
+        gl.DeleteVertexArrays(1, &g.vao);
+        gl.DeleteBuffers(1, &g.buffer);
+        g = GpuMarks();
+    }
+    if (!g.vao) {
+        g.lines = lines;
+        gl.GenVertexArrays(1, &g.vao);
+        gl.GenBuffers(1, &g.buffer);
+        gl.BindVertexArray(g.vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+        const size_t one = sizeof(float);
+        auto view = [&](GLuint at, GLint parts, size_t stride, size_t offset) {
+            gl.EnableVertexAttribArray(at);
+            gl.VertexAttribPointer(at, parts, GL_FLOAT, GL_FALSE, (GLsizei)(stride * one), (const void*)(offset * one));
+            gl.VertexAttribDivisor(at, 1);
+        };
+        if (lines) {
+            for (GLuint at = 0; at < 4; at++) view(at, 4, kLineFloats, at * kLineFloats);
+            view(4, 4, kLineFloats, kLineFloats + 4);
+            view(5, 4, kLineFloats, 2 * kLineFloats + 4);
+            view(6, 1, kLineFloats, kLineFloats + 8);
+        } else {
+            view(0, 4, kPointFloats, 0);
+            view(1, 3, kPointFloats, 4);
+        }
+    }
+    return g;
+}
+
+// true when a sphere around the vertices of a "lines" or "points" node,
+// widened by its width or size, lies wholly outside one of the planes.
+bool marks_outside(const Object& o, const double world[16], const double view[16], const double projection[16],
+                   const double planes[6][4], double port_height) {
+    if (g_preload || !o.frustumculled) return false;
+    double lo[3], hi[3], factor = 1;
+    if (!marks_bounds(o, lo, hi, factor)) return false;
+    double middle[3], across = 0, centre[3], largest = 0;
+    for (int axis = 0; axis < 3; axis++) {
+        middle[axis] = (lo[axis] + hi[axis]) * 0.5;
+        across += (hi[axis] - lo[axis]) * (hi[axis] - lo[axis]);
+    }
+    for (int row = 0; row < 3; row++)
+        centre[row] = world[row] * middle[0] + world[4 + row] * middle[1] + world[8 + row] * middle[2] + world[12 + row];
+    for (int col = 0; col < 3; col++) {
+        const double* axis = &world[col * 4];
+        largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
+    }
+    double radius = std::sqrt(across) * 0.5 * largest;
+    const double half = 0.5 * (o.kind == Kind::Lines ? o.width : o.size) * factor;
+    if (o.world_units) {
+        radius += half * 1.5;
+    } else {
+        // What the half width in pixels, and one more for the smoothed edge, spans in the world at the far side of the sphere.
+        const double depth = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
+        const double reach = projection[15] == 0 ? std::max(0.0, depth + radius) : 1.0;
+        radius += (half * 1.5 + 2.0) * 2.0 / (std::max(port_height, 1.0) * std::fabs(projection[5])) * reach;
+    }
+    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
+        return false;
+    for (int side = 0; side < 6; side++) {
+        const double* p = planes[side];
+        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    }
+    return false;
+}
+
+// Draws a "lines" or a "points" node in one call and leaves the depth test on.
+void draw_marks(int64_t handle, const Object& o, const double world[16], const double view[16],
+                const double projection[16], const GLint port[4]) {
+    const bool lines = o.kind == Kind::Lines;
+    const size_t vertices = o.positions.size() / 3;
+    const double size = lines ? o.width : o.size;
+    if (vertices == 0 || (!(size > 0) && !g_preload)) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) {
+            warn(label_of(handle) + ": the transform is not finite, not drawn");
+            return;
+        }
+    double model_view[16], mvp[16];
+    mat4_multiply(model_view, view, world);
+    mat4_multiply(mvp, projection, model_view);
+
+    GpuMarks& g = gpu_marks(handle, lines);
+    gl.BindVertexArray(g.vao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+    // Dashes in pixels are measured on the screen, so they hold for one view.
+    const bool on_screen = lines && o.dash > 0 && !o.world_dash;
+    std::vector<double> seen;
+    if (on_screen) {
+        seen.assign(mvp, mvp + 16);
+        seen.push_back(port[2]);
+        seen.push_back(port[3]);
+    }
+    if (g.revision != o.revision || g.seen != seen || !g.made) {
+        std::vector<float> records;
+        if (lines) {
+            g.drawn = line_records(o, on_screen ? mvp : nullptr, port[2], port[3], records);
+            g.count = records.size() / kLineFloats >= 4 ? (GLsizei)(records.size() / kLineFloats - 3) : 0;
+        } else {
+            const bool tinted = o.colors.size() == vertices * 3, sized = o.factors.size() == vertices;
+            records.resize(vertices * kPointFloats);
+            for (size_t i = 0; i < vertices; i++) {
+                float* r = &records[i * kPointFloats];
+                for (int axis = 0; axis < 3; axis++) {
+                    r[axis] = (float)o.positions[i * 3 + axis];
+                    r[4 + axis] = tinted ? (float)(o.colors[i * 3 + axis] / 255.0) : 1.0f;
+                }
+                r[3] = sized ? (float)o.factors[i] : 1.0f;
+            }
+            g.drawn = (int64_t)vertices;
+            g.count = (GLsizei)vertices;
+        }
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(records.size() * sizeof(float)), records.data(), GL_DYNAMIC_DRAW);
+        g.revision = o.revision;
+        g.seen = seen;
+        g.made = true;
+    }
+    if (g.count == 0 || g.drawn == 0) return;
+
+    MarksProgram& p = lines ? g_context.line_program : g_context.point_program;
+    marks_program(p, lines ? kLineVertex : kPointVertex, lines ? kLineFragment : kPointFragment, g_drawing_fn);
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    GLfloat mvp_f[16];
+    for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
+    gl.UniformMatrix4fv(p.u_mvp, 1, GL_FALSE, mvp_f);
+    gl.Uniform4f(p.u_port, (GLfloat)port[0], (GLfloat)port[1], (GLfloat)port[2], (GLfloat)port[3]);
+    gl.Uniform4f(p.u_size, (GLfloat)size, o.world_units ? 1.0f : 0.0f, (GLfloat)(0.5 * port[3] * std::fabs(projection[5])),
+                 lines && o.butt ? 1.0f : 0.0f);
+    gl.Uniform4f(p.u_depth_row, (GLfloat)-model_view[2], (GLfloat)-model_view[6], (GLfloat)-model_view[10], (GLfloat)-model_view[14]);
+    if (lines) {
+        const double period = o.dash + (o.gap > 0 ? o.gap : o.dash);
+        gl.Uniform4f(p.u_dash, (GLfloat)o.dash, (GLfloat)period, (GLfloat)(period > 0 ? std::fmod(o.dashoffset, period) : 0.0),
+                     o.world_dash ? 1.0f : 0.0f);
+    }
+    const bool tinted = o.colors.size() == vertices * 3;
+    const double bright = o.intensity / 255.0;
+    gl.Uniform4f(p.u_color, (GLfloat)((tinted ? 255.0 : o.color[0]) * bright), (GLfloat)((tinted ? 255.0 : o.color[1]) * bright),
+                 (GLfloat)((tinted ? 255.0 : o.color[2]) * bright), (GLfloat)o.opacity);
+    gl.Uniform4f(p.u_how, g_most, o.additive ? 1.0f : 0.0f, lines ? (o.butt ? 1.0f : 0.0f) : (o.square ? 1.0f : 0.0f),
+                 (GLfloat)o.soft);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    if (o.additive) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    if (!o.depthtest) glDisable(GL_DEPTH_TEST);
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, g.count);
+    if (!o.depthtest) glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    g_stats.draw_calls++;
+    g_stats.triangles += g.drawn * 2;
+}
+
 // Draws the visible meshes of `root` and below into the viewport that is set:
 // first the ones that cover what is behind them, the nearest first, then the
 // see-through ones, the farthest first.
@@ -3704,6 +4245,8 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
 
         double planes[6][4];
         view_planes(view, projection, planes);
+        GLint port[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, port);
         std::vector<Item> solid, glassy, emitters;
         std::vector<Visit> pending;
         {
@@ -3742,6 +4285,17 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
                 item.see_through = true;
                 glassy.push_back(item);
+            } else if ((node->kind == Kind::Lines || node->kind == Kind::Points) && mode == View::Materials) {
+                if (marks_outside(*node, at.world, view, projection, planes, port[3])) {
+                    g_stats.culled++;
+                } else {
+                    Item item;
+                    item.handle = at.handle;
+                    std::memcpy(item.world, at.world, sizeof(item.world));
+                    item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
+                    item.see_through = true;
+                    glassy.push_back(item);
+                }
             }
             for (size_t i = node->children.size(); i-- > 0;) {
                 const Object* child = find(node->children[i]);
@@ -3764,13 +4318,9 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         // The lines around the meshes that cover: after them, so most of a line
         // is hidden without being shaded, and before the see-through ones.
         if (mode == View::Materials) {
-            GLint port[4] = {0, 0, 0, 0};
-            bool measured = false;
             for (const Item& item : solid) {
                 const Object* mesh = find(item.handle);
                 if (!mesh || !(mesh->outline > 0)) continue;
-                if (!measured) glGetIntegerv(GL_VIEWPORT, port);
-                measured = true;
                 draw_outline(item.handle, *mesh, item.world, view, projection, port[2], port[3]);
             }
         }
@@ -3783,6 +4333,10 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 if (mesh && mesh->kind == Kind::Label) {
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                     draw_label(item.handle, *mesh, item.world, view, projection);
+                    continue;
+                }
+                if (mesh && (mesh->kind == Kind::Lines || mesh->kind == Kind::Points)) {
+                    draw_marks(item.handle, *mesh, item.world, view, projection, port);
                     continue;
                 }
                 const Object* material = mesh ? find(mesh->material) : nullptr;
