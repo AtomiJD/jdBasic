@@ -1,0 +1,107 @@
+' SHL(a, n) and SHR(a, n) answer what a SHL n / a SHR n answer, on all 64 bits
+' of an INTEGER a, also for whole numbers beyond 2^53, for a literal, a
+' variable, an expression, a FUNC parameter and the byte-packing loop.
+'
+'   jdbasic tests/regression/test_squad_shl_shr_function_keeps_64_bits.jdb
+'   jdbasic -c tests/regression/test_squad_shl_shr_function_keeps_64_bits.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB CheckInt(got AS INTEGER, want AS INTEGER, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got "; STR$(got); ", want "; STR$(want); ")"
+    ENDIF
+ENDSUB
+
+FUNC ShlOf(v AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN SHL(v, n)
+ENDFUNC
+
+FUNC ShrOf(v AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN SHR(v, n)
+ENDFUNC
+
+FUNC ShlTwo(v AS INTEGER) AS INTEGER
+    RETURN SHL(v, 2)
+ENDFUNC
+
+FUNC Pack(b0 AS INTEGER, b1 AS INTEGER, b2 AS INTEGER, b3 AS INTEGER, b4 AS INTEGER, b5 AS INTEGER, b6 AS INTEGER, b7 AS INTEGER) AS INTEGER
+    DIM x AS INTEGER = 0
+    x = SHL(x, 8) BOR b0
+    x = SHL(x, 8) BOR b1
+    x = SHL(x, 8) BOR b2
+    x = SHL(x, 8) BOR b3
+    x = SHL(x, 8) BOR b4
+    x = SHL(x, 8) BOR b5
+    x = SHL(x, 8) BOR b6
+    x = SHL(x, 8) BOR b7
+    RETURN x
+ENDFUNC
+
+DIM big AS INTEGER = 9007199254740993
+DIM negBig AS INTEGER = -9007199254740993
+DIM huge AS INTEGER = 1152921504606846977
+DIM two AS INTEGER = 2
+DIM one AS INTEGER = 1
+DIM zero AS INTEGER = 0
+DIM shifted AS INTEGER = 36028797018963972
+DIM r AS INTEGER
+
+' SHL
+CheckInt(SHL(9007199254740993, 2), 36028797018963972, "SHL(9007199254740993, 2) is 36028797018963972 (literal)")
+CheckInt(SHL(big, 2), 36028797018963972, "SHL(big, 2) is 36028797018963972 (variable, literal count)")
+CheckInt(SHL(big, two), 36028797018963972, "SHL(big, two) is 36028797018963972 (variable count)")
+CheckInt(SHL(9007199254740992 + 1, 2), 36028797018963972, "SHL(2^53 + 1, 2) is 36028797018963972 (expression)")
+CheckInt(SHL(big, 1 + 1), 36028797018963972, "SHL(big, 1 + 1) is 36028797018963972 (expression count)")
+CheckInt(ShlOf(big, 2), 36028797018963972, "SHL on a FUNC parameter AS INTEGER")
+CheckInt(ShlTwo(big), 36028797018963972, "SHL(v, 2) inside a FUNC")
+CheckInt(ShlOf(ShlOf(big, 1), 1), 36028797018963972, "SHL of the answer of a FUNC call")
+r = SHL(big, 2)
+CheckInt(r, 36028797018963972, "SHL assigned to an INTEGER variable")
+CheckInt(big SHL 2, 36028797018963972, "infix big SHL 2 is 36028797018963972")
+CheckInt(SHL(big, 2), big SHL 2, "SHL(big, 2) equals big SHL 2")
+CheckInt(SHL(huge, 2), 4611686018427387908, "SHL(2^60 + 1, 2) is 4611686018427387908")
+CheckInt(SHL(big, 8), 2305843009213694208, "SHL(big, 8) is 2305843009213694208")
+
+' count zero changes nothing
+CheckInt(SHL(big, 0), 9007199254740993, "SHL(big, 0) is big (literal count)")
+CheckInt(SHL(big, zero), 9007199254740993, "SHL(big, zero) is big (variable count)")
+CheckInt(SHL(9007199254740993, 0), 9007199254740993, "SHL(9007199254740993, 0) is 9007199254740993")
+CheckInt(SHL(huge, 0), 1152921504606846977, "SHL(2^60 + 1, 0) is 2^60 + 1")
+CheckInt(ShlOf(big, 0), 9007199254740993, "SHL(v, 0) on a FUNC parameter keeps v")
+CheckInt(SHR(big, 0), 9007199254740993, "SHR(big, 0) is big")
+CheckInt(SHR(9007199254740993, 0), 9007199254740993, "SHR(9007199254740993, 0) is 9007199254740993")
+CheckInt(SHR(negBig, 0), -9007199254740993, "SHR(-big, 0) is -big")
+
+' SHR
+CheckInt(SHR(36028797018963972, 2), 9007199254740993, "SHR(36028797018963972, 2) is 9007199254740993 (literal)")
+CheckInt(SHR(shifted, 2), 9007199254740993, "SHR(shifted, 2) is 9007199254740993 (variable)")
+CheckInt(SHR(shifted, two), 9007199254740993, "SHR(shifted, two) is 9007199254740993 (variable count)")
+CheckInt(SHR(36028797018963970 + 2, 2), 9007199254740993, "SHR of an expression")
+CheckInt(ShrOf(shifted, 2), 9007199254740993, "SHR on a FUNC parameter AS INTEGER")
+CheckInt(ShrOf(ShlOf(big, 2), 2), 9007199254740993, "SHR(SHL(big, 2), 2) gives big back")
+CheckInt(SHR(9007199254740993, 1), 4503599627370496, "SHR(9007199254740993, 1) is 4503599627370496 (floor)")
+CheckInt(SHR(big, one), 4503599627370496, "SHR(big, one) is 4503599627370496")
+CheckInt(SHR(negBig, 1), -4503599627370497, "SHR(-9007199254740993, 1) is -4503599627370497 (arithmetic, floor)")
+CheckInt(SHR(huge, 1), 576460752303423488, "SHR(2^60 + 1, 1) is 576460752303423488")
+CheckInt(shifted SHR 2, 9007199254740993, "infix shifted SHR 2 is 9007199254740993")
+
+' byte packing
+CheckInt(SHL(big, 8) BOR 5, 2305843009213694213, "SHL(big, 8) BOR 5 is 2305843009213694213")
+CheckInt(Pack(1, 2, 3, 4, 5, 6, 7, 8), 72623859790382856, "packing bytes 1..8 gives 72623859790382856")
+CheckInt(Pack(0, 32, 0, 0, 0, 0, 0, 1), 9007199254740993, "packing bytes gives 2^53 + 1")
+CheckInt(Pack(0, 32, 0, 0, 0, 0, 0, 1) BAND 1, 1, "the low bit of the packed 2^53 + 1 is kept")
+
+' small values
+CheckInt(SHL(3, 2), 12, "SHL(3, 2) is 12")
+CheckInt(SHR(12, 2), 3, "SHR(12, 2) is 3")
+CheckInt(SHR(-8, 1), -4, "SHR(-8, 1) is -4")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -20689,16 +20689,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (member_chain(name, mparts)) return member_call(mparts, expr);
     }
 
-    // POW(base, exp) is generated as base ^ exp: the operands are lent to a
+    // POW(base, exp) is generated as base ^ exp, SHL/SHR(x, n) as x SHL n: the operands are lent to a
     // BINARY node for the call and handed back afterwards.
     if (expr.args.size() == 2 && expr.args[0] && expr.args[1] && !user_functions.count(name)) {
         std::string up = name;
         for (auto& c : up) c = (char)toupper((unsigned char)c);
-        if (up == "POW") {
+        if (up == "POW" || up == "SHL" || up == "SHR") {
             auto& call_args = const_cast<std::vector<ExprPtr>&>(expr.args);
             Expr bin;
             bin.kind = ExprKind::BINARY;
-            bin.op = TokenType::CARET;
+            bin.op = up == "POW" ? TokenType::CARET : up == "SHL" ? TokenType::SHL : TokenType::SHR;
             bin.line = expr.line;
             bin.left = std::move(call_args[0]);
             bin.right = std::move(call_args[1]);
