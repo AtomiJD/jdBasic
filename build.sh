@@ -468,7 +468,7 @@ if [ "$WANT_NATIVEC" = "1" ]; then
             src/audio_fx.cpp src/midi.cpp src/audio_io.cpp src/pybridge.cpp \
             src/gui.cpp src/ai.cpp src/llm.cpp src/channels.cpp src/file_streams.cpp \
             src/numerics.cpp src/screencap.cpp src/image_meta.cpp src/pcode.cpp \
-            $HTTP_SRC $NET_SRC $GFX_SRC $IMGUI_SRC $TUI_SRC $SQL_SRC"
+            $HTTP_SRC $NET_SRC $GFX_SRC $OPENGL_SRC $IMGUI_SRC $TUI_SRC $SQL_SRC"
     RT_FLAGS_HASH=$(echo "$CXX $CXXFLAGS -fPIC -DJDRT_EXPORTS" | sha1sum | cut -c1-12)
     RT_STAMP="build/obj_pic/.flags-$RT_FLAGS_HASH"
     if [ ! -f "$RT_STAMP" ]; then

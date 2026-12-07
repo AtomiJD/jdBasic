@@ -1,0 +1,387 @@
+' Coloured shadows in SCENE: a see-through caster ("transparent" TRUE or a
+' "blending" other than "normal") colours the light behind it by
+' 1 - opacity + opacity * colour instead of keeping it back, under a spot, a
+' directional light with and without cascades and a point light; panes
+' multiply, a white pane leaves the light as it is, a place between the light
+' and a pane keeps the full light, an opaque caster still gives a full shadow,
+' a see-through mesh that does not cast draws as before, "shadow_calls"
+' counts the see-through caster, and a toon receiver is coloured too.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM stPath$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/tinted_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' The stage: a white ground of 12 x 12 at y 0 that receives, an ambient light
+' of 0.2 and a casting light of 0.6 without decay straight above the origin.
+' GroundEye looks down from y 0.1 at the ground only and sees x and z from -4
+' to 4 in a picture of 80 x 80: column 10 * (x + 4), row 10 * (z + 4).
+DIM sgWorld AS INTEGER = 0
+DIM sgLight AS INTEGER = 0
+
+SUB Stage(lightKind$, groundKind$)
+    sgWorld = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    DIM ground AS INTEGER = AddNode(sgWorld, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 12, "height": 12}), "material": SCENE.CREATE(groundKind$), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(sgWorld, "ambient", {"intensity": 0.2})
+    DIM props AS MAP = {"intensity": 0.6, "castshadow": TRUE, "shadowsoft": 0}
+    IF lightKind$ = "directional" ORELSE lightKind$ = "cascades" THEN
+        props{"position"} = [0, 10, 0]
+        props{"shadowbox"} = 5
+        IF lightKind$ = "cascades" THEN props{"cascades"} = 3
+        lightKind$ = "directional"
+    ELSE
+        props{"position"} = [0, 8, 0]
+        props{"decay"} = 0
+        props{"shadowfar"} = 20
+        IF lightKind$ = "spot" THEN props{"angle"} = 50
+    ENDIF
+    sgLight = AddNode(sgWorld, lightKind$, props)
+ENDSUB
+
+FUNC Pane(paint AS INTEGER, x AS DOUBLE, y AS DOUBLE, casts AS BOOLEAN) AS INTEGER
+    RETURN AddNode(sgWorld, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": paint, "position": [x, y, 0], "rotation": [-90, 0, 0], "castshadow": casts})
+ENDFUNC
+
+FUNC Glass(r AS INTEGER, g AS INTEGER, b AS INTEGER, opacity AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("lambert", {"color": [r, g, b], "opacity": opacity, "transparent": TRUE, "side": "both"})
+ENDFUNC
+
+FUNC GroundEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"left": -4, "right": 4, "bottom": -4, "top": 4, "near": 0.01, "far": 1, "position": [0, 0.1, 0], "rotation": [-90, 0, 0]})
+ENDFUNC
+
+SUB Shot(viewer AS INTEGER)
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(sgWorld, viewer, stPath$, 80, 80)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' The ground under the middle of a pane at x -2, as [r, g, b].
+FUNC UnderPane() AS ARRAY
+    RETURN PixAt(17, 40)
+ENDFUNC
+
+' A channel that is the ambient 51 plus `share` of what the light adds to
+' `lit`, within 4.
+FUNC Near(got AS INTEGER, lit AS INTEGER, share AS DOUBLE) AS BOOLEAN
+    DIM want AS DOUBLE = 51 + share * (lit - 51)
+    IF ABS(got - want) > 4 THEN PRINT "  got: "; got; " want: "; want
+    RETURN ABS(got - want) <= 4
+ENDFUNC
+
+' The ground under the pane without any caster, red channel.
+FUNC LitLevel(lightKind$) AS INTEGER
+    Stage(lightKind$, "lambert")
+    Shot(GroundEye())
+    RETURN CINT(UnderPane()[0])
+ENDFUNC
+
+SUB ColourUnder(lightKind$)
+    DIM lit AS INTEGER = LitLevel(lightKind$)
+    Check(lit > 150, lightKind$ + ": the ground is lit without a caster")
+    Stage(lightKind$, "lambert")
+    DIM red AS INTEGER = Pane(Glass(255, 0, 0, 1), -2, 1, TRUE)
+    DIM block AS INTEGER = Pane(SCENE.CREATE("lambert"), 2, 1, TRUE)
+    Shot(GroundEye())
+    DIM px AS ARRAY = UnderPane()
+    Check(Near(CINT(px[0]), lit, 1), lightKind$ + ": red passes a red pane of opacity 1")
+    Check(Near(CINT(px[1]), lit, 0), lightKind$ + ": green is kept back by a red pane of opacity 1")
+    Check(Near(CINT(px[2]), lit, 0), lightKind$ + ": blue is kept back by a red pane of opacity 1")
+    DIM dark AS ARRAY = PixAt(62, 40)
+    Check(Near(CINT(dark[0]), lit, 0) ANDALSO Near(CINT(dark[1]), lit, 0), lightKind$ + ": an opaque caster still throws a full shadow")
+ENDSUB
+
+SUB RunPictures()
+    DIM kinds AS ARRAY = ["spot", "directional", "cascades", "point"]
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(kinds) - 1
+        TRY
+            ColourUnder(kinds[k])
+        CATCH
+            Broke("The red pane under " + kinds[k], ERRMSG$)
+        ENDTRY
+    NEXT k
+
+    DIM lit AS INTEGER = LitLevel("spot")
+    DIM px AS ARRAY = []
+    DIM pane AS INTEGER = 0
+
+    ' half the opacity lets half of green and blue through
+    Stage("spot", "lambert")
+    pane = Pane(Glass(255, 0, 0, 0.5), -2, 1, TRUE)
+    Shot(GroundEye())
+    px = UnderPane()
+    Check(Near(CINT(px[0]), lit, 1) ANDALSO Near(CINT(px[1]), lit, 0.5) ANDALSO Near(CINT(px[2]), lit, 0.5), "opacity 0.5: 1 - opacity + opacity * colour")
+
+    ' a multiply foil of a basic material colours as well
+    Stage("spot", "lambert")
+    pane = Pane(SCENE.CREATE("basic", {"color": [0, 0, 255], "blending": "multiply", "side": "both"}), -2, 1, TRUE)
+    Shot(GroundEye())
+    px = UnderPane()
+    Check(Near(CINT(px[0]), lit, 0) ANDALSO Near(CINT(px[2]), lit, 1), "a multiply foil lets its own colour through")
+    Check(StatNum("shadow_calls") >= 1, "shadow_calls counts the see-through caster")
+
+    ' two panes multiply their colours
+    Stage("spot", "lambert")
+    pane = Pane(Glass(255, 0, 0, 0.5), -2, 1, TRUE)
+    DIM upper AS INTEGER = Pane(Glass(0, 0, 255, 0.5), -2, 1.5, TRUE)
+    Shot(GroundEye())
+    px = UnderPane()
+    Check(Near(CINT(px[0]), lit, 0.5) ANDALSO Near(CINT(px[1]), lit, 0.25) ANDALSO Near(CINT(px[2]), lit, 0.5), "two panes multiply their colours")
+
+    ' a white pane leaves the light as it is
+    Stage("spot", "lambert")
+    pane = Pane(Glass(255, 255, 255, 0.8), -2, 1, TRUE)
+    Shot(GroundEye())
+    px = UnderPane()
+    Check(Near(CINT(px[0]), lit, 1) ANDALSO Near(CINT(px[1]), lit, 1) ANDALSO Near(CINT(px[2]), lit, 1), "a white pane leaves the light as it is")
+
+    ' a see-through mesh that does not cast draws as before
+    Stage("spot", "lambert")
+    DIM blockA AS INTEGER = Pane(SCENE.CREATE("lambert"), 2, 1, TRUE)
+    Shot(GroundEye())
+    DIM without$ AS STRING = stPath$
+    DIM callsWithout AS DOUBLE = StatNum("shadow_calls")
+    pane = Pane(Glass(255, 0, 0, 1), -2, 1, FALSE)
+    Shot(GroundEye())
+    Check(SameBytes(without$, stPath$), "a see-through mesh that does not cast changes no byte")
+    SCENE.SET(pane, "castshadow", TRUE)
+    Shot(GroundEye())
+    Check(StatNum("shadow_calls") = callsWithout + 1, "shadow_calls counts the see-through caster once more")
+
+    ' a place between the light and the pane keeps the full light
+    Stage("spot", "lambert")
+    pane = Pane(Glass(255, 0, 0, 1), -2, 1, TRUE)
+    DIM plate AS INTEGER = AddNode(sgWorld, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 1, "height": 1}), "material": SCENE.CREATE("lambert"), "position": [-2, 2, 0], "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM highEye AS INTEGER = SCENE.CREATE("orthographic", {"left": -4, "right": 4, "bottom": -4, "top": 4, "near": 0.01, "far": 1.5, "position": [0, 3, 0], "rotation": [-90, 0, 0]})
+    Shot(highEye)
+    px = PixAt(20, 40)
+    Check(CINT(px[1]) > 150 ANDALSO ABS(CINT(px[0]) - CINT(px[1])) <= 2, "a place between the light and the pane keeps the full light")
+
+    ' a toon receiver takes the colour into its light
+    Stage("spot", "toon")
+    pane = Pane(Glass(255, 0, 0, 1), -2, 1, TRUE)
+    Shot(GroundEye())
+    px = UnderPane()
+    Check(CINT(px[0]) > CINT(px[1]) + 80, "a toon receiver is coloured")
+ENDSUB
+
+SUB RunAll()
+    TRY
+        RunPictures()
+    CATCH
+        Broke("The pictures", ERRMSG$)
+    ENDTRY
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "shadows need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

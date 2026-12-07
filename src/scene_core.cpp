@@ -219,7 +219,8 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Mesh:
-            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors"}))
+            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors",
+                           "instanceemissive", "sortfaces"}))
                 return Access::ReadWrite;
             if (p == "weights") return Access::ReadWrite;
             if (one_of(p, {"bones", "bindmatrices"})) return Access::ReadWrite;
@@ -608,7 +609,7 @@ void set_instances(Object& o, const std::string& p, const Prop& v, const char* f
             fail(fn, quoted(p) + ": the scale of instance " + std::to_string(i / 9) + " must be above 0");
         if (!places && (d < 0 || d > 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
     }
-    (places ? o.instances : o.instancecolors) = v.vector;
+    (places ? o.instances : p == "instancecolors" ? o.instancecolors : o.instanceemissive) = v.vector;
     o.instance_revision++;
     if (places) o.places_revision++;
 }
@@ -1621,7 +1622,8 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
     if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
     if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
-    if (p == "instances" || p == "instancecolors") { set_instances(o, p, v, fn); return; }
+    if (p == "instances" || p == "instancecolors" || p == "instanceemissive") { set_instances(o, p, v, fn); return; }
+    if (p == "sortfaces") { o.sortfaces = bool_in(v, p, fn); return; }
     if (p == "shadowsize") {
         const double n = number_in(v, p, fn);
         if (!(n >= 64 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 64 to 4096");
@@ -1767,6 +1769,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
     if (p == "instances")      return vector_out(o.instances.data(), o.instances.size());
     if (p == "instancecolors") return vector_out(o.instancecolors.data(), o.instancecolors.size());
+    if (p == "instanceemissive") return vector_out(o.instanceemissive.data(), o.instanceemissive.size());
+    if (p == "sortfaces") return bool_out(o.sortfaces);
     if (p == "shadowsize")    return number_out(o.shadowsize);
     if (p == "cascades")      return number_out(o.cascades);
     if (p == "blending" && o.kind != Kind::Emitter)
@@ -1969,11 +1973,9 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
 namespace {
 
 std::atomic<bool> g_clock_set{false};
-int g_clock_holds = 0;
-double g_clock_held = 0;
-bool g_clock_started = false;
+std::atomic<int> g_clock_holds{0};
+std::atomic<double> g_clock_held{0};
 std::atomic<double> g_clock_value{0};
-std::chrono::steady_clock::time_point g_clock_start;
 
 // A track of a playing clip and the node it reaches.
 struct Reach {
@@ -2565,13 +2567,12 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
 }
 
 double clock_now() {
-    if (g_clock_holds > 0) return g_clock_held;
+    // A hold stores its time before it counts, so a reader on another thread that sees the count sees the time.
+    if (g_clock_holds.load() > 0) return g_clock_held.load();
     if (g_clock_set) return g_clock_value;
-    if (!g_clock_started) {
-        g_clock_start = std::chrono::steady_clock::now();
-        g_clock_started = true;
-    }
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_clock_start).count();
+    // Set once, at the first call from any thread.
+    static const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 void clock_set(double seconds) {
@@ -2580,7 +2581,7 @@ void clock_set(double seconds) {
 }
 
 ClockHold::ClockHold() {
-    if (g_clock_holds == 0) g_clock_held = clock_now();
+    if (g_clock_holds.load() == 0) g_clock_held.store(clock_now());
     g_clock_holds++;
 }
 

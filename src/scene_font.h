@@ -25,6 +25,10 @@ struct Font;
 // A reference is good until the next call of font_of on the same thread.
 const Font& font_of(const std::string& path);
 
+// One name for the file of a font however its path was written; the same
+// for every path that names that file.
+const std::string& font_name(const Font& font);
+
 // The distance from one baseline to the next, in parts of the em.
 double font_line_height(const Font& font);
 

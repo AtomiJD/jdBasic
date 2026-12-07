@@ -404,6 +404,9 @@ std::vector<std::string> saved_properties(const Object& o) {
         out.erase(std::remove_if(out.begin(), out.end(),
                                  [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
                   out.end());
+    // The glow of each instance and the sorted faces are written only when a mesh has them.
+    if (o.kind == Kind::Mesh && !o.instanceemissive.empty()) out.push_back("instanceemissive");
+    if (o.kind == Kind::Mesh && o.sortfaces) out.push_back("sortfaces");
     if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
@@ -706,14 +709,7 @@ void check_picture(const std::string& name, const Json& v, const char* fn) {
     const bool second = path.size() > 1 && (path[1] == '/' || path[1] == '\\');
     if (first && second)
         fail(fn, "the picture \"" + path + "\" of \"" + name + "\" is a path into the network, which a file may not name");
-    bool device = path.compare(0, 4, "\\??\\") == 0 || path.compare(0, 4, "/??/") == 0;
-    for (size_t from = 0; !device && from <= path.size();) {
-        size_t to = path.find_first_of("/\\:", from);
-        if (to == std::string::npos) to = path.size();
-        device = is_device_name(path.substr(from, to - from));
-        from = to + 1;
-    }
-    if (device)
+    if (names_device(path))
         fail(fn, "the picture \"" + path + "\" of \"" + name + "\" names a device, which a file may not name");
 }
 
@@ -1013,6 +1009,17 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
 }
 
 }  // namespace
+
+bool names_device(const std::string& path) {
+    if (path.compare(0, 4, "\\??\\") == 0 || path.compare(0, 4, "/??/") == 0) return true;
+    for (size_t from = 0; from <= path.size();) {
+        size_t to = path.find_first_of("/\\:", from);
+        if (to == std::string::npos) to = path.size();
+        if (is_device_name(path.substr(from, to - from))) return true;
+        from = to + 1;
+    }
+    return false;
+}
 
 Prop animations_of(const Json& v, const std::vector<int64_t>& clips, const char* fn) {
     Prop animations = records_of(v, "animations", fn);
