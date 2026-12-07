@@ -756,23 +756,32 @@ FUNC VariantTyped$(code$)
         DIM up$ = UCASE$(LTRIM$(row$))
         IF STARTSWITH(up$, "ASYNC ") THEN up$ = LTRIM$(MID$(up$, 6))
         DIM is_func = STARTSWITH(up$, "FUNC ")
-        IF (is_func ORELSE STARTSWITH(up$, "SUB ")) ANDALSO INSTR(row$, "(") >= 0 ANDALSO INSTR(row$, ")") >= 0 THEN
-            DIM open_at = INSTR(row$, "(")
-            DIM close_at = open_at
+        DIM open_at = INSTR(row$, "(")
+        DIM close_at = -1
+        IF open_at >= 0 THEN
+            DIM depth = 0
             DIM c = 0
-            FOR c = LEN(row$) - 1 TO open_at STEP -1
-                IF MID$(row$, c, 1) = ")" THEN
-                    close_at = c
-                    EXITFOR
+            FOR c = open_at TO LEN(row$) - 1
+                DIM ch$ = MID$(row$, c, 1)
+                IF ch$ = "(" THEN depth = depth + 1
+                IF ch$ = ")" THEN
+                    depth = depth - 1
+                    IF depth = 0 THEN
+                        close_at = c
+                        EXITFOR
+                    ENDIF
                 ENDIF
             NEXT
+        ENDIF
+        IF (is_func ORELSE STARTSWITH(up$, "SUB ")) ANDALSO close_at > open_at THEN
             DIM head$ = LEFT$(row$, open_at + 1)
             DIM tail$ = MID$(row$, close_at)
-            row$ = head$ + VariantParams$(MID$(row$, open_at + 1, close_at - open_at - 1)) + tail$
+            DIM rest$ = MID$(tail$, 1)
             DIM names_str = ENDSWITH(RTRIM$(LEFT$(row$, open_at)), "$")
-            IF is_func ANDALSO NOT names_str ANDALSO INSTR(UCASE$(tail$ + " "), " AS ") < 0 THEN
-                row$ = RTRIM$(row$) + " AS VARIANT"
+            IF is_func ANDALSO NOT names_str ANDALSO NOT STARTSWITH(UCASE$(LTRIM$(rest$)), "AS ") THEN
+                rest$ = " AS VARIANT" + rest$
             ENDIF
+            row$ = head$ + VariantParams$(MID$(row$, open_at + 1, close_at - open_at - 1)) + ")" + rest$
         ENDIF
         rows[r] = row$
     NEXT
