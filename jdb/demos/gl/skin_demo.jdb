@@ -1,0 +1,165 @@
+' Skeleton demo - a ring of tentacles, each one mesh on a chain of four
+' bones, plays two clips that the scene clock drives: "sway" and "curl".
+' SPACE fades from one clip to the other, P stops and starts the clock,
+' LEFT and RIGHT step the stopped clock back and forth, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM n_bones AS INTEGER = 4
+DIM n_arms AS INTEGER = 9
+
+' A tube around the y axis from y = 0 to n_bones that gets thinner upwards.
+' A vertex between two bones follows both, by its height.
+FUNC ArmShape(n_rings AS INTEGER, n_around AS INTEGER) AS INTEGER
+    DIM pos AS ARRAY = []
+    DIM idx AS ARRAY = []
+    DIM joints AS ARRAY = []
+    DIM shares AS ARRAY = []
+    DIM r AS INTEGER
+    DIM a AS INTEGER
+    FOR r = 0 TO n_rings
+        DIM y AS DOUBLE = n_bones * r / n_rings
+        DIM wide AS DOUBLE = 0.34 - 0.26 * r / n_rings
+        DIM lower AS INTEGER = MIN([INT(y), n_bones - 1])
+        DIM upper AS INTEGER = MIN([lower + 1, n_bones - 1])
+        DIM part AS DOUBLE = CLAMP(y - lower, 0, 1)
+        IF upper = lower THEN part = 0
+        FOR a = 0 TO n_around - 1
+            DIM ang AS DOUBLE = 2 * MATH.PI * a / n_around
+            pos = APPEND(pos, [wide * COS(ang), y, wide * SIN(ang)])
+            joints = APPEND(joints, [lower, upper, 0, 0])
+            shares = APPEND(shares, [1 - part, part, 0, 0])
+        NEXT a
+    NEXT r
+    FOR r = 0 TO n_rings - 1
+        FOR a = 0 TO n_around - 1
+            DIM p0 AS INTEGER = r * n_around + a
+            DIM p1 AS INTEGER = r * n_around + (a + 1) MOD n_around
+            idx = APPEND(idx, [p0, p0 + n_around, p1, p1, p0 + n_around, p1 + n_around])
+        NEXT a
+    NEXT r
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "indices": idx, "joints": joints, "jointweights": shares})
+ENDFUNC
+
+' The path of bone k below the node that holds the chain: "b0/b1/...".
+FUNC BonePath$(k AS INTEGER) AS STRING
+    DIM path$ AS STRING = "b0"
+    DIM i AS INTEGER
+    FOR i = 1 TO k
+        path$ = path$ + "/b" + TRIM$(STR$(i))
+    NEXT i
+    RETURN path$
+ENDFUNC
+
+' A clip that swings every bone around one axis and back, the outer bones later.
+FUNC SwingClip(clipName$, axis AS INTEGER, swing AS DOUBLE, seconds AS DOUBLE) AS INTEGER
+    DIM tracks AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n_bones - 1
+        DIM far AS ARRAY = [0, 0, 0]
+        far[axis] = swing * (0.5 + 0.5 * k)
+        DIM back AS ARRAY = far * -1
+        DIM late AS DOUBLE = seconds * 0.06 * k
+        DIM times AS ARRAY = [0, late + seconds * 0.25, late + seconds * 0.75, seconds]
+        tracks = APPEND(tracks, [{"node": BonePath$(k), "property": "rotation", "times": times, _
+            "values": [0, 0, 0, far[0], far[1], far[2], back[0], back[1], back[2], 0, 0, 0]}])
+    NEXT k
+    RETURN SCENE.CREATE("clip", {"name": clipName$, "tracks": tracks})
+ENDFUNC
+
+GL.WINDOW(1100, 700, "SCENE - skeletons and clips")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [16, 24, 40]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 7, 13]})
+SCENE.SET(eye, "lookat", [0, 2, 0])
+
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [5, 12, 6], "intensity": 0.9, "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 10})
+SCENE.ADD(world, sun)
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [150, 180, 230], "groundcolor": [50, 45, 40], "intensity": 0.4}))
+
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 22, "height": 0.4, "depth": 22}), _
+    "material": SCENE.CREATE("standard", {"color": [190, 190, 200], "roughness": 0.9}), "position": [0, -0.2, 0], "receiveshadow": TRUE})
+SCENE.ADD(world, ground)
+
+' One arm: a group with the chain of bones and the mesh that is bound to it.
+DIM arm AS INTEGER = SCENE.CREATE("group", {"name": "arm"})
+DIM bones AS ARRAY = []
+DIM holder AS INTEGER = arm
+DIM k AS INTEGER
+FOR k = 0 TO n_bones - 1
+    DIM bone AS INTEGER = SCENE.CREATE("group", {"name": "b" + TRIM$(STR$(k)), "position": [0, IIF(k = 0, 0, 1), 0]})
+    SCENE.ADD(holder, bone)
+    bones = APPEND(bones, bone)
+    holder = bone
+NEXT k
+DIM skin AS INTEGER = SCENE.CREATE("mesh", {"name": "skin", "geometry": ArmShape(24, 16), _
+    "material": SCENE.CREATE("standard", {"color": [230, 120, 90], "roughness": 0.4}), "castshadow": TRUE, "receiveshadow": TRUE})
+SCENE.ADD(arm, skin)
+SCENE.SET(skin, "bones", bones)
+
+DIM sway AS INTEGER = SwingClip("sway", 2, 16, 4)
+DIM curl AS INTEGER = SwingClip("curl", 0, 20, 2.5)
+
+' The arms stand in a circle; each copy has its own bones and starts its clips a little later.
+DIM arms AS ARRAY = []
+FOR k = 0 TO n_arms - 1
+    DIM one AS INTEGER = arm
+    IF k > 0 THEN one = SCENE.CLONE(arm)
+    DIM turn AS DOUBLE = 2 * MATH.PI * k / n_arms
+    SCENE.SET(one, "position", [4.2 * COS(turn), 0, 4.2 * SIN(turn)])
+    SCENE.SET(one, "rotation", [0, -DEGREES(turn), 0])
+    SCENE.ADD(world, one)
+    arms = APPEND(arms, one)
+NEXT k
+
+DIM running AS BOOLEAN = TRUE
+DIM stopped AS BOOLEAN = FALSE
+DIM curling AS BOOLEAN = FALSE
+
+' Lets every arm play both clips; the one that is asked for fades in over a
+' second from the clock's time on, the other fades out over the same second.
+' Both keep the place in the clip they would have had without the change.
+SUB Play(fromTime AS DOUBLE)
+    DIM i AS INTEGER
+    FOR i = 0 TO n_arms - 1
+        DIM delay AS DOUBLE = 0.35 * i
+        DIM rising AS MAP = {"clip": IIF(curling, curl, sway), "offset": delay + fromTime, "start": fromTime, "fadein": 1}
+        DIM falling AS MAP = {"clip": IIF(curling, sway, curl), "offset": delay + fromTime, "start": fromTime, "end": fromTime + 1, "fadeout": 1}
+        SCENE.SET(arms[i], "animations", [falling, rising])
+    NEXT i
+ENDSUB
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN
+        curling = NOT curling
+        Play(SCENE.TIME())
+    ENDIF
+    IF name$ = "P" THEN stopped = NOT stopped
+    IF stopped ANDALSO name$ = "LEFT" THEN SCENE.TIME(SCENE.TIME() - 0.1)
+    IF stopped ANDALSO name$ = "RIGHT" THEN SCENE.TIME(SCENE.TIME() + 0.1)
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+SCENE.TIME(0)
+Play(-1)
+
+DIM last_ms AS DOUBLE = TICK()
+DO
+    DIM now_ms AS DOUBLE = TICK()
+    IF NOT stopped THEN SCENE.TIME(SCENE.TIME() + (now_ms - last_ms) / 1000)
+    last_ms = now_ms
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

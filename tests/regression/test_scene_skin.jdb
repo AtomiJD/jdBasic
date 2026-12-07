@@ -1,0 +1,1331 @@
+' Skeletons and clips of SCENE: "joints" and "jointweights" of a "geometry",
+' "bones" and "bindmatrices" of a mesh, the kind "clip" with its "tracks",
+' "animations" of a node, what the scene clock makes of them, what a ray
+' finds, prefab and glTF files (also hostile ones), clones, and pictures.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and compared as files;
+' every file is removed at the end.
+'
+' The strip of these checks stands in the plane z = 0 and faces +z: x from
+' -0.5 to 0.5, y from 0 to 2. Its lower vertices (y up to 1) follow the bone
+' "root" at the origin, its upper ones (y = 2) the bone "tip" at [0, 1, 0].
+' With "tip" turned 90 degrees around z the upper edge runs from [-1, 0.5]
+' to [-1, 1.5], so a ray along -z at [-0.8, 1] meets the strip and one at
+' [0, 1.9] does not; at rest it is the other way round.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+DIM half AS DOUBLE = SQR(0.5)
+DIM dq$ AS STRING = CHR$(34)
+DIM huge AS DOUBLE = 1e200
+DIM endless AS DOUBLE = huge * huge
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Near(got AS DOUBLE, want AS DOUBLE, label$)
+    IF ABS(got - want) > 0.000001 THEN PRINT "  got: "; got; " want: "; want
+    Check(ABS(got - want) <= 0.000001, label$)
+ENDSUB
+
+SUB Raises(msg$, part$, label$)
+    IF msg$ = "(no error)" ORELSE INSTR(msg$, part$) < 0 THEN PRINT "  got: "; msg$
+    Check(msg$ <> "(no error)" ANDALSO INSTR(msg$, part$) >= 0, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/skin_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading and writing properties ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = CINT(SCENE.CREATE(kindName$, props))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM top AS INTEGER = 0
+    TRY
+        top = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SaveError$(node AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(node, path$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 64, 64)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SameList(got AS ARRAY, want AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > slack THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC Warned(part$) AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    DIM said AS ARRAY = st{"warnings"}
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    DIM found AS BOOLEAN = FALSE
+    FOR i = 0 TO LEN(said) - 1
+        one$ = said[i]
+        IF INSTR(one$, part$) >= 0 THEN found = TRUE
+    NEXT i
+    RETURN found
+ENDFUNC
+
+FUNC WarningCount() AS INTEGER
+    DIM st AS MAP = SCENE.STATS()
+    DIM said AS ARRAY = st{"warnings"}
+    RETURN LEN(said)
+ENDFUNC
+
+' TRUE when a ray along -z through (x, y) meets a face below root.
+FUNC Hits(root AS INTEGER, x AS DOUBLE, y AS DOUBLE) AS BOOLEAN
+    DIM h AS MAP = SCENE.RAY(root, [x, y, 50], [0, 0, -1])
+    RETURN CINT(h{"node"}) <> 0
+ENDFUNC
+
+' The place of a node's origin in the world.
+FUNC PlaceOf(node AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(node, "worldmatrix")
+    RETURN [CDBL(m[12]), CDBL(m[13]), CDBL(m[14])]
+ENDFUNC
+
+' The angle around z of a node in the world, in degrees.
+FUNC TurnOf(node AS INTEGER) AS DOUBLE
+    DIM m AS ARRAY = SCENE.GET(node, "worldmatrix")
+    RETURN ATAN2(CDBL(m[1]), CDBL(m[0])) * 180 / MATH.PI
+ENDFUNC
+
+' ---- the strip ----
+
+' Six vertices in three rows; the two upper ones follow the bone at place 1.
+FUNC StripShape() AS INTEGER
+    RETURN SCENE.CREATE("geometry", { _
+        "positions": [-0.5, 0, 0,  0.5, 0, 0,  -0.5, 1, 0,  0.5, 1, 0,  -0.5, 2, 0,  0.5, 2, 0], _
+        "indices": [0, 1, 3,  0, 3, 2,  2, 3, 5,  2, 5, 4], _
+        "joints": [0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0], _
+        "jointweights": [1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0]})
+ENDFUNC
+
+' The handles a figure is made of.
+DIM figTop AS INTEGER = 0
+DIM figRoot AS INTEGER = 0
+DIM figTip AS INTEGER = 0
+DIM figMesh AS INTEGER = 0
+DIM figShape AS INTEGER = 0
+
+' A group "figure" with the bones "root" and "root/tip" and the mesh "strip", bound at rest.
+SUB BuildFigure(matKind$, shape AS INTEGER)
+    figTop = CINT(SCENE.CREATE("group", {"name": "figure"}))
+    figRoot = CINT(SCENE.CREATE("group", {"name": "root"}))
+    figTip = CINT(SCENE.CREATE("group", {"name": "tip", "position": [0, 1, 0]}))
+    figShape = shape
+    DIM coat AS INTEGER = SCENE.CREATE(matKind$, {"side": "both"})
+    IF matKind$ <> "normal" THEN SCENE.SET(coat, "color", [250, 0, 0])
+    figMesh = CINT(SCENE.CREATE("mesh", {"name": "strip", "geometry": figShape, "material": coat}))
+    SCENE.ADD(figTop, figRoot)
+    SCENE.ADD(figRoot, figTip)
+    SCENE.ADD(figTop, figMesh)
+    SCENE.SET(figMesh, "bones", [figRoot, figTip])
+ENDSUB
+
+SUB MakeFigure(matKind$)
+    BuildFigure(matKind$, StripShape())
+ENDSUB
+
+' A square tube around the y axis from y = 0 to 2, 0.6 wide, in three rings
+' of four vertices; the upper ring follows the bone at place 1.
+FUNC TubeShape() AS INTEGER
+    DIM pos AS ARRAY = ZEROS(36)
+    DIM idx AS ARRAY = ZEROS(48)
+    DIM joints AS ARRAY = ZEROS(48)
+    DIM shares AS ARRAY = ZEROS(48)
+    DIM xs AS ARRAY = [-0.3, 0.3, 0.3, -0.3]
+    DIM zs AS ARRAY = [-0.3, -0.3, 0.3, 0.3]
+    DIM ring AS INTEGER
+    DIM corner AS INTEGER
+    DIM at AS INTEGER
+    DIM nextAt AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR ring = 0 TO 2
+        FOR corner = 0 TO 3
+            at = ring * 4 + corner
+            pos[at * 3] = xs[corner]
+            pos[at * 3 + 1] = ring
+            pos[at * 3 + 2] = zs[corner]
+            IF ring = 2 THEN joints[at * 4] = 1
+            shares[at * 4] = 1
+            IF ring < 2 THEN
+                nextAt = ring * 4 + (corner + 1) MOD 4
+                idx[k] = at
+                idx[k + 1] = at + 4
+                idx[k + 2] = nextAt
+                idx[k + 3] = nextAt
+                idx[k + 4] = at + 4
+                idx[k + 5] = nextAt + 4
+                k = k + 6
+            ENDIF
+        NEXT corner
+    NEXT ring
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "indices": idx, "joints": joints, "jointweights": shares})
+ENDFUNC
+
+' The angle in degrees of the mean of turns around one axis, each with its
+' share, taken as SCENE mixes quaternions: a sum that is brought to length 1.
+FUNC MixTurn(angles AS ARRAY, shares AS ARRAY) AS DOUBLE
+    DIM halves AS ARRAY = angles * MATH.PI / 360
+    RETURN ATAN2(SUM(SIN(halves) * shares), SUM(COS(halves) * shares)) * 360 / MATH.PI
+ENDFUNC
+
+' A clip that turns "root/tip" around z from 0 to 90 degrees in one second.
+FUNC BendClip() AS INTEGER
+    RETURN SCENE.CREATE("clip", {"name": "bend", "tracks": [ _
+        {"node": "root/tip", "property": "rotation", "times": [0, 1], "values": [0, 0, 0,  0, 0, 90]}]})
+ENDFUNC
+
+FUNC TracksError$(tracks AS VARIANT) AS STRING
+    DIM clip AS INTEGER = SCENE.CREATE("clip")
+    DIM msg$ AS STRING = SetError$(clip, "tracks", tracks)
+    SCENE.FREE(clip)
+    RETURN msg$
+ENDFUNC
+
+' ---- joints and bones ----
+
+SUB Joints()
+    DIM shape AS INTEGER = StripShape()
+    Check(SameList(GetArr(shape, "joints"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 0), "joints read back as they were written")
+    Check(LEN(GetArr(shape, "jointweights")) = 24, "jointweights hold four numbers for each vertex")
+    SCENE.SET(shape, "jointweights", [[2, 2, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 3], [1, 3, 0, 0]])
+    DIM w AS ARRAY = GetArr(shape, "jointweights")
+    Check(SameList(w, [0.5, 0.5, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0.25, 0.75, 0, 0], 0.0000001), "the four shares of a vertex are divided by their sum, given as an array of arrays")
+    SCENE.SET(shape, "joints", [[0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 255], [1, 0, 0, 0]])
+    Near(CDBL(GetArr(shape, "joints")[19]), 255, "a joint may be 255, given as an array of arrays")
+    Raises(SetError$(shape, "joints", [0, 0, 0, 0]), "4 numbers for each of the 6 vertices", "joints of another length are an error")
+    Raises(SetError$(shape, "jointweights", [1, 0, 0]), "4 numbers for each of the 6 vertices", "jointweights of another length are an error")
+    DIM bad AS ARRAY = GetArr(shape, "joints")
+    bad[3] = 256
+    Raises(SetError$(shape, "joints", bad), "0 to 255", "a joint of 256 is an error")
+    bad[3] = -1
+    Raises(SetError$(shape, "joints", bad), "0 to 255", "a joint below 0 is an error")
+    bad[3] = 1.5
+    Raises(SetError$(shape, "joints", bad), "whole numbers", "a joint that is not whole is an error")
+    DIM shares AS ARRAY = GetArr(shape, "jointweights")
+    shares[4] = -0.5
+    Raises(SetError$(shape, "jointweights", shares), "0 or more", "a share below 0 is an error")
+    shares[4] = 0
+    Raises(SetError$(shape, "jointweights", shares), "vertex 1 are all 0", "a vertex without a share is an error")
+    shares[4] = endless
+    Raises(SetError$(shape, "jointweights", shares), "finite", "a share that is not finite is an error")
+    Near(CDBL(GetArr(shape, "jointweights")[4]), 1, "an error leaves the shares as they were")
+    Raises(SetError$(SCENE.CREATE("box"), "joints", []), "no property", "only a geometry of the program's own triangles has joints")
+    SCENE.SET(shape, "positions", [0, 0, 0, 1, 0, 0, 0, 1, 0])
+    Check(LEN(GetArr(shape, "joints")) = 0 ANDALSO LEN(GetArr(shape, "jointweights")) = 0, "positions with another number of vertices drop joints and shares")
+    SCENE.SET(shape, "joints", [])
+    Check(LEN(GetArr(shape, "joints")) = 0, "an empty array takes the joints away")
+ENDSUB
+
+SUB Bones()
+    MakeFigure("basic")
+    DIM held AS ARRAY = GetArr(figMesh, "bones")
+    Check(LEN(held) = 2 ANDALSO CINT(held[0]) = figRoot ANDALSO CINT(held[1]) = figTip, "bones read back as handles")
+    DIM bind AS ARRAY = GetArr(figMesh, "bindmatrices")
+    Check(LEN(bind) = 32, "writing bones makes 16 numbers for each bone")
+    Check(SameList(bind, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1], 0.0000001), "each bind matrix carries the mesh into its bone as both stood")
+    Check(Hits(figTop, 0, 1.9) ANDALSO NOT Hits(figTop, -0.8, 1), "at rest a ray finds the strip where the geometry has it")
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    Check(Hits(figTop, -0.8, 1) ANDALSO NOT Hits(figTop, 0, 1.9), "a turned bone takes its vertices with it, and a ray follows")
+    SCENE.SET(figRoot, "position", [3, 0, 0])
+    Check(Hits(figTop, 2.2, 1) ANDALSO Hits(figTop, 3, 0.5) ANDALSO NOT Hits(figTop, 0, 0.5), "a moved root bone moves the whole strip")
+    DIM tree AS MAP = SCENE.DUMP(figTop)
+    DIM box AS ARRAY = tree{"bounds"}
+    Check(CDBL(box[0]) <= 2.0000001 ANDALSO CDBL(box[0]) >= 1.5 ANDALSO CDBL(box[3]) >= 3.4999999, "the bounds of SCENE.DUMP hold the strip where its bones have it")
+    SCENE.SET(figRoot, "position", [0, 0, 0])
+    SCENE.SET(figMesh, "position", [5, 0, 0])
+    Check(Hits(figTop, -0.8, 1) ANDALSO NOT Hits(figTop, 4.2, 1), "the place of the mesh itself does not move a skin, its bones do")
+    SCENE.SET(figMesh, "position", [0, 0, 0])
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    SCENE.SET(figTip, "scale", [1, 2, 1])
+    Check(Hits(figTop, 0, 2.9) ANDALSO NOT Hits(figTop, 0, 3.1), "a bone that grows stretches its vertices")
+    SCENE.SET(figTip, "scale", [1, 1, 1])
+
+    ' binding anew at another pose makes that pose the rest
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    SCENE.SET(figMesh, "bones", [figRoot, figTip])
+    Check(Hits(figTop, 0, 1.9) ANDALSO NOT Hits(figTop, -0.8, 1), "writing bones again binds the mesh as it stands")
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    Check(Hits(figTop, 0.8, 1) ANDALSO NOT Hits(figTop, 0, 1.9), "and the old rest is then a pose")
+    SCENE.SET(figMesh, "bindmatrices", bind)
+    Check(Hits(figTop, 0, 1.9), "bindmatrices can be written after bones")
+
+    Raises(SetError$(figMesh, "bindmatrices", [1, 2, 3]), "16 numbers for each of the 2 bones", "bindmatrices of another length are an error")
+    bind[5] = endless
+    Raises(SetError$(figMesh, "bindmatrices", bind), "finite", "a bind matrix that is not finite is an error")
+    Raises(SetError$(figMesh, "bones", [figRoot, figShape]), "handles of nodes", "a bone that is no node is an error")
+    Raises(SetError$(figMesh, "bones", [figRoot, 999999]), "no object", "a bone that does not exist is an error")
+    Raises(SetError$(figMesh, "bones", ZEROS(257) + figRoot), "at most 256", "more than 256 bones are an error")
+    NoError(SetError$(figMesh, "bones", ZEROS(256) + figRoot), "256 bones are taken")
+    Check(LEN(GetArr(figMesh, "bindmatrices")) = 4096, "and each has its bind matrix")
+    DIM flat AS INTEGER = SCENE.CREATE("group", {"scale": [1, 0, 1]})
+    Raises(SetError$(figMesh, "bones", [flat]), "cannot be inverted", "a bone with a scale of 0 cannot be bound")
+    Raises(SetError$(figRoot, "bones", [figTip]), "no property", "only a mesh has bones")
+    SCENE.SET(figMesh, "bones", [figRoot, figTip])
+    Check(LEN(GetArr(figMesh, "bones")) = 2, "an error leaves the bones as they were, and they can be written again")
+    SCENE.SET(figMesh, "bones", [])
+    Check(LEN(GetArr(figMesh, "bones")) = 0 ANDALSO LEN(GetArr(figMesh, "bindmatrices")) = 0, "an empty array takes the bones away")
+
+    ' bones and bind matrices in the map of SCENE.CREATE, in any order
+    DIM other AS INTEGER = SCENE.CREATE("mesh", {"bindmatrices": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 5, 0, 1], "bones": [figRoot], "geometry": figShape})
+    Near(CDBL(GetArr(other, "bindmatrices")[13]), 5, "SCENE.CREATE takes bindmatrices together with bones")
+ENDSUB
+
+' ---- clips ----
+
+SUB Clips()
+    DIM clip AS INTEGER = BendClip()
+    Check(GetText$(clip, "kind") = "clip" ANDALSO GetText$(clip, "name") = "bend", "a clip has its kind and its name")
+    Near(GetNum(clip, "duration"), 1, "the duration is the largest time of the keys")
+    DIM tracks AS ARRAY = SCENE.GET(clip, "tracks")
+    DIM first AS MAP = tracks[0]
+    DIM text$ AS STRING = first{"property"}
+    Check(LEN(tracks) = 1 ANDALSO text$ = "quaternion", "a rotation track reads back as a quaternion track")
+    text$ = first{"node"}
+    Check(text$ = "root/tip", "a track keeps the path of its node")
+    text$ = first{"interpolation"}
+    Check(text$ = "linear", "a track is linear unless it says otherwise")
+    DIM vals AS ARRAY = first{"values"}
+    Check(SameList(vals, [0, 0, 0, 1, 0, 0, half, half], 0.0000001), "the angles of a rotation track are kept as quaternions")
+    NoError(SetError$(clip, "tracks", tracks), "tracks can be written as they were read")
+    Raises(SetError$(clip, "duration", 2), "read only", "the duration cannot be written")
+    Raises(SetError$(clip, "position", [0, 0, 0]), "no property", "a clip is no node")
+    Raises(CreateError$("mesh", {"geometry": clip}), "geometry", "a clip is no geometry")
+    DIM node AS INTEGER = SCENE.CREATE("group")
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.ADD(node, clip)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "must be a node", "a clip cannot be added to a tree")
+    SCENE.SET(clip, "name", "a/b")
+    Check(GetText$(clip, "name") = "a/b", "the name of a clip may hold a slash")
+
+    Raises(TracksError$([{"property": "position", "times": [0], "values": [0, 0, 0], "speed": 1}]), "no member", "a member a track does not have is an error")
+    Raises(TracksError$([{"property": "colour", "times": [0], "values": [0, 0, 0]}]), dq$ + "property" + dq$ + " is", "an unknown property is an error")
+    Raises(TracksError$([{"times": [0], "values": [0, 0, 0]}]), "needs a " + dq$ + "property" + dq$, "a track without a property is an error")
+    Raises(TracksError$([{"property": "position", "values": [0, 0, 0]}]), "needs " + dq$ + "times" + dq$, "a track without times is an error")
+    Raises(TracksError$([{"property": "position", "times": [], "values": []}]), "at least one key", "a track without a key is an error")
+    Raises(TracksError$([{"property": "position", "times": [0, 1]}]), "needs " + dq$ + "values" + dq$, "a track without values is an error")
+    Raises(TracksError$([{"property": "position", "times": [0, 1, 1], "values": ZEROS(9)}]), "larger than the one before", "times that do not rise are an error")
+    Raises(TracksError$([{"property": "position", "times": [-1, 1], "values": ZEROS(6)}]), "0 or more", "a time below 0 is an error")
+    Raises(TracksError$([{"property": "position", "times": [0, endless], "values": ZEROS(6)}]), "finite", "a time that is not finite is an error")
+    Raises(TracksError$([{"property": "position", "times": [0, 1], "values": ZEROS(5)}]), "3 numbers for each of the 2 keys", "values of another length are an error")
+    Raises(TracksError$([{"property": "quaternion", "times": [0, 1], "values": ZEROS(6)}]), "4 numbers for each", "a quaternion track needs four numbers for each key")
+    Raises(TracksError$([{"property": "quaternion", "times": [0], "values": [0, 0, 0, 0]}]), "length 0", "a quaternion of length 0 is an error")
+    Raises(TracksError$([{"property": "scale", "times": [0], "values": [1, endless, 1]}]), "finite", "a value that is not finite is an error")
+    Raises(TracksError$([{"property": "position", "interpolation": "bezier", "times": [0], "values": [0, 0, 0]}]), dq$ + "interpolation" + dq$ + " is", "an unknown interpolation is an error")
+    Raises(TracksError$([{"property": "position", "interpolation": "cubicspline", "times": [0, 1], "values": ZEROS(6)}]), "9 numbers for each", "a cubic track needs three entries for each key")
+    Raises(TracksError$([{"property": "rotation", "interpolation": "cubicspline", "times": [0], "values": ZEROS(9)}]), "cannot be " + dq$ + "cubicspline" + dq$, "a rotation track cannot be cubic")
+    Raises(TracksError$([{"property": "weights", "times": [0], "values": [1]}]), "names in " + dq$ + "targets" + dq$, "a weights track needs targets")
+    Raises(TracksError$([{"property": "position", "targets": ["a"], "times": [0], "values": [0, 0, 0]}]), "only a " + dq$ + "weights" + dq$ + " track", "only a weights track has targets")
+    Raises(TracksError$([{"property": "weights", "targets": ["a", "b"], "times": [0], "values": [1]}]), "2 numbers for each", "a weights track needs a value for each target")
+    Raises(TracksError$([{"property": 3, "times": [0], "values": [0, 0, 0]}]), "needs a string", "a property that is no string is an error")
+    Raises(TracksError$([{"node": 3, "property": "position", "times": [0], "values": [0, 0, 0]}]), "path as a string", "a node that is no string is an error")
+    Raises(TracksError$(7), "needs", "tracks that are a number are an error")
+    Raises(TracksError$([1, 2]), "needs", "tracks that are numbers are an error")
+    Check(GetNum(clip, "duration") = 1, "a refused write leaves the clip as it was")
+
+    ' the limits
+    DIM many AS ARRAY = []
+    DIM i AS INTEGER
+    DIM one AS MAP = {"property": "position", "times": [0], "values": [0, 0, 0]}
+    FOR i = 1 TO 4097
+        many = APPEND(many, [one])
+    NEXT i
+    Check(LEN(many) = 4097, "the list for the limit of tracks has 4097 entries")
+    Raises(SetError$(clip, "tracks", many), "at most 4096 tracks", "more than 4096 tracks are an error")
+    Raises(TracksError$([{"property": "position", "times": IOTA(1000001), "values": ZEROS(3000003)}]), "at most 4000000 numbers", "more than 4000000 numbers in a clip are an error")
+    SCENE.SET(clip, "tracks", [])
+    Check(LEN(GetArr(clip, "tracks")) = 0 ANDALSO GetNum(clip, "duration") = 0, "an empty array takes all tracks away")
+ENDSUB
+
+FUNC AnimError$(node AS INTEGER, given AS VARIANT) AS STRING
+    RETURN SetError$(node, "animations", given)
+ENDFUNC
+
+SUB Animations()
+    MakeFigure("basic")
+    DIM clip AS INTEGER = BendClip()
+    SCENE.TIME(0)
+    SCENE.SET(figTop, "animations", {"clip": clip})
+    DIM played AS ARRAY = SCENE.GET(figTop, "animations")
+    DIM first AS MAP = played[0]
+    DIM flag AS BOOLEAN = first{"loop"}
+    Check(LEN(played) = 1 ANDALSO CINT(first{"clip"}) = clip ANDALSO CDBL(first{"weight"}) = 1 ANDALSO CDBL(first{"speed"}) = 1 ANDALSO flag, "an animation reads back with its defaults")
+    Check(CDBL(first{"start"}) = 0 ANDALSO CDBL(first{"offset"}) = 0 ANDALSO CDBL(first{"fadein"}) = 0 ANDALSO CDBL(first{"fadeout"}) = 0 ANDALSO LEN(MAP.KEYS(first)) = 8, "and without an end")
+    NoError(AnimError$(figTop, played), "animations can be written as they were read")
+    SCENE.SET(figTop, "animations", [{"clip": clip, "weight": 0.5, "start": 2, "speed": -1, "offset": 0.25, "loop": FALSE, "fadein": 1, "fadeout": 2, "end": 9}])
+    played = SCENE.GET(figTop, "animations")
+    first = played[0]
+    flag = first{"loop"}
+    Check(CDBL(first{"weight"}) = 0.5 ANDALSO CDBL(first{"start"}) = 2 ANDALSO CDBL(first{"speed"}) = -1 ANDALSO CDBL(first{"offset"}) = 0.25 ANDALSO NOT flag ANDALSO CDBL(first{"fadein"}) = 1 ANDALSO CDBL(first{"fadeout"}) = 2 ANDALSO CDBL(first{"end"}) = 9, "every member of an animation reads back")
+
+    Raises(AnimError$(figTop, {"weight": 1}), "needs a " + dq$ + "clip" + dq$, "an animation without a clip is an error")
+    Raises(AnimError$(figTop, {"clip": figShape}), "is a " + dq$ + "geometry" + dq$, "a clip that is no clip is an error")
+    Raises(AnimError$(figTop, {"clip": 999999}), "no object", "a clip that does not exist is an error")
+    Raises(AnimError$(figTop, {"clip": clip, "volume": 1}), "no member", "a member an animation does not have is an error")
+    Raises(AnimError$(figTop, {"clip": clip, "weight": -1}), "0 or more", "a weight below 0 is an error")
+    Raises(AnimError$(figTop, {"clip": clip, "speed": endless}), "finite", "a speed that is not finite is an error")
+    Raises(AnimError$(figTop, {"clip": clip, "loop": 1}), "TRUE or FALSE", "a loop that is no boolean is an error")
+    Raises(AnimError$(figTop, {"clip": clip, "start": "now"}), "finite number", "a start that is no number is an error")
+    Raises(AnimError$(figTop, 5), "needs", "animations that are a number are an error")
+    Raises(AnimError$(figShape, {"clip": clip}), "no property", "only a node has animations")
+    DIM many AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 65
+        many = APPEND(many, [{"clip": clip, "weight": 0}])
+    NEXT i
+    Raises(AnimError$(figTop, many), "at most 64", "more than 64 animations are an error")
+    played = SCENE.GET(figTop, "animations")
+    Check(LEN(played) = 1, "a refused write leaves the animations as they were")
+    SCENE.SET(figTop, "animations", [])
+    Check(LEN(GetArr(figTop, "animations")) = 0, "an empty array stops all clips")
+ENDSUB
+
+' ---- the clock ----
+
+SUB Clock()
+    MakeFigure("basic")
+    DIM clip AS INTEGER = BendClip()
+    SCENE.TIME(0)
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE})
+    Near(TurnOf(figTip), 0, "at the first key the bone has the first value")
+    SCENE.TIME(0.5)
+    Near(TurnOf(figTip), 45, "halfway between two keys a rotation is halfway along the arc")
+    Check(SameList(GetArr(figTip, "rotation"), [0, 0, 0], 0) ANDALSO SameList(GetArr(figTip, "quaternion"), [0, 0, 0, 1], 0), "playing leaves the properties of the node as they were written")
+    SCENE.TIME(1)
+    Near(TurnOf(figTip), 90, "at the last key the bone has the last value")
+    Check(Hits(figTop, -0.8, 1) ANDALSO NOT Hits(figTop, 0, 1.9), "a ray finds the skin where the clip has it")
+    SCENE.TIME(5)
+    Near(TurnOf(figTip), 90, "without loop the clip stays on its last key")
+    SCENE.TIME(-3)
+    Near(TurnOf(figTip), 0, "and on its first key before its beginning")
+    SCENE.TIME(0.25)
+    DIM early AS ARRAY = GetArr(figTip, "worldmatrix")
+    SCENE.TIME(0.75)
+    SCENE.TIME(0.25)
+    Check(SameList(GetArr(figTip, "worldmatrix"), early, 0), "a clock set back gives the earlier pose, number for number")
+
+    SCENE.SET(figTop, "animations", {"clip": clip})
+    SCENE.TIME(1.25)
+    Near(TurnOf(figTip), 22.5, "with loop the clip begins again at its end")
+    SCENE.TIME(-0.75)
+    Near(TurnOf(figTip), 22.5, "also before its start")
+    SCENE.SET(figTop, "animations", {"clip": clip, "start": 10, "speed": 2, "offset": 0.1})
+    SCENE.TIME(10.2)
+    Near(TurnOf(figTip), 45, "start, speed and offset place the clip: offset + (clock - start) * speed")
+    SCENE.SET(figTop, "animations", {"clip": clip, "speed": -1})
+    SCENE.TIME(0.25)
+    Near(TurnOf(figTip), 67.5, "a speed below 0 runs the clip backwards")
+    SCENE.SET(figTop, "animations", {"clip": clip, "speed": 0, "offset": 0.5})
+    SCENE.TIME(123)
+    Near(TurnOf(figTip), 45, "a speed of 0 holds the clip at its offset")
+
+    ' weights and fades
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "weight": 0.5})
+    SCENE.TIME(1)
+    Near(TurnOf(figTip), 45, "a weight of 0.5 stands halfway between the rest pose and the clip")
+    SCENE.SET(figTip, "rotation", [0, 0, -90])
+    Near(TurnOf(figTip), 0, "the rest pose is the property as it is written now")
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "weight": 0})
+    Near(TurnOf(figTip), 0, "a weight of 0 leaves the rest pose")
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "weight": 3})
+    Near(TurnOf(figTip), 90, "a weight above 1 alone is the clip")
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "speed": 0, "offset": 1, "start": 10, "fadein": 2})
+    SCENE.TIME(11)
+    Near(TurnOf(figTip), 45, "halfway through fadein the clip has half its weight")
+    SCENE.TIME(9)
+    Near(TurnOf(figTip), 0, "before the start a clip that fades in has none")
+    SCENE.TIME(13)
+    Near(TurnOf(figTip), 90, "after fadein it has all of it")
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "speed": 0, "offset": 1, "end": 20, "fadeout": 4})
+    SCENE.TIME(15)
+    Near(TurnOf(figTip), 90, "before fadeout the clip has its weight")
+    SCENE.TIME(18)
+    Near(TurnOf(figTip), 45, "halfway through fadeout half of it")
+    SCENE.TIME(20)
+    Near(TurnOf(figTip), 0, "and from the end on none")
+
+    ' two clips
+    DIM back AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"node": "root/tip", "property": "rotation", "times": [0], "values": [0, 0, -30]}]})
+    SCENE.TIME(1)
+    SCENE.SET(figTop, "animations", [{"clip": clip, "loop": FALSE, "weight": 0.5}, {"clip": back, "weight": 0.5}])
+    Near(TurnOf(figTip), 30, "two clips with half a weight each give the pose between them")
+    SCENE.SET(figTop, "animations", [{"clip": clip, "loop": FALSE, "weight": 3}, {"clip": back, "weight": 1}])
+    Near(TurnOf(figTip), MixTurn([90, -30], [0.75, 0.25]), "weights that add up to more than 1 are divided by their sum")
+    SCENE.SET(figTop, "animations", [{"clip": clip, "loop": FALSE, "weight": 0.25}, {"clip": back, "weight": 0.25}])
+    Near(TurnOf(figTip), MixTurn([0, 90, -30], [0.5, 0.25, 0.25]), "weights that add up to less leave the rest to the rest pose")
+
+    ' played from two nodes, and a path that reaches nothing
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE, "weight": 0.5})
+    DIM tipOnly AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"property": "rotation", "times": [0], "values": [0, 0, -30]}, _
+        {"node": "nowhere", "property": "position", "times": [0], "values": [9, 9, 9]}]})
+    SCENE.SET(figTip, "animations", {"clip": tipOnly, "weight": 0.5})
+    Near(TurnOf(figTip), 30, "a node played from two places takes the shares of both, and a track without a node is left out")
+    SCENE.SET(figTip, "animations", [])
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE})
+    Near(TurnOf(figTip), 90, "one clip again")
+    SCENE.SET(figTip, "name", "end")
+    Near(TurnOf(figTip), 0, "a renamed node is no longer reached by its old path")
+    SCENE.SET(figTip, "name", "tip")
+    Near(TurnOf(figTip), 90, "and is again under its old name")
+    SCENE.REMOVE(figRoot, figTip)
+    Near(TurnOf(figTip), 0, "a node taken out of the tree is not reached")
+    SCENE.ADD(figRoot, figTip)
+    Near(TurnOf(figTip), 90, "and is again when it is put back")
+    SCENE.FREE(clip)
+    Near(TurnOf(figTip), 0, "a freed clip plays no more, without an error")
+    Check(LEN(GetArr(figTop, "animations")) = 1, "its animation is still read")
+ENDSUB
+
+SUB Curves()
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [7, 7, 7]})
+    DIM clip AS INTEGER = SCENE.CREATE("clip", {"tracks": [ _
+        {"property": "position", "times": [1, 2, 4], "values": [0, 0, 0,  10, 0, 0,  10, 20, 0]}, _
+        {"property": "scale", "interpolation": "step", "times": [0, 2], "values": [1, 1, 1,  3, 3, 3]}]})
+    SCENE.SET(node, "animations", {"clip": clip, "loop": FALSE})
+    SCENE.TIME(0.5)
+    Check(SameList(PlaceOf(node), [0, 0, 0], 0), "before its first key a track has the value of that key")
+    SCENE.TIME(1.5)
+    Check(SameList(PlaceOf(node), [5, 0, 0], 0.0000001), "a linear track goes straight from key to key")
+    Near(CDBL(GetArr(node, "matrix")[0]), 1, "a step track keeps the value of a key")
+    SCENE.TIME(2)
+    Near(CDBL(GetArr(node, "matrix")[0]), 3, "until the next key")
+    SCENE.TIME(3.5)
+    Check(SameList(PlaceOf(node), [10, 15, 0], 0.0000001), "the second span of a linear track")
+    Check(SameList(GetArr(node, "position"), [7, 7, 7], 0) ANDALSO SameList(GetArr(node, "scale"), [1, 1, 1], 0), "position and scale of the node stay as written")
+    Near(GetNum(clip, "duration"), 4, "the duration is the largest time among all tracks")
+
+    ' the cubic spline of glTF: slopes of 0 give a smooth step, a slope bends the way
+    DIM smooth AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"property": "position", "interpolation": "cubicspline", "times": [0, 2], _
+        "values": [0, 0, 0,  0, 0, 0,  0, 0, 0,   0, 0, 0,  8, 0, 0,  0, 0, 0]}]})
+    SCENE.SET(node, "animations", {"clip": smooth, "loop": FALSE})
+    SCENE.TIME(1)
+    Check(SameList(PlaceOf(node), [4, 0, 0], 0.0000001), "a cubic track with slopes of 0 is halfway in the middle")
+    SCENE.TIME(0.5)
+    Check(SameList(PlaceOf(node), [1.25, 0, 0], 0.0000001), "and slow at its start")
+    SCENE.SET(smooth, "tracks", [{"property": "position", "interpolation": "cubicspline", "times": [0, 2], _
+        "values": [0, 0, 0,  0, 0, 0,  4, 0, 0,   0, 0, 0,  8, 0, 0,  0, 0, 0]}])
+    Check(SameList(PlaceOf(node), [2.375, 0, 0], 0.0000001), "the slope that leaves a key bends the curve, and a clip written anew shows at once")
+    DIM spin AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"property": "quaternion", "interpolation": "cubicspline", "times": [0, 1], _
+        "values": [0, 0, 0, 0,  0, 0, 0, 2,  0, 0, 0, 0,   0, 0, 0, 0,  0, 0, half, half,  0, 0, 0, 0]}]})
+    SCENE.SET(node, "animations", {"clip": spin, "loop": FALSE})
+    SCENE.TIME(1)
+    Near(TurnOf(node), 90, "a cubic quaternion track ends on its last key")
+    SCENE.TIME(0)
+    Near(TurnOf(node), 0, "and a key that was not of length 1 was brought to it")
+    SCENE.TIME(0.5)
+    Near(TurnOf(node), 45, "between the keys the quaternion is brought to length 1")
+    ' a quaternion the long way round is taken the short way
+    DIM far AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"property": "quaternion", "times": [0, 1], "values": [0, 0, 0, 1,  0, 0, -half, -half]}]})
+    SCENE.SET(node, "animations", {"clip": far, "loop": FALSE})
+    SCENE.TIME(0.5)
+    Near(TurnOf(node), 45, "a linear quaternion track goes the short way round")
+ENDSUB
+
+' ---- morph weights ----
+
+SUB MorphWeights()
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM shape AS INTEGER = SCENE.CREATE("geometry", {"positions": [-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, 1, 0], "indices": [0, 1, 2, 0, 2, 3]})
+    SCENE.SET(shape, "morph", [{"name": "right", "positions": [3, 0, 0,  3, 0, 0,  3, 0, 0,  3, 0, 0]}, _
+                               {"name": "up", "positions": [0, 3, 0,  0, 3, 0,  0, 3, 0,  0, 3, 0]}])
+    DIM face AS INTEGER = SCENE.CREATE("mesh", {"name": "face", "geometry": shape, "material": SCENE.CREATE("basic"), "weights": {"up": 1}})
+    SCENE.ADD(top, face)
+    DIM clip AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"node": "face", "property": "weights", "targets": ["right"], "times": [0, 1], "values": [0, 1]}]})
+    SCENE.TIME(0)
+    SCENE.SET(top, "animations", {"clip": clip, "loop": FALSE})
+    Check(Hits(top, 0, 3) ANDALSO NOT Hits(top, 3, 3), "at its first key a weights track leaves the sheet where the mesh has it")
+    SCENE.TIME(1)
+    Check(Hits(top, 3, 3) ANDALSO NOT Hits(top, 0, 3.5), "a weights track moves the weight it names, and a ray follows")
+    SCENE.TIME(0.5)
+    Check(Hits(top, 2.4, 3) ANDALSO NOT Hits(top, 2.6, 3), "halfway the weight is half")
+    DIM w AS MAP = SCENE.GET(face, "weights")
+    Check(LEN(MAP.KEYS(w)) = 1 ANDALSO CDBL(w{"up"}) = 1, "the weights of the mesh read back as they were written")
+    DIM tree AS MAP = SCENE.DUMP(top)
+    DIM box AS ARRAY = tree{"bounds"}
+    Check(SameList(box, [0.5, 2, 0, 2.5, 4, 0], 0.0000001), "the bounds follow the played weights")
+    SCENE.SET(top, "animations", {"clip": clip, "loop": FALSE, "weight": 0.5})
+    SCENE.SET(face, "weights", {"up": 1, "right": 1})
+    SCENE.TIME(0)
+    Check(Hits(top, 2.4, 3) ANDALSO NOT Hits(top, 2.6, 3), "with half a weight the clip mixes with the weight the mesh has")
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "empty"})
+    SCENE.ADD(top, group)
+    SCENE.SET(clip, "tracks", [{"node": "empty", "property": "weights", "targets": ["right"], "times": [0], "values": [1]}])
+    Check(Hits(top, 3, 3), "a weights track onto a node that is no mesh is left out")
+ENDSUB
+
+' ---- clones, frees, the dump ----
+
+SUB Clones()
+    MakeFigure("basic")
+    DIM clip AS INTEGER = BendClip()
+    SCENE.TIME(1)
+    SCENE.SET(figTop, "animations", {"clip": clip, "loop": FALSE})
+    DIM copy AS INTEGER = SCENE.CLONE(figTop)
+    DIM copyMesh AS INTEGER = SCENE.FIND(copy, "strip")
+    DIM copyTip AS INTEGER = SCENE.FIND(copy, "root/tip")
+    DIM copyBones AS ARRAY = SCENE.GET(copyMesh, "bones")
+    Check(CINT(copyBones[0]) = CINT(SCENE.FIND(copy, "root")) ANDALSO CINT(copyBones[1]) = copyTip ANDALSO copyTip <> figTip, "the copy of a figure has the copies of the bones as its bones")
+    Check(SameList(GetArr(copyMesh, "bindmatrices"), GetArr(figMesh, "bindmatrices"), 0), "and the same bind matrices")
+    SCENE.SET(copy, "position", [10, 0, 0])
+    Check(Hits(copy, 9.2, 1) ANDALSO NOT Hits(copy, 10, 1.9), "the copy plays the clips of its original with its own bones")
+    SCENE.SET(copy, "animations", [])
+    Check(Hits(copy, 10, 1.9) ANDALSO Hits(figTop, -0.8, 1), "and can stop them alone")
+    DIM tree AS MAP = SCENE.DUMP(figTop)
+    DIM played AS ARRAY = tree{"animations"}
+    Check(LEN(played) = 1, "SCENE.DUMP shows the animations of a node")
+    DIM kids AS ARRAY = tree{"children"}
+    DIM meshMap AS MAP = kids[1]
+    DIM shown AS ARRAY = meshMap{"bones"}
+    DIM part AS MAP = meshMap{"geometry"}
+    DIM flag AS BOOLEAN = part{"joints"}
+    Check(LEN(shown) = 2 ANDALSO CINT(shown[1]) = figTip ANDALSO flag, "and the bones of a mesh and that its geometry has a skin")
+    DIM rootMap AS MAP = kids[0]
+    Check(NOT MAP.EXISTS(rootMap, "animations") ANDALSO NOT MAP.EXISTS(rootMap, "bones"), "a node without either shows neither")
+
+    ' a bone outside the copied tree stays
+    DIM lone AS INTEGER = SCENE.CLONE(figMesh)
+    DIM loneBones AS ARRAY = SCENE.GET(lone, "bones")
+    Check(CINT(loneBones[1]) = figTip, "a bone outside the copied tree stays the bone of the copy")
+
+    SCENE.FREE(figTip)
+    Check(Hits(figTop, 0, 0.5), "a mesh whose bone was freed is found without its skin")
+    Check(LEN(GetArr(figMesh, "bones")) = 2, "and still names the bone")
+ENDSUB
+
+' ---- prefabs ----
+
+SUB Prefabs()
+    MakeFigure("basic")
+    DIM clip AS INTEGER = BendClip()
+    DIM blink AS INTEGER = SCENE.CREATE("clip", {"name": "nod", "tracks": [ _
+        {"node": "root", "property": "position", "interpolation": "step", "times": [0, 0.5], "values": [0, 0, 0,  0, 0.25, 0]}, _
+        {"node": "strip", "property": "weights", "targets": ["a", "b"], "interpolation": "cubicspline", "times": [0, 2], "values": [0, 0, 1, 2, 0, 0,  0, 0, 3, 4, 0, 0]}]})
+    SCENE.SET(figTop, "animations", [{"clip": clip, "loop": FALSE, "weight": 0.75, "end": 30}, {"clip": blink, "weight": 0}])
+    SCENE.SET(figRoot, "animations", {"clip": clip, "weight": 0})
+    DIM path$ AS STRING = NewPath$("figure.json")
+    NoError(SaveError$(figTop, path$), "a figure with bones and clips is saved as a prefab")
+    DIM text$ AS STRING = TXTREADER$(path$)
+    Check(INSTR(text$, dq$ + "clips" + dq$ + ": [") >= 0 ANDALSO INSTR(text$, dq$ + "bones" + dq$ + ": [1, 2]") >= 0 ANDALSO INSTR(text$, dq$ + "joints" + dq$ + ": [") >= 0, "the file holds the clips, and the bones as places in the tree")
+    Check(INSTR(text$, dq$ + "clip" + dq$ + ": 0") >= 0 ANDALSO INSTR(text$, dq$ + "clip" + dq$ + ": 1") >= 0, "an animation names its clip by its place")
+    DIM top AS INTEGER = SCENE.LOAD(path$)
+    DIM mesh AS INTEGER = SCENE.FIND(top, "strip")
+    DIM tip AS INTEGER = SCENE.FIND(top, "root/tip")
+    DIM bones AS ARRAY = SCENE.GET(mesh, "bones")
+    Check(LEN(bones) = 2 ANDALSO CINT(bones[1]) = tip ANDALSO tip <> figTip, "the loaded mesh has the loaded nodes as its bones")
+    Check(SameList(GetArr(mesh, "bindmatrices"), GetArr(figMesh, "bindmatrices"), 0), "and its bind matrices")
+    DIM shape AS INTEGER = SCENE.GET(mesh, "geometry")
+    Check(SameList(GetArr(shape, "joints"), GetArr(figShape, "joints"), 0) ANDALSO SameList(GetArr(shape, "jointweights"), GetArr(figShape, "jointweights"), 0), "its geometry has joints and shares")
+    DIM played AS ARRAY = SCENE.GET(top, "animations")
+    DIM first AS MAP = played[0]
+    DIM later AS MAP = played[1]
+    DIM flag AS BOOLEAN = first{"loop"}
+    Check(LEN(played) = 2 ANDALSO CDBL(first{"weight"}) = 0.75 ANDALSO CDBL(first{"end"}) = 30 ANDALSO NOT flag ANDALSO CINT(first{"clip"}) <> clip, "the animations come back with clips of their own")
+    DIM rootList AS ARRAY = SCENE.GET(SCENE.FIND(top, "root"), "animations")
+    DIM rootFirst AS MAP = rootList[0]
+    Check(CINT(rootFirst{"clip"}) = CINT(first{"clip"}), "a clip two nodes play is one clip again")
+    DIM loaded AS INTEGER = CINT(later{"clip"})
+    Check(GetText$(loaded, "name") = "nod" ANDALSO JSON.STRINGIFY$(SCENE.GET(loaded, "tracks")) = JSON.STRINGIFY$(SCENE.GET(blink, "tracks")), "the tracks of a clip read back as they were")
+    DIM again$ AS STRING = NewPath$("figure_again.json")
+    SCENE.SAVE(top, again$)
+    Check(SameBytes(path$, again$), "a loaded figure saved again gives the same file byte for byte")
+    SCENE.TIME(1)
+    SCENE.SET(top, "animations", {"clip": CINT(first{"clip"}), "loop": FALSE})
+    Check(Hits(top, -0.8, 1) ANDALSO NOT Hits(top, 0, 1.9), "the loaded figure bends as the saved one")
+
+    Raises(SaveError$(figMesh, NewPath$("lone.json")), "does not lie in the saved tree", "a bone outside the saved tree is an error of SCENE.SAVE")
+    DIM plain AS INTEGER = SCENE.CREATE("group")
+    DIM plainPath$ AS STRING = NewPath$("plain.json")
+    SCENE.SAVE(plain, plainPath$)
+    Check(INSTR(TXTREADER$(plainPath$), "clips") < 0, "a tree without clips has no list of clips in its file")
+
+    ' files written by hand
+    DIM bad$ AS STRING = NewPath$("bad.json")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "bones" + dq$ + ": [1, 2]", dq$ + "bones" + dq$ + ": [1, 7]")
+    Raises(LoadError$(bad$), "place of a node in the tree", "a bone that names no node of the file is an error")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "bones" + dq$ + ": [1, 2]", dq$ + "bones" + dq$ + ": [1, -1]")
+    Raises(LoadError$(bad$), "place of a node in the tree", "so is a bone below 0")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "clip" + dq$ + ": 1", dq$ + "clip" + dq$ + ": 5")
+    Raises(LoadError$(bad$), "place in " + dq$ + "clips" + dq$, "an animation that names no clip of the file is an error")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "property" + dq$ + ": " + dq$ + "position" + dq$, dq$ + "property" + dq$ + ": " + dq$ + "colour" + dq$)
+    Raises(LoadError$(bad$), dq$ + "property" + dq$ + " is", "a wrong track in a file is the error SCENE.SET gives")
+    Check(INSTR(LoadError$(bad$), bad$) >= 0, "and names the file")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "bones" + dq$ + ": [1, 2], ", "")
+    Raises(LoadError$(bad$), "without " + dq$ + "bones" + dq$, "bindmatrices without bones are an error")
+ENDSUB
+
+' ---- glTF ----
+
+' The numbers of the hand-made file: 6 vertices, 12 indices, joints as
+' bytes, shares, two inverse bind matrices, two times, two quaternions.
+FUNC FixtureBin$(lastJoint AS INTEGER, shareFactor AS DOUBLE, secondTime AS DOUBLE) AS STRING
+    DIM b$ AS STRING = PACK$("<18f", -0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0, -0.5, 2, 0, 0.5, 2, 0)
+    b$ = b$ + PACK$("<12s", 0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4)
+    b$ = b$ + PACK$("<24b", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, lastJoint, 0, 0, 0)
+    DIM i AS INTEGER
+    FOR i = 1 TO 6
+        b$ = b$ + PACK$("<4f", shareFactor, 0, 0, 0)
+    NEXT i
+    b$ = b$ + PACK$("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    b$ = b$ + PACK$("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1)
+    b$ = b$ + PACK$("<2f", 0, secondTime)
+    b$ = b$ + PACK$("<8f", 0, 0, 0, 1, 0, 0, half, half)
+    RETURN b$
+ENDFUNC
+
+' The JSON of the hand-made file, with ' for the quotes of JSON.
+FUNC FixtureJson$() AS STRING
+    DIM j$ AS STRING = "{'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[0,1]}],"
+    j$ = j$ + "'nodes':[{'name':'strip','mesh':0,'skin':0},{'name':'root','children':[2]},{'name':'tip','translation':[0,1,0]}],"
+    j$ = j$ + "'materials':[{'doubleSided':true}],'meshes':[{'primitives':[{'attributes':{'POSITION':0,'JOINTS_0':2,'WEIGHTS_0':3},'indices':1,'material':0}]}],"
+    j$ = j$ + "'skins':[{'joints':[1,2],'inverseBindMatrices':4}],"
+    j$ = j$ + "'animations':[{'name':'bend','channels':[{'sampler':0,'target':{'node':2,'path':'rotation'}}],'samplers':[{'input':5,'output':6,'interpolation':'LINEAR'}]}],"
+    j$ = j$ + "'accessors':[{'bufferView':0,'componentType':5126,'count':6,'type':'VEC3','min':[-0.5,0,0],'max':[0.5,2,0]},"
+    j$ = j$ + "{'bufferView':1,'componentType':5123,'count':12,'type':'SCALAR'},"
+    j$ = j$ + "{'bufferView':2,'componentType':5121,'count':6,'type':'VEC4'},"
+    j$ = j$ + "{'bufferView':3,'componentType':5126,'count':6,'type':'VEC4'},"
+    j$ = j$ + "{'bufferView':4,'componentType':5126,'count':2,'type':'MAT4'},"
+    j$ = j$ + "{'bufferView':5,'componentType':5126,'count':2,'type':'SCALAR','min':[0],'max':[1]},"
+    j$ = j$ + "{'bufferView':6,'componentType':5126,'count':2,'type':'VEC4'}],"
+    j$ = j$ + "'bufferViews':[{'buffer':0,'byteOffset':0,'byteLength':72},{'buffer':0,'byteOffset':72,'byteLength':24},"
+    j$ = j$ + "{'buffer':0,'byteOffset':96,'byteLength':24},{'buffer':0,'byteOffset':120,'byteLength':96},"
+    j$ = j$ + "{'buffer':0,'byteOffset':216,'byteLength':128},{'buffer':0,'byteOffset':344,'byteLength':8},"
+    j$ = j$ + "{'buffer':0,'byteOffset':352,'byteLength':32}],"
+    j$ = j$ + "'buffers':[{'byteLength':384,'uri':'data:application/octet-stream;base64,BIN'}]}"
+    RETURN j$
+ENDFUNC
+
+' Writes the hand-made file with one part of its JSON replaced and answers its path.
+FUNC Fixture$(fileName$, find$, put$, bytes$) AS STRING
+    DIM j$ AS STRING = FixtureJson$()
+    IF find$ <> "" THEN
+        IF INSTR(j$, find$) < 0 THEN PRINT "  the fixture has no "; find$
+        j$ = REPLACE$(j$, find$, put$)
+    ENDIF
+    j$ = REPLACE$(j$, "BIN", CODEC.BASE64_ENCODE$(bytes$))
+    j$ = REPLACE$(j$, "'", CHR$(34))
+    DIM path$ AS STRING = NewPath$(fileName$)
+    TXTWRITER path$, j$
+    RETURN path$
+ENDFUNC
+
+SUB Foreign()
+    DIM good$ AS STRING = FixtureBin$(1, 1, 1)
+    DIM top AS INTEGER = SCENE.LOAD(Fixture$("hand.gltf", "", "", good$))
+    DIM mesh AS INTEGER = SCENE.FIND(top, "strip")
+    DIM tip AS INTEGER = SCENE.FIND(top, "root/tip")
+    Check(mesh <> 0 ANDALSO tip <> 0, "a skinned file from elsewhere loads with its nodes")
+    DIM bones AS ARRAY = SCENE.GET(mesh, "bones")
+    Check(LEN(bones) = 2 ANDALSO CINT(bones[0]) = CINT(SCENE.FIND(top, "root")) ANDALSO CINT(bones[1]) = tip, "the joints of its skin are the bones of the mesh")
+    Check(SameList(GetArr(mesh, "bindmatrices"), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1], 0), "its inverse bind matrices are the bind matrices")
+    DIM shape AS INTEGER = SCENE.GET(mesh, "geometry")
+    Check(SameList(GetArr(shape, "joints"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 0), "JOINTS_0 are the joints of the geometry")
+    DIM played AS ARRAY = SCENE.GET(top, "animations")
+    DIM first AS MAP = played[0]
+    DIM clip AS INTEGER = CINT(first{"clip"})
+    Check(LEN(played) = 1 ANDALSO CDBL(first{"weight"}) = 1 ANDALSO GetText$(clip, "name") = "bend", "the top node plays the animation of the file as a clip")
+    DIM tracks AS ARRAY = SCENE.GET(clip, "tracks")
+    DIM track AS MAP = tracks[0]
+    DIM text$ AS STRING = track{"node"}
+    Check(LEN(tracks) = 1 ANDALSO text$ = "root/tip", "a channel is a track that names its node by its path")
+    SCENE.TIME(0)
+    Check(Hits(top, 0, 1.9) ANDALSO NOT Hits(top, -0.8, 1), "at the time 0 the loaded strip is at rest")
+    SCENE.TIME(0.5)
+    Near(TurnOf(tip), 45, "the clip of the file turns its bone")
+    SCENE.SET(top, "animations", {"clip": clip, "loop": FALSE})
+    SCENE.TIME(1)
+    Check(Hits(top, -0.8, 1) ANDALSO NOT Hits(top, 0, 1.9), "and the skin follows")
+
+    ' what is put right
+    top = SCENE.LOAD(Fixture$("heavy.gltf", "", "", FixtureBin$(1, 3, 1)))
+    shape = SCENE.GET(SCENE.FIND(top, "strip"), "geometry")
+    Near(CDBL(GetArr(shape, "jointweights")[0]), 1, "shares that do not add up to 1 are divided by their sum")
+    top = SCENE.LOAD(Fixture$("nobind.gltf", ",'inverseBindMatrices':4", "", good$))
+    Check(SameList(GetArr(SCENE.FIND(top, "strip"), "bindmatrices"), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 0), "a skin without inverse bind matrices gets unit matrices")
+    top = SCENE.LOAD(Fixture$("noname.gltf", "{'name':'tip','translation'", "{'translation'", good$))
+    played = SCENE.GET(top, "animations")
+    first = played[0]
+    tracks = SCENE.GET(CINT(first{"clip"}), "tracks")
+    track = tracks[0]
+    text$ = track{"node"}
+    Check(text$ = "root/node2" ANDALSO CINT(SCENE.FIND(top, "root/node2")) <> 0, "a moved node without a name is named by its number in the file")
+    top = SCENE.LOAD(Fixture$("otherpath.gltf", "'path':'rotation'", "'path':'pointer'", good$))
+    played = SCENE.GET(top, "animations")
+    first = played[0]
+    Check(LEN(GetArr(CINT(first{"clip"}), "tracks")) = 0, "a channel onto another property is left out")
+
+    ' what is refused: an error that names the file
+    DIM path$ AS STRING = Fixture$("joint.gltf", "", "", FixtureBin$(5, 1, 1))
+    DIM msg$ AS STRING = LoadError$(path$)
+    Raises(msg$, "names the joint 5, its skin has 2", "a joint beyond the joints of the skin is an error")
+    Check(INSTR(msg$, path$) >= 0, "that names the file")
+    Raises(LoadError$(Fixture$("minus.gltf", "", "", FixtureBin$(1, -1, 1))), "0 or more", "a share below 0 is an error")
+    Raises(LoadError$(Fixture$("zero.gltf", "", "", FixtureBin$(1, 0, 1))), "are all 0", "a vertex without a share is an error")
+    Raises(LoadError$(Fixture$("nan.gltf", "", "", FixtureBin$(1, endless, 1))), "finite", "a share that is not finite is an error")
+    Raises(LoadError$(Fixture$("times.gltf", "", "", FixtureBin$(1, 1, 0))), "larger than the one before", "times that do not rise are an error")
+    Raises(LoadError$(Fixture$("timenan.gltf", "", "", FixtureBin$(1, 1, endless))), "finite", "a time that is not finite is an error")
+    Raises(LoadError$(Fixture$("cycle.gltf", "{'name':'tip','translation':[0,1,0]}", "{'name':'tip','children':[1]}", good$)), "", "bones that hold each other are an error")
+    Raises(LoadError$(Fixture$("self.gltf", "{'name':'tip','translation':[0,1,0]}", "{'name':'tip','children':[2]}", good$)), "", "a bone that holds itself is an error")
+    Raises(LoadError$(Fixture$("outside.gltf", "'scenes':[{'nodes':[0,1]}]", "'scenes':[{'nodes':[0]}]", good$)), "is no node of the scene", "a joint outside the scene is an error")
+    Raises(LoadError$(Fixture$("nojoint.gltf", "'joints':[1,2]", "'joints':[]", good$)), "", "a skin without joints is an error")
+    Raises(LoadError$(Fixture$("farjoint.gltf", "'joints':[1,2]", "'joints':[1,9]", good$)), "", "a joint that names no node is an error")
+    Raises(LoadError$(Fixture$("manyjoints.gltf", "'joints':[1,2]", "'joints':[1" + REPEAT$(",2", 256) + "]", good$)), "257 joints", "more than 256 joints are an error")
+    Raises(LoadError$(Fixture$("fewbind.gltf", "{'bufferView':4,'componentType':5126,'count':2,'type':'MAT4'}", "{'bufferView':4,'componentType':5126,'count':1,'type':'MAT4'}", good$)), "one MAT4 for each joint", "inverse bind matrices that are not one for each joint are an error")
+    Raises(LoadError$(Fixture$("bindtype.gltf", "'inverseBindMatrices':4", "'inverseBindMatrices':3", good$)), "one MAT4 for each joint", "inverse bind matrices of another type are an error")
+    Raises(LoadError$(Fixture$("jointtype.gltf", "{'bufferView':2,'componentType':5121,'count':6,'type':'VEC4'}", "{'bufferView':2,'componentType':5121,'count':6,'type':'VEC3'}", good$)), "one VEC4 for each vertex", "JOINTS_0 of another type is an error")
+    Raises(LoadError$(Fixture$("jointcount.gltf", "{'bufferView':2,'componentType':5121,'count':6,'type':'VEC4'}", "{'bufferView':2,'componentType':5121,'count':5,'type':'VEC4'}", good$)), "one VEC4 for each vertex", "JOINTS_0 for fewer vertices is an error")
+    Raises(LoadError$(Fixture$("jointfar.gltf", "{'buffer':0,'byteOffset':96,'byteLength':24}", "{'buffer':0,'byteOffset':380,'byteLength':24}", good$)), "", "JOINTS_0 beyond the binary part is an error")
+    Raises(LoadError$(Fixture$("keys.gltf", "{'bufferView':5,'componentType':5126,'count':2,'type':'SCALAR'", "{'bufferView':5,'componentType':5126,'count':1000000000,'type':'SCALAR'", good$)), "", "a thousand million keys in a file of 400 bytes are an error")
+    Raises(LoadError$(Fixture$("keys2.gltf", "{'bufferView':5,'componentType':5126,'count':2,'type':'SCALAR'", "{'bufferView':5,'componentType':5126,'count':3000000,'type':'SCALAR'", good$)), "", "three million keys in a file of 400 bytes are an error")
+    Raises(LoadError$(Fixture$("values.gltf", "{'bufferView':6,'componentType':5126,'count':2,'type':'VEC4'}", "{'bufferView':6,'componentType':5126,'count':1,'type':'VEC4'}", good$)), "keys ask for 2", "values that are not as many as the keys ask for are an error")
+    Raises(LoadError$(Fixture$("valuetype.gltf", "'output':6", "'output':5", good$)), "keys ask for", "values of another type are an error")
+    Raises(LoadError$(Fixture$("sampler.gltf", "'sampler':0", "'sampler':4", good$)), "", "a channel without its sampler is an error")
+    Raises(LoadError$(Fixture$("skinfar.gltf", "'skin':0", "'skin':3", good$)), "", "a node with a skin the file does not have is an error")
+    Raises(LoadError$(Fixture$("cubic.gltf", "'LINEAR'", "'CUBICSPLINE'", good$)), "keys ask for 6", "a cubic sampler with too few values is an error")
+    top = SCENE.LOAD(Fixture$("after.gltf", "", "", good$))
+    Check(CINT(SCENE.FIND(top, "strip")) <> 0, "after all refused files a good one still loads")
+ENDSUB
+
+SUB OwnGltf(ending$)
+    MakeFigure("standard")
+    DIM shape AS INTEGER = figShape
+    SCENE.SET(shape, "morph", {"name": "wide", "positions": [-1, 0, 0,  1, 0, 0,  -1, 0, 0,  1, 0, 0,  -1, 0, 0,  1, 0, 0]})
+    DIM clip AS INTEGER = BendClip()
+    DIM grow AS INTEGER = SCENE.CREATE("clip", {"name": "grow", "tracks": [ _
+        {"node": "strip", "property": "weights", "targets": ["wide"], "times": [0, 1], "values": [0, 1]}, _
+        {"node": "root", "property": "position", "interpolation": "step", "times": [0, 4], "values": [0, 0, 0,  0, 0, 0.5]}, _
+        {"node": "root", "property": "scale", "interpolation": "cubicspline", "times": [0, 4], "values": [0, 0, 0, 1, 1, 1, 0, 0, 0,  0, 0, 0, 1, 1, 1, 0, 0, 0]}, _
+        {"node": "gone", "property": "position", "times": [0], "values": [1, 2, 3]}]})
+    SCENE.SET(figTop, "animations", [{"clip": clip, "loop": FALSE, "weight": 1, "start": 0.5}, {"clip": grow, "weight": 0, "fadein": 2}])
+    DIM path$ AS STRING = NewPath$("figure" + ending$)
+    IF ending$ = ".gltf" THEN madeFiles = APPEND(madeFiles, "tmp/skin_figure.bin")
+    NoError(SaveError$(figTop, path$), "a figure with bones and clips is saved as " + ending$)
+    DIM top AS INTEGER = SCENE.LOAD(path$)
+    DIM mesh AS INTEGER = SCENE.FIND(top, "strip")
+    DIM tip AS INTEGER = SCENE.FIND(top, "root/tip")
+    DIM bones AS ARRAY = SCENE.GET(mesh, "bones")
+    Check(LEN(bones) = 2 ANDALSO CINT(bones[1]) = tip, ending$ + ": the loaded mesh has the loaded nodes as its bones")
+    Check(SameList(GetArr(mesh, "bindmatrices"), GetArr(figMesh, "bindmatrices"), 0.000001), ending$ + ": and its bind matrices")
+    DIM loadedShape AS INTEGER = SCENE.GET(mesh, "geometry")
+    Check(SameList(GetArr(loadedShape, "joints"), GetArr(shape, "joints"), 0) ANDALSO SameList(GetArr(loadedShape, "jointweights"), GetArr(shape, "jointweights"), 0.000001), ending$ + ": its geometry has joints and shares")
+    DIM played AS ARRAY = SCENE.GET(top, "animations")
+    DIM first AS MAP = played[0]
+    DIM later AS MAP = played[1]
+    DIM flag AS BOOLEAN = first{"loop"}
+    Check(LEN(played) = 2 ANDALSO CDBL(first{"start"}) = 0.5 ANDALSO NOT flag ANDALSO CDBL(later{"fadein"}) = 2 ANDALSO CDBL(later{"weight"}) = 0, ending$ + ": the animations of the node come back")
+    DIM bend AS INTEGER = CINT(first{"clip"})
+    DIM grown AS INTEGER = CINT(later{"clip"})
+    Check(GetText$(bend, "name") = "bend" ANDALSO GetText$(grown, "name") = "grow", ending$ + ": the clips keep their names")
+    DIM tracks AS ARRAY = SCENE.GET(grown, "tracks")
+    Check(LEN(tracks) = 3, ending$ + ": a track that reaches no node is not written, the others are")
+    DIM track AS MAP = tracks[0]
+    DIM text$ AS STRING = track{"property"}
+    DIM names AS ARRAY = track{"targets"}
+    DIM nameOne$ AS STRING = names[0]
+    Check(text$ = "weights" ANDALSO LEN(names) = 1 ANDALSO nameOne$ = "wide", ending$ + ": a weights track comes back for the targets of the mesh")
+    track = tracks[1]
+    text$ = track{"interpolation"}
+    DIM pathText$ AS STRING = track{"node"}
+    Check(text$ = "step" ANDALSO pathText$ = "root", ending$ + ": a step track stays a step track")
+    track = tracks[2]
+    text$ = track{"interpolation"}
+    Check(text$ = "cubicspline" ANDALSO LEN(GetArr(grown, "tracks")) = 3, ending$ + ": a cubic track stays cubic")
+    Near(GetNum(grown, "duration"), 4, ending$ + ": the duration comes back")
+    SCENE.TIME(1.5)
+    Check(Hits(top, -0.8, 1) ANDALSO NOT Hits(top, 0, 1.9), ending$ + ": the loaded figure bends as the saved one")
+    SCENE.SET(top, "animations", {"clip": grown, "loop": FALSE})
+    SCENE.TIME(1)
+    Check(Hits(top, 1.4, 0.5) ANDALSO NOT Hits(top, 1.6, 0.5), ending$ + ": the loaded weights track widens the strip")
+    DIM again$ AS STRING = NewPath$("figure_again" + ending$)
+    IF ending$ = ".gltf" THEN madeFiles = APPEND(madeFiles, "tmp/skin_figure_again.bin")
+    SCENE.SET(top, "animations", played)
+    NoError(SaveError$(top, again$), ending$ + ": the loaded figure is saved again")
+    IF ending$ = ".glb" THEN
+        Check(SameBytes(path$, again$), ending$ + ": and gives the same file byte for byte")
+    ELSE
+        Check(SameBytes("tmp/skin_figure.bin", "tmp/skin_figure_again.bin"), ending$ + ": and gives the same binary part byte for byte")
+        Check(REPLACE$(TXTREADER$(again$), "skin_figure_again.bin", "skin_figure.bin") = TXTREADER$(path$), ending$ + ": and the same text but for the name of the binary part")
+    ENDIF
+    Raises(SaveError$(figMesh, NewPath$("lone" + ending$)), "does not lie in the saved tree", ending$ + ": a bone outside the saved tree is an error")
+ENDSUB
+
+' ---- pictures ----
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+
+' A scene with a light that throws shadows, a floor and a camera in front.
+SUB Stage()
+    world = CINT(SCENE.CREATE("scene", {"background": [20, 30, 60]}))
+    eye = CINT(SCENE.CREATE("perspective", {"position": [0, 1, 6], "fov": 40}))
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [2, 6, 4], "castshadow": TRUE, "shadowbox": 6})
+    SCENE.ADD(world, sun)
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.3}))
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 8, "height": 0.1, "depth": 8}), _
+        "material": SCENE.CREATE("standard", {"color": [200, 200, 200]}), "position": [0, -0.2, 0], "receiveshadow": TRUE})
+    SCENE.ADD(world, ground)
+ENDSUB
+
+FUNC Shot$(w AS INTEGER, v AS INTEGER) AS STRING
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(w, v, path$, 96, 96)
+    RETURN path$
+ENDFUNC
+
+FUNC Differing(pathA$, pathB$) AS INTEGER
+    DIM c AS MAP = SCENE.COMPARE(pathA$, pathB$)
+    RETURN CINT(c{"differing"})
+ENDFUNC
+
+SUB PicturesOf(matKind$)
+    Stage()
+    MakeFigure(matKind$)
+    SCENE.ADD(world, figTop)
+    SCENE.SET(figMesh, "castshadow", TRUE)
+    SCENE.SET(figMesh, "receiveshadow", TRUE)
+    DIM clip AS INTEGER = BendClip()
+    SCENE.SET(world, "animations", {"clip": SCENE.CREATE("clip", {"tracks": [{"node": "figure/root/tip", "property": "rotation", "times": [0, 1], "values": [0, 0, 0,  0, 0, 90]}]}), "loop": FALSE})
+    SCENE.TIME(0)
+    DIM rest$ AS STRING = Shot$(world, eye)
+    Check(WarningCount() = 0, matKind$ + ": a skinned mesh is drawn without a warning")
+    SCENE.TIME(0.5)
+    DIM middle$ AS STRING = Shot$(world, eye)
+    DIM midAgain$ AS STRING = Shot$(world, eye)
+    Check(SameBytes(middle$, midAgain$), matKind$ + ": two drawings at one time are the same file")
+    SCENE.TIME(1)
+    DIM bent$ AS STRING = Shot$(world, eye)
+    Check(Differing(rest$, middle$) > 20 ANDALSO Differing(middle$, bent$) > 20, matKind$ + ": the picture follows the clock")
+    SCENE.TIME(0.5)
+    DIM midBack$ AS STRING = Shot$(world, eye)
+    Check(SameBytes(middle$, midBack$), matKind$ + ": a clock set back gives the earlier picture")
+    SCENE.TIME(0)
+    DIM restBack$ AS STRING = Shot$(world, eye)
+    Check(SameBytes(rest$, restBack$), matKind$ + ": and the first one")
+
+    ' the same pose from a property, without a clip, is the same picture
+    SCENE.SET(world, "animations", [])
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    DIM posed$ AS STRING = Shot$(world, eye)
+    Check(Differing(bent$, posed$) = 0, matKind$ + ": a pose from a clip is drawn as the same pose written by hand")
+    ' a mesh without bones at the bent place: the skin on the graphics card and the ray agree
+    DIM h AS MAP = SCENE.PICK(world, eye, 30, 40, 96, 96)
+    DIM seen AS BOOLEAN = CINT(h{"node"}) = figMesh
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    h = SCENE.PICK(world, eye, 30, 40, 96, 96)
+    Check(seen ANDALSO CINT(h{"node"}) <> figMesh, matKind$ + ": SCENE.PICK finds the bent strip where the picture shows it")
+ENDSUB
+
+SUB Passes()
+    Stage()
+    BuildFigure("toon", TubeShape())
+    SCENE.ADD(world, figTop)
+    SCENE.SET(figMesh, "castshadow", TRUE)
+    SCENE.TIME(0)
+    DIM plain$ AS STRING = Shot$(world, eye)
+    DIM shadowsRest AS DOUBLE = CDBL(SCENE.STATS(){"shadow_calls"})
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    DIM bent$ AS STRING = Shot$(world, eye)
+    Check(shadowsRest >= 1 ANDALSO Differing(plain$, bent$) > 20, "a toon mesh with a shadow follows its bones")
+    ' the shadow alone: the strip itself hidden behind the camera's far plane is not possible, so compare the floor
+    SCENE.SET(figMesh, "castshadow", FALSE)
+    DIM noShadow$ AS STRING = Shot$(world, eye)
+    Check(Differing(bent$, noShadow$) > 5, "the bent strip throws a shadow")
+    SCENE.SET(figMesh, "castshadow", TRUE)
+    SCENE.SET(figMesh, "outline", 4)
+    SCENE.SET(figMesh, "outlinecolor", [0, 255, 0])
+    DIM lined$ AS STRING = Shot$(world, eye)
+    Check(Differing(bent$, lined$) > 20 AND WarningCount() = 0, "the line around a skinned mesh is drawn")
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    DIM linedRest$ AS STRING = Shot$(world, eye)
+    Check(Differing(lined$, linedRest$) > 20, "and follows the bones")
+    SCENE.SET(figMesh, "outline", 0)
+
+    ' instances: each shows the pose of the mesh
+    SCENE.SET(figMesh, "instances", [[-1.5, 0, 0, 0, 0, 0, 1, 1, 1], [1.5, 0, 0, 0, 0, 0, 1, 1, 1]])
+    DIM twoRest$ AS STRING = Shot$(world, eye)
+    Check(CDBL(SCENE.STATS(){"triangles"}) >= 8 ANDALSO Hits(figTop, 1.5, 1.9) ANDALSO Hits(figTop, -1.5, 1.9) ANDALSO NOT Hits(figTop, 0, 1.9), "an instanced mesh with bones is drawn and found at its instances")
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    DIM twoBent$ AS STRING = Shot$(world, eye)
+    Check(Differing(twoRest$, twoBent$) > 20 ANDALSO Hits(figTop, 0.7, 1) ANDALSO Hits(figTop, -2.3, 1) ANDALSO NOT Hits(figTop, 1.5, 1.9), "every instance shows the pose of its mesh")
+    SCENE.SET(figMesh, "instances", [])
+
+    ' the debug views
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM i AS INTEGER
+    DIM viewName$ AS STRING
+    DIM a$ AS STRING
+    DIM b$ AS STRING
+    FOR i = 0 TO 3
+        viewName$ = views[i]
+        SCENE.SET(figTip, "rotation", [0, 0, 0])
+        a$ = NextShot$()
+        SCENE.SNAPSHOT(world, eye, a$, 96, 96, viewName$)
+        SCENE.SET(figTip, "rotation", [0, 0, 90])
+        b$ = NextShot$()
+        SCENE.SNAPSHOT(world, eye, b$, 96, 96, viewName$)
+        Check(Differing(a$, b$) > 5, "the view " + viewName$ + " follows the bones")
+    NEXT i
+ENDSUB
+
+' A plain mesh drawn after a skinned one keeps its place: the skinned strip
+' is hidden behind a wall, so the picture with it must be the picture without.
+SUB Leaks(matKind$)
+    DIM room AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 60]})
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"left": -3, "right": 3, "bottom": -1, "top": 5, "position": [0, 0, 9]})
+    SCENE.ADD(room, SCENE.CREATE("ambient"))
+    MakeFigure(matKind$)
+    SCENE.ADD(room, figTop)
+    SCENE.SET(figRoot, "position", [1, 1, 0])
+    SCENE.SET(figRoot, "rotation", [0, 0, 30])
+    DIM wallCoat AS INTEGER = SCENE.CREATE(matKind$)
+    IF matKind$ <> "normal" THEN SCENE.SET(wallCoat, "color", [0, 200, 0])
+    DIM wall AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 5.5, "height": 5.5, "depth": 0.5}), _
+        "material": wallCoat, "position": [0, 2, 3]})
+    SCENE.ADD(room, wall)
+    DIM with$ AS STRING = Shot$(room, viewer)
+    Check(CDBL(SCENE.STATS(){"draw_calls"}) = 2, matKind$ + ": the skinned strip and the wall are both drawn")
+    SCENE.SET(figMesh, "visible", FALSE)
+    DIM without$ AS STRING = Shot$(room, viewer)
+    Check(SameBytes(with$, without$), matKind$ + ": a mesh without bones drawn after a skinned one is not moved by its bones")
+    SCENE.SET(figMesh, "visible", TRUE)
+    SCENE.SET(wall, "visible", FALSE)
+    DIM alone$ AS STRING = Shot$(room, viewer)
+    Check(Differing(with$, alone$) > 100, matKind$ + ": the strip behind the wall was there")
+ENDSUB
+
+' A skinned mesh with a picture on it, lit and in shadow: the units the bones
+' and the picture are read from do not meet.
+SUB Textured()
+    Stage()
+    DIM sheet$ AS STRING = Shot$(world, eye)
+    BuildFigure("standard", StripShape())
+    SCENE.SET(figShape, "uvs", [0, 0,  1, 0,  0, 0.5,  1, 0.5,  0, 1,  1, 1])
+    DIM coat AS INTEGER = SCENE.GET(figMesh, "material")
+    SCENE.SET(coat, "color", [255, 255, 255])
+    SCENE.SET(coat, "map", sheet$)
+    SCENE.SET(figMesh, "castshadow", TRUE)
+    SCENE.SET(figMesh, "receiveshadow", TRUE)
+    SCENE.ADD(world, figTop)
+    DIM skinned$ AS STRING = Shot$(world, eye)
+    Check(WarningCount() = 0, "a skinned mesh with a map is drawn without a warning")
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    DIM bent$ AS STRING = Shot$(world, eye)
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    SCENE.SET(figMesh, "bones", [])
+    DIM bare$ AS STRING = Shot$(world, eye)
+    Check(Differing(skinned$, bare$) = 0, "at rest a skinned mesh with a map and shadows is the picture of the mesh without bones")
+    Check(Differing(skinned$, bent$) > 20, "and it follows its bones")
+    SCENE.SET(coat, "map", "")
+    DIM plain$ AS STRING = Shot$(world, eye)
+    Check(Differing(bare$, plain$) > 20, "the map was drawn")
+ENDSUB
+
+SUB Warnings()
+    Stage()
+    MakeFigure("basic")
+    SCENE.ADD(world, figTop)
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    DIM bent$ AS STRING = Shot$(world, eye)
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    DIM rest$ AS STRING = Shot$(world, eye)
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+
+    ' a joint beyond the bones
+    SCENE.SET(figMesh, "bones", [figRoot])
+    DIM shot$ AS STRING = Shot$(world, eye)
+    Check(Warned("a joint names the place 1, the mesh has 1 bones") ANDALSO Warned("drawn without its skin"), "a joint beyond the bones of the mesh is a warning")
+    Check(SameBytes(shot$, rest$), "and the mesh is drawn without its skin")
+    Check(Hits(figTop, 0, 1.9), "and found without it")
+    ' a place that is used with the share 0 is not looked at
+    DIM joints AS ARRAY = GetArr(figShape, "joints")
+    joints[1] = 200
+    SCENE.SET(figShape, "joints", joints)
+    SCENE.SET(figTip, "rotation", [0, 0, 0])
+    SCENE.SET(figMesh, "bones", [figRoot, figTip])
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    shot$ = Shot$(world, eye)
+    Check(WarningCount() = 0 ANDALSO SameBytes(shot$, bent$), "a place with the share 0 is not looked at")
+
+    ' a geometry without a skin
+    DIM bare AS INTEGER = SCENE.CREATE("geometry", {"positions": GetArr(figShape, "positions"), "indices": GetArr(figShape, "indices")})
+    SCENE.SET(figMesh, "geometry", bare)
+    shot$ = Shot$(world, eye)
+    Check(Warned("has no " + dq$ + "joints" + dq$ + " and " + dq$ + "jointweights" + dq$), "bones on a geometry without joints are a warning")
+    Check(SameBytes(shot$, rest$), "and the mesh is drawn without a skin")
+    SCENE.SET(figMesh, "geometry", figShape)
+
+    ' a matrix that is not finite
+    SCENE.SET(figTip, "scale", [1e200, 1e200, 1e200])
+    SCENE.SET(figRoot, "scale", [1e200, 1e200, 1e200])
+    NoError(SnapError$(world, eye, NextShot$()), "bones whose matrix is not finite are no error")
+    Check(Warned("not finite") ORELSE Warned("cannot be inverted"), "but a warning")
+    SCENE.SET(figTip, "scale", [1, 1, 1])
+    SCENE.SET(figRoot, "scale", [1, 1, 1])
+
+    ' a freed bone
+    SCENE.FREE(figTip)
+    NoError(SnapError$(world, eye, NextShot$()), "a freed bone is no error of a drawing")
+    Check(Warned("the bone at place 1 was freed"), "but a warning")
+
+    ' culling follows the bones
+    Stage()
+    MakeFigure("basic")
+    SCENE.ADD(world, figTop)
+    SCENE.SET(figMesh, "position", [500, 0, 0])
+    shot$ = Shot$(world, eye)
+    DIM st AS MAP = SCENE.STATS()
+    Check(CINT(st{"culled"}) = 0 ANDALSO CINT(st{"draw_calls"}) = 2, "a mesh that stands outside the picture is drawn when its bones hold it inside")
+    SCENE.SET(figMesh, "position", [0, 0, 0])
+    SCENE.SET(figRoot, "position", [500, 0, 0])
+    shot$ = Shot$(world, eye)
+    st = SCENE.STATS()
+    Check(CINT(st{"culled"}) = 1, "and left out when its bones carry it outside")
+ENDSUB
+
+FUNC CanDraw() AS BOOLEAN
+    DIM ok AS BOOLEAN = TRUE
+    DIM s AS INTEGER = SCENE.CREATE("scene")
+    DIM v AS INTEGER = SCENE.CREATE("perspective")
+    TRY
+        SCENE.SNAPSHOT(s, v, NextShot$(), 16, 16)
+    CATCH
+        PRINT "no picture can be drawn here ("; ERRMSG$; "), the checks of pictures are left out"
+        ok = FALSE
+    ENDTRY
+    RETURN ok
+ENDFUNC
+
+SUB RunPictures()
+    DIM kinds AS ARRAY = ["basic", "lambert", "phong", "standard", "toon", "normal"]
+    DIM i AS INTEGER
+    DIM kindName$ AS STRING
+    FOR i = 0 TO 5
+        kindName$ = kinds[i]
+        TRY
+            PicturesOf(kindName$)
+        CATCH
+            Broke("The part on pictures with " + kindName$, ERRMSG$)
+        ENDTRY
+        TRY
+            Leaks(kindName$)
+        CATCH
+            Broke("The part on a mesh after a skinned one with " + kindName$, ERRMSG$)
+        ENDTRY
+    NEXT i
+    TRY
+        Passes()
+    CATCH
+        Broke("The part on shadows, lines and instances", ERRMSG$)
+    ENDTRY
+    TRY
+        Textured()
+    CATCH
+        Broke("The part on a skinned mesh with a map", ERRMSG$)
+    ENDTRY
+    TRY
+        Warnings()
+    CATCH
+        Broke("The part on warnings", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Joints()
+    CATCH
+        Broke("The part on joints", ERRMSG$)
+    ENDTRY
+    TRY
+        Bones()
+    CATCH
+        Broke("The part on bones", ERRMSG$)
+    ENDTRY
+    TRY
+        Clips()
+    CATCH
+        Broke("The part on clips", ERRMSG$)
+    ENDTRY
+    TRY
+        Animations()
+    CATCH
+        Broke("The part on animations", ERRMSG$)
+    ENDTRY
+    TRY
+        Clock()
+    CATCH
+        Broke("The part on the clock", ERRMSG$)
+    ENDTRY
+    TRY
+        Curves()
+    CATCH
+        Broke("The part on curves", ERRMSG$)
+    ENDTRY
+    TRY
+        MorphWeights()
+    CATCH
+        Broke("The part on weights tracks", ERRMSG$)
+    ENDTRY
+    TRY
+        Clones()
+    CATCH
+        Broke("The part on clones", ERRMSG$)
+    ENDTRY
+    TRY
+        Prefabs()
+    CATCH
+        Broke("The part on prefabs", ERRMSG$)
+    ENDTRY
+    TRY
+        Foreign()
+    CATCH
+        Broke("The part on glTF files from elsewhere", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnGltf(".gltf")
+    CATCH
+        Broke("The part on .gltf files", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnGltf(".glb")
+    CATCH
+        Broke("The part on .glb files", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "skeletons and clips need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

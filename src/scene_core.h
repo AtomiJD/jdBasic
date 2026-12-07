@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon };
+                  Standard, Texture, Emitter, Label, Toon, Clip };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -51,6 +51,31 @@ struct Morph {
     std::vector<double> normals;    // 3 per vertex, or none
     // the least and the largest move along each axis
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+};
+
+// The most bones of a mesh, tracks of a clip, numbers in the tracks of a
+// clip (times and values together) and animations of a node.
+const size_t kMostBones = 256;
+const size_t kMostTracks = 4096;
+const size_t kMostClipNumbers = 4000000;
+const size_t kMostAnimations = 64;
+
+// One property of one node over time, as a "clip" holds it.
+struct Track {
+    enum Property { Position, Quaternion, Scale, Weights };
+    enum Interpolation { Linear, Step, CubicSpline };
+    std::string node;  // the path below the playing node
+    Property property = Position;
+    Interpolation interpolation = Linear;
+    std::vector<double> times, values;
+    std::vector<std::string> targets;  // Weights: the morph targets the values are for
+};
+
+// One clip a node plays.
+struct Animation {
+    int64_t clip = 0;
+    double weight = 1, start = 0, speed = 1, offset = 0, fadein = 0, fadeout = 0, end = 0;
+    bool loop = true, has_end = false;
 };
 
 // What is drawn in place of the materials.
@@ -188,12 +213,41 @@ struct Object {
     double outline = 0, outlinecolor[3] = {0, 0, 0};
     // a "geometry": a factor for the width of the line at each vertex, or none
     std::vector<double> outlineweights;
+
+    // a "geometry": for each vertex four places in the bones of a mesh and their shares
+    std::vector<double> joints, jointweights;
+    // the largest place a vertex uses with a share above 0, and the revision it was found for
+    mutable int most_joint = -1;
+    mutable uint64_t most_joint_revision = ~(uint64_t)0;
+    // a mesh: its bones and for each 16 numbers that carry the mesh into the bone at rest
+    std::vector<int64_t> bones;
+    std::vector<double> bindmatrices;
+    // for each bone the box around the vertices it moves, and what it was made from
+    mutable std::vector<double> bone_boxes;
+    mutable int64_t bone_boxes_geometry = 0;
+    mutable uint64_t bone_boxes_shape = ~(uint64_t)0;
+    // the triangles as the bones have them, and the matrices and the mix they were made from
+    mutable std::shared_ptr<const Shape> skinned;
+    mutable std::shared_ptr<const Shape> skinned_base;
+    mutable std::vector<double> skinned_matrices;
+    // a "clip"
+    std::vector<Track> tracks;
+    double clip_duration = 0;
+    // a node: the clips it plays
+    std::vector<Animation> animations;
+    // a node: what the clips played at the time of the last look make of it.
+    // `reached` says that a track names the node.
+    mutable bool reached = false;
+    mutable bool posed_position = false, posed_quaternion = false, posed_scale = false, posed_weights = false;
+    mutable double pose_position[3] = {0, 0, 0}, pose_quaternion[4] = {0, 0, 0, 1}, pose_scale[3] = {1, 1, 1};
+    mutable std::vector<std::pair<std::string, double>> pose_weights;
 };
 
 // A property value on its way in or out. On the way in only Number, Vector,
 // Boolean and Text occur; a handle arrives as a Number.
+struct Record;
 struct Prop {
-    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts } type = Other;
+    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts, Records } type = Other;
     double number = 0;
     bool flag = false;
     std::string text;
@@ -203,6 +257,12 @@ struct Prop {
     std::vector<Morph> morphs;                            // Morphs
     std::vector<std::pair<std::string, double>> weights;  // Weights
     std::vector<std::string> texts;                       // Texts
+    std::vector<Record> records;                          // Records: the tracks of a clip, the animations of a node
+};
+
+// A map of names and values inside a property.
+struct Record {
+    std::vector<std::pair<std::string, Prop>> fields;
 };
 
 bool is_node(Kind k);
@@ -233,6 +293,8 @@ Object& object_at(int64_t handle, const char* fn);
 // nullptr for 0, an unknown or a freed handle.
 Object* find(int64_t handle);
 
+// The matrix of a node in its parent, with the pose the clips played at
+// the time of the scene clock give it.
 void local_matrix(const Object& o, double out[16]);
 void world_matrix(int64_t handle, double out[16]);
 // aspect_for_zero stands in for an "aspect" of 0; at 0 the window's is taken.
@@ -248,7 +310,9 @@ const Shape& shape_of(const Object& geometry);
 // The matrix of an instance from its position, rotation in degrees and scale.
 void instance_matrix(const double* nine, double m[16]);
 // The box around all instances of a mesh, in its space. False without instances or vertices.
-bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]);
+// With `mesh_handle` the box follows the bones of the mesh.
+bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3],
+                  int64_t mesh_handle = 0);
 std::shared_ptr<const Shape> build_shape(const Object& geometry);
 // The bounds and the sphere of a shape from its positions.
 void measure_shape(Shape& shape);
@@ -261,8 +325,27 @@ bool morph_weights(const Object& mesh, const Object& geometry, std::vector<doubl
 // A box around the geometry as the mesh mixes it; false when the mesh mixes nothing.
 bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]);
 // The shape a mesh shows: the geometry's own, or with weights the mix of
-// its morph targets, kept until the weights or the geometry change.
-std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry);
+// its morph targets, kept until the weights or the geometry change. With
+// `mesh_handle` the triangles are where the bones of the mesh have them.
+std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry, int64_t mesh_handle = 0);
+
+// The weights of a mesh as the clips played at the time of the scene clock
+// leave them, and a number that changes when they do.
+const std::vector<std::pair<std::string, double>>& shown_weights(const Object& mesh);
+uint64_t weights_stamp(const Object& mesh);
+
+// For each bone of a mesh 16 numbers: the matrix that carries a vertex of
+// the geometry to where the bone has it, in the space of the mesh. False
+// when the mesh is drawn without a skin; `why` then says why, or is empty
+// for a mesh without bones.
+bool skin_matrices(int64_t mesh_handle, const Object& mesh, const Object& geometry, std::vector<double>& out,
+                   std::string* why = nullptr);
+// A box in the space of the mesh that holds every vertex as the bones have
+// it. False for a mesh without a skin.
+bool skin_bounds(int64_t mesh_handle, const Object& mesh, const Object& geometry, double lo[3], double hi[3]);
+
+// Says that a node was moved without SCENE.SET.
+void note_edit();
 
 // What one of the pictures of a material resolves to.
 Lookup lookup_of(const Object& material, int slot);
@@ -295,6 +378,13 @@ struct Stats {
 // The scene clock in seconds. It follows the real clock until it is set.
 double clock_now();
 void clock_set(double seconds);
+// While one of these lives the clock answers the time it had when the first was made.
+struct ClockHold {
+    ClockHold();
+    ~ClockHold();
+    ClockHold(const ClockHold&) = delete;
+    ClockHold& operator=(const ClockHold&) = delete;
+};
 
 void mat4_multiply(double out[16], const double a[16], const double b[16]);
 bool mat4_invert(double out[16], const double m[16]);

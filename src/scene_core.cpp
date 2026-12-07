@@ -55,6 +55,7 @@ Access access_of(Kind k, const std::string& p) {
             return Access::ReadWrite;
         if (p == "lookat") return Access::WriteOnly;
         if (one_of(p, {"parent", "children", "matrix", "worldmatrix", "path"})) return Access::ReadOnly;
+        if (p == "animations") return Access::ReadWrite;
     }
     if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
     if (is_material(k) && p == "side") return Access::ReadWrite;
@@ -129,6 +130,7 @@ Access access_of(Kind k, const std::string& p) {
         case Kind::Geometry:
             if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
             if (one_of(p, {"morph", "morphs"})) return Access::ReadWrite;
+            if (one_of(p, {"joints", "jointweights"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
             if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
@@ -138,6 +140,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors"}))
                 return Access::ReadWrite;
             if (p == "weights") return Access::ReadWrite;
+            if (one_of(p, {"bones", "bindmatrices"})) return Access::ReadWrite;
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
@@ -159,6 +162,10 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Box:
             if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
+            break;
+        case Kind::Clip:
+            if (one_of(p, {"name", "tracks"})) return Access::ReadWrite;
+            if (p == "duration") return Access::ReadOnly;
             break;
         case Kind::Basic:
             if (one_of(p, {"color", "map", "opacity", "transparent", "blending", "alphatest"})) return Access::ReadWrite;
@@ -402,6 +409,7 @@ const char* kind_name(Kind k) {
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
+        case Kind::Clip:         return "clip";
     }
     return "";
 }
@@ -423,7 +431,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon};
+                                 Kind::Toon, Kind::Clip};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -509,7 +517,32 @@ void set_own_array(Object& o, const std::string& p, const Prop& v, const char* f
         if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.colors.clear(); o.indices.clear(); }
         if (n / 3 != vertices) o.morphs.clear();
         if (n / 3 != vertices) o.outlineweights.clear();
+        if (n / 3 != vertices) { o.joints.clear(); o.jointweights.clear(); }
         o.positions = v.vector;
+    } else if (p == "joints") {
+        if (n != 0 && n != vertices * 4)
+            fail(fn, quoted(p) + " needs 4 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d < (double)kMostBones) || d != std::floor(d))
+                fail(fn, quoted(p) + " needs whole numbers from 0 to " + std::to_string(kMostBones - 1));
+        o.joints = v.vector;
+    } else if (p == "jointweights") {
+        if (n != 0 && n != vertices * 4)
+            fail(fn, quoted(p) + " needs 4 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        std::vector<double> shares = v.vector;
+        for (size_t at = 0; at + 4 <= n; at += 4) {
+            double sum = 0;
+            for (size_t k = 0; k < 4; k++) {
+                const double d = shares[at + k];
+                if (!std::isfinite(d) || d < 0) fail(fn, quoted(p) + " needs finite numbers of 0 or more");
+                sum += d;
+            }
+            if (!(sum > 0) || !std::isfinite(sum))
+                fail(fn, quoted(p) + ": the four shares of vertex " + std::to_string(at / 4) + " are all 0");
+            if (sum != 1.0)
+                for (size_t k = 0; k < 4; k++) shares[at + k] /= sum;
+        }
+        o.jointweights = std::move(shares);
     } else if (p == "outlineweights") {
         if (n != 0 && n != vertices)
             fail(fn, quoted(p) + " needs 1 number for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
@@ -674,6 +707,8 @@ Prop get_geometry(Object& o, const std::string& p) {
     if (p == "uvs")       return vector_out(o.uvs.data(), o.uvs.size());
     if (p == "colors")    return vector_out(o.colors.data(), o.colors.size());
     if (p == "outlineweights") return vector_out(o.outlineweights.data(), o.outlineweights.size());
+    if (p == "joints")       return vector_out(o.joints.data(), o.joints.size());
+    if (p == "jointweights") return vector_out(o.jointweights.data(), o.jointweights.size());
     if (p == "indices") {
         Prop r; r.type = Prop::Vector; r.vector.assign(o.indices.begin(), o.indices.end()); return r;
     }
@@ -854,12 +889,283 @@ Prop get_texture(const Object& o, const std::string& p) {
     return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
+namespace {
+
+// Counts every write, and the writes that can change which node a track reaches.
+uint64_t g_edits = 1, g_structure = 1;
+// The nodes that have animations; one that was freed stays until the next look.
+std::vector<int64_t> g_players;
+
+// The records of "tracks" and "animations": an array of maps, one map, or an empty array.
+const std::vector<Record>& records_in(const Prop& v, const std::string& p, const char* what, const char* fn) {
+    static const std::vector<Record> none;
+    if (v.type == Prop::Records) return v.records;
+    if (v.type == Prop::Vector && v.vector.empty()) return none;
+    fail(fn, quoted(p) + " needs " + what);
+}
+
+double finite_in(const Prop& v, const std::string& said, const char* fn) {
+    if (v.type != Prop::Number || !std::isfinite(v.number)) fail(fn, said + " needs a finite number");
+    return v.number;
+}
+
+void set_tracks(Object& o, const Prop& v, const char* fn) {
+    const std::vector<Record>& records = records_in(v, "tracks", "an array of maps with \"node\", \"property\", \"times\" and \"values\"", fn);
+    if (records.size() > kMostTracks)
+        fail(fn, "a clip holds at most " + std::to_string(kMostTracks) + " tracks");
+    std::vector<Track> tracks;
+    size_t numbers = 0;
+    double duration = 0;
+    for (size_t at = 0; at < records.size(); at++) {
+        const std::string said = "track " + std::to_string(at) + ": ";
+        Track t;
+        bool has_property = false, degrees = false;
+        const Prop* times = nullptr;
+        const Prop* values = nullptr;
+        for (const auto& field : records[at].fields) {
+            const std::string& name = field.first;
+            const Prop& value = field.second;
+            if (name == "node") {
+                if (value.type != Prop::Text) fail(fn, said + "\"node\" needs a path as a string");
+                t.node = value.text;
+            } else if (name == "property") {
+                if (value.type != Prop::Text) fail(fn, said + "\"property\" needs a string");
+                if (value.text == "position") t.property = Track::Position;
+                else if (value.text == "quaternion") t.property = Track::Quaternion;
+                else if (value.text == "rotation") { t.property = Track::Quaternion; degrees = true; }
+                else if (value.text == "scale") t.property = Track::Scale;
+                else if (value.text == "weights") t.property = Track::Weights;
+                else fail(fn, said + "\"property\" is \"position\", \"quaternion\", \"rotation\", \"scale\" or \"weights\", not " + quoted(value.text));
+                has_property = true;
+            } else if (name == "interpolation") {
+                if (value.type != Prop::Text) fail(fn, said + "\"interpolation\" needs a string");
+                if (value.text == "linear") t.interpolation = Track::Linear;
+                else if (value.text == "step") t.interpolation = Track::Step;
+                else if (value.text == "cubicspline") t.interpolation = Track::CubicSpline;
+                else fail(fn, said + "\"interpolation\" is \"linear\", \"step\" or \"cubicspline\", not " + quoted(value.text));
+            } else if (name == "times" || name == "values") {
+                if (value.type != Prop::Vector) fail(fn, said + quoted(name) + " needs an array of numbers");
+                (name == "times" ? times : values) = &value;
+            } else if (name == "targets") {
+                if (value.type == Prop::Texts) t.targets = value.texts;
+                else if (!(value.type == Prop::Vector && value.vector.empty()))
+                    fail(fn, said + "\"targets\" needs an array of names");
+            } else {
+                fail(fn, said + "a track has no member " + quoted(name));
+            }
+        }
+        if (!has_property) fail(fn, said + "a track needs a \"property\"");
+        if (!times || times->vector.empty()) fail(fn, said + "a track needs \"times\" with at least one key");
+        if (!values) fail(fn, said + "a track needs \"values\"");
+        const bool weights = t.property == Track::Weights;
+        if (!weights && !t.targets.empty()) fail(fn, said + "only a \"weights\" track has \"targets\"");
+        if (weights && (t.targets.empty() || t.targets.size() > kMostMorphs))
+            fail(fn, said + "a \"weights\" track needs 1 to " + std::to_string(kMostMorphs) + " names in \"targets\"");
+        for (const std::string& name : t.targets)
+            if (name.empty()) fail(fn, said + "a name in \"targets\" is empty");
+        if (degrees && t.interpolation == Track::CubicSpline)
+            fail(fn, said + "\"rotation\" cannot be \"cubicspline\"; give a \"quaternion\"");
+        const size_t keys = times->vector.size();
+        const size_t given = degrees ? 3 : (t.property == Track::Quaternion ? 4 : (weights ? t.targets.size() : 3));
+        const size_t each = given * (t.interpolation == Track::CubicSpline ? 3 : 1);
+        numbers += keys + values->vector.size();
+        if (numbers > kMostClipNumbers)
+            fail(fn, "the tracks of a clip hold at most " + std::to_string(kMostClipNumbers) + " numbers");
+        if (values->vector.size() != keys * each)
+            fail(fn, said + "\"values\" needs " + std::to_string(each) + " numbers for each of the " + std::to_string(keys) +
+                     " keys, got " + std::to_string(values->vector.size()));
+        for (size_t k = 0; k < keys; k++) {
+            const double time = times->vector[k];
+            if (!std::isfinite(time) || time < 0) fail(fn, said + "\"times\" needs finite numbers of 0 or more");
+            if (k > 0 && !(time > times->vector[k - 1])) fail(fn, said + "each of the \"times\" must be larger than the one before");
+        }
+        for (double d : values->vector)
+            if (!std::isfinite(d)) fail(fn, said + "\"values\" needs finite numbers");
+        t.times = times->vector;
+        if (degrees) {
+            t.values.resize(keys * 4);
+            for (size_t k = 0; k < keys; k++) euler_to_quat(&values->vector[k * 3], &t.values[k * 4]);
+        } else {
+            t.values = values->vector;
+        }
+        if (t.property == Track::Quaternion && !degrees) {
+            const bool curve = t.interpolation == Track::CubicSpline;
+            for (size_t k = 0; k < keys; k++) {
+                double* q = &t.values[curve ? (k * 3 + 1) * 4 : k * 4];
+                const double len = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+                if (!(len > 0) || !std::isfinite(len)) fail(fn, said + "the quaternion of key " + std::to_string(k) + " has length 0");
+                if (std::fabs(len - 1.0) > 1e-15)
+                    for (int i = 0; i < 4; i++) q[i] /= len;
+            }
+        }
+        duration = std::max(duration, t.times.back());
+        tracks.push_back(std::move(t));
+    }
+    o.tracks = std::move(tracks);
+    o.clip_duration = duration;
+    g_structure++;
+}
+
+Prop tracks_out(const Object& o) {
+    Prop out;
+    out.type = Prop::Records;
+    for (const Track& t : o.tracks) {
+        Record r;
+        auto text = [&](const char* name, const std::string& value) {
+            Prop p; p.type = Prop::Text; p.text = value;
+            r.fields.emplace_back(name, std::move(p));
+        };
+        text("node", t.node);
+        static const char* const properties[] = {"position", "quaternion", "scale", "weights"};
+        text("property", properties[t.property]);
+        static const char* const curves[] = {"linear", "step", "cubicspline"};
+        text("interpolation", curves[t.interpolation]);
+        if (t.property == Track::Weights) {
+            Prop names; names.type = Prop::Texts; names.texts = t.targets;
+            r.fields.emplace_back("targets", std::move(names));
+        }
+        r.fields.emplace_back("times", vector_out(t.times.data(), t.times.size()));
+        r.fields.emplace_back("values", vector_out(t.values.data(), t.values.size()));
+        out.records.push_back(std::move(r));
+    }
+    return out;
+}
+
+void set_animations(int64_t handle, Object& o, const Prop& v, const char* fn) {
+    const std::vector<Record>& records = records_in(v, "animations", "a map with \"clip\", or an array of such maps", fn);
+    if (records.size() > kMostAnimations)
+        fail(fn, "a node plays at most " + std::to_string(kMostAnimations) + " animations");
+    std::vector<Animation> animations;
+    for (size_t at = 0; at < records.size(); at++) {
+        const std::string said = "animation " + std::to_string(at) + ": ";
+        Animation a;
+        bool has_clip = false;
+        for (const auto& field : records[at].fields) {
+            const std::string& name = field.first;
+            const Prop& value = field.second;
+            if (name == "clip") {
+                if (value.type != Prop::Number || value.number != std::floor(value.number) || std::fabs(value.number) > 9e15)
+                    fail(fn, said + "\"clip\" needs the handle of a clip");
+                const Object* clip = find((int64_t)value.number);
+                if (!clip) fail(fn, said + "no object with handle " + plain_number(value.number));
+                if (clip->kind != Kind::Clip)
+                    fail(fn, said + "\"clip\" needs the handle of a clip, " + plain_number(value.number) + " is a " +
+                             quoted(kind_name(clip->kind)));
+                a.clip = (int64_t)value.number;
+                has_clip = true;
+            } else if (name == "loop") {
+                if (value.type != Prop::Boolean) fail(fn, said + "\"loop\" needs TRUE or FALSE");
+                a.loop = value.flag;
+            } else if (name == "weight" || name == "fadein" || name == "fadeout") {
+                const double d = finite_in(value, said + quoted(name), fn);
+                if (d < 0) fail(fn, said + quoted(name) + " needs a number of 0 or more");
+                (name == "weight" ? a.weight : name == "fadein" ? a.fadein : a.fadeout) = d;
+            } else if (name == "start") {
+                a.start = finite_in(value, said + quoted(name), fn);
+            } else if (name == "speed") {
+                a.speed = finite_in(value, said + quoted(name), fn);
+            } else if (name == "offset") {
+                a.offset = finite_in(value, said + quoted(name), fn);
+            } else if (name == "end") {
+                a.end = finite_in(value, said + quoted(name), fn);
+                a.has_end = true;
+            } else {
+                fail(fn, said + "an animation has no member " + quoted(name));
+            }
+        }
+        if (!has_clip) fail(fn, said + "an animation needs a \"clip\"");
+        animations.push_back(a);
+    }
+    o.animations = std::move(animations);
+    if (!o.animations.empty() && std::find(g_players.begin(), g_players.end(), handle) == g_players.end())
+        g_players.push_back(handle);
+    g_structure++;
+}
+
+Prop animations_out(const Object& o) {
+    Prop out;
+    out.type = Prop::Records;
+    for (const Animation& a : o.animations) {
+        Record r;
+        r.fields.emplace_back("clip", handle_out(a.clip));
+        r.fields.emplace_back("weight", number_out(a.weight));
+        r.fields.emplace_back("start", number_out(a.start));
+        r.fields.emplace_back("speed", number_out(a.speed));
+        r.fields.emplace_back("offset", number_out(a.offset));
+        Prop loop; loop.type = Prop::Boolean; loop.flag = a.loop;
+        r.fields.emplace_back("loop", std::move(loop));
+        r.fields.emplace_back("fadein", number_out(a.fadein));
+        r.fields.emplace_back("fadeout", number_out(a.fadeout));
+        if (a.has_end) r.fields.emplace_back("end", number_out(a.end));
+        out.records.push_back(std::move(r));
+    }
+    return out;
+}
+
+// Takes the bones of a mesh and binds it: for each bone the matrix that
+// carries the mesh into the bone as both stand now.
+void set_bones(int64_t handle, Object& o, const Prop& v, const char* fn) {
+    array_in(v, "bones", fn);
+    if (v.vector.size() > kMostBones) fail(fn, "a mesh has at most " + std::to_string(kMostBones) + " bones");
+    std::vector<int64_t> bones;
+    std::vector<double> bind(v.vector.size() * 16);
+    double mesh_world[16];
+    world_matrix(handle, mesh_world);
+    for (size_t at = 0; at < v.vector.size(); at++) {
+        const double d = v.vector[at];
+        if (!std::isfinite(d) || d != std::floor(d) || std::fabs(d) > 9e15) fail(fn, "\"bones\" needs the handles of nodes");
+        const Object* bone = find((int64_t)d);
+        if (!bone) fail(fn, "\"bones\": no object with handle " + plain_number(d));
+        if (!is_node(bone->kind))
+            fail(fn, "\"bones\" needs the handles of nodes, " + plain_number(d) + " is a " + quoted(kind_name(bone->kind)));
+        double bone_world[16], inverse[16];
+        world_matrix((int64_t)d, bone_world);
+        if (!mat4_invert(inverse, bone_world))
+            fail(fn, "\"bones\": the transform of the bone " + plain_number(d) + " cannot be inverted (a scale of 0)");
+        mat4_multiply(&bind[at * 16], inverse, mesh_world);
+        for (size_t i = 0; i < 16; i++)
+            if (!std::isfinite(bind[at * 16 + i])) fail(fn, "\"bones\": the place of the bone " + plain_number(d) + " or of the mesh is not finite");
+        bones.push_back((int64_t)d);
+    }
+    o.bones = std::move(bones);
+    o.bindmatrices = std::move(bind);
+}
+
+}  // namespace
+
+void note_edit() {
+    g_edits++;
+    g_structure++;
+}
+
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     Object& o = object_at(handle, fn);
     About about(handle);
     if (checked_access(o, p, fn) == Access::ReadOnly)
         fail(fn, "property " + quoted(p) + " is read only");
+    g_edits++;
 
+    if (o.kind == Kind::Clip) {
+        if (p == "name") {
+            if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+            o.name = v.text;
+        } else {
+            set_tracks(o, v, fn);
+        }
+        return;
+    }
+    if (p == "animations")   { set_animations(handle, o, v, fn); return; }
+    if (p == "bones")        { set_bones(handle, o, v, fn); return; }
+    if (p == "bindmatrices") {
+        array_in(v, p, fn);
+        if (v.vector.size() != o.bones.size() * 16)
+            fail(fn, quoted(p) + " needs 16 numbers for each of the " + std::to_string(o.bones.size()) + " bones, got " +
+                     std::to_string(v.vector.size()));
+        for (double d : v.vector)
+            if (!std::isfinite(d)) fail(fn, quoted(p) + " needs finite numbers");
+        o.bindmatrices = v.vector;
+        return;
+    }
     if (p == "position") { vector_in(v, 3, o.position, p, fn); return; }
     if (p == "rotation") {
         double deg[3];
@@ -902,6 +1208,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         if (v.text.find('/') != std::string::npos) fail(fn, "a name cannot contain /");
         if (!v.text.empty() && v.text[0] == '#') fail(fn, "a name cannot start with #");
         o.name = v.text;
+        g_structure++;
         return;
     }
     if (p == "background") { vector_in(v, 3, o.background, p, fn); return; }
@@ -1089,6 +1396,14 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         fail(fn, "property " + quoted(p) + " is write only");
 
     if (p == "kind") { Prop r; r.type = Prop::Text; r.text = kind_name(o.kind); return r; }
+    if (o.kind == Kind::Clip) {
+        if (p == "name") return text_out(o.name);
+        if (p == "duration") return number_out(o.clip_duration);
+        return tracks_out(o);
+    }
+    if (p == "animations") return animations_out(o);
+    if (p == "bones") { Prop r; r.type = Prop::Handles; r.handles = o.bones; return r; }
+    if (p == "bindmatrices") return vector_out(o.bindmatrices.data(), o.bindmatrices.size());
     if (p == "position")   return vector_out(o.position, 3);
     if (p == "quaternion") return vector_out(o.quaternion, 4);
     if (p == "scale")      return vector_out(o.scale, 3);
@@ -1187,6 +1502,7 @@ void add(int64_t parent, int64_t child, const char* fn) {
     detach(child, c);
     c.parent = parent;
     p.children.push_back(child);
+    note_edit();
 }
 
 void remove(int64_t parent, int64_t child, const char* fn) {
@@ -1195,6 +1511,7 @@ void remove(int64_t parent, int64_t child, const char* fn) {
     if (c.parent != parent)
         fail(fn, std::to_string(child) + " is not a child of " + std::to_string(parent));
     detach(child, c);
+    note_edit();
 }
 
 void free_object(int64_t handle, const char* fn) {
@@ -1222,6 +1539,7 @@ void free_object(int64_t handle, const char* fn) {
     }
     for (MapSlot& m : o.maps) use(m.texture, 0);
     g_objects[(size_t)handle - 1].reset();
+    note_edit();
 }
 
 int64_t clone_tree(int64_t root, const char* fn) {
@@ -1231,6 +1549,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
     struct Pair { int64_t source, parent; };
     std::vector<Pair> todo{{root, 0}};
     int64_t result = 0;
+    std::vector<std::pair<int64_t, int64_t>> copies;  // source and copy
     for (size_t i = 0; i < todo.size(); i++) {
         const Pair now = todo[i];
         const Object* source = find(now.source);
@@ -1239,6 +1558,12 @@ int64_t clone_tree(int64_t root, const char* fn) {
         copy->parent = now.parent;
         copy->children.clear();
         copy->users = 0;
+        copy->reached = false;
+        copy->posed_position = copy->posed_quaternion = copy->posed_scale = copy->posed_weights = false;
+        copy->pose_weights.clear();
+        copy->skinned.reset();
+        copy->skinned_base.reset();
+        copy->pick_boxes.reset();
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
         const std::vector<int64_t> kids = source->children;
@@ -1246,8 +1571,20 @@ int64_t clone_tree(int64_t root, const char* fn) {
         const int64_t made = (int64_t)g_objects.size();
         if (now.parent != 0) find(now.parent)->children.push_back(made);
         else result = made;
+        copies.emplace_back(now.source, made);
+        if (!find(made)->animations.empty()) g_players.push_back(made);
         for (int64_t kid : kids) todo.push_back({kid, made});
     }
+    // A bone inside the copied tree is replaced by its copy.
+    std::sort(copies.begin(), copies.end());
+    for (const auto& pair : copies) {
+        Object* copy = find(pair.second);
+        for (int64_t& bone : copy->bones) {
+            auto found = std::lower_bound(copies.begin(), copies.end(), std::make_pair(bone, (int64_t)0));
+            if (found != copies.end() && found->first == bone) bone = found->second;
+        }
+    }
+    note_edit();
     return result;
 }
 
@@ -1262,20 +1599,24 @@ void instance_matrix(const double* nine, double m[16]) {
     m[12] = nine[0]; m[13] = nine[1]; m[14] = nine[2]; m[15] = 1;
 }
 
-bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]) {
+bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3],
+                  int64_t mesh_handle) {
     const Shape& shape = shape_of(geometry);
     if (!shape.has_bounds || mesh.instances.empty()) return false;
-    if (mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
-        mesh.box_shape != geometry.revision || mesh.box_weights != mesh.weights_revision) {
+    double base_lo[3], base_hi[3];
+    // The box around a skin moves with the bones, so it is not kept.
+    const bool skinned = mesh_handle != 0 && skin_bounds(mesh_handle, mesh, geometry, base_lo, base_hi);
+    const uint64_t stamp = weights_stamp(mesh);
+    if (skinned || mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
+        mesh.box_shape != geometry.revision || mesh.box_weights != stamp) {
         double centre[3], half[3];
-        double base_lo[3], base_hi[3];
-        if (!mixed_bounds(mesh, geometry, base_lo, base_hi))
+        if (!skinned && !mixed_bounds(mesh, geometry, base_lo, base_hi))
             for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape.lo[axis]; base_hi[axis] = shape.hi[axis]; }
         for (int axis = 0; axis < 3; axis++) {
             centre[axis] = (base_lo[axis] + base_hi[axis]) * 0.5;
             half[axis] = (base_hi[axis] - base_lo[axis]) * 0.5;
         }
-        mesh.box_weights = mesh.weights_revision;
+        mesh.box_weights = stamp;
         for (size_t i = 0; i + 9 <= mesh.instances.size(); i += 9) {
             double m[16];
             instance_matrix(&mesh.instances[i], m);
@@ -1286,7 +1627,7 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
                 mesh.box[3 + row] = i == 0 ? at + reach : std::max(mesh.box[3 + row], at + reach);
             }
         }
-        mesh.box_instances = mesh.places_revision;
+        mesh.box_instances = skinned ? ~(uint64_t)0 : mesh.places_revision;
         mesh.box_geometry = geometry_handle;
         mesh.box_shape = geometry.revision;
     }
@@ -1294,14 +1635,263 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
     return true;
 }
 
+namespace {
+
+// A track of a playing clip and the node it reaches.
+struct Reach {
+    int64_t player;
+    size_t animation;
+    int64_t clip;
+    size_t track;
+    int64_t target;
+};
+std::vector<Reach> g_reaches;
+std::vector<int64_t> g_reached;  // the nodes that carry `reached`
+uint64_t g_reach_structure = 0, g_pose_edits = 0, g_pose_serial = 0;
+double g_pose_time = 0;
+bool g_pose_made = false;
+
+// Finds anew which node each track of each playing clip reaches.
+void find_reaches() {
+    for (int64_t h : g_reached)
+        if (const Object* o = find(h)) {
+            o->reached = false;
+            o->posed_position = o->posed_quaternion = o->posed_scale = o->posed_weights = false;
+            o->pose_weights.clear();
+        }
+    g_reached.clear();
+    g_reaches.clear();
+    std::vector<int64_t> alive;
+    for (int64_t player : g_players) {
+        const Object* p = find(player);
+        if (!p || !is_node(p->kind) || p->animations.empty()) continue;
+        alive.push_back(player);
+        for (size_t a = 0; a < p->animations.size(); a++) {
+            const Object* clip = find(p->animations[a].clip);
+            if (!clip || clip->kind != Kind::Clip) continue;
+            for (size_t t = 0; t < clip->tracks.size(); t++) {
+                const Track& track = clip->tracks[t];
+                const int64_t target = track.node.empty() ? player : find_path(player, track.node, "SCENE");
+                const Object* node = find(target);
+                if (!node || (track.property == Track::Weights && node->kind != Kind::Mesh)) continue;
+                g_reaches.push_back({player, a, p->animations[a].clip, t, target});
+                if (!node->reached) {
+                    node->reached = true;
+                    g_reached.push_back(target);
+                }
+            }
+        }
+    }
+    g_players = std::move(alive);
+    g_reach_structure = g_structure;
+    g_pose_made = false;
+}
+
+// The share an animation has at a time of the clock, and the place in its clip.
+double share_at(const Animation& a, double duration, double now, double& place) {
+    double u = a.offset + (now - a.start) * a.speed;
+    if (!std::isfinite(u)) u = 0;
+    if (a.loop) u = duration > 0 ? u - std::floor(u / duration) * duration : 0;
+    else u = std::min(std::max(u, 0.0), duration);
+    place = u;
+    double share = a.weight;
+    if (a.fadein > 0) share *= std::min(std::max((now - a.start) / a.fadein, 0.0), 1.0);
+    if (a.has_end) {
+        if (now >= a.end) share = 0;
+        else if (a.fadeout > 0) share *= std::min((a.end - now) / a.fadeout, 1.0);
+    }
+    return share;
+}
+
+void slerp(const double a[4], const double b[4], double f, double out[4]) {
+    double dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
+    const double side = dot < 0 ? -1.0 : 1.0;
+    dot = std::fabs(dot);
+    double wa = 1.0 - f, wb = f;
+    if (dot < 0.9995) {
+        const double angle = std::acos(std::min(dot, 1.0));
+        const double sine = std::sin(angle);
+        wa = std::sin((1.0 - f) * angle) / sine;
+        wb = std::sin(f * angle) / sine;
+    }
+    double len = 0;
+    for (int i = 0; i < 4; i++) {
+        out[i] = wa * a[i] + wb * side * b[i];
+        len += out[i] * out[i];
+    }
+    len = std::sqrt(len);
+    if (len > 0)
+        for (int i = 0; i < 4; i++) out[i] /= len;
+}
+
+// The value of a track at a place in its clip.
+void sample(const Track& t, double u, std::vector<double>& out) {
+    const size_t keys = t.times.size();
+    const size_t width = t.property == Track::Quaternion ? 4 : (t.property == Track::Weights ? t.targets.size() : 3);
+    const bool curve = t.interpolation == Track::CubicSpline;
+    auto value = [&](size_t key) { return &t.values[(curve ? key * 3 + 1 : key) * width]; };
+    out.resize(width);
+    size_t next = (size_t)(std::upper_bound(t.times.begin(), t.times.end(), u) - t.times.begin());
+    if (next == 0 || next == keys || t.interpolation == Track::Step) {
+        const double* v = value(next == 0 ? 0 : next - 1);
+        for (size_t i = 0; i < width; i++) out[i] = v[i];
+        return;
+    }
+    const size_t from = next - 1;
+    const double span = t.times[next] - t.times[from];
+    const double f = span > 0 ? (u - t.times[from]) / span : 0;
+    const double* a = value(from);
+    const double* b = value(next);
+    if (!curve) {
+        if (t.property == Track::Quaternion) { slerp(a, b, f, out.data()); return; }
+        for (size_t i = 0; i < width; i++) out[i] = a[i] + (b[i] - a[i]) * f;
+        return;
+    }
+    const double* leaving = &t.values[(from * 3 + 2) * width];
+    const double* coming = &t.values[(next * 3) * width];
+    const double f2 = f * f, f3 = f2 * f;
+    for (size_t i = 0; i < width; i++)
+        out[i] = (2 * f3 - 3 * f2 + 1) * a[i] + (f3 - 2 * f2 + f) * span * leaving[i] +
+                 (-2 * f3 + 3 * f2) * b[i] + (f3 - f2) * span * coming[i];
+    if (t.property == Track::Quaternion) {
+        const double len = std::sqrt(out[0]*out[0] + out[1]*out[1] + out[2]*out[2] + out[3]*out[3]);
+        for (size_t i = 0; i < 4; i++) out[i] = len > 0 && std::isfinite(len) ? out[i] / len : a[i];
+    }
+}
+
+// What the tracks that reach one node add up to.
+struct Mixed {
+    double share[3] = {0, 0, 0};  // position, quaternion, scale
+    double position[3] = {0, 0, 0}, quaternion[4] = {0, 0, 0, 0}, scale[3] = {0, 0, 0};
+    double side[4] = {0, 0, 0, 1};  // the first quaternion, which the others are turned towards
+    struct Weight { std::string name; double share, sum; };
+    std::vector<Weight> weights;
+};
+
+// Works out the pose of every reached node at the time of the clock. It is
+// kept until the clock or a property changes.
+void look_at_clock() {
+    if (g_players.empty() && g_reached.empty()) {
+        g_reach_structure = g_structure;
+        return;
+    }
+    if (g_reach_structure != g_structure) find_reaches();
+    const double now = clock_now();
+    if (g_pose_made && g_pose_time == now && g_pose_edits == g_edits) return;
+    g_pose_made = true;
+    g_pose_time = now;
+    g_pose_edits = g_edits;
+    g_pose_serial++;
+
+    static std::vector<Mixed> mixes;
+    mixes.assign(g_reached.size(), Mixed());
+    std::vector<std::pair<int64_t, size_t>> place_of;
+    place_of.reserve(g_reached.size());
+    for (size_t i = 0; i < g_reached.size(); i++) place_of.emplace_back(g_reached[i], i);
+    std::sort(place_of.begin(), place_of.end());
+
+    std::vector<double> v;
+    for (const Reach& r : g_reaches) {
+        const Object* player = find(r.player);
+        const Object* clip = find(r.clip);
+        if (!player || !clip || r.animation >= player->animations.size() || r.track >= clip->tracks.size()) continue;
+        double u = 0;
+        const double share = share_at(player->animations[r.animation], clip->clip_duration, now, u);
+        if (!(share > 0)) continue;
+        auto found = std::lower_bound(place_of.begin(), place_of.end(), std::make_pair(r.target, (size_t)0));
+        if (found == place_of.end() || found->first != r.target) continue;
+        Mixed& m = mixes[found->second];
+        const Track& t = clip->tracks[r.track];
+        sample(t, u, v);
+        if (t.property == Track::Position || t.property == Track::Scale) {
+            const bool moves = t.property == Track::Position;
+            double* sum = moves ? m.position : m.scale;
+            for (int i = 0; i < 3; i++) sum[i] += share * v[i];
+            m.share[moves ? 0 : 2] += share;
+        } else if (t.property == Track::Quaternion) {
+            if (m.share[1] == 0)
+                for (int i = 0; i < 4; i++) m.side[i] = v[i];
+            const double dot = m.side[0]*v[0] + m.side[1]*v[1] + m.side[2]*v[2] + m.side[3]*v[3];
+            for (int i = 0; i < 4; i++) m.quaternion[i] += (dot < 0 ? -share : share) * v[i];
+            m.share[1] += share;
+        } else {
+            for (size_t i = 0; i < t.targets.size(); i++) {
+                size_t at = 0;
+                while (at < m.weights.size() && m.weights[at].name != t.targets[i]) at++;
+                if (at == m.weights.size()) m.weights.push_back({t.targets[i], 0, 0});
+                m.weights[at].share += share;
+                m.weights[at].sum += share * v[i];
+            }
+        }
+    }
+
+    for (size_t i = 0; i < g_reached.size(); i++) {
+        const Object* o = find(g_reached[i]);
+        if (!o) continue;
+        const Mixed& m = mixes[i];
+        o->posed_position = m.share[0] > 0;
+        o->posed_quaternion = m.share[1] > 0;
+        o->posed_scale = m.share[2] > 0;
+        o->posed_weights = !m.weights.empty();
+        for (int i3 = 0; i3 < 3; i3++) {
+            const double rest_p = std::max(1.0 - m.share[0], 0.0), rest_s = std::max(1.0 - m.share[2], 0.0);
+            o->pose_position[i3] = (m.position[i3] + rest_p * o->position[i3]) / std::max(m.share[0], 1.0);
+            o->pose_scale[i3] = (m.scale[i3] + rest_s * o->scale[i3]) / std::max(m.share[2], 1.0);
+        }
+        if (o->posed_quaternion) {
+            const double rest = std::max(1.0 - m.share[1], 0.0);
+            const double* own = o->quaternion;
+            const double dot = m.side[0]*own[0] + m.side[1]*own[1] + m.side[2]*own[2] + m.side[3]*own[3];
+            double q[4], len = 0;
+            for (int k = 0; k < 4; k++) {
+                q[k] = m.quaternion[k] + (dot < 0 ? -rest : rest) * own[k];
+                len += q[k] * q[k];
+            }
+            len = std::sqrt(len);
+            for (int k = 0; k < 4; k++) o->pose_quaternion[k] = len > 1e-12 && std::isfinite(len) ? q[k] / len : m.side[k];
+        }
+        o->pose_weights.clear();
+        if (o->posed_weights) {
+            o->pose_weights = o->weights;
+            for (const Mixed::Weight& w : m.weights) {
+                size_t at = 0;
+                while (at < o->pose_weights.size() && o->pose_weights[at].first != w.name) at++;
+                if (at == o->pose_weights.size()) o->pose_weights.emplace_back(w.name, 0.0);
+                const double rest = std::max(1.0 - w.share, 0.0);
+                o->pose_weights[at].second = (w.sum + rest * o->pose_weights[at].second) / std::max(w.share, 1.0);
+            }
+        }
+    }
+}
+
+// Brings the pose of a node up to the clock when a track may reach it.
+inline void pose_of(const Object& o) {
+    if (o.reached || g_reach_structure != g_structure) look_at_clock();
+}
+
+}  // namespace
+
 void local_matrix(const Object& o, double m[16]) {
+    pose_of(o);
+    const double* position = o.posed_position ? o.pose_position : o.position;
+    const double* scale = o.posed_scale ? o.pose_scale : o.scale;
     double r[3][3];
-    quat_to_rows(o.quaternion, r);
+    quat_to_rows(o.posed_quaternion ? o.pose_quaternion : o.quaternion, r);
     for (int col = 0; col < 3; col++) {
-        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * o.scale[col];
+        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * scale[col];
         m[col*4 + 3] = 0;
     }
-    m[12] = o.position[0]; m[13] = o.position[1]; m[14] = o.position[2]; m[15] = 1;
+    m[12] = position[0]; m[13] = position[1]; m[14] = position[2]; m[15] = 1;
+}
+
+const std::vector<std::pair<std::string, double>>& shown_weights(const Object& mesh) {
+    pose_of(mesh);
+    return mesh.posed_weights ? mesh.pose_weights : mesh.weights;
+}
+
+uint64_t weights_stamp(const Object& mesh) {
+    pose_of(mesh);
+    return mesh.posed_weights ? mesh.weights_revision ^ (g_pose_serial << 24) ^ (uint64_t)1 << 63 : mesh.weights_revision;
 }
 
 void world_matrix(int64_t handle, double out[16]) {
@@ -1430,7 +2020,7 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
         const Shape* shape = geometry && find(node->material) ? &shape_of(*geometry) : nullptr;
         if (shape && shape->has_bounds) {
             double base_lo[3], base_hi[3];
-            if (!mixed_bounds(*node, *geometry, base_lo, base_hi))
+            if (!skin_bounds(at.handle, *node, *geometry, base_lo, base_hi) && !mixed_bounds(*node, *geometry, base_lo, base_hi))
                 for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape->lo[axis]; base_hi[axis] = shape->hi[axis]; }
             const size_t copies = node->instances.empty() ? 1 : node->instances.size() / 9;
             for (size_t copy = 0; copy < copies; copy++) {
@@ -1473,12 +2063,15 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
 
 namespace {
 bool g_clock_set = false;
+int g_clock_holds = 0;
+double g_clock_held = 0;
 bool g_clock_started = false;
 double g_clock_value = 0;
 std::chrono::steady_clock::time_point g_clock_start;
 }  // namespace
 
 double clock_now() {
+    if (g_clock_holds > 0) return g_clock_held;
     if (g_clock_set) return g_clock_value;
     if (!g_clock_started) {
         g_clock_start = std::chrono::steady_clock::now();
@@ -1491,6 +2084,13 @@ void clock_set(double seconds) {
     g_clock_set = true;
     g_clock_value = seconds;
 }
+
+ClockHold::ClockHold() {
+    if (g_clock_holds == 0) g_clock_held = clock_now();
+    g_clock_holds++;
+}
+
+ClockHold::~ClockHold() { g_clock_holds--; }
 
 std::string path_of(int64_t handle) {
     std::vector<std::string> parts;
@@ -1563,10 +2163,11 @@ const Shape& shape_of(const Object& geometry) {
 bool morph_weights(const Object& mesh, const Object& geometry, std::vector<double>& out,
                    std::vector<std::string>* unknown) {
     out.clear();
-    if (mesh.weights.empty()) return false;
+    const std::vector<std::pair<std::string, double>>& shown = shown_weights(mesh);
+    if (shown.empty()) return false;
     out.assign(geometry.morphs.size(), 0.0);
     bool any = false;
-    for (const auto& w : mesh.weights) {
+    for (const auto& w : shown) {
         size_t at = 0;
         while (at < geometry.morphs.size() && geometry.morphs[at].name != w.first) at++;
         if (at == geometry.morphs.size()) {
@@ -1580,7 +2181,7 @@ bool morph_weights(const Object& mesh, const Object& geometry, std::vector<doubl
 }
 
 bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]) {
-    if (mesh.weights.empty() || geometry.morphs.empty()) return false;
+    if (geometry.morphs.empty()) return false;
     std::vector<double> weights;
     if (!morph_weights(mesh, geometry, weights)) return false;
     const Shape& shape = shape_of(geometry);
@@ -1598,14 +2199,181 @@ bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], doub
     return true;
 }
 
-std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry) {
+namespace {
+
+// The largest place in the bones a vertex of the geometry uses with a share above 0, or -1.
+int most_joint(const Object& geometry) {
+    if (geometry.most_joint_revision == geometry.revision) return geometry.most_joint;
+    int most = -1;
+    const size_t n = std::min(geometry.joints.size(), geometry.jointweights.size());
+    for (size_t i = 0; i < n; i++)
+        if (geometry.jointweights[i] > 0) most = std::max(most, (int)geometry.joints[i]);
+    geometry.most_joint = most;
+    geometry.most_joint_revision = geometry.revision;
+    return most;
+}
+
+bool has_skin(const Object& geometry) {
+    const size_t vertices = geometry.positions.size() / 3;
+    return geometry.kind == Kind::Geometry && vertices > 0 && geometry.joints.size() == vertices * 4 &&
+           geometry.jointweights.size() == vertices * 4;
+}
+
+// For each bone the box around the vertices it moves, in the space of the
+// geometry: 6 numbers, the least above the largest for a bone that moves none.
+const std::vector<double>& bone_boxes(const Object& mesh, const Object& geometry) {
+    if (mesh.bone_boxes_geometry == mesh.geometry && mesh.bone_boxes_shape == geometry.revision &&
+        mesh.bone_boxes.size() == mesh.bones.size() * 6)
+        return mesh.bone_boxes;
+    std::vector<double>& boxes = mesh.bone_boxes;
+    boxes.assign(mesh.bones.size() * 6, 0.0);
+    for (size_t b = 0; b < mesh.bones.size(); b++)
+        for (int axis = 0; axis < 3; axis++) { boxes[b * 6 + axis] = HUGE_VAL; boxes[b * 6 + 3 + axis] = -HUGE_VAL; }
+    const size_t vertices = geometry.positions.size() / 3;
+    for (size_t v = 0; v < vertices; v++)
+        for (size_t k = 0; k < 4; k++) {
+            if (!(geometry.jointweights[v * 4 + k] > 0)) continue;
+            const size_t b = (size_t)geometry.joints[v * 4 + k];
+            if (b >= mesh.bones.size()) continue;
+            for (int axis = 0; axis < 3; axis++) {
+                const double p = geometry.positions[v * 3 + axis];
+                if (!std::isfinite(p)) continue;
+                boxes[b * 6 + axis] = std::min(boxes[b * 6 + axis], p);
+                boxes[b * 6 + 3 + axis] = std::max(boxes[b * 6 + 3 + axis], p);
+            }
+        }
+    mesh.bone_boxes_geometry = mesh.geometry;
+    mesh.bone_boxes_shape = geometry.revision;
+    return boxes;
+}
+
+}  // namespace
+
+bool skin_matrices(int64_t mesh_handle, const Object& mesh, const Object& geometry, std::vector<double>& out,
+                   std::string* why) {
+    out.clear();
+    if (why) why->clear();
+    if (mesh.bones.empty() || mesh.kind != Kind::Mesh) return false;
+    auto refuse = [&](const std::string& what) {
+        if (why) *why = what;
+        out.clear();
+        return false;
+    };
+    if (!has_skin(geometry)) return refuse("its geometry has no \"joints\" and \"jointweights\"");
+    const int most = most_joint(geometry);
+    if (most >= (int)mesh.bones.size())
+        return refuse("a joint names the place " + std::to_string(most) + ", the mesh has " +
+                      std::to_string(mesh.bones.size()) + " bones");
+    if (mesh.bindmatrices.size() != mesh.bones.size() * 16) return refuse("its \"bindmatrices\" do not fit its bones");
+    double mesh_world[16], back[16];
+    world_matrix(mesh_handle, mesh_world);
+    if (!mat4_invert(back, mesh_world)) return refuse("the transform of the mesh cannot be inverted");
+    out.resize(mesh.bones.size() * 16);
+    for (size_t b = 0; b < mesh.bones.size(); b++) {
+        const Object* bone = find(mesh.bones[b]);
+        if (!bone || !is_node(bone->kind)) return refuse("the bone at place " + std::to_string(b) + " was freed");
+        double bone_world[16], carried[16];
+        world_matrix(mesh.bones[b], bone_world);
+        mat4_multiply(carried, bone_world, &mesh.bindmatrices[b * 16]);
+        mat4_multiply(&out[b * 16], back, carried);
+        for (size_t i = 0; i < 16; i++)
+            if (!std::isfinite(out[b * 16 + i])) return refuse("the matrix of the bone at place " + std::to_string(b) + " is not finite");
+    }
+    return true;
+}
+
+bool skin_bounds(int64_t mesh_handle, const Object& mesh, const Object& geometry, double lo[3], double hi[3]) {
+    if (mesh.bones.empty()) return false;
+    std::vector<double> matrices;
+    if (!skin_matrices(mesh_handle, mesh, geometry, matrices)) return false;
+    const Shape& shape = shape_of(geometry);
+    if (!shape.has_bounds) return false;
+    // The mix of morph targets moves a vertex before its bones do: each box grows by as much as the mix can.
+    double less[3] = {0, 0, 0}, more[3] = {0, 0, 0}, mixed_lo[3], mixed_hi[3];
+    if (mixed_bounds(mesh, geometry, mixed_lo, mixed_hi))
+        for (int axis = 0; axis < 3; axis++) {
+            less[axis] = std::min(mixed_lo[axis] - shape.lo[axis], 0.0);
+            more[axis] = std::max(mixed_hi[axis] - shape.hi[axis], 0.0);
+        }
+    const std::vector<double>& boxes = bone_boxes(mesh, geometry);
+    bool any = false;
+    for (size_t b = 0; b < mesh.bones.size(); b++) {
+        const double* box = &boxes[b * 6];
+        if (box[0] > box[3]) continue;
+        const double* m = &matrices[b * 16];
+        for (int corner = 0; corner < 8; corner++) {
+            double p[3];
+            for (int axis = 0; axis < 3; axis++)
+                p[axis] = (corner >> axis & 1) ? box[3 + axis] + more[axis] : box[axis] + less[axis];
+            for (int row = 0; row < 3; row++) {
+                const double w = m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row];
+                lo[row] = any ? std::min(lo[row], w) : w;
+                hi[row] = any ? std::max(hi[row], w) : w;
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+namespace {
+
+// The shape with every vertex where its bones have it.
+std::shared_ptr<const Shape> skinned_shape(const Shape& base, const Object& geometry, const std::vector<double>& matrices) {
+    auto made = std::make_shared<Shape>(base);
+    made->pick_tree.reset();
+    const size_t vertices = std::min(base.positions.size() / 3, geometry.joints.size() / 4);
+    const bool turns = base.normals.size() == base.positions.size();
+    for (size_t v = 0; v < vertices; v++) {
+        double rows[3][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+        for (size_t k = 0; k < 4; k++) {
+            const double w = geometry.jointweights[v * 4 + k];
+            if (!(w > 0)) continue;
+            const double* m = &matrices[(size_t)geometry.joints[v * 4 + k] * 16];
+            for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 4; col++) rows[row][col] += w * m[col * 4 + row];
+        }
+        const double p[3] = {base.positions[v * 3], base.positions[v * 3 + 1], base.positions[v * 3 + 2]};
+        for (int row = 0; row < 3; row++)
+            made->positions[v * 3 + row] = rows[row][0] * p[0] + rows[row][1] * p[1] + rows[row][2] * p[2] + rows[row][3];
+        if (!turns) continue;
+        const double n[3] = {base.normals[v * 3], base.normals[v * 3 + 1], base.normals[v * 3 + 2]};
+        double c0[3], c1[3], c2[3];
+        cross3(c0, rows[1], rows[2]);
+        cross3(c1, rows[2], rows[0]);
+        cross3(c2, rows[0], rows[1]);
+        double turned[3] = {c0[0] * n[0] + c0[1] * n[1] + c0[2] * n[2], c1[0] * n[0] + c1[1] * n[1] + c1[2] * n[2],
+                            c2[0] * n[0] + c2[1] * n[1] + c2[2] * n[2]};
+        const double len = length3(turned);
+        for (int axis = 0; axis < 3; axis++)
+            made->normals[v * 3 + axis] = (float)(len > 0 && std::isfinite(len) ? turned[axis] / len : n[axis]);
+    }
+    measure_shape(*made);
+    return made;
+}
+
+}  // namespace
+
+std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry, int64_t mesh_handle) {
+    if (mesh_handle != 0 && !mesh.bones.empty()) {
+        std::vector<double> matrices;
+        if (skin_matrices(mesh_handle, mesh, geometry, matrices)) {
+            const std::shared_ptr<const Shape> base = mesh_shape(mesh, geometry);
+            if (mesh.skinned && mesh.skinned_base == base && mesh.skinned_matrices == matrices) return mesh.skinned;
+            mesh.skinned = skinned_shape(*base, geometry, matrices);
+            mesh.skinned_base = base;
+            mesh.skinned_matrices = std::move(matrices);
+            return mesh.skinned;
+        }
+    }
     std::vector<double> weights;
-    if (mesh.weights.empty() || geometry.morphs.empty() || !morph_weights(mesh, geometry, weights)) {
+    if (geometry.morphs.empty() || !morph_weights(mesh, geometry, weights)) {
         shape_of(geometry);
         return geometry.shape;
     }
+    const uint64_t stamp = weights_stamp(mesh);
     if (mesh.mixed && mesh.mixed_geometry == mesh.geometry && mesh.mixed_shape == geometry.revision &&
-        mesh.mixed_weights == mesh.weights_revision)
+        mesh.mixed_weights == stamp)
         return mesh.mixed;
     auto made = std::make_shared<Shape>(shape_of(geometry));
     made->pick_tree.reset();
@@ -1622,7 +2390,7 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
     mesh.mixed = made;
     mesh.mixed_geometry = mesh.geometry;
     mesh.mixed_shape = geometry.revision;
-    mesh.mixed_weights = mesh.weights_revision;
+    mesh.mixed_weights = stamp;
     return made;
 }
 
@@ -1661,6 +2429,7 @@ std::vector<std::string> own_properties(Kind k) {
                                          "vertices", "triangles", "bounds"};
         case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
+        case Kind::Clip:         return {"name", "duration"};
         case Kind::Ambient:      return {"color", "intensity"};
         case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
         case Kind::Emitter:      return {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
