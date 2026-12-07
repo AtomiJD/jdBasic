@@ -43,7 +43,7 @@ replace() {
     withdraw "$dst"
 }
 replace "build/$exe"
-for f in $runtime help.txt; do replace "build/$f"; done
+for f in $runtime help.txt jdbasic_default.ttf; do replace "build/$f"; done
 for f in build/*.dll build/*.so; do
     [ -e "$f" ] && replace "$f"
 done

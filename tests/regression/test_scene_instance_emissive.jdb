@@ -1,0 +1,517 @@
+' Emissive per instance and sorted faces of a SCENE mesh: "instanceemissive"
+' tints the glow of each instance, "sortfaces" draws the triangles of a
+' see-through mesh farthest first. Properties, errors, pictures read back
+' pixel by pixel, SCENE.CLONE, SCENE.DUMP, SCENE.SAVE and SCENE.LOAD.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/; the files are removed at
+' the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM threeGlows AS ARRAY = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
+DIM threePlaces AS ARRAY = [[-0.6, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1], [0.6, 0, 0, 0, 0, 0, 1, 1, 1]]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/instemis_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+    IF NOT ok THEN PRINT "  at "; cx; ","; ry; " got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+' ---- reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SameList(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > 0.000001 THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1. In a picture of 64 x 64 the pixel (cx, ry) covers x from
+' cx / 32 - 1 and y down from 1 - ry / 32.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+SUB Shot(world AS INTEGER, viewer AS INTEGER)
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, stPath$, 64, 64)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' A black scene without lights with one mesh named "swarm": three boxes in a
+' row at x -0.6, 0 and 0.6, of a material of kind coatKind$ whose colour is
+' black and whose glow is white times glowStrength.
+FUNC GlowWorld(coatKind$, glowStrength AS DOUBLE, glows AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": pureBlack})
+    DIM coat AS INTEGER = SCENE.CREATE(coatKind$, {"color": [0, 0, 0]})
+    IF coatKind$ <> "basic" THEN
+        SCENE.SET(coat, "emissive", [255, 255, 255])
+        SCENE.SET(coat, "emissiveintensity", glowStrength)
+    ENDIF
+    DIM shape AS INTEGER = SCENE.CREATE("box", {"width": 0.4, "height": 0.4, "depth": 0.4})
+    DIM swarm AS INTEGER = SCENE.CREATE("mesh", {"name": "swarm", "geometry": shape, "material": coat})
+    SCENE.SET(swarm, "instances", threePlaces)
+    IF LEN(glows) > 0 THEN SCENE.SET(swarm, "instanceemissive", glows)
+    SCENE.ADD(world, swarm)
+    RETURN world
+ENDFUNC
+
+' One geometry of two squares of 1.6 x 1.6 facing +z: the first, red, at
+' z 0.5, the second, blue, at z -0.5, listed in that order.
+FUNC TwoSquares() AS INTEGER
+    DIM pos AS ARRAY = [-0.8, -0.8, 0.5, 0.8, -0.8, 0.5, 0.8, 0.8, 0.5, -0.8, 0.8, 0.5, -0.8, -0.8, -0.5, 0.8, -0.8, -0.5, 0.8, 0.8, -0.5, -0.8, 0.8, -0.5]
+    DIM tints AS ARRAY = [255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255]
+    DIM corners AS ARRAY = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "colors": tints, "indices": corners})
+ENDFUNC
+
+' A black scene with one mesh named "pair" of TwoSquares, white and half
+' see-through when seeThrough is TRUE, shown from both sides.
+FUNC PairWorld(seeThrough AS BOOLEAN, sorted AS BOOLEAN) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": pureBlack})
+    DIM coat AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "opacity": 0.5, "transparent": seeThrough, "side": "both"})
+    DIM pair AS INTEGER = SCENE.CREATE("mesh", {"name": "pair", "geometry": TwoSquares(), "material": coat})
+    SCENE.SET(pair, "sortfaces", sorted)
+    SCENE.ADD(world, pair)
+    RETURN world
+ENDFUNC
+
+' ---- the sections ----
+
+SUB Properties()
+    DIM m AS INTEGER = SCENE.CREATE("mesh")
+    Check(SameList(GetArr(m, "instanceemissive"), []), "instanceemissive starts as []")
+    Check(SCENE.GET(m, "sortfaces") = FALSE, "sortfaces starts as FALSE")
+    NoError(SetError$(m, "instanceemissive", [255, 0, 0, 0, 255, 0]), "instanceemissive takes a flat array")
+    Check(SameList(GetArr(m, "instanceemissive"), [255, 0, 0, 0, 255, 0]), "instanceemissive reads back flat")
+    NoError(SetError$(m, "instanceemissive", [[1, 2, 3], [4, 5, 6]]), "instanceemissive takes an array of arrays")
+    Check(SameList(GetArr(m, "instanceemissive"), [1, 2, 3, 4, 5, 6]), "an array of arrays reads back flat")
+    Raises(SetError$(m, "instanceemissive", [1, 2]), "instanceemissive needs 3 numbers for each instance")
+    Raises(SetError$(m, "instanceemissive", [256, 0, 0]), "instanceemissive above 255 is an error")
+    Raises(SetError$(m, "instanceemissive", [-1, 0, 0]), "instanceemissive below 0 is an error")
+    Check(SameList(GetArr(m, "instanceemissive"), [1, 2, 3, 4, 5, 6]), "a refused write keeps the array")
+    NoError(SetError$(m, "instanceemissive", []), "instanceemissive takes []")
+    Check(SameList(GetArr(m, "instanceemissive"), []), "[] reads back")
+    SCENE.SET(m, "sortfaces", TRUE)
+    Check(SCENE.GET(m, "sortfaces") = TRUE, "sortfaces reads back TRUE")
+    SCENE.SET(m, "sortfaces", FALSE)
+    Check(SCENE.GET(m, "sortfaces") = FALSE, "sortfaces reads back FALSE")
+    Raises(SetError$(SCENE.CREATE("group"), "instanceemissive", [1, 2, 3]), "a group has no instanceemissive")
+    Raises(SetError$(SCENE.CREATE("lambert"), "sortfaces", TRUE), "a material has no sortfaces")
+ENDSUB
+
+SUB Glows()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = GlowWorld("lambert", 1, threeGlows)
+    Shot(world, eye)
+    Rgb(12, 32, [255, 0, 0], 2, "the first instance glows red")
+    Rgb(32, 32, [0, 255, 0], 2, "the second instance glows green")
+    Rgb(51, 32, [0, 0, 255], 2, "the third instance glows blue")
+    Rgb(2, 2, pureBlack, 0, "the background stays black")
+    Check(StatNum("draw_calls") = 1, "the three instances are one draw call")
+    DIM tinted$ AS STRING = stPath$
+
+    DIM kinds AS ARRAY = ["phong", "standard", "toon"]
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(kinds) - 1
+        Shot(GlowWorld(kinds[k], 1, threeGlows), eye)
+        Rgb(12, 32, [255, 0, 0], 3, kinds[k] + ": the first instance glows red")
+        Rgb(51, 32, [0, 0, 255], 3, kinds[k] + ": the third instance glows blue")
+    NEXT k
+
+    Shot(GlowWorld("lambert", 0.5, threeGlows), eye)
+    Rgb(12, 32, [128, 0, 0], 2, "the tint multiplies emissive times emissiveintensity")
+
+    Shot(GlowWorld("lambert", 1, []), eye)
+    DIM plain$ AS STRING = stPath$
+    Rgb(32, 32, [255, 255, 255], 2, "without instanceemissive every instance glows white")
+    Shot(GlowWorld("lambert", 1, [[255, 255, 255], [255, 255, 255], [255, 255, 255]]), eye)
+    Check(SameBytes(stPath$, plain$), "[255, 255, 255] for each instance draws as no array")
+
+    Shot(GlowWorld("lambert", 1, [[255, 0, 0], [0, 255, 0]]), eye)
+    Check(SameBytes(stPath$, plain$), "two colours for three instances are left out")
+    Check(INSTR(Warnings$(), "instanceemissive") >= 0, "colours that do not fit warn")
+
+    Shot(GlowWorld("basic", 1, []), eye)
+    DIM basicPlain$ AS STRING = stPath$
+    Shot(GlowWorld("basic", 1, threeGlows), eye)
+    Check(SameBytes(stPath$, basicPlain$), "a basic material leaves instanceemissive unused")
+
+    ' instancecolors tints the colour, instanceemissive the glow
+    DIM both AS INTEGER = GlowWorld("lambert", 1, threeGlows)
+    SCENE.SET(FindIn(both, "swarm"), "instancecolors", [[0, 0, 0], [0, 0, 0], [0, 0, 0]])
+    Shot(both, eye)
+    Check(SameBytes(stPath$, tinted$), "instancecolors do not change the glow")
+
+    ' without instances the array is not used
+    DIM lone AS INTEGER = GlowWorld("lambert", 1, threeGlows)
+    SCENE.SET(FindIn(lone, "swarm"), "instances", [])
+    Shot(lone, eye)
+    Rgb(32, 32, [255, 255, 255], 2, "without instances the mesh glows as its material")
+ENDSUB
+
+SUB Kept()
+    DIM eye AS INTEGER = FlatEye()
+    DIM world AS INTEGER = GlowWorld("lambert", 1, threeGlows)
+    DIM swarm AS INTEGER = FindIn(world, "swarm")
+    SCENE.SET(swarm, "sortfaces", TRUE)
+    Shot(world, eye)
+    DIM first$ AS STRING = stPath$
+
+    DIM plainMesh AS INTEGER = SCENE.CREATE("mesh")
+    DIM plainDump$ AS STRING = JSON.STRINGIFY$(SCENE.DUMP(plainMesh))
+    Check(INSTR(plainDump$, "instanceemissive") < 0 ANDALSO INSTR(plainDump$, "sortfaces") < 0, "SCENE.DUMP of a plain mesh shows neither")
+    DIM dumped$ AS STRING = JSON.STRINGIFY$(SCENE.DUMP(swarm))
+    Check(INSTR(dumped$, CHR$(34) + "instanceemissive" + CHR$(34)) >= 0, "SCENE.DUMP shows instanceemissive")
+    Check(INSTR(dumped$, CHR$(34) + "sortfaces" + CHR$(34) + ":true") >= 0, "SCENE.DUMP shows sortfaces")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(world))
+    DIM twinSwarm AS INTEGER = FindIn(twin, "swarm")
+    Check(SameList(GetArr(twinSwarm, "instanceemissive"), [255, 0, 0, 0, 255, 0, 0, 0, 255]), "SCENE.CLONE copies instanceemissive")
+    Check(SCENE.GET(twinSwarm, "sortfaces") = TRUE, "SCENE.CLONE copies sortfaces")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(world, path$)
+    Check(INSTR(TXTREADER$(path$), CHR$(34) + "instanceemissive" + CHR$(34)) >= 0, "a prefab holds instanceemissive")
+    DIM back AS INTEGER = CINT(SCENE.LOAD(path$))
+    DIM backSwarm AS INTEGER = FindIn(back, "swarm")
+    Check(SameList(GetArr(backSwarm, "instanceemissive"), [255, 0, 0, 0, 255, 0, 0, 0, 255]), "a prefab keeps instanceemissive")
+    Check(SCENE.GET(backSwarm, "sortfaces") = TRUE, "a prefab keeps sortfaces")
+    Shot(back, eye)
+    Check(SameBytes(stPath$, first$), "the loaded prefab draws as the original")
+
+    DIM gltfPath$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(world, gltfPath$)
+    madeFiles = APPEND(madeFiles, "tmp/instemis_tree.bin")
+    DIM fromGltf AS INTEGER = CINT(SCENE.LOAD(gltfPath$))
+    DIM gltfSwarm AS INTEGER = FindIn(fromGltf, "swarm")
+    Check(SameList(GetArr(gltfSwarm, "instanceemissive"), [255, 0, 0, 0, 255, 0, 0, 0, 255]), "a glTF file keeps instanceemissive")
+    Check(SCENE.GET(gltfSwarm, "sortfaces") = TRUE, "a glTF file keeps sortfaces")
+
+    DIM loneWorld AS INTEGER = GlowWorld("lambert", 1, [])
+    DIM lonePath$ AS STRING = NewPath$("lone.json")
+    SCENE.SAVE(loneWorld, lonePath$)
+    DIM written$ AS STRING = TXTREADER$(lonePath$)
+    Check(INSTR(written$, "instanceemissive") < 0 ANDALSO INSTR(written$, "sortfaces") < 0, "a prefab of a mesh without them holds neither")
+ENDSUB
+
+SUB Sorting()
+    DIM eye AS INTEGER = FlatEye()
+    ' unsorted: red (near) first, blue over it: blue * 0.5 + red * 0.25
+    Shot(PairWorld(TRUE, FALSE), eye)
+    Rgb(32, 32, [64, 0, 128], 3, "without sortfaces the far square is laid over the near one")
+    Shot(PairWorld(TRUE, TRUE), eye)
+    Rgb(32, 32, [128, 0, 64], 3, "with sortfaces the near square is laid over the far one")
+    DIM sortedShot$ AS STRING = stPath$
+    DIM again AS INTEGER = PairWorld(TRUE, TRUE)
+    Shot(again, eye)
+    Shot(again, eye)
+    Check(SameBytes(stPath$, sortedShot$), "a second drawing from the same place draws the same")
+
+    ' from behind the blue square is the near one
+    DIM backEye AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(backEye, "position", [0, 0, -5])
+    SCENE.SET(backEye, "lookat", [0, 0, 0])
+    Shot(PairWorld(TRUE, TRUE), backEye)
+    Rgb(32, 32, [64, 0, 128], 3, "from behind, sortfaces lays the blue square over the red one")
+    DIM turning AS INTEGER = PairWorld(TRUE, TRUE)
+    Shot(turning, eye)
+    Shot(turning, backEye)
+    Rgb(32, 32, [64, 0, 128], 3, "the order follows the camera from one drawing to the next")
+
+    ' an opaque mesh takes no notice
+    Shot(PairWorld(FALSE, FALSE), eye)
+    DIM opaque$ AS STRING = stPath$
+    Shot(PairWorld(FALSE, TRUE), eye)
+    Check(SameBytes(stPath$, opaque$), "sortfaces changes nothing on a mesh that covers")
+
+    ' a mesh with instances is not sorted
+    DIM manyA AS INTEGER = PairWorld(TRUE, FALSE)
+    SCENE.SET(FindIn(manyA, "pair"), "instances", [0, 0, 0, 0, 0, 0, 1, 1, 1])
+    Shot(manyA, eye)
+    DIM manyPlain$ AS STRING = stPath$
+    DIM manyB AS INTEGER = PairWorld(TRUE, TRUE)
+    SCENE.SET(FindIn(manyB, "pair"), "instances", [0, 0, 0, 0, 0, 0, 1, 1, 1])
+    Shot(manyB, eye)
+    Check(SameBytes(stPath$, manyPlain$), "a mesh with instances draws as without sortfaces")
+
+    ' additive blending counts as see-through and is sorted too: the sum is the same either way
+    DIM added AS INTEGER = PairWorld(FALSE, TRUE)
+    SCENE.SET(CINT(SCENE.GET(FindIn(added, "pair"), "material")), "blending", "additive")
+    Shot(added, eye)
+    Rgb(32, 32, [128, 0, 128], 3, "an additive pair adds both squares")
+ENDSUB
+
+TRY
+    Properties()
+CATCH
+    PRINT "  got: "; ERRMSG$
+    Check(FALSE, "Properties runs to its end")
+ENDTRY
+TRY
+    Glows()
+CATCH
+    PRINT "  got: "; ERRMSG$
+    Check(FALSE, "Glows runs to its end")
+ENDTRY
+TRY
+    Kept()
+CATCH
+    PRINT "  got: "; ERRMSG$
+    Check(FALSE, "Kept runs to its end")
+ENDTRY
+TRY
+    Sorting()
+CATCH
+    PRINT "  got: "; ERRMSG$
+    Check(FALSE, "Sorting runs to its end")
+ENDTRY
+
+RemoveFiles()
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

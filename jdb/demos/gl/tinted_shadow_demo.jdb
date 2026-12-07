@@ -1,0 +1,145 @@
+' Coloured shadows - a stained-glass window: a frame of coloured panes stands
+' between a lamp and the wall, and a few foils of another colour turn in
+' front of it. The light through the glass lands on the wall and the floor
+' in the colours of the panes, where two of them overlap in the product of
+' both, and the lead of the frame throws a full shadow.
+' L switches between a spot, a point and a directional light, ESC ends it.
+' With TINT_STILLS set to a folder it draws one picture for each light into
+' it and opens no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM kinds AS ARRAY = ["spot", "point", "directional"]
+DIM kind_at AS INTEGER = 0
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM lamp AS INTEGER = 0
+DIM foils AS ARRAY = []
+
+' The panes of the window, three by three, as colours.
+DIM glass_colors AS ARRAY = [[220, 40, 40], [240, 200, 40], [40, 90, 230], _
+                             [60, 190, 80], [240, 240, 240], [200, 60, 200], _
+                             [40, 90, 230], [240, 130, 30], [220, 40, 40]]
+
+SUB TurnFoils(seconds AS DOUBLE)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(foils) - 1
+        SCENE.SET(foils[k], "rotation", [0, 35 * SIN(seconds * 0.7 + k * 2.1), 0])
+    NEXT k
+ENDSUB
+
+SUB MakeLamp(kind$)
+    IF lamp <> 0 THEN SCENE.REMOVE(world, lamp)
+    DIM props AS MAP = {"color": [255, 240, 220], "castshadow": TRUE, "shadowsize": 2048, "shadowsoft": 1}
+    IF kind$ = "directional" THEN
+        props{"intensity"} = 0.75
+        props{"position"} = [1.5, 4.5, 8]
+        props{"target"} = [0, 1.5, 0]
+        props{"shadowbox"} = 6
+        props{"shadowfar"} = 20
+    ELSE
+        props{"intensity"} = 0.9
+        props{"decay"} = 0
+        props{"shadowfar"} = 20
+        props{"position"} = [1.2, 3.6, 7]
+        IF kind$ = "spot" THEN
+            props{"angle"} = 38
+            props{"penumbra"} = 0.3
+            props{"target"} = [0, 1.5, 0]
+        ENDIF
+    ENDIF
+    lamp = SCENE.CREATE(kind$, props)
+    SCENE.ADD(world, lamp)
+ENDSUB
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [14, 12, 18]})
+    eye = SCENE.CREATE("perspective", {"fov": 45, "position": [-2.5, 2.6, 8.5]})
+    SCENE.SET(eye, "lookat", [0, 1.4, 0])
+
+    DIM plaster AS INTEGER = SCENE.CREATE("lambert", {"color": [235, 230, 220]})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 12, "height": 6, "depth": 0.2}), _
+        "material": plaster, "position": [0, 3, -0.1], "receiveshadow": TRUE}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 12, "height": 0.2, "depth": 10}), _
+        "material": plaster, "position": [0, -0.1, 5], "receiveshadow": TRUE}))
+
+    ' the window: nine panes in a frame of lead
+    DIM pane_geo AS INTEGER = SCENE.CREATE("box", {"width": 0.56, "height": 0.56, "depth": 0.02})
+    DIM lead AS INTEGER = SCENE.CREATE("standard", {"color": [50, 50, 55], "roughness": 0.5, "metalness": 0.6})
+    DIM bar_geo AS INTEGER = SCENE.CREATE("box", {"width": 1.86, "height": 0.06, "depth": 0.06})
+    DIM post_geo AS INTEGER = SCENE.CREATE("box", {"width": 0.06, "height": 1.86, "depth": 0.06})
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 0 TO 2
+        FOR c = 0 TO 2
+            DIM glass AS INTEGER = SCENE.CREATE("lambert", {"color": glass_colors[r * 3 + c], "opacity": 0.75, "transparent": TRUE})
+            SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": pane_geo, "material": glass, "castshadow": TRUE, _
+                "position": [(c - 1) * 0.6, 1.5 + (r - 1) * 0.6, 2.5]}))
+        NEXT c
+    NEXT r
+    FOR r = 0 TO 3
+        SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": bar_geo, "material": lead, "castshadow": TRUE, _
+            "position": [0, 0.6 + r * 0.6, 2.5]}))
+        SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": post_geo, "material": lead, "castshadow": TRUE, _
+            "position": [-0.9 + r * 0.6, 1.5, 2.5]}))
+    NEXT r
+
+    ' two foils that turn between the window and the wall
+    DIM foil_geo AS INTEGER = SCENE.CREATE("plane", {"width": 0.9, "height": 1.2})
+    DIM tints AS ARRAY = [[60, 200, 230], [250, 120, 180]]
+    DIM k AS INTEGER
+    FOR k = 0 TO 1
+        DIM foil_paint AS INTEGER = SCENE.CREATE("basic", {"color": tints[k], "opacity": 0.85, "blending": "multiply", "side": "both"})
+        DIM foil AS INTEGER = SCENE.CREATE("mesh", {"geometry": foil_geo, "material": foil_paint, "castshadow": TRUE, _
+            "position": [-1.6 + k * 3.4, 1.1, 1.2]})
+        foils = APPEND(foils, foil)
+        SCENE.ADD(world, foil)
+    NEXT k
+    TurnFoils(0)
+
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.18}))
+    MakeLamp(kinds[kind_at])
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "L" THEN
+        kind_at = (kind_at + 1) MOD LEN(kinds)
+        MakeLamp(kinds[kind_at])
+        PRINT "light: "; kinds[kind_at]
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+Build()
+
+DIM stills$ AS STRING = GETENV$("TINT_STILLS")
+IF stills$ <> "" THEN
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(kinds) - 1
+        MakeLamp(kinds[i])
+        SCENE.SNAPSHOT(world, eye, stills$ + "/tint_" + kinds[i] + ".png", 1280, 720)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: "; LEN(kinds); ", warnings: "; LEN(st{"warnings"})
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - coloured shadows")
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DIM start_ms AS DOUBLE = TICK()
+    DO
+        TurnFoils((TICK() - start_ms) / 1000)
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 8
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF
