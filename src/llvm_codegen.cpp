@@ -13494,6 +13494,10 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                                  LLVMConstInt(i32_type, adopt && rc_on ? 1 : 0, 0),
                                  LLVMConstInt(i32_type, literal ? 1 : 0, 0) };
         LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
+        // With positions known to be an array every cell took its own copy
+        // of a text value. A position decided at run time may be one
+        // number, which stores the text as a plain cell write does.
+        if (idx_tv.tag == JD_TAG_ARR) drop_fresh_temp(*stmt.expr, val_tv);
         emit_err_code_branch();
         // Cells written with a kind other than a number read back by their
         // own tags from then on.

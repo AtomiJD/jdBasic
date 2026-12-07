@@ -2175,9 +2175,11 @@ static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         if (!scatter && write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
+        // A scatter copies always: its texts are the cells of another array
+        // or one text written to several cells, and no cell may share them.
         // Off the owner thread the counts are not read: the copy is made
         // either way, so it may leak but is never freed twice.
-        if (tag == JD_TAG_STR && (!rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
+        if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
             memcpy(&d, &copy, sizeof d);
         }
