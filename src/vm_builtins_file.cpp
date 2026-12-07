@@ -152,6 +152,8 @@ void VM::register_file_builtins() {
 
     register_native("BINREADER$", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary | std::ios::ate);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         size_t sz = f.tellg();
@@ -176,6 +178,8 @@ void VM::register_file_builtins() {
     // is re-decoded as cp1252 to keep umlauts intact.
     register_native("PDF.TEXT$", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream probe(fname, std::ios::binary);
         if (!probe) throw std::runtime_error("Cannot open file: " + fname);
         probe.close();
@@ -287,6 +291,8 @@ void VM::register_file_builtins() {
                 col_types.push_back(u);
             }
         }
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         skip_utf8_bom(f);
@@ -311,6 +317,8 @@ void VM::register_file_builtins() {
     register_native("CSVHEADER", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         skip_utf8_bom(f);
