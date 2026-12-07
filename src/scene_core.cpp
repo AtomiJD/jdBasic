@@ -1969,11 +1969,9 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
 namespace {
 
 std::atomic<bool> g_clock_set{false};
-int g_clock_holds = 0;
-double g_clock_held = 0;
-bool g_clock_started = false;
+std::atomic<int> g_clock_holds{0};
+std::atomic<double> g_clock_held{0};
 std::atomic<double> g_clock_value{0};
-std::chrono::steady_clock::time_point g_clock_start;
 
 // A track of a playing clip and the node it reaches.
 struct Reach {
@@ -2565,13 +2563,12 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
 }
 
 double clock_now() {
-    if (g_clock_holds > 0) return g_clock_held;
+    // A hold stores its time before it counts, so a reader on another thread that sees the count sees the time.
+    if (g_clock_holds.load() > 0) return g_clock_held.load();
     if (g_clock_set) return g_clock_value;
-    if (!g_clock_started) {
-        g_clock_start = std::chrono::steady_clock::now();
-        g_clock_started = true;
-    }
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_clock_start).count();
+    // Set once, at the first call from any thread.
+    static const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 void clock_set(double seconds) {
@@ -2580,7 +2577,7 @@ void clock_set(double seconds) {
 }
 
 ClockHold::ClockHold() {
-    if (g_clock_holds == 0) g_clock_held = clock_now();
+    if (g_clock_holds.load() == 0) g_clock_held.store(clock_now());
     g_clock_holds++;
 }
 

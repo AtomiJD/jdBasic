@@ -50,6 +50,12 @@ std::string read_file(const std::string& path, size_t most, const char* fn);
 // the name .part is left as it is.
 void write_file(const std::string& path, const std::string& bytes, const char* fn);
 
+// True for a path that names a device of Windows on any system: one that
+// begins with \??\, or has a part, between slashes or colons, that is CON,
+// PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, CONIN$ or CONOUT$, with or
+// without an ending.
+bool names_device(const std::string& path);
+
 // The ending of a path in small letters, with its dot.
 std::string ending_of(const std::string& path);
 

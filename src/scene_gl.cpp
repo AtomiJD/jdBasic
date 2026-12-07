@@ -1957,6 +1957,9 @@ void close_textures() {
         g_stats.texture_bytes += (int64_t)it->second.width * it->second.height;
         ++it;
     }
+    // A failed font counts only in the drawing that tried it.
+    for (auto it = g_context.font_failures.begin(); it != g_context.font_failures.end();)
+        it = it->second.frame != g_frame ? g_context.font_failures.erase(it) : std::next(it);
 }
 
 // One drawing, from the first clear to the last mesh: it resets the stats,
@@ -4802,6 +4805,8 @@ const char* kLabelFragment =
 const int kAtlasStart = 512, kAtlasMost = 4096;
 // A glyph larger than this many em on a side gets no picture.
 const double kMostGlyphEm = 4;
+// A glyph with a point farther than this many em from its origin gets no picture.
+const double kMostGlyphReach = 1024;
 uint64_t g_atlas_serial = 0;
 
 void label_program(const char* fn) {
@@ -4947,6 +4952,12 @@ bool glyph_field(const GlyphOutline& outline, int per_em, int spread, LabelGlyph
         why = "it is more than " + std::to_string((int)kMostGlyphEm) + " em wide or high";
         return false;
     }
+    // The corners in pixels must fit an int.
+    for (int axis = 0; axis < 2; axis++)
+        if (!(std::fabs(lo[axis]) <= kMostGlyphReach) || !(std::fabs(hi[axis]) <= kMostGlyphReach)) {
+            why = "it lies more than " + std::to_string((int)kMostGlyphReach) + " em from its origin";
+            return false;
+        }
     const int x0 = (int)std::floor(lo[0] * per_em) - spread - 1, y0 = (int)std::floor(lo[1] * per_em) - spread - 1;
     const int x1 = (int)std::ceil(hi[0] * per_em) + spread + 1, y1 = (int)std::ceil(hi[1] * per_em) + spread + 1;
     w = x1 - x0;
@@ -5199,13 +5210,14 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
         warn(label_of(handle) + ": cannot load the font " + path + " (" + failed->second.why + "), not drawn");
         return;
     }
-    const std::string key = path + "|" + std::to_string(o.resolution);
     GpuLabel& g = g_context.labels[handle];
-    const std::string made_for = o.text + '\0' + key + '\0' + std::to_string(o.align);
     GlyphAtlas* atlas = nullptr;
     try {
         const Font& font = font_of(path);
         g_context.font_failures.erase(path);
+        // One atlas for a file however its path is written.
+        const std::string key = font_name(font) + "|" + std::to_string(o.resolution);
+        const std::string made_for = o.text + '\0' + key + '\0' + std::to_string(o.align);
         if (!g_context.atlases.count(key) && g_context.atlases.size() >= kMostAtlases) {
             warn(label_of(handle) + ": the drawing uses more than " + std::to_string(kMostAtlases) +
                  " pairs of font and resolution, not drawn");

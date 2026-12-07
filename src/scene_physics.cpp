@@ -1074,7 +1074,6 @@ int64_t advance(World& w, int64_t n, const char* fn) {
             if (entry.second.motion == Motion::Figure) walk_figure(w, w.figures.at(entry.second.node));
         const JPH::EPhysicsUpdateError error = w.system.Update((float)w.step, 1, &w.temp, &w.jobs);
         w.steps++;
-        if (error != JPH::EPhysicsUpdateError::None) fail(fn, "too many bodies touch each other at once");
         std::vector<Touch>& fresh = w.touches.fresh;
         std::sort(fresh.begin(), fresh.end(), [](const Touch& a, const Touch& b) {
             if (a.sensor != b.sensor) return a.sensor < b.sensor;
@@ -1090,6 +1089,8 @@ int64_t advance(World& w, int64_t n, const char* fn) {
             w.told.push_back(t);
         }
         fresh.clear();
+        // The touches of a step that went wrong are told with that step, as the touches of any other step are.
+        if (error != JPH::EPhysicsUpdateError::None) fail(fn, "too many bodies touch each other at once");
         if (!g_breakable.empty()) break_joints(w);
     }
     if (n == 0) return 0;

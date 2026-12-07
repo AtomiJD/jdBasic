@@ -20,6 +20,8 @@
 #include <unordered_map>
 #include <string>
 #include <deque>
+#include <atomic>
+#include <mutex>
 #include <algorithm>
 #include <filesystem>
 
@@ -154,12 +156,15 @@ static std::vector<SDL_Event> g_pending_sdl_events;
 // Texts of the queued text events: SDL owns the text of an event only until
 // its next pump.
 static std::deque<std::string> g_pending_text;
+// Guards the queue above and the tape state below: a thread of TAPE.* and
+// the thread that pumps the window both reach them.
+static std::mutex g_event_lock;
 
 // ── TAPE: input held back for the frame call ─────────────────
 // While a tape mode is on, key, mouse and quit events wait here until
 // TAPE.FRAME hands them out, and the state readers answer from what was
 // handed out.
-static bool g_tape_on = false;
+static std::atomic<bool> g_tape_on{false};
 static std::vector<SDL_Event> g_tape_held;
 static bool g_tape_keys[SDL_SCANCODE_COUNT];
 static float g_tape_mouse[2] = {0, 0};
@@ -171,6 +176,7 @@ static bool tape_holds(const SDL_Event& ev) {
 }
 
 void gfx_tape_switch(bool on) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
     g_tape_on = on;
     g_tape_held.clear();
     for (bool& key : g_tape_keys) key = false;
@@ -179,15 +185,23 @@ void gfx_tape_switch(bool on) {
 }
 bool gfx_tape_active() { return g_tape_on; }
 std::vector<SDL_Event> gfx_tape_take() {
+    std::lock_guard<std::mutex> guard(g_event_lock);
     std::vector<SDL_Event> out;
     out.swap(g_tape_held);
     return out;
 }
 bool gfx_tape_key(int scancode) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
     return scancode >= 0 && scancode < SDL_SCANCODE_COUNT && g_tape_keys[scancode];
 }
-bool gfx_tape_button(int button) { return button >= 1 && button <= 5 && (g_tape_buttons & (1u << button)) != 0; }
-float gfx_tape_mouse(int axis) { return g_tape_mouse[axis ? 1 : 0]; }
+bool gfx_tape_button(int button) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
+    return button >= 1 && button <= 5 && (g_tape_buttons & (1u << button)) != 0;
+}
+float gfx_tape_mouse(int axis) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
+    return g_tape_mouse[axis ? 1 : 0];
+}
 
 // Mouse coordinates are converted to the renderer's logical space here, at
 // the single queue entry, so ON MOUSEDOWN/... handlers see the same
@@ -201,6 +215,7 @@ void gfx_push_event(const SDL_Event& ev) {
          copy.type == SDL_EVENT_MOUSE_WHEEL)) {
         SDL_ConvertEventToRenderCoordinates(g_renderer, &copy);
     }
+    std::lock_guard<std::mutex> guard(g_event_lock);
     if (g_tape_on && tape_holds(copy)) {
         if (g_tape_held.size() < 100000) g_tape_held.push_back(copy);
         return;
@@ -214,6 +229,7 @@ void gfx_push_event(const SDL_Event& ev) {
 // Puts an event of a tape frame into the queue of the handlers and makes it
 // part of what the state readers answer.
 void gfx_tape_hand_out(const SDL_Event& ev) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
     if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
         const int code = (int)ev.key.scancode;
         if (code >= 0 && code < SDL_SCANCODE_COUNT) g_tape_keys[code] = ev.type == SDL_EVENT_KEY_DOWN;
@@ -230,7 +246,10 @@ void gfx_tape_hand_out(const SDL_Event& ev) {
     if (g_pending_sdl_events.size() < 100000) g_pending_sdl_events.push_back(ev);
 }
 
-bool gfx_has_pending_events() { return !g_pending_sdl_events.empty(); }
+bool gfx_has_pending_events() {
+    std::lock_guard<std::mutex> guard(g_event_lock);
+    return !g_pending_sdl_events.empty();
+}
 // Set when SCREENFLIP closed the window on a quit event, so the VM runs
 // ON "QUIT" at the next instruction instead of at its periodic poll.
 bool g_gfx_closed_by_quit = false;
@@ -239,6 +258,7 @@ bool g_gfx_closed_by_quit = false;
 // changes hands, so the pointers stay valid as long as the caller holds
 // `texts`, also when a handler drains the queue again meanwhile.
 std::vector<SDL_Event> gfx_drain_pending_events(std::deque<std::string>& texts) {
+    std::lock_guard<std::mutex> guard(g_event_lock);
     std::vector<SDL_Event> out;
     out.swap(g_pending_sdl_events);
     texts.clear();
