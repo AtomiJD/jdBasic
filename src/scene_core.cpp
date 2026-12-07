@@ -68,7 +68,7 @@ Access access_of(Kind k, const std::string& p) {
             if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Texture:
-            if (one_of(p, {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
+            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
                 return Access::ReadWrite;
             break;
         case Kind::Emitter:
@@ -131,7 +131,8 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"morph", "morphs"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
-            if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
+            if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity",
+                           "environment", "environmentintensity", "environmentrotation"}))
                 return Access::ReadWrite;
             break;
         case Kind::Mesh:
@@ -709,6 +710,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "opacity")   { out = {&Object::opacity, 0, 1, false}; return true; }
     if (p == "alphatest") { out = {&Object::alphatest, 0, 1, false}; return true; }
     if (p == "fogdensity") { out = {&Object::fogdensity, 0, none, false}; return true; }
+    if (p == "environmentintensity") { out = {&Object::environmentintensity, 0, none, false}; return true; }
     if (p == "shadowbias") { out = {&Object::shadowbias, 0, 1, false}; return true; }
     if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
     if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
@@ -820,8 +822,25 @@ void set_map(Object& o, int slot, const std::string& p, const Prop& v, const cha
     }
     if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
     const int64_t texture = handle_in(v, p, is_texture, "\"texture\"", fn);
+    if (const Object* t = find(texture))
+        if (!t->files.empty())
+            fail(fn, quoted(p) + " cannot show a cube map, texture " + std::to_string(texture) + " has \"files\"");
     use(m.texture, texture);
     m.texture = texture;
+    m.path.clear();
+}
+
+// The picture of the surroundings of a scene: a path, or a "texture" with
+// its "file" or its six "files".
+void set_environment(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    MapSlot& m = o.environment;
+    if (v.type == Prop::Text) {
+        use(m.texture, 0);
+        m.path = v.text;
+        return;
+    }
+    if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
+    use(m.texture, handle_in(v, p, is_texture, "\"texture\"", fn));
     m.path.clear();
 }
 
@@ -829,6 +848,20 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
     if (p == "file") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.file = v.text;
+        if (!o.file.empty()) o.files.clear();
+    } else if (p == "files") {
+        const bool none = v.type == Prop::Vector && v.vector.empty();
+        if (!none && (v.type != Prop::Texts || (v.texts.size() != 6 && !v.texts.empty())))
+            fail(fn, quoted(p) + " needs an array of the six paths of a cube map (+x, -x, +y, -y, +z, -z), or an empty array");
+        if (!none && !v.texts.empty() && o.users > 0)
+            for (const std::unique_ptr<Object>& user : g_objects) {
+                if (!user || !is_material(user->kind)) continue;
+                for (const MapSlot& m : user->maps)
+                    if (m.texture != 0 && find(m.texture) == &o)
+                        fail(fn, quoted(p) + " makes a cube map, which the material that uses this texture cannot show");
+            }
+        o.files = none ? std::vector<std::string>() : v.texts;
+        if (!o.files.empty()) o.file.clear();
     } else if (p == "wraps" || p == "wrapt") {
         int found = -1;
         for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
@@ -847,6 +880,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
 
 Prop get_texture(const Object& o, const std::string& p) {
     if (p == "file")    return text_out(o.file);
+    if (p == "files")   { Prop r; r.type = Prop::Texts; r.texts = o.files; return r; }
     if (p == "wraps")   return text_out(kWrapNames[o.wraps]);
     if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
     if (p == "filter")  return text_out(o.nearest ? "nearest" : "linear");
@@ -904,7 +938,24 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.name = v.text;
         return;
     }
-    if (p == "background") { vector_in(v, 3, o.background, p, fn); return; }
+    if (p == "background") {
+        if (v.type == Prop::Text) {
+            if (v.text != "environment") fail(fn, quoted(p) + " needs 3 numbers or \"environment\"");
+            o.background_environment = true;
+            return;
+        }
+        if (v.type != Prop::Vector || v.vector.size() != 3) fail(fn, quoted(p) + " needs 3 numbers or \"environment\"");
+        vector_in(v, 3, o.background, p, fn);
+        o.background_environment = false;
+        return;
+    }
+    if (p == "environment") { set_environment(o, p, v, fn); return; }
+    if (p == "environmentrotation") {
+        const double n = number_in(v, p, fn);
+        if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a number");
+        o.environmentrotation = n;
+        return;
+    }
     if (p == "view") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.view = view_from_name(v.text, fn);
@@ -1104,7 +1155,11 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "matrix")      { double m[16]; local_matrix(o, m); return vector_out(m, 16); }
     if (p == "worldmatrix") { double m[16]; world_matrix(handle, m); return vector_out(m, 16); }
     if (p == "projection")  { double m[16]; projection_matrix(o, m, fn); return vector_out(m, 16); }
-    if (p == "background") return vector_out(o.background, 3);
+    if (p == "background") return o.background_environment ? text_out("environment") : vector_out(o.background, 3);
+    if (p == "environment")
+        return o.environment.texture != 0 ? handle_out(o.environment.texture) : text_out(o.environment.path);
+    if (p == "environmentintensity") return number_out(o.environmentintensity);
+    if (p == "environmentrotation") return number_out(o.environmentrotation);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
     if (p == "color")      return vector_out(o.color, 3);
     if (o.kind == Kind::Label) {
@@ -1213,6 +1268,8 @@ void free_object(int64_t handle, const char* fn) {
                 for (const MapSlot& m : user->maps)
                     if (m.texture == handle)
                         fail(fn, "texture " + std::to_string(handle) + " is still used by material " + std::to_string(i + 1));
+                if (user->environment.texture == handle)
+                    fail(fn, "texture " + std::to_string(handle) + " is still used by scene " + std::to_string(i + 1));
                 continue;
             }
             if (user && user->kind == Kind::Mesh && (user->geometry == handle || user->material == handle))
@@ -1221,6 +1278,7 @@ void free_object(int64_t handle, const char* fn) {
         }
     }
     for (MapSlot& m : o.maps) use(m.texture, 0);
+    use(o.environment.texture, 0);
     g_objects[(size_t)handle - 1].reset();
 }
 
@@ -1241,6 +1299,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
         copy->users = 0;
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
+        if (Object* shared = find(copy->environment.texture)) shared->users++;
         const std::vector<int64_t> kids = source->children;
         g_objects.push_back(std::move(copy));
         const int64_t made = (int64_t)g_objects.size();
@@ -1640,9 +1699,21 @@ Lookup lookup_of(const Object& material, int slot) {
     return l;
 }
 
+Surroundings surroundings_of(const Object& scene) {
+    Surroundings s;
+    if (const Object* t = scene.environment.texture != 0 ? find(scene.environment.texture) : nullptr) {
+        s.file = t->file;
+        s.files = t->files;
+    } else {
+        s.file = scene.environment.path;
+    }
+    return s;
+}
+
 std::vector<std::string> own_properties(Kind k) {
     switch (k) {
-        case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
+        case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity",
+                                         "environment", "environmentintensity", "environmentrotation"};
         case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
