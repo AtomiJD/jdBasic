@@ -1,0 +1,116 @@
+' Shadow demo - an avenue of pillars 240 units long under a low sun whose
+' shadows lie in cascades, and a lantern, a point light that throws the
+' shadows of the pillars around it in all directions as it wanders.
+' C steps the sun through 1, 2, 3 and 4 cascades, L switches the shadows of
+' the lantern, UP and DOWN move the camera along the avenue, ESC ends it.
+' With one cascade the sun has one box over the whole avenue: look at the
+' foot of the nearest pillar, then press C.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM n_pairs AS INTEGER = 31
+DIM gap AS DOUBLE = 8
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM sun AS INTEGER = 0
+DIM lantern AS INTEGER = 0
+DIM eye_z AS DOUBLE = 8
+
+' Two rows of pillars along -z as the instances of one mesh, each pair a
+' little turned against the one before.
+FUNC Pillars() AS INTEGER
+    DIM places AS ARRAY = []
+    DIM tints AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n_pairs - 1
+        DIM z AS DOUBLE = -gap * k
+        places = APPEND(places, [-4, 2.5, z, 0, k * 11, 0, 1, 1, 1])
+        places = APPEND(places, [4, 2.5, z, 0, -k * 11, 0, 1, 1, 1])
+        tints = APPEND(tints, [235, 225 - 2 * k, 210 - 3 * k])
+        tints = APPEND(tints, [235 - 2 * k, 225, 210 - 3 * k])
+    NEXT k
+    RETURN SCENE.CREATE("mesh", {"name": "pillars", "geometry": SCENE.CREATE("box", {"width": 1, "height": 5, "depth": 1}), _
+        "material": SCENE.CREATE("standard", {"roughness": 0.8}), "instances": places, "instancecolors": tints, _
+        "castshadow": TRUE, "receiveshadow": TRUE})
+ENDFUNC
+
+' Where the lantern hangs at a time in seconds: it swings from side to side
+' and wanders up and down the first stretch of the avenue.
+FUNC LanternPlace(seconds AS DOUBLE) AS ARRAY
+    RETURN [2.4 * SIN(seconds * 0.9), 1.6 + 0.4 * SIN(seconds * 1.7), -12 + 9 * COS(seconds * 0.35)]
+ENDFUNC
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [150, 170, 210], "fog": "linear", "fognear": 120, "fogfar": 420, "fogcolor": [150, 170, 210]})
+    eye = SCENE.CREATE("perspective", {"fov": 50, "far": 500, "position": [0, 2.2, eye_z]})
+    SCENE.SET(eye, "lookat", [0, 1.6, eye_z - 30])
+
+    sun = SCENE.CREATE("directional", {"position": [30, 22, 12], "color": [255, 226, 190], "intensity": 0.8, "castshadow": TRUE, _
+        "shadowsize": 2048, "shadowbox": 130, "shadowfar": 260, "cascades": 4, "cascadesplit": 0.8})
+    SCENE.ADD(world, sun)
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [150, 180, 230], "groundcolor": [70, 60, 50], "intensity": 0.3}))
+
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 80, "height": 0.4, "depth": 300}), _
+        "material": SCENE.CREATE("standard", {"color": [200, 196, 186], "roughness": 0.95}), "position": [0, -0.2, -120], "receiveshadow": TRUE})
+    SCENE.ADD(world, ground)
+    SCENE.ADD(world, Pillars())
+
+    ' a few things on the ground near the start, for the lantern to play with
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.45}), _
+            "material": SCENE.CREATE("standard", {"color": [90 + 30 * k, 140, 230 - 30 * k], "roughness": 0.4}), _
+            "position": [1.6 * COS(k * 1.3), 0.45, -6 - 3.2 * k], "castshadow": TRUE, "receiveshadow": TRUE})
+        SCENE.ADD(world, ball)
+    NEXT k
+
+    ' the lantern: the light and a small bright ball that shows where it is
+    lantern = SCENE.CREATE("point", {"name": "lantern", "color": [255, 170, 80], "intensity": 3, "decay": 2, "distance": 18, _
+        "castshadow": TRUE, "shadowsize": 512, "shadowsoft": 2, "position": LanternPlace(0)})
+    SCENE.ADD(lantern, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.12}), _
+        "material": SCENE.CREATE("basic", {"color": [255, 220, 150]})}))
+    SCENE.ADD(world, lantern)
+ENDSUB
+
+GL.WINDOW(1280, 720, "SCENE - shadows of a point light and cascades")
+Build()
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "C" THEN
+        DIM boxes AS INTEGER = CINT(SCENE.GET(sun, "cascades")) MOD 4 + 1
+        SCENE.SET(sun, "cascades", boxes)
+        PRINT "cascades: "; boxes
+    ENDIF
+    IF name$ = "L" THEN
+        SCENE.SET(lantern, "castshadow", NOT CBOOL(SCENE.GET(lantern, "castshadow")))
+        PRINT "the lantern casts: "; SCENE.GET(lantern, "castshadow")
+    ENDIF
+    IF name$ = "UP" THEN eye_z = eye_z - 2
+    IF name$ = "DOWN" THEN eye_z = eye_z + 2
+    eye_z = CLAMP(eye_z, -200, 12)
+    SCENE.SET(eye, "position", [0, 2.2, eye_z])
+    SCENE.SET(eye, "lookat", [0, 1.6, eye_z - 30])
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DIM start_ms AS DOUBLE = TICK()
+DO
+    SCENE.SET(lantern, "position", LanternPlace((TICK() - start_ms) / 1000))
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()
