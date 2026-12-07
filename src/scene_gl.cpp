@@ -54,6 +54,12 @@ extern uint64_t gl_context_generation();
 #define GL_STATIC_DRAW      0x88E4
 #define GL_DYNAMIC_DRAW     0x88E8
 #endif
+#ifndef GL_ELEMENT_ARRAY_BUFFER
+#define GL_ELEMENT_ARRAY_BUFFER 0x8893
+#endif
+#ifndef GL_STREAM_DRAW
+#define GL_STREAM_DRAW      0x88E0
+#endif
 #ifndef GL_FRAMEBUFFER
 #define GL_FRAMEBUFFER           0x8D40
 #define GL_RENDERBUFFER          0x8D41
@@ -234,9 +240,27 @@ struct GpuInstances {
     uint64_t revision = 0;
     int64_t count = 0;
     bool tinted = false;
+    bool glows = false;
 };
 
-const size_t kInstanceFloats = 15;
+// For each instance three rows of its matrix, its colour and the tint of its glow.
+const size_t kInstanceFloats = 18;
+
+// The triangles of a mesh with "sortfaces" in the order they were last drawn:
+// the middle of each triangle in the space of the mesh, made from a geometry
+// and its revision, and the element buffer of the corners, sorted for `row`.
+struct GpuSortedFaces {
+    GLuint buffer = 0;
+    int64_t geometry = 0;
+    uint64_t revision = ~(uint64_t)0;
+    GLsizei corners = 0;
+    GLfloat row[4] = {0, 0, 0, 0};
+    bool sorted = false;
+    std::vector<float> middles;     // 3 for each triangle
+    std::vector<float> depths;      // 1 for each triangle
+    std::vector<uint32_t> order;    // the triangles, farthest first
+    std::vector<uint32_t> elements; // 3 for each triangle
+};
 const int64_t kMostDrawnTriangles = 50000000;
 
 const int kMostShadows = 4;
@@ -471,6 +495,7 @@ struct Context {
     LensTarget lens;
     std::unordered_map<int64_t, GpuEmitter> emitters;
     std::unordered_map<int64_t, GpuInstances> instances;
+    std::unordered_map<int64_t, GpuSortedFaces> sorted;  // by mesh
     ParticleProgram particles;
     std::unordered_map<std::string, GlyphAtlas> atlases;  // by font file and resolution
     std::unordered_map<int64_t, GpuLabel> labels;
@@ -1049,6 +1074,12 @@ void drop_freed_geometries() {
         if (o && o->kind == Kind::Mesh && !o->instances.empty()) { ++it; continue; }
         gl.DeleteBuffers(1, &it->second.buffer);
         it = g_context.instances.erase(it);
+    }
+    for (auto it = g_context.sorted.begin(); it != g_context.sorted.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Mesh && o->sortfaces) { ++it; continue; }
+        if (it->second.buffer) gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.sorted.erase(it);
     }
     for (auto it = g_context.emitters.begin(); it != g_context.emitters.end();) {
         const Object* o = find(it->first);
@@ -2316,6 +2347,10 @@ const char* kLitVertexShader =
     "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
+    // The glow of the material, times the glow of the instance when uInstanced.w is 1.
+    "layout(location = 10) in vec3 aGlow;\n"
+    "uniform vec3 uEmissive;\n"
+    "flat out vec3 vGlow;\n"
     SCENE_MORPH_GLSL
     "void main() {\n"
     "    vec3 basePlace = aPosition;\n"
@@ -2327,12 +2362,14 @@ const char* kLitVertexShader =
     "    vec3 normal = baseNormal;\n"
     "    // object-space position final\n"
     "    vTint = vec3(1.0);\n"
+    "    vGlow = uEmissive;\n"
     "    if (uInstanced.x > 0.5) {\n"
     "        vec4 p = vec4(basePlace, 1.0);\n"
     "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
     "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), baseNormal), dot(cross(aRow2.xyz, aRow0.xyz), baseNormal),\n"
     "                      dot(cross(aRow0.xyz, aRow1.xyz), baseNormal));\n"
     "        if (uInstanced.y > 0.5) vTint = aTint;\n"
+    "        if (uInstanced.w > 0.5) vGlow *= aGlow;\n"
     "    }\n"
     "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
     "    vWorldNormal = uWorldNormalMatrix * normal;\n"
@@ -2358,9 +2395,9 @@ const char* kLitFragmentShader =
     "in vec3 vWorldPlace;\n"
     "in vec2 vUv;\n"
     "in vec3 vTint;\n"
+    "flat in vec3 vGlow;\n"
     "uniform float uBlend;\n"
     "uniform vec3 uColor;\n"
-    "uniform vec3 uEmissive;\n"
     "uniform float uMost;\n"
     "uniform vec3 uSpecular;\n"
     "uniform vec3 uParams;\n"
@@ -2979,7 +3016,7 @@ const char* kLitFragmentShader =
     "#if TRANSLUCENT\n"
     "    gMatt += gThrough * uThrough;\n"
     "#endif\n"
-    "    vec3 glow = uEmissive;\n"
+    "    vec3 glow = vGlow;\n"
     "#if HAS_EMISSIVE_MAP\n"
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
@@ -3134,6 +3171,10 @@ const GpuInstances* gpu_instances(int64_t handle, const Object& mesh) {
     if (!mesh.instancecolors.empty() && !tinted)
         warn(label_of(handle) + ": \"instancecolors\" has " + std::to_string(mesh.instancecolors.size() / 3) +
              " colours for " + std::to_string(count) + " instances, left out");
+    const bool glows = mesh.instanceemissive.size() == (size_t)count * 3;
+    if (!mesh.instanceemissive.empty() && !glows)
+        warn(label_of(handle) + ": \"instanceemissive\" has " + std::to_string(mesh.instanceemissive.size() / 3) +
+             " colours for " + std::to_string(count) + " instances, left out");
     if (in.buffer != 0 && in.revision == mesh.instance_revision) return &in;
     std::vector<float> data((size_t)count * kInstanceFloats);
     for (int64_t i = 0; i < count; i++) {
@@ -3143,6 +3184,7 @@ const GpuInstances* gpu_instances(int64_t handle, const Object& mesh) {
         for (int row = 0; row < 3; row++)
             for (int col = 0; col < 4; col++) out[row * 4 + col] = (float)m[col * 4 + row];
         for (int c = 0; c < 3; c++) out[12 + c] = tinted ? (float)(mesh.instancecolors[(size_t)i * 3 + c] / 255.0) : 1.0f;
+        for (int c = 0; c < 3; c++) out[15 + c] = glows ? (float)(mesh.instanceemissive[(size_t)i * 3 + c] / 255.0) : 1.0f;
     }
     if (in.buffer == 0) gl.GenBuffers(1, &in.buffer);
     gl.BindBuffer(GL_ARRAY_BUFFER, in.buffer);
@@ -3150,22 +3192,84 @@ const GpuInstances* gpu_instances(int64_t handle, const Object& mesh) {
     in.revision = mesh.instance_revision;
     in.count = count;
     in.tinted = tinted;
+    in.glows = glows;
     return &in;
+}
+
+// The element buffer that draws the triangles of a mesh farthest first, for
+// the depth `row` (a vertex of the mesh at p lies dot(row, (p, 1)) in front
+// of the camera); 0 when the geometry has no triangles as `g` holds them.
+// A drawing with the same row as the one before sends nothing.
+GLuint sorted_faces(int64_t handle, const Object& mesh, const GpuGeometry& g, const GLfloat row[4]) {
+    const Object* geometry = find(mesh.geometry);
+    if (!geometry) return 0;
+    GpuSortedFaces& s = g_context.sorted[handle];
+    if (s.geometry != mesh.geometry || s.revision != geometry->revision || s.corners != g.vertex_count) {
+        const Shape& shape = shape_of(*geometry);
+        if (shape.indices.size() != (size_t)g.vertex_count) return 0;
+        const size_t triangles = shape.indices.size() / 3;
+        s.middles.assign(triangles * 3, 0.0f);
+        for (size_t t = 0; t < triangles; t++)
+            for (int axis = 0; axis < 3; axis++) {
+                double sum = 0;
+                for (int k = 0; k < 3; k++) sum += shape.positions[(size_t)shape.indices[t * 3 + k] * 3 + axis];
+                s.middles[t * 3 + axis] = (float)(sum / 3.0);
+            }
+        s.depths.assign(triangles, 0.0f);
+        s.order.resize(triangles);
+        s.elements.resize(triangles * 3);
+        s.geometry = mesh.geometry;
+        s.revision = geometry->revision;
+        s.corners = g.vertex_count;
+        s.sorted = false;
+    }
+    if (s.sorted && s.buffer && std::equal(row, row + 4, s.row)) return s.buffer;
+    const size_t triangles = s.order.size();
+    for (size_t t = 0; t < triangles; t++) {
+        const float* m = &s.middles[t * 3];
+        s.depths[t] = row[0] * m[0] + row[1] * m[1] + row[2] * m[2] + row[3];
+        s.order[t] = (uint32_t)t;
+    }
+    const float* depths = s.depths.data();
+    std::sort(s.order.begin(), s.order.end(), [depths](uint32_t a, uint32_t b) {
+        return depths[a] > depths[b] || (depths[a] == depths[b] && a < b);
+    });
+    for (size_t i = 0; i < triangles; i++)
+        for (uint32_t k = 0; k < 3; k++) s.elements[i * 3 + k] = s.order[i] * 3 + k;
+    if (s.buffer == 0) gl.GenBuffers(1, &s.buffer);
+    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.buffer);
+    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, (BufferSize)(s.elements.size() * sizeof(uint32_t)), s.elements.data(),
+                  GL_STREAM_DRAW);
+    std::copy(row, row + 4, s.row);
+    s.sorted = true;
+    return s.buffer;
 }
 
 // Draws the geometry once, or once for each instance of the mesh, and gives
 // the number drawn; 0 when they are more triangles than a mesh may draw.
-int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const GpuGeometry& g) {
+// With `sort_row` a mesh without instances draws its triangles farthest
+// first for that depth row (see sorted_faces).
+int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const GpuGeometry& g,
+                    const GLfloat* sort_row = nullptr) {
     const int64_t wanted = mesh.instances.empty() ? 1 : (int64_t)(mesh.instances.size() / 9);
     if ((int64_t)(g.vertex_count / 3) * wanted > kMostDrawnTriangles) {
         warn(label_of(handle) + ": more than " + std::to_string(kMostDrawnTriangles) + " triangles with its instances, not drawn");
         return 0;
     }
     const GpuInstances* many = gpu_instances(handle, mesh);
-    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, g.colored ? 1.0f : 0.0f, 0);
+    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, g.colored ? 1.0f : 0.0f,
+                 many && many->glows ? 1.0f : 0.0f);
     gl.BindVertexArray(g.vao);
     if (!many) {
-        glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+        // The element buffer is bound into the vertex array while it draws, and taken out after.
+        const GLuint order = sort_row ? sorted_faces(handle, mesh, g, sort_row) : 0;
+        if (order) {
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, order);
+            glDrawElements(GL_TRIANGLES, g.vertex_count, GL_UNSIGNED_INT, (const void*)0);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+        }
         return 1;
     }
     const GLsizei stride = (GLsizei)(kInstanceFloats * sizeof(float));
@@ -3175,8 +3279,12 @@ int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const
         gl.VertexAttribPointer(3 + at, at < 3 ? 4 : 3, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
         gl.VertexAttribDivisor(3 + at, 1);
     }
+    gl.EnableVertexAttribArray(10);
+    gl.VertexAttribPointer(10, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(15 * sizeof(float)));
+    gl.VertexAttribDivisor(10, 1);
     gl.DrawArraysInstanced(GL_TRIANGLES, 0, g.vertex_count, (GLsizei)many->count);
     for (GLuint at = 0; at < 4; at++) gl.DisableVertexAttribArray(3 + at);
+    gl.DisableVertexAttribArray(10);
     return many->count;
 }
 
@@ -3515,7 +3623,13 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     use_morph(lit ? lit->morph : g_context.morph, handle, mesh, *geometry);
     if (side == 1) glCullFace(GL_FRONT);
     if (side == 2) glDisable(GL_CULL_FACE);
-    const int64_t copies = draw_copies(u_instanced, handle, mesh, g);
+    // A see-through mesh with "sortfaces" and no skin or mixed morph targets draws its triangles farthest first.
+    bool sorts = see_through && mesh.sortfaces && mode == View::Materials && mesh.instances.empty() && mesh.bones.empty();
+    if (sorts && !geometry->morphs.empty()) {
+        std::vector<double> mixed;
+        sorts = !morph_weights(mesh, *geometry, mixed);
+    }
+    const int64_t copies = draw_copies(u_instanced, handle, mesh, g, sorts ? depth_row : nullptr);
     if (side == 1) glCullFace(GL_BACK);
     if (side == 2) glEnable(GL_CULL_FACE);
     if (copies == 0) return;

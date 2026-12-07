@@ -142,7 +142,7 @@ scene::Record record_of(const Value& v, const std::string& name, const char* fn)
     return r;
 }
 
-// "instances" and "instancecolors" are also given as an array of arrays, and so are "joints" and "jointweights".
+// "instances", "instancecolors" and "instanceemissive" are also given as an array of arrays, and so are "joints" and "jointweights".
 scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
     scene::Prop morphing;
     if (morph_prop(name, v, morphing, fn)) return morphing;
@@ -167,7 +167,8 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
         return paths;
     }
     const bool fours = name == "joints" || name == "jointweights";
-    const bool listed = (name == "instances" || name == "instancecolors" || fours) && v.type == ValueType::ARRAY &&
+    const bool listed = (name == "instances" || name == "instancecolors" || name == "instanceemissive" || fours) &&
+                        v.type == ValueType::ARRAY &&
                         v.as_array() && !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
     if (!listed) return prop_of(v);
     if (fours) {
@@ -338,6 +339,9 @@ Value dump_node(int64_t handle, const char* fn) {
         fields->set("material", dump_part(o.material, fn));
         if (!o.weights.empty()) fields->set("weights", value_of(scene::get(handle, "weights", fn)));
         if (!o.bones.empty()) fields->set("bones", value_of(scene::get(handle, "bones", fn)));
+        if (!o.instanceemissive.empty())
+            fields->set("instanceemissive", value_of(scene::get(handle, "instanceemissive", fn)));
+        if (o.sortfaces) fields->set("sortfaces", Value::make_bool(true));
     }
     if (!o.animations.empty()) fields->set("animations", value_of(scene::get(handle, "animations", fn)));
     return m;
