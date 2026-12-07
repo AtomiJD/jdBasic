@@ -3038,7 +3038,7 @@ JdbArray* jdb_array_slice_band(JdbArray* arr, int64_t dim, int64_t start, int64_
 static bool rt_cell_is_str(JdbArray* arr, int64_t i);
 static const char* rt_cell_str(JdbArray* arr, int64_t i);
 
-// What two cells are equal by, as UNIQUE and DIFF compare them: a string by
+// What two cells are equal by, as UNIQUE compares them: a string by
 // its text, anything else by its value, -0 as 0. A NaN equals nothing, so it
 // has no key (false).
 static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
@@ -3056,16 +3056,33 @@ static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
     return true;
 }
 
-// DIFF(a, b): the cells of a that b has no equal of, strings by content.
+static void jdb_value_text(std::string& out, double val, int32_t tag);
+static std::string cell_text(double v, int k);
+
+// A cell's string form: a text as it is, anything else as PRINT writes it.
+static std::string cell_string_form(JdbArray* a, int64_t i) {
+    int kind = cell_kind(a, i);
+    if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
+    if (kind == JD_TAG_STR) return cell_text(a->data[i], kind);
+    std::string out;
+    if (kind == JD_TAG_F64 || kind == JD_TAG_I64) {
+        char num[512];
+        cell_num_text(num, (int)sizeof num, a, i);
+        out = num;
+    } else {
+        jdb_value_text(out, a->data[i], kind);
+    }
+    return out;
+}
+
+// DIFF(a, b): the cells of a whose string form no cell of b has.
 JdbArray* jdb_array_diff(JdbArray* a, JdbArray* b) {
     return jdb_guard([&]() -> JdbArray* {
         if (!a) return jdb_array_new(0);
         std::unordered_set<std::string> in_b;
-        std::string key;
-        if (b) for (int64_t j = 0; j < b->length; j++)
-            if (cell_equality_key(b, j, key)) in_b.insert(key);
+        if (b) for (int64_t j = 0; j < b->length; j++) in_b.insert(cell_string_form(b, j));
         std::vector<int64_t> kept = jdb_shape::select_indices(a->length, [&](int64_t i) {
-            return !cell_equality_key(a, i, key) || !in_b.count(key);
+            return !in_b.count(cell_string_form(a, i));
         });
         return settle_shape(jdb_shape::take<RtShape>(a, kept));
     }, [] { return jdb_array_new(0); });

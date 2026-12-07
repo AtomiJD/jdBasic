@@ -28231,7 +28231,7 @@ static bool builtin_answers_new(const std::string& up) {
     BuiltinRet r = builtin_ret(up);
     if (r == BuiltinRet::F64 || r == BuiltinRet::I64 || r == BuiltinRet::Bool) return true;
     static const std::unordered_set<std::string> computed = {
-        "MATMUL", "MATMUL_T", "BMM", "CONVOLVE", "CUMPROD", "CUMSUM", "DIFF",
+        "MATMUL", "MATMUL_T", "BMM", "CONVOLVE", "CUMPROD", "CUMSUM",
         "FFT", "IFFT", "GRADE", "HISTEDGES", "HISTOGRAM", "INVERT", "LINSPACE",
         "NORMALIZE", "ONES", "ZEROS", "IOTA", "RANGE", "SOLVE" };
     if (computed.count(up)) return true;
@@ -28543,7 +28543,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         if (r == BuiltinRet::F64 || r == BuiltinRet::I64 || r == BuiltinRet::Bool) return true;
         // Arrays computed from the argument's numbers: no cell of it goes in.
         static const std::unordered_set<std::string> computed = {
-            "MATMUL", "MATMUL_T", "BMM", "CONVOLVE", "CUMPROD", "CUMSUM", "DIFF",
+            "MATMUL", "MATMUL_T", "BMM", "CONVOLVE", "CUMPROD", "CUMSUM",
             "FFT", "IFFT", "GRADE", "HISTEDGES", "HISTOGRAM", "INVERT", "LINSPACE",
             "NORMALIZE", "ONES", "ZEROS", "IOTA", "RANGE", "SOLVE" };
         if (computed.count(up)) return true;
