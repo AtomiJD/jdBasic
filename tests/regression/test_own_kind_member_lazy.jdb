@@ -1,0 +1,168 @@
+' A member declared AS the type's own kind starts empty: DIM makes no
+' instance for it, a read of it (or of a member behind it) answers NONE
+' and makes nothing, and a write through a chain of such members makes
+' every missing instance on the way, at any depth. The same holds for a
+' variable, a cell of an array AS the type, a parameter AS the type, a
+' FUNC answer, and a chain that passes from the own kind into a member of
+' another TYPE. Each write is read back through a second route: an alias,
+' a FUNC that takes the instance, or a list walk.
+
+TYPE Box
+    w AS INTEGER
+    label AS STRING
+ENDTYPE
+
+TYPE Link
+    val AS INTEGER
+    name AS STRING
+    tags AS MAP
+    b AS Box
+    nxt AS Link
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what; ": got ["; got; "] expected ["; expected; "]"
+    ENDIF
+ENDSUB
+
+FUNC CountNodes(head AS Link) AS INTEGER
+    DIM cur AS Link = head
+    DIM n AS INTEGER = 0
+    DO WHILE NOT ISNONE(cur) AND n < 100
+        n = n + 1
+        cur = cur.nxt
+    LOOP
+    RETURN n
+ENDFUNC
+
+FUNC ValAt(head AS Link, depth AS INTEGER) AS INTEGER
+    DIM cur AS Link = head
+    DIM k AS INTEGER
+    FOR k = 1 TO depth
+        cur = cur.nxt
+    NEXT k
+    RETURN cur.val
+ENDFUNC
+
+SUB FillDeep(p AS Link)
+    p.nxt.val = 2
+    p.nxt.nxt.val = 3
+ENDSUB
+
+SUB FillThird(p AS Link)
+    p.nxt.nxt.nxt.val = 4
+ENDSUB
+
+FUNC MakeChain() AS Link
+    DIM r AS Link
+    r.val = 1
+    r.nxt.nxt.val = 7
+    RETURN r
+ENDFUNC
+
+' Rule 3: DIM makes no own-kind member; a member of another TYPE is there.
+DIM d AS Link
+Check("DIM leaves the own-kind member NONE", TYPEOF(d.nxt), "NONE")
+Check("ISNONE of the own-kind member after DIM", STR$(ISNONE(d.nxt)), "TRUE")
+Check("a member of another TYPE is an instance", TYPEOF(d.b), "OBJECT")
+Check("a list of one node", STR$(CountNodes(d)), "1")
+
+' Rule 1: reads make nothing.
+Check("a member behind an empty member reads NONE", TYPEOF(d.nxt.nxt), "NONE")
+Check("ISNONE two levels down", STR$(ISNONE(d.nxt.nxt)), "TRUE")
+DIM probe AS Link = d.nxt
+Check("a variable that took the empty member is NONE", TYPEOF(probe), "NONE")
+Check("reads left the member empty", TYPEOF(d.nxt), "NONE")
+Check("still a list of one node", STR$(CountNodes(d)), "1")
+
+' Rule 2: a write at depth 2, then depth 3, on a variable.
+DIM a AS Link
+a.val = 1
+a.nxt.val = 2
+Check("depth 2 write reads back", STR$(a.nxt.val), "2")
+a.nxt.nxt.val = 3
+Check("depth 3 write after depth 2", STR$(a.nxt.nxt.val), "3")
+Check("the walk counts three nodes", STR$(CountNodes(a)), "3")
+Check("the third node through a FUNC", STR$(ValAt(a, 2)), "3")
+Check("the end of the list is NONE", TYPEOF(a.nxt.nxt.nxt), "NONE")
+
+' A depth 3 write with nothing before it makes both instances.
+DIM e1 AS Link
+e1.nxt.nxt.val = 5
+Check("the instance made on the way has its defaults", STR$(e1.nxt.val), "0")
+Check("its text member is empty text", "[" + e1.nxt.name + "]", "[]")
+Check("it is an instance", TYPEOF(e1.nxt), "OBJECT")
+DIM alias AS Link = e1.nxt.nxt
+Check("an alias of the made node reads the value", STR$(alias.val), "5")
+Check("the walk counts three nodes", STR$(CountNodes(e1)), "3")
+Check("the made node's own member is empty", TYPEOF(e1.nxt.nxt.nxt), "NONE")
+
+' Depth 4, and a text member at the end of a chain.
+DIM f AS Link
+f.nxt.nxt.nxt.name = "deep"
+Check("a text written at depth 4", STR$(ValAt(f, 3)) + " " + f.nxt.nxt.nxt.name, "0 deep")
+Check("the walk counts four nodes", STR$(CountNodes(f)), "4")
+
+' Rule 4: cells of an array AS the type.
+DIM ns[3] AS Link
+Check("a cell's own-kind member is NONE after DIM", TYPEOF(ns[0].nxt), "NONE")
+Check("a member behind it reads NONE", TYPEOF(ns[0].nxt.nxt), "NONE")
+ns[2].nxt.val = 2
+ns[2].nxt.nxt.val = 3
+Check("cell depth 2", STR$(ns[2].nxt.val), "2")
+Check("cell depth 3", STR$(ns[2].nxt.nxt.val), "3")
+Check("cell walk through a FUNC", STR$(CountNodes(ns[2])), "3")
+ns[0].nxt.nxt.val = 9
+Check("cell depth 3 with nothing before it", STR$(ValAt(ns[0], 2)), "9")
+Check("the cell's made middle node has its default", STR$(ns[0].nxt.val), "0")
+Check("the other cells stay as they were", TYPEOF(ns[1].nxt), "NONE")
+
+' Mixed kinds: the own kind, then a member of another TYPE.
+ns[1].nxt.b.w = 8
+Check("cell own kind then another TYPE", STR$(ns[1].nxt.b.w), "8")
+Check("the made node's value is its default", STR$(ns[1].nxt.val), "0")
+DIM m AS Link
+m.nxt.nxt.b.label = "box"
+Check("variable own kind twice then another TYPE", m.nxt.nxt.b.label, "box")
+Check("the walk counts three nodes", STR$(CountNodes(m)), "3")
+
+' A member AS MAP behind made instances.
+DIM g AS Link
+g.nxt.nxt.tags["k"] = 6
+Check("a key written into a map member at depth 3", STR$(g.nxt.nxt.tags["k"]), "6")
+
+' Parameters AS the type.
+DIM p AS Link
+FillDeep(p)
+Check("a parameter written at depth 2", STR$(p.nxt.val), "2")
+Check("a parameter written at depth 3", STR$(p.nxt.nxt.val), "3")
+FillThird(p)
+Check("a parameter extended to depth 4", STR$(ValAt(p, 3)), "4")
+Check("the walk counts four nodes", STR$(CountNodes(p)), "4")
+FillDeep(ns[1])
+Check("a cell handed to a parameter, depth 3", STR$(ns[1].nxt.nxt.val), "3")
+Check("the cell's member of another TYPE kept its value", STR$(ns[1].nxt.b.w), "8")
+
+' A FUNC answer.
+DIM r AS Link = MakeChain()
+Check("a FUNC answer keeps the chain", STR$(r.nxt.nxt.val), "7")
+Check("the walk counts three nodes", STR$(CountNodes(r)), "3")
+Check("a member behind the end of a FUNC answer reads NONE", TYPEOF(MakeChain().nxt.nxt.nxt.nxt), "NONE")
+
+' Two instances keep their own made members.
+DIM x1 AS Link
+DIM x2 AS Link
+x1.nxt.nxt.val = 11
+x2.nxt.nxt.val = 12
+Check("two instances, first", STR$(ValAt(x1, 2)), "11")
+Check("two instances, second", STR$(ValAt(x2, 2)), "12")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

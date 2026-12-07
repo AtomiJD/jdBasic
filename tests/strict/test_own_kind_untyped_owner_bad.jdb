@@ -1,0 +1,15 @@
+' -c refuses a write through a member that a TYPE declares AS its own
+' type when the owner's TYPE is not stated: such a member is empty until a
+' write makes its instance, and only the owner's TYPE says which to make.
+TYPE Node
+    val AS INTEGER
+    nxt AS Node
+ENDTYPE
+
+SUB FillC(arr AS ARRAY)
+    arr[0].nxt.val = 13
+ENDSUB
+
+DIM ns[2] AS Node
+FillC(ns)
+PRINT ns[0].nxt.val

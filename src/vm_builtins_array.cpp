@@ -1466,6 +1466,23 @@ void VM::register_array_builtins() {
         fill(arr);
         return arr;
     });
+    // __UDT_FIELD_W__(owner, "FIELD") - owner.field read as the owner of an
+    // assignment target: an empty member AS a user type gets its instance
+    // (udt_member_for_write); any other member reads as GET_FIELD does.
+    register_native("__UDT_FIELD_W__", 2, 2, [this](const std::vector<Value>& args) -> Value {
+        const Value& owner = args[0];
+        std::string field = args[1].to_string();
+#ifdef COM
+        Value com_r;
+        if (com_try_get_field(owner, field, com_r)) return com_r;
+#endif
+        if (owner.type != ValueType::OBJECT)
+            throw std::runtime_error("Cannot access field on non-object");
+        Value made = udt_member_for_write(owner, field);
+        if (made.type != ValueType::NONE) return made;
+        Value* f = owner.as_object()->get(field);
+        return f ? *f : Value::make_none();
+    });
     register_native("ONES", [make_filled](const std::vector<Value>& args) -> Value {
         return make_filled(args[0], Value::make_i64(1));
     });

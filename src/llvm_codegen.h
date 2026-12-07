@@ -906,15 +906,22 @@ private:
     std::string dotted_udt_type(const std::string& dotted);
     // Follows a dotted path through nested instances. Returns the pointer
     // of the object that holds the last field; holder_type receives that
-    // object's type and leaf_field the remaining field name.
+    // object's type and leaf_field the remaining field name. With
+    // make_own_kind an empty member on the way gets its instance.
     LLVMValueRef udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,
                                const std::vector<std::string>& segs,
                                std::string& holder_type, std::string& leaf_field,
                                bool make_own_kind = true);
     // The owner of a member write, reached through members AS a user type:
-    // an empty member of its owner's own kind gets its instance, as
-    // udt_walk_path does for a dotted name. Any other owner is read as is.
+    // an empty member gets its instance, as udt_walk_path does for a dotted
+    // name. Any other owner is read as is.
     TypedValue udt_write_owner(const Expr& e);
+    // A TYPE that declares a member of this name AS its own type, empty when
+    // none does. A write through such a member on an owner whose type the
+    // program does not state may have to make the instance, and is refused.
+    std::string own_kind_member_type(const std::string& member);
+    void refuse_untyped_owner_write(const std::string& member, const std::string& target,
+                                    int line);
     LLVMValueRef udt_ptr_from(TypedValue tv);
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
