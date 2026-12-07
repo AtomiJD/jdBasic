@@ -12411,6 +12411,17 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         LLVMBuildStore(builder, rhs.runtime_tag, vi->runtime_tag_alloca);
         return;
     }
+    // `DIM x AS FLOAT16/32/64 = <whole number>`: the AS clause wins over the
+    // initializer's kind. The value becomes a double before any slot takes
+    // it, so neither a new slot nor an existing one (a number slot, or one a
+    // SUB compiled earlier made runtime-typed) is typed INTEGER by it.
+    if ((stmt.var_type == VarType::FLOAT16 ||
+         stmt.var_type == VarType::FLOAT32 ||
+         stmt.var_type == VarType::FLOAT64) &&
+        rhs.tag == JD_TAG_I64) {
+        rhs.val = LLVMBuildSIToFP(builder, rhs.val, f64_type, "dim_as_dbl");
+        rhs.tag = JD_TAG_F64;
+    }
     // Pre-pass may have provisionally typed vi as RUNTIME (companion rtag
     // alloca + i64 value slot) when it couldn't statically infer the rhs
     // tag - typical for `DIM s AS STRING = arr[i]` where arr's element
@@ -12462,21 +12473,6 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             rhs.val = LLVMBuildCall2(builder, vts->fn_type, vts->fn, args, 2, "vmh2s_dim");
             rhs.tag = JD_TAG_STR;
         }
-    }
-    // `DIM x AS FLOAT16/32/64 = <int-literal>` - the AS clause must win,
-    // otherwise the int RHS tag types the slot as i64. Later
-    // `x = x + 0.00628` (with a CONST DOUBLE) then loads x as i64,
-    // truncates 0.00628 to int 0, and the add is a no-op - the wavi.jdb
-    // animation froze on exactly this. We coerce the RHS to f64 here so
-    // the create_var call below sees jd_is_f64_tag(rhs.tag). Mirror update
-    // for an existing vi: upgrade its tag too so subsequent loads use
-    // f64. See feedback_native_dim_init_array.md.
-    if ((stmt.var_type == VarType::FLOAT16 ||
-         stmt.var_type == VarType::FLOAT32 ||
-         stmt.var_type == VarType::FLOAT64) &&
-        rhs.tag == JD_TAG_I64) {
-        rhs.val = LLVMBuildSIToFP(builder, rhs.val, f64_type, "dim_as_dbl");
-        rhs.tag = JD_TAG_F64;
     }
     // `DIM flag = FALSE` declares a truth value, not an integer that happens
     // to be 0. Without this the slot is typed INTEGER and a later `flag = TRUE`
