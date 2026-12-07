@@ -1,7 +1,8 @@
 ' Skeletons and clips of SCENE: "joints" and "jointweights" of a "geometry",
 ' "bones" and "bindmatrices" of a mesh, the kind "clip" with its "tracks",
 ' "animations" of a node, what the scene clock makes of them, what a ray
-' finds, prefab and glTF files (also hostile ones), clones, and pictures.
+' finds, prefab and glTF files (also hostile ones), the limits of names,
+' paths, weights and played tracks, clones, and pictures.
 ' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and compared as files;
 ' every file is removed at the end.
 '
@@ -967,6 +968,238 @@ SUB OwnGltf(ending$)
     Raises(SaveError$(figMesh, NewPath$("lone" + ending$)), "does not lie in the saved tree", ending$ + ": a bone outside the saved tree is an error")
 ENDSUB
 
+' ---- limits that hostile data meets ----
+
+' Writes the hand-made file with two parts of its JSON replaced and answers its path.
+FUNC FixtureTwo$(fileName$, findA$, putA$, findB$, putB$, bytes$) AS STRING
+    DIM j$ AS STRING = FixtureJson$()
+    IF INSTR(j$, findA$) < 0 ORELSE INSTR(j$, findB$) < 0 THEN PRINT "  the fixture has no "; findA$; " or no "; findB$
+    j$ = REPLACE$(j$, findA$, putA$)
+    j$ = REPLACE$(j$, findB$, putB$)
+    j$ = REPLACE$(j$, "BIN", CODEC.BASE64_ENCODE$(bytes$))
+    j$ = REPLACE$(j$, "'", CHR$(34))
+    DIM path$ AS STRING = NewPath$(fileName$)
+    TXTWRITER path$, j$
+    RETURN path$
+ENDFUNC
+
+SUB Names()
+    DIM longName$ AS STRING = REPEAT$("a", 1025)
+    DIM node AS INTEGER = SCENE.CREATE("group")
+    Raises(SetError$(node, "name", longName$), "at most 1024 bytes", "a name of more than 1024 bytes is an error")
+    NoError(SetError$(node, "name", REPEAT$("a", 1024)), "a name of 1024 bytes is taken")
+    DIM clip AS INTEGER = SCENE.CREATE("clip")
+    Raises(SetError$(clip, "name", longName$), "at most 1024 bytes", "so is the name of a clip")
+    Raises(CreateError$("group", {"name": longName$}), "at most 1024 bytes", "and a name given to SCENE.CREATE")
+    Raises(TracksError$([{"node": REPEAT$("a/", 8192) + "a", "property": "position", "times": [0], "values": [0, 0, 0]}]), "path of at most 16384 bytes", "a path of more than 16384 bytes in a track is an error")
+    NoError(TracksError$([{"node": REPEAT$("a/", 8191) + "aa", "property": "position", "times": [0], "values": [0, 0, 0]}]), "a path of 16384 bytes is taken")
+    Raises(TracksError$([{"node": "", "property": "weights", "targets": [longName$], "times": [0], "values": [0]}]), "at most 1024 bytes", "a name of more than 1024 bytes in the targets of a track is an error")
+    DIM wide AS ARRAY = []
+    DIM longPath$ AS STRING = REPEAT$("a", 16000)
+    DIM i AS INTEGER
+    FOR i = 1 TO 251
+        wide = APPEND(wide, {"node": longPath$, "property": "position", "times": [0], "values": [0, 0, 0]})
+    NEXT i
+    Raises(TracksError$(wide), "hold at most 4000000 bytes", "the paths in the tracks of a clip hold at most 4000000 bytes together")
+    wide = []
+    NoError(TracksError$([{"node": "root/tip", "property": "position", "times": [0], "values": [0, 0, 0]}]), "after these a good track is taken")
+
+    ' a prefab
+    MakeFigure("basic")
+    SCENE.SET(figTop, "animations", {"clip": BendClip()})
+    DIM path$ AS STRING = NewPath$("named.json")
+    SCENE.SAVE(figTop, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM bad$ AS STRING = NewPath$("named_bad.json")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "name" + dq$ + ": " + dq$ + "tip" + dq$, dq$ + "name" + dq$ + ": " + dq$ + longName$ + dq$)
+    Raises(LoadError$(bad$), "at most 1024 bytes", "a prefab with a name of more than 1024 bytes is an error")
+    TXTWRITER bad$, REPLACE$(text$, dq$ + "node" + dq$ + ": " + dq$ + "root/tip" + dq$, dq$ + "node" + dq$ + ": " + dq$ + REPEAT$("a/", 8192) + "a" + dq$)
+    Raises(LoadError$(bad$), "path of at most 16384 bytes", "and one with a path of more than 16384 bytes in a track")
+    DIM top AS INTEGER = SCENE.LOAD(path$)
+    Check(CINT(SCENE.FIND(top, "root/tip")) <> 0, "after both the good prefab still loads")
+
+    ' glTF files
+    DIM good$ AS STRING = FixtureBin$(1, 1, 1)
+    top = SCENE.LOAD(Fixture$("longname.gltf", "{'name':'tip','translation'", "{'name':'" + REPEAT$("a", 2000) + "','translation'", good$))
+    DIM played AS ARRAY = SCENE.GET(top, "animations")
+    DIM first AS MAP = played[0]
+    DIM tracks AS ARRAY = SCENE.GET(CINT(first{"clip"}), "tracks")
+    DIM track AS MAP = tracks[0]
+    DIM said$ AS STRING = track{"node"}
+    Check(said$ = "root/node2" ANDALSO CINT(SCENE.FIND(top, "root/node2")) <> 0, "a node of a glTF file with a name of more than 1024 bytes is named by its number")
+    Raises(LoadError$(Fixture$("longclip.gltf", "'animations':[{'name':'bend'", "'animations':[{'name':'" + longName$ + "'", good$)), "at most 1024 bytes", "an animation of a glTF file with such a name is an error")
+    ' 17 nodes below each other, each with a name of 1000 bytes, above the moved node
+    DIM chain$ AS STRING = ""
+    FOR i = 3 TO 19
+        chain$ = chain$ + ",{'name':'" + REPEAT$(CHR$(94 + i), 1000) + "','children':[" + TRIM$(STR$(IIF(i = 19, 2, i + 1))) + "]}"
+    NEXT i
+    DIM deep$ AS STRING = Fixture$("deep.gltf", "{'name':'root','children':[2]},{'name':'tip','translation':[0,1,0]}", "{'name':'root','children':[3]},{'name':'tip','translation':[0,1,0]}" + chain$, good$)
+    DIM msg$ AS STRING = LoadError$(deep$)
+    Raises(msg$, "more than 16384 bytes", "a glTF file whose moved node has a path of more than 16384 bytes is an error")
+    Check(INSTR(msg$, deep$) >= 0 ANDALSO LEN(msg$) < 400, "that names the file and not the path")
+
+    ' two siblings of one name, and two channels onto one node
+    top = SCENE.LOAD(FixtureTwo$("twins.gltf", "{'name':'root','children':[2]},{'name':'tip','translation':[0,1,0]}", "{'name':'root','children':[3,2]},{'name':'tip','translation':[0,1,0]},{'name':'tip'}", _
+        "'channels':[{'sampler':0,'target':{'node':2,'path':'rotation'}}]", "'channels':[{'sampler':0,'target':{'node':2,'path':'rotation'}},{'sampler':0,'target':{'node':2,'path':'rotation'}}]", good$))
+    played = SCENE.GET(top, "animations")
+    first = played[0]
+    tracks = SCENE.GET(CINT(first{"clip"}), "tracks")
+    Check(LEN(tracks) = 2, "two channels onto one node are two tracks")
+    track = tracks[0]
+    said$ = track{"node"}
+    track = tracks[1]
+    DIM saidToo$ AS STRING = track{"node"}
+    Check(said$ = "root/node2" ANDALSO saidToo$ = "root/node2", "a moved node with the name of a sibling before it is named by its number, in each of its tracks")
+    Check(CINT(SCENE.FIND(top, "root/tip")) <> 0 ANDALSO CINT(SCENE.FIND(top, "root/node2")) <> 0, "and the sibling keeps the name")
+    top = SCENE.LOAD(Fixture$("numbered.gltf", "{'name':'root','children':[2]},{'name':'tip','translation':[0,1,0]}", "{'name':'root','children':[2,3]},{'translation':[0,1,0]},{'name':'node2'}", good$))
+    played = SCENE.GET(top, "animations")
+    first = played[0]
+    tracks = SCENE.GET(CINT(first{"clip"}), "tracks")
+    track = tracks[0]
+    said$ = track{"node"}
+    Check(said$ = "root/node2_" ANDALSO CINT(SCENE.FIND(top, "root/node2_")) <> 0 ANDALSO CINT(SCENE.FIND(top, "root/node2")) <> CINT(SCENE.FIND(top, "root/node2_")), "a moved node without a name whose number names a sibling gets a name of its own")
+    top = SCENE.LOAD(Fixture$("named_after.gltf", "", "", good$))
+    Check(CINT(SCENE.FIND(top, "root/tip")) <> 0, "after these files a good one still loads")
+ENDSUB
+
+' The sheet of MorphWeights: a square of 2 by 2 around the origin whose
+' targets "right" and "up" move it by 3.
+DIM sheetTop AS INTEGER = 0
+DIM sheetFace AS INTEGER = 0
+
+SUB MakeSheet()
+    sheetTop = CINT(SCENE.CREATE("group"))
+    DIM shape AS INTEGER = SCENE.CREATE("geometry", {"positions": [-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, 1, 0], "indices": [0, 1, 2, 0, 2, 3]})
+    SCENE.SET(shape, "morph", [{"name": "right", "positions": [3, 0, 0,  3, 0, 0,  3, 0, 0,  3, 0, 0]}, _
+                               {"name": "up", "positions": [0, 3, 0,  0, 3, 0,  0, 3, 0,  0, 3, 0]}])
+    sheetFace = CINT(SCENE.CREATE("mesh", {"name": "face", "geometry": shape, "material": SCENE.CREATE("basic"), "weights": {"up": 1}}))
+    SCENE.ADD(sheetTop, sheetFace)
+ENDSUB
+
+' A weights track at the time 0 for `howMany` names that begin with stem$, each with the value 0.
+FUNC ManyWeights(stem$, howMany AS INTEGER) AS MAP
+    DIM names AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO howMany
+        names = APPEND(names, stem$ + TRIM$(STR$(i)))
+    NEXT i
+    RETURN {"node": "face", "property": "weights", "targets": names, "times": [0], "values": ZEROS(howMany)}
+ENDFUNC
+
+SUB ManyNames()
+    MakeSheet()
+    DIM moveRight AS MAP = {"node": "face", "property": "weights", "targets": ["right"], "times": [0], "values": [1]}
+    ' the mesh has 1 weight, the tracks before the last name 255 more
+    DIM full AS ARRAY = [ManyWeights("a", 64), ManyWeights("b", 64), ManyWeights("c", 64), ManyWeights("d", 63), moveRight]
+    DIM clip AS INTEGER = SCENE.CREATE("clip", {"tracks": full})
+    SCENE.TIME(0)
+    SCENE.SET(sheetTop, "animations", {"clip": clip})
+    Check(Hits(sheetTop, 0, 3) ANDALSO NOT Hits(sheetTop, 3, 3), "the 257th weight the clips of a mesh name is left out")
+    full = [ManyWeights("a", 64), ManyWeights("b", 64), ManyWeights("c", 64), ManyWeights("d", 62), moveRight]
+    SCENE.SET(clip, "tracks", full)
+    Check(Hits(sheetTop, 3, 3) ANDALSO NOT Hits(sheetTop, 0, 3), "the 256th is played")
+    DIM w AS MAP = SCENE.GET(sheetFace, "weights")
+    Check(LEN(MAP.KEYS(w)) = 1, "and the weights of the mesh stay as they were written")
+ENDSUB
+
+SUB Unbounded()
+    ' a weights track with a value no 32 bit number holds
+    MakeSheet()
+    DIM clip AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"node": "face", "property": "weights", "targets": ["right"], "times": [0], "values": [1e300]}]})
+    SCENE.TIME(0)
+    SCENE.SET(sheetTop, "animations", {"clip": clip})
+    Check(Hits(sheetTop, 0, 3) ANDALSO NOT Hits(sheetTop, 3, 3), "a played weight that no 32 bit number holds counts as 0")
+    DIM tree AS MAP = SCENE.DUMP(sheetTop)
+    DIM box AS ARRAY = tree{"bounds"}
+    Check(SameList(box, [-1, 2, 0, 1, 4, 0], 0.0000001), "and the bounds stay finite")
+    SCENE.SET(sheetTop, "animations", [])
+    SCENE.SET(sheetFace, "weights", {"up": 1, "right": 1e300})
+    Check(Hits(sheetTop, 0, 3) ANDALSO NOT Hits(sheetTop, 3, 3), "so does a written one")
+    SCENE.SET(sheetFace, "weights", {"up": 1, "right": 1})
+    Check(Hits(sheetTop, 3, 3), "a weight of 1 moves the sheet afterwards")
+
+    ' shares whose sum is not finite
+    SCENE.SET(clip, "tracks", [{"node": "face", "property": "weights", "targets": ["right"], "times": [0], "values": [2]}, _
+                               {"node": "face", "property": "position", "times": [0], "values": [5, 0, 0]}, _
+                               {"node": "face", "property": "scale", "times": [0], "values": [2, 2, 2]}])
+    SCENE.SET(sheetTop, "animations", [{"clip": clip, "weight": 1e308}, {"clip": clip, "weight": 1e308}])
+    DIM m AS ARRAY = SCENE.GET(sheetFace, "worldmatrix")
+    Check(SameList(m, [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1], 0), "animations whose shares add up to no finite number leave the node at rest")
+    Check(Hits(sheetTop, 3, 3) ANDALSO NOT Hits(sheetTop, 0, 3), "and its weights as they were written")
+    SCENE.SET(sheetTop, "animations", {"clip": clip})
+    Near(PlaceOf(sheetFace)[0], 5, "the same clip with the weight 1 moves it")
+
+    ' bind matrices beyond what a 32 bit number holds
+    MakeFigure("basic")
+    SCENE.SET(figTip, "rotation", [0, 0, 90])
+    Check(Hits(figTop, -0.8, 1) ANDALSO NOT Hits(figTop, 0, 1.9), "the strip follows its bone")
+    DIM restBind AS ARRAY = GetArr(figMesh, "bindmatrices")
+    DIM large AS ARRAY = GetArr(figMesh, "bindmatrices")
+    large[16] = 1e300
+    NoError(SetError$(figMesh, "bindmatrices", large), "bind matrices with a finite number of any size are taken")
+    Check(Hits(figTop, 0, 1.9) ANDALSO NOT Hits(figTop, -0.8, 1), "with a matrix no 32 bit number holds the mesh is found without its skin")
+    SCENE.SET(figMesh, "bindmatrices", restBind)
+    Check(Hits(figTop, -0.8, 1) ANDALSO NOT Hits(figTop, 0, 1.9), "and with its skin again after good ones")
+ENDSUB
+
+' More tracks than play at once: four groups play a clip of 4096 tracks 64
+' times each, which is 1048576 tracks, and a fifth node a clip of its own.
+SUB PlayedTracks(draws AS BOOLEAN)
+    DIM many AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 4096
+        many = APPEND(many, {"node": "", "property": "scale", "times": [0], "values": [1, 1, 1]})
+    NEXT i
+    DIM heavy AS INTEGER = SCENE.CREATE("clip", {"tracks": many})
+    many = []
+    DIM plays AS ARRAY = []
+    FOR i = 1 TO 64
+        plays = APPEND(plays, {"clip": heavy, "weight": 0.01})
+    NEXT i
+    DIM top AS INTEGER = SCENE.CREATE("scene")
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5]})
+    DIM groups AS ARRAY = []
+    DIM made AS INTEGER
+    FOR i = 1 TO 4
+        made = CINT(SCENE.CREATE("group"))
+        SCENE.ADD(top, made)
+        groups = APPEND(groups, made)
+    NEXT i
+    DIM last AS INTEGER = SCENE.CREATE("group", {"name": "last"})
+    SCENE.ADD(top, last)
+    DIM move AS INTEGER = SCENE.CREATE("clip", {"tracks": [{"node": "", "property": "position", "times": [0], "values": [5, 0, 0]}]})
+    SCENE.TIME(0)
+    FOR i = 0 TO 2
+        SCENE.SET(CINT(groups[i]), "animations", plays)
+    NEXT i
+    SCENE.SET(last, "animations", {"clip": move})
+    Near(PlaceOf(last)[0], 5, "beside 786432 played tracks a clip moves its node")
+    IF draws THEN
+        NoError(SnapError$(top, viewer, NextShot$()), "they are drawn")
+        Check(NOT Warned("tracks play at once"), "without a warning")
+    ENDIF
+    SCENE.SET(last, "animations", [])
+    Near(PlaceOf(last)[0], 0, "without its animation the node is at rest")
+    SCENE.SET(CINT(groups[3]), "animations", plays)
+    SCENE.SET(last, "animations", {"clip": move})
+    Near(PlaceOf(last)[0], 0, "an animation beyond 1000000 played tracks does not play")
+    Near(CDBL(GetArr(CINT(groups[3]), "worldmatrix")[0]), 1, "and the nodes stay where they are")
+    IF draws THEN
+        NoError(SnapError$(top, viewer, NextShot$()), "a drawing with more is no error")
+        Check(Warned("more than 1000000 tracks play at once, 13 animations do not play"), "but a warning that counts the animations left out")
+    ENDIF
+    SCENE.SET(CINT(groups[0]), "animations", [])
+    Near(PlaceOf(last)[0], 5, "with room again it plays")
+    IF draws THEN
+        NoError(SnapError$(top, viewer, NextShot$()), "and is drawn")
+        Check(NOT Warned("tracks play at once"), "without the warning")
+    ENDIF
+    FOR i = 1 TO 3
+        SCENE.SET(CINT(groups[i]), "animations", [])
+    NEXT i
+    SCENE.FREE(heavy)
+ENDSUB
+
 ' ---- pictures ----
 
 DIM world AS INTEGER = 0
@@ -1172,6 +1405,18 @@ SUB Warnings()
     Check(SameBytes(shot$, rest$), "and the mesh is drawn without a skin")
     SCENE.SET(figMesh, "geometry", figShape)
 
+    ' a bind matrix no 32 bit number holds
+    DIM restBind AS ARRAY = GetArr(figMesh, "bindmatrices")
+    DIM large AS ARRAY = GetArr(figMesh, "bindmatrices")
+    large[16] = 1e300
+    SCENE.SET(figMesh, "bindmatrices", large)
+    shot$ = Shot$(world, eye)
+    Check(Warned("is not finite as a 32 bit number") ANDALSO Warned("drawn without its skin"), "a bind matrix no 32 bit number holds is a warning")
+    Check(SameBytes(shot$, rest$), "and the mesh is drawn without its skin")
+    SCENE.SET(figMesh, "bindmatrices", restBind)
+    shot$ = Shot$(world, eye)
+    Check(WarningCount() = 0 ANDALSO SameBytes(shot$, bent$), "with good ones it is drawn with its skin again")
+
     ' a matrix that is not finite
     SCENE.SET(figTip, "scale", [1e200, 1e200, 1e200])
     SCENE.SET(figRoot, "scale", [1e200, 1e200, 1e200])
@@ -1308,6 +1553,21 @@ SUB RunAll()
     CATCH
         Broke("The part on .glb files", ERRMSG$)
     ENDTRY
+    TRY
+        Names()
+    CATCH
+        Broke("The part on names and paths that are too long", ERRMSG$)
+    ENDTRY
+    TRY
+        ManyNames()
+    CATCH
+        Broke("The part on the most weights of a mesh", ERRMSG$)
+    ENDTRY
+    TRY
+        Unbounded()
+    CATCH
+        Broke("The part on numbers no 32 bit number holds", ERRMSG$)
+    ENDTRY
     DIM draws AS BOOLEAN = FALSE
     TRY
         draws = CanDraw()
@@ -1315,6 +1575,11 @@ SUB RunAll()
         Broke("The first snapshot", ERRMSG$)
     ENDTRY
     IF draws THEN RunPictures()
+    TRY
+        PlayedTracks(draws)
+    CATCH
+        Broke("The part on the most played tracks", ERRMSG$)
+    ENDTRY
     RemoveFiles()
 ENDSUB
 

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <tuple>
+#include <unordered_map>
 
 namespace {
 
@@ -52,6 +53,8 @@ const size_t kMostGltfJson = 64u * 1024u * 1024u;
 // What one load may make: objects, and vertices and indices in all its geometries.
 const size_t kMostObjects = 1000000;
 const size_t kMostLoadedNumbers = 4 * kMostVertices;
+// The most bytes the paths and names in the tracks of all animations of a file take.
+const size_t kMostTrackBytes = 256u * 1024u * 1024u;
 const double kPi = 3.14159265358979323846;
 
 // ---------------------------------------------------------------- writing
@@ -777,6 +780,15 @@ struct Reader {
     size_t n_made = 0, loaded_numbers = 0;
     // Whether a texture has extras of this program, looked at once.
     std::unordered_map<size_t, bool> texture_is_own;
+    // For the tracks of the animations: the path found for a player and a
+    // node (false when the node does not lie below the player), the nodes
+    // whose name was looked at, for a parent the first child of each name,
+    // and the bytes of the paths and names in the tracks of the animation
+    // at hand and of the file.
+    std::map<std::pair<int64_t, int64_t>, std::pair<bool, std::string>> path_of_pair;
+    std::unordered_map<int64_t, bool> name_settled;
+    std::unordered_map<int64_t, std::unordered_map<std::string, int64_t>> first_named;
+    size_t clip_bytes = 0, track_bytes = 0;
 
     // The bytes an accessor reads lie inside its view, and the view inside
     // its buffer.
@@ -1352,10 +1364,48 @@ struct Reader {
         put(mesh, "bindmatrices", bind);
     }
 
-    // The path of a node below `player` as a track names it, giving a name to
-    // each node on the way that has none or the name of a sibling before it.
-    // False when the node does not lie below the player.
+    // Gives a node a name a path can find it by, once in a load: one that
+    // has none, or the name of a sibling before it, is named by its number,
+    // followed by _ for as long as a sibling has that name.
+    void settle_name(int64_t h) {
+        if (!name_settled.emplace(h, true).second) return;
+        const int64_t above = find(h)->parent;
+        const Object* parent = find(above);
+        bool taken = find(h)->name.empty();
+        std::unordered_map<std::string, int64_t>* first = nullptr;
+        if (parent) {
+            const auto held = first_named.find(above);
+            if (held != first_named.end()) {
+                first = &held->second;
+            } else {
+                first = &first_named[above];
+                for (const int64_t kid : parent->children)
+                    if (const Object* sibling = find(kid)) first->emplace(sibling->name, kid);
+            }
+            if (!taken) {
+                const auto named = first->find(find(h)->name);
+                taken = named != first->end() && named->second != h;
+            }
+        }
+        if (!taken) return;
+        auto index = node_index.find(h);
+        std::string given = "node" + (index != node_index.end() ? std::to_string(index->second) : "_" + std::to_string(h));
+        while (first && first->count(given)) given += "_";
+        put(h, "name", given);
+        if (first) first->emplace(given, h);
+    }
+
+    // The path of a node below `player` as a track names it, worked out once
+    // in a load for each pair of them. False when the node does not lie below
+    // the player.
     bool path_below(int64_t player, int64_t target, std::string& path) {
+        const auto known = path_of_pair.find(std::make_pair(player, target));
+        if (known != path_of_pair.end()) {
+            path = known->second.second;
+            return known->second.first;
+        }
+        std::pair<bool, std::string>& kept = path_of_pair[std::make_pair(player, target)];
+        kept.first = false;
         std::vector<int64_t> way;
         for (int64_t h = target; h != player; h = find(h)->parent) {
             if (h == 0 || !find(h)) return false;
@@ -1365,18 +1415,13 @@ struct Reader {
         path.clear();
         for (size_t i = way.size(); i-- > 0;) {
             const int64_t h = way[i];
-            const Object* parent = find(find(h)->parent);
-            bool taken = find(h)->name.empty();
-            for (size_t k = 0; parent && !taken && k < parent->children.size() && parent->children[k] != h; k++) {
-                const Object* sibling = find(parent->children[k]);
-                taken = sibling && sibling->name == find(h)->name;
-            }
-            if (taken) {
-                auto index = node_index.find(h);
-                put(h, "name", "node" + (index != node_index.end() ? std::to_string(index->second) : "_" + std::to_string(h)));
-            }
+            settle_name(h);
             path += (path.empty() ? "" : "/") + find(h)->name;
+            if (path.size() > kMostPathBytes)
+                fail(fn, "the path of a node an animation moves has more than " + std::to_string(kMostPathBytes) + " bytes");
         }
+        kept.first = true;
+        kept.second = path;
         return true;
     }
 
@@ -1385,6 +1430,14 @@ struct Reader {
                    const std::vector<std::string>& targets) {
         std::string path;
         if (!path_below(player, target, path)) return;
+        size_t bytes = path.size();
+        for (const std::string& name : targets) bytes += name.size();
+        clip_bytes += bytes;
+        track_bytes += bytes;
+        if (clip_bytes > kMostClipBytes)
+            fail(fn, "the paths and names in the tracks of an animation take more than " + std::to_string(kMostClipBytes) + " bytes");
+        if (track_bytes > kMostTrackBytes)
+            fail(fn, "the paths and names in the tracks of the file take more than " + std::to_string(kMostTrackBytes) + " bytes");
         const cgltf_animation_sampler& s = *c.sampler;
         const bool curve = s.interpolation == cgltf_interpolation_type_cubic_spline;
         if (!s.input || !s.output) fail(fn, "a sampler of an animation has no input or no output");
@@ -1442,6 +1495,7 @@ struct Reader {
                 fail(fn, "an animation has " + std::to_string(a.channels_count) + " channels, at most " +
                          std::to_string(kMostTracks) + " are read");
             const int64_t from = player[i] != 0 ? player[i] : top;
+            clip_bytes = 0;
             Prop tracks;
             tracks.type = Prop::Records;
             for (cgltf_size k = 0; k < a.channels_count; k++) {

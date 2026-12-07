@@ -61,6 +61,16 @@ const size_t kMostBones = 256;
 const size_t kMostTracks = 4096;
 const size_t kMostClipNumbers = 4000000;
 const size_t kMostAnimations = 64;
+// The most tracks that play at one time, over all nodes and their animations.
+const size_t kMostPlayedTracks = 1000000;
+// The most bytes of the "name" of a node or a clip and of a name in the
+// "targets" of a track, of the "node" path of a track, and of the paths and
+// names in the tracks of one clip together.
+const size_t kMostNameBytes = 1024;
+const size_t kMostPathBytes = 16384;
+const size_t kMostClipBytes = 4000000;
+// The most weights of a mesh, those it has and those its clips move together.
+const size_t kMostWeights = 256;
 
 // One property of one node over time, as a "clip" holds it.
 struct Track {
@@ -339,15 +349,17 @@ std::shared_ptr<const Shape> build_shape(const Object& geometry);
 void measure_shape(Shape& shape);
 
 // The weight of each morph target of the geometry as the mesh sets them, in
-// the order of the targets. False when none of them is other than 0. Names
-// among the weights that no target has are added to `unknown`.
+// the order of the targets. False when none of them is other than 0. A
+// weight that a 32 bit number cannot hold counts as 0. Names among the
+// weights that no target has are added to `unknown`.
 bool morph_weights(const Object& mesh, const Object& geometry, std::vector<double>& out,
                    std::vector<std::string>* unknown = nullptr);
 // A box around the geometry as the mesh mixes it; false when the mesh mixes nothing.
 bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]);
 // The shape a mesh shows: the geometry's own, or with weights the mix of
-// its morph targets, kept until the weights or the geometry change. With
-// `mesh_handle` the triangles are where the bones of the mesh have them.
+// its morph targets, kept until the weights or the geometry change. A mix
+// that is not finite gives the geometry's own. With `mesh_handle` the
+// triangles are where the bones of the mesh have them.
 std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry, int64_t mesh_handle = 0);
 
 // The weights of a mesh as the clips played at the time of the scene clock
@@ -355,10 +367,14 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
 const std::vector<std::pair<std::string, double>>& shown_weights(const Object& mesh);
 uint64_t weights_stamp(const Object& mesh);
 
+// The animations that do not play because more than kMostPlayedTracks tracks
+// would play at once; `first` is then the node of the first of them.
+size_t animations_left_out(int64_t& first);
+
 // For each bone of a mesh 16 numbers: the matrix that carries a vertex of
-// the geometry to where the bone has it, in the space of the mesh. False
-// when the mesh is drawn without a skin; `why` then says why, or is empty
-// for a mesh without bones.
+// the geometry to where the bone has it, in the space of the mesh, each a
+// number a 32 bit number can hold. False when the mesh is drawn without a
+// skin; `why` then says why, or is empty for a mesh without bones.
 bool skin_matrices(int64_t mesh_handle, const Object& mesh, const Object& geometry, std::vector<double>& out,
                    std::string* why = nullptr);
 // A box in the space of the mesh that holds every vertex as the bones have

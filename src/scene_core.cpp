@@ -4,8 +4,11 @@
 #include "errors.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 
 namespace scene {
 
@@ -35,6 +38,9 @@ struct About {
 }
 
 std::string quoted(const std::string& s) { return "\"" + s + "\""; }
+
+// True for a number that a 32 bit number holds as a finite one.
+bool fits_float(double d) { return std::isfinite(d) && std::fabs(d) <= (double)FLT_MAX; }
 
 enum class Access { None, ReadWrite, ReadOnly, WriteOnly };
 
@@ -683,8 +689,6 @@ void keep_morphs(Object& o, const Prop& v, const char* fn) {
     changed(o);
 }
 
-const size_t kMostWeights = 256;
-
 void set_weights(Object& o, const Prop& v, const char* fn) {
     if (v.type != Prop::Weights) fail(fn, "\"weights\" needs a map of names and numbers");
     if (v.weights.size() > kMostWeights)
@@ -1093,7 +1097,7 @@ void set_tracks(Object& o, const Prop& v, const char* fn) {
     if (records.size() > kMostTracks)
         fail(fn, "a clip holds at most " + std::to_string(kMostTracks) + " tracks");
     std::vector<Track> tracks;
-    size_t numbers = 0;
+    size_t numbers = 0, bytes = 0;
     double duration = 0;
     for (size_t at = 0; at < records.size(); at++) {
         const std::string said = "track " + std::to_string(at) + ": ";
@@ -1106,6 +1110,8 @@ void set_tracks(Object& o, const Prop& v, const char* fn) {
             const Prop& value = field.second;
             if (name == "node") {
                 if (value.type != Prop::Text) fail(fn, said + "\"node\" needs a path as a string");
+                if (value.text.size() > kMostPathBytes)
+                    fail(fn, said + "\"node\" is a path of at most " + std::to_string(kMostPathBytes) + " bytes");
                 t.node = value.text;
             } else if (name == "property") {
                 if (value.type != Prop::Text) fail(fn, said + "\"property\" needs a string");
@@ -1140,8 +1146,15 @@ void set_tracks(Object& o, const Prop& v, const char* fn) {
         if (!weights && !t.targets.empty()) fail(fn, said + "only a \"weights\" track has \"targets\"");
         if (weights && (t.targets.empty() || t.targets.size() > kMostMorphs))
             fail(fn, said + "a \"weights\" track needs 1 to " + std::to_string(kMostMorphs) + " names in \"targets\"");
-        for (const std::string& name : t.targets)
+        bytes += t.node.size();
+        for (const std::string& name : t.targets) {
             if (name.empty()) fail(fn, said + "a name in \"targets\" is empty");
+            if (name.size() > kMostNameBytes)
+                fail(fn, said + "a name in \"targets\" has at most " + std::to_string(kMostNameBytes) + " bytes");
+            bytes += name.size();
+        }
+        if (bytes > kMostClipBytes)
+            fail(fn, "the paths and names in the tracks of a clip hold at most " + std::to_string(kMostClipBytes) + " bytes");
         if (degrees && t.interpolation == Track::CubicSpline)
             fail(fn, said + "\"rotation\" cannot be \"cubicspline\"; give a \"quaternion\"");
         const size_t keys = times->vector.size();
@@ -1327,6 +1340,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (o.kind == Kind::Clip) {
         if (p == "name") {
             if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+            if (v.text.size() > kMostNameBytes) fail(fn, "a name has at most " + std::to_string(kMostNameBytes) + " bytes");
             o.name = v.text;
         } else {
             set_tracks(o, v, fn);
@@ -1386,6 +1400,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         if (v.text.find('/') != std::string::npos) fail(fn, "a name cannot contain /");
         if (!v.text.empty() && v.text[0] == '#') fail(fn, "a name cannot start with #");
+        if (v.text.size() > kMostNameBytes) fail(fn, "a name has at most " + std::to_string(kMostNameBytes) + " bytes");
         o.name = v.text;
         g_structure++;
         return;
@@ -1846,6 +1861,13 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
 
 namespace {
 
+bool g_clock_set = false;
+int g_clock_holds = 0;
+double g_clock_held = 0;
+bool g_clock_started = false;
+double g_clock_value = 0;
+std::chrono::steady_clock::time_point g_clock_start;
+
 // A track of a playing clip and the node it reaches.
 struct Reach {
     int64_t player;
@@ -1859,8 +1881,73 @@ std::vector<int64_t> g_reached;  // the nodes that carry `reached`
 uint64_t g_reach_structure = 0, g_pose_edits = 0, g_pose_serial = 0;
 double g_pose_time = 0;
 bool g_pose_made = false;
+// Under a clock that runs with the real one: the time of the clock up to which the last pose is kept.
+double g_pose_kept_until = 0;
+// The animations that found no room among the played tracks, and the node of the first.
+size_t g_left_out = 0;
+int64_t g_left_out_first = 0;
 
-// Finds anew which node each track of each playing clip reaches.
+// For a parent the first child of each name, made when a path first asks for
+// it; the names are those of the children and live as long as they do.
+using NameIndex = std::unordered_map<int64_t, std::unordered_map<std::string_view, int64_t>>;
+// A parent with fewer children is searched child by child.
+const size_t kIndexedChildren = 16;
+
+// The first child of a node that has a name, or 0.
+int64_t child_named(int64_t at, const Object& here, std::string_view part, NameIndex* index) {
+    if (!index || here.children.size() < kIndexedChildren) {
+        for (int64_t kid : here.children) {
+            const Object* child = find(kid);
+            if (child && child->name == part) return kid;
+        }
+        return 0;
+    }
+    auto held = index->find(at);
+    if (held == index->end()) {
+        held = index->emplace(at, std::unordered_map<std::string_view, int64_t>()).first;
+        held->second.reserve(here.children.size());
+        for (int64_t kid : here.children)
+            if (const Object* child = find(kid)) held->second.emplace(std::string_view(child->name), kid);
+    }
+    const auto found = held->second.find(part);
+    return found == held->second.end() ? 0 : found->second;
+}
+
+// The node a path names below a node, or 0. With `index` the children of a
+// parent with many are found through it.
+int64_t walk_path(int64_t node, const std::string& path, NameIndex* index) {
+    const std::string_view all(path);
+    int64_t at = node;
+    size_t from = 0;
+    while (from < all.size()) {
+        size_t slash = all.find('/', from);
+        if (slash == std::string_view::npos) slash = all.size();
+        const std::string_view part = all.substr(from, slash - from);
+        from = slash + 1;
+        const Object* here = find(at);
+        int64_t next = 0;
+        if (part.empty() || !here) return 0;
+        if (part[0] == '#') {
+            int64_t wanted = 0;
+            bool digits = part.size() > 1 && part.size() <= 17;
+            for (size_t i = 1; digits && i < part.size(); i++) {
+                if (part[i] < '0' || part[i] > '9') digits = false;
+                else wanted = wanted * 10 + (part[i] - '0');
+            }
+            const Object* named = digits ? find(wanted) : nullptr;
+            if (named && named->parent == at) next = wanted;
+        } else {
+            next = child_named(at, *here, part, index);
+        }
+        if (next == 0) return 0;
+        at = next;
+    }
+    return path.empty() || path.back() != '/' ? at : 0;
+}
+
+// Finds anew which node each track of each playing clip reaches. The tracks
+// of an animation count whether they reach a node or not; the animation that
+// would bring them above kMostPlayedTracks and all after it do not play.
 void find_reaches() {
     for (int64_t h : g_reached)
         if (const Object* o = find(h)) {
@@ -1870,17 +1957,26 @@ void find_reaches() {
         }
     g_reached.clear();
     g_reaches.clear();
+    g_left_out = 0;
+    g_left_out_first = 0;
+    size_t counted = 0;
     std::vector<int64_t> alive;
+    NameIndex index;
     for (int64_t player : g_players) {
         const Object* p = find(player);
         if (!p || !is_node(p->kind) || p->animations.empty()) continue;
         alive.push_back(player);
         for (size_t a = 0; a < p->animations.size(); a++) {
             const Object* clip = find(p->animations[a].clip);
-            if (!clip || clip->kind != Kind::Clip) continue;
+            if (!clip || clip->kind != Kind::Clip || clip->tracks.empty()) continue;
+            if (g_left_out > 0 || clip->tracks.size() > kMostPlayedTracks - counted) {
+                if (g_left_out++ == 0) g_left_out_first = player;
+                continue;
+            }
+            counted += clip->tracks.size();
             for (size_t t = 0; t < clip->tracks.size(); t++) {
                 const Track& track = clip->tracks[t];
-                const int64_t target = track.node.empty() ? player : find_path(player, track.node, "SCENE");
+                const int64_t target = track.node.empty() ? player : walk_path(player, track.node, &index);
                 const Object* node = find(target);
                 if (!node || (track.property == Track::Weights && node->kind != Kind::Mesh)) continue;
                 g_reaches.push_back({player, a, p->animations[a].clip, t, target});
@@ -1973,27 +2069,60 @@ struct Mixed {
     double share[3] = {0, 0, 0};  // position, quaternion, scale
     double position[3] = {0, 0, 0}, quaternion[4] = {0, 0, 0, 0}, scale[3] = {0, 0, 0};
     double side[4] = {0, 0, 0, 1};  // the first quaternion, which the others are turned towards
-    struct Weight { std::string name; double share, sum; };
-    std::vector<Weight> weights;
+    // The weights of a mesh that tracks reach: those the mesh has, in their
+    // order, then those the tracks name beyond them, kMostWeights in all.
+    struct Weights {
+        std::unordered_map<std::string, size_t> place;
+        // for each weight, in the order of their places: its name in `place`,
+        // the share and the sum of the tracks, and the value the mesh has
+        std::vector<const std::string*> names;
+        std::vector<double> share, sum, written;
+    };
+    std::unique_ptr<Weights> weights;
 };
 
+// The weights of a mix for a mesh, begun with the weights the mesh has.
+Mixed::Weights& weights_of(Mixed& m, const Object& mesh) {
+    if (m.weights) return *m.weights;
+    m.weights = std::make_unique<Mixed::Weights>();
+    Mixed::Weights& w = *m.weights;
+    for (const auto& own : mesh.weights) {
+        const auto found = w.place.find(own.first);
+        if (found != w.place.end()) { w.written[found->second] = own.second; continue; }
+        if (w.names.size() >= kMostWeights) continue;
+        w.names.push_back(&w.place.emplace(own.first, w.names.size()).first->first);
+        w.written.push_back(own.second);
+    }
+    w.share.assign(w.names.size(), 0.0);
+    w.sum.assign(w.names.size(), 0.0);
+    return w;
+}
+
 // Works out the pose of every reached node at the time of the clock. It is
-// kept until the clock or a property changes.
+// kept until the clock or a property changes; under a clock that runs with
+// the real one and is not held, for as long as working it out took.
 void look_at_clock() {
     if (g_players.empty() && g_reached.empty()) {
         g_reach_structure = g_structure;
+        g_left_out = 0;
         return;
     }
     if (g_reach_structure != g_structure) find_reaches();
     const double now = clock_now();
-    if (g_pose_made && g_pose_time == now && g_pose_edits == g_edits) return;
+    if (g_pose_made && g_pose_edits == g_edits) {
+        if (g_pose_time == now) return;
+        const bool runs = g_clock_holds == 0 && !g_clock_set;
+        if (runs && now > g_pose_time && now < g_pose_kept_until) return;
+    }
+    const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     g_pose_made = true;
     g_pose_time = now;
     g_pose_edits = g_edits;
     g_pose_serial++;
 
     static std::vector<Mixed> mixes;
-    mixes.assign(g_reached.size(), Mixed());
+    mixes.clear();
+    mixes.resize(g_reached.size());
     std::vector<std::pair<int64_t, size_t>> place_of;
     place_of.reserve(g_reached.size());
     for (size_t i = 0; i < g_reached.size(); i++) place_of.emplace_back(g_reached[i], i);
@@ -2024,12 +2153,21 @@ void look_at_clock() {
             for (int i = 0; i < 4; i++) m.quaternion[i] += (dot < 0 ? -share : share) * v[i];
             m.share[1] += share;
         } else {
+            const Object* mesh = find(r.target);
+            if (!mesh) continue;
+            Mixed::Weights& w = weights_of(m, *mesh);
             for (size_t i = 0; i < t.targets.size(); i++) {
-                size_t at = 0;
-                while (at < m.weights.size() && m.weights[at].name != t.targets[i]) at++;
-                if (at == m.weights.size()) m.weights.push_back({t.targets[i], 0, 0});
-                m.weights[at].share += share;
-                m.weights[at].sum += share * v[i];
+                auto at = w.place.find(t.targets[i]);
+                if (at == w.place.end()) {
+                    if (w.names.size() >= kMostWeights) continue;
+                    at = w.place.emplace(t.targets[i], w.names.size()).first;
+                    w.names.push_back(&at->first);
+                    w.share.push_back(0.0);
+                    w.sum.push_back(0.0);
+                    w.written.push_back(0.0);
+                }
+                w.share[at->second] += share;
+                w.sum[at->second] += share * v[i];
             }
         }
     }
@@ -2041,11 +2179,14 @@ void look_at_clock() {
         o->posed_position = m.share[0] > 0;
         o->posed_quaternion = m.share[1] > 0;
         o->posed_scale = m.share[2] > 0;
-        o->posed_weights = !m.weights.empty();
+        o->posed_weights = m.weights != nullptr;
         for (int i3 = 0; i3 < 3; i3++) {
             const double rest_p = std::max(1.0 - m.share[0], 0.0), rest_s = std::max(1.0 - m.share[2], 0.0);
             o->pose_position[i3] = (m.position[i3] + rest_p * o->position[i3]) / std::max(m.share[0], 1.0);
             o->pose_scale[i3] = (m.scale[i3] + rest_s * o->scale[i3]) / std::max(m.share[2], 1.0);
+            // A mix that is not finite leaves the node where it was written.
+            if (!std::isfinite(o->pose_position[i3])) o->posed_position = false;
+            if (!std::isfinite(o->pose_scale[i3])) o->posed_scale = false;
         }
         if (o->posed_quaternion) {
             const double rest = std::max(1.0 - m.share[1], 0.0);
@@ -2061,16 +2202,20 @@ void look_at_clock() {
         }
         o->pose_weights.clear();
         if (o->posed_weights) {
-            o->pose_weights = o->weights;
-            for (const Mixed::Weight& w : m.weights) {
-                size_t at = 0;
-                while (at < o->pose_weights.size() && o->pose_weights[at].first != w.name) at++;
-                if (at == o->pose_weights.size()) o->pose_weights.emplace_back(w.name, 0.0);
-                const double rest = std::max(1.0 - w.share, 0.0);
-                o->pose_weights[at].second = (w.sum + rest * o->pose_weights[at].second) / std::max(w.share, 1.0);
+            const Mixed::Weights& w = *m.weights;
+            o->pose_weights.reserve(w.names.size());
+            for (size_t at = 0; at < w.names.size(); at++) {
+                const double written = w.written[at];
+                const double rest = std::max(1.0 - w.share[at], 0.0);
+                const double mixed = w.share[at] > 0 ? (w.sum[at] + rest * written) / std::max(w.share[at], 1.0) : written;
+                // A mix that is not finite leaves the weight as it was written.
+                o->pose_weights.emplace_back(*w.names[at], std::isfinite(mixed) ? mixed : written);
             }
         }
     }
+    mixes.clear();
+    const double cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    g_pose_kept_until = now + 2 * cost;
 }
 
 // Brings the pose of a node up to the clock when a track may reach it.
@@ -2101,6 +2246,12 @@ const std::vector<std::pair<std::string, double>>& shown_weights(const Object& m
 uint64_t weights_stamp(const Object& mesh) {
     pose_of(mesh);
     return mesh.posed_weights ? mesh.weights_revision ^ (g_pose_serial << 24) ^ (uint64_t)1 << 63 : mesh.weights_revision;
+}
+
+size_t animations_left_out(int64_t& first) {
+    if (g_reach_structure != g_structure) look_at_clock();
+    first = g_left_out_first;
+    return g_left_out;
 }
 
 void world_matrix(int64_t handle, double out[16]) {
@@ -2306,15 +2457,6 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
     return any;
 }
 
-namespace {
-bool g_clock_set = false;
-int g_clock_holds = 0;
-double g_clock_held = 0;
-bool g_clock_started = false;
-double g_clock_value = 0;
-std::chrono::steady_clock::time_point g_clock_start;
-}  // namespace
-
 double clock_now() {
     if (g_clock_holds > 0) return g_clock_held;
     if (g_clock_set) return g_clock_value;
@@ -2369,35 +2511,7 @@ int64_t find_path(int64_t node, const std::string& path, const char* fn) {
     const Object& start = object_at(node, fn);
     if (!is_node(start.kind))
         fail(fn, "the first argument must be a node, " + std::to_string(node) + " is a " + quoted(kind_name(start.kind)));
-    int64_t at = node;
-    size_t from = 0;
-    while (from < path.size()) {
-        size_t slash = path.find('/', from);
-        if (slash == std::string::npos) slash = path.size();
-        const std::string part = path.substr(from, slash - from);
-        from = slash + 1;
-        const Object* here = find(at);
-        int64_t next = 0;
-        if (part.empty()) return 0;
-        if (!part.empty() && part[0] == '#') {
-            int64_t wanted = 0;
-            bool digits = part.size() > 1 && part.size() <= 17;
-            for (size_t i = 1; digits && i < part.size(); i++) {
-                if (part[i] < '0' || part[i] > '9') digits = false;
-                else wanted = wanted * 10 + (part[i] - '0');
-            }
-            const Object* named = digits ? find(wanted) : nullptr;
-            if (named && named->parent == at) next = wanted;
-        } else {
-            for (int64_t kid : here->children) {
-                const Object* child = find(kid);
-                if (child && child->name == part) { next = kid; break; }
-            }
-        }
-        if (next == 0) return 0;
-        at = next;
-    }
-    return path.empty() || path.back() != '/' ? at : 0;
+    return walk_path(node, path, nullptr);
 }
 
 const Shape& shape_of(const Object& geometry) {
@@ -2419,7 +2533,7 @@ bool morph_weights(const Object& mesh, const Object& geometry, std::vector<doubl
             if (unknown) unknown->push_back(w.first);
             continue;
         }
-        out[at] = w.second;
+        out[at] = fits_float(w.second) ? w.second : 0.0;
     }
     for (double w : out) any = any || w != 0;
     return any;
@@ -2521,8 +2635,11 @@ bool skin_matrices(int64_t mesh_handle, const Object& mesh, const Object& geomet
         world_matrix(mesh.bones[b], bone_world);
         mat4_multiply(carried, bone_world, &mesh.bindmatrices[b * 16]);
         mat4_multiply(&out[b * 16], back, carried);
-        for (size_t i = 0; i < 16; i++)
+        for (size_t i = 0; i < 16; i++) {
             if (!std::isfinite(out[b * 16 + i])) return refuse("the matrix of the bone at place " + std::to_string(b) + " is not finite");
+            if (!fits_float(out[b * 16 + i]))
+                return refuse("the matrix of the bone at place " + std::to_string(b) + " is not finite as a 32 bit number");
+        }
     }
     return true;
 }
@@ -2630,6 +2747,14 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
             for (size_t i = 0; i < m.positions.size(); i++) made->positions[i] += w * m.positions[i];
         if (m.normals.size() == made->normals.size())
             for (size_t i = 0; i < m.normals.size(); i++) made->normals[i] += (float)(w * m.normals[i]);
+    }
+    // A mix that left a place or a normal that is not finite is given up for the shape at rest.
+    bool sound = true;
+    for (size_t i = 0; sound && i < made->positions.size(); i++) sound = std::isfinite(made->positions[i]);
+    for (size_t i = 0; sound && i < made->normals.size(); i++) sound = std::isfinite(made->normals[i]);
+    if (!sound) {
+        *made = shape_of(geometry);
+        made->pick_tree.reset();
     }
     measure_shape(*made);
     mesh.mixed = made;

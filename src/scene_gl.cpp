@@ -1994,6 +1994,10 @@ struct Drawing {
         g_drawing_fn = fn;
         g_stats = Stats();
         g_frame++;
+        int64_t first = 0;
+        if (const size_t left = animations_left_out(first))
+            warn("more than " + std::to_string(kMostPlayedTracks) + " tracks play at once, " + std::to_string(left) +
+                 " animations do not play, the first of them on " + label_of(first));
 #ifndef __EMSCRIPTEN__
         if (gl.GenQueries && gl.BeginQuery && gl.EndQuery && gl.GetQueryObjectui64v) {
             if (!g_context.timer) gl.GenQueries(1, &g_context.timer);
@@ -2897,6 +2901,12 @@ const std::vector<GLfloat>& skin_rows(int64_t handle, const Object& mesh, const 
     for (size_t b = 0; b < bones; b++)
         for (int row = 0; row < 3; row++)
             for (int col = 0; col < 4; col++) skin.rows[b * 12 + row * 4 + col] = (GLfloat)matrices[b * 16 + col * 4 + row];
+    for (const GLfloat value : skin.rows) {
+        if (std::isfinite(value)) continue;
+        warn(label_of(handle) + ": a matrix of its bones is not finite as a 32 bit number, drawn without its skin");
+        skin.rows.clear();
+        break;
+    }
     return skin.rows;
 }
 
@@ -2963,6 +2973,7 @@ void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Obje
     const size_t targets = std::min(weights.size(), kMostMorphs);
     for (size_t t = 0; t < targets; t++) {
         pairs[t * 2] = (GLfloat)weights[t];
+        if (!std::isfinite(pairs[t * 2])) pairs[t * 2] = 0.0f;
         pairs[t * 2 + 1] = (GLfloat)m->normal_block[t];
     }
     gl.Uniform4i(slots.u_morph, (GLint)targets, m->width, m->first, m->vertices);
