@@ -744,6 +744,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_pin_cells", "__rc_pin_cells", void_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
+    reg("jdb_rc_own_tree_cells", "__rc_own_tree_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_iif_cells", "__rc_own_iif_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_take_cells", "__rc_take_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_row_cells", "__rc_own_row_cells", void_type, {i64_type}, -1);
@@ -11418,6 +11419,11 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_container(const TypedValue& 
     LLVMValueRef p = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "vhc");
     int kind = is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
     p = rc_tree_born(p, kind);
+    if (fresh && rc_on && !rc_escape && src == cell_owner_rhs) {
+        auto& own = runtime_funcs["__rc_own_tree_cells"];
+        LLVMValueRef oa[] = { rc_bits(p) };
+        LLVMBuildCall2(builder, own.fn_type, own.fn, oa, 1, "");
+    }
     m_raise_pending = true;
     return { p, kind };
 }
@@ -17759,8 +17765,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 return { as_ptr, JD_TAG_STR };
             }
             // A map wanted from a cell: the cell may hold a VM object as well
-            // as a native map, so its own tag decides; a cell without one
-            // (a number's bits) is read as the native map the target names.
+            // as a native map, so its own tag decides. A number stays a
+            // number, and a key read on it raises the interpreter's error.
             if (m_want_leaf_tag == JD_TAG_NATIVE_MAP) {
                 auto& gtg = runtime_funcs["__arr_get_tagged"];
                 LLVMValueRef out_tag = scratch_alloca(i32_type, "leaf_m_tag");
@@ -17768,12 +17774,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef val = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn,
                     getargs, 3, "leaf_m");
                 LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "leaf_m_tagv");
-                LLVMValueRef numeric = LLVMBuildOr(builder,
-                    LLVMBuildICmp(builder, LLVMIntEQ, tag_v, LLVMConstInt(i32_type, JD_TAG_F64, 0), "m_f"),
-                    LLVMBuildICmp(builder, LLVMIntEQ, tag_v, LLVMConstInt(i32_type, JD_TAG_I64, 0), "m_i"),
-                    "m_num");
-                tag_v = LLVMBuildSelect(builder, numeric,
-                    LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), tag_v, "leaf_m_kind");
                 return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
             }
             // Element of a nested array (`arr` itself came from an inner

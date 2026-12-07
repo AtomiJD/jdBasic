@@ -5596,6 +5596,41 @@ extern "C" void jdb_rc_own_cells(int64_t bits) {
     if (RcEntry* e = rc_find((uintptr_t)bits)) if (e->kind == JD_TAG_ARR) e->owns_cells = 1;
 }
 
+// A container the bridge built from a VM tree (jdb_rc_new_tree) going into
+// a variable whose cells are only ever read: every text in it is a copy the
+// bridge made for it alone, so it and each array or map it alone holds own
+// their texts.
+extern "C" void jdb_rc_own_tree_cells(int64_t bits) {
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* root = rc_find((uintptr_t)bits);
+    if (!root || root->rc > 1 || root->pinned) return;
+    std::vector<RcEntry*> todo{ root };
+    while (!todo.empty()) {
+        RcEntry* e = todo.back();
+        todo.pop_back();
+        if (e->kind == JD_TAG_ARR) e->owns_cells = 1;
+        auto visit = [&](double cell) {
+            union { double d; int64_t i; } u; u.d = cell;
+            if ((uintptr_t)u.i < 4096) return;
+            RcEntry* c = rc_find((uintptr_t)u.i);
+            if (c && c->owner == e->key && c->owner_gen == e->gen && c->rc == 1 && !c->pinned)
+                todo.push_back(c);
+        };
+        if (e->kind == JD_TAG_NATIVE_MAP) {
+            JdbMap* m = (JdbMap*)e->key;
+            for (int64_t i = 0; i < m->count; i++)
+                if (m->tags[i] == JD_TAG_NATIVE_MAP || m->tags[i] == JD_TAG_ARR) visit(m->values[i]);
+            continue;
+        }
+        JdbArray* a = (JdbArray*)e->key;
+        if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) continue;
+        for (int64_t i = 0; i < a->length; i++) {
+            int ck = cell_kind(a, i);
+            if (ck == JD_TAG_NATIVE_MAP || ck == JD_TAG_ARR) visit(a->data[i]);
+        }
+    }
+}
+
 static void rc_own_built(RcEntry* e) {
     e->owns_cells = 1;
     JdbArray* a = (JdbArray*)e->key;
