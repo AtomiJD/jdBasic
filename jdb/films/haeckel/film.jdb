@@ -1,0 +1,3090 @@
+' Art Forms in Nature - plates in the manner of Ernst Haeckel's book of that
+' name (1899-1904) lie on a desk as engravings. The ink of each figure
+' is the figure itself, pressed flat: it lifts off the paper, fills out and
+' swims, until the room is a dark sea of creatures drawn in line. At the end
+' they settle into a plate of their own. Every figure is computed from
+' numbers; the SCENE engine plays the film live, frame by frame on a grid of
+' 60 frames per second, 200 frames to the bar of its score.
+' Start it with run.sh or run.bat, from its own folder.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film on the clock of the machine
+'   STILLS   computes every frame without a window and writes check pictures
+'   EXPORT   writes every frame as frames/fNNNNN.png without a window and
+'            without sound, for the case that a video file is needed
+' Other variables: FILM_FROM (PREVIEW: the frame the show starts at, the frames
+' before it are computed but not drawn), FILM_LAST (last frame), FILM_STILLS
+' (STILLS: frame numbers, comma separated), FILM_SIZE (window or still as WxH),
+' FILM_MUTE=1 (no sound; a show that starts after frame 0 is always silent).
+' HAECKEL_FAST=1 (STILLS: only the frames of FILM_STILLS are computed),
+' HAECKEL_CAM=x,y,z,ax,ay,az,fov (a fixed camera), HAECKEL_KEYS (keys and
+' mouse by frame, as 3000:SPACE,3100:M:0.8:0.3), HAECKEL_SCORE=1 (prints the
+' events of the score), HAECKEL_WAV=file (writes the music, no device),
+' HAECKEL_WARM=1 (STILLS: runs the warm-up as well), HAECKEL_BENCH=frames
+' (STILLS: prints what 40 drawings from each of these frames on cost),
+' HAECKEL_LOAD=0.05 to 1 (builds only that share of the far figures, for a
+' slower machine).
+'
+' Keys: the mouse draws a current the creatures lean into; SPACE lets every
+' medusa beat at once and throws sparks; 1 to 5 call the large radiolarian,
+' medusa, siphonophore, diatom or ammonite past the camera; H prints the picture in
+' dots of ink, G takes the paper grain away; ESCAPE ends the show.
+' Needs a build with GFX OPENGL; the score also needs SOUND.
+
+OPTION "EXPLICIT"
+
+CONST FPS = 60
+CONST FILM_END = 5199
+DIM film_title$ AS STRING = "Art Forms in Nature"
+DIM default_stills$ AS STRING = "30,300,480,640,800,960,1100,1250,1500,1650,1900,2100,2300,2480,2700,2900,3100,3250,3400,3550,3750,3950,4100,4300,4500,4700,4900,5100,5180"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM last_frame AS INTEGER = FILM_END
+IF GETENV$("FILM_LAST") <> "" THEN last_frame = CINT(GETENV$("FILM_LAST"))
+DIM first_shown AS INTEGER = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_shown = CINT(GETENV$("FILM_FROM"))
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+' 0 before frame a, 1 after frame b, a smooth step between.
+FUNC Fade(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = Clamp01((f - a) / (b - a))
+    RETURN x * x * (3 - 2 * x)
+ENDFUNC
+
+FUNC Blend(a AS DOUBLE, b AS DOUBLE, share AS DOUBLE) AS DOUBLE
+    RETURN a + (b - a) * share
+ENDFUNC
+
+FUNC Blend3(a AS ARRAY, b AS ARRAY, share AS DOUBLE) AS ARRAY
+    RETURN [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share, a[2] + (b[2] - a[2]) * share]
+ENDFUNC
+
+' The frames of one bar of the score, at 72 beats a minute.
+CONST BAR = 200
+CONST TWO_PI = 6.283185307179586
+
+' ---------------------------------------------------------------- chance
+
+DIM dice AS INTEGER = RNG.NEW(1)
+
+SUB Reseed(seed AS INTEGER)
+    RNG.FREE(dice)
+    dice = RNG.NEW(seed)
+ENDSUB
+
+FUNC Roll() AS DOUBLE
+    RETURN RNG.NEXT(dice)
+ENDFUNC
+
+FUNC RollIn(lo AS DOUBLE, hi AS DOUBLE) AS DOUBLE
+    RETURN lo + (hi - lo) * RNG.NEXT(dice)
+ENDFUNC
+
+FUNC RollOf(n AS INTEGER) AS INTEGER
+    RETURN CLAMP(INT(RNG.NEXT(dice) * n), 0, n - 1)
+ENDFUNC
+
+' ---------------------------------------------------------------- pen
+' Strokes are collected vertex by vertex and become one "lines" node: a
+' position, a width factor for each vertex and the number of vertices of
+' each stroke. A finished set of strokes is a shape, a map of the three
+' arrays, that can be stamped into a later drawing scaled, turned and moved.
+
+CONST PEN_CAP = 400000
+DIM pen_p AS ARRAY = ZEROS(PEN_CAP * 3)
+DIM pen_w AS ARRAY = ZEROS(PEN_CAP)
+DIM pen_s AS ARRAY = ZEROS(PEN_CAP)
+DIM pen_n AS INTEGER = 0
+DIM pen_ns AS INTEGER = 0
+DIM pen_from AS INTEGER = 0
+DIM pen_run AS DOUBLE = 0
+DIM pen_longest AS DOUBLE = 0
+DIM kept_p AS ARRAY = []
+DIM kept_w AS ARRAY = []
+DIM kept_s AS ARRAY = []
+DIM ink_total AS INTEGER = 0
+DIM dot_total AS INTEGER = 0
+
+SUB PenTo(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, w AS DOUBLE)
+    DIM at AS INTEGER = pen_n * 3
+    IF pen_n > pen_from THEN pen_run = pen_run + SQR((x - pen_p[at - 3]) ^ 2 + (y - pen_p[at - 2]) ^ 2 + (z - pen_p[at - 1]) ^ 2)
+    pen_p[at] = x
+    pen_p[at + 1] = y
+    pen_p[at + 2] = z
+    pen_w[pen_n] = w
+    pen_n = pen_n + 1
+ENDSUB
+
+' Ends the stroke under the pen.
+SUB PenUp()
+    IF pen_n > pen_from THEN
+        pen_s[pen_ns] = pen_n - pen_from
+        pen_ns = pen_ns + 1
+        pen_from = pen_n
+        IF pen_run > pen_longest THEN pen_longest = pen_run
+    ENDIF
+    pen_run = 0
+ENDSUB
+
+SUB PenFlush()
+    PenUp()
+    IF pen_n > 0 THEN
+        kept_p = APPEND(kept_p, [TAKE(pen_n * 3, pen_p)])
+        kept_w = APPEND(kept_w, [TAKE(pen_n, pen_w)])
+        kept_s = APPEND(kept_s, [TAKE(pen_ns, pen_s)])
+        pen_n = 0
+        pen_ns = 0
+        pen_from = 0
+    ENDIF
+ENDSUB
+
+' Everything drawn since the last shape; "len" is its longest stroke.
+FUNC PenShape() AS MAP
+    PenFlush()
+    DIM shape AS MAP = {"p": FLATTEN(kept_p), "w": FLATTEN(kept_w), "s": FLATTEN(kept_s), "len": pen_longest}
+    kept_p = []
+    kept_w = []
+    kept_s = []
+    pen_longest = 0
+    RETURN shape
+ENDFUNC
+
+' The rows of the matrix a row vector is multiplied with: scale, then the
+' turn of a node with these angles in degrees (Rx * Ry * Rz).
+FUNC Basis(sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE) AS ARRAY
+    DIM cx AS DOUBLE = COS(RADIANS(rx))
+    DIM sxn AS DOUBLE = SIN(RADIANS(rx))
+    DIM cy AS DOUBLE = COS(RADIANS(ry))
+    DIM syn AS DOUBLE = SIN(RADIANS(ry))
+    DIM cz AS DOUBLE = COS(RADIANS(rz))
+    DIM szn AS DOUBLE = SIN(RADIANS(rz))
+    DIM ex AS ARRAY = [cy * cz, cx * szn + sxn * syn * cz, sxn * szn - cx * syn * cz]
+    DIM ey AS ARRAY = [-cy * szn, cx * cz - sxn * syn * szn, sxn * cz + cx * syn * szn]
+    DIM ez AS ARRAY = [syn, -sxn * cy, cx * cy]
+    RETURN [ex * sx, ey * sy, ez * sz]
+ENDFUNC
+
+' Adds a shape to the drawing: its points times the basis, moved to (x, y, z),
+' its widths times wide.
+SUB PenStamp(shape AS MAP, rows AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, wide AS DOUBLE)
+    PenFlush()
+    DIM n AS INTEGER = LEN(shape{"w"})
+    IF n = 0 THEN EXITSUB
+    DIM moved AS ARRAY = FLATTEN(MATMUL(RESHAPE(shape{"p"}, [n, 3]), rows)) + RESHAPE([x, y, z], [n * 3])
+    kept_p = APPEND(kept_p, [moved])
+    kept_w = APPEND(kept_w, [shape{"w"} * wide])
+    kept_s = APPEND(kept_s, [shape{"s"}])
+    DIM grown AS DOUBLE = shape{"len"} * SQR(rows[0][0] ^ 2 + rows[0][1] ^ 2 + rows[0][2] ^ 2)
+    IF grown > pen_longest THEN pen_longest = grown
+ENDSUB
+
+FUNC InkNode(shape AS MAP, width AS DOUBLE, tint AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("lines", {"positions": shape{"p"}, "width": width, "worldwidth": TRUE, "color": tint, "worlddash": TRUE, "cap": "round"})
+    SCENE.SET(node, "widths", shape{"w"})
+    SCENE.SET(node, "strips", shape{"s"})
+    ink_total = ink_total + LEN(shape{"w"})
+    RETURN node
+ENDFUNC
+
+' Dots are collected the same way and become one "points" node.
+CONST DOT_CAP = 400000
+DIM dot_p AS ARRAY = ZEROS(DOT_CAP * 3)
+DIM dot_w AS ARRAY = ZEROS(DOT_CAP)
+DIM dot_n AS INTEGER = 0
+
+SUB DotAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, w AS DOUBLE)
+    dot_p[dot_n * 3] = x
+    dot_p[dot_n * 3 + 1] = y
+    dot_p[dot_n * 3 + 2] = z
+    dot_w[dot_n] = w
+    dot_n = dot_n + 1
+ENDSUB
+
+FUNC DotNode(size AS DOUBLE, tint AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("points", {"positions": TAKE(MAX([dot_n, 1]) * 3, dot_p), "size": size, "worldsize": TRUE, "color": tint, "soft": 0.25})
+    SCENE.SET(node, "sizes", TAKE(MAX([dot_n, 1]), dot_w))
+    dot_total = dot_total + dot_n
+    dot_n = 0
+    RETURN node
+ENDFUNC
+
+' ---------------------------------------------------------------- geodesic
+' An icosahedron whose faces are cut into freq * freq triangles and pushed
+' out onto the unit sphere: the lattice a radiolarian shell is drawn from.
+
+DIM ICO_V AS ARRAY = [-1, 1.618034, 0, 1, 1.618034, 0, -1, -1.618034, 0, 1, -1.618034, 0, 0, -1, 1.618034, 0, 1, 1.618034, 0, -1, -1.618034, 0, 1, -1.618034, 1.618034, 0, -1, 1.618034, 0, 1, -1.618034, 0, -1, -1.618034, 0, 1] / 1.9021131
+DIM ICO_F AS ARRAY = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+DIM geo_bank AS MAP = {}
+
+FUNC Geodesic(freq AS INTEGER) AS MAP
+    DIM name$ AS STRING = "g" + STR$(freq)
+    IF MAP.EXISTS(geo_bank, name$) THEN RETURN geo_bank{name$}
+    DIM cap AS INTEGER = 10 * freq * freq + 2
+    DIM vx AS ARRAY = ZEROS(cap)
+    DIM vy AS ARRAY = ZEROS(cap)
+    DIM vz AS ARRAY = ZEROS(cap)
+    DIM seen AS MAP = {}
+    DIM n_v AS INTEGER = 0
+    DIM n_faces AS INTEGER = 20 * freq * freq
+    DIM fa AS ARRAY = ZEROS(n_faces)
+    DIM fb AS ARRAY = ZEROS(n_faces)
+    DIM fc AS ARRAY = ZEROS(n_faces)
+    DIM n_f AS INTEGER = 0
+    DIM grid AS ARRAY = ZEROS((freq + 1) * (freq + 1))
+    DIM face AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR face = 0 TO 19
+        DIM a AS INTEGER = ICO_F[face * 3] * 3
+        DIM b AS INTEGER = ICO_F[face * 3 + 1] * 3
+        DIM c AS INTEGER = ICO_F[face * 3 + 2] * 3
+        FOR i = 0 TO freq
+            FOR j = 0 TO freq - i
+                DIM rest AS INTEGER = freq - i - j
+                DIM x AS DOUBLE = ICO_V[a] * rest + ICO_V[b] * i + ICO_V[c] * j
+                DIM y AS DOUBLE = ICO_V[a + 1] * rest + ICO_V[b + 1] * i + ICO_V[c + 1] * j
+                DIM z AS DOUBLE = ICO_V[a + 2] * rest + ICO_V[b + 2] * i + ICO_V[c + 2] * j
+                DIM size AS DOUBLE = SQR(x * x + y * y + z * z)
+                x = x / size
+                y = y / size
+                z = z / size
+                DIM tag$ AS STRING = STR$(INT(x * 3000 + 0.5)) + "," + STR$(INT(y * 3000 + 0.5)) + "," + STR$(INT(z * 3000 + 0.5))
+                IF MAP.EXISTS(seen, tag$) THEN
+                    grid[i * (freq + 1) + j] = seen{tag$}
+                ELSE
+                    seen{tag$} = n_v
+                    grid[i * (freq + 1) + j] = n_v
+                    vx[n_v] = x
+                    vy[n_v] = y
+                    vz[n_v] = z
+                    n_v = n_v + 1
+                ENDIF
+            NEXT j
+        NEXT i
+        FOR i = 0 TO freq - 1
+            FOR j = 0 TO freq - 1 - i
+                fa[n_f] = grid[i * (freq + 1) + j]
+                fb[n_f] = grid[(i + 1) * (freq + 1) + j]
+                fc[n_f] = grid[i * (freq + 1) + j + 1]
+                n_f = n_f + 1
+                IF i + j < freq - 1 THEN
+                    fa[n_f] = grid[(i + 1) * (freq + 1) + j]
+                    fb[n_f] = grid[(i + 1) * (freq + 1) + j + 1]
+                    fc[n_f] = grid[i * (freq + 1) + j + 1]
+                    n_f = n_f + 1
+                ENDIF
+            NEXT j
+        NEXT i
+    NEXT face
+    ' Each edge once, with the two faces that meet in it.
+    DIM n_edges AS INTEGER = n_f * 3 / 2
+    DIM ea AS ARRAY = ZEROS(n_edges)
+    DIM eb AS ARRAY = ZEROS(n_edges)
+    DIM e1 AS ARRAY = ZEROS(n_edges)
+    DIM e2 AS ARRAY = ZEROS(n_edges)
+    DIM met AS MAP = {}
+    DIM n_e AS INTEGER = 0
+    DIM corner AS INTEGER = 0
+    FOR face = 0 TO n_f - 1
+        DIM tri AS ARRAY = [fa[face], fb[face], fc[face], fa[face]]
+        FOR corner = 0 TO 2
+            DIM lo AS INTEGER = MIN([tri[corner], tri[corner + 1]])
+            DIM hi AS INTEGER = MAX([tri[corner], tri[corner + 1]])
+            DIM pair$ AS STRING = STR$(lo) + "-" + STR$(hi)
+            IF MAP.EXISTS(met, pair$) THEN
+                e2[met{pair$}] = face
+            ELSE
+                met{pair$} = n_e
+                ea[n_e] = lo
+                eb[n_e] = hi
+                e1[n_e] = face
+                n_e = n_e + 1
+            ENDIF
+        NEXT corner
+    NEXT face
+    ' The middle of each face, on the sphere.
+    DIM mx AS ARRAY = ZEROS(n_f)
+    DIM my AS ARRAY = ZEROS(n_f)
+    DIM mz AS ARRAY = ZEROS(n_f)
+    FOR face = 0 TO n_f - 1
+        DIM sx AS DOUBLE = vx[fa[face]] + vx[fb[face]] + vx[fc[face]]
+        DIM sy AS DOUBLE = vy[fa[face]] + vy[fb[face]] + vy[fc[face]]
+        DIM sz AS DOUBLE = vz[fa[face]] + vz[fb[face]] + vz[fc[face]]
+        DIM far AS DOUBLE = SQR(sx * sx + sy * sy + sz * sz)
+        mx[face] = sx / far
+        my[face] = sy / far
+        mz[face] = sz / far
+    NEXT face
+    DIM geo AS MAP = {"n": n_v, "vx": vx, "vy": vy, "vz": vz, "edges": n_e, "ea": ea, "eb": eb, "e1": e1, "e2": e2, "faces": n_f, "mx": mx, "my": my, "mz": mz, "edge": 1.107 / freq}
+    geo_bank{name$} = geo
+    RETURN geo
+ENDFUNC
+
+' One stroke on the unit sphere between two of its points, thick at both
+' ends and thin in the middle.
+SUB Strut(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, waist AS DOUBLE)
+    DIM hx AS DOUBLE = ax + bx
+    DIM hy AS DOUBLE = ay + by
+    DIM hz AS DOUBLE = az + bz
+    DIM far AS DOUBLE = SQR(hx * hx + hy * hy + hz * hz)
+    PenTo(ax, ay, az, 1)
+    PenTo(hx / far, hy / far, hz / far, waist)
+    PenTo(bx, by, bz, 1)
+    PenUp()
+ENDSUB
+
+' The unit shell of a radiolarian. Style 0: six-sided cells (the middles of
+' neighbouring faces joined), 1: triangles, 2: a round pore around each
+' point, 3: six-sided cells with a round pore in each. Above cut only: the
+' part of the sphere with y above it.
+DIM shell_bank AS MAP = {}
+FUNC Shell(freq AS INTEGER, style AS INTEGER, cut AS DOUBLE) AS MAP
+    DIM name$ AS STRING = STR$(freq) + "/" + STR$(style) + "/" + STR$(cut)
+    IF MAP.EXISTS(shell_bank, name$) THEN RETURN shell_bank{name$}
+    DIM geo AS MAP = Geodesic(freq)
+    DIM vx AS ARRAY = geo{"vx"}
+    DIM vy AS ARRAY = geo{"vy"}
+    DIM vz AS ARRAY = geo{"vz"}
+    DIM k AS INTEGER = 0
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    IF style = 0 ORELSE style = 3 THEN
+        DIM mx AS ARRAY = geo{"mx"}
+        DIM my AS ARRAY = geo{"my"}
+        DIM mz AS ARRAY = geo{"mz"}
+        FOR k = 0 TO geo{"edges"} - 1
+            a = geo{"e1"}[k]
+            b = geo{"e2"}[k]
+            IF my[a] > cut ANDALSO my[b] > cut THEN Strut(mx[a], my[a], mz[a], mx[b], my[b], mz[b], 0.55)
+        NEXT k
+    ENDIF
+    IF style = 1 THEN
+        FOR k = 0 TO geo{"edges"} - 1
+            a = geo{"ea"}[k]
+            b = geo{"eb"}[k]
+            IF vy[a] > cut ANDALSO vy[b] > cut THEN Strut(vx[a], vy[a], vz[a], vx[b], vy[b], vz[b], 0.5)
+        NEXT k
+    ENDIF
+    IF style = 2 ORELSE style = 3 THEN
+        DIM ring AS DOUBLE = geo{"edge"} * IIF(style = 2, 0.4, 0.27)
+        DIM step_n AS INTEGER = IIF(freq > 6, 16, 14)
+        DIM q AS INTEGER = 0
+        FOR k = 0 TO geo{"n"} - 1
+            IF vy[k] > cut THEN
+                ' Two directions across the point: any one, and the one at right angles.
+                DIM ux AS DOUBLE = -vz[k]
+                DIM uy AS DOUBLE = 0
+                DIM uz AS DOUBLE = vx[k]
+                IF ABS(vy[k]) > 0.9 THEN
+                    ux = 0
+                    uy = -vz[k]
+                    uz = vy[k]
+                ENDIF
+                DIM far AS DOUBLE = SQR(ux * ux + uy * uy + uz * uz)
+                ux = ux / far
+                uy = uy / far
+                uz = uz / far
+                DIM wx AS DOUBLE = vy[k] * uz - vz[k] * uy
+                DIM wy AS DOUBLE = vz[k] * ux - vx[k] * uz
+                DIM wz AS DOUBLE = vx[k] * uy - vy[k] * ux
+                FOR q = 0 TO step_n
+                    DIM turn AS DOUBLE = q * TWO_PI / step_n
+                    DIM cu AS DOUBLE = COS(turn) * ring
+                    DIM cw AS DOUBLE = SIN(turn) * ring
+                    PenTo(vx[k] + ux * cu + wx * cw, vy[k] + uy * cu + wy * cw, vz[k] + uz * cu + wz * cw, 0.8)
+                NEXT q
+                PenUp()
+            ENDIF
+        NEXT k
+    ENDIF
+    DIM shape AS MAP = PenShape()
+    shell_bank{name$} = shape
+    RETURN shape
+ENDFUNC
+
+' ---------------------------------------------------------------- creatures
+' A creature is three groups, one in the other: the outer one carries its
+' place and presses it flat (on a plate along y, on the last plate along z),
+' the middle one its attitude, the inner one its own turning. Its strokes,
+' dots and surfaces are parts with two colours each: the ink on the paper
+' and the light in the sea.
+
+CONST FLAT = 0.02
+CONST MOST = 400
+CONST PART_CAP = 2400
+CONST FAM_RADIOLARIAN = 1
+CONST FAM_MEDUSA = 2
+CONST FAM_SIPHONOPHORE = 3
+CONST FAM_DIATOM = 4
+CONST FAM_AMMONITE = 5
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM creatures AS INTEGER = 0
+DIM c_place AS ARRAY = ZEROS(MOST)
+DIM c_pose AS ARRAY = ZEROS(MOST)
+DIM c_body AS ARRAY = ZEROS(MOST)
+DIM c_family AS ARRAY = ZEROS(MOST)
+DIM c_size AS ARRAY = ZEROS(MOST)
+DIM c_first AS ARRAY = ZEROS(MOST)
+DIM c_parts AS ARRAY = ZEROS(MOST)
+DIM c_shown AS ARRAY = ZEROS(MOST) - 9
+DIM c_drawn AS ARRAY = ZEROS(MOST) - 9
+' On the paper: where it lies, how it is turned there, when its ink is
+' drawn and when it lifts off.
+DIM c_home AS ARRAY = ZEROS(MOST * 3)
+DIM c_tilt AS ARRAY = ZEROS(MOST * 3)
+DIM c_draw_at AS ARRAY = ZEROS(MOST)
+DIM c_lift_at AS ARRAY = ZEROS(MOST) - 1
+' In the sea: the middle of its path, how far it strays from it along the
+' three axes, at which rates and from which phases.
+DIM c_sea AS ARRAY = ZEROS(MOST * 3)
+DIM c_stray AS ARRAY = ZEROS(MOST * 3)
+DIM c_rate AS ARRAY = ZEROS(MOST * 3)
+DIM c_phase AS ARRAY = ZEROS(MOST * 3)
+DIM c_spin AS ARRAY = ZEROS(MOST)
+DIM c_beat AS ARRAY = ZEROS(MOST)
+' On the last plate: where it settles and how it is turned there.
+DIM c_slot AS ARRAY = ZEROS(MOST * 3)
+DIM c_slot_tilt AS ARRAY = ZEROS(MOST * 3)
+DIM c_settle_at AS ARRAY = ZEROS(MOST) + 100000
+' Nodes of a medusa: the bell, its mouth arms, three sets of tentacles, the
+' disc that hides the far side of a shell.
+DIM c_bell AS ARRAY = ZEROS(MOST)
+DIM c_arms AS ARRAY = ZEROS(MOST)
+DIM c_hang AS ARRAY = ZEROS(MOST * 3)
+DIM c_disc AS ARRAY = ZEROS(MOST)
+DIM c_disc_r AS ARRAY = ZEROS(MOST)
+DIM c_squat AS ARRAY = ZEROS(MOST) + 1
+DIM c_at AS ARRAY = ZEROS(MOST * 3)
+' 1 for a long (pennate) diatom, whose valve is an oval along its x axis.
+DIM c_long AS ARRAY = ZEROS(MOST)
+
+DIM parts AS INTEGER = 0
+DIM p_node AS ARRAY = ZEROS(PART_CAP)
+DIM p_kind AS ARRAY = ZEROS(PART_CAP)
+DIM p_ink AS ARRAY = ZEROS(PART_CAP * 3)
+DIM p_glow AS ARRAY = ZEROS(PART_CAP * 3)
+DIM p_power AS ARRAY = ZEROS(PART_CAP)
+DIM p_len AS ARRAY = ZEROS(PART_CAP)
+DIM p_width AS ARRAY = ZEROS(PART_CAP)
+
+CONST PART_LINES = 0
+CONST PART_DOTS = 1
+CONST PART_DISC = 2
+CONST PART_WASH = 3
+
+DIM INK_SEPIA AS ARRAY = [52, 36, 26]
+DIM INK_INDIGO AS ARRAY = [38, 44, 74]
+DIM INK_RUST AS ARRAY = [126, 54, 38]
+DIM INK_OLIVE AS ARRAY = [64, 74, 42]
+DIM INK_TEAL AS ARRAY = [30, 78, 82]
+DIM GLOW_TEAL AS ARRAY = [70, 225, 215]
+DIM GLOW_AMBER AS ARRAY = [255, 186, 84]
+DIM GLOW_ROSE AS ARRAY = [255, 110, 150]
+DIM GLOW_VIOLET AS ARRAY = [165, 135, 255]
+DIM GLOW_GOLD AS ARRAY = [255, 232, 170]
+DIM GLOW_ICE AS ARRAY = [165, 215, 255]
+DIM PAPER AS ARRAY = [238, 226, 198]
+DIM DEEP AS ARRAY = [2, 7, 16]
+
+FUNC NewCreature(family AS INTEGER, size AS DOUBLE) AS INTEGER
+    DIM i AS INTEGER = creatures
+    creatures = creatures + 1
+    c_place[i] = SCENE.CREATE("group", {})
+    c_pose[i] = SCENE.CREATE("group", {})
+    c_body[i] = SCENE.CREATE("group", {})
+    SCENE.ADD(world, c_place[i])
+    SCENE.ADD(c_place[i], c_pose[i])
+    SCENE.ADD(c_pose[i], c_body[i])
+    c_family[i] = family
+    c_size[i] = size
+    c_first[i] = parts
+    RETURN i
+ENDFUNC
+
+' Registers a node as a part of the newest creature.
+SUB Part(node AS INTEGER, kind AS INTEGER, ink AS ARRAY, glow AS ARRAY, power AS DOUBLE, length AS DOUBLE, width AS DOUBLE)
+    DIM i AS INTEGER = creatures - 1
+    p_node[parts] = node
+    p_kind[parts] = kind
+    p_ink[parts * 3] = ink[0]
+    p_ink[parts * 3 + 1] = ink[1]
+    p_ink[parts * 3 + 2] = ink[2]
+    p_glow[parts * 3] = glow[0]
+    p_glow[parts * 3 + 1] = glow[1]
+    p_glow[parts * 3 + 2] = glow[2]
+    p_power[parts] = power
+    p_len[parts] = length
+    p_width[parts] = width
+    parts = parts + 1
+    c_parts[i] = parts - c_first[i]
+ENDSUB
+
+' The strokes drawn since the last shape become a part of the newest
+' creature, hung below parent.
+FUNC InkPart(parent AS INTEGER, width AS DOUBLE, ink AS ARRAY, glow AS ARRAY, power AS DOUBLE) AS INTEGER
+    DIM shape AS MAP = PenShape()
+    DIM node AS INTEGER = InkNode(shape, width, ink)
+    SCENE.ADD(parent, node)
+    Part(node, PART_LINES, ink, glow, power, shape{"len"}, width)
+    RETURN node
+ENDFUNC
+
+FUNC DotPart(parent AS INTEGER, size AS DOUBLE, ink AS ARRAY, glow AS ARRAY, power AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = DotNode(size, ink)
+    SCENE.ADD(parent, node)
+    Part(node, PART_DOTS, ink, glow, power, 0, size)
+    RETURN node
+ENDFUNC
+
+' ---------------------------------------------------------------- radiolarian
+
+' Two unit directions at right angles to (x, y, z), as six numbers.
+FUNC Across(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM ux AS DOUBLE = -z
+    DIM uy AS DOUBLE = 0
+    DIM uz AS DOUBLE = x
+    IF ABS(y) > 0.9 THEN
+        ux = 0
+        uy = -z
+        uz = y
+    ENDIF
+    DIM far AS DOUBLE = SQR(ux * ux + uy * uy + uz * uz)
+    ux = ux / far
+    uy = uy / far
+    uz = uz / far
+    RETURN [ux, uy, uz, y * uz - z * uy, z * ux - x * uz, x * uy - y * ux]
+ENDFUNC
+
+' A spine along a direction from the distance r0 to r1: three blades that
+' start apart and meet in the tip, with thorns when barbs is above 0.
+SUB Spine(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, r0 AS DOUBLE, r1 AS DOUBLE, foot AS DOUBLE, barbs AS INTEGER, heavy AS DOUBLE)
+    DIM side AS ARRAY = Across(x, y, z)
+    DIM blade AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR blade = 0 TO 2
+        DIM turn AS DOUBLE = blade * TWO_PI / 3
+        DIM ox AS DOUBLE = (side[0] * COS(turn) + side[3] * SIN(turn)) * foot
+        DIM oy AS DOUBLE = (side[1] * COS(turn) + side[4] * SIN(turn)) * foot
+        DIM oz AS DOUBLE = (side[2] * COS(turn) + side[5] * SIN(turn)) * foot
+        FOR k = 0 TO 8
+            DIM t AS DOUBLE = k / 8
+            DIM r AS DOUBLE = r0 + (r1 - r0) * t
+            DIM apart AS DOUBLE = (1 - t) ^ 1.6
+            PenTo(x * r + ox * apart, y * r + oy * apart, z * r + oz * apart, heavy * (0.75 - 0.6 * t))
+        NEXT k
+        PenUp()
+        FOR k = 1 TO barbs
+            DIM at AS DOUBLE = r0 + (r1 - r0) * k / (barbs + 1.5)
+            DIM reach AS DOUBLE = foot * 2.2 * (1 - k / (barbs + 2))
+            PenTo(x * at, y * at, z * at, heavy * 0.5)
+            PenTo(x * (at + reach * 0.7) + ox / foot * reach, y * (at + reach * 0.7) + oy / foot * reach, z * (at + reach * 0.7) + oz / foot * reach, 0.1)
+            PenUp()
+        NEXT k
+    NEXT blade
+ENDSUB
+
+' Dots on a sphere, thin where the light of the plate falls (from the upper
+' left as it lies on the paper) and dense in its shade and towards the rim.
+SUB Stipple(r AS DOUBLE, n AS INTEGER)
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n
+        DIM y AS DOUBLE = RollIn(-1, 1)
+        DIM turn AS DOUBLE = RollIn(0, TWO_PI)
+        DIM ring_r AS DOUBLE = SQR(1 - y * y)
+        DIM x AS DOUBLE = ring_r * COS(turn)
+        DIM z AS DOUBLE = ring_r * SIN(turn)
+        DIM shade AS DOUBLE = 0.5 + 0.5 * (x * 0.64 - y * 0.64)
+        DIM rim AS DOUBLE = 1 - ABS(z)
+        IF Roll() < 0.08 + 0.9 * shade * shade * (0.35 + 0.65 * rim) THEN DotAt(x * r, y * r, z * r, RollIn(0.6, 1.3))
+    NEXT k
+ENDSUB
+
+DIM disc_ball AS INTEGER = 0
+' A ball nobody sees throws the shadow of a radiolarian on its plate.
+DIM shade_tint AS INTEGER = 0
+DIM c_shade AS ARRAY = ZEROS(MOST)
+DIM AXES_6 AS ARRAY = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1]
+
+' A radiolarian of radius size. The seed picks its build: how fine the
+' lattice is, the kind of cells, the shells inside, the number, length and
+' thorns of its spines. detail 0 to 2 limits how fine it may be.
+FUNC Radiolarian(size AS DOUBLE, seed AS INTEGER, detail AS INTEGER, ink AS ARRAY, glow AS ARRAY, glow2 AS ARRAY) AS INTEGER
+    Reseed(seed)
+    DIM i AS INTEGER = NewCreature(FAM_RADIOLARIAN, size)
+    DIM body AS INTEGER = c_body[i]
+    DIM freq AS INTEGER = [2, 3, 4][RollOf(3)] + detail * 2
+    DIM style AS INTEGER = [0, 3, 3, 2, 1][RollOf(5)]
+    IF detail = 0 ANDALSO style = 3 THEN style = 0
+    DIM shells AS INTEGER = 1 + RollOf(3)
+    IF detail = 2 THEN
+        style = 3
+        shells = 3
+    ENDIF
+    DIM spines AS INTEGER = [6, 12, 20, 32, 6, 12][RollOf(6)]
+    DIM reach AS DOUBLE = RollIn(1.35, 2.3)
+    IF spines > 12 THEN reach = RollIn(1.15, 1.6)
+    DIM barbs AS INTEGER = [0, 0, 2, 3][RollOf(4)]
+    DIM squat AS DOUBLE = [1, 1, 1, 0.78, 1.25][RollOf(5)]
+    DIM unit AS ARRAY = Basis(size, size, size, 0, 0, 0)
+    PenStamp(Shell(freq, style, -2), unit, 0, 0, 0, 1)
+    DIM inner AS DOUBLE = 1
+    DIM k AS INTEGER = 0
+    FOR k = 2 TO shells
+        inner = inner * RollIn(0.46, 0.6)
+        PenStamp(Shell(MAX([freq - 2 * (k - 1), 1]), IIF(k = 2, 0, 1), -2), unit * inner, 0, 0, 0, 0.8)
+    NEXT k
+    DIM lattice AS INTEGER = InkPart(body, size * 0.016 * (3 / (freq + 1)) ^ 0.5, ink, glow, 2.2)
+
+    ' Spines along the axes of the symmetry; beams run on inward to the
+    ' innermost shell.
+    DIM geo AS MAP = Geodesic(1)
+    DIM dirs AS ARRAY = AXES_6
+    IF spines = 12 THEN dirs = ICO_V
+    IF spines >= 20 THEN
+        dirs = ZEROS(60)
+        FOR k = 0 TO 19
+            dirs[k * 3] = geo{"mx"}[k]
+            dirs[k * 3 + 1] = geo{"my"}[k]
+            dirs[k * 3 + 2] = geo{"mz"}[k]
+        NEXT k
+        IF spines = 32 THEN dirs = APPEND(dirs, ICO_V)
+    ENDIF
+    FOR k = 0 TO LEN(dirs) / 3 - 1
+        DIM reach_k AS DOUBLE = reach
+        IF spines = 32 ANDALSO k < 20 THEN reach_k = 1 + (reach - 1) * 0.5
+        Spine(dirs[k * 3], dirs[k * 3 + 1], dirs[k * 3 + 2], size, size * reach_k, size * 0.05, barbs, 1)
+        IF shells > 1 THEN
+            PenTo(dirs[k * 3] * size * inner, dirs[k * 3 + 1] * size * inner, dirs[k * 3 + 2] * size * inner, 0.7)
+            PenTo(dirs[k * 3] * size, dirs[k * 3 + 1] * size, dirs[k * 3 + 2] * size, 1.2)
+            PenUp()
+        ENDIF
+    NEXT k
+    DIM thorns AS INTEGER = InkPart(body, size * 0.022, ink, glow2, 2.6)
+
+    Stipple(size * 0.985, CINT(2500 + 5000 * detail))
+    DIM dust AS INTEGER = DotPart(body, size * 0.013, ink, glow, 1.6)
+    SCENE.SET(body, "scale", [1, squat, 1])
+
+    ' A flat dark ball through the middle, turned to the camera, hides the
+    ' far half of the shells.
+    IF disc_ball = 0 THEN disc_ball = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 40, "heightsegments": 20})
+    DIM veil AS INTEGER = SCENE.CREATE("lambert", {"color": PAPER})
+    c_disc_r[i] = size * 0.985
+    c_squat[i] = squat
+    c_disc[i] = SCENE.CREATE("mesh", {"geometry": disc_ball, "material": veil, "scale": [size * 0.985, size * 0.985 * squat, size * 0.02]})
+    IF shade_tint = 0 THEN shade_tint = SCENE.CREATE("basic", {"transparent": TRUE, "opacity": 0})
+    c_shade[i] = SCENE.CREATE("mesh", {"geometry": disc_ball, "material": shade_tint, "castshadow": TRUE, "scale": [size * 0.97, size * 0.97, size * 0.97], "visible": FALSE})
+    SCENE.ADD(body, c_shade[i])
+    SCENE.ADD(c_place[i], c_disc[i])
+    Part(veil, PART_DISC, Blend3(PAPER, glow, 0.07), glow, 0, 0, 0)
+    c_spin[i] = RollIn(0.08, 0.3) * IIF(Roll() < 0.5, -1, 1)
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- medusa
+
+' The tentacles a wave runs down: their nodes, the creature of each and the
+' three arrays its vertices are computed from. waving: the next medusa built
+' is one of them.
+DIM waving AS BOOLEAN = FALSE
+DIM wave_node AS ARRAY = []
+DIM wave_owner AS ARRAY = []
+DIM wave_still AS ARRAY = []
+DIM wave_a AS ARRAY = []
+DIM wave_b AS ARRAY = []
+DIM wave_was AS ARRAY = []
+DIM scratch_still AS ARRAY = ZEROS(6000)
+DIM scratch_a AS ARRAY = ZEROS(6000)
+DIM scratch_b AS ARRAY = ZEROS(6000)
+
+' The bell of a medusa: radius and height at the share s of the way from
+' the top (0) to the rim (1).
+FUNC BellR(s AS DOUBLE, r AS DOUBLE, bulge AS DOUBLE) AS DOUBLE
+    RETURN r * SIN(s * 1.68) ^ bulge
+ENDFUNC
+FUNC BellY(s AS DOUBLE, h AS DOUBLE) AS DOUBLE
+    RETURN h * COS(s * 1.68)
+ENDFUNC
+
+' A medusa with a bell of radius size. The seed picks the height of the
+' bell, its ribs and the lobes of its rim, the number and length of its
+' mouth arms and of its tentacles.
+FUNC Medusa(size AS DOUBLE, seed AS INTEGER, ink AS ARRAY, ink2 AS ARRAY, glow AS ARRAY, glow2 AS ARRAY, glow3 AS ARRAY) AS INTEGER
+    Reseed(seed)
+    DIM i AS INTEGER = NewCreature(FAM_MEDUSA, size)
+    DIM body AS INTEGER = c_body[i]
+    DIM r AS DOUBLE = size
+    DIM h AS DOUBLE = size * RollIn(0.55, 1.05)
+    DIM bulge AS DOUBLE = RollIn(0.75, 1.1)
+    DIM lobes AS INTEGER = [8, 16, 16, 24, 32][RollOf(5)]
+    DIM ribs AS INTEGER = lobes * [1, 2, 2][RollOf(3)]
+    DIM n_arms AS INTEGER = [4, 4, 8][RollOf(3)]
+    DIM arm_len AS DOUBLE = size * RollIn(1.6, 3.2)
+    DIM n_tent AS INTEGER = lobes * [1, 1, 2][RollOf(3)]
+    DIM tent_len AS DOUBLE = size * RollIn(2.2, 5)
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    DIM s AS DOUBLE = 0
+    DIM turn AS DOUBLE = 0
+    DIM rr AS DOUBLE = 0
+
+    DIM bell AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(body, bell)
+    c_bell[i] = bell
+    ' Ribs from the top to the rim, every other one from a third of the way.
+    FOR m = 0 TO ribs - 1
+        turn = m * TWO_PI / ribs
+        FOR k = IIF(m MOD 2 = 0, 0, 9) TO 26
+            s = k / 26
+            rr = BellR(s, r, bulge)
+            PenTo(rr * COS(turn), BellY(s, h), rr * SIN(turn), 0.35 + 0.75 * s)
+        NEXT k
+        PenUp()
+    NEXT m
+    ' Rings around the bell.
+    FOR m = 0 TO 2
+        s = [0.34, 0.62, 0.86][m]
+        rr = BellR(s, r, bulge)
+        FOR k = 0 TO 72
+            PenTo(rr * COS(k * TWO_PI / 72), BellY(s, h), rr * SIN(k * TWO_PI / 72), 0.45)
+        NEXT k
+        PenUp()
+    NEXT m
+    ' The rim, hanging down in a lappet between each two notches.
+    DIM rim_r AS DOUBLE = BellR(1, r, bulge)
+    DIM rim_y AS DOUBLE = BellY(1, h)
+    FOR k = 0 TO lobes * 10
+        turn = k * TWO_PI / (lobes * 10)
+        DIM lap AS DOUBLE = ABS(SIN(turn * lobes / 2))
+        PenTo(rim_r * (1 + 0.035 * lap) * COS(turn), rim_y - 0.09 * r * lap ^ 0.7, rim_r * (1 + 0.035 * lap) * SIN(turn), 1.5)
+    NEXT k
+    PenUp()
+    ' Four horseshoes around the top: the organs seen through the bell.
+    FOR m = 0 TO 3
+        DIM mid_at AS DOUBLE = m * TWO_PI / 4 + 0.785
+        DIM loop_n AS INTEGER = 0
+        FOR loop_n = 0 TO 1
+            DIM wide AS DOUBLE = r * (0.17 - 0.05 * loop_n)
+            FOR k = 0 TO 30
+                DIM around AS DOUBLE = 0.6 + k / 30 * (TWO_PI - 1.2)
+                rr = r * 0.4 + wide * COS(around)
+                DIM off AS DOUBLE = wide * SIN(around) / rr
+                DIM up AS DOUBLE = h * SQR(MAX([1 - (rr / r) ^ 2, 0])) * 0.9
+                PenTo(rr * COS(mid_at + off), up, rr * SIN(mid_at + off), 1.1)
+            NEXT k
+            PenUp()
+        NEXT loop_n
+    NEXT m
+    DIM bell_ink AS INTEGER = InkPart(bell, size * 0.011, ink, glow, 2.0)
+
+    ' Dots under the top of the bell and along the rim.
+    FOR k = 1 TO 1600
+        s = Roll() ^ 0.6
+        turn = RollIn(0, TWO_PI)
+        rr = BellR(s, r, bulge)
+        DIM dark AS DOUBLE = 0.25 + 0.75 * (0.5 + 0.5 * COS(turn - 0.6)) * s
+        IF Roll() < dark THEN DotAt(rr * COS(turn), BellY(s, h), rr * SIN(turn), RollIn(0.6, 1.2))
+    NEXT k
+    DIM bell_dust AS INTEGER = DotPart(bell, size * 0.009, ink, glow, 1.4)
+
+    ' The bell as a surface: a wash of colour on the paper, a faint light in
+    ' the sea. A second shape of it, drawn in, is mixed in as it beats.
+    DIM profile AS ARRAY = ZEROS(54)
+    DIM drawn_in AS ARRAY = ZEROS(54)
+    FOR k = 0 TO 26
+        s = 1 - k / 26
+        profile[k * 2] = BellR(s, r, bulge)
+        profile[k * 2 + 1] = BellY(s, h)
+    NEXT k
+    profile[52] = 0
+    DIM skin AS INTEGER = SCENE.MODEL("lathe", {"points": profile, "segments": 48})
+    DIM wash AS INTEGER = SCENE.CREATE("basic", {"color": [200, 222, 214], "transparent": TRUE, "opacity": 0.5, "blending": "multiply", "side": "both"})
+    DIM skin_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": skin, "material": wash, "castshadow": TRUE})
+    SCENE.ADD(bell, skin_mesh)
+    Part(wash, PART_WASH, Blend3([255, 255, 255], glow, 0.4), glow, 0, 0, 0)
+
+    ' Mouth arms: frilled ribbons that hang from the middle of the bell, each
+    ' drawn as its two edges and the veins between them.
+    DIM arms AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(body, arms)
+    c_arms[i] = arms
+    DIM edge AS INTEGER = 0
+    FOR m = 0 TO n_arms - 1
+        DIM base AS DOUBLE = m * TWO_PI / n_arms + 0.4
+        DIM own AS DOUBLE = RollIn(0, TWO_PI)
+        DIM lenf AS DOUBLE = arm_len * RollIn(0.8, 1.1)
+        DIM frills AS DOUBLE = RollIn(7, 11)
+        FOR edge = 0 TO 2
+            FOR k = 0 TO 110
+                DIM t AS DOUBLE = k / 110
+                DIM out AS DOUBLE = r * (0.07 + 0.24 * t ^ 0.7) + r * 0.07 * SIN(t * 7 + own)
+                DIM az AS DOUBLE = base + 0.55 * SIN(t * 4.4 + own) * t
+                DIM cy AS DOUBLE = h * 0.3 - lenf * t
+                DIM ruffle AS DOUBLE = r * 0.13 * SIN(MATH.PI * MIN([t * 1.15, 1])) ^ 0.5 * (1 - 0.55 * t)
+                DIM ph AS DOUBLE = TWO_PI * frills * t + own
+                IF edge = 2 THEN
+                    ' A vein across the ribbon at every fourth step.
+                    IF k MOD 4 = 0 ANDALSO k > 2 THEN
+                        PenTo((out + ruffle * SIN(ph)) * COS(az + ruffle * COS(ph) / out), cy, (out + ruffle * SIN(ph)) * SIN(az + ruffle * COS(ph) / out), 0.35)
+                        PenTo((out - ruffle * SIN(ph + 0.9)) * COS(az - ruffle * COS(ph + 0.9) / out), cy, (out - ruffle * SIN(ph + 0.9)) * SIN(az - ruffle * COS(ph + 0.9) / out), 0.35)
+                        PenUp()
+                    ENDIF
+                ELSE
+                    DIM side_k AS DOUBLE = IIF(edge = 0, 1, -1)
+                    DIM lag AS DOUBLE = IIF(edge = 0, 0, 0.9)
+                    DIM er AS DOUBLE = out + side_k * ruffle * SIN(ph + lag)
+                    DIM ea AS DOUBLE = az + side_k * ruffle * COS(ph + lag) / out
+                    PenTo(er * COS(ea), cy, er * SIN(ea), 1.25 - 0.9 * t)
+                ENDIF
+            NEXT k
+            PenUp()
+        NEXT edge
+    NEXT m
+    DIM arm_ink AS INTEGER = InkPart(arms, size * 0.009, ink2, glow2, 2.2)
+
+    ' Tentacles from the rim, in three sets that sway one after the other.
+    ' A wave runs down each: its place is still + swing_a * cos + swing_b * sin
+    ' of the phase of the wave, and the drawing on paper is the phase 0.
+    DIM set AS INTEGER = 0
+    FOR set = 0 TO 2
+        DIM hang AS INTEGER = SCENE.CREATE("group", {"position": [0, rim_y, 0]})
+        SCENE.ADD(body, hang)
+        c_hang[i * 3 + set] = hang
+        DIM n_wave AS INTEGER = 0
+        FOR m = set TO n_tent - 1 STEP 3
+            turn = (m + 0.5) * TWO_PI / n_tent
+            DIM own_t AS DOUBLE = RollIn(0, TWO_PI)
+            DIM long_t AS DOUBLE = tent_len * RollIn(0.55, 1)
+            DIM waves AS DOUBLE = RollIn(1.5, 3)
+            FOR k = 0 TO 48
+                DIM u AS DOUBLE = k / 48
+                DIM far_t AS DOUBLE = rim_r * (1 + 0.22 * u)
+                DIM out_k AS DOUBLE = r * 0.08 * u
+                DIM across_k AS DOUBLE = 0.16 * u * far_t
+                DIM th1 AS DOUBLE = u * TWO_PI * waves + own_t
+                DIM th2 AS DOUBLE = u * TWO_PI * waves * 0.6 + own_t * 2
+                DIM ax AS DOUBLE = out_k * SIN(th1) * COS(turn) - across_k * SIN(th2) * SIN(turn)
+                DIM az AS DOUBLE = out_k * SIN(th1) * SIN(turn) + across_k * SIN(th2) * COS(turn)
+                scratch_still[n_wave * 3] = far_t * COS(turn)
+                scratch_still[n_wave * 3 + 1] = -long_t * u
+                scratch_still[n_wave * 3 + 2] = far_t * SIN(turn)
+                scratch_a[n_wave * 3] = ax
+                scratch_a[n_wave * 3 + 2] = az
+                scratch_b[n_wave * 3] = out_k * COS(th1) * COS(turn) - across_k * COS(th2) * SIN(turn)
+                scratch_b[n_wave * 3 + 2] = out_k * COS(th1) * SIN(turn) + across_k * COS(th2) * COS(turn)
+                n_wave = n_wave + 1
+                PenTo(far_t * COS(turn) + ax, -long_t * u, far_t * SIN(turn) + az, 1 - 0.8 * u)
+            NEXT k
+            PenUp()
+        NEXT m
+        DIM tent_ink AS INTEGER = InkPart(hang, size * 0.007, ink, glow3, 2.4)
+        IF waving THEN
+            wave_node = APPEND(wave_node, tent_ink)
+            wave_owner = APPEND(wave_owner, i)
+            wave_still = APPEND(wave_still, [TAKE(n_wave * 3, scratch_still)])
+            wave_a = APPEND(wave_a, [TAKE(n_wave * 3, scratch_a)])
+            wave_b = APPEND(wave_b, [TAKE(n_wave * 3, scratch_b)])
+            wave_was = APPEND(wave_was, 0)
+        ENDIF
+    NEXT set
+    c_beat[i] = [100, 100, 150, 200][RollOf(4)]
+    c_spin[i] = RollIn(0.02, 0.07) * IIF(Roll() < 0.5, -1, 1)
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- diatom
+
+' The outline of a valve at the angle turn: a circle (corners 0), a shape
+' with that many rounded corners, or a long oval (corners 1).
+FUNC ValveR(turn AS DOUBLE, corners AS INTEGER, pinch AS DOUBLE) AS DOUBLE
+    IF corners = 0 THEN RETURN 1
+    IF corners = 1 THEN RETURN 0.3 / SQR((0.3 * COS(turn)) ^ 2 + SIN(turn) ^ 2)
+    DIM c AS DOUBLE = ABS(COS(corners * turn / 4))
+    DIM s AS DOUBLE = ABS(SIN(corners * turn / 4))
+    RETURN 0.72 / (c ^ pinch + s ^ pinch) ^ (1 / pinch)
+ENDFUNC
+
+' A diatom: a flat box of glass whose two valves carry the same ornament of
+' rings, rays and rows of dots. It lies in its own x-y plane.
+FUNC Diatom(size AS DOUBLE, seed AS INTEGER, ink AS ARRAY, glow AS ARRAY, glow2 AS ARRAY) AS INTEGER
+    Reseed(seed)
+    DIM i AS INTEGER = NewCreature(FAM_DIATOM, size)
+    DIM body AS INTEGER = c_body[i]
+    DIM corners AS INTEGER = [0, 0, 0, 3, 4, 5, 6, 1][RollOf(8)]
+    DIM pinch AS DOUBLE = RollIn(2.4, 5)
+    DIM rays AS INTEGER = [6, 8, 12, 16, 24][RollOf(5)]
+    IF corners > 1 THEN rays = corners * [1, 2, 4][RollOf(3)]
+    IF corners = 1 THEN rays = 2
+    IF corners = 1 THEN c_long[i] = 1
+    DIM rings AS INTEGER = 2 + RollOf(4)
+    DIM hub AS DOUBLE = RollIn(0.1, 0.3)
+    DIM thick AS DOUBLE = size * 0.07
+    DIM steps AS INTEGER = 96
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    DIM face AS INTEGER = 0
+    DIM turn AS DOUBLE = 0
+    DIM rr AS DOUBLE = 0
+    DIM lean AS DOUBLE = 0
+    IF corners > 1 THEN lean = TWO_PI / corners * 0.25
+    FOR face = 0 TO 1
+        DIM z AS DOUBLE = thick * (1 - 2 * face)
+        ' The rim, twice, and the rings inside it.
+        FOR m = 0 TO rings + 1
+            DIM share AS DOUBLE = 1 - m * 0.04
+            IF m > 1 THEN share = hub + (0.9 - hub) * (m - 1) / rings
+            FOR k = 0 TO steps
+                turn = k * TWO_PI / steps
+                rr = size * share * ValveR(turn + lean, corners, pinch)
+                PenTo(rr * COS(turn), rr * SIN(turn), z, IIF(m = 0, 1.7, 0.6))
+            NEXT k
+            PenUp()
+        NEXT m
+        ' Rays from the hub to the rim; a long valve gets ribs across it instead.
+        IF corners = 1 THEN
+            FOR m = -22 TO 22
+                DIM along AS DOUBLE = m / 23
+                DIM half AS DOUBLE = 0.3 * SQR(1 - along * along) * 0.93
+                PenTo(along * size, half * size * 0.12, z, 0.5)
+                PenTo((along + 0.012 * SGN(m)) * size, half * size, z, 0.9)
+                PenUp()
+                PenTo(along * size, -half * size * 0.12, z, 0.5)
+                PenTo((along + 0.012 * SGN(m)) * size, -half * size, z, 0.9)
+                PenUp()
+            NEXT m
+            PenTo(-size * 0.93, 0, z, 0.3)
+            PenTo(-size * 0.08, 0, z, 1.2)
+            PenUp()
+            PenTo(size * 0.93, 0, z, 0.3)
+            PenTo(size * 0.08, 0, z, 1.2)
+            PenUp()
+        ELSE
+            FOR m = 0 TO rays - 1
+                turn = m * TWO_PI / rays
+                DIM reach AS DOUBLE = size * 0.92 * ValveR(turn + lean, corners, pinch)
+                FOR k = 0 TO 6
+                    DIM far AS DOUBLE = size * hub + (reach - size * hub) * k / 6
+                    DIM sway AS DOUBLE = 0.05 * SIN(k / 6 * MATH.PI) * IIF(m MOD 2 = 0, 1, -1)
+                    PenTo(far * COS(turn + sway), far * SIN(turn + sway), z, 1.1 - 0.5 * k / 6)
+                NEXT k
+                PenUp()
+            NEXT m
+            ' A rosette in the hub.
+            FOR k = 0 TO 72
+                turn = k * TWO_PI / 72
+                rr = size * hub * (0.55 + 0.38 * COS(turn * rays / 2))
+                PenTo(rr * COS(turn), rr * SIN(turn), z, 0.7)
+            NEXT k
+            PenUp()
+        ENDIF
+        ' Rows of dots between the rings.
+        DIM rows AS INTEGER = 9 + RollOf(6)
+        FOR m = 1 TO rows
+            DIM belt AS DOUBLE = hub + (0.9 - hub) * m / (rows + 1)
+            DIM n_dots AS INTEGER = CINT(belt * 150)
+            FOR k = 0 TO n_dots - 1
+                turn = (k + 0.5 * (m MOD 2)) * TWO_PI / n_dots
+                rr = size * belt * ValveR(turn + lean, corners, pinch)
+                DotAt(rr * COS(turn), rr * SIN(turn), z, 1)
+            NEXT k
+        NEXT m
+    NEXT face
+    ' The girdle: short ticks from one valve to the other.
+    FOR k = 0 TO 47
+        turn = k * TWO_PI / 48
+        rr = size * ValveR(turn + lean, corners, pinch)
+        PenTo(rr * COS(turn), rr * SIN(turn), thick, 0.5)
+        PenTo(rr * COS(turn), rr * SIN(turn), -thick, 0.5)
+        PenUp()
+    NEXT k
+    DIM lines AS INTEGER = InkPart(body, size * 0.012, ink, glow, 2.2)
+    DIM dust AS INTEGER = DotPart(body, size * 0.016, ink, glow2, 1.8)
+    ' A plate of glass between the valves hides the far one.
+    DIM outline AS ARRAY = ZEROS(steps * 2)
+    FOR k = 0 TO steps - 1
+        turn = k * TWO_PI / steps
+        rr = size * 0.985 * ValveR(turn + lean, corners, pinch)
+        outline[k * 2] = rr * COS(turn)
+        outline[k * 2 + 1] = rr * SIN(turn)
+    NEXT k
+    DIM veil AS INTEGER = SCENE.CREATE("lambert", {"color": PAPER, "side": "both"})
+    DIM glass AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": outline, "depth": thick * 1.2}), "material": veil, "castshadow": TRUE, "position": [0, 0, -thick * 0.6]})
+    SCENE.ADD(body, glass)
+    Part(veil, PART_DISC, Blend3(PAPER, glow, 0.1), glow, 0, 0, 0)
+    c_spin[i] = RollIn(0.15, 0.5) * IIF(Roll() < 0.5, -1, 1)
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- ammonite
+
+' A shell coiled in its own x-y plane: the tube grows by the factor grow
+' with each whorl. Strokes run along the tube, ribs across it, and arms
+' reach out of its mouth.
+FUNC Ammonite(size AS DOUBLE, seed AS INTEGER, ink AS ARRAY, glow AS ARRAY, glow2 AS ARRAY) AS INTEGER
+    Reseed(seed)
+    DIM i AS INTEGER = NewCreature(FAM_AMMONITE, size)
+    DIM body AS INTEGER = c_body[i]
+    DIM grow AS DOUBLE = RollIn(1.9, 2.8)
+    DIM whorls AS DOUBLE = RollIn(3.2, 4)
+    DIM per_whorl AS INTEGER = [22, 30, 38][RollOf(3)]
+    DIM fat AS DOUBLE = RollIn(0.3, 0.5)
+    DIM sweep AS DOUBLE = RollIn(0.1, 0.3)
+    DIM rate AS DOUBLE = LOG(grow) / TWO_PI
+    DIM last AS DOUBLE = whorls * TWO_PI
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    DIM turn AS DOUBLE = 0
+    DIM whorl_r AS DOUBLE = 0
+    DIM seam AS DOUBLE = 0
+    DIM girth AS DOUBLE = 0
+    ' Five strokes along the tube: the keel, two shoulders, two seams.
+    FOR m = 0 TO 4
+        girth = RADIANS([0, 62, -62, 150, -150][m])
+        FOR k = 0 TO 300
+            turn = last * (0.04 + 0.96 * k / 300)
+            whorl_r = size * EXP(rate * (turn - last))
+            seam = whorl_r / grow
+            DIM far AS DOUBLE = (whorl_r + seam) / 2 + (whorl_r - seam) / 2 * COS(girth)
+            PenTo(far * COS(turn), far * SIN(turn), (whorl_r - seam) * fat * SIN(girth), IIF(m = 0, 1.6, 0.8) * (0.25 + 0.75 * k / 300))
+        NEXT k
+        PenUp()
+    NEXT m
+    ' Ribs across the tube, swept back towards the keel.
+    DIM n_ribs AS INTEGER = CINT(per_whorl * whorls)
+    FOR m = 4 TO n_ribs
+        DIM at AS DOUBLE = last * m / n_ribs
+        FOR k = -8 TO 8
+            girth = RADIANS(k * 19)
+            turn = at - sweep * (1 - COS(girth)) * 0.5 - 0.06 * SIN(girth * 2)
+            whorl_r = size * EXP(rate * (turn - last))
+            seam = whorl_r / grow
+            DIM out AS DOUBLE = (whorl_r + seam) / 2 + (whorl_r - seam) / 2 * COS(girth)
+            PenTo(out * COS(turn), out * SIN(turn), (whorl_r - seam) * fat * SIN(girth), (0.3 + 0.9 * COS(girth * 0.5) ^ 2) * (0.3 + 0.7 * m / n_ribs))
+        NEXT k
+        PenUp()
+    NEXT m
+    DIM shell_ink AS INTEGER = InkPart(body, size * 0.013, ink, glow, 2.1)
+    ' Knobs on the shoulders.
+    FOR m = 8 TO n_ribs
+        turn = last * m / n_ribs
+        whorl_r = size * EXP(rate * (turn - last))
+        seam = whorl_r / grow
+        FOR k = 0 TO 1
+            girth = RADIANS(62 - 124 * k)
+            DIM knob AS DOUBLE = (whorl_r + seam) / 2 + (whorl_r - seam) / 2 * COS(girth) * 1.04
+            DotAt(knob * COS(turn), knob * SIN(turn), (whorl_r - seam) * fat * SIN(girth) * 1.04, 0.4 + 1.2 * m / n_ribs)
+        NEXT k
+    NEXT m
+    DIM knobs AS INTEGER = DotPart(body, size * 0.03, ink, glow2, 2)
+    ' Arms out of the mouth, a set of their own so they can stir.
+    DIM tuft AS INTEGER = SCENE.CREATE("group", {"position": [size * (1 + 1 / grow) / 2 * COS(last), size * (1 + 1 / grow) / 2 * SIN(last), 0]})
+    SCENE.ADD(body, tuft)
+    c_arms[i] = tuft
+    DIM ahead_x AS DOUBLE = -SIN(last)
+    DIM ahead_y AS DOUBLE = COS(last)
+    DIM gape AS DOUBLE = size * (1 - 1 / grow) / 2
+    FOR m = 0 TO 17
+        DIM fan AS DOUBLE = (m / 17 - 0.5) * 1.5
+        DIM own AS DOUBLE = RollIn(0, TWO_PI)
+        DIM long_a AS DOUBLE = gape * RollIn(1.2, 2.6)
+        DIM side_z AS DOUBLE = RollIn(-1, 1) * gape * fat
+        FOR k = 0 TO 20
+            DIM t AS DOUBLE = k / 20
+            DIM bend AS DOUBLE = fan * (0.5 + t) + 0.3 * SIN(t * 5 + own) * t
+            DIM fx AS DOUBLE = t * long_a * (ahead_x * COS(bend) - ahead_y * SIN(bend)) + COS(last) * gape * fan * 0.5
+            DIM fy AS DOUBLE = t * long_a * (ahead_y * COS(bend) + ahead_x * SIN(bend)) + SIN(last) * gape * fan * 0.5
+            PenTo(fx, fy, side_z * (1 + t), 1.2 - t)
+        NEXT k
+        PenUp()
+    NEXT m
+    DIM arm_ink AS INTEGER = InkPart(tuft, size * 0.011, ink, glow2, 2.3)
+    ' A plate in the plane of the coil hides the far flank.
+    DIM rim AS ARRAY = ZEROS(200)
+    FOR k = 0 TO 99
+        turn = last - TWO_PI * (1 - k / 100)
+        whorl_r = size * 0.99 * EXP(rate * (turn - last))
+        rim[k * 2] = whorl_r * COS(turn)
+        rim[k * 2 + 1] = whorl_r * SIN(turn)
+    NEXT k
+    DIM veil AS INTEGER = SCENE.CREATE("lambert", {"color": PAPER, "side": "both"})
+    DIM plate AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": rim, "depth": size * 0.01}), "material": veil, "castshadow": TRUE, "position": [0, 0, -size * 0.005]})
+    SCENE.ADD(body, plate)
+    Part(veil, PART_DISC, Blend3(PAPER, glow, 0.1), glow, 0, 0, 0)
+    c_spin[i] = RollIn(0.05, 0.14) * IIF(Roll() < 0.5, -1, 1)
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- siphonophore
+
+' A small swimming bell, its mouth towards -y, and a curl of thread: the
+' two shapes a colony is stamped from.
+DIM cup_shape AS MAP = {}
+DIM curl_shape AS MAP = {}
+SUB BuildColonyShapes()
+    DIM m AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR m = 0 TO 7
+        FOR k = 0 TO 10
+            DIM s AS DOUBLE = k / 10
+            DIM rr AS DOUBLE = SIN(s * 1.75) ^ 0.8
+            PenTo(rr * COS(m * TWO_PI / 8), COS(s * 1.75) * 1.25, rr * SIN(m * TWO_PI / 8), 0.5 + 0.6 * s)
+        NEXT k
+        PenUp()
+    NEXT m
+    FOR m = 0 TO 1
+        DIM ring AS DOUBLE = [SIN(1.75) ^ 0.8, 0.62][m]
+        DIM high AS DOUBLE = [COS(1.75) * 1.25, 0.72][m]
+        FOR k = 0 TO 24
+            PenTo(ring * COS(k * TWO_PI / 24), high, ring * SIN(k * TWO_PI / 24), 1.3 - 0.6 * m)
+        NEXT k
+        PenUp()
+    NEXT m
+    cup_shape = PenShape()
+    FOR k = 0 TO 80
+        DIM t AS DOUBLE = k / 80
+        DIM wind AS DOUBLE = t * TWO_PI * 5
+        DIM wide AS DOUBLE = 0.32 * SIN(MATH.PI * t) ^ 0.6 + 0.02
+        PenTo(wide * COS(wind), -t * 1.0, wide * SIN(wind), 1.1 - 0.7 * t)
+    NEXT k
+    PenUp()
+    curl_shape = PenShape()
+ENDSUB
+
+CONST LINKS = 12
+DIM c_chain AS ARRAY = ZEROS(MOST)
+DIM chain_n AS INTEGER = 0
+DIM chain_node AS ARRAY = ZEROS(60 * LINKS)
+
+' A siphonophore of the length size: a float, two rows of swimming bells
+' and a train of feeding polyps with their curled threads, on a stem of
+' twelve links that each bend against the one before.
+FUNC Siphonophore(size AS DOUBLE, seed AS INTEGER, ink AS ARRAY, ink2 AS ARRAY, glow AS ARRAY, glow2 AS ARRAY) AS INTEGER
+    Reseed(seed)
+    IF LEN(MAP.KEYS(cup_shape)) = 0 THEN BuildColonyShapes()
+    Reseed(seed)
+    DIM i AS INTEGER = NewCreature(FAM_SIPHONOPHORE, size)
+    DIM link_len AS DOUBLE = size / LINKS
+    DIM bells AS INTEGER = 3 + RollOf(3)
+    DIM cup AS DOUBLE = link_len * RollIn(0.55, 0.8)
+    DIM parent AS INTEGER = c_body[i]
+    DIM link AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    c_chain[i] = chain_n
+    FOR link = 0 TO LINKS - 1
+        DIM joint AS INTEGER = SCENE.CREATE("group", {"position": [0, IIF(link = 0, size * 0.5, -link_len), 0]})
+        SCENE.ADD(parent, joint)
+        chain_node[chain_n * LINKS + link] = joint
+        parent = joint
+        ' The stem of this link, with a knot where the next one hangs.
+        PenTo(0, 0, 0, 1.4)
+        PenTo(0, -link_len * 0.5, 0, 0.9)
+        PenTo(0, -link_len, 0, 1.4)
+        PenUp()
+        IF link = 0 THEN
+            ' The float: a pear of eight ribs above the first link.
+            FOR m = 0 TO 7
+                FOR k = 0 TO 12
+                    DIM s AS DOUBLE = k / 12
+                    DIM rr AS DOUBLE = link_len * 0.3 * SIN(s * MATH.PI) ^ 0.7 * (1.2 - 0.5 * s)
+                    PenTo(rr * COS(m * TWO_PI / 8), link_len * 0.95 * (1 - s), rr * SIN(m * TWO_PI / 8), 0.9)
+                NEXT k
+                PenUp()
+            NEXT m
+        ENDIF
+        IF link >= 1 ANDALSO link <= bells THEN
+            ' A pair of swimming bells, their mouths out and down.
+            FOR m = 0 TO 1
+                DIM side AS DOUBLE = 1 - 2 * m
+                DIM lean AS DOUBLE = 118 * side
+                PenStamp(cup_shape, Basis(cup, cup, cup, 0, 90 * m + link * 28, lean), side * cup * 1.15, -link_len * (0.35 + 0.3 * m), 0, 0.8)
+            NEXT m
+        ENDIF
+        IF link > bells THEN
+            ' A feeding polyp, a leaf that covers it, and a thread with curls.
+            DIM around AS DOUBLE = link * 2.4
+            DIM dx AS DOUBLE = COS(around)
+            DIM dz AS DOUBLE = SIN(around)
+            FOR k = 0 TO 10
+                DIM t AS DOUBLE = k / 10
+                DIM wide AS DOUBLE = link_len * 0.34 * SIN(MATH.PI * t) ^ 0.8
+                PenTo(dx * (t * link_len * 0.9) - dz * wide, -link_len * 0.2 - t * link_len * 0.5, dz * (t * link_len * 0.9) + dx * wide, 1)
+            NEXT k
+            FOR k = 10 TO 0 STEP -1
+                DIM t2 AS DOUBLE = k / 10
+                DIM wide2 AS DOUBLE = link_len * 0.34 * SIN(MATH.PI * t2) ^ 0.8
+                PenTo(dx * (t2 * link_len * 0.9) + dz * wide2, -link_len * 0.2 - t2 * link_len * 0.5, dz * (t2 * link_len * 0.9) - dx * wide2, 1)
+            NEXT k
+            PenUp()
+            DIM thread AS DOUBLE = link_len * RollIn(2.2, 4.2)
+            DIM own AS DOUBLE = RollIn(0, TWO_PI)
+            FOR k = 0 TO 30
+                DIM u AS DOUBLE = k / 30
+                PenTo(-dx * (link_len * 0.5 * u + link_len * 0.3 * SIN(u * 6 + own) * u), -link_len * 0.5 - thread * u, -dz * (link_len * 0.5 * u + link_len * 0.3 * COS(u * 5 + own) * u), 0.9 - 0.5 * u)
+            NEXT k
+            PenUp()
+            FOR m = 1 TO 6
+                DIM v AS DOUBLE = m / 6.5
+                DIM curl AS DOUBLE = link_len * RollIn(0.3, 0.55)
+                PenStamp(curl_shape, Basis(curl, curl, curl, RollIn(-25, 25), RollIn(0, 360), RollIn(-25, 25)), -dx * (link_len * 0.5 * v + link_len * 0.3 * SIN(v * 6 + own) * v), -link_len * 0.5 - thread * v, -dz * (link_len * 0.5 * v + link_len * 0.3 * COS(v * 5 + own) * v), 0.7)
+            NEXT m
+        ENDIF
+        DIM tint_ink AS ARRAY = ink
+        DIM tint_glow AS ARRAY = glow
+        IF link > bells THEN
+            tint_ink = ink2
+            tint_glow = Blend3(glow2, glow, (link - bells) / (LINKS - bells) * 0.7)
+        ENDIF
+        DIM link_ink AS INTEGER = InkPart(joint, size * 0.0027, tint_ink, tint_glow, 2.3)
+    NEXT link
+    chain_n = chain_n + 1
+    c_spin[i] = RollIn(0.03, 0.08) * IIF(Roll() < 0.5, -1, 1)
+    c_beat[i] = RollIn(0.014, 0.022)
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- lettering
+' Capitals of the plates, drawn as strokes on a grid 4 wide and 6 high:
+' strokes are parted by ";", a stroke is a row of points "x,y". "~" before
+' a stroke rounds it through its points, "!" keeps a rising stroke heavy,
+' "t" and "T" end a level stroke in a tick at its right end or at both.
+' Upright strokes are heavy and level ones light, and a straight stroke
+' that stands on the base line or reaches the cap line ends in a serif.
+
+DIM GLYPHS AS MAP = {}
+DIM GLYPH_WIDE AS MAP = {}
+SUB BuildGlyphs()
+    GLYPHS{"A"} = "0,0 2,6;2,6 4,0;0.9,2.1 3.1,2.1"
+    GLYPHS{"B"} = "0.5,0 0.5,6;~0.5,6 2.6,6 3.4,5.2 3.4,3.9 2.6,3.2 0.5,3.2;~0.5,3.2 2.9,3.2 3.8,2.3 3.8,0.9 2.9,0 0.5,0"
+    GLYPHS{"C"} = "~3.7,4.9 2.9,5.9 1.9,6.1 0.8,5.3 0.3,3 0.8,0.7 1.9,-0.1 2.9,0.1 3.8,1.2"
+    GLYPHS{"D"} = "0.5,0 0.5,6;~0.5,6 2.2,6 3.5,4.9 3.9,3 3.5,1.1 2.2,0 0.5,0"
+    GLYPHS{"E"} = "0.5,0 0.5,6;t0.5,6 3.5,6;0.5,3.1 2.7,3.1;t0.5,0 3.6,0"
+    GLYPHS{"F"} = "0.5,0 0.5,6;t0.5,6 3.5,6;0.5,3.1 2.7,3.1"
+    GLYPHS{"G"} = "~3.7,4.9 2.9,5.9 1.9,6.1 0.8,5.3 0.3,3 0.8,0.7 1.9,-0.1 3,0.2 3.6,1 3.6,2.6;2.5,2.6 3.9,2.6"
+    GLYPHS{"H"} = "0.5,0 0.5,6;3.5,0 3.5,6;0.5,3.1 3.5,3.1"
+    GLYPHS{"I"} = "0.6,0 0.6,6"
+    GLYPHS{"J"} = "~2.4,6 2.4,1.5 2,0.4 1.2,-0.1 0.3,0.5"
+    GLYPHS{"K"} = "0.5,0 0.5,6;3.6,6 0.5,2.6;1.5,3.6 3.9,0"
+    GLYPHS{"L"} = "0.5,0 0.5,6;t0.5,0 3.5,0"
+    GLYPHS{"M"} = "0.5,0 0.5,6;0.5,6 2.5,1;2.5,1 4.5,6;4.5,6 4.5,0"
+    GLYPHS{"N"} = "0.5,0 0.5,6;0.5,6 3.5,0;3.5,0 3.5,6"
+    GLYPHS{"O"} = "~2,6.1 0.9,5.4 0.3,3 0.9,0.6 2,-0.1 3.1,0.6 3.7,3 3.1,5.4 2,6.1"
+    GLYPHS{"P"} = "0.5,0 0.5,6;~0.5,6 2.7,6 3.6,5.2 3.6,3.8 2.7,3 0.5,3"
+    GLYPHS{"R"} = "0.5,0 0.5,6;~0.5,6 2.7,6 3.6,5.2 3.6,3.8 2.7,3 0.5,3;2.2,3 3.9,0"
+    GLYPHS{"S"} = "~3.5,5.1 2.8,5.9 1.9,6.1 0.9,5.6 0.6,4.6 1.2,3.6 2.8,2.7 3.5,1.7 3.2,0.6 2.1,-0.1 1.1,0.1 0.4,1"
+    GLYPHS{"T"} = "2,0 2,6;T0.2,6 3.8,6"
+    GLYPHS{"U"} = "~0.5,6 0.5,1.8 1,0.5 2,-0.1 3,0.5 3.5,1.8 3.5,6"
+    GLYPHS{"V"} = "0,6 2,0;2,0 4,6"
+    GLYPHS{"W"} = "0,6 1.4,0;1.4,0 2.8,6;2.8,6 4.2,0;4.2,0 5.6,6"
+    GLYPHS{"Y"} = "0,6 2,3;4,6 2,3;2,3 2,0"
+    GLYPHS{"0"} = "~2,6.1 1,5.3 0.5,3 1,0.7 2,-0.1 3,0.7 3.5,3 3,5.3 2,6.1"
+    GLYPHS{"1"} = "2,0 2,6;2,6 0.9,5"
+    GLYPHS{"2"} = "~0.6,4.8 1.1,5.8 2,6.1 3,5.7 3.4,4.6 2.8,3.2 0.5,0;t0.5,0 3.6,0"
+    GLYPHS{"3"} = "~0.6,5.2 1.4,6 2.4,6 3.3,5.2 3.2,3.9 2.2,3.2;~2.2,3.2 3.4,2.6 3.6,1.4 2.9,0.3 1.8,-0.1 0.5,0.7"
+    GLYPHS{"4"} = "2.9,0 2.9,6;2.9,6 0.3,1.8;0.3,1.8 3.8,1.8"
+    GLYPHS{"5"} = "3.3,6 0.9,6;0.9,6 0.7,3.4;~0.7,3.4 1.8,3.9 3,3.5 3.6,2.1 3.1,0.6 1.9,-0.1 0.5,0.6"
+    GLYPHS{"6"} = "~3.2,5.7 2.2,6.1 1.1,5.2 0.5,3 0.8,0.9 2,-0.1 3.2,0.7 3.5,2 2.9,3.3 1.9,3.7 0.7,2.8"
+    GLYPHS{"7"} = "T0.4,6 3.6,6;!3.6,6 1.5,0"
+    GLYPHS{"8"} = "~2,3.2 1,3.9 0.8,5 1.4,5.9 2,6.1 2.6,5.9 3.2,5 3,3.9 2,3.2 0.8,2.3 0.5,1.2 1.1,0.2 2,-0.1 2.9,0.2 3.5,1.2 3.2,2.3 2,3.2"
+    GLYPHS{"9"} = "~0.8,0.3 1.8,-0.1 2.9,0.8 3.5,3 3.2,5.1 2,6.1 0.8,5.3 0.5,4 1.1,2.7 2.1,2.3 3.3,3.2"
+    GLYPHS{"."} = "~1,0.7 1.3,0.4 1,0.1 0.7,0.4 1,0.7"
+    GLYPHS{"-"} = "0.4,2.7 2.6,2.7"
+    GLYPH_WIDE = {"I": 1.2, "J": 3, "M": 5, "W": 5.6, ".": 2, "-": 3, " ": 2.4, "1": 3.2}
+ENDSUB
+
+' The points of one stroke as a flat array of x and y: as written, or
+' rounded through its points by a curve.
+FUNC StrokePoints(spec$ AS STRING, rounded AS BOOLEAN) AS ARRAY
+    DIM pairs AS ARRAY = SPLIT(spec$, " ")
+    DIM n AS INTEGER = LEN(pairs)
+    DIM pts AS ARRAY = ZEROS(n * 2)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM xy AS ARRAY = SPLIT(pairs[k], ",")
+        pts[k * 2] = VAL(xy[0])
+        pts[k * 2 + 1] = VAL(xy[1])
+    NEXT k
+    IF NOT rounded THEN RETURN pts
+    DIM closed AS BOOLEAN = pts[0] = pts[n * 2 - 2] ANDALSO pts[1] = pts[n * 2 - 1]
+    DIM fine AS ARRAY = ZEROS(((n - 1) * 6 + 1) * 2)
+    DIM at AS INTEGER = 0
+    DIM q AS INTEGER = 0
+    FOR k = 0 TO n - 2
+        DIM i0 AS INTEGER = k - 1
+        DIM i3 AS INTEGER = k + 2
+        IF i0 < 0 THEN i0 = IIF(closed, n - 2, 0)
+        IF i3 > n - 1 THEN i3 = IIF(closed, 1, n - 1)
+        FOR q = 0 TO 5
+            DIM t AS DOUBLE = q / 6
+            DIM axis AS INTEGER = 0
+            FOR axis = 0 TO 1
+                DIM p0 AS DOUBLE = pts[i0 * 2 + axis]
+                DIM p1 AS DOUBLE = pts[k * 2 + axis]
+                DIM p2 AS DOUBLE = pts[k * 2 + 2 + axis]
+                DIM p3 AS DOUBLE = pts[i3 * 2 + axis]
+                fine[at + axis] = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+            NEXT axis
+            at = at + 2
+        NEXT q
+    NEXT k
+    fine[at] = pts[n * 2 - 2]
+    fine[at + 1] = pts[n * 2 - 1]
+    RETURN fine
+ENDFUNC
+
+' How wide a line of text is, in the units of its letter height tall.
+FUNC TextWide(text$ AS STRING, tall AS DOUBLE, spaced AS DOUBLE) AS DOUBLE
+    DIM wide AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(text$) - 1
+        DIM ch$ AS STRING = MID$(text$, k, 1)
+        DIM cell AS DOUBLE = 4
+        IF MAP.EXISTS(GLYPH_WIDE, ch$) THEN cell = GLYPH_WIDE{ch$}
+        wide = wide + (cell + 1.3 + spaced) * tall / 6
+    NEXT k
+    RETURN wide - (1.3 + spaced) * tall / 6
+ENDFUNC
+
+' Writes a line of capitals into the drawing, in the x-y plane: its base
+' line at y, tall high, around x (align 0), from x (-1) or up to x (1).
+' The widths are lengths of the world, so the node is 1 wide.
+SUB Lettering(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, tall AS DOUBLE, align AS INTEGER, spaced AS DOUBLE)
+    IF MAP.SIZE(GLYPHS) = 0 THEN BuildGlyphs()
+    DIM unit AS DOUBLE = tall / 6
+    DIM heavy AS DOUBLE = tall * 0.115
+    DIM light AS DOUBLE = tall * 0.028
+    DIM pen_x AS DOUBLE = x
+    IF align = 0 THEN pen_x = x - TextWide(text$, tall, spaced) / 2
+    IF align = 1 THEN pen_x = x - TextWide(text$, tall, spaced)
+    DIM k AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    DIM q AS INTEGER = 0
+    FOR k = 0 TO LEN(text$) - 1
+        DIM ch$ AS STRING = MID$(text$, k, 1)
+        DIM cell AS DOUBLE = 4
+        IF MAP.EXISTS(GLYPH_WIDE, ch$) THEN cell = GLYPH_WIDE{ch$}
+        IF MAP.EXISTS(GLYPHS, ch$) THEN
+            DIM strokes AS ARRAY = SPLIT(GLYPHS{ch$}, ";")
+            FOR s = 0 TO LEN(strokes) - 1
+                DIM spec$ AS STRING = strokes[s]
+                DIM mark$ AS STRING = MID$(spec$, 0, 1)
+                DIM marked AS BOOLEAN = mark$ = "~" ORELSE mark$ = "!" ORELSE mark$ = "t" ORELSE mark$ = "T"
+                IF marked THEN spec$ = MID$(spec$, 1, LEN(spec$) - 1)
+                DIM pts AS ARRAY = StrokePoints(spec$, mark$ = "~")
+                DIM n AS INTEGER = LEN(pts) / 2
+                FOR q = 0 TO n - 1
+                    ' The width at a point follows the direction of the stroke there.
+                    DIM qa AS INTEGER = MAX([q - 1, 0])
+                    DIM qb AS INTEGER = MIN([q + 1, n - 1])
+                    DIM dx AS DOUBLE = pts[qb * 2] - pts[qa * 2]
+                    DIM dy AS DOUBLE = pts[qb * 2 + 1] - pts[qa * 2 + 1]
+                    DIM steep AS DOUBLE = ABS(dy) / MAX([SQR(dx * dx + dy * dy), 0.0001])
+                    DIM wide AS DOUBLE = light + (heavy - light) * steep ^ 2.2
+                    IF mark$ <> "~" ANDALSO mark$ <> "!" ANDALSO dx * dy > 0.01 THEN wide = light * 1.25
+                    IF mark$ = "~" ANDALSO (q = 0 ORELSE q = n - 1) ANDALSO steep > 0.3 THEN wide = wide * 0.6
+                    PenTo(pen_x + pts[q * 2] * unit, y + pts[q * 2 + 1] * unit, 0, wide)
+                NEXT q
+                PenUp()
+                IF n = 2 ANDALSO mark$ <> "~" THEN
+                    DIM tip AS INTEGER = 0
+                    FOR tip = 0 TO 1
+                        DIM ex AS DOUBLE = pts[tip * 2]
+                        DIM ey AS DOUBLE = pts[tip * 2 + 1]
+                        DIM level AS BOOLEAN = ABS(pts[1] - pts[3]) < 0.01
+                        IF NOT level ANDALSO (ey < 0.01 ORELSE ey > 5.99) THEN
+                            PenTo(pen_x + (ex - 0.62) * unit, y + ey * unit, 0, light)
+                            PenTo(pen_x + (ex + 0.62) * unit, y + ey * unit, 0, light)
+                            PenUp()
+                        ENDIF
+                        IF level ANDALSO (mark$ = "T" ORELSE (mark$ = "t" ANDALSO tip = 1)) THEN
+                            DIM dip AS DOUBLE = IIF(ey > 3, -0.75, 0.75)
+                            PenTo(pen_x + ex * unit, y + ey * unit, 0, light * 1.6)
+                            PenTo(pen_x + ex * unit, y + (ey + dip) * unit, 0, light)
+                            PenUp()
+                        ENDIF
+                    NEXT tip
+                ENDIF
+            NEXT s
+        ENDIF
+        pen_x = pen_x + (cell + 1.3 + spaced) * unit
+    NEXT k
+ENDSUB
+
+' A frame of two rules, a heavy one and a light one inside it.
+SUB FrameRules(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, heavy AS DOUBLE)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 1
+        DIM inset AS DOUBLE = k * heavy * 4.5
+        DIM wide AS DOUBLE = IIF(k = 0, heavy, heavy * 0.3)
+        PenTo(x0 + inset, y0 + inset, 0, wide)
+        PenTo(x1 - inset, y0 + inset, 0, wide)
+        PenTo(x1 - inset, y1 - inset, 0, wide)
+        PenTo(x0 + inset, y1 - inset, 0, wide)
+        PenTo(x0 + inset, y0 + inset, 0, wide)
+        PenUp()
+    NEXT k
+ENDSUB
+
+' What is printed on a sheet besides its figures: the frame, the name of
+' the book, the number of the plate and the name of the order. One node of
+' strokes each for the frame and for the words, lying on the sheet.
+DIM print_node AS ARRAY = ZEROS(16)
+DIM print_len AS ARRAY = ZEROS(16)
+DIM print_at AS ARRAY = ZEROS(16)
+DIM prints AS INTEGER = 0
+
+FUNC Printed(parent AS INTEGER, draw_at AS DOUBLE, tint AS ARRAY) AS INTEGER
+    DIM shape AS MAP = PenShape()
+    DIM node AS INTEGER = InkNode(shape, 1, tint)
+    SCENE.ADD(parent, node)
+    print_node[prints] = node
+    print_len[prints] = shape{"len"}
+    print_at[prints] = draw_at
+    prints = prints + 1
+    RETURN node
+ENDFUNC
+
+SUB PrintSheet(k AS INTEGER, number$ AS STRING, order$ AS STRING, draw_at AS DOUBLE)
+    DIM page AS INTEGER = SCENE.CREATE("group", {"position": [SHEET_X[k], 0.0055, 0], "rotation": [-90, 0, 0]})
+    SCENE.ADD(world, page)
+    DIM w AS DOUBLE = SHEET_W / 2
+    DIM h AS DOUBLE = SHEET_H / 2
+    FrameRules(-w + 0.13, -h + 0.3, w - 0.13, h - 0.2, 0.007)
+    DIM rules AS INTEGER = Printed(page, draw_at, INK_SEPIA)
+    Lettering("ART FORMS IN NATURE", -w + 0.14, h - 0.15, 0.036, -1, 1.2)
+    Lettering("PLATE " + number$, w - 0.14, h - 0.15, 0.036, 1, 1.2)
+    Lettering(order$, 0, -h + 0.13, 0.062, 0, 1.6)
+    DIM words AS INTEGER = Printed(page, draw_at + 20, INK_SEPIA)
+ENDSUB
+
+' ---------------------------------------------------------------- desk
+
+' The frames at which the creatures leave the desk for the sea, the sea is
+' reached, the camera cuts to the first single creature, they settle into
+' the last plate and its frame is drawn.
+CONST T_ASCENT = 2550
+CONST T_SEA = 3000
+CONST T_CLOSE = 3200
+CONST T_SETTLE = 4200
+CONST T_PLATE = 4600
+
+DIM lamp AS INTEGER = 0
+DIM room_light AS INTEGER = 0
+DIM sea_light AS INTEGER = 0
+DIM desk AS INTEGER = 0
+DIM sheets AS ARRAY = []
+' The middle of each sheet on the desk: the title sheet, then the plates.
+DIM SHEET_X AS ARRAY = [0.0, 3.3, 6.0, 8.7, 11.4, 14.1]
+CONST SHEET_W = 2.3
+CONST SHEET_H = 3.1
+DIM SEA AS ARRAY = [7.0, 14.0, 0.0]
+
+' Where a creature waits above its sheet until the ascent, how much later
+' than the others it leaves, how much it grows on the way, how far it hangs
+' below its middle, how much it gives to the current, how fast it tumbles,
+' and how large it is on the last plate.
+DIM c_hover AS ARRAY = ZEROS(MOST * 3)
+DIM c_late AS ARRAY = ZEROS(MOST)
+DIM c_loose AS ARRAY = ZEROS(MOST)
+DIM c_grow AS ARRAY = ZEROS(MOST) + 2.4
+DIM c_drop AS ARRAY = ZEROS(MOST)
+DIM c_give AS ARRAY = ZEROS(MOST) + 1
+DIM c_tumble AS ARRAY = ZEROS(MOST)
+DIM c_slot_grow AS ARRAY = ZEROS(MOST) + 1
+DIM hero_of AS ARRAY = ZEROS(6) - 1
+
+' A sheet of paper lying on the desk, its middle at (x, z): cream, darker
+' towards its edges and in a few stains.
+FUNC MakeSheet(x AS DOUBLE, z AS DOUBLE, wide AS DOUBLE, tall AS DOUBLE, seed AS INTEGER) AS INTEGER
+    Reseed(seed)
+    DIM nx AS INTEGER = 46
+    DIM nz AS INTEGER = 62
+    DIM spots AS ARRAY = ZEROS(24)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 7
+        spots[k * 3] = RollIn(-0.5, 0.5)
+        spots[k * 3 + 1] = RollIn(-0.5, 0.5)
+        spots[k * 3 + 2] = RollIn(0.03, 0.09)
+    NEXT k
+    DIM wave AS ARRAY = [RollIn(0, 6), RollIn(0, 6), RollIn(0, 6), RollIn(0, 6)]
+    DIM places AS ARRAY = ZEROS((nx + 1) * (nz + 1) * 3)
+    DIM tints AS ARRAY = ZEROS((nx + 1) * (nz + 1) * 3)
+    DIM faces AS ARRAY = ZEROS(nx * nz * 6)
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM at AS INTEGER = 0
+    FOR j = 0 TO nz
+        FOR i = 0 TO nx
+            DIM u AS DOUBLE = i / nx - 0.5
+            DIM v AS DOUBLE = j / nz - 0.5
+            at = (j * (nx + 1) + i) * 3
+            places[at] = u * wide
+            places[at + 2] = v * tall
+            DIM rim AS DOUBLE = MAX([ABS(u), ABS(v)]) * 2
+            DIM dark AS DOUBLE = 0.13 * rim ^ 7 + 0.03 * rim ^ 2 + 0.014 * (SIN(u * 23 + wave[0]) * SIN(v * 17 + wave[1]) + SIN(u * 9 + v * 13 + wave[2]))
+            FOR k = 0 TO 7
+                DIM near AS DOUBLE = ((u - spots[k * 3]) ^ 2 + (v - spots[k * 3 + 1]) ^ 2) / spots[k * 3 + 2] ^ 2
+                IF near < 4 THEN dark = dark + 0.05 * EXP(-near * 1.5)
+            NEXT k
+            tints[at] = CLAMP(PAPER[0] * (1 - dark), 0, 255)
+            tints[at + 1] = CLAMP(PAPER[1] * (1 - dark * 1.25), 0, 255)
+            tints[at + 2] = CLAMP(PAPER[2] * (1 - dark * 1.7), 0, 255)
+        NEXT i
+    NEXT j
+    at = 0
+    FOR j = 0 TO nz - 1
+        FOR i = 0 TO nx - 1
+            DIM a AS INTEGER = j * (nx + 1) + i
+            faces[at] = a
+            faces[at + 1] = a + nx + 1
+            faces[at + 2] = a + 1
+            faces[at + 3] = a + 1
+            faces[at + 4] = a + nx + 1
+            faces[at + 5] = a + nx + 2
+            at = at + 6
+        NEXT i
+    NEXT j
+    DIM leaf AS INTEGER = SCENE.CREATE("geometry", {"positions": places, "indices": faces, "colors": tints})
+    DIM sheet AS INTEGER = SCENE.CREATE("mesh", {"geometry": leaf, "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]}), "receiveshadow": TRUE, "position": [x, 0.004, z]})
+    SCENE.ADD(world, sheet)
+    RETURN sheet
+ENDFUNC
+
+' Puts a creature on a sheet: u to the right and v up the page from the
+' middle of the sheet, turned by page_turn in the page and tipped towards
+' the reader by pitch and yaw. Its ink is drawn from draw_at on and it
+' leaves the paper at lift_at.
+SUB OnSheet(i AS INTEGER, sheet AS INTEGER, u AS DOUBLE, v AS DOUBLE, page_turn AS DOUBLE, pitch AS DOUBLE, yaw AS DOUBLE, draw_at AS DOUBLE, lift_at AS DOUBLE)
+    c_home[i * 3] = SHEET_X[sheet] + u
+    c_home[i * 3 + 1] = 0.006 + c_size[i] * FLAT * 2.4
+    c_home[i * 3 + 2] = -v
+    c_tilt[i * 3] = pitch
+    c_tilt[i * 3 + 1] = yaw
+    c_tilt[i * 3 + 2] = page_turn
+    c_draw_at[i] = draw_at
+    c_lift_at[i] = lift_at
+    IF c_shade[i] <> 0 THEN SCENE.SET(c_shade[i], "visible", TRUE)
+    c_hover[i * 3] = c_home[i * 3] + RollIn(-0.45, 0.45)
+    c_hover[i * 3 + 1] = 0.5 + c_size[i] * 1.5 + c_drop[i] * 0.55 + RollIn(0, 0.7)
+    c_hover[i * 3 + 2] = c_home[i * 3 + 2] * 0.6 + RollIn(-0.3, 0.7)
+ENDSUB
+
+' Gives a creature its path in the sea: around the point (x, y, z) from the
+' middle of the sea, straying by the three reaches.
+SUB InSea(i AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE)
+    c_sea[i * 3] = SEA[0] + x
+    c_sea[i * 3 + 1] = SEA[1] + y
+    c_sea[i * 3 + 2] = SEA[2] + z
+    c_stray[i * 3] = rx
+    c_stray[i * 3 + 1] = ry
+    c_stray[i * 3 + 2] = rz
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        c_rate[i * 3 + k] = RollIn(0.0016, 0.0042)
+        c_phase[i * 3 + k] = RollIn(0, TWO_PI)
+    NEXT k
+    c_late[i] = RollIn(0, 160)
+    c_give[i] = RollIn(0.5, 1.5)
+ENDSUB
+
+' Gives a creature its place on the last plate: x and y from its middle,
+' turned by page_turn, grow times its size on the paper. It starts for the
+' plate late frames after the others. A long diatom stands upright, so its
+' oval reads as a valve and not as a round one seen from the side.
+SUB Slot(i AS INTEGER, x AS DOUBLE, y AS DOUBLE, page_turn AS DOUBLE, grow AS DOUBLE, late AS DOUBLE)
+    c_slot[i * 3] = SEA[0] + x
+    c_slot[i * 3 + 1] = SEA[1] + y
+    c_slot[i * 3 + 2] = SEA[2] + c_size[i] * grow * FLAT
+    c_slot_tilt[i * 3 + 2] = page_turn + 90 * c_long[i]
+    c_slot_grow[i] = grow
+    c_settle_at[i] = T_SETTLE + late
+ENDSUB
+
+DIM title_page AS INTEGER = 0
+DIM plate_page AS INTEGER = 0
+DIM plate_back AS INTEGER = 0
+DIM plate_back_tint AS INTEGER = 0
+DIM motes AS INTEGER = 0
+DIM sparks AS INTEGER = 0
+
+SUB BuildDesk()
+    desk = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 70, "height": 34}), "material": SCENE.CREATE("standard", {"color": [48, 30, 21], "roughness": 0.55}), "rotation": [-90, 0, 0], "position": [7, 0, 0], "receiveshadow": TRUE})
+    SCENE.ADD(world, desk)
+    DIM k AS INTEGER = 0
+    sheets = ZEROS(6)
+    FOR k = 0 TO 5
+        sheets[k] = MakeSheet(SHEET_X[k], 0, SHEET_W, SHEET_H, 40 + k)
+    NEXT k
+    ' The title sheet.
+    title_page = SCENE.CREATE("group", {"position": [0, 0.0055, 0], "rotation": [-90, 0, 0]})
+    SCENE.ADD(world, title_page)
+    FrameRules(-SHEET_W / 2 + 0.13, -SHEET_H / 2 + 0.16, SHEET_W / 2 - 0.13, SHEET_H / 2 - 0.16, 0.007)
+    PenTo(-0.92, 0.36, 0, 0.004)
+    PenTo(0.92, 0.36, 0, 0.004)
+    PenUp()
+    PenTo(-0.92, -0.37, 0, 0.004)
+    PenTo(0.92, -0.37, 0, 0.004)
+    PenUp()
+    DIM rules AS INTEGER = Printed(title_page, 20, INK_SEPIA)
+    Lettering("ART FORMS IN NATURE", 0, 0.43, 0.098, 0, 0.6)
+    DIM head AS INTEGER = Printed(title_page, 40, INK_SEPIA)
+    Lettering("KUNSTFORMEN DER NATUR", 0, -0.5, 0.05, 0, 2.2)
+    Lettering("ONE HUNDRED PLATES AND ONE . DRAWN FROM NUMBERS", 0, -0.61, 0.026, 0, 1.6)
+    Lettering("AFTER ERNST HAECKEL 1899 - 1904", 0, -SHEET_H / 2 + 0.3, 0.034, 0, 1.8)
+    Lettering("PLATE 0", 0, SHEET_H / 2 - 0.34, 0.04, 0, 2)
+    DIM lines2 AS INTEGER = Printed(title_page, 80, INK_SEPIA)
+    PrintSheet(1, "71", "STEPHOIDEA", 470)
+    PrintSheet(2, "8", "DISCOMEDUSAE", 1250)
+    PrintSheet(3, "37", "SIPHONOPHORAE", 1700)
+    PrintSheet(4, "84", "DIATOMEA", 1850)
+    PrintSheet(5, "44", "AMMONITIDA", 2000)
+    ' Dust in the light of the lamp.
+    Reseed(4)
+    DIM n AS INTEGER = 5000
+    DIM spread AS ARRAY = RNG.FILL(dice, n * 3) * RESHAPE([20, 3, 6.5], [n * 3]) + RESHAPE([-3, 0.15, -2.5], [n * 3])
+    motes = SCENE.CREATE("points", {"positions": spread, "size": 0.007, "worldsize": TRUE, "soft": 0.6, "blending": "additive", "color": [255, 226, 180], "intensity": 1.5, "opacity": 0.7})
+    SCENE.SET(motes, "sizes", 0.4 + 1.6 * RNG.FILL(dice, n) ^ 3)
+    SCENE.ADD(world, motes)
+ENDSUB
+
+SUB BuildPlates()
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM inks AS ARRAY = [INK_SEPIA, INK_INDIGO, INK_RUST, INK_TEAL, INK_OLIVE]
+    DIM glows AS ARRAY = [GLOW_TEAL, GLOW_ICE, GLOW_ROSE, GLOW_VIOLET, GLOW_AMBER, GLOW_GOLD]
+
+    ' The title sheet: a large diatom between two smaller ones, a
+    ' radiolarian in each corner.
+    i = Diatom(0.27, 11, INK_SEPIA, GLOW_GOLD, GLOW_AMBER)
+    OnSheet(i, 0, 0, 0, 0, 0, 0, 150, 440)
+    InSea(i, 2.6, 0.4, 0.5, 1.2, 0.8, 1)
+    Slot(i, 1.45, 0.02, 0, 1.35, 60)
+    hero_of[FAM_DIATOM] = i
+    FOR k = 0 TO 1
+        i = Diatom(0.1, 25 + k * 4, INK_INDIGO, GLOW_ICE, GLOW_TEAL)
+        OnSheet(i, 0, (k * 2 - 1) * 0.7, 0, 0, 0, 0, 200 + k * 30, 490 + k * 50)
+        InSea(i, (k * 2 - 1) * 4, 1.5, -2, 2, 1.2, 1.5)
+        Slot(i, (k * 2 - 1) * 1.25, -1.07, 0, 1.2, 180 + k * 40)
+    NEXT k
+    FOR k = 0 TO 3
+        i = Radiolarian(0.12, 60 + k * 5, 1, INK_RUST, GLOW_ROSE, GLOW_GOLD)
+        OnSheet(i, 0, (k MOD 2 * 2 - 1) * 0.72, (INT(k / 2) * 2 - 1) * 0.98, 0, 10, 15, 240 + k * 20, 520 + k * 25)
+        InSea(i, RollIn(-6, 6), RollIn(-3, 3), RollIn(-4, 0), 2, 1.5, 2)
+        Slot(i, (k MOD 2 * 2 - 1) * 2.12, (INT(k / 2) * 2 - 1) * 1.03 - 0.02, 0, 1.1, 220 + k * 30)
+    NEXT k
+
+    ' Plate 71: one large radiolarian among eight smaller ones.
+    i = Radiolarian(0.46, 7101, 2, INK_SEPIA, GLOW_GOLD, GLOW_AMBER)
+    OnSheet(i, 1, 0, 0.12, 0, 12, 18, 540, 1000)
+    c_hover[i * 3] = SHEET_X[1]
+    c_hover[i * 3 + 1] = 1.25
+    c_hover[i * 3 + 2] = 0.2
+    InSea(i, -2.4, -0.3, 1.2, 0.5, 0.35, 0.4)
+    Slot(i, -1.45, 0.02, 0, 0.7, 0)
+    hero_of[FAM_RADIOLARIAN] = i
+    FOR k = 0 TO 7
+        DIM col AS INTEGER = k MOD 2
+        DIM row AS INTEGER = INT(k / 2)
+        i = Radiolarian(0.17 + 0.03 * (row MOD 2), 7110 + k * 7, 1, inks[k MOD 4], glows[k MOD 4], GLOW_GOLD)
+        OnSheet(i, 1, (col * 2 - 1) * (0.72 - 0.05 * (row MOD 2)), 1.06 - row * 0.66, k * 40, 10, 20, 570 + k * 22, 1100 + k * 50)
+        InSea(i, RollIn(-7, 7), RollIn(-3, 3), RollIn(-4, 1.5), 2, 1.5, 2)
+        Slot(i, (col * 2 - 1) * [1.52, 1.0, 1.68, 1.8][row], [0.97, 1.04, -1.04, -0.52][row], 0, 0.75, 80 + k * 25)
+    NEXT k
+
+    ' Plate 8: a large medusa, two smaller ones and four young.
+    waving = TRUE
+    i = Medusa(0.5, 801, INK_INDIGO, INK_RUST, GLOW_ICE, GLOW_ROSE, GLOW_TEAL)
+    waving = FALSE
+    OnSheet(i, 2, 0, 0.74, 0, 28, 0, 1300, 1650)
+    c_hover[i * 3] = SHEET_X[2]
+    c_hover[i * 3 + 2] = 0.1
+    InSea(i, 0.3, 1.2, 0.6, 0.6, 0.5, 0.4)
+    Slot(i, 0, 0.62, 0, 0.74, 20)
+    hero_of[FAM_MEDUSA] = i
+    c_beat[i] = 100
+    i = Medusa(0.2, 802, INK_TEAL, INK_OLIVE, GLOW_TEAL, GLOW_GOLD, GLOW_ICE)
+    OnSheet(i, 2, -0.74, -0.2, 14, 35, 0, 1340, 1800)
+    InSea(i, 4.5, 0.5, -1.5, 2, 1.5, 1.5)
+    Slot(i, -0.72, 0.62, 8, 0.8, 120)
+    i = Medusa(0.22, 803, INK_RUST, INK_INDIGO, GLOW_AMBER, GLOW_VIOLET, GLOW_GOLD)
+    OnSheet(i, 2, 0.74, -0.1, -12, 30, 0, 1360, 1900)
+    InSea(i, -4.5, -0.5, -1, 2, 1.5, 1.5)
+    Slot(i, 0.72, 0.62, -8, 0.75, 150)
+    FOR k = 0 TO 3
+        i = Medusa(0.075, 810 + k * 3, inks[k + 1], INK_SEPIA, glows[k], glows[k + 2], GLOW_ICE)
+        OnSheet(i, 2, (k MOD 2 * 2 - 1) * (0.5 + 0.34 * INT(k / 2)), -0.8 - 0.16 * INT(k / 2), (k - 1.5) * 16, 40, 0, 1400 + k * 20, 1950 + k * 50)
+        InSea(i, RollIn(-6, 6), RollIn(-3, 3), RollIn(-3, 2), 2, 1.5, 2)
+    NEXT k
+
+    ' Plate 37: two siphonophores.
+    i = Siphonophore(2.3, 3701, INK_INDIGO, INK_RUST, GLOW_ICE, GLOW_AMBER)
+    OnSheet(i, 3, -0.45, 0.1, 6, 0, 30, 1750, 2150)
+    InSea(i, 2.2, -0.6, 2.2, 1.2, 0.8, 0.8)
+    Slot(i, -2.25, 0.02, 0, 0.42, 100)
+    hero_of[FAM_SIPHONOPHORE] = i
+    i = Siphonophore(1.9, 3702, INK_TEAL, INK_OLIVE, GLOW_TEAL, GLOW_ROSE)
+    OnSheet(i, 3, 0.5, 0.25, -8, 0, 200, 1790, 2250)
+    InSea(i, -5, 1, -2, 2, 1, 1.5)
+    Slot(i, 2.25, 0.02, 0, 0.5, 140)
+
+    ' Plate 84: seven diatoms.
+    DIM where AS ARRAY = [0, 0.5, -0.62, 0.95, 0.62, 0.95, -0.66, -0.1, 0.66, -0.1, -0.4, -0.85, 0.4, -0.85]
+    FOR k = 0 TO 6
+        i = Diatom(IIF(k = 0, 0.36, 0.2), 8400 + k * 13, inks[k MOD 5], glows[(k + 1) MOD 6], glows[(k + 3) MOD 6])
+        OnSheet(i, 4, where[k * 2], where[k * 2 + 1], k * 25, 0, 0, 1900 + k * 20, 2300 + k * 25)
+        InSea(i, RollIn(-6, 6), RollIn(-3, 3), RollIn(-4, 2), 2, 1.5, 2)
+        IF k > 0 THEN Slot(i, (k - 3.5) * 0.32, -1.1 + 0.03 * (k MOD 2), 0, 0.55, 200 + k * 20)
+        c_tumble[i] = RollIn(0.3, 0.6)
+    NEXT k
+
+    ' Plate 44: three ammonites.
+    i = Ammonite(0.52, 4401, INK_SEPIA, GLOW_AMBER, GLOW_ROSE)
+    OnSheet(i, 5, 0, 0.5, 0, 0, 0, 2050, 2400)
+    InSea(i, -1.5, -1.8, 2.4, 1, 0.6, 0.6)
+    Slot(i, -0.92, -0.52, 0, 0.55, 60)
+    hero_of[FAM_AMMONITE] = i
+    i = Ammonite(0.3, 4402, INK_INDIGO, GLOW_ICE, GLOW_GOLD)
+    OnSheet(i, 5, -0.55, -0.6, 40, 0, 0, 2080, 2450)
+    InSea(i, 5, -1, -1.5, 2, 1, 1.5)
+    Slot(i, 0.92, -0.52, 200, 0.95, 90)
+    i = Ammonite(0.3, 4403, INK_RUST, GLOW_ROSE, GLOW_VIOLET)
+    OnSheet(i, 5, 0.55, -0.7, 170, 0, 0, 2110, 2500)
+    InSea(i, -5.5, 2, -2.5, 2, 1, 1.5)
+ENDSUB
+
+' ---------------------------------------------------------------- sea
+
+' HAECKEL_LOAD: the share of the far figures and of the creatures that were
+' never on paper that is built, 1 when it is not given.
+DIM far_share AS DOUBLE = 1
+IF GETENV$("HAECKEL_LOAD") <> "" THEN far_share = CLAMP(VAL(GETENV$("HAECKEL_LOAD")), 0.05, 1)
+DIM snow AS ARRAY = ZEROS(3)
+DIM shoals AS ARRAY = []
+DIM shoal_rate AS ARRAY = []
+DIM galaxy AS ARRAY = ZEROS(2)
+DIM galaxy_tint AS INTEGER = 0
+
+' A node of many small figures stamped from a few shapes, scattered through
+' a hollow ball around the middle of the sea. The node turns as a whole.
+SUB Shoal(shapes AS ARRAY, n AS INTEGER, small AS DOUBLE, large AS DOUBLE, near AS DOUBLE, far AS DOUBLE, flat_y AS DOUBLE, upright AS BOOLEAN, width AS DOUBLE, tint AS ARRAY, rate AS DOUBLE)
+    DIM k AS INTEGER = 0
+    DIM held AS INTEGER = 0
+    FOR k = 1 TO n
+        DIM size AS DOUBLE = small + (large - small) * Roll() ^ 2.5
+        DIM turn AS DOUBLE = RollIn(0, TWO_PI)
+        DIM lift AS DOUBLE = RollIn(-1, 1)
+        DIM out AS DOUBLE = near + (far - near) * Roll() ^ 0.6
+        DIM ring AS DOUBLE = SQR(1 - lift * lift)
+        DIM rows AS ARRAY = Basis(size, size, size, RollIn(0, 360), RollIn(0, 360), RollIn(0, 360))
+        IF upright THEN rows = Basis(size, size, size, RollIn(-20, 20), RollIn(0, 360), RollIn(-20, 20))
+        DIM pick AS INTEGER = RollOf(LEN(shapes))
+        held = held + LEN(shapes[pick]{"w"})
+        IF held > 900000 THEN EXITFOR
+        PenStamp(shapes[pick], rows, out * ring * COS(turn), out * lift * flat_y, out * ring * SIN(turn), 1)
+    NEXT k
+    DIM node AS INTEGER = InkNode(PenShape(), width, tint)
+    SCENE.SET(node, "position", SEA)
+    SCENE.SET(node, "intensity", 1.7)
+    SCENE.SET(node, "visible", FALSE)
+    SCENE.ADD(world, node)
+    shoals = APPEND(shoals, node)
+    shoal_rate = APPEND(shoal_rate, rate)
+ENDSUB
+
+SUB BuildSea()
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    DIM q AS INTEGER = 0
+    Reseed(99)
+    ' Snow: three clouds of dots that sink and turn at their own rates.
+    FOR k = 0 TO 2
+        DIM n AS INTEGER = 110000
+        DIM spread AS ARRAY = (RNG.FILL(dice, n * 3) - 0.5) * RESHAPE([56, 70, 56], [n * 3])
+        DIM sizes AS ARRAY = 0.35 + 1.5 * RNG.FILL(dice, n) ^ 6
+        snow[k] = SCENE.CREATE("points", {"positions": spread, "size": 0.03, "worldsize": TRUE, "soft": 0.7, "blending": "additive", "color": [GLOW_ICE, GLOW_TEAL, GLOW_GOLD][k], "intensity": 1.1, "opacity": 0.8, "visible": FALSE})
+        SCENE.SET(snow[k], "sizes", sizes)
+        SCENE.ADD(world, snow[k])
+    NEXT k
+
+    ' Three small radiolarians, three diatoms and two medusae as shapes of
+    ' the size 1, for the shoals.
+    DIM balls AS ARRAY = []
+    FOR k = 0 TO 2
+        PenStamp(Shell(2 + k MOD 2, [1, 0, 2][k], -2), Basis(1, 1, 1, 0, 0, 0), 0, 0, 0, 1)
+        DIM dirs AS ARRAY = AXES_6
+        IF k = 1 THEN dirs = ICO_V
+        FOR m = 0 TO LEN(dirs) / 3 - 1
+            PenTo(dirs[m * 3] * 0.4, dirs[m * 3 + 1] * 0.4, dirs[m * 3 + 2] * 0.4, 1.2)
+            PenTo(dirs[m * 3] * (1.5 + 0.5 * k), dirs[m * 3 + 1] * (1.5 + 0.5 * k), dirs[m * 3 + 2] * (1.5 + 0.5 * k), 0.2)
+            PenUp()
+        NEXT m
+        balls = APPEND(balls, [PenShape()])
+    NEXT k
+    DIM coins AS ARRAY = []
+    FOR k = 0 TO 2
+        DIM corners AS INTEGER = [0, 3, 1][k]
+        FOR m = 0 TO 2
+            FOR q = 0 TO 40
+                DIM turn AS DOUBLE = q * TWO_PI / 40
+                DIM rr AS DOUBLE = (1 - m * 0.3) * ValveR(turn, corners, 3)
+                PenTo(rr * COS(turn), rr * SIN(turn), 0, 1.3 - 0.4 * m)
+            NEXT q
+            PenUp()
+        NEXT m
+        FOR m = 0 TO 11
+            DIM ray AS DOUBLE = m * TWO_PI / 12
+            IF corners = 1 THEN ray = IIF(m MOD 2 = 0, 0, MATH.PI)
+            PenTo(0.12 * COS(ray), 0.12 * SIN(ray), 0, 0.6)
+            PenTo(0.95 * ValveR(ray, corners, 3) * COS(ray), 0.95 * ValveR(ray, corners, 3) * SIN(ray), 0, 0.6)
+            PenUp()
+        NEXT m
+        coins = APPEND(coins, [PenShape()])
+    NEXT k
+    DIM bells AS ARRAY = []
+    FOR k = 0 TO 1
+        FOR m = 0 TO 11
+            FOR q = 0 TO 10
+                DIM s AS DOUBLE = q / 10
+                PenTo(BellR(s, 1, 0.9) * COS(m * TWO_PI / 12), BellY(s, 0.7 + 0.3 * k), BellR(s, 1, 0.9) * SIN(m * TWO_PI / 12), 0.5 + 0.6 * s)
+            NEXT q
+            PenUp()
+        NEXT m
+        FOR q = 0 TO 36
+            PenTo(BellR(1, 1, 0.9) * COS(q * TWO_PI / 36), BellY(1, 0.7 + 0.3 * k), BellR(1, 1, 0.9) * SIN(q * TWO_PI / 36), 1.4)
+        NEXT q
+        PenUp()
+        FOR m = 0 TO 15
+            DIM own AS DOUBLE = RollIn(0, TWO_PI)
+            DIM long_t AS DOUBLE = RollIn(2, 4.5)
+            FOR q = 0 TO 14
+                DIM u AS DOUBLE = q / 14
+                PenTo((0.95 + 0.2 * u) * COS(m * TWO_PI / 16 + 0.2 * SIN(u * 6 + own) * u), -0.1 - long_t * u, (0.95 + 0.2 * u) * SIN(m * TWO_PI / 16 + 0.2 * SIN(u * 6 + own) * u), 0.9 - 0.7 * u)
+            NEXT q
+            PenUp()
+        NEXT m
+        bells = APPEND(bells, [PenShape()])
+    NEXT k
+    Shoal(balls, 420, 0.06, 0.3, 5, 30, 0.7, FALSE, 0.006, GLOW_TEAL, 0.011)
+    Shoal(balls, 420, 0.06, 0.3, 5, 34, 0.7, FALSE, 0.006, GLOW_GOLD, -0.008)
+    Shoal(balls, 300, 0.08, 0.4, 8, 38, 0.8, FALSE, 0.007, GLOW_VIOLET, 0.005)
+    Shoal(coins, 700, 0.05, 0.22, 4, 26, 0.45, FALSE, 0.006, GLOW_ICE, -0.014)
+    Shoal(coins, 600, 0.05, 0.26, 6, 32, 0.5, FALSE, 0.006, GLOW_AMBER, 0.009)
+    Shoal(bells, 150, 0.15, 0.6, 9, 36, 0.6, TRUE, 0.008, GLOW_ROSE, 0.006)
+    Shoal(bells, 150, 0.15, 0.7, 9, 40, 0.6, TRUE, 0.008, GLOW_ICE, -0.004)
+
+    ' Far below and far above: two wheels of small bells, as one mesh each.
+    DIM profile AS ARRAY = ZEROS(26)
+    FOR k = 0 TO 12
+        profile[k * 2] = BellR(1 - k / 12, 1, 0.9)
+        profile[k * 2 + 1] = BellY(1 - k / 12, 0.8)
+    NEXT k
+    profile[24] = 0
+    DIM bell_geo AS INTEGER = SCENE.MODEL("lathe", {"points": profile, "segments": 20})
+    galaxy_tint = SCENE.CREATE("basic", {"color": [70, 150, 190], "transparent": TRUE, "opacity": 0.2, "blending": "additive", "side": "both"})
+    FOR k = 0 TO 1
+        DIM n_bells AS INTEGER = 2400
+        DIM inst AS ARRAY = ZEROS(n_bells * 9)
+        DIM hues AS ARRAY = ZEROS(n_bells * 3)
+        FOR m = 0 TO n_bells - 1
+            DIM arm AS INTEGER = RollOf(3)
+            DIM along AS DOUBLE = Roll() ^ 0.7
+            DIM angle AS DOUBLE = arm * TWO_PI / 3 + along * 5.2 + RollIn(-0.35, 0.35)
+            DIM far_g AS DOUBLE = 7 + 34 * along
+            DIM big AS DOUBLE = RollIn(0.04, 0.16)
+            inst[m * 9] = far_g * COS(angle)
+            inst[m * 9 + 1] = RollIn(-2.2, 2.2) * (1 - 0.5 * along)
+            inst[m * 9 + 2] = far_g * SIN(angle)
+            inst[m * 9 + 3] = RollIn(-35, 35)
+            inst[m * 9 + 4] = RollIn(0, 360)
+            inst[m * 9 + 5] = RollIn(-35, 35)
+            inst[m * 9 + 6] = big
+            inst[m * 9 + 7] = big * RollIn(0.8, 1.3)
+            inst[m * 9 + 8] = big
+            DIM hue AS ARRAY = Blend3(GLOW_ICE, [GLOW_ROSE, GLOW_TEAL, GLOW_GOLD][arm], Roll())
+            hues[m * 3] = hue[0]
+            hues[m * 3 + 1] = hue[1]
+            hues[m * 3 + 2] = hue[2]
+        NEXT m
+        galaxy[k] = SCENE.CREATE("mesh", {"geometry": bell_geo, "material": galaxy_tint, "instances": inst, "instancecolors": hues, "position": [SEA[0], SEA[1] + IIF(k = 0, -11, 13), SEA[2] - 6], "rotation": [IIF(k = 0, 14, -10), 0, IIF(k = 0, -8, 12)], "visible": FALSE})
+        SCENE.ADD(world, galaxy[k])
+    NEXT k
+
+    ' A colony far longer than any on the plates, wound three times around
+    ' the sea: a stem with a bell at every step and a curl below each third.
+    IF LEN(MAP.KEYS(cup_shape)) = 0 THEN BuildColonyShapes()
+    Reseed(77)
+    DIM steps AS INTEGER = 520
+    FOR k = 0 TO steps
+        DIM s_k AS DOUBLE = k / steps
+        DIM wind AS DOUBLE = s_k * 6 * MATH.PI
+        DIM wide_k AS DOUBLE = 22 + 3 * SIN(s_k * 9)
+        PenTo(wide_k * COS(wind), -8 + 16 * s_k + 0.8 * SIN(s_k * 40), wide_k * SIN(wind), 2.4)
+    NEXT k
+    PenUp()
+    FOR k = 0 TO steps
+        DIM s_c AS DOUBLE = k / steps
+        DIM wind_c AS DOUBLE = s_c * 6 * MATH.PI
+        DIM wide_c AS DOUBLE = 22 + 3 * SIN(s_c * 9)
+        DIM big_c AS DOUBLE = RollIn(0.3, 0.55)
+        PenStamp(cup_shape, Basis(big_c, big_c, big_c, RollIn(-40, 40), RollIn(0, 360), RollIn(60, 120)), wide_c * COS(wind_c), -8 + 16 * s_c + 0.8 * SIN(s_c * 40), wide_c * SIN(wind_c), 1)
+        IF k MOD 3 = 0 THEN PenStamp(curl_shape, Basis(big_c, big_c * RollIn(1, 2.2), big_c, 0, RollIn(0, 360), 0), wide_c * COS(wind_c), -8.3 + 16 * s_c + 0.8 * SIN(s_c * 40), wide_c * SIN(wind_c), 1)
+    NEXT k
+    DIM colony AS INTEGER = InkNode(PenShape(), 0.012, Blend3(DEEP, GLOW_ICE, 0.45))
+    SCENE.SET(colony, "position", SEA)
+    SCENE.SET(colony, "visible", FALSE)
+    SCENE.ADD(world, colony)
+    shoals = APPEND(shoals, colony)
+    shoal_rate = APPEND(shoal_rate, 0.0035)
+
+    ' Creatures that were never on paper.
+    DIM i AS INTEGER = 0
+    DIM glows AS ARRAY = [GLOW_TEAL, GLOW_ICE, GLOW_ROSE, GLOW_VIOLET, GLOW_AMBER, GLOW_GOLD]
+    FOR k = 0 TO CINT(125 * far_share)
+        DIM kind AS INTEGER = [FAM_RADIOLARIAN, FAM_RADIOLARIAN, FAM_DIATOM, FAM_MEDUSA, FAM_RADIOLARIAN, FAM_DIATOM, FAM_MEDUSA, FAM_DIATOM, FAM_AMMONITE][k MOD 9]
+        IF kind = FAM_RADIOLARIAN THEN i = Radiolarian(RollIn(0.12, 0.3), 9000 + k * 17, k MOD 2, INK_SEPIA, glows[k MOD 6], glows[(k + 2) MOD 6])
+        IF kind = FAM_DIATOM THEN i = Diatom(RollIn(0.1, 0.24), 9000 + k * 17, INK_SEPIA, glows[k MOD 6], glows[(k + 3) MOD 6])
+        IF kind = FAM_MEDUSA THEN i = Medusa(RollIn(0.1, 0.3), 9000 + k * 17, INK_SEPIA, INK_SEPIA, glows[k MOD 6], glows[(k + 2) MOD 6], glows[(k + 4) MOD 6])
+        IF kind = FAM_AMMONITE THEN i = Ammonite(RollIn(0.15, 0.3), 9000 + k * 17, INK_SEPIA, glows[k MOD 6], glows[(k + 1) MOD 6])
+        Reseed(12000 + k)
+        DIM turn_k AS DOUBLE = RollIn(0, TWO_PI)
+        DIM out_k AS DOUBLE = RollIn(3, 15)
+        InSea(i, out_k * COS(turn_k), RollIn(-5.5, 5.5), out_k * SIN(turn_k) * 0.6 - 3, 2.2, 1.4, 2)
+        c_draw_at[i] = 1900 + RollIn(0, 520)
+        IF kind = FAM_DIATOM THEN c_tumble[i] = RollIn(0.3, 0.7)
+    NEXT k
+    FOR k = 0 TO 2
+        i = Siphonophore(RollIn(1.6, 2.6), 9500 + k, INK_SEPIA, INK_SEPIA, glows[k], glows[k + 3])
+        InSea(i, [-7.5, 6.5, 0.5][k], [2, -2.5, 3.6][k], [-3, -4, -5][k], 2, 1, 1.5)
+        c_draw_at[i] = 1900 + k * 150
+    NEXT k
+
+    ' The last plate: its frame and its words, standing in the sea.
+    plate_page = SCENE.CREATE("group", {"position": SEA})
+    SCENE.ADD(world, plate_page)
+    FrameRules(-2.45, -1.33, 2.45, 1.29, 0.008)
+    DIM rules AS INTEGER = Printed(plate_page, T_PLATE - 100, [236, 222, 190])
+    Lettering("ART FORMS IN NATURE", -2.44, 1.33, 0.04, -1, 1.2)
+    Lettering("PLATE 101", 2.44, 1.33, 0.04, 1, 1.2)
+    Lettering("RENDERED LIVE BY JDBASIC", 0, -1.43, 0.05, 0, 1.8)
+    DIM words AS INTEGER = Printed(plate_page, T_PLATE - 120, [236, 222, 190])
+    plate_back_tint = SCENE.CREATE("basic", {"color": [5, 10, 20], "transparent": TRUE, "opacity": 0})
+    plate_back = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": [-2.65, -1.55, 7.94, 2.65, -1.55, 7.94, 2.65, 1.55, 7.94, -2.65, 1.55, 7.94], "indices": [0, 1, 2, 0, 2, 3]}), "material": plate_back_tint, "position": [SEA[0], SEA[1], SEA[2] - 8], "visible": FALSE})
+    SCENE.ADD(world, plate_back)
+    ' The sparks a struck bell throws: dots on rays from one point, whose node
+    ' grows.
+    DIM n_sparks AS INTEGER = 1600
+    DIM rays AS ARRAY = ZEROS(n_sparks * 3)
+    FOR k = 0 TO n_sparks - 1
+        DIM up_k AS DOUBLE = RollIn(-1, 1)
+        DIM round_k AS DOUBLE = RollIn(0, TWO_PI)
+        DIM speed AS DOUBLE = 0.25 + 0.75 * Roll() ^ 0.5
+        rays[k * 3] = SQR(1 - up_k * up_k) * COS(round_k) * speed
+        rays[k * 3 + 1] = up_k * speed
+        rays[k * 3 + 2] = SQR(1 - up_k * up_k) * SIN(round_k) * speed
+    NEXT k
+    sparks = SCENE.CREATE("points", {"positions": rays, "size": 0.03, "worldsize": TRUE, "soft": 0.8, "blending": "additive", "color": [200, 240, 255], "intensity": 3, "visible": FALSE})
+    SCENE.SET(sparks, "sizes", 0.3 + 1.7 * RNG.FILL(dice, n_sparks) ^ 3)
+    SCENE.ADD(world, sparks)
+ENDSUB
+
+' Everything the film shows is made here, before the first frame.
+SUB BuildWorld()
+    world = SCENE.CREATE("scene", {"background": [10, 8, 7], "fog": "exp2", "fogcolor": [10, 8, 7], "fogdensity": 0.012})
+    eye = SCENE.CREATE("perspective", {"fov": 34, "near": 0.05, "far": 400, "tonemap": "aces", "antialias": "msaa", "bloom": 0.7, "bloomradius": 0.55, "vignette": 0.45, "grain": 0.1, "grainsize": 1.1, "halftonesize": 5, "halftonecolor": [40, 30, 60]})
+    room_light = SCENE.CREATE("hemisphere", {"color": [255, 226, 190], "groundcolor": [70, 50, 40], "intensity": 0.42})
+    SCENE.ADD(world, room_light)
+    lamp = SCENE.CREATE("spot", {"color": [255, 232, 196], "intensity": 46, "distance": 0, "decay": 2, "angle": 34, "penumbra": 0.9, "castshadow": TRUE, "shadowsize": 2048, "position": [0, 5, 1.2], "target": [0, 0, 0]})
+    SCENE.ADD(world, lamp)
+    sea_light = SCENE.CREATE("hemisphere", {"color": [40, 100, 150], "groundcolor": [4, 10, 30], "intensity": 0})
+    SCENE.ADD(world, sea_light)
+    BuildDesk()
+    BuildPlates()
+    BuildSea()
+    BuildShots()
+    PRINT "creatures "; creatures; ", parts "; parts; ", line vertices "; ink_total; ", dots "; dot_total
+    IF GETENV$("HAECKEL_WARM") <> "" THEN Preheat(FALSE)
+    IF GETENV$("HAECKEL_BENCH") <> "" THEN
+        DIM marks AS ARRAY = SPLIT(GETENV$("HAECKEL_BENCH"), ",")
+        DIM mark AS INTEGER = 0
+        FOR mark = 0 TO LEN(marks) - 1
+            Bench(VAL(marks[mark]))
+        NEXT mark
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- keys
+
+DIM fast_only AS BOOLEAN = GETENV$("HAECKEL_FAST") <> "" ANDALSO run_mode$ = "STILLS"
+DIM fast_frames AS ARRAY = []
+IF fast_only THEN
+    DIM fast_parts AS ARRAY = SPLIT(IIF(GETENV$("FILM_STILLS") <> "", GETENV$("FILM_STILLS"), default_stills$), ",")
+    DIM fast_k AS INTEGER = 0
+    FOR fast_k = 0 TO LEN(fast_parts) - 1
+        fast_frames = APPEND(fast_frames, CINT(fast_parts[fast_k]))
+    NEXT fast_k
+ENDIF
+DIM fixed_cam AS ARRAY = []
+IF GETENV$("HAECKEL_CAM") <> "" THEN
+    DIM cam_parts AS ARRAY = SPLIT(GETENV$("HAECKEL_CAM"), ",")
+    DIM cam_k AS INTEGER = 0
+    FOR cam_k = 0 TO LEN(cam_parts) - 1
+        fixed_cam = APPEND(fixed_cam, VAL(cam_parts[cam_k]))
+    NEXT cam_k
+ENDIF
+DIM script_at AS ARRAY = []
+DIM script_key AS ARRAY = []
+IF GETENV$("HAECKEL_KEYS") <> "" THEN
+    DIM script_parts AS ARRAY = SPLIT(GETENV$("HAECKEL_KEYS"), ",")
+    DIM script_k AS INTEGER = 0
+    FOR script_k = 0 TO LEN(script_parts) - 1
+        DIM colon AS INTEGER = INSTR(script_parts[script_k], ":")
+        script_at = APPEND(script_at, VAL(LEFT$(script_parts[script_k], colon)))
+        script_key = APPEND(script_key, UCASE$(MID$(script_parts[script_k], colon + 1, 40)))
+    NEXT script_k
+ENDIF
+
+DIM prev_f AS DOUBLE = -1
+DIM warming AS BOOLEAN = FALSE
+' The current the mouse draws: from where to where it turns, and since when.
+DIM cur_from AS ARRAY = [0.0, 0.0]
+DIM cur_to AS ARRAY = [0.0, 0.0]
+DIM cur_at AS DOUBLE = -100000
+DIM pulse_at AS DOUBLE = -100000
+DIM call_at AS ARRAY = ZEROS(6) - 100000
+DIM dots_on AS BOOLEAN = FALSE
+DIM grain_off AS BOOLEAN = FALSE
+DIM notes_on AS BOOLEAN = FALSE
+DIM rung AS INTEGER = 0
+DIM RING_NOTES AS ARRAY = ["c5", "d5", "e5", "g5", "a5", "c6"]
+
+' The motif of each family (1 to 5), half a bar in eighths and sixteenths,
+' in C major: the score plays it when the family's plate is drawn and when
+' its close-up comes, a key plays it when it calls the family. The
+' radiolarian's rises to B, the raised fourth over the F of the deep.
+DIM MOTIFS AS ARRAY = ["", "[c5 e5] g5 [a5 b5] g5", "e5 [~ e5] g5 c5", "[a5 g5 f5 e5] d5 [e5 c5] g4", "e5 g5 e5 [c5 d5]", "[c5 d5] [e5 g5] a5 g5"]
+CONST MOTIF_TRACK = 8
+' The notes of all motifs in one list: frames after the call and names;
+' each family's run of it starts at key_from and is key_count long, and
+' key_next is the next of its notes still to sound.
+DIM key_at AS ARRAY = []
+DIM key_note AS ARRAY = []
+DIM key_from AS ARRAY = ZEROS(6)
+DIM key_count AS ARRAY = ZEROS(6)
+DIM key_next AS ARRAY = ZEROS(6)
+
+SUB MotifTables()
+    key_at = []
+    key_note = []
+    DIM family AS INTEGER = 0
+    FOR family = 1 TO 5
+        DIM heard AS ARRAY = SPLIT(TRIM$(SOUND.EVENTS$(MOTIFS[family] + " ~@4", 1)), CHR$(10))
+        key_from[family] = LEN(key_at)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(heard) - 1
+            DIM fields AS ARRAY = SPLIT(TRIM$(heard[k]), " ")
+            key_at = APPEND(key_at, VAL(fields[0]) * BAR)
+            key_note = APPEND(key_note, fields[2])
+        NEXT k
+        key_count[family] = LEN(key_at) - key_from[family]
+        key_next[family] = key_from[family] + key_count[family]
+    NEXT family
+ENDSUB
+
+' Sounds the notes of called motifs that are due by frame f.
+SUB KeyNotes(f AS DOUBLE)
+    IF NOT notes_on THEN EXITSUB
+    DIM family AS INTEGER = 0
+    FOR family = 1 TO 5
+        DO WHILE key_next[family] < key_from[family] + key_count[family]
+            IF call_at[family] + key_at[key_next[family]] > f THEN EXITDO
+            SOUND.PLAY MOTIF_TRACK, key_note[key_next[family]]
+            key_next[family] = key_next[family] + 1
+        LOOP
+    NEXT family
+ENDSUB
+
+FUNC CurrentNow(f AS DOUBLE) AS ARRAY
+    DIM share AS DOUBLE = Fade(f, cur_at, cur_at + 90)
+    RETURN [cur_from[0] + (cur_to[0] - cur_from[0]) * share, cur_from[1] + (cur_to[1] - cur_from[1]) * share]
+ENDFUNC
+
+' The mouse at x and y, each from -1 to 1 with the middle of the picture at 0.
+SUB Steer(x AS DOUBLE, y AS DOUBLE, f AS DOUBLE)
+    cur_from = CurrentNow(f)
+    cur_to = [CLAMP(x, -1, 1), CLAMP(y, -1, 1)]
+    cur_at = f
+ENDSUB
+
+SUB MouseMoved(info AS VARIANT)
+    Steer(2 * info[0]{"x"} / view_w - 1, 1 - 2 * info[0]{"y"} / view_h, prev_f)
+ENDSUB
+
+' A key at frame f: its name, or M:x:y for the mouse.
+SUB Press(key_name$ AS STRING, f AS DOUBLE)
+    IF LEFT$(key_name$, 2) = "M:" THEN
+        DIM xy AS ARRAY = SPLIT(key_name$, ":")
+        Steer(VAL(xy[1]), VAL(xy[2]), f)
+    ELSEIF key_name$ = "SPACE" THEN
+        IF f - pulse_at > 30 THEN
+            pulse_at = f
+            IF notes_on THEN SOUND.PLAY 7, RING_NOTES[rung MOD 6]
+            rung = rung + 1
+        ENDIF
+    ELSEIF key_name$ = "H" THEN
+        dots_on = NOT dots_on
+    ELSEIF key_name$ = "G" THEN
+        grain_off = NOT grain_off
+    ELSEIF LEN(key_name$) = 1 ANDALSO key_name$ >= "1" ANDALSO key_name$ <= "5" THEN
+        DIM family AS INTEGER = VAL(key_name$)
+        IF f - call_at[family] > 500 THEN
+            call_at[family] = f
+            key_next[family] = key_from[family]
+        ENDIF
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- camera
+' The shots: rows of a frame, a place, a point looked at, a field of view,
+' an opening of the lens, the creature both points are counted from (-1 for
+' none) and whether the row starts a new shot. Between two rows of a shot
+' the camera runs on a curve through its neighbours.
+
+DIM shot_rows AS ARRAY = []
+DIM n_shots AS INTEGER = 0
+SUB Shot(frame AS DOUBLE, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, fov AS DOUBLE, blur AS DOUBLE, anchor AS INTEGER, is_cut AS INTEGER)
+    shot_rows = APPEND(shot_rows, [frame, x, y, z, ax, ay, az, fov, blur, anchor, is_cut])
+    n_shots = n_shots + 1
+ENDSUB
+
+SUB BuildShots()
+    DIM r0 AS INTEGER = hero_of[FAM_RADIOLARIAN]
+    DIM m0 AS INTEGER = hero_of[FAM_MEDUSA]
+    DIM s0 AS INTEGER = hero_of[FAM_SIPHONOPHORE]
+    ' The title sheet from straight above, then up and over to the plates.
+    Shot(0, 0, 3.6, 0.9, 0, 0, 0.04, 34, 0, -1, 1)
+    Shot(420, 0, 2.7, 0.75, 0, 0, 0.04, 34, 0, -1, 0)
+    Shot(560, 0.7, 2.5, 2.2, 1.0, 0.2, 0, 34, 0, -1, 0)
+    Shot(690, 2.4, 3.2, 2.9, 2.9, 0, 0.1, 34, 0, -1, 0)
+    Shot(800, 3.3, 3.5, 2.7, 3.3, 0, 0.42, 34, 0, -1, 0)
+    ' Down to the large radiolarian, and with it as it leaves the paper.
+    Shot(960, 0, 1.6, 1.2, 0, 0, 0, 34, 0.5, r0, 0)
+    Shot(1180, 0.5, 0.3, 1.8, 0, 0, 0, 34, 0, r0, 0)
+    Shot(1420, 0.1, 0.9, 3.5, 0, -0.35, 0, 36, 0, r0, 0)
+    ' The medusae.
+    Shot(1560, 6.0, 3.4, 2.9, 6.0, 0, 0.45, 34, 0, -1, 0)
+    Shot(1660, 6.0, 3.1, 3.0, 6.0, 0.1, 0.42, 34, 0, -1, 0)
+    Shot(1900, 0.9, -0.5, 3.0, 0, -0.75, 0, 36, 0, m0, 0)
+    Shot(2040, 1.6, -0.6, 3.4, 0.9, -0.8, 0, 38, 0, m0, 0)
+    ' Along the last three plates as the lamp goes out.
+    Shot(2200, 8.3, 1.6, 3.9, 8.9, 0.3, 0.3, 38, 0, -1, 0)
+    Shot(2380, 10.6, 1.6, 3.9, 11.3, 0.4, 0.3, 38, 0, -1, 0)
+    Shot(2550, 13.2, 1.9, 4.2, 13.6, 0.7, 0.3, 38, 0, -1, 0)
+    ' Up into the sea.
+    Shot(2800, 11.5, 6.5, 8.5, 9.0, 8.0, 0, 42, 0, -1, 0)
+    Shot(3000, SEA[0] + 3, SEA[1] - 1.5, SEA[2] + 11.5, SEA[0], SEA[1], SEA[2], 42, 0, -1, 0)
+    Shot(3199, SEA[0] - 5, SEA[1] + 1, SEA[2] + 10, SEA[0], SEA[1], SEA[2], 42, 0, -1, 0)
+    ' Into the large radiolarian.
+    Shot(3200, 3.9, 1.0, 5.0, 0, 0, 0, 32, 0, r0, 1)
+    Shot(3380, 1.6, 0.5, 3.1, 0, 0, 0, 32, 0, r0, 0)
+    Shot(3499, 0.4, 0.2, 2.5, 0, 0, 0, 32, 0, r0, 0)
+    ' Under the large medusa.
+    Shot(3500, 2.2, -4.2, 3.4, 0, -1.2, 0, 40, 0, m0, 1)
+    Shot(3700, 0.2, -3.0, 4.2, 0, -0.9, 0, 40, 0, m0, 0)
+    Shot(3899, -2.2, -1.2, 4.4, 0, -0.9, 0, 40, 0, m0, 0)
+    ' Along a siphonophore.
+    Shot(3900, 3.2, 0.6, 3.6, 0, -0.4, 0, 38, 0, s0, 1)
+    Shot(4050, 0.6, 0.2, 4.2, 0, -0.6, 0, 38, 0, s0, 0)
+    Shot(4199, -2.6, 0.4, 5.2, 0, -0.5, 0, 38, 0, s0, 0)
+    ' The last plate: from the front, then a little to the side of it.
+    Shot(4200, SEA[0], SEA[1] + 0.3, SEA[2] + 9.5, SEA[0], SEA[1], SEA[2], 30, 0, -1, 1)
+    Shot(4680, SEA[0], SEA[1], SEA[2] + 5.75, SEA[0], SEA[1], SEA[2], 30, 0, -1, 0)
+    Shot(4930, SEA[0], SEA[1], SEA[2] + 5.6, SEA[0], SEA[1], SEA[2], 30, 0, -1, 0)
+    Shot(5199, SEA[0] + 2.5, SEA[1] + 0.2, SEA[2] + 5.9, SEA[0] + 0.05, SEA[1], SEA[2], 30, 0, -1, 0)
+ENDSUB
+
+' ---------------------------------------------------------------- frame
+
+DIM cam_at AS ARRAY = [0.0, 4.0, 0.1]
+DIM cam_aim AS ARRAY = [0.0, 0.0, 0.0]
+' The creature a shot in the sea is about, or -1: the others are dimmed.
+DIM subject AS INTEGER = -1
+DIM subject_before AS INTEGER = -1
+DIM cut_age AS DOUBLE = 0
+
+' Where creature i is at frame f, and how far it has left the paper (0 to
+' 1), risen into the sea and settled on the last plate. called: a creature
+' the viewer has called passes the camera on the way.
+FUNC Whereabouts(i AS INTEGER, f AS DOUBLE, called AS BOOLEAN) AS ARRAY
+    DIM lift AS DOUBLE = 1
+    IF c_lift_at[i] >= 0 THEN lift = Fade(f, c_lift_at[i], c_lift_at[i] + 360)
+    DIM up AS DOUBLE = Fade(f, T_ASCENT + c_late[i], T_ASCENT + c_late[i] + 520)
+    IF c_lift_at[i] < 0 THEN up = 1
+    DIM reach AS DOUBLE = 0.14 + 0.86 * up
+    DIM x AS DOUBLE = Blend(c_hover[i * 3], c_sea[i * 3], up) + c_stray[i * 3] * reach * SIN(c_rate[i * 3] * f + c_phase[i * 3])
+    DIM y AS DOUBLE = Blend(c_hover[i * 3 + 1], c_sea[i * 3 + 1], up) + c_stray[i * 3 + 1] * reach * SIN(c_rate[i * 3 + 1] * f + c_phase[i * 3 + 1])
+    DIM z AS DOUBLE = Blend(c_hover[i * 3 + 2], c_sea[i * 3 + 2], up) + c_stray[i * 3 + 2] * reach * SIN(c_rate[i * 3 + 2] * f + c_phase[i * 3 + 2])
+    DIM cur AS ARRAY = CurrentNow(f)
+    x = x + cur[0] * 1.5 * c_give[i] * up
+    y = y + cur[1] * 0.9 * c_give[i] * up
+    IF called ANDALSO up >= 1 ANDALSO hero_of[c_family[i]] = i THEN
+        DIM pass AS DOUBLE = (f - call_at[c_family[i]]) / 480
+        IF pass > 0 ANDALSO pass < 1 THEN
+            ' Across the picture, a few lengths in front of the camera.
+            DIM ahead AS ARRAY = [cam_aim[0] - cam_at[0], cam_aim[1] - cam_at[1], cam_aim[2] - cam_at[2]]
+            DIM far AS DOUBLE = SQR(ahead[0] ^ 2 + ahead[1] ^ 2 + ahead[2] ^ 2)
+            DIM side AS ARRAY = [ahead[2] / far, 0, -ahead[0] / far]
+            DIM near AS DOUBLE = 2.2 + c_size[i] * c_grow[i] * 2.2
+            DIM pull AS DOUBLE = SIN(MATH.PI * pass) ^ 0.5
+            x = Blend(x, cam_at[0] + ahead[0] / far * near - side[0] * (pass - 0.5) * 3, pull)
+            y = Blend(y, cam_at[1] + ahead[1] / far * near + 0.2 * SIN(pass * 5), pull)
+            z = Blend(z, cam_at[2] + ahead[2] / far * near - side[2] * (pass - 0.5) * 3, pull)
+        ENDIF
+    ENDIF
+    IF lift < 1 THEN
+        DIM rise AS DOUBLE = Fade(f, c_lift_at[i], c_lift_at[i] + 130)
+        x = Blend(c_home[i * 3], x, lift)
+        y = Blend(c_home[i * 3 + 1] + rise * c_size[i] * 1.2 * (1 - lift), y, lift)
+        z = Blend(c_home[i * 3 + 2], z, lift)
+    ENDIF
+    DIM settle AS DOUBLE = 0
+    IF c_settle_at[i] < 90000 THEN
+        settle = Fade(f, c_settle_at[i], c_settle_at[i] + 440)
+        x = Blend(x, c_slot[i * 3], settle)
+        y = Blend(y, c_slot[i * 3 + 1], settle)
+        z = Blend(z, c_slot[i * 3 + 2], settle)
+    ELSE
+        z = z - 9 * Fade(f, T_SETTLE, T_SETTLE + 520)
+    ENDIF
+    RETURN [x, y, z, lift, up, settle]
+ENDFUNC
+
+' The camera of frame f.
+SUB Camera(f AS DOUBLE)
+    DIM k AS INTEGER = 0
+    DIM row AS INTEGER = 0
+    FOR k = 0 TO n_shots - 1
+        IF shot_rows[k * 11] <= f THEN row = k
+    NEXT k
+    DIM nxt AS INTEGER = MIN([row + 1, n_shots - 1])
+    DIM before AS INTEGER = row
+    IF row > 0 ANDALSO shot_rows[row * 11 + 10] = 0 THEN before = row - 1
+    DIM after AS INTEGER = nxt
+    IF nxt < n_shots - 1 ANDALSO shot_rows[(nxt + 1) * 11 + 10] = 0 THEN after = nxt + 1
+    DIM span AS DOUBLE = MAX([shot_rows[nxt * 11] - shot_rows[row * 11], 1])
+    DIM t AS DOUBLE = Clamp01((f - shot_rows[row * 11]) / span)
+    DIM from_i AS INTEGER = shot_rows[row * 11 + 9]
+    DIM to_i AS INTEGER = shot_rows[nxt * 11 + 9]
+    DIM ease AS DOUBLE = t * t * (3 - 2 * t)
+    DIM v AS ARRAY = ZEROS(8)
+    FOR k = 1 TO 8
+        DIM p0 AS DOUBLE = shot_rows[before * 11 + k]
+        DIM p1 AS DOUBLE = shot_rows[row * 11 + k]
+        DIM p2 AS DOUBLE = shot_rows[nxt * 11 + k]
+        DIM p3 AS DOUBLE = shot_rows[after * 11 + k]
+        ' Places counted from different creatures have no common curve.
+        IF shot_rows[before * 11 + 9] <> from_i THEN p0 = p1
+        IF shot_rows[after * 11 + 9] <> to_i THEN p3 = p2
+        IF from_i <> to_i ANDALSO k < 7 THEN
+            v[k - 1] = p1 + (p2 - p1) * ease
+        ELSE
+            v[k - 1] = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+        ENDIF
+    NEXT k
+    ' What the two rows are counted from, mixed by the same share.
+    DIM base AS ARRAY = [0.0, 0.0, 0.0]
+    DIM share0 AS DOUBLE = IIF(from_i = to_i, 1, 1 - ease)
+    IF from_i >= 0 THEN
+        DIM w0 AS ARRAY = Whereabouts(from_i, f, FALSE)
+        base = [w0[0] * share0, w0[1] * share0, w0[2] * share0]
+    ENDIF
+    IF to_i >= 0 ANDALSO to_i <> from_i THEN
+        DIM w1 AS ARRAY = Whereabouts(to_i, f, FALSE)
+        base = [base[0] + w1[0] * ease, base[1] + w1[1] * ease, base[2] + w1[2] * ease]
+    ENDIF
+    DIM cur AS ARRAY = CurrentNow(f)
+    cam_at = [v[0] + base[0] + cur[0] * 0.25, v[1] + base[1] + cur[1] * 0.15, v[2] + base[2]]
+    cam_aim = [v[3] + base[0], v[4] + base[1], v[5] + base[2]]
+    subject = -1
+    subject_before = -1
+    cut_age = 1000
+    IF f >= T_CLOSE ANDALSO f < T_SETTLE THEN
+        subject = from_i
+        FOR k = row TO 1 STEP -1
+            IF shot_rows[k * 11 + 10] = 1 THEN
+                cut_age = f - shot_rows[k * 11]
+                IF shot_rows[k * 11] > T_CLOSE THEN subject_before = shot_rows[(k - 1) * 11 + 9]
+                EXITFOR
+            ENDIF
+        NEXT k
+    ELSEIF f >= T_SETTLE THEN
+        cut_age = f - T_SETTLE
+        subject_before = hero_of[FAM_SIPHONOPHORE]
+    ENDIF
+    DIM fov AS DOUBLE = v[6]
+    DIM blur AS DOUBLE = v[7]
+    IF LEN(fixed_cam) >= 6 THEN
+        cam_at = [fixed_cam[0], fixed_cam[1], fixed_cam[2]]
+        cam_aim = [fixed_cam[3], fixed_cam[4], fixed_cam[5]]
+        IF LEN(fixed_cam) > 6 THEN fov = fixed_cam[6]
+        blur = 0
+    ENDIF
+    SCENE.SET(eye, "position", cam_at)
+    SCENE.SET(eye, "lookat", cam_aim)
+    SCENE.SET(eye, "fov", fov)
+    SCENE.SET(eye, "aperture", MAX([blur, 0]))
+    SCENE.SET(eye, "focus", MAX([SQR((cam_at[0] - cam_aim[0]) ^ 2 + (cam_at[1] - cam_aim[1]) ^ 2 + (cam_at[2] - cam_aim[2]) ^ 2), 0.2]))
+ENDSUB
+
+' The lamp, the dark that follows it, the printing of the sheets and what
+' drifts in the sea.
+SUB Room(f AS DOUBLE)
+    DIM night AS DOUBLE = Fade(f, 2000, 2640)
+    DIM sunk AS DOUBLE = Fade(f, 2300, 3000)
+    SCENE.SET(lamp, "intensity", 46 * (1 - night) ^ 2)
+    SCENE.SET(lamp, "position", [cam_aim[0] - 1.2, 5.5, cam_aim[2] - 1.5])
+    SCENE.SET(lamp, "target", [cam_aim[0], 0, cam_aim[2]])
+    SCENE.SET(room_light, "intensity", 0.42 * (1 - night))
+    SCENE.SET(sea_light, "intensity", 0.55 * night)
+    DIM dark AS ARRAY = Blend3([10, 8, 7], DEEP, night)
+    SCENE.SET(world, "background", dark)
+    SCENE.SET(world, "fogcolor", dark)
+    SCENE.SET(world, "fogdensity", Blend(0.012, 0.03, sunk))
+    SCENE.SET(eye, "grain", IIF(grain_off, 0, Blend(0.1, 0.04, night)))
+    SCENE.SET(eye, "halftone", IIF(dots_on, 0.5, 0))
+    SCENE.SET(eye, "exposure", Fade(f, 0, 50) - Fade(f, FILM_END - 50, FILM_END))
+    DIM on_desk AS BOOLEAN = f < T_CLOSE - 25
+    SCENE.SET(desk, "visible", on_desk)
+    SCENE.SET(motes, "visible", f < 2700)
+    SCENE.SET(motes, "position", [0.4 * SIN(f * 0.002), 0.12 * SIN(f * 0.0031), 0.3 * COS(f * 0.0017)])
+    SCENE.SET(motes, "intensity", 1.5 * (1 - night))
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        SCENE.SET(sheets[k], "visible", on_desk)
+    NEXT k
+    FOR k = 0 TO prints - 1
+        DIM done AS DOUBLE = (f - print_at[k]) / 200
+        SCENE.SET(print_node[k], "visible", done > 0 ANDALSO (on_desk ORELSE print_at[k] >= T_SETTLE))
+        IF done >= 1 THEN
+            SCENE.SET(print_node[k], "dash", 0)
+        ELSE
+            SCENE.SET(print_node[k], "dash", MAX([done * print_len[k], 0.0001]))
+            SCENE.SET(print_node[k], "gap", 100000)
+        ENDIF
+    NEXT k
+    DIM cur AS ARRAY = CurrentNow(f)
+    DIM in_sea AS BOOLEAN = f >= 1900
+    DIM fading AS DOUBLE = 1 - 0.8 * Fade(f, T_SETTLE + 100, T_SETTLE + 600)
+    FOR k = 0 TO 2
+        SCENE.SET(snow[k], "visible", in_sea)
+        SCENE.SET(snow[k], "position", [SEA[0] + cur[0] * (1 + k), SEA[1] + 6 - f * 0.0022 * (k + 1) + cur[1] * (0.6 + 0.5 * k), SEA[2]])
+        SCENE.SET(snow[k], "rotation", [0, f * 0.004 * (k - 0.6), 0])
+        SCENE.SET(snow[k], "opacity", 0.8 * sunk * (0.35 + 0.65 * fading))
+    NEXT k
+    FOR k = 0 TO LEN(shoals) - 1
+        SCENE.SET(shoals[k], "visible", in_sea)
+        SCENE.SET(shoals[k], "opacity", Fade(f, 1900, 2250))
+        SCENE.SET(shoals[k], "rotation", [0, f * shoal_rate[k], f * shoal_rate[k] * 0.2])
+        SCENE.SET(shoals[k], "position", [SEA[0] + cur[0] * 1.2, SEA[1] + cur[1] * 0.8, SEA[2]])
+        SCENE.SET(shoals[k], "intensity", 1.7 * fading)
+    NEXT k
+    FOR k = 0 TO 1
+        SCENE.SET(galaxy[k], "visible", f >= 2500)
+        SCENE.SET(galaxy[k], "rotation", [IIF(k = 0, 14, -10), f * IIF(k = 0, 0.012, -0.009), IIF(k = 0, -8, 12)])
+    NEXT k
+    SCENE.SET(galaxy_tint, "opacity", 0.2 * fading)
+    DIM backed AS DOUBLE = Fade(f, T_SETTLE + 250, T_PLATE + 100)
+    SCENE.SET(plate_back, "visible", backed > 0)
+    SCENE.SET(plate_back_tint, "opacity", backed * 0.9)
+    DIM struck AS ARRAY = Whereabouts(hero_of[FAM_MEDUSA], pulse_at, FALSE)
+    DIM since AS DOUBLE = (f - pulse_at) / FPS
+    SCENE.SET(sparks, "visible", since >= 0 ANDALSO since < 3.2)
+    IF since >= 0 ANDALSO since < 3.2 THEN
+        DIM blown AS DOUBLE = 2.6 * (1 - EXP(-1.8 * since))
+        SCENE.SET(sparks, "position", [struck[0], struck[1] + 0.25 * since, struck[2]])
+        SCENE.SET(sparks, "scale", [blown, blown, blown])
+        SCENE.SET(sparks, "opacity", (1 - since / 3.2) ^ 1.5)
+        SCENE.SET(sparks, "color", Blend3([200, 240, 255], [255, 150, 200], since / 3.2))
+    ENDIF
+ENDSUB
+
+' The colours of the parts of creature i when the share k of its way from
+' the paper into the sea is done, the share drawn of its ink that is on the
+' paper so far, and how bright it is in the sea.
+SUB Paint(i AS INTEGER, k AS DOUBLE, drawn AS DOUBLE, bright AS DOUBLE)
+    DIM p AS INTEGER = 0
+    FOR p = c_first[i] TO c_first[i] + c_parts[i] - 1
+        DIM ink AS ARRAY = [p_ink[p * 3], p_ink[p * 3 + 1], p_ink[p * 3 + 2]]
+        DIM glow AS ARRAY = [p_glow[p * 3], p_glow[p * 3 + 1], p_glow[p * 3 + 2]]
+        IF p_kind[p] = PART_LINES THEN
+            SCENE.SET(p_node[p], "color", Blend3(ink, glow, k))
+            SCENE.SET(p_node[p], "intensity", Blend(1, p_power[p] * bright, k))
+            IF drawn >= 1 THEN
+                SCENE.SET(p_node[p], "dash", 0)
+            ELSE
+                SCENE.SET(p_node[p], "dash", MAX([drawn * p_len[p], 0.0001]))
+                SCENE.SET(p_node[p], "gap", 100000)
+            ENDIF
+        ELSEIF p_kind[p] = PART_DOTS THEN
+            SCENE.SET(p_node[p], "color", Blend3(ink, glow, k))
+            SCENE.SET(p_node[p], "intensity", Blend(1, p_power[p] * bright, k))
+            SCENE.SET(p_node[p], "opacity", Clamp01(drawn * 3 - 2))
+        ELSEIF p_kind[p] = PART_DISC THEN
+            SCENE.SET(p_node[p], "color", Blend3(ink, Blend3(DEEP, glow, 0.05), k * k))
+        ELSEIF p_kind[p] = PART_WASH THEN
+            IF k < 0.5 THEN
+                SCENE.SET(p_node[p], "blending", "multiply")
+                SCENE.SET(p_node[p], "color", ink)
+                SCENE.SET(p_node[p], "opacity", 0.9 * (1 - 2 * k) * Clamp01(drawn * 2 - 1))
+            ELSE
+                SCENE.SET(p_node[p], "blending", "additive")
+                SCENE.SET(p_node[p], "color", glow)
+                SCENE.SET(p_node[p], "opacity", 0.1 * (2 * k - 1) * bright)
+            ENDIF
+        ENDIF
+    NEXT p
+ENDSUB
+
+' How far a bell is drawn in at the share t of its beat: fast in, slow out.
+FUNC Squeeze(t AS DOUBLE) AS DOUBLE
+    RETURN 1.9 * EXP(-4.5 * t) * (1 - EXP(-22 * t))
+ENDFUNC
+
+SUB MoveCreatures(f AS DOUBLE)
+    DIM i AS INTEGER = 0
+    DIM dim_far AS DOUBLE = 1 - 0.85 * Fade(f, T_SETTLE, T_SETTLE + 500)
+    DIM dusk AS DOUBLE = Fade(f, 1950, 2500)
+    DIM cur AS ARRAY = CurrentNow(f)
+    FOR i = 0 TO creatures - 1
+        DIM drawn AS DOUBLE = Clamp01((f - c_draw_at[i]) / 170)
+        DIM seen AS BOOLEAN = drawn > 0
+        SCENE.SET(c_place[i], "visible", seen)
+        IF seen THEN
+            DIM w AS ARRAY = Whereabouts(i, f, TRUE)
+            DIM lift AS DOUBLE = w[3]
+            DIM up AS DOUBLE = w[4]
+            DIM settle AS DOUBLE = w[5]
+            DIM since AS DOUBLE = f - MAX([c_lift_at[i], 0])
+            ' It fills out as it leaves the paper and is pressed flat again,
+            ' along the other axis, on the last plate.
+            DIM rise AS DOUBLE = 1
+            DIM free AS DOUBLE = 1
+            IF c_lift_at[i] >= 0 THEN
+                rise = Fade(f, c_lift_at[i], c_lift_at[i] + 130)
+                free = Fade(f, c_lift_at[i] + 40, c_lift_at[i] + 300)
+            ENDIF
+            DIM pressed AS DOUBLE = Fade(f, c_settle_at[i] + 200, c_settle_at[i] + 440)
+            DIM grown AS DOUBLE = Blend(Blend(1, c_grow[i], up), c_slot_grow[i], settle)
+            SCENE.SET(c_place[i], "position", [w[0], w[1], w[2]])
+            SCENE.SET(c_place[i], "scale", [grown, grown * Blend(FLAT, 1, rise), grown * Blend(1, FLAT, pressed)])
+            DIM loose AS DOUBLE = free * (1 - settle)
+            c_loose[i] = loose
+            SCENE.SET(c_pose[i], "rotation", [-90 * (1 - free) + loose * (7 * SIN(f * 0.0041 + i) + cur[1] * 12), 0, c_tilt[i * 3 + 2] * (1 - free) + c_slot_tilt[i * 3 + 2] * settle + loose * (9 * SIN(f * 0.0052 + i * 1.7) - cur[0] * 16)])
+            ' Its own turning runs from the paper on and comes to rest on the
+            ' last plate.
+            DIM ran AS DOUBLE = MAX([since - 40, 0])
+            IF c_settle_at[i] < 90000 ANDALSO f > c_settle_at[i] THEN
+                DIM brake AS DOUBLE = Clamp01((f - c_settle_at[i]) / 440)
+                ran = ran - 440 * (brake ^ 3 - brake ^ 4 / 2) - MAX([f - c_settle_at[i] - 440, 0])
+            ENDIF
+            DIM tumbled AS DOUBLE = ran * c_tumble[i]
+            DIM turned AS DOUBLE = c_tilt[i * 3 + 1] + ran * c_spin[i]
+            IF c_family[i] = FAM_DIATOM ANDALSO settle > 0 THEN
+                DIM ran_end AS DOUBLE = MAX([c_settle_at[i] - MAX([c_lift_at[i], 0]) - 40, 0]) + 220
+                DIM end_x AS DOUBLE = ran_end * c_tumble[i]
+                DIM end_y AS DOUBLE = c_tilt[i * 3 + 1] + ran_end * c_spin[i]
+                tumbled = tumbled - settle * (end_x - 180 * FLOOR(end_x / 180 + 0.5))
+                turned = turned - settle * (end_y - 180 * FLOOR(end_y / 180 + 0.5))
+            ENDIF
+            IF c_family[i] = FAM_AMMONITE THEN
+                SCENE.SET(c_body[i], "rotation", [c_tilt[i * 3] * (1 - loose), c_tilt[i * 3 + 1] * (1 - loose) + 25 * loose * SIN(f * 0.003 + i), ran * c_spin[i]])
+                SCENE.SET(c_arms[i], "rotation", [0, 0, 9 * free * SIN(f * 0.031 + i)])
+            ELSE
+                SCENE.SET(c_body[i], "rotation", [c_tilt[i * 3] * (1 - loose) + tumbled, turned, 0])
+            ENDIF
+            IF c_disc[i] <> 0 THEN
+                IF rise < 0.5 THEN
+                    SCENE.SET(c_disc[i], "rotation", [-90, 0, 0])
+                ELSEIF pressed > 0.5 THEN
+                    SCENE.SET(c_disc[i], "rotation", [0, 0, 0])
+                ELSE
+                    SCENE.SET(c_disc[i], "lookat", cam_at)
+                    DIM gone AS DOUBLE = (cam_at[0] - w[0]) ^ 2 + (cam_at[1] - w[1]) ^ 2 + (cam_at[2] - w[2]) ^ 2
+                    DIM girth_k AS DOUBLE = MIN([SQR(gone / MAX([gone - (c_disc_r[i] * grown) ^ 2, gone * 0.4])), 1.5]) * c_disc_r[i]
+                    SCENE.SET(c_disc[i], "scale", [girth_k, girth_k * c_squat[i], c_disc_r[i] * 0.02])
+                ENDIF
+            ENDIF
+            IF c_family[i] = FAM_MEDUSA THEN
+                DIM beat AS DOUBLE = f / c_beat[i]
+                DIM struck AS DOUBLE = 0
+                IF f >= pulse_at ANDALSO f - pulse_at < 110 THEN struck = Squeeze((f - pulse_at) / 110)
+                DIM drawn_in AS DOUBLE = MAX([Squeeze(beat - FLOOR(beat)), struck]) * loose
+                SCENE.SET(c_bell[i], "scale", [1 - 0.2 * drawn_in, 1 + 0.14 * drawn_in, 1 - 0.2 * drawn_in])
+                DIM behind AS DOUBLE = Squeeze(beat + 0.88 - FLOOR(beat + 0.88)) * loose
+                SCENE.SET(c_arms[i], "scale", [1 - 0.12 * behind, 1 + 0.05 * behind, 1 - 0.12 * behind])
+                DIM set AS INTEGER = 0
+                FOR set = 0 TO 2
+                    DIM lag AS DOUBLE = beat + 0.8 - set * 0.09
+                    DIM pull AS DOUBLE = Squeeze(lag - FLOOR(lag)) * loose
+                    SCENE.SET(c_hang[i * 3 + set], "scale", [1 - 0.24 * pull, 1 + 0.07 * pull, 1 - 0.24 * pull])
+                    SCENE.SET(c_hang[i * 3 + set], "rotation", [3 * loose * SIN(f * 0.02 + set * 2.1), 0, 3 * loose * COS(f * 0.017 + set * 1.3)])
+                NEXT set
+            ELSEIF c_family[i] = FAM_SIPHONOPHORE THEN
+                DIM link AS INTEGER = 0
+                FOR link = 1 TO LINKS - 1
+                    DIM still AS DOUBLE = 7 * SIN(link * 0.62 + i)
+                    DIM wave AS DOUBLE = 8 * SIN(f * c_beat[i] - link * 0.6 + i)
+                    SCENE.SET(chain_node[c_chain[i] * LINKS + link], "rotation", [loose * 6 * COS(f * c_beat[i] * 0.8 - link * 0.5), 0, still * (1 - loose) + wave * loose])
+                NEXT link
+            ENDIF
+            DIM bright AS DOUBLE = 1
+            IF c_settle_at[i] > 90000 THEN bright = dim_far
+            DIM about AS INTEGER = IIF(cut_age < i MOD 12, subject_before, subject)
+            IF about >= 0 ANDALSO i <> about THEN bright = bright * 0.45
+            DIM lit AS DOUBLE = lift * (0.3 + 0.7 * dusk)
+            DIM state AS DOUBLE = INT(lit * 120 + i * 0.137 MOD 1) + INT(drawn * IIF(c_lift_at[i] < 0, 60, 400)) * 1000 + INT(bright * 30 + i * 0.137 MOD 1) * 1000000
+            IF state <> c_shown[i] THEN
+                Paint(i, lit, drawn, bright)
+                c_shown[i] = state
+            ENDIF
+        ENDIF
+    NEXT i
+    ' The wave that runs down the tentacles of a free medusa.
+    DIM n AS INTEGER = 0
+    FOR n = 0 TO LEN(wave_node) - 1
+        DIM alive AS DOUBLE = c_loose[wave_owner[n]]
+        IF alive > 0 ORELSE wave_was[n] > 0 THEN
+            DIM phase AS DOUBLE = n * 0.7 - f * 0.05
+            SCENE.SET(wave_node[n], "positions", wave_still[n] + wave_a[n] * (1 - alive + alive * 1.7 * COS(phase)) + wave_b[n] * (alive * 1.7 * SIN(phase)))
+            wave_was[n] = alive
+        ENDIF
+    NEXT n
+ENDSUB
+
+' Everything of frame f, as a function of f and of the keys pressed so far.
+SUB FilmFrame(f AS DOUBLE)
+    IF fast_only ANDALSO FIND_IN_ARRAY(fast_frames, CINT(f)) < 0 THEN EXITSUB
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO IIF(warming, -1, LEN(script_at) - 1)
+        IF script_at[k] > prev_f ANDALSO script_at[k] <= f THEN Press(script_key[k], script_at[k])
+    NEXT k
+    KeyNotes(f)
+    SCENE.TIME(f / FPS)
+    Camera(f)
+    Room(f)
+    MoveCreatures(f)
+    prev_f = f
+ENDSUB
+
+' Draws the film at a row of frames into pictures that are thrown away, so
+' that every shape, letter, shader and lens step is made before the clock
+' starts. With to_window each of these frames is also drawn into the back
+' buffer of the window, which is never shown, so that the driver has set
+' up every drawing for the window's own picture as well.
+SUB Preheat(to_window AS BOOLEAN)
+    DIM warm AS ARRAY = [300, 900, 1500, 1900, 1905, 1910, 1915, 1925, 1950, 2000, 2100, 2500, 3100, 3300, 3600, 4000, 4300, 4700, 5100]
+    DIM k AS INTEGER = 0
+    DIM was_fast AS BOOLEAN = fast_only
+    fast_only = FALSE
+    warming = TRUE
+    FOR k = 0 TO LEN(warm) - 1
+        FilmFrame(warm[k])
+        SCENE.PRELOAD(world, eye, {"width": view_w, "height": view_h, "lens": ["aperture", "bloom", "halftone", "grain"]})
+        IF to_window THEN SCENE.RENDER(world, eye)
+    NEXT k
+    fast_only = was_fast
+    warming = FALSE
+    prev_f = -1
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO creatures - 1
+        c_shown[i] = -9
+    NEXT i
+ENDSUB
+
+
+' Draws 40 frames from the given one on into a picture that is thrown away,
+' with everything the film holds, what is hidden included, or with
+' HAECKEL_BENCH_SEEN=1 as a still is drawn (stills/bench.png),
+' and prints what the drawings cost.
+SUB Bench(frame AS DOUBLE)
+    DIM cost AS ARRAY = ZEROS(40)
+    DIM busy AS ARRAY = ZEROS(40)
+    DIM k AS INTEGER = 0
+    DIM was_fast AS BOOLEAN = fast_only
+    fast_only = FALSE
+    DIM info AS MAP = {}
+    FOR k = 0 TO 39
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(frame + k)
+        busy[k] = TICK() - began
+        IF GETENV$("HAECKEL_BENCH_SEEN") <> "" THEN
+            SCENE.SNAPSHOT(world, eye, "stills/bench.png", view_w, view_h)
+        ELSE
+            SCENE.PRELOAD(world, eye, {"width": view_w, "height": view_h})
+        ENDIF
+        info = SCENE.STATS()
+        cost[k] = info{"gpu_ms"}
+    NEXT k
+    DIM each$ AS STRING = ""
+    FOR k = 0 TO 39
+        each$ = each$ + STR$(CINT(cost[k])) + " "
+    NEXT k
+    PRINT "bench "; frame; ": gpu_ms of each drawing "; each$
+    cost = SORT(DROP(8, cost))
+    each$ = ""
+    FOR k = 0 TO 39
+        each$ = each$ + STR$(CINT(busy[k] * 10) / 10) + " "
+    NEXT k
+    PRINT "bench "; frame; ": script ms of each frame "; each$
+    busy = SORT(DROP(8, busy))
+    PRINT "bench "; frame; ": gpu_ms least "; cost[0]; ", middle "; cost[16]; ", most "; cost[31]; "; script ms middle "; busy[16]; ", most "; busy[31]; "; draw_calls "; info{"draw_calls"}; ", triangles "; info{"triangles"}; ", warnings "; LEN(info{"warnings"})
+    fast_only = was_fast
+    prev_f = -1
+ENDSUB
+' Before the clock starts, everything the film hides until later is drawn
+' once, so that no picture or shape is loaded in the middle of the show.
+SUB WarmUp()
+    Preheat(TRUE)
+    cur_from = [0.0, 0.0]
+    cur_to = [0.0, 0.0]
+    cur_at = -100000
+    pulse_at = -100000
+    ON "MOUSEMOVE" CALL MouseMoved@
+    FilmFrame(0)
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+ENDSUB
+
+' A key the viewer pressed during the show, its name in capitals. What it
+' changes is read by FilmFrame; the frame grid itself is never stopped.
+SUB FilmKey(key_name$ AS STRING)
+    Press(key_name$, prev_f)
+ENDSUB
+
+' ---------------------------------------------------------------- score
+' 26 bars at 72 beats a minute, 200 frames each: a bar of the score is a
+' bar of the film. It goes from the desk into the deep and back to a plate.
+' Bars 0 to 10, the plates on the desk, in C major and dry, twice round
+' C G Am F, then Dm7 and F with the raised fourth: a soft celesta (an FM
+' bell, low-passed) with the tune and the motifs of the families, a harp
+' alternating runs over two octaves with a lilting figure, held strings,
+' a glass harmonica (a sine with a slow attack and vibrato). Bars 11 to 14,
+' the dusk and the ascent, over Gsus and Fmaj7: a sine pedal on F below
+' 60 Hz comes in, the strings give way to pads, and the depth of the music
+' grows: the low-pass of the four desk voices closes to about 400 Hz and
+' the reverb grows longer and darker. Bars 15 to 22, the deep sea, in F
+' lydian over the pedal, G from bar 19: major-seventh and added-ninth pads
+' with chorus and a slow wobble, a quartal chord in passing, a whale of
+' gliding sines that rises and answers, far bells, and the motifs of the
+' families on a soft bell of their own, all but the last an octave down,
+' the medusa's and the siphonophore's answered once. Bars 23 to 25, plate
+' 101: the filter opens, the opening tune comes back, and F G C closes
+' the film on C major.
+' Voice 7 rings when SPACE is pressed; voice 8 plays the motifs, also when
+' a key calls a family.
+
+CONST SCORE_BARS = 26
+
+' A note name moved by whole octaves: Octave$("a3", 1) is "a4".
+FUNC Octave$(note$ AS STRING, octaves AS INTEGER) AS STRING
+    RETURN LEFT$(note$, LEN(note$) - 1) + STR$(VAL(RIGHT$(note$, 1)) + octaves)
+ENDFUNC
+
+' The harp's run of a bar from the four tones of a chord within one octave:
+' two octaves up in sixteenths and back down.
+FUNC HarpRun$(tones$ AS STRING) AS STRING
+    DIM t AS ARRAY = SPLIT(tones$, " ")
+    DIM run$ AS STRING = tones$
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        run$ = run$ + " " + Octave$(t[k], 1)
+    NEXT k
+    run$ = run$ + " " + Octave$(t[0], 2)
+    FOR k = 3 TO 0 STEP -1
+        run$ = run$ + " " + Octave$(t[k], 1)
+    NEXT k
+    FOR k = 3 TO 1 STEP -1
+        run$ = run$ + " " + t[k]
+    NEXT k
+    RETURN run$
+ENDFUNC
+
+' A dancing bar from the same four tones: eighths and pairs of sixteenths,
+' with a rest on the second beat.
+FUNC Lilt$(tones$ AS STRING) AS STRING
+    DIM t AS ARRAY = SPLIT(tones$, " ")
+    RETURN t[0] + " [" + t[2] + " " + t[3] + "] [" + Octave$(t[1], 1) + " " + t[2] + "] ~ [" + t[3] + " " + Octave$(t[0], 1) + "] " + Octave$(t[2], 1) + " [" + t[3] + " " + t[2] + "] " + Octave$(t[1], 1)
+ENDFUNC
+
+FUNC Rests(n AS INTEGER) AS ARRAY
+    DIM bars AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n
+        bars = APPEND(bars, "~")
+    NEXT k
+    RETURN bars
+ENDFUNC
+
+FUNC Held$(chord$ AS STRING) AS STRING
+    RETURN "legato(1.08, " + chord$ + ")"
+ENDFUNC
+
+' The voices and their tracks; each voice is one pattern for the whole film.
+DIM SCORE_NAMES AS ARRAY = ["celesta", "harp", "strings", "glass", "pedal", "pads", "whale", "motifs"]
+DIM SCORE_TRACKS AS ARRAY = [0, 1, 2, 3, 4, 5, 6, 8]
+
+FUNC ScorePattern$(bars AS ARRAY) AS STRING
+    RETURN "<[" + JOIN(bars, "] [") + "]>"
+ENDFUNC
+
+FUNC Score() AS ARRAY
+    DIM c_tones$ AS STRING = "g3 c4 e4 g4"
+    DIM g_tones$ AS STRING = "g3 b3 d4 e4"
+    DIM am_tones$ AS STRING = "a3 c4 e4 g4"
+    DIM f_tones$ AS STRING = "f3 a3 c4 e4"
+    DIM dm_tones$ AS STRING = "d3 f3 a3 c4"
+    DIM lyd_tones$ AS STRING = "f3 a3 b3 e4"
+    DIM celesta AS ARRAY = ["~@6 g4 c5", "e5@3 g5 e5@2 d5 c5", "d5@3 g5 b5@4", MOTIFS[1] + " a5 g5 e5@2", "a5@3 g5 f5@2 e5 c5", "~ c5 e5 g5 e5@4", "d5@3 g5 " + MOTIFS[2], "c5@3 e5 a5@2 g5@2", "f5@4 " + MOTIFS[3], "e5@4 " + MOTIFS[4], MOTIFS[5] + " ~@4", "~@3 b4 ~@2 d5 ~", "~@5 a4 ~@2", "~@6 e5 ~", "~", "~@5 b4 ~@2", "~", "~", "~@3 d5 ~@4", "~", "~@6 e5 ~", "~", "~@5 d5 ~@2", "e5@3 g5 e5@2 d5 c5", "f5@3 a5 g5@2 d5 b4", "[c5,e5]@2 ~@6"]
+    DIM harp AS ARRAY = ["c4 g4 c5 d5 e5 d5 c5 g4", Lilt$(c_tones$), HarpRun$(g_tones$), Lilt$(am_tones$), HarpRun$(f_tones$), Lilt$(c_tones$), HarpRun$(g_tones$), Lilt$(am_tones$), HarpRun$(f_tones$), Lilt$(dm_tones$), HarpRun$(lyd_tones$), "g3 ~ d4 [e4 g4] ~ d4 ~ ~", "f3 ~ ~ c4 ~ e4 ~ ~"]
+    harp = APPEND(harp, Rests(10))
+    harp = APPEND(harp, [HarpRun$(c_tones$), "[f3 a3 c4 f4] [a4 f4 c4 a3] [g3 b3 d4 g4] [b4 g4 d4 b3]", "c3 g3 c4 e4 g4@12"])
+    DIM strings AS ARRAY = [Held$("[c3,g3,e4]"), Held$("[c3,g3,c4,e4]"), Held$("[b2,g3,d4]"), Held$("[a2,e3,c4,e4]"), Held$("[f2,c3,a3,e4]"), Held$("[c3,g3,c4,e4]"), Held$("[g2,d3,b3,d4]"), Held$("[a2,e3,c4,e4]"), Held$("[f2,c3,a3,e4]"), Held$("[d2,a2,f3,c4]"), Held$("[f2,c3,b3,e4]"), Held$("[g2,d3,c4,d4]"), "legato(0.6, [f2,c3,e3,a3])"]
+    strings = APPEND(strings, Rests(10))
+    strings = APPEND(strings, [Held$("[c3,g3,c4,e4]"), Held$("[f2,c3,a3,c4] [g2,d3,b3,d4]"), "legato(0.9, [c3,g3,c4,e4] ~)"])
+    DIM glass AS ARRAY = ["~", "~", "~@4 d5@4", "c5@8", "~@2 c5@6", "e5@4 g5@4", "d5@4 ~@4", "e5@8", "c5@4 ~@4", "~@4 a4@4", "b4@4 ~@4", "~@4 d5@4"]
+    glass = APPEND(glass, Rests(11))
+    glass = APPEND(glass, ["~@4 e5@4", "a4@4 b4@4", "~"])
+    DIM pads AS ARRAY = Rests(12)
+    pads = APPEND(pads, [Held$("[f2,a2,c3,e3]"), Held$("[f2,c3,e3,b3]"), Held$("[g2,c3,d3,a3]"), Held$("[f2,a2,e3,b3]"), Held$("[c2,g2,d3,e3]"), Held$("[f2,c3,e3,g3]"), Held$("[g2,b2,d3,a3]"), Held$("[c2,g2,b2,e3]"), Held$("[d2,g2,c3,f3]"), Held$("[f2,c3,e3,a3]"), Held$("[g2,d3,a3,b3]"), "legato(0.7, [c2,g2,e3])", "~", "~"])
+    DIM whale AS ARRAY = Rests(13)
+    whale = APPEND(whale, ["~@5 g3@3", "c4@4 e4@4", "~@2 d4@3 g4@3", "~", "~@4 e4@2 g4@2", "a4@6 ~@2", "~@3 c4@2 e4@3", "d4@4 g4@4", "~@2 e4@6", "g4@4 c5@4", "~", "~", "~"])
+    DIM motif_bars AS ARRAY = Rests(15)
+    ' In the deep the motifs sound an octave lower, the ammonite's excepted;
+    ' the medusa's and the siphonophore's are answered, and a small
+    ' off-beat dance fills the half bars between them.
+    DIM dance$ AS STRING = "~ [c5 e5] ~ [g5 e5]"
+    motif_bars = APPEND(motif_bars, ["add(-12, ~@4 " + dance$ + ")", "add(-12, " + MOTIFS[1] + " " + dance$ + ")", "add(-12, " + dance$ + " " + MOTIFS[2] + ")", "~@2 g4 [~ g4] c5 e4 ~@2", "add(-12, " + dance$ + " " + MOTIFS[3] + ")", "~@2 [g4 f4 e4 d4] c4 [d4 e4] c4 ~@2", "add(-12, " + dance$ + " " + MOTIFS[4] + ")", MOTIFS[5] + " ~@4", "~", "~", "~"])
+    ' The pedal in half bars: F from bar 11, G from bar 19 to the middle of
+    ' bar 23.
+    DIM pedal$ AS STRING = "legato(1, [~@22 f1@16 g1@9 ~@5]/" + STR$(SCORE_BARS) + ")"
+    RETURN [ScorePattern$(celesta), ScorePattern$(harp), ScorePattern$(strings), ScorePattern$(glass), pedal$, ScorePattern$(pads), ScorePattern$(whale), ScorePattern$(motif_bars)]
+ENDFUNC
+
+' Prints the events each voice plays over the film, without sound.
+SUB PrintScore()
+    DIM voices AS ARRAY = Score()
+    DIM v AS INTEGER = 0
+    FOR v = 0 TO LEN(voices) - 1
+        DIM heard AS ARRAY = SPLIT(TRIM$(SOUND.EVENTS$(voices[v], SCORE_BARS)), CHR$(10))
+        PRINT "score "; SCORE_NAMES[v]; " (track "; SCORE_TRACKS[v]; "): events "; LEN(heard)
+    NEXT v
+ENDSUB
+
+' How deep the music is at bar b: 0 on the desk, 1 in the deep sea.
+FUNC Depth(b AS DOUBLE) AS DOUBLE
+    RETURN Fade(b, 11, 15) - Fade(b, 22.5, 24)
+ENDFUNC
+
+' The four desk voices are low-passed from open to shut as the depth goes
+' from 0 to 1, evenly in octaves; the reverb grows longer and darker.
+DIM DEPTH_TRACKS AS ARRAY = [0, 1, 2, 3]
+DIM DEPTH_OPEN AS ARRAY = [4000, 9000, 4500, 3500]
+DIM DEPTH_SHUT AS ARRAY = [420, 400, 380, 450]
+CONST DEPTH_STEPS = 64
+
+SUB DepthAt(d AS DOUBLE)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(DEPTH_TRACKS) - 1
+        SOUND.FILTER DEPTH_TRACKS[k], DEPTH_OPEN[k] * (DEPTH_SHUT[k] / DEPTH_OPEN[k]) ^ d, 0.0, "LP"
+    NEXT k
+    SOUND.REVERB Blend(0.6, 0.94, d), Blend(0.3, 0.85, d), Blend(0.8, 1.0, d), Blend(0.28, 0.5, d)
+ENDSUB
+
+' Queues the depth at every 64th of a bar where it changes, so the mixer
+' sets it on the sample its bar position reaches, live and in the WAV alike.
+' A filter or reverb change is not smoothed by the mixer; steps this small
+' keep it from being heard.
+SUB QueueDepth()
+    DIM step_k AS INTEGER = 0
+    DIM last AS DOUBLE = Depth(0)
+    FOR step_k = 1 TO SCORE_BARS * DEPTH_STEPS
+        DIM at_bar AS DOUBLE = step_k / DEPTH_STEPS
+        DIM d AS DOUBLE = Depth(at_bar)
+        IF d <> last THEN
+            SOUND.AT at_bar
+            DepthAt(d)
+            last = d
+        ENDIF
+    NEXT step_k
+    SOUND.AT
+ENDSUB
+
+' Sets up every voice and queues the whole score and its depth before the
+' first note. Answers TRUE when sound was started.
+DIM tape_path$ AS STRING = GETENV$("HAECKEL_WAV")
+FUNC StartSound() AS BOOLEAN
+    IF NOT OS.FEATURE("SOUND") THEN RETURN FALSE
+    DIM voices AS ARRAY = Score()
+    MotifTables()
+    IF tape_path$ <> "" THEN
+        SOUND.INIT "PULL"
+    ELSE
+        SOUND.INIT
+    ENDIF
+    notes_on = TRUE
+    SOUND.BPM 72
+    SOUND.MASTER "FIXED", 0.475
+    SOUND.LIMITER -1.5, 0, 80
+    SOUND.DELAY TRUE, "1/4.", 0.38, 0.3, 0, TRUE
+    ' Celesta: a soft, short FM bell; its low-pass is set by the depth.
+    SOUND.VOICE 0, "SINE", 0.002, 1.3, 0.0, 1.0
+    SOUND.FM 0, 0.6, 3
+    SOUND.GAIN 0, 0.38
+    ' Harp: a plucked triangle with its octave, fast decay.
+    SOUND.VOICE 1, "TRIANGLE", 0.002, 0.55, 0.0, 0.5
+    SOUND.OSC2 1, "SINE", 12, 0.25
+    SOUND.GAIN 1, 0.27
+    ' Strings: a triangle and a slightly detuned saw, slow to speak.
+    SOUND.VOICE 2, "TRIANGLE", 0.7, 1.0, 0.85, 1.3
+    SOUND.OSC2 2, "SAW", 0, 0.3, 7
+    SOUND.CHORUS 2, 0.5, 0.5, 4
+    SOUND.GAIN 2, 0.11
+    ' Glass harmonica: a sine with a slow attack and a vibrato of about 5 Hz.
+    SOUND.VOICE 3, "SINE", 0.25, 0.6, 0.75, 1.4
+    SOUND.OSC2 3, "SINE", 12, 0.06
+    SOUND.LFO 3, 5.2, 2.2
+    SOUND.GAIN 3, 0.17
+    ' Pedal: a sine at 44 and 49 Hz.
+    SOUND.VOICE 4, "SINE", 2.5, 1.0, 1.0, 2.0
+    SOUND.GAIN 4, 0.24
+    ' Pads: a triangle and a sine 9 cents apart, chorus, a wobble of 0.3 Hz.
+    SOUND.VOICE 5, "TRIANGLE", 1.6, 1.2, 0.85, 2.6
+    SOUND.OSC2 5, "SINE", 0, 0.5, 9
+    SOUND.FILTER 5, 1300, 0.1, "LP"
+    SOUND.CHORUS 5, 0.6, 0.35, 5
+    SOUND.LFO 5, 0.3, 0.9
+    SOUND.GAIN 5, 0.07
+    ' Whale: a sine that glides into each note and wavers slowly.
+    SOUND.VOICE 6, "SINE", 0.9, 1.0, 0.8, 2.4
+    SOUND.OSC2 6, "SINE", 12, 0.12
+    SOUND.GLIDE 6, 900
+    SOUND.LFO 6, 0.25, 1.8
+    SOUND.GAIN 6, 0.18
+    ' The ring of SPACE.
+    SOUND.VOICE 7, "SINE", 0.003, 2.4, 0.0, 2.0
+    SOUND.FM 7, 0.45, 3
+    SOUND.GAIN 7, 0.28
+    ' Motifs: a soft bell.
+    SOUND.VOICE MOTIF_TRACK, "SINE", 0.006, 1.6, 0.0, 1.5
+    SOUND.FM MOTIF_TRACK, 0.35, 2
+    SOUND.FILTER MOTIF_TRACK, 2400, 0.1, "LP"
+    SOUND.GAIN MOTIF_TRACK, 0.26
+    DIM sends AS ARRAY = [0.35, 0.3, 0.35, 0.45, 0.05, 0.6, 0.85, 0.6, 0.7]
+    DIM echoes AS ARRAY = [0.15, 0, 0, 0.1, 0, 0, 0.25, 0.3, 0.35]
+    DIM pans AS ARRAY = [0.55, 0.38, 0.5, 0.62, 0.5, 0.5, 0.45, 0.5, 0.6]
+    DIM t AS INTEGER = 0
+    FOR t = 0 TO 8
+        SOUND.REVERBSEND t, sends[t]
+        SOUND.DELAYSEND t, echoes[t]
+        SOUND.PAN t, pans[t]
+    NEXT t
+    DepthAt(Depth(0))
+    DIM v AS INTEGER = 0
+    FOR v = 0 TO LEN(voices) - 1
+        SOUND.SEQ SCORE_TRACKS[v], voices[v], "VOICE"
+    NEXT v
+    QueueDepth()
+    RETURN TRUE
+ENDFUNC
+
+' HAECKEL_WAV names a file: the music of the whole film is written into it
+' without a sound device, a film frame at a time, with the keys of
+' HAECKEL_KEYS pressed on their frames; its loudness is printed, and
+' nothing is drawn.
+IF tape_path$ <> "" THEN
+    IF NOT StartSound() THEN
+        PRINT "this build has no sound"
+        END 1
+    ENDIF
+    SOUND.RECORD tape_path$
+    DIM tape_frame AS INTEGER = 0
+    FOR tape_frame = 0 TO FILM_END
+        DIM tape_k AS INTEGER = 0
+        FOR tape_k = 0 TO LEN(script_at) - 1
+            IF script_at[tape_k] > tape_frame - 1 ANDALSO script_at[tape_k] <= tape_frame THEN Press(script_key[tape_k], script_at[tape_k])
+        NEXT tape_k
+        KeyNotes(tape_frame)
+        DIM tape_block AS ARRAY = SOUND.RENDER(44100 / FPS)
+    NEXT tape_frame
+    SOUND.RECORD ""
+    DIM heard_as AS MAP = SOUND.LOUDNESS()
+    PRINT "music written to "; tape_path$; ": integrated "; heard_as{"integrated"}; " LUFS, loudest 3 s "; heard_as{"short_max"}; ", peak "; heard_as{"peak"}; " dBFS, limiter at most "; heard_as{"reduction_max"}; " dB, seconds "; heard_as{"seconds"}
+    SOUND.SHUTDOWN
+    END
+ENDIF
+IF GETENV$("HAECKEL_SCORE") <> "" ANDALSO OS.FEATURE("SOUND") THEN PrintScore()
+
+' ---------------------------------------------------------------- player
+
+DIM running AS BOOLEAN = TRUE
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$)
+    ENDIF
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM cpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    cpu_sum = cpu_sum + stats{"cpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: cpu_ms mean "; cpu_sum / MAX([stat_samples, 1]); ", gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+
+IF run_mode$ = "STILLS" THEN
+    MKDIR "stills"
+    DIM wanted$ AS STRING = default_stills$
+    IF GETENV$("FILM_STILLS") <> "" THEN wanted$ = GETENV$("FILM_STILLS")
+    DIM still_frames AS ARRAY = SPLIT(wanted$, ",")
+    DIM frame AS INTEGER = 0
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    FOR frame = 0 TO last_frame
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(frame)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        DIM still_k AS INTEGER = 0
+        FOR still_k = 0 TO LEN(still_frames) - 1
+            IF frame = CINT(still_frames[still_k]) THEN
+                SCENE.SNAPSHOT(world, eye, "stills/f" + RIGHT$("0000" + STR$(frame), 4) + ".png", view_w, view_h)
+                NoteStats()
+            ENDIF
+        NEXT still_k
+    NEXT frame
+    PrintStats()
+    PRINT "frames computed: "; last_frame + 1; ", script time per frame "; spent / (last_frame + 1); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+IF run_mode$ = "EXPORT" THEN
+    MKDIR "frames"
+    DIM out_frame AS INTEGER = 0
+    FOR out_frame = 0 TO last_frame
+        FilmFrame(out_frame)
+        IF out_frame >= first_shown THEN SCENE.SNAPSHOT(world, eye, "frames/f" + RIGHT$("00000" + STR$(out_frame), 5) + ".png", view_w, view_h)
+    NEXT out_frame
+    PRINT "frames written: "; last_frame - first_shown + 1; " at "; FPS; " per second, "; view_w; "x"; view_h
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+FilmFrame(0)
+WarmUp()
+DIM lead_in AS INTEGER = 0
+FOR lead_in = 1 TO first_shown - 1
+    FilmFrame(lead_in)
+NEXT lead_in
+SCENE.RENDER(world, eye)
+GL.FLIP()
+DIM sound_on AS BOOLEAN = FALSE
+IF GETENV$("FILM_MUTE") <> "1" ANDALSO first_shown = 0 THEN sound_on = StartSound()
+PRINT "show starts after "; TICK() - load_started; " ms"
+
+DIM show_started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_frame AS INTEGER = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DIM current AS INTEGER = first_shown - 1
+' A frame that comes too late is left out, so picture and sound stay
+' together. The swap waits for the screen, so a frame may be drawn up to one
+' ahead of the clock.
+DO WHILE running
+    DIM due AS INTEGER = first_shown + INT((TICK() - show_started) * FPS / 1000)
+    IF due > last_frame ORELSE current >= last_frame THEN EXITDO
+    IF due < current THEN
+        SLEEP 1
+    ELSE
+        current = CINT(MIN([MAX([due, current + 1]), last_frame]))
+        DIM frame_began AS DOUBLE = TICK()
+        FilmFrame(current)
+        DIM frame_took AS DOUBLE = TICK() - frame_began
+        script_ms = script_ms + frame_took
+        IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        DIM flipped AS DOUBLE = TICK()
+        IF shown > 2 THEN
+            IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+            IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+            IF flipped - last_flip > slowest THEN
+                slowest = flipped - last_flip
+                slowest_frame = current
+            ENDIF
+        ENDIF
+        last_flip = flipped
+        shown = shown + 1
+        IF shown MOD 5 = 1 THEN NoteStats()
+    ENDIF
+LOOP
+DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to frame "; current
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at frame "; slowest_frame
+PRINT "frames left out: "; current - first_shown + 1 - shown; ", script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF sound_on THEN SOUND.SHUTDOWN
+GL.CLOSE()
