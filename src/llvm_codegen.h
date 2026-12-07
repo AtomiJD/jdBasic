@@ -881,6 +881,11 @@ private:
     TypedValue udt_int_read(LLVMValueRef obj, LLVMValueRef field);
     void udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
                         const UDTField* fld);
+    // A member declared AS MAP or AS ARRAY: its slot holds the container's
+    // pointer, read back with the declared kind as the tag.
+    TypedValue udt_container_read(LLVMValueRef obj, LLVMValueRef field, const UDTField& fld);
+    void udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedValue val,
+                           const UDTField& fld, const Expr* src);
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);

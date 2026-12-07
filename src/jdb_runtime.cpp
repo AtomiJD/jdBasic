@@ -8856,6 +8856,10 @@ static bool udt_text(const void* p, std::string& out) {
         } else if (kind == 'm') {
             union { double d; int64_t i; } u; u.d = d;
             jdb_map_text(u.i ? (JdbMap*)(intptr_t)u.i : nullptr, out);
+        } else if (kind == 'a') {
+            union { double d; int64_t i; } u; u.d = d;
+            if (u.i) jdb_value_text(out, d, JD_TAG_ARR);
+            else out += "[]";
         } else if (kind == 'b') {
             out += d != 0.0 ? "TRUE" : "FALSE";
         } else if (kind == 'i') {
@@ -8993,8 +8997,8 @@ const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
 }
 
 // What a TYPE declares a member as, from a table "TYPE=k;..." the compiler
-// writes per member name: n number, i whole number, b BOOLEAN, m MAP, s STRING, o an
-// instance. 0 when the object's type does not declare it.
+// writes per member name: n number, i whole number, b BOOLEAN, m MAP, a ARRAY,
+// s STRING, o an instance. 0 when the object's type does not declare it.
 static char udt_kind_in(const char* table, const JdbObject* obj) {
     const char* tn = obj->type_name ? obj->type_name : "";
     size_t n = strlen(tn);
@@ -9032,6 +9036,21 @@ void* jdb_udt_get_map(JdbObject* obj, const char* field) {
         union { double d; int64_t i; } u; u.d = slot;
         if (!u.i) {
             u.i = (int64_t)(intptr_t)jdb_map_new();
+            slot = u.d;
+        }
+        return (void*)(intptr_t)u.i;
+    }, [] { return (void*)nullptr; });
+}
+
+// A member declared AS ARRAY: one never assigned gets its empty array on the
+// first read, so a write through the read reaches the instance.
+void* jdb_udt_get_arr(JdbObject* obj, const char* field) {
+    return jdb_guard([&]() -> void* {
+        if (!obj || !field) return nullptr;
+        double& slot = obj->num_fields[field];
+        union { double d; int64_t i; } u; u.d = slot;
+        if (!u.i) {
+            u.i = (int64_t)(intptr_t)jdb_array_new(0);
             slot = u.d;
         }
         return (void*)(intptr_t)u.i;
@@ -9084,6 +9103,10 @@ int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
     if (k == 'm') {
         *out = (int64_t)(intptr_t)jdb_udt_get_map(obj, field);
         return *out ? JD_TAG_NATIVE_MAP : JD_TAG_NONE;
+    }
+    if (k == 'a') {
+        *out = (int64_t)(intptr_t)jdb_udt_get_arr(obj, field);
+        return *out ? JD_TAG_ARR : JD_TAG_NONE;
     }
     return JD_TAG_F64;
 }
@@ -9152,6 +9175,20 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
             jdb_udt_set_f64(obj, field, w.d);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS MAP", 1);
+        }
+    } else if (k == 'a') {
+        // The slot is read back as a JdbArray*: only an array goes in, a VM
+        // array as a native copy, NONE as an empty member.
+        if (vtag == JD_TAG_ARR && !udt_is_live((void*)(intptr_t)vbits)) {
+            jdb_udt_set_f64(obj, field, u.d);
+        } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+            union { double d; int64_t i; } w;
+            w.i = (int64_t)(intptr_t)jdrt_handle_to_hof_array(g_jdrt_handle, vbits);
+            jdb_udt_set_f64(obj, field, w.d);
+        } else if (vtag == JD_TAG_NONE) {
+            jdb_udt_set_f64(obj, field, 0.0);
+        } else {
+            jdb_err_set("Cannot assign this value to a member declared AS ARRAY", 1);
         }
     } else {
         jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR || vtag == JD_TAG_NONE ? 0.0 : num);
