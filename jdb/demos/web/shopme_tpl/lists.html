@@ -10,6 +10,9 @@
   form.add .pick{position:relative;flex:1;min-width:0;}
   form.add .pick input{width:100%;font-size:16px;}
   .sugg{position:absolute;left:0;right:0;top:100%;z-index:20;background:var(--panel);border:1px solid var(--bd2);border-radius:0 0 6px 6px;max-height:46vh;overflow-y:auto;box-shadow:0 8px 20px rgba(0,0,0,.6);}
+  form.add .pick input{padding-right:46px;}
+  .suggbtn{position:absolute;right:3px;top:3px;bottom:3px;width:40px;padding:0;background:transparent;border:none;box-shadow:none;color:var(--mut);font-size:17px;}
+  .suggbtn.open{color:var(--green);}
   .sugg[hidden]{display:none;}
   .sugg div{padding:11px 12px;font-size:16px;border-bottom:1px solid var(--bd);cursor:pointer;overflow-wrap:anywhere;}
   .sugg div:last-child{border-bottom:none;}
@@ -40,6 +43,7 @@
 <form class='add' id='addForm'>
   <div class='pick'>
     <input name='item' placeholder='Was fehlt?' autocomplete='off' autocapitalize='sentences' maxlength='120' enterkeyhint='done'>
+    <button type='button' class='suggbtn' id='suggBtn' title='Vorschläge' tabindex='-1'>▾</button>
     <div class='sugg' id='sugg' hidden></div>
   </div>
   <button type='submit'>Dazu</button>
@@ -52,7 +56,8 @@
 <script>
 let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[],archives:[]},dragId=0,pending=0,chain=Promise.resolve(),pick=-1,armed='';
 const doneView=location.pathname==='/done';
-const field=document.getElementById('addForm').item,sugg=document.getElementById('sugg');
+const field=document.getElementById('addForm').item,sugg=document.getElementById('sugg'),suggBtn=document.getElementById('suggBtn');
+let wanted=false;
 async function api(path,data){
   const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
   const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
@@ -74,11 +79,13 @@ function matches(){const q=field.value.trim().toLowerCase();
   const rest=free.filter(n=>!n.toLowerCase().startsWith(q)&&n.toLowerCase().includes(q));
   return head.concat(rest).filter(n=>n.toLowerCase()!==q).slice(0,30);}
 function showSugg(){const list=matches();sugg.innerHTML='';pick=-1;
-  if(list.length===0||document.activeElement!==field){sugg.hidden=true;return;}
+  if(!wanted||list.length===0){sugg.hidden=true;syncBtn();return;}
   for(const n of list){const d=el('div','',n);
     d.addEventListener('pointerdown',ev=>{ev.preventDefault();take(n);});sugg.appendChild(d);}
-  sugg.hidden=false;}
-function hideSugg(){sugg.hidden=true;pick=-1;}
+  sugg.hidden=false;syncBtn();}
+function openSugg(){wanted=true;showSugg();}
+function hideSugg(){wanted=false;sugg.hidden=true;pick=-1;syncBtn();}
+function syncBtn(){suggBtn.textContent=sugg.hidden?'▾':'✕';suggBtn.classList.toggle('open',!sugg.hidden);}
 function mark(){[...sugg.children].forEach((d,i)=>d.classList.toggle('on',i===pick));
   if(pick>=0)sugg.children[pick].scrollIntoView({block:'nearest'});}
 function take(name){field.value='';hideSugg();act('/api/items/add',{list:state.list,name:name}).then(()=>{field.focus();});}
@@ -132,7 +139,7 @@ function render(){renderTabs();
 
 async function load(){const res=await api('/api/state?list='+encodeURIComponent(state.list));if(!res.lists)return;
   state.list=res.list;state.lists=res.lists;state.items=res.items||[];state.known=res.known||[];state.archives=res.archives||[];render();
-  if(document.activeElement===field)showSugg();}
+  if(wanted)showSugg();}
 function act(path,data){pending++;fail('');
   chain=chain.then(()=>api(path,data)).then(r=>{if(r&&r.error)fail(r.error);},()=>fail('Keine Verbindung.')).then(()=>{pending--;if(pending===0)return load();});
   return chain;}
@@ -142,8 +149,10 @@ function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=
   if(after)at++;ids.splice(at,0,moved);act('/api/items/order',{list:state.list,ids:ids});}
 
 if(doneView)document.getElementById('addForm').style.display='none';
-field.addEventListener('focus',showSugg);
-field.addEventListener('input',showSugg);
+field.addEventListener('pointerdown',openSugg);
+field.addEventListener('input',openSugg);
+suggBtn.addEventListener('pointerdown',ev=>{ev.preventDefault();if(sugg.hidden)openSugg();else hideSugg();});
+document.addEventListener('pointerdown',ev=>{if(!sugg.hidden&&!ev.target.closest('.pick'))hideSugg();});
 field.addEventListener('blur',()=>setTimeout(hideSugg,150));
 field.addEventListener('keydown',ev=>{const n=sugg.children.length;
   if(ev.key==='Escape'){hideSugg();return;}
@@ -154,6 +163,6 @@ field.addEventListener('keydown',ev=>{const n=sugg.children.length;
 document.getElementById('addForm').addEventListener('submit',ev=>{ev.preventDefault();const name=field.value.trim();if(!name)return;
   field.value='';hideSugg();act('/api/items/add',{list:state.list,name:name}).then(()=>{field.focus();});});
 load();
-setInterval(()=>{if(!dragId&&pending===0&&!armed&&!document.hidden&&document.activeElement!==field)load();},15000);
+setInterval(()=>{if(!dragId&&pending===0&&!armed&&!wanted&&!document.hidden&&document.activeElement!==field)load();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
 </script>

@@ -95,6 +95,7 @@ SUB Checks()
     TESTKIT.ISTRUE(LEN("" + gTok{"ann"}) > 20 ANDALSO LEN("" + gTok{"bob"}) > 20, "seeded users get a session")
     DIM html AS MAP = Ask("ann", "GET", "/")
     TESTKIT.ISTRUE(html{"status"} = 200 ANDALSO INSTR("" + html{"body"}, "addForm") >= 0, "the signed-in page carries the add form")
+    TESTKIT.ISTRUE(INSTR("" + html{"body"}, "id='suggBtn'") >= 0, "with the button that opens and closes the remembered names")
 
     DIM bought AS MAP = Ask("ann", "GET", "/done")
     TESTKIT.ISTRUE(bought{"status"} = 200 ANDALSO INSTR("" + bought{"body"}, "doneBox") >= 0, "and the page of the ticked items")
