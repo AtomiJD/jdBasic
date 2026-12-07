@@ -819,6 +819,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // Event system
     reg("jdb_event_on",       "__event_on",      void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_event_raise_str","__event_raise_s", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_event_raise_arr","__event_raise_a", void_type, {i8_ptr_type, i8_ptr_type}, -1);
 
     // Native-mode event dispatch trampoline (jdb_runtime.cpp). Each
     // ON "X" CALL H statement emits a jdrt_register_event_handler call;
@@ -9289,8 +9290,11 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
         // A parameter counts what it holds for the call, so a caller's slot
         // written over meanwhile does not free it under the body.
         if (rc_tag(ptag)) rc_retain_slot(vi.alloca_val);
+        // An event's array holds a map for a window or forms event and the
+        // RAISEEVENT data otherwise; every cell carries its kind (a cell tag
+        // or the array-wide flags), so a read asks the cell.
         if (is_evt_handler && i == 0 && !variant_mode) {
-            map_array_vars.insert(stmt.params()[i].name);
+            mixed_array_vars.insert(stmt.params()[i].name);
         }
     }
 
@@ -23018,28 +23022,29 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
     }
 
-    // __EVENT_RAISE("name", arg) → call jdb_event_raise_str (one string arg)
-    if (name == "__EVENT_RAISE" && expr.args.size() >= 2) {
+    // __EVENT_RAISE("name", [data...]) → jdb_event_raise_arr. The parser
+    // makes the data an array literal, which is the handler's array: each
+    // cell carries its own kind, the array owns its texts (a string written
+    // into it later is copied), and the counts free it unless the handler
+    // keeps it.
+    if (name == "__EVENT_RAISE" && expr.args.size() == 2 && expr.args[1] &&
+        expr.args[1]->kind == ExprKind::ARRAY_LITERAL) {
         TypedValue ev_name = codegen_expr(*expr.args[0]);
-        TypedValue arg = codegen_expr(*expr.args[1]);
-        auto& evfn = runtime_funcs["__event_raise_s"];
-        // The handler gets the argument as text: a number is written out.
-        bool numeric = arg.tag == JD_TAG_I64 || jd_is_f64_tag(arg.tag);
-        LLVMValueRef arg_text = numeric ? to_string_ptr(arg) : coerce_to(arg, i8_ptr_type);
+        TypedValue data;
+        {
+            ScopedRcEscape _esc(this, false);
+            const Expr* saved_owner = cell_owner_rhs;
+            cell_owner_rhs = expr.args[1].get();
+            data = codegen_expr(*expr.args[1]);
+            cell_owner_rhs = saved_owner;
+        }
+        auto& evfn = runtime_funcs["__event_raise_a"];
         LLVMValueRef args[] = {
             coerce_to(ev_name, i8_ptr_type),
-            arg_text,
+            coerce_to(data, i8_ptr_type),
         };
         LLVMBuildCall2(builder, evfn.fn_type, evfn.fn, args, 2, "");
-        // The runtime hands the handler its own copy of both.
         drop_fresh_temp(*expr.args[0], ev_name);
-        if (numeric) {
-            auto& drop = runtime_funcs["__str_drop"];
-            LLVMValueRef dargs[] = { arg_text };
-            LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 1, "");
-        } else {
-            drop_fresh_temp(*expr.args[1], arg);
-        }
         return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     }
 

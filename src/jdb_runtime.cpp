@@ -4166,6 +4166,17 @@ void jdb_event_raise_str(const char* name, const char* arg) {
     });
 }
 
+// The handler receives the array RAISEEVENT built from its data; the
+// caller registered it with the counts.
+void jdb_event_raise_arr(const char* name, JdbArray* data) {
+    jdb_guard_void([&] {
+        if (!name || !data) return;
+        auto it = g_event_handlers.find(name);
+        if (it == g_event_handlers.end() || !it->second) return;
+        { CompiledCall open; it->second(data); }
+    });
+}
+
 // Forward decls - definitions are further down the file.
 JdbMap* jdb_map_new();
 void jdb_map_set_f64(JdbMap* m, const char* key, double val);

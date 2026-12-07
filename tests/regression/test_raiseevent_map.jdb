@@ -1,0 +1,145 @@
+' RAISEEVENT hands its handler one array holding the data in the order
+' given, each element of its own kind: a map stays a map, a number a
+' number, an array an array. A handler may keep the array it was handed.
+' Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM got_len AS INTEGER = -1
+DIM got_key AS STRING = ""
+DIM got_kinds AS STRING = ""
+DIM kept AS ARRAY = []
+DIM calls AS INTEGER = 0
+
+SUB OnThing(info AS ARRAY)
+    got_len = LEN(info)
+    got_key = info[0]{"key"}
+    kept = info
+ENDSUB
+
+SUB OnMixed(info AS ARRAY)
+    DIM i AS INTEGER
+    got_len = LEN(info)
+    got_kinds = ""
+    FOR i = 0 TO LEN(info) - 1
+        got_kinds = got_kinds + TYPEOF(info[i]) + ";"
+    NEXT i
+ENDSUB
+
+SUB OnEmpty(info AS ARRAY)
+    got_len = LEN(info)
+ENDSUB
+
+SUB OnCount(info AS ARRAY)
+    calls = calls + info[0]{"n"}
+ENDSUB
+
+DIM text_log AS STRING = ""
+DIM num_sum AS DOUBLE = 0
+DIM as_text AS STRING = ""
+DIM text_hit AS BOOLEAN = FALSE
+
+SUB OnText(info AS ARRAY)
+    text_log = text_log + info[0] + ";"
+    text_hit = info[0] = "B"
+ENDSUB
+
+SUB OnNumber(info AS ARRAY)
+    num_sum = num_sum + info[0] * 2
+    as_text = STR$(info[0])
+ENDSUB
+
+SUB OnMark(info AS ARRAY)
+    info[0]{"seen"} = 1
+ENDSUB
+
+SUB OnMarkCopy(info AS ARRAY)
+    DIM q AS MAP = info[0]
+    q{"copied"} = 2
+ENDSUB
+
+DIM heap_texts AS INTEGER = 0
+SUB OnHeap(info AS ARRAY)
+    heap_texts = heap_texts + LEN(info[1])
+ENDSUB
+
+ON "THING" CALL OnThing@
+ON "MIXED" CALL OnMixed@
+ON "EMPTY" CALL OnEmpty@
+ON "COUNT" CALL OnCount@
+
+RAISEEVENT "THING", {"key": "x"}
+Check(got_len = 1, "a map event hands one element, got " + STR$(got_len))
+Check(got_key = "x", "the map element reads its key, got " + got_key)
+
+DIM m AS MAP = {"key": "from a variable"}
+RAISEEVENT "THING", m
+Check(got_key = "from a variable", "a map variable reads its key, got " + got_key)
+Check(kept[0]{"key"} = "from a variable", "the kept array still holds the map")
+
+RAISEEVENT "MIXED", "text", 4.5, {"a": 1}, [1, 2]
+Check(got_len = 4, "four data values hand four elements, got " + STR$(got_len))
+Check(got_kinds = "STRING;FLOAT64;OBJECT;ARRAY;", "each element keeps its kind, got " + got_kinds)
+
+RAISEEVENT "EMPTY"
+Check(got_len = 0, "no data hands an empty array, got " + STR$(got_len))
+
+DIM j AS INTEGER
+FOR j = 1 TO 1000
+    RAISEEVENT "COUNT", {"n": 2}
+NEXT j
+Check(calls = 2000, "1000 events with a map reach the handler, sum " + STR$(calls))
+Check(kept[0]{"key"} = "from a variable", "the kept array survives later events")
+
+ON "TEXT" CALL OnText@
+RAISEEVENT "TEXT", "A"
+RAISEEVENT "TEXT", "B"
+Check(text_hit, "a text cell compares as text")
+RAISEEVENT "TEXT", "C"
+Check(text_log = "A;B;C;", "text cells concatenate, got " + text_log)
+
+ON "NUM" CALL OnNumber@
+RAISEEVENT "NUM", 1.5
+RAISEEVENT "NUM", 2.5
+Check(num_sum = 8, "a number cell takes part in arithmetic, sum " + STR$(num_sum))
+Check(as_text = "2.5", "STR$ of a number cell, got " + as_text)
+
+ON "MARK" CALL OnMark@
+ON "MARKCOPY" CALL OnMarkCopy@
+DIM target AS MAP = {"key": "t"}
+RAISEEVENT "MARK", target
+Check(target{"seen"} = 1, "a write through info[0] reaches the raiser's map")
+RAISEEVENT "MARKCOPY", target
+Check(target{"copied"} = 2, "a write through a MAP taken from info[0] reaches the raiser's map")
+
+CONST HEAP_LIMIT = 65536
+ON "HEAP" CALL OnHeap@
+SUB Raise(passes AS INTEGER)
+    DIM k AS INTEGER
+    DIM s$ AS STRING = "a text of some thirty characters"
+    FOR k = 1 TO passes
+        RAISEEVENT "HEAP", {"n": k, "t": "a text inside the map"}, "x" + s$
+    NEXT k
+ENDSUB
+Raise(200)
+DIM before AS INTEGER = SYS.HEAP()
+Raise(10000)
+DIM grown AS INTEGER = SYS.HEAP() - before
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    IF grown >= HEAP_LIMIT THEN PRINT "  grew by "; grown
+    Check(grown < HEAP_LIMIT, "10000 events with a map and a built text use no more heap")
+ENDIF
+Check(heap_texts = 10200 * 33, "every built text reached the handler, total " + STR$(heap_texts))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
