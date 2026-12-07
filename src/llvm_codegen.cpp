@@ -721,6 +721,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
     reg("jdb_udt_base", "__udt_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
@@ -13324,14 +13326,43 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // String indices route to map_get_obj (the target is dynamically a map).
     auto& arr_step = runtime_funcs["__array_step_write"];
     auto& map_get_obj = runtime_funcs["__map_step_write"];
-    // A first step through a cell of the root array whose own tag says it
-    // stores a VM value hands the whole chain to the runtime, which writes
-    // into the VM value. Later steps may stand on a map, which has no cells.
-    bool cell_route = vi->tag == JD_TAG_ARR && !chain_keys.empty() && !vm_path_join;
+    // A step whose own tag says it lands on a VM value, or on a native map
+    // that a later number in the chain indexes, hands the whole chain to the
+    // runtime, which writes into the VM value and takes a number on a map as
+    // its key text. A step is asked only where the container it stands on is
+    // known: the root, or the native array an earlier asked step landed on.
+    // With texts alone after it, only the first step through a cell of the
+    // root array is asked, and only for a VM value.
+    bool cell_route = (vi->tag == JD_TAG_ARR || vi->tag == JD_TAG_NATIVE_MAP) &&
+                      !chain_keys.empty() && !vm_path_join;
+    bool gather_key = false;
+    for (auto& k : chain_keys)
+        if (k.tag == JD_TAG_ARR) gather_key = true;
+    int base_kind = cell_route ? vi->tag : JD_TAG_NONE;
     LLVMBasicBlockRef bb_vmcell = nullptr;
+    auto route_if = [&](const char* fn_name, LLVMValueRef a0, LLVMValueRef a1) {
+        if (!bb_vmcell) bb_vmcell = LLVMAppendBasicBlock(current_fn, "aw.vmcell");
+        LLVMBasicBlockRef bb_cont = LLVMAppendBasicBlock(current_fn, "aw.native");
+        auto& cv = runtime_funcs[fn_name];
+        LLVMValueRef cargs[] = { a0, a1 };
+        LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "aw_isvm");
+        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, is_vm,
+                                               LLVMConstInt(i32_type, 0, 0), "aw_vm"),
+                        bb_vmcell, bb_cont);
+        LLVMPositionBuilderAtEnd(builder, bb_cont);
+    };
     for (size_t ic = 0; ic + 1 < stmt.index_chain.size(); ic++) {
         TypedValue idx_tv = chain_keys[ic];
+        bool number_after = false;
+        for (size_t j = ic + 1; !gather_key && j < chain_keys.size(); j++)
+            if (chain_keys[j].tag != JD_TAG_STR) number_after = true;
+        int stands_on = base_kind;
+        base_kind = JD_TAG_NONE;
         if (idx_tv.tag == JD_TAG_STR) {
+            if (stands_on == JD_TAG_NATIVE_MAP && number_after) {
+                route_if("__map_value_takes_chain", arr_ptr, idx_tv.val);
+                base_kind = JD_TAG_ARR;
+            }
             LLVMValueRef get_args[] = { arr_ptr, idx_tv.val };
             arr_ptr = LLVMBuildCall2(builder, map_get_obj.fn_type, map_get_obj.fn,
                                      get_args, 2, "inner");
@@ -13339,16 +13370,11 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         } else {
             LLVMValueRef idx = jd_is_f64_tag(idx_tv.tag)
                 ? LLVMBuildFPToSI(builder, idx_tv.val, i64_type, "ftoi") : idx_tv.val;
-            if (cell_route && ic == 0) {
-                if (!bb_vmcell) bb_vmcell = LLVMAppendBasicBlock(current_fn, "aw.vmcell");
-                LLVMBasicBlockRef bb_cont = LLVMAppendBasicBlock(current_fn, "aw.native");
-                auto& cv = runtime_funcs["__arr_cell_is_vm"];
-                LLVMValueRef cargs[] = { arr_ptr, idx };
-                LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "aw_isvm");
-                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, is_vm,
-                                                       LLVMConstInt(i32_type, 0, 0), "aw_vm"),
-                                bb_vmcell, bb_cont);
-                LLVMPositionBuilderAtEnd(builder, bb_cont);
+            if (stands_on == JD_TAG_ARR && number_after) {
+                route_if("__arr_cell_takes_chain", arr_ptr, idx);
+                base_kind = JD_TAG_ARR;
+            } else if (stands_on == JD_TAG_ARR && ic == 0) {
+                route_if("__arr_cell_is_vm", arr_ptr, idx);
             }
             // The cell must hold a row or a map, and the index must be in
             // range; otherwise the error goes to the enclosing TRY.

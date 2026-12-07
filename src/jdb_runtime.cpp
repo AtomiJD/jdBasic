@@ -2083,6 +2083,15 @@ int32_t jdb_array_cell_is_vm(JdbArray* arr, int64_t idx) {
     return arr->elem_tags[idx] == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
+// 1 when a write through cell idx of arr goes by the cell's own tag to the
+// tagged chain: the cell stores a VM value, or a native map, which takes a
+// number as its key text rather than as a position. Else 0, as above.
+int32_t jdb_array_cell_takes_chain(JdbArray* arr, int64_t idx) {
+    if (!arr || idx < 0 || idx >= arr->length || !arr_tagged(arr)) return 0;
+    int t = arr->elem_tags[idx];
+    return t == JD_TAG_VM_HANDLE || t == JD_TAG_NATIVE_MAP ? 1 : 0;
+}
+
 // The row cell idx of arr holds, by the cell's kind, ahead of an index into
 // it; shown is the cell read as a number. A cell that holds no row raises the
 // interpreter's error and answers null.
@@ -5924,6 +5933,16 @@ void* jdb_map_get_obj_for_write(JdbMap* m, const char* key) {
         return nullptr;
     }
     return jdb_map_get_obj(m, key);
+}
+
+// 1 when a write through key of m goes by the value's own tag to the tagged
+// chain: the value is a native map, which takes a number as its key text, or
+// a VM value. Else 0.
+int32_t jdb_map_value_takes_chain(JdbMap* m, const char* key) {
+    int32_t t = JD_TAG_NONE;
+    int64_t bits = 0;
+    if (!m || !key || map_find_key(m, key, &t, &bits) < 0) return 0;
+    return t == JD_TAG_NATIVE_MAP || t == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
 // Forward decl - the unified dispatcher that picks between this and
