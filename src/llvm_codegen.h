@@ -254,6 +254,9 @@ private:
         std::vector<VarType> declared_types;
         // Parameters declared AS DATE, which declared_types records as STRING.
         std::vector<bool> date_params;
+        // Method parameters declared AS ARRAY; a TYPE parameter shares their tag.
+        std::vector<bool> array_params;
+        bool takes_array(size_t i) const { return i < array_params.size() && array_params[i]; }
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
     // FUNCs and methods declared AS MAP: a RETURN of a TYPE instance there is refused.
@@ -970,7 +973,9 @@ private:
     // kind: those parameters are runtime-typed (by method name, per index).
     std::unordered_map<std::string, std::vector<bool>> method_runtime_params;
     void push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRef>& args);
-    void push_method_arg(const TypedValue& av, int expected, std::vector<LLVMValueRef>& args);
+    void push_method_arg(const TypedValue& av, int expected, std::vector<LLVMValueRef>& args,
+                         bool declared_array = false);
+    void emit_not_an_array();
     LLVMValueRef funcref_wire_bits(TypedValue tv);
     // A FUNC whose result kind is only known at run time returns this pair
     // of value bits and JdTag, the shape a tagged map read has.

@@ -1,0 +1,315 @@
+' A parameter AS ARRAY of a TYPE method or of SUB INIT holds the array the
+' caller passed, as the same parameter of a plain SUB or FUNC does.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+SUB Same(label AS STRING, got AS STRING, want AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label + " (got '" + got + "', want '" + want + "')"
+    ENDIF
+ENDSUB
+
+FUNC PlainShow(a AS ARRAY) AS STRING
+    RETURN "" + LEN(a) + ":" + JOIN(a, ",")
+ENDFUNC
+
+SUB PlainPoke(a AS ARRAY)
+    a[0] = 99
+ENDSUB
+
+SUB PlainPokeText(a AS ARRAY)
+    a[0] = "zz"
+ENDSUB
+
+FUNC MakeNumbers() AS ARRAY
+    RETURN [4, 5, 6]
+ENDFUNC
+
+TYPE Probe
+    seen AS STRING
+
+    FUNC Show(a AS ARRAY) AS STRING
+        RETURN "" + LEN(a) + ":" + JOIN(a, ",")
+    ENDFUNC
+
+    SUB Keep(a AS ARRAY)
+        THIS.seen = "" + LEN(a) + ":" + JOIN(a, ",")
+    ENDSUB
+
+    FUNC Count(a AS ARRAY) AS INTEGER
+        RETURN LEN(a)
+    ENDFUNC
+
+    FUNC Cell(a AS ARRAY, i AS INTEGER) AS DOUBLE
+        RETURN a[i]
+    ENDFUNC
+
+    FUNC TextCell(a AS ARRAY, i AS INTEGER) AS STRING
+        RETURN a[i]
+    ENDFUNC
+
+    FUNC Total(a AS ARRAY) AS DOUBLE
+        RETURN SUM(a)
+    ENDFUNC
+
+    FUNC Doubled(a AS ARRAY) AS STRING
+        DIM d AS ARRAY = a * 2
+        RETURN JOIN(d, ",")
+    ENDFUNC
+
+    FUNC AddSelf(a AS ARRAY) AS STRING
+        DIM d AS ARRAY = a + a
+        RETURN JOIN(d, ",")
+    ENDFUNC
+
+    FUNC CopyOf(a AS ARRAY) AS STRING
+        DIM d AS ARRAY = a
+        RETURN "" + LEN(d) + ":" + JOIN(d, ",")
+    ENDFUNC
+
+    FUNC GiveBack(a AS ARRAY) AS ARRAY
+        RETURN a
+    ENDFUNC
+
+    FUNC ToPlain(a AS ARRAY) AS STRING
+        RETURN PlainShow(a)
+    ENDFUNC
+
+    FUNC ViaThis(a AS ARRAY) AS STRING
+        RETURN THIS.Show(a)
+    ENDFUNC
+
+    SUB KeepViaThis(a AS ARRAY)
+        THIS.Keep(a)
+    ENDSUB
+
+    FUNC Mixed(head AS STRING, a AS ARRAY, tail AS INTEGER) AS STRING
+        RETURN head + "|" + LEN(a) + ":" + JOIN(a, ",") + "|" + tail
+    ENDFUNC
+
+    FUNC Two(a AS ARRAY, k AS DOUBLE, b AS ARRAY) AS STRING
+        RETURN JOIN(a, ",") + "|" + k + "|" + JOIN(b, ",")
+    ENDFUNC
+
+    SUB Display(a AS ARRAY)
+        PRINT a
+    ENDSUB
+
+    SUB Poke(a AS ARRAY)
+        a[0] = 99
+    ENDSUB
+
+    SUB PokeText(a AS ARRAY)
+        a[0] = "zz"
+    ENDSUB
+
+    FUNC PokeRead(a AS ARRAY) AS DOUBLE
+        a[0] = 99
+        RETURN a[0]
+    ENDFUNC
+ENDTYPE
+
+TYPE Holder
+    cells AS ARRAY
+    note AS STRING
+    count AS INTEGER
+
+    SUB INIT(p AS ARRAY)
+        THIS.count = LEN(p)
+        THIS.note = JOIN(p, ",")
+        THIS.cells = p
+    ENDSUB
+ENDTYPE
+
+TYPE Wide
+    note AS STRING
+
+    SUB INIT(head AS STRING, p AS ARRAY, tail AS INTEGER)
+        THIS.note = head + "|" + LEN(p) + ":" + JOIN(p, ",") + "|" + tail
+    ENDSUB
+ENDTYPE
+
+DIM obj AS Probe
+DIM nums AS ARRAY = [7, 8, 9]
+DIM words AS ARRAY = ["ab", "cd"]
+DIM nothing_in AS ARRAY = []
+DIM one AS ARRAY = [0]
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
+DIM cfg AS MAP = {"v": [10, 20]}
+
+SUB ArgumentForms()
+    DIM local_nums AS ARRAY = [1, 2, 3]
+    DIM local_words AS ARRAY = ["x", "y"]
+    Same("a global array variable arrives in a method", obj.Show(nums), "3:7,8,9")
+    Same("a local array variable arrives in a method", obj.Show(local_nums), "3:1,2,3")
+    Same("a local text array arrives in a method", obj.Show(local_words), "2:x,y")
+    Same("a literal arrives in a method", obj.Show([7, 8, 9]), "3:7,8,9")
+    Same("a text literal arrives in a method", obj.Show(["q"]), "1:q")
+    Same("an expression arrives in a method", obj.Show(nums + 1), "3:8,9,10")
+    Same("a FUNC result arrives in a method", obj.Show(MakeNumbers()), "3:4,5,6")
+    Same("a SPLIT result arrives in a method", obj.Show(SPLIT("a,b", ",")), "2:a,b")
+    Same("a matrix row arrives in a method", obj.Show(grid[1]), "2:3,4")
+    Same("a map field arrives in a method", obj.Show(cfg{"v"}), "2:10,20")
+    Same("a text array variable arrives in a method", obj.Show(words), "2:ab,cd")
+    Same("an empty array arrives in a method", obj.Show(nothing_in), "0:")
+    Same("a one-element array holding zero arrives in a method", obj.Show(one), "1:0")
+    Check("a matrix arrives in a method with its rows", obj.Count(grid) = 2)
+    Check("SUM sees the whole matrix parameter", obj.Total(grid) = 10)
+ENDSUB
+
+SUB Operations()
+    Check("LEN sees the array parameter", obj.Count(nums) = 3)
+    Check("LEN of an empty array parameter is 0", obj.Count(nothing_in) = 0)
+    Check("a cell read sees the first element", obj.Cell(nums, 0) = 7)
+    Check("a cell read sees the last element", obj.Cell(nums, 2) = 9)
+    Same("a cell read sees a text element", obj.TextCell(words, 1), "cd")
+    Check("SUM sees the array parameter", obj.Total(nums) = 24)
+    Check("SUM sees a literal argument", obj.Total([1, 2, 3]) = 6)
+    Same("an element-wise operator with a number sees the array", obj.Doubled(nums), "14,16,18")
+    Same("an element-wise operator between arrays sees the array", obj.AddSelf(nums), "14,16,18")
+    Same("DIM d AS ARRAY = p sees the array", obj.CopyOf(nums), "3:7,8,9")
+    Same("DIM d AS ARRAY = p sees a text array", obj.CopyOf(words), "2:ab,cd")
+    DIM back AS ARRAY = obj.GiveBack(nums)
+    Same("RETURN p from a method AS ARRAY answers the array", PlainShow(back), "3:7,8,9")
+    DIM back_words AS ARRAY = obj.GiveBack(words)
+    Same("RETURN p from a method AS ARRAY answers a text array", PlainShow(back_words), "2:ab,cd")
+    DIM back_empty AS ARRAY = obj.GiveBack(nothing_in)
+    Check("RETURN p from a method AS ARRAY answers an empty array", LEN(back_empty) = 0)
+    Same("a parameter handed on to a plain FUNC arrives", obj.ToPlain(nums), "3:7,8,9")
+ENDSUB
+
+SUB CallForms(other AS Probe, a AS ARRAY)
+    DIM bs[2] AS Probe
+    Same("THIS.Other(a) passes the array on", obj.ViaThis(nums), "3:7,8,9")
+    Same("THIS.Other(a) passes a text array on", obj.ViaThis(words), "2:ab,cd")
+    obj.KeepViaThis(nums)
+    Same("THIS.Sub(a) passes the array on", obj.seen, "3:7,8,9")
+    obj.Keep(words)
+    Same("a method SUB receives the array", obj.seen, "2:ab,cd")
+    Same("a method on a parameter AS TYPE receives the array", other.Show(nums), "3:7,8,9")
+    Same("an AS ARRAY parameter handed on to a method arrives", other.Show(a), "3:7,8,9")
+    Same("a method on a cell of an array of instances receives the array", bs[1].Show(nums), "3:7,8,9")
+    bs[1].Keep([5])
+    Same("a method SUB on a cell of an array of instances receives the array", bs[1].seen, "1:5")
+    Same("parameters before and after the array stay in place", obj.Mixed("h", nums, 5), "h|3:7,8,9|5")
+    Same("parameters around an empty array stay in place", obj.Mixed("h", nothing_in, 5), "h|0:|5")
+    Same("two array parameters both arrive", obj.Two(nums, 2, [1]), "7,8,9|2|1")
+ENDSUB
+
+FUNC FromFunc() AS STRING
+    DIM mine AS ARRAY = [2, 4]
+    DIM own AS Probe
+    RETURN own.Show(mine) + ";" + own.Show([6]) + ";" + own.Show(MakeNumbers())
+ENDFUNC
+
+SUB InitForms(a AS ARRAY)
+    DIM mine AS ARRAY = [1, 2]
+    DIM h1 AS Holder(mine)
+    Same("INIT receives a local array", h1.note, "1,2")
+    DIM h2 AS Holder(a)
+    Same("INIT receives an AS ARRAY parameter handed on", h2.note, "7,8,9")
+    DIM h3 AS Holder([7, 8, 9])
+    Check("INIT receives a literal: LEN", h3.count = 3)
+    Check("a member AS ARRAY stores the parameter", LEN(h3.cells) = 3)
+    Same("a member AS ARRAY holds the elements of the parameter", JOIN(h3.cells, ","), "7,8,9")
+    DIM h4 AS Holder(SPLIT("a,b", ","))
+    Same("INIT receives a SPLIT result", h4.note, "a,b")
+    DIM h5 AS Holder(grid[1])
+    Same("INIT receives a matrix row", h5.note, "3,4")
+    DIM h6 AS Holder(cfg{"v"})
+    Same("INIT receives a map field", h6.note, "10,20")
+    DIM h7 AS Holder(nothing_in)
+    Check("INIT receives an empty array", h7.count = 0 ANDALSO LEN(h7.cells) = 0)
+    DIM w AS Wide("h", mine, 3)
+    Same("INIT parameters around the array stay in place", w.note, "h|2:1,2|3")
+ENDSUB
+
+SUB WriteIntoParameter()
+    DIM by_plain AS ARRAY = [7, 8]
+    DIM by_method AS ARRAY = [7, 8]
+    PlainPoke(by_plain)
+    obj.Poke(by_method)
+    Same("a cell write in a method behaves as in a plain SUB", JOIN(by_method, ","), JOIN(by_plain, ","))
+    DIM text_plain AS ARRAY = ["a", "b"]
+    DIM text_method AS ARRAY = ["a", "b"]
+    PlainPokeText(text_plain)
+    obj.PokeText(text_method)
+    Same("a text cell write in a method behaves as in a plain SUB", JOIN(text_method, ","), JOIN(text_plain, ","))
+    DIM again AS ARRAY = [1]
+    Check("a method reads back the cell it wrote", obj.PokeRead(again) = 99)
+ENDSUB
+
+TRY
+    ArgumentForms()
+CATCH
+    Check("argument forms run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    Same("a global array arrives from top level", obj.Show(nums), "3:7,8,9")
+    Same("a literal arrives from top level", obj.Show([7, 8, 9]), "3:7,8,9")
+    Same("a map field arrives from top level", obj.Show(cfg{"v"}), "2:10,20")
+    Same("a matrix row arrives from top level", obj.Show(grid[1]), "2:3,4")
+    DIM top_bs[2] AS Probe
+    Same("a method on an instance cell receives the array at top level", top_bs[1].Show(words), "2:ab,cd")
+    Same("method calls from inside a FUNC receive the array", FromFunc(), "2:2,4;1:6;3:4,5,6")
+CATCH
+    Check("top level calls run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    Operations()
+CATCH
+    Check("operations on the parameter run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    CallForms(obj, nums)
+CATCH
+    Check("call forms run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    DIM top_h AS Holder(nums)
+    Same("INIT receives a global array from top level", top_h.note, "7,8,9")
+    Same("a member stored by INIT at top level holds the array", PlainShow(top_h.cells), "3:7,8,9")
+CATCH
+    Check("INIT at top level runs without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    InitForms(nums)
+CATCH
+    Check("INIT forms run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    WriteIntoParameter()
+CATCH
+    Check("cell writes into the parameter run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+' Shown for the eye: this line should read like the array, not 0.
+TRY
+    obj.Display(nums)
+CATCH
+    Check("PRINT of the parameter runs without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+PRINT "RESULTS: " + passed + " passed, " + failed + " failed"
+IF failed > 0 THEN END 1

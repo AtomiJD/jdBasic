@@ -11753,8 +11753,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                         int want_tag = (i + 1 < init_it->second.param_tags.size())
                             ? init_it->second.param_tags[i + 1] : JD_TAG_F64;
                         if (want_tag == JD_TAG_RUNTIME) push_runtime_arg(av, args);
+                        else if (init_it->second.takes_array(i + 1))
+                            push_method_arg(av, want_tag, args, true);
                         else args.push_back(coerce_to_tag(av, want_tag).val);
                     }
+                    if (m_raise_pending) emit_err_check();
                     LLVMTypeRef init_ft = LLVMGlobalGetValueType(init_it->second.fn);
                     LLVMBuildCall2(builder, init_ft, init_it->second.fn,
                                    args.data(), (unsigned)args.size(), "");
@@ -12183,6 +12186,26 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                         auto& g = runtime_funcs["__array_get_str"];
                         LLVMValueRef getargs[] = { vec_ptr, cur_idx };
                         arg_val = LLVMBuildCall2(builder, g.fn_type, g.fn, getargs, 2, "vs");
+                    } else if (init_it->second.takes_array(k + 1)) {
+                        // The slot's value is the array only when its cell says so.
+                        auto& g = runtime_funcs["__arr_get_tagged"];
+                        LLVMValueRef tag_slot = scratch_alloca(i32_type, "va_tag");
+                        LLVMValueRef getargs[] = { vec_ptr, cur_idx, tag_slot };
+                        LLVMValueRef f = LLVMBuildCall2(builder, g.fn_type, g.fn, getargs, 3, "va");
+                        LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ,
+                            LLVMBuildLoad2(builder, i32_type, tag_slot, "va_t"),
+                            LLVMConstInt(i32_type, JD_TAG_ARR, 0), "va_isarr");
+                        LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "va.bad");
+                        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlock(current_fn, "va.ok");
+                        LLVMBuildCondBr(builder, is_arr, ok_bb, bad_bb);
+                        LLVMPositionBuilderAtEnd(builder, bad_bb);
+                        emit_not_an_array();
+                        emit_err_check();
+                        LLVMBuildBr(builder, ok_bb);
+                        LLVMPositionBuilderAtEnd(builder, ok_bb);
+                        arg_val = LLVMBuildSelect(builder, is_arr,
+                            LLVMBuildIntToPtr(builder, pun_f64_to_i64(f), i8_ptr_type, "va_ptr"),
+                            LLVMConstNull(i8_ptr_type), "va_arg");
                     } else {
                         auto& g = runtime_funcs["__array_get"];
                         LLVMValueRef getargs[] = { vec_ptr, cur_idx };
@@ -15529,6 +15552,9 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
                     // passed as its object pointer.
                     bool map_param = p.name != "THIS" && p.type_name.empty();
                     ptags.push_back(map_param ? JD_TAG_NATIVE_MAP : JD_TAG_ARR);
+                } else if (p.type == VarType::ARRAY) {
+                    ptypes.push_back(i8_ptr_type);
+                    ptags.push_back(JD_TAG_ARR);
                 } else {
                     bool sp = p.type == VarType::STRING ||
                               (!p.name.empty() && p.name.back() == '$');
@@ -15551,6 +15577,9 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             LLVMTypeRef mft = LLVMFunctionType(mret, ptypes.data(), (unsigned)ptypes.size(), 0);
             LLVMValueRef mfn = LLVMAddFunction(module, method->func_name.c_str(), mft);
             user_functions[method->func_name] = { mfn, ret_tag, ptags };
+            for (auto& p : method->params())
+                user_functions[method->func_name].array_params.push_back(
+                    !p.as_variant && p.type == VarType::ARRAY);
         }
     }
 
@@ -20210,10 +20239,23 @@ void LLVMCodegen::push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRe
 
 // One argument of a method call, shaped for the parameter it fills.
 void LLVMCodegen::push_method_arg(const TypedValue& av, int expected,
-                                  std::vector<LLVMValueRef>& args) {
+                                  std::vector<LLVMValueRef>& args, bool declared_array) {
     if (expected == JD_TAG_RUNTIME) {
         push_runtime_arg(av, args);
         return;
+    }
+    if (declared_array) {
+        // A value known to be no array raises; its bits are no pointer.
+        if (av.tag == JD_TAG_STR || av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL ||
+            av.tag == JD_TAG_DATE || av.tag == JD_TAG_NATIVE_MAP || av.tag == JD_TAG_FUNCREF) {
+            emit_not_an_array();
+            args.push_back(LLVMConstNull(i8_ptr_type));
+            return;
+        }
+        if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+            args.push_back(vm_container_param(av, expected, true));
+            return;
+        }
     }
     LLVMTypeRef pt = param_slot_type(expected);
     if (pt == f64_type && av.tag == JD_TAG_RUNTIME && av.runtime_tag)
@@ -20226,6 +20268,16 @@ void LLVMCodegen::push_method_arg(const TypedValue& av, int expected,
         args.push_back(LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "mav_itop"));
     else
         args.push_back(coerce_to(av, pt));
+}
+
+void LLVMCodegen::emit_not_an_array() {
+    auto& es = runtime_funcs["__err_set"];
+    LLVMValueRef eargs[] = {
+        LLVMBuildGlobalStringPtr(builder,
+            "Type mismatch: the parameter is AS ARRAY, the argument is not one", ".noarr"),
+        LLVMConstInt(i64_type, 99, 0) };
+    LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+    m_raise_pending = true;
 }
 
 // A function that copies n argument tags into this thread's channel; a
@@ -21319,8 +21371,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 for (size_t ai = 0; ai < expr.args.size(); ai++) {
                     TypedValue av = codegen_expr(*expr.args[ai]);
                     int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
-                    push_method_arg(av, expected, args);
+                    push_method_arg(av, expected, args, fi.takes_array(ai + 1));
                 }
+                if (m_raise_pending) emit_err_check();
                 LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
                 if (fi.return_tag == -1) {
                     LLVMBuildCall2(builder, fn_type, fi.fn,
@@ -21402,8 +21455,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                         for (size_t ai = 0; ai < expr.args.size(); ai++) {
                             TypedValue av = codegen_expr(*expr.args[ai]);
                             int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
-                            push_method_arg(av, expected, args);
+                            push_method_arg(av, expected, args, fi.takes_array(ai + 1));
                         }
+                        if (m_raise_pending) emit_err_check();
                         LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
                         if (fi.return_tag == -1) {
                             LLVMBuildCall2(builder, fn_type, fi.fn,
@@ -27469,8 +27523,9 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         std::vector<LLVMValueRef> args{ this_ptr };
         for (size_t ai = 0; ai < vals.size(); ai++) {
             int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
-            push_method_arg(vals[ai], expected, args);
+            push_method_arg(vals[ai], expected, args, fi.takes_array(ai + 1));
         }
+        if (m_raise_pending) emit_err_check();
         LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
         TypedValue r{ LLVMConstInt(i64_type, 0, 0), JD_TAG_RUNTIME,
                       LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
