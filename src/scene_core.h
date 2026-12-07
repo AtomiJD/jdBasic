@@ -113,6 +113,11 @@ struct Object {
     std::vector<int64_t> children;
 
     double background[3] = {0, 0, 0};
+    // a "scene": the picture of the surroundings, whether it is the
+    // background, what its light is multiplied with and its turn around +y
+    MapSlot environment;
+    bool background_environment = false;
+    double environmentintensity = 1, environmentrotation = 0;
     View view = View::Materials;
     int64_t geometry = 0;
     int64_t material = 0;
@@ -191,6 +196,8 @@ struct Object {
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
+    // a "texture": the six pictures of a cube map, or none
+    std::vector<std::string> files;
 
     // a "geometry": its morph targets, in the order they were made
     std::vector<Morph> morphs;
@@ -363,6 +370,14 @@ void note_edit();
 
 // What one of the pictures of a material resolves to.
 Lookup lookup_of(const Object& material, int slot);
+
+// The pictures the "environment" of a scene names: one of all directions,
+// or the six of a cube map. Both empty when the scene has none.
+struct Surroundings {
+    std::string file;
+    std::vector<std::string> files;
+};
+Surroundings surroundings_of(const Object& scene);
 
 // The world box around the visible meshes and the vertices of the visible
 // "lines" and "points" of a node and below. false when there is none.

@@ -156,6 +156,16 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
         }
         return out;
     }
+    // The six paths of a cube map.
+    if (name == "files" && v.type == ValueType::ARRAY && v.as_array() && !v.as_array()->elements.empty()) {
+        scene::Prop paths;
+        for (auto& e : v.as_array()->elements) {
+            if (e.type != ValueType::STRING || !e.as_string()) return prop_of(v);
+            paths.texts.push_back(e.as_string()->data);
+        }
+        paths.type = scene::Prop::Texts;
+        return paths;
+    }
     const bool fours = name == "joints" || name == "jointweights";
     const bool listed = (name == "instances" || name == "instancecolors" || fours) && v.type == ValueType::ARRAY &&
                         v.as_array() && !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);

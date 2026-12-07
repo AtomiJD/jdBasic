@@ -118,6 +118,20 @@ extern uint64_t gl_context_generation();
 #ifndef GL_RGB32F
 #define GL_RGB32F 0x8815
 #endif
+#ifndef GL_TEXTURE_CUBE_MAP
+#define GL_TEXTURE_CUBE_MAP 0x8513
+#define GL_TEXTURE_BINDING_CUBE_MAP 0x8514
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#endif
+#ifndef GL_TEXTURE_CUBE_MAP_SEAMLESS
+#define GL_TEXTURE_CUBE_MAP_SEAMLESS 0x884F
+#endif
+#ifndef GL_TEXTURE_WRAP_R
+#define GL_TEXTURE_WRAP_R 0x8072
+#endif
+#ifndef GL_TEXTURE_BASE_LEVEL
+#define GL_TEXTURE_BASE_LEVEL 0x813C
+#endif
 
 namespace scene {
 
@@ -214,6 +228,10 @@ const int64_t kMostDrawnTriangles = 50000000;
 
 const int kMostShadows = 4;
 
+// The texture units: the pictures of a material from 0, the depth pictures
+// of the lights from kMapSlots, then the morph map, the skin map and the environment.
+const int kEnvUnit = kMapSlots + kMostShadows + 2;
+
 // A picture file as a texture. One that could not be loaded keeps the reason.
 struct GpuTexture {
     GLuint id = 0;
@@ -222,6 +240,25 @@ struct GpuTexture {
     uint64_t last_frame = 0;
     bool mips = false;
     bool no_room = false;  // refused for the limit; tried again in a later drawing
+};
+
+// The picture of the surroundings as a cube map: level 0 mirrors it sharp,
+// level `top` as the roughest surface does. `matt` holds what a matt surface
+// gets, nine numbers for each colour. One that could not be made keeps the reason.
+struct GpuEnvironment {
+    GLuint id = 0;
+    int top = 0;
+    GLfloat matt[27];
+    int64_t bytes = 0;
+    std::string why_not;
+    uint64_t last_frame = 0;
+    bool no_room = false;
+};
+
+// The program that draws the environment behind everything.
+struct BackdropProgram {
+    GLuint id = 0, vao = 0;
+    GLint u_inverse = -1, u_env = -1, u_env_map = -1;
 };
 
 // The morph targets of a geometry as a picture of floats, 3 for each texel:
@@ -269,6 +306,7 @@ struct LitProgram {
     GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
     MorphSlots morph;
     GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
+    GLint u_env = -1, u_env_map = -1, u_env_matt = -1;
 };
 
 // The program that draws the line around a mesh: the plain program with the
@@ -397,6 +435,8 @@ struct Context {
     std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
+    BackdropProgram backdrop;
     std::unordered_map<int, GLuint> samplers;
     ShadowTarget shadow[kMostShadows];
     LensTarget lens;
@@ -1125,19 +1165,31 @@ bool g_no_room = false;
 bool room_for_picture(int64_t bytes) {
     int64_t held = 0;
     for (const auto& entry : g_context.textures) held += entry.second.bytes;
+    for (const auto& entry : g_context.environments) held += entry.second.bytes;
     while (held + bytes > g_texture_limit) {
         auto oldest = g_context.textures.end();
         for (auto it = g_context.textures.begin(); it != g_context.textures.end(); ++it)
             if (it->second.id && it->second.last_frame != g_frame &&
                 (oldest == g_context.textures.end() || it->second.last_frame < oldest->second.last_frame))
                 oldest = it;
-        if (oldest == g_context.textures.end()) {
+        if (oldest != g_context.textures.end()) {
+            held -= oldest->second.bytes;
+            glDeleteTextures(1, &oldest->second.id);
+            g_context.textures.erase(oldest);
+            continue;
+        }
+        auto unused = g_context.environments.end();
+        for (auto it = g_context.environments.begin(); it != g_context.environments.end(); ++it)
+            if (it->second.id && it->second.last_frame != g_frame &&
+                (unused == g_context.environments.end() || it->second.last_frame < unused->second.last_frame))
+                unused = it;
+        if (unused == g_context.environments.end()) {
             g_no_room = true;
             return false;
         }
-        held -= oldest->second.bytes;
-        glDeleteTextures(1, &oldest->second.id);
-        g_context.textures.erase(oldest);
+        held -= unused->second.bytes;
+        glDeleteTextures(1, &unused->second.id);
+        g_context.environments.erase(unused);
     }
     return true;
 }
@@ -1217,6 +1269,631 @@ GLuint sampler_of(const Lookup& look, GpuTexture& t) {
     return sampler;
 }
 
+// ── the picture of the surroundings ──────────────────────────────────
+
+#ifdef __EMSCRIPTEN__
+const int kLargestEnvironmentSide = 128;
+#else
+const int kLargestEnvironmentSide = 256;
+#endif
+const int kSmallestEnvironmentSide = 32;
+// The side of the roughest level.
+const int kLastEnvironmentSide = 8;
+// What a Radiance picture gives at most; a half float holds it with room to add up.
+const float kMostRadiance = 16384.0f;
+const double kPiEnv = 3.14159265358979323846;
+
+// A picture as light, 3 floats for each pixel, the top row first. The rows
+// that arrive are averaged into at most most_w x most_h pixels.
+struct LightPicture {
+    int w = 0, h = 0, from_w = 0, from_h = 0;
+    std::vector<float> rgb;
+    std::vector<int> column, across, down;
+
+    bool start(int given_w, int given_h, int most_w, int most_h) {
+        from_w = given_w;
+        from_h = given_h;
+        w = std::min(given_w, most_w);
+        h = std::min(given_h, most_h);
+        try {
+            rgb.assign((size_t)w * (size_t)h * 3u, 0.0f);
+            column.resize((size_t)from_w);
+            across.assign((size_t)w, 0);
+            down.assign((size_t)h, 0);
+        } catch (...) {
+            return false;
+        }
+        for (int x = 0; x < from_w; x++) {
+            column[(size_t)x] = (int)((int64_t)x * w / from_w);
+            across[(size_t)column[(size_t)x]]++;
+        }
+        for (int y = 0; y < from_h; y++) down[(size_t)((int64_t)y * h / from_h)]++;
+        return true;
+    }
+    // texels: 3 floats for each of the from_w pixels of the row y.
+    void row(int y, const float* texels) {
+        float* into = rgb.data() + (size_t)((int64_t)y * h / from_h) * (size_t)w * 3u;
+        for (int x = 0; x < from_w; x++) {
+            float* to = into + (size_t)column[(size_t)x] * 3u;
+            to[0] += texels[x * 3]; to[1] += texels[x * 3 + 1]; to[2] += texels[x * 3 + 2];
+        }
+    }
+    void finish() {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const float part = 1.0f / (float)((int64_t)across[(size_t)x] * down[(size_t)y]);
+                float* at = rgb.data() + ((size_t)y * (size_t)w + (size_t)x) * 3u;
+                at[0] *= part; at[1] *= part; at[2] *= part;
+            }
+        column.clear();
+    }
+    // The light at x, y, counted in pixels from the top left corner, mixed
+    // from the four pixels around it. With `around` the left edge follows the right one.
+    void at(double x, double y, bool around, float out[3]) const {
+        x -= 0.5;
+        y -= 0.5;
+        const double fx = std::floor(x), fy = std::floor(y);
+        const float tx = (float)(x - fx), ty = (float)(y - fy);
+        int x0 = (int)fx, x1 = x0 + 1, y0 = (int)fy, y1 = y0 + 1;
+        if (around) {
+            x0 = ((x0 % w) + w) % w;
+            x1 = ((x1 % w) + w) % w;
+        } else {
+            x0 = std::min(std::max(x0, 0), w - 1);
+            x1 = std::min(std::max(x1, 0), w - 1);
+        }
+        y0 = std::min(std::max(y0, 0), h - 1);
+        y1 = std::min(std::max(y1, 0), h - 1);
+        const float* a = rgb.data() + ((size_t)y0 * (size_t)w + (size_t)x0) * 3u;
+        const float* b = rgb.data() + ((size_t)y0 * (size_t)w + (size_t)x1) * 3u;
+        const float* c = rgb.data() + ((size_t)y1 * (size_t)w + (size_t)x0) * 3u;
+        const float* d = rgb.data() + ((size_t)y1 * (size_t)w + (size_t)x1) * 3u;
+        for (int i = 0; i < 3; i++)
+            out[i] = (a[i] * (1 - tx) + b[i] * tx) * (1 - ty) + (c[i] * (1 - tx) + d[i] * tx) * ty;
+    }
+};
+
+// The bytes of a file, one after the other; `ended` once it gave fewer than asked for.
+struct ByteSource {
+    SDL_IOStream* io = nullptr;
+    unsigned char held[16384];
+    size_t have = 0, at = 0;
+    bool ended = false;
+
+    bool take(unsigned char* out, size_t count) {
+        while (count > 0) {
+            if (at == have) {
+                if (ended) return false;
+                have = SDL_ReadIO(io, held, sizeof(held));
+                at = 0;
+                if (have == 0) { ended = true; return false; }
+            }
+            const size_t part = std::min(count, have - at);
+            std::memcpy(out, held + at, part);
+            out += part;
+            at += part;
+            count -= part;
+        }
+        return true;
+    }
+};
+
+// Text from a file as a warning shows it: what is no plain letter as ?, and not too long.
+std::string shown_text(const std::string& text) {
+    std::string out = text.substr(0, 40);
+    for (char& c : out)
+        if (c < 32 || c > 126 || c == '"') c = '?';
+    return out;
+}
+
+// A line of the head of a Radiance picture, without its end. FALSE with the reason.
+bool radiance_line(ByteSource& from, std::string& line, std::string& why) {
+    const size_t kLongestLine = 1024;
+    line.clear();
+    for (;;) {
+        unsigned char c = 0;
+        if (!from.take(&c, 1)) { why = "the file ends inside its head"; return false; }
+        if (c == '\n') break;
+        if (line.size() >= kLongestLine) {
+            why = "a line of its head has more than " + std::to_string(kLongestLine) + " bytes";
+            return false;
+        }
+        line += (char)c;
+    }
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    return true;
+}
+
+// Reads the head of a Radiance picture up to its rows and answers its size.
+bool radiance_head(ByteSource& from, int64_t& w, int64_t& h, std::string& why) {
+    std::string line;
+    if (!radiance_line(from, line, why)) return false;
+    if (line.compare(0, 10, "#?RADIANCE") != 0 && line.compare(0, 6, "#?RGBE") != 0) {
+        why = "its first line is not #?RADIANCE";
+        return false;
+    }
+    bool format = false;
+    for (int lines = 0;; lines++) {
+        if (lines > 1000) { why = "its head has more than 1000 lines"; return false; }
+        if (!radiance_line(from, line, why)) return false;
+        if (line.empty()) break;
+        if (line.compare(0, 7, "FORMAT=") != 0) continue;
+        if (line.compare(7, std::string::npos, "32-bit_rle_rgbe") != 0) {
+            why = "its format is \"" + shown_text(line.substr(7)) + "\", only 32-bit_rle_rgbe is read";
+            return false;
+        }
+        format = true;
+    }
+    if (!format) { why = "its head names no FORMAT"; return false; }
+    if (!radiance_line(from, line, why)) return false;
+    // -Y h +X w, each a whole number of up to 9 digits.
+    size_t at = 0;
+    auto number = [&](const char* mark, int64_t& out) {
+        if (line.compare(at, 3, mark) != 0) return false;
+        at += 3;
+        const size_t first = at;
+        out = 0;
+        while (at < line.size() && line[at] >= '0' && line[at] <= '9' && at - first < 10) out = out * 10 + (line[at++] - '0');
+        return at > first && at - first <= 9;
+    };
+    if (!number("-Y ", h) || line.compare(at, 1, " ") != 0 || (at++, !number("+X ", w)) || at != line.size()) {
+        why = "its rows are given as \"" + shown_text(line) + "\", only -Y h +X w is read";
+        return false;
+    }
+    return true;
+}
+
+// Reads the rows of a Radiance picture of w x h pixels into `into`.
+bool radiance_rows(ByteSource& from, int w, int h, LightPicture& into, std::string& why) {
+    std::vector<unsigned char> coded;
+    std::vector<float> light;
+    try {
+        coded.resize((size_t)w * 4u);
+        light.resize((size_t)w * 3u);
+    } catch (...) {
+        why = "not enough memory for a row of " + std::to_string(w) + " pixels";
+        return false;
+    }
+    float scale[256];
+    scale[0] = 0.0f;
+    for (int e = 1; e < 256; e++) scale[e] = (float)std::ldexp(1.0, e - 136);
+    auto cut_off = [&](int y) {
+        why = "the file ends inside row " + std::to_string(y) + " of " + std::to_string(h);
+        return false;
+    };
+    for (int y = 0; y < h; y++) {
+        unsigned char first[4];
+        if (!from.take(first, 4)) return cut_off(y);
+        const bool runs = w >= 8 && w <= 32767 && first[0] == 2 && first[1] == 2 && (first[2] & 0x80) == 0;
+        if (!runs) {
+            std::memcpy(coded.data(), first, 4);
+            if (w > 1 && !from.take(coded.data() + 4, (size_t)(w - 1) * 4u)) return cut_off(y);
+        } else {
+            const int said = (first[2] << 8) | first[3];
+            if (said != w) {
+                why = "row " + std::to_string(y) + " says it has " + std::to_string(said) + " pixels, the picture is " +
+                      std::to_string(w) + " wide";
+                return false;
+            }
+            // The four parts of the pixels one after the other, each in runs.
+            for (int part = 0; part < 4; part++) {
+                int x = 0;
+                while (x < w) {
+                    unsigned char count = 0, value = 0;
+                    if (!from.take(&count, 1)) return cut_off(y);
+                    const bool same = count > 128;
+                    const int length = same ? count - 128 : count;
+                    if (length == 0) {
+                        why = "row " + std::to_string(y) + " has a run of length 0";
+                        return false;
+                    }
+                    if (length > w - x) {
+                        why = "a run of row " + std::to_string(y) + " goes beyond the row";
+                        return false;
+                    }
+                    if (same) {
+                        if (!from.take(&value, 1)) return cut_off(y);
+                        for (int i = 0; i < length; i++) coded[(size_t)(x + i) * 4u + (size_t)part] = value;
+                    } else {
+                        unsigned char plain[128];
+                        if (!from.take(plain, (size_t)length)) return cut_off(y);
+                        for (int i = 0; i < length; i++) coded[(size_t)(x + i) * 4u + (size_t)part] = plain[i];
+                    }
+                    x += length;
+                }
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            const unsigned char* c = coded.data() + (size_t)x * 4u;
+            const float s = scale[c[3]];
+            for (int i = 0; i < 3; i++) light[(size_t)x * 3u + (size_t)i] = std::min((float)c[i] * s, kMostRadiance);
+        }
+        into.row(y, light.data());
+    }
+    return true;
+}
+
+// The side of the cube map made from a picture whose sides are `side` pixels
+// apart: a power of two.
+int environment_side(int64_t side) {
+    int n = kSmallestEnvironmentSide;
+    while (n * 2 <= kLargestEnvironmentSide && (int64_t)n * 2 <= side) n *= 2;
+    return n;
+}
+
+// The bytes of a cube map of that side with all its levels, 8 for each pixel.
+int64_t environment_bytes(int side) {
+    int64_t pixels = 0;
+    for (int s = side; s >= kLastEnvironmentSide; s /= 2) pixels += (int64_t)s * s * 6;
+    return pixels * 8;
+}
+
+// What a picture file must be to be one of the pictures of an environment.
+enum class EnvShape { AllDirections, Side };
+
+// Reads a PNG, JPG or Radiance file as light. FALSE with the reason in
+// `why`, which is empty when the picture found no room. `side` is the side of
+// the cube map: taken from the picture, or given (not 0) for a further side.
+bool load_light(const std::string& path, EnvShape shape, int& side, int64_t& source_side, LightPicture& into,
+                std::string& why) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) { why = SDL_GetError(); return false; }
+    unsigned char mark[2] = {0, 0};
+    const bool radiance = SDL_ReadIO(io, mark, 2) == 2 && mark[0] == '#' && mark[1] == '?';
+    auto fits = [&](int64_t w, int64_t h) {
+        if (w < 1 || h < 1 || w > kMostSide || h > kMostSide || w * h > kMostPixels) {
+            why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", a picture has up to " +
+                  std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
+            return false;
+        }
+        if (shape == EnvShape::AllDirections && w != h * 2) {
+            why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) +
+                  ", a picture of all directions is twice as wide as high";
+            return false;
+        }
+        if (shape == EnvShape::Side && w != h) {
+            why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", a side of a cube map is square";
+            return false;
+        }
+        if (shape == EnvShape::Side && source_side != 0 && w != source_side) {
+            why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", the first side is " +
+                  std::to_string(source_side) + " x " + std::to_string(source_side);
+            return false;
+        }
+        if (side == 0) {
+            side = environment_side(shape == EnvShape::AllDirections ? h / 2 : h);
+            if (!room_for_picture(environment_bytes(side))) { why.clear(); return false; }
+        }
+        source_side = h;
+        const int most_w = shape == EnvShape::AllDirections ? side * 4 : side;
+        const int most_h = shape == EnvShape::AllDirections ? side * 2 : side;
+        if (!into.start((int)w, (int)h, most_w, most_h)) {
+            why = "not enough memory for " + std::to_string(w) + " x " + std::to_string(h) + " pixels";
+            return false;
+        }
+        return true;
+    };
+    if (radiance) {
+        ByteSource from;
+        from.io = io;
+        from.held[0] = mark[0]; from.held[1] = mark[1];
+        from.have = 2;
+        int64_t w = 0, h = 0;
+        const bool ok = radiance_head(from, w, h, why) && fits(w, h) && radiance_rows(from, (int)w, (int)h, into, why);
+        SDL_CloseIO(io);
+        if (ok) into.finish();
+        return ok;
+    }
+    SDL_CloseIO(io);
+    SDL_Surface* rgba = load_picture(path, why);
+    if (!rgba) {
+        if (why == "it is not a PNG or JPG picture") why = "it is not a PNG, JPG or Radiance picture";
+        return false;
+    }
+    if (!fits(rgba->w, rgba->h)) { SDL_DestroySurface(rgba); return false; }
+    std::vector<float> light((size_t)rgba->w * 3u);
+    for (int y = 0; y < rgba->h; y++) {
+        const unsigned char* from = (const unsigned char*)rgba->pixels + (size_t)y * (size_t)rgba->pitch;
+        for (int x = 0; x < rgba->w; x++)
+            for (int i = 0; i < 3; i++) light[(size_t)x * 3u + (size_t)i] = (float)from[x * 4 + i] / 255.0f;
+        into.row(y, light.data());
+    }
+    SDL_DestroySurface(rgba);
+    into.finish();
+    return true;
+}
+
+// One level of a cube map: six sides of size x size pixels, 3 floats each,
+// laid out as GL takes them.
+struct CubeLevel {
+    int size = 0;
+    std::vector<float> light;
+    explicit CubeLevel(int s = 0) : size(s), light((size_t)s * (size_t)s * 18u, 0.0f) {}
+    float* at(int side, int x, int y) { return light.data() + (((size_t)side * (size_t)size + (size_t)y) * (size_t)size + (size_t)x) * 3u; }
+    const float* at(int side, int x, int y) const {
+        return light.data() + (((size_t)side * (size_t)size + (size_t)y) * (size_t)size + (size_t)x) * 3u;
+    }
+};
+
+// The direction of the place s, t (0 to 1) on a side of a cube map, not of length 1.
+void cube_direction(int side, double s, double t, double out[3]) {
+    const double a = 2 * s - 1, b = 2 * t - 1;
+    switch (side) {
+        case 0: out[0] = 1;  out[1] = -b; out[2] = -a; break;
+        case 1: out[0] = -1; out[1] = -b; out[2] = a;  break;
+        case 2: out[0] = a;  out[1] = 1;  out[2] = b;  break;
+        case 3: out[0] = a;  out[1] = -1; out[2] = -b; break;
+        case 4: out[0] = a;  out[1] = -b; out[2] = 1;  break;
+        default: out[0] = -a; out[1] = -b; out[2] = -1; break;
+    }
+}
+
+// The light a level holds in a direction, mixed from four pixels of one side.
+void cube_light(const CubeLevel& level, const double d[3], float out[3]) {
+    const double ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
+    int side;
+    double sc, tc, ma;
+    if (ax >= ay && ax >= az) { side = d[0] > 0 ? 0 : 1; sc = d[0] > 0 ? -d[2] : d[2]; tc = -d[1]; ma = ax; }
+    else if (ay >= az)        { side = d[1] > 0 ? 2 : 3; sc = d[0]; tc = d[1] > 0 ? d[2] : -d[2]; ma = ay; }
+    else                      { side = d[2] > 0 ? 4 : 5; sc = d[2] > 0 ? d[0] : -d[0]; tc = -d[1]; ma = az; }
+    const int n = level.size;
+    double x = (sc / ma + 1) * 0.5 * n - 0.5, y = (tc / ma + 1) * 0.5 * n - 0.5;
+    x = std::min(std::max(x, 0.0), (double)(n - 1));
+    y = std::min(std::max(y, 0.0), (double)(n - 1));
+    const int x0 = (int)x, y0 = (int)y, x1 = std::min(x0 + 1, n - 1), y1 = std::min(y0 + 1, n - 1);
+    const float tx = (float)(x - x0), ty = (float)(y - y0);
+    const float* a = level.at(side, x0, y0);
+    const float* b = level.at(side, x1, y0);
+    const float* c = level.at(side, x0, y1);
+    const float* e = level.at(side, x1, y1);
+    for (int i = 0; i < 3; i++) out[i] = (a[i] * (1 - tx) + b[i] * tx) * (1 - ty) + (c[i] * (1 - tx) + e[i] * tx) * ty;
+}
+
+// Forward, right and up of the camera that draws each of the six files.
+const double kSideCameras[6][3][3] = {
+    {{1, 0, 0},  {0, 0, 1},  {0, 1, 0}},
+    {{-1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+    {{0, 1, 0},  {1, 0, 0},  {0, 0, 1}},
+    {{0, -1, 0}, {1, 0, 0},  {0, 0, -1}},
+    {{0, 0, 1},  {-1, 0, 0}, {0, 1, 0}},
+    {{0, 0, -1}, {1, 0, 0},  {0, 1, 0}},
+};
+
+// The light the pictures give from a direction of length 1: one picture of
+// all directions, or six sides.
+void source_light(const std::vector<LightPicture>& pictures, const double d[3], float out[3]) {
+    if (pictures.size() == 1) {
+        const LightPicture& p = pictures[0];
+        const double u = std::atan2(d[0], -d[2]) / (2 * kPiEnv) + 0.5;
+        const double v = std::acos(std::min(std::max(d[1], -1.0), 1.0)) / kPiEnv;
+        p.at(u * p.w, v * p.h, true, out);
+        return;
+    }
+    const double ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
+    const int side = ax >= ay && ax >= az ? (d[0] > 0 ? 0 : 1) : ay >= az ? (d[1] > 0 ? 2 : 3) : (d[2] > 0 ? 4 : 5);
+    const double (*cam)[3] = kSideCameras[side];
+    const double ahead = d[0] * cam[0][0] + d[1] * cam[0][1] + d[2] * cam[0][2];
+    const double right = (d[0] * cam[1][0] + d[1] * cam[1][1] + d[2] * cam[1][2]) / ahead;
+    const double up = (d[0] * cam[2][0] + d[1] * cam[2][1] + d[2] * cam[2][2]) / ahead;
+    const LightPicture& p = pictures[(size_t)side];
+    p.at((right + 1) * 0.5 * p.w, (1 - up) * 0.5 * p.h, false, out);
+}
+
+// The levels of the cube map and the nine numbers of the matt light.
+struct BuiltEnvironment {
+    std::vector<CubeLevel> levels;
+    GLfloat matt[27];
+};
+
+// Makes the cube map of `side` pixels from the pictures: level 0 as they
+// are, each further level blurred as a rougher surface mirrors (GGX, the
+// roughness of level k of `top` is k / top), down to kLastEnvironmentSide.
+void build_environment(const std::vector<LightPicture>& pictures, int side, BuiltEnvironment& out) {
+    // The pictures as a cube and its halves down to one pixel, each the mean of four.
+    std::vector<CubeLevel> plain;
+    plain.emplace_back(side);
+    for (int s = 0; s < 6; s++)
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++) {
+                double d[3];
+                cube_direction(s, (x + 0.5) / side, (y + 0.5) / side, d);
+                const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (double& c : d) c /= length;
+                source_light(pictures, d, plain[0].at(s, x, y));
+            }
+    for (int size = side / 2; size >= 1; size /= 2) {
+        const CubeLevel& from = plain.back();
+        CubeLevel half(size);
+        for (int s = 0; s < 6; s++)
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    for (int i = 0; i < 3; i++)
+                        half.at(s, x, y)[i] = 0.25f * (from.at(s, 2 * x, 2 * y)[i] + from.at(s, 2 * x + 1, 2 * y)[i] +
+                                                       from.at(s, 2 * x, 2 * y + 1)[i] + from.at(s, 2 * x + 1, 2 * y + 1)[i]);
+        plain.push_back(std::move(half));
+    }
+
+    int top = 0;
+    while ((side >> (top + 1)) >= kLastEnvironmentSide) top++;
+    out.levels.clear();
+    out.levels.push_back(plain[0]);
+    struct Tap { double x, y, z; int level; };
+    for (int k = 1; k <= top; k++) {
+        const int size = side >> k;
+        const double rough = (double)k / top, a = rough * rough, a2 = a * a;
+        // The directions the surface mirrors from when it faces +z, the same
+        // for every pixel: a fixed, even row of points (Hammersley), the
+        // more of them the fewer pixels the level has.
+        const int count = size >= 128 ? 16 : size >= 64 ? 32 : size >= 32 ? 64 : size >= 16 ? 128 : 256;
+        std::vector<Tap> taps;
+        for (int i = 0; i < count; i++) {
+            uint32_t bits = (uint32_t)i;
+            bits = (bits << 16) | (bits >> 16);
+            bits = ((bits & 0x55555555u) << 1) | ((bits & 0xAAAAAAAAu) >> 1);
+            bits = ((bits & 0x33333333u) << 2) | ((bits & 0xCCCCCCCCu) >> 2);
+            bits = ((bits & 0x0F0F0F0Fu) << 4) | ((bits & 0xF0F0F0F0u) >> 4);
+            bits = ((bits & 0x00FF00FFu) << 8) | ((bits & 0xFF00FF00u) >> 8);
+            const double u1 = (i + 0.5) / count, u2 = (double)bits / 4294967296.0;
+            const double cos2 = (1 - u2) / (1 + (a2 - 1) * u2);
+            const double hz = std::sqrt(cos2), hr = std::sqrt(std::max(0.0, 1 - cos2));
+            const double hx = hr * std::cos(2 * kPiEnv * u1), hy = hr * std::sin(2 * kPiEnv * u1);
+            Tap tap;
+            tap.x = 2 * hz * hx; tap.y = 2 * hz * hy; tap.z = 2 * hz * hz - 1;
+            if (tap.z <= 0) continue;
+            // The plain level whose pixels are as wide as the share of the
+            // sphere this direction stands for.
+            const double spread = a2 / (kPiEnv * (cos2 * (a2 - 1) + 1) * (cos2 * (a2 - 1) + 1));
+            const double stands_for = 4.0 / (count * spread), pixel = 4 * kPiEnv / (6.0 * side * side);
+            const double level = 0.5 * std::log2(stands_for / pixel) + 1;
+            tap.level = (int)std::min(std::max(std::floor(level + 0.5), 0.0), (double)(plain.size() - 1));
+            taps.push_back(tap);
+        }
+        CubeLevel made(size);
+        for (int s = 0; s < 6; s++)
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++) {
+                    double n[3];
+                    cube_direction(s, (x + 0.5) / size, (y + 0.5) / size, n);
+                    const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    for (double& c : n) c /= length;
+                    double t[3], b[3];
+                    if (std::fabs(n[1]) < 0.999) { t[0] = n[2]; t[1] = 0; t[2] = -n[0]; }
+                    else { t[0] = 0; t[1] = -n[2]; t[2] = n[1]; }
+                    const double tl = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                    for (double& c : t) c /= tl;
+                    b[0] = n[1] * t[2] - n[2] * t[1]; b[1] = n[2] * t[0] - n[0] * t[2]; b[2] = n[0] * t[1] - n[1] * t[0];
+                    double sum[3] = {0, 0, 0}, weight = 0;
+                    for (const Tap& tap : taps) {
+                        const double d[3] = {t[0] * tap.x + b[0] * tap.y + n[0] * tap.z, t[1] * tap.x + b[1] * tap.y + n[1] * tap.z,
+                                             t[2] * tap.x + b[2] * tap.y + n[2] * tap.z};
+                        float got[3];
+                        cube_light(plain[(size_t)tap.level], d, got);
+                        for (int i = 0; i < 3; i++) sum[i] += got[i] * tap.z;
+                        weight += tap.z;
+                    }
+                    float* into = made.at(s, x, y);
+                    for (int i = 0; i < 3; i++) into[i] = weight > 0 ? (float)(sum[i] / weight) : 0.0f;
+                }
+        out.levels.push_back(std::move(made));
+    }
+
+    // The matt light as spherical harmonics up to the second order, from a
+    // plain level of at most 32 pixels a side; each pixel counts with the
+    // share of the sphere it covers.
+    const CubeLevel* from = &plain[0];
+    for (const CubeLevel& level : plain)
+        if (level.size <= 32) { from = &level; break; }
+    double sums[9][3] = {{0}}, covered = 0;
+    for (int s = 0; s < 6; s++)
+        for (int y = 0; y < from->size; y++)
+            for (int x = 0; x < from->size; x++) {
+                double d[3];
+                cube_direction(s, (x + 0.5) / from->size, (y + 0.5) / from->size, d);
+                const double square = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], length = std::sqrt(square);
+                const double share = 1.0 / (square * length);
+                for (double& c : d) c /= length;
+                const double basis[9] = {1, d[1], d[2], d[0], d[0] * d[1], d[1] * d[2], 3 * d[2] * d[2] - 1, d[0] * d[2],
+                                         d[0] * d[0] - d[1] * d[1]};
+                const float* light = from->at(s, x, y);
+                for (int k = 0; k < 9; k++)
+                    for (int i = 0; i < 3; i++) sums[k][i] += light[i] * basis[k] * share;
+                covered += share;
+            }
+    // The square of each basis constant, times what the cosine of a matt
+    // surface leaves of its order (1, 2/3, 1/4), times the whole sphere.
+    static const double kOrder[9] = {0.282095 * 0.282095, 0.488603 * 0.488603 * 2 / 3, 0.488603 * 0.488603 * 2 / 3,
+                                     0.488603 * 0.488603 * 2 / 3, 1.092548 * 1.092548 / 4, 1.092548 * 1.092548 / 4,
+                                     0.315392 * 0.315392 / 4, 1.092548 * 1.092548 / 4, 0.546274 * 0.546274 / 4};
+    for (int k = 0; k < 9; k++)
+        for (int i = 0; i < 3; i++)
+            out.matt[k * 3 + i] = covered > 0 ? (GLfloat)(sums[k][i] * kOrder[k] * 4 * kPiEnv / covered) : 0.0f;
+}
+
+// The name an environment is kept and told by.
+std::string environment_name(const Surroundings& from) {
+    if (from.files.empty()) return from.file;
+    std::string name;
+    for (const std::string& file : from.files) name += (name.empty() ? "" : ", ") + file;
+    return name;
+}
+
+// Makes the cube map of an environment once per context. One that cannot be
+// made keeps the reason; one that found no room is tried again in a later drawing.
+GpuEnvironment& gpu_environment(const Surroundings& from) {
+    std::string key = from.files.empty() ? "1" : "6";
+    for (const std::string& file : from.files) key += "\n" + file;
+    if (from.files.empty()) key += "\n" + from.file;
+    auto found = g_context.environments.find(key);
+    if (found != g_context.environments.end()) {
+        if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
+        g_context.environments.erase(found);
+    }
+    std::vector<LightPicture> pictures(from.files.empty() ? 1 : 6);
+    std::string why;
+    int side = 0;
+    int64_t source_side = 0;
+    bool ok = true;
+    g_no_room = false;
+    for (size_t i = 0; i < pictures.size() && ok; i++) {
+        const std::string& path = from.files.empty() ? from.file : from.files[i];
+        ok = load_light(path, from.files.empty() ? EnvShape::AllDirections : EnvShape::Side, side, source_side, pictures[i], why);
+        if (!ok && !from.files.empty() && !why.empty()) why = path + ": " + why;
+    }
+    BuiltEnvironment built;
+    if (ok) {
+        try {
+            build_environment(pictures, side, built);
+        } catch (const std::bad_alloc&) {
+            ok = false;
+            why = "not enough memory for a cube map of " + std::to_string(side) + " pixels a side";
+        }
+    }
+    // The reference is taken after room_for_picture, which erases entries.
+    GpuEnvironment& e = g_context.environments[key];
+    e.last_frame = g_frame;
+    if (!ok) {
+        e.no_room = g_no_room;
+        e.why_not = e.no_room ? "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                                " bytes of SCENE.LIMIT(\"texture_bytes\")"
+                              : why;
+        return e;
+    }
+    GLint unit_before = GL_TEXTURE0, bound_before = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kEnvUnit));
+    glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &bound_before);
+    glGenTextures(1, &e.id);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, e.id);
+    std::vector<float> texels;
+    for (size_t k = 0; k < built.levels.size(); k++) {
+        const CubeLevel& level = built.levels[k];
+        const size_t pixels = (size_t)level.size * (size_t)level.size;
+        texels.resize(pixels * 4u);
+        for (int s = 0; s < 6; s++) {
+            const float* light = level.at(s, 0, 0);
+            for (size_t p = 0; p < pixels; p++) {
+                for (int i = 0; i < 3; i++) texels[p * 4u + (size_t)i] = std::min(std::max(light[p * 3u + (size_t)i], 0.0f), kMostRadiance);
+                texels[p * 4u + 3u] = 1.0f;
+            }
+            glTexImage2D((GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s), (GLint)k, GL_RGBA16F, level.size, level.size, 0, GL_RGBA,
+                         GL_FLOAT, texels.data());
+        }
+    }
+    e.top = (int)built.levels.size() - 1;
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, e.top);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, e.top > 0 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, (GLuint)bound_before);
+    gl.ActiveTexture((GLenum)unit_before);
+    std::memcpy(e.matt, built.matt, sizeof(e.matt));
+    e.bytes = environment_bytes(side);
+    return e;
+}
+
 // Keeps the textures of this drawing and, past 64 files, lets go of the rest.
 void close_textures() {
     const size_t kKept = 64;
@@ -1225,6 +1902,16 @@ void close_textures() {
         if (g_context.textures.size() > kKept && it->second.last_frame != g_frame) {
             if (it->second.id) glDeleteTextures(1, &it->second.id);
             it = g_context.textures.erase(it);
+            continue;
+        }
+        g_stats.texture_bytes += it->second.bytes;
+        ++it;
+    }
+    const size_t kKeptEnvironments = 4;
+    for (auto it = g_context.environments.begin(); it != g_context.environments.end();) {
+        if (g_context.environments.size() > kKeptEnvironments && it->second.last_frame != g_frame) {
+            if (it->second.id) glDeleteTextures(1, &it->second.id);
+            it = g_context.environments.erase(it);
             continue;
         }
         g_stats.texture_bytes += it->second.bytes;
@@ -1410,6 +2097,120 @@ void use_program(GLuint program) {
     g_program_in_use = program;
 }
 
+// The environment of the scene that is being drawn: its cube map, 0 for
+// none, and what a program gets of it: `how` is what its light is multiplied
+// with, the cosine and the sine of its turn, and its roughest level.
+struct EnvironmentUse {
+    GLuint map = 0;
+    GLfloat how[4] = {1, 1, 0, 0};
+    GLfloat matt[27];
+};
+EnvironmentUse g_env;
+
+// Takes the environment of a scene for this drawing and binds its cube map.
+// A scene without one, or with one that cannot be made, is drawn without.
+void use_environment(int64_t handle, const Object& scene) {
+    g_env = EnvironmentUse();
+    const Surroundings from = surroundings_of(scene);
+    if (from.file.empty() && from.files.empty()) return;
+    GpuEnvironment& e = gpu_environment(from);
+    e.last_frame = g_frame;
+    if (!e.id) {
+        warn(label_of(handle) + ": cannot use the environment " + environment_name(from) + " (" + e.why_not +
+             "), drawn without it");
+        return;
+    }
+    const double turn = scene.environmentrotation * 3.14159265358979323846 / 180.0;
+    g_env.map = e.id;
+    g_env.how[0] = (GLfloat)scene.environmentintensity;
+    g_env.how[1] = (GLfloat)std::cos(turn);
+    g_env.how[2] = (GLfloat)std::sin(turn);
+    g_env.how[3] = (GLfloat)e.top;
+    std::memcpy(g_env.matt, e.matt, sizeof(g_env.matt));
+    GLint unit_before = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kEnvUnit));
+    glBindTexture(GL_TEXTURE_CUBE_MAP, e.id);
+    gl.BindSampler((GLuint)kEnvUnit, 0);
+    gl.ActiveTexture((GLenum)unit_before);
+#ifndef __EMSCRIPTEN__
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+#endif
+}
+
+// One triangle over the whole picture. uInverse takes a place on the screen
+// back to a direction in the world; uEnv is `how` with the most a colour may
+// be in place of the roughest level.
+const char* kBackdropVertexShader =
+    "out vec2 vAt;\n"
+    "void main() {\n"
+    "    vAt = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);\n"
+    "    gl_Position = vec4(vAt, 1.0, 1.0);\n"
+    "}\n";
+
+const char* kBackdropFragmentShader =
+    "#ifdef GL_ES\n"
+    "precision highp samplerCube;\n"
+    "#endif\n"
+    "in vec2 vAt;\n"
+    "uniform mat4 uInverse;\n"
+    "uniform vec4 uEnv;\n"
+    "uniform samplerCube uEnvMap;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec4 front = uInverse * vec4(vAt, -1.0, 1.0);\n"
+    "    vec4 back = uInverse * vec4(vAt, 1.0, 1.0);\n"
+    "    vec3 d = normalize(back.xyz / back.w - front.xyz / front.w);\n"
+    "    vec3 turned = vec3(uEnv.y * d.x - uEnv.z * d.z, d.y, uEnv.z * d.x + uEnv.y * d.z);\n"
+    "    fragColor = vec4(min(textureLod(uEnvMap, turned, 0.0).rgb * uEnv.x, vec3(uEnv.w)), 1.0);\n"
+    "}\n";
+
+// Draws the environment of a scene whose "background" names it behind
+// everything; the cleared colour stays where there is none to show.
+void draw_backdrop(int64_t handle, const Object& scene, View mode, const double view[16], const double projection[16]) {
+    if (!scene.background_environment || mode == View::Overdraw) return;
+    use_environment(handle, scene);
+    if (!g_env.map) return;
+    // The camera's view without its place, so the picture is infinitely far away.
+    double turned[16], both[16], inverse[16];
+    std::memcpy(turned, view, sizeof(turned));
+    turned[12] = turned[13] = turned[14] = 0;
+    mat4_multiply(both, projection, turned);
+    if (!mat4_invert(inverse, both)) return;
+    GLfloat inverse_f[16];
+    for (int i = 0; i < 16; i++) {
+        if (!std::isfinite(inverse[i])) return;
+        inverse_f[i] = (GLfloat)inverse[i];
+    }
+    BackdropProgram& p = g_context.backdrop;
+    if (!p.id) {
+        p.id = link_program(kBackdropVertexShader, kBackdropFragmentShader, g_drawing_fn);
+        p.u_inverse = gl.GetUniformLocation(p.id, "uInverse");
+        p.u_env = gl.GetUniformLocation(p.id, "uEnv");
+        p.u_env_map = gl.GetUniformLocation(p.id, "uEnvMap");
+        gl.GenVertexArrays(1, &p.vao);
+    }
+    const GLboolean depth_test = glIsEnabled(GL_DEPTH_TEST), cull_face = glIsEnabled(GL_CULL_FACE), blend = glIsEnabled(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    gl.UseProgram(p.id);
+    g_program_in_use = p.id;
+    gl.UniformMatrix4fv(p.u_inverse, 1, GL_FALSE, inverse_f);
+    gl.Uniform4f(p.u_env, g_env.how[0], g_env.how[1], g_env.how[2], g_most);
+    gl.Uniform1i(p.u_env_map, kEnvUnit);
+    gl.BindVertexArray(p.vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    gl.BindVertexArray(0);
+    gl.UseProgram(0);
+    g_program_in_use = 0;
+    glDepthMask(GL_TRUE);
+    if (depth_test) glEnable(GL_DEPTH_TEST);
+    if (cull_face) glEnable(GL_CULL_FACE);
+    if (blend) glEnable(GL_BLEND);
+}
+
 const char* kLitVertexShader =
     "layout(location = 0) in vec3 aPosition;\n"
     "layout(location = 1) in vec3 aNormal;\n"
@@ -1586,6 +2387,27 @@ const char* kLitFragmentShader =
     "    float e = uFog.w * d;\n"
     "    return 1.0 - exp(-e * e);\n"
     "}\n"
+    // The environment. uEnv: what its light is multiplied with, the cosine
+    // and the sine of its turn around +y, the roughest level of the cube map.
+    // uEnvMatt: the matt light as nine numbers for each colour.
+    "#if HAS_ENV\n"
+    "#ifdef GL_ES\n"
+    "precision highp samplerCube;\n"
+    "#endif\n"
+    "uniform samplerCube uEnvMap;\n"
+    "uniform vec3 uEnvMatt[9];\n"
+    "uniform vec4 uEnv;\n"
+    "vec3 envTurned(vec3 d) {\n"
+    "    return vec3(uEnv.y * d.x - uEnv.z * d.z, d.y, uEnv.z * d.x + uEnv.y * d.z);\n"
+    "}\n"
+    "vec3 envMatt(vec3 facing) {\n"
+    "    vec3 d = envTurned(facing);\n"
+    "    vec3 sum = uEnvMatt[0] + uEnvMatt[1] * d.y + uEnvMatt[2] * d.z + uEnvMatt[3] * d.x + uEnvMatt[4] * (d.x * d.y) +\n"
+    "               uEnvMatt[5] * (d.y * d.z) + uEnvMatt[6] * (3.0 * d.z * d.z - 1.0) + uEnvMatt[7] * (d.x * d.z) +\n"
+    "               uEnvMatt[8] * (d.x * d.x - d.y * d.y);\n"
+    "    return max(sum, vec3(0.0)) * uEnv.x;\n"
+    "}\n"
+    "#endif\n"
     "vec3 gNormal;\n"
     "vec3 gToCamera;\n"
     "vec3 gMirror0;\n"
@@ -1722,6 +2544,9 @@ const char* kLitFragmentShader =
     "#if N_HEMI > 0\n"
     "    for (int i = 0; i < N_HEMI; i++) gMatt += 0.5 * (uHemiGround[i] + uHemiSky[i]);\n"
     "#endif\n"
+    "#if HAS_ENV\n"
+    "    gMatt += max(uEnvMatt[0], vec3(0.0)) * uEnv.x;\n"
+    "#endif\n"
     "    gReaches = gMatt;\n"
     "#if N_DIR > 0\n"
     "    for (int i = 0; i < N_DIR; i++) {\n"
@@ -1758,6 +2583,23 @@ const char* kLitFragmentShader =
     "#else\n"
     "#if N_HEMI > 0\n"
     "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
+    "#endif\n"
+    // The mirrored part of the environment: the level of the cube map that
+    // fits the roughness, times a fit of how much a surface of that roughness
+    // mirrors at this angle (scale and offset to its colour straight ahead).
+    "#if HAS_ENV\n"
+    "    gMatt += envMatt(gNormal);\n"
+    "#if MATERIAL == 3\n"
+    "    {\n"
+    "        float rougher = clamp(rough, 0.0, 1.0);\n"
+    "        float ndv = max(dot(gNormal, gToCamera), 0.0);\n"
+    "        vec4 r = rougher * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);\n"
+    "        float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;\n"
+    "        vec2 fit = vec2(-1.04, 1.04) * a004 + r.zw;\n"
+    "        vec3 seen = textureLod(uEnvMap, envTurned(reflect(-gToCamera, gNormal)), rougher * uEnv.w).rgb;\n"
+    "        gMirrored += seen * (gMirror0 * fit.x + fit.y) * uEnv.x;\n"
+    "    }\n"
+    "#endif\n"
     "#endif\n"
     "#if N_DIR > 0\n"
     "    for (int i = 0; i < N_DIR; i++) {\n"
@@ -1822,9 +2664,11 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
-    // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces.
+    // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces,
+    // bit 27 one that takes the light of an environment.
     uint32_t key = (uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
-                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u);
+                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u) |
+                   (g_env.map ? 1u << 27 : 0u);
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
@@ -1836,7 +2680,8 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n#define HAS_METAL_MAP " + (bound[MetalnessMap] ? "1" : "0") +
         "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
         "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) +
-        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") + "\n";
+        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") +
+        "\n#define HAS_ENV " + (g_env.map ? "1" : "0") + "\n";
     GLuint id = 0;
     try {
         id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
@@ -1869,6 +2714,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(morph.u_skin, "uSkin") AT(morph.u_skin_map, "uSkinMap")
     AT(u_toon, "uToon") AT(u_toon_shade, "uToonShade") AT(u_toon_rim, "uToonRim") AT(u_toon_spot, "uToonSpot")
     AT(u_toon_up, "uToonUp")
+    AT(u_env, "uEnv") AT(u_env_map, "uEnvMap") AT(u_env_matt, "uEnvMatt")
     #undef AT
     return p;
 }
@@ -1897,6 +2743,11 @@ void light_program(LitProgram& p) {
         gl.UniformMatrix4fv(p.u_shadow_matrix, g_shadows.count, GL_FALSE, g_shadows.matrix);
         gl.Uniform3fv(p.u_shadow_params, g_shadows.count, g_shadows.params);
         for (int i = 0; i < g_shadows.count; i++) gl.Uniform1i(p.u_shadow_map[i], kMapSlots + i);
+    }
+    if (g_env.map) {
+        gl.Uniform1i(p.u_env_map, kEnvUnit);
+        gl.Uniform4f(p.u_env, g_env.how[0], g_env.how[1], g_env.how[2], g_env.how[3]);
+        gl.Uniform3fv(p.u_env_matt, 9, g_env.matt);
     }
 }
 
@@ -2595,8 +3446,10 @@ void collect_lights(int64_t root, const double view[16], const double projection
         if (!o || o->parent == 0 || !find(o->parent)) break;
         top = o->parent;
     }
+    g_env = EnvironmentUse();
     if (!find(top)) return;
     const Object* scene = find(top);
+    if (scene->kind == Kind::Scene && g_shadows_wanted) use_environment(top, *scene);
     if (scene->kind == Kind::Scene && scene->fog != 0) {
         if (scene->fog == 1 && (!std::isfinite(scene->fognear) || !std::isfinite(scene->fogfar) ||
                                 !(scene->fogfar > scene->fognear)))
@@ -4532,6 +5385,8 @@ struct KeptState {
     GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
     GLint textures[kMapSlots + kMostShadows], samplers[kMapSlots + kMostShadows];
     GLint morph_texture = 0, morph_sampler = 0, skin_texture = 0, skin_sampler = 0;
+    GLint env_texture = 0, env_sampler = 0;
+    GLboolean seamless = GL_FALSE;
     GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
     GLboolean offset_fill = GL_FALSE;
 
@@ -4571,7 +5426,13 @@ struct KeptState {
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kSkinUnit));
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &skin_texture);
         glGetIntegerv(GL_SAMPLER_BINDING, &skin_sampler);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kEnvUnit));
+        glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &env_texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &env_sampler);
         gl.ActiveTexture((GLenum)unit);
+#ifndef __EMSCRIPTEN__
+        seamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+#endif
     }
     ~KeptState() {
         if (depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
@@ -4603,7 +5464,13 @@ struct KeptState {
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kSkinUnit));
         glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)skin_texture) ? (GLuint)skin_texture : 0);
         gl.BindSampler((GLuint)kSkinUnit, (GLuint)skin_sampler);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kEnvUnit));
+        glBindTexture(GL_TEXTURE_CUBE_MAP, glIsTexture((GLuint)env_texture) ? (GLuint)env_texture : 0);
+        gl.BindSampler((GLuint)kEnvUnit, (GLuint)env_sampler);
         gl.ActiveTexture((GLenum)unit);
+#ifndef __EMSCRIPTEN__
+        if (seamless) glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS); else glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+#endif
     }
     KeptState(const KeptState&) = delete;
     KeptState& operator=(const KeptState&) = delete;
@@ -5455,6 +6322,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
         Drawing drawing(fn);
         LensPass lens(lens_of(camera, root.view), width, height, fn);
         clear_to(root.background, root.view);
+        draw_backdrop(scene_handle, root, root.view, view, projection);
         draw_tree(scene_handle, root_world, view, projection, root.view);
         lens.finish(projection, camera.far_plane);
     }
@@ -5481,6 +6349,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
             Drawing drawing(fn);
             LensPass lens(lens_of(camera, mode), width, height, fn);
             clear_to(root.background, mode);
+            draw_backdrop(scene_handle, root, mode, view, projection);
             draw_tree(scene_handle, root_world, view, projection, mode);
             lens.finish(projection, camera.far_plane);
         }
@@ -5552,6 +6421,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
                 Drawing drawing(fn);
                 LensPass pass(lens, width, height, fn);
                 clear_to(root.background, mode);
+                draw_backdrop(scene_handle, root, mode, view, projection);
                 draw_tree(scene_handle, root_world, view, projection, mode);
                 pass.finish(projection, camera.far_plane);
             }

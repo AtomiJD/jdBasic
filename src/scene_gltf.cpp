@@ -701,7 +701,7 @@ std::string decoded(const char* uri) {
 // Pictures the extras name by a path: one is kept when it lies below the
 // folder of the glTF file, or is relative without ".."; any other is taken
 // out, so the object is made without that picture. With `of_node` the
-// same holds for the "font" of a label and the "map" of an emitter.
+// same holds for the "font" of a label, the "map" of an emitter and the "environment" of a scene.
 void keep_pictures_below(Json& extras, const std::string& folder, bool of_node = false) {
     auto slashed = [](std::string t) {
         for (char& c : t)
@@ -726,7 +726,7 @@ void keep_pictures_below(Json& extras, const std::string& folder, bool of_node =
     for (auto& m : extras.members) {
         if (m.second.type != Json::Text || m.second.text.empty()) continue;
         const std::string& name = m.first;
-        const bool picture = of_node ? name == "font" || name == "map"
+        const bool picture = of_node ? name == "font" || name == "map" || name == "environment"
                                         : name == "file" || (name.size() >= 3 && name.compare(name.size() - 3, 3, "map") == 0);
         if (!picture) continue;
         const std::string path = slashed(m.second.text);

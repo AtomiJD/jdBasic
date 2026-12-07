@@ -370,6 +370,11 @@ std::vector<std::string> saved_properties(Kind k) {
 // The same, and what only an object with morph targets or weights holds.
 std::vector<std::string> saved_properties(const Object& o) {
     std::vector<std::string> out = saved_properties(o.kind);
+    if (o.kind == Kind::Scene && o.environment.texture == 0 && o.environment.path.empty())
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [](const std::string& p) { return p.compare(0, 11, "environment") == 0; }),
+                  out.end());
+    if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
     if (o.kind == Kind::Geometry && !o.joints.empty()) out.push_back("joints");
@@ -445,7 +450,7 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
         case Prop::Handle: {
             auto found = places.find(v.handle);
             // A whole number that is no picture is a count, as the segments of a shape.
-            if (!is_map_name(p))
+            if (!is_map_name(p) && p != "environment")
                 out += std::to_string(v.handle);
             else if (found != places.end())
                 out += "{\"texture\": " + std::to_string(found->second) + "}";
@@ -453,6 +458,14 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
                 out += "\"\"";
             break;
         }
+        case Prop::Texts:
+            out += '[';
+            for (size_t i = 0; i < v.texts.size(); i++) {
+                if (i) out += ", ";
+                out += json_text(v.texts[i]);
+            }
+            out += ']';
+            break;
         case Prop::Weights:
             out += '{';
             for (size_t i = 0; i < v.weights.size(); i++) {
@@ -578,6 +591,7 @@ std::string prefab_text(int64_t root, const char* fn) {
             const Object* clip = find(a.clip);
             if (clip && clip->kind == Kind::Clip) parts.take(parts.clips, a.clip);
         }
+        if (o.kind == Kind::Scene) parts.take(parts.textures, o.environment.texture);
         if (o.kind != Kind::Mesh) continue;
         parts.take(parts.geometries, o.geometry);
         if (const Object* m = find(o.material)) {
@@ -719,6 +733,15 @@ Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
     if (name == "morph") return morphs_of(v, fn);
     if (name == "tracks" || name == "animations") return records_of(v, name, fn);
+    if (name == "files" && v.type == Json::Array) {
+        p.type = Prop::Texts;
+        for (const Json& item : v.items) {
+            if (item.type != Json::Text) fail(fn, "\"files\" must be a list of paths");
+            check_picture(name, item, fn);
+            p.texts.push_back(item.text);
+        }
+        return p;
+    }
     if (name == "weights" && v.type == Json::Object) {
         p.type = Prop::Weights;
         for (const auto& member : v.members) {
@@ -869,6 +892,19 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
                 set(h, m.first, animations, fn);
                 continue;
             }
+            if (m.first == "environment") {
+                check_picture(m.first, m.second, fn);
+                if (m.second.type == Json::Object) {
+                    const Json* n = m.second.member("texture");
+                    if (!n || m.second.members.size() != 1)
+                        fail(fn, "\"" + m.first + "\" must be a path or {\"texture\": n}");
+                    Prop p;
+                    p.type = Prop::Number;
+                    p.number = (double)made.textures[place_in(*n, made.textures.size(), "textures", fn)];
+                    set(h, m.first, p, fn);
+                    continue;
+                }
+            }
             if (k == Kind::Mesh && (m.first == "geometry" || m.first == "material")) {
                 const bool shape = m.first == "geometry";
                 const std::vector<int64_t>& list = shape ? made.geometries : made.materials;
@@ -970,7 +1006,8 @@ void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(
         if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
     for (const auto& m : entry.members) {
         if (skipped(m.first) || m.first == "positions") continue;
-        if (is_map_name(m.first) || m.first == "file" || m.first == "font") check_picture(m.first, m.second, fn);
+        if (is_map_name(m.first) || m.first == "file" || m.first == "font" || m.first == "environment")
+            check_picture(m.first, m.second, fn);
         if (is_map_name(m.first) && m.second.type == Json::Object) {
             const Json* n = m.second.member("texture");
             if (!n || m.second.members.size() != 1)
