@@ -202,6 +202,7 @@ struct Object {
     int resolution = 64;
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
     double cascades = 1, cascadesplit = 0.5;
+    double lightsize = 0, lightangle = 0;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
     double fogcolor[3] = {255, 255, 255};
