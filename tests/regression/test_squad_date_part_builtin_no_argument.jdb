@@ -1,0 +1,305 @@
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM caught AS BOOLEAN = FALSE
+DIM message AS STRING = ""
+DIM got AS DOUBLE = -1
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+SUB CheckRaised(name$ AS STRING, what$ AS STRING)
+    Check(caught, what$ + " raises a catchable error")
+    Check(got = -1, what$ + " gives no value")
+    Check(INSTR(message, name$ + ": expected at least 1 argument(s), got 0") >= 0, what$ + " says '" + name$ + ": expected at least 1 argument(s), got 0', got '" + message + "'")
+    caught = FALSE
+    message = ""
+    got = -1
+ENDSUB
+
+DIM d AS DATE = CVDATE("2024-01-15 10:20:30")
+DIM dates AS ARRAY = [CVDATE("2024-01-15 10:20:30"), CVDATE("2023-12-31 23:59:58")]
+DIM fields AS MAP = {"when": CVDATE("2024-01-15 10:20:30")}
+DIM idx AS INTEGER = 1
+
+FUNC Stamp() AS DATE
+    RETURN CVDATE("2024-01-15 10:20:30")
+ENDFUNC
+
+FUNC PartsInFunc(x AS DATE) AS STRING
+    RETURN STR$(YEAR(x)) + "/" + STR$(MONTH(x)) + "/" + STR$(DAY(x)) + " " + STR$(HOUR(x)) + ":" + STR$(MINUTE(x)) + ":" + STR$(SECOND(x)) + " " + STR$(WEEKDAY(x))
+ENDFUNC
+
+Check(YEAR(d) = 2024, "YEAR of a date variable is 2024")
+Check(MONTH(d) = 1, "MONTH of a date variable is 1")
+Check(DAY(d) = 15, "DAY of a date variable is 15")
+Check(HOUR(d) = 10, "HOUR of a date variable is 10")
+Check(MINUTE(d) = 20, "MINUTE of a date variable is 20")
+Check(SECOND(d) = 30, "SECOND of a date variable is 30")
+Check(WEEKDAY(d) = 1, "WEEKDAY of Monday 2024-01-15 is 1")
+Check(YEAR(CVDATE("2024-01-15 10:20:30")) = 2024, "YEAR of a CVDATE call is 2024")
+Check(DAY(CVDATE("2024-01-15")) = 15, "DAY of a CVDATE call is 15")
+Check(MONTH(DATEADD("M", 2, d)) = 3, "MONTH of a DATEADD expression is 3")
+Check(WEEKDAY(DATEADD("D", 5, d)) = 6, "WEEKDAY five days after Monday is 6")
+Check(WEEKDAY(CVDATE("2024-01-14")) = 0, "WEEKDAY of Sunday 2024-01-14 is 0")
+Check(YEAR(Stamp()) = 2024, "YEAR of a function answer is 2024")
+Check(HOUR(Stamp()) = 10, "HOUR of a function answer is 10")
+Check(YEAR(dates[1]) = 2023, "YEAR of the last array cell is 2023")
+Check(MONTH(dates[1]) = 12, "MONTH of the last array cell is 12")
+Check(DAY(dates[idx]) = 31, "DAY of an array cell by variable index is 31")
+Check(HOUR(dates[idx]) = 23, "HOUR of an array cell is 23")
+Check(MINUTE(dates[idx]) = 59, "MINUTE of an array cell is 59")
+Check(SECOND(dates[idx]) = 58, "SECOND of an array cell is 58")
+Check(WEEKDAY(dates[idx]) = 0, "WEEKDAY of Sunday 2023-12-31 in an array cell is 0")
+Check(YEAR(fields{"when"}) = 2024, "YEAR of a map field is 2024")
+Check(DAY(fields{"when"}) = 15, "DAY of a map field is 15")
+Check(PartsInFunc(d) = "2024/1/15 10:20:30 1", "all seven parts read inside a FUNC, got " + PartsInFunc(d))
+
+TRY
+    got = YEAR()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("YEAR", "YEAR() as a statement value")
+
+TRY
+    got = 1 + YEAR() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("YEAR", "YEAR() inside an expression")
+
+TRY
+    got = ABS(YEAR())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("YEAR", "YEAR() as an argument of ABS")
+
+TRY
+    dates[0] = YEAR()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("YEAR", "YEAR() written to an array cell")
+
+TRY
+    got = MONTH()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MONTH", "MONTH() as a statement value")
+
+TRY
+    got = 1 + MONTH() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MONTH", "MONTH() inside an expression")
+
+TRY
+    got = ABS(MONTH())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MONTH", "MONTH() as an argument of ABS")
+
+TRY
+    dates[0] = MONTH()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MONTH", "MONTH() written to an array cell")
+
+TRY
+    got = DAY()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("DAY", "DAY() as a statement value")
+
+TRY
+    got = 1 + DAY() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("DAY", "DAY() inside an expression")
+
+TRY
+    got = ABS(DAY())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("DAY", "DAY() as an argument of ABS")
+
+TRY
+    dates[0] = DAY()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("DAY", "DAY() written to an array cell")
+
+TRY
+    got = HOUR()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("HOUR", "HOUR() as a statement value")
+
+TRY
+    got = 1 + HOUR() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("HOUR", "HOUR() inside an expression")
+
+TRY
+    got = ABS(HOUR())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("HOUR", "HOUR() as an argument of ABS")
+
+TRY
+    dates[0] = HOUR()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("HOUR", "HOUR() written to an array cell")
+
+TRY
+    got = MINUTE()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MINUTE", "MINUTE() as a statement value")
+
+TRY
+    got = 1 + MINUTE() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MINUTE", "MINUTE() inside an expression")
+
+TRY
+    got = ABS(MINUTE())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MINUTE", "MINUTE() as an argument of ABS")
+
+TRY
+    dates[0] = MINUTE()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("MINUTE", "MINUTE() written to an array cell")
+
+TRY
+    got = SECOND()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("SECOND", "SECOND() as a statement value")
+
+TRY
+    got = 1 + SECOND() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("SECOND", "SECOND() inside an expression")
+
+TRY
+    got = ABS(SECOND())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("SECOND", "SECOND() as an argument of ABS")
+
+TRY
+    dates[0] = SECOND()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("SECOND", "SECOND() written to an array cell")
+
+TRY
+    got = WEEKDAY()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("WEEKDAY", "WEEKDAY() as a statement value")
+
+TRY
+    got = 1 + WEEKDAY() * 2
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("WEEKDAY", "WEEKDAY() inside an expression")
+
+TRY
+    got = ABS(WEEKDAY())
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("WEEKDAY", "WEEKDAY() as an argument of ABS")
+
+TRY
+    dates[0] = WEEKDAY()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("WEEKDAY", "WEEKDAY() written to an array cell")
+
+FUNC ZeroInFunc() AS DOUBLE
+    DIM r AS DOUBLE = -1
+    TRY
+        r = DAY()
+    CATCH
+        caught = TRUE
+        message = ERRMSG$
+    ENDTRY
+    RETURN r
+ENDFUNC
+
+got = ZeroInFunc()
+CheckRaised("DAY", "DAY() inside a FUNC")
+
+Check(YEAR(d) = 2024, "YEAR still works with one argument after the zero-argument errors")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
