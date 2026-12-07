@@ -82,6 +82,19 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"}))
                 return Access::ReadWrite;
             break;
+        case Kind::Lines:
+            if (one_of(p, {"positions", "mode", "strips", "width", "widths", "worldwidth", "color", "colors", "intensity",
+                           "opacity", "blending", "cap", "dash", "gap", "dashoffset", "worlddash", "depthtest",
+                           "frustumculled"}))
+                return Access::ReadWrite;
+            if (p == "vertices") return Access::ReadOnly;
+            break;
+        case Kind::Points:
+            if (one_of(p, {"positions", "size", "sizes", "worldsize", "shape", "soft", "color", "colors", "intensity",
+                           "opacity", "blending", "depthtest", "frustumculled"}))
+                return Access::ReadWrite;
+            if (p == "vertices") return Access::ReadOnly;
+            break;
         case Kind::Ambient:
             if (one_of(p, {"color", "intensity"})) return Access::ReadWrite;
             break;
@@ -359,7 +372,8 @@ void detach(int64_t handle, Object& o) {
 }  // namespace
 
 bool is_node(Kind k) {
-    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || is_camera(k) ||
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || k == Kind::Lines ||
+           k == Kind::Points || is_camera(k) ||
            is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
@@ -402,6 +416,8 @@ const char* kind_name(Kind k) {
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
+        case Kind::Lines:        return "lines";
+        case Kind::Points:       return "points";
     }
     return "";
 }
@@ -423,7 +439,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon};
+                                 Kind::Toon, Kind::Lines, Kind::Points};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -433,6 +449,7 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
                 case Kind::Label:    o->size = 1; break;
+                case Kind::Points:   o->size = 4; break;
                 default: break;
             }
             g_objects.push_back(std::move(o));
@@ -753,6 +770,10 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "highlight") { out = {&Object::highlight, 0, 1, false}; return true; }
     if (p == "highlightsize") { out = {&Object::highlightsize, 0, 1, false}; return true; }
     if (p == "outline") { out = {&Object::outline, 0, 64, false}; return true; }
+    if (p == "width") { out = {&Object::width, 0, none, false}; return true; }
+    if (p == "dash") { out = {&Object::dash, 0, none, false}; return true; }
+    if (p == "gap") { out = {&Object::gap, 0, none, false}; return true; }
+    if (p == "soft") { out = {&Object::soft, 0, 1, false}; return true; }
     return false;
 }
 
@@ -854,6 +875,130 @@ Prop get_texture(const Object& o, const std::string& p) {
     return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
+// A property of a "lines" or "points" node that only these two kinds have,
+// or that they check in their own way; false for any other.
+bool set_marks(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    const bool lines = o.kind == Kind::Lines;
+    const size_t vertices = o.positions.size() / 3;
+    if (p == "positions") {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each vertex, got " + std::to_string(n));
+        if (n / 3 > kMostMarks)
+            fail(fn, std::string("a ") + quoted(kind_name(o.kind)) + " holds at most " + std::to_string(kMostMarks) + " vertices");
+        if (lines && o.line_mode == 2 && (n / 3) % 2 != 0)
+            fail(fn, quoted(p) + " needs an even number of vertices with the mode \"segments\", got " + std::to_string(n / 3));
+        for (double d : v.vector)
+            if (!std::isfinite(d)) fail(fn, quoted(p) + " needs finite numbers");
+        if (n / 3 != vertices) { o.colors.clear(); o.factors.clear(); o.strips.clear(); }
+        o.positions = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "colors") {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n != 0 && n != vertices * 3)
+            fail(fn, quoted(p) + " needs 3 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d <= 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
+        o.colors = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == (lines ? "widths" : "sizes")) {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n != 0 && n != vertices)
+            fail(fn, quoted(p) + " needs 1 number for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0) || !std::isfinite(d)) fail(fn, quoted(p) + " needs numbers of 0 or more");
+        o.factors = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "blending") {
+        if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive"))
+            fail(fn, quoted(p) + " needs \"normal\" or \"additive\"");
+        o.additive = v.text == "additive";
+        return true;
+    }
+    if (p == "depthtest") { o.depthtest = bool_in(v, p, fn); return true; }
+    if (p == (lines ? "worldwidth" : "worldsize")) { o.world_units = bool_in(v, p, fn); return true; }
+    if (!lines) {
+        if (p == "shape") {
+            if (v.type != Prop::Text || (v.text != "round" && v.text != "square"))
+                fail(fn, quoted(p) + " needs \"round\" or \"square\"");
+            o.square = v.text == "square";
+            return true;
+        }
+        return false;
+    }
+    if (p == "mode") {
+        if (v.type != Prop::Text || (v.text != "strip" && v.text != "loop" && v.text != "segments"))
+            fail(fn, quoted(p) + " needs \"strip\", \"loop\" or \"segments\"");
+        if (v.text == "segments" && vertices % 2 != 0)
+            fail(fn, "the mode \"segments\" needs an even number of vertices, there are " + std::to_string(vertices));
+        o.line_mode = v.text == "loop" ? 1 : v.text == "segments" ? 2 : 0;
+        o.revision++;
+        return true;
+    }
+    if (p == "strips") {
+        array_in(v, p, fn);
+        double sum = 0;
+        for (double d : v.vector) {
+            if (!(d >= 1) || d != std::floor(d) || d > (double)kMostMarks)
+                fail(fn, quoted(p) + " needs whole numbers of at least 1");
+            sum += d;
+        }
+        if (!v.vector.empty() && sum != (double)vertices)
+            fail(fn, quoted(p) + " must add up to the " + std::to_string(vertices) + " vertices, they add up to " + plain_number(sum));
+        o.strips = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "cap") {
+        if (v.type != Prop::Text || (v.text != "round" && v.text != "butt"))
+            fail(fn, quoted(p) + " needs \"round\" or \"butt\"");
+        o.butt = v.text == "butt";
+        return true;
+    }
+    if (p == "worlddash") {
+        o.world_dash = bool_in(v, p, fn);
+        o.revision++;
+        return true;
+    }
+    if (p == "dashoffset") {
+        const double n = number_in(v, p, fn);
+        if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a finite number");
+        o.dashoffset = n;
+        return true;
+    }
+    return false;
+}
+
+// The same properties on their way out; false for any other.
+bool get_marks(const Object& o, const std::string& p, Prop& out) {
+    const bool lines = o.kind == Kind::Lines;
+    if (p == "positions") { out = vector_out(o.positions.data(), o.positions.size()); return true; }
+    if (p == "colors")    { out = vector_out(o.colors.data(), o.colors.size()); return true; }
+    if (p == (lines ? "widths" : "sizes")) { out = vector_out(o.factors.data(), o.factors.size()); return true; }
+    if (p == "vertices")  { out = handle_out((int64_t)(o.positions.size() / 3)); return true; }
+    if (p == "blending")  { out = text_out(o.additive ? "additive" : "normal"); return true; }
+    if (p == "depthtest") { out = bool_out(o.depthtest); return true; }
+    if (p == (lines ? "worldwidth" : "worldsize")) { out = bool_out(o.world_units); return true; }
+    if (!lines) {
+        if (p == "shape") { out = text_out(o.square ? "square" : "round"); return true; }
+        return false;
+    }
+    if (p == "mode")   { out = text_out(o.line_mode == 1 ? "loop" : o.line_mode == 2 ? "segments" : "strip"); return true; }
+    if (p == "strips") { out = vector_out(o.strips.data(), o.strips.size()); return true; }
+    if (p == "cap")    { out = text_out(o.butt ? "butt" : "round"); return true; }
+    if (p == "worlddash")  { out = bool_out(o.world_dash); return true; }
+    if (p == "dashoffset") { out = number_out(o.dashoffset); return true; }
+    return false;
+}
+
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     Object& o = object_at(handle, fn);
     About about(handle);
@@ -910,6 +1055,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.view = view_from_name(v.text, fn);
         return;
     }
+    if ((o.kind == Kind::Lines || o.kind == Kind::Points) && set_marks(o, p, v, fn)) return;
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
     if (o.kind == Kind::Label) {
         if (p == "text") {
@@ -1106,6 +1252,10 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "projection")  { double m[16]; projection_matrix(o, m, fn); return vector_out(m, 16); }
     if (p == "background") return vector_out(o.background, 3);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
+    if (o.kind == Kind::Lines || o.kind == Kind::Points) {
+        Prop marks;
+        if (get_marks(o, p, marks)) return marks;
+    }
     if (p == "color")      return vector_out(o.color, 3);
     if (o.kind == Kind::Label) {
         if (p == "text") return text_out(o.text);
@@ -1411,6 +1561,27 @@ View view_from_name(const std::string& name, const char* fn) {
     fail(fn, "unknown view " + quoted(name));
 }
 
+bool marks_bounds(const Object& node, double lo[3], double hi[3], double& factor) {
+    if (node.positions.size() < 3) return false;
+    if (node.marks_measured != node.revision) {
+        for (int axis = 0; axis < 3; axis++) {
+            double least = node.positions[axis], most = least;
+            for (size_t i = axis; i < node.positions.size(); i += 3) {
+                least = std::min(least, node.positions[i]);
+                most = std::max(most, node.positions[i]);
+            }
+            node.marks_box[axis] = least;
+            node.marks_box[3 + axis] = most;
+        }
+        node.marks_factor = node.factors.empty() ? 1.0 : 0.0;
+        for (double f : node.factors) node.marks_factor = std::max(node.marks_factor, f);
+        node.marks_measured = node.revision;
+    }
+    for (int axis = 0; axis < 3; axis++) { lo[axis] = node.marks_box[axis]; hi[axis] = node.marks_box[3 + axis]; }
+    factor = node.marks_factor;
+    return true;
+}
+
 bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
     struct Visit { int64_t handle; double world[16]; };
     std::vector<Visit> pending;
@@ -1455,6 +1626,21 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
                     }
                     any = true;
                 }
+            }
+        }
+        double marks_lo[3], marks_hi[3], factor;
+        if ((node->kind == Kind::Lines || node->kind == Kind::Points) && marks_bounds(*node, marks_lo, marks_hi, factor)) {
+            for (int corner = 0; corner < 8; corner++) {
+                double p[3], w[3];
+                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? marks_hi[axis] : marks_lo[axis];
+                for (int row = 0; row < 3; row++)
+                    w[row] = at.world[row] * p[0] + at.world[4 + row] * p[1] + at.world[8 + row] * p[2] + at.world[12 + row];
+                if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
+                for (int row = 0; row < 3; row++) {
+                    lo[row] = any ? std::min(lo[row], w[row]) : w[row];
+                    hi[row] = any ? std::max(hi[row], w[row]) : w[row];
+                }
+                any = true;
             }
         }
         for (int64_t kid : node->children) {
@@ -1668,6 +1854,10 @@ std::vector<std::string> own_properties(Kind k) {
                            "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"};
         case Kind::Label:        return {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"};
+        case Kind::Lines:        return {"mode", "width", "worldwidth", "color", "intensity", "opacity", "blending", "cap",
+                                         "dash", "gap", "dashoffset", "worlddash", "depthtest", "frustumculled", "vertices"};
+        case Kind::Points:       return {"size", "worldsize", "shape", "soft", "color", "intensity", "opacity", "blending",
+                                         "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
                                          "shadowfar"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};

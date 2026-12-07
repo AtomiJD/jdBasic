@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon };
+                  Standard, Texture, Emitter, Label, Toon, Lines, Points };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -36,6 +36,8 @@ struct Shape {
 // The most vertices and the most triangles of a "geometry".
 const size_t kMostVertices = 4000000;
 const size_t kMostInstances = 1000000;
+// The most vertices of a "lines" and of a "points" node.
+const size_t kMostMarks = 1000000;
 // The most characters of the "text" of a label.
 const size_t kMostLabelCharacters = 10000;
 // The most morph targets of a "geometry", and the most vertices its targets
@@ -188,6 +190,17 @@ struct Object {
     double outline = 0, outlinecolor[3] = {0, 0, 0};
     // a "geometry": a factor for the width of the line at each vertex, or none
     std::vector<double> outlineweights;
+    // "lines" and "points": "positions", "colors", "color", "intensity",
+    // "opacity", "width", "size", "additive" and "frustumculled" are the fields
+    // above, and `revision` counts the changes of what their buffer holds.
+    std::vector<double> factors;  // "widths" or "sizes": one for each vertex, or none
+    std::vector<double> strips;   // the vertices of each stroke, or none
+    int line_mode = 0;            // 0 strip, 1 loop, 2 segments
+    bool butt = false, square = false, world_units = false, world_dash = false, depthtest = true;
+    double dash = 0, gap = 0, dashoffset = 0, soft = 0;
+    // the box around the vertices, the largest factor, and what they were made from
+    mutable double marks_box[6] = {0, 0, 0, 0, 0, 0}, marks_factor = 1;
+    mutable uint64_t marks_measured = ~(uint64_t)0;
 };
 
 // A property value on its way in or out. On the way in only Number, Vector,
@@ -267,9 +280,14 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
 // What one of the pictures of a material resolves to.
 Lookup lookup_of(const Object& material, int slot);
 
-// The world box around the visible meshes of a node and below. false when
-// there is none.
+// The world box around the visible meshes and the vertices of the visible
+// "lines" and "points" of a node and below. false when there is none.
 bool world_bounds(int64_t handle, double lo[3], double hi[3]);
+
+// The box around the vertices of a "lines" or "points" node, in its space,
+// and the largest of its "widths" or "sizes" (1 without them). False without
+// a vertex.
+bool marks_bounds(const Object& node, double lo[3], double hi[3], double& factor);
 
 // The names from the top of the tree down to the node, joined with /.
 std::string path_of(int64_t handle);

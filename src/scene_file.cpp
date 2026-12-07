@@ -349,6 +349,9 @@ bool is_map_name(const std::string& p) {
 std::vector<std::string> saved_properties(Kind k) {
     std::vector<std::string> out;
     if (k == Kind::Geometry) return {"positions", "normals", "uvs", "colors", "indices", "outlineweights"};
+    // The arrays of a "lines" or "points" node, the positions first: the others are measured against them.
+    if (k == Kind::Lines) out = {"positions", "strips", "widths", "colors"};
+    if (k == Kind::Points) out = {"positions", "sizes", "colors"};
     for (const std::string& p : own_properties(k))
         if (p != "vertices" && p != "triangles" && p != "bounds") out.push_back(p);
     if (k == Kind::Mesh) {
@@ -719,8 +722,11 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (now.json->member("rotation") && now.json->member("quaternion"))
             fail(fn, "a node has \"rotation\" or \"quaternion\", not both");
         const Json* children = nullptr;
+        // The other arrays of a "lines" or "points" node are measured against its vertices.
+        const Json* positions = (k == Kind::Lines || k == Kind::Points) ? now.json->member("positions") : nullptr;
+        if (positions) set(h, "positions", prop_of(*positions, "positions", fn), fn);
         for (const auto& m : now.json->members) {
-            if (m.first == "kind") continue;
+            if (m.first == "kind" || (positions && m.first == "positions")) continue;
             if (m.first == "children") { children = &m.second; continue; }
             if (m.first == "lookat") fail(fn, "a node in a prefab has no member \"lookat\"");
             if (m.first == "font" || (k == Kind::Emitter && m.first == "map")) check_picture(m.first, m.second, fn);
