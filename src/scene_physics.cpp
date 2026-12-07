@@ -11,6 +11,12 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -32,6 +38,7 @@
 #include <memory>
 #include <string>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -120,14 +127,18 @@ struct BodyRecord {
     Form form = Form::Box;
     bool alive = false;
     bool sensor = false;
+    std::vector<int64_t> joints;
 };
 
-// What a sensor notices: the bodies that came into it and left it.
+// What PHYSICS.STEP tells the program: a body came into a sensor or left it,
+// or a joint broke. For a joint, sensor and other are its two bodies.
 struct Touch {
     bool enter = true;
     int64_t sensor = 0, other = 0;
     int64_t sensor_node = 0, other_node = 0;
     int64_t step = 0;
+    int64_t joint = 0;
+    double force = 0;
 };
 
 class Touches final : public JPH::ContactListener {
@@ -138,6 +149,13 @@ public:
     };
     std::unordered_map<uint64_t, Inside> inside;
     std::vector<Touch> fresh;
+    // Pairs of bodies a joint keeps from colliding, with the count of such joints.
+    std::unordered_map<uint64_t, int> apart;
+
+    JPH::ValidateResult OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg, const JPH::CollideShapeResult&) override {
+        if (!apart.empty() && apart.count(key_of(a.GetID(), b.GetID()))) return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+        return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
 
     static uint64_t key_of(const JPH::BodyID& a, const JPH::BodyID& b) {
         const uint64_t low = std::min(a.GetIndexAndSequenceNumber(), b.GetIndexAndSequenceNumber());
@@ -201,6 +219,9 @@ struct World {
     std::vector<Touch> told;
     std::map<int64_t, Figure> figures;
     std::unordered_map<int64_t, int64_t> of_node;
+    // Bodies that were made since the last flush and are not in the world yet.
+    std::vector<JPH::BodyID> waiting;
+    std::vector<JPH::BodyID> waiting_awake;
     double gravity[3] = {0, -9.81, 0};
     double step = 1.0 / 60.0;
     double time = 0;
@@ -220,6 +241,44 @@ std::map<int64_t, BodyRecord> g_bodies;
 int64_t g_last_handle = 0;
 std::unique_ptr<World> g_world;
 bool g_telling = false;
+
+enum class Tie { Point, Fixed, Hinge, Slider, Cone, Distance, Spring };
+enum class Drive { Off, Speed, Target };
+
+const char* tie_name(Tie t) {
+    switch (t) {
+        case Tie::Point: return "point";
+        case Tie::Fixed: return "fixed";
+        case Tie::Hinge: return "hinge";
+        case Tie::Slider: return "slider";
+        case Tie::Cone: return "cone";
+        case Tie::Distance: return "distance";
+        default: return "spring";
+    }
+}
+
+// A joint between body a and body b; b is 0 for the world. Inside Jolt b is
+// the first body and a the second, so angles and ways count a against b.
+struct JointRecord {
+    JPH::Ref<JPH::TwoBodyConstraint> made;
+    Tie kind = Tie::Point;
+    int64_t a = 0, b = 0;
+    double at_a[3] = {0, 0, 0};       // the anchor in the frame of a
+    double at_b[3] = {0, 0, 0};       // the anchor in the frame of b
+    double axis_a[3] = {0, 1, 0};     // the axis in the frame of a
+    double low = 0, high = 0, length = 0;
+    double frequency = 0, damping = 0;
+    double speed = 0, target = 0, torque = 0;
+    double breakforce = 0;
+    Drive drive = Drive::Off;
+    bool collide = false;
+};
+
+const size_t kMostJoints = 65536;
+
+// The joints by their handles, which come from the count of the bodies.
+std::map<int64_t, JointRecord> g_joints;
+std::set<int64_t> g_breakable;
 
 void trace_nothing(const char*, ...) {}
 
@@ -439,12 +498,66 @@ JPH::Quat quat_of(const double q[4]) {
 BodyRecord& body_at(const Value& v, const char* fn) {
     const int64_t handle = whole_in(v, "a body handle", fn);
     auto found = g_bodies.find(handle);
-    if (found == g_bodies.end()) fail(fn, std::to_string(handle) + " is not a body");
+    if (found == g_bodies.end())
+        fail(fn, std::to_string(handle) + (g_joints.count(handle) ? " is a joint, not a body" : " is not a body"));
     return found->second;
+}
+
+// Puts the bodies made since the last flush into the world in one batch.
+// They wake in the order they were made.
+void flush(World& w) {
+    if (w.waiting.empty()) return;
+    JPH::BodyInterface& bodies = w.system.GetBodyInterface();
+    if (w.waiting.size() == 1) {
+        bodies.AddBody(w.waiting[0], JPH::EActivation::DontActivate);
+    } else {
+        std::vector<JPH::BodyID> batch = w.waiting;
+        const JPH::BodyInterface::AddState state = bodies.AddBodiesPrepare(batch.data(), (int)batch.size());
+        bodies.AddBodiesFinalize(batch.data(), (int)batch.size(), state, JPH::EActivation::DontActivate);
+    }
+    if (!w.waiting_awake.empty()) bodies.ActivateBodies(w.waiting_awake.data(), (int)w.waiting_awake.size());
+    w.waiting.clear();
+    w.waiting_awake.clear();
+}
+
+void wake(World& w, int64_t handle) {
+    auto found = g_bodies.find(handle);
+    if (found == g_bodies.end() || !found->second.alive || found->second.motion != Motion::Dynamic) return;
+    w.system.GetBodyInterface().ActivateBody(found->second.id);
+}
+
+uint64_t pair_of(const JointRecord& j) {
+    auto a = g_bodies.find(j.a);
+    auto b = g_bodies.find(j.b);
+    if (a == g_bodies.end() || b == g_bodies.end()) return 0;
+    return Touches::key_of(a->second.id, b->second.id);
+}
+
+// Takes a joint out of the world and forgets its handle.
+void drop_joint(World& w, int64_t handle) {
+    auto found = g_joints.find(handle);
+    if (found == g_joints.end()) return;
+    JointRecord& j = found->second;
+    w.system.RemoveConstraint(j.made);
+    if (!j.collide && j.b != 0) {
+        auto pair = w.touches.apart.find(pair_of(j));
+        if (pair != w.touches.apart.end() && --pair->second <= 0) w.touches.apart.erase(pair);
+    }
+    for (int64_t end : {j.a, j.b}) {
+        auto body = g_bodies.find(end);
+        if (body == g_bodies.end()) continue;
+        std::vector<int64_t>& list = body->second.joints;
+        list.erase(std::remove(list.begin(), list.end(), handle), list.end());
+        wake(w, end);
+    }
+    g_breakable.erase(handle);
+    g_joints.erase(found);
 }
 
 void drop_body(World& w, BodyRecord& b) {
     if (!b.alive) return;
+    const std::vector<int64_t> joints = b.joints;
+    for (int64_t joint : joints) drop_joint(w, joint);
     if (b.motion == Motion::Figure) {
         w.figures.erase(b.node);
     } else {
@@ -463,7 +576,7 @@ struct BodyOptions {
     double radius = 0.5, height = 1, mass = 0;
     Form form = Form::Box;
     Motion motion = Motion::Dynamic;
-    bool sensor = false, has_motion = false;
+    bool sensor = false, has_motion = false, asleep = false;
     double friction = 0.5, bounce = 0, damping = 0, gravity = 1;
     double velocity[3] = {0, 0, 0}, spin[3] = {0, 0, 0};
 };
@@ -546,6 +659,9 @@ BodyOptions options_in(const Value* map, const char* fn) {
         } else if (name == "sensor") {
             if (v.type != ValueType::BOOLEAN) fail(fn, in_quotes(name) + " must be TRUE or FALSE");
             o.sensor = v.to_bool();
+        } else if (name == "asleep") {
+            if (v.type != ValueType::BOOLEAN) fail(fn, in_quotes(name) + " must be TRUE or FALSE");
+            o.asleep = v.to_bool();
         } else if (name == "velocity") {
             vector_in(v, o.velocity, name, fn);
         } else if (name == "spin") {
@@ -563,6 +679,10 @@ BodyOptions options_in(const Value* map, const char* fn) {
     if (o.sensor && o.motion == Motion::Dynamic) fail(fn, "a sensor is static or kinematic");
     if (o.form == Form::Mesh && o.motion == Motion::Dynamic)
         fail(fn, "a mesh shape is static or kinematic; a dynamic body takes a hull");
+    if (o.asleep && o.sensor) fail(fn, "a sensor does not sleep");
+    if (o.asleep)
+        for (int k = 0; k < 3; k++)
+            if (o.velocity[k] != 0 || o.spin[k] != 0) fail(fn, "a body that is made asleep has no \"velocity\" and no \"spin\"");
     return o;
 }
 
@@ -707,10 +827,11 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         settings.mMassPropertiesOverride.mMass = (float)opt.mass;
     }
-    JPH::BodyInterface& bodies = w.system.GetBodyInterface();
-    const JPH::BodyID id = bodies.CreateAndAddBody(settings, opt.motion == Motion::Static && !opt.sensor ? JPH::EActivation::DontActivate
-                                                                                       : JPH::EActivation::Activate);
-    if (id.IsInvalid()) fail(fn, "the world has no room for another body");
+    JPH::Body* created = w.system.GetBodyInterface().CreateBody(settings);
+    if (!created) fail(fn, "the world has no room for another body");
+    const JPH::BodyID id = created->GetID();
+    w.waiting.push_back(id);
+    if (!opt.asleep && (opt.motion != Motion::Static || opt.sensor)) w.waiting_awake.push_back(id);
 
     BodyRecord record;
     record.id = id;
@@ -720,7 +841,7 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
     record.alive = true;
     record.sensor = opt.sensor;
     const int64_t handle = ++g_last_handle;
-    bodies.SetUserData(id, (JPH::uint64)handle);
+    created->SetUserData((JPH::uint64)handle);
     g_bodies[handle] = record;
     w.of_node[node] = handle;
     w.alive++;
@@ -879,7 +1000,58 @@ void write_figure(World& w, BodyRecord& b, const std::string& name, const Value&
     }
 }
 
+double length_of(const double v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// The force with which a joint held its anchors together in the last step.
+double force_of(const JointRecord& j, double step) {
+    const JPH::TwoBodyConstraint* c = j.made;
+    double impulse = 0;
+    switch (j.kind) {
+        case Tie::Point: impulse = static_cast<const JPH::PointConstraint*>(c)->GetTotalLambdaPosition().Length(); break;
+        case Tie::Fixed: impulse = static_cast<const JPH::FixedConstraint*>(c)->GetTotalLambdaPosition().Length(); break;
+        case Tie::Hinge: impulse = static_cast<const JPH::HingeConstraint*>(c)->GetTotalLambdaPosition().Length(); break;
+        case Tie::Cone: impulse = static_cast<const JPH::ConeConstraint*>(c)->GetTotalLambdaPosition().Length(); break;
+        case Tie::Slider: {
+            const JPH::SliderConstraint* s = static_cast<const JPH::SliderConstraint*>(c);
+            const JPH::Vector<2> across = s->GetTotalLambdaPosition();
+            const double part[3] = {across[0], across[1], s->GetTotalLambdaPositionLimits()};
+            impulse = length_of(part);
+            break;
+        }
+        default: impulse = std::fabs(static_cast<const JPH::DistanceConstraint*>(c)->GetTotalLambdaPosition()); break;
+    }
+    const double force = impulse / step;
+    return std::isfinite(force) ? force : 0;
+}
+
+// Takes the joints out that were held with more than their breaking force.
+void break_joints(World& w) {
+    std::vector<Touch> broken;
+    for (int64_t handle : g_breakable) {
+        const JointRecord& j = g_joints.at(handle);
+        if (!j.made->IsActive()) continue;
+        const double force = force_of(j, w.step);
+        if (!(force > j.breakforce)) continue;
+        Touch t;
+        t.joint = handle;
+        t.sensor = j.a;
+        t.other = j.b;
+        t.force = force;
+        t.step = w.steps;
+        auto a = g_bodies.find(j.a);
+        auto b = g_bodies.find(j.b);
+        t.sensor_node = a == g_bodies.end() ? 0 : a->second.node;
+        t.other_node = b == g_bodies.end() ? 0 : b->second.node;
+        broken.push_back(t);
+    }
+    for (const Touch& t : broken) {
+        drop_joint(w, t.joint);
+        w.told.push_back(t);
+    }
+}
+
 int64_t advance(World& w, int64_t n, const char* fn) {
+    flush(w);
     JPH::BodyInterface& bodies = w.system.GetBodyInterface();
     for (auto entry = g_bodies.begin(); entry != g_bodies.end();) {
         BodyRecord& b = entry->second;
@@ -917,6 +1089,7 @@ int64_t advance(World& w, int64_t n, const char* fn) {
             w.told.push_back(t);
         }
         fresh.clear();
+        if (!g_breakable.empty()) break_joints(w);
     }
     if (n == 0) return 0;
     for (auto& entry : g_bodies) {
@@ -1017,13 +1190,451 @@ void write(World& w, BodyRecord& b, const std::string& name, const Value& v, con
     }
 }
 
+// ── joints ──────────────────────────────────────────────
+
+void rotate(const double q[4], const double v[3], double out[3]) {
+    const double t[3] = {2 * (q[1] * v[2] - q[2] * v[1]), 2 * (q[2] * v[0] - q[0] * v[2]), 2 * (q[0] * v[1] - q[1] * v[0])};
+    out[0] = v[0] + q[3] * t[0] + (q[1] * t[2] - q[2] * t[1]);
+    out[1] = v[1] + q[3] * t[1] + (q[2] * t[0] - q[0] * t[2]);
+    out[2] = v[2] + q[3] * t[2] + (q[0] * t[1] - q[1] * t[0]);
+}
+
+// Where a body is and how it is turned; the world (handle 0) is at the origin.
+void frame_of(World& w, int64_t handle, double p[3], double q[4]) {
+    p[0] = p[1] = p[2] = 0;
+    q[0] = q[1] = q[2] = 0;
+    q[3] = 1;
+    auto found = g_bodies.find(handle);
+    if (found == g_bodies.end()) return;
+    JPH::RVec3 at;
+    JPH::Quat turn;
+    w.system.GetBodyInterface().GetPositionAndRotation(found->second.id, at, turn);
+    p[0] = (double)at.GetX();
+    p[1] = (double)at.GetY();
+    p[2] = (double)at.GetZ();
+    q[0] = turn.GetX();
+    q[1] = turn.GetY();
+    q[2] = turn.GetZ();
+    q[3] = turn.GetW();
+}
+
+void to_world(World& w, int64_t handle, const double local[3], double out[3]) {
+    double p[3], q[4];
+    frame_of(w, handle, p, q);
+    rotate(q, local, out);
+    for (int k = 0; k < 3; k++) out[k] += p[k];
+}
+
+void to_local(World& w, int64_t handle, const double place[3], double out[3]) {
+    double p[3], q[4];
+    frame_of(w, handle, p, q);
+    const double back[4] = {-q[0], -q[1], -q[2], q[3]};
+    const double from[3] = {place[0] - p[0], place[1] - p[1], place[2] - p[2]};
+    rotate(back, from, out);
+}
+
+bool tie_has(Tie kind, const std::string& name) {
+    if (name == "breakforce") return true;
+    if (name == "min") return kind == Tie::Hinge || kind == Tie::Slider || kind == Tie::Distance;
+    if (name == "max") return kind == Tie::Hinge || kind == Tie::Slider || kind == Tie::Distance || kind == Tie::Cone;
+    if (name == "length") return kind == Tie::Spring;
+    if (name == "frequency" || name == "damping") return kind == Tie::Hinge || kind == Tie::Distance || kind == Tie::Spring;
+    if (name == "speed" || name == "target" || name == "torque" || name == "motor" || name == "angle") return kind == Tie::Hinge;
+    if (name == "axis") return kind == Tie::Hinge || kind == Tie::Slider || kind == Tie::Cone;
+    if (name == "offset") return kind == Tie::Slider;
+    if (name == "distance") return kind == Tie::Distance || kind == Tie::Spring;
+    return false;
+}
+
+[[noreturn]] void fail_range(const char* fn, Tie kind, const std::string& name, const char* range) {
+    fail(fn, in_quotes(name) + " of a " + tie_name(kind) + " joint is " + range);
+}
+
+// A number of a joint, as an option and as a written property.
+double joint_number(Tie kind, const std::string& name, const Value& v, const char* fn) {
+    if (!tie_has(kind, name)) fail(fn, std::string("a ") + tie_name(kind) + " joint has no " + in_quotes(name));
+    const double d = number_in(v, name, fn);
+    if (name == "min") {
+        if (kind == Tie::Hinge && (d < -180 || d > 0)) fail_range(fn, kind, name, "from -180 to 0 degrees");
+        if (kind == Tie::Slider && (d < -kLargestSize || d > 0)) fail_range(fn, kind, name, "from -100000 to 0");
+        if (kind == Tie::Distance && (d < 0 || d > kLargestSize)) fail_range(fn, kind, name, "from 0 to 100000");
+    } else if (name == "max") {
+        if ((kind == Tie::Hinge || kind == Tie::Cone) && (d < 0 || d > 180)) fail_range(fn, kind, name, "from 0 to 180 degrees");
+        if ((kind == Tie::Slider || kind == Tie::Distance) && (d < 0 || d > kLargestSize)) fail_range(fn, kind, name, "from 0 to 100000");
+    } else if (name == "length") {
+        if (d < 0 || d > kLargestSize) fail_range(fn, kind, name, "from 0 to 100000");
+    } else if (name == "frequency") {
+        if (d < 0 || d > 1000) fail_range(fn, kind, name, "from 0 to 1000");
+        if (kind == Tie::Spring && !(d > 0)) fail_range(fn, kind, name, "above 0");
+    } else if (name == "damping") {
+        if (d < 0 || d > 100) fail_range(fn, kind, name, "from 0 to 100");
+    } else if (name == "speed") {
+        if (std::fabs(d) > 1e6) fail_range(fn, kind, name, "at most 1000000 degrees per second");
+    } else if (name == "target") {
+        if (d < -180 || d > 180) fail_range(fn, kind, name, "from -180 to 180 degrees");
+    } else if (name == "torque") {
+        if (!(d > 0) || d > 1e12) fail_range(fn, kind, name, "above 0");
+    } else if (name == "breakforce") {
+        if (d < 0 || d > 1e15) fail_range(fn, kind, name, "0 or more");
+    }
+    return d;
+}
+
+void set_limits(JointRecord& j) {
+    JPH::TwoBodyConstraint* c = j.made;
+    const float low = (float)j.low, high = (float)j.high;
+    if (j.kind == Tie::Hinge)
+        static_cast<JPH::HingeConstraint*>(c)->SetLimits(j.low <= -180 ? -JPH::JPH_PI : (float)(j.low * kPi / 180),
+                                                         j.high >= 180 ? JPH::JPH_PI : (float)(j.high * kPi / 180));
+    else if (j.kind == Tie::Slider) static_cast<JPH::SliderConstraint*>(c)->SetLimits(low, high);
+    else if (j.kind == Tie::Distance) static_cast<JPH::DistanceConstraint*>(c)->SetDistance(low, high);
+    else if (j.kind == Tie::Spring) static_cast<JPH::DistanceConstraint*>(c)->SetDistance((float)j.length, (float)j.length);
+    else if (j.kind == Tie::Cone) static_cast<JPH::ConeConstraint*>(c)->SetHalfConeAngle((float)(j.high * kPi / 180));
+}
+
+// How hard the two bodies of a hinge are to turn against each other around
+// its axis, the axis running through the anchor and not through their centres.
+double hinge_inertia(World& w, const JointRecord& j) {
+    double p[3], q[4], along[3], through[3];
+    frame_of(w, j.a, p, q);
+    rotate(q, j.axis_a, along);
+    to_world(w, j.a, j.at_a, through);
+    const JPH::Vec3 n = vec3_of(along).NormalizedOr(JPH::Vec3::sAxisY());
+    double yielding = 0;
+    for (int64_t end : {j.a, j.b}) {
+        auto found = g_bodies.find(end);
+        if (found == g_bodies.end() || found->second.motion != Motion::Dynamic) continue;
+        const JPH::Body* body = w.system.GetBodyLockInterfaceNoLock().TryGetBody(found->second.id);
+        if (!body) continue;
+        const float around_centre = n.Dot(body->GetInverseInertia().Multiply3x3(n));
+        const float inverse_mass = body->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+        if (!(around_centre > 0) || !(inverse_mass > 0)) continue;
+        const JPH::RVec3 centre = body->GetCenterOfMassPosition();
+        const JPH::Vec3 arm((float)((double)centre.GetX() - through[0]), (float)((double)centre.GetY() - through[1]),
+                            (float)((double)centre.GetZ() - through[2]));
+        const double off_axis = (arm - n * arm.Dot(n)).LengthSq();
+        yielding += 1.0 / (1.0 / around_centre + off_axis / inverse_mass);
+    }
+    return yielding > 0 ? 1.0 / yielding : 0;
+}
+
+void set_spring(World& w, JointRecord& j) {
+    const JPH::SpringSettings spring(JPH::ESpringMode::FrequencyAndDamping, (float)j.frequency, (float)j.damping);
+    if (j.kind == Tie::Hinge) {
+        // The motor's spring as a stiffness, so that the frequency holds for a body that hangs off the axis too.
+        const double inertia = hinge_inertia(w, j);
+        const double pace = 2 * kPi * j.frequency;
+        static_cast<JPH::HingeConstraint*>(j.made.GetPtr())->GetMotorSettings().mSpringSettings =
+            JPH::SpringSettings(JPH::ESpringMode::StiffnessAndDamping, (float)std::min(inertia * pace * pace, 1e30),
+                                (float)std::min(2 * j.damping * inertia * pace, 1e30));
+    } else if (j.kind == Tie::Distance || j.kind == Tie::Spring)
+        static_cast<JPH::DistanceConstraint*>(j.made.GetPtr())->SetLimitsSpringSettings(spring);
+}
+
+void set_motor(JointRecord& j) {
+    if (j.kind != Tie::Hinge) return;
+    JPH::HingeConstraint* hinge = static_cast<JPH::HingeConstraint*>(j.made.GetPtr());
+    hinge->GetMotorSettings().SetTorqueLimit(j.torque > 0 ? (float)j.torque : FLT_MAX);
+    hinge->SetTargetAngularVelocity((float)(j.speed * kPi / 180));
+    hinge->SetTargetAngle((float)(j.target * kPi / 180));
+    hinge->SetMotorState(j.drive == Drive::Speed ? JPH::EMotorState::Velocity
+                         : j.drive == Drive::Target ? JPH::EMotorState::Position : JPH::EMotorState::Off);
+}
+
+// A body a joint can hold: not a figure and not a zone.
+BodyRecord& joint_end(const Value& v, const char* fn) {
+    BodyRecord& b = body_at(v, fn);
+    if (b.motion == Motion::Figure) fail(fn, "a figure cannot carry a joint");
+    if (b.sensor) fail(fn, "a sensor cannot carry a joint");
+    return b;
+}
+
+int64_t make_joint(const std::vector<Value>& args, const char* fn) {
+    World& w = world();
+    const int64_t a = whole_in(args[0], "a body handle", fn);
+    BodyRecord& first = joint_end(args[0], fn);
+    const Value* map = nullptr;
+    int64_t b = 0;
+    if (args.size() == 2 && is_map(args[1])) {
+        map = &args[1];
+    } else {
+        b = whole_in(args[1], "a body handle", fn);
+        if (args.size() >= 3) map = &args[2];
+    }
+    BodyRecord* second = b != 0 ? &joint_end(args[1], fn) : nullptr;
+    if (a == b) fail(fn, "a joint needs two different bodies");
+    if (first.motion != Motion::Dynamic && (!second || second->motion != Motion::Dynamic))
+        fail(fn, "one of the two bodies must be dynamic");
+    if (g_joints.size() >= kMostJoints) fail(fn, "there are at most " + std::to_string(kMostJoints) + " joints");
+
+    JointRecord j;
+    j.a = a;
+    j.b = b;
+    bool has_anchor = false, has_anchorb = false, has_low = false, has_high = false, has_length = false;
+    bool has_frequency = false, has_damping = false, has_speed = false, has_target = false;
+    double anchor[3], anchorb[3], axis[3] = {0, 1, 0};
+    if (map) {
+        if (!is_map(*map)) fail(fn, "the options must be a map");
+        const ObjectObj* fields = map->as_object();
+        for (auto& field : fields->fields) {
+            if (field.first != "kind") continue;
+            const std::string s = text_in(field.second, field.first, fn);
+            if (s == "point") j.kind = Tie::Point;
+            else if (s == "fixed") j.kind = Tie::Fixed;
+            else if (s == "hinge") j.kind = Tie::Hinge;
+            else if (s == "slider") j.kind = Tie::Slider;
+            else if (s == "cone") j.kind = Tie::Cone;
+            else if (s == "distance") j.kind = Tie::Distance;
+            else if (s == "spring") j.kind = Tie::Spring;
+            else fail(fn, "there is no kind " + in_quotes(s) + "; there are point, fixed, hinge, slider, cone, distance and spring");
+        }
+        for (auto& field : fields->fields) {
+            const std::string& name = field.first;
+            const Value& v = field.second;
+            if (name == "kind") continue;
+            if (name == "anchor") {
+                vector_in(v, anchor, name, fn);
+                has_anchor = true;
+            } else if (name == "anchorb") {
+                if (j.kind != Tie::Distance && j.kind != Tie::Spring)
+                    fail(fn, std::string("a ") + tie_name(j.kind) + " joint has one \"anchor\" and no \"anchorb\"");
+                vector_in(v, anchorb, name, fn);
+                has_anchorb = true;
+            } else if (name == "axis") {
+                if (!tie_has(j.kind, name)) fail(fn, std::string("a ") + tie_name(j.kind) + " joint has no \"axis\"");
+                vector_in(v, axis, name, fn);
+            } else if (name == "collide") {
+                if (v.type != ValueType::BOOLEAN) fail(fn, in_quotes(name) + " must be TRUE or FALSE");
+                j.collide = v.to_bool();
+            } else if (name == "min") {
+                j.low = joint_number(j.kind, name, v, fn);
+                has_low = true;
+            } else if (name == "max") {
+                j.high = joint_number(j.kind, name, v, fn);
+                has_high = true;
+            } else if (name == "length") {
+                j.length = joint_number(j.kind, name, v, fn);
+                has_length = true;
+            } else if (name == "frequency") {
+                j.frequency = joint_number(j.kind, name, v, fn);
+                has_frequency = true;
+            } else if (name == "damping") {
+                j.damping = joint_number(j.kind, name, v, fn);
+                has_damping = true;
+            } else if (name == "speed") {
+                j.speed = joint_number(j.kind, name, v, fn);
+                has_speed = true;
+            } else if (name == "target") {
+                j.target = joint_number(j.kind, name, v, fn);
+                has_target = true;
+            } else if (name == "torque") {
+                j.torque = joint_number(j.kind, name, v, fn);
+            } else if (name == "breakforce") {
+                j.breakforce = joint_number(j.kind, name, v, fn);
+            } else {
+                fail(fn, "there is no option " + in_quotes(name));
+            }
+        }
+    }
+    if (has_speed && has_target) fail(fn, "a motor has a \"speed\" or a \"target\", not both");
+    const double axis_length = length_of(axis);
+    if (!(axis_length > 1e-9)) fail(fn, "\"axis\" has no length");
+    for (int k = 0; k < 3; k++) axis[k] /= axis_length;
+
+    const bool two_anchors = j.kind == Tie::Distance || j.kind == Tie::Spring;
+    double origin[3], turn[4];
+    if (!has_anchor) {
+        frame_of(w, a, origin, turn);
+        for (int k = 0; k < 3; k++) anchor[k] = origin[k];
+    }
+    if (!two_anchors) {
+        for (int k = 0; k < 3; k++) anchorb[k] = anchor[k];
+    } else if (!has_anchorb) {
+        if (b == 0) fail(fn, std::string("a ") + tie_name(j.kind) + " joint to the world needs \"anchorb\"");
+        frame_of(w, b, origin, turn);
+        for (int k = 0; k < 3; k++) anchorb[k] = origin[k];
+    }
+    for (int k = 0; k < 3; k++)
+        if (std::fabs(anchor[k]) > kFarthest || std::fabs(anchorb[k]) > kFarthest) fail(fn, "an anchor lies within 1000000 of the origin");
+    const double between[3] = {anchorb[0] - anchor[0], anchorb[1] - anchor[1], anchorb[2] - anchor[2]};
+    const double apart_now = length_of(between);
+    if (two_anchors && apart_now > kLargestSize) fail(fn, "the anchors are at most 100000 apart");
+
+    if (j.kind == Tie::Hinge) {
+        if (!has_low) j.low = -180;
+        if (!has_high) j.high = 180;
+        if (!has_frequency) j.frequency = 2;
+        if (!has_damping) j.damping = 1;
+        j.drive = has_speed ? Drive::Speed : has_target ? Drive::Target : Drive::Off;
+    } else if (j.kind == Tie::Slider) {
+        if (!has_low) j.low = -kLargestSize;
+        if (!has_high) j.high = kLargestSize;
+    } else if (j.kind == Tie::Distance) {
+        if (!has_low) j.low = apart_now;
+        if (!has_high) j.high = apart_now;
+    } else if (j.kind == Tie::Cone) {
+        if (!has_high) j.high = 45;
+    } else if (j.kind == Tie::Spring) {
+        if (!has_length) j.length = apart_now;
+        if (!has_frequency) j.frequency = 2;
+        if (!has_damping) j.damping = 0.1;
+    }
+    if (j.low > j.high) fail(fn, "\"min\" is above \"max\"");
+
+    const JPH::BodyLockInterface& locks = w.system.GetBodyLockInterfaceNoLock();
+    JPH::Body* body_a = locks.TryGetBody(first.id);
+    JPH::Body* body_b = second ? locks.TryGetBody(second->id) : &JPH::Body::sFixedToWorld;
+    if (!body_a || !body_b) fail(fn, "a body of the joint is gone");
+    const JPH::RVec3 at_a = rvec3_of(anchor), at_b = rvec3_of(anchorb);
+    const JPH::Vec3 along = vec3_of(axis).Normalized();
+    const JPH::Vec3 across = along.GetNormalizedPerpendicular();
+    if (j.kind == Tie::Point) {
+        JPH::PointConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = at_a;
+        j.made = s.Create(*body_b, *body_a);
+    } else if (j.kind == Tie::Fixed) {
+        JPH::FixedConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = at_a;
+        j.made = s.Create(*body_b, *body_a);
+    } else if (j.kind == Tie::Hinge) {
+        JPH::HingeConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = at_a;
+        s.mHingeAxis1 = s.mHingeAxis2 = along;
+        s.mNormalAxis1 = s.mNormalAxis2 = across;
+        j.made = s.Create(*body_b, *body_a);
+    } else if (j.kind == Tie::Slider) {
+        JPH::SliderConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = at_a;
+        s.mSliderAxis1 = s.mSliderAxis2 = along;
+        s.mNormalAxis1 = s.mNormalAxis2 = across;
+        j.made = s.Create(*body_b, *body_a);
+    } else if (j.kind == Tie::Cone) {
+        JPH::ConeConstraintSettings s;
+        s.mPoint1 = s.mPoint2 = at_a;
+        s.mTwistAxis1 = s.mTwistAxis2 = along;
+        j.made = s.Create(*body_b, *body_a);
+    } else {
+        JPH::DistanceConstraintSettings s;
+        s.mPoint1 = at_b;
+        s.mPoint2 = at_a;
+        j.made = s.Create(*body_b, *body_a);
+    }
+    if (!j.made) fail(fn, "the joint cannot be made");
+    to_local(w, a, anchor, j.at_a);
+    to_local(w, b, anchorb, j.at_b);
+    frame_of(w, a, origin, turn);
+    const double back[4] = {-turn[0], -turn[1], -turn[2], turn[3]};
+    rotate(back, axis, j.axis_a);
+    set_limits(j);
+    set_spring(w, j);
+    set_motor(j);
+
+    w.system.AddConstraint(j.made);
+    const int64_t handle = ++g_last_handle;
+    if (!j.collide && b != 0) w.touches.apart[pair_of(j)]++;
+    first.joints.push_back(handle);
+    if (second) second->joints.push_back(handle);
+    if (j.breakforce > 0) g_breakable.insert(handle);
+    g_joints[handle] = j;
+    return handle;
+}
+
+Value read_joint(World& w, const JointRecord& j, const std::string& name, const char* fn) {
+    if (name == "kind") return Value::make_string(tie_name(j.kind));
+    if (name == "a") return Value::make_i64(j.a);
+    if (name == "b") return Value::make_i64(j.b);
+    if (name == "collide") return Value::make_bool(j.collide);
+    if (name == "force") return Value::make_f64(force_of(j, w.step));
+    double at[3], other[3];
+    to_world(w, j.a, j.at_a, at);
+    to_world(w, j.b, j.at_b, other);
+    if (name == "anchor") return numbers(at, 3);
+    if (name == "anchorb") return numbers(other, 3);
+    if (!tie_has(j.kind, name)) {
+        static const char* const known[] = {"min", "max", "length", "frequency", "damping", "speed", "target", "torque",
+                                            "motor", "angle", "axis", "offset", "distance"};
+        for (const char* k : known)
+            if (name == k) fail(fn, std::string("a ") + tie_name(j.kind) + " joint has no " + in_quotes(name));
+        fail(fn, "a joint has no property " + in_quotes(name));
+    }
+    if (name == "axis") {
+        double p[3], q[4], out[3];
+        frame_of(w, j.a, p, q);
+        rotate(q, j.axis_a, out);
+        return numbers(out, 3);
+    }
+    if (name == "angle") return Value::make_f64(static_cast<const JPH::HingeConstraint*>(j.made.GetPtr())->GetCurrentAngle() * 180 / kPi);
+    if (name == "offset") return Value::make_f64(static_cast<const JPH::SliderConstraint*>(j.made.GetPtr())->GetCurrentPosition());
+    if (name == "distance") {
+        const double between[3] = {other[0] - at[0], other[1] - at[1], other[2] - at[2]};
+        return Value::make_f64(length_of(between));
+    }
+    if (name == "motor") return Value::make_string(j.drive == Drive::Speed ? "speed" : j.drive == Drive::Target ? "target" : "off");
+    if (name == "min") return Value::make_f64(j.low);
+    if (name == "max") return Value::make_f64(j.high);
+    if (name == "length") return Value::make_f64(j.length);
+    if (name == "frequency") return Value::make_f64(j.frequency);
+    if (name == "damping") return Value::make_f64(j.damping);
+    if (name == "speed") return Value::make_f64(j.speed);
+    if (name == "target") return Value::make_f64(j.target);
+    if (name == "torque") return Value::make_f64(j.torque);
+    return Value::make_f64(j.breakforce);
+}
+
+void write_joint(World& w, int64_t handle, JointRecord& j, const std::string& name, const Value& v, const char* fn) {
+    if (name == "kind" || name == "a" || name == "b" || name == "collide" || name == "force" || name == "anchor" || name == "anchorb" ||
+        name == "axis" || name == "angle" || name == "offset" || name == "distance")
+        fail(fn, in_quotes(name) + " of a joint cannot be written");
+    if (name == "motor") {
+        if (j.kind != Tie::Hinge) fail(fn, std::string("a ") + tie_name(j.kind) + " joint has no motor");
+        if (text_in(v, name, fn) != "off") fail(fn, "\"motor\" is written as \"off\"; writing \"speed\" or \"target\" starts a motor");
+        j.drive = Drive::Off;
+    } else if (name == "min" || name == "max" || name == "length" || name == "frequency" || name == "damping" || name == "speed" ||
+               name == "target" || name == "torque" || name == "breakforce") {
+        const double d = joint_number(j.kind, name, v, fn);
+        if ((name == "min" && d > j.high) || (name == "max" && d < j.low)) fail(fn, "\"min\" is above \"max\"");
+        if (name == "min") j.low = d;
+        else if (name == "max") j.high = d;
+        else if (name == "length") j.length = d;
+        else if (name == "frequency") j.frequency = d;
+        else if (name == "damping") j.damping = d;
+        else if (name == "torque") j.torque = d;
+        else if (name == "breakforce") j.breakforce = d;
+        else if (name == "speed") {
+            j.speed = d;
+            j.drive = Drive::Speed;
+        } else {
+            j.target = d;
+            j.drive = Drive::Target;
+        }
+        if (name == "breakforce") {
+            if (d > 0) g_breakable.insert(handle);
+            else g_breakable.erase(handle);
+        }
+    } else {
+        fail(fn, "a joint has no property " + in_quotes(name));
+    }
+    set_limits(j);
+    set_spring(w, j);
+    set_motor(j);
+    wake(w, j.a);
+    wake(w, j.b);
+}
+
+// The world with every body that was made in it.
+World& settled() {
+    World& w = world();
+    flush(w);
+    return w;
+}
+
 }  // namespace
 
 void register_physics_builtins(VM& vm) {
     VM* self = &vm;
     vm.register_native("PHYSICS.WORLD", 0, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.WORLD";
-        World& w = world();
+        World& w = settled();
         if (!args.empty()) {
             if (!is_map(args[0])) fail(fn, "the options must be a map");
             double gravity[3] = {w.gravity[0], w.gravity[1], w.gravity[2]};
@@ -1034,7 +1645,8 @@ void register_physics_builtins(VM& vm) {
                 } else if (field.first == "step") {
                     step = number_in(field.second, field.first, fn);
                     if (step < 0.001 || step > 0.1) fail(fn, "\"step\" must be between 1/1000 and 1/10 second");
-                } else if (field.first == "time" || field.first == "steps" || field.first == "bodies" || field.first == "active") {
+                } else if (field.first == "time" || field.first == "steps" || field.first == "bodies" || field.first == "joints" ||
+                           field.first == "active") {
                     fail(fn, in_quotes(field.first) + " cannot be written");
                 } else {
                     fail(fn, "there is no option " + in_quotes(field.first));
@@ -1052,6 +1664,7 @@ void register_physics_builtins(VM& vm) {
         fields->set("time", Value::make_f64(w.time));
         fields->set("steps", Value::make_i64(w.steps));
         fields->set("bodies", Value::make_i64(w.alive));
+        fields->set("joints", Value::make_i64((int64_t)g_joints.size()));
         fields->set("active", Value::make_i64((int64_t)w.system.GetNumActiveBodies(JPH::EBodyType::RigidBody)));
         return m;
     });
@@ -1060,14 +1673,19 @@ void register_physics_builtins(VM& vm) {
         return Value::make_i64(make_body(args[0], args.size() >= 2 ? &args[1] : nullptr, "PHYSICS.BODY"));
     });
 
+    vm.register_native("PHYSICS.JOINT", 2, 3, [](const std::vector<Value>& args) -> Value {
+        return Value::make_i64(make_joint(args, "PHYSICS.JOINT"));
+    });
+
     vm.register_native("PHYSICS.FIGURE", 1, 2, [](const std::vector<Value>& args) -> Value {
+        settled();
         return Value::make_i64(make_figure(args[0], args.size() >= 2 ? &args[1] : nullptr, "PHYSICS.FIGURE"));
     });
 
     vm.register_native("PHYSICS.STEP", 0, 1, [self](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.STEP";
-        if (g_telling) fail(fn, "a handler of a zone cannot step the world");
-        World& w = world();
+        if (g_telling) fail(fn, "a handler of an event cannot step the world");
+        World& w = settled();
         int64_t made = 0;
         if (!args.empty()) {
             const int64_t n = whole_in(args[0], "the number of steps", fn);
@@ -1099,6 +1717,17 @@ void register_physics_builtins(VM& vm) {
             Value m = Value::make_object();
             m.as_object()->lower_keys = true;
             ObjectObj* fields = m.as_object();
+            if (t.joint != 0) {
+                fields->set("joint", Value::make_i64(t.joint));
+                fields->set("a", Value::make_i64(t.sensor));
+                fields->set("b", Value::make_i64(t.other));
+                fields->set("anode", Value::make_i64(t.sensor_node));
+                fields->set("bnode", Value::make_i64(t.other_node));
+                fields->set("force", Value::make_f64(t.force));
+                fields->set("step", Value::make_i64(t.step));
+                self->event_raise("PHYSICS.BREAK", {m});
+                continue;
+            }
             fields->set("sensor", Value::make_i64(t.sensor));
             fields->set("other", Value::make_i64(t.other));
             fields->set("sensornode", Value::make_i64(t.sensor_node));
@@ -1111,7 +1740,7 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.TOUCHING", 1, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.TOUCHING";
-        World& w = world();
+        World& w = settled();
         const BodyRecord& b = body_at(args[0], fn);
         if (!b.sensor) fail(fn, "only a sensor knows what is inside it");
         const int64_t handle = whole_in(args[0], "a body handle", fn);
@@ -1126,14 +1755,21 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.GET", 2, 2, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.GET";
-        World& w = world();
+        World& w = settled();
+        auto joint = g_joints.find(whole_in(args[0], "a body handle", fn));
+        if (joint != g_joints.end()) return read_joint(w, joint->second, text_in(args[1], "the property", fn), fn);
         const BodyRecord& b = body_at(args[0], fn);
         return read(w, b, text_in(args[1], "the property", fn), fn);
     });
 
     vm.register_native("PHYSICS.SET", 3, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.SET";
-        World& w = world();
+        World& w = settled();
+        auto joint = g_joints.find(whole_in(args[0], "a body handle", fn));
+        if (joint != g_joints.end()) {
+            write_joint(w, joint->first, joint->second, text_in(args[1], "the property", fn), args[2], fn);
+            return Value::make_none();
+        }
         BodyRecord& b = body_at(args[0], fn);
         write(w, b, text_in(args[1], "the property", fn), args[2], fn);
         return Value::make_none();
@@ -1141,7 +1777,7 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.PUSH", 2, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.PUSH";
-        World& w = world();
+        World& w = settled();
         const BodyRecord& b = body_at(args[0], fn);
         double impulse[3], point[3];
         vector_in(args[1], impulse, "the impulse", fn);
@@ -1155,7 +1791,7 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.SYNC", 1, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.SYNC";
-        World& w = world();
+        World& w = settled();
         const BodyRecord& b = body_at(args[0], fn);
         if (!scene::find(b.node)) fail(fn, "the node of the body was freed");
         const Pose pose = place_of(b.node, fn);
@@ -1181,7 +1817,12 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.FREE", 1, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.FREE";
-        World& w = world();
+        World& w = settled();
+        const int64_t joint = whole_in(args[0], "a body handle", fn);
+        if (g_joints.count(joint)) {
+            drop_joint(w, joint);
+            return Value::make_none();
+        }
         drop_body(w, body_at(args[0], fn));
         g_bodies.erase(whole_in(args[0], "a body handle", fn));
         return Value::make_none();
@@ -1189,7 +1830,7 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.RAY", 2, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.RAY";
-        World& w = world();
+        World& w = settled();
         double from[3], to[3];
         vector_in(args[0], from, "the start", fn);
         vector_in(args[1], to, "the end", fn);
@@ -1229,8 +1870,10 @@ void register_physics_builtins(VM& vm) {
     });
 
     vm.register_native("PHYSICS.CLEAR", 0, 0, [](const std::vector<Value>&) -> Value {
-        if (g_telling) fail("PHYSICS.CLEAR", "a handler of a zone cannot clear the world");
+        if (g_telling) fail("PHYSICS.CLEAR", "a handler of an event cannot clear the world");
         world();
+        g_joints.clear();
+        g_breakable.clear();
         g_bodies.clear();
         g_world.reset();
         world();
