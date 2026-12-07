@@ -103,11 +103,14 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"color", "groundcolor", "intensity"})) return Access::ReadWrite;
             break;
         case Kind::Directional:
-            if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar"}))
+            if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar",
+                           "cascades", "cascadesplit"}))
                 return Access::ReadWrite;
             break;
         case Kind::Point:
-            if (one_of(p, {"color", "intensity", "distance", "decay"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+                           "shadowfar"}))
+                return Access::ReadWrite;
             break;
         case Kind::Spot:
             if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
@@ -767,6 +770,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
     if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
     if (p == "shadowfar")  { out = {&Object::shadowfar, 0, none, true}; return true; }
+    if (p == "cascadesplit") { out = {&Object::cascadesplit, 0, 1, false}; return true; }
     if (p == "emissiveintensity") { out = {&Object::emissiveintensity, 0, none, false}; return true; }
     if (p == "exposure")  { out = {&Object::exposure, 0, 100, false}; return true; }
     if (p == "gamma")     { out = {&Object::gamma, 0.1, 5, false}; return true; }
@@ -1516,6 +1520,12 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.shadowsize = n;
         return;
     }
+    if (p == "cascades") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 1 && n <= 4) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 1 to 4");
+        o.cascades = n;
+        return;
+    }
     if (p == "tonemap") {
         if (v.type != Prop::Text || (v.text != "" && v.text != "reinhard" && v.text != "aces"))
             fail(fn, quoted(p) + " needs \"\", \"reinhard\" or \"aces\"");
@@ -1650,6 +1660,7 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "instances")      return vector_out(o.instances.data(), o.instances.size());
     if (p == "instancecolors") return vector_out(o.instancecolors.data(), o.instancecolors.size());
     if (p == "shadowsize")    return number_out(o.shadowsize);
+    if (p == "cascades")      return number_out(o.cascades);
     if (p == "blending" && o.kind != Kind::Emitter)
         return text_out(o.blend == 1 ? "additive" : o.blend == 2 ? "multiply" : "normal");
     if (p == "blending") return text_out(o.additive ? "additive" : "normal");
@@ -2699,8 +2710,9 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Points:       return {"size", "worldsize", "shape", "soft", "color", "intensity", "opacity", "blending",
                                          "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
+                                         "shadowfar", "cascades", "cascadesplit"};
+        case Kind::Point:        return {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
                                          "shadowfar"};
-        case Kind::Point:        return {"color", "intensity", "distance", "decay"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
         case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side"};
