@@ -12,7 +12,15 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl.h>
+#ifndef APIENTRY
+#define APIENTRY
+#endif
+#else
 #include <GL/gl.h>
+#endif
 #if defined(_WIN32) && (defined(_M_X64) || defined(_M_IX86))
 #include <intrin.h>
 #endif
@@ -56,6 +64,10 @@ extern uint64_t gl_context_generation();
 #endif
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
+#endif
+#ifndef GL_ACTIVE_TEXTURE
+#define GL_ACTIVE_TEXTURE 0x84E0
+#endif
 #ifndef GL_SAMPLER_BINDING
 #define GL_SAMPLER_BINDING 0x8919
 #define GL_CURRENT_PROGRAM 0x8B8D
@@ -80,9 +92,9 @@ extern uint64_t gl_context_generation();
 #ifndef GL_TEXTURE_COMPARE_MODE
 #define GL_TEXTURE_COMPARE_MODE 0x884C
 #define GL_TEXTURE_COMPARE_FUNC 0x884D
-#define GL_COMPARE_REF_TO_TEXTURE 0x884E
 #endif
-#define GL_ACTIVE_TEXTURE 0x84E0
+#ifndef GL_COMPARE_REF_TO_TEXTURE
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
 #endif
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -622,6 +634,15 @@ const char* kVertexShader =
 // 3: triangle edges only. 4: the same faint white for every surface.
 // 5: the world-space normal as a colour.
 const char* kFragmentShader =
+    "#ifndef N_SHADOW\n"
+    "#define N_SHADOW 0\n"
+    "#endif\n"
+    "#ifndef N_DIR\n"
+    "#define N_DIR 0\n"
+    "#endif\n"
+    "#ifndef N_SPOT\n"
+    "#define N_SPOT 0\n"
+    "#endif\n"
     "in vec3 vNormal;\n"
     "in vec3 vWorldNormal;\n"
     "in vec2 vUv;\n"
