@@ -247,7 +247,8 @@ static bool builtin_stores_into_argument(const std::string& up) {
 static int map_return_tag(const Stmt& fn) {
     std::unordered_set<std::string> maps;
     for (auto& p : fn.params())
-        if (p.type == VarType::OBJECT) maps.insert(p.name);
+        if (p.type == VarType::OBJECT && p.type_name.empty() && p.name != "THIS")
+            maps.insert(p.name);
     bool any_return = false, all_native = true, all_handle = true;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
@@ -1445,6 +1446,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 case VarType::TENSOR:  ret_tag = JD_TAG_ARR;  break;
                 case VarType::OBJECT:
                     ret_tag = map_return_tag(*stmt);
+                    if (stmt->return_udt().empty()) map_answer_funcs.insert(stmt->func_name);
                     break;
                 case VarType::BYTE: case VarType::INT16:
                 case VarType::INT32: case VarType::INT64: ret_tag = JD_TAG_I64; break;
@@ -9416,6 +9418,15 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
     } walks{ this };
     LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    // An instance of a TYPE is not a map: a FUNC declared AS MAP cannot answer one.
+    if (stmt.expr && map_answer_funcs.count(current_fn_name)) {
+        std::string inst = expr_udt_type(*stmt.expr);
+        if (!inst.empty()) {
+            report_error(m_current_stmt_file, stmt.line,
+                "Type mismatch: FUNC " + current_fn_name + " AS MAP cannot return an instance of " + inst);
+            return;
+        }
+    }
     if (stmt.expr && ret_ty != void_type) {
         // A function that answers with a tag asks the value for its own
         // kind, so a cell of an array of maps is handed back as a map.
@@ -15455,8 +15466,10 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             if (!is_sub && !returns_str && method->return_type == VarType::ARRAY)
                 ret_tag = JD_TAG_ARR;
             if (!is_sub && !returns_str && method->return_type == VarType::OBJECT &&
-                method->ext().return_udt.empty())
+                method->ext().return_udt.empty()) {
                 ret_tag = map_return_tag(*method);
+                map_answer_funcs.insert(method->func_name);
+            }
 
             // Build parameter types from declared params. The parser already
             // added THIS as the first param with type OBJECT. Other params

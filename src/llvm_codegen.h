@@ -256,6 +256,8 @@ private:
         std::vector<bool> date_params;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
+    // FUNCs and methods declared AS MAP: a RETURN of a TYPE instance there is refused.
+    std::unordered_set<std::string> map_answer_funcs;
 
     // Cache of "(name@, arity) -> wrapper LLVM function" so HOFs like
     // SELECT/FILTER/REDUCE can pass a JdbMapFn-shaped pointer to the
