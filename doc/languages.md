@@ -1388,7 +1388,7 @@ NEXT
     * `ON "MOUSEMOVE"`: `x`, `y`, also logical coordinates.
     * `ON "QUIT"`: the array is empty. When `SCREENFLIP` sees the close it shuts the window, and the handler runs before the statement after `SCREENFLIP`, so a loop that checks a flag set there stops before it draws into the closed window. `SOUND` keeps playing.
     * Without a window, `ON "KEYDOWN"` reads the console: the map has `key` (the character) and `scancode` (its code).
-* **`RAISEEVENT event_name$, [event_data]`**: Triggers a custom event, passing optional data to the registered event handler.
+* **`RAISEEVENT event_name$, [data1, data2, ...]`**: Triggers a custom event. The registered handler receives one array holding the data values in the order given, each of its own kind: `RAISEEVENT "SAVED", {"file": f$}` hands `[map]`, so the handler reads `info[0]{"file"}`. Without data the array is empty.
 
 ### SWITCH...CASE...ENDSWITCH
 

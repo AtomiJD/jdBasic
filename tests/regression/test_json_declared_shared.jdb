@@ -153,17 +153,28 @@ SUB Redeclare(passes AS INTEGER)
 ENDSUB
 Refill(500)
 Redeclare(500)
-DIM before AS INTEGER = SYS.HEAP()
-Refill(20000)
-DIM middle AS INTEGER = SYS.HEAP()
-Redeclare(20000)
-DIM after AS INTEGER = SYS.HEAP()
+' The heap is read after N and after 3N passes: a leak grows over both
+' stretches, while a one-off step of the allocator (glibc's per-thread
+' cache of freed blocks counts as held) lands in one of them only.
+CONST PASSES = 20000
+DIM refill_0 AS INTEGER = SYS.HEAP()
+Refill(PASSES)
+DIM refill_1 AS INTEGER = SYS.HEAP()
+Refill(2 * PASSES)
+DIM refill_3 AS INTEGER = SYS.HEAP()
+DIM redeclare_0 AS INTEGER = SYS.HEAP()
+Redeclare(PASSES)
+DIM redeclare_1 AS INTEGER = SYS.HEAP()
+Redeclare(2 * PASSES)
+DIM redeclare_3 AS INTEGER = SYS.HEAP()
 ' Under JDB_RC_POISON nothing is handed back, so only the values are checked.
 IF GETENV$("JDB_RC_POISON") = "" THEN
-    IF middle - before >= HEAP_LIMIT THEN PRINT "  Refill grew by "; middle - before
-    IF after - middle >= HEAP_LIMIT THEN PRINT "  Redeclare grew by "; after - middle
-    Check(middle - before < HEAP_LIMIT, "20000 answers of a FUNC AS ARRAY from JSON.PARSE use no more heap")
-    Check(after - middle < HEAP_LIMIT, "20000 nested JSON declarations use no more heap")
+    DIM refill_leaks AS BOOLEAN = refill_1 - refill_0 >= HEAP_LIMIT ANDALSO refill_3 - refill_1 >= HEAP_LIMIT
+    DIM redeclare_leaks AS BOOLEAN = redeclare_1 - redeclare_0 >= HEAP_LIMIT ANDALSO redeclare_3 - redeclare_1 >= HEAP_LIMIT
+    IF refill_leaks THEN PRINT "  Refill grew by "; refill_1 - refill_0; " over N and "; refill_3 - refill_1; " over the next 2N"
+    IF redeclare_leaks THEN PRINT "  Redeclare grew by "; redeclare_1 - redeclare_0; " over N and "; redeclare_3 - redeclare_1; " over the next 2N"
+    Check(NOT refill_leaks, "answers of a FUNC AS ARRAY from JSON.PARSE use no more heap after N and 3N passes")
+    Check(NOT redeclare_leaks, "nested JSON declarations use no more heap after N and 3N passes")
 ENDIF
 Check(LEN(grid) = 3 AND grid[0]{"v"} = 1 AND grid[2] = "t", "the last answer reads back")
 

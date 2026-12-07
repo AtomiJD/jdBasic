@@ -1,0 +1,42 @@
+' REVERSE$ of a row read out of an array of rows answers the row in
+' reverse order, and the answer does not stay on the heap.
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM grid AS ARRAY = [["ab", "cd"], ["gh"]]
+DIM out AS ARRAY = REVERSE$(grid[0])
+Check(LEN(out) = 2 ANDALSO out[0] = "cd" ANDALSO out[1] = "ab", "REVERSE$ of a row reverses its order")
+Check(REVERSE$(grid[1])[0] = "gh", "a cell of the answer reads back")
+Check(grid[0][0] = "ab", "the row itself is unchanged")
+
+CONST HEAP_LIMIT = 65536
+CONST PASSES = 20000
+SUB Churn(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM keep AS ARRAY = []
+    DIM last$ AS STRING = ""
+    FOR j = 1 TO n
+        keep = REVERSE$(grid[0])
+        last$ = REVERSE$(grid[0])[1]
+    NEXT j
+ENDSUB
+Churn(500)
+DIM h0 AS INTEGER = SYS.HEAP()
+Churn(PASSES)
+DIM h1 AS INTEGER = SYS.HEAP()
+Churn(2 * PASSES)
+DIM h3 AS INTEGER = SYS.HEAP()
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    DIM leaks AS BOOLEAN = h1 - h0 >= HEAP_LIMIT ANDALSO h3 - h1 >= HEAP_LIMIT
+    IF leaks THEN PRINT "  grew by "; h1 - h0; " over N and "; h3 - h1; " over the next 2N"
+    Check(NOT leaks, "REVERSE$ of a row cell uses no more heap after N and 3N passes")
+ENDIF
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

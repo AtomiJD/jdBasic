@@ -999,11 +999,18 @@ StmtPtr Parser::parse_statement() {
         }
         case TokenType::RAISEEVENT_KW: {
             // RAISEEVENT "event", data1, data2, ...
+            // becomes __EVENT_RAISE("event", [data1, data2, ...]): the
+            // literal is the array the handler receives, so every element
+            // keeps its own kind on both backends.
             int ln = current().line;
             advance(); // RAISEEVENT
             std::vector<ExprPtr> args;
             args.push_back(parse_expr()); // event name
-            while (match(TokenType::COMMA)) args.push_back(parse_expr());
+            auto data = std::make_unique<Expr>();
+            data->kind = ExprKind::ARRAY_LITERAL;
+            data->line = ln;
+            while (match(TokenType::COMMA)) data->args.push_back(parse_expr());
+            args.push_back(std::move(data));
             expect_newline();
             auto call = make_call("__EVENT_RAISE", std::move(args), ln);
             return make_expr_stmt(std::move(call), ln);

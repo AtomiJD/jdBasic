@@ -834,6 +834,11 @@ private:
     std::unordered_map<std::string, int> declared_container_globals;
     std::unordered_map<std::string, int> declared_container_locals;
     int declared_container_kind(const std::string& name);
+    // An index expression that is a variable declared AS ARRAY or a cell
+    // read, or arithmetic over one: it may hold an array of positions, so a
+    // runtime-tagged value of it is dispatched on its tag instead of being
+    // read as one position.
+    bool index_admits_array(const Expr& idx);
     // Globals DIMmed AS DATE.
     std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
@@ -881,6 +886,11 @@ private:
     TypedValue udt_int_read(LLVMValueRef obj, LLVMValueRef field);
     void udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
                         const UDTField* fld);
+    // A member declared AS MAP or AS ARRAY: its slot holds the container's
+    // pointer, read back with the declared kind as the tag.
+    TypedValue udt_container_read(LLVMValueRef obj, LLVMValueRef field, const UDTField& fld);
+    void udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedValue val,
+                           const UDTField& fld, const Expr* src);
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);

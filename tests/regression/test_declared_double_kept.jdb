@@ -1,0 +1,68 @@
+' A global declared AS DOUBLE stays a DOUBLE for every statement, whatever a
+' SUB compiled before the main program assigns to it: cells of an array a
+' FUNC built from JSON.PARSE, an INTEGER, a sum of cells inside a FOR loop.
+' A global declared AS INTEGER takes a DOUBLE through CINT().
+' The refusal of a DOUBLE into an INTEGER is tests/strict/test_declared_int_given_double_bad.jdb.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Grid() AS ARRAY
+    DIM t AS ARRAY = JSON.PARSE("[[1,2],[3,4]]")
+    RETURN t
+ENDFUNC
+
+DIM g AS ARRAY = Grid()
+DIM acc AS DOUBLE = 0
+acc = g[0][1]
+Check(acc = 2, "a cell into a DOUBLE global in the main program")
+
+SUB SumCells(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        acc = g[0][1] + g[1][1]
+    NEXT j
+ENDSUB
+SumCells(3)
+Check(acc = 6, "a sum of cells into the DOUBLE global in a loop of a SUB")
+acc = acc / 4
+Check(acc = 1.5, "the DOUBLE global keeps a fraction afterwards")
+
+DIM part AS DOUBLE = 0
+SUB CountUp(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        part = j
+    NEXT j
+ENDSUB
+CountUp(5)
+Check(part = 5, "an INTEGER into a DOUBLE global in a loop of a SUB")
+part = part / 2
+Check(part = 2.5, "that DOUBLE global keeps a fraction afterwards")
+
+DIM whole AS INTEGER = 0
+SUB TakeCells(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        whole = CINT(g[1][1]) + j
+    NEXT j
+ENDSUB
+TakeCells(2)
+Check(whole = 6, "CINT of a cell into an INTEGER global in a loop of a SUB")
+whole = CINT(acc * 4)
+Check(whole = 6, "CINT of a DOUBLE into the INTEGER global")
+whole = whole + 1
+Check(whole = 7 AND TYPEOF(whole) = "INT64", "the INTEGER global stays a whole number")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
