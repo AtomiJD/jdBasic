@@ -256,6 +256,8 @@ private:
         std::vector<bool> date_params;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
+    // FUNCs and methods declared AS MAP: a RETURN of a TYPE instance there is refused.
+    std::unordered_set<std::string> map_answer_funcs;
 
     // Cache of "(name@, arity) -> wrapper LLVM function" so HOFs like
     // SELECT/FILTER/REDUCE can pass a JdbMapFn-shaped pointer to the
@@ -834,6 +836,11 @@ private:
     std::unordered_map<std::string, int> declared_container_globals;
     std::unordered_map<std::string, int> declared_container_locals;
     int declared_container_kind(const std::string& name);
+    // An index expression that is a variable declared AS ARRAY or a cell
+    // read, or arithmetic over one: it may hold an array of positions, so a
+    // runtime-tagged value of it is dispatched on its tag instead of being
+    // read as one position.
+    bool index_admits_array(const Expr& idx);
     // Globals DIMmed AS DATE.
     std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
@@ -881,6 +888,11 @@ private:
     TypedValue udt_int_read(LLVMValueRef obj, LLVMValueRef field);
     void udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
                         const UDTField* fld);
+    // A member declared AS MAP or AS ARRAY: its slot holds the container's
+    // pointer, read back with the declared kind as the tag.
+    TypedValue udt_container_read(LLVMValueRef obj, LLVMValueRef field, const UDTField& fld);
+    void udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedValue val,
+                           const UDTField& fld, const Expr* src);
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
@@ -896,15 +908,22 @@ private:
     std::string dotted_udt_type(const std::string& dotted);
     // Follows a dotted path through nested instances. Returns the pointer
     // of the object that holds the last field; holder_type receives that
-    // object's type and leaf_field the remaining field name.
+    // object's type and leaf_field the remaining field name. With
+    // make_own_kind an empty member on the way gets its instance.
     LLVMValueRef udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,
                                const std::vector<std::string>& segs,
                                std::string& holder_type, std::string& leaf_field,
                                bool make_own_kind = true);
     // The owner of a member write, reached through members AS a user type:
-    // an empty member of its owner's own kind gets its instance, as
-    // udt_walk_path does for a dotted name. Any other owner is read as is.
+    // an empty member gets its instance, as udt_walk_path does for a dotted
+    // name. Any other owner is read as is.
     TypedValue udt_write_owner(const Expr& e);
+    // A TYPE that declares a member of this name AS its own type, empty when
+    // none does. A write through such a member on an owner whose type the
+    // program does not state may have to make the instance, and is refused.
+    std::string own_kind_member_type(const std::string& member);
+    void refuse_untyped_owner_write(const std::string& member, const std::string& target,
+                                    int line);
     LLVMValueRef udt_ptr_from(TypedValue tv);
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.

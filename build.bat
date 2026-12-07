@@ -168,6 +168,14 @@ for %%A in (%*) do (
         set WANT_JOLT=1
         echo [+] Jolt Physics - PHYSICS.* rigid bodies
     )
+    if /I "%%A"=="MESHOPT" (
+        REM Needs OPENGL; decodes glTF EXT_meshopt_compression with the
+        REM decoder files of meshoptimizer vendored in libs\meshoptimizer.
+        set DEFS=!DEFS! /DMESHOPT
+        set EXTRA_SRC=!EXTRA_SRC! libs\meshoptimizer\vertexcodec.cpp libs\meshoptimizer\indexcodec.cpp libs\meshoptimizer\vertexfilter.cpp
+        set WANT_MESHOPT=1
+        echo [+] meshoptimizer - glTF meshopt compression
+    )
     if /I "%%A"=="FTXUI" (
         REM /D UNICODE/_UNICODE matches the libs\ftxui\build\ftxui.lib ABI;
         REM mismatched runtime would surface as link errors on string types.
@@ -214,6 +222,14 @@ if defined WANT_JOLT (
     )
     if not exist libs\jolt\out\Distribution\Jolt.lib (
         echo [!] libs\jolt\out\Distribution\Jolt.lib is missing - run tools/get_jolt.sh first.
+        exit /b 1
+    )
+)
+
+REM MESHOPT decodes meshes for SCENE, which comes with OPENGL.
+if defined WANT_MESHOPT (
+    if not defined WANT_OPENGL (
+        echo [!] MESHOPT needs OPENGL - aborting. Pass GFX OPENGL MESHOPT together.
         exit /b 1
     )
 )

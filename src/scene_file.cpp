@@ -1,8 +1,10 @@
 #ifdef OPENGL
 #include "scene_file.h"
 #include "scene_core.h"
+#include "scene_font.h"
 #include "errors.h"
 
+#include <algorithm>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -287,8 +289,23 @@ std::string json_text(const std::string& s) {
     return out;
 }
 
+std::filesystem::path file_path(const std::string& text, const char* fn) {
+    std::vector<uint32_t> letters;
+    const bool is_text = text.find('\0') == std::string::npos && characters_of(text, letters);
+    if (is_text) {
+        try {
+            return std::filesystem::u8path(text);
+        } catch (const std::exception&) {
+        }
+    }
+    std::string shown = text;
+    for (char& c : shown)
+        if ((unsigned char)c >= 0x80 || (unsigned char)c < 0x20) c = '?';
+    fail(fn, "\"" + shown + "\" is not a path: it is not valid UTF-8 or holds a NUL character");
+}
+
 std::string read_file(const std::string& path, size_t most, const char* fn) {
-    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream in(file_path(path, fn), std::ios::binary);
     if (!in) fail(fn, "cannot read the file \"" + path + "\"");
     in.seekg(0, std::ios::end);
     const std::streamoff size = in.tellg();
@@ -305,9 +322,17 @@ std::string read_file(const std::string& path, size_t most, const char* fn) {
 
 void write_file(const std::string& path, const std::string& bytes, const char* fn) {
     // Written beside the target and moved over it, so a file that is there stays whole until the new one is.
-    const std::filesystem::path target = std::filesystem::u8path(path);
-    std::filesystem::path beside = target;
-    beside += ".part";
+    const std::filesystem::path target = file_path(path, fn);
+    // A file that already has the name is not written over: the next of .part1 to .part9 is taken.
+    std::filesystem::path beside;
+    for (int n = 0; n < 10; n++) {
+        beside = target;
+        beside += n == 0 ? std::string(".part") : ".part" + std::to_string(n);
+        std::error_code none;
+        const std::filesystem::file_status there = std::filesystem::symlink_status(beside, none);
+        if (!std::filesystem::exists(there)) break;
+        if (n == 9 || !std::filesystem::is_regular_file(there)) fail(fn, "cannot write the file \"" + path + "\"");
+    }
     bool whole = false;
     {
         std::ofstream out(beside, std::ios::binary | std::ios::trunc);
@@ -349,6 +374,9 @@ bool is_map_name(const std::string& p) {
 std::vector<std::string> saved_properties(Kind k) {
     std::vector<std::string> out;
     if (k == Kind::Geometry) return {"positions", "normals", "uvs", "colors", "indices", "outlineweights"};
+    // The arrays of a "lines" or "points" node, the positions first: the others are measured against them.
+    if (k == Kind::Lines) out = {"positions", "strips", "widths", "colors"};
+    if (k == Kind::Points) out = {"positions", "sizes", "colors"};
     for (const std::string& p : own_properties(k))
         if (p != "vertices" && p != "triangles" && p != "bounds") out.push_back(p);
     if (k == Kind::Mesh) {
@@ -366,8 +394,30 @@ std::vector<std::string> saved_properties(Kind k) {
 // The same, and what only an object with morph targets or weights holds.
 std::vector<std::string> saved_properties(const Object& o) {
     std::vector<std::string> out = saved_properties(o.kind);
+    if (o.kind == Kind::Scene && o.environment.texture == 0 && o.environment.path.empty())
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [](const std::string& p) { return p.compare(0, 11, "environment") == 0; }),
+                  out.end());
+    // The light through a surface is written only when it differs from the start.
+    if (is_lit(o.kind) && o.translucency == 0 && o.translucentcolor[0] == 255 && o.translucentcolor[1] == 255 &&
+        o.translucentcolor[2] == 255)
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
+                  out.end());
+    // The glow of each instance and the sorted faces are written only when a mesh has them.
+    if (o.kind == Kind::Mesh && !o.instanceemissive.empty()) out.push_back("instanceemissive");
+    if (o.kind == Kind::Mesh && o.sortfaces) out.push_back("sortfaces");
+    if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
+    if (o.kind == Kind::Geometry && !o.joints.empty()) out.push_back("joints");
+    if (o.kind == Kind::Geometry && !o.jointweights.empty()) out.push_back("jointweights");
+    if (o.kind == Kind::Mesh && !o.bones.empty()) {
+        out.push_back("bones");
+        out.push_back("bindmatrices");
+    }
+    if (o.kind == Kind::Clip) out = {"name", "tracks"};
+    if (is_node(o.kind) && !o.animations.empty()) out.push_back("animations");
     return out;
 }
 
@@ -375,7 +425,7 @@ using Places = std::unordered_map<int64_t, size_t>;
 
 // What a tree refers to, each object once, in the order the tree reaches it.
 struct Parts {
-    std::vector<int64_t> textures, geometries, materials;
+    std::vector<int64_t> textures, geometries, materials, clips;
     Places place;
 
     void take(std::vector<int64_t>& list, int64_t handle) {
@@ -433,7 +483,7 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
         case Prop::Handle: {
             auto found = places.find(v.handle);
             // A whole number that is no picture is a count, as the segments of a shape.
-            if (!is_map_name(p))
+            if (!is_map_name(p) && p != "environment")
                 out += std::to_string(v.handle);
             else if (found != places.end())
                 out += "{\"texture\": " + std::to_string(found->second) + "}";
@@ -441,6 +491,14 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
                 out += "\"\"";
             break;
         }
+        case Prop::Texts:
+            out += '[';
+            for (size_t i = 0; i < v.texts.size(); i++) {
+                if (i) out += ", ";
+                out += json_text(v.texts[i]);
+            }
+            out += ']';
+            break;
         case Prop::Weights:
             out += '{';
             for (size_t i = 0; i < v.weights.size(); i++) {
@@ -450,6 +508,59 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
             }
             out += '}';
             break;
+        case Prop::Handles: {
+            // The bones of a mesh, each as the place of its node in the tree.
+            out += '[';
+            for (size_t i = 0; i < v.handles.size(); i++) {
+                auto found = places.find(v.handles[i]);
+                if (found == places.end())
+                    fail(fn, "the bone " + std::to_string(v.handles[i]) + " does not lie in the saved tree (" + label_of(handle) + ")");
+                out += (i ? ", " : "") + std::to_string(found->second);
+            }
+            out += ']';
+            break;
+        }
+        case Prop::Records: {
+            out += '[';
+            bool first_record = true;
+            for (const Record& r : v.records) {
+                // An animation whose clip is gone is not written.
+                bool held = true;
+                for (const auto& field : r.fields)
+                    if (field.second.type == Prop::Handle && !places.count(field.second.handle)) held = false;
+                if (!held) continue;
+                out += first_record ? "{" : ", {";
+                first_record = false;
+                for (size_t i = 0; i < r.fields.size(); i++) {
+                    const Prop& value = r.fields[i].second;
+                    if (i) out += ", ";
+                    out += json_text(r.fields[i].first) + ": ";
+                    switch (value.type) {
+                        case Prop::Number: number_out(out, value.number, handle, p, fn); break;
+                        case Prop::Boolean: out += value.flag ? "true" : "false"; break;
+                        case Prop::Text: out += json_text(value.text); break;
+                        case Prop::Handle: out += std::to_string(places.find(value.handle)->second); break;
+                        case Prop::Texts:
+                            out += '[';
+                            for (size_t k = 0; k < value.texts.size(); k++) out += (k ? ", " : "") + json_text(value.texts[k]);
+                            out += ']';
+                            break;
+                        case Prop::Vector:
+                            out += '[';
+                            for (size_t k = 0; k < value.vector.size(); k++) {
+                                if (k) out += ", ";
+                                number_out(out, value.vector[k], handle, p, fn);
+                            }
+                            out += ']';
+                            break;
+                        default: out += "null"; break;
+                    }
+                }
+                out += '}';
+            }
+            out += ']';
+            break;
+        }
         case Prop::Morphs:
             out += '[';
             for (size_t i = 0; i < v.morphs.size(); i++) {
@@ -478,7 +589,7 @@ void part_out(std::string& out, int64_t handle, const Parts& parts, const char* 
     const Object& o = *find(handle);
     out += '{';
     bool first = true;
-    if (o.kind != Kind::Texture) {
+    if (o.kind != Kind::Texture && o.kind != Kind::Clip) {
         out += "\"kind\": " + json_text(kind_name(o.kind));
         first = false;
     }
@@ -505,8 +616,15 @@ void list_out(std::string& out, const char* name, const std::vector<int64_t>& li
 std::string prefab_text(int64_t root, const char* fn) {
     const std::vector<Walked> nodes = walk(root, fn);
     Parts parts;
+    // A node is known by its place in the tree, for the bones of a mesh.
+    for (size_t i = 0; i < nodes.size(); i++) parts.place[nodes[i].handle] = i;
     for (const Walked& w : nodes) {
         const Object& o = *find(w.handle);
+        for (const Animation& a : o.animations) {
+            const Object* clip = find(a.clip);
+            if (clip && clip->kind == Kind::Clip) parts.take(parts.clips, a.clip);
+        }
+        if (o.kind == Kind::Scene) parts.take(parts.textures, o.environment.texture);
         if (o.kind != Kind::Mesh) continue;
         parts.take(parts.geometries, o.geometry);
         if (const Object* m = find(o.material)) {
@@ -519,6 +637,7 @@ std::string prefab_text(int64_t root, const char* fn) {
     list_out(out, "textures", parts.textures, parts, fn);
     list_out(out, "geometries", parts.geometries, parts, fn);
     list_out(out, "materials", parts.materials, parts, fn);
+    if (!parts.clips.empty()) list_out(out, "clips", parts.clips, parts, fn);
     out += "  \"root\": ";
 
     // The nodes come in the order they are written; a node closes the
@@ -559,17 +678,39 @@ std::string prefab_text(int64_t root, const char* fn) {
     return out;
 }
 
+// True for a part of a path that Windows takes for a device whatever folder
+// it stands in: CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, CONIN$ and
+// CONOUT$, in any case, also with an ending or blanks behind it.
+bool is_device_name(const std::string& part) {
+    std::string stem = part.substr(0, part.find('.'));
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    for (char& c : stem)
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$")
+        return true;
+    if (stem.compare(0, 3, "COM") != 0 && stem.compare(0, 3, "LPT") != 0) return false;
+    const std::string digit = stem.substr(3);
+    // The superscript digits 1, 2 and 3 count as the plain ones do.
+    return (digit.size() == 1 && digit[0] >= '0' && digit[0] <= '9') || digit == "\xC2\xB9" || digit == "\xC2\xB2" ||
+           digit == "\xC2\xB3";
+}
+
 // A picture in a file is a path or {"texture": n}, never the number of an
-// object the program holds, and no path into the network or to a device
-// (two slashes at its start).
+// object the program holds, and no path into the network or to a device:
+// two slashes at its start, \??\, or the name of a device as one of its
+// parts; a colon ends a part as a slash does.
 void check_picture(const std::string& name, const Json& v, const char* fn) {
     if (v.type == Json::Number)
         fail(fn, "\"" + name + "\" must be a path or {\"texture\": n}, not a number");
-    if (v.type != Json::Text || v.text.size() < 2) return;
-    const bool first = v.text[0] == '/' || v.text[0] == '\\';
-    const bool second = v.text[1] == '/' || v.text[1] == '\\';
+    if (v.type != Json::Text || v.text.empty()) return;
+    file_path(v.text, fn);
+    const std::string& path = v.text;
+    const bool first = path[0] == '/' || path[0] == '\\';
+    const bool second = path.size() > 1 && (path[1] == '/' || path[1] == '\\');
     if (first && second)
-        fail(fn, "the picture \"" + v.text + "\" of \"" + name + "\" is a path into the network, which a file may not name");
+        fail(fn, "the picture \"" + path + "\" of \"" + name + "\" is a path into the network, which a file may not name");
+    if (names_device(path))
+        fail(fn, "the picture \"" + path + "\" of \"" + name + "\" names a device, which a file may not name");
 }
 
 // The morph targets of a geometry as a file holds them: a list of objects
@@ -596,9 +737,66 @@ Prop morphs_of(const Json& v, const char* fn) {
     return p;
 }
 
+// The tracks of a clip or the animations of a node as a file holds them: a list of objects.
+Prop records_of(const Json& v, const std::string& name, const char* fn) {
+    Prop p;
+    p.type = Prop::Records;
+    if (v.type == Json::Numbers && v.numbers.empty()) return p;
+    if (v.type != Json::Array) fail(fn, "\"" + name + "\" must be a list of objects");
+    for (const Json& entry : v.items) {
+        if (entry.type != Json::Object) fail(fn, "\"" + name + "\" must be a list of objects");
+        Record r;
+        for (const auto& member : entry.members) {
+            Prop value;
+            const Json& held = member.second;
+            switch (held.type) {
+                case Json::Number: value.type = Prop::Number; value.number = held.number; break;
+                case Json::Bool: value.type = Prop::Boolean; value.flag = held.flag; break;
+                case Json::Text: value.type = Prop::Text; value.text = held.text; break;
+                case Json::Numbers: value.type = Prop::Vector; value.vector = held.numbers; break;
+                case Json::Array:
+                    value.type = Prop::Texts;
+                    for (const Json& item : held.items) {
+                        if (item.type != Json::Text)
+                            fail(fn, "\"" + member.first + "\" in \"" + name + "\" must be a list of numbers or of strings");
+                        value.texts.push_back(item.text);
+                    }
+                    break;
+                default: fail(fn, "\"" + member.first + "\" in \"" + name + "\" has a value it cannot take");
+            }
+            r.fields.emplace_back(member.first, std::move(value));
+        }
+        p.records.push_back(std::move(r));
+    }
+    return p;
+}
+
+// Puts the handle of a clip in place of its place in the list, in every animation.
+void place_clips(Prop& animations, const std::vector<int64_t>& clips, const char* fn) {
+    for (Record& r : animations.records)
+        for (auto& field : r.fields) {
+            if (field.first != "clip") continue;
+            const Prop& n = field.second;
+            if (n.type != Prop::Number || !std::isfinite(n.number) || n.number != std::floor(n.number) || n.number < 0 ||
+                n.number >= (double)clips.size())
+                fail(fn, "the \"clip\" of an animation must be a place in \"clips\", which has " + std::to_string(clips.size()));
+            field.second.number = (double)clips[(size_t)n.number];
+        }
+}
+
 Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
     if (name == "morph") return morphs_of(v, fn);
+    if (name == "tracks" || name == "animations") return records_of(v, name, fn);
+    if (name == "files" && v.type == Json::Array) {
+        p.type = Prop::Texts;
+        for (const Json& item : v.items) {
+            if (item.type != Json::Text) fail(fn, "\"files\" must be a list of paths");
+            check_picture(name, item, fn);
+            p.texts.push_back(item.text);
+        }
+        return p;
+    }
     if (name == "weights" && v.type == Json::Object) {
         p.type = Prop::Weights;
         for (const auto& member : v.members) {
@@ -647,7 +845,7 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
     if (file.type != Json::Object) fail(fn, "a prefab must be an object");
     for (const auto& m : file.members)
         if (m.first != "prefab" && m.first != "textures" && m.first != "geometries" && m.first != "materials" &&
-            m.first != "root")
+            m.first != "clips" && m.first != "root")
             fail(fn, "a prefab has no member \"" + m.first + "\"");
     const Json* version = file.member("prefab");
     if (!version || version->type != Json::Number || version->number != 1)
@@ -699,6 +897,13 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         }
     }
 
+    for (const Json& entry : list_of(file, "clips", fn).items) {
+        if (entry.type != Json::Object) fail(fn, "an entry of \"clips\" must be an object");
+        const int64_t h = create("clip", fn);
+        made.clips.push_back(h);
+        for (const auto& m : entry.members) set(h, m.first, prop_of(m.second, m.first, fn), fn);
+    }
+
     struct Open {
         const Json* json;
         int64_t parent;
@@ -706,6 +911,10 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
     };
     std::vector<Open> todo{{root, 0, 1}};
     int64_t top = 0;
+    // The bones of a mesh name nodes by their place, so they wait for the whole tree.
+    struct Skin { int64_t mesh; const Json* bones; const Json* bind; };
+    std::vector<Skin> skins;
+    const size_t first_node = made.nodes.size();
     while (!todo.empty()) {
         const Open now = todo.back();
         todo.pop_back();
@@ -719,11 +928,38 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (now.json->member("rotation") && now.json->member("quaternion"))
             fail(fn, "a node has \"rotation\" or \"quaternion\", not both");
         const Json* children = nullptr;
+        // The other arrays of a "lines" or "points" node are measured against its vertices.
+        const Json* positions = (k == Kind::Lines || k == Kind::Points) ? now.json->member("positions") : nullptr;
+        if (positions) set(h, "positions", prop_of(*positions, "positions", fn), fn);
         for (const auto& m : now.json->members) {
-            if (m.first == "kind") continue;
+            if (m.first == "kind" || (positions && m.first == "positions")) continue;
             if (m.first == "children") { children = &m.second; continue; }
             if (m.first == "lookat") fail(fn, "a node in a prefab has no member \"lookat\"");
             if (m.first == "font" || (k == Kind::Emitter && m.first == "map")) check_picture(m.first, m.second, fn);
+            if (k == Kind::Mesh && (m.first == "bones" || m.first == "bindmatrices")) {
+                if (skins.empty() || skins.back().mesh != h) skins.push_back({h, nullptr, nullptr});
+                (m.first == "bones" ? skins.back().bones : skins.back().bind) = &m.second;
+                continue;
+            }
+            if (m.first == "animations") {
+                Prop animations = prop_of(m.second, m.first, fn);
+                place_clips(animations, made.clips, fn);
+                set(h, m.first, animations, fn);
+                continue;
+            }
+            if (m.first == "environment") {
+                check_picture(m.first, m.second, fn);
+                if (m.second.type == Json::Object) {
+                    const Json* n = m.second.member("texture");
+                    if (!n || m.second.members.size() != 1)
+                        fail(fn, "\"" + m.first + "\" must be a path or {\"texture\": n}");
+                    Prop p;
+                    p.type = Prop::Number;
+                    p.number = (double)made.textures[place_in(*n, made.textures.size(), "textures", fn)];
+                    set(h, m.first, p, fn);
+                    continue;
+                }
+            }
             if (k == Kind::Mesh && (m.first == "geometry" || m.first == "material")) {
                 const bool shape = m.first == "geometry";
                 const std::vector<int64_t>& list = shape ? made.geometries : made.materials;
@@ -748,10 +984,48 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
                 todo.push_back({&children->items[i], h, now.depth + 1});
         }
     }
+    for (const Skin& skin : skins) {
+        if (!skin.bones) fail(fn, "a mesh has \"bindmatrices\" without \"bones\"");
+        if (skin.bones->type != Json::Numbers) fail(fn, "\"bones\" must be a list of places in the tree");
+        Prop bones;
+        bones.type = Prop::Vector;
+        const size_t count = made.nodes.size() - first_node;
+        for (const double d : skin.bones->numbers) {
+            if (!std::isfinite(d) || d != std::floor(d) || d < 0 || d >= (double)count)
+                fail(fn, "a bone must be the place of a node in the tree, which has " + std::to_string(count));
+            bones.vector.push_back((double)made.nodes[first_node + (size_t)d]);
+        }
+        set(skin.mesh, "bones", bones, fn);
+        if (skin.bind) set(skin.mesh, "bindmatrices", prop_of(*skin.bind, "bindmatrices", fn), fn);
+    }
+    // What no mesh of the tree uses is let go: nothing would name it. A
+    // material goes before the textures only it used.
+    for (const std::vector<int64_t>* list : {&made.materials, &made.geometries, &made.textures})
+        for (const int64_t h : *list) {
+            const Object* o = find(h);
+            if (o && o->users == 0) free_object(h, fn);
+        }
     return top;
 }
 
 }  // namespace
+
+bool names_device(const std::string& path) {
+    if (path.compare(0, 4, "\\??\\") == 0 || path.compare(0, 4, "/??/") == 0) return true;
+    for (size_t from = 0; from <= path.size();) {
+        size_t to = path.find_first_of("/\\:", from);
+        if (to == std::string::npos) to = path.size();
+        if (is_device_name(path.substr(from, to - from))) return true;
+        from = to + 1;
+    }
+    return false;
+}
+
+Prop animations_of(const Json& v, const std::vector<int64_t>& clips, const char* fn) {
+    Prop animations = records_of(v, "animations", fn);
+    place_clips(animations, clips, fn);
+    return animations;
+}
 
 Made::~Made() {
     if (keep) return;
@@ -760,7 +1034,7 @@ Made::~Made() {
             o->children.clear();
             o->parent = 0;
         }
-    for (std::vector<int64_t>* list : {&nodes, &materials, &geometries, &textures})
+    for (std::vector<int64_t>* list : {&nodes, &materials, &geometries, &textures, &clips})
         for (size_t i = list->size(); i-- > 0;) {
             try {
                 if (find((*list)[i])) free_object((*list)[i], "SCENE.LOAD");
@@ -770,7 +1044,7 @@ Made::~Made() {
 }
 
 std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>& texture_place,
-                       const std::string& more, const char* fn) {
+                       const std::string& more, const char* fn, const std::vector<std::string>& skip) {
     const Object& o = object_at(handle, fn);
     std::string out = "{";
     bool first = true;
@@ -782,6 +1056,7 @@ std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>
     if (is_node(o.kind)) names = {"name", "position", "quaternion", "scale", "visible"};
     for (const std::string& p : saved_properties(o)) names.push_back(p);
     for (const std::string& p : names) {
+        if (std::find(skip.begin(), skip.end(), p) != skip.end()) continue;
         if (!first) out += ", ";
         first = false;
         property_out(out, handle, p, texture_place, fn);
@@ -804,7 +1079,8 @@ void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(
         if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
     for (const auto& m : entry.members) {
         if (skipped(m.first) || m.first == "positions") continue;
-        if (is_map_name(m.first) || m.first == "file" || m.first == "font") check_picture(m.first, m.second, fn);
+        if (is_map_name(m.first) || m.first == "file" || m.first == "font" || m.first == "environment")
+            check_picture(m.first, m.second, fn);
         if (is_map_name(m.first) && m.second.type == Json::Object) {
             const Json* n = m.second.member("texture");
             if (!n || m.second.members.size() != 1)

@@ -696,6 +696,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"PHYSICS.FIGURE", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.FREE", BuiltinRet::None, BF_NO_VEC},
     {"PHYSICS.GET", BuiltinRet::Any, BF_NO_VEC},
+    {"PHYSICS.JOINT", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.OF", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.PUSH", BuiltinRet::None, BF_NO_VEC},
     {"PHYSICS.RAY", BuiltinRet::Handle, BF_NO_VEC},
@@ -1127,6 +1128,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"__FFI_DECLARE", BuiltinRet::None, BF_NO_VEC},
     {"__MAKE_UDT_ARRAY__", BuiltinRet::Unknown, BF_NO_VEC},
     {"__TYPETRACE", BuiltinRet::None, BF_NO_VEC | BF_READS_ARGS},
+    {"__UDT_FIELD_W__", BuiltinRet::Unknown, BF_NO_VEC},
 };
 
 // Compares a name case-insensitively with an upper-case table name:

@@ -1,0 +1,128 @@
+' Fireflies around a glass vase: 1000 glowing beads of different colours in
+' one draw call ("instanceemissive" tints the glow of each instance), with
+' bloom, around a vase of see-through glass whose faces are drawn back to
+' front ("sortfaces"), so its far wall shows through its near wall.
+' F turns "sortfaces" of the vase off and on, ESC ends it.
+' With FIREFLIES_STILLS set to a folder it draws three pictures into it
+' (sorted, the same unsorted, a second view) and opens no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+CONST SWARM = 1000
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM flies AS INTEGER = 0
+DIM vase AS INTEGER = 0
+DIM seeds AS ARRAY = []
+
+' The place of each firefly at a time in seconds: a slow orbit around the
+' vase, each on its own radius, height and speed.
+SUB PlaceFlies(seconds AS DOUBLE)
+    DIM places AS ARRAY = RESHAPE([0.0], [SWARM * 9])
+    DIM i AS INTEGER
+    DIM turn AS DOUBLE
+    DIM reach AS DOUBLE
+    FOR i = 0 TO SWARM - 1
+        turn = seeds[i * 4] + seconds * (0.1 + 0.25 * seeds[i * 4 + 1])
+        reach = 2.4 + 4.5 * seeds[i * 4 + 2]
+        places[i * 9] = reach * COS(turn)
+        places[i * 9 + 1] = 0.2 + 3.4 * seeds[i * 4 + 3] + 0.25 * SIN(seconds * 1.7 + i)
+        places[i * 9 + 2] = reach * SIN(turn)
+        places[i * 9 + 6] = 1
+        places[i * 9 + 7] = 1
+        places[i * 9 + 8] = 1
+    NEXT i
+    SCENE.SET(flies, "instances", places)
+ENDSUB
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [4, 6, 16]})
+    eye = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 3.2, 8.5], "bloom": 1.2, "bloomthreshold": 1, _
+        "bloomradius": 0.6, "tonemap": "aces"})
+    SCENE.SET(eye, "lookat", [0, 1.6, 0])
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [60, 70, 120], "groundcolor": [10, 12, 8], "intensity": 0.5}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": [150, 170, 255], "intensity": 0.8, "position": [-4, 6, 5]}))
+    SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 190, 120], "intensity": 5, "distance": 14, "position": [1.5, 4.5, 3]}))
+
+    DIM moss AS INTEGER = SCENE.CREATE("standard", {"color": [40, 60, 36], "roughness": 1})
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 30, "height": 30}), _
+        "material": moss, "rotation": [-90, 0, 0]})
+    SCENE.ADD(world, ground)
+
+    ' the vase: a lathe of glass, open at the top, seen from both sides
+    DIM outline AS ARRAY = [0, 0, 0.9, 0, 1.2, 0.5, 1.1, 1.3, 0.55, 2.2, 0.5, 2.7, 0.75, 3.1]
+    DIM glass AS INTEGER = SCENE.CREATE("phong", {"color": [140, 210, 255], "opacity": 0.5, "transparent": TRUE, _
+        "side": "both", "shininess": 90, "specular": [255, 255, 255]})
+    vase = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("lathe", {"points": outline, "segments": 64}), _
+        "material": glass, "sortfaces": TRUE, "position": [0, 0.02, 0]})
+    SCENE.ADD(world, vase)
+    ' a stem with a bloom of colour inside, seen through the glass
+    DIM petal AS INTEGER = SCENE.CREATE("standard", {"color": [230, 60, 90], "roughness": 0.6})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.45}), "material": petal, _
+        "position": [0, 1.4, 0]}))
+
+    ' the fireflies: a white glow that each instance tints
+    DIM bead AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.035, "widthsegments": 8, "heightsegments": 6})
+    DIM glow AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 10], "emissive": [255, 255, 255], "emissiveintensity": 4})
+    flies = SCENE.CREATE("mesh", {"geometry": bead, "material": glow})
+    DIM tints AS ARRAY = RESHAPE([0.0], [SWARM * 3])
+    DIM palette AS ARRAY = [[255, 220, 90], [170, 255, 80], [90, 230, 255], [255, 140, 60], [220, 120, 255]]
+    DIM i AS INTEGER
+    DIM pick AS INTEGER
+    FOR i = 0 TO SWARM - 1
+        seeds = APPEND(seeds, [RND() * 6.2832, RND(), RND(), RND()])
+        pick = INT(RND() * 5) MOD 5
+        tints[i * 3] = palette[pick][0]
+        tints[i * 3 + 1] = palette[pick][1]
+        tints[i * 3 + 2] = palette[pick][2]
+    NEXT i
+    SCENE.SET(flies, "instanceemissive", tints)
+    PlaceFlies(0)
+    SCENE.ADD(world, flies)
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "F" THEN
+        SCENE.SET(vase, "sortfaces", NOT SCENE.GET(vase, "sortfaces"))
+        PRINT "sortfaces: "; SCENE.GET(vase, "sortfaces")
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+RANDOMSEED(7)
+Build()
+
+DIM stills$ AS STRING = GETENV$("FIREFLIES_STILLS")
+IF stills$ <> "" THEN
+    PlaceFlies(3)
+    SCENE.SNAPSHOT(world, eye, stills$ + "/fireflies_sorted.png", 1280, 720)
+    SCENE.SET(vase, "sortfaces", FALSE)
+    SCENE.SNAPSHOT(world, eye, stills$ + "/fireflies_unsorted.png", 1280, 720)
+    SCENE.SET(vase, "sortfaces", TRUE)
+    SCENE.SET(eye, "position", [5, 1.6, 5])
+    SCENE.SET(eye, "lookat", [0, 1.5, 0])
+    SCENE.SNAPSHOT(world, eye, stills$ + "/fireflies_side.png", 1280, 720)
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: 3, draw calls: "; st{"draw_calls"}; ", warnings: "; LEN(st{"warnings"})
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - fireflies around a glass vase")
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DIM start_ms AS DOUBLE = TICK()
+    DO
+        PlaceFlies((TICK() - start_ms) / 1000)
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 8
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF

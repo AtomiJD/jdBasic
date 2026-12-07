@@ -1,0 +1,1108 @@
+' The node kinds "lines" and "points" of SCENE: their properties, defaults
+' and errors, how wide a line and how large a dot is in a picture, joins,
+' caps, dashes, colours, the depth test, culling, SCENE.STATS, SCENE.DUMP,
+' saving and copying.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end. Most pictures are taken with an
+' orthographic camera in which one unit is one pixel, white on black, and
+' the red channel is added up as the area that is lit.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+DIM pureBlack AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/lines_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' TRUE when got is a flat array of the numbers of want.
+FUNC SameList(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > 0.000001 THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got "; LEN(got); " numbers: "; got
+    RETURN ok
+ENDFUNC
+
+FUNC PropIs(h AS INTEGER, prop$, want AS ARRAY) AS BOOLEAN
+    RETURN SameList(GetArr(h, prop$), want)
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+    IF NOT ok THEN PRINT "  at "; cx; ","; ry; " got: "; got; " want: "; want
+    RETURN ok
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM v AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN v
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' TRUE when got lies within the given part of want.
+FUNC Near(got AS DOUBLE, want AS DOUBLE, part AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(got - want) <= ABS(want) * part
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    RETURN ok
+ENDFUNC
+
+' ---- scenes and pictures ----
+
+' An orthographic camera at [0, 0, 10] that looks along -z; in a picture of
+' 2 * half pixels a side one unit is one pixel: the middle of the pixel in
+' column cx and row ry is at x = cx + 0.5 - half, y = half - ry - 0.5.
+FUNC PixelEye(half AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"left": -half, "right": half, "bottom": -half, "top": half, _
+        "near": 0.1, "far": 100, "position": [0, 0, 10]})
+ENDFUNC
+
+FUNC Stage() AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": pureBlack})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+' Draws a square picture of `side` pixels and reads it back.
+FUNC Shot(world AS INTEGER, viewer AS INTEGER, side AS INTEGER) AS BOOLEAN
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, stPath$, side, side)
+    RETURN LoadPicture(stPath$)
+ENDFUNC
+
+FUNC Red(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[0])
+ENDFUNC
+
+' The red channel added up over the picture, as a number of fully lit pixels.
+FUNC LitArea() AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            total = total + Red(cx, ry)
+        NEXT cx
+    NEXT ry
+    RETURN total / 255
+ENDFUNC
+
+FUNC MostRed() AS INTEGER
+    DIM most AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            IF Red(cx, ry) > most THEN most = Red(cx, ry)
+        NEXT cx
+    NEXT ry
+    RETURN most
+ENDFUNC
+
+' The red channel added up along one column, as a number of fully lit pixels.
+FUNC ColumnLit(cx AS INTEGER) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM ry AS INTEGER
+    FOR ry = 0 TO picH - 1
+        total = total + Red(cx, ry)
+    NEXT ry
+    RETURN total / 255
+ENDFUNC
+
+' ---- defaults, read-back and errors ----
+
+SUB LineProperties()
+    DIM ln AS INTEGER = SCENE.CREATE("lines")
+    Check(GetText$(ln, "kind") = "lines", "SCENE.CREATE of lines makes a node of the kind lines")
+    Check(PropIs(ln, "positions", []) ANDALSO PropIs(ln, "strips", []) ANDALSO PropIs(ln, "widths", []) ANDALSO PropIs(ln, "colors", []), "the arrays of a line start empty")
+    Check(GetText$(ln, "mode") = "strip" ANDALSO GetText$(ln, "cap") = "round" ANDALSO GetText$(ln, "blending") = "normal", "mode, cap and blending start as strip, round and normal")
+    Check(GetNum(ln, "width") = 1 ANDALSO GetNum(ln, "intensity") = 1 ANDALSO GetNum(ln, "opacity") = 1, "width, intensity and opacity start at 1")
+    Check(GetNum(ln, "dash") = 0 ANDALSO GetNum(ln, "gap") = 0 ANDALSO GetNum(ln, "dashoffset") = 0, "dash, gap and dashoffset start at 0")
+    Check(NOT GetFlag(ln, "worldwidth") ANDALSO NOT GetFlag(ln, "worlddash"), "worldwidth and worlddash start FALSE")
+    Check(GetFlag(ln, "depthtest") ANDALSO GetFlag(ln, "frustumculled"), "depthtest and frustumculled start TRUE")
+    Check(PropIs(ln, "color", [255, 255, 255]) ANDALSO GetNum(ln, "vertices") = 0, "the colour starts white and there are 0 vertices")
+
+    SCENE.SET(ln, "positions", [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0])
+    Check(PropIs(ln, "positions", [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]) ANDALSO GetNum(ln, "vertices") = 4, "positions read back flat and vertices counts them")
+    SCENE.SET(ln, "positions", RESHAPE([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0], [4, 3]))
+    Check(PropIs(ln, "positions", [0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0]), "positions are taken as a matrix of n rows and 3 columns")
+    SCENE.SET(ln, "colors", [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]])
+    Check(PropIs(ln, "colors", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), "colors are taken as a matrix of 3 columns too")
+    Raises(SetError$(ln, "positions", [[0, 0], [1, 1]]), "a matrix of 2 columns is an error")
+    SCENE.SET(ln, "widths", [1, 0.5, 2, 0])
+    SCENE.SET(ln, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30])
+    SCENE.SET(ln, "strips", [3, 1])
+    Check(PropIs(ln, "widths", [1, 0.5, 2, 0]) ANDALSO PropIs(ln, "strips", [3, 1]) ANDALSO PropIs(ln, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30]), "widths, strips and colors read back")
+    SCENE.SET(ln, "positions", [5, 0, 0, 6, 0, 0, 6, 6, 0, 0, 6, 0])
+    Check(PropIs(ln, "widths", [1, 0.5, 2, 0]) ANDALSO PropIs(ln, "strips", [3, 1]) ANDALSO LEN(GetArr(ln, "colors")) = 12, "positions with the same number of vertices keep widths, strips and colors")
+    SCENE.SET(ln, "positions", [0, 0, 0, 1, 0, 0])
+    Check(PropIs(ln, "widths", []) ANDALSO PropIs(ln, "strips", []) ANDALSO PropIs(ln, "colors", []), "positions with another number of vertices empty widths, strips and colors")
+    SCENE.SET(ln, "widths", [1, 2])
+    SCENE.SET(ln, "widths", [])
+    Check(PropIs(ln, "widths", []), "an empty array takes widths away")
+
+    SCENE.SET(ln, "mode", "loop")
+    Check(GetText$(ln, "mode") = "loop", "mode loop reads back")
+    SCENE.SET(ln, "mode", "segments")
+    Check(GetText$(ln, "mode") = "segments", "mode segments reads back")
+    SCENE.SET(ln, "cap", "butt")
+    SCENE.SET(ln, "blending", "additive")
+    Check(GetText$(ln, "cap") = "butt" ANDALSO GetText$(ln, "blending") = "additive", "cap and blending read back")
+    SCENE.SET(ln, "width", 7.5)
+    SCENE.SET(ln, "dash", 4)
+    SCENE.SET(ln, "gap", 2)
+    SCENE.SET(ln, "dashoffset", -3)
+    SCENE.SET(ln, "intensity", 4)
+    SCENE.SET(ln, "opacity", 0.25)
+    Check(GetNum(ln, "width") = 7.5 ANDALSO GetNum(ln, "dash") = 4 ANDALSO GetNum(ln, "gap") = 2 ANDALSO GetNum(ln, "dashoffset") = -3, "width, dash, gap and dashoffset read back")
+    Check(GetNum(ln, "intensity") = 4 ANDALSO GetNum(ln, "opacity") = 0.25, "intensity and opacity read back")
+    SCENE.SET(ln, "worldwidth", TRUE)
+    SCENE.SET(ln, "worlddash", TRUE)
+    SCENE.SET(ln, "depthtest", FALSE)
+    SCENE.SET(ln, "frustumculled", FALSE)
+    SCENE.SET(ln, "color", [1, 2, 3])
+    Check(GetFlag(ln, "worldwidth") ANDALSO GetFlag(ln, "worlddash") ANDALSO NOT GetFlag(ln, "depthtest") ANDALSO NOT GetFlag(ln, "frustumculled"), "the four switches read back")
+    Check(PropIs(ln, "color", [1, 2, 3]), "color reads back")
+
+    DIM huge AS DOUBLE = 1e200
+    DIM beyond AS DOUBLE = huge * huge
+    DIM notNumber AS DOUBLE = beyond - beyond
+    Raises(SetError$(ln, "positions", [0, 0, 0, 1, 0]), "positions whose length is not a multiple of 3 are an error")
+    Raises(SetError$(ln, "positions", [0, 0, 0, 1, 0, 0, 2, 0, 0]), "an odd number of vertices with segments is an error when positions are written")
+    Raises(SetError$(ln, "positions", [0, 0, 0, beyond, 0, 0]), "an infinite position is an error")
+    Raises(SetError$(ln, "positions", [0, 0, 0, notNumber, 0, 0]), "a position that is not a number is an error")
+    Raises(SetError$(ln, "positions", "0 0 0"), "positions that are a string are an error")
+    Check(PropIs(ln, "positions", [0, 0, 0, 1, 0, 0]), "a refused write leaves the positions as they were")
+    SCENE.SET(ln, "mode", "strip")
+    SCENE.SET(ln, "positions", [0, 0, 0, 1, 0, 0, 2, 0, 0])
+    Raises(SetError$(ln, "mode", "segments"), "an odd number of vertices is an error when the mode segments is written")
+    Raises(SetError$(ln, "mode", "fan"), "another word for mode is an error")
+    Raises(SetError$(ln, "cap", "square"), "another word for cap is an error")
+    Raises(SetError$(ln, "blending", "multiply"), "another word for blending is an error")
+    Raises(SetError$(ln, "width", -1), "a width below 0 is an error")
+    Raises(SetError$(ln, "width", beyond), "a width that is not finite is an error")
+    Raises(SetError$(ln, "width", notNumber), "a width that is not a number is an error")
+    Raises(SetError$(ln, "dash", -1), "a dash below 0 is an error")
+    Raises(SetError$(ln, "gap", -0.5), "a gap below 0 is an error")
+    Raises(SetError$(ln, "dashoffset", beyond), "a dashoffset that is not finite is an error")
+    Raises(SetError$(ln, "opacity", 1.5), "an opacity above 1 is an error")
+    Raises(SetError$(ln, "widths", [1, 2]), "widths that do not fit the vertices are an error")
+    Raises(SetError$(ln, "widths", [1, -1, 1]), "a factor below 0 is an error")
+    Raises(SetError$(ln, "widths", [1, beyond, 1]), "a factor that is not finite is an error")
+    Raises(SetError$(ln, "colors", [255, 0, 0]), "colors that do not fit the vertices are an error")
+    Raises(SetError$(ln, "colors", [255, 0, 0, 0, 256, 0, 0, 0, 0]), "a colour above 255 is an error")
+    Raises(SetError$(ln, "colors", [255, 0, 0, 0, -1, 0, 0, 0, 0]), "a colour below 0 is an error")
+    Raises(SetError$(ln, "strips", [2, 2]), "strips that do not add up to the vertices are an error")
+    Raises(SetError$(ln, "strips", [1.5, 1.5]), "strips with a fraction are an error")
+    Raises(SetError$(ln, "strips", [3, 0]), "a stroke of 0 vertices is an error")
+    Raises(SetError$(ln, "vertices", 3), "vertices cannot be written")
+    Raises(SetError$(ln, "sizes", [1, 1, 1]), "a line has no sizes")
+    Raises(SetError$(ln, "shape", "round"), "a line has no shape")
+
+    DIM tooMany AS ARRAY = ZEROS(3000003)
+    DIM said$ AS STRING = SetError$(ln, "positions", tooMany)
+    Check(INSTR(said$, "1000000") >= 0, "more than 1000000 vertices are an error that names the limit")
+    DIM whole AS ARRAY = ZEROS(3000000)
+    NoError(SetError$(ln, "positions", whole), "1000000 vertices are taken")
+    SCENE.FREE(ln)
+
+    NoError(CreateError$("lines", {"mode": "segments", "widths": [1, 2], "positions": [0, 0, 0, 1, 0, 0]}), "in the map of SCENE.CREATE positions are taken first")
+    Raises(CreateError$("lines", {"positions": [0, 0, 0, 1, 0, 0, 2, 0, 0], "mode": "segments"}), "SCENE.CREATE refuses segments with 3 vertices")
+ENDSUB
+
+SUB PointProperties()
+    DIM pt AS INTEGER = SCENE.CREATE("points")
+    Check(GetText$(pt, "kind") = "points", "SCENE.CREATE of points makes a node of the kind points")
+    Check(GetNum(pt, "size") = 4 ANDALSO GetNum(pt, "soft") = 0 ANDALSO GetText$(pt, "shape") = "round", "size, soft and shape start as 4, 0 and round")
+    Check(NOT GetFlag(pt, "worldsize") ANDALSO GetFlag(pt, "depthtest") ANDALSO GetFlag(pt, "frustumculled"), "worldsize starts FALSE, depthtest and frustumculled TRUE")
+    Check(GetText$(pt, "blending") = "normal" ANDALSO GetNum(pt, "intensity") = 1 ANDALSO GetNum(pt, "opacity") = 1, "blending, intensity and opacity start as normal, 1 and 1")
+    Check(PropIs(pt, "positions", []) ANDALSO PropIs(pt, "sizes", []) ANDALSO PropIs(pt, "colors", []) ANDALSO GetNum(pt, "vertices") = 0, "the arrays of points start empty")
+    SCENE.SET(pt, "positions", [0, 0, 0, 1, 2, 3])
+    SCENE.SET(pt, "sizes", [1, 2])
+    SCENE.SET(pt, "colors", [1, 2, 3, 4, 5, 6])
+    Check(PropIs(pt, "positions", [0, 0, 0, 1, 2, 3]) ANDALSO PropIs(pt, "sizes", [1, 2]) ANDALSO PropIs(pt, "colors", [1, 2, 3, 4, 5, 6]) ANDALSO GetNum(pt, "vertices") = 2, "positions, sizes and colors read back")
+    SCENE.SET(pt, "size", 9)
+    SCENE.SET(pt, "soft", 0.5)
+    SCENE.SET(pt, "shape", "square")
+    SCENE.SET(pt, "worldsize", TRUE)
+    SCENE.SET(pt, "blending", "additive")
+    SCENE.SET(pt, "depthtest", FALSE)
+    Check(GetNum(pt, "size") = 9 ANDALSO GetNum(pt, "soft") = 0.5 ANDALSO GetText$(pt, "shape") = "square", "size, soft and shape read back")
+    Check(GetFlag(pt, "worldsize") ANDALSO GetText$(pt, "blending") = "additive" ANDALSO NOT GetFlag(pt, "depthtest"), "worldsize, blending and depthtest read back")
+    SCENE.SET(pt, "positions", [0, 0, 0])
+    Check(PropIs(pt, "sizes", []) ANDALSO PropIs(pt, "colors", []), "positions with another number of vertices empty sizes and colors")
+
+    DIM huge AS DOUBLE = 1e200
+    DIM beyond AS DOUBLE = huge * huge
+    Raises(SetError$(pt, "positions", [0, 0]), "positions of points whose length is not a multiple of 3 are an error")
+    Raises(SetError$(pt, "positions", [0, beyond - beyond, 0]), "a position of a point that is not a number is an error")
+    Raises(SetError$(pt, "size", -2), "a size below 0 is an error")
+    Raises(SetError$(pt, "soft", 1.5), "a soft above 1 is an error")
+    Raises(SetError$(pt, "soft", -0.1), "a soft below 0 is an error")
+    Raises(SetError$(pt, "shape", "star"), "another word for shape is an error")
+    Raises(SetError$(pt, "sizes", [1, 2]), "sizes that do not fit the vertices are an error")
+    Raises(SetError$(pt, "sizes", [-1]), "a size factor below 0 is an error")
+    Raises(SetError$(pt, "colors", [0, 0, 300]), "a colour of a point above 255 is an error")
+    Raises(SetError$(pt, "widths", [1]), "points have no widths")
+    Raises(SetError$(pt, "mode", "strip"), "points have no mode")
+    Raises(SetError$(pt, "vertices", 1), "vertices of points cannot be written")
+    DIM tooMany AS ARRAY = ZEROS(3000003)
+    Check(INSTR(SetError$(pt, "positions", tooMany), "1000000") >= 0, "more than 1000000 points are an error that names the limit")
+    SCENE.FREE(pt)
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD, SCENE.CLONE, SCENE.FIND and SCENE.DUMP ----
+
+FUNC LineKept(ln AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = PropIs(ln, "positions", [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 2])
+    ok = ok ANDALSO PropIs(ln, "strips", [3, 1]) ANDALSO PropIs(ln, "widths", [1, 0.5, 2, 0])
+    ok = ok ANDALSO PropIs(ln, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30])
+    ok = ok ANDALSO GetText$(ln, "mode") = "loop" ANDALSO GetText$(ln, "cap") = "butt" ANDALSO GetText$(ln, "blending") = "additive"
+    ok = ok ANDALSO GetNum(ln, "width") = 3.5 ANDALSO GetNum(ln, "dash") = 4 ANDALSO GetNum(ln, "gap") = 2 ANDALSO GetNum(ln, "dashoffset") = 1.5
+    ok = ok ANDALSO GetNum(ln, "intensity") = 3 ANDALSO GetNum(ln, "opacity") = 0.5 ANDALSO PropIs(ln, "color", [9, 8, 7])
+    ok = ok ANDALSO GetFlag(ln, "worldwidth") ANDALSO GetFlag(ln, "worlddash") ANDALSO NOT GetFlag(ln, "depthtest") ANDALSO NOT GetFlag(ln, "frustumculled")
+    RETURN ok
+ENDFUNC
+
+FUNC DotsKept(pt AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = PropIs(pt, "positions", [1, 2, 3, -1, -2, -3]) ANDALSO PropIs(pt, "sizes", [1, 3]) ANDALSO PropIs(pt, "colors", [1, 2, 3, 4, 5, 6])
+    ok = ok ANDALSO GetNum(pt, "size") = 6 ANDALSO GetNum(pt, "soft") = 0.25 ANDALSO GetText$(pt, "shape") = "square"
+    ok = ok ANDALSO GetFlag(pt, "worldsize") ANDALSO GetText$(pt, "blending") = "additive" ANDALSO NOT GetFlag(pt, "depthtest")
+    RETURN ok
+ENDFUNC
+
+SUB Kept()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "top"})
+    DIM ln AS INTEGER = AddNode(top, "lines", {"name": "wire", "positions": [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 2], _
+        "strips": [3, 1], "widths": [1, 0.5, 2, 0], "colors": [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30], _
+        "mode": "loop", "cap": "butt", "blending": "additive", "width": 3.5, "dash": 4, "gap": 2, "dashoffset": 1.5, _
+        "intensity": 3, "opacity": 0.5, "color": [9, 8, 7], "worldwidth": TRUE, "worlddash": TRUE, _
+        "depthtest": FALSE, "frustumculled": FALSE, "position": [1, 0, 0]})
+    DIM pt AS INTEGER = AddNode(top, "points", {"name": "dots", "positions": [1, 2, 3, -1, -2, -3], "sizes": [1, 3], _
+        "colors": [1, 2, 3, 4, 5, 6], "size": 6, "soft": 0.25, "shape": "square", "worldsize": TRUE, _
+        "blending": "additive", "depthtest": FALSE})
+    Check(LineKept(ln) ANDALSO DotsKept(pt), "SCENE.CREATE takes every property of both kinds from its map")
+    Check(CINT(SCENE.FIND(top, "wire")) = ln ANDALSO CINT(SCENE.FIND(top, "dots")) = pt, "SCENE.FIND finds both kinds by their names")
+
+    DIM jsonPath$ AS STRING = NewPath$("kept.json")
+    SCENE.SAVE(top, jsonPath$)
+    DIM back AS INTEGER = SCENE.LOAD(jsonPath$)
+    Check(LineKept(FindIn(back, "wire")) ANDALSO DotsKept(FindIn(back, "dots")), "a prefab gives both kinds back with all their properties")
+    DIM againPath$ AS STRING = NewPath$("kept2.json")
+    SCENE.SAVE(back, againPath$)
+    Check(SameBytes(jsonPath$, againPath$), "a loaded prefab saves to the same bytes")
+
+    DIM glbPath$ AS STRING = NewPath$("kept.glb")
+    SCENE.SAVE(top, glbPath$)
+    DIM fromGlb AS INTEGER = SCENE.LOAD(glbPath$)
+    Check(LineKept(FindIn(fromGlb, "wire")) ANDALSO DotsKept(FindIn(fromGlb, "dots")), "a glTF file this program wrote gives both kinds back")
+
+    DIM twin AS INTEGER = SCENE.CLONE(top)
+    Check(LineKept(FindIn(twin, "wire")) ANDALSO DotsKept(FindIn(twin, "dots")), "SCENE.CLONE copies both kinds")
+    SCENE.SET(FindIn(twin, "wire"), "positions", [0, 0, 0, 1, 1, 1])
+    Check(GetNum(ln, "vertices") = 4, "writing the positions of a copy leaves the original")
+
+    DIM tree AS MAP = SCENE.DUMP(top)
+    DIM kids AS ARRAY = tree{"children"}
+    DIM wire AS MAP = kids[0]
+    DIM asText$ AS STRING = JSON.STRINGIFY$(wire)
+    Check(wire{"kind"} = "lines" ANDALSO wire{"mode"} = "loop" ANDALSO CDBL(wire{"width"}) = 3.5 ANDALSO CINT(wire{"vertices"}) = 4, "SCENE.DUMP lists the properties of a line")
+    Check(INSTR(asText$, "positions") < 0 ANDALSO INSTR(asText$, "widths") < 0 ANDALSO INSTR(asText$, "colors") < 0 ANDALSO INSTR(asText$, "strips") < 0, "SCENE.DUMP leaves the arrays of a line out")
+    DIM wireBox AS ARRAY = wire{"bounds"}
+    Check(SameList(wireBox, [1, 0, 0, 5, 4, 2]), "bounds of a line in SCENE.DUMP is the box around its vertices in the world")
+    DIM dots AS MAP = kids[1]
+    DIM dotBox AS ARRAY = dots{"bounds"}
+    Check(dots{"kind"} = "points" ANDALSO dots{"shape"} = "square" ANDALSO SameList(dotBox, [-1, -2, -3, 1, 2, 3]), "SCENE.DUMP lists points with the box around them")
+    DIM allBox AS ARRAY = tree{"bounds"}
+    Check(SameList(allBox, [-1, -2, -3, 5, 4, 3]), "bounds of the parent takes in both")
+ENDSUB
+
+' ---- how wide a line is ----
+
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(8)
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(world, viewer, NewPath$("first.png"), 16, 16)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    NoError(msg$, "a snapshot can be drawn in this run")
+    RETURN msg$ = "(no error)"
+ENDFUNC
+
+SUB Widths()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(60)
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-40, 0, 0, 40, 0, 0], "width": 6, "cap": "butt"})
+    DIM angles AS ARRAY = [0, 17, 30, 45, 90]
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN
+    FOR k = 0 TO LEN(angles) - 1
+        SCENE.SET(ln, "rotation", [0, 0, angles[k]])
+        ok = Shot(world, viewer, 120)
+        Check(ok ANDALSO Near(LitArea(), 480, 0.03), "a line of width 6 and length 80 covers 480 pixels at " + TRIM$(STR$(angles[k])) + " degrees")
+    NEXT k
+    SCENE.SET(ln, "rotation", [0, 0, 0])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO ColumnLit(60) = 6 ANDALSO Red(60, 57) = 255 ANDALSO Red(60, 62) = 255 ANDALSO Red(60, 56) = 0 ANDALSO Red(60, 63) = 0, "a level line of width 6 fills exactly 6 rows")
+    Check(Red(19, 60) = 0 ANDALSO Red(20, 60) = 255 ANDALSO Red(99, 60) = 255 ANDALSO Red(100, 60) = 0, "with butt the line ends at its vertices")
+    SCENE.SET(ln, "cap", "round")
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Near(LitArea(), 480 + MATH.PI * 9, 0.02), "round caps add a disc of the width")
+    Check(Red(18, 60) > 200 ANDALSO Red(16, 60) = 0, "a round cap reaches half the width beyond the vertex")
+    SCENE.SET(ln, "cap", "butt")
+    SCENE.SET(ln, "width", 0.5)
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Near(LitArea(), 40, 0.05) ANDALSO MostRed() < 200, "a line of width 0.5 is faint and covers half a pixel along its length")
+    SCENE.SET(ln, "width", 0)
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO LitArea() = 0 ANDALSO StatNum("draw_calls") = 0, "a line of width 0 draws nothing")
+
+    SCENE.SET(ln, "width", 10)
+    SCENE.SET(ln, "widths", [0.2, 1])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Near(ColumnLit(60), 6, 0.05) ANDALSO ColumnLit(25) < 3.5 ANDALSO ColumnLit(95) > 9, "widths taper a segment evenly from one factor to the other")
+    SCENE.SET(ln, "widths", [])
+
+    SCENE.SET(ln, "cap", "round")
+    SCENE.SET(ln, "width", 20)
+    SCENE.SET(ln, "positions", [0, 0, 0, 0, 0, 0])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Near(LitArea(), MATH.PI * 100, 0.02), "a segment of length 0 with round caps is a disc")
+    SCENE.SET(ln, "cap", "butt")
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO LitArea() = 0, "a segment of length 0 with butt caps shows nothing")
+
+    DIM deep AS INTEGER = Stage()
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"fov": 50, "position": [0, 0, 10]})
+    DIM ribbon AS INTEGER = AddNode(deep, "lines", {"positions": [-30, 0, 0, 30, 0, 0], "width": 0.5, "worldwidth": TRUE, "cap": "butt"})
+    DIM perUnit AS DOUBLE = 60 / TAN(25 * MATH.PI / 180)
+    ok = Shot(deep, lens, 120)
+    Check(ok ANDALSO Near(ColumnLit(60), 0.5 * perUnit / 10, 0.05), "a line of 0.5 units is as wide in pixels as its distance of 10 makes it")
+    SCENE.SET(ribbon, "position", [0, 0, 5])
+    ok = Shot(deep, lens, 120)
+    Check(ok ANDALSO Near(ColumnLit(60), 0.5 * perUnit / 5, 0.05), "at half the distance it is twice as wide")
+    SCENE.SET(ribbon, "scale", [1, 3, 1])
+    ok = Shot(deep, lens, 120)
+    Check(ok ANDALSO Near(ColumnLit(60), 0.5 * perUnit / 5, 0.05), "the scale of the node does not change a width in units of the world")
+ENDSUB
+
+' ---- joins ----
+
+SUB JoinsOf(world AS INTEGER, viewer AS INTEGER, ln AS INTEGER, what$)
+    DIM ok AS BOOLEAN
+    SCENE.SET(ln, "blending", "normal")
+    SCENE.SET(ln, "opacity", 1)
+    ok = Shot(world, viewer, 200)
+    DIM solid AS DOUBLE = LitArea()
+    SCENE.SET(ln, "opacity", 0.5)
+    ok = Shot(world, viewer, 200)
+    DIM most AS INTEGER = MostRed()
+    Check(ok ANDALSO most >= 127 ANDALSO most <= 128, what$ + " at opacity 0.5 shows no pixel brighter than half: none is drawn twice")
+    Check(Near(LitArea() * 2, solid, 0.01), what$ + " at opacity 0.5 lights half of what it lights at opacity 1: no pixel is left out")
+    SCENE.SET(ln, "blending", "additive")
+    ok = Shot(world, viewer, 200)
+    most = MostRed()
+    Check(ok ANDALSO most >= 127 ANDALSO most <= 128, what$ + " with additive blending is no brighter at its joins")
+    SCENE.SET(ln, "blending", "normal")
+    SCENE.SET(ln, "opacity", 1)
+ENDSUB
+
+SUB Joins()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(100)
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-80, -40, 0, -40, 40, 0, -10, -60, 0, 0, 50, 0, 60, 40, 0, 20, 20, 0, 80, -70, 0], "width": 12})
+    JoinsOf(world, viewer, ln, "a zigzag")
+    DIM ok AS BOOLEAN = Shot(world, viewer, 200)
+    ' The bend at [-40, 40] lies at the corner of the pixels of column 59 and 60, row 59 and 60.
+    Check(ok ANDALSO Red(60, 60) = 255 ANDALSO Red(60, 57) = 255 ANDALSO Red(57, 66) = 255 ANDALSO Red(62, 66) = 255, "a bend is filled like the body")
+    Check(Red(60, 55) = 255 ANDALSO Red(60, 52) = 0, "a join is round: it ends half a width beyond the vertex")
+    Check(Warnings$() = "", "a zigzag draws without a warning")
+
+    DIM curlSteps AS INTEGER = 400
+    DIM curl AS ARRAY = ZEROS(curlSteps * 3)
+    DIM i AS INTEGER
+    FOR i = 0 TO curlSteps - 1
+        curl[i * 3] = 60 * COS(i * 0.03) * (1 - i / 500)
+        curl[i * 3 + 1] = 60 * SIN(i * 0.03) * (1 - i / 500)
+    NEXT i
+    SCENE.SET(ln, "positions", curl)
+    SCENE.SET(ln, "width", 20)
+    JoinsOf(world, viewer, ln, "a curve with segments shorter than its width")
+
+    SCENE.SET(ln, "positions", [-50, 0, 0, 50, 0, 0, -20, 0, 0])
+    JoinsOf(world, viewer, ln, "a stroke that turns back on itself")
+    Check(Warnings$() = "", "a stroke that turns back draws without a warning")
+    SCENE.SET(ln, "positions", [-50, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0])
+    ok = Shot(world, viewer, 200)
+    Check(ok ANDALSO Near(LitArea(), 2000 + MATH.PI * 100, 0.01) ANDALSO Red(100, 100) = 255, "a vertex given twice leaves no gap and no blot")
+ENDSUB
+
+' ---- strip, loop, segments and strips ----
+
+SUB Modes()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(60)
+    ' A square of 80: the pixel (60, 100) lies on its lower side, (20, 60) on its left, the closing one.
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-40, -40, 0, 40, -40, 0, 40, 40, 0, -40, 40, 0], "width": 4})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(60, 100) = 255 ANDALSO Red(100, 60) = 255 ANDALSO Red(60, 20) = 255 ANDALSO Red(20, 60) = 0, "a strip joins the vertices in their order and stays open")
+    Check(StatNum("triangles") = 6, "a strip of 4 vertices is 3 segments")
+    SCENE.SET(ln, "mode", "loop")
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(20, 60) = 255 ANDALSO Red(60, 100) = 255 ANDALSO StatNum("triangles") = 8, "a loop goes back from the last vertex to the first")
+    SCENE.SET(ln, "mode", "segments")
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(60, 100) = 255 ANDALSO Red(60, 20) = 255 ANDALSO Red(100, 60) = 0 ANDALSO Red(20, 60) = 0 ANDALSO StatNum("triangles") = 4, "segments draws one segment for each two vertices")
+    SCENE.SET(ln, "mode", "strip")
+    SCENE.SET(ln, "strips", [2, 2])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(60, 100) = 255 ANDALSO Red(60, 20) = 255 ANDALSO Red(100, 60) = 0 ANDALSO StatNum("draw_calls") = 1, "strips cuts the vertices into strokes of one draw call")
+    SCENE.SET(ln, "strips", [3, 1])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(100, 60) = 255 ANDALSO Red(40, 20) = 0 ANDALSO Red(20, 20) = 255, "a stroke of one vertex is a dot")
+    SCENE.SET(ln, "mode", "loop")
+    SCENE.SET(ln, "strips", [])
+    SCENE.SET(ln, "positions", [-40, -40, 0, 40, -40, 0, 40, 40, 0, -40, 40, 0, -20, -20, 0, 20, -20, 0, 0, 20, 0])
+    SCENE.SET(ln, "strips", [4, 3])
+    ok = Shot(world, viewer, 120)
+    Check(ok ANDALSO Red(20, 60) = 255 ANDALSO Red(60, 80) = 255 ANDALSO Red(30, 70) = 0 ANDALSO StatNum("triangles") = 14, "with loop each stroke of strips is closed by itself")
+ENDSUB
+
+' ---- dashes ----
+
+' TRUE when the pixels of row 50 from the column 10 + first to 10 + last are all lit, or all dark.
+FUNC RowIs(first AS INTEGER, last AS INTEGER, lit AS BOOLEAN) AS BOOLEAN
+    DIM ok AS BOOLEAN = TRUE
+    DIM cx AS INTEGER
+    FOR cx = first TO last
+        IF lit ANDALSO Red(10 + cx, 50) < 250 THEN ok = FALSE
+        IF NOT lit ANDALSO Red(10 + cx, 50) > 5 THEN ok = FALSE
+    NEXT cx
+    IF NOT ok THEN PRINT "  pixels "; first; " to "; last; " are not all "; IIF(lit, "lit", "dark")
+    RETURN ok
+ENDFUNC
+
+SUB Dashes()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(50)
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-40, 0, 0, 40, 0, 0], "width": 4, "cap": "butt", "dash": 10, "gap": 5})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 9, TRUE) ANDALSO RowIs(10, 14, FALSE) ANDALSO RowIs(15, 24, TRUE) ANDALSO RowIs(25, 29, FALSE) ANDALSO RowIs(30, 39, TRUE), "dashes of 10 and gaps of 5 pixels alternate from the first vertex")
+    SCENE.SET(ln, "gap", 0)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 9, TRUE) ANDALSO RowIs(10, 19, FALSE) ANDALSO RowIs(20, 29, TRUE), "a gap of 0 is as long as the dash")
+    SCENE.SET(ln, "gap", 5)
+    SCENE.SET(ln, "dashoffset", 5)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 4, TRUE) ANDALSO RowIs(5, 9, FALSE) ANDALSO RowIs(10, 19, TRUE), "dashoffset moves the dashes towards the first vertex")
+    SCENE.SET(ln, "dashoffset", 0)
+    SCENE.SET(ln, "dash", 0)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 79, TRUE), "a dash of 0 draws the whole line")
+
+    SCENE.SET(ln, "dash", 10)
+    SCENE.SET(ln, "positions", [-40, 0, 0, -8, 0, 0, 40, 0, 0])
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 9, TRUE) ANDALSO RowIs(10, 14, FALSE) ANDALSO RowIs(30, 39, TRUE) ANDALSO RowIs(40, 44, FALSE), "the pattern runs on through a join")
+    SCENE.SET(ln, "positions", [-40, 0, 0, -8, 0, 0, -8, 0, 0, 40, 0, 0])
+    SCENE.SET(ln, "mode", "segments")
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(30, 41, TRUE) ANDALSO RowIs(42, 46, FALSE), "in segments the pattern starts anew with each segment")
+
+    SCENE.SET(ln, "mode", "strip")
+    SCENE.SET(ln, "positions", [-20, 0, 0, 20, 0, 0])
+    SCENE.SET(ln, "scale", [2, 1, 1])
+    SCENE.SET(ln, "worlddash", TRUE)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 19, TRUE) ANDALSO RowIs(20, 29, FALSE) ANDALSO RowIs(30, 49, TRUE), "with worlddash the lengths are those in the space of the node")
+    SCENE.SET(ln, "worlddash", FALSE)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO RowIs(0, 9, TRUE) ANDALSO RowIs(10, 14, FALSE) ANDALSO RowIs(15, 24, TRUE), "without it they are pixels whatever the scale")
+ENDSUB
+
+' ---- colours, intensity and the lens ----
+
+SUB Colours()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(50)
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-40, 0, 0, 40, 0, 0], "width": 6, "cap": "butt", "color": [100, 50, 200]})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [100, 50, 200], 1), "a line has its color")
+    SCENE.SET(ln, "intensity", 2)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [200, 100, 255], 1), "intensity multiplies the colour, cut at 255 without a lens")
+    SCENE.SET(ln, "intensity", 1)
+    SCENE.SET(ln, "colors", [255, 0, 0, 0, 0, 255])
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(11, 50, [250, 0, 5], 4) ANDALSO IsRgb(88, 50, [5, 0, 250], 4) ANDALSO IsRgb(50, 50, [126, 0, 129], 4), "colors take the place of color and are blended along a segment")
+    SCENE.SET(ln, "colors", [])
+    SCENE.SET(ln, "color", [255, 255, 255])
+    SCENE.SET(ln, "opacity", 0.25)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [64, 64, 64], 1), "opacity lets the background through")
+    SCENE.SET(world, "background", [200, 0, 0])
+    SCENE.SET(ln, "blending", "additive")
+    SCENE.SET(ln, "color", [0, 200, 0])
+    SCENE.SET(ln, "opacity", 0.5)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [200, 100, 0], 1), "additive adds the colour times the opacity to what is there")
+    SCENE.SET(world, "background", pureBlack)
+    SCENE.SET(ln, "blending", "normal")
+    SCENE.SET(ln, "opacity", 1)
+
+    SCENE.SET(ln, "color", [255, 60, 200])
+    SCENE.SET(ln, "intensity", 4)
+    SCENE.SET(viewer, "bloom", 1)
+    ok = Shot(world, viewer, 100)
+    DIM glow AS INTEGER = Red(50, 38)
+    Check(ok ANDALSO glow > 8, "a line of intensity 4 glows beside itself under bloom")
+    SCENE.SET(ln, "intensity", 1)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO Red(50, 38) < glow, "at intensity 1 it glows less")
+    SCENE.SET(viewer, "bloom", 0)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO Red(50, 38) = 0, "without bloom nothing shows beside the line")
+
+    SCENE.SET(ln, "color", [255, 255, 255])
+    SCENE.SET(world, "fog", "linear")
+    SCENE.SET(world, "fogcolor", [0, 0, 255])
+    SCENE.SET(world, "fognear", 5)
+    SCENE.SET(world, "fogfar", 15)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [128, 128, 255], 2), "linear fog mixes its colour into a line by the distance")
+ENDSUB
+
+' ---- the depth test and the order ----
+
+SUB Depths()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(50)
+    DIM crate AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 40, "height": 40, "depth": 10}), _
+        "material": SCENE.CREATE("basic", {"color": [0, 0, 150]})})
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": [-45, 0, 0, 45, 0, 0], "width": 6, "position": [0, 0, -20]})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [0, 0, 150], 0) ANDALSO IsRgb(15, 50, [255, 255, 255], 0), "a box in front hides a line")
+    SCENE.SET(ln, "depthtest", FALSE)
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [255, 255, 255], 0), "with depthtest FALSE the line is drawn over the box")
+    SCENE.SET(ln, "depthtest", TRUE)
+    SCENE.SET(ln, "position", [0, 0, 8])
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [255, 255, 255], 0), "a line in front of the box shows")
+
+    DIM pane AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 20, "height": 20}), _
+        "material": SCENE.CREATE("basic", {"color": [255, 0, 0], "transparent": TRUE, "opacity": 0.5}), "position": [0, 0, 9]})
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [255, 128, 128], 2), "a see-through mesh in front is laid over a line")
+    SCENE.SET(pane, "position", [0, 0, 7])
+    ok = Shot(world, viewer, 100)
+    Check(ok ANDALSO IsRgb(50, 50, [255, 255, 255], 0), "a line in front of a see-through mesh covers it")
+ENDSUB
+
+' ---- points ----
+
+SUB Dots()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(30)
+    DIM pt AS INTEGER = AddNode(world, "points", {"positions": [0.5, 0.5, 0], "size": 10})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 60)
+    Check(ok ANDALSO Near(LitArea(), MATH.PI * 25, 0.02), "a round dot of size 10 covers about 78.5 pixels")
+    Check(Red(30, 29) = 255 ANDALSO Red(34, 29) = 255 ANDALSO Red(36, 29) = 0 ANDALSO Red(34, 25) < 60, "it is a disc of 10 pixels across around its vertex")
+    SCENE.SET(pt, "shape", "square")
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO Near(LitArea(), 100, 0.02) ANDALSO Red(34, 25) = 255, "a square dot of size 10 covers about 100 pixels")
+    SCENE.SET(pt, "shape", "round")
+    SCENE.SET(pt, "soft", 1)
+    ok = Shot(world, viewer, 60)
+    DIM faded AS DOUBLE = LitArea()
+    Check(ok ANDALSO faded < 50 ANDALSO faded > 15 ANDALSO Red(30, 29) > 200 ANDALSO Red(33, 29) < 160, "soft 1 lets a dot fade from its middle")
+    SCENE.SET(pt, "soft", 0)
+    SCENE.SET(pt, "size", 0.5)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO LitArea() > 0.1 ANDALSO LitArea() < 0.4 ANDALSO MostRed() < 128, "a dot below a pixel is faint")
+    SCENE.SET(pt, "size", 0)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO LitArea() = 0 ANDALSO StatNum("draw_calls") = 0, "a dot of size 0 draws nothing")
+
+    SCENE.SET(pt, "size", 6)
+    SCENE.SET(pt, "positions", [-14.5, 0.5, 0, 0.5, 0.5, 0, 15.5, 0.5, 0])
+    SCENE.SET(pt, "sizes", [1, 2, 0])
+    SCENE.SET(pt, "colors", [255, 0, 0, 0, 255, 0, 0, 0, 255])
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO IsRgb(15, 29, [255, 0, 0], 0) ANDALSO IsRgb(30, 29, [0, 255, 0], 0) ANDALSO IsRgb(45, 29, [0, 0, 0], 0), "colors tint each dot and a size factor of 0 hides one")
+    Check(IsRgb(19, 29, [0, 0, 0], 0) ANDALSO IsRgb(35, 29, [0, 255, 0], 0) ANDALSO IsRgb(37, 29, [0, 0, 0], 0), "sizes scale each dot")
+    Check(StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 6, "the dots of a node are one draw call, two triangles each")
+
+    DIM deep AS INTEGER = Stage()
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"fov": 50, "position": [0, 0, 10]})
+    DIM ball AS INTEGER = AddNode(deep, "points", {"positions": [0, 0, 0], "size": 1, "worldsize": TRUE})
+    DIM perUnit AS DOUBLE = 30 / TAN(25 * MATH.PI / 180)
+    ok = Shot(deep, lens, 60)
+    Check(ok ANDALSO Near(LitArea(), MATH.PI * (perUnit / 20) ^ 2, 0.06), "a dot of 1 unit is as large in pixels as its distance of 10 makes it")
+    SCENE.SET(ball, "position", [0, 0, 5])
+    ok = Shot(deep, lens, 60)
+    Check(ok ANDALSO Near(LitArea(), MATH.PI * (perUnit / 10) ^ 2, 0.03), "at half the distance it is twice as large")
+    SCENE.SET(ball, "position", [0, 0, 11])
+    ok = Shot(deep, lens, 60)
+    Check(ok ANDALSO LitArea() = 0, "a dot behind the camera is not drawn")
+
+    DIM many AS INTEGER = 100000
+    DIM cloud AS ARRAY = ZEROS(many * 3)
+    DIM i AS INTEGER
+    FOR i = 0 TO many - 1
+        cloud[i * 3] = (i MOD 400) * 0.1 - 20
+        cloud[i * 3 + 1] = INT(i / 400) * 0.1 - 12.5
+    NEXT i
+    SCENE.SET(pt, "sizes", [])
+    SCENE.SET(pt, "colors", [])
+    SCENE.SET(pt, "positions", cloud)
+    SCENE.SET(pt, "size", 1)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 200000 ANDALSO Red(30, 30) > 200, "100000 dots are one draw call")
+ENDSUB
+
+' ---- SCENE.STATS, culling, the debug views and picking ----
+
+SUB Counted()
+    DIM world AS INTEGER = Stage()
+    DIM viewer AS INTEGER = PixelEye(30)
+    DIM zig AS ARRAY = [-20, 0, 0, -10, 10, 0, 0, 0, 0, 10, 10, 0, 20, 0, 0]
+    DIM ln AS INTEGER = AddNode(world, "lines", {"positions": zig, "width": 3})
+    DIM pt AS INTEGER = AddNode(world, "points", {"positions": [-10, -10, 0, 0, -10, 0, 10, -10, 0]})
+    DIM ok AS BOOLEAN = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("draw_calls") = 2 ANDALSO StatNum("triangles") = 14 ANDALSO StatNum("culled") = 0, "a line and points are a draw call each, two triangles for each segment and dot")
+    DIM seenPath$ AS STRING = stPath$
+
+    SCENE.SET(ln, "position", [5000, 0, 0])
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("culled") = 1 ANDALSO StatNum("triangles") = 6, "a line outside the picture is culled and not drawn")
+    SCENE.SET(ln, "frustumculled", FALSE)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("culled") = 0 ANDALSO StatNum("draw_calls") = 2, "with frustumculled FALSE it is not culled")
+    SCENE.SET(ln, "frustumculled", TRUE)
+    SCENE.SET(pt, "position", [0, 5000, 0])
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("culled") = 2 ANDALSO StatNum("draw_calls") = 0 ANDALSO LitArea() = 0, "points outside the picture are culled too")
+    SCENE.SET(ln, "position", [0, 0, 0])
+    SCENE.SET(ln, "positions", [-20, 36, 0, -10, 36, 0, 0, 36, 0, 10, 36, 0, 20, 36, 0])
+    SCENE.SET(ln, "width", 20)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("culled") = 1 ANDALSO StatNum("draw_calls") = 1 ANDALSO Red(30, 1) = 255, "a line is culled by its vertices widened by its width")
+    SCENE.SET(ln, "width", 3)
+    SCENE.SET(ln, "positions", zig)
+    SCENE.SET(pt, "position", [0, 0, 0])
+
+    SCENE.SET(ln, "visible", FALSE)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("culled") = 0, "a line that is not visible draws nothing")
+    SCENE.SET(ln, "visible", TRUE)
+    DIM holder AS INTEGER = SCENE.CREATE("group", {"visible": FALSE})
+    SCENE.ADD(world, holder)
+    SCENE.ADD(holder, pt)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO StatNum("draw_calls") = 1, "points below a node that is not visible draw nothing")
+    SCENE.ADD(world, pt)
+
+    DIM viewPath$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, viewPath$, 60, 60, "normals")
+    ok = LoadPicture(viewPath$)
+    Check(ok ANDALSO LitArea() = 0 ANDALSO StatNum("draw_calls") = 0, "the debug views do not draw lines and points")
+
+    DIM hit AS MAP = SCENE.PICK(world, viewer, 30.5, 30.5, 60, 60)
+    Check(CINT(hit{"node"}) = 0, "SCENE.PICK does not find a line")
+    hit = SCENE.PICK(world, viewer, 30.5, 40.5, 60, 60)
+    Check(CINT(hit{"node"}) = 0, "SCENE.PICK does not find a dot")
+
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO Red(30, 29) = 255 ANDALSO Red(30, 9) = 0, "the line passes through its third vertex")
+    SCENE.SET(ln, "positions", [-20, 20, 0, -10, 30, 0, 0, 20, 0, 10, 30, 0, 20, 20, 0])
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO Red(30, 29) = 0 ANDALSO Red(30, 9) = 255, "positions written anew move the line")
+    SCENE.SET(ln, "positions", zig)
+    DIM againPath$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, againPath$, 60, 60)
+    Check(SameBytes(seenPath$, againPath$), "the first positions give the first picture again")
+
+    SCENE.SET(viewer, "antialias", "msaa")
+    DIM manyPath$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, manyPath$, 60, 60)
+    DIM apart AS MAP = SCENE.COMPARE(seenPath$, manyPath$, 3)
+    Check(CINT(apart{"differing"}) = 0, "a line keeps its own smoothed edge under msaa")
+    SCENE.SET(viewer, "antialias", "")
+
+    DIM sheetPath$ AS STRING = NewPath$("sheet.png")
+    SCENE.SHEET(world, sheetPath$, 32)
+    Check(StatNum("draw_calls") = 16, "SCENE.SHEET draws lines and points in each of its eight views")
+    SCENE.FREE(ln)
+    SCENE.FREE(pt)
+    ok = Shot(world, viewer, 60)
+    Check(ok ANDALSO LitArea() = 0, "a freed line and freed points are gone from the picture")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Widths()
+    CATCH
+        Broke("The part on how wide a line is", ERRMSG$)
+    ENDTRY
+    TRY
+        Joins()
+    CATCH
+        Broke("The part on joins", ERRMSG$)
+    ENDTRY
+    TRY
+        Modes()
+    CATCH
+        Broke("The part on strip, loop, segments and strips", ERRMSG$)
+    ENDTRY
+    TRY
+        Dashes()
+    CATCH
+        Broke("The part on dashes", ERRMSG$)
+    ENDTRY
+    TRY
+        Colours()
+    CATCH
+        Broke("The part on colours, intensity and the lens", ERRMSG$)
+    ENDTRY
+    TRY
+        Depths()
+    CATCH
+        Broke("The part on the depth test", ERRMSG$)
+    ENDTRY
+    TRY
+        Dots()
+    CATCH
+        Broke("The part on points", ERRMSG$)
+    ENDTRY
+    TRY
+        Counted()
+    CATCH
+        Broke("The part on SCENE.STATS, culling, the debug views and picking", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        LineProperties()
+    CATCH
+        Broke("The part on the properties of a line", ERRMSG$)
+    ENDTRY
+    TRY
+        PointProperties()
+    CATCH
+        Broke("The part on the properties of points", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SAVE, LOAD, CLONE, FIND and DUMP", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "lines and points need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

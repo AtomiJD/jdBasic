@@ -2196,12 +2196,22 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
             rt->last_error = "Array index out of bounds: " + std::to_string(i);
             return jd_tag(JdTag::NONE);
         };
+        // A number on a map is the key spelled as text, as in the interpreter;
+        // a missing key reads as NONE.
+        if (val_tag == jd_tag(JdTag::NATIVE_MAP)) {
+            std::string key = std::to_string(idx);
+            return jdrt_tagged_get(handle, val_bits, val_tag, key.c_str(), out_val);
+        }
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
             auto it = rt->value_store.find(val_bits);
             if (it != rt->value_store.end() && it->second.type == ValueType::TENSOR) {
                 double d = tensor_cell(it->second, idx);
                 memcpy(out_val, &d, sizeof d);
                 return jd_tag(JdTag::F64);
+            }
+            if (it != rt->value_store.end() && it->second.type == ValueType::OBJECT) {
+                std::string key = std::to_string(idx);
+                return jdrt_obj_get_tagged(handle, val_bits, key.c_str(), out_val);
             }
             if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY)
                 return jd_tag(JdTag::NONE);

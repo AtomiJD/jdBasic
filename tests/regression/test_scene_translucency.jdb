@@ -1,0 +1,715 @@
+' Light through a surface in SCENE: "translucency" and "translucentcolor" of
+' the lit materials, what a sheet lit only from behind shows from the front,
+' the tint, the shadow of a card between the light and the sheet seen through
+' it, "side", the hemisphere and the environment from behind, and what
+' SCENE.SAVE, SCENE.LOAD and SCENE.CLONE keep. Pictures are drawn with
+' SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the files are removed
+' at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM stPath$ AS STRING = ""
+
+DIM litKinds AS ARRAY = ["lambert", "phong", "standard", "toon"]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    IF msg$ = "(no error)" THEN PRINT "  no error"
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/translucency_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' TRUE when red, green and blue of the pixel are each within slack of want.
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry); " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+SUB Grey(cx AS INTEGER, ry AS INTEGER, want AS INTEGER, slack AS INTEGER, label$)
+    Rgb(cx, ry, [want, want, want], slack, label$)
+ENDSUB
+
+' Red of the middle pixel of the picture read last.
+FUNC MidRed() AS INTEGER
+    RETURN CINT(PixAt(picW \ 2, picH \ 2)[0])
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    RETURN SCENE.GET(h, prop$)
+ENDFUNC
+
+FUNC SameList(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(want) - 1
+        IF ABS(CDBL(got[i]) - CDBL(want[i])) > 1E-9 THEN RETURN FALSE
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT = 0
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- scenes ----
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' Draws 64 x 64 pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, 64, 64)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' The stage: a black scene, a camera at z = 5 that looks along -z, and a
+' sheet of 2 x 2 at the origin whose front faces the camera. Its middle is
+' the middle of the picture, a sheet of 2 covers about 27 pixels of 64.
+DIM sgWorld AS INTEGER = 0
+DIM sgEye AS INTEGER = 0
+DIM sgSheet AS INTEGER = 0
+
+SUB Stage(paint AS INTEGER)
+    sgWorld = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    sgEye = SCENE.CREATE("perspective", {"position": [0, 0, 5]})
+    sgSheet = AddNode(sgWorld, "mesh", {"name": "sheet", "geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": paint})
+ENDSUB
+
+' A directional light without shadow that shines along +z, onto the back of the sheet.
+FUNC BackSun(intensity AS DOUBLE) AS INTEGER
+    RETURN AddNode(sgWorld, "directional", {"position": [0, 0, -5], "intensity": intensity})
+ENDFUNC
+
+FUNC FrontSun(intensity AS DOUBLE) AS INTEGER
+    RETURN AddNode(sgWorld, "directional", {"position": [0, 0, 5], "intensity": intensity})
+ENDFUNC
+
+' ---- properties ----
+
+SUB Properties()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM paint AS INTEGER
+    FOR k = 0 TO 3
+        kindName$ = litKinds[k]
+        paint = SCENE.CREATE(kindName$, {})
+        NumCheck(GetNum(paint, "translucency"), 0, kindName$ + ": translucency starts at 0")
+        Check(SameList(GetArr(paint, "translucentcolor"), [255, 255, 255]), kindName$ + ": translucentcolor starts as [255, 255, 255]")
+        SCENE.SET(paint, "translucency", 0.35)
+        SCENE.SET(paint, "translucentcolor", [250, 128, 7])
+        NumCheck(GetNum(paint, "translucency"), 0.35, kindName$ + ": translucency reads back what was written")
+        Check(SameList(GetArr(paint, "translucentcolor"), [250, 128, 7]), kindName$ + ": translucentcolor reads back what was written")
+        paint = SCENE.CREATE(kindName$, {"translucency": 1, "translucentcolor": [1, 2, 3]})
+        NumCheck(GetNum(paint, "translucency"), 1, kindName$ + ": translucency is taken by SCENE.CREATE")
+        Check(SameList(GetArr(paint, "translucentcolor"), [1, 2, 3]), kindName$ + ": translucentcolor is taken by SCENE.CREATE")
+        NoError(SetError$(paint, "translucency", 0), kindName$ + ": translucency takes 0")
+        Raises(SetError$(paint, "translucency", -0.01), kindName$ + ": translucency below 0 is an error")
+        Raises(SetError$(paint, "translucency", 1.01), kindName$ + ": translucency above 1 is an error")
+        Raises(SetError$(paint, "translucency", "half"), kindName$ + ": translucency takes no text")
+        Raises(SetError$(paint, "translucentcolor", [1, 2]), kindName$ + ": translucentcolor needs three numbers")
+        NumCheck(GetNum(paint, "translucency"), 0, kindName$ + ": a refused value leaves translucency as it was")
+    NEXT k
+    DIM msg$ AS STRING = CreateError$("lambert", {"translucency": 2})
+    Check(INSTR(msg$, "translucency") >= 0, "SCENE.CREATE names translucency in the error of a value above 1")
+    Raises(GetError$(SCENE.CREATE("basic", {}), "translucency"), "a basic material has no translucency")
+    Raises(SetError$(SCENE.CREATE("basic", {}), "translucentcolor", [1, 1, 1]), "a basic material has no translucentcolor")
+    Raises(GetError$(SCENE.CREATE("normal", {}), "translucency"), "a normal material has no translucency")
+    Raises(GetError$(SCENE.CREATE("mesh", {}), "translucency"), "a mesh has no translucency")
+    Raises(GetError$(SCENE.CREATE("directional", {}), "translucentcolor"), "a light has no translucentcolor")
+ENDSUB
+
+' ---- pictures ----
+
+FUNC CanDraw() AS BOOLEAN
+    Stage(SCENE.CREATE("lambert", {}))
+    DIM msg$ AS STRING = SnapError$(sgWorld, sgEye, NextShot$())
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are left out: "; msg$
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "a sheet is drawn without an error")
+    RETURN msg$ = "(no error)"
+ENDFUNC
+
+' With 0 nothing changes, also after a value was written and taken back.
+SUB Unchanged()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM plainPath$ AS STRING
+    DIM paint AS INTEGER
+    DIM spotLamp AS INTEGER
+    FOR k = 0 TO 3
+        kindName$ = litKinds[k]
+        paint = SCENE.CREATE(kindName$, {"color": [200, 150, 100]})
+        Stage(paint)
+        SCENE.ADD(sgWorld, SCENE.CREATE("hemisphere", {"color": [90, 90, 120], "groundcolor": [40, 30, 20]}))
+        DIM fromSide AS INTEGER = AddNode(sgWorld, "directional", {"position": [3, 2, 4], "intensity": 0.6})
+        spotLamp = AddNode(sgWorld, "spot", {"position": [0, 0, -3], "intensity": 4, "angle": 40, "castshadow": TRUE})
+        SCENE.SET(sgSheet, "receiveshadow", TRUE)
+        Shot(sgWorld, sgEye)
+        plainPath$ = stPath$
+        SCENE.SET(paint, "translucentcolor", [255, 0, 0])
+        Shot(sgWorld, sgEye)
+        Check(SameBytes(plainPath$, stPath$), kindName$ + ": a translucentcolor with translucency 0 leaves the picture byte for byte as it was")
+        SCENE.SET(paint, "translucency", 0.7)
+        Shot(sgWorld, sgEye)
+        Check(NOT SameBytes(plainPath$, stPath$), kindName$ + ": translucency 0.7 with a spot behind the sheet changes the picture")
+        SCENE.SET(paint, "translucency", 0)
+        SCENE.SET(paint, "translucentcolor", [255, 255, 255])
+        Shot(sgWorld, sgEye)
+        Check(SameBytes(plainPath$, stPath$), kindName$ + ": translucency written back to 0 gives the picture byte for byte as before")
+    NEXT k
+ENDSUB
+
+' A sheet lit only from behind: black (or shade for toon) at 0, then 255 * t * light more.
+SUB FromBehind()
+    DIM k AS INTEGER
+    DIM kindName$ AS STRING
+    DIM paint AS INTEGER
+    DIM dark AS INTEGER
+    DIM quarter AS INTEGER
+    DIM half AS INTEGER
+    DIM whole AS INTEGER
+    FOR k = 0 TO 3
+        kindName$ = litKinds[k]
+        paint = SCENE.CREATE(kindName$, {"color": [255, 255, 255]})
+        Stage(paint)
+        DIM sun AS INTEGER = BackSun(0.8)
+        Shot(sgWorld, sgEye)
+        dark = MidRed()
+        IF kindName$ = "toon" THEN
+            Grey(32, 32, 102, 2, "toon: a sheet lit only from behind shows its shade, half of 0.8 white, at translucency 0")
+        ELSE
+            Grey(32, 32, 0, 0, kindName$ + ": a sheet lit only from behind is black from the front at translucency 0")
+        ENDIF
+        SCENE.SET(paint, "translucency", 0.25)
+        Shot(sgWorld, sgEye)
+        quarter = MidRed() - dark
+        SCENE.SET(paint, "translucency", 0.5)
+        Shot(sgWorld, sgEye)
+        half = MidRed() - dark
+        Grey(32, 32, dark + 102, 2, kindName$ + ": translucency 0.5 adds 0.5 of the light of 0.8 behind the sheet")
+        SCENE.SET(paint, "translucency", 1)
+        Shot(sgWorld, sgEye)
+        whole = MidRed() - dark
+        ' the shade of toon and the whole light together pass 255 and are held there
+        DIM wantWhole AS INTEGER = IIF(dark + 204 > 255, 255 - dark, 204)
+        Check(ABS(quarter - 51) <= 2 ANDALSO ABS(whole - wantWhole) <= 2, kindName$ + ": translucency 0.25 and 1 add a quarter and all of the light")
+        IF ABS(quarter - 51) > 2 ORELSE ABS(whole - wantWhole) > 2 THEN PRINT "  got: "; quarter; " "; half; " "; whole
+        Check(quarter < half ANDALSO half < whole, kindName$ + ": the light through grows with translucency")
+        ' the light from the front gains nothing
+        SCENE.REMOVE(sgWorld, sun)
+        DIM frontSun AS INTEGER = FrontSun(0.5)
+        Shot(sgWorld, sgEye)
+        DIM through$ AS STRING = stPath$
+        SCENE.SET(paint, "translucency", 0)
+        Shot(sgWorld, sgEye)
+        DIM plain$ AS STRING = stPath$
+        Check(SameBytes(through$, plain$), kindName$ + ": light from the front side of the sheet is the same with translucency 1 and 0")
+    NEXT k
+ENDSUB
+
+SUB Tinted()
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255], "translucency": 1, "translucentcolor": [255, 128, 0]})
+    Stage(paint)
+    DIM sun AS INTEGER = BackSun(0.5)
+    Shot(sgWorld, sgEye)
+    Rgb(32, 32, [128, 64, 0], 2, "translucentcolor [255, 128, 0] tints the light through a white sheet")
+    SCENE.SET(paint, "translucentcolor", [255, 255, 255])
+    SCENE.SET(paint, "color", [255, 0, 128])
+    Shot(sgWorld, sgEye)
+    Rgb(32, 32, [128, 0, 64], 2, "the colour of the sheet tints the light through it")
+    SCENE.SET(paint, "translucentcolor", [128, 255, 255])
+    Shot(sgWorld, sgEye)
+    Rgb(32, 32, [64, 0, 64], 2, "colour and translucentcolor multiply")
+    DIM steel AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "translucency": 1, "metalness": 1})
+    SCENE.SET(sgSheet, "material", steel)
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 0, 0, "a standard material with metalness 1 lets no light through")
+    SCENE.SET(steel, "metalness", 0.5)
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 64, 2, "metalness 0.5 lets half of it through")
+ENDSUB
+
+' A card between the light and the sheet: its shadow shows through the sheet.
+SUB ShadowTheatre()
+    DIM lights AS ARRAY = ["directional", "spot", "point"]
+    DIM i AS INTEGER
+    DIM lamp AS INTEGER
+    DIM card AS INTEGER
+    DIM paint AS INTEGER
+    DIM lightName$ AS STRING
+    DIM inShadow AS INTEGER
+    DIM besideShadow AS INTEGER
+    FOR i = 0 TO 2
+        lightName$ = lights[i]
+        paint = SCENE.CREATE("lambert", {"color": [255, 255, 255], "translucency": 1})
+        Stage(paint)
+        SCENE.SET(sgSheet, "receiveshadow", TRUE)
+        IF lightName$ = "directional" THEN
+            lamp = AddNode(sgWorld, "directional", {"position": [0, 0, -5], "intensity": 0.8, "castshadow": TRUE})
+        ELSEIF lightName$ = "spot" THEN
+            lamp = AddNode(sgWorld, "spot", {"position": [0, 0, -4], "intensity": 0.8, "decay": 0, "angle": 50, "castshadow": TRUE})
+        ELSE
+            lamp = AddNode(sgWorld, "point", {"position": [0, 0, -4], "intensity": 0.8, "decay": 0, "castshadow": TRUE})
+        ENDIF
+        Shot(sgWorld, sgEye)
+        Check(MidRed() > 150, lightName$ + ": without a card the middle of the sheet is lit through")
+        SCENE.SET(sgSheet, "castshadow", TRUE)
+        Shot(sgWorld, sgEye)
+        IF MidRed() <= 150 THEN PRINT "  got: "; MidRed()
+        Check(MidRed() > 150, lightName$ + ": a sheet that casts a shadow itself is still lit through")
+        card =AddNode(sgWorld, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.6, "height": 0.6}), "material": SCENE.CREATE("basic", {}), "position": [0, 0, -1], "castshadow": TRUE})
+        Shot(sgWorld, sgEye)
+        inShadow = MidRed()
+        besideShadow = CINT(PixAt(32 + 11, 32)[0])
+        IF inShadow > 10 ORELSE besideShadow < 150 THEN PRINT "  got: "; inShadow; " beside: "; besideShadow
+        Check(inShadow <= 10, lightName$ + ": the shadow of a card behind the sheet is dark seen through the sheet")
+        Check(besideShadow >= 150, lightName$ + ": beside the shadow of the card the sheet stays lit through")
+        SCENE.SET(sgSheet, "receiveshadow", FALSE)
+        Shot(sgWorld, sgEye)
+        Check(MidRed() > 150, lightName$ + ": a sheet without receiveshadow shows no shadow through it")
+    NEXT i
+ENDSUB
+
+' "side": the back face of a sheet turned away takes the light from the camera's side.
+SUB Sides()
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255], "translucency": 0.5, "side": "both"})
+    Stage(paint)
+    SCENE.SET(sgSheet, "rotation", [0, 180, 0])
+    DIM sun AS INTEGER = BackSun(0.8)
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 102, 2, "side both: the back of a sheet seen from behind lets half of the light on its other side through")
+    SCENE.REMOVE(sgWorld, sun)
+    DIM frontSun AS INTEGER = FrontSun(0.8)
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 204, 2, "side both: the back of a sheet lit from the camera's side is lit as before")
+    SCENE.SET(paint, "side", "front")
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 0, 0, "side front: a sheet turned away is not drawn")
+    SCENE.SET(paint, "side", "back")
+    SCENE.REMOVE(sgWorld, frontSun)
+    sun = BackSun(0.8)
+    Shot(sgWorld, sgEye)
+    Grey(32, 32, 102, 2, "side back: the back face takes the light from its other side")
+ENDSUB
+
+' A hemisphere passes the colour that the other side of the sheet faces.
+SUB Around()
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255]})
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 5, 0]})
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    DIM floorSheet AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": paint, "rotation": [-90, 0, 0]})
+    DIM sky AS INTEGER = AddNode(world, "hemisphere", {"color": [100, 100, 100], "groundcolor": [200, 200, 200]})
+    Shot(world, eye)
+    Grey(32, 32, 100, 1, "a sheet facing up shows the sky colour of a hemisphere at translucency 0")
+    SCENE.SET(paint, "translucency", 0.5)
+    Shot(world, eye)
+    Grey(32, 32, 200, 2, "translucency 0.5 adds half of the ground colour that its other side faces")
+    DIM toonPaint AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255]})
+    SCENE.SET(floorSheet, "material", toonPaint)
+    Shot(world, eye)
+    DIM toonPlain$ AS STRING = stPath$
+    SCENE.SET(toonPaint, "translucency", 1)
+    Shot(world, eye)
+    Check(SameBytes(toonPlain$, stPath$), "a toon material lets no hemisphere light through")
+
+    ' the matt light of an environment of one grey from the other side
+    DIM greyWorld AS INTEGER = SCENE.CREATE("scene", {"background": [128, 128, 128]})
+    DIM greyPath$ AS STRING = NewPath$("grey.png")
+    SCENE.SNAPSHOT(greyWorld, eye, greyPath$, 16, 8)
+    SCENE.REMOVE(world, sky)
+    SCENE.SET(floorSheet, "material", paint)
+    SCENE.SET(world, "environment", greyPath$)
+    SCENE.SET(paint, "translucency", 0)
+    Shot(world, eye)
+    DIM envFront AS INTEGER = MidRed()
+    SCENE.SET(paint, "translucency", 1)
+    Shot(world, eye)
+    DIM envBoth AS INTEGER = MidRed()
+    IF envFront < 20 ORELSE ABS(envBoth - 2 * envFront) > 3 THEN PRINT "  got: "; envFront; " "; envBoth
+    Check(envFront >= 20 ANDALSO ABS(envBoth - 2 * envFront) <= 3, "an environment of one grey gives the sheet twice its matt light at translucency 1")
+ENDSUB
+
+' ---- kept ----
+
+FUNC FindIn(top AS INTEGER, wanted$) AS INTEGER
+    RETURN CINT(SCENE.FIND(top, wanted$))
+ENDFUNC
+
+SUB KeptChecks(top AS INTEGER, firstPath$, how$)
+    Shot(top, sgEye)
+    Check(SameBytes(firstPath$, stPath$), "a tree " + how$ + " gives the same picture")
+    DIM paint AS INTEGER = CINT(SCENE.GET(FindIn(top, "sheet"), "material"))
+    NumCheck(GetNum(paint, "translucency"), 0.4, how$ + ": translucency is kept")
+    Check(SameList(GetArr(paint, "translucentcolor"), [255, 200, 100]), how$ + ": translucentcolor is kept")
+ENDSUB
+
+SUB Kept()
+    DIM paint AS INTEGER = SCENE.CREATE("phong", {"color": [230, 220, 200], "translucency": 0.4, "translucentcolor": [255, 200, 100]})
+    Stage(paint)
+    DIM sun AS INTEGER = BackSun(0.9)
+    Shot(sgWorld, sgEye)
+    DIM first$ AS STRING = stPath$
+    Check(MidRed() > 50, "the scene of these checks shows light through the sheet")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(sgWorld))
+    KeptChecks(twin, first$, "copied by SCENE.CLONE")
+    Check(CINT(SCENE.GET(FindIn(twin, "sheet"), "material")) = paint, "the copy of SCENE.CLONE shares the material")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(sgWorld, path$)
+    DIM written$ AS STRING = TXTREADER$(path$)
+    Check(INSTR(written$, CHR$(34) + "translucency" + CHR$(34) + ": 0.4") >= 0, "a prefab holds translucency")
+    KeptChecks(CINT(SCENE.LOAD(path$)), first$, "saved by SCENE.SAVE as a prefab and loaded")
+
+    DIM gltfPath$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(sgWorld, gltfPath$)
+    madeFiles = APPEND(madeFiles, "tmp/translucency_tree.bin")
+    written$ = TXTREADER$(gltfPath$)
+    Check(INSTR(written$, "KHR_materials_diffuse_transmission" + CHR$(34) + ": {" + CHR$(34) + "diffuseTransmissionFactor" + CHR$(34) + ": 0.4") >= 0, "a glTF file carries KHR_materials_diffuse_transmission with the factor")
+    Check(INSTR(written$, CHR$(34) + "extensionsUsed" + CHR$(34)) >= 0 ANDALSO INSTR(written$, CHR$(34) + "KHR_materials_diffuse_transmission" + CHR$(34)) >= 0, "a glTF file names KHR_materials_diffuse_transmission in extensionsUsed")
+    KeptChecks(CINT(SCENE.LOAD(gltfPath$)), first$, "saved into a .gltf and loaded")
+
+    ' a material at the start writes neither property
+    DIM plainPaint AS INTEGER = SCENE.CREATE("lambert", {})
+    DIM lone AS INTEGER = SCENE.CREATE("mesh", {"name": "lone", "geometry": SCENE.CREATE("plane", {}), "material": plainPaint})
+    DIM lonePath$ AS STRING = NewPath$("lone.json")
+    SCENE.SAVE(lone, lonePath$)
+    written$ = TXTREADER$(lonePath$)
+    Check(INSTR(written$, "translucen") < 0, "a prefab of a material at the start holds neither translucency nor translucentcolor")
+    DIM loneGltf$ AS STRING = NewPath$("lone.gltf")
+    SCENE.SAVE(lone, loneGltf$)
+    madeFiles = APPEND(madeFiles, "tmp/translucency_lone.bin")
+    Check(INSTR(TXTREADER$(loneGltf$), "diffuse_transmission") < 0, "a glTF file of a material at the start has no diffuse transmission")
+    SCENE.SET(plainPaint, "translucentcolor", [9, 8, 7])
+    SCENE.SAVE(lone, lonePath$)
+    DIM back AS INTEGER = CINT(SCENE.LOAD(lonePath$))
+    DIM backPaint AS INTEGER = CINT(SCENE.GET(back, "material"))
+    Check(SameList(GetArr(backPaint, "translucentcolor"), [9, 8, 7]) ANDALSO GetNum(backPaint, "translucency") = 0, "a translucentcolor written with translucency 0 is saved in a prefab and loaded")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        Unchanged()
+    CATCH
+        Broke("The part on translucency 0", ERRMSG$)
+    ENDTRY
+    TRY
+        FromBehind()
+    CATCH
+        Broke("The part on a sheet lit from behind", ERRMSG$)
+    ENDTRY
+    TRY
+        Tinted()
+    CATCH
+        Broke("The part on the tint", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadowTheatre()
+    CATCH
+        Broke("The part on a shadow through the sheet", ERRMSG$)
+    ENDTRY
+    TRY
+        Sides()
+    CATCH
+        Broke("The part on side", ERRMSG$)
+    ENDTRY
+    TRY
+        Around()
+    CATCH
+        Broke("The part on the hemisphere and the environment", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "translucency needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

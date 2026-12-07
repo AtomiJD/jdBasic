@@ -1,6 +1,7 @@
 #include "scene_font.h"
 
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -13,7 +14,12 @@ namespace scene {
 namespace {
 
 const size_t kMostFontBytes = 64u * 1024u * 1024u;
+// What a thread keeps: so many fonts and so many bytes of their files, so
+// many files that did not load, and so many paths as they were written.
 const size_t kMostFonts = 16;
+const size_t kMostKeptBytes = 128u * 1024u * 1024u;
+const size_t kMostFailures = 64;
+const size_t kMostNames = 256;
 const int kMostNesting = 8;
 // What one glyph may cost: points and visited glyphs together, and the
 // corners and outlines it has once its curves are drawn.
@@ -39,6 +45,8 @@ struct Font {
     uint32_t n_glyphs = 0, n_steps = 0;
     size_t map_at = 0;
     int map_format = 0;
+    // The file under its canonical path, as bytes.
+    std::string name;
 
     // Reads inside a table; a place beyond its end is a damaged file.
     uint32_t u8(const Table& t, size_t at) const {
@@ -256,8 +264,8 @@ Table table_of(const std::vector<uint8_t>& bytes, size_t directory, uint32_t n_t
     return t;
 }
 
-std::unique_ptr<Font> read_font(const std::string& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
+std::unique_ptr<Font> read_font(const std::filesystem::path& file, const std::string& path) {
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
     if (!in) throw std::runtime_error("cannot open the font file " + path);
     const std::streamoff size = in.tellg();
     if (size < 0) throw std::runtime_error("cannot read the font file " + path);
@@ -330,19 +338,122 @@ std::unique_ptr<Font> read_font(const std::string& path) {
     return font;
 }
 
-std::map<std::string, std::unique_ptr<Font>> g_fonts;
+// The file a path names: its text as UTF-8, or as the system reads it when
+// it is not UTF-8.
+std::filesystem::path file_of(const std::string& path) {
+    std::vector<uint32_t> letters;
+    try {
+        if (path.find('\0') == std::string::npos && characters_of(path, letters)) return std::filesystem::u8path(path);
+        return std::filesystem::path(path);
+    } catch (const std::exception&) {
+        throw std::runtime_error("cannot open the font file " + path);
+    }
+}
+
+using Key = std::filesystem::path::string_type;
+
+// One name for a file however its path is written.
+Key key_of(const std::filesystem::path& file) {
+    std::error_code failed;
+    const std::filesystem::path whole = std::filesystem::weakly_canonical(file, failed);
+    return failed ? file.native() : whole.native();
+}
+
+// The size and the time of a file, or nothing for one that is not there.
+struct Stamp {
+    bool there = false;
+    uintmax_t size = 0;
+    std::filesystem::file_time_type written{};
+    bool operator==(const Stamp& o) const { return there == o.there && size == o.size && written == o.written; }
+};
+
+Stamp stamp_of(const std::filesystem::path& file) {
+    Stamp s;
+    std::error_code failed;
+    s.size = std::filesystem::file_size(file, failed);
+    if (failed) return s;
+    s.written = std::filesystem::last_write_time(file, failed);
+    s.there = !failed;
+    if (failed) s.size = 0;
+    return s;
+}
+
+struct Kept {
+    std::unique_ptr<Font> font;
+    uint64_t used = 0;
+};
+
+struct Failure {
+    Stamp stamp;
+    std::string why;
+};
+
+// The fonts of one thread. A file that did not load is not read again while
+// its size and time stay what they were.
+struct Cache {
+    std::map<Key, Kept> fonts;
+    std::map<Key, Failure> failures;
+    std::map<std::string, std::pair<std::filesystem::path, Key>> names;
+    size_t bytes = 0;
+    uint64_t clock = 0;
+};
+
+thread_local Cache t_cache;
+
+// Makes room for a font of `more` bytes: the font used longest ago goes first.
+void make_room(Cache& c, size_t more) {
+    while (!c.fonts.empty() && (c.fonts.size() >= kMostFonts || c.bytes + more > kMostKeptBytes)) {
+        auto oldest = c.fonts.begin();
+        for (auto it = c.fonts.begin(); it != c.fonts.end(); ++it)
+            if (it->second.used < oldest->second.used) oldest = it;
+        c.bytes -= oldest->second.font->bytes.size();
+        c.fonts.erase(oldest);
+    }
+}
 
 }  // namespace
 
 const Font& font_of(const std::string& path) {
-    auto found = g_fonts.find(path);
-    if (found != g_fonts.end()) return *found->second;
-    if (g_fonts.size() >= kMostFonts) g_fonts.clear();
-    std::unique_ptr<Font> font = read_font(path);
-    return *(g_fonts[path] = std::move(font));
+    Cache& c = t_cache;
+    auto named = c.names.find(path);
+    if (named == c.names.end()) {
+        const std::filesystem::path file = file_of(path);
+        if (c.names.size() >= kMostNames) c.names.clear();
+        named = c.names.emplace(path, std::make_pair(file, key_of(file))).first;
+    }
+    const std::filesystem::path& file = named->second.first;
+    const Key& key = named->second.second;
+    auto found = c.fonts.find(key);
+    if (found != c.fonts.end()) {
+        found->second.used = ++c.clock;
+        return *found->second.font;
+    }
+    const Stamp stamp = stamp_of(file);
+    auto failure = c.failures.find(key);
+    if (failure != c.failures.end()) {
+        if (failure->second.stamp == stamp) throw std::runtime_error(failure->second.why);
+        c.failures.erase(failure);
+    }
+    std::unique_ptr<Font> font;
+    try {
+        font = read_font(file, path);
+    } catch (const std::runtime_error& e) {
+        if (c.failures.size() >= kMostFailures) c.failures.clear();
+        c.failures[key] = Failure{stamp, e.what()};
+        throw;
+    }
+    font->name.assign(reinterpret_cast<const char*>(key.data()), key.size() * sizeof(Key::value_type));
+    make_room(c, font->bytes.size());
+    c.bytes += font->bytes.size();
+    Kept& kept = c.fonts[key];
+    kept.font = std::move(font);
+    kept.used = ++c.clock;
+    return *kept.font;
 }
 
 double font_line_height(const Font& font) { return font.line_height; }
+
+const std::string& font_name(const Font& font) { return font.name; }
 
 uint32_t font_glyph(const Font& f, uint32_t codepoint) {
     try {

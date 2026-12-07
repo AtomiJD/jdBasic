@@ -1,0 +1,522 @@
+' Limits of SCENE and TAPE that a file from elsewhere runs into: the vertices
+' all built-in shapes have together, paths in a prefab that name a device,
+' paths that are not text, a file that stands where a .part would be written,
+' a font file that did not load, and calls from a second thread. Nothing is
+' drawn.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM q$ AS STRING = CHR$(34)
+DIM bs$ AS STRING = CHR$(92)
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+        PRINT "PASS: "; label$
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The call raised, its message starts with prefix$ and holds part$.
+SUB Raises(msg$, prefix$, part$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$) ANDALSO INSTR(msg$, part$) >= 0
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC Js$(text$) AS STRING
+    RETURN REPLACE$(text$, "'", q$)
+ENDFUNC
+
+' The error of loading a file, or "(no error)"; a tree that was loaded stays.
+FUNC LoadError$(full$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM top AS INTEGER = 0
+    TRY
+        top = SCENE.LOAD(full$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC TextError$(fileName$, text$) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    TXTWRITER full$, Js$(text$)
+    RETURN LoadError$(full$)
+ENDFUNC
+
+' A prefab whose one texture names the picture; a backslash is doubled for JSON.
+FUNC PictureError$(picture$) AS STRING
+    DIM inJson$ AS STRING = REPLACE$(picture$, bs$, bs$ + bs$)
+    RETURN TextError$("picture.json", "{'prefab': 1, 'textures': [{'file': '" + inJson$ + "'}], 'root': {'kind': 'group'}}")
+ENDFUNC
+
+FUNC CreateError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, value AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, value)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FontError$(fontPath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.MODEL("text", {"text": "A", "font": fontPath$})
+        SCENE.FREE(made)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC StopError$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM frames AS INTEGER = 0
+    TRY
+        frames = TAPE.STOP()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- a second thread ----
+
+ASYNC FUNC CreateElsewhere$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE("group")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+ASYNC FUNC ReadElsewhere$(h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM kindName$ AS STRING = ""
+    TRY
+        kindName$ = SCENE.GET(h, "kind")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+ASYNC FUNC KeyElsewhere$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.KEY("A", TRUE)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB TestBudget()
+    ' 100 entries of 513 x 2049 vertices each
+    DIM one$ AS STRING = "{'kind': 'torus', 'radialsegments': 512, 'tubularsegments': 2048}"
+    DIM toriList$ AS STRING = one$
+    DIM i AS INTEGER
+    FOR i = 2 TO 100
+        toriList$ = toriList$ + ", " + one$
+    NEXT i
+    DIM msg$ AS STRING = TextError$("many_tori.json", "{'prefab': 1, 'geometries': [" + toriList$ + "], 'root': {'kind': 'group'}}")
+    Raises(msg$, "SCENE.LOAD", "at most 16000000 vertices together", "a prefab of 100 tori of 512 x 2048 segments is refused: the shapes have at most 16000000 vertices together")
+    Check(INSTR(msg$, "many_tori.json") >= 0, "the error names the file")
+    NoError(TextError$("one_torus.json", "{'prefab': 1, 'geometries': [" + one$ + "], 'root': {'kind': 'group'}}"), "after the refused file a prefab with one such torus loads: the refused load gave its vertices back")
+    DIM fifteen$ AS STRING = one$
+    FOR i = 2 TO 15
+        fifteen$ = fifteen$ + ", " + one$
+    NEXT i
+    NoError(TextError$("unused_tori.json", "{'prefab': 1, 'geometries': [" + fifteen$ + "], 'root': {'kind': 'group'}}"), "a prefab with 15 such tori that no mesh uses loads")
+
+    DIM bigTorus AS MAP = {"radialsegments": 512, "tubularsegments": 2048}
+    DIM heldTori AS ARRAY = []
+    DIM made AS INTEGER = 0
+    DIM refusedAt AS INTEGER = 0
+    DIM said$ AS STRING = ""
+    FOR i = 1 TO 20
+        IF refusedAt = 0 THEN
+            TRY
+                made = SCENE.CREATE("torus", bigTorus)
+                heldTori = APPEND(heldTori, made)
+            CATCH
+                refusedAt = i
+                said$ = ERRMSG$
+            ENDTRY
+        ENDIF
+    NEXT i
+    IF refusedAt <> 16 THEN PRINT "  got: "; refusedAt
+    Check(refusedAt = 16, "SCENE.CREATE makes 15 tori of 1051137 vertices and refuses the 16th: the tori of the loaded files that no mesh uses were let go")
+    Raises(said$, "SCENE.CREATE", "at most 16000000 vertices together", "the refusal of SCENE.CREATE names the limit")
+
+    DIM smallSphere AS INTEGER = SCENE.CREATE("sphere")
+    NoError(SetError$(smallSphere, "widthsegments", 512), "SCENE.SET of a segment count that stays within the limit is taken: a sphere of 513 x 17 vertices")
+    Raises(SetError$(smallSphere, "heightsegments", 512), "SCENE.SET", "at most 16000000 vertices together", "SCENE.SET of a segment count that goes beyond the limit is refused: 513 x 513 vertices")
+    DIM keptCount AS INTEGER = SCENE.GET(smallSphere, "heightsegments")
+    Check(keptCount = 16, "the refused SCENE.SET leaves the count as it was, 16")
+    FOR i = 0 TO LEN(heldTori) - 1
+        made = heldTori[i]
+        SCENE.FREE(made)
+    NEXT i
+    NoError(SetError$(smallSphere, "heightsegments", 512), "after SCENE.FREE of the tori the same SCENE.SET is taken")
+    NoError(CreateError$("torus", bigTorus), "and SCENE.CREATE makes a large torus again")
+    SCENE.FREE(smallSphere)
+ENDSUB
+
+SUB TestDevicePaths()
+    DIM deviceNames AS ARRAY = ["nul", "NUL.png", "Con", "prn.txt", "aux", "pics/CoM1.png", "lpt9", "pics" + bs$ + "com0.jpg", "C:nul", "con:", "nul .png", "conin$", "C:/pics/CONOUT$", bs$ + "??" + bs$ + "C:" + bs$ + "a.png"]
+    DIM i AS INTEGER
+    DIM pictureName$ AS STRING
+    FOR i = 0 TO LEN(deviceNames) - 1
+        pictureName$ = deviceNames[i]
+        Raises(PictureError$(pictureName$), "SCENE.LOAD", "names a device", "a prefab that names the picture " + pictureName$ + " is refused")
+    NEXT i
+    DIM networkNames AS ARRAY = [bs$ + bs$ + "?" + bs$ + "C:" + bs$ + "a.png", bs$ + bs$ + "." + bs$ + "pipe" + bs$ + "a", "//./nul", "//server/share/a.png", bs$ + "/server/a.png", "/" + bs$ + "?/C:/a.png"]
+    FOR i = 0 TO LEN(networkNames) - 1
+        pictureName$ = networkNames[i]
+        Raises(PictureError$(pictureName$), "SCENE.LOAD", "into the network", "a prefab that names the picture " + pictureName$ + " is refused")
+    NEXT i
+    DIM fineNames AS ARRAY = ["console.png", "com10.png", "nulls/a.png", "lpt.png", "C:/pictures/a.png", "../pictures/a.png", "/pictures/a.png", "a", "auxiliary/con1.png"]
+    FOR i = 0 TO LEN(fineNames) - 1
+        pictureName$ = fineNames[i]
+        NoError(PictureError$(pictureName$), "a prefab that names the picture " + pictureName$ + " loads")
+    NEXT i
+    Raises(TextError$("map.json", "{'prefab': 1, 'materials': [{'kind': 'basic', 'map': 'nul'}], 'root': {'kind': 'group'}}"), "SCENE.LOAD", "names a device", "a device as the map of a material is refused")
+    Raises(TextError$("font.json", "{'prefab': 1, 'root': {'kind': 'label', 'font': 'fonts/aux.ttf'}}"), "SCENE.LOAD", "names a device", "a device as the font of a label is refused")
+    Raises(TextError$("emitter.json", "{'prefab': 1, 'root': {'kind': 'emitter', 'map': 'LPT1'}}"), "SCENE.LOAD", "names a device", "a device as the map of an emitter is refused")
+ENDSUB
+
+SUB TestPathsThatAreNoText()
+    DIM broken$ AS STRING = CHR$(255) + CHR$(254)
+    Raises(LoadError$(tmpDir$ + "/" + broken$ + ".json"), "SCENE.LOAD", "is not a path", "SCENE.LOAD of a path that is not valid UTF-8 says so")
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(top, tmpDir$ + "/" + broken$ + ".json")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "SCENE.SAVE", "is not a path", "SCENE.SAVE to a path that is not valid UTF-8 says so")
+    SCENE.FREE(top)
+
+    Raises(TextError$("uri.gltf", "{'asset': {'version': '2.0'}, 'buffers': [{'uri': '%FF%FE.bin', 'byteLength': 4}]}"), "SCENE.LOAD", "is not a path", "a glTF file whose buffer is named %FF%FE.bin is refused with the reason")
+    Raises(TextError$("broken_picture.json", "{'prefab': 1, 'textures': [{'file': 'a" + broken$ + ".png'}], 'root': {'kind': 'group'}}"), "SCENE.LOAD", "is not a path", "a prefab whose picture path is not valid UTF-8 is refused")
+    Raises(TextError$("nul_picture.json", "{'prefab': 1, 'textures': [{'file': 'a.png" + bs$ + "u0000.exe'}], 'root': {'kind': 'group'}}"), "SCENE.LOAD", "is not a path", "a prefab whose picture path holds a NUL character is refused")
+
+    msg$ = "(no error)"
+    TRY
+        TAPE.REPLAY(tmpDir$ + "/" + broken$ + ".tape")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "TAPE.REPLAY", "is not a path", "TAPE.REPLAY of a path that is not valid UTF-8 says so")
+ENDSUB
+
+SUB TestPartFiles()
+    DIM mine$ AS STRING = "not a part of anything"
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "kept"})
+    DIM target$ AS STRING = NewPath$("tree.json")
+    DIM inTheWay$ AS STRING = NewPath$("tree.json.part")
+    TXTWRITER inTheWay$, mine$
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(top, target$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    NoError(msg$, "SCENE.SAVE writes its file while another file has the name with .part")
+    Check(TXTREADER$(inTheWay$) = mine$, "the file with the name .part is as it was")
+    Check(FILE.EXISTS(target$) ANDALSO NOT FILE.EXISTS(target$ + ".part1"), "the prefab is there and no .part1 is left beside it")
+    NoError(LoadError$(target$), "the prefab that was written loads")
+    SCENE.FREE(top)
+
+    DIM tapeFile$ AS STRING = NewPath$("run.tape")
+    DIM tapeInTheWay$ AS STRING = NewPath$("run.tape.part")
+    TXTWRITER tapeInTheWay$, mine$
+    DIM more AS BOOLEAN = FALSE
+    TAPE.RECORD(tapeFile$, 0.25)
+    TAPE.KEY("A", TRUE)
+    more = TAPE.FRAME()
+    more = TAPE.FRAME()
+    NoError(StopError$(), "TAPE.STOP writes the recording while another file has the name with .part")
+    Check(TXTREADER$(tapeInTheWay$) = mine$, "the file with the name .part beside the tape is as it was")
+    Check(FILE.EXISTS(tapeFile$) ANDALSO NOT FILE.EXISTS(tapeFile$ + ".part1"), "the tape is there and no .part1 is left beside it")
+    DIM tapeText$ AS STRING = ""
+    IF FILE.EXISTS(tapeFile$) THEN tapeText$ = TXTREADER$(tapeFile$)
+    Check(STARTSWITH(tapeText$, "jdtape 1 0.25"), "the tape that was written begins with its head line")
+ENDSUB
+
+SUB TestFonts()
+    DIM bundled$ AS STRING = PATH.DIRNAME$(OS.SELF$()) + "/jdbasic_default.ttf"
+    IF NOT FILE.EXISTS(bundled$) THEN
+        PRINT "the font that comes with jdBasic is not beside the program, the font checks are left out"
+        RETURN
+    ENDIF
+    DIM fontFile$ AS STRING = NewPath$("letters.ttf")
+    TXTWRITER fontFile$, "This is a text file with the ending of a font. " + REPEAT$("Nothing in it is an outline. ", 40)
+    DIM firstSaid$ AS STRING = FontError$(fontFile$)
+    Raises(firstSaid$, "SCENE.MODEL", "", "a text file with the ending .ttf is an error")
+    Check(FontError$(fontFile$) = firstSaid$, "asked again, the file that did not load gives the same error")
+    Check(FontError$(tmpDir$ + "/./letters.ttf") = firstSaid$, "and the same error under another spelling of its path")
+    Check(FILE.COPY(bundled$, fontFile$, TRUE), "a font is copied over the file")
+    NoError(FontError$(fontFile$), "the file that changed is read again and loads")
+    NoError(FontError$(tmpDir$ + "/./letters.ttf"), "it loads under another spelling of its path")
+    Raises(FontError$(tmpDir$ + "/no_such.ttf"), "SCENE.MODEL", "", "a font file that is not there is an error")
+    DIM lateFont$ AS STRING = NewPath$("no_such.ttf")
+    Check(FILE.COPY(bundled$, lateFont$, TRUE), "a font is copied to the name that was not there")
+    NoError(FontError$(lateFont$), "the file that is there now loads")
+    ' more files than a thread keeps
+    DIM i AS INTEGER
+    DIM copyPath$ AS STRING
+    DIM allLoaded AS BOOLEAN = TRUE
+    FOR i = 1 TO 20
+        copyPath$ = NewPath$("copy" + STR$(i) + ".ttf")
+        IF NOT FILE.COPY(bundled$, copyPath$, TRUE) THEN allLoaded = FALSE
+        IF FontError$(copyPath$) <> "(no error)" THEN allLoaded = FALSE
+    NEXT i
+    Check(allLoaded, "20 font files in a row load")
+    NoError(FontError$(fontFile$), "the first font loads again after them")
+ENDSUB
+
+SUB TestSecondThread()
+    IF OS.FEATURE("INTERPRETER") THEN
+        PRINT "interpreted, an ASYNC FUNC has no SCENE: the checks of a second thread are left out"
+        RETURN
+    ENDIF
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "mine"})
+    DIM pending AS VARIANT = CreateElsewhere$()
+    DIM said$ AS STRING = AWAIT pending
+    Raises(said$, "SCENE.CREATE", "SCENE is used from one thread", "SCENE.CREATE on a second thread is refused while the first holds objects")
+    pending = ReadElsewhere$(top)
+    said$ = AWAIT pending
+    Raises(said$, "SCENE.GET", "SCENE is used from one thread", "SCENE.GET on a second thread is refused")
+    DIM readName$ AS STRING = SCENE.GET(top, "name")
+    Check(readName$ = "mine", "the first thread reads its object as before")
+    DIM another AS INTEGER = SCENE.CREATE("group")
+    Check(another > top, "and makes another")
+    SCENE.FREE(another)
+    SCENE.FREE(top)
+
+    DIM more AS BOOLEAN = FALSE
+    TAPE.BOT(0.25)
+    more = TAPE.FRAME()
+    pending = KeyElsewhere$()
+    said$ = AWAIT pending
+    Raises(said$, "TAPE.KEY", "a tape is used from one thread", "TAPE.KEY on a second thread is refused while a mode is on")
+    TAPE.KEY("A", TRUE)
+    more = TAPE.FRAME()
+    Check(more ANDALSO GFX.KEYSTATE("A"), "the thread that started the mode feeds a key as before")
+    DIM frames AS INTEGER = TAPE.STOP()
+    Check(frames = 2, "TAPE.STOP answers its 2 frames")
+ENDSUB
+
+' ---- glTF paths and the clock of a second thread ----
+
+ASYNC FUNC TimeElsewhere$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM seconds AS DOUBLE = 0
+    TRY
+        seconds = SCENE.TIME()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SaveError$(top AS INTEGER, full$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(top, full$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' A glTF file of one textured triangle whose picture is named imageUri$ and
+' whose numbers lie in the buffer bufferJson$ ("" for data: text).
+FUNC TriangleGltf$(fileName$, imageUri$, bufferJson$) AS STRING
+    DIM corners AS ARRAY = [0, 0, 0, 1, 0, 0, 0, 1, 0]
+    DIM blob$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO 8
+        blob$ = blob$ + PACK$("<f", corners[i])
+    NEXT i
+    DIM buf$ AS STRING = bufferJson$
+    IF buf$ = "" THEN buf$ = "{'byteLength': 36, 'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(blob$) + "'}"
+    DIM doc$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'tri', 'mesh': 0}], " + "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'material': 0}]}], " + "'materials': [{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}}}], 'textures': [{'source': 0}], " + "'images': [{'uri': '" + imageUri$ + "'}], " + "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [1, 1, 0]}], " + "'bufferViews': [{'buffer': 0, 'byteLength': 36}], 'buffers': [" + buf$ + "]}"
+    DIM full$ AS STRING = NewPath$(fileName$)
+    TXTWRITER full$, Js$(doc$)
+    RETURN full$
+ENDFUNC
+
+SUB TestGltfPaths()
+    DIM broken$ AS STRING = CHR$(255) + CHR$(254)
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "top"})
+    DIM boxShape AS INTEGER = SCENE.CREATE("box")
+    DIM basicLook AS INTEGER = SCENE.CREATE("basic", {"map": "a" + broken$ + ".png"})
+    DIM meshNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": boxShape, "material": basicLook})
+    SCENE.ADD(top, meshNode)
+    Raises(SaveError$(top, NewPath$("badmap.gltf")), "SCENE.SAVE", "is not a path", "SCENE.SAVE to glTF of a material whose picture path is not valid UTF-8 says so")
+    Raises(SaveError$(top, tmpDir$ + "/" + broken$ + ".gltf"), "SCENE.SAVE", "is not a path", "SCENE.SAVE to a glTF path that is not valid UTF-8 says so")
+    SCENE.SET(basicLook, "map", "")
+
+    DIM mine$ AS STRING = "not a part of anything"
+    DIM target$ AS STRING = NewPath$("tree.gltf")
+    DIM binFile$ AS STRING = NewPath$("tree.bin")
+    DIM inTheWay$ AS STRING = NewPath$("tree.gltf.part")
+    DIM binInTheWay$ AS STRING = NewPath$("tree.bin.part")
+    TXTWRITER inTheWay$, mine$
+    TXTWRITER binInTheWay$, mine$
+    NoError(SaveError$(top, target$), "SCENE.SAVE writes a glTF file while other files have its names with .part")
+    Check(TXTREADER$(inTheWay$) = mine$ ANDALSO TXTREADER$(binInTheWay$) = mine$, "the files with the names .part beside the .gltf and the .bin are as they were")
+    Check(FILE.EXISTS(target$) ANDALSO FILE.EXISTS(binFile$) ANDALSO NOT FILE.EXISTS(target$ + ".part1") ANDALSO NOT FILE.EXISTS(binFile$ + ".part1"), "the .gltf and the .bin are there and no .part1 is left beside them")
+    NoError(LoadError$(target$), "the glTF file that was written loads")
+    DIM glbTarget$ AS STRING = NewPath$("tree.glb")
+    DIM glbInTheWay$ AS STRING = NewPath$("tree.glb.part")
+    TXTWRITER glbInTheWay$, mine$
+    NoError(SaveError$(top, glbTarget$), "SCENE.SAVE writes a .glb file while another file has its name with .part")
+    Check(TXTREADER$(glbInTheWay$) = mine$ ANDALSO NOT FILE.EXISTS(glbTarget$ + ".part1"), "the file with the name .part beside the .glb is as it was")
+    SCENE.FREE(top)
+    SCENE.FREE(meshNode)
+    SCENE.FREE(basicLook)
+    SCENE.FREE(boxShape)
+
+    NoError(LoadError$(TriangleGltf$("plain.gltf", "pic.png", "")), "a glTF file of one textured triangle loads")
+    Raises(LoadError$(TriangleGltf$("nulbuffer.gltf", "pic.png", "{'byteLength': 36, 'uri': 'nul.bin'}")), "SCENE.LOAD", "names a device", "a glTF file whose buffer is nul.bin is refused")
+    Raises(LoadError$(TriangleGltf$("conbuffer.gltf", "pic.png", "{'byteLength': 36, 'uri': 'parts/CON'}")), "SCENE.LOAD", "names a device", "a glTF file whose buffer is parts/CON is refused")
+    DIM loaded AS INTEGER = 0
+    DIM savedText$ AS STRING = ""
+    DIM msg$ AS STRING = "(no error)"
+    DIM i AS INTEGER
+    DIM devicePictures AS ARRAY = ["nul.png", "pics/aux", "Com1.jpg"]
+    DIM pictureUri$ AS STRING
+    DIM again$ AS STRING
+    FOR i = 0 TO LEN(devicePictures) - 1
+        pictureUri$ = devicePictures[i]
+        msg$ = "(no error)"
+        savedText$ = ""
+        TRY
+            loaded = SCENE.LOAD(TriangleGltf$("devpic" + STR$(i) + ".gltf", pictureUri$, ""))
+            again$ = NewPath$("devpic_again" + STR$(i) + ".gltf")
+            madeFiles = APPEND(madeFiles, tmpDir$ + "/devpic_again" + STR$(i) + ".bin")
+            SCENE.SAVE(loaded, again$)
+            savedText$ = TXTREADER$(again$)
+        CATCH
+            msg$ = ERRMSG$
+        ENDTRY
+        NoError(msg$, "a glTF file whose picture is " + pictureUri$ + " loads and saves again")
+        Check(savedText$ <> "" ANDALSO INSTR(LCASE$(savedText$), LCASE$(pictureUri$)) < 0, "the picture " + pictureUri$ + " of a glTF file is left out")
+    NEXT i
+
+    msg$ = "(no error)"
+    TRY
+        loaded = SCENE.LOAD(TriangleGltf$("ffpic.gltf", "%FF.png", ""))
+        again$ = NewPath$("ffpic_again.gltf")
+        madeFiles = APPEND(madeFiles, tmpDir$ + "/ffpic_again.bin")
+        SCENE.SAVE(loaded, again$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)" ORELSE ((STARTSWITH(msg$, "SCENE.LOAD") ORELSE STARTSWITH(msg$, "SCENE.SAVE")) ANDALSO INSTR(msg$, "is not a path") >= 0), "a glTF file whose picture is %FF.png loads and saves again, or says the path is not one")
+ENDSUB
+
+SUB TestClockElsewhere()
+    IF OS.FEATURE("INTERPRETER") THEN
+        PRINT "interpreted, an ASYNC FUNC has no SCENE: the clock of a second thread is left out"
+        RETURN
+    ENDIF
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM pending AS VARIANT = TimeElsewhere$()
+    DIM said$ AS STRING = AWAIT pending
+    NoError(said$, "SCENE.TIME on a second thread answers the time while the first holds objects")
+    SCENE.FREE(top)
+ENDSUB
+
+SUB RunSection(section$)
+    TRY
+        IF section$ = "budget" THEN TestBudget()
+        IF section$ = "devices" THEN TestDevicePaths()
+        IF section$ = "paths" THEN TestPathsThatAreNoText()
+        IF section$ = "parts" THEN TestPartFiles()
+        IF section$ = "fonts" THEN TestFonts()
+        IF section$ = "threads" THEN TestSecondThread()
+        IF section$ = "gltfpaths" THEN TestGltfPaths()
+        IF section$ = "clock" THEN TestClockElsewhere()
+    CATCH
+        PRINT "  got: "; ERRMSG$
+        Check(FALSE, "the section " + section$ + " runs to its end without an uncaught error")
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    tmpDir$ = MKTEMP$("scf")
+    MKDIR tmpDir$
+    RunSection("budget")
+    RunSection("devices")
+    RunSection("paths")
+    RunSection("parts")
+    RunSection("fonts")
+    RunSection("threads")
+    RunSection("gltfpaths")
+    RunSection("clock")
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the files could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the files is still there"
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

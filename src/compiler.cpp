@@ -559,7 +559,14 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 // Default value based on type. A map or an array is built
                 // anew for every instance: a constant would be one container
                 // that every instance of the type shares.
-                if (mem.type == VarType::OBJECT) {
+                if (mem.type == VarType::OBJECT && !mem.type_name.empty() &&
+                    mem.type_name == stmt.func_name) {
+                    // A member of the type's own kind starts empty: a read
+                    // answers NONE, and a write through it makes the instance
+                    // (TYPE.MEMBER.__NEW__ below).
+                    uint16_t none_idx = cc.add_constant(Value::make_none());
+                    cc.emit(OpCode::LOAD_CONST, 0); cc.emit_u16(none_idx, 0);
+                } else if (mem.type == VarType::OBJECT) {
                     cc.emit(OpCode::MAKE_MAP, 0); cc.emit_u16(0, 0);
                     // A member AS a user type carries its type, so its
                     // methods answer wherever the instance is read from.
@@ -591,6 +598,25 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             // Return the object
             cc.emit(OpCode::RETURN_VAL, 0);
             funcs.push_back(std::move(ctor));
+
+            // TYPENAME.MEMBER.__NEW__ for each member AS a user type: the
+            // instance a write through that member makes when it is empty
+            // (VM::udt_member_for_write), built by the member type's own
+            // constructor.
+            for (auto& mem : stmt.type_members()) {
+                if (mem.type != VarType::OBJECT || mem.type_name.empty()) continue;
+                FuncProto mk;
+                mk.name = stmt.func_name + "." + mem.name + ".__NEW__";
+                mk.arity = 0;
+                mk.is_sub = false;
+                uint16_t mt_ctor = mk.chunk.add_constant(
+                    Value::make_string(mem.type_name + ".__NEW__"));
+                mk.chunk.emit(OpCode::CALL, 0);
+                mk.chunk.emit_u16(mt_ctor, 0);
+                mk.chunk.emit_u8(0, 0);
+                mk.chunk.emit(OpCode::RETURN_VAL, 0);
+                funcs.push_back(std::move(mk));
+            }
             break;
         }
         case StmtKind::CLS_STMT: {
@@ -1150,7 +1176,7 @@ void Compiler::compile_index_assign(const Stmt& stmt) {
             current_chunk().emit(OpCode::INDEX_SET, stmt.line);
         } else {
             // expr.field = val (label = field name)
-            compile_expr(*stmt.print_exprs[0]); // object expression
+            compile_write_owner(*stmt.print_exprs[0]); // object expression
             emit_constant(Value::make_string(stmt.label), stmt.line); // field as string key
             compile_expr(*stmt.expr);
             current_chunk().emit(OpCode::INDEX_SET, stmt.line);
@@ -1160,7 +1186,38 @@ void Compiler::compile_index_assign(const Stmt& stmt) {
 
     // Variable-based LHS: var[i1][i2]...[iN] = val
     bool is_global = should_use_global(stmt.var_name);
-    if (is_static_name(stmt.var_name)) {
+    // var.m1.m2[i] = val on a variable of this program: the members are
+    // walked as the owner of the write, so an empty member AS a user type
+    // on the way gets its instance. A dotted name that is itself a global
+    // (a module's array) is loaded by name below.
+    size_t dot = stmt.var_name.find('.');
+    std::string base = dot == std::string::npos ? std::string() : stmt.var_name.substr(0, dot);
+    bool base_is_var = !base.empty() && !dim_globals.count(stmt.var_name) &&
+        ((scopes.size() > 1 && (current_scope().locals.count(base) ||
+                                current_scope().params.count(base))) ||
+         dim_globals.count(base) || known_globals.count(base) || is_static_name(base));
+    if (base_is_var) {
+        ExprPtr chain = std::make_unique<Expr>();
+        chain->kind = ExprKind::VARIABLE;
+        chain->str_val = base;
+        chain->line = stmt.line;
+        for (size_t st = dot + 1;;) {
+            size_t nd = stmt.var_name.find('.', st);
+            auto member = std::make_unique<Expr>();
+            member->kind = ExprKind::MEMBER_ACCESS;
+            member->str_val = stmt.var_name.substr(st, nd == std::string::npos ? std::string::npos : nd - st);
+            member->left = std::move(chain);
+            member->line = stmt.line;
+            chain = std::move(member);
+            if (nd == std::string::npos) break;
+            st = nd + 1;
+        }
+        // The last member is the container written into: read, not made.
+        compile_write_owner(*chain->left);
+        uint16_t name_idx = current_chunk().add_constant(Value::make_string(chain->str_val));
+        current_chunk().emit(OpCode::GET_FIELD, stmt.line);
+        current_chunk().emit_u16(name_idx, stmt.line);
+    } else if (is_static_name(stmt.var_name)) {
         current_chunk().emit(OpCode::LOAD_STATIC, stmt.line);
         current_chunk().emit_u16(lookup_static_slot(scopes, stmt.var_name), stmt.line);
     } else {
@@ -1189,6 +1246,19 @@ void Compiler::compile_index_assign(const Stmt& stmt) {
     compile_expr(*stmt.index_chain.back());
     compile_expr(*stmt.expr);
     current_chunk().emit(OpCode::INDEX_SET, stmt.line);
+}
+
+void Compiler::compile_write_owner(const Expr& owner) {
+    if (owner.kind != ExprKind::MEMBER_ACCESS || owner.optional || !owner.left) {
+        compile_expr(owner);
+        return;
+    }
+    compile_write_owner(*owner.left);
+    emit_constant(Value::make_string(owner.str_val), owner.line);
+    uint16_t fn_idx = current_chunk().add_constant(Value::make_string("__UDT_FIELD_W__"));
+    current_chunk().emit(OpCode::CALL, owner.line);
+    current_chunk().emit_u16(fn_idx, owner.line);
+    current_chunk().emit_u8(2, owner.line);
 }
 
 void Compiler::compile_print(const Stmt& stmt) {
@@ -1687,7 +1757,9 @@ void Compiler::compile_expr(const Expr& expr) {
             {
                 uint16_t name_idx = current_chunk().add_constant(
                     Value::make_string(expr.str_val));
-                if (expr.optional) {
+                // A member of an empty member reads as NONE, as ?. does.
+                bool member_of_member = expr.left->kind == ExprKind::MEMBER_ACCESS;
+                if (expr.optional || member_of_member) {
                     current_chunk().emit(OpCode::DUP, expr.line);
                     size_t go = emit_jump(OpCode::JUMP_IF_NOT_NONE, expr.line);
                     size_t done = emit_jump(OpCode::JUMP, expr.line);

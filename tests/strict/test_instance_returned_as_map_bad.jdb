@@ -1,0 +1,21 @@
+' -c refuses a FUNC or method declared AS MAP that returns an instance of a
+' TYPE: THIS, a parameter of the TYPE or a local of it. An instance is no map.
+TYPE Box
+    n AS INTEGER
+    FUNC Me() AS MAP
+        RETURN THIS
+    ENDFUNC
+ENDTYPE
+FUNC Wrap(x AS Box) AS MAP
+    RETURN x
+ENDFUNC
+FUNC Make() AS MAP
+    DIM y AS Box
+    RETURN y
+ENDFUNC
+DIM b AS Box
+b.n = 7
+DIM m AS MAP = b.Me()
+PRINT m{"n"}
+m = Wrap(b)
+m = Make()

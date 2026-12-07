@@ -1,0 +1,85 @@
+' A number index on a cell that holds a map reads and writes the key that
+' number spells, as the interpreter does; a cell that holds an array is
+' still indexed by position. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM rows AS ARRAY = [{"1": "one", "k": 5, "0": [7, 8], "3": {"x": "ex"}}, [10, 20, 30]]
+DIM i AS INTEGER = 1
+
+Check(rows[0][1] = "one", "constant index on a map cell")
+Check(rows[0][i] = "one", "variable index on a map cell")
+Check(rows[0][0][1] = 8, "deeper chain through a map cell to an array")
+Check(rows[0][3]{"x"} = "ex", "number then key through a map cell")
+Check(rows[1][1] = 20, "an array cell is indexed by position")
+Check(rows[1][i + 1] = 30, "an array cell with a variable index")
+Check(TYPEOF(rows[0][9]) = "NONE", "a missing key reads as NONE")
+Check(rows[0]{"k"} = 5, "a key read on the map cell")
+
+DIM s AS STRING = rows[0][1]
+Check(s + "!" = "one!", "the read is a text")
+
+rows[0][2] = "two"
+Check(rows[0][2] = "two", "a number index writes a new key")
+Check(rows[0]{"2"} = "two", "the new key reads back by its text")
+rows[0][i] = "uno"
+Check(rows[0]{"1"} = "uno", "a variable index writes over a key")
+rows[0][0][1] = 99
+Check(rows[0][0][1] = 99, "a deeper write through a map cell")
+rows[1][0] = 11
+Check(rows[1][0] = 11, "an array cell is written by position")
+Check(LEN(rows[0]) = 5, "the map cell has five keys")
+
+DIM pushed AS ARRAY = []
+DIM n AS INTEGER
+FOR n = 1 TO 2
+    DIM cell AS MAP = {"1": "p" + STR$(n)}
+    PUSH pushed, cell
+NEXT n
+Check(pushed[1][1] = "p2", "a number index on a pushed map cell")
+pushed[1][2] = "two"
+Check(pushed[1]{"2"} = "two", "a write on a pushed map cell")
+
+DIM grid AS ARRAY = [[0, {"1": "g"}]]
+Check(grid[0][1][1] = "g", "a map cell one row down")
+grid[0][1][2] = "x"
+Check(grid[0][1]{"2"} = "x", "a write on a map cell one row down")
+grid[0][0] = 4
+Check(grid[0][0] = 4, "a row cell is written by position")
+
+DIM holder AS MAP = {"rows": [{"1": "mone"}], "sub": {"1": "s"}}
+Check(holder{"rows"}[0][1] = "mone", "a map cell in an array held by a map")
+holder{"rows"}[0][2] = "two"
+Check(holder{"rows"}[0]{"2"} = "two", "a write on that map cell")
+holder{"sub"}[i] = "one"
+Check(holder{"sub"}{"1"} = "one", "a number written on a map held by a map")
+holder{"sub"}[5] = "five"
+Check(holder{"sub"}[5] = "five", "a new number key on a map held by a map")
+
+SUB Touch(a AS ARRAY)
+    Check(a[0][2] = "two", "a number index on a parameter's map cell")
+    a[0][3] = "three"
+    DIM loc AS ARRAY = [{"1": "loc"}]
+    loc[0][2] = "two"
+    Check(loc[0][1] = "loc" AND loc[0][2] = "two", "a local array's map cell")
+ENDSUB
+Touch(rows)
+Check(rows[0]{"3"} = "three", "the parameter wrote the caller's map")
+
+DIM j AS MAP = JSON.PARSE("{""list"": [{""3"": ""three""}, [4, 5]]}")
+Check(j{"list"}[0][3] = "three", "a number index on a parsed map cell")
+Check(j{"list"}[1][1] = 5, "a parsed array cell is indexed by position")
+Check(TYPEOF(j{"list"}[0][4]) = "NONE", "a missing key on a parsed map cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

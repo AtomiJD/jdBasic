@@ -93,6 +93,7 @@ for %%A in (%*) do (
             set DEFS=!DEFS! /DOPENGL
             set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_model.cpp src\scene_font.cpp src\scene_pick.cpp src\scene_tape.cpp src\scene_gl.cpp
             set EXTRA_LIB=!EXTRA_LIB! opengl32.lib
+            set HAVE_OPENGL=1
             echo [+] OpenGL 3.3 Core
         )
     )
@@ -107,6 +108,16 @@ for %%A in (%*) do (
             set EXTRA_SRC=!EXTRA_SRC! src\scene_physics.cpp
             set HAVE_JOLT=1
             echo [+] Jolt Physics
+        )
+    )
+    if /I "%%A"=="MESHOPT" (
+        if defined HEADLESS (
+            echo [skip] MESHOPT ignored in HEADLESS build
+        ) else (
+            set DEFS=!DEFS! /DMESHOPT
+            set EXTRA_SRC=!EXTRA_SRC! libs\meshoptimizer\vertexcodec.cpp libs\meshoptimizer\indexcodec.cpp libs\meshoptimizer\vertexfilter.cpp
+            set HAVE_MESHOPT=1
+            echo [+] meshoptimizer
         )
     )
     if /I "%%A"=="SERIAL" (
@@ -183,6 +194,12 @@ for %%A in (%*) do (
         set WANT_TUI=1
         echo [+] TUI
     )
+)
+
+REM MESHOPT decodes meshes for SCENE, which comes with OPENGL.
+if defined HAVE_MESHOPT if not defined HAVE_OPENGL (
+    echo [!] MESHOPT needs OPENGL - aborting. Pass GFX OPENGL MESHOPT together.
+    exit /b 1
 )
 
 REM TUI implies FTXUI, pull the lib in if only TUI was passed.

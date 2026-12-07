@@ -1,0 +1,740 @@
+' Ambient occlusion of a SCENE camera's lens: occlusion and occlusionradius,
+' their defaults, ranges and errors, SCENE.SAVE / SCENE.LOAD / SCENE.CLONE,
+' SCENE.PRELOAD, and the pictures: off is off, a floor beside a box grows
+' darker and an open floor does not, the radius and the strength change the
+' result, no halo around a tall pillar, msaa, both kinds of camera. Pictures
+' are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the
+' files are removed at the end. No timing is checked.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+' The colours of the floor, the slab and the pillar with an ambient light of 1.
+DIM floorTint AS ARRAY = [200, 200, 190]
+DIM slabTint AS ARRAY = [220, 120, 60]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/ssao_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' One channel (0 red, 1 green, 2 blue) of a pixel, -1 when there is none.
+FUNC Part(cx AS INTEGER, ry AS INTEGER, channel AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[channel])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The largest difference of a channel between two pictures of one size, -1
+' when they cannot be compared.
+FUNC MaxDiff(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE LEN(picPx) <> LEN(keep) THEN RETURN -1
+    DIM worst AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM d AS INTEGER
+    FOR i = 0 TO LEN(keep) - 1
+        d = CINT(ABS(CINT(keep[i]) - CINT(picPx[i])))
+        IF d > worst THEN worst = d
+    NEXT i
+    RETURN worst
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC LensOn() AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CBOOL(st{"lens"})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC List$(values AS ARRAY) AS STRING
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(values) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + TRIM$(STR$(CDBL(values[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+' Two checks for a number property: every value of goods is taken and read
+' back, every value of bads is an error that leaves the last good value.
+SUB RangeCheck(h AS INTEGER, kindName$, prop$, goods AS ARRAY, bads AS ARRAY, rule$)
+    DIM i AS INTEGER
+    DIM taken AS INTEGER = 0
+    DIM refused AS INTEGER = 0
+    DIM msg$ AS STRING
+    DIM v AS DOUBLE
+    FOR i = 0 TO LEN(goods) - 1
+        v = CDBL(goods[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ = "(no error)" ANDALSO NumIs(h, prop$, v) = 1 THEN
+            taken = taken + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; ": "; msg$
+        ENDIF
+    NEXT i
+    Check(taken = LEN(goods), kindName$ + ": " + prop$ + " (" + rule$ + ") takes " + List$(goods))
+    DIM last AS DOUBLE = CDBL(goods[LEN(goods) - 1])
+    FOR i = 0 TO LEN(bads) - 1
+        v = CDBL(bads[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ <> "(no error)" ANDALSO NumIs(h, prop$, last) = 1 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; " was not refused"
+        ENDIF
+    NEXT i
+    Check(refused = LEN(bads), kindName$ + ": " + prop$ + " (" + rule$ + ") refuses " + List$(bads) + " and keeps its value")
+ENDSUB
+
+
+' ---- scenes ----
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' A floor with its top at y = 0 and, in the middle, a box of 2 x 2 that is
+' `tall` high; lit by an ambient light alone, so each surface has one colour.
+FUNC Stage(tall AS DOUBLE, wide AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [40, 60, 90]})
+    AddNode(world, "ambient", {"intensity": 1})
+    DIM floorMesh AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 20, "height": 0.2, "depth": 20}), "material": SCENE.CREATE("lambert", {"color": floorTint})})
+    SCENE.SET(floorMesh, "position", [0, -0.1, 0])
+    DIM block AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": wide, "height": tall, "depth": wide}), "material": SCENE.CREATE("lambert", {"color": slabTint})})
+    SCENE.SET(block, "position", [0, tall / 2, 0])
+    RETURN world
+ENDFUNC
+
+' An orthographic camera 10 above the floor that looks straight down and sees
+' x and z from -4 to 4: in a picture of n x n pixels the column cx shows
+' x = (cx + 0.5) * 8 / n - 4.
+FUNC TopEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"left": -4, "right": 4, "bottom": -4, "top": 4, "near": 0.1, "far": 100, "position": [0, 10, 0], "rotation": [-90, 0, 0]})
+ENDFUNC
+
+' A camera with perspective 6 above the floor that looks straight down.
+FUNC TopLens() AS INTEGER
+    RETURN SCENE.CREATE("perspective", {"fov": 60, "near": 0.1, "far": 100, "position": [0, 6, 0], "rotation": [-90, 0, 0]})
+ENDFUNC
+
+SUB Shot(world AS INTEGER, viewer AS INTEGER, size AS INTEGER)
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, stPath$, size, size)
+ENDSUB
+
+' The green channel of a pixel of the picture in path$.
+FUNC GreenOf(path$, cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    IF NOT LoadPicture(path$) THEN RETURN -1
+    RETURN Part(cx, ry, 1)
+ENDFUNC
+
+' The number of pixels that differ between two pictures of one size outside
+' the square of the columns and rows from lo to hi; -1 when they cannot be compared.
+FUNC DiffOutside(pathA$, pathB$, lo AS INTEGER, hi AS INTEGER) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF LEN(picPx) <> LEN(keep) THEN RETURN -1
+    DIM found AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM k AS INTEGER
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            IF cx < lo ORELSE cx > hi ORELSE ry < lo ORELSE ry > hi THEN
+                k = (ry * picW + cx) * picN
+                IF keep[k] <> picPx[k] ORELSE keep[k + 1] <> picPx[k + 1] ORELSE keep[k + 2] <> picPx[k + 2] THEN found = found + 1
+            ENDIF
+        NEXT cx
+    NEXT ry
+    RETURN found
+ENDFUNC
+
+' ---- properties ----
+
+SUB ShadeProps(kindName$)
+    DIM cam AS INTEGER = SCENE.CREATE(kindName$)
+    NumCheck(GetNum(cam, "occlusion"), 0, kindName$ + ": occlusion starts at 0")
+    NumCheck(GetNum(cam, "occlusionradius"), 0.5, kindName$ + ": occlusionradius starts at 0.5")
+    RangeCheck(cam, kindName$, "occlusion", [0, 0.25, 1, 0.6], [-0.01, 1.01, -5], "0 to 1")
+    RangeCheck(cam, kindName$, "occlusionradius", [0.001, 2, 1000, 0.75], [0, -0.5], "above 0")
+    Raises(SetError$(cam, "occlusion", "much"), kindName$ + ": occlusion as a string is an error")
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, {"occlusion": 0.3, "occlusionradius": 1.5})
+    Check(NumIs(made, "occlusion", 0.3) + NumIs(made, "occlusionradius", 1.5) = 2, kindName$ + ": SCENE.CREATE takes occlusion and occlusionradius")
+ENDSUB
+
+SUB ShadeForms()
+    Raises(SetError$(SCENE.CREATE("mesh"), "occlusion", 1), "a mesh has no occlusion: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("ambient"), "occlusionradius", 1), "a light has no occlusionradius: writing it is an error")
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"occlusion": 0.4, "occlusionradius": 2})
+    DIM dumped AS MAP = SCENE.DUMP(cam)
+    Check(CDBL(dumped{"occlusion"}) = 0.4 ANDALSO CDBL(dumped{"occlusionradius"}) = 2, "SCENE.DUMP of a camera lists occlusion and occlusionradius")
+ENDSUB
+
+SUB ShadeKept()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "rig"})
+    SCENE.ADD(top, SCENE.CREATE("perspective", {"name": "cam", "occlusion": 0.7, "occlusionradius": 1.25}))
+    SCENE.ADD(top, SCENE.CREATE("orthographic", {"name": "flat", "occlusion": 0.35, "occlusionradius": 3}))
+    DIM forms AS ARRAY = ["json", "glb", "clone"]
+    DIM f AS INTEGER
+    DIM back AS INTEGER
+    DIM got AS INTEGER
+    DIM other AS INTEGER
+    DIM good AS INTEGER
+    DIM form$ AS STRING
+    DIM file$ AS STRING
+    FOR f = 0 TO 2
+        form$ = forms[f]
+        IF form$ = "clone" THEN
+            back = SCENE.CLONE(top)
+        ELSE
+            file$ = NewPath$("rig." + form$)
+            SCENE.SAVE(top, file$)
+            back = SCENE.LOAD(file$)
+        ENDIF
+        got = FindIn(back, "cam")
+        other = FindIn(back, "flat")
+        good = 0
+        IF got <> 0 ANDALSO other <> 0 THEN
+            good = NumIs(got, "occlusion", 0.7) + NumIs(got, "occlusionradius", 1.25) + NumIs(other, "occlusion", 0.35) + NumIs(other, "occlusionradius", 3)
+        ENDIF
+        NumCheck(good, 4, form$ + ": occlusion and occlusionradius of both kinds of camera are kept")
+    NEXT f
+ENDSUB
+
+' ---- pictures ----
+
+' First drawing at its size, so no earlier drawing left depths behind.
+SUB ShadeMsaa()
+    DIM world AS INTEGER = Stage(0.3, 2)
+    DIM eye AS INTEGER = TopEye()
+    SCENE.SET(eye, "antialias", "msaa")
+    SCENE.SET(eye, "occlusion", 1)
+    Shot(world, eye, 96)
+    DIM shaded$ AS STRING = stPath$
+    DIM st AS MAP = SCENE.STATS()
+    Check(st{"antialias"} = "msaa", "msaa with occlusion draws with msaa")
+    SCENE.SET(eye, "occlusion", 0)
+    Shot(world, eye, 96)
+    DIM plain$ AS STRING = stPath$
+    ' Column 61 shows x = 1.16, the floor 0.16 beside the box; column 92 x = 3.71.
+    DIM near0 AS INTEGER = GreenOf(plain$, 61, 48)
+    DIM near1 AS INTEGER = GreenOf(shaded$, 61, 48)
+    IF near1 > near0 - 8 THEN PRINT "  near: "; near0; " -> "; near1
+    Check(near1 <= near0 - 8, "msaa: the floor beside the box grows darker with occlusion, in the first drawing of its size")
+    NumCheck(DiffOutside(plain$, shaded$, 26, 69), 0, "msaa: farther than the radius from the box no pixel changes")
+ENDSUB
+
+SUB ShadePictures()
+    DIM world AS INTEGER = Stage(0.3, 2)
+    DIM eye AS INTEGER = TopEye()
+    Shot(world, eye, 128)
+    DIM plain$ AS STRING = stPath$
+    Check(NOT LensOn(), "a camera at its start values draws without the lens")
+    SCENE.SET(eye, "occlusionradius", 3)
+    Shot(world, eye, 128)
+    Check(SameBytes(stPath$, plain$), "occlusionradius with occlusion 0 changes no byte")
+    Check(NOT LensOn(), "occlusionradius alone does not turn the lens on")
+    SCENE.SET(eye, "occlusionradius", 0.5)
+
+    ' Column 82 shows x = 1.16 (the floor 0.16 beside the box), column 96 x = 2.03,
+    ' column 124 x = 3.78; row 64 z = 0.03.
+    SCENE.SET(eye, "occlusion", 1)
+    Shot(world, eye, 128)
+    DIM full$ AS STRING = stPath$
+    Check(LensOn(), "occlusion above 0 turns the lens on")
+    Shot(world, eye, 128)
+    Check(SameBytes(stPath$, full$), "the same camera gives the same bytes twice")
+    DIM base0 AS INTEGER = GreenOf(plain$, 82, 64)
+    DIM base1 AS INTEGER = GreenOf(full$, 82, 64)
+    IF base1 > base0 - 8 THEN PRINT "  near: "; base0; " -> "; base1
+    Check(base1 <= base0 - 8, "the floor beside the box grows darker")
+    Check(GreenOf(full$, 64, 64) = GreenOf(plain$, 64, 64), "the flat top of the box keeps its colour")
+    Check(GreenOf(full$, 124, 64) = GreenOf(plain$, 124, 64), "an open floor far from the box keeps its colour")
+    NumCheck(DiffOutside(plain$, full$, 35, 92), 0, "farther than the radius and the blur from the box no pixel changes")
+    Check(GreenOf(full$, 96, 64) = GreenOf(plain$, 96, 64), "the floor 1 beside the box is outside the radius 0.5")
+
+    SCENE.SET(eye, "occlusion", 0.5)
+    Shot(world, eye, 128)
+    DIM half1 AS INTEGER = GreenOf(stPath$, 82, 64)
+    DIM want AS INTEGER = base0 - ROUND((base0 - base1) / 2)
+    IF ABS(half1 - want) > 2 THEN PRINT "  half: "; half1; " want about "; want
+    Check(ABS(half1 - want) <= 2, "occlusion 0.5 darkens half as much as 1")
+
+    ' Column 89 shows x = 1.59, the floor 0.59 beside the box. The disc is at
+    ' most 12.8 pixels wide here, 0.8 in the world.
+    SCENE.SET(eye, "occlusion", 1)
+    SCENE.SET(eye, "occlusionradius", 0.25)
+    Shot(world, eye, 128)
+    Check(GreenOf(stPath$, 89, 64) = GreenOf(plain$, 89, 64), "with occlusionradius 0.25 the floor 0.59 beside the box keeps its colour")
+    SCENE.SET(eye, "occlusionradius", 0.75)
+    Shot(world, eye, 128)
+    DIM wide$ AS STRING = stPath$
+    Check(GreenOf(wide$, 89, 64) < GreenOf(plain$, 89, 64), "with occlusionradius 0.75 the floor 0.59 beside the box grows darker")
+    Check(GreenOf(wide$, 82, 64) <> base1, "occlusionradius changes the darkness beside the box")
+    SCENE.SET(eye, "occlusionradius", 0.5)
+
+    ' The same place of the world in a picture twice as large.
+    Shot(world, eye, 256)
+    DIM big1 AS INTEGER = GreenOf(stPath$, 164, 128)
+    IF ABS(big1 - base1) > 10 THEN PRINT "  256: "; big1; " 128: "; base1
+    Check(ABS(big1 - base1) <= 10, "the occlusion scales with the picture: the same place is as dark at 256 x 256 as at 128 x 128")
+
+    DIM seen AS INTEGER = TopLens()
+    Shot(world, seen, 128)
+    DIM lensPlain$ AS STRING = stPath$
+    SCENE.SET(seen, "occlusion", 1)
+    Shot(world, seen, 128)
+    ' Column 85 shows the floor about 0.16 beside the box, column 124 about 3.2 from the middle.
+    DIM seen0 AS INTEGER = GreenOf(lensPlain$, 85, 64)
+    DIM seen1 AS INTEGER = GreenOf(stPath$, 85, 64)
+    IF seen1 > seen0 - 5 THEN PRINT "  perspective near: "; seen0; " -> "; seen1
+    Check(seen1 <= seen0 - 5, "perspective: the floor beside the box grows darker")
+    Check(GreenOf(stPath$, 124, 64) = GreenOf(lensPlain$, 124, 64), "perspective: an open floor far from the box keeps its colour")
+    Check(GreenOf(stPath$, 64, 4) = GreenOf(lensPlain$, 64, 4), "perspective: the open floor at the border of the picture keeps its colour")
+ENDSUB
+
+' A pillar 3 high seen from above: its top is farther from the floor than the radius.
+SUB ShadeHalo()
+    DIM world AS INTEGER = Stage(3, 1)
+    DIM eye AS INTEGER = TopEye()
+    Shot(world, eye, 128)
+    DIM plain$ AS STRING = stPath$
+    SCENE.SET(eye, "occlusion", 1)
+    Shot(world, eye, 128)
+    Check(LensOn(), "the pillar is drawn through the lens")
+    Check(SameBytes(stPath$, plain$), "no halo: a floor 3 below the edge of a pillar's top keeps its bytes with occlusionradius 0.5")
+    SCENE.SET(eye, "occlusionradius", 4)
+    Shot(world, eye, 128)
+    ' Column 76 shows x = 0.78, the floor 0.28 beside the pillar.
+    Check(GreenOf(stPath$, 76, 64) < GreenOf(plain$, 76, 64), "with occlusionradius 4 the pillar's top darkens the floor beside it")
+ENDSUB
+
+' A box of 1 on a floor seen from the front and above: the pixel (225, 226)
+' of a picture of 640 x 360 shows the floor just in front of the foot of the
+' box, (40, 330) the open floor.
+SUB ShadeCorner()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [40, 60, 90]})
+    AddNode(world, "ambient", {"intensity": 0.6})
+    AddNode(world, "directional", {"position": [4, 8, 5], "intensity": 0.6})
+    DIM floorMesh AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 12, "height": 0.2, "depth": 12}), "material": SCENE.CREATE("lambert", {"color": floorTint})})
+    SCENE.SET(floorMesh, "position", [0, -0.1, 0])
+    DIM block AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("lambert", {"color": slabTint})})
+    SCENE.SET(block, "position", [-0.8, 0.5, 0])
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 2.2, 4.5]})
+    SCENE.SET(eye, "lookat", [0, 0.3, 0])
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, eye, stPath$, 640, 360)
+    DIM plain$ AS STRING = stPath$
+    SCENE.SET(eye, "occlusion", 1)
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, eye, stPath$, 640, 360)
+    DIM foot0 AS INTEGER = GreenOf(plain$, 225, 226)
+    DIM foot1 AS INTEGER = GreenOf(stPath$, 225, 226)
+    IF foot1 > foot0 - 40 THEN PRINT "  foot: "; foot0; " -> "; foot1
+    Check(foot1 <= foot0 - 40, "the floor where it meets the foot of a box loses at least 40 of its green")
+    Check(GreenOf(stPath$, 40, 330) = GreenOf(plain$, 40, 330), "the open floor in front keeps its colour")
+ENDSUB
+
+' A lit scene with a shadow and a picture map, drawn through the lens before,
+' with and after the occlusion: the occlusion leaves nothing behind that
+' changes the next drawing.
+SUB ShadeLeavesNothing()
+    DIM mapFile$ AS STRING = NewPath$("map.png")
+    SCENE.SNAPSHOT(Stage(0.3, 2), TopEye(), mapFile$, 32, 32)
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [40, 60, 90]})
+    AddNode(world, "ambient", {"intensity": 0.3})
+    AddNode(world, "directional", {"position": [3, 6, 2], "intensity": 0.9, "castshadow": TRUE, "shadowsize": 256})
+    DIM floorMesh AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 8, "height": 0.2, "depth": 8}), "material": SCENE.CREATE("standard", {"color": floorTint, "roughness": 0.8}), "receiveshadow": TRUE})
+    SCENE.SET(floorMesh, "position", [0, -0.1, 0])
+    DIM block AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("phong", {"color": [255, 255, 255], "map": mapFile$}), "castshadow": TRUE})
+    SCENE.SET(block, "position", [0, 0.5, 0])
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [2, 2.5, 4], "exposure": 1.1})
+    SCENE.SET(eye, "lookat", [0, 0.3, 0])
+    Shot(world, eye, 96)
+    DIM before$ AS STRING = stPath$
+    SCENE.SET(eye, "occlusion", 1)
+    Shot(world, eye, 96)
+    DIM shaded$ AS STRING = stPath$
+    Shot(world, eye, 96)
+    Check(SameBytes(stPath$, shaded$), "a lit scene with a shadow and a map gives the same bytes with occlusion twice")
+    Check(NOT SameBytes(before$, shaded$), "the occlusion changes the lit scene")
+    SCENE.SET(eye, "occlusion", 0)
+    Shot(world, eye, 96)
+    Check(SameBytes(stPath$, before$), "after a drawing with occlusion, the lit scene without it has the bytes it had before")
+ENDSUB
+
+SUB ShadePreload()
+    DIM world AS INTEGER = Stage(0.3, 2)
+    DIM eye AS INTEGER = TopEye()
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.PRELOAD(world, eye, {"width": 64, "height": 64, "lens": ["occlusion", "msaa"]})
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    NoError(msg$, "SCENE.PRELOAD takes occlusion in its lens list")
+    Check(LensOn(), "the preload with occlusion draws through the lens")
+    NumCheck(GetNum(eye, "occlusion"), 0, "the preload leaves the camera's occlusion as it is")
+    msg$ = "(no error)"
+    TRY
+        SCENE.PRELOAD(world, eye, {"width": 64, "height": 64, "lens": ["shade"]})
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg$, CHR$(34) + "occlusion" + CHR$(34)) >= 0, "a wrong name in the lens list is an error that names occlusion among the right ones")
+ENDSUB
+
+FUNC CanDraw() AS BOOLEAN
+    DIM msg$ AS STRING = SnapError$(Stage(0.3, 2), TopEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+SUB RunPictures()
+    TRY
+        ShadeMsaa()
+    CATCH
+        Broke("The part on msaa", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadePictures()
+    CATCH
+        Broke("The part on the pictures", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadeHalo()
+    CATCH
+        Broke("The part on halos", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadeCorner()
+    CATCH
+        Broke("The part on the foot of a box", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadeLeavesNothing()
+    CATCH
+        Broke("The part on what a drawing leaves behind", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadePreload()
+    CATCH
+        Broke("The part on SCENE.PRELOAD", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        ShadeProps("perspective")
+        ShadeProps("orthographic")
+        ShadeForms()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        ShadeKept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "ambient occlusion needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

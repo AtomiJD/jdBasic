@@ -725,6 +725,69 @@ FUNC StripFence$(text$)
     RETURN JOIN(kept, CHR$(10))
 ENDFUNC
 
+' A parameter list with AS VARIANT after every name that has no type: a
+' $ name is a STRING already, a name ending in @ is a function reference.
+FUNC VariantParams$(params$)
+    IF TRIM$(params$) = "" THEN RETURN params$
+    DIM parts = SPLIT(params$, ",")
+    DIM k = 0
+    FOR k = 0 TO LEN(parts) - 1
+        DIM p$ = TRIM$(parts[k])
+        IF p$ <> "" ANDALSO INSTR(UCASE$(p$), " AS ") < 0 ANDALSO NOT ENDSWITH(p$, "$") ANDALSO NOT ENDSWITH(p$, "@") THEN
+            parts[k] = p$ + " AS VARIANT"
+        ELSE
+            parts[k] = p$
+        ENDIF
+    NEXT
+    RETURN JOIN(parts, ", ")
+ENDFUNC
+
+' The local model writes jdBasic as it was before -c asked for types: a DIM,
+' a parameter or a FUNC answer without one is the old untyped kind, which is
+' AS VARIANT today. Written out, the program means what it meant and -c
+' compiles it, so the hunt compares the backends instead of counting refusals.
+FUNC VariantTyped$(code$)
+    IF TRIM$(code$) = "" THEN RETURN code$
+    DIM rows = SPLIT(REPLACE$(code$, CHR$(13), ""), CHR$(10))
+    DIM r = 0
+    FOR r = 0 TO LEN(rows) - 1
+        DIM row$ = rows[r]
+        row$ = REGEX.REPLACE$("^(\s*DIM\s+[A-Za-z_][A-Za-z0-9_]*)(\s*=|\s*$)", row$, "$1 AS VARIANT$2")
+        DIM up$ = UCASE$(LTRIM$(row$))
+        IF STARTSWITH(up$, "ASYNC ") THEN up$ = LTRIM$(MID$(up$, 6))
+        DIM is_func = STARTSWITH(up$, "FUNC ")
+        DIM open_at = INSTR(row$, "(")
+        DIM close_at = -1
+        IF open_at >= 0 THEN
+            DIM depth = 0
+            DIM c = 0
+            FOR c = open_at TO LEN(row$) - 1
+                DIM ch$ = MID$(row$, c, 1)
+                IF ch$ = "(" THEN depth = depth + 1
+                IF ch$ = ")" THEN
+                    depth = depth - 1
+                    IF depth = 0 THEN
+                        close_at = c
+                        EXITFOR
+                    ENDIF
+                ENDIF
+            NEXT
+        ENDIF
+        IF (is_func ORELSE STARTSWITH(up$, "SUB ")) ANDALSO close_at > open_at THEN
+            DIM head$ = LEFT$(row$, open_at + 1)
+            DIM tail$ = MID$(row$, close_at)
+            DIM rest$ = MID$(tail$, 1)
+            DIM names_str = ENDSWITH(RTRIM$(LEFT$(row$, open_at)), "$")
+            IF is_func ANDALSO NOT names_str ANDALSO NOT STARTSWITH(UCASE$(LTRIM$(rest$)), "AS ") THEN
+                rest$ = " AS VARIANT" + rest$
+            ENDIF
+            row$ = head$ + VariantParams$(MID$(row$, open_at + 1, close_at - open_at - 1)) + ")" + rest$
+        ENDIF
+        rows[r] = row$
+    NEXT
+    RETURN JOIN(rows, CHR$(10))
+ENDFUNC
+
 ' One program from an OpenAI-compatible server, "" when it fails.
 FUNC LocalProgram$(url$, task$)
     DIM sys_m = {"role": "system", "content": "You are a jdBasic coding assistant. Write correct, idiomatic jdBasic."}
@@ -897,7 +960,7 @@ SUB DoHunt(tag$, n_wanted)
     DIM i = 0
     FOR i = 1 TO n_wanted
         DIM task$ = HuntTask$(rng)
-        DIM code$ = LocalProgram$(url$, task$)
+        DIM code$ = VariantTyped$(LocalProgram$(url$, task$))
         IF TRIM$(code$) = "" THEN
             Bump(counts, "empty")
             CONTINUEFOR

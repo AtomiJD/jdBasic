@@ -577,6 +577,9 @@ int64_t jdb_os_feature(const char* name) {
 #if defined(OPENGL) && defined(JOLT)
     if (strcmp(up, "JOLT")        == 0) return 1;
 #endif
+#if defined(OPENGL) && defined(MESHOPT)
+    if (strcmp(up, "MESHOPT")     == 0) return 1;
+#endif
 #ifdef MINIAUDIO
     if (strcmp(up, "MINIAUDIO")   == 0) return 1;
 #endif
@@ -2083,6 +2086,15 @@ int32_t jdb_array_cell_is_vm(JdbArray* arr, int64_t idx) {
     return arr->elem_tags[idx] == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
+// 1 when a write through cell idx of arr goes by the cell's own tag to the
+// tagged chain: the cell stores a VM value, or a native map, which takes a
+// number as its key text rather than as a position. Else 0, as above.
+int32_t jdb_array_cell_takes_chain(JdbArray* arr, int64_t idx) {
+    if (!arr || idx < 0 || idx >= arr->length || !arr_tagged(arr)) return 0;
+    int t = arr->elem_tags[idx];
+    return t == JD_TAG_VM_HANDLE || t == JD_TAG_NATIVE_MAP ? 1 : 0;
+}
+
 // The row cell idx of arr holds, by the cell's kind, ahead of an index into
 // it; shown is the cell read as a number. A cell that holds no row raises the
 // interpreter's error and answers null.
@@ -2130,10 +2142,22 @@ void* jdb_slot_map_for_write(double slot) {
     return nullptr;
 }
 
+static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter);
+
 // A position written on a value whose kind only the running program knows.
 // A native array takes the cell with its kind; a map or a VM value goes to
 // the bridge; a value without cells is an error, as in the interpreter.
 void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag) {
+    tagged_arr_put(base, base_tag, idx, bits, tag, false);
+}
+
+// The write of jdb_tagged_arr_set. A scatter replaces each cell outright, as
+// the interpreter does: a number over a row does not fill the row, the array
+// lets go of what the cell held, and a number into an array of plain
+// numbers stays without per-cell tags.
+static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter) {
     g_kept_arr = nullptr;
     if (base_tag == JD_TAG_ARR) {
         JdbArray* arr = (JdbArray*)(intptr_t)base;
@@ -2151,20 +2175,27 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (int_bits ? cell_is_int(arr, idx) && cell_bits(arr, idx) == bits
                      : tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx))
             return;
-        if (write_into_row(arr, idx, d, tag)) return;
+        if (!scatter && write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
+        // A scatter copies always: its texts are the cells of another array
+        // or one text written to several cells, and no cell may share them.
         // Off the owner thread the counts are not read: the copy is made
         // either way, so it may leak but is never freed twice.
-        if (tag == JD_TAG_STR && (!rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
+        if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
             memcpy(&d, &copy, sizeof d);
         }
         // The text the cell held goes, a row of the array is let out; the
         // counts of a container in the cell are the caller's, as they were
-        // when this write went through the bridge.
+        // when this write went through the bridge, except in a scatter.
         rc_drop_cell_text(arr, idx);
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
+        if (scatter && (arr->flags & JDB_ARR_OWNS_CHILDREN)) rc_disown_cell(arr, arr->data[idx]);
+        if (scatter && !int_bits && (tag == JD_TAG_F64 || tag == JD_TAG_I64) && arr_all_num(arr)) {
+            arr->data[idx] = d;
+            return;
+        }
         arr->data[idx] = keep_vm_handle(d, tag);
         if (!ensure_tags(arr)) return;
         int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
@@ -2237,6 +2268,66 @@ static bool decode_key(int64_t key_bits, int32_t key_tag, std::string& key, int6
     return false;
 }
 
+extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t child_bits);
+
+// base[positions] = value, as the interpreter scatters: each position of the
+// array `pos` gets the value, or for an array value its cells in turn,
+// starting over when the positions outnumber them. Positions are read by
+// their cells' kinds, as a gather reads them; each cell written keeps the
+// kind of what it holds. An array value is not stored itself, only its
+// cells, which a container counts as cells read out of it.
+static void scatter_set(int64_t base, int32_t base_tag, JdbArray* pos, int64_t bits, int32_t tag,
+                        int32_t adopt, int32_t literal) {
+    JdbArray* vals = tag == JD_TAG_ARR ? (JdbArray*)(intptr_t)bits : nullptr;
+    int64_t npos = pos ? pos->length : 0;
+    int64_t nvals = vals ? vals->length : 0;
+    if (tag == JD_TAG_ARR && nvals == 0 && npos > 0) {
+        jdb_err_set("scatter: no values to write", 13);
+        npos = 0;
+    }
+    for (int64_t k = 0; k < npos; k++) {
+        int pk = cell_kind(pos, k);
+        int64_t p = !kind_is_num(pk) ? 0 : cell_is_int(pos, k) ? cell_bits(pos, k) : key_position(pos->data[k]);
+        if (base_tag == JD_TAG_ARR) {
+            JdbArray* arr = (JdbArray*)(intptr_t)base;
+            if (!arr) break;
+            if (p < 0 || p >= arr->length) {
+                std::string msg = "scatter: index " + std::to_string(p) + " out of bounds";
+                jdb_err_set(msg.c_str(), 13);
+                break;
+            }
+        }
+        int64_t cbits = bits;
+        int32_t ctag = tag;
+        if (vals) {
+            int64_t j = k % nvals;
+            int ck = cell_kind(vals, j);
+            if (ck == JD_TAG_BOOL) {
+                cbits = vals->data[j] != 0.0 ? 1 : 0;
+                ctag = JD_TAG_BOOL;
+            } else {
+                // An I64 cell holds the integer's bits, any other a double
+                // or a pointer.
+                cbits = cell_bits(vals, j);
+                ctag = ck;
+            }
+        }
+        tagged_arr_put(base, base_tag, p, cbits, ctag, true);
+        if (jdb_err_code()) break;
+        if (ctag == JD_TAG_ARR || ctag == JD_TAG_NATIVE_MAP) {
+            if (base_tag != JD_TAG_ARR) {
+                if (vals || adopt) jdb_rc_pin(cbits);
+            } else if (vals) {
+                jdb_rc_adopt_cell_read(base, p, cbits);
+            } else if (adopt) {
+                jdb_rc_adopt_cell(base, p, cbits);
+            }
+        }
+    }
+    if (literal && vals && base_tag == JD_TAG_ARR)
+        jdb_array_drop_unstored((JdbArray*)(intptr_t)base, -1, vals);
+}
+
 // base{key} = value where neither the base nor the key has a kind the
 // compiler knows: a number is a position, a text (or a VM value holding
 // one) a key, as the interpreter decides it when the line runs. With
@@ -2246,6 +2337,10 @@ static bool decode_key(int64_t key_bits, int32_t key_tag, std::string& key, int6
 // that lays it over a row lets go of.
 void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_t key_tag,
                         int64_t bits, int32_t tag, int32_t adopt, int32_t literal) {
+    if (key_tag == JD_TAG_ARR) {
+        scatter_set(base, base_tag, (JdbArray*)(intptr_t)key_bits, bits, tag, adopt, literal);
+        return;
+    }
     std::string key;
     int64_t idx = -1;
     bool text = decode_key(key_bits, key_tag, key, idx);
@@ -4166,6 +4261,17 @@ void jdb_event_raise_str(const char* name, const char* arg) {
     });
 }
 
+// The handler receives the array RAISEEVENT built from its data; the
+// caller registered it with the counts.
+void jdb_event_raise_arr(const char* name, JdbArray* data) {
+    jdb_guard_void([&] {
+        if (!name || !data) return;
+        auto it = g_event_handlers.find(name);
+        if (it == g_event_handlers.end() || !it->second) return;
+        { CompiledCall open; it->second(data); }
+    });
+}
+
 // Forward decls - definitions are further down the file.
 JdbMap* jdb_map_new();
 void jdb_map_set_f64(JdbMap* m, const char* key, double val);
@@ -5596,6 +5702,41 @@ extern "C" void jdb_rc_own_cells(int64_t bits) {
     if (RcEntry* e = rc_find((uintptr_t)bits)) if (e->kind == JD_TAG_ARR) e->owns_cells = 1;
 }
 
+// A container the bridge built from a VM tree (jdb_rc_new_tree) going into
+// a variable whose cells are only ever read: every text in it is a copy the
+// bridge made for it alone, so it and each array or map it alone holds own
+// their texts.
+extern "C" void jdb_rc_own_tree_cells(int64_t bits) {
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* root = rc_find((uintptr_t)bits);
+    if (!root || root->rc > 1 || root->pinned) return;
+    std::vector<RcEntry*> todo{ root };
+    while (!todo.empty()) {
+        RcEntry* e = todo.back();
+        todo.pop_back();
+        if (e->kind == JD_TAG_ARR) e->owns_cells = 1;
+        auto visit = [&](double cell) {
+            union { double d; int64_t i; } u; u.d = cell;
+            if ((uintptr_t)u.i < 4096) return;
+            RcEntry* c = rc_find((uintptr_t)u.i);
+            if (c && c->owner == e->key && c->owner_gen == e->gen && c->rc == 1 && !c->pinned)
+                todo.push_back(c);
+        };
+        if (e->kind == JD_TAG_NATIVE_MAP) {
+            JdbMap* m = (JdbMap*)e->key;
+            for (int64_t i = 0; i < m->count; i++)
+                if (m->tags[i] == JD_TAG_NATIVE_MAP || m->tags[i] == JD_TAG_ARR) visit(m->values[i]);
+            continue;
+        }
+        JdbArray* a = (JdbArray*)e->key;
+        if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) continue;
+        for (int64_t i = 0; i < a->length; i++) {
+            int ck = cell_kind(a, i);
+            if (ck == JD_TAG_NATIVE_MAP || ck == JD_TAG_ARR) visit(a->data[i]);
+        }
+    }
+}
+
 static void rc_own_built(RcEntry* e) {
     e->owns_cells = 1;
     JdbArray* a = (JdbArray*)e->key;
@@ -5878,6 +6019,16 @@ void* jdb_map_get_obj_for_write(JdbMap* m, const char* key) {
         return nullptr;
     }
     return jdb_map_get_obj(m, key);
+}
+
+// 1 when a write through key of m goes by the value's own tag to the tagged
+// chain: the value is a native map, which takes a number as its key text, or
+// a VM value. Else 0.
+int32_t jdb_map_value_takes_chain(JdbMap* m, const char* key) {
+    int32_t t = JD_TAG_NONE;
+    int64_t bits = 0;
+    if (!m || !key || map_find_key(m, key, &t, &bits) < 0) return 0;
+    return t == JD_TAG_NATIVE_MAP || t == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
 // Forward decl - the unified dispatcher that picks between this and
@@ -8810,6 +8961,10 @@ static bool udt_text(const void* p, std::string& out) {
         } else if (kind == 'm') {
             union { double d; int64_t i; } u; u.d = d;
             jdb_map_text(u.i ? (JdbMap*)(intptr_t)u.i : nullptr, out);
+        } else if (kind == 'a') {
+            union { double d; int64_t i; } u; u.d = d;
+            if (u.i) jdb_value_text(out, d, JD_TAG_ARR);
+            else out += "[]";
         } else if (kind == 'b') {
             out += d != 0.0 ? "TRUE" : "FALSE";
         } else if (kind == 'i') {
@@ -8947,8 +9102,8 @@ const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
 }
 
 // What a TYPE declares a member as, from a table "TYPE=k;..." the compiler
-// writes per member name: n number, i whole number, b BOOLEAN, m MAP, s STRING, o an
-// instance. 0 when the object's type does not declare it.
+// writes per member name: n number, i whole number, b BOOLEAN, m MAP, a ARRAY,
+// s STRING, o an instance. 0 when the object's type does not declare it.
 static char udt_kind_in(const char* table, const JdbObject* obj) {
     const char* tn = obj->type_name ? obj->type_name : "";
     size_t n = strlen(tn);
@@ -8986,6 +9141,21 @@ void* jdb_udt_get_map(JdbObject* obj, const char* field) {
         union { double d; int64_t i; } u; u.d = slot;
         if (!u.i) {
             u.i = (int64_t)(intptr_t)jdb_map_new();
+            slot = u.d;
+        }
+        return (void*)(intptr_t)u.i;
+    }, [] { return (void*)nullptr; });
+}
+
+// A member declared AS ARRAY: one never assigned gets its empty array on the
+// first read, so a write through the read reaches the instance.
+void* jdb_udt_get_arr(JdbObject* obj, const char* field) {
+    return jdb_guard([&]() -> void* {
+        if (!obj || !field) return nullptr;
+        double& slot = obj->num_fields[field];
+        union { double d; int64_t i; } u; u.d = slot;
+        if (!u.i) {
+            u.i = (int64_t)(intptr_t)jdb_array_new(0);
             slot = u.d;
         }
         return (void*)(intptr_t)u.i;
@@ -9038,6 +9208,10 @@ int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
     if (k == 'm') {
         *out = (int64_t)(intptr_t)jdb_udt_get_map(obj, field);
         return *out ? JD_TAG_NATIVE_MAP : JD_TAG_NONE;
+    }
+    if (k == 'a') {
+        *out = (int64_t)(intptr_t)jdb_udt_get_arr(obj, field);
+        return *out ? JD_TAG_ARR : JD_TAG_NONE;
     }
     return JD_TAG_F64;
 }
@@ -9106,6 +9280,20 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
             jdb_udt_set_f64(obj, field, w.d);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS MAP", 1);
+        }
+    } else if (k == 'a') {
+        // The slot is read back as a JdbArray*: only an array goes in, a VM
+        // array as a native copy, NONE as an empty member.
+        if (vtag == JD_TAG_ARR && !udt_is_live((void*)(intptr_t)vbits)) {
+            jdb_udt_set_f64(obj, field, u.d);
+        } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+            union { double d; int64_t i; } w;
+            w.i = (int64_t)(intptr_t)jdrt_handle_to_hof_array(g_jdrt_handle, vbits);
+            jdb_udt_set_f64(obj, field, w.d);
+        } else if (vtag == JD_TAG_NONE) {
+            jdb_udt_set_f64(obj, field, 0.0);
+        } else {
+            jdb_err_set("Cannot assign this value to a member declared AS ARRAY", 1);
         }
     } else {
         jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR || vtag == JD_TAG_NONE ? 0.0 : num);

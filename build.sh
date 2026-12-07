@@ -213,6 +213,17 @@ if [ "$WANT_JOLT" = "1" ]; then
     OPENGL_SRC="$OPENGL_SRC src/scene_physics.cpp"
 fi
 
+# MESHOPT: glTF EXT_meshopt_compression, decoded by the meshoptimizer files in libs/meshoptimizer.
+WANT_MESHOPT=${MESHOPT:-0}
+MESHOPT_SRC=""
+if [ "$WANT_MESHOPT" = "1" ]; then
+    if [ "$WANT_OPENGL" != "1" ]; then
+        echo "ERROR: MESHOPT=1 requires OPENGL=1 (the scene graph)"; exit 1
+    fi
+    CXXFLAGS="$CXXFLAGS -DMESHOPT"
+    MESHOPT_SRC="libs/meshoptimizer/vertexcodec.cpp libs/meshoptimizer/indexcodec.cpp libs/meshoptimizer/vertexfilter.cpp"
+fi
+
 IMGUI_SRC=""
 if [ "$WANT_IMGUI" = "1" ]; then
     if [ "$WANT_GFX" != "1" ]; then
@@ -351,7 +362,7 @@ SRC="src/main.cpp src/lexer.cpp src/parser.cpp src/compiler.cpp src/vm.cpp src/v
      src/console.cpp src/editor.cpp src/dap.cpp src/ffi.cpp src/sound.cpp src/audio_fx.cpp src/midi.cpp src/audio_io.cpp \
      src/gui.cpp src/ai.cpp src/llm.cpp src/channels.cpp src/file_streams.cpp \
      src/numerics.cpp src/screencap.cpp src/image_meta.cpp src/pybridge.cpp src/pcode.cpp \
-     $HTTP_SRC $NET_SRC $GFX_SRC $OPENGL_SRC $IMGUI_SRC $NATIVEC_SRC $MCPSERVER_SRC $SQL_SRC $FTXUI_SRC $TUI_SRC $MIDI_SRC"
+     $HTTP_SRC $NET_SRC $GFX_SRC $OPENGL_SRC $MESHOPT_SRC $IMGUI_SRC $NATIVEC_SRC $MCPSERVER_SRC $SQL_SRC $FTXUI_SRC $TUI_SRC $MIDI_SRC"
 
 # ── Compile in parallel ──────────────────────────────────────
 # Map src/foo.cpp → build/obj/foo.o, libs/imgui/imgui.cpp → build/obj/imgui.o.
@@ -404,6 +415,7 @@ features="console"
 [ "$WANT_GFX"   = "1" ] && features="$features+GFX"
 [ "$WANT_OPENGL" = "1" ] && features="$features+OPENGL"
 [ "$WANT_JOLT" = "1" ] && features="$features+JOLT"
+[ "$WANT_MESHOPT" = "1" ] && features="$features+MESHOPT"
 [ "$WANT_IMGUI" = "1" ] && features="$features+IMGUI"
 [ "$WANT_LLM"     = "1" ] && features="$features+LLM"
 [ "$WANT_ONNX"    = "1" ] && features="$features+ONNX"
@@ -468,7 +480,7 @@ if [ "$WANT_NATIVEC" = "1" ]; then
             src/audio_fx.cpp src/midi.cpp src/audio_io.cpp src/pybridge.cpp \
             src/gui.cpp src/ai.cpp src/llm.cpp src/channels.cpp src/file_streams.cpp \
             src/numerics.cpp src/screencap.cpp src/image_meta.cpp src/pcode.cpp \
-            $HTTP_SRC $NET_SRC $GFX_SRC $IMGUI_SRC $TUI_SRC $SQL_SRC"
+            $HTTP_SRC $NET_SRC $GFX_SRC $OPENGL_SRC $MESHOPT_SRC $IMGUI_SRC $TUI_SRC $SQL_SRC"
     RT_FLAGS_HASH=$(echo "$CXX $CXXFLAGS -fPIC -DJDRT_EXPORTS" | sha1sum | cut -c1-12)
     RT_STAMP="build/obj_pic/.flags-$RT_FLAGS_HASH"
     if [ ! -f "$RT_STAMP" ]; then

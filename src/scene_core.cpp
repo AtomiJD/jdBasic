@@ -4,8 +4,13 @@
 #include "errors.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <string_view>
+#include <unordered_map>
 
 namespace scene {
 
@@ -21,8 +26,58 @@ const double kRadToDeg = 180.0 / kPi;
 // Index = handle - 1. A freed slot stays empty, so its handle never returns.
 std::vector<std::unique_ptr<Object>> g_objects;
 
+// The side the objects belong to: the one that made the first of those that
+// are alive, named by an address. The threads that run the program itself
+// are one side and share `g_program`; a thread that runs apart is a side of
+// its own, and when it ends it gives up the objects it owned.
+char g_program = 0;
+std::atomic<const char*> g_owner{nullptr};
+size_t g_alive = 0;
+
+struct Here {
+    char mark = 0;
+    bool apart = false;
+    ~Here() {
+        const char* mine = &mark;
+        g_owner.compare_exchange_strong(mine, nullptr);
+    }
+};
+thread_local Here t_here;
+
+const char* side() { return t_here.apart ? &t_here.mark : &g_program; }
+
+// The vertices the shapes of all "box" to "torus" objects have together.
+size_t g_shape_vertices = 0;
+
+[[noreturn]] void other_thread(const char* fn) {
+    throw jdError(ErrCode::RUNTIME_ERROR,
+                  std::string(fn) + ": SCENE is used from one thread, and its objects belong to another");
+}
+
+// Makes the side of the calling thread the one the objects belong to, unless another is.
+void claim_thread(const char* fn) {
+    const char* mine = side();
+    const char* owner = g_owner.load(std::memory_order_relaxed);
+    if (owner == mine) return;
+    if (owner == nullptr && g_owner.compare_exchange_strong(owner, mine)) return;
+    if (owner != mine) other_thread(fn);
+}
+
+// The vertices the shape of a geometry has at most, from its kind and segments.
+size_t shape_vertices(const Object& o) {
+    const size_t grid = ((size_t)o.segments_a + 1) * ((size_t)o.segments_b + 1);
+    switch (o.kind) {
+        case Kind::Box:      return 24;
+        case Kind::Sphere:
+        case Kind::Plane:
+        case Kind::Torus:    return grid;
+        case Kind::Cylinder: return grid + 2 * (2 * (size_t)o.segments_a + 1);
+        default:             return 0;
+    }
+}
+
 // The object SCENE.SET and SCENE.GET are working on; an error names it.
-int64_t g_about = 0;
+thread_local int64_t g_about = 0;
 struct About {
     explicit About(int64_t handle) { g_about = handle; }
     ~About() { g_about = 0; }
@@ -36,6 +91,15 @@ struct About {
 
 std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 
+// True for a number that a 32 bit number holds as a finite one.
+bool fits_float(double d) { return std::isfinite(d) && std::fabs(d) <= (double)FLT_MAX; }
+
+[[noreturn]] void over_budget(size_t wanted, const char* fn) {
+    fail(fn, "the shapes of all \"box\", \"sphere\", \"plane\", \"cylinder\" and \"torus\" objects have at most " +
+                 std::to_string(kMostShapeVertices) + " vertices together, with this one they would have " +
+                 std::to_string(wanted));
+}
+
 enum class Access { None, ReadWrite, ReadOnly, WriteOnly };
 
 bool one_of(const std::string& p, std::initializer_list<const char*> names) {
@@ -45,7 +109,8 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
 
 // What every lit material has beyond its own row.
 bool lit_extra(const std::string& p) {
-    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
+    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale",
+                      "translucency", "translucentcolor"});
 }
 
 Access access_of(Kind k, const std::string& p) {
@@ -55,6 +120,7 @@ Access access_of(Kind k, const std::string& p) {
             return Access::ReadWrite;
         if (p == "lookat") return Access::WriteOnly;
         if (one_of(p, {"parent", "children", "matrix", "worldmatrix", "path"})) return Access::ReadOnly;
+        if (p == "animations") return Access::ReadWrite;
     }
     if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
     if (is_material(k) && p == "side") return Access::ReadWrite;
@@ -68,7 +134,7 @@ Access access_of(Kind k, const std::string& p) {
             if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Texture:
-            if (one_of(p, {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
+            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
                 return Access::ReadWrite;
             break;
         case Kind::Emitter:
@@ -82,6 +148,19 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"}))
                 return Access::ReadWrite;
             break;
+        case Kind::Lines:
+            if (one_of(p, {"positions", "mode", "strips", "width", "widths", "worldwidth", "color", "colors", "intensity",
+                           "opacity", "blending", "cap", "dash", "gap", "dashoffset", "worlddash", "depthtest",
+                           "frustumculled"}))
+                return Access::ReadWrite;
+            if (p == "vertices") return Access::ReadOnly;
+            break;
+        case Kind::Points:
+            if (one_of(p, {"positions", "size", "sizes", "worldsize", "shape", "soft", "color", "colors", "intensity",
+                           "opacity", "blending", "depthtest", "frustumculled"}))
+                return Access::ReadWrite;
+            if (p == "vertices") return Access::ReadOnly;
+            break;
         case Kind::Ambient:
             if (one_of(p, {"color", "intensity"})) return Access::ReadWrite;
             break;
@@ -89,15 +168,18 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"color", "groundcolor", "intensity"})) return Access::ReadWrite;
             break;
         case Kind::Directional:
-            if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar"}))
+            if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar",
+                           "cascades", "cascadesplit", "lightangle"}))
                 return Access::ReadWrite;
             break;
         case Kind::Point:
-            if (one_of(p, {"color", "intensity", "distance", "decay"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+                           "shadowfar", "lightsize"}))
+                return Access::ReadWrite;
             break;
         case Kind::Spot:
             if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
-                           "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"}))
+                           "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
         case Kind::Lambert:
@@ -129,22 +211,26 @@ Access access_of(Kind k, const std::string& p) {
         case Kind::Geometry:
             if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
             if (one_of(p, {"morph", "morphs"})) return Access::ReadWrite;
+            if (one_of(p, {"joints", "jointweights"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
-            if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
+            if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity",
+                           "environment", "environmentintensity", "environmentrotation"}))
                 return Access::ReadWrite;
             break;
         case Kind::Mesh:
-            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors"}))
+            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors",
+                           "instanceemissive", "sortfaces"}))
                 return Access::ReadWrite;
             if (p == "weights") return Access::ReadWrite;
+            if (one_of(p, {"bones", "bindmatrices"})) return Access::ReadWrite;
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -153,12 +239,16 @@ Access access_of(Kind k, const std::string& p) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
         case Kind::Box:
             if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
+            break;
+        case Kind::Clip:
+            if (one_of(p, {"name", "tracks"})) return Access::ReadWrite;
+            if (p == "duration") return Access::ReadOnly;
             break;
         case Kind::Basic:
             if (one_of(p, {"color", "map", "opacity", "transparent", "blending", "alphatest"})) return Access::ReadWrite;
@@ -359,7 +449,8 @@ void detach(int64_t handle, Object& o) {
 }  // namespace
 
 bool is_node(Kind k) {
-    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || is_camera(k) ||
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || k == Kind::Lines ||
+           k == Kind::Points || is_camera(k) ||
            is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
@@ -402,6 +493,9 @@ const char* kind_name(Kind k) {
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
+        case Kind::Lines:        return "lines";
+        case Kind::Points:       return "points";
+        case Kind::Clip:         return "clip";
     }
     return "";
 }
@@ -411,7 +505,21 @@ Object* find(int64_t handle) {
     return g_objects[(size_t)handle - 1].get();
 }
 
+void one_thread(const char* fn) {
+    const char* owner = g_owner.load(std::memory_order_relaxed);
+    if (owner != nullptr && owner != side()) other_thread(fn);
+}
+
+const void* thread_side() { return side(); }
+
+void thread_runs_apart() { t_here.apart = true; }
+
 Object& object_at(int64_t handle, const char* fn) {
+    claim_thread(fn);
+    if (g_alive == 0) {
+        g_owner.store(nullptr);
+        fail(fn, "no object with handle " + std::to_string(handle));
+    }
     Object* o = find(handle);
     if (!o) fail(fn, "no object with handle " + std::to_string(handle));
     return *o;
@@ -423,7 +531,8 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon};
+                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip};
+    one_thread(fn);
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -433,8 +542,14 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
                 case Kind::Label:    o->size = 1; break;
+                case Kind::Points:   o->size = 4; break;
                 default: break;
             }
+            const size_t vertices = shape_vertices(*o);
+            if (g_shape_vertices + vertices > kMostShapeVertices) over_budget(g_shape_vertices + vertices, fn);
+            claim_thread(fn);
+            g_shape_vertices += vertices;
+            g_alive++;
             g_objects.push_back(std::move(o));
             return (int64_t)g_objects.size();
         }
@@ -494,7 +609,7 @@ void set_instances(Object& o, const std::string& p, const Prop& v, const char* f
             fail(fn, quoted(p) + ": the scale of instance " + std::to_string(i / 9) + " must be above 0");
         if (!places && (d < 0 || d > 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
     }
-    (places ? o.instances : o.instancecolors) = v.vector;
+    (places ? o.instances : p == "instancecolors" ? o.instancecolors : o.instanceemissive) = v.vector;
     o.instance_revision++;
     if (places) o.places_revision++;
 }
@@ -509,7 +624,32 @@ void set_own_array(Object& o, const std::string& p, const Prop& v, const char* f
         if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.colors.clear(); o.indices.clear(); }
         if (n / 3 != vertices) o.morphs.clear();
         if (n / 3 != vertices) o.outlineweights.clear();
+        if (n / 3 != vertices) { o.joints.clear(); o.jointweights.clear(); }
         o.positions = v.vector;
+    } else if (p == "joints") {
+        if (n != 0 && n != vertices * 4)
+            fail(fn, quoted(p) + " needs 4 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d < (double)kMostBones) || d != std::floor(d))
+                fail(fn, quoted(p) + " needs whole numbers from 0 to " + std::to_string(kMostBones - 1));
+        o.joints = v.vector;
+    } else if (p == "jointweights") {
+        if (n != 0 && n != vertices * 4)
+            fail(fn, quoted(p) + " needs 4 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        std::vector<double> shares = v.vector;
+        for (size_t at = 0; at + 4 <= n; at += 4) {
+            double sum = 0;
+            for (size_t k = 0; k < 4; k++) {
+                const double d = shares[at + k];
+                if (!std::isfinite(d) || d < 0) fail(fn, quoted(p) + " needs finite numbers of 0 or more");
+                sum += d;
+            }
+            if (!(sum > 0) || !std::isfinite(sum))
+                fail(fn, quoted(p) + ": the four shares of vertex " + std::to_string(at / 4) + " are all 0");
+            if (sum != 1.0)
+                for (size_t k = 0; k < 4; k++) shares[at + k] /= sum;
+        }
+        o.jointweights = std::move(shares);
     } else if (p == "outlineweights") {
         if (n != 0 && n != vertices)
             fail(fn, quoted(p) + " needs 1 number for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
@@ -632,8 +772,6 @@ void keep_morphs(Object& o, const Prop& v, const char* fn) {
     changed(o);
 }
 
-const size_t kMostWeights = 256;
-
 void set_weights(Object& o, const Prop& v, const char* fn) {
     if (v.type != Prop::Weights) fail(fn, "\"weights\" needs a map of names and numbers");
     if (v.weights.size() > kMostWeights)
@@ -661,7 +799,15 @@ void set_geometry(Object& o, const std::string& p, const Prop& v, const char* fn
         if (!std::isfinite(n) || !(n >= s.least && n <= s.most) || n != std::floor(n))
             fail(fn, quoted(p) + " needs a whole number from " + std::to_string(s.least) + " to " +
                      std::to_string(s.most));
+        const int before = o.*s.count;
+        const size_t others = g_shape_vertices - shape_vertices(o);
         o.*s.count = (int)n;
+        const size_t all = others + shape_vertices(o);
+        if (all > kMostShapeVertices) {
+            o.*s.count = before;
+            over_budget(all, fn);
+        }
+        g_shape_vertices = all;
     } else {
         *size_of(o, p) = n;
     }
@@ -674,6 +820,8 @@ Prop get_geometry(Object& o, const std::string& p) {
     if (p == "uvs")       return vector_out(o.uvs.data(), o.uvs.size());
     if (p == "colors")    return vector_out(o.colors.data(), o.colors.size());
     if (p == "outlineweights") return vector_out(o.outlineweights.data(), o.outlineweights.size());
+    if (p == "joints")       return vector_out(o.joints.data(), o.joints.size());
+    if (p == "jointweights") return vector_out(o.jointweights.data(), o.jointweights.size());
     if (p == "indices") {
         Prop r; r.type = Prop::Vector; r.vector.assign(o.indices.begin(), o.indices.end()); return r;
     }
@@ -709,10 +857,14 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "opacity")   { out = {&Object::opacity, 0, 1, false}; return true; }
     if (p == "alphatest") { out = {&Object::alphatest, 0, 1, false}; return true; }
     if (p == "fogdensity") { out = {&Object::fogdensity, 0, none, false}; return true; }
+    if (p == "environmentintensity") { out = {&Object::environmentintensity, 0, none, false}; return true; }
     if (p == "shadowbias") { out = {&Object::shadowbias, 0, 1, false}; return true; }
     if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
     if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
     if (p == "shadowfar")  { out = {&Object::shadowfar, 0, none, true}; return true; }
+    if (p == "cascadesplit") { out = {&Object::cascadesplit, 0, 1, false}; return true; }
+    if (p == "lightsize")  { out = {&Object::lightsize, 0, none, false}; return true; }
+    if (p == "lightangle") { out = {&Object::lightangle, 0, 30, false}; return true; }
     if (p == "emissiveintensity") { out = {&Object::emissiveintensity, 0, none, false}; return true; }
     if (p == "exposure")  { out = {&Object::exposure, 0, 100, false}; return true; }
     if (p == "gamma")     { out = {&Object::gamma, 0.1, 5, false}; return true; }
@@ -732,6 +884,8 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "grain")         { out = {&Object::grain, 0, 1, false}; return true; }
     if (p == "grainsize")     { out = {&Object::grainsize, 0.5, 64, false}; return true; }
     if (p == "grainspeed")    { out = {&Object::grainspeed, 0, 1000, false}; return true; }
+    if (p == "occlusion")     { out = {&Object::occlusion, 0, 1, false}; return true; }
+    if (p == "occlusionradius") { out = {&Object::occlusionradius, 0, none, true}; return true; }
     if (p == "rate") { out = {&Object::rate, 0, 100000, false}; return true; }
     if (p == "duration") { out = {&Object::duration, 0, none, false}; return true; }
     if (p == "life") { out = {&Object::life, 0, 1000, true}; return true; }
@@ -753,6 +907,11 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "highlight") { out = {&Object::highlight, 0, 1, false}; return true; }
     if (p == "highlightsize") { out = {&Object::highlightsize, 0, 1, false}; return true; }
     if (p == "outline") { out = {&Object::outline, 0, 64, false}; return true; }
+    if (p == "width") { out = {&Object::width, 0, none, false}; return true; }
+    if (p == "dash") { out = {&Object::dash, 0, none, false}; return true; }
+    if (p == "gap") { out = {&Object::gap, 0, none, false}; return true; }
+    if (p == "soft") { out = {&Object::soft, 0, 1, false}; return true; }
+    if (p == "translucency") { out = {&Object::translucency, 0, 1, false}; return true; }
     return false;
 }
 
@@ -771,6 +930,7 @@ double* triple_of(Object& o, const std::string& p) {
     if (p == "rimcolor")    return o.rimcolor;
     if (p == "highlightcolor") return o.highlightcolor;
     if (p == "outlinecolor") return o.outlinecolor;
+    if (p == "translucentcolor") return o.translucentcolor;
     return nullptr;
 }
 
@@ -820,8 +980,25 @@ void set_map(Object& o, int slot, const std::string& p, const Prop& v, const cha
     }
     if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
     const int64_t texture = handle_in(v, p, is_texture, "\"texture\"", fn);
+    if (const Object* t = find(texture))
+        if (!t->files.empty())
+            fail(fn, quoted(p) + " cannot show a cube map, texture " + std::to_string(texture) + " has \"files\"");
     use(m.texture, texture);
     m.texture = texture;
+    m.path.clear();
+}
+
+// The picture of the surroundings of a scene: a path, or a "texture" with
+// its "file" or its six "files".
+void set_environment(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    MapSlot& m = o.environment;
+    if (v.type == Prop::Text) {
+        use(m.texture, 0);
+        m.path = v.text;
+        return;
+    }
+    if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
+    use(m.texture, handle_in(v, p, is_texture, "\"texture\"", fn));
     m.path.clear();
 }
 
@@ -829,6 +1006,20 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
     if (p == "file") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.file = v.text;
+        if (!o.file.empty()) o.files.clear();
+    } else if (p == "files") {
+        const bool none = v.type == Prop::Vector && v.vector.empty();
+        if (!none && (v.type != Prop::Texts || (v.texts.size() != 6 && !v.texts.empty())))
+            fail(fn, quoted(p) + " needs an array of the six paths of a cube map (+x, -x, +y, -y, +z, -z), or an empty array");
+        if (!none && !v.texts.empty() && o.users > 0)
+            for (const std::unique_ptr<Object>& user : g_objects) {
+                if (!user || !is_material(user->kind)) continue;
+                for (const MapSlot& m : user->maps)
+                    if (m.texture != 0 && find(m.texture) == &o)
+                        fail(fn, quoted(p) + " makes a cube map, which the material that uses this texture cannot show");
+            }
+        o.files = none ? std::vector<std::string>() : v.texts;
+        if (!o.files.empty()) o.file.clear();
     } else if (p == "wraps" || p == "wrapt") {
         int found = -1;
         for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
@@ -847,6 +1038,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
 
 Prop get_texture(const Object& o, const std::string& p) {
     if (p == "file")    return text_out(o.file);
+    if (p == "files")   { Prop r; r.type = Prop::Texts; r.texts = o.files; return r; }
     if (p == "wraps")   return text_out(kWrapNames[o.wraps]);
     if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
     if (p == "filter")  return text_out(o.nearest ? "nearest" : "linear");
@@ -854,12 +1046,417 @@ Prop get_texture(const Object& o, const std::string& p) {
     return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
+// A property of a "lines" or "points" node that only these two kinds have,
+// or that they check in their own way; false for any other.
+bool set_marks(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    const bool lines = o.kind == Kind::Lines;
+    const size_t vertices = o.positions.size() / 3;
+    if (p == "positions") {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each vertex, got " + std::to_string(n));
+        if (n / 3 > kMostMarks)
+            fail(fn, std::string("a ") + quoted(kind_name(o.kind)) + " holds at most " + std::to_string(kMostMarks) + " vertices");
+        if (lines && o.line_mode == 2 && (n / 3) % 2 != 0)
+            fail(fn, quoted(p) + " needs an even number of vertices with the mode \"segments\", got " + std::to_string(n / 3));
+        for (double d : v.vector)
+            if (!std::isfinite(d)) fail(fn, quoted(p) + " needs finite numbers");
+        if (n / 3 != vertices) { o.colors.clear(); o.factors.clear(); o.strips.clear(); }
+        o.positions = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "colors") {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n != 0 && n != vertices * 3)
+            fail(fn, quoted(p) + " needs 3 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d <= 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
+        o.colors = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == (lines ? "widths" : "sizes")) {
+        array_in(v, p, fn);
+        const size_t n = v.vector.size();
+        if (n != 0 && n != vertices)
+            fail(fn, quoted(p) + " needs 1 number for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0) || !std::isfinite(d)) fail(fn, quoted(p) + " needs numbers of 0 or more");
+        o.factors = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "blending") {
+        if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive"))
+            fail(fn, quoted(p) + " needs \"normal\" or \"additive\"");
+        o.additive = v.text == "additive";
+        return true;
+    }
+    if (p == "depthtest") { o.depthtest = bool_in(v, p, fn); return true; }
+    if (p == (lines ? "worldwidth" : "worldsize")) { o.world_units = bool_in(v, p, fn); return true; }
+    if (!lines) {
+        if (p == "shape") {
+            if (v.type != Prop::Text || (v.text != "round" && v.text != "square"))
+                fail(fn, quoted(p) + " needs \"round\" or \"square\"");
+            o.square = v.text == "square";
+            return true;
+        }
+        return false;
+    }
+    if (p == "mode") {
+        if (v.type != Prop::Text || (v.text != "strip" && v.text != "loop" && v.text != "segments"))
+            fail(fn, quoted(p) + " needs \"strip\", \"loop\" or \"segments\"");
+        if (v.text == "segments" && vertices % 2 != 0)
+            fail(fn, "the mode \"segments\" needs an even number of vertices, there are " + std::to_string(vertices));
+        o.line_mode = v.text == "loop" ? 1 : v.text == "segments" ? 2 : 0;
+        o.revision++;
+        return true;
+    }
+    if (p == "strips") {
+        array_in(v, p, fn);
+        double sum = 0;
+        for (double d : v.vector) {
+            if (!(d >= 1) || d != std::floor(d) || d > (double)kMostMarks)
+                fail(fn, quoted(p) + " needs whole numbers of at least 1");
+            sum += d;
+        }
+        if (!v.vector.empty() && sum != (double)vertices)
+            fail(fn, quoted(p) + " must add up to the " + std::to_string(vertices) + " vertices, they add up to " + plain_number(sum));
+        o.strips = v.vector;
+        o.revision++;
+        return true;
+    }
+    if (p == "cap") {
+        if (v.type != Prop::Text || (v.text != "round" && v.text != "butt"))
+            fail(fn, quoted(p) + " needs \"round\" or \"butt\"");
+        o.butt = v.text == "butt";
+        return true;
+    }
+    if (p == "worlddash") {
+        o.world_dash = bool_in(v, p, fn);
+        o.revision++;
+        return true;
+    }
+    if (p == "dashoffset") {
+        const double n = number_in(v, p, fn);
+        if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a finite number");
+        o.dashoffset = n;
+        return true;
+    }
+    return false;
+}
+
+// The same properties on their way out; false for any other.
+bool get_marks(const Object& o, const std::string& p, Prop& out) {
+    const bool lines = o.kind == Kind::Lines;
+    if (p == "positions") { out = vector_out(o.positions.data(), o.positions.size()); return true; }
+    if (p == "colors")    { out = vector_out(o.colors.data(), o.colors.size()); return true; }
+    if (p == (lines ? "widths" : "sizes")) { out = vector_out(o.factors.data(), o.factors.size()); return true; }
+    if (p == "vertices")  { out = handle_out((int64_t)(o.positions.size() / 3)); return true; }
+    if (p == "blending")  { out = text_out(o.additive ? "additive" : "normal"); return true; }
+    if (p == "depthtest") { out = bool_out(o.depthtest); return true; }
+    if (p == (lines ? "worldwidth" : "worldsize")) { out = bool_out(o.world_units); return true; }
+    if (!lines) {
+        if (p == "shape") { out = text_out(o.square ? "square" : "round"); return true; }
+        return false;
+    }
+    if (p == "mode")   { out = text_out(o.line_mode == 1 ? "loop" : o.line_mode == 2 ? "segments" : "strip"); return true; }
+    if (p == "strips") { out = vector_out(o.strips.data(), o.strips.size()); return true; }
+    if (p == "cap")    { out = text_out(o.butt ? "butt" : "round"); return true; }
+    if (p == "worlddash")  { out = bool_out(o.world_dash); return true; }
+    if (p == "dashoffset") { out = number_out(o.dashoffset); return true; }
+    return false;
+}
+
+namespace {
+
+// Counts every write, and the writes that can change which node a track reaches.
+uint64_t g_edits = 1, g_structure = 1;
+// The nodes that have animations; one that was freed stays until the next look.
+std::vector<int64_t> g_players;
+
+// The records of "tracks" and "animations": an array of maps, one map, or an empty array.
+const std::vector<Record>& records_in(const Prop& v, const std::string& p, const char* what, const char* fn) {
+    static const std::vector<Record> none;
+    if (v.type == Prop::Records) return v.records;
+    if (v.type == Prop::Vector && v.vector.empty()) return none;
+    fail(fn, quoted(p) + " needs " + what);
+}
+
+double finite_in(const Prop& v, const std::string& said, const char* fn) {
+    if (v.type != Prop::Number || !std::isfinite(v.number)) fail(fn, said + " needs a finite number");
+    return v.number;
+}
+
+void set_tracks(Object& o, const Prop& v, const char* fn) {
+    const std::vector<Record>& records = records_in(v, "tracks", "an array of maps with \"node\", \"property\", \"times\" and \"values\"", fn);
+    if (records.size() > kMostTracks)
+        fail(fn, "a clip holds at most " + std::to_string(kMostTracks) + " tracks");
+    std::vector<Track> tracks;
+    size_t numbers = 0, bytes = 0;
+    double duration = 0;
+    for (size_t at = 0; at < records.size(); at++) {
+        const std::string said = "track " + std::to_string(at) + ": ";
+        Track t;
+        bool has_property = false, degrees = false;
+        const Prop* times = nullptr;
+        const Prop* values = nullptr;
+        for (const auto& field : records[at].fields) {
+            const std::string& name = field.first;
+            const Prop& value = field.second;
+            if (name == "node") {
+                if (value.type != Prop::Text) fail(fn, said + "\"node\" needs a path as a string");
+                if (value.text.size() > kMostPathBytes)
+                    fail(fn, said + "\"node\" is a path of at most " + std::to_string(kMostPathBytes) + " bytes");
+                t.node = value.text;
+            } else if (name == "property") {
+                if (value.type != Prop::Text) fail(fn, said + "\"property\" needs a string");
+                if (value.text == "position") t.property = Track::Position;
+                else if (value.text == "quaternion") t.property = Track::Quaternion;
+                else if (value.text == "rotation") { t.property = Track::Quaternion; degrees = true; }
+                else if (value.text == "scale") t.property = Track::Scale;
+                else if (value.text == "weights") t.property = Track::Weights;
+                else fail(fn, said + "\"property\" is \"position\", \"quaternion\", \"rotation\", \"scale\" or \"weights\", not " + quoted(value.text));
+                has_property = true;
+            } else if (name == "interpolation") {
+                if (value.type != Prop::Text) fail(fn, said + "\"interpolation\" needs a string");
+                if (value.text == "linear") t.interpolation = Track::Linear;
+                else if (value.text == "step") t.interpolation = Track::Step;
+                else if (value.text == "cubicspline") t.interpolation = Track::CubicSpline;
+                else fail(fn, said + "\"interpolation\" is \"linear\", \"step\" or \"cubicspline\", not " + quoted(value.text));
+            } else if (name == "times" || name == "values") {
+                if (value.type != Prop::Vector) fail(fn, said + quoted(name) + " needs an array of numbers");
+                (name == "times" ? times : values) = &value;
+            } else if (name == "targets") {
+                if (value.type == Prop::Texts) t.targets = value.texts;
+                else if (!(value.type == Prop::Vector && value.vector.empty()))
+                    fail(fn, said + "\"targets\" needs an array of names");
+            } else {
+                fail(fn, said + "a track has no member " + quoted(name));
+            }
+        }
+        if (!has_property) fail(fn, said + "a track needs a \"property\"");
+        if (!times || times->vector.empty()) fail(fn, said + "a track needs \"times\" with at least one key");
+        if (!values) fail(fn, said + "a track needs \"values\"");
+        const bool weights = t.property == Track::Weights;
+        if (!weights && !t.targets.empty()) fail(fn, said + "only a \"weights\" track has \"targets\"");
+        if (weights && (t.targets.empty() || t.targets.size() > kMostMorphs))
+            fail(fn, said + "a \"weights\" track needs 1 to " + std::to_string(kMostMorphs) + " names in \"targets\"");
+        bytes += t.node.size();
+        for (const std::string& name : t.targets) {
+            if (name.empty()) fail(fn, said + "a name in \"targets\" is empty");
+            if (name.size() > kMostNameBytes)
+                fail(fn, said + "a name in \"targets\" has at most " + std::to_string(kMostNameBytes) + " bytes");
+            bytes += name.size();
+        }
+        if (bytes > kMostClipBytes)
+            fail(fn, "the paths and names in the tracks of a clip hold at most " + std::to_string(kMostClipBytes) + " bytes");
+        if (degrees && t.interpolation == Track::CubicSpline)
+            fail(fn, said + "\"rotation\" cannot be \"cubicspline\"; give a \"quaternion\"");
+        const size_t keys = times->vector.size();
+        const size_t given = degrees ? 3 : (t.property == Track::Quaternion ? 4 : (weights ? t.targets.size() : 3));
+        const size_t each = given * (t.interpolation == Track::CubicSpline ? 3 : 1);
+        numbers += keys + values->vector.size();
+        if (numbers > kMostClipNumbers)
+            fail(fn, "the tracks of a clip hold at most " + std::to_string(kMostClipNumbers) + " numbers");
+        if (values->vector.size() != keys * each)
+            fail(fn, said + "\"values\" needs " + std::to_string(each) + " numbers for each of the " + std::to_string(keys) +
+                     " keys, got " + std::to_string(values->vector.size()));
+        for (size_t k = 0; k < keys; k++) {
+            const double time = times->vector[k];
+            if (!std::isfinite(time) || time < 0) fail(fn, said + "\"times\" needs finite numbers of 0 or more");
+            if (k > 0 && !(time > times->vector[k - 1])) fail(fn, said + "each of the \"times\" must be larger than the one before");
+        }
+        for (double d : values->vector)
+            if (!std::isfinite(d)) fail(fn, said + "\"values\" needs finite numbers");
+        t.times = times->vector;
+        if (degrees) {
+            t.values.resize(keys * 4);
+            for (size_t k = 0; k < keys; k++) euler_to_quat(&values->vector[k * 3], &t.values[k * 4]);
+        } else {
+            t.values = values->vector;
+        }
+        if (t.property == Track::Quaternion && !degrees) {
+            const bool curve = t.interpolation == Track::CubicSpline;
+            for (size_t k = 0; k < keys; k++) {
+                double* q = &t.values[curve ? (k * 3 + 1) * 4 : k * 4];
+                const double len = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+                if (!(len > 0) || !std::isfinite(len)) fail(fn, said + "the quaternion of key " + std::to_string(k) + " has length 0");
+                if (std::fabs(len - 1.0) > 1e-15)
+                    for (int i = 0; i < 4; i++) q[i] /= len;
+            }
+        }
+        duration = std::max(duration, t.times.back());
+        tracks.push_back(std::move(t));
+    }
+    o.tracks = std::move(tracks);
+    o.clip_duration = duration;
+    g_structure++;
+}
+
+Prop tracks_out(const Object& o) {
+    Prop out;
+    out.type = Prop::Records;
+    for (const Track& t : o.tracks) {
+        Record r;
+        auto text = [&](const char* name, const std::string& value) {
+            Prop p; p.type = Prop::Text; p.text = value;
+            r.fields.emplace_back(name, std::move(p));
+        };
+        text("node", t.node);
+        static const char* const properties[] = {"position", "quaternion", "scale", "weights"};
+        text("property", properties[t.property]);
+        static const char* const curves[] = {"linear", "step", "cubicspline"};
+        text("interpolation", curves[t.interpolation]);
+        if (t.property == Track::Weights) {
+            Prop names; names.type = Prop::Texts; names.texts = t.targets;
+            r.fields.emplace_back("targets", std::move(names));
+        }
+        r.fields.emplace_back("times", vector_out(t.times.data(), t.times.size()));
+        r.fields.emplace_back("values", vector_out(t.values.data(), t.values.size()));
+        out.records.push_back(std::move(r));
+    }
+    return out;
+}
+
+void set_animations(int64_t handle, Object& o, const Prop& v, const char* fn) {
+    const std::vector<Record>& records = records_in(v, "animations", "a map with \"clip\", or an array of such maps", fn);
+    if (records.size() > kMostAnimations)
+        fail(fn, "a node plays at most " + std::to_string(kMostAnimations) + " animations");
+    std::vector<Animation> animations;
+    for (size_t at = 0; at < records.size(); at++) {
+        const std::string said = "animation " + std::to_string(at) + ": ";
+        Animation a;
+        bool has_clip = false;
+        for (const auto& field : records[at].fields) {
+            const std::string& name = field.first;
+            const Prop& value = field.second;
+            if (name == "clip") {
+                if (value.type != Prop::Number || value.number != std::floor(value.number) || std::fabs(value.number) > 9e15)
+                    fail(fn, said + "\"clip\" needs the handle of a clip");
+                const Object* clip = find((int64_t)value.number);
+                if (!clip) fail(fn, said + "no object with handle " + plain_number(value.number));
+                if (clip->kind != Kind::Clip)
+                    fail(fn, said + "\"clip\" needs the handle of a clip, " + plain_number(value.number) + " is a " +
+                             quoted(kind_name(clip->kind)));
+                a.clip = (int64_t)value.number;
+                has_clip = true;
+            } else if (name == "loop") {
+                if (value.type != Prop::Boolean) fail(fn, said + "\"loop\" needs TRUE or FALSE");
+                a.loop = value.flag;
+            } else if (name == "weight" || name == "fadein" || name == "fadeout") {
+                const double d = finite_in(value, said + quoted(name), fn);
+                if (d < 0) fail(fn, said + quoted(name) + " needs a number of 0 or more");
+                (name == "weight" ? a.weight : name == "fadein" ? a.fadein : a.fadeout) = d;
+            } else if (name == "start") {
+                a.start = finite_in(value, said + quoted(name), fn);
+            } else if (name == "speed") {
+                a.speed = finite_in(value, said + quoted(name), fn);
+            } else if (name == "offset") {
+                a.offset = finite_in(value, said + quoted(name), fn);
+            } else if (name == "end") {
+                a.end = finite_in(value, said + quoted(name), fn);
+                a.has_end = true;
+            } else {
+                fail(fn, said + "an animation has no member " + quoted(name));
+            }
+        }
+        if (!has_clip) fail(fn, said + "an animation needs a \"clip\"");
+        animations.push_back(a);
+    }
+    o.animations = std::move(animations);
+    if (!o.animations.empty() && std::find(g_players.begin(), g_players.end(), handle) == g_players.end())
+        g_players.push_back(handle);
+    g_structure++;
+}
+
+Prop animations_out(const Object& o) {
+    Prop out;
+    out.type = Prop::Records;
+    for (const Animation& a : o.animations) {
+        Record r;
+        r.fields.emplace_back("clip", handle_out(a.clip));
+        r.fields.emplace_back("weight", number_out(a.weight));
+        r.fields.emplace_back("start", number_out(a.start));
+        r.fields.emplace_back("speed", number_out(a.speed));
+        r.fields.emplace_back("offset", number_out(a.offset));
+        Prop loop; loop.type = Prop::Boolean; loop.flag = a.loop;
+        r.fields.emplace_back("loop", std::move(loop));
+        r.fields.emplace_back("fadein", number_out(a.fadein));
+        r.fields.emplace_back("fadeout", number_out(a.fadeout));
+        if (a.has_end) r.fields.emplace_back("end", number_out(a.end));
+        out.records.push_back(std::move(r));
+    }
+    return out;
+}
+
+// Takes the bones of a mesh and binds it: for each bone the matrix that
+// carries the mesh into the bone as both stand now.
+void set_bones(int64_t handle, Object& o, const Prop& v, const char* fn) {
+    array_in(v, "bones", fn);
+    if (v.vector.size() > kMostBones) fail(fn, "a mesh has at most " + std::to_string(kMostBones) + " bones");
+    std::vector<int64_t> bones;
+    std::vector<double> bind(v.vector.size() * 16);
+    double mesh_world[16];
+    world_matrix(handle, mesh_world);
+    for (size_t at = 0; at < v.vector.size(); at++) {
+        const double d = v.vector[at];
+        if (!std::isfinite(d) || d != std::floor(d) || std::fabs(d) > 9e15) fail(fn, "\"bones\" needs the handles of nodes");
+        const Object* bone = find((int64_t)d);
+        if (!bone) fail(fn, "\"bones\": no object with handle " + plain_number(d));
+        if (!is_node(bone->kind))
+            fail(fn, "\"bones\" needs the handles of nodes, " + plain_number(d) + " is a " + quoted(kind_name(bone->kind)));
+        double bone_world[16], inverse[16];
+        world_matrix((int64_t)d, bone_world);
+        if (!mat4_invert(inverse, bone_world))
+            fail(fn, "\"bones\": the transform of the bone " + plain_number(d) + " cannot be inverted (a scale of 0)");
+        mat4_multiply(&bind[at * 16], inverse, mesh_world);
+        for (size_t i = 0; i < 16; i++)
+            if (!std::isfinite(bind[at * 16 + i])) fail(fn, "\"bones\": the place of the bone " + plain_number(d) + " or of the mesh is not finite");
+        bones.push_back((int64_t)d);
+    }
+    o.bones = std::move(bones);
+    o.bindmatrices = std::move(bind);
+}
+
+}  // namespace
+
+void note_edit() {
+    g_edits++;
+    g_structure++;
+}
+
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     Object& o = object_at(handle, fn);
     About about(handle);
     if (checked_access(o, p, fn) == Access::ReadOnly)
         fail(fn, "property " + quoted(p) + " is read only");
+    g_edits++;
 
+    if (o.kind == Kind::Clip) {
+        if (p == "name") {
+            if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+            if (v.text.size() > kMostNameBytes) fail(fn, "a name has at most " + std::to_string(kMostNameBytes) + " bytes");
+            o.name = v.text;
+        } else {
+            set_tracks(o, v, fn);
+        }
+        return;
+    }
+    if (p == "animations")   { set_animations(handle, o, v, fn); return; }
+    if (p == "bones")        { set_bones(handle, o, v, fn); return; }
+    if (p == "bindmatrices") {
+        array_in(v, p, fn);
+        if (v.vector.size() != o.bones.size() * 16)
+            fail(fn, quoted(p) + " needs 16 numbers for each of the " + std::to_string(o.bones.size()) + " bones, got " +
+                     std::to_string(v.vector.size()));
+        for (double d : v.vector)
+            if (!std::isfinite(d)) fail(fn, quoted(p) + " needs finite numbers");
+        o.bindmatrices = v.vector;
+        return;
+    }
     if (p == "position") { vector_in(v, 3, o.position, p, fn); return; }
     if (p == "rotation") {
         double deg[3];
@@ -901,15 +1498,35 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         if (v.text.find('/') != std::string::npos) fail(fn, "a name cannot contain /");
         if (!v.text.empty() && v.text[0] == '#') fail(fn, "a name cannot start with #");
+        if (v.text.size() > kMostNameBytes) fail(fn, "a name has at most " + std::to_string(kMostNameBytes) + " bytes");
         o.name = v.text;
+        g_structure++;
         return;
     }
-    if (p == "background") { vector_in(v, 3, o.background, p, fn); return; }
+    if (p == "background") {
+        if (v.type == Prop::Text) {
+            if (v.text != "environment") fail(fn, quoted(p) + " needs 3 numbers or \"environment\"");
+            o.background_environment = true;
+            return;
+        }
+        if (v.type != Prop::Vector || v.vector.size() != 3) fail(fn, quoted(p) + " needs 3 numbers or \"environment\"");
+        vector_in(v, 3, o.background, p, fn);
+        o.background_environment = false;
+        return;
+    }
+    if (p == "environment") { set_environment(o, p, v, fn); return; }
+    if (p == "environmentrotation") {
+        const double n = number_in(v, p, fn);
+        if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a number");
+        o.environmentrotation = n;
+        return;
+    }
     if (p == "view") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.view = view_from_name(v.text, fn);
         return;
     }
+    if ((o.kind == Kind::Lines || o.kind == Kind::Points) && set_marks(o, p, v, fn)) return;
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
     if (o.kind == Kind::Label) {
         if (p == "text") {
@@ -1005,11 +1622,18 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
     if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
     if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
-    if (p == "instances" || p == "instancecolors") { set_instances(o, p, v, fn); return; }
+    if (p == "instances" || p == "instancecolors" || p == "instanceemissive") { set_instances(o, p, v, fn); return; }
+    if (p == "sortfaces") { o.sortfaces = bool_in(v, p, fn); return; }
     if (p == "shadowsize") {
         const double n = number_in(v, p, fn);
         if (!(n >= 64 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 64 to 4096");
         o.shadowsize = n;
+        return;
+    }
+    if (p == "cascades") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 1 && n <= 4) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 1 to 4");
+        o.cascades = n;
         return;
     }
     if (p == "tonemap") {
@@ -1089,6 +1713,14 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         fail(fn, "property " + quoted(p) + " is write only");
 
     if (p == "kind") { Prop r; r.type = Prop::Text; r.text = kind_name(o.kind); return r; }
+    if (o.kind == Kind::Clip) {
+        if (p == "name") return text_out(o.name);
+        if (p == "duration") return number_out(o.clip_duration);
+        return tracks_out(o);
+    }
+    if (p == "animations") return animations_out(o);
+    if (p == "bones") { Prop r; r.type = Prop::Handles; r.handles = o.bones; return r; }
+    if (p == "bindmatrices") return vector_out(o.bindmatrices.data(), o.bindmatrices.size());
     if (p == "position")   return vector_out(o.position, 3);
     if (p == "quaternion") return vector_out(o.quaternion, 4);
     if (p == "scale")      return vector_out(o.scale, 3);
@@ -1104,8 +1736,16 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "matrix")      { double m[16]; local_matrix(o, m); return vector_out(m, 16); }
     if (p == "worldmatrix") { double m[16]; world_matrix(handle, m); return vector_out(m, 16); }
     if (p == "projection")  { double m[16]; projection_matrix(o, m, fn); return vector_out(m, 16); }
-    if (p == "background") return vector_out(o.background, 3);
+    if (p == "background") return o.background_environment ? text_out("environment") : vector_out(o.background, 3);
+    if (p == "environment")
+        return o.environment.texture != 0 ? handle_out(o.environment.texture) : text_out(o.environment.path);
+    if (p == "environmentintensity") return number_out(o.environmentintensity);
+    if (p == "environmentrotation") return number_out(o.environmentrotation);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
+    if (o.kind == Kind::Lines || o.kind == Kind::Points) {
+        Prop marks;
+        if (get_marks(o, p, marks)) return marks;
+    }
     if (p == "color")      return vector_out(o.color, 3);
     if (o.kind == Kind::Label) {
         if (p == "text") return text_out(o.text);
@@ -1129,7 +1769,10 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
     if (p == "instances")      return vector_out(o.instances.data(), o.instances.size());
     if (p == "instancecolors") return vector_out(o.instancecolors.data(), o.instancecolors.size());
+    if (p == "instanceemissive") return vector_out(o.instanceemissive.data(), o.instanceemissive.size());
+    if (p == "sortfaces") return bool_out(o.sortfaces);
     if (p == "shadowsize")    return number_out(o.shadowsize);
+    if (p == "cascades")      return number_out(o.cascades);
     if (p == "blending" && o.kind != Kind::Emitter)
         return text_out(o.blend == 1 ? "additive" : o.blend == 2 ? "multiply" : "normal");
     if (p == "blending") return text_out(o.additive ? "additive" : "normal");
@@ -1187,6 +1830,7 @@ void add(int64_t parent, int64_t child, const char* fn) {
     detach(child, c);
     c.parent = parent;
     p.children.push_back(child);
+    note_edit();
 }
 
 void remove(int64_t parent, int64_t child, const char* fn) {
@@ -1195,6 +1839,7 @@ void remove(int64_t parent, int64_t child, const char* fn) {
     if (c.parent != parent)
         fail(fn, std::to_string(child) + " is not a child of " + std::to_string(parent));
     detach(child, c);
+    note_edit();
 }
 
 void free_object(int64_t handle, const char* fn) {
@@ -1213,6 +1858,8 @@ void free_object(int64_t handle, const char* fn) {
                 for (const MapSlot& m : user->maps)
                     if (m.texture == handle)
                         fail(fn, "texture " + std::to_string(handle) + " is still used by material " + std::to_string(i + 1));
+                if (user->environment.texture == handle)
+                    fail(fn, "texture " + std::to_string(handle) + " is still used by scene " + std::to_string(i + 1));
                 continue;
             }
             if (user && user->kind == Kind::Mesh && (user->geometry == handle || user->material == handle))
@@ -1221,7 +1868,11 @@ void free_object(int64_t handle, const char* fn) {
         }
     }
     for (MapSlot& m : o.maps) use(m.texture, 0);
+    use(o.environment.texture, 0);
+    g_shape_vertices -= shape_vertices(o);
     g_objects[(size_t)handle - 1].reset();
+    if (--g_alive == 0) g_owner.store(nullptr);
+    note_edit();
 }
 
 int64_t clone_tree(int64_t root, const char* fn) {
@@ -1231,6 +1882,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
     struct Pair { int64_t source, parent; };
     std::vector<Pair> todo{{root, 0}};
     int64_t result = 0;
+    std::vector<std::pair<int64_t, int64_t>> copies;  // source and copy
     for (size_t i = 0; i < todo.size(); i++) {
         const Pair now = todo[i];
         const Object* source = find(now.source);
@@ -1239,15 +1891,35 @@ int64_t clone_tree(int64_t root, const char* fn) {
         copy->parent = now.parent;
         copy->children.clear();
         copy->users = 0;
+        copy->reached = false;
+        copy->posed_position = copy->posed_quaternion = copy->posed_scale = copy->posed_weights = false;
+        copy->pose_weights.clear();
+        copy->skinned.reset();
+        copy->skinned_base.reset();
+        copy->pick_boxes.reset();
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
+        if (Object* shared = find(copy->environment.texture)) shared->users++;
         const std::vector<int64_t> kids = source->children;
+        g_alive++;
         g_objects.push_back(std::move(copy));
         const int64_t made = (int64_t)g_objects.size();
         if (now.parent != 0) find(now.parent)->children.push_back(made);
         else result = made;
+        copies.emplace_back(now.source, made);
+        if (!find(made)->animations.empty()) g_players.push_back(made);
         for (int64_t kid : kids) todo.push_back({kid, made});
     }
+    // A bone inside the copied tree is replaced by its copy.
+    std::sort(copies.begin(), copies.end());
+    for (const auto& pair : copies) {
+        Object* copy = find(pair.second);
+        for (int64_t& bone : copy->bones) {
+            auto found = std::lower_bound(copies.begin(), copies.end(), std::make_pair(bone, (int64_t)0));
+            if (found != copies.end() && found->first == bone) bone = found->second;
+        }
+    }
+    note_edit();
     return result;
 }
 
@@ -1262,20 +1934,24 @@ void instance_matrix(const double* nine, double m[16]) {
     m[12] = nine[0]; m[13] = nine[1]; m[14] = nine[2]; m[15] = 1;
 }
 
-bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]) {
+bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3],
+                  int64_t mesh_handle) {
     const Shape& shape = shape_of(geometry);
     if (!shape.has_bounds || mesh.instances.empty()) return false;
-    if (mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
-        mesh.box_shape != geometry.revision || mesh.box_weights != mesh.weights_revision) {
+    double base_lo[3], base_hi[3];
+    // The box around a skin moves with the bones, so it is not kept.
+    const bool skinned = mesh_handle != 0 && skin_bounds(mesh_handle, mesh, geometry, base_lo, base_hi);
+    const uint64_t stamp = weights_stamp(mesh);
+    if (skinned || mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
+        mesh.box_shape != geometry.revision || mesh.box_weights != stamp) {
         double centre[3], half[3];
-        double base_lo[3], base_hi[3];
-        if (!mixed_bounds(mesh, geometry, base_lo, base_hi))
+        if (!skinned && !mixed_bounds(mesh, geometry, base_lo, base_hi))
             for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape.lo[axis]; base_hi[axis] = shape.hi[axis]; }
         for (int axis = 0; axis < 3; axis++) {
             centre[axis] = (base_lo[axis] + base_hi[axis]) * 0.5;
             half[axis] = (base_hi[axis] - base_lo[axis]) * 0.5;
         }
-        mesh.box_weights = mesh.weights_revision;
+        mesh.box_weights = stamp;
         for (size_t i = 0; i + 9 <= mesh.instances.size(); i += 9) {
             double m[16];
             instance_matrix(&mesh.instances[i], m);
@@ -1286,7 +1962,7 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
                 mesh.box[3 + row] = i == 0 ? at + reach : std::max(mesh.box[3 + row], at + reach);
             }
         }
-        mesh.box_instances = mesh.places_revision;
+        mesh.box_instances = skinned ? ~(uint64_t)0 : mesh.places_revision;
         mesh.box_geometry = geometry_handle;
         mesh.box_shape = geometry.revision;
     }
@@ -1294,14 +1970,397 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
     return true;
 }
 
+namespace {
+
+std::atomic<bool> g_clock_set{false};
+std::atomic<int> g_clock_holds{0};
+std::atomic<double> g_clock_held{0};
+std::atomic<double> g_clock_value{0};
+
+// A track of a playing clip and the node it reaches.
+struct Reach {
+    int64_t player;
+    size_t animation;
+    int64_t clip;
+    size_t track;
+    int64_t target;
+};
+std::vector<Reach> g_reaches;
+std::vector<int64_t> g_reached;  // the nodes that carry `reached`
+uint64_t g_reach_structure = 0, g_pose_edits = 0, g_pose_serial = 0;
+double g_pose_time = 0;
+bool g_pose_made = false;
+// Under a clock that runs with the real one: the time of the clock up to which the last pose is kept.
+double g_pose_kept_until = 0;
+// The animations that found no room among the played tracks, and the node of the first.
+size_t g_left_out = 0;
+int64_t g_left_out_first = 0;
+
+// For a parent the first child of each name, made when a path first asks for
+// it; the names are those of the children and live as long as they do.
+using NameIndex = std::unordered_map<int64_t, std::unordered_map<std::string_view, int64_t>>;
+// A parent with fewer children is searched child by child.
+const size_t kIndexedChildren = 16;
+
+// The first child of a node that has a name, or 0.
+int64_t child_named(int64_t at, const Object& here, std::string_view part, NameIndex* index) {
+    if (!index || here.children.size() < kIndexedChildren) {
+        for (int64_t kid : here.children) {
+            const Object* child = find(kid);
+            if (child && child->name == part) return kid;
+        }
+        return 0;
+    }
+    auto held = index->find(at);
+    if (held == index->end()) {
+        held = index->emplace(at, std::unordered_map<std::string_view, int64_t>()).first;
+        held->second.reserve(here.children.size());
+        for (int64_t kid : here.children)
+            if (const Object* child = find(kid)) held->second.emplace(std::string_view(child->name), kid);
+    }
+    const auto found = held->second.find(part);
+    return found == held->second.end() ? 0 : found->second;
+}
+
+// The node a path names below a node, or 0. With `index` the children of a
+// parent with many are found through it.
+int64_t walk_path(int64_t node, const std::string& path, NameIndex* index) {
+    const std::string_view all(path);
+    int64_t at = node;
+    size_t from = 0;
+    while (from < all.size()) {
+        size_t slash = all.find('/', from);
+        if (slash == std::string_view::npos) slash = all.size();
+        const std::string_view part = all.substr(from, slash - from);
+        from = slash + 1;
+        const Object* here = find(at);
+        int64_t next = 0;
+        if (part.empty() || !here) return 0;
+        if (part[0] == '#') {
+            int64_t wanted = 0;
+            bool digits = part.size() > 1 && part.size() <= 17;
+            for (size_t i = 1; digits && i < part.size(); i++) {
+                if (part[i] < '0' || part[i] > '9') digits = false;
+                else wanted = wanted * 10 + (part[i] - '0');
+            }
+            const Object* named = digits ? find(wanted) : nullptr;
+            if (named && named->parent == at) next = wanted;
+        } else {
+            next = child_named(at, *here, part, index);
+        }
+        if (next == 0) return 0;
+        at = next;
+    }
+    return path.empty() || path.back() != '/' ? at : 0;
+}
+
+// Finds anew which node each track of each playing clip reaches. The tracks
+// of an animation count whether they reach a node or not; the animation that
+// would bring them above kMostPlayedTracks and all after it do not play.
+void find_reaches() {
+    for (int64_t h : g_reached)
+        if (const Object* o = find(h)) {
+            o->reached = false;
+            o->posed_position = o->posed_quaternion = o->posed_scale = o->posed_weights = false;
+            o->pose_weights.clear();
+        }
+    g_reached.clear();
+    g_reaches.clear();
+    g_left_out = 0;
+    g_left_out_first = 0;
+    size_t counted = 0;
+    std::vector<int64_t> alive;
+    NameIndex index;
+    for (int64_t player : g_players) {
+        const Object* p = find(player);
+        if (!p || !is_node(p->kind) || p->animations.empty()) continue;
+        alive.push_back(player);
+        for (size_t a = 0; a < p->animations.size(); a++) {
+            const Object* clip = find(p->animations[a].clip);
+            if (!clip || clip->kind != Kind::Clip || clip->tracks.empty()) continue;
+            if (g_left_out > 0 || clip->tracks.size() > kMostPlayedTracks - counted) {
+                if (g_left_out++ == 0) g_left_out_first = player;
+                continue;
+            }
+            counted += clip->tracks.size();
+            for (size_t t = 0; t < clip->tracks.size(); t++) {
+                const Track& track = clip->tracks[t];
+                const int64_t target = track.node.empty() ? player : walk_path(player, track.node, &index);
+                const Object* node = find(target);
+                if (!node || (track.property == Track::Weights && node->kind != Kind::Mesh)) continue;
+                g_reaches.push_back({player, a, p->animations[a].clip, t, target});
+                if (!node->reached) {
+                    node->reached = true;
+                    g_reached.push_back(target);
+                }
+            }
+        }
+    }
+    g_players = std::move(alive);
+    g_reach_structure = g_structure;
+    g_pose_made = false;
+}
+
+// The share an animation has at a time of the clock, and the place in its clip.
+double share_at(const Animation& a, double duration, double now, double& place) {
+    double u = a.offset + (now - a.start) * a.speed;
+    if (!std::isfinite(u)) u = 0;
+    if (a.loop) u = duration > 0 ? u - std::floor(u / duration) * duration : 0;
+    else u = std::min(std::max(u, 0.0), duration);
+    place = u;
+    double share = a.weight;
+    if (a.fadein > 0) share *= std::min(std::max((now - a.start) / a.fadein, 0.0), 1.0);
+    if (a.has_end) {
+        if (now >= a.end) share = 0;
+        else if (a.fadeout > 0) share *= std::min((a.end - now) / a.fadeout, 1.0);
+    }
+    return share;
+}
+
+void slerp(const double a[4], const double b[4], double f, double out[4]) {
+    double dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
+    const double side = dot < 0 ? -1.0 : 1.0;
+    dot = std::fabs(dot);
+    double wa = 1.0 - f, wb = f;
+    if (dot < 0.9995) {
+        const double angle = std::acos(std::min(dot, 1.0));
+        const double sine = std::sin(angle);
+        wa = std::sin((1.0 - f) * angle) / sine;
+        wb = std::sin(f * angle) / sine;
+    }
+    double len = 0;
+    for (int i = 0; i < 4; i++) {
+        out[i] = wa * a[i] + wb * side * b[i];
+        len += out[i] * out[i];
+    }
+    len = std::sqrt(len);
+    if (len > 0)
+        for (int i = 0; i < 4; i++) out[i] /= len;
+}
+
+// The value of a track at a place in its clip.
+void sample(const Track& t, double u, std::vector<double>& out) {
+    const size_t keys = t.times.size();
+    const size_t width = t.property == Track::Quaternion ? 4 : (t.property == Track::Weights ? t.targets.size() : 3);
+    const bool curve = t.interpolation == Track::CubicSpline;
+    auto value = [&](size_t key) { return &t.values[(curve ? key * 3 + 1 : key) * width]; };
+    out.resize(width);
+    size_t next = (size_t)(std::upper_bound(t.times.begin(), t.times.end(), u) - t.times.begin());
+    if (next == 0 || next == keys || t.interpolation == Track::Step) {
+        const double* v = value(next == 0 ? 0 : next - 1);
+        for (size_t i = 0; i < width; i++) out[i] = v[i];
+        return;
+    }
+    const size_t from = next - 1;
+    const double span = t.times[next] - t.times[from];
+    const double f = span > 0 ? (u - t.times[from]) / span : 0;
+    const double* a = value(from);
+    const double* b = value(next);
+    if (!curve) {
+        if (t.property == Track::Quaternion) { slerp(a, b, f, out.data()); return; }
+        for (size_t i = 0; i < width; i++) out[i] = a[i] + (b[i] - a[i]) * f;
+        return;
+    }
+    const double* leaving = &t.values[(from * 3 + 2) * width];
+    const double* coming = &t.values[(next * 3) * width];
+    const double f2 = f * f, f3 = f2 * f;
+    for (size_t i = 0; i < width; i++)
+        out[i] = (2 * f3 - 3 * f2 + 1) * a[i] + (f3 - 2 * f2 + f) * span * leaving[i] +
+                 (-2 * f3 + 3 * f2) * b[i] + (f3 - f2) * span * coming[i];
+    if (t.property == Track::Quaternion) {
+        const double len = std::sqrt(out[0]*out[0] + out[1]*out[1] + out[2]*out[2] + out[3]*out[3]);
+        for (size_t i = 0; i < 4; i++) out[i] = len > 0 && std::isfinite(len) ? out[i] / len : a[i];
+    }
+}
+
+// What the tracks that reach one node add up to.
+struct Mixed {
+    double share[3] = {0, 0, 0};  // position, quaternion, scale
+    double position[3] = {0, 0, 0}, quaternion[4] = {0, 0, 0, 0}, scale[3] = {0, 0, 0};
+    double side[4] = {0, 0, 0, 1};  // the first quaternion, which the others are turned towards
+    // The weights of a mesh that tracks reach: those the mesh has, in their
+    // order, then those the tracks name beyond them, kMostWeights in all.
+    struct Weights {
+        std::unordered_map<std::string, size_t> place;
+        // for each weight, in the order of their places: its name in `place`,
+        // the share and the sum of the tracks, and the value the mesh has
+        std::vector<const std::string*> names;
+        std::vector<double> share, sum, written;
+    };
+    std::unique_ptr<Weights> weights;
+};
+
+// The weights of a mix for a mesh, begun with the weights the mesh has.
+Mixed::Weights& weights_of(Mixed& m, const Object& mesh) {
+    if (m.weights) return *m.weights;
+    m.weights = std::make_unique<Mixed::Weights>();
+    Mixed::Weights& w = *m.weights;
+    for (const auto& own : mesh.weights) {
+        const auto found = w.place.find(own.first);
+        if (found != w.place.end()) { w.written[found->second] = own.second; continue; }
+        if (w.names.size() >= kMostWeights) continue;
+        w.names.push_back(&w.place.emplace(own.first, w.names.size()).first->first);
+        w.written.push_back(own.second);
+    }
+    w.share.assign(w.names.size(), 0.0);
+    w.sum.assign(w.names.size(), 0.0);
+    return w;
+}
+
+// Works out the pose of every reached node at the time of the clock. It is
+// kept until the clock or a property changes; under a clock that runs with
+// the real one and is not held, for as long as working it out took.
+void look_at_clock() {
+    if (g_players.empty() && g_reached.empty()) {
+        g_reach_structure = g_structure;
+        g_left_out = 0;
+        return;
+    }
+    if (g_reach_structure != g_structure) find_reaches();
+    const double now = clock_now();
+    if (g_pose_made && g_pose_edits == g_edits) {
+        if (g_pose_time == now) return;
+        const bool runs = g_clock_holds == 0 && !g_clock_set;
+        if (runs && now > g_pose_time && now < g_pose_kept_until) return;
+    }
+    const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    g_pose_made = true;
+    g_pose_time = now;
+    g_pose_edits = g_edits;
+    g_pose_serial++;
+
+    static std::vector<Mixed> mixes;
+    mixes.clear();
+    mixes.resize(g_reached.size());
+    std::vector<std::pair<int64_t, size_t>> place_of;
+    place_of.reserve(g_reached.size());
+    for (size_t i = 0; i < g_reached.size(); i++) place_of.emplace_back(g_reached[i], i);
+    std::sort(place_of.begin(), place_of.end());
+
+    std::vector<double> v;
+    for (const Reach& r : g_reaches) {
+        const Object* player = find(r.player);
+        const Object* clip = find(r.clip);
+        if (!player || !clip || r.animation >= player->animations.size() || r.track >= clip->tracks.size()) continue;
+        double u = 0;
+        const double share = share_at(player->animations[r.animation], clip->clip_duration, now, u);
+        if (!(share > 0)) continue;
+        auto found = std::lower_bound(place_of.begin(), place_of.end(), std::make_pair(r.target, (size_t)0));
+        if (found == place_of.end() || found->first != r.target) continue;
+        Mixed& m = mixes[found->second];
+        const Track& t = clip->tracks[r.track];
+        sample(t, u, v);
+        if (t.property == Track::Position || t.property == Track::Scale) {
+            const bool moves = t.property == Track::Position;
+            double* sum = moves ? m.position : m.scale;
+            for (int i = 0; i < 3; i++) sum[i] += share * v[i];
+            m.share[moves ? 0 : 2] += share;
+        } else if (t.property == Track::Quaternion) {
+            if (m.share[1] == 0)
+                for (int i = 0; i < 4; i++) m.side[i] = v[i];
+            const double dot = m.side[0]*v[0] + m.side[1]*v[1] + m.side[2]*v[2] + m.side[3]*v[3];
+            for (int i = 0; i < 4; i++) m.quaternion[i] += (dot < 0 ? -share : share) * v[i];
+            m.share[1] += share;
+        } else {
+            const Object* mesh = find(r.target);
+            if (!mesh) continue;
+            Mixed::Weights& w = weights_of(m, *mesh);
+            for (size_t i = 0; i < t.targets.size(); i++) {
+                auto at = w.place.find(t.targets[i]);
+                if (at == w.place.end()) {
+                    if (w.names.size() >= kMostWeights) continue;
+                    at = w.place.emplace(t.targets[i], w.names.size()).first;
+                    w.names.push_back(&at->first);
+                    w.share.push_back(0.0);
+                    w.sum.push_back(0.0);
+                    w.written.push_back(0.0);
+                }
+                w.share[at->second] += share;
+                w.sum[at->second] += share * v[i];
+            }
+        }
+    }
+
+    for (size_t i = 0; i < g_reached.size(); i++) {
+        const Object* o = find(g_reached[i]);
+        if (!o) continue;
+        const Mixed& m = mixes[i];
+        o->posed_position = m.share[0] > 0;
+        o->posed_quaternion = m.share[1] > 0;
+        o->posed_scale = m.share[2] > 0;
+        o->posed_weights = m.weights != nullptr;
+        for (int i3 = 0; i3 < 3; i3++) {
+            const double rest_p = std::max(1.0 - m.share[0], 0.0), rest_s = std::max(1.0 - m.share[2], 0.0);
+            o->pose_position[i3] = (m.position[i3] + rest_p * o->position[i3]) / std::max(m.share[0], 1.0);
+            o->pose_scale[i3] = (m.scale[i3] + rest_s * o->scale[i3]) / std::max(m.share[2], 1.0);
+            // A mix that is not finite leaves the node where it was written.
+            if (!std::isfinite(o->pose_position[i3])) o->posed_position = false;
+            if (!std::isfinite(o->pose_scale[i3])) o->posed_scale = false;
+        }
+        if (o->posed_quaternion) {
+            const double rest = std::max(1.0 - m.share[1], 0.0);
+            const double* own = o->quaternion;
+            const double dot = m.side[0]*own[0] + m.side[1]*own[1] + m.side[2]*own[2] + m.side[3]*own[3];
+            double q[4], len = 0;
+            for (int k = 0; k < 4; k++) {
+                q[k] = m.quaternion[k] + (dot < 0 ? -rest : rest) * own[k];
+                len += q[k] * q[k];
+            }
+            len = std::sqrt(len);
+            for (int k = 0; k < 4; k++) o->pose_quaternion[k] = len > 1e-12 && std::isfinite(len) ? q[k] / len : m.side[k];
+        }
+        o->pose_weights.clear();
+        if (o->posed_weights) {
+            const Mixed::Weights& w = *m.weights;
+            o->pose_weights.reserve(w.names.size());
+            for (size_t at = 0; at < w.names.size(); at++) {
+                const double written = w.written[at];
+                const double rest = std::max(1.0 - w.share[at], 0.0);
+                const double mixed = w.share[at] > 0 ? (w.sum[at] + rest * written) / std::max(w.share[at], 1.0) : written;
+                // A mix that is not finite leaves the weight as it was written.
+                o->pose_weights.emplace_back(*w.names[at], std::isfinite(mixed) ? mixed : written);
+            }
+        }
+    }
+    mixes.clear();
+    const double cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    g_pose_kept_until = now + 2 * cost;
+}
+
+// Brings the pose of a node up to the clock when a track may reach it.
+inline void pose_of(const Object& o) {
+    if (o.reached || g_reach_structure != g_structure) look_at_clock();
+}
+
+}  // namespace
+
 void local_matrix(const Object& o, double m[16]) {
+    pose_of(o);
+    const double* position = o.posed_position ? o.pose_position : o.position;
+    const double* scale = o.posed_scale ? o.pose_scale : o.scale;
     double r[3][3];
-    quat_to_rows(o.quaternion, r);
+    quat_to_rows(o.posed_quaternion ? o.pose_quaternion : o.quaternion, r);
     for (int col = 0; col < 3; col++) {
-        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * o.scale[col];
+        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * scale[col];
         m[col*4 + 3] = 0;
     }
-    m[12] = o.position[0]; m[13] = o.position[1]; m[14] = o.position[2]; m[15] = 1;
+    m[12] = position[0]; m[13] = position[1]; m[14] = position[2]; m[15] = 1;
+}
+
+const std::vector<std::pair<std::string, double>>& shown_weights(const Object& mesh) {
+    pose_of(mesh);
+    return mesh.posed_weights ? mesh.pose_weights : mesh.weights;
+}
+
+uint64_t weights_stamp(const Object& mesh) {
+    pose_of(mesh);
+    return mesh.posed_weights ? mesh.weights_revision ^ (g_pose_serial << 24) ^ (uint64_t)1 << 63 : mesh.weights_revision;
+}
+
+size_t animations_left_out(int64_t& first) {
+    if (g_reach_structure != g_structure) look_at_clock();
+    first = g_left_out_first;
+    return g_left_out;
 }
 
 void world_matrix(int64_t handle, double out[16]) {
@@ -1411,6 +2470,27 @@ View view_from_name(const std::string& name, const char* fn) {
     fail(fn, "unknown view " + quoted(name));
 }
 
+bool marks_bounds(const Object& node, double lo[3], double hi[3], double& factor) {
+    if (node.positions.size() < 3) return false;
+    if (node.marks_measured != node.revision) {
+        for (int axis = 0; axis < 3; axis++) {
+            double least = node.positions[axis], most = least;
+            for (size_t i = axis; i < node.positions.size(); i += 3) {
+                least = std::min(least, node.positions[i]);
+                most = std::max(most, node.positions[i]);
+            }
+            node.marks_box[axis] = least;
+            node.marks_box[3 + axis] = most;
+        }
+        node.marks_factor = node.factors.empty() ? 1.0 : 0.0;
+        for (double f : node.factors) node.marks_factor = std::max(node.marks_factor, f);
+        node.marks_measured = node.revision;
+    }
+    for (int axis = 0; axis < 3; axis++) { lo[axis] = node.marks_box[axis]; hi[axis] = node.marks_box[3 + axis]; }
+    factor = node.marks_factor;
+    return true;
+}
+
 bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
     struct Visit { int64_t handle; double world[16]; };
     std::vector<Visit> pending;
@@ -1430,7 +2510,7 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
         const Shape* shape = geometry && find(node->material) ? &shape_of(*geometry) : nullptr;
         if (shape && shape->has_bounds) {
             double base_lo[3], base_hi[3];
-            if (!mixed_bounds(*node, *geometry, base_lo, base_hi))
+            if (!skin_bounds(at.handle, *node, *geometry, base_lo, base_hi) && !mixed_bounds(*node, *geometry, base_lo, base_hi))
                 for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape->lo[axis]; base_hi[axis] = shape->hi[axis]; }
             const size_t copies = node->instances.empty() ? 1 : node->instances.size() / 9;
             for (size_t copy = 0; copy < copies; copy++) {
@@ -1457,6 +2537,21 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
                 }
             }
         }
+        double marks_lo[3], marks_hi[3], factor;
+        if ((node->kind == Kind::Lines || node->kind == Kind::Points) && marks_bounds(*node, marks_lo, marks_hi, factor)) {
+            for (int corner = 0; corner < 8; corner++) {
+                double p[3], w[3];
+                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? marks_hi[axis] : marks_lo[axis];
+                for (int row = 0; row < 3; row++)
+                    w[row] = at.world[row] * p[0] + at.world[4 + row] * p[1] + at.world[8 + row] * p[2] + at.world[12 + row];
+                if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
+                for (int row = 0; row < 3; row++) {
+                    lo[row] = any ? std::min(lo[row], w[row]) : w[row];
+                    hi[row] = any ? std::max(hi[row], w[row]) : w[row];
+                }
+                any = true;
+            }
+        }
         for (int64_t kid : node->children) {
             const Object* child = find(kid);
             if (!child) continue;
@@ -1471,26 +2566,26 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
     return any;
 }
 
-namespace {
-bool g_clock_set = false;
-bool g_clock_started = false;
-double g_clock_value = 0;
-std::chrono::steady_clock::time_point g_clock_start;
-}  // namespace
-
 double clock_now() {
+    // A hold stores its time before it counts, so a reader on another thread that sees the count sees the time.
+    if (g_clock_holds.load() > 0) return g_clock_held.load();
     if (g_clock_set) return g_clock_value;
-    if (!g_clock_started) {
-        g_clock_start = std::chrono::steady_clock::now();
-        g_clock_started = true;
-    }
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_clock_start).count();
+    // Set once, at the first call from any thread.
+    static const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 void clock_set(double seconds) {
-    g_clock_set = true;
-    g_clock_value = seconds;
+    g_clock_value.store(seconds);
+    g_clock_set.store(true);
 }
+
+ClockHold::ClockHold() {
+    if (g_clock_holds.load() == 0) g_clock_held.store(clock_now());
+    g_clock_holds++;
+}
+
+ClockHold::~ClockHold() { g_clock_holds--; }
 
 std::string path_of(int64_t handle) {
     std::vector<std::string> parts;
@@ -1524,35 +2619,7 @@ int64_t find_path(int64_t node, const std::string& path, const char* fn) {
     const Object& start = object_at(node, fn);
     if (!is_node(start.kind))
         fail(fn, "the first argument must be a node, " + std::to_string(node) + " is a " + quoted(kind_name(start.kind)));
-    int64_t at = node;
-    size_t from = 0;
-    while (from < path.size()) {
-        size_t slash = path.find('/', from);
-        if (slash == std::string::npos) slash = path.size();
-        const std::string part = path.substr(from, slash - from);
-        from = slash + 1;
-        const Object* here = find(at);
-        int64_t next = 0;
-        if (part.empty()) return 0;
-        if (!part.empty() && part[0] == '#') {
-            int64_t wanted = 0;
-            bool digits = part.size() > 1 && part.size() <= 17;
-            for (size_t i = 1; digits && i < part.size(); i++) {
-                if (part[i] < '0' || part[i] > '9') digits = false;
-                else wanted = wanted * 10 + (part[i] - '0');
-            }
-            const Object* named = digits ? find(wanted) : nullptr;
-            if (named && named->parent == at) next = wanted;
-        } else {
-            for (int64_t kid : here->children) {
-                const Object* child = find(kid);
-                if (child && child->name == part) { next = kid; break; }
-            }
-        }
-        if (next == 0) return 0;
-        at = next;
-    }
-    return path.empty() || path.back() != '/' ? at : 0;
+    return walk_path(node, path, nullptr);
 }
 
 const Shape& shape_of(const Object& geometry) {
@@ -1563,24 +2630,25 @@ const Shape& shape_of(const Object& geometry) {
 bool morph_weights(const Object& mesh, const Object& geometry, std::vector<double>& out,
                    std::vector<std::string>* unknown) {
     out.clear();
-    if (mesh.weights.empty()) return false;
+    const std::vector<std::pair<std::string, double>>& shown = shown_weights(mesh);
+    if (shown.empty()) return false;
     out.assign(geometry.morphs.size(), 0.0);
     bool any = false;
-    for (const auto& w : mesh.weights) {
+    for (const auto& w : shown) {
         size_t at = 0;
         while (at < geometry.morphs.size() && geometry.morphs[at].name != w.first) at++;
         if (at == geometry.morphs.size()) {
             if (unknown) unknown->push_back(w.first);
             continue;
         }
-        out[at] = w.second;
+        out[at] = fits_float(w.second) ? w.second : 0.0;
     }
     for (double w : out) any = any || w != 0;
     return any;
 }
 
 bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]) {
-    if (mesh.weights.empty() || geometry.morphs.empty()) return false;
+    if (geometry.morphs.empty()) return false;
     std::vector<double> weights;
     if (!morph_weights(mesh, geometry, weights)) return false;
     const Shape& shape = shape_of(geometry);
@@ -1598,14 +2666,184 @@ bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], doub
     return true;
 }
 
-std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry) {
+namespace {
+
+// The largest place in the bones a vertex of the geometry uses with a share above 0, or -1.
+int most_joint(const Object& geometry) {
+    if (geometry.most_joint_revision == geometry.revision) return geometry.most_joint;
+    int most = -1;
+    const size_t n = std::min(geometry.joints.size(), geometry.jointweights.size());
+    for (size_t i = 0; i < n; i++)
+        if (geometry.jointweights[i] > 0) most = std::max(most, (int)geometry.joints[i]);
+    geometry.most_joint = most;
+    geometry.most_joint_revision = geometry.revision;
+    return most;
+}
+
+bool has_skin(const Object& geometry) {
+    const size_t vertices = geometry.positions.size() / 3;
+    return geometry.kind == Kind::Geometry && vertices > 0 && geometry.joints.size() == vertices * 4 &&
+           geometry.jointweights.size() == vertices * 4;
+}
+
+// For each bone the box around the vertices it moves, in the space of the
+// geometry: 6 numbers, the least above the largest for a bone that moves none.
+const std::vector<double>& bone_boxes(const Object& mesh, const Object& geometry) {
+    if (mesh.bone_boxes_geometry == mesh.geometry && mesh.bone_boxes_shape == geometry.revision &&
+        mesh.bone_boxes.size() == mesh.bones.size() * 6)
+        return mesh.bone_boxes;
+    std::vector<double>& boxes = mesh.bone_boxes;
+    boxes.assign(mesh.bones.size() * 6, 0.0);
+    for (size_t b = 0; b < mesh.bones.size(); b++)
+        for (int axis = 0; axis < 3; axis++) { boxes[b * 6 + axis] = HUGE_VAL; boxes[b * 6 + 3 + axis] = -HUGE_VAL; }
+    const size_t vertices = geometry.positions.size() / 3;
+    for (size_t v = 0; v < vertices; v++)
+        for (size_t k = 0; k < 4; k++) {
+            if (!(geometry.jointweights[v * 4 + k] > 0)) continue;
+            const size_t b = (size_t)geometry.joints[v * 4 + k];
+            if (b >= mesh.bones.size()) continue;
+            for (int axis = 0; axis < 3; axis++) {
+                const double p = geometry.positions[v * 3 + axis];
+                if (!std::isfinite(p)) continue;
+                boxes[b * 6 + axis] = std::min(boxes[b * 6 + axis], p);
+                boxes[b * 6 + 3 + axis] = std::max(boxes[b * 6 + 3 + axis], p);
+            }
+        }
+    mesh.bone_boxes_geometry = mesh.geometry;
+    mesh.bone_boxes_shape = geometry.revision;
+    return boxes;
+}
+
+}  // namespace
+
+bool skin_matrices(int64_t mesh_handle, const Object& mesh, const Object& geometry, std::vector<double>& out,
+                   std::string* why) {
+    out.clear();
+    if (why) why->clear();
+    if (mesh.bones.empty() || mesh.kind != Kind::Mesh) return false;
+    auto refuse = [&](const std::string& what) {
+        if (why) *why = what;
+        out.clear();
+        return false;
+    };
+    if (!has_skin(geometry)) return refuse("its geometry has no \"joints\" and \"jointweights\"");
+    const int most = most_joint(geometry);
+    if (most >= (int)mesh.bones.size())
+        return refuse("a joint names the place " + std::to_string(most) + ", the mesh has " +
+                      std::to_string(mesh.bones.size()) + " bones");
+    if (mesh.bindmatrices.size() != mesh.bones.size() * 16) return refuse("its \"bindmatrices\" do not fit its bones");
+    double mesh_world[16], back[16];
+    world_matrix(mesh_handle, mesh_world);
+    if (!mat4_invert(back, mesh_world)) return refuse("the transform of the mesh cannot be inverted");
+    out.resize(mesh.bones.size() * 16);
+    for (size_t b = 0; b < mesh.bones.size(); b++) {
+        const Object* bone = find(mesh.bones[b]);
+        if (!bone || !is_node(bone->kind)) return refuse("the bone at place " + std::to_string(b) + " was freed");
+        double bone_world[16], carried[16];
+        world_matrix(mesh.bones[b], bone_world);
+        mat4_multiply(carried, bone_world, &mesh.bindmatrices[b * 16]);
+        mat4_multiply(&out[b * 16], back, carried);
+        for (size_t i = 0; i < 16; i++) {
+            if (!std::isfinite(out[b * 16 + i])) return refuse("the matrix of the bone at place " + std::to_string(b) + " is not finite");
+            if (!fits_float(out[b * 16 + i]))
+                return refuse("the matrix of the bone at place " + std::to_string(b) + " is not finite as a 32 bit number");
+        }
+    }
+    return true;
+}
+
+bool skin_bounds(int64_t mesh_handle, const Object& mesh, const Object& geometry, double lo[3], double hi[3]) {
+    if (mesh.bones.empty()) return false;
+    std::vector<double> matrices;
+    if (!skin_matrices(mesh_handle, mesh, geometry, matrices)) return false;
+    const Shape& shape = shape_of(geometry);
+    if (!shape.has_bounds) return false;
+    // The mix of morph targets moves a vertex before its bones do: each box grows by as much as the mix can.
+    double less[3] = {0, 0, 0}, more[3] = {0, 0, 0}, mixed_lo[3], mixed_hi[3];
+    if (mixed_bounds(mesh, geometry, mixed_lo, mixed_hi))
+        for (int axis = 0; axis < 3; axis++) {
+            less[axis] = std::min(mixed_lo[axis] - shape.lo[axis], 0.0);
+            more[axis] = std::max(mixed_hi[axis] - shape.hi[axis], 0.0);
+        }
+    const std::vector<double>& boxes = bone_boxes(mesh, geometry);
+    bool any = false;
+    for (size_t b = 0; b < mesh.bones.size(); b++) {
+        const double* box = &boxes[b * 6];
+        if (box[0] > box[3]) continue;
+        const double* m = &matrices[b * 16];
+        for (int corner = 0; corner < 8; corner++) {
+            double p[3];
+            for (int axis = 0; axis < 3; axis++)
+                p[axis] = (corner >> axis & 1) ? box[3 + axis] + more[axis] : box[axis] + less[axis];
+            for (int row = 0; row < 3; row++) {
+                const double w = m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row];
+                lo[row] = any ? std::min(lo[row], w) : w;
+                hi[row] = any ? std::max(hi[row], w) : w;
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+namespace {
+
+// The shape with every vertex where its bones have it.
+std::shared_ptr<const Shape> skinned_shape(const Shape& base, const Object& geometry, const std::vector<double>& matrices) {
+    auto made = std::make_shared<Shape>(base);
+    made->pick_tree.reset();
+    const size_t vertices = std::min(base.positions.size() / 3, geometry.joints.size() / 4);
+    const bool turns = base.normals.size() == base.positions.size();
+    for (size_t v = 0; v < vertices; v++) {
+        double rows[3][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+        for (size_t k = 0; k < 4; k++) {
+            const double w = geometry.jointweights[v * 4 + k];
+            if (!(w > 0)) continue;
+            const double* m = &matrices[(size_t)geometry.joints[v * 4 + k] * 16];
+            for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 4; col++) rows[row][col] += w * m[col * 4 + row];
+        }
+        const double p[3] = {base.positions[v * 3], base.positions[v * 3 + 1], base.positions[v * 3 + 2]};
+        for (int row = 0; row < 3; row++)
+            made->positions[v * 3 + row] = rows[row][0] * p[0] + rows[row][1] * p[1] + rows[row][2] * p[2] + rows[row][3];
+        if (!turns) continue;
+        const double n[3] = {base.normals[v * 3], base.normals[v * 3 + 1], base.normals[v * 3 + 2]};
+        double c0[3], c1[3], c2[3];
+        cross3(c0, rows[1], rows[2]);
+        cross3(c1, rows[2], rows[0]);
+        cross3(c2, rows[0], rows[1]);
+        double turned[3] = {c0[0] * n[0] + c0[1] * n[1] + c0[2] * n[2], c1[0] * n[0] + c1[1] * n[1] + c1[2] * n[2],
+                            c2[0] * n[0] + c2[1] * n[1] + c2[2] * n[2]};
+        const double len = length3(turned);
+        for (int axis = 0; axis < 3; axis++)
+            made->normals[v * 3 + axis] = (float)(len > 0 && std::isfinite(len) ? turned[axis] / len : n[axis]);
+    }
+    measure_shape(*made);
+    return made;
+}
+
+}  // namespace
+
+std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry, int64_t mesh_handle) {
+    if (mesh_handle != 0 && !mesh.bones.empty()) {
+        std::vector<double> matrices;
+        if (skin_matrices(mesh_handle, mesh, geometry, matrices)) {
+            const std::shared_ptr<const Shape> base = mesh_shape(mesh, geometry);
+            if (mesh.skinned && mesh.skinned_base == base && mesh.skinned_matrices == matrices) return mesh.skinned;
+            mesh.skinned = skinned_shape(*base, geometry, matrices);
+            mesh.skinned_base = base;
+            mesh.skinned_matrices = std::move(matrices);
+            return mesh.skinned;
+        }
+    }
     std::vector<double> weights;
-    if (mesh.weights.empty() || geometry.morphs.empty() || !morph_weights(mesh, geometry, weights)) {
+    if (geometry.morphs.empty() || !morph_weights(mesh, geometry, weights)) {
         shape_of(geometry);
         return geometry.shape;
     }
+    const uint64_t stamp = weights_stamp(mesh);
     if (mesh.mixed && mesh.mixed_geometry == mesh.geometry && mesh.mixed_shape == geometry.revision &&
-        mesh.mixed_weights == mesh.weights_revision)
+        mesh.mixed_weights == stamp)
         return mesh.mixed;
     auto made = std::make_shared<Shape>(shape_of(geometry));
     made->pick_tree.reset();
@@ -1618,11 +2856,19 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
         if (m.normals.size() == made->normals.size())
             for (size_t i = 0; i < m.normals.size(); i++) made->normals[i] += (float)(w * m.normals[i]);
     }
+    // A mix that left a place or a normal that is not finite is given up for the shape at rest.
+    bool sound = true;
+    for (size_t i = 0; sound && i < made->positions.size(); i++) sound = std::isfinite(made->positions[i]);
+    for (size_t i = 0; sound && i < made->normals.size(); i++) sound = std::isfinite(made->normals[i]);
+    if (!sound) {
+        *made = shape_of(geometry);
+        made->pick_tree.reset();
+    }
     measure_shape(*made);
     mesh.mixed = made;
     mesh.mixed_geometry = mesh.geometry;
     mesh.mixed_shape = geometry.revision;
-    mesh.mixed_weights = mesh.weights_revision;
+    mesh.mixed_weights = stamp;
     return made;
 }
 
@@ -1640,20 +2886,32 @@ Lookup lookup_of(const Object& material, int slot) {
     return l;
 }
 
+Surroundings surroundings_of(const Object& scene) {
+    Surroundings s;
+    if (const Object* t = scene.environment.texture != 0 ? find(scene.environment.texture) : nullptr) {
+        s.file = t->file;
+        s.files = t->files;
+    } else {
+        s.file = scene.environment.path;
+    }
+    return s;
+}
+
 std::vector<std::string> own_properties(Kind k) {
     switch (k) {
-        case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
+        case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity",
+                                         "environment", "environmentintensity", "environmentrotation"};
         case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
@@ -1661,6 +2919,7 @@ std::vector<std::string> own_properties(Kind k) {
                                          "vertices", "triangles", "bounds"};
         case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
+        case Kind::Clip:         return {"name", "duration"};
         case Kind::Ambient:      return {"color", "intensity"};
         case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
         case Kind::Emitter:      return {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
@@ -1668,21 +2927,28 @@ std::vector<std::string> own_properties(Kind k) {
                            "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"};
         case Kind::Label:        return {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"};
+        case Kind::Lines:        return {"mode", "width", "worldwidth", "color", "intensity", "opacity", "blending", "cap",
+                                         "dash", "gap", "dashoffset", "worlddash", "depthtest", "frustumculled", "vertices"};
+        case Kind::Points:       return {"size", "worldsize", "shape", "soft", "color", "intensity", "opacity", "blending",
+                                         "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
-                                         "shadowfar"};
-        case Kind::Point:        return {"color", "intensity", "distance", "decay"};
+                                         "shadowfar", "cascades", "cascadesplit", "lightangle"};
+        case Kind::Point:        return {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+                                         "shadowfar", "lightsize"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
-                                         "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
-                                         "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "opacity", "transparent", "blending", "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
-                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest", "side"};
         case Kind::Toon:         return {"color", "map", "emissive", "emissiveintensity", "shadecolor", "steps", "edge", "rim",
                                          "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
                                          "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
-                                         "alphatest", "side"};
+                                         "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Normal:       return {"side"};
         default:                 return {};
     }

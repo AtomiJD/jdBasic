@@ -178,6 +178,10 @@ public:
 
     // Call a function by name (native or user-defined) from within native code
     Value call_function(const std::string& name, const std::vector<Value>& args);
+    // The instance a write through owner.field passes: the member's value,
+    // or, when the member is empty and the owner's TYPE declares it AS a
+    // user type, a new instance of that type stored in it. NONE otherwise.
+    Value udt_member_for_write(const Value& owner, const std::string& field);
     // Same call, target already resolved to a user-function index. Used by the
     // CALL_METHOD inline cache, which knows the index but not a name.
     Value call_function_idx(int32_t idx, const std::vector<Value>& args);

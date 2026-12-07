@@ -17,7 +17,7 @@ ENDSUB
 
 DIM word AS VARIANT = 0
 DIM kept AS VARIANT = 0
-DIM label AS STRING = "start"
+DIM label AS VARIANT = "start"
 
 SUB WalkTexts()
     FOR EACH word IN SPLIT("alpha,beta,gamma", ",")

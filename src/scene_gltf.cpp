@@ -3,6 +3,7 @@
 #include "scene_core.h"
 #include "errors.h"
 
+#include <algorithm>
 #include <clocale>
 #include <cmath>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <tuple>
+#include <unordered_map>
 
 namespace {
 
@@ -35,6 +37,9 @@ double plain_atof(const char* text) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+#ifdef MESHOPT
+#include "../libs/meshoptimizer/meshoptimizer.h"
+#endif
 
 namespace scene {
 
@@ -51,6 +56,8 @@ const size_t kMostGltfJson = 64u * 1024u * 1024u;
 // What one load may make: objects, and vertices and indices in all its geometries.
 const size_t kMostObjects = 1000000;
 const size_t kMostLoadedNumbers = 4 * kMostVertices;
+// The most bytes the paths and names in the tracks of all animations of a file take.
+const size_t kMostTrackBytes = 256u * 1024u * 1024u;
 const double kPi = 3.14159265358979323846;
 
 // ---------------------------------------------------------------- writing
@@ -92,6 +99,8 @@ struct GeometryRefs {
     bool drawn = false;
     size_t position = 0, normal = 0, uv = 0, color = 0, index = 0;
     bool has_normal = false, has_uv = false, has_color = false;
+    size_t joints = 0, shares = 0;
+    bool has_skin = false;
     // the accessors of each morph target: its positions, and its normals or -1
     std::vector<std::pair<size_t, long long>> targets;
     std::vector<std::string> target_names;
@@ -102,13 +111,16 @@ struct Writer {
     std::filesystem::path folder;
     std::string bin;
     std::vector<std::string> accessors, views, meshes, materials, textures, images, samplers, cameras, lights;
+    std::vector<std::string> skins, animations;
+    // The glTF animation of a clip, by its handle.
+    std::unordered_map<int64_t, size_t> clip_of;
     std::unordered_map<int64_t, GeometryRefs> geometries;
     std::map<std::pair<int64_t, int64_t>, size_t> mesh_of;
     std::unordered_map<int64_t, size_t> material_of;
     // A texture object by its handle; a path by its text.
     std::unordered_map<int64_t, size_t> texture_of;
     std::unordered_map<std::string, size_t> path_texture_of;
-    bool uses_unlit = false, uses_transform = false;
+    bool uses_unlit = false, uses_transform = false, uses_transmission = false;
 
     size_t view(size_t offset, size_t length, int target) {
         views.push_back("{\"buffer\": 0, \"byteOffset\": " + std::to_string(offset) + ", \"byteLength\": " +
@@ -189,6 +201,23 @@ struct Writer {
                                 ", \"componentType\": 5125, \"count\": " + std::to_string(n_index) +
                                 ", \"type\": \"SCALAR\"}");
             refs.index = accessors.size() - 1;
+            if (held.kind == Kind::Geometry && held.joints.size() == n * 4 && held.jointweights.size() == n * 4) {
+                at = bin.size();
+                for (const double joint : held.joints) {
+                    const unsigned place = (unsigned)joint;
+                    bin += (char)(place & 255);
+                    bin += (char)((place >> 8) & 255);
+                }
+                accessors.push_back("{\"bufferView\": " + std::to_string(view(at, n * 8, 34962)) +
+                                    ", \"componentType\": 5123, \"count\": " + std::to_string(n) + ", \"type\": \"VEC4\"}");
+                refs.joints = accessors.size() - 1;
+                at = bin.size();
+                for (const double share : held.jointweights) put_f32(bin, (float)share);
+                accessors.push_back("{\"bufferView\": " + std::to_string(view(at, n * 16, 34962)) +
+                                    ", \"componentType\": 5126, \"count\": " + std::to_string(n) + ", \"type\": \"VEC4\"}");
+                refs.shares = accessors.size() - 1;
+                refs.has_skin = true;
+            }
             if (held.kind == Kind::Geometry) {
                 for (const Morph& m : held.morphs) {
                     if (m.positions.size() != n * 3) continue;
@@ -246,9 +275,10 @@ struct Writer {
             if (found != path_texture_of.end()) return (long long)found->second;
         }
         std::error_code ec;
-        std::filesystem::path picture = std::filesystem::absolute(std::filesystem::u8path(look.file), ec);
-        std::filesystem::path relative = ec ? std::filesystem::u8path(look.file) : picture.lexically_relative(folder);
-        if (relative.empty()) relative = std::filesystem::u8path(look.file);
+        const std::filesystem::path named = file_path(look.file, fn);
+        std::filesystem::path picture = std::filesystem::absolute(named, ec);
+        std::filesystem::path relative = ec ? named : picture.lexically_relative(folder);
+        if (relative.empty()) relative = named;
         images.push_back("{\"uri\": " + json_text(uri_of(relative.generic_u8string())) + "}");
         static const int wraps[3] = {10497, 33071, 33648};
         const int mag = look.nearest ? 9728 : 9729;
@@ -319,6 +349,14 @@ struct Writer {
             if (!bumps.empty()) out += ", \"normalTexture\": " + bumps;
             const std::string glow_map = texture_info(m, EmissiveMap, "");
             if (!glow_map.empty()) out += ", \"emissiveTexture\": " + glow_map;
+            if (m.translucency > 0) {
+                const double tint[3] = {m.translucentcolor[0] / 255.0, m.translucentcolor[1] / 255.0,
+                                        m.translucentcolor[2] / 255.0};
+                for (const double c : tint) finite(c, handle, "translucentcolor");
+                out += ", \"extensions\": {\"KHR_materials_diffuse_transmission\": {\"diffuseTransmissionFactor\": " +
+                       json_number(m.translucency) + ", \"diffuseTransmissionColorFactor\": " + numbers_json(tint, 3) + "}}";
+                uses_transmission = true;
+            }
         } else {
             out += ", \"extensions\": {\"KHR_materials_unlit\": {}}";
             uses_unlit = true;
@@ -353,6 +391,8 @@ struct Writer {
         if (refs.has_normal) out += ", \"NORMAL\": " + std::to_string(refs.normal);
         if (refs.has_uv) out += ", \"TEXCOORD_0\": " + std::to_string(refs.uv);
         if (refs.has_color) out += ", \"COLOR_0\": " + std::to_string(refs.color);
+        if (refs.has_skin)
+            out += ", \"JOINTS_0\": " + std::to_string(refs.joints) + ", \"WEIGHTS_0\": " + std::to_string(refs.shares);
         out += "}, \"indices\": " + std::to_string(refs.index) + ", \"mode\": 4";
         if (material_handle != 0) out += ", \"material\": " + std::to_string(material(material_handle));
         if (!refs.targets.empty()) {
@@ -378,6 +418,99 @@ struct Writer {
         mesh_of[key] = meshes.size() - 1;
         return (long long)meshes.size() - 1;
     }
+
+    // Numbers as 32 bit floats in the binary part, as an accessor of `type`
+    // with `per` numbers in each entry; `bounds` adds the least and the largest.
+    size_t floats(const std::vector<double>& numbers, const char* type, size_t per, bool bounds, int64_t handle,
+                  const char* what) {
+        const size_t at = bin.size();
+        float least = 0, most = 0;
+        for (size_t i = 0; i < numbers.size(); i++) {
+            finite(numbers[i], handle, what);
+            const float f = (float)numbers[i];
+            if (!std::isfinite(f))
+                fail(fn, std::string("\"") + what + "\" is too large for a 32 bit number (" + label_of(handle) + ")");
+            if (i == 0 || f < least) least = f;
+            if (i == 0 || f > most) most = f;
+            put_f32(bin, f);
+        }
+        views.push_back("{\"buffer\": 0, \"byteOffset\": " + std::to_string(at) + ", \"byteLength\": " +
+                        std::to_string(numbers.size() * 4) + "}");
+        std::string out = "{\"bufferView\": " + std::to_string(views.size() - 1) + ", \"componentType\": 5126, \"count\": " +
+                          std::to_string(numbers.size() / per) + ", \"type\": \"" + type + "\"";
+        if (bounds) out += ", \"min\": [" + json_number(least) + "], \"max\": [" + json_number(most) + "]";
+        accessors.push_back(out + "}");
+        if (bin.size() > kMostGltfBytes)
+            fail(fn, "the numbers of the file take more than " + std::to_string(kMostGltfBytes) + " bytes");
+        return accessors.size() - 1;
+    }
+
+    // The skin of a mesh with bones: its joints as nodes of the file and the bind matrices.
+    size_t skin(int64_t handle, const Object& mesh, const std::unordered_map<int64_t, size_t>& index_of) {
+        std::string joints;
+        for (const int64_t bone : mesh.bones) {
+            auto found = index_of.find(bone);
+            if (found == index_of.end())
+                fail(fn, "the bone " + std::to_string(bone) + " does not lie in the saved tree (" + label_of(handle) + ")");
+            joints += (joints.empty() ? "" : ", ") + std::to_string(found->second);
+        }
+        const size_t bind = floats(mesh.bindmatrices, "MAT4", 16, false, handle, "bindmatrices");
+        skins.push_back("{\"joints\": [" + joints + "], \"inverseBindMatrices\": " + std::to_string(bind) + "}");
+        return skins.size() - 1;
+    }
+
+    // A clip as an animation: each track that reaches a node below `player`
+    // as a channel. False when no track does; the clip is then not written.
+    bool animation(int64_t handle, int64_t player, const std::unordered_map<int64_t, size_t>& index_of) {
+        const Object& clip = *find(handle);
+        std::string samplers_json, channels;
+        size_t count = 0;
+        for (const Track& t : clip.tracks) {
+            const int64_t target = t.node.empty() ? player : find_path(player, t.node, fn);
+            auto node = index_of.find(target);
+            const Object* reached = find(target);
+            if (!reached || node == index_of.end()) continue;
+            std::vector<double> values = t.values;
+            const char* type = t.property == Track::Quaternion ? "VEC4" : "VEC3";
+            size_t per = t.property == Track::Quaternion ? 4 : 3;
+            if (t.property == Track::Weights) {
+                // glTF holds a weight for every target of the mesh, in their order.
+                const Object* held = reached->kind == Kind::Mesh ? find(reached->geometry) : nullptr;
+                if (!held || held->morphs.empty() || !geometry(reached->geometry).drawn) continue;
+                std::vector<double> own;
+                morph_weights(*reached, *held, own);
+                own.resize(held->morphs.size(), 0.0);
+                const size_t entries = t.values.size() / t.targets.size();
+                const bool curve = t.interpolation == Track::CubicSpline;
+                values.assign(entries * held->morphs.size(), 0.0);
+                for (size_t e = 0; e < entries; e++)
+                    for (size_t m = 0; m < held->morphs.size(); m++) {
+                        size_t named = 0;
+                        while (named < t.targets.size() && t.targets[named] != held->morphs[m].name) named++;
+                        const bool is_value = !curve || e % 3 == 1;
+                        values[e * held->morphs.size() + m] =
+                            named < t.targets.size() ? t.values[e * t.targets.size() + named] : (is_value ? own[m] : 0.0);
+                    }
+                type = "SCALAR";
+                per = 1;
+            }
+            const size_t input = floats(t.times, "SCALAR", 1, true, handle, "times");
+            const size_t output = floats(values, type, per, false, handle, "values");
+            static const char* const curves[] = {"LINEAR", "STEP", "CUBICSPLINE"};
+            static const char* const paths[] = {"translation", "rotation", "scale", "weights"};
+            samplers_json += std::string(count ? ", " : "") + "{\"input\": " + std::to_string(input) + ", \"output\": " +
+                             std::to_string(output) + ", \"interpolation\": \"" + curves[t.interpolation] + "\"}";
+            channels += std::string(count ? ", " : "") + "{\"sampler\": " + std::to_string(count) + ", \"target\": {\"node\": " +
+                        std::to_string(node->second) + ", \"path\": \"" + paths[t.property] + "\"}}";
+            count++;
+        }
+        if (count == 0) return false;
+        std::string out = "{";
+        if (!clip.name.empty()) out += "\"name\": " + json_text(clip.name) + ", ";
+        animations.push_back(out + "\"channels\": [" + channels + "], \"samplers\": [" + samplers_json + "]}");
+        clip_of[handle] = animations.size() - 1;
+        return true;
+    }
 };
 
 void list_json(std::string& out, const char* name, const std::vector<std::string>& entries) {
@@ -399,11 +532,18 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
     Writer w;
     w.fn = fn;
     std::error_code ec;
-    const std::filesystem::path target = std::filesystem::u8path(path);
+    const std::filesystem::path target = file_path(path, fn);
     w.folder = std::filesystem::absolute(target, ec).parent_path();
 
     std::unordered_map<int64_t, size_t> index_of;
     for (size_t i = 0; i < nodes.size(); i++) index_of[nodes[i].handle] = i;
+
+    // The clips the nodes play, each from the first node that plays it.
+    for (const Walked& walked : nodes)
+        for (const Animation& a : find(walked.handle)->animations) {
+            const Object* clip = find(a.clip);
+            if (clip && clip->kind == Kind::Clip && !w.clip_of.count(a.clip)) w.animation(a.clip, walked.handle, index_of);
+        }
 
     std::vector<std::string> node_json;
     for (const Walked& walked : nodes) {
@@ -418,6 +558,8 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
             if (mesh >= 0) out += "\"mesh\": " + std::to_string(mesh) + ", ";
             else if (material_handle != 0) more = ", \"material\": " + std::to_string(w.material(material_handle));
             if (mesh >= 0 && !find(o.geometry)->morphs.empty()) out += "\"weights\": " + w.weights_json(o, o.geometry) + ", ";
+            if (!o.bones.empty() && mesh >= 0 && w.geometry(o.geometry).has_skin)
+                out += "\"skin\": " + std::to_string(w.skin(h, o, index_of)) + ", ";
         } else if (o.kind == Kind::Perspective) {
             std::string cam = "{\"type\": \"perspective\", \"perspective\": {\"yfov\": " +
                               json_number(o.fov * kPi / 180.0) + ", \"znear\": " + json_number(o.near_plane) +
@@ -448,7 +590,7 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
                    "}}, ";
         }
         // Raises for a number that is not finite, before the same numbers are written below.
-        const std::string entry = entry_json(h, {}, more, fn);
+        const std::string entry = entry_json(h, w.clip_of, more, fn, {"bones", "bindmatrices"});
         out += "\"translation\": " + numbers_json(o.position, 3) + ", \"rotation\": " +
                numbers_json(o.quaternion, 4) + ", \"scale\": " + numbers_json(o.scale, 3);
         std::string kids;
@@ -477,6 +619,7 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
     if (!w.lights.empty()) used.push_back("\"KHR_lights_punctual\"");
     if (w.uses_unlit) used.push_back("\"KHR_materials_unlit\"");
     if (w.uses_transform) used.push_back("\"KHR_texture_transform\"");
+    if (w.uses_transmission) used.push_back("\"KHR_materials_diffuse_transmission\"");
     if (!used.empty()) {
         json += ",\n  \"extensionsUsed\": [";
         for (size_t i = 0; i < used.size(); i++) json += (i ? ", " : "") + used[i];
@@ -494,6 +637,8 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
     list_json(json, "images", w.images);
     list_json(json, "samplers", w.samplers);
     list_json(json, "cameras", w.cameras);
+    list_json(json, "skins", w.skins);
+    list_json(json, "animations", w.animations);
     list_json(json, "accessors", w.accessors);
     list_json(json, "bufferViews", w.views);
     if (!w.bin.empty()) {
@@ -568,12 +713,22 @@ std::string decoded(const char* uri) {
     return copy;
 }
 
+// Whether a decoded URI is text a file function takes: valid UTF-8 without a NUL.
+bool is_path(const std::string& uri) {
+    try {
+        file_path(uri, "");
+        return true;
+    } catch (const jdError&) {
+        return false;
+    }
+}
+
 // The "scene" member of the extras of an object, parsed; false without one.
 // Pictures the extras name by a path: one is kept when it lies below the
 // folder of the glTF file, or is relative without ".."; any other is taken
 // out, so the object is made without that picture. With `of_node` the
-// same holds for the "font" of a label and the "map" of an emitter.
-void keep_pictures_below(Json& extras, const std::string& folder, bool of_node = false) {
+// same holds for the "font" of a label, the "map" of an emitter and the "environment" of a scene.
+void keep_pictures_below(Json& extras, const std::string& folder, const char* fn, bool of_node = false) {
     auto slashed = [](std::string t) {
         for (char& c : t)
             if (c == '\\') c = '/';
@@ -585,7 +740,7 @@ void keep_pictures_below(Json& extras, const std::string& folder, bool of_node =
     std::string full_home;
     if (!folder.empty()) {
         std::error_code ec;
-        const std::filesystem::path full = std::filesystem::absolute(std::filesystem::u8path(folder), ec);
+        const std::filesystem::path full = std::filesystem::absolute(file_path(folder, fn), ec);
         if (!ec) full_home = slashed(full.lexically_normal().u8string());
         if (!full_home.empty() && full_home.back() != '/' && !home.empty() && home.back() == '/') full_home += '/';
     }
@@ -597,7 +752,7 @@ void keep_pictures_below(Json& extras, const std::string& folder, bool of_node =
     for (auto& m : extras.members) {
         if (m.second.type != Json::Text || m.second.text.empty()) continue;
         const std::string& name = m.first;
-        const bool picture = of_node ? name == "font" || name == "map"
+        const bool picture = of_node ? name == "font" || name == "map" || name == "environment"
                                         : name == "file" || (name.size() >= 3 && name.compare(name.size() - 3, 3, "map") == 0);
         if (!picture) continue;
         const std::string path = slashed(m.second.text);
@@ -629,18 +784,41 @@ bool scene_extras(const cgltf_data* d, const cgltf_extras& extras, Json& out, co
     return true;
 }
 
+// The picture of a texture: its "source", else the KTX2 picture of
+// KHR_texture_basisu.
+const cgltf_image* picture_of(const cgltf_texture* t) {
+    if (!t) return nullptr;
+    return t->image ? t->image : (t->has_basisu ? t->basisu_image : nullptr);
+}
+
 struct Reader {
     const char* fn;
     cgltf_data* d;
     std::string folder;  // with its last slash, or empty
     Made& made;
-    std::map<std::tuple<long long, long long>, int64_t> geometry_of;
+    std::map<std::tuple<long long, long long, long long>, int64_t> geometry_of;
+    // The node made for each node of the file, or 0, and the other way round.
+    std::vector<int64_t> node_handle;
+    std::unordered_map<int64_t, size_t> node_index;
+    // The meshes that wait for the tree to take their bones, and the
+    // animations the extras of a node hold.
+    std::vector<std::pair<int64_t, const cgltf_skin*>> skinned;
+    std::vector<std::pair<int64_t, Json>> playing;
     std::unordered_map<size_t, int64_t> material_of;
     std::map<std::string, int64_t> texture_of;
     std::vector<int64_t> aimed_lights;
     size_t n_made = 0, loaded_numbers = 0;
     // Whether a texture has extras of this program, looked at once.
     std::unordered_map<size_t, bool> texture_is_own;
+    // For the tracks of the animations: the path found for a player and a
+    // node (false when the node does not lie below the player), the nodes
+    // whose name was looked at, for a parent the first child of each name,
+    // and the bytes of the paths and names in the tracks of the animation
+    // at hand and of the file.
+    std::map<std::pair<int64_t, int64_t>, std::pair<bool, std::string>> path_of_pair;
+    std::unordered_map<int64_t, bool> name_settled;
+    std::unordered_map<int64_t, std::unordered_map<std::string, int64_t>> first_named;
+    size_t clip_bytes = 0, track_bytes = 0;
 
     // The bytes an accessor reads lie inside its view, and the view inside
     // its buffer.
@@ -654,10 +832,10 @@ struct Reader {
         loaded_numbers += (size_t)a->count;
         if (loaded_numbers > kMostLoadedNumbers)
             fail(fn, "the meshes of the file hold more than " + std::to_string(kMostLoadedNumbers) + " vertices and indices");
-        if (v->has_meshopt_compression) fail(fn, "compressed meshes are not read");
         const cgltf_buffer* b = v->buffer;
         const cgltf_size element = cgltf_calc_size(a->type, a->component_type);
-        if (!b || !b->data || v->offset > b->size || v->size > b->size - v->offset)
+        // A view decoded from meshopt compression holds its own v->size bytes.
+        if (!v->data && (!b || !b->data || v->offset > b->size || v->size > b->size - v->offset))
             fail(fn, std::string("the numbers of ") + what + " lie outside the binary part");
         if (element == 0 || a->stride < element || a->stride > v->size || a->offset > v->size ||
             element > v->size - a->offset || (a->count - 1) > (v->size - a->offset - element) / a->stride)
@@ -718,8 +896,9 @@ struct Reader {
     // the saved path ends in the place the file itself gives for the picture,
     // it is that place below the folder the file is in now.
     std::string moved(const std::string& saved, const cgltf_texture* t) const {
-        if (!t || !t->image || !t->image->uri || std::strncmp(t->image->uri, "data:", 5) == 0) return saved;
-        const std::string uri = decoded(t->image->uri);
+        const cgltf_image* image = picture_of(t);
+        if (!image || !image->uri || std::strncmp(image->uri, "data:", 5) == 0) return saved;
+        const std::string uri = decoded(image->uri);
         if (!stays_below(uri)) return saved;
         std::string path = saved;
         for (char& c : path)
@@ -759,11 +938,11 @@ struct Reader {
         if (own) {
             h = make("texture", made.textures);
             move_picture(extras, "file", t);
-            keep_pictures_below(extras, folder);
+            keep_pictures_below(extras, folder, fn);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
-        } else if (t->image && t->image->uri && std::strncmp(t->image->uri, "data:", 5) != 0) {
-            const std::string uri = decoded(t->image->uri);
-            if (stays_below(uri)) {
+        } else if (const cgltf_image* image = picture_of(t); image && image->uri && std::strncmp(image->uri, "data:", 5) != 0) {
+            const std::string uri = decoded(image->uri);
+            if (stays_below(uri) && !names_device(uri) && is_path(uri)) {
                 h = make("texture", made.textures);
                 put(h, "file", folder + uri);
                 if (const cgltf_sampler* s = t->sampler) {
@@ -807,7 +986,7 @@ struct Reader {
             move_picture(extras, "metalnessmap", m->has_pbr_metallic_roughness ? look.metallic_roughness_texture.texture : nullptr);
             move_picture(extras, "emissivemap", m->emissive_texture.texture);
             move_picture(extras, "normalmap", m->normal_texture.texture);
-            keep_pictures_below(extras, folder);
+            keep_pictures_below(extras, folder, fn);
             apply_entry(h, extras, [&](const Json& n) -> int64_t {
                 if (n.type != Json::Number || !std::isfinite(n.number) || n.number != std::floor(n.number) ||
                     n.number < 0 || n.number >= (double)d->textures_count)
@@ -855,11 +1034,13 @@ struct Reader {
 
     // The geometry of a triangle primitive; `mesh` carries the extras.
     int64_t geometry(const cgltf_mesh& mesh, const cgltf_primitive& p) {
-        if (p.has_draco_mesh_compression) fail(fn, "compressed meshes are not read");
         const cgltf_accessor* positions = attribute(p, cgltf_attribute_type_position);
         if (!positions) fail(fn, "a mesh has no POSITION");
+        const cgltf_accessor* joints = attribute(p, cgltf_attribute_type_joints);
+        const cgltf_accessor* shares = attribute(p, cgltf_attribute_type_weights);
         const auto key = std::make_tuple((long long)cgltf_accessor_index(d, positions),
-                                         p.indices ? (long long)cgltf_accessor_index(d, p.indices) : -1LL);
+                                         p.indices ? (long long)cgltf_accessor_index(d, p.indices) : -1LL,
+                                         joints ? (long long)cgltf_accessor_index(d, joints) : -1LL);
         auto found = geometry_of.find(key);
         if (found != geometry_of.end()) return found->second;
         Json extras;
@@ -916,6 +1097,15 @@ struct Reader {
         indices.resize(indices.size() - indices.size() % 3);
         put(h, "indices", indices);
         if (p.targets_count > 0) put_targets(h, mesh, p, positions);
+        if (joints && shares) {
+            if (joints->type != cgltf_type_vec4 || shares->type != cgltf_type_vec4 || joints->count != positions->count ||
+                shares->count != positions->count)
+                fail(fn, "JOINTS_0 and WEIGHTS_0 must be one VEC4 for each vertex");
+            check(joints, kMostVertices, "JOINTS_0");
+            check(shares, kMostVertices, "WEIGHTS_0");
+            put(h, "joints", floats(joints, 4, "JOINTS_0"));
+            put(h, "jointweights", floats(shares, 4, "WEIGHTS_0"));
+        }
         return geometry_of[key] = h;
     }
 
@@ -925,6 +1115,21 @@ struct Reader {
         if (p.targets_count > kMostMorphs)
             fail(fn, "a mesh has " + std::to_string(p.targets_count) + " morph targets, at most " +
                      std::to_string(kMostMorphs) + " are read");
+        // Each target holds its moves, also a target without them, and its normals when it has them.
+        size_t blocks = 0;
+        for (cgltf_size t = 0; t < p.targets_count; t++) {
+            bool turns = false;
+            for (cgltf_size i = 0; i < p.targets[t].attributes_count; i++) {
+                const cgltf_attribute& a = p.targets[t].attributes[i];
+                if (!a.data) continue;
+                turns = turns || a.type == cgltf_attribute_type_normal;
+            }
+            blocks += turns ? 2 : 1;
+        }
+        if (blocks * (size_t)positions->count > kMostMorphVertices)
+            fail(fn, "the morph targets of a geometry hold at most " + std::to_string(kMostMorphVertices) +
+                     " vertices in all (a target counts its vertices once, and once more with \"normals\"), these would hold " +
+                     std::to_string(blocks * (size_t)positions->count));
         Prop all;
         all.type = Prop::Morphs;
         for (cgltf_size t = 0; t < p.targets_count; t++) {
@@ -1030,11 +1235,14 @@ struct Reader {
             if (!kind || kind->type != Json::Text) fail(fn, "the extras of a node have no \"kind\"");
             const int64_t h = make(kind->text, made.nodes);
             if (!is_node(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a node is not a node");
-            keep_pictures_below(extras, folder, true);
-            apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {"geometry", "material", "children", "lookat"}, fn);
+            keep_pictures_below(extras, folder, fn, true);
+            apply_entry(h, extras, [](const Json&) { return (int64_t)0; },
+                        {"geometry", "material", "children", "lookat", "bones", "bindmatrices", "animations"}, fn);
+            if (const Json* held = extras.member("animations")) playing.emplace_back(h, *held);
             if (find(h)->kind == Kind::Mesh) {
                 if (mesh && mesh->primitives_count >= 1 && mesh->primitives[0].type == cgltf_primitive_type_triangles) {
                     put(h, "geometry", (double)geometry(*mesh, mesh->primitives[0]));
+                    if (n.skin) skinned.emplace_back(h, n.skin);
                     const int64_t m = material(mesh->primitives[0].material);
                     if (m != 0) put(h, "material", (double)m);
                 } else if (const Json* held = extras.member("material")) {
@@ -1068,6 +1276,7 @@ struct Reader {
 
         if (single) {
             put(h, "geometry", (double)geometry(*mesh, mesh->primitives[0]));
+            if (n.skin) skinned.emplace_back(h, n.skin);
             put_weights(h, find(h)->geometry, n);
             const int64_t m = material(mesh->primitives[0].material);
             if (m != 0) put(h, "material", (double)m);
@@ -1078,6 +1287,7 @@ struct Reader {
                 const int64_t part = make("mesh", made.nodes);
                 offer(part, "name", name + "_" + std::to_string(i));
                 put(part, "geometry", (double)geometry(*mesh, p));
+                if (n.skin) skinned.emplace_back(part, n.skin);
                 put_weights(part, find(part)->geometry, n);
                 const int64_t m = material(p.material);
                 if (m != 0) put(part, "material", (double)m);
@@ -1131,6 +1341,7 @@ struct Reader {
         std::vector<Open> todo;
         for (cgltf_size i = scene->nodes_count; i-- > 0;) todo.push_back({scene->nodes[i], top, first_depth});
         std::vector<char> seen(d->nodes_count, 0);
+        node_handle.assign(d->nodes_count, 0);
         while (!todo.empty()) {
             const Open now = todo.back();
             todo.pop_back();
@@ -1141,6 +1352,8 @@ struct Reader {
                 fail(fn, "the tree is more than " + std::to_string(kDeepestTree) + " levels deep");
             std::vector<int64_t> parts;
             const int64_t h = node(*now.node, parts);
+            node_handle[index] = h;
+            node_index[h] = index;
             if (now.parent != 0) add(now.parent, h, fn);
             else top = h;
             for (const int64_t part : parts) add(h, part, fn);
@@ -1155,7 +1368,224 @@ struct Reader {
             if (!std::isfinite(len) || len == 0) continue;
             offer(light, "target", std::vector<double>{m[12] - m[8] / len, m[13] - m[9] / len, m[14] - m[10] / len});
         }
+        for (const auto& waiting : skinned) put_skin(waiting.first, *waiting.second);
+        put_animations(top);
         return top;
+    }
+
+    // Gives a mesh the joints of a skin as its bones, with the inverse bind
+    // matrices of the file, or unit matrices without them.
+    void put_skin(int64_t mesh, const cgltf_skin& skin) {
+        const Object* held = find(find(mesh)->geometry);
+        if (!held || held->joints.empty() || held->jointweights.empty()) return;
+        if (skin.joints_count < 1 || skin.joints_count > kMostBones)
+            fail(fn, "a skin has " + std::to_string(skin.joints_count) + " joints, 1 to " + std::to_string(kMostBones) + " are read");
+        std::vector<double> bones;
+        for (cgltf_size j = 0; j < skin.joints_count; j++) {
+            const cgltf_node* joint = skin.joints[j];
+            const int64_t bone = joint ? node_handle[cgltf_node_index(d, joint)] : 0;
+            if (bone == 0) fail(fn, "joint " + std::to_string(j) + " of a skin is no node of the scene that is read");
+            bones.push_back((double)bone);
+        }
+        const size_t n = std::min(held->joints.size(), held->jointweights.size());
+        for (size_t i = 0; i < n; i++)
+            if (held->jointweights[i] > 0 && held->joints[i] >= (double)skin.joints_count)
+                fail(fn, "vertex " + std::to_string(i / 4) + " names the joint " + std::to_string((long long)held->joints[i]) +
+                         ", its skin has " + std::to_string(skin.joints_count));
+        std::vector<double> bind;
+        if (const cgltf_accessor* a = skin.inverse_bind_matrices) {
+            if (a->type != cgltf_type_mat4 || a->count != skin.joints_count)
+                fail(fn, "the inverse bind matrices of a skin must be one MAT4 for each joint");
+            check(a, kMostBones, "the inverse bind matrices");
+            bind = floats(a, 16, "the inverse bind matrices");
+            for (const double v : bind)
+                if (!std::isfinite(v)) fail(fn, "an inverse bind matrix is not finite");
+        } else {
+            bind.assign((size_t)skin.joints_count * 16, 0.0);
+            for (size_t b = 0; b < (size_t)skin.joints_count; b++)
+                for (size_t i = 0; i < 16; i++) bind[b * 16 + i] = i % 5 == 0 ? 1.0 : 0.0;
+        }
+        put(mesh, "bones", bones);
+        put(mesh, "bindmatrices", bind);
+    }
+
+    // Gives a node a name a path can find it by, once in a load: one that
+    // has none, or the name of a sibling before it, is named by its number,
+    // followed by _ for as long as a sibling has that name.
+    void settle_name(int64_t h) {
+        if (!name_settled.emplace(h, true).second) return;
+        const int64_t above = find(h)->parent;
+        const Object* parent = find(above);
+        bool taken = find(h)->name.empty();
+        std::unordered_map<std::string, int64_t>* first = nullptr;
+        if (parent) {
+            const auto held = first_named.find(above);
+            if (held != first_named.end()) {
+                first = &held->second;
+            } else {
+                first = &first_named[above];
+                for (const int64_t kid : parent->children)
+                    if (const Object* sibling = find(kid)) first->emplace(sibling->name, kid);
+            }
+            if (!taken) {
+                const auto named = first->find(find(h)->name);
+                taken = named != first->end() && named->second != h;
+            }
+        }
+        if (!taken) return;
+        auto index = node_index.find(h);
+        std::string given = "node" + (index != node_index.end() ? std::to_string(index->second) : "_" + std::to_string(h));
+        while (first && first->count(given)) given += "_";
+        put(h, "name", given);
+        if (first) first->emplace(given, h);
+    }
+
+    // The path of a node below `player` as a track names it, worked out once
+    // in a load for each pair of them. False when the node does not lie below
+    // the player.
+    bool path_below(int64_t player, int64_t target, std::string& path) {
+        const auto known = path_of_pair.find(std::make_pair(player, target));
+        if (known != path_of_pair.end()) {
+            path = known->second.second;
+            return known->second.first;
+        }
+        std::pair<bool, std::string>& kept = path_of_pair[std::make_pair(player, target)];
+        kept.first = false;
+        std::vector<int64_t> way;
+        for (int64_t h = target; h != player; h = find(h)->parent) {
+            if (h == 0 || !find(h)) return false;
+            way.push_back(h);
+            if (way.size() > (size_t)kDeepestTree) return false;
+        }
+        path.clear();
+        for (size_t i = way.size(); i-- > 0;) {
+            const int64_t h = way[i];
+            settle_name(h);
+            path += (path.empty() ? "" : "/") + find(h)->name;
+            if (path.size() > kMostPathBytes)
+                fail(fn, "the path of a node an animation moves has more than " + std::to_string(kMostPathBytes) + " bytes");
+        }
+        kept.first = true;
+        kept.second = path;
+        return true;
+    }
+
+    // One track of a clip from a channel, for the node `target` below `player`.
+    void put_track(Prop& tracks, const cgltf_animation_channel& c, int64_t player, int64_t target, size_t per,
+                   const std::vector<std::string>& targets) {
+        std::string path;
+        if (!path_below(player, target, path)) return;
+        size_t bytes = path.size();
+        for (const std::string& name : targets) bytes += name.size();
+        clip_bytes += bytes;
+        track_bytes += bytes;
+        if (clip_bytes > kMostClipBytes)
+            fail(fn, "the paths and names in the tracks of an animation take more than " + std::to_string(kMostClipBytes) + " bytes");
+        if (track_bytes > kMostTrackBytes)
+            fail(fn, "the paths and names in the tracks of the file take more than " + std::to_string(kMostTrackBytes) + " bytes");
+        const cgltf_animation_sampler& s = *c.sampler;
+        const bool curve = s.interpolation == cgltf_interpolation_type_cubic_spline;
+        if (!s.input || !s.output) fail(fn, "a sampler of an animation has no input or no output");
+        if (s.input->type != cgltf_type_scalar) fail(fn, "the times of an animation must be of type SCALAR");
+        check(s.input, kMostClipNumbers, "the times of an animation");
+        const size_t keys = (size_t)s.input->count;
+        const cgltf_type wanted = c.target_path == cgltf_animation_path_type_rotation ? cgltf_type_vec4
+                                : c.target_path == cgltf_animation_path_type_weights ? cgltf_type_scalar : cgltf_type_vec3;
+        const size_t entries = keys * (curve ? 3 : 1) * (wanted == cgltf_type_scalar ? per : 1);
+        if (s.output->type != wanted || (size_t)s.output->count != entries)
+            fail(fn, "the values of an animation are " + std::to_string(s.output->count) + ", its " + std::to_string(keys) +
+                     " keys ask for " + std::to_string(entries) + " of the type of its property");
+        check(s.output, kMostClipNumbers, "the values of an animation");
+        Record r;
+        auto text = [&](const char* name, const std::string& value) {
+            Prop p; p.type = Prop::Text; p.text = value;
+            r.fields.emplace_back(name, std::move(p));
+        };
+        auto numbers = [&](const char* name, std::vector<double> value) {
+            Prop p; p.type = Prop::Vector; p.vector = std::move(value);
+            r.fields.emplace_back(name, std::move(p));
+        };
+        text("node", path);
+        text("property", wanted == cgltf_type_vec4 ? "quaternion" : wanted == cgltf_type_scalar ? "weights"
+                         : c.target_path == cgltf_animation_path_type_scale ? "scale" : "position");
+        text("interpolation", curve ? "cubicspline" : s.interpolation == cgltf_interpolation_type_step ? "step" : "linear");
+        if (wanted == cgltf_type_scalar) {
+            Prop names; names.type = Prop::Texts; names.texts = targets;
+            r.fields.emplace_back("targets", std::move(names));
+        }
+        numbers("times", floats(s.input, 1, "the times of an animation"));
+        numbers("values", floats(s.output, wanted == cgltf_type_vec4 ? 4 : wanted == cgltf_type_scalar ? 1 : 3, "the values of an animation"));
+        tracks.records.push_back(std::move(r));
+    }
+
+    // The animations of the file as clips. A clip the extras of a node play
+    // takes its paths from the first such node; without any, the top node
+    // plays all clips, the first with the weight 1.
+    void put_animations(int64_t top) {
+        if (d->animations_count == 0) return;
+        std::vector<int64_t> player(d->animations_count, 0);
+        for (const auto& held : playing) {
+            if (held.second.type != Json::Array) continue;
+            for (const Json& entry : held.second.items) {
+                const Json* clip = entry.member("clip");
+                if (!clip || clip->type != Json::Number || !std::isfinite(clip->number) || clip->number < 0 ||
+                    clip->number >= (double)d->animations_count || clip->number != std::floor(clip->number))
+                    fail(fn, "a node plays an animation the file does not have");
+                if (player[(size_t)clip->number] == 0) player[(size_t)clip->number] = held.first;
+            }
+        }
+        for (cgltf_size i = 0; i < d->animations_count; i++) {
+            const cgltf_animation& a = d->animations[i];
+            if (a.channels_count > kMostTracks)
+                fail(fn, "an animation has " + std::to_string(a.channels_count) + " channels, at most " +
+                         std::to_string(kMostTracks) + " are read");
+            const int64_t from = player[i] != 0 ? player[i] : top;
+            clip_bytes = 0;
+            Prop tracks;
+            tracks.type = Prop::Records;
+            for (cgltf_size k = 0; k < a.channels_count; k++) {
+                const cgltf_animation_channel& c = a.channels[k];
+                if (!c.sampler || !c.target_node) continue;
+                const int64_t target = node_handle[cgltf_node_index(d, c.target_node)];
+                if (target == 0) continue;
+                if (c.target_path == cgltf_animation_path_type_translation || c.target_path == cgltf_animation_path_type_rotation ||
+                    c.target_path == cgltf_animation_path_type_scale) {
+                    put_track(tracks, c, from, target, 1, {});
+                } else if (c.target_path == cgltf_animation_path_type_weights) {
+                    // The meshes of the node: itself, or one below it for each primitive.
+                    std::vector<int64_t> meshes;
+                    if (find(target)->kind == Kind::Mesh) meshes.push_back(target);
+                    else
+                        for (const int64_t kid : find(target)->children)
+                            if (find(kid) && find(kid)->kind == Kind::Mesh && !node_index.count(kid)) meshes.push_back(kid);
+                    for (const int64_t mesh : meshes) {
+                        const Object* held = find(find(mesh)->geometry);
+                        if (!held || held->morphs.empty()) continue;
+                        std::vector<std::string> names;
+                        for (const Morph& m : held->morphs) names.push_back(m.name);
+                        put_track(tracks, c, from, mesh, names.size(), names);
+                    }
+                }
+            }
+            const int64_t clip = make("clip", made.clips);
+            if (a.name) put(clip, "name", std::string(a.name));
+            set(clip, "tracks", tracks, fn);
+        }
+        if (playing.empty()) {
+            Prop all;
+            all.type = Prop::Records;
+            for (size_t i = 0; i < made.clips.size(); i++) {
+                Record r;
+                Prop clip; clip.type = Prop::Number; clip.number = (double)made.clips[i];
+                Prop share; share.type = Prop::Number; share.number = i == 0 ? 1.0 : 0.0;
+                r.fields.emplace_back("clip", std::move(clip));
+                r.fields.emplace_back("weight", std::move(share));
+                all.records.push_back(std::move(r));
+            }
+            set(top, "animations", all, fn);
+            return;
+        }
+        for (const auto& held : playing) set(held.first, "animations", animations_of(held.second, made.clips, fn), fn);
     }
 };
 
@@ -1169,6 +1599,176 @@ const char* result_text(cgltf_result r) {
         case cgltf_result_legacy_gltf: return "the file is glTF 1, only glTF 2 is read";
         default: return "the file cannot be read";
     }
+}
+
+bool listed(char** names, cgltf_size count, const char* name) {
+    for (cgltf_size i = 0; i < count; i++)
+        if (names[i] && std::strcmp(names[i], name) == 0) return true;
+    return false;
+}
+
+// The extension of a buffer view or buffer by its name, or nullptr.
+const cgltf_extension* extension_of(const cgltf_extension* list, cgltf_size count, const char* name) {
+    for (cgltf_size i = 0; i < count; i++)
+        if (list[i].name && std::strcmp(list[i].name, name) == 0) return &list[i];
+    return nullptr;
+}
+
+// A buffer that only stands in for the data of meshopt compressed buffer
+// views: it has no bytes of its own.
+bool fallback_buffer(const cgltf_buffer& b) {
+    for (const char* name : {"EXT_meshopt_compression", "KHR_meshopt_compression"}) {
+        const cgltf_extension* e = extension_of(b.extensions, b.extensions_count, name);
+        if (!e || !e->data) continue;
+        try {
+            const Json j = json_parse(e->data, "glTF");
+            const Json* f = j.member("fallback");
+            if (f && f->type == Json::Bool && f->flag) return true;
+        } catch (const jdError&) {
+        }
+    }
+    return false;
+}
+
+// Reads KHR_meshopt_compression of a buffer view, which the glTF reader
+// keeps as text, into the form EXT_meshopt_compression is read into. A
+// filter value only KHR_meshopt_compression knows is `color`.
+void read_khr_meshopt(cgltf_data* d, cgltf_buffer_view& v, bool& color, const char* fn) {
+    color = false;
+    const cgltf_extension* e = extension_of(v.extensions, v.extensions_count, "KHR_meshopt_compression");
+    if (!e) return;
+    const std::string where = "KHR_meshopt_compression of buffer view " + std::to_string(cgltf_buffer_view_index(d, &v));
+    Json j;
+    try {
+        j = json_parse(e->data ? e->data : "", fn);
+    } catch (const jdError&) {
+        fail(fn, where + " is not JSON");
+    }
+    auto whole = [&](const char* name, bool needed, cgltf_size& out) {
+        const Json* m = j.member(name);
+        if (!m) {
+            if (needed) fail(fn, where + " has no \"" + name + "\"");
+            return;
+        }
+        if (m->type != Json::Number || !(m->number >= 0) || m->number > 9007199254740992.0 ||
+            m->number != std::floor(m->number))
+            fail(fn, where + ": \"" + name + "\" is not a whole number of 0 or more");
+        out = (cgltf_size)m->number;
+    };
+    cgltf_meshopt_compression& mc = v.meshopt_compression;
+    mc = cgltf_meshopt_compression();
+    cgltf_size buffer = 0;
+    whole("buffer", true, buffer);
+    if (buffer >= d->buffers_count) fail(fn, where + " names buffer " + std::to_string(buffer) + ", which is not there");
+    mc.buffer = &d->buffers[buffer];
+    whole("byteOffset", false, mc.offset);
+    whole("byteLength", true, mc.size);
+    whole("byteStride", true, mc.stride);
+    whole("count", true, mc.count);
+    const Json* mode = j.member("mode");
+    const std::string m = mode && mode->type == Json::Text ? mode->text : "";
+    mc.mode = m == "ATTRIBUTES" ? cgltf_meshopt_compression_mode_attributes
+              : m == "TRIANGLES" ? cgltf_meshopt_compression_mode_triangles
+              : m == "INDICES"   ? cgltf_meshopt_compression_mode_indices
+                                 : cgltf_meshopt_compression_mode_invalid;
+    const Json* filter = j.member("filter");
+    const std::string f = filter && filter->type == Json::Text ? filter->text : "NONE";
+    if (f == "NONE") mc.filter = cgltf_meshopt_compression_filter_none;
+    else if (f == "OCTAHEDRAL") mc.filter = cgltf_meshopt_compression_filter_octahedral;
+    else if (f == "QUATERNION") mc.filter = cgltf_meshopt_compression_filter_quaternion;
+    else if (f == "EXPONENTIAL") mc.filter = cgltf_meshopt_compression_filter_exponential;
+    else if (f == "COLOR") {
+        mc.filter = cgltf_meshopt_compression_filter_none;
+        color = true;
+    } else fail(fn, where + ": the filter \"" + f + "\" is not known");
+    v.has_meshopt_compression = 1;
+}
+
+// Each buffer view compressed with EXT_meshopt_compression or
+// KHR_meshopt_compression: with MESHOPT its bytes are decoded into the view;
+// without MESHOPT the view keeps its uncompressed fallback data, and a view
+// without any is an error.
+void decode_meshopt(cgltf_data* d, const std::string& path, const char* fn) {
+    size_t decoded_bytes = 0;
+    for (cgltf_size i = 0; i < d->buffer_views_count; i++) {
+        cgltf_buffer_view& v = d->buffer_views[i];
+        bool color = false;
+        const bool khr = !v.has_meshopt_compression &&
+                         extension_of(v.extensions, v.extensions_count, "KHR_meshopt_compression") != nullptr;
+        if (khr) read_khr_meshopt(d, v, color, fn);
+        if (!v.has_meshopt_compression) continue;
+        const char* ext = khr ? "KHR_meshopt_compression" : "EXT_meshopt_compression";
+        const std::string where = std::string(ext) + " of buffer view " + std::to_string(i) + " in \"" + path + "\"";
+#ifndef MESHOPT
+        (void)decoded_bytes;
+        if (!v.buffer || !v.buffer->data)
+            fail(fn, where + ": this jdBasic was built without MESHOPT and the file has no uncompressed data for it");
+        continue;
+#else
+        const cgltf_meshopt_compression& mc = v.meshopt_compression;
+        const cgltf_buffer* from = mc.buffer;
+        if (!from || !from->data) fail(fn, where + ": the compressed bytes lie in a buffer that is not there");
+        if (mc.offset > from->size || mc.size > from->size - mc.offset)
+            fail(fn, where + ": the compressed bytes reach beyond their buffer");
+        const bool indices = mc.mode == cgltf_meshopt_compression_mode_triangles ||
+                             mc.mode == cgltf_meshopt_compression_mode_indices;
+        if (mc.mode == cgltf_meshopt_compression_mode_invalid) fail(fn, where + ": the mode is not known");
+        if (mc.mode == cgltf_meshopt_compression_mode_attributes && (mc.stride < 4 || mc.stride > 256 || mc.stride % 4 != 0))
+            fail(fn, where + ": the byteStride of ATTRIBUTES is " + std::to_string(mc.stride) + ", 4 to 256 in steps of 4");
+        if (indices && mc.stride != 2 && mc.stride != 4)
+            fail(fn, where + ": the byteStride of indices is " + std::to_string(mc.stride) + ", 2 or 4");
+        if (mc.mode == cgltf_meshopt_compression_mode_triangles && mc.count % 3 != 0)
+            fail(fn, where + ": the count of TRIANGLES is not a multiple of 3");
+        if (indices && (mc.filter != cgltf_meshopt_compression_filter_none || color))
+            fail(fn, where + ": indices take no filter");
+        if ((mc.filter == cgltf_meshopt_compression_filter_octahedral || color) && mc.stride != 4 && mc.stride != 8)
+            fail(fn, where + ": this filter needs a byteStride of 4 or 8");
+        if (mc.filter == cgltf_meshopt_compression_filter_quaternion && mc.stride != 8)
+            fail(fn, where + ": the QUATERNION filter needs a byteStride of 8");
+        if (mc.count < 1 || mc.count > kMostGltfBytes / mc.stride)
+            fail(fn, where + ": the count " + std::to_string(mc.count) + " is out of range");
+        const size_t bytes = (size_t)mc.count * (size_t)mc.stride;
+        if (bytes > v.size)
+            fail(fn, where + ": " + std::to_string(mc.count) + " x " + std::to_string(mc.stride) +
+                     " bytes do not fit into the " + std::to_string(v.size) + " bytes of the view");
+        decoded_bytes += (size_t)v.size;
+        if (decoded_bytes > kMostGltfBytes)
+            fail(fn, "the decoded buffer views of \"" + path + "\" have more than " + std::to_string(kMostGltfBytes) + " bytes");
+        void* out = std::calloc((size_t)v.size ? (size_t)v.size : 1, 1);
+        if (!out) fail(fn, "not enough memory");
+        if (v.data) std::free(v.data);
+        v.data = out;
+        const unsigned char* src = (const unsigned char*)from->data + mc.offset;
+        int r = 0;
+        if (mc.mode == cgltf_meshopt_compression_mode_attributes)
+            r = meshopt_decodeVertexBuffer(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        else if (mc.mode == cgltf_meshopt_compression_mode_triangles)
+            r = meshopt_decodeIndexBuffer(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        else
+            r = meshopt_decodeIndexSequence(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        if (r != 0) fail(fn, where + ": the compressed bytes cannot be decoded");
+        if (mc.filter == cgltf_meshopt_compression_filter_octahedral) meshopt_decodeFilterOct(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_quaternion) meshopt_decodeFilterQuat(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_exponential) meshopt_decodeFilterExp(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (color) meshopt_decodeFilterColor(out, (size_t)mc.count, (size_t)mc.stride);
+#endif
+    }
+}
+
+// A mesh compressed with KHR_draco_mesh_compression is read from the
+// uncompressed data the file may carry beside it; without that it is an error.
+void check_draco(const cgltf_data* d, const std::string& path, const char* fn) {
+    const std::string no = "\"" + path + "\" holds meshes compressed with KHR_draco_mesh_compression, which jdBasic does not "
+                           "read, and no uncompressed data for them";
+    if (listed(d->extensions_required, d->extensions_required_count, "KHR_draco_mesh_compression")) fail(fn, no);
+    for (cgltf_size m = 0; m < d->meshes_count; m++)
+        for (cgltf_size p = 0; p < d->meshes[m].primitives_count; p++) {
+            const cgltf_primitive& prim = d->meshes[m].primitives[p];
+            if (!prim.has_draco_mesh_compression) continue;
+            if (prim.indices && !prim.indices->buffer_view) fail(fn, no);
+            for (cgltf_size a = 0; a < prim.attributes_count; a++)
+                if (prim.attributes[a].data && !prim.attributes[a].data->buffer_view) fail(fn, no);
+        }
 }
 
 }  // namespace
@@ -1193,10 +1793,18 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
     const size_t slash = path.find_last_of("/\\");
     const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
 
+#ifndef MESHOPT
+    for (const char* name : {"EXT_meshopt_compression", "KHR_meshopt_compression"})
+        if (listed(d->extensions_required, d->extensions_required_count, name))
+            fail(fn, "\"" + path + "\" needs " + name + ", and this jdBasic was built without MESHOPT");
+#endif
+    check_draco(d, path, fn);
+
     size_t buffer_bytes = 0;
     for (cgltf_size i = 0; i < d->buffers_count; i++) {
         cgltf_buffer& b = d->buffers[i];
         if (b.data) continue;
+        if (!b.uri && fallback_buffer(b)) continue;
         buffer_bytes += b.size <= kMostGltfBytes ? (size_t)b.size : kMostGltfBytes + 1;
         if (buffer_bytes > kMostGltfBytes)
             fail(fn, "the buffers of the file have more than " + std::to_string(kMostGltfBytes) + " bytes in all");
@@ -1222,6 +1830,7 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
         const std::string uri = decoded(b.uri);
         if (!stays_below(uri))
             fail(fn, "the buffer \"" + uri + "\" does not lie beside or below the file");
+        if (names_device(uri)) fail(fn, "the buffer \"" + uri + "\" names a device, which a file may not name");
         const std::string held = read_file(folder + uri, kMostGltfBytes, fn);
         if (held.size() < b.size)
             fail(fn, "the buffer \"" + uri + "\" has " + std::to_string(held.size()) + " bytes, the file asks for " +
@@ -1231,6 +1840,7 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
         std::memcpy(b.data, held.data(), b.size);
         b.data_free_method = cgltf_data_free_method_memory_free;
     }
+    decode_meshopt(d, path, fn);
 
     Reader reader{fn, d, folder, made, {}, {}, {}, {}};
     return reader.tree();

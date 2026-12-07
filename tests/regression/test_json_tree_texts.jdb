@@ -1,0 +1,54 @@
+' A JSON tree stored again and again into a variable declared AS ARRAY or
+' AS MAP hands back its texts each time, at every depth. A number cell read
+' into a variable declared AS MAP stays a number: a key read on it raises
+' the interpreter's error. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+CONST HEAP_LIMIT = 65536
+DIM flat AS ARRAY = JSON.PARSE("[1]")
+DIM deep AS MAP = JSON.PARSE("{}")
+SUB Fill(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        flat = JSON.PARSE("[""a text long enough to show on every heap"", 2]")
+        deep = JSON.PARSE("{""rows"": [[""another text of some forty chars"", 1], {""t"": [""and a third text, inside a map""]}]}")
+    NEXT j
+ENDSUB
+Fill(200)
+DIM before AS INTEGER = SYS.HEAP()
+Fill(10000)
+DIM grown AS INTEGER = SYS.HEAP() - before
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    IF grown >= HEAP_LIMIT THEN PRINT "  grew by "; grown
+    Check(grown < HEAP_LIMIT, "10000 JSON trees with texts use no more heap")
+ENDIF
+Check(flat[0] = "a text long enough to show on every heap", "the last flat array reads back")
+Check(INSTR(JSON.STRINGIFY$(deep), "and a third text, inside a map") >= 0, "the last deep tree reads back")
+
+DIM cells AS ARRAY = JSON.PARSE("[{""n"": 1}, 7, 1.5, 140737488355000]")
+DIM k AS INTEGER = 0
+FOR k = 1 TO 3
+    DIM msg$ AS STRING = ""
+    TRY
+        DIM m AS MAP = cells[k]
+        DIM got AS VARIANT = m{"n"}
+        msg$ = "read " + TYPEOF(got)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(STARTSWITH(msg$, "Cannot index into"), "a number cell is no map (cell " + STR$(k) + "): " + msg$)
+NEXT k
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

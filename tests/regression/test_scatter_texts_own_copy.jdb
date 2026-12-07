@@ -1,0 +1,51 @@
+' A scatter of texts gives every cell its own copy: the array the texts
+' came from may go, and one text written to several cells is several texts.
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM a AS ARRAY = [1, 2, 3]
+SUB Fill(n AS INTEGER)
+    DIM b AS ARRAY = ["x" + STR$(n), "y" + STR$(n)]
+    a[[0, 1]] = b
+ENDSUB
+Fill(1)
+DIM junk AS ARRAY = SPLIT("qqqqqqqqqqqqqqqqqqqqqqqq,wwwwwwwwwwwwwwwwwwwwwwww", ",")
+Check(a[0] = "x1" ANDALSO a[1] = "y1" ANDALSO a[2] = 3, "texts scattered from a local array outlive it")
+Fill(2)
+Check(a[0] = "x2" ANDALSO a[1] = "y2", "a second scatter replaces the texts")
+
+DIM s$ AS STRING = "k"
+DIM t AS ARRAY = ["p", "q", "r"]
+t[[0, 2]] = s$ + "x"
+t[0] = "changed"
+Check(t[0] = "changed" ANDALSO t[2] = "kx" ANDALSO t[1] = "q", "one text scattered to two cells is two texts")
+
+CONST HEAP_LIMIT = 65536
+CONST PASSES = 20000
+SUB Churn(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM u AS ARRAY = ["p", "q", "r"]
+    FOR j = 1 TO n
+        u[[0, 1]] = s$ + "x"
+    NEXT j
+ENDSUB
+Churn(500)
+DIM h0 AS INTEGER = SYS.HEAP()
+Churn(PASSES)
+DIM h1 AS INTEGER = SYS.HEAP()
+Churn(2 * PASSES)
+DIM h3 AS INTEGER = SYS.HEAP()
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    DIM leaks AS BOOLEAN = h1 - h0 >= HEAP_LIMIT ANDALSO h3 - h1 >= HEAP_LIMIT
+    IF leaks THEN PRINT "  grew by "; h1 - h0; " over N and "; h3 - h1; " over the next 2N"
+    Check(NOT leaks, "a built text scattered into an array of texts uses no more heap")
+ENDIF
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

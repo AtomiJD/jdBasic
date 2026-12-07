@@ -117,13 +117,71 @@ bool morph_prop(const std::string& name, const Value& v, scene::Prop& out, const
     return false;
 }
 
-// "instances" and "instancecolors" are also given as an array of arrays.
+// A map as a record: each value a number, a string, TRUE or FALSE, an array of numbers or an array of strings.
+scene::Record record_of(const Value& v, const std::string& name, const char* fn) {
+    if (!is_plain_map(v))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs a map, or an array of maps");
+    scene::Record r;
+    for (auto& field : v.as_object()->fields) {
+        const Value& held = field.second;
+        scene::Prop p = prop_of(held);
+        if (p.type == scene::Prop::Other && held.type == ValueType::ARRAY && held.as_array()) {
+            p.type = scene::Prop::Texts;
+            for (auto& e : held.as_array()->elements) {
+                if (e.type != ValueType::STRING || !e.as_string())
+                    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + field.first + "\" in \"" + name +
+                                                          "\" needs an array of numbers or of strings");
+                p.texts.push_back(e.as_string()->data);
+            }
+        }
+        if (p.type == scene::Prop::Other)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + field.first + "\" in \"" + name +
+                                                  "\" has a value it cannot take");
+        r.fields.emplace_back(field.first, std::move(p));
+    }
+    return r;
+}
+
+// "instances", "instancecolors" and "instanceemissive" are also given as an array of arrays, and so are "joints" and "jointweights".
 scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
     scene::Prop morphing;
     if (morph_prop(name, v, morphing, fn)) return morphing;
-    const bool listed = (name == "instances" || name == "instancecolors") && v.type == ValueType::ARRAY &&
+    if (name == "tracks" || name == "animations") {
+        scene::Prop out;
+        out.type = scene::Prop::Records;
+        if (v.type == ValueType::ARRAY && v.as_array()) {
+            for (auto& e : v.as_array()->elements) out.records.push_back(record_of(e, name, fn));
+        } else {
+            out.records.push_back(record_of(v, name, fn));
+        }
+        return out;
+    }
+    // The six paths of a cube map.
+    if (name == "files" && v.type == ValueType::ARRAY && v.as_array() && !v.as_array()->elements.empty()) {
+        scene::Prop paths;
+        for (auto& e : v.as_array()->elements) {
+            if (e.type != ValueType::STRING || !e.as_string()) return prop_of(v);
+            paths.texts.push_back(e.as_string()->data);
+        }
+        paths.type = scene::Prop::Texts;
+        return paths;
+    }
+    const bool fours = name == "joints" || name == "jointweights";
+    const bool listed = (name == "instances" || name == "instancecolors" || name == "instanceemissive" || fours) &&
+                        v.type == ValueType::ARRAY &&
                         v.as_array() && !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
     if (!listed) return prop_of(v);
+    if (fours) {
+        scene::Prop out;
+        out.type = scene::Prop::Vector;
+        for (auto& e : v.as_array()->elements) {
+            const scene::Prop inner = prop_of(e);
+            if (inner.type != scene::Prop::Vector || inner.vector.size() != 4)
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs 4 numbers for each vertex");
+            out.vector.insert(out.vector.end(), inner.vector.begin(), inner.vector.end());
+        }
+        return out;
+    }
     const size_t each = name == "instances" ? 9 : 3;
     scene::Prop out;
     out.type = scene::Prop::Vector;
@@ -132,6 +190,24 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
         if (inner.type != scene::Prop::Vector || inner.vector.size() != each)
             throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs " + std::to_string(each) +
                                                   " numbers for each instance");
+        out.vector.insert(out.vector.end(), inner.vector.begin(), inner.vector.end());
+    }
+    return out;
+}
+
+// "positions" and "colors" of a "lines" or "points" node are also given as a matrix of 3 columns.
+scene::Prop prop_for(int64_t handle, const std::string& name, const Value& v, const char* fn) {
+    const bool rows = (name == "positions" || name == "colors") && v.type == ValueType::ARRAY && v.as_array() &&
+                      !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
+    if (!rows) return prop_for(name, v, fn);
+    const std::string kind = scene::get(handle, "kind", fn).text;
+    if (kind != "lines" && kind != "points") return prop_for(name, v, fn);
+    scene::Prop out;
+    out.type = scene::Prop::Vector;
+    for (auto& e : v.as_array()->elements) {
+        const scene::Prop inner = prop_of(e);
+        if (inner.type != scene::Prop::Vector || inner.vector.size() != 3)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs 3 numbers in each row");
         out.vector.insert(out.vector.end(), inner.vector.begin(), inner.vector.end());
     }
     return out;
@@ -163,6 +239,16 @@ Value value_of(const scene::Prop& p) {
             Value m = Value::make_object();
             for (const auto& w : p.weights) m.as_object()->set(w.first, Value::make_f64(w.second));
             return m;
+        }
+        case scene::Prop::Records: {
+            Value arr = Value::make_array();
+            for (const scene::Record& r : p.records) {
+                Value m = Value::make_object();
+                m.as_object()->lower_keys = true;
+                for (const auto& field : r.fields) m.as_object()->set(field.first, value_of(field.second));
+                arr.as_array()->elements.push_back(m);
+            }
+            return arr;
         }
         case scene::Prop::Morphs: {
             Value arr = Value::make_array();
@@ -220,6 +306,7 @@ Value dump_part(int64_t handle, const char* fn) {
     m.as_object()->set("kind", Value::make_string(scene::kind_name(o->kind)));
     put_own_properties(m, handle, fn);
     if (!o->morphs.empty()) m.as_object()->set("morphs", value_of(scene::get(handle, "morphs", fn)));
+    if (!o->joints.empty() && !o->jointweights.empty()) m.as_object()->set("joints", Value::make_bool(true));
     return m;
 }
 
@@ -251,7 +338,12 @@ Value dump_node(int64_t handle, const char* fn) {
         fields->set("geometry", dump_part(o.geometry, fn));
         fields->set("material", dump_part(o.material, fn));
         if (!o.weights.empty()) fields->set("weights", value_of(scene::get(handle, "weights", fn)));
+        if (!o.bones.empty()) fields->set("bones", value_of(scene::get(handle, "bones", fn)));
+        if (!o.instanceemissive.empty())
+            fields->set("instanceemissive", value_of(scene::get(handle, "instanceemissive", fn)));
+        if (o.sortfaces) fields->set("sortfaces", Value::make_bool(true));
     }
+    if (!o.animations.empty()) fields->set("animations", value_of(scene::get(handle, "animations", fn)));
     return m;
 }
 
@@ -363,9 +455,13 @@ void register_scene_builtins(VM& vm) {
                 // The other arrays of a "geometry" are measured against its vertices.
                 auto& fields = args[1].as_object()->fields;
                 for (auto& field : fields)
-                    if (field.first == "positions") scene::set(h, field.first, prop_of(field.second), fn);
+                    if (field.first == "positions") scene::set(h, field.first, prop_for(h, field.first, field.second, fn), fn);
                 for (auto& field : fields)
-                    if (field.first != "positions") scene::set(h, field.first, prop_for(field.first, field.second, fn), fn);
+                    if (field.first != "positions" && field.first != "bindmatrices")
+                        scene::set(h, field.first, prop_for(h, field.first, field.second, fn), fn);
+                // The bind matrices are measured against the bones.
+                for (auto& field : fields)
+                    if (field.first == "bindmatrices") scene::set(h, field.first, prop_of(field.second), fn);
             } catch (...) {
                 scene::free_object(h, fn);
                 throw;
@@ -377,7 +473,8 @@ void register_scene_builtins(VM& vm) {
     vm.register_native("SCENE.SET", 3, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.SET";
         const std::string name = text_arg(args[1], fn, "the property name");
-        scene::set(handle_arg(args[0], fn), name, prop_for(name, args[2], fn), fn);
+        const int64_t h = handle_arg(args[0], fn);
+        scene::set(h, name, prop_for(h, name, args[2], fn), fn);
         return Value::make_none();
     });
 

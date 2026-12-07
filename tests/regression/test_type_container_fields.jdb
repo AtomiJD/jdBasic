@@ -1,0 +1,87 @@
+' A member declared AS ARRAY or AS MAP keeps the container written into it:
+' its length, its cells and its keys read back, a position or a key written
+' through the member reaches the instance, and a SUB handed the instance
+' changes the member for the caller. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+TYPE Bag
+    rows AS ARRAY
+    data AS MAP
+    label AS STRING
+ENDTYPE
+
+SUB Refill(p AS Bag)
+    p.rows = [1, 2]
+    p.rows[0] = 5
+    p.data = JSON.PARSE("{""q"": ""text""}")
+    p.data["n"] = 3
+ENDSUB
+
+FUNC TakeLocal(p AS Bag) AS INTEGER
+    DIM local AS ARRAY = [10, 20, 30, 40]
+    p.rows = local
+    RETURN LEN(p.rows)
+ENDFUNC
+
+DIM b AS Bag
+Check(LEN(b.rows) = 0, "an unset array member is empty")
+Check(LEN(b.data) = 0, "an unset map member is empty")
+
+b.rows = [7, 8, 9]
+Check(LEN(b.rows) = 3, "array member LEN: " + STR$(LEN(b.rows)))
+Check(b.rows[1] = 8, "array member index read")
+b.rows[1] = 42
+Check(b.rows[1] = 42, "array member index write")
+Check(b.rows[0] + b.rows[2] = 16, "the other cells stay")
+
+b.data = {"a": 1}
+Check(b.data{"a"} = 1, "map member from a literal")
+b.data = JSON.PARSE("{""k"": 7}")
+Check(b.data{"k"} = 7, "map member from JSON.PARSE")
+Check(TYPEOF(b.data{"a"}) = "NONE", "the old map's key is gone")
+b.data["z"] = 5
+Check(b.data{"z"} = 5, "map member key write")
+Check(LEN(b.data) = 2, "map member holds two keys")
+
+b.rows = JSON.PARSE("[""a"", 2, ""c""]")
+Check(LEN(b.rows) = 3, "array member from JSON.PARSE")
+Check(b.rows[0] = "a" ANDALSO b.rows[2] = "c", "text cells read back")
+b.rows[1] = "word"
+Check(b.rows[1] = "word", "a text written into a cell")
+
+DIM old AS ARRAY = b.rows
+b.rows = [9]
+Check(LEN(b.rows) = 1 ANDALSO b.rows[0] = 9, "reassigned array member")
+Check(LEN(old) = 3 ANDALSO old[1] = "word", "the array read before stays whole")
+
+Refill(b)
+Check(LEN(b.rows) = 2 ANDALSO b.rows[0] = 5, "a SUB rewrites the array member")
+Check(b.data{"q"} = "text" ANDALSO b.data{"n"} = 3, "a SUB rewrites the map member")
+
+Check(TakeLocal(b) = 4, "a FUNC stores its local array")
+Check(b.rows[3] = 40, "the stored local outlives the FUNC")
+
+DIM bags[2] AS Bag
+bags[1].rows = ["x", 4]
+bags[1].data = {"w": "y"}
+Check(LEN(bags[1].rows) = 2 ANDALSO bags[1].rows[0] = "x", "array member of a cell")
+Check(bags[1].data{"w"} = "y", "map member of a cell")
+Check(LEN(bags[0].rows) = 0, "the other cell's member stays empty")
+
+b.label = "kept"
+Check(b.label = "kept", "a text member beside them")
+Check(INSTR(STR$(b), """ROWS"": [10, 20, 30, 40]") >= 0, "the instance text shows the array: " + STR$(b))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

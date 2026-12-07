@@ -1,0 +1,193 @@
+' An array indexed with an array of positions: a read gathers the cells at
+' those positions, a write scatters a value, or the cells of an array value
+' in turn, over them. The positions may sit in a variable, come from a FUNC,
+' or be read back out of a cell of another array, at the top level and in a
+' SUB. Both backends alike.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Shown$(v AS VARIANT) AS STRING
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+FUNC Picks() AS ARRAY
+    DIM r AS ARRAY = []
+    r = APPEND(r, 1)
+    r = APPEND(r, 6)
+    RETURN r
+ENDFUNC
+
+' Gather and scatter with a direct array of positions.
+DIM store AS ARRAY = IOTA(8, 10)
+DIM members AS ARRAY = [2, 5]
+Check(Shown$(store[members]) = "[12,15]", "gather with a literal array of positions")
+DIM built AS ARRAY = []
+built = APPEND(built, 2)
+built = APPEND(built, 5)
+Check(Shown$(store[built]) = "[12,15]", "gather with a built array of positions")
+DIM g AS ARRAY = store[built]
+Check(SUM(g) = 27, "gather into a DIM")
+Check(SUM(store[built] * 2) = 54, "gather inside an expression")
+store[members] = 7
+Check(Shown$(store) = "[10,11,7,13,14,7,16,17]", "scatter a number")
+DIM vals AS ARRAY = [70, 71]
+store[members] = vals
+Check(Shown$(store) = "[10,11,70,13,14,71,16,17]", "scatter an array of values")
+DIM three AS ARRAY = [0, 3, 7]
+store[three] = [1, 2]
+Check(Shown$(store) = "[1,11,70,2,14,71,16,1]", "scatter cycles the values over more positions")
+
+' Positions from a FUNC.
+store = IOTA(8, 10)
+Check(Shown$(store[Picks()]) = "[11,16]", "gather at positions a FUNC answers")
+store[Picks()] = 0
+Check(Shown$(store) = "[10,0,12,13,14,15,0,17]", "scatter at positions a FUNC answers")
+
+' Positions read back out of a cell: the variable carries its kind at run time.
+store = IOTA(8, 10)
+DIM rec AS ARRAY = ZEROS([2])
+rec[0] = members
+DIM back AS ARRAY = rec[0]
+Check(Shown$(back) = "[2,5]", "positions read back out of a cell")
+Check(Shown$(store[back]) = "[12,15]", "gather with positions out of a cell")
+PRINT "  gathered "; store[back]
+DIM gb AS ARRAY = store[back]
+Check(LEN(gb) = 2 ANDALSO SUM(gb) = 27, "gather with positions out of a cell into a DIM")
+store[back] = 9
+Check(Shown$(store) = "[10,11,9,13,14,9,16,17]", "scatter a number at positions out of a cell")
+store[back] = [1, 2]
+Check(Shown$(store) = "[10,11,1,13,14,2,16,17]", "scatter values at positions out of a cell")
+
+' A variable declared AS ARRAY that holds a number out of a mixed array
+' reads and writes one cell.
+DIM mixed AS ARRAY = [[2, 5], 4]
+DIM one AS ARRAY = mixed[1]
+Check(Shown$(store[one]) = "14", "a single position out of a cell reads one cell")
+store[one] = 40
+Check(Shown$(store) = "[10,11,1,13,40,2,16,17]", "a single position out of a cell writes one cell")
+
+' Texts scattered keep their kind.
+DIM words AS ARRAY = ["a", "b", "c", "d"]
+DIM wpos AS ARRAY = [0, 3]
+words[wpos] = "z"
+Check(words[0] + words[1] + words[3] = "zbz", "scatter a text")
+Check(Shown$(words[wpos]) = "[""z"",""z""]", "gather texts")
+
+' A scatter outside the array, or without values, is the interpreter's error.
+DIM msg$ AS STRING = ""
+TRY
+    DIM far AS ARRAY = [1, 99]
+    store[far] = 0
+    msg$ = "no error"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "out of bounds") >= 0, "scatter outside the array: " + msg$)
+TRY
+    DIM empty_vals AS ARRAY = []
+    store[members] = empty_vals
+    msg$ = "no error"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "no values") >= 0, "scatter without values: " + msg$)
+
+' The same through arrays nested in cells, inside SUBs.
+DIM pool AS ARRAY = IOTA(8, 10)
+DIM plan AS ARRAY = [[], []]
+
+SUB Fill()
+    DIM r AS ARRAY = ZEROS([3])
+    DIM m AS ARRAY = []
+    m = APPEND(m, 2)
+    m = APPEND(m, 5)
+    r[0] = m
+    r[1] = pool[m]
+    r[2] = pool[m] - 9
+    DIM grown AS ARRAY = ZEROS([1])
+    grown[0] = r
+    DIM p AS ARRAY = ZEROS([2])
+    p[0] = grown
+    plan = p
+ENDSUB
+
+SUB Work()
+    DIM waves AS ARRAY = plan[0]
+    DIM r AS ARRAY = waves[0]
+    DIM m AS ARRAY = r[0]
+    Check(Shown$(m) = "[2,5]", "positions through nested cells in a SUB")
+    Check(Shown$(pool[m]) = "[12,15]", "gather through nested cells in a SUB")
+    PRINT "  gathered in a SUB "; pool[m]
+    DIM l1 AS ARRAY = pool[m]
+    DIM along AS ARRAY = pool[m] - 9
+    DIM i AS INTEGER
+    DIM rise AS ARRAY = []
+    FOR i = 1 TO 3
+        DIM cur AS ARRAY = SQR(CLAMP(l1 * l1 - along * along, 0, 1000000))
+        rise = cur
+    NEXT i
+    Check(LEN(rise) = 2, "an array expression over gathered arrays in a loop stays an array")
+    Check(Shown$(INT(rise * 1000)) = "[11618,13747]", "its values: " + Shown$(rise))
+    DIM v AS ARRAY = ZEROS([LEN(m)]) + 7
+    pool[m] = v
+    Check(Shown$(pool) = "[10,11,7,13,14,7,16,17]", "scatter through nested cells in a SUB")
+    pool[m] = 3
+    Check(Shown$(pool) = "[10,11,3,13,14,3,16,17]", "scatter a number through nested cells in a SUB")
+    DIM inner AS ARRAY = r[1]
+    DIM flip AS ARRAY = [1, 0]
+    inner[flip] = [1, 2]
+    Check(Shown$(inner) = "[2,1]", "scatter into an array read out of a cell: " + Shown$(inner))
+    pool = IOTA(8, 10)
+    Check(Shown$(pool[r[0]]) = "[12,15]", "gather with a cell read as the positions")
+    pool[r[0]] = 4
+    Check(Shown$(pool) = "[10,11,4,13,14,4,16,17]", "scatter with a cell read as the positions")
+ENDSUB
+
+Fill()
+Work()
+
+' A single position decided at run time stores an array value whole.
+store = IOTA(8, 10)
+store[one] = [1, 2]
+Check(LEN(store[4]) = 2 ANDALSO Shown$(store) = "[10,11,12,13,[1,2],15,16,17]", "an array stored at one position out of a cell")
+
+' A scatter replaces cells that hold rows.
+DIM grid AS ARRAY = [[1, 2], [3, 4], [5, 6]]
+DIM gp AS ARRAY = [0, 2]
+grid[gp] = 0
+Check(Shown$(grid) = "[0,[3,4],0]", "a number scattered over rows replaces them")
+
+' A value made for the scatter goes once its cells are written.
+CONST HEAP_LIMIT = 65536
+DIM churn AS ARRAY = IOTA(8, 10)
+SUB Churn(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        churn[members] = ZEROS([2]) + j
+        churn[members] = [j, j]
+        churn[members] = members * j
+    NEXT j
+ENDSUB
+Churn(200)
+DIM before AS INTEGER = SYS.HEAP()
+Churn(20000)
+DIM heap_grown AS INTEGER = SYS.HEAP() - before
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    IF heap_grown >= HEAP_LIMIT THEN PRINT "  grew by "; heap_grown
+    Check(heap_grown < HEAP_LIMIT, "20000 scatters of new arrays use no more heap")
+ENDIF
+Check(Shown$(churn) = "[10,11,40000,13,14,100000,16,17]", "the last scatter reads back")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -883,6 +883,9 @@ void VM::register_system_builtins() {
 #if defined(OPENGL) && defined(JOLT)
         if (name == "JOLT") on = true;
 #endif
+#if defined(OPENGL) && defined(MESHOPT)
+        if (name == "MESHOPT") on = true;
+#endif
 #ifdef MINIAUDIO
         if (name == "MINIAUDIO") on = true;
 #endif
@@ -1283,11 +1286,12 @@ void VM::register_system_builtins() {
         return Value::make_none();
     });
 
-    register_native("__EVENT_RAISE", [this](const std::vector<Value>& args) -> Value {
+    // RAISEEVENT hands its data as one array literal (see the parser).
+    register_native("__EVENT_RAISE", 2, 2, [this](const std::vector<Value>& args) -> Value {
         std::string event_name = args[0].as_string()->data;
-        std::vector<Value> data;
-        for (size_t i = 1; i < args.size(); i++) data.push_back(args[i]);
-        event_raise(event_name, data);
+        if (args[1].type != ValueType::ARRAY)
+            throw std::runtime_error("__EVENT_RAISE: the event data must be an array");
+        event_raise(event_name, args[1].as_array()->elements);
         return Value::make_none();
     });
 }

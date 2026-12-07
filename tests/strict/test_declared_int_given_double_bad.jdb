@@ -1,0 +1,13 @@
+' -c refuses a DOUBLE assigned to a global declared AS INTEGER, in the main
+' program and in a SUB compiled before it; CINT() is the explicit form.
+DIM whole AS INTEGER = 0
+DIM half AS DOUBLE = 2.5
+SUB Store(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        whole = half * j
+    NEXT j
+ENDSUB
+whole = half
+Store(2)
+PRINT whole

@@ -1,0 +1,127 @@
+' PHYSICS.JOINT demo - a chain between two posts, a wheel on a hinge motor,
+' a ball on a spring and a balloon on a string.
+' Space gives the chain a kick, C cuts the chain in the middle, M turns the
+' motor the other way, R builds everything again, ESC ends it.
+' Needs a build with GFX OPENGL JOLT.
+
+IF NOT OS.FEATURE("JOLT") THEN
+    PRINT "This demo needs a build with the JOLT flag."
+    END
+ENDIF
+
+GL.WINDOW(1100, 680, "PHYSICS - joints")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [24, 28, 40]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 42, "position": [4, 4.5, 16]})
+SCENE.SET(eye, "lookat", [4, 3, 0])
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 10, 8], "intensity": 1.1}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [70, 60, 50], "intensity": 0.6}))
+
+DIM stone AS INTEGER = SCENE.CREATE("standard", {"color": [120, 130, 140], "roughness": 0.9})
+DIM steel AS INTEGER = SCENE.CREATE("standard", {"color": [200, 205, 215], "roughness": 0.35, "metalness": 0.8})
+DIM wood AS INTEGER = SCENE.CREATE("standard", {"color": [190, 140, 80], "roughness": 0.7})
+DIM rubber AS INTEGER = SCENE.CREATE("standard", {"color": [230, 60, 70], "roughness": 0.3})
+DIM twine AS INTEGER = SCENE.CREATE("standard", {"color": [240, 240, 240], "roughness": 0.8})
+
+DIM post_geo AS INTEGER = SCENE.CREATE("box", {"width": 0.3, "height": 5, "depth": 0.3})
+DIM link_geo AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.14})
+DIM knot_geo AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.04})
+DIM blade_geo AS INTEGER = SCENE.CREATE("box", {"width": 2.4, "height": 0.25, "depth": 0.15})
+
+DIM parts AS ARRAY = []
+DIM chain_joints AS ARRAY = []
+DIM chain_links AS ARRAY = []
+DIM motor_joint AS INTEGER = 0
+DIM motor_speed AS DOUBLE = 120
+
+' A mesh in the scene that the next build takes away again.
+FUNC Part(geo AS INTEGER, mat AS INTEGER, at AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": mat, "position": at})
+    SCENE.ADD(world, made)
+    parts = APPEND(parts, made)
+    RETURN made
+ENDFUNC
+
+SUB Build()
+    DIM k AS INTEGER
+    PHYSICS.CLEAR()
+    FOR k = 0 TO LEN(parts) - 1
+        SCENE.FREE(parts[k])
+    NEXT k
+    parts = []
+    chain_joints = []
+    chain_links = []
+
+    PHYSICS.BODY(Part(SCENE.CREATE("box", {"width": 40, "height": 1, "depth": 20}), stone, [0, -0.5, 0]), {"motion": "static"})
+
+    ' The chain: 20 links on ropes of at most 0.5 between two posts 8 apart.
+    DIM post_a AS INTEGER = PHYSICS.BODY(Part(post_geo, stone, [0, 2.5, 0]), {"motion": "static"})
+    DIM post_b AS INTEGER = PHYSICS.BODY(Part(post_geo, stone, [8, 2.5, 0]), {"motion": "static"})
+    DIM before AS INTEGER = post_a
+    DIM hold AS ARRAY = [0, 5, 0]
+    DIM piece AS INTEGER
+    FOR k = 1 TO 20
+        piece = PHYSICS.BODY(Part(link_geo, steel, [k * 8 / 21, 5, 0]), {"shape": "sphere", "radius": 0.14, "damping": 0.3})
+        chain_joints = APPEND(chain_joints, PHYSICS.JOINT(piece, before, {"kind": "distance", "anchorb": hold, "min": 0, "max": 0.5}))
+        chain_links = APPEND(chain_links, piece)
+        before = piece
+        hold = [k * 8 / 21, 5, 0]
+    NEXT k
+    PHYSICS.JOINT(before, post_b, {"kind": "distance", "anchorb": [8, 5, 0], "min": 0, "max": 0.5})
+
+    ' The wheel: a blade on a hinge whose motor turns it.
+    DIM blade AS INTEGER = PHYSICS.BODY(Part(blade_geo, wood, [-3, 3, 0]), {"mass": 2})
+    motor_joint = PHYSICS.JOINT(blade, 0, {"kind": "hinge", "axis": [0, 0, 1], "speed": motor_speed, "torque": 200})
+
+    ' The ball on a spring, let go below its rest length.
+    DIM bob AS INTEGER = PHYSICS.BODY(Part(SCENE.CREATE("sphere", {"radius": 0.3}), rubber, [11, 2, 0]), {"shape": "sphere", "radius": 0.3, "mass": 3})
+    PHYSICS.JOINT(bob, 0, {"kind": "spring", "anchorb": [11, 5.5, 0], "length": 2, "frequency": 1, "damping": 0.05})
+
+    ' The balloon: it rises and pulls its string taut over a weight.
+    DIM weight AS INTEGER = PHYSICS.BODY(Part(SCENE.CREATE("box", {"width": 0.4, "height": 0.4, "depth": 0.4}), stone, [4, 0.2, 3]), {"mass": 5})
+    before = weight
+    hold = [4, 0.4, 3]
+    FOR k = 1 TO 10
+        piece = PHYSICS.BODY(Part(knot_geo, twine, [4, 0.4 + k * 0.25, 3]), {"shape": "sphere", "radius": 0.04, "mass": 0.01, "damping": 0.5})
+        PHYSICS.JOINT(piece, before, {"kind": "distance", "anchorb": hold, "min": 0})
+        before = piece
+        hold = [4, 0.4 + k * 0.25, 3]
+    NEXT k
+    DIM balloon AS INTEGER = PHYSICS.BODY(Part(SCENE.CREATE("sphere", {"radius": 0.45}), rubber, [4, 3.4, 3]), {"shape": "sphere", "radius": 0.45, "mass": 0.2, "gravity": -1.5, "damping": 0.6})
+    PHYSICS.JOINT(balloon, before, {"kind": "distance", "anchor": [4, 2.95, 3], "min": 0})
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+    IF key_name$ = "R" THEN Build()
+    IF key_name$ = "Space" THEN PHYSICS.PUSH(chain_links[9], [0, 6, 4])
+    IF key_name$ = "C" ANDALSO LEN(chain_joints) > 10 THEN
+        PHYSICS.FREE(chain_joints[10])
+        chain_joints = []
+    ENDIF
+    IF key_name$ = "M" THEN
+        motor_speed = -motor_speed
+        PHYSICS.SET(motor_joint, "speed", motor_speed)
+    ENDIF
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+Build()
+
+DO
+    PHYSICS.STEP()
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

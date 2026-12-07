@@ -1,0 +1,496 @@
+' Domino chain - a ball rolls down a ramp into the first of some 400
+' dominoes. The wave runs out along a spiral, over a flight of steps and
+' down again, splits at a fork, and each arm ends in a row of dominoes that
+' grow until a giant falls and sets off confetti and fireworks. The camera
+' follows the front of the wave.
+'
+'   jdBasic domino_chain.jdb          watch it: Space starts the ball (it starts
+'                                     by itself after 3 seconds), R sets all up
+'                                     again, ESC ends it
+'   jdBasic domino_chain.jdb check    a bot presses Space and plays the run
+'                                     without a window, checks that every
+'                                     domino fell and writes domino_chain.png
+'
+' Needs a build with GFX OPENGL JOLT.
+
+OPTION "EXPLICIT"
+
+IMPORT PLAYTEST
+
+IF NOT OS.FEATURE("JOLT") ORELSE NOT OS.FEATURE("OPENGL") THEN
+    PRINT "This demo needs a build with the OPENGL and JOLT flags."
+    END
+ENDIF
+
+DIM how$ AS STRING = "show"
+DIM given AS ARRAY = OS.ARGS()
+IF LEN(given) > 1 THEN how$ = LCASE$(given[1])
+DIM with_window AS BOOLEAN = how$ <> "check"
+
+CONST GAP = 0.45
+CONST SPIRAL_START = 3.2
+CONST SPIRAL_END = 9.5
+CONST SPIRAL_PITCH = 1.7
+CONST RISE = 0.12
+CONST FORK_TURN = 22
+CONST FORK_ROW = 10
+CONST GROWTH = 1.3
+CONST N_GROW = 5
+CONST NEVER = 1000000
+
+IF with_window THEN
+    GL.WINDOW(1280, 720, "Domino chain")
+ELSE
+    TAPE.BOT()
+ENDIF
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [164, 190, 226], "fog": "linear", "fognear": 60, "fogfar": 220, "fogcolor": [164, 190, 226]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 42, "far": 400, "position": [22, 16, 22]})
+SCENE.SET(eye, "lookat", [0, 0, 0])
+SCENE.SET(eye, "bloom", 0.35)
+SCENE.SET(eye, "bloomradius", 0.5)
+SCENE.SET(eye, "tonemap", "aces")
+SCENE.SET(eye, "vignette", 0.25)
+
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [28, 24, 10], "color": [255, 232, 200], "intensity": 1.0, "castshadow": TRUE, _
+    "shadowsize": 2048, "shadowbox": 60, "shadowfar": 140, "cascades": 4, "cascadesplit": 0.8})
+SCENE.ADD(world, sun)
+DIM sky AS INTEGER = SCENE.CREATE("hemisphere", {"color": [170, 200, 255], "groundcolor": [90, 80, 70], "intensity": 0.45})
+SCENE.ADD(world, sky)
+
+DIM floor_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 200, "height": 1, "depth": 200}), _
+    "material": SCENE.CREATE("standard", {"color": [226, 220, 208], "roughness": 0.95}), "position": [0, -0.5, 0], "receiveshadow": TRUE})
+SCENE.ADD(world, floor_node)
+PHYSICS.BODY(floor_node, {"motion": "static", "friction": 0.8})
+
+' ── the colours of the line ──────────────────────────────
+
+FUNC Rainbow(turn AS DOUBLE) AS ARRAY
+    DIM sixth AS DOUBLE = (turn - FLOOR(turn)) * 6
+    DIM rising AS DOUBLE = sixth - FLOOR(sixth)
+    DIM lo AS DOUBLE = 60
+    DIM hi AS DOUBLE = 245
+    DIM up AS DOUBLE = lo + (hi - lo) * rising
+    DIM down AS DOUBLE = hi - (hi - lo) * rising
+    SWITCH INT(sixth)
+        CASE 0
+            RETURN [hi, up, lo]
+        CASE 1
+            RETURN [down, hi, lo]
+        CASE 2
+            RETURN [lo, hi, up]
+        CASE 3
+            RETURN [lo, down, hi]
+        CASE 4
+            RETURN [up, lo, hi]
+    ENDSWITCH
+    RETURN [hi, lo, down]
+ENDFUNC
+
+CONST N_PAINTS = 36
+DIM paints AS ARRAY = []
+DIM p AS INTEGER = 0
+FOR p = 0 TO N_PAINTS - 1
+    paints = APPEND(paints, SCENE.CREATE("standard", {"color": Rainbow(p / N_PAINTS), "roughness": 0.45}))
+NEXT p
+DIM stone AS INTEGER = SCENE.CREATE("standard", {"color": [150, 150, 158], "roughness": 0.9})
+DIM steel AS INTEGER = SCENE.CREATE("standard", {"color": [230, 232, 240], "roughness": 0.2, "metalness": 0.9})
+
+' ── the dominoes ─────────────────────────────────────────
+
+' One domino is 0.5 wide, 1 high and 0.12 thick and falls along its z.
+' tiles holds the nodes in the order the wave reaches them; homes holds
+' where each one stands, [x, y, z, heading in degrees], sides the unit
+' vector [x, z] from a domino to where the camera stands to watch it.
+DIM tile_geo AS INTEGER = SCENE.CREATE("box", {"width": 0.5, "height": 1, "depth": 0.12})
+DIM tiles AS ARRAY = []
+DIM bodies AS ARRAY = []
+DIM homes AS ARRAY = []
+DIM sides AS ARRAY = []
+
+FUNC Heading(tx AS DOUBLE, tz AS DOUBLE) AS DOUBLE
+    RETURN DEGREES(ATAN2(tx, tz))
+ENDFUNC
+
+SUB AddTile(x AS DOUBLE, base AS DOUBLE, z AS DOUBLE, heading AS DOUBLE, grow AS DOUBLE, side_x AS DOUBLE, side_z AS DOUBLE)
+    DIM paint AS INTEGER = paints[LEN(tiles) MOD N_PAINTS]
+    DIM home AS ARRAY = [x, base + 0.5 * grow, z, heading]
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": tile_geo, "material": paint, "position": [home[0], home[1], home[2]], _
+        "rotation": [0, heading, 0], "scale": [grow, grow, grow], "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(world, node)
+    tiles = APPEND(tiles, node)
+    bodies = APPEND(bodies, PHYSICS.BODY(node, {"asleep": TRUE, "friction": 0.6}))
+    homes = APPEND(homes, [home])
+    sides = APPEND(sides, [[side_x, side_z]])
+ENDSUB
+
+' A block under a domino that stands above the floor.
+SUB AddStep(x AS DOUBLE, top AS DOUBLE, z AS DOUBLE, heading AS DOUBLE)
+    DIM block AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1.1, "height": top, "depth": GAP}), "material": stone, _
+        "position": [x, top / 2, z], "rotation": [0, heading, 0], "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(world, block)
+    PHYSICS.BODY(block, {"motion": "static", "friction": 0.8})
+ENDSUB
+
+' The spiral: r grows by SPIRAL_PITCH with every turn.
+DIM angle AS DOUBLE = 0
+DIM r AS DOUBLE = SPIRAL_START
+DIM dr AS DOUBLE = SPIRAL_PITCH / (2 * MATH.PI)
+DIM tx AS DOUBLE = 0
+DIM tz AS DOUBLE = 1
+DIM x AS DOUBLE = 0
+DIM z AS DOUBLE = 0
+DO WHILE r < SPIRAL_END
+    x = r * COS(angle)
+    z = r * SIN(angle)
+    tx = dr * COS(angle) - r * SIN(angle)
+    tz = dr * SIN(angle) + r * COS(angle)
+    AddTile(x, 0, z, Heading(tx, tz), 1, COS(angle), SIN(angle))
+    angle = angle + GAP / r
+    r = SPIRAL_START + dr * angle
+LOOP
+
+' The straight leaves the spiral along its last tangent: flat, a flight of
+' steps up, a landing, the steps down, flat again.
+DIM along AS DOUBLE = SQR(tx * tx + tz * tz)
+DIM dir_x AS DOUBLE = tx / along
+DIM dir_z AS DOUBLE = tz / along
+DIM out_x AS DOUBLE = dir_z
+DIM out_z AS DOUBLE = -dir_x
+DIM straight AS DOUBLE = Heading(dir_x, dir_z)
+DIM profile AS ARRAY = []
+DIM k AS INTEGER = 0
+FOR k = 1 TO 8
+    profile = APPEND(profile, 0)
+NEXT k
+FOR k = 1 TO 8
+    profile = APPEND(profile, k * RISE)
+NEXT k
+FOR k = 1 TO 4
+    profile = APPEND(profile, 8 * RISE)
+NEXT k
+FOR k = 7 TO 1 STEP -1
+    profile = APPEND(profile, k * RISE)
+NEXT k
+FOR k = 1 TO 8
+    profile = APPEND(profile, 0)
+NEXT k
+FOR k = 0 TO LEN(profile) - 1
+    x = x + dir_x * GAP
+    z = z + dir_z * GAP
+    IF profile[k] > 0 THEN AddStep(x, profile[k], z, straight)
+    AddTile(x, profile[k], z, straight, 1, out_x, out_z)
+NEXT k
+DIM n_main AS INTEGER = LEN(tiles)
+DIM fork_x AS DOUBLE = x
+DIM fork_z AS DOUBLE = z
+
+' The fork: two arms that turn away from the straight, each a row of
+' dominoes and then some that grow. giants holds the last of each arm,
+' cannons where it comes down.
+DIM giants AS ARRAY = []
+DIM cannons AS ARRAY = []
+DIM arm AS INTEGER = 0
+FOR arm = 0 TO 1
+    DIM turn AS DOUBLE = RADIANS(IIF(arm = 0, FORK_TURN, -FORK_TURN))
+    DIM arm_x AS DOUBLE = dir_x * COS(turn) + dir_z * SIN(turn)
+    DIM arm_z AS DOUBLE = dir_z * COS(turn) - dir_x * SIN(turn)
+    DIM arm_heading AS DOUBLE = Heading(arm_x, arm_z)
+    DIM lean AS DOUBLE = IIF(arm = 0, -0.17, 0.17)
+    DIM ax AS DOUBLE = fork_x + dir_x * GAP + out_x * lean
+    DIM az AS DOUBLE = fork_z + dir_z * GAP + out_z * lean
+    FOR k = 1 TO FORK_ROW
+        AddTile(ax, 0, az, arm_heading, 1, out_x, out_z)
+        ax = ax + arm_x * GAP
+        az = az + arm_z * GAP
+    NEXT k
+    DIM grow AS DOUBLE = 1
+    FOR k = 1 TO N_GROW
+        ax = ax + arm_x * GAP * grow * 0.25
+        az = az + arm_z * GAP * grow * 0.25
+        grow = grow * GROWTH
+        AddTile(ax, 0, az, arm_heading, grow, out_x, out_z)
+        ax = ax + arm_x * GAP * grow
+        az = az + arm_z * GAP * grow
+    NEXT k
+    giants = APPEND(giants, LEN(tiles) - 1)
+    cannons = APPEND(cannons, [[ax + arm_x * grow * 0.8, 0.3, az + arm_z * grow * 0.8]])
+NEXT arm
+DIM n_tiles AS INTEGER = LEN(tiles)
+DIM finale AS ARRAY = (cannons[0] + cannons[1]) / 2
+
+' ── the ball and its ramp ────────────────────────────────
+
+' The ramp points along the tangent of the spiral at its first domino and
+' ends a little before and above its foot.
+CONST RAMP_LEN = 2.2
+CONST RAMP_TILT = 30
+CONST BALL_R = 0.3
+DIM first_dir AS DOUBLE = SQR(dr * dr + SPIRAL_START * SPIRAL_START)
+DIM ramp_x AS DOUBLE = dr / first_dir
+DIM ramp_z AS DOUBLE = SPIRAL_START / first_dir
+DIM tilt AS DOUBLE = RADIANS(RAMP_TILT)
+DIM ramp_back AS DOUBLE = 0.6 + RAMP_LEN / 2 * COS(tilt)
+DIM ramp_y AS DOUBLE = 0.35 + RAMP_LEN / 2 * SIN(tilt)
+DIM ramp_group AS INTEGER = SCENE.CREATE("group", {"position": [SPIRAL_START - ramp_x * ramp_back, ramp_y, -ramp_z * ramp_back], "rotation": [0, Heading(ramp_x, ramp_z), 0]})
+DIM ramp AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.8, "height": 0.2, "depth": RAMP_LEN}), "material": stone, _
+    "rotation": [RAMP_TILT, 0, 0], "castshadow": TRUE, "receiveshadow": TRUE})
+SCENE.ADD(ramp_group, ramp)
+SCENE.ADD(world, ramp_group)
+PHYSICS.BODY(ramp, {"motion": "static", "friction": 0.8})
+
+DIM ball_up AS DOUBLE = RAMP_LEN / 2 - 0.35
+DIM ball_home AS ARRAY = [SPIRAL_START - ramp_x * (ramp_back + ball_up * COS(tilt)), ramp_y + ball_up * SIN(tilt) + (0.1 + BALL_R) / COS(tilt) + 0.02, -ramp_z * (ramp_back + ball_up * COS(tilt))]
+DIM ball_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": BALL_R}), "material": steel, "position": ball_home, "castshadow": TRUE})
+SCENE.ADD(world, ball_node)
+DIM ball AS INTEGER = PHYSICS.BODY(ball_node, {"shape": "sphere", "radius": BALL_R, "mass": 150, "friction": 0.8, "asleep": TRUE})
+
+' ── confetti and fireworks ───────────────────────────────
+
+DIM tints AS ARRAY = [[255, 40, 90], [40, 160, 255], [255, 210, 30], [60, 220, 80], [180, 80, 255]]
+DIM confetti AS ARRAY = []
+FOR k = 0 TO 9
+    DIM piece AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 260, "start": NEVER, "life": 9, "lifespread": 0.2, "velocity": [0, 16, 0], "spread": 30, _
+        "speedspread": 0.45, "gravity": [0, -3, 0], "size": 0.14, "sizeend": 0.14, "color": tints[k MOD 5], "colorend": tints[k MOD 5], _
+        "opacity": 1, "opacityend": 0.6, "seed": 300 + k})
+    SCENE.SET(piece, "drag", 2.4)
+    SCENE.SET(piece, "spin", 420)
+    SCENE.SET(piece, "spinspread", 1)
+    SCENE.SET(piece, "flutter", 600)
+    SCENE.SET(piece, "wander", 0.5)
+    SCENE.SET(piece, "wanderspeed", 0.4)
+    SCENE.SET(piece, "landing", TRUE)
+    SCENE.SET(piece, "floor", 0)
+    SCENE.SET(piece, "position", cannons[k \ 5])
+    SCENE.ADD(world, piece)
+    confetti = APPEND(confetti, piece)
+NEXT k
+
+DIM glows AS ARRAY = [[255, 50, 90], [50, 150, 255], [120, 255, 60], [255, 190, 30], [190, 70, 255], [255, 110, 30]]
+DIM shells AS ARRAY = []
+FOR k = 0 TO 5
+    DIM shell AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 3000, "start": NEVER, "life": 2.8, "lifespread": 0.4, "velocity": [0, 8, 0], "spread": 180, _
+        "speedspread": 0.15, "gravity": [0, -1.6, 0], "size": 0.1, "sizeend": 0.04, "color": glows[k], "colorend": glows[(k + 2) MOD 6], _
+        "intensity": 1.8, "blending": "additive", "seed": 100 + k})
+    SCENE.SET(shell, "drag", 2.4)
+    SCENE.SET(shell, "position", [finale[0] - dir_x * 7 + out_x * (k - 2.5) * 2.2, 5 + (k MOD 3) * 1.1, finale[2] - dir_z * 7 + out_z * (k - 2.5) * 2.2])
+    SCENE.ADD(world, shell)
+    shells = APPEND(shells, shell)
+NEXT k
+
+' ── the run ──────────────────────────────────────────────
+
+DIM running AS BOOLEAN = TRUE
+DIM frame AS INTEGER = 0
+DIM clock_s AS DOUBLE = 0
+DIM launched AS BOOLEAN = FALSE
+DIM front AS INTEGER = -1
+DIM main_done_s AS DOUBLE = NEVER
+DIM landed AS ARRAY = [NEVER, NEVER]
+DIM shells_fired AS INTEGER = 0
+DIM cam_at AS ARRAY = [22, 16, 22]
+DIM cam_look AS ARRAY = [0, 0, 0]
+
+' How upright a node stands: 1 standing, 0 lying.
+FUNC Upright(node AS INTEGER) AS DOUBLE
+    DIM q AS ARRAY = SCENE.GET(node, "quaternion")
+    RETURN 1 - 2 * (q[0] * q[0] + q[2] * q[2])
+ENDFUNC
+
+SUB Launch()
+    IF launched THEN RETURN
+    launched = TRUE
+    PHYSICS.SET(ball, "active", TRUE)
+ENDSUB
+
+SUB SetUp()
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n_tiles - 1
+        DIM home AS ARRAY = homes[j]
+        SCENE.SET(tiles[j], "position", [home[0], home[1], home[2]])
+        SCENE.SET(tiles[j], "rotation", [0, home[3], 0])
+        PHYSICS.SYNC(bodies[j])
+        PHYSICS.SET(bodies[j], "velocity", [0, 0, 0])
+        PHYSICS.SET(bodies[j], "spin", [0, 0, 0])
+        PHYSICS.SET(bodies[j], "active", FALSE)
+    NEXT j
+    SCENE.SET(ball_node, "position", ball_home)
+    PHYSICS.SYNC(ball)
+    PHYSICS.SET(ball, "velocity", [0, 0, 0])
+    PHYSICS.SET(ball, "spin", [0, 0, 0])
+    PHYSICS.SET(ball, "active", FALSE)
+    FOR j = 0 TO 9
+        SCENE.SET(confetti[j], "start", NEVER)
+    NEXT j
+    FOR j = 0 TO 5
+        SCENE.SET(shells[j], "start", NEVER)
+    NEXT j
+    launched = FALSE
+    front = -1
+    main_done_s = NEVER
+    landed = [NEVER, NEVER]
+    shells_fired = 0
+ENDSUB
+
+SUB OnKey(ev AS VARIANT)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN Launch()
+    IF name$ = "R" THEN SetUp()
+ENDSUB
+
+SUB OnQuit(ev AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+' Moves the front of the wave on, and fires what a fallen giant sets off.
+SUB Follow()
+    DO WHILE front + 1 < n_main ANDALSO Upright(tiles[front + 1]) < 0.96
+        front = front + 1
+    LOOP
+    IF front = n_main - 1 ANDALSO main_done_s = NEVER THEN main_done_s = clock_s
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        IF landed[side] = NEVER ANDALSO Upright(tiles[giants[side]]) < 0.3 THEN
+            landed[side] = clock_s
+            DIM j AS INTEGER = 0
+            FOR j = 0 TO 4
+                SCENE.SET(confetti[side * 5 + j], "start", clock_s)
+            NEXT j
+        ENDIF
+    NEXT side
+    DIM since AS DOUBLE = clock_s - MIN([landed[0], landed[1]])
+    IF shells_fired < 6 ANDALSO since >= 0.4 + shells_fired * 0.45 THEN
+        SCENE.SET(shells[shells_fired], "start", clock_s)
+        shells_fired = shells_fired + 1
+    ENDIF
+ENDSUB
+
+' Where the camera wants to be: over the whole spiral before the start,
+' beside the front of the wave while it runs, and before the two arms, looking
+' back at them, once the wave has left the straight.
+SUB Camera()
+    DIM want_at AS ARRAY = [0, 0, 0]
+    DIM want_look AS ARRAY = [0, 0, 0]
+    DIM ease AS DOUBLE = 0.05
+    IF main_done_s <> NEVER THEN
+        want_look = [finale[0] - dir_x * 5, 2.2, finale[2] - dir_z * 5]
+        want_at = [finale[0] + dir_x * 9 + out_x * 2, 3.6, finale[2] + dir_z * 9 + out_z * 2]
+        ease = 0.03
+    ELSEIF front >= 0 THEN
+        DIM ahead AS INTEGER = MIN([front + 4, n_main - 1])
+        DIM home AS ARRAY = homes[ahead]
+        DIM side AS ARRAY = sides[ahead]
+        want_look = [home[0], home[1], home[2]]
+        want_at = [home[0] + side[0] * 7.5, home[1] + 5, home[2] + side[1] * 7.5]
+        ease = 0.07
+    ELSEIF launched THEN
+        DIM rolls AS ARRAY = PHYSICS.GET(ball, "position")
+        want_look = rolls
+        want_at = [rolls[0] + 5, rolls[1] + 3.5, rolls[2] - 4]
+    ELSE
+        DIM swing AS DOUBLE = 0.6 + clock_s * 0.12
+        want_at = [25 * COS(swing), 17, 25 * SIN(swing)]
+    ENDIF
+    cam_at = cam_at + (want_at - cam_at) * ease
+    cam_look = cam_look + (want_look - cam_look) * ease
+    SCENE.SET(eye, "position", cam_at)
+    SCENE.SET(eye, "lookat", cam_look)
+ENDSUB
+
+' Evening falls while the wave runs down the two arms, so the fireworks
+' have a dark sky.
+DIM dusk_shown AS DOUBLE = -1
+SUB Mood()
+    DIM dusk AS DOUBLE = 0
+    IF main_done_s <> NEVER THEN dusk = CLAMP((clock_s - main_done_s) / 7, 0, 1)
+    IF dusk = dusk_shown THEN RETURN
+    dusk_shown = dusk
+    DIM air AS ARRAY = LERP([164, 190, 226], [12, 14, 34], dusk)
+    SCENE.SET(world, "background", air)
+    SCENE.SET(world, "fogcolor", air)
+    SCENE.SET(sun, "intensity", 1 - 0.75 * dusk)
+    SCENE.SET(sky, "intensity", 0.45 - 0.2 * dusk)
+ENDSUB
+
+SUB OneFrame()
+    PHYSICS.STEP()
+    Follow()
+    Mood()
+    Camera()
+ENDSUB
+
+FUNC Standing() AS INTEGER
+    DIM up AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n_tiles - 1
+        IF Upright(tiles[j]) >= 0.9 THEN up = up + 1
+    NEXT j
+    RETURN up
+ENDFUNC
+
+IF with_window THEN
+    DIM frame_ms AS DOUBLE = 1000 / 60
+    DIM due_ms AS DOUBLE = TICK()
+    DO WHILE running
+        frame = frame + 1
+        clock_s = frame / 60
+        SCENE.TIME(clock_s)
+        IF clock_s >= 3 THEN Launch()
+        OneFrame()
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        due_ms = due_ms + frame_ms
+        DIM spare AS DOUBLE = due_ms - TICK()
+        IF spare > 1 THEN
+            SLEEP spare
+        ELSEIF spare < -200 THEN
+            due_ms = TICK()
+        ENDIF
+    LOOP
+    GL.CLOSE()
+    END
+ENDIF
+
+' The bot: Space in frame 30, then frames until the confetti has had four
+' seconds, at most 90 seconds.
+DIM plan AS ARRAY = PLAYTEST.TAP(PLAYTEST.PLAN(), "Space", 30)
+DIM run AS MAP = PLAYTEST.START()
+DIM stills AS MAP = {}
+IF LEN(given) > 2 THEN
+    FOR k = 2 TO LEN(given) - 1
+        stills{given[k]} = TRUE
+    NEXT k
+ENDIF
+DIM first_fall AS INTEGER = 0
+DO
+    frame = frame + 1
+    PLAYTEST.FEED(plan, frame)
+    TAPE.FRAME()
+    clock_s = SCENE.TIME()
+    OneFrame()
+    IF first_fall = 0 ANDALSO front >= 0 THEN first_fall = frame
+    DIM rolls AS ARRAY = PHYSICS.GET(ball, "position")
+    run = PLAYTEST.WATCH(run, "the ball stays on the floor", rolls[1], 0, 3)
+    IF MAP.EXISTS(stills, STR$(frame)) THEN SCENE.SNAPSHOT(world, eye, "domino_chain_" + STR$(frame) + ".png", 1280, 720)
+    DIM last_s AS DOUBLE = MAX([landed[0], landed[1]])
+LOOP WHILE frame < 60 * 90 ANDALSO (last_s = NEVER ORELSE clock_s < last_s + 4)
+DIM n_frames AS INTEGER = TAPE.STOP()
+
+DIM still_up AS INTEGER = Standing()
+run = PLAYTEST.CHECK(run, "Space set the ball rolling", launched)
+run = PLAYTEST.CHECK(run, "the ball knocked over the first domino", first_fall > 0)
+run = PLAYTEST.CHECK(run, "the wave ran the whole spiral and the steps", front = n_main - 1)
+run = PLAYTEST.CHECK(run, "both giants came down", landed[0] <> NEVER ANDALSO landed[1] <> NEVER)
+run = PLAYTEST.CHECK(run, "no domino is left standing: " + STR$(still_up) + " of " + STR$(n_tiles), still_up = 0)
+run = PLAYTEST.CHECK(run, "all six shells were fired", shells_fired = 6)
+
+SCENE.SNAPSHOT(world, eye, "domino_chain.png", 1280, 720)
+PRINT "dominoes:     "; n_tiles; " ("; n_main; " before the fork)"
+PRINT "frames:       "; n_frames; ", first fall in frame "; first_fall
+IF main_done_s <> NEVER THEN PRINT "fork reached: "; ROUND(main_done_s, 2); " s"
+PRINT PLAYTEST.REPORT$(run)
+IF run{"failed"} > 0 THEN END 1

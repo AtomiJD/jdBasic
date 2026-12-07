@@ -1,0 +1,69 @@
+' An array written into a cell replaces the cell, whatever the lengths of
+' the old and the new array: in an array of numbers from ZEROS, through a
+' SUB writing a global, one level down, and in a map field. An array read
+' from the cell before the write keeps its old contents. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+DIM here AS ARRAY = ZEROS([3])
+here[0] = [1, 2, 3, 4, 5]
+here[0] = [7, 8]
+Check(LEN(here[0]) = 2, "a shorter array has its own length: " + STR$(LEN(here[0])))
+Check(Shown(here[0]) = "[7, 8]", "a shorter array replaces a longer one: " + Shown(here[0]))
+here[0] = [1, 2, 3, 4]
+Check(LEN(here[0]) = 4, "a longer array has its own length: " + STR$(LEN(here[0])))
+Check(Shown(here[0]) = "[1, 2, 3, 4]", "a longer array replaces a shorter one: " + Shown(here[0]))
+here[0] = [5, 6, 7, 8]
+Check(Shown(here[0]) = "[5, 6, 7, 8]", "an array of the same length replaces the cell: " + Shown(here[0]))
+Check(here[1] = 0 AND here[2] = 0, "the other cells stay as they were")
+
+DIM keep AS ARRAY = ZEROS([2])
+SUB PutCell(i AS INTEGER, w AS ARRAY)
+    keep[i] = w
+ENDSUB
+PutCell(1, [1, 2, 3, 4, 5])
+PutCell(1, [9, 8])
+Check(LEN(keep[1]) = 2, "a SUB writing a global: shorter length " + STR$(LEN(keep[1])))
+Check(Shown(keep[1]) = "[9, 8]", "a SUB writing a global: shorter array " + Shown(keep[1]))
+PutCell(1, [4, 5, 6])
+Check(Shown(keep[1]) = "[4, 5, 6]", "a SUB writing a global: longer array " + Shown(keep[1]))
+
+DIM grid AS ARRAY = [ZEROS([2]), ZEROS([2])]
+grid[1][0] = [1, 2, 3, 4, 5]
+grid[1][0] = [6]
+Check(LEN(grid[1][0]) = 1, "one level down: shorter length " + STR$(LEN(grid[1][0])))
+Check(Shown(grid) = "[[0, 0], [[6], 0]]", "one level down: shorter array " + Shown(grid))
+grid[1][0] = [3, 2, 1]
+Check(Shown(grid) = "[[0, 0], [[3, 2, 1], 0]]", "one level down: longer array " + Shown(grid))
+
+DIM m AS MAP
+m{"k"} = [1, 2, 3, 4, 5]
+m{"k"} = [7, 8]
+Check(LEN(m{"k"}) = 2, "a map field: shorter length " + STR$(LEN(m{"k"})))
+Check(Shown(m{"k"}) = "[7, 8]", "a map field: shorter array " + Shown(m{"k"}))
+
+DIM rows AS ARRAY = ZEROS([2])
+rows[0] = [1, 2, 3, 4, 5]
+DIM old AS ARRAY = rows[0]
+rows[0] = [7, 8]
+Check(Shown(old) = "[1, 2, 3, 4, 5]", "an array read before the write keeps its contents: " + Shown(old))
+Check(Shown(rows[0]) = "[7, 8]", "the cell holds the new array: " + Shown(rows[0]))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
