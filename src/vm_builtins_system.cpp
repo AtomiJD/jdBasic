@@ -883,6 +883,9 @@ void VM::register_system_builtins() {
 #if defined(OPENGL) && defined(JOLT)
         if (name == "JOLT") on = true;
 #endif
+#if defined(OPENGL) && defined(MESHOPT)
+        if (name == "MESHOPT") on = true;
+#endif
 #ifdef MINIAUDIO
         if (name == "MINIAUDIO") on = true;
 #endif
