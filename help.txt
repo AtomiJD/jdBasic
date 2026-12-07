@@ -3025,7 +3025,7 @@ Description: A constant holding the value of Pi, approx. 3.141592653589793. MATH
 
 [PHYSICS.BODY]
 Syntax: PHYSICS.BODY(node, [options]) -> body
-Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder", or from the geometry "hull" and "mesh"; a mesh shape is static or kinematic), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity, sensor (a zone, see PHYSICS.TOUCHING). A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
+Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder", or from the geometry "hull" and "mesh"; a mesh shape is static or kinematic), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity, sensor (a zone, see PHYSICS.TOUCHING), asleep (TRUE: the body sleeps until something touches, pulls or wakes it). Bodies made in a row come into the world in one batch. A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
 
 [PHYSICS.CLEAR]
 Syntax: PHYSICS.CLEAR()
@@ -3037,11 +3037,15 @@ Description: An upright capsule that walks over the world, for what a player ste
 
 [PHYSICS.FREE]
 Syntax: PHYSICS.FREE(body)
-Description: Takes a body out of the physics world. Its node stays where it is.
+Description: Takes a body out of the physics world; its node stays where it is, and its joints go with it. With the handle of a joint it takes the joint away.
 
 [PHYSICS.GET]
 Syntax: PHYSICS.GET(body, property$) -> value
-Description: Reads a property of a body: position, velocity, spin, mass, friction, bounce, damping, gravity, active, motion, shape, node.
+Description: Reads a property of a body: position, velocity, spin, mass, friction, bounce, damping, gravity, active, motion, shape, node. Of a joint: kind, a, b, anchor, anchorb, axis, angle, offset, distance, force, motor, min, max, length, frequency, damping, speed, target, torque, breakforce, collide.
+
+[PHYSICS.JOINT]
+Syntax: PHYSICS.JOINT(a, b, [options]) -> joint
+Description: Ties two bodies together, or body a to the world with b = 0 (or PHYSICS.JOINT(a, options)), and answers the handle of the joint. One of the two must be dynamic. Options: kind ("point" (default), "fixed", "hinge", "slider", "cone", "distance", "spring"), anchor and for distance and spring anchorb (places in the world), axis (hinge, slider, cone), min and max (hinge and cone in degrees, slider and distance in metres), length (spring), frequency and damping (spring, soft distance limit, hinge motor), speed or target and torque (the motor of a hinge), breakforce (newtons; the joint breaks and raises "PHYSICS.BREAK" with joint, a, b, anode, bnode, force, step), collide (default FALSE: the two bodies do not collide with each other). PHYSICS.GET and PHYSICS.SET read and write a joint, PHYSICS.FREE takes it away; a body that leaves the world takes its joints with it.
 
 [PHYSICS.OF]
 Syntax: PHYSICS.OF(node) -> body
@@ -3057,7 +3061,7 @@ Description: The first body on the straight line between two places in the world
 
 [PHYSICS.SET]
 Syntax: PHYSICS.SET(body, property$, value)
-Description: Writes a property of a body: velocity, spin, mass, friction, bounce, damping, gravity, active. To move a dynamic body, write its node and call PHYSICS.SYNC.
+Description: Writes a property of a body: velocity, spin, mass, friction, bounce, damping, gravity, active. To move a dynamic body, write its node and call PHYSICS.SYNC. Of a joint: min, max, length, frequency, damping, speed, target, torque, breakforce, and motor as "off".
 
 [PHYSICS.STEP]
 Syntax: PHYSICS.STEP([steps]) -> steps

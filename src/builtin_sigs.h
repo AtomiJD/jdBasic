@@ -696,6 +696,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"PHYSICS.FIGURE", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.FREE", BuiltinRet::None, BF_NO_VEC},
     {"PHYSICS.GET", BuiltinRet::Any, BF_NO_VEC},
+    {"PHYSICS.JOINT", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.OF", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.PUSH", BuiltinRet::None, BF_NO_VEC},
     {"PHYSICS.RAY", BuiltinRet::Handle, BF_NO_VEC},
