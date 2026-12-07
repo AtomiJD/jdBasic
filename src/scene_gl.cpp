@@ -95,6 +95,18 @@ extern uint64_t gl_context_generation();
 #ifndef GL_HALF_FLOAT
 #define GL_HALF_FLOAT 0x140B
 #endif
+#ifndef GL_FUNC_ADD
+#define GL_FUNC_ADD 0x8006
+#endif
+#ifndef GL_MAX
+#define GL_MAX 0x8008
+#endif
+#ifndef GL_MAX_TEXTURE_IMAGE_UNITS
+#define GL_MAX_TEXTURE_IMAGE_UNITS 0x8872
+#endif
+#ifndef GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS
+#define GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS 0x8B4D
+#endif
 #ifndef GL_TEXTURE_COMPARE_MODE
 #define GL_TEXTURE_COMPARE_MODE 0x884C
 #define GL_TEXTURE_COMPARE_FUNC 0x884D
@@ -205,6 +217,7 @@ struct GlFunctions {
     void   (APIENTRY *BindSampler)(GLuint, GLuint);
     void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
     void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
+    void   (APIENTRY *BlendEquationSeparate)(GLenum, GLenum);
     void   (APIENTRY *Uniform1fv)(GLint, GLsizei, const GLfloat*);
     void   (APIENTRY *Uniform4fv)(GLint, GLsizei, const GLfloat*);
     void   (APIENTRY *Uniform1f)(GLint, GLfloat);
@@ -271,6 +284,10 @@ const int kEnvUnit = kMapSlots + kMostShadows + 2;
 // The depth pictures of the lights once more from kDepthUnit, read as depths
 // without the comparison, for the search of a light with a size.
 const int kDepthUnit = kEnvUnit + 1;
+// The colour pictures of the see-through casters of the lights from
+// kTintUnit: past the 16 units every GL 3.3 context has, so they are used
+// only where the context offers kTintUnit + kMostShadows units.
+const int kTintUnit = kDepthUnit + kMostShadows;
 // The most pixels of the depth picture the size of a light widens the soft
 // edge by, to each side.
 const double kMostSizePixels = 32.0;
@@ -349,6 +366,7 @@ struct LitProgram {
     GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
     GLint u_point_shadow = -1, u_cascade_box = -1, u_cascade_how = -1, u_cascade_view = -1;
     GLint u_shadow_light = -1, u_shadow_depth[kMostShadows] = {-1, -1, -1, -1};
+    GLint u_shadow_tint[kMostShadows] = {-1, -1, -1, -1};
     MorphSlots morph;
     GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
     GLint u_env = -1, u_env_map = -1, u_env_matt = -1;
@@ -370,6 +388,17 @@ struct OutlineProgram {
 struct ShadowTarget {
     GLuint framebuffer = 0, texture = 0;
     int width = 0, height = 0;
+    // The colour picture of the see-through casters, drawn with the depth
+    // picture as its depth: the light they let through, and 1 minus the
+    // depth of the nearest of them.
+    GLuint tint_framebuffer = 0, tint = 0, tint_depth = 0;
+};
+
+// The program that draws see-through casters into a colour picture.
+struct TintProgram {
+    GLuint id = 0;
+    GLint u_mvp = -1, u_color = -1, u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_instanced = -1;
+    MorphSlots morph;
 };
 
 const int kLensLevels = 6;
@@ -485,7 +514,12 @@ struct Context {
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
     GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
     GLint u_instanced = -1, u_blend = -1;
-    std::unordered_map<uint32_t, LitProgram> lit;
+    std::unordered_map<uint64_t, LitProgram> lit;
+    TintProgram tint_program;
+    // Whether see-through casters can colour the light: 0 not yet asked,
+    // 1 yes, -1 no, with the reason in tint_why_not.
+    int tint_ready = 0;
+    std::string tint_why_not;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
     std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
@@ -802,6 +836,7 @@ void load_functions(const char* fn) {
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
+    LOAD(BlendEquationSeparate)
     LOAD(Uniform1fv) LOAD(Uniform1f) LOAD(FramebufferTexture2D)
     LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced) LOAD(DisableVertexAttribArray)
     LOAD(Uniform4i) LOAD(Uniform4fv)
@@ -2178,6 +2213,8 @@ struct Shadows {
     // direction towards it, and one pixel as a part of the side of the
     // picture, face or cascade.
     GLfloat light[kMostShadows * 12];
+    // Whether see-through casters drew into colour pictures beside the depths.
+    bool tinted = false;
     uint64_t frame = 0;
     int64_t top = 0;
     double seen[32];  // the camera the cascades were fitted to: view, projection
@@ -2506,6 +2543,23 @@ const char* kLitFragmentShader =
     "uniform highp sampler2D uShadowDepth3;\n"
     "#endif\n"
     "#endif\n"
+    // uShadowTint: for each depth picture the light its see-through casters
+    // let through, as a colour, and 1 minus the depth of the nearest of them.
+    // gTintAt: where the last place asked about lies in such a picture, its
+    // depth with the bias, and the number of the picture, -1 for none.
+    "#ifdef HAS_TINT\n"
+    "uniform highp sampler2D uShadowTint0;\n"
+    "#if N_SHADOW > 1\n"
+    "uniform highp sampler2D uShadowTint1;\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "uniform highp sampler2D uShadowTint2;\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "uniform highp sampler2D uShadowTint3;\n"
+    "#endif\n"
+    "vec4 gTintAt;\n"
+    "#endif\n"
     "#endif\n"
     "out vec4 fragColor;\n"
     "#if N_SHADOW > 0\n"
@@ -2593,6 +2647,9 @@ const char* kLitFragmentShader =
     "    vec2 tile = vec2(mod(float(c), 2.0), floor(float(c) * 0.5));\n"
     "    vec2 low = vec2(0.5 * uCascadeHow[i].w);\n"
     "    vec2 high = vec2(1.0 - 0.5 * uCascadeHow[i].w);\n"
+    "#ifdef HAS_TINT\n"
+    "    gTintAt = vec4((tile + clamp(at.xy, low, high)) / grid, at.z, float(i));\n"
+    "#endif\n"
     "#ifdef HAS_SIZE\n"
     "    if (uShadowLight[i * 3].x > 0.0) {\n"
     "        vec4 sun = uShadowLight[i * 3 + 2];\n"
@@ -2638,6 +2695,9 @@ const char* kLitFragmentShader =
     // fill, the second the soft edge and half a pixel as parts of the picture.
     "#if HAS_CUBE\n"
     "float arrivesAround(float which, vec3 way) {\n"
+    "#ifdef HAS_TINT\n"
+    "    gTintAt.w = -1.0;\n"
+    "#endif\n"
     "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
     "    int i = int(which + 0.5);\n"
     "    vec4 how = uShadowMatrix[i][0];\n"
@@ -2665,6 +2725,9 @@ const char* kLitFragmentShader =
     "    depth -= uShadowParams[i].x * uShadowParams[i].z / (far * far);\n"
     "    vec2 grid = vec2(3.0, 2.0);\n"
     "    vec2 at = (tile + 0.5 + 0.5 * how.z * st / far) / grid;\n"
+    "#ifdef HAS_TINT\n"
+    "    gTintAt = vec4(clamp(at, tile / grid + soft.zw, (tile + 1.0) / grid - soft.zw), depth, which);\n"
+    "#endif\n"
     "#ifdef HAS_SIZE\n"
     "    if (uShadowLight[i * 3].x > 0.0)\n"
     "        return sizedShadow(i, vec3(at, depth), uShadowLight[i * 3 + 2].w / grid, tile / grid + soft.zw,\n"
@@ -2681,6 +2744,9 @@ const char* kLitFragmentShader =
     "}\n"
     "#endif\n"
     "float arrives(float which) {\n"
+    "#ifdef HAS_TINT\n"
+    "    gTintAt.w = -1.0;\n"
+    "#endif\n"
     "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
     "    int i = int(which + 0.5);\n"
     "#if HAS_CASCADES\n"
@@ -2693,6 +2759,9 @@ const char* kLitFragmentShader =
     "    float nearer = uShadowParams[i].x;\n"
     "    if (uShadowParams[i].z > 0.0) nearer *= uShadowParams[i].z / (seen.w * seen.w);\n"
     "    at.z -= nearer;\n"
+    "#ifdef HAS_TINT\n"
+    "    gTintAt = vec4(at, which);\n"
+    "#endif\n"
     "#ifdef HAS_SIZE\n"
     "    if (uShadowLight[i * 3].x > 0.0) {\n"
     "        vec4 lamp = uShadowLight[i * 3 + 2];\n"
@@ -2709,6 +2778,38 @@ const char* kLitFragmentShader =
     "        for (int y = -1; y <= 1; y++) sum += shadowTap(i, at + vec3(float(x) * wide, float(y) * wide, 0.0));\n"
     "    return sum / 9.0;\n"
     "}\n"
+    // The colour the see-through casters leave of the light at the place the
+    // last call of arrives or arrivesAround looked at; white when the place
+    // lies nearer to the light than the nearest of them.
+    "#ifdef HAS_TINT\n"
+    "vec4 tintTap(int which, vec2 at) {\n"
+    "#if N_SHADOW > 1\n"
+    "    if (which == 1) return textureLod(uShadowTint1, at, 0.0);\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "    if (which == 2) return textureLod(uShadowTint2, at, 0.0);\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "    if (which == 3) return textureLod(uShadowTint3, at, 0.0);\n"
+    "#endif\n"
+    "    return textureLod(uShadowTint0, at, 0.0);\n"
+    "}\n"
+    "vec3 shadowTint() {\n"
+    "    if (gTintAt.w < -0.5) return vec3(1.0);\n"
+    "    vec4 t = tintTap(int(gTintAt.w + 0.5), gTintAt.xy);\n"
+    "    return 1.0 - gTintAt.z < t.a ? t.rgb : vec3(1.0);\n"
+    "}\n"
+    "vec3 arrivesTinted(float which) {\n"
+    "    float share = arrives(which);\n"
+    "    return share * shadowTint();\n"
+    "}\n"
+    "#if HAS_CUBE\n"
+    "vec3 aroundTinted(float which, vec3 way) {\n"
+    "    float share = arrivesAround(which, way);\n"
+    "    return share * shadowTint();\n"
+    "}\n"
+    "#endif\n"
+    "#endif\n"
     "#endif\n"
     "float fogShare(float d) {\n"
     "    if (uFog.x < 0.5) return 0.0;\n"
@@ -2917,7 +3018,12 @@ const char* kLitFragmentShader =
     "#if N_DIR > 0\n"
     "    for (int i = 0; i < N_DIR; i++) {\n"
     "#if N_SHADOW > 0\n"
+    "#ifdef HAS_TINT\n"
+    "        float share = arrives(uDirShadow[i]);\n"
+    "        toon(uDirToLight[i], uDirColor[i] * shadowTint(), share);\n"
+    "#else\n"
     "        toon(uDirToLight[i], uDirColor[i], arrives(uDirShadow[i]));\n"
+    "#endif\n"
     "#else\n"
     "        toon(uDirToLight[i], uDirColor[i], 1.0);\n"
     "#endif\n"
@@ -2929,7 +3035,12 @@ const char* kLitFragmentShader =
     "        float far = length(way);\n"
     "        if (far < 1e-6) continue;\n"
     "#if HAS_CUBE\n"
+    "#ifdef HAS_TINT\n"
+    "        float share = arrivesAround(uPointShadow[i], -way);\n"
+    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]) * shadowTint(), share);\n"
+    "#else\n"
     "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), arrivesAround(uPointShadow[i], -way));\n"
+    "#endif\n"
     "#else\n"
     "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), 1.0);\n"
     "#endif\n"
@@ -2947,7 +3058,11 @@ const char* kLitFragmentShader =
     "#if N_SHADOW > 0\n"
     "        share = arrives(uSpotShadow[i]);\n"
     "#endif\n"
+    "#ifdef HAS_TINT\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])) * shadowTint(), share);\n"
+    "#else\n"
     "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])), share);\n"
+    "#endif\n"
     "    }\n"
     "#endif\n"
     "#else\n"
@@ -2974,7 +3089,11 @@ const char* kLitFragmentShader =
     "#if N_DIR > 0\n"
     "    for (int i = 0; i < N_DIR; i++) {\n"
     "#if N_SHADOW > 0\n"
+    "#ifdef HAS_TINT\n"
+    "        shade(uDirToLight[i], uDirColor[i] * arrivesTinted(uDirShadow[i]));\n"
+    "#else\n"
     "        shade(uDirToLight[i], uDirColor[i] * arrives(uDirShadow[i]));\n"
+    "#endif\n"
     "#else\n"
     "        shade(uDirToLight[i], uDirColor[i]);\n"
     "#endif\n"
@@ -2986,7 +3105,11 @@ const char* kLitFragmentShader =
     "        float far = length(way);\n"
     "        if (far < 1e-6) continue;\n"
     "#if HAS_CUBE\n"
+    "#ifdef HAS_TINT\n"
+    "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * aroundTinted(uPointShadow[i], -way)));\n"
+    "#else\n"
     "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * arrivesAround(uPointShadow[i], -way)));\n"
+    "#endif\n"
     "#else\n"
     "        shade(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]));\n"
     "#endif\n"
@@ -3000,10 +3123,14 @@ const char* kLitFragmentShader =
     "        float off = dot(-way / far, uSpotAlong[i]);\n"
     "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
     "                                                     : step(uSpotCone[i].x, off);\n"
+    "#ifdef HAS_TINT\n"
+    "        shade(way / far, uSpotColor[i] * arrivesTinted(uSpotShadow[i]) * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "#else\n"
     "#if N_SHADOW > 0\n"
     "        cone *= arrives(uSpotShadow[i]);\n"
     "#endif\n"
     "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "#endif\n"
     "    }\n"
     "#endif\n"
     "#endif\n"
@@ -3048,12 +3175,17 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces,
     // bit 27 one that takes the light of an environment, bit 28 one that reads the six faces of a point light,
     // bit 29 one that reads cascades, bit 30 one that searches for the casters of a light with a size,
-    // bit 31 one that adds the light through the surface.
-    uint32_t key = (uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
-                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u) |
-                   (g_env.map ? 1u << 27 : 0u) | (g_asks_around ? 1u << 28 : 0u) | (g_asks_cascades ? 1u << 29 : 0u) |
-                   (g_asks_sized ? 1u << 30 : 0u) | (through ? 1u << 31 : 0u);
-    for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
+    // bit 31 one that adds the light through the surface, bit 32 one that reads the colour pictures of
+    // see-through casters.
+    const bool tinted = g_shadows.count > 0 && g_shadows.tinted;
+    uint64_t key = (uint64_t)(uint32_t)((uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 |
+                                        (uint32_t)n_spot << 15 | (uint32_t)n_hemi << 19 |
+                                        (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u) |
+                                        (g_env.map ? 1u << 27 : 0u) | (g_asks_around ? 1u << 28 : 0u) |
+                                        (g_asks_cascades ? 1u << 29 : 0u) | (g_asks_sized ? 1u << 30 : 0u) |
+                                        (through ? 1u << 31 : 0u)) |
+                   (tinted ? 1ull << 32 : 0ull);
+    for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4ull << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
     const std::string defines =
@@ -3067,7 +3199,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") +
         "\n#define HAS_ENV " + (g_env.map ? "1" : "0") + "\n#define HAS_CUBE " + (g_asks_around ? "1" : "0") +
         "\n#define HAS_CASCADES " + (g_asks_cascades ? "1" : "0") + "\n#define TRANSLUCENT " + (through ? "1" : "0") +
-        "\n" + (g_asks_sized ? "#define HAS_SIZE\n" : "");
+        "\n" + (g_asks_sized ? "#define HAS_SIZE\n" : "") + (tinted ? "#define HAS_TINT\n" : "");
     GLuint id = 0;
     try {
         id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
@@ -3098,6 +3230,8 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
     AT(u_shadow_light, "uShadowLight") AT(u_shadow_depth[0], "uShadowDepth0") AT(u_shadow_depth[1], "uShadowDepth1")
     AT(u_shadow_depth[2], "uShadowDepth2") AT(u_shadow_depth[3], "uShadowDepth3")
+    AT(u_shadow_tint[0], "uShadowTint0") AT(u_shadow_tint[1], "uShadowTint1")
+    AT(u_shadow_tint[2], "uShadowTint2") AT(u_shadow_tint[3], "uShadowTint3")
     AT(u_point_shadow, "uPointShadow") AT(u_cascade_box, "uCascadeBox") AT(u_cascade_how, "uCascadeHow")
     AT(u_cascade_view, "uCascadeView")
     AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
@@ -3138,6 +3272,8 @@ void light_program(LitProgram& p) {
             gl.Uniform4fv(p.u_shadow_light, g_shadows.count * 3, g_shadows.light);
             for (int i = 0; i < g_shadows.count; i++) gl.Uniform1i(p.u_shadow_depth[i], kDepthUnit + i);
         }
+        if (p.u_shadow_tint[0] >= 0)
+            for (int i = 0; i < g_shadows.count; i++) gl.Uniform1i(p.u_shadow_tint[i], kTintUnit + i);
         if (g_asks_around && !l.point_shadow.empty())
             gl.Uniform1fv(p.u_point_shadow, (GLsizei)l.point_shadow.size(), l.point_shadow.data());
         if (g_asks_cascades) {
@@ -4070,6 +4206,7 @@ void bind_shadow_target(int at, int width, int height) {
     if (t.width != width || t.height != height) {
         if (t.texture) glDeleteTextures(1, &t.texture);
         if (t.framebuffer) gl.DeleteFramebuffers(1, &t.framebuffer);
+        t.tint_depth = 0;
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
         glGenTextures(1, &t.texture);
         glBindTexture(GL_TEXTURE_2D, t.texture);
@@ -4092,6 +4229,118 @@ void bind_shadow_target(int at, int width, int height) {
         gl.ActiveTexture(GL_TEXTURE0);
     }
     gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+}
+
+// The colour a see-through caster leaves of the light behind it: its colour,
+// times the map, let through by what its opacity does not cover; 1 minus the
+// depth in alpha, for the nearest caster to keep the largest.
+const char* kTintFragment =
+    "in vec2 vUv;\n"
+    "in vec3 vTint;\n"
+    "uniform vec3 uColor;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform int uHasMap;\n"
+    "uniform vec4 uMapUv;\n"
+    "uniform vec4 uAlpha;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec3 base = uColor * vTint;\n"
+    "    float alpha = uAlpha.x;\n"
+    "    float cover = uAlpha.w;\n"
+    "    if (uHasMap == 1) {\n"
+    "        vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "        base *= texel.rgb;\n"
+    "        cover *= texel.a;\n"
+    "        alpha *= texel.a;\n"
+    "    }\n"
+    "    if (cover < uAlpha.z) discard;\n"
+    "    fragColor = vec4(mix(vec3(1.0), clamp(base, 0.0, 1.0), clamp(alpha, 0.0, 1.0)), 1.0 - gl_FragCoord.z);\n"
+    "}\n";
+
+// Whether see-through casters can draw colour pictures in this context: it
+// needs kTintUnit + kMostShadows texture units, a colour picture of half
+// floats with a depth picture to draw into, and the program.
+bool tint_ready() {
+    Context& c = g_context;
+    if (c.tint_ready != 0) return c.tint_ready > 0;
+    c.tint_ready = -1;
+    GLint units = 0, combined = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &combined);
+    if (units < kTintUnit + kMostShadows || combined < kTintUnit + kMostShadows) {
+        c.tint_why_not = "the GL context has " + std::to_string(units) + " texture units, coloured shadows need " +
+                         std::to_string(kTintUnit + kMostShadows);
+        return false;
+    }
+    GLint framebuffer_before = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
+    GLuint color = 0, depth = 0, framebuffer = 0;
+    glGenTextures(1, &color);
+    glBindTexture(GL_TEXTURE_2D, color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 4, 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    glGenTextures(1, &depth);
+    glBindTexture(GL_TEXTURE_2D, depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 4, 4, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl.GenFramebuffers(1, &framebuffer);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+    const bool complete = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
+    gl.DeleteFramebuffers(1, &framebuffer);
+    glDeleteTextures(1, &color);
+    glDeleteTextures(1, &depth);
+    if (!complete) {
+        c.tint_why_not = "the GL context cannot draw into a picture of half floats";
+        return false;
+    }
+    TintProgram& p = c.tint_program;
+    try {
+        p.id = link_program(kVertexShader, kTintFragment, g_drawing_fn);
+    } catch (...) {
+        c.tint_why_not = "the program for coloured shadows does not build in this GL context";
+        return false;
+    }
+    p.u_mvp = gl.GetUniformLocation(p.id, "uMvp");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+    p.u_has_map = gl.GetUniformLocation(p.id, "uHasMap");
+    p.u_map_uv = gl.GetUniformLocation(p.id, "uMapUv");
+    p.u_alpha = gl.GetUniformLocation(p.id, "uAlpha");
+    p.u_instanced = gl.GetUniformLocation(p.id, "uInstanced");
+    p.morph.u_morph = gl.GetUniformLocation(p.id, "uMorph");
+    p.morph.u_targets = gl.GetUniformLocation(p.id, "uMorphTargets");
+    p.morph.u_map = gl.GetUniformLocation(p.id, "uMorphMap");
+    p.morph.u_skin = gl.GetUniformLocation(p.id, "uSkin");
+    p.morph.u_skin_map = gl.GetUniformLocation(p.id, "uSkinMap");
+    c.tint_ready = 1;
+    return true;
+}
+
+// The colour picture of depth picture number `at`, bound as the framebuffer,
+// with that depth picture as its depth.
+void bind_tint_target(int at) {
+    ShadowTarget& t = g_context.shadow[at];
+    if (!t.tint || t.tint_depth != t.texture) {
+        if (t.tint) glDeleteTextures(1, &t.tint);
+        if (t.tint_framebuffer) gl.DeleteFramebuffers(1, &t.tint_framebuffer);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kTintUnit + at));
+        glGenTextures(1, &t.tint);
+        glBindTexture(GL_TEXTURE_2D, t.tint);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, t.width, t.height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl.GenFramebuffers(1, &t.tint_framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.tint_framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tint, 0);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.texture, 0);
+        t.tint_depth = t.texture;
+        gl.ActiveTexture(GL_TEXTURE0);
+    }
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.tint_framebuffer);
 }
 
 // The boxes of a light with cascades for the camera of the drawing.
@@ -4199,6 +4448,7 @@ void make_shadows(int64_t root) {
     const int count = (int)g_asks.size();
     if (count == 0) {
         g_shadows.count = 0;
+        g_shadows.tinted = false;
         return;
     }
     int64_t top = root;
@@ -4210,8 +4460,11 @@ void make_shadows(int64_t root) {
     // Cascades are fitted to the camera, so another camera makes them anew.
     const bool other_camera = g_asks_cascades && std::memcmp(g_shadows.seen, g_seen, sizeof(g_seen)) != 0;
     if (g_shadows.frame != g_frame || g_shadows.top != top || g_shadows.count != count || other_camera) {
-        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; int64_t node; double world[16]; };
+        // see: a see-through caster, which colours the light instead of keeping it back.
+        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; int64_t node; double world[16];
+                        bool see = false; };
         std::vector<Caster> casters;
+        bool any_see = false;
         std::vector<Visit> pending;
         if (find(top)) {
             Visit first;
@@ -4234,6 +4487,9 @@ void make_shadows(int64_t root) {
                     c.mesh = node;
                     c.node = at.handle;
                     std::memcpy(c.world, at.world, sizeof(c.world));
+                    const Object* paint = find(node->material);
+                    c.see = paint->kind != Kind::Normal && (paint->transparent || paint->blend != 0);
+                    any_see = any_see || c.see;
                     casters.push_back(c);
                 }
             }
@@ -4249,6 +4505,12 @@ void make_shadows(int64_t root) {
             }
         }
 
+        const bool tinted = any_see && tint_ready();
+        if (any_see && !tinted) {
+            for (Caster& c : casters) c.see = false;
+            if (g_stats.warnings.size() >= kMostWarnings) g_stats.warning_count++;
+            else warn("see-through casters throw full shadows: " + g_context.tint_why_not);
+        }
         GLint framebuffer_before = 0, viewport_before[4] = {0, 0, 0, 0};
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
         glGetIntegerv(GL_VIEWPORT, viewport_before);
@@ -4267,7 +4529,7 @@ void make_shadows(int64_t root) {
             double planes[6][4];
             view_planes(view, projection, planes);
             for (const Caster& c : casters) {
-                if (outside_view(c.node, *c.mesh, c.world, planes)) continue;
+                if (c.see || outside_view(c.node, *c.mesh, c.world, planes)) continue;
                 GpuGeometry& g = gpu_geometry(c.handle, *c.geometry);
                 if (g.vertex_count == 0) continue;
                 double mvp[16];
@@ -4302,6 +4564,70 @@ void make_shadows(int64_t root) {
                 use_morph(g_context.morph, c.node, *c.mesh, *c.geometry);
                 if (draw_copies(g_context.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
             }
+        };
+        // The colour picture of light `at` made white and as far as it goes, before its first view.
+        auto clear_tint = [&](int at) {
+            if (!tinted) return;
+            GLfloat clear_before[4] = {0, 0, 0, 0};
+            glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_before);
+            bind_tint_target(at);
+            glClearColor(1.0f, 1.0f, 1.0f, 0.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glClearColor(clear_before[0], clear_before[1], clear_before[2], clear_before[3]);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, g_context.shadow[at].framebuffer);
+        };
+        // The see-through casters one view of light `at` sees, into its colour
+        // picture behind the depths of the other casters, each multiplying
+        // the colour that is there.
+        auto draw_filters = [&](int at, const double view[16], const double projection[16], const double both[16]) {
+            if (!tinted) return;
+            bind_tint_target(at);
+            TintProgram& tp = g_context.tint_program;
+            gl.UseProgram(tp.id);
+            glDepthMask(GL_FALSE);
+            glEnable(GL_BLEND);
+            gl.BlendEquationSeparate(GL_FUNC_ADD, GL_MAX);
+            gl.BlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE, GL_ONE);
+            double planes[6][4];
+            view_planes(view, projection, planes);
+            for (const Caster& c : casters) {
+                if (!c.see || outside_view(c.node, *c.mesh, c.world, planes)) continue;
+                GpuGeometry& g = gpu_geometry(c.handle, *c.geometry);
+                if (g.vertex_count == 0) continue;
+                double mvp[16];
+                mat4_multiply(mvp, both, c.world);
+                GLfloat mvp_f[16];
+                for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
+                gl.UniformMatrix4fv(tp.u_mvp, 1, GL_FALSE, mvp_f);
+                const Object* paint = find(c.mesh->material);
+                bool mapped = false;
+                const Lookup look = lookup_of(*paint, ColorMap);
+                if (!look.file.empty()) {
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    GpuTexture& texture = gpu_texture(look);
+                    texture.last_frame = g_frame;
+                    if (texture.id) {
+                        glBindTexture(GL_TEXTURE_2D, texture.id);
+                        gl.BindSampler(0, sampler_of(look, texture));
+                        gl.Uniform1i(tp.u_map, 0);
+                        gl.Uniform4f(tp.u_map_uv, (GLfloat)look.repeat[0], (GLfloat)look.repeat[1],
+                                     (GLfloat)look.offset[0], (GLfloat)look.offset[1]);
+                        mapped = true;
+                    }
+                }
+                gl.Uniform1i(tp.u_has_map, mapped ? 1 : 0);
+                gl.Uniform3f(tp.u_color, (GLfloat)(paint->color[0] / 255.0), (GLfloat)(paint->color[1] / 255.0),
+                             (GLfloat)(paint->color[2] / 255.0));
+                gl.Uniform4f(tp.u_alpha, (GLfloat)paint->opacity, 1.0f, (GLfloat)paint->alphatest,
+                             (GLfloat)paint->opacity);
+                use_morph(tp.morph, c.node, *c.mesh, *c.geometry);
+                if (draw_copies(tp.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
+            }
+            gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+            glDisable(GL_BLEND);
+            glDepthMask(GL_TRUE);
+            gl.UseProgram(g_context.program);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, g_context.shadow[at].framebuffer);
         };
         GLint most_side = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most_side);
@@ -4343,6 +4669,7 @@ void make_shadows(int64_t root) {
                 bind_shadow_target(at, face * 3, face * 2);
                 glViewport(0, 0, face * 3, face * 2);
                 glClear(GL_DEPTH_BUFFER_BIT);
+                clear_tint(at);
                 // right, up and forward of the faces +x, -x, +y, -y, +z, -z
                 static const double kFaces[6][3][3] = {
                     {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}},  {{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}},
@@ -4363,6 +4690,7 @@ void make_shadows(int64_t root) {
                     mat4_multiply(both, projection, view);
                     glViewport((f % 3) * face, (f / 3) * face, face, face);
                     draw_casters(view, projection, both);
+                    draw_filters(at, view, projection, both);
                     g_stats.shadow_maps++;
                 }
                 GLfloat* m = &g_shadows.matrix[at * 16];
@@ -4389,6 +4717,7 @@ void make_shadows(int64_t root) {
                 bind_shadow_target(at, tile * 2, tile * rows);
                 glViewport(0, 0, tile * 2, tile * rows);
                 glClear(GL_DEPTH_BUFFER_BIT);
+                clear_tint(at);
                 CascadeFit fit;
                 fit_cascades(ask, tile, fit);
                 // A cascade that was not fitted ends before anything the camera sees.
@@ -4399,6 +4728,7 @@ void make_shadows(int64_t root) {
                     mat4_multiply(both, p, fit.turn);
                     glViewport((k % 2) * tile, (k / 2) * tile, tile, tile);
                     draw_casters(fit.turn, p, both);
+                    draw_filters(at, fit.turn, p, both);
                     boxes[k * 8] = (GLfloat)p[0];
                     boxes[k * 8 + 1] = (GLfloat)p[5];
                     boxes[k * 8 + 2] = (GLfloat)p[10];
@@ -4442,7 +4772,9 @@ void make_shadows(int64_t root) {
             bind_shadow_target(at, ask.size, ask.size);
             glViewport(0, 0, ask.size, ask.size);
             glClear(GL_DEPTH_BUFFER_BIT);
+            clear_tint(at);
             draw_casters(view, projection, both);
+            draw_filters(at, view, projection, both);
             for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
             g_shadows.params[at * 3] = (GLfloat)ask.bias;
             g_shadows.params[at * 3 + 1] = (GLfloat)(ask.soft / ask.size);
@@ -4465,6 +4797,7 @@ void make_shadows(int64_t root) {
         gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
         glViewport(viewport_before[0], viewport_before[1], viewport_before[2], viewport_before[3]);
         g_shadows.count = count;
+        g_shadows.tinted = tinted;
         g_shadows.frame = g_frame;
         g_shadows.top = top;
         std::memcpy(g_shadows.seen, g_seen, sizeof(g_seen));
@@ -4473,6 +4806,11 @@ void make_shadows(int64_t root) {
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
         glBindTexture(GL_TEXTURE_2D, g_context.shadow[at].texture);
         gl.BindSampler((GLuint)(kMapSlots + at), 0);
+        if (g_shadows.tinted) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kTintUnit + at));
+            glBindTexture(GL_TEXTURE_2D, g_context.shadow[at].tint);
+            gl.BindSampler((GLuint)(kTintUnit + at), 0);
+        }
         if (!g_asks_sized) continue;
         // The same picture read as depths, for the search of a light with a size.
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kDepthUnit + at));
@@ -6141,6 +6479,9 @@ struct KeptState {
     GLint morph_texture = 0, morph_sampler = 0, skin_texture = 0, skin_sampler = 0;
     GLint env_texture = 0, env_sampler = 0;
     GLint depth_textures[kMostShadows], depth_samplers[kMostShadows];
+    // the units of the colour pictures, kept only where the context has them
+    bool tint_units = false;
+    GLint tint_textures[kMostShadows], tint_samplers[kMostShadows];
     GLboolean seamless = GL_FALSE;
     GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
     GLboolean offset_fill = GL_FALSE;
@@ -6190,6 +6531,15 @@ struct KeptState {
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &depth_textures[at]);
             glGetIntegerv(GL_SAMPLER_BINDING, &depth_samplers[at]);
         }
+        GLint units = 0;
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &units);
+        tint_units = units >= kTintUnit + kMostShadows;
+        for (int at = 0; at < kMostShadows && tint_units; at++) {
+            tint_textures[at] = tint_samplers[at] = 0;
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kTintUnit + at));
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &tint_textures[at]);
+            glGetIntegerv(GL_SAMPLER_BINDING, &tint_samplers[at]);
+        }
         gl.ActiveTexture((GLenum)unit);
 #ifndef __EMSCRIPTEN__
         seamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS);
@@ -6232,6 +6582,11 @@ struct KeptState {
             gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kDepthUnit + at));
             glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)depth_textures[at]) ? (GLuint)depth_textures[at] : 0);
             gl.BindSampler((GLuint)(kDepthUnit + at), (GLuint)depth_samplers[at]);
+        }
+        for (int at = 0; at < kMostShadows && tint_units; at++) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kTintUnit + at));
+            glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)tint_textures[at]) ? (GLuint)tint_textures[at] : 0);
+            gl.BindSampler((GLuint)(kTintUnit + at), (GLuint)tint_samplers[at]);
         }
         gl.ActiveTexture((GLenum)unit);
 #ifndef __EMSCRIPTEN__
