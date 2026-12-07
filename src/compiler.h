@@ -149,6 +149,9 @@ private:
     void compile_dim(const Stmt& stmt);
     void compile_assign(const Stmt& stmt);
     void compile_index_assign(const Stmt& stmt);
+    // The owner of an assignment target: a member AS a user type that is
+    // empty on the way gets its instance.
+    void compile_write_owner(const Expr& owner);
     void compile_print(const Stmt& stmt);
     void compile_input(const Stmt& stmt);
     void compile_goto(const Stmt& stmt);

@@ -10153,6 +10153,19 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         std::string obj_name = stmt.var_name.substr(0, dot_pos);
         std::string field_name = stmt.var_name.substr(dot_pos + 1);
         auto tit = var_udt_type.find(obj_name);
+        if (tit == var_udt_type.end()) {
+            // A variable not declared AS a TYPE, written through a member.
+            VarInfo* bv = lookup_var(obj_name);
+            if (bv && bv->tag != JD_TAG_VM_HANDLE) {
+                for (size_t st = 0;;) {
+                    size_t nd = field_name.find('.', st);
+                    if (nd == std::string::npos) break;
+                    refuse_untyped_owner_write(field_name.substr(st, nd - st),
+                                               stmt.var_name, stmt.line);
+                    st = nd + 1;
+                }
+            }
+        }
         if (tit != var_udt_type.end()) {
             VarInfo* vi = lookup_var(obj_name);
             if (vi) {
@@ -12752,6 +12765,31 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         const UDTField* cf = holder.empty() ? nullptr
                            : udt_field(holder, stmt.var_name.substr(last_dot + 1));
         if (cf && (cf->is_map || cf->is_array)) {
+            // An empty member AS a user type between the variable and the
+            // container gets its instance first, as for b.nxt.val = v.
+            size_t first_dot = stmt.var_name.find('.');
+            std::string root = stmt.var_name.substr(0, first_dot);
+            auto rit = var_udt_type.find(root);
+            VarInfo* rv = rit == var_udt_type.end() ? nullptr : lookup_var(root);
+            if (rv && first_dot != last_dot) {
+                LLVMValueRef root_ptr;
+                if (rv->tag == JD_TAG_RUNTIME) {
+                    LLVMValueRef bits = LLVMBuildLoad2(builder, i64_type, rv->alloca_val, "obj_i64");
+                    root_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "obj");
+                } else {
+                    root_ptr = LLVMBuildLoad2(builder, i8_ptr_type, rv->alloca_val, "obj");
+                }
+                std::vector<std::string> segs;
+                std::string rest = stmt.var_name.substr(first_dot + 1);
+                for (size_t st = 0;;) {
+                    size_t nd = rest.find('.', st);
+                    segs.push_back(rest.substr(st, nd == std::string::npos ? std::string::npos : nd - st));
+                    if (nd == std::string::npos) break;
+                    st = nd + 1;
+                }
+                std::string holder_type, leaf;
+                udt_walk_path(root_ptr, rit->second, segs, holder_type, leaf);
+            }
             Expr member;
             member.kind = ExprKind::VARIABLE;
             member.line = stmt.line;
@@ -16083,6 +16121,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             }
             std::string field_name = expr.str_val;
             LLVMValueRef obj_ptr = obj.val;
+            // A member of an empty member reads as NONE, as ?. does.
+            bool through_empty = expr.optional ||
+                (expr.left && expr.left->kind == ExprKind::MEMBER_ACCESS);
 
             // A member of a runtime object (a COM object or a VM value) is
             // read through the bridge.
@@ -16108,7 +16149,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef out = scratch_alloca(i64_type, "udt_out");
                     auto& fn = runtime_funcs["__udt_get_tagged"];
                     LLVMValueRef args[] = { bits, LLVMConstInt(i32_type, otag, 0), field_str, kinds,
-                        LLVMConstInt(i32_type, expr.optional ? 1 : 0, 0), out };
+                        LLVMConstInt(i32_type, through_empty ? 1 : 0, 0), out };
                     LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "udt_tag");
                     LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
                     emit_err_check();
@@ -16138,7 +16179,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef out = scratch_alloca(i64_type, "udt_out");
                     auto& fn = runtime_funcs["__udt_get_tagged"];
                     LLVMValueRef args[] = { obj.val, obj.runtime_tag, field_str, kinds,
-                        LLVMConstInt(i32_type, expr.optional ? 1 : 0, 0), out };
+                        LLVMConstInt(i32_type, through_empty ? 1 : 0, 0), out };
                     LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "udt_tag");
                     LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
                     drop_read_temp(obj);
@@ -27149,9 +27190,10 @@ LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string
             return ptr;
         }
         LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, segs[i].c_str(), ".fld");
-        if (make_own_kind && f->udt_type == cur) {
-            LLVMValueRef ctor = LLVMGetNamedFunction(module, cur.c_str());
-            if (!ctor) ctor = LLVMAddFunction(module, cur.c_str(),
+        if (make_own_kind) {
+            const std::string& mt = f->udt_type;
+            LLVMValueRef ctor = LLVMGetNamedFunction(module, mt.c_str());
+            if (!ctor) ctor = LLVMAddFunction(module, mt.c_str(),
                                               LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
             LLVMValueRef margs[] = { ptr, field_str, ctor };
             ptr = LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "inner");
@@ -27173,20 +27215,37 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_write_owner(const Expr& e) {
         if (f && !f->udt_type.empty()) {
             LLVMValueRef owner_ptr = udt_ptr_from(udt_write_owner(*e.left));
             LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, e.str_val.c_str(), ".fld");
-            if (f->udt_type == owner) {
-                LLVMValueRef ctor = LLVMGetNamedFunction(module, owner.c_str());
-                if (!ctor) ctor = LLVMAddFunction(module, owner.c_str(),
-                                                  LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
-                auto& make_fn = runtime_funcs["__udt_obj_for_write"];
-                LLVMValueRef margs[] = { owner_ptr, field_str, ctor };
-                return { LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "wowner"), JD_TAG_ARR };
-            }
-            auto& get_fn = runtime_funcs["__udt_get_obj"];
-            LLVMValueRef gargs[] = { owner_ptr, field_str };
-            return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, gargs, 2, "wowner"), JD_TAG_ARR };
+            const std::string& mt = f->udt_type;
+            LLVMValueRef ctor = LLVMGetNamedFunction(module, mt.c_str());
+            if (!ctor) ctor = LLVMAddFunction(module, mt.c_str(),
+                                              LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
+            auto& make_fn = runtime_funcs["__udt_obj_for_write"];
+            LLVMValueRef margs[] = { owner_ptr, field_str, ctor };
+            return { LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "wowner"), JD_TAG_ARR };
         }
+        if (owner.empty())
+            refuse_untyped_owner_write(e.str_val, std::string(), e.line);
     }
     return codegen_expr(e);
+}
+
+std::string LLVMCodegen::own_kind_member_type(const std::string& member) {
+    for (auto& [tn, flds] : udt_types)
+        for (auto& f : flds)
+            if (f.name == member && f.udt_type == tn) return tn;
+    return std::string();
+}
+
+void LLVMCodegen::refuse_untyped_owner_write(const std::string& member, const std::string& target,
+                                             int line) {
+    std::string tn = own_kind_member_type(member);
+    if (tn.empty()) return;
+    report_error(m_current_stmt_file, line,
+        "a write through the member " + member +
+        (target.empty() ? std::string() : " (" + target + ")") +
+        " needs the TYPE of its owner, which -c cannot tell here: " + tn + " declares " +
+        member + " AS " + tn + ", empty until a write makes its instance. "
+        "Declare the owner AS its TYPE (DIM, parameter or FUNC result)");
 }
 
 LLVMValueRef LLVMCodegen::udt_ptr_from(TypedValue tv) {

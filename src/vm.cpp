@@ -835,6 +835,22 @@ Value VM::call_function_idx(int32_t idx, const std::vector<Value>& args) {
     return pop();
 }
 
+Value VM::udt_member_for_write(const Value& owner, const std::string& field) {
+    if (owner.type != ValueType::OBJECT) return Value::make_none();
+    ObjectObj* obj = owner.as_object();
+    Value* cur = obj->get(field);
+    if (cur && cur->type != ValueType::NONE) return *cur;
+    Value* tv = obj->get("__TYPE__");
+    if (!tv || tv->type != ValueType::STRING) return Value::make_none();
+    std::string up = field;
+    for (auto& c : up) c = (char)std::toupper((unsigned char)c);
+    std::string maker = tv->as_string()->data + "." + up + ".__NEW__";
+    if (!function_exists(maker)) return Value::make_none();
+    Value made = call_function(maker, {});
+    if (made.type == ValueType::OBJECT) obj->set(field, made);
+    return made;
+}
+
 Value VM::call_function(const std::string& name, const std::vector<Value>& args) {
     // Native?
     if (const NativeEntry* ne = native_find(name)) {
@@ -1382,8 +1398,16 @@ void VM::run() {
                     else
 #endif
                     if (cur.type == ValueType::OBJECT) {
+                        // An empty member AS a user type gets its instance.
                         Value* f = cur.as_object()->get(part);
-                        if (f) cur = *f; else ok = false;
+                        if (f && f->type != ValueType::NONE) {
+                            cur = *f;
+                        } else {
+                            Value made = udt_member_for_write(cur, part);
+                            if (made.type == ValueType::OBJECT) cur = made;
+                            else if (f) cur = *f;
+                            else ok = false;
+                        }
                     } else ok = false;
                     pos = next + 1;
                 }
