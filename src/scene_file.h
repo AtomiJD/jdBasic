@@ -4,6 +4,7 @@
 // and the JSON reader and writer they are made of. No GL and no VM types.
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -37,10 +38,16 @@ std::string json_number(double v);
 // A string with its quotes and escapes.
 std::string json_text(const std::string& s);
 
+// The path a text names. Raises for text that is not valid UTF-8 or holds a
+// NUL character, which no file function takes.
+std::filesystem::path file_path(const std::string& text, const char* fn);
+
 // The whole file as bytes; raises when it cannot be read or is larger than
 // `most` bytes.
 std::string read_file(const std::string& path, size_t most, const char* fn);
-// Writes the bytes; a file that could not be written whole is removed.
+// Writes the bytes beside the target as .part and moves them over it; a file
+// that could not be written whole is removed, and a file that already has
+// the name .part is left as it is.
 void write_file(const std::string& path, const std::string& bytes, const char* fn);
 
 // The ending of a path in small letters, with its dot.
