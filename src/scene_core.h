@@ -149,6 +149,8 @@ struct Object {
     double speedcenter[2] = {0.5, 0.5};
     double speedcolor[3] = {0, 0, 0};
     double grain = 0, grainsize = 2, grainspeed = 0;
+    // Ambient occlusion of the lens: the strength and the radius in units of the world.
+    double occlusion = 0, occlusionradius = 0.5;
     double left = -1, right = 1, bottom = -1, top = 1;
     double near_plane = 0.1, far_plane = 1000;
 
@@ -202,6 +204,7 @@ struct Object {
     int resolution = 64;
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
     double cascades = 1, cascadesplit = 0.5;
+    double lightsize = 0, lightangle = 0;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
     double fogcolor[3] = {255, 255, 255};
@@ -226,6 +229,8 @@ struct Object {
     mutable uint64_t box_weights = 0;
     // which faces a material draws: 0 front, 1 back, 2 both
     int side = 0;
+    // a lit material: the share of the light behind the surface it shows, and its tint
+    double translucency = 0, translucentcolor[3] = {255, 255, 255};
     // a "toon" material: the number of tones, the softness of their borders,
     // the light on the silhouette and the highlight
     int steps = 2;

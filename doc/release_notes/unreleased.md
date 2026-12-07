@@ -30,6 +30,19 @@
   `"point"` light takes `"castshadow"` and throws shadows in all six
   directions; a `"directional"` light takes `"cascades"` (1 to 4) and
   `"cascadesplit"` for sharp shadows near the camera over a large scene.
+- **SCENE soft shadows from the size of a light** (#1463, e3d8b746): spot
+  and point lights take `"lightsize"` in world units, a directional light
+  `"lightangle"` in degrees; the edge of a shadow is sharp where the caster
+  touches the surface and widens with the distance between them, also for
+  the six faces of a point light and across cascades.
+- **SCENE ambient occlusion** (#1443, 0a07b474): the camera takes
+  `"occlusion"` (0 to 1) and `"occlusionradius"`; corners, contacts and
+  creases darken, as the first step of the lens.
+- **SCENE light through a surface** (#1462, 3b69d64c): lambert, phong,
+  standard and toon take `"translucency"` (0 to 1) and
+  `"translucentcolor"`; a paper screen, a lampshade or a leaf lit from
+  behind glows on the front, shadows included. glTF export writes
+  `KHR_materials_diffuse_transmission`.
 
 ## Changed
 

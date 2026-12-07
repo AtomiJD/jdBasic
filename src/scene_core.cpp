@@ -109,7 +109,8 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
 
 // What every lit material has beyond its own row.
 bool lit_extra(const std::string& p) {
-    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
+    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale",
+                      "translucency", "translucentcolor"});
 }
 
 Access access_of(Kind k, const std::string& p) {
@@ -168,17 +169,17 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Directional:
             if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar",
-                           "cascades", "cascadesplit"}))
+                           "cascades", "cascadesplit", "lightangle"}))
                 return Access::ReadWrite;
             break;
         case Kind::Point:
             if (one_of(p, {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
-                           "shadowfar"}))
+                           "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
         case Kind::Spot:
             if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
-                           "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"}))
+                           "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
         case Kind::Lambert:
@@ -228,7 +229,7 @@ Access access_of(Kind k, const std::string& p) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -237,7 +238,7 @@ Access access_of(Kind k, const std::string& p) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"}))
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -861,6 +862,8 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
     if (p == "shadowfar")  { out = {&Object::shadowfar, 0, none, true}; return true; }
     if (p == "cascadesplit") { out = {&Object::cascadesplit, 0, 1, false}; return true; }
+    if (p == "lightsize")  { out = {&Object::lightsize, 0, none, false}; return true; }
+    if (p == "lightangle") { out = {&Object::lightangle, 0, 30, false}; return true; }
     if (p == "emissiveintensity") { out = {&Object::emissiveintensity, 0, none, false}; return true; }
     if (p == "exposure")  { out = {&Object::exposure, 0, 100, false}; return true; }
     if (p == "gamma")     { out = {&Object::gamma, 0.1, 5, false}; return true; }
@@ -880,6 +883,8 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "grain")         { out = {&Object::grain, 0, 1, false}; return true; }
     if (p == "grainsize")     { out = {&Object::grainsize, 0.5, 64, false}; return true; }
     if (p == "grainspeed")    { out = {&Object::grainspeed, 0, 1000, false}; return true; }
+    if (p == "occlusion")     { out = {&Object::occlusion, 0, 1, false}; return true; }
+    if (p == "occlusionradius") { out = {&Object::occlusionradius, 0, none, true}; return true; }
     if (p == "rate") { out = {&Object::rate, 0, 100000, false}; return true; }
     if (p == "duration") { out = {&Object::duration, 0, none, false}; return true; }
     if (p == "life") { out = {&Object::life, 0, 1000, true}; return true; }
@@ -905,6 +910,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "dash") { out = {&Object::dash, 0, none, false}; return true; }
     if (p == "gap") { out = {&Object::gap, 0, none, false}; return true; }
     if (p == "soft") { out = {&Object::soft, 0, 1, false}; return true; }
+    if (p == "translucency") { out = {&Object::translucency, 0, 1, false}; return true; }
     return false;
 }
 
@@ -923,6 +929,7 @@ double* triple_of(Object& o, const std::string& p) {
     if (p == "rimcolor")    return o.rimcolor;
     if (p == "highlightcolor") return o.highlightcolor;
     if (p == "outlinecolor") return o.outlinecolor;
+    if (p == "translucentcolor") return o.translucentcolor;
     return nullptr;
 }
 
@@ -2898,12 +2905,12 @@ std::vector<std::string> own_properties(Kind k) {
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
                            "bloomradius", "aperture", "focus", "antialias", "samples",
                            "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
                            "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
-                           "grain", "grainsize", "grainspeed"};
+                           "grain", "grainsize", "grainspeed", "occlusion", "occlusionradius"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
@@ -2924,21 +2931,23 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Points:       return {"size", "worldsize", "shape", "soft", "color", "intensity", "opacity", "blending",
                                          "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
-                                         "shadowfar", "cascades", "cascadesplit"};
+                                         "shadowfar", "cascades", "cascadesplit", "lightangle"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
-                                         "shadowfar"};
+                                         "shadowfar", "lightsize"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
-                                         "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
-                                         "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "opacity", "transparent", "blending", "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
-                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side"};
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side",
+                                         "translucency", "translucentcolor"};
         case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest", "side"};
         case Kind::Toon:         return {"color", "map", "emissive", "emissiveintensity", "shadecolor", "steps", "edge", "rim",
                                          "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
                                          "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
-                                         "alphatest", "side"};
+                                         "alphatest", "side", "translucency", "translucentcolor"};
         case Kind::Normal:       return {"side"};
         default:                 return {};
     }

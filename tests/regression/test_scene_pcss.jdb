@@ -1,0 +1,815 @@
+' Shadows whose edge widens with the distance between caster and receiver in
+' SCENE: "lightsize" of a "spot" and a "point" light, "lightangle" of a
+' "directional" light, their defaults, ranges and errors, SCENE.SAVE,
+' SCENE.LOAD and SCENE.CLONE, that 0 draws as before, and the width of the
+' edge of a near and a far caster under each kind of light. Pictures are
+' drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the files
+' are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM stPath$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/pcss_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    RETURN CBOOL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT = 0
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' Red of a pixel of the picture read last, -1 when there is none.
+FUNC Red(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    RETURN CINT(PixAt(cx, ry)[0])
+ENDFUNC
+
+FUNC RedNear(cx AS INTEGER, ry AS INTEGER, want AS INTEGER, slack AS INTEGER) AS BOOLEAN
+    RETURN ABS(Red(cx, ry) - want) <= slack
+ENDFUNC
+
+FUNC LoadError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- scenes ----
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' Draws w x h pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, w, h)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' The bars: a white ground of 12 x 12 at y 0, an ambient light of 0.2 and a
+' light of 0.6 without decay above the origin that shines straight down, a
+' "spot" or "point" at y 8 or a "directional". Two bars of 1 x 0.05 x 4
+' along z cast: the near one at y 0.15 from x -2 to -1, the far one at y 2
+' from x 1 to 2. BarEye looks down from y 0.1, below the bars, and sees x
+' and z from -4 to 4: in a picture of 400 x 400 the column cx shows
+' x = (cx + 0.5) / 50 - 4 and the row ry z = (ry + 0.5) / 50 - 4.
+DIM brWorld AS INTEGER = 0
+DIM brLight AS INTEGER = 0
+' With brSpares TRUE, Bars puts a point light with a size and a sun with
+' cascades and a size before the light, both of intensity 0 and casting, so
+' the light that is seen reads the third depth picture.
+DIM brSpares AS BOOLEAN = FALSE
+
+SUB Bars(lightKind$, more AS MAP)
+    brWorld = SCENE.CREATE("scene", {"background": bgTint})
+    DIM ground AS INTEGER = AddNode(brWorld, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 12, "height": 12}), "material": SCENE.CREATE("lambert"), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(brWorld, "ambient", {"intensity": 0.2})
+    DIM props AS MAP = {"intensity": 0.6, "castshadow": TRUE, "shadowsoft": 0, "shadowsize": 2048}
+    IF lightKind$ = "directional" THEN
+        props{"position"} = [0, 10, 0]
+        props{"shadowbox"} = 5
+    ELSE
+        props{"position"} = [0, 8, 0]
+        props{"decay"} = 0
+        props{"shadowfar"} = 20
+        IF lightKind$ = "spot" THEN props{"angle"} = 40
+        IF lightKind$ = "point" THEN props{"shadowsize"} = 1024
+    ENDIF
+    DIM names AS ARRAY = MAP.KEYS(more)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(names) - 1
+        props{names[i]} = more{names[i]}
+    NEXT i
+    IF brSpares THEN
+        DIM spareBulb AS INTEGER = AddNode(brWorld, "point", {"position": [3, 3, 3], "intensity": 0, "castshadow": TRUE, "shadowsize": 256, "lightsize": 0.5})
+        DIM spareSun AS INTEGER = AddNode(brWorld, "directional", {"position": [2, 10, 1], "intensity": 0, "castshadow": TRUE, "shadowsize": 512, "cascades": 2, "lightangle": 2})
+    ENDIF
+    brLight = AddNode(brWorld, lightKind$, props)
+    DIM bar AS INTEGER = SCENE.CREATE("box", {"width": 1, "height": 0.05, "depth": 4})
+    DIM ink AS INTEGER = SCENE.CREATE("basic")
+    DIM nearBar AS INTEGER = AddNode(brWorld, "mesh", {"geometry": bar, "material": ink, "position": [-1.5, 0.15, 0], "castshadow": TRUE})
+    DIM farBar AS INTEGER = AddNode(brWorld, "mesh", {"geometry": bar, "material": ink, "position": [1.5, 2, 0], "castshadow": TRUE})
+ENDSUB
+
+FUNC BarEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"left": -4, "right": 4, "bottom": -4, "top": 4, "near": 0.01, "far": 1, "position": [0, 0.1, 0], "rotation": [-90, 0, 0]})
+ENDFUNC
+
+' The column that shows x in a picture of BarEye.
+FUNC BarColumn(x AS DOUBLE) AS INTEGER
+    RETURN CINT(INT((x + 4) * 50))
+ENDFUNC
+
+' The width in pixels of the edge between shadow and light in the picture
+' read last, across the columns c0 to c1: the red of each column is averaged
+' over the rows r0 to r1, and the columns whose mean lies more than a tenth
+' and less than nine tenths of the way from the darkest to the brightest are
+' counted. -1 when the columns show no edge.
+FUNC EdgeAcross(c0 AS INTEGER, c1 AS INTEGER, r0 AS INTEGER, r1 AS INTEGER) AS INTEGER
+    DIM means AS ARRAY = []
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM total AS DOUBLE
+    FOR cx = c0 TO c1
+        total = 0
+        FOR ry = r0 TO r1
+            total = total + Red(cx, ry)
+        NEXT ry
+        means = APPEND(means, total / (r1 - r0 + 1))
+    NEXT cx
+    RETURN EdgeOf(means)
+ENDFUNC
+
+' The same across the rows r0 to r1, averaged over the columns c0 to c1.
+FUNC EdgeDown(r0 AS INTEGER, r1 AS INTEGER, c0 AS INTEGER, c1 AS INTEGER) AS INTEGER
+    DIM means AS ARRAY = []
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM total AS DOUBLE
+    FOR ry = r0 TO r1
+        total = 0
+        FOR cx = c0 TO c1
+            total = total + Red(cx, ry)
+        NEXT cx
+        means = APPEND(means, total / (c1 - c0 + 1))
+    NEXT ry
+    RETURN EdgeOf(means)
+ENDFUNC
+
+FUNC EdgeOf(means AS ARRAY) AS INTEGER
+    DIM darkest AS DOUBLE = 1000
+    DIM brightest AS DOUBLE = -1
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(means) - 1
+        IF CDBL(means[i]) < darkest THEN darkest = CDBL(means[i])
+        IF CDBL(means[i]) > brightest THEN brightest = CDBL(means[i])
+    NEXT i
+    IF brightest - darkest < 40 THEN RETURN -1
+    DIM lowMark AS DOUBLE = darkest + 0.1 * (brightest - darkest)
+    DIM highMark AS DOUBLE = darkest + 0.9 * (brightest - darkest)
+    DIM between AS INTEGER = 0
+    FOR i = 0 TO LEN(means) - 1
+        IF CDBL(means[i]) > lowMark ANDALSO CDBL(means[i]) < highMark THEN between = between + 1
+    NEXT i
+    RETURN between
+ENDFUNC
+
+' The edges of the shadows of the near and the far bar on their outer sides,
+' measured over z from -1 to 1. A spot or point light at y 8 throws the outer
+' edge of the near bar to x -2 * 8 / 7.85 and that of the far bar to
+' x 2 * 8 / 6; the sun throws them straight down to -2 and 2.
+DIM nearEdge AS INTEGER = 0
+DIM farEdge AS INTEGER = 0
+
+SUB MeasureBars(lightKind$)
+    Shot(brWorld, BarEye(), 400, 400)
+    DIM nearX AS DOUBLE = -2
+    DIM farX AS DOUBLE = 2
+    IF lightKind$ <> "directional" THEN
+        nearX = -2 * 8 / 7.85
+        farX = 2 * 8 / 6
+    ENDIF
+    nearEdge = EdgeAcross(BarColumn(nearX - 0.6), BarColumn(nearX + 0.6), 150, 250)
+    farEdge = EdgeAcross(BarColumn(farX - 0.6), BarColumn(farX + 0.6), 150, 250)
+ENDSUB
+
+' ---- properties ----
+
+SUB Properties()
+    DIM lamp AS INTEGER = SCENE.CREATE("spot")
+    DIM bulb AS INTEGER = SCENE.CREATE("point")
+    DIM sun AS INTEGER = SCENE.CREATE("directional")
+    NumCheck(GetNum(lamp, "lightsize"), 0, "lightsize of a spot light is 0 at the start")
+    NumCheck(GetNum(bulb, "lightsize"), 0, "lightsize of a point light is 0 at the start")
+    NumCheck(GetNum(sun, "lightangle"), 0, "lightangle of a directional light is 0 at the start")
+    SCENE.SET(lamp, "lightsize", 0.5)
+    NumCheck(GetNum(lamp, "lightsize"), 0.5, "lightsize of a spot light reads back what was set")
+    SCENE.SET(bulb, "lightsize", 250)
+    NumCheck(GetNum(bulb, "lightsize"), 250, "lightsize has no upper limit")
+    SCENE.SET(bulb, "lightsize", 0)
+    NumCheck(GetNum(bulb, "lightsize"), 0, "lightsize takes 0")
+    SCENE.SET(sun, "lightangle", 0.5)
+    NumCheck(GetNum(sun, "lightangle"), 0.5, "lightangle reads back what was set")
+    SCENE.SET(sun, "lightangle", 30)
+    NumCheck(GetNum(sun, "lightangle"), 30, "lightangle takes 30")
+    Raises(SetError$(lamp, "lightsize", -0.1), "a lightsize below 0 is an error")
+    Raises(SetError$(lamp, "lightsize", "big"), "lightsize does not take a text")
+    NumCheck(GetNum(lamp, "lightsize"), 0.5, "a refused lightsize leaves the one before")
+    Raises(SetError$(sun, "lightangle", -1), "a lightangle below 0 is an error")
+    Raises(SetError$(sun, "lightangle", 30.5), "a lightangle above 30 is an error")
+    NumCheck(GetNum(sun, "lightangle"), 30, "a refused lightangle leaves the one before")
+    Raises(GetError$(sun, "lightsize"), "a directional light has no lightsize: reading it is an error")
+    Raises(SetError$(sun, "lightsize", 1), "a directional light has no lightsize: writing it is an error")
+    Raises(SetError$(lamp, "lightangle", 1), "a spot light has no lightangle")
+    Raises(SetError$(bulb, "lightangle", 1), "a point light has no lightangle")
+    Raises(SetError$(SCENE.CREATE("ambient"), "lightsize", 1), "an ambient light has no lightsize")
+    Raises(SetError$(SCENE.CREATE("mesh"), "lightsize", 1), "a mesh has no lightsize")
+    DIM made AS INTEGER = SCENE.CREATE("spot", {"lightsize": 0.25, "castshadow": TRUE})
+    NumCheck(GetNum(made, "lightsize"), 0.25, "SCENE.CREATE takes lightsize")
+    DIM madeSun AS INTEGER = SCENE.CREATE("directional", {"lightangle": 2})
+    NumCheck(GetNum(madeSun, "lightangle"), 2, "SCENE.CREATE takes lightangle")
+    DIM refused$ AS STRING = "(no error)"
+    TRY
+        made = SCENE.CREATE("point", {"lightsize": -1})
+    CATCH
+        refused$ = ERRMSG$
+    ENDTRY
+    Raises(refused$, "SCENE.CREATE with a lightsize below 0 is an error")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+FUNC KeptAll(top AS INTEGER) AS BOOLEAN
+    DIM lamp AS INTEGER = FindIn(top, "lamp")
+    DIM bulb AS INTEGER = FindIn(top, "bulb")
+    DIM sun AS INTEGER = FindIn(top, "sun")
+    IF lamp = 0 ORELSE bulb = 0 ORELSE sun = 0 THEN RETURN FALSE
+    DIM ok AS BOOLEAN = GetNum(lamp, "lightsize") = 0.75 ANDALSO GetNum(bulb, "lightsize") = 1.5 ANDALSO GetNum(sun, "lightangle") = 2.5
+    IF NOT ok THEN PRINT "  got: "; GetNum(lamp, "lightsize"); " "; GetNum(bulb, "lightsize"); " "; GetNum(sun, "lightangle")
+    RETURN ok
+ENDFUNC
+
+SUB Kept()
+    DIM top AS INTEGER = SCENE.CREATE("group")
+    DIM lamp AS INTEGER = AddNode(top, "spot", {"name": "lamp", "castshadow": TRUE, "lightsize": 0.75})
+    DIM bulb AS INTEGER = AddNode(top, "point", {"name": "bulb", "castshadow": TRUE, "lightsize": 1.5})
+    DIM sun AS INTEGER = AddNode(top, "directional", {"name": "sun", "castshadow": TRUE, "lightangle": 2.5})
+    Check(KeptAll(top), "the tree of these checks reads back lightsize and lightangle")
+
+    DIM twin AS INTEGER = CINT(SCENE.CLONE(top))
+    Check(twin <> top ANDALSO KeptAll(twin), "SCENE.CLONE copies lightsize and lightangle")
+    SCENE.SET(FindIn(twin, "lamp"), "lightsize", 3)
+    NumCheck(GetNum(lamp, "lightsize"), 0.75, "writing lightsize in the copy leaves the original as it was")
+
+    DIM dumped$ AS STRING = JSON.STRINGIFY$(SCENE.DUMP(top))
+    Check(INSTR(dumped$, "lightsize") >= 0 ANDALSO INSTR(dumped$, "lightangle") >= 0, "SCENE.DUMP shows lightsize and lightangle")
+
+    DIM path$ AS STRING = NewPath$("tree.json")
+    SCENE.SAVE(top, path$)
+    DIM text$ AS STRING = TXTREADER$(path$)
+    DIM q$ AS STRING = CHR$(34)
+    Check(INSTR(text$, q$ + "lightsize" + q$ + ": 0.75") >= 0 ANDALSO INSTR(text$, q$ + "lightangle" + q$ + ": 2.5") >= 0, "the file SCENE.SAVE writes holds lightsize and lightangle")
+    DIM again AS INTEGER = CINT(SCENE.LOAD(path$))
+    Check(again <> top ANDALSO KeptAll(again), "SCENE.LOAD makes the tree again with lightsize and lightangle")
+
+    DIM model$ AS STRING = NewPath$("tree.glb")
+    SCENE.SAVE(top, model$)
+    DIM fromModel AS INTEGER = CINT(SCENE.LOAD(model$))
+    Check(fromModel <> top ANDALSO KeptAll(fromModel), "they are saved also into a .glb and read back from it")
+    DIM openModel$ AS STRING = NewPath$("tree.gltf")
+    SCENE.SAVE(top, openModel$)
+    DIM fromOpen AS INTEGER = CINT(SCENE.LOAD(openModel$))
+    Check(fromOpen <> top ANDALSO KeptAll(fromOpen), "and into a .gltf")
+
+    DIM bad$ AS STRING = NewPath$("bad.json")
+    TXTWRITER bad$, REPLACE$(text$, q$ + "lightsize" + q$ + ": 0.75", q$ + "lightsize" + q$ + ": -2")
+    Raises(LoadError$(bad$), "a prefab with lightsize -2 is an error of SCENE.LOAD")
+    TXTWRITER bad$, REPLACE$(text$, q$ + "lightangle" + q$ + ": 2.5", q$ + "lightangle" + q$ + ": 45")
+    Raises(LoadError$(bad$), "a prefab with lightangle 45 is an error")
+    TXTWRITER bad$, text$
+    NoError(LoadError$(bad$), "the same file with the values it was saved with loads")
+    DIM openText$ AS STRING = TXTREADER$(openModel$)
+    DIM badModel$ AS STRING = NewPath$("bad.gltf")
+    TXTWRITER badModel$, REPLACE$(openText$, q$ + "lightangle" + q$ + ": 2.5", q$ + "lightangle" + q$ + ": -1")
+    Raises(LoadError$(badModel$), "a .gltf with lightangle -1 is an error of SCENE.LOAD")
+ENDSUB
+
+' ---- can this machine draw? ----
+
+FUNC CanDraw() AS BOOLEAN
+    Bars("spot", {})
+    DIM msg$ AS STRING = SnapError$(brWorld, BarEye(), NextShot$())
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are left out: "; msg$
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the bars under a spot light that casts are drawn without an error")
+    RETURN msg$ = "(no error)"
+ENDFUNC
+
+' ---- size 0 changes nothing ----
+
+SUB AsBefore()
+    Bars("spot", {"shadowsoft": 2})
+    Shot(brWorld, BarEye(), 200, 200)
+    DIM plain$ AS STRING = stPath$
+    SCENE.SET(brLight, "lightsize", 0.6)
+    Shot(brWorld, BarEye(), 200, 200)
+    DIM sized$ AS STRING = stPath$
+    Check(NOT SameBytes(plain$, sized$), "a spot light with lightsize 0.6 draws another picture")
+    SCENE.SET(brLight, "lightsize", 0)
+    Shot(brWorld, BarEye(), 200, 200)
+    Check(SameBytes(plain$, stPath$), "set back to 0 it draws the picture of the start, byte for byte")
+
+    Bars("point", {"shadowsoft": 1})
+    Shot(brWorld, BarEye(), 200, 200)
+    plain$ = stPath$
+    Bars("point", {"shadowsoft": 1, "lightsize": 0})
+    Shot(brWorld, BarEye(), 200, 200)
+    Check(SameBytes(plain$, stPath$), "a point light with lightsize 0 draws the picture of one without it")
+
+    Bars("directional", {"cascades": 2})
+    Shot(brWorld, BarEye(), 200, 200)
+    plain$ = stPath$
+    Bars("directional", {"cascades": 2, "lightangle": 0})
+    Shot(brWorld, BarEye(), 200, 200)
+    Check(SameBytes(plain$, stPath$), "a sun with cascades and lightangle 0 draws the picture of one without it")
+
+    Bars("spot", {"castshadow": FALSE})
+    Shot(brWorld, BarEye(), 200, 200)
+    plain$ = stPath$
+    Bars("spot", {"castshadow": FALSE, "lightsize": 2})
+    Shot(brWorld, BarEye(), 200, 200)
+    Check(SameBytes(plain$, stPath$), "the lightsize of a light without castshadow changes nothing")
+
+    Bars("spot", {"lightsize": 0.6})
+    Shot(brWorld, BarEye(), 200, 200)
+    sized$ = stPath$
+    Shot(brWorld, BarEye(), 200, 200)
+    Check(SameBytes(sized$, stPath$), "the same scene with a lightsize is drawn the same twice")
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    Check(LEN(texts) = 0, "and without warnings")
+ENDSUB
+
+' ---- the width of the edge ----
+
+SUB Widths(lightKind$, prop$, sizeVal AS DOUBLE, bigger AS DOUBLE)
+    Bars(lightKind$, {})
+    MeasureBars(lightKind$)
+    DIM nearHard AS INTEGER = nearEdge
+    DIM farHard AS INTEGER = farEdge
+    PRINT "  "; lightKind$; " without a size: near "; nearHard; ", far "; farHard
+    Check(nearHard >= 0 ANDALSO nearHard <= 3 ANDALSO farHard >= 0 ANDALSO farHard <= 3, lightKind$ + ": without a size both edges are at most 3 pixels wide")
+    DIM sized AS MAP = {}
+    sized{prop$} = sizeVal
+    Bars(lightKind$, sized)
+    MeasureBars(lightKind$)
+    DIM nearSoft AS INTEGER = nearEdge
+    DIM farSoft AS INTEGER = farEdge
+    PRINT "  "; lightKind$; " with "; prop$; " "; sizeVal; ": near "; nearSoft; ", far "; farSoft
+    Check(nearSoft >= 0 ANDALSO nearSoft <= 3, lightKind$ + ": with a size the edge of the bar near the ground stays at most 3 pixels wide")
+    Check(farSoft >= nearSoft + 4, lightKind$ + ": the edge of the bar far from the ground is wider by 4 pixels or more")
+    Check(farSoft >= 5 ANDALSO farSoft <= 14, lightKind$ + ": it is about the width the size gives, 8 pixels from a tenth to nine tenths")
+    sized{prop$} = bigger
+    Bars(lightKind$, sized)
+    MeasureBars(lightKind$)
+    PRINT "  "; lightKind$; " with "; prop$; " "; bigger; ": near "; nearEdge; ", far "; farEdge
+    Check(farEdge >= farSoft + 3, lightKind$ + ": a larger size gives the far edge more width")
+    Check(nearEdge <= 4, lightKind$ + ": and the near edge stays narrow")
+ENDSUB
+
+SUB AllWidths()
+    Widths("spot", "lightsize", 0.6, 1.0)
+    Widths("point", "lightsize", 0.6, 1.0)
+    Widths("directional", "lightangle", 6, 10)
+    Bars("directional", {"cascades": 2, "shadowfar": 30, "lightangle": 6})
+    MeasureBars("directional")
+    PRINT "  sun with cascades and lightangle 6: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 0 ANDALSO nearEdge <= 3 ANDALSO farEdge >= nearEdge + 4, "with cascades the far bar too has the wider edge")
+ENDSUB
+
+' ---- lights of several kinds side by side ----
+
+SUB Together()
+    brSpares = TRUE
+    Bars("spot", {"lightsize": 0.6})
+    MeasureBars("spot")
+    PRINT "  third light, spot with lightsize 0.6: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 0 ANDALSO nearEdge <= 3 ANDALSO farEdge >= nearEdge + 4, "a spot light with a size behind a point light and a sun with sizes widens the far edge")
+    Check(LEN(Warnings$()) = 0, "and is drawn without warnings")
+    Bars("point", {})
+    MeasureBars("point")
+    PRINT "  third light, point without a size: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 0 ANDALSO nearEdge <= 3 ANDALSO farEdge >= 0 ANDALSO farEdge <= 3, "a point light without a size beside lights with sizes keeps both edges narrow")
+    Bars("directional", {"lightangle": 6})
+    MeasureBars("directional")
+    PRINT "  third light, sun with lightangle 6: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 0 ANDALSO nearEdge <= 3 ANDALSO farEdge >= nearEdge + 4, "a sun with a size as the third light widens the far edge")
+    Bars("directional", {"cascades": 3, "shadowfar": 30})
+    MeasureBars("directional")
+    PRINT "  third light, sun with cascades without a size: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 0 ANDALSO nearEdge <= 3 ANDALSO farEdge >= 0 ANDALSO farEdge <= 3, "a sun with cascades without a size beside lights with sizes keeps both edges narrow")
+    brSpares = FALSE
+ENDSUB
+
+' ---- the soft edge adds to the size ----
+
+SUB SoftAndSize()
+    Bars("spot", {"lightsize": 0.6, "shadowsoft": 4})
+    MeasureBars("spot")
+    PRINT "  spot with lightsize 0.6 and shadowsoft 4: near "; nearEdge; ", far "; farEdge
+    Check(nearEdge >= 2, "shadowsoft keeps the near edge soft when the light has a size")
+ENDSUB
+
+' ---- a slanted surface does not shade itself ----
+
+SUB Slant()
+    DIM tilts AS ARRAY = [60, 80]
+    DIM t AS INTEGER
+    DIM got AS MAP
+    FOR t = 0 TO LEN(tilts) - 1
+        DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint})
+        DIM slope AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 6, "height": 6}), "material": SCENE.CREATE("lambert"), "rotation": [-90 + CDBL(tilts[t]), 0, 0], "receiveshadow": TRUE, "castshadow": TRUE})
+        DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+        DIM lamp AS INTEGER = AddNode(world, "spot", {"position": [0, 8, 0], "intensity": 0.6, "decay": 0, "angle": 30, "castshadow": TRUE, "shadowsoft": 0})
+        DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 3, 8]})
+        SCENE.SET(eye, "lookat", [0, 0, 0])
+        Shot(world, eye, 200, 200)
+        DIM plain$ AS STRING = stPath$
+        SCENE.SET(lamp, "lightsize", 1)
+        Shot(world, eye, 200, 200)
+        got = SCENE.COMPARE(plain$, stPath$, 3)
+        IF CINT(got{"differing"}) > 0 THEN PRINT "  "; got{"differing"}; " pixels differ, largest "; got{"largest"}
+        Check(CINT(got{"differing"}) = 0, "a ground turned " + STR$(tilts[t]) + " degrees from the spot light with lightsize 1 shows no shadow of itself")
+        DIM sun AS INTEGER = AddNode(world, "directional", {"position": [0, 10, 0], "intensity": 0.6, "castshadow": TRUE, "shadowsoft": 0, "shadowbox": 5})
+        SCENE.SET(lamp, "lightsize", 0)
+        Shot(world, eye, 200, 200)
+        plain$ = stPath$
+        SCENE.SET(sun, "lightangle", 10)
+        Shot(world, eye, 200, 200)
+        got = SCENE.COMPARE(plain$, stPath$, 3)
+        IF CINT(got{"differing"}) > 0 THEN PRINT "  "; got{"differing"}; " pixels differ, largest "; got{"largest"}
+        Check(CINT(got{"differing"}) = 0, "and under a sun with lightangle 10 neither")
+    NEXT t
+ENDSUB
+
+' ---- a point light: the border between two faces ----
+
+' A point light at y 3 above the origin, a bar at y 1 along x from 1.5 to 5
+' and along z from 0.4 to 0.9. The border between the face that looks down
+' and the one towards +x crosses the ground at x 3, where the shadow edge
+' (z = 0.9 * 3 / 2 = 1.35) runs across it. The eye looks down from y 0.5 at x
+' and z from 1.5 to 4.5 and from -0.5 to 2.5: 100 pixels to a unit.
+SUB FaceBorder()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint})
+    DIM ground AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 16, "height": 16}), "material": SCENE.CREATE("lambert"), "rotation": [-90, 0, 0], "receiveshadow": TRUE})
+    DIM fill AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM bulb AS INTEGER = AddNode(world, "point", {"position": [0, 3, 0], "intensity": 0.6, "decay": 0, "castshadow": TRUE, "shadowsoft": 0, "shadowsize": 512, "lightsize": 0.4})
+    DIM bar AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 3.5, "height": 0.05, "depth": 0.5}), "material": SCENE.CREATE("basic"), "position": [3.25, 1, 0.65], "castshadow": TRUE})
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"left": -1.5, "right": 1.5, "bottom": -1.5, "top": 1.5, "near": 0.01, "far": 1, "position": [3, 0.5, 1], "rotation": [-90, 0, 0]})
+    Shot(world, eye, 300, 300)
+    ' row ry shows z = (ry + 0.5) / 100 - 0.5, column cx x = (cx + 0.5) / 100 + 1.5
+    DIM leftEdge AS INTEGER = EdgeDown(155, 215, 100, 140)
+    DIM rightEdge AS INTEGER = EdgeDown(155, 215, 160, 200)
+    PRINT "  point light, edge before the face border "; leftEdge; ", after "; rightEdge
+    Check(leftEdge >= 8 ANDALSO rightEdge >= 8, "the edge is wide on both sides of the border between two faces")
+    Check(ABS(leftEdge - rightEdge) <= 3, "and about as wide on both sides")
+    ' the middle of the edge along the border: the mean of each column of the
+    ' rows the edge crosses changes smoothly
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM total AS DOUBLE
+    DIM means AS ARRAY = []
+    FOR cx = 130 TO 170 STEP 5
+        total = 0
+        FOR ry = 175 TO 195
+            total = total + Red(cx, ry)
+        NEXT ry
+        means = APPEND(means, total / 21)
+    NEXT cx
+    DIM jump AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO LEN(means) - 1
+        IF ABS(CDBL(means[i]) - CDBL(means[i - 1])) > jump THEN jump = ABS(CDBL(means[i]) - CDBL(means[i - 1]))
+    NEXT i
+    IF jump > 12 THEN PRINT "  means along the border: "; means
+    Check(jump <= 12, "across the border the edge shows no seam")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunPictures()
+    TRY
+        AsBefore()
+    CATCH
+        Broke("The part on size 0", ERRMSG$)
+    ENDTRY
+    TRY
+        AllWidths()
+    CATCH
+        Broke("The part on the width of the edge", ERRMSG$)
+    ENDTRY
+    TRY
+        Together()
+    CATCH
+        Broke("The part on lights of several kinds side by side", ERRMSG$)
+    ENDTRY
+    TRY
+        SoftAndSize()
+    CATCH
+        Broke("The part on shadowsoft with a size", ERRMSG$)
+    ENDTRY
+    TRY
+        Slant()
+    CATCH
+        Broke("The part on slanted surfaces", ERRMSG$)
+    ENDTRY
+    TRY
+        FaceBorder()
+    CATCH
+        Broke("The part on the border between two faces", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Kept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "shadows need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

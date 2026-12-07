@@ -1,0 +1,106 @@
+' Soft shadows from the size of a light - a shadow theatre: five cards hang
+' between a lamp and a wall, each at its own distance from the wall, and
+' sway towards it and away again. A lamp with a size gives the card near the
+' wall a sharp shadow and the card near the lamp a wide, soft one, so the
+' shadows show how far each card is from the wall.
+' S steps the "lightsize" of the lamp through 0, 0.2, 0.5 and 1, ESC ends it.
+' With PCSS_STILLS set to a folder it draws one picture for each size into it
+' and opens no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM sizes AS ARRAY = [0, 0.2, 0.5, 1]
+DIM size_at AS INTEGER = 2
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM lamp AS INTEGER = 0
+DIM cards AS ARRAY = []
+
+' How far card k hangs in front of the wall at a time in seconds.
+FUNC CardDepth(k AS INTEGER, seconds AS DOUBLE) AS DOUBLE
+    RETURN 0.15 + k * 0.75 + 0.25 * SIN(seconds * 0.6 + k * 1.3)
+ENDFUNC
+
+SUB PlaceCards(seconds AS DOUBLE)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(cards) - 1
+        SCENE.SET(cards[k], "position", [-3 + k * 1.5, 1.2 + 0.3 * (k MOD 2), CardDepth(k, seconds)])
+        SCENE.SET(cards[k], "rotation", [0, 0, 8 * SIN(seconds * 0.8 + k)])
+    NEXT k
+ENDSUB
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [12, 10, 14]})
+    eye = SCENE.CREATE("perspective", {"fov": 40, "position": [0.5, 2.2, 9]})
+    SCENE.SET(eye, "lookat", [0, 1.6, 0])
+    SCENE.SET(eye, "tonemap", "aces")
+
+    ' the wall at z 0 and the floor in front of it
+    DIM paper AS INTEGER = SCENE.CREATE("standard", {"color": [236, 222, 196], "roughness": 0.9})
+    DIM wall AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 10, "height": 5, "depth": 0.2}), _
+        "material": paper, "position": [0, 2.5, -0.1], "receiveshadow": TRUE})
+    SCENE.ADD(world, wall)
+    DIM floor_plate AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 10, "height": 0.2, "depth": 8}), _
+        "material": paper, "position": [0, -0.1, 4], "receiveshadow": TRUE})
+    SCENE.ADD(world, floor_plate)
+
+    ' five cards cut as triangles
+    DIM ink AS INTEGER = SCENE.CREATE("standard", {"color": [40, 32, 28], "roughness": 0.7})
+    DIM shape AS INTEGER = SCENE.MODEL("extrude", {"shape": [-0.45, 0, 0.45, 0, 0, 0.9], "depth": 0.02})
+    DIM k AS INTEGER
+    FOR k = 0 TO 4
+        DIM card AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": ink, "castshadow": TRUE, "receiveshadow": TRUE})
+        cards = APPEND(cards, card)
+        SCENE.ADD(world, card)
+    NEXT k
+    PlaceCards(0)
+
+    lamp = SCENE.CREATE("spot", {"color": [255, 214, 160], "intensity": 9, "angle": 40, "penumbra": 0.35, "decay": 1, _
+        "castshadow": TRUE, "shadowsize": 2048, "shadowsoft": 1, "shadowfar": 14, "lightsize": sizes[size_at], _
+        "position": [0.6, 2.4, 6.5], "target": [0, 1.6, 0]})
+    SCENE.ADD(world, lamp)
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.08}))
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "S" THEN
+        size_at = (size_at + 1) MOD LEN(sizes)
+        SCENE.SET(lamp, "lightsize", sizes[size_at])
+        PRINT "lightsize: "; sizes[size_at]
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+Build()
+
+DIM stills$ AS STRING = GETENV$("PCSS_STILLS")
+IF stills$ <> "" THEN
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(sizes) - 1
+        SCENE.SET(lamp, "lightsize", sizes[i])
+        SCENE.SNAPSHOT(world, eye, stills$ + "/pcss_" + TRIM$(STR$(i)) + ".png", 1280, 720)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: "; LEN(sizes); ", warnings: "; LEN(st{"warnings"})
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - shadows from the size of a light")
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DIM start_ms AS DOUBLE = TICK()
+    DO
+        PlaceCards((TICK() - start_ms) / 1000)
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 8
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF
