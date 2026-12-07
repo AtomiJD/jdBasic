@@ -2,6 +2,16 @@
 
 ## New
 
+- **Compressed glTF and KTX2 pictures in SCENE** (#1446): the build flag
+  `MESHOPT` (with `OPENGL`; `OS.FEATURE("MESHOPT")`) compiles in the decoder
+  of meshoptimizer v1.3 (MIT, `libs/meshoptimizer`), and `SCENE.LOAD`
+  decodes `EXT_meshopt_compression` and `KHR_meshopt_compression`; without
+  it a file that requires them is an error and one that only uses them loads
+  its uncompressed fallback. `KHR_draco_mesh_compression` loads its fallback
+  or is an error naming the extension and the file. Textures read KTX2
+  files with RGBA8, BC1, BC3 and BC7 levels without supercompression, also
+  as the picture of `KHR_texture_basisu`; Basis Universal, zstd and zlib are
+  refused with the reason in the warning.
 - **`PHYSICS.JOINT(a, b, [options]) -> joint`** (#1417, 27dc95be): ties two
   bodies, or a body and the world: point, fixed, hinge with limits and a
   motor, slider, cone, distance and spring; `"breakforce"` breaks a joint and

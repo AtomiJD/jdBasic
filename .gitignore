@@ -346,3 +346,5 @@ jdb/demos/audio/oxygen_take.wav
 /default.cfg
 # cgltf vendored (single header, MIT) for reading glTF in SCENE.LOAD.
 !libs/cgltf
+# meshoptimizer v1.3 decoder files vendored (MIT) for the MESHOPT build flag.
+!libs/meshoptimizer

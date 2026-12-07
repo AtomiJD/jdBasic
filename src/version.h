@@ -57,6 +57,10 @@ inline std::string jdbasic_features() {
     if (!f.empty()) f += ", ";
     f += "Jolt";
 #endif
+#if defined(OPENGL) && defined(MESHOPT)
+    if (!f.empty()) f += ", ";
+    f += "meshopt";
+#endif
 #ifdef SOUND_DSP
     if (!f.empty()) f += ", ";
     f += "Sound";
