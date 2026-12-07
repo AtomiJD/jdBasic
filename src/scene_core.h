@@ -44,6 +44,10 @@ const size_t kMostLabelCharacters = 10000;
 // hold in all: each target counts its vertices once, and once more with normals.
 const size_t kMostMorphs = 64;
 const size_t kMostMorphVertices = 16000000;
+// The most vertices the shapes of all "box", "sphere", "plane", "cylinder"
+// and "torus" objects have together, each counted from its segments; a
+// cylinder counts with both ends.
+const size_t kMostShapeVertices = 16000000;
 
 // A morph target of a "geometry": for each vertex how far it moves, and
 // with `normals` how its normal changes.
@@ -319,6 +323,17 @@ void free_object(int64_t handle, const char* fn);
 // A copy of a node and the nodes below it; the meshes share geometry and
 // material with their originals. Answers the copy of the top node.
 int64_t clone_tree(int64_t root, const char* fn);
+
+// The objects belong to one side: the one that made the first of those that
+// are alive. All threads that run the program itself are one side; a thread
+// that runs apart from it is a side of its own. Raises on another side;
+// create, clone_tree and object_at do the same.
+void one_thread(const char* fn);
+// What names the side of the calling thread.
+const void* thread_side();
+// Makes the calling thread a side of its own: one that runs a task with a
+// VM of its own beside the program's.
+void thread_runs_apart();
 
 Object& object_at(int64_t handle, const char* fn);
 // nullptr for 0, an unknown or a freed handle.

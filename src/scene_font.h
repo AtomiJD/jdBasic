@@ -18,8 +18,11 @@ struct GlyphOutline {
 
 struct Font;
 
-// The font of a file, read once. Throws std::runtime_error with the reason.
-// A reference is good until the next call of font_of.
+// The font of a file, read once however its path is written. Throws
+// std::runtime_error with the reason; a file that did not load is read
+// again only after its size or time changed. Each thread keeps its own
+// fonts, at most 16 files and 128 MB, the one used longest ago going first.
+// A reference is good until the next call of font_of on the same thread.
 const Font& font_of(const std::string& path);
 
 // The distance from one baseline to the next, in parts of the em.

@@ -4,9 +4,11 @@
 #include "errors.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <string_view>
 #include <unordered_map>
 
@@ -24,8 +26,58 @@ const double kRadToDeg = 180.0 / kPi;
 // Index = handle - 1. A freed slot stays empty, so its handle never returns.
 std::vector<std::unique_ptr<Object>> g_objects;
 
+// The side the objects belong to: the one that made the first of those that
+// are alive, named by an address. The threads that run the program itself
+// are one side and share `g_program`; a thread that runs apart is a side of
+// its own, and when it ends it gives up the objects it owned.
+char g_program = 0;
+std::atomic<const char*> g_owner{nullptr};
+size_t g_alive = 0;
+
+struct Here {
+    char mark = 0;
+    bool apart = false;
+    ~Here() {
+        const char* mine = &mark;
+        g_owner.compare_exchange_strong(mine, nullptr);
+    }
+};
+thread_local Here t_here;
+
+const char* side() { return t_here.apart ? &t_here.mark : &g_program; }
+
+// The vertices the shapes of all "box" to "torus" objects have together.
+size_t g_shape_vertices = 0;
+
+[[noreturn]] void other_thread(const char* fn) {
+    throw jdError(ErrCode::RUNTIME_ERROR,
+                  std::string(fn) + ": SCENE is used from one thread, and its objects belong to another");
+}
+
+// Makes the side of the calling thread the one the objects belong to, unless another is.
+void claim_thread(const char* fn) {
+    const char* mine = side();
+    const char* owner = g_owner.load(std::memory_order_relaxed);
+    if (owner == mine) return;
+    if (owner == nullptr && g_owner.compare_exchange_strong(owner, mine)) return;
+    if (owner != mine) other_thread(fn);
+}
+
+// The vertices the shape of a geometry has at most, from its kind and segments.
+size_t shape_vertices(const Object& o) {
+    const size_t grid = ((size_t)o.segments_a + 1) * ((size_t)o.segments_b + 1);
+    switch (o.kind) {
+        case Kind::Box:      return 24;
+        case Kind::Sphere:
+        case Kind::Plane:
+        case Kind::Torus:    return grid;
+        case Kind::Cylinder: return grid + 2 * (2 * (size_t)o.segments_a + 1);
+        default:             return 0;
+    }
+}
+
 // The object SCENE.SET and SCENE.GET are working on; an error names it.
-int64_t g_about = 0;
+thread_local int64_t g_about = 0;
 struct About {
     explicit About(int64_t handle) { g_about = handle; }
     ~About() { g_about = 0; }
@@ -41,6 +93,12 @@ std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 
 // True for a number that a 32 bit number holds as a finite one.
 bool fits_float(double d) { return std::isfinite(d) && std::fabs(d) <= (double)FLT_MAX; }
+
+[[noreturn]] void over_budget(size_t wanted, const char* fn) {
+    fail(fn, "the shapes of all \"box\", \"sphere\", \"plane\", \"cylinder\" and \"torus\" objects have at most " +
+                 std::to_string(kMostShapeVertices) + " vertices together, with this one they would have " +
+                 std::to_string(wanted));
+}
 
 enum class Access { None, ReadWrite, ReadOnly, WriteOnly };
 
@@ -442,7 +500,21 @@ Object* find(int64_t handle) {
     return g_objects[(size_t)handle - 1].get();
 }
 
+void one_thread(const char* fn) {
+    const char* owner = g_owner.load(std::memory_order_relaxed);
+    if (owner != nullptr && owner != side()) other_thread(fn);
+}
+
+const void* thread_side() { return side(); }
+
+void thread_runs_apart() { t_here.apart = true; }
+
 Object& object_at(int64_t handle, const char* fn) {
+    claim_thread(fn);
+    if (g_alive == 0) {
+        g_owner.store(nullptr);
+        fail(fn, "no object with handle " + std::to_string(handle));
+    }
     Object* o = find(handle);
     if (!o) fail(fn, "no object with handle " + std::to_string(handle));
     return *o;
@@ -455,6 +527,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
                                  Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip};
+    one_thread(fn);
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -467,6 +540,11 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Points:   o->size = 4; break;
                 default: break;
             }
+            const size_t vertices = shape_vertices(*o);
+            if (g_shape_vertices + vertices > kMostShapeVertices) over_budget(g_shape_vertices + vertices, fn);
+            claim_thread(fn);
+            g_shape_vertices += vertices;
+            g_alive++;
             g_objects.push_back(std::move(o));
             return (int64_t)g_objects.size();
         }
@@ -716,7 +794,15 @@ void set_geometry(Object& o, const std::string& p, const Prop& v, const char* fn
         if (!std::isfinite(n) || !(n >= s.least && n <= s.most) || n != std::floor(n))
             fail(fn, quoted(p) + " needs a whole number from " + std::to_string(s.least) + " to " +
                      std::to_string(s.most));
+        const int before = o.*s.count;
+        const size_t others = g_shape_vertices - shape_vertices(o);
         o.*s.count = (int)n;
+        const size_t all = others + shape_vertices(o);
+        if (all > kMostShapeVertices) {
+            o.*s.count = before;
+            over_budget(all, fn);
+        }
+        g_shape_vertices = all;
     } else {
         *size_of(o, p) = n;
     }
@@ -1761,7 +1847,9 @@ void free_object(int64_t handle, const char* fn) {
     }
     for (MapSlot& m : o.maps) use(m.texture, 0);
     use(o.environment.texture, 0);
+    g_shape_vertices -= shape_vertices(o);
     g_objects[(size_t)handle - 1].reset();
+    if (--g_alive == 0) g_owner.store(nullptr);
     note_edit();
 }
 
@@ -1791,6 +1879,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
         if (Object* shared = find(copy->material)) shared->users++;
         if (Object* shared = find(copy->environment.texture)) shared->users++;
         const std::vector<int64_t> kids = source->children;
+        g_alive++;
         g_objects.push_back(std::move(copy));
         const int64_t made = (int64_t)g_objects.size();
         if (now.parent != 0) find(now.parent)->children.push_back(made);
@@ -1861,11 +1950,11 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
 
 namespace {
 
-bool g_clock_set = false;
+std::atomic<bool> g_clock_set{false};
 int g_clock_holds = 0;
 double g_clock_held = 0;
 bool g_clock_started = false;
-double g_clock_value = 0;
+std::atomic<double> g_clock_value{0};
 std::chrono::steady_clock::time_point g_clock_start;
 
 // A track of a playing clip and the node it reaches.
@@ -2468,8 +2557,8 @@ double clock_now() {
 }
 
 void clock_set(double seconds) {
-    g_clock_set = true;
-    g_clock_value = seconds;
+    g_clock_value.store(seconds);
+    g_clock_set.store(true);
 }
 
 ClockHold::ClockHold() {

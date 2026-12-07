@@ -1,6 +1,7 @@
 #ifdef OPENGL
 #include "scene_file.h"
 #include "scene_core.h"
+#include "scene_font.h"
 #include "errors.h"
 
 #include <algorithm>
@@ -288,8 +289,23 @@ std::string json_text(const std::string& s) {
     return out;
 }
 
+std::filesystem::path file_path(const std::string& text, const char* fn) {
+    std::vector<uint32_t> letters;
+    const bool is_text = text.find('\0') == std::string::npos && characters_of(text, letters);
+    if (is_text) {
+        try {
+            return std::filesystem::u8path(text);
+        } catch (const std::exception&) {
+        }
+    }
+    std::string shown = text;
+    for (char& c : shown)
+        if ((unsigned char)c >= 0x80 || (unsigned char)c < 0x20) c = '?';
+    fail(fn, "\"" + shown + "\" is not a path: it is not valid UTF-8 or holds a NUL character");
+}
+
 std::string read_file(const std::string& path, size_t most, const char* fn) {
-    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream in(file_path(path, fn), std::ios::binary);
     if (!in) fail(fn, "cannot read the file \"" + path + "\"");
     in.seekg(0, std::ios::end);
     const std::streamoff size = in.tellg();
@@ -306,9 +322,17 @@ std::string read_file(const std::string& path, size_t most, const char* fn) {
 
 void write_file(const std::string& path, const std::string& bytes, const char* fn) {
     // Written beside the target and moved over it, so a file that is there stays whole until the new one is.
-    const std::filesystem::path target = std::filesystem::u8path(path);
-    std::filesystem::path beside = target;
-    beside += ".part";
+    const std::filesystem::path target = file_path(path, fn);
+    // A file that already has the name is not written over: the next of .part1 to .part9 is taken.
+    std::filesystem::path beside;
+    for (int n = 0; n < 10; n++) {
+        beside = target;
+        beside += n == 0 ? std::string(".part") : ".part" + std::to_string(n);
+        std::error_code none;
+        const std::filesystem::file_status there = std::filesystem::symlink_status(beside, none);
+        if (!std::filesystem::exists(there)) break;
+        if (n == 9 || !std::filesystem::is_regular_file(there)) fail(fn, "cannot write the file \"" + path + "\"");
+    }
     bool whole = false;
     {
         std::ofstream out(beside, std::ios::binary | std::ios::trunc);
@@ -645,17 +669,46 @@ std::string prefab_text(int64_t root, const char* fn) {
     return out;
 }
 
+// True for a part of a path that Windows takes for a device whatever folder
+// it stands in: CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, CONIN$ and
+// CONOUT$, in any case, also with an ending or blanks behind it.
+bool is_device_name(const std::string& part) {
+    std::string stem = part.substr(0, part.find('.'));
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    for (char& c : stem)
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$")
+        return true;
+    if (stem.compare(0, 3, "COM") != 0 && stem.compare(0, 3, "LPT") != 0) return false;
+    const std::string digit = stem.substr(3);
+    // The superscript digits 1, 2 and 3 count as the plain ones do.
+    return (digit.size() == 1 && digit[0] >= '0' && digit[0] <= '9') || digit == "\xC2\xB9" || digit == "\xC2\xB2" ||
+           digit == "\xC2\xB3";
+}
+
 // A picture in a file is a path or {"texture": n}, never the number of an
-// object the program holds, and no path into the network or to a device
-// (two slashes at its start).
+// object the program holds, and no path into the network or to a device:
+// two slashes at its start, \??\, or the name of a device as one of its
+// parts; a colon ends a part as a slash does.
 void check_picture(const std::string& name, const Json& v, const char* fn) {
     if (v.type == Json::Number)
         fail(fn, "\"" + name + "\" must be a path or {\"texture\": n}, not a number");
-    if (v.type != Json::Text || v.text.size() < 2) return;
-    const bool first = v.text[0] == '/' || v.text[0] == '\\';
-    const bool second = v.text[1] == '/' || v.text[1] == '\\';
+    if (v.type != Json::Text || v.text.empty()) return;
+    file_path(v.text, fn);
+    const std::string& path = v.text;
+    const bool first = path[0] == '/' || path[0] == '\\';
+    const bool second = path.size() > 1 && (path[1] == '/' || path[1] == '\\');
     if (first && second)
-        fail(fn, "the picture \"" + v.text + "\" of \"" + name + "\" is a path into the network, which a file may not name");
+        fail(fn, "the picture \"" + path + "\" of \"" + name + "\" is a path into the network, which a file may not name");
+    bool device = path.compare(0, 4, "\\??\\") == 0 || path.compare(0, 4, "/??/") == 0;
+    for (size_t from = 0; !device && from <= path.size();) {
+        size_t to = path.find_first_of("/\\:", from);
+        if (to == std::string::npos) to = path.size();
+        device = is_device_name(path.substr(from, to - from));
+        from = to + 1;
+    }
+    if (device)
+        fail(fn, "the picture \"" + path + "\" of \"" + name + "\" names a device, which a file may not name");
 }
 
 // The morph targets of a geometry as a file holds them: a list of objects
@@ -943,6 +996,13 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         set(skin.mesh, "bones", bones, fn);
         if (skin.bind) set(skin.mesh, "bindmatrices", prop_of(*skin.bind, "bindmatrices", fn), fn);
     }
+    // What no mesh of the tree uses is let go: nothing would name it. A
+    // material goes before the textures only it used.
+    for (const std::vector<int64_t>* list : {&made.materials, &made.geometries, &made.textures})
+        for (const int64_t h : *list) {
+            const Object* o = find(h);
+            if (o && o->users == 0) free_object(h, fn);
+        }
     return top;
 }
 
