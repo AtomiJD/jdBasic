@@ -181,8 +181,10 @@ struct Object {
     bool transparent = false;
     bool frustumculled = true;
     bool castshadow = false, receiveshadow = false;
-    // a mesh: 9 numbers for each instance, 3 for the colour of each
-    std::vector<double> instances, instancecolors;
+    // a mesh: 9 numbers for each instance, 3 for the colour of each, 3 for the tint of its glow
+    std::vector<double> instances, instancecolors, instanceemissive;
+    // a mesh: its triangles are drawn back to front while it is see-through
+    bool sortfaces = false;
     uint64_t instance_revision = 0;
     uint64_t places_revision = 0;  // counts the writes of "instances" alone
     // the box around all instances and what it was made from

@@ -404,6 +404,9 @@ std::vector<std::string> saved_properties(const Object& o) {
         out.erase(std::remove_if(out.begin(), out.end(),
                                  [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
                   out.end());
+    // The glow of each instance and the sorted faces are written only when a mesh has them.
+    if (o.kind == Kind::Mesh && !o.instanceemissive.empty()) out.push_back("instanceemissive");
+    if (o.kind == Kind::Mesh && o.sortfaces) out.push_back("sortfaces");
     if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
