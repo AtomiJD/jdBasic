@@ -43,6 +43,16 @@
   `"translucentcolor"`; a paper screen, a lampshade or a leaf lit from
   behind glows on the front, shadows included. glTF export writes
   `KHR_materials_diffuse_transmission`.
+- **SCENE coloured shadows** (#1464, 260a2680): a see-through mesh that
+  casts lets through the share of the light its colour and opacity do not
+  block, for spot, point and directional lights; stained glass throws
+  coloured light.
+- **SCENE glow per instance and sorted faces** (#1448, d483327c): a mesh
+  with `"instances"` takes `"instanceemissive"`, a glow colour for each
+  instance; `"sortfaces"` draws the triangles of a see-through mesh
+  farthest first.
+- **SCENE on macOS** (#1447, 7613688a): the engine builds and its tests
+  pass on the Mac (M1) and on Linux under Mesa as on Windows.
 
 ## Changed
 
@@ -55,6 +65,11 @@
   at once, names have at most 1024 bytes and track paths 16384; in a
   compiled program the scene objects and a tape belong to the main program
   or to one `ASYNC` task.
+- **SCENE against files from elsewhere and a second thread** (#1480, #1453,
+  0109377d): glTF paths that are not valid UTF-8 or name a device are
+  refused, morph targets are counted before they are filled, the clock of
+  `SCENE.TIME` and the event queue of a tape are safe from an `ASYNC` task,
+  and two spellings of one font path share one atlas.
 - A scene that uses none of the new properties is drawn as before, byte for
   byte.
 
