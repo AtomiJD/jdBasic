@@ -2,6 +2,7 @@
 #include "scene_gl.h"
 #include "scene_core.h"
 #include "scene_font.h"
+#include "scene_ktx2.h"
 #include "errors.h"
 
 #include <SDL3/SDL.h>
@@ -1211,6 +1212,130 @@ bool room_for_picture(int64_t bytes) {
     return true;
 }
 
+// ── KTX2 pictures ────────────────────────────────────────────────────
+
+// The most bytes a KTX2 file may have: all levels of the largest picture.
+const int64_t kMostKtx2Bytes = kMostPixels * 4 * 2;
+
+// Reads a KTX2 file: 0 when the file is not one (or cannot be opened, which
+// the PNG reader then reports), 1 with the file and its header read, -1 with
+// the reason in `why`.
+int read_ktx2(const std::string& path, std::vector<unsigned char>& file, scene::Ktx2& k, std::string& why) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) return 0;
+    unsigned char head[12];
+    if (SDL_ReadIO(io, head, 12) != 12 || !scene::is_ktx2(head, 12)) {
+        SDL_CloseIO(io);
+        return 0;
+    }
+    const Sint64 size = SDL_GetIOSize(io);
+    if (size < 0 || size > kMostKtx2Bytes) {
+        SDL_CloseIO(io);
+        why = "the KTX2 file has " + std::to_string((long long)size) + " bytes, up to " + std::to_string(kMostKtx2Bytes) +
+              " are read";
+        return -1;
+    }
+    try {
+        file.resize((size_t)size);
+    } catch (...) {
+        SDL_CloseIO(io);
+        why = "not enough memory";
+        return -1;
+    }
+    std::memcpy(file.data(), head, 12);
+    const size_t rest = (size_t)size - 12;
+    const bool whole = rest == 0 || SDL_ReadIO(io, file.data() + 12, rest) == rest;
+    SDL_CloseIO(io);
+    if (!whole) { why = "the KTX2 file cannot be read to its end"; return -1; }
+    return scene::ktx2_parse(file.data(), file.size(), kMostSide, kMostPixels, k, why) ? 1 : -1;
+}
+
+bool gl_has_extension(const char* name) {
+    typedef const GLubyte*(APIENTRY * GetStringiFn)(GLenum, GLuint);
+    const GetStringiFn get = (GetStringiFn)SDL_GL_GetProcAddress("glGetStringi");
+    if (!get) return false;
+    GLint count = 0;
+    glGetIntegerv(0x821D, &count);  // GL_NUM_EXTENSIONS
+    for (GLint i = 0; i < count; i++) {
+        const GLubyte* e = get(GL_EXTENSIONS, (GLuint)i);
+        if (e && std::strcmp((const char*)e, name) == 0) return true;
+    }
+    return false;
+}
+
+// Puts the levels of a KTX2 picture into a new texture of `t`, upside down
+// unless the file stores the bottom row first; leaves the reason in t.why_not.
+void upload_ktx2(const scene::Ktx2& k, std::vector<unsigned char>& file, GpuTexture& t) {
+    GLint limit = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    if (k.w > limit || k.h > limit) {
+        t.why_not = "the picture is " + std::to_string(k.w) + " x " + std::to_string(k.h) +
+                    ", this GL context takes up to " + std::to_string(limit);
+        return;
+    }
+    typedef void(APIENTRY * CompressedTexImage2DFn)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void*);
+    CompressedTexImage2DFn compressed = nullptr;
+    GLenum internal = 0;
+    if (k.format != scene::Ktx2::Rgba8) {
+        const bool bc7 = k.format == scene::Ktx2::Bc7;
+        const char* ext = bc7 ? "GL_ARB_texture_compression_bptc" : "GL_EXT_texture_compression_s3tc";
+        compressed = (CompressedTexImage2DFn)SDL_GL_GetProcAddress("glCompressedTexImage2D");
+        if (!compressed || !gl_has_extension(ext)) {
+            t.why_not = std::string("this GL context cannot hold ") + (bc7 ? "BC7" : "BC1/BC3") + " pictures (it lacks " +
+                        ext + ")";
+            return;
+        }
+        internal = k.format == scene::Ktx2::Bc1 ? 0x83F0          // GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+                   : k.format == scene::Ktx2::Bc1Alpha ? 0x83F1   // GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
+                   : k.format == scene::Ktx2::Bc3 ? 0x83F3        // GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
+                                                  : 0x8E8C;       // GL_COMPRESSED_RGBA_BPTC_UNORM
+    }
+    size_t used = 0;
+    for (const scene::Ktx2Level& l : k.levels) {
+        if (k.bottom_first) { used++; continue; }
+        if (!scene::ktx2_flip(k.format, file.data() + l.offset, l.w, l.h)) break;
+        used++;
+    }
+    if (used == 0) {
+        t.why_not = k.format == scene::Ktx2::Bc7
+                        ? "a BC7 picture is read only when the file stores the bottom row first (KTXorientation \"ru\")"
+                        : "a block-compressed picture needs a height that is a multiple of 4, or the bottom row first";
+        return;
+    }
+    glGenTextures(1, &t.id);
+    glBindTexture(GL_TEXTURE_2D, t.id);
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    while (glGetError() != GL_NO_ERROR) {
+    }
+    int64_t bytes = 0;
+    for (size_t i = 0; i < used; i++) {
+        const scene::Ktx2Level& l = k.levels[i];
+        if (compressed)
+            compressed(GL_TEXTURE_2D, (GLint)i, internal, l.w, l.h, 0, (GLsizei)l.length, file.data() + l.offset);
+        else
+            glTexImage2D(GL_TEXTURE_2D, (GLint)i, GL_RGBA8, l.w, l.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, file.data() + l.offset);
+        bytes += (int64_t)l.length;
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteTextures(1, &t.id);
+        t.id = 0;
+        t.why_not = "the GL context refused the levels of the KTX2 picture";
+        return;
+    }
+    glTexParameteri(GL_TEXTURE_2D, 0x813C, 0);                    // GL_TEXTURE_BASE_LEVEL
+    glTexParameteri(GL_TEXTURE_2D, 0x813D, (GLint)used - 1);      // GL_TEXTURE_MAX_LEVEL
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    // The levels of the file are the mipmaps; only one level of RGBA8 that
+    // asks for them gets them made.
+    t.mips = !(k.make_mips && !compressed && used == 1);
+    if (!t.mips) glTexParameteri(GL_TEXTURE_2D, 0x813D, 1000);
+    t.bytes = bytes;
+}
+
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
 GpuTexture& gpu_texture(const Lookup& look) {
@@ -1219,6 +1344,26 @@ GpuTexture& gpu_texture(const Lookup& look) {
     if (found != g_context.textures.end()) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
         g_context.textures.erase(found);
+    }
+    {
+        std::vector<unsigned char> file;
+        scene::Ktx2 k;
+        std::string why;
+        const int ktx2 = read_ktx2(path, file, k, why);
+        if (ktx2 != 0) {
+            g_no_room = false;
+            const bool room = ktx2 > 0 && room_for_picture((int64_t)k.bytes);
+            // The reference is taken after room_for_picture, which erases entries.
+            GpuTexture& t = g_context.textures[path];
+            t.last_frame = g_frame;
+            if (ktx2 < 0) t.why_not = why;
+            else if (!room) {
+                t.no_room = g_no_room;
+                t.why_not = "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                            " bytes of SCENE.LIMIT(\"texture_bytes\")";
+            } else upload_ktx2(k, file, t);
+            return t;
+        }
     }
     // The reference is taken after room_for_picture, which erases entries.
     std::string why;

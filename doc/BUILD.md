@@ -16,6 +16,7 @@ jdBasic uses a modular feature-flag build system: you pick the features you want
 | `GFX`       | SDL3 graphics, audio, image, ttf, mixer                      | `src/graphics.cpp` |
 | `IMGUI`     | Dear ImGui in-game GUI overlay                               | `libs/imgui/` sources + SDL3 backend |
 | `OPENGL`    | `GL.WINDOW` + shaders + VBO/VAO + `MAT4.*` stack             | `src/opengl.cpp` (requires `GFX`) |
+| `MESHOPT`   | `SCENE.LOAD` decodes glTF `EXT_meshopt_compression` / `KHR_meshopt_compression` | the decoder files of meshoptimizer v1.3 in `libs/meshoptimizer/` (MIT; requires `OPENGL`). `build.sh`: `MESHOPT=1` |
 | `FTXUI`     | Terminal UI primitives via FTXUI                             | `src/repl_ftxui.cpp` (links FTXUI static libs) |
 | `TUI`       | Script-facing `TUI.*` namespace                              | implies `FTXUI` |
 | `LLM`       | Local llama.cpp inference (`AI.LOAD_LLM`, `AI.CHAT_STREAM`)  | links `libllama`, `libggml*`. Auto-pulls CUDA libs if `libggml-cuda.a` exists in `libs/llama/` (Linux) |
@@ -29,6 +30,7 @@ jdBasic uses a modular feature-flag build system: you pick the features you want
 Flag rules:
 
 - `OPENGL` requires `GFX`; bare `OPENGL` aborts.
+- `MESHOPT` requires `OPENGL`; without it the build aborts. Without `MESHOPT` a glTF file that requires meshopt compression is an error, one that only uses it loads its uncompressed fallback.
 - `TUI` implies `FTXUI`; passing just `TUI` will auto-include the FTXUI sources.
 - The native runtime DLL (`jdbrt.dll` / `libjdbrt.so`) must be built with the **same flags** as the interpreter, otherwise generated EXEs miss builtins.
 

@@ -1,0 +1,452 @@
+' Compressed data in SCENE: KTX2 pictures as texture files (RGBA8, BC1, BC3,
+' BC7, no supercompression), glTF meshes compressed with
+' EXT_meshopt_compression or KHR_meshopt_compression (decoded with the build
+' flag MESHOPT, else the uncompressed fallback or an error) and
+' KHR_draco_mesh_compression (only its fallback). Every file is built here
+' byte by byte; a picture is checked by drawing it beside the same picture as
+' a PNG and comparing the two snapshots, a mesh by its positions and indices.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM q$ AS STRING = CHR$(34)
+DIM nul$ AS STRING = CHR$(0)
+DIM hasMeshopt AS BOOLEAN = OS.FEATURE("MESHOPT")
+
+' A quad and its two triangles, and the same data as meshoptimizer encodes
+' them: the vertex codec (version 0), the index codec for TRIANGLES and the
+' index sequence codec for INDICES.
+DIM quadPositions AS ARRAY = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]
+DIM quadIndices AS ARRAY = [0, 1, 2, 0, 2, 3]
+DIM vertexHex$ AS STRING = "A00000000133000000FFFF000000010C000000FF000000000000000000000000000000000000000000000000000080BF000080BF00000000"
+DIM trianglesHex$ AS STRING = "E1F000007687566778A9866589689801690000"
+DIM sequenceHex$ AS STRING = "D100040406080400000000"
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC WriteFile$(fileName$, bytes$) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, bytes$
+    RETURN full$
+ENDFUNC
+
+FUNC FromHex$(hexText$) AS STRING
+    DIM digits$ AS STRING = "0123456789ABCDEF"
+    DIM out$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(hexText$) - 2 STEP 2
+        out$ = out$ + CHR$(INSTR(digits$, MID$(hexText$, i, 1)) * 16 + INSTR(digits$, MID$(hexText$, i + 1, 1)))
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC Floats$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<f", CDBL(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+FUNC Shorts$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<s", CINT(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+FUNC Js$(text$) AS STRING
+    RETURN REPLACE$(text$, "'", q$)
+ENDFUNC
+
+FUNC SameNumbers(got AS VARIANT, want AS ARRAY) AS BOOLEAN
+    IF TYPEOF(got) <> "ARRAY" THEN RETURN FALSE
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(want) - 1
+        IF ABS(CDBL(got[i]) - CDBL(want[i])) > 0.000001 THEN RETURN FALSE
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+
+' ---- pictures ----
+
+FUNC Chunk$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' A PNG of w x h pixels from RGBA bytes, the top row first.
+FUNC Png$(w AS INTEGER, h AS INTEGER, rgba$) AS STRING
+    DIM rows$ AS STRING = ""
+    DIM y AS INTEGER
+    FOR y = 0 TO h - 1
+        rows$ = rows$ + nul$ + MID$(rgba$, y * w * 4, w * 4)
+    NEXT y
+    DIM head$ AS STRING = PACK$(">ii", w, h) + CHR$(8) + CHR$(6) + nul$ + nul$ + nul$
+    RETURN CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + Chunk$("IHDR", head$) + _
+        Chunk$("IDAT", CODEC.DEFLATE$(rows$, 6, "zlib")) + Chunk$("IEND", "")
+ENDFUNC
+
+FUNC Pixels$(rgb AS ARRAY, many AS INTEGER) AS STRING
+    RETURN REPEAT$(CHR$(rgb[0]) + CHR$(rgb[1]) + CHR$(rgb[2]) + CHR$(255), many)
+ENDFUNC
+
+' A KTX2 file: levels$ holds the payload of each level, largest first.
+' levelCount is what the header says, orient$ the KTXorientation value or "".
+FUNC Ktx2$(vkFormat AS INTEGER, w AS INTEGER, h AS INTEGER, levels$ AS ARRAY, levelCount AS INTEGER, scheme AS INTEGER, orient$, colourModel AS INTEGER) AS STRING
+    DIM nLevels AS INTEGER = LEN(levels$)
+    DIM dfd$ AS STRING = PACK$("<iii", 44, 0, 2 + 40 * 65536) + CHR$(colourModel) + REPEAT$(nul$, 31)
+    DIM kvd$ AS STRING = ""
+    IF orient$ <> "" THEN
+        DIM pair$ AS STRING = "KTXorientation" + nul$ + orient$ + nul$
+        kvd$ = PACK$("<i", LEN(pair$)) + pair$
+        DO WHILE LEN(kvd$) MOD 4 <> 0
+            kvd$ = kvd$ + nul$
+        LOOP
+    ENDIF
+    DIM dfdAt AS INTEGER = 80 + 24 * nLevels
+    DIM kvdAt AS INTEGER = dfdAt + LEN(dfd$)
+    DIM dataAt AS INTEGER = kvdAt + LEN(kvd$)
+    DIM index$ AS STRING = ""
+    DIM payload$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO nLevels - 1
+        index$ = index$ + PACK$("<lll", dataAt + LEN(payload$), LEN(levels$[i]), LEN(levels$[i]))
+        payload$ = payload$ + levels$[i]
+    NEXT i
+    DIM head$ AS STRING = CHR$(171) + "KTX 20" + CHR$(187) + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    head$ = head$ + PACK$("<9i", vkFormat, 1, w, h, 0, 0, 1, levelCount, scheme)
+    head$ = head$ + PACK$("<iiiill", dfdAt, LEN(dfd$), kvdAt, LEN(kvd$), 0, 0)
+    RETURN head$ + index$ + dfd$ + kvd$ + payload$
+ENDFUNC
+
+FUNC TopRedBottomBlue$() AS STRING
+    RETURN Pixels$([255, 0, 0], 8) + Pixels$([0, 0, 255], 8)
+ENDFUNC
+
+FUNC BottomFirst$() AS STRING
+    RETURN Pixels$([0, 0, 255], 8) + Pixels$([255, 0, 0], 8)
+ENDFUNC
+
+' One 4 x 4 BC1 block: red in the top two rows, blue in the bottom two.
+FUNC Bc1Block$(topFirst AS BOOLEAN) AS STRING
+    DIM colours$ AS STRING = PACK$("<ss", 63488, 31)
+    IF topFirst THEN RETURN colours$ + nul$ + nul$ + CHR$(85) + CHR$(85)
+    RETURN colours$ + CHR$(85) + CHR$(85) + nul$ + nul$
+ENDFUNC
+
+' One 4 x 4 BC7 block of mode 6, all of it red.
+FUNC Bc7Red$() AS STRING
+    RETURN FromHex$("C0FF1F000000FEFF0100000000000000")
+ENDFUNC
+
+' Draws a plane covering the view with the picture and answers the snapshot
+' path; warning$ is set to the first warning of the drawing, or "".
+DIM warning$ AS STRING = ""
+DIM snapSide AS INTEGER = 16
+FUNC Draw$(picture$, stem$) AS STRING
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    DIM sheet AS INTEGER = SCENE.CREATE("plane", {"width": 2, "height": 2})
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    SCENE.SET(paint, "map", picture$)
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": sheet, "material": paint})
+    SCENE.ADD(world, body)
+    DIM shot$ AS STRING = NewPath$(stem$ + "_shot.png")
+    SCENE.SNAPSHOT(world, viewer, shot$, snapSide, snapSide)
+    DIM st AS MAP = SCENE.STATS()
+    DIM notes AS ARRAY = st{"warnings"}
+    warning$ = ""
+    IF LEN(notes) > 0 THEN warning$ = notes[0]
+    SCENE.FREE(world)
+    RETURN shot$
+ENDFUNC
+
+' The KTX2 picture draws exactly as the PNG of the same pixels.
+SUB SameAsPng(ktxBytes$, stem$, pngBytes$, label$)
+    DIM reference$ AS STRING = Draw$(WriteFile$(stem$ + "_ref.png", pngBytes$), stem$ + "_ref")
+    DIM got$ AS STRING = Draw$(WriteFile$(stem$ + ".ktx2", ktxBytes$), stem$)
+    IF INSTR(warning$, "this GL context cannot hold") >= 0 THEN
+        PRINT "  "; stem$; ": "; warning$
+        Check(INSTR(warning$, "GL_EXT_texture_compression_s3tc") >= 0, label$ + " (the context lacks the extension, said in the warning)")
+        RETURN
+    ENDIF
+    DIM verdict AS MAP = SCENE.COMPARE(reference$, got$, 2)
+    IF NOT verdict{"same"} THEN PRINT "  "; stem$; ": "; verdict; " "; warning$
+    Check(verdict{"same"} ANDALSO warning$ = "", label$)
+ENDSUB
+
+' The KTX2 picture is not drawn, and the warning of the drawing says why.
+SUB Refused(ktxBytes$, stem$, reason$, label$)
+    DIM shot$ AS STRING = Draw$(WriteFile$(stem$ + ".ktx2", ktxBytes$), stem$)
+    DIM ok AS BOOLEAN = INSTR(warning$, reason$) >= 0 ANDALSO INSTR(warning$, stem$ + ".ktx2") >= 0
+    IF NOT ok THEN PRINT "  got warning: "; warning$
+    Check(ok, label$)
+ENDSUB
+
+SUB Pictures()
+    DIM png$ AS STRING = Png$(4, 4, TopRedBottomBlue$())
+    DIM half$ AS STRING = Pixels$([255, 0, 0], 2) + Pixels$([0, 0, 255], 2)
+    DIM dot$ AS STRING = Pixels$([128, 0, 128], 1)
+    SameAsPng(Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 1, 0, "", 1), "rgba", png$, "an RGBA8 KTX2 picture draws as the PNG of the same pixels")
+    SameAsPng(Ktx2$(43, 4, 4, [TopRedBottomBlue$(), half$, dot$], 3, 0, "rd", 1), "srgb_mips", png$, "an SRGB8_ALPHA8 KTX2 picture with three levels draws as the PNG")
+    SameAsPng(Ktx2$(37, 4, 4, [BottomFirst$()], 1, 0, "ru", 1), "rgba_up", png$, "KTXorientation ru: the first row of the file is the bottom row")
+    ' Level 0 red, the smaller levels green: drawn into 2 x 2 pixels the
+    ' levels of the file show, not ones made from level 0.
+    DIM green AS ARRAY = [0, 255, 0]
+    snapSide = 2
+    SameAsPng(Ktx2$(37, 8, 8, [Pixels$([255, 0, 0], 64), Pixels$(green, 16), Pixels$(green, 4), Pixels$(green, 1)], 4, 0, "", 1), "rgba_levels", Png$(2, 2, Pixels$(green, 4)), "a picture drawn small shows the smaller levels of the file")
+    snapSide = 16
+    SameAsPng(Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 0, 0, "", 1), "rgba_make", png$, "levelCount 0: one level, the mipmaps are made")
+    SameAsPng(Ktx2$(131, 4, 4, [Bc1Block$(TRUE)], 1, 0, "", 1), "bc1", png$, "a BC1 KTX2 picture draws as the PNG of the same pixels")
+    SameAsPng(Ktx2$(133, 4, 4, [Bc1Block$(FALSE)], 1, 0, "ru", 1), "bc1_up", png$, "a BC1 picture stored bottom row first")
+    DIM alpha$ AS STRING = CHR$(255) + CHR$(255) + REPEAT$(nul$, 6)
+    SameAsPng(Ktx2$(137, 4, 4, [alpha$ + Bc1Block$(TRUE)], 1, 0, "", 1), "bc3", png$, "a BC3 KTX2 picture draws as the PNG of the same pixels")
+    DIM colours$ AS STRING = PACK$("<ss", 63488, 31)
+    DIM redBlock$ AS STRING = colours$ + REPEAT$(nul$, 4)
+    DIM blueBlock$ AS STRING = colours$ + REPEAT$(CHR$(85), 4)
+    DIM twoRows$ AS STRING = colours$ + nul$ + CHR$(85) + nul$ + nul$
+    DIM bc1Mips$ AS ARRAY = [redBlock$ + redBlock$ + blueBlock$ + blueBlock$, Bc1Block$(TRUE), twoRows$, redBlock$]
+    DIM big$ AS STRING = Pixels$([255, 0, 0], 32) + Pixels$([0, 0, 255], 32)
+    SameAsPng(Ktx2$(131, 8, 8, bc1Mips$, 4, 0, "", 1), "bc1_mips", Png$(8, 8, big$), "a BC1 picture of 8 x 8 with all four levels")
+    DIM bc7Shot$ AS STRING = Draw$(WriteFile$("bc7.ktx2", Ktx2$(145, 4, 4, [Bc7Red$()], 1, 0, "ru", 1)), "bc7")
+    IF INSTR(warning$, "GL_ARB_texture_compression_bptc") >= 0 THEN
+        Check(TRUE, "BC7 needs GL_ARB_texture_compression_bptc, which this GL context lacks: said in the warning")
+    ELSE
+        DIM redRef$ AS STRING = Draw$(WriteFile$("bc7_ref.png", Png$(4, 4, Pixels$([255, 0, 0], 16))), "bc7_ref")
+        DIM verdict AS MAP = SCENE.COMPARE(redRef$, bc7Shot$, 2)
+        Check(verdict{"same"}, "a BC7 KTX2 picture stored bottom row first draws as the PNG of the same pixels")
+    ENDIF
+    Refused(Ktx2$(145, 4, 4, [Bc7Red$()], 1, 0, "rd", 1), "bc7_down", "BC7", "a BC7 picture with the top row first is not drawn")
+
+    DIM good$ AS STRING = Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 1, 0, "", 1)
+    Refused(LEFT$(good$, 40), "cut_head", "cut off in its header", "a KTX2 file cut off in its header")
+    Refused(LEFT$(good$, LEN(good$) - 10), "cut_level", "lies outside the file", "a KTX2 file cut off in its level")
+    Refused(Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 40, 0, "", 1), "many_levels", "levels", "a KTX2 file that names 40 levels for a 4 x 4 picture")
+    Refused(Ktx2$(37, 4, 4, [Pixels$([1, 2, 3], 15)], 1, 0, "", 1), "short_level", "level 0 has 60 bytes", "a level with fewer bytes than its size needs")
+    Refused(Ktx2$(37, 100000, 4, [TopRedBottomBlue$()], 1, 0, "", 1), "too_wide", "pixels on a side", "a KTX2 picture 100000 pixels wide")
+    Refused(Ktx2$(37, 65536, 65536, [TopRedBottomBlue$()], 1, 0, "", 1), "huge", "pixels on a side", "a KTX2 picture of 65536 x 65536")
+    DIM farOff$ AS STRING = good$
+    farOff$ = LEFT$(farOff$, 80) + PACK$("<l", 1099511627776) + MID$(farOff$, 88)
+    Refused(farOff$, "far_level", "lies outside the file", "a level whose offset is far beyond the file")
+    Refused(Ktx2$(0, 4, 4, [TopRedBottomBlue$()], 1, 1, "", 163), "basis", "Basis Universal (ETC1S", "Basis Universal ETC1S is refused")
+    Refused(Ktx2$(0, 4, 4, [TopRedBottomBlue$()], 1, 0, "", 166), "uastc", "Basis Universal (UASTC)", "Basis Universal UASTC is refused")
+    Refused(Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 1, 2, "", 1), "zstd", "zstd supercompression is not supported", "zstd supercompression is refused")
+    Refused(Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 1, 3, "", 1), "zlib", "zlib", "zlib supercompression is refused")
+    Refused(Ktx2$(100, 4, 4, [TopRedBottomBlue$()], 1, 0, "", 1), "other_format", "vkFormat 100", "a vkFormat that is not read")
+    Refused(Ktx2$(131, 4, 6, [REPEAT$(Bc1Block$(TRUE), 2)], 1, 0, "", 1), "bc1_six", "multiple of 4", "a BC1 picture 6 rows high stored top row first")
+ENDSUB
+
+' ---- meshes ----
+
+FUNC DataUri$(blob$) AS STRING
+    RETURN "'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(blob$) + "'"
+ENDFUNC
+
+' A glTF text of one quad named "quad". ext$ is the extension of the views,
+' viewsExt$ the extension members of the two views, buffers$ the buffers.
+FUNC QuadDoc$(ext$, used$, required$, view0$, view1$, buffers$) AS STRING
+    DIM doc$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], " + _
+        "'nodes': [{'name': 'quad', 'mesh': 0}], " + _
+        "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1}]}], " + _
+        "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3', 'min': [-1, -1, 0], 'max': [1, 1, 0]}, " + _
+        "{'bufferView': 1, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}], " + _
+        "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 48, 'byteStride': 12, 'extensions': {'" + ext$ + "': {" + view0$ + "}}}, " + _
+        "{'buffer': 0, 'byteOffset': 48, 'byteLength': 12, 'extensions': {'" + ext$ + "': {" + view1$ + "}}}], " + _
+        "'buffers': [" + buffers$ + "]"
+    IF used$ <> "" THEN doc$ = doc$ + ", 'extensionsUsed': ['" + used$ + "']"
+    IF required$ <> "" THEN doc$ = doc$ + ", 'extensionsRequired': ['" + required$ + "']"
+    RETURN Js$(doc$ + "}")
+ENDFUNC
+
+FUNC PackedBuffer$() AS STRING
+    DIM packed$ AS STRING = FromHex$(vertexHex$) + FromHex$(trianglesHex$) + FromHex$(sequenceHex$)
+    RETURN "{'byteLength': " + STR$(LEN(packed$)) + ", " + DataUri$(packed$) + "}"
+ENDFUNC
+
+FUNC FallbackBuffer$(ext$) AS STRING
+    RETURN "{'byteLength': 60, 'extensions': {'" + ext$ + "': {'fallback': true}}}"
+ENDFUNC
+
+FUNC PlainBuffer$() AS STRING
+    DIM plain$ AS STRING = Floats$(quadPositions) + Shorts$(quadIndices)
+    RETURN "{'byteLength': 60, " + DataUri$(plain$) + "}"
+ENDFUNC
+
+FUNC VertexView$() AS STRING
+    RETURN "'buffer': 1, 'byteOffset': 0, 'byteLength': 56, 'byteStride': 12, 'count': 4, 'mode': 'ATTRIBUTES'"
+ENDFUNC
+
+FUNC TriangleView$() AS STRING
+    RETURN "'buffer': 1, 'byteOffset': 56, 'byteLength': 19, 'byteStride': 2, 'count': 6, 'mode': 'TRIANGLES'"
+ENDFUNC
+
+FUNC SequenceView$() AS STRING
+    RETURN "'buffer': 1, 'byteOffset': 75, 'byteLength': 11, 'byteStride': 2, 'count': 6, 'mode': 'INDICES'"
+ENDFUNC
+
+FUNC LoadMessage$(filePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.LOAD(filePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' The node named quad: the top node SCENE.LOAD answers, or one below it.
+FUNC QuadOf(top AS INTEGER) AS INTEGER
+    IF SCENE.GET(top, "name") = "quad" THEN RETURN top
+    RETURN SCENE.FIND(top, "quad")
+ENDFUNC
+
+' The file loads, and its quad has the positions and indices it was made of.
+SUB Loads(stem$, doc$, label$)
+    DIM filePath$ AS STRING = WriteFile$(stem$ + ".gltf", doc$)
+    DIM ok AS BOOLEAN = FALSE
+    TRY
+        DIM top AS INTEGER = SCENE.LOAD(filePath$)
+        DIM quad AS INTEGER = QuadOf(top)
+        DIM shape AS INTEGER = SCENE.GET(quad, "geometry")
+        ok = SameNumbers(SCENE.GET(shape, "positions"), quadPositions) ANDALSO SameNumbers(SCENE.GET(shape, "indices"), quadIndices)
+        IF NOT ok THEN PRINT "  "; stem$; ": "; SCENE.GET(shape, "positions"); " "; SCENE.GET(shape, "indices")
+        SCENE.FREE(top)
+    CATCH
+        PRINT "  "; stem$; " raised: "; ERRMSG$
+    ENDTRY
+    Check(ok, label$)
+ENDSUB
+
+' The file is refused with an error that names it and holds part$.
+SUB LoadRefused(stem$, doc$, part$, label$)
+    DIM msg$ AS STRING = LoadMessage$(WriteFile$(stem$ + ".gltf", doc$))
+    DIM ok AS BOOLEAN = STARTSWITH(msg$, "SCENE.LOAD") ANDALSO INSTR(msg$, part$) >= 0
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Meshes()
+    DIM ext$ AS STRING = "EXT_meshopt_compression"
+    DIM khr$ AS STRING = "KHR_meshopt_compression"
+    DIM packedOnly$ AS STRING = FallbackBuffer$(ext$) + ", " + PackedBuffer$()
+    DIM required$ AS STRING = QuadDoc$(ext$, ext$, ext$, VertexView$(), TriangleView$(), packedOnly$)
+    DIM khrDoc$ AS STRING = QuadDoc$(khr$, khr$, khr$, VertexView$(), SequenceView$(), FallbackBuffer$(khr$) + ", " + PackedBuffer$())
+    DIM withPlain$ AS STRING = QuadDoc$(ext$, ext$, "", VertexView$(), TriangleView$(), PlainBuffer$() + ", " + PackedBuffer$())
+    DIM usedOnly$ AS STRING = QuadDoc$(ext$, ext$, "", VertexView$(), TriangleView$(), packedOnly$)
+    Loads("with_plain", withPlain$, "EXT_meshopt_compression only used, with uncompressed data: the quad loads")
+    IF hasMeshopt THEN
+        Loads("required", required$, "EXT_meshopt_compression required: ATTRIBUTES and TRIANGLES are decoded")
+        Loads("khr", khrDoc$, "KHR_meshopt_compression required: ATTRIBUTES and INDICES are decoded")
+        Loads("used_only", usedOnly$, "EXT_meshopt_compression used, without uncompressed data: decoded")
+        DIM v$ AS STRING = VertexView$()
+        LoadRefused("count_big", QuadDoc$(ext$, ext$, ext$, REPLACE$(v$, "'count': 4", "'count': 5"), TriangleView$(), packedOnly$), "do not fit", "a count that does not fit the view")
+        LoadRefused("count_huge", QuadDoc$(ext$, ext$, ext$, REPLACE$(v$, "'count': 4", "'count': 1000000000000000"), TriangleView$(), packedOnly$), "out of range", "a count of 10^15")
+        LoadRefused("stride_odd", QuadDoc$(ext$, ext$, ext$, REPLACE$(v$, "'byteStride': 12, 'count'", "'byteStride': 6, 'count'"), TriangleView$(), packedOnly$), "byteStride", "a byteStride that is not a multiple of 4")
+        LoadRefused("cut_bytes", QuadDoc$(ext$, ext$, ext$, REPLACE$(v$, "'byteLength': 56", "'byteLength': 20"), TriangleView$(), packedOnly$), "cannot be decoded", "compressed bytes cut off")
+        LoadRefused("beyond", QuadDoc$(ext$, ext$, ext$, REPLACE$(v$, "'byteOffset': 0", "'byteOffset': 70"), TriangleView$(), packedOnly$), "reach beyond", "compressed bytes beyond their buffer")
+        LoadRefused("tri_count", QuadDoc$(ext$, ext$, ext$, v$, REPLACE$(TriangleView$(), "'count': 6", "'count': 5"), packedOnly$), ext$, "TRIANGLES with a count that is not a multiple of 3")
+        LoadRefused("filter_idx", QuadDoc$(ext$, ext$, ext$, v$, TriangleView$() + ", 'filter': 'OCTAHEDRAL'", packedOnly$), ext$, "indices with a filter")
+        LoadRefused("khr_mode", QuadDoc$(khr$, khr$, khr$, REPLACE$(v$, "ATTRIBUTES", "SPLINES"), SequenceView$(), FallbackBuffer$(khr$) + ", " + PackedBuffer$()), "mode is not known", "KHR_meshopt_compression with an unknown mode")
+        LoadRefused("khr_filter", QuadDoc$(khr$, khr$, khr$, v$ + ", 'filter': 'WAVES'", SequenceView$(), FallbackBuffer$(khr$) + ", " + PackedBuffer$()), "WAVES", "KHR_meshopt_compression with an unknown filter")
+        LoadRefused("khr_buffer", QuadDoc$(khr$, khr$, khr$, REPLACE$(v$, "'buffer': 1", "'buffer': 7"), SequenceView$(), FallbackBuffer$(khr$) + ", " + PackedBuffer$()), "buffer 7", "KHR_meshopt_compression naming a buffer that is not there")
+    ELSE
+        LoadRefused("required", required$, "built without MESHOPT", "EXT_meshopt_compression required, no MESHOPT: an error naming the flag")
+        LoadRefused("required_name", required$, ext$, "EXT_meshopt_compression required, no MESHOPT: the error names the extension")
+        LoadRefused("khr", khrDoc$, "KHR_meshopt_compression", "KHR_meshopt_compression required, no MESHOPT: an error naming the extension")
+        LoadRefused("used_only", usedOnly$, "built without MESHOPT", "EXT_meshopt_compression used without uncompressed data, no MESHOPT: an error")
+    ENDIF
+
+    DIM plain$ AS STRING = Floats$(quadPositions) + Shorts$(quadIndices)
+    DIM dracoBase$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], " + _
+        "'nodes': [{'name': 'quad', 'mesh': 0}], " + _
+        "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'extensions': {'KHR_draco_mesh_compression': {'bufferView': 2, 'attributes': {'POSITION': 0}}}}]}], " + _
+        "'accessors': [{@POS@'componentType': 5126, 'count': 4, 'type': 'VEC3', 'min': [-1, -1, 0], 'max': [1, 1, 0]}, " + _
+        "{@IDX@'componentType': 5123, 'count': 6, 'type': 'SCALAR'}], " + _
+        "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 12}, {'buffer': 0, 'byteOffset': 0, 'byteLength': 8}], " + _
+        "'buffers': [{'byteLength': 60, " + DataUri$(plain$) + "}], 'extensionsUsed': ['KHR_draco_mesh_compression']@REQ@}"
+    DIM fallback$ AS STRING = REPLACE$(REPLACE$(REPLACE$(dracoBase$, "@POS@", "'bufferView': 0, "), "@IDX@", "'bufferView': 1, "), "@REQ@", "")
+    Loads("draco_fallback", Js$(fallback$), "KHR_draco_mesh_compression with uncompressed data: the quad loads from it")
+    DIM bare$ AS STRING = REPLACE$(REPLACE$(REPLACE$(dracoBase$, "@POS@", ""), "@IDX@", ""), "@REQ@", "")
+    LoadRefused("draco_bare", Js$(bare$), "KHR_draco_mesh_compression", "KHR_draco_mesh_compression without uncompressed data: an error naming the extension")
+    LoadRefused("draco_bare2", Js$(bare$), "draco_bare2.gltf", "KHR_draco_mesh_compression without uncompressed data: the error names the file")
+    DIM needed$ AS STRING = REPLACE$(REPLACE$(REPLACE$(dracoBase$, "@POS@", ""), "@IDX@", ""), "@REQ@", ", 'extensionsRequired': ['KHR_draco_mesh_compression']")
+    LoadRefused("draco_required", Js$(needed$), "KHR_draco_mesh_compression", "KHR_draco_mesh_compression required: an error naming the extension")
+
+    ' A texture whose picture is the KTX2 file of KHR_texture_basisu.
+    DIM ktx$ AS STRING = WriteFile$("basisu.ktx2", Ktx2$(37, 4, 4, [TopRedBottomBlue$()], 1, 0, "", 1))
+    DIM texDoc$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], " + _
+        "'nodes': [{'name': 'quad', 'mesh': 0}], " + _
+        "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]}], " + _
+        "'materials': [{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}}}], " + _
+        "'textures': [{'extensions': {'KHR_texture_basisu': {'source': 0}}}], 'images': [{'uri': 'basisu.ktx2'}], " + _
+        "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3', 'min': [-1, -1, 0], 'max': [1, 1, 0]}, " + _
+        "{'bufferView': 1, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}], " + _
+        "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 12}], " + _
+        "'buffers': [{'byteLength': 60, " + DataUri$(plain$) + "}], 'extensionsUsed': ['KHR_texture_basisu'], 'extensionsRequired': ['KHR_texture_basisu']}"
+    DIM picked$ AS STRING = ""
+    TRY
+        DIM top AS INTEGER = SCENE.LOAD(WriteFile$("basisu.gltf", Js$(texDoc$)))
+        DIM paint AS INTEGER = SCENE.GET(QuadOf(top), "material")
+        picked$ = REPLACE$(SCENE.GET(SCENE.GET(paint, "map"), "file"), "\", "/")
+        SCENE.FREE(top)
+    CATCH
+        PRINT "  basisu raised: "; ERRMSG$
+    ENDTRY
+    Check(picked$ = ktx$, "KHR_texture_basisu: the texture takes the KTX2 picture as its file")
+ENDSUB
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    tmpDir$ = REPLACE$(MKTEMP$("sktx"), "\", "/")
+    MKDIR tmpDir$
+    TRY
+        Pictures()
+    CATCH
+        failed = failed + 1
+        PRINT "FAIL: the pictures raised "; ERRMSG$
+    ENDTRY
+    TRY
+        Meshes()
+    CATCH
+        failed = failed + 1
+        PRINT "FAIL: the meshes raised "; ERRMSG$
+    ENDTRY
+    RemoveFiles()
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the files is still there"
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

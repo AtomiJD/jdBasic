@@ -37,6 +37,9 @@ double plain_atof(const char* text) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+#ifdef MESHOPT
+#include "../libs/meshoptimizer/meshoptimizer.h"
+#endif
 
 namespace scene {
 
@@ -770,6 +773,13 @@ bool scene_extras(const cgltf_data* d, const cgltf_extras& extras, Json& out, co
     return true;
 }
 
+// The picture of a texture: its "source", else the KTX2 picture of
+// KHR_texture_basisu.
+const cgltf_image* picture_of(const cgltf_texture* t) {
+    if (!t) return nullptr;
+    return t->image ? t->image : (t->has_basisu ? t->basisu_image : nullptr);
+}
+
 struct Reader {
     const char* fn;
     cgltf_data* d;
@@ -811,10 +821,10 @@ struct Reader {
         loaded_numbers += (size_t)a->count;
         if (loaded_numbers > kMostLoadedNumbers)
             fail(fn, "the meshes of the file hold more than " + std::to_string(kMostLoadedNumbers) + " vertices and indices");
-        if (v->has_meshopt_compression) fail(fn, "compressed meshes are not read");
         const cgltf_buffer* b = v->buffer;
         const cgltf_size element = cgltf_calc_size(a->type, a->component_type);
-        if (!b || !b->data || v->offset > b->size || v->size > b->size - v->offset)
+        // A view decoded from meshopt compression holds its own v->size bytes.
+        if (!v->data && (!b || !b->data || v->offset > b->size || v->size > b->size - v->offset))
             fail(fn, std::string("the numbers of ") + what + " lie outside the binary part");
         if (element == 0 || a->stride < element || a->stride > v->size || a->offset > v->size ||
             element > v->size - a->offset || (a->count - 1) > (v->size - a->offset - element) / a->stride)
@@ -875,8 +885,9 @@ struct Reader {
     // the saved path ends in the place the file itself gives for the picture,
     // it is that place below the folder the file is in now.
     std::string moved(const std::string& saved, const cgltf_texture* t) const {
-        if (!t || !t->image || !t->image->uri || std::strncmp(t->image->uri, "data:", 5) == 0) return saved;
-        const std::string uri = decoded(t->image->uri);
+        const cgltf_image* image = picture_of(t);
+        if (!image || !image->uri || std::strncmp(image->uri, "data:", 5) == 0) return saved;
+        const std::string uri = decoded(image->uri);
         if (!stays_below(uri)) return saved;
         std::string path = saved;
         for (char& c : path)
@@ -918,8 +929,8 @@ struct Reader {
             move_picture(extras, "file", t);
             keep_pictures_below(extras, folder);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
-        } else if (t->image && t->image->uri && std::strncmp(t->image->uri, "data:", 5) != 0) {
-            const std::string uri = decoded(t->image->uri);
+        } else if (const cgltf_image* image = picture_of(t); image && image->uri && std::strncmp(image->uri, "data:", 5) != 0) {
+            const std::string uri = decoded(image->uri);
             if (stays_below(uri)) {
                 h = make("texture", made.textures);
                 put(h, "file", folder + uri);
@@ -1012,7 +1023,6 @@ struct Reader {
 
     // The geometry of a triangle primitive; `mesh` carries the extras.
     int64_t geometry(const cgltf_mesh& mesh, const cgltf_primitive& p) {
-        if (p.has_draco_mesh_compression) fail(fn, "compressed meshes are not read");
         const cgltf_accessor* positions = attribute(p, cgltf_attribute_type_position);
         if (!positions) fail(fn, "a mesh has no POSITION");
         const cgltf_accessor* joints = attribute(p, cgltf_attribute_type_joints);
@@ -1565,6 +1575,176 @@ const char* result_text(cgltf_result r) {
     }
 }
 
+bool listed(char** names, cgltf_size count, const char* name) {
+    for (cgltf_size i = 0; i < count; i++)
+        if (names[i] && std::strcmp(names[i], name) == 0) return true;
+    return false;
+}
+
+// The extension of a buffer view or buffer by its name, or nullptr.
+const cgltf_extension* extension_of(const cgltf_extension* list, cgltf_size count, const char* name) {
+    for (cgltf_size i = 0; i < count; i++)
+        if (list[i].name && std::strcmp(list[i].name, name) == 0) return &list[i];
+    return nullptr;
+}
+
+// A buffer that only stands in for the data of meshopt compressed buffer
+// views: it has no bytes of its own.
+bool fallback_buffer(const cgltf_buffer& b) {
+    for (const char* name : {"EXT_meshopt_compression", "KHR_meshopt_compression"}) {
+        const cgltf_extension* e = extension_of(b.extensions, b.extensions_count, name);
+        if (!e || !e->data) continue;
+        try {
+            const Json j = json_parse(e->data, "glTF");
+            const Json* f = j.member("fallback");
+            if (f && f->type == Json::Bool && f->flag) return true;
+        } catch (const jdError&) {
+        }
+    }
+    return false;
+}
+
+// Reads KHR_meshopt_compression of a buffer view, which the glTF reader
+// keeps as text, into the form EXT_meshopt_compression is read into. A
+// filter value only KHR_meshopt_compression knows is `color`.
+void read_khr_meshopt(cgltf_data* d, cgltf_buffer_view& v, bool& color, const char* fn) {
+    color = false;
+    const cgltf_extension* e = extension_of(v.extensions, v.extensions_count, "KHR_meshopt_compression");
+    if (!e) return;
+    const std::string where = "KHR_meshopt_compression of buffer view " + std::to_string(cgltf_buffer_view_index(d, &v));
+    Json j;
+    try {
+        j = json_parse(e->data ? e->data : "", fn);
+    } catch (const jdError&) {
+        fail(fn, where + " is not JSON");
+    }
+    auto whole = [&](const char* name, bool needed, cgltf_size& out) {
+        const Json* m = j.member(name);
+        if (!m) {
+            if (needed) fail(fn, where + " has no \"" + name + "\"");
+            return;
+        }
+        if (m->type != Json::Number || !(m->number >= 0) || m->number > 9007199254740992.0 ||
+            m->number != std::floor(m->number))
+            fail(fn, where + ": \"" + name + "\" is not a whole number of 0 or more");
+        out = (cgltf_size)m->number;
+    };
+    cgltf_meshopt_compression& mc = v.meshopt_compression;
+    mc = cgltf_meshopt_compression();
+    cgltf_size buffer = 0;
+    whole("buffer", true, buffer);
+    if (buffer >= d->buffers_count) fail(fn, where + " names buffer " + std::to_string(buffer) + ", which is not there");
+    mc.buffer = &d->buffers[buffer];
+    whole("byteOffset", false, mc.offset);
+    whole("byteLength", true, mc.size);
+    whole("byteStride", true, mc.stride);
+    whole("count", true, mc.count);
+    const Json* mode = j.member("mode");
+    const std::string m = mode && mode->type == Json::Text ? mode->text : "";
+    mc.mode = m == "ATTRIBUTES" ? cgltf_meshopt_compression_mode_attributes
+              : m == "TRIANGLES" ? cgltf_meshopt_compression_mode_triangles
+              : m == "INDICES"   ? cgltf_meshopt_compression_mode_indices
+                                 : cgltf_meshopt_compression_mode_invalid;
+    const Json* filter = j.member("filter");
+    const std::string f = filter && filter->type == Json::Text ? filter->text : "NONE";
+    if (f == "NONE") mc.filter = cgltf_meshopt_compression_filter_none;
+    else if (f == "OCTAHEDRAL") mc.filter = cgltf_meshopt_compression_filter_octahedral;
+    else if (f == "QUATERNION") mc.filter = cgltf_meshopt_compression_filter_quaternion;
+    else if (f == "EXPONENTIAL") mc.filter = cgltf_meshopt_compression_filter_exponential;
+    else if (f == "COLOR") {
+        mc.filter = cgltf_meshopt_compression_filter_none;
+        color = true;
+    } else fail(fn, where + ": the filter \"" + f + "\" is not known");
+    v.has_meshopt_compression = 1;
+}
+
+// Each buffer view compressed with EXT_meshopt_compression or
+// KHR_meshopt_compression: with MESHOPT its bytes are decoded into the view;
+// without MESHOPT the view keeps its uncompressed fallback data, and a view
+// without any is an error.
+void decode_meshopt(cgltf_data* d, const std::string& path, const char* fn) {
+    size_t decoded_bytes = 0;
+    for (cgltf_size i = 0; i < d->buffer_views_count; i++) {
+        cgltf_buffer_view& v = d->buffer_views[i];
+        bool color = false;
+        const bool khr = !v.has_meshopt_compression &&
+                         extension_of(v.extensions, v.extensions_count, "KHR_meshopt_compression") != nullptr;
+        if (khr) read_khr_meshopt(d, v, color, fn);
+        if (!v.has_meshopt_compression) continue;
+        const char* ext = khr ? "KHR_meshopt_compression" : "EXT_meshopt_compression";
+        const std::string where = std::string(ext) + " of buffer view " + std::to_string(i) + " in \"" + path + "\"";
+#ifndef MESHOPT
+        (void)decoded_bytes;
+        if (!v.buffer || !v.buffer->data)
+            fail(fn, where + ": this jdBasic was built without MESHOPT and the file has no uncompressed data for it");
+        continue;
+#else
+        const cgltf_meshopt_compression& mc = v.meshopt_compression;
+        const cgltf_buffer* from = mc.buffer;
+        if (!from || !from->data) fail(fn, where + ": the compressed bytes lie in a buffer that is not there");
+        if (mc.offset > from->size || mc.size > from->size - mc.offset)
+            fail(fn, where + ": the compressed bytes reach beyond their buffer");
+        const bool indices = mc.mode == cgltf_meshopt_compression_mode_triangles ||
+                             mc.mode == cgltf_meshopt_compression_mode_indices;
+        if (mc.mode == cgltf_meshopt_compression_mode_invalid) fail(fn, where + ": the mode is not known");
+        if (mc.mode == cgltf_meshopt_compression_mode_attributes && (mc.stride < 4 || mc.stride > 256 || mc.stride % 4 != 0))
+            fail(fn, where + ": the byteStride of ATTRIBUTES is " + std::to_string(mc.stride) + ", 4 to 256 in steps of 4");
+        if (indices && mc.stride != 2 && mc.stride != 4)
+            fail(fn, where + ": the byteStride of indices is " + std::to_string(mc.stride) + ", 2 or 4");
+        if (mc.mode == cgltf_meshopt_compression_mode_triangles && mc.count % 3 != 0)
+            fail(fn, where + ": the count of TRIANGLES is not a multiple of 3");
+        if (indices && (mc.filter != cgltf_meshopt_compression_filter_none || color))
+            fail(fn, where + ": indices take no filter");
+        if ((mc.filter == cgltf_meshopt_compression_filter_octahedral || color) && mc.stride != 4 && mc.stride != 8)
+            fail(fn, where + ": this filter needs a byteStride of 4 or 8");
+        if (mc.filter == cgltf_meshopt_compression_filter_quaternion && mc.stride != 8)
+            fail(fn, where + ": the QUATERNION filter needs a byteStride of 8");
+        if (mc.count < 1 || mc.count > kMostGltfBytes / mc.stride)
+            fail(fn, where + ": the count " + std::to_string(mc.count) + " is out of range");
+        const size_t bytes = (size_t)mc.count * (size_t)mc.stride;
+        if (bytes > v.size)
+            fail(fn, where + ": " + std::to_string(mc.count) + " x " + std::to_string(mc.stride) +
+                     " bytes do not fit into the " + std::to_string(v.size) + " bytes of the view");
+        decoded_bytes += (size_t)v.size;
+        if (decoded_bytes > kMostGltfBytes)
+            fail(fn, "the decoded buffer views of \"" + path + "\" have more than " + std::to_string(kMostGltfBytes) + " bytes");
+        void* out = std::calloc((size_t)v.size ? (size_t)v.size : 1, 1);
+        if (!out) fail(fn, "not enough memory");
+        if (v.data) std::free(v.data);
+        v.data = out;
+        const unsigned char* src = (const unsigned char*)from->data + mc.offset;
+        int r = 0;
+        if (mc.mode == cgltf_meshopt_compression_mode_attributes)
+            r = meshopt_decodeVertexBuffer(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        else if (mc.mode == cgltf_meshopt_compression_mode_triangles)
+            r = meshopt_decodeIndexBuffer(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        else
+            r = meshopt_decodeIndexSequence(out, (size_t)mc.count, (size_t)mc.stride, src, (size_t)mc.size);
+        if (r != 0) fail(fn, where + ": the compressed bytes cannot be decoded");
+        if (mc.filter == cgltf_meshopt_compression_filter_octahedral) meshopt_decodeFilterOct(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_quaternion) meshopt_decodeFilterQuat(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_exponential) meshopt_decodeFilterExp(out, (size_t)mc.count, (size_t)mc.stride);
+        else if (color) meshopt_decodeFilterColor(out, (size_t)mc.count, (size_t)mc.stride);
+#endif
+    }
+}
+
+// A mesh compressed with KHR_draco_mesh_compression is read from the
+// uncompressed data the file may carry beside it; without that it is an error.
+void check_draco(const cgltf_data* d, const std::string& path, const char* fn) {
+    const std::string no = "\"" + path + "\" holds meshes compressed with KHR_draco_mesh_compression, which jdBasic does not "
+                           "read, and no uncompressed data for them";
+    if (listed(d->extensions_required, d->extensions_required_count, "KHR_draco_mesh_compression")) fail(fn, no);
+    for (cgltf_size m = 0; m < d->meshes_count; m++)
+        for (cgltf_size p = 0; p < d->meshes[m].primitives_count; p++) {
+            const cgltf_primitive& prim = d->meshes[m].primitives[p];
+            if (!prim.has_draco_mesh_compression) continue;
+            if (prim.indices && !prim.indices->buffer_view) fail(fn, no);
+            for (cgltf_size a = 0; a < prim.attributes_count; a++)
+                if (prim.attributes[a].data && !prim.attributes[a].data->buffer_view) fail(fn, no);
+        }
+}
+
 }  // namespace
 
 int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
@@ -1587,10 +1767,18 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
     const size_t slash = path.find_last_of("/\\");
     const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
 
+#ifndef MESHOPT
+    for (const char* name : {"EXT_meshopt_compression", "KHR_meshopt_compression"})
+        if (listed(d->extensions_required, d->extensions_required_count, name))
+            fail(fn, "\"" + path + "\" needs " + name + ", and this jdBasic was built without MESHOPT");
+#endif
+    check_draco(d, path, fn);
+
     size_t buffer_bytes = 0;
     for (cgltf_size i = 0; i < d->buffers_count; i++) {
         cgltf_buffer& b = d->buffers[i];
         if (b.data) continue;
+        if (!b.uri && fallback_buffer(b)) continue;
         buffer_bytes += b.size <= kMostGltfBytes ? (size_t)b.size : kMostGltfBytes + 1;
         if (buffer_bytes > kMostGltfBytes)
             fail(fn, "the buffers of the file have more than " + std::to_string(kMostGltfBytes) + " bytes in all");
@@ -1625,6 +1813,7 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
         std::memcpy(b.data, held.data(), b.size);
         b.data_free_method = cgltf_data_free_method_memory_free;
     }
+    decode_meshopt(d, path, fn);
 
     Reader reader{fn, d, folder, made, {}, {}, {}, {}};
     return reader.tree();
