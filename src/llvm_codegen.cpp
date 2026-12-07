@@ -7191,8 +7191,12 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     tag = JD_TAG_ARR;   // bare `DIM g AS ARRAY`: codegen_dim makes it []
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
                          names_no_type(*stmt) && !stmt->declares_variant &&
-                         infer_tag(stmt->expr.get()) == JD_TAG_VM_HANDLE)
-                    tag = JD_TAG_ARR;   // codegen_dim makes the VM value a native array
+                         (infer_tag(stmt->expr.get()) == JD_TAG_VM_HANDLE ||
+                          infer_tag(stmt->expr.get()) == JD_TAG_STR))
+                    // codegen_dim makes a VM value a native array; a call
+                    // named with $ (REVERSE$) answers an array for an array,
+                    // and a text is refused there, so the slot is no text.
+                    tag = JD_TAG_ARR;
                 else if (stmt->kind == StmtKind::DIM && stmt->label.size() == 4 &&
                          toupper((unsigned char)stmt->label[0]) == 'D' &&
                          toupper((unsigned char)stmt->label[1]) == 'A' &&
@@ -11754,7 +11758,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             stmt.var_type == VarType::STRING ||
             (!stmt.var_name.empty() && stmt.var_name.back() == '$');
         bool rhs_is_str_lit = stmt.expr && stmt.expr->kind == ExprKind::LITERAL_STRING;
+        // A slot declared AS ARRAY or AS MAP keeps its kind whatever the name
+        // of the call (REVERSE$ answers an array for an array).
         bool rhs_is_str_call = stmt.expr && stmt.expr->kind == ExprKind::CALL &&
+            stmt.var_type != VarType::ARRAY && stmt.var_type != VarType::OBJECT &&
             !stmt.expr->func_name.empty() && stmt.expr->func_name.back() == '$';
         // A call of an ASYNC FUNC answers a task id, whatever its name.
         if (rhs_is_str_call) {
@@ -26081,7 +26088,52 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                                          call_args[3], call_args[4], tag_slot };
                 LLVMValueRef result = bridge_call(fn, targs, 6, "vmlerp");
                 LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, tag_slot, "vmlerp_t");
+                // An array that holds texts or containers comes back as a
+                // value of the VM nothing else knows: it becomes a native
+                // array once, with its own copy of every text, and the VM
+                // value goes.
+                auto* conv = get_runtime_func("__jdrt_handle_to_container");
+                LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+                if (conv && hg) {
+                    LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tag_v,
+                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "vmlerp_isvmh");
+                    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                    LLVMBasicBlockRef bb_conv = LLVMAppendBasicBlock(current_fn, "vmlerp.conv");
+                    LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "vmlerp.join");
+                    LLVMBuildCondBr(builder, is_vmh, bb_conv, bb_join);
+                    LLVMPositionBuilderAtEnd(builder, bb_conv);
+                    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "vmlerp_rt");
+                    LLVMValueRef ca[] = { rt, result, LLVMConstInt(i32_type, 4, 0) };
+                    LLVMValueRef built = LLVMBuildCall2(builder, conv->fn_type,
+                                                        conv->fn, ca, 3, "vmlerp_built");
+                    LLVMValueRef built_bits = LLVMBuildPtrToInt(builder, built, i64_type, "vmlerp_bb");
+                    LLVMBasicBlockRef bb_conv_end = LLVMGetInsertBlock(builder);
+                    LLVMBuildBr(builder, bb_join);
+                    LLVMPositionBuilderAtEnd(builder, bb_join);
+                    LLVMValueRef rphi = LLVMBuildPhi(builder, i64_type, "vmlerp_r");
+                    LLVMValueRef rin[] = { result, built_bits };
+                    LLVMBasicBlockRef rbb[] = { bb_from, bb_conv_end };
+                    LLVMAddIncoming(rphi, rin, rbb, 2);
+                    LLVMValueRef tphi = LLVMBuildPhi(builder, i32_type, "vmlerp_tg");
+                    LLVMValueRef tin[] = { tag_v, LLVMConstInt(i32_type, JD_TAG_ARR, 0) };
+                    LLVMAddIncoming(tphi, tin, rbb, 2);
+                    result = rphi;
+                    tag_v = tphi;
+                }
                 rc_born_if_array(result, tag_v);
+                if (rc_on && !rc_escape) {
+                    LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, tag_v,
+                        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "vmlerp_isarr");
+                    LLVMBasicBlockRef bb_own = LLVMAppendBasicBlock(current_fn, "vmlerp.own");
+                    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "vmlerp.end");
+                    LLVMBuildCondBr(builder, is_arr, bb_own, bb_end);
+                    LLVMPositionBuilderAtEnd(builder, bb_own);
+                    auto& own = runtime_funcs["__rc_own_tree_cells"];
+                    LLVMValueRef oa[] = { result };
+                    LLVMBuildCall2(builder, own.fn_type, own.fn, oa, 1, "");
+                    LLVMBuildBr(builder, bb_end);
+                    LLVMPositionBuilderAtEnd(builder, bb_end);
+                }
                 TypedValue out{ result, JD_TAG_RUNTIME, tag_v };
                 // A text answer is a new string the consumer gives back.
                 out.fresh_ptr = LLVMBuildICmp(builder, LLVMIntEQ, tag_v,
