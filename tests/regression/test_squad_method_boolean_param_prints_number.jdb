@@ -1,0 +1,298 @@
+' A parameter AS BOOLEAN of a TYPE method (SUB, FUNC, SUB INIT) is a BOOLEAN
+' inside the method and shows as TRUE / FALSE, as in a plain SUB or FUNC.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+SUB Same(label AS STRING, got AS STRING, want AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label + " (got '" + got + "', want '" + want + "')"
+    ENDIF
+ENDSUB
+
+FUNC PlainShow(f AS BOOLEAN) AS STRING
+    RETURN STR$(f) + "|text " + f
+ENDFUNC
+
+FUNC Yes() AS BOOLEAN
+    RETURN TRUE
+ENDFUNC
+
+FUNC No() AS BOOLEAN
+    RETURN FALSE
+ENDFUNC
+
+TYPE Part
+    size AS INTEGER
+ENDTYPE
+
+TYPE Probe
+    seen AS STRING
+    flag AS BOOLEAN
+
+    FUNC ViaStr(f AS BOOLEAN) AS STRING
+        RETURN STR$(f)
+    ENDFUNC
+
+    FUNC ViaPlus(f AS BOOLEAN) AS STRING
+        RETURN "text " + f
+    ENDFUNC
+
+    FUNC ViaLocal(f AS BOOLEAN) AS STRING
+        DIM kept AS BOOLEAN = f
+        RETURN STR$(kept) + "|text " + kept
+    ENDFUNC
+
+    SUB Keep(f AS BOOLEAN)
+        THIS.seen = STR$(f) + "|text " + f
+    ENDSUB
+
+    SUB Store(f AS BOOLEAN)
+        THIS.flag = f
+    ENDSUB
+
+    FUNC GiveBack(f AS BOOLEAN) AS BOOLEAN
+        RETURN f
+    ENDFUNC
+
+    FUNC Branch(f AS BOOLEAN) AS STRING
+        IF f THEN
+            RETURN "taken"
+        ENDIF
+        RETURN "skipped"
+    ENDFUNC
+
+    FUNC Negated(f AS BOOLEAN) AS STRING
+        IF NOT f THEN
+            RETURN "taken"
+        ENDIF
+        RETURN "skipped"
+    ENDFUNC
+
+    FUNC ViaThis(f AS BOOLEAN) AS STRING
+        RETURN THIS.ViaStr(f) + "|" + THIS.ViaPlus(f)
+    ENDFUNC
+
+    SUB KeepViaThis(f AS BOOLEAN)
+        THIS.Keep(f)
+    ENDSUB
+
+    FUNC ToPlain(f AS BOOLEAN) AS STRING
+        RETURN PlainShow(f)
+    ENDFUNC
+
+    FUNC Later(n AS INTEGER, s AS STRING, f AS BOOLEAN) AS STRING
+        RETURN "" + n + "|" + s + "|" + f
+    ENDFUNC
+
+    FUNC Two(f AS BOOLEAN, n AS INTEGER, g AS BOOLEAN) AS STRING
+        RETURN STR$(f) + "|" + n + "|" + STR$(g)
+    ENDFUNC
+
+    FUNC Others(f AS BOOLEAN, i AS INTEGER, d AS DOUBLE, s AS STRING, a AS ARRAY, m AS MAP, p AS Part) AS STRING
+        RETURN "" + i + "|" + d + "|" + s + "|" + JOIN(a, ",") + "|" + m{"k"} + "|" + p.size
+    ENDFUNC
+
+    SUB Display(f AS BOOLEAN)
+        DIM kept AS BOOLEAN = f
+        PRINT f
+        PRINT kept
+    ENDSUB
+ENDTYPE
+
+TYPE Box
+    note AS STRING
+    kept_note AS STRING
+    branch AS STRING
+    flag AS BOOLEAN
+
+    SUB INIT(f AS BOOLEAN)
+        DIM kept AS BOOLEAN = f
+        THIS.note = STR$(f) + "|text " + f
+        THIS.kept_note = STR$(kept) + "|text " + kept
+        THIS.flag = f
+        IF f THEN
+            THIS.branch = "on"
+        ELSE
+            THIS.branch = "off"
+        ENDIF
+    ENDSUB
+ENDTYPE
+
+TYPE Wide
+    note AS STRING
+
+    SUB INIT(n AS INTEGER, f AS BOOLEAN, s AS STRING, g AS BOOLEAN)
+        THIS.note = "" + n + "|" + f + "|" + s + "|" + g
+    ENDSUB
+ENDTYPE
+
+DIM obj AS Probe
+DIM on_flag AS BOOLEAN = TRUE
+DIM off_flag AS BOOLEAN = FALSE
+DIM flags AS ARRAY = [TRUE, FALSE]
+DIM cfg AS MAP = {"yes": TRUE, "no": FALSE}
+DIM big AS INTEGER = 9
+DIM small AS INTEGER = 2
+
+' One argument form with its expected word, through every way of showing it.
+SUB Forms(form AS STRING, f AS BOOLEAN, word AS STRING)
+    DIM both AS STRING = word + "|text " + word
+    Same(form + ": STR$ of a method parameter shows " + word, obj.ViaStr(f), word)
+    Same(form + ": text + method parameter shows " + word, obj.ViaPlus(f), "text " + word)
+    Same(form + ": a local AS BOOLEAN taken from the parameter shows " + word, obj.ViaLocal(f), both)
+    obj.Keep(f)
+    Same(form + ": a method SUB sees " + word, obj.seen, both)
+    Same(form + ": THIS.M(f) shows " + word, obj.ViaThis(f), word + "|text " + word)
+    obj.KeepViaThis(f)
+    Same(form + ": THIS.Sub(f) shows " + word, obj.seen, both)
+    Same(form + ": the parameter handed on to a plain FUNC shows " + word, obj.ToPlain(f), both)
+    Same(form + ": a method AS BOOLEAN returning the parameter answers " + word, STR$(obj.GiveBack(f)), word)
+    obj.Store(f)
+    Same(form + ": a field AS BOOLEAN written from the parameter shows " + word, STR$(obj.flag), word)
+ENDSUB
+
+SUB DirectArguments()
+    DIM mine AS BOOLEAN = TRUE
+    DIM not_mine AS BOOLEAN = FALSE
+    DIM n AS INTEGER = 9
+    DIM local_flags AS ARRAY = [FALSE, TRUE]
+    DIM local_cfg AS MAP = {"v": TRUE}
+
+    Same("a literal TRUE shows TRUE", obj.ViaStr(TRUE), "TRUE")
+    Same("a literal FALSE shows FALSE", obj.ViaStr(FALSE), "FALSE")
+    Same("a global BOOLEAN variable TRUE shows TRUE", obj.ViaPlus(on_flag), "text TRUE")
+    Same("a global BOOLEAN variable FALSE shows FALSE", obj.ViaPlus(off_flag), "text FALSE")
+    Same("a local BOOLEAN variable TRUE shows TRUE", obj.ViaStr(mine), "TRUE")
+    Same("a local BOOLEAN variable FALSE shows FALSE", obj.ViaStr(not_mine), "FALSE")
+    Same("a true comparison shows TRUE", obj.ViaStr(n > 5), "TRUE")
+    Same("a false comparison shows FALSE", obj.ViaStr(n < 5), "FALSE")
+    Same("a true global comparison shows TRUE", obj.ViaPlus(big > 5), "text TRUE")
+    Same("a false global comparison shows FALSE", obj.ViaPlus(small > 5), "text FALSE")
+    Same("a FUNC result TRUE shows TRUE", obj.ViaStr(Yes()), "TRUE")
+    Same("a FUNC result FALSE shows FALSE", obj.ViaStr(No()), "FALSE")
+    Same("a first array cell TRUE shows TRUE", obj.ViaStr(flags[0]), "TRUE")
+    Same("a last array cell FALSE shows FALSE", obj.ViaStr(flags[1]), "FALSE")
+    Same("a local array cell TRUE shows TRUE", obj.ViaPlus(local_flags[1]), "text TRUE")
+    Same("a map field TRUE shows TRUE", obj.ViaStr(cfg{"yes"}), "TRUE")
+    Same("a map field FALSE shows FALSE", obj.ViaStr(cfg{"no"}), "FALSE")
+    Same("a local map field TRUE shows TRUE", obj.ViaPlus(local_cfg{"v"}), "text TRUE")
+
+    Same("IF f runs its branch for TRUE", obj.Branch(TRUE), "taken")
+    Same("IF f skips its branch for FALSE", obj.Branch(FALSE), "skipped")
+    Same("IF f runs its branch for a true comparison", obj.Branch(n > 5), "taken")
+    Same("IF f skips its branch for a FALSE map field", obj.Branch(cfg{"no"}), "skipped")
+    Same("NOT f is false for TRUE", obj.Negated(TRUE), "skipped")
+    Same("NOT f is true for FALSE", obj.Negated(FALSE), "taken")
+    Same("NOT f is true for a FALSE array cell", obj.Negated(flags[1]), "taken")
+ENDSUB
+
+SUB Positions()
+    Same("a plain FUNC parameter shows TRUE", PlainShow(TRUE), "TRUE|text TRUE")
+    Same("a BOOLEAN third parameter shows TRUE", obj.Later(1, "a", TRUE), "1|a|TRUE")
+    Same("a BOOLEAN third parameter shows FALSE", obj.Later(0, "", off_flag), "0||FALSE")
+    Same("two BOOLEAN parameters each show their own value", obj.Two(TRUE, 7, FALSE), "TRUE|7|FALSE")
+    Same("two BOOLEAN parameters swapped show their own value", obj.Two(small > 5, 0, big > 5), "FALSE|0|TRUE")
+ENDSUB
+
+SUB OtherTypes()
+    DIM p AS Part
+    DIM a AS ARRAY = [4, 5]
+    DIM m AS MAP = {"k": "v"}
+    p.size = 3
+    Same("parameters of other types are unchanged after TRUE", obj.Others(TRUE, 1, 2.5, "s", a, m, p), "1|2.5|s|4,5|v|3")
+    Same("parameters of other types are unchanged after FALSE", obj.Others(FALSE, 0, 0.5, "", [0], m, p), "0|0.5||0|v|3")
+ENDSUB
+
+SUB CheckBox(form AS STRING, got_note AS STRING, got_kept AS STRING, got_branch AS STRING, got_flag AS STRING, word AS STRING, branch AS STRING)
+    DIM both AS STRING = word + "|text " + word
+    Same(form + ": INIT parameter shows " + word, got_note, both)
+    Same(form + ": a local taken in INIT shows " + word, got_kept, both)
+    Same(form + ": IF f in INIT takes the " + branch + " branch", got_branch, branch)
+    Same(form + ": a field AS BOOLEAN written in INIT shows " + word, got_flag, word)
+ENDSUB
+
+SUB InitForms()
+    DIM mine AS BOOLEAN = TRUE
+    DIM n AS INTEGER = 9
+
+    DIM b1 AS Box(FALSE)
+    CheckBox("INIT literal FALSE", b1.note, b1.kept_note, b1.branch, STR$(b1.flag), "FALSE", "off")
+    DIM b2 AS Box(TRUE)
+    CheckBox("INIT literal TRUE", b2.note, b2.kept_note, b2.branch, STR$(b2.flag), "TRUE", "on")
+    DIM b3 AS Box(mine)
+    CheckBox("INIT variable", b3.note, b3.kept_note, b3.branch, STR$(b3.flag), "TRUE", "on")
+    DIM b4 AS Box(n < 5)
+    CheckBox("INIT comparison", b4.note, b4.kept_note, b4.branch, STR$(b4.flag), "FALSE", "off")
+    DIM b5 AS Box(Yes())
+    CheckBox("INIT FUNC result", b5.note, b5.kept_note, b5.branch, STR$(b5.flag), "TRUE", "on")
+    DIM b6 AS Box(flags[1])
+    CheckBox("INIT array cell", b6.note, b6.kept_note, b6.branch, STR$(b6.flag), "FALSE", "off")
+    DIM b7 AS Box(cfg{"yes"})
+    CheckBox("INIT map field", b7.note, b7.kept_note, b7.branch, STR$(b7.flag), "TRUE", "on")
+    DIM w AS Wide(5, mine, "z", n < 5)
+    Same("INIT later BOOLEAN parameters show their own value", w.note, "5|TRUE|z|FALSE")
+ENDSUB
+
+FUNC FromFunc() AS STRING
+    DIM own AS Probe
+    DIM mine AS BOOLEAN = FALSE
+    DIM b AS Box(TRUE)
+    RETURN own.ViaStr(mine) + ";" + own.ViaStr(TRUE) + ";" + own.ViaStr(No()) + ";" + b.note
+ENDFUNC
+
+TRY
+    Forms("TRUE", TRUE, "TRUE")
+    Forms("FALSE", FALSE, "FALSE")
+CATCH
+    Check("method calls run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    DirectArguments()
+CATCH
+    Check("argument forms run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    Positions()
+    OtherTypes()
+CATCH
+    Check("parameter positions and other types run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+TRY
+    InitForms()
+    DIM top AS Box(FALSE)
+    Same("INIT from top level shows FALSE", top.note, "FALSE|text FALSE")
+    Same("a method call from top level shows TRUE", obj.ViaStr(TRUE), "TRUE")
+    Same("a method call from top level with a comparison shows FALSE", obj.ViaPlus(small > 5), "text FALSE")
+    Same("method calls from inside a FUNC show TRUE / FALSE", FromFunc(), "FALSE;TRUE;FALSE;TRUE|text TRUE")
+CATCH
+    Check("INIT, top level and FUNC calls run without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+' PRINT cannot be read back: each pair below should read TRUE TRUE, then FALSE FALSE.
+TRY
+    obj.Display(TRUE)
+    obj.Display(FALSE)
+CATCH
+    Check("PRINT of the parameter runs without an error: " + ERRMSG$, FALSE)
+ENDTRY
+
+PRINT "RESULTS: " + passed + " passed, " + failed + " failed"
+IF failed > 0 THEN END 1

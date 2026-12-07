@@ -973,6 +973,7 @@ private:
     // kind: those parameters are runtime-typed (by method name, per index).
     std::unordered_map<std::string, std::vector<bool>> method_runtime_params;
     void push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRef>& args);
+    LLVMValueRef truth_slot(TypedValue av);
     void push_method_arg(const TypedValue& av, int expected, std::vector<LLVMValueRef>& args,
                          bool declared_array = false);
     void emit_not_an_array();

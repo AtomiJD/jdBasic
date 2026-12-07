@@ -11753,8 +11753,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                         int want_tag = (i + 1 < init_it->second.param_tags.size())
                             ? init_it->second.param_tags[i + 1] : JD_TAG_F64;
                         if (want_tag == JD_TAG_RUNTIME) push_runtime_arg(av, args);
-                        else if (init_it->second.takes_array(i + 1))
-                            push_method_arg(av, want_tag, args, true);
+                        else if (init_it->second.takes_array(i + 1) || want_tag == JD_TAG_BOOL)
+                            push_method_arg(av, want_tag, args, init_it->second.takes_array(i + 1));
                         else args.push_back(coerce_to_tag(av, want_tag).val);
                     }
                     if (m_raise_pending) emit_err_check();
@@ -12212,6 +12212,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                         LLVMValueRef f = LLVMBuildCall2(builder, g.fn_type, g.fn, getargs, 2, "vn");
                         if (ctor_vec_tags[k] == JD_TAG_I64)
                             arg_val = LLVMBuildFPToSI(builder, f, i64_type, "ftoi");
+                        else if (ctor_vec_tags[k] == JD_TAG_BOOL)
+                            arg_val = truth_slot({ f, JD_TAG_F64 });
                         else
                             arg_val = f;
                     }
@@ -15561,8 +15563,9 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
                     bool ip = p.type == VarType::INT64 || p.type == VarType::INT32 ||
                               p.type == VarType::INT16 || p.type == VarType::BYTE ||
                               p.type == VarType::CHAR;
-                    ptypes.push_back(sp ? i8_ptr_type : ip ? i64_type : f64_type);
-                    ptags.push_back(sp ? 2 : ip ? JD_TAG_I64 : 1);
+                    bool bp = !sp && p.type == VarType::BOOLEAN;
+                    ptypes.push_back(sp ? i8_ptr_type : (ip || bp) ? i64_type : f64_type);
+                    ptags.push_back(sp ? 2 : ip ? JD_TAG_I64 : bp ? JD_TAG_BOOL : 1);
                 }
             }
             // Under JDB_VARIANT a method without AS answers its value with its tag.
@@ -20237,6 +20240,36 @@ void LLVMCodegen::push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRe
     args.push_back(tag_i32);
 }
 
+// The 0 or 1 a BOOLEAN parameter's slot holds for this value: a number is
+// true when it is not 0, a text is read as VAL does.
+LLVMValueRef LLVMCodegen::truth_slot(TypedValue av) {
+    if (av.tag == JD_TAG_BOOL) return av.val;
+    if (av.tag == JD_TAG_VM_HANDLE) return vm_handle_into_kind(av, VarType::BOOLEAN).val;
+    if (av.tag == JD_TAG_STR) {
+        auto* vfn = get_runtime_func("VAL");
+        LLVMValueRef va[] = { av.val };
+        av = { LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, va, 1, "arg_val"), JD_TAG_F64 };
+    }
+    LLVMValueRef zero = LLVMConstReal(f64_type, 0.0);
+    LLVMValueRef nz;
+    if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+        LLVMValueRef intish = LLVMBuildOr(builder,
+            LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag, LLVMConstInt(i32_type, JD_TAG_I64, 0), "tr_i"),
+            LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag, LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "tr_b"),
+            "tr_intish");
+        LLVMValueRef num = coerce_to(av, f64_type);
+        nz = LLVMBuildSelect(builder, intish,
+            LLVMBuildICmp(builder, LLVMIntNE, av.val, LLVMConstInt(i64_type, 0, 0), "tr_onz"),
+            LLVMBuildFCmp(builder, LLVMRealUNE, num, zero, "tr_fnz"), "tr_nz");
+    } else if (jd_is_f64_tag(av.tag)) {
+        nz = LLVMBuildFCmp(builder, LLVMRealUNE, av.val, zero, "tr_fnz");
+    } else {
+        nz = LLVMBuildICmp(builder, LLVMIntNE, coerce_to(av, i64_type),
+                           LLVMConstInt(i64_type, 0, 0), "tr_nz");
+    }
+    return LLVMBuildZExt(builder, nz, i64_type, "tr_bool");
+}
+
 // One argument of a method call, shaped for the parameter it fills.
 void LLVMCodegen::push_method_arg(const TypedValue& av, int expected,
                                   std::vector<LLVMValueRef>& args, bool declared_array) {
@@ -20256,6 +20289,10 @@ void LLVMCodegen::push_method_arg(const TypedValue& av, int expected,
             args.push_back(vm_container_param(av, expected, true));
             return;
         }
+    }
+    if (expected == JD_TAG_BOOL) {
+        args.push_back(truth_slot(av));
+        return;
     }
     LLVMTypeRef pt = param_slot_type(expected);
     if (pt == f64_type && av.tag == JD_TAG_RUNTIME && av.runtime_tag)

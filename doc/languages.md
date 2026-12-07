@@ -987,6 +987,11 @@ parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
+A parameter of a `TYPE` method declared `AS BOOLEAN` shows as `TRUE` or `FALSE`
+in the body. Compiled, a number handed to it is `TRUE` when it is not 0, and a
+text literal or text cell passed directly is read as `VAL` reads it; the
+interpreter keeps the argument as it is.
+
 In a direct call, an untyped parameter that holds a `TYPE` instance reads and
 writes the instance's fields as `q.field` and calls its methods as
 `q.Method(args)`, in both backends, and a write is visible to the caller. The
