@@ -1,0 +1,144 @@
+' Environment demo - balls of metal and of paint under a sky that is a picture
+' of all directions. The sky is made here as a Radiance file: a blue dome, a
+' sun far brighter than white, a tiled floor and a red wall.
+' Left and Right turn the sky, Up and Down change its intensity, B swaps the
+' background between the picture and a colour, L turns the lens on and off,
+' ESC ends it.
+' Needs a build with GFX OPENGL.
+
+' One pixel of a Radiance picture: three mantissas and the exponent they share.
+FUNC Rgbe$(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE) AS STRING
+    DIM peak AS DOUBLE = r
+    IF g > peak THEN peak = g
+    IF b > peak THEN peak = b
+    IF peak < 0.000001 THEN RETURN REPEAT$(CHR$(0), 4)
+    DIM expo AS INTEGER = CINT(FLOOR(LOG(peak) / LOG(2))) + 1
+    DIM factor AS DOUBLE = 256 / (2 ^ expo)
+    RETURN CHR$(CINT(FLOOR(r * factor))) + CHR$(CINT(FLOOR(g * factor))) + CHR$(CINT(FLOOR(b * factor))) + CHR$(expo + 128)
+ENDFUNC
+
+' Column 0 of the picture lies behind the camera (+z), the middle ahead (-z),
+' the top row above.
+SUB WriteSky(path$, w AS INTEGER, h AS INTEGER)
+    DIM rows AS ARRAY = []
+    DIM sunTurn AS DOUBLE = RADIANS(50)
+    DIM sunRise AS DOUBLE = RADIANS(35)
+    DIM sunX AS DOUBLE = SIN(sunTurn) * COS(sunRise)
+    DIM sunY AS DOUBLE = SIN(sunRise)
+    DIM sunZ AS DOUBLE = -COS(sunTurn) * COS(sunRise)
+    DIM ry AS INTEGER = 0
+    DIM cx AS INTEGER = 0
+    FOR ry = 0 TO h - 1
+        DIM rowText$ AS STRING = ""
+        DIM polar AS DOUBLE = (ry + 0.5) / h * MATH.PI
+        FOR cx = 0 TO w - 1
+            DIM turn AS DOUBLE = ((cx + 0.5) / w - 0.5) * 2 * MATH.PI
+            DIM dirX AS DOUBLE = SIN(turn) * SIN(polar)
+            DIM dirY AS DOUBLE = COS(polar)
+            DIM dirZ AS DOUBLE = -COS(turn) * SIN(polar)
+            DIM r AS DOUBLE = 0
+            DIM g AS DOUBLE = 0
+            DIM b AS DOUBLE = 0
+            IF dirY >= 0 THEN
+                DIM high AS DOUBLE = SQR(dirY)
+                r = 0.85 - 0.65 * high
+                g = 0.9 - 0.5 * high
+                b = 1.0 - 0.1 * high
+            ELSE
+                DIM tile AS INTEGER = (CINT(FLOOR(turn * 8 / MATH.PI)) + CINT(FLOOR(polar * 16 / MATH.PI)) + 64) MOD 2
+                r = 0.3 + 0.12 * tile
+                g = 0.24 + 0.1 * tile
+                b = 0.16 + 0.06 * tile
+            ENDIF
+            IF dirX * sunX + dirY * sunY + dirZ * sunZ > 0.995 THEN
+                r = 40
+                g = 36
+                b = 28
+            ENDIF
+            IF dirX < -0.9 ANDALSO ABS(dirY) < 0.25 THEN
+                r = 0.9
+                g = 0.1
+                b = 0.1
+            ENDIF
+            rowText$ = rowText$ + Rgbe$(r, g, b)
+        NEXT cx
+        rows = APPEND(rows, rowText$)
+    NEXT ry
+    DIM headText$ AS STRING = "#?RADIANCE" + CHR$(10) + "FORMAT=32-bit_rle_rgbe" + CHR$(10) + CHR$(10) + _
+        "-Y " + TRIM$(STR$(h)) + " +X " + TRIM$(STR$(w)) + CHR$(10)
+    BINWRITER path$, headText$ + JOIN(rows, "")
+ENDSUB
+
+' Three rows of six balls: roughness 0 on the left to 1 on the right; chrome,
+' red paint and gold from top to bottom.
+SUB AddBalls(world AS INTEGER)
+    DIM ballShape AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.42, "widthsegments": 64, "heightsegments": 32})
+    DIM rowNo AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    FOR rowNo = 0 TO 2
+        FOR i = 0 TO 5
+            DIM props AS MAP = {"color": [255, 255, 255], "roughness": i / 5, "metalness": 1}
+            IF rowNo = 1 THEN props = {"color": [200, 60, 40], "roughness": i / 5, "metalness": 0}
+            IF rowNo = 2 THEN props = {"color": [255, 200, 90], "roughness": i / 5, "metalness": 1}
+            SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": ballShape, "material": SCENE.CREATE("standard", props), _
+                "position": [i - 2.5, 1 - rowNo, 0]}))
+        NEXT i
+    NEXT rowNo
+ENDSUB
+
+DIM skyDir$ AS STRING = MKTEMP$("env")
+MKDIR skyDir$
+DIM skyPath$ AS STRING = PATH.JOIN$(skyDir$, "sky.hdr")
+WriteSky(skyPath$, 512, 256)
+
+GL.WINDOW(1100, 700, "SCENE - the environment")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"environment": skyPath$, "background": "environment"})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 0, 7.2]})
+AddBalls(world)
+
+DIM running AS BOOLEAN = TRUE
+DIM turning AS DOUBLE = 0
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "LEFT" THEN turning = turning - 15
+    IF name$ = "RIGHT" THEN turning = turning + 15
+    IF name$ = "UP" THEN SCENE.SET(world, "environmentintensity", CLAMP(SCENE.GET(world, "environmentintensity") + 0.1, 0, 4))
+    IF name$ = "DOWN" THEN SCENE.SET(world, "environmentintensity", CLAMP(SCENE.GET(world, "environmentintensity") - 0.1, 0, 4))
+    IF name$ = "B" THEN
+        IF TYPEOF(SCENE.GET(world, "background")) = "STRING" THEN
+            SCENE.SET(world, "background", [24, 26, 34])
+        ELSE
+            SCENE.SET(world, "background", "environment")
+        ENDIF
+    ENDIF
+    IF name$ = "L" THEN
+        IF SCENE.GET(eye, "tonemap") = "" THEN
+            SCENE.SET(eye, "tonemap", "aces")
+            SCENE.SET(eye, "bloom", 0.6)
+        ELSE
+            SCENE.SET(eye, "tonemap", "")
+            SCENE.SET(eye, "bloom", 0)
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    SCENE.SET(world, "environmentrotation", turning + SCENE.TIME() * 6)
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()
+KILL skyPath$
+RMDIR skyDir$

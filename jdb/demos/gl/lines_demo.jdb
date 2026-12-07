@@ -1,0 +1,123 @@
+' Lines and points demo - a neon sign over a dashed floor grid, an ink stroke
+' that waves, and a sky of stars: the node kinds "lines" and "points".
+' B bloom on and off, M the dashes march or stand, W the grid in pixels or in
+' world widths, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - lines and points")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [6, 5, 14]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 1.6, 9], "far": 400})
+SCENE.SET(eye, "lookat", [0, 1.2, 0])
+SCENE.SET(eye, "bloom", 1.1)
+SCENE.SET(eye, "bloomradius", 0.7)
+SCENE.SET(eye, "tonemap", "aces")
+
+DIM i AS INTEGER = 0
+DIM a AS DOUBLE = 0
+
+' The floor: one node of separate segments, dashed along the lines themselves.
+DIM floorLines AS ARRAY = []
+FOR i = -12 TO 12
+    floorLines = APPEND(floorLines, [i, 0, -12, i, 0, 12, -12, 0, i, 12, 0, i])
+NEXT i
+DIM grid AS INTEGER = SCENE.CREATE("lines", {"positions": floorLines, "mode": "segments", "width": 1.5, _
+    "dash": 0.5, "gap": 0.25, "worlddash": TRUE, "color": [70, 120, 220], "opacity": 0.8})
+SCENE.ADD(world, grid)
+
+' The sign: a closed stroke brighter than white, which the bloom lets glow.
+DIM heartSteps AS INTEGER = 160
+DIM heart AS ARRAY = ZEROS(heartSteps * 3)
+FOR i = 0 TO heartSteps - 1
+    a = i * 2 * MATH.PI / heartSteps
+    heart[i * 3] = 0.1 * 16 * SIN(a) ^ 3
+    heart[i * 3 + 1] = 0.1 * (13 * COS(a) - 5 * COS(2 * a) - 2 * COS(3 * a) - COS(4 * a)) + 2.2
+NEXT i
+DIM neon AS INTEGER = SCENE.CREATE("lines", {"positions": heart, "mode": "loop", "width": 7, _
+    "color": [255, 40, 150], "intensity": 5})
+SCENE.ADD(world, neon)
+
+' A frame of dashes in pixels around the sign.
+DIM border AS INTEGER = SCENE.CREATE("lines", {"positions": [-2.6, 0.2, 0, 2.6, 0.2, 0, 2.6, 4.2, 0, -2.6, 4.2, 0], _
+    "mode": "loop", "width": 3, "dash": 18, "gap": 10, "color": [80, 220, 255], "intensity": 3})
+SCENE.ADD(world, border)
+
+' An ink stroke that swells and tapers; its positions are written anew in every frame.
+DIM strokeSteps AS INTEGER = 120
+DIM stroke AS ARRAY = ZEROS(strokeSteps * 3)
+DIM taper AS ARRAY = ZEROS(strokeSteps)
+FOR i = 0 TO strokeSteps - 1
+    taper[i] = SIN(MATH.PI * i / (strokeSteps - 1)) ^ 0.7
+NEXT i
+DIM brush AS INTEGER = SCENE.CREATE("lines", {"positions": stroke, "widths": taper, "width": 16, "color": [255, 230, 160]})
+SCENE.ADD(world, brush)
+
+' The sky: 20000 dots in one draw call, each with a size of its own.
+DIM starCount AS INTEGER = 20000
+DIM stars AS ARRAY = ZEROS(starCount * 3)
+DIM starSizes AS ARRAY = ZEROS(starCount)
+DIM turn AS DOUBLE = 0
+DIM lift AS DOUBLE = 0
+RANDOMSEED(11)
+FOR i = 0 TO starCount - 1
+    turn = RANDOM(0, 2 * MATH.PI)
+    lift = RANDOM(0.02, 1) * MATH.PI / 2
+    stars[i * 3] = 150 * COS(lift) * COS(turn)
+    stars[i * 3 + 1] = 150 * SIN(lift)
+    stars[i * 3 + 2] = 150 * COS(lift) * SIN(turn)
+    starSizes[i] = 0.3 + 2 * RANDOM() ^ 5
+NEXT i
+DIM sky AS INTEGER = SCENE.CREATE("points", {"positions": stars, "sizes": starSizes, "size": 2.5, "soft": 0.5, _
+    "blending": "additive", "color": [210, 220, 255]})
+SCENE.ADD(world, sky)
+
+DIM running AS BOOLEAN = TRUE
+DIM marching AS BOOLEAN = TRUE
+
+SUB WriteStroke(seconds AS DOUBLE)
+    DIM n AS INTEGER = 0
+    DIM u AS DOUBLE = 0
+    FOR n = 0 TO strokeSteps - 1
+        u = n / (strokeSteps - 1)
+        stroke[n * 3] = -4 + 8 * u
+        stroke[n * 3 + 1] = 0.9 + 0.35 * SIN(u * 9 + seconds * 2.2) * SIN(MATH.PI * u)
+        stroke[n * 3 + 2] = 1.5 + 0.6 * COS(u * 5 + seconds * 1.3)
+    NEXT n
+    SCENE.SET(brush, "positions", stroke)
+ENDSUB
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "B" THEN SCENE.SET(eye, "bloom", IIF(SCENE.GET(eye, "bloom") > 0, 0, 1.1))
+    IF name$ = "M" THEN marching = NOT marching
+    IF name$ = "W" THEN
+        IF SCENE.GET(grid, "worldwidth") THEN
+            SCENE.SET(grid, "worldwidth", FALSE)
+            SCENE.SET(grid, "width", 1.5)
+        ELSE
+            SCENE.SET(grid, "worldwidth", TRUE)
+            SCENE.SET(grid, "width", 0.04)
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    DIM now_s AS DOUBLE = SCENE.TIME()
+    WriteStroke(now_s)
+    IF marching THEN SCENE.SET(border, "dashoffset", now_s * 40)
+    SCENE.SET(neon, "intensity", 4.5 + 0.8 * SIN(now_s * 3))
+    SCENE.SET(sky, "rotation", [0, now_s * 0.6, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

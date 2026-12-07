@@ -1,0 +1,896 @@
+' PHYSICS.JOINT: hinges, sliders, ropes, springs and their kin between the
+' bodies of PHYSICS, bodies that are made asleep, and bodies that come into
+' the world in one batch. Every case clears the world first and steps it by a
+' number of steps, so nothing depends on the real clock.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB AbsCheck(got AS DOUBLE, want AS DOUBLE, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= slack
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want; " within "; slack
+    Check(ok, label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN PRINT "  got: "; got$; " want: "; want$
+    Check(got$ = want$, label$)
+ENDSUB
+
+' The call raised and its message starts with PHYSICS.<fn>: .
+SUB Raises(msg$, fn$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "PHYSICS." + fn$ + ": ")
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC PNum(handle AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(PHYSICS.GET(handle, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC PArr(handle AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = PHYSICS.GET(handle, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC PText$(handle AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = PHYSICS.GET(handle, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC PFlag(handle AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = PHYSICS.GET(handle, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC PAt(handle AS INTEGER, k AS INTEGER) AS DOUBLE
+    DIM got AS ARRAY = PHYSICS.GET(handle, "position")
+    RETURN CDBL(got[k])
+ENDFUNC
+
+FUNC WNum(keyName$) AS DOUBLE
+    DIM w AS MAP = PHYSICS.WORLD()
+    DIM v AS DOUBLE = CDBL(w{keyName$})
+    RETURN v
+ENDFUNC
+
+FUNC Larger(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
+    IF x > y THEN RETURN x
+    RETURN y
+ENDFUNC
+
+FUNC Smaller(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
+    IF x < y THEN RETURN x
+    RETURN y
+ENDFUNC
+
+FUNC Gap(p AS ARRAY, q AS ARRAY) AS DOUBLE
+    DIM dx AS DOUBLE = CDBL(p[0]) - CDBL(q[0])
+    DIM dy AS DOUBLE = CDBL(p[1]) - CDBL(q[1])
+    DIM dz AS DOUBLE = CDBL(p[2]) - CDBL(q[2])
+    RETURN SQR(dx * dx + dy * dy + dz * dz)
+ENDFUNC
+
+' ---- makers ----
+
+FUNC NodeAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("group", {"position": [x, y, z]})
+ENDFUNC
+
+' A sphere of radius 0.2, about 33.5 kilograms.
+FUNC Ball(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN PHYSICS.BODY(NodeAt(x, y, z), {"shape": "sphere", "radius": 0.2})
+ENDFUNC
+
+FUNC Crate(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN PHYSICS.BODY(NodeAt(x, y, z), {"size": [0.5, 0.5, 0.5]})
+ENDFUNC
+
+SUB NoGravity()
+    PHYSICS.CLEAR()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+ENDSUB
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC JointError$(end_a AS INTEGER, end_b AS INTEGER, opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.JOINT(end_a, end_b, opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF made > 0 THEN PHYSICS.FREE(made)
+    RETURN msg$
+ENDFUNC
+
+FUNC BodyError$(node AS INTEGER, opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.BODY(node, opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF made > 0 THEN PHYSICS.FREE(made)
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(handle AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.SET(handle, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC GetError$(handle AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = PHYSICS.GET(handle, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(handle AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.FREE(handle)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC PushError$(handle AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.PUSH(handle, [1, 0, 0])
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SyncError$(handle AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.SYNC(handle)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- hinge ----
+
+SUB RunHinge()
+    PHYSICS.CLEAR()
+    DIM bob AS INTEGER = Ball(2, 5, 0)
+    DIM pivot AS INTEGER = PHYSICS.JOINT(bob, 0, {"kind": "hinge", "anchor": [0, 5, 0], "axis": [0, 0, 1]})
+    Check(pivot > bob, "a joint gets a handle from the count of the bodies")
+    TextCheck(PText$(pivot, "kind"), "hinge", "a hinge reads its kind")
+    IntCheck(CINT(PNum(pivot, "a")), bob, "a joint reads its body a")
+    IntCheck(CINT(PNum(pivot, "b")), 0, "a joint to the world reads 0 as b")
+    IntCheck(CINT(WNum("joints")), 1, "the world counts the joint")
+    AbsCheck(PNum(pivot, "angle"), 0, 0.0001, "the angle of a hinge is 0 as it is made")
+    DIM worst AS DOUBLE = 0
+    DIM off_plane AS DOUBLE = 0
+    DIM lowest AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO 300
+        PHYSICS.STEP(1)
+        worst = Larger(worst, ABS(Gap(PArr(bob, "position"), [0, 5, 0]) - 2))
+        off_plane = Larger(off_plane, ABS(PAt(bob, 2)))
+        lowest = Smaller(lowest, PNum(pivot, "angle"))
+    NEXT i
+    Check(worst < 0.01, "a pendulum on a hinge keeps its length of 2 over 300 steps")
+    Check(off_plane < 0.0001, "a pendulum on a hinge around z stays in the plane z = 0")
+    Check(lowest < -170, "a pendulum let go level swings through to the other side, with a falling angle")
+    Check(Gap(PArr(pivot, "anchor"), [0, 5, 0]) < 0.01, "the anchor of a hinge stays where the world holds it")
+    Check(Gap(PArr(pivot, "axis"), [0, 0, 1]) < 0.0001, "the axis of a hinge around z stays z")
+
+    ' Limits.
+    PHYSICS.CLEAR()
+    bob = Ball(2, 5, 0)
+    pivot = PHYSICS.JOINT(bob, 0, {"kind": "hinge", "anchor": [0, 5, 0], "axis": [0, 0, 1], "min": -30, "max": 30})
+    lowest = 0
+    FOR i = 1 TO 240
+        PHYSICS.STEP(1)
+        lowest = Smaller(lowest, PNum(pivot, "angle"))
+    NEXT i
+    Check(lowest > -36 ANDALSO lowest < -29, "a hinge with a limit of -30 degrees is stopped there, a few degrees past it at most")
+    AbsCheck(PNum(pivot, "angle"), -30, 1.5, "and rests on its limit")
+    AbsCheck(PNum(pivot, "min"), -30, 0, "a hinge reads its min")
+    PHYSICS.SET(pivot, "min", -60)
+    PHYSICS.STEP(240)
+    AbsCheck(PNum(pivot, "angle"), -60, 1.5, "a limit that is written lets the hinge go on to it")
+
+    ' Motors.
+    NoGravity()
+    DIM wheel AS INTEGER = Crate(0, 0, 0)
+    DIM axle AS INTEGER = PHYSICS.JOINT(wheel, {"kind": "hinge", "axis": [0, 0, 1], "speed": 90})
+    TextCheck(PText$(axle, "motor"), "speed", "a hinge with a speed reads its motor")
+    PHYSICS.STEP(60)
+    DIM turning AS ARRAY = PArr(wheel, "spin")
+    AbsCheck(CDBL(turning[2]), 90, 0.5, "a motor of 90 degrees per second turns the body with 90")
+    AbsCheck(PNum(axle, "angle"), 90, 2, "and after a second the hinge stands at about 90")
+    PHYSICS.SET(axle, "target", 45)
+    TextCheck(PText$(axle, "motor"), "target", "writing a target changes the motor")
+    PHYSICS.STEP(240)
+    AbsCheck(PNum(axle, "angle"), 45, 0.5, "a motor with a target of 45 degrees comes to 45")
+    PHYSICS.SET(axle, "motor", "off")
+    TextCheck(PText$(axle, "motor"), "off", "a motor can be stopped")
+
+    ' A weak motor gives way to the weight, a strong one holds.
+    PHYSICS.CLEAR()
+    bob = Ball(2, 5, 0)
+    pivot = PHYSICS.JOINT(bob, 0, {"kind": "hinge", "anchor": [0, 5, 0], "axis": [0, 0, 1], "target": 0})
+    PHYSICS.STEP(120)
+    Check(PNum(pivot, "angle") > -5, "a motor with a target holds a weight level")
+    AbsCheck(PNum(pivot, "torque"), 0, 0, "a torque that was not given reads 0")
+    PHYSICS.SET(pivot, "torque", 100)
+    PHYSICS.STEP(120)
+    Check(PNum(pivot, "angle") < -45, "a motor with a torque of 100 lets a weight of 650 newton metres sink")
+ENDSUB
+
+' ---- distance and spring ----
+
+SUB RunDistance()
+    PHYSICS.CLEAR()
+    DIM ball AS INTEGER = Ball(1, 5, 0)
+    DIM rope AS INTEGER = PHYSICS.JOINT(ball, 0, {"kind": "distance", "anchorb": [0, 5, 0], "min": 0, "max": 2})
+    AbsCheck(PNum(rope, "distance"), 1, 0.0001, "a distance joint reads the distance of its anchors")
+    DIM longest AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO 300
+        PHYSICS.STEP(1)
+        longest = Larger(longest, PNum(rope, "distance"))
+    NEXT i
+    Check(longest > 1.99, "a ball on a rope of 2 falls until the rope is taut")
+    Check(longest < 2.1, "a distance joint is past its max by less than the way of one step when the rope goes taut")
+    Check(PNum(rope, "distance") < 2.01, "and holds its max from then on")
+
+    ' A rod: min and max default to the distance as it is made.
+    PHYSICS.CLEAR()
+    ball = Ball(1.5, 5, 0)
+    DIM rod AS INTEGER = PHYSICS.JOINT(ball, 0, {"kind": "distance", "anchorb": [0, 5, 0]})
+    AbsCheck(PNum(rod, "min"), 1.5, 0.0001, "min defaults to the distance as the joint is made")
+    AbsCheck(PNum(rod, "max"), 1.5, 0.0001, "max defaults to the distance as the joint is made")
+    DIM worst AS DOUBLE = 0
+    FOR i = 1 TO 200
+        PHYSICS.STEP(1)
+        worst = Larger(worst, ABS(PNum(rod, "distance") - 1.5))
+    NEXT i
+    Check(worst < 0.01, "a rod keeps its length")
+
+    ' Between two bodies the anchors default to their origins.
+    NoGravity()
+    DIM west AS INTEGER = Ball(0, 0, 0)
+    DIM east AS INTEGER = Ball(1, 0, 0)
+    DIM rope2 AS INTEGER = PHYSICS.JOINT(west, east, {"kind": "distance", "min": 0, "max": 1.5})
+    PHYSICS.SET(east, "velocity", [2, 0, 0])
+    longest = 0
+    FOR i = 1 TO 120
+        PHYSICS.STEP(1)
+        longest = Larger(longest, Gap(PArr(west, "position"), PArr(east, "position")))
+    NEXT i
+    Check(longest < 1.56, "two bodies on a rope of 1.5 get no further apart")
+    Check(PAt(west, 0) > 0.5, "and the one that flies off takes the other with it")
+
+    ' A spring swings with about its frequency.
+    NoGravity()
+    ball = Ball(1.5, 0, 0)
+    DIM coil AS INTEGER = PHYSICS.JOINT(ball, 0, {"kind": "spring", "anchorb": [0, 0, 0], "length": 1, "frequency": 2, "damping": 0})
+    AbsCheck(PNum(coil, "length"), 1, 0, "a spring reads its length")
+    AbsCheck(PNum(coil, "frequency"), 2, 0, "a spring reads its frequency")
+    DIM crossings AS INTEGER = 0
+    DIM first_at AS INTEGER = 0
+    DIM last_at AS INTEGER = 0
+    DIM before AS DOUBLE = 0.5
+    DIM swing AS DOUBLE
+    FOR i = 1 TO 60
+        PHYSICS.STEP(1)
+        swing = PNum(coil, "distance") - 1
+        IF (swing < 0) <> (before < 0) THEN
+            crossings = crossings + 1
+            IF first_at = 0 THEN first_at = i
+            last_at = i
+        ENDIF
+        before = swing
+    NEXT i
+    IntCheck(crossings, 4, "a spring of 2 per second passes its rest length 4 times in a second")
+    DIM period AS DOUBLE = 0
+    IF crossings > 1 THEN period = 2 * (last_at - first_at) / (crossings - 1) / 60
+    AbsCheck(period, 0.5, 0.05, "a spring of frequency 2 swings with a period of about half a second")
+
+    ' Damping lets the swing die.
+    NoGravity()
+    ball = Ball(1.5, 0, 0)
+    coil = PHYSICS.JOINT(ball, 0, {"kind": "spring", "anchorb": [0, 0, 0], "length": 1, "frequency": 2, "damping": 1})
+    PHYSICS.STEP(180)
+    AbsCheck(PNum(coil, "distance"), 1, 0.01, "a spring with damping 1 comes to rest at its length")
+    PHYSICS.SET(coil, "length", 2)
+    PHYSICS.STEP(180)
+    AbsCheck(PNum(coil, "distance"), 2, 0.01, "a length that is written is where the spring goes")
+ENDSUB
+
+' ---- fixed, point, slider, cone ----
+
+SUB RunOthers()
+    NoGravity()
+    DIM west AS INTEGER = Crate(0, 0, 0)
+    DIM east AS INTEGER = Crate(1.5, 0, 0)
+    DIM weld AS INTEGER = PHYSICS.JOINT(west, east, {"kind": "fixed"})
+    PHYSICS.PUSH(west, [0, 40, 10], [-0.25, 0, 0])
+    DIM worst AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO 180
+        PHYSICS.STEP(1)
+        worst = Larger(worst, ABS(Gap(PArr(west, "position"), PArr(east, "position")) - 1.5))
+    NEXT i
+    Check(worst < 0.01, "two bodies with a fixed joint keep their distance while they tumble")
+    Check(Gap(PArr(west, "spin"), PArr(east, "spin")) < 1, "and turn as one")
+    Check(Gap(PArr(west, "spin"), [0, 0, 0]) > 5, "and they do tumble")
+    Check(Gap(PArr(weld, "anchor"), PArr(weld, "anchorb")) < 0.01, "the two anchors of a fixed joint stay together")
+    TextCheck(PText$(weld, "kind"), "fixed", "a fixed joint reads its kind")
+
+    NoGravity()
+    west = Crate(0, 0, 0)
+    east = Crate(1.5, 0, 0)
+    DIM socket AS INTEGER = PHYSICS.JOINT(west, east, {"anchor": [0.75, 0, 0]})
+    TextCheck(PText$(socket, "kind"), "point", "the kind defaults to point")
+    PHYSICS.PUSH(west, [0, 40, 10], [-0.25, 0, 0])
+    worst = 0
+    FOR i = 1 TO 180
+        PHYSICS.STEP(1)
+        worst = Larger(worst, Gap(PArr(socket, "anchor"), PArr(socket, "anchorb")))
+    NEXT i
+    Check(worst < 0.01, "the anchors of a point joint stay together")
+    Check(Gap(PArr(west, "spin"), PArr(east, "spin")) > 1, "and the two bodies turn each for itself")
+
+    ' Slider.
+    NoGravity()
+    DIM cart AS INTEGER = Crate(5, 0, 0)
+    DIM rail AS INTEGER = PHYSICS.JOINT(cart, 0, {"kind": "slider", "axis": [1, 0, 0], "min": -1, "max": 2})
+    PHYSICS.SET(cart, "velocity", [1, 2, 0])
+    PHYSICS.STEP(60)
+    AbsCheck(PNum(rail, "offset"), 1, 0.01, "a slider goes along its axis with the velocity along it")
+    AbsCheck(PAt(cart, 1), 0, 0.001, "and does not leave the axis")
+    PHYSICS.STEP(120)
+    AbsCheck(PNum(rail, "offset"), 2, 0.01, "a slider stops at its max")
+    AbsCheck(PAt(cart, 0), 7, 0.01, "which is 2 from where it was made")
+    PHYSICS.SET(cart, "velocity", [-3, 0, 0])
+    PHYSICS.STEP(120)
+    AbsCheck(PNum(rail, "offset"), -1, 0.01, "and at its min")
+    PHYSICS.SET(cart, "spin", [0, 90, 0])
+    PHYSICS.STEP(30)
+    Check(Gap(PArr(cart, "spin"), [0, 0, 0]) < 1, "a slider does not turn")
+
+    ' Cone: the axis the body carries tilts by at most max degrees.
+    NoGravity()
+    DIM hanger AS INTEGER = Crate(0, -1, 0)
+    DIM cup AS INTEGER = PHYSICS.JOINT(hanger, 0, {"kind": "cone", "anchor": [0, 0, 0], "axis": [0, -1, 0], "max": 20})
+    PHYSICS.SET(hanger, "velocity", [3, 0, 0])
+    DIM widest AS DOUBLE = 0
+    DIM carried AS ARRAY
+    FOR i = 1 TO 200
+        PHYSICS.STEP(1)
+        carried = PArr(cup, "axis")
+        widest = Larger(widest, ACOS(Larger(-1, Smaller(1, -CDBL(carried[1])))) * 180 / MATH.PI)
+    NEXT i
+    Check(widest > 15, "a body on a cone joint swings out")
+    Check(widest < 24, "and its axis is stopped at the 20 degrees of the cone, a few degrees past it at most")
+    carried = PArr(cup, "axis")
+    Check(ACOS(Larger(-1, Smaller(1, -CDBL(carried[1])))) * 180 / MATH.PI < 21, "and rests within the cone")
+    Check(ABS(Gap(PArr(hanger, "position"), [0, 0, 0]) - 1) < 0.01, "and it stays 1 from the anchor")
+    AbsCheck(PNum(cup, "max"), 20, 0, "a cone reads its max")
+ENDSUB
+
+' ---- breaking ----
+
+DIM breakCount AS INTEGER = 0
+DIM breakInfo AS MAP = {}
+DIM breakTried$ AS STRING = ""
+
+SUB OnBreak(info AS VARIANT)
+    breakCount = breakCount + 1
+    breakInfo = info[0]
+    breakTried$ = GetError$(CINT(breakInfo{"joint"}), "kind")
+ENDSUB
+
+SUB RunBreak()
+    PHYSICS.CLEAR()
+    breakCount = 0
+    DIM ball AS INTEGER = Ball(0, 5, 0)
+    DIM hook AS INTEGER = PHYSICS.JOINT(ball, 0, {"breakforce": 1000})
+    PHYSICS.STEP(30)
+    AbsCheck(PAt(ball, 1), 5, 0.01, "a joint whose breakforce is above the weight holds")
+    DIM weight AS DOUBLE = PNum(ball, "mass") * 9.81
+    AbsCheck(PNum(hook, "force"), weight, weight * 0.02, "a joint that carries a body reads its weight as force")
+    IntCheck(breakCount, 0, "a joint that holds raises no event")
+    AbsCheck(PNum(hook, "breakforce"), 1000, 0, "a joint reads its breakforce")
+    PHYSICS.SET(hook, "breakforce", 100)
+    DIM steps_before AS INTEGER = CINT(WNum("steps"))
+    PHYSICS.STEP(30)
+    IntCheck(breakCount, 1, "a joint held with more than its breakforce breaks and tells once")
+    IntCheck(CINT(breakInfo{"joint"}), hook, "the event names the joint")
+    IntCheck(CINT(breakInfo{"a"}), ball, "the event names body a")
+    IntCheck(CINT(breakInfo{"b"}), 0, "the event names the world as 0")
+    IntCheck(CINT(breakInfo{"anode"}), CINT(PNum(ball, "node")), "the event names the node of a")
+    IntCheck(CINT(breakInfo{"bnode"}), 0, "the node of the world is 0")
+    Check(CDBL(breakInfo{"force"}) > 100, "the event tells the force, which was above the breakforce")
+    IntCheck(CINT(breakInfo{"step"}), steps_before + 1, "the event tells the step in which it broke")
+    Raises(breakTried$, "GET", "inside the handler the joint is gone already")
+    Raises(GetError$(hook, "kind"), "GET", "a joint that broke is no joint any more")
+    IntCheck(CINT(WNum("joints")), 0, "the world does not count a joint that broke")
+    Check(PAt(ball, 1) < 4, "the body falls once its joint broke")
+
+    ' A breakforce of 0 never breaks.
+    PHYSICS.CLEAR()
+    breakCount = 0
+    ball = Ball(0, 5, 0)
+    hook = PHYSICS.JOINT(ball, 0, {"breakforce": 0})
+    PHYSICS.STEP(60)
+    IntCheck(breakCount, 0, "a breakforce of 0 never breaks")
+    AbsCheck(PAt(ball, 1), 5, 0.01, "and the body hangs")
+ENDSUB
+
+' ---- joints and the bodies they hold ----
+
+SUB RunLife()
+    PHYSICS.CLEAR()
+    DIM top AS INTEGER = Ball(0, 5, 0)
+    DIM low AS INTEGER = Ball(0, 4, 0)
+    DIM hook AS INTEGER = PHYSICS.JOINT(top, 0)
+    DIM rope AS INTEGER = PHYSICS.JOINT(low, top, {"kind": "distance"})
+    IntCheck(CINT(WNum("joints")), 2, "the world counts two joints")
+    PHYSICS.STEP(10)
+    PHYSICS.FREE(low)
+    IntCheck(CINT(WNum("joints")), 1, "freeing a body takes its joints with it")
+    Raises(GetError$(rope, "kind"), "GET", "a joint whose body went is refused by GET")
+    Raises(SetError$(rope, "max", 3), "SET", "a joint whose body went is refused by SET")
+    Raises(FreeError$(rope), "FREE", "a joint whose body went is refused by FREE")
+    TextCheck(PText$(hook, "kind"), "point", "the other joint of the body that stayed is still there")
+    PHYSICS.STEP(10)
+    AbsCheck(PAt(top, 1), 5, 0.01, "and still holds")
+
+    ' A node that is freed takes its body and its joints out with the next step.
+    DIM other AS INTEGER = Ball(1, 5, 0)
+    DIM bar AS INTEGER = PHYSICS.JOINT(top, other, {"kind": "fixed"})
+    SCENE.FREE(CINT(PNum(other, "node")))
+    PHYSICS.STEP(1)
+    Raises(GetError$(bar, "kind"), "GET", "a joint of a body whose node was freed is gone after the next step")
+    IntCheck(CINT(WNum("joints")), 1, "and is not counted")
+
+    ' Freeing a joint wakes the body it held.
+    PHYSICS.STEP(120)
+    Check(NOT PFlag(top, "active"), "a body that hangs still on its joint goes to sleep")
+    PHYSICS.FREE(hook)
+    Raises(GetError$(hook, "kind"), "GET", "a joint that was freed is no joint")
+    PHYSICS.STEP(30)
+    Check(PAt(top, 1) < 4.5, "a body whose joint was freed wakes and falls")
+    IntCheck(CINT(WNum("joints")), 0, "no joint is left")
+
+    ' Writing a joint wakes its bodies.
+    PHYSICS.CLEAR()
+    top = Ball(1, 5, 0)
+    DIM rod AS INTEGER = PHYSICS.JOINT(top, 0, {"kind": "distance", "anchorb": [1, 6, 0]})
+    PHYSICS.STEP(120)
+    Check(NOT PFlag(top, "active"), "a ball that hangs still on a rod sleeps")
+    PHYSICS.SET(rod, "max", 3)
+    PHYSICS.STEP(60)
+    Check(PAt(top, 1) < 4.5, "a longer max that is written wakes the ball, and it falls to the new length")
+
+    ' PHYSICS.CLEAR takes the joints.
+    PHYSICS.CLEAR()
+    IntCheck(CINT(WNum("joints")), 0, "PHYSICS.CLEAR takes every joint")
+    Raises(GetError$(rod, "kind"), "GET", "a joint is gone after PHYSICS.CLEAR")
+
+    ' Jointed bodies do not collide with each other unless told.
+    NoGravity()
+    DIM west AS INTEGER = Ball(0, 0, 0)
+    DIM east AS INTEGER = Ball(0.1, 0, 0)
+    DIM loose AS INTEGER = PHYSICS.JOINT(west, east, {"kind": "distance", "min": 0, "max": 5})
+    PHYSICS.STEP(60)
+    AbsCheck(Gap(PArr(west, "position"), PArr(east, "position")), 0.1, 0.001, "two jointed bodies that overlap stay as they are")
+    Check(NOT PFlag(loose, "collide"), "collide reads FALSE by default")
+    PHYSICS.FREE(loose)
+    PHYSICS.STEP(60)
+    Check(Gap(PArr(west, "position"), PArr(east, "position")) > 0.3, "without the joint they push each other apart")
+    NoGravity()
+    west = Ball(0, 0, 0)
+    east = Ball(0.1, 0, 0)
+    loose = PHYSICS.JOINT(west, east, {"kind": "distance", "min": 0, "max": 5, "collide": TRUE})
+    PHYSICS.STEP(60)
+    Check(Gap(PArr(west, "position"), PArr(east, "position")) > 0.3, "with collide the two jointed bodies push each other apart")
+
+    ' A kinematic body leads a dynamic one on a joint.
+    PHYSICS.CLEAR()
+    DIM lead_node AS INTEGER = NodeAt(0, 5, 0)
+    DIM leader AS INTEGER = PHYSICS.BODY(lead_node, {"shape": "sphere", "radius": 0.2, "motion": "kinematic"})
+    DIM follower AS INTEGER = Ball(0, 4.5, 0)
+    PHYSICS.JOINT(follower, leader, {"kind": "distance"})
+    DIM i AS INTEGER
+    FOR i = 1 TO 120
+        SCENE.SET(lead_node, "position", [i * 0.05, 5, 0])
+        PHYSICS.STEP(1)
+    NEXT i
+    AbsCheck(Gap(PArr(leader, "position"), PArr(follower, "position")), 0.5, 0.02, "a body on a rod follows a kinematic body that moves")
+    Check(PAt(follower, 0) > 5, "and has come along with it")
+ENDSUB
+
+' ---- errors ----
+
+SUB RunErrors()
+    PHYSICS.CLEAR()
+    DIM one AS INTEGER = Ball(0, 5, 0)
+    DIM two AS INTEGER = Ball(1, 5, 0)
+    DIM wall AS INTEGER = PHYSICS.BODY(NodeAt(5, 0, 0), {"motion": "static", "size": [1, 1, 1]})
+    DIM wall2 AS INTEGER = PHYSICS.BODY(NodeAt(8, 0, 0), {"motion": "static", "size": [1, 1, 1]})
+    DIM mover AS INTEGER = PHYSICS.BODY(NodeAt(11, 0, 0), {"motion": "kinematic", "size": [1, 1, 1]})
+    DIM zone AS INTEGER = PHYSICS.BODY(NodeAt(20, 0, 0), {"sensor": TRUE, "size": [1, 1, 1]})
+    DIM walker AS INTEGER = PHYSICS.FIGURE(NodeAt(30, 0, 0))
+    DIM gone AS INTEGER = Ball(40, 0, 0)
+    PHYSICS.FREE(gone)
+    DIM nan AS DOUBLE = SQR(-1)
+
+    TextCheck(JointError$(one, two, {}), "(no error)", "two dynamic bodies take a joint")
+    TextCheck(JointError$(one, wall, {}), "(no error)", "a dynamic and a static body take a joint")
+    TextCheck(JointError$(wall, one, {}), "(no error)", "a static and a dynamic body take a joint")
+    TextCheck(JointError$(one, mover, {}), "(no error)", "a dynamic and a kinematic body take a joint")
+    Raises(JointError$(one, two, {"kind": "glue"}), "JOINT", "an unknown kind is an error")
+    Raises(JointError$(one, two, {"kind": 3}), "JOINT", "a kind that is not a text is an error")
+    Raises(JointError$(gone, two, {}), "JOINT", "a body a that is gone is an error")
+    Raises(JointError$(one, gone, {}), "JOINT", "a body b that is gone is an error")
+    Raises(JointError$(one, 99999, {}), "JOINT", "a handle that was never a body is an error")
+    Raises(JointError$(wall, wall2, {}), "JOINT", "two static bodies are an error")
+    Raises(JointError$(wall, 0, {}), "JOINT", "a static body and the world are an error")
+    Raises(JointError$(mover, wall, {}), "JOINT", "a kinematic and a static body are an error")
+    Raises(JointError$(one, one, {}), "JOINT", "the same body twice is an error")
+    Raises(JointError$(one, zone, {}), "JOINT", "a zone is an error")
+    Raises(JointError$(walker, one, {}), "JOINT", "a figure is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "axis": [0, 0, 0]}), "JOINT", "an axis of length 0 is an error")
+    Raises(JointError$(one, two, {"kind": "slider", "axis": [0, 0, 0]}), "JOINT", "an axis of length 0 of a slider is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "axis": [0, nan, 1]}), "JOINT", "an axis with a number that is not finite is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "axis": [0, 1]}), "JOINT", "an axis of two numbers is an error")
+    Raises(JointError$(one, two, {"anchor": [0, nan, 0]}), "JOINT", "an anchor with a number that is not finite is an error")
+    Raises(JointError$(one, two, {"anchor": "here"}), "JOINT", "an anchor that is a text is an error")
+    Raises(JointError$(one, two, {"kind": "distance", "min": 3, "max": 2}), "JOINT", "a min above the max is an error")
+    Raises(JointError$(one, two, {"kind": "distance", "min": 3}), "JOINT", "a min above the distance, which is the default max, is an error")
+    Raises(JointError$(one, two, {"kind": "distance", "min": -1}), "JOINT", "a distance below 0 is an error")
+    Raises(JointError$(one, two, {"kind": "distance", "max": nan}), "JOINT", "a max that is not finite is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "min": 10, "max": 20}), "JOINT", "a hinge whose min is above 0 is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "min": -20, "max": -10}), "JOINT", "a hinge whose max is below 0 is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "min": -200}), "JOINT", "a hinge limit beyond 180 degrees is an error")
+    Raises(JointError$(one, two, {"kind": "slider", "min": 1}), "JOINT", "a slider whose min is above 0 is an error")
+    Raises(JointError$(one, two, {"kind": "cone", "max": 181}), "JOINT", "a cone wider than 180 degrees is an error")
+    Raises(JointError$(one, two, {"kind": "cone", "min": -5}), "JOINT", "a cone has no min")
+    Raises(JointError$(one, two, {"kind": "point", "axis": [0, 1, 0]}), "JOINT", "a point joint has no axis")
+    Raises(JointError$(one, two, {"kind": "fixed", "max": 1}), "JOINT", "a fixed joint has no max")
+    Raises(JointError$(one, two, {"kind": "hinge", "anchorb": [0, 0, 0]}), "JOINT", "a hinge has no anchorb")
+    Raises(JointError$(one, two, {"kind": "hinge", "length": 1}), "JOINT", "a hinge has no length")
+    Raises(JointError$(one, two, {"kind": "distance", "speed": 1}), "JOINT", "a distance joint has no motor")
+    Raises(JointError$(one, two, {"kind": "hinge", "speed": 10, "target": 10}), "JOINT", "a speed and a target together are an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "target": 200}), "JOINT", "a target beyond 180 degrees is an error")
+    Raises(JointError$(one, two, {"kind": "hinge", "torque": 0}), "JOINT", "a torque of 0 is an error")
+    Raises(JointError$(one, two, {"kind": "spring", "frequency": 0}), "JOINT", "a spring with frequency 0 is an error")
+    Raises(JointError$(one, two, {"kind": "spring", "damping": -1}), "JOINT", "a damping below 0 is an error")
+    Raises(JointError$(one, two, {"kind": "spring", "length": nan}), "JOINT", "a length that is not finite is an error")
+    Raises(JointError$(one, 0, {"kind": "distance"}), "JOINT", "a distance joint to the world needs anchorb")
+    Raises(JointError$(one, 0, {"kind": "spring"}), "JOINT", "a spring to the world needs anchorb")
+    Raises(JointError$(one, two, {"breakforce": -1}), "JOINT", "a breakforce below 0 is an error")
+    Raises(JointError$(one, two, {"breakforce": nan}), "JOINT", "a breakforce that is not finite is an error")
+    Raises(JointError$(one, two, {"collide": 1}), "JOINT", "a collide that is not a boolean is an error")
+    Raises(JointError$(one, two, {"colour": 1}), "JOINT", "an unknown option is an error")
+    IntCheck(CINT(WNum("joints")), 0, "no joint is left of the calls that failed")
+
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.JOINT(one, two, 5)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "JOINT", "options that are not a map are an error")
+    msg$ = "(no error)"
+    TRY
+        PHYSICS.JOINT(one, "two")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "JOINT", "a body b that is a text is an error")
+
+    ' Reading and writing.
+    DIM pivot AS INTEGER = PHYSICS.JOINT(one, two, {"kind": "hinge", "min": -40, "max": 50})
+    DIM rope AS INTEGER = PHYSICS.JOINT(one, wall, {"kind": "distance"})
+    Raises(GetError$(pivot, "colour"), "GET", "a property a joint does not have is an error")
+    Raises(GetError$(pivot, "length"), "GET", "a hinge has no length to read")
+    Raises(GetError$(pivot, "position"), "GET", "a joint has no position")
+    Raises(GetError$(rope, "angle"), "GET", "a distance joint has no angle")
+    Raises(GetError$(rope, "motor"), "GET", "a distance joint has no motor to read")
+    Raises(SetError$(pivot, "kind", "slider"), "SET", "the kind cannot be written")
+    Raises(SetError$(pivot, "a", two), "SET", "body a cannot be written")
+    Raises(SetError$(pivot, "anchor", [0, 0, 0]), "SET", "the anchor cannot be written")
+    Raises(SetError$(pivot, "angle", 10), "SET", "the angle cannot be written")
+    Raises(SetError$(pivot, "force", 10), "SET", "the force cannot be written")
+    Raises(SetError$(pivot, "min", 10), "SET", "writing a hinge min above 0 is an error")
+    Raises(SetError$(pivot, "max", nan), "SET", "writing a max that is not finite is an error")
+    Raises(SetError$(pivot, "max", "wide"), "SET", "writing a max that is a text is an error")
+    Raises(SetError$(pivot, "motor", "speed"), "SET", "the motor is only written as off")
+    Raises(SetError$(pivot, "length", 1), "SET", "a hinge has no length to write")
+    Raises(SetError$(rope, "min", 50), "SET", "writing a min above the max is an error")
+    Raises(SetError$(rope, "speed", 5), "SET", "a distance joint has no speed to write")
+    Raises(SetError$(rope, "motor", "off"), "SET", "a distance joint has no motor to stop")
+    Raises(SetError$(rope, "colour", 5), "SET", "writing a property a joint does not have is an error")
+    AbsCheck(PNum(pivot, "min"), -40, 0, "a write that failed leaves the min as it was")
+    AbsCheck(PNum(pivot, "max"), 50, 0, "a write that failed leaves the max as it was")
+    PHYSICS.SET(pivot, "max", 10)
+    AbsCheck(PNum(pivot, "max"), 10, 0, "a max that is written reads back")
+    PHYSICS.SET(rope, "frequency", 3)
+    PHYSICS.SET(rope, "damping", 0.5)
+    AbsCheck(PNum(rope, "frequency"), 3, 0, "a frequency that is written reads back")
+    AbsCheck(PNum(rope, "damping"), 0.5, 0, "a damping that is written reads back")
+
+    ' The calls that take bodies only.
+    Raises(PushError$(pivot), "PUSH", "a joint cannot be pushed")
+    Raises(SyncError$(pivot), "SYNC", "a joint cannot be synced")
+    msg$ = "(no error)"
+    DIM inside AS ARRAY = []
+    TRY
+        inside = PHYSICS.TOUCHING(pivot)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "TOUCHING", "a joint is no zone")
+    msg$ = "(no error)"
+    DIM seen AS MAP = {}
+    TRY
+        seen = PHYSICS.RAY([0, 9, 0], [0, 0, 0], pivot)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "RAY", "a joint cannot be skipped by a ray")
+    msg$ = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.JOINT(pivot, one)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raises(msg$, "JOINT", "a joint cannot carry a joint")
+    PHYSICS.STEP(5)
+    Check(TRUE, "the world still steps after all these errors")
+ENDSUB
+
+' ---- asleep bodies and the batch ----
+
+SUB RunAsleep()
+    PHYSICS.CLEAR()
+    DIM sleeper AS INTEGER = PHYSICS.BODY(NodeAt(0, 5, 0), {"shape": "sphere", "radius": 0.2, "asleep": TRUE})
+    Check(NOT PFlag(sleeper, "active"), "a body made asleep reads as not active")
+    IntCheck(CINT(WNum("active")), 0, "the world counts no active body")
+    PHYSICS.STEP(120)
+    AbsCheck(PAt(sleeper, 1), 5, 0, "a body made asleep in the air stays where it is")
+    Check(NOT PFlag(sleeper, "active"), "and still sleeps")
+    PHYSICS.SET(sleeper, "active", TRUE)
+    PHYSICS.STEP(30)
+    Check(PAt(sleeper, 1) < 4.5, "once woken it falls")
+
+    ' A body that touches it wakes it.
+    PHYSICS.CLEAR()
+    sleeper = PHYSICS.BODY(NodeAt(0, 5, 0), {"shape": "sphere", "radius": 0.2, "asleep": TRUE})
+    DIM dropped AS INTEGER = Ball(0, 6, 0)
+    PHYSICS.STEP(20)
+    AbsCheck(PAt(sleeper, 1), 5, 0, "it sleeps while the other body is still on its way")
+    PHYSICS.STEP(60)
+    Check(PAt(sleeper, 1) < 4.9, "a body that falls onto it wakes it")
+
+    ' A push wakes it.
+    PHYSICS.CLEAR()
+    sleeper = PHYSICS.BODY(NodeAt(0, 5, 0), {"shape": "sphere", "radius": 0.2, "asleep": TRUE})
+    PHYSICS.PUSH(sleeper, [10, 0, 0])
+    PHYSICS.STEP(30)
+    Check(PAt(sleeper, 0) > 0.1 ANDALSO PAt(sleeper, 1) < 4.5, "a push wakes it")
+
+    ' Joints: two sleepers sleep on, a waking one wakes the other.
+    PHYSICS.CLEAR()
+    sleeper = PHYSICS.BODY(NodeAt(0, 5, 0), {"shape": "sphere", "radius": 0.2, "asleep": TRUE})
+    DIM partner AS INTEGER = PHYSICS.BODY(NodeAt(1, 5, 0), {"shape": "sphere", "radius": 0.2, "asleep": TRUE})
+    PHYSICS.JOINT(sleeper, partner, {"kind": "distance"})
+    PHYSICS.STEP(60)
+    AbsCheck(PAt(sleeper, 1) + PAt(partner, 1), 10, 0, "two sleeping bodies with a joint sleep on")
+    PHYSICS.SET(partner, "active", TRUE)
+    PHYSICS.STEP(60)
+    Check(PAt(sleeper, 1) < 4.5, "a body that wakes takes the one on its joint with it")
+
+    ' A static body takes the option, a kinematic one sleeps until its node moves.
+    PHYSICS.CLEAR()
+    TextCheck(BodyError$(NodeAt(0, 0, 0), {"motion": "static", "size": [1, 1, 1], "asleep": TRUE}), "(no error)", "a static body takes asleep")
+    TextCheck(BodyError$(NodeAt(0, 0, 0), {"size": [1, 1, 1], "asleep": FALSE}), "(no error)", "asleep can be FALSE")
+    Raises(BodyError$(NodeAt(0, 0, 0), {"size": [1, 1, 1], "asleep": 1}), "BODY", "an asleep that is not a boolean is an error")
+    Raises(BodyError$(NodeAt(0, 0, 0), {"size": [1, 1, 1], "asleep": TRUE, "velocity": [1, 0, 0]}), "BODY", "asleep with a velocity is an error")
+    Raises(BodyError$(NodeAt(0, 0, 0), {"size": [1, 1, 1], "asleep": TRUE, "spin": [0, 1, 0]}), "BODY", "asleep with a spin is an error")
+    Raises(BodyError$(NodeAt(0, 0, 0), {"size": [1, 1, 1], "asleep": TRUE, "sensor": TRUE}), "BODY", "a zone that is asleep is an error")
+
+    ' Bodies made in a row are in the world for whatever is asked next.
+    PHYSICS.CLEAR()
+    DIM made AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO 9
+        made = APPEND(made, Ball(i, 5, 0))
+    NEXT i
+    DIM seen AS MAP = PHYSICS.RAY([4, 9, 0], [4, 0, 0])
+    Check(CBOOL(seen{"hit"}) ANDALSO CINT(seen{"body"}) = CINT(made[4]), "a ray meets a body that was just made")
+    IntCheck(CINT(WNum("bodies")), 10, "the world counts bodies that were just made")
+    IntCheck(CINT(WNum("active")), 10, "and they are awake")
+    FOR i = 10 TO 19
+        made = APPEND(made, Ball(i, 5, 0))
+    NEXT i
+    PHYSICS.FREE(CINT(made[15]))
+    IntCheck(CINT(WNum("bodies")), 19, "a body can be freed right after it was made")
+    DIM fresh AS INTEGER = Ball(0, 8, 0)
+    AbsCheck(PAt(fresh, 1), 8, 0, "a body reads its place right after it was made")
+    Check(PFlag(fresh, "active"), "and reads as active")
+    PHYSICS.STEP(30)
+    DIM fell AS BOOLEAN = TRUE
+    FOR i = 0 TO 19
+        IF i <> 15 THEN
+            IF PAt(CINT(made[i]), 1) > 4 THEN fell = FALSE
+        ENDIF
+    NEXT i
+    Check(fell, "all bodies made in a row fall")
+    ' The 30 steps of a body made in a row are the 30 steps of a body made alone.
+    AbsCheck(PAt(CINT(made[3]), 1), 5 - 9.81 * 30 * 31 / 7200, 0.0002, "and fall as far as the reference says")
+ENDSUB
+
+' ---- chains and determinism ----
+
+' A chain of links on ropes between two posts; answers the places of all links as one text.
+FUNC ChainRun$(links AS INTEGER, steps AS INTEGER) AS STRING
+    PHYSICS.CLEAR()
+    DIM post_a AS INTEGER = PHYSICS.BODY(NodeAt(0, 5, 0), {"motion": "static", "size": [0.2, 0.2, 0.2]})
+    DIM post_b AS INTEGER = PHYSICS.BODY(NodeAt(8, 5, 0), {"motion": "static", "size": [0.2, 0.2, 0.2]})
+    DIM spacing AS DOUBLE = 8 / (links + 1)
+    DIM before AS INTEGER = post_a
+    DIM piece AS INTEGER
+    DIM pieces AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO links
+        piece = PHYSICS.BODY(NodeAt(i * spacing, 5, 0), {"shape": "sphere", "radius": 0.1, "damping": 0.3})
+        PHYSICS.JOINT(piece, before, {"kind": "distance", "min": 0, "max": 0.5})
+        pieces = APPEND(pieces, piece)
+        before = piece
+    NEXT i
+    PHYSICS.JOINT(before, post_b, {"kind": "distance", "min": 0, "max": 0.5})
+    PHYSICS.STEP(steps)
+    DIM told$ AS STRING = ""
+    FOR i = 0 TO links - 1
+        told$ = told$ + STR$(PAt(CINT(pieces[i]), 0)) + "," + STR$(PAt(CINT(pieces[i]), 1)) + "," + STR$(PAt(CINT(pieces[i]), 2)) + ";"
+    NEXT i
+    RETURN told$
+ENDFUNC
+
+SUB RunChain()
+    DIM first$ AS STRING = ChainRun$(20, 300)
+    ' The middle of the chain, read before the second run clears the world.
+    DIM handles_end AS INTEGER = CINT(WNum("bodies"))
+    IntCheck(handles_end, 22, "the chain is 20 links and two posts")
+    IntCheck(CINT(WNum("joints")), 21, "and 21 joints")
+    DIM second$ AS STRING = ChainRun$(20, 300)
+    Check(LEN(first$) > 100, "the chain tells its places")
+    TextCheck(second$, first$, "the same chain gives the same places on a second run")
+
+    ' The chain hangs: no rope is longer than its max, and the middle is below the posts.
+    PHYSICS.CLEAR()
+    DIM post_a AS INTEGER = PHYSICS.BODY(NodeAt(0, 5, 0), {"motion": "static", "size": [0.2, 0.2, 0.2]})
+    DIM post_b AS INTEGER = PHYSICS.BODY(NodeAt(8, 5, 0), {"motion": "static", "size": [0.2, 0.2, 0.2]})
+    DIM before AS INTEGER = post_a
+    DIM piece AS INTEGER
+    DIM pieces AS ARRAY = [post_a]
+    DIM i AS INTEGER
+    FOR i = 1 TO 20
+        piece = PHYSICS.BODY(NodeAt(i * 8 / 21, 5, 0), {"shape": "sphere", "radius": 0.1, "damping": 0.3})
+        PHYSICS.JOINT(piece, before, {"kind": "distance", "min": 0, "max": 0.5})
+        pieces = APPEND(pieces, piece)
+        before = piece
+    NEXT i
+    PHYSICS.JOINT(before, post_b, {"kind": "distance", "min": 0, "max": 0.5})
+    pieces = APPEND(pieces, post_b)
+    PHYSICS.STEP(600)
+    DIM longest AS DOUBLE = 0
+    FOR i = 1 TO 21
+        longest = Larger(longest, Gap(PArr(CINT(pieces[i - 1]), "position"), PArr(CINT(pieces[i]), "position")))
+    NEXT i
+    Check(longest < 0.53, "no rope of the chain is longer than its max of 0.5")
+    Check(PAt(CINT(pieces[10]), 1) < 3.5, "the middle of the chain hangs well below the posts")
+    AbsCheck(PAt(CINT(pieces[10]), 0) + PAt(CINT(pieces[11]), 0), 8, 0.1, "and the chain hangs evenly between them")
+ENDSUB
+
+SUB RunAll()
+    SCENE.TIME(0)
+    TRY
+        RunHinge()
+    CATCH
+        Broke("The part on hinges", ERRMSG$)
+    ENDTRY
+    TRY
+        RunDistance()
+    CATCH
+        Broke("The part on distance joints and springs", ERRMSG$)
+    ENDTRY
+    TRY
+        RunOthers()
+    CATCH
+        Broke("The part on fixed, point, slider and cone joints", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLife()
+    CATCH
+        Broke("The part on joints and their bodies", ERRMSG$)
+    ENDTRY
+    TRY
+        RunErrors()
+    CATCH
+        Broke("The part on errors", ERRMSG$)
+    ENDTRY
+    TRY
+        RunAsleep()
+    CATCH
+        Broke("The part on asleep bodies", ERRMSG$)
+    ENDTRY
+    TRY
+        RunChain()
+    CATCH
+        Broke("The part on chains", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("JOLT") THEN
+    RunAll()
+    ON "PHYSICS.BREAK" CALL OnBreak@
+    TRY
+        RunBreak()
+    CATCH
+        Broke("The part on breaking", ERRMSG$)
+    ENDTRY
+    TRY
+        PHYSICS.CLEAR()
+    CATCH
+        PRINT "the world could not be cleared: "; ERRMSG$
+    ENDTRY
+ELSE
+    PRINT "PHYSICS.* needs the JOLT build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

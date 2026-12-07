@@ -238,8 +238,8 @@ const PickTree& tree_of(const Shape& shape) {
     return *shape.pick_tree;
 }
 
-const PickBoxes& boxes_of(const Object& mesh, const Object& geometry) {
-    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, geometry);
+const PickBoxes& boxes_of(const Object& mesh, const Object& geometry, int64_t handle) {
+    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, geometry, handle);
     const Shape& shape = *shown;
     const PickBoxes* kept = mesh.pick_boxes.get();
     if (kept && kept->places_revision == mesh.places_revision && kept->geometry == mesh.geometry &&
@@ -439,7 +439,7 @@ void search_mesh(Search& s, int64_t handle, const Object& mesh, const double wor
     double inverse[16];
     if (!mat4_invert(inverse, world) || !all_finite(inverse, 16)) return;
     // with weights the mix of the morph targets
-    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, *geometry);
+    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, *geometry, handle);
     const Shape& shape = *shown;
     if (!shape.has_bounds) return;
     const double triangles = (double)(shape.indices.size() / 3);
@@ -468,14 +468,14 @@ void search_mesh(Search& s, int64_t handle, const Object& mesh, const double wor
         search_shape(s, at);
         return;
     }
-    if (!instance_box(mesh, mesh.geometry, *geometry, lo, hi)) return;
+    if (!instance_box(mesh, mesh.geometry, *geometry, lo, hi, handle)) return;
     for (int axis = 0; axis < 3; axis++) {
         const double pad = 1e-9 * (std::fabs(lo[axis]) + std::fabs(hi[axis]));
         lo[axis] -= pad;
         hi[axis] += pad;
     }
     if (!enters(lo, hi, o, d, s.reach(), enter)) return;
-    const PickBoxes& boxes = boxes_of(mesh, *geometry);
+    const PickBoxes& boxes = boxes_of(mesh, *geometry, handle);
     const size_t count = boxes.boxes.size() / 6;
     for (size_t i = 0; i < count; i++) {
         const double* box = &boxes.boxes[i * 6];
