@@ -907,6 +907,8 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 
 A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
 
+A key is text. A number, a truth value or a date given as a key stands for its `STR$` text, in `{}` and in `MAP.EXISTS` and `MAP.DELETE` alike, on both backends: `m{1} = "a"` stores under `"1"`, and `m{"1"}`, `m{1}`, `MAP.EXISTS(m, 1)` and `MAP.DELETE(m, 1)` all find that entry; `1200.0` names `"1200"`, `1.5` names `"1.5"` and `TRUE` names `"TRUE"`. `MAP.KEYS` answers the texts.
+
 A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error. Read, `F(x).field` answers the member of the instance the call returned, as `e = F(x) : e.field` does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (`MkBox().p.x`); on a map the call returned it is NONE, since a map has keys, not members.
 
 A chain may end on a member of a TYPE instance held in a map: `mp{"pt"}.x`,
@@ -2171,7 +2173,7 @@ These functions work on `Map` data structures.
 Checks if a given key exists within a map.
 
 * **`map`**: The Map variable to check.
-* **`key$`**: The string key to look for.
+* **`key$`**: The key to look for. A number or a truth value stands for its `STR$` text, as in `m{k}`.
 * **Returns**: `TRUE` if the key is found, otherwise `FALSE`.
 
 ```basic
@@ -2267,7 +2269,7 @@ NEXT
 Removes a key-value pair from a map. This is a procedure that modifies the map in place.
 
 * **`map`**: The Map variable to modify.
-* **`key$`**: The string key of the item to remove. If the key does not exist, nothing happens.
+* **`key$`**: The key of the item to remove; a number or a truth value stands for its `STR$` text, as in `m{k}`. If the key does not exist, nothing happens.
 
 ```basic
 DIM MyMap AS MAP = {"Name": "Atomi", "Version": 1.2}

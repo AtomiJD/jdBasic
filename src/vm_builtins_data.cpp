@@ -119,9 +119,15 @@ void VM::register_data_builtins() {
 
     // ── MAP functions ────────────────────────────────────────
 
-    register_native("MAP.EXISTS", 2, 2, [](const std::vector<Value>& args) -> Value {
+    // A number or truth value names the key its text names, as m{k} does.
+    auto map_key = [](const Value& k) -> std::string {
+        if (is_numeric(k.type)) return k.to_string();
+        return k.as_string()->data;
+    };
+
+    register_native("MAP.EXISTS", 2, 2, [map_key](const std::vector<Value>& args) -> Value {
         auto* o = args[0].as_object();
-        std::string key = args[1].as_string()->data;
+        std::string key = map_key(args[1]);
         return Value::make_bool(o->get(key) != nullptr);
     });
 
@@ -155,9 +161,9 @@ void VM::register_data_builtins() {
         return Value::make_i64(args[0].as_object()->fields.size());
     });
 
-    register_native("MAP.DELETE", 2, 2, [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.DELETE", 2, 2, [map_key](const std::vector<Value>& args) -> Value {
         auto* o = args[0].as_object();
-        std::string key = args[1].as_string()->data;
+        std::string key = map_key(args[1]);
         auto& f = o->fields;
         f.erase(std::remove_if(f.begin(), f.end(), [&](auto& p) { return p.first == key; }), f.end());
         return Value::make_none();

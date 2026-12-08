@@ -1126,6 +1126,13 @@ private:
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
     // A value of any kind as the bits and the tag of a runtime-tagged slot.
     std::pair<LLVMValueRef, LLVMValueRef> to_tagged_bits(const TypedValue& v);
+    // The key a value names in a map: a number, a truth value or a date
+    // names its text, a runtime-tagged value decides by its tag. made is an
+    // i32: 0 the key is kept, 1 a native text to drop, 2 a bridge text.
+    LLVMValueRef map_key_text(const TypedValue& k, LLVMValueRef& made);
+    void drop_map_key_text(LLVMValueRef key, LLVMValueRef made);
+    // Releases an array cell read as a map key once the write is done.
+    void drop_cell_key(const TypedValue& cell);
     TypedValue codegen_builtin_via_vm(const Expr& expr, const std::string& upper);
     TypedValue variant_vm_answer(LLVMValueRef bits, LLVMValueRef tag);
     bool variant_fresh_text(const TypedValue& rhs, const Expr* src);

@@ -1,0 +1,200 @@
+' A map key is text. A number or a truth value given as a key stands for its
+' STR$ text in m{}, MAP.EXISTS and MAP.DELETE alike: m{1} stores under "1",
+' 1200.0 names "1200", 1.5 names "1.5", TRUE names "TRUE", and MAP.KEYS
+' answers the texts. Keys come as literals, typed variables, VARIANTs,
+' expressions, FUNC answers, array cells and map fields, and from inside a
+' FUNC (parameter AS MAP, STATIC DIM ... AS MAP memo).
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM fibComputed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC HasKey(ks AS ARRAY, k$) AS BOOLEAN
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(ks) - 1
+        IF TYPEOF(ks[i]) = "STRING" ANDALSO ks[i] = k$ THEN RETURN TRUE
+    NEXT i
+    RETURN FALSE
+ENDFUNC
+
+FUNC Seven() AS INTEGER
+    RETURN 7
+ENDFUNC
+
+FUNC PutAndReadText(mm AS MAP, k AS INTEGER, v$) AS STRING
+    mm{k} = v$
+    RETURN mm{STR$(k)}
+ENDFUNC
+
+FUNC PutTextReadNumber(mm AS MAP, k AS INTEGER, v$) AS STRING
+    mm{STR$(k)} = v$
+    RETURN mm{k}
+ENDFUNC
+
+FUNC ExistsInFunc(mm AS MAP, k AS INTEGER) AS BOOLEAN
+    RETURN MAP.EXISTS(mm, k)
+ENDFUNC
+
+FUNC SizeAfterDelete(mm AS MAP, k AS INTEGER) AS INTEGER
+    MAP.DELETE mm, k
+    RETURN MAP.SIZE(mm)
+ENDFUNC
+
+FUNC Fib(n AS INTEGER) AS INTEGER
+    STATIC DIM memo AS MAP
+    IF n < 2 THEN RETURN n
+    IF MAP.EXISTS(memo, n) THEN RETURN memo{n}
+    DIM r AS INTEGER = Fib(n - 1) + Fib(n - 2)
+    fibComputed = fibComputed + 1
+    memo{n} = r
+    RETURN r
+ENDFUNC
+
+FUNC MemoKeysAreText(n AS INTEGER) AS BOOLEAN
+    STATIC DIM seen AS MAP
+    seen{n} = "x"
+    RETURN MAP.EXISTS(seen, STR$(n)) ANDALSO MAP.SIZE(seen) >= 1
+ENDFUNC
+
+' ---- integer literal key ------------------------------------------------
+DIM m AS MAP
+m{1} = "a"
+Check(m{"1"} = "a", "m{1} = ""a"" stores under ""1"": m{""1""} finds it")
+Check(m{1} = "a", "m{1} = ""a"": m{1} finds the entry")
+Check(MAP.SIZE(m) = 1, "m{1} = ""a"" makes one entry")
+m{"1"} = "b"
+Check(MAP.SIZE(m) = 1, "m{""1""} after m{1} writes the same entry, size stays 1")
+Check(m{1} = "b", "m{1} reads the value written through m{""1""}")
+
+' ---- INTEGER variable ---------------------------------------------------
+DIM ki AS INTEGER = 42
+m{ki} = "int"
+Check(m{"42"} = "int", "INTEGER variable 42 as key stores under ""42""")
+Check(m{42} = "int", "INTEGER variable 42 as key: literal m{42} finds it")
+DIM kneg AS INTEGER = -2
+m{kneg} = "neg"
+Check(m{"-2"} = "neg", "INTEGER variable -2 as key stores under ""-2""")
+
+' ---- DOUBLE variables ---------------------------------------------------
+DIM kd AS DOUBLE = 1.5
+m{kd} = "half"
+Check(m{"1.5"} = "half", "DOUBLE variable 1.5 names ""1.5""")
+Check(m{1.5} = "half", "literal 1.5 names the same entry as DOUBLE 1.5")
+DIM kw AS DOUBLE = 1200.0
+m{kw} = "whole"
+Check(m{"1200"} = "whole", "DOUBLE variable 1200.0 names ""1200""")
+Check(m{1200} = "whole", "literal 1200 names the entry written by 1200.0")
+Check(m{1200.0} = "whole", "literal 1200.0 names ""1200""")
+Check(MAP.EXISTS(m, "1200.0") = FALSE, "1200.0 does not store under ""1200.0""")
+
+' ---- BOOLEAN variable and literal ---------------------------------------
+DIM kb AS BOOLEAN = TRUE
+m{kb} = "yes"
+Check(m{"TRUE"} = "yes", "BOOLEAN variable TRUE names ""TRUE""")
+Check(m{TRUE} = "yes", "literal TRUE names ""TRUE""")
+
+' ---- VARIANT holding a number -------------------------------------------
+DIM kv AS VARIANT = 3
+m{kv} = "var"
+Check(m{"3"} = "var", "VARIANT holding 3 names ""3""")
+Check(m{3} = "var", "literal 3 finds the entry written through a VARIANT")
+DIM kvd AS VARIANT = 2.5
+m{kvd} = "vard"
+Check(m{"2.5"} = "vard", "VARIANT holding 2.5 names ""2.5""")
+
+' ---- expression, FUNC answer, array cell, map field ---------------------
+m{2 + 3} = "expr"
+Check(m{"5"} = "expr", "expression 2 + 3 as key names ""5""")
+m{0.5 * 9} = "exprd"
+Check(m{"4.5"} = "exprd", "expression 0.5 * 9 as key names ""4.5""")
+m{Seven()} = "call"
+Check(m{"7"} = "call", "FUNC answer 7 as key names ""7""")
+DIM cells AS ARRAY = [11, 12, 13]
+m{cells[2]} = "cell"
+Check(m{"13"} = "cell", "array cell holding 13 as key names ""13""")
+Check(m{cells[2]} = "cell", "array cell holding 13 reads the same entry")
+DIM src AS MAP = {"n": 9}
+m{src{"n"}} = "field"
+Check(m{"9"} = "field", "map field holding 9 as key names ""9""")
+Check(m{src{"n"}} = "field", "map field holding 9 reads the same entry")
+
+' ---- MAP.EXISTS ---------------------------------------------------------
+Check(MAP.EXISTS(m, 1), "MAP.EXISTS(m, 1) finds the entry written as m{1}")
+Check(MAP.EXISTS(m, 99) = FALSE, "MAP.EXISTS(m, 99) is FALSE for an absent key")
+Check(MAP.EXISTS(m, ki), "MAP.EXISTS with INTEGER variable 42 finds ""42""")
+DIM kabsent AS INTEGER = 43
+Check(MAP.EXISTS(m, kabsent) = FALSE, "MAP.EXISTS with INTEGER variable 43 is FALSE (absent)")
+Check(MAP.EXISTS(m, kv), "MAP.EXISTS with VARIANT holding 3 finds ""3""")
+DIM kvabsent AS VARIANT = 4
+Check(MAP.EXISTS(m, kvabsent) = FALSE, "MAP.EXISTS with VARIANT holding 4 is FALSE (absent)")
+Check(MAP.EXISTS(m, 1.5), "MAP.EXISTS(m, 1.5) finds ""1.5""")
+Check(MAP.EXISTS(m, kw), "MAP.EXISTS with DOUBLE 1200.0 finds ""1200""")
+Check(MAP.EXISTS(m, kb), "MAP.EXISTS with BOOLEAN TRUE finds ""TRUE""")
+Check(MAP.EXISTS(m, FALSE) = FALSE, "MAP.EXISTS(m, FALSE) is FALSE (absent)")
+
+' ---- MAP.KEYS answers the texts -----------------------------------------
+DIM ks AS ARRAY = MAP.KEYS(m)
+Check(HasKey(ks, "1"), "MAP.KEYS holds ""1""")
+Check(HasKey(ks, "1200"), "MAP.KEYS holds ""1200""")
+Check(HasKey(ks, "1.5"), "MAP.KEYS holds ""1.5""")
+Check(HasKey(ks, "TRUE"), "MAP.KEYS holds ""TRUE""")
+Check(HasKey(ks, "42"), "MAP.KEYS holds ""42""")
+Check(HasKey(ks, "3"), "MAP.KEYS holds ""3""")
+Check(HasKey(ks, "1200.0") = FALSE, "MAP.KEYS does not hold ""1200.0""")
+Check(TYPEOF(ks[0]) = "STRING", "MAP.KEYS answers text, first key is a STRING")
+Check(LEN(ks) = MAP.SIZE(m), "MAP.KEYS has one text per entry")
+
+' ---- MAP.DELETE with a number key ---------------------------------------
+DIM sizeBefore AS INTEGER = MAP.SIZE(m)
+MAP.DELETE m, 1
+Check(MAP.SIZE(m) = sizeBefore - 1, "MAP.DELETE m, 1 lowers MAP.SIZE by one")
+Check(MAP.EXISTS(m, "1") = FALSE, "MAP.DELETE m, 1 removes the entry written as m{1}")
+MAP.DELETE m, ki
+Check(MAP.SIZE(m) = sizeBefore - 2, "MAP.DELETE with INTEGER variable 42 lowers MAP.SIZE")
+Check(MAP.EXISTS(m, "42") = FALSE, "MAP.DELETE with INTEGER variable 42 removes ""42""")
+MAP.DELETE m, kv
+Check(MAP.EXISTS(m, "3") = FALSE, "MAP.DELETE with VARIANT holding 3 removes ""3""")
+MAP.DELETE m, kw
+Check(MAP.EXISTS(m, "1200") = FALSE, "MAP.DELETE with DOUBLE 1200.0 removes ""1200""")
+MAP.DELETE m, TRUE
+Check(MAP.EXISTS(m, "TRUE") = FALSE, "MAP.DELETE m, TRUE removes ""TRUE""")
+Check(MAP.SIZE(m) = sizeBefore - 5, "five deletes by number/truth key lower MAP.SIZE by five")
+
+DIM one AS MAP
+one{1} = "only"
+MAP.DELETE one, 1
+Check(MAP.SIZE(one) = 0, "MAP.DELETE of the last entry written as m{1} leaves an empty map")
+
+' ---- inside a FUNC with a parameter AS MAP ------------------------------
+DIM fm AS MAP
+Check(PutAndReadText(fm, 5, "p") = "p", "FUNC param AS MAP: mm{5} stores under ""5""")
+Check(PutTextReadNumber(fm, 6, "q") = "q", "FUNC param AS MAP: mm{6} finds entry written as ""6""")
+Check(ExistsInFunc(fm, 5), "FUNC param AS MAP: MAP.EXISTS(mm, 5) finds ""5""")
+Check(ExistsInFunc(fm, 8) = FALSE, "FUNC param AS MAP: MAP.EXISTS(mm, 8) is FALSE (absent)")
+DIM dm AS MAP
+dm{"10"} = "a"
+dm{"11"} = "b"
+Check(SizeAfterDelete(dm, 10) = 1, "FUNC param AS MAP: MAP.DELETE mm, 10 removes ""10""")
+
+' ---- STATIC DIM ... AS MAP memo keyed by an INTEGER parameter ----------
+Check(Fib(10) = 55, "memoised Fib(10) answers 55")
+Check(fibComputed = 9, "memoised Fib(10) computes each of 2..10 once (9)")
+Check(Fib(10) = 55, "memoised Fib(10) answers 55 a second time")
+Check(fibComputed = 9, "second Fib(10) is found in the memo by its INTEGER key")
+Check(Fib(12) = 144, "memoised Fib(12) answers 144")
+Check(fibComputed = 11, "Fib(12) after Fib(10) computes only 11 and 12")
+Check(MemoKeysAreText(4), "STATIC DIM memo written with INTEGER 4 holds the text ""4""")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
