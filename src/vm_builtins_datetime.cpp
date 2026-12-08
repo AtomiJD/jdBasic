@@ -257,25 +257,25 @@ void VM::register_datetime_builtins() {
 
     // ── The parts of a date's local wall clock ───────────────
 
-    register_native("YEAR", [](const std::vector<Value>& args) -> Value {
+    register_native("YEAR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).y);
     });
-    register_native("MONTH", [](const std::vector<Value>& args) -> Value {
+    register_native("MONTH", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).mo);
     });
-    register_native("DAY", [](const std::vector<Value>& args) -> Value {
+    register_native("DAY", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).d);
     });
-    register_native("HOUR", [](const std::vector<Value>& args) -> Value {
+    register_native("HOUR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).h);
     });
-    register_native("MINUTE", [](const std::vector<Value>& args) -> Value {
+    register_native("MINUTE", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).mi);
     });
-    register_native("SECOND", [](const std::vector<Value>& args) -> Value {
+    register_native("SECOND", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(wall_parts(args[0]).se);
     });
-    register_native("WEEKDAY", [](const std::vector<Value>& args) -> Value {
+    register_native("WEEKDAY", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).wd);
     });
 }

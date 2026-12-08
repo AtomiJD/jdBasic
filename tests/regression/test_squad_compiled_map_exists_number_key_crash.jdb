@@ -1,0 +1,94 @@
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+FUNC Probe(m AS MAP, k AS INTEGER) AS STRING
+    DIM found AS BOOLEAN = MAP.EXISTS(m, k)
+    RETURN TYPEOF(found)
+ENDFUNC
+
+FUNC ProbeDouble(m AS MAP, k AS DOUBLE) AS STRING
+    DIM found AS BOOLEAN = MAP.EXISTS(m, k)
+    RETURN TYPEOF(found)
+ENDFUNC
+
+FUNC Three() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC LocalMemo() AS STRING
+    DIM local AS MAP = {}
+    DIM n AS INTEGER = 5
+    local{n} = 10
+    DIM found AS BOOLEAN = MAP.EXISTS(local, n)
+    RETURN TYPEOF(found)
+ENDFUNC
+
+DIM memo AS MAP = {}
+DIM n AS INTEGER = 3
+DIM d AS DOUBLE = 2.5
+DIM found AS BOOLEAN = FALSE
+DIM cells AS ARRAY = [1, 2, 3]
+DIM holder AS MAP = {"key": 3}
+
+found = MAP.EXISTS(memo, n)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with an INTEGER variable on an empty map answers a BOOLEAN")
+found = MAP.EXISTS(memo, d)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a DOUBLE variable on an empty map answers a BOOLEAN")
+found = MAP.EXISTS(memo, 7)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a literal number on an empty map answers a BOOLEAN")
+
+memo{n} = n * 2
+PRINT "stored"
+found = MAP.EXISTS(memo, n)
+PRINT "after integer variable"
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with an INTEGER variable on a map holding m{n} = v answers a BOOLEAN")
+found = MAP.EXISTS(memo, d)
+PRINT "after double variable"
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a DOUBLE variable on a map holding a number key answers a BOOLEAN")
+found = MAP.EXISTS(memo, 3)
+PRINT "after literal"
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a literal 3 on a map holding a number key answers a BOOLEAN")
+found = MAP.EXISTS(memo, 99)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a literal absent number answers a BOOLEAN")
+found = MAP.EXISTS(memo, n + 1)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with the expression n + 1 answers a BOOLEAN")
+found = MAP.EXISTS(memo, Three())
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a function answer as key answers a BOOLEAN")
+found = MAP.EXISTS(memo, cells[1])
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with an array cell as key answers a BOOLEAN")
+found = MAP.EXISTS(memo, holder{"key"})
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a map field as key answers a BOOLEAN")
+PRINT "after expressions"
+
+Check(Probe(memo, 3) = "BOOLEAN", "MAP.EXISTS with a FUNC parameter number key answers a BOOLEAN")
+Check(ProbeDouble(memo, 1.5) = "BOOLEAN", "MAP.EXISTS with a DOUBLE FUNC parameter answers a BOOLEAN")
+Check(Probe(memo, 4) = "BOOLEAN", "MAP.EXISTS with an absent FUNC parameter number key answers a BOOLEAN")
+Check(LocalMemo() = "BOOLEAN", "MAP.EXISTS inside a FUNC on a map written by m{n} = v answers a BOOLEAN")
+
+DIM named AS MAP = {"alpha": 1, "beta": 2}
+Check(MAP.EXISTS(named, "alpha"), "string key alpha exists in a string-keyed map")
+Check(NOT MAP.EXISTS(named, "gamma"), "string key gamma is absent from a string-keyed map")
+found = MAP.EXISTS(named, n)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a number on a string-keyed map answers a BOOLEAN")
+found = MAP.EXISTS(named, d)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a DOUBLE on a string-keyed map answers a BOOLEAN")
+Check(Probe(named, 3) = "BOOLEAN", "MAP.EXISTS with a FUNC parameter number on a string-keyed map answers a BOOLEAN")
+
+memo{"name"} = 1
+Check(MAP.EXISTS(memo, "name"), "string key written next to a number key exists")
+found = MAP.EXISTS(memo, n)
+Check(TYPEOF(found) = "BOOLEAN", "MAP.EXISTS with a number on a map with mixed keys answers a BOOLEAN")
+
+PRINT "done"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

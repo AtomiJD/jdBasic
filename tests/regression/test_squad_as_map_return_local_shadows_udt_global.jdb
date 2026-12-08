@@ -1,0 +1,195 @@
+' A local or parameter that shadows a global instance of a TYPE is returned
+' as what it was declared, also from a FUNC or method declared AS MAP.
+OPTION "EXPLICIT"
+
+DIM passCount AS INTEGER = 0
+DIM failCount AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passCount = passCount + 1
+    ELSE
+        failCount = failCount + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Tag
+    N AS INTEGER
+ENDTYPE
+
+DIM shadow AS Tag
+DIM given AS Tag
+DIM listName AS Tag
+DIM numName AS Tag
+DIM listParam AS Tag
+DIM numParam AS Tag
+shadow.N = 100
+given.N = 200
+listName.N = 300
+numName.N = 400
+listParam.N = 500
+numParam.N = 600
+
+FUNC LocalMap() AS MAP
+    DIM shadow AS MAP
+    shadow{"k"} = 1
+    RETURN shadow
+ENDFUNC
+
+FUNC LocalEmptyMap() AS MAP
+    DIM shadow AS MAP
+    RETURN shadow
+ENDFUNC
+
+FUNC LocalLiteralMap(v AS INTEGER) AS MAP
+    DIM shadow AS MAP = {"k": v}
+    RETURN shadow
+ENDFUNC
+
+FUNC LocalOtherCase() AS MAP
+    DIM SHADOW AS MAP
+    SHADOW{"k"} = 2
+    RETURN Shadow
+ENDFUNC
+
+FUNC LocalEarlyReturn(k AS INTEGER) AS MAP
+    DIM shadow AS MAP
+    shadow{"k"} = k
+    IF k > 0 THEN
+        RETURN shadow
+    ENDIF
+    shadow{"k"} = -1
+    RETURN shadow
+ENDFUNC
+
+FUNC ParamMap(given AS MAP) AS MAP
+    RETURN given
+ENDFUNC
+
+FUNC ParamMapChanged(given AS MAP) AS MAP
+    given{"extra"} = 5
+    RETURN given
+ENDFUNC
+
+TYPE Maker
+    Base AS INTEGER
+    FUNC FromLocal() AS MAP
+        DIM shadow AS MAP
+        shadow{"k"} = THIS.Base + 1
+        RETURN shadow
+    ENDFUNC
+    FUNC FromParam(given AS MAP) AS MAP
+        RETURN given
+    ENDFUNC
+ENDTYPE
+
+FUNC LocalList() AS ARRAY
+    DIM listName AS ARRAY = [4, 5, 6]
+    RETURN listName
+ENDFUNC
+
+FUNC LocalNumber() AS INTEGER
+    DIM numName AS INTEGER = 7
+    RETURN numName
+ENDFUNC
+
+FUNC ParamList(listParam AS ARRAY) AS ARRAY
+    RETURN listParam
+ENDFUNC
+
+FUNC ParamNumber(numParam AS INTEGER) AS INTEGER
+    RETURN numParam
+ENDFUNC
+
+FUNC MakeSource(v AS INTEGER) AS MAP
+    DIM made AS MAP
+    made{"k"} = v
+    RETURN made
+ENDFUNC
+
+FUNC FromInside() AS INTEGER
+    DIM a AS MAP = LocalMap()
+    DIM b AS MAP = ParamMap({"k": 30})
+    DIM c AS MAP = ParamMap(a)
+    RETURN a{"k"} + b{"k"} + c{"k"}
+ENDFUNC
+
+DIM m AS MAP = LocalMap()
+Check("RETURN of the FUNC's own DIM AS MAP answers the local map", m{"k"} = 1)
+m = LocalEmptyMap()
+Check("an empty local map is returned empty", LEN(MAP.KEYS(m)) = 0)
+Check("an empty local map has no field of the global instance", NOT MAP.EXISTS(m, "N"))
+
+DIM seed AS INTEGER = 8
+DIM cells AS ARRAY = [11, 12]
+DIM fields AS MAP = {"v": 13}
+m = LocalLiteralMap(3)
+Check("local map from a literal argument", m{"k"} = 3)
+m = LocalLiteralMap(seed)
+Check("local map from a variable argument", m{"k"} = 8)
+m = LocalLiteralMap(seed * 2 + 1)
+Check("local map from an expression argument", m{"k"} = 17)
+m = LocalLiteralMap(LocalNumber())
+Check("local map from a function answer argument", m{"k"} = 7)
+m = LocalLiteralMap(cells[1])
+Check("local map from an array cell argument", m{"k"} = 12)
+m = LocalLiteralMap(fields{"v"})
+Check("local map from a map field argument", m{"k"} = 13)
+m = LocalOtherCase()
+Check("a local of the same name in another case shadows the global", m{"k"} = 2)
+m = LocalEarlyReturn(9)
+Check("local map returned from inside an IF", m{"k"} = 9)
+m = LocalEarlyReturn(0)
+Check("local map returned at the last RETURN", m{"k"} = -1)
+
+DIM source AS MAP = {"k": 21}
+DIM maps AS ARRAY = [{"k": 22}, {"k": 23}]
+DIM holder AS MAP = {"inner": {"k": 24}}
+m = ParamMap({"k": 20})
+Check("parameter AS MAP returns a literal map", m{"k"} = 20)
+m = ParamMap(source)
+Check("parameter AS MAP returns a map variable", m{"k"} = 21)
+m = ParamMap(MakeSource(10 + 15))
+Check("parameter AS MAP returns a function's map", m{"k"} = 25)
+m = ParamMap(maps[1])
+Check("parameter AS MAP returns a map from the last array cell", m{"k"} = 23)
+m = ParamMap(holder{"inner"})
+Check("parameter AS MAP returns a map from a map field", m{"k"} = 24)
+m = ParamMap({})
+Check("parameter AS MAP returns an empty map", LEN(MAP.KEYS(m)) = 0)
+m = ParamMapChanged({"k": 26})
+Check("changed map parameter keeps its key", m{"k"} = 26)
+Check("changed map parameter has the added key", m{"extra"} = 5)
+
+DIM mk AS Maker
+mk.Base = 40
+m = mk.FromLocal()
+Check("method AS MAP returns its own local map", m{"k"} = 41)
+m = mk.FromParam(source)
+Check("method AS MAP returns its map parameter", m{"k"} = 21)
+
+DIM got AS ARRAY = LocalList()
+Check("a local ARRAY is returned with its length", LEN(got) = 3)
+Check("a local ARRAY is returned with its last element", got[2] = 6)
+Check("a local INTEGER is returned", LocalNumber() = 7)
+got = ParamList([1, 2])
+Check("an ARRAY parameter is returned", LEN(got) = 2 ANDALSO got[1] = 2)
+got = ParamList(cells)
+Check("an ARRAY variable passed as parameter is returned", LEN(got) = 2 ANDALSO got[0] = 11)
+Check("an INTEGER parameter returns a literal", ParamNumber(0) = 0)
+Check("an INTEGER parameter returns an expression", ParamNumber(seed + 1) = 9)
+Check("an INTEGER parameter returns an array cell", ParamNumber(cells[0]) = 11)
+Check("an INTEGER parameter returns a map field", ParamNumber(fields{"v"}) = 13)
+
+Check("shadowing locals and parameters work when called from a FUNC", FromInside() = 32)
+
+Check("global shadowed by a local MAP is unchanged", shadow.N = 100)
+Check("global shadowed by a MAP parameter is unchanged", given.N = 200)
+Check("global shadowed by a local ARRAY is unchanged", listName.N = 300)
+Check("global shadowed by a local INTEGER is unchanged", numName.N = 400)
+Check("global shadowed by an ARRAY parameter is unchanged", listParam.N = 500)
+Check("global shadowed by an INTEGER parameter is unchanged", numParam.N = 600)
+
+PRINT "RESULTS: "; passCount; " passed, "; failCount; " failed"
+IF failCount > 0 THEN END 1

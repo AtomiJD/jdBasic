@@ -3038,7 +3038,7 @@ JdbArray* jdb_array_slice_band(JdbArray* arr, int64_t dim, int64_t start, int64_
 static bool rt_cell_is_str(JdbArray* arr, int64_t i);
 static const char* rt_cell_str(JdbArray* arr, int64_t i);
 
-// What two cells are equal by, as UNIQUE and DIFF compare them: a string by
+// What two cells are equal by, as UNIQUE compares them: a string by
 // its text, anything else by its value, -0 as 0. A NaN equals nothing, so it
 // has no key (false).
 static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
@@ -3056,16 +3056,33 @@ static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
     return true;
 }
 
-// DIFF(a, b): the cells of a that b has no equal of, strings by content.
+static void jdb_value_text(std::string& out, double val, int32_t tag);
+static std::string cell_text(double v, int k);
+
+// A cell's string form: a text as it is, anything else as PRINT writes it.
+static std::string cell_string_form(JdbArray* a, int64_t i) {
+    int kind = cell_kind(a, i);
+    if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
+    if (kind == JD_TAG_STR) return cell_text(a->data[i], kind);
+    std::string out;
+    if (kind == JD_TAG_F64 || kind == JD_TAG_I64) {
+        char num[512];
+        cell_num_text(num, (int)sizeof num, a, i);
+        out = num;
+    } else {
+        jdb_value_text(out, a->data[i], kind);
+    }
+    return out;
+}
+
+// DIFF(a, b): the cells of a whose string form no cell of b has.
 JdbArray* jdb_array_diff(JdbArray* a, JdbArray* b) {
     return jdb_guard([&]() -> JdbArray* {
         if (!a) return jdb_array_new(0);
         std::unordered_set<std::string> in_b;
-        std::string key;
-        if (b) for (int64_t j = 0; j < b->length; j++)
-            if (cell_equality_key(b, j, key)) in_b.insert(key);
+        if (b) for (int64_t j = 0; j < b->length; j++) in_b.insert(cell_string_form(b, j));
         std::vector<int64_t> kept = jdb_shape::select_indices(a->length, [&](int64_t i) {
-            return !cell_equality_key(a, i, key) || !in_b.count(key);
+            return !in_b.count(cell_string_form(a, i));
         });
         return settle_shape(jdb_shape::take<RtShape>(a, kept));
     }, [] { return jdb_array_new(0); });
@@ -7780,6 +7797,24 @@ char* jdb_insert_str(const char* target, const char* insert, int64_t pos) {
 // readers below ask instead of answering an empty file.
 static bool jdb_path_is_directory(const char* path) { return path && jdb_path::is_dir(path); }
 
+static void txtreader_failed(const char* path) {
+    std::string msg = "TXTREADER$: Cannot open file: ";
+    msg += path ? path : "";
+    if (jdb_path_is_directory(path)) msg += " is a directory";
+    jdb_err_set(msg.c_str(), 99);
+}
+
+static void txtwriter_failed(const char* path) {
+    std::string msg = "TXTWRITER: Cannot write file: ";
+    msg += path ? path : "";
+    jdb_err_set(msg.c_str(), 1);
+}
+
+static void txt_unknown_encoding(const char* who, const std::string& enc) {
+    std::string msg = std::string(who) + ": unknown encoding: " + enc;
+    jdb_err_set(msg.c_str(), 1);
+}
+
 char* jdb_txtreader(const char* path) {
     FILE* f = path ? fopen(path, "rb") : nullptr;
     if (!f || jdb_path_is_directory(path)) {
@@ -7787,9 +7822,7 @@ char* jdb_txtreader(const char* path) {
         // A path that cannot be opened - a directory, a missing file - is an
         // error, the way the interpreter has it. Answering an empty string
         // made a typo look like an empty file.
-        std::string msg = "TXTREADER$: Cannot open file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 99);
+        txtreader_failed(path);
         return _strdup("");
     }
     // Stream to EOF rather than sizing via ftell: /proc and /sys pseudo-files
@@ -7814,9 +7847,7 @@ char* jdb_txtreader(const char* path) {
 static void txt_write(const char* path, const char* content, const char* mode) {
     FILE* f = path ? fopen(path, mode) : nullptr;
     if (!f) {
-        std::string msg = "Cannot write file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 1);
+        txtwriter_failed(path);
         return;
     }
     jdb_text::View s = text_in(content);
@@ -7850,9 +7881,7 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
         // A path that cannot be opened - a directory, a missing file - is an
         // error, the way the interpreter has it. Answering an empty string
         // made a typo look like an empty file.
-        std::string msg = "TXTREADER$: Cannot open file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 99);
+        txtreader_failed(path);
         return _strdup("");
     }
     // Stream to EOF (see jdb_txtreader) so /proc and /sys files read fully.
@@ -7861,7 +7890,11 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
     size_t got;
     while ((got = fread(buf, 1, sizeof(buf), f)) > 0) raw.append(buf, got);
     fclose(f);
-    std::string enc = encoding ? encoding : "";
+    std::string enc = text_in(encoding).str();
+    if (jdb_enc::codepage_id(enc) == -1) {
+        txt_unknown_encoding("TXTREADER$", enc);
+        return _strdup("");
+    }
     try {
         std::string out = jdb_enc::decode_to_utf8(raw, enc);
         return text_out(out);
@@ -7876,16 +7909,23 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
 // bytes before writing. encoding=NULL or "" means byte-pass-through.
 void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
                        const char* encoding) {
-    std::string in = content ? content : "";
-    std::string enc = encoding ? encoding : "";
+    std::string in = text_in(content).str();
+    std::string enc = text_in(encoding).str();
+    if (jdb_enc::codepage_id(enc) == -1) {
+        txt_unknown_encoding("TXTWRITER", enc);
+        return;
+    }
     std::string out;
     try {
         out = jdb_enc::encode_from_utf8(in, enc, !append || !jdb_enc::file_has_bytes(path ? path : ""));
     } catch (const std::exception&) {
         out = in;
     }
-    FILE* f = fopen(path, append ? "ab" : "wb");
-    if (!f) return;
+    FILE* f = path ? fopen(path, append ? "ab" : "wb") : nullptr;
+    if (!f) {
+        txtwriter_failed(path);
+        return;
+    }
     if (!out.empty()) fwrite(out.data(), 1, out.size(), f);
     fclose(f);
 }
@@ -7914,7 +7954,7 @@ char* jdb_cd(const char* path) {
 #ifdef _WIN32
     if (path && *path) {
         if (!SetCurrentDirectoryA(path)) {
-            jdb_err_set("CD: cannot change directory", 1);
+            jdb_err_set((std::string("Cannot change to directory: ") + path).c_str(), 1);
         }
     }
     char buf[MAX_PATH];
@@ -7923,7 +7963,7 @@ char* jdb_cd(const char* path) {
 #else
     if (path && *path) {
         if (chdir(path) != 0) {
-            jdb_err_set("CD: cannot change directory", 1);
+            jdb_err_set((std::string("Cannot change to directory: ") + path).c_str(), 1);
         }
     }
     char buf[4096];

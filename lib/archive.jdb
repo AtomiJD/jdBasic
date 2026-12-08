@@ -942,6 +942,8 @@ EXPORT FUNC FROMFOLDER(folder$, top$ = "", opts AS VARIANT = 0) AS DOUBLE
     PUSH(pending, "")
     DIM listed AS ARRAY = []
     DIM scan_at AS INTEGER = 0
+    ' a LINK row is packed as a file, except on Windows
+    DIM take_links AS BOOLEAN = OS.GETOS$() <> "WINDOWS"
     FOR scan_at = 0 TO 10000000
         IF scan_at >= LEN(pending) THEN EXITFOR
         DIM rel$ = pending[scan_at]
@@ -960,7 +962,7 @@ EXPORT FUNC FROMFOLDER(folder$, top$ = "", opts AS VARIANT = 0) AS DOUBLE
                     IF entry_type$ = "DIR" THEN
                         PUSH(pending, child$)
                         PUSH(listed, child$ + CHR$(9) + "dir" + CHR$(9) + entry_date$ + CHR$(9) + entry_name$)
-                    ELSEIF entry_type$ = "FILE" THEN
+                    ELSEIF entry_type$ = "FILE" ORELSE (entry_type$ = "LINK" ANDALSO take_links) THEN
                         PUSH(listed, child$ + CHR$(9) + "file" + CHR$(9) + entry_date$ + CHR$(9) + entry_name$)
                     ENDIF
                 ENDIF

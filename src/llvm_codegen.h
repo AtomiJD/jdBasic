@@ -254,6 +254,9 @@ private:
         std::vector<VarType> declared_types;
         // Parameters declared AS DATE, which declared_types records as STRING.
         std::vector<bool> date_params;
+        // Method parameters declared AS ARRAY; a TYPE parameter shares their tag.
+        std::vector<bool> array_params;
+        bool takes_array(size_t i) const { return i < array_params.size() && array_params[i]; }
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
     // FUNCs and methods declared AS MAP: a RETURN of a TYPE instance there is refused.
@@ -970,7 +973,10 @@ private:
     // kind: those parameters are runtime-typed (by method name, per index).
     std::unordered_map<std::string, std::vector<bool>> method_runtime_params;
     void push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRef>& args);
-    void push_method_arg(const TypedValue& av, int expected, std::vector<LLVMValueRef>& args);
+    LLVMValueRef truth_slot(TypedValue av);
+    void push_method_arg(const TypedValue& av, int expected, std::vector<LLVMValueRef>& args,
+                         bool declared_array = false);
+    void emit_not_an_array();
     LLVMValueRef funcref_wire_bits(TypedValue tv);
     // A FUNC whose result kind is only known at run time returns this pair
     // of value bits and JdTag, the shape a tagged map read has.
@@ -980,6 +986,12 @@ private:
 
     // Variable-to-UDT-type mapping: var_name → UDT type name
     std::unordered_map<std::string, std::string> var_udt_type;
+    // Keys of var_udt_type that a global DIM AS a user type declares, and
+    // the entries of those that a FUNC's own parameter or DIM of no user
+    // type shadows; codegen_function puts them back after the body.
+    std::unordered_set<std::string> global_udt_dims;
+    std::vector<std::pair<std::string, std::string>> hidden_udt_types;
+    void hide_udt_type(const std::string& name);
 
     // DISPOSE tracking: per function (current_fn), the list of locals whose
     // type registers a SUB DISPOSE. codegen_function emits cleanup calls

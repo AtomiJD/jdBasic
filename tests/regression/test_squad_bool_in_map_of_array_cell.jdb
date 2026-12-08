@@ -1,0 +1,97 @@
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+FUNC MakeFlag(x AS INTEGER) AS BOOLEAN
+    RETURN x > 1
+ENDFUNC
+
+FUNC FromFunc() AS STRING
+    DIM cells AS ARRAY = [{}, {}]
+    DIM flag AS BOOLEAN = FALSE
+    cells[1]{"active"} = flag
+    cells[0]{"active"} = (1 = 1)
+    RETURN TYPEOF(cells[1]{"active"}) + "/" + TYPEOF(cells[0]{"active"}) + "/" + STR$(cells[1]{"active"})
+ENDFUNC
+
+DIM rows AS ARRAY = [{"name": "item0"}, {"name": "item1"}, {}]
+DIM i AS INTEGER = 0
+DIM key$ AS STRING = "flag"
+DIM yes AS BOOLEAN = TRUE
+DIM no AS BOOLEAN = FALSE
+DIM fields AS MAP = {"on": TRUE}
+
+rows[0]{"active"} = TRUE
+rows[1]{"active"} = FALSE
+Check(TYPEOF(rows[0]{"active"}) = "BOOLEAN", "literal TRUE in array cell map has TYPEOF BOOLEAN")
+Check(TYPEOF(rows[1]{"active"}) = "BOOLEAN", "literal FALSE in array cell map has TYPEOF BOOLEAN")
+Check(ISBOOL(rows[0]{"active"}), "ISBOOL of literal TRUE in array cell map is TRUE")
+Check(ISBOOL(rows[1]{"active"}), "ISBOOL of literal FALSE in array cell map is TRUE")
+Check(STR$(rows[0]{"active"}) = "TRUE", "literal TRUE in array cell map prints TRUE")
+Check(STR$(rows[1]{"active"}) = "FALSE", "literal FALSE in array cell map prints FALSE")
+PRINT rows[0]{"active"}
+PRINT rows[1]{"active"}
+Check(rows[0]{"active"}, "TRUE read back from array cell map is true in a condition")
+Check(NOT rows[1]{"active"}, "FALSE read back from array cell map is false in a condition")
+
+FOR i = 0 TO 1
+    rows[i]{"cmp"} = (i = 0)
+NEXT
+Check(TYPEOF(rows[0]{"cmp"}) = "BOOLEAN", "comparison (i = 0) in array cell map has TYPEOF BOOLEAN")
+Check(TYPEOF(rows[1]{"cmp"}) = "BOOLEAN", "comparison (i = 0) false in array cell map has TYPEOF BOOLEAN")
+Check(STR$(rows[0]{"cmp"}) = "TRUE", "comparison true prints TRUE")
+Check(STR$(rows[1]{"cmp"}) = "FALSE", "comparison false prints FALSE")
+Check(ISBOOL(rows[1]{"cmp"}), "ISBOOL of comparison result in array cell map is TRUE")
+
+rows[1]{key$} = no
+rows[2]{key$} = yes
+Check(TYPEOF(rows[1]{"flag"}) = "BOOLEAN", "BOOLEAN variable FALSE under string-variable key has TYPEOF BOOLEAN")
+Check(STR$(rows[1]{"flag"}) = "FALSE", "BOOLEAN variable FALSE under string-variable key prints FALSE")
+Check(STR$(rows[2]{"flag"}) = "TRUE", "BOOLEAN variable TRUE under string-variable key prints TRUE")
+Check(ISBOOL(rows[2]{key$}), "ISBOOL with string-variable key is TRUE")
+
+rows[2]{"fn"} = MakeFlag(5)
+rows[0]{"fn"} = MakeFlag(0)
+Check(STR$(rows[2]{"fn"}) = "TRUE", "function answer TRUE in array cell map prints TRUE")
+Check(STR$(rows[0]{"fn"}) = "FALSE", "function answer FALSE in array cell map prints FALSE")
+Check(TYPEOF(rows[0]{"fn"}) = "BOOLEAN", "function answer in array cell map has TYPEOF BOOLEAN")
+
+rows[0]{"copy"} = fields{"on"}
+Check(TYPEOF(rows[0]{"copy"}) = "BOOLEAN", "map field TRUE copied into array cell map has TYPEOF BOOLEAN")
+Check(STR$(rows[0]{"copy"}) = "TRUE", "map field TRUE copied into array cell map prints TRUE")
+
+rows[1]{"cellcopy"} = rows[0]{"active"}
+Check(TYPEOF(rows[1]{"cellcopy"}) = "BOOLEAN", "array cell map TRUE copied into another cell map has TYPEOF BOOLEAN")
+
+rows[1]{"expr"} = (rows[0]{"fn"} OR rows[2]{"fn"})
+Check(TYPEOF(rows[1]{"expr"}) = "BOOLEAN", "OR of two booleans in array cell map has TYPEOF BOOLEAN")
+Check(STR$(rows[1]{"expr"}) = "TRUE", "OR expression result prints TRUE")
+
+DIM text$ AS STRING = STR$(rows[1])
+Check(INSTR(text$, """active"": FALSE") >= 0, "printed map text of the cell shows ""active"": FALSE")
+Check(INSTR(text$, """flag"": FALSE") >= 0, "printed map text of the cell shows ""flag"": FALSE")
+Check(INSTR(text$, """active"": 0") < 0, "printed map text of the cell has no 0 for a truth value")
+PRINT rows[1]
+
+DIM r AS MAP = rows[0]
+Check(TYPEOF(r{"active"}) = "BOOLEAN", "map copied out of the cell keeps BOOLEAN")
+Check(STR$(r{"active"}) = "TRUE", "map copied out of the cell prints TRUE")
+
+Check(FromFunc() = "BOOLEAN/BOOLEAN/FALSE", "inside a FUNC a truth value in an array cell map keeps its kind")
+
+DIM lone AS ARRAY = [{}]
+lone[0]{"k"} = TRUE
+Check(TYPEOF(lone[0]{"k"}) = "BOOLEAN", "one-element array of {} takes a TRUE with kind BOOLEAN")
+Check(STR$(lone[0]) = "{""k"": TRUE}", "one-element array cell shows {""k"": TRUE}")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

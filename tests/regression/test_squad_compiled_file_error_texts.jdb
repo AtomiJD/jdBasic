@@ -1,0 +1,1488 @@
+' A failed CD, TXTWRITER or TXTREADER$ raises a catchable error whose ERRMSG$
+' is the same interpreted and compiled.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NO_ERROR AS STRING = "(no error)"
+DIM ran_on AS BOOLEAN = FALSE
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$ AS STRING, expected$ AS STRING, actual$ AS STRING)
+    Check(label$ + " | expected [" + expected$ + "] got [" + actual$ + "]", expected$ = actual$)
+ENDSUB
+
+FUNC Echo$(t$ AS STRING) AS STRING
+    RETURN t$
+ENDFUNC
+
+FUNC ErrorOf$(sel AS INTEGER, p$ AS STRING) AS STRING
+    DIM content_read AS STRING
+    DIM msg AS STRING = NO_ERROR
+    ran_on = FALSE
+    TRY
+        IF sel = 0 THEN
+            CD p$
+        ELSEIF sel = 1 THEN
+            TXTWRITER p$, "text"
+        ELSEIF sel = 2 THEN
+            TXTWRITER p$, "text", TRUE
+        ELSEIF sel = 3 THEN
+            TXTWRITER p$, "text", FALSE
+        ELSEIF sel = 4 THEN
+            TXTWRITER p$, "text", FALSE, "utf-8"
+        ELSEIF sel = 5 THEN
+            TXTWRITER p$, "text", TRUE, "utf-8"
+        ELSEIF sel = 6 THEN
+            TXTWRITER p$, "text", FALSE, ""
+        ELSEIF sel = 7 THEN
+            TXTWRITER p$, "", FALSE, "utf-16le-bom"
+        ELSEIF sel = 8 THEN
+            content_read = TXTREADER$(p$)
+        ELSEIF sel = 9 THEN
+            content_read = TXTREADER$(p$, "utf-8")
+        ENDIF
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+SUB CheckFails(sel AS INTEGER, what$ AS STRING, p$ AS STRING)
+    DIM label AS STRING
+    DIM want AS STRING
+    IF sel = 0 THEN
+        label = "CD of " + what$
+        want = "Cannot change to directory: " + p$
+    ELSEIF sel = 1 THEN
+        label = "TXTWRITER with 2 arguments of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 2 THEN
+        label = "TXTWRITER with append TRUE of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 3 THEN
+        label = "TXTWRITER with append FALSE of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 4 THEN
+        label = "TXTWRITER with 4 arguments, overwrite of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 5 THEN
+        label = "TXTWRITER with 4 arguments, append of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 6 THEN
+        label = "TXTWRITER with an empty encoding of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 7 THEN
+        label = "TXTWRITER with utf-16le-bom of " + what$
+        want = "TXTWRITER: Cannot write file: " + p$
+    ELSEIF sel = 8 THEN
+        label = "TXTREADER$ of " + what$
+        want = "TXTREADER$: Cannot open file: " + p$ + " is a directory"
+    ELSEIF sel = 9 THEN
+        label = "TXTREADER$ with an encoding of " + what$
+        want = "TXTREADER$: Cannot open file: " + p$ + " is a directory"
+    ENDIF
+    CheckText(label, want, ErrorOf$(sel, p$))
+    Check(label + ": the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+
+' A child run of this program: the failure is not caught
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 2 THEN
+    DIM child_read AS STRING
+    IF args[1] = "cd" THEN CD args[2]
+    IF args[1] = "write2" THEN TXTWRITER args[2], "text"
+    IF args[1] = "write3" THEN TXTWRITER args[2], "text", TRUE
+    IF args[1] = "write4" THEN TXTWRITER args[2], "text", FALSE, "utf-8"
+    IF args[1] = "read1" THEN child_read = TXTREADER$(args[2])
+    IF args[1] = "read2" THEN child_read = TXTREADER$(args[2], "utf-8")
+    PRINT "CHILD-RAN-ON"
+    END 0
+ENDIF
+
+DIM work AS STRING = MKTEMP$("fileerr") + ".d"
+DIM subDir AS STRING = work + "/sub"
+DIM plainFile AS STRING = work + "/plain.txt"
+DIM noDir AS STRING = work + "/no_such_dir"
+DIM noParent AS STRING = noDir + "/x.txt"
+MKDIR subDir
+TXTWRITER plainFile, "plain"
+BINWRITER subDir + "/marker_1527", "m"
+DIM startDir AS STRING = PATH.ABS$(".")
+DIM selfScript AS STRING = PATH.ABS$(args[0])
+
+' Every call form, the path arriving as a parameter
+DIM sel AS INTEGER
+CheckFails(0, "a missing directory", noDir)
+CheckFails(0, "a missing relative directory", "no_such_dir_1527")
+CheckFails(0, "a directory below a missing one", noParent)
+CheckFails(0, "a file", plainFile)
+FOR sel = 1 TO 7
+    CheckFails(sel, "a path whose parent is missing", noParent)
+    CheckFails(sel, "a relative path whose parent is missing", "no_such_dir_1527/x.txt")
+    CheckFails(sel, "a directory", subDir)
+    CheckFails(sel, "the directory .", ".")
+NEXT sel
+FOR sel = 8 TO 9
+    CheckFails(sel, "a directory", subDir)
+    CheckFails(sel, "a directory with trailing slash", subDir + "/")
+    CheckFails(sel, "the directory .", ".")
+    CheckFails(sel, "the directory ..", "..")
+NEXT sel
+Check("a failed TXTWRITER does not create the missing parent", NOT FILE.EXISTS(noDir))
+
+' The path written at the call itself, in the main program
+DIM msg AS STRING
+DIM content_read AS STRING
+DIM badVar AS STRING
+DIM cells AS ARRAY = ["x", "y"]
+DIM fields AS MAP
+badVar = noDir
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD "no_such_dir_1527"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of a literal, main program", "Cannot change to directory: " + "no_such_dir_1527", msg)
+Check("CD of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD badVar
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of a variable, main program", "Cannot change to directory: " + badVar, msg)
+Check("CD of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD badVar + ""
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of an expression, main program", "Cannot change to directory: " + badVar, msg)
+Check("CD of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD Echo$(badVar)
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of a call result, main program", "Cannot change to directory: " + badVar, msg)
+Check("CD of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD cells[1]
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of an array cell, main program", "Cannot change to directory: " + badVar, msg)
+Check("CD of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD fields{"p"}
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of a map field, main program", "Cannot change to directory: " + badVar, msg)
+Check("CD of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = noParent
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER "no_such_dir_1527/x.txt", "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of a literal, main program", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+Check("TXTWRITER with 2 arguments of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER badVar, "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of a variable, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 2 arguments of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of an expression, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 2 arguments of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER Echo$(badVar), "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of a call result, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 2 arguments of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER cells[1], "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of an array cell, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 2 arguments of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER fields{"p"}, "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of a map field, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 2 arguments of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = noParent
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER "no_such_dir_1527/x.txt", "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of a literal, main program", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+Check("TXTWRITER with append TRUE of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER badVar, "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of a variable, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append TRUE of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of an expression, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append TRUE of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER Echo$(badVar), "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of a call result, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append TRUE of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER cells[1], "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of an array cell, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append TRUE of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER fields{"p"}, "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of a map field, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append TRUE of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = noParent
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER "no_such_dir_1527/x.txt", "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of a literal, main program", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+Check("TXTWRITER with append FALSE of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER badVar, "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of a variable, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append FALSE of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of an expression, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append FALSE of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER Echo$(badVar), "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of a call result, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append FALSE of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER cells[1], "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of an array cell, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append FALSE of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER fields{"p"}, "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of a map field, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with append FALSE of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = noParent
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER "no_such_dir_1527/x.txt", "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of a literal, main program", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+Check("TXTWRITER with 4 arguments, overwrite of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER badVar, "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of a variable, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, overwrite of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of an expression, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, overwrite of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER Echo$(badVar), "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of a call result, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, overwrite of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER cells[1], "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of an array cell, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, overwrite of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER fields{"p"}, "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of a map field, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, overwrite of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = noParent
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER "no_such_dir_1527/x.txt", "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of a literal, main program", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+Check("TXTWRITER with 4 arguments, append of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER badVar, "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of a variable, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, append of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of an expression, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, append of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER Echo$(badVar), "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of a call result, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, append of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER cells[1], "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of an array cell, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, append of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER fields{"p"}, "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of a map field, main program", "TXTWRITER: Cannot write file: " + badVar, msg)
+Check("TXTWRITER with 4 arguments, append of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = subDir
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(".")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a literal, main program", "TXTREADER$: Cannot open file: " + "." + " is a directory", msg)
+Check("TXTREADER$ of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(badVar)
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a variable, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(LEFT$(badVar, 1) + MID$(badVar, 1))
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of an expression, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(Echo$(badVar))
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a call result, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(cells[1])
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of an array cell, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(fields{"p"})
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a map field, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+badVar = subDir
+cells[1] = badVar
+fields{"p"} = badVar
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(".", "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a literal, main program", "TXTREADER$: Cannot open file: " + "." + " is a directory", msg)
+Check("TXTREADER$ with an encoding of a literal, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(badVar, "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a variable, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ with an encoding of a variable, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(LEFT$(badVar, 1) + MID$(badVar, 1), "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of an expression, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ with an encoding of an expression, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(Echo$(badVar), "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a call result, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ with an encoding of a call result, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(cells[1], "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of an array cell, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ with an encoding of an array cell, main program: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(fields{"p"}, "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a map field, main program", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+Check("TXTREADER$ with an encoding of a map field, main program: the statement after the failing call does not run", NOT ran_on)
+
+' The same with locals inside a SUB
+SUB LocalForms0(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD "no_such_dir_1527"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of a literal, inside a SUB", "Cannot change to directory: " + "no_such_dir_1527", msg)
+    Check("CD of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD badVar
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of a variable, inside a SUB", "Cannot change to directory: " + badVar, msg)
+    Check("CD of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD badVar + ""
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of an expression, inside a SUB", "Cannot change to directory: " + badVar, msg)
+    Check("CD of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD Echo$(badVar)
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of a call result, inside a SUB", "Cannot change to directory: " + badVar, msg)
+    Check("CD of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD cells[1]
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of an array cell, inside a SUB", "Cannot change to directory: " + badVar, msg)
+    Check("CD of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        CD fields{"p"}
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("CD of a map field, inside a SUB", "Cannot change to directory: " + badVar, msg)
+    Check("CD of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms0(noDir)
+
+SUB LocalForms1(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER "no_such_dir_1527/x.txt", "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of a literal, inside a SUB", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+    Check("TXTWRITER with 2 arguments of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER badVar, "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of a variable, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 2 arguments of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of an expression, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 2 arguments of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER Echo$(badVar), "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of a call result, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 2 arguments of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER cells[1], "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of an array cell, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 2 arguments of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER fields{"p"}, "text"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 2 arguments of a map field, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 2 arguments of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms1(noParent)
+
+SUB LocalForms2(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER "no_such_dir_1527/x.txt", "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of a literal, inside a SUB", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+    Check("TXTWRITER with append TRUE of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER badVar, "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of a variable, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append TRUE of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of an expression, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append TRUE of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER Echo$(badVar), "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of a call result, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append TRUE of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER cells[1], "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of an array cell, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append TRUE of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER fields{"p"}, "text", TRUE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append TRUE of a map field, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append TRUE of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms2(noParent)
+
+SUB LocalForms3(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER "no_such_dir_1527/x.txt", "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of a literal, inside a SUB", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+    Check("TXTWRITER with append FALSE of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER badVar, "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of a variable, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append FALSE of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of an expression, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append FALSE of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER Echo$(badVar), "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of a call result, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append FALSE of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER cells[1], "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of an array cell, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append FALSE of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER fields{"p"}, "text", FALSE
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with append FALSE of a map field, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with append FALSE of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms3(noParent)
+
+SUB LocalForms4(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER "no_such_dir_1527/x.txt", "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of a literal, inside a SUB", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+    Check("TXTWRITER with 4 arguments, overwrite of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER badVar, "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of a variable, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, overwrite of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of an expression, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, overwrite of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER Echo$(badVar), "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of a call result, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, overwrite of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER cells[1], "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of an array cell, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, overwrite of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER fields{"p"}, "text", FALSE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, overwrite of a map field, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, overwrite of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms4(noParent)
+
+SUB LocalForms5(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER "no_such_dir_1527/x.txt", "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of a literal, inside a SUB", "TXTWRITER: Cannot write file: " + "no_such_dir_1527/x.txt", msg)
+    Check("TXTWRITER with 4 arguments, append of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER badVar, "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of a variable, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, append of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER LEFT$(badVar, 1) + MID$(badVar, 1), "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of an expression, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, append of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER Echo$(badVar), "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of a call result, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, append of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER cells[1], "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of an array cell, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, append of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        TXTWRITER fields{"p"}, "text", TRUE, "utf-8"
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTWRITER with 4 arguments, append of a map field, inside a SUB", "TXTWRITER: Cannot write file: " + badVar, msg)
+    Check("TXTWRITER with 4 arguments, append of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms5(noParent)
+
+SUB LocalForms6(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(".")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of a literal, inside a SUB", "TXTREADER$: Cannot open file: " + "." + " is a directory", msg)
+    Check("TXTREADER$ of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(badVar)
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of a variable, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(LEFT$(badVar, 1) + MID$(badVar, 1))
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of an expression, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(Echo$(badVar))
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of a call result, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(cells[1])
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of an array cell, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(fields{"p"})
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ of a map field, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms6(subDir)
+
+SUB LocalForms7(start$ AS STRING)
+    DIM msg AS STRING
+    DIM content_read AS STRING
+    DIM badVar AS STRING = start$
+    DIM cells AS ARRAY = ["x", "y"]
+    DIM fields AS MAP
+    cells[1] = badVar
+    fields{"p"} = badVar
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(".", "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of a literal, inside a SUB", "TXTREADER$: Cannot open file: " + "." + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of a literal, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(badVar, "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of a variable, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of a variable, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(LEFT$(badVar, 1) + MID$(badVar, 1), "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of an expression, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of an expression, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(Echo$(badVar), "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of a call result, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of a call result, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(cells[1], "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of an array cell, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of an array cell, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+    msg = NO_ERROR
+    ran_on = FALSE
+    TRY
+        content_read = TXTREADER$(fields{"p"}, "utf-8")
+        ran_on = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ with an encoding of a map field, inside a SUB", "TXTREADER$: Cannot open file: " + badVar + " is a directory", msg)
+    Check("TXTREADER$ with an encoding of a map field, inside a SUB: the statement after the failing call does not run", NOT ran_on)
+ENDSUB
+LocalForms7(subDir)
+
+' A directory as the target of every writer form, written at the call
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER ".", "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of the literal directory .", "TXTWRITER: Cannot write file: .", msg)
+Check("TXTWRITER with 2 arguments of the literal directory .: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER subDir, "text"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 2 arguments of a directory variable", "TXTWRITER: Cannot write file: " + subDir, msg)
+Check("TXTWRITER with 2 arguments of a directory variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER ".", "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of the literal directory .", "TXTWRITER: Cannot write file: .", msg)
+Check("TXTWRITER with append TRUE of the literal directory .: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER subDir, "text", TRUE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append TRUE of a directory variable", "TXTWRITER: Cannot write file: " + subDir, msg)
+Check("TXTWRITER with append TRUE of a directory variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER ".", "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of the literal directory .", "TXTWRITER: Cannot write file: .", msg)
+Check("TXTWRITER with append FALSE of the literal directory .: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER subDir, "text", FALSE
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with append FALSE of a directory variable", "TXTWRITER: Cannot write file: " + subDir, msg)
+Check("TXTWRITER with append FALSE of a directory variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER ".", "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of the literal directory .", "TXTWRITER: Cannot write file: .", msg)
+Check("TXTWRITER with 4 arguments, overwrite of the literal directory .: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER subDir, "text", FALSE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, overwrite of a directory variable", "TXTWRITER: Cannot write file: " + subDir, msg)
+Check("TXTWRITER with 4 arguments, overwrite of a directory variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER ".", "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of the literal directory .", "TXTWRITER: Cannot write file: .", msg)
+Check("TXTWRITER with 4 arguments, append of the literal directory .: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER subDir, "text", TRUE, "utf-8"
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with 4 arguments, append of a directory variable", "TXTWRITER: Cannot write file: " + subDir, msg)
+Check("TXTWRITER with 4 arguments, append of a directory variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD plainFile
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of a file variable", "Cannot change to directory: " + plainFile, msg)
+Check("CD of a file variable: the statement after the failing call does not run", NOT ran_on)
+
+' TXTREADER$ of a missing file
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(work + "/absent.txt")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a missing file", "TXTREADER$: Cannot open file: " + work + "/absent.txt", msg)
+Check("TXTREADER$ of a missing file: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(noParent)
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ of a file below a missing directory", "TXTREADER$: Cannot open file: " + noParent, msg)
+Check("TXTREADER$ of a file below a missing directory: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(work + "/absent.txt", "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a missing file", "TXTREADER$: Cannot open file: " + work + "/absent.txt", msg)
+Check("TXTREADER$ with an encoding of a missing file: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    content_read = TXTREADER$(noParent, "utf-8")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with an encoding of a file below a missing directory", "TXTREADER$: Cannot open file: " + noParent, msg)
+Check("TXTREADER$ with an encoding of a file below a missing directory: the statement after the failing call does not run", NOT ran_on)
+
+' CD with an empty path
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD ""
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of an empty literal", "CD: empty path", msg)
+Check("CD of an empty literal: the statement after the failing call does not run", NOT ran_on)
+badVar = ""
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD badVar
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of an empty variable", "CD: empty path", msg)
+Check("CD of an empty variable: the statement after the failing call does not run", NOT ran_on)
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    CD Echo$("")
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CD of an empty call result", "CD: empty path", msg)
+Check("CD of an empty call result: the statement after the failing call does not run", NOT ran_on)
+CheckText("CD of an empty path inside a FUNC", "CD: empty path", ErrorOf$(0, ""))
+
+' Successful calls
+SUB EnterAndLeave(target$ AS STRING, back$ AS STRING, label$ AS STRING)
+    TRY
+        CD target$
+        Check(label$ + " changes into the directory", FILE.EXISTS("marker_1527"))
+        CD back$
+        Check(label$ + " and back leaves it again", NOT FILE.EXISTS("marker_1527"))
+    CATCH
+        Check(label$ + " does not raise: " + ERRMSG$, FALSE)
+    ENDTRY
+ENDSUB
+
+EnterAndLeave(subDir, startDir, "CD of an existing directory inside a SUB")
+cells[1] = subDir
+fields{"p"} = subDir
+TRY
+    CD cells[1]
+    Check("CD of an array cell changes into the directory", FILE.EXISTS("marker_1527"))
+    CD startDir
+    CD fields{"p"}
+    Check("CD of a map field changes into the directory", FILE.EXISTS("marker_1527"))
+    CD startDir
+    CD Echo$(subDir)
+    Check("CD of a call result changes into the directory", FILE.EXISTS("marker_1527"))
+    CD startDir
+CATCH
+    Check("CD of an existing directory does not raise: " + ERRMSG$, FALSE)
+ENDTRY
+
+DIM target AS STRING = work + "/out.txt"
+TRY
+    TXTWRITER target, "one"
+    CheckText("TXTWRITER with 2 arguments writes the text", "one", TXTREADER$(target))
+    TXTWRITER target, "two", TRUE
+    CheckText("TXTWRITER with append TRUE appends", "onetwo", TXTREADER$(target))
+    TXTWRITER target, "three", FALSE
+    CheckText("TXTWRITER with append FALSE overwrites", "three", TXTREADER$(target))
+    TXTWRITER target, "four", FALSE, "utf-8"
+    CheckText("TXTWRITER with 4 arguments overwrites", "four", TXTREADER$(target, "utf-8"))
+    TXTWRITER target, "five", TRUE, "utf-8"
+    CheckText("TXTWRITER with 4 arguments appends", "fourfive", TXTREADER$(target))
+    TXTWRITER target, "", FALSE, "utf-8"
+    CheckText("TXTWRITER of an empty text empties the file", "", TXTREADER$(target))
+CATCH
+    Check("successful reads and writes do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+
+' An uncaught failure ends the program with a non-zero exit code
+FUNC ChildRun(kind$ AS STRING, p$ AS STRING, script$ AS STRING) AS MAP
+    IF OS.FEATURE("INTERPRETER") THEN RETURN OS.EXEC(OS.SELF$(), [script$, kind$, p$])
+    RETURN OS.EXEC(OS.SELF$(), [kind$, p$])
+ENDFUNC
+
+SUB CheckUncaught(kind$ AS STRING, p$ AS STRING, label$ AS STRING, script$ AS STRING)
+    DIM child AS MAP = ChildRun(kind$, p$, script$)
+    Check("uncaught " + label$ + " ends with a non-zero exit code", child{"exit_code"} <> 0)
+    Check("uncaught " + label$ + " ends the program at the call", INSTR(child{"output"}, "CHILD-RAN-ON") = -1)
+ENDSUB
+
+DIM control AS MAP = ChildRun("cd", subDir, selfScript)
+Check("a child run whose CD succeeds exits with 0", control{"exit_code"} = 0)
+CheckUncaught("cd", noDir, "CD of a missing directory", selfScript)
+CheckUncaught("cd", plainFile, "CD of a file", selfScript)
+CheckUncaught("write2", noParent, "TXTWRITER with 2 arguments", selfScript)
+CheckUncaught("write3", noParent, "TXTWRITER with 3 arguments", selfScript)
+CheckUncaught("write4", noParent, "TXTWRITER with 4 arguments", selfScript)
+CheckUncaught("write4", subDir, "TXTWRITER with 4 arguments to a directory", selfScript)
+CheckUncaught("read1", subDir, "TXTREADER$ of a directory", selfScript)
+CheckUncaught("read2", subDir, "TXTREADER$ with an encoding of a directory", selfScript)
+
+KILL target
+KILL plainFile
+KILL subDir + "/marker_1527"
+RMDIR subDir
+RMDIR work
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

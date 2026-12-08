@@ -152,6 +152,8 @@ void VM::register_file_builtins() {
 
     register_native("BINREADER$", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary | std::ios::ate);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         size_t sz = f.tellg();
@@ -176,6 +178,8 @@ void VM::register_file_builtins() {
     // is re-decoded as cp1252 to keep umlauts intact.
     register_native("PDF.TEXT$", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream probe(fname, std::ios::binary);
         if (!probe) throw std::runtime_error("Cannot open file: " + fname);
         probe.close();
@@ -238,6 +242,12 @@ void VM::register_file_builtins() {
     auto csv_cell_value = [parse_csv_date](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
+            // A whole number keeps all 64 bits; other spellings go through double.
+            try {
+                size_t np;
+                int64_t iv = std::stoll(cell, &np);
+                if (np == cell.size()) return Value::make_i64(iv);
+            } catch (...) {}
             try {
                 size_t np;
                 double d = std::stod(cell, &np);
@@ -287,6 +297,8 @@ void VM::register_file_builtins() {
                 col_types.push_back(u);
             }
         }
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         skip_utf8_bom(f);
@@ -311,6 +323,8 @@ void VM::register_file_builtins() {
     register_native("CSVHEADER", [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
+        if (path_is_directory(fname))
+            throw std::runtime_error("Cannot open file: " + fname + " is a directory");
         std::ifstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot open file: " + fname);
         skip_utf8_bom(f);
@@ -428,7 +442,7 @@ void VM::register_file_builtins() {
             FindClose(hFind);
         }
 #else
-        // POSIX: opendir + readdir + stat. Pattern-matching uses fnmatch on
+        // POSIX: opendir + readdir + stat, lstat to spot links. Pattern-matching uses fnmatch on
         // the basename. If the pattern has no slash and no glob chars, treat
         // it as a directory listing of the cwd.
 #ifdef ESP32
@@ -472,7 +486,12 @@ void VM::register_file_builtins() {
                     if (stat(full.c_str(), &st) == 0) {
                         size = (int64_t)st.st_size;
                         if (S_ISDIR(st.st_mode)) type = "DIR";
-                        else if (S_ISLNK(st.st_mode)) type = "LINK";
+#ifndef JDB_MCU
+                        // stat answers for the target, lstat for the entry itself
+                        struct stat lst;
+                        if (type != "DIR" && lstat(full.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode))
+                            type = "LINK";
+#endif
                         if ((st.st_mode & S_IWUSR) == 0) attr = "R";
                         struct tm tmbuf{};
                         struct tm* tmv = jdb_cal::local_tm(st.st_mtime, tmbuf) ? &tmbuf : nullptr;
@@ -667,6 +686,11 @@ void VM::register_file_builtins() {
                     throw std::runtime_error(std::string(what) + ": " + src + " -> " + dst + ": " + last_error());
                 if (is_dir(src)) throw std::runtime_error(std::string(what) + ": cannot move a directory across file systems: " + src);
             }
+            // Writing the target would truncate the source if both are one file.
+            struct stat from, to;
+            if (stat(src.c_str(), &from) == 0 && stat(dst.c_str(), &to) == 0 &&
+                from.st_dev == to.st_dev && from.st_ino == to.st_ino)
+                throw std::runtime_error(std::string(what) + ": source and target are the same file: " + src + " -> " + dst);
             copy_bytes(src, dst);
             struct stat st;
             if (stat(src.c_str(), &st) == 0) {

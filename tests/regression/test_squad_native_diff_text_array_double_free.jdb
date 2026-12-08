@@ -1,0 +1,302 @@
+' DIFF answers a new array that stays valid whatever happens to its arguments,
+' also after the variable that held array1 was reassigned or went out of scope.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST PASSES = 40
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Joined(items AS ARRAY) AS STRING
+    DIM buffer AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(items) - 1
+        buffer = buffer + items[i] + ";"
+    NEXT
+    RETURN buffer
+ENDFUNC
+
+' Allocates fresh texts so that memory released too early gets reused.
+SUB Churn()
+    DIM i AS INTEGER
+    DIM junk AS ARRAY = []
+    FOR i = 1 TO 8
+        junk = SPLIT("q,w,x,y,z," + STR$(i), ",")
+    NEXT
+ENDSUB
+
+FUNC Letters() AS ARRAY
+    RETURN SPLIT("N,R,A,N", ",")
+ENDFUNC
+
+FUNC RemoveList() AS ARRAY
+    RETURN ["A"]
+ENDFUNC
+
+SUB NumberArrays()
+    DIM nums AS ARRAY = [1, 2, 2, 3]
+    DIM i AS INTEGER
+    FOR i = 1 TO PASSES
+        nums = DIFF(nums, [9])
+    NEXT
+    Check(Joined(DIFF([1,2,2,3], [2])) = "1;3;", "DIFF([1,2,2,3], [2]) stays [1, 3] inside a SUB")
+    Check(LEN(nums) = 4 ANDALSO nums[0] = 1 ANDALSO nums[3] = 3, "number array keeps order and repeats when nothing is removed")
+    nums = DIFF(nums, [2])
+    Check(LEN(nums) = 2 ANDALSO nums[0] = 1 ANDALSO nums[1] = 3, "number array loses every repeat of a removed element")
+ENDSUB
+
+SUB EdgeCases()
+    DIM none_ AS ARRAY = []
+    DIM one AS ARRAY = ["solo"]
+    DIM three AS ARRAY = ["a", "b", "c"]
+    DIM r AS ARRAY = []
+    r = DIFF(none_, ["a"])
+    Check(LEN(r) = 0, "empty array1 gives an empty result")
+    r = DIFF(three, none_)
+    Check(Joined(r) = "a;b;c;", "empty array2 removes nothing")
+    r = DIFF(one, ["solo"])
+    Check(LEN(r) = 0, "removing the only element gives an empty result")
+    r = DIFF(one, ["other"])
+    Check(Joined(r) = "solo;", "one element that does not occur in array2 is kept")
+    r = DIFF(three, ["c"])
+    Check(Joined(r) = "a;b;", "the last element can be removed")
+    r = DIFF(three, three)
+    Check(LEN(r) = 0, "an array minus itself is empty")
+    r = DIFF(["2", "3", "2"], [2])
+    Check(Joined(r) = "3;", "elements compare by their string form")
+    Check(Joined(three) = "a;b;c;", "the source is unchanged by DIFF")
+ENDSUB
+
+SUB ForNothingRemoved()
+    DIM a AS ARRAY = ["N", "R", "N"]
+    DIM i AS INTEGER
+    FOR i = 1 TO PASSES
+        a = DIFF(a, ["A"])
+        Churn()
+    NEXT
+    Check(Joined(a) = "N;R;N;", "a = DIFF(a, [...]) in FOR with nothing removed keeps the local text array")
+ENDSUB
+
+SUB ForTightLoop()
+    DIM a AS ARRAY = ["alpha", "beta"]
+    DIM i AS INTEGER
+    FOR i = 1 TO PASSES
+        a = DIFF(a, ["zzz"])
+    NEXT
+    PRINT LEN(a)
+    Check(Joined(a) = "alpha;beta;", "a = DIFF(a, [...]) in a tight FOR keeps the texts")
+ENDSUB
+
+SUB ForSomethingRemoved()
+    DIM a AS ARRAY = []
+    DIM drop_ AS STRING = ""
+    DIM i AS INTEGER
+    a = SPLIT("k1,k2,k3,k4,k5,k6,keep,keep", ",")
+    FOR i = 1 TO 6
+        drop_ = "k" + STR$(i)
+        a = DIFF(a, [drop_])
+        Churn()
+        Check(LEN(a) = 8 - i, "a = DIFF(a, [variable]) removes one element on pass " + STR$(i))
+    NEXT
+    Check(Joined(a) = "keep;keep;", "a = DIFF(a, [...]) in FOR with something removed keeps the rest with repeats")
+ENDSUB
+
+SUB ForEachLoop()
+    DIM a AS ARRAY = ["N", "R", "S", "T"]
+    DIM k$
+    FOR EACH k$ IN ["R", "none", "T", "none", "none", "R", "none", "none"]
+        a = DIFF(a, [k$])
+        Churn()
+    NEXT
+    Check(Joined(a) = "N;S;", "a = DIFF(a, [loop variable]) repeated in FOR EACH")
+ENDSUB
+
+SUB DoLoop()
+    DIM a AS ARRAY = ["N", "R"]
+    DIM n AS INTEGER = 0
+    DO
+        a = DIFF(a, RemoveList())
+        n = n + 1
+    LOOP UNTIL n >= PASSES
+    Check(Joined(a) = "N;R;", "a = DIFF(a, function answer) repeated in DO")
+ENDSUB
+
+SUB FreshEveryPass()
+    DIM i AS INTEGER
+    DIM good AS INTEGER = 0
+    FOR i = 1 TO PASSES
+        DIM a AS ARRAY = ["N", "R", "A"] : a = DIFF(a, ["A"])
+        Churn()
+        IF Joined(a) = "N;R;" THEN good = good + 1
+    NEXT
+    Check(good = PASSES, "a fresh DIM a followed by a = DIFF(a, [...]) works on every pass")
+ENDSUB
+
+SUB LiteralFirst()
+    DIM a AS ARRAY = []
+    DIM i AS INTEGER
+    DIM good AS INTEGER = 0
+    FOR i = 1 TO PASSES
+        a = DIFF(["N", "R"], ["A"])
+        Churn()
+        IF Joined(a) = "N;R;" THEN good = good + 1
+    NEXT
+    Check(good = PASSES, "a = DIFF([literal], [...]) in a loop")
+    FOR i = 1 TO PASSES
+        a = DIFF(["N" + "x", UCASE$("r"), "A"], ["A"])
+    NEXT
+    Check(Joined(a) = "Nx;R;", "array1 literal built from expressions, in a loop")
+ENDSUB
+
+SUB CallAndCellAndField()
+    DIM a AS ARRAY = []
+    DIM rows AS ARRAY = [["N", "A", "R"], ["u", "v"]]
+    DIM m AS MAP = {"list": ["N", "A", "R"], "gone": "A"}
+    DIM i AS INTEGER
+    FOR i = 1 TO PASSES
+        a = DIFF(Letters(), RemoveList())
+    NEXT
+    Check(Joined(a) = "N;R;N;", "array1 as the answer of a function call, in a loop")
+    FOR i = 1 TO PASSES
+        a = DIFF(rows[0], [rows[0][1]])
+        Churn()
+    NEXT
+    Check(Joined(a) = "N;R;", "array1 as a cell of an array, in a loop")
+    FOR i = 1 TO PASSES
+        a = DIFF(m{"list"}, [m{"gone"}])
+        Churn()
+    NEXT
+    Check(Joined(a) = "N;R;", "array1 as a field of a map, in a loop")
+    Check(Joined(rows[0]) = "N;A;R;", "the array cell used as array1 stays valid")
+    Check(Joined(m{"list"}) = "N;A;R;", "the map field used as array1 stays valid")
+ENDSUB
+
+FUNC MissingFromSplit(wanted AS STRING) AS ARRAY
+    DIM missing AS ARRAY = []
+    DIM k$
+    missing = SPLIT(wanted, ",")
+    FOR EACH k$ IN SPLIT("b,d,zz,zz,zz,b,zz", ",")
+        missing = DIFF(missing, [k$])
+        Churn()
+    NEXT
+    RETURN missing
+ENDFUNC
+
+FUNC MissingFromKeys(present AS MAP) AS ARRAY
+    DIM wanted AS MAP = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}
+    DIM missing AS ARRAY = []
+    DIM k$
+    missing = MAP.KEYS(wanted)
+    FOR EACH k$ IN MAP.KEYS(present)
+        missing = DIFF(missing, [k$])
+        Churn()
+    NEXT
+    RETURN missing
+ENDFUNC
+
+SUB SplitAndKeys()
+    DIM r AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 10
+        r = MissingFromSplit("a,b,c,d,e")
+        Churn()
+        Check(Joined(r) = "a;c;e;", "array1 from SPLIT, array2 holding a FOR EACH variable, returned from a FUNC")
+        r = MissingFromKeys({"b": 0, "d": 0, "x": 0, "y": 0})
+        Churn()
+        Check(Joined(r) = "a;c;e;", "array1 from MAP.KEYS, array2 holding a FOR EACH variable, returned from a FUNC")
+    NEXT
+ENDSUB
+
+FUNC ResultOfLocal(n AS INTEGER) AS ARRAY
+    DIM src AS ARRAY = []
+    src = SPLIT("left,mid,right" + STR$(n), ",")
+    RETURN DIFF(src, ["mid"])
+ENDFUNC
+
+SUB ResultOutlivesSource()
+    DIM src AS ARRAY = ["one", "two", "three"]
+    DIM r AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 10
+        r = ResultOfLocal(i)
+        Churn()
+        Check(Joined(r) = "left;right" + STR$(i) + ";", "the result stays valid after array1 went out of scope")
+    NEXT
+    r = DIFF(src, ["two"])
+    src = ["new"]
+    Churn()
+    PRINT r
+    Check(r[0] = "one" ANDALSO r[1] = "three", "the result can be indexed after array1 was reassigned")
+ENDSUB
+
+SUB SourceOutlivesResult()
+    DIM src AS ARRAY = []
+    DIM i AS INTEGER
+    src = SPLIT("one,two,three", ",")
+    FOR i = 1 TO PASSES
+        DIM r AS ARRAY = DIFF(src, ["two"])
+        r = ["other"]
+        Churn()
+    NEXT
+    PRINT src
+    Check(Joined(src) = "one;two;three;", "the source stays valid after the result is gone")
+ENDSUB
+
+FUNC LoopInFunc() AS STRING
+    DIM a AS ARRAY = ["N", "R", "A"]
+    DIM i AS INTEGER
+    FOR i = 1 TO PASSES
+        a = DIFF(a, ["A"])
+    NEXT
+    RETURN Joined(a)
+ENDFUNC
+
+PRINT "main program"
+DIM top AS ARRAY = ["N", "R", "A"]
+DIM turn AS INTEGER
+FOR turn = 1 TO PASSES
+    top = DIFF(top, ["A"])
+    Churn()
+NEXT
+Check(Joined(top) = "N;R;", "the main program keeps working with a = DIFF(a, [...]) in a loop")
+Check(Joined(DIFF([1,2,2,3], [2])) = "1;3;", "DIFF([1,2,2,3], [2]) stays [1, 3]")
+
+PRINT "numbers and edges"
+NumberArrays()
+EdgeCases()
+PRINT "fresh DIM"
+FreshEveryPass()
+PRINT "literal"
+LiteralFirst()
+PRINT "call, cell, field"
+CallAndCellAndField()
+PRINT "SPLIT and MAP.KEYS"
+SplitAndKeys()
+PRINT "result outlives source"
+ResultOutlivesSource()
+PRINT "source outlives result"
+SourceOutlivesResult()
+PRINT "FOR, nothing removed"
+ForNothingRemoved()
+PRINT "FOR, tight"
+ForTightLoop()
+PRINT "FOR, something removed"
+ForSomethingRemoved()
+PRINT "FOR EACH"
+ForEachLoop()
+PRINT "DO"
+DoLoop()
+PRINT "FUNC"
+Check(LoopInFunc() = "N;R;", "a = DIFF(a, [...]) repeated in a FOR inside a FUNC")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

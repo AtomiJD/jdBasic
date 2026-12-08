@@ -1,0 +1,194 @@
+' On POSIX builds FILE.LIST and DIR$ with extended info give a symbolic link
+' to a regular file the type LINK.
+OPTION "EXPLICIT"
+
+IMPORT ARCHIVE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(label AS STRING, expected AS STRING, actual AS STRING)
+    Check(label + " | expected [" + expected + "] got [" + actual + "]", expected = actual)
+ENDSUB
+
+' Row of the entry with this file name, or -1; listings come in directory order
+FUNC RowOf(rows AS ARRAY, entry AS STRING) AS INTEGER
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        IF PATH.BASENAME$(rows[i, 0]) = entry THEN RETURN i
+    NEXT i
+    RETURN -1
+ENDFUNC
+
+FUNC KindOf(rows AS ARRAY, entry AS STRING) AS STRING
+    DIM i AS INTEGER = RowOf(rows, entry)
+    IF i < 0 THEN RETURN "(absent)"
+    RETURN rows[i, 2]
+ENDFUNC
+
+FUNC KindInFunc(p AS STRING, entry AS STRING) AS STRING
+    DIM rows AS ARRAY = FILE.LIST(p, TRUE)
+    RETURN KindOf(rows, entry)
+ENDFUNC
+
+SUB CheckInSub(label AS STRING, p AS STRING, entry AS STRING, expected AS STRING)
+    DIM rows AS ARRAY = FILE.LIST(p, TRUE)
+    CheckText(label, expected, KindOf(rows, entry))
+    CheckText(label + ", indexed directly", expected, FILE.LIST(p, TRUE)[0, 2])
+ENDSUB
+
+FUNC Echo(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+SUB MakeLink(target AS STRING, linkPath AS STRING)
+    DIM res AS MAP = OS.EXEC("ln", ["-s", target, linkPath])
+    Check("setup: ln -s " + target + " " + linkPath, res{"exit_code"} = 0)
+ENDSUB
+
+SUB CheckNames(label AS STRING, names AS ARRAY, expected AS STRING)
+    DIM kept AS STRING = ""
+    DIM sorted AS ARRAY = SORT(names)
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(sorted) - 1
+        IF sorted[i] <> "." AND sorted[i] <> ".." THEN kept = kept + sorted[i] + ";"
+    NEXT i
+    CheckText(label, expected, kept)
+ENDSUB
+
+SUB RunChecks(folder AS STRING)
+    DIM data AS STRING = folder + "/data.txt"
+    DIM lnk AS STRING = folder + "/lnk.txt"
+    MKDIR folder + "/sub"
+    TXTWRITER data, "hello"
+    TXTWRITER folder + "/sub/inner.txt", "abc"
+    MakeLink("data.txt", lnk)
+    MakeLink(data, folder + "/abs.txt")
+    MakeLink("lnk.txt", folder + "/chain.txt")
+    MakeLink("sub", folder + "/dirlnk")
+
+    ' directory name
+    DIM rows AS ARRAY = FILE.LIST(folder, TRUE)
+    CheckText("directory name: a link with a relative target is LINK", "LINK", KindOf(rows, "lnk.txt"))
+    CheckText("directory name: a link with an absolute target is LINK", "LINK", KindOf(rows, "abs.txt"))
+    CheckText("directory name: a link to a link to a file is LINK", "LINK", KindOf(rows, "chain.txt"))
+    CheckText("directory name: a regular file stays FILE", "FILE", KindOf(rows, "data.txt"))
+    CheckText("directory name: a directory stays DIR", "DIR", KindOf(rows, "sub"))
+    CheckText("directory name: a link to a directory answers DIR", "DIR", KindOf(rows, "dirlnk"))
+    CheckText("an absent entry has no row", "(absent)", KindOf(rows, "nothing.txt"))
+
+    DIM i AS INTEGER = RowOf(rows, "lnk.txt")
+    DIM j AS INTEGER = RowOf(rows, "data.txt")
+    Check("the link and its target are listed", i >= 0 AND j >= 0)
+    IF i >= 0 AND j >= 0 THEN
+        CheckText("the name column of a link is the link's name", "lnk.txt", rows[i, 0])
+        Check("the size of a LINK row is that of the target", rows[i, 1] = 5)
+        CheckText("the date of a LINK row is that of the target", rows[j, 3], rows[i, 3])
+        CheckText("the attributes of a LINK row are those of the target", rows[j, 4], rows[i, 4])
+        CheckText("a type cell held in a variable-indexed row is LINK", "LINK", rows[i][2])
+    ENDIF
+
+    ' the link's own path, in several forms
+    DIM one AS ARRAY = FILE.LIST(lnk, TRUE)
+    Check("the link's own path lists one row", LEN(one) = 1)
+    CheckText("own path in a variable: LINK", "LINK", KindOf(one, "lnk.txt"))
+    CheckText("own path indexed directly: LINK", "LINK", FILE.LIST(lnk, TRUE)[0, 2])
+    CheckText("own path from an expression: LINK", "LINK", FILE.LIST(folder + "/" + "lnk.txt", TRUE)[0, 2])
+    CheckText("own path from a function answer: LINK", "LINK", FILE.LIST(Echo(lnk), TRUE)[0, 2])
+    DIM paths AS ARRAY = [lnk, folder + "/abs.txt", folder + "/chain.txt"]
+    CheckText("own path from an array cell: LINK", "LINK", FILE.LIST(paths[0], TRUE)[0, 2])
+    CheckText("own path of an absolute link: LINK", "LINK", FILE.LIST(paths[1], TRUE)[0, 2])
+    CheckText("own path of a link to a link, the last array cell: LINK", "LINK", FILE.LIST(paths[2], TRUE)[0, 2])
+    DIM cfg AS MAP = {"p": lnk}
+    CheckText("own path from a map field: LINK", "LINK", FILE.LIST(cfg{"p"}, TRUE)[0, 2])
+    DIM extended AS BOOLEAN = TRUE
+    CheckText("extended_info from a variable: LINK", "LINK", FILE.LIST(lnk, extended)[0, 2])
+    CheckText("inside a FUNC: LINK", "LINK", KindInFunc(lnk, "lnk.txt"))
+    CheckInSub("inside a SUB: LINK", lnk, "lnk.txt", "LINK")
+    CheckText("own path of a regular file stays FILE", "FILE", FILE.LIST(data, TRUE)[0, 2])
+
+    ' wildcard
+    DIM wild AS ARRAY = FILE.LIST(folder + "/*.txt", TRUE)
+    Check("the wildcard lists the four .txt entries", LEN(wild) = 4)
+    CheckText("wildcard: relative link is LINK", "LINK", KindOf(wild, "lnk.txt"))
+    CheckText("wildcard: absolute link is LINK", "LINK", KindOf(wild, "abs.txt"))
+    CheckText("wildcard: link to a link is LINK", "LINK", KindOf(wild, "chain.txt"))
+    CheckText("wildcard: regular file stays FILE", "FILE", KindOf(wild, "data.txt"))
+    CheckText("wildcard inside a FUNC: LINK", "LINK", KindInFunc(folder + "/l?k.txt", "lnk.txt"))
+
+    ' a name that is a link to a directory lists what is inside it
+    DIM inside AS ARRAY = FILE.LIST(folder + "/dirlnk", TRUE)
+    CheckText("a link to a directory still lists its content", "FILE", KindOf(inside, "inner.txt"))
+
+    ' DIR$
+    DIM old AS ARRAY = DIR$(folder, TRUE)
+    CheckText("DIR$ directory name: LINK", "LINK", KindOf(old, "lnk.txt"))
+    CheckText("DIR$ directory name: absolute link is LINK", "LINK", KindOf(old, "abs.txt"))
+    CheckText("DIR$ directory name: link to a link is LINK", "LINK", KindOf(old, "chain.txt"))
+    CheckText("DIR$ regular file stays FILE", "FILE", KindOf(old, "data.txt"))
+    CheckText("DIR$ directory stays DIR", "DIR", KindOf(old, "sub"))
+    CheckText("DIR$ link to a directory answers DIR", "DIR", KindOf(old, "dirlnk"))
+    CheckText("DIR$ own path indexed directly: LINK", "LINK", DIR$(lnk, TRUE)[0, 2])
+    DIM oldWild AS ARRAY = DIR$(folder + "/*.txt", TRUE)
+    CheckText("DIR$ wildcard: LINK", "LINK", KindOf(oldWild, "lnk.txt"))
+
+    ' flat listing
+    DIM allNames AS STRING = "abs.txt;chain.txt;data.txt;dirlnk;lnk.txt;sub;"
+    CheckNames("the flat listing of a directory holds the plain names", FILE.LIST(folder), allNames)
+    CheckNames("the flat listing with extended_info FALSE is the same", FILE.LIST(folder, FALSE), allNames)
+    CheckNames("the flat DIR$ listing is the same", DIR$(folder), allNames)
+
+    ' current directory
+    DIM home AS STRING = PATH.ABS$(".")
+    CD folder
+    DIM here AS ARRAY = FILE.LIST("*", TRUE)
+    CheckText("bare listing with *: LINK", "LINK", KindOf(here, "lnk.txt"))
+    CheckText("bare listing with *: link to a link is LINK", "LINK", KindOf(here, "chain.txt"))
+    CheckText("bare listing with *: regular file stays FILE", "FILE", KindOf(here, "data.txt"))
+    CheckText("bare listing with *: directory stays DIR", "DIR", KindOf(here, "sub"))
+    CheckText("listing of '.': LINK", "LINK", KindInFunc(".", "lnk.txt"))
+    CheckText("relative own path: LINK", "LINK", FILE.LIST("lnk.txt", TRUE)[0, 2])
+    CheckText("bare DIR$ listing: LINK", "LINK", KindOf(DIR$("*", TRUE), "lnk.txt"))
+    CD home
+
+    ' ARCHIVE.FROMFOLDER keeps packing a linked file with the target's content
+    DIM h AS INTEGER = ARCHIVE.FROMFOLDER(folder)
+    DIM wanted AS ARRAY = ["data.txt", "lnk.txt", "abs.txt", "chain.txt"]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(wanted) - 1
+        DIM at AS INTEGER = ARCHIVE.FIND(h, wanted[k])
+        Check("FROMFOLDER packs " + wanted[k], at >= 0)
+        IF at >= 0 THEN
+            CheckText("FROMFOLDER packs " + wanted[k] + " as a file", "file", ARCHIVE.KIND$(h, at))
+            CheckText("FROMFOLDER gives " + wanted[k] + " the target's content", "hello", ARCHIVE.DATA$(h, at))
+        ENDIF
+    NEXT k
+    ARCHIVE.FREE(h)
+ENDSUB
+
+IF OS.GETOS$() = "WINDOWS" THEN
+    PRINT "skipped: symbolic link checks are for POSIX builds"
+ELSE
+    DIM startDir AS STRING = PATH.ABS$(".")
+    DIM workDir AS STRING = MKTEMP$("symlink")
+    MKDIR workDir
+    TRY
+        RunChecks(workDir)
+    CATCH
+        Check("the checks run without an error | got [" + ERRMSG$ + "]", FALSE)
+    ENDTRY
+    CD startDir
+    DIM cleaned AS MAP = OS.EXEC("rm", ["-rf", workDir])
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

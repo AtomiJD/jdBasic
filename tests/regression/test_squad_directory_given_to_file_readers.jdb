@@ -1,0 +1,253 @@
+' BINREADER$, CSVREADER, CSVHEADER and PDF.TEXT$ raise a catchable error when
+' the path names an existing directory:
+' "<NAME>: Cannot open file: <path as passed> is a directory".
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NL AS STRING = CHR$(10)
+DIM NO_ERROR AS STRING = "(no error)"
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$, expected$, actual$)
+    Check(label$ + " | expected [" + expected$ + "] got [" + actual$ + "]", expected$ = actual$)
+ENDSUB
+
+FUNC Echo$(t$) AS STRING
+    RETURN t$
+ENDFUNC
+
+' 0 BINREADER$, 1..4 the forms of CSVREADER, 5..6 of CSVHEADER, 7 PDF.TEXT$
+FUNC ReaderName$(sel AS INTEGER) AS STRING
+    IF sel = 0 THEN RETURN "BINREADER$"
+    IF sel <= 4 THEN RETURN "CSVREADER"
+    IF sel <= 6 THEN RETURN "CSVHEADER"
+    RETURN "PDF.TEXT$"
+ENDFUNC
+
+FUNC ErrorOf$(sel AS INTEGER, p$) AS STRING
+    DIM content_read AS STRING
+    DIM rows AS ARRAY
+    DIM kinds AS ARRAY = ["STRING", "INTEGER"]
+    DIM msg AS STRING = NO_ERROR
+    TRY
+        IF sel = 0 THEN
+            content_read = BINREADER$(p$)
+        ELSEIF sel = 1 THEN
+            rows = CSVREADER(p$)
+        ELSEIF sel = 2 THEN
+            rows = CSVREADER(p$, ";")
+        ELSEIF sel = 3 THEN
+            rows = CSVREADER(p$, ",", TRUE)
+        ELSEIF sel = 4 THEN
+            rows = CSVREADER(p$, ",", FALSE, kinds)
+        ELSEIF sel = 5 THEN
+            rows = CSVHEADER(p$)
+        ELSEIF sel = 6 THEN
+            rows = CSVHEADER(p$, ";")
+        ELSE
+            content_read = PDF.TEXT$(p$)
+        ENDIF
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+SUB CheckDirectory(what$, d$)
+    DIM sel AS INTEGER
+    FOR sel = 0 TO 7
+        CheckText(ReaderName$(sel) + " (form " + STR$(sel) + ") of " + what$ + " says it is a directory", ReaderName$(sel) + ": Cannot open file: " + d$ + " is a directory", ErrorOf$(sel, d$))
+    NEXT sel
+ENDSUB
+
+SUB CheckMissing(what$, p$)
+    DIM sel AS INTEGER
+    FOR sel = 0 TO 7
+        CheckText(ReaderName$(sel) + " (form " + STR$(sel) + ") of " + what$ + " raises cannot open file", ReaderName$(sel) + ": Cannot open file: " + p$, ErrorOf$(sel, p$))
+    NEXT sel
+ENDSUB
+
+DIM relDir AS STRING = "squad_dirread_" + TRIM$(STR$(OS.PID())) + ".d"
+DIM absDir AS STRING = MKTEMP$("dirread") + ".d"
+MKDIR relDir
+MKDIR absDir
+
+CheckDirectory(".", ".")
+CheckDirectory("..", "..")
+CheckDirectory("./", "./")
+CheckDirectory("../", "../")
+CheckDirectory("a relative directory", relDir)
+CheckDirectory("a relative directory with trailing slash", relDir + "/")
+CheckDirectory("an absolute directory", absDir)
+CheckDirectory("an absolute directory with trailing slash", absDir + "/")
+
+' The path written at the call itself, in each kind of expression
+DIM content_read AS STRING
+DIM rows AS ARRAY
+DIM cells AS ARRAY = ["x", relDir]
+DIM fields AS MAP
+fields{"dir"} = relDir
+DIM wantBin AS STRING = "BINREADER$: Cannot open file: "
+DIM wantCsv AS STRING = "CSVREADER: Cannot open file: "
+DIM wantHead AS STRING = "CSVHEADER: Cannot open file: "
+DIM wantPdf AS STRING = "PDF.TEXT$: Cannot open file: "
+DIM tail AS STRING = " is a directory"
+DIM msg AS STRING
+
+msg = NO_ERROR
+TRY
+    content_read = BINREADER$(".")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$ of a literal directory", wantBin + "." + tail, msg)
+msg = NO_ERROR
+TRY
+    rows = CSVREADER("..")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVREADER of a literal directory", wantCsv + ".." + tail, msg)
+msg = NO_ERROR
+TRY
+    rows = CSVHEADER(".")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVHEADER of a literal directory", wantHead + "." + tail, msg)
+msg = NO_ERROR
+TRY
+    content_read = PDF.TEXT$("..")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PDF.TEXT$ of a literal directory", wantPdf + ".." + tail, msg)
+
+msg = NO_ERROR
+TRY
+    content_read = BINREADER$(relDir)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$ of a variable", wantBin + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    rows = CSVREADER(relDir + "/", ",", TRUE)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVREADER of an expression", wantCsv + relDir + "/" + tail, msg)
+msg = NO_ERROR
+TRY
+    rows = CSVHEADER(cells[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVHEADER of the last array cell", wantHead + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    content_read = PDF.TEXT$(fields{"dir"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PDF.TEXT$ of a map field", wantPdf + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    content_read = BINREADER$(cells[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$ of an array cell", wantBin + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    content_read = BINREADER$(fields{"dir"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$ of a map field", wantBin + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    rows = CSVREADER(Echo$(relDir))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVREADER of a FUNC result", wantCsv + relDir + tail, msg)
+msg = NO_ERROR
+TRY
+    content_read = PDF.TEXT$(Echo$(absDir))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PDF.TEXT$ of a FUNC result", wantPdf + absDir + tail, msg)
+
+' Missing paths
+CheckMissing("a missing relative path", relDir + "/absent.csv")
+CheckMissing("a missing absolute path", absDir + "/absent")
+
+' Existing files are read as before
+DIM binFile AS STRING = absDir + "/data.bin"
+DIM raw AS STRING = "A" + CHR$(0) + "B" + CHR$(13) + CHR$(10) + "C"
+BINWRITER binFile, raw
+content_read = BINREADER$(binFile)
+Check("BINREADER$ reads all 6 bytes of a file", LEN(content_read) = 6)
+Check("BINREADER$ preserves raw bytes", content_read = raw)
+
+DIM csvFile AS STRING = relDir + "/data.csv"
+BINWRITER csvFile, "name,qty" + NL + "apple,3" + NL + "pear,5" + NL
+rows = CSVREADER(csvFile, ",", TRUE)
+Check("CSVREADER with has_header reads 2 rows", LEN(rows) = 2)
+CheckText("CSVREADER reads the first cell", "apple", rows[0][0])
+Check("CSVREADER reads the last cell as a number", rows[1][1] = 5)
+rows = CSVHEADER(csvFile)
+Check("CSVHEADER returns 2 column names", LEN(rows) = 2)
+CheckText("CSVHEADER returns the first name", "name", rows[0])
+CheckText("CSVHEADER returns the last name", "qty", rows[1])
+
+DIM pdfFile AS STRING = absDir + "/hello.pdf"
+DIM content AS STRING = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET" + NL
+DIM doc AS STRING = "%PDF-1.4" + NL
+doc = doc + "1 0 obj" + NL + "<< /Type /Catalog /Pages 2 0 R >>" + NL + "endobj" + NL
+doc = doc + "2 0 obj" + NL + "<< /Type /Pages /Kids [3 0 R] /Count 1 >>" + NL + "endobj" + NL
+doc = doc + "3 0 obj" + NL + "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>" + NL + "endobj" + NL
+doc = doc + "4 0 obj" + NL + "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>" + NL + "endobj" + NL
+doc = doc + "5 0 obj" + NL + "<< /Length " + TRIM$(STR$(LEN(content))) + " >>" + NL + "stream" + NL + content + "endstream" + NL + "endobj" + NL
+doc = doc + "trailer" + NL + "<< /Root 1 0 R /Size 6 >>" + NL + "%%EOF" + NL
+BINWRITER pdfFile, doc
+CheckText("PDF.TEXT$ reads an existing PDF", "Hello", TRIM$(PDF.TEXT$(pdfFile)))
+
+' Empty file
+DIM emptyFile AS STRING = absDir + "/empty"
+BINWRITER emptyFile, ""
+DIM sel AS INTEGER
+FOR sel = 0 TO 7
+    CheckText(ReaderName$(sel) + " (form " + STR$(sel) + ") reads an empty file without an error", NO_ERROR, ErrorOf$(sel, emptyFile))
+NEXT sel
+TRY
+    Check("BINREADER$ of an empty file is an empty string", BINREADER$(emptyFile) = "")
+    rows = CSVREADER(emptyFile)
+    Check("CSVREADER of an empty file is an empty array", LEN(rows) = 0)
+    rows = CSVHEADER(emptyFile)
+    Check("CSVHEADER of an empty file is an empty array", LEN(rows) = 0)
+    Check("PDF.TEXT$ of an empty file is an empty string", PDF.TEXT$(emptyFile) = "")
+CATCH
+    Check("reading an empty file does not raise: " + ERRMSG$, FALSE)
+ENDTRY
+
+KILL binFile
+KILL csvFile
+KILL pdfFile
+KILL emptyFile
+RMDIR relDir
+RMDIR absDir
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

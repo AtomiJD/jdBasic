@@ -989,6 +989,11 @@ parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
+A parameter of a `TYPE` method declared `AS BOOLEAN` shows as `TRUE` or `FALSE`
+in the body. Compiled, a number handed to it is `TRUE` when it is not 0, and a
+text literal or text cell passed directly is read as `VAL` reads it; the
+interpreter keeps the argument as it is.
+
 In a direct call, an untyped parameter that holds a `TYPE` instance reads and
 writes the instance's fields as `q.field` and calls its methods as
 `q.Method(args)`, in both backends, and a write is visible to the caller. The
@@ -1591,16 +1596,16 @@ echo "? 6 * 7" | jdbasic --repl-script -
   * If `extended_info` is `TRUE`, it returns a **2D Matrix** (Nx5) containing details for each file:
     * **Col 0**: Filename (String)
     * **Col 1**: Size in bytes (Number)
-    * **Col 2**: Type ("FILE", "DIR", "LINK")
+    * **Col 2**: Type ("FILE", "DIR", "LINK"). On Linux and macOS a symbolic link to a file is `"LINK"`, with the size, date and attributes of its target; a symbolic link to a directory is `"DIR"`.
     * **Col 3**: Date of the last change in local time (YYYY-MM-DD HH:MM:SS)
     * **Col 4**: Attributes ("R", "W", "X", etc.)
-* **`CD "path"`**: Changes the current working directory.
+* **`CD "path"`**: Changes the current working directory. A path that cannot be entered (missing, or a file) raises `Cannot change to directory: <path>`.
 * **`PWD`**: Prints the current working directory.
 * **`MKDIR "path"`**: Creates a new directory and any missing parent directories (like `mkdir -p`). An existing directory is fine; a path that cannot be created raises an error.
 * **`RMDIR "path"`**: Removes an empty directory.
 * **`KILL "filename"`**: Deletes a file.
 * **`FILE.MOVE(source$, target$, [overwrite]) -> boolean`**: Moves or renames a file or a directory. When `target$` is an existing directory, the file keeps its name inside it. An existing target file is replaced only when `overwrite` is `TRUE`; otherwise, and on any other failure, the call raises an error. A file can move to another drive, a directory only within one. Answers `TRUE`.
-* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error. Answers `TRUE`.
+* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error, and so is a source and target that are the same file on disk (another spelling of the path, a symbolic or a hard link); the file stays as it was. Answers `TRUE`.
 * **`FILE.RECYCLE(path$) -> boolean`**: Moves a file or folder to the recycle bin, from where it can be put back, without asking. On Linux it goes to the desktop's trash (`~/.local/share/Trash`), on macOS to `~/.Trash`. `FALSE` when `path$` does not exist or cannot be moved there (on Linux, a file on another drive than the trash).
 
 File and directory names are UTF-8 like every other string. On Windows a program, interpreted or compiled with `-c`, runs with UTF-8 as its code page, so `"Rechnung Müller.pdf"` reaches the disk with that name and `FILE.LIST` lists names the way Explorer shows them (Windows 10 version 1903 or later).
@@ -2605,20 +2610,20 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 ### File I/O Functions
 
-* **`TXTREADER$(filename$, [encoding$])`**: Reads an entire text file into a single string variable. If the optional `encoding$` argument is given, the file's bytes are decoded from that codepage to UTF-8 for the returned string. Default (no arg, `""`, or `"utf-8"`) passes the bytes through and leaves out a leading UTF-8 byte order mark, the one Notepad and PowerShell 5 write. `"utf-8-bom"`, `"utf-16le-bom"` and `"utf-16be-bom"` drop a leading byte order mark on read and write one with `TXTWRITER` (at the start of a file only - an append to a file with content adds none); `"utf-16le"` / `"utf-16be"` write UTF-16 without one. Supported codepage names: `"cp1252"` / `"windows-1252"` / `"latin1"`, `"cp850"`, `"cp437"`, `"cp1250"`, `"cp1251"`, `"cp936"`, `"cp932"`. Codepage decoding is Windows-only; other platforms only support pass-through.
+* **`TXTREADER$(filename$, [encoding$])`**: Reads an entire text file into a single string variable. If the optional `encoding$` argument is given, the file's bytes are decoded from that codepage to UTF-8 for the returned string. Default (no arg, `""`, or `"utf-8"`) passes the bytes through and leaves out a leading UTF-8 byte order mark, the one Notepad and PowerShell 5 write. `"utf-8-bom"`, `"utf-16le-bom"` and `"utf-16be-bom"` drop a leading byte order mark on read and write one with `TXTWRITER` (at the start of a file only - an append to a file with content adds none); `"utf-16le"` / `"utf-16be"` write UTF-16 without one. Supported codepage names: `"cp1252"` / `"windows-1252"` / `"latin1"`, `"cp850"`, `"cp437"`, `"cp1250"`, `"cp1251"`, `"cp936"`, `"cp932"`. Codepage decoding is Windows-only; other platforms only support pass-through. A file that cannot be opened raises `TXTREADER$: Cannot open file: <path>`, with ` is a directory` appended when the path names a directory. An `encoding$` that is none of these names raises `TXTREADER$: unknown encoding: <name>`.
 * **`TXTENCODING$(filename$) -> string$`**: Guesses a text file's encoding the way Windows Notepad does and answers a name `TXTREADER$` and `TXTWRITER` take: `"utf-8-bom"`, `"utf-16le-bom"` or `"utf-16be-bom"` when a byte order mark says so, `"utf-16le"`/`"utf-16be"` for the UTF-16 NUL pattern of a file without one, `"utf-8"` for well-formed UTF-8 (plain ASCII included), otherwise `"cp1252"`. Open and save a file in its own encoding with `enc$ = TXTENCODING$(f$)`, `TXTREADER$(f$, enc$)`, `TXTWRITER f$, text$, FALSE, enc$`.
-* **`TXTWRITER filename$, content$, [append], [encoding$]`**: Writes a string variable to a text file. The optional 3rd argument `append` (boolean) chooses overwrite (`FALSE`, default) vs. append. The optional 4th argument `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as `TXTREADER$`. The file is written in binary mode, so no newline translation is performed. Example for round-tripping a VBA `.bas` export:
+* **`TXTWRITER filename$, content$, [append], [encoding$]`**: Writes a string variable to a text file. The optional 3rd argument `append` (boolean) chooses overwrite (`FALSE`, default) vs. append. The optional 4th argument `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as `TXTREADER$`. The file is written in binary mode, so no newline translation is performed. The whole string is written, every `CHR$(0)` and what follows it included, with or without `encoding$`. A file that cannot be written (the parent directory is missing, or the path names a directory) raises `TXTWRITER: Cannot write file: <path>`. An unknown `encoding$` raises `TXTWRITER: unknown encoding: <name>` before the file is touched: nothing is created, overwritten or appended. Example for round-tripping a VBA `.bas` export:
 
     ```basic
     DIM src$ = TXTREADER$("modAuftragFachlich.bas", "cp1252")
     src$ = REPLACE$(src$, "Datensätze", "Datensätze (geprüft)")
     TXTWRITER "modAuftragFachlich.bas", src$, FALSE, "cp1252"
     ```
-* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`.
-* **`CSVHEADER(filename$, [delimiter$]) -> array`**: Returns the first line of a CSV file as a string array of column names (which `CSVREADER` discards when `has_header` is set).
+* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. An `"INTEGER"` column reads a whole number inside the signed 64-bit range exactly. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`. A path that names a directory raises `Cannot open file: <path> is a directory`.
+* **`CSVHEADER(filename$, [delimiter$]) -> array`**: Returns the first line of a CSV file as a string array of column names (which `CSVREADER` discards when `has_header` is set). A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`CSVWRITER filename$, array, [delimiter$], [header_array], [digits]`**: Writes a 2D array to a CSV file. A text field that holds the delimiter, a quote or a line break is written in double quotes, with `""` for a quote, so `CSVREADER` reads it back unchanged. A number is written with 6 significant digits; `digits` (1 to 17) writes it with that many instead, 17 for a round trip of every double.
-* **`BINREADER$(filename$) -> string$`**: Reads the entire content of a binary file into a single string. Unlike `TXTREADER$`, this preserves raw bytes (including null bytes, `CHR$(0)`) and performs no newline translation.
-* **`PDF.TEXT$(filename$) -> string$`**: Extracts the text of a PDF file with the built-in PDF extractor (uncompressed streams, FlateDecode, ASCIIHex/ASCII85). A font embedded as a TrueType subset shows its text as glyph indices, which say nothing about the characters; the extractor reads that font's `/ToUnicode` CMap and answers the characters, so a page set in an embedded font comes back as text and not as glyph bytes. Words are separated by where the text sits on the page: the extractor follows the text position and the glyph widths, and puts a space where the next piece of text starts on a new line or leaves a gap, so a file that places every glyph on its own reads as words. Encrypted or image-only PDFs yield only what is decodable. The same extractor backs `AI.RAG_ADD_FILE` for `.pdf` sources.
+* **`BINREADER$(filename$) -> string$`**: Reads the entire content of a binary file into a single string. Unlike `TXTREADER$`, this preserves raw bytes (including null bytes, `CHR$(0)`) and performs no newline translation. A path that names a directory raises `Cannot open file: <path> is a directory`.
+* **`PDF.TEXT$(filename$) -> string$`**: Extracts the text of a PDF file with the built-in PDF extractor (uncompressed streams, FlateDecode, ASCIIHex/ASCII85). A font embedded as a TrueType subset shows its text as glyph indices, which say nothing about the characters; the extractor reads that font's `/ToUnicode` CMap and answers the characters, so a page set in an embedded font comes back as text and not as glyph bytes. Words are separated by where the text sits on the page: the extractor follows the text position and the glyph widths, and puts a space where the next piece of text starts on a new line or leaves a gap, so a file that places every glyph on its own reads as words. Encrypted or image-only PDFs yield only what is decodable. The same extractor backs `AI.RAG_ADD_FILE` for `.pdf` sources. A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`BINWRITER filename$, data$`**: Writes a raw string of bytes to a file, overwriting it.
 
 #### ZIP archives
@@ -2688,7 +2693,7 @@ SQL.CLOSE(db)
 * **`DATE.PARTS(date [, tz_hours]) -> object`**: Breaks a `DateTime` into a map with keys `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0=Sunday ... 6=Saturday), `yday` (1..366). With `tz_hours` the wall-clock fields reflect the chosen offset.
 * **`YEAR(date)`**, **`MONTH(date)`**, **`DAY(date)`**: Extract the year (four digits), month (1-12), or day of month (1-31) from a `DateTime`. Text in a form `CVDATE` takes is read as that date, on both backends.
 * **`HOUR(date)`**, **`MINUTE(date)`**, **`SECOND(date)`**: Extract the time-of-day components. Text in a form `CVDATE` takes is read as that date, on both backends.
-* **`WEEKDAY(date) -> number`**: Returns the day of the week (0=Sunday ... 6=Saturday).
+* **`WEEKDAY(date) -> number`**: Returns the day of the week (0=Sunday ... 6=Saturday). Each of these seven raises "NAME: expected at least 1 argument(s), got 0" when called without an argument, on both backends.
 * **`EOMONTH(date [, offset_months]) -> DateTime`**: Returns the last day (midnight, local) of the month `offset_months` away from `date` (Excel-style; `offset` defaults to 0). Days-in-month is then just `DAY(EOMONTH(d))`, with leap years handled and no lookup table. Vectorises element-wise over a date array.
 * **`DATERANGE(start, end [, unit$="D"] [, step=1]) -> array`**: Array of `DateTime`s from `start` to `end` **inclusive**, stepping by `step` units. Calendar units `D`/`W`/`M`/`Y` advance by whole local calendar days/weeks/months/years (DST-safe: a "day" never drifts by an hour); clock units `H`/`N`/`S` advance by fixed seconds. A negative `step` counts down. Example: `DATERANGE(checkin, checkout, "D")`.
 
@@ -5367,8 +5372,8 @@ ASYNC FUNC is usable from any other.
 
 | Native | Signature | Behaviour |
 |---|---|---|
-| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened. |
-| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. |
+| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened; a directory throws `Cannot open file: <path> is a directory`. |
+| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. A directory throws as in `OPEN_LINES`. |
 | `FILE.READLINE$(handle)` | `handle → STRING` | Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed. |
 | `FILE.AT_EOF(handle)` | `handle → BOOLEAN` | Non-tail: true after the last line. Tail: only true once `FILE.CLOSE` has been called. |
 | `FILE.CLOSE(handle)` | `handle` | Idempotent. Wakes any tail reader within ~50ms. |
