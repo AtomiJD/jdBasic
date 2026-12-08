@@ -1594,7 +1594,7 @@ echo "? 6 * 7" | jdbasic --repl-script -
   * If `extended_info` is `TRUE`, it returns a **2D Matrix** (Nx5) containing details for each file:
     * **Col 0**: Filename (String)
     * **Col 1**: Size in bytes (Number)
-    * **Col 2**: Type ("FILE", "DIR", "LINK")
+    * **Col 2**: Type ("FILE", "DIR", "LINK"). On Linux and macOS a symbolic link to a file is `"LINK"`, with the size, date and attributes of its target; a symbolic link to a directory is `"DIR"`.
     * **Col 3**: Date of the last change in local time (YYYY-MM-DD HH:MM:SS)
     * **Col 4**: Attributes ("R", "W", "X", etc.)
 * **`CD "path"`**: Changes the current working directory. A path that cannot be entered (missing, or a file) raises `Cannot change to directory: <path>`.

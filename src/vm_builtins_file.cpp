@@ -442,7 +442,7 @@ void VM::register_file_builtins() {
             FindClose(hFind);
         }
 #else
-        // POSIX: opendir + readdir + stat. Pattern-matching uses fnmatch on
+        // POSIX: opendir + readdir + stat, lstat to spot links. Pattern-matching uses fnmatch on
         // the basename. If the pattern has no slash and no glob chars, treat
         // it as a directory listing of the cwd.
 #ifdef ESP32
@@ -486,7 +486,12 @@ void VM::register_file_builtins() {
                     if (stat(full.c_str(), &st) == 0) {
                         size = (int64_t)st.st_size;
                         if (S_ISDIR(st.st_mode)) type = "DIR";
-                        else if (S_ISLNK(st.st_mode)) type = "LINK";
+#ifndef JDB_MCU
+                        // stat answers for the target, lstat for the entry itself
+                        struct stat lst;
+                        if (type != "DIR" && lstat(full.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode))
+                            type = "LINK";
+#endif
                         if ((st.st_mode & S_IWUSR) == 0) attr = "R";
                         struct tm tmbuf{};
                         struct tm* tmv = jdb_cal::local_tm(st.st_mtime, tmbuf) ? &tmbuf : nullptr;
