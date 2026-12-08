@@ -464,7 +464,11 @@ void VM::register_file_builtins() {
             base_pat = "*";
         } else {
             size_t sl = pattern.find_last_of('/');
-            if (sl != std::string::npos) { dir_part = pattern.substr(0, sl); base_pat = pattern.substr(sl + 1); }
+            if (sl != std::string::npos) {
+                // a leading slash alone names the root directory
+                dir_part = pattern.substr(0, sl == 0 ? 1 : sl);
+                base_pat = pattern.substr(sl + 1);
+            }
             if (base_pat.empty()) base_pat = "*";
         }
         DIR* d = opendir(dir_part.c_str());

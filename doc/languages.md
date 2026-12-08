@@ -1591,7 +1591,7 @@ echo "? 6 * 7" | jdbasic --repl-script -
 ### Filesystem
 
 * **`DIR [path]`**: Lists files and directories. Supports wildcards like `*` and `?`.
-* **`FILE.LIST(wildcard$, [extended_info]) -> Array`**: Lists files and directories matching the pattern.
+* **`FILE.LIST(wildcard$, [extended_info]) -> Array`**: Lists files and directories matching the pattern. A pattern directly under the root, such as `"/tm*"`, is matched against the entries of `/`.
   * If `extended_info` is `FALSE` (default), it returns a **1D Array** of filenames.
   * If `extended_info` is `TRUE`, it returns a **2D Matrix** (Nx5) containing details for each file:
     * **Col 0**: Filename (String)

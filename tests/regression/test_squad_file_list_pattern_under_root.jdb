@@ -1,0 +1,195 @@
+' A FILE.LIST or DIR pattern whose only slash is the leading one is matched
+' against the entries of the root directory.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(label AS STRING, expected AS STRING, actual AS STRING)
+    Check(label + " | expected [" + expected + "] got [" + actual + "]", expected = actual)
+ENDSUB
+
+' Sorted entry names, one per ";", without "." and ".."
+FUNC Joined(names AS ARRAY) AS STRING
+    DIM listed AS STRING = ""
+    IF LEN(names) = 0 THEN RETURN listed
+    DIM plain AS ARRAY = []
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(names) - 1
+        plain = APPEND(plain, PATH.BASENAME$(names[i]))
+    NEXT i
+    DIM ordered AS ARRAY = SORT(plain)
+    FOR i = 0 TO LEN(ordered) - 1
+        IF ordered[i] <> "." AND ordered[i] <> ".." THEN listed = listed + ordered[i] + ";"
+    NEXT i
+    RETURN listed
+ENDFUNC
+
+FUNC HasName(names AS ARRAY, entry AS STRING) AS BOOLEAN
+    RETURN INSTR(";" + Joined(names), ";" + entry + ";") >= 0
+ENDFUNC
+
+' The names of the root listing that begin with a prefix; length 0 means any length
+FUNC RootNames(prefix AS STRING, size AS INTEGER) AS STRING
+    DIM all AS ARRAY = FILE.LIST("/")
+    DIM kept AS ARRAY = []
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(all) - 1
+        DIM entry AS STRING = PATH.BASENAME$(all[i])
+        IF LEFT$(entry, LEN(prefix)) = prefix AND (size = 0 OR LEN(entry) = size) THEN kept = APPEND(kept, entry)
+    NEXT i
+    RETURN Joined(kept)
+ENDFUNC
+
+FUNC RowOf(rows AS ARRAY, entry AS STRING) AS INTEGER
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        IF PATH.BASENAME$(rows[i, 0]) = entry THEN RETURN i
+    NEXT i
+    RETURN -1
+ENDFUNC
+
+FUNC Echo(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+FUNC ListInFunc(p AS STRING) AS STRING
+    RETURN Joined(FILE.LIST(p))
+ENDFUNC
+
+FUNC LiteralInFunc() AS STRING
+    RETURN Joined(FILE.LIST("/tm*"))
+ENDFUNC
+
+SUB CheckRow(label AS STRING, rows AS ARRAY, entry AS STRING)
+    DIM i AS INTEGER = RowOf(rows, entry)
+    Check(label + ": " + entry + " is listed", i >= 0)
+    IF i < 0 THEN RETURN
+    DIM reference AS ARRAY = FILE.LIST("/", TRUE)
+    DIM j AS INTEGER = RowOf(reference, entry)
+    Check(label + ": " + entry + " is in the root listing", j >= 0)
+    IF j < 0 THEN RETURN
+    Check(label + ": the row of " + entry + " has 5 columns", LEN(rows[i]) = 5)
+    CheckText(label + ": " + entry + " is DIR", "DIR", rows[i, 2])
+    Check(label + ": " + entry + " has the size of the root entry", rows[i, 1] = reference[j, 1])
+    ' other processes write into /tmp, so only the quiet directories compare dates
+    IF entry <> "tmp" THEN
+        CheckText(label + ": " + entry + " has the date of the root entry", FILE.STAT("/" + entry){"mtime"}, rows[i, 3])
+    ENDIF
+ENDSUB
+
+SUB CheckRootPatterns()
+    DIM everything AS STRING = Joined(FILE.LIST("/"))
+    Check("setup: the root listing holds tmp", HasName(FILE.LIST("/"), "tmp"))
+
+    CheckText("/* answers the entries of /", everything, Joined(FILE.LIST("/*")))
+    CheckText("/* with extended_info FALSE answers the entries of /", everything, Joined(FILE.LIST("/*", FALSE)))
+
+    Check("/tm* includes tmp", HasName(FILE.LIST("/tm*"), "tmp"))
+    Check("/tm? includes tmp", HasName(FILE.LIST("/tm?"), "tmp"))
+    CheckText("/tm* is matched against the root entries", RootNames("tm", 0), Joined(FILE.LIST("/tm*")))
+    CheckText("/tm? matches the three-letter root entries in tm", RootNames("tm", 3), Joined(FILE.LIST("/tm?")))
+
+    CheckText("a root pattern matching nothing is empty", "0", STR$(LEN(FILE.LIST("/no_such_name_*"))))
+    CheckText("a root pattern matching nothing is empty with extended_info", "0", STR$(LEN(FILE.LIST("/no_such_name_*", TRUE))))
+
+    DIM wanted AS STRING = RootNames("tm", 0)
+    DIM pat AS STRING = "/tm*"
+    CheckText("pattern in a variable", wanted, Joined(FILE.LIST(pat)))
+    DIM stem AS STRING = "tm"
+    CheckText("pattern from an expression", wanted, Joined(FILE.LIST("/" + stem + "*")))
+    CheckText("pattern from a call result", wanted, Joined(FILE.LIST(Echo(pat))))
+    DIM cells AS ARRAY = ["/no_such_name_*", "/tm*"]
+    CheckText("pattern from the last array cell", wanted, Joined(FILE.LIST(cells[1])))
+    DIM cfg AS MAP = {"p": "/tm*"}
+    CheckText("pattern from a map field", wanted, Joined(FILE.LIST(cfg{"p"})))
+    CheckText("pattern handed into a FUNC", wanted, ListInFunc(pat))
+    CheckText("literal pattern inside a FUNC", wanted, LiteralInFunc())
+
+    CheckRow("/tm* with extended_info", FILE.LIST("/tm*", TRUE), "tmp")
+    CheckRow("/tm? with extended_info", FILE.LIST(pat + "", TRUE), "tmp")
+    CheckRow("/et? with extended_info", FILE.LIST("/et?", TRUE), "etc")
+    DIM extended AS BOOLEAN = TRUE
+    DIM rows AS ARRAY = FILE.LIST("/*", extended)
+    CheckRow("/* with extended_info", rows, "tmp")
+    CheckRow("/* with extended_info", rows, "etc")
+    CheckRow("/* with extended_info", rows, "usr")
+ENDSUB
+
+SUB CheckDirStatement()
+    DIM shown AS STRING = ""
+    OUTPUT.CAPTURE_BEGIN
+    DIR "/tm*"
+    shown = OUTPUT.CAPTURE_END$()
+    Check("DIR /tm* lists tmp", INSTR(shown, "tmp") >= 0)
+
+    DIM pat AS STRING = "/tm?"
+    OUTPUT.CAPTURE_BEGIN
+    DIR pat
+    shown = OUTPUT.CAPTURE_END$()
+    Check("DIR with /tm? in a variable lists tmp", INSTR(shown, "tmp") >= 0)
+
+    OUTPUT.CAPTURE_BEGIN
+    DIR "/no_such_name_*"
+    shown = OUTPUT.CAPTURE_END$()
+    Check("DIR of a root pattern matching nothing shows 0 item(s)", INSTR(shown, "0 item(s)") >= 0)
+
+    OUTPUT.CAPTURE_BEGIN
+    DIR "/etc/host*"
+    shown = OUTPUT.CAPTURE_END$()
+    Check("DIR /etc/host* still lists hosts", INSTR(shown, "hosts") >= 0)
+ENDSUB
+
+SUB CheckUnchanged()
+    Check("/ still lists tmp", HasName(FILE.LIST("/"), "tmp"))
+    Check("/ still lists etc", HasName(FILE.LIST("/"), "etc"))
+    CheckText("//* answers the entries of /", Joined(FILE.LIST("/")), Joined(FILE.LIST("//*")))
+    Check("/etc/host* still includes hosts", HasName(FILE.LIST("/etc/host*"), "hosts"))
+
+    DIM home AS STRING = PATH.ABS$(".")
+    DIM workDir AS STRING = MKTEMP$("rootpattern")
+    MKDIR workDir
+    TXTWRITER workDir + "/one.jdb", "x"
+    TXTWRITER workDir + "/two.jdb", "x"
+    TXTWRITER workDir + "/other.txt", "x"
+    CD workDir
+    CheckText("*.jdb lists the .jdb files of the current directory", "one.jdb;two.jdb;", Joined(FILE.LIST("*.jdb")))
+    CheckText("./*.jdb lists the .jdb files of the current directory", "one.jdb;two.jdb;", Joined(FILE.LIST("./*.jdb")))
+    CD home
+    KILL workDir + "/one.jdb"
+    KILL workDir + "/two.jdb"
+    KILL workDir + "/other.txt"
+    RMDIR workDir
+ENDSUB
+
+IF OS.GETOS$() = "WINDOWS" THEN
+    PRINT "skipped: root pattern checks are for POSIX builds"
+ELSE
+    TRY
+        CheckRootPatterns()
+    CATCH
+        Check("the root pattern checks run without an error | got [" + ERRMSG$ + "]", FALSE)
+    ENDTRY
+    TRY
+        CheckDirStatement()
+    CATCH
+        Check("the DIR checks run without an error | got [" + ERRMSG$ + "]", FALSE)
+    ENDTRY
+    TRY
+        CheckUnchanged()
+    CATCH
+        Check("the unchanged-pattern checks run without an error | got [" + ERRMSG$ + "]", FALSE)
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
