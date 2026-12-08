@@ -7900,7 +7900,7 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
 // bytes before writing. encoding=NULL or "" means byte-pass-through.
 void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
                        const char* encoding) {
-    std::string in = content ? content : "";
+    std::string in = text_in(content).str();
     std::string enc = encoding ? encoding : "";
     std::string out;
     try {

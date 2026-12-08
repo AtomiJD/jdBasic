@@ -1,0 +1,151 @@
+' TXTWRITER with an encoding argument writes the whole string, including every
+' CHR$(0) and what follows it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM base AS STRING = MKTEMP$("txtnul")
+DIM target AS STRING = base + ".out"
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckLen(label$ AS STRING, expected AS INTEGER, p$ AS STRING)
+    DIM actual AS INTEGER = LEN(BINREADER$(p$))
+    Check(label$ + " | expected " + STR$(expected) + " bytes, got " + STR$(actual), actual = expected)
+ENDSUB
+
+SUB CheckBytes(label$ AS STRING, expected$ AS STRING, p$ AS STRING)
+    DIM actual$ AS STRING = BINREADER$(p$)
+    Check(label$, actual$ = expected$)
+ENDSUB
+
+SUB Remove(p$ AS STRING)
+    IF FILE.EXISTS(p$) THEN
+        KILL p$
+    ENDIF
+ENDSUB
+
+FUNC MakeText$() AS STRING
+    RETURN "a" + CHR$(0) + "b"
+ENDFUNC
+
+SUB WriteParam(p$ AS STRING, content$ AS STRING, enc$ AS STRING)
+    TXTWRITER p$, content$, FALSE, enc$
+ENDSUB
+
+FUNC WriteInFunc(p$ AS STRING, enc$ AS STRING) AS INTEGER
+    DIM inner$ AS STRING = "a" + CHR$(0) + "b"
+    TXTWRITER p$, inner$, FALSE, enc$
+    RETURN LEN(BINREADER$(p$))
+ENDFUNC
+
+' Writes the three-byte text twice (overwrite, then append) in one encoding.
+SUB CheckEncoding(enc$ AS STRING, first_len AS INTEGER, appended_len AS INTEGER)
+    DIM content$ AS STRING = "a" + CHR$(0) + "b"
+    Remove(target)
+    TXTWRITER target, content$, FALSE, enc$
+    CheckLen("encoding '" + enc$ + "' writes the whole string", first_len, target)
+    TXTWRITER target, content$, TRUE, enc$
+    CheckLen("encoding '" + enc$ + "' appends the whole string, without a second BOM", appended_len, target)
+ENDSUB
+
+DIM text$ AS STRING = "a" + CHR$(0) + "b"
+Check("the content a, NUL, b has 3 characters", LEN(text$) = 3)
+
+CheckEncoding("", 3, 6)
+CheckEncoding("utf-8", 3, 6)
+CheckEncoding("utf-8-bom", 6, 9)
+CheckEncoding("utf-16le", 6, 12)
+CheckEncoding("utf-16be", 6, 12)
+CheckEncoding("utf-16le-bom", 8, 14)
+CheckEncoding("utf-16be-bom", 8, 14)
+
+TXTWRITER target, text$, FALSE, "utf-8"
+CheckBytes("utf-8 puts a, NUL, b on disk", text$, target)
+TXTWRITER target, text$, TRUE, "utf-8"
+CheckBytes("utf-8 append puts a, NUL, b behind the 3 bytes there", text$ + text$, target)
+TXTWRITER target, text$, FALSE, ""
+CheckBytes("the empty encoding name puts a, NUL, b on disk", text$, target)
+TXTWRITER target, text$, FALSE, "utf-8-bom"
+Check("utf-8-bom keeps a, NUL, b behind the BOM", RIGHT$(BINREADER$(target), 3) = text$)
+
+' Content in its different forms
+TXTWRITER target, "a" + CHR$(0) + "b", FALSE, "utf-8"
+CheckLen("an expression as content is written whole", 3, target)
+
+TXTWRITER target, MakeText$(), FALSE, "utf-8"
+CheckLen("a function answer as content is written whole", 3, target)
+
+WriteParam(target, text$, "utf-8")
+CheckLen("a SUB parameter as content is written whole", 3, target)
+WriteParam(target, text$, "utf-16le")
+CheckLen("a SUB parameter as content is written whole in utf-16le", 6, target)
+
+DIM holder AS MAP = {}
+holder{"body"} = text$
+TXTWRITER target, holder{"body"}, FALSE, "utf-8"
+CheckLen("a map field as content is written whole", 3, target)
+
+DIM cells AS ARRAY = ["x", text$]
+TXTWRITER target, cells[1], FALSE, "utf-8"
+CheckLen("an array cell as content is written whole", 3, target)
+
+Remove(target)
+Check("content written from inside a FUNC is written whole", WriteInFunc(target, "utf-8") = 3)
+
+DIM enc_name$ AS STRING = "utf-8"
+TXTWRITER target, text$, FALSE, enc_name$
+CheckLen("an encoding name held in a variable writes the whole string", 3, target)
+
+Remove(target)
+TXTWRITER target, CHR$(0) + "ab", FALSE, "utf-8"
+CheckLen("NUL as first byte does not leave the file empty", 3, target)
+CheckBytes("NUL as first byte is followed by the rest", CHR$(0) + "ab", target)
+
+TXTWRITER target, CHR$(0) + "ab", FALSE, "utf-16le"
+CheckLen("NUL as first byte is written whole in utf-16le", 6, target)
+
+TXTWRITER target, CHR$(0), FALSE, "utf-8"
+CheckLen("a content of one NUL gives a 1-byte file", 1, target)
+
+TXTWRITER target, "ab" + CHR$(0), FALSE, "utf-8"
+CheckLen("NUL as last byte is written", 3, target)
+
+TXTWRITER target, "a" + CHR$(0) + CHR$(0) + "b" + CHR$(0) + "c", FALSE, "utf-8"
+CheckLen("every NUL and what follows it is written", 6, target)
+
+TXTWRITER target, "", FALSE, "utf-8"
+CheckLen("an empty content gives an empty file", 0, target)
+
+' Without the 4th argument
+TXTWRITER target, text$
+CheckBytes("without the 4th argument the whole string is written", text$, target)
+TXTWRITER target, text$, TRUE
+CheckBytes("without the 4th argument append writes the whole string", text$ + text$, target)
+TXTWRITER target, text$, FALSE
+CheckBytes("without the 4th argument overwrite writes the whole string", text$, target)
+
+' A path that cannot be written
+DIM bad_path AS STRING = base + ".missing_dir/file.txt"
+DIM message AS STRING = "(no error)"
+TRY
+    TXTWRITER bad_path, text$, FALSE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Check("an unwritable path raises TXTWRITER: Cannot write file: <path> | got " + message, message = "TXTWRITER: Cannot write file: " + bad_path)
+
+Remove(target)
+Remove(base)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN
+    END 1
+ENDIF
