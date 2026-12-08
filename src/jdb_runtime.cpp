@@ -7843,7 +7843,7 @@ char* jdb_txtreader(const char* path) {
 }
 
 // Writes the text with its full byte length; a file that cannot be opened
-// is an error, as in the interpreter.
+// or cannot take all of it is an error, as in the interpreter.
 static void txt_write(const char* path, const char* content, const char* mode) {
     FILE* f = path ? fopen(path, mode) : nullptr;
     if (!f) {
@@ -7851,8 +7851,9 @@ static void txt_write(const char* path, const char* content, const char* mode) {
         return;
     }
     jdb_text::View s = text_in(content);
-    if (s.n) fwrite(s.p, 1, s.n, f);
-    fclose(f);
+    bool stored = !s.n || fwrite(s.p, 1, s.n, f) == s.n;
+    if (fclose(f) != 0) stored = false;
+    if (!stored) txtwriter_failed(path);
 }
 
 void jdb_txtwriter(const char* path, const char* content) {
@@ -7926,8 +7927,9 @@ void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
         txtwriter_failed(path);
         return;
     }
-    if (!out.empty()) fwrite(out.data(), 1, out.size(), f);
-    fclose(f);
+    bool stored = out.empty() || fwrite(out.data(), 1, out.size(), f) == out.size();
+    if (fclose(f) != 0) stored = false;
+    if (!stored) txtwriter_failed(path);
 }
 
 char* jdb_pwd() {

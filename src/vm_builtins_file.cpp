@@ -147,6 +147,8 @@ void VM::register_file_builtins() {
         std::ofstream f(fname, mode);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
         f.write(out.data(), out.size());
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 
@@ -169,6 +171,8 @@ void VM::register_file_builtins() {
         std::ofstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
         f.write(data.c_str(), data.size());
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 
@@ -388,6 +392,8 @@ void VM::register_file_builtins() {
             }
             f << "\n";
         }
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 

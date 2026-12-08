@@ -1,0 +1,749 @@
+' TXTWRITER, BINWRITER and CSVWRITER raise "<NAME>: Cannot write file: <path>"
+' when the data cannot be stored completely.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM message AS STRING = ""
+DIM full AS STRING = "/dev/full"
+DIM base AS STRING = MKTEMP$("fulldisk")
+DIM target AS STRING = base + ".out"
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Judges the message left by the last TRY block and clears it.
+SUB Raised(label$ AS STRING, writer$ AS STRING)
+    DIM wanted$ AS STRING = writer$ + ": Cannot write file: /dev/full"
+    DIM got$ AS STRING = message
+    IF got$ = "" THEN
+        got$ = "no error"
+    ENDIF
+    Check(label$ + " raises '" + wanted$ + "' | got " + got$, message = wanted$)
+    message = ""
+ENDSUB
+
+SUB Quiet(label$ AS STRING)
+    Check(label$ + " raises nothing | got " + message, message = "")
+    message = ""
+ENDSUB
+
+FUNC FullPath$() AS STRING
+    RETURN "/dev/" + "full"
+ENDFUNC
+
+FUNC SmallText$() AS STRING
+    RETURN "abc"
+ENDFUNC
+
+FUNC LargeText$() AS STRING
+    RETURN REPEAT$("y", 100000)
+ENDFUNC
+
+FUNC SmallRows() AS ARRAY
+    RETURN [["a", "b"], ["c", "d"]]
+ENDFUNC
+
+SUB TxtInSub(p$ AS STRING, content$ AS STRING)
+    TXTWRITER p$, content$
+ENDSUB
+
+SUB BinInSub(p$ AS STRING, content$ AS STRING)
+    BINWRITER p$, content$
+ENDSUB
+
+SUB CsvInSub(p$ AS STRING, rows AS ARRAY)
+    CSVWRITER p$, rows
+ENDSUB
+
+FUNC TxtInFunc$(content$ AS STRING) AS STRING
+    TRY
+        TXTWRITER "/dev/full", content$
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC BinInFunc$(content$ AS STRING) AS STRING
+    TRY
+        BINWRITER "/dev/full", content$
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC CsvInFunc$(cell$ AS STRING) AS STRING
+    TRY
+        CSVWRITER "/dev/full", [[cell$]]
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+DIM small AS STRING = "abc"
+DIM large AS STRING = REPEAT$("y", 100000)
+DIM paths AS ARRAY = ["unused", "/dev/full"]
+DIM holder AS MAP = {}
+holder{"path"} = "/dev/full"
+holder{"small"} = "abc"
+holder{"large"} = REPEAT$("y", 100000)
+DIM texts AS ARRAY = [small, large]
+DIM rows AS ARRAY = [["a", "b"], ["c", "d"]]
+DIM large_rows AS ARRAY = [[large, "b"]]
+DIM header AS ARRAY = ["h1", "h2"]
+DIM numbers AS ARRAY = [[1.5, 2.25]]
+DIM delim AS STRING = ";"
+DIM digits AS INTEGER = 17
+
+IF FILE.EXISTS(full) THEN
+TRY
+    TXTWRITER "/dev/full", "abc"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (literal)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (variable)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", "ab" + "c"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (expression)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", SmallText$()
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (function answer)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", holder{"small"}
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (map field)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", texts[0]
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of small data (array cell)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", REPEAT$("y", 100000)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (REPEAT$)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", large
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (variable)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", large + "z"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (expression)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", LargeText$()
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (function answer)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", holder{"large"}
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (map field)", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/full", texts[1]
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of large data (array cell)", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with the path in a variable", "TXTWRITER")
+
+TRY
+    TXTWRITER "/dev/" + "full", small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with the path as an expression", "TXTWRITER")
+
+TRY
+    TXTWRITER FullPath$(), small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with the path from a function", "TXTWRITER")
+
+TRY
+    TXTWRITER paths[1], small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with the path in an array cell", "TXTWRITER")
+
+TRY
+    TXTWRITER holder{"path"}, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with the path in a map field", "TXTWRITER")
+
+TRY
+    TXTWRITER full, "x"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER of one byte", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, FALSE
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER overwrite (FALSE) of small data", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, TRUE
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER append (TRUE) of small data", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, FALSE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER small data, append FALSE, encoding utf-8", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, TRUE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER small data, append TRUE, encoding utf-8", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, FALSE, "utf-16le"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER small data, append FALSE, encoding utf-16le", "TXTWRITER")
+
+TRY
+    TXTWRITER full, small, TRUE, "utf-16le"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER small data, append TRUE, encoding utf-16le", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, FALSE
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER overwrite (FALSE) of large data", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, TRUE
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER append (TRUE) of large data", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, FALSE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER large data, append FALSE, encoding utf-8", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, TRUE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER large data, append TRUE, encoding utf-8", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, FALSE, "utf-16le"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER large data, append FALSE, encoding utf-16le", "TXTWRITER")
+
+TRY
+    TXTWRITER full, large, TRUE, "utf-16le"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER large data, append TRUE, encoding utf-16le", "TXTWRITER")
+
+DIM enc_name AS STRING = "utf-16le"
+DIM appending AS BOOLEAN = TRUE
+
+TRY
+    TXTWRITER full, small, appending, enc_name
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER with append and encoding in variables", "TXTWRITER")
+
+TRY
+    TxtInSub(full, small)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER in a SUB, small data", "TXTWRITER")
+
+TRY
+    TxtInSub(full, large)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("TXTWRITER in a SUB, large data", "TXTWRITER")
+
+message = TxtInFunc$(small)
+Raised("TXTWRITER in a FUNC, small data", "TXTWRITER")
+message = TxtInFunc$(large)
+Raised("TXTWRITER in a FUNC, large data", "TXTWRITER")
+
+TRY
+    BINWRITER "/dev/full", "abc"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (literal)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (variable)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", "ab" + "c"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (expression)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", SmallText$()
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (function answer)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", holder{"small"}
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (map field)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", texts[0]
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of small data (array cell)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", REPEAT$("y", 100000)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (REPEAT$)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", large
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (variable)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", large + "z"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (expression)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", LargeText$()
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (function answer)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", holder{"large"}
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (map field)", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/full", texts[1]
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of large data (array cell)", "BINWRITER")
+
+TRY
+    BINWRITER full, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER with the path in a variable", "BINWRITER")
+
+TRY
+    BINWRITER "/dev/" + "full", small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER with the path as an expression", "BINWRITER")
+
+TRY
+    BINWRITER FullPath$(), small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER with the path from a function", "BINWRITER")
+
+TRY
+    BINWRITER paths[1], small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER with the path in an array cell", "BINWRITER")
+
+TRY
+    BINWRITER holder{"path"}, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER with the path in a map field", "BINWRITER")
+
+TRY
+    BINWRITER full, "x"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of one byte", "BINWRITER")
+
+TRY
+    BINWRITER full, CHR$(0)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER of one NUL byte", "BINWRITER")
+
+TRY
+    BinInSub(full, small)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER in a SUB, small data", "BINWRITER")
+
+TRY
+    BinInSub(full, large)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("BINWRITER in a SUB, large data", "BINWRITER")
+
+message = BinInFunc$(small)
+Raised("BINWRITER in a FUNC, small data", "BINWRITER")
+message = BinInFunc$(large)
+Raised("BINWRITER in a FUNC, large data", "BINWRITER")
+
+TRY
+    CSVWRITER full, rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of small data", "CSVWRITER")
+
+TRY
+    CSVWRITER full, rows, ";"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of small data with delimiter", "CSVWRITER")
+
+TRY
+    CSVWRITER full, rows, delim, header
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of small data with delimiter and header", "CSVWRITER")
+
+TRY
+    CSVWRITER full, rows, ",", header, 3
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of small data with delimiter, header and digits", "CSVWRITER")
+
+TRY
+    CSVWRITER full, large_rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of large data", "CSVWRITER")
+
+TRY
+    CSVWRITER full, large_rows, ";"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of large data with delimiter", "CSVWRITER")
+
+TRY
+    CSVWRITER full, large_rows, delim, header
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of large data with delimiter and header", "CSVWRITER")
+
+TRY
+    CSVWRITER full, large_rows, ",", header, 3
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of large data with delimiter, header and digits", "CSVWRITER")
+
+TRY
+    CSVWRITER full, numbers, delim, header, digits
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of numbers with digits in a variable", "CSVWRITER")
+
+TRY
+    CSVWRITER "/dev/full", [["a"]]
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of a literal array", "CSVWRITER")
+
+TRY
+    CSVWRITER FullPath$(), SmallRows()
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of an array from a function", "CSVWRITER")
+
+TRY
+    CSVWRITER "/dev/" + "full", rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER with the path as an expression", "CSVWRITER")
+
+TRY
+    CSVWRITER paths[1], rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER with the path in an array cell", "CSVWRITER")
+
+TRY
+    CSVWRITER holder{"path"}, rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER with the path in a map field", "CSVWRITER")
+
+holder{"rows"} = rows
+
+TRY
+    CSVWRITER full, holder{"rows"}
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER of rows in a map field", "CSVWRITER")
+
+TRY
+    CsvInSub(full, rows)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER in a SUB, small data", "CSVWRITER")
+
+TRY
+    CsvInSub(full, large_rows)
+CATCH
+    message = ERRMSG$
+ENDTRY
+Raised("CSVWRITER in a SUB, large data", "CSVWRITER")
+
+message = CsvInFunc$(small)
+Raised("CSVWRITER in a FUNC, small data", "CSVWRITER")
+message = CsvInFunc$(large)
+Raised("CSVWRITER in a FUNC, large data", "CSVWRITER")
+
+ELSE
+    PRINT "skipped: no /dev/full on this system"
+ENDIF
+
+' Ordinary files, written after the failures above: the program carries on
+TRY
+    TXTWRITER target, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER to an ordinary file")
+Check("TXTWRITER stores the text in an ordinary file", BINREADER$(target) = "abc")
+
+TRY
+    TXTWRITER target, "de", TRUE
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER append to an ordinary file")
+Check("TXTWRITER appends to an ordinary file", BINREADER$(target) = "abcde")
+
+TRY
+    TXTWRITER target, small, FALSE, "utf-16le"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER utf-16le to an ordinary file")
+Check("TXTWRITER utf-16le stores 2 bytes per ASCII character", LEN(BINREADER$(target)) = 6)
+
+TRY
+    TXTWRITER target, large, FALSE, "utf-8"
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER of large data to an ordinary file")
+Check("TXTWRITER stores large data completely", BINREADER$(target) = large)
+
+TRY
+    TXTWRITER target, ""
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER of an empty text")
+Check("TXTWRITER of an empty text leaves an empty file", LEN(BINREADER$(target)) = 0)
+
+KILL target
+TRY
+    TXTWRITER target, ""
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("TXTWRITER of an empty text to a new file")
+Check("an empty text creates an empty file", FILE.EXISTS(target) ANDALSO LEN(BINREADER$(target)) = 0)
+
+TRY
+    BINWRITER target, small
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("BINWRITER to an ordinary file")
+Check("BINWRITER stores the bytes in an ordinary file", BINREADER$(target) = "abc")
+
+TRY
+    BINWRITER target, large
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("BINWRITER of large data to an ordinary file")
+Check("BINWRITER stores large data completely", BINREADER$(target) = large)
+
+TRY
+    BINWRITER target, ""
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("BINWRITER of empty data to an ordinary file")
+Check("BINWRITER of empty data leaves an empty file", LEN(BINREADER$(target)) = 0)
+
+DIM back AS ARRAY = []
+TRY
+    CSVWRITER target, rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("CSVWRITER to an ordinary file")
+back = CSVREADER(target)
+Check("CSVWRITER stores the rows in an ordinary file", LEN(back) = 2 ANDALSO back[0][0] = "a" ANDALSO back[1][1] = "d")
+
+TRY
+    CSVWRITER target, rows, ";", header
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("CSVWRITER with delimiter and header to an ordinary file")
+Check("CSVWRITER stores the header first", LEFT$(BINREADER$(target), 5) = "h1;h2")
+back = CSVREADER(target, ";", TRUE)
+Check("CSVWRITER stores the rows behind the header", LEN(back) = 2 ANDALSO back[1][1] = "d")
+
+TRY
+    CSVWRITER target, [[3.14159265]], ",", ["v"], 3
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("CSVWRITER with digits to an ordinary file")
+Check("CSVWRITER with 3 digits stores 3.14", INSTR(BINREADER$(target), "3.14") >= 0 ANDALSO INSTR(BINREADER$(target), "3.141") = -1)
+
+TRY
+    CSVWRITER target, large_rows
+CATCH
+    message = ERRMSG$
+ENDTRY
+Quiet("CSVWRITER of large data to an ordinary file")
+Check("CSVWRITER stores large data completely", INSTR(BINREADER$(target), large + ",b") >= 0)
+
+IF FILE.EXISTS(target) THEN
+    KILL target
+ENDIF
+IF FILE.EXISTS(base) THEN
+    KILL base
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN
+    END 1
+ENDIF
