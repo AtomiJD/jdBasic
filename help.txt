@@ -854,7 +854,7 @@ Description: Returns the first CSV line as a string array of column names.
 
 [CSVREADER]
 Syntax: CSVREADER(filename$, [delimiter$], [has_header], [types])
-Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180).
+Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180).
 
 [CSVWRITER]
 Syntax: CSVWRITER filename$, array, [delimiter$], [header_array]

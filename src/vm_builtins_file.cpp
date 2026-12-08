@@ -242,6 +242,12 @@ void VM::register_file_builtins() {
     auto csv_cell_value = [parse_csv_date](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
+            // A whole number keeps all 64 bits; other spellings go through double.
+            try {
+                size_t np;
+                int64_t iv = std::stoll(cell, &np);
+                if (np == cell.size()) return Value::make_i64(iv);
+            } catch (...) {}
             try {
                 size_t np;
                 double d = std::stod(cell, &np);

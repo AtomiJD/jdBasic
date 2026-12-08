@@ -1,0 +1,172 @@
+' A whole number inside the signed 64-bit range in an "INTEGER" column of
+' CSVREADER reads as exactly that number.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NL AS STRING = CHR$(10)
+DIM Q AS STRING = CHR$(34)
+
+SUB CheckText(label AS STRING, expected AS STRING, actual AS STRING)
+    IF expected = actual THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label + " | expected [" + expected + "] got [" + actual + "]"
+    ENDIF
+ENDSUB
+
+FUNC EchoText(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+FUNC IntKinds() AS ARRAY
+    RETURN ["INTEGER"]
+ENDFUNC
+
+FUNC YesFlag() AS BOOLEAN
+    RETURN TRUE
+ENDFUNC
+
+FUNC ReadInside(p AS STRING) AS STRING
+    DIM kinds AS ARRAY = ["INTEGER"]
+    DIM found AS ARRAY = CSVREADER(p, ",", FALSE, kinds)
+    DIM id AS INTEGER = found[0][0]
+    RETURN STR$(id)
+ENDFUNC
+
+FUNC IdInside(p AS STRING) AS INTEGER
+    DIM found AS ARRAY = CSVREADER(p, ",", FALSE, ["INTEGER"])
+    RETURN found[0][0]
+ENDFUNC
+
+DIM base AS STRING = MKTEMP$("csvint64")
+DIM path AS STRING = base + ".csv"
+DIM rows AS ARRAY
+DIM id AS INTEGER
+
+' One cell per file: the text of the cell and the number it stands for
+DIM texts AS ARRAY = ["9007199254740993", "-9007199254740993", "9223372036854775807", "-9223372036854775808", "+9007199254740993", "009007199254740993", "-009007199254740993", "9223372036854775806", "-9223372036854775807", "+9223372036854775807", "1234567890123456789", "9007199254740992", "0", "-0", "1", "-1"]
+DIM wants AS ARRAY = ["9007199254740993", "-9007199254740993", "9223372036854775807", "-9223372036854775808", "9007199254740993", "9007199254740993", "-9007199254740993", "9223372036854775806", "-9223372036854775807", "9223372036854775807", "1234567890123456789", "9007199254740992", "0", "0", "1", "-1"]
+DIM i AS INTEGER
+FOR i = 0 TO LEN(texts) - 1
+    TXTWRITER path, texts[i] + NL
+    rows = CSVREADER(path, ",", FALSE, ["INTEGER"])
+    CheckText("INTEGER cell " + texts[i] + " reads as exactly that number (from the array)", wants[i], STR$(rows[0][0]))
+    id = rows[0][0]
+    CheckText("INTEGER cell " + texts[i] + " keeps every digit in an INTEGER variable", wants[i], STR$(id))
+NEXT i
+
+' The repro: the whole result printed
+TXTWRITER path, "9007199254740993,-9007199254740993,9223372036854775807,-9223372036854775808,42" + NL
+DIM five AS ARRAY = ["INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER"]
+rows = CSVREADER(path, ",", FALSE, five)
+OUTPUT.CAPTURE_BEGIN
+PRINT rows
+DIM shown AS STRING = OUTPUT.CAPTURE_END$()
+CheckText("printing the whole result keeps every digit", "[[9007199254740993, -9007199254740993, 9223372036854775807, -9223372036854775808, 42]]", TRIM$(REPLACE$(REPLACE$(shown, CHR$(13), ""), NL, "")))
+DIM first AS INTEGER = rows[0][0]
+CheckText("DIM id AS INTEGER = rows[0][0] keeps every digit", "9007199254740993", STR$(first))
+CheckText("the value read is one more than 9007199254740992", "1", STR$(first - 9007199254740992))
+DIM last_big AS INTEGER = rows[0][3]
+CheckText("the smallest 64-bit number plus one is -9223372036854775807", "-9223372036854775807", STR$(last_big + 1))
+CheckText("42 in the last column reads as 42", "42", STR$(rows[0][4]))
+
+' Types array and the other arguments in different forms
+TXTWRITER path, "9007199254740993" + NL
+DIM want AS STRING = "9007199254740993"
+DIM kinds AS ARRAY = ["INTEGER"]
+rows = CSVREADER(path, ",", FALSE, kinds)
+CheckText("types array as a variable", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, ["integer"])
+CheckText("type name in lower case", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, ["Integer"])
+CheckText("type name in mixed case", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, ["INTE" + "GER"])
+CheckText("type name from an expression", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, [EchoText("iNtEgEr")])
+CheckText("type name from a FUNC answer", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, [kinds[0]])
+CheckText("type name from an array cell", want, STR$(rows[0][0]))
+rows = CSVREADER(path, ",", FALSE, IntKinds())
+CheckText("types array from a FUNC answer", want, STR$(rows[0][0]))
+
+DIM opts AS MAP
+opts{"path"} = path
+opts{"delim"} = ","
+opts{"header"} = FALSE
+opts{"kinds"} = kinds
+rows = CSVREADER(opts{"path"}, opts{"delim"}, opts{"header"}, opts{"kinds"})
+CheckText("arguments from map fields", want, STR$(rows[0][0]))
+DIM paths AS ARRAY = [path]
+DIM kind_table AS ARRAY = [["STRING"], ["INTEGER"]]
+rows = CSVREADER(paths[0], ",", FALSE, kind_table[1])
+CheckText("arguments from array cells", want, STR$(rows[0][0]))
+rows = CSVREADER(EchoText(path), EchoText(","), NOT YesFlag(), kinds)
+CheckText("arguments from FUNC answers and expressions", want, STR$(rows[0][0]))
+CheckText("read from inside a FUNC", want, ReadInside(path))
+CheckText("answered by a FUNC AS INTEGER", want, STR$(IdInside(path)))
+
+TXTWRITER path, "id" + NL + "9007199254740993" + NL + "9223372036854775807" + NL
+rows = CSVREADER(path, ",", TRUE, kinds)
+CheckText("has_header TRUE gives two data rows", "2", STR$(LEN(rows)))
+CheckText("has_header TRUE, first data row", want, STR$(rows[0][0]))
+CheckText("has_header TRUE, last data row", "9223372036854775807", STR$(rows[1][0]))
+DIM want_header AS BOOLEAN = TRUE
+rows = CSVREADER(path, ",", want_header, kinds)
+CheckText("has_header as a variable", want, STR$(rows[0][0]))
+
+DIM delims AS ARRAY = [";", "|", CHR$(9)]
+DIM d AS INTEGER
+FOR d = 0 TO LEN(delims) - 1
+    TXTWRITER path, "9007199254740993" + delims[d] + "-9223372036854775808" + NL
+    rows = CSVREADER(path, delims[d], FALSE, ["INTEGER", "INTEGER"])
+    CheckText("another delimiter (code " + STR$(ASC(delims[d])) + "), first column", want, STR$(rows[0][0]))
+    CheckText("another delimiter (code " + STR$(ASC(delims[d])) + "), last column", "-9223372036854775808", STR$(rows[0][1]))
+NEXT d
+
+TXTWRITER path, Q + "9007199254740993" + Q + "," + Q + "-9007199254740993" + Q + NL
+rows = CSVREADER(path, ",", FALSE, ["INTEGER", "INTEGER"])
+CheckText("a quoted field", want, STR$(rows[0][0]))
+CheckText("a quoted negative field", "-9007199254740993", STR$(rows[0][1]))
+
+TXTWRITER path, "9007199254740993,9007199254740993,9223372036854775807" + NL
+rows = CSVREADER(path, ",", FALSE, ["INTEGER"])
+CheckText("INTEGER column before the end of the types list", want, STR$(rows[0][0]))
+CheckText("a column past the end of the types list stays exact", want, STR$(rows[0][1]))
+CheckText("the last column past the end of the types list stays exact", "9223372036854775807", STR$(rows[0][2]))
+rows = CSVREADER(path, ",", FALSE)
+CheckText("without a types array the number is exact", want, STR$(rows[0][0]))
+
+' Unchanged answers of an INTEGER column
+DIM old_texts AS ARRAY = ["3.9", "-3.9", "1e3", "0x10", "abc", "12abc", "", " 7 ", "42", "+5", "007"]
+DIM old_wants AS ARRAY = ["3", "-3", "1000", "16", "0", "0", "0", "0", "42", "5", "7"]
+FOR i = 0 TO LEN(old_texts) - 1
+    TXTWRITER path, old_texts[i] + ",end" + NL
+    rows = CSVREADER(path, ",", FALSE, ["INTEGER", "STRING"])
+    CheckText("INTEGER cell [" + old_texts[i] + "] answers as before", old_wants[i], STR$(rows[0][0]))
+NEXT i
+
+' Other column types
+TXTWRITER path, "2.5,009007199254740993,9007199254740993,2024-03-15,yes,no" + NL
+rows = CSVREADER(path, ",", FALSE, ["DOUBLE", "STRING", "AUTO", "DATE", "BOOLEAN", "BOOLEAN"])
+CheckText("a DOUBLE column does not change", "2.5", STR$(rows[0][0]))
+CheckText("a STRING column keeps the text", "009007199254740993", rows[0][1])
+CheckText("an AUTO column is exact", want, STR$(rows[0][2]))
+CheckText("a DATE column does not change (year)", "2024", STR$(YEAR(rows[0][3])))
+CheckText("a DATE column does not change (month)", "3", STR$(MONTH(rows[0][3])))
+CheckText("a DATE column does not change (day)", "15", STR$(DAY(rows[0][3])))
+DIM yes_cell AS BOOLEAN = rows[0][4]
+DIM no_cell AS BOOLEAN = rows[0][5]
+DIM flags AS STRING = "wrong"
+IF yes_cell ANDALSO NOT no_cell THEN flags = "right"
+CheckText("a BOOLEAN column does not change", "right", flags)
+
+TXTWRITER path, ""
+rows = CSVREADER(path, ",", FALSE, kinds)
+CheckText("an empty file has no rows", "0", STR$(LEN(rows)))
+
+KILL path
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
