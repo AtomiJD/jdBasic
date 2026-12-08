@@ -7797,6 +7797,19 @@ char* jdb_insert_str(const char* target, const char* insert, int64_t pos) {
 // readers below ask instead of answering an empty file.
 static bool jdb_path_is_directory(const char* path) { return path && jdb_path::is_dir(path); }
 
+static void txtreader_failed(const char* path) {
+    std::string msg = "TXTREADER$: Cannot open file: ";
+    msg += path ? path : "";
+    if (jdb_path_is_directory(path)) msg += " is a directory";
+    jdb_err_set(msg.c_str(), 99);
+}
+
+static void txtwriter_failed(const char* path) {
+    std::string msg = "TXTWRITER: Cannot write file: ";
+    msg += path ? path : "";
+    jdb_err_set(msg.c_str(), 1);
+}
+
 char* jdb_txtreader(const char* path) {
     FILE* f = path ? fopen(path, "rb") : nullptr;
     if (!f || jdb_path_is_directory(path)) {
@@ -7804,9 +7817,7 @@ char* jdb_txtreader(const char* path) {
         // A path that cannot be opened - a directory, a missing file - is an
         // error, the way the interpreter has it. Answering an empty string
         // made a typo look like an empty file.
-        std::string msg = "TXTREADER$: Cannot open file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 99);
+        txtreader_failed(path);
         return _strdup("");
     }
     // Stream to EOF rather than sizing via ftell: /proc and /sys pseudo-files
@@ -7831,9 +7842,7 @@ char* jdb_txtreader(const char* path) {
 static void txt_write(const char* path, const char* content, const char* mode) {
     FILE* f = path ? fopen(path, mode) : nullptr;
     if (!f) {
-        std::string msg = "Cannot write file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 1);
+        txtwriter_failed(path);
         return;
     }
     jdb_text::View s = text_in(content);
@@ -7867,9 +7876,7 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
         // A path that cannot be opened - a directory, a missing file - is an
         // error, the way the interpreter has it. Answering an empty string
         // made a typo look like an empty file.
-        std::string msg = "TXTREADER$: Cannot open file: ";
-        msg += path ? path : "";
-        jdb_err_set(msg.c_str(), 99);
+        txtreader_failed(path);
         return _strdup("");
     }
     // Stream to EOF (see jdb_txtreader) so /proc and /sys files read fully.
@@ -7901,8 +7908,11 @@ void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
     } catch (const std::exception&) {
         out = in;
     }
-    FILE* f = fopen(path, append ? "ab" : "wb");
-    if (!f) return;
+    FILE* f = path ? fopen(path, append ? "ab" : "wb") : nullptr;
+    if (!f) {
+        txtwriter_failed(path);
+        return;
+    }
     if (!out.empty()) fwrite(out.data(), 1, out.size(), f);
     fclose(f);
 }
@@ -7931,7 +7941,7 @@ char* jdb_cd(const char* path) {
 #ifdef _WIN32
     if (path && *path) {
         if (!SetCurrentDirectoryA(path)) {
-            jdb_err_set("CD: cannot change directory", 1);
+            jdb_err_set((std::string("Cannot change to directory: ") + path).c_str(), 1);
         }
     }
     char buf[MAX_PATH];
@@ -7940,7 +7950,7 @@ char* jdb_cd(const char* path) {
 #else
     if (path && *path) {
         if (chdir(path) != 0) {
-            jdb_err_set("CD: cannot change directory", 1);
+            jdb_err_set((std::string("Cannot change to directory: ") + path).c_str(), 1);
         }
     }
     char buf[4096];
