@@ -686,6 +686,11 @@ void VM::register_file_builtins() {
                     throw std::runtime_error(std::string(what) + ": " + src + " -> " + dst + ": " + last_error());
                 if (is_dir(src)) throw std::runtime_error(std::string(what) + ": cannot move a directory across file systems: " + src);
             }
+            // Writing the target would truncate the source if both are one file.
+            struct stat from, to;
+            if (stat(src.c_str(), &from) == 0 && stat(dst.c_str(), &to) == 0 &&
+                from.st_dev == to.st_dev && from.st_ino == to.st_ino)
+                throw std::runtime_error(std::string(what) + ": source and target are the same file: " + src + " -> " + dst);
             copy_bytes(src, dst);
             struct stat st;
             if (stat(src.c_str(), &st) == 0) {

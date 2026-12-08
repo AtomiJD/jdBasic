@@ -1165,7 +1165,7 @@ Description: Moves or renames a file or directory; a file also to another drive,
 
 [FILE.COPY]
 Syntax: FILE.COPY(source$, target$, [overwrite]) -> boolean
-Description: Copies a file, keeping its modification time. A target that is an existing directory receives the copy under the source's name. An existing target file is replaced only with overwrite TRUE; otherwise, and on any failure, raises an error. Returns TRUE.
+Description: Copies a file, keeping its modification time. A target that is an existing directory receives the copy under the source's name. An existing target file is replaced only with overwrite TRUE; otherwise, and on any failure, raises an error. Source and target being the same file on disk is an error and leaves the file as it was. Returns TRUE.
 
 [FILE.RECYCLE]
 Syntax: FILE.RECYCLE(path$) -> boolean

@@ -1,0 +1,271 @@
+' FILE.COPY of a file onto itself with overwrite TRUE leaves the file as it was.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM body AS STRING = "precious data, line one" + CHR$(10) + "line two" + CHR$(10)
+DIM stamp AS STRING = "2020-01-02 03:04:05"
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Echo(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+SUB Prepare(p AS STRING, content AS STRING)
+    BINWRITER p, content
+    FILE.SET_MTIME(p, stamp)
+ENDSUB
+
+SUB CheckIntact(label AS STRING, p AS STRING, content AS STRING)
+    Check(label + ": the file still exists", FILE.EXISTS(p))
+    IF FILE.EXISTS(p) THEN
+        Check(label + ": the content is unchanged", BINREADER$(p) = content)
+        Check(label + ": the size is unchanged", FILE.SIZE(p) = LEN(content))
+        Check(label + ": the modification time is unchanged", FILE.STAT(p){"mtime"} = stamp)
+    ENDIF
+ENDSUB
+
+' Raising and answering TRUE are both allowed
+SUB SelfCopy(label AS STRING, src AS STRING, dst AS STRING)
+    DIM answer AS BOOLEAN = TRUE
+    TRY
+        answer = FILE.COPY(src, dst, TRUE)
+    CATCH
+        answer = TRUE
+    ENDTRY
+    Check(label + ": the call raises or answers TRUE", answer)
+ENDSUB
+
+SUB SelfCase(label AS STRING, src AS STRING, dst AS STRING)
+    Prepare(src, body)
+    SelfCopy(label, src, dst)
+    CheckIntact(label, src, body)
+ENDSUB
+
+FUNC CopyInsideFunc(src AS STRING, dst AS STRING) AS BOOLEAN
+    DIM answer AS BOOLEAN = TRUE
+    TRY
+        answer = FILE.COPY(src, dst, TRUE)
+    CATCH
+        answer = TRUE
+    ENDTRY
+    RETURN answer
+ENDFUNC
+
+SUB ValueForms()
+    DIM answer AS BOOLEAN = TRUE
+
+    Prepare("a.txt", body)
+    TRY
+        answer = FILE.COPY("a.txt", "a.txt", TRUE)
+    CATCH
+        answer = TRUE
+    ENDTRY
+    Check("literal paths: the call raises or answers TRUE", answer)
+    CheckIntact("literal paths, same name", "a.txt", body)
+
+    DIM src AS STRING = "a.txt"
+    DIM dst AS STRING = "a.txt"
+    SelfCase("variable paths, same name", src, dst)
+    SelfCase("expression paths, same name", "a" + ".txt", LEFT$("a.txtxx", 5))
+    SelfCase("FUNC result paths, same name", Echo("a.txt"), Echo("a.txt"))
+
+    DIM cells AS ARRAY = ["a.txt", "./a.txt"]
+    Prepare("a.txt", body)
+    SelfCopy("array cell paths", cells[0], cells[1])
+    CheckIntact("array cell paths", "a.txt", body)
+
+    DIM cfg AS MAP = {"from": "a.txt", "to": "."}
+    Prepare("a.txt", body)
+    SelfCopy("map field paths", cfg{"from"}, cfg{"to"})
+    CheckIntact("map field paths", "a.txt", body)
+
+    Prepare("a.txt", body)
+    Check("inside a FUNC: the call raises or answers TRUE", CopyInsideFunc("a.txt", "a.txt"))
+    CheckIntact("inside a FUNC", "a.txt", body)
+
+    Prepare("a.txt", body)
+    DIM flag AS BOOLEAN = TRUE
+    TRY
+        answer = FILE.COPY(src, dst, flag)
+    CATCH
+        answer = TRUE
+    ENDTRY
+    Check("overwrite from a variable: the call raises or answers TRUE", answer)
+    CheckIntact("overwrite from a variable", "a.txt", body)
+ENDSUB
+
+SUB Spellings(folder AS STRING)
+    DIM full AS STRING = folder + "/a.txt"
+    SelfCase("target spelled ./a.txt", "a.txt", "./a.txt")
+    SelfCase("source spelled ./a.txt", "./a.txt", "a.txt")
+    SelfCase("relative source, absolute target", "a.txt", full)
+    SelfCase("absolute source, relative target", full, "a.txt")
+    SelfCase("absolute against the same absolute", full, full)
+    SelfCase("target spelled through d/..", "a.txt", "d/../a.txt")
+    SelfCase("target is the directory . of the file", "a.txt", ".")
+    SelfCase("target is the absolute directory of the file", "a.txt", folder)
+    SelfCase("target is the directory d of the file", "d/a.txt", "d")
+    SelfCase("target is the directory d/ of the file", "d/a.txt", "d/")
+ENDSUB
+
+SUB Sizes()
+    Prepare("empty.bin", "")
+    SelfCopy("empty file", "empty.bin", "empty.bin")
+    CheckIntact("empty file", "empty.bin", "")
+
+    Prepare("one.bin", "x")
+    SelfCopy("one byte file", "one.bin", "./one.bin")
+    CheckIntact("one byte file", "one.bin", "x")
+
+    DIM big AS STRING = REPEAT$("0123456789abcdef", 20000)
+    Prepare("big.bin", big)
+    SelfCopy("320000 byte file", "big.bin", ".")
+    CheckIntact("320000 byte file", "big.bin", big)
+
+    DIM raw AS STRING = "ab" + CHR$(0) + "cd"
+    Prepare("nul.bin", raw)
+    SelfCopy("file with a NUL byte", "nul.bin", "nul.bin")
+    CheckIntact("file with a NUL byte", "nul.bin", raw)
+ENDSUB
+
+SUB MustRefuse(label AS STRING, src AS STRING, dst AS STRING, useFlag AS BOOLEAN)
+    DIM raised AS BOOLEAN = FALSE
+    DIM message AS STRING = ""
+    DIM answer AS BOOLEAN = FALSE
+    Prepare(src, body)
+    TRY
+        IF useFlag THEN
+            answer = FILE.COPY(src, dst, FALSE)
+        ELSE
+            answer = FILE.COPY(src, dst)
+        ENDIF
+    CATCH
+        raised = TRUE
+        message = ERRMSG$
+    ENDTRY
+    Check(label + ": raises", raised)
+    Check(label + ": the error is 'FILE.COPY: target exists: ...' | got [" + message + "]", INSTR(message, "FILE.COPY: target exists: ") >= 0)
+    CheckIntact(label, src, body)
+ENDSUB
+
+SUB NoOverwrite()
+    MustRefuse("overwrite FALSE, same name", "a.txt", "a.txt", TRUE)
+    MustRefuse("overwrite omitted, same name", "a.txt", "a.txt", FALSE)
+    MustRefuse("overwrite FALSE, ./ spelling", "a.txt", "./a.txt", TRUE)
+    MustRefuse("overwrite omitted, directory of the file", "a.txt", ".", FALSE)
+    MustRefuse("overwrite FALSE, directory d", "d/a.txt", "d", TRUE)
+ENDSUB
+
+SUB MoveSelf(label AS STRING, src AS STRING, dst AS STRING)
+    DIM answer AS BOOLEAN = FALSE
+    Prepare(src, body)
+    TRY
+        answer = FILE.MOVE(src, dst, TRUE)
+    CATCH
+        PRINT "FILE.MOVE raised: "; ERRMSG$
+    ENDTRY
+    Check(label + ": FILE.MOVE answers TRUE", answer)
+    CheckIntact(label, src, body)
+ENDSUB
+
+SUB CopyOther(label AS STRING, oldContent AS STRING, dst AS STRING, result AS STRING)
+    DIM answer AS BOOLEAN = FALSE
+    Prepare("a.txt", body)
+    BINWRITER result, oldContent
+    FILE.SET_MTIME(result, "2021-06-07 08:09:10")
+    TRY
+        answer = FILE.COPY("a.txt", dst, TRUE)
+    CATCH
+        PRINT "FILE.COPY raised: "; ERRMSG$
+    ENDTRY
+    Check(label + ": answers TRUE", answer)
+    CheckIntact(label + ", target", result, body)
+    CheckIntact(label + ", source", "a.txt", body)
+ENDSUB
+
+SUB Link(target AS STRING, linkPath AS STRING, symbolic AS BOOLEAN)
+    DIM args AS ARRAY = [target, linkPath]
+    IF symbolic THEN args = ["-s", target, linkPath]
+    DIM res AS MAP = OS.EXEC("ln", args)
+    Check("setup: ln " + target + " " + linkPath, res{"exit_code"} = 0)
+ENDSUB
+
+SUB LinkCase(label AS STRING, src AS STRING, dst AS STRING, realFile AS STRING, other AS STRING)
+    Prepare(realFile, body)
+    SelfCopy(label, src, dst)
+    CheckIntact(label + ", real file", realFile, body)
+    CheckIntact(label + ", through the other name", other, body)
+ENDSUB
+
+SUB Links(folder AS STRING)
+    Prepare("s.txt", body)
+    Link("s.txt", "soft.txt", TRUE)
+    Link(folder + "/s.txt", "softabs.txt", TRUE)
+    LinkCase("symlink to the source as target", "s.txt", "soft.txt", "s.txt", "soft.txt")
+    LinkCase("symlink as source, real file as target", "soft.txt", "s.txt", "s.txt", "soft.txt")
+    LinkCase("absolute symlink as target", "s.txt", "softabs.txt", "s.txt", "softabs.txt")
+    LinkCase("absolute symlink as source", "softabs.txt", "s.txt", "s.txt", "softabs.txt")
+
+    Prepare("h.txt", body)
+    Link("h.txt", "hard.txt", FALSE)
+    LinkCase("hard link to the source as target", "h.txt", "hard.txt", "h.txt", "hard.txt")
+    LinkCase("hard link as source", "hard.txt", "h.txt", "h.txt", "hard.txt")
+
+    MKDIR "links"
+    Prepare("in.txt", body)
+    Link("../in.txt", "links/in.txt", TRUE)
+    LinkCase("target directory holds a symlink to the source", "in.txt", "links", "in.txt", "links/in.txt")
+
+    Link("d", "dlink", TRUE)
+    Prepare("d/a.txt", body)
+    LinkCase("target is a symlink to the directory of the file", "d/a.txt", "dlink", "d/a.txt", "dlink/a.txt")
+
+    MustRefuse("overwrite FALSE, symlink to the source", "s.txt", "soft.txt", TRUE)
+    MustRefuse("overwrite omitted, hard link to the source", "h.txt", "hard.txt", FALSE)
+ENDSUB
+
+DIM startDir AS STRING = PATH.ABS$(".")
+DIM workDir AS STRING = MKTEMP$("selfcopy")
+MKDIR workDir
+TRY
+    CD workDir
+    DIM here AS STRING = PATH.ABS$(".")
+    MKDIR "d"
+    ValueForms()
+    Spellings(here)
+    Sizes()
+    NoOverwrite()
+
+    MoveSelf("move onto the same name", "a.txt", "a.txt")
+    MoveSelf("move into its directory .", "a.txt", ".")
+    MoveSelf("move into its directory d", "d/a.txt", "d")
+
+    CopyOther("copy onto a different file", "something else entirely, and longer than the source text", "b.txt", "b.txt")
+    CopyOther("copy onto a different file with equal content", body, "b.txt", "b.txt")
+    CopyOther("copy onto an empty file", "", "b.txt", "b.txt")
+    CopyOther("copy into another directory over a file of that name", "old", "d", "d/a.txt")
+
+    IF OS.GETOS$() = "WINDOWS" THEN
+        PRINT "skipped: link checks are for POSIX builds"
+    ELSE
+        Links(here)
+    ENDIF
+CATCH
+    Check("the checks run without an unexpected error | got [" + ERRMSG$ + "]", FALSE)
+ENDTRY
+CD startDir
+IF OS.GETOS$() <> "WINDOWS" THEN
+    DIM cleaned AS MAP = OS.EXEC("rm", ["-rf", workDir])
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

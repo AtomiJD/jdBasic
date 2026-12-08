@@ -1603,7 +1603,7 @@ echo "? 6 * 7" | jdbasic --repl-script -
 * **`RMDIR "path"`**: Removes an empty directory.
 * **`KILL "filename"`**: Deletes a file.
 * **`FILE.MOVE(source$, target$, [overwrite]) -> boolean`**: Moves or renames a file or a directory. When `target$` is an existing directory, the file keeps its name inside it. An existing target file is replaced only when `overwrite` is `TRUE`; otherwise, and on any other failure, the call raises an error. A file can move to another drive, a directory only within one. Answers `TRUE`.
-* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error. Answers `TRUE`.
+* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error, and so is a source and target that are the same file on disk (another spelling of the path, a symbolic or a hard link); the file stays as it was. Answers `TRUE`.
 * **`FILE.RECYCLE(path$) -> boolean`**: Moves a file or folder to the recycle bin, from where it can be put back, without asking. On Linux it goes to the desktop's trash (`~/.local/share/Trash`), on macOS to `~/.Trash`. `FALSE` when `path$` does not exist or cannot be moved there (on Linux, a file on another drive than the trash).
 
 File and directory names are UTF-8 like every other string. On Windows a program, interpreted or compiled with `-c`, runs with UTF-8 as its code page, so `"Rechnung Müller.pdf"` reaches the disk with that name and `FILE.LIST` lists names the way Explorer shows them (Windows 10 version 1903 or later).
