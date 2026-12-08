@@ -185,59 +185,6 @@ void VM::register_data_builtins() {
         return Value::make_none();
     });
 
-    register_native("MAP.FROM", [](const std::vector<Value>& args) -> Value {
-        // Simple JSON object parser: {"key":"val", "key2": 123}
-        std::string s = args[0].as_string()->data;
-        Value m = Value::make_object();
-        auto* o = m.as_object();
-        size_t i = s.find('{');
-        if (i == std::string::npos) return m;
-        i++;
-        auto skip_ws = [&]() { while (i < s.size() && std::isspace(s[i])) i++; };
-        auto parse_str = [&]() -> std::string {
-            skip_ws();
-            if (i >= s.size() || s[i] != '"') return "";
-            i++; // "
-            std::string r;
-            while (i < s.size() && s[i] != '"') { if (s[i] == '\\' && i+1 < s.size()) { i++; } r += s[i++]; }
-            if (i < s.size()) i++; // closing "
-            return r;
-        };
-        while (i < s.size()) {
-            skip_ws();
-            if (s[i] == '}') break;
-            if (s[i] == ',') { i++; continue; }
-            std::string key = parse_str();
-            skip_ws();
-            if (i < s.size() && s[i] == ':') i++;
-            skip_ws();
-            // Parse value
-            if (i < s.size() && s[i] == '"') {
-                o->set(key, Value::make_string(parse_str()));
-            } else if (i < s.size() && (s[i] == 't' || s[i] == 'f')) {
-                bool val = (s[i] == 't');
-                while (i < s.size() && std::isalpha(s[i])) i++;
-                o->set(key, Value::make_bool(val));
-            } else if (i < s.size() && s[i] == 'n') {
-                while (i < s.size() && std::isalpha(s[i])) i++;
-                o->set(key, Value::make_none());
-            } else {
-                // Number
-                size_t start = i;
-                bool is_float = false;
-                if (i < s.size() && s[i] == '-') i++;
-                while (i < s.size() && (std::isdigit(s[i]) || s[i] == '.')) {
-                    if (s[i] == '.') is_float = true;
-                    i++;
-                }
-                std::string ns = s.substr(start, i - start);
-                if (is_float) o->set(key, Value::make_f64(std::stod(ns)));
-                else o->set(key, Value::make_i64(std::stoll(ns)));
-            }
-        }
-        return m;
-    });
-
     // ── JSON functions ───────────────────────────────────────
 
     // JSON.PARSE and JSON.PARSE$ are the same function. The $ says "answers a
@@ -245,7 +192,7 @@ void VM::register_data_builtins() {
     // array, so the plain name is the honest one; the $ form stays for the code
     // that already uses it.
     auto json_parse = [](const std::vector<Value>& args) -> Value {
-        // Reuse MAP.FROM for objects, also handle arrays
+        // Objects, arrays and scalars; MAP.FROM reads through this too.
         std::string s = args[0].as_string()->data;
         size_t p = 0;
         // Skip UTF-8 BOM (EF BB BF). Files written by VBA's ADODB.Stream,
@@ -380,8 +327,12 @@ void VM::register_data_builtins() {
                     std::to_string(start));
             }
             try {
-                if (is_f) return Value::make_f64(std::stod(ns));
-                return Value::make_i64(std::stoll(ns));
+                if (!is_f) {
+                    // A whole number beyond 64 bits is read as a double.
+                    try { return Value::make_i64(std::stoll(ns)); }
+                    catch (const std::out_of_range&) {}
+                }
+                return Value::make_f64(std::stod(ns));
             } catch (const std::exception&) {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                     "JSON.PARSE$: bad number '" + ns + "' at offset " +
@@ -393,6 +344,14 @@ void VM::register_data_builtins() {
     };
     register_native("JSON.PARSE", json_parse);
     register_native("JSON.PARSE$", json_parse);
+
+    register_native("MAP.FROM", [json_parse](const std::vector<Value>& args) -> Value {
+        // Reads from the first '{'; text without an object answers an empty map.
+        const std::string& s = args[0].as_string()->data;
+        size_t start = s.find('{');
+        if (start == std::string::npos) return Value::make_object();
+        return json_parse({ Value::make_string(s.substr(start)) });
+    });
 
     register_native("JSON.STRINGIFY$", [](const std::vector<Value>& args) -> Value {
         // RFC 8259-compliant string escape: " \ and the C0 control range
