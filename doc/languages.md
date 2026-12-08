@@ -5370,8 +5370,8 @@ ASYNC FUNC is usable from any other.
 
 | Native | Signature | Behaviour |
 |---|---|---|
-| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened. |
-| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. |
+| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened; a directory throws `Cannot open file: <path> is a directory`. |
+| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. A directory throws as in `OPEN_LINES`. |
 | `FILE.READLINE$(handle)` | `handle → STRING` | Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed. |
 | `FILE.AT_EOF(handle)` | `handle → BOOLEAN` | Non-tail: true after the last line. Tail: only true once `FILE.CLOSE` has been called. |
 | `FILE.CLOSE(handle)` | `handle` | Idempotent. Wakes any tail reader within ~50ms. |

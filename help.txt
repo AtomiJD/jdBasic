@@ -1133,11 +1133,11 @@ Description: Returns the size of the file in bytes, or -1 if the file does not e
 
 [FILE.OPEN_LINES]
 Syntax: FILE.OPEN_LINES(path$) -> handle
-Description: Opens a file for line-by-line reading. Returns an i64 handle. Use FILE.READLINE$ to read each line; FILE.AT_EOF to check exhaustion; FILE.CLOSE to release. Throws if the file cannot be opened. Interp-only in Phase 1.
+Description: Opens a file for line-by-line reading. Returns an i64 handle. Use FILE.READLINE$ to read each line; FILE.AT_EOF to check exhaustion; FILE.CLOSE to release. Throws if the file cannot be opened or path$ is a directory. Interp-only in Phase 1.
 
 [FILE.OPEN_TAIL]
 Syntax: FILE.OPEN_TAIL(path$) -> handle
-Description: Like FILE.OPEN_LINES but READLINE$ blocks polling for newly-appended data, like `tail -f`. AT_EOF is only true after FILE.CLOSE.
+Description: Like FILE.OPEN_LINES but READLINE$ blocks polling for newly-appended data, like `tail -f`. AT_EOF is only true after FILE.CLOSE. Throws if path$ is a directory.
 
 [FILE.READLINE$]
 Syntax: FILE.READLINE$(handle) -> string

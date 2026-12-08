@@ -1,6 +1,7 @@
 // VM builtins: AWAIT, THREAD.*, CHAN.* and streamed file reading.
 
 #include "vm_internal.h"
+#include "jdb_path.h"
 
 void VM::register_async_builtins() {
     // ── Async / Thread ────────────────────────────────────────
@@ -297,12 +298,14 @@ void VM::register_async_builtins() {
     // and consumer ASYNC FUNCs (separate VMs) hit the same FileHandle.
 
     // FILE.OPEN_LINES(path$) → handle. Reads UTF-8 text, line by line.
-    // Throws if the file cannot be opened.
+    // Throws if the file cannot be opened or the path is a directory.
     register_native("FILE.OPEN_LINES", 1, 1, [](const std::vector<Value>& args) -> Value {
         std::string path = args[0].as_string()->data;
         auto fh = std::make_shared<FileHandle>();
         fh->path = path;
         fh->tail_mode = false;
+        if (jdb_path::is_dir(path))
+            throw std::runtime_error("Cannot open file: " + path + " is a directory");
         fh->stream.open(path, std::ios::in | std::ios::binary);
         if (!fh->stream.is_open()) {
             throw std::runtime_error("FILE.OPEN_LINES: cannot open '" + path + "'");
@@ -317,6 +320,8 @@ void VM::register_async_builtins() {
         auto fh = std::make_shared<FileHandle>();
         fh->path = path;
         fh->tail_mode = true;
+        if (jdb_path::is_dir(path))
+            throw std::runtime_error("Cannot open file: " + path + " is a directory");
         fh->stream.open(path, std::ios::in | std::ios::binary);
         if (!fh->stream.is_open()) {
             throw std::runtime_error("FILE.OPEN_TAIL: cannot open '" + path + "'");

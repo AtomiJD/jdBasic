@@ -1,0 +1,285 @@
+' FILE.OPEN_LINES and FILE.OPEN_TAIL raise a catchable error for a directory:
+' "Cannot open file: <path> is a directory", and give no handle.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NO_ERROR AS STRING = "(no error)"
+DIM NL AS STRING = CHR$(10)
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(label AS STRING, expected AS STRING, actual AS STRING)
+    Check(label + " | expected [" + expected + "] got [" + actual + "]", expected = actual)
+ENDSUB
+
+' msg is ERRMSG$ or NO_ERROR; handle stays -1 when none was given
+SUB Verdict(opener AS STRING, what AS STRING, p AS STRING, msg AS STRING, handle AS INTEGER)
+    DIM want AS STRING = "Cannot open file: " + p + " is a directory"
+    DIM label AS STRING = opener + " of " + what
+    Check(label + " raises '" + want + "' | got [" + msg + "]", msg = want OR msg = opener + ": " + want)
+    Check(label + " gives no handle", handle = -1)
+    IF handle <> -1 THEN FILE.CLOSE handle
+ENDSUB
+
+FUNC Echo(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+SUB CheckDirectory(what AS STRING, p AS STRING)
+    DIM h AS INTEGER = -1
+    DIM msg AS STRING = NO_ERROR
+    TRY
+        h = FILE.OPEN_LINES(p)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Verdict("FILE.OPEN_LINES", what, p, msg, h)
+    h = -1
+    msg = NO_ERROR
+    TRY
+        h = FILE.OPEN_TAIL(p)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Verdict("FILE.OPEN_TAIL", what, p, msg, h)
+ENDSUB
+
+' Opens from inside a FUNC with the TRY outside it
+FUNC OpenInFunc(p AS STRING, follow AS BOOLEAN) AS INTEGER
+    IF follow THEN RETURN FILE.OPEN_TAIL(p)
+    RETURN FILE.OPEN_LINES(p)
+ENDFUNC
+
+' All lines joined with "|"; the cap keeps a stuck AT_EOF from hanging the test
+FUNC ReadAll(p AS STRING) AS STRING
+    DIM h AS INTEGER
+    DIM joined AS STRING = ""
+    DIM passes AS INTEGER = 0
+    TRY
+        h = FILE.OPEN_LINES(p)
+        DO WHILE NOT FILE.AT_EOF(h) AND passes < 100
+            joined = joined + FILE.READLINE$(h) + "|"
+            passes = passes + 1
+        LOOP
+        FILE.CLOSE h
+    CATCH
+        joined = "error: " + ERRMSG$
+    ENDTRY
+    RETURN joined
+ENDFUNC
+
+DIM root AS STRING = MKTEMP$("opendir") + ".d"
+DIM subDir AS STRING = PATH.JOIN$(root, "only.d")
+DIM relDir AS STRING = "squad_opendir_" + TRIM$(STR$(OS.PID())) + ".d"
+MKDIR subDir
+MKDIR relDir
+
+CheckDirectory("the current directory", ".")
+CheckDirectory("a relative directory", relDir)
+CheckDirectory("a relative directory with a trailing slash", relDir + "/")
+CheckDirectory("an empty absolute directory", subDir)
+CheckDirectory("a directory with one entry", root)
+CheckDirectory("an absolute directory with a trailing slash", root + "/")
+CheckDirectory("the answer of a function call", Echo(subDir))
+
+DIM listed AS ARRAY = FILE.LIST(root + "/*")
+Check("FILE.LIST finds the one subdirectory", LEN(listed) = 1)
+DIM cells AS ARRAY = ["x", subDir]
+DIM fields AS MAP
+fields{"dir"} = subDir
+
+DIM h AS INTEGER = -1
+DIM msg AS STRING = NO_ERROR
+
+TRY
+    h = FILE.OPEN_LINES(".")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "a literal", ".", msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(".")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "a literal", ".", msg, h)
+
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_LINES(PATH.JOIN$(root, "only.d"))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "a PATH.JOIN$ expression", subDir, msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(PATH.JOIN$(root, "only.d"))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "a PATH.JOIN$ expression", subDir, msg, h)
+
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_LINES(PATH.JOIN$(root, listed[0]))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "an array cell from FILE.LIST", PATH.JOIN$(root, "only.d"), msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(PATH.JOIN$(root, listed[0]))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "an array cell from FILE.LIST", PATH.JOIN$(root, "only.d"), msg, h)
+
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_LINES(cells[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "the last array cell", subDir, msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(cells[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "the last array cell", subDir, msg, h)
+
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_LINES(fields{"dir"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "a map field", subDir, msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(fields{"dir"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "a map field", subDir, msg, h)
+
+h = -1
+msg = NO_ERROR
+TRY
+    h = OpenInFunc(subDir, FALSE)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_LINES", "a path inside a FUNC", subDir, msg, h)
+h = -1
+msg = NO_ERROR
+TRY
+    h = OpenInFunc(subDir, TRUE)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Verdict("FILE.OPEN_TAIL", "a path inside a FUNC", subDir, msg, h)
+
+' Regular files read as before
+DIM dataFile AS STRING = PATH.JOIN$(root, "data.txt")
+BINWRITER dataFile, "alpha" + NL + "beta" + CHR$(13) + NL + "gamma" + NL
+CheckText("a regular file reads all its lines", "alpha|beta|gamma|", ReadAll(dataFile))
+DIM oneFile AS STRING = PATH.JOIN$(root, "one.txt")
+BINWRITER oneFile, "one" + NL
+CheckText("a one-line file reads its line", "one|", ReadAll(oneFile))
+
+DIM emptyFile AS STRING = PATH.JOIN$(root, "empty.txt")
+BINWRITER emptyFile, ""
+' An empty file may give one empty line before AT_EOF turns true
+DIM emptyRead AS STRING = ReadAll(emptyFile)
+Check("an empty file opens and reaches the end without text | got [" + emptyRead + "]", emptyRead = "" OR emptyRead = "|")
+
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(dataFile)
+    CheckText("FILE.OPEN_TAIL reads the first line of a regular file", "alpha", FILE.READLINE$(h))
+    FILE.CLOSE h
+    Check("a closed tail handle is at EOF", FILE.AT_EOF(h))
+    h = FILE.OPEN_TAIL(emptyFile)
+    FILE.CLOSE h
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FILE.OPEN_TAIL opens regular files, an empty one too", NO_ERROR, msg)
+
+' Missing paths raise as before
+DIM absent AS STRING = PATH.JOIN$(root, "absent.txt")
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_LINES(absent)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FILE.OPEN_LINES of a missing path raises as before", "FILE.OPEN_LINES: cannot open '" + absent + "'", msg)
+msg = NO_ERROR
+TRY
+    h = FILE.OPEN_TAIL(absent)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check("FILE.OPEN_TAIL of a missing path raises", msg <> NO_ERROR)
+
+' Symbolic links, /proc and a pipe
+IF OS.GETOS$() <> "WINDOWS" THEN
+    DIM dirLink AS STRING = PATH.JOIN$(root, "dirlink")
+    DIM fileLink AS STRING = PATH.JOIN$(root, "filelink")
+    DIM made AS MAP = OS.EXEC("ln", ["-s", subDir, dirLink])
+    Check("the link to a directory was created", made{"exit_code"} = 0)
+    made = OS.EXEC("ln", ["-s", dataFile, fileLink])
+    Check("the link to a file was created", made{"exit_code"} = 0)
+    CheckDirectory("a symbolic link to a directory", dirLink)
+    CheckDirectory("a symbolic link to a directory with a trailing slash", dirLink + "/")
+    CheckText("a symbolic link to a regular file reads as before", "alpha|beta|gamma|", ReadAll(fileLink))
+
+    IF OS.GETOS$() = "LINUX" THEN
+        DIM procText AS STRING = ReadAll("/proc/version")
+        Check("a file under /proc still opens and reads | got [" + procText + "]", LEFT$(procText, 14) = "Linux version ")
+    ENDIF
+
+    DIM fifo AS STRING = PATH.JOIN$(root, "pipe")
+    made = OS.EXEC("mkfifo", [fifo])
+    Check("the pipe was created", made{"exit_code"} = 0)
+    IF made{"exit_code"} = 0 THEN
+        ' timeout ends the writer if the pipe is never opened for reading
+        DIM writer AS INTEGER = OS.SPAWN("timeout", ["20", "sh", "-c", "{ echo p1; echo p2; } > $0", fifo])
+        CheckText("a pipe still opens and reads", "p1|p2|", ReadAll(fifo))
+        OS.WAIT(writer, 30000)
+        KILL fifo
+    ENDIF
+    KILL dirLink
+    KILL fileLink
+ENDIF
+
+KILL dataFile
+KILL oneFile
+KILL emptyFile
+RMDIR subDir
+RMDIR root
+RMDIR relDir
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
