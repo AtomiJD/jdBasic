@@ -1461,7 +1461,7 @@ PRINT "Switch block finished."
 jdBasic uses a modern, structured error handling system. The old ON ERROR system is no longer supported.
 
 * **`TRY`**: Begins a block of code that is protected.
-* **`CATCH`**: If an error occurs inside the TRY block, execution jumps to the CATCH block.
+* **`CATCH`**: If an error occurs inside the TRY block, execution jumps to the CATCH block. When a call that is an argument of another call raises, the outer call does not run and the rest of the statement takes no effect.
 * **`FINALLY`**: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files.
 * **`ENDTRY`**: Ends the error handling block.
 

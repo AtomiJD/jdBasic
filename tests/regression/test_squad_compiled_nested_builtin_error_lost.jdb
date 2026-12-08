@@ -1,0 +1,416 @@
+' The error of a failing builtin whose result is the argument of another builtin
+' reaches CATCH, and nothing else of the statement takes effect.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM calls AS INTEGER = 0
+DIM ran_on AS BOOLEAN = FALSE
+DIM base AS STRING = MKTEMP$("nbe")
+DIM missing_csv AS STRING = base + "_missing.csv"
+DIM missing_zip AS STRING = base + "_missing.zip"
+DIM out_file AS STRING = base + "_out.txt"
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$ AS STRING, expected$ AS STRING, actual$ AS STRING)
+    Check(label$ + " | expected [" + expected$ + "] got [" + actual$ + "]", expected$ = actual$)
+ENDSUB
+
+SUB Show(t$ AS STRING)
+    calls = calls + 1
+ENDSUB
+
+FUNC Measure(t$ AS STRING) AS INTEGER
+    calls = calls + 1
+    RETURN LEN(t$)
+ENDFUNC
+
+FUNC FirstCell$(a AS ARRAY) AS STRING
+    IF LEN(a) = 0 THEN RETURN "(empty array)"
+    RETURN a[0]
+ENDFUNC
+
+FUNC PathOf$(p$ AS STRING) AS STRING
+    RETURN p$
+ENDFUNC
+
+' ---- child mode: no TRY anywhere, the program has to end with the error
+DIM cmd_args AS ARRAY = OS.ARGS()
+
+SUB WriteNoTry(src$ AS STRING, dst$ AS STRING)
+    TXTWRITER dst$, JSON.STRINGIFY$(CSVREADER(src$))
+    PRINT "ran on in the SUB"
+ENDSUB
+
+IF LEN(cmd_args) > 3 THEN
+    IF cmd_args[1] = "top" THEN
+        TXTWRITER cmd_args[3], JSON.STRINGIFY$(CSVREADER(cmd_args[2]))
+        PRINT "ran on at top level"
+    ELSEIF cmd_args[1] = "sub" THEN
+        WriteNoTry(cmd_args[2], cmd_args[3])
+        PRINT "ran on after the SUB"
+    ELSEIF cmd_args[1] = "print" THEN
+        PRINT "bad value <" + JSON.STRINGIFY$(CSVREADER(cmd_args[2])) + ">"
+        PRINT "ran on after PRINT"
+    ENDIF
+    END 0
+ENDIF
+
+' ---- reference messages: the failing builtin called on its own
+DIM csv_msg AS STRING = ""
+DIM zip_msg AS STRING = ""
+TRY
+    DIM direct_rows AS ARRAY = CSVREADER(missing_csv)
+CATCH
+    csv_msg = ERRMSG$
+ENDTRY
+TRY
+    DIM direct_zip AS MAP = ZIP.READ(missing_zip)
+CATCH
+    zip_msg = ERRMSG$
+ENDTRY
+Check("CSVREADER on a missing file raises", csv_msg <> "")
+Check("ZIP.READ on a missing file raises", zip_msg <> "")
+
+' ---- assignment at top level: the target keeps its old value
+DIM text_target AS STRING = "old"
+DIM num_target AS INTEGER = 77
+DIM keys_target AS ARRAY = ["old"]
+DIM got AS STRING
+
+got = ""
+ran_on = FALSE
+TRY
+    text_target = JSON.STRINGIFY$(CSVREADER(missing_csv))
+    ran_on = TRUE
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("CATCH has the CSVREADER message for JSON.STRINGIFY$(CSVREADER(p))", csv_msg, got)
+CheckText("assignment target keeps its old value (STRINGIFY of CSVREADER)", "old", text_target)
+Check("the following statements of the TRY block do not run", NOT ran_on)
+
+got = ""
+TRY
+    keys_target = MAP.KEYS(ZIP.READ(missing_zip))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("CATCH has the ZIP.READ message for MAP.KEYS(ZIP.READ(p))", zip_msg, got)
+Check("array target keeps its one element (MAP.KEYS of ZIP.READ)", LEN(keys_target) = 1)
+CheckText("array target keeps its old cell", "old", FirstCell$(keys_target))
+
+got = ""
+TRY
+    text_target = JSON.STRINGIFY$(ZIP.READ(PathOf$(missing_zip)))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("CATCH runs for STRINGIFY of ZIP.READ with a path from a FUNC", zip_msg, got)
+CheckText("target keeps its old value (STRINGIFY of ZIP.READ)", "old", text_target)
+
+' ---- depth two and three, path from different sources
+DIM paths AS ARRAY = [missing_csv]
+DIM cfg AS MAP = {}
+cfg{"p"} = missing_csv
+
+got = ""
+TRY
+    text_target = UCASE$(JSON.STRINGIFY$(CSVREADER(paths[0])))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("two builtins around the failing one, path from an array cell: CATCH", csv_msg, got)
+CheckText("two builtins around: target keeps its old value", "old", text_target)
+
+got = ""
+TRY
+    num_target = LEN(UCASE$(JSON.STRINGIFY$(CSVREADER(cfg{"p"}))))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("three builtins around the failing one, path from a map field: CATCH", csv_msg, got)
+Check("three builtins around: number target keeps its old value", num_target = 77)
+
+got = ""
+TRY
+    num_target = LEN(MAP.KEYS(ZIP.READ(base + "_missing.zip")))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("LEN(MAP.KEYS(ZIP.READ(expression))): CATCH", zip_msg, got)
+Check("LEN of MAP.KEYS: target keeps its old value", num_target = 77)
+
+' ---- the failing call as a later argument
+got = ""
+TRY
+    text_target = REPLACE$("abc", "b", JSON.STRINGIFY$(CSVREADER(missing_csv)))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("failing call as third argument of REPLACE$: CATCH", csv_msg, got)
+CheckText("failing call as later argument: target keeps its old value", "old", text_target)
+
+got = ""
+TRY
+    text_target = REPLACE$("abc", JSON.STRINGIFY$(ZIP.READ(missing_zip)), "x")
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("failing call as second argument of REPLACE$: CATCH", zip_msg, got)
+CheckText("failing second argument: target keeps its old value", "old", text_target)
+
+' ---- DIM with initializer
+got = ""
+ran_on = FALSE
+TRY
+    DIM fresh AS STRING = JSON.STRINGIFY$(CSVREADER("" + missing_csv))
+    ran_on = TRUE
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("DIM x AS STRING = ...: CATCH", csv_msg, got)
+Check("DIM x AS STRING = ...: the next statement does not run", NOT ran_on)
+
+got = ""
+ran_on = FALSE
+TRY
+    DIM fresh_keys AS ARRAY = MAP.KEYS(ZIP.READ(missing_zip))
+    ran_on = TRUE
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("DIM x AS ARRAY = ...: CATCH", zip_msg, got)
+Check("DIM x AS ARRAY = ...: the next statement does not run", NOT ran_on)
+
+' ---- PRINT
+DIM printed AS STRING = ""
+got = ""
+ran_on = FALSE
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT JSON.STRINGIFY$(CSVREADER(missing_csv))
+    ran_on = TRUE
+CATCH
+    got = ERRMSG$
+ENDTRY
+printed = OUTPUT.CAPTURE_END$()
+CheckText("PRINT: CATCH", csv_msg, got)
+CheckText("PRINT does not print the bad value", "", TRIM$(printed))
+Check("PRINT: the next statement does not run", NOT ran_on)
+
+' ---- SUB and FUNC taking the result
+got = ""
+calls = 0
+TRY
+    Show(JSON.STRINGIFY$(CSVREADER(missing_csv)))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("SUB call argument: CATCH", csv_msg, got)
+Check("a SUB taking the result is not called", calls = 0)
+
+got = ""
+calls = 0
+num_target = 77
+TRY
+    num_target = Measure(JSON.STRINGIFY$(ZIP.READ(missing_zip)))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("FUNC call argument: CATCH", zip_msg, got)
+Check("a FUNC taking the result is not called", calls = 0)
+Check("FUNC call argument: target keeps its old value", num_target = 77)
+
+' ---- IF condition
+got = ""
+DIM branch AS STRING = "none"
+ran_on = FALSE
+TRY
+    IF LEN(JSON.STRINGIFY$(CSVREADER(missing_csv))) >= 0 THEN
+        branch = "then"
+    ELSE
+        branch = "else"
+    ENDIF
+    ran_on = TRUE
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("IF condition: CATCH", csv_msg, got)
+CheckText("an IF does not take a branch", "none", branch)
+Check("IF condition: the statement after ENDIF does not run", NOT ran_on)
+
+got = ""
+branch = "none"
+TRY
+    IF LEN(MAP.KEYS(ZIP.READ(missing_zip))) = 0 THEN branch = "then"
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("one-line IF condition: CATCH", zip_msg, got)
+CheckText("one-line IF does not take its branch", "none", branch)
+
+' ---- inside a SUB with its own TRY
+SUB InsideSub(p$ AS STRING)
+    DIM local_text AS STRING = "old"
+    DIM msg AS STRING = ""
+    DIM moved AS BOOLEAN = FALSE
+    calls = 0
+    TRY
+        local_text = JSON.STRINGIFY$(CSVREADER(p$))
+        moved = TRUE
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("inside a SUB, assignment: CATCH", csv_msg, msg)
+    CheckText("inside a SUB: local target keeps its old value", "old", local_text)
+    Check("inside a SUB: the next statement does not run", NOT moved)
+    msg = ""
+    TRY
+        Show(JSON.STRINGIFY$(CSVREADER(p$)))
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("inside a SUB, SUB argument: CATCH", csv_msg, msg)
+    Check("inside a SUB: the SUB taking the result is not called", calls = 0)
+ENDSUB
+InsideSub(missing_csv)
+
+FUNC ReturnCaught$(p$ AS STRING) AS STRING
+    TRY
+        RETURN JSON.STRINGIFY$(CSVREADER(p$))
+    CATCH
+        RETURN "caught:" + ERRMSG$
+    ENDTRY
+    RETURN "fell through"
+ENDFUNC
+CheckText("RETURN inside TRY in a FUNC: CATCH", "caught:" + csv_msg, ReturnCaught$(missing_csv))
+
+' ---- no TRY in the same FUNC: the caller's CATCH gets it
+FUNC ReturnNoTry$(p$ AS STRING) AS STRING
+    RETURN JSON.STRINGIFY$(CSVREADER(p$))
+ENDFUNC
+
+FUNC AssignNoTry$(p$ AS STRING) AS STRING
+    DIM t AS STRING = "old"
+    t = UCASE$(JSON.STRINGIFY$(ZIP.READ(p$)))
+    calls = calls + 1
+    RETURN t
+ENDFUNC
+
+SUB IfNoTry(p$ AS STRING)
+    IF LEN(JSON.STRINGIFY$(CSVREADER(p$))) >= 0 THEN calls = calls + 1
+    calls = calls + 1
+ENDSUB
+
+got = ""
+text_target = "old"
+TRY
+    text_target = ReturnNoTry$(missing_csv)
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("RETURN without TRY: the caller's CATCH runs", csv_msg, got)
+CheckText("RETURN without TRY: the caller's target keeps its old value", "old", text_target)
+
+got = ""
+calls = 0
+TRY
+    text_target = AssignNoTry$(missing_zip)
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("assignment without TRY in a FUNC: the caller's CATCH runs", zip_msg, got)
+Check("assignment without TRY: the rest of the FUNC does not run", calls = 0)
+CheckText("assignment without TRY: the caller's target keeps its old value", "old", text_target)
+
+got = ""
+calls = 0
+TRY
+    IfNoTry(missing_csv)
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("IF without TRY in a SUB: the caller's CATCH runs", csv_msg, got)
+Check("IF without TRY: neither the branch nor the next statement runs", calls = 0)
+
+' ---- TXTWRITER creates no file
+got = ""
+TRY
+    TXTWRITER out_file, JSON.STRINGIFY$(CSVREADER(missing_csv))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER of the nested result: CATCH", csv_msg, got)
+Check("TXTWRITER of the nested result creates no file", NOT FILE.EXISTS(out_file))
+IF FILE.EXISTS(out_file) THEN KILL out_file
+
+' ---- after the CATCH the error is over
+got = ""
+DIM later AS STRING = ""
+TRY
+    later = JSON.STRINGIFY$([1, 2])
+    later = later + "|" + REPLACE$("abc", "b", UCASE$("x"))
+CATCH
+    got = ERRMSG$
+ENDTRY
+CheckText("a later successful builtin call does not raise the old error", "", got)
+CheckText("later builtin calls run normally", "[1,2]|aXc", later)
+
+DIM entered AS BOOLEAN = FALSE
+DIM small AS MAP = {}
+small{"k"} = 1
+DIM small_keys AS ARRAY
+TRY
+    small_keys = MAP.KEYS(JSON.PARSE(JSON.STRINGIFY$(small)))
+CATCH
+    entered = TRUE
+ENDTRY
+Check("a TRY in which nothing fails never enters CATCH", NOT entered)
+Check("nested builtins that succeed give their value", LEN(small_keys) = 1)
+CheckText("nested builtins that succeed give the key", "k", FirstCell$(small_keys))
+
+' the same statement run again and again raises each time
+DIM catches AS INTEGER = 0
+DIM round_no AS INTEGER
+FOR round_no = 1 TO 3
+    TRY
+        text_target = JSON.STRINGIFY$(CSVREADER(missing_csv))
+    CATCH
+        IF ERRMSG$ = csv_msg THEN catches = catches + 1
+    ENDTRY
+NEXT
+Check("each of three failing rounds enters CATCH with the message", catches = 3)
+
+' ---- without any TRY the program ends with the error
+SUB CheckChild(mode$ AS STRING, what$ AS STRING)
+    DIM args AS ARRAY
+    DIM target AS STRING = base + "_" + mode$ + ".txt"
+    IF OS.FEATURE("INTERPRETER") THEN
+        args = [cmd_args[0], mode$, missing_csv, target]
+    ELSE
+        args = [mode$, missing_csv, target]
+    ENDIF
+    DIM res AS MAP = OS.EXEC(OS.SELF$(), args)
+    DIM child_out AS STRING = res{"output"}
+    Check(what$ + ": the program ends with a failure exit code", res{"exit_code"} <> 0)
+    Check(what$ + ": the output names the error", INSTR(child_out, csv_msg) >= 0)
+    Check(what$ + ": nothing after the statement runs", INSTR(child_out, "ran on") < 0)
+    Check(what$ + ": the bad value is not printed", INSTR(child_out, "bad value <") < 0)
+    Check(what$ + ": no file is created", NOT FILE.EXISTS(target))
+    IF FILE.EXISTS(target) THEN KILL target
+ENDSUB
+CheckChild("top", "no TRY, top level")
+CheckChild("sub", "no TRY, inside a SUB")
+CheckChild("print", "no TRY, PRINT")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -131,6 +131,8 @@ public:
     int m_current_stmt_line = 0;
     // A call was emitted since the last error check, so an error may be set
     bool m_raise_pending = false;
+    // The function in whose code a call's arguments are being generated
+    LLVMValueRef m_call_args_fn = nullptr;
     // Set once the walk ran out of stack, so the error is reported only once.
     bool stack_error_reported = false;
     // Thrown out of an expression walk that ran out of stack; the statement

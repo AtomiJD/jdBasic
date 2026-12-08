@@ -16505,6 +16505,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMBuildCall2(builder, own.fn_type, own.fn, a, 1, "");
             }
             else if (outer_escape) rc_pin(r);
+            // An argument that raised leaves before the call that takes it
+            // runs, and before a later call clears the bridge's error.
+            if (m_call_args_fn == current_fn) emit_read_err_check();
             return r;
         }
 
@@ -20999,6 +21002,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // container, and an argument that reads a field would otherwise be
     // taken for the base of that step and rejected as a scalar.
     ScopedPtrResult _args_no_ptr(this, false);
+    struct ArgsOfCall {
+        LLVMValueRef& slot; LLVMValueRef saved;
+        ~ArgsOfCall() { slot = saved; }
+    } _in_args{ m_call_args_fn, m_call_args_fn };
+    m_call_args_fn = current_fn;
 
     if (variant_mode && !user_functions.count(name) && LLVMGetNamedGlobal(module, "__jdrt_handle")) {
         std::string up = name;
