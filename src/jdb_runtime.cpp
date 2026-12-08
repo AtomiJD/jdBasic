@@ -7810,6 +7810,11 @@ static void txtwriter_failed(const char* path) {
     jdb_err_set(msg.c_str(), 1);
 }
 
+static void txt_unknown_encoding(const char* who, const std::string& enc) {
+    std::string msg = std::string(who) + ": unknown encoding: " + enc;
+    jdb_err_set(msg.c_str(), 1);
+}
+
 char* jdb_txtreader(const char* path) {
     FILE* f = path ? fopen(path, "rb") : nullptr;
     if (!f || jdb_path_is_directory(path)) {
@@ -7885,7 +7890,11 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
     size_t got;
     while ((got = fread(buf, 1, sizeof(buf), f)) > 0) raw.append(buf, got);
     fclose(f);
-    std::string enc = encoding ? encoding : "";
+    std::string enc = text_in(encoding).str();
+    if (jdb_enc::codepage_id(enc) == -1) {
+        txt_unknown_encoding("TXTREADER$", enc);
+        return _strdup("");
+    }
     try {
         std::string out = jdb_enc::decode_to_utf8(raw, enc);
         return text_out(out);
@@ -7901,7 +7910,11 @@ char* jdb_txtreader_enc(const char* path, const char* encoding) {
 void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
                        const char* encoding) {
     std::string in = text_in(content).str();
-    std::string enc = encoding ? encoding : "";
+    std::string enc = text_in(encoding).str();
+    if (jdb_enc::codepage_id(enc) == -1) {
+        txt_unknown_encoding("TXTWRITER", enc);
+        return;
+    }
     std::string out;
     try {
         out = jdb_enc::encode_from_utf8(in, enc, !append || !jdb_enc::file_has_bytes(path ? path : ""));

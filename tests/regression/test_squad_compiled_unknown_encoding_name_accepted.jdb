@@ -1,0 +1,323 @@
+' TXTWRITER and TXTREADER$ raise a catchable error for an encoding name that
+' does not exist, compiled as interpreted, and leave file and target alone.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NO_ERROR AS STRING = "(no error)"
+DIM base AS STRING = "squad_unknown_enc_" + STR$(OS.PID())
+DIM target AS STRING = base + ".txt"
+DIM absent AS STRING = base + ".absent.txt"
+DIM orphan AS STRING = base + ".missing_dir/file.txt"
+DIM folder AS STRING = base + ".dir"
+DIM last_code AS INTEGER = 0
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$ AS STRING, expected$ AS STRING, actual$ AS STRING)
+    Check(label$ + " | expected [" + expected$ + "] got [" + actual$ + "]", expected$ = actual$)
+ENDSUB
+
+SUB Remove(p$ AS STRING)
+    IF FILE.EXISTS(p$) THEN
+        KILL p$
+    ENDIF
+ENDSUB
+
+FUNC Echo$(t$ AS STRING) AS STRING
+    RETURN t$
+ENDFUNC
+
+FUNC WriteError$(p$ AS STRING, body$ AS STRING, add AS BOOLEAN, enc$ AS STRING) AS STRING
+    DIM msg AS STRING = NO_ERROR
+    last_code = 0
+    TRY
+        TXTWRITER p$, body$, add, enc$
+    CATCH
+        msg = ERRMSG$
+        last_code = ERR
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC ReadError$(p$ AS STRING, enc$ AS STRING) AS STRING
+    DIM got AS STRING = "old value"
+    DIM msg AS STRING = NO_ERROR
+    last_code = 0
+    TRY
+        got = TXTREADER$(p$, enc$)
+    CATCH
+        msg = ERRMSG$
+        last_code = ERR
+    ENDTRY
+    IF msg <> NO_ERROR AND got <> "old value" THEN
+        msg = msg + " (target changed to " + got + ")"
+    ENDIF
+    RETURN msg
+ENDFUNC
+
+SUB WriteInSub(p$ AS STRING)
+    TXTWRITER p$, "from sub", FALSE, "ansi"
+ENDSUB
+
+' Child mode: the same program, run again to fail without TRY
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 2 THEN
+    IF args[1] = "write" THEN
+        TXTWRITER args[2], "text", FALSE, "ansi"
+    ELSE
+        DIM child_text AS STRING = TXTREADER$(args[2], "ansi")
+    ENDIF
+    PRINT "ran past the error"
+    END 0
+ENDIF
+
+Remove(target)
+Remove(absent)
+
+' ---- TXTWRITER at top level, one form of the name each ----
+DIM name_var AS STRING = "ansi"
+DIM names AS ARRAY = ["utf-8", "ansi"]
+DIM options AS MAP = {}
+options{"enc"} = "ansi"
+DIM msg AS STRING
+DIM code AS INTEGER
+DIM ran_on AS BOOLEAN
+
+TXTWRITER target, "keep"
+
+msg = NO_ERROR
+code = 0
+TRY
+    TXTWRITER target, "new", FALSE, "ansi"
+CATCH
+    msg = ERRMSG$
+    code = ERR
+ENDTRY
+CheckText("TXTWRITER with a literal unknown name raises", "TXTWRITER: unknown encoding: ansi", msg)
+Check("TXTWRITER with an unknown name sets ERR to 1", code = 1)
+CheckText("overwrite with an unknown name keeps the content", "keep", BINREADER$(target))
+
+msg = NO_ERROR
+TRY
+    TXTWRITER target, "+more", TRUE, name_var
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER append with a name in a variable raises", "TXTWRITER: unknown encoding: ansi", msg)
+CheckText("append with an unknown name keeps the content", "keep", BINREADER$(target))
+
+msg = NO_ERROR
+TRY
+    TXTWRITER target, "new", FALSE, "an" + "si"
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with a name from an expression raises", "TXTWRITER: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    TXTWRITER target, "new", FALSE, Echo$("ansi")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with a name from a call result raises", "TXTWRITER: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    TXTWRITER target, "new", FALSE, names[1]
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with a name from the last array cell raises", "TXTWRITER: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+ran_on = FALSE
+TRY
+    TXTWRITER target, "new", FALSE, options{"enc"}
+    ran_on = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER with a name from a map field raises", "TXTWRITER: unknown encoding: ansi", msg)
+Check("the statement after a failed TXTWRITER in TRY does not run", NOT ran_on)
+
+msg = NO_ERROR
+TRY
+    WriteInSub(target)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTWRITER inside a SUB raises to the caller's TRY", "TXTWRITER: unknown encoding: ansi", msg)
+CheckText("the file is untouched after all failed writes", "keep", BINREADER$(target))
+
+' ---- TXTWRITER inside a FUNC ----
+CheckText("TXTWRITER inside a FUNC raises", "TXTWRITER: unknown encoding: nonsense", WriteError$(target, "new", FALSE, "nonsense"))
+Check("TXTWRITER inside a FUNC sets ERR to 1", last_code = 1)
+
+DIM unknown AS ARRAY = ["ansi", "utf-32", "iso-8859-15", "nonsense"]
+DIM i AS INTEGER
+DIM enc AS STRING
+FOR i = 0 TO LEN(unknown) - 1
+    enc = unknown[i]
+    Check("overwrite with " + enc + " raises an unknown encoding error", INSTR(WriteError$(target, "new", FALSE, enc), "TXTWRITER: unknown encoding: ") = 0)
+    CheckText("overwrite with " + enc + " keeps the content", "keep", BINREADER$(target))
+    Check("append with " + enc + " raises an unknown encoding error", INSTR(WriteError$(target, "new", TRUE, enc), "TXTWRITER: unknown encoding: ") = 0)
+    CheckText("append with " + enc + " keeps the content", "keep", BINREADER$(target))
+
+    Check("overwrite of a missing file with " + enc + " raises", WriteError$(absent, "new", FALSE, enc) <> NO_ERROR)
+    Check("overwrite with " + enc + " does not create a missing file", NOT FILE.EXISTS(absent))
+    Remove(absent)
+    Check("append to a missing file with " + enc + " raises", WriteError$(absent, "new", TRUE, enc) <> NO_ERROR)
+    Check("append with " + enc + " does not create a missing file", NOT FILE.EXISTS(absent))
+    Remove(absent)
+NEXT i
+
+' ---- empty text and missing parent directory ----
+CheckText("empty text with an unknown name raises", "TXTWRITER: unknown encoding: ansi", WriteError$(target, "", FALSE, "ansi"))
+CheckText("empty text with an unknown name keeps the content", "keep", BINREADER$(target))
+CheckText("empty append with an unknown name raises", "TXTWRITER: unknown encoding: ansi", WriteError$(target, "", TRUE, "ansi"))
+CheckText("empty text for a missing file raises", "TXTWRITER: unknown encoding: ansi", WriteError$(absent, "", FALSE, "ansi"))
+Check("empty text with an unknown name does not create the file", NOT FILE.EXISTS(absent))
+Remove(absent)
+CheckText("the encoding error wins over Cannot write file", "TXTWRITER: unknown encoding: ansi", WriteError$(orphan, "new", FALSE, "ansi"))
+CheckText("the encoding error wins over Cannot write file on append", "TXTWRITER: unknown encoding: ansi", WriteError$(orphan, "new", TRUE, "ansi"))
+CheckText("the encoding error wins over Cannot write file for empty text", "TXTWRITER: unknown encoding: ansi", WriteError$(orphan, "", FALSE, "ansi"))
+
+' ---- TXTREADER$ ----
+TXTWRITER target, "keep"
+DIM got AS STRING = "old value"
+
+msg = NO_ERROR
+code = 0
+TRY
+    got = TXTREADER$(target, "ansi")
+CATCH
+    msg = ERRMSG$
+    code = ERR
+ENDTRY
+CheckText("TXTREADER$ with a literal unknown name raises", "TXTREADER$: unknown encoding: ansi", msg)
+Check("TXTREADER$ with an unknown name sets ERR to 1", code = 1)
+CheckText("a failed TXTREADER$ keeps the target's old value", "old value", got)
+
+msg = NO_ERROR
+TRY
+    got = TXTREADER$(target, name_var)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with a name in a variable raises", "TXTREADER$: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    got = TXTREADER$(target, "an" + "si")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with a name from an expression raises", "TXTREADER$: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    got = TXTREADER$(target, Echo$("ansi"))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with a name from a call result raises", "TXTREADER$: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    got = TXTREADER$(target, names[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with a name from an array cell raises", "TXTREADER$: unknown encoding: ansi", msg)
+
+msg = NO_ERROR
+TRY
+    got = TXTREADER$(target, options{"enc"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TXTREADER$ with a name from a map field raises", "TXTREADER$: unknown encoding: ansi", msg)
+CheckText("the target still holds its old value after all failed reads", "old value", got)
+
+CheckText("TXTREADER$ inside a FUNC raises and keeps the target", "TXTREADER$: unknown encoding: nonsense", ReadError$(target, "nonsense"))
+Check("TXTREADER$ inside a FUNC sets ERR to 1", last_code = 1)
+FOR i = 0 TO LEN(unknown) - 1
+    enc = unknown[i]
+    msg = ReadError$(target, enc)
+    Check("TXTREADER$ with " + enc + " raises an unknown encoding error | got " + msg, INSTR(msg, "TXTREADER$: unknown encoding: ") = 0 AND INSTR(msg, "target changed") < 0)
+NEXT i
+
+TXTWRITER target, ""
+CheckText("TXTREADER$ of an empty file with an unknown name raises", "TXTREADER$: unknown encoding: ansi", ReadError$(target, "ansi"))
+
+Remove(absent)
+CheckText("for a missing file Cannot open file comes first", "TXTREADER$: Cannot open file: " + absent, ReadError$(absent, "ansi"))
+IF NOT FILE.EXISTS(folder) THEN
+    MKDIR folder
+ENDIF
+CheckText("for a directory Cannot open file comes first", "TXTREADER$: Cannot open file: " + folder + " is a directory", ReadError$(folder, "ansi"))
+RMDIR folder
+
+' ---- known names keep working ----
+DIM known AS ARRAY = ["", "utf-8", "UTF-8", "utf8", "Utf_8", "ascii", "ASCII", "utf-16", "UTF16", "utf-8-bom", "UTF8BOM", "utf_8_bom", "utf-16le", "UTF16LE", "utf-16be", "utf_16_be", "utf-16le-bom", "UTF16LEBOM", "utf-16be-bom", "Utf_16Be_Bom"]
+FOR i = 0 TO LEN(known) - 1
+    enc = known[i]
+    Remove(target)
+    CheckText("TXTWRITER accepts the known name '" + enc + "'", NO_ERROR, WriteError$(target, "ab", FALSE, enc))
+    msg = NO_ERROR
+    got = "old value"
+    TRY
+        got = TXTREADER$(target, enc)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckText("TXTREADER$ accepts the known name '" + enc + "'", NO_ERROR, msg)
+    CheckText("the text round-trips with the known name '" + enc + "'", "ab", got)
+NEXT i
+
+TXTWRITER target, "ab", FALSE, "UTF_8_BOM"
+Check("a utf-8-bom name writes the 3-byte mark and the text", FILE.SIZE(target) = 5)
+TXTWRITER target, "ab", FALSE, "UTF16LE"
+Check("a utf-16le name writes two bytes per character", FILE.SIZE(target) = 4)
+TXTWRITER target, "ab", FALSE, "utf-16be-bom"
+Check("a utf-16be-bom name writes the mark and two bytes per character", FILE.SIZE(target) = 6)
+
+' ---- without TRY the program stops ----
+FUNC RunChild(mode$ AS STRING, p$ AS STRING) AS MAP
+    DIM own AS ARRAY = OS.ARGS()
+    IF OS.FEATURE("INTERPRETER") THEN
+        RETURN OS.EXEC(OS.SELF$(), [own[0], mode$, p$])
+    ENDIF
+    RETURN OS.EXEC(OS.SELF$(), [mode$, p$])
+ENDFUNC
+
+TXTWRITER target, "keep"
+DIM child AS MAP = RunChild("write", target)
+DIM output AS STRING = child{"output"}
+Check("without TRY a failed TXTWRITER ends the program with a non-zero exit code", child{"exit_code"} <> 0)
+Check("without TRY nothing runs after a failed TXTWRITER", INSTR(output, "ran past the error") < 0)
+Check("without TRY TXTWRITER reports the error | got " + output, INSTR(output, "TXTWRITER: unknown encoding: ansi") >= 0)
+CheckText("without TRY the file keeps its content", "keep", BINREADER$(target))
+
+child = RunChild("read", target)
+output = child{"output"}
+Check("without TRY a failed TXTREADER$ ends the program with a non-zero exit code", child{"exit_code"} <> 0)
+Check("without TRY nothing runs after a failed TXTREADER$", INSTR(output, "ran past the error") < 0)
+Check("without TRY TXTREADER$ reports the error | got " + output, INSTR(output, "TXTREADER$: unknown encoding: ansi") >= 0)
+
+Remove(target)
+Remove(absent)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN
+    END 1
+ENDIF
