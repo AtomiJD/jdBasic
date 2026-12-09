@@ -7265,6 +7265,26 @@ JdbArray* jdb_array_str(JdbArray* arr) {
 // TRUE/FALSE; nested maps and arrays recurse.
 char* jdb_frmv(JdbArray* arr);  // forward decl - definition below
 static void jdb_map_text(JdbMap* m, std::string& out);
+
+// The maps and arrays whose text is being written right now. One that holds
+// itself, directly or further down, is not entered a second time.
+struct TextPath {
+    static std::vector<const void*>& stack() {
+        static thread_local std::vector<const void*> s;
+        return s;
+    }
+    bool entered = false;
+    // False when p is already on the path.
+    bool enter(const void* p) {
+        auto& s = stack();
+        if (std::find(s.begin(), s.end(), p) != s.end()) return false;
+        s.push_back(p);
+        entered = true;
+        return true;
+    }
+    ~TextPath() { if (entered) stack().pop_back(); }
+};
+
 static void jdb_value_text(std::string& out, double val, int32_t tag) {
     union { double d; int64_t i; } u; u.d = val;
     char num[512];
@@ -7320,6 +7340,8 @@ static void jdb_map_text(JdbMap* m, std::string& out) {
     // A TYPE instance travels where a map does.
     if (m && udt_text(m, out)) return;
     if (!m || m->count == 0) { out += "{}"; return; }
+    TextPath path;
+    if (!path.enter(m)) { out += "{...}"; return; }
     out += '{';
     for (int64_t i = 0; i < m->count; i++) {
         if (i > 0) out += ", ";
@@ -8719,6 +8741,8 @@ char* jdb_frmv(JdbArray* arr) {
             if (udt_text(arr, text)) return text_out(text);
         }
         if (!arr || arr->length == 0) return _strdup("[]");
+        TextPath path;
+        if (!path.enter(arr)) return _strdup("[...]");
         bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
         bool is_str = (arr->flags & 2) != 0;
         bool is_nested = (arr->flags & 1) != 0 && !is_str;
