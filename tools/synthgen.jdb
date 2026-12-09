@@ -166,7 +166,7 @@ FUNC UserText$(reference$, angle$, replica)
     t$ = t$ + "Each program becomes a training example for a jdBasic coding model, so it must be correct, idiomatic jdBasic that uses the features the way an expert would." + nl$ + nl$
     t$ = t$ + "Every program:" + nl$
     t$ = t$ + "- runs without user input, network, graphics, sound or command-line arguments and ends within a few seconds;" + nl$
-    t$ = t$ + "- behaves the same under the interpreter (jdbasic prog.jdb) and the native compiler (jdbasic -c prog.jdb), which applies STRICT and EXPLICIT: DIM every variable before its first use;" + nl$
+    t$ = t$ + "- behaves the same under the interpreter (jdbasic prog.jdb) and the native compiler (jdbasic -c prog.jdb), which applies STRICT and EXPLICIT: DIM every variable with AS <type> before its first use, and give every parameter and FUNC answer a type;" + nl$
     t$ = t$ + "- prints its results with PRINT, and the output is deterministic: no current date or time, no TICK values, no random numbers without a fixed seed, no machine-specific paths;" + nl$
     t$ = t$ + "- writes files only under relative names in the current directory and deletes them before it ends;" + nl$
     t$ = t$ + "- uses only syntax and builtins shown in the reference or the primer; never guess a builtin or its argument order;" + nl$
@@ -232,9 +232,10 @@ FUNC SystemText$(doc_lines)
     DIM t$ = "You write jdBasic programs. The primer below states the language rules a model gets wrong; follow it." + nl$ + nl$
     t$ = t$ + TXTREADER$("doc/llms-primer.md") + nl$ + nl$
     t$ = t$ + "# Rules of the native compiler (-c), which every program must pass" + nl$ + nl$
-    t$ = t$ + "- A slot keeps the kind it was declared with. DIM n = 0 is an INTEGER, DIM x = 0.0 a DOUBLE, DIM s$ = """" a STRING, DIM a = [] an ARRAY, DIM m = {} a MAP. Assigning another kind later is a compile error." + nl$
-    t$ = t$ + "- / always answers a DOUBLE, and so do functions such as SQR and MEAN. To store into an INTEGER slot use integer division \ or wrap the value in CINT(). If a value may be fractional, declare the slot as DOUBLE (DIM x = 0.0)." + nl$
-    t$ = t$ + "- A DIM without an initializer needs a type: DIM total AS INTEGER, DIM label AS STRING. Prefer initializing it." + nl$
+    t$ = t$ + "- Every DIM states its type: DIM n AS INTEGER = 0, DIM x AS DOUBLE = 0.0, DIM ok AS BOOLEAN = TRUE, DIM a AS ARRAY = [], DIM m AS MAP = {}, DIM d AS DATE = CVDATE(...), DIM p AS Point. A name ending in $ is a STRING and needs no AS (DIM s$ = """"). AS VARIANT is for a value whose kind is not known, such as a function reference. DIM n = 0 without AS is a compile error." + nl$
+    t$ = t$ + "- Every parameter and every FUNC answer states its type the same way: FUNC Area(w AS DOUBLE, h AS DOUBLE) AS DOUBLE, SUB Show(items AS ARRAY). A $ name is a STRING. The counter of a FOR, the variable of a FOR EACH and LAMBDA parameters need no type." + nl$
+    t$ = t$ + "- A slot keeps the kind it was declared with; assigning another kind later is a compile error. / always answers a DOUBLE, and so do functions such as SQR and MEAN: to store into an INTEGER use integer division \ or CINT(). A number read from a map or parsed JSON is stored with CINT() or CDBL()." + nl$
+    t$ = t$ + "- Every global a FUNC or SUB writes is declared with DIM above it." + nl$
     t$ = t$ + "- FORMAT$ takes at most four values in a compiled program. For more columns join several FORMAT$ calls with +." + nl$
     t$ = t$ + "- Never name a variable, parameter, FUNC or SUB like a builtin or keyword. Identifiers are case-insensitive, so gcd collides with GCD. These names are taken: " + BuiltinNames$() + nl$ + nl$
     t$ = t$ + SectionText$(doc_lines, "What `-c` will not compile")

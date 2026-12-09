@@ -31,11 +31,13 @@ prints.
 
 - **jdBasic** is a BASIC dialect with a bytecode VM, APL-style arrays and a
   native compiler. It was created by Atomi JD (GitHub `AtomiJD`) and is MIT
-  licensed. The current release line is 1.2.
+  licensed. The current release line is 1.4.
 - **One language, two backends.** The interpreter (`jdbasic prog.jdb`, or the
   REPL) is forgiving. `jdbasic -c prog.jdb` compiles the same source through
   LLVM to a native `.exe` that loads `jdbrt.dll`; the compiler always applies
-  `STRICT` and `EXPLICIT`.
+  `STRICT` and `EXPLICIT`, so every variable, parameter and `FUNC` answer
+  states its type. Code written that way runs on both backends, and every
+  example on this page is written that way.
 - **Built in:** graphics (SDL3), Dear ImGui, native Win32 forms, a terminal
   UI, sound and a music sequencer, an HTTP client and server, TCP/UDP,
   SQLite, JSON, regular expressions, ZIP, COM automation on Windows, local
@@ -79,6 +81,10 @@ Read these before writing any jdBasic. Each one is a real, recurring mistake.
 | naming a variable `count`, `len`, `line`, `step`, `cls`, `tick`, `val` | every builtin and keyword name is reserved, case-insensitively |
 | `b = a` copies an array | arrays and maps are shared; copy numbers with `a + 0`, strings with `TAKE(LEN(a), a)` |
 | `x++`, `x += 1` | write `x = x + 1` |
+| `DIM n = 0` is enough | the interpreter takes it, `-c` does not: `DIM n AS INTEGER = 0`; a `$` name is a `STRING` already |
+| `FUNC Twice(x)` | `-c` needs a type on every parameter and every `FUNC` answer: `FUNC Twice(x AS INTEGER) AS INTEGER` |
+| an `INTEGER` takes `7 / 2` | `/` answers a `DOUBLE`, and `-c` refuses to store it in an `INTEGER`: `\`, or `CINT(...)` |
+| `m{1}` and `m{"1"}` are two keys | a number or truth value as a map key is its `STR$` text: one key |
 
 When unsure whether a builtin exists or which order its arguments take, look
 it up: `HELP "NAME"` in the REPL, the [language reference](https://github.com/AtomiJD/jdBasic/blob/main/doc/languages.md), or
@@ -89,10 +95,10 @@ the MCP tool `jdb_doc`. If a name is in none of them, it does not exist.
 ```basic
 ' A comment starts with an apostrophe
 PRINT "Hello, jdBasic"
-DIM n = 42
-DIM price = 9.95
+DIM n AS INTEGER = 42
+DIM price AS DOUBLE = 9.95
 DIM name$ = "Ada"
-DIM ok = TRUE
+DIM ok AS BOOLEAN = TRUE
 PRINT TYPEOF(n), TYPEOF(price), TYPEOF(name$), TYPEOF(ok)
 PRINT 7 / 2, 7 \ 2, 7 MOD 2, 2 ^ 10
 ```
@@ -103,9 +109,11 @@ INT64 FLOAT64 STRING BOOLEAN
 3.5 3 1 1024
 ```
 
-- `DIM` declares a variable and takes its type from the value; `DIM x AS
-  INTEGER`, `AS DOUBLE`, `AS STRING`, `AS ARRAY`, `AS MAP`, `AS BOOLEAN` state
-  it. A `$` at the end of a name is the classic mark for a string.
+- `DIM` declares a variable with its type: `AS INTEGER`, `AS DOUBLE`,
+  `AS STRING`, `AS BOOLEAN`, `AS ARRAY`, `AS MAP`, `AS DATE`, a `TYPE` name,
+  or `AS VARIANT` when the kind is not known. A `$` at the end of a name makes
+  it a `STRING`. The interpreter also takes `DIM n = 42` and keeps the kind of
+  the value; `-c` refuses a `DIM` without a type.
 - Names are case-insensitive: `total` and `TOTAL` are one variable.
 - `/` always divides as floating point, `\` is integer division, `^` is power.
 - In `PRINT`, a `,` between values prints a space and a trailing `;` keeps the
@@ -153,7 +161,7 @@ Arrays are where jdBasic is at home: operators and most functions work on a
 whole array at once, as in APL. Reach for these before writing a `FOR` loop.
 
 ```basic
-DIM a = [10, 20, 30]
+DIM a AS ARRAY = [10, 20, 30]
 PRINT a[0], a[2], LEN(a)
 a = APPEND(a, 40)
 a[1] = 99
@@ -197,11 +205,11 @@ PRINT SELECT(LAMBDA x -> x * x, [1, 2, 3])
 PRINT FILTER(LAMBDA x -> x MOD 2 = 0, IOTA(10))
 PRINT REDUCE(LAMBDA acc, x -> acc + x, [1, 2, 3], 0)
 PRINT IOTA(5) |> SUM(?)
-FUNC Twice(x)
+FUNC Twice(x AS INTEGER) AS INTEGER
     RETURN x * 2
 ENDFUNC
 PRINT SELECT(Twice@, [1, 2, 3])
-DIM f = Twice@
+DIM f AS VARIANT = Twice@
 PRINT f(21)
 PRINT TALLY(["b", "a", "b"])
 PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
@@ -220,7 +228,8 @@ PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
 
 - `LAMBDA params -> expression` writes a function in place;
   `LAMBDA USE(v) x -> x + v` captures a local.
-- `Name@` is a reference to a named `FUNC` or `SUB`.
+- `Name@` is a reference to a named `FUNC` or `SUB`; a variable holding one
+  is `AS VARIANT`. A `LAMBDA` parameter takes the type of the array element.
 - `|>` pipes a value into the `?` of the next call.
 - `TALLY` counts distinct values; `AGG(keys, values, fn)` groups and reduces
   in one pass.
@@ -228,13 +237,15 @@ PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
 ## Maps and JSON
 
 ```basic
-DIM user = {"name": "Ada", "age": 36}
+DIM user AS MAP = {"name": "Ada", "age": 36}
 user{"city"} = "London"
 PRINT user{"name"}, user{"age"}, MAP.KEYS(user)
 PRINT MAP.EXISTS(user, "email"), TYPEOF(user{"email"})
 PRINT user{"email"} ?? "no email"
 PRINT TYPEOF(user)
-DIM rows = JSON.PARSE("[{""id"": 1, ""tag"": ""a""}, {""id"": 2, ""tag"": ""b""}]")
+DIM age AS INTEGER = CINT(user{"age"})
+PRINT age + 1
+DIM rows AS ARRAY = JSON.PARSE("[{""id"": 1, ""tag"": ""a""}, {""id"": 2, ""tag"": ""b""}]")
 PRINT rows[1]{"tag"}, LEN(rows)
 PRINT JSON.STRINGIFY$({"ok": TRUE, "n": [1, 2]})
 FOR EACH k IN MAP.KEYS(user)
@@ -248,6 +259,7 @@ Ada 36 [name, age, city]
 FALSE NONE
 no email
 OBJECT
+37
 b 2
 {"ok":true,"n":[1,2]}
 name=Ada age=36 city=London
@@ -258,12 +270,17 @@ name=Ada age=36 city=London
 - A missing key reads as `NONE`. `??` gives the left side unless it is
   absent; `m?{"k"}` and `a?[i]` read into something that may not be there.
 - `""` inside a string literal is one `"` character.
+- A value read from a map or from parsed JSON has no fixed kind. Store a
+  number from it with `CINT(...)` or `CDBL(...)`, as `age` above, or keep it
+  `AS VARIANT`.
+- A number or truth value used as a key is its `STR$` text: `m{1}` and
+  `m{"1"}` are the same entry.
 
 ## The traps, run
 
 ```basic
 PRINT 0 = NONE, "" = NONE
-DIM m = {"a": 0}
+DIM m AS MAP = {"a": 0}
 PRINT TYPEOF(m{"a"}) = "NONE", TYPEOF(m{"b"}) = "NONE"
 PRINT 374 AND 255, 374 BAND 255
 PRINT MAX([1, 5]), MIN([4, 2])
@@ -284,7 +301,7 @@ matrix, not a second value.
 ## Control flow
 
 ```basic
-DIM score = 73
+DIM score AS INTEGER = 73
 IF score >= 90 THEN
     PRINT "A"
 ELSEIF score >= 70 THEN
@@ -301,12 +318,12 @@ FOR EACH w$ IN ["red", "green"]
     PRINT w$; " ";
 NEXT
 PRINT
-DIM k = 1
+DIM k AS INTEGER = 1
 DO WHILE k < 100
     k = k * 3
 LOOP
 PRINT k
-DIM j = 0
+DIM j AS INTEGER = 0
 DO
     j = j + 1
     IF j = 2 THEN CONTINUEDO
@@ -335,19 +352,19 @@ good
 ```
 
 `WHILE cond ... WEND` and `DO ... LOOP UNTIL cond` exist too. A one-line `IF`
-has no `ENDIF`.
+has no `ENDIF`. The counter of a `FOR` and the variable of a `FOR EACH` need
+no `DIM`.
 
 ## FUNC, SUB and what a body can see
 
 ```basic
-DIM total = 0
+DIM total AS INTEGER = 0
 
-SUB Add(n)
+SUB Add(n AS INTEGER)
     total = total + n
-    carry = n
 ENDSUB
 
-FUNC Area(w, h)
+FUNC Area(w AS DOUBLE, h AS DOUBLE) AS DOUBLE
     RETURN w * h
 ENDFUNC
 
@@ -357,23 +374,25 @@ ENDFUNC
 
 Add(5)
 Add 2
-PRINT total, TYPEOF(carry)
+PRINT total
 PRINT Area(3, 4), Greet$("Ada"), Greet$("Ada", "Hi")
 ```
 
 ```text
-7 NONE
+7
 12 Hello, Ada Hi, Ada
 ```
 
 - A `FUNC` answers a value with `RETURN`; a `SUB` does not. Both may be
   called before their definition and may be recursive.
-- `total` was declared above `Add`, so `Add` writes the global. `carry` was
-  not, so it is a local that is gone after `ENDSUB`. This is the most common
-  surprise in jdBasic: `DIM` every global a body writes.
-- Parameters may have defaults and types: `FUNC Area(w AS DOUBLE, h AS
-  DOUBLE) AS DOUBLE`. Arrays and maps arrive as the caller's own; scalars
-  are copies.
+- Every parameter and every `FUNC` answer has a type; a `$` name is a
+  `STRING`, so `Greet$` and `name$` need no `AS`. Parameters may have
+  defaults. Arrays and maps arrive as the caller's own; scalars are copies.
+- `total` was declared above `Add`, so `Add` writes the global. An
+  assignment in a body writes a global **only if it already exists**: the
+  interpreter makes a local for a new name, which is gone after `ENDSUB`, and
+  `-c` refuses the undeclared name. `DIM` every global a body writes, above
+  the body.
 - A `FUNC` or `SUB` may not take the name of a builtin.
 
 ## TYPE, CONST, destructuring
@@ -382,7 +401,7 @@ PRINT Area(3, 4), Greet$("Ada"), Greet$("Ada", "Hi")
 TYPE Point
     X AS DOUBLE
     Y AS DOUBLE
-    FUNC Dist()
+    FUNC Dist() AS DOUBLE
         RETURN SQR(THIS.X ^ 2 + THIS.Y ^ 2)
     ENDFUNC
 ENDTYPE
@@ -392,7 +411,8 @@ p.Y = 4
 PRINT p.Dist()
 CONST LIMIT = 10
 PRINT LIMIT * 2
-DIM a, b
+DIM a AS INTEGER = 0
+DIM b AS INTEGER = 0
 [a, b] = [1, 2]
 [a, b] = [b, a]
 PRINT a, b
@@ -412,7 +432,7 @@ integer constants, read as `Name.Member`.
 
 ```basic
 TRY
-    DIM small = [1, 2, 3]
+    DIM small AS ARRAY = [1, 2, 3]
     PRINT small[10]
 CATCH
     PRINT "caught: "; ERRMSG$
@@ -444,7 +464,7 @@ PRINT SPLIT(text$, CHR$(10))
 PRINT FILE.EXISTS(path$)
 KILL path$
 PRINT FILE.EXISTS(path$)
-DIM d = CVDATE("2026-10-01")
+DIM d AS DATE = CVDATE("2026-10-01")
 PRINT FORMAT_DATE$(DATEADD("D", 30, d), "%Y-%m-%d"), YEAR(d), MONTH(d), DAY(d)
 PRINT DATEDIFF("D", CVDATE("2026-01-01"), CVDATE("2026-03-01"))
 ```
@@ -479,11 +499,11 @@ QR codes, YAML and more. A module exports with `EXPORT MODULE`.
 ## A web server
 
 ```basic
-FUNC HandleHome(request)
+FUNC HandleHome(request AS MAP) AS STRING
     RETURN "<h1>Hello from jdBasic</h1>"
 ENDFUNC
 
-FUNC HandleApi(request)
+FUNC HandleApi(request AS MAP) AS MAP
     RETURN {"status": "ok", "path": request{"path"}}
 ENDFUNC
 
@@ -506,7 +526,7 @@ is `HTTP.GET$(url$)` and `HTTP.POST$(url$, body$)`. See
 ```basic
 SCREEN 640, 480, "Game loop"
 DIM running AS INTEGER = 1
-SUB OnQuit(info)
+SUB OnQuit(info AS VARIANT)
     running = 0
 ENDSUB
 ON "QUIT" CALL OnQuit@
@@ -545,8 +565,9 @@ PRINT total
 12
 ```
 
-The compiler answers `error at 1: undeclared variable 'TOTAL'`. Declared,
-it compiles:
+The compiler answers `error at 1: undeclared variable 'TOTAL'`. `DIM total
+= 0` is refused too: `DIM TOTAL has no type; -c needs AS <type>, or AS
+VARIANT when the kind is not known`. Declared with its type, it compiles:
 
 ```basic
 DIM total AS INTEGER = 0
@@ -564,10 +585,25 @@ PRINT total
 jdbasic -c totals.jdb      # writes totals.exe and copies jdbrt.dll beside it
 ```
 
-Give a parameter that receives a string a `$` name or `AS STRING`, and
-declare every variable. A few things stay interpreter-only (`EXECUTE`,
-`HELP`, `FOR EACH` over a channel); the compiler says so. See
-[Compiling to a native .exe](https://github.com/AtomiJD/jdBasic/blob/main/doc/guides/native.md).
+What `-c` asks of a program:
+
+- Every `DIM` has `AS <type>`, also in an `IMPORT`ed module. A name that
+  ends in `$` is a `STRING` and needs none. `AS VARIANT` is for a value
+  whose kind is not known, such as a function reference or a parsed JSON
+  value that is not a map or an array.
+- Every parameter and every `FUNC` answer has a type, the same way.
+- A variable keeps the kind it was declared with. `/` and functions such as
+  `SQR` and `MEAN` answer a `DOUBLE`; storing one in an `INTEGER` is an
+  error, so use `\` or `CINT(...)`. A number read from a map or a `VARIANT`
+  is stored with `CINT(...)` or `CDBL(...)`.
+- The counter of a `FOR`, the variable of a `FOR EACH` and the parameters of
+  a `LAMBDA` need no declaration.
+- No name may be a builtin or keyword, in any case.
+
+A few things stay interpreter-only (`EXECUTE`, `HELP`, `FOR EACH` over a
+channel); the compiler says so. See
+[Compiling to a native .exe](https://github.com/AtomiJD/jdBasic/blob/main/doc/guides/native.md) and "What `-c` will not
+compile" in the [language reference](https://github.com/AtomiJD/jdBasic/blob/main/doc/languages.md).
 
 ## The MCP server
 
@@ -6201,11 +6237,17 @@ ENDIF
 You can create your own complex data structures, similar to a `struct` in C or a simple class, using the **`TYPE...ENDTYPE`** block. This allows you to group related variables into a single object.
 
 * **`TYPE TypeName`**: Begins the definition of a new custom type.
-* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member of the type's own kind (`nxt AS Link` in `TYPE Link`) gets an instance when a write goes through it (`a.nxt.val = 2`, `a.nxt.nxt.val = 3`); a read does not make one. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A whole number written into such a member of an instance of a declared `TYPE` keeps all its 64 bits when read by name there; compiled, a read through a parameter without `AS` goes through a double. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
+* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A whole number written into such a member of an instance of a declared `TYPE` keeps all its 64 bits when read by name there; compiled, a read through a parameter without `AS` goes through a double. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
 * **`SUB` / `FUNC`**: You can define methods (procedures and functions) that operate on the type's data. Inside a method, use the **`THIS`** keyword to refer to the specific object instance the method was called on. A call runs the method of the instance's own TYPE, whatever other TYPEs have of that name, also on an array cell (`shapes[i].Area()`) and on a variable that took the cell (`s = shapes[i]`); a method that TYPE does not have raises `Undefined function: BOX.LABEL`.
 * **`SUB INIT([params])`**: Optional **constructor**. Runs automatically after the implicit field defaults whenever the type is instantiated with `DIM x AS TypeName(args)`. If `INIT` takes no parameters, it also runs for the bare form `DIM x AS TypeName`. If `INIT` takes parameters, the bare form leaves the object default-initialised so legacy code that calls `obj.INIT(args)` manually keeps working. `DIM x AS TypeName = value` makes no new instance and runs no `INIT`: `x` names the instance `value` gives (a variable, a FUNC result, an array cell, a member or a parameter), as `DIM x AS TypeName : x = value` does; when `value` is a FUNC result, `x` owns it and the native compiler runs `DISPOSE` on it when `x` goes out of scope, and when `value` is a variable, a parameter, a member or a cell, the instance stays its holder's and is not disposed through `x`.
 * **`SUB DISPOSE()`**: Optional **destructor**. Always parameter-less. The interpreter runs `DISPOSE` automatically when the object loses its last reference (going out of scope, being re-assigned, last copy released). The native compiler runs `DISPOSE` when a tracked local goes out of scope (function return / end of `main`); a variable that is written a variable, a parameter, a member or a cell (`q = p`) names an instance it does not own: that instance is not disposed through it, and the instance it made itself is disposed at that write, unless the variable was handed on (passed, stored, returned) somewhere in its frame. Any other re-assignment disposes nothing, since native UDTs are not refcounted.
 * **`ENDTYPE`**: Ends the type definition. A `TYPE` declared in a module works inside that module as in a main program: `DIM ps[2] AS Pt`, a member `p AS Pt` of another module `TYPE`, and a parameter `v AS Pt` all name the module's own `Pt`, and `b.p.Twice()` answers on both backends.
+
+A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on both backends:
+
+* `DIM a AS Link` makes no instance for `a.nxt`. Reading a member that was never written answers `NONE` and makes nothing, also a member behind it (`a.nxt.nxt`, `cells[0].nxt.nxt`, `MakeLink().nxt.nxt`), so `ISNONE(cur)` ends a walk over a list (`cur = cur.nxt`).
+* A write through a chain makes every missing instance on the way, at any depth, each with its members' defaults: `a.nxt.nxt.val = 3` makes `a.nxt` and `a.nxt.nxt`. This holds for a variable, a cell of an array `AS Link`, a parameter `AS Link`, a `FUNC` answer, a member `AS MAP` at the end (`a.nxt.nxt.tags["k"] = 1`) and a chain that goes on into a member of another type (`cells[1].nxt.b.w = 8`). An instance made this way runs no `INIT`.
+* A write through such a member needs the owner's type. `-c` refuses one on an owner whose `TYPE` the program does not state (`SUB Fill(arr AS ARRAY) : arr[0].nxt.val = 1`, a map value, a parameter `AS MAP`): declare the owner `AS Link` instead.
 
 `PRINT` of an instance, wherever it is reached (a variable, an array cell, a parameter, a `FUNC` result, or inside an array or a map), shows on both backends `{"__TYPE__": "PT", "X": 1, "Y": 2}`: the type and member names in capitals, the members in declaration order without the methods, a whole number or `DOUBLE` as `PRINT` shows a number, a `BOOLEAN` as `TRUE` or `FALSE`, a `STRING` in double quotes and a `MAP` as `PRINT` shows a map.
 
@@ -6417,6 +6459,8 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 
 A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
 
+A key is text. A number, a truth value or a date given as a key stands for its `STR$` text, in `{}` and in `MAP.EXISTS` and `MAP.DELETE` alike, on both backends: `m{1} = "a"` stores under `"1"`, and `m{"1"}`, `m{1}`, `MAP.EXISTS(m, 1)` and `MAP.DELETE(m, 1)` all find that entry; `1200.0` names `"1200"`, `1.5` names `"1.5"` and `TRUE` names `"TRUE"`. `MAP.KEYS` answers the texts.
+
 A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error. Read, `F(x).field` answers the member of the instance the call returned, as `e = F(x) : e.field` does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (`MkBox().p.x`); on a map the call returned it is NONE, since a map has keys, not members.
 
 A chain may end on a member of a TYPE instance held in a map: `mp{"pt"}.x`,
@@ -6496,6 +6540,11 @@ parameter that receives a string needs `s$` or `AS STRING`: an untyped
 parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
+
+A parameter of a `TYPE` method declared `AS BOOLEAN` shows as `TRUE` or `FALSE`
+in the body. Compiled, a number handed to it is `TRUE` when it is not 0, and a
+text literal or text cell passed directly is read as `VAL` reads it; the
+interpreter keeps the argument as it is.
 
 In a direct call, an untyped parameter that holds a `TYPE` instance reads and
 writes the instance's fields as `q.field` and calls its methods as
@@ -6904,7 +6953,7 @@ NEXT
     * `ON "MOUSEMOVE"`: `x`, `y`, also logical coordinates.
     * `ON "QUIT"`: the array is empty. When `SCREENFLIP` sees the close it shuts the window, and the handler runs before the statement after `SCREENFLIP`, so a loop that checks a flag set there stops before it draws into the closed window. `SOUND` keeps playing.
     * Without a window, `ON "KEYDOWN"` reads the console: the map has `key` (the character) and `scancode` (its code).
-* **`RAISEEVENT event_name$, [event_data]`**: Triggers a custom event, passing optional data to the registered event handler.
+* **`RAISEEVENT event_name$, [data1, data2, ...]`**: Triggers a custom event. The registered handler receives one array holding the data values in the order given, each of its own kind: `RAISEEVENT "SAVED", {"file": f$}` hands `[map]`, so the handler reads `info[0]{"file"}`. Without data the array is empty.
 
 ### SWITCH...CASE...ENDSWITCH
 
@@ -7099,16 +7148,16 @@ echo "? 6 * 7" | jdbasic --repl-script -
   * If `extended_info` is `TRUE`, it returns a **2D Matrix** (Nx5) containing details for each file:
     * **Col 0**: Filename (String)
     * **Col 1**: Size in bytes (Number)
-    * **Col 2**: Type ("FILE", "DIR", "LINK")
+    * **Col 2**: Type ("FILE", "DIR", "LINK"). On Linux and macOS a symbolic link to a file is `"LINK"`, with the size, date and attributes of its target; a symbolic link to a directory is `"DIR"`.
     * **Col 3**: Date of the last change in local time (YYYY-MM-DD HH:MM:SS)
     * **Col 4**: Attributes ("R", "W", "X", etc.)
-* **`CD "path"`**: Changes the current working directory.
+* **`CD "path"`**: Changes the current working directory. A path that cannot be entered (missing, or a file) raises `Cannot change to directory: <path>`.
 * **`PWD`**: Prints the current working directory.
 * **`MKDIR "path"`**: Creates a new directory and any missing parent directories (like `mkdir -p`). An existing directory is fine; a path that cannot be created raises an error.
 * **`RMDIR "path"`**: Removes an empty directory.
 * **`KILL "filename"`**: Deletes a file.
 * **`FILE.MOVE(source$, target$, [overwrite]) -> boolean`**: Moves or renames a file or a directory. When `target$` is an existing directory, the file keeps its name inside it. An existing target file is replaced only when `overwrite` is `TRUE`; otherwise, and on any other failure, the call raises an error. A file can move to another drive, a directory only within one. Answers `TRUE`.
-* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error. Answers `TRUE`.
+* **`FILE.COPY(source$, target$, [overwrite]) -> boolean`**: Copies a file the same way, keeping its modification time. A directory as the source is an error, and so is a source and target that are the same file on disk (another spelling of the path, a symbolic or a hard link); the file stays as it was. Answers `TRUE`.
 * **`FILE.RECYCLE(path$) -> boolean`**: Moves a file or folder to the recycle bin, from where it can be put back, without asking. On Linux it goes to the desktop's trash (`~/.local/share/Trash`), on macOS to `~/.Trash`. `FALSE` when `path$` does not exist or cannot be moved there (on Linux, a file on another drive than the trash).
 
 File and directory names are UTF-8 like every other string. On Windows a program, interpreted or compiled with `-c`, runs with UTF-8 as its code page, so `"Rechnung Müller.pdf"` reaches the disk with that name and `FILE.LIST` lists names the way Explorer shows them (Windows 10 version 1903 or later).
@@ -7202,7 +7251,7 @@ File and directory names are UTF-8 like every other string. On Windows a program
 * **`OS.IP$() -> STRING`**: Returns the primary local IPv4 address of the machine.
 * **`OS.LOAD() -> Number`**: The CPU load of the whole machine in percent (0 to 100), measured between this call and the previous one; the first call of a program measures over a tenth of a second. A loop that asks every two seconds gets the load of those two seconds. Windows, Linux and macOS.
 * **`SYS.MEMORY() -> map`**: The physical memory of the machine in bytes: `"total"`, and `"free"` for what programs can still have without the system swapping (on Linux `MemAvailable`, on macOS free, inactive and purgeable pages). Windows, Linux and macOS.
-* **`OS.FEATURE(name$) -> BOOLEAN`**: Returns `TRUE` when the running binary advertises the named build feature, `FALSE` otherwise. Useful to gate code paths the current backend cannot run, for example programs that should skip reactive variables or `EXECUTE`/`EVAL` blocks when running from a natively compiled `.exe`. Recognised feature names: `"NATIVEC"` (running from `--compile` output), `"INTERPRETER"` (running in the VM), `"COM"`, `"HTTP"`, `"NET"`, `"SERIAL"`, `"GFX"`, `"IMGUI"`, `"FORMS"`, `"OPENGL"`, `"MINIAUDIO"`, `"FX"`, `"MIDI"`, `"LLM"`, `"ONNX"`, `"SQLITE"`, `"PYTHON"`, `"MCPSERVER"` (`--mcp` over stdio), `"LLVMC"` (compiler available). Unknown names return `FALSE`.
+* **`OS.FEATURE(name$) -> BOOLEAN`**: Returns `TRUE` when the running binary advertises the named build feature, `FALSE` otherwise. Useful to gate code paths the current backend cannot run, for example programs that should skip reactive variables or `EXECUTE`/`EVAL` blocks when running from a natively compiled `.exe`. Recognised feature names: `"NATIVEC"` (running from `--compile` output), `"INTERPRETER"` (running in the VM), `"COM"`, `"HTTP"`, `"NET"`, `"SERIAL"`, `"GFX"`, `"IMGUI"`, `"FORMS"`, `"OPENGL"`, `"MESHOPT"` (glTF meshopt compression, see Compressed glTF), `"MINIAUDIO"`, `"FX"`, `"MIDI"`, `"LLM"`, `"ONNX"`, `"SQLITE"`, `"PYTHON"`, `"MCPSERVER"` (`--mcp` over stdio), `"LLVMC"` (compiler available). Unknown names return `FALSE`.
 
     ```basic
     IF NOT OS.FEATURE("NATIVEC") THEN
@@ -7681,7 +7730,7 @@ These functions work on `Map` data structures.
 Checks if a given key exists within a map.
 
 * **`map`**: The Map variable to check.
-* **`key$`**: The string key to look for.
+* **`key$`**: The key to look for. A number or a truth value stands for its `STR$` text, as in `m{k}`.
 * **Returns**: `TRUE` if the key is found, otherwise `FALSE`.
 
 ```basic
@@ -7777,7 +7826,7 @@ NEXT
 Removes a key-value pair from a map. This is a procedure that modifies the map in place.
 
 * **`map`**: The Map variable to modify.
-* **`key$`**: The string key of the item to remove. If the key does not exist, nothing happens.
+* **`key$`**: The key of the item to remove; a number or a truth value stands for its `STR$` text, as in `m{k}`. If the key does not exist, nothing happens.
 
 ```basic
 DIM MyMap AS MAP = {"Name": "Atomi", "Version": 1.2}
@@ -8113,20 +8162,20 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 ### File I/O Functions
 
-* **`TXTREADER$(filename$, [encoding$])`**: Reads an entire text file into a single string variable. If the optional `encoding$` argument is given, the file's bytes are decoded from that codepage to UTF-8 for the returned string. Default (no arg, `""`, or `"utf-8"`) passes the bytes through and leaves out a leading UTF-8 byte order mark, the one Notepad and PowerShell 5 write. `"utf-8-bom"`, `"utf-16le-bom"` and `"utf-16be-bom"` drop a leading byte order mark on read and write one with `TXTWRITER` (at the start of a file only - an append to a file with content adds none); `"utf-16le"` / `"utf-16be"` write UTF-16 without one. Supported codepage names: `"cp1252"` / `"windows-1252"` / `"latin1"`, `"cp850"`, `"cp437"`, `"cp1250"`, `"cp1251"`, `"cp936"`, `"cp932"`. Codepage decoding is Windows-only; other platforms only support pass-through.
+* **`TXTREADER$(filename$, [encoding$])`**: Reads an entire text file into a single string variable. If the optional `encoding$` argument is given, the file's bytes are decoded from that codepage to UTF-8 for the returned string. Default (no arg, `""`, or `"utf-8"`) passes the bytes through and leaves out a leading UTF-8 byte order mark, the one Notepad and PowerShell 5 write. `"utf-8-bom"`, `"utf-16le-bom"` and `"utf-16be-bom"` drop a leading byte order mark on read and write one with `TXTWRITER` (at the start of a file only - an append to a file with content adds none); `"utf-16le"` / `"utf-16be"` write UTF-16 without one. Supported codepage names: `"cp1252"` / `"windows-1252"` / `"latin1"`, `"cp850"`, `"cp437"`, `"cp1250"`, `"cp1251"`, `"cp936"`, `"cp932"`. Codepage decoding is Windows-only; other platforms only support pass-through. A file that cannot be opened raises `TXTREADER$: Cannot open file: <path>`, with ` is a directory` appended when the path names a directory. An `encoding$` that is none of these names raises `TXTREADER$: unknown encoding: <name>`.
 * **`TXTENCODING$(filename$) -> string$`**: Guesses a text file's encoding the way Windows Notepad does and answers a name `TXTREADER$` and `TXTWRITER` take: `"utf-8-bom"`, `"utf-16le-bom"` or `"utf-16be-bom"` when a byte order mark says so, `"utf-16le"`/`"utf-16be"` for the UTF-16 NUL pattern of a file without one, `"utf-8"` for well-formed UTF-8 (plain ASCII included), otherwise `"cp1252"`. Open and save a file in its own encoding with `enc$ = TXTENCODING$(f$)`, `TXTREADER$(f$, enc$)`, `TXTWRITER f$, text$, FALSE, enc$`.
-* **`TXTWRITER filename$, content$, [append], [encoding$]`**: Writes a string variable to a text file. The optional 3rd argument `append` (boolean) chooses overwrite (`FALSE`, default) vs. append. The optional 4th argument `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as `TXTREADER$`. The file is written in binary mode, so no newline translation is performed. Example for round-tripping a VBA `.bas` export:
+* **`TXTWRITER filename$, content$, [append], [encoding$]`**: Writes a string variable to a text file. The optional 3rd argument `append` (boolean) chooses overwrite (`FALSE`, default) vs. append. The optional 4th argument `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as `TXTREADER$`. The file is written in binary mode, so no newline translation is performed. The whole string is written, every `CHR$(0)` and what follows it included, with or without `encoding$`. A file that cannot be written (the parent directory is missing, or the path names a directory) raises `TXTWRITER: Cannot write file: <path>`. An unknown `encoding$` raises `TXTWRITER: unknown encoding: <name>` before the file is touched: nothing is created, overwritten or appended. Example for round-tripping a VBA `.bas` export:
 
     ```basic
     DIM src$ = TXTREADER$("modAuftragFachlich.bas", "cp1252")
     src$ = REPLACE$(src$, "Datensätze", "Datensätze (geprüft)")
     TXTWRITER "modAuftragFachlich.bas", src$, FALSE, "cp1252"
     ```
-* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`.
-* **`CSVHEADER(filename$, [delimiter$]) -> array`**: Returns the first line of a CSV file as a string array of column names (which `CSVREADER` discards when `has_header` is set).
+* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. An `"INTEGER"` column reads a whole number inside the signed 64-bit range exactly. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`. A path that names a directory raises `Cannot open file: <path> is a directory`.
+* **`CSVHEADER(filename$, [delimiter$]) -> array`**: Returns the first line of a CSV file as a string array of column names (which `CSVREADER` discards when `has_header` is set). A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`CSVWRITER filename$, array, [delimiter$], [header_array], [digits]`**: Writes a 2D array to a CSV file. A text field that holds the delimiter, a quote or a line break is written in double quotes, with `""` for a quote, so `CSVREADER` reads it back unchanged. A number is written with 6 significant digits; `digits` (1 to 17) writes it with that many instead, 17 for a round trip of every double.
-* **`BINREADER$(filename$) -> string$`**: Reads the entire content of a binary file into a single string. Unlike `TXTREADER$`, this preserves raw bytes (including null bytes, `CHR$(0)`) and performs no newline translation.
-* **`PDF.TEXT$(filename$) -> string$`**: Extracts the text of a PDF file with the built-in PDF extractor (uncompressed streams, FlateDecode, ASCIIHex/ASCII85). A font embedded as a TrueType subset shows its text as glyph indices, which say nothing about the characters; the extractor reads that font's `/ToUnicode` CMap and answers the characters, so a page set in an embedded font comes back as text and not as glyph bytes. Words are separated by where the text sits on the page: the extractor follows the text position and the glyph widths, and puts a space where the next piece of text starts on a new line or leaves a gap, so a file that places every glyph on its own reads as words. Encrypted or image-only PDFs yield only what is decodable. The same extractor backs `AI.RAG_ADD_FILE` for `.pdf` sources.
+* **`BINREADER$(filename$) -> string$`**: Reads the entire content of a binary file into a single string. Unlike `TXTREADER$`, this preserves raw bytes (including null bytes, `CHR$(0)`) and performs no newline translation. A path that names a directory raises `Cannot open file: <path> is a directory`.
+* **`PDF.TEXT$(filename$) -> string$`**: Extracts the text of a PDF file with the built-in PDF extractor (uncompressed streams, FlateDecode, ASCIIHex/ASCII85). A font embedded as a TrueType subset shows its text as glyph indices, which say nothing about the characters; the extractor reads that font's `/ToUnicode` CMap and answers the characters, so a page set in an embedded font comes back as text and not as glyph bytes. Words are separated by where the text sits on the page: the extractor follows the text position and the glyph widths, and puts a space where the next piece of text starts on a new line or leaves a gap, so a file that places every glyph on its own reads as words. Encrypted or image-only PDFs yield only what is decodable. The same extractor backs `AI.RAG_ADD_FILE` for `.pdf` sources. A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`BINWRITER filename$, data$`**: Writes a raw string of bytes to a file, overwriting it.
 
 #### ZIP archives
@@ -8196,7 +8245,7 @@ SQL.CLOSE(db)
 * **`DATE.PARTS(date [, tz_hours]) -> object`**: Breaks a `DateTime` into a map with keys `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0=Sunday ... 6=Saturday), `yday` (1..366). With `tz_hours` the wall-clock fields reflect the chosen offset.
 * **`YEAR(date)`**, **`MONTH(date)`**, **`DAY(date)`**: Extract the year (four digits), month (1-12), or day of month (1-31) from a `DateTime`. Text in a form `CVDATE` takes is read as that date, on both backends.
 * **`HOUR(date)`**, **`MINUTE(date)`**, **`SECOND(date)`**: Extract the time-of-day components. Text in a form `CVDATE` takes is read as that date, on both backends.
-* **`WEEKDAY(date) -> number`**: Returns the day of the week (0=Sunday ... 6=Saturday).
+* **`WEEKDAY(date) -> number`**: Returns the day of the week (0=Sunday ... 6=Saturday). Each of these seven raises "NAME: expected at least 1 argument(s), got 0" when called without an argument, on both backends.
 * **`EOMONTH(date [, offset_months]) -> DateTime`**: Returns the last day (midnight, local) of the month `offset_months` away from `date` (Excel-style; `offset` defaults to 0). Days-in-month is then just `DAY(EOMONTH(d))`, with leap years handled and no lookup table. Vectorises element-wise over a date array.
 * **`DATERANGE(start, end [, unit$="D"] [, step=1]) -> array`**: Array of `DateTime`s from `start` to `end` **inclusive**, stepping by `step` units. Calendar units `D`/`W`/`M`/`Y` advance by whole local calendar days/weeks/months/years (DST-safe: a "day" never drifts by an hour); clock units `H`/`N`/`S` advance by fixed seconds. A negative `step` counts down. Example: `DATERANGE(checkin, checkout, "D")`.
 
@@ -8957,7 +9006,9 @@ Pictures on a surface. A `"texture"` is a picture file with the way it is laid o
 * `"normalmap"` (the same four): bends the direction the surface faces by a picture whose red, green and blue stand for the direction along u, along v and out of the surface (from 0..255 to -1..1); `"normalscale"` (`1`) scales the bend.
 * `"roughnessmap"` and `"metalnessmap"` (`"standard"`): the green part of the picture times `"roughness"`, the blue part times `"metalness"`, so one file can carry both.
 
-Each reads back what was written, a handle or a string, and `""` or `0` takes the picture away (it then reads `""`). A picture stands upright on the texture coordinates: the top row of the file is at v = 1, its left column at u = 0. A picture file is a PNG or a JPG of at most 16384 pixels on a side and 67108864 pixels in all (8192 x 8192), which is read from the head of the file before the picture is unpacked; any other file counts as one that cannot be loaded. `SCENE.FREE` refuses a texture a material still uses. A file that cannot be loaded gives the checker and the warning described below for `"map"`; in the other four properties it is left out with a warning. The GL context holds each picture file once, however many textures and materials name it and however they lay it on: wrapping, filter and mipmaps belong to the use, not to the file. All pictures a context holds together take at most the bytes of `SCENE.LIMIT("texture_bytes")`, 4 for each pixel; the mipmaps of a picture come on top, about a third more, and are not counted. A picture that would go beyond that first takes the place of pictures the drawing has not used, the longest unused first; when that is not enough it counts as one that cannot be loaded, with a warning that names the limit, and it is tried again in a later drawing. After a drawing, pictures it did not use are let go once the context holds more than 64.
+Each reads back what was written, a handle or a string, and `""` or `0` takes the picture away (it then reads `""`). A picture stands upright on the texture coordinates: the top row of the file is at v = 1, its left column at u = 0. A picture file is a PNG, a JPG or a KTX2 file of at most 16384 pixels on a side and 67108864 pixels in all (8192 x 8192), which is read from the head of the file before the picture is unpacked; any other file counts as one that cannot be loaded.
+
+KTX2 pictures. A KTX2 file (known by its first bytes, not its name) is read when it holds one flat 2D picture without supercompression in one of these formats: RGBA8 (`VK_FORMAT_R8G8B8A8_UNORM` or `_SRGB`, whose bytes are taken as those of a PNG), BC1 (`BC1_RGB` and `BC1_RGBA`, `_UNORM` or `_SRGB`), BC3 and BC7 (`_UNORM` or `_SRGB`). The block-compressed formats go to the GL context as they are, BC1 and BC3 when it has `GL_EXT_texture_compression_s3tc`, BC7 when it has `GL_ARB_texture_compression_bptc`; the context is asked when the picture is first drawn. The levels of the file are the mipmaps; a file with `levelCount` 0 holds one level and has the others made, which an RGBA8 picture gets and a block-compressed one does without. The key `KTXorientation` says which row comes first: `"rd"` or none, the top row, and the picture is turned over on loading; `"ru"`, the bottom row, and it is taken as it is. A BC1 or BC3 level is turned over by its blocks, which needs a height that is a multiple of 4 or below 4; from the first level that has another height on, the levels are left out, and when that is the first level the picture is not loaded. A BC7 picture cannot be turned over and is read only with `"ru"`. Each size, offset and level length of the file is checked against the file and against the size of its level before anything is read: a file larger than 536870912 bytes, cut off, with more levels than its size has, or with a level of another length is not loaded. Not loaded either, with the reason in the warning: Basis Universal (ETC1S with BasisLZ supercompression, and UASTC), zstd and zlib supercompression, another `vkFormat`, 1D, 3D, array and cube map pictures, and a format the context lacks the extension for. `SCENE.FREE` refuses a texture a material still uses. A file that cannot be loaded gives the checker and the warning described below for `"map"`; in the other four properties it is left out with a warning. The GL context holds each picture file once, however many textures and materials name it and however they lay it on: wrapping, filter and mipmaps belong to the use, not to the file. All pictures a context holds together take at most the bytes of `SCENE.LIMIT("texture_bytes")`, 4 for each pixel; the mipmaps of a picture come on top, about a third more, and are not counted. A picture that would go beyond that first takes the place of pictures the drawing has not used, the longest unused first; when that is not enough it counts as one that cannot be loaded, with a warning that names the limit, and it is tried again in a later drawing. After a drawing, pictures it did not use are let go once the context holds more than 64.
 
 Environment. A picture of the surroundings can light a scene and stand behind it. `"environment"` (`""`) of a `"scene"` is the path of a picture file or the handle of a `"texture"`; `""` or `0` takes it away, and it reads back what was written. The picture shows all directions at once (equirectangular): it is twice as wide as it is high, its middle lies towards -z of the world, where a camera that was not turned looks, its top row towards +y, and from the middle to the right it runs towards +x. It is a PNG or JPG within the limits of a picture file, or a Radiance file (`.hdr`, known by its first bytes, not its name: `32-bit_rle_rgbe`, the rows from the top down as `-Y h +X w`, flat or run-length coded), whose numbers are light without an upper end: 1 in a `.hdr` file is what 255 is in a PNG, and a value above 16384 counts as 16384. A `"texture"` has `"files"` (`[]`) beside `"file"`: an array of six paths makes it a cube map, the six square pictures of one size that a camera with `"fov"` 90 and `"aspect"` 1 in the middle of the world draws, in the order +x, -x, +y, -y, +z, -z, that is with the `"rotation"` `[0, -90, 0]`, `[0, 90, 0]`, `[90, 0, 0]`, `[-90, 0, 0]`, `[0, 180, 0]` and `[0, 0, 0]`. (The six files of a cube map made for other programs, px, nx, py, ny, pz, nz, are given as px, nx, py, ny, nz, pz.) Writing `"files"` empties `"file"` and the other way round; another number of paths than six or none is an error. A texture as `"environment"` gives its `"file"`, read as the picture of all directions, or its `"files"`; how it is laid on (`"wraps"`, `"repeat"`, ...) plays no part. A material cannot show a cube map: a texture with `"files"` in `"map"` or another picture of a material is an error.
 
@@ -9264,6 +9315,8 @@ Loading a file this program wrote takes the `extras` first and gives the tree th
 Loading a file from elsewhere: a node with a mesh of one primitive is a `"mesh"`, one with several primitives a `"group"` with one `"mesh"` below it for each, named after the node with `_0`, `_1` and so on; a node with a camera is a camera, one with a light a light whose `"target"` lies one unit along its -z axis; any other node is a `"group"`, also one whose only primitive is not a triangle list. A node given as a matrix is taken apart into position, rotation and scale. Only triangle lists are read; points, lines, strips and fans are left out; morph targets are read, see *Morph targets*, and so are skins and animations, see *Clips*. A material is a `"standard"` material (a `"basic"` one when it is marked unlit) with base colour, metalness, roughness, emissive colour, alpha mode `BLEND` as `"transparent"`, and its base colour, metallic-roughness, normal and emissive textures as `"map"`, `"roughnessmap"` and `"metalnessmap"`, `"normalmap"` and `"emissivemap"`. The alpha of the base colour is the `"opacity"`, every v is read as 1 - v, and a picture is a `"texture"` with the wrap and filter of its sampler whose `"file"` is the folder of the glTF file as it was given, followed by the place the file names. A primitive without a material gives a mesh without one. Colours above 1 are cut to 255, and a value a property cannot take leaves its default. A file with several top nodes in its scene gives a `"group"` that holds them; the scene the file names as default is read, or its first.
 
 A glTF file reaches only files beside or below itself: the `.bin` file and the picture files it names must be relative paths without `..` and without a drive or a leading `/`; a `.bin` named otherwise is an error, a picture named otherwise is left out. Numbers inside the JSON as `data:` text (base64) are read. A picture inside the file (as `data:` text or in the binary part) is left out, since a texture is a file: the material has no picture in that place. A file that is cut off, has the wrong first bytes, names numbers outside its binary part, has an index beyond its vertices or a node that is reached twice is an error that names the file, and nothing of it is left behind. The limits of a `"geometry"` and of the tree depth hold as everywhere; a file and its binary parts have at most 1 GB in all, its JSON text at most 64 MB, and one load makes at most 1000000 objects and geometries of 16000000 vertices and indices together, the vertices of a morph target counted with them for its moves and again for its normals. The numbers of a mesh that is not drawn are not looked at.
+
+Compressed glTF. A buffer view compressed with `EXT_meshopt_compression` or `KHR_meshopt_compression` (modes `ATTRIBUTES`, `TRIANGLES` and `INDICES`, filters `NONE`, `OCTAHEDRAL`, `QUATERNION`, `EXPONENTIAL` and, for `KHR_meshopt_compression`, `COLOR`) is decoded on loading in a build with the flags `OPENGL` and `MESHOPT`, which compiles in the decoder of meshoptimizer; `OS.FEATURE("MESHOPT")` tells. Its `byteStride`, `count`, mode and filter are checked against each other and its bytes against their buffer before it is decoded, the decoded numbers must fit into the `byteLength` of the view, and all decoded views of a file have at most 1 GB together; anything else, and bytes that do not decode, is an error that names the extension, the view and the file. A build without `MESHOPT` reads such a view from the uncompressed data its `buffer` and `byteOffset` name; a file that lists either extension in `extensionsRequired`, or whose view has no uncompressed data (a buffer marked `"fallback": true` without a `uri`), is an error that names the extension and says that jdBasic was built without `MESHOPT`. A mesh compressed with `KHR_draco_mesh_compression` is read from the uncompressed data the file may carry beside it, its accessors with their buffer views; a file that lists `KHR_draco_mesh_compression` in `extensionsRequired`, or a compressed primitive with an accessor without a buffer view, is an error that names the extension and the file, since jdBasic does not read Draco. A texture with `KHR_texture_basisu` takes its `source` picture when it has one, else the KTX2 picture of the extension, which is loaded as KTX2 pictures are (see Pictures on a surface): Basis Universal itself is not read, so such a picture is drawn as the checker with the warning that names it.
 
 Modelling. `SCENE.MODEL(operation$, options)` builds a shape from a few numbers and answers a new `"geometry"` with its `"positions"`, `"normals"`, `"uvs"` and `"indices"` filled in; from there on it is a geometry like one made from arrays, so it is saved, loaded, cloned and drawn as any other, and a file holds its triangles, not the numbers it was built from. `options` is a map; an option that is left out takes its default, and an option the operation does not have, a wrong kind of value and a number that is not finite are errors that begin with `SCENE.MODEL: `. A 2D outline is a flat array `[x0, y0, x1, y1, ...]` of at least three corners, closed by itself (the last corner joins the first), given in either direction; it must not cross itself, and an outline without area is an error. The front of every triangle faces outward: the volume a closed result encloses, counted from its triangles, is positive (the one exception is a lathe whose profile runs downward, which is turned inside out on purpose), and in a closed result every edge belongs to exactly two triangles once vertices at the same place are taken as one. All texture coordinates lie between 0 and 1. A result may have at most 4000000 vertices and as many triangles, an outline at most 10000 corners (its holes included) and 1000 holes, and a profile or a path at most 100000 points; the options are checked against that before anything is built.
 
@@ -10871,8 +10924,8 @@ ASYNC FUNC is usable from any other.
 
 | Native | Signature | Behaviour |
 |---|---|---|
-| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened. |
-| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. |
+| `FILE.OPEN_LINES(path$)` | `STRING → handle` | Open for line-by-line reading. Throws if the file cannot be opened; a directory throws `Cannot open file: <path> is a directory`. |
+| `FILE.OPEN_TAIL(path$)` | `STRING → handle` | Same as `OPEN_LINES` but `READLINE$` blocks polling for newly-appended data instead of returning EOF. A directory throws as in `OPEN_LINES`. |
 | `FILE.READLINE$(handle)` | `handle → STRING` | Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed. |
 | `FILE.AT_EOF(handle)` | `handle → BOOLEAN` | Non-tail: true after the last line. Tail: only true once `FILE.CLOSE` has been called. |
 | `FILE.CLOSE(handle)` | `handle` | Idempotent. Wakes any tail reader within ~50ms. |
@@ -12936,7 +12989,7 @@ Description: Returns the first CSV line as a string array of column names.
 
 [CSVREADER]
 Syntax: CSVREADER(filename$, [delimiter$], [has_header], [types])
-Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180).
+Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180).
 
 [CSVWRITER]
 Syntax: CSVWRITER filename$, array, [delimiter$], [header_array]
@@ -13215,11 +13268,11 @@ Description: Returns the size of the file in bytes, or -1 if the file does not e
 
 [FILE.OPEN_LINES]
 Syntax: FILE.OPEN_LINES(path$) -> handle
-Description: Opens a file for line-by-line reading. Returns an i64 handle. Use FILE.READLINE$ to read each line; FILE.AT_EOF to check exhaustion; FILE.CLOSE to release. Throws if the file cannot be opened. Interp-only in Phase 1.
+Description: Opens a file for line-by-line reading. Returns an i64 handle. Use FILE.READLINE$ to read each line; FILE.AT_EOF to check exhaustion; FILE.CLOSE to release. Throws if the file cannot be opened or path$ is a directory. Interp-only in Phase 1.
 
 [FILE.OPEN_TAIL]
 Syntax: FILE.OPEN_TAIL(path$) -> handle
-Description: Like FILE.OPEN_LINES but READLINE$ blocks polling for newly-appended data, like `tail -f`. AT_EOF is only true after FILE.CLOSE.
+Description: Like FILE.OPEN_LINES but READLINE$ blocks polling for newly-appended data, like `tail -f`. AT_EOF is only true after FILE.CLOSE. Throws if path$ is a directory.
 
 [FILE.READLINE$]
 Syntax: FILE.READLINE$(handle) -> string
@@ -13247,7 +13300,7 @@ Description: Moves or renames a file or directory; a file also to another drive,
 
 [FILE.COPY]
 Syntax: FILE.COPY(source$, target$, [overwrite]) -> boolean
-Description: Copies a file, keeping its modification time. A target that is an existing directory receives the copy under the source's name. An existing target file is replaced only with overwrite TRUE; otherwise, and on any failure, raises an error. Returns TRUE.
+Description: Copies a file, keeping its modification time. A target that is an existing directory receives the copy under the source's name. An existing target file is replaced only with overwrite TRUE; otherwise, and on any failure, raises an error. Source and target being the same file on disk is an error and leaves the file as it was. Returns TRUE.
 
 [FILE.RECYCLE]
 Syntax: FILE.RECYCLE(path$) -> boolean
@@ -16586,7 +16639,7 @@ Description: TUI namespace version string.
 
 [TXTREADER$]
 TXTREADER$(filename$, [encoding$]) -> string$
-Reads the entire contents of a text file into a string. If `encoding$` is given, the file's bytes are decoded from that codepage to UTF-8. Default (no arg / "" / "utf-8") passes the bytes through and leaves out a leading UTF-8 byte order mark; "utf-8-bom", "utf-16le-bom" and "utf-16be-bom" drop a leading byte order mark (TXTWRITER writes one at the start of a file, not on an append to one with content); "utf-16le"/"utf-16be" write none. TXTENCODING$ guesses the right name for a file. Supported: "cp1252"/"windows-1252"/"latin1", "cp850", "cp437", "cp1250", "cp1251", "cp936", "cp932". Codepage decode is Windows-only.
+Reads the entire contents of a text file into a string. If `encoding$` is given, the file's bytes are decoded from that codepage to UTF-8. Default (no arg / "" / "utf-8") passes the bytes through and leaves out a leading UTF-8 byte order mark; "utf-8-bom", "utf-16le-bom" and "utf-16be-bom" drop a leading byte order mark (TXTWRITER writes one at the start of a file, not on an append to one with content); "utf-16le"/"utf-16be" write none. TXTENCODING$ guesses the right name for a file. Supported: "cp1252"/"windows-1252"/"latin1", "cp850", "cp437", "cp1250", "cp1251", "cp936", "cp932". Codepage decode is Windows-only. A name that is none of these raises `TXTREADER$: unknown encoding: <name>`.
 
 [TXTENCODING$]
 TXTENCODING$(filename$) -> string$
@@ -16594,7 +16647,7 @@ Guesses a text file's encoding like Windows Notepad: "utf-8-bom", "utf-16le-bom"
 
 [TXTWRITER]
 TXTWRITER filename$, content$, [append], [encoding$]
-Writes a string to a text file. The optional 3rd arg `append` (TRUE = append, default FALSE = overwrite). The optional 4th arg `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as TXTREADER$. Binary mode, no newline translation. Roundtrip example:
+Writes a string to a text file. The optional 3rd arg `append` (TRUE = append, default FALSE = overwrite). The optional 4th arg `encoding$` re-encodes the UTF-8 jdBasic string to the named codepage on disk; same name set as TXTREADER$. An unknown name raises `TXTWRITER: unknown encoding: <name>` and leaves the file untouched. Binary mode, no newline translation. Roundtrip example:
     DIM src$ = TXTREADER$("export.bas", "cp1252")
     TXTWRITER "export.bas", src$, FALSE, "cp1252"
 
