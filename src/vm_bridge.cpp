@@ -468,12 +468,21 @@ static inline bool bits_look_like_ptr(double d) {
 struct JdbMapFwd;
 static Value jdbmap_to_value(JdbMapFwd* m);
 
+struct CyclicMap : std::runtime_error {
+    CyclicMap() : std::runtime_error("A map that refers back to itself cannot be converted") {}
+};
+// What jdrt_map_to_handle answers for such a map. No value is ever stored
+// under this key; a builtin that receives it raises instead of running.
+static constexpr int64_t CYCLIC_MAP_HANDLE = INT64_MIN;
+
 JDRT_API void jdrt_event_writeback(void* map) {
     if (!tls_event_info || !map) return;
-    Value back = jdbmap_to_value((JdbMapFwd*)map);
-    auto* src = back.as_object();
-    if (!src) return;
-    for (auto& field : src->fields) tls_event_info->set(field.first, field.second);
+    bridge_guard_void((JdRT)current_rt(), [&] {
+        Value back = jdbmap_to_value((JdbMapFwd*)map);
+        auto* src = back.as_object();
+        if (!src) return;
+        for (auto& field : src->fields) tls_event_info->set(field.first, field.second);
+    });
 }
 
 static Value jdbarray_to_value(JdbArrayFwd* arr) {
@@ -600,6 +609,7 @@ static std::vector<Value> typed_args_to_values(JdRTImpl* rt, const int64_t* args
                 break;
             }
             case JdTag::VM_HANDLE: {
+                if (args[i] == CYCLIC_MAP_HANDLE) throw CyclicMap();
                 auto it = rt->value_store.find(args[i]);
                 if (it != rt->value_store.end())
                     vargs.push_back(it->second);
@@ -743,6 +753,11 @@ JDRT_API char* jdrt_call_typed_str(JdRT handle, const char* name,
             return buf;
         }
         return native_str_from_string(result.to_string());
+    } catch (const CyclicMap& e) {
+        // NODE.PACK$ words it as its own depth limit, as the interpreter does.
+        rt->last_error = strcmp(name, "NODE.PACK$") == 0
+            ? "NODE.PACK: nested deeper than 64 levels" : e.what();
+        return _strdup("");
     } catch (const std::exception& e) {
         rt->last_error = e.what();
         return _strdup("");
@@ -1260,6 +1275,18 @@ struct JdbMapFwd {
     int64_t  vm_origin;  // set by the runtime; 0 in a map made here
 };
 
+// The maps jdbmap_to_value is inside of right now. Meeting one of them again
+// means a map refers back to itself, which no VM copy can follow.
+static thread_local std::unordered_set<const JdbMapFwd*> tls_map_path;
+
+struct MapPathEntry {
+    const JdbMapFwd* m;
+    explicit MapPathEntry(const JdbMapFwd* map) : m(map) {
+        if (!tls_map_path.insert(m).second) throw CyclicMap();
+    }
+    ~MapPathEntry() { tls_map_path.erase(m); }
+};
+
 // Walk a native JdbMap*, build a fresh Value::OBJECT mirroring its
 // entries. Recurses into nested arrays and maps so array-of-map and
 // map-of-map values marshal faithfully. Caller retains ownership of
@@ -1267,6 +1294,7 @@ struct JdbMapFwd {
 static Value jdbmap_to_value(JdbMapFwd* m) {
     Value v = Value::make_object();
     if (!m) return v;
+    MapPathEntry on_path(m);
     auto* obj = v.as_object();
     obj->lower_keys = m->lower_keys != 0;
     // A native map's keys are unique, so each field is appended instead of
@@ -1482,8 +1510,13 @@ JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t
 JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
     return bridge_guard(handle, [&]() -> int64_t {
         auto* rt = resolve_rt(handle);
-        Value v = jdbmap_to_value(m_ptr ? (JdbMapFwd*)m_ptr : nullptr);
-        return rt->store_value(std::move(v));
+        try {
+            Value v = jdbmap_to_value(m_ptr ? (JdbMapFwd*)m_ptr : nullptr);
+            return rt->store_value(std::move(v));
+        } catch (const CyclicMap& e) {
+            rt->last_error = e.what();
+            return CYCLIC_MAP_HANDLE;
+        }
     }, [] { return 0; });
 }
 

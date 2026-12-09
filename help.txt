@@ -680,7 +680,7 @@ Description: Generates a random Version 4 UUID from the secure random source.
 
 [NODE.PACK$]
 Syntax: NODE.PACK$(value) -> string$
-Description: Encodes any value as a binary JDV1 string (magic "JDV" + version). Kinds, map key order and dates are kept; an array of one numeric kind is stored as one block of raw numbers. Up to 64 levels deep. A UDT becomes a map with "__TYPE__" (interpreter only).
+Description: Encodes any value as a binary JDV1 string (magic "JDV" + version). Kinds, map key order and dates are kept; an array of one numeric kind is stored as one block of raw numbers. Up to 64 levels deep; a map that refers back to itself raises. A UDT becomes a map with "__TYPE__" (interpreter only).
 
 [NODE.UNPACK]
 Syntax: NODE.UNPACK(s$) -> value
