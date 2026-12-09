@@ -2,6 +2,8 @@
 
 #include "vm_internal.h"
 #include <cstring>
+#include <cerrno>
+#include <cmath>
 #include "jdb_path.h"
 #include "jdb_calendar.h"
 #include <ctime>
@@ -240,10 +242,22 @@ void VM::register_file_builtins() {
         return true;
     };
 
+    // std::stod, except that a subnormal result is returned. Throws on no
+    // number, on overflow and on a value that underflows to zero.
+    auto parse_csv_double = [](const std::string& cell, size_t* used) -> double {
+        char* end = nullptr;
+        errno = 0;
+        double d = std::strtod(cell.c_str(), &end);
+        if (end == cell.c_str()) throw std::invalid_argument(cell);
+        if (errno == ERANGE && (d == 0.0 || std::isinf(d))) throw std::out_of_range(cell);
+        *used = (size_t)(end - cell.c_str());
+        return d;
+    };
+
     // One CSV cell → Value, honoring a per-column target type. Type names
     // follow the AS declaration types: AUTO (infer int → double → string),
     // STRING, INTEGER, DOUBLE, DATE, BOOLEAN.
-    auto csv_cell_value = [parse_csv_date](const std::string& cell, const std::string& want) -> Value {
+    auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
             // A whole number keeps all 64 bits; other spellings go through double.
@@ -262,7 +276,7 @@ void VM::register_file_builtins() {
         if (want == "DOUBLE") {
             try {
                 size_t np;
-                double d = std::stod(cell, &np);
+                double d = parse_csv_double(cell, &np);
                 if (np == cell.size()) return Value::make_f64(d);
             } catch (...) {}
             return Value::make_f64(0.0);
@@ -282,7 +296,7 @@ void VM::register_file_builtins() {
             size_t np;
             int64_t iv = std::stoll(cell, &np);
             if (np == cell.size()) return Value::make_i64(iv);
-            double dv = std::stod(cell, &np);
+            double dv = parse_csv_double(cell, &np);
             if (np == cell.size()) return Value::make_f64(dv);
         } catch (...) {}
         return Value::make_string(cell);
