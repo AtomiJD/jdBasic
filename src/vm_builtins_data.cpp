@@ -332,7 +332,15 @@ void VM::register_data_builtins() {
                     try { return Value::make_i64(std::stoll(ns)); }
                     catch (const std::out_of_range&) {}
                 }
-                return Value::make_f64(std::stod(ns));
+                // Subnormals are read; a text that overflows, or that is
+                // not zero and comes out as zero, is a bad number.
+                char* end = nullptr;
+                double d = std::strtod(ns.c_str(), &end);
+                size_t used = (size_t)(end - ns.c_str());
+                bool nonzero = ns.find_first_of("123456789") < std::min(used, ns.find_first_of("eE"));
+                if (end == ns.c_str() || std::isinf(d) || (d == 0.0 && nonzero))
+                    throw std::out_of_range(ns);
+                return Value::make_f64(d);
             } catch (const std::exception&) {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                     "JSON.PARSE$: bad number '" + ns + "' at offset " +

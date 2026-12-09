@@ -1,0 +1,201 @@
+' Every finite double that JSON.STRINGIFY$ writes, subnormals included, is
+' read by JSON.PARSE and MAP.FROM as the same value.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Halved(times AS INTEGER) AS DOUBLE
+    DIM x AS DOUBLE = 1.0
+    DIM i AS INTEGER
+    FOR i = 1 TO times
+        x = x / 2.0
+    NEXT
+    RETURN x
+ENDFUNC
+
+' The written texts are compared too: they differ whenever the doubles differ.
+FUNC Same(got AS DOUBLE, want AS DOUBLE) AS BOOLEAN
+    RETURN got = want ANDALSO JSON.STRINGIFY$([got]) = JSON.STRINGIFY$([want])
+ENDFUNC
+
+SUB RoundTrip(value AS DOUBLE, label$ AS STRING)
+    TRY
+        DIM list AS ARRAY = JSON.PARSE(JSON.STRINGIFY$([value]))
+        Check(LEN(list) = 1 ANDALSO Same(list[0], value), label$ + ": an array cell is read as the same value")
+    CATCH
+        Check(FALSE, label$ + ": an array cell is read as the same value, but raised " + ERRMSG$)
+    ENDTRY
+    TRY
+        DIM obj AS MAP = JSON.PARSE(JSON.STRINGIFY$({"v": value, "z": 1}))
+        Check(Same(obj{"v"}, value) ANDALSO obj{"z"} = 1, label$ + ": a map field is read as the same value")
+    CATCH
+        Check(FALSE, label$ + ": a map field is read as the same value, but raised " + ERRMSG$)
+    ENDTRY
+    TRY
+        DIM made AS MAP = MAP.FROM(JSON.STRINGIFY$({"v": value, "z": 1}))
+        Check(Same(made{"v"}, value) ANDALSO made{"z"} = 1, label$ + ": MAP.FROM of the written object has the same value")
+    CATCH
+        Check(FALSE, label$ + ": MAP.FROM of the written object has the same value, but raised " + ERRMSG$)
+    ENDTRY
+    TRY
+        DIM deep AS MAP = JSON.PARSE(JSON.STRINGIFY$({"o": {"list": [0, [value], {"k": value}]}}))
+        Check(Same(deep{"o"}{"list"}[1][0], value), label$ + ": an array in nested containers is read as the same value")
+        Check(Same(deep{"o"}{"list"}[2]{"k"}, value), label$ + ": a map in nested containers is read as the same value")
+    CATCH
+        Check(FALSE, label$ + ": nested containers are read as the same value, but raised " + ERRMSG$)
+    ENDTRY
+    TRY
+        DIM deepMade AS MAP = MAP.FROM(JSON.STRINGIFY$({"o": {"list": [value]}}))
+        Check(Same(deepMade{"o"}{"list"}[0], value), label$ + ": MAP.FROM of nested containers has the same value")
+    CATCH
+        Check(FALSE, label$ + ": MAP.FROM of nested containers has the same value, but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB BothSigns(value AS DOUBLE, label$ AS STRING)
+    RoundTrip(value, label$)
+    RoundTrip(0.0 - value, "negative " + label$)
+ENDSUB
+
+DIM smallest AS DOUBLE = Halved(1074)
+DIM smallestNormal AS DOUBLE = Halved(1022)
+
+Check(smallest > 0.0 ANDALSO smallest / 2.0 = 0.0, "setup: 2^-1074 is the smallest double above zero")
+
+' ================= subnormals =================
+
+BothSigns(Halved(1023), "2^-1023, the first power below the normal range")
+BothSigns(Halved(1030), "2^-1030")
+BothSigns(Halved(1060), "2^-1060")
+BothSigns(smallestNormal - smallest, "the largest subnormal")
+BothSigns(smallest * 3.0, "3 * 2^-1074")
+BothSigns(smallest, "the smallest subnormal 2^-1074")
+BothSigns(Halved(1040) / 3.0, "a subnormal with many digits")
+
+' ================= normal and whole numbers stay =================
+
+BothSigns(smallestNormal, "the smallest normal 2^-1022")
+BothSigns(1.0 / 3.0, "1/3")
+BothSigns(2.5, "2.5")
+BothSigns(42.0, "the whole number 42")
+RoundTrip(0.0, "zero")
+
+TRY
+    DIM wide AS ARRAY = JSON.PARSE("[12345678901234567890, -12345678901234567890, 7]")
+    Check(ABS(wide[0] - 12345678901234567890.0) <= 10000.0, "a whole number beyond 64 bits is read as a double")
+    Check(ABS(wide[1] + 12345678901234567890.0) <= 10000.0, "a negative whole number beyond 64 bits is read as a double")
+    Check(wide[2] = 7, "the cell after the wide numbers keeps its value")
+CATCH
+    Check(FALSE, "whole numbers beyond 64 bits are read, but raised " + ERRMSG$)
+ENDTRY
+
+' ================= containers with several values =================
+
+TRY
+    DIM empty AS ARRAY = JSON.PARSE(JSON.STRINGIFY$([]))
+    Check(LEN(empty) = 0, "an empty array is read as an empty array")
+    DIM source AS ARRAY = [smallest, 1.5, 0.0 - smallest, Halved(1030)]
+    DIM several AS ARRAY = JSON.PARSE(JSON.STRINGIFY$(source))
+    Check(LEN(several) = 4, "an array with subnormals keeps all its cells")
+    Check(Same(several[0], smallest), "the first cell is the same subnormal")
+    Check(several[1] = 1.5, "a normal number between subnormals stays")
+    Check(Same(several[2], 0.0 - smallest), "a middle cell is the same negative subnormal")
+    Check(Same(several[3], Halved(1030)), "the last cell is the same subnormal")
+CATCH
+    Check(FALSE, "an array with several subnormals is read, but raised " + ERRMSG$)
+ENDTRY
+
+' ================= the forms the value and the text arrive in =================
+
+SUB CheckText(source$ AS STRING, want AS DOUBLE, label$ AS STRING)
+    TRY
+        DIM list AS ARRAY = JSON.PARSE(source$)
+        Check(Same(list[0], want), label$ + " is read as the same value")
+    CATCH
+        Check(FALSE, label$ + " is read as the same value, but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+DIM tiny AS DOUBLE = Halved(1050)
+DIM cells AS ARRAY = [tiny]
+DIM holder AS MAP = {"v": tiny}
+
+CheckText(JSON.STRINGIFY$([tiny]), tiny, "a subnormal written from a variable")
+CheckText(JSON.STRINGIFY$([Halved(1049) / 2.0]), tiny, "a subnormal written from an expression")
+CheckText(JSON.STRINGIFY$([Halved(1050)]), tiny, "a subnormal written from a function answer")
+CheckText(JSON.STRINGIFY$([cells[0]]), tiny, "a subnormal written from an array cell")
+CheckText(JSON.STRINGIFY$([holder{"v"}]), tiny, "a subnormal written from a map field")
+CheckText(JSON.STRINGIFY$(cells), tiny, "a subnormal written from an array variable")
+
+DIM written$ AS STRING = JSON.STRINGIFY$(cells)
+DIM texts AS ARRAY = [written$]
+DIM textMap AS MAP = {"json": written$}
+CheckText(texts[0], tiny, "a text from an array cell")
+CheckText(textMap{"json"}, tiny, "a text from a map field")
+CheckText("[" + MID$(written$, 1, LEN(written$) - 2) + "]", tiny, "a text from an expression")
+CheckText("[5e-324]", smallest, "the literal text [5e-324]")
+CheckText("[-5e-324]", 0.0 - smallest, "the literal text [-5e-324]")
+
+TRY
+    DIM literalMade AS MAP = MAP.FROM("{""v"": 5e-324}")
+    Check(Same(literalMade{"v"}, smallest), "MAP.FROM of a literal text with 5e-324 has the smallest subnormal")
+CATCH
+    Check(FALSE, "MAP.FROM of a literal text with 5e-324 reads it, but raised " + ERRMSG$)
+ENDTRY
+
+FUNC ReadInside() AS DOUBLE
+    DIM localList AS ARRAY = JSON.PARSE(JSON.STRINGIFY$([Halved(1074)]))
+    RETURN localList[0]
+ENDFUNC
+
+FUNC MapInside() AS DOUBLE
+    DIM localMap AS MAP = MAP.FROM(JSON.STRINGIFY$({"v": Halved(1074)}))
+    RETURN localMap{"v"}
+ENDFUNC
+
+TRY
+    Check(Same(ReadInside(), smallest), "JSON.PARSE inside a FUNC reads the smallest subnormal")
+CATCH
+    Check(FALSE, "JSON.PARSE inside a FUNC reads the smallest subnormal, but raised " + ERRMSG$)
+ENDTRY
+TRY
+    Check(Same(MapInside(), smallest), "MAP.FROM inside a FUNC reads the smallest subnormal")
+CATCH
+    Check(FALSE, "MAP.FROM inside a FUNC reads the smallest subnormal, but raised " + ERRMSG$)
+ENDTRY
+
+' ================= errors that stay =================
+
+SUB CheckRefused(source$ AS STRING, part$ AS STRING, label$ AS STRING)
+    DIM raised AS BOOLEAN = FALSE
+    DIM message$ AS STRING = ""
+    TRY
+        DIM list AS ARRAY = JSON.PARSE(source$)
+        PRINT "accepted "; source$; " as "; list
+    CATCH
+        raised = TRUE
+        message$ = ERRMSG$
+    ENDTRY
+    Check(raised, label$ + " raises")
+    Check(INSTR(message$, part$) >= 0, label$ + " says " + part$ + " (got: " + message$ + ")")
+ENDSUB
+
+CheckRefused("[1e400]", "bad number '1e400' at offset 1", "overflow [1e400]")
+CheckRefused("[-1e400]", "bad number '-1e400' at offset 1", "overflow [-1e400]")
+CheckRefused("[1e-400]", "bad number '1e-400' at offset 1", "underflow to zero [1e-400]")
+CheckRefused("[-1e-400]", "bad number '-1e-400' at offset 1", "underflow to zero [-1e-400]")
+CheckRefused("[@]", "unexpected character", "a character that starts no value")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
