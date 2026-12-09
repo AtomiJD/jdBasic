@@ -59,14 +59,13 @@ static void skip_utf8_bom(std::istream& f) {
 
 // One CSV record as in RFC 4180: a field that starts with a quote runs to
 // the closing quote, may hold the delimiter and line breaks, and writes a
-// quote as "". Answers false at the end of the stream.
+// quote as "". Outside quotes the CR of a CR+LF is not data. Answers false
+// at the end of the stream.
 static bool read_csv_record(std::istream& f, const std::string& delim,
                             std::vector<std::string>& cells) {
     cells.clear();
     std::string line;
     if (!std::getline(f, line)) return false;
-    auto chop_cr = [](std::string& s) { if (!s.empty() && s.back() == '\r') s.pop_back(); };
-    chop_cr(line);
     const std::string sep = delim.empty() ? std::string(",") : delim;
     std::string cell;
     bool in_quotes = false;
@@ -76,7 +75,6 @@ static bool read_csv_record(std::istream& f, const std::string& delim,
         if (i >= line.size()) {
             if (!in_quotes) break;
             if (!std::getline(f, line)) break;
-            chop_cr(line);
             cell += '\n';
             i = 0;
             continue;
@@ -90,6 +88,8 @@ static bool read_csv_record(std::istream& f, const std::string& delim,
                 cell += c;
                 i++;
             }
+        } else if (c == '\r' && i + 1 == line.size()) {
+            i++;
         } else if (at_start && c == '"') {
             in_quotes = true;
             at_start = false;
@@ -361,8 +361,14 @@ void VM::register_file_builtins() {
         int digits = (args.size() >= 5) ? (int)args[4].to_int() : 0;
         if (digits < 0) digits = 0;
         if (digits > 17) digits = 17;
-        std::ofstream f(fname);
+        // Binary, so the line breaks inside a field reach the file unchanged.
+        std::ofstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
+#if defined(_WIN32)
+        const char* eol = "\r\n";
+#else
+        const char* eol = "\n";
+#endif
         // A text field quoted as RFC 4180 asks when it holds the delimiter,
         // a quote or a line break; a quote inside becomes "".
         auto field = [&delim](const std::string& s) {
@@ -387,7 +393,7 @@ void VM::register_file_builtins() {
                 if (i > 0) f << delim;
                 f << field(hdr->elements[i].to_string());
             }
-            f << "\n";
+            f << eol;
         }
         // Data rows
         for (auto& row : data->elements) {
@@ -404,7 +410,7 @@ void VM::register_file_builtins() {
             } else {
                 f << number(row);
             }
-            f << "\n";
+            f << eol;
         }
         f.close();
         if (!f) throw std::runtime_error("Cannot write file: " + fname);

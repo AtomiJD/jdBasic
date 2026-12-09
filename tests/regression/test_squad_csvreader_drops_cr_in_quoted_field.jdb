@@ -1,0 +1,318 @@
+' Inside a double-quoted CSV field every byte is data: CSVREADER and
+' CSVHEADER keep CR, LF and CR+LF exactly as written. Outside quotes a
+' record ends with CR+LF or LF.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM CR AS STRING = CHR$(13)
+DIM LF AS STRING = CHR$(10)
+DIM WIN AS STRING = CHR$(13) + CHR$(10)
+DIM Q AS STRING = CHR$(34)
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB SameText(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    Check(LEN(got$) = LEN(want$) ANDALSO got$ = want$, label$)
+ENDSUB
+
+SUB CellIs(rows AS ARRAY, r AS INTEGER, c AS INTEGER, want$ AS STRING, label$ AS STRING)
+    TRY
+        SameText(rows[r][c], want$, label$)
+    CATCH
+        Check(FALSE, label$ + ", but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB NumberIs(rows AS ARRAY, r AS INTEGER, c AS INTEGER, want AS INTEGER, label$ AS STRING)
+    TRY
+        Check(TYPEOF(rows[r][c]) <> TYPEOF("a") ANDALSO rows[r][c] = want, label$)
+    CATCH
+        Check(FALSE, label$ + ", but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB NameIs(names AS ARRAY, i AS INTEGER, want$ AS STRING, label$ AS STRING)
+    TRY
+        SameText(names[i], want$, label$)
+    CATCH
+        Check(FALSE, label$ + ", but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB CheckLen(items AS ARRAY, want AS INTEGER, label$ AS STRING)
+    Check(LEN(items) = want, label$)
+ENDSUB
+
+FUNC Quoted(t AS STRING) AS STRING
+    DIM mark AS STRING = CHR$(34)
+    RETURN mark + REPLACE$(t, mark, mark + mark) + mark
+ENDFUNC
+
+DIM path AS STRING = MKTEMP$("csvcr") + ".csv"
+DIM rows AS ARRAY
+DIM head AS ARRAY
+
+DIM values AS ARRAY = ["two" + WIN + "lines", "ends with a break" + WIN, WIN, "lone" + CR + "cr", "tail" + CR, WIN + "starts", WIN + WIN, "unix" + LF + "break", CR, "x" + CR + CR + LF + "y", LF + CR, ""]
+DIM kinds AS ARRAY = ["a two line field", "CR+LF at the end", "a field that is only CR+LF", "a lone CR inside", "a lone CR at the end", "CR+LF at the start", "an empty line inside", "a lone LF", "a field that is only CR", "CR CR LF", "LF CR", "an empty quoted field"]
+DIM delims AS ARRAY = [",", ";", CHR$(9), "||"]
+DIM delimNames AS ARRAY = ["comma", "semicolon", "TAB", "multi-character delimiter"]
+DIM ends AS ARRAY = [LF, WIN]
+DIM endNames AS ARRAY = ["LF records", "CR+LF records"]
+
+DIM d AS INTEGER
+DIM e AS INTEGER
+DIM i AS INTEGER
+DIM sep AS STRING
+DIM recEnd AS STRING
+DIM content AS STRING
+DIM want AS STRING
+DIM ctx AS STRING
+DIM what AS STRING
+
+FOR d = 0 TO LEN(delims) - 1
+    sep = delims[d]
+    FOR e = 0 TO LEN(ends) - 1
+        recEnd = ends[e]
+        ctx = " (" + delimNames[d] + ", " + endNames[e] + ")"
+        content = Quoted("first" + WIN + "name") + sep + "mid" + sep + Quoted("last" + WIN) + recEnd
+        FOR i = 0 TO LEN(values) - 1
+            want = values[i]
+            content = content + Quoted(want) + sep + "m" + sep + Quoted(want) + recEnd
+        NEXT i
+        TXTWRITER path, content
+
+        TRY
+            head = CSVHEADER(path, sep)
+            CheckLen(head, 3, "CSVHEADER returns three names" + ctx)
+            NameIs(head, 0, "first" + WIN + "name", "CSVHEADER keeps CR+LF inside a quoted name" + ctx)
+            NameIs(head, 1, "mid", "CSVHEADER returns an unquoted name as written" + ctx)
+            NameIs(head, 2, "last" + WIN, "CSVHEADER keeps CR+LF at the end of the last quoted name" + ctx)
+
+            rows = CSVREADER(path, sep, TRUE)
+            CheckLen(rows, LEN(values), "has_header TRUE skips the whole header record" + ctx)
+            FOR i = 0 TO LEN(values) - 1
+                what = kinds[i] + " is returned unchanged, has_header TRUE" + ctx
+                CellIs(rows, i, 0, values[i], what + ", first column")
+                CellIs(rows, i, 1, "m", "the field after " + kinds[i] + " stays in place" + ctx)
+                CellIs(rows, i, 2, values[i], what + ", last column")
+            NEXT i
+
+            rows = CSVREADER(path, sep, FALSE)
+            CheckLen(rows, LEN(values) + 1, "has_header FALSE returns the header as a row" + ctx)
+            CellIs(rows, 0, 0, "first" + WIN + "name", "the header row keeps CR+LF, has_header FALSE" + ctx)
+            CellIs(rows, 0, 2, "last" + WIN, "the header row keeps a final CR+LF, has_header FALSE" + ctx)
+            FOR i = 0 TO LEN(values) - 1
+                what = kinds[i] + " is returned unchanged, has_header FALSE" + ctx
+                CellIs(rows, i + 1, 0, values[i], what + ", first column")
+                CellIs(rows, i + 1, 2, values[i], what + ", last column")
+            NEXT i
+
+            rows = CSVREADER(path, sep, TRUE, ["STRING", "STRING", "STRING"])
+            CheckLen(rows, LEN(values), "STRING columns give one row per record" + ctx)
+            FOR i = 0 TO LEN(values) - 1
+                what = kinds[i] + " is returned unchanged in a STRING column" + ctx
+                CellIs(rows, i, 0, values[i], what + ", first column")
+                CellIs(rows, i, 2, values[i], what + ", last column")
+            NEXT i
+
+            rows = CSVREADER(path, sep, FALSE, ["AUTO"])
+            CheckLen(rows, LEN(values) + 1, "an AUTO column gives one row per record" + ctx)
+            FOR i = 0 TO LEN(values) - 1
+                what = kinds[i] + " is returned unchanged with an AUTO type list" + ctx
+                CellIs(rows, i + 1, 0, values[i], what + ", first column")
+                CellIs(rows, i + 1, 2, values[i], what + ", column beyond the list")
+            NEXT i
+        CATCH
+            Check(FALSE, "reading the quoted file works" + ctx + ", but raised " + ERRMSG$)
+        ENDTRY
+    NEXT e
+
+    ' the delimiter and quotes beside CR+LF inside one field
+    ctx = " (" + delimNames[d] + ")"
+    want = "a" + sep + WIN + Q + "b" + Q + CR + sep + LF + "c" + WIN
+    TXTWRITER path, Quoted(want) + sep + "z" + WIN
+    TRY
+        rows = CSVREADER(path, sep)
+        CheckLen(rows, 1, "a field with delimiter, quotes and breaks is one record" + ctx)
+        CellIs(rows, 0, 0, want, "delimiter, quotes, CR and CR+LF in one field are kept" + ctx)
+        CellIs(rows, 0, 1, "z", "no CR at the end of the last field of a CR+LF record" + ctx)
+        head = CSVHEADER(path, sep)
+        NameIs(head, 0, want, "CSVHEADER keeps delimiter, quotes, CR and CR+LF of a name" + ctx)
+        NameIs(head, 1, "z", "no CR at the end of the last name of a CR+LF header" + ctx)
+    CATCH
+        Check(FALSE, "reading the mixed field works" + ctx + ", but raised " + ERRMSG$)
+    ENDTRY
+NEXT d
+
+' one field in the whole file, with and without a final record end
+DIM singles AS ARRAY = [WIN, "end" + WIN, "a" + WIN + "b", "c" + CR + "d"]
+DIM tails AS ARRAY = ["", LF, WIN]
+DIM tailNames AS ARRAY = ["no record end", "a final LF", "a final CR+LF"]
+FOR i = 0 TO LEN(singles) - 1
+    want = singles[i]
+    FOR e = 0 TO LEN(tails) - 1
+        ctx = " (one field, case " + STR$(i) + ", " + tailNames[e] + ")"
+        TXTWRITER path, Quoted(want) + tails[e]
+        TRY
+            rows = CSVREADER(path)
+            CheckLen(rows, 1, "the file is one record" + ctx)
+            CellIs(rows, 0, 0, want, "CSVREADER returns the field unchanged" + ctx)
+            head = CSVHEADER(path)
+            CheckLen(head, 1, "CSVHEADER returns one name" + ctx)
+            NameIs(head, 0, want, "CSVHEADER returns the name unchanged" + ctx)
+        CATCH
+            Check(FALSE, "reading works" + ctx + ", but raised " + ERRMSG$)
+        ENDTRY
+    NEXT e
+NEXT i
+
+' outside quotes the record end stays CR+LF or LF
+DIM plain AS ARRAY
+FOR e = 0 TO LEN(ends) - 1
+    recEnd = ends[e]
+    ctx = " (unquoted, " + endNames[e] + ")"
+    TXTWRITER path, "id,word" + recEnd + "1,alpha" + recEnd + "2,omega" + recEnd
+    TRY
+        head = CSVHEADER(path)
+        NameIs(head, 1, "word", "no CR at the end of the last name" + ctx)
+        rows = CSVREADER(path, ",", TRUE)
+        CheckLen(rows, 2, "two records" + ctx)
+        NumberIs(rows, 0, 0, 1, "the first cell is the number 1" + ctx)
+        CellIs(rows, 0, 1, "alpha", "no CR at the end of the last field" + ctx)
+        CellIs(rows, 1, 1, "omega", "no CR at the end of the last record" + ctx)
+        rows = CSVREADER(path, ",", TRUE, ["INTEGER", "STRING"])
+        NumberIs(rows, 1, 0, 2, "an INTEGER column reads as before" + ctx)
+        CellIs(rows, 1, 1, "omega", "a STRING column has no CR at the end" + ctx)
+    CATCH
+        Check(FALSE, "reading works" + ctx + ", but raised " + ERRMSG$)
+    ENDTRY
+
+    TXTWRITER path, Quoted("k" + WIN + "k") + ",7" + recEnd + Quoted("q") + ",8" + recEnd
+    TRY
+        rows = CSVREADER(path, ",", FALSE, ["STRING", "INTEGER"])
+        CheckLen(rows, 2, "a quoted field does not change the record count" + ctx)
+        NumberIs(rows, 0, 1, 7, "the number after a quoted CR+LF field is 7" + ctx)
+        CellIs(rows, 1, 0, "q", "the record after a quoted CR+LF field starts clean" + ctx)
+        NumberIs(rows, 1, 1, 8, "the last number is 8" + ctx)
+        CellIs(rows, 0, 0, "k" + WIN + "k", "the quoted field before a number keeps CR+LF" + ctx)
+    CATCH
+        Check(FALSE, "reading works" + ctx + ", but raised " + ERRMSG$)
+    ENDTRY
+NEXT e
+
+' written by CSVWRITER, read back
+FUNC Joined(a AS STRING, b AS STRING) AS STRING
+    RETURN a + CHR$(13) + CHR$(10) + b
+ENDFUNC
+
+DIM fromVar AS STRING = "var" + WIN + "value"
+DIM cells AS ARRAY = ["array" + WIN + "cell"]
+DIM holder AS MAP = {"v": "map" + WIN + "field"}
+
+FOR d = 0 TO LEN(delims) - 1
+    sep = delims[d]
+    ctx = " (written by CSVWRITER, " + delimNames[d] + ")"
+    DIM data AS ARRAY = [[CHR$(13) + CHR$(10), fromVar, "ex" + WIN + "pr" + STR$(1 + 1)], [Joined("func", "answer"), cells[0], holder{"v"}], ["say " + Q + CR + Q, sep + CR, "end" + WIN]]
+    DIM names AS ARRAY = ["head" + WIN + "one", WIN, "three" + WIN]
+    TRY
+        CSVWRITER path, data, sep, names
+        head = CSVHEADER(path, sep)
+        CheckLen(head, 3, "CSVHEADER returns three names" + ctx)
+        FOR i = 0 TO 2
+            NameIs(head, i, names[i], "CSVHEADER returns name " + STR$(i) + " unchanged" + ctx)
+        NEXT i
+        rows = CSVREADER(path, sep, TRUE)
+        CheckLen(rows, 3, "three records read back" + ctx)
+        DIM r AS INTEGER
+        DIM c AS INTEGER
+        FOR r = 0 TO 2
+            FOR c = 0 TO 2
+                CellIs(rows, r, c, data[r][c], "cell " + STR$(r) + "," + STR$(c) + " reads back unchanged" + ctx)
+            NEXT c
+        NEXT r
+        rows = CSVREADER(path, sep, TRUE, ["STRING", "STRING", "STRING"])
+        FOR r = 0 TO 2
+            FOR c = 0 TO 2
+                CellIs(rows, r, c, data[r][c], "cell " + STR$(r) + "," + STR$(c) + " reads back unchanged with types" + ctx)
+            NEXT c
+        NEXT r
+    CATCH
+        Check(FALSE, "the round trip works" + ctx + ", but raised " + ERRMSG$)
+    ENDTRY
+NEXT d
+
+TRY
+    CSVWRITER path, [[WIN]]
+    rows = CSVREADER(path)
+    CheckLen(rows, 1, "a written 1x1 array reads back as one record")
+    CellIs(rows, 0, 0, WIN, "a written field that is only CR+LF reads back unchanged")
+CATCH
+    Check(FALSE, "the 1x1 round trip works, but raised " + ERRMSG$)
+ENDTRY
+
+' the forms the arguments and the results take
+FUNC Echo(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+want = "p" + WIN + "q"
+TXTWRITER path, Quoted(want) + ";" + Quoted(want) + WIN + Quoted(want) + ";" + Quoted(want) + WIN
+
+DIM kindList AS ARRAY = ["STRING", "STRING"]
+DIM opts AS MAP = {"path": path, "delim": ";", "header": TRUE, "kinds": kindList}
+DIM paths AS ARRAY = [path]
+DIM flag AS BOOLEAN = FALSE
+
+TRY
+    rows = CSVREADER(opts{"path"}, opts{"delim"}, opts{"header"}, opts{"kinds"})
+    CheckLen(rows, 1, "arguments from map fields: one data record")
+    CellIs(rows, 0, 1, want, "arguments from map fields: CR+LF is kept")
+    rows = CSVREADER(paths[0], Echo(";"), flag, [Echo("STR" + "ING")])
+    CheckLen(rows, 2, "arguments from variables, cells and FUNC answers: two records")
+    CellIs(rows, 1, 1, want, "arguments from variables, cells and FUNC answers: CR+LF is kept")
+    rows = CSVREADER(path, CHR$(59), NOT flag)
+    CellIs(rows, 0, 0, want, "arguments from expressions: CR+LF is kept")
+    head = CSVHEADER(opts{"path"}, opts{"delim"})
+    NameIs(head, 1, want, "CSVHEADER with arguments from map fields keeps CR+LF")
+    head = CSVHEADER(paths[0], Echo(";"))
+    NameIs(head, 0, want, "CSVHEADER with arguments from a cell and a FUNC keeps CR+LF")
+
+    DIM taken AS STRING = rows[0][0]
+    SameText(taken, want, "a STRING variable takes the cell unchanged")
+    DIM keep AS MAP = {"v": rows[0][1]}
+    SameText(keep{"v"}, want, "a map field takes the cell unchanged")
+    Check(LEN(rows[0][0]) = 4, "the cell p CR LF q has 4 bytes")
+    Check(LEN(head[0]) = 4, "the name p CR LF q has 4 bytes")
+CATCH
+    Check(FALSE, "reading with the argument forms works, but raised " + ERRMSG$)
+ENDTRY
+
+FUNC CellInside(p AS STRING) AS STRING
+    DIM found AS ARRAY = CSVREADER(p, ";")
+    RETURN found[1][1]
+ENDFUNC
+
+FUNC NameInside(p AS STRING) AS STRING
+    DIM found AS ARRAY = CSVHEADER(p, ";")
+    RETURN found[1]
+ENDFUNC
+
+TRY
+    SameText(CellInside(path), want, "inside a FUNC CSVREADER keeps CR+LF")
+    SameText(NameInside(path), want, "inside a FUNC CSVHEADER keeps CR+LF")
+CATCH
+    Check(FALSE, "reading inside a FUNC works, but raised " + ERRMSG$)
+ENDTRY
+
+KILL path
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
