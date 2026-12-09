@@ -1,0 +1,2294 @@
+' A data, type test or codec builtin called without its argument raises a
+' catchable "expected at least 1 argument(s)" error. Each failing call runs in
+' a child copy of this program, so one crash does not hide the other results.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB UseArray(v AS ARRAY)
+    PRINT "used"
+ENDSUB
+
+SUB UseMap(v AS MAP)
+    PRINT "used"
+ENDSUB
+
+FUNC Answer0() AS ARRAY
+    RETURN MAP.KEYS()
+ENDFUNC
+
+SUB Inside0()
+    DIM got AS ARRAY = []
+    got = MAP.KEYS()
+ENDSUB
+
+SUB Probe0(taken AS BOOLEAN)
+    DIM got AS ARRAY = []
+    DIM from_func AS ARRAY = []
+    TRY
+        got = MAP.KEYS()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT MAP.KEYS()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseArray(MAP.KEYS())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer0()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside0()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = MAP.KEYS()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare0()
+    PRINT MAP.KEYS()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer1() AS ARRAY
+    RETURN MAP.VALUES()
+ENDFUNC
+
+SUB Inside1()
+    DIM got AS ARRAY = []
+    got = MAP.VALUES()
+ENDSUB
+
+SUB Probe1(taken AS BOOLEAN)
+    DIM got AS ARRAY = []
+    DIM from_func AS ARRAY = []
+    TRY
+        got = MAP.VALUES()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT MAP.VALUES()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseArray(MAP.VALUES())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer1()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside1()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = MAP.VALUES()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare1()
+    PRINT MAP.VALUES()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer2() AS ARRAY
+    RETURN MAP.ITEMS()
+ENDFUNC
+
+SUB Inside2()
+    DIM got AS ARRAY = []
+    got = MAP.ITEMS()
+ENDSUB
+
+SUB Probe2(taken AS BOOLEAN)
+    DIM got AS ARRAY = []
+    DIM from_func AS ARRAY = []
+    TRY
+        got = MAP.ITEMS()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT MAP.ITEMS()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseArray(MAP.ITEMS())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer2()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside2()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = MAP.ITEMS()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare2()
+    PRINT MAP.ITEMS()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer3() AS DOUBLE
+    RETURN MAP.SIZE()
+ENDFUNC
+
+SUB Inside3()
+    DIM got AS DOUBLE = 0
+    got = MAP.SIZE()
+ENDSUB
+
+SUB Probe3(taken AS BOOLEAN)
+    DIM got AS DOUBLE = 0
+    DIM from_func AS DOUBLE = 0
+    DIM total AS DOUBLE = 0
+    TRY
+        got = MAP.SIZE()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT MAP.SIZE()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        total = 1 + MAP.SIZE()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer3()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside3()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = MAP.SIZE()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare3()
+    PRINT MAP.SIZE()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer4() AS MAP
+    RETURN MAP.FROM()
+ENDFUNC
+
+SUB Inside4()
+    DIM got AS MAP = {}
+    got = MAP.FROM()
+ENDSUB
+
+SUB Probe4(taken AS BOOLEAN)
+    DIM got AS MAP = {}
+    DIM from_func AS MAP = {}
+    TRY
+        got = MAP.FROM()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT MAP.FROM()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseMap(MAP.FROM())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer4()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside4()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = MAP.FROM()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare4()
+    PRINT MAP.FROM()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer5() AS MAP
+    RETURN JSON.PARSE()
+ENDFUNC
+
+SUB Inside5()
+    DIM got AS MAP = {}
+    got = JSON.PARSE()
+ENDSUB
+
+SUB Probe5(taken AS BOOLEAN)
+    DIM got AS MAP = {}
+    DIM from_func AS MAP = {}
+    TRY
+        got = JSON.PARSE()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT JSON.PARSE()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseMap(JSON.PARSE())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer5()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside5()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = JSON.PARSE()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare5()
+    PRINT JSON.PARSE()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer6() AS STRING
+    RETURN JSON.STRINGIFY$()
+ENDFUNC
+
+SUB Inside6()
+    DIM got AS STRING = ""
+    got = JSON.STRINGIFY$()
+ENDSUB
+
+SUB Probe6(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = JSON.STRINGIFY$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT JSON.STRINGIFY$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + JSON.STRINGIFY$()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer6()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside6()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = JSON.STRINGIFY$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare6()
+    PRINT JSON.STRINGIFY$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer7() AS BOOLEAN
+    RETURN ISNUM()
+ENDFUNC
+
+SUB Inside7()
+    DIM got AS BOOLEAN = FALSE
+    got = ISNUM()
+ENDSUB
+
+SUB Probe7(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISNUM()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISNUM()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISNUM()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer7()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside7()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISNUM()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare7()
+    PRINT ISNUM()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer8() AS BOOLEAN
+    RETURN ISSTR()
+ENDFUNC
+
+SUB Inside8()
+    DIM got AS BOOLEAN = FALSE
+    got = ISSTR()
+ENDSUB
+
+SUB Probe8(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISSTR()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISSTR()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISSTR()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer8()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside8()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISSTR()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare8()
+    PRINT ISSTR()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer9() AS BOOLEAN
+    RETURN ISARR()
+ENDFUNC
+
+SUB Inside9()
+    DIM got AS BOOLEAN = FALSE
+    got = ISARR()
+ENDSUB
+
+SUB Probe9(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISARR()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISARR()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISARR()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer9()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside9()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISARR()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare9()
+    PRINT ISARR()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer10() AS BOOLEAN
+    RETURN ISMAP()
+ENDFUNC
+
+SUB Inside10()
+    DIM got AS BOOLEAN = FALSE
+    got = ISMAP()
+ENDSUB
+
+SUB Probe10(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISMAP()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISMAP()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISMAP()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer10()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside10()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISMAP()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare10()
+    PRINT ISMAP()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer11() AS BOOLEAN
+    RETURN ISBOOL()
+ENDFUNC
+
+SUB Inside11()
+    DIM got AS BOOLEAN = FALSE
+    got = ISBOOL()
+ENDSUB
+
+SUB Probe11(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISBOOL()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISBOOL()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISBOOL()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer11()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside11()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISBOOL()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare11()
+    PRINT ISBOOL()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer12() AS BOOLEAN
+    RETURN ISNONE()
+ENDFUNC
+
+SUB Inside12()
+    DIM got AS BOOLEAN = FALSE
+    got = ISNONE()
+ENDSUB
+
+SUB Probe12(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISNONE()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISNONE()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISNONE()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer12()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside12()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISNONE()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare12()
+    PRINT ISNONE()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer13() AS BOOLEAN
+    RETURN ISNULL()
+ENDFUNC
+
+SUB Inside13()
+    DIM got AS BOOLEAN = FALSE
+    got = ISNULL()
+ENDSUB
+
+SUB Probe13(taken AS BOOLEAN)
+    DIM got AS BOOLEAN = FALSE
+    DIM from_func AS BOOLEAN = FALSE
+    DIM flag AS BOOLEAN = FALSE
+    TRY
+        got = ISNULL()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT ISNULL()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        flag = NOT ISNULL()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer13()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside13()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = ISNULL()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare13()
+    PRINT ISNULL()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer14() AS DOUBLE
+    RETURN TONUM()
+ENDFUNC
+
+SUB Inside14()
+    DIM got AS DOUBLE = 0
+    got = TONUM()
+ENDSUB
+
+SUB Probe14(taken AS BOOLEAN)
+    DIM got AS DOUBLE = 0
+    DIM from_func AS DOUBLE = 0
+    DIM total AS DOUBLE = 0
+    TRY
+        got = TONUM()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT TONUM()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        total = 1 + TONUM()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer14()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside14()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = TONUM()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare14()
+    PRINT TONUM()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer15() AS STRING
+    RETURN CODEC.BASE64_ENCODE$()
+ENDFUNC
+
+SUB Inside15()
+    DIM got AS STRING = ""
+    got = CODEC.BASE64_ENCODE$()
+ENDSUB
+
+SUB Probe15(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = CODEC.BASE64_ENCODE$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT CODEC.BASE64_ENCODE$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + CODEC.BASE64_ENCODE$()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer15()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside15()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = CODEC.BASE64_ENCODE$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare15()
+    PRINT CODEC.BASE64_ENCODE$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer16() AS STRING
+    RETURN CODEC.BASE64_DECODE$()
+ENDFUNC
+
+SUB Inside16()
+    DIM got AS STRING = ""
+    got = CODEC.BASE64_DECODE$()
+ENDSUB
+
+SUB Probe16(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = CODEC.BASE64_DECODE$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT CODEC.BASE64_DECODE$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + CODEC.BASE64_DECODE$()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer16()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside16()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = CODEC.BASE64_DECODE$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare16()
+    PRINT CODEC.BASE64_DECODE$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer17() AS STRING
+    RETURN CODEC.SHA256$()
+ENDFUNC
+
+SUB Inside17()
+    DIM got AS STRING = ""
+    got = CODEC.SHA256$()
+ENDSUB
+
+SUB Probe17(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = CODEC.SHA256$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT CODEC.SHA256$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + CODEC.SHA256$()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer17()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside17()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = CODEC.SHA256$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare17()
+    PRINT CODEC.SHA256$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer18() AS STRING
+    RETURN CODEC.CRC32$()
+ENDFUNC
+
+SUB Inside18()
+    DIM got AS STRING = ""
+    got = CODEC.CRC32$()
+ENDSUB
+
+SUB Probe18(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = CODEC.CRC32$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT CODEC.CRC32$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + CODEC.CRC32$()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer18()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside18()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = CODEC.CRC32$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare18()
+    PRINT CODEC.CRC32$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer19() AS MAP
+    RETURN JSON.PARSE$()
+ENDFUNC
+
+SUB Inside19()
+    DIM got AS MAP = {}
+    got = JSON.PARSE$()
+ENDSUB
+
+SUB Probe19(taken AS BOOLEAN)
+    DIM got AS MAP = {}
+    DIM from_func AS MAP = {}
+    TRY
+        got = JSON.PARSE$()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT JSON.PARSE$()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        UseMap(JSON.PARSE$())
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer19()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside19()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = JSON.PARSE$()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare19()
+    PRINT JSON.PARSE$()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer20() AS STRING
+    RETURN TOSTR()
+ENDFUNC
+
+SUB Inside20()
+    DIM got AS STRING = ""
+    got = TOSTR()
+ENDSUB
+
+SUB Probe20(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = TOSTR()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT TOSTR()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + TOSTR()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer20()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside20()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = TOSTR()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare20()
+    PRINT TOSTR()
+    PRINT "ran past the error"
+ENDSUB
+
+FUNC Answer21() AS STRING
+    RETURN CSTR()
+ENDFUNC
+
+SUB Inside21()
+    DIM got AS STRING = ""
+    got = CSTR()
+ENDSUB
+
+SUB Probe21(taken AS BOOLEAN)
+    DIM got AS STRING = ""
+    DIM from_func AS STRING = ""
+    DIM joined AS STRING = ""
+    TRY
+        got = CSTR()
+        PRINT "assign|(no error)|"
+    CATCH
+        PRINT "assign|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        PRINT CSTR()
+        PRINT "print|(no error)|"
+    CATCH
+        PRINT "print|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        joined = "x" + CSTR()
+        PRINT "expression|(no error)|"
+    CATCH
+        PRINT "expression|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        from_func = Answer21()
+        PRINT "func|(no error)|"
+    CATCH
+        PRINT "func|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        Inside21()
+        PRINT "sub|(no error)|"
+    CATCH
+        PRINT "sub|"; ERRMSG$; "|"
+    ENDTRY
+    TRY
+        IF taken THEN
+            got = CSTR()
+        ENDIF
+        PRINT "untaken|(no error)|"
+    CATCH
+        PRINT "untaken|"; ERRMSG$; "|"
+    ENDTRY
+    PRINT "went on"
+ENDSUB
+
+SUB Bare21()
+    PRINT CSTR()
+    PRINT "ran past the error"
+ENDSUB
+
+SUB RunProbe(which AS INTEGER)
+    IF which = 0 THEN
+        Probe0(FALSE)
+    ENDIF
+    IF which = 1 THEN
+        Probe1(FALSE)
+    ENDIF
+    IF which = 2 THEN
+        Probe2(FALSE)
+    ENDIF
+    IF which = 3 THEN
+        Probe3(FALSE)
+    ENDIF
+    IF which = 4 THEN
+        Probe4(FALSE)
+    ENDIF
+    IF which = 5 THEN
+        Probe5(FALSE)
+    ENDIF
+    IF which = 6 THEN
+        Probe6(FALSE)
+    ENDIF
+    IF which = 7 THEN
+        Probe7(FALSE)
+    ENDIF
+    IF which = 8 THEN
+        Probe8(FALSE)
+    ENDIF
+    IF which = 9 THEN
+        Probe9(FALSE)
+    ENDIF
+    IF which = 10 THEN
+        Probe10(FALSE)
+    ENDIF
+    IF which = 11 THEN
+        Probe11(FALSE)
+    ENDIF
+    IF which = 12 THEN
+        Probe12(FALSE)
+    ENDIF
+    IF which = 13 THEN
+        Probe13(FALSE)
+    ENDIF
+    IF which = 14 THEN
+        Probe14(FALSE)
+    ENDIF
+    IF which = 15 THEN
+        Probe15(FALSE)
+    ENDIF
+    IF which = 16 THEN
+        Probe16(FALSE)
+    ENDIF
+    IF which = 17 THEN
+        Probe17(FALSE)
+    ENDIF
+    IF which = 18 THEN
+        Probe18(FALSE)
+    ENDIF
+    IF which = 19 THEN
+        Probe19(FALSE)
+    ENDIF
+    IF which = 20 THEN
+        Probe20(FALSE)
+    ENDIF
+    IF which = 21 THEN
+        Probe21(FALSE)
+    ENDIF
+ENDSUB
+
+SUB RunBare(which AS INTEGER)
+    IF which = 0 THEN
+        Bare0()
+    ENDIF
+    IF which = 1 THEN
+        Bare1()
+    ENDIF
+    IF which = 2 THEN
+        Bare2()
+    ENDIF
+    IF which = 3 THEN
+        Bare3()
+    ENDIF
+    IF which = 4 THEN
+        Bare4()
+    ENDIF
+    IF which = 5 THEN
+        Bare5()
+    ENDIF
+    IF which = 6 THEN
+        Bare6()
+    ENDIF
+    IF which = 7 THEN
+        Bare7()
+    ENDIF
+    IF which = 8 THEN
+        Bare8()
+    ENDIF
+    IF which = 9 THEN
+        Bare9()
+    ENDIF
+    IF which = 10 THEN
+        Bare10()
+    ENDIF
+    IF which = 11 THEN
+        Bare11()
+    ENDIF
+    IF which = 12 THEN
+        Bare12()
+    ENDIF
+    IF which = 13 THEN
+        Bare13()
+    ENDIF
+    IF which = 14 THEN
+        Bare14()
+    ENDIF
+    IF which = 15 THEN
+        Bare15()
+    ENDIF
+    IF which = 16 THEN
+        Bare16()
+    ENDIF
+    IF which = 17 THEN
+        Bare17()
+    ENDIF
+    IF which = 18 THEN
+        Bare18()
+    ENDIF
+    IF which = 19 THEN
+        Bare19()
+    ENDIF
+    IF which = 20 THEN
+        Bare20()
+    ENDIF
+    IF which = 21 THEN
+        Bare21()
+    ENDIF
+ENDSUB
+
+' Child mode
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 2 THEN
+    IF args[1] = "probe" THEN
+        RunProbe(INT(VAL(args[2])))
+    ELSE
+        RunBare(INT(VAL(args[2])))
+    ENDIF
+    END 0
+ENDIF
+
+FUNC RunChild(mode$ AS STRING, which AS INTEGER) AS MAP
+    DIM own AS ARRAY = OS.ARGS()
+    IF OS.FEATURE("INTERPRETER") THEN
+        RETURN OS.EXEC(OS.SELF$(), [own[0], mode$, STR$(which)])
+    ENDIF
+    RETURN OS.EXEC(OS.SELF$(), [mode$, STR$(which)])
+ENDFUNC
+
+' The text printed between "tag|" and the next "|"
+FUNC Caught$(output$ AS STRING, tag$ AS STRING) AS STRING
+    DIM parts AS ARRAY = SPLIT(output$, tag$ + "|")
+    IF LEN(parts) < 2 THEN
+        RETURN "(never reported)"
+    ENDIF
+    DIM rest AS STRING = parts[1]
+    DIM fields AS ARRAY = SPLIT(rest, "|")
+    DIM first_field AS STRING = fields[0]
+    RETURN first_field
+ENDFUNC
+
+SUB Verify(which AS INTEGER, builtin$ AS STRING, old_name AS BOOLEAN)
+    DIM child AS MAP = RunChild("probe", which)
+    DIM output$ AS STRING = child{"output"}
+    DIM part$ AS STRING = "expected at least 1 argument(s), got 0"
+    DIM full$ AS STRING = builtin$ + ": " + part$
+    DIM tags AS ARRAY = ["assign", "print", "expression", "func", "sub"]
+    DIM places AS ARRAY = ["in an assignment", "in PRINT", "inside an expression", "inside a FUNC with TRY outside", "inside a SUB with TRY outside"]
+    DIM k AS INTEGER
+    DIM tag$ AS STRING
+    DIM got$ AS STRING
+    DIM place$ AS STRING
+    FOR k = 0 TO LEN(tags) - 1
+        tag$ = tags[k]
+        place$ = places[k]
+        got$ = Caught$(output$, tag$)
+        IF old_name THEN
+            Check(builtin$ + "() " + place$ + " raises '" + part$ + "' | got [" + got$ + "]", INSTR(got$, part$) >= 0)
+        ELSE
+            Check(builtin$ + "() " + place$ + " raises '" + full$ + "' | got [" + got$ + "]", got$ = full$)
+        ENDIF
+    NEXT k
+    got$ = Caught$(output$, "untaken")
+    Check(builtin$ + "() in a branch not taken raises nothing | got [" + got$ + "]", got$ = "(no error)")
+    Check("the program goes on after TRY caught " + builtin$ + "() | exit " + STR$(child{"exit_code"}), INSTR(output$, "went on") >= 0 AND child{"exit_code"} = 0)
+
+    child = RunChild("bare", which)
+    output$ = child{"output"}
+    DIM wanted$ AS STRING = full$
+    IF old_name THEN
+        wanted$ = part$
+    ENDIF
+    Check("without TRY " + builtin$ + "() ends the program with that error | exit " + STR$(child{"exit_code"}), INSTR(output$, wanted$) >= 0)
+    Check("without TRY " + builtin$ + "() is not a segmentation fault and nothing runs after it | exit " + STR$(child{"exit_code"}), child{"exit_code"} <> 0 AND child{"exit_code"} <> 139 AND child{"exit_code"} <> 11 AND INSTR(output$, "ran past the error") < 0)
+ENDSUB
+
+' ---- calls with the argument answer as before ----
+DIM quote AS STRING = CHR$(34)
+DIM object_text AS STRING = "{" + quote + "a" + quote + ": 1}"
+DIM table AS MAP = {"a": 1, "b": 2}
+DIM nothing_in AS MAP = {}
+
+FUNC Same0(v AS MAP) AS MAP
+    RETURN v
+ENDFUNC
+
+FUNC InFunc0(v AS MAP) AS ARRAY
+    RETURN MAP.KEYS(v)
+ENDFUNC
+
+SUB WithArgument0()
+    DIM arg0 AS MAP = {"a": 1, "b": 2}
+    DIM box0 AS MAP = {}
+    box0{"f"} = arg0
+    DIM cells0 AS ARRAY = [0]
+    cells0[0] = arg0
+    DIM r0 AS ARRAY = MAP.KEYS({"a": 1, "b": 2})
+    Check("MAP.KEYS with a literal answers as before", LEN(r0) = 2 ANDALSO r0[0] = "a" ANDALSO r0[1] = "b")
+    DIM r1 AS ARRAY = MAP.KEYS(arg0)
+    Check("MAP.KEYS with a variable answers as before", LEN(r1) = 2 ANDALSO r1[0] = "a" ANDALSO r1[1] = "b")
+    DIM r2 AS ARRAY = MAP.KEYS(box0{"f"})
+    Check("MAP.KEYS with a map field answers as before", LEN(r2) = 2 ANDALSO r2[0] = "a" ANDALSO r2[1] = "b")
+    DIM r3 AS ARRAY = MAP.KEYS(cells0[0])
+    Check("MAP.KEYS with the last array cell answers as before", LEN(r3) = 2 ANDALSO r3[0] = "a" ANDALSO r3[1] = "b")
+    DIM r4 AS ARRAY = MAP.KEYS(Same0(arg0))
+    Check("MAP.KEYS with a call result answers as before", LEN(r4) = 2 ANDALSO r4[0] = "a" ANDALSO r4[1] = "b")
+    DIM r5 AS ARRAY = InFunc0(arg0)
+    Check("MAP.KEYS with a parameter inside a FUNC answers as before", LEN(r5) = 2 ANDALSO r5[0] = "a" ANDALSO r5[1] = "b")
+ENDSUB
+
+FUNC Same1(v AS MAP) AS MAP
+    RETURN v
+ENDFUNC
+
+FUNC InFunc1(v AS MAP) AS ARRAY
+    RETURN MAP.VALUES(v)
+ENDFUNC
+
+SUB WithArgument1()
+    DIM arg1 AS MAP = {"a": 1, "b": 2}
+    DIM box1 AS MAP = {}
+    box1{"f"} = arg1
+    DIM cells1 AS ARRAY = [0]
+    cells1[0] = arg1
+    DIM r0 AS ARRAY = MAP.VALUES({"a": 1, "b": 2})
+    Check("MAP.VALUES with a literal answers as before", LEN(r0) = 2 ANDALSO r0[0] = 1 ANDALSO r0[1] = 2)
+    DIM r1 AS ARRAY = MAP.VALUES(arg1)
+    Check("MAP.VALUES with a variable answers as before", LEN(r1) = 2 ANDALSO r1[0] = 1 ANDALSO r1[1] = 2)
+    DIM r2 AS ARRAY = MAP.VALUES(box1{"f"})
+    Check("MAP.VALUES with a map field answers as before", LEN(r2) = 2 ANDALSO r2[0] = 1 ANDALSO r2[1] = 2)
+    DIM r3 AS ARRAY = MAP.VALUES(cells1[0])
+    Check("MAP.VALUES with the last array cell answers as before", LEN(r3) = 2 ANDALSO r3[0] = 1 ANDALSO r3[1] = 2)
+    DIM r4 AS ARRAY = MAP.VALUES(Same1(arg1))
+    Check("MAP.VALUES with a call result answers as before", LEN(r4) = 2 ANDALSO r4[0] = 1 ANDALSO r4[1] = 2)
+    DIM r5 AS ARRAY = InFunc1(arg1)
+    Check("MAP.VALUES with a parameter inside a FUNC answers as before", LEN(r5) = 2 ANDALSO r5[0] = 1 ANDALSO r5[1] = 2)
+ENDSUB
+
+FUNC Same2(v AS MAP) AS MAP
+    RETURN v
+ENDFUNC
+
+FUNC InFunc2(v AS MAP) AS ARRAY
+    RETURN MAP.ITEMS(v)
+ENDFUNC
+
+SUB WithArgument2()
+    DIM arg2 AS MAP = {"a": 1, "b": 2}
+    DIM box2 AS MAP = {}
+    box2{"f"} = arg2
+    DIM cells2 AS ARRAY = [0]
+    cells2[0] = arg2
+    DIM r0 AS ARRAY = MAP.ITEMS({"a": 1, "b": 2})
+    Check("MAP.ITEMS with a literal answers as before", LEN(r0) = 2)
+    DIM r1 AS ARRAY = MAP.ITEMS(arg2)
+    Check("MAP.ITEMS with a variable answers as before", LEN(r1) = 2)
+    DIM r2 AS ARRAY = MAP.ITEMS(box2{"f"})
+    Check("MAP.ITEMS with a map field answers as before", LEN(r2) = 2)
+    DIM r3 AS ARRAY = MAP.ITEMS(cells2[0])
+    Check("MAP.ITEMS with the last array cell answers as before", LEN(r3) = 2)
+    DIM r4 AS ARRAY = MAP.ITEMS(Same2(arg2))
+    Check("MAP.ITEMS with a call result answers as before", LEN(r4) = 2)
+    DIM r5 AS ARRAY = InFunc2(arg2)
+    Check("MAP.ITEMS with a parameter inside a FUNC answers as before", LEN(r5) = 2)
+ENDSUB
+
+FUNC Same3(v AS MAP) AS MAP
+    RETURN v
+ENDFUNC
+
+FUNC InFunc3(v AS MAP) AS DOUBLE
+    RETURN MAP.SIZE(v)
+ENDFUNC
+
+SUB WithArgument3()
+    DIM arg3 AS MAP = {"a": 1, "b": 2}
+    DIM box3 AS MAP = {}
+    box3{"f"} = arg3
+    DIM cells3 AS ARRAY = [0]
+    cells3[0] = arg3
+    DIM r0 AS DOUBLE = MAP.SIZE({"a": 1, "b": 2})
+    Check("MAP.SIZE with a literal answers as before", r0 = 2)
+    DIM r1 AS DOUBLE = MAP.SIZE(arg3)
+    Check("MAP.SIZE with a variable answers as before", r1 = 2)
+    DIM r2 AS DOUBLE = MAP.SIZE(box3{"f"})
+    Check("MAP.SIZE with a map field answers as before", r2 = 2)
+    DIM r3 AS DOUBLE = MAP.SIZE(cells3[0])
+    Check("MAP.SIZE with the last array cell answers as before", r3 = 2)
+    DIM r4 AS DOUBLE = MAP.SIZE(Same3(arg3))
+    Check("MAP.SIZE with a call result answers as before", r4 = 2)
+    DIM r5 AS DOUBLE = InFunc3(arg3)
+    Check("MAP.SIZE with a parameter inside a FUNC answers as before", r5 = 2)
+ENDSUB
+
+FUNC Same4(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc4(v AS STRING) AS MAP
+    RETURN MAP.FROM(v)
+ENDFUNC
+
+SUB WithArgument4()
+    DIM arg4 AS STRING = object_text
+    DIM box4 AS MAP = {}
+    box4{"f"} = arg4
+    DIM cells4 AS ARRAY = [0]
+    cells4[0] = arg4
+    DIM r0 AS MAP = MAP.FROM(object_text)
+    Check("MAP.FROM with a variable text answers as before", r0{"a"} = 1)
+    DIM r1 AS MAP = MAP.FROM(arg4)
+    Check("MAP.FROM with a variable answers as before", r1{"a"} = 1)
+    DIM r2 AS MAP = MAP.FROM(box4{"f"})
+    Check("MAP.FROM with a map field answers as before", r2{"a"} = 1)
+    DIM r3 AS MAP = MAP.FROM(cells4[0])
+    Check("MAP.FROM with the last array cell answers as before", r3{"a"} = 1)
+    DIM r4 AS MAP = MAP.FROM(Same4(arg4))
+    Check("MAP.FROM with a call result answers as before", r4{"a"} = 1)
+    DIM r5 AS MAP = InFunc4(arg4)
+    Check("MAP.FROM with a parameter inside a FUNC answers as before", r5{"a"} = 1)
+ENDSUB
+
+FUNC Same5(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc5(v AS STRING) AS MAP
+    RETURN JSON.PARSE(v)
+ENDFUNC
+
+SUB WithArgument5()
+    DIM arg5 AS STRING = object_text
+    DIM box5 AS MAP = {}
+    box5{"f"} = arg5
+    DIM cells5 AS ARRAY = [0]
+    cells5[0] = arg5
+    DIM r0 AS MAP = JSON.PARSE(object_text)
+    Check("JSON.PARSE with a variable text answers as before", r0{"a"} = 1)
+    DIM r1 AS MAP = JSON.PARSE(arg5)
+    Check("JSON.PARSE with a variable answers as before", r1{"a"} = 1)
+    DIM r2 AS MAP = JSON.PARSE(box5{"f"})
+    Check("JSON.PARSE with a map field answers as before", r2{"a"} = 1)
+    DIM r3 AS MAP = JSON.PARSE(cells5[0])
+    Check("JSON.PARSE with the last array cell answers as before", r3{"a"} = 1)
+    DIM r4 AS MAP = JSON.PARSE(Same5(arg5))
+    Check("JSON.PARSE with a call result answers as before", r4{"a"} = 1)
+    DIM r5 AS MAP = InFunc5(arg5)
+    Check("JSON.PARSE with a parameter inside a FUNC answers as before", r5{"a"} = 1)
+ENDSUB
+
+FUNC Same6(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc6(v AS STRING) AS MAP
+    RETURN JSON.PARSE$(v)
+ENDFUNC
+
+SUB WithArgument6()
+    DIM arg6 AS STRING = object_text
+    DIM box6 AS MAP = {}
+    box6{"f"} = arg6
+    DIM cells6 AS ARRAY = [0]
+    cells6[0] = arg6
+    DIM r0 AS MAP = JSON.PARSE$(object_text)
+    Check("JSON.PARSE$ with a variable text answers as before", r0{"a"} = 1)
+    DIM r1 AS MAP = JSON.PARSE$(arg6)
+    Check("JSON.PARSE$ with a variable answers as before", r1{"a"} = 1)
+    DIM r2 AS MAP = JSON.PARSE$(box6{"f"})
+    Check("JSON.PARSE$ with a map field answers as before", r2{"a"} = 1)
+    DIM r3 AS MAP = JSON.PARSE$(cells6[0])
+    Check("JSON.PARSE$ with the last array cell answers as before", r3{"a"} = 1)
+    DIM r4 AS MAP = JSON.PARSE$(Same6(arg6))
+    Check("JSON.PARSE$ with a call result answers as before", r4{"a"} = 1)
+    DIM r5 AS MAP = InFunc6(arg6)
+    Check("JSON.PARSE$ with a parameter inside a FUNC answers as before", r5{"a"} = 1)
+ENDSUB
+
+FUNC Same7(v AS ARRAY) AS ARRAY
+    RETURN v
+ENDFUNC
+
+FUNC InFunc7(v AS ARRAY) AS STRING
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+SUB WithArgument7()
+    DIM arg7 AS ARRAY = [1, 2, 3]
+    DIM box7 AS MAP = {}
+    box7{"f"} = arg7
+    DIM cells7 AS ARRAY = [0]
+    cells7[0] = arg7
+    DIM r0 AS STRING = JSON.STRINGIFY$([1, 2, 3])
+    Check("JSON.STRINGIFY$ with a literal answers as before", r0 = "[1,2,3]")
+    DIM r1 AS STRING = JSON.STRINGIFY$(arg7)
+    Check("JSON.STRINGIFY$ with a variable answers as before", r1 = "[1,2,3]")
+    DIM r2 AS STRING = JSON.STRINGIFY$(box7{"f"})
+    Check("JSON.STRINGIFY$ with a map field answers as before", r2 = "[1,2,3]")
+    DIM r3 AS STRING = JSON.STRINGIFY$(cells7[0])
+    Check("JSON.STRINGIFY$ with the last array cell answers as before", r3 = "[1,2,3]")
+    DIM r4 AS STRING = JSON.STRINGIFY$(Same7(arg7))
+    Check("JSON.STRINGIFY$ with a call result answers as before", r4 = "[1,2,3]")
+    DIM r5 AS STRING = InFunc7(arg7)
+    Check("JSON.STRINGIFY$ with a parameter inside a FUNC answers as before", r5 = "[1,2,3]")
+ENDSUB
+
+FUNC Same8(v AS DOUBLE) AS DOUBLE
+    RETURN v
+ENDFUNC
+
+FUNC InFunc8(v AS DOUBLE) AS BOOLEAN
+    RETURN ISNUM(v)
+ENDFUNC
+
+SUB WithArgument8()
+    DIM arg8 AS DOUBLE = 5
+    DIM box8 AS MAP = {}
+    box8{"f"} = arg8
+    DIM cells8 AS ARRAY = [0]
+    cells8[0] = arg8
+    DIM r0 AS BOOLEAN = ISNUM(5)
+    Check("ISNUM with a literal answers as before", r0)
+    DIM r1 AS BOOLEAN = ISNUM(arg8)
+    Check("ISNUM with a variable answers as before", r1)
+    DIM r2 AS BOOLEAN = ISNUM(box8{"f"})
+    Check("ISNUM with a map field answers as before", r2)
+    DIM r3 AS BOOLEAN = ISNUM(cells8[0])
+    Check("ISNUM with the last array cell answers as before", r3)
+    DIM r4 AS BOOLEAN = ISNUM(Same8(arg8))
+    Check("ISNUM with a call result answers as before", r4)
+    DIM r5 AS BOOLEAN = InFunc8(arg8)
+    Check("ISNUM with a parameter inside a FUNC answers as before", r5)
+ENDSUB
+
+FUNC Same9(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc9(v AS STRING) AS BOOLEAN
+    RETURN ISSTR(v)
+ENDFUNC
+
+SUB WithArgument9()
+    DIM arg9 AS STRING = "a"
+    DIM box9 AS MAP = {}
+    box9{"f"} = arg9
+    DIM cells9 AS ARRAY = [0]
+    cells9[0] = arg9
+    DIM r0 AS BOOLEAN = ISSTR("a")
+    Check("ISSTR with a literal answers as before", r0)
+    DIM r1 AS BOOLEAN = ISSTR(arg9)
+    Check("ISSTR with a variable answers as before", r1)
+    DIM r2 AS BOOLEAN = ISSTR(box9{"f"})
+    Check("ISSTR with a map field answers as before", r2)
+    DIM r3 AS BOOLEAN = ISSTR(cells9[0])
+    Check("ISSTR with the last array cell answers as before", r3)
+    DIM r4 AS BOOLEAN = ISSTR(Same9(arg9))
+    Check("ISSTR with a call result answers as before", r4)
+    DIM r5 AS BOOLEAN = InFunc9(arg9)
+    Check("ISSTR with a parameter inside a FUNC answers as before", r5)
+ENDSUB
+
+FUNC Same10(v AS ARRAY) AS ARRAY
+    RETURN v
+ENDFUNC
+
+FUNC InFunc10(v AS ARRAY) AS BOOLEAN
+    RETURN ISARR(v)
+ENDFUNC
+
+SUB WithArgument10()
+    DIM arg10 AS ARRAY = [1]
+    DIM box10 AS MAP = {}
+    box10{"f"} = arg10
+    DIM cells10 AS ARRAY = [0]
+    cells10[0] = arg10
+    DIM r0 AS BOOLEAN = ISARR([1])
+    Check("ISARR with a literal answers as before", r0)
+    DIM r1 AS BOOLEAN = ISARR(arg10)
+    Check("ISARR with a variable answers as before", r1)
+    DIM r2 AS BOOLEAN = ISARR(box10{"f"})
+    Check("ISARR with a map field answers as before", r2)
+    DIM r3 AS BOOLEAN = ISARR(cells10[0])
+    Check("ISARR with the last array cell answers as before", r3)
+    DIM r4 AS BOOLEAN = ISARR(Same10(arg10))
+    Check("ISARR with a call result answers as before", r4)
+    DIM r5 AS BOOLEAN = InFunc10(arg10)
+    Check("ISARR with a parameter inside a FUNC answers as before", r5)
+ENDSUB
+
+FUNC Same11(v AS MAP) AS MAP
+    RETURN v
+ENDFUNC
+
+FUNC InFunc11(v AS MAP) AS BOOLEAN
+    RETURN ISMAP(v)
+ENDFUNC
+
+SUB WithArgument11()
+    DIM arg11 AS MAP = {"a": 1}
+    DIM box11 AS MAP = {}
+    box11{"f"} = arg11
+    DIM cells11 AS ARRAY = [0]
+    cells11[0] = arg11
+    DIM r0 AS BOOLEAN = ISMAP({"a": 1})
+    Check("ISMAP with a literal answers as before", r0)
+    DIM r1 AS BOOLEAN = ISMAP(arg11)
+    Check("ISMAP with a variable answers as before", r1)
+    DIM r2 AS BOOLEAN = ISMAP(box11{"f"})
+    Check("ISMAP with a map field answers as before", r2)
+    DIM r3 AS BOOLEAN = ISMAP(cells11[0])
+    Check("ISMAP with the last array cell answers as before", r3)
+    DIM r4 AS BOOLEAN = ISMAP(Same11(arg11))
+    Check("ISMAP with a call result answers as before", r4)
+    DIM r5 AS BOOLEAN = InFunc11(arg11)
+    Check("ISMAP with a parameter inside a FUNC answers as before", r5)
+ENDSUB
+
+FUNC Same12(v AS BOOLEAN) AS BOOLEAN
+    RETURN v
+ENDFUNC
+
+FUNC InFunc12(v AS BOOLEAN) AS BOOLEAN
+    RETURN ISBOOL(v)
+ENDFUNC
+
+SUB WithArgument12()
+    DIM arg12 AS BOOLEAN = FALSE
+    DIM box12 AS MAP = {}
+    box12{"f"} = arg12
+    DIM cells12 AS ARRAY = [0]
+    cells12[0] = arg12
+    DIM r0 AS BOOLEAN = ISBOOL(FALSE)
+    Check("ISBOOL with a literal answers as before", r0)
+    DIM r1 AS BOOLEAN = ISBOOL(arg12)
+    Check("ISBOOL with a variable answers as before", r1)
+    DIM r2 AS BOOLEAN = ISBOOL(box12{"f"})
+    Check("ISBOOL with a map field answers as before", r2)
+    DIM r3 AS BOOLEAN = ISBOOL(cells12[0])
+    Check("ISBOOL with the last array cell answers as before", r3)
+    DIM r4 AS BOOLEAN = ISBOOL(Same12(arg12))
+    Check("ISBOOL with a call result answers as before", r4)
+    DIM r5 AS BOOLEAN = InFunc12(arg12)
+    Check("ISBOOL with a parameter inside a FUNC answers as before", r5)
+ENDSUB
+
+FUNC Same13(v AS DOUBLE) AS DOUBLE
+    RETURN v
+ENDFUNC
+
+FUNC InFunc13(v AS DOUBLE) AS BOOLEAN
+    RETURN ISNONE(v)
+ENDFUNC
+
+SUB WithArgument13()
+    DIM arg13 AS DOUBLE = 5
+    DIM box13 AS MAP = {}
+    box13{"f"} = arg13
+    DIM cells13 AS ARRAY = [0]
+    cells13[0] = arg13
+    DIM r0 AS BOOLEAN = ISNONE(5)
+    Check("ISNONE with a literal answers as before", NOT r0)
+    DIM r1 AS BOOLEAN = ISNONE(arg13)
+    Check("ISNONE with a variable answers as before", NOT r1)
+    DIM r2 AS BOOLEAN = ISNONE(box13{"f"})
+    Check("ISNONE with a map field answers as before", NOT r2)
+    DIM r3 AS BOOLEAN = ISNONE(cells13[0])
+    Check("ISNONE with the last array cell answers as before", NOT r3)
+    DIM r4 AS BOOLEAN = ISNONE(Same13(arg13))
+    Check("ISNONE with a call result answers as before", NOT r4)
+    DIM r5 AS BOOLEAN = InFunc13(arg13)
+    Check("ISNONE with a parameter inside a FUNC answers as before", NOT r5)
+ENDSUB
+
+FUNC Same14(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc14(v AS STRING) AS BOOLEAN
+    RETURN ISNULL(v)
+ENDFUNC
+
+SUB WithArgument14()
+    DIM arg14 AS STRING = ""
+    DIM box14 AS MAP = {}
+    box14{"f"} = arg14
+    DIM cells14 AS ARRAY = [0]
+    cells14[0] = arg14
+    DIM r0 AS BOOLEAN = ISNULL("")
+    Check("ISNULL with a literal answers as before", NOT r0)
+    DIM r1 AS BOOLEAN = ISNULL(arg14)
+    Check("ISNULL with a variable answers as before", NOT r1)
+    DIM r2 AS BOOLEAN = ISNULL(box14{"f"})
+    Check("ISNULL with a map field answers as before", NOT r2)
+    DIM r3 AS BOOLEAN = ISNULL(cells14[0])
+    Check("ISNULL with the last array cell answers as before", NOT r3)
+    DIM r4 AS BOOLEAN = ISNULL(Same14(arg14))
+    Check("ISNULL with a call result answers as before", NOT r4)
+    DIM r5 AS BOOLEAN = InFunc14(arg14)
+    Check("ISNULL with a parameter inside a FUNC answers as before", NOT r5)
+ENDSUB
+
+FUNC Same15(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc15(v AS STRING) AS DOUBLE
+    RETURN TONUM(v)
+ENDFUNC
+
+SUB WithArgument15()
+    DIM arg15 AS STRING = "42"
+    DIM box15 AS MAP = {}
+    box15{"f"} = arg15
+    DIM cells15 AS ARRAY = [0]
+    cells15[0] = arg15
+    DIM r0 AS DOUBLE = TONUM("42")
+    Check("TONUM with a literal answers as before", r0 = 42)
+    DIM r1 AS DOUBLE = TONUM(arg15)
+    Check("TONUM with a variable answers as before", r1 = 42)
+    DIM r2 AS DOUBLE = TONUM(box15{"f"})
+    Check("TONUM with a map field answers as before", r2 = 42)
+    DIM r3 AS DOUBLE = TONUM(cells15[0])
+    Check("TONUM with the last array cell answers as before", r3 = 42)
+    DIM r4 AS DOUBLE = TONUM(Same15(arg15))
+    Check("TONUM with a call result answers as before", r4 = 42)
+    DIM r5 AS DOUBLE = InFunc15(arg15)
+    Check("TONUM with a parameter inside a FUNC answers as before", r5 = 42)
+ENDSUB
+
+FUNC Same16(v AS DOUBLE) AS DOUBLE
+    RETURN v
+ENDFUNC
+
+FUNC InFunc16(v AS DOUBLE) AS STRING
+    RETURN TOSTR(v)
+ENDFUNC
+
+SUB WithArgument16()
+    DIM arg16 AS DOUBLE = 42
+    DIM box16 AS MAP = {}
+    box16{"f"} = arg16
+    DIM cells16 AS ARRAY = [0]
+    cells16[0] = arg16
+    DIM r0 AS STRING = TOSTR(42)
+    Check("TOSTR with a literal answers as before", r0 = "42")
+    DIM r1 AS STRING = TOSTR(arg16)
+    Check("TOSTR with a variable answers as before", r1 = "42")
+    DIM r2 AS STRING = TOSTR(box16{"f"})
+    Check("TOSTR with a map field answers as before", r2 = "42")
+    DIM r3 AS STRING = TOSTR(cells16[0])
+    Check("TOSTR with the last array cell answers as before", r3 = "42")
+    DIM r4 AS STRING = TOSTR(Same16(arg16))
+    Check("TOSTR with a call result answers as before", r4 = "42")
+    DIM r5 AS STRING = InFunc16(arg16)
+    Check("TOSTR with a parameter inside a FUNC answers as before", r5 = "42")
+ENDSUB
+
+FUNC Same17(v AS DOUBLE) AS DOUBLE
+    RETURN v
+ENDFUNC
+
+FUNC InFunc17(v AS DOUBLE) AS STRING
+    RETURN CSTR(v)
+ENDFUNC
+
+SUB WithArgument17()
+    DIM arg17 AS DOUBLE = 42
+    DIM box17 AS MAP = {}
+    box17{"f"} = arg17
+    DIM cells17 AS ARRAY = [0]
+    cells17[0] = arg17
+    DIM r0 AS STRING = CSTR(42)
+    Check("CSTR with a literal answers as before", r0 = "42")
+    DIM r1 AS STRING = CSTR(arg17)
+    Check("CSTR with a variable answers as before", r1 = "42")
+    DIM r2 AS STRING = CSTR(box17{"f"})
+    Check("CSTR with a map field answers as before", r2 = "42")
+    DIM r3 AS STRING = CSTR(cells17[0])
+    Check("CSTR with the last array cell answers as before", r3 = "42")
+    DIM r4 AS STRING = CSTR(Same17(arg17))
+    Check("CSTR with a call result answers as before", r4 = "42")
+    DIM r5 AS STRING = InFunc17(arg17)
+    Check("CSTR with a parameter inside a FUNC answers as before", r5 = "42")
+ENDSUB
+
+FUNC Same18(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc18(v AS STRING) AS STRING
+    RETURN CODEC.BASE64_ENCODE$(v)
+ENDFUNC
+
+SUB WithArgument18()
+    DIM arg18 AS STRING = "abc"
+    DIM box18 AS MAP = {}
+    box18{"f"} = arg18
+    DIM cells18 AS ARRAY = [0]
+    cells18[0] = arg18
+    DIM r0 AS STRING = CODEC.BASE64_ENCODE$("abc")
+    Check("CODEC.BASE64_ENCODE$ with a literal answers as before", r0 = "YWJj")
+    DIM r1 AS STRING = CODEC.BASE64_ENCODE$(arg18)
+    Check("CODEC.BASE64_ENCODE$ with a variable answers as before", r1 = "YWJj")
+    DIM r2 AS STRING = CODEC.BASE64_ENCODE$(box18{"f"})
+    Check("CODEC.BASE64_ENCODE$ with a map field answers as before", r2 = "YWJj")
+    DIM r3 AS STRING = CODEC.BASE64_ENCODE$(cells18[0])
+    Check("CODEC.BASE64_ENCODE$ with the last array cell answers as before", r3 = "YWJj")
+    DIM r4 AS STRING = CODEC.BASE64_ENCODE$(Same18(arg18))
+    Check("CODEC.BASE64_ENCODE$ with a call result answers as before", r4 = "YWJj")
+    DIM r5 AS STRING = InFunc18(arg18)
+    Check("CODEC.BASE64_ENCODE$ with a parameter inside a FUNC answers as before", r5 = "YWJj")
+ENDSUB
+
+FUNC Same19(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc19(v AS STRING) AS STRING
+    RETURN CODEC.BASE64_DECODE$(v)
+ENDFUNC
+
+SUB WithArgument19()
+    DIM arg19 AS STRING = "YWJj"
+    DIM box19 AS MAP = {}
+    box19{"f"} = arg19
+    DIM cells19 AS ARRAY = [0]
+    cells19[0] = arg19
+    DIM r0 AS STRING = CODEC.BASE64_DECODE$("YWJj")
+    Check("CODEC.BASE64_DECODE$ with a literal answers as before", r0 = "abc")
+    DIM r1 AS STRING = CODEC.BASE64_DECODE$(arg19)
+    Check("CODEC.BASE64_DECODE$ with a variable answers as before", r1 = "abc")
+    DIM r2 AS STRING = CODEC.BASE64_DECODE$(box19{"f"})
+    Check("CODEC.BASE64_DECODE$ with a map field answers as before", r2 = "abc")
+    DIM r3 AS STRING = CODEC.BASE64_DECODE$(cells19[0])
+    Check("CODEC.BASE64_DECODE$ with the last array cell answers as before", r3 = "abc")
+    DIM r4 AS STRING = CODEC.BASE64_DECODE$(Same19(arg19))
+    Check("CODEC.BASE64_DECODE$ with a call result answers as before", r4 = "abc")
+    DIM r5 AS STRING = InFunc19(arg19)
+    Check("CODEC.BASE64_DECODE$ with a parameter inside a FUNC answers as before", r5 = "abc")
+ENDSUB
+
+FUNC Same20(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc20(v AS STRING) AS STRING
+    RETURN CODEC.SHA256$(v)
+ENDFUNC
+
+SUB WithArgument20()
+    DIM arg20 AS STRING = "abc"
+    DIM box20 AS MAP = {}
+    box20{"f"} = arg20
+    DIM cells20 AS ARRAY = [0]
+    cells20[0] = arg20
+    DIM r0 AS STRING = CODEC.SHA256$("abc")
+    Check("CODEC.SHA256$ with a literal answers as before", r0 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    DIM r1 AS STRING = CODEC.SHA256$(arg20)
+    Check("CODEC.SHA256$ with a variable answers as before", r1 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    DIM r2 AS STRING = CODEC.SHA256$(box20{"f"})
+    Check("CODEC.SHA256$ with a map field answers as before", r2 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    DIM r3 AS STRING = CODEC.SHA256$(cells20[0])
+    Check("CODEC.SHA256$ with the last array cell answers as before", r3 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    DIM r4 AS STRING = CODEC.SHA256$(Same20(arg20))
+    Check("CODEC.SHA256$ with a call result answers as before", r4 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    DIM r5 AS STRING = InFunc20(arg20)
+    Check("CODEC.SHA256$ with a parameter inside a FUNC answers as before", r5 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+ENDSUB
+
+FUNC Same21(v AS STRING) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC InFunc21(v AS STRING) AS STRING
+    RETURN CODEC.CRC32$(v)
+ENDFUNC
+
+SUB WithArgument21()
+    DIM arg21 AS STRING = "123456789"
+    DIM box21 AS MAP = {}
+    box21{"f"} = arg21
+    DIM cells21 AS ARRAY = [0]
+    cells21[0] = arg21
+    DIM r0 AS STRING = CODEC.CRC32$("123456789")
+    Check("CODEC.CRC32$ with a literal answers as before", r0 = "cbf43926")
+    DIM r1 AS STRING = CODEC.CRC32$(arg21)
+    Check("CODEC.CRC32$ with a variable answers as before", r1 = "cbf43926")
+    DIM r2 AS STRING = CODEC.CRC32$(box21{"f"})
+    Check("CODEC.CRC32$ with a map field answers as before", r2 = "cbf43926")
+    DIM r3 AS STRING = CODEC.CRC32$(cells21[0])
+    Check("CODEC.CRC32$ with the last array cell answers as before", r3 = "cbf43926")
+    DIM r4 AS STRING = CODEC.CRC32$(Same21(arg21))
+    Check("CODEC.CRC32$ with a call result answers as before", r4 = "cbf43926")
+    DIM r5 AS STRING = InFunc21(arg21)
+    Check("CODEC.CRC32$ with a parameter inside a FUNC answers as before", r5 = "cbf43926")
+ENDSUB
+
+TRY
+    WithArgument0()
+CATCH
+    Check("MAP.KEYS with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument1()
+CATCH
+    Check("MAP.VALUES with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument2()
+CATCH
+    Check("MAP.ITEMS with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument3()
+CATCH
+    Check("MAP.SIZE with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument4()
+CATCH
+    Check("MAP.FROM with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument5()
+CATCH
+    Check("JSON.PARSE with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument6()
+CATCH
+    Check("JSON.PARSE$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument7()
+CATCH
+    Check("JSON.STRINGIFY$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument8()
+CATCH
+    Check("ISNUM with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument9()
+CATCH
+    Check("ISSTR with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument10()
+CATCH
+    Check("ISARR with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument11()
+CATCH
+    Check("ISMAP with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument12()
+CATCH
+    Check("ISBOOL with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument13()
+CATCH
+    Check("ISNONE with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument14()
+CATCH
+    Check("ISNULL with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument15()
+CATCH
+    Check("TONUM with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument16()
+CATCH
+    Check("TOSTR with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument17()
+CATCH
+    Check("CSTR with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument18()
+CATCH
+    Check("CODEC.BASE64_ENCODE$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument19()
+CATCH
+    Check("CODEC.BASE64_DECODE$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument20()
+CATCH
+    Check("CODEC.SHA256$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WithArgument21()
+CATCH
+    Check("CODEC.CRC32$ with an argument raises nothing | got " + ERRMSG$, FALSE)
+ENDTRY
+
+' ---- edges with the argument ----
+Check("MAP.SIZE of an empty map is 0", MAP.SIZE(nothing_in) = 0)
+Check("MAP.SIZE of a one-element map is 1", MAP.SIZE({"a": 1}) = 1)
+Check("MAP.SIZE of a map variable is 2", MAP.SIZE(table) = 2)
+DIM no_keys AS ARRAY = MAP.KEYS(nothing_in)
+Check("MAP.KEYS of an empty map is empty", LEN(no_keys) = 0)
+Check("ISNUM of a text is FALSE", NOT ISNUM("a"))
+Check("ISNONE of NONE is TRUE", ISNONE(NONE))
+Check("ISNULL of NONE is TRUE", ISNULL(NONE))
+Check("CODEC.BASE64_ENCODE$ of the empty text is empty", CODEC.BASE64_ENCODE$("") = "")
+Check("CODEC.SHA256$ of the empty text is its hash", CODEC.SHA256$("") = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+
+' ---- calls without the argument ----
+Verify(0, "MAP.KEYS", FALSE)
+Verify(1, "MAP.VALUES", FALSE)
+Verify(2, "MAP.ITEMS", FALSE)
+Verify(3, "MAP.SIZE", FALSE)
+Verify(4, "MAP.FROM", FALSE)
+Verify(5, "JSON.PARSE", FALSE)
+Verify(6, "JSON.STRINGIFY$", FALSE)
+Verify(7, "ISNUM", FALSE)
+Verify(8, "ISSTR", FALSE)
+Verify(9, "ISARR", FALSE)
+Verify(10, "ISMAP", FALSE)
+Verify(11, "ISBOOL", FALSE)
+Verify(12, "ISNONE", FALSE)
+Verify(13, "ISNULL", FALSE)
+Verify(14, "TONUM", FALSE)
+Verify(15, "CODEC.BASE64_ENCODE$", FALSE)
+Verify(16, "CODEC.BASE64_DECODE$", FALSE)
+Verify(17, "CODEC.SHA256$", FALSE)
+Verify(18, "CODEC.CRC32$", FALSE)
+Verify(19, "JSON.PARSE$", TRUE)
+Verify(20, "TOSTR", TRUE)
+Verify(21, "CSTR", TRUE)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN
+    END 1
+ENDIF

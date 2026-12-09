@@ -128,7 +128,7 @@ void VM::register_string_builtins() {
     register_native("LOWER$", [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_text::lower(TextArg(args[0]).get()));
     });
-    register_native("STR$", [](const std::vector<Value>& args) -> Value {
+    register_native("STR$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(args[0].to_string());
     });
     register_native("CHR$", [](const std::vector<Value>& args) -> Value {

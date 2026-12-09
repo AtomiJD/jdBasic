@@ -21058,6 +21058,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             if (rit != runtime_funcs.end()) tag = rit->second.return_tag;
             else if (up.back() == '$' || builtin_is(up, BuiltinRet::Str)) tag = JD_TAG_STR;
             else if (builtin_is(up, BuiltinRet::Arr)) tag = JD_TAG_ARR;
+            else if (builtin_is(up, BuiltinRet::Bool)) tag = JD_TAG_BOOL;
+            else if (builtin_is(up, BuiltinRet::I64)) tag = JD_TAG_I64;
             if (tag == JD_TAG_STR || tag == JD_TAG_ARR)
                 return { LLVMConstNull(i8_ptr_type), tag };
             if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL)
