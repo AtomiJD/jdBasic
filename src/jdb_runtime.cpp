@@ -4087,11 +4087,7 @@ JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
 }
 JdbArray* jdb_array_scalar_op(JdbArray* a, double s, int32_t op, int32_t scalar_left) {
     return jdb_guard([&]() -> JdbArray* {
-        if ((op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0)) {
-            jdb_err_set("Division by zero", 12);
-            return jdb_array_new(0);
-        }
-        if (op == 3 && (scalar_left ? arr_has_zero(a) : s == 0.0 && arr_has_cell(a))) {
+        if ((op == 3 || op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0 && arr_has_cell(a))) {
             jdb_err_set("Division by zero", 12);
             return jdb_array_new(0);
         }

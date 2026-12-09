@@ -1,0 +1,1349 @@
+' \ and MOD of an array without any cell by 0 answer the array's empty shape and
+' raise nothing; an array with a cell still raises "Division by zero". Ticket 1595.
+OPTION "EXPLICIT"
+
+TYPE Basket
+    items AS ARRAY
+    rows AS ARRAY
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckFlat(got AS ARRAY, msg$ AS STRING, label$ AS STRING)
+    Check(msg$ = "", label$ + " raises no error")
+    Check(LEN(got) = 0, label$ + " answers []")
+ENDSUB
+
+SUB CheckRows(got AS ARRAY, msg$ AS STRING, label$ AS STRING)
+    Check(msg$ = "", label$ + " raises no error")
+    Check(LEN(got) = 2 ANDALSO LEN(got[0]) = 0 ANDALSO LEN(got[1]) = 0, label$ + " answers [[], []]")
+ENDSUB
+
+SUB CheckRaised(got AS ARRAY, msg$ AS STRING, label$ AS STRING)
+    Check(msg$ = "Division by zero", label$ + " raises Division by zero")
+    Check(LEN(got) = 1 ANDALSO got[0] = -1, label$ + " produces no result")
+ENDSUB
+
+FUNC ZeroInt() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC NoCells() AS ARRAY
+    RETURN []
+ENDFUNC
+
+FUNC NoCellRows() AS ARRAY
+    RETURN [[], []]
+ENDFUNC
+
+FUNC OneCell() AS ARRAY
+    RETURN [5]
+ENDFUNC
+
+FUNC ParamDiv(a AS ARRAY, d AS INTEGER) AS ARRAY
+    RETURN a \ d
+ENDFUNC
+
+FUNC ParamMod(a AS ARRAY, d AS INTEGER) AS ARRAY
+    RETURN a MOD d
+ENDFUNC
+
+FUNC ParamDivLen(a AS ARRAY) AS ARRAY
+    RETURN a \ LEN(a)
+ENDFUNC
+
+FUNC ParamModZero(a AS ARRAY) AS ARRAY
+    RETURN a MOD 0
+ENDFUNC
+
+SUB LocalsInFunc()
+    DIM r AS ARRAY = [-1]
+    DIM msg$ AS STRING = ""
+    DIM a AS ARRAY = []
+    DIM g AS ARRAY = [[], []]
+    DIM z AS INTEGER = 0
+    DIM full AS ARRAY = [5, 6]
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a \ 0
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] \ literal 0")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a \ z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] \ a 0 variable")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a \ LEN(a)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] \ LEN(a)")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = g \ z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRows(r, msg$, "inside a FUNC, local [[], []] \ a 0 variable")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = full \ z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRaised(r, msg$, "inside a FUNC, [5, 6] \ a 0 variable")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a MOD 0
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] MOD literal 0")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a MOD z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] MOD a 0 variable")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = a MOD LEN(a)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckFlat(r, msg$, "inside a FUNC, local [] MOD LEN(a)")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = g MOD z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRows(r, msg$, "inside a FUNC, local [[], []] MOD a 0 variable")
+
+    r = [-1]
+    msg$ = ""
+    TRY
+        r = full MOD z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRaised(r, msg$, "inside a FUNC, [5, 6] MOD a 0 variable")
+
+ENDSUB
+
+DIM r AS ARRAY = [-1]
+DIM msg$ AS STRING = ""
+DIM empty AS ARRAY = []
+DIM grid AS ARRAY = [[], []]
+DIM zero AS INTEGER = 0
+DIM zeros AS ARRAY = [0, 0]
+DIM cfg AS MAP
+cfg{"zero"} = 0
+cfg{"empty"} = []
+cfg{"grid"} = [[], []]
+DIM basket AS Basket
+basket.items = []
+basket.rows = [[], []]
+DIM shelf AS ARRAY = [[], [1]]
+DIM stack AS ARRAY = [[[], []], [1]]
+DIM filtered AS ARRAY = FILTER(LAMBDA x -> x > 100, [1, 2, 3])
+
+' ---- \: every form of the 0 divisor ----
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ literal 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ literal 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ LEN(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ LEN(a)")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ LEN(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ LEN(a)")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ (zero * 3)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ an expression that is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ (zero * 3)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ an expression that is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ ZeroInt()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ a 0 from a function call")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ ZeroInt()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ a 0 from a function call")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ zeros[1]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ a 0 array cell")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ zeros[1]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ a 0 array cell")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty \ cfg{"zero"}
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable \ a 0 map field")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid \ cfg{"zero"}
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable \ a 0 map field")
+
+' ---- \: every place the empty array comes from ----
+r = [-1]
+msg$ = ""
+TRY
+    r = [] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] literal \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [] \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] literal \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCells() \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] from a FUNC result \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCells() \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] from a FUNC result \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"empty"} \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a map field \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"empty"} \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a map field \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a user type member \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a user type member \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[0] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in an array cell \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[0] \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in an array cell \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = filtered \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] FILTER result variable \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = filtered \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] FILTER result variable \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = FILTER(LAMBDA x -> x > 100, [1, 2, 3]) \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] direct from FILTER \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = FILTER(LAMBDA x -> x > 100, [1, 2, 3]) \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] direct from FILTER \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [[], []] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] literal \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [[], []] \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] literal \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCellRows() \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] from a FUNC result \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCellRows() \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] from a FUNC result \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"grid"} \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a map field \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"grid"} \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a map field \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.rows \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a user type member \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.rows \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a user type member \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = stack[0] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in an array cell \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = stack[0] \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in an array cell \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamDiv(empty, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] parameter of a FUNC \ a 0 parameter")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamDiv(grid, zero)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] parameter of a FUNC \ a 0 parameter")
+
+' ---- MOD: every form of the 0 divisor ----
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD literal 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD literal 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD LEN(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD LEN(a)")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD LEN(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD LEN(a)")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD (zero * 3)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD an expression that is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD (zero * 3)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD an expression that is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD ZeroInt()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD a 0 from a function call")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD ZeroInt()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD a 0 from a function call")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD zeros[1]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD a 0 array cell")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD zeros[1]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD a 0 array cell")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty MOD cfg{"zero"}
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable MOD a 0 map field")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = grid MOD cfg{"zero"}
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] variable MOD a 0 map field")
+
+' ---- MOD: every place the empty array comes from ----
+r = [-1]
+msg$ = ""
+TRY
+    r = [] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] literal MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [] MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] literal MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCells() MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] from a FUNC result MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCells() MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] from a FUNC result MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"empty"} MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a map field MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"empty"} MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a map field MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a user type member MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a user type member MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[0] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in an array cell MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[0] MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in an array cell MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = filtered MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] FILTER result variable MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = filtered MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] FILTER result variable MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = FILTER(LAMBDA x -> x > 100, [1, 2, 3]) MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] direct from FILTER MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = FILTER(LAMBDA x -> x > 100, [1, 2, 3]) MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] direct from FILTER MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [[], []] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] literal MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [[], []] MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] literal MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCellRows() MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] from a FUNC result MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = NoCellRows() MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] from a FUNC result MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"grid"} MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a map field MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"grid"} MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a map field MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.rows MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a user type member MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.rows MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a user type member MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = stack[0] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in an array cell MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = stack[0] MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in an array cell MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamMod(empty, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] parameter of a FUNC MOD a 0 parameter")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamMod(grid, zero)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] parameter of a FUNC MOD a 0 parameter")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamDivLen(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] parameter of a FUNC \ LEN(a)")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamModZero(empty)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] parameter of a FUNC MOD literal 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamModZero(grid)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] parameter of a FUNC MOD literal 0")
+
+LocalsInFunc()
+
+' ---- unchanged: an array with a cell divided by 0 still raises ----
+DIM solo AS ARRAY = [5]
+DIM several AS ARRAY = [5, 6, 7]
+DIM matrix AS ARRAY = [[1]]
+DIM lastRow AS ARRAY = [[], [1]]
+cfg{"one"} = [5]
+basket.items = [5]
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [5] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell literal \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = solo \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell variable \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = several \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[5, 6, 7] \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = matrix \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[[1]] \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = lastRow \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[[], [1]] \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = OneCell() \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell FUNC result \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"one"} \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell map field \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell user type member \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[1] \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell array cell \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = solo \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell variable \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamDiv(solo, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell parameter of a FUNC \ 0")
+
+' a scalar over an array
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 \ [0]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar \ [0]")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 \ [1, 0]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar \ an array whose last cell is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 \ zeros
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar \ an array of zeros")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 \ empty
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar \ [] variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 \ []
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar \ [] literal")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = zero \ empty
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar 0 \ [] variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [5] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell literal MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = solo MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell variable MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = several MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[5, 6, 7] MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = matrix MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[[1]] MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = lastRow MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "[[], [1]] MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = OneCell() MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell FUNC result MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = cfg{"one"} MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell map field MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = basket.items MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell user type member MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = shelf[1] MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell array cell MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = solo MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell variable MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = ParamMod(solo, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "one-cell parameter of a FUNC MOD 0")
+
+' a scalar over an array
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 MOD [0]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar MOD [0]")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 MOD [1, 0]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar MOD an array whose last cell is 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 MOD zeros
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(r, msg$, "scalar MOD an array of zeros")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 MOD empty
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar MOD [] variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = 7 MOD []
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar MOD [] literal")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = zero MOD empty
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "scalar 0 MOD [] variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = [] / 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] literal / 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = empty / zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] variable / a 0 variable")
+
+' ---- the empty array held in a VARIANT ----
+DIM vEmpty AS VARIANT = []
+DIM vGrid AS VARIANT = [[], []]
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vEmpty \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a VARIANT \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vEmpty \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a VARIANT \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vGrid \ 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a VARIANT \ 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vGrid \ zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a VARIANT \ a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vEmpty MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a VARIANT MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vEmpty MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckFlat(r, msg$, "[] in a VARIANT MOD a 0 variable")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vGrid MOD 0
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a VARIANT MOD 0")
+
+r = [-1]
+msg$ = ""
+TRY
+    r = vGrid MOD zero
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckRows(r, msg$, "[[], []] in a VARIANT MOD a 0 variable")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
