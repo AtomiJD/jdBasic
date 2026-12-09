@@ -533,7 +533,7 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
                 continue;
             }
             if (has_string) {
-                out->elements.push_back(Value::make_string((const char*)p));
+                out->elements.push_back(value_from_native_str((const char*)p));
             } else {
                 // Nested array: recurse
                 out->elements.push_back(jdbarray_to_value((JdbArrayFwd*)p));
