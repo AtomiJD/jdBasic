@@ -203,7 +203,7 @@ PRINT MultiLine$
 | `+` `-` `*`                           | `INTEGER, INTEGER`         | INTEGER | Integer arithmetic (overflow policy applies).                                                   |
 | `+` `-` `*`                           | otherwise                  | DOUBLE  | If any side is DOUBLE, result is DOUBLE.                                                        |
 | `-` (unary)                           | `INTEGER`                  | INTEGER | `0 - x`, so `-0` is `0`. Also for a whole number held by a map field, a `JSON.PARSE` field, a parameter without `AS` or a VARIANT, on both backends. |
-| `/`                                   | any                        | DOUBLE  | Floating division.                                                                              |
+| `/`                                   | any                        | DOUBLE  | Floating division; division by zero is an error, also for any zero cell of an array divisor.    |
 | `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
 | `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |
 | `^`                                   | numeric                    | DOUBLE  | Power.                                                                                          |

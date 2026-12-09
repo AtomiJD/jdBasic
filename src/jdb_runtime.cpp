@@ -4050,6 +4050,22 @@ static bool arr_has_zero(const JdbArray* a) {
     return false;
 }
 
+// Frees an answer nobody holds yet, rows included.
+static void arr_discard(JdbArray* a) {
+    if (!a) return;
+    for (int64_t i = 0; i < a->length; i++)
+        if (cell_kind(a, i) == JD_TAG_ARR) arr_discard(decode_inner(a->data[i]));
+    array_free_shallow(a);
+}
+
+// Some cell of a, at any depth, is not a row.
+static bool arr_has_cell(const JdbArray* a) {
+    if (!a) return false;
+    for (int64_t i = 0; i < a->length; i++)
+        if (cell_kind(a, i) != JD_TAG_ARR || arr_has_cell(decode_inner(a->data[i]))) return true;
+    return false;
+}
+
 // op: 0=add,1=sub,2=mul,3=div
 JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
     return jdb_guard([&]() -> JdbArray* {
@@ -4057,12 +4073,25 @@ JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
             jdb_err_set("Division by zero", 12);
             return jdb_array_new(0);
         }
-        return arr_pair(a, b, op, false);
+        JdbArray* r = arr_pair(a, b, op, false);
+        // The answer tells whether any divisor was used: a shape error and
+        // empty operands leave it without a cell.
+        if (op == 3 && arr_has_zero(b)) {
+            if (!arr_has_cell(r)) return r;
+            arr_discard(r);
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
+        return r;
     }, [] { return jdb_array_new(0); });
 }
 JdbArray* jdb_array_scalar_op(JdbArray* a, double s, int32_t op, int32_t scalar_left) {
     return jdb_guard([&]() -> JdbArray* {
         if ((op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0)) {
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
+        if (op == 3 && (scalar_left ? arr_has_zero(a) : s == 0.0 && arr_has_cell(a))) {
             jdb_err_set("Division by zero", 12);
             return jdb_array_new(0);
         }
