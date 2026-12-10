@@ -5909,6 +5909,16 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
             if (!e.str_val.empty() && e.str_val.back() == '$')
                 return make(K::STRING);
             if (const StaticType* g = global_type(e.str_val)) return *g;
+            // A local or a parameter held as an array is one, unless it is
+            // an instance of a TYPE.
+            for (size_t i = scopes.size(); i-- > 1;) {
+                auto it = scopes[i].vars.find(e.str_val);
+                if (it == scopes[i].vars.end()) continue;
+                if (it->second.tag == JD_TAG_ARR &&
+                    const_cast<LLVMCodegen*>(this)->expr_udt_type(e).empty())
+                    return make(K::ARRAY);
+                break;
+            }
             return make(K::UNKNOWN);
         }
         case ExprKind::UNARY: {
@@ -9597,6 +9607,15 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                              jd_is_f64_tag(rv.tag))) {
             LLVMValueRef out = refuse_container(fn_ret_tag == JD_TAG_NATIVE_MAP);
             walks.now(); emit_fn_return(out);
+            return;
+        }
+        // A STRING function answers a text; an array or a map is not one.
+        if (fn_ret_tag == JD_TAG_STR && ret_ty == i8_ptr_type &&
+            (rv.tag == JD_TAG_ARR || rv.tag == JD_TAG_NATIVE_MAP)) {
+            report_error(m_current_stmt_file, stmt.line,
+                "Type mismatch: FUNC " + current_fn_name + " answers a STRING, the value is " +
+                (rv.tag == JD_TAG_ARR ? "an ARRAY" : "a MAP") +
+                " (JOIN or a loop makes one text of it)");
             return;
         }
         // A number returned from a STRING function becomes its text, as in
