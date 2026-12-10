@@ -1678,7 +1678,7 @@ File and directory names are UTF-8 like every other string. On Windows a program
 * **`OS.SPAWN(command$, [args_array$], [options]) -> pid`**: Starts a program and returns its process id at once, while `OS.EXEC` waits. With `args_array$` (an empty array too) `command$` names the program and each element reaches it as one argument, without a shell; without it, `command$` is a line for `cmd /c` or `sh -c` and the pid is that shell's. The child runs on when the program ends. `options` is a map:
     * `"cwd"`: the child's working directory.
     * `"env"`: a map of variables added to (or replacing in) the current environment for the child only.
-    * `"output"`: a file the child's standard output and error are appended to; without it the child writes to the same console.
+    * `"output"`: a file the child's standard output and error are appended to; without it the child writes to the same console. What the program printed before `OS.SPAWN` comes before anything the child writes there, in a pipe or a file too.
     * `"hidden"`: `TRUE` opens no console window for it (Windows).
 
     Only the `"output"` file is handed to the child, never the sockets and files the program holds open. A program that cannot be started, or a missing `"cwd"`, raises.

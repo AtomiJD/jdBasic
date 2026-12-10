@@ -7062,7 +7062,21 @@ extern "C" {
 }
 // The text of a VM value is a copy the bridge made for the caller.
 static void bridge_text_free(const char* s) { if (s) jdrt_str_free((char*)s); }
-extern "C" void jdb_runtime_set_handle(void* h) { g_jdrt_handle = h; }
+// What the program has buffered, for the bridge to write out before a child
+// process shares its stdout or stderr.
+static void flush_program_output() {
+    fflush(stdout);
+    fflush(stderr);
+}
+extern "C"
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void jdrt_set_output_flush_hook(void (*flush)(void));
+extern "C" void jdb_runtime_set_handle(void* h) {
+    g_jdrt_handle = h;
+    jdrt_set_output_flush_hook(flush_program_output);
+}
 
 // types[i] is 'd' for an f64 bit pun, 'i' for a whole number, 's' for a
 // const char*, or 'h' for a VM handle (an i64 key into the VM's value

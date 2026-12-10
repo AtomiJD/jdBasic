@@ -4,6 +4,7 @@
 #include "vm.h"
 #include "vm_bridge.h"
 #include "jdb_tags.h"
+#include "host_output.h"
 #include "lexer.h"
 #include "parser.h"
 #include "compiler.h"
@@ -2728,6 +2729,10 @@ JDRT_API void jdrt_register_compiled_fn(JdRT handle, const char* name, JdrtCompi
     if (!rt->vm.compiled_call_hook) rt->vm.compiled_call_hook = call_compiled_fn;
     if (g_primary_rt && !g_primary_rt->vm.compiled_call_hook)
         g_primary_rt->vm.compiled_call_hook = call_compiled_fn;
+}
+
+JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void)) {
+    host_output::flush_hook = flush;
 }
 
 JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave) {
