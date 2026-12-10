@@ -159,6 +159,27 @@ SUB Checks()
     TESTKIT.ISTRUE(INSTR("" + Ask("", "GET", "/done"){"body"}, "doneView") < 0, "which needs a sign-in")
     Ask("boss", "POST", "/api/requests/decide", {"id": id_b, "status": "submitted", "comment": ""})
 
+    TESTKIT.SUITE("printers")
+    DIM ann_me AS MAP = Parsed(Ask("ann", "GET", "/api/me"))
+    DIM listed AS ARRAY = ann_me{"printers"}
+    TESTKIT.EQ(LEN(listed), 2, "the page learns the printers of the config")
+    TESTKIT.EQ(listed[1]{"name"}, "Second H2S", "with their names")
+    TESTKIT.EQ(RowOf(id_a){"printer"}, "h2c", "a request that names no printer goes to the first")
+    DIM on_s AS MAP = Parsed(Ask("ann", "POST", "/api/requests/create", {"title": "S", "printer": "h2s"}))
+    DIM id_s AS DOUBLE = on_s{"id"}
+    TESTKIT.EQ(RowOf(id_s){"printer"}, "h2s", "a request names its printer")
+    DIM no_such AS MAP = Ask("ann", "POST", "/api/requests/create", {"title": "N", "printer": "x1"})
+    TESTKIT.EQ(no_such{"status"}, 400, "a printer outside the config is refused")
+    Parsed(Ask("ann", "POST", "/api/requests/update", {"id": id_s, "title": "S", "note": "green"}))
+    TESTKIT.EQ(RowOf(id_s){"printer"}, "h2s", "an edit without a printer keeps it")
+    Parsed(Ask("ann", "POST", "/api/requests/update", {"id": id_s, "title": "S", "printer": "h2c"}))
+    TESTKIT.EQ(RowOf(id_s){"printer"}, "h2c", "an edit moves it to another printer")
+    DIM moved_bad AS MAP = Ask("ann", "POST", "/api/requests/update", {"id": id_s, "title": "S", "printer": "x1"})
+    TESTKIT.EQ(moved_bad{"status"}, 400, "but not to an unknown one")
+    Ask("ann", "POST", "/api/requests/delete", {"id": id_s})
+    DIM page_p AS MAP = Ask("ann", "GET", "/")
+    TESTKIT.ISTRUE(INSTR("" + page_p{"body"}, "printerSel") >= 0, "the request form carries the printer box")
+
     TESTKIT.SUITE("order")
     DIM o1 AS MAP = Ask("bob", "POST", "/api/requests/order", {"ids": [id_c, id_a, id_b]})
     TESTKIT.EQ(Titles$(), "CAB", "a user changes the order")
@@ -202,12 +223,17 @@ SUB Checks()
     TESTKIT.SUITE("restart")
     IF OS.ALIVE(gPid) THEN OS.KILL(gPid)
     DIM ended AS VARIANT = OS.WAIT(gPid, 5000)
+    DIM old_db AS DOUBLE = SQL.OPEN(PATH.JOIN$(gWork$, "printme.db"))
+    SQL.EXEC(old_db, "UPDATE requests SET printer = 'h2s'")
+    SQL.EXEC(old_db, "ALTER TABLE requests DROP COLUMN printer")
+    SQL.CLOSE(old_db)
     StartApp()
     TESTKIT.ISTRUE(ServerUp(), "the app starts again on the same database")
     DIM kept AS MAP = Ask("ann", "GET", "/api/requests")
     TESTKIT.EQ(kept{"status"}, 200, "a sign-in outlives the restart")
     DIM bob_back AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "bob", "password": "new"}))
     TESTKIT.EQ(bob_back{"error"}, "unknown user", "a removed user of the config is not created again")
+    TESTKIT.EQ(RowOf(id_c){"printer"}, "h2c", "a database from before the printers gets them, on the first printer")
 ENDSUB
 
 IF NOT OS.FEATURE("INTERPRETER") THEN
@@ -219,7 +245,8 @@ DIM gWork$ = MKTEMP$("printme_test") + ".d"
 MKDIR gWork$
 DIM gConfig$ = PATH.JOIN$(gWork$, "printme.json")
 DIM gConf AS MAP = {"app": "printme", "sub": "test", "db": PATH.JOIN$(gWork$, "printme.db"), _
-    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "icons": TRUE, "nav": []}
+    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "icons": TRUE, "nav": [], _
+    "printers": [{"key": "h2c", "name": "First H2C"}, {"key": "h2s", "name": "Second H2S"}]}
 TXTWRITER gConfig$, JSON.STRINGIFY$(gConf)
 StartApp()
 

@@ -1,7 +1,8 @@
 ' printme - a request board for the next 3D print jobs. A thin app on the
 ' JDWEB framework: signed-in users file requests (title, link, note), the
 ' admin named in the config approves or rejects them with a comment, and
-' everyone can change the order.
+' everyone can change the order. With "printers" in the config each request
+' names the printer it is meant for.
 '
 ' Run from this folder (jdweb.jdb, tmpl.jdb and secret.jdb from lib/ either
 ' alongside or on the module path); the config is printme.json beside this
@@ -21,6 +22,7 @@ DIM gTpl$ = PATH.JOIN$(gAppDir$, "printme_tpl")
 DIM gStatic$ = PATH.JOIN$(gAppDir$, "printme_static")
 DIM gSecure AS BOOLEAN = CfgFlag("secure")
 DIM gOrderAdminOnly AS BOOLEAN = CfgFlag("order_admin_only")
+DIM gPrinters AS ARRAY = PrintersOfConfig()
 
 DIM gDbPath$ = CfgText$("db", "printme.db")
 DIM gDb AS DOUBLE = SQL.OPEN(gDbPath$)
@@ -45,6 +47,7 @@ SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS requests (" + _
     "pos INTEGER NOT NULL DEFAULT 0, " + _
     "created_at TEXT DEFAULT CURRENT_TIMESTAMP, " + _
     "decided_at TEXT)")
+AddPrinterColumn()
 SeedUsers()
 
 ' ---- helpers ----
@@ -59,6 +62,49 @@ FUNC CfgFlag(key$) AS BOOLEAN
     DIM v AS VARIANT = gCfg{key$}
     IF TYPEOF(v) = "NONE" THEN RETURN FALSE
     RETURN v = TRUE
+ENDFUNC
+
+' The printers of the config as maps with "key" and "name"; a key is kept to
+' lower-case letters and digits, so a printer can be renamed and keeps its
+' requests.
+FUNC PrintersOfConfig() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM listed AS VARIANT = gCfg{"printers"}
+    IF TYPEOF(listed) <> "ARRAY" THEN RETURN out
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(listed) - 1
+        DIM entry AS MAP = listed[i]
+        DIM key$ = LCASE$(REGEX.REPLACE$("[^A-Za-z0-9]", FIELD$(entry, "key"), ""))
+        DIM name$ = FIELD$(entry, "name")
+        IF LEN(key$) > 0 ANDALSO LEN(name$) > 0 THEN PUSH(out, { "key": key$, "name": name$ })
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' A database from before the printers gets the column; its requests go to the
+' first printer of the config.
+SUB AddPrinterColumn()
+    DIM cols AS ARRAY = SQL.QUERY(gDb, "PRAGMA table_info(requests)")
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(cols) - 1
+        IF ("" + cols[i]{"name"}) = "printer" THEN EXITSUB
+    NEXT i
+    SQL.EXEC(gDb, "ALTER TABLE requests ADD COLUMN printer TEXT NOT NULL DEFAULT ''")
+    IF LEN(gPrinters) > 0 THEN SQL.EXEC(gDb, "UPDATE requests SET printer = '" + gPrinters[0]{"key"} + "'")
+ENDSUB
+
+' The printer a request names: one of the config, the first when none is
+' given; empty when the config has none. "?" marks an unknown key.
+FUNC PrinterOf$(body AS MAP)
+    IF LEN(gPrinters) = 0 THEN RETURN ""
+    DIM key$ = FIELD$(body, "printer")
+    IF LEN(key$) = 0 THEN RETURN gPrinters[0]{"key"}
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(gPrinters) - 1
+        DIM have$ = gPrinters[i]{"key"}
+        IF have$ = key$ THEN RETURN key$
+    NEXT i
+    RETURN "?"
 ENDFUNC
 
 FUNC ESC$(s$)
@@ -148,14 +194,14 @@ ENDFUNC
 FUNC HandleMe(request AS MAP) AS VARIANT
     DIM u$ = JDWEB.AUTH_USER$(gDb, request)
     IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
-    RETURN { "name": u$, "admin": IsAdmin(u$), "order_admin_only": gOrderAdminOnly }
+    RETURN { "name": u$, "admin": IsAdmin(u$), "order_admin_only": gOrderAdminOnly, "printers": gPrinters }
 ENDFUNC
 
 ' ---- requests ----
 
 FUNC HandleRequests(request AS MAP) AS VARIANT
     IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
-    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, title, link, note, requester, status, admin_comment, " + _
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, title, link, note, requester, status, admin_comment, printer, " + _
         "pos, created_at, decided_at FROM requests ORDER BY pos, id")
     RETURN { "requests": rows }
 ENDFUNC
@@ -170,8 +216,10 @@ FUNC HandleCreate(request AS MAP) AS VARIANT
     IF LEN(title$) = 0 THEN RETURN Fail("title required")
     IF LEN(title$) > 200 ORELSE LEN(note$) > 4000 THEN RETURN Fail("text too long")
     IF NOT ValidLink(link$) THEN RETURN Fail("the link must start with http:// or https://")
-    DIM sql$ = "INSERT INTO requests (title, link, note, requester, pos) VALUES ('" + ESC$(title$) + "', '" + _
-        ESC$(link$) + "', '" + ESC$(note$) + "', '" + ESC$(u$) + "', (SELECT COALESCE(MAX(pos), 0) + 1 FROM requests))"
+    DIM printer$ = PrinterOf$(body)
+    IF printer$ = "?" THEN RETURN Fail("unknown printer")
+    DIM sql$ = "INSERT INTO requests (title, link, note, requester, printer, pos) VALUES ('" + ESC$(title$) + "', '" + _
+        ESC$(link$) + "', '" + ESC$(note$) + "', '" + ESC$(u$) + "', '" + printer$ + "', (SELECT COALESCE(MAX(pos), 0) + 1 FROM requests))"
     IF SQL.EXEC(gDb, sql$) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
     DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
     RETURN { "ok": TRUE, "id": INT(made[0]{"nid"}) }
@@ -201,8 +249,11 @@ FUNC HandleUpdate(request AS MAP) AS VARIANT
     IF LEN(title$) = 0 THEN RETURN Fail("title required")
     IF LEN(title$) > 200 ORELSE LEN(note$) > 4000 THEN RETURN Fail("text too long")
     IF NOT ValidLink(link$) THEN RETURN Fail("the link must start with http:// or https://")
+    DIM printer$ = row{"printer"}
+    IF MAP.EXISTS(body, "printer") THEN printer$ = PrinterOf$(body)
+    IF printer$ = "?" THEN RETURN Fail("unknown printer")
     IF SQL.EXEC(gDb, "UPDATE requests SET title = '" + ESC$(title$) + "', link = '" + ESC$(link$) + _
-        "', note = '" + ESC$(note$) + "' WHERE id = " + STR$(id)) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
+        "', note = '" + ESC$(note$) + "', printer = '" + printer$ + "' WHERE id = " + STR$(id)) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
     RETURN { "ok": TRUE }
 ENDFUNC
 

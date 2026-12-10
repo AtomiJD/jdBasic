@@ -13,11 +13,13 @@ prints.
 
 - **jdBasic** is a BASIC dialect with a bytecode VM, APL-style arrays and a
   native compiler. It was created by Atomi JD (GitHub `AtomiJD`) and is MIT
-  licensed. The current release line is 1.2.
+  licensed. The current release line is 1.4.
 - **One language, two backends.** The interpreter (`jdbasic prog.jdb`, or the
   REPL) is forgiving. `jdbasic -c prog.jdb` compiles the same source through
   LLVM to a native `.exe` that loads `jdbrt.dll`; the compiler always applies
-  `STRICT` and `EXPLICIT`.
+  `STRICT` and `EXPLICIT`, so every variable, parameter and `FUNC` answer
+  states its type. Code written that way runs on both backends, and every
+  example on this page is written that way.
 - **Built in:** graphics (SDL3), Dear ImGui, native Win32 forms, a terminal
   UI, sound and a music sequencer, an HTTP client and server, TCP/UDP,
   SQLite, JSON, regular expressions, ZIP, COM automation on Windows, local
@@ -61,6 +63,10 @@ Read these before writing any jdBasic. Each one is a real, recurring mistake.
 | naming a variable `count`, `len`, `line`, `step`, `cls`, `tick`, `val` | every builtin and keyword name is reserved, case-insensitively |
 | `b = a` copies an array | arrays and maps are shared; copy numbers with `a + 0`, strings with `TAKE(LEN(a), a)` |
 | `x++`, `x += 1` | write `x = x + 1` |
+| `DIM n = 0` is enough | the interpreter takes it, `-c` does not: `DIM n AS INTEGER = 0`; a `$` name is a `STRING` already |
+| `FUNC Twice(x)` | `-c` needs a type on every parameter and every `FUNC` answer: `FUNC Twice(x AS INTEGER) AS INTEGER` |
+| an `INTEGER` takes `7 / 2` | `/` answers a `DOUBLE`, and `-c` refuses to store it in an `INTEGER`: `\`, or `CINT(...)` |
+| `m{1}` and `m{"1"}` are two keys | a number or truth value as a map key is its `STR$` text: one key |
 
 When unsure whether a builtin exists or which order its arguments take, look
 it up: `HELP "NAME"` in the REPL, the [language reference](languages.md), or
@@ -71,10 +77,10 @@ the MCP tool `jdb_doc`. If a name is in none of them, it does not exist.
 ```basic
 ' A comment starts with an apostrophe
 PRINT "Hello, jdBasic"
-DIM n = 42
-DIM price = 9.95
+DIM n AS INTEGER = 42
+DIM price AS DOUBLE = 9.95
 DIM name$ = "Ada"
-DIM ok = TRUE
+DIM ok AS BOOLEAN = TRUE
 PRINT TYPEOF(n), TYPEOF(price), TYPEOF(name$), TYPEOF(ok)
 PRINT 7 / 2, 7 \ 2, 7 MOD 2, 2 ^ 10
 ```
@@ -85,9 +91,11 @@ INT64 FLOAT64 STRING BOOLEAN
 3.5 3 1 1024
 ```
 
-- `DIM` declares a variable and takes its type from the value; `DIM x AS
-  INTEGER`, `AS DOUBLE`, `AS STRING`, `AS ARRAY`, `AS MAP`, `AS BOOLEAN` state
-  it. A `$` at the end of a name is the classic mark for a string.
+- `DIM` declares a variable with its type: `AS INTEGER`, `AS DOUBLE`,
+  `AS STRING`, `AS BOOLEAN`, `AS ARRAY`, `AS MAP`, `AS DATE`, a `TYPE` name,
+  or `AS VARIANT` when the kind is not known. A `$` at the end of a name makes
+  it a `STRING`. The interpreter also takes `DIM n = 42` and keeps the kind of
+  the value; `-c` refuses a `DIM` without a type.
 - Names are case-insensitive: `total` and `TOTAL` are one variable.
 - `/` always divides as floating point, `\` is integer division, `^` is power.
 - In `PRINT`, a `,` between values prints a space and a trailing `;` keeps the
@@ -135,7 +143,7 @@ Arrays are where jdBasic is at home: operators and most functions work on a
 whole array at once, as in APL. Reach for these before writing a `FOR` loop.
 
 ```basic
-DIM a = [10, 20, 30]
+DIM a AS ARRAY = [10, 20, 30]
 PRINT a[0], a[2], LEN(a)
 a = APPEND(a, 40)
 a[1] = 99
@@ -179,11 +187,11 @@ PRINT SELECT(LAMBDA x -> x * x, [1, 2, 3])
 PRINT FILTER(LAMBDA x -> x MOD 2 = 0, IOTA(10))
 PRINT REDUCE(LAMBDA acc, x -> acc + x, [1, 2, 3], 0)
 PRINT IOTA(5) |> SUM(?)
-FUNC Twice(x)
+FUNC Twice(x AS INTEGER) AS INTEGER
     RETURN x * 2
 ENDFUNC
 PRINT SELECT(Twice@, [1, 2, 3])
-DIM f = Twice@
+DIM f AS VARIANT = Twice@
 PRINT f(21)
 PRINT TALLY(["b", "a", "b"])
 PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
@@ -202,7 +210,8 @@ PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
 
 - `LAMBDA params -> expression` writes a function in place;
   `LAMBDA USE(v) x -> x + v` captures a local.
-- `Name@` is a reference to a named `FUNC` or `SUB`.
+- `Name@` is a reference to a named `FUNC` or `SUB`; a variable holding one
+  is `AS VARIANT`. A `LAMBDA` parameter takes the type of the array element.
 - `|>` pipes a value into the `?` of the next call.
 - `TALLY` counts distinct values; `AGG(keys, values, fn)` groups and reduces
   in one pass.
@@ -210,13 +219,15 @@ PRINT AGG(["x", "y", "x"], [1, 2, 3], LAMBDA g -> SUM(g))
 ## Maps and JSON
 
 ```basic
-DIM user = {"name": "Ada", "age": 36}
+DIM user AS MAP = {"name": "Ada", "age": 36}
 user{"city"} = "London"
 PRINT user{"name"}, user{"age"}, MAP.KEYS(user)
 PRINT MAP.EXISTS(user, "email"), TYPEOF(user{"email"})
 PRINT user{"email"} ?? "no email"
 PRINT TYPEOF(user)
-DIM rows = JSON.PARSE("[{""id"": 1, ""tag"": ""a""}, {""id"": 2, ""tag"": ""b""}]")
+DIM age AS INTEGER = CINT(user{"age"})
+PRINT age + 1
+DIM rows AS ARRAY = JSON.PARSE("[{""id"": 1, ""tag"": ""a""}, {""id"": 2, ""tag"": ""b""}]")
 PRINT rows[1]{"tag"}, LEN(rows)
 PRINT JSON.STRINGIFY$({"ok": TRUE, "n": [1, 2]})
 FOR EACH k IN MAP.KEYS(user)
@@ -230,6 +241,7 @@ Ada 36 [name, age, city]
 FALSE NONE
 no email
 OBJECT
+37
 b 2
 {"ok":true,"n":[1,2]}
 name=Ada age=36 city=London
@@ -240,12 +252,17 @@ name=Ada age=36 city=London
 - A missing key reads as `NONE`. `??` gives the left side unless it is
   absent; `m?{"k"}` and `a?[i]` read into something that may not be there.
 - `""` inside a string literal is one `"` character.
+- A value read from a map or from parsed JSON has no fixed kind. Store a
+  number from it with `CINT(...)` or `CDBL(...)`, as `age` above, or keep it
+  `AS VARIANT`.
+- A number or truth value used as a key is its `STR$` text: `m{1}` and
+  `m{"1"}` are the same entry.
 
 ## The traps, run
 
 ```basic
 PRINT 0 = NONE, "" = NONE
-DIM m = {"a": 0}
+DIM m AS MAP = {"a": 0}
 PRINT TYPEOF(m{"a"}) = "NONE", TYPEOF(m{"b"}) = "NONE"
 PRINT 374 AND 255, 374 BAND 255
 PRINT MAX([1, 5]), MIN([4, 2])
@@ -266,7 +283,7 @@ matrix, not a second value.
 ## Control flow
 
 ```basic
-DIM score = 73
+DIM score AS INTEGER = 73
 IF score >= 90 THEN
     PRINT "A"
 ELSEIF score >= 70 THEN
@@ -283,12 +300,12 @@ FOR EACH w$ IN ["red", "green"]
     PRINT w$; " ";
 NEXT
 PRINT
-DIM k = 1
+DIM k AS INTEGER = 1
 DO WHILE k < 100
     k = k * 3
 LOOP
 PRINT k
-DIM j = 0
+DIM j AS INTEGER = 0
 DO
     j = j + 1
     IF j = 2 THEN CONTINUEDO
@@ -317,19 +334,19 @@ good
 ```
 
 `WHILE cond ... WEND` and `DO ... LOOP UNTIL cond` exist too. A one-line `IF`
-has no `ENDIF`.
+has no `ENDIF`. The counter of a `FOR` and the variable of a `FOR EACH` need
+no `DIM`.
 
 ## FUNC, SUB and what a body can see
 
 ```basic
-DIM total = 0
+DIM total AS INTEGER = 0
 
-SUB Add(n)
+SUB Add(n AS INTEGER)
     total = total + n
-    carry = n
 ENDSUB
 
-FUNC Area(w, h)
+FUNC Area(w AS DOUBLE, h AS DOUBLE) AS DOUBLE
     RETURN w * h
 ENDFUNC
 
@@ -339,23 +356,25 @@ ENDFUNC
 
 Add(5)
 Add 2
-PRINT total, TYPEOF(carry)
+PRINT total
 PRINT Area(3, 4), Greet$("Ada"), Greet$("Ada", "Hi")
 ```
 
 ```text
-7 NONE
+7
 12 Hello, Ada Hi, Ada
 ```
 
 - A `FUNC` answers a value with `RETURN`; a `SUB` does not. Both may be
   called before their definition and may be recursive.
-- `total` was declared above `Add`, so `Add` writes the global. `carry` was
-  not, so it is a local that is gone after `ENDSUB`. This is the most common
-  surprise in jdBasic: `DIM` every global a body writes.
-- Parameters may have defaults and types: `FUNC Area(w AS DOUBLE, h AS
-  DOUBLE) AS DOUBLE`. Arrays and maps arrive as the caller's own; scalars
-  are copies.
+- Every parameter and every `FUNC` answer has a type; a `$` name is a
+  `STRING`, so `Greet$` and `name$` need no `AS`. Parameters may have
+  defaults. Arrays and maps arrive as the caller's own; scalars are copies.
+- `total` was declared above `Add`, so `Add` writes the global. An
+  assignment in a body writes a global **only if it already exists**: the
+  interpreter makes a local for a new name, which is gone after `ENDSUB`, and
+  `-c` refuses the undeclared name. `DIM` every global a body writes, above
+  the body.
 - A `FUNC` or `SUB` may not take the name of a builtin.
 
 ## TYPE, CONST, destructuring
@@ -364,7 +383,7 @@ PRINT Area(3, 4), Greet$("Ada"), Greet$("Ada", "Hi")
 TYPE Point
     X AS DOUBLE
     Y AS DOUBLE
-    FUNC Dist()
+    FUNC Dist() AS DOUBLE
         RETURN SQR(THIS.X ^ 2 + THIS.Y ^ 2)
     ENDFUNC
 ENDTYPE
@@ -374,7 +393,8 @@ p.Y = 4
 PRINT p.Dist()
 CONST LIMIT = 10
 PRINT LIMIT * 2
-DIM a, b
+DIM a AS INTEGER = 0
+DIM b AS INTEGER = 0
 [a, b] = [1, 2]
 [a, b] = [b, a]
 PRINT a, b
@@ -394,7 +414,7 @@ integer constants, read as `Name.Member`.
 
 ```basic
 TRY
-    DIM small = [1, 2, 3]
+    DIM small AS ARRAY = [1, 2, 3]
     PRINT small[10]
 CATCH
     PRINT "caught: "; ERRMSG$
@@ -426,7 +446,7 @@ PRINT SPLIT(text$, CHR$(10))
 PRINT FILE.EXISTS(path$)
 KILL path$
 PRINT FILE.EXISTS(path$)
-DIM d = CVDATE("2026-10-01")
+DIM d AS DATE = CVDATE("2026-10-01")
 PRINT FORMAT_DATE$(DATEADD("D", 30, d), "%Y-%m-%d"), YEAR(d), MONTH(d), DAY(d)
 PRINT DATEDIFF("D", CVDATE("2026-01-01"), CVDATE("2026-03-01"))
 ```
@@ -461,11 +481,11 @@ QR codes, YAML and more. A module exports with `EXPORT MODULE`.
 ## A web server
 
 ```basic
-FUNC HandleHome(request)
+FUNC HandleHome(request AS MAP) AS STRING
     RETURN "<h1>Hello from jdBasic</h1>"
 ENDFUNC
 
-FUNC HandleApi(request)
+FUNC HandleApi(request AS MAP) AS MAP
     RETURN {"status": "ok", "path": request{"path"}}
 ENDFUNC
 
@@ -488,7 +508,7 @@ is `HTTP.GET$(url$)` and `HTTP.POST$(url$, body$)`. See
 ```basic
 SCREEN 640, 480, "Game loop"
 DIM running AS INTEGER = 1
-SUB OnQuit(info)
+SUB OnQuit(info AS VARIANT)
     running = 0
 ENDSUB
 ON "QUIT" CALL OnQuit@
@@ -527,8 +547,9 @@ PRINT total
 12
 ```
 
-The compiler answers `error at 1: undeclared variable 'TOTAL'`. Declared,
-it compiles:
+The compiler answers `error at 1: undeclared variable 'TOTAL'`. `DIM total
+= 0` is refused too: `DIM TOTAL has no type; -c needs AS <type>, or AS
+VARIANT when the kind is not known`. Declared with its type, it compiles:
 
 ```basic
 DIM total AS INTEGER = 0
@@ -546,10 +567,25 @@ PRINT total
 jdbasic -c totals.jdb      # writes totals.exe and copies jdbrt.dll beside it
 ```
 
-Give a parameter that receives a string a `$` name or `AS STRING`, and
-declare every variable. A few things stay interpreter-only (`EXECUTE`,
-`HELP`, `FOR EACH` over a channel); the compiler says so. See
-[Compiling to a native .exe](guides/native.md).
+What `-c` asks of a program:
+
+- Every `DIM` has `AS <type>`, also in an `IMPORT`ed module. A name that
+  ends in `$` is a `STRING` and needs none. `AS VARIANT` is for a value
+  whose kind is not known, such as a function reference or a parsed JSON
+  value that is not a map or an array.
+- Every parameter and every `FUNC` answer has a type, the same way.
+- A variable keeps the kind it was declared with. `/` and functions such as
+  `SQR` and `MEAN` answer a `DOUBLE`; storing one in an `INTEGER` is an
+  error, so use `\` or `CINT(...)`. A number read from a map or a `VARIANT`
+  is stored with `CINT(...)` or `CDBL(...)`.
+- The counter of a `FOR`, the variable of a `FOR EACH` and the parameters of
+  a `LAMBDA` need no declaration.
+- No name may be a builtin or keyword, in any case.
+
+A few things stay interpreter-only (`EXECUTE`, `HELP`, `FOR EACH` over a
+channel); the compiler says so. See
+[Compiling to a native .exe](guides/native.md) and "What `-c` will not
+compile" in the [language reference](languages.md).
 
 ## The MCP server
 

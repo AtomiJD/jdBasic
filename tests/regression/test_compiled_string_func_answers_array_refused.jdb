@@ -1,0 +1,99 @@
+' STR$ of an array is an array of texts on both backends. A FUNC that
+' answers a STRING and returns such an array, or a STRING DIM inside a FUNC
+' that is given one, is refused by jdBasic -c: before, the array's pointer
+' went out as text and the program printed garbage bytes. Reductions of an
+' array parameter and JOIN stay accepted. Ticket 1611.
+'
+' The programs are written to a temp directory. In the source lines ~ stands
+' for a double quote and | for a line break.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC WriteCase$(case_name$, body$) AS STRING
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    TXTWRITER source_path$, REPLACE$(REPLACE$(body$, "~", CHR$(34)), "|", CHR$(10)) + CHR$(10)
+    made_files = APPEND(made_files, source_path$)
+    RETURN source_path$
+ENDFUNC
+
+SUB Refused(case_name$, body$, line_no AS INTEGER, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = UCASE$("" + child{"output"})
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(INSTR(said$, "AT " + line_no + ": TYPE MISMATCH") >= 0, title$ + ": -c names a type mismatch on line " + line_no)
+    IF NOT no_exe THEN made_files = APPEND(made_files, exe_path$)
+    IF NOT no_exe THEN PRINT "  compiler said: "; child{"output"}
+ENDSUB
+
+SUB Accepted(case_name$, body$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ", interpreted")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        DIM got$ AS STRING = TRIM$(REPLACE$("" + child{"output"}, CHR$(13), ""))
+        Check(got$ = wanted$, title$ + ", compiled")
+        IF got$ <> wanted$ THEN PRINT "  got: "; got$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("strarr")
+    MKDIR work$
+
+    Refused("ret_str", "FUNC Show$(arr AS ARRAY) AS STRING|    RETURN STR$(arr)|ENDFUNC|PRINT Show$([64, 25, 12])", 2, "RETURN STR$ of an array parameter")
+    Refused("ret_local", "FUNC Show$() AS STRING|    DIM result AS ARRAY = [3, 1]|    RETURN STR$(result)|ENDFUNC|PRINT Show$()", 3, "RETURN STR$ of a local array")
+    Refused("ret_map", "FUNC Show$() AS STRING|    DIM m AS MAP = {~a~: 1}|    RETURN m|ENDFUNC|PRINT Show$()", 3, "RETURN of a map from a STRING FUNC")
+    Refused("dim_str", "FUNC Show$(arr AS ARRAY) AS STRING|    DIM s$ AS STRING = STR$(arr)|    RETURN s$|ENDFUNC|PRINT Show$([1, 2])", 2, "STRING DIM given STR$ of an array parameter")
+
+    Accepted("join", "FUNC Show$(arr AS ARRAY) AS STRING|    RETURN JOIN(STR$(arr), ~,~)|ENDFUNC|PRINT Show$([64, 25, 12])", "64,25,12", "JOIN of STR$ of an array")
+    Accepted("reduce", "FUNC Total(arr AS ARRAY) AS INTEGER|    DIM n AS INTEGER = LEN(arr)|    DIM s AS INTEGER = SUM(arr)|    RETURN s * 10 + n|ENDFUNC|PRINT Total([1, 2, 3])", "63", "LEN and SUM of an array parameter")
+    Accepted("cell", "FUNC First$(arr AS ARRAY) AS STRING|    RETURN STR$(arr[0])|ENDFUNC|PRINT First$([7, 8])", "7", "STR$ of one cell")
+
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

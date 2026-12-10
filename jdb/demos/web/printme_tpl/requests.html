@@ -19,6 +19,8 @@
   .req .verdict b{color:var(--blue);}
   .req .side{display:flex;flex-direction:column;gap:6px;align-items:flex-end;}
   .badge{border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--amber);color:var(--amber);white-space:nowrap;}
+  .badge.printer{border-color:var(--bd2);color:var(--cyan);}
+  #printerSel{max-width:180px;}
   .badge.st-approved{border-color:var(--green);color:var(--green);}.badge.st-rejected{border-color:var(--red);color:var(--red);}.badge.st-done{border-color:var(--blue);color:var(--blue);}
   .formerr{color:var(--red);font-size:13px;min-height:18px;padding:4px 22px 0;}
   .modal .err{color:var(--red);font-size:13px;min-height:18px;margin-top:8px;}
@@ -28,17 +30,24 @@
   <input class='title' name='title' placeholder='Was soll gedruckt werden?' autocomplete='off' maxlength='200'>
   <input class='desc' name='link' placeholder='Link zur Slicer-Datei oder Modellseite (https://...)' autocomplete='off' inputmode='url'>
   <input class='desc' name='note' placeholder='Anmerkung (Farbe, Material, Anzahl ...)' autocomplete='off'>
+  <select name='printer' id='printerSel' title='Drucker' hidden></select>
   <button type='submit'>Antrag stellen</button>
 </form>
 <div class='formerr' id='formErr'></div>
 <div class='chips' id='chips'></div>
+<div class='chips' id='pchips'></div>
 <div id='list'></div>
 <div id='modalHost'></div>
 <script>
 const LABEL={submitted:'Eingereicht',approved:'Genehmigt',rejected:'Verworfen',done:'Erledigt'};
 const doneView=location.pathname==='/done';
-const ERR={'title required':'Bitte einen Titel angeben.','the link must start with http:// or https://':'Der Link muss mit http:// oder https:// beginnen.','only the admin may do this':'Das darf nur der Admin.','text too long':'Der Text ist zu lang.'};
+const ERR={'title required':'Bitte einen Titel angeben.','the link must start with http:// or https://':'Der Link muss mit http:// oder https:// beginnen.','only the admin may do this':'Das darf nur der Admin.','text too long':'Der Text ist zu lang.','unknown printer':'Diesen Drucker gibt es nicht.'};
 let me={name:'',admin:false,order_admin_only:false},all=[],filter='all',dragId=0;
+let printers=[],pfilter=localStorage.getItem('printme.pfilter')||'all';
+function pname(k){const p=printers.find(x=>x.key===k);return p?p.name:(k||'?');}
+function byPrinter(r){return pfilter==='all'||r.printer===pfilter;}
+function byStatus(r){return filter==='all'||r.status===filter;}
+function printerSelect(sel,value){sel.innerHTML='';for(const p of printers){const o=el('option','',p.name);o.value=p.key;if(p.key===value)o.selected=true;sel.appendChild(o);}return sel;}
 function msg(e){return ERR[e]||e||'';}
 async function api(path,data){
   const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
@@ -48,12 +57,17 @@ function btn(label,cls,fn){const b=el('button',cls,label);b.type='button';b.addE
 function mayEdit(r){return me.admin||(r.requester===me.name&&r.status==='submitted');}
 function mayOrder(){return me.admin||!me.order_admin_only;}
 function inView(){return all.filter(r=>(r.status==='done')===doneView);}
-function shown(){return inView().filter(r=>filter==='all'||r.status===filter);}
+function shown(){return inView().filter(r=>byStatus(r)&&byPrinter(r));}
 function safeLink(u){return /^https?:\/\//i.test(u||'');}
 
-function renderChips(){const host=document.getElementById('chips');host.innerHTML='';if(doneView)return;
+function renderChips(){const host=document.getElementById('chips');host.innerHTML='';
+  const phost=document.getElementById('pchips');phost.innerHTML='';
+  if(printers.length>1){const pk=[['all','Alle Drucker']].concat(printers.map(p=>[p.key,p.name]));
+    for(const [key,label] of pk){const n=inView().filter(r=>byStatus(r)&&(key==='all'||r.printer===key)).length;
+      phost.appendChild(btn(label+' '+n,'chip'+(pfilter===key?' on':''),()=>{pfilter=key;localStorage.setItem('printme.pfilter',key);render();}));}}
+  if(doneView)return;
   const kinds=[['all','Alle']].concat(Object.keys(LABEL).filter(k=>k!=='done').map(k=>[k,LABEL[k]]));
-  for(const [key,label] of kinds){const n=key==='all'?inView().length:all.filter(r=>r.status===key).length;
+  for(const [key,label] of kinds){const n=inView().filter(r=>byPrinter(r)&&(key==='all'||r.status===key)).length;
     const c=btn(label+' '+n,'chip'+(filter===key?' on':''),()=>{filter=key;render();});host.appendChild(c);}}
 
 function card(r,idx,count){const c=el('div','req st-'+r.status);c.dataset.id=r.id;
@@ -76,6 +90,7 @@ function card(r,idx,count){const c=el('div','req st-'+r.status);c.dataset.id=r.i
   if(r.admin_comment){const v=el('div','verdict');v.appendChild(el('b','',me.adminName||'Admin'));v.appendChild(document.createTextNode(': '+r.admin_comment));m.appendChild(v);}
   c.appendChild(m);
   const s=el('div','side');s.appendChild(el('span','badge st-'+r.status,LABEL[r.status]||r.status));
+  if(printers.length>1)s.appendChild(el('span','badge printer',pname(r.printer)));
   if(me.admin)s.appendChild(btn('Entscheiden','cyan',()=>decideDialog(r)));
   if(mayEdit(r))s.appendChild(btn('Bearbeiten','ghost',()=>editDialog(r)));
   c.appendChild(s);return c;}
@@ -109,8 +124,10 @@ function editDialog(r){const m=openModal('Antrag bearbeiten');
   const t=document.createElement('input');t.value=r.title;t.maxLength=200;field(m,'Titel',t);
   const l=document.createElement('input');l.value=r.link||'';field(m,'Link',l);
   const n=document.createElement('textarea');n.value=r.note||'';field(m,'Anmerkung',n);
+  const ps=printers.length?field(m,'Drucker',printerSelect(document.createElement('select'),r.printer)):null;
   const err=el('div','err');const act=el('div','actions');
-  act.appendChild(btn('Speichern','',async()=>{const res=await api('/api/requests/update',{id:r.id,title:t.value,link:l.value,note:n.value});
+  act.appendChild(btn('Speichern','',async()=>{const data={id:r.id,title:t.value,link:l.value,note:n.value};if(ps)data.printer=ps.value;
+    const res=await api('/api/requests/update',data);
     if(res.error){err.textContent=msg(res.error);return;}closeModal();load();}));
   act.appendChild(btn('Abbrechen','ghost',closeModal));
   let armed=false;const del=btn('Löschen','danger',async()=>{if(!armed){armed=true;del.textContent='Wirklich löschen?';return;}
@@ -119,9 +136,14 @@ function editDialog(r){const m=openModal('Antrag bearbeiten');
 
 if(doneView)document.getElementById('reqForm').style.display='none';
 document.getElementById('reqForm').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;const err=document.getElementById('formErr');err.textContent='';
-  const res=await api('/api/requests/create',{title:f.title.value,link:f.link.value.trim(),note:f.note.value});
-  if(res.error){err.textContent=msg(res.error);return;}f.reset();filter='all';load();});
+  const data={title:f.title.value,link:f.link.value.trim(),note:f.note.value};
+  if(printers.length){data.printer=f.printer.value;localStorage.setItem('printme.printer',data.printer);}
+  const res=await api('/api/requests/create',data);
+  if(res.error){err.textContent=msg(res.error);return;}const keep=f.printer.value;f.reset();f.printer.value=keep;filter='all';load();});
 (async function(){const got=await api('/api/me');if(got&&got.name)me=got;
+  printers=me.printers||[];if(pfilter!=='all'&&!printers.some(p=>p.key===pfilter))pfilter='all';
+  if(printers.length){const sel=document.getElementById('printerSel');const last=localStorage.getItem('printme.printer');
+    printerSelect(sel,printers.some(p=>p.key===last)?last:(pfilter!=='all'?pfilter:printers[0].key));sel.hidden=false;}
   const us=await api('/api/users');me.adminName=us.admin||'Admin';await load();
   setInterval(()=>{if(!dragId&&!document.hidden&&!document.querySelector('.backdrop'))load();},30000);})();
 </script>

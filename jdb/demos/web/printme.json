@@ -10,6 +10,10 @@
   "admin": "Admin",
   "users": ["Admin"],
   "order_admin_only": false,
+  "printers": [
+    { "key": "h2c", "name": "H2C" },
+    { "key": "h2s", "name": "H2S" }
+  ],
   "nav": [
     { "path": "/", "label": "Einreichen" },
     { "path": "/done", "label": "Erledigt" },

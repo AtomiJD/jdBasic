@@ -4,3 +4,4 @@ rem FILM_MODE=STILLS are written. Arguments and the FILM_ and HAECKEL_
 rem variables pass through.
 cd /d "%~dp0"
 ..\..\..\build\jdBasic.exe film.jdb %*
+if errorlevel 1 pause
