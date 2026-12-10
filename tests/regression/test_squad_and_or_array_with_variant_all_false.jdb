@@ -1,0 +1,530 @@
+' AND and OR between a statically known array and an array whose kind is only
+' known at run time answer cell by cell, with the run-time side on either side.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckCells(got AS ARRAY, want AS ARRAY, label$ AS STRING)
+    DIM same AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER = 0
+    IF same THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF got[i] <> want[i] THEN same = FALSE
+        NEXT i
+    ENDIF
+    Check(same, label$)
+ENDSUB
+
+FUNC StaticAnswer() AS ARRAY
+    RETURN [TRUE, TRUE, FALSE, FALSE]
+ENDFUNC
+
+FUNC HeldArray() AS VARIANT
+    RETURN [TRUE, FALSE, TRUE, FALSE]
+ENDFUNC
+
+FUNC HeldTrue() AS VARIANT
+    RETURN TRUE
+ENDFUNC
+
+FUNC HeldFalse() AS VARIANT
+    RETURN FALSE
+ENDFUNC
+
+FUNC HeldEmpty() AS VARIANT
+    RETURN []
+ENDFUNC
+
+' both sides as parameters, the run-time one AS VARIANT
+SUB FromParams(p AS ARRAY, q AS VARIANT)
+    CheckCells(q AND p, [TRUE, FALSE, FALSE, FALSE], "a VARIANT parameter AND an ARRAY parameter is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(p AND q, [TRUE, FALSE, FALSE, FALSE], "an ARRAY parameter AND a VARIANT parameter is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(q OR p, [TRUE, TRUE, TRUE, FALSE], "a VARIANT parameter OR an ARRAY parameter is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(p OR q, [TRUE, TRUE, TRUE, FALSE], "an ARRAY parameter OR a VARIANT parameter is [TRUE, TRUE, TRUE, FALSE]")
+
+    DIM rANDq AS ARRAY = q AND p
+    CheckCells(rANDq, [TRUE, FALSE, FALSE, FALSE], "parameters: q AND p stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rANDp AS ARRAY = p AND q
+    CheckCells(rANDp, [TRUE, FALSE, FALSE, FALSE], "parameters: p AND q stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rORq AS ARRAY = q OR p
+    CheckCells(rORq, [TRUE, TRUE, TRUE, FALSE], "parameters: q OR p stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    DIM rORp AS ARRAY = p OR q
+    CheckCells(rORp, [TRUE, TRUE, TRUE, FALSE], "parameters: p OR q stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+ENDSUB
+
+FUNC InsideFunc() AS INTEGER
+    DIM a AS ARRAY = [TRUE, TRUE, FALSE, FALSE]
+    DIM n AS ARRAY = [5, 4, 2, 1]
+    DIM v AS VARIANT = [TRUE, FALSE, TRUE, FALSE]
+    DIM m AS MAP
+    m{"k"} = [TRUE, FALSE, TRUE, FALSE]
+    m{"v"} = [3, 9, 5, 12]
+    DIM cells AS ARRAY = [[TRUE, FALSE, TRUE, FALSE], 1]
+    CheckCells(v AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a VARIANT variable AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND v, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(v OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a VARIANT variable OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR v, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(m{"k"} AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a map field m{'k'} AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(m{"k"} OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a map field m{'k'} OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((m{"v"} < 8) AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((m{"v"} < 8) OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(HeldArray() AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(HeldArray() OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(cells[0] AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND cells[0], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(cells[0] OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR cells[0], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((v AND TRUE) AND a, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an expression (v AND TRUE) AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(a AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an ARRAY variable AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((v AND TRUE) OR a, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an expression (v AND TRUE) OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(a OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an ARRAY variable OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+    CheckCells(v AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a VARIANT variable AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND v, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(v OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a VARIANT variable OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR v, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(m{"k"} AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a map field m{'k'} AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(m{"k"} OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a map field m{'k'} OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((m{"v"} < 8) AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((m{"v"} < 8) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(HeldArray() AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(HeldArray() OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(cells[0] AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND cells[0], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(cells[0] OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR cells[0], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((v AND TRUE) AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an expression (v AND TRUE) AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an array literal AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((v AND TRUE) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an expression (v AND TRUE) OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells([TRUE, TRUE, FALSE, FALSE] OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an array literal OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+    CheckCells(v AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a VARIANT variable AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND v, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(v OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a VARIANT variable OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR v, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(m{"k"} AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a map field m{'k'} AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(m{"k"} OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a map field m{'k'} OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((m{"v"} < 8) AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((m{"v"} < 8) OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(HeldArray() AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(HeldArray() OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(cells[0] AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND cells[0], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(cells[0] OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR cells[0], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((v AND TRUE) AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an expression (v AND TRUE) AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((n > 2) AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the comparison (n > 2) AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((v AND TRUE) OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an expression (v AND TRUE) OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((n > 2) OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the comparison (n > 2) OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+    CheckCells(v AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a VARIANT variable AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND v, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(v OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a VARIANT variable OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR v, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(m{"k"} AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a map field m{'k'} AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(m{"k"} OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a map field m{'k'} OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((m{"v"} < 8) AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((m{"v"} < 8) OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a comparison of a map field (m{'v'} < 8) OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(HeldArray() AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(HeldArray() OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS VARIANT OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(cells[0] AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND cells[0], [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(cells[0] OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a cell of an ARRAY holding an array OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR cells[0], [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells((v AND TRUE) AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: an expression (v AND TRUE) AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells(StaticAnswer() AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+    CheckCells((v AND TRUE) OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: an expression (v AND TRUE) OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    CheckCells(StaticAnswer() OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: the answer of a FUNC AS ARRAY OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+    DIM rAND0 AS ARRAY = v AND a
+    CheckCells(rAND0, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: v AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rAND1 AS ARRAY = a AND v
+    CheckCells(rAND1, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a AND v stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rAND2 AS ARRAY = m{"k"} AND a
+    CheckCells(rAND2, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: m{'k'} AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rAND3 AS ARRAY = a AND m{"k"}
+    CheckCells(rAND3, [TRUE, FALSE, FALSE, FALSE], "inside a FUNC: a AND m{'k'} stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+    DIM rOR0 AS ARRAY = v OR a
+    CheckCells(rOR0, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: v OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    DIM rOR1 AS ARRAY = a OR v
+    CheckCells(rOR1, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a OR v stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    DIM rOR2 AS ARRAY = m{"k"} OR a
+    CheckCells(rOR2, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: m{'k'} OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    DIM rOR3 AS ARRAY = a OR m{"k"}
+    CheckCells(rOR3, [TRUE, TRUE, TRUE, FALSE], "inside a FUNC: a OR m{'k'} stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+    RETURN 0
+ENDFUNC
+
+DIM a AS ARRAY = [TRUE, TRUE, FALSE, FALSE]
+DIM n AS ARRAY = [5, 4, 2, 1]
+DIM v AS VARIANT = [TRUE, FALSE, TRUE, FALSE]
+DIM m AS MAP
+m{"k"} = [TRUE, FALSE, TRUE, FALSE]
+m{"v"} = [3, 9, 5, 12]
+DIM cells AS ARRAY = [[TRUE, FALSE, TRUE, FALSE], 1]
+
+' ---- the run-time side holds a flat array of the same length ----
+CheckCells(v AND a, [TRUE, FALSE, FALSE, FALSE], "a VARIANT variable AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND v, [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(v OR a, [TRUE, TRUE, TRUE, FALSE], "a VARIANT variable OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR v, [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(m{"k"} AND a, [TRUE, FALSE, FALSE, FALSE], "a map field m{'k'} AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(m{"k"} OR a, [TRUE, TRUE, TRUE, FALSE], "a map field m{'k'} OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((m{"v"} < 8) AND a, [TRUE, FALSE, FALSE, FALSE], "a comparison of a map field (m{'v'} < 8) AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((m{"v"} < 8) OR a, [TRUE, TRUE, TRUE, FALSE], "a comparison of a map field (m{'v'} < 8) OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(HeldArray() AND a, [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(HeldArray() OR a, [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS VARIANT OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(cells[0] AND a, [TRUE, FALSE, FALSE, FALSE], "a cell of an ARRAY holding an array AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND cells[0], [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(cells[0] OR a, [TRUE, TRUE, TRUE, FALSE], "a cell of an ARRAY holding an array OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR cells[0], [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((v AND TRUE) AND a, [TRUE, FALSE, FALSE, FALSE], "an expression (v AND TRUE) AND an ARRAY variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(a AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "an ARRAY variable AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((v AND TRUE) OR a, [TRUE, TRUE, TRUE, FALSE], "an expression (v AND TRUE) OR an ARRAY variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(a OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "an ARRAY variable OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+CheckCells(v AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "a VARIANT variable AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND v, [TRUE, FALSE, FALSE, FALSE], "an array literal AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(v OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "a VARIANT variable OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR v, [TRUE, TRUE, TRUE, FALSE], "an array literal OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(m{"k"} AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "a map field m{'k'} AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "an array literal AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(m{"k"} OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "a map field m{'k'} OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "an array literal OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((m{"v"} < 8) AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "a comparison of a map field (m{'v'} < 8) AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "an array literal AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((m{"v"} < 8) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "a comparison of a map field (m{'v'} < 8) OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "an array literal OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(HeldArray() AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "an array literal AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(HeldArray() OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS VARIANT OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "an array literal OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(cells[0] AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "a cell of an ARRAY holding an array AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND cells[0], [TRUE, FALSE, FALSE, FALSE], "an array literal AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(cells[0] OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "a cell of an ARRAY holding an array OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR cells[0], [TRUE, TRUE, TRUE, FALSE], "an array literal OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((v AND TRUE) AND [TRUE, TRUE, FALSE, FALSE], [TRUE, FALSE, FALSE, FALSE], "an expression (v AND TRUE) AND an array literal is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "an array literal AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((v AND TRUE) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, FALSE], "an expression (v AND TRUE) OR an array literal is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "an array literal OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+CheckCells(v AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "a VARIANT variable AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND v, [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(v OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "a VARIANT variable OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR v, [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(m{"k"} AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "a map field m{'k'} AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(m{"k"} OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "a map field m{'k'} OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((m{"v"} < 8) AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "a comparison of a map field (m{'v'} < 8) AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((m{"v"} < 8) OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "a comparison of a map field (m{'v'} < 8) OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(HeldArray() AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(HeldArray() OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS VARIANT OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(cells[0] AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "a cell of an ARRAY holding an array AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND cells[0], [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(cells[0] OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "a cell of an ARRAY holding an array OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR cells[0], [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((v AND TRUE) AND (n > 2), [TRUE, FALSE, FALSE, FALSE], "an expression (v AND TRUE) AND the comparison (n > 2) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((v AND TRUE) OR (n > 2), [TRUE, TRUE, TRUE, FALSE], "an expression (v AND TRUE) OR the comparison (n > 2) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((n > 2) OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "the comparison (n > 2) OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+CheckCells(v AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "a VARIANT variable AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND v, [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a VARIANT variable is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(v OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "a VARIANT variable OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR v, [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR a VARIANT variable is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(m{"k"} AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "a map field m{'k'} AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND m{"k"}, [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a map field m{'k'} is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(m{"k"} OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "a map field m{'k'} OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR m{"k"}, [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR a map field m{'k'} is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((m{"v"} < 8) AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "a comparison of a map field (m{'v'} < 8) AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND (m{"v"} < 8), [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a comparison of a map field (m{'v'} < 8) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((m{"v"} < 8) OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "a comparison of a map field (m{'v'} < 8) OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR (m{"v"} < 8), [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR a comparison of a map field (m{'v'} < 8) is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(HeldArray() AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND HeldArray(), [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND the answer of a FUNC AS VARIANT is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(HeldArray() OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS VARIANT OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR HeldArray(), [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR the answer of a FUNC AS VARIANT is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(cells[0] AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "a cell of an ARRAY holding an array AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND cells[0], [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a cell of an ARRAY holding an array is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(cells[0] OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "a cell of an ARRAY holding an array OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR cells[0], [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR a cell of an ARRAY holding an array is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells((v AND TRUE) AND StaticAnswer(), [TRUE, FALSE, FALSE, FALSE], "an expression (v AND TRUE) AND the answer of a FUNC AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND (v AND TRUE), [TRUE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND an expression (v AND TRUE) is [TRUE, FALSE, FALSE, FALSE]")
+CheckCells((v AND TRUE) OR StaticAnswer(), [TRUE, TRUE, TRUE, FALSE], "an expression (v AND TRUE) OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+CheckCells(StaticAnswer() OR (v AND TRUE), [TRUE, TRUE, TRUE, FALSE], "the answer of a FUNC AS ARRAY OR an expression (v AND TRUE) is [TRUE, TRUE, TRUE, FALSE]")
+
+' ---- stored with DIM AS ARRAY ----
+DIM stored1 AS ARRAY = v AND a
+CheckCells(stored1, [TRUE, FALSE, FALSE, FALSE], "v AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored2 AS ARRAY = a AND v
+CheckCells(stored2, [TRUE, FALSE, FALSE, FALSE], "a AND v stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored3 AS ARRAY = v OR a
+CheckCells(stored3, [TRUE, TRUE, TRUE, FALSE], "v OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored4 AS ARRAY = a OR v
+CheckCells(stored4, [TRUE, TRUE, TRUE, FALSE], "a OR v stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored5 AS ARRAY = m{"k"} AND a
+CheckCells(stored5, [TRUE, FALSE, FALSE, FALSE], "m{'k'} AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored6 AS ARRAY = a AND m{"k"}
+CheckCells(stored6, [TRUE, FALSE, FALSE, FALSE], "a AND m{'k'} stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored7 AS ARRAY = m{"k"} OR a
+CheckCells(stored7, [TRUE, TRUE, TRUE, FALSE], "m{'k'} OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored8 AS ARRAY = a OR m{"k"}
+CheckCells(stored8, [TRUE, TRUE, TRUE, FALSE], "a OR m{'k'} stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored9 AS ARRAY = (m{"v"} < 8) AND a
+CheckCells(stored9, [TRUE, FALSE, FALSE, FALSE], "(m{'v'} < 8) AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored10 AS ARRAY = a AND (m{"v"} < 8)
+CheckCells(stored10, [TRUE, FALSE, FALSE, FALSE], "a AND (m{'v'} < 8) stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored11 AS ARRAY = (m{"v"} < 8) OR a
+CheckCells(stored11, [TRUE, TRUE, TRUE, FALSE], "(m{'v'} < 8) OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored12 AS ARRAY = a OR (m{"v"} < 8)
+CheckCells(stored12, [TRUE, TRUE, TRUE, FALSE], "a OR (m{'v'} < 8) stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored13 AS ARRAY = HeldArray() AND a
+CheckCells(stored13, [TRUE, FALSE, FALSE, FALSE], "HeldArray() AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored14 AS ARRAY = a AND HeldArray()
+CheckCells(stored14, [TRUE, FALSE, FALSE, FALSE], "a AND HeldArray() stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored15 AS ARRAY = HeldArray() OR a
+CheckCells(stored15, [TRUE, TRUE, TRUE, FALSE], "HeldArray() OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored16 AS ARRAY = a OR HeldArray()
+CheckCells(stored16, [TRUE, TRUE, TRUE, FALSE], "a OR HeldArray() stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored17 AS ARRAY = cells[0] AND a
+CheckCells(stored17, [TRUE, FALSE, FALSE, FALSE], "cells[0] AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored18 AS ARRAY = a AND cells[0]
+CheckCells(stored18, [TRUE, FALSE, FALSE, FALSE], "a AND cells[0] stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored19 AS ARRAY = cells[0] OR a
+CheckCells(stored19, [TRUE, TRUE, TRUE, FALSE], "cells[0] OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored20 AS ARRAY = a OR cells[0]
+CheckCells(stored20, [TRUE, TRUE, TRUE, FALSE], "a OR cells[0] stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored21 AS ARRAY = (v AND TRUE) AND a
+CheckCells(stored21, [TRUE, FALSE, FALSE, FALSE], "(v AND TRUE) AND a stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored22 AS ARRAY = a AND (v AND TRUE)
+CheckCells(stored22, [TRUE, FALSE, FALSE, FALSE], "a AND (v AND TRUE) stored with DIM AS ARRAY is [TRUE, FALSE, FALSE, FALSE]")
+DIM stored23 AS ARRAY = (v AND TRUE) OR a
+CheckCells(stored23, [TRUE, TRUE, TRUE, FALSE], "(v AND TRUE) OR a stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+DIM stored24 AS ARRAY = a OR (v AND TRUE)
+CheckCells(stored24, [TRUE, TRUE, TRUE, FALSE], "a OR (v AND TRUE) stored with DIM AS ARRAY is [TRUE, TRUE, TRUE, FALSE]")
+
+FromParams(a, v)
+FromParams([TRUE, TRUE, FALSE, FALSE], m{"k"})
+FromParams(n > 2, HeldArray())
+FromParams(StaticAnswer(), cells[0])
+DIM unused AS INTEGER = InsideFunc()
+
+' ---- the run-time side holds a scalar ----
+DIM flag AS VARIANT = TRUE
+DIM off AS VARIANT = FALSE
+m{"on"} = TRUE
+m{"off"} = FALSE
+m{"low"} = 3
+m{"high"} = 9
+
+CheckCells(flag AND a, [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding TRUE AND an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a AND flag, [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable AND a VARIANT variable holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(flag OR a, [TRUE, TRUE, TRUE, TRUE], "a VARIANT variable holding TRUE OR an ARRAY variable is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(a OR flag, [TRUE, TRUE, TRUE, TRUE], "an ARRAY variable OR a VARIANT variable holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(flag AND [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding TRUE AND an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND flag, [TRUE, TRUE, FALSE, FALSE], "an array literal AND a VARIANT variable holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(flag OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, TRUE], "a VARIANT variable holding TRUE OR an array literal is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR flag, [TRUE, TRUE, TRUE, TRUE], "an array literal OR a VARIANT variable holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(flag AND (n > 2), [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding TRUE AND the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) AND flag, [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) AND a VARIANT variable holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(flag OR (n > 2), [TRUE, TRUE, TRUE, TRUE], "a VARIANT variable holding TRUE OR the comparison (n > 2) is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((n > 2) OR flag, [TRUE, TRUE, TRUE, TRUE], "the comparison (n > 2) OR a VARIANT variable holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(flag AND StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding TRUE AND the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND flag, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a VARIANT variable holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(flag OR StaticAnswer(), [TRUE, TRUE, TRUE, TRUE], "a VARIANT variable holding TRUE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(StaticAnswer() OR flag, [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS ARRAY OR a VARIANT variable holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(off AND a, [FALSE, FALSE, FALSE, FALSE], "a VARIANT variable holding FALSE AND an ARRAY variable is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(a AND off, [FALSE, FALSE, FALSE, FALSE], "an ARRAY variable AND a VARIANT variable holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(off OR a, [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding FALSE OR an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a OR off, [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable OR a VARIANT variable holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(off AND [TRUE, TRUE, FALSE, FALSE], [FALSE, FALSE, FALSE, FALSE], "a VARIANT variable holding FALSE AND an array literal is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND off, [FALSE, FALSE, FALSE, FALSE], "an array literal AND a VARIANT variable holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(off OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding FALSE OR an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR off, [TRUE, TRUE, FALSE, FALSE], "an array literal OR a VARIANT variable holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(off AND (n > 2), [FALSE, FALSE, FALSE, FALSE], "a VARIANT variable holding FALSE AND the comparison (n > 2) is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND off, [FALSE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a VARIANT variable holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(off OR (n > 2), [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding FALSE OR the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) OR off, [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) OR a VARIANT variable holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(off AND StaticAnswer(), [FALSE, FALSE, FALSE, FALSE], "a VARIANT variable holding FALSE AND the answer of a FUNC AS ARRAY is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND off, [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a VARIANT variable holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(off OR StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a VARIANT variable holding FALSE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() OR off, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY OR a VARIANT variable holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+
+CheckCells(m{"on"} AND a, [TRUE, TRUE, FALSE, FALSE], "a map field holding TRUE AND an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a AND m{"on"}, [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable AND a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"on"} OR a, [TRUE, TRUE, TRUE, TRUE], "a map field holding TRUE OR an ARRAY variable is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(a OR m{"on"}, [TRUE, TRUE, TRUE, TRUE], "an ARRAY variable OR a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(m{"on"} AND [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a map field holding TRUE AND an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND m{"on"}, [TRUE, TRUE, FALSE, FALSE], "an array literal AND a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"on"} OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, TRUE], "a map field holding TRUE OR an array literal is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR m{"on"}, [TRUE, TRUE, TRUE, TRUE], "an array literal OR a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(m{"on"} AND (n > 2), [TRUE, TRUE, FALSE, FALSE], "a map field holding TRUE AND the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) AND m{"on"}, [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) AND a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"on"} OR (n > 2), [TRUE, TRUE, TRUE, TRUE], "a map field holding TRUE OR the comparison (n > 2) is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((n > 2) OR m{"on"}, [TRUE, TRUE, TRUE, TRUE], "the comparison (n > 2) OR a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(m{"on"} AND StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a map field holding TRUE AND the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND m{"on"}, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"on"} OR StaticAnswer(), [TRUE, TRUE, TRUE, TRUE], "a map field holding TRUE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(StaticAnswer() OR m{"on"}, [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS ARRAY OR a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(m{"off"} AND a, [FALSE, FALSE, FALSE, FALSE], "a map field holding FALSE AND an ARRAY variable is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(a AND m{"off"}, [FALSE, FALSE, FALSE, FALSE], "an ARRAY variable AND a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(m{"off"} OR a, [TRUE, TRUE, FALSE, FALSE], "a map field holding FALSE OR an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a OR m{"off"}, [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable OR a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"off"} AND [TRUE, TRUE, FALSE, FALSE], [FALSE, FALSE, FALSE, FALSE], "a map field holding FALSE AND an array literal is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND m{"off"}, [FALSE, FALSE, FALSE, FALSE], "an array literal AND a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(m{"off"} OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a map field holding FALSE OR an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR m{"off"}, [TRUE, TRUE, FALSE, FALSE], "an array literal OR a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"off"} AND (n > 2), [FALSE, FALSE, FALSE, FALSE], "a map field holding FALSE AND the comparison (n > 2) is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND m{"off"}, [FALSE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(m{"off"} OR (n > 2), [TRUE, TRUE, FALSE, FALSE], "a map field holding FALSE OR the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) OR m{"off"}, [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) OR a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(m{"off"} AND StaticAnswer(), [FALSE, FALSE, FALSE, FALSE], "a map field holding FALSE AND the answer of a FUNC AS ARRAY is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND m{"off"}, [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(m{"off"} OR StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a map field holding FALSE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() OR m{"off"}, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY OR a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+
+CheckCells((m{"low"} < 8) AND a, [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding TRUE AND an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a AND (m{"low"} < 8), [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable AND a comparison of a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"low"} < 8) OR a, [TRUE, TRUE, TRUE, TRUE], "a comparison of a map field holding TRUE OR an ARRAY variable is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(a OR (m{"low"} < 8), [TRUE, TRUE, TRUE, TRUE], "an ARRAY variable OR a comparison of a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((m{"low"} < 8) AND [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding TRUE AND an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND (m{"low"} < 8), [TRUE, TRUE, FALSE, FALSE], "an array literal AND a comparison of a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"low"} < 8) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, TRUE], "a comparison of a map field holding TRUE OR an array literal is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR (m{"low"} < 8), [TRUE, TRUE, TRUE, TRUE], "an array literal OR a comparison of a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((m{"low"} < 8) AND (n > 2), [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding TRUE AND the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) AND (m{"low"} < 8), [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) AND a comparison of a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"low"} < 8) OR (n > 2), [TRUE, TRUE, TRUE, TRUE], "a comparison of a map field holding TRUE OR the comparison (n > 2) is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((n > 2) OR (m{"low"} < 8), [TRUE, TRUE, TRUE, TRUE], "the comparison (n > 2) OR a comparison of a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((m{"low"} < 8) AND StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding TRUE AND the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND (m{"low"} < 8), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a comparison of a map field holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"low"} < 8) OR StaticAnswer(), [TRUE, TRUE, TRUE, TRUE], "a comparison of a map field holding TRUE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(StaticAnswer() OR (m{"low"} < 8), [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS ARRAY OR a comparison of a map field holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((m{"high"} < 8) AND a, [FALSE, FALSE, FALSE, FALSE], "a comparison of a map field holding FALSE AND an ARRAY variable is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(a AND (m{"high"} < 8), [FALSE, FALSE, FALSE, FALSE], "an ARRAY variable AND a comparison of a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) OR a, [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding FALSE OR an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a OR (m{"high"} < 8), [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable OR a comparison of a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) AND [TRUE, TRUE, FALSE, FALSE], [FALSE, FALSE, FALSE, FALSE], "a comparison of a map field holding FALSE AND an array literal is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND (m{"high"} < 8), [FALSE, FALSE, FALSE, FALSE], "an array literal AND a comparison of a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding FALSE OR an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR (m{"high"} < 8), [TRUE, TRUE, FALSE, FALSE], "an array literal OR a comparison of a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) AND (n > 2), [FALSE, FALSE, FALSE, FALSE], "a comparison of a map field holding FALSE AND the comparison (n > 2) is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND (m{"high"} < 8), [FALSE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND a comparison of a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) OR (n > 2), [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding FALSE OR the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) OR (m{"high"} < 8), [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) OR a comparison of a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) AND StaticAnswer(), [FALSE, FALSE, FALSE, FALSE], "a comparison of a map field holding FALSE AND the answer of a FUNC AS ARRAY is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND (m{"high"} < 8), [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND a comparison of a map field holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((m{"high"} < 8) OR StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "a comparison of a map field holding FALSE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() OR (m{"high"} < 8), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY OR a comparison of a map field holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+
+CheckCells(HeldTrue() AND a, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding TRUE AND an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a AND HeldTrue(), [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable AND the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldTrue() OR a, [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS VARIANT holding TRUE OR an ARRAY variable is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(a OR HeldTrue(), [TRUE, TRUE, TRUE, TRUE], "an ARRAY variable OR the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(HeldTrue() AND [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding TRUE AND an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND HeldTrue(), [TRUE, TRUE, FALSE, FALSE], "an array literal AND the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldTrue() OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS VARIANT holding TRUE OR an array literal is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR HeldTrue(), [TRUE, TRUE, TRUE, TRUE], "an array literal OR the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(HeldTrue() AND (n > 2), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding TRUE AND the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) AND HeldTrue(), [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) AND the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldTrue() OR (n > 2), [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS VARIANT holding TRUE OR the comparison (n > 2) is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells((n > 2) OR HeldTrue(), [TRUE, TRUE, TRUE, TRUE], "the comparison (n > 2) OR the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(HeldTrue() AND StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding TRUE AND the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND HeldTrue(), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldTrue() OR StaticAnswer(), [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS VARIANT holding TRUE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(StaticAnswer() OR HeldTrue(), [TRUE, TRUE, TRUE, TRUE], "the answer of a FUNC AS ARRAY OR the answer of a FUNC AS VARIANT holding TRUE is [TRUE, TRUE, TRUE, TRUE]")
+CheckCells(HeldFalse() AND a, [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE AND an ARRAY variable is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(a AND HeldFalse(), [FALSE, FALSE, FALSE, FALSE], "an ARRAY variable AND the answer of a FUNC AS VARIANT holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(HeldFalse() OR a, [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE OR an ARRAY variable is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(a OR HeldFalse(), [TRUE, TRUE, FALSE, FALSE], "an ARRAY variable OR the answer of a FUNC AS VARIANT holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldFalse() AND [TRUE, TRUE, FALSE, FALSE], [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE AND an array literal is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] AND HeldFalse(), [FALSE, FALSE, FALSE, FALSE], "an array literal AND the answer of a FUNC AS VARIANT holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(HeldFalse() OR [TRUE, TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE OR an array literal is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells([TRUE, TRUE, FALSE, FALSE] OR HeldFalse(), [TRUE, TRUE, FALSE, FALSE], "an array literal OR the answer of a FUNC AS VARIANT holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldFalse() AND (n > 2), [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE AND the comparison (n > 2) is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells((n > 2) AND HeldFalse(), [FALSE, FALSE, FALSE, FALSE], "the comparison (n > 2) AND the answer of a FUNC AS VARIANT holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(HeldFalse() OR (n > 2), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE OR the comparison (n > 2) is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells((n > 2) OR HeldFalse(), [TRUE, TRUE, FALSE, FALSE], "the comparison (n > 2) OR the answer of a FUNC AS VARIANT holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(HeldFalse() AND StaticAnswer(), [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE AND the answer of a FUNC AS ARRAY is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(StaticAnswer() AND HeldFalse(), [FALSE, FALSE, FALSE, FALSE], "the answer of a FUNC AS ARRAY AND the answer of a FUNC AS VARIANT holding FALSE is [FALSE, FALSE, FALSE, FALSE]")
+CheckCells(HeldFalse() OR StaticAnswer(), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS VARIANT holding FALSE OR the answer of a FUNC AS ARRAY is [TRUE, TRUE, FALSE, FALSE]")
+CheckCells(StaticAnswer() OR HeldFalse(), [TRUE, TRUE, FALSE, FALSE], "the answer of a FUNC AS ARRAY OR the answer of a FUNC AS VARIANT holding FALSE is [TRUE, TRUE, FALSE, FALSE]")
+
+' ---- empty arrays of the same length ----
+DIM noCells AS ARRAY = []
+DIM vNone AS VARIANT = []
+m{"none"} = []
+CheckCells(vNone AND noCells, [], "an empty VARIANT AND an empty ARRAY is []")
+CheckCells(noCells AND vNone, [], "an empty ARRAY AND an empty VARIANT is []")
+CheckCells(vNone OR noCells, [], "an empty VARIANT OR an empty ARRAY is []")
+CheckCells(noCells OR vNone, [], "an empty ARRAY OR an empty VARIANT is []")
+CheckCells(m{"none"} AND noCells, [], "an empty map field AND an empty ARRAY is []")
+CheckCells(noCells AND m{"none"}, [], "an empty ARRAY AND an empty map field is []")
+CheckCells(m{"none"} OR noCells, [], "an empty map field OR an empty ARRAY is []")
+CheckCells(noCells OR m{"none"}, [], "an empty ARRAY OR an empty map field is []")
+CheckCells(HeldEmpty() AND noCells, [], "an empty FUNC AS VARIANT answer AND an empty ARRAY is []")
+CheckCells(noCells AND HeldEmpty(), [], "an empty ARRAY AND an empty FUNC AS VARIANT answer is []")
+CheckCells(HeldEmpty() OR noCells, [], "an empty FUNC AS VARIANT answer OR an empty ARRAY is []")
+CheckCells(noCells OR HeldEmpty(), [], "an empty ARRAY OR an empty FUNC AS VARIANT answer is []")
+
+' ---- one VARIANT, whose kind changes between uses ----
+DIM turn AS VARIANT = TRUE
+CheckCells(turn AND a, [TRUE, TRUE, FALSE, FALSE], "a VARIANT holding a scalar AND an array is [TRUE, TRUE, FALSE, FALSE]")
+turn = [TRUE, FALSE, TRUE, FALSE]
+CheckCells(turn AND a, [TRUE, FALSE, FALSE, FALSE], "the same VARIANT now holding an array AND an array is [TRUE, FALSE, FALSE, FALSE]")
+turn = FALSE
+CheckCells(turn OR a, [TRUE, TRUE, FALSE, FALSE], "the same VARIANT holding a scalar again OR an array is [TRUE, TRUE, FALSE, FALSE]")
+
+' ---- printed directly ----
+PRINT "v AND a: "; v AND a
+PRINT "a OR v: "; a OR v
+PRINT "map field AND (n > 2): "; m{"k"} AND (n > 2)
+PRINT "literal OR FUNC answer: "; [TRUE, TRUE, FALSE, FALSE] OR HeldArray()
+PRINT "scalar: "; flag AND a
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

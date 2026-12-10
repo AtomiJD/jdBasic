@@ -18287,6 +18287,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 // AND and OR read the same with the sides swapped.
                 const TypedValue& arr_side = lhs_check.tag == JD_TAG_ARR ? lhs_check : rhs_check;
                 const TypedValue& num_side = lhs_check.tag == JD_TAG_ARR ? rhs_check : lhs_check;
+                // A side whose kind is known only now may hold an array too,
+                // so its tag decides; the answer is an array either way.
+                if (plain_logic && num_side.tag == JD_TAG_RUNTIME && num_side.runtime_tag) {
+                    LLVMValueRef lb_, lt_, rb_, rt_;
+                    to_bits_tag(lhs_check, lb_, lt_);
+                    to_bits_tag(rhs_check, rb_, rt_);
+                    auto& dfn = runtime_funcs["__dyn_logic"];
+                    LLVMValueRef dargs[] = { lb_, lt_, rb_, rt_,
+                        LLVMConstInt(i32_type, cmp_op, 0), LLVMConstNull(i8_ptr_type) };
+                    LLVMValueRef bits = LLVMBuildCall2(builder, dfn.fn_type, dfn.fn, dargs, 6, "dlog_arr");
+                    emit_err_code_branch();
+                    drop_read_temp(num_side);
+                    return { LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "dlog_ptr"), JD_TAG_ARR };
+                }
                 LLVMValueRef scalar = promote_to_f64(num_side).val;
                 if (num_side.tag == JD_TAG_STR)
                     scalar = LLVMBuildUIToFP(builder, to_i1(num_side), f64_type, "s2f");
