@@ -16884,7 +16884,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 bool is_elem = (hof_mode == 1 && i == 0) || (hof_mode == 2 && i == 1);
                 if (is_elem) kind = elem_hint;
                 if (hof_mode == 2 && i == 0) kind = acc_hint;
-                if (!pname.empty() && pname.back() == '$') kind = JD_TAG_STR;
+                // A group handed over by AGG is an array whatever its name.
+                if (!pname.empty() && pname.back() == '$' && !(is_elem && kind == JD_TAG_ARR)) kind = JD_TAG_STR;
                 if (kind != JD_TAG_STR && kind != JD_TAG_RUNTIME && kind != JD_TAG_ARR &&
                     kind != JD_TAG_NATIVE_MAP) kind = JD_TAG_F64;
                 LLVMValueRef p = LLVMGetParam(lambda_fn, i);
@@ -18411,8 +18412,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // A cell added to a string is read the same way, so a string cell
     // concatenates instead of reading as its bits.
     auto concat_with_string = [&](const Expr& other) {
-        return expr.op == TokenType::PLUS &&
-               infer_expr_type(other).kind == StaticType::Kind::STRING;
+        if (expr.op != TokenType::PLUS) return false;
+        // A local or captured text names its kind in its slot.
+        if (other.kind == ExprKind::VARIABLE) {
+            VarInfo* ov = lookup_var(other.str_val);
+            if (ov && ov->tag == JD_TAG_STR) return true;
+        }
+        return infer_expr_type(other).kind == StaticType::Kind::STRING;
     };
     auto cell_hint = [&](const Expr& e, const Expr& other) -> int {
         if (!(is_compare || concat_with_string(other)) ||
@@ -23185,63 +23191,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     }
 
     // AGG(keys, values, reducer@) - group + reduce. The reducer receives each
-    // group as an ARRAY, so it can't go through the f64(f64) funcref path used
-    // by SELECT: its single parameter must be array-typed. Two native forms:
-    //   - LAMBDA g -> SUM(g)         (compiled here with an ARR-bound param)
+    // group as an ARRAY. Two native forms:
+    //   - LAMBDA g -> SUM(g)         (a higher-order lambda, g bound as ARR)
     //   - a user FUNC with an `AS ARRAY` parameter (the generic wrapper puns)
     // A bare builtin funcref (SUM@) has no user body to type its param, so it
-    // stays interpreter-only and reports a clear compile error.
+    // runs through a trampoline over the runtime aggregator.
     if (upper == "AGG" && expr.args.size() == 3 && expr.args[2]) {
         const Expr& fe = *expr.args[2];
         LLVMValueRef reducer = nullptr;
         int reduced_tag = JD_TAG_F64;  // the reducer's real return type
-        if (fe.kind == ExprKind::LAMBDA_EXPR && fe.lambda_params.size() == 1 && fe.right) {
-            static int agg_lambda_counter = 0;
-            std::string nm = "__agg_reducer_" + std::to_string(agg_lambda_counter++);
-            LLVMTypeRef rty = LLVMFunctionType(f64_type, &f64_type, 1, 0);
-            LLVMValueRef rfn = LLVMAddFunction(module, nm.c_str(), rty);
-            LLVMValueRef saved_fn = current_fn;
-            LLVMBasicBlockRef saved_bb = LLVMGetInsertBlock(builder);
-            current_fn = rfn;
-            scopes.push_back(Scope{});
-            LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, rfn, "entry");
-            LLVMPositionBuilderAtEnd(builder, entry);
-            // Taken before the body makes calls of its own, as every lambda does,
-            // so a function the body calls never reads the loop's mark.
-            if (auto* tk = get_runtime_func("__take_runtime_call"))
-                LLVMBuildCall2(builder, tk->fn_type, tk->fn, nullptr, 0, "from_rt");
-            // f64 param holds the punned group-array ptr; bind it as an ARR var.
-            VarInfo& vi = create_var(fe.lambda_params[0], JD_TAG_ARR);
-            LLVMValueRef as_i = pun_f64_to_i64(LLVMGetParam(rfn, 0));
-            LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i, i8_ptr_type, "g_ptr");
-            LLVMBuildStore(builder, as_ptr, vi.alloca_val);
-            TypedValue body = codegen_expr(*fe.right);
-            LLVMValueRef rv = body.val;
-            if (body.tag == JD_TAG_I64 || body.tag == JD_TAG_BOOL) {
-                rv = LLVMBuildSIToFP(builder, rv, f64_type, "itof");
-            } else if (body.tag == JD_TAG_STR || body.tag == JD_TAG_ARR ||
-                       body.tag == JD_TAG_NATIVE_MAP) {
-                // A string/array reducer (e.g. JOIN) returns a pointer; pun it
-                // into the f64 result slot and tag the output cell so the row's
-                // reduced value reads back as a string/array, not a number.
-                rv = pun_i64_to_f64(LLVMBuildPtrToInt(builder, rv, i64_type, "r2i"));
-                reduced_tag = body.tag;
-            } else if (!jd_is_f64_tag(body.tag)) {
-                rv = coerce_to(body, f64_type);
-            }
-            // The kind of the answer, and whether a text is one the body made.
-            if (auto* set_ret = get_runtime_func("__hof_set_ret")) {
-                LLVMValueRef a[] = { LLVMConstInt(i32_type, (unsigned)reduced_tag, 0) };
-                LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, a, 1, "");
-            }
-            if (body.tag == JD_TAG_STR && (body.owned || expr_yields_fresh_string(*fe.right)))
-                if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
-                    LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
-            LLVMBuildRet(builder, rv);
-            scopes.pop_back();
-            current_fn = saved_fn;
-            LLVMPositionBuilderAtEnd(builder, saved_bb);
-            reducer = rfn;
+        const bool lambda_reducer = fe.kind == ExprKind::LAMBDA_EXPR &&
+                                    fe.lambda_params.size() == 1 && fe.right;
+        if (lambda_reducer) {
+            // Emitted below, once keys and values are evaluated.
         } else if (fe.kind == ExprKind::LITERAL_STRING) {
             if (user_functions.count(fe.str_val)) {
                 // Named user FUNC; works when its parameter is AS ARRAY.
@@ -23285,7 +23247,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 }
             }
         }
-        if (reducer) {
+        if (reducer || lambda_reducer) {
             TypedValue keys_tv = codegen_expr(*expr.args[0]);
             TypedValue vals_tv = codegen_expr(*expr.args[1]);
             auto to_ptr = [&](TypedValue tv) -> LLVMValueRef {
@@ -23296,8 +23258,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 if (LLVMGetTypeKind(LLVMTypeOf(tv.val)) != LLVMPointerTypeKind) return coerce_to(tv, i8_ptr_type);
                 return tv.val;
             };
+            LLVMValueRef keys_ptr = to_ptr(keys_tv);
+            LLVMValueRef vals_ptr = to_ptr(vals_tv);
+            // The lambda is emitted as every higher-order lambda is, with the
+            // group bound as an array; with USE(...) it is a closure.
+            TypedValue fn_val{ reducer, JD_TAG_FUNCREF };
+            if (lambda_reducer) {
+                ScopedLeafTag _lt(this, -1);
+                fn_val = hof_funcref(fe, 1, 1, JD_TAG_ARR, 0);
+                reducer = closure_enter(fn_val.val);
+            }
             auto& fn = runtime_funcs["__agg_fn"];
-            LLVMValueRef args[] = { reducer, to_ptr(keys_tv), to_ptr(vals_tv),
+            LLVMValueRef args[] = { reducer, keys_ptr, vals_ptr,
                                     LLVMConstInt(i32_type, reduced_tag, 0) };
             // An owner takes the answer's texts as they are: the loop makes
             // them its own.
@@ -23305,6 +23277,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 if (auto* ow = get_runtime_func("__hof_answer_owned"))
                     LLVMBuildCall2(builder, ow->fn_type, ow->fn, nullptr, 0, "");
             LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "agg");
+            if (lambda_reducer) closure_leave(fn_val.val, &fe);
             TypedValue out{ result, JD_TAG_ARR };
             out.fresh_container = true;
             return out;

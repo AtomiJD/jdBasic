@@ -1,0 +1,203 @@
+' AGG with a LAMBDA answers per group exactly what the body is, with its kind,
+' also when the body reads a cell of the group, wherever the call stands.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC MakeWords() AS ARRAY
+    RETURN ["x", "y", "z"]
+ENDFUNC
+
+FUNC FirstsOf(k AS ARRAY, v AS ARRAY) AS ARRAY
+    RETURN AGG(k, v, LAMBDA g -> g[0])
+ENDFUNC
+
+FUNC LastsOf(k AS ARRAY, v AS ARRAY) AS ARRAY
+    DIM t AS ARRAY = AGG(k, v, LAMBDA g -> g[LEN(g) - 1])
+    RETURN t
+ENDFUNC
+
+FUNC SuffixedOf(k AS ARRAY, v AS ARRAY) AS ARRAY
+    DIM mark AS STRING = "!"
+    RETURN AGG(k, v, LAMBDA USE(mark) g -> g[0] + mark)
+ENDFUNC
+
+FUNC ShiftedSums(k AS ARRAY, v AS ARRAY) AS ARRAY
+    DIM shift AS INTEGER = 10
+    RETURN AGG(k, v, LAMBDA USE(shift) g -> SUM(g) + shift)
+ENDFUNC
+
+FUNC SumsOf(k AS ARRAY, v AS ARRAY) AS ARRAY
+    RETURN AGG(k, v, LAMBDA g -> SUM(g))
+ENDFUNC
+
+FUNC CaughtIn(k AS ARRAY, v AS ARRAY) AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    TRY
+        DIM t AS ARRAY = AGG(k, v, LAMBDA g -> g[5])
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+SUB CheckInSub(k AS ARRAY, v AS ARRAY)
+    Check(Shown(AGG(k, v, LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "inside a SUB, g[0] answers the first text of each group")
+    DIM t AS ARRAY = AGG(k, v, LAMBDA g -> UCASE$(g[0]))
+    Check(Shown(t) = "[[a, X], [b, Y]]", "inside a SUB, UCASE$(g[0]) answers the text made from the cell")
+    DIM nums AS ARRAY = AGG(k, [1, 2, 3], LAMBDA g -> g[0])
+    Check(STR$(nums[0][1]) = "1" ANDALSO STR$(nums[1][1]) = "2", "inside a SUB, g[0] answers the number cell of each group")
+ENDSUB
+
+DIM keys AS ARRAY = ["a", "b", "a"]
+DIM words AS ARRAY = ["x", "y", "z"]
+DIM t AS ARRAY
+
+' Texts read from the group, values in several forms
+t = AGG(keys, words, LAMBDA g -> g[0])
+Check(Shown(t) = "[[a, x], [b, y]]", "g[0] answers the first text of each group")
+Check(TYPEOF(t[0][1]) = "STRING", "g[0] of a text is a STRING")
+Check(Shown(AGG(keys, words, LAMBDA g -> g[LEN(g) - 1])) = "[[a, z], [b, y]]", "g[LEN(g) - 1] answers the last text of each group")
+Check(Shown(AGG(["a", "b", "a"], ["x", "y", "z"], LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of literal arrays")
+Check(Shown(AGG(keys, SPLIT("x,y,z", ","), LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of the result of SPLIT")
+DIM parts AS ARRAY = SPLIT("x,y,z", ",")
+Check(Shown(AGG(keys, parts, LAMBDA g -> g[LEN(g) - 1])) = "[[a, z], [b, y]]", "last cell of a stored SPLIT result")
+Check(Shown(AGG(keys, MakeWords(), LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of the answer of a FUNC")
+Check(Shown(AGG(keys, APPEND(["x"], ["y", "z"]), LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of an expression")
+DIM holder AS ARRAY = [["x", "y", "z"], ["p", "q", "r"]]
+Check(Shown(AGG(keys, holder[0], LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of a cell of an array")
+DIM box AS MAP = {"vals": ["x", "y", "z"]}
+Check(Shown(AGG(keys, box{"vals"}, LAMBDA g -> g[0])) = "[[a, x], [b, y]]", "g[0] of a map field (a VARIANT)")
+
+' Texts made from a cell
+Check(Shown(AGG(keys, words, LAMBDA g -> UCASE$(g[0]))) = "[[a, X], [b, Y]]", "UCASE$(g[0]) answers the text made from the cell")
+Check(Shown(AGG(keys, words, LAMBDA g -> g[0] + "!")) = "[[a, x!], [b, y!]]", "g[0] + a text answers the joined text")
+
+' Number cells
+t = AGG(keys, [4, 5, 6], LAMBDA g -> g[0])
+Check(STR$(t[0][1]) = "4" ANDALSO STR$(t[1][1]) = "5", "g[0] answers a whole number cell")
+t = AGG(keys, [1.5, 2.25, 3.75], LAMBDA g -> g[0])
+Check(STR$(t[0][1]) = "1.5" ANDALSO STR$(t[1][1]) = "2.25", "g[0] answers a fraction cell")
+t = AGG(keys, [0, 0, 9], LAMBDA g -> g[0])
+Check(STR$(t[0][1]) = "0" ANDALSO STR$(t[1][1]) = "0", "g[0] answers a zero cell")
+DIM mixed AS ARRAY = [1, "y", 3]
+t = AGG(keys, mixed, LAMBDA g -> g[0])
+Check(STR$(t[0][1]) = "1", "mixed values: group a keeps its number")
+Check(TYPEOF(t[0][1]) = "INT64" ORELSE TYPEOF(t[0][1]) = "FLOAT64", "mixed values: group a is a number")
+Check(STR$(t[1][1]) = "y", "mixed values: group b keeps its text")
+Check(TYPEOF(t[1][1]) = "STRING", "mixed values: group b is a STRING")
+
+' Truth values
+DIM flags AS ARRAY = [TRUE, FALSE, TRUE]
+t = AGG(keys, flags, LAMBDA g -> g[0])
+Check(Shown(t) = "[[a, TRUE], [b, FALSE]]", "g[0] of truth values prints TRUE/FALSE")
+Check(TYPEOF(t[0][1]) = "BOOLEAN", "a truth cell stays a BOOLEAN")
+t = AGG(keys, words, LAMBDA g -> LEN(g) > 1)
+Check(Shown(t) = "[[a, TRUE], [b, FALSE]]", "a comparison prints TRUE/FALSE")
+Check(TYPEOF(t[1][1]) = "BOOLEAN", "a comparison answers a BOOLEAN")
+
+' Rows, nested arrays and maps held by a cell
+DIM grid AS ARRAY = [[1, 2], [3, 4], [5, 6]]
+t = AGG(keys, grid, LAMBDA g -> g[0])
+Check(TYPEOF(t[0][1]) = "ARRAY", "g[0] of a matrix answers a row")
+IF TYPEOF(t[0][1]) = "ARRAY" ANDALSO TYPEOF(t[1][1]) = "ARRAY" THEN
+    Check(t[0][1][0] = 1 ANDALSO t[0][1][1] = 2, "group a answers the first row of its group")
+    Check(t[1][1][0] = 3 ANDALSO t[1][1][1] = 4, "group b answers its row")
+ELSE
+    Check(FALSE, "group a answers the first row of its group")
+    Check(FALSE, "group b answers its row")
+ENDIF
+DIM deep AS ARRAY = [[["p"], ["q"]], [["r"], ["s"]], [["t"], ["u"]]]
+t = AGG(keys, deep, LAMBDA g -> g[0])
+Check(TYPEOF(t[1][1]) = "ARRAY", "g[0] answers a nested array")
+IF TYPEOF(t[1][1]) = "ARRAY" THEN
+    Check(t[1][1][1][0] = "s", "the nested array keeps its texts")
+ELSE
+    Check(FALSE, "the nested array keeps its texts")
+ENDIF
+DIM people AS ARRAY = [{"n": "ann"}, {"n": "bob"}, {"n": "cid"}]
+t = AGG(keys, people, LAMBDA g -> g[0])
+Check(TYPEOF(t[0][1]) = "OBJECT", "g[0] answers the map held by the cell")
+IF TYPEOF(t[0][1]) = "OBJECT" THEN
+    DIM person AS MAP = t[1][1]
+    Check(person{"n"} = "bob", "the map keeps its fields")
+ELSE
+    Check(FALSE, "the map keeps its fields")
+ENDIF
+
+' Keys
+t = AGG([7, 8, 7], words, LAMBDA g -> g[0])
+Check(STR$(t[0][0]) = "7" ANDALSO STR$(t[1][0]) = "8", "integer keys come in first-seen order")
+Check(STR$(t[0][1]) = "x" ANDALSO STR$(t[1][1]) = "y", "g[0] with integer keys")
+
+' The answer stored and read again
+t = AGG(keys, words, LAMBDA g -> g[0])
+Check(t[0][1] + "?" = "x?", "a stored answer reads again: t[0][1] + a text")
+
+' No group, one value
+DIM nothingHere AS ARRAY = []
+Check(LEN(AGG(nothingHere, nothingHere, LAMBDA g -> g[0])) = 0, "empty keys and values answer no rows")
+Check(Shown(AGG(["k"], ["solo"], LAMBDA g -> g[0])) = "[[k, solo]]", "one value: g[0]")
+Check(Shown(AGG(["k"], ["solo"], LAMBDA g -> g[LEN(g) - 1])) = "[[k, solo]]", "one value: last cell")
+
+' Bodies that are already right
+t = AGG(keys, [1, 2, 3], LAMBDA g -> SUM(g))
+Check(STR$(t[0][1]) = "4" ANDALSO STR$(t[1][1]) = "2", "SUM(g)")
+Check(Shown(AGG(keys, words, LAMBDA g -> JOIN(g, "-"))) = "[[a, x-z], [b, y]]", "JOIN(g)")
+Check(Shown(AGG(keys, words, LAMBDA g -> g)) = "[[a, [x, z]], [b, [y]]]", "g itself")
+Check(Shown(AGG(keys, words, LAMBDA g -> [g[0], LEN(g)])) = "[[a, [x, 2]], [b, [y, 1]]]", "[g[0], LEN(g)]")
+Check(Shown(AGG(keys, words, LAMBDA g -> "n=" + LEN(g))) = "[[a, n=2], [b, n=1]]", "a text joined with LEN(g)")
+DIM prefix AS STRING = "p:"
+Check(Shown(AGG(keys, words, LAMBDA g -> prefix + g[0])) = "[[a, p:x], [b, p:y]]", "a global read by the body")
+
+' Inside a SUB
+CheckInSub(keys, words)
+
+' Inside a FUNC
+Check(Shown(FirstsOf(keys, words)) = "[[a, x], [b, y]]", "RETURN AGG(...) inside a FUNC with g[0]")
+Check(Shown(LastsOf(keys, words)) = "[[a, z], [b, y]]", "AGG stored inside a FUNC with the last cell")
+t = FirstsOf(keys, [4, 5, 6])
+Check(STR$(t[0][1]) = "4" ANDALSO STR$(t[1][1]) = "5", "inside a FUNC, g[0] of numbers")
+t = SumsOf(keys, [1, 2, 3])
+Check(STR$(t[0][1]) = "4" ANDALSO STR$(t[1][1]) = "2", "inside a FUNC, SUM(g)")
+Check(Shown(SuffixedOf(keys, words)) = "[[a, x!], [b, y!]]", "inside a FUNC, LAMBDA USE(local) g -> g[0] + local")
+t = ShiftedSums(keys, [1, 2, 3])
+Check(STR$(t[0][1]) = "14" ANDALSO STR$(t[1][1]) = "12", "inside a FUNC, LAMBDA USE(local) g -> SUM(g) + local")
+
+' Inside TRY
+DIM raisedEarly AS BOOLEAN = FALSE
+TRY
+    t = AGG(keys, words, LAMBDA g -> g[0])
+CATCH
+    raisedEarly = TRUE
+ENDTRY
+Check(NOT raisedEarly, "inside TRY, g[0] raises nothing")
+Check(Shown(t) = "[[a, x], [b, y]]", "inside TRY, g[0] answers the first text of each group")
+
+DIM raised AS BOOLEAN = FALSE
+TRY
+    t = AGG(keys, words, LAMBDA g -> g[5])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "an error raised by the body inside TRY reaches CATCH")
+Check(CaughtIn(keys, words), "an error raised by the body inside TRY in a FUNC reaches CATCH")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
