@@ -21434,8 +21434,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                     LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0) };
             return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "appfn"));
         }
-        if (variant_mode && a.tag == JD_TAG_ARR && b.tag == JD_TAG_DATE) {
-            // Under JDB_VARIANT a date appended keeps saying it is one.
+        if (a.tag == JD_TAG_ARR && b.tag == JD_TAG_DATE) {
+            // A date appended keeps saying it is one.
             auto& fn = runtime_funcs["__arr_append_tagged"];
             LLVMValueRef args[] = { a.val, b.val, LLVMConstInt(i32_type, JD_TAG_DATE, 0) };
             return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "appd"));

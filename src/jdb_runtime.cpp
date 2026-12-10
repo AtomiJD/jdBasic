@@ -1979,6 +1979,7 @@ static int8_t jdb_tag_from_flags(int32_t flags) {
     if (flags & 2) return JD_TAG_STR;
     if (flags & 1) return JD_TAG_ARR;
     if (flags & 4) return JD_TAG_BOOL;
+    if (flags & 16) return JD_TAG_DATE;
     return JD_TAG_F64;
 }
 
@@ -1996,7 +1997,7 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
                 r->elem_tags = (int8_t*)malloc(newlen);
                 memcpy(r->elem_tags, arr->elem_tags, arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
-            } else if (arr->flags & 7) {
+            } else if (arr->flags & (7 | 16)) {
                 r->elem_tags = (int8_t*)malloc(newlen);
                 memset(r->elem_tags, jdb_tag_from_flags(arr->flags), (size_t)arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
@@ -2704,10 +2705,12 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         int32_t fa = alen > 0 ? a->flags : 0;
         int32_t fb = blen > 0 ? b->flags : 0;
         r->flags |= (fa | fb) & 7;
+        // The date bit stays only when every cell is a date.
+        r->flags |= (alen == 0 ? fb : blen == 0 ? fa : fa & fb) & 16;
         // When either side carries per-cell tags, or the two sides hold
         // different kinds, every cell of the result gets its own tag.
         bool tagged = ((fa & 8) && a && a->elem_tags) || ((fb & 8) && b && b->elem_tags) ||
-                      (alen > 0 && blen > 0 && (fa & 7) != (fb & 7));
+                      (alen > 0 && blen > 0 && (fa & (7 | 16)) != (fb & (7 | 16)));
         if (tagged) {
             r->elem_tags = (int8_t*)malloc((size_t)(alen + blen > 0 ? alen + blen : 1));
             for (int64_t i = 0; i < alen; i++)
@@ -3058,11 +3061,13 @@ static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
 
 static void jdb_value_text(std::string& out, double val, int32_t tag);
 static std::string cell_text(double v, int k);
+static bool untagged_dates(const JdbArray* a);
 
 // A cell's string form: a text as it is, anything else as PRINT writes it.
 static std::string cell_string_form(JdbArray* a, int64_t i) {
     int kind = cell_kind(a, i);
     if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
+    if (kind == JD_TAG_F64 && untagged_dates(a)) kind = JD_TAG_DATE;
     if (kind == JD_TAG_STR) return cell_text(a->data[i], kind);
     std::string out;
     if (kind == JD_TAG_F64 || kind == JD_TAG_I64) {
@@ -7794,28 +7799,13 @@ char* jdb_join_arr(JdbArray* arr, const char* delim) {
         try {
             jdb_text::View d = text_in(delim);
             std::string out;
-            char num[512];
             for (int64_t i = 0; i < arr->length; i++) {
                 if (i > 0 && d.n) out.append(d.p, d.n);
-                int k = cell_kind(arr, i);
-                if (k == JD_TAG_STR) {
+                if (cell_kind(arr, i) == JD_TAG_STR) {
                     jdb_text::View s = text_in(decode_str(arr->data[i]));
                     if (s.n) out.append(s.p, s.n);
-                } else if (k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr))) {
-                    out += arr->data[i] != 0.0 ? "TRUE" : "FALSE";
-                } else if (k == JD_TAG_ARR) {
-                    char* sub = jdb_frmv(decode_inner(arr->data[i]));
-                    jdb_text::View s = text_in(sub);
-                    if (s.n) out.append(s.p, s.n);
-                    free(sub);
-                } else if (k == JD_TAG_VM_HANDLE && g_jdrt_handle) {
-                    union { double d; int64_t i; } u; u.d = arr->data[i];
-                    const char* vt = jdrt_val_to_str(g_jdrt_handle, u.i);
-                    if (vt) out += vt;
-                    bridge_text_free(vt);
                 } else {
-                    cell_num_text(num, (int)sizeof num, arr, i);
-                    out += num;
+                    out += cell_string_form(arr, i);
                 }
             }
             return text_out(out);
