@@ -4960,6 +4960,7 @@ struct RcEntry {
     uint8_t kind;        // JD_TAG_ARR or JD_TAG_NATIVE_MAP
     uint8_t pinned;
     uint8_t owns_cells;  // an array whose string cells nobody else points at
+    uint8_t lend;        // a FUNC's answer: how its receiver may take the texts
     uintptr_t owner;     // the array whose cell holds it and counts for it
     uint64_t owner_gen;
 };
@@ -5131,6 +5132,7 @@ static RcEntry* rc_insert(uintptr_t k) {
             RcEntry* at = tomb ? tomb : &e;
             if (!tomb) g_rc.used++;
             at->key = k;
+            at->lend = 0;
             g_rc.live++;
             return at;
         }
@@ -5828,6 +5830,29 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
         }
     }
     e->owns_cells = 1;
+}
+
+// A RETURN says how the receiver of its array may take the texts in it:
+// 1 they were made for it, 2 they are another array's and are copied, 3 as 1
+// with the rows of a table, 4 as 1 for a whole tree. 0 takes none.
+extern "C" void jdb_rc_lend_texts(int64_t bits, int32_t how) {
+    if (!g_rc.cap || !rc_ready()) return;
+    if (RcEntry* e = rc_find((uintptr_t)bits)) e->lend = (uint8_t)how;
+}
+
+// The call site of a FUNC whose receiver only reads the cells takes them,
+// once, while nothing holds the answer yet.
+extern "C" void jdb_rc_claim_texts(int64_t bits) {
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || !e->lend) return;
+    int how = e->lend;
+    e->lend = 0;
+    if (e->rc != 0 || e->owner || e->pinned || g_rc.extra.count(e->key)) return;
+    if (how == 1) jdb_rc_own_cells(bits);
+    else if (how == 2) jdb_rc_take_cells(bits);
+    else if (how == 3) jdb_rc_own_row_cells(bits);
+    else jdb_rc_own_tree_cells(bits);
 }
 
 extern "C" void jdb_rc_pin(int64_t bits) {

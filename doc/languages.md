@@ -1870,7 +1870,9 @@ go of and that nothing counts any more are freed: `row = [i, i + 1]` or
 not count, so whatever reaches them is kept for good instead: a cell of an
 array or a map (`grid[i] = row`, `PUSH(list, row)`, `m{"k"} = row`, a
 literal inside a literal), a builtin that does more than read its arguments,
-and the captures of a `LAMBDA USE(...)`. A `LAMBDA USE(...)` written straight
+and the captures of a `LAMBDA USE(...)`. An array literal of constants
+handed to `APPEND` as its second argument is only copied from and is freed.
+A `LAMBDA USE(...)` written straight
 into `SELECT`, `FILTER`, `TAKE_WHILE`, `DROP_WHILE`, `REDUCE` or `OUTER` whose
 body is a comparison, or is known at compile time to answer a number, a text
 or a truth value, keeps nothing of a variable of the main program; any other,
@@ -1896,6 +1898,15 @@ strings for good. An array literal assigned to such a variable makes its
 string cells its own the same way, copying a constant or a variable's
 string as it goes in: `labels = ["row " + STR$(i), "fixed"]` in a loop stays
 flat.
+
+An array a `FUNC` answers is treated the same way where the call is assigned
+to such a variable, or is only read in place (`LEN(F())`): its strings are
+freed with it when the `RETURN` is a runtime-library call (`RETURN
+SPLIT(s$, ",")`), an array and a text joined (`RETURN a + "x"`), a
+`JSON.PARSE` or another `FUNC`'s answer handed straight on, or a local that
+is only ever given one such kind of call and otherwise only read. After any
+other `RETURN`, a parameter, a global or a cell, the strings stay where they
+are.
 
 A literal written straight into a cell (`PUSH(list, [i, i + 1])`,
 `grid[k] = [x, y]`) belongs to the array when the variable holding the array

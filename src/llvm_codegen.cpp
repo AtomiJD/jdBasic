@@ -750,6 +750,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_tree_cells", "__rc_own_tree_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_iif_cells", "__rc_own_iif_cells", void_type, {i64_type}, -1);
+    reg("jdb_rc_lend_texts", "__rc_lend_texts", void_type, {i64_type, i32_type}, -1);
+    reg("jdb_rc_claim_texts", "__rc_claim_texts", void_type, {i64_type}, -1);
     reg("jdb_rc_take_cells", "__rc_take_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_row_cells", "__rc_own_row_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_adopt",   "__rc_adopt",   void_type, {i64_type, i64_type}, -1);
@@ -1312,6 +1314,8 @@ static bool is_forms_event_handler_name(const std::string& name) {
 }
 
 // `AS DATE` parses as a STRING type with the label DATE.
+static bool builtin_answers_new(const std::string& up);
+
 // A call of OUTER or AGG, whose answer's rows hold the texts the call made.
 static bool answers_own_rows(const Expr& e) {
     if (e.kind != ExprKind::CALL) return false;
@@ -9540,6 +9544,19 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 rv.tag = JD_TAG_VM_HANDLE;
             }
         }
+        // What this RETURN knows about the texts of an array it answers. The
+        // answer of another FUNC handed straight on keeps that FUNC's word.
+        bool passes_on = stmt.expr->kind == ExprKind::CALL &&
+                         (user_functions.count(stmt.expr->func_name) ||
+                          user_functions.count(upper_name(stmt.expr->func_name)));
+        int lend = 0;
+        if (rv.fresh_texts) lend = 1;
+        else if (rv.fresh_container) lend = lend_kind(*stmt.expr);
+        else if (stmt.expr->kind == ExprKind::VARIABLE) {
+            auto it = lent_locals.find(owner_key_here(stmt.expr->str_val));
+            if (it != lent_locals.end()) lend = it->second;
+        }
+        if (!passes_on) rc_lend_texts(rv, lend);
         if (ret_ty == dyn_ret_ty()) {
             { LLVMValueRef ret_out = pack_dyn_ret(rv); walks.now(); emit_fn_return(ret_out); }
             return;
@@ -9640,6 +9657,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef a[] = { rt, rv.val, LLVMConstInt(i32_type, 0, 0) };
                 LLVMValueRef out = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "ret_vmarr");
                 out = rc_tree_born(out, JD_TAG_ARR);
+                rc_lend_texts({ out, JD_TAG_ARR }, 4);
                 walks.now(); emit_fn_return(out);
                 return;
             }
@@ -9656,6 +9674,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef a[] = { rt, rv.val, LLVMConstInt(i32_type, 0, 0) };
                 LLVMValueRef from_vm = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "ret_vmarr");
                 from_vm = rc_tree_born(from_vm, JD_TAG_ARR);
+                rc_lend_texts({ from_vm, JD_TAG_ARR }, 4);
                 LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
                 // An array passes, NONE answers an empty array, any other kind
@@ -14432,6 +14451,54 @@ void LLVMCodegen::rc_pin(const TypedValue& tv) {
     LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
 }
 
+// How the receiver of an array may take the texts the builtin call e put in
+// it (see jdb_rc_lend_texts), or 0. Only a builtin known to make its texts
+// gives them as they are; any other answer takes copies.
+int LLVMCodegen::lend_kind(const Expr& e) {
+    if (e.kind != ExprKind::CALL) return 0;
+    std::string up = upper_name(e.func_name);
+    if (up == "IIF" || user_functions.count(e.func_name) || user_functions.count(up) ||
+        param_escapes.count(e.func_name) || !builtin_sig(up))
+        return 0;
+    if (answers_own_rows(e)) return 3;
+    static const std::unordered_set<std::string> makes_texts = {
+        "SPLIT", "LINES", "WORDS", "CHARS", "MAP.KEYS", "OS.ARGS", "ZIP.LIST",
+        "STR$", "DIR$", "FILE.LIST", "JSON.PARSE", "SELECT" };
+    bool made = makes_texts.count(up) || (builtin_answers_new(up) && !reverse_of_cells(e));
+    return made && !hands_on_cells(e) ? 1 : 2;
+}
+
+// Emits call(), which takes the bits of tv, when tv holds an array.
+void LLVMCodegen::if_array(const TypedValue& tv, const std::function<void(LLVMValueRef)>& call) {
+    if (tv.tag == JD_TAG_ARR) { call(rc_bits(tv.val)); return; }
+    if (tv.tag != JD_TAG_RUNTIME || !tv.runtime_tag) return;
+    LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "ifa_isarr");
+    LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlock(current_fn, "ifa.arr");
+    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "ifa.end");
+    LLVMBuildCondBr(builder, is_arr, bb_arr, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_arr);
+    call(rc_bits(tv.val));
+    LLVMBuildBr(builder, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_end);
+}
+
+void LLVMCodegen::rc_lend_texts(const TypedValue& tv, int how) {
+    if (!rc_on) return;
+    if_array(tv, [&](LLVMValueRef bits) {
+        auto& fn = runtime_funcs["__rc_lend_texts"];
+        LLVMValueRef a[] = { bits, LLVMConstInt(i32_type, how, 0) };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
+    });
+}
+
+void LLVMCodegen::rc_claim_texts(const TypedValue& tv) {
+    if_array(tv, [&](LLVMValueRef bits) {
+        auto& fn = runtime_funcs["__rc_claim_texts"];
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, &bits, 1, "");
+    });
+}
+
 // A store into a variable slot. The old bits are read right before the store,
 // after the right-hand side ran, since that may have written the slot itself.
 LLVMValueRef LLVMCodegen::rc_count_flag(LLVMValueRef slot) {
@@ -16525,6 +16592,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMBuildCall2(builder, own.fn_type, own.fn, a, 1, "");
             }
             else if (outer_escape) rc_pin(r);
+            // A FUNC's answer going to a receiver that only reads its cells.
+            if (rc_on && !rc_escape &&
+                (&expr == cell_owner_rhs || &expr == read_only_operand) &&
+                (user_functions.count(expr.func_name) ||
+                 user_functions.count(upper_name(expr.func_name))))
+                rc_claim_texts(r);
             // An argument that raised leaves before the call that takes it
             // runs, and before a later call clears the bridge's error.
             if (m_call_args_fn == current_fn) emit_read_err_check();
@@ -19076,7 +19149,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         auto& fn = runtime_funcs["__arr_str_concat"];
         LLVMValueRef args[] = { arr_ptr, str_ptr, LLVMConstInt(i32_type, scalar_left ? 1 : 0, 0) };
         LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "asc");
-        return { result, JD_TAG_ARR };
+        TypedValue joined{ result, JD_TAG_ARR };
+        joined.fresh_texts = true;
+        return joined;
     }
 
     // Two runtime-typed operands: with + a string on either side makes it a
@@ -21340,6 +21415,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // texts, which went in as their pointer bits.
         TypedValue b;
         {
+            // A literal of constants is only read: its cells are copied into
+            // the answer, so it is counted and goes at the end of the pass.
+            bool flat_literal = a.tag == JD_TAG_ARR && expr.args[1]->kind == ExprKind::ARRAY_LITERAL;
+            for (auto& x : expr.args[1]->args)
+                if (flat_literal && x && x->kind != ExprKind::LITERAL_INT &&
+                    x->kind != ExprKind::LITERAL_FLOAT && x->kind != ExprKind::LITERAL_STRING &&
+                    x->kind != ExprKind::LITERAL_BOOL) flat_literal = false;
+            ScopedRcEscape _esc(this, flat_literal ? false : rc_escape != 0);
             ScopedLeafTag _lt(this, expr.args[1]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
             b = codegen_expr(*expr.args[1]);
         }
@@ -28650,6 +28733,11 @@ bool LLVMCodegen::hands_on_cells(const Expr& e) {
 void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
     if (!rc_on || std::getenv("JDB_NO_STROWN")) return;
     std::unordered_set<std::string> candidates, banned;
+    // Locals a FUNC returns, the calls they are assigned from, and those
+    // written in a way that leaves them without texts of their own.
+    std::unordered_set<std::string> returned, mixed;
+    std::unordered_map<std::string, int> assigned_kind;
+    lent_locals.clear();
     std::string cur_fn;
     auto K = [&](const std::string& n) { return owner_key(cur_fn, n); };
     auto is_var = [](const Expr* e) { return e && e->kind == ExprKind::VARIABLE; };
@@ -28694,6 +28782,7 @@ void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
             // PUSH only grows the array it is handed, and a string pushed
             // into an owner's array goes in as a copy.
             if (up == "PUSH" && e.args.size() == 2) {
+                if (is_var(e.args[0].get())) mixed.insert(K(e.args[0]->str_val));
                 if (e.args[0] && !is_var(e.args[0].get())) scan(*e.args[0], true);
                 if (e.args[1]) scan(*e.args[1], true);
                 return;
@@ -28722,6 +28811,12 @@ void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
         if (assigns && s.expr && !s.var_name.empty() &&
             (s.expr->kind == ExprKind::CALL || s.expr->kind == ExprKind::ARRAY_LITERAL))
             candidates.insert(K(s.var_name));
+        if (assigns && s.expr && !s.var_name.empty()) {
+            int how = lend_kind(*s.expr);
+            auto at = assigned_kind.emplace(K(s.var_name), how).first;
+            if (!how || at->second != how) mixed.insert(K(s.var_name));
+        }
+        if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty()) mixed.insert(K(s.var_name));
         // A builtin that hands on cells of an argument (TAKE, DROP, SORT,
         // FILTER...) answers texts another array still holds; the
         // assignment copies them in (see hands_on_cells), so the name stays
@@ -28732,7 +28827,17 @@ void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
             (s.index_chain.size() != 1 || !s.label.empty() || !s.print_exprs.empty()))
             banned.insert(K(s.var_name));
         if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) banned.insert(K(s.label));
-        if (s.expr) {
+        // A local handed back by its FUNC: the call site decides about its
+        // texts, so the RETURN itself does not rule it out.
+        bool hands_back = false;
+        if (s.kind == StmtKind::RETURN && s.expr && is_var(s.expr.get()) && fn &&
+            fn->kind == StmtKind::FUNCTION && fn_local_names(*fn).count(s.expr->str_val)) {
+            hands_back = true;
+            for (auto& p : fn->params())
+                if (p.name == s.expr->str_val) hands_back = false;
+        }
+        if (hands_back) returned.insert(K(s.expr->str_val));
+        else if (s.expr) {
             bool copies = false;
             if (assigns && s.expr->kind == ExprKind::INDEX && !s.var_name.empty() &&
                 s.var_name.back() == '$') {
@@ -28772,8 +28877,11 @@ void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
         }
         walk(*stmt, nullptr);
     }
-    for (auto& c : candidates)
-        if (!banned.count(c)) cell_owner_vars.insert(c);
+    for (auto& c : candidates) {
+        if (banned.count(c)) continue;
+        if (!returned.count(c)) cell_owner_vars.insert(c);
+        else if (!mixed.count(c)) lent_locals[c] = assigned_kind[c];
+    }
 }
 
 // The array of such a variable is reachable through that one name only: it

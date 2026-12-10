@@ -513,6 +513,8 @@ private:
         // array it answers was allocated for this read alone (a copy out of
         // a VM object). drop_read_temp releases it after a reading consumer.
         LLVMValueRef fresh_ptr = nullptr;
+        // An array whose texts this expression made for it.
+        bool fresh_texts = false;
         // An array or map this call built for its caller alone (the bridge
         // copies every answer); the caller registers it with the counts.
         bool fresh_container = false;
@@ -760,6 +762,8 @@ private:
     // an array the bridge built for one of them takes its strings with it
     // when it is freed.
     std::unordered_set<std::string> cell_owner_vars;
+    // Locals a FUNC returns whose texts its call site may take, by kind.
+    std::unordered_map<std::string, int> lent_locals;
     const Expr* cell_owner_rhs = nullptr;
     // Whether the call being compiled answers into a place that escapes the
     // counts, as the statement around it sees it (inside the call the
@@ -810,6 +814,10 @@ private:
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
     void scan_cell_owners(const std::vector<StmtPtr>& program);
     bool hands_on_cells(const Expr& e);
+    int lend_kind(const Expr& e);
+    void if_array(const TypedValue& tv, const std::function<void(LLVMValueRef)>& call);
+    void rc_lend_texts(const TypedValue& tv, int how);
+    void rc_claim_texts(const TypedValue& tv);
     bool reverse_of_cells(const Expr& e);
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
