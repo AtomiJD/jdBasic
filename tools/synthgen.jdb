@@ -839,7 +839,9 @@ ENDFUNC
 ' What makes a program worth a look, or "": the interpreter or the
 ' compiler died on it, or both ran it and the compiled program answered
 ' something else. A refusal by -c under STRICT is the program's fault, and
-' so is an interpreter or compiler that ran out of the CHILD_MB it was given.
+' so is an interpreter or compiler that ran out of the CHILD_MB it was given,
+' and a compiled program that stops at a feature -c reports as
+' interpreter-only when it is reached.
 FUNC OutOfMemory(out$)
     RETURN INSTR(out$, "bad_alloc") >= 0 ORELSE INSTR(LCASE$(out$), "out of memory") >= 0
 ENDFUNC
@@ -855,6 +857,7 @@ FUNC FindingKind$(v)
         RETURN ""
     ENDIF
     IF v{"green"} ORELSE v{"nondet"} ORELSE v{"out_i"} = "" THEN RETURN ""
+    IF INSTR(v{"out_n"}, "is interpreter-only") >= 0 THEN RETURN ""
     RETURN "diverge"
 ENDFUNC
 
