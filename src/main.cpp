@@ -2491,10 +2491,15 @@ int main(int argc, char* argv[]) {
         // the giant on-demand LLM DLLs (ggml/cuda/llama, LoadLibrary'd lazily).
         // A kernel object has no DLL closure and no host to run on.
         if (!kernel_target) try {
+            // The compiler's own folder, from the OS: argv[0] is what the
+            // caller typed (a bare name found on PATH, or a path a WSL shell
+            // gave in its own form).
+            std::string own_dir = jdb_exe_dir();
             std::string self = argv[0];
             size_t s_sep = self.find_last_of("/\\");
-            std::filesystem::path self_dir = (s_sep != std::string::npos)
-                ? self.substr(0, s_sep) : ".";
+            std::filesystem::path self_dir = !own_dir.empty()
+                ? std::filesystem::u8path(own_dir)
+                : std::filesystem::path((s_sep != std::string::npos) ? self.substr(0, s_sep) : ".");
             size_t o_sep = compile_output.find_last_of("/\\");
             std::filesystem::path out_dir = (o_sep != std::string::npos)
                 ? compile_output.substr(0, o_sep) : ".";
