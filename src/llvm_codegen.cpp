@@ -20986,7 +20986,109 @@ LLVMCodegen::TypedValue LLVMCodegen::variant_vm_answer(LLVMValueRef bits, LLVMVa
     return out;
 }
 
+LLVMValueRef LLVMCodegen::holds_array(const TypedValue& v) {
+    auto tag_is = [&](int t) {
+        return LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+                             LLVMConstInt(i32_type, t, 0), "ha_is");
+    };
+    LLVMValueRef hit = tag_is(JD_TAG_ARR);
+    RuntimeFunc* vk = get_runtime_func("__jdrt_val_kind");
+    if (!vk) return hit;
+    // A VM value (a row of a parsed document) names its kind through the VM.
+    LLVMValueRef is_vmh = tag_is(JD_TAG_VM_HANDLE);
+    LLVMBasicBlockRef bb_vmh = LLVMAppendBasicBlock(current_fn, "ha.vmh");
+    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "ha.end");
+    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+    LLVMBuildCondBr(builder, is_vmh, bb_vmh, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_vmh);
+    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type,
+        LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt");
+    LLVMValueRef a[] = { rt, v.val };
+    LLVMValueRef kind = LLVMBuildCall2(builder, vk->fn_type, vk->fn, a, 2, "ha_kind");
+    LLVMValueRef vm_arr = LLVMBuildICmp(builder, LLVMIntEQ, kind,
+        LLVMConstInt(i32_type, kValKindArray, 0), "ha_vmarr");
+    LLVMBuildBr(builder, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_end);
+    LLVMValueRef phi = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "ha");
+    LLVMValueRef vals[] = { hit, vm_arr };
+    LLVMBasicBlockRef bbs[] = { bb_from, bb_vmh };
+    LLVMAddIncoming(phi, vals, bbs, 2);
+    return phi;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::call_vm_tagged(const Expr& expr, const std::string& upper,
+                                                    const std::vector<TypedValue>& args) {
+    auto& fn = runtime_funcs["__jdrt_call_typed_native"];
+    int nargs = (int)args.size();
+    LLVMTypeRef bits_type = LLVMArrayType(i64_type, nargs);
+    LLVMTypeRef tags_type = LLVMArrayType(i32_type, nargs);
+    LLVMValueRef args_p = scratch_alloca(bits_type, "ct_args");
+    LLVMValueRef tags_p = scratch_alloca(tags_type, "ct_tags");
+    for (int i = 0; i < nargs; i++) {
+        auto [bits, tag] = to_tagged_bits(args[i]);
+        LLVMValueRef idx[] = { LLVMConstInt(i32_type, 0, 0), LLVMConstInt(i32_type, i, 0) };
+        LLVMBuildStore(builder, bits, LLVMBuildGEP2(builder, bits_type, args_p, idx, 2, "ct_a"));
+        LLVMBuildStore(builder, tag, LLVMBuildGEP2(builder, tags_type, tags_p, idx, 2, "ct_t"));
+    }
+    LLVMValueRef tag_slot = scratch_alloca(i32_type, "ct_rtag");
+    LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), tag_slot);
+    LLVMValueRef cargs[] = {
+        LLVMBuildLoad2(builder, i8_ptr_type, LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt"),
+        LLVMBuildGlobalStringPtr(builder, upper.c_str(), ".ctfn"),
+        args_p, tags_p, LLVMConstInt(i32_type, nargs, 0), tag_slot };
+    LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, cargs, 6, "ct");
+    // The bridge has copied the arguments; texts made for the call go.
+    for (int i = 0; i < nargs; i++) {
+        drop_fresh_temp(*expr.args[i], args[i]);
+        drop_read_temp(args[i]);
+    }
+    return variant_vm_answer(result, LLVMBuildLoad2(builder, i32_type, tag_slot, "ct_tag"));
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::join_cells_arm(const Expr& expr, TypedValue one,
+                                                    const CellsArm& arm) {
+    LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+    LLVMValueRef no = LLVMConstInt(i1, 0, 0);
+    // An array built for this call is counted before it loses its static kind.
+    if (one.tag == JD_TAG_ARR && one.fresh_container && rc_on && !rc_escape)
+        one.val = rc_born(one.val, JD_TAG_ARR, true);
+    auto [bits, tag] = to_tagged_bits(one);
+    LLVMValueRef from_bridge = one.fresh_ptr ? one.fresh_ptr : no;
+    LLVMValueRef from_heap = one.fresh_native ? one.fresh_native : no;
+    if (one.tag == JD_TAG_STR && (one.owned || expr_yields_fresh_string(expr)))
+        from_heap = LLVMConstInt(i1, 1, 0);
+    LLVMBasicBlockRef bb_one = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "cells.join");
+    LLVMBuildBr(builder, bb_join);
+    LLVMPositionBuilderAtEnd(builder, arm.end);
+    LLVMBuildBr(builder, bb_join);
+    LLVMPositionBuilderAtEnd(builder, bb_join);
+    LLVMBasicBlockRef bbs[] = { arm.end, bb_one };
+    auto phi = [&](LLVMTypeRef type, LLVMValueRef from_arm, LLVMValueRef from_one) {
+        LLVMValueRef p = LLVMBuildPhi(builder, type, "cells");
+        LLVMValueRef vals[] = { from_arm, from_one };
+        LLVMAddIncoming(p, vals, bbs, 2);
+        return p;
+    };
+    LLVMValueRef v = phi(i64_type, arm.answer.val, bits);
+    LLVMValueRef t = phi(i32_type, arm.answer.runtime_tag, tag);
+    TypedValue out{ v, JD_TAG_RUNTIME, t };
+    out.fresh_ptr = phi(i1, arm.answer.fresh_ptr, from_bridge);
+    out.fresh_native = phi(i1, no, from_heap);
+    out.cells_answer = true;
+    return out;
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
+    const CellsArm outer = m_cells_arm;
+    m_cells_arm = {};
+    TypedValue out = codegen_call_body(expr);
+    if (m_cells_arm.end) out = join_cells_arm(expr, out, m_cells_arm);
+    m_cells_arm = outer;
+    return out;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     std::string name = expr.func_name;
     // A preset lives only while this call is generated: whichever path
     // returns, what the general path did not take is gone with it.
@@ -24926,9 +25028,43 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                                                  i8_ptr_type, "map_arg");
             arg_cache[0].tag = JD_TAG_NATIVE_MAP;
         }
+        // An array in a text argument is taken cell by cell wherever it
+        // comes from. The VM answers it from the arguments' tags. The W
+        // twins take no arrays that way.
+        static const std::unordered_set<std::string> no_cells = {
+            "LENW", "INSTRW", "LEFTW$", "RIGHTW$", "MIDW$"};
+        if (rat != reads_as_text.end() && !no_cells.count(upper) &&
+            LLVMGetNamedGlobal(module, "__jdrt_handle")) {
+            bool surely = false;
+            LLVMValueRef maybe = nullptr;
+            for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++) {
+                const TypedValue& a = arg_cache[i];
+                // The paths below take an array as the first text only.
+                if (a.tag == JD_TAG_ARR && i > first_text) surely = true;
+                if (a.tag == JD_TAG_RUNTIME && a.runtime_tag &&
+                    LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind) {
+                    LLVMValueRef is = holds_array(a);
+                    maybe = maybe ? LLVMBuildOr(builder, maybe, is, "cells_any") : is;
+                }
+            }
+            // REPLACE$ over a static array has its own path above.
+            if (surely && !(upper == "REPLACE$" && arg_cache[0].tag == JD_TAG_ARR))
+                return call_vm_tagged(expr, upper, arg_cache);
+            if (maybe) {
+                LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlock(current_fn, "cells.arr");
+                LLVMBasicBlockRef bb_one = LLVMAppendBasicBlock(current_fn, "cells.one");
+                LLVMBuildCondBr(builder, maybe, bb_arr, bb_one);
+                LLVMPositionBuilderAtEnd(builder, bb_arr);
+                m_cells_arm.answer = call_vm_tagged(expr, upper, arg_cache);
+                m_cells_arm.end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_one);
+            }
+        }
         if (rat != reads_as_text.end())
             for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++)
-                arg_cache[i] = scalar_text(arg_cache[i], i < text_cell.size() && text_cell[i]);
+                // Past the branch above, an inner call's answer is no array.
+                arg_cache[i] = scalar_text(arg_cache[i],
+                    (i < text_cell.size() && text_cell[i]) || arg_cache[i].cells_answer);
     }
 
     // A string array built for this call alone, which the call only reads

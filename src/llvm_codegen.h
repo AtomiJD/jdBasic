@@ -536,11 +536,27 @@ private:
         // index into the cell asks the array for the cell's kind.
         LLVMValueRef cell_arr = nullptr;
         LLVMValueRef cell_idx = nullptr;
+        // The joined answer of a call that takes an array or one text.
+        bool cells_answer = false;
     };
     // An argument a builtin's own path already evaluated before it fell
     // through to the general call: the general path takes it from here
     // instead of evaluating it a second time.
     std::unordered_map<const Expr*, TypedValue> call_arg_preset;
+    // The branch of the call being generated that took an array in a text
+    // argument to the VM; codegen_call joins it with the one-value branch.
+    struct CellsArm {
+        LLVMBasicBlockRef end = nullptr;
+        TypedValue answer{};
+    };
+    CellsArm m_cells_arm;
+    TypedValue codegen_call_body(const Expr& expr);
+    TypedValue join_cells_arm(const Expr& expr, TypedValue one, const CellsArm& arm);
+    // i1: a value that carries its kind holds an array.
+    LLVMValueRef holds_array(const TypedValue& v);
+    // The call run in the VM on arguments already evaluated, each with its tag.
+    TypedValue call_vm_tagged(const Expr& expr, const std::string& upper,
+                              const std::vector<TypedValue>& args);
     // The values of the pipes whose call is being generated, innermost last;
     // a ? placeholder reads the last one.
     std::vector<TypedValue> pipe_values;

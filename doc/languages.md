@@ -2366,7 +2366,7 @@ A JSON object is read as `JSON.PARSE` reads it: nested objects and arrays, numbe
 
 ### String Functions
 
-A number, truth value or date passed where a string function expects a text is read as the text `STR$` gives it, in both backends: `UCASE$(123)` is `"123"`, `INSTR(12345, "3")` is `2`, `REPLACE$("a3b", 3, 4)` is `"a4b"`. This holds for `LEFT$`, `RIGHT$`, `MID$`, their `W` twins, `LENW`, `INSTR`, `INSTRW`, `UCASE$`, `LCASE$`, `UPPER$`, `LOWER$`, `TRIM$`, `LTRIM$`, `RTRIM$`, `ASC`, `REPLACE$`, `STARTSWITH` and `ENDSWITH`. An array is still taken cell by cell.
+A number, truth value or date passed where a string function expects a text is read as the text `STR$` gives it, in both backends: `UCASE$(123)` is `"123"`, `INSTR(12345, "3")` is `2`, `REPLACE$("a3b", 3, 4)` is `"a4b"`. This holds for `LEFT$`, `RIGHT$`, `MID$`, their `W` twins, `LENW`, `INSTR`, `INSTRW`, `UCASE$`, `LCASE$`, `UPPER$`, `LOWER$`, `TRIM$`, `LTRIM$`, `RTRIM$`, `ASC`, `REPLACE$`, `STARTSWITH` and `ENDSWITH`. An array is still taken cell by cell, wherever it comes from: a variable, a map key, a function's answer or a row of a table such as `tbl[0]` (`LENW` and the `W` twins excepted).
 
 * **`LEFT$(str$, n)`**, **`RIGHT$(str$, n)`**, **`MID$(str$, start, [len])`**: Extracts parts of a string. The start position is 0-based. A number passed as the text is turned into its string form, and a start past the end answers an empty string.
 * **`LEN(expression)`**: Returns a scalar length. For strings, the byte count; for maps, the number of keys; for arrays, the element count of the outermost dimension. Always returns a scalar; use `LENV` when you need the full shape of a nested array.
