@@ -1,0 +1,210 @@
+' A date that a FUNC declared AS VARIANT hands to AGG or SELECT through a
+' funcref stays a date.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+SUB CheckDate(cell AS VARIANT, expected AS STRING, what AS STRING)
+    Check(TYPEOF(cell) = "DATE", what + ": TYPEOF of the cell is DATE")
+    Check(STR$(cell) = expected, what + ": STR$ shows date and time " + expected)
+    Check(Shown(cell) = expected, what + ": PRINT shows date and time " + expected)
+ENDSUB
+
+DIM d1 AS DATE = CVDATE("2026-01-02 10:00:00")
+DIM d2 AS DATE = CVDATE("2026-01-03 11:30:00")
+DIM d3 AS DATE = CVDATE("2026-03-04 12:00:15")
+DIM d4 AS DATE = CVDATE("2026-08-05 23:59:59")
+
+DIM keys AS ARRAY = ["a", "b", "a", "b"]
+DIM dates AS ARRAY = [d1, d2, d3, d4]
+DIM holder AS MAP = {}
+holder{"due"} = CVDATE("2026-02-01 08:15:00")
+
+FUNC Earliest(g AS ARRAY) AS VARIANT
+    RETURN g[0]
+ENDFUNC
+FUNC Latest(g AS ARRAY) AS VARIANT
+    RETURN g[LEN(g) - 1]
+ENDFUNC
+FUNC FromField(g AS ARRAY) AS VARIANT
+    RETURN holder{"due"}
+ENDFUNC
+FUNC FromLiteral(g AS ARRAY) AS VARIANT
+    RETURN CVDATE("2026-07-08 09:10:11")
+ENDFUNC
+FUNC FromVariable(g AS ARRAY) AS VARIANT
+    DIM held AS VARIANT = g[0]
+    RETURN held
+ENDFUNC
+FUNC FromExpression(g AS ARRAY) AS VARIANT
+    RETURN DATEADD("D", 1, g[0])
+ENDFUNC
+FUNC FromCall(g AS ARRAY) AS VARIANT
+    RETURN Latest(g)
+ENDFUNC
+FUNC FromGlobalCell(g AS ARRAY) AS VARIANT
+    RETURN dates[3]
+ENDFUNC
+FUNC CountOrDate(g AS ARRAY) AS VARIANT
+    IF DAY(g[0]) = 2 THEN RETURN LEN(g)
+    RETURN g[0]
+ENDFUNC
+FUNC DateOrCount(g AS ARRAY) AS VARIANT
+    IF DAY(g[0]) = 2 THEN RETURN g[0]
+    RETURN LEN(g)
+ENDFUNC
+FUNC PickDate(idx AS INTEGER) AS VARIANT
+    RETURN dates[idx]
+ENDFUNC
+
+' AGG, a cell of the group
+DIM first AS ARRAY = AGG(keys, dates, Earliest@)
+CheckDate(first[0][1], "2026-01-02 10:00:00", "AGG g[0], first group")
+CheckDate(first[1][1], "2026-01-03 11:30:00", "AGG g[0], last group")
+Check(Shown(first) = "[[a, 2026-01-02 10:00:00], [b, 2026-01-03 11:30:00]]", "AGG g[0]: the table shows dates")
+Check(Shown(STR$(first)) = "[[a, 2026-01-02 10:00:00], [b, 2026-01-03 11:30:00]]", "AGG g[0]: STR$ of the table shows dates")
+
+DIM last AS ARRAY = AGG(keys, dates, Latest@)
+CheckDate(last[0][1], "2026-03-04 12:00:15", "AGG g[LEN(g)-1], first group")
+CheckDate(last[1][1], "2026-08-05 23:59:59", "AGG g[LEN(g)-1], last group")
+
+DIM lone AS ARRAY = AGG(["only"], [d3], Earliest@)
+CheckDate(lone[0][1], "2026-03-04 12:00:15", "AGG over one element")
+
+' stored in AS ARRAY and read back
+Check(YEAR(first[0][1]) = 2026, "YEAR reads the stored date cell")
+Check(DAY(first[0][1]) = 2, "DAY reads the stored date cell of the first group")
+Check(DAY(last[1][1]) = 5, "DAY reads the stored date cell of the last group")
+
+DIM taken AS VARIANT = first[1][1]
+CheckDate(taken, "2026-01-03 11:30:00", "the result cell read into a VARIANT")
+DIM box AS MAP = {}
+box{"when"} = last[0][1]
+CheckDate(box{"when"}, "2026-03-04 12:00:15", "the result cell written into a map field")
+
+' AGG, a date from elsewhere
+DIM fielded AS ARRAY = AGG(keys, dates, FromField@)
+CheckDate(fielded[0][1], "2026-02-01 08:15:00", "AGG, a map field, first group")
+CheckDate(fielded[1][1], "2026-02-01 08:15:00", "AGG, a map field, last group")
+
+DIM lit AS ARRAY = AGG(keys, dates, FromLiteral@)
+CheckDate(lit[1][1], "2026-07-08 09:10:11", "AGG, a date made from a literal")
+DIM viaVar AS ARRAY = AGG(keys, dates, FromVariable@)
+CheckDate(viaVar[1][1], "2026-01-03 11:30:00", "AGG, a date held in a VARIANT")
+DIM shifted AS ARRAY = AGG(keys, dates, FromExpression@)
+CheckDate(shifted[0][1], "2026-01-03 10:00:00", "AGG, a date from an expression")
+DIM called AS ARRAY = AGG(keys, dates, FromCall@)
+CheckDate(called[0][1], "2026-03-04 12:00:15", "AGG, the answer of a function call")
+DIM celled AS ARRAY = AGG(keys, dates, FromGlobalCell@)
+CheckDate(celled[0][1], "2026-08-05 23:59:59", "AGG, a cell of a global array")
+
+' each cell keeps its own kind
+DIM mixed AS ARRAY = AGG(keys, dates, CountOrDate@)
+Check(Shown(mixed) = "[[a, 2], [b, 2026-01-03 11:30:00]]", "AGG, number then date: the table shows each kind")
+Check(TYPEOF(mixed[0][1]) <> "DATE", "AGG, number then date: the number cell is not a DATE")
+Check(mixed[0][1] = 2, "AGG, number then date: the number cell is 2")
+CheckDate(mixed[1][1], "2026-01-03 11:30:00", "AGG, number then date: the date cell")
+
+DIM mixedBack AS ARRAY = AGG(keys, dates, DateOrCount@)
+CheckDate(mixedBack[0][1], "2026-01-02 10:00:00", "AGG, date then number: the date cell")
+Check(TYPEOF(mixedBack[1][1]) <> "DATE", "AGG, date then number: the number cell is not a DATE")
+Check(STR$(mixedBack[1][1]) = "2", "AGG, date then number: the number cell shows 2")
+
+' SELECT with an INTEGER parameter
+DIM picked AS ARRAY = SELECT(PickDate@, [0, 1, 3])
+CheckDate(picked[0], "2026-01-02 10:00:00", "SELECT, first cell")
+CheckDate(picked[1], "2026-01-03 11:30:00", "SELECT, middle cell")
+CheckDate(picked[2], "2026-08-05 23:59:59", "SELECT, last cell")
+Check(Shown(picked) = "[2026-01-02 10:00:00, 2026-01-03 11:30:00, 2026-08-05 23:59:59]", "SELECT: the array shows dates")
+Check(YEAR(picked[2]) = 2026, "SELECT: YEAR reads the date cell")
+Check(DAY(picked[2]) = 5, "SELECT: DAY reads the date cell")
+
+DIM lastIdx AS INTEGER = 2
+DIM pickedOne AS ARRAY = SELECT(PickDate@, [lastIdx + 1])
+CheckDate(pickedOne[0], "2026-08-05 23:59:59", "SELECT over one element given by an expression")
+
+' from inside a FUNC
+FUNC AggInside() AS STRING
+    DIM r AS ARRAY = AGG(keys, dates, Latest@)
+    RETURN TYPEOF(r[0][1]) + " " + STR$(r[0][1]) + " " + STR$(DAY(r[1][1]))
+ENDFUNC
+FUNC SelectInside() AS STRING
+    DIM r AS ARRAY = SELECT(PickDate@, [2])
+    RETURN TYPEOF(r[0]) + " " + STR$(r[0])
+ENDFUNC
+Check(AggInside() = "DATE 2026-03-04 12:00:15 5", "AGG inside a FUNC gives date cells")
+Check(SelectInside() = "DATE 2026-03-04 12:00:15", "SELECT inside a FUNC gives date cells")
+
+' a direct call
+DIM direct AS VARIANT = Earliest(dates)
+CheckDate(direct, "2026-01-02 10:00:00", "direct call of a FUNC AS VARIANT")
+DIM directPick AS VARIANT = PickDate(1)
+CheckDate(directPick, "2026-01-03 11:30:00", "direct call with an INTEGER argument")
+
+' numbers, texts, truth values and maps
+FUNC NumberOf(g AS ARRAY) AS VARIANT
+    RETURN LEN(g) * 10 + 0.5
+ENDFUNC
+FUNC ZeroOf(g AS ARRAY) AS VARIANT
+    RETURN 0
+ENDFUNC
+FUNC TextOf(g AS ARRAY) AS VARIANT
+    RETURN "n" + STR$(LEN(g))
+ENDFUNC
+FUNC EmptyText(g AS ARRAY) AS VARIANT
+    RETURN ""
+ENDFUNC
+FUNC TruthOf(g AS ARRAY) AS VARIANT
+    RETURN DAY(g[0]) = 2
+ENDFUNC
+FUNC MapOf(g AS ARRAY) AS VARIANT
+    DIM m AS MAP = {}
+    m{"n"} = LEN(g)
+    RETURN m
+ENDFUNC
+FUNC Doubled(n AS INTEGER) AS VARIANT
+    RETURN n * 2
+ENDFUNC
+FUNC Named(n AS INTEGER) AS VARIANT
+    RETURN "i" + STR$(n)
+ENDFUNC
+FUNC IsOne(n AS INTEGER) AS VARIANT
+    RETURN n = 1
+ENDFUNC
+FUNC Wrapped(n AS INTEGER) AS VARIANT
+    DIM m AS MAP = {}
+    m{"n"} = n
+    RETURN m
+ENDFUNC
+
+Check(Shown(AGG(keys, dates, NumberOf@)) = "[[a, 20.5], [b, 20.5]]", "AGG, numbers stay numbers")
+Check(Shown(AGG(keys, dates, ZeroOf@)) = "[[a, 0], [b, 0]]", "AGG, zero stays zero")
+Check(Shown(AGG(keys, dates, TextOf@)) = "[[a, n2], [b, n2]]", "AGG, texts stay texts")
+Check(Shown(AGG(keys, dates, EmptyText@)) = "[[a, ], [b, ]]", "AGG, an empty text stays empty")
+Check(Shown(AGG(keys, dates, TruthOf@)) = "[[a, TRUE], [b, FALSE]]", "AGG, truth values stay truth values")
+DIM maps AS ARRAY = AGG(keys, dates, MapOf@)
+Check(Shown(maps) = "[[a, {" + CHR$(34) + "n" + CHR$(34) + ": 2}], [b, {" + CHR$(34) + "n" + CHR$(34) + ": 2}]]", "AGG, maps stay maps")
+
+Check(Shown(SELECT(Doubled@, [0, 4])) = "[0, 8]", "SELECT, numbers stay numbers")
+Check(Shown(SELECT(Named@, [1, 2])) = "[i1, i2]", "SELECT, texts stay texts")
+Check(Shown(SELECT(IsOne@, [1, 2])) = "[TRUE, FALSE]", "SELECT, truth values stay truth values")
+Check(Shown(SELECT(Wrapped@, [7])) = "[{" + CHR$(34) + "n" + CHR$(34) + ": 7}]", "SELECT, maps stay maps")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -17085,8 +17085,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (ret_wire_dyn) {
                     LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, ret_wire_dyn,
                         LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "lret_isbool");
-                    kind = LLVMBuildSelect(builder, is_bool, ret_wire_dyn,
-                                           funcref_wire_tag(ret_wire_dyn), "lret_kind");
+                    LLVMValueRef is_date = LLVMBuildICmp(builder, LLVMIntEQ, ret_wire_dyn,
+                        LLVMConstInt(i32_type, JD_TAG_DATE, 0), "lret_isdate");
+                    kind = LLVMBuildSelect(builder,
+                        LLVMBuildOr(builder, is_bool, is_date, "lret_keep"),
+                        ret_wire_dyn, funcref_wire_tag(ret_wire_dyn), "lret_kind");
                 } else if (ret_wire == JD_TAG_STR || ret_wire == JD_TAG_ARR ||
                            ret_wire == JD_TAG_NATIVE_MAP || ret_wire == JD_TAG_VM_HANDLE ||
                            ret_wire == JD_TAG_BOOL)
@@ -20857,8 +20860,11 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         LLVMBuildStore(builder, r.runtime_tag, funcref_ret_channel());
         LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
             LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "w_isbool");
-        hof_kind = LLVMBuildSelect(builder, is_bool, r.runtime_tag,
-                                   funcref_wire_tag(r.runtime_tag), "w_kind");
+        // A truth value or date keeps its kind in the loop's record.
+        LLVMValueRef is_date = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_DATE, 0), "w_isdate");
+        hof_kind = LLVMBuildSelect(builder, LLVMBuildOr(builder, is_bool, is_date, "w_keep"),
+                                   r.runtime_tag, funcref_wire_tag(r.runtime_tag), "w_kind");
         // jdrt_async_spawn reads the bits with the tag left in the channel.
         ret_val = to_bridge && LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMIntegerTypeKind
             ? pun_i64_to_f64(r.val) : funcref_wire_bits(r);
