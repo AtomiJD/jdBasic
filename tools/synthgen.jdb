@@ -42,7 +42,9 @@
 '
 ' Environment: ANTHROPIC_API_KEY, SYNTH_MODEL (claude-opus-5-5),
 ' SYNTH_EFFORT (high), SYNTH_BIN (build; a folder relative to the repo),
-' HUNT_URL, HUNT_CHILD_MB (4096: the address space each run, compile and
+' HUNT_URL, HUNT_SYSTEM_FILE (system prompt), HUNT_BODY (JSON fields added
+' to each request), HUNT_MAX_TOKENS (1500), HUNT_RAW_DIR (folder that gets
+' every answer as it came, with task, finish reason and verdict), HUNT_CHILD_MB (4096: the address space each run, compile and
 ' compiled program may take on Linux and macOS, so one program that asks
 ' for more ends alone instead of taking the hunt down with it).
 
@@ -697,6 +699,9 @@ ENDSUB
 
 DIM HUNT_DIR$ = SYNTH_DIR$ + "/divergent/hunt"
 DIM HUNT_KEEP = 2
+DIM HUNT_MODEL$ = ""
+DIM HUNT_FINISH$ = ""
+DIM HUNT_ANSWER$ = ""
 
 ' A request in the words the local model was trained on: one or two
 ' headings of a topic and a setting.
@@ -789,15 +794,30 @@ FUNC VariantTyped$(code$)
     RETURN JOIN(rows, CHR$(10))
 ENDFUNC
 
-' One program from an OpenAI-compatible server, "" when it fails.
+' One program from an OpenAI-compatible server, "" when it fails. The
+' system prompt is the text of HUNT_SYSTEM_FILE when set; HUNT_BODY is a
+' JSON object whose fields go into the request as they are (sampling,
+' chat_template_kwargs); HUNT_MAX_TOKENS replaces 1500. The model's name
+' from the answer lands in HUNT_MODEL$, its finish_reason in HUNT_FINISH$
+' and the unstripped answer in HUNT_ANSWER$.
 FUNC LocalProgram$(url$, task$)
-    DIM sys_m = {"role": "system", "content": "You are a jdBasic coding assistant. Write correct, idiomatic jdBasic."}
+    DIM sys_text$ = "You are a jdBasic coding assistant. Write correct, idiomatic jdBasic."
+    IF GETENV$("HUNT_SYSTEM_FILE") <> "" THEN sys_text$ = TXTREADER$(GETENV$("HUNT_SYSTEM_FILE"))
+    DIM sys_m = {"role": "system", "content": sys_text$}
     DIM user_m = {"role": "user", "content": "Write a jdBasic program that does the following: " + task$}
-    DIM body$ = JSON.STRINGIFY$({"messages": [sys_m, user_m], "max_tokens": 1500, "temperature": 0.9})
+    DIM request = {"messages": [sys_m, user_m], "max_tokens": 1500, "temperature": 0.9}
+    IF VAL(GETENV$("HUNT_MAX_TOKENS")) > 0 THEN request{"max_tokens"} = VAL(GETENV$("HUNT_MAX_TOKENS"))
+    IF GETENV$("HUNT_BODY") <> "" THEN
+        DIM extra = JSON.PARSE(GETENV$("HUNT_BODY"))
+        FOR EACH field$ IN MAP.KEYS(extra)
+            request{field$} = extra{field$}
+        NEXT
+    ENDIF
+    DIM body$ = JSON.STRINGIFY$(request)
     DIM reply$ = ""
     TRY
         HTTP.CLEARHEADERS()
-        HTTP.SETTIMEOUT(240)
+        HTTP.SETTIMEOUT(600)
         reply$ = HTTP.POST$(url$ + "/v1/chat/completions", body$, "application/json")
     CATCH
         PRINT "model call failed: "; ERRMSG$
@@ -805,7 +825,11 @@ FUNC LocalProgram$(url$, task$)
     ENDTRY
     DIM code$ = ""
     TRY
-        code$ = "" + JSON.PARSE(reply$){"choices"}[0]{"message"}{"content"}
+        DIM answer = JSON.PARSE(reply$)
+        code$ = "" + answer{"choices"}[0]{"message"}{"content"}
+        HUNT_MODEL$ = "" + (answer{"model"} ?? "")
+        HUNT_FINISH$ = "" + (answer{"choices"}[0]{"finish_reason"} ?? "")
+        HUNT_ANSWER$ = code$
     CATCH
         RETURN ""
     ENDTRY
@@ -951,23 +975,34 @@ SUB DoHunt(tag$, n_wanted)
     MakeDir(WORK_DIR$)
     MakeDir(SYNTH_DIR$ + "/divergent")
     MakeDir(HUNT_DIR$)
+    DIM raw_dir$ = GETENV$("HUNT_RAW_DIR")
+    IF raw_dir$ <> "" THEN MakeDir(raw_dir$)
     DIM sig_path$ = SYNTH_DIR$ + "/hunt_sigs.json"
     DIM sigs = {}
     IF FILE.EXISTS(sig_path$) THEN sigs = JSON.PARSE(TXTREADER$(sig_path$))
     DIM commit$ = TRIM$(Shell("git rev-parse --short HEAD"){"output"})
     DIM rng = RNG.NEW(OS.PID() * 7919 + INT(TICK()) MOD 100000)
-    DIM counts = {"programs": 0, "empty": 0, "unsafe": 0, "lint": 0, "interp": 0, "compile": 0, "green": 0, "nondet": 0, "finds": 0, "kept": 0, "lines_before": 0, "lines_after": 0}
+    DIM counts = {"programs": 0, "empty": 0, "unsafe": 0, "lint": 0, "interp": 0, "compile": 0, "green": 0, "nondet": 0, "finds": 0, "kept": 0, "lines_before": 0, "lines_after": 0, "variant_typed": 0, "truncated": 0, "ms_model": 0, "ms_verify": 0, "ms_reduce": 0}
     DIM stamp$ = FORMAT_DATE$(NOW(), "%Y%m%d_%H%M%S")
     DIM i = 0
     FOR i = 1 TO n_wanted
         DIM task$ = HuntTask$(rng)
-        DIM code$ = VariantTyped$(LocalProgram$(url$, task$))
+        DIM t0 = TICK()
+        HUNT_FINISH$ = ""
+        HUNT_ANSWER$ = ""
+        DIM raw$ = LocalProgram$(url$, task$)
+        counts{"ms_model"} = counts{"ms_model"} + (TICK() - t0)
+        IF HUNT_FINISH$ = "length" THEN Bump(counts, "truncated")
+        DIM code$ = VariantTyped$(raw$)
         IF TRIM$(code$) = "" THEN
             Bump(counts, "empty")
             CONTINUEFOR
         ENDIF
+        IF code$ <> raw$ THEN Bump(counts, "variant_typed")
         DIM name$ = tag$ + "_" + stamp$ + "_" + STR$(i)
+        t0 = TICK()
         DIM v = Verdict(name$, code$)
+        counts{"ms_verify"} = counts{"ms_verify"} + (TICK() - t0)
         IF FILE.EXISTS(WORK_DIR$ + "/" + name$ + ".jdb") THEN KILL WORK_DIR$ + "/" + name$ + ".jdb"
         Bump(counts, "programs")
         IF STARTSWITH(v{"detail"}, "unsafe") THEN Bump(counts, "unsafe")
@@ -989,7 +1024,9 @@ SUB DoHunt(tag$, n_wanted)
             mark$ = "FIND " + kind$ + " " + key$ + " #" + STR$(seen + 1)
             IF seen < HUNT_KEEP THEN
                 DIM base$ = HUNT_DIR$ + "/" + key$ + "_" + STR$(seen + 1)
+                t0 = TICK()
                 DIM small$ = Reduce$(code$, kind$, sig$)
+                counts{"ms_reduce"} = counts{"ms_reduce"} + (TICK() - t0)
                 DIM small_v = v
                 IF small$ <> code$ THEN
                     small_v = Verdict(tag$ + "_min_" + key$, small$)
@@ -1007,9 +1044,11 @@ SUB DoHunt(tag$, n_wanted)
             TXTWRITER sig_path$, JSON.STRINGIFY$(sigs)
         ENDIF
         PRINT name$; "  "; mark$
+        IF raw_dir$ <> "" THEN TXTWRITER raw_dir$ + "/" + name$ + ".md", "task: " + task$ + CHR$(10) + "finish: " + HUNT_FINISH$ + CHR$(10) + "verdict: " + mark$ + " " + v{"detail"} + CHR$(10) + CHR$(10) + HUNT_ANSWER$
     NEXT
     counts{"when"} = stamp$
     counts{"commit"} = commit$
+    counts{"model"} = HUNT_MODEL$
     TXTWRITER SYNTH_DIR$ + "/hunt_" + tag$ + ".stats.jsonl", JSON.STRINGIFY$(counts) + CHR$(10), TRUE
     PRINT JSON.STRINGIFY$(counts)
 ENDSUB
