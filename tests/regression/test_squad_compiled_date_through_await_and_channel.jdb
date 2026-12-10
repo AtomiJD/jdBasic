@@ -1,0 +1,1019 @@
+' A date value that is sent through a channel, or answered by an ASYNC FUNC
+' declared AS VARIANT, is the same date on the receiving side, compiled as
+' interpreted: it reads as YYYY-MM-DD HH:MM:SS and TYPEOF answers DATE.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    Check(got$ = want$, label$ + " (want [" + want$ + "], got [" + got$ + "])")
+ENDSUB
+
+FUNC Chomp$(s$ AS STRING) AS STRING
+    RETURN REPLACE$(REPLACE$(s$, CHR$(13), ""), CHR$(10), "")
+ENDFUNC
+
+SUB TakeInSub(p AS VARIANT, want$ AS STRING, label$ AS STRING)
+    Same(STR$(p), want$, label$ + ": STR$ of the parameter is the date")
+    Same(TYPEOF(p), "DATE", label$ + ": TYPEOF of the parameter is DATE")
+ENDSUB
+
+FUNC TakeInFunc$(p AS VARIANT) AS STRING
+    RETURN TYPEOF(p) + " " + STR$(p)
+ENDFUNC
+
+FUNC MakeDate() AS DATE
+    RETURN CVDATE("2026-01-02 10:30:00")
+ENDFUNC
+
+ASYNC FUNC GiveDate() AS VARIANT
+    RETURN CVDATE("2026-01-02 10:30:00")
+ENDFUNC
+
+ASYNC FUNC Echo(p AS VARIANT) AS VARIANT
+    RETURN p
+ENDFUNC
+
+
+' ---- CHAN.RECV(ch) inside a SUB ----
+
+SUB InsideRECV()
+    DIM ch AS DOUBLE = CHAN.OPEN(4)
+    CHAN.SEND ch, MakeDate()
+    OUTPUT.CAPTURE_BEGIN
+    PRINT CHAN.RECV(ch)
+    DIM shownInRECV$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInRECV$), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): PRINT of the call directly shows the date")
+    CHAN.SEND ch, MakeDate()
+    Same(TYPEOF(CHAN.RECV(ch)), "DATE", "in a SUB, CHAN.RECV(ch): TYPEOF of the call directly is DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM vInRECV AS VARIANT = CHAN.RECV(ch)
+    Same(STR$(vInRECV), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): DIM v AS VARIANT is the date")
+    Same(TYPEOF(vInRECV), "DATE", "in a SUB, CHAN.RECV(ch): DIM v AS VARIANT keeps TYPEOF DATE")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT vInRECV
+    shownInRECV$ = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInRECV$), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): PRINT of the variable shows the date")
+    DIM plusInRECV AS VARIANT = vInRECV + 86400
+    Same(STR$(plusInRECV), "2026-01-03 10:30:00", "in a SUB, CHAN.RECV(ch): v + 86400 is the date")
+    Same(TYPEOF(plusInRECV), "DATE", "in a SUB, CHAN.RECV(ch): v + 86400 keeps TYPEOF DATE")
+    Same(TYPEOF(vInRECV + 86400), "DATE", "in a SUB, CHAN.RECV(ch): TYPEOF(v + 86400) is DATE")
+    DIM movedInRECV AS VARIANT = DATEADD("D", 1, vInRECV)
+    Same(STR$(movedInRECV), "2026-01-03 10:30:00", "in a SUB, CHAN.RECV(ch): DATEADD(D, 1, v) is the date")
+    Same(TYPEOF(movedInRECV), "DATE", "in a SUB, CHAN.RECV(ch): DATEADD(D, 1, v) keeps TYPEOF DATE")
+    DIM laterInRECV AS VARIANT = "before"
+    CHAN.SEND ch, MakeDate()
+    laterInRECV = CHAN.RECV(ch)
+    Same(STR$(laterInRECV), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): a later v = ... is the date")
+    Same(TYPEOF(laterInRECV), "DATE", "in a SUB, CHAN.RECV(ch): a later v = ... keeps TYPEOF DATE")
+    DIM cellsInRECV AS ARRAY = [0, 0]
+    CHAN.SEND ch, MakeDate()
+    cellsInRECV[0] = CHAN.RECV(ch)
+    Same(STR$(cellsInRECV[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): the first array cell is the date")
+    Same(TYPEOF(cellsInRECV[0]), "DATE", "in a SUB, CHAN.RECV(ch): the first array cell keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    cellsInRECV[1] = CHAN.RECV(ch)
+    Same(STR$(cellsInRECV[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): the last array cell is the date")
+    Same(TYPEOF(cellsInRECV[1]), "DATE", "in a SUB, CHAN.RECV(ch): the last array cell keeps TYPEOF DATE")
+    DIM grownInRECV AS ARRAY = []
+    CHAN.SEND ch, MakeDate()
+    grownInRECV = APPEND(grownInRECV, CHAN.RECV(ch))
+    Same(STR$(grownInRECV[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): APPEND to an empty array is the date")
+    Same(TYPEOF(grownInRECV[0]), "DATE", "in a SUB, CHAN.RECV(ch): APPEND to an empty array keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    grownInRECV = APPEND(grownInRECV, CHAN.RECV(ch))
+    Same(STR$(grownInRECV[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): APPEND to a one element array is the date")
+    Same(TYPEOF(grownInRECV[1]), "DATE", "in a SUB, CHAN.RECV(ch): APPEND to a one element array keeps TYPEOF DATE")
+    DIM fieldsInRECV AS MAP = {}
+    CHAN.SEND ch, MakeDate()
+    fieldsInRECV{"k"} = CHAN.RECV(ch)
+    Same(STR$(fieldsInRECV{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): a new map field is the date")
+    Same(TYPEOF(fieldsInRECV{"k"}), "DATE", "in a SUB, CHAN.RECV(ch): a new map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    fieldsInRECV{"k"} = CHAN.RECV(ch)
+    Same(STR$(fieldsInRECV{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): an overwritten map field is the date")
+    Same(TYPEOF(fieldsInRECV{"k"}), "DATE", "in a SUB, CHAN.RECV(ch): an overwritten map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    TakeInSub(CHAN.RECV(ch), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): as a SUB argument")
+    CHAN.SEND ch, MakeDate()
+    Same(TakeInFunc$(CHAN.RECV(ch)), "DATE 2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): as a FUNC argument is the date")
+    CHAN.SEND ch, MakeDate()
+    Same(STR$(CHAN.RECV(ch)), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): STR$ of the call is the date")
+    CHAN.SEND ch, MakeDate()
+    Same("text" + STR$(CHAN.RECV(ch)), "text2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): text + STR$ of the call holds the date")
+    CHAN.SEND ch, MakeDate()
+    DIM typedInRECV AS DATE = CHAN.RECV(ch)
+    Same(STR$(typedInRECV), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): DIM d AS DATE is the date")
+    Same(TYPEOF(typedInRECV), "DATE", "in a SUB, CHAN.RECV(ch): DIM d AS DATE keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM wordsInRECV AS STRING = CHAN.RECV(ch)
+    Same(wordsInRECV, "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch): DIM s AS STRING holds the date's text")
+    Same(TYPEOF(wordsInRECV), "STRING", "in a SUB, CHAN.RECV(ch): DIM s AS STRING stays a STRING")
+ENDSUB
+InsideRECV()
+
+' ---- CHAN.RECV(ch, timeout_ms) inside a SUB ----
+
+SUB InsideRECVT()
+    DIM ch AS DOUBLE = CHAN.OPEN(4)
+    CHAN.SEND ch, MakeDate()
+    OUTPUT.CAPTURE_BEGIN
+    PRINT CHAN.RECV(ch, 1000)
+    DIM shownInRECVT$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInRECVT$), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): PRINT of the call directly shows the date")
+    CHAN.SEND ch, MakeDate()
+    Same(TYPEOF(CHAN.RECV(ch, 1000)), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): TYPEOF of the call directly is DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM vInRECVT AS VARIANT = CHAN.RECV(ch, 1000)
+    Same(STR$(vInRECVT), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM v AS VARIANT is the date")
+    Same(TYPEOF(vInRECVT), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM v AS VARIANT keeps TYPEOF DATE")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT vInRECVT
+    shownInRECVT$ = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInRECVT$), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): PRINT of the variable shows the date")
+    DIM plusInRECVT AS VARIANT = vInRECVT + 86400
+    Same(STR$(plusInRECVT), "2026-01-03 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): v + 86400 is the date")
+    Same(TYPEOF(plusInRECVT), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): v + 86400 keeps TYPEOF DATE")
+    Same(TYPEOF(vInRECVT + 86400), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): TYPEOF(v + 86400) is DATE")
+    DIM movedInRECVT AS VARIANT = DATEADD("D", 1, vInRECVT)
+    Same(STR$(movedInRECVT), "2026-01-03 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): DATEADD(D, 1, v) is the date")
+    Same(TYPEOF(movedInRECVT), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): DATEADD(D, 1, v) keeps TYPEOF DATE")
+    DIM laterInRECVT AS VARIANT = "before"
+    CHAN.SEND ch, MakeDate()
+    laterInRECVT = CHAN.RECV(ch, 1000)
+    Same(STR$(laterInRECVT), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): a later v = ... is the date")
+    Same(TYPEOF(laterInRECVT), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): a later v = ... keeps TYPEOF DATE")
+    DIM cellsInRECVT AS ARRAY = [0, 0]
+    CHAN.SEND ch, MakeDate()
+    cellsInRECVT[0] = CHAN.RECV(ch, 1000)
+    Same(STR$(cellsInRECVT[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): the first array cell is the date")
+    Same(TYPEOF(cellsInRECVT[0]), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): the first array cell keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    cellsInRECVT[1] = CHAN.RECV(ch, 1000)
+    Same(STR$(cellsInRECVT[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): the last array cell is the date")
+    Same(TYPEOF(cellsInRECVT[1]), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): the last array cell keeps TYPEOF DATE")
+    DIM grownInRECVT AS ARRAY = []
+    CHAN.SEND ch, MakeDate()
+    grownInRECVT = APPEND(grownInRECVT, CHAN.RECV(ch, 1000))
+    Same(STR$(grownInRECVT[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): APPEND to an empty array is the date")
+    Same(TYPEOF(grownInRECVT[0]), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): APPEND to an empty array keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    grownInRECVT = APPEND(grownInRECVT, CHAN.RECV(ch, 1000))
+    Same(STR$(grownInRECVT[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): APPEND to a one element array is the date")
+    Same(TYPEOF(grownInRECVT[1]), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): APPEND to a one element array keeps TYPEOF DATE")
+    DIM fieldsInRECVT AS MAP = {}
+    CHAN.SEND ch, MakeDate()
+    fieldsInRECVT{"k"} = CHAN.RECV(ch, 1000)
+    Same(STR$(fieldsInRECVT{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): a new map field is the date")
+    Same(TYPEOF(fieldsInRECVT{"k"}), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): a new map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    fieldsInRECVT{"k"} = CHAN.RECV(ch, 1000)
+    Same(STR$(fieldsInRECVT{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): an overwritten map field is the date")
+    Same(TYPEOF(fieldsInRECVT{"k"}), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): an overwritten map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    TakeInSub(CHAN.RECV(ch, 1000), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): as a SUB argument")
+    CHAN.SEND ch, MakeDate()
+    Same(TakeInFunc$(CHAN.RECV(ch, 1000)), "DATE 2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): as a FUNC argument is the date")
+    CHAN.SEND ch, MakeDate()
+    Same(STR$(CHAN.RECV(ch, 1000)), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): STR$ of the call is the date")
+    CHAN.SEND ch, MakeDate()
+    Same("text" + STR$(CHAN.RECV(ch, 1000)), "text2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): text + STR$ of the call holds the date")
+    CHAN.SEND ch, MakeDate()
+    DIM typedInRECVT AS DATE = CHAN.RECV(ch, 1000)
+    Same(STR$(typedInRECVT), "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM d AS DATE is the date")
+    Same(TYPEOF(typedInRECVT), "DATE", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM d AS DATE keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM wordsInRECVT AS STRING = CHAN.RECV(ch, 1000)
+    Same(wordsInRECVT, "2026-01-02 10:30:00", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM s AS STRING holds the date's text")
+    Same(TYPEOF(wordsInRECVT), "STRING", "in a SUB, CHAN.RECV(ch, timeout_ms): DIM s AS STRING stays a STRING")
+ENDSUB
+InsideRECVT()
+
+' ---- CHAN.TRY_RECV(ch) inside a SUB ----
+
+SUB InsideTRY()
+    DIM ch AS DOUBLE = CHAN.OPEN(4)
+    CHAN.SEND ch, MakeDate()
+    OUTPUT.CAPTURE_BEGIN
+    PRINT CHAN.TRY_RECV(ch)
+    DIM shownInTRY$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInTRY$), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): PRINT of the call directly shows the date")
+    CHAN.SEND ch, MakeDate()
+    Same(TYPEOF(CHAN.TRY_RECV(ch)), "DATE", "in a SUB, CHAN.TRY_RECV(ch): TYPEOF of the call directly is DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM vInTRY AS VARIANT = CHAN.TRY_RECV(ch)
+    Same(STR$(vInTRY), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): DIM v AS VARIANT is the date")
+    Same(TYPEOF(vInTRY), "DATE", "in a SUB, CHAN.TRY_RECV(ch): DIM v AS VARIANT keeps TYPEOF DATE")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT vInTRY
+    shownInTRY$ = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInTRY$), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): PRINT of the variable shows the date")
+    DIM plusInTRY AS VARIANT = vInTRY + 86400
+    Same(STR$(plusInTRY), "2026-01-03 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): v + 86400 is the date")
+    Same(TYPEOF(plusInTRY), "DATE", "in a SUB, CHAN.TRY_RECV(ch): v + 86400 keeps TYPEOF DATE")
+    Same(TYPEOF(vInTRY + 86400), "DATE", "in a SUB, CHAN.TRY_RECV(ch): TYPEOF(v + 86400) is DATE")
+    DIM movedInTRY AS VARIANT = DATEADD("D", 1, vInTRY)
+    Same(STR$(movedInTRY), "2026-01-03 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): DATEADD(D, 1, v) is the date")
+    Same(TYPEOF(movedInTRY), "DATE", "in a SUB, CHAN.TRY_RECV(ch): DATEADD(D, 1, v) keeps TYPEOF DATE")
+    DIM laterInTRY AS VARIANT = "before"
+    CHAN.SEND ch, MakeDate()
+    laterInTRY = CHAN.TRY_RECV(ch)
+    Same(STR$(laterInTRY), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): a later v = ... is the date")
+    Same(TYPEOF(laterInTRY), "DATE", "in a SUB, CHAN.TRY_RECV(ch): a later v = ... keeps TYPEOF DATE")
+    DIM cellsInTRY AS ARRAY = [0, 0]
+    CHAN.SEND ch, MakeDate()
+    cellsInTRY[0] = CHAN.TRY_RECV(ch)
+    Same(STR$(cellsInTRY[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): the first array cell is the date")
+    Same(TYPEOF(cellsInTRY[0]), "DATE", "in a SUB, CHAN.TRY_RECV(ch): the first array cell keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    cellsInTRY[1] = CHAN.TRY_RECV(ch)
+    Same(STR$(cellsInTRY[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): the last array cell is the date")
+    Same(TYPEOF(cellsInTRY[1]), "DATE", "in a SUB, CHAN.TRY_RECV(ch): the last array cell keeps TYPEOF DATE")
+    DIM grownInTRY AS ARRAY = []
+    CHAN.SEND ch, MakeDate()
+    grownInTRY = APPEND(grownInTRY, CHAN.TRY_RECV(ch))
+    Same(STR$(grownInTRY[0]), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): APPEND to an empty array is the date")
+    Same(TYPEOF(grownInTRY[0]), "DATE", "in a SUB, CHAN.TRY_RECV(ch): APPEND to an empty array keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    grownInTRY = APPEND(grownInTRY, CHAN.TRY_RECV(ch))
+    Same(STR$(grownInTRY[1]), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): APPEND to a one element array is the date")
+    Same(TYPEOF(grownInTRY[1]), "DATE", "in a SUB, CHAN.TRY_RECV(ch): APPEND to a one element array keeps TYPEOF DATE")
+    DIM fieldsInTRY AS MAP = {}
+    CHAN.SEND ch, MakeDate()
+    fieldsInTRY{"k"} = CHAN.TRY_RECV(ch)
+    Same(STR$(fieldsInTRY{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): a new map field is the date")
+    Same(TYPEOF(fieldsInTRY{"k"}), "DATE", "in a SUB, CHAN.TRY_RECV(ch): a new map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    fieldsInTRY{"k"} = CHAN.TRY_RECV(ch)
+    Same(STR$(fieldsInTRY{"k"}), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): an overwritten map field is the date")
+    Same(TYPEOF(fieldsInTRY{"k"}), "DATE", "in a SUB, CHAN.TRY_RECV(ch): an overwritten map field keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    TakeInSub(CHAN.TRY_RECV(ch), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): as a SUB argument")
+    CHAN.SEND ch, MakeDate()
+    Same(TakeInFunc$(CHAN.TRY_RECV(ch)), "DATE 2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): as a FUNC argument is the date")
+    CHAN.SEND ch, MakeDate()
+    Same(STR$(CHAN.TRY_RECV(ch)), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): STR$ of the call is the date")
+    CHAN.SEND ch, MakeDate()
+    Same("text" + STR$(CHAN.TRY_RECV(ch)), "text2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): text + STR$ of the call holds the date")
+    CHAN.SEND ch, MakeDate()
+    DIM typedInTRY AS DATE = CHAN.TRY_RECV(ch)
+    Same(STR$(typedInTRY), "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): DIM d AS DATE is the date")
+    Same(TYPEOF(typedInTRY), "DATE", "in a SUB, CHAN.TRY_RECV(ch): DIM d AS DATE keeps TYPEOF DATE")
+    CHAN.SEND ch, MakeDate()
+    DIM wordsInTRY AS STRING = CHAN.TRY_RECV(ch)
+    Same(wordsInTRY, "2026-01-02 10:30:00", "in a SUB, CHAN.TRY_RECV(ch): DIM s AS STRING holds the date's text")
+    Same(TYPEOF(wordsInTRY), "STRING", "in a SUB, CHAN.TRY_RECV(ch): DIM s AS STRING stays a STRING")
+ENDSUB
+InsideTRY()
+
+' ---- AWAIT t inside a SUB ----
+
+SUB InsideAWAIT()
+    DIM job AS VARIANT = 0
+    job = GiveDate()
+    OUTPUT.CAPTURE_BEGIN
+    PRINT AWAIT job
+    DIM shownInAWAIT$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInAWAIT$), "2026-01-02 10:30:00", "in a SUB, AWAIT t: PRINT of the call directly shows the date")
+    job = GiveDate()
+    Same(TYPEOF(AWAIT job), "DATE", "in a SUB, AWAIT t: TYPEOF of the call directly is DATE")
+    job = GiveDate()
+    DIM vInAWAIT AS VARIANT = AWAIT job
+    Same(STR$(vInAWAIT), "2026-01-02 10:30:00", "in a SUB, AWAIT t: DIM v AS VARIANT is the date")
+    Same(TYPEOF(vInAWAIT), "DATE", "in a SUB, AWAIT t: DIM v AS VARIANT keeps TYPEOF DATE")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT vInAWAIT
+    shownInAWAIT$ = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shownInAWAIT$), "2026-01-02 10:30:00", "in a SUB, AWAIT t: PRINT of the variable shows the date")
+    DIM plusInAWAIT AS VARIANT = vInAWAIT + 86400
+    Same(STR$(plusInAWAIT), "2026-01-03 10:30:00", "in a SUB, AWAIT t: v + 86400 is the date")
+    Same(TYPEOF(plusInAWAIT), "DATE", "in a SUB, AWAIT t: v + 86400 keeps TYPEOF DATE")
+    Same(TYPEOF(vInAWAIT + 86400), "DATE", "in a SUB, AWAIT t: TYPEOF(v + 86400) is DATE")
+    DIM movedInAWAIT AS VARIANT = DATEADD("D", 1, vInAWAIT)
+    Same(STR$(movedInAWAIT), "2026-01-03 10:30:00", "in a SUB, AWAIT t: DATEADD(D, 1, v) is the date")
+    Same(TYPEOF(movedInAWAIT), "DATE", "in a SUB, AWAIT t: DATEADD(D, 1, v) keeps TYPEOF DATE")
+    DIM laterInAWAIT AS VARIANT = "before"
+    job = GiveDate()
+    laterInAWAIT = AWAIT job
+    Same(STR$(laterInAWAIT), "2026-01-02 10:30:00", "in a SUB, AWAIT t: a later v = ... is the date")
+    Same(TYPEOF(laterInAWAIT), "DATE", "in a SUB, AWAIT t: a later v = ... keeps TYPEOF DATE")
+    DIM cellsInAWAIT AS ARRAY = [0, 0]
+    job = GiveDate()
+    cellsInAWAIT[0] = AWAIT job
+    Same(STR$(cellsInAWAIT[0]), "2026-01-02 10:30:00", "in a SUB, AWAIT t: the first array cell is the date")
+    Same(TYPEOF(cellsInAWAIT[0]), "DATE", "in a SUB, AWAIT t: the first array cell keeps TYPEOF DATE")
+    job = GiveDate()
+    cellsInAWAIT[1] = AWAIT job
+    Same(STR$(cellsInAWAIT[1]), "2026-01-02 10:30:00", "in a SUB, AWAIT t: the last array cell is the date")
+    Same(TYPEOF(cellsInAWAIT[1]), "DATE", "in a SUB, AWAIT t: the last array cell keeps TYPEOF DATE")
+    DIM grownInAWAIT AS ARRAY = []
+    job = GiveDate()
+    grownInAWAIT = APPEND(grownInAWAIT, AWAIT job)
+    Same(STR$(grownInAWAIT[0]), "2026-01-02 10:30:00", "in a SUB, AWAIT t: APPEND to an empty array is the date")
+    Same(TYPEOF(grownInAWAIT[0]), "DATE", "in a SUB, AWAIT t: APPEND to an empty array keeps TYPEOF DATE")
+    job = GiveDate()
+    grownInAWAIT = APPEND(grownInAWAIT, AWAIT job)
+    Same(STR$(grownInAWAIT[1]), "2026-01-02 10:30:00", "in a SUB, AWAIT t: APPEND to a one element array is the date")
+    Same(TYPEOF(grownInAWAIT[1]), "DATE", "in a SUB, AWAIT t: APPEND to a one element array keeps TYPEOF DATE")
+    DIM fieldsInAWAIT AS MAP = {}
+    job = GiveDate()
+    fieldsInAWAIT{"k"} = AWAIT job
+    Same(STR$(fieldsInAWAIT{"k"}), "2026-01-02 10:30:00", "in a SUB, AWAIT t: a new map field is the date")
+    Same(TYPEOF(fieldsInAWAIT{"k"}), "DATE", "in a SUB, AWAIT t: a new map field keeps TYPEOF DATE")
+    job = GiveDate()
+    fieldsInAWAIT{"k"} = AWAIT job
+    Same(STR$(fieldsInAWAIT{"k"}), "2026-01-02 10:30:00", "in a SUB, AWAIT t: an overwritten map field is the date")
+    Same(TYPEOF(fieldsInAWAIT{"k"}), "DATE", "in a SUB, AWAIT t: an overwritten map field keeps TYPEOF DATE")
+    job = GiveDate()
+    TakeInSub(AWAIT job, "2026-01-02 10:30:00", "in a SUB, AWAIT t: as a SUB argument")
+    job = GiveDate()
+    Same(TakeInFunc$(AWAIT job), "DATE 2026-01-02 10:30:00", "in a SUB, AWAIT t: as a FUNC argument is the date")
+    job = GiveDate()
+    Same(STR$(AWAIT job), "2026-01-02 10:30:00", "in a SUB, AWAIT t: STR$ of the call is the date")
+    job = GiveDate()
+    Same("text" + STR$(AWAIT job), "text2026-01-02 10:30:00", "in a SUB, AWAIT t: text + STR$ of the call holds the date")
+    job = GiveDate()
+    DIM typedInAWAIT AS DATE = AWAIT job
+    Same(STR$(typedInAWAIT), "2026-01-02 10:30:00", "in a SUB, AWAIT t: DIM d AS DATE is the date")
+    Same(TYPEOF(typedInAWAIT), "DATE", "in a SUB, AWAIT t: DIM d AS DATE keeps TYPEOF DATE")
+    job = GiveDate()
+    DIM wordsInAWAIT AS STRING = AWAIT job
+    Same(wordsInAWAIT, "2026-01-02 10:30:00", "in a SUB, AWAIT t: DIM s AS STRING holds the date's text")
+    Same(TYPEOF(wordsInAWAIT), "STRING", "in a SUB, AWAIT t: DIM s AS STRING stays a STRING")
+ENDSUB
+InsideAWAIT()
+
+' ---- the same in the main program ----
+
+DIM pipe AS DOUBLE = CHAN.OPEN(16)
+DIM job AS VARIANT = 0
+CHAN.SEND pipe, MakeDate()
+OUTPUT.CAPTURE_BEGIN
+PRINT CHAN.RECV(pipe)
+DIM shownTopRECV$ AS STRING = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopRECV$), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): PRINT of the call directly shows the date")
+CHAN.SEND pipe, MakeDate()
+Same(TYPEOF(CHAN.RECV(pipe)), "DATE", "main program, CHAN.RECV(ch): TYPEOF of the call directly is DATE")
+CHAN.SEND pipe, MakeDate()
+DIM vTopRECV AS VARIANT = CHAN.RECV(pipe)
+Same(STR$(vTopRECV), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): DIM v AS VARIANT is the date")
+Same(TYPEOF(vTopRECV), "DATE", "main program, CHAN.RECV(ch): DIM v AS VARIANT keeps TYPEOF DATE")
+OUTPUT.CAPTURE_BEGIN
+PRINT vTopRECV
+shownTopRECV$ = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopRECV$), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): PRINT of the variable shows the date")
+DIM plusTopRECV AS VARIANT = vTopRECV + 86400
+Same(STR$(plusTopRECV), "2026-01-03 10:30:00", "main program, CHAN.RECV(ch): v + 86400 is the date")
+Same(TYPEOF(plusTopRECV), "DATE", "main program, CHAN.RECV(ch): v + 86400 keeps TYPEOF DATE")
+Same(TYPEOF(vTopRECV + 86400), "DATE", "main program, CHAN.RECV(ch): TYPEOF(v + 86400) is DATE")
+DIM movedTopRECV AS VARIANT = DATEADD("D", 1, vTopRECV)
+Same(STR$(movedTopRECV), "2026-01-03 10:30:00", "main program, CHAN.RECV(ch): DATEADD(D, 1, v) is the date")
+Same(TYPEOF(movedTopRECV), "DATE", "main program, CHAN.RECV(ch): DATEADD(D, 1, v) keeps TYPEOF DATE")
+DIM laterTopRECV AS VARIANT = "before"
+CHAN.SEND pipe, MakeDate()
+laterTopRECV = CHAN.RECV(pipe)
+Same(STR$(laterTopRECV), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): a later v = ... is the date")
+Same(TYPEOF(laterTopRECV), "DATE", "main program, CHAN.RECV(ch): a later v = ... keeps TYPEOF DATE")
+DIM cellsTopRECV AS ARRAY = [0, 0]
+CHAN.SEND pipe, MakeDate()
+cellsTopRECV[0] = CHAN.RECV(pipe)
+Same(STR$(cellsTopRECV[0]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): the first array cell is the date")
+Same(TYPEOF(cellsTopRECV[0]), "DATE", "main program, CHAN.RECV(ch): the first array cell keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+cellsTopRECV[1] = CHAN.RECV(pipe)
+Same(STR$(cellsTopRECV[1]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): the last array cell is the date")
+Same(TYPEOF(cellsTopRECV[1]), "DATE", "main program, CHAN.RECV(ch): the last array cell keeps TYPEOF DATE")
+DIM grownTopRECV AS ARRAY = []
+CHAN.SEND pipe, MakeDate()
+grownTopRECV = APPEND(grownTopRECV, CHAN.RECV(pipe))
+Same(STR$(grownTopRECV[0]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): APPEND to an empty array is the date")
+Same(TYPEOF(grownTopRECV[0]), "DATE", "main program, CHAN.RECV(ch): APPEND to an empty array keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+grownTopRECV = APPEND(grownTopRECV, CHAN.RECV(pipe))
+Same(STR$(grownTopRECV[1]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): APPEND to a one element array is the date")
+Same(TYPEOF(grownTopRECV[1]), "DATE", "main program, CHAN.RECV(ch): APPEND to a one element array keeps TYPEOF DATE")
+DIM fieldsTopRECV AS MAP = {}
+CHAN.SEND pipe, MakeDate()
+fieldsTopRECV{"k"} = CHAN.RECV(pipe)
+Same(STR$(fieldsTopRECV{"k"}), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): a new map field is the date")
+Same(TYPEOF(fieldsTopRECV{"k"}), "DATE", "main program, CHAN.RECV(ch): a new map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+fieldsTopRECV{"k"} = CHAN.RECV(pipe)
+Same(STR$(fieldsTopRECV{"k"}), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): an overwritten map field is the date")
+Same(TYPEOF(fieldsTopRECV{"k"}), "DATE", "main program, CHAN.RECV(ch): an overwritten map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+TakeInSub(CHAN.RECV(pipe), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): as a SUB argument")
+CHAN.SEND pipe, MakeDate()
+Same(TakeInFunc$(CHAN.RECV(pipe)), "DATE 2026-01-02 10:30:00", "main program, CHAN.RECV(ch): as a FUNC argument is the date")
+CHAN.SEND pipe, MakeDate()
+Same(STR$(CHAN.RECV(pipe)), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): STR$ of the call is the date")
+CHAN.SEND pipe, MakeDate()
+Same("text" + STR$(CHAN.RECV(pipe)), "text2026-01-02 10:30:00", "main program, CHAN.RECV(ch): text + STR$ of the call holds the date")
+CHAN.SEND pipe, MakeDate()
+DIM typedTopRECV AS DATE = CHAN.RECV(pipe)
+Same(STR$(typedTopRECV), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): DIM d AS DATE is the date")
+Same(TYPEOF(typedTopRECV), "DATE", "main program, CHAN.RECV(ch): DIM d AS DATE keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+DIM wordsTopRECV AS STRING = CHAN.RECV(pipe)
+Same(wordsTopRECV, "2026-01-02 10:30:00", "main program, CHAN.RECV(ch): DIM s AS STRING holds the date's text")
+Same(TYPEOF(wordsTopRECV), "STRING", "main program, CHAN.RECV(ch): DIM s AS STRING stays a STRING")
+CHAN.SEND pipe, MakeDate()
+OUTPUT.CAPTURE_BEGIN
+PRINT CHAN.RECV(pipe, 1000)
+DIM shownTopRECVT$ AS STRING = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopRECVT$), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): PRINT of the call directly shows the date")
+CHAN.SEND pipe, MakeDate()
+Same(TYPEOF(CHAN.RECV(pipe, 1000)), "DATE", "main program, CHAN.RECV(ch, timeout_ms): TYPEOF of the call directly is DATE")
+CHAN.SEND pipe, MakeDate()
+DIM vTopRECVT AS VARIANT = CHAN.RECV(pipe, 1000)
+Same(STR$(vTopRECVT), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): DIM v AS VARIANT is the date")
+Same(TYPEOF(vTopRECVT), "DATE", "main program, CHAN.RECV(ch, timeout_ms): DIM v AS VARIANT keeps TYPEOF DATE")
+OUTPUT.CAPTURE_BEGIN
+PRINT vTopRECVT
+shownTopRECVT$ = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopRECVT$), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): PRINT of the variable shows the date")
+DIM plusTopRECVT AS VARIANT = vTopRECVT + 86400
+Same(STR$(plusTopRECVT), "2026-01-03 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): v + 86400 is the date")
+Same(TYPEOF(plusTopRECVT), "DATE", "main program, CHAN.RECV(ch, timeout_ms): v + 86400 keeps TYPEOF DATE")
+Same(TYPEOF(vTopRECVT + 86400), "DATE", "main program, CHAN.RECV(ch, timeout_ms): TYPEOF(v + 86400) is DATE")
+DIM movedTopRECVT AS VARIANT = DATEADD("D", 1, vTopRECVT)
+Same(STR$(movedTopRECVT), "2026-01-03 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): DATEADD(D, 1, v) is the date")
+Same(TYPEOF(movedTopRECVT), "DATE", "main program, CHAN.RECV(ch, timeout_ms): DATEADD(D, 1, v) keeps TYPEOF DATE")
+DIM laterTopRECVT AS VARIANT = "before"
+CHAN.SEND pipe, MakeDate()
+laterTopRECVT = CHAN.RECV(pipe, 1000)
+Same(STR$(laterTopRECVT), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): a later v = ... is the date")
+Same(TYPEOF(laterTopRECVT), "DATE", "main program, CHAN.RECV(ch, timeout_ms): a later v = ... keeps TYPEOF DATE")
+DIM cellsTopRECVT AS ARRAY = [0, 0]
+CHAN.SEND pipe, MakeDate()
+cellsTopRECVT[0] = CHAN.RECV(pipe, 1000)
+Same(STR$(cellsTopRECVT[0]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): the first array cell is the date")
+Same(TYPEOF(cellsTopRECVT[0]), "DATE", "main program, CHAN.RECV(ch, timeout_ms): the first array cell keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+cellsTopRECVT[1] = CHAN.RECV(pipe, 1000)
+Same(STR$(cellsTopRECVT[1]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): the last array cell is the date")
+Same(TYPEOF(cellsTopRECVT[1]), "DATE", "main program, CHAN.RECV(ch, timeout_ms): the last array cell keeps TYPEOF DATE")
+DIM grownTopRECVT AS ARRAY = []
+CHAN.SEND pipe, MakeDate()
+grownTopRECVT = APPEND(grownTopRECVT, CHAN.RECV(pipe, 1000))
+Same(STR$(grownTopRECVT[0]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): APPEND to an empty array is the date")
+Same(TYPEOF(grownTopRECVT[0]), "DATE", "main program, CHAN.RECV(ch, timeout_ms): APPEND to an empty array keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+grownTopRECVT = APPEND(grownTopRECVT, CHAN.RECV(pipe, 1000))
+Same(STR$(grownTopRECVT[1]), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): APPEND to a one element array is the date")
+Same(TYPEOF(grownTopRECVT[1]), "DATE", "main program, CHAN.RECV(ch, timeout_ms): APPEND to a one element array keeps TYPEOF DATE")
+DIM fieldsTopRECVT AS MAP = {}
+CHAN.SEND pipe, MakeDate()
+fieldsTopRECVT{"k"} = CHAN.RECV(pipe, 1000)
+Same(STR$(fieldsTopRECVT{"k"}), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): a new map field is the date")
+Same(TYPEOF(fieldsTopRECVT{"k"}), "DATE", "main program, CHAN.RECV(ch, timeout_ms): a new map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+fieldsTopRECVT{"k"} = CHAN.RECV(pipe, 1000)
+Same(STR$(fieldsTopRECVT{"k"}), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): an overwritten map field is the date")
+Same(TYPEOF(fieldsTopRECVT{"k"}), "DATE", "main program, CHAN.RECV(ch, timeout_ms): an overwritten map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+TakeInSub(CHAN.RECV(pipe, 1000), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): as a SUB argument")
+CHAN.SEND pipe, MakeDate()
+Same(TakeInFunc$(CHAN.RECV(pipe, 1000)), "DATE 2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): as a FUNC argument is the date")
+CHAN.SEND pipe, MakeDate()
+Same(STR$(CHAN.RECV(pipe, 1000)), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): STR$ of the call is the date")
+CHAN.SEND pipe, MakeDate()
+Same("text" + STR$(CHAN.RECV(pipe, 1000)), "text2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): text + STR$ of the call holds the date")
+CHAN.SEND pipe, MakeDate()
+DIM typedTopRECVT AS DATE = CHAN.RECV(pipe, 1000)
+Same(STR$(typedTopRECVT), "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): DIM d AS DATE is the date")
+Same(TYPEOF(typedTopRECVT), "DATE", "main program, CHAN.RECV(ch, timeout_ms): DIM d AS DATE keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+DIM wordsTopRECVT AS STRING = CHAN.RECV(pipe, 1000)
+Same(wordsTopRECVT, "2026-01-02 10:30:00", "main program, CHAN.RECV(ch, timeout_ms): DIM s AS STRING holds the date's text")
+Same(TYPEOF(wordsTopRECVT), "STRING", "main program, CHAN.RECV(ch, timeout_ms): DIM s AS STRING stays a STRING")
+CHAN.SEND pipe, MakeDate()
+OUTPUT.CAPTURE_BEGIN
+PRINT CHAN.TRY_RECV(pipe)
+DIM shownTopTRY$ AS STRING = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopTRY$), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): PRINT of the call directly shows the date")
+CHAN.SEND pipe, MakeDate()
+Same(TYPEOF(CHAN.TRY_RECV(pipe)), "DATE", "main program, CHAN.TRY_RECV(ch): TYPEOF of the call directly is DATE")
+CHAN.SEND pipe, MakeDate()
+DIM vTopTRY AS VARIANT = CHAN.TRY_RECV(pipe)
+Same(STR$(vTopTRY), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): DIM v AS VARIANT is the date")
+Same(TYPEOF(vTopTRY), "DATE", "main program, CHAN.TRY_RECV(ch): DIM v AS VARIANT keeps TYPEOF DATE")
+OUTPUT.CAPTURE_BEGIN
+PRINT vTopTRY
+shownTopTRY$ = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopTRY$), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): PRINT of the variable shows the date")
+DIM plusTopTRY AS VARIANT = vTopTRY + 86400
+Same(STR$(plusTopTRY), "2026-01-03 10:30:00", "main program, CHAN.TRY_RECV(ch): v + 86400 is the date")
+Same(TYPEOF(plusTopTRY), "DATE", "main program, CHAN.TRY_RECV(ch): v + 86400 keeps TYPEOF DATE")
+Same(TYPEOF(vTopTRY + 86400), "DATE", "main program, CHAN.TRY_RECV(ch): TYPEOF(v + 86400) is DATE")
+DIM movedTopTRY AS VARIANT = DATEADD("D", 1, vTopTRY)
+Same(STR$(movedTopTRY), "2026-01-03 10:30:00", "main program, CHAN.TRY_RECV(ch): DATEADD(D, 1, v) is the date")
+Same(TYPEOF(movedTopTRY), "DATE", "main program, CHAN.TRY_RECV(ch): DATEADD(D, 1, v) keeps TYPEOF DATE")
+DIM laterTopTRY AS VARIANT = "before"
+CHAN.SEND pipe, MakeDate()
+laterTopTRY = CHAN.TRY_RECV(pipe)
+Same(STR$(laterTopTRY), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): a later v = ... is the date")
+Same(TYPEOF(laterTopTRY), "DATE", "main program, CHAN.TRY_RECV(ch): a later v = ... keeps TYPEOF DATE")
+DIM cellsTopTRY AS ARRAY = [0, 0]
+CHAN.SEND pipe, MakeDate()
+cellsTopTRY[0] = CHAN.TRY_RECV(pipe)
+Same(STR$(cellsTopTRY[0]), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): the first array cell is the date")
+Same(TYPEOF(cellsTopTRY[0]), "DATE", "main program, CHAN.TRY_RECV(ch): the first array cell keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+cellsTopTRY[1] = CHAN.TRY_RECV(pipe)
+Same(STR$(cellsTopTRY[1]), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): the last array cell is the date")
+Same(TYPEOF(cellsTopTRY[1]), "DATE", "main program, CHAN.TRY_RECV(ch): the last array cell keeps TYPEOF DATE")
+DIM grownTopTRY AS ARRAY = []
+CHAN.SEND pipe, MakeDate()
+grownTopTRY = APPEND(grownTopTRY, CHAN.TRY_RECV(pipe))
+Same(STR$(grownTopTRY[0]), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): APPEND to an empty array is the date")
+Same(TYPEOF(grownTopTRY[0]), "DATE", "main program, CHAN.TRY_RECV(ch): APPEND to an empty array keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+grownTopTRY = APPEND(grownTopTRY, CHAN.TRY_RECV(pipe))
+Same(STR$(grownTopTRY[1]), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): APPEND to a one element array is the date")
+Same(TYPEOF(grownTopTRY[1]), "DATE", "main program, CHAN.TRY_RECV(ch): APPEND to a one element array keeps TYPEOF DATE")
+DIM fieldsTopTRY AS MAP = {}
+CHAN.SEND pipe, MakeDate()
+fieldsTopTRY{"k"} = CHAN.TRY_RECV(pipe)
+Same(STR$(fieldsTopTRY{"k"}), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): a new map field is the date")
+Same(TYPEOF(fieldsTopTRY{"k"}), "DATE", "main program, CHAN.TRY_RECV(ch): a new map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+fieldsTopTRY{"k"} = CHAN.TRY_RECV(pipe)
+Same(STR$(fieldsTopTRY{"k"}), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): an overwritten map field is the date")
+Same(TYPEOF(fieldsTopTRY{"k"}), "DATE", "main program, CHAN.TRY_RECV(ch): an overwritten map field keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+TakeInSub(CHAN.TRY_RECV(pipe), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): as a SUB argument")
+CHAN.SEND pipe, MakeDate()
+Same(TakeInFunc$(CHAN.TRY_RECV(pipe)), "DATE 2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): as a FUNC argument is the date")
+CHAN.SEND pipe, MakeDate()
+Same(STR$(CHAN.TRY_RECV(pipe)), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): STR$ of the call is the date")
+CHAN.SEND pipe, MakeDate()
+Same("text" + STR$(CHAN.TRY_RECV(pipe)), "text2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): text + STR$ of the call holds the date")
+CHAN.SEND pipe, MakeDate()
+DIM typedTopTRY AS DATE = CHAN.TRY_RECV(pipe)
+Same(STR$(typedTopTRY), "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): DIM d AS DATE is the date")
+Same(TYPEOF(typedTopTRY), "DATE", "main program, CHAN.TRY_RECV(ch): DIM d AS DATE keeps TYPEOF DATE")
+CHAN.SEND pipe, MakeDate()
+DIM wordsTopTRY AS STRING = CHAN.TRY_RECV(pipe)
+Same(wordsTopTRY, "2026-01-02 10:30:00", "main program, CHAN.TRY_RECV(ch): DIM s AS STRING holds the date's text")
+Same(TYPEOF(wordsTopTRY), "STRING", "main program, CHAN.TRY_RECV(ch): DIM s AS STRING stays a STRING")
+job = GiveDate()
+OUTPUT.CAPTURE_BEGIN
+PRINT AWAIT job
+DIM shownTopAWAIT$ AS STRING = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopAWAIT$), "2026-01-02 10:30:00", "main program, AWAIT t: PRINT of the call directly shows the date")
+job = GiveDate()
+Same(TYPEOF(AWAIT job), "DATE", "main program, AWAIT t: TYPEOF of the call directly is DATE")
+job = GiveDate()
+DIM vTopAWAIT AS VARIANT = AWAIT job
+Same(STR$(vTopAWAIT), "2026-01-02 10:30:00", "main program, AWAIT t: DIM v AS VARIANT is the date")
+Same(TYPEOF(vTopAWAIT), "DATE", "main program, AWAIT t: DIM v AS VARIANT keeps TYPEOF DATE")
+OUTPUT.CAPTURE_BEGIN
+PRINT vTopAWAIT
+shownTopAWAIT$ = OUTPUT.CAPTURE_END$()
+Same(Chomp$(shownTopAWAIT$), "2026-01-02 10:30:00", "main program, AWAIT t: PRINT of the variable shows the date")
+DIM plusTopAWAIT AS VARIANT = vTopAWAIT + 86400
+Same(STR$(plusTopAWAIT), "2026-01-03 10:30:00", "main program, AWAIT t: v + 86400 is the date")
+Same(TYPEOF(plusTopAWAIT), "DATE", "main program, AWAIT t: v + 86400 keeps TYPEOF DATE")
+Same(TYPEOF(vTopAWAIT + 86400), "DATE", "main program, AWAIT t: TYPEOF(v + 86400) is DATE")
+DIM movedTopAWAIT AS VARIANT = DATEADD("D", 1, vTopAWAIT)
+Same(STR$(movedTopAWAIT), "2026-01-03 10:30:00", "main program, AWAIT t: DATEADD(D, 1, v) is the date")
+Same(TYPEOF(movedTopAWAIT), "DATE", "main program, AWAIT t: DATEADD(D, 1, v) keeps TYPEOF DATE")
+DIM laterTopAWAIT AS VARIANT = "before"
+job = GiveDate()
+laterTopAWAIT = AWAIT job
+Same(STR$(laterTopAWAIT), "2026-01-02 10:30:00", "main program, AWAIT t: a later v = ... is the date")
+Same(TYPEOF(laterTopAWAIT), "DATE", "main program, AWAIT t: a later v = ... keeps TYPEOF DATE")
+DIM cellsTopAWAIT AS ARRAY = [0, 0]
+job = GiveDate()
+cellsTopAWAIT[0] = AWAIT job
+Same(STR$(cellsTopAWAIT[0]), "2026-01-02 10:30:00", "main program, AWAIT t: the first array cell is the date")
+Same(TYPEOF(cellsTopAWAIT[0]), "DATE", "main program, AWAIT t: the first array cell keeps TYPEOF DATE")
+job = GiveDate()
+cellsTopAWAIT[1] = AWAIT job
+Same(STR$(cellsTopAWAIT[1]), "2026-01-02 10:30:00", "main program, AWAIT t: the last array cell is the date")
+Same(TYPEOF(cellsTopAWAIT[1]), "DATE", "main program, AWAIT t: the last array cell keeps TYPEOF DATE")
+DIM grownTopAWAIT AS ARRAY = []
+job = GiveDate()
+grownTopAWAIT = APPEND(grownTopAWAIT, AWAIT job)
+Same(STR$(grownTopAWAIT[0]), "2026-01-02 10:30:00", "main program, AWAIT t: APPEND to an empty array is the date")
+Same(TYPEOF(grownTopAWAIT[0]), "DATE", "main program, AWAIT t: APPEND to an empty array keeps TYPEOF DATE")
+job = GiveDate()
+grownTopAWAIT = APPEND(grownTopAWAIT, AWAIT job)
+Same(STR$(grownTopAWAIT[1]), "2026-01-02 10:30:00", "main program, AWAIT t: APPEND to a one element array is the date")
+Same(TYPEOF(grownTopAWAIT[1]), "DATE", "main program, AWAIT t: APPEND to a one element array keeps TYPEOF DATE")
+DIM fieldsTopAWAIT AS MAP = {}
+job = GiveDate()
+fieldsTopAWAIT{"k"} = AWAIT job
+Same(STR$(fieldsTopAWAIT{"k"}), "2026-01-02 10:30:00", "main program, AWAIT t: a new map field is the date")
+Same(TYPEOF(fieldsTopAWAIT{"k"}), "DATE", "main program, AWAIT t: a new map field keeps TYPEOF DATE")
+job = GiveDate()
+fieldsTopAWAIT{"k"} = AWAIT job
+Same(STR$(fieldsTopAWAIT{"k"}), "2026-01-02 10:30:00", "main program, AWAIT t: an overwritten map field is the date")
+Same(TYPEOF(fieldsTopAWAIT{"k"}), "DATE", "main program, AWAIT t: an overwritten map field keeps TYPEOF DATE")
+job = GiveDate()
+TakeInSub(AWAIT job, "2026-01-02 10:30:00", "main program, AWAIT t: as a SUB argument")
+job = GiveDate()
+Same(TakeInFunc$(AWAIT job), "DATE 2026-01-02 10:30:00", "main program, AWAIT t: as a FUNC argument is the date")
+job = GiveDate()
+Same(STR$(AWAIT job), "2026-01-02 10:30:00", "main program, AWAIT t: STR$ of the call is the date")
+job = GiveDate()
+Same("text" + STR$(AWAIT job), "text2026-01-02 10:30:00", "main program, AWAIT t: text + STR$ of the call holds the date")
+job = GiveDate()
+DIM typedTopAWAIT AS DATE = AWAIT job
+Same(STR$(typedTopAWAIT), "2026-01-02 10:30:00", "main program, AWAIT t: DIM d AS DATE is the date")
+Same(TYPEOF(typedTopAWAIT), "DATE", "main program, AWAIT t: DIM d AS DATE keeps TYPEOF DATE")
+job = GiveDate()
+DIM wordsTopAWAIT AS STRING = AWAIT job
+Same(wordsTopAWAIT, "2026-01-02 10:30:00", "main program, AWAIT t: DIM s AS STRING holds the date's text")
+Same(TYPEOF(wordsTopAWAIT), "STRING", "main program, AWAIT t: DIM s AS STRING stays a STRING")
+
+' ---- every form of the value that is sent or answered ----
+
+DIM origin AS DATE = CVDATE("2026-01-02 10:30:00")
+DIM shelf AS ARRAY = [CVDATE("2026-01-02 10:30:00")]
+DIM record AS MAP = {"when": CVDATE("2026-01-02 10:30:00")}
+DIM got AS VARIANT = 0
+CHAN.SEND pipe, CVDATE("2026-01-02 10:30:00")
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): a literal call sent is the same date")
+CHAN.SEND pipe, CVDATE("2026-01-02 10:30:00")
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a literal call sent is the same date")
+CHAN.SEND pipe, CVDATE("2026-01-02 10:30:00")
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a literal call sent is the same date")
+job = Echo(CVDATE("2026-01-02 10:30:00"))
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: a literal call handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, origin
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): a variable sent is the same date")
+CHAN.SEND pipe, origin
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a variable sent is the same date")
+CHAN.SEND pipe, origin
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a variable sent is the same date")
+job = Echo(origin)
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: a variable handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, origin + 0
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): an expression sent is the same date")
+CHAN.SEND pipe, origin + 0
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): an expression sent is the same date")
+CHAN.SEND pipe, origin + 0
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): an expression sent is the same date")
+job = Echo(origin + 0)
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an expression handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, DATEADD("D", -1, CVDATE("2026-01-03 10:30:00"))
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): a DATEADD expression sent is the same date")
+CHAN.SEND pipe, DATEADD("D", -1, CVDATE("2026-01-03 10:30:00"))
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a DATEADD expression sent is the same date")
+CHAN.SEND pipe, DATEADD("D", -1, CVDATE("2026-01-03 10:30:00"))
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a DATEADD expression sent is the same date")
+job = Echo(DATEADD("D", -1, CVDATE("2026-01-03 10:30:00")))
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: a DATEADD expression handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, MakeDate()
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): a FUNC answer sent is the same date")
+CHAN.SEND pipe, MakeDate()
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a FUNC answer sent is the same date")
+CHAN.SEND pipe, MakeDate()
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a FUNC answer sent is the same date")
+job = Echo(MakeDate())
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: a FUNC answer handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, shelf[0]
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): an array cell sent is the same date")
+CHAN.SEND pipe, shelf[0]
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): an array cell sent is the same date")
+CHAN.SEND pipe, shelf[0]
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): an array cell sent is the same date")
+job = Echo(shelf[0])
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an array cell handed back by an ASYNC FUNC is the same date")
+CHAN.SEND pipe, record{"when"}
+got = CHAN.RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch): a map field sent is the same date")
+CHAN.SEND pipe, record{"when"}
+got = CHAN.RECV(pipe, 1000)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a map field sent is the same date")
+CHAN.SEND pipe, record{"when"}
+got = CHAN.TRY_RECV(pipe)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a map field sent is the same date")
+job = Echo(record{"when"})
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: a map field handed back by an ASYNC FUNC is the same date")
+
+ASYNC FUNC AnswerVariable() AS VARIANT
+    DIM x AS DATE = CVDATE("2026-01-02 10:30:00")
+    RETURN x
+ENDFUNC
+job = AnswerVariable()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning a variable answers the date")
+
+ASYNC FUNC AnswerExpr() AS VARIANT
+    RETURN DATEADD("D", -1, CVDATE("2026-01-03 10:30:00"))
+ENDFUNC
+job = AnswerExpr()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning an expression answers the date")
+
+ASYNC FUNC AnswerCall() AS VARIANT
+    RETURN MakeDate()
+ENDFUNC
+job = AnswerCall()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning a FUNC answer answers the date")
+
+ASYNC FUNC AnswerCell() AS VARIANT
+    DIM x AS ARRAY = [CVDATE("2026-01-02 10:30:00")]
+    RETURN x[0]
+ENDFUNC
+job = AnswerCell()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning an array cell answers the date")
+
+ASYNC FUNC AnswerField() AS VARIANT
+    DIM x AS MAP = {"k": CVDATE("2026-01-02 10:30:00")}
+    RETURN x{"k"}
+ENDFUNC
+job = AnswerField()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning a map field answers the date")
+
+ASYNC FUNC AnswerVariant() AS VARIANT
+    DIM x AS VARIANT = CVDATE("2026-01-02 10:30:00")
+    RETURN x
+ENDFUNC
+job = AnswerVariant()
+got = AWAIT job
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "AWAIT t: an ASYNC FUNC returning a VARIANT variable answers the date")
+
+FUNC RoundTrip$() AS STRING
+    DIM local_pipe AS DOUBLE = CHAN.OPEN(4)
+    DIM local_date AS DATE = CVDATE("2026-01-02 10:30:00")
+    CHAN.SEND local_pipe, local_date
+    DIM x AS VARIANT = CHAN.RECV(local_pipe)
+    DIM t AS VARIANT = Echo(local_date)
+    DIM y AS VARIANT = AWAIT t
+    RETURN TYPEOF(x) + " " + STR$(x) + "|" + TYPEOF(y) + " " + STR$(y)
+ENDFUNC
+Same(RoundTrip$(), "DATE 2026-01-02 10:30:00|DATE 2026-01-02 10:30:00", "inside a FUNC: a date through a channel and through AWAIT is the same date")
+
+' ---- other values keep behaving as before ----
+
+CHAN.SEND pipe, 1767346200
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) <> "DATE", "CHAN.RECV(ch): a plain number stays a number, TYPEOF not DATE")
+Check(STR$(got) = "1767346200", "CHAN.RECV(ch): a plain number keeps its digits")
+CHAN.SEND pipe, 1767346200
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) <> "DATE", "CHAN.RECV(ch, timeout_ms): a plain number stays a number, TYPEOF not DATE")
+Check(STR$(got) = "1767346200", "CHAN.RECV(ch, timeout_ms): a plain number keeps its digits")
+CHAN.SEND pipe, 1767346200
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) <> "DATE", "CHAN.TRY_RECV(ch): a plain number stays a number, TYPEOF not DATE")
+Check(STR$(got) = "1767346200", "CHAN.TRY_RECV(ch): a plain number keeps its digits")
+job = Echo(1767346200)
+got = AWAIT job
+Check(TYPEOF(got) <> "DATE", "AWAIT t: a plain number stays a number, TYPEOF not DATE")
+Check(STR$(got) = "1767346200", "AWAIT t: a plain number keeps its digits")
+CHAN.SEND pipe, 0
+got = CHAN.RECV(pipe)
+Check(ISNUM(got), "CHAN.RECV(ch): zero is a number")
+Check(STR$(got) = "0", "CHAN.RECV(ch): zero reads 0")
+CHAN.SEND pipe, 0
+got = CHAN.RECV(pipe, 1000)
+Check(ISNUM(got), "CHAN.RECV(ch, timeout_ms): zero is a number")
+Check(STR$(got) = "0", "CHAN.RECV(ch, timeout_ms): zero reads 0")
+CHAN.SEND pipe, 0
+got = CHAN.TRY_RECV(pipe)
+Check(ISNUM(got), "CHAN.TRY_RECV(ch): zero is a number")
+Check(STR$(got) = "0", "CHAN.TRY_RECV(ch): zero reads 0")
+job = Echo(0)
+got = AWAIT job
+Check(ISNUM(got), "AWAIT t: zero is a number")
+Check(STR$(got) = "0", "AWAIT t: zero reads 0")
+CHAN.SEND pipe, 2.5
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) = "FLOAT64", "CHAN.RECV(ch): a fraction stays FLOAT64")
+Check(got = 2.5, "CHAN.RECV(ch): a fraction keeps its value")
+CHAN.SEND pipe, 2.5
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) = "FLOAT64", "CHAN.RECV(ch, timeout_ms): a fraction stays FLOAT64")
+Check(got = 2.5, "CHAN.RECV(ch, timeout_ms): a fraction keeps its value")
+CHAN.SEND pipe, 2.5
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) = "FLOAT64", "CHAN.TRY_RECV(ch): a fraction stays FLOAT64")
+Check(got = 2.5, "CHAN.TRY_RECV(ch): a fraction keeps its value")
+job = Echo(2.5)
+got = AWAIT job
+Check(TYPEOF(got) = "FLOAT64", "AWAIT t: a fraction stays FLOAT64")
+Check(got = 2.5, "AWAIT t: a fraction keeps its value")
+CHAN.SEND pipe, "2026-01-02 10:30:00"
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) = "STRING", "CHAN.RECV(ch): a text that looks like a date stays a STRING")
+Check(got = "2026-01-02 10:30:00", "CHAN.RECV(ch): a text keeps its characters")
+CHAN.SEND pipe, "2026-01-02 10:30:00"
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) = "STRING", "CHAN.RECV(ch, timeout_ms): a text that looks like a date stays a STRING")
+Check(got = "2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a text keeps its characters")
+CHAN.SEND pipe, "2026-01-02 10:30:00"
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) = "STRING", "CHAN.TRY_RECV(ch): a text that looks like a date stays a STRING")
+Check(got = "2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a text keeps its characters")
+job = Echo("2026-01-02 10:30:00")
+got = AWAIT job
+Check(TYPEOF(got) = "STRING", "AWAIT t: a text that looks like a date stays a STRING")
+Check(got = "2026-01-02 10:30:00", "AWAIT t: a text keeps its characters")
+CHAN.SEND pipe, ""
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) = "STRING", "CHAN.RECV(ch): an empty text stays a STRING")
+Check(LEN(got) = 0, "CHAN.RECV(ch): an empty text stays empty")
+CHAN.SEND pipe, ""
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) = "STRING", "CHAN.RECV(ch, timeout_ms): an empty text stays a STRING")
+Check(LEN(got) = 0, "CHAN.RECV(ch, timeout_ms): an empty text stays empty")
+CHAN.SEND pipe, ""
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) = "STRING", "CHAN.TRY_RECV(ch): an empty text stays a STRING")
+Check(LEN(got) = 0, "CHAN.TRY_RECV(ch): an empty text stays empty")
+job = Echo("")
+got = AWAIT job
+Check(TYPEOF(got) = "STRING", "AWAIT t: an empty text stays a STRING")
+Check(LEN(got) = 0, "AWAIT t: an empty text stays empty")
+CHAN.SEND pipe, TRUE
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.RECV(ch): TRUE stays a BOOLEAN")
+Check(STR$(got) = "TRUE", "CHAN.RECV(ch): TRUE reads TRUE")
+CHAN.SEND pipe, TRUE
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.RECV(ch, timeout_ms): TRUE stays a BOOLEAN")
+Check(STR$(got) = "TRUE", "CHAN.RECV(ch, timeout_ms): TRUE reads TRUE")
+CHAN.SEND pipe, TRUE
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.TRY_RECV(ch): TRUE stays a BOOLEAN")
+Check(STR$(got) = "TRUE", "CHAN.TRY_RECV(ch): TRUE reads TRUE")
+job = Echo(TRUE)
+got = AWAIT job
+Check(TYPEOF(got) = "BOOLEAN", "AWAIT t: TRUE stays a BOOLEAN")
+Check(STR$(got) = "TRUE", "AWAIT t: TRUE reads TRUE")
+CHAN.SEND pipe, FALSE
+got = CHAN.RECV(pipe)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.RECV(ch): FALSE stays a BOOLEAN")
+Check(STR$(got) = "FALSE", "CHAN.RECV(ch): FALSE reads FALSE")
+CHAN.SEND pipe, FALSE
+got = CHAN.RECV(pipe, 1000)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.RECV(ch, timeout_ms): FALSE stays a BOOLEAN")
+Check(STR$(got) = "FALSE", "CHAN.RECV(ch, timeout_ms): FALSE reads FALSE")
+CHAN.SEND pipe, FALSE
+got = CHAN.TRY_RECV(pipe)
+Check(TYPEOF(got) = "BOOLEAN", "CHAN.TRY_RECV(ch): FALSE stays a BOOLEAN")
+Check(STR$(got) = "FALSE", "CHAN.TRY_RECV(ch): FALSE reads FALSE")
+job = Echo(FALSE)
+got = AWAIT job
+Check(TYPEOF(got) = "BOOLEAN", "AWAIT t: FALSE stays a BOOLEAN")
+Check(STR$(got) = "FALSE", "AWAIT t: FALSE reads FALSE")
+CHAN.SEND pipe, []
+got = CHAN.RECV(pipe)
+Check(ISARR(got), "CHAN.RECV(ch): an empty array stays an array")
+Check(LEN(got) = 0, "CHAN.RECV(ch): an empty array stays empty")
+CHAN.SEND pipe, []
+got = CHAN.RECV(pipe, 1000)
+Check(ISARR(got), "CHAN.RECV(ch, timeout_ms): an empty array stays an array")
+Check(LEN(got) = 0, "CHAN.RECV(ch, timeout_ms): an empty array stays empty")
+CHAN.SEND pipe, []
+got = CHAN.TRY_RECV(pipe)
+Check(ISARR(got), "CHAN.TRY_RECV(ch): an empty array stays an array")
+Check(LEN(got) = 0, "CHAN.TRY_RECV(ch): an empty array stays empty")
+job = Echo([])
+got = AWAIT job
+Check(ISARR(got), "AWAIT t: an empty array stays an array")
+Check(LEN(got) = 0, "AWAIT t: an empty array stays empty")
+CHAN.SEND pipe, [7]
+got = CHAN.RECV(pipe)
+Check(ISARR(got), "CHAN.RECV(ch): a one element array stays an array")
+Check(LEN(got) = 1, "CHAN.RECV(ch): a one element array keeps its one cell")
+Check(got[0] = 7, "CHAN.RECV(ch): a one element array keeps the cell value")
+CHAN.SEND pipe, [7]
+got = CHAN.RECV(pipe, 1000)
+Check(ISARR(got), "CHAN.RECV(ch, timeout_ms): a one element array stays an array")
+Check(LEN(got) = 1, "CHAN.RECV(ch, timeout_ms): a one element array keeps its one cell")
+Check(got[0] = 7, "CHAN.RECV(ch, timeout_ms): a one element array keeps the cell value")
+CHAN.SEND pipe, [7]
+got = CHAN.TRY_RECV(pipe)
+Check(ISARR(got), "CHAN.TRY_RECV(ch): a one element array stays an array")
+Check(LEN(got) = 1, "CHAN.TRY_RECV(ch): a one element array keeps its one cell")
+Check(got[0] = 7, "CHAN.TRY_RECV(ch): a one element array keeps the cell value")
+job = Echo([7])
+got = AWAIT job
+Check(ISARR(got), "AWAIT t: a one element array stays an array")
+Check(LEN(got) = 1, "AWAIT t: a one element array keeps its one cell")
+Check(got[0] = 7, "AWAIT t: a one element array keeps the cell value")
+CHAN.SEND pipe, shelf
+got = CHAN.RECV(pipe)
+Check(ISARR(got), "CHAN.RECV(ch): an array of dates stays an array")
+Check(TYPEOF(got[0]) = "DATE", "CHAN.RECV(ch): an array of dates keeps the date cell a DATE")
+Check(STR$(got[0]) = "2026-01-02 10:30:00", "CHAN.RECV(ch): an array of dates shows the date cell")
+CHAN.SEND pipe, shelf
+got = CHAN.RECV(pipe, 1000)
+Check(ISARR(got), "CHAN.RECV(ch, timeout_ms): an array of dates stays an array")
+Check(TYPEOF(got[0]) = "DATE", "CHAN.RECV(ch, timeout_ms): an array of dates keeps the date cell a DATE")
+Check(STR$(got[0]) = "2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): an array of dates shows the date cell")
+CHAN.SEND pipe, shelf
+got = CHAN.TRY_RECV(pipe)
+Check(ISARR(got), "CHAN.TRY_RECV(ch): an array of dates stays an array")
+Check(TYPEOF(got[0]) = "DATE", "CHAN.TRY_RECV(ch): an array of dates keeps the date cell a DATE")
+Check(STR$(got[0]) = "2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): an array of dates shows the date cell")
+job = Echo(shelf)
+got = AWAIT job
+Check(ISARR(got), "AWAIT t: an array of dates stays an array")
+Check(TYPEOF(got[0]) = "DATE", "AWAIT t: an array of dates keeps the date cell a DATE")
+Check(STR$(got[0]) = "2026-01-02 10:30:00", "AWAIT t: an array of dates shows the date cell")
+CHAN.SEND pipe, {}
+got = CHAN.RECV(pipe)
+Check(ISMAP(got), "CHAN.RECV(ch): an empty map stays a map")
+CHAN.SEND pipe, {}
+got = CHAN.RECV(pipe, 1000)
+Check(ISMAP(got), "CHAN.RECV(ch, timeout_ms): an empty map stays a map")
+CHAN.SEND pipe, {}
+got = CHAN.TRY_RECV(pipe)
+Check(ISMAP(got), "CHAN.TRY_RECV(ch): an empty map stays a map")
+job = Echo({})
+got = AWAIT job
+Check(ISMAP(got), "AWAIT t: an empty map stays a map")
+CHAN.SEND pipe, record
+got = CHAN.RECV(pipe)
+Check(ISMAP(got), "CHAN.RECV(ch): a map holding a date stays a map")
+Check(TYPEOF(got{"when"}) = "DATE", "CHAN.RECV(ch): a map holding a date keeps the date field a DATE")
+Check(STR$(got{"when"}) = "2026-01-02 10:30:00", "CHAN.RECV(ch): a map holding a date shows the date field")
+Check(TYPEOF(got{"absent"}) = "NONE", "CHAN.RECV(ch): a map holding a date has no absent key")
+CHAN.SEND pipe, record
+got = CHAN.RECV(pipe, 1000)
+Check(ISMAP(got), "CHAN.RECV(ch, timeout_ms): a map holding a date stays a map")
+Check(TYPEOF(got{"when"}) = "DATE", "CHAN.RECV(ch, timeout_ms): a map holding a date keeps the date field a DATE")
+Check(STR$(got{"when"}) = "2026-01-02 10:30:00", "CHAN.RECV(ch, timeout_ms): a map holding a date shows the date field")
+Check(TYPEOF(got{"absent"}) = "NONE", "CHAN.RECV(ch, timeout_ms): a map holding a date has no absent key")
+CHAN.SEND pipe, record
+got = CHAN.TRY_RECV(pipe)
+Check(ISMAP(got), "CHAN.TRY_RECV(ch): a map holding a date stays a map")
+Check(TYPEOF(got{"when"}) = "DATE", "CHAN.TRY_RECV(ch): a map holding a date keeps the date field a DATE")
+Check(STR$(got{"when"}) = "2026-01-02 10:30:00", "CHAN.TRY_RECV(ch): a map holding a date shows the date field")
+Check(TYPEOF(got{"absent"}) = "NONE", "CHAN.TRY_RECV(ch): a map holding a date has no absent key")
+job = Echo(record)
+got = AWAIT job
+Check(ISMAP(got), "AWAIT t: a map holding a date stays a map")
+Check(TYPEOF(got{"when"}) = "DATE", "AWAIT t: a map holding a date keeps the date field a DATE")
+Check(STR$(got{"when"}) = "2026-01-02 10:30:00", "AWAIT t: a map holding a date shows the date field")
+Check(TYPEOF(got{"absent"}) = "NONE", "AWAIT t: a map holding a date has no absent key")
+
+' ---- timeout and EOF markers ----
+
+DIM quiet AS DOUBLE = CHAN.OPEN(2)
+got = CHAN.RECV(quiet, 10)
+Check(CHAN.IS_TIMEOUT(got), "CHAN.RECV(ch, timeout_ms) on an empty channel gives the timeout marker")
+Check(NOT CHAN.IS_EOF(got), "the timeout marker is not the EOF marker")
+got = CHAN.TRY_RECV(quiet)
+Check(CHAN.IS_TIMEOUT(got), "CHAN.TRY_RECV on an empty channel gives the timeout marker")
+Check(TYPEOF(got) = "OBJECT", "the timeout marker is a map")
+
+CHAN.SEND quiet, MakeDate()
+CHAN.CLOSE quiet
+got = CHAN.RECV(quiet)
+Same(TYPEOF(got) + " " + STR$(got), "DATE 2026-01-02 10:30:00", "a date buffered in a closed channel is drained as the date")
+got = CHAN.RECV(quiet)
+Check(CHAN.IS_EOF(got), "CHAN.RECV on a closed and drained channel gives the EOF marker")
+got = CHAN.RECV(quiet, 10)
+Check(CHAN.IS_EOF(got), "CHAN.RECV(ch, timeout_ms) on a closed and drained channel gives the EOF marker")
+got = CHAN.TRY_RECV(quiet)
+Check(CHAN.IS_EOF(got), "CHAN.TRY_RECV on a closed and drained channel gives the EOF marker")
+Check(NOT CHAN.IS_TIMEOUT(got), "the EOF marker is not the timeout marker")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

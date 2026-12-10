@@ -1604,6 +1604,12 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         result = it != rt->value_store.end() ? it->second : Value::make_none();
                         break;
                     }
+                    case JD_TAG_DATE:
+                        result = Value::make_date(r);
+                        break;
+                    case JD_TAG_NONE:
+                        result = Value::make_none();
+                        break;
                     case -1: // SUB return - discard
                         result = Value::make_none();
                         break;
@@ -1650,6 +1656,17 @@ JDRT_API int32_t jdrt_val_whole(JdRT handle, int64_t h, int64_t* out) {
         *out = it->second.i64;
         return 1;
     }, [] { return (int32_t)0; });
+}
+
+// The tag of a stored number read out as a double: DATE for a date, else F64.
+JDRT_API int32_t jdrt_val_num_tag(JdRT handle, int64_t h) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        bool date = it != rt->value_store.end() && it->second.type == ValueType::FLOAT64 &&
+                    it->second.subtype == ValueSubtype::DATE;
+        return jd_tag(date ? JdTag::DATE : JdTag::F64);
+    }, [] { return jd_tag(JdTag::F64); });
 }
 
 // The truth of a stored Value, by the interpreter's own rule (an array is

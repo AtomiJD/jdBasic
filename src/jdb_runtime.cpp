@@ -70,6 +70,7 @@ extern "C" int64_t jdrt_promote_handle(void* rt, int64_t h);
 extern "C" int32_t jdrt_val_kind(void* rt, int64_t h);
 extern "C" double jdrt_val_to_f64(void* rt, int64_t handle);
 extern "C" int64_t jdrt_val_truth(void* rt, int64_t handle);
+extern "C" int32_t jdrt_val_num_tag(void* rt, int64_t handle);
 extern "C" const char* jdrt_val_to_str(void* rt, int64_t handle);
 extern "C" void jdrt_str_free(char* s);
 extern "C" void* jdrt_handle_to_hof_array(void* rt, int64_t h);
@@ -2499,7 +2500,7 @@ JdbArray* jdb_array_append_tagged(JdbArray* arr, double val, int32_t tag) {
             int32_t kind = jdrt_val_kind(g_jdrt_handle, u.i);
             if (kind == 2 || kind == 1) {
                 val = jdrt_val_to_f64(g_jdrt_handle, u.i);
-                tag = kind == 2 ? JD_TAG_F64 : JD_TAG_BOOL;
+                tag = kind == 2 ? jdrt_val_num_tag(g_jdrt_handle, u.i) : JD_TAG_BOOL;
             }
         }
         int64_t newlen = arr ? arr->length + 1 : 1;

@@ -5490,6 +5490,8 @@ bits, so `PRINT AWAIT t`, `STR$(AWAIT t)` and `(AWAIT t)` with `+`,
 `-`, `*` against a whole number keep every digit, and an `AS BOOLEAN`
 FUNC answers `TRUE` or `FALSE`. An
 untyped FUNC that hands back what it was given answers that kind.
+An `ASYNC FUNC ... AS VARIANT` answers each value with the kind it has, so
+a date, a truth value or a text it returns arrives as that.
 A plain `x = AWAIT t` into a variable declared `AS DOUBLE`, `AS INTEGER`
 or `AS BOOLEAN` stores what `DIM x AS T = AWAIT t` stores, and the
 variable keeps its declared kind.
@@ -5502,7 +5504,9 @@ raises an error. Use the explicit `DO ... CHAN.RECV ... IS_EOF` loop for
 native channel iteration.
 
 Native channel `RECV` returns the underlying value via the VM-handle
-path (so mixed-type payloads survive intact). Numeric values materialise
+path (so mixed-type payloads survive intact). A date sent through a channel,
+or answered by an `ASYNC FUNC ... AS VARIANT`, arrives as the same `DATE`,
+also after `+` or `-`, in an array cell and in a map field. Numeric values materialise
 through `f64`, which means STRICT-mode native code needs DOUBLE
 accumulators (`DIM total AS DOUBLE = 0.0`) when summing recv'd
 integers. Interp keeps the original tag and accepts either. A plain

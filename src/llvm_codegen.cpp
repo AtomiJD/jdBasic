@@ -1111,6 +1111,8 @@ void LLVMCodegen::declare_runtime_functions() {
         JD_TAG_I64);
     reg("jdrt_val_to_f64",  "__jdrt_val_to_f64",  f64_type,
         {i8_ptr_type, i64_type}, JD_TAG_F64);
+    reg("jdrt_val_num_tag", "__jdrt_val_num_tag", i32_type,
+        {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdrt_val_whole",   "__jdrt_val_whole",   i32_type,
         {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_val_to_str",  "__jdrt_val_to_str",  i8_ptr_type,
@@ -5686,13 +5688,15 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         size_t dot = fname.find('.');
         return dot != std::string::npos && udt_types.count(fname.substr(0, dot)) != 0;
     };
-    // Under JDB_VARIANT a FUNC without AS answers its value with its tag.
-    // One that answers a TYPE instance, a method, an ASYNC FUNC and one that
-    // answers a function reference keep their own form.
+    // Under JDB_VARIANT a FUNC without AS answers its value with its tag,
+    // and so does an ASYNC FUNC declared AS VARIANT. One that answers a TYPE
+    // instance, a method, any other ASYNC FUNC and one that answers a
+    // function reference keep their own form.
     if (variant_mode) {
         for (auto& [fname, fdecl] : decls) {
             if (fdecl.return_tag == -1 || fdecl.return_tag == JD_TAG_RUNTIME ||
-                fdecl.return_tag == JD_TAG_FUNCREF || fdecl.is_async || !fdecl.stmt ||
+                fdecl.return_tag == JD_TAG_FUNCREF || !fdecl.stmt ||
+                (fdecl.is_async && !fdecl.stmt->declares_variant) ||
                 fdecl.stmt->kind != StmtKind::FUNCTION ||
                 fdecl.stmt->return_type != VarType::NONE ||
                 (!fname.empty() && fname.back() == '$'))
@@ -18698,6 +18702,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMValueRef args[] = { rt, tv.val };
             tv.val = LLVMBuildCall2(builder, fn->fn_type, fn->fn, args, 2, "vmh_f");
             tv.tag = JD_TAG_F64;
+            // + and - answer a date for a date, so there the value goes on
+            // runtime-typed with the kind the handle holds.
+            auto* nt = get_runtime_func("__jdrt_val_num_tag");
+            if (nt && (expr.op == TokenType::PLUS || expr.op == TokenType::MINUS)) {
+                tv.runtime_tag = LLVMBuildCall2(builder, nt->fn_type, nt->fn, args, 2, "vmh_ntag");
+                tv.val = pun_f64_to_i64(tv.val);
+                tv.tag = JD_TAG_RUNTIME;
+            }
             // +, - and * of an AWAIT answer against a whole number keep a
             // whole answer with all its digits: the value goes on
             // runtime-typed, an integer as I64 and anything else as the
@@ -18715,10 +18727,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                     LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "vmh_isw"),
                     LLVMConstInt(i32_type, 0, 0), "vmh_isw_b");
                 LLVMValueRef w = LLVMBuildLoad2(builder, i64_type, out, "vmh_w");
-                tv.val = LLVMBuildSelect(builder, ok, w, pun_f64_to_i64(tv.val), "vmh_bits");
+                bool tagged = tv.tag == JD_TAG_RUNTIME;
+                LLVMValueRef num = tagged ? tv.val : pun_f64_to_i64(tv.val);
+                LLVMValueRef num_tag = tagged ? tv.runtime_tag
+                    : LLVMConstInt(i32_type, JD_TAG_F64, 0);
+                tv.val = LLVMBuildSelect(builder, ok, w, num, "vmh_bits");
                 tv.runtime_tag = LLVMBuildSelect(builder, ok,
-                    LLVMConstInt(i32_type, JD_TAG_I64, 0),
-                    LLVMConstInt(i32_type, JD_TAG_F64, 0), "vmh_tag");
+                    LLVMConstInt(i32_type, JD_TAG_I64, 0), num_tag, "vmh_tag");
                 tv.tag = JD_TAG_RUNTIME;
             }
         }
@@ -22060,8 +22075,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         wire_tag = LLVMConstInt(i32_type, av.tag, 0);
                     } else if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL) {
                         as_f64 = LLVMBuildSIToFP(builder, av.val, f64_type, "i2f");
-                        if (av.tag == JD_TAG_I64)
-                            wire_tag = LLVMConstInt(i32_type, JD_TAG_I64, 0);
+                        if (av.tag == JD_TAG_I64 || ptag == JD_TAG_RUNTIME)
+                            wire_tag = LLVMConstInt(i32_type, av.tag, 0);
                     } else if (av.tag == JD_TAG_STR || av.tag == JD_TAG_ARR ||
                                av.tag == JD_TAG_NATIVE_MAP || av.tag == JD_TAG_FUNCREF) {
                         LLVMValueRef as_i = LLVMBuildPtrToInt(builder, av.val, i64_type, "p2i");
@@ -26460,7 +26475,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         tag = JD_TAG_VM_HANDLE;
                     } else if (jd_is_f64_tag(av.tag)) {
                         encoded = pun_f64_to_i64(av.val);
-                        tag = JD_TAG_F64;
+                        tag = av.tag;
                     } else if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
                         // A RUNTIME arg can carry a native map (tag 4), which
                         // has no wire representation. Box it into a VM_HANDLE
@@ -30375,7 +30390,8 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_scalar_as_native(const TypedValue& tv) {
     auto* vk = get_runtime_func("__jdrt_val_kind");
     auto* vts = get_runtime_func("__jdrt_val_to_str");
     auto* vtf = get_runtime_func("__jdrt_val_to_f64");
-    if (!vk || !vts || !vtf) return tv;
+    auto* vnt = get_runtime_func("__jdrt_val_num_tag");
+    if (!vk || !vts || !vtf || !vnt) return tv;
     LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
     LLVMValueRef tag_in = static_vmh ? LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0) : tv.runtime_tag;
     LLVMValueRef is_vmh = static_vmh ? LLVMConstInt(i1, 1, 0)
@@ -30405,6 +30421,7 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_scalar_as_native(const TypedValue& tv) {
     LLVMPositionBuilderAtEnd(builder, bb_num);
     LLVMValueRef f = LLVMBuildCall2(builder, vtf->fn_type, vtf->fn, ka, 2, "vsn_f");
     LLVMValueRef f_bits = LLVMBuildBitCast(builder, f, i64_type, "vsn_fbits");
+    LLVMValueRef f_tag = LLVMBuildCall2(builder, vnt->fn_type, vnt->fn, ka, 2, "vsn_ftag");
     LLVMBasicBlockRef bb_num_end = LLVMGetInsertBlock(builder);
     LLVMBuildBr(builder, bb_join);
 
@@ -30413,7 +30430,7 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_scalar_as_native(const TypedValue& tv) {
     LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "vsn_t");
     LLVMValueRef pf = LLVMBuildPhi(builder, i1, "vsn_fresh");
     LLVMValueRef vals[] = { tv.val, s_bits, f_bits };
-    LLVMValueRef tags[] = { tag_in, LLVMConstInt(i32_type, JD_TAG_STR, 0), LLVMConstInt(i32_type, JD_TAG_F64, 0) };
+    LLVMValueRef tags[] = { tag_in, LLVMConstInt(i32_type, JD_TAG_STR, 0), f_tag };
     LLVMValueRef frs[] = { LLVMConstInt(i1, 0, 0), LLVMConstInt(i1, 1, 0), LLVMConstInt(i1, 0, 0) };
     LLVMBasicBlockRef bbs[] = { bb_from, bb_txt_end, bb_num_end };
     LLVMAddIncoming(pv, vals, bbs, 3);
