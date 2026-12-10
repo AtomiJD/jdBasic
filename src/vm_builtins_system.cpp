@@ -353,7 +353,7 @@ struct SnippetNames {
 void VM::register_system_builtins() {
     // ── System / Environment ─────────────────────────────────
 
-    register_native("GETENV$", [](const std::vector<Value>& args) -> Value {
+    register_native("GETENV$", 1, -1, [](const std::vector<Value>& args) -> Value {
         const char* val = std::getenv(args[0].as_string()->data.c_str());
         return Value::make_string(val ? val : "");
     });
@@ -406,7 +406,7 @@ void VM::register_system_builtins() {
 #endif
     });
 
-    register_native("SETLOCALE", [](const std::vector<Value>& args) -> Value {
+    register_native("SETLOCALE", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string loc_name = args[0].as_string()->data;
         // Windows accepts bare names ("de_DE"); glibc on Linux/macOS
         // requires an encoding suffix and the user-facing name often
@@ -485,7 +485,7 @@ void VM::register_system_builtins() {
     });
 
 #ifndef JDB_LEAN
-    register_native("OS.EXEC", [](const std::vector<Value>& args) -> Value {
+    register_native("OS.EXEC", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string cmd = args[0].as_string()->data;
         // A program path or an argument holding spaces is quoted, unless the
         // caller quoted it already; a command line such as "git status" is
@@ -1122,7 +1122,7 @@ void VM::register_system_builtins() {
         return Value::make_none();
     });
 
-    register_native("UNREACT", [this](const std::vector<Value>& args) -> Value {
+    register_native("UNREACT", 1, -1, [this](const std::vector<Value>& args) -> Value {
         std::string name = args[0].as_string()->data;
         if (name == "ALL" || name == "*") {
             reactive_bindings.clear();
@@ -1189,13 +1189,13 @@ void VM::register_system_builtins() {
 
     // ── Dynamic code ─────────────────────────────────────────
 
-    register_native("EXECUTE", [this](const std::vector<Value>& args) -> Value {
+    register_native("EXECUTE", 1, -1, [this](const std::vector<Value>& args) -> Value {
         std::string code = args[0].as_string()->data;
         if (on_execute) on_execute(*this, code);
         return Value::make_none();
     });
 
-    register_native("EVAL", [this](const std::vector<Value>& args) -> Value {
+    register_native("EVAL", 1, -1, [this](const std::vector<Value>& args) -> Value {
         std::string expr_str = args[0].as_string()->data;
         if (on_eval) return on_eval(*this, expr_str);
         return Value::make_none();

@@ -111,7 +111,7 @@ void VM::register_string_builtins() {
     register_native("RIGHT$", 2, 2, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_text::right(TextArg(args[0]).get(), args[1].to_int()));
     });
-    register_native("MID$", [](const std::vector<Value>& args) -> Value {
+    register_native("MID$", 2, -1, [](const std::vector<Value>& args) -> Value {
         int64_t len = args.size() > 2 ? args[2].to_int() : -1;
         return Value::make_string(jdb_text::mid(TextArg(args[0]).get(), args[1].to_int(), len));
     });
@@ -308,7 +308,7 @@ void VM::register_string_builtins() {
     });
 
     // FRMV$: format array as aligned table
-    register_native("FRMV$", [this](const std::vector<Value>& args) -> Value {
+    register_native("FRMV$", 1, -1, [this](const std::vector<Value>& args) -> Value {
         bool is_2d = (args[0].type == ValueType::ARRAY && !args[0].as_array()->elements.empty() &&
                       args[0].as_array()->elements[0].type == ValueType::ARRAY);
         bool has_fmt = (args.size() >= 2 && args[1].type == ValueType::STRING);
@@ -456,7 +456,7 @@ void VM::register_string_builtins() {
     });
     // ── 2. Additional String ─────────────────────────────────
 
-    register_native("JOIN", [](const std::vector<Value>& args) -> Value {
+    register_native("JOIN", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto* arr = args[0].as_array();
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : "";
         std::string r;
@@ -496,11 +496,11 @@ void VM::register_string_builtins() {
         char buf[32]; jdb_num::format_hex(buf, sizeof(buf), args[0].to_int());
         return Value::make_string(buf);
     });
-    register_native("BIN$", [](const std::vector<Value>& args) -> Value {
+    register_native("BIN$", 1, -1, [](const std::vector<Value>& args) -> Value {
         char buf[72]; jdb_num::format_bin(buf, sizeof(buf), args[0].to_int());
         return Value::make_string(buf);
     });
-    register_native("OCT$", [](const std::vector<Value>& args) -> Value {
+    register_native("OCT$", 1, -1, [](const std::vector<Value>& args) -> Value {
         char buf[32]; jdb_num::format_oct(buf, sizeof(buf), args[0].to_int());
         return Value::make_string(buf);
     });

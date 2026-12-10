@@ -1,0 +1,2532 @@
+' OS.EXEC, GETENV$, ASIN, ZEROS and other builtins called with fewer arguments
+' than they require raise "NAME: expected at least N argument(s), got M",
+' which TRY catches, and do not crash the program.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM msg AS STRING = ""
+
+SUB Check(label$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$ AS STRING, want$ AS STRING, got$ AS STRING)
+    Check(label$ + " (want [" + want$ + "], got [" + got$ + "])", got$ = want$)
+ENDSUB
+
+SUB CheckPrefix(label$ AS STRING, want$ AS STRING, got$ AS STRING)
+    Check(label$ + " (want a start of [" + want$ + "], got [" + got$ + "])", LEFT$(got$, LEN(want$)) = want$)
+ENDSUB
+
+SUB CheckNear(label$ AS STRING, want AS DOUBLE, got AS DOUBLE)
+    Check(label$ + " (want " + STR$(want) + ", got " + STR$(got) + ")", ABS(got - want) < 0.000001)
+ENDSUB
+
+SUB CheckArr(label$ AS STRING, want$ AS STRING, got AS ARRAY)
+    CheckText(label$, want$, JSON.STRINGIFY$(got))
+ENDSUB
+
+' ---- Child run: the error is not caught ----
+
+SUB Bare_OS_EXEC()
+    OS.EXEC()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_GETENV_S()
+    GETENV$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_SETLOCALE()
+    SETLOCALE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_EVAL()
+    EVAL()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_EXECUTE()
+    EXECUTE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_UNREACT()
+    UNREACT()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_PATH_BASENAME_S()
+    PATH.BASENAME$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_PATH_EXT_S()
+    PATH.EXT$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ASIN()
+    ASIN()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ACOS()
+    ACOS()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ATAN()
+    ATAN()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_SINH()
+    SINH()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_COSH()
+    COSH()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_TANH()
+    TANH()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_SGN()
+    SGN()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_RANDOMSEED()
+    RANDOMSEED()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_JOIN()
+    JOIN()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_FRMV_S()
+    FRMV$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_MID_S()
+    MID$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_BIN_S()
+    BIN$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_OCT_S()
+    OCT$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_TRANSPOSE()
+    TRANSPOSE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_NORMALIZE()
+    NORMALIZE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_STACK()
+    STACK()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_SLICE()
+    SLICE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_GRADE()
+    GRADE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_SHIFT()
+    SHIFT()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_XSORT()
+    XSORT()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_CONVOLVE()
+    CONVOLVE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ZEROS()
+    ZEROS()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ONES()
+    ONES()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_RANGE()
+    RANGE()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_FLATTEN()
+    FLATTEN()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_ZIP()
+    ZIP()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_HISTOGRAM()
+    HISTOGRAM()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_CSVREADER()
+    CSVREADER()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_CSVHEADER()
+    CSVHEADER()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_BINREADER_S()
+    BINREADER$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+SUB Bare_PDF_TEXT_S()
+    PDF.TEXT$()
+    PRINT "RAN PAST THE CALL"
+ENDSUB
+
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 2 THEN
+    IF args[2] = "OS.EXEC" THEN Bare_OS_EXEC()
+    IF args[2] = "GETENV$" THEN Bare_GETENV_S()
+    IF args[2] = "SETLOCALE" THEN Bare_SETLOCALE()
+    IF args[2] = "EVAL" THEN Bare_EVAL()
+    IF args[2] = "EXECUTE" THEN Bare_EXECUTE()
+    IF args[2] = "UNREACT" THEN Bare_UNREACT()
+    IF args[2] = "PATH.BASENAME$" THEN Bare_PATH_BASENAME_S()
+    IF args[2] = "PATH.EXT$" THEN Bare_PATH_EXT_S()
+    IF args[2] = "ASIN" THEN Bare_ASIN()
+    IF args[2] = "ACOS" THEN Bare_ACOS()
+    IF args[2] = "ATAN" THEN Bare_ATAN()
+    IF args[2] = "SINH" THEN Bare_SINH()
+    IF args[2] = "COSH" THEN Bare_COSH()
+    IF args[2] = "TANH" THEN Bare_TANH()
+    IF args[2] = "SGN" THEN Bare_SGN()
+    IF args[2] = "RANDOMSEED" THEN Bare_RANDOMSEED()
+    IF args[2] = "JOIN" THEN Bare_JOIN()
+    IF args[2] = "FRMV$" THEN Bare_FRMV_S()
+    IF args[2] = "MID$" THEN Bare_MID_S()
+    IF args[2] = "BIN$" THEN Bare_BIN_S()
+    IF args[2] = "OCT$" THEN Bare_OCT_S()
+    IF args[2] = "TRANSPOSE" THEN Bare_TRANSPOSE()
+    IF args[2] = "NORMALIZE" THEN Bare_NORMALIZE()
+    IF args[2] = "STACK" THEN Bare_STACK()
+    IF args[2] = "SLICE" THEN Bare_SLICE()
+    IF args[2] = "GRADE" THEN Bare_GRADE()
+    IF args[2] = "SHIFT" THEN Bare_SHIFT()
+    IF args[2] = "XSORT" THEN Bare_XSORT()
+    IF args[2] = "CONVOLVE" THEN Bare_CONVOLVE()
+    IF args[2] = "ZEROS" THEN Bare_ZEROS()
+    IF args[2] = "ONES" THEN Bare_ONES()
+    IF args[2] = "RANGE" THEN Bare_RANGE()
+    IF args[2] = "FLATTEN" THEN Bare_FLATTEN()
+    IF args[2] = "ZIP" THEN Bare_ZIP()
+    IF args[2] = "HISTOGRAM" THEN Bare_HISTOGRAM()
+    IF args[2] = "CSVREADER" THEN Bare_CSVREADER()
+    IF args[2] = "CSVHEADER" THEN Bare_CSVHEADER()
+    IF args[2] = "BINREADER$" THEN Bare_BINREADER_S()
+    IF args[2] = "PDF.TEXT$" THEN Bare_PDF_TEXT_S()
+    END 0
+ENDIF
+DIM selfScript AS STRING = PATH.ABS$(args[0])
+
+' ---- Calls that work today keep their results ----
+
+DIM nl$ AS STRING = CHR$(10)
+DIM csvPath AS STRING = MKTEMP$("zacsv") + ".csv"
+DIM binPath AS STRING = MKTEMP$("zabin") + ".bin"
+DIM pdfPath AS STRING = MKTEMP$("zapdf") + ".pdf"
+TXTWRITER csvPath, "name,age" + nl$ + "ann,30" + nl$
+TXTWRITER binPath, "ab" + nl$ + "c"
+DIM pdf$ AS STRING = "%PDF-1.4" + nl$ + "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj" + nl$
+pdf$ = pdf$ + "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj" + nl$
+pdf$ = pdf$ + "3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R>>endobj" + nl$
+pdf$ = pdf$ + "4 0 obj<</Length 36>>stream" + nl$ + "BT /F1 12 Tf 72 720 Td (Hello) Tj ET" + nl$
+pdf$ = pdf$ + "endstream endobj" + nl$ + "trailer<</Root 1 0 R>>" + nl$ + "%%EOF" + nl$
+TXTWRITER pdfPath, pdf$
+
+FUNC HelloText$() AS STRING
+    RETURN "hello"
+ENDFUNC
+
+FUNC One() AS DOUBLE
+    RETURN 1
+ENDFUNC
+
+FUNC SmallVector() AS ARRAY
+    RETURN [3, 1, 2]
+ENDFUNC
+
+FUNC MidInside$(s$ AS STRING) AS STRING
+    RETURN MID$(s$, 1)
+ENDFUNC
+
+FUNC AsinInside(x AS DOUBLE) AS DOUBLE
+    RETURN ASIN(x)
+ENDFUNC
+
+FUNC RangeInside(first AS INTEGER, stopAt AS INTEGER) AS ARRAY
+    RETURN RANGE(first, stopAt)
+ENDFUNC
+
+SUB WorkingText()
+    DIM s$ AS STRING = "hello"
+    DIM cells AS ARRAY = ["hello"]
+    DIM rec AS MAP = {"s": "hello"}
+    CheckText("MID$ of a literal with the length left out", "ello", MID$("hello", 1))
+    CheckText("MID$ of a variable", "ello", MID$(s$, 1))
+    CheckText("MID$ of an expression", "ello", MID$("hel" + "lo", 0 + 1))
+    CheckText("MID$ of a function answer", "ello", MID$(HelloText$(), 1))
+    CheckText("MID$ of an array cell", "ello", MID$(cells[0], 1))
+    CheckText("MID$ of a map field", "ello", MID$(rec{"s"}, 1))
+    CheckText("MID$ inside a FUNC", "ello", MidInside$(s$))
+    CheckText("MID$ with a length", "el", MID$(s$, 1, 2))
+    CheckText("BIN$ of 5", "101", BIN$(5))
+    CheckText("BIN$ of zero", "0", BIN$(0))
+    CheckText("OCT$ of 8", "10", OCT$(8))
+    CheckText("JOIN with a delimiter", "a,b", JOIN(["a", "b"], ","))
+    DIM words AS ARRAY = ["a", "b"]
+    DIM joined$ AS STRING = JOIN(words)
+    Check("JOIN with the delimiter left out still answers the elements", INSTR(joined$, "a") >= 0 AND INSTR(joined$, "b") >= 0)
+    DIM shown$ AS STRING = FRMV$([1, 2])
+    Check("FRMV$ with the format left out shows the elements", INSTR(shown$, "1") >= 0 AND INSTR(shown$, "2") >= 0)
+    CheckText("PATH.BASENAME$ answers the file name", "file.txt", PATH.BASENAME$("/dir/file.txt"))
+    CheckText("PATH.EXT$ answers the extension with its dot", ".txt", PATH.EXT$("/dir/file.txt"))
+    CheckText("GETENV$ of an absent variable is empty", "", GETENV$("JDB_NO_SUCH_VARIABLE_1621"))
+    Check("GETENV$ of PATH is not empty", LEN(GETENV$("PATH")) > 0)
+    DIM echoed AS MAP = OS.EXEC("echo hi")
+    Check("OS.EXEC without the args array runs the command", INSTR(echoed{"output"}, "hi") >= 0)
+    Check("OS.EXEC of echo ends with exit code 0", echoed{"exit_code"} = 0)
+    SETLOCALE("en-US")
+    Check("SETLOCALE with a locale does not raise", TRUE)
+    UNREACT("ALL")
+    Check("UNREACT of ALL does not raise", TRUE)
+ENDSUB
+
+SUB WorkingNumbers()
+    DIM zero AS DOUBLE = 0
+    DIM one_v AS DOUBLE = 1
+    DIM cells AS ARRAY = [1]
+    DIM rec AS MAP = {"x": 1}
+    CheckNear("ASIN of a literal 1", MATH.PI / 2, ASIN(1))
+    CheckNear("ASIN of a variable", MATH.PI / 2, ASIN(one_v))
+    CheckNear("ASIN of an expression", MATH.PI / 2, ASIN(zero + 1))
+    CheckNear("ASIN of a function answer", MATH.PI / 2, ASIN(One()))
+    CheckNear("ASIN of an array cell", MATH.PI / 2, ASIN(cells[0]))
+    CheckNear("ASIN of a map field", MATH.PI / 2, ASIN(rec{"x"}))
+    CheckNear("ASIN inside a FUNC", MATH.PI / 2, AsinInside(one_v))
+    CheckNear("ACOS of 1", 0, ACOS(one_v))
+    CheckNear("ATAN of 1", MATH.PI / 4, ATAN(one_v))
+    CheckNear("SINH of 0", 0, SINH(zero))
+    CheckNear("COSH of 0", 1, COSH(zero))
+    CheckNear("TANH of 0", 0, TANH(zero))
+    CheckNear("SGN of a negative number", -1, SGN(zero - 5))
+    CheckNear("SGN of zero", 0, SGN(zero))
+    CheckNear("SGN of a positive number", 1, SGN(3))
+    RANDOMSEED(42)
+    DIM firstDraw AS DOUBLE = RND()
+    RANDOMSEED(42)
+    CheckNear("RANDOMSEED with the same seed repeats the sequence", firstDraw, RND())
+ENDSUB
+
+SUB WorkingArrays()
+    DIM m AS ARRAY = [[1, 2], [3, 4]]
+    DIM v AS ARRAY = [3, 1, 2]
+    DIM empty AS ARRAY = []
+    DIM nested AS ARRAY = [[1, 2], [3]]
+    DIM rec AS MAP = {"v": [3, 1, 2]}
+    DIM holder AS ARRAY = [[3, 1, 2]]
+    CheckArr("TRANSPOSE of a matrix", "[[1,3],[2,4]]", TRANSPOSE(m))
+    CheckArr("NORMALIZE scales to 0..1", "[0,0.5,1]", NORMALIZE([0, 5, 10]))
+    CheckArr("STACK of one vector", "[[3,1,2]]", STACK(0, v))
+    CheckArr("STACK of two vectors", "[[1,2],[3,4]]", STACK(0, [1, 2], [3, 4]))
+    CheckArr("SLICE of a row", "[3,4]", SLICE(m, 0, 1))
+    CheckArr("SLICE of the first column", "[1,3]", SLICE(m, 1, 0))
+    CheckArr("SLICE of a band of rows", "[[1,2]]", SLICE(m, 0, 0, 1))
+    CheckArr("GRADE answers the sorting indices", "[1,2,0]", GRADE(v))
+    CheckArr("SHIFT with the fill value left out", "[0,3,1]", SHIFT(v, [1]))
+    CheckArr("SHIFT with a fill value", "[9,3,1]", SHIFT(v, [1], 9))
+    CheckArr("XSORT with the options left out", "[1,2,3]", XSORT(v))
+    CheckArr("CONVOLVE with the wrap mode left out", "[3,6,9,7]", CONVOLVE([1, 2, 3, 4], [1, 1, 1]))
+    CheckArr("ZEROS of a number", "[0,0,0]", ZEROS(3))
+    CheckArr("ZEROS of zero elements", "[]", ZEROS(0))
+    CheckArr("ZEROS of a shape", "[[0,0],[0,0]]", ZEROS([2, 2]))
+    CheckArr("ONES of one element", "[1]", ONES(1))
+    CheckArr("ONES of a shape", "[[1,1]]", ONES([1, 2]))
+    CheckArr("RANGE with the step left out", "[0,1,2]", RANGE(0, 3))
+    CheckArr("RANGE with a step", "[0,2]", RANGE(0, 3, 2))
+    CheckArr("RANGE of an empty span", "[]", RANGE(3, 3))
+    CheckArr("RANGE inside a FUNC", "[0,1,2]", RangeInside(0, 3))
+    CheckArr("FLATTEN of nested rows", "[1,2,3]", FLATTEN(nested))
+    CheckArr("FLATTEN of an empty array", "[]", FLATTEN(empty))
+    CheckArr("FLATTEN of a function answer", "[3,1,2]", FLATTEN(SmallVector()))
+    CheckArr("XSORT of a map field", "[1,2,3]", XSORT(rec{"v"}))
+    CheckArr("XSORT of an array cell", "[1,2,3]", XSORT(holder[0]))
+    CheckArr("ZIP of two vectors", "[[1,3],[2,4]]", ZIP([1, 2], [3, 4]))
+    DIM zipped AS ARRAY = ZIP(v)
+    Check("ZIP of one vector still answers a row per element", LEN(zipped) = 3)
+    CheckArr("HISTOGRAM with 4 bins", "[1,2,3,1]", HISTOGRAM([1, 2, 2, 3, 3, 3, 4], 4))
+    DIM counts AS ARRAY = HISTOGRAM(v)
+    Check("HISTOGRAM with the bins left out has 10 bins", LEN(counts) = 10)
+    CheckNear("HISTOGRAM with the bins left out counts every value", 3, SUM(counts))
+ENDSUB
+
+SUB WorkingFiles()
+    DIM header AS ARRAY = CSVHEADER(csvPath)
+    CheckArr("CSVHEADER with the delimiter left out", "[""name"",""age""]", header)
+    DIM rows AS ARRAY = CSVREADER(csvPath, ",", TRUE)
+    Check("CSVREADER reads the one data row", LEN(rows) = 1)
+    DIM all_rows AS ARRAY = CSVREADER(csvPath)
+    Check("CSVREADER with the options left out reads the file", LEN(all_rows) >= 1)
+    CheckText("BINREADER$ reads the bytes unchanged", "ab" + nl$ + "c", BINREADER$(binPath))
+    Check("PDF.TEXT$ extracts the text", INSTR(PDF.TEXT$(pdfPath), "Hello") >= 0)
+ENDSUB
+
+SUB WorkingCode()
+    CheckNear("EVAL answers the value of an expression", 3, EVAL("1 + 2"))
+    EXECUTE("DIM from_execute = 7")
+    CheckNear("EXECUTE runs the code", 7, EVAL("from_execute"))
+ENDSUB
+
+TRY
+    WorkingText()
+CATCH
+    Check("working text and system calls do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WorkingNumbers()
+CATCH
+    Check("working number calls do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WorkingArrays()
+CATCH
+    Check("working array calls do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WorkingFiles()
+CATCH
+    Check("working file calls do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+TRY
+    WorkingCode()
+CATCH
+    Check("EVAL and EXECUTE do not raise: " + ERRMSG$, FALSE)
+ENDTRY
+KILL csvPath
+KILL binPath
+KILL pdfPath
+
+' ---- A call that is not reached raises nothing ----
+
+SUB NotReached(taken AS BOOLEAN)
+    IF taken THEN
+        OS.EXEC()
+        PRINT OS.EXEC()
+        GETENV$()
+        PRINT GETENV$()
+        SETLOCALE()
+        PRINT SETLOCALE()
+        EVAL()
+        PRINT EVAL()
+        EXECUTE()
+        PRINT EXECUTE()
+        UNREACT()
+        PRINT UNREACT()
+        PATH.BASENAME$()
+        PRINT PATH.BASENAME$()
+        PATH.EXT$()
+        PRINT PATH.EXT$()
+        ASIN()
+        PRINT ASIN()
+        ACOS()
+        PRINT ACOS()
+        ATAN()
+        PRINT ATAN()
+        SINH()
+        PRINT SINH()
+        COSH()
+        PRINT COSH()
+        TANH()
+        PRINT TANH()
+        SGN()
+        PRINT SGN()
+        RANDOMSEED()
+        PRINT RANDOMSEED()
+        JOIN()
+        PRINT JOIN()
+        FRMV$()
+        PRINT FRMV$()
+        MID$()
+        PRINT MID$()
+        BIN$()
+        PRINT BIN$()
+        OCT$()
+        PRINT OCT$()
+        TRANSPOSE()
+        PRINT TRANSPOSE()
+        NORMALIZE()
+        PRINT NORMALIZE()
+        STACK()
+        PRINT STACK()
+        SLICE()
+        PRINT SLICE()
+        GRADE()
+        PRINT GRADE()
+        SHIFT()
+        PRINT SHIFT()
+        XSORT()
+        PRINT XSORT()
+        CONVOLVE()
+        PRINT CONVOLVE()
+        ZEROS()
+        PRINT ZEROS()
+        ONES()
+        PRINT ONES()
+        RANGE()
+        PRINT RANGE()
+        FLATTEN()
+        PRINT FLATTEN()
+        ZIP()
+        PRINT ZIP()
+        HISTOGRAM()
+        PRINT HISTOGRAM()
+        CSVREADER()
+        PRINT CSVREADER()
+        CSVHEADER()
+        PRINT CSVHEADER()
+        BINREADER$()
+        PRINT BINREADER$()
+        PDF.TEXT$()
+        PRINT PDF.TEXT$()
+    ENDIF
+ENDSUB
+
+TRY
+    NotReached(LEN(args) > 100)
+    Check("a call that is not reached raises nothing", TRUE)
+CATCH
+    Check("a call that is not reached raises nothing: " + ERRMSG$, FALSE)
+ENDTRY
+
+' ---- Without TRY the program ends with the error ----
+
+FUNC ChildRun(which$ AS STRING) AS MAP
+    IF OS.FEATURE("INTERPRETER") THEN RETURN OS.EXEC(OS.SELF$(), [selfScript, "bare", which$])
+    RETURN OS.EXEC(OS.SELF$(), ["bare", which$])
+ENDFUNC
+
+SUB CheckUncaught(which$ AS STRING, want$ AS STRING)
+    DIM child AS MAP = ChildRun(which$)
+    DIM text$ AS STRING = child{"output"}
+    Check("without TRY, " + which$ + "() ends the program with its error", INSTR(text$, want$) >= 0)
+    Check("without TRY, " + which$ + "() stops the program there", INSTR(text$, "RAN PAST THE CALL") < 0)
+    Check("without TRY, " + which$ + "() ends the program as failed, exit code " + STR$(child{"exit_code"}), child{"exit_code"} <> 0)
+ENDSUB
+
+CheckUncaught("OS.EXEC", "OS.EXEC: expected at least 1 argument(s), got 0")
+CheckUncaught("GETENV$", "GETENV$: expected at least 1 argument(s), got 0")
+CheckUncaught("SETLOCALE", "SETLOCALE: expected at least 1 argument(s), got 0")
+CheckUncaught("EVAL", "EVAL: expected at least 1 argument(s), got 0")
+CheckUncaught("EXECUTE", "EXECUTE: expected at least 1 argument(s), got 0")
+CheckUncaught("UNREACT", "UNREACT: expected at least 1 argument(s), got 0")
+CheckUncaught("PATH.BASENAME$", "PATH.BASENAME$: expected at least 1 argument(s), got 0")
+CheckUncaught("PATH.EXT$", "PATH.EXT$: expected at least 1 argument(s), got 0")
+CheckUncaught("ASIN", "ASIN: expected at least 1 argument(s), got 0")
+CheckUncaught("ACOS", "ACOS: expected at least 1 argument(s), got 0")
+CheckUncaught("ATAN", "ATAN: expected at least 1 argument(s), got 0")
+CheckUncaught("SINH", "SINH: expected at least 1 argument(s), got 0")
+CheckUncaught("COSH", "COSH: expected at least 1 argument(s), got 0")
+CheckUncaught("TANH", "TANH: expected at least 1 argument(s), got 0")
+CheckUncaught("SGN", "SGN: expected at least 1 argument(s), got 0")
+CheckUncaught("RANDOMSEED", "RANDOMSEED: expected at least 1 argument(s), got 0")
+CheckUncaught("JOIN", "JOIN: expected at least 1 argument(s), got 0")
+CheckUncaught("FRMV$", "FRMV$: expected at least 1 argument(s), got 0")
+CheckUncaught("MID$", "MID$: expected at least ")
+CheckUncaught("BIN$", "BIN$: expected at least 1 argument(s), got 0")
+CheckUncaught("OCT$", "OCT$: expected at least 1 argument(s), got 0")
+CheckUncaught("TRANSPOSE", "TRANSPOSE: expected at least 1 argument(s), got 0")
+CheckUncaught("NORMALIZE", "NORMALIZE: expected at least 1 argument(s), got 0")
+CheckUncaught("STACK", "STACK: expected at least ")
+CheckUncaught("SLICE", "SLICE: expected at least ")
+CheckUncaught("GRADE", "GRADE: expected at least 1 argument(s), got 0")
+CheckUncaught("SHIFT", "SHIFT: expected at least ")
+CheckUncaught("XSORT", "XSORT: expected at least 1 argument(s), got 0")
+CheckUncaught("CONVOLVE", "CONVOLVE: expected at least ")
+CheckUncaught("ZEROS", "ZEROS: expected at least 1 argument(s), got 0")
+CheckUncaught("ONES", "ONES: expected at least 1 argument(s), got 0")
+CheckUncaught("RANGE", "RANGE: expected at least ")
+CheckUncaught("FLATTEN", "FLATTEN: expected at least 1 argument(s), got 0")
+CheckUncaught("ZIP", "ZIP: expected at least 1 argument(s), got 0")
+CheckUncaught("HISTOGRAM", "HISTOGRAM: expected at least 1 argument(s), got 0")
+CheckUncaught("CSVREADER", "CSVREADER: expected at least 1 argument(s), got 0")
+CheckUncaught("CSVHEADER", "CSVHEADER: expected at least 1 argument(s), got 0")
+CheckUncaught("BINREADER$", "BINREADER$: expected at least 1 argument(s), got 0")
+CheckUncaught("PDF.TEXT$", "PDF.TEXT$: expected at least 1 argument(s), got 0")
+
+' ---- A call with some but not all required arguments ----
+
+SUB Short_MID_0()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$("hello")
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given a literal, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_0()
+
+SUB Short_MID_1()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$(s$)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given a variable, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_1()
+
+SUB Short_MID_2()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$("hel" + "lo")
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given an expression, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_2()
+
+SUB Short_MID_3()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$(HelloText$())
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given a function answer, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_3()
+
+SUB Short_MID_4()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$(cells[0])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given an array cell, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_4()
+
+SUB Short_MID_5()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT MID$(rec{"s"})
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("MID$ short of arguments, given a map field, raises", "MID$: expected at least ", msg)
+ENDSUB
+Short_MID_5()
+
+SUB Short_RANGE_0()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(3)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given a literal, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_0()
+
+SUB Short_RANGE_1()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(k)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given a variable, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_1()
+
+SUB Short_RANGE_2()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(k + 1)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given an expression, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_2()
+
+SUB Short_RANGE_3()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(One())
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given a function answer, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_3()
+
+SUB Short_RANGE_4()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(nums[0])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given an array cell, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_4()
+
+SUB Short_RANGE_5()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT RANGE(rec{"n"})
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("RANGE short of arguments, given a map field, raises", "RANGE: expected at least ", msg)
+ENDSUB
+Short_RANGE_5()
+
+SUB Short_SHIFT_0()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT([1, 2])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given a literal, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_0()
+
+SUB Short_SHIFT_1()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT(nums)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given a variable, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_1()
+
+SUB Short_SHIFT_2()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT(nums + 1)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given an expression, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_2()
+
+SUB Short_SHIFT_3()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT(SmallVector())
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given a function answer, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_3()
+
+SUB Short_SHIFT_4()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT(rows[0])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given an array cell, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_4()
+
+SUB Short_SHIFT_5()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SHIFT(rec{"v"})
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SHIFT short of arguments, given a map field, raises", "SHIFT: expected at least ", msg)
+ENDSUB
+Short_SHIFT_5()
+
+SUB Short_CONVOLVE_0()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE([1, 2])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given a literal, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_0()
+
+SUB Short_CONVOLVE_1()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE(nums)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given a variable, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_1()
+
+SUB Short_CONVOLVE_2()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE(nums + 1)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given an expression, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_2()
+
+SUB Short_CONVOLVE_3()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE(SmallVector())
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given a function answer, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_3()
+
+SUB Short_CONVOLVE_4()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE(rows[0])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given an array cell, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_4()
+
+SUB Short_CONVOLVE_5()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT CONVOLVE(rec{"v"})
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("CONVOLVE short of arguments, given a map field, raises", "CONVOLVE: expected at least ", msg)
+ENDSUB
+Short_CONVOLVE_5()
+
+SUB Short_SLICE_0()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE([[1, 2]])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given one literal, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_0()
+
+SUB Short_SLICE_1()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE(rows)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given one variable, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_1()
+
+SUB Short_SLICE_2()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE([[1, 2]], 0)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given two literals, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_2()
+
+SUB Short_SLICE_3()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE(rows, k)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given two variables, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_3()
+
+SUB Short_SLICE_4()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE(SmallVector(), k + 0)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given a function answer and an expression, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_4()
+
+SUB Short_SLICE_5()
+    DIM s$ AS STRING = "hello"
+    DIM k AS INTEGER = 0
+    DIM cells AS ARRAY = ["hello"]
+    DIM nums AS ARRAY = [3, 1, 2]
+    DIM rows AS ARRAY = [[3, 1, 2]]
+    DIM rec AS MAP = {"s": "hello", "n": 3, "v": [3, 1, 2], "m": [[1, 2]]}
+    msg = "(no error)"
+    TRY
+        PRINT SLICE(rec{"m"}, nums[0])
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    CheckPrefix("SLICE short of arguments, given a map field and an array cell, raises", "SLICE: expected at least ", msg)
+ENDSUB
+Short_SLICE_5()
+
+' ---- No argument at all ----
+
+FUNC InFunc_OS_EXEC() AS STRING
+    TRY
+        PRINT OS.EXEC()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_OS_EXEC()
+    msg = "(no error)"
+    TRY
+        OS.EXEC()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT OS.EXEC()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("OS.EXEC() as an expression at top level raises", "OS.EXEC: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    OS.EXEC()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("OS.EXEC() as a statement at top level raises", "OS.EXEC: expected at least 1 argument(s), got 0", msg)
+CheckText("OS.EXEC() as an expression inside a FUNC raises", "OS.EXEC: expected at least 1 argument(s), got 0", InFunc_OS_EXEC())
+InSub_OS_EXEC()
+CheckText("OS.EXEC() as a statement inside a SUB raises", "OS.EXEC: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_GETENV_S() AS STRING
+    TRY
+        PRINT GETENV$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_GETENV_S()
+    msg = "(no error)"
+    TRY
+        GETENV$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT GETENV$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("GETENV$() as an expression at top level raises", "GETENV$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    GETENV$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("GETENV$() as a statement at top level raises", "GETENV$: expected at least 1 argument(s), got 0", msg)
+CheckText("GETENV$() as an expression inside a FUNC raises", "GETENV$: expected at least 1 argument(s), got 0", InFunc_GETENV_S())
+InSub_GETENV_S()
+CheckText("GETENV$() as a statement inside a SUB raises", "GETENV$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_SETLOCALE() AS STRING
+    TRY
+        PRINT SETLOCALE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_SETLOCALE()
+    msg = "(no error)"
+    TRY
+        SETLOCALE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT SETLOCALE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SETLOCALE() as an expression at top level raises", "SETLOCALE: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    SETLOCALE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SETLOCALE() as a statement at top level raises", "SETLOCALE: expected at least 1 argument(s), got 0", msg)
+CheckText("SETLOCALE() as an expression inside a FUNC raises", "SETLOCALE: expected at least 1 argument(s), got 0", InFunc_SETLOCALE())
+InSub_SETLOCALE()
+CheckText("SETLOCALE() as a statement inside a SUB raises", "SETLOCALE: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_EVAL() AS STRING
+    TRY
+        PRINT EVAL()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_EVAL()
+    msg = "(no error)"
+    TRY
+        EVAL()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT EVAL()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("EVAL() as an expression at top level raises", "EVAL: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    EVAL()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("EVAL() as a statement at top level raises", "EVAL: expected at least 1 argument(s), got 0", msg)
+CheckText("EVAL() as an expression inside a FUNC raises", "EVAL: expected at least 1 argument(s), got 0", InFunc_EVAL())
+InSub_EVAL()
+CheckText("EVAL() as a statement inside a SUB raises", "EVAL: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_EXECUTE() AS STRING
+    TRY
+        PRINT EXECUTE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_EXECUTE()
+    msg = "(no error)"
+    TRY
+        EXECUTE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT EXECUTE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("EXECUTE() as an expression at top level raises", "EXECUTE: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    EXECUTE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("EXECUTE() as a statement at top level raises", "EXECUTE: expected at least 1 argument(s), got 0", msg)
+CheckText("EXECUTE() as an expression inside a FUNC raises", "EXECUTE: expected at least 1 argument(s), got 0", InFunc_EXECUTE())
+InSub_EXECUTE()
+CheckText("EXECUTE() as a statement inside a SUB raises", "EXECUTE: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_UNREACT() AS STRING
+    TRY
+        PRINT UNREACT()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_UNREACT()
+    msg = "(no error)"
+    TRY
+        UNREACT()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT UNREACT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("UNREACT() as an expression at top level raises", "UNREACT: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    UNREACT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("UNREACT() as a statement at top level raises", "UNREACT: expected at least 1 argument(s), got 0", msg)
+CheckText("UNREACT() as an expression inside a FUNC raises", "UNREACT: expected at least 1 argument(s), got 0", InFunc_UNREACT())
+InSub_UNREACT()
+CheckText("UNREACT() as a statement inside a SUB raises", "UNREACT: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_PATH_BASENAME_S() AS STRING
+    TRY
+        PRINT PATH.BASENAME$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_PATH_BASENAME_S()
+    msg = "(no error)"
+    TRY
+        PATH.BASENAME$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT PATH.BASENAME$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PATH.BASENAME$() as an expression at top level raises", "PATH.BASENAME$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    PATH.BASENAME$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PATH.BASENAME$() as a statement at top level raises", "PATH.BASENAME$: expected at least 1 argument(s), got 0", msg)
+CheckText("PATH.BASENAME$() as an expression inside a FUNC raises", "PATH.BASENAME$: expected at least 1 argument(s), got 0", InFunc_PATH_BASENAME_S())
+InSub_PATH_BASENAME_S()
+CheckText("PATH.BASENAME$() as a statement inside a SUB raises", "PATH.BASENAME$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_PATH_EXT_S() AS STRING
+    TRY
+        PRINT PATH.EXT$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_PATH_EXT_S()
+    msg = "(no error)"
+    TRY
+        PATH.EXT$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT PATH.EXT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PATH.EXT$() as an expression at top level raises", "PATH.EXT$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    PATH.EXT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PATH.EXT$() as a statement at top level raises", "PATH.EXT$: expected at least 1 argument(s), got 0", msg)
+CheckText("PATH.EXT$() as an expression inside a FUNC raises", "PATH.EXT$: expected at least 1 argument(s), got 0", InFunc_PATH_EXT_S())
+InSub_PATH_EXT_S()
+CheckText("PATH.EXT$() as a statement inside a SUB raises", "PATH.EXT$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_ASIN() AS STRING
+    TRY
+        PRINT ASIN()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ASIN()
+    msg = "(no error)"
+    TRY
+        ASIN()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ASIN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ASIN() as an expression at top level raises", "ASIN: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ASIN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ASIN() as a statement at top level raises", "ASIN: expected at least 1 argument(s), got 0", msg)
+CheckText("ASIN() as an expression inside a FUNC raises", "ASIN: expected at least 1 argument(s), got 0", InFunc_ASIN())
+InSub_ASIN()
+CheckText("ASIN() as a statement inside a SUB raises", "ASIN: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_ACOS() AS STRING
+    TRY
+        PRINT ACOS()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ACOS()
+    msg = "(no error)"
+    TRY
+        ACOS()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ACOS()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ACOS() as an expression at top level raises", "ACOS: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ACOS()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ACOS() as a statement at top level raises", "ACOS: expected at least 1 argument(s), got 0", msg)
+CheckText("ACOS() as an expression inside a FUNC raises", "ACOS: expected at least 1 argument(s), got 0", InFunc_ACOS())
+InSub_ACOS()
+CheckText("ACOS() as a statement inside a SUB raises", "ACOS: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_ATAN() AS STRING
+    TRY
+        PRINT ATAN()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ATAN()
+    msg = "(no error)"
+    TRY
+        ATAN()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ATAN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ATAN() as an expression at top level raises", "ATAN: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ATAN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ATAN() as a statement at top level raises", "ATAN: expected at least 1 argument(s), got 0", msg)
+CheckText("ATAN() as an expression inside a FUNC raises", "ATAN: expected at least 1 argument(s), got 0", InFunc_ATAN())
+InSub_ATAN()
+CheckText("ATAN() as a statement inside a SUB raises", "ATAN: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_SINH() AS STRING
+    TRY
+        PRINT SINH()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_SINH()
+    msg = "(no error)"
+    TRY
+        SINH()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT SINH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SINH() as an expression at top level raises", "SINH: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    SINH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SINH() as a statement at top level raises", "SINH: expected at least 1 argument(s), got 0", msg)
+CheckText("SINH() as an expression inside a FUNC raises", "SINH: expected at least 1 argument(s), got 0", InFunc_SINH())
+InSub_SINH()
+CheckText("SINH() as a statement inside a SUB raises", "SINH: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_COSH() AS STRING
+    TRY
+        PRINT COSH()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_COSH()
+    msg = "(no error)"
+    TRY
+        COSH()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT COSH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("COSH() as an expression at top level raises", "COSH: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    COSH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("COSH() as a statement at top level raises", "COSH: expected at least 1 argument(s), got 0", msg)
+CheckText("COSH() as an expression inside a FUNC raises", "COSH: expected at least 1 argument(s), got 0", InFunc_COSH())
+InSub_COSH()
+CheckText("COSH() as a statement inside a SUB raises", "COSH: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_TANH() AS STRING
+    TRY
+        PRINT TANH()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_TANH()
+    msg = "(no error)"
+    TRY
+        TANH()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT TANH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TANH() as an expression at top level raises", "TANH: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    TANH()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TANH() as a statement at top level raises", "TANH: expected at least 1 argument(s), got 0", msg)
+CheckText("TANH() as an expression inside a FUNC raises", "TANH: expected at least 1 argument(s), got 0", InFunc_TANH())
+InSub_TANH()
+CheckText("TANH() as a statement inside a SUB raises", "TANH: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_SGN() AS STRING
+    TRY
+        PRINT SGN()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_SGN()
+    msg = "(no error)"
+    TRY
+        SGN()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT SGN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SGN() as an expression at top level raises", "SGN: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    SGN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("SGN() as a statement at top level raises", "SGN: expected at least 1 argument(s), got 0", msg)
+CheckText("SGN() as an expression inside a FUNC raises", "SGN: expected at least 1 argument(s), got 0", InFunc_SGN())
+InSub_SGN()
+CheckText("SGN() as a statement inside a SUB raises", "SGN: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_RANDOMSEED() AS STRING
+    TRY
+        PRINT RANDOMSEED()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_RANDOMSEED()
+    msg = "(no error)"
+    TRY
+        RANDOMSEED()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT RANDOMSEED()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("RANDOMSEED() as an expression at top level raises", "RANDOMSEED: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    RANDOMSEED()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("RANDOMSEED() as a statement at top level raises", "RANDOMSEED: expected at least 1 argument(s), got 0", msg)
+CheckText("RANDOMSEED() as an expression inside a FUNC raises", "RANDOMSEED: expected at least 1 argument(s), got 0", InFunc_RANDOMSEED())
+InSub_RANDOMSEED()
+CheckText("RANDOMSEED() as a statement inside a SUB raises", "RANDOMSEED: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_JOIN() AS STRING
+    TRY
+        PRINT JOIN()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_JOIN()
+    msg = "(no error)"
+    TRY
+        JOIN()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT JOIN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("JOIN() as an expression at top level raises", "JOIN: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    JOIN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("JOIN() as a statement at top level raises", "JOIN: expected at least 1 argument(s), got 0", msg)
+CheckText("JOIN() as an expression inside a FUNC raises", "JOIN: expected at least 1 argument(s), got 0", InFunc_JOIN())
+InSub_JOIN()
+CheckText("JOIN() as a statement inside a SUB raises", "JOIN: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_FRMV_S() AS STRING
+    TRY
+        PRINT FRMV$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_FRMV_S()
+    msg = "(no error)"
+    TRY
+        FRMV$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT FRMV$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FRMV$() as an expression at top level raises", "FRMV$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    FRMV$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FRMV$() as a statement at top level raises", "FRMV$: expected at least 1 argument(s), got 0", msg)
+CheckText("FRMV$() as an expression inside a FUNC raises", "FRMV$: expected at least 1 argument(s), got 0", InFunc_FRMV_S())
+InSub_FRMV_S()
+CheckText("FRMV$() as a statement inside a SUB raises", "FRMV$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_MID_S() AS STRING
+    TRY
+        PRINT MID$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_MID_S()
+    msg = "(no error)"
+    TRY
+        MID$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT MID$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("MID$() as an expression at top level raises", "MID$: expected at least ", msg)
+msg = "(no error)"
+TRY
+    MID$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("MID$() as a statement at top level raises", "MID$: expected at least ", msg)
+CheckPrefix("MID$() as an expression inside a FUNC raises", "MID$: expected at least ", InFunc_MID_S())
+InSub_MID_S()
+CheckPrefix("MID$() as a statement inside a SUB raises", "MID$: expected at least ", msg)
+
+FUNC InFunc_BIN_S() AS STRING
+    TRY
+        PRINT BIN$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_BIN_S()
+    msg = "(no error)"
+    TRY
+        BIN$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT BIN$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BIN$() as an expression at top level raises", "BIN$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    BIN$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BIN$() as a statement at top level raises", "BIN$: expected at least 1 argument(s), got 0", msg)
+CheckText("BIN$() as an expression inside a FUNC raises", "BIN$: expected at least 1 argument(s), got 0", InFunc_BIN_S())
+InSub_BIN_S()
+CheckText("BIN$() as a statement inside a SUB raises", "BIN$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_OCT_S() AS STRING
+    TRY
+        PRINT OCT$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_OCT_S()
+    msg = "(no error)"
+    TRY
+        OCT$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT OCT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("OCT$() as an expression at top level raises", "OCT$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    OCT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("OCT$() as a statement at top level raises", "OCT$: expected at least 1 argument(s), got 0", msg)
+CheckText("OCT$() as an expression inside a FUNC raises", "OCT$: expected at least 1 argument(s), got 0", InFunc_OCT_S())
+InSub_OCT_S()
+CheckText("OCT$() as a statement inside a SUB raises", "OCT$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_TRANSPOSE() AS STRING
+    TRY
+        PRINT TRANSPOSE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_TRANSPOSE()
+    msg = "(no error)"
+    TRY
+        TRANSPOSE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT TRANSPOSE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TRANSPOSE() as an expression at top level raises", "TRANSPOSE: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    TRANSPOSE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("TRANSPOSE() as a statement at top level raises", "TRANSPOSE: expected at least 1 argument(s), got 0", msg)
+CheckText("TRANSPOSE() as an expression inside a FUNC raises", "TRANSPOSE: expected at least 1 argument(s), got 0", InFunc_TRANSPOSE())
+InSub_TRANSPOSE()
+CheckText("TRANSPOSE() as a statement inside a SUB raises", "TRANSPOSE: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_NORMALIZE() AS STRING
+    TRY
+        PRINT NORMALIZE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_NORMALIZE()
+    msg = "(no error)"
+    TRY
+        NORMALIZE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT NORMALIZE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("NORMALIZE() as an expression at top level raises", "NORMALIZE: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    NORMALIZE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("NORMALIZE() as a statement at top level raises", "NORMALIZE: expected at least 1 argument(s), got 0", msg)
+CheckText("NORMALIZE() as an expression inside a FUNC raises", "NORMALIZE: expected at least 1 argument(s), got 0", InFunc_NORMALIZE())
+InSub_NORMALIZE()
+CheckText("NORMALIZE() as a statement inside a SUB raises", "NORMALIZE: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_STACK() AS STRING
+    TRY
+        PRINT STACK()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_STACK()
+    msg = "(no error)"
+    TRY
+        STACK()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT STACK()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("STACK() as an expression at top level raises", "STACK: expected at least ", msg)
+msg = "(no error)"
+TRY
+    STACK()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("STACK() as a statement at top level raises", "STACK: expected at least ", msg)
+CheckPrefix("STACK() as an expression inside a FUNC raises", "STACK: expected at least ", InFunc_STACK())
+InSub_STACK()
+CheckPrefix("STACK() as a statement inside a SUB raises", "STACK: expected at least ", msg)
+
+FUNC InFunc_SLICE() AS STRING
+    TRY
+        PRINT SLICE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_SLICE()
+    msg = "(no error)"
+    TRY
+        SLICE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT SLICE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("SLICE() as an expression at top level raises", "SLICE: expected at least ", msg)
+msg = "(no error)"
+TRY
+    SLICE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("SLICE() as a statement at top level raises", "SLICE: expected at least ", msg)
+CheckPrefix("SLICE() as an expression inside a FUNC raises", "SLICE: expected at least ", InFunc_SLICE())
+InSub_SLICE()
+CheckPrefix("SLICE() as a statement inside a SUB raises", "SLICE: expected at least ", msg)
+
+FUNC InFunc_GRADE() AS STRING
+    TRY
+        PRINT GRADE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_GRADE()
+    msg = "(no error)"
+    TRY
+        GRADE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT GRADE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("GRADE() as an expression at top level raises", "GRADE: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    GRADE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("GRADE() as a statement at top level raises", "GRADE: expected at least 1 argument(s), got 0", msg)
+CheckText("GRADE() as an expression inside a FUNC raises", "GRADE: expected at least 1 argument(s), got 0", InFunc_GRADE())
+InSub_GRADE()
+CheckText("GRADE() as a statement inside a SUB raises", "GRADE: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_SHIFT() AS STRING
+    TRY
+        PRINT SHIFT()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_SHIFT()
+    msg = "(no error)"
+    TRY
+        SHIFT()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT SHIFT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("SHIFT() as an expression at top level raises", "SHIFT: expected at least ", msg)
+msg = "(no error)"
+TRY
+    SHIFT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("SHIFT() as a statement at top level raises", "SHIFT: expected at least ", msg)
+CheckPrefix("SHIFT() as an expression inside a FUNC raises", "SHIFT: expected at least ", InFunc_SHIFT())
+InSub_SHIFT()
+CheckPrefix("SHIFT() as a statement inside a SUB raises", "SHIFT: expected at least ", msg)
+
+FUNC InFunc_XSORT() AS STRING
+    TRY
+        PRINT XSORT()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_XSORT()
+    msg = "(no error)"
+    TRY
+        XSORT()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT XSORT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("XSORT() as an expression at top level raises", "XSORT: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    XSORT()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("XSORT() as a statement at top level raises", "XSORT: expected at least 1 argument(s), got 0", msg)
+CheckText("XSORT() as an expression inside a FUNC raises", "XSORT: expected at least 1 argument(s), got 0", InFunc_XSORT())
+InSub_XSORT()
+CheckText("XSORT() as a statement inside a SUB raises", "XSORT: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_CONVOLVE() AS STRING
+    TRY
+        PRINT CONVOLVE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_CONVOLVE()
+    msg = "(no error)"
+    TRY
+        CONVOLVE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT CONVOLVE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("CONVOLVE() as an expression at top level raises", "CONVOLVE: expected at least ", msg)
+msg = "(no error)"
+TRY
+    CONVOLVE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("CONVOLVE() as a statement at top level raises", "CONVOLVE: expected at least ", msg)
+CheckPrefix("CONVOLVE() as an expression inside a FUNC raises", "CONVOLVE: expected at least ", InFunc_CONVOLVE())
+InSub_CONVOLVE()
+CheckPrefix("CONVOLVE() as a statement inside a SUB raises", "CONVOLVE: expected at least ", msg)
+
+FUNC InFunc_ZEROS() AS STRING
+    TRY
+        PRINT ZEROS()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ZEROS()
+    msg = "(no error)"
+    TRY
+        ZEROS()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ZEROS()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ZEROS() as an expression at top level raises", "ZEROS: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ZEROS()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ZEROS() as a statement at top level raises", "ZEROS: expected at least 1 argument(s), got 0", msg)
+CheckText("ZEROS() as an expression inside a FUNC raises", "ZEROS: expected at least 1 argument(s), got 0", InFunc_ZEROS())
+InSub_ZEROS()
+CheckText("ZEROS() as a statement inside a SUB raises", "ZEROS: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_ONES() AS STRING
+    TRY
+        PRINT ONES()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ONES()
+    msg = "(no error)"
+    TRY
+        ONES()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ONES()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ONES() as an expression at top level raises", "ONES: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ONES()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ONES() as a statement at top level raises", "ONES: expected at least 1 argument(s), got 0", msg)
+CheckText("ONES() as an expression inside a FUNC raises", "ONES: expected at least 1 argument(s), got 0", InFunc_ONES())
+InSub_ONES()
+CheckText("ONES() as a statement inside a SUB raises", "ONES: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_RANGE() AS STRING
+    TRY
+        PRINT RANGE()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_RANGE()
+    msg = "(no error)"
+    TRY
+        RANGE()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT RANGE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("RANGE() as an expression at top level raises", "RANGE: expected at least ", msg)
+msg = "(no error)"
+TRY
+    RANGE()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckPrefix("RANGE() as a statement at top level raises", "RANGE: expected at least ", msg)
+CheckPrefix("RANGE() as an expression inside a FUNC raises", "RANGE: expected at least ", InFunc_RANGE())
+InSub_RANGE()
+CheckPrefix("RANGE() as a statement inside a SUB raises", "RANGE: expected at least ", msg)
+
+FUNC InFunc_FLATTEN() AS STRING
+    TRY
+        PRINT FLATTEN()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_FLATTEN()
+    msg = "(no error)"
+    TRY
+        FLATTEN()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT FLATTEN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FLATTEN() as an expression at top level raises", "FLATTEN: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    FLATTEN()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("FLATTEN() as a statement at top level raises", "FLATTEN: expected at least 1 argument(s), got 0", msg)
+CheckText("FLATTEN() as an expression inside a FUNC raises", "FLATTEN: expected at least 1 argument(s), got 0", InFunc_FLATTEN())
+InSub_FLATTEN()
+CheckText("FLATTEN() as a statement inside a SUB raises", "FLATTEN: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_ZIP() AS STRING
+    TRY
+        PRINT ZIP()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_ZIP()
+    msg = "(no error)"
+    TRY
+        ZIP()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT ZIP()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ZIP() as an expression at top level raises", "ZIP: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    ZIP()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("ZIP() as a statement at top level raises", "ZIP: expected at least 1 argument(s), got 0", msg)
+CheckText("ZIP() as an expression inside a FUNC raises", "ZIP: expected at least 1 argument(s), got 0", InFunc_ZIP())
+InSub_ZIP()
+CheckText("ZIP() as a statement inside a SUB raises", "ZIP: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_HISTOGRAM() AS STRING
+    TRY
+        PRINT HISTOGRAM()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_HISTOGRAM()
+    msg = "(no error)"
+    TRY
+        HISTOGRAM()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT HISTOGRAM()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("HISTOGRAM() as an expression at top level raises", "HISTOGRAM: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    HISTOGRAM()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("HISTOGRAM() as a statement at top level raises", "HISTOGRAM: expected at least 1 argument(s), got 0", msg)
+CheckText("HISTOGRAM() as an expression inside a FUNC raises", "HISTOGRAM: expected at least 1 argument(s), got 0", InFunc_HISTOGRAM())
+InSub_HISTOGRAM()
+CheckText("HISTOGRAM() as a statement inside a SUB raises", "HISTOGRAM: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_CSVREADER() AS STRING
+    TRY
+        PRINT CSVREADER()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_CSVREADER()
+    msg = "(no error)"
+    TRY
+        CSVREADER()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT CSVREADER()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVREADER() as an expression at top level raises", "CSVREADER: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    CSVREADER()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVREADER() as a statement at top level raises", "CSVREADER: expected at least 1 argument(s), got 0", msg)
+CheckText("CSVREADER() as an expression inside a FUNC raises", "CSVREADER: expected at least 1 argument(s), got 0", InFunc_CSVREADER())
+InSub_CSVREADER()
+CheckText("CSVREADER() as a statement inside a SUB raises", "CSVREADER: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_CSVHEADER() AS STRING
+    TRY
+        PRINT CSVHEADER()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_CSVHEADER()
+    msg = "(no error)"
+    TRY
+        CSVHEADER()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT CSVHEADER()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVHEADER() as an expression at top level raises", "CSVHEADER: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    CSVHEADER()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("CSVHEADER() as a statement at top level raises", "CSVHEADER: expected at least 1 argument(s), got 0", msg)
+CheckText("CSVHEADER() as an expression inside a FUNC raises", "CSVHEADER: expected at least 1 argument(s), got 0", InFunc_CSVHEADER())
+InSub_CSVHEADER()
+CheckText("CSVHEADER() as a statement inside a SUB raises", "CSVHEADER: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_BINREADER_S() AS STRING
+    TRY
+        PRINT BINREADER$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_BINREADER_S()
+    msg = "(no error)"
+    TRY
+        BINREADER$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT BINREADER$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$() as an expression at top level raises", "BINREADER$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    BINREADER$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("BINREADER$() as a statement at top level raises", "BINREADER$: expected at least 1 argument(s), got 0", msg)
+CheckText("BINREADER$() as an expression inside a FUNC raises", "BINREADER$: expected at least 1 argument(s), got 0", InFunc_BINREADER_S())
+InSub_BINREADER_S()
+CheckText("BINREADER$() as a statement inside a SUB raises", "BINREADER$: expected at least 1 argument(s), got 0", msg)
+
+FUNC InFunc_PDF_TEXT_S() AS STRING
+    TRY
+        PRINT PDF.TEXT$()
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+SUB InSub_PDF_TEXT_S()
+    msg = "(no error)"
+    TRY
+        PDF.TEXT$()
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+msg = "(no error)"
+TRY
+    PRINT PDF.TEXT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PDF.TEXT$() as an expression at top level raises", "PDF.TEXT$: expected at least 1 argument(s), got 0", msg)
+msg = "(no error)"
+TRY
+    PDF.TEXT$()
+CATCH
+    msg = ERRMSG$
+ENDTRY
+CheckText("PDF.TEXT$() as a statement at top level raises", "PDF.TEXT$: expected at least 1 argument(s), got 0", msg)
+CheckText("PDF.TEXT$() as an expression inside a FUNC raises", "PDF.TEXT$: expected at least 1 argument(s), got 0", InFunc_PDF_TEXT_S())
+InSub_PDF_TEXT_S()
+CheckText("PDF.TEXT$() as a statement inside a SUB raises", "PDF.TEXT$: expected at least 1 argument(s), got 0", msg)
+
+Check("the program goes on after the caught errors", TRUE)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

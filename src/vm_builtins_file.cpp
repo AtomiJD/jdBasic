@@ -154,7 +154,7 @@ void VM::register_file_builtins() {
         return Value::make_none();
     });
 
-    register_native("BINREADER$", [](const std::vector<Value>& args) -> Value {
+    register_native("BINREADER$", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         if (path_is_directory(fname))
             throw std::runtime_error("Cannot open file: " + fname + " is a directory");
@@ -182,7 +182,7 @@ void VM::register_file_builtins() {
     // streams). Encrypted PDFs and image-only pages yield what is decodable.
     // Simple PDFs carry WinAnsi (cp1252) string bytes, so a non-UTF-8 extract
     // is re-decoded as cp1252 to keep umlauts intact.
-    register_native("PDF.TEXT$", [](const std::vector<Value>& args) -> Value {
+    register_native("PDF.TEXT$", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         if (path_is_directory(fname))
             throw std::runtime_error("Cannot open file: " + fname + " is a directory");
@@ -302,7 +302,7 @@ void VM::register_file_builtins() {
         return Value::make_string(cell);
     };
 
-    register_native("CSVREADER", [csv_cell_value](const std::vector<Value>& args) -> Value {
+    register_native("CSVREADER", 1, -1, [csv_cell_value](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
         bool has_header = (args.size() >= 3) ? args[2].to_bool() : false;
@@ -338,7 +338,7 @@ void VM::register_file_builtins() {
     });
 
     // Header row as a string array (CSVREADER discards it on skip).
-    register_native("CSVHEADER", [](const std::vector<Value>& args) -> Value {
+    register_native("CSVHEADER", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
         if (path_is_directory(fname))
@@ -834,11 +834,11 @@ void VM::register_file_builtins() {
         return Value::make_string(jdb_path::join(parts));
     });
 
-    register_native("PATH.BASENAME$", [](const std::vector<Value>& args) -> Value {
+    register_native("PATH.BASENAME$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_path::basename(args[0].as_string()->data));
     });
 
-    register_native("PATH.EXT$", [](const std::vector<Value>& args) -> Value {
+    register_native("PATH.EXT$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_path::ext(args[0].as_string()->data));
     });
 
