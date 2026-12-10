@@ -1,0 +1,225 @@
+' SETENV with an empty value removes the variable, as SETENV without a value
+' does: GETENV$ answers "" and a child process does not have it at all.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM onWindows AS BOOLEAN = OS.GETOS$() = "WINDOWS"
+
+MKDIR "tmp"
+DIM spawnLog AS STRING = "tmp/setenv_empty_" + STR$(OS.PID()) + ".txt"
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' 0 when a child of OS.EXEC has the variable, 1 when it does not
+FUNC ExecStatus(envName AS STRING) AS INTEGER
+    DIM res AS MAP
+    IF onWindows THEN
+        res = OS.EXEC("set " + envName)
+    ELSE
+        res = OS.EXEC("printenv", [envName])
+    ENDIF
+    RETURN res{"exit_code"}
+ENDFUNC
+
+FUNC SpawnStatus(envName AS STRING) AS INTEGER
+    DIM pid AS DOUBLE
+    IF onWindows THEN
+        pid = OS.SPAWN("cmd", ["/c", "set", envName], {"output": spawnLog, "hidden": TRUE})
+    ELSE
+        pid = OS.SPAWN("printenv", [envName], {"output": spawnLog})
+    ENDIF
+    DIM code AS DOUBLE = OS.WAIT(pid, 20000)
+    RETURN code
+ENDFUNC
+
+SUB CheckGone(envName AS STRING, label AS STRING)
+    Check(GETENV$(envName) = "", label + ": GETENV$ answers empty")
+    Check(ExecStatus(envName) = 1, label + ": an OS.EXEC child does not have the variable")
+    Check(SpawnStatus(envName) = 1, label + ": an OS.SPAWN child does not have the variable")
+ENDSUB
+
+SUB CheckPresent(envName AS STRING, expected AS STRING, label AS STRING)
+    Check(GETENV$(envName) = expected, label + ": GETENV$ answers the value")
+    Check(ExecStatus(envName) = 0, label + ": an OS.EXEC child has the variable")
+    Check(SpawnStatus(envName) = 0, label + ": an OS.SPAWN child has the variable")
+ENDSUB
+
+SUB Prepare(envName AS STRING)
+    SETENV envName, "before"
+    CheckPresent(envName, "before", "a non-empty value sets " + envName)
+ENDSUB
+
+FUNC EmptyText() AS STRING
+    RETURN ""
+ENDFUNC
+
+FUNC NameFromFunc() AS STRING
+    RETURN "JDB_SQ_NAMEFUNC"
+ENDFUNC
+
+SUB RemoveInSub(envName AS STRING, newValue AS STRING)
+    SETENV envName, newValue
+ENDSUB
+
+SUB LiteralInSub()
+    Prepare("JDB_SQ_SUBLIT")
+    SETENV "JDB_SQ_SUBLIT", ""
+    CheckGone("JDB_SQ_SUBLIT", "an empty literal inside a SUB removes the variable")
+ENDSUB
+
+FUNC LocalsInFunc() AS INTEGER
+    DIM blank AS STRING = ""
+    DIM cells AS ARRAY = ["keep", ""]
+    DIM fields AS MAP = {"v": ""}
+
+    Prepare("JDB_SQ_FNLIT")
+    SETENV "JDB_SQ_FNLIT", ""
+    CheckGone("JDB_SQ_FNLIT", "an empty literal inside a FUNC removes the variable")
+
+    Prepare("JDB_SQ_FNVAR")
+    SETENV "JDB_SQ_FNVAR", blank
+    CheckGone("JDB_SQ_FNVAR", "an empty local variable inside a FUNC removes the variable")
+
+    Prepare("JDB_SQ_FNCELL")
+    SETENV "JDB_SQ_FNCELL", cells[1]
+    CheckGone("JDB_SQ_FNCELL", "an empty array cell inside a FUNC removes the variable")
+
+    Prepare("JDB_SQ_FNFIELD")
+    SETENV "JDB_SQ_FNFIELD", fields{"v"}
+    CheckGone("JDB_SQ_FNFIELD", "an empty map field inside a FUNC removes the variable")
+    RETURN 1
+ENDFUNC
+
+' --- every form of the empty value ---
+
+Prepare("JDB_SQ_ONEARG")
+SETENV "JDB_SQ_ONEARG"
+CheckGone("JDB_SQ_ONEARG", "SETENV without a value removes the variable")
+
+Prepare("JDB_SQ_LIT")
+SETENV "JDB_SQ_LIT", ""
+CheckGone("JDB_SQ_LIT", "an empty literal removes the variable")
+
+DIM emptyVar AS STRING = ""
+Prepare("JDB_SQ_VAR")
+SETENV "JDB_SQ_VAR", emptyVar
+CheckGone("JDB_SQ_VAR", "an empty STRING variable removes the variable")
+
+Prepare("JDB_SQ_EXPR")
+SETENV "JDB_SQ_EXPR", LEFT$("abc", 0) + emptyVar
+CheckGone("JDB_SQ_EXPR", "an empty expression removes the variable")
+
+Prepare("JDB_SQ_FUNC")
+SETENV "JDB_SQ_FUNC", EmptyText()
+CheckGone("JDB_SQ_FUNC", "an empty FUNC answer removes the variable")
+
+DIM valueCells AS ARRAY = ["", "keep", ""]
+Prepare("JDB_SQ_CELL0")
+SETENV "JDB_SQ_CELL0", valueCells[0]
+CheckGone("JDB_SQ_CELL0", "an empty first array cell removes the variable")
+
+Prepare("JDB_SQ_CELL2")
+SETENV "JDB_SQ_CELL2", valueCells[2]
+CheckGone("JDB_SQ_CELL2", "an empty last array cell removes the variable")
+
+DIM valueMap AS MAP = {"v": ""}
+Prepare("JDB_SQ_FIELD")
+SETENV "JDB_SQ_FIELD", valueMap{"v"}
+CheckGone("JDB_SQ_FIELD", "an empty map field removes the variable")
+
+Prepare("JDB_SQ_PARAM")
+RemoveInSub("JDB_SQ_PARAM", "")
+CheckGone("JDB_SQ_PARAM", "an empty SUB parameter removes the variable")
+
+LiteralInSub()
+DIM done AS INTEGER = LocalsInFunc()
+Check(done = 1, "the checks inside a FUNC ran to the end")
+
+' --- the name in other forms ---
+
+DIM nameVar AS STRING = "JDB_SQ_NAMEVAR"
+Prepare(nameVar)
+SETENV nameVar, ""
+CheckGone(nameVar, "an empty value removes a variable named by a variable")
+
+Prepare(NameFromFunc())
+SETENV NameFromFunc(), ""
+CheckGone(NameFromFunc(), "an empty value removes a variable named by a FUNC answer")
+
+DIM nameCells AS ARRAY = ["JDB_SQ_NAMECELL"]
+Prepare(nameCells[0])
+SETENV nameCells[0], ""
+CheckGone(nameCells[0], "an empty value removes a variable named by an array cell")
+
+DIM nameMap AS MAP = {"n": "JDB_SQ_NAMEFIELD"}
+Prepare(nameMap{"n"})
+SETENV nameMap{"n"}, ""
+CheckGone(nameMap{"n"}, "an empty value removes a variable named by a map field")
+
+Prepare("JDB_SQ_" + "NAMEEXPR")
+SETENV "JDB_SQ_" + "NAMEEXPR", ""
+CheckGone("JDB_SQ_NAMEEXPR", "an empty value removes a variable named by an expression")
+
+' --- inherited from the parent ---
+
+DIM inheritedNames AS ARRAY = ["LANG", "HOME", "USERNAME"]
+DIM inheritedTested AS INTEGER = 0
+DIM i AS INTEGER
+DIM inheritedName AS STRING
+FOR i = 0 TO 2
+    inheritedName = inheritedNames[i]
+    IF GETENV$(inheritedName) <> "" THEN
+        inheritedTested = inheritedTested + 1
+        SETENV inheritedName, ""
+        CheckGone(inheritedName, "an empty value removes the inherited " + inheritedName)
+    ELSE
+        PRINT "not inherited here, skipped: "; inheritedName
+    ENDIF
+NEXT i
+Check(inheritedTested > 0, "at least one inherited variable was there to remove")
+
+' --- removing what does not exist ---
+
+DIM raised AS BOOLEAN = FALSE
+CheckGone("JDB_SQ_NEVER", "a variable never set does not exist")
+TRY
+    SETENV "JDB_SQ_NEVER", ""
+    SETENV "JDB_SQ_NEVER", emptyVar
+    SETENV "JDB_SQ_NEVER"
+CATCH
+    raised = TRUE
+ENDTRY
+Check(NOT raised, "removing a variable that does not exist raises nothing")
+CheckGone("JDB_SQ_NEVER", "after removing a missing variable it still does not exist")
+
+' --- non-empty values still set ---
+
+Prepare("JDB_SQ_AGAIN")
+SETENV "JDB_SQ_AGAIN", ""
+CheckGone("JDB_SQ_AGAIN", "removal before setting again")
+SETENV "JDB_SQ_AGAIN", "after"
+CheckPresent("JDB_SQ_AGAIN", "after", "setting again after removal works")
+SETENV "JDB_SQ_AGAIN", " "
+CheckPresent("JDB_SQ_AGAIN", " ", "a single space sets the variable")
+SETENV "JDB_SQ_AGAIN", "0"
+CheckPresent("JDB_SQ_AGAIN", "0", "the text 0 sets the variable")
+SETENV "JDB_SQ_AGAIN"
+CheckGone("JDB_SQ_AGAIN", "removal at the end")
+
+SETENV "JDB_SQ_SPACE_NEW", " "
+CheckPresent("JDB_SQ_SPACE_NEW", " ", "a single space creates a new variable")
+SETENV "JDB_SQ_SPACE_NEW"
+
+IF FILE.EXISTS(spawnLog) THEN KILL spawnLog
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

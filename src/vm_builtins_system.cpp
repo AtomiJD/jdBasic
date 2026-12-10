@@ -365,9 +365,9 @@ void VM::register_system_builtins() {
         // SetEnvironmentVariableA with NULL deletes; _putenv_s with "" on
         // Windows updates the CRT view so subsequent getenv sees it.
         _putenv_s(name.c_str(), val.c_str());
-        SetEnvironmentVariableA(name.c_str(), args.size() >= 2 ? val.c_str() : NULL);
+        SetEnvironmentVariableA(name.c_str(), val.empty() ? NULL : val.c_str());
 #else
-        if (args.size() >= 2) setenv(name.c_str(), val.c_str(), 1);
+        if (!val.empty()) setenv(name.c_str(), val.c_str(), 1);
         else unsetenv(name.c_str());
 #endif
         return Value::make_none();

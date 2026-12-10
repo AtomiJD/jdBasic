@@ -8133,9 +8133,9 @@ void jdb_setenv(const char* name, const char* val) {
     if (!name) return;
 #ifdef _WIN32
     _putenv_s(name, val ? val : "");
-    SetEnvironmentVariableA(name, val);
+    SetEnvironmentVariableA(name, (val && *val) ? val : NULL);
 #else
-    if (val) setenv(name, val, 1);
+    if (val && *val) setenv(name, val, 1);
     else unsetenv(name);
 #endif
 }
