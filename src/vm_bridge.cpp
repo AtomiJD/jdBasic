@@ -1754,6 +1754,11 @@ JDRT_API int64_t jdrt_val_arr_gather(JdRT handle, int64_t h, int64_t idx_bits, i
         }
         auto it = rt->value_store.find(h);
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) {
+            // A text is a key, not a position: the field of that name.
+            if (idx.type == ValueType::STRING) {
+                const Value* v = obj_field(rt, h, idx.as_string()->data.c_str());
+                return rt->store_value(v ? *v : Value::make_none());
+            }
             if (idx.type == ValueType::ARRAY || idx.type == ValueType::TENSOR)
                 throw std::runtime_error("Only an array takes an array of positions");
             return (int64_t)0;
@@ -2563,8 +2568,8 @@ JDRT_API void jdrt_foreach_end(JdRT handle, int64_t bits) {
     free(a);
 }
 
-// Tag-7 INDEX dispatch when the key is tagged too: a string key reads the
-// base as a map, a number reads a VM or native array, and a number on a
+// Tag-7 INDEX dispatch when the key is tagged too: a string key, native or
+// held by a VM value, reads the base as a map, a number reads a VM or native array, and a number on a
 // map is the map key spelled as text.
 JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_tag,
                                     int64_t key_bits, int32_t key_tag, int64_t* out_val) {
@@ -2574,14 +2579,34 @@ JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_ta
             const char* key = (const char*)(intptr_t)key_bits;
             return jdrt_tagged_get(handle, val_bits, val_tag, key ? key : "", out_val);
         }
-        int64_t idx;
-        if (key_tag == jd_tag(JdTag::I64) || key_tag == jd_tag(JdTag::BOOL)) {
+        int64_t idx = -1;
+        // NaN or a number outside the int64 range is -1, which the reads refuse.
+        auto position = [](double d) {
+            return (d >= -9.0e18 && d <= 9.0e18) ? (int64_t)d : (int64_t)-1;
+        };
+        if (key_tag == jd_tag(JdTag::VM_HANDLE)) {
+            auto* rt = resolve_rt(handle);
+            auto it = rt->value_store.find(key_bits);
+            if (it != rt->value_store.end()) {
+                const Value& k = it->second;
+                if (k.type == ValueType::STRING) {
+                    // A copy: the read may grow value_store.
+                    std::string key = k.as_string()->data;
+                    return jdrt_tagged_get(handle, val_bits, val_tag, key.c_str(), out_val);
+                }
+                if (k.type != ValueType::NONE && k.type != ValueType::ARRAY &&
+                    k.type != ValueType::TENSOR && k.type != ValueType::OBJECT)
+                    idx = position(k.to_double());
+                // Any other kind names no entry of a map.
+                else if (val_tag == jd_tag(JdTag::NATIVE_MAP))
+                    return jd_tag(JdTag::NONE);
+            }
+        } else if (key_tag == jd_tag(JdTag::I64) || key_tag == jd_tag(JdTag::BOOL)) {
             idx = key_bits;
         } else {
             union { double d; int64_t i; } u;
             u.i = key_bits;
-            // NaN or a number outside the int64 range is -1, which the reads refuse.
-            idx = (u.d >= -9.0e18 && u.d <= 9.0e18) ? (int64_t)u.d : -1;
+            idx = position(u.d);
         }
         if (val_tag == jd_tag(JdTag::ARR)) return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {

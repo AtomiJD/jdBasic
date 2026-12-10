@@ -17762,6 +17762,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                                       LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "gat_ivmh"),
                         LLVMBuildICmp(builder, LLVMIntEQ, arr_tv.runtime_tag,
                                       LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "gat_bvmh"), "gat_bothvm");
+                    // One that holds a text is a key and reads as one below.
+                    both_vm = LLVMBuildAnd(builder, both_vm,
+                        LLVMBuildNot(builder, key_is_text(idx_tv), "gat_notext"), "gat_vmpos");
                     idx_is_arr = LLVMBuildOr(builder, idx_is_arr, both_vm, "gat_isarr2");
                 }
                 LLVMBasicBlockRef bb_g = LLVMAppendBasicBlock(current_fn, "gat.arr");
@@ -17813,8 +17816,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // A key read is a field read: a string is a new buffer, and so
                 // is an array out of a VM object. A position may be a cell
                 // the array still holds.
-                LLVMValueRef key_is_str = LLVMBuildICmp(builder, LLVMIntEQ, idx_tv.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "gat_keystr");
+                LLVMValueRef key_is_str = key_is_text(idx_tv);
                 LLVMValueRef ofresh = LLVMBuildAnd(builder, key_is_str, LLVMBuildOr(builder,
                     LLVMBuildICmp(builder, LLVMIntEQ, otag, LLVMConstInt(i32_type, JD_TAG_STR, 0), "gat_resstr"),
                     LLVMBuildICmp(builder, LLVMIntEQ, arr_tv.runtime_tag,
@@ -17867,8 +17869,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     return { tv_val, JD_TAG_RUNTIME, tv_tag };
                 });
                 // The same rule as a key read through the gather path above.
-                LLVMValueRef key_is_str = LLVMBuildICmp(builder, LLVMIntEQ, idx_tv.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "ti7_keystr");
+                LLVMValueRef key_is_str = key_is_text(idx_tv);
                 r.fresh_ptr = LLVMBuildAnd(builder, key_is_str, LLVMBuildOr(builder,
                     LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag, LLVMConstInt(i32_type, JD_TAG_STR, 0), "ti7_resstr"),
                     LLVMBuildICmp(builder, LLVMIntEQ, arr_tv.runtime_tag,
@@ -17915,8 +17916,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 TypedValue r{ tv_val, JD_TAG_RUNTIME, tv_tag };
                 // The rule of the gather path above: a key read out of a VM
                 // object answers a new buffer.
-                r.fresh_ptr = LLVMBuildICmp(builder, LLVMIntEQ, idx_tv.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "tiv_keystr");
+                r.fresh_ptr = key_is_text(idx_tv);
                 drop_read_temp(idx_tv);
                 return r;
             }
@@ -26836,6 +26836,33 @@ std::pair<LLVMValueRef, LLVMValueRef> LLVMCodegen::to_tagged_bits(const TypedVal
         tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
     }
     return { bits, tag };
+}
+
+LLVMValueRef LLVMCodegen::key_is_text(const TypedValue& k) {
+    LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, k.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_STR, 0), "kit_str");
+    auto* vk = get_runtime_func("__jdrt_val_kind");
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    if (!vk || !hg) return is_str;
+    LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, k.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "kit_vmh");
+    LLVMBasicBlockRef from = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef ask_bb = LLVMAppendBasicBlock(current_fn, "kit.ask");
+    LLVMBasicBlockRef done_bb = LLVMAppendBasicBlock(current_fn, "kit.done");
+    LLVMBuildCondBr(builder, is_vmh, ask_bb, done_bb);
+    LLVMPositionBuilderAtEnd(builder, ask_bb);
+    LLVMValueRef args[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"),
+        LLVMBuildIntCast2(builder, k.val, i64_type, 0, "kit_bits") };
+    LLVMValueRef held = LLVMBuildICmp(builder, LLVMIntEQ,
+        LLVMBuildCall2(builder, vk->fn_type, vk->fn, args, 2, "kit_kind"),
+        LLVMConstInt(i32_type, kValKindString, 0), "kit_held");
+    LLVMBuildBr(builder, done_bb);
+    LLVMPositionBuilderAtEnd(builder, done_bb);
+    LLVMValueRef phi = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "kit");
+    LLVMValueRef vals[] = { is_str, held };
+    LLVMBasicBlockRef bbs[] = { from, ask_bb };
+    LLVMAddIncoming(phi, vals, bbs, 2);
+    return phi;
 }
 
 LLVMValueRef LLVMCodegen::map_key_text(const TypedValue& k, LLVMValueRef& made) {

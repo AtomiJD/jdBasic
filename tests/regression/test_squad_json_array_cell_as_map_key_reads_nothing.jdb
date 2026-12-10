@@ -1,0 +1,277 @@
+' m{key} reads the same entry, compiled as interpreted, wherever the text key
+' came from, also when it is a cell of an array read out of JSON.PARSE data.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, expected$ AS STRING, label$ AS STRING)
+    IF got$ <> expected$ THEN PRINT "  got:      "; got$; CHR$(10); "  expected: "; expected$
+    Check(got$ = expected$, label$)
+ENDSUB
+
+DIM json$ AS STRING = "{""order"": [""ink"", ""pen"", ""pad""],"
+json$ = json$ + " ""single"": [""pen""], ""none_at_all"": [], ""blank"": [""""], ""missing"": [""gum""],"
+json$ = json$ + " ""rows"": [{""id"": ""ink""}, {""id"": ""pad""}],"
+json$ = json$ + " ""names"": [""Ada"", ""Bob"", ""Cyd""], ""pos"": [0, 2],"
+json$ = json$ + " ""qty"": {""ink"": 4, ""pen"": 7, ""pad"": 9, """": 5, ""-1"": 99},"
+json$ = json$ + " ""color"": {""ink"": ""blue"", ""pen"": ""red"", ""pad"": ""white""},"
+json$ = json$ + " ""stock"": {""ink"": true, ""pen"": false, ""pad"": true},"
+json$ = json$ + " ""info"": {""ink"": {""n"": 3}, ""pen"": {""n"": 5}, ""pad"": {""n"": 8}},"
+json$ = json$ + " ""sizes"": {""ink"": [1, 2], ""pen"": [3, 4], ""pad"": [5, 6]}}"
+
+DIM doc AS VARIANT = JSON.PARSE(json$)
+DIM order AS VARIANT = doc{"order"}
+DIM qty AS VARIANT = doc{"qty"}
+DIM paints AS VARIANT = doc{"color"}
+DIM stock AS VARIANT = doc{"stock"}
+DIM info AS VARIANT = doc{"info"}
+DIM sizes AS VARIANT = doc{"sizes"}
+DIM own AS VARIANT = {"ink": 4, "pen": 7, "pad": 9, "-1": 99}
+
+' ---- key: a cell of a JSON.PARSE array ----
+
+Same(STR$(qty{order[0]}), "4", "a cell of a JSON.PARSE array as key reads the number entry (first cell)")
+Same(STR$(qty{order[1]}), "7", "a cell of a JSON.PARSE array as key reads the number entry (middle cell)")
+Same(STR$(qty{order[2]}), "9", "a cell of a JSON.PARSE array as key reads the number entry (last cell)")
+DIM i AS INTEGER = 1
+Same(STR$(qty{order[i]}), "7", "order[i] as key reads the entry")
+Same(STR$(qty{order[i + 1]}), "9", "order[i + 1] as key reads the entry")
+Same(STR$(qty{doc{"order"}[0]}), "4", "doc{""order""}[0] written in place as key reads the entry")
+Same(STR$(qty{doc{"single"}[0]}), "7", "the cell of a one-element JSON array as key reads the entry")
+Same(STR$(qty{doc{"blank"}[0]}), "5", "an empty text from a JSON array as key reads the entry stored under the empty text")
+Same(STR$(qty{order[0]} + 1), "5", "arithmetic on an entry read with a JSON array cell as key: 4 + 1")
+Check(qty{order[0]} = 4, "comparing an entry read with a JSON array cell as key: it is 4")
+DIM taken AS VARIANT = qty{order[2]}
+Same(STR$(taken), "9", "an entry read with a JSON array cell as key and stored in a VARIANT is 9")
+
+' ---- key: FOR EACH over such an array ----
+
+DIM word AS VARIANT
+DIM seen$ AS STRING = ""
+FOR EACH word IN order
+    seen$ = seen$ + word + " " + STR$(qty{word}) + ";"
+NEXT
+Same(seen$, "ink 4;pen 7;pad 9;", "a FOR EACH variable walking a JSON array as key reads every entry")
+
+seen$ = ""
+FOR EACH word IN doc{"single"}
+    seen$ = seen$ + STR$(qty{word}) + ";"
+NEXT
+Same(seen$, "7;", "FOR EACH over a one-element JSON array reads that entry")
+
+DIM rounds AS INTEGER = 0
+FOR EACH word IN doc{"none_at_all"}
+    rounds = rounds + 1
+NEXT
+Check(rounds = 0, "FOR EACH over an empty JSON array reads nothing")
+
+' ---- key: a variable that took a cell ----
+
+DIM first$ AS STRING = order[0]
+Same(STR$(qty{first$}), "4", "a STRING variable that took a JSON array cell reads the entry")
+DIM last_key AS VARIANT = order[2]
+Same(STR$(qty{last_key}), "9", "a VARIANT variable that took the last JSON array cell reads the entry")
+
+' ---- key: expression, function answer, program array, map field, object cell ----
+
+Same(STR$(qty{"i" + "nk"}), "4", "an expression of literals as key reads the entry")
+Same(STR$(qty{order[0] + ""}), "4", "an expression holding a JSON array cell as key reads the entry")
+Same(STR$(qty{"pen"}), "7", "a literal key reads the entry")
+
+FUNC CellAt(idx AS INTEGER) AS VARIANT
+    DIM local_doc AS VARIANT = JSON.PARSE("[""ink"", ""pen"", ""pad""]")
+    RETURN local_doc[idx]
+ENDFUNC
+
+FUNC CellText$(idx AS INTEGER) AS STRING
+    DIM local_doc AS VARIANT = JSON.PARSE("[""ink"", ""pen"", ""pad""]")
+    RETURN local_doc[idx]
+ENDFUNC
+
+Same(STR$(qty{CellAt(0)}), "4", "the answer of a FUNC AS VARIANT that returns a JSON array cell as key reads the entry")
+Same(STR$(qty{CellText$(2)}), "9", "the answer of a FUNC AS STRING that returns a JSON array cell as key reads the entry")
+
+DIM picked AS ARRAY = [order[1], order[2]]
+Same(STR$(qty{picked[0]}), "7", "a JSON array cell copied into a program array reads the entry")
+DIM holder AS MAP = {}
+holder{"k"} = order[2]
+Same(STR$(qty{holder{"k"}}), "9", "a map field that took a JSON array cell reads the entry")
+
+DIM rows AS VARIANT = doc{"rows"}
+Same(STR$(qty{rows[0]{"id"}}), "4", "a field of an object cell as key reads the entry")
+Same(STR$(qty{rows[1]{"id"}}), "9", "a field of the last object cell as key reads the entry")
+DIM row AS VARIANT
+seen$ = ""
+FOR EACH row IN rows
+    seen$ = seen$ + STR$(qty{row{"id"}}) + ";"
+NEXT
+Same(seen$, "4;9;", "a field of an object cell walked by FOR EACH reads the entry")
+
+' ---- key: a FUNC parameter AS VARIANT handed a cell ----
+
+FUNC Pick$(m AS VARIANT, key AS VARIANT) AS STRING
+    RETURN STR$(m{key})
+ENDFUNC
+
+FUNC PickSafe$(m AS VARIANT, key AS VARIANT) AS STRING
+    RETURN STR$(m?{key})
+ENDFUNC
+
+FUNC PickOr$(m AS VARIANT, key AS VARIANT) AS STRING
+    RETURN STR$(m{key} ?? "other")
+ENDFUNC
+
+FUNC PickN$(m AS VARIANT, key AS VARIANT) AS STRING
+    RETURN STR$(m{key}{"n"})
+ENDFUNC
+
+FUNC PickSecond$(m AS VARIANT, key AS VARIANT) AS STRING
+    RETURN STR$(m{key}[1])
+ENDFUNC
+
+Same(Pick$(qty, order[0]), "4", "parameters AS VARIANT for map and key: m{key} reads the entry")
+Same(Pick$(own, order[2]), "9", "a map literal and a JSON array cell handed to a FUNC: m{key} reads the entry")
+Same(PickSafe$(qty, order[1]), "7", "parameters AS VARIANT: m?{key} reads the entry")
+Same(PickOr$(qty, order[1]), "7", "parameters AS VARIANT: m{key} ?? other gives the entry")
+Same(PickOr$(qty, doc{"missing"}[0]), "other", "parameters AS VARIANT: m{key} ?? other gives other for an absent key")
+Same(PickN$(info, order[0]), "3", "parameters AS VARIANT: chain m{key}{""n""} reads the entry")
+Same(PickSecond$(sizes, order[2]), "6", "parameters AS VARIANT: chain m{key}[1] reads the entry")
+Same(Pick$(qty, doc{"missing"}[0]), "NONE", "parameters AS VARIANT: an absent key reads NONE")
+Same(Pick$(paints, "pen"), "red", "parameters AS VARIANT: a literal key reads the text entry")
+
+' ---- read forms and field kinds, map from JSON.PARSE ----
+
+Same(paints{order[0]}, "blue", "a text field read with a JSON array cell as key")
+Same("ink " + STR$(paints{order[2]}), "ink white", "a text field read with a JSON array cell as key, joined to a text")
+Same(STR$(stock{order[0]}), "TRUE", "a TRUE field read with a JSON array cell as key")
+Same(STR$(stock{order[1]}), "FALSE", "a FALSE field read with a JSON array cell as key")
+Same(STR$(info{order[0]}), "{""n"": 3}", "a map field read with a JSON array cell as key")
+Same(JOIN(sizes{order[1]}, ","), "3,4", "an array field read with a JSON array cell as key")
+
+Same(STR$(qty?{order[0]}), "4", "m?{key} reads the number field")
+Same(STR$(paints?{order[1]}), "red", "m?{key} reads the text field")
+Same(STR$(qty{order[0]} ?? 100), "4", "m{key} ?? other gives the entry when the key is there")
+Same(STR$(paints{order[2]} ?? "other"), "white", "m{key} ?? other gives the text entry when the key is there")
+Same(STR$(info{order[1]}{"n"}), "5", "chain m{key}{""n""} reads the entry")
+Same(STR$(info{order[2]}{"n"}), "8", "chain m{key}{""n""} with the last cell as key")
+Same(STR$(sizes{order[0]}[1]), "2", "chain m{key}[1] reads the entry")
+Same(STR$(sizes{order[2]}[1]), "6", "chain m{key}[1] with the last cell as key")
+Same(STR$(doc{"qty"}{order[0]}), "4", "doc{""qty""}{key} written as one chain reads the entry")
+
+' ---- map literal held in a VARIANT ----
+
+Same(STR$(own{order[0]}), "4", "a map literal in a VARIANT: m{key} reads the entry")
+Same(STR$(own{order[2]}), "9", "a map literal in a VARIANT: the last cell as key reads the entry")
+Same(STR$(own?{order[1]}), "7", "a map literal in a VARIANT: m?{key} reads the entry")
+Same(STR$(own{order[1]} ?? 100), "7", "a map literal in a VARIANT: m{key} ?? other gives the entry")
+Same(STR$(own{first$}), "4", "a map literal in a VARIANT: a variable that took a cell reads the entry")
+seen$ = ""
+FOR EACH word IN order
+    seen$ = seen$ + STR$(own{word}) + ";"
+NEXT
+Same(seen$, "4;7;9;", "a map literal in a VARIANT: a FOR EACH variable as key reads every entry")
+
+DIM own_deep AS VARIANT = {"ink": {"n": 3}, "pen": [10, 20], "pad": "paper"}
+TRY
+    Same(STR$(own_deep{order[0]}{"n"}), "3", "a map literal in a VARIANT: chain m{key}{""n""} reads the entry")
+CATCH
+    Check(FALSE, "a map literal in a VARIANT: chain m{key}{""n""} reads the entry")
+ENDTRY
+TRY
+    Same(STR$(own_deep{order[1]}[1]), "20", "a map literal in a VARIANT: chain m{key}[1] reads the entry")
+CATCH
+    Check(FALSE, "a map literal in a VARIANT: chain m{key}[1] reads the entry")
+ENDTRY
+TRY
+    Same(STR$(own_deep{order[2]}), "paper", "a map literal in a VARIANT: a text field is read")
+CATCH
+    Check(FALSE, "a map literal in a VARIANT: a text field is read")
+ENDTRY
+
+' ---- everything inside a FUNC ----
+
+FUNC InsideCells$(text$ AS STRING) AS STRING
+    DIM local_doc AS VARIANT = JSON.PARSE(text$)
+    DIM keys AS VARIANT = local_doc{"order"}
+    DIM nums AS VARIANT = local_doc{"qty"}
+    DIM built AS VARIANT = {"ink": 4, "pen": 7, "pad": 9}
+    DIM head$ AS STRING = keys[0]
+    DIM k AS VARIANT
+    DIM out$ AS STRING = STR$(nums{keys[0]}) + " " + STR$(built{keys[2]}) + " " + STR$(nums{head$})
+    FOR EACH k IN keys
+        out$ = out$ + " " + STR$(nums{k}) + " " + STR$(built?{k} ?? 100)
+    NEXT
+    RETURN out$
+ENDFUNC
+
+Same(InsideCells$(json$), "4 9 4 4 4 7 7 9 9", "inside a FUNC: keys from a JSON.PARSE array read the entries")
+
+' ---- a key that is not there ----
+
+Same(STR$(qty{doc{"missing"}[0]}), "NONE", "an absent key from a JSON array reads NONE")
+Same(STR$(own{doc{"missing"}[0]}), "NONE", "an absent key from a JSON array reads NONE in a map literal")
+Same(STR$(qty?{doc{"missing"}[0]}), "NONE", "an absent key read with m?{key} reads NONE")
+Same(STR$(qty{doc{"missing"}[0]} ?? 100), "100", "an absent key with ?? gives the other value")
+Same(STR$(info?{doc{"missing"}[0]}?{"n"}), "NONE", "a guarded chain over an absent key reads NONE")
+Same(STR$(qty{"gum"}), "NONE", "an absent literal key reads NONE")
+
+' ---- a number as index into an array ----
+
+DIM names AS VARIANT = doc{"names"}
+DIM pos AS VARIANT = doc{"pos"}
+Same(STR$(names[pos[0]]), "Ada", "a number cell as index into a JSON array reads the first position")
+Same(STR$(names[pos[1]]), "Cyd", "a number cell as index into a JSON array reads the last position")
+DIM local_names AS ARRAY = ["Ada", "Bob", "Cyd"]
+Same(STR$(local_names[pos[1]]), "Cyd", "a number cell as index into a program array reads that position")
+Same(STR$(doc{"names"}[pos[1]]), "Cyd", "a number cell as index in a chain reads that position")
+DIM p AS VARIANT
+seen$ = ""
+FOR EACH p IN pos
+    seen$ = seen$ + STR$(names[p]) + ";"
+NEXT
+Same(seen$, "Ada;Cyd;", "a FOR EACH number as index into an array keeps working")
+
+' ---- what already works: AS MAP, writes, MAP.EXISTS, IN ----
+
+DIM typed AS MAP = doc{"qty"}
+Same(STR$(typed{order[0]}), "4", "a map AS MAP: m{key} reads the entry")
+Same(STR$(typed{doc{"missing"}[0]}), "NONE", "a map AS MAP: an absent key reads NONE")
+
+DIM typed_own AS MAP = {"ink": 4, "pen": 7}
+Same(STR$(typed_own{order[0]}), "4", "a program-built map AS MAP: m{key} reads the entry")
+
+FUNC PickTyped$(m AS MAP, key AS VARIANT) AS STRING
+    RETURN STR$(m{key})
+ENDFUNC
+
+Same(PickTyped$(typed_own, order[1]), "7", "a parameter AS MAP: m{key} reads the entry")
+
+DIM written AS VARIANT = {}
+written{order[0]} = 11
+written{order[2]} = 33
+Same(STR$(written{"ink"}), "11", "a write m{key} = v with a JSON array cell stores under that text")
+Same(STR$(written{"pad"}), "33", "a write m{key} = v with the last cell stores under that text")
+
+DIM written_map AS MAP
+written_map{order[1]} = 9
+Same(STR$(written_map{"pen"}) + " " + STR$(written_map{order[1]}), "9 9", "a map AS MAP: what m{key} = v wrote is read by the literal and by the cell")
+
+Check(MAP.EXISTS(qty, order[0]), "MAP.EXISTS finds a JSON array cell as key")
+Check(MAP.EXISTS(own, order[2]), "MAP.EXISTS finds a JSON array cell as key in a map literal")
+Check(NOT MAP.EXISTS(qty, doc{"missing"}[0]), "MAP.EXISTS answers FALSE for an absent key")
+Check(order[1] IN qty, "IN finds a JSON array cell as key")
+Check(order[1] IN own, "IN finds a JSON array cell as key in a map literal")
+Check(NOT (doc{"missing"}[0] IN qty), "IN answers FALSE for an absent key")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
