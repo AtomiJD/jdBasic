@@ -1,0 +1,239 @@
+' A date handed to a LAMBDA or to a function reference arrives as a date,
+' and comes back as a date.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB Expect(got AS STRING, expected AS STRING, what AS STRING)
+    Check(got = expected, what + " (expected " + expected + ", got " + got + ")")
+ENDSUB
+
+FUNC ShownList(items AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT items;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Id(x AS VARIANT) AS VARIANT
+    RETURN x
+ENDFUNC
+FUNC Kind(x AS VARIANT) AS STRING
+    RETURN TYPEOF(x)
+ENDFUNC
+FUNC TextOf(x AS VARIANT) AS STRING
+    RETURN STR$(x)
+ENDFUNC
+FUNC Printed(x AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT x;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+FUNC CellOf(x AS VARIANT) AS ARRAY
+    RETURN [x]
+ENDFUNC
+FUNC MapOf(x AS VARIANT) AS MAP
+    DIM m AS MAP = {"w": x}
+    RETURN m
+ENDFUNC
+FUNC Later(a AS VARIANT, b AS VARIANT) AS VARIANT
+    IF b > a THEN RETURN b
+    RETURN a
+ENDFUNC
+FUNC MakeDate() AS DATE
+    RETURN CVDATE("2026-05-06 07:08:09")
+ENDFUNC
+
+DIM d AS ARRAY = [CVDATE("2026-01-02 10:00:00"), CVDATE("2026-01-03 11:30:00")]
+DIM one AS ARRAY = [CVDATE("2026-03-04 12:00:15")]
+DIM start AS DATE = CVDATE("2026-01-01 09:45:30")
+DIM late AS DATE = CVDATE("2026-08-05 23:59:59")
+DIM holder AS MAP = {}
+holder{"due"} = CVDATE("2026-02-01 08:15:00")
+
+DIM both AS STRING = "[2026-01-02 10:00:00, 2026-01-03 11:30:00]"
+
+' LAMBDA in place in SELECT
+DIM r AS ARRAY = SELECT(LAMBDA x -> x, d)
+Expect(TYPEOF(r[0]), "DATE", "SELECT x -> x: TYPEOF(r[0]) is DATE")
+Expect(TYPEOF(r[1]), "DATE", "SELECT x -> x: TYPEOF of the last cell is DATE")
+Expect(STR$(r[0]), "2026-01-02 10:00:00", "SELECT x -> x: STR$ of the returned value shows the date text")
+Expect(ShownList(r), both, "SELECT x -> x: PRINT of the answer shows the dates")
+
+DIM kinds AS ARRAY = SELECT(LAMBDA x -> TYPEOF(x), d)
+Expect(ShownList(kinds), "[DATE, DATE]", "SELECT: TYPEOF(x) inside the lambda is DATE")
+DIM texts AS ARRAY = SELECT(LAMBDA x -> STR$(x), d)
+Expect(ShownList(texts), both, "SELECT: STR$(x) inside the lambda shows the date text")
+
+DIM cells AS ARRAY = SELECT(LAMBDA x -> [x], d)
+Expect(TYPEOF(cells[0][0]), "DATE", "SELECT x -> [x]: the cell is a DATE")
+Expect(STR$(cells[1][0]), "2026-01-03 11:30:00", "SELECT x -> [x]: the cell shows the date text")
+
+DIM maps AS ARRAY = SELECT(LAMBDA x -> {"w": x}, d)
+DIM firstMap AS MAP = maps[0]
+Expect(TYPEOF(firstMap{"w"}), "DATE", "SELECT x -> {w: x}: the map value is a DATE")
+Expect(STR$(firstMap{"w"}), "2026-01-02 10:00:00", "SELECT x -> {w: x}: the map value shows the date text")
+
+DIM lonely AS ARRAY = SELECT(LAMBDA x -> x, one)
+Expect(TYPEOF(lonely[0]), "DATE", "SELECT over one date gives a DATE")
+Expect(STR$(lonely[0]), "2026-03-04 12:00:15", "SELECT over one date shows the date text")
+
+DIM fromVar AS ARRAY = SELECT(LAMBDA x -> x, [start, late])
+Expect(ShownList(fromVar), "[2026-01-01 09:45:30, 2026-08-05 23:59:59]", "SELECT over cells made from AS DATE variables shows the dates")
+
+' LAMBDA in place in REDUCE
+Expect(TYPEOF(REDUCE(LAMBDA a, b -> IIF(b > a, b, a), d, start)), "DATE", "REDUCE latest with an AS DATE start answers a date")
+Expect(STR$(REDUCE(LAMBDA a, b -> IIF(b > a, b, a), d, start)), "2026-01-03 11:30:00", "REDUCE latest takes the last element")
+Expect(STR$(REDUCE(LAMBDA a, b -> IIF(b > a, b, a), d, late)), "2026-08-05 23:59:59", "REDUCE latest keeps a later start value")
+Expect(TYPEOF(REDUCE(LAMBDA a, b -> IIF(b > a, b, a), d, late)), "DATE", "REDUCE keeping the AS DATE start answers a date")
+Expect(STR$(REDUCE(LAMBDA a, b -> b, one, start)), "2026-03-04 12:00:15", "REDUCE b over one date answers that date")
+Expect(REDUCE(LAMBDA a, b -> TYPEOF(b), d, ""), "DATE", "REDUCE: TYPEOF(b) inside the lambda is DATE")
+Expect(REDUCE(LAMBDA a, b -> a + STR$(b) + ";", d, ""), "2026-01-02 10:00:00;2026-01-03 11:30:00;", "REDUCE: STR$(b) inside the lambda shows the date text")
+
+' LAMBDA kept in a variable, called directly
+DIM same AS VARIANT = LAMBDA x -> x
+DIM lf AS VARIANT = LAMBDA x -> TYPEOF(x)
+DIM wrap AS VARIANT = LAMBDA x -> [x]
+DIM toMap AS VARIANT = LAMBDA x -> {"w": x}
+DIM toText AS VARIANT = LAMBDA x -> STR$(x)
+
+Expect(lf(start), "DATE", "lambda variable: TYPEOF of an AS DATE argument is DATE")
+Expect(lf(d[0]), "DATE", "lambda variable: TYPEOF of an array cell argument is DATE")
+Expect(lf(holder{"due"}), "DATE", "lambda variable: TYPEOF of a map field argument is DATE")
+Expect(lf(MakeDate()), "DATE", "lambda variable: TYPEOF of a function answer argument is DATE")
+Expect(lf(CVDATE("2026-07-08 09:10:11")), "DATE", "lambda variable: TYPEOF of a CVDATE call argument is DATE")
+Expect(lf(DATEADD("D", 1, start)), "DATE", "lambda variable: TYPEOF of an expression argument is DATE")
+
+Expect(TYPEOF(same(start)), "DATE", "same(start) comes back as a date")
+Expect(STR$(same(start)), "2026-01-01 09:45:30", "same(start) shows the date text")
+OUTPUT.CAPTURE_BEGIN
+PRINT same(start);
+Expect(OUTPUT.CAPTURE_END$(), "2026-01-01 09:45:30", "PRINT same(start) shows the date text")
+Expect(STR$(same(d[1])), "2026-01-03 11:30:00", "same(d[1]) shows the date text")
+Expect(STR$(same(holder{"due"})), "2026-02-01 08:15:00", "same of a map field shows the date text")
+Expect(STR$(same(MakeDate())), "2026-05-06 07:08:09", "same of a function answer shows the date text")
+Expect(STR$(same(CVDATE("2026-07-08 09:10:11"))), "2026-07-08 09:10:11", "same of a CVDATE call shows the date text")
+Expect(toText(start), "2026-01-01 09:45:30", "lambda variable: STR$(x) inside shows the date text")
+
+DIM wrapped AS ARRAY = wrap(start)
+Expect(ShownList(wrapped), "[2026-01-01 09:45:30]", "lambda variable: the cell [x] shows the date text")
+DIM mapped AS MAP = toMap(start)
+Expect(TYPEOF(mapped{"w"}), "DATE", "lambda variable: the map value is a DATE")
+Expect(STR$(mapped{"w"}), "2026-01-01 09:45:30", "lambda variable: the map value shows the date text")
+
+' LAMBDA kept in a variable, handed to SELECT
+DIM viaSame AS ARRAY = SELECT(same, d)
+Expect(TYPEOF(viaSame[0]), "DATE", "SELECT(same, d): the cell is a DATE")
+Expect(ShownList(viaSame), both, "SELECT(same, d) shows the dates")
+DIM viaKind AS ARRAY = SELECT(lf, d)
+Expect(ShownList(viaKind), "[DATE, DATE]", "SELECT(lf, d): TYPEOF(x) inside is DATE")
+
+' FUNC taken as a function reference
+DIM ids AS ARRAY = SELECT(Id@, d)
+Expect(TYPEOF(ids[0]), "DATE", "SELECT(Id@, d): the cell is a DATE")
+Expect(ShownList(ids), both, "SELECT(Id@, d) shows the dates")
+DIM idKinds AS ARRAY = SELECT(Kind@, d)
+Expect(ShownList(idKinds), "[DATE, DATE]", "SELECT(Kind@, d): TYPEOF(x) inside is DATE")
+DIM idTexts AS ARRAY = SELECT(TextOf@, d)
+Expect(ShownList(idTexts), both, "SELECT(TextOf@, d): STR$(x) inside shows the date text")
+DIM idPrinted AS ARRAY = SELECT(Printed@, d)
+Expect(ShownList(idPrinted), both, "SELECT(Printed@, d): PRINT x inside shows the date text")
+DIM idCells AS ARRAY = SELECT(CellOf@, d)
+Expect(STR$(idCells[0][0]), "2026-01-02 10:00:00", "SELECT(CellOf@, d): the cell [x] shows the date text")
+DIM idMaps AS ARRAY = SELECT(MapOf@, d)
+DIM lastMap AS MAP = idMaps[1]
+Expect(STR$(lastMap{"w"}), "2026-01-03 11:30:00", "SELECT(MapOf@, d): the map value shows the date text")
+
+DIM idRef AS VARIANT = Id@
+DIM kindRef AS VARIANT = Kind@
+Expect(kindRef(start), "DATE", "reference to Kind: an AS DATE argument arrives as a DATE")
+Expect(kindRef(d[0]), "DATE", "reference to Kind: an array cell argument arrives as a DATE")
+Expect(kindRef(holder{"due"}), "DATE", "reference to Kind: a map field argument arrives as a DATE")
+Expect(kindRef(MakeDate()), "DATE", "reference to Kind: a function answer argument arrives as a DATE")
+Expect(kindRef(CVDATE("2026-07-08 09:10:11")), "DATE", "reference to Kind: a CVDATE call argument arrives as a DATE")
+Expect(TYPEOF(idRef(start)), "DATE", "reference to Id: an AS DATE argument comes back as a DATE")
+Expect(STR$(idRef(start)), "2026-01-01 09:45:30", "reference to Id: the returned value shows the date text")
+
+Expect(TYPEOF(REDUCE(Later@, d, start)), "DATE", "REDUCE(Later@, d, start) answers a date")
+Expect(STR$(REDUCE(Later@, d, start)), "2026-01-03 11:30:00", "REDUCE(Later@, d, start) answers the latest date")
+
+' inside a SUB that got the array as parameter
+SUB InSub(items AS ARRAY, first AS DATE)
+    DIM got AS ARRAY = SELECT(LAMBDA x -> x, items)
+    Expect(TYPEOF(got[0]), "DATE", "in a SUB, SELECT x -> x over an array parameter gives a DATE")
+    Expect(ShownList(got), both, "in a SUB, SELECT x -> x shows the dates")
+    DIM seen AS ARRAY = SELECT(LAMBDA x -> TYPEOF(x), items)
+    Expect(ShownList(seen), "[DATE, DATE]", "in a SUB, TYPEOF(x) inside the lambda is DATE")
+    DIM keep AS VARIANT = LAMBDA x -> x
+    DIM held AS ARRAY = SELECT(keep, items)
+    Expect(ShownList(held), both, "in a SUB, SELECT of a lambda variable shows the dates")
+    Expect(STR$(keep(items[1])), "2026-01-03 11:30:00", "in a SUB, a lambda variable called with a cell shows the date text")
+    Expect(STR$(keep(first)), "2026-01-01 09:45:30", "in a SUB, a lambda variable called with an AS DATE parameter shows the date text")
+    DIM refs AS ARRAY = SELECT(Id@, items)
+    Expect(ShownList(refs), both, "in a SUB, SELECT(Id@, items) shows the dates")
+    Expect(STR$(REDUCE(LAMBDA a, b -> IIF(b > a, b, a), items, first)), "2026-01-03 11:30:00", "in a SUB, REDUCE with an AS DATE start answers a date text")
+ENDSUB
+InSub(d, start)
+
+FUNC FromInside() AS STRING
+    DIM own AS DATE = CVDATE("2026-09-10 11:12:13")
+    DIM got AS ARRAY = SELECT(LAMBDA x -> x, [own])
+    DIM keep AS VARIANT = LAMBDA x -> TYPEOF(x)
+    RETURN TYPEOF(got[0]) + " " + STR$(got[0]) + " " + keep(own)
+ENDFUNC
+Expect(FromInside(), "DATE 2026-09-10 11:12:13 DATE", "inside a FUNC, a date arrives and comes back as a date")
+
+' what must stay as it is: dates
+DIM kept AS ARRAY = FILTER(LAMBDA x -> x >= d[0], d)
+Expect(ShownList(kept), both, "FILTER over dates keeps the dates")
+DIM keptLast AS ARRAY = FILTER(LAMBDA x -> x > d[0], d)
+Expect(ShownList(keptLast), "[2026-01-03 11:30:00]", "FILTER compares dates")
+DIM keptNone AS ARRAY = FILTER(LAMBDA x -> x > late, d)
+Check(LEN(keptNone) = 0, "FILTER with no later date is empty")
+DIM years AS ARRAY = SELECT(LAMBDA x -> YEAR(x), d)
+Expect(ShownList(years), "[2026, 2026]", "YEAR(x) in a lambda")
+DIM nextDay AS ARRAY = SELECT(LAMBDA x -> DATEADD("D", 1, x), d)
+Expect(ShownList(nextDay), "[2026-01-03 10:00:00, 2026-01-04 11:30:00]", "DATEADD(D, 1, x) in a lambda")
+DIM after AS ARRAY = SELECT(LAMBDA x -> x > d[0], d)
+Expect(ShownList(after), "[FALSE, TRUE]", "date comparisons in a lambda")
+
+' what must stay as it is: numbers, texts, truth values
+DIM nums AS ARRAY = [0, 5, 1767308400]
+DIM sameNums AS ARRAY = SELECT(LAMBDA x -> x, nums)
+Expect(ShownList(sameNums), "[0, 5, 1767308400]", "SELECT: numbers stay numbers")
+Check(TYPEOF(sameNums[2]) <> "DATE", "SELECT: a number does not turn into a date")
+DIM refNums AS ARRAY = SELECT(Id@, nums)
+Expect(ShownList(refNums), "[0, 5, 1767308400]", "SELECT(Id@): numbers stay numbers")
+DIM varNums AS ARRAY = SELECT(same, nums)
+Expect(ShownList(varNums), "[0, 5, 1767308400]", "SELECT(same): numbers stay numbers")
+Expect(STR$(same(1767308400)), "1767308400", "same of a number stays a number")
+Check(lf(1767308400) <> "DATE", "a number handed to a lambda does not arrive as a date")
+Check(kindRef(0) <> "DATE", "zero handed to a function reference does not arrive as a date")
+Check(TYPEOF(same(7)) <> "DATE", "same(7) does not come back as a date")
+
+DIM words AS ARRAY = ["", "ab"]
+DIM sameWords AS ARRAY = SELECT(LAMBDA x -> x, words)
+Expect(ShownList(sameWords), "[, ab]", "SELECT: texts stay texts")
+DIM refWords AS ARRAY = SELECT(Id@, words)
+Expect(ShownList(refWords), "[, ab]", "SELECT(Id@): texts stay texts")
+Expect(STR$(same("ab")), "ab", "same of a text stays a text")
+Expect(lf("2026-01-02"), "STRING", "a text that looks like a date stays a text")
+
+DIM truths AS ARRAY = [TRUE, FALSE]
+DIM sameTruths AS ARRAY = SELECT(LAMBDA x -> x, truths)
+Expect(ShownList(sameTruths), "[TRUE, FALSE]", "SELECT: truth values stay truth values")
+DIM refTruths AS ARRAY = SELECT(Id@, truths)
+Expect(ShownList(refTruths), "[TRUE, FALSE]", "SELECT(Id@): truth values stay truth values")
+Expect(STR$(same(TRUE)), "TRUE", "same of a truth value stays a truth value")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

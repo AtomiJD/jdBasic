@@ -9579,11 +9579,19 @@ static thread_local int32_t g_hof_ret_depth = -1;
 // whose answer is always a fresh text says so after its answer's kind.
 static thread_local bool g_hof_ret_fresh = false;
 
+// An array of dates may say so with one array-wide bit in place of cell tags.
+static bool untagged_dates(const JdbArray* a) { return (a->flags & 16) && !arr_tagged(a); }
+// The kind a cell is handed to a callee as.
+static int32_t arg_kind(const JdbArray* a, int64_t i) {
+    return untagged_dates(a) ? JD_TAG_DATE : cell_kind(a, i);
+}
+
 // Publishes element i of arr for the lambda or FUNC about to be called.
 static void hof_publish(JdbArray* arr, int64_t i) {
     if (arr->flags & (1 | 8)) rc_cell_out(arr, i);
     int32_t t = (arr->flags & 8) && arr->elem_tags ? (int32_t)arr->elem_tags[i]
                                                    : (int32_t)jdb_tag_from_flags(arr->flags);
+    if (t == JD_TAG_F64 && untagged_dates(arr)) t = JD_TAG_DATE;
     union { double d; int64_t i; } u; u.d = arr->data[i];
     g_hof_elem_tag = t;
     g_hof_elem_bits = (t == JD_TAG_BOOL || (t == JD_TAG_I64 && !cell_is_int(arr, i))) ? (int64_t)arr->data[i] : u.i;
@@ -9869,6 +9877,10 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
     }, [] { return jdb_array_new(0); });
 }
 
+// The kind of the answer of the last REDUCE walk on this thread.
+static thread_local int32_t g_reduce_ret_tag = JD_TAG_F64;
+int32_t jdb_reduce_ret_tag(void) { return g_reduce_ret_tag; }
+
 // The accumulator walk of REDUCE over the cells from `first` on. The function
 // is handed the accumulator with its kind (the start value's, then the kind
 // of its own last answer) and the cell with the cell's.
@@ -9903,6 +9915,7 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
     // A caller that takes a text gets one also when the start value or the
     // last answer was a number.
     else if (acc_tag != JD_TAG_STR && text_answer) acc = encode_str(jdb_double_to_str(acc));
+    g_reduce_ret_tag = acc_tag;
     return acc;
 }
 
@@ -9911,6 +9924,7 @@ double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t 
     return jdb_guard([&]() -> double {
         // mode: 1 the walk may let go of the texts it made, 2 the caller takes
         // a text.
+        g_reduce_ret_tag = init_tag;
         if (arr) return reduce_from(fn, arr, init, 0, init_tag, (mode & 1) != 0, (mode & 2) != 0);
         if (init_tag != JD_TAG_STR) return (mode & 2) ? encode_str(jdb_double_to_str(init)) : init;
         union { double d; int64_t i; } u; u.d = init;
@@ -9989,7 +10003,7 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
             for (int64_t j = 0; j < nb && j < b->length; j++) {
                 g_hof_ret_tag = -1;
                 g_hof_ret_fresh = false;
-                set_arg_tags(cell_kind(a, i), cell_kind(b, j));
+                set_arg_tags(arg_kind(a, i), arg_kind(b, j));
                 row->data[j] = call_compiled(op, cell_num(a, i), cell_num(b, j));
                 int32_t t = hof_answer_tag();
                 // A text answer may be one of a's or b's own cells: the row

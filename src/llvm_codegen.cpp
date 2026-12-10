@@ -1019,6 +1019,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // The element a higher-order loop hands to a lambda, and the tag of its answer.
     reg("jdb_hof_elem_tag", "__hof_elem_tag", i32_type, {}, JD_TAG_I64);
     reg("jdb_hof_elem_bits", "__hof_elem_bits", i64_type, {}, JD_TAG_I64);
+    reg("jdb_reduce_ret_tag", "__reduce_ret_tag", i32_type, {}, JD_TAG_I64);
     reg("jdb_take_arg_tag", "__take_arg_tag", i32_type, {i32_type}, JD_TAG_I64);
     reg("jdb_hof_set_ret", "__hof_set_ret", void_type, {i32_type}, -1);
     reg("jdb_hof_set_fresh", "__hof_set_fresh", void_type, {}, -1);
@@ -16877,13 +16878,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             // Parameter kinds: a name ending in $ is a string; inside
             // SELECT/FILTER/TAKE_WHILE/DROP_WHILE/REDUCE the element parameter
             // takes the element kind of the array and REDUCE's accumulator the
-            // kind of its start value; anything else is a number.
+            // kind of its start value (a date start: whatever the walk hands
+            // over). A lambda not written for such a call is runtime-typed.
             for (int i = 0; i < arity; i++) {
                 const std::string& pname = expr.lambda_params[i];
                 int kind = JD_TAG_F64;
                 bool is_elem = (hof_mode == 1 && i == 0) || (hof_mode == 2 && i == 1);
                 if (is_elem) kind = elem_hint;
-                if (hof_mode == 2 && i == 0) kind = acc_hint;
+                if (hof_mode == 2 && i == 0) kind = acc_hint == JD_TAG_DATE ? JD_TAG_RUNTIME : acc_hint;
+                if (hof_mode == 0) kind = JD_TAG_RUNTIME;
                 // A group handed over by AGG is an array whatever its name.
                 if (!pname.empty() && pname.back() == '$' && !(is_elem && kind == JD_TAG_ARR)) kind = JD_TAG_STR;
                 if (kind != JD_TAG_STR && kind != JD_TAG_RUNTIME && kind != JD_TAG_ARR &&
@@ -16902,6 +16905,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                                    nullptr, 0, "lpar_b"), vi.alloca_val);
                     LLVMBuildStore(builder, LLVMBuildCall2(builder, gt->fn_type, gt->fn,
                                    nullptr, 0, "lpar_t"), vi.runtime_tag_alloca);
+                } else if (kind == JD_TAG_RUNTIME) {
+                    // The caller leaves the argument's kind by position.
+                    LLVMValueRef tag = funcref_take_arg_tag(i, from_runtime ? from_runtime
+                        : LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0));
+                    VarInfo& vi = create_var(pname, JD_TAG_RUNTIME);
+                    vi.runtime_tag_alloca = scratch_alloca(i32_type, (pname + ".rtag").c_str());
+                    LLVMBuildStore(builder, funcref_unwire_bits(p, tag), vi.alloca_val);
+                    LLVMBuildStore(builder, tag, vi.runtime_tag_alloca);
                 } else {
                     VarInfo& vi = create_var(pname, JD_TAG_F64);
                     LLVMBuildStore(builder, p, vi.alloca_val);
@@ -16949,7 +16960,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef a[] = { LLVMConstInt(i32_type, (unsigned)tag, 0) };
                     LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, a, 1, "");
                 };
-                if (body.tag == JD_TAG_BOOL) {
+                if (body.tag == JD_TAG_BOOL || body.tag == JD_TAG_DATE) {
                     report(body.tag);
                 } else if (body.tag == JD_TAG_STR || body.tag == JD_TAG_ARR ||
                     body.tag == JD_TAG_NATIVE_MAP) {
@@ -17052,6 +17063,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             if (body.tag == JD_TAG_I64 || body.tag == JD_TAG_BOOL) {
                 ret_val = LLVMBuildSIToFP(builder, ret_val, f64_type, "itof");
                 ret_wire = body.tag;
+            } else if (body.tag == JD_TAG_DATE) {
+                ret_wire = JD_TAG_DATE;
             } else if (body.tag == JD_TAG_STR || body.tag == JD_TAG_ARR ||
                        body.tag == JD_TAG_NATIVE_MAP) {
                 // A string/array/map body is a pointer; pun its bits into the
@@ -17092,7 +17105,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         ret_wire_dyn, funcref_wire_tag(ret_wire_dyn), "lret_kind");
                 } else if (ret_wire == JD_TAG_STR || ret_wire == JD_TAG_ARR ||
                            ret_wire == JD_TAG_NATIVE_MAP || ret_wire == JD_TAG_VM_HANDLE ||
-                           ret_wire == JD_TAG_BOOL)
+                           ret_wire == JD_TAG_BOOL || ret_wire == JD_TAG_DATE)
                     kind = LLVMConstInt(i32_type, (unsigned)ret_wire, 0);
                 else
                     kind = LLVMConstInt(i32_type, JD_TAG_F64, 0);
@@ -21726,7 +21739,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     } else {
                         args.push_back(coerce_to(av, f64_type));
                         wire_tag = LLVMConstInt(i32_type,
-                            av.tag == JD_TAG_I64 || av.tag == JD_TAG_DATE ? av.tag : JD_TAG_F64, 0);
+                            av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL ||
+                            av.tag == JD_TAG_DATE ? av.tag : JD_TAG_F64, 0);
                     }
                     wire_tags.push_back(wire_tag);
                     arg_types.push_back(f64_type);
@@ -22852,12 +22866,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         if (a.kind == ExprKind::ARRAY_LITERAL) return JD_TAG_ARR;
         if (a.kind == ExprKind::MAP_LITERAL) return JD_TAG_NATIVE_MAP;
         // A variable as the start value carries the kind in its own slot.
+        // An AS DATE parameter holds text there and reads as the date.
         if (a.kind == ExprKind::VARIABLE) {
+            if (current_date_params.count(a.str_val)) return JD_TAG_DATE;
             VarInfo* sv = lookup_var(a.str_val);
             if (sv && (sv->tag == JD_TAG_NATIVE_MAP || sv->tag == JD_TAG_ARR ||
                        sv->tag == JD_TAG_STR))
                 return sv->tag;
             if (map_scalar_vars.count(a.str_val)) return JD_TAG_NATIVE_MAP;
+        }
+        if (a.kind == ExprKind::VARIABLE) {
+            VarInfo* sv = lookup_var(a.str_val);
+            if (sv && sv->tag == JD_TAG_DATE) return JD_TAG_DATE;
+        }
+        if (a.kind == ExprKind::CALL) {
+            std::string u = a.func_name;
+            std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+            auto uf = user_functions.find(a.func_name);
+            if (uf != user_functions.end() ? uf->second.return_tag == JD_TAG_DATE
+                                           : builtin_returns_date(u))
+                return JD_TAG_DATE;
         }
         return JD_TAG_F64;
     };
@@ -23148,8 +23176,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // The start value's kind travels with it, for a FUNC whose
             // accumulator is a text, an array or a map.
             int init_tag = JD_TAG_F64;
+            // From a date start on, the answer's kind is what the walk says.
+            bool date_start = false;
             if (expr.args.size() >= 3) {
                 TypedValue iv = codegen_expr(*expr.args[2]);
+                date_start = iv.tag == JD_TAG_DATE;
+                if (date_start) init_tag = JD_TAG_DATE;
                 if (iv.tag == JD_TAG_I64 || iv.tag == JD_TAG_BOOL)
                     init_val = LLVMBuildSIToFP(builder, iv.val, f64_type, "itof");
                 else if (jd_is_f64_tag(iv.tag))
@@ -23191,6 +23223,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 // The walk hands its text answer over: one it made, or a copy.
                 out.owned = acc == JD_TAG_STR;
                 return out;
+            }
+            if (date_start) {
+                auto* rt = get_runtime_func("__reduce_ret_tag");
+                LLVMValueRef tag = LLVMBuildCall2(builder, rt->fn_type, rt->fn, nullptr, 0, "red_tag");
+                return { funcref_unwire_bits(result, tag), JD_TAG_RUNTIME, tag };
             }
             return { result, JD_TAG_F64 };
         }
