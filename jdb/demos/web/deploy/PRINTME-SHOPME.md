@@ -38,6 +38,11 @@ placeholders only.
   on the first start, while the database has no user yet; after that users
   are added and removed on the Users page by the admin only.
 - printme, `"order_admin_only": true`: only the admin changes the order.
+- printme, `"printers"`: the printers, each with a `key` (letters and digits)
+  and a `name`. The request form then has a box to choose one, and the list
+  filters by printer as well as by state. A request keeps its printer as long
+  as the key stays; a database from before the printers puts all requests on
+  the first one at the next start.
 - shopme, `"lists"`: the lists, each with a `key` (letters and digits) and a
   `name`. Renaming a list keeps its items as long as the key stays.
 
@@ -52,7 +57,7 @@ JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/printme_test.jdb
 JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/shopme_test.jdb
 ```
 
-Expect 43 and 36 passed checks. A build older than the type name `VARIANT`
+Expect 61 and 40 passed checks. A build older than the type name `VARIANT`
 (jdBasic 1.2) refuses the sources with "unknown type 'VARIANT'"; the
 interpreter does not need the declaration, so the copies on the box go
 without it, and the tests are run on those copies:
