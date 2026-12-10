@@ -153,6 +153,8 @@ public:
     // Set while the left side of an int index is read: an array cell read
     // there asks its own tag whether it stores a VM value (cell_vm).
     bool m_want_cell_kind = false;
+    // The array literal an INDEX reads from, while it is generated.
+    const Expr* m_indexed_literal = nullptr;
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;

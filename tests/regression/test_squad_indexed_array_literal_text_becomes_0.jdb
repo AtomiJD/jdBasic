@@ -1,0 +1,228 @@
+' A text cell read directly from an array literal, [...][i], is that text,
+' whatever happens to it next, as when the literal is held in a variable first.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, expected$ AS STRING, label$ AS STRING)
+    IF got$ <> expected$ THEN PRINT "  got:      "; got$; CHR$(10); "  expected: "; expected$
+    Check(got$ = expected$, label$)
+ENDSUB
+
+FUNC OneLine$(raw$ AS STRING) AS STRING
+    RETURN REPLACE$(REPLACE$(raw$, CHR$(13), ""), CHR$(10), "")
+ENDFUNC
+
+FUNC One() AS INTEGER
+    RETURN 1
+ENDFUNC
+
+FUNC PickColor$(i AS INTEGER) AS STRING
+    RETURN ["RED", "GREEN"][i]
+ENDFUNC
+
+FUNC PickConstant$() AS STRING
+    RETURN ["RED", "GREEN"][1]
+ENDFUNC
+
+FUNC PickMixed$(i AS INTEGER) AS STRING
+    RETURN ["RED", 5][i]
+ENDFUNC
+
+FUNC PickParen$(i AS INTEGER) AS STRING
+    RETURN (["RED", "GREEN"])[i]
+ENDFUNC
+
+FUNC Wrap$(s$ AS STRING) AS STRING
+    RETURN "<" + s$ + ">"
+ENDFUNC
+
+FUNC JoinedInside$(i AS INTEGER) AS STRING
+    DIM right_side$ AS STRING = "x" + ["RED", "GREEN"][i]
+    DIM left_side$ AS STRING = ["RED", "GREEN"][i] + "x"
+    RETURN right_side$ + "," + left_side$
+ENDFUNC
+
+FUNC ComparedInside(i AS INTEGER) AS BOOLEAN
+    IF ["RED", "GREEN"][i] = "GREEN" THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+FUNC FormattedInside$(i AS INTEGER) AS STRING
+    RETURN FORMAT$("<{}>", ["RED", "GREEN"][i])
+ENDFUNC
+
+DIM zero AS INTEGER = 0
+DIM idx AS INTEGER = 1
+DIM positions AS ARRAY = [0, 1]
+DIM where_map AS MAP
+where_map{"at"} = 1
+
+' ---- the same cells with the literal held in a variable first ----
+
+DIM held AS ARRAY = ["RED", "GREEN"]
+Same("x" + held[idx], "xGREEN", "control: a cell of an array in a variable joins as its text")
+OUTPUT.CAPTURE_BEGIN
+PRINT held[idx] = "GREEN"
+DIM control_out$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(control_out$, "TRUE", "control: = in a PRINT on a cell of an array in a variable is TRUE")
+
+' ---- right side of + ----
+
+Same("x" + ["RED", "GREEN"][0], "xRED", "right side of +, constant index 0, is the text")
+Same("x" + ["RED", "GREEN"][1], "xGREEN", "right side of +, the last element, is the text")
+Same("x" + ["RED", "GREEN"][zero], "xRED", "right side of +, variable index 0, is the text")
+Same("x" + ["RED", "GREEN"][idx], "xGREEN", "right side of +, variable index, is the text")
+Same("x" + ["RED", "GREEN"][idx - 1], "xRED", "right side of +, expression index, is the text")
+Same("x" + ["RED", "GREEN"][One()], "xGREEN", "right side of +, index from a function, is the text")
+Same("x" + ["RED", "GREEN"][positions[1]], "xGREEN", "right side of +, index from an array cell, is the text")
+Same("x" + ["RED", "GREEN"][where_map{"at"}], "xGREEN", "right side of +, index from a map field, is the text")
+Same("x" + ["solo"][0], "xsolo", "right side of +, one-element literal, is the text")
+Same("x" + [""][0], "x", "right side of +, an empty text cell adds nothing")
+
+' ---- left side of + ----
+
+Same(["RED", "GREEN"][0] + "x", "REDx", "left side of +, constant index, is the text")
+Same(["RED", "GREEN"][idx] + "x", "GREENx", "left side of +, variable index, is the text")
+Same(["RED", "GREEN"][idx - 1] + "x", "REDx", "left side of +, expression index, is the text")
+Same([""][zero] + "x", "x", "left side of +, an empty text cell adds nothing")
+Same("<" + (["RED", "GREEN"][0] + ["RED", "GREEN"][1]) + ">", "<REDGREEN>", "two literal cells joined are both texts")
+
+' ---- = in a PRINT ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT ["RED", "GREEN"][1] = "GREEN"
+DIM eq_const$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(eq_const$, "TRUE", "= in a PRINT, constant index, finds the text equal")
+OUTPUT.CAPTURE_BEGIN
+PRINT ["RED", "GREEN"][idx] = "GREEN"
+DIM eq_var$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(eq_var$, "TRUE", "= in a PRINT, variable index, finds the text equal")
+OUTPUT.CAPTURE_BEGIN
+PRINT ["RED", "GREEN"][idx - 1] = "GREEN"
+DIM eq_other$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(eq_other$, "FALSE", "= in a PRINT, a different text, is FALSE")
+
+' ---- = in an IF ----
+
+DIM hit AS BOOLEAN = FALSE
+IF ["RED", "GREEN"][0] = "RED" THEN hit = TRUE
+Check(hit, "= in an IF, constant index, finds the text equal")
+hit = FALSE
+IF ["RED", "GREEN"][idx] = "GREEN" THEN hit = TRUE
+Check(hit, "= in an IF, variable index, finds the text equal")
+hit = FALSE
+IF "RED" = ["RED", "GREEN"][idx - 1] THEN hit = TRUE
+Check(hit, "= in an IF, the cell on the right side, finds the text equal")
+hit = FALSE
+IF ["RED", "GREEN"][One()] = held[1] THEN hit = TRUE
+Check(hit, "= in an IF, against an array cell, finds the text equal")
+hit = FALSE
+IF [""][0] = "" THEN hit = TRUE
+Check(hit, "= in an IF, an empty text cell equals the empty text")
+hit = TRUE
+IF ["RED", "GREEN"][idx] = "RED" THEN hit = FALSE
+Check(hit, "= in an IF, a different text is not equal")
+
+' ---- assignment of a join to an AS STRING variable ----
+
+DIM joined$ AS STRING = "x" + ["RED", "GREEN"][1]
+Same(joined$, "xGREEN", "a join assigned to AS STRING, constant index, holds the text")
+joined$ = "x" + ["RED", "GREEN"][zero]
+Same(joined$, "xRED", "a join assigned to AS STRING, variable index, holds the text")
+joined$ = ["RED", "GREEN"][idx] + "x"
+Same(joined$, "GREENx", "a join assigned to AS STRING, cell on the left, holds the text")
+joined$ = "x" + ["RED", "GREEN"][positions[0]] + "y"
+Same(joined$, "xREDy", "a join with text on both sides holds the text")
+
+' ---- RETURN from a FUNC AS STRING ----
+
+Same(PickConstant$(), "GREEN", "RETURN of the cell, constant index, answers the text")
+Same(PickColor$(0), "RED", "RETURN of the cell, index from a parameter, answers the text")
+Same(PickColor$(idx), "GREEN", "RETURN of the cell, the last element, answers the text")
+Same(PickColor$(idx - 1), "RED", "RETURN of the cell, index from an expression, answers the text")
+
+' ---- argument of FORMAT$ ----
+
+Same(FORMAT$("<{}>", ["RED", "GREEN"][0]), "<RED>", "FORMAT$ of the cell, constant index, writes the text")
+Same(FORMAT$("<{}>", ["RED", "GREEN"][idx]), "<GREEN>", "FORMAT$ of the cell, variable index, writes the text")
+Same(FORMAT$("<{}>", ["RED", "GREEN"][idx - 1]), "<RED>", "FORMAT$ of the cell, expression index, writes the text")
+Same(FORMAT$("<{}>", [""][0]), "<>", "FORMAT$ of an empty text cell writes nothing")
+
+' ---- mixed texts and numbers ----
+
+Same("x" + ["RED", 5][0], "xRED", "mixed literal: right side of + is the text")
+Same(["RED", 5][zero] + "x", "REDx", "mixed literal: left side of + is the text")
+Same("x" + [5, "RED"][idx], "xRED", "mixed literal: a text in the last cell is the text")
+hit = FALSE
+IF ["RED", 5][0] = "RED" THEN hit = TRUE
+Check(hit, "mixed literal: = in an IF finds the text equal")
+OUTPUT.CAPTURE_BEGIN
+PRINT ["RED", 5][zero] = "RED"
+DIM eq_mixed$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(eq_mixed$, "TRUE", "mixed literal: = in a PRINT finds the text equal")
+joined$ = "x" + ["RED", 5][idx - 1]
+Same(joined$, "xRED", "mixed literal: a join assigned to AS STRING holds the text")
+Same(PickMixed$(0), "RED", "mixed literal: RETURN of the cell answers the text")
+Same(FORMAT$("<{}>", ["RED", 5][0]), "<RED>", "mixed literal: FORMAT$ writes the text")
+
+' ---- in parentheses ----
+
+Same("x" + (["RED", "GREEN"])[0], "xRED", "parenthesised literal: right side of + is the text")
+Same((["RED", "GREEN"])[idx] + "x", "GREENx", "parenthesised literal: left side of + is the text")
+hit = FALSE
+IF (["RED", "GREEN"])[idx] = "GREEN" THEN hit = TRUE
+Check(hit, "parenthesised literal: = in an IF finds the text equal")
+OUTPUT.CAPTURE_BEGIN
+PRINT (["RED", "GREEN"])[idx] = "GREEN"
+DIM eq_paren$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(eq_paren$, "TRUE", "parenthesised literal: = in a PRINT finds the text equal")
+joined$ = "x" + (["RED", "GREEN"])[idx - 1]
+Same(joined$, "xRED", "parenthesised literal: a join assigned to AS STRING holds the text")
+Same(PickParen$(1), "GREEN", "parenthesised literal: RETURN of the cell answers the text")
+Same(FORMAT$("<{}>", (["RED", "GREEN"])[idx]), "<GREEN>", "parenthesised literal: FORMAT$ writes the text")
+
+' ---- from inside a FUNC ----
+
+Same(JoinedInside$(1), "xGREEN,GREENx", "inside a FUNC: both sides of + are the text")
+Check(ComparedInside(1), "inside a FUNC: = in an IF finds the text equal")
+Check(NOT ComparedInside(0), "inside a FUNC: = in an IF finds a different text unequal")
+Same(FormattedInside$(0), "<RED>", "inside a FUNC: FORMAT$ writes the text")
+
+' ---- stays as today ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT "x"; ["RED", "GREEN"][idx]
+DIM printed$ AS STRING = OneLine$(OUTPUT.CAPTURE_END$())
+Same(printed$, "xGREEN", "PRINT of the cell with ; writes the text")
+Check(LEN(["RED", "GREEN"][idx]) = 5, "LEN of the cell is the length of the text")
+Check(LEN([""][0]) = 0, "LEN of an empty text cell is 0")
+Same(UCASE$(["red", "green"][idx]), "GREEN", "UCASE$ of the cell is the text in capitals")
+Same(STR$(["RED", "GREEN"][idx]), "GREEN", "STR$ of the cell is the text")
+Same(TYPEOF(["RED", "GREEN"][idx]), "STRING", "TYPEOF of the cell is STRING")
+Same(Wrap$(["RED", "GREEN"][idx]), "<GREEN>", "the cell passed to an AS STRING parameter is the text")
+
+Check([10, 20, 30][1] + 1 = 21, "a number literal cell + 1 is 21, constant index")
+Check([10, 20, 30][idx] + 1 = 21, "a number literal cell + 1 is 21, variable index")
+Same("x" + [["a", "b"], ["c", "d"]][idx][0], "xc", "nested literals [i][0] give the text")
+Same("x" + [["a", "b"], ["c", "d"]][idx, 0], "xc", "nested literals [i, 0] give the text")
+
+DIM names AS MAP
+names{"n"} = "x"
+Same("<" + [names{"n"}, "y"][zero], "<x", "a literal with a non-constant cell: that cell is its text")
+Same("<" + [names{"n"}, "y"][idx], "<y", "a literal with a non-constant cell: the constant cell is its text")
+Same("<" + SPLIT("a,b,c", ",")[idx], "<b", "indexing the answer of SPLIT gives the text")
+Same("<" + REVERSE(["a", "b", "c"])[zero], "<c", "indexing the answer of REVERSE gives the text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

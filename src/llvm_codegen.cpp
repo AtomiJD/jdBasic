@@ -5043,6 +5043,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                         index_hit = true;
                         return JD_TAG_RUNTIME;
                     }
+                    // and for a cell read straight out of a literal
+                    if (base && base->kind == ExprKind::ARRAY_LITERAL) {
+                        index_hit = true;
+                        return JD_TAG_RUNTIME;
+                    }
                     // the same for a cell of what a call answers:
                     // RETURN SPLIT(s$, ",")[0], RETURN Rows()[0]
                     if (base && base->kind == ExprKind::CALL) {
@@ -15784,7 +15789,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             // arr[i] reads via __arr_get_tagged), but without per-cell tags
             // the numeric cells would be flagged string and read as pointers
             // (segfault). Detect string-vs-number mixing syntactically here.
-            bool any_runtime = false;
+            // A literal that is indexed directly has no variable to say what
+            // its cells hold: each cell carries its own tag.
+            bool any_runtime = &expr == m_indexed_literal;
             bool saw_str_lit = false, saw_nonstr_lit = false;
             for (auto& a : expr.args) {
                 if (!a) continue;
@@ -17338,7 +17345,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 ScopedPtrResult _pr(this, right_is_str_key);
                 bool saved_cell_kind = m_want_cell_kind;
                 m_want_cell_kind = !right_is_str_key && expr.left && expr.left->kind == ExprKind::INDEX;
+                const Expr* saved_literal = m_indexed_literal;
+                if (expr.left && expr.left->kind == ExprKind::ARRAY_LITERAL)
+                    m_indexed_literal = expr.left.get();
                 arr_tv = codegen_expr(*expr.left);
+                m_indexed_literal = saved_literal;
                 m_want_cell_kind = saved_cell_kind;
             }
             // Index expression: also no inherited hints - idx is its own
@@ -18084,6 +18095,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef as_i64 = pun_f64_to_i64(val);
                     return { as_i64, JD_TAG_RUNTIME, tag_v };
                 }
+            }
+            // A cell read straight out of a literal answers with its own tag.
+            if (expr.left && expr.left->kind == ExprKind::ARRAY_LITERAL) {
+                auto& gtg = runtime_funcs["__arr_get_tagged"];
+                LLVMValueRef out_tag = scratch_alloca(i32_type, "lit_gt_tag");
+                LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
+                LLVMValueRef val = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn,
+                    getargs, 3, "lit_gt");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "lit_gt_tagv");
+                return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
             }
             // Tagged-storage arrays (mixed_array_vars): per-cell JdTag
             // recovered via __arr_get_tagged, returned as RUNTIME so the
