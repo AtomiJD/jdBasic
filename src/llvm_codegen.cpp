@@ -13025,11 +13025,25 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     };
 
     // A VM value (AWAIT, CHAN.RECV) on its way into an array cell: a text
-    // becomes a copy in this program's heap, any other value its number.
+    // becomes a copy in this program's heap, an array or a map (the channel
+    // markers are maps) stays a VM handle, any other value its number.
     auto vm_value_for_cell = [&](const TypedValue& v) -> TypedValue {
         if (v.tag != JD_TAG_VM_HANDLE) return v;
         TypedValue n = vm_scalar_as_native(v);
         if (n.tag != JD_TAG_RUNTIME || !n.fresh_ptr) return v;
+        auto* vk = get_runtime_func("__jdrt_val_kind");
+        LLVMValueRef ka[] = { LLVMBuildLoad2(builder, i8_ptr_type,
+            LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt"), v.val };
+        LLVMValueRef kind = LLVMBuildCall2(builder, vk->fn_type, vk->fn, ka, 2, "cvm_kind");
+        auto is_kind = [&](int k) {
+            return LLVMBuildICmp(builder, LLVMIntEQ, kind,
+                                 LLVMConstInt(i32_type, k, 0), "cvm_iskind");
+        };
+        LLVMValueRef is_cont = LLVMBuildOr(builder, is_kind(kValKindArray),
+                                           is_kind(kValKindMap), "cvm_iscont");
+        n.val = LLVMBuildSelect(builder, is_cont, v.val, n.val, "cvm_bits");
+        n.runtime_tag = LLVMBuildSelect(builder, is_cont,
+            LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), n.runtime_tag, "cvm_tag");
         LLVMValueRef is_str = LLVMBuildAnd(builder, n.fresh_ptr,
             LLVMBuildICmp(builder, LLVMIntEQ, n.runtime_tag,
                           LLVMConstInt(i32_type, JD_TAG_STR, 0), "cvm_isstr"), "cvm_txt");
