@@ -168,6 +168,7 @@ EKECON.MONEY() AS DOUBLE
 EKECON.EARN(paid AS ARRAY) AS DOUBLE        adds sum(paid * value), returns the amount
 EKECON.CAN_PAY(price) AS INTEGER
 EKECON.PAY(price) AS INTEGER                 FALSE and no change when short
+EKECON.REFUND(amount)                        credits money from a removed part; booked as "refunded" in STATS, never as negative spending
 EKECON.OWNED(upgrade_id$) AS INTEGER
 EKECON.BUY(upgrade_id$) AS STRING            "" or the reason ("price", "requires up-broom", "owned")
 EKECON.TOOL(player) AS MAP                   {"radius", "rate", "capacity", "name"} after upgrades
@@ -190,7 +191,7 @@ EKFAB.INIT(t AS MAP)
 EKFAB.ADD_STATION(st AS MAP) AS INTEGER      called by EKBUILD; returns the station id
 EKFAB.REMOVE_STATION(id) AS ARRAY            returns the load it held (refunded to the world, see below)
 EKFAB.SET_LINKS(links AS ARRAY)               [[from_id, port$, to_id], ...] rebuilt by EKBUILD after every build or remove
-EKFAB.STEP(dt) AS MAP                         one tick; returns {"paid": units per material at depots, "moved": units}
+EKFAB.ADVANCE(dt) AS MAP                      one tick (STEP is a keyword); returns {"paid": units per material at depots, "moved": units}
 EKFAB.GOODS() AS ARRAY                        [n, 5] rows x, y, z, material index, size for drawing items on belts
 EKFAB.STATIONS() AS ARRAY                     maps: id, kind, buffer loads, busy 0..1, blocked flag
 EKFAB.TOTAL() AS ARRAY                        load held by the whole factory (conservation tests)
@@ -216,6 +217,8 @@ EKBUILD.CHECK(part_id$, u, v, rot) AS STRING  "" when it may be built here, else
 EKBUILD.BUILD(part_id$, u, v, rot) AS INTEGER the part id or -1; pays through EKECON, adds stations, relinks
 EKBUILD.REMOVE(u, v) AS MAP                   {"ok": bool, "load": held load, "x", "z": centre}; refunds `refund` * price
 EKBUILD.SNAPSHOT() AS MAP  /  EKBUILD.RESTORE(s AS MAP)
+EKBUILD.REFRESH()                              re-reads EKECON.PART for every built part; EKCMD calls it after an accepted buy
+EKBUILD.BUILD_FREE(part_id$, u, v, rot) AS INTEGER   prebuilt parts: no unlock, no money, refund 0
 EKBUILD.PARTS() AS ARRAY                       maps: id, part, kind, u, v, rot, cells [[u, v], ...], center [x, z], station
 EKBUILD.FOOTPRINT(part_id$, u, v, rot) AS ARRAY  the cells a part would cover (for the preview)
 EKBUILD.STRANDS() AS ARRAY                     belt strands: maps with station id and the ordered cells
@@ -230,9 +233,9 @@ an input side in front of it connects by itself.
 The only place that changes state.
 
 ```
-EKCMD.INIT(t AS MAP, players)                 inits every state module in order TASK, FIELD, ECON, FAB, BUILD, then applies `prebuilt` as build commands of player -1
+EKCMD.INIT(t AS MAP, players)                 inits every state module in order TASK, FIELD, ECON, FAB, BUILD, then applies `prebuilt` as build commands of player -1 (through EKBUILD.BUILD_FREE)
 EKCMD.APPLY(c AS MAP) AS STRING               "" or the reason it was refused; appends accepted commands to the log
-EKCMD.TICK(frame)                              the world's own step: factory, then economy
+EKCMD.TICK(frame)                              the world's own step: EKFAB.ADVANCE, then EARN of its paid units
 EKCMD.LOG() AS ARRAY                           every accepted command in order
 EKCMD.REPLAY(t AS MAP, players, log AS ARRAY, last_frame)   INIT then every command and every TICK up to last_frame
 EKCMD.PLAYER(p) AS MAP                         pos [x, y, z], yaw, pitch, tool, inventory
