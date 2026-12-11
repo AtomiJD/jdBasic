@@ -8,6 +8,7 @@ IMPORT EKECON
 IMPORT EKHUD
 IMPORT EKMODEL
 IMPORT EKINPUT
+IMPORT EKFAB
 
 DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
 TESTKIT.ISTRUE(r{"ok"}, "check-a loads")
@@ -137,5 +138,31 @@ NEXT i
 DIM after AS MAP = EKHUD.TWEENS()
 TESTKIT.EQ(after{"money"}, 100, "after the pause it counts on to the end")
 TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the message ages again")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the aim card and the overview")
+DIM dep AS INTEGER = EKFAB.DEPOTS()[0]
+TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "no income before two samples")
+EKHUD.POSE({"card": dep})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, dep, "a card shows for the station aimed at")
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "build_mode": TRUE})
+EKHUD.UPDATE(0.5, {"money": 100, "progress": 0, "build_mode": TRUE})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none while building")
+EKHUD.POSE({"card": dep, "overview": TRUE})
+EKHUD.UPDATE(0.5, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none while the overview is open")
+EKHUD.POSE({"card": dep, "pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none in the pause")
+EKHUD.POSE({"card": 999})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none for a station that is not there")
+EKHUD.POSE({})
+FOR i = 1 TO 200
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "nothing earned, nothing per minute")
 
 TESTKIT.REPORT()

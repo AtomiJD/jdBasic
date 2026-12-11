@@ -7,6 +7,8 @@
 '   DIM ids AS ARRAY = EKBUILD.BUILD_LINE("belt", u0, v0, u1, v1)   all or nothing, straight or an L
 '   DIM r AS MAP = EKBUILD.REMOVE(u, v)    {"ok", "load", "x", "z", "part", "refund"}
 '   EKBUILD.REFRESH()                      after an upgrade: built stations re-read EKECON.PART
+'   DIM hit AS MAP = EKBUILD.PICK(origin, direction, max_dist)   the part a ray meets first
+'   DIM st AS INTEGER = EKBUILD.STATION_AT(u, v)   the station on a cell, -1 when none
 '
 ' The grid has cells of 1 m over the field plus build.margin on every side;
 ' cell (u, v) has its lower corner at ORIGIN() + (u, v). Every catalog value
@@ -780,3 +782,81 @@ EXPORT SUB RESTORE(snap AS MAP)
     strands = c{"strands"}
     IndexStrands()
 ENDSUB
+
+' How tall a part stands above the floor, for PICK.
+DIM PICK_HEIGHT AS MAP = {"belt": 0.55, "collector": 1.5, "sorter": 1.4, "compactor": 1.7}
+DIM DEPOT_HEIGHT AS DOUBLE = 2.2
+
+' The first part or depot a ray from origin along direction (a unit vector)
+' meets within max_dist, cell by cell over the grid; the floor stops the
+' ray. Answers {"hit": FALSE} or {"hit": TRUE, "part" (part id, -1 for a
+' depot), "part_id", "kind", "station", "dist", "u", "v"}.
+EXPORT FUNC PICK(origin AS ARRAY, direction AS ARRAY, max_dist AS DOUBLE) AS MAP
+    DIM missed AS MAP = {"hit": FALSE}
+    DIM dx AS DOUBLE = direction[0]
+    DIM dy AS DOUBLE = direction[1]
+    DIM dz AS DOUBLE = direction[2]
+    DIM gx AS DOUBLE = origin[0] - bx0
+    DIM gz AS DOUBLE = origin[2] - bz0
+    DIM u AS INTEGER = FLOOR(gx)
+    DIM v AS INTEGER = FLOOR(gz)
+    DIM su AS INTEGER = SGN(dx)
+    DIM sv AS INTEGER = SGN(dz)
+    DIM far_t AS DOUBLE = 1000000000
+    DIM tdu AS DOUBLE = far_t
+    DIM tdv AS DOUBLE = far_t
+    IF dx <> 0 THEN tdu = ABS(1 / dx)
+    IF dz <> 0 THEN tdv = ABS(1 / dz)
+    DIM tu AS DOUBLE = far_t
+    DIM tv AS DOUBLE = far_t
+    IF dx > 0 THEN tu = (u + 1 - gx) / dx
+    IF dx < 0 THEN tu = (gx - u) / -dx
+    IF dz > 0 THEN tv = (v + 1 - gz) / dz
+    IF dz < 0 THEN tv = (gz - v) / -dz
+    DIM t AS DOUBLE = 0
+    DIM steps AS INTEGER = 0
+    DO WHILE t <= max_dist ANDALSO steps < 4 * (CEIL(max_dist) + 2)
+        DIM t_out AS DOUBLE = MIN([tu, tv, max_dist])
+        DIM y_in AS DOUBLE = origin[1] + dy * t
+        DIM y_out AS DOUBLE = origin[1] + dy * t_out
+        IF Inside(u, v) = 1 THEN
+            DIM h AS DOUBLE = -1
+            DIM pid AS INTEGER = occ[u, v]
+            DIM dep AS INTEGER = depot_at[u, v]
+            IF pid >= 0 THEN
+                h = PICK_HEIGHT{parts{Key$(pid)}{"kind"}} ?? 1.5
+            ELSEIF dep >= 0 THEN
+                h = DEPOT_HEIGHT
+            ENDIF
+            IF h > 0 ANDALSO MIN([y_in, y_out]) <= h ANDALSO MAX([y_in, y_out]) >= 0 THEN
+                DIM t_hit AS DOUBLE = t
+                IF y_in > h ANDALSO dy < 0 THEN t_hit = (h - origin[1]) / dy
+                IF pid >= 0 THEN
+                    DIM rec AS MAP = parts{Key$(pid)}
+                    RETURN {"hit": TRUE, "part": pid, "part_id": rec{"part"}, "kind": rec{"kind"}, "station": rec{"station"}, "dist": t_hit, "u": u, "v": v}
+                ENDIF
+                RETURN {"hit": TRUE, "part": -1, "part_id": "depot", "kind": "depot", "station": depot_st[dep], "dist": t_hit, "u": u, "v": v}
+            ENDIF
+        ENDIF
+        IF y_out < 0 THEN RETURN missed
+        IF tu < tv THEN
+            t = tu
+            tu = tu + tdu
+            u = u + su
+        ELSE
+            t = tv
+            tv = tv + tdv
+            v = v + sv
+        ENDIF
+        steps = steps + 1
+    LOOP
+    RETURN missed
+ENDFUNC
+
+' The station of the part or depot covering a cell, -1 when none.
+EXPORT FUNC STATION_AT(u AS INTEGER, v AS INTEGER) AS INTEGER
+    IF Inside(u, v) = 0 THEN RETURN -1
+    IF occ[u, v] >= 0 THEN RETURN parts{Key$(occ[u, v])}{"station"}
+    IF depot_at[u, v] >= 0 THEN RETURN depot_st[depot_at[u, v]]
+    RETURN -1
+ENDFUNC

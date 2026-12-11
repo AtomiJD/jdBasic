@@ -1,22 +1,25 @@
 ' ekhud.jdb - the overlay hung below the camera: the money with its count-up
 ' and the income that floats off it, the load as a bar in the colours of the
 ' materials, the progress of the field with its milestones, the build bar,
-' a stack of messages, the workshop (shop) and the screen at the end.
+' a stack of messages, a card for the part aimed at, the factory overview,
+' the workshop (shop) and the screen at the end.
 '
 '   EKHUD.INIT(eye, t, aspect, fov)
 '   EKHUD.UPDATE(dt, state)   state: {"money", "load" [per material], "cap",
 '                             "progress" 0..1, "tool", "build_mode", "part",
 '                             "price", "can_build", "why", "view"}; optional
-'                             "shop", "complete", "pause" (TRUE/FALSE) and
+'                             "shop", "complete", "pause", "overview" (TRUE/FALSE),
 '                             "pause_cursor" (0..2), "end_cursor" (0..1),
 '                             else the HUD asks EKINPUT and the progress;
 '                             while paused the overlay stands still
 '   EKHUD.TOAST(title$, lines)   a payment; lines: [{"material", "count", "value", "earned"}]
-'   EKHUD.POSE(p)             fixes "shop", "complete", "pause", "pause_cursor"
-'                             or "end_cursor" for stills ({} lets go)
+'   EKHUD.POSE(p)             fixes "shop", "complete", "pause", "pause_cursor",
+'                             "end_cursor", "overview" or "card" (a station id)
+'                             for stills ({} lets go)
 '   EKHUD.SHOW(shown)
 '   EKHUD.TWEENS()            where the count-up, the messages and the end stand
 '   EKHUD.STARS(minutes, thresholds)   the rating of a finish (goals.stars)
+'   EKHUD.INCOME_RATES()      [factory, by hand] in euro per minute, last 30 s
 '
 ' The rest of the messages (bought, built, removed, refused, the end) come
 ' from EKCMD.EVENTS_SINCE. Every player text is German and comes from WORDS,
@@ -33,7 +36,12 @@
 ' A see-through layer draws by the distance of its node, so the layers that
 ' must come before the text hang their node far away and their vertices back.
 ' The pictures of parts, goods, tools and stars are drawn once at INIT into
-' cache/hud_icons_<task>.png and shown by one mesh.
+' cache/hud_icons_<task>.png on black and shown by one mesh that adds its
+' colour to what is under it, so the black falls away on the dark panels.
+' The card of the aimed part follows the eye ray (EKBUILD.PICK) within the
+' reach of the tool, else the part on the ground the tool would work, and
+' reads EKFAB.STATUS; it is off while building, in a menu or in the overview.
+' While building, only the money stays of the base panels.
 
 EXPORT MODULE EKHUD
 IMPORT EKMODEL
@@ -41,8 +49,28 @@ IMPORT EKTASK
 IMPORT EKECON
 IMPORT EKCMD
 IMPORT EKINPUT
+IMPORT EKFAB
+IMPORT EKBUILD
+IMPORT EKWALK
+IMPORT EKVIEW
 
 DIM WORDS AS MAP = { _
+    "per_min": "/min", _
+    "card_in": "Rein", _
+    "card_out": "Raus", _
+    "card_through": "Durchsatz", _
+    "card_fill": "Füllstand", _
+    "card_goods": "Auf dem Band", _
+    "card_empty": "leer", _
+    "overview": "Fabrik", _
+    "ov_part": "Teil", _
+    "ov_count": "Anzahl", _
+    "ov_rate": "pro Minute", _
+    "ov_jam": "Stau", _
+    "ov_none": "Noch nichts gebaut", _
+    "ov_income": "Einnahmen pro Minute", _
+    "ov_factory": "Fabrik", _
+    "ov_hand": "Von Hand", _
     "income": "Geliefert", _
     "progress_clear": "Fläche gereinigt", _
     "progress_fill": "Fläche gefüllt", _
@@ -101,6 +129,8 @@ DIM PANEL AS ARRAY = [17, 21, 30]
 DIM PANEL_EDGE AS ARRAY = [44, 52, 70]
 DIM CARD AS ARRAY = [26, 32, 46]
 DIM TRACK AS ARRAY = [40, 46, 62]
+DIM AMBER AS ARRAY = [255, 168, 48]
+DIM STATE_TINT AS MAP = {"working": [92, 214, 124], "idle": [255, 168, 48], "blocked": [238, 84, 72], "starved": [255, 168, 48]}
 DIM CAP AS ARRAY = [214, 220, 232]
 DIM KEYCAP AS ARRAY = [66, 76, 100]
 DIM GOOD AS ARRAY = [92, 214, 124]
@@ -140,7 +170,6 @@ DIM MILESTONES AS ARRAY = [0.25, 0.5, 0.75, 1]
 ' icon, the exposure it is drawn with and the tool models it holds.
 DIM ICON_PX AS INTEGER = 128
 DIM ICON_QUADS AS INTEGER = 64
-DIM WELL AS ARRAY = [34, 42, 60]
 DIM ICON_EXPOSURE AS DOUBLE = 1
 DIM TOOL_MODELS AS ARRAY = ["toothbrush", "broom", "vacuum", "shovel"]
 ' Seconds the money takes to count up to a new value.
@@ -204,6 +233,23 @@ DIM toasts AS ARRAY = []
 DIM event_frame AS INTEGER = 0
 DIM done_secs AS INTEGER = 0
 DIM end_age AS DOUBLE = 0
+' The card of the part under the crosshair: its station, and how long ago
+' the aim last met it (the card stays CARD_LINGER s after the aim leaves).
+DIM CARD_LINGER AS DOUBLE = 0.3
+DIM card_station AS INTEGER = -1
+DIM card_age AS DOUBLE = 99
+' The aim is looked up every PICK_EVERY frames; between, the last answer holds.
+DIM PICK_EVERY AS INTEGER = 3
+DIM pick_wait AS INTEGER = 0
+DIM last_pick AS INTEGER = -1
+' Income samples for the overview: every INCOME_STEP s the money earned in
+' all and by the factory, over the last INCOME_SPAN s.
+DIM INCOME_STEP AS DOUBLE = 1
+DIM INCOME_SPAN AS INTEGER = 30
+DIM inc_total AS ARRAY = []
+DIM inc_factory AS ARRAY = []
+DIM inc_wait AS DOUBLE = 0
+DIM OV_ROWS AS INTEGER = 6
 DIM done_seen AS INTEGER = FALSE
 DIM veiled AS INTEGER = FALSE
 
@@ -534,10 +580,13 @@ EXPORT SUB INIT(eye AS INTEGER, t AS MAP, picture_aspect AS DOUBLE, fov AS DOUBL
     MakeLabel("tool", S_S, "left", Z_TEXT, FONT_TEXT$)
     MakeLabel("full", S_XS, "center", Z_TOP + 0.0005, FONT_BOLD$)
     MakeLabel("prog", S_M, "left", Z_TEXT, FONT_TEXT$)
-    MakeLabel("btag", S_S, "center", Z_TEXT + 0.0005, FONT_BOLD$)
     MakeLabel("bpart", S_M, "left", Z_TEXT, FONT_BOLD$)
     MakeLabel("bwhy", S_S, "center", Z_TEXT, FONT_TEXT$)
     MakeLabel("bkeys", S_S, "left", Z_TEXT, FONT_TEXT$)
+    MakeLabel("aname", S_M, "left", Z_TEXT, FONT_BOLD$)
+    MakeLabel("abody", S_S, "left", Z_TEXT, FONT_TEXT$)
+    MakeLabel("otitle", S_L, "left", Z_TEXT, FONT_TITLE$)
+    MakeLabel("otable", S_S, "left", Z_TEXT, FONT_TEXT$)
     FOR j = 0 TO TOAST_SLOTS - 1
         MakeLabel("ttitle" + STR$(j), S_M, "left", Z_TEXT, FONT_BOLD$)
         MakeLabel("tbody" + STR$(j), S_S, "left", Z_TEXT, FONT_TEXT$)
@@ -589,6 +638,13 @@ EXPORT SUB INIT(eye AS INTEGER, t AS MAP, picture_aspect AS DOUBLE, fov AS DOUBL
     end_age = 0
     done_seen = FALSE
     veiled = FALSE
+    card_station = -1
+    card_age = 99
+    inc_total = []
+    pick_wait = 0
+    last_pick = -1
+    inc_factory = []
+    inc_wait = 0
 ENDSUB
 
 FUNC First$(b AS MAP, action$ AS STRING, fallback$ AS STRING) AS STRING
@@ -837,7 +893,7 @@ SUB MakeIcons()
     DIM n AS INTEGER = LEN(keys)
     icon_cols = CEIL(SQR(n))
     icon_rows = CEIL(n / icon_cols)
-    DIM sc AS INTEGER = SCENE.CREATE("scene", {"background": LENS_RGB(WELL, lens{"exposure"}, lens{"tonemap"})})
+    DIM sc AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
     SCENE.ADD(sc, SCENE.CREATE("ambient", {"intensity": 0.55}))
     SCENE.ADD(sc, SCENE.CREATE("directional", {"intensity": 1.1, "position": [-3, 5, 8]}))
     DIM i AS INTEGER = 0
@@ -852,6 +908,17 @@ SUB MakeIcons()
         DIM m AS INTEGER = SCENE.CREATE("mesh", {"geometry": geos[i], "material": mats[i], "position": [-centre[0], -centre[1], -centre[2]], "outline": 1.3, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "frustumculled": FALSE})
         SCENE.ADD(holder, m)
         SCENE.ADD(sc, holder)
+        DIM badge AS INTEGER = BadgeOf(keys[i])
+        IF badge >= 0 THEN
+            DIM bgeo AS INTEGER = EKMODEL.GOODS_GEOMETRY(tiers[badge])
+            DIM bb AS ARRAY = SCENE.GET(bgeo, "bounds")
+            DIM bmid AS ARRAY = [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2]
+            DIM bfit AS DOUBLE = 0.5 / MAX([SQR((bb[3] - bb[0]) ^ 2 + (bb[4] - bb[1]) ^ 2 + (bb[5] - bb[2]) ^ 2), 0.001])
+            DIM bholder AS INTEGER = SCENE.CREATE("group", {"position": [c + 0.72, icon_rows - r - 0.72, -3], "rotation": [28, -32, 0], "scale": [bfit, bfit, bfit]})
+            DIM bmat AS INTEGER = SCENE.CREATE("toon", {"color": EKMODEL.MATERIAL_RGB(badge), "shadecolor": [120, 120, 170], "steps": 3, "edge": 0.04, "rim": 0.3, "rimcolor": [255, 246, 226], "highlight": 0.4, "highlightsize": 0.3})
+            SCENE.ADD(bholder, SCENE.CREATE("mesh", {"geometry": bgeo, "material": bmat, "position": [-bmid[0], -bmid[1], -bmid[2]], "outline": 1.3, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "frustumculled": FALSE}))
+            SCENE.ADD(sc, bholder)
+        ENDIF
         icon_cell{keys[i]} = [c, r]
     NEXT i
     DIM cam AS INTEGER = SCENE.CREATE("orthographic", {"left": 0, "right": icon_cols, "bottom": 0, "top": icon_rows, "near": 0.1, "far": 20, "position": [0, 0, 5], "exposure": ICON_EXPOSURE, "antialias": "msaa"})
@@ -868,13 +935,22 @@ SUB MakeIcons()
     DIM nq AS INTEGER = ICON_QUADS
     DIM idx AS ARRAY = FLATTEN(OUTER(IOTA(nq, 0) * 4, [0, 1, 2, 0, 2, 3], "+"))
     DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": ZEROS([nq * 12]), "uvs": ZEROS([nq * 8]), "colors": ZEROS([nq * 12]), "indices": idx})
-    DIM mat AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "map": IIF(icon_ok, icon_path$, "")})
+    DIM mat AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "map": IIF(icon_ok, icon_path$, ""), "transparent": TRUE, "blending": "additive"})
     DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "hud_icons", "geometry": geo, "material": mat, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(root, mesh)
     icons = {"geo": geo, "mesh": mesh, "pos": ZEROS([nq * 12]), "uv": ZEROS([nq * 8]), "col": ZEROS([nq * 12]), "last": ZEROS([nq * 7]) - 999, "dirty": TRUE, "shown": FALSE}
     icon_of = {}
     icon_next = 0
 ENDSUB
+
+' The material a compactor part makes, shown small beside its picture;
+' -1 for every other picture.
+FUNC BadgeOf(key$ AS STRING) AS INTEGER
+    IF NOT STARTSWITH(key$, "part:") THEN RETURN -1
+    DIM pt AS MAP = ById(task{"parts"} ?? [], MID$(key$, 5))
+    IF (pt{"kind"} ?? "") <> "compactor" ORELSE (pt{"output"} ?? "") = "" THEN RETURN -1
+    RETURN MatIndex(task, pt{"output"} ?? "")
+ENDFUNC
 
 ' A five-pointed star of radius 1 around the origin.
 FUNC StarOutline() AS ARRAY
@@ -1120,8 +1196,8 @@ ENDSUB
 
 ' ------------------------------------------------------------ one frame
 
-' Fixed states for stills: "shop", "complete", "pause" (TRUE or FALSE),
-' "pause_cursor", "end_cursor"; {} lets go.
+' Fixed states for stills: "shop", "complete", "pause", "overview" (TRUE or
+' FALSE), "pause_cursor", "end_cursor", "card" (a station id); {} lets go.
 EXPORT SUB POSE(p AS MAP)
     posed = p
 ENDSUB
@@ -1137,12 +1213,17 @@ EXPORT SUB UPDATE(dt AS DOUBLE, state AS MAP)
     DIM shop_open AS INTEGER = posed{"shop"} ?? (state{"shop"} ?? (ui{"shop"} ?? FALSE))
     DIM complete AS INTEGER = posed{"complete"} ?? (state{"complete"} ?? (progress >= 1 - 0.000000001))
     DIM over AS INTEGER = shop_open ORELSE complete ORELSE paused
+    DIM building AS INTEGER = state{"build_mode"} ?? FALSE
+    DIM overview_open AS INTEGER = posed{"overview"} ?? (state{"overview"} ?? (ui{"overview"} ?? FALSE))
     Veil(over)
     TakeEvents()
     Wallet(tick_dt, state)
-    Progress(tick_dt, progress)
+    Progress(tick_dt, progress, state{"build_mode"} ?? FALSE)
     BuildBar(state)
     Toasts(tick_dt)
+    SampleIncome(tick_dt)
+    Overview(overview_open ANDALSO NOT over)
+    AimCard(tick_dt, NOT over ANDALSO NOT building ANDALSO NOT overview_open)
     Crosshair(NOT (shop_open ORELSE complete ORELSE paused))
     IF paused THEN
         HideShop()
@@ -1191,8 +1272,9 @@ SUB Wallet(dt AS DOUBLE, state AS MAP)
 
     DIM x0 AS DOUBLE = -aspect + MARGIN
     DIM x1 AS DOUBLE = x0 + 1.0
+    DIM compact AS INTEGER = state{"build_mode"} ?? FALSE
     DIM top AS DOUBLE = 1 - MARGIN
-    DIM bottom AS DOUBLE = top - 0.29
+    DIM bottom AS DOUBLE = top - IIF(compact, 0.17, 0.29)
     PanelBox("wallet", x0, bottom, x1, top, Z_PANEL, PANEL, PANEL_EDGE)
     Box("wallet_accent", x0, bottom, x0 + 0.012, top, Z_BAR, GOLD)
     DIM tx AS DOUBLE = x0 + 0.012 + GUTTER + 0.01
@@ -1206,6 +1288,18 @@ SUB Wallet(dt AS DOUBLE, state AS MAP)
         Hush("float")
     ENDIF
 
+    IF compact THEN
+        Hush("tool")
+        Hush("full")
+        NoBox("load_track")
+        NoBox("full_tag")
+        DIM kk AS INTEGER = 0
+        FOR kk = 0 TO nm - 1
+            NoBox("load" + STR$(kk))
+            NoBox("load_hi" + STR$(kk))
+        NEXT kk
+        EXITSUB
+    ENDIF
     DIM held AS ARRAY = state{"load"} ?? ZEROS([nm])
     DIM cap AS DOUBLE = MAX([state{"cap"} ?? 1, 0.000001])
     DIM used AS DOUBLE = SUM(held)
@@ -1244,7 +1338,7 @@ ENDSUB
 
 ' Top centre: the progress as a bar with its percent, marks at the
 ' milestones and a pulse when one is passed.
-SUB Progress(dt AS DOUBLE, progress AS DOUBLE)
+SUB Progress(dt AS DOUBLE, progress AS DOUBLE, hidden AS INTEGER)
     IF prev_progress >= 0 THEN
         DIM m AS DOUBLE = MILESTONE(prev_progress, progress)
         IF m > 0 THEN
@@ -1254,6 +1348,19 @@ SUB Progress(dt AS DOUBLE, progress AS DOUBLE)
     ENDIF
     prev_progress = progress
     pulse_age = pulse_age + dt
+    IF hidden THEN
+        NoPanel("prog_panel")
+        Hush("prog")
+        NoBox("prog_track")
+        NoBox("prog_fill")
+        NoBox("prog_hi")
+        DIM kh AS INTEGER = 0
+        FOR kh = 0 TO 2
+            NoBox("prog_tick" + STR$(kh))
+        NEXT kh
+        LayerOpacity(layers{"pulse"}, 0)
+        EXITSUB
+    ENDIF
     DIM half AS DOUBLE = 0.6
     DIM top AS DOUBLE = 1 - MARGIN
     DIM bottom AS DOUBLE = top - 0.16
@@ -1297,7 +1404,7 @@ SUB BuildBar(state AS MAP)
         NoPanel("build_panel")
         NoBox("build_stripe")
         NoBox("build_tag")
-        Hush("btag")
+        NoBox("build_well")
         Hush("bpart")
         Hush("bwhy")
         NoIcon("bicon")
@@ -1311,9 +1418,8 @@ SUB BuildBar(state AS MAP)
     DIM price AS DOUBLE = state{"price"} ?? 0
     DIM price$ AS STRING = MONEY$(price)
     DIM bar_text$ AS STRING = part$ + "   " + price$
-    DIM tag$ AS STRING = WORDS{"build"}
-    DIM tagw AS DOUBLE = TextW(tag$, S_S, FONT_BOLD$) + 0.04
-    DIM w AS DOUBLE = tagw + GUTTER + BAR_ICON + GUTTER + TextW(bar_text$, S_M, FONT_BOLD$) + 0.09 + KeyRowWidth(keys_build, S_S)
+    DIM tagw AS DOUBLE = 0.085
+    DIM w AS DOUBLE = tagw + GUTTER + TextW(bar_text$, S_M, FONT_BOLD$) + 0.09 + KeyRowWidth(keys_build, S_S)
     w = MAX([w, TextW(why$, S_S, FONT_TEXT$)]) + 3 * GUTTER
     DIM h AS DOUBLE = IIF(ok, 0.11, 0.17)
     DIM x0 AS DOUBLE = -w / 2
@@ -1322,11 +1428,11 @@ SUB BuildBar(state AS MAP)
     Box("build_stripe", x0, y0 + h - 0.008, x0 + w, y0 + h, Z_BAR, IIF(ok, GOOD, BAD))
     DIM base AS DOUBLE = y0 + h - 0.07
     DIM at AS DOUBLE = x0 + 1.5 * GUTTER
-    Box("build_tag", at, base - 0.016, at + tagw, base + S_S * 0.72 + 0.016, Z_BAR, GOLD)
-    Say("btag", tag$, at + tagw / 2, base, INK_DARK)
+    DIM ty0 AS DOUBLE = base - 0.028
+    Box("build_tag", at, ty0, at + tagw, ty0 + tagw, Z_BAR, GOLD)
+    Box("build_well", at + 0.007, ty0 + 0.007, at + tagw - 0.007, ty0 + tagw - 0.007, Z_MARK, PANEL)
+    Icon("bicon", PartKey$(part$), at + 0.009, ty0 + 0.009, at + tagw - 0.009, ty0 + tagw - 0.009, Z_TOP, 1, 1)
     at = at + tagw + GUTTER
-    Icon("bicon", PartKey$(part$), at, base - 0.024, at + BAR_ICON, base - 0.024 + BAR_ICON, Z_MARK, 1, 1)
-    at = at + BAR_ICON + GUTTER
     Say("bpart", bar_text$, at, base, IIF(EKECON.CAN_PAY(price), GOLD, BAD))
     at = at + TextW(bar_text$, S_M, FONT_BOLD$) + 0.09
     DIM used AS DOUBLE = KeyRow("b", keys_build, at, base, Z_TEXT, S_S)
@@ -1335,6 +1441,223 @@ SUB BuildBar(state AS MAP)
     ELSE
         Say("bwhy", why$, 0, y0 + 0.032, BAD)
     ENDIF
+ENDSUB
+
+' ------------------------------------------------------------ aim card
+
+' The station of the part the player aims at: the first part the eye ray
+' meets within reach, else the part on the ground the tool would work (the
+' aim held within reach, as EKLOOP holds it); -1 when none.
+FUNC LookedAt() AS INTEGER
+    DIM ray AS MAP = {}
+    DIM me AS ARRAY = []
+    DIM reach AS DOUBLE = 0
+    DIM ground AS MAP = {}
+    TRY
+        ray = EKWALK.EYE_RAY()
+        me = EKWALK.POSE(0){"pos"}
+        reach = MIN([(EKCMD.PLAYER(0){"tool"}{"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(0)])
+        ground = EKVIEW.AIM_WITHIN(EKVIEW.AIM(ray{"origin"}, ray{"direction"}), me, reach)
+    CATCH
+        RETURN -1
+    ENDTRY
+    DIM hit AS MAP = EKBUILD.PICK(ray{"origin"}, ray{"direction"}, 30)
+    IF hit{"hit"} ANDALSO hit{"station"} >= 0 THEN
+        DIM at AS ARRAY = ray{"origin"} + ray{"direction"} * hit{"dist"}
+        IF SQR((at[0] - me[0]) ^ 2 + (at[2] - me[2]) ^ 2) <= reach + 1 THEN RETURN hit{"station"}
+    ENDIF
+    IF NOT (ground{"hit"} ?? FALSE) THEN RETURN -1
+    RETURN EKBUILD.STATION_AT(ground{"u"}, ground{"v"})
+ENDFUNC
+
+FUNC Rate$(per_s AS DOUBLE) AS STRING
+    RETURN AMOUNT$(per_s * 60) + WORDS{"per_min"}
+ENDFUNC
+
+' The goods a station holds, the largest first, at most three:
+' "Staub 120 · Kiesel 14"; WORDS{"card_empty"} when it holds none.
+FUNC GoodsLine$(goods AS ARRAY) AS STRING
+    DIM order_k AS ARRAY = GRADE(goods * -1)
+    DIM parts_s AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO MIN([2, LEN(order_k) - 1])
+        DIM m AS INTEGER = order_k[k]
+        IF goods[m] > 0.05 THEN parts_s = APPEND(parts_s, (task{"materials"}[m]{"name"} ?? task{"materials"}[m]{"id"}) + " " + AMOUNT$(goods[m]))
+    NEXT k
+    IF LEN(parts_s) = 0 THEN RETURN WORDS{"card_empty"}
+    RETURN JOIN(parts_s, "  " + CHR$(194) + CHR$(183) + "  ")
+ENDFUNC
+
+SUB HideCard()
+    NoPanel("acard")
+    NoBox("acard_stripe")
+    NoBox("adot")
+    NoBox("abar_track")
+    NoBox("abar")
+    Hush("aname")
+    Hush("abody")
+    NoIcon("aicon")
+ENDSUB
+
+' Beside the crosshair: the part it meets, with its picture, its state as a
+' coloured dot and reason, what goes in and out per minute (on a belt what
+' it carries and holds) and how full it is.
+SUB AimCard(dt AS DOUBLE, allowed AS INTEGER)
+    DIM sid AS INTEGER = -1
+    IF allowed ANDALSO MAP.EXISTS(posed, "card") THEN
+        sid = posed{"card"}
+    ELSEIF allowed THEN
+        pick_wait = pick_wait - 1
+        IF pick_wait <= 0 THEN
+            pick_wait = PICK_EVERY
+            last_pick = LookedAt()
+        ENDIF
+        sid = last_pick
+    ENDIF
+    IF sid >= 0 THEN
+        card_station = sid
+        card_age = 0
+    ELSE
+        card_age = card_age + dt
+    ENDIF
+    IF NOT allowed ORELSE card_station < 0 ORELSE card_age > CARD_LINGER THEN
+        HideCard()
+        EXITSUB
+    ENDIF
+    DIM st AS MAP = EKFAB.STATUS(card_station)
+    IF MAP.SIZE(st) = 0 THEN
+        card_station = -1
+        HideCard()
+        EXITSUB
+    ENDIF
+    DIM tint AS ARRAY = STATE_TINT{st{"state"}}
+    DIM lines AS ARRAY = [st{"reason"}]
+    IF st{"kind"} = "belt" THEN
+        lines = APPEND(lines, WORDS{"card_through"} + "  " + Rate$(MAX([st{"rate_in"}, st{"rate_out"}])))
+        lines = APPEND(lines, WORDS{"card_goods"} + ":  " + GoodsLine$(st{"goods"}))
+    ELSEIF st{"kind"} = "depot" THEN
+        lines = APPEND(lines, WORDS{"card_in"} + "  " + Rate$(st{"rate_in"}))
+    ELSE
+        lines = APPEND(lines, Pad$(WORDS{"card_in"} + "  " + Rate$(st{"rate_in"}), 9.5, FONT_TEXT$) + WORDS{"card_out"} + "  " + Rate$(st{"rate_out"}))
+    ENDIF
+    lines = APPEND(lines, WORDS{"card_fill"} + "  " + STR$(CINT(st{"fill"} * 100)) + " %")
+    DIM step_y AS DOUBLE = line_h * S_S
+    DIM x0 AS DOUBLE = 0.09
+    DIM w AS DOUBLE = 0.7
+    DIM top AS DOUBLE = 0.14
+    DIM h AS DOUBLE = 0.085 + LEN(lines) * step_y + 0.055
+    PanelBox("acard", x0, top - h, x0 + w, top, Z_PANEL, PANEL, PANEL_EDGE)
+    Box("acard_stripe", x0, top - h, x0 + 0.012, top, Z_BAR, tint)
+    DIM tx AS DOUBLE = x0 + 0.012 + GUTTER
+    Icon("aicon", PartKey$(st{"part"}), tx, top - 0.072, tx + 0.062, top - 0.01, Z_BAR, 1, 1)
+    Say("aname", st{"name"}, tx + 0.062 + 0.018, top - 0.058, INK)
+    DIM body_y AS DOUBLE = top - 0.085 - S_S * 0.85
+    Box("adot", tx + 0.004, body_y + 0.002, tx + 0.022, body_y + 0.02, Z_BAR, tint)
+    Say("abody", JOIN(lines, CHR$(10)), tx + 0.036, body_y, INK_DIM)
+    DIM by0 AS DOUBLE = top - h + 0.025
+    Box("abar_track", tx, by0, x0 + w - GUTTER, by0 + 0.022, Z_BAR, TRACK)
+    DIM fw AS DOUBLE = (x0 + w - GUTTER - tx) * CLAMP(st{"fill"}, 0, 1)
+    IF fw > 0.004 THEN
+        Box("abar", tx, by0, tx + fw, by0 + 0.022, Z_MARK, IIF(st{"fill"} >= 0.98, BAD, Mix(INK_DIM, tint, 0.5)))
+    ELSE
+        NoBox("abar")
+    ENDIF
+ENDSUB
+
+' ------------------------------------------------------------ overview
+
+' Every INCOME_STEP s of play: the money earned in all and by the factory.
+SUB SampleIncome(dt AS DOUBLE)
+    inc_wait = inc_wait + dt
+    IF inc_wait < INCOME_STEP THEN EXITSUB
+    inc_wait = inc_wait - INCOME_STEP
+    DIM vals AS ARRAY = EKECON.VALUES()
+    DIM paid AS ARRAY = EKFAB.PAID_TOTAL()
+    DIM factory AS DOUBLE = 0
+    IF LEN(paid) = LEN(vals) THEN factory = SUM(paid * vals)
+    DIM total AS DOUBLE = EKECON.STATS(){"earned"}
+    IF LEN(inc_factory) > 0 ANDALSO factory < inc_factory[LEN(inc_factory) - 1] - 0.000001 THEN
+        inc_total = []
+        inc_factory = []
+    ENDIF
+    inc_total = APPEND(inc_total, total)
+    inc_factory = APPEND(inc_factory, factory)
+    IF LEN(inc_total) > INCOME_SPAN + 1 THEN
+        inc_total = DROP(1, inc_total)
+        inc_factory = DROP(1, inc_factory)
+    ENDIF
+ENDSUB
+
+' [factory, by hand] in euro per minute over the samples kept.
+EXPORT FUNC INCOME_RATES() AS ARRAY
+    DIM n AS INTEGER = LEN(inc_total)
+    IF n < 2 THEN RETURN [0.0, 0.0]
+    DIM span AS DOUBLE = (n - 1) * INCOME_STEP
+    DIM fac AS DOUBLE = (inc_factory[n - 1] - inc_factory[0]) / span * 60
+    DIM all_in AS DOUBLE = (inc_total[n - 1] - inc_total[0]) / span * 60
+    RETURN [fac, MAX([0, all_in - fac])]
+ENDFUNC
+
+' Text s$ padded so that value$ ends at em from the start of the line.
+FUNC RightAt$(s$ AS STRING, value$ AS STRING, em AS DOUBLE) AS STRING
+    RETURN Pad$(s$, em - TextW(value$, 1, FONT_TEXT$), FONT_TEXT$) + value$
+ENDFUNC
+
+SUB HideOverview()
+    NoPanel("ov")
+    NoBox("ov_accent")
+    Hush("otitle")
+    Hush("otable")
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO OV_ROWS - 1
+        NoIcon("oi" + STR$(k))
+    NEXT k
+ENDSUB
+
+' Below the money: every kind of machine built, how many, what they hand on
+' per minute and how many are jammed; the income per minute of the factory
+' against the hand.
+SUB Overview(open AS INTEGER)
+    IF NOT open THEN
+        HideOverview()
+        EXITSUB
+    ENDIF
+    DIM rows AS ARRAY = EKFAB.SUMMARY()
+    DIM c1 AS DOUBLE = 13.5
+    DIM c2 AS DOUBLE = 20.5
+    DIM c3 AS DOUBLE = 25.5
+    DIM lines AS ARRAY = [RightAt$(RightAt$(RightAt$(WORDS{"ov_part"}, WORDS{"ov_count"}, c1), WORDS{"ov_rate"}, c2), WORDS{"ov_jam"}, c3)]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(rows) - 1
+        DIM rw AS MAP = rows[k]
+        lines = APPEND(lines, RightAt$(RightAt$(RightAt$(rw{"name"}, STR$(rw{"count"}), c1), AMOUNT$(rw{"rate_out"} * 60), c2), STR$(rw{"blocked"}), c3))
+    NEXT k
+    IF LEN(rows) = 0 THEN lines = APPEND(lines, WORDS{"ov_none"})
+    DIM inc AS ARRAY = INCOME_RATES()
+    lines = APPEND(lines, "")
+    lines = APPEND(lines, WORDS{"ov_income"})
+    lines = APPEND(lines, RightAt$(WORDS{"ov_factory"}, MONEY$(inc[0]), c3))
+    lines = APPEND(lines, RightAt$(WORDS{"ov_hand"}, MONEY$(inc[1]), c3))
+    DIM step_y AS DOUBLE = line_h * S_S
+    DIM x0 AS DOUBLE = -aspect + MARGIN
+    DIM w AS DOUBLE = 1.0
+    DIM top AS DOUBLE = 1 - MARGIN - 0.29 - 0.025
+    DIM h AS DOUBLE = 0.1 + LEN(lines) * step_y + 0.03
+    PanelBox("ov", x0, top - h, x0 + w, top, Z_PANEL, PANEL, PANEL_EDGE)
+    Box("ov_accent", x0, top - h, x0 + 0.012, top, Z_BAR, GOLD)
+    DIM tx AS DOUBLE = x0 + 0.012 + GUTTER + 0.01
+    Say("otitle", WORDS{"overview"}, tx, top - 0.075, INK)
+    DIM body_y AS DOUBLE = top - 0.1 - S_S * 0.85
+    DIM ix AS DOUBLE = tx
+    Say("otable", JOIN(lines, CHR$(10)), ix + 0.05, body_y, INK)
+    FOR k = 0 TO OV_ROWS - 1
+        IF k < LEN(rows) THEN
+            DIM ry AS DOUBLE = body_y - (k + 1) * step_y
+            Icon("oi" + STR$(k), PartKey$(rows[k]{"part"}), ix, ry - 0.008, ix + 0.04, ry + 0.032, Z_BAR, 1, 1)
+        ELSE
+            NoIcon("oi" + STR$(k))
+        ENDIF
+    NEXT k
 ENDSUB
 
 ' Top right: the stack of messages, the newest on top; each slides in,
@@ -1415,11 +1738,11 @@ SUB Crosshair(shown AS INTEGER)
         NEXT k
         EXITSUB
     ENDIF
-    Box("cross5", -0.007, 0.011, 0.007, 0.041, Z_BAR, INK_DARK)
-    Box("cross6", -0.007, -0.041, 0.007, -0.011, Z_BAR, INK_DARK)
-    Box("cross7", -0.041, -0.007, -0.011, 0.007, Z_BAR, INK_DARK)
-    Box("cross8", 0.011, -0.007, 0.041, 0.007, Z_BAR, INK_DARK)
-    Box("cross9", -0.007, -0.007, 0.007, 0.007, Z_BAR, INK_DARK)
+    Box("cross5", -0.0095, 0.0085, 0.0095, 0.0435, Z_BAR, INK_DARK)
+    Box("cross6", -0.0095, -0.0435, 0.0095, -0.0085, Z_BAR, INK_DARK)
+    Box("cross7", -0.0435, -0.0095, -0.0085, 0.0095, Z_BAR, INK_DARK)
+    Box("cross8", 0.0085, -0.0095, 0.0435, 0.0095, Z_BAR, INK_DARK)
+    Box("cross9", -0.0095, -0.0095, 0.0095, 0.0095, Z_BAR, INK_DARK)
     Box("cross0", -0.004, 0.014, 0.004, 0.038, Z_MARK, INK)
     Box("cross1", -0.004, -0.038, 0.004, -0.014, Z_MARK, INK)
     Box("cross2", -0.038, -0.004, -0.014, 0.004, Z_MARK, INK)
@@ -1440,13 +1763,14 @@ SUB Shop()
     DIM ch AS DOUBLE = 0.5
     DIM gap AS DOUBLE = 0.035
     DIM gw AS DOUBLE = cols * cw + (cols - 1) * gap
+    DIM hw AS DOUBLE = MAX([gw, 1.6])
     DIM top AS DOUBLE = 0.86
     PutQuad(layers{"dim"}, 0, -aspect - 0.1, -1.1, aspect + 0.1, 1.1, Z_DIM, [4, 6, 10])
-    PanelBox("shop_head", -gw / 2, top - 0.15, gw / 2, top, Z_CARD, PANEL, GOLD)
-    Say("stitle", WORDS{"shop"}, -gw / 2 + GUTTER, top - 0.09, INK)
-    Say("smoney", WORDS{"balance"} + "  " + MONEY$(EKECON.MONEY()), gw / 2 - GUTTER, top - 0.06, GOLD)
+    PanelBox("shop_head", -hw / 2, top - 0.15, hw / 2, top, Z_CARD, PANEL, GOLD)
+    Say("stitle", WORDS{"shop"}, -hw / 2 + GUTTER, top - 0.09, INK)
+    Say("smoney", WORDS{"balance"} + "  " + MONEY$(EKECON.MONEY()), hw / 2 - GUTTER, top - 0.06, GOLD)
     DIM kw AS DOUBLE = KeyRowWidth(keys_shop, S_S)
-    DIM used AS DOUBLE = KeyRow("s", keys_shop, gw / 2 - GUTTER - kw, top - 0.125, Z_CARD_TEXT, S_S)
+    DIM used AS DOUBLE = KeyRow("s", keys_shop, hw / 2 - GUTTER - kw, top - 0.125, Z_CARD_TEXT, S_S)
     DIM cur_vals AS MAP = NOW_VALUES(task)
     DIM gy AS DOUBLE = top - 0.15 - gap
     DIM k AS INTEGER = 0
@@ -1799,14 +2123,15 @@ SUB Veil(hide AS INTEGER)
 ENDSUB
 
 ' Where the tweens of the overlay stand: the money shown, the age of the
-' float, of each message, of the pulse and of the end screen.
+' float, of each message, of the pulse and of the end screen; the station
+' whose card shows (-1 for none).
 EXPORT FUNC TWEENS() AS MAP
     DIM ages AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(toasts) - 1
         ages = APPEND(ages, toasts[k]{"age"})
     NEXT k
-    RETURN {"money": shown_money, "float_age": float_age, "toast_ages": ages, "pulse_age": pulse_age, "end_age": end_age}
+    RETURN {"money": shown_money, "float_age": float_age, "toast_ages": ages, "pulse_age": pulse_age, "end_age": end_age, "card": IIF(card_age <= CARD_LINGER, card_station, -1)}
 ENDFUNC
 
 EXPORT SUB SHOW(shown AS BOOLEAN)

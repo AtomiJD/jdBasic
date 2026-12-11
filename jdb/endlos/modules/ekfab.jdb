@@ -6,6 +6,12 @@
 '   EKFAB.SET_LINKS([[from_id, "out", to_id], [from_id, "side", to_id, segment]])
 '   DIM r AS MAP = EKFAB.ADVANCE(dt)     {"paid": units per material at depots, "moved": units}
 '   DIM rows AS ARRAY = EKFAB.GOODS()    [n, 5]: x, y, z, material index, size
+'   DIM st AS MAP = EKFAB.STATUS(id)     {"state": "working" | "idle" | "blocked" | "starved",
+'                                        "why", "reason" (German), "rate_in", "rate_out" (units
+'                                        per s over the last 2 s), "fill" 0..1, "goods", "next"}
+'   DIM lamps AS ARRAY = EKFAB.LAMPS()   [station id, 0 idle | 1 working | 2 blocked | 3 starved]
+'   DIM kinds AS ARRAY = EKFAB.SUMMARY() per built part: count, rate_out, working, blocked, starved
+'   DIM paid AS ARRAY = EKFAB.PAID_TOTAL() units per material the factory has paid
 '
 ' A load is an array of nm doubles, units of each material in task order.
 ' Every station holds loads in buffers; capacities apply to SUM(load).
@@ -91,6 +97,27 @@ DIM run_seen AS MAP = {}
 DIM fresh AS MAP = {}
 DIM stall_ver AS MAP = {}
 DIM stall_buf AS MAP = {}
+' Flow meters, derived from the ticks and kept out of SNAPSHOT: units in,
+' units out and blocked seconds per station in buckets of METER_STEP s; the
+' last METER_SLOTS buckets are the window the rates are taken over.
+DIM METER_SLOTS AS INTEGER = 8
+DIM METER_STEP AS DOUBLE = 0.25
+DIM RATE_EPS AS DOUBLE = 0.000001
+DIM m_in AS MAP = {}
+DIM m_out AS MAP = {}
+DIM m_blk AS MAP = {}
+DIM m_t AS DOUBLE = 0
+DIM ring_in AS MAP = {}
+DIM ring_out AS MAP = {}
+DIM ring_blk AS MAP = {}
+DIM ring_t AS ARRAY = []
+DIM ring_slot AS INTEGER = 0
+DIM ring_full AS INTEGER = 0
+DIM paid_total AS ARRAY = []
+DIM feeds AS MAP = {}
+DIM names AS MAP = {}
+DIM WORDS AS MAP = {"working": "Läuft", "full_out": "Stau bei ", "not_linked": "Ausgang nicht verbunden", "no_material": "Kein Material im Radius", "no_link_in": "Kein Zulauf verbunden", "no_supply": "Kein Nachschub", "slowed": "Gebremst von ", "waiting": "Wartet", "depot_wait": "Wartet auf Lieferungen"}
+DIM STATE_CODES AS MAP = {"idle": 0, "working": 1, "blocked": 2, "starved": 3}
 
 FUNC Key$(id AS INTEGER) AS STRING
     RETURN STR$(id)
@@ -173,6 +200,15 @@ EXPORT SUB INIT(t AS MAP)
     FOR k = 0 TO nm - 1
         mat_tier[k] = t{"materials"}[k]{"tier"} ?? 0
     NEXT k
+    names = {}
+    DIM pt AS VARIANT
+    FOR EACH pt IN t{"parts"} ?? []
+        names{pt{"id"}} = pt{"name"} ?? pt{"id"}
+    NEXT pt
+    FOR EACH pt IN t{"depots"} ?? []
+        names{pt{"id"}} = pt{"name"} ?? pt{"id"}
+    NEXT pt
+    ResetMeters()
     tier_bonus = 1.5
     fill_mode = IIF(t{"mode"} = "fill", 1, 0)
     IF MAP.EXISTS(t, "economy") THEN tier_bonus = t{"economy"}{"tier_bonus"} ?? 1.5
@@ -283,6 +319,7 @@ EXPORT SUB SET_LINKS(new_links AS ARRAY)
         s = sts{Key$(id)}
         s{"outs"} = {"out": [], "side": []}
     NEXT id
+    feeds = {}
     links = []
     FOR k = 0 TO LEN(new_links) - 1
         lk = new_links[k]
@@ -293,6 +330,7 @@ EXPORT SUB SET_LINKS(new_links AS ARRAY)
             s = sts{Key$(lk[0])}
             s{"outs"}{port$} = APPEND(s{"outs"}{port$}, [[lk[2], at]])
             links = APPEND(links, [[lk[0], port$, lk[2], at]])
+            feeds{Key$(lk[2])} = (feeds{Key$(lk[2])} ?? 0) + 1
         ENDIF
     NEXT k
     OrderRun()
@@ -362,6 +400,7 @@ ENDFUNC
 
 SUB Accept(id AS INTEGER, at AS INTEGER, ld AS ARRAY)
     DIM s AS MAP = sts{Key$(id)}
+    MeterIn(Key$(id), SUM(ld))
     DIM kind$ AS STRING = s{"kind"}
     IF kind$ = "belt" THEN
         DIM sg AS ARRAY = s{"seg"}
@@ -429,6 +468,7 @@ FUNC HandOn(s AS MAP, port$ AS STRING, key$ AS STRING) AS DOUBLE
     NEXT k
     s{key$} = src
     IF gone > EPS THEN NextTurn(s, port$)
+    IF gone > 0 THEN MeterOut(Key$(s{"id"}), gone)
     RETURN gone
 ENDFUNC
 
@@ -457,6 +497,9 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
     ELSE
         MAP.DELETE(stall_ver, sk$)
     ENDIF
+    DIM gathered AS DOUBLE = SUM(after) - SUM(before)
+    IF gathered > 0 THEN MeterIn(sk$, gathered)
+    IF gathered < 0 THEN MeterOut(sk$, -gathered)
     IF budget > 0 THEN s{"busy"} = MIN([1, done / budget])
     s{"buf"} = after
     s{"blocked"} = IIF(SUM(after) >= s{"cap"} - EPS, 1, 0)
@@ -469,6 +512,7 @@ SUB RunDepot(s AS MAP)
     s{"buf"} = r{"load"} + 0.0
     paid_now = paid_now + paid
     s{"busy"} = IIF(SUM(paid) > EPS, 1, 0)
+    IF SUM(paid) > 0 THEN MeterOut(Key$(s{"id"}), SUM(paid))
     moved_now = moved_now + HandOn(s, "out", "buf")
 ENDSUB
 
@@ -700,12 +744,14 @@ SUB RunBelt(s AS MAP, dt AS DOUBLE)
                             occ[j0] = 0
                             s{"rr_out"} = (pick + 1) MOD LEN(s{"outs"}{"out"})
                             moved_now = moved_now + head
+                            MeterOut(Key$(s{"id"}), head)
                             going = 1
                         ELSEIF room > EPS THEN
                             part = sg[j0] * (room / head)
                             Accept(tg[0], tg[1], part)
                             sg[j0] = sg[j0] - part
                             moved_now = moved_now + SUM(part)
+                            MeterOut(Key$(s{"id"}), SUM(part))
                         ENDIF
                         IF going = 0 THEN s{"blocked"} = 1
                     ENDIF
@@ -762,7 +808,11 @@ EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP
         ELSE
             RunDepot(s)
         ENDIF
+        IF s{"blocked"} = 1 THEN m_blk{Key$(id)} = (m_blk{Key$(id)} ?? 0) + dt
     NEXT id
+    paid_total = paid_total + paid_now
+    m_t = m_t + dt
+    IF m_t >= METER_STEP - 0.000000001 THEN RollMeters()
     fresh = {}
     RETURN {"paid": paid_now + 0, "moved": moved_now}
 ENDFUNC
@@ -948,6 +998,7 @@ EXPORT SUB RESTORE(snap AS MAP)
     fill_mode = c{"fill"} ?? fill_mode
     DIM k AS INTEGER = 0
     DIM s AS MAP = {}
+    ResetMeters()
     sts = {}
     stall_ver = {}
     stall_buf = {}
@@ -972,3 +1023,212 @@ EXPORT SUB RESTORE(snap AS MAP)
     depot_ids = c{"depots"} + 0
     SET_LINKS(c{"links"})
 ENDSUB
+
+' ---------------------------------------------------------------- status
+
+SUB ResetMeters()
+    m_in = {}
+    m_out = {}
+    m_blk = {}
+    m_t = 0
+    ring_in = {}
+    ring_out = {}
+    ring_blk = {}
+    ring_t = ZEROS([METER_SLOTS]) + 0.0
+    ring_slot = 0
+    ring_full = 0
+    paid_total = ZEROS([nm]) + 0.0
+ENDSUB
+
+SUB MeterIn(sk$ AS STRING, amt AS DOUBLE)
+    m_in{sk$} = (m_in{sk$} ?? 0) + amt
+ENDSUB
+
+SUB MeterOut(sk$ AS STRING, amt AS DOUBLE)
+    m_out{sk$} = (m_out{sk$} ?? 0) + amt
+ENDSUB
+
+' Closes the running bucket of every station into its ring.
+SUB RollMeters()
+    ring_t[ring_slot] = m_t
+    DIM id AS INTEGER = 0
+    FOR EACH id IN order
+        DIM sk$ AS STRING = Key$(id)
+        DIM ri AS ARRAY = ring_in{sk$} ?? ZEROS([METER_SLOTS]) + 0.0
+        DIM ro AS ARRAY = ring_out{sk$} ?? ZEROS([METER_SLOTS]) + 0.0
+        DIM rb AS ARRAY = ring_blk{sk$} ?? ZEROS([METER_SLOTS]) + 0.0
+        ri[ring_slot] = m_in{sk$} ?? 0
+        ro[ring_slot] = m_out{sk$} ?? 0
+        rb[ring_slot] = m_blk{sk$} ?? 0
+        ring_in{sk$} = ri
+        ring_out{sk$} = ro
+        ring_blk{sk$} = rb
+    NEXT id
+    m_in = {}
+    m_out = {}
+    m_blk = {}
+    m_t = 0
+    ring_slot = (ring_slot + 1) MOD METER_SLOTS
+    ring_full = MIN([ring_full + 1, METER_SLOTS])
+ENDSUB
+
+' [units in per s, units out per s, share of the time blocked] over the last
+' METER_SLOTS buckets, or over the running one before the first closes.
+FUNC Rates(sk$ AS STRING) AS ARRAY
+    IF ring_full = 0 THEN
+        IF m_t <= 0 THEN RETURN [0.0, 0.0, 0.0]
+        RETURN [(m_in{sk$} ?? 0) / m_t, (m_out{sk$} ?? 0) / m_t, (m_blk{sk$} ?? 0) / m_t]
+    ENDIF
+    DIM w AS DOUBLE = SUM(ring_t)
+    IF NOT MAP.EXISTS(ring_in, sk$) THEN RETURN [0.0, 0.0, 0.0]
+    RETURN [SUM(ring_in{sk$}) / w, SUM(ring_out{sk$}) / w, SUM(ring_blk{sk$}) / w]
+ENDFUNC
+
+FUNC Capacity(s AS MAP) AS DOUBLE
+    DIM kind$ AS STRING = s{"kind"}
+    IF kind$ = "belt" THEN RETURN s{"cap"} * LEN(s{"seg"})
+    IF kind$ = "sorter" THEN RETURN 3 * s{"cap"}
+    IF kind$ = "compactor" THEN RETURN 2 * s{"cap"} + s{"ratio"}
+    RETURN s{"cap"}
+ENDFUNC
+
+' What a station has to work on: a belt its rows, a collector or depot its
+' buffer, a machine its in, out (and side) buffers without the chamber.
+FUNC Waiting(s AS MAP) AS DOUBLE
+    DIM kind$ AS STRING = s{"kind"}
+    IF kind$ = "belt" THEN RETURN SUM(s{"seg"})
+    IF kind$ = "collector" OR kind$ = "depot" THEN RETURN SUM(s{"buf"})
+    DIM h AS DOUBLE = SUM(s{"in"}) + SUM(s{"out"})
+    IF kind$ = "sorter" THEN h = h + SUM(s{"side"})
+    RETURN h
+ENDFUNC
+
+' The port that holds the station up: "side" for a sorter whose side buffer
+' is full of the filter material, else "out".
+FUNC JamPort$(s AS MAP) AS STRING
+    IF s{"kind"} = "sorter" ANDALSO SUM(s{"side"}) >= s{"cap"} - EPS THEN RETURN "side"
+    RETURN "out"
+ENDFUNC
+
+' Follows a jam downstream from station id to where it starts: the first
+' station on the way that is not blocked itself, or the last one when the
+' chain ends blocked. Answers its id.
+FUNC JamRoot(id AS INTEGER) AS INTEGER
+    DIM at AS INTEGER = id
+    DIM steps AS INTEGER = 0
+    DO WHILE steps < 64
+        DIM s AS MAP = sts{Key$(at)}
+        DIM targets AS ARRAY = s{"outs"}{JamPort$(s)}
+        IF LEN(targets) = 0 THEN RETURN at
+        DIM nxt AS INTEGER = targets[0][0]
+        IF sts{Key$(nxt)}{"blocked"} = 0 THEN RETURN nxt
+        IF nxt = id THEN RETURN nxt
+        at = nxt
+        steps = steps + 1
+    LOOP
+    RETURN at
+ENDFUNC
+
+' The state of station id, for the player: "working", "idle", "blocked"
+' (its output cannot hand on: "next" names where the jam starts) or
+' "starved" (nothing to work on), with the reason key "why" and its German
+' text "reason", units in and out per second over the last two seconds,
+' how full it is (0..1) and what it holds per material.
+EXPORT FUNC STATUS(id AS INTEGER) AS MAP
+    IF NOT MAP.EXISTS(sts, Key$(id)) THEN RETURN {}
+    DIM sk$ AS STRING = Key$(id)
+    DIM s AS MAP = sts{sk$}
+    DIM kind$ AS STRING = s{"kind"}
+    DIM rt AS ARRAY = Rates(sk$)
+    DIM r AS MAP = {"id": id, "kind": kind$, "part": s{"part"}, "name": names{s{"part"}} ?? s{"part"}, "rate_in": rt[0], "rate_out": rt[1], "blocked_share": rt[2], "fill": MIN([1, SUM(Held(s)) / MAX([EPS, Capacity(s)])]), "goods": Held(s), "next": -1, "next_name": ""}
+    DIM state$ AS STRING = "idle"
+    DIM why$ AS STRING = "waiting"
+    DIM jammed AS INTEGER = IIF(rt[2] >= 0.5, 1, 0)
+    IF ring_full = 0 ANDALSO m_t <= 0 THEN jammed = s{"blocked"}
+    IF kind$ <> "depot" ANDALSO jammed = 1 THEN
+        state$ = "blocked"
+        IF LEN(s{"outs"}{JamPort$(s)}) = 0 THEN
+            why$ = "not_linked"
+        ELSE
+            why$ = "full_out"
+            r{"next"} = JamRoot(id)
+            DIM nx AS MAP = sts{Key$(r{"next"})}
+            r{"next_name"} = names{nx{"part"}} ?? nx{"part"}
+        ENDIF
+    ELSEIF rt[1] > RATE_EPS ORELSE rt[0] > RATE_EPS THEN
+        state$ = "working"
+        why$ = "working"
+        DIM ahead AS ARRAY = s{"outs"}{JamPort$(s)}
+        IF kind$ <> "depot" ANDALSO rt[2] >= 0.2 ANDALSO LEN(ahead) > 0 THEN
+            why$ = "slowed"
+            r{"next"} = ahead[0][0]
+            r{"next_name"} = names{sts{Key$(r{"next"})}{"part"}} ?? sts{Key$(r{"next"})}{"part"}
+        ENDIF
+    ELSEIF kind$ = "depot" THEN
+        why$ = "depot_wait"
+    ELSEIF Waiting(s) <= EPS THEN
+        state$ = "starved"
+        IF kind$ = "collector" ANDALSO fill_mode = 0 THEN
+            why$ = "no_material"
+        ELSEIF kind$ <> "collector" ANDALSO (feeds{sk$} ?? 0) = 0 THEN
+            why$ = "no_link_in"
+        ELSE
+            why$ = "no_supply"
+        ENDIF
+    ENDIF
+    r{"state"} = state$
+    r{"why"} = why$
+    r{"reason"} = WORDS{why$} + IIF(why$ = "full_out" ORELSE why$ = "slowed", r{"next_name"}, "")
+    RETURN r
+ENDFUNC
+
+' One row per station but the depots: [station id, state code] with 0 idle,
+' 1 working, 2 blocked, 3 starved; for the lamps on the machines.
+EXPORT FUNC LAMPS() AS ARRAY
+    DIM rows AS ARRAY = []
+    DIM id AS INTEGER = 0
+    FOR EACH id IN order
+        IF sts{Key$(id)}{"kind"} <> "depot" THEN rows = APPEND(rows, [[id, STATE_CODES{STATUS(id){"state"}}]])
+    NEXT id
+    RETURN rows
+ENDFUNC
+
+' Per part of the task that is built (in task order of first appearance):
+' {"part", "name", "kind", "count" (pieces: a belt strand counts its segments),
+' "stations", "rate_out" (units per s, all of them),
+' "working", "blocked", "starved"}.
+EXPORT FUNC SUMMARY() AS ARRAY
+    DIM rows AS MAP = {}
+    DIM keys AS ARRAY = []
+    DIM id AS INTEGER = 0
+    FOR EACH id IN order
+        DIM s AS MAP = sts{Key$(id)}
+        IF s{"kind"} <> "depot" THEN
+            DIM st AS MAP = STATUS(id)
+            DIM pk$ AS STRING = s{"part"}
+            IF NOT MAP.EXISTS(rows, pk$) THEN
+                rows{pk$} = {"part": pk$, "name": st{"name"}, "kind": s{"kind"}, "count": 0, "stations": 0, "rate_out": 0.0, "working": 0, "blocked": 0, "starved": 0}
+                keys = APPEND(keys, pk$)
+            ENDIF
+            DIM row AS MAP = rows{pk$}
+            row{"count"} = row{"count"} + IIF(s{"kind"} = "belt", LEN(s{"seg"}), 1)
+            row{"stations"} = row{"stations"} + 1
+            row{"rate_out"} = row{"rate_out"} + st{"rate_out"}
+            IF st{"state"} = "working" THEN row{"working"} = row{"working"} + 1
+            IF st{"state"} = "blocked" THEN row{"blocked"} = row{"blocked"} + 1
+            IF st{"state"} = "starved" THEN row{"starved"} = row{"starved"} + 1
+        ENDIF
+    NEXT id
+    DIM found AS ARRAY = []
+    DIM pk AS VARIANT
+    FOR EACH pk IN keys
+        found = APPEND(found, [rows{pk}])
+    NEXT pk
+    RETURN found
+ENDFUNC
+
+' Units per material the factory has paid at the depots since INIT or
+' RESTORE (derived, not saved).
+EXPORT FUNC PAID_TOTAL() AS ARRAY
+    RETURN paid_total + 0
+ENDFUNC
