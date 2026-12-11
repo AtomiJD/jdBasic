@@ -8,7 +8,7 @@
 '
 '   cd jdb/endlos && jdBasic tests/bot_tool.jdb
 
-IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKFIELD, EKVIEW, EKECON
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKFIELD, EKVIEW, EKECON, EKTOOL
 
 DIM TASK$ AS STRING = "tasks/check-a.json"
 DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_tool.png")
@@ -50,7 +50,7 @@ IF TAPE.INFO(){"mode"} <> "off" THEN
 ENDIF
 TAPE.BOT()
 Frames(2)
-DIM reach AS DOUBLE = MIN([(EKECON.TOOL(0){"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(0)])
+DIM reach AS DOUBLE = EKTOOL.REACH(0)
 DIM radius AS DOUBLE = EKECON.TOOL(0){"radius"}
 
 TESTKIT.SUITE("the view key switches to the tool view")

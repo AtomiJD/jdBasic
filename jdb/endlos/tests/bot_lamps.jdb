@@ -8,7 +8,7 @@
 '
 '   cd jdb/endlos && jdBasic tests/bot_lamps.jdb
 
-IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKVIEW, EKCMD, EKFAB, EKHUD
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKVIEW, EKCMD, EKFAB, EKHUD, EKTOOL
 
 DIM TASK$ AS STRING = "tests/data/view_yard.json"
 DIM SHOT$ AS STRING = PATH.ABS$("tests/out/factory_lamps.png")
@@ -126,7 +126,7 @@ TESTKIT.ISTRUE(flips >= 7 ANDALSO flips <= 9, "8 changes in one second (" + STR$
 TESTKIT.ISTRUE(glow_on > glow_off * 5, "lit it glows, dark it does not")
 
 TESTKIT.SUITE("the HUD gets the aim held within reach")
-DIM reach AS DOUBLE = MIN([(EKCMD.PLAYER(0){"tool"}{"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(0)])
+DIM reach AS DOUBLE = EKTOOL.REACH(0)
 DIM hs AS MAP = EKLOOP.HUD_STATE()
 TESTKIT.ISTRUE(MAP.EXISTS(hs, "aim"), "the state has an aim")
 TESTKIT.ISTRUE(hs{"aim"}{"hit"} ANDALSO AimOff(hs) <= reach + 0.000001, "within reach (" + STR$(ROUND(AimOff(hs), 3)) + " of " + STR$(ROUND(reach, 3)) + ")")

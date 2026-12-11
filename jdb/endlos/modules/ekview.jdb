@@ -26,7 +26,7 @@ DIM sun AS INTEGER = 0
 ' towards the sun, length 1: low in the south-west, behind the field seen
 ' from the usual cameras so that the shadows fall towards them
 DIM SUN_DIR AS ARRAY = [-0.62, 0.42, -0.66]
-DIM SHADOW_ELEV AS DOUBLE = 30
+DIM SHADOW_ELEV AS DOUBLE = 45
 DIM light_dir AS ARRAY = [-0.62, 0.42, -0.66]
 DIM clock AS DOUBLE = 0
 
@@ -44,6 +44,9 @@ DIM DRY_EVERY AS INTEGER = 10
 DIM cleaned_at AS ARRAY = []
 DIM surf_edge AS ARRAY = []
 DIM surf_smear AS ARRAY = []
+' per cell: the share of its eight neighbours with dirt, on clean cells
+DIM surf_film AS ARRAY = []
+DIM FILM_Y AS DOUBLE = 0.0035
 DIM surf_sunk AS ARRAY = []
 DIM surf_lip AS ARRAY = []
 DIM surf_ek AS ARRAY = []
@@ -235,7 +238,7 @@ EXPORT SUB BUILD(t AS MAP)
     SCENE.ADD(world, grid)
     ring = SCENE.CREATE("mesh", {"name": "ring", "geometry": EKMODEL.RING_GEOMETRY(), "material": SCENE.CREATE("basic", {"color": LookColor("accent", [242, 168, 34]), "blending": "additive"}), "visible": FALSE})
     SCENE.ADD(world, ring)
-    reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([ARC_POINTS * 3]), "mode": "strip", "color": [255, 250, 235], "width": 3, "opacity": 0.55, "dash": 0.12, "gap": 0.08, "worlddash": TRUE, "frustumculled": FALSE, "visible": FALSE})
+    reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([(ARC_POINTS + 4) * 3]), "mode": "strip", "strips": [ARC_POINTS, 2, 2], "widths": APPEND(ONES([ARC_POINTS]), [2, 2, 2, 2]), "color": [255, 250, 235], "width": 2.5, "opacity": 0.5, "depthtest": FALSE, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(world, reach_arc)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
     puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 40, "life": 1.1, "lifespread": 0.35, "radius": 0.05, "velocity": [0, 0.55, 0], "spread": 35, "speedspread": 0.5, "gravity": [0.12, 0.05, 0.04], "size": 0.05, "sizeend": 0.34, "color": dirt_rgb * 0.75 + 50, "colorend": dirt_rgb * 0.3 + atm{"fog"} * 0.7, "opacity": 0.7, "opacityend": 0, "drag": 1.6, "wander": 0.12, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
@@ -534,6 +537,7 @@ SUB BuildSurface()
     cleaned_at = ZEROS([n]) - 1
     surf_edge = ZEROS([n])
     surf_smear = ZEROS([n])
+    surf_film = ZEROS([n])
     ' per cell: how deep a clean cell sinks and how low dirt may stand, so
     ' the line where dirt meets the floor wanders instead of stepping along
     ' the cells; and how far an edge cell drops, for a soft falloff
@@ -627,6 +631,10 @@ SUB UpdateRect(r AS ARRAY)
     ' beyond the field lies floor: a layer at the border has an edge too
     DIM near AS ARRAY = SHIFT(bare, [1, 0], 1) + SHIFT(bare, [-1, 0], 1) + SHIFT(bare, [0, 1], 1) + SHIFT(bare, [0, -1], 1)
     DIM wet AS ARRAY = IIF(near > 0, 1, 0) * (1 - bare)
+    DIM dirty AS ARRAY = 1 - bare
+    DIM rows3 AS ARRAY = dirty + SHIFT(dirty, [1, 0], 0) + SHIFT(dirty, [-1, 0], 0)
+    DIM dirty8 AS ARRAY = rows3 + SHIFT(rows3, [0, 1], 0) + SHIFT(rows3, [0, -1], 0) - dirty
+    DIM film AS ARRAY = bare * dirty8 / 8
     DIM n_in AS INTEGER = (i1 - i0 + 1) * (j1 - j0 + 1)
     DIM k AS ARRAY = IOTA(n_in, 0)
     DIM ii AS ARRAY = i0 + INT(k / (j1 - j0 + 1))
@@ -655,6 +663,7 @@ SUB UpdateRect(r AS ARRAY)
     ENDIF
     surf_h[cells] = hf
     surf_edge[cells] = ef
+    surf_film[cells] = FLATTEN(film)[local]
     PaintCells(cells, ii, jj, hf)
     IF ghost <> 0 THEN
         DIM tg AS ARRAY = target_h[cells]
@@ -675,12 +684,17 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
     DIM lip_y AS ARRAY = surf_lip[cells]
     DIM ys AS ARRAY = IIF(hf > 0.0005, IIF(raw_y < lip_y, lip_y, raw_y) + 0.006, surf_sunk[cells])
     IF any_smear THEN
-        q = IIF(sm > 0, 8 + 4 + surf_ncls[cells], q)
+        q = IIF(sm > 0, 8 + surf_ncls[cells], q)
         ys = IIF(sm > 0, LIP * 0.4, ys)
     ENDIF
     DIM cr AS ARRAY = lut_r[q]
     DIM cg AS ARRAY = lut_g[q]
     DIM cb AS ARRAY = lut_b[q]
+    IF any_smear THEN
+        cr = IIF(sm > 0, (cr + dry_rgb[0]) / 2, cr)
+        cg = IIF(sm > 0, (cg + dry_rgb[1]) / 2, cg)
+        cb = IIF(sm > 0, (cb + dry_rgb[2]) / 2, cb)
+    ENDIF
     DIM at AS ARRAY = cleaned_at[cells]
     IF MAX(at) >= 0 THEN
         DIM wetk AS ARRAY = (at >= 0) * CLAMP(1 - (clock - at) / WET_S, 0, 1) * (hf <= 0.0005) * (sm = 0)
@@ -689,6 +703,22 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
         cr = IIF(wet_now, dry_rgb[0] + (wet_rgb[0] - dry_rgb[0]) * wetk, cr)
         cg = IIF(wet_now, dry_rgb[1] + (wet_rgb[1] - dry_rgb[1]) * wetk, cg)
         cb = IIF(wet_now, dry_rgb[2] + (wet_rgb[2] - dry_rgb[2]) * wetk, cb)
+    ENDIF
+    ' floor beside dirt carries a film of it, from the dirt's colour to the
+    ' floor's over one cell, just above the floor, so no cut line shows
+    DIM on_film AS ARRAY = FILTER_IDX(surf_film[cells] * (sm = 0))
+    IF LEN(on_film) > 0 THEN
+        DIM fc AS ARRAY = cells[on_film]
+        DIM wf AS ARRAY = 0.6 * surf_film[fc]
+        DIM qe AS ARRAY = 8 + surf_ncls[fc]
+        DIM was_wet AS ARRAY = ys[on_film] > 0.0035
+        DIM base_r AS ARRAY = IIF(was_wet, cr[on_film], dry_rgb[0])
+        DIM base_g AS ARRAY = IIF(was_wet, cg[on_film], dry_rgb[1])
+        DIM base_b AS ARRAY = IIF(was_wet, cb[on_film], dry_rgb[2])
+        cr[on_film] = base_r + (lut_r[qe] - base_r) * wf
+        cg[on_film] = base_g + (lut_g[qe] - base_g) * wf
+        cb[on_film] = base_b + (lut_b[qe] - base_b) * wf
+        ys[on_film] = FILM_Y
     ENDIF
     DIM t AS INTEGER = 0
     FOR t = 0 TO LEN(tiles) - 1
@@ -1256,7 +1286,8 @@ EXPORT FUNC GHOST() AS MAP
 ENDFUNC
 
 ' The arc on the ground at the reach of the tool, 120 degrees round the
-' worker's front, shown in the worker view while the tool is held.
+' worker's front, and a mark at the tool point; shown in the worker view
+' while the tool is held.
 SUB ReachArc(view AS MAP, shown AS BOOLEAN)
     DIM r AS DOUBLE = view{"reach"} ?? 0
     shown = shown ANDALSO r > 0 ANDALSO MAP.EXISTS(view, "focus")
@@ -1272,7 +1303,17 @@ SUB ReachArc(view AS MAP, shown AS BOOLEAN)
     FOR k = 0 TO ARC_POINTS - 1
         ys[k] = SurfaceAt(xs[k], zs[k]) + 0.03
     NEXT k
-    SCENE.SET(reach_arc, "positions", TRANSPOSE(STACK(0, xs, ys, zs)))
+    ' a short bar on the ground and a tick upright where the tool works,
+    ' seen through the worker's body
+    DIM aim AS MAP = view{"aim"} ?? {"hit": FALSE}
+    DIM cross AS ARRAY = [xs[0], ys[0], zs[0], xs[0], ys[0], zs[0], xs[0], ys[0], zs[0], xs[0], ys[0], zs[0]]
+    IF aim{"hit"} ?? FALSE THEN
+        DIM cy AS DOUBLE = SurfaceAt(aim{"x"}, aim{"z"}) + 0.03
+        DIM ca AS DOUBLE = 0.13 * COS(yaw + 0.785)
+        DIM sa AS DOUBLE = 0.13 * SIN(yaw + 0.785)
+        cross = [aim{"x"} - ca, cy, aim{"z"} + sa, aim{"x"} + ca, cy, aim{"z"} - sa, aim{"x"}, cy, aim{"z"}, aim{"x"}, cy + 0.22, aim{"z"}]
+    ENDIF
+    SCENE.SET(reach_arc, "positions", APPEND(FLATTEN(TRANSPOSE(STACK(0, xs, ys, zs))), cross))
     arc_seen = [f[0], f[2], yaw, r]
 ENDSUB
 

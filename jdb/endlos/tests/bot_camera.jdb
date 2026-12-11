@@ -37,7 +37,7 @@ SUB Watch()
     DIM top AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
     IF top[2] ANDALSO top[1] > 1 THEN head_out = head_out + 1
     DIM a AS MAP = EKLOOP.HUD_STATE(){"aim"}
-    IF a{"hit"} ANDALSO NOT a{"shown"} ANDALSO EKWALK.POSE(0){"pitch"} > -0.6 THEN aim_off = aim_off + 1
+    IF a{"hit"} ANDALSO (ABS(a{"sx"}) > 1 ORELSE ABS(a{"sy"}) > 1) ANDALSO EKWALK.POSE(0){"pitch"} > -0.6 THEN aim_off = aim_off + 1
     watched = watched + 1
 ENDSUB
 
@@ -231,7 +231,8 @@ Keys([])
 TESTKIT.ISTRUE(low_elev >= 0.1 ANDALSO high_elev <= 0.6, "the camera stays behind the shoulder (elevation " + STR$(low_elev) + " to " + STR$(high_elev) + " rad)")
 TESTKIT.ISTRUE(low_view >= -0.61, "and looks down no steeper than 0.6 rad (" + STR$(low_view) + ")")
 TESTKIT.EQ(helmet_out, 0, "the helmet stays in the picture")
-TESTKIT.ISTRUE(EKLOOP.HUD_STATE(){"aim"}{"shown"}, "the crosshair is drawn where the aim lands")
+DIM look_aim AS MAP = EKLOOP.HUD_STATE(){"aim"}
+TESTKIT.ISTRUE(look_aim{"hit"} ANDALSO ABS(look_aim{"sx"}) <= 1 ANDALSO ABS(look_aim{"sy"}) <= 1, "the point the crosshair marks lies in the picture")
 FOR tilt_f = 1 TO 200
     IF EKWALK.POSE(0){"pitch"} >= 0 THEN EXITFOR
     Keys(["tilt_up"])
@@ -275,6 +276,14 @@ TESTKIT.ISTRUE(swept >= 10, "tilted from -0.4 to -0.9 over " + STR$(swept) + " f
 TESTKIT.EQ(off_front, 0, "on every frame the tool point lies straight in front, within reach")
 TESTKIT.ISTRUE(max_jump < 0.12, "it moves smoothly, at most " + STR$(max_jump) + " m a frame")
 TESTKIT.ISTRUE(last_away < first_away - 0.1, "looking down brings it in towards the feet (" + STR$(first_away) + " to " + STR$(last_away) + " m)")
+DIM held_aim AS MAP = EKLOOP.HUD_STATE(){"aim"}
+DIM tool_pt AS MAP = EKLOOP.AIM_NOW()
+DIM tool_sp AS ARRAY = EKWALK.SCREEN_POINT([tool_pt{"x"}, tool_pt{"y"} ?? 0.0, tool_pt{"z"}])
+TESTKIT.ISTRUE(ABS(held_aim{"sy"} - tool_sp[1]) < 0.01, "the crosshair stands at the tool point on the ground (sy " + STR$(held_aim{"sy"}) + ")")
+DIM body_feet AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"})
+DIM body_head AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
+DIM in_body AS BOOLEAN = tool_sp[1] >= body_feet[1] ANDALSO tool_sp[1] <= body_head[1] ANDALSO ABS(tool_sp[0] - (body_feet[0] + body_head[0]) / 2) <= (body_head[1] - body_feet[1]) * 0.3 / 1.85
+TESTKIT.EQ(held_aim{"shown"}, NOT in_body, "and is hidden where the worker's body covers it (covered: " + STR$(in_body) + ")")
 DIM arc AS MAP = EKVIEW.REACH_ARC()
 TESTKIT.ISTRUE(arc{"visible"} ANDALSO ABS(arc{"at"}[3] - brush_reach) < 0.001, "the reach arc lies on the ground at " + STR$(arc{"at"}[3]) + " m")
 FOR tilt_f = 1 TO 200

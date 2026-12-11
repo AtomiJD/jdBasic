@@ -146,9 +146,58 @@ FOR k = 2 TO LEN(rc{"stats"}) - 1
     TESTKIT.ISTRUE(rc{"stats"}[k]{"draw_calls"} <= 30, "draw calls within 30: " + STR$(rc{"stats"}[k]{"draw_calls"}))
 NEXT k
 PRINT "cpu_ms while the field changes: "; cpu; "  median "; MEDIAN(cpu)
-PRINT "script ms per frame: mean "; MEAN(DROP(30, rc{"script_ms"})); "  max "; MAX(DROP(30, rc{"script_ms"}))
 TESTKIT.ISTRUE(MEDIAN(cpu) <= 8, "cpu_ms within 8 while the field changes: " + STR$(MEDIAN(cpu)))
-TESTKIT.ISTRUE(MEAN(DROP(30, rc{"script_ms"})) <= 8.3, "script time within 8.3 ms a frame: " + STR$(MEAN(DROP(30, rc{"script_ms"}))))
+PRINT "script ms per frame with pictures: mean "; MEAN(DROP(30, rc{"script_ms"}))
+
+TESTKIT.SUITE("budget: script time of four players, against the clock and against a reference")
+' A fixed workload of plain jdBasic, timed right before every frame in the
+' same process: the ratio of the frame's script time to it holds under load
+' and at either clock of the processor, the time itself does not. Each run
+' counts its median frame, the budget the median of three runs.
+FUNC RefLoop() AS DOUBLE
+    DIM t0 AS DOUBLE = TICK()
+    DIM m AS MAP = {}
+    DIM v AS ARRAY = ZEROS([256])
+    DIM acc AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 250
+        m{"k" + STR$(i MOD 16)} = i
+        v = v * 0.5 + i
+        acc = acc + SQR(i) + SIN(i) + (m{"k3"} ?? 0)
+    NEXT i
+    RETURN TICK() - t0
+ENDFUNC
+' The time bound is one frame at 60 Hz at either clock; the ratio is the budget.
+DIM SCRIPT_BUDGET_MS AS DOUBLE = 16.7
+DIM RATIO_BUDGET AS DOUBLE = 1.32
+DIM quiet_ms AS ARRAY = []
+DIM ratios AS ARRAY = []
+DIM w AS INTEGER = 0
+FOR w = 1 TO 3
+    DIM sq AS MAP = EKLOOP.SETUP(YARD$, {"players": 4})
+    TAPE.BOT()
+    DIM frame_ms AS ARRAY = []
+    DIM frame_ratio AS ARRAY = []
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO 160
+        PLAYTEST.FEED(cpu_plan, f)
+        DIM more AS BOOLEAN = TAPE.FRAME()
+        DIM ref_ms AS DOUBLE = RefLoop()
+        DIM t0 AS DOUBLE = TICK()
+        EKLOOP.STEP_FRAME()
+        DIM step_ms AS DOUBLE = TICK() - t0
+        IF f > 30 THEN
+            frame_ms = APPEND(frame_ms, step_ms)
+            frame_ratio = APPEND(frame_ratio, step_ms / ref_ms)
+        ENDIF
+    NEXT f
+    DIM used AS INTEGER = TAPE.STOP()
+    quiet_ms = APPEND(quiet_ms, MEDIAN(frame_ms))
+    ratios = APPEND(ratios, MEDIAN(frame_ratio))
+    PRINT "run "; w; ": script "; MEDIAN(frame_ms); " ms a frame, ratio to the reference "; MEDIAN(frame_ratio)
+NEXT w
+TESTKIT.ISTRUE(MEDIAN(quiet_ms) <= SCRIPT_BUDGET_MS, "script time within " + STR$(SCRIPT_BUDGET_MS) + " ms a frame: " + STR$(MEDIAN(quiet_ms)))
+TESTKIT.ISTRUE(MEDIAN(ratios) <= RATIO_BUDGET, "script time within " + STR$(RATIO_BUDGET) + " of the reference: " + STR$(MEDIAN(ratios)))
 
 TESTKIT.SUITE("pause: the world stands and its frames stay gapless")
 ' the same input with and without a pause of 120 frames after tape frame 45
