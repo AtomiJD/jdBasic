@@ -34,7 +34,8 @@ reason, so the other owners see it.
 | `modules/ektask.jdb`, `modules/ekfield.jdb`, `modules/ekecon.jdb`, `tasks/*.json`, `tests/test_task.jdb`, `tests/test_field.jdb`, `tests/test_econ.jdb`, `tests/bad/*.json` | field |
 | `modules/ekfab.jdb`, `modules/ekbuild.jdb`, `tests/test_fab.jdb`, `tests/test_build.jdb` | factory |
 | `modules/ekcmd.jdb`, `modules/eksave.jdb`, `modules/ekinput.jdb`, `tests/test_cmd.jdb`, `tests/test_save.jdb`, `tests/test_input.jdb` | rules |
-| `modules/ekwalk.jdb`, `modules/ekview.jdb`, `modules/ekdepot.jdb`, `modules/ekhud.jdb`, `modules/ekmodel.jdb`, `modules/ekloop.jdb`, `main.jdb`, `tests/test_view*.jdb`, `tests/bot_*.jdb`, `tests/ref/*` | view |
+| `modules/ekhud.jdb` | factory (since round 3) |
+| `modules/ekwalk.jdb`, `modules/ekview.jdb`, `modules/ekdepot.jdb`, `modules/ekmodel.jdb`, `modules/ekloop.jdb`, `main.jdb`, `tests/test_view*.jdb`, `tests/bot_*.jdb`, `tests/ref/*` | view |
 | `tests/run_all.jdb`, `OFFEN.md`, `README.md`, this file | lead |
 
 Nobody edits a file of another owner. A module another owner writes and
