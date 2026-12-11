@@ -420,16 +420,19 @@ void register_opengl_builtins(VM& vm) {
 #endif
         g_gl_window = SDL_CreateWindow(title.c_str(), w, h,
                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
-        if (!g_gl_window)
+        if (!g_gl_window) {
+            std::string err = SDL_GetError();
+#ifdef __EMSCRIPTEN__
+            EM_ASM({ if (Module.onScreenClose) Module.onScreenClose(); });
+#endif
             throw jdError(ErrCode::RUNTIME_ERROR,
-                std::string("GL.WINDOW: SDL_CreateWindow failed: ") +
-                SDL_GetError());
+                std::string("GL.WINDOW: SDL_CreateWindow failed: ") + err);
+        }
 
         g_gl_context = SDL_GL_CreateContext(g_gl_window);
         if (!g_gl_context) {
             std::string err = SDL_GetError();
-            SDL_DestroyWindow(g_gl_window);
-            g_gl_window = nullptr;
+            destroy_gl_window();
             throw jdError(ErrCode::RUNTIME_ERROR,
                 std::string("GL.WINDOW: SDL_GL_CreateContext failed: ") + err);
         }
