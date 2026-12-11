@@ -20,6 +20,8 @@
 '             spreader places at the rate of chute and spreader
 '   two       two bots steer two players in one world: the same session
 '             twice gives the same world and log, the log replays to it
+'   worker    looking down in the worker view, the tool aims where the ray
+'             from the shoulder meets the ground, within EKTOOL.REACH
 '   reach     the toothbrush reaches 0.75 m from the feet (the view's arm):
 '             the aim stays inside it, the bot reads it off the screen
 '             and works from there
@@ -32,7 +34,7 @@
 '
 '   cd jdb/endlos && jdBasic tests/test_bot.jdb
 
-IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT, EKTOOL
 
 DIM MINI$ AS STRING = "tasks/check-mini.json"
 DIM BROOM$ AS STRING = "tests/data/broom_light.json"
@@ -491,6 +493,34 @@ TESTKIT.EQ(idle_cmds, 0, "no input, no command")
 TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself: " + STR$(prog0) + " -> " + STR$(EKFIELD.PROGRESS()))
 TESTKIT.NEAR(SUM(got_w), spread * fill_window / 60, spread * fill_window / 60 * 0.05, "placed at the rate of chute and spreader")
 TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "and paid for at the values")
+
+' -------------------------------------------------------------- worker ray
+TESTKIT.SUITE("the worker ray: the tool aim of the worker view looking down")
+EKHEAD.INIT(mini, 1)
+DIM ray_pose AS MAP
+DIM ray_aim AS MAP
+DIM ray_d AS DOUBLE
+DIM ray_snap AS MAP
+FUNC AimAhead(pitch AS DOUBLE) AS DOUBLE
+    ray_snap = EKHEAD.SNAPSHOT()
+    ray_snap{"poses"}[0]{"pitch"} = pitch
+    EKHEAD.RESTORE(ray_snap)
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    ray_pose = EKHEAD.POSE(0)
+    ray_aim = EKHEAD.AIM(0)
+    IF NOT ray_aim{"hit"} THEN RETURN -1
+    RETURN -(ray_aim{"x"} - ray_pose{"pos"}[0]) * SIN(ray_pose{"yaw"}) - (ray_aim{"z"} - ray_pose{"pos"}[2]) * COS(ray_pose{"yaw"})
+ENDFUNC
+DIM eye_d AS DOUBLE = 1.6 / TAN(0.8)
+DIM own_d AS DOUBLE = EKTOOL.SHOULDER(0) / TAN(0.8)
+ray_d = AimAhead(-0.8)
+TESTKIT.ISTRUE(eye_d > EKTOOL.REACH(0) ANDALSO own_d < EKTOOL.REACH(0), "at a tilt of -0.8 the eye's point lies beyond reach, the shoulder's within")
+TESTKIT.NEAR(ray_d, own_d, 0.001, "the aim is where the ray from the shoulder meets the ground: " + STR$(ray_d))
+ray_d = AimAhead(-0.3)
+TESTKIT.NEAR(ray_d, EKTOOL.REACH(0), 0.001, "flatter, both lie beyond reach: held at the reach " + STR$(EKTOOL.REACH(0)))
+ray_d = AimAhead(0.1)
+TESTKIT.ISFALSE(ray_aim{"hit"}, "looking up: no ground")
 
 ' ------------------------------------------------------------- reach and stall
 TESTKIT.SUITE("the arm's reach and the stall guard")

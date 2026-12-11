@@ -29,7 +29,7 @@
 ' player's position.
 
 EXPORT MODULE EKHEAD
-IMPORT EKCMD, EKINPUT, EKBUILD, EKECON
+IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL
 
 DIM DT AS DOUBLE = 1 / 60
 DIM WALK_SPEED AS DOUBLE = 3.0
@@ -44,7 +44,8 @@ DIM BUTTON_LOOK AS INTEGER = 3
 DIM WALKER AS DOUBLE = 0.32
 DIM WALL_THICK AS DOUBLE = 0.4
 DIM SURFACE_STEPS AS INTEGER = 3
-DIM ARM_LEN AS DOUBLE = 0.58
+DIM WORKER_NEAR AS DOUBLE = 0.3
+DIM WORKER_LEVEL AS DOUBLE = -0.05
 
 DIM task AS MAP = {}
 DIM n_players AS INTEGER = 1
@@ -95,9 +96,10 @@ FUNC SurfaceY(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
     RETURN 0.0
 ENDFUNC
 
-' The ground point under the middle of the screen: where the eye ray meets
-' the dirt surface (from the flat floor, SURFACE_STEPS refinements).
-FUNC GroundAim(pose AS MAP) AS MAP
+' The ground point ahead of a pose: where the ray from high metres over the
+' feet, along yaw and pitch, meets the dirt surface (from the flat floor,
+' SURFACE_STEPS refinements). With high = EYE it is the middle of the screen.
+FUNC GroundAim(pose AS MAP, high AS DOUBLE) AS MAP
     DIM pos AS ARRAY = pose{"pos"}
     DIM yaw AS DOUBLE = pose{"yaw"}
     DIM pitch AS DOUBLE = pose{"pitch"}
@@ -108,7 +110,7 @@ FUNC GroundAim(pose AS MAP) AS MAP
     DIM z AS DOUBLE = 0.0
     DIM k AS INTEGER
     FOR k = 0 TO SURFACE_STEPS
-        DIM reach AS DOUBLE = MAX([0.0, pos[1] + EYE - ground]) / -dy * COS(pitch)
+        DIM reach AS DOUBLE = MAX([0.0, pos[1] + high - ground]) / -dy * COS(pitch)
         x = pos[0] - SIN(yaw) * reach
         z = pos[2] - COS(yaw) * reach
         ground = SurfaceY(x, z)
@@ -117,44 +119,38 @@ FUNC GroundAim(pose AS MAP) AS MAP
     RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "u": cell[0], "v": cell[1]}
 ENDFUNC
 
-' How far the tool of player p reaches along the ground, as the view's loop
-' holds it: the task's reach less a tenth, at most the arm and the tool from
-' the shoulder of the working stance (EKWALK.ARM_REACH and the tool model
-' of EKWALK.TOOL_MODEL, which is drawn by look.tools or by the radius).
-FUNC ToolReach(p AS INTEGER) AS DOUBLE
-    DIM tool AS MAP = EKCMD.PLAYER(p){"tool"}
-    DIM model$ AS STRING = ""
-    DIM t AS MAP = EKCMD.TASK()
-    IF TYPEOF(t{"look"}) = "OBJECT" ANDALSO TYPEOF(t{"look"}{"tools"}) = "ARRAY" THEN
-        DIM entry AS VARIANT
-        FOR EACH entry IN t{"look"}{"tools"}
-            DIM need$ AS STRING = entry{"owned"} ?? ""
-            IF need$ = "" ORELSE EKECON.OWNED(need$) = 1 THEN model$ = entry{"model"}
-        NEXT entry
+' The tool aim of the worker view (EKLOOP's WorkerAim): the camera's point
+' while it lies WORKER_NEAR or more in front of the feet and within reach,
+' else, looking down, the point the worker's own ray meets: from the
+' shoulder of the working stance along yaw, tilted by pitch.
+FUNC WorkerAim(pose AS MAP, cam AS MAP, reach AS DOUBLE) AS MAP
+    DIM fx AS DOUBLE = -SIN(pose{"yaw"})
+    DIM fz AS DOUBLE = -COS(pose{"yaw"})
+    IF cam{"hit"} THEN
+        DIM dx AS DOUBLE = cam{"x"} - pose{"pos"}[0]
+        DIM dz AS DOUBLE = cam{"z"} - pose{"pos"}[2]
+        IF dx * fx + dz * fz >= WORKER_NEAR ANDALSO SQR(dx * dx + dz * dz) <= reach THEN RETURN cam
     ENDIF
-    IF model$ = "" ANDALSO TYPEOF(tool{"model"}) = "STRING" THEN model$ = tool{"model"}
-    IF model$ = "" THEN
-        DIM r AS DOUBLE = tool{"radius"} ?? 0.2
-        model$ = IIF(r >= 1.2, "vacuum", IIF(r >= 0.4, "broom", "toothbrush"))
-    ENDIF
-    DIM len_t AS DOUBLE = 0.47
-    IF model$ = "broom" THEN len_t = 1.2
-    IF model$ = "vacuum" THEN len_t = 0.97
-    IF model$ = "shovel" THEN len_t = 0.8
-    DIM shoulder_h AS DOUBLE = 1.62 - IIF(len_t < 0.7, 0.62, 0.18) - 0.36
-    DIM span AS DOUBLE = ARM_LEN + len_t
-    RETURN MIN([(tool{"reach"} ?? 3) * 0.9, SQR(span * span - shoulder_h * shoulder_h) * 0.9])
+    IF pose{"pitch"} >= WORKER_LEVEL THEN RETURN cam
+    DIM own AS MAP = GroundAim(pose, EKTOOL.SHOULDER(0))
+    IF own{"hit"} THEN RETURN own
+    RETURN cam
 ENDFUNC
 
-' The aim of player p for the next frame (AIM_WITHIN of the view's loop).
+' The aim of player p for the next frame as the view's loop makes it: the
+' worker ray for player 0 in the worker view, then AIM_WITHIN EKTOOL.REACH
+' outside build mode.
 FUNC AimOf(p AS INTEGER) AS MAP
-    DIM a AS MAP = GroundAim(poses[p])
-    IF NOT a{"hit"} ORELSE (EKINPUT.UI(p){"build_mode"} ?? FALSE) THEN RETURN a
+    DIM ui AS MAP = EKINPUT.UI(p)
+    DIM a AS MAP = GroundAim(poses[p], EYE)
+    IF ui{"build_mode"} ?? FALSE THEN RETURN a
+    DIM reach AS DOUBLE = EKTOOL.REACH(p)
+    IF p = 0 ANDALSO (ui{"view"} ?? "worker") = "worker" THEN a = WorkerAim(poses[p], a, reach)
+    IF NOT a{"hit"} THEN RETURN a
     DIM pos AS ARRAY = poses[p]{"pos"}
     DIM dx AS DOUBLE = a{"x"} - pos[0]
     DIM dz AS DOUBLE = a{"z"} - pos[2]
     DIM d AS DOUBLE = SQR(dx * dx + dz * dz)
-    DIM reach AS DOUBLE = ToolReach(p)
     IF d <= reach THEN RETURN a
     DIM x AS DOUBLE = pos[0] + dx * reach / d
     DIM z AS DOUBLE = pos[2] + dz * reach / d
@@ -242,7 +238,7 @@ SUB PosesFromWorld()
         DIM pose AS MAP = {"pos": pl{"pos"} + 0.0, "yaw": pl{"yaw"} * 1.0, "pitch": pl{"pitch"} * 1.0}
         poses = APPEND(poses, [pose])
         sent = APPEND(sent, [[pose{"pos"}[0], pose{"pos"}[1], pose{"pos"}[2], pose{"yaw"}]])
-        aims = APPEND(aims, [GroundAim(pose)])
+        aims = APPEND(aims, [GroundAim(pose, EYE)])
         inside = APPEND(inside, DEPOT_AT$(pose{"pos"}[0], pose{"pos"}[2]))
         devices = APPEND(devices, [Idle()])
     NEXT p
