@@ -232,7 +232,7 @@ FUNC Rings(rng AS INTEGER) AS ARRAY
     RETURN (0.05 + wave * wave * CLAMP(1.2 - rr, 0.2, 1)) * (0.8 + 0.4 * Smooth(rng, 12, 12, 2))
 ENDFUNC
 
-' A few soft heaps of different size, each a separable Gaussian, their
+' Six to eleven soft heaps of different size, each a separable Gaussian, their
 ' slopes broken up by noise.
 FUNC Patches(rng AS INTEGER) AS ARRAY
     DIM w AS ARRAY = ZEROS([nx, nz]) + 0.03

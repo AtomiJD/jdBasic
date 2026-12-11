@@ -19,6 +19,7 @@ TESTKIT.SUITE("the task files load")
 DIM a AS MAP = LoadTask("tasks/check-a.json")
 DIM b AS MAP = LoadTask("tasks/check-b.json")
 DIM mini AS MAP = LoadTask("tasks/check-mini.json")
+DIM snow AS MAP = LoadTask("tasks/showcase-snow.json")
 TESTKIT.EQ(a{"mode"}, "clear", "check-a clears")
 TESTKIT.EQ(b{"mode"}, "fill", "check-b fills")
 TESTKIT.EQ(mini{"field"}{"total"}, 2000, "check-mini holds 2,000 units")
@@ -88,6 +89,14 @@ sp{"spawn"} = [[0, 1, 2]]
 TESTKIT.EQ(EKTASK.CHECK(sp), "spawn[0]: must be two numbers [x, z]", "a point needs x and z")
 sp{"spawn"} = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
 TESTKIT.EQ(LEN(EKTASK.SPAWN(sp)), 5, "more than 4 stated points are all kept")
+
+TESTKIT.SUITE("showcase-snow: a task that is only data")
+TESTKIT.EQ(snow{"mode"}, "clear", "it clears a field")
+TESTKIT.EQ(snow{"materials"}[3]{"tier"}, 2, "ice-block is compacted twice")
+TESTKIT.ISTRUE(snow{"materials"}[3]{"derived"}, "its value is derived")
+TESTKIT.NEAR(snow{"materials"}[3]{"value"}, 0.75 * 8 * 1.5, 0.000000001, "snowball value x ratio 8 x tier_bonus 1.5 = 9")
+TESTKIT.EQARRAY(snow{"spawn"}, [[-20, 0], [-20, 1.5], [-20, -1.5], [-20, 3]], "spawn left out: 1 m beyond the melt pit, towards the field")
+TESTKIT.EQARRAY(EKTASK.BUILD_GRID(snow), [-26, -26, 52, 52], "a 40 m field with margin 6 builds on 52 x 52 cells")
 
 TESTKIT.SUITE("values climb with each compaction")
 TESTKIT.EQ(a{"materials"}[0]{"tier"}, 0, "a raw material is tier 0")
@@ -199,7 +208,7 @@ TESTKIT.ISTRUE(STARTSWITH(EKTASK.CHECK(t), "depots[0].position: zone lies outsid
 
 TESTKIT.SUITE("no module names a material")
 DIM ids AS ARRAY = []
-DIM tasks AS ARRAY = [a, b, mini]
+DIM tasks AS ARRAY = [a, b, mini, snow]
 DIM k AS INTEGER = 0
 FOR i = 0 TO LEN(tasks) - 1
     FOR k = 0 TO LEN(tasks[i]{"materials"}) - 1
@@ -215,7 +224,7 @@ FOR i = 0 TO LEN(files) - 1
         IF INSTR(text$, CHR$(34) + ids[k] + CHR$(34)) >= 0 THEN hits = APPEND(hits, files[i] + ": " + ids[k])
     NEXT k
 NEXT i
-TESTKIT.EQ(JOIN(hits, ", "), "", "no module holds a material id of the three tasks as a literal")
+TESTKIT.EQ(JOIN(hits, ", "), "", "no module holds a material id of the four tasks as a literal")
 TESTKIT.ISTRUE(LEN(files) >= 3, "the scan saw the modules")
 
 PRINT TESTKIT.REPORT()

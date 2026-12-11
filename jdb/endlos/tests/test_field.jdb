@@ -82,7 +82,7 @@ DIM f1 AS ARRAY
 DIM f2 AS ARRAY
 DIM amt AS ARRAY
 
-TESTKIT.SUITE("distributions hold the total in whole units")
+TESTKIT.SUITE("distributions hold the total in steps of 1/64 unit")
 FOR k = 0 TO LEN(kinds) - 1
     EKFIELD.INIT(Variant(mini, kinds[k], 5, "clear"))
     f1 = FLATTEN(EKFIELD.AMOUNT())
@@ -450,6 +450,34 @@ TESTKIT.EQ(bot[1], 1, "rows 0.5 m apart reach progress 1 exactly")
 bot = MiniBot(mini, 1.5)
 PRINT "MEASURE check-mini, rows 1.5 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
 TESTKIT.EQ(bot[1], 1, "rows 1.5 m apart, wider than the rake, still reach progress 1")
+
+TESTKIT.SUITE("showcase-snow: a large field from data alone")
+DIM snow AS MAP = LoadTask("tasks/showcase-snow.json")
+DIM snow_t0 AS DOUBLE = TICK()
+EKFIELD.INIT(snow)
+DIM snow_ms AS DOUBLE = TICK() - snow_t0
+PRINT "MEASURE init 160x160 patches: "; ROUND(snow_ms, 2); " ms"
+TESTKIT.EQARRAY(EKFIELD.DIMS(), [160, 160, 0.25, -20, -20], "160 x 160 cells of 0.25 m, centred")
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 400000, "the field holds the total exactly")
+TESTKIT.EQ(LEN(EKFIELD.FINDS()), 8, "the hidden rule draws field.finds finds")
+DIM snow_tool AS MAP = snow{"tool"}
+DIM snow_rng AS INTEGER = RNG.NEW(5)
+DIM snow_paid AS DOUBLE = 0
+cargo = [0, 0, 0, 0]
+FOR i = 1 TO 600
+    cargo = EKFIELD.WORK(-20 + 40 * RNG.NEXT(snow_rng), -20 + 40 * RNG.NEXT(snow_rng), snow_tool{"radius"}, snow_tool{"rate"} / 60, cargo, snow_tool{"capacity"}, "p0")
+    IF i MOD 97 = 0 THEN
+        r = EKFIELD.SETTLE_FOR("p0", cargo, snow_tool{"capacity"}, "melt-pit")
+        snow_paid = snow_paid + Units(r{"paid"})
+        cargo = r{"load"}
+    ENDIF
+NEXT i
+RNG.FREE(snow_rng)
+TESTKIT.NEAR((FieldUnits() + Units(cargo) + snow_paid) / 400000, 1, 0.0000002, "field + cargo + paid stays the total over 600 strokes")
+TESTKIT.EQ(EKFIELD.LEDGER(){"paid"}, snow_paid, "the ledger counts what the melt pit paid")
+got = EKFIELD.WORK(0, 0, 40, 1000000, [0, 0, 0, 0], 1000000)
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 0, "a circle over the whole field with rate to spare clears it")
+TESTKIT.EQ(EKFIELD.PROGRESS(), 1, "and the task is done")
 
 TESTKIT.SUITE("cost on check-a")
 EKFIELD.INIT(a)

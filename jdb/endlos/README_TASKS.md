@@ -1,0 +1,456 @@
+# Creating a new task
+
+A task in endlos is one JSON file in `tasks/`. It holds the field, the
+materials, the tool, the depots, the factory parts and the upgrades.
+No module names a material or a task, so a new task needs no code.
+`tests/test_task.jdb` checks this by scanning every module for the
+material ids of all task files.
+
+The authoring loop:
+
+1. Write or change the file.
+2. Run `tools/taskcheck.jdb` on it.
+3. Read the error, or the report and its warnings.
+4. Repeat until it says `OK`.
+
+```
+cd jdb/endlos
+jdBasic tools/taskcheck.jdb tasks/my-task.json
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | valid, no warnings |
+| 1 | invalid: the error as `block.field: reason`, with line and column in the file |
+| 2 | valid, with warnings |
+
+The game loads a task with `EKTASK.LOAD(path$)`. The result is either
+`{"ok": TRUE, "task": t}` with every default filled in, or
+`{"ok": FALSE, "error": "..."}`. `taskcheck` uses the same call, so a file
+it accepts is a file the game accepts.
+
+## Units, loads and money
+
+- **Field units.** The field holds `field.total` field units, spread over
+  the cells by the distribution. It is stored in steps of 1/64 unit, and
+  the sum is the total exactly.
+- **Load units.** Taking from the field splits what is taken by the
+  materials' `share`. A load (an inventory, a belt segment, a factory
+  buffer) holds load units per material. One unit of a material stands for
+  `units` field units, so the field units in a load are
+  `SUM(load * units)`.
+- **Capacity.** `tool.capacity` and part capacities count load units
+  (`SUM(load)`).
+- **Money.** A delivered unit of a material earns its `value`. Per field
+  unit, a material is worth `value / units`.
+- **Rate.** `tool.rate` and the part rates count field units per second.
+
+## Key reference
+
+Keys marked *required* must be present. Every other key gets the default
+listed, and `LOAD` writes it into the task, so callers never test for a
+missing key. An undeclared key is an error that names it, for example
+`materials[0].colour: not declared`.
+
+### Top level
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `id` | text, *required* | | the task's id |
+| `title` | text, *required* | | shown to the player (German) |
+| `mode` | text, *required* | | `"clear"` or `"fill"`, see "The two modes" |
+| `field` | map, *required* | | see below |
+| `materials` | list, *required* | | at least one; see below |
+| `tool` | map, *required* | | the hand tool every player starts with |
+| `depots` | list, *required* | | at least one |
+| `parts` | list | `[]` | the factory catalog |
+| `upgrades` | list | `[]` | the shop |
+| `prebuilt` | list | `[]` | parts that stand on the build grid at the start |
+| `refund` | number | `0.5` | 0..1: the share of a part's price paid back when it is removed |
+| `rule` | text | `""` | `""` or `"hidden"`, see "Rules" |
+| `build` | map | `{"margin": 6}` | `margin` >= 0: metres of build area around the field |
+| `economy` | map | `{"tier_bonus": 1.5}` | `tier_bonus` >= 1, see "Value progression" |
+| `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
+| `look` | map | `{}` | colours for the scene, see "Look" |
+
+### field
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `cells` | `[nx, nz]`, *required* | | two whole numbers >= 2 |
+| `cell_size` | number, *required* | | > 0, metres per cell |
+| `total` | number, *required* | | a whole number > 0: field units in the whole field |
+| `distribution` | text, *required* | | `"noise"` (dust drifts and ridges, dust along the walls), `"rings"` (concentric ridges around a point near the middle), `"patches"` (6 to 11 soft heaps), `"uniform"` (the same in every cell) |
+| `seed` | whole number, *required* | | the same seed gives the same field |
+| `origin` | `[x0, z0]` | the corner that centres the field on 0, 0 | lower corner of cell (0, 0) in metres |
+| `max_height` | number | `0.6` | > 0: metres the fullest cell is drawn at |
+| `finds` | whole number | `6` | 0..cells: how many finds the `"hidden"` rule hides |
+
+Cell (i, j) covers x from `x0 + i * cell_size` and z from
+`z0 + j * cell_size`.
+
+### materials[k]
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `id` | text, *required* | | unique, not empty |
+| `name` | text | the id | shown to the player |
+| `value` | number | derived (see below) | >= 0: money per unit. Required unless a compactor makes this material |
+| `color` | `[r, g, b]`, *required* | | three numbers 0..255 |
+| `share` | number, *required* | | 0..1, and all shares sum to 1. The part of the field this material makes up; a compacted material has share 0 |
+| `units` | number | `1` | > 0: field units one unit stands for. A compactor's output must have `ratio x` its input's units |
+| `tier` | whole number | written by `LOAD` | 0 for a raw material, +1 for each compaction |
+| `derived` | true/false | written by `LOAD` | true when `value` was computed, not stated |
+
+### tool
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `name` | text, *required* | | shown to the player; an upgrade may rename it |
+| `radius` | number, *required* | | > 0, metres of the circle the tool works |
+| `rate` | number, *required* | | >= 0, field units per second |
+| `capacity` | number, *required* | | > 0, load units the player carries |
+| `reach` | number | `3` | > 0, metres from the player to the aim point |
+
+### depots[k]
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `id` | text, *required* | | unique |
+| `name` | text | (none) | shown to the player |
+| `position` | `[x, y, z]`, *required* | | centre of the zone; the zone must lie inside the build area |
+| `size` | `[sx, sy, sz]`, *required* | | three numbers > 0: the zone a player walks into to deliver |
+| `stock` | number | `-1` | fill mode: field units the depot can hand out, -1 for no limit |
+
+### parts[k]
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `id` | text, *required* | | unique |
+| `name` | text | the id | shown to the player |
+| `kind` | text, *required* | | `"collector"`, `"belt"`, `"sorter"` or `"compactor"` |
+| `price` | number, *required* | | >= 0 |
+| `footprint` | `[w, d]`, *required* | | two whole numbers >= 1, build cells |
+| `rate` | number | | > 0; required for every kind except `belt` |
+| `radius` | number | | > 0; required for a `collector` |
+| `speed` | number | | > 0; required for a `belt` |
+| `capacity` | number | | > 0 when given |
+| `filter` | text | | required for a `sorter`: a material id |
+| `input`, `output` | text | | required for a `compactor`: two different material ids |
+| `ratio` | number | | required for a `compactor`: a whole number >= 2, input units per output unit |
+| `bonus` | number | `economy.tier_bonus` | >= 1, this compactor's value factor |
+| `unlock` | text | `""` | an upgrade id; the part can be built once that upgrade is owned, `""` from the start |
+
+What each kind does in the factory (stations, ports, jams) is defined in
+`CONTRACT.md`. In short: a collector works the field around itself like a
+tool, a belt carries loads, a sorter sends its `filter` material out to
+the side, and a compactor turns `ratio` units of `input` into one unit of
+`output`.
+
+### upgrades[k]
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `id` | text, *required* | | unique |
+| `name` | text | the id | shown in the shop |
+| `price` | number, *required* | | >= 0 |
+| `requires` | text | `""` | an upgrade that must be owned first; no cycles |
+| `sets` | map | `{}` | path -> new value, applied when bought |
+
+The paths `sets` accepts:
+
+| Path | Value |
+| --- | --- |
+| `tool.name` | a text |
+| `tool.radius`, `tool.capacity`, `tool.reach` | a number > 0 |
+| `tool.rate` | a number >= 0 |
+| `parts.<part id>.<price, radius, rate, speed, capacity or bonus>` | a number >= 0 |
+| `materials.<material id>.value` | a number >= 0 |
+| `economy.tier_bonus` | a number >= 1 |
+
+A `tool.*` path changes the tool of every player. After every purchase,
+the values of the compacted materials are derived again.
+
+### prebuilt[k]
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `part` | text, *required* | | a part id |
+| `u`, `v` | whole numbers, *required* | | build cell, 0..nu-1 and 0..nv-1 |
+| `rot` | whole number | `0` | 0..3 quarter turns |
+
+The build grid has cells of 1 m and covers the field plus `build.margin`
+on every side. `EKTASK.BUILD_GRID(t)` answers `[bx0, bz0, nu, nv]`:
+
+- `bx0 = x0 - margin` and `bz0 = z0 - margin`
+- `nu = CEIL(nx * cell_size + 2 * margin)`, and `nv` likewise along z
+- cell (u, v) has its lower corner at (bx0 + u, bz0 + v)
+
+`EKTASK.BUILD_AREA(t)` is the extent of that grid,
+`[bx0, bz0, bx0 + nu, bz0 + nv]`. Depot zones and spawn points must lie
+inside it.
+
+## Value progression
+
+A raw material states its `value`. A material made by a compactor may
+leave `value` out, and then `LOAD` computes it from its input:
+
+    value(output) = value(input) * ratio * bonus
+
+`bonus` is the compactor's own `bonus`, else `economy.tier_bonus`. `LOAD`
+writes the resolved `value`, the `tier` and `derived` into every material.
+
+A stated value is allowed but must pay: `value(output) >= ratio *
+value(input)`. Otherwise the error is
+`materials[k].value: below ratio x input value`. A material that no
+compactor makes and that has no value is
+`materials[k].value: required (no compactor makes <id>)`.
+
+Worked example: `tasks/check-a.json`, numbers from `taskcheck`.
+
+| Material | units | tier | value | per field unit |
+| --- | --- | --- | --- | --- |
+| dust | 1 | 0 | 0.01 (stated) | 0.01 |
+| bale (press: 100 dust) | 100 | 1 | 2.0 (stated, >= 100 x 0.01 = 1.0) | 0.02 |
+| brick (stacker: 4 bales) | 400 | 2 | 2.0 x 4 x 1.5 = 12 (derived) | 0.03 |
+
+The upgrade `up-market` sets `materials.bale.value` to 2.6 and
+`economy.tier_bonus` to 1.8. After it, brick is worth
+2.6 x 4 x 1.8 = 18.72, which is `taskcheck`'s "all upgr." column.
+Compacting pays at every tier: dust sold raw brings 0.01 per field unit,
+and as brick 0.03, or 0.0468 after `up-market`.
+
+## The two modes
+
+- **`"clear"`.** The field starts with the distribution and the goal is
+  an empty field. The tool takes from the field into the player's load. A
+  depot takes the whole load and pays every unit at its value.
+- **`"fill"`.** The field starts empty and the goal is the distribution.
+  A depot fills the load up to the capacity, in the proportions of the
+  shares, drawing on its `stock` when it has one. The tool places the load
+  into the field. At the next depot visit, the player is paid for exactly
+  the units their tool placed since the last visit, at the same values as
+  in clear mode.
+
+The same `WORK` runs in both modes: it moves cells towards the target.
+`PROGRESS` goes from 0 to 1, and the task ends at 1.
+
+## Rules
+
+| `rule` | Effect |
+| --- | --- |
+| `""` | nothing extra |
+| `"hidden"` | `field.finds` cells hold a find, drawn from the seed. A find is revealed once its cell has come within 10 % of its start distance to the target. Nothing else changes. |
+
+Any other value is refused, for example
+`rule: unknown rule regrow (known: hidden)`. There is no `"regrow"` rule.
+
+## Spawn
+
+`spawn` lists start points `[x, z]` in metres. `LOAD` always returns at
+least 4 points, one per player slot:
+
+- **Left out.** The first point lies 1 m beyond the first depot's zone, on
+  the side that faces the field centre. The others stand beside it at
+  offsets 0, +1.5, -1.5 and +3 m, along z when the depot faces the field
+  along x, otherwise along x.
+- **Fewer than 4 points given.** The missing points stand beside the
+  first one at the same offsets.
+- **More than 4 points given.** All of them are kept.
+
+Every point, filled in or given, must lie inside the build area and
+outside every depot zone. The errors are:
+
+- `spawn[1]: outside the build area x -10..10, z -10..10`
+- `spawn[0]: inside the zone of depot bin`
+- `spawn[3] (filled): ...` for a point `LOAD` filled in
+
+A default spawn can fail too: a depot in a corner of the build area pushes
+the sideways points out of it. Give the points by hand then.
+
+## Look
+
+`look` is a free map of colours for the scene, for example
+`{"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}`.
+The rules never read it; the view does (see `CONTRACT.md`).
+
+## What taskcheck reports
+
+For a valid task, `taskcheck` prints:
+
+1. The header: mode, field size, tool, depots, spawn.
+2. Materials: share, units, tier, value, value per field unit, derived,
+   and the value after all upgrades.
+3. Money: the field total sold as collected (tier 0) and fully compacted,
+   each with the start values and after all upgrades.
+4. Pace with the hand tool alone, for one player walking 3 m/s:
+   - Work time is the larger of `total / rate` and one sweep,
+     `covered area / (2 * radius * 3 m/s)`.
+   - Trips are `total in load units / capacity`. Each trip walks to the
+     nearest depot and back, less the tool's reach, from the average place
+     of the work.
+   - This is an estimate. On `check-mini` it says 24.7 s, and a bot that
+     rakes rows 1 m apart takes 21.6 s.
+5. Money per minute.
+6. The upgrade tree, indented. Each upgrade shows its price, the sum of
+   its price and everything it requires, and the minute it becomes
+   affordable with the hand tool.
+7. For every part, the chain of upgrades that unlocks it.
+
+Warnings, each printed with its numbers:
+
+- **An upgrade nobody can buy.** Its price plus everything it requires
+  exceeds what the whole field yields fully compacted after all upgrades.
+- **A part that cannot pay for itself.**
+  - Collector: placed at the best spot of the start field, its radius
+    holds less value than its price.
+  - Compactor: compacting all the field units of its input's chain gains
+    less than its price.
+- **A depot far from the work.** Half the work lies farther from every
+  depot than half the field diagonal, and at least 10 m.
+- **A capacity below one stroke.** One stroke is `rate / 60` field units
+  in load units, checked for the tool as given and after all upgrades.
+- **Fill mode, not enough stock.** Every depot has a stock, and together
+  they hold less than `field.total`.
+
+## Walkthrough: from check-mini to a new task
+
+The outputs below are real runs.
+
+**1. Copy and rename.**
+
+```
+cp tasks/check-mini.json tasks/my-task.json
+```
+
+Set `"id": "my-task"` and `"title": "Hof fegen"`, then run:
+
+```
+$ jdBasic tools/taskcheck.jdb tasks/my-task.json
+Hof fegen  [my-task]
+  mode clear, 8.00 x 8.00 m (16 x 16 cells of 0.5 m), patches, seed 3, rule none
+  tool Rechen: radius 0.75 m, rate 360 units/s, capacity 300, reach 3 m
+  depot compost-bin at [6, 0, 0], zone [2, 2, 2]
+  spawn [[4,0],[4,1.5],[4,-1.5],[4,3]]
+
+Materials (value per unit; per field unit = value / units)
+  id          name              share  units tier     value  /field u  derived  all upgr.
+  leaves      Laub               0.85      1    0    0.0500    0.0500  no          0.0500
+  twigs       Zweige             0.15      1    0    0.0800    0.0800  no          0.0800
+
+Money the field can yield (field total 2000 units)
+  sold as collected (tier 0):         109.00   after all upgrades       109.00
+  fully compacted:                    109.00   after all upgrades       109.00
+
+Pace with the hand tool alone (one player, walking 3 m/s)
+  taking by rate:           5.6 s   (total / rate)
+  one sweep:               14.2 s   (64.0 m2 of work / (1.50 m swath x 3 m/s))
+  trips:                      7     (2000.0 load units / capacity 300)
+  walking:                 10.5 s   (each trip 4.5 m there and back; work lies 4.8 m from a depot, median)
+  in all:                  24.7 s   (0.4 min, the sweep binds)
+  money per minute:      264.75     (tier 0 values)
+
+Upgrades                                     price with req.   affordable with the hand tool
+  up-blower (Laubsauger bauen)                  30        30   after 0.1 min
+
+Parts and how they are unlocked
+  collector (collector, 40)         up-blower  (upgrades 30)
+  belt (belt, 1)                    from the start
+
+WARNINGS (1)
+  - parts[0] collector: at the best spot its radius 1.5 m reaches 507 field units, worth at most 27.62, less than its price 40
+```
+
+Exit code 2. The task is valid, but its collector can never earn its
+price. That holds for `check-mini` itself too.
+
+**2. A mistake.** Write `"colour"` instead of `"color"` in the second
+material:
+
+```
+$ jdBasic tools/taskcheck.jdb tasks/my-task.json
+INVALID tasks/my-task.json
+  materials[1].color: required
+  at line 8, column 5
+```
+
+Exit code 1. The required key is reported first, at the start of the
+object that lacks it. Put `"color"` back.
+
+**3. A compactor chain.** Add a material without a value, a compactor
+that makes it, and an upgrade that unlocks the compactor:
+
+```json
+{"id": "leaf-bag", "name": "Laubsack", "color": [90, 110, 60], "share": 0, "units": 20}
+```
+
+```json
+{"id": "bagger", "name": "Laubpresse", "kind": "compactor", "price": 25, "footprint": [2, 2],
+ "input": "leaves", "output": "leaf-bag", "ratio": 20, "rate": 10, "unlock": "up-bagger"}
+```
+
+```json
+{"id": "up-bagger", "name": "Laubpresse bauen", "price": 40, "requires": "up-blower"}
+```
+
+`units` is 20 because one bag holds 20 leaves (`ratio` x 1). The report
+now shows the derived value, 0.05 x 20 x 1.5 = 1.5, the higher money
+ceiling, and the new branch of the tree (excerpt):
+
+```
+  leaf-bag    Laubsack           0.00     20    1    1.5000    0.0750  yes         1.5000
+...
+  fully compacted:                    151.50   after all upgrades       151.50
+...
+  up-blower (Laubsauger bauen)                  30        30   after 0.1 min
+    up-bagger (Laubpresse bauen)                40        70   after 0.3 min
+...
+  bagger (compactor, 25)            up-blower -> up-bagger  (upgrades 70)
+
+WARNINGS (1)
+  - parts[0] collector: at the best spot its radius 1.5 m reaches 507 field units, worth at most 38.39, less than its price 40
+```
+
+The collector can now earn more (38.39, because its leaves can be bagged),
+but still less than its price.
+
+**4. Fix the warning.** Lower the collector's price to 25 and run again.
+The report ends with:
+
+```
+  collector (collector, 25)         up-blower  (upgrades 30)
+  belt (belt, 1)                    from the start
+  bagger (compactor, 25)            up-blower -> up-bagger  (upgrades 70)
+
+OK, no warnings
+```
+
+Exit code 0. The task is finished: the game loads it with
+`EKTASK.LOAD("tasks/my-task.json")`.
+
+To keep it as a tested task, also load it in `tests/test_task.jdb` and add
+it to the list in the suite "no module names a material".
+`tasks/showcase-snow.json` is a complete example:
+
+- clearing snow on a 40 x 40 m yard
+- powder snow -> snowball -> ice block over three tiers
+- two depots
+- the tool family Handfeger, Schneeschieber, Schneefräse
+- the `hidden` rule
+- `spawn` left to the default
+
+## Errors you will meet
+
+Every error reads `block.field: reason`. Some examples, all from
+`tests/bad/`:
+
+| Error | Cause |
+| --- | --- |
+| `materials: shares must sum to 1, got 0.95` | shares do not add up |
+| `materials[1].share: must be between 0 and 1` | a share out of range |
+| `parts[0].ratio: units of bale (40) must be ratio x units of leaves (50 x 1)` | output units do not match the ratio |
+| `materials[0].id: compactor cycle leaves -> bale -> leaves` | a compactor chain that loops |
+| `upgrades[0].requires: cycle up-a -> up-b -> up-a` | requirements that loop |
+| `upgrades[0].sets: unknown path tool.raduis` | a misspelt path in `sets` |
+| `depots[0].position: zone lies outside the build area x -10..10, z -10..10` | a depot off the build grid |
+| `json: the text does not parse whole (a missing comma or a repeated key)` | `taskcheck` adds the place, for example `line 7, column 3: a comma is missing before this` |
