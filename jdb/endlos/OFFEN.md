@@ -45,4 +45,6 @@
 - #1642 JSON.PARSE accepts malformed JSON silently. EKTASK and EKSAVE guard against it.
 - #1643 SCHEMA treats a field map with key "kind" as a built schema.
 - #1644 -c: string array from JSON.PARSE plus "" stringifies as one string.
-- A key press and release within one frame is not seen by TAPE (not filed yet).
+- A key press and release within one frame: solved in EKINPUT through ON "KEYDOWN" / "MOUSEDOWN" (TAPE calls them per event). Untested in a real window.
+- TAPE cannot carry gamepad state, so a recording with a pad does not replay (jdBasic ticket).
+- regrow conserves the field total, so clear-mode progress cannot drop under it; cleared cells get dirty again instead. Counting progress by clean cells is the option if that is wanted.

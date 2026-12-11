@@ -342,3 +342,17 @@ EKSOUND.RENDER(name$, variant, seed) AS ARRAY  one generator, deterministic per 
 
 `EKFIELD.AMOUNT_AT(x, z) AS DOUBLE` gives the amount under a point (footstep surface).
 `EKCMD.WOULD_DELIVER(p, depot$) AS INTEGER` is the loop's test before sending `deliver`.
+
+## Input events and settings
+
+EKINPUT owns `ON "KEYDOWN"` and `ON "MOUSEDOWN"` (a press and release inside one
+frame still acts). No other module registers them; a module that needs them asks
+EKINPUT. `EKINPUT.LOAD_SETTINGS(path$) AS STRING` reads the optional
+`settings.json` beside main.jdb and answers "" or the first error. A pad enters as
+`dev{"pad"}` through `TRANSLATE`, live through `READ_DEVICES`, in bots and replays
+through `EKINPUT.PAD_FEED`. Escape is the `back_out` action: it closes the shop,
+else drops a drag, else leaves build mode, else nothing. Quitting is not Escape.
+
+`EKFIELD.TICK_RULE(dt)` runs once per world tick inside EKCMD.TICK, after
+EKFAB.ADVANCE. `EKFIELD.DIRTY_RECTS()` and `AMOUNT_RECT(i0, j0, i1, j1)` are
+read-only for EKVIEW; EKVIEW is the only caller of DIRTY_RECTS (it resets).
