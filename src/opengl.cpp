@@ -5,6 +5,9 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define NOMINMAX
 #ifdef _WIN32
@@ -221,6 +224,9 @@ static void destroy_gl_window() {
     if (g_gl_window) {
         SDL_DestroyWindow(g_gl_window);
         g_gl_window = nullptr;
+#ifdef __EMSCRIPTEN__
+        EM_ASM({ if (Module.onScreenClose) Module.onScreenClose(); });
+#endif
     }
     g_gl_funcs_loaded = false;
 }
@@ -407,6 +413,11 @@ void register_opengl_builtins(VM& vm) {
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,   24);
 
+#ifdef __EMSCRIPTEN__
+        // The page shows its canvas before the context binds to it; a hidden
+        // canvas gives the window a size of 0.
+        EM_ASM({ if (Module.onScreenOpen) Module.onScreenOpen($0, $1); }, w, h);
+#endif
         g_gl_window = SDL_CreateWindow(title.c_str(), w, h,
                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
         if (!g_gl_window)

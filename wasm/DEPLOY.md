@@ -16,7 +16,7 @@ Tracked in git (source):
 
 Generated / vendored, NOT in git (see `.gitignore`); assemble these before deploying:
 
-- `jdbasic.js`, `jdbasic.wasm`: the runtime (core + GFX + ImGui + SQLite + FX), demos + default font embedded
+- `jdbasic.js`, `jdbasic.wasm`: the runtime (core + GFX + ImGui + SQLite + FX + the SCENE 3D engine on WebGL2), demos + default font embedded
 - `vendor/xterm/`: `xterm.js`, `xterm.css`, `addon-fit.js`
 - `vendor/monaco/vs/`: Monaco editor 0.45.0 (`min/vs` tree, includes the worker)
 - `vendor/fonts/`: Fira Code woff2 + `fira-code.css`
@@ -25,9 +25,12 @@ Generated / vendored, NOT in git (see `.gitignore`); assemble these before deplo
 
 1. Build the runtime (on the Emscripten host, e.g. cortex):
 
-       ./build_wasm.sh            # emits build_wasm/jdbasic.{js,wasm}
+       OPENGL=1 ./build_wasm.sh   # emits build_wasm/jdbasic.{js,wasm}; OPENGL=1 adds SCENE
 
-   Copy `jdbasic.js` and `jdbasic.wasm` into `wasm/`.
+   Copy `jdbasic.js` and `jdbasic.wasm` into `wasm/`, and set the build number
+   as the mark in `index.html` (`jdbasic.js?v=b133` and the `locateFile` line
+   in `createJdBasic`), so a browser that has the old page cached loads the new
+   `.js` and `.wasm` together.
 
 2. Vendor the front-end libs:
 
@@ -49,3 +52,6 @@ Generated / vendored, NOT in git (see `.gitignore`); assemble these before deplo
   baked into the `.wasm`, so the `programs/` folder does not need uploading.
 - Graphics/audio need a user gesture (the page's Run click) before the browser
   starts WebGL/WebAudio; the IDE handles that automatically.
+- `?prog=<name>` opens the page with a program loaded and running, e.g.
+  `index.html?prog=scene_wave` for the SCENE demo (a wave through 576
+  instanced columns; Left and Right turn the camera, Space starts a ripple).
