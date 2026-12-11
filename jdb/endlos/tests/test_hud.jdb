@@ -9,6 +9,10 @@ IMPORT EKHUD
 IMPORT EKMODEL
 IMPORT EKINPUT
 IMPORT EKFAB
+IMPORT EKHEAD
+IMPORT EKBOT
+IMPORT EKBUILD
+IMPORT EKSCRIPT
 
 DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
 TESTKIT.ISTRUE(r{"ok"}, "check-a loads")
@@ -164,5 +168,174 @@ FOR i = 1 TO 200
     EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
 NEXT i
 TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "nothing earned, nothing per minute")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("units a player reads")
+DIM tm AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.QUANTITY$(0, 1233), "1.233 Einh.", "dust without a mass: field units")
+TESTKIT.EQ(EKHUD.QUANTITY$(2, 6), "6", "a bale is a piece and counted")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0.5, 0, 0.1, 0]), "Staub 30 Einh./min, Staubballen 6/min", "a flow by material, the largest first")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0, 0, 0, 0]), "nichts", "no flow")
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 36 Einh.", "pieces and loose material apart")
+tm{"materials"}[0]{"mass"} = 0.05
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.QUANTITY$(0, 1233), "61,7 kg", "with a mass of 0.05 kg per unit: kg")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0.5, 0, 0.1, 0]), "Staub 1,5 kg/min, Staubballen 6/min", "a flow in kg")
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 36 Einh.", "kg only when every loose material has a mass")
+tm{"materials"}[1]{"mass"} = 0.2
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 2,7 kg", "then the kg add up: 1.5 + 1.2")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the overview in a real run: a bot builds a chain, then sweeps by hand")
+DIM run_t AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+run_t{"economy"}{"start_money"} = 6500
+EKHEAD.INIT(run_t, 1)
+EKHUD.INIT(eye, run_t, 16 / 9, 55)
+
+SUB PlayFrames(n AS INTEGER, by_bot AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        IF by_bot THEN
+            EKBOT.SEE(EKHEAD.VIEW())
+            EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
+        ELSE
+            EKHEAD.FEED({})
+        ENDIF
+        EKHEAD.PLAY()
+        EKHUD.UPDATE(1 / 60, {"money": EKECON.MONEY(), "progress": 0})
+    NEXT f
+ENDSUB
+
+' The sum of STATUS over the stations of part$, over span s: [rate_out, out_mat].
+FUNC KindSum(part$ AS STRING, span AS DOUBLE) AS ARRAY
+    DIM total AS DOUBLE = 0
+    DIM mats AS ARRAY = ZEROS([LEN(run_t{"materials"})]) + 0.0
+    DIM sx AS VARIANT
+    FOR EACH sx IN EKFAB.STATIONS()
+        DIM one AS MAP = EKFAB.STATUS(sx{"id"}, span)
+        IF one{"part"} = part$ ANDALSO one{"kind"} <> "depot" THEN
+            total = total + one{"rate_out"}
+            mats = mats + one{"out_mat"}
+        ENDIF
+    NEXT sx
+    RETURN [total, mats]
+ENDFUNC
+
+EKBOT.PLAN("factory", {"buy": ["up-broom"]})
+DIM guard AS INTEGER = 0
+DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO guard < 600
+    PlayFrames(10, TRUE)
+    guard = guard + 1
+LOOP
+TESTKIT.ISTRUE(MAP.EXISTS(EKBOT.STATUS(){"marks"}, "earns"), "the bot's chain earns: " + EKBOT.STATUS(){"note"})
+EKBOT.PLAN("sweep", {"start": 0.5})
+DIM sums_ok AS INTEGER = 0
+DIM kinds_ok AS INTEGER = 0
+DIM kinds_seen AS INTEGER = 0
+DIM hand_seen AS DOUBLE = 0
+DIM factory_seen AS DOUBLE = 0
+DIM worst_gap AS DOUBLE = 0
+DIM worst_dep AS DOUBLE = 0
+DIM worst_press AS DOUBLE = 0
+DIM lap AS INTEGER = 0
+FOR lap = 1 TO 6
+    IF lap = 3 THEN
+        DIM bought$ AS STRING = EKCMD.APPLY({"cmd": "buy", "player": 0, "frame": EKHEAD.FRAME() + 1, "upgrade": "up-market"})
+        TESTKIT.EQ(bought$, "", "the market upgrade raises the value of a bale mid-run")
+    ENDIF
+    PlayFrames(1800, TRUE)
+    DIM win AS MAP = EKHUD.INCOME_WINDOW()
+    DIM gap AS DOUBLE = ABS(win{"factory"} + win{"hand"} - win{"earned"})
+    worst_gap = MAX([worst_gap, gap])
+    IF win{"span"} = 30 ANDALSO gap < 0.000001 THEN sums_ok = sums_ok + 1
+    hand_seen = hand_seen + win{"hand"}
+    DIM dep_money AS DOUBLE = 0
+    DIM dp AS VARIANT
+    FOR EACH dp IN EKFAB.DEPOTS()
+        dep_money = dep_money + SUM(EKFAB.STATUS(dp, win{"span"}){"out_mat"} * EKECON.VALUES()) * win{"span"}
+    NEXT dp
+    worst_dep = MAX([worst_dep, ABS(dep_money - win{"factory"})])
+    factory_seen = factory_seen + win{"factory"}
+    DIM span AS DOUBLE = EKHUD.OVERVIEW_SPAN()
+    DIM dep_bales AS DOUBLE = 0
+    FOR EACH dp IN EKFAB.DEPOTS()
+        dep_bales = dep_bales + EKFAB.STATUS(dp, win{"span"}){"in_mat"}[2] * 60
+    NEXT dp
+    DIM rw AS VARIANT
+    FOR EACH rw IN EKFAB.SUMMARY(span)
+        IF rw{"part"} = "press" THEN worst_press = MAX([worst_press, ABS(rw{"out_mat"}[2] * 60 - dep_bales)])
+        DIM ks AS ARRAY = KindSum(rw{"part"}, span)
+        kinds_seen = kinds_seen + 1
+        IF ABS(rw{"rate_out"} - ks[0]) < 0.000000001 ANDALSO SUM(ABS(rw{"out_mat"} - ks[1])) < 0.000000001 THEN kinds_ok = kinds_ok + 1
+    NEXT rw
+    PRINT "  at "; lap * 30; " s: earned "; ROUND(win{"earned"}, 2); " = factory "; ROUND(win{"factory"}, 2); " + hand "; ROUND(win{"hand"}, 2); "  per minute "; EKHUD.INCOME_RATES()
+NEXT lap
+TESTKIT.EQ(sums_ok, 6, "every 30 s of 3 minutes: factory + hand = earned over the window (worst gap " + STR$(worst_gap) + ")")
+TESTKIT.ISTRUE(hand_seen > 0 ANDALSO factory_seen > 0, "both earned: hand " + STR$(hand_seen) + ", factory " + STR$(factory_seen))
+TESTKIT.EQ(kinds_ok, kinds_seen, "every machine kind's rate is the sum of its stations' STATUS over the same span (" + STR$(kinds_seen) + " rows)")
+TESTKIT.EQ(EKHUD.OVERVIEW_SPAN(), 30, "the overview reads the machines over the 30 s of the income")
+TESTKIT.ISTRUE(worst_press <= 2.5, "the press row of the overview makes the bales per minute its depot takes: worst gap " + STR$(worst_press) + " per minute")
+TESTKIT.ISTRUE(worst_dep <= 2.6 * 2 + 0.5, "the factory money of each window matches what its depots paid out, within two bales: " + STR$(worst_dep))
+PlayFrames(60 * 32, FALSE)
+DIM idle AS ARRAY = EKHUD.INCOME_RATES()
+TESTKIT.EQ(idle[1], 0, "no deliveries for 32 s: nothing by hand")
+TESTKIT.ISTRUE(idle[0] > 0, "while the factory earns on: " + STR$(idle[0]))
+DIM staged AS DOUBLE = EKECON.EARN([10.0, 0.0, 0.0, 0.0])
+PlayFrames(120, FALSE)
+DIM after_earn AS MAP = EKHUD.INCOME_WINDOW()
+TESTKIT.EQ(after_earn{"hand"}, 0, "money from no delivery is not counted as by hand")
+TESTKIT.NEAR(after_earn{"earned"} - after_earn{"factory"} - after_earn{"hand"}, staged, 0.000001, "it stays apart")
+DIM col_part AS MAP = {}
+DIM pp AS VARIANT
+FOR EACH pp IN EKBUILD.PARTS()
+    IF pp{"kind"} = "collector" THEN col_part = pp
+NEXT pp
+DIM col_station AS INTEGER = EKBUILD.STATION_AT(col_part{"u"}, col_part{"v"})
+FOR i = 1 TO 4
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "aim": {"hit": TRUE, "u": col_part{"u"}, "v": col_part{"v"}}})
+NEXT i
+TESTKIT.ISTRUE(col_station >= 0, "the collector has a station")
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, col_station, "the aim the loop hands over in the state picks the card, with no eye ray to look along")
+FOR i = 1 TO 30
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "aim": {"hit": FALSE}})
+NEXT i
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "an aim at nothing lets the card go")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the overview in a real run on the yard: the prebuilt chain runs dry")
+' The yard's collector clears its radius in seconds and its chain then hands
+' on what it holds and stands, while the bot sweeps by hand. Over every
+' window the overview shows factory money exactly when its machines moved
+' something over the same span.
+DIM yard_t AS MAP = EKSCRIPT.TASK("tests/data/view_yard.json")
+EKHEAD.INIT(yard_t, 1)
+EKHUD.INIT(eye, yard_t, 16 / 9, 55)
+EKBOT.PLAN("sweep", {})
+DIM yard_sums AS INTEGER = 0
+DIM yard_agree AS INTEGER = 0
+DIM yard_hand AS DOUBLE = 0
+DIM yard_dry AS INTEGER = 0
+FOR lap = 1 TO 6
+    PlayFrames(1800, TRUE)
+    DIM yw AS MAP = EKHUD.INCOME_WINDOW()
+    IF ABS(yw{"factory"} + yw{"hand"} - yw{"earned"}) < 0.000001 THEN yard_sums = yard_sums + 1
+    yard_hand = yard_hand + yw{"hand"}
+    DIM moving AS DOUBLE = 0
+    DIM yr AS VARIANT
+    FOR EACH yr IN EKFAB.SUMMARY(EKHUD.OVERVIEW_SPAN())
+        moving = moving + yr{"rate_out"}
+    NEXT yr
+    IF (yw{"factory"} > 0) = (moving > 0) THEN yard_agree = yard_agree + 1
+    IF yw{"factory"} = 0 ANDALSO moving = 0 THEN yard_dry = yard_dry + 1
+    PRINT "  yard at "; lap * 30; " s: earned "; ROUND(yw{"earned"}, 2); " = factory "; ROUND(yw{"factory"}, 2); " + hand "; ROUND(yw{"hand"}, 2); ", machines move "; ROUND(moving * 60, 1); " units/min"
+NEXT lap
+TESTKIT.EQ(yard_sums, 6, "every 30 s: factory + hand = earned")
+TESTKIT.ISTRUE(yard_hand > 0, "the bot earns by hand: " + STR$(yard_hand))
+TESTKIT.EQ(yard_agree, 6, "factory money in a window exactly when the machines moved in it")
+TESTKIT.ISTRUE(yard_dry >= 1, "after the chain ran dry a window with neither")
 
 TESTKIT.REPORT()

@@ -788,6 +788,20 @@ TESTKIT.NEAR(sp{"rate_in"}, 45, 0.01, "the press takes 45 units/s")
 TESTKIT.NEAR(sp{"rate_out"}, 4.5, 0.01, "and makes 4.5 bales/s")
 TESTKIT.EQ(sp{"why"}, "working", "running freely")
 TESTKIT.NEAR(EKFAB.STATUS(Depot()){"rate_in"}, 9.5, 0.01, "the depot takes 9.5 units/s")
+TESTKIT.NEAR(sp{"in_mat"}[0], 45, 0.01, "by material: the press takes 45 dust")
+TESTKIT.NEAR(sp{"in_mat"}[1] + sp{"in_mat"}[2], 0, 0.000001, "and nothing else")
+TESTKIT.NEAR(sp{"out_mat"}[2], 4.5, 0.01, "it hands on 4.5 bales")
+TESTKIT.NEAR(sp{"out_mat"}[0], 0, 0.000001, "and no dust")
+TESTKIT.NEAR(EKFAB.STATUS(side_belt){"in_mat"}[1], 5, 0.01, "the side belt carries 5 pebbles")
+DIM dep_in AS ARRAY = EKFAB.STATUS(Depot()){"in_mat"}
+TESTKIT.NEAR(dep_in[1], 5, 0.01, "the depot takes 5 pebbles")
+TESTKIT.NEAR(dep_in[2], 4.5, 0.01, "and 4.5 bales")
+DIM sp8 AS MAP = EKFAB.STATUS(cmp, 8)
+TESTKIT.EQ(sp8{"span"}, 8, "a status over 8 s")
+TESTKIT.NEAR(sp8{"rate_out"}, 4.5, 0.02, "the steady press makes 4.5 bales/s over 8 s too")
+DIM r12 AS DOUBLE = EKFAB.STATUS(cmp, 12){"rate_out"}
+TESTKIT.ISTRUE(r12 > 0 ANDALSO r12 < sp8{"rate_out"} - 0.05, "over all 12 s, the start included, the rate is lower: " + STR$(r12))
+TESTKIT.EQ(sp8{"state"}, sp{"state"}, "the state does not depend on the span")
 DIM paid2 AS ARRAY = EKFAB.PAID_TOTAL() - paid_at
 TESTKIT.NEAR(paid2[2], 4.5 * 2, 0.11, "PAID_TOTAL counts 2 s of bales: " + STR$(paid2[2]))
 TESTKIT.NEAR(paid2[1], 5 * 2, 0.11, "and of pebbles: " + STR$(paid2[1]))
@@ -804,6 +818,17 @@ TESTKIT.EQ(belt_row{"stations"}, 4, "the summary counts four belt strands")
 TESTKIT.EQ(belt_row{"count"}, 14, "made of 14 pieces")
 TESTKIT.NEAR(belt_row{"rate_out"}, 50 + 45 + 4.5 + 5, 0.05, "and adds up what they carry")
 TESTKIT.EQ(FILTER(LAMBDA r -> r{"part"} = "press", sm)[0]{"working"}, 1, "one press working")
+DIM sm8 AS ARRAY = EKFAB.SUMMARY(8)
+DIM belt8 AS MAP = FILTER(LAMBDA r -> r{"part"} = "belt", sm8)[0]
+DIM belt_sum AS DOUBLE = 0
+DIM belt_mat AS ARRAY = belt8{"out_mat"} * 0.0
+DIM bid AS VARIANT
+FOR EACH bid IN [bl, out_belt, b2, side_belt]
+    belt_sum = belt_sum + EKFAB.STATUS(bid, 8){"rate_out"}
+    belt_mat = belt_mat + EKFAB.STATUS(bid, 8){"out_mat"}
+NEXT bid
+TESTKIT.NEAR(belt8{"rate_out"}, belt_sum, 0.000001, "the summary over 8 s is the sum of the belts' STATUS over 8 s")
+TESTKIT.NEAR(SUM(ABS(belt8{"out_mat"} - belt_mat)), 0, 0.000001, "material by material")
 ' a pause is ADVANCE(0): nothing moves and the rates stand
 DIM before_pause AS MAP = EKFAB.STATUS(cmp)
 FOR k = 1 TO 300
