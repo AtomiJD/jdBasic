@@ -28,6 +28,7 @@ IMPORT EKHUD
 IMPORT PLAYTEST
 IMPORT EKSOUND
 IMPORT EKFAB
+IMPORT EKTOOL
 
 DIM DT AS DOUBLE = 1 / 60
 DIM DELIVER_EVERY AS INTEGER = 15
@@ -40,6 +41,10 @@ DIM ui AS MAP = {}
 DIM aim AS MAP = {}
 DIM aims AS ARRAY = []
 DIM tool_aim AS MAP = {}
+' where the player points before the aim is held within reach
+DIM pointed AS MAP = {}
+DIM reach0 AS DOUBLE = 0
+DIM pic_aspect AS DOUBLE = 1.7778
 DIM devices AS ARRAY = []
 DIM sound_pos AS ARRAY = []
 DIM sound_load AS ARRAY = []
@@ -87,7 +92,8 @@ EXPORT FUNC SETUP(task_path$ AS STRING, opts AS MAP) AS MAP
     EKDEPOT.INIT(task, figs)
     DIM w AS DOUBLE = opts{"width"} ?? 1920
     DIM h AS DOUBLE = opts{"height"} ?? 1080
-    EKHUD.INIT(EKVIEW.CAMERA(), task, w / h, 55)
+    pic_aspect = w / h
+    EKHUD.INIT(EKVIEW.CAMERA(), task, pic_aspect, 55)
     frame = 0
     last_pose = ZEROS([n_players * 5]) - 9999
     use_flags = ZEROS([n_players])
@@ -167,18 +173,21 @@ EXPORT SUB STEP_FRAME()
     EKWALK.TARGET(aim)
     EKWALK.VIEW(0, ui{"view"} ?? "worker", IIF(paused, 0, DT))
     DIM ray AS MAP = EKWALK.EYE_RAY()
+    reach0 = ToolReach(0)
     aim = EKVIEW.AIM(ray{"origin"}, ray{"direction"})
+    IF (ui{"view"} ?? "worker") = "worker" ANDALSO NOT (ui{"build_mode"} ?? FALSE) THEN aim = WorkerAim(aim)
+    pointed = aim
     DIM me AS MAP = EKCMD.PLAYER(0)
-    IF NOT (ui{"build_mode"} ?? FALSE) THEN aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, ToolReach(0))
+    IF NOT (ui{"build_mode"} ?? FALSE) THEN aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, reach0)
     tool_aim = aim
-    IF ui{"build_mode"} ?? FALSE THEN tool_aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, ToolReach(0))
+    IF ui{"build_mode"} ?? FALSE THEN tool_aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, reach0)
     aims[0] = aim
     FOR p = 1 TO n_local - 1
         aims[p] = PlayerAim(p)
         EKWALK.TARGET_OF(p, aims[p])
     NEXT p
     Lap(4)
-    EKVIEW.UPDATE(IIF(paused, 0, DT), {"ui": ui, "aim": aim, "radius": me{"tool"}{"radius"}, "using": use_flags[0] = 1, "focus": me{"pos"}})
+    EKVIEW.UPDATE(IIF(paused, 0, DT), {"ui": ui, "aim": aim, "radius": me{"tool"}{"radius"}, "using": use_flags[0] = 1, "focus": me{"pos"}, "reach": reach0, "yaw": EKWALK.POSE(0){"yaw"}})
     Lap(5)
     EKHUD.UPDATE(DT, HudState(me))
     Lap(6)
@@ -188,10 +197,21 @@ FUNC HudState(me AS MAP) AS MAP
     DIM s AS MAP = {"money": EKECON.MONEY(), "load": me{"inventory"}, "cap": me{"tool"}{"capacity"}, "progress": EKFIELD.PROGRESS(), "tool": me{"tool"}{"name"} ?? "", "build_mode": ui{"build_mode"} ?? FALSE, "view": ui{"view"} ?? "worker", "pause": ui{"pause"} ?? FALSE, "pause_cursor": ui{"pause_cursor"} ?? 0}
     IF TYPEOF(task{"look"}) = "OBJECT" THEN s{"progress_label"} = task{"look"}{"progress_label"} ?? "Field"
     ' the aim held within the tool's reach: {"hit", "x", "y", "z" (world
-    ' point), "u", "v" (build cell), "cell" (field cell [i, j])}
+    ' point), "u", "v" (build cell), "cell" (field cell [i, j]), "sx", "sy"
+    ' (where the player points, in the picture from -1 to 1, y up),
+    ' "shown" (FALSE with no hit or a point outside the picture) and
+    ' "in_reach" (FALSE while the point lies beyond the tool's reach)}
     DIM hit_now AS BOOLEAN = tool_aim{"hit"} ?? FALSE
-    DIM held AS MAP = {"hit": hit_now, "x": tool_aim{"x"} ?? 0.0, "y": tool_aim{"y"} ?? 0.0, "z": tool_aim{"z"} ?? 0.0, "u": tool_aim{"u"} ?? -1, "v": tool_aim{"v"} ?? -1, "cell": [-1, -1]}
+    DIM held AS MAP = {"hit": hit_now, "x": tool_aim{"x"} ?? 0.0, "y": tool_aim{"y"} ?? 0.0, "z": tool_aim{"z"} ?? 0.0, "u": tool_aim{"u"} ?? -1, "v": tool_aim{"v"} ?? -1, "cell": [-1, -1], "sx": 0.0, "sy": 0.0, "shown": FALSE, "in_reach": FALSE}
     IF hit_now THEN held{"cell"} = EKFIELD.CELL_AT(held{"x"}, held{"z"})
+    IF pointed{"hit"} ?? FALSE THEN
+        DIM sp AS ARRAY = EKWALK.SCREEN_POINT([pointed{"x"}, pointed{"y"} ?? 0.0, pointed{"z"}])
+        held{"sx"} = sp[0] / pic_aspect
+        held{"sy"} = sp[1]
+        held{"shown"} = sp[2] ANDALSO ABS(held{"sx"}) <= 1 ANDALSO ABS(held{"sy"}) <= 1
+        DIM me_at AS ARRAY = EKWALK.POSE(0){"pos"}
+        held{"in_reach"} = (ui{"build_mode"} ?? FALSE) ORELSE SQR((pointed{"x"} - me_at[0]) ^ 2 + (pointed{"z"} - me_at[2]) ^ 2) <= reach0 + 0.001
+    ENDIF
     s{"aim"} = held
     IF s{"build_mode"} ANDALSO LEN(task{"parts"}) > 0 THEN
         DIM part AS MAP = task{"parts"}[CLAMP(ui{"part"} ?? 0, 0, LEN(task{"parts"}) - 1)]
@@ -612,10 +632,29 @@ SUB FeedSound(still AS BOOLEAN)
     sound_rot = rot
 ENDSUB
 
-' How far player p cleans from the feet: the task's reach, and no farther
-' than arm and tool get to the ground.
+' The aim in the worker view: the camera's when it meets the ground in front
+' of the worker and within the tool's reach; else, when it misses, lands
+' behind or under him or beyond the reach, the worker's own ray from the
+' shoulder of his working stance along his look, so looking down brings the
+' tool in towards his feet.
+FUNC WorkerAim(cam_aim AS MAP) AS MAP
+    DIM pz AS MAP = EKWALK.POSE(0)
+    DIM fw AS ARRAY = EKWALK.FORWARD(pz{"yaw"})
+    IF cam_aim{"hit"} ?? FALSE THEN
+        DIM dx AS DOUBLE = cam_aim{"x"} - pz{"pos"}[0]
+        DIM dz AS DOUBLE = cam_aim{"z"} - pz{"pos"}[2]
+        IF dx * fw[0] + dz * fw[2] >= 0.3 ANDALSO SQR(dx * dx + dz * dz) <= reach0 THEN RETURN cam_aim
+    ENDIF
+    IF pz{"pitch"} >= -0.05 THEN RETURN cam_aim
+    DIM cp AS DOUBLE = COS(pz{"pitch"})
+    DIM own AS MAP = EKVIEW.AIM(pz{"pos"} + [0, EKTOOL.SHOULDER(0), 0], [fw[0] * cp, SIN(pz{"pitch"}), fw[2] * cp])
+    IF own{"hit"} ?? FALSE THEN RETURN own
+    RETURN cam_aim
+ENDFUNC
+
+' How far player p cleans from the feet, by EKTOOL.REACH.
 FUNC ToolReach(p AS INTEGER) AS DOUBLE
-    RETURN MIN([(EKCMD.PLAYER(p){"tool"}{"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(p)])
+    RETURN EKTOOL.REACH(p)
 ENDFUNC
 
 ' Physics, the commands of the frame, the world's tick and the autosave.

@@ -1,0 +1,77 @@
+' ektool.jdb - the one rule for which tool model a player holds, how long it
+' is and how far from the feet it works the ground. Pure functions of the
+' task's tool, its look (EKCMD.TASK) and the owned upgrades (EKECON): no
+' SCENE, no PHYSICS, so the windowed loop and the headless one share it.
+'
+'   DIM m$ AS STRING = EKTOOL.MODEL(p)  "toothbrush", "broom", "vacuum", "shovel"
+'   DIM m$ AS STRING = EKTOOL.MODEL_OF$(tool)   by a tool map alone
+'   DIM l AS DOUBLE = EKTOOL.LENGTH(m$) grip to working end, metres
+'   DIM h AS DOUBLE = EKTOOL.SHOULDER(p)    shoulder height of the working stance
+'   DIM a AS DOUBLE = EKTOOL.ARM_REACH(p)   arm and tool from the working stance
+'   DIM r AS DOUBLE = EKTOOL.REACH(p)   where the tool works: the smaller of
+'                                       0.9 x the tool's "reach" and ARM_REACH
+
+EXPORT MODULE EKTOOL
+
+IMPORT EKCMD, EKECON
+
+DIM ARM_LEN AS DOUBLE = 0.58
+
+' The model player p holds: the last tool of the look whose upgrade is
+' owned, else MODEL_OF$ of the player's tool.
+EXPORT FUNC MODEL(p AS INTEGER) AS STRING
+    DIM task AS MAP = EKCMD.TASK()
+    IF TYPEOF(task{"look"}) = "OBJECT" ANDALSO TYPEOF(task{"look"}{"tools"}) = "ARRAY" THEN
+        DIM name$ AS STRING = ""
+        DIM tools AS ARRAY = task{"look"}{"tools"}
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(tools) - 1
+            DIM need$ AS STRING = tools[k]{"owned"} ?? ""
+            IF need$ = "" ORELSE EKECON.OWNED(need$) = 1 THEN name$ = tools[k]{"model"}
+        NEXT k
+        IF name$ <> "" THEN RETURN name$
+    ENDIF
+    RETURN MODEL_OF$(EKECON.TOOL(p))
+ENDFUNC
+
+' The model for a tool map ({"radius", optional "model"}): its own "model"
+' if it names one, else by radius: from 1.2 m a vacuum, from 0.4 m a broom,
+' below a toothbrush.
+EXPORT FUNC MODEL_OF$(tool AS MAP) AS STRING
+    IF TYPEOF(tool{"model"}) = "STRING" THEN RETURN tool{"model"}
+    DIM r AS DOUBLE = tool{"radius"} ?? 0.2
+    IF r >= 1.2 THEN RETURN "vacuum"
+    IF r >= 0.4 THEN RETURN "broom"
+    RETURN "toothbrush"
+ENDFUNC
+
+EXPORT FUNC LENGTH(model$ AS STRING) AS DOUBLE
+    IF model$ = "broom" THEN RETURN 1.2
+    IF model$ = "vacuum" THEN RETURN 0.97
+    IF model$ = "shovel" THEN RETURN 0.8
+    RETURN 0.47
+ENDFUNC
+
+EXPORT FUNC ARM_LENGTH() AS DOUBLE
+    RETURN ARM_LEN
+ENDFUNC
+
+' The height of the shoulder in the working stance of player p's tool:
+' short tools are worked on the knees.
+EXPORT FUNC SHOULDER(p AS INTEGER) AS DOUBLE
+    RETURN 1.62 - IIF(LENGTH(MODEL(p)) < 0.7, 0.62, 0.18) - 0.36
+ENDFUNC
+
+' How far from the feet, along the ground, the tool of player p reaches:
+' the arm and the tool from the shoulder of the working stance, less a
+' margin for the scrubbing.
+EXPORT FUNC ARM_REACH(p AS INTEGER) AS DOUBLE
+    DIM len_t AS DOUBLE = LENGTH(MODEL(p))
+    DIM shoulder_h AS DOUBLE = SHOULDER(p)
+    DIM span AS DOUBLE = ARM_LEN + len_t
+    RETURN SQR(span * span - shoulder_h * shoulder_h) * 0.9
+ENDFUNC
+
+EXPORT FUNC REACH(p AS INTEGER) AS DOUBLE
+    RETURN MIN([(EKECON.TOOL(p){"reach"} ?? 3) * 0.9, ARM_REACH(p)])
+ENDFUNC

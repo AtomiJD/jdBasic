@@ -26,6 +26,8 @@ DIM sun AS INTEGER = 0
 ' towards the sun, length 1: low in the south-west, behind the field seen
 ' from the usual cameras so that the shadows fall towards them
 DIM SUN_DIR AS ARRAY = [-0.62, 0.42, -0.66]
+DIM SHADOW_ELEV AS DOUBLE = 30
+DIM light_dir AS ARRAY = [-0.62, 0.42, -0.66]
 DIM clock AS DOUBLE = 0
 
 DIM surf AS INTEGER = 0
@@ -42,10 +44,13 @@ DIM DRY_EVERY AS INTEGER = 10
 DIM cleaned_at AS ARRAY = []
 DIM surf_edge AS ARRAY = []
 DIM surf_smear AS ARRAY = []
+DIM surf_sunk AS ARRAY = []
+DIM surf_lip AS ARRAY = []
+DIM surf_ek AS ARRAY = []
 DIM smear_k AS ARRAY = []
 DIM drying AS ARRAY = []
 DIM in_drying AS ARRAY = []
-DIM SMEAR_MIN AS DOUBLE = 0.55
+DIM SMEAR_MIN AS DOUBLE = 0.35
 DIM dry_wait AS INTEGER = 0
 DIM wet_rgb AS ARRAY = []
 DIM dry_rgb AS ARRAY = []
@@ -64,7 +69,7 @@ DIM ghost AS INTEGER = 0
 DIM ghost_geo AS INTEGER = 0
 DIM ghost_pos AS ARRAY = []
 DIM amount_scale AS DOUBLE = 1
-DIM target_flat AS ARRAY = []
+DIM target_h AS ARRAY = []
 DIM max_h AS DOUBLE = 0.6
 DIM dirt_rgb AS ARRAY = []
 DIM clean_rgb AS ARRAY = []
@@ -106,7 +111,13 @@ DIM POST_NEAR AS DOUBLE = 1.8
 DIM POST_BEYOND AS DOUBLE = 0.8
 DIM POST_SIDE AS DOUBLE = 0.3
 DIM post_mesh AS INTEGER = 0
+DIM land AS INTEGER = 0
 DIM posts AS ARRAY = []
+DIM depot_boxes AS ARRAY = []
+' the same boxes as columns: box_lo[axis] and box_hi[axis], one value a box
+DIM box_lo AS ARRAY = [[], [], []]
+DIM box_hi AS ARRAY = [[], [], []]
+DIM BOX_MARGIN AS DOUBLE = 0.15
 DIM posts_hidden$ AS STRING = "-"
 DIM post_focus AS ARRAY = [0.0, 0.0, 0.0]
 DIM post_thin AS BOOLEAN = FALSE
@@ -124,6 +135,10 @@ DIM preview_ok AS BOOLEAN = FALSE
 DIM preview_geos AS MAP = {}
 DIM grid AS INTEGER = 0
 DIM ring AS INTEGER = 0
+' the arc on the ground at the reach of the tool, in front of the worker
+DIM reach_arc AS INTEGER = 0
+DIM arc_seen AS ARRAY = [0.0, 0.0, 0.0, 0.0]
+DIM ARC_POINTS AS INTEGER = 17
 DIM puff AS INTEGER = 0
 DIM crumbs AS INTEGER = 0
 DIM clouds AS INTEGER = 0
@@ -157,6 +172,7 @@ EXPORT SUB BUILD(t AS MAP)
     EKMODEL.SETUP(t)
     atm = EKMODEL.ATMOS()
     SUN_DIR = atm{"sun_dir"}
+    light_dir = LightDir(SUN_DIR)
     DIM fogc AS ARRAY = atm{"fog"}
     world = SCENE.CREATE("scene", {"background": atm{"sky"}, "fog": "linear", "fogcolor": fogc, "fognear": atm{"fog_near"}, "fogfar": atm{"fog_far"}})
     eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": "", "exposure": 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
@@ -164,9 +180,11 @@ EXPORT SUB BUILD(t AS MAP)
     SCENE.SET(eye, "lookat", [0, 0, 0])
 
     ' the key light of the preset with its shadows, a fill from the other
-    ' side and a rim from behind that draws a bright edge on the figures
+    ' side and a rim from behind that draws a bright edge on the figures; the
+    ' key light stands at least SHADOW_ELEV high, so a low sun of the sky does
+    ' not lay the shadow of a depot across the whole field
     SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": atm{"hemi"}, "groundcolor": atm{"hemi_ground"}, "intensity": atm{"hemi_i"}}))
-    sun = SCENE.CREATE("directional", {"name": "sun", "color": atm{"sun"}, "intensity": atm{"sun_i"}, "position": SUN_DIR * 40, "target": [0, 0, 0], "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 36, "shadowfar": 110, "shadowsoft": atm{"shadowsoft"}, "shadowbias": 0.0015})
+    sun = SCENE.CREATE("directional", {"name": "sun", "color": atm{"sun"}, "intensity": atm{"sun_i"}, "position": light_dir * 40, "target": [0, 0, 0], "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 36, "shadowfar": 110, "shadowsoft": atm{"shadowsoft"}, "shadowbias": 0.0015})
     SCENE.ADD(world, sun)
     SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"fill"}, "intensity": atm{"fill_i"}, "position": [-SUN_DIR[0] * 30, 12, -SUN_DIR[2] * 30], "target": [0, 0, 0]}))
     SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"rim"}, "intensity": atm{"rim_i"}, "position": [8, 14, -30], "target": [0, 0, 0]}))
@@ -180,11 +198,10 @@ EXPORT SUB BUILD(t AS MAP)
 
     BuildSurface()
     DIM y AS MAP = EKMODEL.YARD(t, EKBUILD.ORIGIN(), EKBUILD.SIZE())
-    ' the land around shares the mesh of the yard: one drawing for both
-    y{"i"} = APPEND(y{"i"}, g{"i"} + y{"nv"})
-    y{"p"} = APPEND(y{"p"}, g{"p"})
-    y{"c"} = APPEND(y{"c"}, g{"c"})
-    y{"nv"} = y{"nv"} + LEN(g{"p"}) / 3
+    ' the land around is a mesh of its own that throws no shadow: under a
+    ' low sun its hills would lay long shadows across the yard
+    land = SCENE.CREATE("mesh", {"name": "land", "geometry": EKMODEL.GEOMETRY(g, FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "receiveshadow": TRUE})
+    SCENE.ADD(world, land)
     yard = SCENE.CREATE("mesh", {"name": "yard", "geometry": EKMODEL.GEOMETRY(y, FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "castshadow": TRUE, "receiveshadow": TRUE})
     SCENE.ADD(world, yard)
     static_glows = y{"glows"}
@@ -218,6 +235,8 @@ EXPORT SUB BUILD(t AS MAP)
     SCENE.ADD(world, grid)
     ring = SCENE.CREATE("mesh", {"name": "ring", "geometry": EKMODEL.RING_GEOMETRY(), "material": SCENE.CREATE("basic", {"color": LookColor("accent", [242, 168, 34]), "blending": "additive"}), "visible": FALSE})
     SCENE.ADD(world, ring)
+    reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([ARC_POINTS * 3]), "mode": "strip", "color": [255, 250, 235], "width": 3, "opacity": 0.55, "dash": 0.12, "gap": 0.08, "worlddash": TRUE, "frustumculled": FALSE, "visible": FALSE})
+    SCENE.ADD(world, reach_arc)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
     puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 40, "life": 1.1, "lifespread": 0.35, "radius": 0.05, "velocity": [0, 0.55, 0], "spread": 35, "speedspread": 0.5, "gravity": [0.12, 0.05, 0.04], "size": 0.05, "sizeend": 0.34, "color": dirt_rgb * 0.75 + 50, "colorend": dirt_rgb * 0.3 + atm{"fog"} * 0.7, "opacity": 0.7, "opacityend": 0, "drag": 1.6, "wander": 0.12, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
@@ -228,17 +247,49 @@ EXPORT SUB BUILD(t AS MAP)
 ENDSUB
 
 
-' Static boxes the figures cannot walk through: the back walls and the
-' posts of each depot.
+' Static boxes the figures cannot walk through: the back walls of each
+' depot. depot_boxes holds the solid bodies the camera keeps out of, as
+' [x0, y0, z0, x1, y1, z1]: the back wall, its hopper and the roof.
 SUB YardColliders()
+    depot_boxes = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(task{"depots"}) - 1
         DIM d AS MAP = task{"depots"}[k]
-        DIM back AS DOUBLE = IIF(d{"position"}[0] < 0, -1, 1)
-        DIM wall AS INTEGER = SCENE.CREATE("group", {"position": [d{"position"}[0] + back * (d{"size"}[0] / 2 + 0.15), 1.2, d{"position"}[2]]})
-        DIM body AS INTEGER = PHYSICS.BODY(wall, {"motion": "static", "size": [0.4, 2.4, d{"size"}[2]]})
+        DIM cx AS DOUBLE = d{"position"}[0]
+        DIM cz AS DOUBLE = d{"position"}[2]
+        DIM sx AS DOUBLE = d{"size"}[0]
+        DIM sz AS DOUBLE = d{"size"}[2]
+        DIM sh AS DOUBLE = MAX([d{"size"}[1], 2.2])
+        DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
+        DIM wall AS INTEGER = SCENE.CREATE("group", {"position": [cx + back * (sx / 2 + 0.15), 1.2, cz]})
+        DIM body AS INTEGER = PHYSICS.BODY(wall, {"motion": "static", "size": [0.4, 2.4, sz]})
+        DIM wx0 AS DOUBLE = cx + back * (sx / 2 - 0.02)
+        DIM wx1 AS DOUBLE = cx + back * (sx / 2 + 0.3)
+        depot_boxes = APPEND(depot_boxes, [[MIN([wx0, wx1]), 0, cz - sz / 2, MAX([wx0, wx1]), sh + 0.3, cz + sz / 2]])
+        DIM hx0 AS DOUBLE = cx + back * (sx / 2 - 0.72)
+        depot_boxes = APPEND(depot_boxes, [[MIN([hx0, wx0]), 0, cz - sz * 0.32, MAX([hx0, wx0]), 1.55 + sz * 0.32, cz + sz * 0.32]])
+        depot_boxes = APPEND(depot_boxes, [[cx - (sx + 0.75) / 2, sh + 0.25, cz - (sz + 0.75) / 2, cx + (sx + 0.75) / 2, sh + 0.6, cz + (sz + 0.75) / 2]])
     NEXT k
+    box_lo = [[], [], []]
+    box_hi = [[], [], []]
+    DIM bx AS VARIANT
+    FOR EACH bx IN depot_boxes
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO 2
+            box_lo[j] = APPEND(box_lo[j], bx[j] - BOX_MARGIN)
+            box_hi[j] = APPEND(box_hi[j], bx[j + 3] + BOX_MARGIN)
+        NEXT j
+    NEXT bx
 ENDSUB
+
+' The direction of the key light: that of the sun, raised to SHADOW_ELEV
+' degrees when the sun stands lower. Length 1.
+FUNC LightDir(s AS ARRAY) AS ARRAY
+    DIM flat AS DOUBLE = SQR(s[0] * s[0] + s[2] * s[2])
+    DIM up AS DOUBLE = MAX([ATAN2(s[1], flat), RADIANS(SHADOW_ELEV)])
+    IF flat < 0.000001 THEN RETURN [0, 1, 0]
+    RETURN [s[0] / flat * COS(up), SIN(up), s[2] / flat * COS(up)]
+ENDFUNC
 
 ' ---------------------------------------------------------------- data
 
@@ -423,6 +474,16 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- surface
 
+' The only two places where a field amount becomes a height in metres: the
+' cells i0..i1, j0..j1 row by row, and the fill target as an nx by nz grid.
+FUNC RectHeights(i0 AS INTEGER, j0 AS INTEGER, i1 AS INTEGER, j1 AS INTEGER) AS ARRAY
+    RETURN EKFIELD.AMOUNT_RECT(i0, j0, i1, j1) * amount_scale
+ENDFUNC
+
+FUNC TargetHeights() AS ARRAY
+    RETURN EKFIELD.TARGET() * amount_scale
+ENDFUNC
+
 ' The surface is cut into two tiles. Each frame only the cells the field
 ' reports as changed (EKFIELD.DIRTY_RECTS, with a ring around them for the
 ' wet edge) are worked out again; a tile is sent to the graphics card when
@@ -473,6 +534,12 @@ SUB BuildSurface()
     cleaned_at = ZEROS([n]) - 1
     surf_edge = ZEROS([n])
     surf_smear = ZEROS([n])
+    ' per cell: how deep a clean cell sinks and how low dirt may stand, so
+    ' the line where dirt meets the floor wanders instead of stepping along
+    ' the cells; and how far an edge cell drops, for a soft falloff
+    surf_sunk = SUNK * (0.45 + grain * 1.3)
+    surf_lip = LIP * (0.55 + (1 - grain) * 1.0)
+    surf_ek = 0.3 + 0.3 * drift
     smear_k = 0.5 + 0.5 * SIN(fi * 0.83 + fj * 0.31 + 1.3) * SIN(fj * 0.71 - fi * 0.44) + (grain - 0.5) * 0.35
     drying = []
     in_drying = ZEROS([n])
@@ -489,7 +556,7 @@ SUB BuildSurface()
         SCENE.SET(toon, "map", SCENE.CREATE("texture", {"file": detail_map$}))
         IF FILE.EXISTS("assets/dirt_normal.png") THEN
             SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png"), "repeat": [DETAIL_M / RELIEF_M, DETAIL_M / RELIEF_M], "offset": [0.37, 0.61]}))
-            SCENE.SET(toon, "normalscale", 0.8)
+            SCENE.SET(toon, "normalscale", IIF(snowy, 0.3, 0.8))
         ENDIF
     ENDIF
     surf = SCENE.CREATE("group", {"name": "field"})
@@ -512,20 +579,19 @@ SUB BuildSurface()
         tiles = APPEND(tiles, [{"geo": geo, "p": g{"p"}, "c": col, "a0": a0, "a1": a1, "d": nz + 2}])
     NEXT t
     ' the target of a fill shows as a faint ghost over the floor
-    target_flat = FLATTEN(EKFIELD.TARGET()) + 0.0
+    target_h = FLATTEN(TargetHeights()) + 0.0
     ghost = 0
-    IF SUM(target_flat) > 0 THEN
+    IF SUM(target_h) > 0 THEN
         DIM gg AS MAP = SURFACE_GRID(nx, nz, dims[2], dims[3], dims[4])
         ghost_pos = gg{"p"}
         ghost_slot = gg{"yslot"}
         ghost_geo = SCENE.CREATE("geometry", {"positions": ghost_pos, "indices": gg{"i"}})
         ghost = SCENE.CREATE("mesh", {"name": "target", "geometry": ghost_geo, "material": SCENE.CREATE("lambert", {"color": LookColor("accent", [242, 168, 34]), "transparent": TRUE, "opacity": 0.22})})
         SCENE.ADD(world, ghost)
-        ' the outline of the target and its height lines
-        DIM tl AS ARRAY = TARGET_LINES(EKFIELD.TARGET(), dims, amount_scale, 4)
+        ' one soft dashed outline round the target
+        DIM tl AS ARRAY = TARGET_LINES(TargetHeights(), dims, 1, 4)
         DIM accent AS ARRAY = LookColor("accent", [242, 168, 34])
-        IF LEN(tl[0]) > 0 THEN SCENE.ADD(world, SCENE.CREATE("lines", {"name": "target_outline", "positions": tl[0], "mode": "segments", "color": accent, "width": 3.5, "opacity": 0.95}))
-        IF LEN(tl[1]) > 0 THEN SCENE.ADD(world, SCENE.CREATE("lines", {"name": "target_contours", "positions": tl[1], "mode": "segments", "color": accent * 0.5 + 127, "width": 1.6, "opacity": 0.75, "dash": 0.25, "gap": 0.12, "worlddash": TRUE}))
+        IF LEN(tl[0]) > 0 THEN SCENE.ADD(world, SCENE.CREATE("lines", {"name": "target_outline", "positions": tl[0], "mode": "segments", "color": accent * 0.7 + 76, "width": 2.6, "opacity": 0.6, "dash": 0.4, "gap": 0.25, "worlddash": TRUE}))
     ENDIF
     DIM skip AS ARRAY = EKFIELD.DIRTY_RECTS()
     UpdateRect([0, 0, nx - 1, nz - 1])
@@ -556,8 +622,7 @@ SUB UpdateRect(r AS ARRAY)
     DIM rj1 AS INTEGER = MIN([j1 + 1, nz - 1])
     DIM rn AS INTEGER = ri1 - ri0 + 1
     DIM rm AS INTEGER = rj1 - rj0 + 1
-    DIM amt AS ARRAY = RESHAPE(EKFIELD.AMOUNT_RECT(ri0, rj0, ri1, rj1), [rn, rm])
-    DIM h AS ARRAY = amt * amount_scale
+    DIM h AS ARRAY = RESHAPE(RectHeights(ri0, rj0, ri1, rj1), [rn, rm])
     DIM bare AS ARRAY = IIF(h > 0.0005, 0, 1)
     ' beyond the field lies floor: a layer at the border has an edge too
     DIM near AS ARRAY = SHIFT(bare, [1, 0], 1) + SHIFT(bare, [-1, 0], 1) + SHIFT(bare, [0, 1], 1) + SHIFT(bare, [0, -1], 1)
@@ -592,8 +657,8 @@ SUB UpdateRect(r AS ARRAY)
     surf_edge[cells] = ef
     PaintCells(cells, ii, jj, hf)
     IF ghost <> 0 THEN
-        DIM tg AS ARRAY = target_flat[cells]
-        ghost_pos[ghost_slot[cells]] = IIF(tg > hf / amount_scale, CLAMP(tg * amount_scale, 0, max_h) + 0.01, -0.05)
+        DIM tg AS ARRAY = target_h[cells]
+        ghost_pos[ghost_slot[cells]] = IIF(tg > hf, CLAMP(tg, 0, max_h) + 0.01, -0.05)
         SCENE.SET(ghost_geo, "positions", ghost_pos)
     ENDIF
 ENDSUB
@@ -606,7 +671,9 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
     DIM sm AS ARRAY = surf_smear[cells]
     DIM any_smear AS BOOLEAN = MAX(sm) > 0
     DIM q AS ARRAY = CLAMP(INT(hf * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 8 + surf_edge[cells] * 4 + surf_ncls[cells]
-    DIM ys AS ARRAY = SURFACE_Y(hf)
+    DIM raw_y AS ARRAY = hf * IIF(surf_edge[cells] > 0, surf_ek[cells], 1)
+    DIM lip_y AS ARRAY = surf_lip[cells]
+    DIM ys AS ARRAY = IIF(hf > 0.0005, IIF(raw_y < lip_y, lip_y, raw_y) + 0.006, surf_sunk[cells])
     IF any_smear THEN
         q = IIF(sm > 0, 8 + 4 + surf_ncls[cells], q)
         ys = IIF(sm > 0, LIP * 0.4, ys)
@@ -1168,9 +1235,10 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
         SCENE.SET(crumbs, "floor", contact[1])
     ENDIF
     UpdatePreview(building, ui, aim)
+    ReachArc(view, (ui{"view"} ?? "worker") = "worker" ANDALSO NOT building)
     ' the sun's shadow box follows the player
     DIM f AS ARRAY = view{"focus"} ?? [0, 0, 0]
-    SCENE.SET(sun, "position", [f[0] + SUN_DIR[0] * 40, SUN_DIR[1] * 40, f[2] + SUN_DIR[2] * 40])
+    SCENE.SET(sun, "position", [f[0] + light_dir[0] * 40, light_dir[1] * 40, f[2] + light_dir[2] * 40])
     SCENE.SET(sun, "target", [f[0], 0, f[2]])
     SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
 ENDSUB
@@ -1185,6 +1253,33 @@ ENDFUNC
 ' "rotation", "ok"}, ok when the part fits where it stands.
 EXPORT FUNC GHOST() AS MAP
     RETURN {"visible": SCENE.GET(preview, "visible"), "position": SCENE.GET(preview, "position"), "rotation": SCENE.GET(preview, "rotation"), "ok": preview_ok}
+ENDFUNC
+
+' The arc on the ground at the reach of the tool, 120 degrees round the
+' worker's front, shown in the worker view while the tool is held.
+SUB ReachArc(view AS MAP, shown AS BOOLEAN)
+    DIM r AS DOUBLE = view{"reach"} ?? 0
+    shown = shown ANDALSO r > 0 ANDALSO MAP.EXISTS(view, "focus")
+    SCENE.SET(reach_arc, "visible", shown)
+    IF NOT shown THEN EXITSUB
+    DIM f AS ARRAY = view{"focus"}
+    DIM yaw AS DOUBLE = view{"yaw"} ?? 0
+    DIM turn AS ARRAY = yaw + LINSPACE(-1.05, 1.05, ARC_POINTS)
+    DIM xs AS ARRAY = f[0] - SIN(turn) * r
+    DIM zs AS ARRAY = f[2] - COS(turn) * r
+    DIM ys AS ARRAY = ZEROS([ARC_POINTS])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO ARC_POINTS - 1
+        ys[k] = SurfaceAt(xs[k], zs[k]) + 0.03
+    NEXT k
+    SCENE.SET(reach_arc, "positions", TRANSPOSE(STACK(0, xs, ys, zs)))
+    arc_seen = [f[0], f[2], yaw, r]
+ENDSUB
+
+' The worker's place, yaw and the radius the reach arc was last drawn at,
+' [x, z, yaw, reach], and whether it shows.
+EXPORT FUNC REACH_ARC() AS MAP
+    RETURN {"at": arc_seen + 0, "visible": SCENE.GET(reach_arc, "visible")}
 ENDFUNC
 
 SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
@@ -1237,7 +1332,63 @@ EXPORT FUNC ROOM(a AS ARRAY, b AS ARRAY) AS DOUBLE
         hit = SCENE.RAY(parts_mesh, a, d, size + 0.3)
         IF hit{"node"} <> 0 THEN near = MIN([near, hit{"distance"} - 0.3])
     ENDIF
+    DIM t AS DOUBLE = BoxEntry(a, d)
+    IF t >= 0 THEN near = MIN([near, t * size - 0.1])
     RETURN CLAMP(near / size, 0.15, 1)
+ENDFUNC
+
+' The near ray parameter t (0..1 of d) at which a ray from a enters a depot
+' body grown by BOX_MARGIN, all bodies at once; -1 when it enters none or
+' starts inside.
+FUNC BoxEntry(a AS ARRAY, d AS ARRAY) AS DOUBLE
+    DIM n_box AS INTEGER = LEN(box_lo[0])
+    IF n_box = 0 THEN RETURN -1
+    DIM t0 AS ARRAY = ZEROS([n_box])
+    DIM t1 AS ARRAY = ONES([n_box])
+    DIM ok AS ARRAY = ONES([n_box])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 2
+        DIM lo AS ARRAY = box_lo[i]
+        DIM hi AS ARRAY = box_hi[i]
+        IF ABS(d[i]) < 0.000001 THEN
+            ok = IIF(lo <= a[i], IIF(hi >= a[i], ok, 0), 0)
+        ELSE
+            DIM ta AS ARRAY = (lo - a[i]) / d[i]
+            DIM tb AS ARRAY = (hi - a[i]) / d[i]
+            t0 = IIF(ta < tb, IIF(ta > t0, ta, t0), IIF(tb > t0, tb, t0))
+            t1 = IIF(ta < tb, IIF(tb < t1, tb, t1), IIF(ta < t1, ta, t1))
+        ENDIF
+    NEXT i
+    DIM tv AS ARRAY = IIF(ok > 0, IIF(t0 <= t1, IIF(t0 > 0, t0, 9), 9), 9)
+    DIM first AS DOUBLE = MIN(tv)
+    IF first >= 9 THEN RETURN -1
+    RETURN first
+ENDFUNC
+
+' ROOM against the depot bodies alone, without a ray into the meshes.
+EXPORT FUNC BOX_ROOM(a AS ARRAY, b AS ARRAY) AS DOUBLE
+    DIM d AS ARRAY = b - a
+    DIM size AS DOUBLE = SQR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    IF size < 0.001 THEN RETURN 1
+    DIM near AS DOUBLE = size
+    DIM t AS DOUBLE = BoxEntry(a, d)
+    IF t >= 0 THEN near = MIN([near, t * size - 0.1])
+    RETURN CLAMP(near / size, 0.15, 1)
+ENDFUNC
+
+' TRUE when p lies in a depot body grown by BOX_MARGIN.
+EXPORT FUNC IN_BOX(p AS ARRAY) AS BOOLEAN
+    DIM bx AS VARIANT
+    FOR EACH bx IN depot_boxes
+        IF p[0] > bx[0] - BOX_MARGIN ANDALSO p[0] < bx[3] + BOX_MARGIN ANDALSO p[1] > bx[1] - BOX_MARGIN ANDALSO p[1] < bx[4] + BOX_MARGIN ANDALSO p[2] > bx[2] - BOX_MARGIN ANDALSO p[2] < bx[5] + BOX_MARGIN THEN RETURN TRUE
+    NEXT bx
+    RETURN FALSE
+ENDFUNC
+
+' The solid bodies of the depots the camera keeps out of, rows of
+' [x0, y0, z0, x1, y1, z1].
+EXPORT FUNC DEPOT_BOXES() AS ARRAY
+    RETURN depot_boxes
 ENDFUNC
 
 ' The aim pulled in to within reach of a point (the player): the tool

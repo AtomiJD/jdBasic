@@ -15,6 +15,7 @@
 
 EXPORT MODULE EKWALK
 IMPORT EKECON
+IMPORT EKTOOL
 IMPORT EKMODEL
 IMPORT EKVIEW
 
@@ -49,11 +50,14 @@ DIM clock AS DOUBLE = 0
 
 DIM cam_pos AS ARRAY = [0, 5, 10]
 DIM cam_look AS ARRAY = [0, 1, 0]
+DIM aim_look AS ARRAY = [0, 1, 0]
+DIM HALF_FOV AS DOUBLE = 27.5
+DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
 DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
 DIM first_tip AS ARRAY = [0.0, 0.0, 0.0]
-DIM cam_seen AS MAP = {"distance": 0.0, "elev": 0.0}
+DIM cam_seen AS MAP = {"distance": 0.0, "elev": 0.0, "pitch": 0.0}
 DIM first_arm AS INTEGER = 0
 DIM ray_from AS ARRAY = [0, 5, 10]
 
@@ -61,6 +65,8 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     task = t
     world = w
     eye = camera
+    HALF_FOV = SCENE.GET(eye, "fov") / 2
+    ARM_LEN = EKTOOL.ARM_LENGTH()
     n_players = LEN(poses)
     local_count = locals
     nodes = ZEROS([n_players])
@@ -106,31 +112,14 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     cam_view$ = ""
 ENDSUB
 
-' The tool model the player holds: the last entry of look.tools whose
-' upgrade is owned, else TOOL_MODEL$ of the player's tool.
+' The tool model the player holds, by EKTOOL.MODEL.
 EXPORT FUNC TOOL_MODEL(p AS INTEGER) AS STRING
-    IF TYPEOF(task{"look"}) = "OBJECT" ANDALSO TYPEOF(task{"look"}{"tools"}) = "ARRAY" THEN
-        DIM name$ AS STRING = ""
-        DIM tools AS ARRAY = task{"look"}{"tools"}
-        DIM k AS INTEGER = 0
-        FOR k = 0 TO LEN(tools) - 1
-            DIM need$ AS STRING = tools[k]{"owned"} ?? ""
-            IF need$ = "" ORELSE EKECON.OWNED(need$) = 1 THEN name$ = tools[k]{"model"}
-        NEXT k
-        IF name$ <> "" THEN RETURN name$
-    ENDIF
-    RETURN TOOL_MODEL$(EKECON.TOOL(p))
+    RETURN EKTOOL.MODEL(p)
 ENDFUNC
 
-' The model drawn for a tool map ({"radius", optional "model"}): its own
-' "model" if it names one, else by radius: from 1.2 m a vacuum, from 0.4 m
-' a broom, below a toothbrush.
+' The model drawn for a tool map, by EKTOOL.MODEL_OF$.
 EXPORT FUNC TOOL_MODEL$(tool AS MAP) AS STRING
-    IF TYPEOF(tool{"model"}) = "STRING" THEN RETURN tool{"model"}
-    DIM r AS DOUBLE = tool{"radius"} ?? 0.2
-    IF r >= 1.2 THEN RETURN "vacuum"
-    IF r >= 0.4 THEN RETURN "broom"
-    RETURN "toothbrush"
+    RETURN EKTOOL.MODEL_OF$(tool)
 ENDFUNC
 
 EXPORT FUNC FIGURE(p AS INTEGER) AS INTEGER
@@ -183,8 +172,8 @@ EXPORT SUB DRIVE(p AS INTEGER, intent AS MAP, dt AS DOUBLE)
     IF fig = 0 THEN EXITSUB
     PHYSICS.SET(fig, "walk", [vx[p], 0, vz[p]])
     IF intent{"jump"} ?? FALSE THEN
-        DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
-        IF pos[1] < 0.05 THEN PHYSICS.SET(fig, "velocity", [vx[p], 4.2, vz[p]])
+        ' standing on anything: the ground, a belt deck, a machine top
+        IF PHYSICS.GET(fig, "ground") = "ground" THEN PHYSICS.SET(fig, "velocity", [vx[p], 4.2, vz[p]])
     ENDIF
 ENDSUB
 
@@ -334,6 +323,7 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     DIM elev AS DOUBLE = CLAMP(0.3 - pitch * 0.5, 0.12, 0.55)
     DIM want AS ARRAY = head - [fx, 0, fz] * (dist * COS(elev)) + [0, dist * SIN(elev), 0] + [rx, 0, rz] * 0.62
     DIM chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * 0.3
+    DIM pivot AS ARRAY = chest
     ' pull in only when the view is blocked along its whole width: a post or
     ' a rail that one of the side rays passes is left in the picture. When
     ' blocked (a roof, a wall), a flatter place and the other shoulder are
@@ -345,40 +335,79 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
         DIM t AS VARIANT
         FOR EACH t IN tries
             DIM alt AS ARRAY = head - [fx, 0, fz] * (dist * COS(t[0])) + [0, dist * SIN(t[0]), 0] + [rx, 0, rz] * t[1]
-            DIM alt_room AS DOUBLE = Room3(chest, alt, side)
+            DIM alt_chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * (0.3 * SGN(t[1]))
+            DIM alt_room AS DOUBLE = Room3(alt_chest, alt, side)
             IF alt_room > room + 0.1 THEN
                 want = alt
+                pivot = alt_chest
                 room = alt_room
             ENDIF
         NEXT t
     ENDIF
-    ' with less than 1.5 m left, a close place over the right shoulder at
-    ' head height instead of one behind the back
+    ' with less than 1.5 m left, a close place over the shoulder with more room, at
+    ' head height, higher as the player looks down, instead of one behind the back
     IF room * dist < 1.5 THEN
-        DIM shoulder AS ARRAY = head + [rx, 0, rz] * 0.55 + [0, 0.22, 0]
-        DIM close AS ARRAY = shoulder - [fx, 0, fz] * 1.2
-        want = shoulder + (close - shoulder) * MAX([EKVIEW.ROOM(shoulder, close) - 0.08, 0])
+        DIM best_room AS DOUBLE = -1
+        DIM s_try AS VARIANT
+        FOR EACH s_try IN [[0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [-0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [0.55, 0.22], [-0.55, 0.22]]
+            DIM shoulder AS ARRAY = head + [rx, 0, rz] * s_try[0] + [0, s_try[1], 0]
+            IF NOT EKVIEW.IN_BOX(shoulder) THEN
+                DIM close AS ARRAY = shoulder - [fx, 0, fz] * 1.2
+                DIM s_room AS DOUBLE = EKVIEW.ROOM(shoulder, close)
+                IF s_room > best_room + 0.05 THEN
+                    best_room = s_room
+                    want = shoulder + (close - shoulder) * MAX([s_room - 0.08, 0])
+                    pivot = shoulder
+                ENDIF
+            ENDIF
+        NEXT s_try
         room = 1
     ENDIF
-    IF room < 1 THEN want = chest + (want - chest) * room
+    IF room < 1 THEN want = pivot + (want - pivot) * room
     IF want[1] < 0.6 THEN want[1] = 0.6
     DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
     DIM share AS DOUBLE = 1 - EXP(-dt * 9)
     IF snap THEN share = 1
     cam_pos = cam_pos + (want - cam_pos) * share
+    ' a camera that would pass through a depot on its way cuts to the new place
+    IF EKVIEW.BOX_ROOM(pivot, cam_pos) < 1 THEN cam_pos = want + 0
     cam_look = cam_look + (aim_at - cam_look) * share
+    aim_look = cam_look + 0
+    ' the picture looks down no steeper than VIEW_PITCH_MIN and keeps
+    ' the helmet inside its top; the aim ray keeps the look of the player
+    DIM to_look AS ARRAY = cam_look - cam_pos
+    DIM top AS ARRAY = head + [0, 0.35, 0] - cam_pos
+    DIM look_h AS DOUBLE = MAX([SQR(to_look[0] * to_look[0] + to_look[2] * to_look[2]), 0.001])
+    DIM view_pitch AS DOUBLE = ATAN2(to_look[1], look_h)
+    DIM low_pitch AS DOUBLE = MAX([ATAN2(top[1], MAX([SQR(top[0] * top[0] + top[2] * top[2]), 0.001])) - RADIANS(HALF_FOV - 4), VIEW_PITCH_MIN])
+    IF view_pitch < low_pitch THEN cam_look = cam_pos + [to_look[0], look_h * TAN(low_pitch), to_look[2]]
     DIM off AS ARRAY = cam_pos - head
     DIM off_d AS DOUBLE = SQR(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
-    cam_seen = {"distance": off_d, "elev": ASIN(CLAMP(off[1] / MAX([off_d, 0.000001]), -1, 1))}
+    DIM seen_look AS ARRAY = cam_look - cam_pos
+    cam_seen = {"distance": off_d, "elev": ASIN(CLAMP(off[1] / MAX([off_d, 0.000001]), -1, 1)), "pitch": ATAN2(seen_look[1], MAX([SQR(seen_look[0] * seen_look[0] + seen_look[2] * seen_look[2]), 0.001]))}
     SCENE.SET(eye, "position", cam_pos)
     SCENE.SET(eye, "lookat", cam_look)
 ENDSUB
 
 EXPORT FUNC EYE_RAY() AS MAP
-    DIM d AS ARRAY = cam_look - cam_pos
+    DIM d AS ARRAY = aim_look - cam_pos
     DIM size AS DOUBLE = SQR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
     IF cam_view$ = "tool" THEN RETURN {"origin": ray_from + 0, "direction": ray_dir + 0}
     RETURN {"origin": cam_pos + 0, "direction": d / size}
+ENDFUNC
+
+' Where a point of the world lands in the picture of the camera as last
+' placed: [x, y, in_front], from the centre in half picture heights, y up,
+' x from -aspect to aspect; in_front is FALSE behind the camera.
+EXPORT FUNC SCREEN_POINT(pt AS ARRAY) AS ARRAY
+    DIM fwd AS ARRAY = Unit(cam_look - cam_pos)
+    DIM right AS ARRAY = Unit(CROSS(fwd, [0, 1, 0]))
+    DIM up AS ARRAY = CROSS(right, fwd)
+    DIM v AS ARRAY = pt - cam_pos
+    DIM depth AS DOUBLE = DOT(v, fwd)
+    IF depth <= 0.01 THEN RETURN [0, 0, FALSE]
+    DIM k AS DOUBLE = 1 / (depth * TAN(RADIANS(HALF_FOV)))
+    RETURN [DOT(v, right) * k, DOT(v, up) * k, TRUE]
 ENDFUNC
 
 ' Where the tool should touch the ground in the tool view: the aim of the
@@ -399,10 +428,7 @@ ENDSUB
 
 ' From the grip to the working end, in metres.
 FUNC ToolLength(tool$ AS STRING) AS DOUBLE
-    IF tool$ = "broom" THEN RETURN 1.2
-    IF tool$ = "vacuum" THEN RETURN 0.97
-    IF tool$ = "shovel" THEN RETURN 0.8
-    RETURN 0.47
+    RETURN EKTOOL.LENGTH(tool$)
 ENDFUNC
 
 ' The quaternion [x, y, z, w] of the turn whose columns are the axes ax, ay, az.
@@ -514,25 +540,22 @@ EXPORT FUNC FIRST_NODES() AS ARRAY
 ENDFUNC
 
 ' The third-person camera as last placed: {"distance" from the head,
-' "elev" above it in radians}.
+' "elev" above it and "pitch" of its view, in radians}.
 EXPORT FUNC CAMERA_SEEN() AS MAP
-    RETURN {"distance": cam_seen{"distance"}, "elev": cam_seen{"elev"}}
+    RETURN {"distance": cam_seen{"distance"}, "elev": cam_seen{"elev"}, "pitch": cam_seen{"pitch"} ?? 0.0}
 ENDFUNC
 
 ' The share of the way from a to b that is free, the best of three rays
-' side by side.
+' side by side; a depot body on the middle one bounds it whatever the
+' side rays see.
 FUNC Room3(a AS ARRAY, b AS ARRAY, side AS ARRAY) AS DOUBLE
     DIM mid AS DOUBLE = EKVIEW.ROOM(a, b)
     IF mid >= 1 THEN RETURN mid
-    RETURN MAX([mid, EKVIEW.ROOM(a + side, b + side), EKVIEW.ROOM(a - side, b - side)])
+    RETURN MIN([MAX([mid, EKVIEW.ROOM(a + side, b + side), EKVIEW.ROOM(a - side, b - side)]), EKVIEW.BOX_ROOM(a, b)])
 ENDFUNC
 
-' How far from the feet, along the ground, the tool of player p reaches:
-' the arm and the tool from the shoulder of the working stance, less a
-' margin for the scrubbing.
+' How far from the feet the tool of player p works the ground, by
+' EKTOOL.ARM_REACH.
 EXPORT FUNC ARM_REACH(p AS INTEGER) AS DOUBLE
-    DIM len_t AS DOUBLE = ToolLength(TOOL_MODEL(p))
-    DIM shoulder_h AS DOUBLE = 1.62 - IIF(len_t < 0.7, 0.62, 0.18) - 0.36
-    DIM span AS DOUBLE = ARM_LEN + len_t
-    RETURN SQR(span * span - shoulder_h * shoulder_h) * 0.9
+    RETURN EKTOOL.ARM_REACH(p)
 ENDFUNC

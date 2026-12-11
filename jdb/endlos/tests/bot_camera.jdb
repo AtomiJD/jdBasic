@@ -6,17 +6,40 @@
 ' left out of the picture instead. A picture beside the depot at
 ' tests/out/bot_camera.png, one in the depot facing out, with its back wall
 ' close behind, at tests/out/bot_camera_depot.png. Last, a belt line is a
-' deck the worker walks straight across, and a collector stops him.
+' deck the worker walks straight across and jumps from, and a collector
+' stops him.
 '
 '   cd jdb/endlos && jdBasic tests/bot_camera.jdb
 
-IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKHUD, EKVIEW, EKBUILD, EKECON
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKHUD, EKVIEW, EKBUILD, EKECON, EKTOOL
 
 DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera.png")
 DIM held AS ARRAY = []
 DIM dists AS ARRAY = []
 DIM elevs AS ARRAY = []
 DIM thinned AS INTEGER = 0
+DIM watch AS BOOLEAN = FALSE
+DIM walked AS INTEGER = 0
+DIM watched AS INTEGER = 0
+DIM cam_inside AS INTEGER = 0
+DIM head_out AS INTEGER = 0
+DIM aim_off AS INTEGER = 0
+
+' The camera of this frame: inside a depot body, the helmet above the top
+' of the picture, the aim point outside it while the look is no steeper
+' than the view may go.
+SUB Watch()
+    DIM c AS ARRAY = SCENE.GET(EKVIEW.CAMERA(), "position")
+    DIM bx AS VARIANT
+    FOR EACH bx IN EKVIEW.DEPOT_BOXES()
+        IF c[0] > bx[0] ANDALSO c[0] < bx[3] ANDALSO c[1] > bx[1] ANDALSO c[1] < bx[4] ANDALSO c[2] > bx[2] ANDALSO c[2] < bx[5] THEN cam_inside = cam_inside + 1
+    NEXT bx
+    DIM top AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
+    IF top[2] ANDALSO top[1] > 1 THEN head_out = head_out + 1
+    DIM a AS MAP = EKLOOP.HUD_STATE(){"aim"}
+    IF a{"hit"} ANDALSO NOT a{"shown"} ANDALSO EKWALK.POSE(0){"pitch"} > -0.6 THEN aim_off = aim_off + 1
+    watched = watched + 1
+ENDSUB
 
 SUB Frames(n AS INTEGER)
     DIM f AS INTEGER = 0
@@ -64,8 +87,10 @@ FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, limit AS INTEGER, keep AS BOOLEAN) AS DOUB
         IF err > step_turn / 2 THEN acts = APPEND(acts, "turn_left")
         IF err < -step_turn / 2 THEN acts = APPEND(acts, "turn_right")
         IF ABS(err) < 0.3 THEN acts = APPEND(acts, "forward")
+        IF ABS(err) < 0.3 THEN walked = walked + 1
         Keys(acts)
         Frames(1)
+        IF watch THEN Watch()
         IF ABS(err) < 0.05 THEN aligned = aligned + 1
         IF keep ANDALSO aligned > 30 THEN
             DIM cs AS MAP = EKWALK.CAMERA_SEEN()
@@ -78,6 +103,55 @@ FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, limit AS INTEGER, keep AS BOOLEAN) AS DOUB
     Keys([])
     RETURN left
 ENDFUNC
+
+' Round every depot of a task, looking along the way and then down hard.
+SUB RoundDepots(task$ AS STRING)
+    DIM st AS MAP = EKLOOP.SETUP(task$, {"players": 1})
+    IF NOT st{"ok"} THEN THROW st{"error"}
+    TAPE.BOT()
+    Frames(5)
+    watched = 0
+    cam_inside = 0
+    head_out = 0
+    aim_off = 0
+    DIM d AS VARIANT
+    FOR EACH d IN EKLOOP.TASK(){"depots"}
+        DIM ox AS DOUBLE = d{"size"}[0] / 2 + 1.4
+        DIM oz AS DOUBLE = d{"size"}[2] / 2 + 1.4
+        DIM cx AS DOUBLE = d{"position"}[0]
+        DIM cz AS DOUBLE = d{"position"}[2]
+        DIM corners AS ARRAY = [[cx - ox, cz - oz], [cx + ox, cz - oz], [cx + ox, cz + oz], [cx - ox, cz + oz], [cx - ox, cz - oz]]
+        watch = FALSE
+        WalkTo(corners[0][0], corners[0][1], 900, FALSE)
+        watch = TRUE
+        DIM k AS INTEGER = 0
+        FOR k = 1 TO 4
+            WalkTo(corners[k][0], corners[k][1], 600, FALSE)
+        NEXT k
+        Keys(["tilt_down"])
+        Frames(40)
+        Keys([])
+        ' the back to the back wall, looking down hard at the floor before him
+        DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
+        DIM far_x AS DOUBLE = cx + back * (d{"size"}[0] / 2 + 3.0)
+        watch = FALSE
+        WalkTo(far_x, cz, 600, FALSE)
+        WalkTo(cx + back * (d{"size"}[0] / 2 + 0.7), cz, 400, FALSE)
+        watch = TRUE
+        WalkTo(far_x, cz, 25, FALSE)
+        Keys(["tilt_down"])
+        Frames(60)
+        Keys([])
+        Frames(20)
+        WalkTo(cx, cz - oz, 300, FALSE)
+        watch = FALSE
+    NEXT d
+    TESTKIT.ISTRUE(watched > 300, task$ + ": camera watched on " + STR$(watched) + " frames round the depots")
+    TESTKIT.EQ(cam_inside, 0, task$ + ": the camera is never inside a depot body")
+    TESTKIT.EQ(head_out, 0, task$ + ": the helmet stays in the picture, also looking down")
+    TESTKIT.EQ(aim_off, 0, task$ + ": the crosshair point lies in the picture unless the look is steeper than the view")
+    DIM dummy AS INTEGER = TAPE.STOP()
+ENDSUB
 
 DIM s AS MAP = EKLOOP.SETUP("tasks/check-a.json", {"players": 1})
 IF NOT s{"ok"} THEN THROW s{"error"}
@@ -126,6 +200,90 @@ DIM far_stats AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/bot_camera_far.png"), 4
 TESTKIT.EQ(EKVIEW.POSTS_SHOWN(){"drawn"}, 4, "from far away every post is drawn again")
 
 
+TESTKIT.SUITE("looking down to sweep")
+TESTKIT.ISTRUE(WalkTo(-4.0, -6.0, 600, FALSE) < 0.3, "to open ground")
+DIM tilt_f AS INTEGER = 0
+FOR tilt_f = 1 TO 200
+    IF EKWALK.POSE(0){"pitch"} <= -0.8 THEN EXITFOR
+    Keys(["tilt_down"])
+    Frames(1)
+NEXT tilt_f
+Keys([])
+DIM look_pitch AS DOUBLE = EKWALK.POSE(0){"pitch"}
+TESTKIT.ISTRUE(look_pitch <= -0.8 ANDALSO look_pitch > -0.9, "the player looks down at " + STR$(look_pitch) + " rad")
+DIM low_elev AS DOUBLE = 9
+DIM high_elev AS DOUBLE = -9
+DIM low_view AS DOUBLE = 9
+DIM helmet_out AS INTEGER = 0
+Keys(["forward"])
+FOR tilt_f = 1 TO 90
+    Frames(1)
+    IF tilt_f > 30 THEN
+        DIM seen AS MAP = EKWALK.CAMERA_SEEN()
+        low_elev = MIN([low_elev, seen{"elev"}])
+        high_elev = MAX([high_elev, seen{"elev"}])
+        low_view = MIN([low_view, seen{"pitch"}])
+        DIM helmet AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
+        IF helmet[1] > 1 THEN helmet_out = helmet_out + 1
+    ENDIF
+NEXT tilt_f
+Keys([])
+TESTKIT.ISTRUE(low_elev >= 0.1 ANDALSO high_elev <= 0.6, "the camera stays behind the shoulder (elevation " + STR$(low_elev) + " to " + STR$(high_elev) + " rad)")
+TESTKIT.ISTRUE(low_view >= -0.61, "and looks down no steeper than 0.6 rad (" + STR$(low_view) + ")")
+TESTKIT.EQ(helmet_out, 0, "the helmet stays in the picture")
+TESTKIT.ISTRUE(EKLOOP.HUD_STATE(){"aim"}{"shown"}, "the crosshair is drawn where the aim lands")
+FOR tilt_f = 1 TO 200
+    IF EKWALK.POSE(0){"pitch"} >= 0 THEN EXITFOR
+    Keys(["tilt_up"])
+    Frames(1)
+NEXT tilt_f
+Keys([])
+
+TESTKIT.SUITE("the toothbrush works the ground before the feet")
+DIM brush_reach AS DOUBLE = EKTOOL.REACH(0)
+TESTKIT.ISTRUE(EKTOOL.MODEL(0) = "toothbrush" ANDALSO brush_reach < 0.8, "a toothbrush in hand, reach " + STR$(brush_reach) + " m")
+DIM swept AS INTEGER = 0
+DIM off_front AS INTEGER = 0
+DIM max_jump AS DOUBLE = 0
+DIM first_away AS DOUBLE = -1
+DIM last_away AS DOUBLE = -1
+DIM prev_pt AS ARRAY = []
+Keys(["tilt_down"])
+FOR tilt_f = 1 TO 300
+    Frames(1)
+    DIM bp AS MAP = EKWALK.POSE(0)
+    IF bp{"pitch"} < -0.95 THEN EXITFOR
+    IF bp{"pitch"} <= -0.4 ANDALSO bp{"pitch"} >= -0.9 THEN
+        DIM bf AS ARRAY = EKWALK.FORWARD(bp{"yaw"})
+        DIM ba AS MAP = EKLOOP.AIM_NOW()
+        swept = swept + 1
+        IF NOT (ba{"hit"} ?? FALSE) THEN
+            off_front = off_front + 1
+        ELSE
+            DIM ahead AS DOUBLE = (ba{"x"} - bp{"pos"}[0]) * bf[0] + (ba{"z"} - bp{"pos"}[2]) * bf[2]
+            DIM away AS DOUBLE = SQR((ba{"x"} - bp{"pos"}[0]) ^ 2 + (ba{"z"} - bp{"pos"}[2]) ^ 2)
+            IF ahead < 0.9 * away ORELSE away <= 0.2 ORELSE away > brush_reach + 0.001 THEN off_front = off_front + 1
+            IF first_away < 0 THEN first_away = away
+            last_away = away
+            IF LEN(prev_pt) = 2 THEN max_jump = MAX([max_jump, SQR((ba{"x"} - prev_pt[0]) ^ 2 + (ba{"z"} - prev_pt[1]) ^ 2)])
+            prev_pt = [ba{"x"}, ba{"z"}]
+        ENDIF
+    ENDIF
+NEXT tilt_f
+Keys([])
+TESTKIT.ISTRUE(swept >= 10, "tilted from -0.4 to -0.9 over " + STR$(swept) + " frames")
+TESTKIT.EQ(off_front, 0, "on every frame the tool point lies straight in front, within reach")
+TESTKIT.ISTRUE(max_jump < 0.12, "it moves smoothly, at most " + STR$(max_jump) + " m a frame")
+TESTKIT.ISTRUE(last_away < first_away - 0.1, "looking down brings it in towards the feet (" + STR$(first_away) + " to " + STR$(last_away) + " m)")
+DIM arc AS MAP = EKVIEW.REACH_ARC()
+TESTKIT.ISTRUE(arc{"visible"} ANDALSO ABS(arc{"at"}[3] - brush_reach) < 0.001, "the reach arc lies on the ground at " + STR$(arc{"at"}[3]) + " m")
+FOR tilt_f = 1 TO 200
+    IF EKWALK.POSE(0){"pitch"} >= 0 THEN EXITFOR
+    Keys(["tilt_up"])
+    Frames(1)
+NEXT tilt_f
+Keys([])
+
 TESTKIT.SUITE("a belt line is walked across, a machine stops")
 EKECON.EARN([2000000, 0, 0, 0])
 TESTKIT.EQ(EKECON.BUY("up-broom") + EKECON.BUY("up-collector"), "", "collector and belt unlocked")
@@ -136,20 +294,53 @@ DIM machine_cell AS ARRAY = EKBUILD.CELL_AT(8.5, -4.5)
 TESTKIT.ISTRUE(EKBUILD.BUILD("collector", machine_cell[0], machine_cell[1], 0) >= 0, "a collector beside it")
 Frames(2)
 TESTKIT.ISTRUE(WalkTo(-3.0, -7.0, 600, FALSE) < 0.3, "to the start before the belt")
-DIM t0 AS INTEGER = EKLOOP.FRAME_NUMBER()
+DIM t0 AS INTEGER = walked
 TESTKIT.ISTRUE(WalkTo(-3.0, -0.5, 600, FALSE) < 0.3, "straight across the belt line")
-DIM t_belt AS INTEGER = EKLOOP.FRAME_NUMBER() - t0
+DIM t_belt AS INTEGER = walked - t0
 TESTKIT.ISTRUE(WalkTo(-7.5, -7.0, 600, FALSE) < 0.3, "back, beside the line")
-t0 = EKLOOP.FRAME_NUMBER()
+t0 = walked
 TESTKIT.ISTRUE(WalkTo(-7.5, -0.5, 600, FALSE) < 0.3, "the same way across, first on flat ground")
-t0 = t_belt - (EKLOOP.FRAME_NUMBER() - t0)
+t0 = t_belt - (walked - t0)
 TESTKIT.ISTRUE(ABS(t0) <= 20, "the belt costs no stop (" + STR$(t0) + " frames more than flat)")
+TESTKIT.ISTRUE(WalkTo(-3.0, -3.5, 600, FALSE) < 0.3, "onto the belt deck")
+Frames(20)
+DIM deck_y AS DOUBLE = EKWALK.POSE(0){"pos"}[1]
+TESTKIT.ISTRUE(deck_y > 0.25 ANDALSO deck_y < 0.4, "standing on the deck (y " + STR$(deck_y) + ")")
+TESTKIT.EQ(PHYSICS.GET(EKWALK.FIGURE(0), "ground"), "ground", "the deck counts as ground")
+DIM top_y AS DOUBLE = deck_y
+TAPE.KEY(Key$("jump"), TRUE)
+Frames(1)
+TAPE.KEY(Key$("jump"), FALSE)
+DIM jf AS INTEGER = 0
+FOR jf = 1 TO 60
+    Frames(1)
+    top_y = MAX([top_y, EKWALK.POSE(0){"pos"}[1]])
+NEXT jf
+TESTKIT.ISTRUE(top_y - deck_y > 0.8, "a jump from the deck (" + STR$(top_y - deck_y) + " m up)")
+TESTKIT.ISTRUE(ABS(EKWALK.POSE(0){"pos"}[1] - deck_y) < 0.05, "and back on the deck")
 TESTKIT.ISTRUE(WalkTo(9.0, -9.0, 900, FALSE) < 0.3, "to the start before the collector")
 DIM left AS DOUBLE = WalkTo(9.0, -3.5, 400, FALSE)
 DIM at AS ARRAY = EKWALK.POSE(0){"pos"}
 TESTKIT.ISTRUE(left > 1.0 ANDALSO at[2] < -5.0, "the collector stops the worker (z " + STR$(at[2]) + ", " + STR$(left) + " m short)")
+WalkTo(9.0, -9.0, 400, FALSE)
+Frames(20)
+DIM floor_y AS DOUBLE = EKWALK.POSE(0){"pos"}[1]
+top_y = floor_y
+TAPE.KEY(Key$("jump"), TRUE)
+Frames(1)
+TAPE.KEY(Key$("jump"), FALSE)
+FOR jf = 1 TO 60
+    Frames(1)
+    top_y = MAX([top_y, EKWALK.POSE(0){"pos"}[1]])
+NEXT jf
+TESTKIT.ISTRUE(top_y - floor_y > 0.8, "a jump from the floor (" + STR$(top_y - floor_y) + " m up)")
+TESTKIT.ISTRUE(ABS(EKWALK.POSE(0){"pos"}[1] - floor_y) < 0.05, "and back on the floor")
 
 DIM dummy AS INTEGER = TAPE.STOP()
+
+TESTKIT.SUITE("round the depots")
+RoundDepots("tasks/check-a.json")
+RoundDepots("tests/data/view_yard.json")
 DIM failed AS DOUBLE = 0
 TRY
     failed = TESTKIT.REPORT()
