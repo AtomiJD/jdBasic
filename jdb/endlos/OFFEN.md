@@ -36,7 +36,7 @@
 
 - EKTASK, EKFIELD, EKECON: each compiles; native output equals the interpreter (field round 1 and 2).
 - EKFAB, EKBUILD: compile; native output byte-identical on a clear-mode chain. Fill mode, round robin and L lines not yet run native.
-- EKCMD, EKSAVE, EKINPUT: compile; hashes equal the interpreter. A compiled EKSAVE.READ is refused because of #1644.
+- All seven state modules plus EKHEAD and EKBOT compile; check-mini finish and save/load are hash-equal on both backends, the save file byte-identical (tests/c_campaign/REPORT.md). #1644 is worked around in EKFIELD.
 
 ## Gaps in the language or runtime (filed)
 
@@ -45,6 +45,10 @@
 - #1642 JSON.PARSE accepts malformed JSON silently. EKTASK and EKSAVE guard against it.
 - #1643 SCHEMA treats a field map with key "kind" as a built schema.
 - #1644 -c: string array from JSON.PARSE plus "" stringifies as one string.
+- #1645 native: BOOLEAN into an AS INTEGER global converts on one backend only.
+- #1646 -c: SUM(x, axis) refused unless a SCHEMA-importing module comes first.
+- #1647 native SLICE costs a whole copy.
+- #1648 TAPE: record and replay gamepad state.
 - A key press and release within one frame: solved in EKINPUT through ON "KEYDOWN" / "MOUSEDOWN" (TAPE calls them per event). Untested in a real window.
 - TAPE cannot carry gamepad state, so a recording with a pad does not replay (jdBasic ticket).
 - regrow conserves the field total, so clear-mode progress cannot drop under it; cleared cells get dirty again instead. Counting progress by clean cells is the option if that is wanted.
