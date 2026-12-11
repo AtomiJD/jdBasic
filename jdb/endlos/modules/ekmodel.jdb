@@ -42,6 +42,7 @@ EXPORT SUB SETUP(t AS MAP)
     pal{"fog"} = Col(look, "fog", [204, 214, 214])
     pal{"sun"} = Col(look, "sun", [255, 238, 212])
     pal{"clean"} = Col(look, "clean", [206, 202, 192])
+    pal{"floor"} = Col(look, "floor", [170, 173, 178])
     pal{"accent"} = Col(look, "accent", [242, 168, 34])
     pal{"shirt"} = Col(w, "shirt", [64, 104, 176])
     pal{"vest"} = Col(w, "vest", [255, 132, 28])
@@ -637,12 +638,27 @@ EXPORT FUNC TOOL_GEOMETRY(tool$ AS STRING) AS INTEGER
     IF TYPEOF(tool_cache{tool$}) <> "NONE" THEN RETURN tool_cache{tool$}
     Begin()
     ToolBody(tool$)
-    ' the gloved hand that holds it
-    Ball(0.0, 0.0, 0.0, 0.05, 0.068, 0.056, pal{"glove"}, 10, 6)
-    Tube([0, 0.03, 0.0, 0, 0.12, 0.0, 0, 0.2, 0.0], [0.05, 0.056, 0.062], Shade(pal{"glove"}, 0.82), 10, 1, [0, 0, 1], FALSE)
     DIM geo AS INTEGER = GEOMETRY(Finish(), FALSE)
     tool_cache{tool$} = geo
     RETURN geo
+ENDFUNC
+
+' The arm of the first person: a gloved hand at the origin closed around
+' a grip along y, the cuff, the sleeve up along +y for one metre.
+EXPORT FUNC ARM_GEOMETRY() AS INTEGER
+    Begin()
+    DIM glove AS ARRAY = pal{"glove"}
+    Ball(0.0, 0.005, 0.0, 0.058, 0.075, 0.064, glove, 12, 7)
+    ' fingers wrapped over the grip, the thumb on top
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        Ball(0.03, 0.04 - k * 0.026, -0.03, 0.024, 0.016, 0.028, Shade(glove, 0.94), 8, 4)
+    NEXT k
+    Ball(-0.02, 0.05, -0.045, 0.02, 0.034, 0.018, Shade(glove, 1.04), 8, 4)
+    Tube([0, 0.05, 0, 0, 0.1, 0, 0, 0.14, 0], [0.056, 0.066, 0.066], Shade(glove, 0.8), 12, 1, [0, 0, 1], FALSE)
+    Tube([0, 0.13, 0, 0, 0.2, 0, 0, 0.6, 0, 0, 1.0, 0], [0.064, 0.07, 0.082, 0.095], pal{"shirt"}, 12, 1, [0, 0, 1], FALSE)
+    Tube([0, 0.13, 0, 0, 0.16, 0], [0.072, 0.072], Shade(pal{"shirt"}, 0.8), 12, 1, [0, 0, 1], FALSE)
+    RETURN GEOMETRY(Finish(), FALSE)
 ENDFUNC
 
 ' ---------------------------------------------------------------- machines
@@ -660,7 +676,7 @@ FUNC Mover(kind$ AS STRING, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, a AS DOUBLE, 
     RETURN {"kind": kind$, "at": [x, y, z], "a": a, "b": b, "c": c, "tint": tint}
 ENDFUNC
 
-DIM BELT_TOP AS DOUBLE = 0.52
+DIM BELT_TOP AS DOUBLE = 0.32
 
 EXPORT FUNC BELT_HEIGHT() AS DOUBLE
     RETURN BELT_TOP
@@ -963,9 +979,12 @@ SUB Depot(d AS MAP, title$ AS STRING)
     Box(0, sh + 1.0, 0, 0.18, 0.66, MIN([sz + 0.4, 3.6]) - 0.14, tint)
     IF title$ <> "" THEN
         DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
-        ' the letters stand on the side of the sign that faces the field
+        ' the letters on both faces of the sign
         Xf(cx - back * 0.09, sh + 0.86, cz, IIF(back < 0, 90, -90), 0, 0, 1)
         TakeGeo(letters, [255, 255, 255])
+        DIM letters_back AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+        Xf(cx + back * 0.09, sh + 0.86, cz, IIF(back < 0, -90, 90), 0, 0, 1)
+        TakeGeo(letters_back, [255, 255, 255])
         Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
     ENDIF
     ' two lamps under the canopy
@@ -1062,21 +1081,18 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     DIM z0 AS DOUBLE = bo[1]
     DIM x1 AS DOUBLE = bo[0] + bs[0]
     DIM z1 AS DOUBLE = bo[1] + bs[1]
-    ' the concrete pad of the build area: slabs of 4 m in a few tones over
-    ' a darker bed that shows in the joints
-    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 1, 0.06, z1 - z0 + 1, Shade(pal{"clean"}, 0.72))
+    ' the floor of the build area: concrete tiles of one build cell each, in a
+    ' few tones, over a darker bed that shows in the joints
+    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 1, 0.06, z1 - z0 + 1, Shade(pal{"floor"}, 0.62))
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
-    DIM sx AS DOUBLE = x0 - 0.5
-    DIM n_u AS INTEGER = CEIL((x1 - x0 + 1) / 4)
-    DIM n_v AS INTEGER = CEIL((z1 - z0 + 1) / 4)
-    FOR k = 0 TO n_u - 1
-        FOR j = 0 TO n_v - 1
-            DIM ax AS DOUBLE = sx + k * 4 + 0.03
-            DIM bx AS DOUBLE = MIN([sx + k * 4 + 3.97, x1 + 0.47])
-            DIM az AS DOUBLE = z0 - 0.5 + j * 4 + 0.03
-            DIM bz AS DOUBLE = MIN([z0 - 0.5 + j * 4 + 3.97, z1 + 0.47])
-            DIM tone AS ARRAY = Shade(pal{"clean"}, 0.9 + 0.1 * HASH01(k * 31 + j, 9))
+    FOR k = 0 TO INT(x1 - x0) - 1
+        FOR j = 0 TO INT(z1 - z0) - 1
+            DIM ax AS DOUBLE = x0 + k + 0.018
+            DIM bx AS DOUBLE = x0 + k + 0.982
+            DIM az AS DOUBLE = z0 + j + 0.018
+            DIM bz AS DOUBLE = z0 + j + 0.982
+            DIM tone AS ARRAY = Shade(pal{"floor"}, 0.93 + 0.07 * HASH01(k * 31 + j, 9) + IIF((k + j) MOD 7 = 0, -0.04, 0))
             Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
         NEXT j
     NEXT k
@@ -1093,7 +1109,7 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     IF TYPEOF(look{"signs"}) = "OBJECT" THEN signs = look{"signs"}
     FOR k = 0 TO LEN(t{"depots"}) - 1
         DIM d AS MAP = t{"depots"}[k]
-        Depot(d, signs{d{"id"}} ?? UCASE$(d{"id"}))
+        Depot(d, UCASE$(signs{d{"id"}} ?? (d{"name"} ?? d{"id"})))
     NEXT k
 
     ' a fence around the pad, open in front of every depot
@@ -1217,31 +1233,66 @@ EXPORT FUNC GROUND(size AS DOUBLE, cell AS DOUBLE) AS MAP
     RETURN {"p": FLATTEN(STACK(1, x, y, z)), "c": FLATTEN(STACK(1, cr, cg, cb)), "i": FLATTEN(STACK(1, a, a + n, a + 1, a + 1, a + n, a + n + 1)), "nv": n * n}
 ENDFUNC
 
-' A dome of colour bands from horizon to zenith. Fog covers meshes, not the
-' background, so each band is lightened by what linear fog of fog_near to
-' fog_far would mix into it, seen from the dome's centre looking level.
-EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE) AS INTEGER
+' A dome of colour bands from horizon to zenith with the sun and a few
+' clouds on it. Fog covers meshes, not the background, so every colour is
+' lightened by what linear fog of fog_near to fog_far would mix into it at
+' its distance; sun_dir points to the sun, length 1.
+EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE, sun_dir AS ARRAY) AS INTEGER
     Begin()
-    DIM bands AS INTEGER = 12
+    DIM bands AS INTEGER = 14
     DIM pts AS ARRAY = ZEROS([(bands + 1) * 3])
     DIM radii AS ARRAY = ZEROS([bands + 1])
     DIM tints AS ARRAY = ZEROS([(bands + 1) * 3])
     DIM k AS INTEGER = 0
     FOR k = 0 TO bands
-        DIM up AS DOUBLE = -0.08 + 1.08 * k / bands
+        DIM up AS DOUBLE = -0.08 + 1.08 * (k / bands) ^ 1.4
         DIM ang AS DOUBLE = ASIN(CLAMP(up, -1, 1))
         pts[k * 3 + 1] = radius * SIN(ang)
         radii[k] = radius * COS(ang) + 0.0004
-        DIM share AS DOUBLE = CLAMP(up * 1.6, 0, 1) ^ 0.7
-        DIM tint AS ARRAY = Mix(pal{"horizon"}, pal{"sky"}, share)
-        DIM f AS DOUBLE = CLAMP((radius * COS(ang) - fog_near) / (fog_far - fog_near), 0, 0.8)
-        tint = CLAMP((tint - fog_rgb * f) / (1 - f), 0, 255)
+        DIM share AS DOUBLE = CLAMP(up * 2.2, 0, 1) ^ 0.6
+        DIM tint AS ARRAY = Unfog(Mix(pal{"horizon"}, pal{"sky"}, share), radius * COS(ang), fog_rgb, fog_near, fog_far)
         tints[k * 3] = tint[0]
         tints[k * 3 + 1] = tint[1]
         tints[k * 3 + 2] = tint[2]
     NEXT k
-    Tube(pts, radii, tints, 32, 1, [0, 0, 1], FALSE)
+    Tube(pts, radii, tints, 40, 1, [0, 0, 1], FALSE)
+    ' the sun with a glow around it
+    DIM sd AS DOUBLE = radius * 0.9
+    DIM sh AS DOUBLE = sd * SQR(sun_dir[0] ^ 2 + sun_dir[2] ^ 2)
+    Ball(sun_dir[0] * sd * 1.01, sun_dir[1] * sd * 1.01, sun_dir[2] * sd * 1.01, 9, 9, 9, Unfog(Mix(pal{"horizon"}, [255, 244, 214], 0.55), sh, fog_rgb, fog_near, fog_far), 14, 8)
+    Ball(sun_dir[0] * sd, sun_dir[1] * sd, sun_dir[2] * sd, 4.2, 4.2, 4.2, [255, 252, 236], 14, 8)
+    ' clouds: clusters of flattened puffs, white on top, grey-blue below
+    DIM c AS INTEGER = 0
+    FOR c = 0 TO 8
+        DIM az AS DOUBLE = c * 0.71 * MATH.PI + HASH01(c, 3) * 0.5
+        DIM el AS DOUBLE = 0.1 + 0.22 * HASH01(c, 5)
+        DIM cd AS DOUBLE = radius * 0.86
+        DIM cx AS DOUBLE = COS(az) * COS(el) * cd
+        DIM cy AS DOUBLE = SIN(el) * cd
+        DIM cz AS DOUBLE = SIN(az) * COS(el) * cd
+        DIM flat AS DOUBLE = cd * COS(el)
+        DIM top AS ARRAY = Unfog([252, 252, 255], flat, fog_rgb, fog_near, fog_far)
+        DIM low AS ARRAY = Unfog(Mix([214, 222, 238], pal{"sky"}, 0.25), flat, fog_rgb, fog_near, fog_far)
+        DIM size AS DOUBLE = 5 + 5 * HASH01(c, 7)
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO 4
+            DIM ox AS DOUBLE = (j - 2) * size * 0.55
+            DIM oy AS DOUBLE = size * 0.18 * (1 - ABS(j - 2) / 2) + size * 0.1 * HASH01(c * 7 + j, 11)
+            DIM r AS DOUBLE = size * (0.55 + 0.35 * (1 - ABS(j - 2) / 2))
+            ' along the tangent of the dome at the cluster
+            DIM tx AS DOUBLE = -SIN(az)
+            DIM tz AS DOUBLE = COS(az)
+            Ball(cx + tx * ox, cy + oy - r * 0.2, cz + tz * ox, r * 1.1, r * 0.4, r * 0.8, low, 10, 5)
+            Ball(cx + tx * ox, cy + oy, cz + tz * ox, r, r * 0.55, r * 0.75, top, 10, 5)
+        NEXT j
+    NEXT c
     RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' A colour lightened so that linear fog at distance d gives it back.
+FUNC Unfog(rgb AS ARRAY, d AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE) AS ARRAY
+    DIM f AS DOUBLE = CLAMP((d - fog_near) / (fog_far - fog_near), 0, 0.8)
+    RETURN CLAMP((rgb - fog_rgb * f) / (1 - f), 0, 255)
 ENDFUNC
 
 ' A flat ring of radius 1 lying in y = 0, bright inside, fading outward.

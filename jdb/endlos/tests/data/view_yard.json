@@ -1,0 +1,46 @@
+{
+  "id": "view-yard",
+  "title": "Ansicht: Hof mit Fabrik",
+  "mode": "clear",
+  "field": {"cells": [128, 128], "cell_size": 0.25, "total": 200000, "distribution": "noise", "seed": 4, "max_height": 0.6},
+  "materials": [
+    {"id": "fine",  "name": "Staub",       "value": 0.01, "color": [150, 118, 84], "share": 1},
+    {"id": "roll",  "name": "Staubballen", "value": 1.5,  "color": [196, 160, 92], "share": 0, "units": 20},
+    {"id": "slab",  "name": "Pressziegel",                "color": [168, 86, 64],  "share": 0, "units": 80}
+  ],
+  "tool": {"name": "Zahnbürste", "radius": 0.15, "rate": 5, "capacity": 50, "reach": 3},
+  "spawn": [[13, 4], [14.5, 5.5], [12, 6], [15, 3]],
+  "depots": [
+    {"id": "yard", "name": "Annahme", "position": [19.5, 0, 0.5], "size": [3, 2.5, 3]}
+  ],
+  "parts": [
+    {"id": "collector", "name": "Sammler",     "kind": "collector", "price": 150,  "footprint": [2, 2], "radius": 2, "rate": 60},
+    {"id": "belt",      "name": "Band",        "kind": "belt",      "price": 2,    "footprint": [1, 1], "speed": 1.5, "capacity": 40},
+    {"id": "press",     "name": "Presse",      "kind": "compactor", "price": 900,  "footprint": [2, 2], "input": "fine", "output": "roll", "ratio": 20, "rate": 120},
+    {"id": "stacker",   "name": "Blockpresse", "kind": "compactor", "price": 2500, "footprint": [3, 2], "input": "roll", "output": "slab", "ratio": 4, "rate": 8}
+  ],
+  "upgrades": [
+    {"id": "up-broom", "name": "Besen", "price": 20, "sets": {"tool.radius": 0.6, "tool.rate": 40, "tool.capacity": 400, "tool.name": "Besen"}}
+  ],
+  "prebuilt": [
+    {"part": "collector", "u": 18, "v": 21, "rot": 0},
+    {"part": "belt", "u": 20, "v": 21, "rot": 0},
+    {"part": "belt", "u": 21, "v": 21, "rot": 0},
+    {"part": "belt", "u": 22, "v": 21, "rot": 0},
+    {"part": "press", "u": 23, "v": 21, "rot": 0},
+    {"part": "belt", "u": 25, "v": 21, "rot": 0},
+    {"part": "belt", "u": 26, "v": 21, "rot": 0},
+    {"part": "stacker", "u": 27, "v": 21, "rot": 0},
+    {"part": "belt", "u": 30, "v": 21, "rot": 0},
+    {"part": "belt", "u": 31, "v": 21, "rot": 0},
+    {"part": "belt", "u": 32, "v": 21, "rot": 0},
+    {"part": "belt", "u": 33, "v": 21, "rot": 0},
+    {"part": "belt", "u": 34, "v": 21, "rot": 0},
+    {"part": "belt", "u": 35, "v": 21, "rot": 0},
+    {"part": "belt", "u": 36, "v": 21, "rot": 0},
+    {"part": "belt", "u": 37, "v": 21, "rot": 0},
+    {"part": "belt", "u": 38, "v": 21, "rot": 0},
+    {"part": "belt", "u": 39, "v": 21, "rot": 0}
+  ],
+  "look": {"ground": [118, 132, 86], "sky": [96, 156, 228], "horizon": [222, 232, 240], "fog": [206, 220, 236], "floor": [168, 170, 172]}
+}

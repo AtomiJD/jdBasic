@@ -1,0 +1,157 @@
+' bot_walk.jdb - walking and turning through keys and mouse on the yard task.
+' A (strafe left) for 120 frames at 3 m/s carries the figure 6 m (error below 0.1 m); the
+' right arrow held N frames turns right by N * 2.4 / 60 rad (yaw falls); a
+' drag with the right button turns by 0.006 rad and tilts by 0.004 rad a
+' pixel; one picture per view; a second local player walks from its own
+' device; four players stay within 30 draw calls.
+'
+'   cd jdb/endlos && jdBasic tests/bot_walk.jdb
+IMPORT TESTKIT
+IMPORT PLAYTEST
+IMPORT EKLOOP
+IMPORT EKWALK
+IMPORT EKCMD
+IMPORT EKVIEW
+
+DIM YARD$ AS STRING = "tests/data/view_yard.json"
+
+' Steps the loop from frame `from_f` to `to_f` with the plan fed through TAPE.
+SUB Steps(plan AS ARRAY, from_f AS INTEGER, to_f AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = from_f TO to_f
+        PLAYTEST.FEED(plan, f)
+        DIM more AS BOOLEAN = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+TESTKIT.SUITE("phase 2: walking, two views, second player")
+DIM worker$ AS STRING = PATH.ABS$("tests/out/phase2_worker.png")
+DIM tool$ AS STRING = PATH.ABS$("tests/out/phase2_tool.png")
+DIM plan AS ARRAY = PLAYTEST.PLAN()
+plan = PLAYTEST.HOLD(plan, "A", 1, 120)
+plan = PLAYTEST.TAP(plan, "V", 220)
+DIM r AS MAP = EKLOOP.RUN(YARD$, "bot", {"plan": plan, "frames": 230, "players": 2, "shots": [{"frame": 200, "path": worker$, "width": 960, "height": 540}, {"frame": 230, "path": tool$, "width": 960, "height": 540}]})
+TESTKIT.ISTRUE(r{"ok"}, "the run starts: " + (r{"error"} ?? ""))
+TESTKIT.ISTRUE(r{"steps_ok"}, "PHYSICS.STEP made one step in every frame")
+DIM a AS ARRAY = r{"pose_start"}{"pos"}
+DIM yaw AS DOUBLE = r{"pose_start"}{"yaw"}
+DIM b AS ARRAY = r{"pose_end"}{"pos"}
+' A strafes left, along -right = [-COS(yaw), 0, SIN(yaw)]: the factory lies ahead
+DIM fwd AS ARRAY = [-COS(yaw), 0, SIN(yaw)]
+DIM along AS DOUBLE = (b[0] - a[0]) * fwd[0] + (b[2] - a[2]) * fwd[2]
+DIM across AS DOUBLE = (b[0] - a[0]) * fwd[2] - (b[2] - a[2]) * fwd[0]
+PRINT "walked "; along; " m along, "; across; " m across"
+TESTKIT.NEAR(along, 6.0, 0.1, "120 frames at 3 m/s carry the figure 6 m")
+TESTKIT.NEAR(across, 0.0, 0.05, "and not to the side")
+TESTKIT.EQARRAY(EKCMD.PLAYER(0){"pos"}, b, "the walk commands recorded the pose")
+DIM shots AS ARRAY = r{"stats"}
+TESTKIT.EQ(LEN(shots), 2, "two pictures")
+TESTKIT.ISTRUE(FILE.EXISTS(worker$) ANDALSO FILE.EXISTS(tool$), "both written")
+DIM k AS INTEGER = 0
+FOR k = 0 TO LEN(shots) - 1
+    TESTKIT.EQ(shots[k]{"warning_count"}, 0, "no warning in picture " + STR$(k))
+    TESTKIT.ISTRUE(shots[k]{"draw_calls"} <= 30, "draw calls within 30: " + STR$(shots[k]{"draw_calls"}))
+NEXT k
+DIM w0 AS MAP = EKWALK.WORKER(0)
+DIM w1 AS MAP = EKWALK.WORKER(1)
+DIM held AS INTEGER = SCENE.FIND(EKVIEW.SCENE_ROOT(), "held_tool")
+TESTKIT.ISFALSE(SCENE.GET(w0{"mesh"}, "visible"), "tool view: own worker hidden")
+TESTKIT.ISTRUE(SCENE.GET(held, "visible"), "tool view: the held tool is drawn")
+TESTKIT.ISTRUE(SCENE.GET(w1{"mesh"}, "visible"), "the second player is drawn as a worker")
+DIM p1 AS ARRAY = SCENE.GET(EKWALK.NODE(1), "position")
+DIM c1 AS ARRAY = EKCMD.PLAYER(1){"pos"}
+TESTKIT.NEAR(p1[0], c1[0], 0.001, "the second worker stands at its player's x")
+TESTKIT.NEAR(p1[2], c1[2], 0.001, "and z")
+
+TESTKIT.SUITE("turning with the arrow keys")
+DIM n_frames AS INTEGER = 30
+DIM s AS MAP = EKLOOP.SETUP(YARD$, {"players": 1})
+TAPE.BOT()
+DIM keys_plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 5, 5 + n_frames - 1)
+Steps(keys_plan, 1, 4)
+DIM yaw0 AS DOUBLE = EKWALK.POSE(0){"yaw"}
+DIM pitch0 AS DOUBLE = EKWALK.POSE(0){"pitch"}
+Steps(keys_plan, 5, 5 + n_frames + 5)
+DIM turned AS DOUBLE = EKWALK.POSE(0){"yaw"} - yaw0
+PRINT "right arrow "; n_frames; " frames: yaw "; turned
+TESTKIT.NEAR(turned, -n_frames * 2.4 / 60, 0.000001, "the right arrow turns right: yaw falls by N * 2.4 / 60")
+TESTKIT.NEAR(EKWALK.POSE(0){"pitch"}, pitch0, 0.000001, "and does not tilt")
+TESTKIT.NEAR(EKCMD.PLAYER(0){"yaw"}, EKWALK.POSE(0){"yaw"}, 0.000001, "the walk commands recorded the yaw")
+DIM dummy AS INTEGER = TAPE.STOP()
+
+TESTKIT.SUITE("turning with the right mouse button")
+s = EKLOOP.SETUP(YARD$, {"players": 1})
+TAPE.BOT()
+DIM mouse_plan AS ARRAY = PLAYTEST.PLAN()
+mouse_plan = APPEND(mouse_plan, [{"frame": 3, "what": "move", "x": 400, "y": 300}])
+mouse_plan = APPEND(mouse_plan, [{"frame": 4, "what": "button", "button": 3, "down": TRUE}])
+mouse_plan = APPEND(mouse_plan, [{"frame": 6, "what": "move", "x": 430, "y": 290}])
+mouse_plan = APPEND(mouse_plan, [{"frame": 8, "what": "move", "x": 450, "y": 280}])
+mouse_plan = APPEND(mouse_plan, [{"frame": 10, "what": "button", "button": 3, "down": FALSE}])
+mouse_plan = APPEND(mouse_plan, [{"frame": 12, "what": "move", "x": 600, "y": 100}])
+Steps(mouse_plan, 1, 3)
+yaw0 = EKWALK.POSE(0){"yaw"}
+pitch0 = EKWALK.POSE(0){"pitch"}
+Steps(mouse_plan, 4, 16)
+turned = EKWALK.POSE(0){"yaw"} - yaw0
+DIM tilted AS DOUBLE = EKWALK.POSE(0){"pitch"} - pitch0
+PRINT "drag 50 px right, 20 px up: yaw "; turned; ", pitch "; tilted
+TESTKIT.NEAR(turned, -50 * 0.006, 0.000001, "a drag to the right turns right: yaw falls by 0.006 a pixel")
+TESTKIT.NEAR(tilted, 20 * 0.004, 0.000001, "a drag up looks up: pitch rises by 0.004 a pixel")
+dummy = TAPE.STOP()
+
+TESTKIT.SUITE("a second local player on its own device")
+s = EKLOOP.SETUP(YARD$, {"players": 2, "locals": 2})
+TAPE.BOT()
+DIM start1 AS ARRAY = EKCMD.PLAYER(1){"pos"}
+DIM start0 AS ARRAY = EKCMD.PLAYER(0){"pos"}
+DIM yaw1 AS DOUBLE = EKCMD.PLAYER(1){"yaw"}
+EKLOOP.FEED_PLAYER(1, {"keys": ["W"]})
+Steps(PLAYTEST.PLAN(), 1, 60)
+DIM end1 AS ARRAY = EKCMD.PLAYER(1){"pos"}
+DIM f1 AS ARRAY = EKWALK.FORWARD(yaw1)
+DIM walked1 AS DOUBLE = (end1[0] - start1[0]) * f1[0] + (end1[2] - start1[2]) * f1[2]
+PRINT "player 1 walked "; walked1; " m"
+TESTKIT.ISTRUE(walked1 > 2.5, "player 1 walks forward from its device: " + STR$(walked1))
+TESTKIT.EQARRAY(EKCMD.PLAYER(0){"pos"}, start0, "player 0, whose keys are up, stands still")
+dummy = TAPE.STOP()
+
+TESTKIT.SUITE("budget: four players")
+DIM four_plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Down", 1, 12)
+four_plan = APPEND(four_plan, [{"frame": 15, "what": "button", "button": 1, "down": TRUE}])
+four_plan = APPEND(four_plan, [{"frame": 50, "what": "button", "button": 1, "down": FALSE}])
+four_plan = PLAYTEST.TAP(four_plan, "B", 55)
+DIM r4 AS MAP = EKLOOP.RUN(YARD$, "bot", {"plan": four_plan, "frames": 60, "players": 4, "shots": [{"frame": 45, "path": PATH.ABS$("tests/out/budget_use.png"), "width": 1920, "height": 1080}, {"frame": 60, "path": PATH.ABS$("tests/out/budget_build.png"), "width": 1920, "height": 1080}]})
+TESTKIT.ISTRUE(r4{"ok"}, "four players start")
+FOR k = 0 TO LEN(r4{"stats"}) - 1
+    DIM st AS MAP = r4{"stats"}[k]
+    PRINT "four players, picture "; k; ": draw calls "; st{"draw_calls"}; ", cpu_ms "; st{"cpu_ms"}
+    TESTKIT.ISTRUE(st{"draw_calls"} <= 30, "four players within 30 draw calls: " + STR$(st{"draw_calls"}))
+    TESTKIT.EQ(st{"warning_count"}, 0, "no warning with four players")
+NEXT k
+PRINT "script ms per frame: mean "; MEAN(DROP(10, r4{"script_ms"})); "  max "; MAX(DROP(10, r4{"script_ms"}))
+
+TESTKIT.SUITE("budget: cpu_ms while four players change the field")
+DIM cpu_plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Down", 1, 12)
+cpu_plan = APPEND(cpu_plan, [{"frame": 15, "what": "button", "button": 1, "down": TRUE}])
+cpu_plan = PLAYTEST.HOLD(cpu_plan, "D", 40, 200)
+DIM measure AS ARRAY = [150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
+DIM rc AS MAP = EKLOOP.RUN(YARD$, "bot", {"plan": cpu_plan, "frames": 160, "players": 4, "measure": measure, "scratch": PATH.ABS$("tests/out/budget_cpu.png"), "measure_width": 1920, "measure_height": 1080})
+DIM cpu AS ARRAY = []
+' the first two pictures warm the caches
+FOR k = 2 TO LEN(rc{"stats"}) - 1
+    cpu = APPEND(cpu, rc{"stats"}[k]{"cpu_ms"})
+    TESTKIT.ISTRUE(rc{"stats"}[k]{"draw_calls"} <= 30, "draw calls within 30: " + STR$(rc{"stats"}[k]{"draw_calls"}))
+NEXT k
+PRINT "cpu_ms while the field changes: "; cpu; "  median "; MEDIAN(cpu)
+PRINT "script ms per frame: mean "; MEAN(DROP(30, rc{"script_ms"})); "  max "; MAX(DROP(30, rc{"script_ms"}))
+TESTKIT.ISTRUE(MEDIAN(cpu) <= 8, "cpu_ms within 8 while the field changes: " + STR$(MEDIAN(cpu)))
+
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

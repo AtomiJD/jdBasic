@@ -1,0 +1,132 @@
+' test_view.jdb - the drawing data EKVIEW, EKWALK and EKHUD build from the
+' real state modules, checked without a picture; then 60 frames in bot mode
+' on the yard task: the loop runs, a picture shows the ground, SCENE.STATS
+' warns of nothing, and the command log applied anew gives the same world.
+'
+'   cd jdb/endlos && jdBasic tests/test_view.jdb
+IMPORT TESTKIT
+IMPORT PLAYTEST
+IMPORT EKTASK
+IMPORT EKCMD
+IMPORT EKBUILD
+IMPORT EKMODEL
+IMPORT EKVIEW
+IMPORT EKWALK
+IMPORT EKHUD
+IMPORT EKLOOP
+
+DIM YARD$ AS STRING = "tests/data/view_yard.json"
+DIM t AS MAP = EKTASK.LOAD(YARD$){"task"}
+EKCMD.INIT(t, 1)
+EKMODEL.SETUP(t)
+
+TESTKIT.SUITE("surface grid")
+DIM g AS MAP = EKVIEW.SURFACE_GRID(4, 3, 0.5, -1, -0.75)
+TESTKIT.EQ(g{"nv"}, 30, "(4 + 2) x (3 + 2) vertices")
+TESTKIT.EQ(LEN(g{"i"}), 5 * 4 * 6, "two triangles per quad")
+TESTKIT.EQ(LEN(g{"yslot"}), 12, "one y slot per cell")
+DIM p AS ARRAY = g{"p"}
+DIM ys AS ARRAY = g{"yslot"}
+TESTKIT.NEAR(p[ys[0] - 1], -0.75, 0.000001, "cell 0,0 x at its centre")
+TESTKIT.NEAR(p[ys[0] + 1], -0.5, 0.000001, "cell 0,0 z at its centre")
+TESTKIT.NEAR(p[ys[11] - 1], 0.75, 0.000001, "cell 3,2 x")
+TESTKIT.NEAR(p[ys[11] + 1], 0.5, 0.000001, "cell 3,2 z")
+TESTKIT.NEAR(MIN(p[IOTA(30, 0) * 3]), -1, 0.000001, "the ring closes on the field edge (x)")
+TESTKIT.NEAR(MAX(p[IOTA(30, 0) * 3 + 2]), 0.75, 0.000001, "the ring closes on the field edge (z)")
+DIM a AS MAP = EKVIEW.SURFACE_TILE(4, 3, 0.5, -1, -0.75, 0, 3, 0, 4)
+DIM b AS MAP = EKVIEW.SURFACE_TILE(4, 3, 0.5, -1, -0.75, 3, 5, 0, 4)
+TESTKIT.EQ(LEN(a{"cells"}) + LEN(b{"cells"}), 12 + 3, "two tiles cover every cell, the shared column twice")
+TESTKIT.EQ(LEN(a{"i"}) + LEN(b{"i"}), LEN(g{"i"}), "and every triangle once")
+
+TESTKIT.SUITE("surface height and colours")
+DIM y AS ARRAY = EKVIEW.SURFACE_Y([0, 0.003, 0.2])
+TESTKIT.ISTRUE(y[0] < 0 ANDALSO y[1] < 0, "a clean cell sinks below the floor: " + STR$(y[0]))
+TESTKIT.NEAR(y[2], 0.206, 0.000001, "dirt stands at its height over the floor")
+DIM c AS ARRAY = EKVIEW.SURFACE_COLORS([0, 0.05, 0.3], 0.3, [150, 110, 80], [200, 200, 200], [1, 1, 1])
+TESTKIT.EQ(c[0][0], 200, "no dirt shows the clean floor")
+TESTKIT.ISTRUE(c[0][1] < 200 ANDALSO c[0][1] > c[0][2], "thin dirt lies between floor and thick dirt")
+TESTKIT.ISTRUE(c[0][2] < 150, "thick dirt is darker than the dirt colour")
+DIM dirt AS ARRAY = EKVIEW.DIRT_COLOR(t)
+TESTKIT.EQARRAY(dirt, t{"materials"}[0]{"color"} + 0.0, "dirt has the colour of the raw material of the task")
+
+TESTKIT.SUITE("goods in the world")
+DIM tiers AS ARRAY = EKMODEL.MATERIAL_TIERS()
+TESTKIT.EQ(LEN(tiers), LEN(t{"materials"}), "one tier per material of the task")
+DIM goods AS ARRAY = [[1, 0.32, 2, 0, 0.12], [3, 0.32, 4, 1, 0.3], [5, 0.9, 6, 2, 0.52]]
+DIM r AS ARRAY = EKVIEW.GOODS_ROWS(goods, tiers, 0)
+TESTKIT.EQ(LEN(r[0][0]) + LEN(r[0][1]) + LEN(r[0][2]), 27, "nine numbers per item")
+DIM k AS INTEGER = 0
+DIM found AS INTEGER = 0
+FOR k = 0 TO 2
+    IF LEN(r[0][k]) = 9 THEN
+        found = found + 1
+        TESTKIT.ISTRUE(r[0][k][1] = 0.32 ORELSE r[0][k][1] = 0.9, "y is the world height of the good")
+        TESTKIT.NEAR(r[0][k][6] * [0.17, 0.3, 0.26][k], goods[FIND_IN_ARRAY([tiers[0], tiers[1], tiers[2]], k)][4], 0.000001, "the drawn width is the size in metres (tier " + STR$(k) + ")")
+    ENDIF
+NEXT k
+TESTKIT.EQ(found, 3, "the three materials of the yard fall in three tiers")
+DIM empty_rows AS ARRAY = EKVIEW.GOODS_ROWS([], tiers, 0)
+TESTKIT.EQ(LEN(empty_rows[0][0]) + LEN(empty_rows[0][1]) + LEN(empty_rows[0][2]), 0, "no goods, no rows")
+
+TESTKIT.SUITE("belt shapes")
+' an L of free belts: along +u (rot 0) to u 8, then along +v (rot 1)
+DIM built AS INTEGER = 0
+FOR k = 4 TO 7
+    IF EKBUILD.BUILD_FREE("belt", k, 4, 0) > 0 THEN built = built + 1
+NEXT k
+FOR k = 4 TO 8
+    IF EKBUILD.BUILD_FREE("belt", 8, k, 1) > 0 THEN built = built + 1
+NEXT k
+TESTKIT.EQ(built, 9, "an L of nine belts is built")
+DIM places AS ARRAY = EKVIEW.PLACEMENTS(EKBUILD.PARTS(), EKBUILD.STRANDS())
+DIM shapes AS MAP = {}
+FOR k = 0 TO LEN(places) - 1
+    shapes{STR$(EKBUILD.PARTS()[k]{"u"}) + "," + STR$(EKBUILD.PARTS()[k]{"v"})} = places[k]{"shape"}
+NEXT k
+TESTKIT.EQ(shapes{"5,4"} ?? "", "belt", "a belt fed from behind is straight")
+TESTKIT.ISTRUE(STARTSWITH(shapes{"8,4"} ?? "", "corner"), "the turn of the L is a corner: " + (shapes{"8,4"} ?? ""))
+TESTKIT.EQ(shapes{"8,6"} ?? "", "belt", "after the turn it is straight again")
+TESTKIT.EQ(shapes{"18,21"} ?? "", "collector", "machines keep their kind")
+DIM lines AS ARRAY = EKVIEW.GRID_LINES([0, 0], [3, 2])
+TESTKIT.EQ(LEN(lines), (4 + 3) * 6, "a line pair for every grid line")
+
+TESTKIT.SUITE("walking and money")
+DIM v AS ARRAY = EKWALK.WANTED({"forward": 1, "strafe": 0, "run": FALSE}, 0)
+TESTKIT.NEAR(v[0], 0, 0.000001, "yaw 0 walks along -z (x)")
+TESTKIT.NEAR(v[1], -3, 0.000001, "at 3 m/s")
+v = EKWALK.WANTED({"forward": 1, "strafe": 1, "run": FALSE}, MATH.PI / 2)
+TESTKIT.NEAR(SQR(v[0] * v[0] + v[1] * v[1]), 3, 0.000001, "diagonal is not faster")
+DIM f AS ARRAY = EKWALK.FORWARD(MATH.PI / 2)
+TESTKIT.NEAR(f[0], -1, 0.000001, "yaw 90 degrees faces -x")
+TESTKIT.ISTRUE(LEN(EKHUD.MONEY$(1234567.891)) > 0, "EKHUD.MONEY$ answers: " + EKHUD.MONEY$(1234567.891))
+
+TESTKIT.SUITE("phase 1: loop, picture, log")
+DIM shot$ AS STRING = PATH.ABS$("tests/out/phase1.png")
+DIM plan AS ARRAY = PLAYTEST.PLAN()
+plan = PLAYTEST.HOLD(plan, "W", 5, 40)
+plan = PLAYTEST.HOLD(plan, "Left", 20, 30)
+DIM run AS MAP = EKLOOP.RUN(YARD$, "bot", {"plan": plan, "frames": 60, "players": 1, "shots": [{"frame": 60, "path": shot$, "width": 960, "height": 540}]})
+TESTKIT.ISTRUE(run{"ok"}, "the run starts: " + (run{"error"} ?? ""))
+TESTKIT.EQ(run{"frames"}, 60, "60 frames ran")
+TESTKIT.ISTRUE(run{"steps_ok"}, "PHYSICS.STEP made one step in every frame")
+TESTKIT.ISTRUE(FILE.EXISTS(shot$), "the picture was written")
+DIM st AS MAP = run{"stats"}[0]
+TESTKIT.EQ(st{"warning_count"}, 0, "SCENE.STATS warns of nothing")
+TESTKIT.ISTRUE(st{"draw_calls"} <= 30, "draw calls within 30: " + STR$(st{"draw_calls"}))
+DIM hit AS MAP = SCENE.PICK(EKVIEW.SCENE_ROOT(), EKVIEW.CAMERA(), 480, 500, 960, 540)
+DIM hit_name$ AS STRING = ""
+IF TYPEOF(hit{"node"}) <> "NONE" ANDALSO hit{"node"} <> 0 THEN hit_name$ = SCENE.GET(hit{"node"}, "name")
+TESTKIT.ISTRUE(STARTSWITH(hit_name$, "field") ORELSE hit_name$ = "yard", "the picture shows the ground: " + hit_name$)
+DIM cmd_log AS ARRAY = EKCMD.LOG()
+TESTKIT.ISTRUE(LEN(cmd_log) > 10, "walk commands were logged: " + STR$(LEN(cmd_log)))
+DIM hash_run$ AS STRING = EKCMD.WORLD_HASH()
+DIM replayed$ AS STRING = EKCMD.REPLAY(EKLOOP.TASK(), 1, cmd_log, 60)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), hash_run$, "the replayed log gives the same world hash")
+
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0
