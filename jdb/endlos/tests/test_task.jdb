@@ -52,6 +52,18 @@ TESTKIT.EQ(mini{"sound"}{"volume"}, 0.8, "sound.volume defaults to 0.8")
 TESTKIT.ISTRUE(mini{"sound"}{"music"}, "sound.music defaults to TRUE")
 TESTKIT.EQ(mini{"sound"}{"wind"} + mini{"sound"}{"birds"}, 0.4, "wind and birds default to 0.2")
 TESTKIT.EQ(MAP.SIZE(mini{"sound"}{"tools"}), 0, "sound.tools defaults to {}")
+DIM bare AS MAP = JSON.PARSE(JSON.STRINGIFY$(mini))
+MAP.DELETE(bare, "look")
+MAP.DELETE(bare, "rule_params")
+bare = EKTASK.FILL_DEFAULTS(bare)
+TESTKIT.EQ(bare{"look"}{"preset"}, "clear", "look.preset defaults to clear")
+TESTKIT.EQ(bare{"look"}{"floor_kind"}, "tiles", "look.floor_kind defaults to tiles")
+TESTKIT.ISTRUE(NOT MAP.EXISTS(bare{"look"}, "hills"), "look.hills stays absent")
+TESTKIT.EQ(bare{"rule_params"}{"rate"}, 0.05, "rule_params.rate defaults to 0.05")
+TESTKIT.EQ(bare{"rule_params"}{"cap"}, -1, "rule_params.cap defaults to -1")
+TESTKIT.EQ(mini{"look"}{"preset"} + "/" + mini{"look"}{"floor_kind"}, "overcast/carpet", "check-mini: overcast on carpet")
+TESTKIT.EQ(a{"look"}{"preset"} + "/" + a{"look"}{"floor_kind"}, "golden/planks", "check-a: golden on planks")
+TESTKIT.EQ(mini{"look"}{"ground"}[0], 120, "the colour keys of look stay")
 TESTKIT.EQ(a{"sound"}{"tools"}{"Besen"}, "broom", "a stated tool family stays")
 TESTKIT.EQ(a{"sound"}{"volume"}, 0.8, "a sound block without volume gets the default")
 TESTKIT.EQ(EKTASK.UPGRADE(a, "up-broom"){"sets"}{"tool.radius"}, 0.6, "UPGRADE finds an upgrade")
@@ -151,7 +163,13 @@ DIM bad AS ARRAY = [ _
     ["mode_unknown", "mode: not one of clear, fill"], _
     ["tool_missing", "tool: required"], _
     ["key_typo", "materials[0].colour: not declared"], _
-    ["rule_unknown", "rule: unknown rule regrow (known: hidden)"], _
+    ["rule_unknown", "rule: unknown rule drought (known: hidden, regrow)"], _
+    ["regrow_rate", "rule_params.rate: must be above 0 and at most 1"], _
+    ["regrow_cap", "rule_params.cap: must be -1 (no cap) or >= 0"], _
+    ["look_preset", "look.preset: not one of clear, golden, overcast, winter"], _
+    ["look_floor_kind", "look.floor_kind: not one of tiles, planks, carpet"], _
+    ["look_hills_short", "look.hills: must be [r, g, b], three numbers between 0 and 1"], _
+    ["look_hills_range", "look.hills: must be [r, g, b], three numbers between 0 and 1"], _
     ["prebuilt_unknown", "prebuilt[0].part: unknown part crane"], _
     ["filter_unknown", "parts[0].filter: unknown material pebble"], _
     ["truncated", "json: brackets are not balanced"], _
@@ -179,6 +197,16 @@ TESTKIT.SUITE("CHECK on maps")
 DIM t AS MAP = Copy(mini)
 t{"tool"}{"radius"} = 0
 TESTKIT.EQ(EKTASK.CHECK(t), "tool.radius: must be > 0", "a tool radius of 0 is refused")
+t = Copy(mini)
+t{"look"}{"hills"} = [0.3, 0.5, 0.2]
+TESTKIT.EQ(EKTASK.CHECK(t), "", "look.hills in 0..1 is accepted")
+t{"look"}{"hills"} = [0.3, "green", 0.2]
+TESTKIT.EQ(EKTASK.CHECK(t), "look.hills: must be [r, g, b], three numbers between 0 and 1", "look.hills with a text is refused")
+t{"look"}{"hills"} = "green"
+TESTKIT.EQ(EKTASK.CHECK(t), "look.hills: must be [r, g, b], three numbers between 0 and 1", "look.hills as a text is refused")
+t = Copy(mini)
+t{"look"}{"preset"} = 3
+TESTKIT.EQ(EKTASK.CHECK(t), "look.preset: not one of clear, golden, overcast, winter", "a preset that is a number is refused")
 t = Copy(mini)
 t{"tool"}{"rate"} = 0
 TESTKIT.EQ(EKTASK.CHECK(t), "", "a zero tool rate is allowed")

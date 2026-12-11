@@ -1,0 +1,30 @@
+DIM a AS ARRAY = RESHAPE(IOTA(16384, 0) + 0.0, [128, 128])
+DIM w AS ARRAY
+DIM k AS INTEGER
+DIM r AS INTEGER
+DIM t0 AS DOUBLE = TICK()
+FOR k = 1 TO 2000
+    w = SLICE(SLICE(a, 0, 10, 12), 1, 20, 12) + 0.0
+NEXT k
+PRINT "slice slice", (TICK() - t0) / 2000
+t0 = TICK()
+FOR k = 1 TO 2000
+    w = SLICE(SLICE(a, 0, 10, 12), 1, 20, 12)
+NEXT k
+PRINT "slice slice no copy", (TICK() - t0) / 2000
+t0 = TICK()
+FOR k = 1 TO 2000
+    w = SLICE(a, 0, 10, 12)
+NEXT k
+PRINT "rows only", (TICK() - t0) / 2000
+t0 = TICK()
+FOR k = 1 TO 2000
+    w = SLICE(SLICE(a, 1, 20, 12), 0, 10, 12) + 0.0
+NEXT k
+PRINT "cols first", (TICK() - t0) / 2000
+t0 = TICK()
+FOR k = 1 TO 2000
+    w = a + 0.0
+NEXT k
+PRINT "whole", (TICK() - t0) / 2000
+PRINT SLICE(SLICE(a, 1, 20, 12), 0, 10, 12) = SLICE(SLICE(a, 0, 10, 12), 1, 20, 12)

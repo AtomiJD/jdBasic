@@ -48,6 +48,17 @@
 '             lists them; a find shows ("revealed") once its cell has come
 '             within 10 % of its start distance to the target. Nothing
 '             else changes, so a hidden task conserves like any other.
+'   "regrow"  TICK_RULE(dt), called once per world tick, moves field units
+'             between neighbouring cells every REGROW_EVERY ticks: each pair
+'             of cells sharing an edge passes rate * the elapsed time (at most
+'             1/4) of the difference between them, in whole steps of 1/64 unit,
+'             nothing across the field edge. Clear: dust creeps from fuller
+'             into emptier cells; a cell holding rule_params.cap or more takes
+'             no more (cap -1: no limit). Fill: only from a cell above its
+'             target into a neighbour below its target (settling). The field
+'             total is conserved, so progress (the remaining distance to the
+'             target) never drops; in clear mode cleared cells turn dirty
+'             again and have to be swept once more.
 
 EXPORT MODULE EKFIELD
 
@@ -57,6 +68,8 @@ DIM QUANTUM AS DOUBLE = 64
 DIM SPILL_RADIUS AS DOUBLE = 0.5
 ' A take stops this far short of cap so that rounding never lifts SUM(load) above it.
 DIM CAP_MARGIN AS DOUBLE = 0.999999999999
+DIM REGROW_EVERY AS INTEGER = 60
+DIM REGROW_MAX_SHARE AS DOUBLE = 0.25
 
 DIM nx AS INTEGER = 0
 DIM nz AS INTEGER = 0
@@ -84,6 +97,13 @@ DIM paid_units AS DOUBLE = 0
 DIM rule$ AS STRING = ""
 DIM finds AS ARRAY = []
 DIM target_hash$ AS STRING = ""
+DIM regrow_rate AS DOUBLE = 0
+DIM regrow_cap AS DOUBLE = -1
+DIM rule_ticks AS INTEGER = 0
+DIM inner_rows AS ARRAY = []
+DIM inner_cols AS ARRAY = []
+DIM dirty AS ARRAY = []
+DIM DIRTY_MAX AS INTEGER = 16
 
 EXPORT SUB INIT(t AS MAP)
     DIM f AS MAP = t{"field"}
@@ -131,11 +151,81 @@ EXPORT SUB INIT(t AS MAP)
     rule$ = t{"rule"} ?? ""
     finds = []
     IF rule$ = "hidden" THEN finds = DrawFinds(f{"seed"}, f{"finds"} ?? 6)
+    DIM rp AS MAP = t{"rule_params"} ?? {}
+    regrow_rate = rp{"rate"} ?? 0.05
+    regrow_cap = rp{"cap"} ?? -1
+    rule_ticks = 0
+    dirty = [[0, 0, nx - 1, nz - 1]]
     Touch()
 ENDSUB
 
 SUB Touch()
     version = version + 1
+ENDSUB
+
+' Adds a changed cell rectangle to the list DIRTY_RECTS hands out: it takes
+' in every rectangle it overlaps or touches, again and again until it
+' touches none, so the list holds no two that overlap or touch; above
+' DIRTY_MAX rectangles the pair whose union adds the fewest cells is merged.
+SUB Mark(i0 AS INTEGER, j0 AS INTEGER, i1 AS INTEGER, j1 AS INTEGER)
+    DIM r AS ARRAY = [i0, j0, i1, j1]
+    DIM keep AS ARRAY
+    DIM k AS INTEGER = 0
+    DIM merged AS INTEGER = 1
+    DO WHILE merged
+        merged = 0
+        keep = []
+        FOR k = 0 TO LEN(dirty) - 1
+            IF Touches(dirty[k], r) THEN
+                r = Union(dirty[k], r)
+                merged = 1
+            ELSE
+                keep = APPEND(keep, [dirty[k]])
+            ENDIF
+        NEXT k
+        dirty = keep
+    LOOP
+    dirty = APPEND(dirty, [r])
+    IF LEN(dirty) > DIRTY_MAX THEN MergeCheapest()
+ENDSUB
+
+FUNC Touches(p AS ARRAY, q AS ARRAY) AS INTEGER
+    RETURN p[0] <= q[2] + 1 ANDALSO q[0] <= p[2] + 1 ANDALSO p[1] <= q[3] + 1 ANDALSO q[1] <= p[3] + 1
+ENDFUNC
+
+FUNC Union(p AS ARRAY, q AS ARRAY) AS ARRAY
+    RETURN [MIN([p[0], q[0]]), MIN([p[1], q[1]]), MAX([p[2], q[2]]), MAX([p[3], q[3]])]
+ENDFUNC
+
+FUNC Cells(p AS ARRAY) AS INTEGER
+    RETURN (p[2] - p[0] + 1) * (p[3] - p[1] + 1)
+ENDFUNC
+
+' The rectangles do not overlap, so a union adds its cells less both.
+SUB MergeCheapest()
+    DIM best AS INTEGER = -1
+    DIM bi AS INTEGER = 0
+    DIM bj AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    DIM added AS INTEGER = 0
+    FOR k = 0 TO LEN(dirty) - 2
+        FOR m = k + 1 TO LEN(dirty) - 1
+            added = Cells(Union(dirty[k], dirty[m])) - Cells(dirty[k]) - Cells(dirty[m])
+            IF best < 0 ORELSE added < best THEN
+                best = added
+                bi = k
+                bj = m
+            ENDIF
+        NEXT m
+    NEXT k
+    DIM r AS ARRAY = Union(dirty[bi], dirty[bj])
+    DIM keep AS ARRAY = []
+    FOR k = 0 TO LEN(dirty) - 1
+        IF k <> bi ANDALSO k <> bj THEN keep = APPEND(keep, [dirty[k]])
+    NEXT k
+    dirty = keep
+    Mark(r[0], r[1], r[2], r[3])
 ENDSUB
 
 ' --- distributions: weights >= 0 of shape [nx, nz], then steps of 1/64 unit ---
@@ -307,6 +397,24 @@ EXPORT FUNC VERSION() AS INTEGER
     RETURN version
 ENDFUNC
 
+' A fresh [ni, nj] copy of the amounts in the inclusive cell rectangle
+' i0..i1, j0..j1; a write into it leaves the field.
+EXPORT FUNC AMOUNT_RECT(i0 AS INTEGER, j0 AS INTEGER, i1 AS INTEGER, j1 AS INTEGER) AS ARRAY
+    IF i1 < i0 ORELSE j1 < j0 THEN THROW "EKFIELD.AMOUNT_RECT: empty rectangle [" + STR$(i0) + ", " + STR$(j0) + ", " + STR$(i1) + ", " + STR$(j1) + "] (i1 < i0 or j1 < j0)"
+    IF i0 < 0 ORELSE j0 < 0 ORELSE i1 >= nx ORELSE j1 >= nz THEN THROW "EKFIELD.AMOUNT_RECT: rectangle [" + STR$(i0) + ", " + STR$(j0) + ", " + STR$(i1) + ", " + STR$(j1) + "] outside the field of " + STR$(nx) + " x " + STR$(nz) + " cells"
+    RETURN SLICE(SLICE(amount, 0, i0, i1 - i0 + 1), 1, j0, j1 - j0 + 1) + 0.0
+ENDFUNC
+
+' The inclusive cell rectangles [[i0, j0, i1, j1], ...] whose amounts changed
+' since the last call, no two overlapping or touching ([] for none;
+' [[0, 0, nx - 1, nz - 1]] after INIT and RESTORE), and starts a new list.
+' For the view only: not part of SNAPSHOT or DIGEST.
+EXPORT FUNC DIRTY_RECTS() AS ARRAY
+    DIM out AS ARRAY = dirty + 0
+    dirty = []
+    RETURN out
+ENDFUNC
+
 EXPORT FUNC CELL_AT(x AS DOUBLE, z AS DOUBLE) AS ARRAY
     DIM i AS INTEGER = FLOOR((x - x0) / cs)
     DIM j AS INTEGER = FLOOR((z - z0) / cs)
@@ -341,6 +449,7 @@ ENDFUNC
 ' WORLD_HASH. The target's hash is kept from INIT and RESTORE.
 EXPORT FUNC DIGEST() AS STRING
     DIM rest$ AS STRING = JSON.STRINGIFY$({"placed": placed_by, "stock": stock, "issued": issued, "paid": paid_units, "finds": finds, "rule": rule$, "fill": fill_mode, "dims": [nx, nz, cs, x0, z0]})
+    IF rule$ = "regrow" THEN rest$ = rest$ + JSON.STRINGIFY$([regrow_rate, regrow_cap, rule_ticks])
     RETURN CODEC.SHA256$(target_hash$ + NODE.PACK$(amount + 0.0) + rest$)
 ENDFUNC
 
@@ -396,6 +505,7 @@ SUB Store(win AS MAP, before AS ARRAY, after AS ARRAY, tg AS ARRAY)
     FOR r = 0 TO win{"ni"} - 1
         amount[i0 + r] = PLACE(amount[i0 + r], after[r], [j0])
     NEXT r
+    Mark(i0, j0, i0 + win{"ni"} - 1, j0 + win{"nj"} - 1)
     remain = remain + SUM(ABS(after - tg)) - SUM(ABS(before - tg))
     Touch()
 ENDSUB
@@ -538,6 +648,60 @@ EXPORT SUB SPILL(x AS DOUBLE, z AS DOUBLE, cargo AS ARRAY)
     Store(win, before, a, tg)
 ENDSUB
 
+' --- rules over time ---
+
+' One world tick of the task's rule; only "regrow" acts, every REGROW_EVERY
+' ticks with the time of all of them.
+EXPORT SUB TICK_RULE(dt AS DOUBLE)
+    IF rule$ <> "regrow" THEN EXITSUB
+    rule_ticks = rule_ticks + 1
+    IF rule_ticks MOD REGROW_EVERY <> 0 THEN EXITSUB
+    DIM share AS DOUBLE = MIN([REGROW_MAX_SHARE, regrow_rate * dt * REGROW_EVERY])
+    IF LEN(inner_rows) <> nx ORELSE LEN(inner_rows[0]) <> nz THEN
+        inner_rows = SHIFT(ONES([nx, nz]) + 0.0, [-1, 0], 0)
+        inner_cols = SHIFT(ONES([nx, nz]) + 0.0, [0, -1], 0)
+    ENDIF
+    DIM fr AS ARRAY = Flows(amount, target, share, inner_rows, [-1, 0])
+    DIM fc AS ARRAY = Flows(amount, target, share, inner_cols, [0, -1])
+    IF MAX(fr) > 0 ORELSE MIN(fr) < 0 ORELSE MAX(fc) > 0 ORELSE MIN(fc) < 0 THEN
+        DIM moved AS ARRAY = (fr <> 0) + SHIFT(fr <> 0, [1, 0], 0) + (fc <> 0) + SHIFT(fc <> 0, [0, 1], 0)
+        DIM rows AS ARRAY = MATMUL(moved, ONES([nz]) + 0.0)
+        DIM cols AS ARRAY = MATMUL(ONES([nx]) + 0.0, moved)
+        Mark(MIN(IIF(rows > 0, IOTA(nx, 0), nx)), MIN(IIF(cols > 0, IOTA(nz, 0), nz)), MAX(IIF(rows > 0, IOTA(nx, 0), -1)), MAX(IIF(cols > 0, IOTA(nz, 0), -1)))
+        amount = amount + fr - SHIFT(fr, [1, 0], 0) + fc - SHIFT(fc, [0, 1], 0)
+        IF fill_mode THEN remain = SUM(ABS(amount - target))
+        Touch()
+    ENDIF
+ENDSUB
+
+FUNC Lesser(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN IIF(a < b, a, b)
+ENDFUNC
+
+' The flows of one step towards the next cell along by (the SHIFT that
+' brings that neighbour in place): f passes from the neighbour into the cell
+' (negative: the other way), in whole quanta, none past the edge (inner).
+FUNC Flows(a AS ARRAY, tg AS ARRAY, share AS DOUBLE, inner AS ARRAY, by AS ARRAY) AS ARRAY
+    DIM nxt_a AS ARRAY = SHIFT(a, by, 0)
+    DIM f AS ARRAY
+    DIM e AS ARRAY
+    DIM nxt_e AS ARRAY
+    DIM down AS ARRAY
+    DIM up AS ARRAY
+    IF fill_mode THEN
+        e = a - tg
+        nxt_e = SHIFT(e, by, 0)
+        down = (nxt_e > 0) * (e < 0)
+        up = (e > 0) * (nxt_e < 0)
+        f = down * Lesser(share * (nxt_e - e), Lesser(nxt_e, 0 - e) / 4) - up * Lesser(share * (e - nxt_e), Lesser(e, 0 - nxt_e) / 4)
+    ELSE
+        f = (share * QUANTUM) * (nxt_a - a)
+        IF regrow_cap >= 0 THEN f = f * IIF(f > 0, a < regrow_cap, nxt_a < regrow_cap)
+        RETURN TRUNC(inner * f) / QUANTUM
+    ENDIF
+    RETURN TRUNC(inner * f * QUANTUM) / QUANTUM
+ENDFUNC
+
 ' --- state ---
 
 EXPORT FUNC SNAPSHOT() AS MAP
@@ -545,8 +709,9 @@ EXPORT FUNC SNAPSHOT() AS MAP
         "amount": FLATTEN(amount), "target": FLATTEN(target), _
         "shares": shares + 0.0, "units": units + 0.0, "full": full, "max_height": max_height, _
         "start": start_dist, "placed": JSON.PARSE(JSON.STRINGIFY$(placed_by)), _
-        "depots": depot_ids + "", "stock": stock + 0.0, "issued": issued, "paid": paid_units, _
-        "rule": rule$, "finds": JSON.PARSE(JSON.STRINGIFY$({"f": finds})){"f"}}
+        "depots": JSON.PARSE(JSON.STRINGIFY$({"d": depot_ids})){"d"}, "stock": stock + 0.0, "issued": issued, "paid": paid_units, _
+        "rule": rule$, "finds": JSON.PARSE(JSON.STRINGIFY$({"f": finds})){"f"}, _
+        "regrow": [regrow_rate, regrow_cap, rule_ticks]}
 ENDFUNC
 
 EXPORT SUB RESTORE(s AS MAP)
@@ -572,7 +737,12 @@ EXPORT SUB RESTORE(s AS MAP)
     paid_units = s{"paid"}
     rule$ = s{"rule"}
     finds = JSON.PARSE(JSON.STRINGIFY$({"f": s{"finds"}})){"f"}
+    DIM rg AS ARRAY = s{"regrow"} ?? [0.05, -1, 0]
+    regrow_rate = rg[0]
+    regrow_cap = rg[1]
+    rule_ticks = rg[2]
     remain = SUM(ABS(amount - target))
     target_hash$ = CODEC.SHA256$(NODE.PACK$(target + 0.0))
+    dirty = [[0, 0, nx - 1, nz - 1]]
     Touch()
 ENDSUB

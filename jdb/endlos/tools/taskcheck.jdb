@@ -29,12 +29,16 @@
 ' - a capacity below one stroke, rate / 60 frames in load units, for the
 '   tool as given and after all upgrades;
 ' - fill mode: depots that all have a stock, together less than the total.
+' - rule regrow (clear): more than half of a swath cleared across the middle
+'   of the field is dirty again after one sweep (at most REGROW_LOOK s).
 IMPORT EKTASK, EKFIELD, EKECON
 
 DIM WALK_SPEED AS DOUBLE = 3
 DIM FPS AS DOUBLE = 60
 DIM FAR AS DOUBLE = 1000000000000
 DIM NEAR_ENOUGH AS DOUBLE = 10
+DIM REGROW_LOOK AS DOUBLE = 600
+DIM REGROW_WARN AS DOUBLE = 0.5
 
 FUNC F0$(v AS DOUBLE) AS STRING
     RETURN FORMAT$("{:.0f}", v)
@@ -500,6 +504,29 @@ PRINT "  "; RPAD$("in all:", 20); LPAD$(F1$(all_s), 9); " s   ("; F1$(all_s / 60
 PRINT "  "; RPAD$("money at minute 0:", 20); LPAD$(F2$(start_money), 9); "     (economy.start_money)"
 PRINT "  "; RPAD$("money per minute:", 20); LPAD$(F2$(per_min), 9); "     (tier 0 values)"
 
+' regrow: a swath cleared across the middle of the field, then the time of
+' one sweep (at most REGROW_LOOK s) of regrow; the share of it dirty again.
+DIM regrow_dirty AS DOUBLE = -1
+DIM regrow_s AS DOUBLE = 0
+IF t{"rule"} = "regrow" ANDALSO NOT fill THEN
+    DIM before_swath AS ARRAY = EKFIELD.AMOUNT()
+    DIM z_mid AS DOUBLE = dims[4] + nz * cs / 2
+    DIM x_at AS DOUBLE = dims[3]
+    DIM no_load AS ARRAY = ZEROS([nm]) + 0.0
+    DO WHILE x_at <= dims[3] + nx * cs
+        no_load = EKFIELD.WORK(x_at, z_mid, tl{"radius"}, total, ZEROS([nm]) + 0.0, FAR, "")
+        x_at = x_at + cs / 2
+    LOOP
+    DIM swath AS ARRAY = (before_swath > 0) * (EKFIELD.AMOUNT() = 0)
+    regrow_s = MIN([sweep_s, REGROW_LOOK])
+    DIM tick_n AS INTEGER = 0
+    FOR tick_n = 1 TO CINT(regrow_s * FPS)
+        EKFIELD.TICK_RULE(1 / FPS)
+    NEXT tick_n
+    IF SUM(swath) > 0 THEN regrow_dirty = SUM(swath * (EKFIELD.AMOUNT() > 0)) / SUM(swath)
+    PRINT "  "; RPAD$("regrow:", 20); LPAD$(F0$(regrow_dirty * 100), 9); " %   of a swath cleared across the field is dirty again after "; F1$(regrow_s); " s (rate "; t{"rule_params"}{"rate"}; ", cap "; t{"rule_params"}{"cap"}; ")"
+ENDIF
+
 ' Solo pace with tool upgrades: trip by trip with the current tool; after
 ' each delivery, and before the first one with economy.start_money, the
 ' cheapest tool upgrade (with what it still requires) is bought as soon as
@@ -617,6 +644,7 @@ DIM stroke AS DOUBLE = tl{"rate"} / FPS * per_unit
 IF tl{"capacity"} < stroke THEN PUSH(warns, "tool.capacity: " + STR$(tl{"capacity"}) + " is less than one stroke (rate / 60 frames = " + F2$(stroke) + " load units), the tool fills in one frame")
 stroke = tool_all{"rate"} / FPS * per_unit
 IF tool_all{"capacity"} < stroke THEN PUSH(warns, "tool after all upgrades: capacity " + STR$(tool_all{"capacity"}) + " is less than one stroke (rate / 60 frames = " + F2$(stroke) + " load units)")
+IF regrow_dirty > REGROW_WARN THEN PUSH(warns, "rule regrow: " + F0$(regrow_dirty * 100) + " % of a swath the hand tool cleared is dirty again after " + F1$(regrow_s) + " s, the time of one sweep; the field regrows faster than it is swept (lower rule_params.rate or set a cap)")
 IF fill THEN
     DIM stock_sum AS DOUBLE = 0
     DIM limited AS BOOLEAN = TRUE

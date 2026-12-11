@@ -67,11 +67,12 @@ missing key. An undeclared key is an error that names it, for example
 | `upgrades` | list | `[]` | the shop |
 | `prebuilt` | list | `[]` | parts that stand on the build grid at the start |
 | `refund` | number | `0.5` | 0..1: the share of a part's price paid back when it is removed |
-| `rule` | text | `""` | `""` or `"hidden"`, see "Rules" |
+| `rule` | text | `""` | `""`, `"hidden"` or `"regrow"`, see "Rules" |
+| `rule_params` | map | `{"rate": 0.05, "cap": -1}` | for `"regrow"`: `rate` 0 < rate <= 1 per second, `cap` >= 0 or -1 (no cap), see "Rules" |
 | `build` | map | `{"margin": 6}` | `margin` >= 0: metres of build area around the field |
 | `economy` | map | `{"tier_bonus": 1.5, "start_money": 0}` | `tier_bonus` >= 1, see "Value progression"; `start_money` >= 0: the shared money at the start, booked as "start" (neither earned nor refunded) |
 | `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
-| `look` | map | `{}` | colours for the scene, see "Look" |
+| `look` | map | `{"preset": "clear", "floor_kind": "tiles"}` | the scene: preset, floor kind, hills and colours, see "Look" |
 | `sound` | map | see "Sound" | volume, music, ambience and tool families |
 
 ### field
@@ -242,9 +243,29 @@ The same `WORK` runs in both modes: it moves cells towards the target.
 | --- | --- |
 | `""` | nothing extra |
 | `"hidden"` | `field.finds` cells hold a find, drawn from the seed. A find is revealed once its cell has come within 10 % of its start distance to the target. Nothing else changes. |
+| `"regrow"` | Cleared ground slowly gathers dust again from neighbours that still hold some (clear), or a filled field settles: cells above their target pass to neighbours below theirs (fill). See "regrow" below. |
 
 Any other value is refused, for example
-`rule: unknown rule regrow (known: hidden)`. There is no `"regrow"` rule.
+`rule: unknown rule drought (known: hidden, regrow)`.
+
+### regrow
+
+Every 60 ticks (one second at 60 ticks per second) each pair of cells that
+share an edge passes `rate * 1 s` (at most a quarter) of the difference
+between them from the fuller to the emptier cell, in whole steps of 1/64
+unit; nothing crosses the field edge. A cell that holds `cap` units or more
+takes no more (`-1`: no cap). In a fill task a cell only passes what it
+holds above its target, and only to a neighbour below its target, and never
+more than either difference.
+
+The field total is conserved, so nothing is earned or lost and the money
+ceiling stays as it is. `PROGRESS` (the remaining distance to the target)
+does not drop: in a clear task the dust only spreads, so cells that were
+clean turn dirty again and have to be swept once more, which costs time.
+The world calls `EKFIELD.TICK_RULE(dt)` once per tick; the step counter is
+part of the snapshot, so a loaded world regrows on the same ticks.
+`taskcheck` warns when one second of regrow fouls most of a swath that
+the hand tool has just cleared.
 
 ## Spawn
 
@@ -271,9 +292,20 @@ the sideways points out of it. Give the points by hand then.
 
 ## Look
 
-`look` is a free map of colours for the scene, for example
-`{"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}`.
-The rules never read it; the view does (see `CONTRACT.md`).
+`look` sets up the scene. The rules never read it; the view does (see
+`CONTRACT.md`). Three keys are checked:
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `preset` | text | `"clear"` | `"clear"`, `"golden"`, `"overcast"` or `"winter"`: light and weather of the scene |
+| `floor_kind` | text | `"tiles"` | `"tiles"`, `"planks"` or `"carpet"`: what the floor is made of (`floor` stays its colour) |
+| `hills` | `[r, g, b]` | absent | three numbers 0..1: the colour of the hills; left out, the view takes it from the preset |
+
+Every other key is a free colour for the view, for example
+`{"preset": "golden", "floor_kind": "planks", "ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}`.
+A wrong value is refused with its key, for example
+`look.preset: not one of clear, golden, overcast, winter` or
+`look.hills: must be [r, g, b], three numbers between 0 and 1`.
 
 ## Sound
 

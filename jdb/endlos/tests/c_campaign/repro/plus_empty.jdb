@@ -1,0 +1,5 @@
+DIM built AS ARRAY = []
+built = APPEND(built, "x")
+DIM parsed AS ARRAY = JSON.PARSE(JSON.STRINGIFY$({"d": ["x"]})){"d"}
+PRINT JSON.STRINGIFY$(built + "")
+PRINT JSON.STRINGIFY$(parsed + "")

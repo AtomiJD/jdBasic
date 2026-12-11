@@ -1,0 +1,6 @@
+DIM held AS INTEGER = 0
+SUB Feed(act AS MAP)
+    held = act{"left"}
+ENDSUB
+Feed({"left": TRUE})
+PRINT JSON.STRINGIFY$({"v": held})

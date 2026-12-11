@@ -4,5 +4,5 @@
   "materials": [{"id": "leaves", "value": 0.05, "color": [196, 120, 40], "share": 0.85}, {"id": "twigs", "value": 0.08, "color": [104, 74, 50], "share": 0.15}],
   "tool": {"name": "Rechen", "radius": 0.6, "rate": 60, "capacity": 120},
   "depots": [{"id": "bin", "position": [6, 0, 0], "size": [2, 2, 2]}],
-  "rule": "regrow"
+  "rule": "drought"
 }

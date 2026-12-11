@@ -3,7 +3,7 @@
 ' fill task played to the end, and the cost of WORK and PROGRESS.
 '
 '   cd jdb/endlos && jdBasic tests/test_field.jdb
-IMPORT TESTKIT, EKTASK, EKFIELD
+IMPORT TESTKIT, EKTASK, EKFIELD, EKFAB
 
 DIM EPS AS DOUBLE = 0.000000001
 
@@ -481,6 +481,336 @@ got = EKFIELD.WORK(0, 0, 40, 1000000, [0, 0, 0, 0], 1000000)
 TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 0, "a circle over the whole field with rate to spare clears it")
 TESTKIT.EQ(EKFIELD.PROGRESS(), 1, "and the task is done")
 
+TESTKIT.SUITE("SETTLE_PREVIEW answers like SETTLE_FOR and changes nothing")
+EKFIELD.INIT(b)
+DIM pv AS MAP
+DIM dg$ AS STRING = EKFIELD.DIGEST()
+DIM ledger$ AS STRING = JSON.STRINGIFY$(EKFIELD.LEDGER())
+pv = EKFIELD.SETTLE_PREVIEW("p0", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "fill, first visit: the preview leaves the digest")
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.LEDGER()), ledger$, "and the ledger")
+r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQ(JSON.STRINGIFY$(pv), JSON.STRINGIFY$(r), "and equals the real settle")
+cargo = EKFIELD.WORK(EKFIELD.CELL_CENTER(32, 32)[0], EKFIELD.CELL_CENTER(32, 32)[1], 0.45, 6, r{"load"}, 30, "p0")
+dg$ = EKFIELD.DIGEST()
+ledger$ = JSON.STRINGIFY$(EKFIELD.LEDGER())
+pv = EKFIELD.SETTLE_PREVIEW("p0", cargo, 30, "soil-yard")
+DIM pv2 AS MAP = EKFIELD.SETTLE_PREVIEW("p0", cargo, 30, "soil-yard")
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "fill, after placing: the preview leaves the digest")
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.LEDGER()), ledger$, "and the ledger")
+TESTKIT.EQ(JSON.STRINGIFY$(pv2), JSON.STRINGIFY$(pv), "a second preview answers the same")
+TESTKIT.ISTRUE(SUM(pv{"paid"}) > 0, "it would pay what was placed")
+r = EKFIELD.SETTLE_FOR("p0", cargo, 30, "soil-yard")
+TESTKIT.EQ(JSON.STRINGIFY$(pv), JSON.STRINGIFY$(r), "and equals the real settle")
+TESTKIT.ISTRUE(EKFIELD.DIGEST() <> dg$, "which does change the world")
+DIM lim AS MAP = Copy(b)
+lim{"depots"}[0]{"stock"} = 10
+EKFIELD.INIT(lim)
+dg$ = EKFIELD.DIGEST()
+pv = EKFIELD.SETTLE_PREVIEW("p0", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "a stock-limited depot: the preview draws no stock")
+r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQ(JSON.STRINGIFY$(pv), JSON.STRINGIFY$(r), "and equals the real settle")
+TESTKIT.NEAR(Units(pv{"issued"}), 10, EPS, "both hand out the stock of 10")
+EKFIELD.INIT(mini)
+cargo = EKFIELD.WORK(0, 0, 0.75, 5, [0, 0], 1000, "p0")
+dg$ = EKFIELD.DIGEST()
+ledger$ = JSON.STRINGIFY$(EKFIELD.LEDGER())
+pv = EKFIELD.SETTLE_PREVIEW("p0", cargo, 1000, "compost-bin")
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "clear: the preview leaves the digest")
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.LEDGER()), ledger$, "and the ledger")
+r = EKFIELD.SETTLE_FOR("p0", cargo, 1000, "compost-bin")
+TESTKIT.EQ(JSON.STRINGIFY$(pv), JSON.STRINGIFY$(r), "and equals the real settle")
+
+TESTKIT.SUITE("the regrow rule")
+DIM rg AS MAP = Copy(mini)
+rg{"rule"} = "regrow"
+rg{"rule_params"} = {"rate": 0.2, "cap": -1}
+EKFIELD.INIT(mini)
+dg$ = EKFIELD.DIGEST()
+DIM ver AS INTEGER = EKFIELD.VERSION()
+FOR i = 1 TO 600
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "without the rule TICK_RULE changes nothing")
+TESTKIT.EQ(EKFIELD.VERSION(), ver, "and does not touch the version")
+DIM hid AS MAP = Copy(mini)
+hid{"rule"} = "hidden"
+EKFIELD.INIT(hid)
+dg$ = EKFIELD.DIGEST()
+FOR i = 1 TO 600
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "nor under the hidden rule")
+
+SUB Rake()
+    DIM x_at AS DOUBLE = -4
+    DIM rake_load AS ARRAY
+    DO WHILE x_at <= 4
+        rake_load = EKFIELD.WORK(x_at, 0, 0.75, 1000, [0, 0], 1000000)
+        x_at = x_at + 0.25
+    LOOP
+ENDSUB
+
+FUNC Clean() AS INTEGER
+    RETURN SUM(EKFIELD.AMOUNT() = 0)
+ENDFUNC
+
+EKFIELD.INIT(rg)
+Rake()
+DIM total_rg AS DOUBLE = FieldUnits()
+DIM prog AS DOUBLE = EKFIELD.PROGRESS()
+DIM clean0 AS INTEGER = Clean()
+ver = EKFIELD.VERSION()
+TESTKIT.ISTRUE(clean0 > 0, "a raked strip is clean")
+FOR i = 1 TO 59
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.VERSION(), ver, "nothing moves before REGROW_EVERY ticks")
+EKFIELD.TICK_RULE(1 / 60)
+TESTKIT.ISTRUE(EKFIELD.VERSION() > ver, "the 60th tick moves dust and touches the version")
+FOR i = 1 TO 1140
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+amt = EKFIELD.AMOUNT()
+TESTKIT.EQ(SUM(amt), total_rg, "regrow conserves the field total exactly")
+TESTKIT.ISTRUE(ALL(amt * 64 = FLOOR(amt * 64)), "in steps of 1/64 unit")
+TESTKIT.ISTRUE(MIN(amt) >= 0, "no cell goes below 0")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), prog, EPS, "progress (the distance to the target) does not drop")
+TESTKIT.ISTRUE(Clean() < clean0, "but cleaned cells are dirty again: " + STR$(clean0) + " -> " + STR$(Clean()))
+TESTKIT.NEAR(EKFIELD.LEDGER(){"field"}, total_rg, EPS, "the ledger sees the same field")
+
+EKFIELD.INIT(rg)
+Rake()
+FOR i = 1 TO 700
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+DIM half_s AS MAP = Copy(EKFIELD.SNAPSHOT())
+FOR i = 1 TO 500
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+dg$ = EKFIELD.DIGEST()
+EKFIELD.INIT(rg)
+Rake()
+FOR i = 1 TO 1200
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "two runs give the same digest")
+EKFIELD.RESTORE(half_s)
+FOR i = 1 TO 500
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "and a snapshot between two steps resumes on the same ticks")
+
+DIM corner AS MAP = Copy(EKFIELD.SNAPSHOT())
+DIM lone AS ARRAY = ZEROS([16, 16]) + 0.0
+lone[0, 0] = 10
+corner{"amount"} = lone
+EKFIELD.RESTORE(corner)
+FOR i = 1 TO 6000
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+amt = EKFIELD.AMOUNT()
+TESTKIT.EQ(SUM(amt), 10, "all the dust in a corner cell: nothing leaves the field")
+TESTKIT.ISTRUE(MIN(amt) >= 0 ANDALSO amt[0, 0] < 10 ANDALSO amt[1, 1] > 0, "it spreads out from the corner")
+
+DIM capped AS MAP = Copy(rg)
+capped{"rule_params"}{"cap"} = 0
+EKFIELD.INIT(capped)
+Rake()
+clean0 = Clean()
+FOR i = 1 TO 1200
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(Clean(), clean0, "cap 0: no cleared cell takes dust again")
+
+DIM settle AS MAP = Copy(b)
+settle{"rule"} = "regrow"
+settle{"rule_params"} = {"rate": 0.2, "cap": -1}
+settle{"field"}{"finds"} = 0
+EKFIELD.INIT(settle)
+DIM heap AS MAP = Copy(EKFIELD.SNAPSHOT())
+DIM tg AS ARRAY = EKFIELD.TARGET()
+lone = tg * 0.5
+lone[30, 30] = lone[30, 30] + SUM(tg) * 0.01
+lone = FLOOR(lone * 64) / 64
+heap{"amount"} = lone
+EKFIELD.RESTORE(heap)
+DIM over0 AS DOUBLE = SUM(CLAMP(lone - tg, 0, 1000000))
+DIM dist0 AS DOUBLE = SUM(ABS(lone - tg))
+prog = EKFIELD.PROGRESS()
+FOR i = 1 TO 1800
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+amt = EKFIELD.AMOUNT()
+TESTKIT.EQ(SUM(amt), SUM(lone), "fill: settling conserves the field total")
+TESTKIT.ISTRUE(SUM(CLAMP(amt - tg, 0, 1000000)) < over0, "the heap above its target settles")
+TESTKIT.ISTRUE(ALL((amt > tg + EPS) <= (lone > tg + EPS)), "no cell rises above its target")
+TESTKIT.ISTRUE(SUM(ABS(amt - tg)) <= dist0 + EPS, "the distance to the target never grows")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog, "so progress rises as the heap settles")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), 1 - SUM(ABS(amt - tg)) / SUM(tg), EPS, "PROGRESS follows the settled field")
+TESTKIT.ISTRUE(MIN(amt) >= 0, "no cell goes below 0")
+EKFIELD.INIT(settle)
+dg$ = EKFIELD.DIGEST()
+FOR i = 1 TO 600
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+TESTKIT.EQ(EKFIELD.DIGEST() <> dg$, TRUE, "an empty fill field only counts ticks")
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 0, "and stays empty")
+
+TESTKIT.SUITE("DIRTY_RECTS: the cells that changed, for the view")
+
+FUNC Rects$() AS STRING
+    RETURN JSON.STRINGIFY$(EKFIELD.DIRTY_RECTS())
+ENDFUNC
+
+FUNC Poke(i AS INTEGER, j AS INTEGER, radius AS DOUBLE) AS INTEGER
+    DIM at AS ARRAY = EKFIELD.CELL_CENTER(i, j)
+    DIM poke_load AS ARRAY = EKFIELD.WORK(at[0], at[1], radius, 5, ZEROS([LEN(EKFIELD.UNITS())]) + 0.0, 1000000)
+    RETURN LEN(poke_load)
+ENDFUNC
+
+EKFIELD.INIT(mini)
+TESTKIT.EQ(Rects$(), "[[0,0,15,15]]", "after INIT the whole field")
+TESTKIT.EQ(Rects$(), "[]", "a second call gives []")
+cargo = EKFIELD.WORK(0, 0, 0.6, 5, [0, 0], 1000)
+TESTKIT.EQ(Rects$(), "[[6,6,9,9]]", "a WORK window gives exactly its rectangle")
+cargo = EKFIELD.WORK(0, 0, 0.6, 5, [0, 0], 1000)
+cargo = EKFIELD.WORK(-3, 2.6, 0.3, 5, [0, 0], 1000)
+TESTKIT.EQ(Rects$(), "[[6,6,9,9],[0,12,3,14]]", "two windows apart stay two rectangles")
+TESTKIT.EQ(Rects$(), "[]", "and the call resets them")
+cargo = EKFIELD.WORK(0, 0, 0.6, 5, [0, 0], 1000)
+cargo = EKFIELD.WORK(1.5, 0, 0.6, 5, [0, 0], 1000)
+TESTKIT.EQ(Rects$(), "[[6,6,12,9]]", "two windows that overlap become their union")
+cargo = EKFIELD.WORK(0, 0, 0.6, 5, [0, 0], 1000)
+cargo = EKFIELD.WORK(2, 0, 0.3, 5, [0, 0], 1000)
+TESTKIT.EQ(Rects$(), "[[6,6,13,9]]", "so do two that only touch")
+cargo = EKFIELD.WORK(0, 0, 0.6, 5, [0, 0], 1000)
+dg$ = EKFIELD.DIGEST()
+DIM snap_before$ AS STRING = State$()
+DIM drect AS ARRAY = EKFIELD.DIRTY_RECTS()
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "calling it leaves the digest")
+TESTKIT.EQ(State$(), snap_before$, "and the snapshot")
+EKFIELD.RESTORE(JSON.PARSE(snap_before$))
+TESTKIT.EQ(Rects$(), "[[0,0,15,15]]", "RESTORE gives the whole field")
+cargo = EKFIELD.WORK(30, 30, 0.6, 5, [0, 0], 1000)
+TESTKIT.EQ(Rects$(), "[]", "a WORK outside the field marks nothing")
+EKFAB.INIT(mini)
+DIM fab_id AS INTEGER = EKFAB.ADD_STATION({"kind": "collector", "part": "collector", "x": 0, "z": 0, "rot": 0, "w": 1, "d": 1, "radius": 1.5, "rate": 40, "capacity": 20})
+DIM fab_out AS MAP = EKFAB.ADVANCE(1 / 60)
+TESTKIT.EQ(Rects$(), "[[4,4,11,11]]", "a collector's tick marks its window")
+
+EKFIELD.INIT(a)
+drect = EKFIELD.DIRTY_RECTS()
+k = Poke(10, 10, 0.3) + Poke(30, 10, 0.3) + Poke(50, 10, 0.3)
+DIM apart$ AS STRING = Rects$()
+TESTKIT.EQ(apart$, "[[8,8,12,12],[28,8,32,12],[48,8,52,12]]", "three windows apart: three rectangles")
+k = Poke(10, 10, 0.3) + Poke(30, 10, 0.3) + Poke(50, 10, 0.3) + Poke(20, 10, 2.4) + Poke(40, 10, 2.4)
+DIM chain$ AS STRING = Rects$()
+TESTKIT.EQ(chain$, "[[8,0,52,20]]", "two bridges merge the chain into one rectangle")
+k = Poke(20, 10, 2.4) + Poke(40, 10, 2.4) + Poke(50, 10, 0.3) + Poke(30, 10, 0.3) + Poke(10, 10, 0.3)
+TESTKIT.EQ(Rects$(), chain$, "in any order")
+k = Poke(10, 10, 0.3) + Poke(50, 10, 0.3) + Poke(30, 10, 0.3) + Poke(40, 10, 2.4) + Poke(20, 10, 2.4)
+TESTKIT.EQ(Rects$(), chain$, "and in a third order")
+
+FOR i = 0 TO 19
+    k = Poke(3 + i * 6, 3 + (i MOD 3) * 40, 0.3)
+NEXT i
+drect = EKFIELD.DIRTY_RECTS()
+TESTKIT.EQ(LEN(drect), 16, "20 windows apart are kept to 16 rectangles")
+DIM apart_ok AS INTEGER = 1
+DIM m AS INTEGER = 0
+FOR k = 0 TO LEN(drect) - 2
+    FOR m = k + 1 TO LEN(drect) - 1
+        IF drect[k][0] <= drect[m][2] + 1 ANDALSO drect[m][0] <= drect[k][2] + 1 ANDALSO drect[k][1] <= drect[m][3] + 1 ANDALSO drect[m][1] <= drect[k][3] + 1 THEN apart_ok = 0
+    NEXT m
+NEXT k
+TESTKIT.EQ(apart_ok, 1, "no two of them overlap or touch")
+DIM covered_ok AS INTEGER = 1
+DIM hit AS INTEGER
+DIM ci AS INTEGER
+DIM cj AS INTEGER
+FOR i = 0 TO 19
+    ci = 3 + i * 6
+    cj = 3 + (i MOD 3) * 40
+    hit = 0
+    FOR k = 0 TO LEN(drect) - 1
+        IF drect[k][0] <= ci - 2 ANDALSO ci + 2 <= drect[k][2] ANDALSO drect[k][1] <= cj - 2 ANDALSO cj + 2 <= drect[k][3] THEN hit = 1
+    NEXT k
+    IF hit = 0 THEN covered_ok = 0
+NEXT i
+TESTKIT.EQ(covered_ok, 1, "and every window lies in one of them")
+DIM cells_sum AS INTEGER = 0
+FOR k = 0 TO LEN(drect) - 1
+    cells_sum = cells_sum + (drect[k][2] - drect[k][0] + 1) * (drect[k][3] - drect[k][1] + 1)
+NEXT k
+TESTKIT.EQ(cells_sum, 12 * 25 + 4 * 23 * 5, "the 4 merges each join the nearest two windows of a row, 18 cells apart (5 x 5 each, 13 x 5 between)")
+
+DIM rg2 AS MAP = Copy(mini)
+rg2{"rule"} = "regrow"
+rg2{"rule_params"} = {"rate": 0.2, "cap": -1}
+EKFIELD.INIT(rg2)
+cargo = EKFIELD.WORK(0, 0, 0.6, 1000, [0, 0], 1000000)
+drect = EKFIELD.DIRTY_RECTS()
+amt = EKFIELD.AMOUNT()
+FOR i = 1 TO 60
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+DIM moved_cells AS ARRAY = EKFIELD.AMOUNT() <> amt
+drect = EKFIELD.DIRTY_RECTS()
+TESTKIT.EQ(LEN(drect), 1, "a regrow step marks a rectangle")
+TESTKIT.EQ(SUM(moved_cells), SUM(SLICE(SLICE(moved_cells, 0, drect[0][0], drect[0][2] - drect[0][0] + 1), 1, drect[0][1], drect[0][3] - drect[0][1] + 1)), "that holds every cell it changed")
+
+TESTKIT.SUITE("AMOUNT_RECT: a copy of a window of the field")
+EKFIELD.INIT(a)
+DIM full_a AS ARRAY = EKFIELD.AMOUNT()
+DIM win_a AS ARRAY = EKFIELD.AMOUNT_RECT(10, 20, 21, 31)
+TESTKIT.EQARRAY(win_a, SLICE(SLICE(full_a, 0, 10, 12), 1, 20, 12), "equals the same window of AMOUNT()")
+TESTKIT.EQ(LEN(win_a) * 100 + LEN(win_a[0]), 1212, "of 12 x 12 cells")
+dg$ = EKFIELD.DIGEST()
+win_a[0, 0] = 999
+win_a = win_a * 0
+TESTKIT.EQ(EKFIELD.DIGEST(), dg$, "a write into the copy leaves the field")
+TESTKIT.EQ(EKFIELD.AMOUNT_RECT(10, 20, 10, 20)[0, 0], full_a[10, 20], "and the field holds its value")
+DIM na AS INTEGER = LEN(full_a)
+DIM nb AS INTEGER = LEN(full_a[0])
+TESTKIT.EQARRAY(EKFIELD.AMOUNT_RECT(0, 0, na - 1, nb - 1), full_a, "the whole field is a rectangle too")
+TESTKIT.EQARRAY(EKFIELD.AMOUNT_RECT(na - 1, nb - 1, na - 1, nb - 1), [[full_a[na - 1, nb - 1]]], "the last corner cell")
+TESTKIT.EQARRAY(EKFIELD.AMOUNT_RECT(0, 5, 0, 7), [SLICE(full_a[0], 0, 5, 3)], "one row at the edge")
+DIM ar_err$ AS STRING = ""
+TRY
+    win_a = EKFIELD.AMOUNT_RECT(0, 0, na, 3)
+CATCH
+    ar_err$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(ar_err$, "EKFIELD.AMOUNT_RECT: rectangle [0, 0, " + STR$(na) + ", 3] outside the field of") >= 0, "a rectangle past the edge is refused: " + ar_err$)
+ar_err$ = ""
+TRY
+    win_a = EKFIELD.AMOUNT_RECT(-1, 0, 3, 3)
+CATCH
+    ar_err$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(ar_err$, "outside the field") >= 0, "so is a negative corner")
+ar_err$ = ""
+TRY
+    win_a = EKFIELD.AMOUNT_RECT(5, 0, 4, 3)
+CATCH
+    ar_err$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(ar_err$, "EKFIELD.AMOUNT_RECT: empty rectangle [5, 0, 4, 3] (i1 < i0 or j1 < j0)") >= 0, "and i1 < i0: " + ar_err$)
+DIM t_ar AS DOUBLE = TICK()
+FOR i = 1 TO 200
+    win_a = EKFIELD.AMOUNT_RECT(10, 20, 21, 31)
+NEXT i
+DIM rect_ms AS DOUBLE = (TICK() - t_ar) / 200
+t_ar = TICK()
+FOR i = 1 TO 200
+    full_a = EKFIELD.AMOUNT()
+NEXT i
+DIM whole_ms AS DOUBLE = (TICK() - t_ar) / 200
+PRINT "MEASURE AMOUNT_RECT 12 x 12: "; FORMAT$("{:.4f}", rect_ms); " ms; AMOUNT() "; na; " x "; nb; ": "; FORMAT$("{:.4f}", whole_ms); " ms"
+IF OS.FEATURE("INTERPRETER") THEN TESTKIT.ISTRUE(rect_ms < whole_ms / 5, "a 12 x 12 window is far cheaper than AMOUNT()")
+
 TESTKIT.SUITE("cost on check-a")
 EKFIELD.INIT(a)
 DIM t0 AS DOUBLE = TICK()
@@ -526,5 +856,19 @@ PRINT "MEASURE HEIGHTS: "; ROUND(heights_ms, 3); " ms; SNAPSHOT as JSON: "; ROUN
 TESTKIT.ISTRUE(digest_ms < snap_ms / 5, "DIGEST is far cheaper than SNAPSHOT as JSON")
 TESTKIT.ISTRUE(work_ms < 1, "WORK stays under 1 ms on 128 x 128")
 TESTKIT.ISTRUE(pair_ms < 1.5, "WORK and PROGRESS together stay under 1.5 ms")
+
+TESTKIT.SUITE("cost of a regrow step on 128 x 128")
+DIM rga AS MAP = Copy(a)
+rga{"rule"} = "regrow"
+rga{"field"}{"finds"} = 0
+EKFIELD.INIT(rga)
+t0 = TICK()
+FOR i = 1 TO 1200
+    EKFIELD.TICK_RULE(1 / 60)
+NEXT i
+DIM regrow_ms AS DOUBLE = (TICK() - t0) / 20
+PRINT "MEASURE regrow step (every 60 ticks): "; FORMAT$("{:.2f}", regrow_ms); " ms"
+TESTKIT.ISTRUE(regrow_ms < 30, "a regrow step stays under 30 ms on 128 x 128")
+
 
 PRINT TESTKIT.REPORT()

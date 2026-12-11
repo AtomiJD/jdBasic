@@ -75,7 +75,8 @@ DIM fixtures AS ARRAY = [ _
     ["w_compactor", "parts[3] bagger: compacting all 16800 field units of soil gains at most"], _
     ["w_far", "depots: half the work lies more than"], _
     ["w_stroke", "tool.capacity: 3 is less than one stroke"], _
-    ["w_stock", "depots: their stock 3100 is less than the field needs (24000)"] _
+    ["w_stock", "depots: their stock 3100 is less than the field needs (24000)"], _
+    ["w_regrow", "rule regrow: 100 % of a swath the hand tool cleared is dirty again after 14.2 s"] _
 ]
 TESTKIT.EQ(LEN(FILE.LIST("tests/taskcheck/*.json")), LEN(fixtures), "every fixture in tests/taskcheck is checked here")
 FOR k = 0 TO LEN(fixtures) - 1
@@ -96,5 +97,12 @@ TESTKIT.ISTRUE(Has(r, "money at minute 0:      60.00"), "and starts with 60")
 TESTKIT.ISTRUE(Has(r, "up-spade at 0.0 min"), "the spade is bought before the first trip")
 TESTKIT.ISTRUE(Has(r, "15.0 min, 44 trips"), "which saves time against 17.4 min")
 TESTKIT.ISTRUE(Has(r, "15        15   from the start money"), "the tree says the start money pays the spade")
+
+TESTKIT.SUITE("regrow")
+r = Check("tests/taskcheck/ok/regrow_slow.json")
+TESTKIT.EQ(r{"exit_code"}, 0, "check-mini with a slow regrow exits 0")
+TESTKIT.ISTRUE(Has(r, "regrow:                    27 %"), "and reports the share of a cleared swath dirty again")
+r = Check("tasks/check-mini.json")
+TESTKIT.ISTRUE(NOT Has(r, "regrow:"), "a task without the rule has no regrow line")
 
 PRINT TESTKIT.REPORT()

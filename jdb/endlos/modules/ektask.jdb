@@ -16,12 +16,14 @@
 ' paths that name a value. Every error reads "block.field: reason".
 '
 ' LOAD fills every optional value, so no caller tests for a missing key:
-' parts, upgrades, prebuilt [] - rule "" - refund 0.5 - build.margin 6 -
-' economy.tier_bonus 1.5 - economy.start_money 0 - field.origin the corner
-' that centres the field - field.max_height 0.6 - field.finds 6 - tool.reach 3 -
-' materials[k].units 1 - depots[k].stock -1 (unlimited) - upgrades[k].requires "" and sets {} -
-' parts[k].unlock "" - look {} - sound.volume 0.8, music TRUE, wind 0.2,
-' birds 0.2, tools {} - spawn, see SPAWN.
+' parts, upgrades, prebuilt [] - rule "" - rule_params.rate 0.05 and cap -1 -
+' refund 0.5 - build.margin 6 - economy.tier_bonus 1.5 - economy.start_money 0
+' - field.origin the corner that centres the field - field.max_height 0.6 -
+' field.finds 6 - tool.reach 3 - materials[k].units 1 - depots[k].stock -1
+' (unlimited) - upgrades[k].requires "" and sets {} - parts[k].unlock "" -
+' look {} with preset "clear" and floor_kind "tiles" (hills stays absent) -
+' sound.volume 0.8, music TRUE, wind 0.2, birds 0.2, tools {} - spawn, see
+' SPAWN.
 '
 ' Value progression: a material made by a compactor may leave out "value";
 ' it becomes value(input) * ratio * bonus, where bonus is the compactor's
@@ -36,8 +38,10 @@ IMPORT SCHEMA
 DIM MODES AS ARRAY = ["clear", "fill"]
 DIM DISTRIBUTIONS AS ARRAY = ["noise", "uniform", "rings", "patches"]
 DIM KINDS AS ARRAY = ["collector", "belt", "sorter", "compactor"]
-DIM RULES AS ARRAY = ["", "hidden"]
+DIM RULES AS ARRAY = ["", "hidden", "regrow"]
 DIM TOOL_FAMILIES AS ARRAY = ["brush", "broom", "shovel"]
+DIM LOOK_PRESETS AS ARRAY = ["clear", "golden", "overcast", "winter"]
+DIM FLOOR_KINDS AS ARRAY = ["tiles", "planks", "carpet"]
 DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
 DIM PART_PATHS AS ARRAY = ["price", "radius", "rate", "speed", "capacity", "bonus"]
 DIM SHARE_EPS AS DOUBLE = 0.000000001
@@ -70,6 +74,7 @@ FUNC TaskSchema() AS MAP
         "upgrades": {"type": "array", "items": upgrade}, _
         "prebuilt": {"type": "array", "items": prebuilt}, _
         "rule": "string", _
+        "rule_params": {"type": "map", "fields": {"rate": "number", "cap": "number"}}, _
         "build": {"type": "map", "fields": {"margin": "number"}}, _
         "economy": {"type": "map", "fields": {"tier_bonus": "number", "start_money": "number"}}, _
         "look": "map", _
@@ -168,7 +173,9 @@ EXPORT FUNC CHECK(t AS MAP) AS STRING
     IF fault$ = "" THEN fault$ = CheckPrebuilt$(t)
     IF fault$ = "" THEN fault$ = CheckSpawn$(t)
     IF fault$ = "" THEN fault$ = CheckSound$(t)
+    IF fault$ = "" THEN fault$ = CheckLook$(t)
     IF fault$ = "" ANDALSO NOT ((t{"rule"} ?? "") IN RULES) THEN fault$ = "rule: unknown rule " + t{"rule"} + " (known: " + JOIN(DROP(1, RULES), ", ") + ")"
+    IF fault$ = "" THEN fault$ = CheckRuleParams$(t)
     RETURN fault$
 ENDFUNC
 
@@ -578,6 +585,29 @@ EXPORT FUNC SPAWN(t AS MAP) AS ARRAY
     RETURN pts
 ENDFUNC
 
+FUNC CheckRuleParams$(t AS MAP) AS STRING
+    DIM rp AS MAP = t{"rule_params"} ?? {}
+    IF (rp{"rate"} ?? 0.05) <= 0 ORELSE (rp{"rate"} ?? 0.05) > 1 THEN RETURN "rule_params.rate: must be above 0 and at most 1"
+    IF (rp{"cap"} ?? -1) < 0 ANDALSO (rp{"cap"} ?? -1) <> -1 THEN RETURN "rule_params.cap: must be -1 (no cap) or >= 0"
+    RETURN ""
+ENDFUNC
+
+FUNC CheckLook$(t AS MAP) AS STRING
+    DIM lk AS MAP = t{"look"} ?? {}
+    IF MAP.EXISTS(lk, "preset") ANDALSO (NOT ISSTR(lk{"preset"}) ORELSE NOT (lk{"preset"} IN LOOK_PRESETS)) THEN RETURN "look.preset: not one of " + JOIN(LOOK_PRESETS, ", ")
+    IF MAP.EXISTS(lk, "floor_kind") ANDALSO (NOT ISSTR(lk{"floor_kind"}) ORELSE NOT (lk{"floor_kind"} IN FLOOR_KINDS)) THEN RETURN "look.floor_kind: not one of " + JOIN(FLOOR_KINDS, ", ")
+    IF NOT MAP.EXISTS(lk, "hills") THEN RETURN ""
+    DIM hills AS VARIANT = lk{"hills"}
+    IF NOT ISARR(hills) THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    IF LEN(hills) <> 3 THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    DIM c AS VARIANT
+    FOR EACH c IN hills
+        IF NOT ISNUM(c) THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+        IF c < 0 ORELSE c > 1 THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    NEXT c
+    RETURN ""
+ENDFUNC
+
 FUNC CheckSound$(t AS MAP) AS STRING
     DIM s AS MAP = t{"sound"} ?? {}
     DIM key$ AS STRING = ""
@@ -660,8 +690,13 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out, "upgrades") THEN out{"upgrades"} = []
     IF NOT MAP.EXISTS(out, "prebuilt") THEN out{"prebuilt"} = []
     IF NOT MAP.EXISTS(out, "rule") THEN out{"rule"} = ""
+    IF NOT MAP.EXISTS(out, "rule_params") THEN out{"rule_params"} = {}
+    IF NOT MAP.EXISTS(out{"rule_params"}, "rate") THEN out{"rule_params"}{"rate"} = 0.05
+    IF NOT MAP.EXISTS(out{"rule_params"}, "cap") THEN out{"rule_params"}{"cap"} = -1
     IF NOT MAP.EXISTS(out, "refund") THEN out{"refund"} = 0.5
     IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
+    IF NOT MAP.EXISTS(out{"look"}, "preset") THEN out{"look"}{"preset"} = "clear"
+    IF NOT MAP.EXISTS(out{"look"}, "floor_kind") THEN out{"look"}{"floor_kind"} = "tiles"
     IF NOT MAP.EXISTS(out, "sound") THEN out{"sound"} = {}
     DIM snd AS MAP = out{"sound"}
     IF NOT MAP.EXISTS(snd, "volume") THEN snd{"volume"} = 0.8

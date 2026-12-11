@@ -32,6 +32,6 @@
     {"id": "up-fast-belt", "name": "Schnelle Bänder", "price": 600, "requires": "up-collector", "sets": {"parts.belt.speed": 2.0, "parts.collector.rate": 60}}
   ],
   "rule": "hidden",
-  "look": {"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]},
+  "look": {"preset": "golden", "floor_kind": "planks", "ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]},
   "sound": {"wind": 0.15, "birds": 0.1, "tools": {"Zahnbürste": "brush", "Besen": "broom"}}
 }
