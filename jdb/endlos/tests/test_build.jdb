@@ -166,6 +166,40 @@ TESTKIT.EQ(EKBUILD.DEPOT_AT(16, 5), -1, "and no further")
 TESTKIT.EQ(EKBUILD.DEPOT_AT(19, 10), -1, "nor beyond the corner")
 
 ' -------------------------------------------------------------------------
+TESTKIT.SUITE("the kind of the part on a cell")
+Setup(5000)
+TESTKIT.ISTRUE(EKBUILD.BUILD("collector", 2, 2, 0) >= 0, "a collector at (2, 2)")
+TESTKIT.ISTRUE(EKBUILD.BUILD("press", 6, 2, 1) >= 0, "a press at (6, 2), turned")
+TESTKIT.ISTRUE(EKBUILD.BUILD("fastbelt", 10, 2, 0) >= 0, "a fast belt at (10, 2)")
+DIM kind_cells AS MAP = {"2,2": "collector", "3,3": "collector", "6,2": "compactor", "7,3": "compactor", "10,2": "belt", "11,2": "", "17,5": "", "-1,0": "", "20,0": "", "0,20": ""}
+DIM kc$ AS STRING = ""
+FOR EACH kc$ IN MAP.KEYS(kind_cells)
+    DIM kuv AS ARRAY = SPLIT(kc$, ",")
+    TESTKIT.EQ(EKBUILD.KIND_AT(VAL(kuv[0]), VAL(kuv[1])), kind_cells{kc$}, "cell " + kc$ + ": " + CHR$(34) + kind_cells{kc$} + CHR$(34))
+NEXT kc$
+' on every cell of the grid the kind is that of the part PART_AT names
+DIM kinds_of AS MAP = {}
+DIM kp AS VARIANT
+FOR EACH kp IN EKBUILD.PARTS()
+    kinds_of{STR$(kp{"id"})} = kp{"kind"}
+NEXT kp
+DIM kind_agree AS INTEGER = 0
+DIM ku AS INTEGER = 0
+DIM kv AS INTEGER = 0
+FOR ku = 0 TO EKBUILD.SIZE()[0] - 1
+    FOR kv = 0 TO EKBUILD.SIZE()[1] - 1
+        DIM kpid AS INTEGER = EKBUILD.PART_AT(ku, kv)
+        DIM kwant$ AS STRING = ""
+        IF kpid >= 0 THEN kwant$ = kinds_of{STR$(kpid)}
+        IF EKBUILD.KIND_AT(ku, kv) = kwant$ THEN kind_agree = kind_agree + 1
+    NEXT kv
+NEXT ku
+TESTKIT.EQ(kind_agree, EKBUILD.SIZE()[0] * EKBUILD.SIZE()[1], "on every cell the kind of the part PART_AT names")
+DIM kgone AS MAP = EKBUILD.REMOVE(3, 3)
+TESTKIT.ISTRUE(kgone{"ok"}, "the collector comes down")
+TESTKIT.EQ(EKBUILD.KIND_AT(2, 2) + EKBUILD.KIND_AT(3, 3), "", "and its cells have no kind")
+
+' -------------------------------------------------------------------------
 TESTKIT.SUITE("footprints in four rotations")
 Setup(0)
 DIM want AS MAP = {}

@@ -9,6 +9,7 @@
 '   EKBUILD.REFRESH()                      after an upgrade: built stations re-read EKECON.PART
 '   DIM hit AS MAP = EKBUILD.PICK(origin, direction, max_dist)   the part a ray meets first
 '   DIM st AS INTEGER = EKBUILD.STATION_AT(u, v)   the station on a cell, -1 when none
+'   DIM k$ AS STRING = EKBUILD.KIND_AT(u, v)    the kind of the part on a cell, "" when none
 '
 ' The grid has cells of 1 m over the field plus build.margin on every side;
 ' cell (u, v) has its lower corner at ORIGIN() + (u, v). Every catalog value
@@ -166,6 +167,14 @@ ENDFUNC
 EXPORT FUNC PART_AT(u AS INTEGER, v AS INTEGER) AS INTEGER
     IF Inside(u, v) = 0 THEN RETURN -1
     RETURN occ[u, v]
+ENDFUNC
+
+' The kind of the part covering a cell ("collector", "belt", ...), "" when no
+' part covers it (a depot cell, a free cell or one outside the grid).
+EXPORT FUNC KIND_AT(u AS INTEGER, v AS INTEGER) AS STRING
+    IF Inside(u, v) = 0 THEN RETURN ""
+    IF occ[u, v] < 0 THEN RETURN ""
+    RETURN parts{Key$(occ[u, v])}{"kind"}
 ENDFUNC
 
 FUNC Size2(p AS MAP) AS ARRAY

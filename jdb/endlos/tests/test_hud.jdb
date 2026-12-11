@@ -145,7 +145,7 @@ TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the 
 
 
 ' -------------------------------------------------------------------------
-TESTKIT.SUITE("the crosshair alone can be hidden for camera shots")
+TESTKIT.SUITE("the crosshair: hidden alone for camera shots, on the aim in third person")
 EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
 TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "the crosshair shows by default")
 EKHUD.CROSSHAIR(FALSE)
@@ -170,6 +170,22 @@ EKHUD.POSE({"pause": TRUE})
 EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
 TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "the pause still hides it")
 EKHUD.POSE({})
+' third person: the crosshair stands on the screen point of the aim hit
+DIM side_aim AS MAP = {"hit": TRUE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": side_aim})
+DIM xt AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"}, "with a screen point it shows")
+TESTKIT.NEAR(SUM(ABS(xt{"crosshair_at"} - [0.5 * 16 / 9, -0.25])), 0, 0.000001, "on that point in overlay units: " + JSON.STRINGIFY$(xt{"crosshair_at"}))
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": FALSE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "and hides while the aim meets nothing")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "tool", "aim": side_aim})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO SUM(ABS(xt{"crosshair_at"})) = 0, "in the tool view it stays at the centre")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "tool", "aim": {"hit": FALSE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "and shows there even when the aim meets nothing")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": FALSE, "u": -1, "v": -1}})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO SUM(ABS(xt{"crosshair_at"})) = 0, "without a screen point it stays at the centre")
 EKHUD.CROSSHAIR(FALSE)
 EKHUD.INIT(eye, t, 16 / 9, 55)
 EKHUD.UPDATE(dt, {"money": 0, "progress": 0})
