@@ -37,8 +37,14 @@
 '              asks most; belts run from the last machine and from a
 '              sorter's side port to a depot. In a fill task a chute runs
 '              from a depot to the collector, which spreads.
-' The mouse turns the camera: the right button is held all the time and the
-' mouse moves by whole pixels (EKINPUT.TUNING: radians per pixel).
+' The mouse turns the camera: the right button is held and the mouse moves
+' by whole pixels (EKINPUT.TUNING: radians per pixel); when it leaves the
+' middle of the screen the button is let go for a frame and the mouse goes
+' back. The tool works only as far as the screen shows it reaching; the
+' bot reads that reach off the aim and stands within it. A plan that
+' stands STALL frames without a step and without a change in field, load
+' or money gives its cell up (or walks out of the depot and in again) and
+' logs it in STATUS()["stalls"].
 
 EXPORT MODULE EKBOT
 IMPORT EKCMD, EKFIELD, EKECON, EKBUILD, EKINPUT
@@ -61,7 +67,11 @@ DIM SHUT_MAX AS INTEGER = 12
 DIM ROUTE_SIDE AS DOUBLE = 0.4
 DIM SETTLE AS INTEGER = 12
 DIM AIM_GAIN AS DOUBLE = 0.6
-DIM BIAS_MAX AS DOUBLE = 0.35
+DIM BIAS_MAX AS DOUBLE = 1.0
+DIM MOUSE_HOME AS ARRAY = [960, 540]
+DIM MOUSE_SPAN AS ARRAY = [800, 400]
+DIM STALL AS INTEGER = 300
+DIM STALL_MOVE AS DOUBLE = 0.05
 
 DIM plan$ AS STRING = ""
 DIM opts AS MAP = {}
@@ -93,7 +103,12 @@ DIM route_belts AS INTEGER = FALSE
 DIM aim_bias AS ARRAY = [0.0, 0.0]
 DIM aim_last AS ARRAY = [0.0, 0.0]
 DIM aim_still AS INTEGER = 0
-DIM kind_of AS MAP = {}
+DIM reach_seen AS DOUBLE = 0
+DIM reach_tool$ AS STRING = ""
+DIM short_last AS ARRAY = []
+DIM still_mark AS ARRAY = []
+DIM still_frames AS INTEGER = 0
+DIM stalls AS ARRAY = []
 
 FUNC Copy(v AS VARIANT) AS VARIANT
     RETURN JSON.PARSE(JSON.STRINGIFY$(v))
@@ -107,6 +122,15 @@ ENDFUNC
 FUNC Heading(dx AS DOUBLE, dz AS DOUBLE) AS DOUBLE
     RETURN ATAN2(-dx, -dz)
 ENDFUNC
+
+SUB ForgetWatch()
+    reach_seen = 0
+    reach_tool$ = ""
+    short_last = []
+    still_mark = []
+    still_frames = 0
+    stalls = []
+ENDSUB
 
 SUB Mark(name$ AS STRING)
     IF NOT MAP.EXISTS(marks, name$) THEN marks{name$} = at_frame
@@ -129,7 +153,7 @@ ENDSUB
 
 ' Every player's bot keeps its own state; the globals belong to me_p.
 SUB SaveSlot()
-    slots{STR$(me_p)} = {"plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "view": view, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_last": aim_last, "aim_still": aim_still}
+    slots{STR$(me_p)} = {"plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "view": view, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls}
 ENDSUB
 
 SUB LoadSlot(p AS INTEGER)
@@ -161,6 +185,12 @@ SUB LoadSlot(p AS INTEGER)
     aim_bias = c{"aim_bias"} ?? [0.0, 0.0]
     aim_last = c{"aim_last"} ?? [0.0, 0.0]
     aim_still = c{"aim_still"} ?? 0
+    reach_seen = c{"reach_seen"} ?? 0.0
+    reach_tool$ = c{"reach_tool"} ?? ""
+    short_last = c{"short_last"} ?? []
+    still_mark = c{"still_mark"} ?? []
+    still_frames = c{"still_frames"} ?? 0
+    stalls = c{"stalls"} ?? []
 ENDSUB
 
 ' Switches to the bot of player p (PLAN with {"player": p} made it).
@@ -197,8 +227,8 @@ EXPORT SUB PLAN(name$ AS STRING, options AS MAP)
     aim_bias = [0.0, 0.0]
     aim_last = [0.0, 0.0]
     aim_still = 0
+    ForgetWatch()
     tune = EKINPUT.TUNING()
-    kind_of = {}
     MakeSpots()
     spot_k = FLOOR(LEN(spots) * CLAMP(opts{"start"} ?? 0, 0, 0.999999))
     SaveSlot()
@@ -268,20 +298,11 @@ SUB Look(yaw AS DOUBLE, pitch AS DOUBLE)
 ENDSUB
 
 ' Turns towards (x, z) and walks when facing it; TRUE once within tol.
-' TRUE when part pid (PART_AT) is a machine, FALSE for a belt and for no
-' part: belts are low, a walker steps over them. Kinds by part id, read
-' from EKBUILD.PARTS when an id is new; the cache starts empty with every
-' world.
-FUNC Machine(pid AS INTEGER) AS INTEGER
-    IF pid < 0 THEN RETURN FALSE
-    DIM key$ AS STRING = STR$(pid)
-    IF NOT MAP.EXISTS(kind_of, key$) THEN
-        DIM p AS VARIANT
-        FOR EACH p IN EKBUILD.PARTS()
-            kind_of{STR$(p{"id"})} = p{"kind"}
-        NEXT p
-    ENDIF
-    RETURN (kind_of{key$} ?? "belt") <> "belt"
+' TRUE when a machine covers cell (u, v), FALSE for a belt and for no
+' part: belts are low, a walker steps over them.
+FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM kind$ AS STRING = EKBUILD.KIND_AT(u, v)
+    RETURN kind$ <> "" ANDALSO kind$ <> "belt"
 ENDFUNC
 
 ' The way around what stands on the build grid: machines are solid to the
@@ -292,8 +313,7 @@ ENDFUNC
 FUNC Solid(x AS DOUBLE, z AS DOUBLE) AS INTEGER
     DIM c AS ARRAY = EKBUILD.CELL_AT(x, z)
     IF c[0] < 0 THEN RETURN FALSE
-    DIM pid AS INTEGER = EKBUILD.PART_AT(c[0], c[1])
-    RETURN pid >= 0 ANDALSO NOT Passable(pid, route_belts)
+    RETURN NOT Passable(c[0], c[1], route_belts)
 ENDFUNC
 
 ' TRUE when a walker of half-width ROUTE_SIDE gets from (x0, z0) to (x1, z1)
@@ -328,9 +348,9 @@ FUNC WalkRoute(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS ARRAY
     RETURN way
 ENDFUNC
 
-FUNC Passable(pid AS INTEGER, over_belts AS INTEGER) AS INTEGER
-    IF pid < 0 THEN RETURN TRUE
-    RETURN over_belts ANDALSO NOT Machine(pid)
+FUNC Passable(u AS INTEGER, v AS INTEGER, over_belts AS INTEGER) AS INTEGER
+    IF EKBUILD.PART_AT(u, v) < 0 THEN RETURN TRUE
+    RETURN over_belts ANDALSO NOT Machine(u, v)
 ENDFUNC
 
 FUNC WalkOver(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, over_belts AS INTEGER) AS ARRAY
@@ -356,7 +376,7 @@ FUNC WalkOver(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, over_belts
             DIM nv2 AS INTEGER = cv + DIRS[d][1]
             IF nu2 >= 0 ANDALSO nv2 >= 0 ANDALSO nu2 < gs[0] ANDALSO nv2 < gs[1] THEN
                 DIM nc AS INTEGER = nu2 * gs[1] + nv2
-                IF came[nc] < 0 ANDALSO (Passable(EKBUILD.PART_AT(nu2, nv2), over_belts) ORELSE nc = goal) THEN
+                IF came[nc] < 0 ANDALSO (Passable(nu2, nv2, over_belts) ORELSE nc = goal) THEN
                     came[nc] = c
                     todo = APPEND(todo, nc)
                 ENDIF
@@ -408,12 +428,31 @@ FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, tol AS DOUBLE) AS INTEGER
     RETURN FALSE
 ENDFUNC
 
+' The tool's reach as the screen shows it: a hit short of the aim that stays
+' at the same distance from the player while the tilt changes is held there
+' by the reach of the arm, so the bot stands closer from then on.
+SUB SeeReach(fell_short AS INTEGER, hd AS DOUBLE, pitch AS DOUBLE)
+    IF NOT fell_short THEN
+        short_last = []
+        EXITSUB
+    ENDIF
+    IF LEN(short_last) = 2 ANDALSO ABS(pitch - short_last[0]) > 0.02 ANDALSO ABS(hd - short_last[1]) < 0.02 THEN
+        IF reach_seen <= 0 ORELSE hd < reach_seen THEN
+            reach_seen = hd
+            aim_bias = [aim_bias[0], 0.0]
+        ENDIF
+    ENDIF
+    short_last = [pitch, hd]
+ENDSUB
+
 ' Aims the crosshair at the ground point (x, z) from where the player stands.
-' In build mode the click needs the very cell, so the aim is closed over
-' what the screen shows: once the camera has held still for SETTLE frames,
-' the turn and tilt still missing between the point hit and (x, z) are
-' added to a bias that stays for the next aims. It takes up what the eye
-' model leaves out: a camera behind the worker, the height of the dirt.
+' The aim is closed over what the screen shows: once the camera has held
+' still for SETTLE frames, the turn and tilt still missing between the
+' point hit and (x, z) are added to a bias that stays for the next aims.
+' It takes up what the eye model leaves out: a camera behind the worker,
+' the height of the dirt. A point hit behind the player, as the camera
+' behind the worker sees it when looking down steeply, counts as a point
+' close in front.
 SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     DIM pose AS MAP = view{"pose"}
     DIM pos AS ARRAY = pose{"pos"}
@@ -423,10 +462,6 @@ SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     DIM high AS DOUBLE = pos[1] + (opts{"eye"} ?? EYE)
     DIM yaw0 AS DOUBLE = Heading(dx, dz)
     DIM pitch0 AS DOUBLE = -ATAN(high / dist)
-    IF NOT (view{"ui"}{"build_mode"} ?? FALSE) THEN
-        Look(yaw0, pitch0)
-        EXITSUB
-    ENDIF
     DIM moved AS DOUBLE = ABS(Wrap(pose{"yaw"} - aim_last[0])) + ABS(pose{"pitch"} - aim_last[1])
     aim_last = [pose{"yaw"}, pose{"pitch"}]
     IF moved > 0.0001 THEN
@@ -436,11 +471,15 @@ SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     ENDIF
     DIM seen AS MAP = view{"aim"}
     IF aim_still >= SETTLE ANDALSO (seen{"hit"} ?? FALSE) THEN
-        DIM ax AS DOUBLE = seen{"x"} - pos[0]
-        DIM az AS DOUBLE = seen{"z"} - pos[2]
-        DIM ad AS DOUBLE = MAX([SQR(ax * ax + az * az), 0.05])
-        DIM miss_yaw AS DOUBLE = Wrap(yaw0 - Heading(ax, az))
+        DIM ux AS DOUBLE = dx / dist
+        DIM uz AS DOUBLE = dz / dist
+        DIM ex AS DOUBLE = seen{"x"} - x
+        DIM ez AS DOUBLE = seen{"z"} - z
+        DIM ad AS DOUBLE = MAX([dist + ex * ux + ez * uz, 0.05])
+        DIM side AS DOUBLE = ez * ux - ex * uz
+        DIM miss_yaw AS DOUBLE = Wrap(yaw0 - Heading(ux * ad - uz * side, uz * ad + ux * side))
         DIM miss_pitch AS DOUBLE = ATAN(high / ad) - ATAN(high / dist)
+        IF NOT (view{"ui"}{"build_mode"} ?? FALSE) THEN SeeReach(ad < dist - 0.15, SQR((seen{"x"} - pos[0]) ^ 2 + (seen{"z"} - pos[2]) ^ 2), pose{"pitch"})
         IF ABS(miss_yaw) + ABS(miss_pitch) > 0.002 THEN
             aim_bias = [CLAMP(aim_bias[0] + miss_yaw * AIM_GAIN, -BIAS_MAX, BIAS_MAX), CLAMP(aim_bias[1] + miss_pitch * AIM_GAIN, -BIAS_MAX, BIAS_MAX)]
             aim_still = 0
@@ -551,7 +590,20 @@ FUNC Sweep() AS INTEGER
     ENDIF
     DIM c AS ARRAY = EKFIELD.CELL_CENTER(s[0], s[1])
     DIM reach AS DOUBLE = Me(){"tool"}{"reach"} ?? 3
-    DIM ready AS INTEGER = Approach(c[0], c[1], NEAR_MIN, MIN([reach - 0.4, 2.2]), STAND)
+    DIM tool$ AS STRING = Me(){"tool"}{"name"} ?? ""
+    IF tool$ <> reach_tool$ THEN
+        reach_tool$ = tool$
+        reach_seen = 0
+    ENDIF
+    DIM far AS DOUBLE = MIN([reach - 0.4, 2.2])
+    DIM near AS DOUBLE = NEAR_MIN
+    DIM keep AS DOUBLE = STAND
+    IF reach_seen > 0 ANDALSO reach_seen - 0.08 < far THEN
+        far = MAX([reach_seen - 0.08, 0.2])
+        near = MIN([NEAR_MIN, far * 0.5])
+        keep = MIN([STAND, far * 0.8])
+    ENDIF
+    DIM ready AS INTEGER = Approach(c[0], c[1], near, far, keep)
     out_left = TRUE
     note$ = "cell " + STR$(s[0]) + "," + STR$(s[1]) + IIF(ready, " aimed", " walking")
     RETURN TRUE
@@ -925,7 +977,7 @@ FUNC Encloses(planned AS ARRAY) AS INTEGER
     FOR u = 0 TO gs[0] - 1
         FOR v = 0 TO nv - 1
             DIM k AS INTEGER = u * nv + v
-            IF Machine(EKBUILD.PART_AT(u, v)) THEN shut[k] = 1
+            IF Machine(u, v) THEN shut[k] = 1
             IF shut[k] = 0 THEN
                 n_free = n_free + 1
                 IF u = 0 ORELSE v = 0 ORELSE u = gs[0] - 1 ORELSE v = nv - 1 ORELSE EKBUILD.DEPOT_AT(u, v) >= 0 THEN
@@ -1238,6 +1290,38 @@ ENDFUNC
 ' ----------------------------------------------------------- the frame
 
 ' The input of frame f: {"keys", "left", "right", "mouse", "turn", "tilt", "debug"}.
+' The stall guard: STALL frames without a step and without a change in the
+' field, the load or the money mean the target cannot be worked from here.
+' The cell is given up (or, on the way to a depot, the bot walks out and in
+' again), the aim and the route start afresh, and the stall is logged.
+SUB Watch()
+    DIM pos AS ARRAY = view{"pose"}{"pos"}
+    DIM sig AS DOUBLE = EKFIELD.PROGRESS() + SUM(Me(){"inventory"}) + EKECON.MONEY()
+    IF LEN(still_mark) = 3 THEN
+        IF ABS(pos[0] - still_mark[0]) + ABS(pos[2] - still_mark[1]) < STALL_MOVE ANDALSO ABS(sig - still_mark[2]) < GAP_EPS THEN
+            still_frames = still_frames + 1
+            IF still_frames < STALL THEN EXITSUB
+            DIM what$ AS STRING = mode$
+            IF mode$ = "depot" THEN
+                mode$ = "leave"
+            ELSEIF LEN(spots) > 0 THEN
+                DIM s AS ARRAY = spots[spot_k]
+                what$ = "cell " + STR$(s[0]) + "," + STR$(s[1])
+                skipped{STR$(s[0]) + "," + STR$(s[1])} = TRUE
+                spot_frames = 0
+            ENDIF
+            route = []
+            route_goal = [100000.0, 100000.0]
+            aim_bias = [0.0, 0.0]
+            short_last = []
+            stalls = APPEND(stalls, [{"frame": at_frame, "at": what$, "pos": [pos[0], pos[2]]}])
+            note$ = "stalled " + STR$(STALL) + " frames at " + what$ + ", re-planned"
+        ENDIF
+    ENDIF
+    still_mark = [pos[0], pos[2], sig]
+    still_frames = 0
+ENDSUB
+
 EXPORT FUNC ACT(f AS INTEGER) AS MAP
     at_frame = f
     out_keys = []
@@ -1286,8 +1370,21 @@ EXPORT FUNC ACT(f AS INTEGER) AS MAP
                 THROW "EKBOT.PLAN: unknown plan " + plan$
         ENDSWITCH
     ENDIF
+    IF NOT done ANDALSO LEN(queue) = 0 ANDALSO LEN(steps) = 0 ANDALSO (plan$ = "sweep" ORELSE plan$ = "finish" ORELSE plan$ = "factory") THEN
+        Watch()
+    ELSE
+        still_mark = []
+    ENDIF
     DIM turn AS DOUBLE = 0
     DIM tilt AS DOUBLE = 0
+    ' the mouse stays on the screen: off its middle part the look button is
+    ' let go for a frame while the mouse goes back to the middle
+    DIM look_held AS INTEGER = TRUE
+    IF ABS(mouse[0] - MOUSE_HOME[0]) > MOUSE_SPAN[0] ORELSE ABS(mouse[1] - MOUSE_HOME[1]) > MOUSE_SPAN[1] THEN
+        mouse = MOUSE_HOME + 0
+        look_held = FALSE
+        steer = FALSE
+    ENDIF
     IF steer THEN
         DIM pose AS MAP = view{"pose"}
         DIM px AS INTEGER = ROUND(CLAMP(Wrap(pose{"yaw"} - want_yaw), -MAX_TURN, MAX_TURN) / tune{"mouse_turn"})
@@ -1296,21 +1393,22 @@ EXPORT FUNC ACT(f AS INTEGER) AS MAP
         turn = px * tune{"mouse_turn"}
         tilt = py * tune{"mouse_tilt"}
     ENDIF
-    RETURN {"keys": out_keys + "", "left": out_left, "right": TRUE, "mouse": mouse + 0, "turn": turn, "tilt": tilt, "debug": plan$ + "/" + mode$ + ": " + note$}
+    RETURN {"keys": out_keys + "", "left": out_left, "right": look_held, "mouse": mouse + 0, "turn": turn, "tilt": tilt, "debug": plan$ + "/" + mode$ + ": " + note$}
 ENDFUNC
 
-' done, the frames at which milestones were reached, the layout built.
+' done, the frames at which milestones were reached, the layout built, the
+' tool's reach as read off the screen (0 until known) and the stalls
+' ({"frame", "at", "pos"}).
 EXPORT FUNC STATUS() AS MAP
-    RETURN {"done": done, "marks": Copy(marks), "layout": Copy(layout), "note": note$, "mode": mode$, "skipped": MAP.SIZE(skipped)}
+    RETURN {"done": done, "marks": Copy(marks), "layout": Copy(layout), "note": note$, "mode": mode$, "skipped": MAP.SIZE(skipped), "reach": reach_seen, "stalls": Copy(stalls)}
 ENDFUNC
 
 EXPORT FUNC SNAPSHOT() AS MAP
-    RETURN Copy({"player": me_p, "plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks})
+    RETURN Copy({"player": me_p, "plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls})
 ENDFUNC
 
 EXPORT SUB RESTORE(s AS MAP)
     DIM c AS MAP = Copy(s)
-    kind_of = {}
     me_p = c{"player"} ?? 0
     plan$ = c{"plan"}
     opts = c{"opts"}
@@ -1332,6 +1430,18 @@ EXPORT SUB RESTORE(s AS MAP)
     note$ = c{"note"}
     marks = c{"marks"}
     view = {}
+    route = c{"route"} ?? []
+    route_goal = c{"route_goal"} ?? [100000.0, 100000.0]
+    route_belts = c{"route_belts"} ?? FALSE
+    aim_bias = c{"aim_bias"} ?? [0.0, 0.0]
+    aim_last = c{"aim_last"} ?? [0.0, 0.0]
+    aim_still = c{"aim_still"} ?? 0
+    reach_seen = c{"reach_seen"} ?? 0.0
+    reach_tool$ = c{"reach_tool"} ?? ""
+    short_last = c{"short_last"} ?? []
+    still_mark = c{"still_mark"} ?? []
+    still_frames = c{"still_frames"} ?? 0
+    stalls = c{"stalls"} ?? []
     tune = EKINPUT.TUNING()
     SaveSlot()
 ENDSUB

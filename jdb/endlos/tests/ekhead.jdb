@@ -6,10 +6,11 @@
 ' walked into a depot, the delivers every 15th frame of players standing in
 ' one (each only when EKCMD.WOULD_DELIVER says it changes anything), the
 ' other commands in player order, EKCMD.TICK, then the aim of every player
-' for the next frame. A kinematic walker stands in for PHYSICS: a capsule
-' of WALKER metres that machines and the depots' back walls stop (it
-' slides along them) and that steps over belts, as in the view; the dirt
-' surface under the eye ray stands in for SCENE.PICK.
+' for the next frame, held within the tool's reach outside build mode as
+' the view's loop holds it. A kinematic walker stands in for PHYSICS: a
+' capsule of WALKER metres that machines and the depots' back walls stop
+' (it slides along them) and that steps over belts, as in the view; the
+' dirt surface under the eye ray stands in for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -28,7 +29,7 @@
 ' player's position.
 
 EXPORT MODULE EKHEAD
-IMPORT EKCMD, EKINPUT, EKBUILD
+IMPORT EKCMD, EKINPUT, EKBUILD, EKECON
 
 DIM DT AS DOUBLE = 1 / 60
 DIM WALK_SPEED AS DOUBLE = 3.0
@@ -43,6 +44,7 @@ DIM BUTTON_LOOK AS INTEGER = 3
 DIM WALKER AS DOUBLE = 0.32
 DIM WALL_THICK AS DOUBLE = 0.4
 DIM SURFACE_STEPS AS INTEGER = 3
+DIM ARM_LEN AS DOUBLE = 0.58
 
 DIM task AS MAP = {}
 DIM n_players AS INTEGER = 1
@@ -57,7 +59,6 @@ DIM held_left AS INTEGER = 0
 DIM held_right AS INTEGER = 0
 DIM mouse_at AS ARRAY = [0, 0]
 DIM last AS MAP = {}
-DIM kind_of AS MAP = {}
 
 FUNC Copy(v AS VARIANT) AS VARIANT
     RETURN JSON.PARSE(JSON.STRINGIFY$(v))
@@ -116,20 +117,56 @@ FUNC GroundAim(pose AS MAP) AS MAP
     RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "u": cell[0], "v": cell[1]}
 ENDFUNC
 
-' TRUE when part pid (PART_AT) is a machine, FALSE for a belt and for no
-' part: belts are low, a walker steps over them. Kinds by part id, read
-' from EKBUILD.PARTS when an id is new; the cache starts empty with every
-' world.
-FUNC Machine(pid AS INTEGER) AS INTEGER
-    IF pid < 0 THEN RETURN FALSE
-    DIM key$ AS STRING = STR$(pid)
-    IF NOT MAP.EXISTS(kind_of, key$) THEN
-        DIM p AS VARIANT
-        FOR EACH p IN EKBUILD.PARTS()
-            kind_of{STR$(p{"id"})} = p{"kind"}
-        NEXT p
+' How far the tool of player p reaches along the ground, as the view's loop
+' holds it: the task's reach less a tenth, at most the arm and the tool from
+' the shoulder of the working stance (EKWALK.ARM_REACH and the tool model
+' of EKWALK.TOOL_MODEL, which is drawn by look.tools or by the radius).
+FUNC ToolReach(p AS INTEGER) AS DOUBLE
+    DIM tool AS MAP = EKCMD.PLAYER(p){"tool"}
+    DIM model$ AS STRING = ""
+    DIM t AS MAP = EKCMD.TASK()
+    IF TYPEOF(t{"look"}) = "OBJECT" ANDALSO TYPEOF(t{"look"}{"tools"}) = "ARRAY" THEN
+        DIM entry AS VARIANT
+        FOR EACH entry IN t{"look"}{"tools"}
+            DIM need$ AS STRING = entry{"owned"} ?? ""
+            IF need$ = "" ORELSE EKECON.OWNED(need$) = 1 THEN model$ = entry{"model"}
+        NEXT entry
     ENDIF
-    RETURN (kind_of{key$} ?? "belt") <> "belt"
+    IF model$ = "" ANDALSO TYPEOF(tool{"model"}) = "STRING" THEN model$ = tool{"model"}
+    IF model$ = "" THEN
+        DIM r AS DOUBLE = tool{"radius"} ?? 0.2
+        model$ = IIF(r >= 1.2, "vacuum", IIF(r >= 0.4, "broom", "toothbrush"))
+    ENDIF
+    DIM len_t AS DOUBLE = 0.47
+    IF model$ = "broom" THEN len_t = 1.2
+    IF model$ = "vacuum" THEN len_t = 0.97
+    IF model$ = "shovel" THEN len_t = 0.8
+    DIM shoulder_h AS DOUBLE = 1.62 - IIF(len_t < 0.7, 0.62, 0.18) - 0.36
+    DIM span AS DOUBLE = ARM_LEN + len_t
+    RETURN MIN([(tool{"reach"} ?? 3) * 0.9, SQR(span * span - shoulder_h * shoulder_h) * 0.9])
+ENDFUNC
+
+' The aim of player p for the next frame (AIM_WITHIN of the view's loop).
+FUNC AimOf(p AS INTEGER) AS MAP
+    DIM a AS MAP = GroundAim(poses[p])
+    IF NOT a{"hit"} ORELSE (EKINPUT.UI(p){"build_mode"} ?? FALSE) THEN RETURN a
+    DIM pos AS ARRAY = poses[p]{"pos"}
+    DIM dx AS DOUBLE = a{"x"} - pos[0]
+    DIM dz AS DOUBLE = a{"z"} - pos[2]
+    DIM d AS DOUBLE = SQR(dx * dx + dz * dz)
+    DIM reach AS DOUBLE = ToolReach(p)
+    IF d <= reach THEN RETURN a
+    DIM x AS DOUBLE = pos[0] + dx * reach / d
+    DIM z AS DOUBLE = pos[2] + dz * reach / d
+    DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
+    RETURN {"hit": TRUE, "x": x, "z": z, "u": cell[0], "v": cell[1]}
+ENDFUNC
+
+' TRUE when a machine covers cell (u, v), FALSE for a belt and for no
+' part: belts are low, a walker steps over them.
+FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM kind$ AS STRING = EKBUILD.KIND_AT(u, v)
+    RETURN kind$ <> "" ANDALSO kind$ <> "belt"
 ENDFUNC
 
 ' The distance from (x, z) to the box [x0, x1] x [z0, z1] is less than r.
@@ -148,7 +185,7 @@ EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
     DIM v AS INTEGER
     FOR u = MAX([0, FLOOR(x - WALKER - org[0])]) TO MIN([size[0] - 1, FLOOR(x + WALKER - org[0])])
         FOR v = MAX([0, FLOOR(z - WALKER - org[1])]) TO MIN([size[1] - 1, FLOOR(z + WALKER - org[1])])
-            IF Machine(EKBUILD.PART_AT(u, v)) THEN
+            IF Machine(u, v) THEN
                 IF Touches(x, z, WALKER, org[0] + u, org[1] + v, org[0] + u + 1, org[1] + v + 1) THEN RETURN TRUE
             ENDIF
         NEXT v
@@ -213,7 +250,6 @@ ENDSUB
 
 EXPORT SUB INIT(t AS MAP, players AS INTEGER)
     task = t
-    kind_of = {}
     n_players = MAX([players, 1])
     EKCMD.INIT(t, n_players)
     EKINPUT.INIT(t)
@@ -318,7 +354,7 @@ EXPORT SUB PLAY()
     NEXT c
     EKCMD.TICK(at_frame)
     FOR p = 0 TO n_players - 1
-        aims[p] = GroundAim(poses[p])
+        aims[p] = AimOf(p)
     NEXT p
     last = {"frame": at_frame, "intents": intents, "intent": intents[0], "applied": done, "ui": uis[0], "uis": uis}
 ENDSUB
@@ -356,7 +392,6 @@ ENDFUNC
 ' starts again, so the keys held then are pressed again by the next FEED.
 EXPORT SUB RESTORE(s AS MAP)
     DIM c AS MAP = Copy(s)
-    kind_of = {}
     task = EKCMD.TASK()
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)
@@ -374,7 +409,6 @@ ENDSUB
 ' After EKSAVE.READ without a snapshot of the loop: the camera and the
 ' frame from the world, keys and buttons up.
 EXPORT SUB FROM_WORLD()
-    kind_of = {}
     task = EKCMD.TASK()
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)

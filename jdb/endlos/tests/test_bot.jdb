@@ -20,6 +20,11 @@
 '             spreader places at the rate of chute and spreader
 '   two       two bots steer two players in one world: the same session
 '             twice gives the same world and log, the log replays to it
+'   reach     the toothbrush reaches 0.75 m from the feet (the view's arm):
+'             the aim stays inside it, the bot reads it off the screen
+'             and works from there
+'   stall     5 s without a step and without a change in field, load or
+'             money: the bot gives the cell up and logs it
 '   phase 12  finish clears check-mini to 100 %, saving at 50 % on the way
 '   save      that save loaded and played on: the same end hash as
 '             the run without a break
@@ -486,6 +491,45 @@ TESTKIT.EQ(idle_cmds, 0, "no input, no command")
 TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself: " + STR$(prog0) + " -> " + STR$(EKFIELD.PROGRESS()))
 TESTKIT.NEAR(SUM(got_w), spread * fill_window / 60, spread * fill_window / 60 * 0.05, "placed at the rate of chute and spreader")
 TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "and paid for at the values")
+
+' ------------------------------------------------------------- reach and stall
+TESTKIT.SUITE("the arm's reach and the stall guard")
+EKHEAD.INIT(mini, 1)
+EKBOT.PLAN("sweep", {})
+DIM reach_far AS DOUBLE = 0
+DIM reach_load AS DOUBLE = 0
+FOR k = 1 TO 1800
+    act = Play()
+    IF NOT (EKHEAD.VIEW(){"ui"}{"build_mode"} ?? FALSE) ANDALSO EKHEAD.AIM(){"hit"} THEN
+        DIM rpos AS ARRAY = EKHEAD.POSE(){"pos"}
+        reach_far = MAX([reach_far, SQR((EKHEAD.AIM(){"x"} - rpos[0]) ^ 2 + (EKHEAD.AIM(){"z"} - rpos[2]) ^ 2)])
+    ENDIF
+NEXT k
+reach_load = Carried() + SUM(EKECON.STATS(){"delivered"})
+TESTKIT.ISTRUE(reach_far < EKCMD.PLAYER(0){"tool"}{"reach"} * 0.9 - 0.5, "the arm holds the aim nearer than the task's reach: " + STR$(reach_far) + " m")
+TESTKIT.NEAR(EKBOT.STATUS(){"reach"}, reach_far, 0.02, "the bot reads that reach off the screen")
+TESTKIT.ISTRUE(reach_load > 0, "and sweeps from within it: " + STR$(reach_load) + " units in 30 s")
+TESTKIT.EQ(LEN(EKBOT.STATUS(){"stalls"}), 0, "no stall while it works")
+DIM frozen AS MAP = EKHEAD.VIEW()
+frozen{"aim"} = {"hit": FALSE}
+DIM skipped0 AS INTEGER = EKBOT.STATUS(){"skipped"}
+DIM stall_k AS INTEGER = 0
+FOR k = 1 TO 400
+    EKBOT.SEE(frozen)
+    act = EKBOT.ACT(EKHEAD.FRAME() + k)
+    IF LEN(EKBOT.STATUS(){"stalls"}) > 0 THEN
+        stall_k = k
+        EXITFOR
+    ENDIF
+NEXT k
+DIM stall_st AS MAP = EKBOT.STATUS()
+TESTKIT.ISTRUE(stall_k >= 300 ANDALSO stall_k <= 301, "a screen that stands still is a stall after 5 s: frame " + STR$(stall_k))
+TESTKIT.EQ(LEN(stall_st{"stalls"}), 1, "one, logged: " + JSON.STRINGIFY$(stall_st{"stalls"}))
+TESTKIT.ISTRUE(STARTSWITH(stall_st{"note"}, "stalled 300 frames at "), "the note says so")
+TESTKIT.ISTRUE(stall_st{"mode"} = "leave" ORELSE stall_st{"skipped"} = skipped0 + 1, "the cell is given up, or the depot left: " + stall_st{"mode"})
+EKBOT.SEE(EKHEAD.VIEW())
+act = EKBOT.ACT(EKHEAD.FRAME() + 1)
+TESTKIT.ISTRUE(STARTSWITH(EKBOT.STATUS(){"note"}, "cell ") ORELSE STARTSWITH(EKBOT.STATUS(){"note"}, "out of depot") ORELSE STARTSWITH(EKBOT.STATUS(){"note"}, "to depot"), "and the bot goes on: " + EKBOT.STATUS(){"note"})
 
 ' ------------------------------------------------------------- two players
 TESTKIT.SUITE("two players, two bots, one world")
