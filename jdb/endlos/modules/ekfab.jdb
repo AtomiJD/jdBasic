@@ -557,7 +557,7 @@ ENDSUB
 
 ' 1 for every segment that holds a row (any load at all, so nothing is lost).
 FUNC Occupied(sg AS ARRAY) AS ARRAY
-    RETURN IIF(SUM(ABS(sg), 1) > 0, 1, 0)
+    RETURN IIF(MATMUL(sg * sg, ONES([LEN(sg[0])])) > 0, 1, 0)
 ENDFUNC
 
 ' The position of the first row at or after segment r, else FAR; on a ring
@@ -608,16 +608,12 @@ FUNC Spaced(s AS MAP, r AS INTEGER, at AS DOUBLE) AS INTEGER
     RETURN 1
 ENDFUNC
 
-' The target a belt's head row goes to: in round-robin order the first
-' with room for the whole row, else the one whose turn it is.
-FUNC HeadPick(s AS MAP) AS INTEGER
+' The target a belt's head row of load head goes to: in round-robin order
+' the first with room for the whole row, else the one whose turn it is.
+FUNC HeadPick(s AS MAP, head AS DOUBLE) AS INTEGER
     DIM targets AS ARRAY = s{"outs"}{"out"}
     DIM n AS INTEGER = LEN(targets)
     IF n = 0 THEN RETURN -1
-    DIM sg AS ARRAY = s{"seg"}
-    DIM occ AS ARRAY = Occupied(sg)
-    DIM head AS DOUBLE = 0
-    IF SUM(occ) > 0 THEN head = SUM(sg[MAX(IOTA(LEN(sg), 0) * occ)])
     DIM start AS INTEGER = Turn(s, "out")
     DIM k AS INTEGER = 0
     DIM tg AS ARRAY = []
@@ -689,7 +685,7 @@ SUB RunBelt(s AS MAP, dt AS DOUBLE)
                 j0 = MAX(idx * occ)
                 pick = -1
                 IF ps[j0] + adv[j0] >= n - 1 THEN
-                    pick = HeadPick(s)
+                    pick = HeadPick(s, SUM(sg[j0]))
                     lim = HeadLimit(s, n, pick)
                 ENDIF
                 IF lim >= n ANDALSO ps[j0] + adv[j0] >= n - 0.000000001 THEN
@@ -717,21 +713,32 @@ SUB RunBelt(s AS MAP, dt AS DOUBLE)
             ENDIF
         WEND
         DIM was_blocked AS INTEGER = s{"blocked"}
-        DIM rank AS ARRAY = REVERSE(CUMSUM(REVERSE(occ))) - occ
+        DIM rank AS ARRAY = SUM(occ) - CUMSUM(occ)
         DIM w AS ARRAY = REVERSE(SCAN("MIN", REVERSE(IIF(occ > 0, ps + adv + rank, FAR))))
         DIM q AS ARRAY = IIF(w > lim, lim, w) - rank
         newp = IIF(q > ps, q, ps)
-        DIM kb AS ARRAY = IIF(occ > 0, CLAMP(FLOOR(newp + SPACING_EPS) + rank, 0, n - 1), FAR)
-        dest = IIF(occ > 0, REVERSE(SCAN("MIN", REVERSE(kb))) - rank, -1)
         IF SUM(occ) > 0 THEN
             j0 = MAX(idx * occ)
             IF newp[j0] < ps[j0] + adv[j0] - 0.000000001 ORELSE was_blocked = 1 THEN s{"blocked"} = 1
         ENDIF
+        IF SUM(occ * ABS(FLOOR(newp + SPACING_EPS) - idx)) = 0 THEN
+            s{"busy"} = SUM(occ) / n
+            s{"seg"} = sg
+            s{"pos"} = IIF(occ > 0, newp, idx + 0.0)
+            RETURN
+        ENDIF
+        DIM kb AS ARRAY = IIF(occ > 0, CLAMP(FLOOR(newp + SPACING_EPS) + rank, 0, n - 1), FAR)
+        dest = IIF(occ > 0, REVERSE(SCAN("MIN", REVERSE(kb))) - rank, -1)
+    ENDIF
+    s{"busy"} = SUM(occ) / n
+    IF SUM(IIF(occ > 0, ABS(dest - idx), 0)) = 0 THEN
+        s{"seg"} = sg
+        s{"pos"} = IIF(occ > 0, newp, idx + 0.0)
+        RETURN
     ENDIF
     DIM pm AS ARRAY = OUTER(idx, dest, "=")
     s{"seg"} = MATMUL(pm, sg)
     s{"pos"} = IIF(SUM(pm, 1) > 0, MATMUL(pm, newp), idx + 0.0)
-    s{"busy"} = SUM(occ) / n
 ENDSUB
 
 EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP

@@ -1,0 +1,97 @@
+' test_hud.jdb - the logic of the overlay without a picture: German numbers
+' and money, what an upgrade changes, the chain it needs, the state of its
+' card, the reasons, the milestones, line breaking and the lens colours.
+IMPORT TESTKIT
+IMPORT EKTASK
+IMPORT EKCMD
+IMPORT EKECON
+IMPORT EKHUD
+
+DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
+TESTKIT.ISTRUE(r{"ok"}, "check-a loads")
+DIM t AS MAP = r{"task"}
+EKCMD.INIT(t, 1)
+
+FUNC Ups(id$ AS STRING) AS MAP
+    DIM u AS VARIANT
+    FOR EACH u IN t{"upgrades"}
+        IF u{"id"} = id$ THEN RETURN u
+    NEXT u
+    RETURN {}
+ENDFUNC
+
+FUNC Has(lines AS ARRAY, s$ AS STRING) AS INTEGER
+    DIM ln AS VARIANT
+    FOR EACH ln IN lines
+        IF ln = s$ THEN RETURN TRUE
+    NEXT ln
+    RETURN FALSE
+ENDFUNC
+
+TESTKIT.SUITE("German numbers and money")
+TESTKIT.EQ(EKHUD.DE_NUM$(1234.5, 2), "1.234,50", "thousands with a dot, decimals with a comma")
+TESTKIT.EQ(EKHUD.DE_NUM$(-3, 0), "-3", "negative whole")
+TESTKIT.EQ(EKHUD.DE_NUM$(1234567.891, 2), "1.234.567,89", "two groups")
+TESTKIT.EQ(EKHUD.DE_NUM$(0.004, 2), "0,00", "rounded to zero has no sign")
+TESTKIT.EQ(EKHUD.MONEY$(1234567.891), "1.234.567,89 €", "money with the euro after the amount")
+TESTKIT.EQ(EKHUD.MONEY$(0.05), "0,05 €", "cents")
+TESTKIT.EQ(EKHUD.MONEY$(-1.5), "-1,50 €", "a negative amount")
+TESTKIT.EQ(EKHUD.AMOUNT$(8.4), "8,4", "a load with one decimal")
+TESTKIT.EQ(EKHUD.AMOUNT$(50), "50", "a whole load")
+TESTKIT.EQ(EKHUD.AMOUNT$(1234.4), "1.234", "from 100 on whole")
+DIM ev AS MAP = {"kind": "income", "data": {"gain": 1234.5}}
+TESTKIT.ISTRUE(INSTR(EKCMD.EVENT_TEXT$(ev), EKHUD.DE_NUM$(1234.5, 2)) >= 0, "the same digits as the event texts of EKCMD")
+
+TESTKIT.SUITE("what an upgrade changes")
+DIM now0 AS MAP = EKHUD.NOW_VALUES(t)
+DIM fx AS ARRAY = EKHUD.EFFECT_LINES(t, Ups("up-broom"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Radius 0,15 → 0,60 m"), "radius from the tool to the set value")
+TESTKIT.ISTRUE(Has(fx, "Tempo 5 → 40 /s"), "rate")
+TESTKIT.ISTRUE(Has(fx, "Ladung 50 → 400"), "capacity")
+TESTKIT.ISTRUE(Has(fx, "Werkzeug Zahnbürste → Besen"), "the tool's name")
+TESTKIT.EQ(LEN(fx), 4, "a line per set")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-broom"), now0, TRUE)
+TESTKIT.ISTRUE(Has(fx, "Radius 0,6 m"), "an owned upgrade shows what it set")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-collector"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Schaltet frei: Sammler, Band"), "an upgrade without sets names the parts it unlocks")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-fast-belt"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Band: Bandtempo 1,0 → 2,0 m/s"), "a part's property with the part's name")
+TESTKIT.ISTRUE(Has(fx, "Sammler: Tempo 40 → 60 /s"), "a second part")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-market"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Staubballen: Wert 2,00 → 2,60 €"), "a material's value in money")
+TESTKIT.ISTRUE(Has(fx, "Stufenbonus 1,5 → 1,8 ×"), "an economy value from the task with its defaults")
+
+TESTKIT.SUITE("the chain an upgrade needs and its card")
+TESTKIT.EQARRAY(EKHUD.REQUIRES_CHAIN(t, "up-press"), ["Besen", "Sammler bauen", "Sortierer bauen"], "the first to buy first")
+TESTKIT.EQ(LEN(EKHUD.REQUIRES_CHAIN(t, "up-broom")), 0, "the root needs nothing")
+TESTKIT.EQ(EKHUD.CARD_STATE$("", FALSE), "ready", "can be bought")
+TESTKIT.EQ(EKHUD.CARD_STATE$("owned", TRUE), "owned", "owned")
+TESTKIT.EQ(EKHUD.CARD_STATE$("price", FALSE), "money", "only the money is missing")
+TESTKIT.EQ(EKHUD.CARD_STATE$("requires up-broom", FALSE), "locked", "a missing upgrade locks it")
+DIM shop AS ARRAY = EKECON.UPGRADES()
+TESTKIT.EQ(EKHUD.CARD_STATE$(shop[0]{"reason"}, shop[0]{"owned"}), "money", "at the start of check-a the broom waits only for money")
+TESTKIT.EQ(EKHUD.CARD_STATE$(shop[1]{"reason"}, shop[1]{"owned"}), "locked", "the collector waits for the broom")
+TESTKIT.EQ(EKHUD.REASON$(shop[1]{"reason"}), "Erst Besen kaufen", "the reason with the upgrade's name")
+TESTKIT.EQ(EKHUD.REASON$("price"), "Zu wenig Geld", "money")
+TESTKIT.EQ(EKHUD.REASON$("outside"), "Außerhalb der Baufläche", "a build refusal")
+TESTKIT.EQ(EKHUD.REASON$(""), "", "no reason, no text")
+
+TESTKIT.SUITE("milestones and lines")
+TESTKIT.EQ(EKHUD.MILESTONE(0.2, 0.3), 0.25, "a quarter passed")
+TESTKIT.EQ(EKHUD.MILESTONE(0.3, 0.4), 0, "none between")
+TESTKIT.EQ(EKHUD.MILESTONE(0.2, 0.8), 0.75, "the highest of several")
+TESTKIT.EQ(EKHUD.MILESTONE(0.99, 1), 1, "the end")
+TESTKIT.EQ(EKHUD.MILESTONE(0.25, 0.26), 0, "a milestone counts once")
+TESTKIT.EQARRAY(EKHUD.WRAP_LINES("Schaltet frei: Sammler, Band", 16), ["Schaltet frei:", "Sammler, Band"], "breaks at blanks")
+TESTKIT.EQARRAY(EKHUD.WRAP_LINES("Größenänderung", 5), ["Größenänderung"], "a long word stays whole")
+
+TESTKIT.SUITE("lens colours")
+DIM want AS ARRAY = [17, 21, 30, 236, 240, 248, 92, 214, 124]
+DIM x AS ARRAY = EKHUD.LENS_RGB(want, 1.05, "aces") / 255 * 1.05
+DIM shown AS ARRAY = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14) * 255
+TESTKIT.ISTRUE(MAX(ABS(shown - want) * IIF(want <= 200, 1, 0)) < 0.6, "ACES shows every colour it can reach as given")
+TESTKIT.ISTRUE(MIN(shown - 200) > 0 ORELSE MIN(IIF(want > 200, shown, 255)) > 200, "a brighter one as bright as the lens can")
+TESTKIT.ISTRUE(MAX(EKHUD.LENS_RGB([255, 255, 255], 1.05, "aces")) <= 255, "white stays a colour")
+TESTKIT.EQARRAY(EKHUD.LENS_RGB([10, 128, 250], 1, ""), [10, 128, 250], "no tone mapping, no change")
+
+TESTKIT.REPORT()
