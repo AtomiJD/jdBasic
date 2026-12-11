@@ -829,6 +829,26 @@ FOR EACH bid IN [bl, out_belt, b2, side_belt]
 NEXT bid
 TESTKIT.NEAR(belt8{"rate_out"}, belt_sum, 0.000001, "the summary over 8 s is the sum of the belts' STATUS over 8 s")
 TESTKIT.NEAR(SUM(ABS(belt8{"out_mat"} - belt_mat)), 0, 0.000001, "material by material")
+' the lamps and STATUS show the same state on every tick, also between two
+' bucket closes; and LAMPS is the row list kept from the last close
+DIM codes AS MAP = {"idle": 0, "working": 1, "blocked": 2, "starved": 3}
+DIM lamp_agree AS INTEGER = 0
+DIM lamp_kept AS INTEGER = 0
+DIM lamp_ticks AS INTEGER = 0
+FOR k = 1 TO 37
+    probe = EKFAB.ADVANCE(1 / 60)
+    DIM lr AS ARRAY = EKFAB.LAMPS()
+    DIM all_same AS INTEGER = TRUE
+    DIM li AS INTEGER = 0
+    FOR li = 0 TO LEN(lr) - 1
+        IF codes{EKFAB.STATUS(lr[li][0]){"state"}} <> lr[li][1] THEN all_same = FALSE
+    NEXT li
+    IF all_same THEN lamp_agree = lamp_agree + 1
+    IF JSON.STRINGIFY$(EKFAB.LAMPS()) = JSON.STRINGIFY$(lr) THEN lamp_kept = lamp_kept + 1
+    lamp_ticks = lamp_ticks + 1
+NEXT k
+TESTKIT.EQ(lamp_agree, lamp_ticks, "every lamp shows the state STATUS gives, on each of " + STR$(lamp_ticks) + " ticks")
+TESTKIT.EQ(lamp_kept, lamp_ticks, "a second LAMPS on the same tick gives the same rows")
 ' a pause is ADVANCE(0): nothing moves and the rates stand
 DIM before_pause AS MAP = EKFAB.STATUS(cmp)
 FOR k = 1 TO 300

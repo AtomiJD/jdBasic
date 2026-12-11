@@ -120,6 +120,12 @@ DIM ring_full AS INTEGER = 0
 ' Rates by station and span, and bucket masks by span, until the next bucket closes.
 DIM rate_cache AS MAP = {}
 DIM mask_cache AS MAP = {}
+' Per station a ring of [units in, units out, time blocked] per bucket; the
+' states taken when the last bucket closed and the lamp rows made of them.
+DIM ring_sum AS MAP = {}
+DIM state_cache AS MAP = {}
+DIM lamp_rows AS ARRAY = []
+DIM lamps_ok AS INTEGER = FALSE
 DIM paid_total AS ARRAY = []
 DIM feeds AS MAP = {}
 DIM names AS MAP = {}
@@ -275,6 +281,7 @@ EXPORT FUNC ADD_STATION(st AS MAP) AS INTEGER
     ENDIF
     sts{Key$(next_id)} = s
     order = APPEND(order, next_id)
+    lamps_ok = FALSE
     run_order = APPEND(run_order, next_id)
     next_id = next_id + 1
     RETURN next_id - 1
@@ -306,6 +313,7 @@ EXPORT FUNC REMOVE_STATION(id AS INTEGER) AS ARRAY
     IF MAP.EXISTS(stall_ver, Key$(id)) THEN MAP.DELETE(stall_ver, Key$(id))
     IF MAP.EXISTS(stall_buf, Key$(id)) THEN MAP.DELETE(stall_buf, Key$(id))
     order = FILTER(LAMBDA USE(id) i -> i <> id, order)
+    lamps_ok = FALSE
     DIM kept AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(links) - 1
@@ -1046,6 +1054,10 @@ SUB ResetMeters()
     ring_full = 0
     rate_cache = {}
     mask_cache = {}
+    ring_sum = {}
+    state_cache = {}
+    lamp_rows = []
+    lamps_ok = FALSE
     paid_total = ZEROS([nm]) + 0.0
 ENDSUB
 
@@ -1072,6 +1084,9 @@ SUB RollMeters()
         ring_in{sk$} = ri
         ring_out{sk$} = ro
         ring_blk{sk$} = rb
+        DIM rs AS ARRAY = ring_sum{sk$} ?? ZEROS([METER_SLOTS, 3]) + 0.0
+        rs[ring_slot] = [SUM(m_in{sk$} ?? Empty()), SUM(m_out{sk$} ?? Empty()), m_blk{sk$} ?? 0]
+        ring_sum{sk$} = rs
     NEXT id
     m_in = {}
     m_out = {}
@@ -1081,6 +1096,7 @@ SUB RollMeters()
     ring_full = MIN([ring_full + 1, METER_SLOTS])
     rate_cache = {}
     mask_cache = {}
+    CacheStates()
 ENDSUB
 
 ' 1 for the closed buckets among the last span seconds, else 0.
@@ -1166,70 +1182,119 @@ ENDFUNC
 ' "blocked" (held back at least half the time and nothing leaves: "next"
 ' names where the jam starts) or
 ' "starved" (nothing to work on), with the reason key "why" and its German
-' text "reason", read over the last NOW_SPAN s; units in and out per second
-' over the last span s (2 to METER_SPAN), in all ("rate_in", "rate_out")
-' and per material ("in_mat", "out_mat"); how full it is (0..1) and what it
-' holds per material.
+' text "reason", read over the last NOW_SPAN s and taken when the last
+' bucket closed, as the lamps show it; units in and out per second over the
+' last span s (2 to METER_SPAN), in all ("rate_in", "rate_out") and per
+' material ("in_mat", "out_mat"); how full it is (0..1) and what it holds
+' per material.
 EXPORT FUNC STATUS(id AS INTEGER, span AS DOUBLE = 2.0) AS MAP
     IF NOT MAP.EXISTS(sts, Key$(id)) THEN RETURN {}
     DIM sk$ AS STRING = Key$(id)
     DIM s AS MAP = sts{sk$}
-    DIM kind$ AS STRING = s{"kind"}
+    DIM wide AS MAP = Rates(sk$, span)
+    DIM st AS MAP = StateNow(id)
+    DIM nx$ AS STRING = ""
+    IF st{"next"} >= 0 THEN nx$ = names{sts{Key$(st{"next"})}{"part"}} ?? sts{Key$(st{"next"})}{"part"}
+    DIM why$ AS STRING = st{"why"}
+    RETURN {"id": id, "kind": s{"kind"}, "part": s{"part"}, "name": names{s{"part"}} ?? s{"part"}, "rate_in": SUM(wide{"in"}), "rate_out": SUM(wide{"out"}), "in_mat": wide{"in"} + 0.0, "out_mat": wide{"out"} + 0.0, "span": span, "blocked_share": st{"blocked"}, "fill": MIN([1, SUM(Held(s)) / MAX([EPS, Capacity(s)])]), "goods": Held(s), "next": st{"next"}, "next_name": nx$, "state": st{"state"}, "why": why$, "reason": WORDS{why$} + IIF(why$ = "full_out" ORELSE why$ = "slowed", nx$, "")}
+ENDFUNC
+
+' The state of station id as STATUS gives it: from the cache filled when the
+' last bucket closed, else (before the first bucket closes, or for a station
+' built since) worked out now.
+FUNC StateNow(id AS INTEGER) AS MAP
+    DIM sk$ AS STRING = Key$(id)
+    IF MAP.EXISTS(state_cache, sk$) THEN RETURN state_cache{sk$}
     DIM cur AS MAP = Rates(sk$, NOW_SPAN)
-    DIM wide AS MAP = cur
-    IF ABS(span - NOW_SPAN) > 0.000001 THEN wide = Rates(sk$, span)
-    DIM now_in AS DOUBLE = SUM(cur{"in"})
-    DIM now_out AS DOUBLE = SUM(cur{"out"})
-    DIM blk AS DOUBLE = cur{"blocked"}
-    DIM r AS MAP = {"id": id, "kind": kind$, "part": s{"part"}, "name": names{s{"part"}} ?? s{"part"}, "rate_in": SUM(wide{"in"}), "rate_out": SUM(wide{"out"}), "in_mat": wide{"in"} + 0.0, "out_mat": wide{"out"} + 0.0, "span": span, "blocked_share": blk, "fill": MIN([1, SUM(Held(s)) / MAX([EPS, Capacity(s)])]), "goods": Held(s), "next": -1, "next_name": ""}
-    DIM state$ AS STRING = "idle"
-    DIM why$ AS STRING = "waiting"
+    RETURN StateOf(id, SUM(cur{"in"}), SUM(cur{"out"}), cur{"blocked"})
+ENDFUNC
+
+' {"state", "why", "next", "blocked"} of station id from its units in and out
+' per second and its blocked share over the last NOW_SPAN s.
+FUNC StateOf(id AS INTEGER, now_in AS DOUBLE, now_out AS DOUBLE, blk AS DOUBLE) AS MAP
+    DIM sk$ AS STRING = Key$(id)
+    DIM s AS MAP = sts{sk$}
+    DIM kind$ AS STRING = s{"kind"}
+    DIM r AS MAP = {"state": "idle", "why": "waiting", "next": -1, "blocked": blk}
     DIM jammed AS INTEGER = IIF(blk >= 0.5 ANDALSO now_out <= RATE_EPS, 1, 0)
     IF ring_full = 0 ANDALSO m_t <= 0 THEN jammed = s{"blocked"}
     IF kind$ <> "depot" ANDALSO jammed = 1 THEN
-        state$ = "blocked"
+        r{"state"} = "blocked"
         IF LEN(s{"outs"}{JamPort$(s)}) = 0 THEN
-            why$ = "not_linked"
+            r{"why"} = "not_linked"
         ELSE
-            why$ = "full_out"
+            r{"why"} = "full_out"
             r{"next"} = JamRoot(id)
-            DIM nx AS MAP = sts{Key$(r{"next"})}
-            r{"next_name"} = names{nx{"part"}} ?? nx{"part"}
         ENDIF
     ELSEIF now_out > RATE_EPS ORELSE now_in > RATE_EPS THEN
-        state$ = "working"
-        why$ = "working"
+        r{"state"} = "working"
+        r{"why"} = "working"
         DIM ahead AS ARRAY = s{"outs"}{JamPort$(s)}
         IF kind$ <> "depot" ANDALSO blk >= 0.2 ANDALSO LEN(ahead) > 0 THEN
-            why$ = "slowed"
+            r{"why"} = "slowed"
             r{"next"} = ahead[0][0]
-            r{"next_name"} = names{sts{Key$(r{"next"})}{"part"}} ?? sts{Key$(r{"next"})}{"part"}
         ENDIF
     ELSEIF kind$ = "depot" THEN
-        why$ = "depot_wait"
+        r{"why"} = "depot_wait"
     ELSEIF Waiting(s) <= EPS THEN
-        state$ = "starved"
+        r{"state"} = "starved"
         IF kind$ = "collector" ANDALSO fill_mode = 0 THEN
-            why$ = "no_material"
+            r{"why"} = "no_material"
         ELSEIF kind$ <> "collector" ANDALSO (feeds{sk$} ?? 0) = 0 THEN
-            why$ = "no_link_in"
+            r{"why"} = "no_link_in"
         ELSE
-            why$ = "no_supply"
+            r{"why"} = "no_supply"
         ENDIF
     ENDIF
-    r{"state"} = state$
-    r{"why"} = why$
-    r{"reason"} = WORDS{why$} + IIF(why$ = "full_out" ORELSE why$ = "slowed", r{"next_name"}, "")
     RETURN r
 ENDFUNC
 
+' The states of every station when a bucket closes, from the totals of the
+' last NOW_SPAN s of its ring; the lamp rows with them.
+SUB CacheStates()
+    state_cache = {}
+    lamp_rows = []
+    DIM n AS INTEGER = MIN([CLAMP(ROUND(NOW_SPAN / METER_STEP), 1, METER_SLOTS), ring_full])
+    DIM slots AS ARRAY = ring_slot - IOTA(n)
+    slots = IIF(slots < 0, slots + METER_SLOTS, slots)
+    DIM w AS DOUBLE = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n - 1
+        w = w + ring_t[slots[j]]
+    NEXT j
+    DIM id AS INTEGER = 0
+    FOR EACH id IN order
+        DIM sk$ AS STRING = Key$(id)
+        DIM a_in AS DOUBLE = 0
+        DIM a_out AS DOUBLE = 0
+        DIM a_blk AS DOUBLE = 0
+        IF w > 0 ANDALSO MAP.EXISTS(ring_sum, sk$) THEN
+            DIM rs AS ARRAY = ring_sum{sk$}
+            FOR j = 0 TO n - 1
+                a_in = a_in + rs[slots[j], 0]
+                a_out = a_out + rs[slots[j], 1]
+                a_blk = a_blk + rs[slots[j], 2]
+            NEXT j
+            a_in = a_in / w
+            a_out = a_out / w
+            a_blk = a_blk / w
+        ENDIF
+        DIM st AS MAP = StateOf(id, a_in, a_out, a_blk)
+        state_cache{sk$} = st
+        IF sts{sk$}{"kind"} <> "depot" THEN lamp_rows = APPEND(lamp_rows, [[id, STATE_CODES{st{"state"}}]])
+    NEXT id
+    lamps_ok = TRUE
+ENDSUB
+
 ' One row per station but the depots: [station id, state code] with 0 idle,
-' 1 working, 2 blocked, 3 starved; for the lamps on the machines.
+' 1 working, 2 blocked, 3 starved; for the lamps on the machines. The states
+' are those taken when the last bucket closed.
 EXPORT FUNC LAMPS() AS ARRAY
+    IF lamps_ok THEN RETURN lamp_rows
     DIM rows AS ARRAY = []
     DIM id AS INTEGER = 0
     FOR EACH id IN order
-        IF sts{Key$(id)}{"kind"} <> "depot" THEN rows = APPEND(rows, [[id, STATE_CODES{STATUS(id){"state"}}]])
+        IF sts{Key$(id)}{"kind"} <> "depot" THEN rows = APPEND(rows, [[id, STATE_CODES{StateNow(id){"state"}}]])
     NEXT id
     RETURN rows
 ENDFUNC

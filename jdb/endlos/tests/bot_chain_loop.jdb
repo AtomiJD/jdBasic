@@ -1,0 +1,209 @@
+' bot_chain_loop.jdb - EKBOT builds the whole chain of check-a in the view's
+' own loop (EKLOOP without a window, TAPE in bot mode fed by EKBOT.ACT, the
+' worker's camera, aim and walking): it buys the upgrades in the shop and
+' lays out collector -> sorter -> press with belts to the depot, by keys
+' and the mouse only, and no command is refused. Then the input lets go and
+' the flows are measured from what the world shows by itself (the dirt
+' gone from the field, the goods paid at the depot) and set against what
+' the player is shown of them:
+'   the overview (EKFAB.SUMMARY over EKHUD.OVERVIEW_SPAN) over 30 s,
+'   the cards (EKFAB.STATUS over the card's 10 s),
+'   the lamps (EKFAB.LAMPS) against the states the cards name.
+' The sorter hands on what comes in, split by material: the pebbles to the
+' depot, the dust to the press; the press makes one bale of its ratio of
+' dust.
+'
+'   cd jdb/endlos && jdBasic tests/bot_chain_loop.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKCMD, EKINPUT, EKECON, EKBUILD, EKFAB, EKFIELD, EKHUD, EKBOT
+
+DIM TASK$ AS STRING = "tests/out/bot_chain_loop_task.json"
+DIM LIMIT AS INTEGER = 30000
+DIM SETTLE_S AS INTEGER = 40
+DIM WINDOW_S AS INTEGER = 30
+DIM CARD_S AS INTEGER = 10
+DIM BUCKET_FRAMES AS INTEGER = 15
+
+DIM held_keys AS ARRAY = []
+DIM held_left AS INTEGER = FALSE
+DIM held_right AS INTEGER = FALSE
+DIM mouse_at AS ARRAY = [0, 0]
+DIM refused AS ARRAY = []
+
+' The bot's input for the next frame, handed to TAPE as changes.
+SUB Feed(act AS MAP)
+    DIM k$ AS STRING
+    DIM keys AS ARRAY = act{"keys"} ?? []
+    FOR EACH k$ IN held_keys
+        IF FIND_IN_ARRAY(keys, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN keys
+        IF FIND_IN_ARRAY(held_keys, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held_keys = keys + ""
+    DIM m AS ARRAY = act{"mouse"} ?? mouse_at
+    IF INT(m[0]) <> mouse_at[0] ORELSE INT(m[1]) <> mouse_at[1] THEN
+        mouse_at = [INT(m[0]), INT(m[1])]
+        TAPE.MOUSE(mouse_at[0], mouse_at[1])
+    ENDIF
+    DIM want_left AS INTEGER = act{"left"} ?? FALSE
+    DIM want_right AS INTEGER = act{"right"} ?? FALSE
+    IF want_left <> held_left THEN TAPE.BUTTON(1, CBOOL(want_left))
+    IF want_right <> held_right THEN TAPE.BUTTON(3, CBOOL(want_right))
+    held_left = want_left
+    held_right = want_right
+ENDSUB
+
+SUB Frame()
+    DIM more AS INTEGER = TAPE.FRAME()
+    EKLOOP.STEP_FRAME()
+    DIM ev AS VARIANT
+    FOR EACH ev IN EKCMD.EVENTS(EKLOOP.FRAME_NUMBER())
+        IF ev{"kind"} = "refused" THEN refused = APPEND(refused, [ev])
+    NEXT ev
+ENDSUB
+
+SUB Frames(n AS INTEGER)
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n
+        Frame()
+    NEXT k
+ENDSUB
+
+' check-a with money for the upgrades and the chain.
+SUB WriteTask()
+    DIM t AS MAP = JSON.PARSE(TXTREADER$("tasks/check-a.json"))
+    t{"economy"} = {"start_money": 3200}
+    IF NOT FILE.ISDIR("tests/out") THEN MKDIR "tests/out"
+    TXTWRITER TASK$, JSON.STRINGIFY$(t)
+ENDSUB
+
+FUNC Material(id$ AS STRING) AS INTEGER
+    DIM ms AS ARRAY = EKCMD.TASK(){"materials"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ms) - 1
+        IF ms[k]{"id"} = id$ THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+FUNC PartSpec(id$ AS STRING) AS MAP
+    DIM p AS VARIANT
+    FOR EACH p IN EKCMD.TASK(){"parts"}
+        IF p{"id"} = id$ THEN RETURN p
+    NEXT p
+    RETURN {}
+ENDFUNC
+
+' The station of kind kind$ (the first one), -1 when none.
+FUNC StationOf(kind$ AS STRING) AS INTEGER
+    DIM s AS VARIANT
+    FOR EACH s IN EKFAB.STATIONS()
+        IF s{"kind"} = kind$ THEN RETURN s{"id"}
+    NEXT s
+    RETURN -1
+ENDFUNC
+
+FUNC RowOf(rows AS ARRAY, kind$ AS STRING) AS MAP
+    DIM r AS VARIANT
+    FOR EACH r IN rows
+        IF r{"kind"} = kind$ THEN RETURN r
+    NEXT r
+    RETURN {}
+ENDFUNC
+
+' What the world shows by itself: dirt on the field, goods paid at the depot.
+FUNC Sample() AS MAP
+    RETURN {"field": SUM(EKFIELD.AMOUNT()), "paid": EKFAB.PAID_TOTAL() + 0.0}
+ENDFUNC
+
+' Runs on to the next frame on which a bucket of the meters closes.
+SUB ToBucket()
+    DO WHILE EKLOOP.FRAME_NUMBER() MOD BUCKET_FRAMES <> 0
+        Frame()
+    LOOP
+ENDSUB
+
+TESTKIT.SUITE("the bot builds collector, sorter and press on check-a by keys and the mouse")
+WriteTask()
+DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+TESTKIT.ISTRUE(s{"ok"}, "the loop starts on check-a: " + (s{"error"} ?? ""))
+IF TAPE.INFO(){"mode"} <> "off" THEN
+    DIM made AS INTEGER = TAPE.STOP()
+ENDIF
+TAPE.BOT()
+EKBOT.PLAN("factory", {})
+DIM t0 AS DOUBLE = TICK()
+DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKLOOP.FRAME_NUMBER() < LIMIT
+    EKBOT.SEE({"aim": EKLOOP.AIM_NOW(), "pose": EKWALK.POSE(0), "ui": EKINPUT.UI(0)})
+    Feed(EKBOT.ACT(EKLOOP.FRAME_NUMBER() + 1))
+    Frame()
+LOOP
+DIM st AS MAP = EKBOT.STATUS()
+DIM lay AS MAP = st{"layout"}
+PRINT "factory plan: "; EKLOOP.FRAME_NUMBER(); " frames, "; ROUND((TICK() - t0) / MAX([EKLOOP.FRAME_NUMBER(), 1]), 3); " ms per frame; note "; st{"note"}; "; marks "; JSON.STRINGIFY$(st{"marks"})
+PRINT "layout: "; JSON.STRINGIFY$(lay{"machines"} ?? []); ", "; lay{"belts"} ?? 0; " belts"
+TESTKIT.ISTRUE(st{"done"} ANDALSO MAP.EXISTS(st{"marks"}, "built"), "the plan lays the chain out within " + STR$(LIMIT) + " frames: " + st{"note"})
+TESTKIT.EQ(LEN(refused), 0, "no command is refused: " + JSON.STRINGIFY$(refused))
+DIM col AS INTEGER = StationOf("collector")
+DIM srt AS INTEGER = StationOf("sorter")
+DIM prs AS INTEGER = StationOf("compactor")
+DIM dep AS INTEGER = StationOf("depot")
+TESTKIT.ISTRUE(col >= 0 ANDALSO srt >= 0 ANDALSO prs >= 0, "collector, sorter and press stand")
+
+TESTKIT.SUITE("with no input: the overview, the cards and the lamps against the measured flows")
+Feed({})
+Frames(SETTLE_S * 60)
+ToBucket()
+DIM dust AS INTEGER = Material("dust")
+DIM pebble AS INTEGER = Material("pebble")
+DIM bale AS INTEGER = Material("bale")
+DIM ratio AS DOUBLE = PartSpec("press"){"ratio"}
+DIM a AS MAP = Sample()
+Frames((WINDOW_S - CARD_S) * 60)
+DIM c AS MAP = Sample()
+Frames(CARD_S * 60)
+DIM b AS MAP = Sample()
+TESTKIT.EQ(EKLOOP.FRAME_NUMBER() MOD BUCKET_FRAMES, 0, "the window ends as a bucket closes")
+DIM span AS DOUBLE = EKHUD.OVERVIEW_SPAN()
+TESTKIT.NEAR(span, WINDOW_S, 0.000001, "the overview reads the last 30 s")
+DIM rows AS ARRAY = EKFAB.SUMMARY(span)
+DIM gone AS DOUBLE = a{"field"} - b{"field"}
+DIM paid AS ARRAY = b{"paid"} - a{"paid"}
+DIM paid_card AS ARRAY = b{"paid"} - c{"paid"}
+DIM r_col AS MAP = RowOf(rows, "collector")
+DIM r_srt AS MAP = RowOf(rows, "sorter")
+DIM r_prs AS MAP = RowOf(rows, "compactor")
+PRINT "measured over "; WINDOW_S; " s: field -"; ROUND(gone, 1); " units, paid "; JSON.STRINGIFY$(ROUND(paid, 2))
+PRINT "overview: collector in "; ROUND(r_col{"rate_in"} * span, 1); ", sorter out "; JSON.STRINGIFY$(ROUND(r_srt{"out_mat"} * span, 1)); ", press in "; JSON.STRINGIFY$(ROUND(r_prs{"in_mat"} * span, 1)); " out "; JSON.STRINGIFY$(ROUND(r_prs{"out_mat"} * span, 2))
+TESTKIT.ISTRUE(gone > 0, "the collector takes dirt off the field: " + STR$(gone))
+TESTKIT.NEAR(r_col{"rate_in"} * span, gone, 0.000001 * a{"field"}, "overview: the collector row takes in what left the field")
+TESTKIT.NEAR(SUM(ABS(r_srt{"out_mat"} - r_srt{"in_mat"})) * span, 0, 0.02 * r_srt{"rate_in"} * span + 1, "the sorter hands on what comes in, material by material")
+DIM side_share AS DOUBLE = r_srt{"out_mat"}[pebble] / MAX([r_srt{"rate_out"}, 0.000001])
+TESTKIT.ISTRUE(side_share > 0 ANDALSO side_share < 0.5, "the sorter splits off the pebbles: share " + STR$(side_share))
+TESTKIT.NEAR(r_srt{"out_mat"}[pebble] * span, paid[pebble], 0.05 * paid[pebble] + 1, "the pebbles split off reach the depot")
+TESTKIT.NEAR(r_prs{"in_mat"}[dust] * span, r_srt{"out_mat"}[dust] * span, 0.05 * r_srt{"out_mat"}[dust] * span + 1, "the dust split off reaches the press")
+TESTKIT.NEAR(r_prs{"out_mat"}[bale] * span, paid[bale], 1, "overview: the press row's bales are those paid at the depot, within one")
+TESTKIT.NEAR(r_prs{"in_mat"}[dust] * span / ratio, r_prs{"out_mat"}[bale] * span, 1, "the press makes a bale of " + STR$(ratio) + " dust, within one")
+' the cards
+DIM card_prs AS MAP = EKFAB.STATUS(prs, CARD_S)
+DIM card_dep AS MAP = EKFAB.STATUS(dep, CARD_S)
+TESTKIT.NEAR(card_prs{"out_mat"}[bale] * CARD_S, paid_card[bale], 1, "the press card's bales over 10 s are those paid, within one")
+TESTKIT.NEAR(SUM(ABS(card_dep{"out_mat"} * CARD_S - paid_card)), 0, 0.000001 * SUM(paid_card) + 0.000001, "the depot card shows what was paid over 10 s")
+' the lamps
+DIM codes AS MAP = {"idle": 0, "working": 1, "blocked": 2, "starved": 3}
+DIM lamps AS ARRAY = EKFAB.LAMPS()
+DIM agree AS INTEGER = 0
+DIM lr AS VARIANT
+FOR EACH lr IN lamps
+    IF codes{EKFAB.STATUS(lr[0]){"state"}} = lr[1] THEN agree = agree + 1
+NEXT lr
+TESTKIT.EQ(agree, LEN(lamps), "every lamp shows the state its card names")
+DIM lit AS MAP = {}
+FOR EACH lr IN lamps
+    lit{STR$(lr[0])} = lr[1]
+NEXT lr
+TESTKIT.EQ(JSON.STRINGIFY$([lit{STR$(col)}, lit{STR$(srt)}, lit{STR$(prs)}]), "[1,1,1]", "collector, sorter and press are lit as working")
+DIM used AS INTEGER = TAPE.STOP()
+
+PRINT TESTKIT.REPORT()
