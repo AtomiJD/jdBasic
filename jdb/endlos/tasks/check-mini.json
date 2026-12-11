@@ -13,7 +13,7 @@
     {"id": "compost-bin", "name": "Komposter", "position": [6, 0, 0], "size": [2, 2, 2]}
   ],
   "parts": [
-    {"id": "collector", "name": "Laubsauger", "kind": "collector", "price": 40, "footprint": [1, 1], "radius": 1.5, "rate": 20, "unlock": "up-blower"},
+    {"id": "collector", "name": "Laubsauger", "kind": "collector", "price": 25, "footprint": [1, 1], "radius": 1.5, "rate": 20, "unlock": "up-blower"},
     {"id": "belt",      "name": "Band",       "kind": "belt",      "price": 1,  "footprint": [1, 1], "speed": 1.0}
   ],
   "upgrades": [

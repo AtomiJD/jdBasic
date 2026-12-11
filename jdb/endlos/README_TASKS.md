@@ -292,10 +292,17 @@ For a valid task, `taskcheck` prints:
    - This is an estimate. On `check-mini` it says 24.7 s, and a bot that
      rakes rows 1 m apart takes 21.6 s.
 5. Money per minute.
-6. The upgrade tree, indented. Each upgrade shows its price, the sum of
+6. The solo time with tool upgrades. The same trips are played, but after
+   every delivery the cheapest upgrade that changes the tool (any `tool.*`
+   path), together with what it still requires, is bought as soon as the
+   money covers it. The line names each purchase and its minute. On
+   `check-a` this brings 1036 min with the toothbrush down to 136 min
+   with the broom.
+7. The upgrade tree, indented. Each upgrade shows its price, the sum of
    its price and everything it requires, and the minute it becomes
-   affordable with the hand tool.
-7. For every part, the chain of upgrades that unlocks it.
+   affordable with the hand tool. When that sum exceeds what the whole
+   field brings sold as collected, it says "not from raw sales alone".
+8. For every part, the chain of upgrades that unlocks it.
 
 Warnings, each printed with its numbers:
 
@@ -349,20 +356,20 @@ Pace with the hand tool alone (one player, walking 3 m/s)
   walking:                 10.5 s   (each trip 4.5 m there and back; work lies 4.8 m from a depot, median)
   in all:                  24.7 s   (0.4 min, the sweep binds)
   money per minute:      264.75     (tier 0 values)
+  with tool upgrades:      24.7 s   (0.4 min, 7 trips; bought as soon as affordable)
+                      no upgrade changes the tool
 
 Upgrades                                     price with req.   affordable with the hand tool
   up-blower (Laubsauger bauen)                  30        30   after 0.1 min
 
 Parts and how they are unlocked
-  collector (collector, 40)         up-blower  (upgrades 30)
+  collector (collector, 25)         up-blower  (upgrades 30)
   belt (belt, 1)                    from the start
 
-WARNINGS (1)
-  - parts[0] collector: at the best spot its radius 1.5 m reaches 507 field units, worth at most 27.62, less than its price 40
+OK, no warnings
 ```
 
-Exit code 2. The task is valid, but its collector can never earn its
-price. That holds for `check-mini` itself too.
+Exit code 0: the copy is a valid task without warnings.
 
 **2. A mistake.** Write `"colour"` instead of `"color"` in the second
 material:
@@ -390,34 +397,46 @@ that makes it, and an upgrade that unlocks the compactor:
 ```
 
 ```json
-{"id": "up-bagger", "name": "Laubpresse bauen", "price": 40, "requires": "up-blower"}
+{"id": "up-bagger", "name": "Laubpresse bauen", "price": 200, "requires": "up-blower"}
 ```
 
 `units` is 20 because one bag holds 20 leaves (`ratio` x 1). The report
-now shows the derived value, 0.05 x 20 x 1.5 = 1.5, the higher money
-ceiling, and the new branch of the tree (excerpt):
+shows the derived value, 0.05 x 20 x 1.5 = 1.5, the higher money
+ceiling, and the new branch of the tree, with one warning (excerpt):
 
 ```
   leaf-bag    Laubsack           0.00     20    1    1.5000    0.0750  yes         1.5000
 ...
+Money the field can yield (field total 2000 units)
+  sold as collected (tier 0):         109.00   after all upgrades       109.00
   fully compacted:                    151.50   after all upgrades       151.50
 ...
+Upgrades                                     price with req.   affordable with the hand tool
   up-blower (Laubsauger bauen)                  30        30   after 0.1 min
-    up-bagger (Laubpresse bauen)                40        70   after 0.3 min
-...
-  bagger (compactor, 25)            up-blower -> up-bagger  (upgrades 70)
+    up-bagger (Laubpresse bauen)               200       230   not from raw sales alone (109)
+
+Parts and how they are unlocked
+  collector (collector, 25)         up-blower  (upgrades 30)
+  belt (belt, 1)                    from the start
+  bagger (compactor, 25)            up-blower -> up-bagger  (upgrades 230)
 
 WARNINGS (1)
-  - parts[0] collector: at the best spot its radius 1.5 m reaches 507 field units, worth at most 38.39, less than its price 40
+  - upgrades[1] up-bagger: costs 230 with what it requires, the field yields at most 152 (fully compacted, after all upgrades)
 ```
 
-The collector can now earn more (38.39, because its leaves can be bagged),
-but still less than its price.
+Exit code 2. The whole field earns at most 151.50 even when every leaf is
+bagged, so an upgrade costing 230 with its requirement can never be
+bought.
 
-**4. Fix the warning.** Lower the collector's price to 25 and run again.
-The report ends with:
+**4. Fix the warning.** Lower `up-bagger` to 40 and run again. The report
+ends with:
 
 ```
+Upgrades                                     price with req.   affordable with the hand tool
+  up-blower (Laubsauger bauen)                  30        30   after 0.1 min
+    up-bagger (Laubpresse bauen)                40        70   after 0.3 min
+
+Parts and how they are unlocked
   collector (collector, 25)         up-blower  (upgrades 30)
   belt (belt, 1)                    from the start
   bagger (compactor, 25)            up-blower -> up-bagger  (upgrades 70)
@@ -428,8 +447,13 @@ OK, no warnings
 Exit code 0. The task is finished: the game loads it with
 `EKTASK.LOAD("tasks/my-task.json")`.
 
-To keep it as a tested task, also load it in `tests/test_task.jdb` and add
-it to the list in the suite "no module names a material".
+To keep it as a tested task:
+
+- load it in `tests/test_task.jdb`;
+- add it to the list in the suite "no module names a material";
+- `tests/test_taskcheck.jdb` checks every file in `tasks/` and expects
+  exit 0 from each.
+
 `tasks/showcase-snow.json` is a complete example:
 
 - clearing snow on a 40 x 40 m yard

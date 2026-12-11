@@ -13,7 +13,9 @@
 ' upgrades: work time is the larger of total / rate (the tool is never
 ' idle) and covered area / (2 * radius * 3 m/s) (one sweep over every cell
 ' that holds work); every trip walks to the nearest depot and back at 3 m/s,
-' less the tool's reach, from the average place of the work.
+' less the tool's reach, from the average place of the work. A second line
+' plays the same trips but buys tool upgrades (any upgrade with a tool.*
+' path, and what it requires) as soon as the money covers them.
 '
 ' Warnings, each with its numbers:
 ' - an upgrade whose price with everything it requires exceeds what the
@@ -301,6 +303,29 @@ FUNC Cumulative(ups AS ARRAY, id$ AS STRING) AS DOUBLE
     RETURN out
 ENDFUNC
 
+' The ids from the first upgrade an upgrade requires down to itself.
+FUNC ChainIds(ups AS ARRAY, id$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM cur$ AS STRING = id$
+    DIM hops AS INTEGER = 0
+    FOR hops = 1 TO LEN(ups)
+        IF cur$ = "" THEN EXITFOR
+        out = APPEND([cur$], out)
+        cur$ = ups[FindId(ups, cur$)]{"requires"}
+    NEXT hops
+    RETURN out
+ENDFUNC
+
+' TRUE when an upgrade sets a tool.* path.
+FUNC SetsTool(u AS MAP) AS BOOLEAN
+    DIM paths AS ARRAY = MAP.KEYS(u{"sets"})
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(paths) - 1
+        IF STARTSWITH(paths[k], "tool.") THEN RETURN TRUE
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
 FUNC ChainText$(ups AS ARRAY, id$ AS STRING) AS STRING
     DIM out$ AS STRING = id$
     DIM cur$ AS STRING = ups[FindId(ups, id$)]{"requires"}
@@ -313,7 +338,7 @@ FUNC ChainText$(ups AS ARRAY, id$ AS STRING) AS STRING
     RETURN out$
 ENDFUNC
 
-SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUBLE)
+SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUBLE, raw_money AS DOUBLE)
     DIM k AS INTEGER = 0
     DIM cum AS DOUBLE = 0
     DIM when$ AS STRING = ""
@@ -322,8 +347,9 @@ SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUB
             cum = Cumulative(ups, ups[k]{"id"})
             when$ = "never with the hand tool"
             IF per_min > 0 THEN when$ = "after " + F1$(cum / per_min) + " min"
+            IF cum > raw_money THEN when$ = "not from raw sales alone (" + F0$(raw_money) + ")"
             PRINT SPACE$(2 + 2 * depth); RPAD$(ups[k]{"id"} + " (" + ups[k]{"name"} + ")", 40 - 2 * depth); LPAD$(F0$(ups[k]{"price"}), 8); LPAD$(F0$(cum), 10); "   "; when$
-            PrintTree(ups, ups[k]{"id"}, depth + 1, per_min)
+            PrintTree(ups, ups[k]{"id"}, depth + 1, per_min, raw_money)
         ENDIF
     NEXT k
 ENDSUB
@@ -468,11 +494,66 @@ PRINT "  "; RPAD$("trips:", 20); LPAD$(STR$(trips), 9); "     ("; F1$(total * pe
 PRINT "  "; RPAD$("walking:", 20); LPAD$(F1$(walk_s), 9); " s   (each trip "; F1$(2 * mean_walk); " m there and back; work lies "; F1$(median_d); " m from a depot, median)"
 PRINT "  "; RPAD$("in all:", 20); LPAD$(F1$(all_s), 9); " s   ("; F1$(all_s / 60); " min, "; IIF(rate_s >= sweep_s, "the rate binds", "the sweep binds"); ")"
 PRINT "  "; RPAD$("money per minute:", 20); LPAD$(F2$(per_min), 9); "     (tier 0 values)"
+
+' Solo pace with tool upgrades: trip by trip with the current tool; after
+' each delivery the cheapest tool upgrade (with what it still requires) is
+' bought as soon as the money covers it.
+DIM tool_ups AS ARRAY = []
+FOR k = 0 TO LEN(ups) - 1
+    IF SetsTool(ups[k]) THEN tool_ups = APPEND(tool_ups, ups[k]{"id"})
+NEXT k
+EKECON.INIT(t, 1)
+DIM left_units AS DOUBLE = total
+DIM clock AS DOUBLE = 0
+DIM trip_units AS DOUBLE = 0
+DIM cur_tool AS MAP
+DIM bought AS ARRAY = []
+DIM chain AS ARRAY
+DIM best_id$ AS STRING = ""
+DIM best_cost AS DOUBLE = 0
+DIM cost AS DOUBLE = 0
+DIM up_trips AS INTEGER = 0
+DO WHILE left_units > 0.000001
+    cur_tool = EKECON.TOOL(0)
+    IF cur_tool{"rate"} <= 0 THEN EXITDO
+    trip_units = MIN([left_units, cur_tool{"capacity"} / per_unit])
+    clock = clock + MAX([trip_units / cur_tool{"rate"}, covered / (2 * cur_tool{"radius"} * WALK_SPEED) * trip_units / total])
+    clock = clock + 2 * SUM(gap * CLAMP(near - cur_tool{"reach"}, 0, FAR)) / gap_sum / WALK_SPEED
+    left_units = left_units - trip_units
+    up_trips = up_trips + 1
+    EKECON.EARN(shares * trip_units / unit_arr)
+    DO
+        best_id$ = ""
+        best_cost = FAR
+        FOR k = 0 TO LEN(tool_ups) - 1
+            IF EKECON.OWNED(tool_ups[k]) = 0 THEN
+                chain = ChainIds(ups, tool_ups[k])
+                cost = 0
+                FOR j = 0 TO LEN(chain) - 1
+                    IF EKECON.OWNED(chain[j]) = 0 THEN cost = cost + ups[FindId(ups, chain[j])]{"price"}
+                NEXT j
+                IF cost < best_cost THEN
+                    best_cost = cost
+                    best_id$ = tool_ups[k]
+                ENDIF
+            ENDIF
+        NEXT k
+        IF best_id$ = "" ORELSE EKECON.MONEY() < best_cost THEN EXITDO
+        chain = ChainIds(ups, best_id$)
+        FOR j = 0 TO LEN(chain) - 1
+            IF EKECON.OWNED(chain[j]) = 0 THEN EKECON.BUY(chain[j])
+        NEXT j
+        bought = APPEND(bought, best_id$ + " at " + F1$(clock / 60) + " min")
+    LOOP
+LOOP
+PRINT "  "; RPAD$("with tool upgrades:", 20); LPAD$(F1$(clock), 9); " s   ("; F1$(clock / 60); " min, "; up_trips; " trips; bought as soon as affordable)"
+IF LEN(bought) > 0 THEN PRINT "  "; SPACE$(20); JOIN(bought, ", ")
+IF LEN(tool_ups) = 0 THEN PRINT "  "; SPACE$(20); "no upgrade changes the tool"
 PRINT
 
 PRINT "Upgrades"; SPACE$(34); LPAD$("price", 8); LPAD$("with req.", 10); "   affordable with the hand tool"
 IF LEN(ups) = 0 THEN PRINT "  none"
-PrintTree(ups, "", 0, per_min)
+PrintTree(ups, "", 0, per_min, total * v0)
 PRINT
 
 PRINT "Parts and how they are unlocked"

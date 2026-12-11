@@ -1,0 +1,90 @@
+' test_taskcheck.jdb - tools/taskcheck.jdb as an author runs it: every task
+' is valid without warnings, every broken file exits 1 with its error and
+' place, every fixture in tests/taskcheck exits 2 with its warning.
+'
+'   cd jdb/endlos && jdBasic tests/test_taskcheck.jdb
+'
+' Each check starts taskcheck as its own process with the installed runtime.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "test_taskcheck.jdb runs only interpreted"
+    END 2
+ENDIF
+
+IMPORT TESTKIT
+
+DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
+
+FUNC Check(path$ AS STRING) AS MAP
+    RETURN OS.EXEC(RUNTIME, ["tools/taskcheck.jdb", path$])
+ENDFUNC
+
+FUNC Has(r AS MAP, text$ AS STRING) AS BOOLEAN
+    RETURN INSTR(r{"output"}, text$) >= 0
+ENDFUNC
+
+DIM r AS MAP
+DIM k AS INTEGER = 0
+DIM files AS ARRAY
+
+TESTKIT.SUITE("the tasks pass without warnings")
+files = FILE.LIST("tasks/*.json")
+TESTKIT.ISTRUE(LEN(files) >= 4, "the tasks are there")
+FOR k = 0 TO LEN(files) - 1
+    r = Check("tasks/" + files[k])
+    TESTKIT.EQ(r{"exit_code"}, 0, files[k] + " exits 0")
+    TESTKIT.ISTRUE(Has(r, "OK, no warnings"), files[k] + " says OK")
+NEXT k
+r = Check("tasks/check-a.json")
+TESTKIT.ISTRUE(Has(r, "brick       Pressziegel        0.00    400    2   12.0000"), "check-a: brick is tier 2 with the derived value 12")
+TESTKIT.ISTRUE(Has(r, "18.7200"), "and 18.72 after all upgrades")
+TESTKIT.ISTRUE(Has(r, CHR$(10) + "    up-collector (Sammler bauen)") ANDALSO Has(r, CHR$(10) + "      up-sorter (Sortierer bauen)"), "the upgrade tree is indented by requirement")
+TESTKIT.ISTRUE(Has(r, "up-broom -> up-collector -> up-sorter -> up-press -> up-stacker  (upgrades 3970)"), "a part's unlock chain with its cost")
+TESTKIT.ISTRUE(Has(r, "with tool upgrades:"), "the pace with tool upgrades is reported")
+TESTKIT.ISTRUE(Has(r, "up-broom at "), "and when the broom is bought")
+r = Check("tasks/check-mini.json")
+TESTKIT.ISTRUE(Has(r, "in all:                  24.7 s"), "check-mini: 24.7 s with the rake, the bot needs 21.6")
+
+TESTKIT.SUITE("broken files exit 1 with the error and its place")
+files = FILE.LIST("tests/bad/*.json")
+TESTKIT.ISTRUE(LEN(files) >= 27, "the broken files are there")
+FOR k = 0 TO LEN(files) - 1
+    r = Check("tests/bad/" + files[k])
+    TESTKIT.EQ(r{"exit_code"}, 1, files[k] + " exits 1")
+    TESTKIT.ISTRUE(Has(r, "INVALID tests/bad/" + files[k]), files[k] + " is named invalid")
+NEXT k
+r = Check("tests/bad/share_range.json")
+TESTKIT.ISTRUE(Has(r, "materials[1].share: must be between 0 and 1"), "the error reads block.field: reason")
+TESTKIT.ISTRUE(Has(r, "at line 4, column 145"), "at the key in the file")
+r = Check("tests/bad/comma_missing.json")
+TESTKIT.ISTRUE(Has(r, "at line 7, column 3: a comma is missing before this"), "a missing comma is found")
+r = Check("tests/bad/key_repeated.json")
+TESTKIT.ISTRUE(Has(r, "at line 2, column 52: the key mode appears twice"), "a repeated key is found")
+r = Check("tests/bad/spawn_outside.json")
+TESTKIT.ISTRUE(Has(r, "at line 7, column 21"), "a spawn point is found by its index")
+r = Check("tests/bad/no_such_file.json")
+TESTKIT.EQ(r{"exit_code"}, 1, "a missing file exits 1")
+TESTKIT.ISTRUE(Has(r, "file: cannot read tests/bad/no_such_file.json"), "and is named")
+r = OS.EXEC(RUNTIME, ["tools/taskcheck.jdb"])
+TESTKIT.EQ(r{"exit_code"}, 1, "no argument exits 1")
+TESTKIT.ISTRUE(Has(r, "usage:"), "and shows the usage")
+
+TESTKIT.SUITE("each warning fires on its fixture and exits 2")
+DIM fixtures AS ARRAY = [ _
+    ["w_price", "upgrades[0] up-blower: costs 99999 with what it requires"], _
+    ["w_collector", "parts[0] collector: at the best spot its radius 1.5 m reaches"], _
+    ["w_compactor", "parts[3] bagger: compacting all 16800 field units of soil gains at most"], _
+    ["w_far", "depots: half the work lies more than"], _
+    ["w_stroke", "tool.capacity: 3 is less than one stroke"], _
+    ["w_stock", "depots: their stock 3100 is less than the field needs (24000)"] _
+]
+TESTKIT.EQ(LEN(FILE.LIST("tests/taskcheck/*.json")), LEN(fixtures), "every fixture in tests/taskcheck is checked here")
+FOR k = 0 TO LEN(fixtures) - 1
+    r = Check("tests/taskcheck/" + fixtures[k][0] + ".json")
+    TESTKIT.EQ(r{"exit_code"}, 2, fixtures[k][0] + " exits 2")
+    TESTKIT.ISTRUE(Has(r, "WARNINGS (1)") ORELSE fixtures[k][0] = "w_stroke", fixtures[k][0] + " warns once")
+    TESTKIT.ISTRUE(Has(r, fixtures[k][1]), fixtures[k][0] + ": " + fixtures[k][1])
+NEXT k
+r = Check("tests/taskcheck/w_stroke.json")
+TESTKIT.ISTRUE(Has(r, "tool after all upgrades: capacity 3 is less than one stroke"), "w_stroke: the tool after all upgrades is checked too")
+
+PRINT TESTKIT.REPORT()

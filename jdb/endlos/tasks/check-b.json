@@ -16,18 +16,18 @@
     {"id": "compost-heap", "name": "Kompostplatz", "position": [10, 0, -6], "size": [2, 2, 2]}
   ],
   "parts": [
-    {"id": "spreader", "name": "Streuer",       "kind": "collector", "price": 120, "footprint": [2, 2], "radius": 1.5, "rate": 30, "unlock": "up-spreader"},
-    {"id": "chute",    "name": "Rutsche",       "kind": "belt",      "price": 3,   "footprint": [1, 1], "speed": 0.8, "capacity": 8, "unlock": "up-spreader"},
-    {"id": "sieve",    "name": "Mulchsieb",     "kind": "sorter",    "price": 300, "footprint": [1, 2], "rate": 40, "filter": "mulch", "unlock": "up-sieve"},
-    {"id": "bagger",   "name": "Sackabfüller",  "kind": "compactor", "price": 700, "footprint": [2, 2], "input": "soil", "output": "sack", "ratio": 25, "rate": 30, "bonus": 1.2, "unlock": "up-bagger"}
+    {"id": "spreader", "name": "Streuer",       "kind": "collector", "price": 25, "footprint": [2, 2], "radius": 1.5, "rate": 30, "unlock": "up-spreader"},
+    {"id": "chute",    "name": "Rutsche",       "kind": "belt",      "price": 2,   "footprint": [1, 1], "speed": 0.8, "capacity": 8, "unlock": "up-spreader"},
+    {"id": "sieve",    "name": "Mulchsieb",     "kind": "sorter",    "price": 60,  "footprint": [1, 2], "rate": 40, "filter": "mulch", "unlock": "up-sieve"},
+    {"id": "bagger",   "name": "Sackabfüller",  "kind": "compactor", "price": 50,  "footprint": [2, 2], "input": "soil", "output": "sack", "ratio": 25, "rate": 30, "bonus": 1.2, "unlock": "up-bagger"}
   ],
   "refund": 0.6,
   "upgrades": [
     {"id": "up-spade",    "name": "Spaten",            "price": 15,  "sets": {"tool.name": "Spaten", "tool.radius": 0.45, "tool.rate": 30, "tool.capacity": 150}},
-    {"id": "up-barrow",   "name": "Schubkarre",        "price": 120, "requires": "up-spade", "sets": {"tool.capacity": 600, "tool.reach": 3.5}},
-    {"id": "up-spreader", "name": "Streuer bauen",     "price": 200, "requires": "up-spade"},
-    {"id": "up-sieve",    "name": "Mulchsieb bauen",   "price": 350, "requires": "up-spreader"},
-    {"id": "up-bagger",   "name": "Sackabfüller bauen", "price": 800, "requires": "up-sieve", "sets": {"parts.spreader.rate": 45}}
+    {"id": "up-barrow",   "name": "Schubkarre",        "price": 60,  "requires": "up-spade", "sets": {"tool.capacity": 600, "tool.reach": 3.5}},
+    {"id": "up-spreader", "name": "Streuer bauen",     "price": 60,  "requires": "up-spade"},
+    {"id": "up-sieve",    "name": "Mulchsieb bauen",   "price": 100, "requires": "up-spreader"},
+    {"id": "up-bagger",   "name": "Sackabfüller bauen", "price": 150, "requires": "up-sieve", "sets": {"parts.spreader.rate": 45}}
   ],
   "build": {"margin": 5},
   "economy": {"tier_bonus": 1.4},
