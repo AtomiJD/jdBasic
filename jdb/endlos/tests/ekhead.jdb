@@ -1,0 +1,252 @@
+' ekhead.jdb - a headless stand-in for the view's game loop, for tests that
+' play through the input: the frame order of CONTRACT.md "View side"
+' (TAPE.FRAME, EKINPUT.POLL, intent to pose, the walk command, the other
+' commands, EKCMD.TICK, then the aim for the next frame) with a kinematic
+' walker on a flat floor instead of PHYSICS and the ground under the eye
+' ray instead of SCENE.PICK. Only player 0 is steered by the input.
+'
+'   EKHEAD.INIT(task, 1)                  ' EKCMD, EKINPUT and TAPE.BOT
+'   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
+'   EKHEAD.PLAY()                         ' one frame
+'   PRINT EKHEAD.AIM()                    ' {"hit", "x", "z", "u", "v"} for the next frame
+'
+' Walking: forward and strafe of the intent at 3 m/s (5.2 m/s running),
+' at once and without inertia. Turning: turn > 0 turns right, tilt > 0
+' looks up, both in radians of this frame as EKINPUT gives them; the view
+' faces [-SIN(yaw), 0, -COS(yaw)]. The eye stands EYE metres above the
+' player's position. Depots: a player who walks into a depot's zone
+' delivers there, and again every 15th frame while he stands in it with a
+' load, as the view's depot triggers do.
+
+EXPORT MODULE EKHEAD
+IMPORT EKCMD, EKINPUT, EKBUILD
+
+DIM DT AS DOUBLE = 1 / 60
+DIM WALK_SPEED AS DOUBLE = 3.0
+DIM RUN_SPEED AS DOUBLE = 5.2
+DIM EYE AS DOUBLE = 1.6
+DIM PITCH_MIN AS DOUBLE = -1.25
+DIM PITCH_MAX AS DOUBLE = 0.55
+DIM DELIVER_EVERY AS INTEGER = 15
+DIM MOVED AS DOUBLE = 0.00001
+DIM BUTTON_USE AS INTEGER = 1
+DIM BUTTON_LOOK AS INTEGER = 3
+
+DIM task AS MAP = {}
+DIM n_players AS INTEGER = 1
+DIM at_frame AS INTEGER = 0
+DIM poses AS ARRAY = []
+DIM sent AS ARRAY = []
+DIM aims AS ARRAY = []
+DIM inside AS ARRAY = []
+DIM held_keys AS ARRAY = []
+DIM held_left AS INTEGER = FALSE
+DIM held_right AS INTEGER = FALSE
+DIM mouse_at AS ARRAY = [0, 0]
+DIM last AS MAP = {}
+
+FUNC Copy(v AS VARIANT) AS VARIANT
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+SUB StartTape()
+    IF TAPE.INFO(){"mode"} <> "off" THEN
+        DIM made AS INTEGER = TAPE.STOP()
+    ENDIF
+    TAPE.BOT()
+    held_keys = []
+    held_left = FALSE
+    held_right = FALSE
+    mouse_at = [0, 0]
+ENDSUB
+
+' The depot whose zone holds (x, z), "" when none.
+EXPORT FUNC DEPOT_AT$(x AS DOUBLE, z AS DOUBLE)
+    DIM d AS VARIANT
+    FOR EACH d IN task{"depots"}
+        IF ABS(x - d{"position"}[0]) <= d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) <= d{"size"}[2] / 2 THEN RETURN d{"id"}
+    NEXT d
+    RETURN ""
+ENDFUNC
+
+' The ground point under the middle of the screen: the eye ray to y = 0.
+FUNC GroundAim(pose AS MAP) AS MAP
+    DIM pos AS ARRAY = pose{"pos"}
+    DIM yaw AS DOUBLE = pose{"yaw"}
+    DIM pitch AS DOUBLE = pose{"pitch"}
+    DIM dy AS DOUBLE = SIN(pitch)
+    IF dy > -0.000001 THEN RETURN {"hit": FALSE, "x": 0.0, "z": 0.0, "u": -1, "v": -1}
+    DIM reach AS DOUBLE = (pos[1] + EYE) / -dy * COS(pitch)
+    DIM x AS DOUBLE = pos[0] - SIN(yaw) * reach
+    DIM z AS DOUBLE = pos[2] - COS(yaw) * reach
+    DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
+    RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "u": cell[0], "v": cell[1]}
+ENDFUNC
+
+FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
+    DIM yaw AS DOUBLE = pose{"yaw"} - intent{"turn"}
+    DIM pitch AS DOUBLE = CLAMP(pose{"pitch"} + intent{"tilt"}, PITCH_MIN, PITCH_MAX)
+    DIM f AS DOUBLE = intent{"forward"}
+    DIM s AS DOUBLE = intent{"strafe"}
+    DIM size AS DOUBLE = SQR(f * f + s * s)
+    IF size > 1 THEN
+        f = f / size
+        s = s / size
+    ENDIF
+    DIM speed AS DOUBLE = IIF(intent{"run"}, RUN_SPEED, WALK_SPEED) * DT
+    DIM pos AS ARRAY = pose{"pos"} + 0.0
+    pos[0] = pos[0] + (-SIN(yaw) * f + COS(yaw) * s) * speed
+    pos[2] = pos[2] + (-COS(yaw) * f - SIN(yaw) * s) * speed
+    RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
+ENDFUNC
+
+EXPORT SUB INIT(t AS MAP, players AS INTEGER)
+    DIM p AS INTEGER
+    task = t
+    n_players = MAX([players, 1])
+    EKCMD.INIT(t, n_players)
+    EKINPUT.INIT(t)
+    StartTape()
+    at_frame = 0
+    poses = []
+    sent = []
+    aims = []
+    inside = []
+    FOR p = 0 TO n_players - 1
+        DIM pl AS MAP = EKCMD.PLAYER(p)
+        DIM pose AS MAP = {"pos": pl{"pos"} + 0.0, "yaw": pl{"yaw"} * 1.0, "pitch": pl{"pitch"} * 1.0}
+        poses = APPEND(poses, [pose])
+        sent = APPEND(sent, [[pose{"pos"}[0], pose{"pos"}[1], pose{"pos"}[2], pose{"yaw"}]])
+        aims = APPEND(aims, [GroundAim(pose)])
+        inside = APPEND(inside, DEPOT_AT$(pose{"pos"}[0], pose{"pos"}[2]))
+    NEXT p
+    last = {}
+ENDSUB
+
+' Hands the input of the next frame to TAPE: the keys held (by name), the
+' left and right buttons and the mouse position. What is not listed is let go.
+EXPORT SUB FEED(act AS MAP)
+    DIM k$ AS STRING
+    DIM keys AS ARRAY = act{"keys"} ?? []
+    FOR EACH k$ IN held_keys
+        IF FIND_IN_ARRAY(keys, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN keys
+        IF FIND_IN_ARRAY(held_keys, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held_keys = Copy(keys)
+    DIM m AS ARRAY = act{"mouse"} ?? mouse_at
+    IF INT(m[0]) <> mouse_at[0] ORELSE INT(m[1]) <> mouse_at[1] THEN
+        mouse_at = [INT(m[0]), INT(m[1])]
+        TAPE.MOUSE(mouse_at[0], mouse_at[1])
+    ENDIF
+    DIM want_left AS INTEGER = act{"left"} ?? FALSE
+    DIM want_right AS INTEGER = act{"right"} ?? FALSE
+    IF want_left <> held_left THEN TAPE.BUTTON(BUTTON_USE, CBOOL(want_left))
+    IF want_right <> held_right THEN TAPE.BUTTON(BUTTON_LOOK, CBOOL(want_right))
+    held_left = want_left
+    held_right = want_right
+ENDSUB
+
+' One frame in the order of the view: input, pose, walk, commands, tick, aim.
+EXPORT SUB PLAY()
+    DIM p AS INTEGER = 0
+    at_frame = at_frame + 1
+    DIM began AS INTEGER = TAPE.FRAME()
+    DIM got AS MAP = EKINPUT.POLL(at_frame, 0, aims[0])
+    poses[0] = Drive(poses[0], got{"intent"})
+    DIM done AS ARRAY = []
+    DIM pose AS MAP = poses[0]
+    DIM pos AS ARRAY = pose{"pos"}
+    DIM was AS ARRAY = sent[0]
+    IF ABS(pos[0] - was[0]) + ABS(pos[1] - was[1]) + ABS(pos[2] - was[2]) + ABS(pose{"yaw"} - was[3]) > MOVED THEN
+        DIM walk AS MAP = {"cmd": "walk", "player": 0, "frame": at_frame, "pos": pos + 0.0, "yaw": pose{"yaw"}, "pitch": pose{"pitch"}}
+        done = APPEND(done, [{"cmd": walk, "result": EKCMD.APPLY(walk)}])
+        sent[0] = [pos[0], pos[1], pos[2], pose{"yaw"}]
+    ENDIF
+    DIM cmds AS ARRAY = got{"commands"}
+    DIM zone$ AS STRING = DEPOT_AT$(pos[0], pos[2])
+    IF zone$ <> "" ANDALSO zone$ <> inside[0] THEN
+        cmds = APPEND(cmds, [{"cmd": "deliver", "player": 0, "frame": at_frame, "depot": zone$}])
+    ELSEIF zone$ <> "" ANDALSO at_frame MOD DELIVER_EVERY = 0 ANDALSO SUM(EKCMD.PLAYER(0){"inventory"}) > 0 THEN
+        cmds = APPEND(cmds, [{"cmd": "deliver", "player": 0, "frame": at_frame, "depot": zone$}])
+    ENDIF
+    inside[0] = zone$
+    DIM c AS VARIANT
+    FOR EACH c IN cmds
+        done = APPEND(done, [{"cmd": c, "result": EKCMD.APPLY(c)}])
+    NEXT c
+    EKCMD.TICK(at_frame)
+    aims[0] = GroundAim(poses[0])
+    last = {"frame": at_frame, "intent": got{"intent"}, "applied": done, "ui": got{"ui"}}
+ENDSUB
+
+EXPORT FUNC FRAME() AS INTEGER
+    RETURN at_frame
+ENDFUNC
+
+' The ground point under the middle of the screen, as the next POLL gets it.
+EXPORT FUNC AIM() AS MAP
+    RETURN Copy(aims[0])
+ENDFUNC
+
+' The camera pose of player 0: position, yaw and pitch as the screen shows them.
+EXPORT FUNC POSE() AS MAP
+    RETURN Copy(poses[0])
+ENDFUNC
+
+' What the last PLAY did: intent, every command applied with its result, UI.
+EXPORT FUNC LAST() AS MAP
+    RETURN Copy(last)
+ENDFUNC
+
+' What a human sees besides the world: the crosshair, the camera and the HUD.
+EXPORT FUNC VIEW() AS MAP
+    RETURN {"aim": Copy(aims[0]), "pose": Copy(poses[0]), "ui": EKINPUT.UI(0), "frame": at_frame}
+ENDFUNC
+
+' The loop's own state, to resume a saved game exactly where it stood.
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"frame": at_frame, "poses": poses, "sent": sent, "aims": aims, "inside": inside, "keys": held_keys, "left": held_left, "right": held_right, "mouse": mouse_at, "input": EKINPUT.SNAPSHOT()})
+ENDFUNC
+
+' After EKCMD.INIT and EKSAVE.READ: the loop as SNAPSHOT left it. TAPE
+' starts again, so the keys held then are pressed again by the next FEED.
+EXPORT SUB RESTORE(s AS MAP)
+    DIM c AS MAP = Copy(s)
+    task = EKCMD.TASK()
+    n_players = EKCMD.PLAYERS()
+    EKINPUT.INIT(task)
+    EKINPUT.RESTORE(c{"input"})
+    StartTape()
+    at_frame = c{"frame"}
+    poses = c{"poses"}
+    sent = c{"sent"}
+    aims = c{"aims"}
+    inside = c{"inside"}
+    last = {}
+ENDSUB
+
+' After EKSAVE.READ without a snapshot of the loop: the camera and the
+' frame from the world, keys and buttons up.
+EXPORT SUB FROM_WORLD()
+    DIM p AS INTEGER
+    task = EKCMD.TASK()
+    n_players = EKCMD.PLAYERS()
+    EKINPUT.INIT(task)
+    StartTape()
+    at_frame = EKCMD.STATUS(){"frame"}
+    poses = []
+    sent = []
+    aims = []
+    inside = []
+    FOR p = 0 TO n_players - 1
+        DIM pl AS MAP = EKCMD.PLAYER(p)
+        DIM pose AS MAP = {"pos": pl{"pos"} + 0.0, "yaw": pl{"yaw"} * 1.0, "pitch": pl{"pitch"} * 1.0}
+        poses = APPEND(poses, [pose])
+        sent = APPEND(sent, [[pose{"pos"}[0], pose{"pos"}[1], pose{"pos"}[2], pose{"yaw"}]])
+        aims = APPEND(aims, [GroundAim(pose)])
+        inside = APPEND(inside, DEPOT_AT$(pose{"pos"}[0], pose{"pos"}[2]))
+    NEXT p
+    last = {}
+ENDSUB

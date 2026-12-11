@@ -1,0 +1,765 @@
+' ekbot.jdb - a player made of code for the acceptance runs. It sees what a
+' human sees (EKCMD.PLAYER, EKFIELD.AMOUNT/TARGET/DIMS, EKECON, EKBUILD.PARTS
+' and the depots of the task, plus the screen: crosshair, camera and HUD
+' through SEE) and answers with the input a human would give: keys held,
+' the left and right mouse button and the mouse position. It never applies
+' a command; EKINPUT and the loop make the commands from that input.
+'
+'   EKBOT.PLAN("finish", {})
+'   DO
+'       EKBOT.SEE(EKHEAD.VIEW())
+'       DIM act AS MAP = EKBOT.ACT(EKHEAD.FRAME() + 1)
+'       EKHEAD.FEED(act)
+'       EKHEAD.PLAY()
+'   LOOP UNTIL EKBOT.STATUS(){"done"}
+'
+' Plans:
+'   "hold"     face the field, aim at the ground ahead and hold the tool
+'              for opts{"frames"} frames.
+'   "sweep"    the field's cells in serpentine rows: walk near the next cell
+'              that is not done, aim at it and hold the tool; to the nearest
+'              depot when the load is full (empty in a fill task), then on
+'              from where it left off. Done when every cell is done.
+'   "shop"     opens the shop (U), buys with the digit, closes it (Escape):
+'              every upgrade in task order the moment it can be bought.
+'   "finish"   sweep and shop until progress 1.
+'   "factory"  sweeps and buys the upgrades the collector needs, then in
+'              build mode places a collector where the field is thickest
+'              and drags belts from it to a depot, waits until the chain
+'              earns and stops.
+' The mouse turns the camera: the right button is held all the time and the
+' mouse moves by whole pixels (EKINPUT.TUNING: radians per pixel).
+
+EXPORT MODULE EKBOT
+IMPORT EKCMD, EKFIELD, EKECON, EKBUILD, EKINPUT
+
+DIM EYE AS DOUBLE = 1.6
+DIM PI2 AS DOUBLE = 2 * MATH.PI
+DIM MAX_TURN AS DOUBLE = 0.3
+DIM MAX_TILT AS DOUBLE = 0.2
+DIM WALK_PITCH AS DOUBLE = -0.6
+DIM STAND AS DOUBLE = 1.3
+DIM NEAR_MIN AS DOUBLE = 0.7
+DIM BUILD_STAND AS DOUBLE = 2.5
+DIM FACE_OK AS DOUBLE = 0.35
+DIM GAP_EPS AS DOUBLE = 0.000000001
+DIM STUCK AS INTEGER = 900
+DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+DIM STEP_COST AS INTEGER = 10
+DIM TURN_COST AS INTEGER = 4
+
+DIM plan$ AS STRING = ""
+DIM opts AS MAP = {}
+DIM mode$ AS STRING = ""
+DIM mouse AS ARRAY = [0, 0]
+DIM queue AS ARRAY = []
+DIM spots AS ARRAY = []
+DIM spot_k AS INTEGER = 0
+DIM spot_frames AS INTEGER = 0
+DIM skipped AS MAP = {}
+DIM held AS INTEGER = 0
+DIM layout AS MAP = {}
+DIM steps AS ARRAY = []
+DIM step_k AS INTEGER = 0
+DIM step_t AS INTEGER = 0
+DIM earned0 AS DOUBLE = 0
+DIM done AS INTEGER = FALSE
+DIM note$ AS STRING = ""
+DIM marks AS MAP = {}
+DIM view AS MAP = {}
+DIM at_frame AS INTEGER = 0
+DIM tune AS MAP = {}
+
+FUNC Copy(v AS VARIANT) AS VARIANT
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+FUNC Wrap(a AS DOUBLE) AS DOUBLE
+    DIM r AS DOUBLE = a - PI2 * FLOOR((a + MATH.PI) / PI2)
+    RETURN r
+ENDFUNC
+
+FUNC Heading(dx AS DOUBLE, dz AS DOUBLE) AS DOUBLE
+    RETURN ATAN2(-dx, -dz)
+ENDFUNC
+
+SUB Mark(name$ AS STRING)
+    IF NOT MAP.EXISTS(marks, name$) THEN marks{name$} = at_frame
+ENDSUB
+
+' The serpentine order of the field's cells: row j of the field, i up in
+' even rows and down in odd ones.
+SUB MakeSpots()
+    DIM dims AS ARRAY = EKFIELD.DIMS()
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    spots = []
+    FOR j = 0 TO dims[1] - 1
+        FOR i = 0 TO dims[0] - 1
+            spots = APPEND(spots, [[IIF(j MOD 2 = 0, i, dims[0] - 1 - i), j]])
+        NEXT i
+    NEXT j
+    spot_k = 0
+ENDSUB
+
+EXPORT SUB PLAN(name$ AS STRING, options AS MAP)
+    plan$ = name$
+    opts = Copy(options)
+    mode$ = IIF(name$ = "shop", "shop", "work")
+    mouse = [0, 0]
+    queue = []
+    skipped = {}
+    held = 0
+    layout = {}
+    steps = []
+    step_k = 0
+    step_t = 0
+    done = FALSE
+    note$ = ""
+    marks = {}
+    view = {}
+    tune = EKINPUT.TUNING()
+    MakeSpots()
+ENDSUB
+
+' The screen of this frame: {"aim", "pose", "ui"} (EKHEAD.VIEW or the view's loop).
+EXPORT SUB SEE(seen AS MAP)
+    view = Copy(seen)
+ENDSUB
+
+' ----------------------------------------------------------- reading the world
+
+FUNC Me() AS MAP
+    RETURN EKCMD.PLAYER(0)
+ENDFUNC
+
+FUNC FillTask() AS INTEGER
+    RETURN EKCMD.TASK(){"mode"} = "fill"
+ENDFUNC
+
+FUNC Gap(amount AS ARRAY, target AS ARRAY, i AS INTEGER, j AS INTEGER) AS DOUBLE
+    RETURN ABS(amount[i, j] - target[i, j])
+ENDFUNC
+
+FUNC NeedDepot() AS INTEGER
+    DIM me AS MAP = Me()
+    DIM carried AS DOUBLE = SUM(me{"inventory"})
+    IF FillTask() THEN RETURN carried <= GAP_EPS
+    RETURN carried >= me{"tool"}{"capacity"} * 0.999999
+ENDFUNC
+
+FUNC DepotDone() AS INTEGER
+    DIM me AS MAP = Me()
+    DIM carried AS DOUBLE = SUM(me{"inventory"})
+    IF FillTask() THEN RETURN carried >= me{"tool"}{"capacity"} * 0.999999
+    RETURN carried <= GAP_EPS
+ENDFUNC
+
+FUNC NearestDepot() AS MAP
+    DIM pos AS ARRAY = view{"pose"}{"pos"}
+    DIM best AS MAP = {}
+    DIM best_d AS DOUBLE = 1e300
+    DIM d AS VARIANT
+    FOR EACH d IN EKCMD.TASK(){"depots"}
+        DIM dist AS DOUBLE = (d{"position"}[0] - pos[0]) ^ 2 + (d{"position"}[2] - pos[2]) ^ 2
+        IF dist < best_d THEN
+            best_d = dist
+            best = d
+        ENDIF
+    NEXT d
+    RETURN best
+ENDFUNC
+
+' ----------------------------------------------------------- steering
+
+' What this frame's input will be; the plans fill it in.
+DIM out_keys AS ARRAY = []
+DIM out_left AS INTEGER = FALSE
+DIM want_yaw AS DOUBLE = 0
+DIM want_pitch AS DOUBLE = 0
+DIM steer AS INTEGER = FALSE
+
+SUB Look(yaw AS DOUBLE, pitch AS DOUBLE)
+    want_yaw = yaw
+    want_pitch = pitch
+    steer = TRUE
+ENDSUB
+
+' Turns towards (x, z) and walks when facing it; TRUE once within tol.
+FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, tol AS DOUBLE) AS INTEGER
+    DIM pose AS MAP = view{"pose"}
+    DIM dx AS DOUBLE = x - pose{"pos"}[0]
+    DIM dz AS DOUBLE = z - pose{"pos"}[2]
+    IF SQR(dx * dx + dz * dz) <= tol THEN RETURN TRUE
+    DIM h AS DOUBLE = Heading(dx, dz)
+    Look(h, WALK_PITCH)
+    IF ABS(Wrap(h - pose{"yaw"})) < FACE_OK THEN out_keys = APPEND(out_keys, "W")
+    RETURN FALSE
+ENDFUNC
+
+' Aims the crosshair at the ground point (x, z) from where the player stands.
+SUB AimAt(x AS DOUBLE, z AS DOUBLE)
+    DIM pose AS MAP = view{"pose"}
+    DIM dx AS DOUBLE = x - pose{"pos"}[0]
+    DIM dz AS DOUBLE = z - pose{"pos"}[2]
+    DIM dist AS DOUBLE = MAX([SQR(dx * dx + dz * dz), 0.05])
+    Look(Heading(dx, dz), -ATAN((pose{"pos"}[1] + EYE) / dist))
+ENDSUB
+
+' Walks to a point stand metres from (x, z) on the side the player is on,
+' then aims at (x, z); TRUE while it is aimed and near enough.
+FUNC Approach(x AS DOUBLE, z AS DOUBLE, near AS DOUBLE, far AS DOUBLE, keep AS DOUBLE) AS INTEGER
+    DIM pose AS MAP = view{"pose"}
+    DIM dx AS DOUBLE = pose{"pos"}[0] - x
+    DIM dz AS DOUBLE = pose{"pos"}[2] - z
+    DIM dist AS DOUBLE = SQR(dx * dx + dz * dz)
+    IF dist >= near ANDALSO dist <= far THEN
+        AimAt(x, z)
+        RETURN TRUE
+    ENDIF
+    IF dist < 0.000001 THEN
+        dx = SIN(pose{"yaw"})
+        dz = COS(pose{"yaw"})
+        dist = 1
+    ENDIF
+    DIM arrived AS INTEGER = WalkTo(x + dx / dist * keep, z + dz / dist * keep, 0.1)
+    RETURN FALSE
+ENDFUNC
+
+' ----------------------------------------------------------- the plans
+
+' The next cell of the serpentine that is not done, from spot_k on and then
+' from the start; -1 when every cell is done.
+FUNC NextSpot() AS INTEGER
+    DIM amount AS ARRAY = EKFIELD.AMOUNT()
+    DIM target AS ARRAY = EKFIELD.TARGET()
+    DIM n AS INTEGER = LEN(spots)
+    DIM k AS INTEGER
+    DIM s AS ARRAY
+    FOR k = 0 TO n - 1
+        s = spots[(spot_k + k) MOD n]
+        IF Gap(amount, target, s[0], s[1]) > GAP_EPS ANDALSO NOT MAP.EXISTS(skipped, STR$(s[0]) + "," + STR$(s[1])) THEN RETURN (spot_k + k) MOD n
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+' One frame of sweeping; FALSE once there is nothing left to do.
+FUNC Sweep() AS INTEGER
+    IF mode$ = "depot" ORELSE ((opts{"depot"} ?? TRUE) ANDALSO NeedDepot()) THEN
+        IF mode$ <> "depot" THEN
+            mode$ = "depot"
+            held = 0
+        ENDIF
+        DIM d AS MAP = NearestDepot()
+        DIM pose AS MAP = view{"pose"}
+        DIM inner_x AS DOUBLE = d{"size"}[0] / 2 - 0.25
+        DIM inner_z AS DOUBLE = d{"size"}[2] / 2 - 0.25
+        IF ABS(pose{"pos"}[0] - d{"position"}[0]) <= inner_x ANDALSO ABS(pose{"pos"}[2] - d{"position"}[2]) <= inner_z THEN
+            held = held + 1
+            Look(pose{"yaw"}, WALK_PITCH)
+        ELSE
+            DIM there AS INTEGER = WalkTo(d{"position"}[0], d{"position"}[2], 0.05)
+        ENDIF
+        IF DepotDone() ORELSE held > 60 THEN
+            mode$ = "work"
+            held = 0
+        ENDIF
+        note$ = "to depot " + d{"id"}
+        RETURN TRUE
+    ENDIF
+    DIM k AS INTEGER = NextSpot()
+    IF k < 0 THEN RETURN FALSE
+    IF k <> spot_k THEN
+        spot_k = k
+        spot_frames = 0
+    ENDIF
+    spot_frames = spot_frames + 1
+    DIM s AS ARRAY = spots[spot_k]
+    IF spot_frames > STUCK THEN
+        skipped{STR$(s[0]) + "," + STR$(s[1])} = TRUE
+        spot_frames = 0
+    ENDIF
+    DIM c AS ARRAY = EKFIELD.CELL_CENTER(s[0], s[1])
+    DIM reach AS DOUBLE = Me(){"tool"}{"reach"} ?? 3
+    DIM ready AS INTEGER = Approach(c[0], c[1], NEAR_MIN, MIN([reach - 0.4, 2.2]), STAND)
+    out_left = TRUE
+    note$ = "cell " + STR$(s[0]) + "," + STR$(s[1]) + IIF(ready, " aimed", " walking")
+    RETURN TRUE
+ENDFUNC
+
+' The keys of a buy in the shop: open, the digit, close; a frame without
+' keys after each so that every press is an edge.
+SUB QueueBuy(n AS INTEGER)
+    queue = APPEND(queue, [{"keys": ["U"]}, {"keys": []}, {"keys": [STR$(n)]}, {"keys": []}, {"keys": ["Escape"]}, {"keys": []}])
+ENDSUB
+
+' The first upgrade in task order that can be bought now and is wanted
+' (wanted = [] for all); its place in the shop (1..9), 0 for none.
+FUNC Buyable(wanted AS ARRAY) AS INTEGER
+    DIM ups AS ARRAY = EKECON.UPGRADES()
+    DIM k AS INTEGER
+    FOR k = 0 TO MIN([LEN(ups), 9]) - 1
+        IF ups[k]{"reason"} = "" ANDALSO (LEN(wanted) = 0 ORELSE FIND_IN_ARRAY(wanted, ups[k]{"id"}) >= 0) THEN RETURN k + 1
+    NEXT k
+    RETURN 0
+ENDFUNC
+
+' The upgrades a part needs, its unlock and everything that one requires.
+FUNC Needed(part_id$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM id$ AS STRING = EKECON.PART(part_id$){"unlock"} ?? ""
+    DIM guard AS INTEGER = 0
+    DO WHILE id$ <> "" ANDALSO guard < 50
+        out = APPEND(out, id$)
+        DIM u AS VARIANT
+        DIM nxt$ AS STRING = ""
+        FOR EACH u IN EKCMD.TASK(){"upgrades"}
+            IF u{"id"} = id$ THEN nxt$ = u{"requires"} ?? ""
+        NEXT u
+        id$ = nxt$
+        guard = guard + 1
+    LOOP
+    RETURN out
+ENDFUNC
+
+' --------------------------------------------------------------- factory
+
+FUNC Free(u AS INTEGER, v AS INTEGER, size AS ARRAY, blocked AS MAP) AS INTEGER
+    IF u < 0 ORELSE v < 0 ORELSE u >= size[0] ORELSE v >= size[1] THEN RETURN FALSE
+    IF EKBUILD.DEPOT_AT(u, v) >= 0 ORELSE EKBUILD.PART_AT(u, v) >= 0 THEN RETURN FALSE
+    RETURN NOT MAP.EXISTS(blocked, STR$(u) + "," + STR$(v))
+ENDFUNC
+
+' The cheapest belt path from the collector's front to a depot: cells with
+' the direction each belt points, a step costs STEP_COST and a turn
+' TURN_COST more. [] when there is none.
+FUNC Route(starts AS ARRAY, first_dir AS INTEGER, blocked AS MAP) AS ARRAY
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM nu AS INTEGER = size[0]
+    DIM nv AS INTEGER = size[1]
+    DIM best AS ARRAY = ZEROS([nu * nv * 4]) - 1
+    DIM came AS ARRAY = ZEROS([nu * nv * 4]) - 1
+    DIM buckets AS MAP = {}
+    DIM s AS VARIANT
+    DIM key AS INTEGER
+    FOR EACH s IN starts
+        IF Free(s[0], s[1], size, blocked) THEN
+            key = (s[0] * nv + s[1]) * 4 + first_dir
+            best[key] = 0
+            buckets{"0"} = APPEND(buckets{"0"} ?? [], key)
+        ENDIF
+    NEXT s
+    DIM cost AS INTEGER = 0
+    DIM limit AS INTEGER = (STEP_COST + TURN_COST) * nu * nv
+    DIM goal AS INTEGER = -1
+    DIM goal_rot AS INTEGER = -1
+    DO WHILE cost <= limit ANDALSO goal < 0
+        DIM here AS ARRAY = buckets{STR$(cost)} ?? []
+        DIM k AS INTEGER = 0
+        DO WHILE k < LEN(here) ANDALSO goal < 0
+            key = here[k]
+            k = k + 1
+            IF best[key] <> cost THEN CONTINUEDO
+            DIM din AS INTEGER = key MOD 4
+            DIM cell AS INTEGER = key \ 4
+            DIM u AS INTEGER = cell \ nv
+            DIM v AS INTEGER = cell MOD nv
+            DIM r AS INTEGER
+            FOR r = 0 TO 3
+                IF r = (din + 2) MOD 4 THEN CONTINUEFOR
+                DIM nu2 AS INTEGER = u + DIRS[r][0]
+                DIM nv2 AS INTEGER = v + DIRS[r][1]
+                DIM add AS INTEGER = STEP_COST + IIF(r <> din, TURN_COST, 0)
+                IF nu2 >= 0 ANDALSO nv2 >= 0 ANDALSO nu2 < nu ANDALSO nv2 < nv THEN
+                    IF EKBUILD.DEPOT_AT(nu2, nv2) >= 0 THEN
+                        goal = key
+                        goal_rot = r
+                        EXITFOR
+                    ENDIF
+                ENDIF
+                IF Free(nu2, nv2, size, blocked) THEN
+                    DIM nkey AS INTEGER = (nu2 * nv + nv2) * 4 + r
+                    IF best[nkey] < 0 ORELSE best[nkey] > cost + add THEN
+                        best[nkey] = cost + add
+                        came[nkey] = key
+                        buckets{STR$(cost + add)} = APPEND(buckets{STR$(cost + add)} ?? [], nkey)
+                    ENDIF
+                ENDIF
+            NEXT r
+        LOOP
+        MAP.DELETE(buckets, STR$(cost))
+        cost = cost + 1
+    LOOP
+    IF goal < 0 THEN RETURN []
+    DIM path AS ARRAY = []
+    DIM rot AS INTEGER = goal_rot
+    key = goal
+    DO WHILE key >= 0
+        DIM c2 AS INTEGER = key \ 4
+        path = APPEND([[c2 \ nv, c2 MOD nv, rot]], path)
+        rot = key MOD 4
+        key = came[key]
+    LOOP
+    RETURN path
+ENDFUNC
+
+' Straight runs of the path: [u0, v0, u1, v1, rot] each.
+FUNC Segments(path AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DO WHILE k < LEN(path)
+        DIM j AS INTEGER = k
+        DO WHILE j + 1 < LEN(path)
+            IF path[j + 1][2] <> path[k][2] THEN EXITDO
+            j = j + 1
+        LOOP
+        out = APPEND(out, [[path[k][0], path[k][1], path[j][0], path[j][1], path[k][2]]])
+        k = j + 1
+    LOOP
+    RETURN out
+ENDFUNC
+
+FUNC PartOfKind$(kind$ AS STRING)
+    DIM p AS VARIANT
+    FOR EACH p IN EKCMD.TASK(){"parts"} ?? []
+        IF p{"kind"} = kind$ THEN RETURN p{"id"}
+    NEXT p
+    RETURN ""
+ENDFUNC
+
+FUNC Slot(part_id$ AS STRING) AS INTEGER
+    RETURN FIND_IN_ARRAY(view{"ui"}{"parts"}, part_id$) + 1
+ENDFUNC
+
+' Where the collector goes and the belts from it: the free spots of the
+' grid ranked by the field units within the collector's radius, the first
+' with a belt path to a depot.
+FUNC Layout() AS MAP
+    DIM col$ AS STRING = PartOfKind$("collector")
+    DIM belt$ AS STRING = PartOfKind$("belt")
+    DIM part AS MAP = EKECON.PART(col$)
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM dims AS ARRAY = EKFIELD.DIMS()
+    DIM amount AS ARRAY = EKFIELD.AMOUNT()
+    DIM target AS ARRAY = EKFIELD.TARGET()
+    DIM dens AS ARRAY = ZEROS([size[0], size[1]]) + 0.0
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    FOR i = 0 TO dims[0] - 1
+        FOR j = 0 TO dims[1] - 1
+            DIM c AS ARRAY = EKFIELD.CELL_CENTER(i, j)
+            DIM cu AS INTEGER = FLOOR(c[0] - org[0])
+            DIM cv AS INTEGER = FLOOR(c[1] - org[1])
+            IF cu >= 0 ANDALSO cv >= 0 ANDALSO cu < size[0] ANDALSO cv < size[1] THEN dens[cu, cv] = dens[cu, cv] + Gap(amount, target, i, j)
+        NEXT j
+    NEXT i
+    DIM radius AS DOUBLE = part{"radius"} ?? 1
+    DIM reach_cells AS INTEGER = CEIL(radius) + 1
+    DIM cands AS ARRAY = []
+    DIM scores AS ARRAY = []
+    DIM u AS INTEGER
+    DIM v AS INTEGER
+    DIM rot AS INTEGER
+    FOR u = 0 TO size[0] - 1
+        FOR v = 0 TO size[1] - 1
+            FOR rot = 0 TO 3
+                DIM why$ AS STRING = EKBUILD.CHECK(col$, u, v, rot)
+                IF why$ = "" ORELSE why$ = "money" THEN
+                    DIM cells AS ARRAY = EKBUILD.FOOTPRINT(col$, u, v, rot)
+                    DIM mx AS DOUBLE = MEAN(SLICE(cells, 1, 0)) + 0.5
+                    DIM mz AS DOUBLE = MEAN(SLICE(cells, 1, 1)) + 0.5
+                    DIM score AS DOUBLE = 0
+                    DIM a AS INTEGER
+                    DIM b AS INTEGER
+                    FOR a = MAX([0, FLOOR(mx) - reach_cells]) TO MIN([size[0] - 1, FLOOR(mx) + reach_cells])
+                        FOR b = MAX([0, FLOOR(mz) - reach_cells]) TO MIN([size[1] - 1, FLOOR(mz) + reach_cells])
+                            IF (a + 0.5 - mx) ^ 2 + (b + 0.5 - mz) ^ 2 <= radius * radius THEN score = score + dens[a, b]
+                        NEXT b
+                    NEXT a
+                    IF score > 0 THEN
+                        cands = APPEND(cands, [[u, v, rot]])
+                        scores = APPEND(scores, -score)
+                    ENDIF
+                ENDIF
+            NEXT rot
+        NEXT v
+    NEXT u
+    IF LEN(cands) = 0 THEN RETURN {}
+    DIM order AS ARRAY = GRADE(scores)
+    DIM k AS INTEGER
+    FOR k = 0 TO MIN([LEN(order), 16]) - 1
+        DIM cand AS ARRAY = cands[order[k]]
+        DIM foot AS ARRAY = EKBUILD.FOOTPRINT(col$, cand[0], cand[1], cand[2])
+        DIM blocked AS MAP = {}
+        DIM fc AS VARIANT
+        FOR EACH fc IN foot
+            blocked{STR$(fc[0]) + "," + STR$(fc[1])} = TRUE
+        NEXT fc
+        DIM f AS ARRAY = DIRS[cand[2]]
+        DIM starts AS ARRAY = []
+        FOR EACH fc IN foot
+            DIM nxt AS ARRAY = [fc[0] + f[0], fc[1] + f[1]]
+            IF NOT MAP.EXISTS(blocked, STR$(nxt[0]) + "," + STR$(nxt[1])) THEN starts = APPEND(starts, [nxt])
+        NEXT fc
+        DIM path AS ARRAY = Route(starts, cand[2], blocked)
+        IF LEN(path) > 0 THEN
+            DIM cost AS DOUBLE = (part{"price"} ?? 0) + LEN(path) * (EKECON.PART(belt$){"price"} ?? 0)
+            RETURN {"collector": col$, "belt": belt$, "u": cand[0], "v": cand[1], "rot": cand[2], "segments": Segments(path), "belts": LEN(path), "cost": cost, "score": -scores[order[k]]}
+        ENDIF
+    NEXT k
+    RETURN {}
+ENDFUNC
+
+' The build as steps of input: choose the part, turn it, click; for every
+' belt run choose its turn, press on the first cell, let go on the last.
+SUB MakeSteps()
+    steps = []
+    steps = APPEND(steps, [{"do": "slot", "part": layout{"collector"}}])
+    steps = APPEND(steps, [{"do": "rot", "rot": layout{"rot"}}])
+    steps = APPEND(steps, [{"do": "click", "u": layout{"u"}, "v": layout{"v"}}])
+    steps = APPEND(steps, [{"do": "slot", "part": layout{"belt"}}])
+    DIM sg AS VARIANT
+    FOR EACH sg IN layout{"segments"}
+        steps = APPEND(steps, [{"do": "rot", "rot": sg[4]}])
+        steps = APPEND(steps, [{"do": "press", "u": sg[0], "v": sg[1]}])
+        steps = APPEND(steps, [{"do": "release", "u": sg[2], "v": sg[3]}])
+    NEXT sg
+    steps = APPEND(steps, [{"do": "key", "key": "Escape"}])
+    steps = APPEND(steps, [{"do": "wait"}])
+    step_k = 0
+    step_t = 0
+ENDSUB
+
+FUNC CellPoint(u AS INTEGER, v AS INTEGER) AS ARRAY
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    RETURN [org[0] + u + 0.5, org[1] + v + 0.5]
+ENDFUNC
+
+FUNC AimedAt(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM aim AS MAP = view{"aim"}
+    RETURN (aim{"hit"} ?? FALSE) ANDALSO aim{"u"} = u ANDALSO aim{"v"} = v
+ENDFUNC
+
+' One frame of the build; a step that needs a key press takes two frames
+' (press, let go), aiming takes as many as the turn needs.
+SUB Build()
+    IF step_k >= LEN(steps) THEN EXITSUB
+    DIM st AS MAP = steps[step_k]
+    DIM ui AS MAP = view{"ui"}
+    step_t = step_t + 1
+    note$ = "build step " + STR$(step_k) + " " + st{"do"}
+    SWITCH st{"do"}
+        CASE "slot"
+            IF step_t = 1 THEN
+                out_keys = APPEND(out_keys, STR$(Slot(st{"part"})))
+            ELSEIF ui{"part"} = st{"part"} ANDALSO ui{"build_mode"} THEN
+                step_k = step_k + 1
+                step_t = 0
+            ELSEIF step_t > 4 THEN
+                step_t = 0
+            ENDIF
+        CASE "rot"
+            IF ui{"rot"} = st{"rot"} THEN
+                step_k = step_k + 1
+                step_t = 0
+            ELSEIF step_t MOD 2 = 1 THEN
+                out_keys = APPEND(out_keys, "R")
+            ENDIF
+        CASE "key"
+            IF step_t = 1 THEN
+                out_keys = APPEND(out_keys, st{"key"})
+            ELSE
+                step_k = step_k + 1
+                step_t = 0
+            ENDIF
+        CASE "click", "press"
+            DIM p AS ARRAY = CellPoint(st{"u"}, st{"v"})
+            DIM ready AS INTEGER = Approach(p[0], p[1], 1.0, 4.0, BUILD_STAND)
+            IF ready ANDALSO AimedAt(st{"u"}, st{"v"}) THEN
+                out_left = TRUE
+                IF st{"do"} = "click" THEN
+                    steps[step_k]{"do"} = "let_go"
+                ELSE
+                    step_k = step_k + 1
+                ENDIF
+                step_t = 0
+            ENDIF
+        CASE "let_go"
+            step_k = step_k + 1
+            step_t = 0
+        CASE "release"
+            DIM q AS ARRAY = CellPoint(st{"u"}, st{"v"})
+            AimAt(q[0], q[1])
+            IF AimedAt(st{"u"}, st{"v"}) THEN
+                step_k = step_k + 1
+                step_t = 0
+            ELSE
+                out_left = TRUE
+            ENDIF
+        CASE "wait"
+            IF step_t = 1 THEN
+                earned0 = EKECON.STATS(){"earned"}
+                Mark("built")
+            ENDIF
+            IF EKECON.STATS(){"earned"} > earned0 + GAP_EPS THEN
+                Mark("earns")
+                done = TRUE
+                step_k = step_k + 1
+            ELSEIF step_t > (opts{"wait_frames"} ?? 3600) THEN
+                note$ = "the chain did not earn"
+                done = TRUE
+                step_k = step_k + 1
+            ENDIF
+    ENDSWITCH
+ENDSUB
+
+FUNC Factory() AS INTEGER
+    IF LEN(steps) > 0 THEN
+        Build()
+        RETURN TRUE
+    ENDIF
+    DIM col$ AS STRING = PartOfKind$("collector")
+    IF col$ = "" THEN
+        note$ = "no collector in the task"
+        done = TRUE
+        RETURN FALSE
+    ENDIF
+    IF NOT EKECON.UNLOCKED(col$) THEN
+        DIM n AS INTEGER = Buyable(Needed(col$))
+        IF n > 0 ANDALSO mode$ <> "depot" THEN
+            QueueBuy(n)
+            RETURN TRUE
+        ENDIF
+        RETURN Sweep()
+    ENDIF
+    Mark("unlocked")
+    IF MAP.SIZE(layout) = 0 ORELSE (at_frame MOD 120 = 0 ANDALSO EKECON.MONEY() < layout{"cost"}) THEN layout = Layout()
+    IF MAP.SIZE(layout) = 0 THEN
+        note$ = "no place for a collector with a path to a depot"
+        done = TRUE
+        RETURN FALSE
+    ENDIF
+    IF EKECON.MONEY() < layout{"cost"} ORELSE mode$ = "depot" THEN RETURN Sweep()
+    layout = Layout()
+    Mark("building")
+    MakeSteps()
+    Build()
+    RETURN TRUE
+ENDFUNC
+
+FUNC HoldPlan() AS INTEGER
+    DIM pose AS MAP = view{"pose"}
+    IF NOT MAP.EXISTS(opts, "yaw") THEN
+        DIM dims AS ARRAY = EKFIELD.DIMS()
+        DIM cx AS DOUBLE = dims[3] + dims[0] * dims[2] / 2
+        DIM cz AS DOUBLE = dims[4] + dims[1] * dims[2] / 2
+        opts{"yaw"} = Heading(cx - pose{"pos"}[0], cz - pose{"pos"}[2])
+    ENDIF
+    DIM pitch AS DOUBLE = -ATAN(EYE / (opts{"ahead"} ?? 1.2))
+    Look(opts{"yaw"}, pitch)
+    DIM settled AS INTEGER = ABS(Wrap(opts{"yaw"} - pose{"yaw"})) < 0.01 ANDALSO ABS(pitch - pose{"pitch"}) < 0.01
+    IF settled THEN
+        held = held + 1
+        out_left = TRUE
+    ENDIF
+    note$ = "hold " + STR$(held)
+    IF held >= (opts{"frames"} ?? 300) THEN done = TRUE
+    RETURN NOT done
+ENDFUNC
+
+' ----------------------------------------------------------- the frame
+
+' The input of frame f: {"keys", "left", "right", "mouse", "turn", "tilt", "debug"}.
+EXPORT FUNC ACT(f AS INTEGER) AS MAP
+    at_frame = f
+    out_keys = []
+    out_left = FALSE
+    steer = FALSE
+    IF MAP.SIZE(view) = 0 THEN THROW "EKBOT.ACT: SEE the screen first"
+    IF LEN(queue) > 0 THEN
+        DIM q AS MAP = queue[0]
+        queue = DROP(1, queue)
+        out_keys = q{"keys"}
+        note$ = "shop keys " + JOIN(out_keys, " ")
+    ELSEIF NOT done THEN
+        SWITCH plan$
+            CASE "hold"
+                DIM going AS INTEGER = HoldPlan()
+            CASE "sweep"
+                IF NOT Sweep() THEN
+                    done = TRUE
+                    Mark("swept")
+                ENDIF
+            CASE "shop"
+                DIM n AS INTEGER = Buyable(opts{"only"} ?? [])
+                IF n > 0 THEN
+                    QueueBuy(n)
+                ELSE
+                    note$ = "nothing to buy"
+                    IF opts{"until_none"} ?? TRUE THEN done = TRUE
+                ENDIF
+            CASE "finish"
+                IF EKCMD.STATUS(){"finished"} THEN
+                    done = TRUE
+                    Mark("finished")
+                ELSE
+                    DIM nb AS INTEGER = 0
+                    IF mode$ <> "depot" THEN nb = Buyable(opts{"only"} ?? [])
+                    IF nb > 0 THEN
+                        QueueBuy(nb)
+                    ELSEIF NOT Sweep() THEN
+                        note$ = "nothing left to sweep"
+                    ENDIF
+                ENDIF
+            CASE "factory"
+                DIM busy AS INTEGER = Factory()
+            DEFAULT
+                THROW "EKBOT.PLAN: unknown plan " + plan$
+        ENDSWITCH
+    ENDIF
+    DIM turn AS DOUBLE = 0
+    DIM tilt AS DOUBLE = 0
+    IF steer THEN
+        DIM pose AS MAP = view{"pose"}
+        DIM px AS INTEGER = ROUND(CLAMP(Wrap(pose{"yaw"} - want_yaw), -MAX_TURN, MAX_TURN) / tune{"mouse_turn"})
+        DIM py AS INTEGER = ROUND(CLAMP(want_pitch - pose{"pitch"}, -MAX_TILT, MAX_TILT) / tune{"mouse_tilt"})
+        mouse = [mouse[0] + px, mouse[1] - py]
+        turn = px * tune{"mouse_turn"}
+        tilt = py * tune{"mouse_tilt"}
+    ENDIF
+    RETURN {"keys": out_keys + "", "left": out_left, "right": TRUE, "mouse": mouse + 0, "turn": turn, "tilt": tilt, "debug": plan$ + "/" + mode$ + ": " + note$}
+ENDFUNC
+
+' done, the frames at which milestones were reached, the layout built.
+EXPORT FUNC STATUS() AS MAP
+    RETURN {"done": done, "marks": Copy(marks), "layout": Copy(layout), "note": note$, "mode": mode$, "skipped": MAP.SIZE(skipped)}
+ENDFUNC
+
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks})
+ENDFUNC
+
+EXPORT SUB RESTORE(s AS MAP)
+    DIM c AS MAP = Copy(s)
+    plan$ = c{"plan"}
+    opts = c{"opts"}
+    mode$ = c{"mode"}
+    mouse = c{"mouse"}
+    queue = c{"queue"}
+    spots = c{"spots"}
+    spot_k = c{"spot_k"}
+    spot_frames = c{"spot_frames"}
+    skipped = c{"skipped"}
+    held = c{"held"}
+    layout = c{"layout"}
+    steps = c{"steps"}
+    step_k = c{"step_k"}
+    step_t = c{"step_t"}
+    earned0 = c{"earned0"}
+    done = c{"done"}
+    note$ = c{"note"}
+    marks = c{"marks"}
+    view = {}
+    tune = EKINPUT.TUNING()
+ENDSUB

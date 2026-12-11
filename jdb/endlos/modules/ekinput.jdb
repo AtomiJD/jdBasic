@@ -215,7 +215,7 @@ EXPORT FUNC TRANSLATE(frame AS INTEGER, player AS INTEGER, dev AS MAP, aim AS MA
             IF went_down THEN s{"hint"} = "choose a part with 1..9"
         ELSEIF part_kinds[FIND_IN_ARRAY(part_ids, s{"part"})] = "belt" THEN
             IF went_down ANDALSO hit THEN s{"drag"} = [aim{"u"}, aim{"v"}, aim{"u"}, aim{"v"}]
-            IF down ANDALSO hit ANDALSO LEN(s{"drag"}) = 4 THEN s{"drag"} = [s{"drag"}[0], s{"drag"}[1], aim{"u"}, aim{"v"}]
+            IF hit ANDALSO (down ORELSE s{"use"}) ANDALSO LEN(s{"drag"}) = 4 THEN s{"drag"} = [s{"drag"}[0], s{"drag"}[1], aim{"u"}, aim{"v"}]
             IF NOT down ANDALSO s{"use"} ANDALSO LEN(s{"drag"}) = 4 THEN
                 DIM d AS ARRAY = s{"drag"}
                 cmds = APPEND(cmds, BELT_LINE(s{"part"}, d[0], d[1], d[2], d[3], s{"rot"}, player, frame))
@@ -247,6 +247,17 @@ EXPORT FUNC UI(player AS INTEGER) AS MAP
     DIM s AS MAP = Sheet(player)
     RETURN {"build_mode": s{"build_mode"}, "part": s{"part"}, "rot": s{"rot"}, "view": s{"view"}, "shop": s{"shop"}, "drag": Copy(s{"drag"}), "hint": s{"hint"}, "upgrades": Copy(upgrade_ids), "parts": Copy(part_ids)}
 ENDFUNC
+
+' The presentation state of every player (keys seen last frame, build
+' mode, part, rotation, view, shop, drag, mouse anchor), for a loop that
+' saves and resumes itself.
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy(sheets)
+ENDFUNC
+
+EXPORT SUB RESTORE(s AS MAP)
+    sheets = Copy(s)
+ENDSUB
 
 ' The binding table, for a help overlay or rebinding.
 EXPORT FUNC BINDINGS_TABLE() AS MAP

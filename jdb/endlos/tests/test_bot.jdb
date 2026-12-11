@@ -1,0 +1,205 @@
+' test_bot.jdb - the acceptance runs of the core played by EKBOT through
+' the input: every command comes from keys and mouse buttons fed to TAPE,
+' read by EKINPUT in EKHEAD's frame loop; the bot applies nothing itself.
+'   phase 5   the tool held 300 frames: the load grows by what the field
+'             loses and never exceeds the capacity
+'   phase 6   into the depot: the load goes to 0 and the money rises by
+'             units x value; the broom bought through the shop sets the
+'             radius to 0.6
+'   phase 10  the factory plan builds a collector and its belts to a depot
+'             and the money rises afterwards with no input at all
+'   phase 12  finish clears check-mini to 100 %
+'   save      saved at 50 %, loaded and played on: the same end hash as
+'             the run without a break
+' Prints the frames each plan needed.
+'
+'   cd jdb/endlos && jdBasic tests/test_bot.jdb
+
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT
+
+DIM MINI$ AS STRING = "tasks/check-mini.json"
+DIM BROOM$ AS STRING = "tasks/check-a.json"
+DIM SAVE$ AS STRING = "tests/out/bot_half.json"
+DIM LOOP$ AS STRING = "tests/out/bot_half_loop.json"
+DIM LIMIT AS INTEGER = 20000
+DIM IDLE AS INTEGER = 600
+
+DIM mini AS MAP = EKSCRIPT.TASK(MINI$)
+DIM frames_of AS MAP = {}
+
+FUNC Carried() AS DOUBLE
+    RETURN SUM(EKCMD.PLAYER(0){"inventory"})
+ENDFUNC
+
+FUNC Worth(cargo AS ARRAY) AS DOUBLE
+    RETURN SUM(cargo * EKECON.VALUES())
+ENDFUNC
+
+' One frame as a human plays it: the bot sees the screen, gives its input,
+' the loop runs the frame.
+FUNC Play() AS MAP
+    EKBOT.SEE(EKHEAD.VIEW())
+    DIM act AS MAP = EKBOT.ACT(EKHEAD.FRAME() + 1)
+    EKHEAD.FEED(act)
+    EKHEAD.PLAY()
+    RETURN act
+ENDFUNC
+
+' The commands of the last frame, by kind.
+FUNC Applied(kind$ AS STRING) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM a AS VARIANT
+    FOR EACH a IN EKHEAD.LAST(){"applied"}
+        IF a{"cmd"}{"cmd"} = kind$ THEN n = n + 1
+    NEXT a
+    RETURN n
+ENDFUNC
+
+FUNC PlayUntilDone() AS INTEGER
+    DIM f0 AS INTEGER = EKHEAD.FRAME()
+    DIM act AS MAP
+    DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKHEAD.FRAME() - f0 < LIMIT
+        act = Play()
+    LOOP
+    RETURN EKHEAD.FRAME() - f0
+ENDFUNC
+
+EKCMD.CHECKPOINTS(0)
+
+' ------------------------------------------------------------- phase 5
+TESTKIT.SUITE("phase 5: the tool held 300 frames")
+EKHEAD.INIT(mini, 1)
+EKBOT.PLAN("sweep", {"depot": FALSE})
+DIM cap AS DOUBLE = EKCMD.PLAYER(0){"tool"}{"capacity"}
+DIM field0 AS DOUBLE = SUM(EKFIELD.AMOUNT())
+DIM held AS INTEGER = 0
+DIM worst AS DOUBLE = 0
+DIM most AS DOUBLE = 0
+DIM uses AS INTEGER = 0
+DIM act AS MAP
+DO WHILE held < 300 ANDALSO EKHEAD.FRAME() < LIMIT
+    act = Play()
+    IF act{"left"} THEN held = held + 1
+    uses = uses + Applied("use_tool")
+    worst = MAX([worst, ABS(Carried() - (field0 - SUM(EKFIELD.AMOUNT())))])
+    most = MAX([most, Carried()])
+LOOP
+frames_of{"hold 300"} = EKHEAD.FRAME()
+TESTKIT.EQ(held, 300, "the left button was held 300 frames")
+TESTKIT.ISTRUE(uses >= 250, "EKINPUT made the use_tool commands (" + STR$(uses) + ")")
+TESTKIT.NEAR(worst, 0, 0.000001, "every frame: the load is what the field lost")
+TESTKIT.ISTRUE(most <= cap + 0.000001, "the load never exceeds the capacity")
+TESTKIT.NEAR(most, cap, 0.000001, "the load reached the capacity")
+
+' ------------------------------------------------------------- phase 6
+TESTKIT.SUITE("phase 6: into the depot")
+EKBOT.PLAN("sweep", {})
+DIM cargo AS ARRAY = EKCMD.PLAYER(0){"inventory"}
+DIM money0 AS DOUBLE = EKECON.MONEY()
+DIM f0 AS INTEGER = EKHEAD.FRAME()
+DIM delivers AS INTEGER = 0
+DO WHILE Carried() > 0 ANDALSO EKHEAD.FRAME() - f0 < LIMIT
+    act = Play()
+    delivers = delivers + Applied("deliver")
+LOOP
+frames_of{"to depot"} = EKHEAD.FRAME() - f0
+TESTKIT.EQ(Carried(), 0, "the load is gone")
+TESTKIT.ISTRUE(delivers >= 1, "the loop delivered as the player walked in")
+TESTKIT.ISTRUE(EKHEAD.DEPOT_AT$(EKHEAD.POSE(){"pos"}[0], EKHEAD.POSE(){"pos"}[2]) <> "", "the player stands in the depot")
+TESTKIT.NEAR(EKECON.MONEY() - money0, Worth(cargo), 0.000001, "money = units x value")
+
+TESTKIT.SUITE("phase 6: the broom from the shop")
+EKHEAD.INIT(EKSCRIPT.TASK(BROOM$), 1)
+TESTKIT.NE(EKCMD.PLAYER(0){"tool"}{"radius"}, 0.6, "the tool is not the broom yet")
+EKBOT.PLAN("finish", {"only": ["up-broom"]})
+f0 = EKHEAD.FRAME()
+DIM buys AS INTEGER = 0
+DO WHILE NOT EKECON.OWNED("up-broom") ANDALSO EKHEAD.FRAME() - f0 < 60000
+    act = Play()
+    buys = buys + Applied("buy")
+LOOP
+frames_of{"broom"} = EKHEAD.FRAME() - f0
+TESTKIT.ISTRUE(EKECON.OWNED("up-broom"), "the broom is bought")
+TESTKIT.EQ(buys, 1, "with one buy command from the shop keys")
+TESTKIT.NEAR(EKCMD.PLAYER(0){"tool"}{"radius"}, 0.6, 0.000001, "radius = 0.6")
+
+' ------------------------------------------------------------- phase 10
+TESTKIT.SUITE("phase 10: a factory by keys and mouse")
+EKHEAD.INIT(mini, 1)
+EKBOT.PLAN("factory", {})
+DIM factory_frames AS INTEGER = PlayUntilDone()
+frames_of{"factory"} = factory_frames
+DIM st AS MAP = EKBOT.STATUS()
+DIM lay AS MAP = st{"layout"}
+TESTKIT.ISTRUE(MAP.EXISTS(st{"marks"}, "earns"), "the chain earns: " + st{"note"})
+DIM parts AS ARRAY = EKBUILD.PARTS()
+DIM n_col AS INTEGER = 0
+DIM n_belt AS INTEGER = 0
+DIM p AS VARIANT
+FOR EACH p IN parts
+    IF p{"kind"} = "collector" THEN n_col = n_col + 1
+    IF p{"kind"} = "belt" THEN n_belt = n_belt + 1
+NEXT p
+TESTKIT.EQ(n_col, 1, "one collector")
+TESTKIT.EQ(n_belt, lay{"belts"} ?? -1, "every belt of the planned line")
+DIM refused AS INTEGER = 0
+DIM ev AS VARIANT
+FOR EACH ev IN EKCMD.EVENTS_SINCE(st{"marks"}{"building"} ?? 0)
+    IF ev{"kind"} = "refused" THEN refused = refused + 1
+NEXT ev
+TESTKIT.EQ(refused, 0, "no build command was refused")
+DIM idle_money AS DOUBLE = EKECON.MONEY()
+DIM idle_log AS INTEGER = EKCMD.LOG_SIZE()
+DIM idle_cmds AS INTEGER = 0
+DIM k AS INTEGER
+FOR k = 1 TO IDLE
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + LEN(EKHEAD.LAST(){"applied"})
+NEXT k
+TESTKIT.EQ(idle_cmds, 0, "no input, no command")
+TESTKIT.EQ(EKCMD.LOG_SIZE(), idle_log, "the log did not grow")
+TESTKIT.ISTRUE(EKECON.MONEY() > idle_money, "the money rose by itself: " + STR$(idle_money) + " -> " + STR$(EKECON.MONEY()))
+
+' ------------------------------------------------------------- phase 12
+TESTKIT.SUITE("phase 12: finish on check-mini")
+EKHEAD.INIT(mini, 1)
+EKBOT.PLAN("finish", {})
+frames_of{"finish"} = PlayUntilDone()
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "the task is finished")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), 1, 0.000001, "progress 100 %")
+DIM straight$ AS STRING = EKCMD.WORLD_HASH()
+DIM straight_frame AS INTEGER = EKHEAD.FRAME()
+
+' ------------------------------------------------------------- save
+TESTKIT.SUITE("saved at 50 %, loaded, played on")
+EKCMD.CHECKPOINTS(600)
+EKHEAD.INIT(mini, 1)
+EKBOT.PLAN("finish", {})
+DO WHILE EKFIELD.PROGRESS() < 0.5 ANDALSO EKHEAD.FRAME() < LIMIT
+    act = Play()
+LOOP
+DIM half_frame AS INTEGER = EKHEAD.FRAME()
+TESTKIT.ISTRUE(EKSAVE.WRITE(SAVE$), "saved at frame " + STR$(half_frame))
+TXTWRITER LOOP$, JSON.STRINGIFY$({"loop": EKHEAD.SNAPSHOT(), "bot": EKBOT.SNAPSHOT()})
+EKHEAD.INIT(mini, 1)
+TESTKIT.ISTRUE(EKSAVE.READ(SAVE$), "loaded: " + EKSAVE.LAST_ERROR$())
+TESTKIT.EQ(EKCMD.STATUS(){"frame"}, half_frame, "the world is back at the frame of the save")
+DIM side AS MAP = JSON.PARSE(TXTREADER$(LOOP$))
+EKHEAD.RESTORE(side{"loop"})
+EKBOT.RESTORE(side{"bot"})
+DIM rest AS INTEGER = PlayUntilDone()
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "finished after the load")
+TESTKIT.EQ(EKHEAD.FRAME(), straight_frame, "on the same frame as straight through")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "the same end hash as straight through")
+
+TESTKIT.SUITE("loaded with a fresh bot and camera from the save")
+EKHEAD.INIT(mini, 1)
+TESTKIT.ISTRUE(EKSAVE.READ(SAVE$), "loaded again")
+EKHEAD.FROM_WORLD()
+EKBOT.PLAN("finish", {})
+DIM fresh_rest AS INTEGER = PlayUntilDone()
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "finished from the save alone (" + STR$(fresh_rest) + " frames after the load)")
+
+PRINT "frames per plan: "; JSON.STRINGIFY$(frames_of); " save at "; half_frame; ", "; rest; " frames after the load"
+PRINT TESTKIT.REPORT()
