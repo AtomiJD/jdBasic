@@ -1153,7 +1153,7 @@ Description: Idempotent. Wakes any tail reader parked in its poll loop within ~5
 
 [FILE.STREAM_LINES]
 Syntax: FILE.STREAM_LINES(path$, ch [, capacity])
-Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch`. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Interp-only.
+Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch` by the channel's policy, as CHAN.SEND does: "block" waits for room, "latest" and "ring" drop the oldest line and count it in CHAN.DROPPED. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Interp-only.
 
 [FILE.STREAM_TAIL]
 Syntax: FILE.STREAM_TAIL(path$, ch [, capacity])

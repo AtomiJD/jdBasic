@@ -5390,7 +5390,7 @@ ASYNC FUNC is usable from any other.
 | `FILE.READLINE$(handle)` | `handle → STRING` | Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed. |
 | `FILE.AT_EOF(handle)` | `handle → BOOLEAN` | Non-tail: true after the last line. Tail: only true once `FILE.CLOSE` has been called. |
 | `FILE.CLOSE(handle)` | `handle` | Idempotent. Wakes any tail reader within ~50ms. |
-| `FILE.STREAM_LINES(path$, ch [, cap])` | `STRING, channel handle` | Spawns a producer thread that reads `path$` line by line and pushes each line into `ch`. Closes `ch` when the file is exhausted (or when the consumer closes it from outside). Returns the channel handle for chaining. |
+| `FILE.STREAM_LINES(path$, ch [, cap])` | `STRING, channel handle` | Spawns a producer thread that reads `path$` line by line and pushes each line into `ch` by the channel's policy, as `CHAN.SEND` does: `"block"` waits for room, `"latest"` and `"ring"` drop the oldest line without waiting and count it in `CHAN.DROPPED`. Closes `ch` when the file is exhausted (or when the consumer closes it from outside). Returns the channel handle for chaining. |
 | `FILE.STREAM_TAIL(path$, ch [, cap])` | `STRING, channel handle` | Like `STREAM_LINES` but follows growth. Stops when the consumer closes the channel. |
 
 ```basic

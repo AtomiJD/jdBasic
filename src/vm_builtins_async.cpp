@@ -365,7 +365,8 @@ void VM::register_async_builtins() {
     // the consumer closes it from outside, which cancels the read).
     //
     // The user supplies the channel so they own its lifetime. Pass an
-    // already-open channel - capacity decides backpressure.
+    // already-open channel - its policy decides whether a full channel makes
+    // the producer wait ("block") or lets the oldest line go.
     auto file_pump_lines = [](int64_t ch_handle, std::string path, bool tail) {
         auto ch = chan_lookup(ch_handle);
         if (!ch) return; // gone already
@@ -406,6 +407,16 @@ void VM::register_async_builtins() {
                     if (!line.empty() && line.back() == '\r') line.pop_back();
 
                     std::unique_lock<std::mutex> lock(ch->mtx);
+                    if (ch->policy != ChanPolicy::Block) {
+                        if (ch->closed.load()) break;
+                        while (ch->buffer.size() >= (size_t)ch->capacity) {
+                            ch->buffer.pop_front();
+                            ++ch->dropped;
+                        }
+                        ch->buffer.push_back(Value::make_string(line));
+                        ch->cv_recv.notify_one();
+                        continue;
+                    }
                     ch->cv_send.wait(lock, [&]() {
                         return (ch->capacity == 0) ||
                                (ch->buffer.size() < (size_t)ch->capacity) ||
