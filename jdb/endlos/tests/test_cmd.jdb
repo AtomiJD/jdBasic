@@ -618,4 +618,61 @@ TESTKIT.ISTRUE(EKECON.MONEY() > before_money, "and pays for what was placed")
 TESTKIT.EQ(JSON.STRINGIFY$(EKECON.INVENTORY(0)), JSON.STRINGIFY$(held_before), "the load stays, the stock is empty")
 TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(0, "north"), "then there is nothing more to deliver")
 
+TESTKIT.SUITE("ZONE_AT is the deliver rule")
+DIM zone_tasks AS ARRAY = ["tasks/check-a.json", "tasks/check-b.json", "tasks/check-mini.json", "tasks/showcase-snow.json"]
+DIM zt AS VARIANT
+FOR EACH zt IN zone_tasks
+    DIM zone_task AS MAP = EKSCRIPT.TASK(zt)
+    EKCMD.INIT(zone_task, 1)
+    DIM zf AS INTEGER = 1
+    DIM n_points AS INTEGER = 0
+    DIM n_inside AS INTEGER = 0
+    DIM wrong$ AS STRING = ""
+    DIM zd AS VARIANT
+    FOR EACH zd IN zone_task{"depots"}
+        DIM hx AS DOUBLE = zd{"size"}[0] / 2
+        DIM hz AS DOUBLE = zd{"size"}[2] / 2
+        DIM xs AS ARRAY = [-hx - 0.5, -hx - EPS, -hx, -hx + EPS, -hx / 2, 0, hx / 2, hx - EPS, hx, hx + EPS, hx + 0.5]
+        DIM zs AS ARRAY = [-hz - 0.5, -hz - EPS, -hz, -hz + EPS, -hz / 2, 0, hz / 2, hz - EPS, hz, hz + EPS, hz + 0.5]
+        DIM ox AS VARIANT
+        DIM oz AS VARIANT
+        FOR EACH ox IN xs
+            FOR EACH oz IN zs
+                DIM px AS DOUBLE = zd{"position"}[0] + ox
+                DIM pz AS DOUBLE = zd{"position"}[2] + oz
+                DIM walked$ AS STRING = EKCMD.APPLY({"cmd": "walk", "player": 0, "frame": zf, "pos": [px, 0.0, pz], "yaw": 0.0, "pitch": 0.0})
+                DIM named$ AS STRING = EKCMD.ZONE_AT(px, pz)
+                DIM said$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": zf, "depot": zd{"id"}})
+                DIM taken AS INTEGER = NOT STARTSWITH(said$, "not in depot zone")
+                n_points = n_points + 1
+                IF taken THEN n_inside = n_inside + 1
+                IF walked$ <> "" ORELSE (taken ANDALSO named$ = "") ORELSE (NOT taken ANDALSO named$ = zd{"id"}) THEN wrong$ = wrong$ + " " + zd{"id"} + "@" + STR$(px) + "," + STR$(pz) + "(" + walked$ + said$ + ")"
+                IF named$ <> "" ANDALSO named$ <> zd{"id"} THEN
+                    IF STARTSWITH(EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": zf, "depot": named$}), "not in depot zone") THEN wrong$ = wrong$ + " " + named$ + "@" + STR$(px) + "," + STR$(pz)
+                ENDIF
+            NEXT oz
+        NEXT ox
+        EKCMD.TICK(zf)
+        zf = zf + 1
+    NEXT zd
+    TESTKIT.EQ(wrong$, "", zt + ": ZONE_AT and deliver agree on " + STR$(n_points) + " points around " + STR$(LEN(zone_task{"depots"})) + " depots, edges included")
+    TESTKIT.EQ(n_inside, LEN(zone_task{"depots"}) * 49, zt + ": 7 x 7 of the 11 x 11 points of each are inside, the edges among them")
+NEXT zt
+EKCMD.INIT(EKSCRIPT.TASK(TINY$), 1)
+TESTKIT.EQ(EKCMD.ZONE_AT(1000, 1000), "", "far away no zone")
+DIM two_depots AS MAP = EKSCRIPT.TASK(TINY$)
+two_depots{"depots"} = [{"id": "west", "position": [3, 0, 0], "size": [2, 2, 2]}, {"id": "east", "position": [4, 0, 0], "size": [2, 2, 2]}]
+EKCMD.INIT(two_depots, 1)
+DIM ov AS VARIANT
+DIM ov_frame AS INTEGER = 1
+FOR EACH ov IN [[2.5, "west"], [3.5, "west"], [4.0, "west"], [4.0001, "east"], [4.5, "east"], [5.0, "east"], [5.0001, ""]]
+    DIM ov_walk$ AS STRING = EKCMD.APPLY({"cmd": "walk", "player": 0, "frame": ov_frame, "pos": [ov[0], 0.0, 0.5], "yaw": 0.0, "pitch": 0.0})
+    TESTKIT.EQ(EKCMD.ZONE_AT(ov[0], 0.5), ov[1], "overlapping depots: at x = " + STR$(ov[0]) + " ZONE_AT names " + IIF(ov[1] = "", "none", ov[1]))
+    DIM ov_west$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": ov_frame, "depot": "west"})
+    DIM ov_east$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": ov_frame, "depot": "east"})
+    TESTKIT.EQARRAY([STARTSWITH(ov_west$, "not in depot zone"), STARTSWITH(ov_east$, "not in depot zone")], [ov[1] <> "west", ov[1] <> "east"], "  and a deliver is accepted there only at that depot")
+    EKCMD.TICK(ov_frame)
+    ov_frame = ov_frame + 1
+NEXT ov
+
 PRINT TESTKIT.REPORT()

@@ -14,16 +14,41 @@
 '   IF NOT EKSAVE.WRITE(path$) THEN PRINT EKSAVE.LAST_ERROR$()
 '   EKCMD.INIT(task, 1)
 '   IF EKSAVE.READ(path$) THEN frame = EKSAVE.FRAME() + 1 ELSE PRINT EKSAVE.LAST_ERROR$()
+'
+' A file is written under a temporary name and then renamed over the old
+' one, so a crash while writing leaves the last good file as it was. The
+' save carries the task's rules (all but title, look and sound): a save
+' whose task file has changed since is refused with the first changed
+' places, unless the only changes are keys the save does not know (new
+' defaults), which load. Saves of version 2 load as before.
+'
+' Autosave, for the loop: every frame after EKCMD.TICK
+'   wrote = EKSAVE.AUTOSAVE_TICK(folder$)      ' writes after 60 s of play since the last
+' and on quit
+'   ok = EKSAVE.AUTOSAVE(folder$)
+' Autosaves rotate over autosave_1.json .. autosave_3.json in folder$; each
+' write replaces the oldest of the three. EKSAVE.LIST(folder$) describes every
+' save in a folder for a load menu, newest first; EKSAVE.NEWEST(folder$, id$)
+' is the newest good save of a task ("" for none).
 
 EXPORT MODULE EKSAVE
 IMPORT EKFIELD, EKECON, EKFAB, EKBUILD, EKCMD
 
 DIM SAVE_FORMAT$ AS STRING = "endlos-save"
-DIM SAVE_VERSION AS INTEGER = 2
+DIM SAVE_VERSION AS INTEGER = 3
+DIM VERSIONS_READ AS ARRAY = [2, 3]
 DIM PARTS_NEEDED AS ARRAY = ["field", "econ", "fab", "build", "cmd"]
+DIM LOOKS_ONLY AS ARRAY = ["title", "look", "sound"]
+DIM AUTO_SLOTS AS INTEGER = 3
+DIM AUTO_EVERY AS INTEGER = 3600
+DIM FPS AS INTEGER = 60
 
 DIM last_error$ AS STRING = ""
 DIM saved_frame AS INTEGER = 0
+DIM write_seq AS INTEGER = 0
+DIM auto_dir$ AS STRING = ""
+DIM auto_seq AS INTEGER = -1
+DIM auto_from AS INTEGER = 0
 
 ' SHA-256 over the canonical JSON of everything but the check itself: a
 ' file cut short or edited by hand no longer matches.
@@ -63,24 +88,113 @@ EXPORT FUNC WRITE(path$ AS STRING) AS INTEGER
     ENDIF
     body{"log"} = entries
     body{"hash"} = EKCMD.WORLD_HASH()
+    body{"task"} = Rules(EKCMD.TASK())
+    body{"title"} = EKCMD.TASK(){"title"} ?? ""
+    body{"progress"} = EKFIELD.PROGRESS()
+    body{"play_seconds"} = st{"frame"} / FPS
+    body{"seq"} = write_seq
     body{"check"} = Checksum$(body)
+    DIM tmp$ AS STRING = path$ + ".tmp"
     TRY
-        TXTWRITER path$, JSON.STRINGIFY$(body)
+        TXTWRITER tmp$, JSON.STRINGIFY$(body)
     CATCH
         RETURN Fail("cannot write " + path$ + ": " + ERRMSG$)
     ENDTRY
+    DIM moved AS INTEGER = FALSE
+    TRY
+        moved = FILE.MOVE(tmp$, path$, TRUE)
+    CATCH
+        moved = FALSE
+    ENDTRY
+    IF NOT moved THEN RETURN Fail("cannot write " + path$ + ": the finished file could not replace the old one")
     saved_frame = st{"frame"}
     RETURN TRUE
+ENDFUNC
+
+' The task without what only changes its look.
+FUNC Rules(t AS MAP) AS MAP
+    DIM out AS MAP = {}
+    DIM key$ AS STRING
+    FOR EACH key$ IN MAP.KEYS(t)
+        IF FIND_IN_ARRAY(LOOKS_ONLY, key$) < 0 THEN out{key$} = t{key$}
+    NEXT key$
+    RETURN JSON.PARSE(JSON.STRINGIFY$(out))
+ENDFUNC
+
+FUNC Shown$(v AS VARIANT)
+    IF ISNONE(v) THEN RETURN "nothing"
+    DIM s$ AS STRING = JSON.STRINGIFY$(v)
+    IF LEN(s$) > 40 THEN s$ = LEFT$(s$, 37) + "..."
+    RETURN s$
+ENDFUNC
+
+' The places where the saved rules (was) and the running task's (fresh) differ, as
+' [path, kind]: kind "added" for a key only the running task has, else "changed".
+' List items with an id are named by it.
+FUNC RulesDiff(was AS VARIANT, fresh AS VARIANT, path$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM key$ AS STRING
+    DIM k AS INTEGER
+    IF ISMAP(was) ANDALSO ISMAP(fresh) THEN
+        FOR EACH key$ IN MAP.KEYS(fresh)
+            DIM sub$ AS STRING = IIF(path$ = "", key$, path$ + "." + key$)
+            IF NOT MAP.EXISTS(was, key$) THEN
+                out = APPEND(out, [[sub$, "added", ""]])
+            ELSE
+                DIM inner AS ARRAY = RulesDiff(was{key$}, fresh{key$}, sub$)
+                FOR k = 0 TO LEN(inner) - 1
+                    out = APPEND(out, [inner[k]])
+                NEXT k
+            ENDIF
+        NEXT key$
+        FOR EACH key$ IN MAP.KEYS(was)
+            IF NOT MAP.EXISTS(fresh, key$) THEN out = APPEND(out, [[IIF(path$ = "", key$, path$ + "." + key$), "changed", Shown$(was{key$}) + " -> nothing"]])
+        NEXT key$
+        RETURN out
+    ENDIF
+    IF ISARR(was) ANDALSO ISARR(fresh) ANDALSO LEN(was) = LEN(fresh) THEN
+        FOR k = 0 TO LEN(fresh) - 1
+            DIM name$ AS STRING = STR$(k)
+            IF ISMAP(fresh[k]) THEN
+                IF ISSTR(fresh[k]{"id"} ?? 0) THEN name$ = fresh[k]{"id"}
+            ENDIF
+            DIM inner2 AS ARRAY = RulesDiff(was[k], fresh[k], path$ + "[" + name$ + "]")
+            DIM j AS INTEGER
+            FOR j = 0 TO LEN(inner2) - 1
+                out = APPEND(out, [inner2[j]])
+            NEXT j
+        NEXT k
+        RETURN out
+    ENDIF
+    IF EKCMD.CANON$(was) <> EKCMD.CANON$(fresh) THEN out = APPEND(out, [[path$, "changed", Shown$(was) + " -> " + Shown$(fresh)]])
+    RETURN out
+ENDFUNC
+
+' "" when the saved rules fit the running task, else what changed.
+FUNC TaskVerdict$(body AS MAP)
+    IF (body{"version"} ?? 0) < 3 THEN RETURN ""
+    IF NOT ISMAP(body{"task"} ?? 0) THEN RETURN "save: task missing"
+    DIM diffs AS ARRAY = RulesDiff(body{"task"}, Rules(EKCMD.TASK()), "")
+    DIM told AS ARRAY = []
+    DIM d AS VARIANT
+    FOR EACH d IN diffs
+        IF d[1] = "changed" ANDALSO LEN(told) < 3 THEN told = APPEND(told, d[0] + " " + d[2])
+    NEXT d
+    IF LEN(told) = 0 THEN RETURN ""
+    DIM more$ AS STRING = ""
+    DIM n_changed AS INTEGER = 0
+    FOR EACH d IN diffs
+        IF d[1] = "changed" THEN n_changed = n_changed + 1
+    NEXT d
+    IF n_changed > LEN(told) THEN more$ = " and " + STR$(n_changed - LEN(told)) + " more"
+    RETURN "save is for another version of task " + (body{"task_id"} ?? "?") + ": " + JOIN(told, "; ") + more$
 ENDFUNC
 
 ' The reason a parsed save cannot be restored into the running world, "" when it can.
 EXPORT FUNC VERDICT$(body AS VARIANT)
     DIM part$ AS STRING
-    IF NOT ISMAP(body) THEN RETURN "not a save: no JSON object"
-    IF (body{"format"} ?? "") <> SAVE_FORMAT$ THEN RETURN "not a save: format is not " + SAVE_FORMAT$
-    IF NOT ISNUM(body{"version"} ?? "") THEN RETURN "not a save: version missing"
-    IF body{"version"} <> SAVE_VERSION THEN RETURN "save version " + STR$(body{"version"}) + ", this game reads " + STR$(SAVE_VERSION)
-    IF (body{"check"} ?? "") <> Checksum$(body) THEN RETURN "save is damaged: checksum does not match"
+    DIM why$ AS STRING = FileVerdict$(body)
+    IF why$ <> "" THEN RETURN why$
     DIM want$ AS STRING = EKCMD.TASK(){"id"} ?? ""
     IF (body{"task_id"} ?? "") <> want$ THEN RETURN "save belongs to task " + (body{"task_id"} ?? "?") + ", not " + want$
     IF (body{"players"} ?? -1) <> EKCMD.PLAYERS() THEN RETURN "save has " + STR$(body{"players"} ?? 0) + " players, the game " + STR$(EKCMD.PLAYERS())
@@ -95,8 +209,116 @@ EXPORT FUNC VERDICT$(body AS VARIANT)
     FOR EACH part$ IN PARTS_NEEDED
         IF NOT ISMAP(body{"snapshots"}{part$} ?? 0) THEN RETURN "save: snapshot " + part$ + " missing"
     NEXT part$
+    RETURN TaskVerdict$(body)
+ENDFUNC
+
+' The reason a parsed file is no save this game can read, without asking
+' the running world.
+FUNC FileVerdict$(body AS VARIANT)
+    IF NOT ISMAP(body) THEN RETURN "not a save: no JSON object"
+    IF (body{"format"} ?? "") <> SAVE_FORMAT$ THEN RETURN "not a save: format is not " + SAVE_FORMAT$
+    IF NOT ISNUM(body{"version"} ?? "") THEN RETURN "not a save: version missing"
+    IF FIND_IN_ARRAY(VERSIONS_READ, body{"version"}) < 0 THEN RETURN "save version " + STR$(body{"version"}) + ", this game reads " + JOIN(VERSIONS_READ, " and ")
+    IF (body{"check"} ?? "") <> Checksum$(body) THEN RETURN "save is damaged: checksum does not match"
     RETURN ""
 ENDFUNC
+
+' Every save in folder$ (*.json), newest first: {"path", "file", "ok",
+' "error", "task_id", "title", "progress" (0..1), "play_seconds",
+' "saved_at" (the file's time, "YYYY-MM-DD hh:mm:ss"), "seq", "frame"}. A damaged or foreign
+' file is listed with ok FALSE and the reason.
+EXPORT FUNC LIST(folder$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM row AS VARIANT
+    FOR EACH row IN FILE.LIST(PATH.JOIN$(folder$, "*.json"), TRUE)
+        DIM name AS STRING = row[0]
+        DIM p$ AS STRING = PATH.JOIN$(folder$, name)
+        DIM e AS MAP = {"path": p$, "file": name, "ok": FALSE, "error": "", "task_id": "", "title": "", "progress": 0, "play_seconds": 0, "saved_at": row[3], "seq": 0, "frame": 0}
+        DIM body AS VARIANT = 0
+        DIM why$ AS STRING = ""
+        TRY
+            body = JSON.PARSE(TXTREADER$(p$))
+        CATCH
+            why$ = "not a save: " + ERRMSG$
+        ENDTRY
+        IF why$ = "" THEN why$ = FileVerdict$(body)
+        IF why$ = "" THEN
+            e{"ok"} = TRUE
+            e{"task_id"} = body{"task_id"} ?? ""
+            e{"title"} = body{"title"} ?? ""
+            e{"progress"} = body{"progress"} ?? 0
+            e{"play_seconds"} = body{"play_seconds"} ?? (body{"frame"} / FPS)
+            e{"seq"} = body{"seq"} ?? 0
+            e{"frame"} = body{"frame"}
+        ELSE
+            e{"error"} = why$
+        ENDIF
+        DIM at AS INTEGER = 0
+        DO WHILE at < LEN(out) ANDALSO Older(e, out[at])
+            at = at + 1
+        LOOP
+        out = Inserted(out, e, at)
+    NEXT row
+    RETURN out
+ENDFUNC
+
+' a before b in the list means a is newer.
+FUNC Older(a AS MAP, b AS MAP) AS INTEGER
+    IF a{"saved_at"} <> b{"saved_at"} THEN RETURN a{"saved_at"} < b{"saved_at"}
+    RETURN a{"seq"} < b{"seq"}
+ENDFUNC
+
+FUNC Inserted(items AS ARRAY, e AS MAP, at AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(items) - 1
+        IF k = at THEN out = APPEND(out, [e])
+        out = APPEND(out, [items[k]])
+    NEXT k
+    IF at >= LEN(items) THEN out = APPEND(out, [e])
+    RETURN out
+ENDFUNC
+
+' The path of the newest good save of task id$ in folder$, "" when there is none.
+EXPORT FUNC NEWEST(folder$ AS STRING, id$ AS STRING) AS STRING
+    DIM e AS VARIANT
+    FOR EACH e IN LIST(folder$)
+        IF e{"ok"} ANDALSO e{"task_id"} = id$ THEN RETURN e{"path"}
+    NEXT e
+    RETURN ""
+ENDFUNC
+
+' Writes the running game over the oldest of the autosave files in folder$
+' (autosave_1.json .. autosave_3.json). TRUE when written.
+EXPORT FUNC AUTOSAVE(folder$ AS STRING) AS INTEGER
+    IF auto_dir$ <> folder$ ORELSE auto_seq < 0 THEN
+        auto_seq = 0
+        DIM e AS VARIANT
+        FOR EACH e IN LIST(folder$)
+            IF STARTSWITH(e{"file"}, "autosave_") ANDALSO e{"seq"} > auto_seq THEN auto_seq = e{"seq"}
+        NEXT e
+        auto_dir$ = folder$
+    ENDIF
+    DIM seq AS INTEGER = auto_seq + 1
+    write_seq = seq
+    DIM ok AS INTEGER = WRITE(PATH.JOIN$(folder$, "autosave_" + STR$((seq - 1) MOD AUTO_SLOTS + 1) + ".json"))
+    write_seq = 0
+    IF ok THEN
+        auto_seq = seq
+        auto_from = EKCMD.STATUS(){"frame"}
+    ENDIF
+    RETURN ok
+ENDFUNC
+
+' For every frame of play: an autosave once 60 s of play (3600 frames) have
+' passed since the last one, the last load or the start. TRUE when it wrote.
+EXPORT FUNC AUTOSAVE_TICK(folder$ AS STRING) AS INTEGER
+    DIM at_frame AS INTEGER = EKCMD.STATUS(){"frame"}
+    IF at_frame < auto_from THEN auto_from = 0
+    IF at_frame - auto_from < AUTO_EVERY THEN RETURN FALSE
+    RETURN AUTOSAVE(folder$)
+ENDFUNC
+
 
 EXPORT FUNC READ(path$ AS STRING) AS INTEGER
     last_error$ = ""
@@ -139,6 +361,7 @@ EXPORT FUNC READ(path$ AS STRING) AS INTEGER
         RETURN Fail(broken$)
     ENDIF
     saved_frame = body{"frame"}
+    auto_from = saved_frame
     RETURN TRUE
 ENDFUNC
 

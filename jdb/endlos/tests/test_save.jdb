@@ -169,8 +169,8 @@ Rejected(OUT_DIR$ + "save_array.json", "not a save: no JSON object", "a JSON arr
 b{"format"} = "other-game"
 Rejected(Edited(b, OUT_DIR$ + "save_format.json"), "not a save: format", "another format")
 b = JSON.PARSE(TXTREADER$(SAVE$))
-b{"version"} = 3
-Rejected(Edited(b, OUT_DIR$ + "save_version.json"), "save version 3, this game reads 2", "a newer version")
+b{"version"} = 4
+Rejected(Edited(b, OUT_DIR$ + "save_version.json"), "save version 4, this game reads 2 and 3", "a newer version")
 b = JSON.PARSE(TXTREADER$(SAVE$))
 MAP.DELETE(b, "version")
 Rejected(Edited(b, OUT_DIR$ + "save_noversion.json"), "not a save: version missing", "no version")
@@ -228,6 +228,185 @@ EKCMD.INIT(t, 2)
 Rejected(OUT_DIR$ + "save_fill.json", "save belongs to task rules-fill, not rules-clear", "the fill save in the clear world")
 TESTKIT.EQ(EKSAVE.WRITE("tests/out/no/such/dir/save.json"), FALSE, "WRITE into a folder that does not exist fails")
 TESTKIT.ISTRUE(STARTSWITH(EKSAVE.LAST_ERROR$(), "cannot write"), "with the reason: " + EKSAVE.LAST_ERROR$())
+
+' ---------------------------------------------------------------- regrow
+TESTKIT.SUITE("regrow: live, replayed and saved across the 60-tick step")
+DIM rg AS MAP = EKSCRIPT.TASK("tests/taskcheck/ok/regrow_slow.json")
+DIM rgp AS MAP = rg{"rule_params"}
+rgp{"rate"} = 0.3
+rg{"rule_params"} = rgp
+DIM rg_cmds AS ARRAY = []
+FOR fno = 5 TO 45 STEP 5
+    rg_cmds = APPEND(rg_cmds, [{"cmd": "use_tool", "player": 0, "frame": fno, "x": 2.5, "z": 0.0}])
+NEXT fno
+FOR fno = 62 TO 122 STEP 5
+    rg_cmds = APPEND(rg_cmds, [{"cmd": "use_tool", "player": 0, "frame": fno, "x": 2.0, "z": 0.5}])
+NEXT fno
+DIM RG_END AS INTEGER = 300
+
+' Plays the regrow commands with a frame in (after, upto], then ticks to upto.
+FUNC RegrowPlay(after AS INTEGER, upto AS INTEGER) AS INTEGER
+    DIM refused AS INTEGER = 0
+    DIM c AS VARIANT
+    FOR EACH c IN rg_cmds
+        IF c{"frame"} > after ANDALSO c{"frame"} <= upto THEN
+            IF EKCMD.APPLY(c) <> "" THEN refused = refused + 1
+        ENDIF
+    NEXT c
+    EKCMD.TICK(upto)
+    RETURN refused
+ENDFUNC
+
+EKCMD.CHECKPOINTS(0)
+EKCMD.INIT(rg, 1)
+TESTKIT.EQ(RegrowPlay(0, RG_END), 0, "the regrow run is refused nothing")
+DIM rg_live$ AS STRING = EKCMD.WORLD_HASH()
+DIM rg_field$ AS STRING = EKFIELD.DIGEST()
+DIM rg_log AS ARRAY = EKCMD.LOG()
+DIM still AS MAP = JSON.PARSE(JSON.STRINGIFY$(rg))
+still{"rule"} = ""
+EKCMD.INIT(still, 1)
+DIM still_refused AS INTEGER = RegrowPlay(0, RG_END)
+TESTKIT.ISTRUE(EKFIELD.DIGEST() <> rg_field$, "regrow changes the field (against the same run without the rule)")
+EKCMD.INIT(rg, 1)
+DIM tick59 AS INTEGER = RegrowPlay(0, 59)
+DIM d59$ AS STRING = JSON.STRINGIFY$(EKFIELD.AMOUNT())
+EKCMD.TICK(60)
+TESTKIT.ISTRUE(JSON.STRINGIFY$(EKFIELD.AMOUNT()) <> d59$, "the 60th tick spreads the field")
+DIM d60$ AS STRING = JSON.STRINGIFY$(EKFIELD.AMOUNT())
+EKCMD.TICK(61)
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.AMOUNT()), d60$, "the 61st does not")
+TESTKIT.EQ(EKCMD.REPLAY(rg, 1, rg_log, RG_END), "", "the log replays")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), rg_live$, "to the live hash")
+DIM rg_at AS VARIANT
+DIM rg_every AS VARIANT
+FOR EACH rg_every IN [0, 50]
+    FOR EACH rg_at IN [59, 60, 61]
+        DIM rg_how$ AS STRING = "saved after tick " + STR$(rg_at) + IIF(rg_every > 0, ", checkpoints every 50", ", whole log")
+        EKCMD.CHECKPOINTS(rg_every)
+        EKCMD.INIT(rg, 1)
+        tick59 = RegrowPlay(0, rg_at)
+        TESTKIT.EQ(EKSAVE.WRITE(OUT_DIR$ + "save_regrow.json"), TRUE, rg_how$ + ": written")
+        EKCMD.INIT(rg, 1)
+        TESTKIT.EQ(EKSAVE.READ(OUT_DIR$ + "save_regrow.json"), TRUE, rg_how$ + ": loaded " + EKSAVE.LAST_ERROR$())
+        tick59 = RegrowPlay(rg_at, RG_END)
+        TESTKIT.EQ(EKCMD.WORLD_HASH(), rg_live$, rg_how$ + ": played on to the live hash")
+    NEXT rg_at
+NEXT rg_every
+EKCMD.CHECKPOINTS(EVERY)
+
+' --------------------------------------------------- the task changed since
+TESTKIT.SUITE("a save of a task that has changed since")
+EKCMD.INIT(t, 2)
+bad = EKSCRIPT.RUN(script, 1, SAVE_AT)
+DIM ch$ AS STRING = OUT_DIR$ + "save_changed.json"
+TESTKIT.EQ(EKSAVE.WRITE(ch$), TRUE, "a save of the task as it is")
+DIM ch_hash$ AS STRING = EKCMD.WORLD_HASH()
+DIM t_price AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+DIM old_price AS DOUBLE = t_price{"parts"}[1]{"price"}
+DIM belt_part AS MAP = t_price{"parts"}[1]
+belt_part{"price"} = old_price + 1
+DIM price_parts AS ARRAY = t_price{"parts"}
+price_parts[1] = belt_part
+t_price{"parts"} = price_parts
+EKCMD.INIT(t_price, 2)
+Rejected(ch$, "save is for another version of task rules-clear: parts[belt].price " + STR$(old_price) + " -> " + STR$(old_price + 1), "the belt's price changed")
+DIM t_look AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+t_look{"title"} = "Ein neuer Titel"
+t_look{"look"} = {"preset": "dusk"}
+EKCMD.INIT(t_look, 2)
+TESTKIT.EQ(EKSAVE.READ(ch$), TRUE, "a new title and look load: " + EKSAVE.LAST_ERROR$())
+TESTKIT.EQ(EKCMD.WORLD_HASH(), ch_hash$, "into the saved world")
+EKCMD.INIT(t, 2)
+DIM ch_body AS MAP = JSON.PARSE(TXTREADER$(ch$))
+DIM ch_task AS MAP = ch_body{"task"}
+MAP.DELETE(ch_task, "refund")
+ch_body{"task"} = ch_task
+TESTKIT.EQ(EKSAVE.READ(Edited(ch_body, OUT_DIR$ + "save_added.json")), TRUE, "a key the save does not know (a new default) loads: " + EKSAVE.LAST_ERROR$())
+EKCMD.INIT(t, 2)
+DIM two_body AS MAP = JSON.PARSE(TXTREADER$(ch$))
+DIM gone$ AS STRING
+FOR EACH gone$ IN ["task", "title", "progress", "play_seconds", "seq"]
+    MAP.DELETE(two_body, gone$)
+NEXT gone$
+two_body{"version"} = 2
+TESTKIT.EQ(EKSAVE.READ(Edited(two_body, OUT_DIR$ + "save_v2.json")), TRUE, "a save of version 2 loads: " + EKSAVE.LAST_ERROR$())
+TESTKIT.EQ(EKCMD.WORLD_HASH(), ch_hash$, "into the saved world")
+DIM t_rate AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+DIM rate_tool AS MAP = t_rate{"tool"}
+rate_tool{"rate"} = rate_tool{"rate"} * 2
+t_rate{"tool"} = rate_tool
+EKCMD.INIT(t_rate, 2)
+TESTKIT.EQ(EKSAVE.READ(OUT_DIR$ + "save_v2.json"), TRUE, "a version 2 save has no rules to compare: under a faster tool it loads, its world check passes")
+
+' ------------------------------------------------ autosave, list, damage
+TESTKIT.SUITE("autosave: three rotating files, LIST, NEWEST, a cut file")
+DIM ad$ AS STRING = OUT_DIR$ + "autosave_test"
+IF NOT FILE.EXISTS(ad$) THEN MKDIR ad$
+DIM old_file AS VARIANT
+FOR EACH old_file IN FILE.LIST(PATH.JOIN$(ad$, "autosave_*"))
+    KILL PATH.JOIN$(ad$, old_file)
+NEXT old_file
+TESTKIT.EQ(LEN(EKSAVE.LIST(ad$)), 0, "an empty folder lists nothing")
+TESTKIT.EQ(EKSAVE.NEWEST(ad$, "rules-clear"), "", "and has no newest save")
+EKCMD.INIT(t, 2)
+DIM auto_frames AS ARRAY = [30, 60, 90, 120]
+DIM af AS VARIANT
+FOR EACH af IN auto_frames
+    bad = EKSCRIPT.RUN(script, EKCMD.STATUS(){"frame"} + 1, af)
+    EKCMD.TICK(af)
+    TESTKIT.EQ(EKSAVE.AUTOSAVE(ad$), TRUE, "autosave after frame " + STR$(af))
+NEXT af
+DIM listed AS ARRAY = EKSAVE.LIST(ad$)
+TESTKIT.EQ(LEN(listed), 3, "four autosaves, three files")
+TESTKIT.EQ(LEN(FILE.LIST(PATH.JOIN$(ad$, "*.tmp"))), 0, "no temporary file is left")
+TESTKIT.EQARRAY([listed[0]{"seq"}, listed[1]{"seq"}, listed[2]{"seq"}], [4, 3, 2], "newest first; the first was overwritten")
+TESTKIT.EQ(listed[0]{"file"}, "autosave_1.json", "the fourth went over the first")
+TESTKIT.EQ(listed[0]{"frame"}, 120, "with its frame")
+TESTKIT.EQ(listed[0]{"play_seconds"}, 2, "its play time in seconds")
+TESTKIT.EQ(listed[0]{"task_id"}, "rules-clear", "its task")
+TESTKIT.EQ(listed[0]{"title"}, t{"title"}, "and title")
+TESTKIT.NEAR(listed[0]{"progress"}, EKFIELD.PROGRESS(), 0.000001, "its progress")
+TESTKIT.ISTRUE(LEN(listed[0]{"saved_at"}) = 19, "and the date it was saved: " + listed[0]{"saved_at"})
+TESTKIT.EQ(EKSAVE.NEWEST(ad$, "rules-clear"), listed[0]{"path"}, "NEWEST is the newest of the task")
+DIM newest_hash$ AS STRING = EKCMD.WORLD_HASH()
+DIM cut$ AS STRING = TXTREADER$(listed[0]{"path"})
+TXTWRITER listed[0]{"path"}, LEFT$(cut$, LEN(cut$) \ 2)
+TXTWRITER PATH.JOIN$(ad$, "autosave_2.json.tmp"), LEFT$(cut$, 100)
+listed = EKSAVE.LIST(ad$)
+TESTKIT.EQ(LEN(listed), 3, "a cut file and a left-over temporary one: still three listed")
+DIM cut_entry AS MAP = {}
+DIM le AS VARIANT
+FOR EACH le IN listed
+    IF le{"file"} = "autosave_1.json" THEN cut_entry = le
+NEXT le
+TESTKIT.ISFALSE(cut_entry{"ok"}, "the cut file is marked")
+TESTKIT.ISTRUE(STARTSWITH(cut_entry{"error"}, "save is damaged") ORELSE STARTSWITH(cut_entry{"error"}, "not a save"), "with the reason: " + cut_entry{"error"})
+TESTKIT.EQ(PATH.BASENAME$(EKSAVE.NEWEST(ad$, "rules-clear")), "autosave_3.json", "NEWEST falls back to the last good one")
+Rejected(PATH.JOIN$(ad$, "autosave_1.json"), "save is damaged", "the cut file")
+EKCMD.INIT(t, 2)
+TESTKIT.EQ(EKSAVE.READ(EKSAVE.NEWEST(ad$, "rules-clear")), TRUE, "the last good one loads")
+TESTKIT.EQ(EKSAVE.FRAME(), 90, "at its frame")
+TESTKIT.EQ(EKSAVE.AUTOSAVE(ad$), TRUE, "the next autosave")
+DIM after_cut AS ARRAY = EKSAVE.LIST(ad$)
+TESTKIT.EQ(after_cut[0]{"seq"}, 5, "goes on counting")
+TESTKIT.EQ(after_cut[0]{"file"}, "autosave_2.json", "over the oldest file")
+
+TESTKIT.SUITE("autosave every 60 s of play")
+EKCMD.INIT(t, 2)
+DIM wrote_at AS ARRAY = []
+FOR fno = 1 TO 7300
+    EKCMD.TICK(fno)
+    IF EKSAVE.AUTOSAVE_TICK(ad$) THEN wrote_at = APPEND(wrote_at, fno)
+NEXT fno
+TESTKIT.EQARRAY(wrote_at, [3600, 7200], "after 3600 and 7200 frames")
+TESTKIT.EQ(EKSAVE.READ(EKSAVE.NEWEST(ad$, "rules-clear")), TRUE, "the autosave loads")
+DIM loaded_at AS ARRAY = []
+FOR fno = 7201 TO 10900
+    EKCMD.TICK(fno)
+    IF EKSAVE.AUTOSAVE_TICK(ad$) THEN loaded_at = APPEND(loaded_at, fno)
+NEXT fno
+TESTKIT.EQARRAY(loaded_at, [10800], "after a load, 60 s from the frame loaded")
 
 ' ------------------------------------------------------- measurements
 TESTKIT.SUITE("measurements")

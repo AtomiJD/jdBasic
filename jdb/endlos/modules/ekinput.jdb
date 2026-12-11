@@ -13,7 +13,10 @@
 '                     this frame), run
 '   got{"commands"}   command maps for EKCMD.APPLY, in order
 '   got{"ui"}         build_mode, part, rot, view, shop, cursor, drag, hint,
-'                     run, tool_on, upgrades, parts
+'                     run, tool_on, upgrades, parts, pause, pause_cursor (0..2),
+'                     pause_pick ("" or resume, settings, quit, for one frame),
+'                     end, end_cursor (0..1), end_pick ("" or continue, new,
+'                     for one frame), overview
 '
 ' Keys act on the frame they go down; holding them repeats nothing. A key or
 ' button pressed and let go between two frames still acts once (INIT hooks
@@ -25,8 +28,18 @@
 ' right button held turns and tilts with the mouse. On a frame the shop is
 ' open (or opens or closes) nothing of the world acts: digits and the pad's
 ' A buy, the d-pad moves the shop's cursor, a button held from the shop
-' does nothing until it is let go. Escape closes the shop, else stops a
-' belt drag, else leaves build mode, else does nothing.
+' does nothing until it is let go. F (the pad's Start) toggles the
+' overview, not in the shop, the pause or the end screen; opening the shop
+' closes it. Escape closes the shop, else the overview, else stops a
+' belt drag, else leaves build mode, else opens the pause menu. While the
+' menu is open nothing else acts: shop_up and shop_down, W/S, Up/Down and
+' the d-pad move its cursor over resume, settings, quit; shop_buy (Enter,
+' the pad's A) or a click picks the row under it, 1..3 pick a row; resume
+' and Escape close the menu. The frame after EKCMD reports the task
+' finished the end screen opens over everything, once: Left/Right, Up/Down,
+' A/D, W/S and the d-pad move between continue and new, 1 and 2 pick, Enter,
+' a click or the pad's A confirm; continue closes it for good, and nothing
+' else acts while it is open.
 '
 ' Gamepad (SDL joystick order of an Xbox-style pad, JOY.*): left stick
 ' walks, right stick turns and tilts, right trigger uses the tool or builds,
@@ -50,7 +63,7 @@
 ' (build_mode, rotate, remove, part_prev, part_next).
 
 EXPORT MODULE EKINPUT
-IMPORT EKECON
+IMPORT EKECON, EKCMD
 
 DIM DT AS DOUBLE = 1 / 60
 DIM TURN_SPEED AS DOUBLE = 2.4
@@ -62,14 +75,17 @@ DIM PAD_TILT AS DOUBLE = 1.7
 DIM PAD_POLL_EVERY AS INTEGER = 120
 
 ' Action -> the keys that trigger it (SDL key names, any of them).
-DIM DEFAULT_KEYS AS MAP = {"forward": ["W"], "back": ["S"], "left": ["A"], "right": ["D"], "turn_left": ["Left"], "turn_right": ["Right"], "tilt_up": ["Up"], "tilt_down": ["Down"], "jump": ["Space"], "run": ["Left Shift", "Right Shift"], "build_mode": ["B"], "rotate": ["R"], "remove": ["X"], "view": ["V"], "shop": ["U"], "back_out": ["Escape"], "slot1": ["1"], "slot2": ["2"], "slot3": ["3"], "slot4": ["4"], "slot5": ["5"], "slot6": ["6"], "slot7": ["7"], "slot8": ["8"], "slot9": ["9"], "part_prev": [], "part_next": [], "shop_up": [], "shop_down": [], "shop_buy": []}
+DIM DEFAULT_KEYS AS MAP = {"forward": ["W"], "back": ["S"], "left": ["A"], "right": ["D"], "turn_left": ["Left"], "turn_right": ["Right"], "tilt_up": ["Up"], "tilt_down": ["Down"], "jump": ["Space"], "run": ["Left Shift", "Right Shift"], "build_mode": ["B"], "rotate": ["R"], "remove": ["X"], "view": ["V"], "shop": ["U"], "back_out": ["Escape"], "overview": ["F"], "slot1": ["1"], "slot2": ["2"], "slot3": ["3"], "slot4": ["4"], "slot5": ["5"], "slot6": ["6"], "slot7": ["7"], "slot8": ["8"], "slot9": ["9"], "part_prev": [], "part_next": [], "shop_up": [], "shop_down": [], "shop_buy": ["Return"]}
 ' Action -> pad inputs: buttons a b x y back guide start ls rs lb rb,
 ' button11..button15, the d-pad up right down left, the triggers lt rt.
-DIM DEFAULT_PAD AS MAP = {"use": ["rt"], "build_mode": ["lt"], "rotate": ["a"], "shop_buy": ["a"], "remove": ["b"], "view": ["x"], "shop": ["y"], "back_out": ["back"], "run": ["ls"], "jump": ["rs"], "part_prev": ["lb"], "part_next": ["rb"], "shop_up": ["up"], "shop_down": ["down"]}
+DIM DEFAULT_PAD AS MAP = {"use": ["rt"], "build_mode": ["lt"], "rotate": ["a"], "shop_buy": ["a"], "remove": ["b"], "view": ["x"], "shop": ["y"], "back_out": ["back"], "overview": ["start"], "run": ["ls"], "jump": ["rs"], "part_prev": ["lb"], "part_next": ["rb"], "shop_up": ["up"], "shop_down": ["down"]}
 DIM PAD_BUTTONS AS ARRAY = ["a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb", "button11", "button12", "button13", "button14", "button15"]
 DIM PAD_OTHER AS ARRAY = ["up", "right", "down", "left", "lt", "rt"]
 DIM SHOP_ONLY AS ARRAY = ["shop_up", "shop_down", "shop_buy"]
-DIM WORLD_ONLY AS ARRAY = ["build_mode", "rotate", "remove", "part_prev", "part_next"]
+DIM WORLD_ONLY AS ARRAY = ["build_mode", "rotate", "remove", "part_prev", "part_next", "overview"]
+DIM PAUSE_ROWS AS ARRAY = ["resume", "settings", "quit"]
+DIM END_ROWS AS ARRAY = ["continue", "new"]
+DIM DPAD AS ARRAY = ["up", "down", "left", "right"]
 DIM LANGUAGES AS ARRAY = ["de"]
 DIM BUTTONS AS MAP = {"use": 1, "look": 3}
 
@@ -92,6 +108,7 @@ DIM part_ids AS ARRAY = []
 DIM part_kinds AS ARRAY = []
 DIM upgrade_ids AS ARRAY = []
 DIM sheets AS MAP = {}
+DIM sheet_size AS INTEGER = 0
 DIM key_taps AS MAP = {}
 DIM button_taps AS MAP = {}
 DIM pad_fed AS MAP = {}
@@ -386,13 +403,21 @@ FUNC Fresh() AS MAP
     FOR EACH action$ IN MAP.KEYS(BINDINGS)
         prev{action$} = FALSE
     NEXT action$
-    RETURN {"build_mode": FALSE, "part": "", "rot": 0, "view": "worker", "shop": FALSE, "cursor": 0, "prev": prev, "use": FALSE, "look": FALSE, "anchor": [0, 0], "drag": [], "hint": "", "run_on": FALSE, "tool_on": FALSE, "held_from_shop": FALSE, "buffered": FALSE}
+    RETURN {"build_mode": FALSE, "part": "", "rot": 0, "view": "worker", "shop": FALSE, "cursor": 0, "prev": prev, "use": FALSE, "look": FALSE, "anchor": [0, 0], "drag": [], "hint": "", "run_on": FALSE, "tool_on": FALSE, "held_from_shop": FALSE, "buffered": FALSE, "pause": FALSE, "pause_cursor": 0, "pause_pick": "", "end": FALSE, "end_done": FALSE, "end_cursor": 0, "end_pick": "", "overview": FALSE, "dpad": {}}
 ENDFUNC
 
 FUNC Sheet(player AS INTEGER) AS MAP
     DIM key$ AS STRING = "p" + STR$(player)
     IF NOT MAP.EXISTS(sheets, key$) THEN sheets{key$} = Fresh()
     DIM s AS MAP = sheets{key$}
+    IF sheet_size = 0 THEN sheet_size = MAP.SIZE(Fresh())
+    IF MAP.SIZE(s) < sheet_size THEN
+        DIM blank AS MAP = Fresh()
+        DIM field$ AS STRING
+        FOR EACH field$ IN MAP.KEYS(blank)
+            IF NOT MAP.EXISTS(s, field$) THEN s{field$} = blank{field$}
+        NEXT field$
+    ENDIF
     IF MAP.SIZE(s{"prev"}) = MAP.SIZE(BINDINGS) THEN RETURN s
     DIM prev AS MAP = s{"prev"}
     DIM action$ AS STRING
@@ -583,16 +608,94 @@ EXPORT FUNC TRANSLATE(frame AS INTEGER, player AS INTEGER, dev AS MAP, aim AS MA
     turn = turn + look[0] * PAD_TURN * pad_sens * DT
     tilt = tilt - look[1] * PAD_TILT * pad_sens * pad_flip * DT
 
+    ' the end screen: it opens when the task is finished and stays until
+    ' continue; while it is open only its two buttons act
+    s{"pause_pick"} = ""
+    s{"end_pick"} = ""
+    DIM pointer AS INTEGER = (dev{"use"} ?? FALSE) ORELSE PadHeld(held, "use")
+    DIM tapped AS INTEGER = pointer ANDALSO NOT s{"use"}
+    DIM was_pad AS MAP = s{"dpad"}
+    DIM pad_now AS MAP = {}
+    DIM pad_hit AS MAP = {}
+    FOR EACH name$ IN DPAD
+        pad_now{name$} = MAP.EXISTS(held, name$)
+        pad_hit{name$} = pad_now{name$} ANDALSO NOT (was_pad{name$} ?? FALSE)
+    NEXT name$
+    s{"dpad"} = pad_now
+    IF NOT s{"end"} ANDALSO NOT s{"end_done"} ANDALSO EKCMD.FINISHED() THEN
+        s{"end"} = TRUE
+        s{"end_cursor"} = 0
+        s{"pause"} = FALSE
+        s{"shop"} = FALSE
+        s{"overview"} = FALSE
+        s{"drag"} = []
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+    IF s{"end"} THEN
+        DIM to_left AS INTEGER = pressed{"turn_left"} ORELSE pressed{"left"} ORELSE pressed{"tilt_up"} ORELSE pressed{"forward"} ORELSE pressed{"shop_up"} ORELSE pad_hit{"left"} ORELSE pad_hit{"up"}
+        DIM to_right AS INTEGER = pressed{"turn_right"} ORELSE pressed{"right"} ORELSE pressed{"tilt_down"} ORELSE pressed{"back"} ORELSE pressed{"shop_down"} ORELSE pad_hit{"right"} ORELSE pad_hit{"down"}
+        IF to_left THEN s{"end_cursor"} = 0
+        IF to_right THEN s{"end_cursor"} = 1
+        DIM choice AS INTEGER = -1
+        IF pressed{"slot1"} THEN
+            choice = 0
+        ELSEIF pressed{"slot2"} THEN
+            choice = 1
+        ELSEIF pressed{"shop_buy"} ORELSE tapped THEN
+            choice = s{"end_cursor"}
+        ENDIF
+        IF choice >= 0 THEN
+            s{"end_cursor"} = choice
+            s{"end_pick"} = END_ROWS[choice]
+            IF choice = 0 THEN
+                s{"end"} = FALSE
+                s{"end_done"} = TRUE
+            ENDIF
+        ENDIF
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+
+    ' the pause menu: Escape with nothing open opens it, Escape closes it;
+    ' while it is open only its rows act
+    DIM opens AS INTEGER = pressed{"back_out"} ANDALSO NOT s{"pause"} ANDALSO NOT s{"shop"} ANDALSO NOT pressed{"shop"} ANDALSO NOT s{"overview"} ANDALSO LEN(s{"drag"}) = 0 ANDALSO NOT s{"build_mode"}
+    IF s{"pause"} ORELSE opens THEN
+        IF opens THEN
+            s{"pause"} = TRUE
+            s{"pause_cursor"} = 0
+        ELSEIF pressed{"back_out"} THEN
+            s{"pause"} = FALSE
+        ELSE
+            IF pressed{"shop_up"} ORELSE pressed{"forward"} ORELSE pressed{"tilt_up"} THEN s{"pause_cursor"} = MAX([0, s{"pause_cursor"} - 1])
+            IF pressed{"shop_down"} ORELSE pressed{"back"} ORELSE pressed{"tilt_down"} THEN s{"pause_cursor"} = MIN([LEN(PAUSE_ROWS) - 1, s{"pause_cursor"} + 1])
+            DIM row AS INTEGER = -1
+            DIM k AS INTEGER
+            FOR k = 1 TO LEN(PAUSE_ROWS)
+                IF row < 0 ANDALSO pressed{"slot" + STR$(k)} THEN row = k - 1
+            NEXT k
+            IF row < 0 ANDALSO (pressed{"shop_buy"} ORELSE tapped) THEN row = s{"pause_cursor"}
+            IF row >= 0 THEN
+                s{"pause_cursor"} = row
+                s{"pause_pick"} = PAUSE_ROWS[row]
+                IF row = 0 THEN s{"pause"} = FALSE
+            ENDIF
+        ENDIF
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+
     ' modes: shop, view, Escape, then (outside the shop) build mode and part
     DIM was_shop AS INTEGER = s{"shop"}
     DIM was_build AS INTEGER = s{"build_mode"}
     DIM was_part$ AS STRING = s{"part"}
     DIM was_view$ AS STRING = s{"view"}
     IF pressed{"shop"} THEN s{"shop"} = NOT s{"shop"}
+    IF s{"shop"} THEN s{"overview"} = FALSE
+    IF pressed{"overview"} ANDALSO NOT was_shop ANDALSO NOT s{"shop"} THEN s{"overview"} = NOT s{"overview"}
     IF pressed{"view"} THEN s{"view"} = IIF(s{"view"} = "worker", "tool", "worker")
     IF pressed{"back_out"} ANDALSO was_shop = s{"shop"} THEN
         IF s{"shop"} THEN
             s{"shop"} = FALSE
+        ELSEIF s{"overview"} THEN
+            s{"overview"} = FALSE
         ELSEIF LEN(s{"drag"}) > 0 THEN
             s{"drag"} = []
         ELSEIF s{"build_mode"} THEN
@@ -720,13 +823,26 @@ EXPORT FUNC TRANSLATE(frame AS INTEGER, player AS INTEGER, dev AS MAP, aim AS MA
     RETURN {"intent": intent, "commands": cmds, "ui": UI(player)}
 ENDFUNC
 
+' A frame in a menu: nothing of the world acts, the keys and the button
+' are taken as seen, so nothing held acts once the menu closes.
+FUNC Frozen(s AS MAP, player AS INTEGER, keys AS MAP, pointer AS INTEGER, dev AS MAP) AS MAP
+    s{"prev"} = keys
+    s{"use"} = pointer
+    s{"held_from_shop"} = pointer
+    s{"buffered"} = FALSE
+    s{"look"} = dev{"look"} ?? FALSE
+    sheets{"p" + STR$(player)} = s
+    DIM still AS MAP = {"forward": 0.0, "strafe": 0.0, "turn": 0.0, "tilt": 0.0, "jump": FALSE, "run": FALSE}
+    RETURN {"intent": still, "commands": [], "ui": UI(player)}
+ENDFUNC
+
 EXPORT FUNC POLL(frame AS INTEGER, player AS INTEGER, aim AS MAP) AS MAP
     RETURN TRANSLATE(frame, player, READ_DEVICES(), aim)
 ENDFUNC
 
 EXPORT FUNC UI(player AS INTEGER) AS MAP
     DIM s AS MAP = Sheet(player)
-    RETURN {"build_mode": s{"build_mode"}, "part": s{"part"}, "rot": s{"rot"}, "view": s{"view"}, "shop": s{"shop"}, "cursor": s{"cursor"}, "drag": Copy(s{"drag"}), "hint": s{"hint"}, "run": s{"run_on"}, "tool_on": s{"tool_on"}, "upgrades": Copy(upgrade_ids), "parts": Copy(part_ids)}
+    RETURN {"build_mode": s{"build_mode"}, "part": s{"part"}, "rot": s{"rot"}, "view": s{"view"}, "shop": s{"shop"}, "cursor": s{"cursor"}, "drag": Copy(s{"drag"}), "hint": s{"hint"}, "run": s{"run_on"}, "tool_on": s{"tool_on"}, "upgrades": Copy(upgrade_ids), "parts": Copy(part_ids), "pause": s{"pause"}, "pause_cursor": s{"pause_cursor"}, "pause_pick": s{"pause_pick"}, "end": s{"end"}, "end_cursor": s{"end_cursor"}, "end_pick": s{"end_pick"}, "overview": s{"overview"}}
 ENDFUNC
 
 ' The presentation state of every player (keys seen last frame, build

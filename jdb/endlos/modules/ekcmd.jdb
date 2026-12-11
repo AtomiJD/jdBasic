@@ -173,12 +173,19 @@ FUNC DepotOf(id$ AS STRING) AS MAP
     RETURN ById(task{"depots"}, id$)
 ENDFUNC
 
-' The id of the depot whose zone holds the point (x, z), "" when none: the
-' test a deliver is checked by.
+' The zone of depot d holds the ground point (x, z): the box of its size
+' around its position, edges included.
+FUNC InZone(d AS MAP, x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN ABS(x - d{"position"}[0]) <= d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) <= d{"size"}[2] / 2
+ENDFUNC
+
+' The depot whose zone holds the ground point (x, z), the first in the
+' task's order where zones overlap; "" when none. A deliver is accepted
+' only at the depot this names.
 EXPORT FUNC ZONE_AT(x AS DOUBLE, z AS DOUBLE) AS STRING
     DIM d AS VARIANT
     FOR EACH d IN task{"depots"} ?? []
-        IF ABS(x - d{"position"}[0]) <= d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) <= d{"size"}[2] / 2 THEN RETURN d{"id"}
+        IF InZone(d, x, z) THEN RETURN d{"id"}
     NEXT d
     RETURN ""
 ENDFUNC
@@ -240,7 +247,7 @@ FUNC Body$(c AS MAP)
             DIM d AS MAP = DepotOf(c{"depot"})
             IF MAP.SIZE(d) = 0 THEN RETURN "unknown depot: " + c{"depot"}
             DIM me AS ARRAY = poses[p]{"pos"}
-            IF ABS(me[0] - d{"position"}[0]) > d{"size"}[0] / 2 ORELSE ABS(me[2] - d{"position"}[2]) > d{"size"}[2] / 2 THEN RETURN "not in depot zone: " + c{"depot"}
+            IF ZONE_AT(me[0], me[2]) <> c{"depot"} THEN RETURN "not in depot zone: " + c{"depot"}
         CASE "buy"
             why$ = Field$(c, "upgrade", "string")
             IF why$ <> "" THEN RETURN why$
@@ -414,6 +421,7 @@ EXPORT SUB TICK(frame AS INTEGER)
         ticked = ticked + 1
         IF NOT done THEN
             DIM r AS MAP = EKFAB.ADVANCE(DT)
+            EKFIELD.TICK_RULE(DT)
             DIM paid AS ARRAY = r{"paid"}
             IF SUM(paid) > 0 THEN income = income + EKECON.EARN(paid)
             CheckFinished(ticked)
@@ -516,6 +524,11 @@ ENDFUNC
 
 EXPORT FUNC TASK() AS MAP
     RETURN task
+ENDFUNC
+
+' TRUE once the task is finished (STATUS without building the map).
+EXPORT FUNC FINISHED() AS INTEGER
+    RETURN done
 ENDFUNC
 
 EXPORT FUNC STATUS() AS MAP

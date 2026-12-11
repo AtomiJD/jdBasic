@@ -6,8 +6,10 @@
 ' walked into a depot, the delivers every 15th frame of players standing in
 ' one (each only when EKCMD.WOULD_DELIVER says it changes anything), the
 ' other commands in player order, EKCMD.TICK, then the aim of every player
-' for the next frame. A kinematic walker on a flat floor stands in for
-' PHYSICS, the ground under the eye ray for SCENE.PICK.
+' for the next frame. A kinematic walker stands in for PHYSICS: a capsule
+' of WALKER metres that machines and the depots' back walls stop (it
+' slides along them) and that steps over belts, as in the view; the dirt
+' surface under the eye ray stands in for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -38,6 +40,9 @@ DIM DELIVER_EVERY AS INTEGER = 15
 DIM MOVED AS DOUBLE = 0.00001
 DIM BUTTON_USE AS INTEGER = 1
 DIM BUTTON_LOOK AS INTEGER = 3
+DIM WALKER AS DOUBLE = 0.32
+DIM WALL_THICK AS DOUBLE = 0.4
+DIM SURFACE_STEPS AS INTEGER = 3
 
 DIM task AS MAP = {}
 DIM n_players AS INTEGER = 1
@@ -48,10 +53,11 @@ DIM aims AS ARRAY = []
 DIM inside AS ARRAY = []
 DIM devices AS ARRAY = []
 DIM held_keys AS ARRAY = []
-DIM held_left AS INTEGER = FALSE
-DIM held_right AS INTEGER = FALSE
+DIM held_left AS INTEGER = 0
+DIM held_right AS INTEGER = 0
 DIM mouse_at AS ARRAY = [0, 0]
 DIM last AS MAP = {}
+DIM kind_of AS MAP = {}
 
 FUNC Copy(v AS VARIANT) AS VARIANT
     RETURN JSON.PARSE(JSON.STRINGIFY$(v))
@@ -63,8 +69,8 @@ SUB StartTape()
     ENDIF
     TAPE.BOT()
     held_keys = []
-    held_left = FALSE
-    held_right = FALSE
+    held_left = 0
+    held_right = 0
     mouse_at = [0, 0]
 ENDSUB
 
@@ -78,27 +84,92 @@ FUNC Idle() AS MAP
     RETURN {"keys": keys, "use": FALSE, "look": FALSE, "mouse": [0, 0]}
 ENDFUNC
 
-' The depot whose zone holds (x, z), "" when none.
+' The depot whose zone holds (x, z), "" when none: EKCMD's rule.
 EXPORT FUNC DEPOT_AT$(x AS DOUBLE, z AS DOUBLE)
-    DIM d AS VARIANT
-    FOR EACH d IN task{"depots"}
-        IF ABS(x - d{"position"}[0]) <= d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) <= d{"size"}[2] / 2 THEN RETURN d{"id"}
-    NEXT d
-    RETURN ""
+    RETURN EKCMD.ZONE_AT(x, z)
 ENDFUNC
 
-' The ground point under the middle of the screen: the eye ray to y = 0.
+' The height of the drawn dirt over (x, z), as the view draws it.
+FUNC SurfaceY(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    RETURN 0.0
+ENDFUNC
+
+' The ground point under the middle of the screen: where the eye ray meets
+' the dirt surface (from the flat floor, SURFACE_STEPS refinements).
 FUNC GroundAim(pose AS MAP) AS MAP
     DIM pos AS ARRAY = pose{"pos"}
     DIM yaw AS DOUBLE = pose{"yaw"}
     DIM pitch AS DOUBLE = pose{"pitch"}
     DIM dy AS DOUBLE = SIN(pitch)
     IF dy > -0.000001 THEN RETURN {"hit": FALSE, "x": 0.0, "z": 0.0, "u": -1, "v": -1}
-    DIM reach AS DOUBLE = (pos[1] + EYE) / -dy * COS(pitch)
-    DIM x AS DOUBLE = pos[0] - SIN(yaw) * reach
-    DIM z AS DOUBLE = pos[2] - COS(yaw) * reach
+    DIM ground AS DOUBLE = 0.0
+    DIM x AS DOUBLE = 0.0
+    DIM z AS DOUBLE = 0.0
+    DIM k AS INTEGER
+    FOR k = 0 TO SURFACE_STEPS
+        DIM reach AS DOUBLE = MAX([0.0, pos[1] + EYE - ground]) / -dy * COS(pitch)
+        x = pos[0] - SIN(yaw) * reach
+        z = pos[2] - COS(yaw) * reach
+        ground = SurfaceY(x, z)
+    NEXT k
     DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
     RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "u": cell[0], "v": cell[1]}
+ENDFUNC
+
+' TRUE when part pid (PART_AT) is a machine, FALSE for a belt and for no
+' part: belts are low, a walker steps over them. Kinds by part id, read
+' from EKBUILD.PARTS when an id is new; the cache starts empty with every
+' world.
+FUNC Machine(pid AS INTEGER) AS INTEGER
+    IF pid < 0 THEN RETURN FALSE
+    DIM key$ AS STRING = STR$(pid)
+    IF NOT MAP.EXISTS(kind_of, key$) THEN
+        DIM p AS VARIANT
+        FOR EACH p IN EKBUILD.PARTS()
+            kind_of{STR$(p{"id"})} = p{"kind"}
+        NEXT p
+    ENDIF
+    RETURN (kind_of{key$} ?? "belt") <> "belt"
+ENDFUNC
+
+' The distance from (x, z) to the box [x0, x1] x [z0, z1] is less than r.
+FUNC Touches(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS INTEGER
+    DIM ex AS DOUBLE = x - CLAMP(x, x0, x1)
+    DIM ez AS DOUBLE = z - CLAMP(z, z0, z1)
+    RETURN ex * ex + ez * ez < r * r
+ENDFUNC
+
+' A walker standing at (x, z) touches a cell of a machine or a depot's
+' back wall, the static boxes of the view; belts it steps over.
+EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM u AS INTEGER
+    DIM v AS INTEGER
+    FOR u = MAX([0, FLOOR(x - WALKER - org[0])]) TO MIN([size[0] - 1, FLOOR(x + WALKER - org[0])])
+        FOR v = MAX([0, FLOOR(z - WALKER - org[1])]) TO MIN([size[1] - 1, FLOOR(z + WALKER - org[1])])
+            IF Machine(EKBUILD.PART_AT(u, v)) THEN
+                IF Touches(x, z, WALKER, org[0] + u, org[1] + v, org[0] + u + 1, org[1] + v + 1) THEN RETURN TRUE
+            ENDIF
+        NEXT v
+    NEXT u
+    DIM d AS VARIANT
+    FOR EACH d IN task{"depots"}
+        DIM back AS DOUBLE = IIF(d{"position"}[0] < 0, -1, 1)
+        DIM wx AS DOUBLE = d{"position"}[0] + back * (d{"size"}[0] / 2 + 0.15)
+        DIM wz AS DOUBLE = d{"position"}[2]
+        IF Touches(x, z, WALKER, wx - WALL_THICK / 2, wz - d{"size"}[2] / 2, wx + WALL_THICK / 2, wz + d{"size"}[2] / 2) THEN RETURN TRUE
+    NEXT d
+    RETURN FALSE
+ENDFUNC
+
+' The move from (x0, z0) to (x1, z1) as a figure makes it: whole, else
+' along one axis, else none. A walker that stands in something may move.
+FUNC Moved(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS ARRAY
+    IF NOT BLOCKED(x1, z1) ORELSE BLOCKED(x0, z0) THEN RETURN [x1, z1]
+    IF NOT BLOCKED(x1, z0) THEN RETURN [x1, z0]
+    IF NOT BLOCKED(x0, z1) THEN RETURN [x0, z1]
+    RETURN [x0, z0]
 ENDFUNC
 
 FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
@@ -113,8 +184,11 @@ FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
     ENDIF
     DIM speed AS DOUBLE = IIF(intent{"run"}, RUN_SPEED, WALK_SPEED) * DT
     DIM pos AS ARRAY = pose{"pos"} + 0.0
-    pos[0] = pos[0] + (-SIN(yaw) * f + COS(yaw) * s) * speed
-    pos[2] = pos[2] + (-COS(yaw) * f - SIN(yaw) * s) * speed
+    IF f <> 0 ORELSE s <> 0 THEN
+        DIM dest AS ARRAY = Moved(pos[0], pos[2], pos[0] + (-SIN(yaw) * f + COS(yaw) * s) * speed, pos[2] + (-COS(yaw) * f - SIN(yaw) * s) * speed)
+        pos[0] = dest[0]
+        pos[2] = dest[1]
+    ENDIF
     RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
 ENDFUNC
 
@@ -139,6 +213,7 @@ ENDSUB
 
 EXPORT SUB INIT(t AS MAP, players AS INTEGER)
     task = t
+    kind_of = {}
     n_players = MAX([players, 1])
     EKCMD.INIT(t, n_players)
     EKINPUT.INIT(t)
@@ -166,8 +241,8 @@ EXPORT SUB FEED(act AS MAP)
         mouse_at = [INT(m[0]), INT(m[1])]
         TAPE.MOUSE(mouse_at[0], mouse_at[1])
     ENDIF
-    DIM want_left AS INTEGER = act{"left"} ?? FALSE
-    DIM want_right AS INTEGER = act{"right"} ?? FALSE
+    DIM want_left AS INTEGER = IIF(act{"left"} ?? FALSE, 1, 0)
+    DIM want_right AS INTEGER = IIF(act{"right"} ?? FALSE, 1, 0)
     IF want_left <> held_left THEN TAPE.BUTTON(BUTTON_USE, CBOOL(want_left))
     IF want_right <> held_right THEN TAPE.BUTTON(BUTTON_LOOK, CBOOL(want_right))
     held_left = want_left
@@ -281,6 +356,7 @@ ENDFUNC
 ' starts again, so the keys held then are pressed again by the next FEED.
 EXPORT SUB RESTORE(s AS MAP)
     DIM c AS MAP = Copy(s)
+    kind_of = {}
     task = EKCMD.TASK()
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)
@@ -298,6 +374,7 @@ ENDSUB
 ' After EKSAVE.READ without a snapshot of the loop: the camera and the
 ' frame from the world, keys and buttons up.
 EXPORT SUB FROM_WORLD()
+    kind_of = {}
     task = EKCMD.TASK()
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)
