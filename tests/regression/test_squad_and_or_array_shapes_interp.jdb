@@ -1,0 +1,317 @@
+' AND, OR and XOR between two arrays follow the shape rules of the element-wise
+' operators: equal lengths cell by cell, [N,k] with [k] row by row, a one-cell
+' array against any array, and any other pair of lengths is "shapes differ".
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+SUB CheckShape(got AS ARRAY, want AS ARRAY, label AS STRING)
+    Check(Shown(got) = Shown(want), label)
+ENDSUB
+
+FUNC MatrixX() AS ARRAY
+    RETURN [[TRUE, TRUE], [FALSE, TRUE]]
+ENDFUNC
+
+FUNC FlatF() AS ARRAY
+    RETURN [FALSE, TRUE]
+ENDFUNC
+
+FUNC OneT() AS ARRAY
+    RETURN [TRUE]
+ENDFUNC
+
+FUNC TwoCells() AS ARRAY
+    RETURN [FALSE, TRUE]
+ENDFUNC
+
+FUNC ThreeCells() AS ARRAY
+    RETURN [TRUE, TRUE, FALSE]
+ENDFUNC
+
+FUNC HeldMatrix() AS VARIANT
+    RETURN [[TRUE, TRUE], [FALSE, TRUE]]
+ENDFUNC
+
+FUNC HeldFlat() AS VARIANT
+    RETURN [FALSE, TRUE]
+ENDFUNC
+
+FUNC AndOf(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN a AND b
+ENDFUNC
+
+FUNC OrOf(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN a OR b
+ENDFUNC
+
+FUNC XorOf(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN a XOR b
+ENDFUNC
+
+FUNC AndVariant(a AS VARIANT, b AS VARIANT) AS ARRAY
+    DIM r AS ARRAY = a AND b
+    RETURN r
+ENDFUNC
+
+FUNC OrVariant(a AS VARIANT, b AS VARIANT) AS ARRAY
+    DIM r AS ARRAY = a OR b
+    RETURN r
+ENDFUNC
+
+FUNC RaisesAnd(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    DIM r AS ARRAY
+    TRY
+        r = a AND b
+    CATCH
+        RETURN INSTR(ERRMSG$, "shapes differ") >= 0
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+DIM x AS ARRAY = [[TRUE, TRUE], [FALSE, TRUE]]
+DIM f AS ARRAY = [FALSE, TRUE]
+DIM r AS ARRAY
+
+' matrix [N,k] against flat [k]: the flat array meets every row
+r = x AND f
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "matrix AND flat array of its column count: the flat array meets every row")
+r = x OR f
+CheckShape(r, [[TRUE, TRUE], [FALSE, TRUE]], "matrix OR flat array of its column count: the flat array meets every row")
+r = (x XOR f) <> FALSE
+CheckShape(r, [[TRUE, FALSE], [FALSE, FALSE]], "matrix XOR flat array of its column count: the flat array meets every row")
+r = f AND x
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "flat array AND matrix: the flat array meets every row")
+r = f OR x
+CheckShape(r, [[TRUE, TRUE], [FALSE, TRUE]], "flat array OR matrix: the flat array meets every row")
+r = [[TRUE, TRUE], [FALSE, TRUE]] AND [FALSE, TRUE]
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "literal matrix AND literal flat array meets row by row")
+r = [[TRUE, TRUE], [FALSE, TRUE]] OR [FALSE, TRUE]
+CheckShape(r, [[TRUE, TRUE], [FALSE, TRUE]], "literal matrix OR literal flat array meets row by row")
+r = MatrixX() AND FlatF()
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "answers of function calls: matrix AND flat meets row by row")
+r = MatrixX() OR FlatF()
+CheckShape(r, [[TRUE, TRUE], [FALSE, TRUE]], "answers of function calls: matrix OR flat meets row by row")
+r = (x AND x) AND (f OR f)
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "expressions: (matrix AND matrix) AND (flat OR flat) meets row by row")
+r = AndOf(x, f)
+CheckShape(r, [[FALSE, TRUE], [FALSE, TRUE]], "inside a FUNC: matrix AND flat meets row by row")
+r = OrOf(x, f)
+CheckShape(r, [[TRUE, TRUE], [FALSE, TRUE]], "inside a FUNC: matrix OR flat meets row by row")
+r = XorOf(x, f) <> FALSE
+CheckShape(r, [[TRUE, FALSE], [FALSE, FALSE]], "inside a FUNC: matrix XOR flat meets row by row")
+
+DIM wide AS ARRAY = [[TRUE, FALSE, TRUE], [TRUE, TRUE, FALSE]]
+DIM flat3 AS ARRAY = [TRUE, TRUE, FALSE]
+r = wide AND flat3
+CheckShape(r, [[TRUE, FALSE, FALSE], [TRUE, TRUE, FALSE]], "2x3 matrix AND flat of 3 meets row by row")
+r = wide OR flat3
+CheckShape(r, [[TRUE, TRUE, TRUE], [TRUE, TRUE, FALSE]], "2x3 matrix OR flat of 3 meets row by row")
+
+' equal lengths: cell by cell
+DIM p AS ARRAY = [TRUE, FALSE, TRUE]
+DIM q AS ARRAY = [TRUE, TRUE, FALSE]
+CheckShape(p AND q, [TRUE, FALSE, FALSE], "flat arrays of equal length AND cell by cell")
+CheckShape(p OR q, [TRUE, TRUE, TRUE], "flat arrays of equal length OR cell by cell")
+CheckShape((p XOR q) <> FALSE, [FALSE, TRUE, TRUE], "flat arrays of equal length XOR cell by cell")
+DIM y AS ARRAY = [[TRUE, FALSE], [FALSE, FALSE]]
+CheckShape(x AND y, [[TRUE, FALSE], [FALSE, FALSE]], "two matrices of equal shape AND row by row")
+CheckShape(x OR y, [[TRUE, TRUE], [FALSE, TRUE]], "two matrices of equal shape OR row by row")
+CheckShape((x XOR y) <> FALSE, [[FALSE, TRUE], [FALSE, TRUE]], "two matrices of equal shape XOR row by row")
+
+' one-cell array against any array
+DIM one AS ARRAY = [TRUE]
+DIM none1 AS ARRAY = [FALSE]
+DIM three AS ARRAY = [FALSE, TRUE, TRUE]
+CheckShape(one AND three, [FALSE, TRUE, TRUE], "one-cell [TRUE] AND three cells gives its cell to every cell")
+CheckShape(one OR three, [TRUE, TRUE, TRUE], "one-cell [TRUE] OR three cells gives its cell to every cell")
+CheckShape(none1 AND three, [FALSE, FALSE, FALSE], "one-cell [FALSE] AND three cells is all FALSE")
+CheckShape(none1 OR three, [FALSE, TRUE, TRUE], "one-cell [FALSE] OR three cells keeps the other cells")
+CheckShape(three AND one, [FALSE, TRUE, TRUE], "three cells AND one-cell [TRUE] gives its cell to every cell")
+CheckShape(three OR none1, [FALSE, TRUE, TRUE], "three cells OR one-cell [FALSE] keeps the cells")
+CheckShape((one XOR three) <> FALSE, [TRUE, FALSE, FALSE], "one-cell [TRUE] XOR three cells flips every cell")
+CheckShape(one AND f, [FALSE, TRUE], "one-cell [TRUE] AND [FALSE, TRUE] is [FALSE, TRUE]")
+CheckShape(one OR f, [TRUE, TRUE], "one-cell [TRUE] OR [FALSE, TRUE] is [TRUE, TRUE]")
+CheckShape(none1 OR [FALSE, TRUE], [FALSE, TRUE], "literal one-cell [FALSE] OR [FALSE, TRUE] is [FALSE, TRUE]")
+CheckShape(one AND x, [[TRUE, TRUE], [FALSE, TRUE]], "one-cell [TRUE] AND a matrix meets every cell")
+CheckShape(none1 AND x, [[FALSE, FALSE], [FALSE, FALSE]], "one-cell [FALSE] AND a matrix is all FALSE")
+CheckShape(none1 OR x, [[TRUE, TRUE], [FALSE, TRUE]], "one-cell [FALSE] OR a matrix keeps the cells")
+CheckShape(x OR one, [[TRUE, TRUE], [TRUE, TRUE]], "a matrix OR one-cell [TRUE] is all TRUE")
+CheckShape(OneT() AND ThreeCells(), [TRUE, TRUE, FALSE], "answers of function calls: one cell AND three cells")
+CheckShape(OneT() OR TwoCells(), [TRUE, TRUE], "answers of function calls: one cell OR two cells")
+CheckShape(AndOf(one, three), [FALSE, TRUE, TRUE], "inside a FUNC: one cell AND three cells")
+CheckShape(OrOf(none1, three), [FALSE, TRUE, TRUE], "inside a FUNC: one cell OR three cells")
+
+' a cell of an array, a field of a map
+DIM holder AS ARRAY = [[TRUE], [FALSE, TRUE]]
+CheckShape(holder[0] AND holder[1], [FALSE, TRUE], "cells of an array: [TRUE] AND [FALSE, TRUE]")
+CheckShape(holder[0] OR holder[1], [TRUE, TRUE], "cells of an array: [TRUE] OR [FALSE, TRUE]")
+DIM m AS MAP
+m{"mat"} = [[TRUE, TRUE], [FALSE, TRUE]]
+m{"flat"} = [FALSE, TRUE]
+m{"one"} = [TRUE]
+CheckShape(m{"mat"} AND m{"flat"}, [[FALSE, TRUE], [FALSE, TRUE]], "fields of a map: matrix AND flat meets row by row")
+CheckShape(m{"mat"} OR m{"flat"}, [[TRUE, TRUE], [FALSE, TRUE]], "fields of a map: matrix OR flat meets row by row")
+CheckShape(m{"one"} AND m{"flat"}, [FALSE, TRUE], "fields of a map: one cell AND two cells")
+CheckShape(m{"one"} OR m{"flat"}, [TRUE, TRUE], "fields of a map: one cell OR two cells")
+
+' VARIANT holding arrays
+DIM vm AS VARIANT = [[TRUE, TRUE], [FALSE, TRUE]]
+DIM vf AS VARIANT = [FALSE, TRUE]
+DIM vo AS VARIANT = [TRUE]
+DIM vr AS VARIANT
+vr = vm AND vf
+CheckShape(vr, [[FALSE, TRUE], [FALSE, TRUE]], "VARIANT matrix AND VARIANT flat meets row by row")
+vr = vm OR vf
+CheckShape(vr, [[TRUE, TRUE], [FALSE, TRUE]], "VARIANT matrix OR VARIANT flat meets row by row")
+vr = vo AND vf
+CheckShape(vr, [FALSE, TRUE], "VARIANT one cell AND VARIANT two cells")
+vr = vo OR vf
+CheckShape(vr, [TRUE, TRUE], "VARIANT one cell OR VARIANT two cells")
+CheckShape(AndVariant(vm, vf), [[FALSE, TRUE], [FALSE, TRUE]], "VARIANT parameters in a FUNC: matrix AND flat")
+CheckShape(OrVariant(vm, vf), [[TRUE, TRUE], [FALSE, TRUE]], "VARIANT parameters in a FUNC: matrix OR flat")
+CheckShape(AndVariant(vo, vf), [FALSE, TRUE], "VARIANT parameters in a FUNC: one cell AND two cells")
+CheckShape(AndVariant(HeldMatrix(), HeldFlat()), [[FALSE, TRUE], [FALSE, TRUE]], "VARIANT answers of calls: matrix AND flat")
+CheckShape(OrVariant(HeldMatrix(), x), [[TRUE, TRUE], [FALSE, TRUE]], "VARIANT matrix OR declared ARRAY matrix is cell by cell")
+CheckShape(AndVariant(f, HeldMatrix()), [[FALSE, TRUE], [FALSE, TRUE]], "declared ARRAY flat AND VARIANT matrix meets row by row")
+
+' other length pairs: shapes differ, catchable, no result
+DIM two AS ARRAY = [FALSE, TRUE]
+DIM raised AS BOOLEAN
+DIM mentioned AS BOOLEAN
+DIM before AS ARRAY = [TRUE, TRUE, TRUE]
+DIM target AS ARRAY = before
+
+raised = FALSE
+mentioned = FALSE
+TRY
+    target = two AND three
+CATCH
+    raised = TRUE
+    mentioned = INSTR(ERRMSG$, "shapes differ") >= 0
+ENDTRY
+Check(raised, "2 cells AND 3 cells raises an error")
+Check(mentioned, "2 cells AND 3 cells raises a type mismatch naming 'shapes differ'")
+CheckShape(target, before, "2 cells AND 3 cells leaves the target untouched")
+
+raised = FALSE
+TRY
+    target = two OR three
+CATCH
+    raised = TRUE
+    mentioned = INSTR(ERRMSG$, "shapes differ") >= 0
+ENDTRY
+Check(raised, "2 cells OR 3 cells raises an error")
+Check(mentioned, "2 cells OR 3 cells raises a type mismatch naming 'shapes differ'")
+
+raised = FALSE
+TRY
+    target = three XOR two
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "3 cells XOR 2 cells raises an error")
+
+raised = FALSE
+TRY
+    target = three AND two
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "3 cells AND 2 cells raises an error")
+
+raised = FALSE
+TRY
+    target = [TRUE, FALSE] AND [TRUE, FALSE, TRUE]
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "literals: 2 cells AND 3 cells raises an error")
+
+raised = FALSE
+TRY
+    target = TwoCells() OR ThreeCells()
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "answers of function calls: 2 cells OR 3 cells raises an error")
+
+raised = FALSE
+TRY
+    target = holder[1] AND flat3
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "cells of arrays: 2 cells AND 3 cells raises an error")
+
+raised = FALSE
+TRY
+    target = m{"flat"} OR flat3
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "a field of a map: 2 cells OR 3 cells raises an error")
+
+raised = FALSE
+TRY
+    vr = vf AND flat3
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "VARIANT 2 cells AND 3 cells raises an error")
+
+raised = FALSE
+TRY
+    vr = vf OR flat3
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "VARIANT 2 cells OR 3 cells raises an error")
+
+raised = FALSE
+TRY
+    target = x AND flat3
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "a 2x2 matrix AND a flat array of 3 raises an error")
+
+raised = FALSE
+TRY
+    target = wide OR f
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "a 2x3 matrix OR a flat array of 2 raises an error")
+
+Check(RaisesAnd(two, three), "inside a FUNC: 2 cells AND 3 cells raises 'shapes differ' caught there")
+
+raised = FALSE
+TRY
+    OUTPUT.CAPTURE_BEGIN
+    PRINT two AND three
+CATCH
+    raised = TRUE
+ENDTRY
+DIM printed AS STRING = OUTPUT.CAPTURE_END$()
+Check(raised, "PRINT of 2 cells AND 3 cells raises an error")
+Check(LEN(printed) = 0, "PRINT of 2 cells AND 3 cells prints no result")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
