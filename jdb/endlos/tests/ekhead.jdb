@@ -4,9 +4,10 @@
 ' EKINPUT.TRANSLATE with a second device for the others), intent to pose,
 ' a walk command per player whose pose changed, the delivers of players who
 ' walked into a depot, the delivers every 15th frame of players standing in
-' one with a load, the other commands in player order, EKCMD.TICK, then the
-' aim of every player for the next frame. A kinematic walker on a flat
-' floor stands in for PHYSICS, the ground under the eye ray for SCENE.PICK.
+' one (each only when EKCMD.WOULD_DELIVER says it changes anything), the
+' other commands in player order, EKCMD.TICK, then the aim of every player
+' for the next frame. A kinematic walker on a flat floor stands in for
+' PHYSICS, the ground under the eye ray for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -230,11 +231,11 @@ EXPORT SUB PLAY()
     DIM zones AS ARRAY = []
     FOR p = 0 TO n_players - 1
         DIM zone$ AS STRING = DEPOT_AT$(poses[p]{"pos"}[0], poses[p]{"pos"}[2])
-        IF zone$ <> "" ANDALSO zone$ <> inside[p] THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": zone$}])
+        IF zone$ <> "" ANDALSO zone$ <> inside[p] ANDALSO EKCMD.WOULD_DELIVER(p, zone$) THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": zone$}])
         inside[p] = zone$
     NEXT p
     FOR p = 0 TO n_players - 1
-        IF inside[p] <> "" ANDALSO at_frame MOD DELIVER_EVERY = 0 ANDALSO SUM(EKCMD.PLAYER(p){"inventory"}) > 0 THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": inside[p]}])
+        IF inside[p] <> "" ANDALSO at_frame MOD DELIVER_EVERY = 0 ANDALSO EKCMD.WOULD_DELIVER(p, inside[p]) THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": inside[p]}])
     NEXT p
     DIM c AS VARIANT
     FOR EACH c IN cmds

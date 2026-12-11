@@ -1,0 +1,114 @@
+' bot_mini.jdb - EKBOT plays check-mini in the view's own loop: EKLOOP
+' without a window, TAPE in bot mode fed by EKBOT.ACT, the camera, aim and
+' walking of EKWALK and EKVIEW. First a probe: Right and Up held 10 frames
+' each must turn the camera right and tilt it up by what EKINPUT's intent
+' says, else the bot, which steers by the camera's yaw and pitch, cannot
+' steer and the run is skipped.
+' Then "finish" in the tool view to 100 % and a picture of the end at
+' tests/out/bot_mini_end.png.
+'
+'   cd jdb/endlos && jdBasic tests/bot_mini.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKCMD, EKINPUT, EKFIELD, EKBOT
+
+DIM TASK$ AS STRING = "tasks/check-mini.json"
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_mini_end.png")
+DIM LIMIT AS INTEGER = 20000
+
+DIM held_keys AS ARRAY = []
+DIM held_left AS INTEGER = FALSE
+DIM held_right AS INTEGER = FALSE
+DIM mouse_at AS ARRAY = [0, 0]
+
+' The bot's input for the next frame, handed to TAPE as changes.
+SUB Feed(act AS MAP)
+    DIM k$ AS STRING
+    DIM keys AS ARRAY = act{"keys"} ?? []
+    FOR EACH k$ IN held_keys
+        IF FIND_IN_ARRAY(keys, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN keys
+        IF FIND_IN_ARRAY(held_keys, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held_keys = keys + ""
+    DIM m AS ARRAY = act{"mouse"} ?? mouse_at
+    IF INT(m[0]) <> mouse_at[0] ORELSE INT(m[1]) <> mouse_at[1] THEN
+        mouse_at = [INT(m[0]), INT(m[1])]
+        TAPE.MOUSE(mouse_at[0], mouse_at[1])
+    ENDIF
+    DIM want_left AS INTEGER = act{"left"} ?? FALSE
+    DIM want_right AS INTEGER = act{"right"} ?? FALSE
+    IF want_left <> held_left THEN TAPE.BUTTON(1, CBOOL(want_left))
+    IF want_right <> held_right THEN TAPE.BUTTON(3, CBOOL(want_right))
+    held_left = want_left
+    held_right = want_right
+ENDSUB
+
+SUB Frame()
+    DIM more AS INTEGER = TAPE.FRAME()
+    EKLOOP.STEP_FRAME()
+ENDSUB
+
+SUB Start()
+    DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+    IF NOT s{"ok"} THEN THROW "bot_mini: " + s{"error"}
+    IF TAPE.INFO(){"mode"} <> "off" THEN
+        DIM made AS INTEGER = TAPE.STOP()
+    ENDIF
+    TAPE.BOT()
+    held_keys = []
+    held_left = FALSE
+    held_right = FALSE
+    mouse_at = [0, 0]
+ENDSUB
+
+TESTKIT.SUITE("the camera turns and tilts as the input says")
+Start()
+DIM yaw0 AS DOUBLE = EKWALK.POSE(0){"yaw"}
+DIM per_frame AS DOUBLE = EKINPUT.TUNING(){"turn_speed"} * EKINPUT.TUNING(){"dt"}
+DIM f AS INTEGER
+Feed({"keys": ["Right"]})
+FOR f = 1 TO 10
+    Frame()
+NEXT f
+Feed({})
+DIM turned AS DOUBLE = EKWALK.POSE(0){"yaw"} - yaw0
+PRINT "Right held 10 frames: yaw changed by "; turned; ", the intent says "; -10 * per_frame
+DIM steers AS INTEGER = ABS(turned + 10 * per_frame) < 0.000001
+TESTKIT.ISTRUE(steers, "Right turns right by the intent's turn (yaw down by " + STR$(10 * per_frame) + "), got " + STR$(turned))
+
+DIM pitch0 AS DOUBLE = EKWALK.POSE(0){"pitch"}
+DIM tilt_frame AS DOUBLE = EKINPUT.TUNING(){"tilt_speed"} * EKINPUT.TUNING(){"dt"}
+Feed({"keys": ["Up"]})
+FOR f = 1 TO 10
+    Frame()
+NEXT f
+Feed({})
+DIM tilted AS DOUBLE = EKWALK.POSE(0){"pitch"} - pitch0
+PRINT "Up held 10 frames: pitch changed by "; tilted; ", the intent says "; 10 * tilt_frame
+TESTKIT.NEAR(tilted, 10 * tilt_frame, 0.000001, "Up tilts up by the intent's tilt")
+steers = steers ANDALSO ABS(tilted - 10 * tilt_frame) < 0.000001
+
+TESTKIT.SUITE("finish on check-mini in the view's loop")
+IF steers THEN
+    Start()
+    EKBOT.PLAN("finish", {"view": "tool", "eye": 1.62})
+    DIM t0 AS DOUBLE = TICK()
+    DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKLOOP.FRAME_NUMBER() < LIMIT
+        EKBOT.SEE({"aim": EKLOOP.AIM_NOW(), "pose": EKWALK.POSE(0), "ui": EKINPUT.UI(0)})
+        Feed(EKBOT.ACT(EKLOOP.FRAME_NUMBER() + 1))
+        Frame()
+    LOOP
+    DIM ms AS DOUBLE = TICK() - t0
+    PRINT "finish: "; EKLOOP.FRAME_NUMBER(); " frames, "; ROUND(ms / MAX([EKLOOP.FRAME_NUMBER(), 1]), 3); " ms per frame"
+    TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "the task is finished after " + STR$(EKLOOP.FRAME_NUMBER()) + " frames")
+    TESTKIT.NEAR(EKFIELD.PROGRESS(), 1, 0.000001, "progress 100 %")
+    IF FILE.EXISTS(SHOT$) THEN KILL SHOT$
+    DIM st AS MAP = EKLOOP.SHOOT(SHOT$, 960, 540)
+    TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "the end is drawn to " + SHOT$)
+    TESTKIT.EQ(st{"warning_count"} ?? 0, 0, "SCENE.STATS warns of nothing")
+ELSE
+    TESTKIT.ISTRUE(FALSE, "skipped: the bot cannot steer while the camera turns against the input")
+ENDIF
+
+PRINT TESTKIT.REPORT()

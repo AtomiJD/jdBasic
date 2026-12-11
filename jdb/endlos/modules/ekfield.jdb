@@ -466,18 +466,30 @@ ENDFUNC
 ' carrier since its last settle; depot$ names the depot whose stock is
 ' drawn on ("" draws on no stock).
 EXPORT FUNC SETTLE_FOR(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$ AS STRING = "") AS MAP
+    RETURN Settle(carrier$, cargo, cap, depot$, TRUE)
+ENDFUNC
+
+' What SETTLE_FOR would answer now, with nothing settled: no stock drawn,
+' nothing booked as paid or issued.
+EXPORT FUNC SETTLE_PREVIEW(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$ AS STRING = "") AS MAP
+    RETURN Settle(carrier$, cargo, cap, depot$, FALSE)
+ENDFUNC
+
+FUNC Settle(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$ AS STRING, commit AS INTEGER) AS MAP
     NeedLoad(cargo)
     DIM empty_load AS ARRAY = ZEROS([nm]) + 0.0
     DIM paid AS ARRAY
     IF NOT fill_mode THEN
         paid = cargo + 0.0
-        paid_units = paid_units + DOT(paid, units)
+        IF commit THEN paid_units = paid_units + DOT(paid, units)
         RETURN {"load": empty_load, "paid": paid, "issued": empty_load + 0.0}
     ENDIF
     paid = empty_load + 0.0
     IF MAP.EXISTS(placed_by, carrier$) THEN paid = placed_by{carrier$} + 0.0
-    placed_by{carrier$} = empty_load + 0.0
-    paid_units = paid_units + DOT(paid, units)
+    IF commit THEN
+        placed_by{carrier$} = empty_load + 0.0
+        paid_units = paid_units + DOT(paid, units)
+    ENDIF
     DIM add AS ARRAY = empty_load + 0.0
     DIM room AS DOUBLE = cap - SUM(cargo)
     DIM k AS INTEGER = -1
@@ -493,8 +505,8 @@ EXPORT FUNC SETTLE_FOR(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$
             add = add * (stock[k] / fu)
             fu = stock[k]
         ENDIF
-        IF k >= 0 ANDALSO stock[k] >= 0 THEN stock[k] = stock[k] - fu
-        issued = issued + fu
+        IF commit ANDALSO k >= 0 ANDALSO stock[k] >= 0 THEN stock[k] = stock[k] - fu
+        IF commit THEN issued = issued + fu
     ENDIF
     DIM after AS ARRAY = cargo + add
     RETURN {"load": after, "paid": paid, "issued": add}

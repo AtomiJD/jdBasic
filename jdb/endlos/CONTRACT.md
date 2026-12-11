@@ -272,6 +272,9 @@ EKINPUT.INIT(t AS MAP)
 EKINPUT.POLL(frame, player, aim AS MAP) AS MAP
     aim: {"hit": bool, "x", "z", "u", "v"} from the view's pick at the screen centre
     returns {"intent": {"forward", "strafe", "turn", "tilt", "jump", "run"}, "commands": [...], "ui": {"build_mode", "part", "rot", "view"}}
+    intent.turn and intent.tilt are radians for this frame: turn > 0 turns right (yaw decreases,
+    with forward = [-SIN(yaw), -COS(yaw)]), tilt > 0 looks up. EKWALK adds them as they are.
+    forward and strafe are -1..1, run is 0 or 1.
 ```
 
 Keys (PLAN.md): WASD move, arrow keys and dragging with the right button turn,

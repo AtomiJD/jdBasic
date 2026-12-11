@@ -37,11 +37,11 @@ FUNC PartOfKind$(kind$ AS STRING)
     RETURN ""
 ENDFUNC
 
-FUNC FromInput() AS INTEGER
+FUNC Applied() AS INTEGER
     DIM n AS INTEGER = 0
     DIM a AS VARIANT
     FOR EACH a IN EKHEAD.LAST(){"applied"}
-        IF a{"cmd"}{"cmd"} <> "deliver" THEN n = n + 1
+        n = n + 1
     NEXT a
     RETURN n
 ENDFUNC
@@ -79,7 +79,7 @@ DIM idle_cmds AS INTEGER = 0
 FOR k = 1 TO 120
     EKHEAD.FEED({})
     EKHEAD.PLAY()
-    idle_cmds = idle_cmds + FromInput()
+    idle_cmds = idle_cmds + Applied()
 NEXT k
 DIM got0 AS ARRAY = EKECON.STATS(){"delivered"}
 DIM prog0 AS DOUBLE = EKFIELD.PROGRESS()
@@ -87,11 +87,11 @@ DIM window AS INTEGER = 1800
 FOR k = 1 TO window
     EKHEAD.FEED({})
     EKHEAD.PLAY()
-    idle_cmds = idle_cmds + FromInput()
+    idle_cmds = idle_cmds + Applied()
 NEXT k
 DIM placed AS DOUBLE = SUM(EKECON.STATS(){"delivered"} - got0)
 PRINT "spreader over "; window; " frames: placed "; placed; ", expected "; rate * window / 60
-TESTKIT.EQ(idle_cmds, 0, "no input, no command (the depot zone's own hand-ins aside)")
+TESTKIT.EQ(idle_cmds, 0, "no input, no command")
 TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself")
 TESTKIT.NEAR(placed, rate * window / 60, rate * window / 60 * 0.05, "placed at the rate of chute and spreader")
 

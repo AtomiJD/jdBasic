@@ -489,6 +489,17 @@ EXPORT FUNC PLAYER(p AS INTEGER) AS MAP
     RETURN {"pos": pose{"pos"} + 0, "yaw": pose{"yaw"}, "pitch": pose{"pitch"}, "tool": EKECON.TOOL(p), "inventory": EKECON.INVENTORY(p)}
 ENDFUNC
 
+' TRUE when a deliver of player p at depot$ now would change anything: it
+' would be accepted and the depot would take or hand out a load or pay for
+' units placed. Nothing is settled; the loop sends a deliver only then.
+EXPORT FUNC WOULD_DELIVER(p AS INTEGER, depot$ AS STRING) AS INTEGER
+    IF p < 0 ORELSE p >= n_players THEN RETURN FALSE
+    IF Body$({"cmd": "deliver", "player": p, "frame": ticked + 1, "depot": depot$}) <> "" THEN RETURN FALSE
+    DIM held AS ARRAY = EKECON.INVENTORY(p)
+    DIM r AS MAP = EKFIELD.SETTLE_PREVIEW("p" + STR$(p), held, EKECON.TOOL(p){"capacity"}, depot$)
+    RETURN SUM(r{"paid"}) > 0 ORELSE NOT ALL(r{"load"} = held)
+ENDFUNC
+
 EXPORT FUNC PLAYERS() AS INTEGER
     RETURN n_players
 ENDFUNC

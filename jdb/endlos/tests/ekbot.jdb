@@ -260,7 +260,7 @@ SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     DIM dx AS DOUBLE = x - pose{"pos"}[0]
     DIM dz AS DOUBLE = z - pose{"pos"}[2]
     DIM dist AS DOUBLE = MAX([SQR(dx * dx + dz * dz), 0.05])
-    Look(Heading(dx, dz), -ATAN((pose{"pos"}[1] + EYE) / dist))
+    Look(Heading(dx, dz), -ATAN((pose{"pos"}[1] + (opts{"eye"} ?? EYE)) / dist))
 ENDSUB
 
 ' Walks to a point stand metres from (x, z) on the side the player is on,
@@ -966,7 +966,7 @@ FUNC HoldPlan() AS INTEGER
         DIM cz AS DOUBLE = dims[4] + dims[1] * dims[2] / 2
         opts{"yaw"} = Heading(cx - pose{"pos"}[0], cz - pose{"pos"}[2])
     ENDIF
-    DIM pitch AS DOUBLE = -ATAN(EYE / (opts{"ahead"} ?? 1.2))
+    DIM pitch AS DOUBLE = -ATAN((opts{"eye"} ?? EYE) / (opts{"ahead"} ?? 1.2))
     Look(opts{"yaw"}, pitch)
     DIM settled AS INTEGER = ABS(Wrap(opts{"yaw"} - pose{"yaw"})) < 0.01 ANDALSO ABS(pitch - pose{"pitch"}) < 0.01
     IF settled THEN
@@ -987,6 +987,7 @@ EXPORT FUNC ACT(f AS INTEGER) AS MAP
     out_left = FALSE
     steer = FALSE
     IF MAP.SIZE(view) = 0 THEN THROW "EKBOT.ACT: SEE the screen first"
+    IF LEN(queue) = 0 ANDALSO (opts{"view"} ?? "") <> "" ANDALSO (view{"ui"}{"view"} ?? "") <> opts{"view"} THEN queue = [{"keys": ["V"]}, {"keys": []}]
     IF LEN(queue) > 0 THEN
         DIM q AS MAP = queue[0]
         queue = DROP(1, queue)
