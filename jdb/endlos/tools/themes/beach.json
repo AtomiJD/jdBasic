@@ -1,0 +1,41 @@
+{
+  "id": "beach",
+  "modes": ["clear"],
+  "texts": {
+    "clear": {
+      "titles": ["Der Strand nach der Flut", "Seetang am Badestrand", "Saubere Bucht vor der Saison", "Treibgut am Ufer"],
+      "descriptions": ["Die Flut hat Seetang und Muscheln an den Strand gespült. Morgen kommen die ersten Badegäste.", "Die Bucht soll wieder glänzen. Was du sammelst, kauft die Strandbar.", "Zwischen Tang und Treibholz liegt mancher Fund. Halte die Augen offen."]
+    }
+  },
+  "distributions": ["noise", "patches", "rings"],
+  "presets": ["clear", "golden"],
+  "floor_kinds": ["tiles", "planks"],
+  "rules": ["", "hidden", "regrow"],
+  "raw": [
+    {"role": "main", "id": "seaweed", "name": "Seetang", "color": [[50, 90, 50], [80, 120, 70]],
+     "tier1": {"id": "seaweed-bale", "name": "Tangballen", "color": [[60, 90, 56], [86, 116, 76]]},
+     "tier2": {"id": "fertiliser", "name": "Dünger", "color": [[70, 60, 40], [96, 84, 60]]}},
+    {"role": "main", "id": "sand-drift", "name": "Flugsand", "color": [[210, 190, 140], [236, 216, 170]],
+     "tier1": {"id": "sandbag", "name": "Sandsack", "color": [[180, 160, 110], [206, 186, 136]]},
+     "tier2": {"id": "sand-wall", "name": "Sandmauer", "color": [[170, 150, 104], [196, 176, 130]]}},
+    {"role": "minor", "id": "shells", "name": "Muscheln", "color": [[220, 206, 196], [244, 232, 222]]},
+    {"role": "minor", "id": "driftwood", "name": "Treibholz", "color": [[140, 120, 96], [170, 150, 120]]}
+  ],
+  "tools": [
+    [{"name": "Harke", "family": "brush"}, {"name": "Kehrschaufel", "family": "shovel"}],
+    [{"name": "Strandrechen", "family": "broom"}, {"name": "Schaufel", "family": "shovel"}],
+    [{"name": "Strandreiniger", "family": "broom"}, {"name": "Sandsieb", "family": "shovel"}]
+  ],
+  "depots": [{"id": "beach-bar", "name": "Strandbar"}, {"id": "dune-cart", "name": "Dünenkarren"}, {"id": "jetty", "name": "Bootssteg"}],
+  "parts": {
+    "collector": [{"id": "beach-cleaner", "name": "Strandsauger"}, {"id": "tide-rake", "name": "Gezeitenrechen"}],
+    "belt": [{"id": "boardwalk", "name": "Laufband"}],
+    "sorter": [{"id": "shell-sieve", "name": "Muschelsieb"}],
+    "compactor": [{"id": "baler", "name": "Ballenpresse"}],
+    "stacker": [{"id": "stacker", "name": "Stapler"}]
+  },
+  "market": ["Vertrag mit der Kurverwaltung", "Souvenirladen"],
+  "look": {"ground": [[200, 186, 150], [230, 214, 176]], "sky": [[150, 190, 230], [190, 216, 240]], "fog": [[210, 224, 236], [230, 236, 242]]},
+  "sound": {"wind": [0.3, 0.6], "birds": [0.2, 0.5]},
+  "max_height": [0.3, 0.6]
+}

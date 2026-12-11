@@ -1,0 +1,39 @@
+{
+  "id": "gen-attic-11",
+  "title": "Entrümpelung auf dem Speicher",
+  "description": "Spinnweben, Staub und alte Federn: Bring alles nach unten, Stück für Stück.",
+  "mode": "clear",
+  "field": {"cells":[64,64],"cell_size":0.25,"total":32768,"distribution":"patches","seed":85527,"max_height":0.4962},
+  "materials": [
+    {"id":"lint","name":"Flusen","value":0.08992,"color":[200,196,200],"share":0.8719},
+    {"id":"cobwebs","name":"Spinnweben","value":0.2971,"color":[215,215,219],"share":0.1281},
+    {"id":"lint-ball","name":"Flusenball","value":5.395,"color":[171,167,171],"share":0,"units":40},
+    {"id":"felt-sheet","name":"Filzplatte","value":63.3,"color":[149,139,149],"share":0,"units":320}
+  ],
+  "tool": {"name":"Staubpinsel","radius":0.2793,"rate":2.845,"capacity":84.01,"reach":3},
+  "depots": [
+    {"id":"hatch","name":"Bodenluke","position":[-10.5,0,-3.208],"size":[3,2,3]},
+    {"id":"skip","name":"Mulde","position":[10.5,0,3.208],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"suction","name":"Absaugrohr","kind":"collector","price":153,"footprint":[2,2],"radius":2.211,"rate":5.69,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
+    {"id":"sifter","name":"Federsieb","kind":"sorter","price":229,"footprint":[2,1],"rate":8.535,"filter":"cobwebs","unlock":"up-sorter"},
+    {"id":"bagger","name":"Beutelpresse","kind":"compactor","price":642,"footprint":[2,2],"input":"lint","output":"lint-ball","ratio":40,"rate":8.535,"unlock":"up-press"},
+    {"id":"brick-press","name":"Ziegelpresse","kind":"compactor","price":539,"footprint":[3,2],"input":"lint-ball","output":"felt-sheet","ratio":8,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Mopp","price":43,"sets":{"tool.name":"Mopp","tool.radius":0.6983,"tool.rate":12.36,"tool.capacity":438.1,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Industriesauger","price":305,"requires":"up-tool-1","sets":{"tool.name":"Industriesauger","tool.radius":1.117,"tool.rate":26.43,"tool.capacity":936.7,"tool.reach":4}},
+    {"id":"up-collector","name":"Absaugrohr bauen","price":110,"requires":"up-tool-1"},
+    {"id":"up-sorter","name":"Federsieb bauen","price":153,"requires":"up-collector"},
+    {"id":"up-press","name":"Beutelpresse bauen","price":191,"requires":"up-sorter"},
+    {"id":"up-stacker","name":"Ziegelpresse bauen","price":229,"requires":"up-press"},
+    {"id":"up-market","name":"Antiquitätenhändler","price":382,"requires":"up-press","sets":{"materials.lint-ball.value":7.014}}
+  ],
+  "rule": "",
+  "goals": {"stars":[21,32]},
+  "look": {"preset":"clear","floor_kind":"carpet","ground":[140,116,90],"sky":[184,174,162],"fog":[185,175,164]},
+  "sound": {"wind":0.06911,"birds":0.009699,"tools":{"Staubpinsel":"brush","Mopp":"broom","Industriesauger":"broom"}}
+}

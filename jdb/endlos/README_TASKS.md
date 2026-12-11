@@ -58,6 +58,7 @@ missing key. An undeclared key is an error that names it, for example
 | --- | --- | --- | --- |
 | `id` | text, *required* | | the task's id |
 | `title` | text, *required* | | shown to the player (German) |
+| `description` | text | `""` | a sentence or two for the player (German) |
 | `mode` | text, *required* | | `"clear"` or `"fill"`, see "The two modes" |
 | `field` | map, *required* | | see below |
 | `materials` | list, *required* | | at least one; see below |
@@ -69,6 +70,7 @@ missing key. An undeclared key is an error that names it, for example
 | `refund` | number | `0.5` | 0..1: the share of a part's price paid back when it is removed |
 | `rule` | text | `""` | `""`, `"hidden"` or `"regrow"`, see "Rules" |
 | `rule_params` | map | `{"rate": 0.05, "cap": -1}` | for `"regrow"`: `rate` 0 < rate <= 1 per second, `cap` >= 0 or -1 (no cap), see "Rules" |
+| `goals` | map | `{"stars": []}` | `stars`: up to two thresholds in minutes, above 0 and ascending, see "Stars" |
 | `build` | map | `{"margin": 6}` | `margin` >= 0: metres of build area around the field |
 | `economy` | map | `{"tier_bonus": 1.5, "start_money": 0}` | `tier_bonus` >= 1, see "Value progression"; `start_money` >= 0: the shared money at the start, booked as "start" (neither earned nor refunded) |
 | `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
@@ -267,6 +269,22 @@ part of the snapshot, so a loaded world regrows on the same ticks.
 `taskcheck` warns when one second of regrow fouls most of a swath that
 the hand tool has just cleared.
 
+## Stars
+
+A finish earns 1 star, and 1 more for each threshold of `goals.stars` it
+meets: a finish within `m` minutes meets the threshold `m`. With
+`"stars": [20, 30]`, 18 minutes earn 3 stars, 25 minutes 2, 40 minutes 1.
+Without thresholds (`[]`, the default) the end screen shows no rating.
+
+- At most two thresholds, each above 0, the second above the first.
+- taskcheck suggests thresholds from its pace. The second star is for a
+  finish within 1.2 times the hand finish with tool upgrades. The third is
+  for a finish within the tighter of 1.2 times the finish with the factory
+  and 0.8 times the hand finish (only the latter without a factory).
+  From 10 minutes on they are whole minutes, below that tenths.
+- `tools/taskgen.jdb` writes the suggested thresholds into every task it
+  makes.
+
 ## Spawn
 
 `spawn` lists start points `[x, z]` in metres. `LOAD` always returns at
@@ -351,6 +369,20 @@ For a valid task, `taskcheck` prints:
    The line names each purchase and its minute. On
    `check-a` this brings 1036 min with the toothbrush down to 136 min
    with the broom.
+6a. The band: three numbers `tools/taskgen.jdb` tunes its tasks to, never
+   warnings.
+   - First purchase: the minute the simulation of item 6 buys its first
+     upgrade (0 when no upgrade changes the tool).
+   - Hand finish: the minutes of item 6, and of item 4 (alone).
+   - Factory payoff: the share of the field done when the cheapest
+     collector, with every upgrade it still needs, is affordable in that
+     simulation, plus the share whose tier-0 value equals its whole cost
+     (the collector earning itself back). "none" without a collector.
+   - Finish with factory: an estimate in minutes. From the moment the
+     collector is affordable it works beside the hand at its `rate`, until
+     it has taken what lies within its `radius` at its best spot.
+   - goals.stars: the thresholds the task states, and the ones taskcheck
+     suggests (see "Stars"); "none; suggested ..." when the key is absent.
 7. The upgrade tree, indented. Each upgrade shows its price, the sum of
    its price and everything it requires, and the minute it becomes
    affordable with the hand tool, counting the start money ("from the start
@@ -415,6 +447,13 @@ Pace with the hand tool alone (one player, walking 3 m/s)
   money per minute:      264.75     (tier 0 values)
   with tool upgrades:      24.7 s   (0.4 min, 7 trips; bought as soon as affordable)
                       no upgrade changes the tool
+
+Band (what tools/taskgen.jdb tunes a task to)
+  first purchase:           0.0 min
+  hand finish:              0.4 min with tool upgrades, 0.4 min alone
+  factory payoff:         110.5 % of the field (affordable at 60.0 %, then 55 earned back)
+  finish with factory:      0.4 min (one collector beside the hand from when it is affordable)
+  goals.stars:             [0.4,0.5] min (suggested [0.4,0.5])
 
 Upgrades                                     price with req.   affordable with the hand tool
   up-blower (Laubsauger bauen)                  30        30   after 0.1 min
@@ -520,6 +559,83 @@ To keep it as a tested task:
 - the `hidden` rule
 - `spawn` left to the default
 
+## Generator
+
+`tools/taskgen.jdb` writes a complete task from a seed:
+
+```
+$ jdBasic tools/taskgen.jdb 17               (theme picked by the seed)
+$ jdBasic tools/taskgen.jdb 17 snow          (theme named)
+$ jdBasic tools/taskgen.jdb 17 snow tasks/gen/gen-snow-17.json
+```
+
+The output defaults to `tests/out/gen/gen-<theme>-<seed>.json`, and the
+id is `gen-<theme>-<seed>`. The same seed and theme always give the same
+bytes, on both backends. Naming the theme the seed would pick gives the
+same file too.
+
+**Themes are data.** Each file in `tools/themes/*.json` holds:
+
+- `modes`, and for each mode whole German titles and descriptions;
+- the distributions, look presets, floor kinds and rules that fit;
+- the raw materials: `main` ones, each with its two products (`tier1`,
+  `tier2`), and `minor` ones, every colour as a `[low, high]` range;
+- three levels of tools, each with its sound family;
+- names for depots, the five parts and the market upgrade;
+- ranges for ground, sky and fog, wind and birds, and `max_height`.
+
+The generator holds no theme name, material, tool or depot; a test checks
+that. A theme with a missing key, without a main and a minor material, or
+with broken JSON is refused by name, for example
+`ERROR theme no_minor: raw needs at least one main and one minor material`.
+To add a theme, copy a file in `tools/themes/` and change its words and
+colours; nothing else changes.
+
+**What a task gets.**
+
+- One main and one minor material, and the main material's two products.
+- A field of 48 to 96 cells of 0.25 m.
+- Three tools: one in hand and two upgrades.
+- One or two depots beside the field.
+- A factory of collector, belt, sorter and two compactors behind an
+  upgrade chain, and a market upgrade.
+- The look and the sound of its theme.
+- A rule: `"regrow"` only in clear mode.
+- Star thresholds from its pace.
+
+**Tuning.** Every random choice is drawn first, in a fixed order. Then the
+task is written, loaded back with `EKTASK.LOAD` and measured with
+`TASKPACE.REPORT`, the same code `taskcheck` prints from. The tool rate,
+the price of the first tool upgrade, the factory prices and the regrow rate
+are adjusted until the band holds and nothing warns:
+
+| Band | Target |
+| --- | --- |
+| first purchase | 1 to 3 min |
+| hand finish with tool upgrades | 15 to 40 min |
+| factory payoff | below 50 % of the field |
+
+After 10 rounds without success the choices are drawn again (an attempt).
+After 6 attempts the generator exits 1 and names the seed. The last line
+reads
+`GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]>`.
+A task in the band gets the `goals.stars` taskcheck suggests (see "Stars").
+
+
+**Checking many seeds.** `tools/gensweep.jdb <count> [first_seed] [csv]`
+runs the generator and `taskcheck` on each seed. It writes one CSV row per
+seed and prints how the band numbers and the money are spread.
+
+**Looking at a field.** `tools/genpreview.jdb <task.json> <out.png>`
+draws the field from above. Each cell is blended from the ground colour to
+the main material's colour. It prints `SPREAD <cv> <empty>`: the standard
+deviation of the cells over their mean, and the share of nearly empty
+cells. A uniform field has a spread near 0, and the themes do not offer
+`"uniform"`.
+
+The tasks in `tasks/gen/` are generated showcases, one per theme. Each
+regenerates byte for byte from the seed and theme in its name.
+
 ## Errors you will meet
 
 Every error reads `block.field: reason`. Some examples, all from
@@ -537,4 +653,5 @@ Every error reads `block.field: reason`. Some examples, all from
 | `economy.start_money: must be >= 0` | a negative start money |
 | `sound.tools.Rechen: must be one of brush, broom, shovel` | an unknown tool family |
 | `sound.tools.Besen: no tool has this name` | a family for a tool the task does not have |
+| `goals.stars[1]: must be above goals.stars[0] (20), the thresholds ascend; got 10` | thresholds out of order |
 | `json: the text does not parse whole (a missing comma or a repeated key)` | `taskcheck` adds the place, for example `line 7, column 3: a comma is missing before this` |

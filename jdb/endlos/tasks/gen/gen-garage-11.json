@@ -1,0 +1,39 @@
+{
+  "id": "gen-garage-11",
+  "title": "Die Garage wird wieder frei",
+  "description": "Aus Spänen werden Briketts, aus Schrott wird Geld. Fang klein an.",
+  "mode": "clear",
+  "field": {"cells":[96,96],"cell_size":0.25,"total":73728,"distribution":"noise","seed":581546,"max_height":0.3971},
+  "materials": [
+    {"id":"oil-grit","name":"Ölbinder","value":0.0521,"color":[129,119,105],"share":0.8639},
+    {"id":"screws","name":"Schrauben","value":0.186,"color":[166,166,171],"share":0.1361},
+    {"id":"grit-bag","name":"Bindersack","value":3.126,"color":[102,94,82],"share":0,"units":40},
+    {"id":"grit-pallet","name":"Binderpalette","value":18.34,"color":[104,97,85],"share":0,"units":160}
+  ],
+  "tool": {"name":"Kehrblech","radius":0.1886,"rate":11.82,"capacity":245.9,"reach":3},
+  "depots": [
+    {"id":"stove","name":"Ofen","position":[-14.5,0,-0.4973],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"chip-vac","name":"Spänesauger","kind":"collector","price":207,"footprint":[2,2],"radius":3.317,"rate":23.64,"unlock":"up-collector"},
+    {"id":"roller","name":"Rollbahn","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
+    {"id":"magnet","name":"Magnetabscheider","kind":"sorter","price":311,"footprint":[2,1],"rate":35.46,"filter":"screws","unlock":"up-sorter"},
+    {"id":"pelletiser","name":"Pelletpresse","kind":"compactor","price":830,"footprint":[2,2],"input":"oil-grit","output":"grit-bag","ratio":40,"rate":35.46,"unlock":"up-press"},
+    {"id":"briquetter","name":"Brikettpresse","kind":"compactor","price":697,"footprint":[3,2],"input":"grit-bag","output":"grit-pallet","ratio":4,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Werkstattbesen","price":66,"sets":{"tool.name":"Werkstattbesen","tool.radius":0.4715,"tool.rate":38.52,"tool.capacity":961.7,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Nasssauger","price":415,"requires":"up-tool-1","sets":{"tool.name":"Nasssauger","tool.radius":0.7544,"tool.rate":98.92,"tool.capacity":2470,"tool.reach":4}},
+    {"id":"up-collector","name":"Spänesauger bauen","price":141,"requires":"up-tool-1"},
+    {"id":"up-sorter","name":"Magnetabscheider bauen","price":207,"requires":"up-collector"},
+    {"id":"up-press","name":"Pelletpresse bauen","price":259,"requires":"up-sorter"},
+    {"id":"up-stacker","name":"Brikettpresse bauen","price":311,"requires":"up-press"},
+    {"id":"up-market","name":"Abnehmer im Gewerbegebiet","price":519,"requires":"up-press","sets":{"materials.grit-bag.value":4.064}}
+  ],
+  "rule": "regrow",
+  "rule_params": {"rate":0.002,"cap":-1},
+  "goals": {"stars":[16,24]},
+  "look": {"preset":"clear","floor_kind":"tiles","ground":[140,138,136],"sky":[192,196,203],"fog":[205,204,203]},
+  "sound": {"wind":0.01614,"birds":0.1053,"tools":{"Kehrblech":"brush","Werkstattbesen":"broom","Nasssauger":"broom"}}
+}

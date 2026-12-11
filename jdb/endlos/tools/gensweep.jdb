@@ -1,0 +1,137 @@
+' gensweep.jdb - generates the tasks of many seeds and checks each one as an
+' author would: tools/taskgen.jdb, then tools/taskcheck.jdb on its file.
+'
+'   cd jdb/endlos && jdBasic tools/gensweep.jdb <count> [first_seed] [csv]
+'
+' Writes one CSV row per seed (default tests/out/gen/sweep.csv) and prints
+' the distribution: generated / failed, taskcheck OK / warnings / invalid,
+' the band numbers and the money per seed. Every step is its own process
+' with the installed runtime, so this runs only interpreted.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "gensweep.jdb runs only interpreted"
+    END 2
+ENDIF
+
+DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
+
+' The number after label$ on the first line that holds it, -1 when none.
+FUNC After(text$ AS STRING, label$ AS STRING) AS DOUBLE
+    DIM at AS INTEGER = INSTR(text$, label$)
+    IF at < 0 THEN RETURN -1
+    DIM rest$ AS STRING = TRIM$(MID$(text$, at + LEN(label$)))
+    DIM cut AS INTEGER = INSTR(rest$, " ")
+    IF cut > 0 THEN rest$ = LEFT$(rest$, cut)
+    RETURN VAL(rest$)
+ENDFUNC
+
+FUNC Word$(text$ AS STRING, label$ AS STRING) AS STRING
+    DIM at AS INTEGER = INSTR(text$, label$)
+    IF at < 0 THEN RETURN ""
+    DIM rest$ AS STRING = MID$(text$, at + LEN(label$))
+    DIM cut AS INTEGER = INSTR(rest$, " ")
+    IF cut > 0 THEN rest$ = LEFT$(rest$, cut)
+    RETURN rest$
+ENDFUNC
+
+FUNC Stats$(v AS ARRAY) AS STRING
+    IF LEN(v) = 0 THEN RETURN "none"
+    DIM sorted AS ARRAY = SORT(v)
+    RETURN "min " + FORMAT$("{:.1f}", sorted[0]) + "  median " + FORMAT$("{:.1f}", sorted[INT(LEN(v) / 2)]) + "  max " + FORMAT$("{:.1f}", sorted[LEN(v) - 1])
+ENDFUNC
+
+DIM argv AS ARRAY = OS.ARGS()
+IF LEN(argv) < 2 THEN
+    PRINT "usage: jdBasic tools/gensweep.jdb <count> [first_seed] [csv]"
+    END 1
+ENDIF
+DIM n_seeds AS INTEGER = VAL(argv[1])
+DIM first_seed AS INTEGER = 1
+IF LEN(argv) > 2 THEN first_seed = VAL(argv[2])
+DIM csv$ AS STRING = "tests/out/gen/sweep.csv"
+IF LEN(argv) > 3 THEN csv$ = argv[3]
+
+DIM rows$ AS STRING = "seed,theme,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought" + CHR$(10)
+DIM n_gen AS INTEGER = 0
+DIM n_ok AS INTEGER = 0
+DIM n_warn AS INTEGER = 0
+DIM n_bad AS INTEGER = 0
+DIM firsts AS ARRAY = []
+DIM hands AS ARRAY = []
+DIM alones AS ARRAY = []
+DIM factories AS ARRAY = []
+DIM per_mins AS ARRAY = []
+DIM raws AS ARRAY = []
+DIM attempts_all AS ARRAY = []
+DIM themes_seen AS MAP = {}
+DIM failures AS ARRAY = []
+DIM seed AS INTEGER = 0
+DIM g AS MAP
+DIM c AS MAP
+DIM path$ AS STRING = ""
+DIM out$ AS STRING = ""
+DIM id$ AS STRING = ""
+DIM theme$ AS STRING = ""
+DIM verdict$ AS STRING = ""
+DIM bought$ AS STRING = ""
+DIM lines AS ARRAY
+DIM k AS INTEGER = 0
+FOR seed = first_seed TO first_seed + n_seeds - 1
+    g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", STR$(seed)])
+    IF g{"exit_code"} <> 0 THEN
+        failures = APPEND(failures, "seed " + STR$(seed) + ": " + TRIM$(g{"output"}))
+        rows$ = rows$ + STR$(seed) + ",,0,,,,,,,,,," + CHR$(10)
+        CONTINUEFOR
+    ENDIF
+    n_gen = n_gen + 1
+    lines = SPLIT(TRIM$(g{"output"}), CHR$(10))
+    path$ = TRIM$(lines[0])
+    id$ = Word$(g{"output"}, "GEN ")
+    theme$ = SPLIT(id$, "-")[1]
+    themes_seen{theme$} = (themes_seen{theme$} ?? 0) + 1
+    attempts_all = APPEND(attempts_all, After(g{"output"}, " attempts "))
+    c = OS.EXEC(RUNTIME, ["tools/taskcheck.jdb", path$])
+    out$ = c{"output"}
+    verdict$ = IIF(c{"exit_code"} = 0, "ok", IIF(c{"exit_code"} = 2, "warnings", "invalid"))
+    IF c{"exit_code"} = 0 THEN n_ok = n_ok + 1
+    IF c{"exit_code"} = 2 THEN
+        n_warn = n_warn + 1
+        failures = APPEND(failures, "seed " + STR$(seed) + " warns: " + MID$(out$, INSTR(out$, "WARNINGS")))
+    ENDIF
+    IF c{"exit_code"} = 1 THEN
+        n_bad = n_bad + 1
+        failures = APPEND(failures, "seed " + STR$(seed) + " invalid: " + out$)
+    ENDIF
+    firsts = APPEND(firsts, After(out$, "first purchase:"))
+    hands = APPEND(hands, After(out$, "hand finish:"))
+    alones = APPEND(alones, After(out$, "min with tool upgrades, "))
+    factories = APPEND(factories, After(out$, "factory payoff:"))
+    per_mins = APPEND(per_mins, After(out$, "money per minute:"))
+    raws = APPEND(raws, After(out$, "sold as collected (tier 0):"))
+    bought$ = ""
+    FOR k = 0 TO LEN(SPLIT(out$, CHR$(10))) - 1
+        IF INSTR(SPLIT(out$, CHR$(10))[k], "with tool upgrades") < 0 ANDALSO INSTR(SPLIT(out$, CHR$(10))[k], "up-tool-1 at") >= 0 THEN bought$ = TRIM$(SPLIT(out$, CHR$(10))[k])
+    NEXT k
+    rows$ = rows$ + STR$(seed) + "," + theme$ + ",1," + STR$(After(g{"output"}, " attempts ")) + "," + STR$(After(g{"output"}, " rounds ")) + "," + verdict$ + "," + STR$(firsts[LEN(firsts) - 1]) + "," + STR$(hands[LEN(hands) - 1]) + "," + STR$(alones[LEN(alones) - 1]) + "," + STR$(factories[LEN(factories) - 1]) + "," + STR$(per_mins[LEN(per_mins) - 1]) + "," + STR$(raws[LEN(raws) - 1]) + "," + CHR$(34) + bought$ + CHR$(34) + CHR$(10)
+NEXT seed
+TXTWRITER csv$, rows$
+
+PRINT "seeds " + STR$(first_seed) + ".." + STR$(first_seed + n_seeds - 1) + ": generated " + STR$(n_gen) + " of " + STR$(n_seeds)
+PRINT "taskcheck: ok " + STR$(n_ok) + ", warnings " + STR$(n_warn) + ", invalid " + STR$(n_bad)
+DIM key$ AS STRING = ""
+DIM per_theme$ AS STRING = ""
+FOR EACH key$ IN SORT(MAP.KEYS(themes_seen))
+    per_theme$ = per_theme$ + key$ + " " + STR$(themes_seen{key$}) + "  "
+NEXT key$
+PRINT "themes: " + per_theme$
+PRINT "attempts:         " + Stats$(attempts_all)
+PRINT "first purchase:   " + Stats$(firsts) + " min"
+PRINT "hand finish:      " + Stats$(hands) + " min (with tool upgrades)"
+PRINT "hand alone:       " + Stats$(alones) + " min"
+PRINT "factory payoff:   " + Stats$(factories) + " % of the field"
+PRINT "money per minute: " + Stats$(per_mins) + " (hand tool alone, tier 0)"
+PRINT "field money:      " + Stats$(raws) + " (sold as collected)"
+FOR k = 0 TO LEN(failures) - 1
+    PRINT "  - " + failures[k]
+NEXT k
+PRINT "SWEEP " + STR$(n_gen) + " " + STR$(n_ok) + " " + STR$(n_warn) + " " + STR$(n_bad)
+END 0

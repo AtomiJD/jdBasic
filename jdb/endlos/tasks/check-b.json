@@ -31,6 +31,7 @@
   ],
   "build": {"margin": 5},
   "economy": {"tier_bonus": 1.4},
+  "goals": {"stars": [14, 21]},
   "look": {"preset": "clear", "floor_kind": "tiles", "ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]},
   "sound": {"wind": 0.2, "birds": 0.35, "tools": {"Handschaufel": "shovel", "Spaten": "shovel"}}
 }

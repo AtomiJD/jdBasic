@@ -16,11 +16,12 @@
 ' paths that name a value. Every error reads "block.field: reason".
 '
 ' LOAD fills every optional value, so no caller tests for a missing key:
-' parts, upgrades, prebuilt [] - rule "" - rule_params.rate 0.05 and cap -1 -
-' refund 0.5 - build.margin 6 - economy.tier_bonus 1.5 - economy.start_money 0
-' - field.origin the corner that centres the field - field.max_height 0.6 -
-' field.finds 6 - tool.reach 3 - materials[k].units 1 - depots[k].stock -1
-' (unlimited) - upgrades[k].requires "" and sets {} - parts[k].unlock "" -
+' description "" - parts, upgrades, prebuilt [] - rule "" - rule_params.rate
+' 0.05 and cap -1 - goals.stars [] (no rating) - refund 0.5 - build.margin 6
+' - economy.tier_bonus 1.5 - economy.start_money 0 - field.origin the corner
+' that centres the field - field.max_height 0.6 - field.finds 6 - tool.reach
+' 3 - materials[k].units 1 - depots[k].stock -1 (unlimited) -
+' upgrades[k].requires "" and sets {} - parts[k].unlock "" -
 ' look {} with preset "clear" and floor_kind "tiles" (hills stays absent) -
 ' sound.volume 0.8, music TRUE, wind 0.2, birds 0.2, tools {} - spawn, see
 ' SPAWN.
@@ -64,6 +65,7 @@ FUNC TaskSchema() AS MAP
     task_schema = SCHEMA.NEW({ _
         "id": "string!", _
         "title": "string!", _
+        "description": "string", _
         "mode": {"type": "string", "required": TRUE, "enum": MODES}, _
         "field": {"type": "map", "required": TRUE, "fields": {"cells": "number[]!", "cell_size": "number!", "total": "number!", "distribution": {"type": "string", "required": TRUE, "enum": DISTRIBUTIONS}, "seed": "integer!", "origin": "number[]", "max_height": "number", "finds": "integer"}}, _
         "materials": {"type": "array", "required": TRUE, "items": material}, _
@@ -75,6 +77,7 @@ FUNC TaskSchema() AS MAP
         "prebuilt": {"type": "array", "items": prebuilt}, _
         "rule": "string", _
         "rule_params": {"type": "map", "fields": {"rate": "number", "cap": "number"}}, _
+        "goals": {"type": "map", "fields": {"stars": "number[]"}}, _
         "build": {"type": "map", "fields": {"margin": "number"}}, _
         "economy": {"type": "map", "fields": {"tier_bonus": "number", "start_money": "number"}}, _
         "look": "map", _
@@ -176,6 +179,7 @@ EXPORT FUNC CHECK(t AS MAP) AS STRING
     IF fault$ = "" THEN fault$ = CheckLook$(t)
     IF fault$ = "" ANDALSO NOT ((t{"rule"} ?? "") IN RULES) THEN fault$ = "rule: unknown rule " + t{"rule"} + " (known: " + JOIN(DROP(1, RULES), ", ") + ")"
     IF fault$ = "" THEN fault$ = CheckRuleParams$(t)
+    IF fault$ = "" THEN fault$ = CheckGoals$(t)
     RETURN fault$
 ENDFUNC
 
@@ -585,6 +589,19 @@ EXPORT FUNC SPAWN(t AS MAP) AS ARRAY
     RETURN pts
 ENDFUNC
 
+' goals.stars: at most two thresholds in minutes, each above 0, ascending.
+FUNC CheckGoals$(t AS MAP) AS STRING
+    DIM g AS MAP = t{"goals"} ?? {}
+    DIM st AS ARRAY = g{"stars"} ?? []
+    DIM k AS INTEGER = 0
+    IF LEN(st) > 2 THEN RETURN "goals.stars: at most 2 thresholds (minutes for the second and the third star), got " + STR$(LEN(st))
+    FOR k = 0 TO LEN(st) - 1
+        IF st[k] <= 0 THEN RETURN "goals.stars[" + STR$(k) + "]: must be above 0 minutes, got " + STR$(st[k])
+        IF k > 0 ANDALSO st[k] <= st[k - 1] THEN RETURN "goals.stars[" + STR$(k) + "]: must be above goals.stars[" + STR$(k - 1) + "] (" + STR$(st[k - 1]) + "), the thresholds ascend; got " + STR$(st[k])
+    NEXT k
+    RETURN ""
+ENDFUNC
+
 FUNC CheckRuleParams$(t AS MAP) AS STRING
     DIM rp AS MAP = t{"rule_params"} ?? {}
     IF (rp{"rate"} ?? 0.05) <= 0 ORELSE (rp{"rate"} ?? 0.05) > 1 THEN RETURN "rule_params.rate: must be above 0 and at most 1"
@@ -689,10 +706,13 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out, "parts") THEN out{"parts"} = []
     IF NOT MAP.EXISTS(out, "upgrades") THEN out{"upgrades"} = []
     IF NOT MAP.EXISTS(out, "prebuilt") THEN out{"prebuilt"} = []
+    IF NOT MAP.EXISTS(out, "description") THEN out{"description"} = ""
     IF NOT MAP.EXISTS(out, "rule") THEN out{"rule"} = ""
     IF NOT MAP.EXISTS(out, "rule_params") THEN out{"rule_params"} = {}
     IF NOT MAP.EXISTS(out{"rule_params"}, "rate") THEN out{"rule_params"}{"rate"} = 0.05
     IF NOT MAP.EXISTS(out{"rule_params"}, "cap") THEN out{"rule_params"}{"cap"} = -1
+    IF NOT MAP.EXISTS(out, "goals") THEN out{"goals"} = {}
+    IF NOT MAP.EXISTS(out{"goals"}, "stars") THEN out{"goals"}{"stars"} = []
     IF NOT MAP.EXISTS(out, "refund") THEN out{"refund"} = 0.5
     IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
     IF NOT MAP.EXISTS(out{"look"}, "preset") THEN out{"look"}{"preset"} = "clear"

@@ -1,0 +1,38 @@
+{
+  "id": "gen-garden-14",
+  "title": "Der Gemüsegarten entsteht",
+  "description": "Kompost und Mulch kommen obendrauf. Mit dem Geld kaufst du dir eine Schubkarre.",
+  "mode": "fill",
+  "field": {"cells":[96,96],"cell_size":0.25,"total":73728,"distribution":"rings","seed":698727,"max_height":0.3679},
+  "materials": [
+    {"id":"potting-mix","name":"Blumenerde","value":0.04599,"color":[84,61,43],"share":0.8713},
+    {"id":"compost","name":"Kompost","value":0.1413,"color":[68,51,36],"share":0.1287},
+    {"id":"mix-sack","name":"Erdbeutel","value":3.449,"color":[188,168,138],"share":0,"units":50},
+    {"id":"mix-pallet","name":"Beutelpalette","value":40.47,"color":[168,148,118],"share":0,"units":400}
+  ],
+  "tool": {"name":"Pflanzkelle","radius":0.291,"rate":7.387,"capacity":174.3,"reach":3},
+  "depots": [
+    {"id":"soil-yard","name":"Erdlager","position":[-14.5,0,-2.426],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"sprayer","name":"Erdwerfer","kind":"collector","price":172,"footprint":[2,2],"radius":3.317,"rate":14.77,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
+    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":258,"footprint":[2,1],"rate":22.16,"filter":"compost","unlock":"up-sorter"},
+    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":738,"footprint":[2,2],"input":"potting-mix","output":"mix-sack","ratio":50,"rate":22.16,"unlock":"up-press"},
+    {"id":"palletiser","name":"Palettierer","kind":"compactor","price":620,"footprint":[3,2],"input":"mix-sack","output":"mix-pallet","ratio":8,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Spaten","price":49,"sets":{"tool.name":"Spaten","tool.radius":0.7275,"tool.rate":25.94,"tool.capacity":734.4,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Minibagger","price":344,"requires":"up-tool-1","sets":{"tool.name":"Minibagger","tool.radius":1.164,"tool.rate":71.57,"tool.capacity":2026,"tool.reach":4}},
+    {"id":"up-collector","name":"Erdwerfer bauen","price":123,"requires":"up-tool-1"},
+    {"id":"up-sorter","name":"Mulchsieb bauen","price":172,"requires":"up-collector"},
+    {"id":"up-press","name":"Sackabfüller bauen","price":215,"requires":"up-sorter"},
+    {"id":"up-stacker","name":"Palettierer bauen","price":258,"requires":"up-press"},
+    {"id":"up-market","name":"Wochenmarkt","price":430,"requires":"up-press","sets":{"materials.mix-sack.value":4.484}}
+  ],
+  "rule": "",
+  "goals": {"stars":[22,33]},
+  "look": {"preset":"golden","floor_kind":"tiles","ground":[123,153,90],"sky":[213,227,242],"fog":[211,224,231]},
+  "sound": {"wind":0.1082,"birds":0.5302,"tools":{"Pflanzkelle":"shovel","Spaten":"shovel","Minibagger":"shovel"}}
+}

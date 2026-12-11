@@ -19,5 +19,6 @@
   "upgrades": [
     {"id": "up-blower", "name": "Laubsauger bauen", "price": 30}
   ],
+  "goals": {"stars": [0.4, 0.5]},
   "look": {"preset": "overcast", "floor_kind": "carpet", "ground": [120, 112, 96], "sky": [210, 196, 170], "fog": [220, 210, 190]}
 }

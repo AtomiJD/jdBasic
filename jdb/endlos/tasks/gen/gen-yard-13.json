@@ -1,0 +1,39 @@
+{
+  "id": "gen-yard-13",
+  "title": "Ordnung auf dem Bauernhof",
+  "description": "Die Nachbarn kommen am Wochenende zu Besuch. Bis dahin soll der Hof blitzblank sein.",
+  "mode": "clear",
+  "field": {"cells":[48,48],"cell_size":0.25,"total":18432,"distribution":"patches","seed":306706,"max_height":0.5341},
+  "materials": [
+    {"id":"grass-cuttings","name":"Grasschnitt","value":0.1823,"color":[97,145,55],"share":0.8184},
+    {"id":"twigs","name":"Zweige","value":0.5527,"color":[116,86,57],"share":0.1816},
+    {"id":"hay-bale","name":"Heuballen","value":10.94,"color":[201,188,111],"share":0,"units":40},
+    {"id":"hay-stack","name":"Heuschober","value":128.3,"color":[178,166,92],"share":0,"units":320}
+  ],
+  "tool": {"name":"Handfeger","radius":0.2392,"rate":2.954,"capacity":44.49,"reach":3},
+  "depots": [
+    {"id":"trailer","name":"Anhänger","position":[-8.5,0,-2.22],"size":[3,2,3]},
+    {"id":"green-bin","name":"Grüne Tonne","position":[8.5,0,2.22],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"leaf-vac","name":"Laubsauger","kind":"collector","price":184,"footprint":[2,2],"radius":1.658,"rate":5.908,"unlock":"up-collector"},
+    {"id":"belt","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
+    {"id":"sieve","name":"Rüttelsieb","kind":"sorter","price":276,"footprint":[2,1],"rate":8.862,"filter":"twigs","unlock":"up-sorter"},
+    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":688,"footprint":[2,2],"input":"grass-cuttings","output":"hay-bale","ratio":40,"rate":8.862,"unlock":"up-press"},
+    {"id":"stacker","name":"Stapelpresse","kind":"compactor","price":577,"footprint":[3,2],"input":"hay-bale","output":"hay-stack","ratio":8,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Reisigbesen","price":68,"sets":{"tool.name":"Reisigbesen","tool.radius":0.598,"tool.rate":9.807,"tool.capacity":177.2,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Kehrmaschine","price":368,"requires":"up-tool-1","sets":{"tool.name":"Kehrmaschine","tool.radius":0.9568,"tool.rate":19.65,"tool.capacity":355.1,"tool.reach":4}},
+    {"id":"up-collector","name":"Laubsauger bauen","price":116,"requires":"up-tool-1"},
+    {"id":"up-sorter","name":"Rüttelsieb bauen","price":184,"requires":"up-collector"},
+    {"id":"up-press","name":"Ballenpresse bauen","price":230,"requires":"up-sorter"},
+    {"id":"up-stacker","name":"Stapelpresse bauen","price":276,"requires":"up-press"},
+    {"id":"up-market","name":"Vertrag mit der Gärtnerei","price":460,"requires":"up-press","sets":{"materials.hay-bale.value":14.22}}
+  ],
+  "rule": "",
+  "goals": {"stars":[16,24]},
+  "look": {"preset":"overcast","floor_kind":"tiles","ground":[121,112,94],"sky":[189,202,218],"fog":[210,207,200]},
+  "sound": {"wind":0.2395,"birds":0.4852,"tools":{"Handfeger":"brush","Reisigbesen":"broom","Kehrmaschine":"broom"}}
+}
