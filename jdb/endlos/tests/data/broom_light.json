@@ -1,0 +1,19 @@
+{
+  "id": "bot-broom",
+  "title": "Bot: Besen auf kleiner Staubfläche",
+  "mode": "clear",
+  "field": {"cells": [32, 32], "cell_size": 0.25, "total": 12500, "distribution": "noise", "seed": 1, "max_height": 0.6},
+  "materials": [
+    {"id": "dust",   "name": "Staub",  "value": 0.01, "color": [190, 180, 160], "share": 0.9},
+    {"id": "pebble", "name": "Kiesel", "value": 0.05, "color": [110, 110, 120], "share": 0.1}
+  ],
+  "tool": {"name": "Zahnbürste", "radius": 0.15, "rate": 5, "capacity": 50, "reach": 3},
+  "spawn": [[-0.5, 2]],
+  "depots": [
+    {"id": "depot", "name": "Annahme", "position": [2, 0, 2], "size": [3, 2, 3]}
+  ],
+  "upgrades": [
+    {"id": "up-broom", "name": "Besen", "price": 2, "sets": {"tool.radius": 0.6, "tool.rate": 40, "tool.capacity": 400, "tool.name": "Besen"}}
+  ],
+  "look": {"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}
+}

@@ -1,13 +1,21 @@
 ' test_bot.jdb - the acceptance runs of the core played by EKBOT through
-' the input: every command comes from keys and mouse buttons fed to TAPE,
-' read by EKINPUT in EKHEAD's frame loop; the bot applies nothing itself.
+' the input: every command comes from keys and mouse buttons fed to TAPE
+' (a device map for a second player), read by EKINPUT in EKHEAD's frame
+' loop; the bot applies nothing itself. Light copies of the check tasks
+' in tests/data keep it short; tests/bot_long.jdb plays the real ones.
 '   phase 5   the tool held 300 frames: the load grows by what the field
 '             loses and never exceeds the capacity
 '   phase 6   into the depot: the load goes to 0 and the money rises by
 '             units x value; the broom bought through the shop sets the
 '             radius to 0.6
 '   phase 10  the factory plan builds a collector and its belts to a depot
-'             and the money rises afterwards with no input at all
+'             and the money rises afterwards with no input at all; the
+'             full chain collector -> sorter -> press -> depot with the
+'             sorter's side stream delivers at the rate of its parts
+'   fill      the hand plan fills a bed to 100 %; depot -> chute ->
+'             spreader places at the rate of chute and spreader
+'   two       two bots steer two players in one world: the same session
+'             twice gives the same world and log, the log replays to it
 '   phase 12  finish clears check-mini to 100 %
 '   save      saved at 50 %, loaded and played on: the same end hash as
 '             the run without a break
@@ -18,7 +26,11 @@
 IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT
 
 DIM MINI$ AS STRING = "tasks/check-mini.json"
-DIM BROOM$ AS STRING = "tasks/check-a.json"
+DIM BROOM$ AS STRING = "tests/data/broom_light.json"
+DIM CHAIN$ AS STRING = "tests/data/factory_a.json"
+DIM FILL$ AS STRING = "tests/data/fill_light.json"
+DIM TWO_FRAMES AS INTEGER = 2400
+DIM BELT_DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
 DIM SAVE$ AS STRING = "tests/out/bot_half.json"
 DIM LOOP$ AS STRING = "tests/out/bot_half_loop.json"
 DIM LIMIT AS INTEGER = 20000
@@ -26,6 +38,91 @@ DIM IDLE AS INTEGER = 600
 
 DIM mini AS MAP = EKSCRIPT.TASK(MINI$)
 DIM frames_of AS MAP = {}
+
+' The units per second the chain hands to the depot, per material: the
+' slowest of collector, belt (capacity x speed) and sorter sets the flow,
+' the shares split it, the sorter's filter reaches the depot as it is and
+' the press makes one unit of its output from ratio units of its input.
+FUNC ChainRate() AS ARRAY
+    DIM mats AS ARRAY = EKCMD.TASK(){"materials"}
+    DIM col AS MAP = EKECON.PART("collector")
+    DIM belt AS MAP = EKECON.PART("belt")
+    DIM srt AS MAP = EKECON.PART("sorter")
+    DIM press AS MAP = EKECON.PART("press")
+    DIM flow AS DOUBLE = MIN([col{"rate"}, belt{"capacity"} * belt{"speed"}, srt{"rate"}])
+    DIM n AS INTEGER = LEN(mats)
+    DIM shares AS ARRAY = ZEROS([n]) + 0.0
+    DIM ids AS ARRAY = []
+    DIM m AS INTEGER
+    FOR m = 0 TO n - 1
+        shares[m] = mats[m]{"share"}
+        ids = APPEND(ids, mats[m]{"id"})
+    NEXT m
+    shares = shares / SUM(shares)
+    DIM out AS ARRAY = ZEROS([n]) + 0.0
+    FOR m = 0 TO n - 1
+        IF ids[m] = press{"input"} THEN
+            DIM into AS INTEGER = FIND_IN_ARRAY(ids, press{"output"})
+            out[into] = out[into] + MIN([flow * shares[m], press{"rate"}]) / press{"ratio"}
+        ELSE
+            out[m] = out[m] + flow * shares[m]
+        ENDIF
+    NEXT m
+    RETURN out
+ENDFUNC
+
+' The load units per second a depot-fed chute hands to the spreader.
+FUNC FillRate() AS DOUBLE
+    DIM spreader AS MAP = EKECON.PART(PartOfKind$("collector"))
+    DIM chute AS MAP = EKECON.PART(PartOfKind$("belt"))
+    RETURN MIN([spreader{"rate"}, chute{"capacity"} * chute{"speed"}])
+ENDFUNC
+
+FUNC PartOfKind$(kind$ AS STRING)
+    DIM pt AS VARIANT
+    FOR EACH pt IN EKCMD.TASK(){"parts"}
+        IF pt{"kind"} = kind$ THEN RETURN pt{"id"}
+    NEXT pt
+    RETURN ""
+ENDFUNC
+
+' Two bots in one world on check-mini: player 0 sweeps, player 1 builds a
+' factory, TWO_FRAMES frames. The world hash, the log hash and who did what.
+FUNC RunTwo() AS MAP
+    EKHEAD.INIT(mini, 2)
+    EKBOT.PLAN("sweep", {"player": 0})
+    EKBOT.PLAN("factory", {"player": 1, "start": 0.5})
+    DIM n AS INTEGER
+    DIM a AS MAP
+    DIM q AS INTEGER
+    DIM mixed AS INTEGER = FALSE
+    FOR n = 1 TO TWO_FRAMES
+        FOR q = 0 TO 1
+            EKBOT.SWITCH_TO(q)
+            EKBOT.SEE(EKHEAD.VIEW(q))
+            a = EKBOT.ACT(EKHEAD.FRAME() + 1)
+            EKHEAD.FEED_PLAYER(q, a)
+        NEXT q
+        EKHEAD.PLAY()
+        DIM seen AS MAP = {}
+        DIM ap AS VARIANT
+        FOR EACH ap IN EKHEAD.LAST(){"applied"}
+            seen{STR$(ap{"cmd"}{"player"})} = TRUE
+        NEXT ap
+        IF MAP.SIZE(seen) = 2 THEN mixed = TRUE
+    NEXT n
+    DIM by AS ARRAY = [0, 0]
+    DIM en AS VARIANT
+    FOR EACH en IN EKCMD.LOG()
+        IF en{"player"} >= 0 THEN by[en{"player"}] = by[en{"player"}] + 1
+    NEXT en
+    DIM built1 AS INTEGER = 0
+    DIM ev2 AS VARIANT
+    FOR EACH ev2 IN EKCMD.EVENTS_SINCE(0)
+        IF ev2{"kind"} = "built" ANDALSO (ev2{"player"} ?? -1) = 1 THEN built1 = built1 + 1
+    NEXT ev2
+    RETURN {"hash": EKCMD.WORLD_HASH(), "log": CODEC.SHA256$(EKCMD.CANON$(EKCMD.LOG())), "frames": EKHEAD.FRAME(), "by0": by[0], "by1": by[1], "built1": built1, "mixed": mixed}
+ENDFUNC
 
 FUNC Carried() AS DOUBLE
     RETURN SUM(EKCMD.PLAYER(0){"inventory"})
@@ -51,6 +148,17 @@ FUNC Applied(kind$ AS STRING) AS INTEGER
     DIM a AS VARIANT
     FOR EACH a IN EKHEAD.LAST(){"applied"}
         IF a{"cmd"}{"cmd"} = kind$ THEN n = n + 1
+    NEXT a
+    RETURN n
+ENDFUNC
+
+' The commands of the last frame that came from the input: all but the
+' hand-ins the loop makes for a player standing in a depot zone.
+FUNC FromInput() AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM a AS VARIANT
+    FOR EACH a IN EKHEAD.LAST(){"applied"}
+        IF a{"cmd"}{"cmd"} <> "deliver" THEN n = n + 1
     NEXT a
     RETURN n
 ENDFUNC
@@ -155,11 +263,134 @@ DIM k AS INTEGER
 FOR k = 1 TO IDLE
     EKHEAD.FEED({})
     EKHEAD.PLAY()
-    idle_cmds = idle_cmds + LEN(EKHEAD.LAST(){"applied"})
+    idle_cmds = idle_cmds + FromInput()
 NEXT k
-TESTKIT.EQ(idle_cmds, 0, "no input, no command")
+TESTKIT.EQ(idle_cmds, 0, "no input, no command (the depot zone's own hand-ins aside)")
 TESTKIT.EQ(EKCMD.LOG_SIZE(), idle_log, "the log did not grow")
 TESTKIT.ISTRUE(EKECON.MONEY() > idle_money, "the money rose by itself: " + STR$(idle_money) + " -> " + STR$(EKECON.MONEY()))
+
+' ------------------------------------------------------------- phase 10, full chain
+TESTKIT.SUITE("phase 10: collector, sorter and press to the depot by keys and mouse")
+EKHEAD.INIT(EKSCRIPT.TASK(CHAIN$), 1)
+EKBOT.PLAN("factory", {"buy": ["up-broom"]})
+frames_of{"full chain"} = PlayUntilDone()
+st = EKBOT.STATUS()
+lay = st{"layout"}
+TESTKIT.ISTRUE(MAP.EXISTS(st{"marks"}, "earns"), "the chain earns: " + st{"note"})
+DIM kinds AS MAP = {}
+FOR EACH p IN EKBUILD.PARTS()
+    kinds{p{"kind"}} = (kinds{p{"kind"}} ?? 0) + 1
+NEXT p
+TESTKIT.EQ(kinds{"collector"} ?? 0, 1, "one collector")
+TESTKIT.EQ(kinds{"sorter"} ?? 0, 1, "one sorter")
+TESTKIT.EQ(kinds{"compactor"} ?? 0, 1, "one press")
+TESTKIT.EQ(kinds{"belt"} ?? 0, lay{"belts"} ?? -1, "every planned belt, the side stream's too")
+refused = 0
+FOR EACH ev IN EKCMD.EVENTS_SINCE(st{"marks"}{"building"} ?? 0)
+    IF ev{"kind"} = "refused" THEN refused = refused + 1
+NEXT ev
+TESTKIT.EQ(refused, 0, "no build command was refused")
+DIM rate AS ARRAY = ChainRate()
+DIM warm AS INTEGER = 600
+DIM window AS INTEGER = 3600
+idle_cmds = 0
+FOR k = 1 TO warm
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + FromInput()
+NEXT k
+DIM got0 AS ARRAY = EKECON.STATS(){"delivered"}
+DIM money_w AS DOUBLE = EKECON.MONEY()
+FOR k = 1 TO window
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + FromInput()
+NEXT k
+DIM got_w AS ARRAY = EKECON.STATS(){"delivered"} - got0
+DIM want_w AS ARRAY = rate * (window / 60)
+DIM gain_w AS DOUBLE = EKECON.MONEY() - money_w
+PRINT "chain over "; window; " frames: delivered "; got_w; ", expected "; want_w; ", money "; gain_w; ", expected "; SUM(want_w * EKECON.VALUES())
+TESTKIT.EQ(idle_cmds, 0, "no input, no command (the depot zone's own hand-ins aside)")
+TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "the money is what the depot took, at the values")
+DIM mi AS INTEGER
+FOR mi = 0 TO LEN(rate) - 1
+    IF rate[mi] > 0 THEN TESTKIT.NEAR(got_w[mi], want_w[mi], MAX([1, want_w[mi] * 0.05]), "material " + STR$(mi) + " arrives at the rate of the parts")
+NEXT mi
+TESTKIT.NEAR(gain_w, SUM(want_w * EKECON.VALUES()), MAX(EKECON.VALUES()) + SUM(want_w * EKECON.VALUES()) * 0.05, "the money rises at the rate of the parts")
+
+' ------------------------------------------------------------- fill
+TESTKIT.SUITE("fill: the hand plan from the depot")
+EKHEAD.INIT(EKSCRIPT.TASK(FILL$), 1)
+EKBOT.PLAN("sweep", {})
+DIM fill_delivers AS INTEGER = 0
+f0 = EKHEAD.FRAME()
+DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKHEAD.FRAME() - f0 < LIMIT
+    act = Play()
+    fill_delivers = fill_delivers + Applied("deliver")
+LOOP
+frames_of{"fill sweep"} = EKHEAD.FRAME() - f0
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "the bed is laid")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), 1, 0.000001, "progress 100 %")
+TESTKIT.ISTRUE(fill_delivers >= 2, "loads came from the depot (" + STR$(fill_delivers) + " visits)")
+TESTKIT.NEAR(EKECON.MONEY(), SUM(EKECON.STATS(){"delivered"} * EKECON.VALUES()), 0.000001, "paid for what the tool placed")
+
+TESTKIT.SUITE("fill: depot, chute, spreader")
+EKHEAD.INIT(EKSCRIPT.TASK(FILL$), 1)
+EKBOT.PLAN("factory", {})
+frames_of{"fill factory"} = PlayUntilDone()
+st = EKBOT.STATUS()
+lay = st{"layout"}
+TESTKIT.ISTRUE(MAP.EXISTS(st{"marks"}, "earns"), "the spreader earns: " + st{"note"})
+kinds = {}
+FOR EACH p IN EKBUILD.PARTS()
+    kinds{p{"kind"}} = (kinds{p{"kind"}} ?? 0) + 1
+NEXT p
+TESTKIT.EQ(kinds{"collector"} ?? 0, 1, "one spreader")
+TESTKIT.EQ(kinds{"belt"} ?? 0, lay{"belts"} ?? -1, "every planned chute")
+DIM first_run AS ARRAY = lay{"segments"}[0]
+DIM back_u AS INTEGER = first_run[0] - BELT_DIRS[first_run[4]][0]
+DIM back_v AS INTEGER = first_run[1] - BELT_DIRS[first_run[4]][1]
+TESTKIT.ISTRUE(EKBUILD.DEPOT_AT(back_u, back_v) >= 0, "the first chute is fed from the depot behind it")
+DIM spread AS DOUBLE = FillRate()
+DIM prog0 AS DOUBLE = EKFIELD.PROGRESS()
+idle_cmds = 0
+FOR k = 1 TO 120
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + FromInput()
+NEXT k
+got0 = EKECON.STATS(){"delivered"}
+money_w = EKECON.MONEY()
+DIM fill_window AS INTEGER = 1200
+FOR k = 1 TO fill_window
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + FromInput()
+NEXT k
+got_w = EKECON.STATS(){"delivered"} - got0
+gain_w = EKECON.MONEY() - money_w
+PRINT "spreader over "; fill_window; " frames: placed "; SUM(got_w); ", expected "; spread * fill_window / 60; ", money "; gain_w
+TESTKIT.EQ(idle_cmds, 0, "no input, no command (the depot zone's own hand-ins aside)")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself: " + STR$(prog0) + " -> " + STR$(EKFIELD.PROGRESS()))
+TESTKIT.NEAR(SUM(got_w), spread * fill_window / 60, spread * fill_window / 60 * 0.05, "placed at the rate of chute and spreader")
+TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "and paid for at the values")
+
+' ------------------------------------------------------------- two players
+TESTKIT.SUITE("two players, two bots, one world")
+EKCMD.CHECKPOINTS(0)
+DIM one AS MAP = RunTwo()
+DIM two AS MAP = RunTwo()
+frames_of{"two players"} = one{"frames"}
+TESTKIT.EQ(two{"hash"}, one{"hash"}, "the same world after the same session twice")
+TESTKIT.EQ(two{"log"}, one{"log"}, "the same log, the same order of both players' commands")
+TESTKIT.ISTRUE(one{"by0"} > 0 ANDALSO one{"by1"} > 0, "both players gave commands: " + STR$(one{"by0"}) + " and " + STR$(one{"by1"}))
+TESTKIT.ISTRUE(one{"built1"} > 0, "player 1 built while player 0 swept (" + STR$(one{"built1"}) + " parts)")
+TESTKIT.ISTRUE(one{"mixed"}, "their commands interleave within frames")
+DIM entries AS ARRAY = EKCMD.LOG()
+DIM end_frame AS INTEGER = EKCMD.STATUS(){"frame"}
+DIM why2$ AS STRING = EKCMD.REPLAY(mini, 2, entries, end_frame)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), two{"hash"}, "replaying the log gives the same hash")
+EKCMD.CHECKPOINTS(600)
 
 ' ------------------------------------------------------------- phase 12
 TESTKIT.SUITE("phase 12: finish on check-mini")

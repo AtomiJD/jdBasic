@@ -1,0 +1,27 @@
+{
+  "id": "bot-fill",
+  "title": "Bot: kleines Blumenbeet wie Prüfaufgabe B",
+  "mode": "fill",
+  "field": {"cells": [16, 16], "cell_size": 0.25, "origin": [-2, -2], "total": 900, "distribution": "rings", "seed": 7, "max_height": 0.45},
+  "materials": [
+    {"id": "soil",    "name": "Gartenerde",  "value": 0.02, "color": [92, 64, 44],  "share": 0.7},
+    {"id": "compost", "name": "Kompost",     "value": 0.03, "color": [60, 44, 30],  "share": 0.2},
+    {"id": "mulch",   "name": "Rindenmulch", "value": 0.04, "color": [140, 96, 60], "share": 0.1}
+  ],
+  "tool": {"name": "Spaten", "radius": 0.45, "rate": 30, "capacity": 150, "reach": 2.5},
+  "spawn": [[-3, 0]],
+  "depots": [
+    {"id": "soil-yard", "name": "Erdlager", "position": [-4, 0, 0], "size": [2, 2, 3], "stock": 5000}
+  ],
+  "parts": [
+    {"id": "spreader", "name": "Streuer", "kind": "collector", "price": 0.5,  "footprint": [2, 2], "radius": 1.5, "rate": 30, "unlock": "up-spreader"},
+    {"id": "chute",    "name": "Rutsche", "kind": "belt",      "price": 0.02, "footprint": [1, 1], "speed": 0.8, "capacity": 8, "unlock": "up-spreader"}
+  ],
+  "refund": 0.6,
+  "upgrades": [
+    {"id": "up-spreader", "name": "Streuer bauen", "price": 0.5}
+  ],
+  "build": {"margin": 5},
+  "economy": {"tier_bonus": 1.4},
+  "look": {"ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]}
+}
