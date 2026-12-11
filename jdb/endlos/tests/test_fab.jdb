@@ -99,6 +99,11 @@ FUNC SegOf(id AS INTEGER) AS ARRAY
     RETURN b{"seg"}
 ENDFUNC
 
+FUNC PosOf(id AS INTEGER) AS ARRAY
+    DIM b AS MAP = EKFAB.BELT_STATE(id)
+    RETURN b{"pos"}
+ENDFUNC
+
 FUNC Depot() AS INTEGER
     RETURN EKFAB.DEPOTS()[0]
 ENDFUNC
@@ -134,18 +139,20 @@ FOR k = 0 TO LEN(sl) - 1
 NEXT k
 EKFAB.RESTORE(st0)
 start_units = Everything()
-Run(59)
-TESTKIT.EQARRAY(SegOf(bl)[0], [3, 1, 0, 0], "before a whole step of the phase nothing moves")
-Run(1)
+Run(30)
+TESTKIT.EQARRAY(SegOf(bl)[0], [3, 1, 0, 0], "after half a second the row is still in the tail segment")
+TESTKIT.NEAR(PosOf(bl)[0], 0.5, 0.000000001, "half way along it")
+Run(30)
 TESTKIT.EQARRAY(SegOf(bl)[1], [3, 1, 0, 0], "after 60 ticks at speed 1 the row is one segment on, unchanged")
+TESTKIT.NEAR(PosOf(bl)[1], 1, 0.000000001, "at position 1")
 TESTKIT.EQARRAY(SegOf(bl)[0], [0, 0, 0, 0], "and the tail is empty")
 Run(60 * 3)
-TESTKIT.EQARRAY(SegOf(bl)[4], [3, 1, 0, 0], "it reaches the head after four shifts")
+TESTKIT.EQARRAY(SegOf(bl)[4], [3, 1, 0, 0], "it reaches the head segment after four seconds")
 Run(61)
-TESTKIT.EQARRAY(paid_sum, [3, 1, 0, 0], "the head hands it whole to the depot, which pays it at its next turn")
+TESTKIT.EQARRAY(paid_sum, [3, 1, 0, 0], "at the exit it goes whole to the depot, which pays it at its next turn")
 TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing lost on the way")
 
-TESTKIT.SUITE("belt speed: fractions and several shifts per tick")
+TESTKIT.SUITE("belt speed: fractions and several segments per tick")
 Setup("clear", 200000, 16)
 DIM slow AS INTEGER = Belt(0, 0, 1, 0, 8, 0.7, 10)
 DIM fast AS INTEGER = Belt(0, 2, 1, 0, 8, 150, 10)
@@ -156,15 +163,22 @@ FOR k = 0 TO LEN(sl) - 1
 NEXT k
 EKFAB.RESTORE(st0)
 Run(600)
-TESTKIT.EQARRAY(SegOf(slow)[7], [1, 0, 0, 0], "speed 0.7 for 10 s: 7 shifts, the row stands at segment 7")
+TESTKIT.EQARRAY(SegOf(slow)[7], [1, 0, 0, 0], "speed 0.7 for 10 s: the row has come 7 segments")
+TESTKIT.NEAR(PosOf(slow)[7], 7, 0.000000001, "to position 7")
 Run(1)
-TESTKIT.EQARRAY(SegOf(fast)[7], [1, 0, 0, 0], "speed 150: 2.5 shifts per tick carry the row to the end, it stays at a dead end")
+TESTKIT.EQARRAY(SegOf(fast)[7], [1, 0, 0, 0], "speed 150: 2.5 segments per tick carry the row to the end")
+TESTKIT.NEAR(PosOf(fast)[7], 8, 0, "it waits at the exit of a dead end")
 Setup("clear", 200000, 16)
 slow = Belt(0, 0, 1, 0, 3, 0.7, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"kind"} = "belt" THEN sl[k]{"seg"}[0] = [1, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
 Run(100)
-probe = EKFAB.SNAPSHOT()
-TESTKIT.ISTRUE(probe{"stations"}[1]{"phase"} >= 0 AND probe{"stations"}[1]{"phase"} < 1, "the phase stays in [0, 1)")
-TESTKIT.NEAR(probe{"stations"}[1]{"phase"}, 100 * 0.7 / 60 - 1, 0.000001, "the phase carries the fraction")
+TESTKIT.NEAR(PosOf(slow)[1], 100 * 0.7 / 60, 0.000000001, "a row's position carries the fraction")
+TESTKIT.EQARRAY(PosOf(slow), [0, 100 * 0.7 / 60, 2], "empty segments hold their own start")
 
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("collector")
@@ -403,7 +417,24 @@ TESTKIT.EQ(LEN(EKFAB.GOODS()) > 0, TRUE, "a ring draws its goods")
 TESTKIT.SUITE("partial hand-over")
 Setup("clear", 200000, 16)
 bl = Belt(0, 0, 1, 0, 2, 60, 10)
-DIM bt AS INTEGER = Belt(5, 0, 1, 0, 1, 0, 10)
+DIM bt AS INTEGER = Machine("compactor", 30, 30, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 0, "capacity": 10})
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = bl THEN sl[k]{"seg"}[1] = [8, 0, 0, 0]
+    IF sl[k]{"id"} = bt THEN sl[k]{"in"} = [7, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+EKFAB.SET_LINKS([[bl, "out", bt]])
+probe = OneTick()
+TESTKIT.EQARRAY(Station(bt){"in"}, [10, 0, 0, 0], "a machine takes as much as fits")
+TESTKIT.EQARRAY(SegOf(bl)[1], [5, 0, 0, 0], "the rest stays on the head")
+TESTKIT.NEAR(PosOf(bl)[1], 2, 0, "at the exit")
+TESTKIT.EQ(Station(bl){"blocked"}, 1, "the belt is blocked")
+' A belt takes a row only as a new row: an occupied entry holds the head back.
+Setup("clear", 200000, 16)
+bl = Belt(0, 0, 1, 0, 2, 1, 10)
+bt = Belt(2, 0, 1, 0, 3, 0.5, 10)
 st0 = EKFAB.SNAPSHOT()
 sl = st0{"stations"}
 FOR k = 0 TO LEN(sl) - 1
@@ -412,10 +443,14 @@ FOR k = 0 TO LEN(sl) - 1
 NEXT k
 EKFAB.RESTORE(st0)
 EKFAB.SET_LINKS([[bl, "out", bt]])
-probe = OneTick()
-TESTKIT.EQARRAY(SegOf(bt)[0], [10, 0, 0, 0], "the target takes as much as fits")
-TESTKIT.EQARRAY(SegOf(bl)[1], [5, 0, 0, 0], "the rest stays on the head")
-TESTKIT.EQ(Station(bl){"blocked"}, 1, "the belt is blocked")
+start_units = Everything()
+Run(30)
+TESTKIT.EQARRAY(SegOf(bt)[0], [7, 0, 0, 0], "the target's row is not topped up")
+TESTKIT.NEAR(PosOf(bl)[1], 1 + PosOf(bt)[0], 0.000000001, "the head keeps a whole segment to it")
+Run(100)
+TESTKIT.EQARRAY(SegOf(bt)[0], [8, 0, 0, 0], "once that row is a segment on, the head enters as a new row")
+TESTKIT.ISTRUE(PosOf(bt)[1] - PosOf(bt)[0] >= 1 - 0.000000001 ANDALSO PosOf(bt)[1] - PosOf(bt)[0] <= 1 + 0.5 / 60 + 0.000000001, "a segment apart, within one tick of the target's motion")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing lost")
 
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("round-robin to several targets")
@@ -454,7 +489,7 @@ rr_a = Belt(5, 0, 1, 0, 1, 1, 10)
 rr_b = Belt(5, 2, 1, 0, 60, 3, 10)
 EKFAB.SET_LINKS([[rr_c, "out", rr_h, 0], [rr_h, "out", rr_a, 0], [rr_h, "out", rr_b, 0]])
 Run(900)
-TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_a){"seg"}) > 9, "the dead-end target fills up to the last row that fits")
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_a){"seg"}) > 0, "the dead-end target holds the row it took")
 TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_b){"seg"}) > 20, "the other keeps taking whole rows")
 TESTKIT.EQ(Station(rr_h){"blocked"}, 0, "so the head never jams")
 
@@ -527,6 +562,116 @@ NEXT j
 PRINT "  bale at x "; bale_x; " after 280 ticks, "; jumps; " jumps"
 TESTKIT.ISTRUE(bale_x > 3.5, "the bale crosses onto the second belt")
 TESTKIT.EQ(jumps, 0, "and moves by speed * dt each tick across the hand-over")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("goods never jump")
+' A collector feeds A (speed 1) into B (2.5) into C (0.7) into a slow press
+' that fills and frees; a second collector feeds D (0.7) into B's second
+' segment from the side. Every belt item is matched to the nearest item of
+' its material on the tick before that it can have come from (only along +x
+' or +z, by at most the fastest speed * dt; where a side belt waits at its
+' exit over the lane, two items can be that close). An item with no such
+' predecessor but one within 0.5 m has jumped. A new item may only appear
+' where a machine feeds.
+Setup("clear", 200000, 16)
+DIM jc AS INTEGER = Machine("collector", -2, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM ja AS INTEGER = Belt(0, 0, 1, 0, 6, 1, 10)
+DIM jb AS INTEGER = Belt(6, 0, 1, 0, 4, 2.5, 10)
+DIM jcc AS INTEGER = Belt(10, 0, 1, 0, 5, 0.7, 10)
+DIM jp AS INTEGER = Machine("compactor", 15.5, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 4, "capacity": 20})
+DIM jc2 AS INTEGER = Machine("collector", 2, -3, {"radius": 1, "rate": 20, "capacity": 20})
+DIM jd AS INTEGER = Belt(7, -3, 0, 1, 3, 0.7, 10)
+EKFAB.SET_LINKS([[jc, "out", ja], [ja, "out", jb], [jb, "out", jcc], [jcc, "out", jp], [jp, "out", Depot()], [jc2, "out", jd], [jd, "out", jb, 1]])
+start_units = Everything()
+DIM vmax AS DOUBLE = 2.5 * DT + 0.000000001
+DIM prev_x AS ARRAY = []
+DIM prev_z AS ARRAY = []
+DIM prev_m AS ARRAY = []
+DIM cur AS ARRAY = []
+DIM onb AS ARRAY = []
+DIM cx_j AS ARRAY = []
+DIM cz_j AS ARRAY = []
+DIM cm_j AS ARRAY = []
+DIM dd AS ARRAY = []
+DIM best AS INTEGER = 0
+DIM ddx AS DOUBLE = 0
+DIM ddz AS DOUBLE = 0
+DIM matched AS INTEGER = 0
+DIM born AS INTEGER = 0
+DIM bad_moves AS INTEGER = 0
+DIM bad_births AS INTEGER = 0
+DIM worst_step AS DOUBLE = 0
+DIM head_waits AS INTEGER = 0
+DIM jt AS INTEGER = 0
+FOR jt = 1 TO 2400
+    probe = OneTick()
+    IF Station(jcc){"blocked"} = 1 THEN head_waits = head_waits + 1
+    cur = EKFAB.GOODS()
+    cx_j = []
+    cz_j = []
+    cm_j = []
+    IF LEN(cur) > 0 THEN
+        onb = IIF(SLICE(cur, 1, 1) = 0.32, 0, 1)
+        k = SUM(1 - onb)
+        IF k > 0 THEN
+            onb = TAKE(k, GRADE(onb))
+            cx_j = SLICE(cur, 1, 0)[onb]
+            cz_j = SLICE(cur, 1, 2)[onb]
+            cm_j = SLICE(cur, 1, 3)[onb]
+        ENDIF
+    ENDIF
+    IF jt > 1 THEN
+        FOR k = 0 TO LEN(cx_j) - 1
+            IF LEN(prev_x) > 0 THEN
+                dd = SQR((prev_x - cx_j[k]) ^ 2 + (prev_z - cz_j[k]) ^ 2) + IIF(prev_m = cm_j[k], 0, 1000)
+                dd = dd + IIF((prev_x > cx_j[k] + 0.000000001) + (prev_z > cz_j[k] + 0.000000001) > 0, 100, 0)
+                best = GRADE(dd)[0]
+            ENDIF
+            IF LEN(prev_x) > 0 ANDALSO dd[best] >= 100 ANDALSO dd[best] <= 100.5 THEN
+                bad_moves = bad_moves + 1
+            ELSEIF LEN(prev_x) > 0 ANDALSO dd[best] <= 0.5 THEN
+                matched = matched + 1
+                ddx = cx_j[k] - prev_x[best]
+                ddz = cz_j[k] - prev_z[best]
+                IF dd[best] > worst_step THEN worst_step = dd[best]
+                IF ddx < -0.000000001 OR ddz < -0.000000001 OR dd[best] > vmax THEN bad_moves = bad_moves + 1
+            ELSE
+                born = born + 1
+                IF MIN([ABS(cx_j[k] - 0) + ABS(cz_j[k] - 0), ABS(cx_j[k] - 7) + ABS(cz_j[k] + 3)]) > 0.45 THEN bad_births = bad_births + 1
+            ENDIF
+        NEXT k
+    ENDIF
+    prev_x = cx_j
+    prev_z = cz_j
+    prev_m = cm_j
+NEXT jt
+PRINT "  jumps: "; matched; " matched steps, worst "; worst_step; " (bound "; vmax; "), "; born; " items born at machines, "; head_waits; " ticks C's head waited"
+TESTKIT.ISTRUE(matched > 10000, "many item steps are followed")
+TESTKIT.EQ(bad_moves, 0, "no item moves back or more than the fastest speed * dt in a tick")
+TESTKIT.EQ(bad_births, 0, "items appear only where a machine feeds a belt")
+TESTKIT.ISTRUE(head_waits > 0, "the slow press holds C's head back at times")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing is lost")
+' Two belts handing to each other: a row handed on moves once per tick.
+Setup("clear", 200000, 16)
+DIM la AS INTEGER = EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": [[0, 0], [1, 0]], "exit": [2, 0], "speed": 1.5, "capacity": 10, "seg": [[0, 0, 1, 0], [0, 0, 0, 0]]})
+DIM lb AS INTEGER = EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": [[2, 0], [2, 1], [1, 1], [0, 1]], "exit": [0, 0], "speed": 1.5, "capacity": 10})
+EKFAB.SET_LINKS([[la, "out", lb], [lb, "out", la]])
+DIM loop_bad AS INTEGER = 0
+DIM lx AS DOUBLE = 0
+DIM lz AS DOUBLE = 0
+DIM lpx AS DOUBLE = 0
+DIM lpz AS DOUBLE = 0
+FOR jt = 1 TO 600
+    probe = OneTick()
+    cur = EKFAB.GOODS()
+    lx = cur[0][0]
+    lz = cur[0][2]
+    IF jt > 1 ANDALSO SQR((lx - lpx) ^ 2 + (lz - lpz) ^ 2) > 1.5 * DT + 0.000000001 THEN loop_bad = loop_bad + 1
+    lpx = lx
+    lpz = lz
+NEXT jt
+TESTKIT.EQ(LEN(cur), 1, "the loop carries its one bale")
+TESTKIT.EQ(loop_bad, 0, "round a loop of two belts it moves speed * dt each tick, also at both hand-overs")
 
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("remove, snapshot, determinism")

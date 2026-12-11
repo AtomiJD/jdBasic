@@ -37,16 +37,20 @@
 '              Port "out" pushes what SETTLE_FOR leaves in "buf" (fill mode).
 '   belt       one strand. "seg" is [n, nm], one row per 1 m segment, tail
 '              row 0, head row n-1; capacity (10) units per segment, speed
-'              (1) segments per second.
+'              (1) segments per second. "pos" [n] is where each row lies
+'              along the strand: a row in segment j at j <= pos <= j + 1,
+'              the exit at n; an empty segment holds pos = j.
 '
-' A belt is a shift register of whole rows. Its phase grows by speed * dt;
-' every whole step of the phase is one shift: the head row is handed to the
-' target when the target has room for all of it (else as much as fits, and
-' the row stays), and every row with an empty row somewhere ahead of it
-' moves one segment on. Rows move unchanged, so a jam builds back from the
-' head by itself and nothing blends. A ring (no head) turns as a whole.
-' Links: [from, port$, to] or [from, port$, to, segment]; a link into a belt
-' feeds the given segment (0, the tail, when absent).
+' Belt rows move continuously: each tick a row goes speed * dt on, but
+' stays a whole segment behind the row ahead and never moves back. The head
+' row stops at the exit until its target takes it whole (or as much as fits,
+' the rest waits), and short of the exit when the next row on a target belt
+' is less than a segment past the entry. A row is handed to a belt only as a
+' new row with a whole segment to its neighbours there, so an item never
+' jumps: it leaves one belt at the exit and enters the next at that point.
+' A jam builds back from the head by itself and nothing blends. A ring
+' turns as a whole. Links: [from, port$, to] or [from, port$, to, segment];
+' a link into a belt feeds the given segment (0, the tail, when absent).
 
 EXPORT MODULE EKFAB
 IMPORT EKFIELD
@@ -58,6 +62,13 @@ DIM ITEM_BASE AS DOUBLE = 0.12
 DIM ITEM_TIER AS DOUBLE = 0.05
 DIM ITEM_GROW AS DOUBLE = 0.25
 DIM ITEM_MAX AS DOUBLE = 0.6
+' Materials of one belt row sit apart along the world diagonal, this much
+' per material on x and on z: a fixed offset, so it never jumps at a corner.
+DIM MAT_SPREAD AS DOUBLE = 0.085
+' Beyond every position on a belt.
+DIM FAR AS DOUBLE = 1000000000
+' Rounding slack when a new row checks its distance to its neighbours.
+DIM SPACING_EPS AS DOUBLE = 0.000000001
 
 DIM nm AS INTEGER = 0
 DIM units AS ARRAY = []
@@ -76,6 +87,8 @@ DIM fill_mode AS INTEGER = 0
 DIM mat_tier AS ARRAY = []
 DIM run_order AS ARRAY = []
 DIM run_seen AS MAP = {}
+' Belt segments that took a new row during the running ADVANCE; empty between ticks.
+DIM fresh AS MAP = {}
 DIM stall_ver AS MAP = {}
 DIM stall_buf AS MAP = {}
 
@@ -106,6 +119,15 @@ ENDFUNC
 
 FUNC Rows(a AS ARRAY, n AS INTEGER) AS ARRAY
     RETURN RESHAPE(FLATTEN(a), [n, nm]) + 0.0
+ENDFUNC
+
+' Row positions for a belt with rows sg: the given ones where a row is, the
+' start of each segment where none is (and for all when none are given).
+FUNC Positions(given AS ARRAY, sg AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(sg)
+    DIM idx AS ARRAY = IOTA(n, 0) + 0.0
+    IF LEN(given) <> n THEN RETURN idx
+    RETURN IIF(Occupied(sg) > 0, given + 0.0, idx)
 ENDFUNC
 
 FUNC NonNeg(v AS DOUBLE) AS DOUBLE
@@ -164,6 +186,7 @@ EXPORT SUB INIT(t AS MAP)
     depot_ids = []
     paid_now = Empty()
     moved_now = 0
+    fresh = {}
     DIM dp AS MAP = {}
     DIM id AS INTEGER = 0
     FOR k = 0 TO LEN(t{"depots"}) - 1
@@ -176,7 +199,7 @@ ENDSUB
 ' The station map EKBUILD hands in: kind, part, x, z (centre), rot, w, d
 ' (footprint along and across the flow), the catalog values, and for a belt
 ' path [[x, z], ...] (segment centres, tail first), exit [x, z] (the point the
-' head hands to), ring, and optionally seg and phase to carry contents over.
+' head hands to), ring, and optionally seg and pos to carry contents over.
 EXPORT FUNC ADD_STATION(st AS MAP) AS INTEGER
     DIM kind$ AS STRING = st{"kind"} ?? ""
     IF kind$ <> "collector" AND kind$ <> "sorter" AND kind$ <> "compactor" AND kind$ <> "belt" AND kind$ <> "depot" THEN RETURN -1
@@ -200,12 +223,12 @@ EXPORT FUNC ADD_STATION(st AS MAP) AS INTEGER
         s{"path"} = CopyArray(st{"path"})
         s{"exit"} = st{"exit"} ?? s{"path"}[n - 1]
         s{"ring"} = IIF(st{"ring"} ?? FALSE, 1, 0)
-        s{"phase"} = st{"phase"} ?? 0.0
         IF MAP.EXISTS(st, "seg") THEN
             s{"seg"} = Rows(st{"seg"}, n)
         ELSE
             s{"seg"} = ZEROS([n, nm]) + 0.0
         ENDIF
+        s{"pos"} = Positions(st{"pos"} ?? [], s{"seg"})
     ENDIF
     sts{Key$(next_id)} = s
     order = APPEND(order, next_id)
@@ -309,16 +332,32 @@ EXPORT FUNC DEPOTS() AS ARRAY
     RETURN depot_ids + 0
 ENDFUNC
 
+' Room for load handed to station id at segment at. A belt takes it into
+' the row already in that segment, or as a new row there when the segment
+' is empty and the rows around it are a whole segment away.
 FUNC Room(id AS INTEGER, at AS INTEGER) AS DOUBLE
     DIM s AS MAP = sts{Key$(id)}
     DIM kind$ AS STRING = s{"kind"}
     IF kind$ = "belt" THEN
         DIM sg AS ARRAY = s{"seg"}
         DIM r AS INTEGER = CLAMP(at, 0, LEN(sg) - 1)
-        RETURN s{"cap"} - SUM(sg[r])
+        IF SUM(ABS(sg[r])) > 0 THEN RETURN s{"cap"} - SUM(sg[r])
+        IF Spaced(s, r, EntryAt(s, r)) = 0 THEN RETURN 0
+        RETURN s{"cap"}
     ENDIF
     IF kind$ = "collector" OR kind$ = "depot" THEN RETURN s{"cap"} - SUM(s{"buf"})
     RETURN s{"cap"} - SUM(s{"in"})
+ENDFUNC
+
+' Room for a whole belt row: a belt takes it only as a new row, so an item
+' never lands on one that is already there.
+FUNC RowRoom(id AS INTEGER, at AS INTEGER) AS DOUBLE
+    DIM s AS MAP = sts{Key$(id)}
+    IF s{"kind"} <> "belt" THEN RETURN Room(id, at)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS INTEGER = CLAMP(at, 0, LEN(sg) - 1)
+    IF SUM(ABS(sg[r])) > 0 ORELSE Spaced(s, r, EntryAt(s, r)) = 0 THEN RETURN 0
+    RETURN s{"cap"}
 ENDFUNC
 
 SUB Accept(id AS INTEGER, at AS INTEGER, ld AS ARRAY)
@@ -327,6 +366,14 @@ SUB Accept(id AS INTEGER, at AS INTEGER, ld AS ARRAY)
     IF kind$ = "belt" THEN
         DIM sg AS ARRAY = s{"seg"}
         DIM r AS INTEGER = CLAMP(at, 0, LEN(sg) - 1)
+        IF SUM(ABS(sg[r])) = 0 THEN
+            DIM ps AS ARRAY = s{"pos"}
+            ps[r] = EntryAt(s, r)
+            s{"pos"} = ps
+            DIM fr AS ARRAY = fresh{Key$(id)} ?? ZEROS([LEN(sg)])
+            fr[r] = 1
+            fresh{Key$(id)} = fr
+        ENDIF
         sg[r] = sg[r] + ld
         s{"seg"} = sg
     ELSEIF kind$ = "collector" OR kind$ = "depot" THEN
@@ -508,16 +555,57 @@ SUB RunCompactor(s AS MAP, dt AS DOUBLE)
     moved_now = moved_now + HandOn(s, "out", "out")
 ENDSUB
 
-' Which rows move at the next shift: 1 where some row ahead is empty, given
-' whether the head row leaves whole (head_free).
-FUNC Moves(fill AS ARRAY, head_free AS INTEGER) AS ARRAY
-    DIM n AS INTEGER = LEN(fill)
-    DIM empty AS ARRAY = IIF(fill <= EPS, 1, 0)
-    empty[n - 1] = IIF(head_free = 1, 1, empty[n - 1])
-    DIM ahead AS ARRAY = REVERSE(CUMSUM(REVERSE(empty))) - empty
-    DIM mv AS ARRAY = IIF(ahead > 0, 1, 0)
-    mv[n - 1] = 0
-    RETURN mv
+' 1 for every segment that holds a row (any load at all, so nothing is lost).
+FUNC Occupied(sg AS ARRAY) AS ARRAY
+    RETURN IIF(SUM(ABS(sg), 1) > 0, 1, 0)
+ENDFUNC
+
+' The position of the first row at or after segment r, else FAR; on a ring
+' the rows behind r count one lap further on.
+FUNC NextRow(s AS MAP, r AS INTEGER) AS DOUBLE
+    DIM sg AS ARRAY = s{"seg"}
+    DIM n AS INTEGER = LEN(sg)
+    DIM occ AS ARRAY = Occupied(sg)
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM ps AS ARRAY = s{"pos"}
+    DIM q AS DOUBLE = MIN(IIF(occ * (idx >= r) > 0, ps, FAR))
+    IF s{"ring"} = 1 THEN q = MIN([q, MIN(IIF(occ * (idx < r) > 0, ps + n, FAR))])
+    RETURN q
+ENDFUNC
+
+' The position of the last row before segment r, else -FAR; on a ring the
+' rows after r count one lap back.
+FUNC PrevRow(s AS MAP, r AS INTEGER) AS DOUBLE
+    DIM sg AS ARRAY = s{"seg"}
+    DIM n AS INTEGER = LEN(sg)
+    DIM occ AS ARRAY = Occupied(sg)
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM ps AS ARRAY = s{"pos"}
+    DIM q AS DOUBLE = MAX(IIF(occ * (idx < r) > 0, ps, -FAR))
+    IF s{"ring"} = 1 THEN q = MAX([q, MAX(IIF(occ * (idx > r) > 0, ps - n, -FAR))])
+    RETURN q
+ENDFUNC
+
+' Where a new row in segment r starts: at the start of the segment, on a
+' ring at the fraction its rows share, so a ring fills every segment.
+FUNC EntryAt(s AS MAP, r AS INTEGER) AS DOUBLE
+    IF s{"ring"} <> 1 THEN RETURN r + 0.0
+    DIM sg AS ARRAY = s{"seg"}
+    DIM occ AS ARRAY = Occupied(sg)
+    IF SUM(occ) = 0 THEN RETURN r + 0.0
+    DIM ps AS ARRAY = s{"pos"}
+    DIM p AS DOUBLE = ps[MAX(IOTA(LEN(sg), 0) * occ)]
+    DIM fr AS DOUBLE = p - FLOOR(p + SPACING_EPS)
+    IF fr < 0 THEN fr = 0
+    RETURN r + fr
+ENDFUNC
+
+' 1 when a new row at position at in segment r keeps a whole segment to
+' the rows ahead of and behind it.
+FUNC Spaced(s AS MAP, r AS INTEGER, at AS DOUBLE) AS INTEGER
+    IF NextRow(s, r + 1) < at + 1 - SPACING_EPS THEN RETURN 0
+    IF PrevRow(s, r) > at - 1 + SPACING_EPS THEN RETURN 0
+    RETURN 1
 ENDFUNC
 
 ' The target a belt's head row goes to: in round-robin order the first
@@ -527,78 +615,123 @@ FUNC HeadPick(s AS MAP) AS INTEGER
     DIM n AS INTEGER = LEN(targets)
     IF n = 0 THEN RETURN -1
     DIM sg AS ARRAY = s{"seg"}
-    DIM head AS DOUBLE = SUM(sg[LEN(sg) - 1])
+    DIM occ AS ARRAY = Occupied(sg)
+    DIM head AS DOUBLE = 0
+    IF SUM(occ) > 0 THEN head = SUM(sg[MAX(IOTA(LEN(sg), 0) * occ)])
     DIM start AS INTEGER = Turn(s, "out")
     DIM k AS INTEGER = 0
     DIM tg AS ARRAY = []
     FOR k = 0 TO n - 1
         tg = targets[(start + k) MOD n]
-        IF Room(tg[0], tg[1]) >= head - EPS THEN RETURN (start + k) MOD n
+        IF RowRoom(tg[0], tg[1]) >= head - EPS THEN RETURN (start + k) MOD n
     NEXT k
     RETURN start
 ENDFUNC
 
-FUNC HeadTarget(s AS MAP) AS ARRAY
-    DIM pick AS INTEGER = HeadPick(s)
-    IF pick < 0 THEN RETURN []
-    RETURN s{"outs"}{"out"}[pick]
+' How far the head row may go towards target pick: the exit n, or a whole
+' segment short of the next row on a target belt, counted from where it enters.
+FUNC HeadLimit(s AS MAP, n AS INTEGER, pick AS INTEGER) AS DOUBLE
+    IF pick < 0 THEN RETURN n
+    DIM tg AS ARRAY = s{"outs"}{"out"}[pick]
+    DIM t AS MAP = sts{Key$(tg[0])}
+    IF t{"kind"} <> "belt" THEN RETURN n
+    DIM r AS INTEGER = CLAMP(tg[1], 0, LEN(t{"seg"}) - 1)
+    DIM q AS DOUBLE = NextRow(t, r)
+    IF q >= FAR THEN RETURN n
+    RETURN MIN([n, n - 1 + q - r])
 ENDFUNC
 
-FUNC HeadRoom(s AS MAP) AS DOUBLE
-    DIM tg AS ARRAY = HeadTarget(s)
-    IF LEN(tg) = 0 THEN RETURN 0
-    RETURN Room(tg[0], tg[1])
+' 1 for the segments of belt id that took a new row during this ADVANCE;
+' such a row has arrived this tick and moves from the next one.
+FUNC FreshRows(id AS INTEGER, n AS INTEGER) AS ARRAY
+    IF MAP.EXISTS(fresh, Key$(id)) THEN RETURN fresh{Key$(id)} + 0
+    RETURN ZEROS([n])
 ENDFUNC
 
-SUB ShiftBelt(s AS MAP)
+' One tick of a belt. Every row moves speed * dt along the strand but stays
+' a whole segment behind the row ahead (the head behind HeadLimit); a row
+' never moves back. The head row reaching the exit is handed on whole, or
+' as much as the target takes, and the rest waits there. A ring turns as a
+' whole. Rows move into the segment their position lies in.
+SUB RunBelt(s AS MAP, dt AS DOUBLE)
     DIM sg AS ARRAY = s{"seg"}
     DIM n AS INTEGER = LEN(sg)
-    IF s{"ring"} = 1 THEN
-        s{"seg"} = ROTATE(sg, [-1, 0])
-        s{"blocked"} = 0
+    DIM ps AS ARRAY = s{"pos"} + 0.0
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM occ AS ARRAY = Occupied(sg)
+    DIM adv AS ARRAY = (1 - FreshRows(s{"id"}, n)) * (s{"speed"} * dt)
+    DIM newp AS ARRAY
+    DIM dest AS ARRAY
+    s{"blocked"} = 0
+    IF SUM(occ) = 0 THEN
+        s{"busy"} = 0
         RETURN
     ENDIF
-    DIM fill AS ARRAY = SUM(sg, 1)
-    DIM head AS DOUBLE = fill[n - 1]
-    DIM free AS INTEGER = 0
-    s{"blocked"} = 0
-    IF head > EPS THEN
-        DIM pick AS INTEGER = HeadPick(s)
-        DIM tg AS ARRAY = HeadTarget(s)
-        DIM room AS DOUBLE = HeadRoom(s)
-        IF room >= head - EPS ANDALSO LEN(tg) > 0 THEN
-            Accept(tg[0], tg[1], sg[n - 1] + 0)
-            sg[n - 1] = Empty()
-            free = 1
-            s{"rr_out"} = (pick + 1) MOD LEN(s{"outs"}{"out"})
-            moved_now = moved_now + head
-        ELSEIF room > EPS ANDALSO LEN(tg) > 0 THEN
-            DIM part AS ARRAY = sg[n - 1] * (room / head)
-            Accept(tg[0], tg[1], part)
-            sg[n - 1] = sg[n - 1] - part
-            moved_now = moved_now + SUM(part)
-            s{"blocked"} = 1
-        ELSE
-            s{"blocked"} = 1
+    IF s{"ring"} = 1 THEN
+        newp = ps + adv * occ
+        newp = newp - n * FLOOR((newp + SPACING_EPS) / n)
+        newp = IIF(newp < 0, 0.0, newp)
+        dest = IIF(occ > 0, CLAMP(FLOOR(newp + SPACING_EPS), 0, n - 1), -1)
+    ELSE
+        DIM j0 AS INTEGER = 0
+        DIM lim AS DOUBLE = 0
+        DIM head AS DOUBLE = 0
+        DIM pick AS INTEGER = 0
+        DIM tg AS ARRAY = []
+        DIM room AS DOUBLE = 0
+        DIM part AS ARRAY = []
+        DIM going AS INTEGER = 1
+        lim = n
+        WHILE going
+            going = 0
+            lim = n
+            IF SUM(occ) > 0 THEN
+                j0 = MAX(idx * occ)
+                pick = -1
+                IF ps[j0] + adv[j0] >= n - 1 THEN
+                    pick = HeadPick(s)
+                    lim = HeadLimit(s, n, pick)
+                ENDIF
+                IF lim >= n ANDALSO ps[j0] + adv[j0] >= n - 0.000000001 THEN
+                    head = SUM(sg[j0])
+                    IF pick >= 0 THEN
+                        tg = s{"outs"}{"out"}[pick]
+                        room = RowRoom(tg[0], tg[1])
+                        IF room >= head - EPS THEN
+                            Accept(tg[0], tg[1], sg[j0] + 0)
+                            sg[j0] = Empty()
+                            ps[j0] = j0 + 0.0
+                            occ[j0] = 0
+                            s{"rr_out"} = (pick + 1) MOD LEN(s{"outs"}{"out"})
+                            moved_now = moved_now + head
+                            going = 1
+                        ELSEIF room > EPS THEN
+                            part = sg[j0] * (room / head)
+                            Accept(tg[0], tg[1], part)
+                            sg[j0] = sg[j0] - part
+                            moved_now = moved_now + SUM(part)
+                        ENDIF
+                        IF going = 0 THEN s{"blocked"} = 1
+                    ENDIF
+                ENDIF
+            ENDIF
+        WEND
+        DIM was_blocked AS INTEGER = s{"blocked"}
+        DIM rank AS ARRAY = REVERSE(CUMSUM(REVERSE(occ))) - occ
+        DIM w AS ARRAY = REVERSE(SCAN("MIN", REVERSE(IIF(occ > 0, ps + adv + rank, FAR))))
+        DIM q AS ARRAY = IIF(w > lim, lim, w) - rank
+        newp = IIF(q > ps, q, ps)
+        DIM kb AS ARRAY = IIF(occ > 0, CLAMP(FLOOR(newp + SPACING_EPS) + rank, 0, n - 1), FAR)
+        dest = IIF(occ > 0, REVERSE(SCAN("MIN", REVERSE(kb))) - rank, -1)
+        IF SUM(occ) > 0 THEN
+            j0 = MAX(idx * occ)
+            IF newp[j0] < ps[j0] + adv[j0] - 0.000000001 ORELSE was_blocked = 1 THEN s{"blocked"} = 1
         ENDIF
     ENDIF
-    fill = SUM(sg, 1)
-    DIM mv AS ARRAY = Moves(fill, free)
-    DIM going AS ARRAY = sg * RESHAPE(mv, [n, 1])
-    s{"seg"} = sg - going + SHIFT(going, [1, 0])
-ENDSUB
-
-SUB RunBelt(s AS MAP, dt AS DOUBLE)
-    DIM ph AS DOUBLE = s{"phase"} + s{"speed"} * dt
-    WHILE ph >= 1 - 0.000000001
-        ph = ph - 1
-        s{"phase"} = ph
-        ShiftBelt(s)
-    WEND
-    IF ph < 0 THEN ph = 0
-    s{"phase"} = ph
-    DIM sg AS ARRAY = s{"seg"}
-    s{"busy"} = SUM(IIF(SUM(sg, 1) > EPS, 1, 0)) / LEN(sg)
+    DIM pm AS ARRAY = OUTER(idx, dest, "=")
+    s{"seg"} = MATMUL(pm, sg)
+    s{"pos"} = IIF(SUM(pm, 1) > 0, MATMUL(pm, newp), idx + 0.0)
+    s{"busy"} = SUM(occ) / n
 ENDSUB
 
 EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP
@@ -607,6 +740,7 @@ EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP
     DIM kind$ AS STRING = ""
     paid_now = Empty()
     moved_now = 0
+    fresh = {}
     FOR EACH id IN run_order
         s = sts{Key$(id)}
         kind$ = s{"kind"}
@@ -622,6 +756,7 @@ EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP
             RunDepot(s)
         ENDIF
     NEXT id
+    fresh = {}
     RETURN {"paid": paid_now + 0, "moved": moved_now}
 ENDFUNC
 
@@ -649,19 +784,15 @@ FUNC ItemSizes(amt AS ARRAY, ks AS ARRAY, cap AS DOUBLE) AS ARRAY
 ENDFUNC
 
 ' Item rows of one belt: one per segment and material present, moved along
-' the path by the phase where the row will move at the next shift.
+' the path at its position.
 FUNC BeltGoods(s AS MAP) AS ARRAY
     DIM sg AS ARRAY = s{"seg"}
     DIM n AS INTEGER = LEN(sg)
-    DIM fill AS ARRAY = SUM(sg, 1)
-    DIM mv AS ARRAY = []
-    IF s{"ring"} = 1 THEN
-        mv = ONES([n])
-    ELSE
-        DIM free AS INTEGER = IIF(fill[n - 1] > EPS ANDALSO HeadRoom(s) >= fill[n - 1] - EPS, 1, 0)
-        mv = Moves(fill, free)
-        mv[n - 1] = free
-    ENDIF
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM ps AS ARRAY = s{"pos"}
+    DIM base AS ARRAY = CLAMP(FLOOR(ps + SPACING_EPS), 0, n - 1)
+    DIM pick_seg AS ARRAY = OUTER(base, idx, "=")
+    DIM off AS ARRAY = ps - base
     DIM path AS ARRAY = s{"path"}
     DIM px AS ARRAY = SLICE(path, 1, 0)
     DIM pz AS ARRAY = SLICE(path, 1, 1)
@@ -673,11 +804,12 @@ FUNC BeltGoods(s AS MAP) AS ARRAY
     ENDIF
     DIM qx AS ARRAY = APPEND(DROP(1, px), ex)
     DIM qz AS ARRAY = APPEND(DROP(1, pz), ez)
-    DIM off AS ARRAY = mv * s{"phase"}
-    DIM gx AS ARRAY = px + (qx - px) * off
-    DIM gz AS ARRAY = pz + (qz - pz) * off
-    DIM dx AS ARRAY = qx - px
-    DIM dz AS ARRAY = qz - pz
+    DIM ax AS ARRAY = MATMUL(pick_seg, px)
+    DIM az AS ARRAY = MATMUL(pick_seg, pz)
+    DIM dx AS ARRAY = MATMUL(pick_seg, qx) - ax
+    DIM dz AS ARRAY = MATMUL(pick_seg, qz) - az
+    DIM gx AS ARRAY = ax + dx * off
+    DIM gz AS ARRAY = az + dz * off
     DIM rows AS ARRAY = []
     DIM k AS INTEGER = 0
     DIM amt AS ARRAY = []
@@ -689,8 +821,8 @@ FUNC BeltGoods(s AS MAP) AS ARRAY
         cnt = SUM(IIF(amt > EPS, 1, 0))
         IF cnt > 0 THEN
             pick = TAKE(cnt, GRADE(IIF(amt > EPS, 0, 1)))
-            lat = (k - (nm - 1) / 2) * 0.12
-            rows = APPEND(rows, FLATTEN(TRANSPOSE(STACK(0, gx[pick] - dz[pick] * lat, ZEROS([cnt]) + BELT_Y, gz[pick] + dx[pick] * lat, ZEROS([cnt]) + k, ItemSize(amt[pick], k, s{"cap"})))))
+            lat = (k - (nm - 1) / 2) * MAT_SPREAD
+            rows = APPEND(rows, FLATTEN(TRANSPOSE(STACK(0, gx[pick] + lat, ZEROS([cnt]) + BELT_Y, gz[pick] + lat, ZEROS([cnt]) + k, ItemSize(amt[pick], k, s{"cap"})))))
         ENDIF
     NEXT k
     RETURN rows
@@ -780,13 +912,13 @@ EXPORT FUNC STATIONS() AS ARRAY
     RETURN out
 ENDFUNC
 
-' The belt's rows and phase, for EKBUILD to carry contents over when strands
+' The belt's rows and their positions, for EKBUILD to carry contents over when strands
 ' are rebuilt.
 EXPORT FUNC BELT_STATE(id AS INTEGER) AS MAP
     IF NOT MAP.EXISTS(sts, Key$(id)) THEN RETURN {}
     DIM s AS MAP = sts{Key$(id)}
     IF s{"kind"} <> "belt" THEN RETURN {}
-    RETURN {"seg": s{"seg"} + 0, "phase": s{"phase"}}
+    RETURN {"seg": s{"seg"} + 0, "pos": s{"pos"} + 0}
 ENDFUNC
 
 ' New catalog values (after an upgrade) for a built station.
@@ -818,6 +950,7 @@ EXPORT SUB RESTORE(snap AS MAP)
         s = c{"stations"}[k]
         IF s{"kind"} = "belt" THEN
             s{"seg"} = Rows(s{"seg"}, LEN(s{"path"}))
+            s{"pos"} = Positions(s{"pos"} ?? [], s{"seg"})
         ELSEIF s{"kind"} = "collector" OR s{"kind"} = "depot" THEN
             s{"buf"} = s{"buf"} + 0.0
         ELSE

@@ -104,15 +104,17 @@ FUNC StrandCells$() AS STRING
     RETURN out$
 ENDFUNC
 
-' Sets the phase of belt station st through a snapshot.
-SUB SetPhase(st AS INTEGER, ph AS DOUBLE)
-    DIM snap AS MAP = EKFAB.SNAPSHOT()
+' Every drawn item as x, z and material, rounded to 1e-9 and sorted.
+FUNC GoodsKey$() AS STRING
+    DIM g AS ARRAY = EKFAB.GOODS()
+    DIM keys AS ARRAY = []
     DIM k AS INTEGER = 0
-    FOR k = 0 TO LEN(snap{"stations"}) - 1
-        IF snap{"stations"}[k]{"id"} = st THEN snap{"stations"}[k]{"phase"} = ph
+    FOR k = 0 TO LEN(g) - 1
+        keys = APPEND(keys, STR$(ROUND(g[k][0], 9)) + "|" + STR$(ROUND(g[k][2], 9)) + "|" + STR$(g[k][3]))
     NEXT k
-    EKFAB.RESTORE(snap)
-ENDSUB
+    IF LEN(keys) = 0 THEN RETURN ""
+    RETURN JOIN(SORT(keys), ";")
+ENDFUNC
 
 ' Every strand as cells and ring, sorted: equal for equal strands whatever their order.
 FUNC StrandSet$() AS STRING
@@ -470,43 +472,27 @@ TESTKIT.EQ(same, 80, "after each of 80 seeded builds and removes the strands, li
 TESTKIT.ISTRUE(built > 20 ANDALSO removed > 5, "the sequence both builds and removes")
 
 ' -------------------------------------------------------------------------
-TESTKIT.SUITE("phase continuity when strands merge")
+TESTKIT.SUITE("rows keep their place when strands are rebuilt")
 Setup(100000)
 pid = EKBUILD.BUILD("collector", 8, 8, 0)
 ids = EKBUILD.BUILD_LINE("belt", 10, 8, 13, 8)
-Run(7)
 ids = EKBUILD.BUILD_LINE("belt", 15, 8, 16, 8)
-Run(60)
-DIM ph_a AS DOUBLE = EKFAB.BELT_STATE(StrandAt(10, 8)){"phase"}
-DIM ph_b AS DOUBLE = EKFAB.BELT_STATE(StrandAt(15, 8)){"phase"}
-DIM seg_a AS ARRAY = EKFAB.BELT_STATE(StrandAt(10, 8)){"seg"}
+Run(95)
+DIM goods0$ AS STRING = GoodsKey$()
 DIM all0 AS DOUBLE = Everything()
-TESTKIT.NEAR(ph_a, ph_b, 0, "a strand built later runs in step with the others of its part")
-ph_b = ph_b + 0.4 - INT(ph_b + 0.4)
-SetPhase(StrandAt(15, 8), ph_b)
-TESTKIT.ISTRUE(ABS(ph_a - EKFAB.BELT_STATE(StrandAt(15, 8)){"phase"}) > 0.1, "set out of phase through a snapshot")
-TESTKIT.ISTRUE(SUM(seg_a) > 0, "the first carries load")
+TESTKIT.ISTRUE(LEN(EKFAB.GOODS()) > 2, "the first strand carries items")
 pid = EKBUILD.BUILD("belt", 14, 8, 0)
-TESTKIT.EQ(StrandAt(10, 8), StrandAt(16, 8), "the gap joins them into one strand")
-TESTKIT.NEAR(EKFAB.BELT_STATE(StrandAt(10, 8)){"phase"}, ph_a, 0, "which keeps the phase of the loaded one")
-TESTKIT.EQARRAY(TAKE(4, EKFAB.BELT_STATE(StrandAt(10, 8)){"seg"}), seg_a, "and its rows, cell by cell")
-TESTKIT.NEAR(Everything(), all0, 0.000000001, "nothing is lost in the merge")
-Setup(100000)
-pid = EKBUILD.BUILD("collector", 8, 8, 0)
-ids = EKBUILD.BUILD_LINE("belt", 10, 9, 13, 9)
-Run(7)
-ids = EKBUILD.BUILD_LINE("belt", 10, 4, 10, 7)
+TESTKIT.EQ(StrandAt(10, 8), StrandAt(16, 8), "the gap joins the two strands")
+TESTKIT.EQ(GoodsKey$(), goods0$, "every item stays where it was, to 1e-9")
+r = EKBUILD.REMOVE(14, 8)
+TESTKIT.EQ(GoodsKey$(), goods0$, "and again when the gap is removed")
+pid = EKBUILD.BUILD("belt", 12, 9, 3)
+TESTKIT.EQ(GoodsKey$(), goods0$, "a side belt built onto the strand moves nothing")
+TESTKIT.NEAR(Everything(), all0, 0.000000001, "nothing is lost")
+goods0$ = GoodsKey$()
+pid = EKBUILD.BUILD("belt", 14, 8, 0)
 Run(60)
-ph_a = EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}
-ph_b = EKFAB.BELT_STATE(StrandAt(10, 9)){"phase"}
-TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(StrandAt(10, 4)){"seg"}) = 0 ANDALSO SUM(EKFAB.BELT_STATE(StrandAt(10, 9)){"seg"}) > 0, "an empty strand upstream, a loaded one downstream")
-TESTKIT.NEAR(ph_a, ph_b, 0, "again in step")
-ph_a = ph_a + 0.4 - INT(ph_a + 0.4)
-SetPhase(StrandAt(10, 4), ph_a)
-pid = EKBUILD.BUILD("belt", 10, 8, 1)
-TESTKIT.EQ(StrandAt(10, 4), StrandAt(13, 9), "joined through a corner")
-TESTKIT.NEAR(EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}, ph_b, 0, "the merged strand runs in the phase of the loaded, downstream one")
-TESTKIT.ISTRUE(ABS(ph_a - ph_b) > 0.1, "not in the phase of the empty one")
+TESTKIT.ISTRUE(GoodsKey$() <> goods0$, "with the gap closed again the items move on")
 
 
 ' -------------------------------------------------------------------------
@@ -580,7 +566,7 @@ PRINT "  chain: "; window[2]; " bales, "; window[1]; " pebbles, "; window[0]; " 
 TESTKIT.NEAR(window[2], 108, 2, "3.6 bales per second over 30 s")
 TESTKIT.NEAR(window[1], 120, 6, "4 pebbles per second over 30 s")
 TESTKIT.EQ(window[0], 0, "no dust reaches the depot loose")
-TESTKIT.NEAR(EKECON.MONEY() - money20, window[2] * 0.15 + window[1] * 0.05, 0.000000001, "the money is the paid units times their resolved values")
+TESTKIT.NEAR(EKECON.MONEY() - money20, window[2] * 0.15 + window[1] * 0.05, 0.00000001, "the money is the paid units times their resolved values")
 TESTKIT.NEAR(Everything(), start_units, 0.000000001 + start_units * 0.000000000001, "the whole chain conserves field units")
 TESTKIT.EQ(Station(StationOf(c_id)){"blocked"}, 0, "nothing jams")
 

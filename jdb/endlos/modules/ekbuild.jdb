@@ -46,8 +46,9 @@
 ' never on the order of building. A head whose next cell holds a machine's
 ' back face (entering along that machine's F) or a depot links there;
 ' anything else, two heads facing each other included, is a dead end and
-' the strand jams. Rebuilding strands carries every segment's load and the
-' phase over by cell, so building and removing never loses an item.
+' the strand jams. Rebuilding strands carries every segment's load and where
+' its row lies in the cell over by cell, so building and removing neither
+' loses nor moves an item.
 
 EXPORT MODULE EKBUILD
 IMPORT EKECON
@@ -55,9 +56,6 @@ IMPORT EKFAB
 IMPORT EKFIELD
 
 DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
-' Each carried cell counts this much load when a merged strand picks its phase,
-' so between empty strands the longer one wins.
-DIM CELL_WEIGHT AS DOUBLE = 0.000001
 
 DIM nu AS INTEGER = 0
 DIM nv AS INTEGER = 0
@@ -410,27 +408,11 @@ FUNC StrandKey$(cells AS ARRAY, ring AS INTEGER, part_id$ AS STRING) AS STRING
     RETURN part_id$ + "|" + STR$(ring) + "|" + JSON.STRINGIFY$(cells)
 ENDFUNC
 
-' The phase of a strand of part part$ that has a station, else of a replaced
-' one, else 0. A new strand that carries nothing starts in it, so all strands
-' of one part, which share a speed, run in step: a row handed from one to
-' another arrives where the first left it, and a merge loses no phase.
-FUNC PartPhase(part$ AS STRING, fresh AS ARRAY, gone_phase AS MAP) AS DOUBLE
-    DIM k AS INTEGER = 0
-    FOR k = 0 TO LEN(fresh) - 1
-        IF fresh[k]{"part"} = part$ ANDALSO fresh[k]{"station"} >= 0 THEN RETURN EKFAB.BELT_STATE(fresh[k]{"station"}){"phase"}
-    NEXT k
-    FOR k = 0 TO LEN(strands) - 1
-        IF strands[k]{"part"} = part$ ANDALSO MAP.EXISTS(gone_phase, Key$(k)) THEN RETURN gone_phase{Key$(k)}
-    NEXT k
-    RETURN 0
-ENDFUNC
-
 ' Rebuilds the strands around the changed cells ([] rebuilds all). A cell's
 ' successor and predecessor depend only on its neighbours, so a change at c
 ' reaches no strand without a cell within two steps of c: those strands
 ' keep their stations, the others are chained again from their cells and
-' the changed ones. A strand made of several old ones takes the phase of
-' the one that carried the most load, so most goods keep their place.
+' the changed ones. Every row keeps its place in its cell.
 SUB Rechain(changed AS ARRAY)
     DIM belts AS ARRAY = []
     DIM seen AS MAP = {}
@@ -499,8 +481,9 @@ SUB Rechain(changed AS ARRAY)
     NEXT cn
     ' Old contents by cell, before the strands change.
     DIM old_rows AS MAP = {}
-    DIM old_phase AS MAP = {}
-    DIM old_from AS MAP = {}
+    DIM old_off AS MAP = {}
+    DIM ops AS ARRAY = []
+    DIM ps AS ARRAY = []
     DIM kept AS MAP = {}
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
@@ -566,11 +549,11 @@ SUB Rechain(changed AS ARRAY)
             bs = EKFAB.BELT_STATE(sd{"station"})
             IF MAP.SIZE(bs) > 0 THEN
                 seg = bs{"seg"}
+                ops = bs{"pos"}
                 FOR j = 0 TO LEN(sd{"cells"}) - 1
                     cn = CellNo(sd{"cells"}[j][0], sd{"cells"}[j][1])
                     old_rows{Key$(cn)} = seg[j] + 0
-                    old_from{Key$(cn)} = k
-                    old_phase{Key$(k)} = bs{"phase"}
+                    old_off{Key$(cn)} = ops[j] - j
                 NEXT j
                 seg = EKFAB.REMOVE_STATION(sd{"station"})
             ENDIF
@@ -579,12 +562,8 @@ SUB Rechain(changed AS ARRAY)
     DIM p AS MAP = {}
     DIM n AS INTEGER = 0
     DIM path AS ARRAY = []
-    DIM ph AS DOUBLE = 0
     DIM st AS MAP = {}
     DIM nmat AS INTEGER = LEN(EKFIELD.UNITS())
-    DIM weight AS MAP = {}
-    DIM best_w AS DOUBLE = 0
-    DIM from$ AS STRING = ""
     DIM hd AS INTEGER = 0
     FOR k = 0 TO LEN(new_strands) - 1
         sd = new_strands[k]
@@ -593,23 +572,15 @@ SUB Rechain(changed AS ARRAY)
             n = LEN(cells)
             path = []
             seg = ZEROS([n, nmat]) + 0.0
-            ph = 0
-            weight = {}
-            best_w = -1
+            ps = IOTA(n, 0) + 0.0
             FOR j = 0 TO n - 1
                 path = APPEND(path, [Centre(cells[j][0], cells[j][1])])
                 cn = CellNo(cells[j][0], cells[j][1])
                 IF MAP.EXISTS(old_rows, Key$(cn)) THEN
                     seg[j] = old_rows{Key$(cn)}
-                    from$ = Key$(old_from{Key$(cn)})
-                    weight{from$} = (weight{from$} ?? 0) + SUM(seg[j]) + CELL_WEIGHT
-                    IF weight{from$} > best_w THEN
-                        best_w = weight{from$}
-                        ph = old_phase{from$}
-                    ENDIF
+                    ps[j] = j + old_off{Key$(cn)}
                 ENDIF
             NEXT j
-            IF best_w < 0 THEN ph = PartPhase(sd{"part"}, new_strands, old_phase)
             hd = BeltDir(cells[n - 1][0], cells[n - 1][1])
             p = EKECON.PART(sd{"part"})
             st = Copy(p)
@@ -619,7 +590,7 @@ SUB Rechain(changed AS ARRAY)
             st{"exit"} = Centre(cells[n - 1][0] + DIRS[hd][0], cells[n - 1][1] + DIRS[hd][1])
             st{"ring"} = IIF(sd{"ring"} = 1, TRUE, FALSE)
             st{"seg"} = seg
-            st{"phase"} = ph
+            st{"pos"} = ps
             st{"x"} = MEAN(SLICE(path, 1, 0))
             st{"z"} = MEAN(SLICE(path, 1, 1))
             st{"rot"} = hd
