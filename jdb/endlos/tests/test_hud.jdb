@@ -145,6 +145,38 @@ TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the 
 
 
 ' -------------------------------------------------------------------------
+TESTKIT.SUITE("the crosshair alone can be hidden for camera shots")
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "the crosshair shows by default")
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.TOAST("", [{"material": 0, "count": 10, "value": 2, "earned": 20}])
+DIM money_before AS DOUBLE = EKHUD.TWEENS(){"money"}
+FOR i = 1 TO 30
+    EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+NEXT i
+DIM hidden_tw AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(NOT hidden_tw{"crosshair"}, "CROSSHAIR(FALSE) hides it")
+TESTKIT.ISTRUE(hidden_tw{"money"} > money_before, "the money still counts up: " + STR$(hidden_tw{"money"}))
+TESTKIT.ISTRUE(LEN(hidden_tw{"toast_ages"}) >= 1, "and the message still shows")
+EKHUD.POSE({"pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+EKHUD.POSE({})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "it stays hidden after a pause")
+EKHUD.CROSSHAIR(TRUE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "CROSSHAIR(TRUE) shows it again")
+EKHUD.POSE({"pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "the pause still hides it")
+EKHUD.POSE({})
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.INIT(eye, t, 16 / 9, 55)
+EKHUD.UPDATE(dt, {"money": 0, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "INIT shows it again")
+
+
+' -------------------------------------------------------------------------
 TESTKIT.SUITE("the aim card and the overview")
 DIM dep AS INTEGER = EKFAB.DEPOTS()[0]
 TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "no income before two samples")
