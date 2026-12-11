@@ -10,6 +10,7 @@
     {"id": "sack",    "name": "Erdsack",                      "color": [200, 186, 150], "share": 0, "units": 25}
   ],
   "tool": {"name": "Handschaufel", "radius": 0.2, "rate": 8, "capacity": 30, "reach": 2.5},
+  "spawn": [[-7, 0], [-7, 1.5], [-7, -1.5], [-7, 3]],
   "depots": [
     {"id": "soil-yard",    "name": "Erdlager",    "position": [-10, 0, 0],  "size": [3, 2, 4], "stock": 30000},
     {"id": "compost-heap", "name": "Kompostplatz", "position": [10, 0, -6], "size": [2, 2, 2]}

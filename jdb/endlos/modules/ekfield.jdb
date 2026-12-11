@@ -2,19 +2,20 @@
 ' per cell, and the tool that moves one towards the other.
 '
 '   EKFIELD.INIT(task)                         ' a task from EKTASK.LOAD
-'   load = EKFIELD.WORK(x, z, radius, rate * dt, load, capacity)
+'   load = EKFIELD.WORK(x, z, radius, rate * dt, load, capacity, "p0")
 '   r = EKFIELD.SETTLE_FOR("p0", load, capacity, "depot")
 '   load = r{"load"}                           ' r{"paid"}: units per material
 '   EKFIELD.SPILL(x, z, load)                  ' a removed machine's load
 '   IF EKFIELD.VERSION() <> drawn THEN redraw EKFIELD.HEIGHTS()
 '   PRINT EKFIELD.PROGRESS()                   ' 0..1, the task ends at 1
+'   hash$ = EKFIELD.DIGEST()                   ' cheap SHA-256 of the state
 '
 ' Two arrays of shape [nx, nz]: amount and target, in field units. Mode
 ' "clear" starts with amount from the distribution and target 0; "fill"
 ' the other way round. The mode is read only by INIT and SETTLE_FOR: WORK
 ' takes from cells above their target and puts the load into cells below
-' it, so both modes run the same code. The distribution is scaled to whole
-' units per cell that add up to field.total exactly.
+' it, so both modes run the same code. The distribution is scaled to steps
+' of 1/64 unit per cell that add up to field.total exactly.
 '
 ' WORK reaches the cells under a circle with a soft rim: a cell counts with
 ' the share of it the circle covers (1 inside radius - cs/2, falling to 0
@@ -32,8 +33,9 @@
 ' SUM(load). Field plus loads is conserved in field units: DOT(load, units).
 '
 ' SETTLE_FOR is what a depot does. Clear: the load is handed in and paid.
-' Fill: what the carrier's load lost since its last settle (it went into
-' the field) is paid, and the load is filled up to cap from the depot, in
+' Fill: the units WORK placed for this carrier (its last argument) since
+' its last settle are paid, so a load topped up elsewhere pays nothing;
+' then the load is filled up to cap from the depot, in
 ' the proportions of the shares; a depot with a stock hands out at most
 ' that many field units in all. LEDGER counts what the depots handed out
 ' ("issued") and paid for ("paid"), both in field units, so
@@ -50,6 +52,7 @@ EXPORT MODULE EKFIELD
 
 DIM REVEAL AS DOUBLE = 0.1
 DIM EXACT_BELOW AS DOUBLE = 0.000001
+DIM QUANTUM AS DOUBLE = 64
 DIM SPILL_RADIUS AS DOUBLE = 0.5
 ' A take stops this far short of cap so that rounding never lifts SUM(load) above it.
 DIM CAP_MARGIN AS DOUBLE = 0.999999999999
@@ -72,13 +75,14 @@ DIM start_dist AS DOUBLE = 0
 DIM remain AS DOUBLE = 0
 DIM remain_version AS INTEGER = -1
 DIM version AS INTEGER = 0
-DIM carriers AS MAP = {}
+DIM placed_by AS MAP = {}
 DIM depot_ids AS ARRAY = []
 DIM stock AS ARRAY = []
 DIM issued AS DOUBLE = 0
 DIM paid_units AS DOUBLE = 0
 DIM rule$ AS STRING = ""
 DIM finds AS ARRAY = []
+DIM target_hash$ AS STRING = ""
 
 EXPORT SUB INIT(t AS MAP)
     DIM f AS MAP = t{"field"}
@@ -112,8 +116,9 @@ EXPORT SUB INIT(t AS MAP)
     full = MAX(dist)
     IF full <= 0 THEN full = 1
     start_dist = SUM(ABS(amount - target))
+    target_hash$ = CODEC.SHA256$(NODE.PACK$(target + 0.0))
     remain = start_dist
-    carriers = {}
+    placed_by = {}
     depot_ids = []
     stock = []
     FOR k = 0 TO LEN(t{"depots"}) - 1
@@ -132,7 +137,7 @@ SUB Touch()
     version = version + 1
 ENDSUB
 
-' --- distributions: weights >= 0 of shape [nx, nz], then whole units ---
+' --- distributions: weights >= 0 of shape [nx, nz], then steps of 1/64 unit ---
 
 FUNC Distribution(kind$ AS STRING, seed AS INTEGER, total AS DOUBLE) AS ARRAY
     DIM rng AS INTEGER = RNG.NEW(seed)
@@ -147,19 +152,20 @@ FUNC Distribution(kind$ AS STRING, seed AS INTEGER, total AS DOUBLE) AS ARRAY
         w = ONES([nx, nz]) + 0.0
     ENDIF
     RNG.FREE(rng)
-    RETURN WholeUnits(w, total)
+    RETURN Quantise(w, total)
 ENDFUNC
 
-' Scales w to total and rounds to whole units by the largest remainder:
-' the cells with the largest fractions get one unit more, ties broken by
-' cell order, so the sum is total exactly and the same w gives the same field.
-FUNC WholeUnits(w AS ARRAY, total AS DOUBLE) AS ARRAY
+' Scales w to total and rounds to steps of 1/QUANTUM unit by the largest
+' remainder: the cells with the largest fractions get one step more, ties
+' broken by cell order. Steps of a power of two add up without rounding,
+' so the sum is total exactly, and the same w gives the same field.
+FUNC Quantise(w AS ARRAY, total AS DOUBLE) AS ARRAY
     DIM flat AS ARRAY = FLATTEN(w)
-    DIM a AS ARRAY = flat * (total / SUM(flat))
+    DIM a AS ARRAY = flat * (total * QUANTUM / SUM(flat))
     DIM low AS ARRAY = FLOOR(a)
-    DIM missing AS DOUBLE = total - SUM(low)
+    DIM missing AS DOUBLE = total * QUANTUM - SUM(low)
     DIM rank AS ARRAY = GRADE(GRADE(low - a))
-    RETURN RESHAPE(low + IIF(rank < missing, 1.0, 0.0), [nx, nz])
+    RETURN RESHAPE((low + IIF(rank < missing, 1.0, 0.0)) / QUANTUM, [nx, nz])
 ENDFUNC
 
 ' The interpolation matrix [n, g + 1] from g + 1 lattice points to n
@@ -170,32 +176,50 @@ FUNC Lattice(n AS INTEGER, g AS INTEGER) AS ARRAY
     RETURN IIF(d < 1, 1 - d * d * (3 - 2 * d), 0.0)
 ENDFUNC
 
-' Value noise over four octaves, cubed so most of the floor is thin and
-' the quantity gathers in drifts.
-FUNC Drifts(rng AS INTEGER) AS ARRAY
+' Value noise 0..1 of shape [nx, nz]: a lattice of gi x gj cells upsampled
+' by MATMUL, doubled and halved in weight for every further octave.
+FUNC Smooth(rng AS INTEGER, gi AS INTEGER, gj AS INTEGER, octaves AS INTEGER) AS ARRAY
     DIM sum_w AS ARRAY = ZEROS([nx, nz]) + 0.0
-    DIM g AS INTEGER = 3
     DIM amp AS DOUBLE = 1
     DIM octave AS INTEGER = 0
-    DIM gx AS INTEGER = 0
-    DIM gz AS INTEGER = 0
+    DIM li AS INTEGER = 0
+    DIM lj AS INTEGER = 0
     DIM lat AS ARRAY
-    FOR octave = 1 TO 4
-        gx = MIN([g, nx - 1])
-        gz = MIN([g, nz - 1])
-        lat = RESHAPE(RNG.FILL(rng, (gx + 1) * (gz + 1)), [gx + 1, gz + 1])
-        sum_w = sum_w + amp * MATMUL(MATMUL(Lattice(nx, gx), lat), TRANSPOSE(Lattice(nz, gz)))
-        g = g * 2
+    FOR octave = 1 TO octaves
+        li = MIN([gi, nx - 1])
+        lj = MIN([gj, nz - 1])
+        lat = RESHAPE(RNG.FILL(rng, (li + 1) * (lj + 1)), [li + 1, lj + 1])
+        sum_w = sum_w + amp * MATMUL(MATMUL(Lattice(nx, li), lat), TRANSPOSE(Lattice(nz, lj)))
+        gi = gi * 2
+        gj = gj * 2
         amp = amp * 0.5
     NEXT octave
     DIM lo AS DOUBLE = MIN(sum_w)
     DIM span AS DOUBLE = MAX(sum_w) - lo
-    IF span <= 0 THEN RETURN ONES([nx, nz]) + 0.0
-    DIM n AS ARRAY = (sum_w - lo) / span
-    RETURN 0.03 + n * n * n
+    IF span <= 0 THEN RETURN ZEROS([nx, nz]) + 0.5
+    RETURN (sum_w - lo) / span
 ENDFUNC
 
-' Concentric ridges around a point near the middle, fading outwards.
+' 1 at the border of the field, fading inwards over a few percent of it.
+FUNC Border(n AS INTEGER, m AS INTEGER, reach AS DOUBLE) AS ARRAY
+    DIM di AS ARRAY = EXP(0 - IOTA(n, 0) / (reach * n)) + EXP(0 - (n - 1 - IOTA(n, 0)) / (reach * n))
+    DIM dj AS ARRAY = EXP(0 - IOTA(m, 0) / (reach * m)) + EXP(0 - (m - 1 - IOTA(m, 0)) / (reach * m))
+    RETURN CLAMP(OUTER(di, ONES([m]), "*") + OUTER(ONES([n]), dj, "*"), 0, 1)
+ENDFUNC
+
+' Dust drifts: broad thick and thin areas, long ridges laid down by a
+' draught along x, fine grain, and the dust that gathers along the walls.
+FUNC Drifts(rng AS INTEGER) AS ARRAY
+    DIM broad AS ARRAY = Smooth(rng, 2, 2, 3)
+    DIM ridge AS ARRAY = 1 - ABS(2 * Smooth(rng, 2, 7, 3) - 1)
+    DIM grain AS ARRAY = Smooth(rng, 16, 16, 2)
+    DIM walls AS ARRAY = Border(nx, nz, 0.04)
+    DIM body AS ARRAY = POW(broad, 1.6) * (0.3 + 0.7 * ridge * ridge)
+    RETURN (0.05 + body + 0.45 * walls * (0.4 + 0.6 * broad)) * (0.8 + 0.4 * grain)
+ENDFUNC
+
+' Concentric ridges around a point near the middle, fading outwards, their
+' radius wobbling and their crests grained like raked soil.
 FUNC Rings(rng AS INTEGER) AS ARRAY
     DIM cx AS DOUBLE = nx * (0.35 + 0.3 * RNG.NEXT(rng))
     DIM cz AS DOUBLE = nz * (0.35 + 0.3 * RNG.NEXT(rng))
@@ -203,15 +227,16 @@ FUNC Rings(rng AS INTEGER) AS ARRAY
     DIM phase AS DOUBLE = 2 * MATH.PI * RNG.NEXT(rng)
     DIM di AS ARRAY = IOTA(nx, 0) + 0.5 - cx
     DIM dj AS ARRAY = IOTA(nz, 0) + 0.5 - cz
-    DIM rr AS ARRAY = SQR(OUTER(di * di, dj * dj, "+")) / MAX([nx, nz])
+    DIM rr AS ARRAY = SQR(OUTER(di * di, dj * dj, "+")) / MAX([nx, nz]) + 0.05 * (Smooth(rng, 3, 3, 2) - 0.5)
     DIM wave AS ARRAY = 0.5 + 0.5 * COS(2 * MATH.PI * count_rings * rr + phase)
-    RETURN 0.05 + wave * wave * CLAMP(1.2 - rr, 0.2, 1)
+    RETURN (0.05 + wave * wave * CLAMP(1.2 - rr, 0.2, 1)) * (0.8 + 0.4 * Smooth(rng, 12, 12, 2))
 ENDFUNC
 
-' A few soft heaps of different size, each a separable Gaussian.
+' A few soft heaps of different size, each a separable Gaussian, their
+' slopes broken up by noise.
 FUNC Patches(rng AS INTEGER) AS ARRAY
-    DIM w AS ARRAY = ZEROS([nx, nz]) + 0.01
-    DIM heaps AS INTEGER = RNG.INT(rng, 4, 8)
+    DIM w AS ARRAY = ZEROS([nx, nz]) + 0.03
+    DIM heaps AS INTEGER = RNG.INT(rng, 6, 11)
     DIM k AS INTEGER = 0
     DIM ci AS DOUBLE = 0
     DIM cj AS DOUBLE = 0
@@ -222,13 +247,13 @@ FUNC Patches(rng AS INTEGER) AS ARRAY
     FOR k = 1 TO heaps
         ci = nx * RNG.NEXT(rng)
         cj = nz * RNG.NEXT(rng)
-        si = nx * (0.05 + 0.1 * RNG.NEXT(rng))
-        sj = nz * (0.05 + 0.1 * RNG.NEXT(rng))
+        si = nx * (0.07 + 0.11 * RNG.NEXT(rng))
+        sj = nz * (0.07 + 0.11 * RNG.NEXT(rng))
         gi = (IOTA(nx, 0) + 0.5 - ci) / si
         gj = (IOTA(nz, 0) + 0.5 - cj) / sj
-        w = w + (0.5 + 0.5 * RNG.NEXT(rng)) * OUTER(EXP(0 - gi * gi), EXP(0 - gj * gj), "*")
+        w = w + (0.4 + 0.6 * RNG.NEXT(rng)) * OUTER(EXP(0 - gi * gi), EXP(0 - gj * gj), "*")
     NEXT k
-    RETURN w
+    RETURN w * (0.7 + 0.6 * Smooth(rng, 5, 5, 3))
 ENDFUNC
 
 ' Distinct cells with something to move, from a stream of their own so the
@@ -302,6 +327,14 @@ EXPORT FUNC PROGRESS() AS DOUBLE
     RETURN CLAMP(1 - remain / start_dist, 0, 1)
 ENDFUNC
 
+' A SHA-256 of the whole state, about 1 ms on 128 x 128 against 15 ms for
+' SNAPSHOT as JSON: equal states give equal digests, for replay checks and
+' WORLD_HASH. The target's hash is kept from INIT and RESTORE.
+EXPORT FUNC DIGEST() AS STRING
+    DIM rest$ AS STRING = JSON.STRINGIFY$({"placed": placed_by, "stock": stock, "issued": issued, "paid": paid_units, "finds": finds, "rule": rule$, "fill": fill_mode, "dims": [nx, nz, cs, x0, z0]})
+    RETURN CODEC.SHA256$(target_hash$ + NODE.PACK$(amount + 0.0) + rest$)
+ENDFUNC
+
 ' Field units in the field, and what the depots handed out and paid for.
 EXPORT FUNC LEDGER() AS MAP
     RETURN {"field": SUM(amount), "issued": issued, "paid": paid_units}
@@ -364,7 +397,7 @@ ENDSUB
 
 ' Moves the cells under the circle towards their target by at most rate_dt
 ' field units and answers the new load (the load given is not changed).
-EXPORT FUNC WORK(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE, rate_dt AS DOUBLE, cargo AS ARRAY, cap AS DOUBLE) AS ARRAY
+EXPORT FUNC WORK(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE, rate_dt AS DOUBLE, cargo AS ARRAY, cap AS DOUBLE, carrier$ AS STRING = "") AS ARRAY
     NeedLoad(cargo)
     DIM out AS ARRAY = cargo + 0.0
     IF radius <= 0 ORELSE rate_dt <= 0 THEN RETURN out
@@ -391,6 +424,7 @@ EXPORT FUNC WORK(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE, rate_dt AS DOUBLE, 
     DIM held AS DOUBLE = DOT(out, units)
     DIM placed AS DOUBLE = 0
     DIM filled AS ARRAY = a
+    DIM given AS ARRAY
     IF held > 0 THEN
         gap = IIF(tg > a, tg - a, 0.0)
         s = SUM(w * gap)
@@ -401,10 +435,16 @@ EXPORT FUNC WORK(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE, rate_dt AS DOUBLE, 
             IF SUM(gap * (w > 0)) <= budget THEN r = IIF(w > 0, 1.0, 0.0)
             a = IIF((r >= 1) * (tg > a), tg, a + gap * r)
             placed = SUM(a - filled)
+            given = out
             IF placed >= held * (1 - 0.000000000001) THEN
                 out = out * 0.0
             ELSE
                 out = out * (1 - placed / held)
+            ENDIF
+            IF MAP.EXISTS(placed_by, carrier$) THEN
+                placed_by{carrier$} = placed_by{carrier$} + (given - out)
+            ELSE
+                placed_by{carrier$} = given - out
             ENDIF
         ENDIF
     ENDIF
@@ -413,8 +453,9 @@ EXPORT FUNC WORK(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE, rate_dt AS DOUBLE, 
 ENDFUNC
 
 ' What a depot does to a carrier's load: {"load", "paid", "issued"}, the
-' last two in units per material. depot$ names the depot whose stock is
-' drawn on in fill mode ("" draws on no stock).
+' last two in units per material. Fill pays what WORK placed for this
+' carrier since its last settle; depot$ names the depot whose stock is
+' drawn on ("" draws on no stock).
 EXPORT FUNC SETTLE_FOR(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$ AS STRING = "") AS MAP
     NeedLoad(cargo)
     DIM empty_load AS ARRAY = ZEROS([nm]) + 0.0
@@ -424,9 +465,9 @@ EXPORT FUNC SETTLE_FOR(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$
         paid_units = paid_units + DOT(paid, units)
         RETURN {"load": empty_load, "paid": paid, "issued": empty_load + 0.0}
     ENDIF
-    DIM before AS ARRAY = empty_load
-    IF MAP.EXISTS(carriers, carrier$) THEN before = carriers{carrier$} + 0.0
-    paid = IIF(before > cargo, before - cargo, 0.0)
+    paid = empty_load + 0.0
+    IF MAP.EXISTS(placed_by, carrier$) THEN paid = placed_by{carrier$} + 0.0
+    placed_by{carrier$} = empty_load + 0.0
     paid_units = paid_units + DOT(paid, units)
     DIM add AS ARRAY = empty_load + 0.0
     DIM room AS DOUBLE = cap - SUM(cargo)
@@ -447,7 +488,6 @@ EXPORT FUNC SETTLE_FOR(carrier$ AS STRING, cargo AS ARRAY, cap AS DOUBLE, depot$
         issued = issued + fu
     ENDIF
     DIM after AS ARRAY = cargo + add
-    carriers{carrier$} = after + 0.0
     RETURN {"load": after, "paid": paid, "issued": add}
 ENDFUNC
 
@@ -483,7 +523,7 @@ EXPORT FUNC SNAPSHOT() AS MAP
     RETURN {"nx": nx, "nz": nz, "cs": cs, "x0": x0, "z0": z0, "fill": fill_mode, _
         "amount": FLATTEN(amount), "target": FLATTEN(target), _
         "shares": shares + 0.0, "units": units + 0.0, "full": full, "max_height": max_height, _
-        "start": start_dist, "carriers": JSON.PARSE(JSON.STRINGIFY$(carriers)), _
+        "start": start_dist, "placed": JSON.PARSE(JSON.STRINGIFY$(placed_by)), _
         "depots": depot_ids + "", "stock": stock + 0.0, "issued": issued, "paid": paid_units, _
         "rule": rule$, "finds": JSON.PARSE(JSON.STRINGIFY$({"f": finds})){"f"}}
 ENDFUNC
@@ -504,7 +544,7 @@ EXPORT SUB RESTORE(s AS MAP)
     full = s{"full"}
     max_height = s{"max_height"}
     start_dist = s{"start"}
-    carriers = JSON.PARSE(JSON.STRINGIFY$(s{"carriers"}))
+    placed_by = JSON.PARSE(JSON.STRINGIFY$(s{"placed"}))
     depot_ids = JSON.PARSE(JSON.STRINGIFY$({"d": s{"depots"}})){"d"}
     stock = s{"stock"} + 0.0
     issued = s{"issued"}
@@ -512,5 +552,6 @@ EXPORT SUB RESTORE(s AS MAP)
     rule$ = s{"rule"}
     finds = JSON.PARSE(JSON.STRINGIFY$({"f": s{"finds"}})){"f"}
     remain = SUM(ABS(amount - target))
+    target_hash$ = CODEC.SHA256$(NODE.PACK$(target + 0.0))
     Touch()
 ENDSUB

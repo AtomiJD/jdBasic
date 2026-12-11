@@ -10,6 +10,7 @@
     {"id": "brick",  "name": "Pressziegel",               "color": [120, 104, 86],  "share": 0, "units": 400}
   ],
   "tool": {"name": "Zahnbürste", "radius": 0.15, "rate": 5, "capacity": 50, "reach": 3},
+  "spawn": [[-0.5, 2], [-0.5, 3.5], [-0.5, 0.5], [-0.5, 5]],
   "depots": [
     {"id": "depot", "name": "Annahme", "position": [2, 0, 2], "size": [3, 2, 3]}
   ],

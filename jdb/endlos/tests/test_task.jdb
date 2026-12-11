@@ -59,6 +59,35 @@ DIM pa AS MAP = EKTASK.PART(a, "press")
 pa{"ratio"} = 1
 TESTKIT.EQ(EKTASK.PART(a, "press"){"ratio"}, 100, "PART answers a copy")
 TESTKIT.EQARRAY(EKTASK.BUILD_AREA(a), [-22, -22, 22, 22], "the build area is the field plus the margin")
+' The build grid EKBUILD lays: bx0 = x0 - margin, bz0 = z0 - margin,
+' nu = CEIL(nx * cell_size + 2 * margin), nv = CEIL(nz * cell_size + 2 * margin).
+TESTKIT.EQARRAY(EKTASK.BUILD_GRID(a), [-22, -22, 44, 44], "check-a: 32 m field + 2 x 6 m margin")
+TESTKIT.EQARRAY(EKTASK.BUILD_GRID(b), [-13, -13, 26, 26], "check-b: stated origin and margin 5")
+DIM odd AS MAP = Copy(mini)
+odd{"field"}{"cells"} = [15, 13]
+MAP.DELETE(odd{"field"}, "origin")
+DIM og AS ARRAY = EKTASK.BUILD_GRID(odd)
+TESTKIT.EQARRAY(og, [-3.75 - 6, -3.25 - 6, CEIL(7.5 + 12), CEIL(6.5 + 12)], "a field of 7.5 x 6.5 m rounds the grid up to whole cells")
+TESTKIT.EQARRAY(EKTASK.BUILD_AREA(odd), [og[0], og[1], og[0] + og[2], og[1] + og[3]], "BUILD_AREA is the extent of the grid")
+
+TESTKIT.SUITE("spawn points")
+TESTKIT.EQ(LEN(a{"spawn"}), 4, "LOAD fills spawn points for 4 players")
+TESTKIT.EQARRAY(mini{"spawn"}, [[4, 0], [4, 1.5], [4, -1.5], [4, 3]], "a short list is filled beside its first point, 1.5 m apart")
+DIM sp AS MAP = Copy(mini)
+MAP.DELETE(sp, "spawn")
+' depot [6, 0, 0], 2 m wide; the field centre lies at -x, so 1 m beyond its -x face
+TESTKIT.EQARRAY(EKTASK.SPAWN(sp), [[4, 0], [4, 1.5], [4, -1.5], [4, 3]], "without spawn: beside the first depot, facing the field centre")
+sp{"depots"}[0]{"position"} = [0, 0, -7]
+TESTKIT.EQARRAY(EKTASK.SPAWN(sp), [[0, -5], [1.5, -5], [-1.5, -5], [3, -5]], "a depot facing the field along z puts the players side by side along x")
+TESTKIT.EQ(EKTASK.CHECK(sp), "", "and the task stays valid")
+sp{"depots"}[0]{"position"} = [0, 0, -8.5]
+sp{"depots"}[0]{"size"} = [2, 2, 2]
+sp{"spawn"} = [[8.5, -6.5]]
+TESTKIT.EQ(EKTASK.CHECK(sp), "spawn[3] (filled): outside the build area x -10..10, z -10..10", "a filled point outside the area (8.5 + 3 m) names that it was filled")
+sp{"spawn"} = [[0, 1, 2]]
+TESTKIT.EQ(EKTASK.CHECK(sp), "spawn[0]: must be two numbers [x, z]", "a point needs x and z")
+sp{"spawn"} = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
+TESTKIT.EQ(LEN(EKTASK.SPAWN(sp)), 5, "more than 4 stated points are all kept")
 
 TESTKIT.SUITE("values climb with each compaction")
 TESTKIT.EQ(a{"materials"}[0]{"tier"}, 0, "a raw material is tier 0")
@@ -112,7 +141,9 @@ DIM bad AS ARRAY = [ _
     ["truncated", "json: brackets are not balanced"], _
     ["bracket_missing", "json: brackets are not balanced"], _
     ["comma_missing", "json: the text does not parse whole (a missing comma or a repeated key)"], _
-    ["key_repeated", "json: the text does not parse whole (a missing comma or a repeated key)"] _
+    ["key_repeated", "json: the text does not parse whole (a missing comma or a repeated key)"], _
+    ["spawn_outside", "spawn[1]: outside the build area x -10..10, z -10..10"], _
+    ["spawn_in_depot", "spawn[0]: inside the zone of depot bin"] _
 ]
 DIM i AS INTEGER = 0
 DIM r AS MAP

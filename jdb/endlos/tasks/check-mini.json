@@ -7,7 +7,8 @@
     {"id": "leaves", "name": "Laub",  "value": 0.05, "color": [196, 120, 40], "share": 0.85},
     {"id": "twigs",  "name": "Zweige", "value": 0.08, "color": [104, 74, 50], "share": 0.15}
   ],
-  "tool": {"name": "Rechen", "radius": 0.6, "rate": 60, "capacity": 120, "reach": 3},
+  "tool": {"name": "Rechen", "radius": 0.75, "rate": 360, "capacity": 300, "reach": 3},
+  "spawn": [[4, 0]],
   "depots": [
     {"id": "compost-bin", "name": "Komposter", "position": [6, 0, 0], "size": [2, 2, 2]}
   ],

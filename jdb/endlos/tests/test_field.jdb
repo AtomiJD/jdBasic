@@ -87,7 +87,7 @@ FOR k = 0 TO LEN(kinds) - 1
     EKFIELD.INIT(Variant(mini, kinds[k], 5, "clear"))
     f1 = FLATTEN(EKFIELD.AMOUNT())
     TESTKIT.EQ(SUM(f1), 2000, kinds[k] + ": the sum is the total exactly")
-    TESTKIT.EQ(SUM(ABS(f1 - FLOOR(f1))), 0, kinds[k] + ": every cell holds whole units")
+    TESTKIT.EQ(SUM(ABS(f1 * 64 - FLOOR(f1 * 64))), 0, kinds[k] + ": every cell holds whole steps of 1/64 unit")
     TESTKIT.ISTRUE(MIN(f1) >= 0, kinds[k] + ": no cell is negative")
     TESTKIT.EQ(SUM(EKFIELD.TARGET()), 0, kinds[k] + ": clear aims at an empty field")
     EKFIELD.INIT(Variant(mini, kinds[k], 5, "clear"))
@@ -183,7 +183,7 @@ TESTKIT.EQ(r{"load"}[3], 0, "nothing of a material without a share")
 TESTKIT.NEAR(EKFIELD.LEDGER(){"issued"}, 30, EPS, "the ledger counts what was handed out")
 cargo = r{"load"}
 before = FieldUnits()
-got = EKFIELD.WORK(EKFIELD.CELL_CENTER(32, 32)[0], EKFIELD.CELL_CENTER(32, 32)[1], 0.45, 6, cargo, 30)
+got = EKFIELD.WORK(EKFIELD.CELL_CENTER(32, 32)[0], EKFIELD.CELL_CENTER(32, 32)[1], 0.45, 6, cargo, 30, "p0")
 DIM placed AS DOUBLE = FieldUnits() - before
 TESTKIT.ISTRUE(placed > 0, "fill puts units into the field")
 TESTKIT.NEAR(placed, Units(cargo) - Units(got), EPS, "the field rises by what the cargo lost")
@@ -194,9 +194,27 @@ TESTKIT.NEAR(Units(r{"paid"}), placed, EPS, "the next visit pays what was placed
 TESTKIT.NEAR(SUM(r{"load"}), 30, EPS, "and fills the cargo again")
 r = EKFIELD.SETTLE_FOR("p0", r{"load"}, 30, "soil-yard")
 TESTKIT.EQ(SUM(r{"paid"}), 0, "a visit without placing pays nothing")
+cargo = r{"load"}
+DIM spot AS ARRAY = EKFIELD.CELL_CENTER(10, 50)
+before = FieldUnits()
+cargo = EKFIELD.WORK(spot[0], spot[1], 0.45, 4, cargo, 30, "p0")
+cargo = cargo + [5, 1, 0, 0]
+cargo = EKFIELD.WORK(spot[0] + 0.5, spot[1], 0.45, 4, cargo, 30, "p0")
+placed = FieldUnits() - before
+r = EKFIELD.SETTLE_FOR("p0", cargo, 30, "soil-yard")
+TESTKIT.NEAR(Units(r{"paid"}), placed, EPS, "a load topped up between visits (a refund) pays exactly what was placed")
+TESTKIT.ISTRUE(placed > 0, "and something was placed")
+cargo = r{"load"}
+before = FieldUnits()
+cargo = EKFIELD.WORK(spot[0], spot[1] + 1, 0.45, 4, cargo, 30)
+placed = FieldUnits() - before
+r = EKFIELD.SETTLE_FOR("p0", cargo, 30, "soil-yard")
+TESTKIT.EQ(SUM(r{"paid"}), 0, "units placed by another carrier are not paid to p0")
+r = EKFIELD.SETTLE_FOR("", cargo, 30, "soil-yard")
+TESTKIT.NEAR(Units(r{"paid"}), placed, EPS, "they are paid to the carrier that placed them")
 r = EKFIELD.SETTLE_FOR("st4", [0, 0, 0, 0], 10, "")
 TESTKIT.NEAR(SUM(r{"load"}), 10, EPS, "each carrier has its own count")
-TESTKIT.EQ(TYPEOF(EKFIELD.SNAPSHOT(){"carriers"}{"st4"}), "ARRAY", "the count of a carrier is state")
+TESTKIT.EQ(TYPEOF(EKFIELD.SNAPSHOT(){"placed"}{"st4"}), "ARRAY", "the count of a carrier is state")
 DIM lim AS MAP = Copy(b)
 lim{"depots"}[0]{"stock"} = 50
 EKFIELD.INIT(lim)
@@ -299,7 +317,7 @@ FOR m = 0 TO LEN(runs) - 1
             DEFAULT
                 limit = 300 * RNG.NEXT(rng)
                 start_sum = SUM(loads[who])
-                loads[who] = EKFIELD.WORK(x, z, 2 * RNG.NEXT(rng), 40 * RNG.NEXT(rng), loads[who], limit)
+                loads[who] = EKFIELD.WORK(x, z, 2 * RNG.NEXT(rng), 40 * RNG.NEXT(rng), loads[who], limit, "c" + STR$(who))
                 IF start_sum <= limit ANDALSO SUM(loads[who]) > limit THEN over_cap = over_cap + 1
         ENDSWITCH
         drift = ABS(FieldUnits() + Units(loads[who]) - before)
@@ -324,6 +342,8 @@ EKFIELD.INIT(b)
 r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 300, "soil-yard")
 cargo = EKFIELD.WORK(0.3, -0.2, 0.9, 25, r{"load"}, 300)
 DIM saved$ AS STRING = State$()
+DIM saved_digest$ AS STRING = EKFIELD.DIGEST()
+TESTKIT.EQ(LEN(saved_digest$), 64, "DIGEST is a SHA-256 in hex")
 DIM saved_load AS ARRAY = cargo + 0.0
 DIM ops AS ARRAY = [[1.1, 0.4], [-2.2, 3.3], [0.5, 0.5], [-7.9, -7.9]]
 FOR i = 0 TO LEN(ops) - 1
@@ -335,11 +355,12 @@ DIM straight_load AS ARRAY = cargo + 0.0
 v0 = EKFIELD.VERSION()
 EKFIELD.RESTORE(JSON.PARSE(saved$))
 TESTKIT.EQ(State$(), saved$, "RESTORE of SNAPSHOT JSON is bit-exact")
+TESTKIT.EQ(EKFIELD.DIGEST(), saved_digest$, "RESTORE gives the same DIGEST")
 TESTKIT.ISTRUE(EKFIELD.VERSION() > v0, "RESTORE bumps VERSION")
 TESTKIT.ISFALSE(MAP.EXISTS(EKFIELD.SNAPSHOT(), "version"), "VERSION is not part of the state")
 DIM s1 AS MAP = EKFIELD.SNAPSHOT()
 s1{"amount"}[0] = 999
-s1{"carriers"}{"p0"}[0] = 999
+s1{"placed"}{"p0"}[0] = 999
 TESTKIT.EQ(State$(), saved$, "changing a SNAPSHOT leaves the field alone")
 cargo = JSON.PARSE(JSON.STRINGIFY$({"l": saved_load})){"l"}
 FOR i = 0 TO LEN(ops) - 1
@@ -352,6 +373,12 @@ EKFIELD.INIT(b)
 r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 300, "soil-yard")
 cargo = EKFIELD.WORK(0.3, -0.2, 0.9, 25, r{"load"}, 300)
 TESTKIT.EQ(State$(), saved$, "the same commands from INIT give the same state")
+TESTKIT.EQ(EKFIELD.DIGEST(), saved_digest$, "and the same DIGEST")
+cargo = EKFIELD.WORK(0.3, -0.2, 0.9, 0.000001, cargo, 300)
+TESTKIT.NE(EKFIELD.DIGEST(), saved_digest$, "a WORK of a millionth unit changes the DIGEST")
+EKFIELD.RESTORE(JSON.PARSE(saved$))
+r = EKFIELD.SETTLE_FOR("p9", [0, 0, 0, 0], 1, "soil-yard")
+TESTKIT.NE(EKFIELD.DIGEST(), saved_digest$, "a settle without a field change changes the DIGEST")
 
 TESTKIT.SUITE("the hidden rule")
 EKFIELD.INIT(a)
@@ -397,7 +424,7 @@ FOR aims = 1 TO 20000
     gaps = FLATTEN(EKFIELD.TARGET() - EKFIELD.AMOUNT())
     cell = INDEXOF(IIF(gaps > 0, 1, 0), 1)
     c = EKFIELD.CELL_CENTER(INT(cell / 64), cell MOD 64)
-    cargo = EKFIELD.WORK(c[0], c[1], 0.45, 60, cargo, cap)
+    cargo = EKFIELD.WORK(c[0], c[1], 0.45, 60, cargo, cap, "p0")
     IF EKFIELD.PROGRESS() < last THEN monotone = FALSE
     last = EKFIELD.PROGRESS()
 NEXT aims
@@ -411,13 +438,18 @@ ledger = EKFIELD.LEDGER()
 TESTKIT.NEAR(ledger{"field"} + Units(r{"load"}) - ledger{"issued"}, 0, EPS, "field plus cargo is what the depots handed out")
 
 TESTKIT.SUITE("check-mini is raked to the end with its own tool")
-DIM bot AS ARRAY = MiniBot(mini, 0.5)
-PRINT "MEASURE check-mini, rows 0.5 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
-TESTKIT.EQ(bot[1], 1, "rows 0.5 m apart reach progress 1 exactly")
-TESTKIT.ISTRUE(bot[0] < 2 * 60 * 60, "within two minutes of play (" + STR$(bot[0]) + " frames; the rake alone needs 2000)")
-bot = MiniBot(mini, 1.0)
+' The aim walks at 3 m/s (0.05 m a frame): 16 rows 0.5 m apart take 43 s a
+' pass whatever the rake does; 8 rows 1 m apart take 21 s, the rake keeps up.
+DIM bot AS ARRAY = MiniBot(mini, 1.0)
 PRINT "MEASURE check-mini, rows 1 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
 TESTKIT.EQ(bot[1], 1, "rows 1 m apart reach progress 1 exactly")
+TESTKIT.ISTRUE(bot[0] <= 30 * 60, "within 30 s of play (" + STR$(bot[0]) + " frames)")
+bot = MiniBot(mini, 0.5)
+PRINT "MEASURE check-mini, rows 0.5 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
+TESTKIT.EQ(bot[1], 1, "rows 0.5 m apart reach progress 1 exactly")
+bot = MiniBot(mini, 1.5)
+PRINT "MEASURE check-mini, rows 1.5 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
+TESTKIT.EQ(bot[1], 1, "rows 1.5 m apart, wider than the rake, still reach progress 1")
 
 TESTKIT.SUITE("cost on check-a")
 EKFIELD.INIT(a)
@@ -455,7 +487,13 @@ PRINT "MEASURE init 128x128 noise: "; ROUND(init_ms, 2); " ms"
 PRINT "MEASURE WORK r=0.6: "; ROUND(work_ms, 4); " ms per call, "; ROUND(1 / work_ms, 2); " calls per ms"
 PRINT "MEASURE PROGRESS (field unchanged): "; ROUND(progress_cached_ms * 1000, 2); " us per call"
 PRINT "MEASURE WORK + PROGRESS: "; ROUND(pair_ms, 4); " ms per frame"
-PRINT "MEASURE HEIGHTS: "; ROUND(heights_ms, 3); " ms; SNAPSHOT as JSON: "; ROUND(snap_ms, 2); " ms"
+t0 = TICK()
+FOR i = 1 TO 100
+    saved$ = EKFIELD.DIGEST()
+NEXT i
+DIM digest_ms AS DOUBLE = (TICK() - t0) / 100
+PRINT "MEASURE HEIGHTS: "; ROUND(heights_ms, 3); " ms; SNAPSHOT as JSON: "; ROUND(snap_ms, 2); " ms; DIGEST: "; ROUND(digest_ms, 3); " ms"
+TESTKIT.ISTRUE(digest_ms < snap_ms / 5, "DIGEST is far cheaper than SNAPSHOT as JSON")
 TESTKIT.ISTRUE(work_ms < 1, "WORK stays under 1 ms on 128 x 128")
 TESTKIT.ISTRUE(pair_ms < 1.5, "WORK and PROGRESS together stay under 1.5 ms")
 
