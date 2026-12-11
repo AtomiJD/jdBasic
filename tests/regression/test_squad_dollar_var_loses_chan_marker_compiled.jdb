@@ -1,0 +1,399 @@
+' A $ variable declared without AS and later assigned the answer of
+' CHAN.RECV or CHAN.TRY_RECV keeps the end-of-channel and timeout markers
+' recognisable, compiled as interpreted, as DIM x$ = CHAN.RECV(ch) does.
+' A received text stays that text, also when it looks like a marker.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    Check(got$ = want$, label$ + " (want [" + want$ + "], got [" + got$ + "])")
+ENDSUB
+
+SUB Marks(isEof AS BOOLEAN, isTimeout AS BOOLEAN, want$ AS STRING, label$ AS STRING)
+    Same(FlagText$(isEof, isTimeout), want$, label$)
+ENDSUB
+
+FUNC FlagText$(isEof AS BOOLEAN, isTimeout AS BOOLEAN) AS STRING
+    DIM shown$ AS STRING = "eof="
+    IF isEof THEN shown$ = shown$ + "Y" ELSE shown$ = shown$ + "N"
+    shown$ = shown$ + " timeout="
+    IF isTimeout THEN shown$ = shown$ + "Y" ELSE shown$ = shown$ + "N"
+    RETURN shown$
+ENDFUNC
+
+FUNC Chomp$(s$ AS STRING) AS STRING
+    RETURN REPLACE$(REPLACE$(s$, CHR$(13), ""), CHR$(10), "")
+ENDFUNC
+
+FUNC MakeText$() AS STRING
+    RETURN "from a func"
+ENDFUNC
+
+FUNC WaitMs() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC ClosedChan() AS DOUBLE
+    DIM made AS DOUBLE = CHAN.OPEN(2)
+    CHAN.CLOSE made
+    RETURN made
+ENDFUNC
+
+CONST EOF_WANT$ = "eof=Y timeout=N"
+CONST TIMEOUT_WANT$ = "eof=N timeout=Y"
+CONST TEXT_WANT$ = "eof=N timeout=N"
+
+
+' ---- top level: closed and drained channel ----
+
+DIM shut AS DOUBLE = CHAN.OPEN(4)
+CHAN.CLOSE shut
+
+DIM topRecv$ = ""
+topRecv$ = CHAN.RECV(shut)
+Marks(CHAN.IS_EOF(topRecv$), CHAN.IS_TIMEOUT(topRecv$), EOF_WANT$, "top level, RECV on a closed channel is EOF")
+topRecv$ = CHAN.RECV(shut)
+Marks(CHAN.IS_EOF(topRecv$), CHAN.IS_TIMEOUT(topRecv$), EOF_WANT$, "top level, a closed channel keeps returning EOF")
+
+DIM topTimed$ = ""
+topTimed$ = CHAN.RECV(shut, 5)
+Marks(CHAN.IS_EOF(topTimed$), CHAN.IS_TIMEOUT(topTimed$), EOF_WANT$, "top level, RECV with a timeout on a closed channel is EOF")
+
+DIM topTry$ = ""
+topTry$ = CHAN.TRY_RECV(shut)
+Marks(CHAN.IS_EOF(topTry$), CHAN.IS_TIMEOUT(topTry$), EOF_WANT$, "top level, TRY_RECV on a closed channel is EOF")
+
+DIM bareEof$
+bareEof$ = CHAN.RECV(shut)
+Marks(CHAN.IS_EOF(bareEof$), CHAN.IS_TIMEOUT(bareEof$), EOF_WANT$, "top level, DIM x$ without a value, then RECV, is EOF")
+
+DIM fromCall$ = ""
+fromCall$ = CHAN.RECV(ClosedChan())
+Marks(CHAN.IS_EOF(fromCall$), CHAN.IS_TIMEOUT(fromCall$), EOF_WANT$, "top level, channel handle answered by a FUNC")
+
+
+' ---- top level: empty open channel ----
+
+DIM quiet AS DOUBLE = CHAN.OPEN(4)
+
+DIM idleTry$ = ""
+idleTry$ = CHAN.TRY_RECV(quiet)
+Marks(CHAN.IS_EOF(idleTry$), CHAN.IS_TIMEOUT(idleTry$), TIMEOUT_WANT$, "top level, TRY_RECV on an empty open channel is a timeout")
+
+DIM idleLit$ = ""
+idleLit$ = CHAN.RECV(quiet, 5)
+Marks(CHAN.IS_EOF(idleLit$), CHAN.IS_TIMEOUT(idleLit$), TIMEOUT_WANT$, "top level, RECV with a literal timeout")
+
+DIM zeroWait$ = ""
+zeroWait$ = CHAN.RECV(quiet, 0)
+Marks(CHAN.IS_EOF(zeroWait$), CHAN.IS_TIMEOUT(zeroWait$), TIMEOUT_WANT$, "top level, RECV with timeout 0")
+
+DIM waitFor AS INTEGER = 5
+DIM idleVar$
+idleVar$ = CHAN.RECV(quiet, waitFor)
+Marks(CHAN.IS_EOF(idleVar$), CHAN.IS_TIMEOUT(idleVar$), TIMEOUT_WANT$, "top level, RECV with a timeout from a variable")
+
+DIM idleExpr$ = ""
+idleExpr$ = CHAN.RECV(quiet, waitFor + 1)
+Marks(CHAN.IS_EOF(idleExpr$), CHAN.IS_TIMEOUT(idleExpr$), TIMEOUT_WANT$, "top level, RECV with a timeout from an expression")
+
+DIM idleFunc$ = ""
+idleFunc$ = CHAN.RECV(quiet, WaitMs())
+Marks(CHAN.IS_EOF(idleFunc$), CHAN.IS_TIMEOUT(idleFunc$), TIMEOUT_WANT$, "top level, RECV with a timeout answered by a FUNC")
+
+
+' ---- top level: channel handle in an array cell and a map field ----
+
+DIM pair AS ARRAY = [shut, quiet]
+DIM cellEof$ = ""
+cellEof$ = CHAN.RECV(pair[0])
+Marks(CHAN.IS_EOF(cellEof$), CHAN.IS_TIMEOUT(cellEof$), EOF_WANT$, "top level, channel in an array cell is EOF")
+DIM cellIdle$ = ""
+cellIdle$ = CHAN.TRY_RECV(pair[1])
+Marks(CHAN.IS_EOF(cellIdle$), CHAN.IS_TIMEOUT(cellIdle$), TIMEOUT_WANT$, "top level, last array cell channel is a timeout")
+
+DIM box AS MAP = {"done": shut}
+DIM fieldEof$ = ""
+fieldEof$ = CHAN.TRY_RECV(box{"done"})
+Marks(CHAN.IS_EOF(fieldEof$), CHAN.IS_TIMEOUT(fieldEof$), EOF_WANT$, "top level, channel in a map field is EOF")
+
+
+' ---- top level: received texts ----
+
+DIM words AS DOUBLE = CHAN.OPEN(16)
+DIM held$ AS STRING = "from a variable"
+DIM cells AS ARRAY = ["first cell", "from a cell"]
+DIM rec AS MAP = {"name": "from a field"}
+
+CHAN.SEND words, "abc"
+CHAN.SEND words, held$
+CHAN.SEND words, "ex" + "pression"
+CHAN.SEND words, MakeText$()
+CHAN.SEND words, cells[1]
+CHAN.SEND words, rec{"name"}
+CHAN.SEND words, ""
+CHAN.SEND words, "x"
+
+DIM word$ = ""
+word$ = CHAN.RECV(words)
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, a received text is neither marker")
+Same(word$, "abc", "top level, the variable is the received text")
+Check(LEN(word$) = 3, "top level, LEN of the received text")
+Same(word$ + "!", "abc!", "top level, received text + ""!""")
+OUTPUT.CAPTURE_BEGIN
+PRINT word$
+DIM printed$ AS STRING = OUTPUT.CAPTURE_END$()
+Same(Chomp$(printed$), "abc", "top level, PRINT of the received text")
+
+word$ = CHAN.TRY_RECV(words)
+Same(word$, "from a variable", "top level, TRY_RECV of a text sent from a variable")
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, a text from TRY_RECV is neither marker")
+word$ = CHAN.RECV(words, 100)
+Same(word$, "expression", "top level, timed RECV of a text sent from an expression")
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, a text from timed RECV is neither marker")
+word$ = CHAN.RECV(words)
+Same(word$, "from a func", "top level, text sent from a FUNC answer")
+word$ = CHAN.RECV(words)
+Same(word$, "from a cell", "top level, text sent from an array cell")
+word$ = CHAN.RECV(words)
+Same(word$, "from a field", "top level, text sent from a map field")
+word$ = CHAN.RECV(words)
+Same(word$, "", "top level, an empty text arrives empty")
+Check(LEN(word$) = 0, "top level, LEN of a received empty text is 0")
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, an empty text is neither marker")
+word$ = CHAN.RECV(words)
+Same(word$, "x", "top level, a one-character text")
+word$ = CHAN.TRY_RECV(words)
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TIMEOUT_WANT$, "top level, a variable that held a text then takes a timeout")
+CHAN.SEND words, "again"
+word$ = CHAN.RECV(words)
+Same(word$, "again", "top level, a variable that held a timeout then takes a text")
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, that text is neither marker")
+CHAN.CLOSE words
+word$ = CHAN.RECV(words)
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), EOF_WANT$, "top level, a variable that held a text then takes EOF")
+word$ = "plain"
+Same(word$, "plain", "top level, a plain text assigned after a marker is that text")
+Marks(CHAN.IS_EOF(word$), CHAN.IS_TIMEOUT(word$), TEXT_WANT$, "top level, a plain text after a marker is neither marker")
+
+
+' ---- top level: DIM x$ = CHAN.RECV(ch), then assigned again ----
+
+DIM seeded AS DOUBLE = CHAN.OPEN(2)
+CHAN.SEND seeded, "seed"
+CHAN.CLOSE seeded
+DIM tok$ = CHAN.RECV(seeded)
+Same(tok$, "seed", "DIM x$ = CHAN.RECV(ch) holds the text")
+tok$ = CHAN.RECV(seeded)
+Marks(CHAN.IS_EOF(tok$), CHAN.IS_TIMEOUT(tok$), EOF_WANT$, "DIM x$ = CHAN.RECV(ch), assigned again, is EOF")
+
+
+' ---- a text that looks like a marker is a text ----
+
+DIM fake AS DOUBLE = CHAN.OPEN(4)
+DIM eofLook$ AS STRING = "{""__chan_eof__"": TRUE}"
+DIM timeoutLook$ AS STRING = "{""__chan_timeout__"": TRUE}"
+CHAN.SEND fake, eofLook$
+CHAN.SEND fake, timeoutLook$
+
+DIM looks$ = ""
+looks$ = CHAN.RECV(fake)
+Marks(CHAN.IS_EOF(looks$), CHAN.IS_TIMEOUT(looks$), TEXT_WANT$, "a sent text that spells the EOF marker is not EOF")
+Same(looks$, eofLook$, "the EOF look-alike arrives as its text")
+looks$ = CHAN.TRY_RECV(fake)
+Marks(CHAN.IS_EOF(looks$), CHAN.IS_TIMEOUT(looks$), TEXT_WANT$, "a sent text that spells the timeout marker is not a timeout")
+Same(looks$, timeoutLook$, "the timeout look-alike arrives as its text")
+
+
+' ---- top level drain loops ----
+
+SUB FillAndClose(ch AS DOUBLE, count AS INTEGER)
+    DIM n AS INTEGER
+    FOR n = 1 TO count
+        CHAN.SEND ch, "item" + STR$(n)
+    NEXT n
+    CHAN.CLOSE ch
+ENDSUB
+
+DIM three AS DOUBLE = CHAN.OPEN(8)
+FillAndClose(three, 3)
+DIM item$ = ""
+DIM seen$ AS STRING = ""
+DIM rounds AS INTEGER = 0
+DO
+    item$ = CHAN.RECV(three)
+    IF CHAN.IS_EOF(item$) THEN EXITDO
+    seen$ = seen$ + item$ + ";"
+    rounds = rounds + 1
+LOOP UNTIL rounds >= 20
+Check(rounds = 3, "top level drain loop ends after the 3 buffered texts")
+Same(seen$, "item1;item2;item3;", "top level drain loop reads the buffered texts of a closed channel")
+
+DIM none_left AS DOUBLE = CHAN.OPEN(2)
+CHAN.CLOSE none_left
+DIM nothing$ = ""
+rounds = 0
+DO
+    nothing$ = CHAN.TRY_RECV(none_left)
+    IF CHAN.IS_EOF(nothing$) THEN EXITDO
+    rounds = rounds + 1
+LOOP UNTIL rounds >= 20
+Check(rounds = 0, "TRY_RECV drain loop over a closed empty channel ends at once")
+
+
+' ---- local in an ASYNC FUNC ----
+
+ASYNC FUNC DrainAsync(ch AS DOUBLE) AS STRING
+    DIM got$ = ""
+    DIM total$ AS STRING = ""
+    DIM turns AS INTEGER = 0
+    DO
+        got$ = CHAN.RECV(ch)
+        IF CHAN.IS_EOF(got$) THEN EXITDO
+        total$ = total$ + got$ + ";"
+        turns = turns + 1
+    LOOP UNTIL turns >= 20
+    RETURN STR$(turns) + " " + total$
+ENDFUNC
+
+ASYNC FUNC MarksAsync(idle AS DOUBLE, done AS DOUBLE) AS STRING
+    DIM a$ = ""
+    a$ = CHAN.TRY_RECV(idle)
+    DIM report$ AS STRING = FlagText$(CHAN.IS_EOF(a$), CHAN.IS_TIMEOUT(a$))
+    DIM b$
+    b$ = CHAN.RECV(idle, 5)
+    report$ = report$ + "|" + FlagText$(CHAN.IS_EOF(b$), CHAN.IS_TIMEOUT(b$))
+    DIM c$ = ""
+    c$ = CHAN.RECV(done)
+    report$ = report$ + "|" + FlagText$(CHAN.IS_EOF(c$), CHAN.IS_TIMEOUT(c$))
+    DIM d$ = ""
+    d$ = CHAN.TRY_RECV(done)
+    report$ = report$ + "|" + FlagText$(CHAN.IS_EOF(d$), CHAN.IS_TIMEOUT(d$))
+    RETURN report$
+ENDFUNC
+
+DIM feed AS DOUBLE = CHAN.OPEN(8)
+FillAndClose(feed, 2)
+DIM drained$ AS STRING = AWAIT DrainAsync(feed)
+Same(drained$, "2 item1;item2;", "ASYNC FUNC drain loop reads every text and ends")
+
+DIM report$ AS STRING = AWAIT MarksAsync(quiet, shut)
+Same(report$, TIMEOUT_WANT$ + "|" + TIMEOUT_WANT$ + "|" + EOF_WANT$ + "|" + EOF_WANT$, "ASYNC FUNC locals: try empty, timed empty, RECV closed, TRY_RECV closed")
+
+
+' ---- local in a SUB, handle as parameter and array cell ----
+
+SUB LocalsInSub(idle AS DOUBLE, done AS DOUBLE, chans AS ARRAY)
+    DIM a$ = ""
+    a$ = CHAN.TRY_RECV(idle)
+    Marks(CHAN.IS_EOF(a$), CHAN.IS_TIMEOUT(a$), TIMEOUT_WANT$, "local in a SUB, TRY_RECV on an empty open channel")
+    DIM b$ = ""
+    b$ = CHAN.RECV(idle, 5)
+    Marks(CHAN.IS_EOF(b$), CHAN.IS_TIMEOUT(b$), TIMEOUT_WANT$, "local in a SUB, RECV with a timeout")
+    DIM c$
+    c$ = CHAN.RECV(done)
+    Marks(CHAN.IS_EOF(c$), CHAN.IS_TIMEOUT(c$), EOF_WANT$, "local in a SUB, RECV on a closed channel")
+    DIM d$ = ""
+    d$ = CHAN.TRY_RECV(done)
+    Marks(CHAN.IS_EOF(d$), CHAN.IS_TIMEOUT(d$), EOF_WANT$, "local in a SUB, TRY_RECV on a closed channel")
+    DIM e$ = ""
+    e$ = CHAN.RECV(chans[0])
+    Marks(CHAN.IS_EOF(e$), CHAN.IS_TIMEOUT(e$), EOF_WANT$, "local in a SUB, channel in an array cell")
+    DIM src AS DOUBLE = CHAN.OPEN(2)
+    CHAN.SEND src, "local"
+    DIM f$ = ""
+    f$ = CHAN.RECV(src)
+    Marks(CHAN.IS_EOF(f$), CHAN.IS_TIMEOUT(f$), TEXT_WANT$, "local in a SUB, a received text is neither marker")
+    Same(f$ + "!", "local!", "local in a SUB, received text + ""!""")
+    Check(LEN(f$) = 5, "local in a SUB, LEN of the received text")
+ENDSUB
+
+LocalsInSub(quiet, shut, pair)
+
+
+' ---- local in a FUNC ----
+
+FUNC DrainInFunc$(ch AS DOUBLE) AS STRING
+    DIM got$
+    DIM total$ AS STRING = ""
+    DIM turns AS INTEGER = 0
+    DO
+        got$ = CHAN.RECV(ch, 500)
+        IF CHAN.IS_EOF(got$) THEN EXITDO
+        total$ = total$ + got$ + ";"
+        turns = turns + 1
+    LOOP UNTIL turns >= 20
+    RETURN STR$(turns) + " " + total$
+ENDFUNC
+
+FUNC IdleInFunc$(ch AS DOUBLE) AS STRING
+    DIM got$ = ""
+    got$ = CHAN.TRY_RECV(ch)
+    RETURN FlagText$(CHAN.IS_EOF(got$), CHAN.IS_TIMEOUT(got$))
+ENDFUNC
+
+DIM oneItem AS DOUBLE = CHAN.OPEN(8)
+FillAndClose(oneItem, 1)
+Same(DrainInFunc$(oneItem), "1 item1;", "FUNC drain loop with one buffered text ends")
+Same(DrainInFunc$(shut), "0 ", "FUNC drain loop over a closed empty channel ends at once")
+Same(IdleInFunc$(quiet), TIMEOUT_WANT$, "local in a FUNC, TRY_RECV on an empty open channel")
+Same(IdleInFunc$(shut), EOF_WANT$, "local in a FUNC, TRY_RECV on a closed channel")
+
+
+' ---- a $ parameter that is assigned a receive ----
+
+SUB ParamTakes(slot$, ch AS DOUBLE, want$ AS STRING, label$ AS STRING)
+    slot$ = CHAN.RECV(ch, 5)
+    Marks(CHAN.IS_EOF(slot$), CHAN.IS_TIMEOUT(slot$), want$, label$ + ", RECV")
+    slot$ = CHAN.TRY_RECV(ch)
+    Marks(CHAN.IS_EOF(slot$), CHAN.IS_TIMEOUT(slot$), want$, label$ + ", TRY_RECV")
+ENDSUB
+
+FUNC ParamText$(slot$, ch AS DOUBLE) AS STRING
+    slot$ = CHAN.RECV(ch)
+    RETURN slot$ + "!"
+ENDFUNC
+
+ParamTakes("", shut, EOF_WANT$, "$ parameter, closed channel")
+ParamTakes("start", quiet, TIMEOUT_WANT$, "$ parameter, empty open channel")
+DIM forParam AS DOUBLE = CHAN.OPEN(2)
+CHAN.SEND forParam, "param"
+Same(ParamText$("old", forParam), "param!", "$ parameter assigned a received text is that text")
+
+
+' ---- a $ global assigned inside a SUB ----
+
+DIM shared$ = ""
+
+SUB FillShared(ch AS DOUBLE)
+    shared$ = CHAN.RECV(ch)
+ENDSUB
+
+SUB TryShared(ch AS DOUBLE)
+    shared$ = CHAN.TRY_RECV(ch)
+ENDSUB
+
+DIM forShared AS DOUBLE = CHAN.OPEN(2)
+CHAN.SEND forShared, "global"
+FillShared(forShared)
+Same(shared$, "global", "$ global assigned in a SUB is the received text")
+Marks(CHAN.IS_EOF(shared$), CHAN.IS_TIMEOUT(shared$), TEXT_WANT$, "$ global with a text is neither marker")
+TryShared(quiet)
+Marks(CHAN.IS_EOF(shared$), CHAN.IS_TIMEOUT(shared$), TIMEOUT_WANT$, "$ global assigned in a SUB keeps the timeout marker")
+FillShared(shut)
+Marks(CHAN.IS_EOF(shared$), CHAN.IS_TIMEOUT(shared$), EOF_WANT$, "$ global assigned in a SUB keeps the EOF marker")
+
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

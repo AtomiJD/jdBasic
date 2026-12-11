@@ -5450,6 +5450,9 @@ sees its EOF. `SELECT` does not take the value, and on a channel with
 several receivers another one can take it first, which `TRY_RECV` then
 reports as a timeout.
 
+A `$` variable declared without `AS` that is assigned a receive keeps the
+EOF and timeout markers recognisable, and a received text is that text.
+
 ```basic
 DIM sources = [jobs, control]
 DO

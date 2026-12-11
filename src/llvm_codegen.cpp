@@ -201,6 +201,12 @@ static bool is_handle_returner(const std::string& fn_name) {
     return builtin_is(fn_name, BuiltinRet::Handle);
 }
 
+// `CHAN.RECV(...)` or `CHAN.TRY_RECV(...)`: the answer may be a channel marker.
+static bool is_channel_receive(const Expr* e) {
+    return e && e->kind == ExprKind::CALL &&
+           (e->func_name == "CHAN.RECV" || e->func_name == "CHAN.TRY_RECV");
+}
+
 // A DIM whose `label` names no user type: it is empty, or it holds the
 // marker EXPORT puts there.
 static bool names_no_type(const Stmt& s) {
@@ -6565,6 +6571,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             LLVMBuildCall2(builder, hooks_it->second.fn_type, hooks_it->second.fn, hook_args, 2, "");
         }
     }
+    scan_received_texts(program);
     scan_owned_str_globals(program);
 
     // FUNCs whose every RETURN hands back an IIF answer as it is.
@@ -7309,8 +7316,17 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 // scalar calls like GCD/LCM return f64 but the pre-created
                 // i64 slot caused the f64 bits to be read back as i64
                 // garbage (see memory: project_native_dim_gcd_bug).
-                if (tag_known)
+                if (received_text_globals.count(stmt->var_name)) {
+                    VarInfo& g = create_var(stmt->var_name, JD_TAG_RUNTIME);
+                    if (!g.runtime_tag_alloca) {
+                        std::string rtag_name = stmt->var_name + ".rtag";
+                        g.runtime_tag_alloca = LLVMAddGlobal(module, i32_type, rtag_name.c_str());
+                        LLVMSetInitializer(g.runtime_tag_alloca, LLVMConstInt(i32_type, JD_TAG_STR, 0));
+                        LLVMSetLinkage(g.runtime_tag_alloca, LLVMInternalLinkage);
+                    }
+                } else if (tag_known) {
                     create_var(stmt->var_name, tag);
+                }
                 // Remember which source file this top-level DIM came from
                 // so a SUB defined in the same file can write to the global
                 // (the isolation rule in codegen_let_or_assign consults this).
@@ -8388,6 +8404,11 @@ void LLVMCodegen::codegen_input(const Stmt& stmt) {
         LLVMBuildStore(builder, line, vi->alloca_val);
         return;
     }
+    if (takes_receive(stmt.var_name) && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca) {
+        LLVMBuildStore(builder, LLVMBuildPtrToInt(builder, line, i64_type, "in_text"), vi->alloca_val);
+        LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_STR, 0), vi->runtime_tag_alloca);
+        return;
+    }
     auto& val_fn = runtime_funcs["VAL"];
     LLVMValueRef vargs[] = { line };
     LLVMValueRef num = LLVMBuildCall2(builder, val_fn.fn_type, val_fn.fn, vargs, 1, "inval");
@@ -8998,6 +9019,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
     auto saved_owned_shadow = std::move(owned_local_shadow);
     owned_str_locals.clear();
+    auto saved_received_texts = std::move(received_text_locals);
+    received_text_locals = received_text_locals_by_fn[fn_name];
     owned_local_shadow.clear();
     {
         auto oit = owned_locals_by_fn.find(fn_name);
@@ -9310,10 +9333,19 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     unsigned llvm_arg_idx = 0;
     for (size_t i = 0; i < stmt.params().size() && i < fit->second.param_tags.size(); i++) {
         int ptag = fit->second.param_tags[i];
-        VarInfo& vi = create_var(stmt.params()[i].name, ptag);
-        LLVMBuildStore(builder, LLVMGetParam(current_fn, llvm_arg_idx), vi.alloca_val);
+        bool tag_the_text = ptag == JD_TAG_STR && received_text_locals.count(stmt.params()[i].name);
+        VarInfo& vi = create_var(stmt.params()[i].name, tag_the_text ? JD_TAG_RUNTIME : ptag);
+        LLVMValueRef arg = LLVMGetParam(current_fn, llvm_arg_idx);
+        if (tag_the_text) arg = LLVMBuildPtrToInt(builder, arg, i64_type, "param_text");
+        LLVMBuildStore(builder, arg, vi.alloca_val);
         llvm_arg_idx++;
-        if (ptag == JD_TAG_RUNTIME) {
+        if (tag_the_text) {
+            std::string rtag_name = stmt.params()[i].name + ".rtag";
+            vi.runtime_tag_alloca = LLVMBuildAlloca(builder, i32_type, rtag_name.c_str());
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_STR, 0), vi.runtime_tag_alloca);
+            ptag = JD_TAG_RUNTIME;
+        }
+        if (ptag == JD_TAG_RUNTIME && !tag_the_text) {
             // Allocate the tag slot here (create_var doesn't do it for us)
             // and store the second LLVM arg.
             std::string rtag_name = stmt.params()[i].name + ".rtag";
@@ -9413,6 +9445,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     udt_free_locals = std::move(saved_udt_free);
     label_blocks = std::move(saved_labels);
     owned_str_locals = std::move(saved_owned_locals);
+    received_text_locals = std::move(saved_received_texts);
     owned_closure_locals = std::move(saved_closure_locals);
     closure_local_slots = std::move(saved_closure_slots);
     owned_rt_locals = std::move(saved_owned_rt);
@@ -11116,8 +11149,12 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         bool key_read = stmt.expr && stmt.expr->kind == ExprKind::INDEX && stmt.expr->right &&
                         stmt.expr->right->kind == ExprKind::LITERAL_STRING &&
                         jd_is_f64_tag(rhs.tag) && vi->tag == JD_TAG_I64;
+        // A text slot that also takes a receive refuses a number like any other.
+        bool number_into_text = vi->tag == JD_TAG_RUNTIME && takes_receive(stmt.var_name) &&
+                                (rhs.tag == JD_TAG_I64 || rhs.tag == JD_TAG_F64 || rhs.tag == JD_TAG_BOOL);
+        const int slot_tag = number_into_text ? JD_TAG_STR : vi->tag;
         if (is_strict_here(stmt.source_file()) && stmt.kind == StmtKind::ASSIGN &&
-            vi->tag != rhs.tag && !bool_int_pair && !int_to_double_widen && !key_read &&
+            slot_tag != rhs.tag && !bool_int_pair && !int_to_double_widen && !key_read &&
             // Pointer-typed slot can legitimately be retagged (e.g. a MAP
             // var that later gets a JSON.PARSE$ handle assigned). The bit-
             // pun-shaped mismatches are between numeric / string / number-
@@ -11127,11 +11164,11 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             // typed slot is safe (the runtime helper picks the right path).
             // A number into a string slot is none of that: it is stringified,
             // so `c + 1` concatenates where the interpreter adds.
-            !(vi->tag == JD_TAG_NATIVE_MAP || vi->tag == JD_TAG_VM_HANDLE ||
-              vi->tag == JD_TAG_ARR ||
-              (vi->tag == JD_TAG_STR && rhs.tag != JD_TAG_I64 &&
+            !(slot_tag == JD_TAG_NATIVE_MAP || slot_tag == JD_TAG_VM_HANDLE ||
+              slot_tag == JD_TAG_ARR ||
+              (slot_tag == JD_TAG_STR && rhs.tag != JD_TAG_I64 &&
                rhs.tag != JD_TAG_BOOL && rhs.tag != JD_TAG_F64) ||
-              vi->tag == JD_TAG_RUNTIME ||
+              slot_tag == JD_TAG_RUNTIME ||
               rhs.tag == JD_TAG_RUNTIME)) {
             auto tag_name = [](int t) -> const char* {
                 switch (t) {
@@ -11160,7 +11197,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 hint = "; wrap with STR$() to stringify";
             report_error(stmt.source_file(), stmt.line,
                 "STRICT: cannot assign " + std::string(tag_name(rhs.tag)) +
-                " to " + std::string(tag_name(vi->tag)) + " '" +
+                " to " + std::string(tag_name(slot_tag)) + " '" +
                 stmt.var_name + "'" + hint);
         }
         // A runtime-typed slot stays one: the new value goes in with its
@@ -11168,6 +11205,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // the slot holds rather than the kind the other branch assigned.
         if (vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
             rhs.tag != JD_TAG_RUNTIME) {
+            if (number_into_text) coerce_rhs_to_str(rhs);
             if (rhs.tag == JD_TAG_STR && owns_text_slot(stmt.var_name, vi)) {
                 rhs.val = date_text ? take_string_ownership(stmt.var_name, rhs, true)
                                     : own_runtime_str(stmt.var_name, rhs, stmt.expr.get());
@@ -11667,6 +11705,20 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 init = LLVMConstInt(i64_type, 0, 0);
                 break;
             case VarType::NONE:
+                if (takes_receive(stmt.var_name)) {
+                    VarInfo* slot = dim_slot();
+                    if (!slot) slot = &create_var(stmt.var_name, JD_TAG_RUNTIME);
+                    if (!slot->runtime_tag_alloca)
+                        slot->runtime_tag_alloca = scratch_alloca(i32_type, "text.rtag");
+                    slot->tag = JD_TAG_RUNTIME;
+                    LLVMValueRef empty = LLVMBuildGlobalStringPtr(builder, "", ".dim_s");
+                    TypedValue none{ LLVMBuildPtrToInt(builder, empty, i64_type, "dim_text"),
+                                     JD_TAG_RUNTIME, LLVMConstInt(i32_type, JD_TAG_STR, 0) };
+                    if (owns_text_slot(stmt.var_name, slot)) adopt_runtime_text(stmt.var_name, none);
+                    rc_slot_store(slot->alloca_val, none.val, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
+                    LLVMBuildStore(builder, none.runtime_tag, slot->runtime_tag_alloca);
+                    return;
+                }
                 // A $ name is a STRING: `DIM q$` starts as "".
                 if (!stmt.var_name.empty() && stmt.var_name.back() == '$' && !stmt.declares_variant) {
                     tag = JD_TAG_STR;
@@ -12460,10 +12512,17 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // value is materialised into it.
     bool str_name = stmt.var_type == VarType::STRING ||
                     (!stmt.var_name.empty() && stmt.var_name.back() == '$');
-    if (rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag &&
+    if (rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag && !takes_receive(stmt.var_name) &&
         ((vi && vi->tag == JD_TAG_STR && (stmt.var_type != VarType::NONE || str_name)) ||
          (!vi && str_name)))
         rhs = runtime_into_str_slot(rhs);
+    if (takes_receive(stmt.var_name) &&
+        (rhs.tag == JD_TAG_STR || rhs.tag == JD_TAG_VM_HANDLE)) {
+        bool fresh_text = variant_fresh_text(rhs, stmt.expr.get());
+        auto [bits, tag] = to_tagged_bits(rhs);
+        rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
+        if (fresh_text) rhs.fresh_native = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
+    }
     // `DIM n AS INTEGER = <double>`: the AS clause wins, as it does for
     // AS DOUBLE below. An array cell is a double, and a slot typed by it
     // made the declared integer compute as a double from then on. A
@@ -28174,6 +28233,60 @@ static bool is_text_name(const std::string& name, bool declared_text) {
     return declared_text || (!name.empty() && name.back() == '$');
 }
 
+// The `$` names declared without AS that a plain assignment feeds from a
+// channel receive. Such a slot holds its value with its tag, so a marker stays
+// a VM value and a text stays a text.
+void LLVMCodegen::scan_received_texts(const std::vector<StmtPtr>& program) {
+    received_text_globals.clear();
+    received_text_locals_by_fn.clear();
+    struct Names { std::unordered_set<std::string> own, untyped, received; };
+    std::function<void(const Stmt&, Names&)> walk = [&](const Stmt& s, Names& n) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB) return;
+        if (!s.var_name.empty() && s.var_name.back() == '$') {
+            if (s.kind == StmtKind::DIM) {
+                n.own.insert(s.var_name);
+                if (s.var_type == VarType::NONE && names_no_type(s) && !s.is_static)
+                    n.untyped.insert(s.var_name);
+            }
+            if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) &&
+                is_channel_receive(s.expr.get()))
+                n.received.insert(s.var_name);
+        }
+        for (auto& b : s.body)           if (b) walk(*b, n);
+        for (auto& c : s.catch_body())   if (c) walk(*c, n);
+        for (auto& f : s.finally_body()) if (f) walk(*f, n);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b, n);
+    };
+    Names top;
+    for (auto& s : program) if (s) walk(*s, top);
+    for (auto& fn : program) {
+        if (!fn || (fn->kind != StmtKind::FUNCTION && fn->kind != StmtKind::SUB)) continue;
+        Names local;
+        for (auto& p : fn->params()) {
+            local.own.insert(p.name);
+            if (p.type == VarType::NONE && p.type_name.empty() &&
+                !p.name.empty() && p.name.back() == '$')
+                local.untyped.insert(p.name);
+        }
+        for (auto& b : fn->body) if (b) walk(*b, local);
+        for (auto& name : local.received) {
+            if (local.untyped.count(name)) received_text_locals_by_fn[fn->func_name].insert(name);
+            else if (!local.own.count(name)) top.received.insert(name);
+        }
+    }
+    for (auto& name : top.received)
+        if (top.untyped.count(name)) received_text_globals.insert(name);
+}
+
+bool LLVMCodegen::takes_receive(const std::string& var_name) const {
+    // The set follows the slot the name resolves to; a local's DIM asks
+    // before the slot exists.
+    bool local = scopes.size() > 1 && var_name == dim_declaring;
+    for (size_t i = 1; !local && i < scopes.size(); i++)
+        local = scopes[i].vars.count(var_name) > 0;
+    return (local ? received_text_locals : received_text_globals).count(var_name) > 0;
+}
+
 void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
     // Escape hatch while the analysis earns trust: compiling with
     // JDB_NO_STROWN set falls back to never releasing, which always works.
@@ -28271,7 +28384,7 @@ void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
     if (!concurrent) {
         for (auto& name : candidates)
             if (!banned.count(name))
-                (is_text_name(name, declared_text.count(name) > 0)
+                (is_text_name(name, declared_text.count(name) > 0) && !received_text_globals.count(name)
                      ? owned_str_globals : owned_rt_globals).insert(name);
     }
 }
@@ -28586,7 +28699,9 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
 
         std::unordered_set<std::string> owned, owned_rt;
         for (auto& c : candidates)
-            if (!banned.count(c)) (is_text_name(c, declared_text.count(c) > 0) ? owned : owned_rt).insert(c);
+            if (!banned.count(c))
+                (is_text_name(c, declared_text.count(c) > 0) &&
+                 !received_text_locals_by_fn[fn.func_name].count(c) ? owned : owned_rt).insert(c);
         if (!owned.empty()) owned_locals_by_fn[fn.func_name] = owned;
         if (!owned_rt.empty()) owned_rt_locals_by_fn[fn.func_name] = owned_rt;
     };

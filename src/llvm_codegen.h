@@ -641,6 +641,13 @@ private:
     // The same for top-level variables, over the whole program: a SUB body
     // may assign a global long after the main body has read it statically.
     std::unordered_set<std::string> runtime_later_globals;
+    // `$` names declared without AS that a plain assignment feeds from a
+    // channel receive; their slots are runtime-typed from the declaration on.
+    std::unordered_set<std::string> received_text_globals;
+    std::unordered_set<std::string> received_text_locals;
+    std::unordered_map<std::string, std::unordered_set<std::string>> received_text_locals_by_fn;
+    void scan_received_texts(const std::vector<StmtPtr>& program);
+    bool takes_receive(const std::string& var_name) const;
     std::unordered_map<std::string, LLVMValueRef> owned_local_shadow;
     void scan_owned_str_locals(const std::vector<StmtPtr>& program);
     bool owns_local_string(const std::string& var_name) const;
