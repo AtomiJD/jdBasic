@@ -48,9 +48,10 @@ EXPORT SUB SETUP(t AS MAP)
         atmos{"fog"} = Col(look, "fog", atmos{"fog"})
         atmos{"sun"} = Col(look, "sun", atmos{"sun"})
     ENDIF
-    ' a task whose ground is snow lies under snow in every light
+    ' a task whose ground is snow, light and nearly grey, lies under snow in
+    ' every light; light sand has colour and stays sand
     DIM own_ground AS ARRAY = Col(look, "ground", [0, 0, 0])
-    IF (own_ground[0] + own_ground[1] + own_ground[2]) / 3 > 190 THEN
+    IF (own_ground[0] + own_ground[1] + own_ground[2]) / 3 > 190 ANDALSO MAX(own_ground) - MIN(own_ground) < 30 THEN
         atmos{"snow"} = TRUE
         atmos{"hills"} = Mix(own_ground, [240, 244, 250], 0.5)
     ENDIF
@@ -1002,30 +1003,42 @@ SUB Depot(d AS MAP, title$ AS STRING)
     Soft(-sx / 2 + 0.35, 0.7, 0, 0.7, 1.3, sz * 0.6, 0.06, [150, 160, 172])
     Tube([-sx / 2 + 0.45, 1.35, 0, -sx / 2 + 0.55, 1.55, 0], [sz * 0.25, sz * 0.32], [70, 74, 84], 16, 1, [0, 0, 1], FALSE)
     Box(-sx / 2 + 0.71, 0.9, 0, 0.02, 0.4, 0.4, pal{"hazard"})
-    ' the sign above the roof
-    Soft(0, sh + 1.0, 0, 0.16, 0.8, MIN([sz + 0.4, 3.6]), 0.04, [250, 248, 240])
-    Box(0, sh + 1.0, 0, 0.18, 0.66, MIN([sz + 0.4, 3.6]) - 0.14, tint)
-    ' a second board above, turned a quarter, so that one of the two faces
-    ' every camera
-    DIM sw AS DOUBLE = MIN([sx + 0.4, 3.6])
-    Soft(0, sh + 1.78, 0, sw, 0.8, 0.16, 0.04, [250, 248, 240])
-    Box(0, sh + 1.78, 0, sw - 0.14, 0.66, 0.18, tint)
-    IF title$ <> "" THEN
-        DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
-        ' the letters on both faces of the sign
-        Xf(cx - back * 0.09, sh + 0.86, cz, IIF(back < 0, 90, -90), 0, 0, 1)
-        TakeGeo(letters, [255, 255, 255])
-        DIM letters_back AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
-        Xf(cx + back * 0.09, sh + 0.86, cz, IIF(back < 0, -90, 90), 0, 0, 1)
-        TakeGeo(letters_back, [255, 255, 255])
-        DIM letters_z AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
-        Xf(cx, sh + 1.64, cz + 0.09, 0, 0, 0, 1)
-        TakeGeo(letters_z, [255, 255, 255])
-        DIM letters_zb AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
-        Xf(cx, sh + 1.64, cz - 0.09, 180, 0, 0, 1)
-        TakeGeo(letters_zb, [255, 255, 255])
-        Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
-    ENDIF
+    ' the sign above the roof: a three-sided prism on a post, one face to
+    ' the field, so that from any side one face reads square on or nearly
+    Post(0, sh + 0.5, 0, 0.07, 0.5, Shade(tint, 0.6), 8)
+    DIM sw AS DOUBLE = MIN([sz + 0.4, 3.6])
+    DIM apo AS DOUBLE = sw / (2 * SQR(3))
+    DIM yc AS DOUBLE = sh + 1.38
+    DIM face0 AS DOUBLE = IIF(back < 0, 90, -90)
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO 2
+        DIM fy AS DOUBLE = face0 + f * 120
+        DIM fs AS DOUBLE = SIN(RADIANS(fy))
+        DIM fc AS DOUBLE = COS(RADIANS(fy))
+        Xf(cx + apo * fs, yc, cz + apo * fc, fy, 0, 0, 1)
+        Soft(0, 0, 0, sw, 0.8, 0.12, 0.04, [250, 248, 240])
+        Box(0, 0, 0.0, sw - 0.14, 0.66, 0.14, tint)
+        IF title$ <> "" THEN
+            DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+            Xf(cx + (apo + 0.07) * fs, yc - 0.14, cz + (apo + 0.07) * fc, fy, 0, 0, 1)
+            TakeGeo(letters, [255, 255, 255])
+        ENDIF
+    NEXT f
+    ' caps over the open top and bottom of the prism
+    Xf(cx, yc, cz, face0, 0, 0, 1)
+    DIM rc AS DOUBLE = 2 * apo + 0.12
+    DIM cap AS INTEGER = 0
+    FOR cap = 0 TO 1
+        DIM cyy AS DOUBLE = IIF(cap = 0, 0.4, -0.4)
+        DIM first AS INTEGER = bv
+        FOR f = 0 TO 2
+            DIM ca AS DOUBLE = RADIANS(60 + f * 120)
+            Vert(rc * SIN(ca), cyy, rc * COS(ca), Shade(tint, 0.85), 0)
+        NEXT f
+        Tri(first, first + 1, first + 2)
+        Tri(first, first + 2, first + 1)
+    NEXT cap
+    Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
     ' two lamps under the canopy
     yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), sh + 0.2, cz - sz * 0.3], "kind": "lamp"})
     yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), sh + 0.2, cz + sz * 0.3], "kind": "lamp"})
@@ -1432,10 +1445,52 @@ EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE,
     ' the sun with a glow around it
     DIM sd AS DOUBLE = radius * 0.9
     DIM sh AS DOUBLE = sd * SQR(sun_dir[0] ^ 2 + sun_dir[2] ^ 2)
-    IF atmos{"disc"} ?? TRUE THEN Ball(sun_dir[0] * sd * 1.01, sun_dir[1] * sd * 1.01, sun_dir[2] * sd * 1.01, 9, 9, 9, Unfog(Mix(pal{"horizon"}, [255, 244, 214], 0.55), sh, fog_rgb, fog_near, fog_far), 14, 8)
+    IF atmos{"disc"} ?? TRUE THEN SunGlow(sun_dir, sd, radius, fog_rgb, fog_near, fog_far)
     IF atmos{"disc"} ?? TRUE THEN Ball(sun_dir[0] * sd, sun_dir[1] * sd, sun_dir[2] * sd, 4.2, 4.2, 4.2, Mix([255, 252, 236], pal{"sun"}, 0.3), 14, 8)
     RETURN GEOMETRY(Finish(), FALSE)
 ENDFUNC
+
+' The sky colour of SKY_GEOMETRY at the height up (-1..1) at a distance.
+FUNC SkyTint(up AS DOUBLE, dist AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE) AS ARRAY
+    DIM share AS DOUBLE = CLAMP(up * 2.2, 0, 1) ^ 0.6
+    RETURN Unfog(Mix(pal{"horizon"}, pal{"sky"}, share), dist, fog_rgb, fog_near, fog_far)
+ENDFUNC
+
+' A soft glow around the sun: rings of a fan in front of the dome, warm in
+' the middle and going over into the sky colour behind each vertex.
+SUB SunGlow(sun_dir AS ARRAY, sd AS DOUBLE, radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE)
+    DIM e1 AS ARRAY = Unit3([sun_dir[2], 0, -sun_dir[0]])
+    DIM e2 AS ARRAY = [sun_dir[1] * e1[2] - sun_dir[2] * e1[1], sun_dir[2] * e1[0] - sun_dir[0] * e1[2], sun_dir[0] * e1[1] - sun_dir[1] * e1[0]]
+    DIM c AS ARRAY = sun_dir * sd * 1.005
+    DIM warm AS ARRAY = Mix(pal{"horizon"}, [255, 244, 214], 0.6)
+    DIM rings AS ARRAY = [0, 5, 8, 12, 17, 24, 32]
+    DIM glow AS ARRAY = [1, 0.92, 0.62, 0.36, 0.17, 0.06, 0]
+    DIM segs AS INTEGER = 28
+    DIM first AS INTEGER = bv
+    DIM ri AS INTEGER = 0
+    DIM sg AS INTEGER = 0
+    FOR ri = 0 TO LEN(rings) - 1
+        FOR sg = 0 TO segs - 1
+            DIM an AS DOUBLE = 2 * MATH.PI * sg / segs
+            DIM p AS ARRAY = c + e1 * COS(an) * rings[ri] + e2 * SIN(an) * rings[ri]
+            DIM dist AS DOUBLE = SQR(p[0] ^ 2 + p[2] ^ 2)
+            DIM sky AS ARRAY = SkyTint(p[1] / SQR(p[0] ^ 2 + p[1] ^ 2 + p[2] ^ 2), dist, fog_rgb, fog_near, fog_far)
+            Vert(p[0], p[1], p[2], Mix(sky, Unfog(warm, dist, fog_rgb, fog_near, fog_far), glow[ri]), 0)
+        NEXT sg
+    NEXT ri
+    FOR ri = 0 TO LEN(rings) - 2
+        FOR sg = 0 TO segs - 1
+            DIM a0 AS INTEGER = first + ri * segs + sg
+            DIM a1 AS INTEGER = first + ri * segs + (sg + 1) MOD segs
+            DIM b0 AS INTEGER = a0 + segs
+            DIM b1 AS INTEGER = a1 + segs
+            Tri(a0, b0, a1)
+            Tri(a1, b0, b1)
+            Tri(a0, a1, b0)
+            Tri(a1, b1, b0)
+        NEXT sg
+    NEXT ri
+ENDSUB
 
 ' The clouds of the preset on a dome of the given radius: clusters of
 ' flattened puffs, light on top and darker below, of different size, length

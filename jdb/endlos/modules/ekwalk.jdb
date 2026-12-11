@@ -52,6 +52,7 @@ DIM cam_look AS ARRAY = [0, 1, 0]
 DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
+DIM first_tip AS ARRAY = [0.0, 0.0, 0.0]
 DIM first_arm AS INTEGER = 0
 DIM ray_from AS ARRAY = [0, 5, 10]
 
@@ -105,19 +106,27 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
 ENDSUB
 
 ' The tool model the player holds: the last entry of look.tools whose
-' upgrade is owned, or one chosen by the tool's radius.
+' upgrade is owned, else TOOL_MODEL$ of the player's tool.
 EXPORT FUNC TOOL_MODEL(p AS INTEGER) AS STRING
-    DIM name$ AS STRING = ""
     IF TYPEOF(task{"look"}) = "OBJECT" ANDALSO TYPEOF(task{"look"}{"tools"}) = "ARRAY" THEN
+        DIM name$ AS STRING = ""
         DIM tools AS ARRAY = task{"look"}{"tools"}
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(tools) - 1
             DIM need$ AS STRING = tools[k]{"owned"} ?? ""
             IF need$ = "" ORELSE EKECON.OWNED(need$) = 1 THEN name$ = tools[k]{"model"}
         NEXT k
+        IF name$ <> "" THEN RETURN name$
     ENDIF
-    IF name$ <> "" THEN RETURN name$
-    DIM r AS DOUBLE = EKECON.TOOL(p){"radius"} ?? 0.2
+    RETURN TOOL_MODEL$(EKECON.TOOL(p))
+ENDFUNC
+
+' The model drawn for a tool map ({"radius", optional "model"}): its own
+' "model" if it names one, else by radius: from 1.2 m a vacuum, from 0.4 m
+' a broom, below a toothbrush.
+EXPORT FUNC TOOL_MODEL$(tool AS MAP) AS STRING
+    IF TYPEOF(tool{"model"}) = "STRING" THEN RETURN tool{"model"}
+    DIM r AS DOUBLE = tool{"radius"} ?? 0.2
     IF r >= 1.2 THEN RETURN "vacuum"
     IF r >= 0.4 THEN RETURN "broom"
     RETURN "toothbrush"
@@ -323,8 +332,20 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     DIM dist AS DOUBLE = 3.6
     DIM elev AS DOUBLE = CLAMP(0.3 - pitch * 0.62, 0.12, 1.1)
     DIM want AS ARRAY = head - [fx, 0, fz] * (dist * COS(elev)) + [0, dist * SIN(elev), 0] + [rx, 0, rz] * 0.62
-    DIM room AS DOUBLE = EKVIEW.ROOM(head + [rx, 0, rz] * 0.3, want)
-    want = head + [rx, 0, rz] * 0.3 + (want - head - [rx, 0, rz] * 0.3) * room
+    DIM chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * 0.3
+    DIM room AS DOUBLE = EKVIEW.ROOM(chest, want)
+    ' blocked close behind (a wall, a roof): look over it from higher up
+    DIM steeper AS DOUBLE = elev
+    DO WHILE room < 0.5 ANDALSO steeper < 1.1
+        steeper = MIN([steeper + 0.45, 1.1])
+        DIM up_want AS ARRAY = head - [fx, 0, fz] * (dist * COS(steeper)) + [0, dist * SIN(steeper), 0] + [rx, 0, rz] * 0.62
+        DIM up_room AS DOUBLE = EKVIEW.ROOM(chest, up_want)
+        IF up_room > room THEN
+            want = up_want
+            room = up_room
+        ENDIF
+    LOOP
+    want = chest + (want - chest) * room
     IF want[1] < 0.6 THEN want[1] = 0.6
     DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
     DIM share AS DOUBLE = 1 - EXP(-dt * 9)
@@ -417,6 +438,7 @@ SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS 
     DIM len0 AS DOUBLE = ToolLength(tool$)
     DIM reach AS DOUBLE = CLAMP(d - len0, 0.22, ARM_LEN)
     DIM hand AS ARRAY = shoulder + a * reach
+    first_tip = hand + a * len0
     ' tool axes: working end along -y, working face along -z, toward the ground
     DIM ty AS ARRAY = a * -1
     DIM wup AS ARRAY = [0.0, 1.0, 0.0]
@@ -461,6 +483,16 @@ FUNC ArmToGround(dist AS DOUBLE, hip_y AS DOUBLE, lean AS DOUBLE, tool_len AS DO
     DIM ey AS DOUBLE = -up_len * COS(a1)
     DIM a2 AS DOUBLE = ATAN2(wx * wc / MAX([w, 0.000001]) - ex, -(wy * wc / MAX([w, 0.000001]) - ey))
     RETURN [DEGREES(a1) + lean, DEGREES(a2 - a1), tilt - DEGREES(a2)]
+ENDFUNC
+
+' The working end of the tool in the first person, in the world, as last drawn.
+EXPORT FUNC FIRST_TIP() AS ARRAY
+    RETURN first_tip + 0
+ENDFUNC
+
+' The first-person tool and arm nodes, [tool, arm].
+EXPORT FUNC FIRST_NODES() AS ARRAY
+    RETURN [first_tool, first_arm]
 ENDFUNC
 
 ' How far from the feet, along the ground, the tool of player p reaches:

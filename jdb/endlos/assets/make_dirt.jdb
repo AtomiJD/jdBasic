@@ -1,0 +1,107 @@
+' Writes assets/dirt_detail.png and assets/dirt_normal.png (256x256, tiling:
+' grain, pebbles and streaks of one height field, the colour near white so
+' that it only grains the dirt's own colour) and assets/crumb.png (64x64, an
+' irregular lit chunk on transparent). Run from jdb/endlos.
+DIM N AS INTEGER = 256
+DIM rng AS INTEGER = RNG.NEW(41)
+DIM idx AS ARRAY = IOTA(N * N, 0)
+DIM px AS ARRAY = idx MOD N
+DIM py AS ARRAY = INT(idx / N)
+
+' Periodic value noise with lx by ly lattice cells over the picture.
+FUNC Noise(lx AS INTEGER, ly AS INTEGER) AS ARRAY
+    DIM lat AS ARRAY = RNG.FILL(rng, lx * ly)
+    DIM fx AS ARRAY = px * lx / N
+    DIM fy AS ARRAY = py * ly / N
+    DIM x0 AS ARRAY = INT(fx)
+    DIM y0 AS ARRAY = INT(fy)
+    DIM tx AS ARRAY = fx - x0
+    DIM ty AS ARRAY = fy - y0
+    tx = tx * tx * (3 - 2 * tx)
+    ty = ty * ty * (3 - 2 * ty)
+    DIM x1 AS ARRAY = (x0 + 1) MOD lx
+    DIM y1 AS ARRAY = (y0 + 1) MOD ly
+    DIM a AS ARRAY = lat[y0 * lx + x0] * (1 - tx) + lat[y0 * lx + x1] * tx
+    DIM b AS ARRAY = lat[y1 * lx + x0] * (1 - tx) + lat[y1 * lx + x1] * tx
+    RETURN a * (1 - ty) + b * ty
+ENDFUNC
+
+' Wrapped offset from c to the pixel coordinate v, -N/2..N/2.
+FUNC Wrap(v AS ARRAY, c AS DOUBLE) AS ARRAY
+    RETURN ((v - c + N * 1.5) MOD N) - N / 2
+ENDFUNC
+
+DIM grain AS ARRAY = Noise(64, 64) * 0.5 + Noise(128, 128) * 0.35 + Noise(32, 32) * 0.3
+DIM streak AS ARRAY = Noise(4, 48) * 0.6 + Noise(8, 96) * 0.4
+DIM hf AS ARRAY = grain * 0.55 + streak * 0.3
+DIM peb AS ARRAY = ZEROS([N * N])
+DIM rim AS ARRAY = ZEROS([N * N])
+DIM plit AS ARRAY = ZEROS([N * N])
+DIM pr AS ARRAY = RNG.FILL(rng, 70 * 3)
+DIM k AS INTEGER = 0
+FOR k = 0 TO 69
+    DIM rad AS DOUBLE = 1.8 + pr[k * 3 + 2] ^ 3 * 5.5
+    DIM dx AS ARRAY = Wrap(px, pr[k * 3] * N)
+    DIM dy AS ARRAY = Wrap(py, pr[k * 3 + 1] * N) * 1.25
+    DIM d2 AS ARRAY = (dx * dx + dy * dy) / (rad * rad)
+    DIM dome AS ARRAY = SQR(CLAMP(1 - d2, 0, 1))
+    plit = IIF(dome > peb, 0.1 - 0.22 * (dx + dy) / rad, plit)
+    peb = IIF(dome > peb, dome, peb)
+    rim = IIF((d2 > 1) * (d2 < 1.7) > 0, 1, rim)
+NEXT k
+hf = hf + peb * 0.9 - rim * 0.15
+
+' colour: dark grain and pebble rims, pebbles lit from the top left
+DIM shade AS ARRAY = 0.66 + 0.42 * grain + 0.14 * streak + IIF(peb > 0, plit, 0) - rim * 0.12
+shade = CLAMP(shade, 0.55, 1)
+PRINT "detail mean "; MEAN(shade)
+
+' normals from the wrapped gradient of the height field
+DIM hm AS ARRAY = RESHAPE(hf, [N, N])
+DIM gx AS ARRAY = FLATTEN(ROTATE(hm, [0, 1]) - ROTATE(hm, [0, -1]))
+DIM gy AS ARRAY = FLATTEN(ROTATE(hm, [1, 0]) - ROTATE(hm, [-1, 0]))
+DIM nx AS ARRAY = gx * 2.2
+DIM ny AS ARRAY = gy * 2.2
+DIM nl AS ARRAY = SQR(nx * nx + ny * ny + 1)
+
+FUNC Chunk$(kind$ AS STRING, body$ AS STRING) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">i", CODEC.CRC32(kind$ + body$))
+ENDFUNC
+
+' a PNG of size w x w from channel arrays (3 or 4 of them, 0..255)
+SUB WritePng(path$ AS STRING, w AS INTEGER, chans AS ARRAY)
+    DIM nc AS INTEGER = LEN(chans)
+    DIM bytes AS ARRAY = CHR$(INT(CLAMP(chans[0], 0, 255)))
+    DIM c AS INTEGER = 0
+    DIM inter AS ARRAY = bytes
+    FOR c = 1 TO nc - 1
+        inter = inter + CHR$(INT(CLAMP(chans[c], 0, 255)))
+    NEXT c
+    DIM raw$ AS STRING = ""
+    DIM y AS INTEGER = 0
+    FOR y = 0 TO w - 1
+        raw$ = raw$ + CHR$(0) + JOIN(SLICE(RESHAPE(inter, [w, w]), 0, y), "")
+    NEXT y
+    DIM png$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    png$ = png$ + Chunk$("IHDR", PACK$(">iibbbbb", w, w, 8, IIF(nc = 4, 6, 2), 0, 0, 0))
+    png$ = png$ + Chunk$("IDAT", CODEC.DEFLATE$(raw$, 9, "zlib"))
+    png$ = png$ + Chunk$("IEND", "")
+    BINWRITER PATH.ABS$(path$), png$
+    PRINT path$; " "; IMAGE.SIZE(PATH.ABS$(path$))
+ENDSUB
+
+WritePng("assets/dirt_detail.png", N, [shade * 255, shade * 250, shade * 244])
+WritePng("assets/dirt_normal.png", N, [(nx / nl + 1) * 127.5, (ny / nl + 1) * 127.5, (1 / nl + 1) * 127.5])
+
+' crumb: a lumpy outline from a few angular harmonics, lit from the top left
+DIM M AS INTEGER = 64
+DIM cid AS ARRAY = IOTA(M * M, 0)
+DIM cx AS ARRAY = ((cid MOD M) + 0.5 - M / 2) / (M / 2)
+DIM cy AS ARRAY = (INT(cid / M) + 0.5 - M / 2) / (M / 2)
+DIM ang AS ARRAY = ATAN2(cy, cx)
+DIM rr AS ARRAY = SQR(cx * cx + cy * cy)
+DIM edge AS ARRAY = 0.68 + 0.12 * SIN(ang * 2 + 0.7) + 0.08 * SIN(ang * 3 + 2.1) + 0.06 * SIN(ang * 5 + 4.4)
+DIM alpha AS ARRAY = CLAMP((edge - rr) * M / 2 + 0.5, 0, 1)
+DIM lit AS ARRAY = CLAMP(0.78 - 0.32 * (cx + cy) / 1.4 - 0.12 * rr / edge, 0.4, 1)
+DIM tone AS ARRAY = lit * 255
+WritePng("assets/crumb.png", M, [tone, tone, tone, alpha * 255])

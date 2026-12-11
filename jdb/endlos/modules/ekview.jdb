@@ -38,6 +38,10 @@ DIM lut_g AS ARRAY = []
 DIM lut_b AS ARRAY = []
 DIM lut_scale AS DOUBLE = 1
 DIM LUT_LEVELS AS INTEGER = 48
+' The detail picture on the dirt (assets/make_dirt.jdb): one repeat per
+' DETAIL_M metres, its mean brightness DETAIL_MEAN lifted out of the colours.
+DIM DETAIL_M AS DOUBLE = 0.9
+DIM DETAIL_MEAN AS DOUBLE = 0.947
 DIM ghost AS INTEGER = 0
 DIM ghost_geo AS INTEGER = 0
 DIM ghost_pos AS ARRAY = []
@@ -62,11 +66,23 @@ DIM mover_rod AS INTEGER = 0
 DIM spin AS MAP = {}
 DIM static_glows AS ARRAY = []
 
+' status lamps, one instanced mesh per colour: working, idle or starved,
+' blocked (it blinks); lamp rows are [station, x, y, z]
+DIM LAMP_RGB AS ARRAY = [[92, 214, 124], [255, 168, 48], [238, 84, 72]]
+DIM LAMP_GROUP AS ARRAY = [1, 0, 2, 1]
+DIM LAMP_EVERY AS INTEGER = 15
+DIM lamp_mesh AS ARRAY = [0, 0, 0]
+DIM lamp_mat AS ARRAY = [0, 0, 0]
+DIM lamps AS ARRAY = []
+DIM lamp_wait AS INTEGER = 0
+DIM lamp_lit AS INTEGER = -1
+
 DIM goods_mesh AS ARRAY = [0, 0, 0]
 DIM tiers AS ARRAY = []
 
 DIM preview AS INTEGER = 0
 DIM preview_key$ AS STRING = ""
+DIM preview_ok AS BOOLEAN = FALSE
 DIM preview_geos AS MAP = {}
 DIM grid AS INTEGER = 0
 DIM ring AS INTEGER = 0
@@ -151,6 +167,12 @@ EXPORT SUB BUILD(t AS MAP)
         goods_mesh[k] = SCENE.CREATE("mesh", {"name": "goods" + STR$(k), "geometry": EKMODEL.GOODS_GEOMETRY(k), "material": IIF(k = 0, EKMODEL.TOON(), EKMODEL.TOON_SHINY()), "castshadow": TRUE, "visible": FALSE, "frustumculled": FALSE})
         SCENE.ADD(world, CINT(goods_mesh[k]))
     NEXT k
+    DIM lamp_ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 14, "heightsegments": 8})
+    FOR k = 0 TO 2
+        lamp_mat[k] = SCENE.CREATE("lambert", {"color": LAMP_RGB[k] * 0.5, "emissive": LAMP_RGB[k], "emissiveintensity": 0.8})
+        lamp_mesh[k] = SCENE.CREATE("mesh", {"name": "lamps" + STR$(k), "geometry": lamp_ball, "material": CINT(lamp_mat[k]), "visible": FALSE, "frustumculled": FALSE})
+        SCENE.ADD(world, CINT(lamp_mesh[k]))
+    NEXT k
 
     preview = SCENE.CREATE("mesh", {"name": "preview", "material": SCENE.CREATE("basic", {"color": [120, 255, 140], "transparent": TRUE, "opacity": 0.45}), "visible": FALSE})
     SCENE.ADD(world, preview)
@@ -161,7 +183,8 @@ EXPORT SUB BUILD(t AS MAP)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
     puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 40, "life": 1.1, "lifespread": 0.35, "radius": 0.05, "velocity": [0, 0.55, 0], "spread": 35, "speedspread": 0.5, "gravity": [0.12, 0.05, 0.04], "size": 0.05, "sizeend": 0.34, "color": dirt_rgb * 0.75 + 50, "colorend": dirt_rgb * 0.3 + atm{"fog"} * 0.7, "opacity": 0.7, "opacityend": 0, "drag": 1.6, "wander": 0.12, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
-    crumbs = SCENE.CREATE("emitter", {"name": "crumbs", "rate": 30, "life": 0.55, "lifespread": 0.3, "radius": 0.04, "velocity": [0, 1.5, 0], "spread": 55, "speedspread": 0.5, "gravity": [0, -9.8, 0], "size": 0.028, "sizeend": 0.022, "color": dirt_rgb * 0.62, "colorend": dirt_rgb * 0.5, "opacity": 1, "opacityend": 1, "drag": 0.3, "landing": TRUE, "floor": 0, "seed": 9, "visible": FALSE})
+    DIM crumb_map$ AS STRING = IIF(FILE.EXISTS("assets/crumb.png"), PATH.ABS$("assets/crumb.png"), "")
+    crumbs = SCENE.CREATE("emitter", {"name": "crumbs", "map": crumb_map$, "rate": 30, "life": 0.55, "lifespread": 0.3, "radius": 0.04, "velocity": [0, 1.5, 0], "spread": 55, "speedspread": 0.5, "gravity": [0, -9.8, 0], "size": 0.04, "sizeend": 0.03, "color": CLAMP(dirt_rgb * 1.05, 0, 255), "colorend": dirt_rgb * 0.85, "opacity": 1, "opacityend": 1, "drag": 0.3, "spin": 540, "spinspread": 1, "flutter": 420, "landing": TRUE, "floor": 0, "seed": 9, "visible": FALSE})
     SCENE.ADD(world, crumbs)
     RefreshParts()
 ENDSUB
@@ -392,9 +415,11 @@ SUB BuildSurface()
         lut[1] = IIF(ledge = 1, wet_lut[1], lut[1])
         lut[2] = IIF(ledge = 1, wet_lut[2], lut[2])
     ENDIF
-    lut_r = lut[0]
-    lut_g = lut[1]
-    lut_b = lut[2]
+    DIM detail_map$ AS STRING = IIF(FILE.EXISTS("assets/dirt_detail.png"), PATH.ABS$("assets/dirt_detail.png"), "")
+    DIM lift AS DOUBLE = IIF(detail_map$ = "", 1, 1 / DETAIL_MEAN)
+    lut_r = CLAMP(lut[0] * lift, 0, 255)
+    lut_g = CLAMP(lut[1] * lift, 0, 255)
+    lut_b = CLAMP(lut[2] * lift, 0, 255)
     lut_scale = (LUT_LEVELS - 1) / max_h
     surf_h = ZEROS([n])
     DIM toon AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": atm{"shade"}, "steps": 4, "edge": 0.3})
@@ -402,6 +427,13 @@ SUB BuildSurface()
         SCENE.SET(toon, "shadecolor", [140, 166, 222])
         SCENE.SET(toon, "highlight", 0.6)
         SCENE.SET(toon, "highlightsize", 0.04)
+    ENDIF
+    IF detail_map$ <> "" THEN
+        SCENE.SET(toon, "map", SCENE.CREATE("texture", {"file": detail_map$}))
+        IF FILE.EXISTS("assets/dirt_normal.png") THEN
+            SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png")}))
+            SCENE.SET(toon, "normalscale", 0.8)
+        ENDIF
     ENDIF
     surf = SCENE.CREATE("group", {"name": "field"})
     SCENE.ADD(world, surf)
@@ -415,7 +447,9 @@ SUB BuildSurface()
         g{"p"} = Crumble(g{"p"}, dims)
         DIM nv AS INTEGER = g{"nv"}
         DIM col AS ARRAY = FLATTEN(STACK(1, ZEROS([nv]) + clean_rgb[0], ZEROS([nv]) + clean_rgb[1], ZEROS([nv]) + clean_rgb[2]))
-        DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": g{"p"}, "colors": col, "indices": g{"i"}})
+        DIM vi AS ARRAY = IOTA(nv, 0) * 3
+        DIM uv AS ARRAY = FLATTEN(STACK(1, g{"p"}[vi], g{"p"}[vi + 2])) / DETAIL_M
+        DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": g{"p"}, "colors": col, "uvs": uv, "indices": g{"i"}})
         DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "field", "geometry": geo, "material": toon, "castshadow": TRUE, "receiveshadow": TRUE})
         SCENE.ADD(surf, mesh)
         tiles = APPEND(tiles, [{"geo": geo, "p": g{"p"}, "c": col, "a0": a0, "a1": a1, "d": nz + 2}])
@@ -518,6 +552,25 @@ FUNC Template(part$ AS STRING, shape$ AS STRING) AS MAP
     RETURN tp
 ENDFUNC
 
+' Where the status lamp of a machine template sits, in its own space: on the
+' highest part of the model, its middle when that is a small cap (a press
+' cylinder), else the point of it nearest the back right corner.
+FUNC LampSpot(tp AS MAP) AS ARRAY
+    DIM vi AS ARRAY = IOTA(tp{"nv"}, 0) * 3
+    DIM px AS ARRAY = tp{"p"}[vi]
+    DIM py AS ARRAY = tp{"p"}[vi + 1]
+    DIM pz AS ARRAY = tp{"p"}[vi + 2]
+    DIM top AS DOUBLE = MAX(py)
+    DIM up AS ARRAY = FILTER_IDX(py >= top - 0.03)
+    DIM ux AS ARRAY = px[up]
+    DIM uz AS ARRAY = pz[up]
+    IF MAX(ux) - MIN(ux) < 0.5 ANDALSO MAX(uz) - MIN(uz) < 0.5 THEN RETURN [MEAN(ux), top + 0.1, MEAN(uz)]
+    DIM cx AS DOUBLE = tp{"size"}[0] / 2
+    DIM cz AS DOUBLE = -tp{"size"}[1] / 2
+    DIM best AS INTEGER = GRADE((ux - cx) ^ 2 + (uz - cz) ^ 2)[0]
+    RETURN [ux[best], top + 0.1, uz[best]]
+ENDFUNC
+
 SUB RefreshParts()
     DIM parts AS ARRAY = EKBUILD.PARTS()
     DIM sig$ AS STRING = ""
@@ -530,6 +583,8 @@ SUB RefreshParts()
     DIM places AS ARRAY = PLACEMENTS(parts, EKBUILD.STRANDS())
     DIM pl AS ARRAY = []
     movers = []
+    lamps = []
+    lamp_wait = 0
     FOR k = 0 TO LEN(places) - 1
         DIM p AS MAP = places[k]
         DIM tp AS MAP = Template(p{"part"}, p{"shape"})
@@ -541,8 +596,13 @@ SUB RefreshParts()
         NEXT j
         DIM gs AS ARRAY = tp{"glows"}
         FOR j = 0 TO LEN(gs) - 1
-            movers = APPEND(movers, {"m": {"kind": "led", "at": gs[j]{"at"}, "a": 0, "b": 0, "c": 0, "tint": [40, 40, 40]}, "x": p{"x"}, "z": p{"z"}, "yaw": p{"yaw"}, "station": p{"station"}})
+            IF gs[j]{"kind"} <> "status" THEN movers = APPEND(movers, {"m": {"kind": "led", "at": gs[j]{"at"}, "a": 0, "b": 0, "c": 0, "tint": [40, 40, 40]}, "x": p{"x"}, "z": p{"z"}, "yaw": p{"yaw"}, "station": p{"station"}})
         NEXT j
+        IF p{"shape"} <> "corner_l" ANDALSO p{"shape"} <> "corner_r" ANDALSO (EKTASK.PART(task, p{"part"}){"kind"} ?? "belt") <> "belt" THEN
+            DIM ya AS DOUBLE = RADIANS(p{"yaw"})
+            DIM gat AS ARRAY = LampSpot(tp)
+            lamps = APPEND(lamps, [[p{"station"}, p{"x"} + gat[0] * COS(ya) + gat[2] * SIN(ya), gat[1], p{"z"} + gat[2] * COS(ya) - gat[0] * SIN(ya)]])
+        ENDIF
     NEXT k
     DIM merged AS MAP = EKMODEL.MERGE(pl)
     DIM old AS INTEGER = parts_geo
@@ -736,6 +796,51 @@ SUB Put(mesh AS INTEGER, rows AS ARRAY, tint AS ARRAY, n AS INTEGER, glow AS ARR
     SCENE.SET(mesh, "visible", TRUE)
 ENDSUB
 
+
+' The lamps take the factory's states every LAMP_EVERY frames; a blocked
+' lamp blinks at 2 Hz.
+SUB UpdateLamps()
+    DIM lit AS INTEGER = INT(clock * 4) MOD 2
+    IF lit <> lamp_lit THEN
+        lamp_lit = lit
+        SCENE.SET(CINT(lamp_mat[2]), "emissiveintensity", IIF(lit = 0, 1.0, 0.08))
+        SCENE.SET(CINT(lamp_mat[2]), "color", IIF(lit = 0, LAMP_RGB[2] * 0.5, LAMP_RGB[2] * 0.3))
+    ENDIF
+    lamp_wait = lamp_wait - 1
+    IF lamp_wait > 0 THEN EXITSUB
+    lamp_wait = LAMP_EVERY
+    DIM code AS MAP = {}
+    DIM row AS VARIANT
+    FOR EACH row IN EKFAB.LAMPS()
+        code{STR$(row[0])} = row[1]
+    NEXT row
+    DIM rows AS ARRAY = [[], [], []]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(lamps) - 1
+        DIM lp AS ARRAY = lamps[k]
+        DIM g AS INTEGER = LAMP_GROUP[CLAMP(code{STR$(lp[0])} ?? 0, 0, 3)]
+        rows[g] = APPEND(rows[g], [lp[1], lp[2], lp[3], 0, 0, 0, 0.22, 0.22, 0.22])
+    NEXT k
+    FOR k = 0 TO 2
+        IF LEN(rows[k]) = 0 THEN
+            SCENE.SET(CINT(lamp_mesh[k]), "visible", FALSE)
+        ELSE
+            SCENE.SET(CINT(lamp_mesh[k]), "instances", rows[k])
+            SCENE.SET(CINT(lamp_mesh[k]), "visible", TRUE)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The lamps as drawn: per colour (working, idle or starved, blocked) the
+' number of lamps, and whether the blocked colour is lit in this moment.
+EXPORT FUNC LAMPS_SHOWN() AS MAP
+    DIM n AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        IF SCENE.GET(CINT(lamp_mesh[k]), "visible") THEN n[k] = INT(LEN(SCENE.GET(CINT(lamp_mesh[k]), "instances")) / 9)
+    NEXT k
+    RETURN {"counts": n, "red_lit": lamp_lit = 0, "red_glow": SCENE.GET(CINT(lamp_mat[2]), "emissiveintensity")}
+ENDFUNC
 SUB UpdateGoods()
     DIM g AS ARRAY = EKFAB.GOODS()
     DIM r AS ARRAY = GOODS_ROWS(g, tiers, 0)
@@ -792,6 +897,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     UpdateSurface()
     RefreshParts()
     UpdateMovers(dt)
+    UpdateLamps()
     UpdateGoods()
     DIM ui AS MAP = view{"ui"} ?? {}
     DIM aim AS MAP = view{"aim"} ?? {"hit": FALSE}
@@ -823,6 +929,18 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
 ENDSUB
 
+' What the tool throws up as last drawn: {"puff", "crumbs"} shown or not,
+' "at" where both rise.
+EXPORT FUNC EFFECTS() AS MAP
+    RETURN {"puff": SCENE.GET(puff, "visible"), "crumbs": SCENE.GET(crumbs, "visible"), "at": SCENE.GET(puff, "position")}
+ENDFUNC
+
+' The ghost of the part to build as last drawn: {"visible", "position",
+' "rotation", "ok"}, ok when the part fits where it stands.
+EXPORT FUNC GHOST() AS MAP
+    RETURN {"visible": SCENE.GET(preview, "visible"), "position": SCENE.GET(preview, "position"), "rotation": SCENE.GET(preview, "rotation"), "ok": preview_ok}
+ENDFUNC
+
 SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
     IF NOT building ORELSE NOT (aim{"hit"} ?? FALSE) ORELSE aim{"u"} < 0 ORELSE LEN(task{"parts"}) = 0 THEN
         SCENE.SET(preview, "visible", FALSE)
@@ -850,6 +968,7 @@ SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
     NEXT k
     DIM bo AS ARRAY = EKBUILD.ORIGIN()
     DIM ok AS BOOLEAN = EKBUILD.CHECK(id$, aim{"u"}, aim{"v"}, rot) = ""
+    preview_ok = ok
     DIM pulse AS DOUBLE = 0.5 + 0.5 * SIN(clock * 6)
     DIM mat AS INTEGER = SCENE.GET(preview, "material")
     SCENE.SET(mat, "color", IIF(ok, [110, 255, 140], [255, 90, 80]))
@@ -951,14 +1070,14 @@ FUNC ContourAt(pv AS ARRAY, fd AS ARRAY, th AS DOUBLE, y AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO 5
-        DIM e AS INTEGER = pairs[k][0]
-        DIM g AS INTEGER = pairs[k][1]
-        DIM want AS ARRAY = cr[e] * cr[g] * IIF(n_cross = 2, 1, 0)
-        IF (e = 0 ANDALSO g = 1) ORELSE (e = 2 ANDALSO g = 3) THEN want = want + IIF(n_cross = 4, 1, 0)
+        DIM s0 AS INTEGER = pairs[k][0]
+        DIM s1 AS INTEGER = pairs[k][1]
+        DIM want AS ARRAY = cr[s0] * cr[s1] * IIF(n_cross = 2, 1, 0)
+        IF (s0 = 0 ANDALSO s1 = 1) ORELSE (s0 = 2 ANDALSO s1 = 3) THEN want = want + IIF(n_cross = 4, 1, 0)
         DIM pick AS ARRAY = FILTER_IDX(want)
         IF LEN(pick) > 0 THEN
             DIM ys AS ARRAY = ZEROS([LEN(pick)]) + y
-            out = APPEND(out, FLATTEN(STACK(1, px[e][pick], ys, pz[e][pick], px[g][pick], ys, pz[g][pick])))
+            out = APPEND(out, FLATTEN(STACK(1, px[s0][pick], ys, pz[s0][pick], px[s1][pick], ys, pz[s1][pick])))
         ENDIF
     NEXT k
     RETURN out

@@ -17,7 +17,7 @@ DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 DIM LIMIT_MS AS INTEGER = 300000
 
 DIM logic_tests AS ARRAY = ["test_task", "test_field", "test_econ", "test_fab", "test_build", "test_cmd", "test_save", "test_input", "test_taskcheck", "test_sound", "test_hud", "test_bot"]
-DIM view_tests AS ARRAY = ["test_view", "bot_walk", "bot_tool", "bot_depot", "bot_build", "bot_mini"]
+DIM view_tests AS ARRAY = ["test_view", "bot_walk", "bot_tool", "bot_depot", "bot_build", "bot_lamps", "bot_mini"]
 DIM long_tests AS ARRAY = ["bot_long"]
 
 DIM args AS ARRAY = OS.ARGS()

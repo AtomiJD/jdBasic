@@ -1,0 +1,134 @@
+' bot_build.jdb - build mode through keys and the mouse fed to TAPE in bot
+' mode, on tests/data/build_view.json (2 money, a collector for 0.75 and a
+' sorter that is locked). The first slot picks the collector and shows its
+' ghost where the crosshair is; the rotate key turns the ghost; a click
+' builds and pays; a second click on the same cells is refused with its
+' reason and costs nothing; the locked slot is not taken; the remove key
+' takes the collector down for its refund. A picture of the refused ghost
+' over the built collector at tests/out/bot_build.png.
+'
+'   cd jdb/endlos && jdBasic tests/bot_build.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKVIEW, EKECON, EKCMD, EKBUILD
+
+DIM TASK$ AS STRING = "tests/data/build_view.json"
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_build.png")
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+FUNC Key$(action$ AS STRING) AS STRING
+    RETURN EKINPUT.BINDINGS_TABLE(){action$}[0]
+ENDFUNC
+
+SUB Tap(action$ AS STRING)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(1)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+SUB Hold(action$ AS STRING, n AS INTEGER)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(n)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+SUB Click()
+    TAPE.BUTTON(1, TRUE)
+    Frames(1)
+    TAPE.BUTTON(1, FALSE)
+    Frames(2)
+ENDSUB
+
+' The last event of this kind for player 0 since frame f, {} when none.
+FUNC LastEvent(kind$ AS STRING, f AS INTEGER) AS MAP
+    DIM found AS MAP = {}
+    DIM ev AS VARIANT
+    FOR EACH ev IN EKCMD.EVENTS_SINCE(f)
+        IF ev{"kind"} = kind$ ANDALSO ev{"player"} = 0 THEN found = ev
+    NEXT ev
+    RETURN found
+ENDFUNC
+
+DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+IF NOT s{"ok"} THEN THROW "bot_build: " + s{"error"}
+IF TAPE.INFO(){"mode"} <> "off" THEN
+    DIM made AS INTEGER = TAPE.STOP()
+ENDIF
+TAPE.BOT()
+Frames(3)
+DIM price AS DOUBLE = EKECON.PART("collector"){"price"}
+DIM money0 AS DOUBLE = EKECON.MONEY()
+
+TESTKIT.SUITE("the ghost of the part")
+Tap("slot1")
+DIM ui AS MAP = EKINPUT.UI(0)
+TESTKIT.ISTRUE(ui{"build_mode"}, "the first slot opens build mode")
+TESTKIT.EQ(ui{"part"}, "collector", "with the collector")
+Hold("tilt_down", 14)
+DIM g AS MAP = EKVIEW.GHOST()
+DIM a AS MAP = EKLOOP.AIM_NOW()
+PRINT "aim "; a{"u"}; ","; a{"v"}; " ghost "; g
+TESTKIT.ISTRUE(g{"visible"}, "the ghost shows where the crosshair is")
+TESTKIT.ISTRUE(g{"ok"}, "on free cells it says the part fits")
+TESTKIT.EQARRAY(g{"rotation"}, [0, 0, 0], "it stands unturned")
+
+TESTKIT.SUITE("rotate and place")
+Tap("rotate")
+TESTKIT.EQ(EKINPUT.UI(0){"rot"}, 1, "the rotate key turns a quarter")
+TESTKIT.EQARRAY(EKVIEW.GHOST(){"rotation"}, [0, -90, 0], "and the ghost turns with it")
+DIM f0 AS INTEGER = EKLOOP.FRAME_NUMBER()
+Click()
+DIM built AS MAP = LastEvent("built", f0)
+TESTKIT.ISTRUE(MAP.SIZE(built) > 0, "a click builds")
+TESTKIT.EQ(LEN(EKBUILD.PARTS()), 1, "one part stands")
+IF LEN(EKBUILD.PARTS()) = 1 THEN
+    TESTKIT.EQ(EKBUILD.PARTS()[0]{"rot"}, 1, "turned as the ghost was")
+ENDIF
+TESTKIT.NEAR(EKECON.MONEY(), money0 - price, 0.000001, "the price is paid")
+
+TESTKIT.SUITE("a refusal says why and costs nothing")
+TESTKIT.ISFALSE(EKVIEW.GHOST(){"ok"}, "over the built part the ghost says it does not fit")
+DIM money1 AS DOUBLE = EKECON.MONEY()
+f0 = EKLOOP.FRAME_NUMBER()
+Click()
+DIM refused AS MAP = LastEvent("refused", f0)
+TESTKIT.ISTRUE(MAP.SIZE(refused) > 0, "the second click is refused")
+IF MAP.SIZE(refused) > 0 THEN TESTKIT.EQ(refused{"data"}{"reason"}, "occupied", "because the cells are occupied")
+TESTKIT.EQ(LEN(EKBUILD.PARTS()), 1, "still one part")
+TESTKIT.NEAR(EKECON.MONEY(), money1, 0.000001, "no money taken")
+IF FILE.EXISTS(SHOT$) THEN KILL SHOT$
+DIM st AS MAP = EKLOOP.SHOOT(SHOT$, 960, 540)
+TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "the refused ghost is drawn to " + SHOT$)
+TESTKIT.EQ(st{"warning_count"} ?? 0, 0, "SCENE.STATS warns of nothing")
+Tap("slot2")
+TESTKIT.EQ(EKINPUT.UI(0){"part"}, "collector", "the locked sorter is not taken")
+
+TESTKIT.SUITE("remove with refund")
+f0 = EKLOOP.FRAME_NUMBER()
+Tap("remove")
+Frames(1)
+DIM removed AS MAP = LastEvent("removed", f0)
+TESTKIT.ISTRUE(MAP.SIZE(removed) > 0, "the remove key takes the part down")
+TESTKIT.EQ(LEN(EKBUILD.PARTS()), 0, "no part stands")
+IF MAP.SIZE(removed) > 0 THEN
+    TESTKIT.NEAR(removed{"data"}{"refund"}, price * 0.5, 0.000001, "the refund is half the price")
+    TESTKIT.NEAR(EKECON.MONEY(), money1 + removed{"data"}{"refund"}, 0.000001, "and is paid back")
+ENDIF
+TESTKIT.ISTRUE(EKVIEW.GHOST(){"ok"}, "the ghost fits again")
+
+DIM dummy AS INTEGER = TAPE.STOP()
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

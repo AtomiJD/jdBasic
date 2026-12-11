@@ -1,0 +1,141 @@
+' bot_lamps.jdb - the status lamps on the machines of tests/data/view_yard.json
+' and the aim the HUD is handed. The factory runs, then the belt after the
+' press is taken away: the press jams, its lamp turns red and blinks at 2 Hz
+' while the collector stays green and the block press, starved, amber. The
+' lamps follow EKFAB.LAMPS within LAMP_EVERY frames. The HUD state carries
+' the aim held within the tool's reach, also in build mode. A picture of the
+' jam at tests/out/factory_lamps.png.
+'
+'   cd jdb/endlos && jdBasic tests/bot_lamps.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKVIEW, EKCMD, EKFAB, EKHUD
+
+DIM TASK$ AS STRING = "tests/data/view_yard.json"
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/factory_lamps.png")
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+FUNC Key$(action$ AS STRING) AS STRING
+    RETURN EKINPUT.BINDINGS_TABLE(){action$}[0]
+ENDFUNC
+
+SUB Tap(action$ AS STRING)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(1)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+' The colour group a code is drawn in: 0 working, 1 idle or starved, 2 blocked.
+FUNC Group(code AS INTEGER) AS INTEGER
+    RETURN [1, 0, 2, 1][code]
+ENDFUNC
+
+' Per colour group, the machines (stations with a lamp) EKFAB puts in it.
+FUNC Expected(machines AS MAP) AS ARRAY
+    DIM n AS ARRAY = [0, 0, 0]
+    DIM row AS VARIANT
+    FOR EACH row IN EKFAB.LAMPS()
+        IF machines{STR$(row[0])} ?? FALSE THEN n[Group(row[1])] = n[Group(row[1])] + 1
+    NEXT row
+    RETURN n
+ENDFUNC
+
+FUNC AimOff(st AS MAP) AS DOUBLE
+    DIM me AS ARRAY = EKWALK.POSE(0){"pos"}
+    RETURN SQR((st{"aim"}{"x"} - me[0]) ^ 2 + (st{"aim"}{"z"} - me[2]) ^ 2)
+ENDFUNC
+
+DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+IF NOT s{"ok"} THEN THROW s{"error"}
+TAPE.BOT()
+Frames(200)
+
+DIM machines AS MAP = {}
+DIM st AS VARIANT
+FOR EACH st IN EKFAB.STATIONS()
+    IF st{"kind"} <> "belt" ANDALSO st{"kind"} <> "depot" THEN machines{STR$(st{"id"})} = TRUE
+NEXT st
+
+TESTKIT.SUITE("lamps of a running factory")
+Frames(16)
+DIM shown AS MAP = EKVIEW.LAMPS_SHOWN()
+TESTKIT.EQ(SUM(shown{"counts"}), MAP.SIZE(machines), "one lamp per machine, none on belts")
+TESTKIT.EQARRAY(shown{"counts"}, Expected(machines), "each lamp in the colour of its state")
+TESTKIT.EQ(EKFAB.STATUS(1){"state"}, "working", "the collector works")
+TESTKIT.ISTRUE(shown{"counts"}[0] >= 1, "so at least one lamp is green")
+
+TESTKIT.SUITE("a jam turns the press red")
+DIM why$ AS STRING = EKCMD.APPLY({"cmd": "remove", "player": 0, "frame": EKLOOP.FRAME_NUMBER() + 1, "u": 25, "v": 21})
+TESTKIT.EQ(why$, "", "the belt after the press is removed")
+DIM waited AS INTEGER = 0
+DO WHILE waited < 1500 ANDALSO EKFAB.STATUS(5){"state"} <> "blocked"
+    Frames(10)
+    waited = waited + 10
+LOOP
+TESTKIT.EQ(EKFAB.STATUS(5){"state"}, "blocked", "the press jams")
+Frames(16)
+shown = EKVIEW.LAMPS_SHOWN()
+TESTKIT.EQARRAY(shown{"counts"}, Expected(machines), "the lamps follow within 16 frames")
+TESTKIT.ISTRUE(shown{"counts"}[2] >= 1, "a red lamp")
+TESTKIT.ISTRUE(shown{"counts"}[0] >= 1, "and the collector still green")
+
+TESTKIT.SUITE("still of the jam")
+DO WHILE NOT EKVIEW.LAMPS_SHOWN(){"red_lit"}
+    Frames(1)
+LOOP
+EKHUD.SHOW(FALSE)
+DIM eye AS INTEGER = EKVIEW.CAMERA()
+SCENE.SET(eye, "position", [3.0, 4.6, 7.4])
+SCENE.SET(eye, "lookat", [1.6, 0.6, -0.2])
+DIM stats AS MAP = EKLOOP.SHOOT(SHOT$, 1920, 1080)
+EKHUD.SHOW(TRUE)
+TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "factory_lamps.png written")
+TESTKIT.EQ(LEN(stats{"warnings"}), 0, "no warnings")
+
+TESTKIT.SUITE("the red lamp blinks at 2 Hz")
+DIM flips AS INTEGER = 0
+DIM was AS BOOLEAN = EKVIEW.LAMPS_SHOWN(){"red_lit"}
+DIM f AS INTEGER = 0
+DIM glow_on AS DOUBLE = 0
+DIM glow_off AS DOUBLE = 99
+FOR f = 1 TO 120
+    Frames(1)
+    DIM ls AS MAP = EKVIEW.LAMPS_SHOWN()
+    IF ls{"red_lit"} <> was THEN flips = flips + 1
+    was = ls{"red_lit"}
+    IF ls{"red_lit"} THEN
+        glow_on = ls{"red_glow"}
+    ELSE
+        glow_off = ls{"red_glow"}
+    ENDIF
+NEXT f
+TESTKIT.ISTRUE(flips >= 7 ANDALSO flips <= 9, "8 changes in one second (" + STR$(flips) + ")")
+TESTKIT.ISTRUE(glow_on > glow_off * 5, "lit it glows, dark it does not")
+
+TESTKIT.SUITE("the HUD gets the aim held within reach")
+DIM reach AS DOUBLE = MIN([(EKCMD.PLAYER(0){"tool"}{"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(0)])
+DIM hs AS MAP = EKLOOP.HUD_STATE()
+TESTKIT.ISTRUE(MAP.EXISTS(hs, "aim"), "the state has an aim")
+TESTKIT.ISTRUE(hs{"aim"}{"hit"} ANDALSO AimOff(hs) <= reach + 0.000001, "within reach (" + STR$(ROUND(AimOff(hs), 3)) + " of " + STR$(ROUND(reach, 3)) + ")")
+TESTKIT.EQ(LEN(hs{"aim"}{"cell"}), 2, "with its field cell")
+Tap("build_mode")
+Frames(2)
+hs = EKLOOP.HUD_STATE()
+TESTKIT.ISTRUE(hs{"build_mode"}, "in build mode")
+TESTKIT.ISTRUE(hs{"aim"}{"hit"} ANDALSO AimOff(hs) <= reach + 0.000001, "the aim stays within reach in build mode (" + STR$(ROUND(AimOff(hs), 3)) + ")")
+Tap("build_mode")
+
+DIM failed AS INTEGER = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

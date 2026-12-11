@@ -1,56 +1,38 @@
-' ekdepot.jdb - a sensor zone over every depot of the task. The handlers of
-' the physics events only note who came in; EKLOOP asks ARRIVALS() after
-' PHYSICS.STEP and sends the deliver commands.
+' ekdepot.jdb - who stands in which depot, by the rule a deliver is checked
+' by: the centre of the figure inside a depot's box (EKCMD.ZONE_AT). EKLOOP
+' hands each figure's position to TRACK every world step, before it asks
+' ARRIVALS() and sends the deliver commands.
 '
 '   EKDEPOT.INIT(t, figures)     figures: the figure handle of each player (0: none)
+'   EKDEPOT.TRACK(p, x, z)       where player p's figure stands now
 '   DIM got AS ARRAY = EKDEPOT.ARRIVALS()   [[player, depot_id$], ...] since the last call
 '   DIM id$ AS STRING = EKDEPOT.INSIDE(p)   the depot the player stands in, "" when none
 
 EXPORT MODULE EKDEPOT
 
-DIM zone_ids AS MAP = {}
-DIM figure_players AS MAP = {}
-DIM zones AS ARRAY = []
+IMPORT EKCMD
+
+DIM tracked AS ARRAY = []
 DIM arrived AS ARRAY = []
 DIM inside AS MAP = {}
 
 EXPORT SUB INIT(t AS MAP, figures AS ARRAY)
-    zone_ids = {}
-    figure_players = {}
-    zones = []
+    tracked = ZEROS([LEN(figures)])
     arrived = []
     inside = {}
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(figures) - 1
-        IF figures[k] <> 0 THEN figure_players{STR$(figures[k])} = k
+        IF figures[k] <> 0 THEN tracked[k] = 1
     NEXT k
-    FOR k = 0 TO LEN(t{"depots"}) - 1
-        DIM d AS MAP = t{"depots"}[k]
-        DIM size AS ARRAY = d{"size"}
-        DIM node AS INTEGER = SCENE.CREATE("group", {"name": "zone_" + d{"id"}, "position": [d{"position"}[0], size[1] / 2, d{"position"}[2]]})
-        DIM zone AS INTEGER = PHYSICS.BODY(node, {"size": [size[0], size[1], size[2]], "sensor": TRUE})
-        zone_ids{STR$(zone)} = d{"id"}
-        zones = APPEND(zones, zone)
-    NEXT k
-    ON "PHYSICS.ENTER" CALL Entered@
-    ON "PHYSICS.LEAVE" CALL Departed@
 ENDSUB
 
-SUB Entered(info AS VARIANT)
-    DIM e_map AS MAP = info[0]
-    DIM zk$ AS STRING = STR$(e_map{"sensor"})
-    DIM fk$ AS STRING = STR$(e_map{"other"})
-    IF TYPEOF(zone_ids{zk$}) = "NONE" ORELSE TYPEOF(figure_players{fk$}) = "NONE" THEN EXITSUB
-    arrived = APPEND(arrived, [[figure_players{fk$}, zone_ids{zk$}]])
-    inside{STR$(figure_players{fk$})} = zone_ids{zk$}
-ENDSUB
-
-SUB Departed(info AS VARIANT)
-    DIM e_map AS MAP = info[0]
-    DIM zk$ AS STRING = STR$(e_map{"sensor"})
-    DIM fk$ AS STRING = STR$(e_map{"other"})
-    IF TYPEOF(zone_ids{zk$}) = "NONE" ORELSE TYPEOF(figure_players{fk$}) = "NONE" THEN EXITSUB
-    IF (inside{STR$(figure_players{fk$})} ?? "") = zone_ids{zk$} THEN inside{STR$(figure_players{fk$})} = ""
+EXPORT SUB TRACK(p AS INTEGER, x AS DOUBLE, z AS DOUBLE)
+    IF p < 0 ORELSE p >= LEN(tracked) THEN EXITSUB
+    IF tracked[p] = 0 THEN EXITSUB
+    DIM now$ AS STRING = EKCMD.ZONE_AT(x, z)
+    DIM was$ AS STRING = inside{STR$(p)} ?? ""
+    IF now$ <> "" ANDALSO now$ <> was$ THEN arrived = APPEND(arrived, [[p, now$]])
+    inside{STR$(p)} = now$
 ENDSUB
 
 EXPORT FUNC ARRIVALS() AS ARRAY

@@ -39,6 +39,7 @@ DIM last_pose AS ARRAY = []
 DIM ui AS MAP = {}
 DIM aim AS MAP = {}
 DIM aims AS ARRAY = []
+DIM tool_aim AS MAP = {}
 DIM devices AS ARRAY = []
 DIM sound_pos AS ARRAY = []
 DIM sound_load AS ARRAY = []
@@ -93,6 +94,7 @@ EXPORT FUNC SETUP(task_path$ AS STRING, opts AS MAP) AS MAP
     delivered_seen = EKECON.STATS(){"delivered"} + 0
     ui = {"build_mode": FALSE, "part": 0, "rot": 0, "view": "worker"}
     aim = {"hit": FALSE}
+    tool_aim = {"hit": FALSE}
     aims = []
     sound_pos = ZEROS([n_players * 3]) - 9999
     sound_load = ZEROS([n_players])
@@ -168,6 +170,8 @@ EXPORT SUB STEP_FRAME()
     aim = EKVIEW.AIM(ray{"origin"}, ray{"direction"})
     DIM me AS MAP = EKCMD.PLAYER(0)
     IF NOT (ui{"build_mode"} ?? FALSE) THEN aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, ToolReach(0))
+    tool_aim = aim
+    IF ui{"build_mode"} ?? FALSE THEN tool_aim = EKVIEW.AIM_WITHIN(aim, EKWALK.POSE(0){"pos"}, ToolReach(0))
     aims[0] = aim
     FOR p = 1 TO n_local - 1
         aims[p] = PlayerAim(p)
@@ -183,6 +187,12 @@ ENDSUB
 FUNC HudState(me AS MAP) AS MAP
     DIM s AS MAP = {"money": EKECON.MONEY(), "load": me{"inventory"}, "cap": me{"tool"}{"capacity"}, "progress": EKFIELD.PROGRESS(), "tool": me{"tool"}{"name"} ?? "", "build_mode": ui{"build_mode"} ?? FALSE, "view": ui{"view"} ?? "worker", "pause": ui{"pause"} ?? FALSE, "pause_cursor": ui{"pause_cursor"} ?? 0}
     IF TYPEOF(task{"look"}) = "OBJECT" THEN s{"progress_label"} = task{"look"}{"progress_label"} ?? "Field"
+    ' the aim held within the tool's reach: {"hit", "x", "y", "z" (world
+    ' point), "u", "v" (build cell), "cell" (field cell [i, j])}
+    DIM hit_now AS BOOLEAN = tool_aim{"hit"} ?? FALSE
+    DIM held AS MAP = {"hit": hit_now, "x": tool_aim{"x"} ?? 0.0, "y": tool_aim{"y"} ?? 0.0, "z": tool_aim{"z"} ?? 0.0, "u": tool_aim{"u"} ?? -1, "v": tool_aim{"v"} ?? -1, "cell": [-1, -1]}
+    IF hit_now THEN held{"cell"} = EKFIELD.CELL_AT(held{"x"}, held{"z"})
+    s{"aim"} = held
     IF s{"build_mode"} ANDALSO LEN(task{"parts"}) > 0 THEN
         DIM part AS MAP = task{"parts"}[CLAMP(ui{"part"} ?? 0, 0, LEN(task{"parts"}) - 1)]
         DIM cat AS MAP = EKECON.PART(part{"id"})
@@ -194,6 +204,11 @@ FUNC HudState(me AS MAP) AS MAP
         s{"why"} = why$
     ENDIF
     RETURN s
+ENDFUNC
+
+' The state handed to the HUD in the last frame, made again for player 0.
+EXPORT FUNC HUD_STATE() AS MAP
+    RETURN HudState(EKCMD.PLAYER(0))
 ENDFUNC
 
 ' What was paid at the depots in this frame, by the players or by the
@@ -375,15 +390,25 @@ FUNC RunStills(opts AS MAP) AS MAP
     TAPE.BOT()
     DIM reach AS DOUBLE = ToolReach(0)
     DIM f AS INTEGER = 0
+    ' a fill task starts with an empty load: fetch one from the first depot
+    IF (task{"mode"} ?? "clear") = "fill" THEN
+        DIM src AS MAP = task{"depots"}[0]
+        f = 0
+        DO WHILE f < 900 ANDALSO SUM(EKCMD.PLAYER(0){"inventory"}) < 0.000001
+            Frame1(IIF(Dist0(src{"position"}[0], src{"position"}[2]) > 0.4, SteerKeys(src{"position"}[0], src{"position"}[2]), []), FALSE)
+            f = f + 1
+        LOOP
+    ENDIF
     ' face the dirt: the nearest cell with an amount, then look down to it
     DIM spot AS ARRAY = NearestDirt()
-    FOR f = 1 TO 50
+    FOR f = 1 TO 400
         DIM d AS DOUBLE = TurnTo(spot[0], spot[1])
         DIM keys AS ARRAY = []
         IF d > 0.04 THEN keys = ["Left"]
         IF d < -0.04 THEN keys = ["Right"]
         IF Dist0(spot[0], spot[1]) > reach * 0.8 THEN keys = APPEND(keys, "W")
         Frame1(keys, FALSE)
+        IF f >= 50 ANDALSO LEN(keys) = 0 THEN EXITFOR
     NEXT f
     FOR f = 1 TO 40
         DIM low AS BOOLEAN = EKWALK.POSE(0){"pitch"} <= -0.55
@@ -597,6 +622,7 @@ SUB WorldStep(cmds AS ARRAY)
             last_pose[o + 3] = pose{"yaw"}
             last_pose[o + 4] = pose{"pitch"}
         ENDIF
+        EKDEPOT.TRACK(p, pos[0], pos[2])
     NEXT p
     ' a deliver goes out on entering a zone and every DELIVER_EVERY frames
     ' inside it, whenever the rules say it would change anything; the

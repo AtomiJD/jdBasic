@@ -1,0 +1,222 @@
+' bot_depot.jdb - the depot through keys fed to TAPE in bot mode. On check-a
+' the worker fills the load in the tool view, turns with the arrow keys and
+' walks with W into the Annahme: the load is paid, the money grows by what
+' the delivery says and the HUD shows a toast. On check-b (a fill task) the
+' worker walks with an empty load into the Erdlager and comes out with a
+' full one. Stopped 0.1 m short of the Annahme's box the worker is outside by
+' EKCMD.ZONE_AT and EKDEPOT.INSIDE alike, 0.1 m past its edge it is paid.
+' A picture of the delivery at tests/out/bot_depot.png.
+'
+'   cd jdb/endlos && jdBasic tests/bot_depot.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKECON, EKCMD, EKDEPOT, EKHUD
+
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_depot.png")
+DIM held AS ARRAY = []
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+FUNC Key$(action$ AS STRING) AS STRING
+    RETURN EKINPUT.BINDINGS_TABLE(){action$}[0]
+ENDFUNC
+
+SUB Tap(action$ AS STRING)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(1)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+SUB Hold(action$ AS STRING, n AS INTEGER)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(n)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+' Holds exactly the keys of these actions for the next frame.
+SUB Keys(actions AS ARRAY)
+    DIM want AS ARRAY = []
+    DIM a$ AS VARIANT
+    FOR EACH a$ IN actions
+        want = APPEND(want, Key$(a$))
+    NEXT a$
+    DIM k$ AS VARIANT
+    FOR EACH k$ IN held
+        IF FIND_IN_ARRAY(want, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN want
+        IF FIND_IN_ARRAY(held, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held = want + ""
+ENDSUB
+
+' Turns toward (x, z) with the arrow keys and walks there with W until the
+' worker stands in a depot within 0.4 m of (x, z); answers the depot's id,
+' "" after `limit` frames.
+FUNC WalkInto$(x AS DOUBLE, z AS DOUBLE, limit AS INTEGER) AS STRING
+    DIM step_turn AS DOUBLE = EKINPUT.TUNING(){"turn_speed"} * EKINPUT.TUNING(){"dt"}
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO limit
+        DIM pose AS MAP = EKWALK.POSE(0)
+        DIM want AS DOUBLE = ATAN2(-(x - pose{"pos"}[0]), -(z - pose{"pos"}[2]))
+        DIM err AS DOUBLE = want - pose{"yaw"}
+        err = err - 2 * MATH.PI * FLOOR((err + MATH.PI) / (2 * MATH.PI))
+        DIM acts AS ARRAY = []
+        IF err > step_turn / 2 THEN acts = APPEND(acts, "turn_left")
+        IF err < -step_turn / 2 THEN acts = APPEND(acts, "turn_right")
+        IF ABS(err) < 0.3 THEN acts = APPEND(acts, "forward")
+        Keys(acts)
+        Frames(1)
+        DIM in$ AS STRING = EKDEPOT.INSIDE(0)
+        IF in$ <> "" ANDALSO SQR((x - pose{"pos"}[0]) ^ 2 + (z - pose{"pos"}[2]) ^ 2) < 0.4 THEN
+            Keys([])
+            RETURN in$
+        ENDIF
+    NEXT f
+    Keys([])
+    RETURN ""
+ENDFUNC
+
+' Walks along x toward the depot d until the worker's centre lies `depth`
+' metres inside the edge of its box (below 0: outside), then lets go of W and
+' waits for the figure to stand, about 0.12 m further on; answers the depth
+' it stands at.
+FUNC WalkToDepth(d AS MAP, depth AS DOUBLE, limit AS INTEGER) AS DOUBLE
+    DIM cx AS DOUBLE = d{"position"}[0]
+    DIM half AS DOUBLE = d{"size"}[0] / 2
+    DIM f AS INTEGER = 0
+    DIM now AS DOUBLE = 0
+    FOR f = 1 TO limit
+        now = half - ABS(EKWALK.POSE(0){"pos"}[0] - cx)
+        IF now >= depth THEN EXITFOR
+        Keys(["forward"])
+        Frames(1)
+    NEXT f
+    Keys([])
+    Frames(20)
+    RETURN half - ABS(EKWALK.POSE(0){"pos"}[0] - cx)
+ENDFUNC
+
+' Whether player 0 was paid at depot id$ since frame f.
+FUNC PaidSince(id$ AS STRING, f AS INTEGER) AS BOOLEAN
+    DIM ev AS VARIANT
+    FOR EACH ev IN EKCMD.EVENTS_SINCE(f)
+        IF ev{"kind"} = "delivered" ANDALSO ev{"player"} = 0 ANDALSO ev{"data"}{"depot"} = id$ THEN RETURN TRUE
+    NEXT ev
+    RETURN FALSE
+ENDFUNC
+
+SUB Start(task$ AS STRING)
+    DIM s AS MAP = EKLOOP.SETUP(task$, {"players": 1})
+    IF NOT s{"ok"} THEN THROW "bot_depot: " + s{"error"}
+    IF TAPE.INFO(){"mode"} <> "off" THEN
+        DIM made AS INTEGER = TAPE.STOP()
+    ENDIF
+    TAPE.BOT()
+    held = []
+    Frames(2)
+ENDSUB
+
+TESTKIT.SUITE("check-a: a load walked into the Annahme is paid")
+Start("tasks/check-a.json")
+Tap("view")
+Hold("tilt_down", 12)
+TAPE.BUTTON(1, TRUE)
+Frames(90)
+TAPE.BUTTON(1, FALSE)
+Frames(1)
+Tap("view")
+DIM load0 AS DOUBLE = SUM(EKECON.INVENTORY(0))
+DIM money0 AS DOUBLE = EKECON.MONEY()
+TESTKIT.ISTRUE(load0 > 0, "the worker carries dirt (" + STR$(load0) + ")")
+DIM f0 AS INTEGER = EKLOOP.FRAME_NUMBER()
+DIM depot AS MAP = EKCMD.TASK(){"depots"}[0]
+DIM in$ AS STRING = WalkInto$(depot{"position"}[0], depot{"position"}[2], 600)
+PRINT "inside "; in$; " after "; EKLOOP.FRAME_NUMBER() - f0; " frames"
+TESTKIT.EQ(in$, depot{"id"}, "the worker stands in the depot")
+DIM paid AS MAP = {}
+DIM k AS INTEGER = 0
+FOR k = 1 TO 180
+    Frames(1)
+    DIM ev AS VARIANT
+    FOR EACH ev IN EKCMD.EVENTS_SINCE(f0)
+        IF ev{"kind"} = "delivered" ANDALSO ev{"player"} = 0 THEN paid = ev
+    NEXT ev
+    IF MAP.SIZE(paid) > 0 THEN EXITFOR
+NEXT k
+TESTKIT.ISTRUE(MAP.SIZE(paid) > 0, "a delivery is noted")
+IF MAP.SIZE(paid) > 0 THEN
+    PRINT "delivered: "; paid{"text"}
+    TESTKIT.EQ(paid{"data"}{"depot"}, depot{"id"}, "at this depot")
+    TESTKIT.NEAR(EKECON.MONEY(), money0 + paid{"data"}{"gain"}, 0.000001, "the money grows by the gain")
+    TESTKIT.ISTRUE(paid{"data"}{"gain"} > 0, "the gain is above 0")
+    TESTKIT.ISTRUE(SUM(EKECON.INVENTORY(0)) < load0, "the load is lighter")
+ENDIF
+Frames(1)
+TESTKIT.ISTRUE(LEN(EKHUD.TWEENS(){"toast_ages"}) > 0, "the HUD shows a toast")
+IF FILE.EXISTS(SHOT$) THEN KILL SHOT$
+DIM st AS MAP = EKLOOP.SHOOT(SHOT$, 960, 540)
+TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "the delivery is drawn to " + SHOT$)
+TESTKIT.EQ(st{"warning_count"} ?? 0, 0, "SCENE.STATS warns of nothing")
+
+TESTKIT.SUITE("check-a: at the edge of the Annahme the worker is outside by both rules or paid")
+Start("tasks/check-a.json")
+Tap("view")
+Hold("tilt_down", 12)
+TAPE.BUTTON(1, TRUE)
+Frames(90)
+TAPE.BUTTON(1, FALSE)
+Frames(1)
+Tap("view")
+' face the open side: forward is +x at yaw -pi/2
+DIM step_turn AS DOUBLE = EKINPUT.TUNING(){"turn_speed"} * EKINPUT.TUNING(){"dt"}
+Hold("turn_right", CINT(MATH.PI / 2 / step_turn))
+f0 = EKLOOP.FRAME_NUMBER()
+DIM depth AS DOUBLE = WalkToDepth(depot, -0.25, 300)
+Frames(150)
+DIM pos AS ARRAY = EKWALK.POSE(0){"pos"}
+DIM zone$ AS STRING = EKCMD.ZONE_AT(pos[0], pos[2])
+DIM edge_in$ AS STRING = EKDEPOT.INSIDE(0)
+DIM edge_paid AS BOOLEAN = PaidSince(depot{"id"}, f0)
+PRINT "short of the edge by "; ROUND(-depth, 3); " m: zone '"; zone$; "', inside '"; edge_in$; "', paid "; edge_paid
+TESTKIT.ISTRUE(depth < 0, "the worker's centre stands outside the box")
+TESTKIT.ISTRUE((zone$ = "" ANDALSO edge_in$ = "") ORELSE edge_paid, "outside by EKCMD.ZONE_AT and EKDEPOT.INSIDE, or paid")
+f0 = EKLOOP.FRAME_NUMBER()
+depth = WalkToDepth(depot, 0.0, 300)
+Frames(150)
+pos = EKWALK.POSE(0){"pos"}
+PRINT "past the edge by "; ROUND(depth, 3); " m: zone '"; EKCMD.ZONE_AT(pos[0], pos[2]); "', inside '"; EKDEPOT.INSIDE(0); "'"
+TESTKIT.EQ(EKCMD.ZONE_AT(pos[0], pos[2]), depot{"id"}, "just inside the box the zone is the depot's")
+TESTKIT.ISTRUE(PaidSince(depot{"id"}, f0) ORELSE edge_paid, "and the load is paid")
+
+TESTKIT.SUITE("check-b: the Erdlager fills an empty load")
+Start("tasks/check-b.json")
+DIM cap AS DOUBLE = EKECON.TOOL(0){"capacity"}
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(0)), 0, 0.000001, "the load is empty at the start")
+DIM yard AS MAP = EKCMD.TASK(){"depots"}[0]
+in$ = WalkInto$(yard{"position"}[0], yard{"position"}[2], 600)
+TESTKIT.EQ(in$, yard{"id"}, "the worker stands in the Erdlager")
+DIM got AS DOUBLE = 0
+FOR k = 1 TO 180
+    Frames(1)
+    got = SUM(EKECON.INVENTORY(0))
+    IF got > 0 THEN EXITFOR
+NEXT k
+PRINT "load after the Erdlager: "; got; " of "; cap
+TESTKIT.NEAR(got, cap, 0.000001, "the load is full")
+
+DIM dummy AS INTEGER = TAPE.STOP()
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

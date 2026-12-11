@@ -173,6 +173,16 @@ FUNC DepotOf(id$ AS STRING) AS MAP
     RETURN ById(task{"depots"}, id$)
 ENDFUNC
 
+' The id of the depot whose zone holds the point (x, z), "" when none: the
+' test a deliver is checked by.
+EXPORT FUNC ZONE_AT(x AS DOUBLE, z AS DOUBLE) AS STRING
+    DIM d AS VARIANT
+    FOR EACH d IN task{"depots"} ?? []
+        IF ABS(x - d{"position"}[0]) <= d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) <= d{"size"}[2] / 2 THEN RETURN d{"id"}
+    NEXT d
+    RETURN ""
+ENDFUNC
+
 SUB CheckFinished(frame AS INTEGER)
     IF done THEN EXITSUB
     DIM ver AS INTEGER = EKFIELD.VERSION()
