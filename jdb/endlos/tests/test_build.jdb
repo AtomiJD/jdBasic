@@ -104,6 +104,16 @@ FUNC StrandCells$() AS STRING
     RETURN out$
 ENDFUNC
 
+' Sets the phase of belt station st through a snapshot.
+SUB SetPhase(st AS INTEGER, ph AS DOUBLE)
+    DIM snap AS MAP = EKFAB.SNAPSHOT()
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(snap{"stations"}) - 1
+        IF snap{"stations"}[k]{"id"} = st THEN snap{"stations"}[k]{"phase"} = ph
+    NEXT k
+    EKFAB.RESTORE(snap)
+ENDSUB
+
 ' Every strand as cells and ring, sorted: equal for equal strands whatever their order.
 FUNC StrandSet$() AS STRING
     DIM ss AS ARRAY = EKBUILD.STRANDS()
@@ -471,7 +481,10 @@ DIM ph_a AS DOUBLE = EKFAB.BELT_STATE(StrandAt(10, 8)){"phase"}
 DIM ph_b AS DOUBLE = EKFAB.BELT_STATE(StrandAt(15, 8)){"phase"}
 DIM seg_a AS ARRAY = EKFAB.BELT_STATE(StrandAt(10, 8)){"seg"}
 DIM all0 AS DOUBLE = Everything()
-TESTKIT.ISTRUE(ABS(ph_a - ph_b) > 0.1, "the two strands run out of phase")
+TESTKIT.NEAR(ph_a, ph_b, 0, "a strand built later runs in step with the others of its part")
+ph_b = ph_b + 0.4 - INT(ph_b + 0.4)
+SetPhase(StrandAt(15, 8), ph_b)
+TESTKIT.ISTRUE(ABS(ph_a - EKFAB.BELT_STATE(StrandAt(15, 8)){"phase"}) > 0.1, "set out of phase through a snapshot")
 TESTKIT.ISTRUE(SUM(seg_a) > 0, "the first carries load")
 pid = EKBUILD.BUILD("belt", 14, 8, 0)
 TESTKIT.EQ(StrandAt(10, 8), StrandAt(16, 8), "the gap joins them into one strand")
@@ -487,6 +500,9 @@ Run(60)
 ph_a = EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}
 ph_b = EKFAB.BELT_STATE(StrandAt(10, 9)){"phase"}
 TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(StrandAt(10, 4)){"seg"}) = 0 ANDALSO SUM(EKFAB.BELT_STATE(StrandAt(10, 9)){"seg"}) > 0, "an empty strand upstream, a loaded one downstream")
+TESTKIT.NEAR(ph_a, ph_b, 0, "again in step")
+ph_a = ph_a + 0.4 - INT(ph_a + 0.4)
+SetPhase(StrandAt(10, 4), ph_a)
 pid = EKBUILD.BUILD("belt", 10, 8, 1)
 TESTKIT.EQ(StrandAt(10, 4), StrandAt(13, 9), "joined through a corner")
 TESTKIT.NEAR(EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}, ph_b, 0, "the merged strand runs in the phase of the loaded, downstream one")

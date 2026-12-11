@@ -404,7 +404,7 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
         paid_now = paid_now + r{"paid"}
     ENDIF
     DIM done AS DOUBLE = ABS(DOT(after - before, units))
-    IF done = 0 THEN
+    IF done = 0 ANDALSO EKFIELD.VERSION() = ver THEN
         stall_ver{sk$} = EKFIELD.VERSION()
         stall_buf{sk$} = after + 0
     ELSE
@@ -806,7 +806,7 @@ ENDFUNC
 
 EXPORT SUB RESTORE(snap AS MAP)
     DIM c AS MAP = Copy(snap)
-    fill_mode = c{"fill"} ?? 0
+    fill_mode = c{"fill"} ?? fill_mode
     DIM k AS INTEGER = 0
     DIM s AS MAP = {}
     sts = {}

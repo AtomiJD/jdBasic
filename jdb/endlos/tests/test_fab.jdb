@@ -548,7 +548,9 @@ FUNC Scenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
     DIM s AS INTEGER = Machine("sorter", 6, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
     DIM p AS INTEGER = Machine("compactor", 9, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 60, "capacity": 20})
     DIM b4 AS INTEGER = Belt(10.5, 0, 1, 0, 3, 3, 10)
-    EKFAB.SET_LINKS([[c, "out", b], [b, "out", s], [s, "out", p], [s, "side", Depot()], [p, "out", b4], [b4, "out", Depot()]])
+    DIM b5 AS INTEGER = Belt(10.5, 3, 1, 0, 2, 2, 10)
+    DIM b6 AS INTEGER = Belt(1.5, 3, 1, 0, 2, 1, 10)
+    EKFAB.SET_LINKS([[c, "out", b], [c, "out", b6], [b, "out", s], [s, "out", p], [s, "side", Depot()], [p, "out", b4], [b4, "out", Depot()], [b4, "out", b5]])
     Run(ticks_a)
     IF cut THEN
         DIM fs AS MAP = EKFIELD.SNAPSHOT()
@@ -565,6 +567,30 @@ DIM straight$ AS STRING = Scenario(500, 700, 0)
 TESTKIT.EQ(Scenario(500, 700, 0), straight$, "the same run twice gives the same state")
 TESTKIT.EQ(Scenario(500, 700, 1), straight$, "SNAPSHOT and RESTORE mid-flow continue identically")
 TESTKIT.NE(Scenario(500, 701, 0), straight$, "one more tick is a different state")
+
+' Fill mode with a split: the round-robin turn and the carriers replay too.
+FUNC FillScenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
+    Setup("fill", 2000, 16)
+    DIM sp AS INTEGER = Machine("collector", 0, 0, {"radius": 2, "rate": 20, "capacity": 20})
+    DIM sp2 AS INTEGER = Machine("collector", 2, -2, {"radius": 1, "rate": 10, "capacity": 10})
+    DIM fb AS INTEGER = Belt(-7, 7, 1, -1, 7, 4, 10)
+    EKFAB.SET_LINKS([[Depot(), "out", fb], [fb, "out", sp], [fb, "out", sp2]])
+    Run(ticks_a)
+    IF cut THEN
+        DIM fs AS MAP = EKFIELD.SNAPSHOT()
+        DIM ff AS MAP = EKFAB.SNAPSHOT()
+        Run(53)
+        EKFIELD.RESTORE(fs)
+        EKFAB.RESTORE(ff)
+    ENDIF
+    Run(ticks_b)
+    RETURN EKFIELD.DIGEST() + JSON.STRINGIFY$(EKFAB.SNAPSHOT()) + JSON.STRINGIFY$(EKFIELD.LEDGER())
+ENDFUNC
+
+DIM fill_straight$ AS STRING = FillScenario(400, 500, 0)
+TESTKIT.ISTRUE(INSTR(fill_straight$, CHR$(34) + "rr_out" + CHR$(34)) >= 0, "the fill scenario splits")
+TESTKIT.EQ(FillScenario(400, 500, 0), fill_straight$, "fill: the same run twice gives the same state")
+TESTKIT.EQ(FillScenario(400, 500, 1), fill_straight$, "fill: SNAPSHOT and RESTORE mid-flow continue identically")
 
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("fill mode: the same stations spread")

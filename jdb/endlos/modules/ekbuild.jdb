@@ -410,6 +410,21 @@ FUNC StrandKey$(cells AS ARRAY, ring AS INTEGER, part_id$ AS STRING) AS STRING
     RETURN part_id$ + "|" + STR$(ring) + "|" + JSON.STRINGIFY$(cells)
 ENDFUNC
 
+' The phase of a strand of part part$ that has a station, else of a replaced
+' one, else 0. A new strand that carries nothing starts in it, so all strands
+' of one part, which share a speed, run in step: a row handed from one to
+' another arrives where the first left it, and a merge loses no phase.
+FUNC PartPhase(part$ AS STRING, fresh AS ARRAY, gone_phase AS MAP) AS DOUBLE
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(fresh) - 1
+        IF fresh[k]{"part"} = part$ ANDALSO fresh[k]{"station"} >= 0 THEN RETURN EKFAB.BELT_STATE(fresh[k]{"station"}){"phase"}
+    NEXT k
+    FOR k = 0 TO LEN(strands) - 1
+        IF strands[k]{"part"} = part$ ANDALSO MAP.EXISTS(gone_phase, Key$(k)) THEN RETURN gone_phase{Key$(k)}
+    NEXT k
+    RETURN 0
+ENDFUNC
+
 ' Rebuilds the strands around the changed cells ([] rebuilds all). A cell's
 ' successor and predecessor depend only on its neighbours, so a change at c
 ' reaches no strand without a cell within two steps of c: those strands
@@ -594,6 +609,7 @@ SUB Rechain(changed AS ARRAY)
                     ENDIF
                 ENDIF
             NEXT j
+            IF best_w < 0 THEN ph = PartPhase(sd{"part"}, new_strands, old_phase)
             hd = BeltDir(cells[n - 1][0], cells[n - 1][1])
             p = EKECON.PART(sd{"part"})
             st = Copy(p)
