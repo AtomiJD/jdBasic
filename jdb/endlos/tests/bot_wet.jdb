@@ -1,0 +1,107 @@
+' bot_wet.jdb - how cleaned ground looks over time on tasks/check-mini.json,
+' through the real frame loop. A block of cells cleared at once is wet at
+' once and dry after the view's WET_S seconds, when nothing is drying any
+' more; a smear of dirt never lies further than two cells from dirt; the
+' drying step costs next to nothing while nothing dries.
+'
+'   cd jdb/endlos && jdBasic tests/bot_wet.jdb
+
+IMPORT TESTKIT, EKLOOP, EKVIEW, EKFIELD
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+DIM s AS MAP = EKLOOP.SETUP("tasks/check-mini.json", {"players": 1})
+IF NOT s{"ok"} THEN THROW s{"error"}
+TAPE.BOT()
+Frames(3)
+DIM dims AS ARRAY = EKFIELD.DIMS()
+DIM nx AS INTEGER = dims[0]
+DIM nz AS INTEGER = dims[1]
+DIM times AS MAP = EKVIEW.WET_TIMES()
+
+TESTKIT.SUITE("nothing drying")
+TESTKIT.EQ(EKVIEW.DRYING(), 0, "no cell dries before any is cleaned")
+DIM t0 AS DOUBLE = TICK()
+DIM k AS INTEGER = 0
+FOR k = 1 TO 1000
+    EKVIEW.DRY_STEP()
+NEXT k
+DIM per_step AS DOUBLE = (TICK() - t0) / 1000
+TESTKIT.ISTRUE(per_step < 0.3, "a drying step with nothing drying costs under 0.3 ms (" + STR$(ROUND(per_step, 4)) + ")")
+
+TESTKIT.SUITE("a cleared block is wet, then dry")
+' a block of 8 by 8 cells in the middle, and a ragged strip beside it
+DIM snap AS MAP = EKFIELD.SNAPSHOT()
+DIM amt AS ARRAY = snap{"amount"} + 0
+DIM ci AS INTEGER = INT(nx / 2)
+DIM cj AS INTEGER = INT(nz / 2)
+DIM i AS INTEGER = 0
+DIM j AS INTEGER = 0
+FOR i = ci - 4 TO ci + 3
+    FOR j = cj - 4 TO cj + 3
+        amt[i * nz + j] = 0
+    NEXT j
+NEXT i
+FOR i = ci - 4 TO ci + 3
+    FOR j = cj + 4 TO cj + 5 + (i MOD 3)
+        amt[i * nz + j] = 0
+    NEXT j
+NEXT i
+snap{"amount"} = amt
+EKFIELD.RESTORE(snap)
+Frames(2)
+DIM mid AS MAP = EKVIEW.SURFACE_CELL(ci, cj)
+TESTKIT.ISTRUE(mid{"wet"} > 0.95, "just cleaned, the middle is wet (" + STR$(mid{"wet"}) + ")")
+TESTKIT.ISTRUE(mid{"drying"}, "and drying")
+TESTKIT.ISTRUE(EKVIEW.DRYING() >= 64, "the whole block dries (" + STR$(EKVIEW.DRYING()) + " cells)")
+DIM far AS MAP = EKVIEW.SURFACE_CELL(2, 2)
+TESTKIT.EQ(far{"wet"}, 0, "a dirty cell far off is not wet")
+Frames(INT(times{"wet_s"} * 60 / 2))
+DIM half AS MAP = EKVIEW.SURFACE_CELL(ci, cj)
+TESTKIT.ISTRUE(half{"wet"} > 0.3 ANDALSO half{"wet"} < 0.7, "half way it is half dry (" + STR$(half{"wet"}) + ")")
+Frames(INT(times{"wet_s"} * 60 / 2) + times{"every"} + 2)
+DIM dry AS MAP = EKVIEW.SURFACE_CELL(ci, cj)
+TESTKIT.EQ(dry{"wet"}, 0, "after WET_S it is dry")
+TESTKIT.EQ(EKVIEW.DRYING(), 0, "and nothing dries any more")
+TESTKIT.ISTRUE(NOT dry{"drying"}, "the cell left the drying list")
+
+TESTKIT.SUITE("smears lie next to dirt")
+DIM smears AS ARRAY = EKVIEW.SMEAR_CELLS()
+TESTKIT.ISTRUE(LEN(smears) > 0, "the ragged edge has smears (" + STR$(LEN(smears)) + ")")
+DIM dirt AS ARRAY = FLATTEN(EKFIELD.AMOUNT())
+DIM worst AS INTEGER = 0
+DIM c AS VARIANT
+FOR EACH c IN smears
+    DIM si AS INTEGER = INT(c / nz)
+    DIM sj AS INTEGER = c MOD nz
+    DIM best AS INTEGER = 99
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    FOR a = MAX([si - 3, 0]) TO MIN([si + 3, nx - 1])
+        FOR b = MAX([sj - 3, 0]) TO MIN([sj + 3, nz - 1])
+            IF dirt[a * nz + b] > 0 THEN best = MIN([best, MAX([ABS(a - si), ABS(b - sj)])])
+        NEXT b
+    NEXT a
+    worst = MAX([worst, best])
+NEXT c
+TESTKIT.ISTRUE(worst <= 2, "no smear further than two cells from dirt (worst " + STR$(worst) + ")")
+DIM clean_smear AS INTEGER = 0
+FOR EACH c IN smears
+    IF dirt[c] > 0 THEN clean_smear = clean_smear + 1
+NEXT c
+TESTKIT.EQ(clean_smear, 0, "smears only on cleaned cells")
+
+DIM dummy AS INTEGER = TAPE.STOP()
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

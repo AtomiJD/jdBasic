@@ -420,6 +420,8 @@ ENDFUNC
 
 DIM OUTLINE_TINT AS ARRAY = [34, 30, 46]
 DIM yard_glows AS ARRAY = []
+' canopy posts as [x, y0, z, height], for the view to draw and thin out
+DIM yard_posts AS ARRAY = []
 
 EXPORT FUNC OUTLINE_COLOR() AS ARRAY
     RETURN OUTLINE_TINT + 0
@@ -967,7 +969,8 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- yard
 
-' A depot: a concrete pad with a striped rim, a canopy on four posts, a
+' A depot: a concrete pad with a striped rim, a canopy on four posts (only
+' their feet here, the posts go to yard_posts), a
 ' back wall with a sign and a hopper, lamps under the canopy.
 SUB Depot(d AS MAP, title$ AS STRING)
     DIM cx AS DOUBLE = d{"position"}[0]
@@ -992,7 +995,7 @@ SUB Depot(d AS MAP, title$ AS STRING)
     FOR k = 0 TO 3
         DIM px AS DOUBLE = IIF(k MOD 2 = 0, -sx / 2, sx / 2)
         DIM pz AS DOUBLE = IIF(k < 2, -sz / 2, sz / 2)
-        Post(px, 0.06, pz, 0.07, sh + 0.25, [230, 230, 226], 10)
+        yard_posts = APPEND(yard_posts, [[cx + px, 0.06, cz + pz, sh + 0.25]])
         Post(px, 0.06, pz, 0.09, 0.3, pal{"hazard"}, 10)
     NEXT k
     Soft(0, sh + 0.38, 0, sx + 0.7, 0.16, sz + 0.7, 0.05, tint)
@@ -1216,10 +1219,13 @@ SUB FieldFloor(kind$ AS STRING, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1
     ENDIF
 ENDSUB
 ' Everything that stands still around the field, in one array set, with
-' the places of its lamps. bo, bs: corner and size of the build area.
+' the places of its lamps ("glows") and the depots' canopy posts, drawn
+' apart, as rows [x, y0, z, height] ("posts"). bo, bs: corner and size of
+' the build area.
 EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     Begin()
     yard_glows = []
+    yard_posts = []
     DIM x0 AS DOUBLE = bo[0]
     DIM z0 AS DOUBLE = bo[1]
     DIM x1 AS DOUBLE = bo[0] + bs[0]
@@ -1374,6 +1380,7 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     NEXT k
     DIM m AS MAP = Finish()
     m{"glows"} = yard_glows
+    m{"posts"} = yard_posts
     RETURN m
 ENDFUNC
 
@@ -1552,6 +1559,13 @@ ENDFUNC
 EXPORT FUNC ROD_GEOMETRY() AS INTEGER
     Begin()
     Rod(0, 0, -0.5, 0, 0, 0.5, 1, [255, 255, 255], 12)
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' A canopy post of radius 1 and height 1 standing on y = 0.
+EXPORT FUNC POST_GEOMETRY() AS INTEGER
+    Begin()
+    Rod(0, 0, 0, 0, 1, 0, 1, [230, 230, 226], 10)
     RETURN GEOMETRY(Finish(), FALSE)
 ENDFUNC
 

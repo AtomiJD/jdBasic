@@ -98,6 +98,12 @@ DIM stats AS MAP = EKLOOP.SHOOT(SHOT$, 1920, 1080)
 EKHUD.SHOW(TRUE)
 TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "factory_lamps.png written")
 TESTKIT.EQ(LEN(stats{"warnings"}), 0, "no warnings")
+DIM lamp_node AS INTEGER = SCENE.FIND(EKVIEW.SCENE_ROOT(), "lamps")
+SCENE.SET(lamp_node, "visible", FALSE)
+DIM dark AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/factory_nolamps.png"), 480, 270)
+SCENE.SET(lamp_node, "visible", TRUE)
+DIM lit_stats AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/factory_nolamps.png"), 480, 270)
+TESTKIT.EQ(lit_stats{"draw_calls"} - dark{"draw_calls"}, 1, "three lamp colours in one draw call")
 
 TESTKIT.SUITE("the red lamp blinks at 2 Hz")
 DIM flips AS INTEGER = 0

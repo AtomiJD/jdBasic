@@ -1,0 +1,159 @@
+' bot_camera.jdb - the third-person camera on check-a while the worker walks
+' past the Annahme, along its posts, and through it. The camera stays behind
+' the shoulder at its normal distance and pitch; a post or a rail that does
+' not cover the whole view does not pull it in. The bounds are asserted on
+' every frame after it settled. A canopy post close before the camera is
+' left out of the picture instead. A picture beside the depot at
+' tests/out/bot_camera.png, one in the depot facing out, with its back wall
+' close behind, at tests/out/bot_camera_depot.png. Last, a belt line is a
+' deck the worker walks straight across, and a collector stops him.
+'
+'   cd jdb/endlos && jdBasic tests/bot_camera.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKHUD, EKVIEW, EKBUILD, EKECON
+
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera.png")
+DIM held AS ARRAY = []
+DIM dists AS ARRAY = []
+DIM elevs AS ARRAY = []
+DIM thinned AS INTEGER = 0
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+FUNC Key$(action$ AS STRING) AS STRING
+    RETURN EKINPUT.BINDINGS_TABLE(){action$}[0]
+ENDFUNC
+
+SUB Keys(actions AS ARRAY)
+    DIM want AS ARRAY = []
+    DIM a$ AS VARIANT
+    FOR EACH a$ IN actions
+        want = APPEND(want, Key$(a$))
+    NEXT a$
+    DIM k$ AS VARIANT
+    FOR EACH k$ IN held
+        IF FIND_IN_ARRAY(want, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN want
+        IF FIND_IN_ARRAY(held, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held = want + ""
+ENDSUB
+
+' Turns toward (x, z) and walks there; with `keep` the camera of every frame
+' after the turn is recorded. Answers the distance left.
+FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, limit AS INTEGER, keep AS BOOLEAN) AS DOUBLE
+    DIM step_turn AS DOUBLE = EKINPUT.TUNING(){"turn_speed"} * EKINPUT.TUNING(){"dt"}
+    DIM f AS INTEGER = 0
+    DIM left AS DOUBLE = 99
+    DIM aligned AS INTEGER = 0
+    FOR f = 1 TO limit
+        DIM pose AS MAP = EKWALK.POSE(0)
+        left = SQR((x - pose{"pos"}[0]) ^ 2 + (z - pose{"pos"}[2]) ^ 2)
+        IF left < 0.3 THEN EXITFOR
+        DIM want AS DOUBLE = ATAN2(-(x - pose{"pos"}[0]), -(z - pose{"pos"}[2]))
+        DIM err AS DOUBLE = want - pose{"yaw"}
+        err = err - 2 * MATH.PI * FLOOR((err + MATH.PI) / (2 * MATH.PI))
+        DIM acts AS ARRAY = []
+        IF err > step_turn / 2 THEN acts = APPEND(acts, "turn_left")
+        IF err < -step_turn / 2 THEN acts = APPEND(acts, "turn_right")
+        IF ABS(err) < 0.3 THEN acts = APPEND(acts, "forward")
+        Keys(acts)
+        Frames(1)
+        IF ABS(err) < 0.05 THEN aligned = aligned + 1
+        IF keep ANDALSO aligned > 30 THEN
+            DIM cs AS MAP = EKWALK.CAMERA_SEEN()
+            dists = APPEND(dists, cs{"distance"})
+            elevs = APPEND(elevs, cs{"elev"})
+            DIM ps AS MAP = EKVIEW.POSTS_SHOWN()
+            IF ps{"drawn"} < ps{"all"} THEN thinned = thinned + 1
+        ENDIF
+    NEXT f
+    Keys([])
+    RETURN left
+ENDFUNC
+
+DIM s AS MAP = EKLOOP.SETUP("tasks/check-a.json", {"players": 1})
+IF NOT s{"ok"} THEN THROW s{"error"}
+TAPE.BOT()
+Frames(5)
+
+TESTKIT.SUITE("walking past the Annahme")
+TESTKIT.ISTRUE(WalkTo(4.0, -2.5, 600, FALSE) < 0.3, "to the start beside the depot")
+TESTKIT.ISTRUE(WalkTo(4.0, 6.5, 900, TRUE) < 0.3, "along its posts")
+TESTKIT.ISTRUE(LEN(dists) > 60, "camera recorded on " + STR$(LEN(dists)) + " frames")
+TESTKIT.ISTRUE(MIN(dists) >= 3.0, "never pulled in (min " + STR$(MIN(dists)) + " m)")
+TESTKIT.ISTRUE(MAX(dists) <= 4.2, "never further than its normal distance (max " + STR$(MAX(dists)) + " m)")
+TESTKIT.ISTRUE(MAX(elevs) <= 0.6, "never steep (max " + STR$(MAX(elevs)) + " rad)")
+TESTKIT.ISTRUE(MIN(elevs) >= 0.1, "never at the ground (min " + STR$(MIN(elevs)) + " rad)")
+TESTKIT.ISTRUE(thinned > 0, "a post close before the camera is left out (" + STR$(thinned) + " frames)")
+TESTKIT.EQ(EKVIEW.POSTS_SHOWN(){"all"}, 4, "the four canopy posts of the Annahme")
+
+TESTKIT.SUITE("walking through the Annahme")
+dists = []
+elevs = []
+TESTKIT.ISTRUE(WalkTo(2.0, -2.5, 600, FALSE) < 0.3, "to the start in front of the depot")
+TESTKIT.ISTRUE(WalkTo(2.0, 6.5, 900, TRUE) < 0.3, "under its roof and out")
+TESTKIT.ISTRUE(MIN(dists) >= 1.2, "pulled in no closer than 1.2 m (min " + STR$(MIN(dists)) + " m)")
+TESTKIT.ISTRUE(MAX(elevs) <= 0.8, "still not looking steeply down (max " + STR$(MAX(elevs)) + " rad)")
+
+TESTKIT.ISTRUE(WalkTo(2.0, 1.2, 600, FALSE) < 0.3, "back to the middle of the depot")
+WalkTo(2.0, 4.0, 20, FALSE)
+Frames(30)
+DIM mid AS MAP = EKWALK.CAMERA_SEEN()
+PRINT "mid-depot camera "; mid; " posts "; EKVIEW.POSTS_SHOWN()
+DIM mid_stats AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/bot_camera_depot.png"), 1920, 1080)
+TESTKIT.ISTRUE(EKVIEW.POSTS_SHOWN(){"drawn"} >= 2, "under the roof the far posts still stand")
+TESTKIT.ISTRUE(mid{"distance"} >= 1.0, "facing out with the back wall behind: over the shoulder, not inside the back (" + STR$(mid{"distance"}) + " m)")
+TESTKIT.ISTRUE(mid{"elev"} >= 0 ANDALSO mid{"elev"} <= 0.6, "at head height or above, not looking up (" + STR$(mid{"elev"}) + " rad)")
+
+TESTKIT.SUITE("still beside the posts")
+TESTKIT.ISTRUE(WalkTo(4.0, -0.5, 600, FALSE) < 0.3, "back beside the depot")
+WalkTo(4.0, 4.0, 40, FALSE)
+Frames(30)
+DIM stats AS MAP = EKLOOP.SHOOT(SHOT$, 1920, 1080)
+TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "bot_camera.png written")
+TESTKIT.EQ(LEN(stats{"warnings"}), 0, "no warnings")
+SCENE.SET(EKVIEW.CAMERA(), "position", [18.0, 14.0, 22.0])
+SCENE.SET(EKVIEW.CAMERA(), "lookat", [2.0, 0.0, 2.0])
+DIM far_stats AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/bot_camera_far.png"), 480, 270)
+TESTKIT.EQ(EKVIEW.POSTS_SHOWN(){"drawn"}, 4, "from far away every post is drawn again")
+
+
+TESTKIT.SUITE("a belt line is walked across, a machine stops")
+EKECON.EARN([2000000, 0, 0, 0])
+TESTKIT.EQ(EKECON.BUY("up-broom") + EKECON.BUY("up-collector"), "", "collector and belt unlocked")
+DIM belt_v AS INTEGER = EKBUILD.CELL_AT(0, -3.5)[1]
+DIM belt_ids AS ARRAY = EKBUILD.BUILD_LINE("belt", EKBUILD.CELL_AT(-5, 0)[0], belt_v, EKBUILD.CELL_AT(-1, 0)[0], belt_v)
+TESTKIT.ISTRUE(LEN(belt_ids) >= 4, "a belt line across the path (" + STR$(LEN(belt_ids)) + " cells)")
+DIM machine_cell AS ARRAY = EKBUILD.CELL_AT(8.5, -4.5)
+TESTKIT.ISTRUE(EKBUILD.BUILD("collector", machine_cell[0], machine_cell[1], 0) >= 0, "a collector beside it")
+Frames(2)
+TESTKIT.ISTRUE(WalkTo(-3.0, -7.0, 600, FALSE) < 0.3, "to the start before the belt")
+DIM t0 AS INTEGER = EKLOOP.FRAME_NUMBER()
+TESTKIT.ISTRUE(WalkTo(-3.0, -0.5, 600, FALSE) < 0.3, "straight across the belt line")
+DIM t_belt AS INTEGER = EKLOOP.FRAME_NUMBER() - t0
+TESTKIT.ISTRUE(WalkTo(-7.5, -7.0, 600, FALSE) < 0.3, "back, beside the line")
+t0 = EKLOOP.FRAME_NUMBER()
+TESTKIT.ISTRUE(WalkTo(-7.5, -0.5, 600, FALSE) < 0.3, "the same way across, first on flat ground")
+t0 = t_belt - (EKLOOP.FRAME_NUMBER() - t0)
+TESTKIT.ISTRUE(ABS(t0) <= 20, "the belt costs no stop (" + STR$(t0) + " frames more than flat)")
+TESTKIT.ISTRUE(WalkTo(9.0, -9.0, 900, FALSE) < 0.3, "to the start before the collector")
+DIM left AS DOUBLE = WalkTo(9.0, -3.5, 400, FALSE)
+DIM at AS ARRAY = EKWALK.POSE(0){"pos"}
+TESTKIT.ISTRUE(left > 1.0 ANDALSO at[2] < -5.0, "the collector stops the worker (z " + STR$(at[2]) + ", " + STR$(left) + " m short)")
+
+DIM dummy AS INTEGER = TAPE.STOP()
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

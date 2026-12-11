@@ -33,15 +33,33 @@ DIM tiles AS ARRAY = []
 DIM surf_h AS ARRAY = []
 DIM ghost_slot AS ARRAY = []
 DIM surf_ncls AS ARRAY = []
+' cleaned ground stays wet for WET_S seconds and dries to the floor colour;
+' per cell the clock time it was cleaned (-1: dirty or long dry), whether a
+' smear of dirt is drawn on it next to the dirt (smear_k picks the cells by a
+' broad noise, above SMEAR_MIN), and the cells still drying with a flag per cell
+DIM WET_S AS DOUBLE = 4
+DIM DRY_EVERY AS INTEGER = 10
+DIM cleaned_at AS ARRAY = []
+DIM surf_edge AS ARRAY = []
+DIM surf_smear AS ARRAY = []
+DIM smear_k AS ARRAY = []
+DIM drying AS ARRAY = []
+DIM in_drying AS ARRAY = []
+DIM SMEAR_MIN AS DOUBLE = 0.55
+DIM dry_wait AS INTEGER = 0
+DIM wet_rgb AS ARRAY = []
+DIM dry_rgb AS ARRAY = []
 DIM lut_r AS ARRAY = []
 DIM lut_g AS ARRAY = []
 DIM lut_b AS ARRAY = []
 DIM lut_scale AS DOUBLE = 1
 DIM LUT_LEVELS AS INTEGER = 48
 ' The detail picture on the dirt (assets/make_dirt.jdb): one repeat per
-' DETAIL_M metres, its mean brightness DETAIL_MEAN lifted out of the colours.
+' DETAIL_M metres, its mean brightness DETAIL_MEAN lifted out of the colours;
+' the relief picture one repeat per RELIEF_M metres.
 DIM DETAIL_M AS DOUBLE = 0.9
-DIM DETAIL_MEAN AS DOUBLE = 0.947
+DIM DETAIL_MEAN AS DOUBLE = 0.8
+DIM RELIEF_M AS DOUBLE = 2.13
 DIM ghost AS INTEGER = 0
 DIM ghost_geo AS INTEGER = 0
 DIM ghost_pos AS ARRAY = []
@@ -66,16 +84,36 @@ DIM mover_rod AS INTEGER = 0
 DIM spin AS MAP = {}
 DIM static_glows AS ARRAY = []
 
-' status lamps, one instanced mesh per colour: working, idle or starved,
-' blocked (it blinks); lamp rows are [station, x, y, z]
+' status lamps, all in one instanced mesh with a colour and a glow per lamp:
+' working, idle or starved, blocked (it blinks); lamp rows are
+' [station, x, y, z], lamp_tone the colour of each as last drawn
 DIM LAMP_RGB AS ARRAY = [[92, 214, 124], [255, 168, 48], [238, 84, 72]]
 DIM LAMP_GROUP AS ARRAY = [1, 0, 2, 1]
 DIM LAMP_EVERY AS INTEGER = 15
-DIM lamp_mesh AS ARRAY = [0, 0, 0]
-DIM lamp_mat AS ARRAY = [0, 0, 0]
+DIM RED_GLOW AS ARRAY = [1.0, 0.08]
+DIM RED_BODY AS ARRAY = [1.0, 0.6]
+DIM lamp_mesh AS INTEGER = 0
 DIM lamps AS ARRAY = []
+DIM lamp_tone AS ARRAY = []
 DIM lamp_wait AS INTEGER = 0
 DIM lamp_lit AS INTEGER = -1
+
+' the depots' canopy posts in one instanced mesh; a post close to the
+' third-person camera, or in front of it and not much further than the
+' worker, or between the two, is left out
+DIM POST_R AS DOUBLE = 0.07
+DIM POST_NEAR AS DOUBLE = 1.8
+DIM POST_BEYOND AS DOUBLE = 0.8
+DIM POST_SIDE AS DOUBLE = 0.3
+DIM post_mesh AS INTEGER = 0
+DIM posts AS ARRAY = []
+DIM posts_hidden$ AS STRING = "-"
+DIM post_focus AS ARRAY = [0.0, 0.0, 0.0]
+DIM post_thin AS BOOLEAN = FALSE
+DIM POST_STILL AS DOUBLE = 0.05
+DIM post_cam AS ARRAY = [1000000.0, 0.0, 0.0]
+DIM post_seen_focus AS ARRAY = [0.0, 0.0, 0.0]
+DIM post_seen_thin AS BOOLEAN = FALSE
 
 DIM goods_mesh AS ARRAY = [0, 0, 0]
 DIM tiers AS ARRAY = []
@@ -150,6 +188,10 @@ EXPORT SUB BUILD(t AS MAP)
     yard = SCENE.CREATE("mesh", {"name": "yard", "geometry": EKMODEL.GEOMETRY(y, FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "castshadow": TRUE, "receiveshadow": TRUE})
     SCENE.ADD(world, yard)
     static_glows = y{"glows"}
+    posts = y{"posts"} ?? []
+    post_mesh = SCENE.CREATE("mesh", {"name": "posts", "geometry": EKMODEL.POST_GEOMETRY(), "material": EKMODEL.TOON(), "castshadow": TRUE, "receiveshadow": TRUE, "frustumculled": FALSE, "visible": FALSE})
+    SCENE.ADD(world, post_mesh)
+    ShowPosts([], [], FALSE)
     YardColliders()
 
     parts_mesh = SCENE.CREATE("mesh", {"name": "parts", "material": EKMODEL.TOON(), "outline": 1.4, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "castshadow": TRUE, "receiveshadow": TRUE})
@@ -167,12 +209,8 @@ EXPORT SUB BUILD(t AS MAP)
         goods_mesh[k] = SCENE.CREATE("mesh", {"name": "goods" + STR$(k), "geometry": EKMODEL.GOODS_GEOMETRY(k), "material": IIF(k = 0, EKMODEL.TOON(), EKMODEL.TOON_SHINY()), "castshadow": TRUE, "visible": FALSE, "frustumculled": FALSE})
         SCENE.ADD(world, CINT(goods_mesh[k]))
     NEXT k
-    DIM lamp_ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 14, "heightsegments": 8})
-    FOR k = 0 TO 2
-        lamp_mat[k] = SCENE.CREATE("lambert", {"color": LAMP_RGB[k] * 0.5, "emissive": LAMP_RGB[k], "emissiveintensity": 0.8})
-        lamp_mesh[k] = SCENE.CREATE("mesh", {"name": "lamps" + STR$(k), "geometry": lamp_ball, "material": CINT(lamp_mat[k]), "visible": FALSE, "frustumculled": FALSE})
-        SCENE.ADD(world, CINT(lamp_mesh[k]))
-    NEXT k
+    lamp_mesh = SCENE.CREATE("mesh", {"name": "lamps", "geometry": SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 14, "heightsegments": 8}), "material": SCENE.CREATE("lambert", {"color": [128, 128, 128], "emissive": [255, 255, 255], "emissiveintensity": 0.8}), "visible": FALSE, "frustumculled": FALSE})
+    SCENE.ADD(world, lamp_mesh)
 
     preview = SCENE.CREATE("mesh", {"name": "preview", "material": SCENE.CREATE("basic", {"color": [120, 255, 140], "transparent": TRUE, "opacity": 0.45}), "visible": FALSE})
     SCENE.ADD(world, preview)
@@ -244,7 +282,8 @@ ENDFUNC
 ' The colour of every cell from its height and whether a clean cell lies
 ' next to it: no dirt is the dark of the contact shadow (seen only on the
 ' slope down to the floor), a cell at the edge is wet and dark, thin dirt a
-' little darker, thick dirt darker. noise is a factor per cell around 1.
+' little darker, thick dirt darker and richer. noise is a factor per cell
+' around 1.
 ' Answers [r..., g..., b...] as three arrays.
 EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS ARRAY, noise AS ARRAY, edge AS ARRAY) AS ARRAY
     DIM t AS ARRAY = CLAMP(h / top, 0, 1)
@@ -252,7 +291,16 @@ EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS A
     DIM thin AS ARRAY = CLAMP(1 - t / 0.08, 0, 1)
     DIM shade AS ARRAY = (1.0 - 0.38 * t - 0.16 * thin) * (1 - 0.42 * edge) * noise
     DIM keep AS ARRAY = 1 - cover
-    RETURN [CLAMP(shadow[0] * keep + dirt[0] * shade * cover, 0, 255), CLAMP(shadow[1] * keep + dirt[1] * shade * cover, 0, 255), CLAMP(shadow[2] * keep + dirt[2] * shade * cover, 0, 255)]
+    ' thicker dirt is richer: its colour moves away from its grey
+    DIM rich AS ARRAY = 1 + 0.45 * t
+    DIM grey AS DOUBLE = (dirt[0] + dirt[1] + dirt[2]) / 3
+    DIM out AS ARRAY = [[], [], []]
+    DIM ch AS INTEGER = 0
+    FOR ch = 0 TO 2
+        DIM own AS ARRAY = (grey + (dirt[ch] - grey) * rich) * shade
+        out[ch] = CLAMP(shadow[ch] * keep + own * cover, 0, 255)
+    NEXT ch
+    RETURN out
 ENDFUNC
 
 ' The colour of the dirt: the raw materials mixed by their shares.
@@ -422,6 +470,15 @@ SUB BuildSurface()
     lut_b = CLAMP(lut[2] * lift, 0, 255)
     lut_scale = (LUT_LEVELS - 1) / max_h
     surf_h = ZEROS([n])
+    cleaned_at = ZEROS([n]) - 1
+    surf_edge = ZEROS([n])
+    surf_smear = ZEROS([n])
+    smear_k = 0.5 + 0.5 * SIN(fi * 0.83 + fj * 0.31 + 1.3) * SIN(fj * 0.71 - fi * 0.44) + (grain - 0.5) * 0.35
+    drying = []
+    in_drying = ZEROS([n])
+    dry_wait = 0
+    dry_rgb = CLAMP(EKMODEL.FLOOR_RGB() * lift, 0, 255)
+    wet_rgb = CLAMP((EKMODEL.FLOOR_RGB() * 0.4 + dirt_rgb * 0.34) * lift, 0, 255)
     DIM toon AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": atm{"shade"}, "steps": 4, "edge": 0.3})
     IF snowy THEN
         SCENE.SET(toon, "shadecolor", [140, 166, 222])
@@ -431,7 +488,7 @@ SUB BuildSurface()
     IF detail_map$ <> "" THEN
         SCENE.SET(toon, "map", SCENE.CREATE("texture", {"file": detail_map$}))
         IF FILE.EXISTS("assets/dirt_normal.png") THEN
-            SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png")}))
+            SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png"), "repeat": [DETAIL_M / RELIEF_M, DETAIL_M / RELIEF_M], "offset": [0.37, 0.61]}))
             SCENE.SET(toon, "normalscale", 0.8)
         ENDIF
     ENDIF
@@ -480,10 +537,11 @@ SUB UpdateSurface()
     FOR k = 0 TO LEN(rects) - 1
         UpdateRect(rects[k])
     NEXT k
+    DryStep()
 ENDSUB
 
 ' Heights and colours of the cells i0..i1, j0..j1 of r and of the ring
-' around them, whose wet edge may have changed with them.
+' around them, whose wet edge and smear may have changed with them.
 SUB UpdateRect(r AS ARRAY)
     DIM nx AS INTEGER = dims[0]
     DIM nz AS INTEGER = dims[1]
@@ -491,7 +549,7 @@ SUB UpdateRect(r AS ARRAY)
     DIM j0 AS INTEGER = MAX([r[1] - 1, 0])
     DIM i1 AS INTEGER = MIN([r[2] + 1, nx - 1])
     DIM j1 AS INTEGER = MIN([r[3] + 1, nz - 1])
-    ' read one more ring for the neighbours of the edge test
+    ' read one more ring for the neighbours of the edge and smear tests
     DIM ri0 AS INTEGER = MAX([i0 - 1, 0])
     DIM rj0 AS INTEGER = MAX([j0 - 1, 0])
     DIM ri1 AS INTEGER = MIN([i1 + 1, nx - 1])
@@ -512,9 +570,59 @@ SUB UpdateRect(r AS ARRAY)
     DIM hf AS ARRAY = FLATTEN(h)[local]
     DIM ef AS ARRAY = FLATTEN(wet)[local]
     DIM cells AS ARRAY = ii * nz + jj
+    ' a cell that lost its last dirt starts to dry; dirt beside it may smear
+    DIM gone AS ARRAY = hf <= 0.0005
+    IF MAX(gone) > 0 THEN
+        DIM fresh AS ARRAY = FILTER_IDX(gone * (surf_h[cells] > 0.0005))
+        IF LEN(fresh) > 0 THEN
+            DIM new_cells AS ARRAY = cells[fresh]
+            cleaned_at[new_cells] = clock
+            new_cells = new_cells[FILTER_IDX(in_drying[new_cells] = 0)]
+            in_drying[new_cells] = 1
+            drying = APPEND(drying, new_cells)
+        ENDIF
+        cleaned_at[cells] = IIF(gone, cleaned_at[cells], -1)
+        DIM dirt_near AS ARRAY = SHIFT(1 - bare, [1, 0], 0) + SHIFT(1 - bare, [-1, 0], 0) + SHIFT(1 - bare, [0, 1], 0) + SHIFT(1 - bare, [0, -1], 0)
+        surf_smear[cells] = gone * (FLATTEN(dirt_near)[local] > 0) * (smear_k[cells] > SMEAR_MIN)
+    ELSE
+        cleaned_at[cells] = -1
+        surf_smear[cells] = 0
+    ENDIF
     surf_h[cells] = hf
-    DIM q AS ARRAY = CLAMP(INT(hf * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 8 + ef * 4 + surf_ncls[cells]
+    surf_edge[cells] = ef
+    PaintCells(cells, ii, jj, hf)
+    IF ghost <> 0 THEN
+        DIM tg AS ARRAY = target_flat[cells]
+        ghost_pos[ghost_slot[cells]] = IIF(tg > hf / amount_scale, CLAMP(tg * amount_scale, 0, max_h) + 0.01, -0.05)
+        SCENE.SET(ghost_geo, "positions", ghost_pos)
+    ENDIF
+ENDSUB
+
+' The heights and colours of the cells as drawn: dirt by its height level,
+' wet edge and grain class; a smear as the thinnest wet dirt; ground that is
+' drying, a little above the floor, from wet to the floor colour; the rest
+' sunk below the floor.
+SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
+    DIM sm AS ARRAY = surf_smear[cells]
+    DIM any_smear AS BOOLEAN = MAX(sm) > 0
+    DIM q AS ARRAY = CLAMP(INT(hf * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 8 + surf_edge[cells] * 4 + surf_ncls[cells]
     DIM ys AS ARRAY = SURFACE_Y(hf)
+    IF any_smear THEN
+        q = IIF(sm > 0, 8 + 4 + surf_ncls[cells], q)
+        ys = IIF(sm > 0, LIP * 0.4, ys)
+    ENDIF
+    DIM cr AS ARRAY = lut_r[q]
+    DIM cg AS ARRAY = lut_g[q]
+    DIM cb AS ARRAY = lut_b[q]
+    DIM at AS ARRAY = cleaned_at[cells]
+    IF MAX(at) >= 0 THEN
+        DIM wetk AS ARRAY = (at >= 0) * CLAMP(1 - (clock - at) / WET_S, 0, 1) * (hf <= 0.0005) * (sm = 0)
+        DIM wet_now AS ARRAY = wetk > 0
+        ys = IIF(wet_now, 0.004, ys)
+        cr = IIF(wet_now, dry_rgb[0] + (wet_rgb[0] - dry_rgb[0]) * wetk, cr)
+        cg = IIF(wet_now, dry_rgb[1] + (wet_rgb[1] - dry_rgb[1]) * wetk, cg)
+        cb = IIF(wet_now, dry_rgb[2] + (wet_rgb[2] - dry_rgb[2]) * wetk, cb)
+    ENDIF
     DIM t AS INTEGER = 0
     FOR t = 0 TO LEN(tiles) - 1
         DIM tile AS MAP = tiles[t]
@@ -523,11 +631,10 @@ SUB UpdateRect(r AS ARRAY)
             DIM v AS ARRAY = (ii[pick] + 1 - tile{"a0"}) * tile{"d"} + jj[pick] + 1
             DIM p AS ARRAY = tile{"p"}
             DIM c AS ARRAY = tile{"c"}
-            DIM qp AS ARRAY = q[pick]
             p[v * 3 + 1] = ys[pick]
-            c[v * 3] = lut_r[qp]
-            c[v * 3 + 1] = lut_g[qp]
-            c[v * 3 + 2] = lut_b[qp]
+            c[v * 3] = cr[pick]
+            c[v * 3 + 1] = cg[pick]
+            c[v * 3 + 2] = cb[pick]
             SCENE.SET(tile{"geo"}, "positions", p)
             SCENE.SET(tile{"geo"}, "colors", c)
             tile{"p"} = p
@@ -535,12 +642,53 @@ SUB UpdateRect(r AS ARRAY)
             tiles[t] = tile
         ENDIF
     NEXT t
-    IF ghost <> 0 THEN
-        DIM tg AS ARRAY = target_flat[cells]
-        ghost_pos[ghost_slot[cells]] = IIF(tg > hf / amount_scale, CLAMP(tg * amount_scale, 0, max_h) + 0.01, -0.05)
-        SCENE.SET(ghost_geo, "positions", ghost_pos)
-    ENDIF
 ENDSUB
+
+' Ground that is drying is painted again every DRY_EVERY frames until it is
+' dry.
+SUB DryStep()
+    IF LEN(drying) = 0 THEN EXITSUB
+    dry_wait = dry_wait - 1
+    IF dry_wait > 0 THEN EXITSUB
+    dry_wait = DRY_EVERY
+    PaintCells(drying, INT(drying / dims[1]), drying MOD dims[1], surf_h[drying])
+    DIM at AS ARRAY = cleaned_at[drying]
+    DIM still AS ARRAY = (at >= 0) * (clock - at < WET_S)
+    DIM done_idx AS ARRAY = FILTER_IDX(still = 0)
+    IF LEN(done_idx) > 0 THEN in_drying[drying[done_idx]] = 0
+    drying = drying[FILTER_IDX(still)]
+ENDSUB
+
+' The cell i, j of the field as drawn: "wet" from 1 (just cleaned) to 0
+' (dry), "smear" whether dirt is smeared onto it, "drying" whether it is
+' still repainted as it dries.
+EXPORT FUNC SURFACE_CELL(i AS INTEGER, j AS INTEGER) AS MAP
+    DIM c AS INTEGER = i * dims[1] + j
+    DIM at AS DOUBLE = cleaned_at[c]
+    DIM wet AS DOUBLE = 0
+    IF at >= 0 ANDALSO surf_h[c] <= 0.0005 ANDALSO surf_smear[c] = 0 THEN wet = CLAMP(1 - (clock - at) / WET_S, 0, 1)
+    RETURN {"wet": wet, "smear": surf_smear[c] > 0, "drying": in_drying[c] > 0}
+ENDFUNC
+
+' The cells with a smear of dirt, as i * rows + j.
+EXPORT FUNC SMEAR_CELLS() AS ARRAY
+    RETURN FILTER_IDX(surf_smear > 0)
+ENDFUNC
+
+' How many cells are still drying.
+EXPORT FUNC DRYING() AS INTEGER
+    RETURN LEN(drying)
+ENDFUNC
+
+' One drying step as the frame takes it, for timing it.
+EXPORT SUB DRY_STEP()
+    DryStep()
+ENDSUB
+
+' Seconds a cleaned cell stays wet, and frames between two drying repaints.
+EXPORT FUNC WET_TIMES() AS MAP
+    RETURN {"wet_s": WET_S, "every": DRY_EVERY}
+ENDFUNC
 
 ' ---------------------------------------------------------------- parts
 
@@ -616,7 +764,8 @@ SUB RefreshParts()
         SCENE.SET(parts_mesh, "visible", FALSE)
     ENDIF
     IF old <> 0 THEN SCENE.FREE(old)
-    ' one static box per part keeps the figures out
+    ' one static box per part: a machine keeps the figures out, a belt is a
+    ' deck at its own height that they step onto and walk across
     FOR k = 0 TO LEN(colliders) - 1
         PHYSICS.FREE(CINT(colliders[k]))
     NEXT k
@@ -629,7 +778,7 @@ SUB RefreshParts()
             sx = size[1]
             sz = size[0]
         ENDIF
-        DIM tall AS DOUBLE = IIF(places[k]{"kind"} = "belt", 0.6, 1.4)
+        DIM tall AS DOUBLE = IIF(places[k]{"kind"} = "belt", EKMODEL.BELT_HEIGHT(), 1.4)
         DIM node AS INTEGER = SCENE.CREATE("group", {"position": [places[k]{"x"}, tall / 2, places[k]{"z"}]})
         colliders[k] = PHYSICS.BODY(node, {"motion": "static", "size": [sx * 0.96, tall, sz * 0.96]})
     NEXT k
@@ -798,48 +947,74 @@ ENDSUB
 
 
 ' The lamps take the factory's states every LAMP_EVERY frames; a blocked
-' lamp blinks at 2 Hz.
+' lamp blinks at 2 Hz by its glow.
 SUB UpdateLamps()
     DIM lit AS INTEGER = INT(clock * 4) MOD 2
-    IF lit <> lamp_lit THEN
-        lamp_lit = lit
-        SCENE.SET(CINT(lamp_mat[2]), "emissiveintensity", IIF(lit = 0, 1.0, 0.08))
-        SCENE.SET(CINT(lamp_mat[2]), "color", IIF(lit = 0, LAMP_RGB[2] * 0.5, LAMP_RGB[2] * 0.3))
-    ENDIF
     lamp_wait = lamp_wait - 1
-    IF lamp_wait > 0 THEN EXITSUB
-    lamp_wait = LAMP_EVERY
-    DIM code AS MAP = {}
-    DIM row AS VARIANT
-    FOR EACH row IN EKFAB.LAMPS()
-        code{STR$(row[0])} = row[1]
-    NEXT row
-    DIM rows AS ARRAY = [[], [], []]
-    DIM k AS INTEGER = 0
-    FOR k = 0 TO LEN(lamps) - 1
-        DIM lp AS ARRAY = lamps[k]
-        DIM g AS INTEGER = LAMP_GROUP[CLAMP(code{STR$(lp[0])} ?? 0, 0, 3)]
-        rows[g] = APPEND(rows[g], [lp[1], lp[2], lp[3], 0, 0, 0, 0.22, 0.22, 0.22])
-    NEXT k
-    FOR k = 0 TO 2
-        IF LEN(rows[k]) = 0 THEN
-            SCENE.SET(CINT(lamp_mesh[k]), "visible", FALSE)
-        ELSE
-            SCENE.SET(CINT(lamp_mesh[k]), "instances", rows[k])
-            SCENE.SET(CINT(lamp_mesh[k]), "visible", TRUE)
+    IF lamp_wait <= 0 THEN
+        lamp_wait = LAMP_EVERY
+        DIM code AS MAP = {}
+        DIM row AS VARIANT
+        FOR EACH row IN EKFAB.LAMPS()
+            code{STR$(row[0])} = row[1]
+        NEXT row
+        DIM n AS INTEGER = LEN(lamps)
+        IF n = 0 THEN
+            lamp_tone = []
+            SCENE.SET(lamp_mesh, "visible", FALSE)
+            EXITSUB
         ENDIF
-    NEXT k
+        DIM rows AS ARRAY = ZEROS([n * 9])
+        lamp_tone = ZEROS([n])
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO n - 1
+            DIM lp AS ARRAY = lamps[k]
+            lamp_tone[k] = LAMP_GROUP[CLAMP(code{STR$(lp[0])} ?? 0, 0, 3)]
+            rows[k * 9] = lp[1]
+            rows[k * 9 + 1] = lp[2]
+            rows[k * 9 + 2] = lp[3]
+            rows[k * 9 + 6] = 0.22
+            rows[k * 9 + 7] = 0.22
+            rows[k * 9 + 8] = 0.22
+        NEXT k
+        SCENE.SET(lamp_mesh, "instances", rows)
+        SCENE.SET(lamp_mesh, "visible", TRUE)
+        lamp_lit = -1
+    ENDIF
+    IF lit <> lamp_lit ANDALSO LEN(lamp_tone) > 0 THEN
+        lamp_lit = lit
+        SCENE.SET(lamp_mesh, "instanceemissive", FLATTEN(LampColors(RED_GLOW[lit])))
+        SCENE.SET(lamp_mesh, "instancecolors", FLATTEN(LampColors(RED_BODY[lit])))
+    ENDIF
 ENDSUB
 
+' The colour of each lamp, rows of three; the blocked ones times red.
+FUNC LampColors(red AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(lamp_tone) - 1
+        DIM g AS INTEGER = lamp_tone[k]
+        out = APPEND(out, [LAMP_RGB[g] * IIF(g = 2, red, 1)])
+    NEXT k
+    RETURN out
+ENDFUNC
+
 ' The lamps as drawn: per colour (working, idle or starved, blocked) the
-' number of lamps, and whether the blocked colour is lit in this moment.
+' number of lamps, whether the blocked ones are lit in this moment, and the
+' glow of the first blocked lamp as a share of its full red, read back from
+' the mesh.
 EXPORT FUNC LAMPS_SHOWN() AS MAP
     DIM n AS ARRAY = [0, 0, 0]
+    DIM glow AS DOUBLE = 0
     DIM k AS INTEGER = 0
-    FOR k = 0 TO 2
-        IF SCENE.GET(CINT(lamp_mesh[k]), "visible") THEN n[k] = INT(LEN(SCENE.GET(CINT(lamp_mesh[k]), "instances")) / 9)
-    NEXT k
-    RETURN {"counts": n, "red_lit": lamp_lit = 0, "red_glow": SCENE.GET(CINT(lamp_mat[2]), "emissiveintensity")}
+    IF SCENE.GET(lamp_mesh, "visible") THEN
+        DIM em AS ARRAY = SCENE.GET(lamp_mesh, "instanceemissive")
+        FOR k = 0 TO LEN(lamp_tone) - 1
+            n[lamp_tone[k]] = n[lamp_tone[k]] + 1
+            IF lamp_tone[k] = 2 ANDALSO n[2] = 1 ANDALSO LEN(em) > k * 3 THEN glow = em[k * 3] / LAMP_RGB[2][0]
+        NEXT k
+    ENDIF
+    RETURN {"counts": n, "red_lit": lamp_lit = 0, "red_glow": glow, "meshes": 1}
 ENDFUNC
 SUB UpdateGoods()
     DIM g AS ARRAY = EKFAB.GOODS()
@@ -892,6 +1067,72 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- frame
 
+
+' The canopy posts, without those near the camera at cam or on the ground
+' line from it to the worker at focus; all of them when `thin` is off. The
+' instances are written again only when that set changes.
+SUB ShowPosts(cam AS ARRAY, focus AS ARRAY, thin AS BOOLEAN)
+    DIM n AS INTEGER = LEN(posts)
+    IF n = 0 THEN EXITSUB
+    DIM keep AS ARRAY = ONES([n])
+    DIM k AS INTEGER = 0
+    DIM lx AS DOUBLE = 0
+    DIM lz AS DOUBLE = 0
+    DIM ll AS DOUBLE = 1
+    IF thin THEN
+        lx = focus[0] - cam[0]
+        lz = focus[2] - cam[2]
+        ll = MAX([lx * lx + lz * lz, 0.000001])
+        IF ll > 25 THEN thin = FALSE
+    ENDIF
+    IF thin THEN
+        FOR k = 0 TO n - 1
+            DIM px AS DOUBLE = posts[k][0] - cam[0]
+            DIM pz AS DOUBLE = posts[k][2] - cam[2]
+            DIM along AS DOUBLE = (px * lx + pz * lz) / ll
+            DIM sx AS DOUBLE = px - lx * along
+            DIM sz AS DOUBLE = pz - lz * along
+            IF px * px + pz * pz < POST_NEAR * POST_NEAR THEN keep[k] = 0
+            IF along > 0 ANDALSO px * px + pz * pz < ll + POST_BEYOND * (2 * SQR(ll) + POST_BEYOND) THEN keep[k] = 0
+            IF along > 0 ANDALSO along < 0.85 ANDALSO sx * sx + sz * sz < POST_SIDE * POST_SIDE THEN keep[k] = 0
+        NEXT k
+    ENDIF
+    DIM key$ AS STRING = JOIN(keep, "")
+    IF key$ = posts_hidden$ THEN EXITSUB
+    posts_hidden$ = key$
+    DIM rows AS ARRAY = []
+    FOR k = 0 TO n - 1
+        IF keep[k] THEN rows = APPEND(rows, [posts[k][0], posts[k][1], posts[k][2], 0, 0, 0, POST_R, posts[k][3], POST_R])
+    NEXT k
+    IF LEN(rows) = 0 THEN
+        SCENE.SET(post_mesh, "visible", FALSE)
+    ELSE
+        SCENE.SET(post_mesh, "instances", FLATTEN(rows))
+        SCENE.SET(post_mesh, "visible", TRUE)
+    ENDIF
+ENDSUB
+
+' The canopy posts again for where the camera stands now, once it or the
+' worker moved more than POST_STILL metres since the last fit; also before a
+' picture taken from a camera placed after the last frame.
+EXPORT SUB FIT_POSTS()
+    DIM cam AS ARRAY = SCENE.GET(eye, "position")
+    DIM moved AS ARRAY = cam - post_cam
+    DIM walked AS ARRAY = post_focus - post_seen_focus
+    IF post_thin = post_seen_thin ANDALSO DOT(moved, moved) < POST_STILL * POST_STILL ANDALSO DOT(walked, walked) < POST_STILL * POST_STILL THEN EXITSUB
+    post_cam = cam
+    post_seen_focus = post_focus + 0
+    post_seen_thin = post_thin
+    ShowPosts(cam, post_focus, post_thin)
+ENDSUB
+
+' How many canopy posts are drawn, and how many there are.
+EXPORT FUNC POSTS_SHOWN() AS MAP
+    DIM drawn AS INTEGER = 0
+    IF LEN(posts) > 0 ANDALSO SCENE.GET(post_mesh, "visible") THEN drawn = INT(LEN(SCENE.GET(post_mesh, "instances")) / 9)
+    RETURN {"drawn": drawn, "all": LEN(posts)}
+ENDFUNC
+
 EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     clock = clock + dt
     UpdateSurface()
@@ -902,6 +1143,11 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     DIM ui AS MAP = view{"ui"} ?? {}
     DIM aim AS MAP = view{"aim"} ?? {"hit": FALSE}
     DIM building AS BOOLEAN = ui{"build_mode"} ?? FALSE
+    IF MAP.EXISTS(view, "focus") THEN
+        post_focus = view{"focus"}
+        post_thin = (ui{"view"} ?? "worker") <> "tool"
+        FIT_POSTS()
+    ENDIF
     SCENE.SET(grid, "visible", building)
     ' the aim ring shows the reach of the tool on the ground
     DIM show_ring AS BOOLEAN = (aim{"hit"} ?? FALSE) ANDALSO NOT building

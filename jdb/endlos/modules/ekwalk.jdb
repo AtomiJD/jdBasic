@@ -53,6 +53,7 @@ DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
 DIM first_tip AS ARRAY = [0.0, 0.0, 0.0]
+DIM cam_seen AS MAP = {"distance": 0.0, "elev": 0.0}
 DIM first_arm AS INTEGER = 0
 DIM ray_from AS ARRAY = [0, 5, 10]
 
@@ -330,28 +331,45 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     DIM head AS ARRAY = [pos[0], pos[1] + 1.5, pos[2]]
     ' the camera rises as the player looks down, and stays behind the worker
     DIM dist AS DOUBLE = 3.6
-    DIM elev AS DOUBLE = CLAMP(0.3 - pitch * 0.62, 0.12, 1.1)
+    DIM elev AS DOUBLE = CLAMP(0.3 - pitch * 0.5, 0.12, 0.55)
     DIM want AS ARRAY = head - [fx, 0, fz] * (dist * COS(elev)) + [0, dist * SIN(elev), 0] + [rx, 0, rz] * 0.62
     DIM chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * 0.3
-    DIM room AS DOUBLE = EKVIEW.ROOM(chest, want)
-    ' blocked close behind (a wall, a roof): look over it from higher up
-    DIM steeper AS DOUBLE = elev
-    DO WHILE room < 0.5 ANDALSO steeper < 1.1
-        steeper = MIN([steeper + 0.45, 1.1])
-        DIM up_want AS ARRAY = head - [fx, 0, fz] * (dist * COS(steeper)) + [0, dist * SIN(steeper), 0] + [rx, 0, rz] * 0.62
-        DIM up_room AS DOUBLE = EKVIEW.ROOM(chest, up_want)
-        IF up_room > room THEN
-            want = up_want
-            room = up_room
-        ENDIF
-    LOOP
-    want = chest + (want - chest) * room
+    ' pull in only when the view is blocked along its whole width: a post or
+    ' a rail that one of the side rays passes is left in the picture. When
+    ' blocked (a roof, a wall), a flatter place and the other shoulder are
+    ' tried first and the one with the most room is kept
+    DIM side AS ARRAY = [rx, 0, rz] * 0.35
+    DIM room AS DOUBLE = Room3(chest, want, side)
+    IF room < 0.9 THEN
+        DIM tries AS ARRAY = [[0.12, 0.62], [elev, -0.62], [0.12, -0.62]]
+        DIM t AS VARIANT
+        FOR EACH t IN tries
+            DIM alt AS ARRAY = head - [fx, 0, fz] * (dist * COS(t[0])) + [0, dist * SIN(t[0]), 0] + [rx, 0, rz] * t[1]
+            DIM alt_room AS DOUBLE = Room3(chest, alt, side)
+            IF alt_room > room + 0.1 THEN
+                want = alt
+                room = alt_room
+            ENDIF
+        NEXT t
+    ENDIF
+    ' with less than 1.5 m left, a close place over the right shoulder at
+    ' head height instead of one behind the back
+    IF room * dist < 1.5 THEN
+        DIM shoulder AS ARRAY = head + [rx, 0, rz] * 0.55 + [0, 0.22, 0]
+        DIM close AS ARRAY = shoulder - [fx, 0, fz] * 1.2
+        want = shoulder + (close - shoulder) * MAX([EKVIEW.ROOM(shoulder, close) - 0.08, 0])
+        room = 1
+    ENDIF
+    IF room < 1 THEN want = chest + (want - chest) * room
     IF want[1] < 0.6 THEN want[1] = 0.6
     DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
     DIM share AS DOUBLE = 1 - EXP(-dt * 9)
     IF snap THEN share = 1
     cam_pos = cam_pos + (want - cam_pos) * share
     cam_look = cam_look + (aim_at - cam_look) * share
+    DIM off AS ARRAY = cam_pos - head
+    DIM off_d AS DOUBLE = SQR(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
+    cam_seen = {"distance": off_d, "elev": ASIN(CLAMP(off[1] / MAX([off_d, 0.000001]), -1, 1))}
     SCENE.SET(eye, "position", cam_pos)
     SCENE.SET(eye, "lookat", cam_look)
 ENDSUB
@@ -493,6 +511,20 @@ ENDFUNC
 ' The first-person tool and arm nodes, [tool, arm].
 EXPORT FUNC FIRST_NODES() AS ARRAY
     RETURN [first_tool, first_arm]
+ENDFUNC
+
+' The third-person camera as last placed: {"distance" from the head,
+' "elev" above it in radians}.
+EXPORT FUNC CAMERA_SEEN() AS MAP
+    RETURN {"distance": cam_seen{"distance"}, "elev": cam_seen{"elev"}}
+ENDFUNC
+
+' The share of the way from a to b that is free, the best of three rays
+' side by side.
+FUNC Room3(a AS ARRAY, b AS ARRAY, side AS ARRAY) AS DOUBLE
+    DIM mid AS DOUBLE = EKVIEW.ROOM(a, b)
+    IF mid >= 1 THEN RETURN mid
+    RETURN MAX([mid, EKVIEW.ROOM(a + side, b + side), EKVIEW.ROOM(a - side, b - side)])
 ENDFUNC
 
 ' How far from the feet, along the ground, the tool of player p reaches:
