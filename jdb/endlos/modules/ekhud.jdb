@@ -14,7 +14,9 @@
 '                             "aim" (the ground aim held within reach, as
 '                             EKVIEW.AIM_WITHIN gives it) for the aim card, with
 '                             "sx", "sy" (its screen point, -1..1, y up) for
-'                             the crosshair outside the tool view;
+'                             the crosshair outside the tool view, "shown"
+'                             (FALSE: the point is off the screen) and
+'                             "in_reach" (FALSE: the crosshair is dimmed);
 '                             while paused the overlay stands still
 '   EKHUD.TOAST(title$, lines)   a payment; lines: [{"material", "count", "value", "earned"}]
 '   EKHUD.POSE(p)             fixes "shop", "complete", "pause", "pause_cursor",
@@ -65,6 +67,7 @@ IMPORT EKFAB
 IMPORT EKBUILD
 IMPORT EKWALK
 IMPORT EKVIEW
+IMPORT EKTOOL
 
 DIM WORDS AS MAP = { _
     "per_min": "/min", _
@@ -255,6 +258,9 @@ DIM end_age AS DOUBLE = 0
 DIM cross_on AS INTEGER = TRUE
 DIM cross_drawn AS INTEGER = FALSE
 DIM cross_at AS ARRAY = [0.0, 0.0]
+DIM cross_dim AS INTEGER = FALSE
+' How far a crosshair beyond reach fades towards the dark outline.
+DIM CROSS_FADE AS DOUBLE = 0.55
 
 ' The card of the part under the crosshair: its station, and how long ago
 ' the aim last met it (the card stays CARD_LINGER s after the aim leaves).
@@ -592,6 +598,7 @@ EXPORT SUB INIT(eye AS INTEGER, t AS MAP, picture_aspect AS DOUBLE, fov AS DOUBL
     cross_on = TRUE
     cross_drawn = FALSE
     cross_at = [0.0, 0.0]
+    cross_dim = FALSE
     aspect = picture_aspect
     nm = LEN(t{"materials"})
     currency$ = "€"
@@ -1280,7 +1287,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, state AS MAP)
     Overview(overview_open ANDALSO NOT over ANDALSO NOT building)
     AimCard(tick_dt, NOT over ANDALSO NOT building ANDALSO NOT overview_open, state)
     DIM at AS ARRAY = CrossAt(state)
-    DrawCrosshair(cross_on ANDALSO at[2] > 0 ANDALSO NOT (shop_open ORELSE complete ORELSE paused), at[0], at[1])
+    DrawCrosshair(cross_on ANDALSO at[2] > 0 ANDALSO NOT (shop_open ORELSE complete ORELSE paused), at[0], at[1], at[3] > 0)
     IF paused THEN
         HideShop()
         HideEnd()
@@ -1570,12 +1577,11 @@ FUNC LookedAt(state AS MAP) AS INTEGER
     IF TYPEOF(state{"aim"}) = "OBJECT" THEN ground = state{"aim"}
     DIM ray AS MAP = {}
     DIM me AS ARRAY = []
-    DIM reach AS DOUBLE = 0
+    DIM reach AS DOUBLE = EKTOOL.REACH(0)
     DIM seeing AS INTEGER = TRUE
     TRY
         ray = EKWALK.EYE_RAY()
         me = EKWALK.POSE(0){"pos"}
-        reach = MIN([(EKCMD.PLAYER(0){"tool"}{"reach"} ?? 3) * 0.9, EKWALK.ARM_REACH(0)])
         IF MAP.SIZE(ground) = 0 THEN ground = EKVIEW.AIM_WITHIN(EKVIEW.AIM(ray{"origin"}, ray{"direction"}), me, reach)
     CATCH
         seeing = FALSE
@@ -1888,21 +1894,27 @@ SUB Toasts(dt AS DOUBLE)
 ENDSUB
 
 ' Where the crosshair stands in overlay units (x across -aspect..aspect, y
-' -1..1, 0 at the centre), and whether the aim allows it: in the third-person
-' views at the screen point of the aim hit when the aim carries one ("sx",
-' "sy" from -1 to 1, y up, as the view projects it) and hidden while the aim
-' meets nothing; in the tool view, or without that point, at the centre.
+' -1..1, 0 at the centre), whether it shows and whether it is dimmed:
+' [x, y, shown, dimmed]. In the third-person views it stands on the screen
+' point of the aim hit when the aim carries one ("sx", "sy" from -1 to 1,
+' y up, as the view projects it), hidden while the aim meets nothing or its
+' point is off the screen ("shown" FALSE); in the tool view, or without that
+' point, at the centre. Dimmed while the aim is beyond the tool's reach
+' ("in_reach" FALSE).
 FUNC CrossAt(state AS MAP) AS ARRAY
     DIM a AS VARIANT = state{"aim"} ?? {}
-    IF (state{"view"} ?? "worker") = "tool" ORELSE TYPEOF(a) <> "OBJECT" THEN RETURN [0.0, 0.0, 1.0]
-    IF NOT (MAP.EXISTS(a, "sx") ANDALSO MAP.EXISTS(a, "sy")) THEN RETURN [0.0, 0.0, 1.0]
-    IF NOT (a{"hit"} ?? FALSE) THEN RETURN [0.0, 0.0, 0.0]
-    RETURN [CLAMP(a{"sx"}, -1, 1) * aspect, CLAMP(a{"sy"}, -1, 1) + 0.0, 1.0]
+    IF TYPEOF(a) <> "OBJECT" THEN RETURN [0.0, 0.0, 1.0, 0.0]
+    DIM dim_it AS DOUBLE = IIF(a{"in_reach"} ?? TRUE, 0.0, 1.0)
+    IF (state{"view"} ?? "worker") = "tool" THEN RETURN [0.0, 0.0, 1.0, dim_it]
+    IF NOT (MAP.EXISTS(a, "sx") ANDALSO MAP.EXISTS(a, "sy")) THEN RETURN [0.0, 0.0, 1.0, dim_it]
+    IF NOT (a{"hit"} ?? FALSE) ORELSE NOT (a{"shown"} ?? TRUE) THEN RETURN [0.0, 0.0, 0.0, dim_it]
+    RETURN [CLAMP(a{"sx"}, -1, 1) * aspect, CLAMP(a{"sy"}, -1, 1) + 0.0, 1.0, dim_it]
 ENDFUNC
 
-SUB DrawCrosshair(shown AS INTEGER, cx AS DOUBLE, cy AS DOUBLE)
+SUB DrawCrosshair(shown AS INTEGER, cx AS DOUBLE, cy AS DOUBLE, dimmed AS INTEGER)
     cross_drawn = shown
     cross_at = [cx, cy]
+    cross_dim = dimmed
     IF NOT shown THEN
         DIM k AS INTEGER = 0
         FOR k = 0 TO 9
@@ -1910,16 +1922,18 @@ SUB DrawCrosshair(shown AS INTEGER, cx AS DOUBLE, cy AS DOUBLE)
         NEXT k
         EXITSUB
     ENDIF
+    DIM ink_c AS ARRAY = IIF(dimmed, Mix(INK, INK_DARK, CROSS_FADE), INK)
+    DIM gold_c AS ARRAY = IIF(dimmed, Mix(GOLD, INK_DARK, CROSS_FADE), GOLD)
     Box("cross5", cx - 0.0095, cy + 0.0085, cx + 0.0095, cy + 0.0435, Z_BAR, INK_DARK)
     Box("cross6", cx - 0.0095, cy - 0.0435, cx + 0.0095, cy - 0.0085, Z_BAR, INK_DARK)
     Box("cross7", cx - 0.0435, cy - 0.0095, cx - 0.0085, cy + 0.0095, Z_BAR, INK_DARK)
     Box("cross8", cx + 0.0085, cy - 0.0095, cx + 0.0435, cy + 0.0095, Z_BAR, INK_DARK)
     Box("cross9", cx - 0.0095, cy - 0.0095, cx + 0.0095, cy + 0.0095, Z_BAR, INK_DARK)
-    Box("cross0", cx - 0.004, cy + 0.014, cx + 0.004, cy + 0.038, Z_MARK, INK)
-    Box("cross1", cx - 0.004, cy - 0.038, cx + 0.004, cy - 0.014, Z_MARK, INK)
-    Box("cross2", cx - 0.038, cy - 0.004, cx - 0.014, cy + 0.004, Z_MARK, INK)
-    Box("cross3", cx + 0.014, cy - 0.004, cx + 0.038, cy + 0.004, Z_MARK, INK)
-    Box("cross4", cx - 0.004, cy - 0.004, cx + 0.004, cy + 0.004, Z_MARK, GOLD)
+    Box("cross0", cx - 0.004, cy + 0.014, cx + 0.004, cy + 0.038, Z_MARK, ink_c)
+    Box("cross1", cx - 0.004, cy - 0.038, cx + 0.004, cy - 0.014, Z_MARK, ink_c)
+    Box("cross2", cx - 0.038, cy - 0.004, cx - 0.014, cy + 0.004, Z_MARK, ink_c)
+    Box("cross3", cx + 0.014, cy - 0.004, cx + 0.038, cy + 0.004, Z_MARK, ink_c)
+    Box("cross4", cx - 0.004, cy - 0.004, cx + 0.004, cy + 0.004, Z_MARK, gold_c)
 ENDSUB
 
 ' ------------------------------------------------------------ workshop
@@ -2296,14 +2310,14 @@ ENDSUB
 
 ' Where the tweens of the overlay stand: the money shown, the age of the
 ' float, of each message, of the pulse and of the end screen; the station
-' whose card shows (-1 for none); whether the crosshair is drawn and where (overlay units).
+' whose card shows (-1 for none); whether the crosshair is drawn, where (overlay units) and whether dimmed.
 EXPORT FUNC TWEENS() AS MAP
     DIM ages AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(toasts) - 1
         ages = APPEND(ages, toasts[k]{"age"})
     NEXT k
-    RETURN {"money": shown_money, "float_age": float_age, "toast_ages": ages, "pulse_age": pulse_age, "end_age": end_age, "card": IIF(card_age <= CARD_LINGER, card_station, -1), "crosshair": cross_drawn, "crosshair_at": cross_at + 0.0}
+    RETURN {"money": shown_money, "float_age": float_age, "toast_ages": ages, "pulse_age": pulse_age, "end_age": end_age, "card": IIF(card_age <= CARD_LINGER, card_station, -1), "crosshair": cross_drawn, "crosshair_at": cross_at + 0.0, "crosshair_dim": cross_dim}
 ENDFUNC
 
 EXPORT SUB SHOW(shown AS BOOLEAN)
