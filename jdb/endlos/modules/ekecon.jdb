@@ -21,8 +21,9 @@
 ' BUY refuses with "unknown", "owned", "requires <id>" or "price", in that
 ' order, and a refused BUY or PAY changes nothing. Every getter answers a
 ' copy. Money is paid from units (EARN), credited back for removed parts
-' (REFUND) and spent (PAY, BUY); STATS keeps the three apart and the units
-' delivered per material.
+' (REFUND) and spent (PAY, BUY); the world starts with economy.start_money,
+' booked as "start". STATS keeps the four apart and the units delivered per
+' material.
 
 EXPORT MODULE EKECON
 IMPORT EKTASK
@@ -33,6 +34,7 @@ DIM world AS MAP = {}
 DIM values AS ARRAY = []
 DIM mat_ids AS ARRAY = []
 DIM money AS DOUBLE = 0
+DIM start AS DOUBLE = 0
 DIM earned AS DOUBLE = 0
 DIM spent AS DOUBLE = 0
 DIM refunded AS DOUBLE = 0
@@ -44,7 +46,8 @@ EXPORT SUB INIT(t AS MAP, slots AS INTEGER = 4)
     world = EKTASK.DERIVE_VALUES({"materials": t{"materials"}, "parts": t{"parts"} ?? [], "upgrades": t{"upgrades"} ?? [], "economy": t{"economy"} ?? {"tier_bonus": 1.5}, "tool": t{"tool"}})
     PLAYER_SLOTS = MAX([1, slots])
     DIM nm AS INTEGER = LEN(world{"materials"})
-    money = 0
+    start = (t{"economy"} ?? {}){"start_money"} ?? 0
+    money = start
     earned = 0
     spent = 0
     refunded = 0
@@ -233,11 +236,11 @@ ENDSUB
 ' --- state ---
 
 EXPORT FUNC STATS() AS MAP
-    RETURN {"earned": earned, "spent": spent, "refunded": refunded, "delivered": delivered + 0.0}
+    RETURN {"start": start, "earned": earned, "spent": spent, "refunded": refunded, "delivered": delivered + 0.0}
 ENDFUNC
 
 EXPORT FUNC SNAPSHOT() AS MAP
-    RETURN Copy({"world": world, "money": money, "earned": earned, "spent": spent, "refunded": refunded, _
+    RETURN Copy({"world": world, "money": money, "start": start, "earned": earned, "spent": spent, "refunded": refunded, _
         "delivered": delivered, "owned": owned, "players": players, "slots": PLAYER_SLOTS})
 ENDFUNC
 
@@ -245,6 +248,7 @@ EXPORT SUB RESTORE(s AS MAP)
     DIM c AS MAP = Copy(s)
     world = c{"world"}
     money = c{"money"}
+    start = c{"start"} ?? 0
     earned = c{"earned"}
     spent = c{"spent"}
     refunded = c{"refunded"}

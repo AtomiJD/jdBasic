@@ -87,4 +87,14 @@ NEXT k
 r = Check("tests/taskcheck/w_stroke.json")
 TESTKIT.ISTRUE(Has(r, "tool after all upgrades: capacity 3 is less than one stroke"), "w_stroke: the tool after all upgrades is checked too")
 
+TESTKIT.SUITE("start money")
+r = Check("tasks/check-b.json")
+TESTKIT.ISTRUE(Has(r, "money at minute 0:       0.00"), "check-b starts with no money")
+r = Check("tests/taskcheck/ok/start_money.json")
+TESTKIT.EQ(r{"exit_code"}, 0, "check-b with 60 start money exits 0")
+TESTKIT.ISTRUE(Has(r, "money at minute 0:      60.00"), "and starts with 60")
+TESTKIT.ISTRUE(Has(r, "up-spade at 0.0 min"), "the spade is bought before the first trip")
+TESTKIT.ISTRUE(Has(r, "15.0 min, 44 trips"), "which saves time against 17.4 min")
+TESTKIT.ISTRUE(Has(r, "15        15   from the start money"), "the tree says the start money pays the spade")
+
 PRINT TESTKIT.REPORT()

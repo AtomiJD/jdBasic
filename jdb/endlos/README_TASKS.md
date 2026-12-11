@@ -69,7 +69,7 @@ missing key. An undeclared key is an error that names it, for example
 | `refund` | number | `0.5` | 0..1: the share of a part's price paid back when it is removed |
 | `rule` | text | `""` | `""` or `"hidden"`, see "Rules" |
 | `build` | map | `{"margin": 6}` | `margin` >= 0: metres of build area around the field |
-| `economy` | map | `{"tier_bonus": 1.5}` | `tier_bonus` >= 1, see "Value progression" |
+| `economy` | map | `{"tier_bonus": 1.5, "start_money": 0}` | `tier_bonus` >= 1, see "Value progression"; `start_money` >= 0: the shared money at the start, booked as "start" (neither earned nor refunded) |
 | `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
 | `look` | map | `{}` | colours for the scene, see "Look" |
 | `sound` | map | see "Sound" | volume, music, ambience and tool families |
@@ -311,23 +311,27 @@ For a valid task, `taskcheck` prints:
      of the work.
    - This is an estimate. On `check-mini` it says 24.7 s, and a bot that
      rakes rows 1 m apart takes 21.6 s.
-5. Money per minute.
-6. The solo time with tool upgrades. The same trips are played, but after
-   every delivery the cheapest upgrade that changes the tool (any `tool.*`
-   path), together with what it still requires, is bought as soon as the
-   money covers it. The line names each purchase and its minute. On
+5. Money at minute 0 (`economy.start_money`) and money per minute.
+6. The solo time with tool upgrades. The same trips are played, but before
+   the first trip (with the start money) and after every delivery the
+   cheapest upgrade that changes the tool (any `tool.*` path), together
+   with what it still requires, is bought as soon as the money covers it.
+   The line names each purchase and its minute. On
    `check-a` this brings 1036 min with the toothbrush down to 136 min
    with the broom.
 7. The upgrade tree, indented. Each upgrade shows its price, the sum of
    its price and everything it requires, and the minute it becomes
-   affordable with the hand tool. When that sum exceeds what the whole
-   field brings sold as collected, it says "not from raw sales alone".
+   affordable with the hand tool, counting the start money ("from the start
+   money" when that alone covers it). When that sum exceeds what the whole
+   field brings sold as collected plus the start money, it says "not from
+   raw sales alone".
 8. For every part, the chain of upgrades that unlocks it.
 
 Warnings, each printed with its numbers:
 
 - **An upgrade nobody can buy.** Its price plus everything it requires
-  exceeds what the whole field yields fully compacted after all upgrades.
+  exceeds what the whole field yields fully compacted after all upgrades,
+  plus the start money.
 - **A part that cannot pay for itself.**
   - Collector: placed at the best spot of the start field, its radius
     holds less value than its price.
@@ -375,6 +379,7 @@ Pace with the hand tool alone (one player, walking 3 m/s)
   trips:                      7     (2000.0 load units / capacity 300)
   walking:                 10.5 s   (each trip 4.5 m there and back; work lies 4.8 m from a depot, median)
   in all:                  24.7 s   (0.4 min, the sweep binds)
+  money at minute 0:       0.00     (economy.start_money)
   money per minute:      264.75     (tier 0 values)
   with tool upgrades:      24.7 s   (0.4 min, 7 trips; bought as soon as affordable)
                       no upgrade changes the tool
@@ -497,6 +502,7 @@ Every error reads `block.field: reason`. Some examples, all from
 | `upgrades[0].requires: cycle up-a -> up-b -> up-a` | requirements that loop |
 | `upgrades[0].sets: unknown path tool.raduis` | a misspelt path in `sets` |
 | `depots[0].position: zone lies outside the build area x -10..10, z -10..10` | a depot off the build grid |
+| `economy.start_money: must be >= 0` | a negative start money |
 | `sound.tools.Rechen: must be one of brush, broom, shovel` | an unknown tool family |
 | `sound.tools.Besen: no tool has this name` | a family for a tool the task does not have |
 | `json: the text does not parse whole (a missing comma or a repeated key)` | `taskcheck` adds the place, for example `line 7, column 3: a comma is missing before this` |

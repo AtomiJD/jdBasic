@@ -15,11 +15,12 @@
 ' that holds work); every trip walks to the nearest depot and back at 3 m/s,
 ' less the tool's reach, from the average place of the work. A second line
 ' plays the same trips but buys tool upgrades (any upgrade with a tool.*
-' path, and what it requires) as soon as the money covers them.
+' path, and what it requires) as soon as the money covers them, the start
+' money (economy.start_money) included.
 '
 ' Warnings, each with its numbers:
 ' - an upgrade whose price with everything it requires exceeds what the
-'   whole field yields fully compacted after all upgrades;
+'   whole field yields fully compacted after all upgrades plus the start money;
 ' - a collector that at the best spot (its radius over the densest part of
 '   the start field) holds less than its price in value, or a compactor
 '   whose gain over all the field units of its input chain is below its price;
@@ -338,7 +339,7 @@ FUNC ChainText$(ups AS ARRAY, id$ AS STRING) AS STRING
     RETURN out$
 ENDFUNC
 
-SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUBLE, raw_money AS DOUBLE)
+SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUBLE, raw_money AS DOUBLE, start_money AS DOUBLE)
     DIM k AS INTEGER = 0
     DIM cum AS DOUBLE = 0
     DIM when$ AS STRING = ""
@@ -346,10 +347,11 @@ SUB PrintTree(ups AS ARRAY, parent$ AS STRING, depth AS INTEGER, per_min AS DOUB
         IF ups[k]{"requires"} = parent$ THEN
             cum = Cumulative(ups, ups[k]{"id"})
             when$ = "never with the hand tool"
-            IF per_min > 0 THEN when$ = "after " + F1$(cum / per_min) + " min"
-            IF cum > raw_money THEN when$ = "not from raw sales alone (" + F0$(raw_money) + ")"
+            IF per_min > 0 THEN when$ = "after " + F1$(MAX([0, cum - start_money]) / per_min) + " min"
+            IF cum <= start_money THEN when$ = "from the start money"
+            IF cum > raw_money + start_money THEN when$ = "not from raw sales alone (" + F0$(raw_money + start_money) + ")"
             PRINT SPACE$(2 + 2 * depth); RPAD$(ups[k]{"id"} + " (" + ups[k]{"name"} + ")", 40 - 2 * depth); LPAD$(F0$(ups[k]{"price"}), 8); LPAD$(F0$(cum), 10); "   "; when$
-            PrintTree(ups, ups[k]{"id"}, depth + 1, per_min, raw_money)
+            PrintTree(ups, ups[k]{"id"}, depth + 1, per_min, raw_money, start_money)
         ENDIF
     NEXT k
 ENDSUB
@@ -442,6 +444,8 @@ PRINT "  sold as collected (tier 0):   "; LPAD$(F2$(total * v0), 12); "   after 
 PRINT "  fully compacted:              "; LPAD$(F2$(total * v_full), 12); "   after all upgrades "; LPAD$(F2$(total * v_full_all), 12)
 PRINT
 
+DIM start_money AS DOUBLE = t{"economy"}{"start_money"} ?? 0
+
 ' Pace with the hand tool.
 EKFIELD.INIT(t)
 DIM dims AS ARRAY = EKFIELD.DIMS()
@@ -493,11 +497,13 @@ PRINT "  "; RPAD$("one sweep:", 20); LPAD$(F1$(sweep_s), 9); " s   ("; F1$(cover
 PRINT "  "; RPAD$("trips:", 20); LPAD$(STR$(trips), 9); "     ("; F1$(total * per_unit); " load units / capacity "; tl{"capacity"}; ")"
 PRINT "  "; RPAD$("walking:", 20); LPAD$(F1$(walk_s), 9); " s   (each trip "; F1$(2 * mean_walk); " m there and back; work lies "; F1$(median_d); " m from a depot, median)"
 PRINT "  "; RPAD$("in all:", 20); LPAD$(F1$(all_s), 9); " s   ("; F1$(all_s / 60); " min, "; IIF(rate_s >= sweep_s, "the rate binds", "the sweep binds"); ")"
+PRINT "  "; RPAD$("money at minute 0:", 20); LPAD$(F2$(start_money), 9); "     (economy.start_money)"
 PRINT "  "; RPAD$("money per minute:", 20); LPAD$(F2$(per_min), 9); "     (tier 0 values)"
 
 ' Solo pace with tool upgrades: trip by trip with the current tool; after
-' each delivery the cheapest tool upgrade (with what it still requires) is
-' bought as soon as the money covers it.
+' each delivery, and before the first one with economy.start_money, the
+' cheapest tool upgrade (with what it still requires) is bought as soon as
+' the money covers it.
 DIM tool_ups AS ARRAY = []
 FOR k = 0 TO LEN(ups) - 1
     IF SetsTool(ups[k]) THEN tool_ups = APPEND(tool_ups, ups[k]{"id"})
@@ -514,14 +520,6 @@ DIM best_cost AS DOUBLE = 0
 DIM cost AS DOUBLE = 0
 DIM up_trips AS INTEGER = 0
 DO WHILE left_units > 0.000001
-    cur_tool = EKECON.TOOL(0)
-    IF cur_tool{"rate"} <= 0 THEN EXITDO
-    trip_units = MIN([left_units, cur_tool{"capacity"} / per_unit])
-    clock = clock + MAX([trip_units / cur_tool{"rate"}, covered / (2 * cur_tool{"radius"} * WALK_SPEED) * trip_units / total])
-    clock = clock + 2 * SUM(gap * CLAMP(near - cur_tool{"reach"}, 0, FAR)) / gap_sum / WALK_SPEED
-    left_units = left_units - trip_units
-    up_trips = up_trips + 1
-    EKECON.EARN(shares * trip_units / unit_arr)
     DO
         best_id$ = ""
         best_cost = FAR
@@ -545,6 +543,14 @@ DO WHILE left_units > 0.000001
         NEXT j
         bought = APPEND(bought, best_id$ + " at " + F1$(clock / 60) + " min")
     LOOP
+    cur_tool = EKECON.TOOL(0)
+    IF cur_tool{"rate"} <= 0 THEN EXITDO
+    trip_units = MIN([left_units, cur_tool{"capacity"} / per_unit])
+    clock = clock + MAX([trip_units / cur_tool{"rate"}, covered / (2 * cur_tool{"radius"} * WALK_SPEED) * trip_units / total])
+    clock = clock + 2 * SUM(gap * CLAMP(near - cur_tool{"reach"}, 0, FAR)) / gap_sum / WALK_SPEED
+    left_units = left_units - trip_units
+    up_trips = up_trips + 1
+    EKECON.EARN(shares * trip_units / unit_arr)
 LOOP
 PRINT "  "; RPAD$("with tool upgrades:", 20); LPAD$(F1$(clock), 9); " s   ("; F1$(clock / 60); " min, "; up_trips; " trips; bought as soon as affordable)"
 IF LEN(bought) > 0 THEN PRINT "  "; SPACE$(20); JOIN(bought, ", ")
@@ -553,7 +559,7 @@ PRINT
 
 PRINT "Upgrades"; SPACE$(34); LPAD$("price", 8); LPAD$("with req.", 10); "   affordable with the hand tool"
 IF LEN(ups) = 0 THEN PRINT "  none"
-PrintTree(ups, "", 0, per_min, total * v0)
+PrintTree(ups, "", 0, per_min, total * v0, start_money)
 PRINT
 
 PRINT "Parts and how they are unlocked"
@@ -570,11 +576,11 @@ NEXT k
 PRINT
 
 ' --- warnings ---
-DIM best_money AS DOUBLE = total * MAX([v0_all, v_full_all, v0, v_full])
+DIM best_money AS DOUBLE = total * MAX([v0_all, v_full_all, v0, v_full]) + start_money
 DIM cum AS DOUBLE = 0
 FOR k = 0 TO LEN(ups) - 1
     cum = Cumulative(ups, ups[k]{"id"})
-    IF cum > best_money THEN PUSH(warns, "upgrades[" + STR$(k) + "] " + ups[k]{"id"} + ": costs " + F0$(cum) + " with what it requires, the field yields at most " + F0$(best_money) + " (fully compacted, after all upgrades)")
+    IF cum > best_money THEN PUSH(warns, "upgrades[" + STR$(k) + "] " + ups[k]{"id"} + ": costs " + F0$(cum) + " with what it requires, the field yields at most " + F0$(best_money) + " (fully compacted, after all upgrades" + IIF(start_money > 0, ", with the start money", "") + ")")
 NEXT k
 DIM rc AS INTEGER = 0
 DIM sq AS ARRAY

@@ -17,9 +17,9 @@
 '
 ' LOAD fills every optional value, so no caller tests for a missing key:
 ' parts, upgrades, prebuilt [] - rule "" - refund 0.5 - build.margin 6 -
-' economy.tier_bonus 1.5 - field.origin the corner that centres the field -
-' field.max_height 0.6 - field.finds 6 - tool.reach 3 - materials[k].units 1 -
-' depots[k].stock -1 (unlimited) - upgrades[k].requires "" and sets {} -
+' economy.tier_bonus 1.5 - economy.start_money 0 - field.origin the corner
+' that centres the field - field.max_height 0.6 - field.finds 6 - tool.reach 3 -
+' materials[k].units 1 - depots[k].stock -1 (unlimited) - upgrades[k].requires "" and sets {} -
 ' parts[k].unlock "" - look {} - sound.volume 0.8, music TRUE, wind 0.2,
 ' birds 0.2, tools {} - spawn, see SPAWN.
 '
@@ -71,7 +71,7 @@ FUNC TaskSchema() AS MAP
         "prebuilt": {"type": "array", "items": prebuilt}, _
         "rule": "string", _
         "build": {"type": "map", "fields": {"margin": "number"}}, _
-        "economy": {"type": "map", "fields": {"tier_bonus": "number"}}, _
+        "economy": {"type": "map", "fields": {"tier_bonus": "number", "start_money": "number"}}, _
         "look": "map", _
         "spawn": {"type": "array", "items": "number[]"}, _
         "sound": {"type": "map", "fields": {"volume": "number", "music": "boolean", "wind": "number", "birds": "number", "tools": "map"}} _
@@ -239,6 +239,7 @@ ENDFUNC
 FUNC CheckEconomy$(t AS MAP) AS STRING
     IF NOT MAP.EXISTS(t, "economy") THEN RETURN ""
     IF (t{"economy"}{"tier_bonus"} ?? 1.5) < 1 THEN RETURN "economy.tier_bonus: must be >= 1"
+    IF (t{"economy"}{"start_money"} ?? 0) < 0 THEN RETURN "economy.start_money: must be >= 0"
     RETURN ""
 ENDFUNC
 
@@ -673,6 +674,7 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out{"build"}, "margin") THEN out{"build"}{"margin"} = 6
     IF NOT MAP.EXISTS(out, "economy") THEN out{"economy"} = {}
     IF NOT MAP.EXISTS(out{"economy"}, "tier_bonus") THEN out{"economy"}{"tier_bonus"} = 1.5
+    IF NOT MAP.EXISTS(out{"economy"}, "start_money") THEN out{"economy"}{"start_money"} = 0
     DIM f AS MAP = out{"field"}
     f{"origin"} = ORIGIN(out)
     IF NOT MAP.EXISTS(f, "max_height") THEN f{"max_height"} = 0.6
