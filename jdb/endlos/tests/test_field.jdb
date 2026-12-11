@@ -123,6 +123,8 @@ TESTKIT.EQARRAY(EKFIELD.CELL_AT(16, 0), [-1, -1], "the far edge itself is outsid
 TESTKIT.EQARRAY(EKFIELD.CELL_AT(-16.01, 0), [-1, -1], "left of the field is outside")
 TESTKIT.EQARRAY(EKFIELD.CELL_CENTER(0, 127), [-15.875, 15.875], "CELL_CENTER of a corner cell")
 TESTKIT.EQARRAY(EKFIELD.CELL_AT(EKFIELD.CELL_CENTER(37, 90)[0], EKFIELD.CELL_CENTER(37, 90)[1]), [37, 90], "CELL_AT of a cell centre is that cell")
+TESTKIT.EQ(EKFIELD.AMOUNT_AT(EKFIELD.CELL_CENTER(37, 90)[0], EKFIELD.CELL_CENTER(37, 90)[1]), EKFIELD.AMOUNT()[37, 90], "AMOUNT_AT reads the cell under a point")
+TESTKIT.EQ(EKFIELD.AMOUNT_AT(16, 0), 0, "and 0 outside the field")
 
 TESTKIT.SUITE("WORK in clear mode")
 EKFIELD.INIT(a)

@@ -47,6 +47,12 @@ TESTKIT.EQ(b{"depots"}[0]{"stock"}, 30000, "a stated stock stays")
 TESTKIT.EQ(mini{"upgrades"}[0]{"requires"}, "", "requires defaults to an empty text")
 TESTKIT.EQ(MAP.SIZE(mini{"upgrades"}[0]{"sets"}), 0, "sets defaults to {}")
 TESTKIT.EQ(TYPEOF(mini{"look"}), "OBJECT", "look is a map")
+TESTKIT.EQ(mini{"sound"}{"volume"}, 0.8, "sound.volume defaults to 0.8")
+TESTKIT.ISTRUE(mini{"sound"}{"music"}, "sound.music defaults to TRUE")
+TESTKIT.EQ(mini{"sound"}{"wind"} + mini{"sound"}{"birds"}, 0.4, "wind and birds default to 0.2")
+TESTKIT.EQ(MAP.SIZE(mini{"sound"}{"tools"}), 0, "sound.tools defaults to {}")
+TESTKIT.EQ(a{"sound"}{"tools"}{"Besen"}, "broom", "a stated tool family stays")
+TESTKIT.EQ(a{"sound"}{"volume"}, 0.8, "a sound block without volume gets the default")
 TESTKIT.EQ(EKTASK.UPGRADE(a, "up-broom"){"sets"}{"tool.radius"}, 0.6, "UPGRADE finds an upgrade")
 
 TESTKIT.SUITE("lookups")
@@ -152,7 +158,10 @@ DIM bad AS ARRAY = [ _
     ["comma_missing", "json: the text does not parse whole (a missing comma or a repeated key)"], _
     ["key_repeated", "json: the text does not parse whole (a missing comma or a repeated key)"], _
     ["spawn_outside", "spawn[1]: outside the build area x -10..10, z -10..10"], _
-    ["spawn_in_depot", "spawn[0]: inside the zone of depot bin"] _
+    ["spawn_in_depot", "spawn[0]: inside the zone of depot bin"], _
+    ["sound_volume", "sound.volume: must be between 0 and 1"], _
+    ["sound_family", "sound.tools.Rechen: must be one of brush, broom, shovel"], _
+    ["sound_tool", "sound.tools.Besen: no tool has this name"] _
 ]
 DIM i AS INTEGER = 0
 DIM r AS MAP

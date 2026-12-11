@@ -4,7 +4,8 @@
 '
 '   cd jdb/endlos && jdBasic tests/run_all.jdb [filter]
 '
-' The list is explicit so this file can never start itself. Each test's
+' "long" as the argument adds the long bot runs. The list is explicit so
+' this file can never start itself. Each test's
 ' output lands in tests/out/<name>.log.
 
 IF NOT OS.FEATURE("INTERPRETER") THEN
@@ -15,13 +16,16 @@ ENDIF
 DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 DIM LIMIT_MS AS INTEGER = 300000
 
-DIM logic_tests AS ARRAY = ["test_task", "test_field", "test_econ", "test_fab", "test_build", "test_cmd", "test_save", "test_input", "test_taskcheck", "test_bot"]
+DIM logic_tests AS ARRAY = ["test_task", "test_field", "test_econ", "test_fab", "test_build", "test_cmd", "test_save", "test_input", "test_taskcheck", "test_sound", "test_bot"]
 DIM view_tests AS ARRAY = ["test_view", "bot_walk", "bot_tool", "bot_depot", "bot_build", "bot_mini"]
+DIM long_tests AS ARRAY = ["bot_long"]
 
 DIM args AS ARRAY = OS.ARGS()
 DIM only AS STRING = ""
 IF LEN(args) > 0 THEN only = LCASE$(args[LEN(args) - 1])
 IF ENDSWITH(only, ".jdb") THEN only = ""
+DIM with_long AS INTEGER = (only = "long")
+IF with_long THEN only = ""
 
 DIM failed AS ARRAY = []
 DIM passed AS INTEGER = 0
@@ -71,6 +75,12 @@ FOR EACH n IN view_tests
     RunOne(n, FALSE)
 NEXT
 
+IF with_long THEN
+    PRINT "long runs"
+    FOR EACH n IN long_tests
+        RunOne(n, TRUE)
+    NEXT
+ENDIF
 PRINT
 PRINT "passed "; passed; ", red "; LEN(failed); ", not there yet "; skipped
 IF LEN(failed) > 0 THEN

@@ -72,6 +72,7 @@ missing key. An undeclared key is an error that names it, for example
 | `economy` | map | `{"tier_bonus": 1.5}` | `tier_bonus` >= 1, see "Value progression" |
 | `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
 | `look` | map | `{}` | colours for the scene, see "Look" |
+| `sound` | map | see "Sound" | volume, music, ambience and tool families |
 
 ### field
 
@@ -273,6 +274,25 @@ the sideways points out of it. Give the points by hand then.
 `look` is a free map of colours for the scene, for example
 `{"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}`.
 The rules never read it; the view does (see `CONTRACT.md`).
+
+## Sound
+
+Every sound is generated in code (`modules/eksound.jdb`); a task only tunes
+it. The rules never read `sound`.
+
+| Key | Type | Default | Range and meaning |
+| --- | --- | --- | --- |
+| `volume` | number | `0.8` | 0..1: the level of everything |
+| `music` | true/false | `true` | a calm loop over C, Am, F, G; a second voice joins as the task progresses |
+| `wind` | number | `0.2` | 0..1: wind in the background, 0 for none |
+| `birds` | number | `0.2` | 0..1: how loud and how often birds call, 0 for none |
+| `tools` | map | `{}` | tool name -> `"brush"`, `"broom"` or `"shovel"`: how the tool sounds at work; a tool not named here sounds like a broom |
+
+The names in `tools` are the tool's `name` and the `tool.name` an upgrade
+sets. From `showcase-snow`:
+
+    "sound": {"wind": 0.5, "birds": 0,
+              "tools": {"Handfeger": "brush", "Schneeschieber": "shovel", "Schneefräse": "shovel"}}
 
 ## What taskcheck reports
 
@@ -477,4 +497,6 @@ Every error reads `block.field: reason`. Some examples, all from
 | `upgrades[0].requires: cycle up-a -> up-b -> up-a` | requirements that loop |
 | `upgrades[0].sets: unknown path tool.raduis` | a misspelt path in `sets` |
 | `depots[0].position: zone lies outside the build area x -10..10, z -10..10` | a depot off the build grid |
+| `sound.tools.Rechen: must be one of brush, broom, shovel` | an unknown tool family |
+| `sound.tools.Besen: no tool has this name` | a family for a tool the task does not have |
 | `json: the text does not parse whole (a missing comma or a repeated key)` | `taskcheck` adds the place, for example `line 7, column 3: a comma is missing before this` |

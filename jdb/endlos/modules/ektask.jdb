@@ -20,7 +20,8 @@
 ' economy.tier_bonus 1.5 - field.origin the corner that centres the field -
 ' field.max_height 0.6 - field.finds 6 - tool.reach 3 - materials[k].units 1 -
 ' depots[k].stock -1 (unlimited) - upgrades[k].requires "" and sets {} -
-' parts[k].unlock "" - look {} - spawn, see SPAWN.
+' parts[k].unlock "" - look {} - sound.volume 0.8, music TRUE, wind 0.2,
+' birds 0.2, tools {} - spawn, see SPAWN.
 '
 ' Value progression: a material made by a compactor may leave out "value";
 ' it becomes value(input) * ratio * bonus, where bonus is the compactor's
@@ -36,6 +37,7 @@ DIM MODES AS ARRAY = ["clear", "fill"]
 DIM DISTRIBUTIONS AS ARRAY = ["noise", "uniform", "rings", "patches"]
 DIM KINDS AS ARRAY = ["collector", "belt", "sorter", "compactor"]
 DIM RULES AS ARRAY = ["", "hidden"]
+DIM TOOL_FAMILIES AS ARRAY = ["brush", "broom", "shovel"]
 DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
 DIM PART_PATHS AS ARRAY = ["price", "radius", "rate", "speed", "capacity", "bonus"]
 DIM SHARE_EPS AS DOUBLE = 0.000000001
@@ -71,7 +73,8 @@ FUNC TaskSchema() AS MAP
         "build": {"type": "map", "fields": {"margin": "number"}}, _
         "economy": {"type": "map", "fields": {"tier_bonus": "number"}}, _
         "look": "map", _
-        "spawn": {"type": "array", "items": "number[]"} _
+        "spawn": {"type": "array", "items": "number[]"}, _
+        "sound": {"type": "map", "fields": {"volume": "number", "music": "boolean", "wind": "number", "birds": "number", "tools": "map"}} _
     })
     schema_ready = TRUE
     RETURN task_schema
@@ -164,6 +167,7 @@ EXPORT FUNC CHECK(t AS MAP) AS STRING
     IF fault$ = "" THEN fault$ = CheckDepots$(t)
     IF fault$ = "" THEN fault$ = CheckPrebuilt$(t)
     IF fault$ = "" THEN fault$ = CheckSpawn$(t)
+    IF fault$ = "" THEN fault$ = CheckSound$(t)
     IF fault$ = "" ANDALSO NOT ((t{"rule"} ?? "") IN RULES) THEN fault$ = "rule: unknown rule " + t{"rule"} + " (known: " + JOIN(DROP(1, RULES), ", ") + ")"
     RETURN fault$
 ENDFUNC
@@ -573,6 +577,25 @@ EXPORT FUNC SPAWN(t AS MAP) AS ARRAY
     RETURN pts
 ENDFUNC
 
+FUNC CheckSound$(t AS MAP) AS STRING
+    DIM s AS MAP = t{"sound"} ?? {}
+    DIM key$ AS STRING = ""
+    FOR EACH key$ IN ["volume", "wind", "birds"]
+        IF (s{key$} ?? 0) < 0 ORELSE (s{key$} ?? 0) > 1 THEN RETURN "sound." + key$ + ": must be between 0 and 1"
+    NEXT key$
+    DIM tools AS MAP = s{"tools"} ?? {}
+    DIM names AS ARRAY = [t{"tool"}{"name"}]
+    DIM u AS VARIANT
+    FOR EACH u IN t{"upgrades"} ?? []
+        IF MAP.EXISTS(u{"sets"} ?? {}, "tool.name") THEN names = APPEND(names, u{"sets"}{"tool.name"})
+    NEXT u
+    FOR EACH key$ IN MAP.KEYS(tools)
+        IF NOT ISSTR(tools{key$}) ORELSE NOT (tools{key$} IN TOOL_FAMILIES) THEN RETURN "sound.tools." + key$ + ": must be one of " + JOIN(TOOL_FAMILIES, ", ")
+        IF NOT (key$ IN names) THEN RETURN "sound.tools." + key$ + ": no tool has this name"
+    NEXT key$
+    RETURN ""
+ENDFUNC
+
 FUNC CheckSpawn$(t AS MAP) AS STRING
     DIM stated AS ARRAY = t{"spawn"} ?? []
     DIM k AS INTEGER = 0
@@ -638,6 +661,13 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out, "rule") THEN out{"rule"} = ""
     IF NOT MAP.EXISTS(out, "refund") THEN out{"refund"} = 0.5
     IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
+    IF NOT MAP.EXISTS(out, "sound") THEN out{"sound"} = {}
+    DIM snd AS MAP = out{"sound"}
+    IF NOT MAP.EXISTS(snd, "volume") THEN snd{"volume"} = 0.8
+    IF NOT MAP.EXISTS(snd, "music") THEN snd{"music"} = TRUE
+    IF NOT MAP.EXISTS(snd, "wind") THEN snd{"wind"} = 0.2
+    IF NOT MAP.EXISTS(snd, "birds") THEN snd{"birds"} = 0.2
+    IF NOT MAP.EXISTS(snd, "tools") THEN snd{"tools"} = {}
     out{"spawn"} = SPAWN(out)
     IF NOT MAP.EXISTS(out, "build") THEN out{"build"} = {}
     IF NOT MAP.EXISTS(out{"build"}, "margin") THEN out{"build"}{"margin"} = 6

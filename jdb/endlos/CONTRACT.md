@@ -320,3 +320,22 @@ On top of PLAN.md's example:
 - A logic test never opens a window and never imports a view module.
 - Images: absolute paths under `D:/usr/dev/cc-endlos/jdb/endlos/tests/out/`;
   accepted references in `tests/ref/`.
+
+## EKSOUND (field owner, optional)
+
+Sound is generated in code (mono 22050 Hz sample arrays per generator) and
+played on the engine's 16 sampler tracks. Every call is a no-op when sound is
+disabled or `OS.FEATURE("SOUND")` is false or no device opens.
+
+```
+EKSOUND.INIT(t AS MAP, enabled AS INTEGER)
+EKSOUND.ACTIVE() AS INTEGER
+EKSOUND.NEEDS_STATIONS(frame) AS INTEGER      TRUE on frames where FRAME wants EKFAB.STATIONS
+EKSOUND.FRAME(frame, listener AS MAP, events AS ARRAY, stations AS ARRAY, players AS ARRAY, progress AS DOUBLE)
+EKSOUND.CUE(name$)                             a one-shot outside the event list (rotate)
+EKSOUND.SHUTDOWN()
+EKSOUND.RENDER(name$, variant, seed) AS ARRAY  one generator, deterministic per seed (tests)
+```
+
+`EKFIELD.AMOUNT_AT(x, z) AS DOUBLE` gives the amount under a point (footstep surface).
+`EKCMD.WOULD_DELIVER(p, depot$) AS INTEGER` is the loop's test before sending `deliver`.

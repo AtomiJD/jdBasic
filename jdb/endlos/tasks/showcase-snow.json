@@ -33,5 +33,6 @@
   ],
   "rule": "hidden",
   "build": {"margin": 6},
-  "look": {"ground": [214, 220, 228], "sky": [168, 182, 200], "fog": [220, 226, 234]}
+  "look": {"ground": [214, 220, 228], "sky": [168, 182, 200], "fog": [220, 226, 234]},
+  "sound": {"wind": 0.5, "birds": 0, "tools": {"Handfeger": "brush", "Schneeschieber": "shovel", "Schneefräse": "shovel"}}
 }

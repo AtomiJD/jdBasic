@@ -31,5 +31,6 @@
   ],
   "build": {"margin": 5},
   "economy": {"tier_bonus": 1.4},
-  "look": {"ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]}
+  "look": {"ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]},
+  "sound": {"wind": 0.2, "birds": 0.35, "tools": {"Handschaufel": "shovel", "Spaten": "shovel"}}
 }

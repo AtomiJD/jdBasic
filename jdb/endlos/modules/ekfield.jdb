@@ -8,6 +8,7 @@
 '   EKFIELD.SPILL(x, z, load)                  ' a removed machine's load
 '   IF EKFIELD.VERSION() <> drawn THEN redraw EKFIELD.HEIGHTS()
 '   PRINT EKFIELD.PROGRESS()                   ' 0..1, the task ends at 1
+'   IF EKFIELD.AMOUNT_AT(x, z) > 0 THEN ...      ' units in the cell under a point
 '   hash$ = EKFIELD.DIGEST()                   ' cheap SHA-256 of the state
 '
 ' Two arrays of shape [nx, nz]: amount and target, in field units. Mode
@@ -311,6 +312,14 @@ EXPORT FUNC CELL_AT(x AS DOUBLE, z AS DOUBLE) AS ARRAY
     DIM j AS INTEGER = FLOOR((z - z0) / cs)
     IF i < 0 ORELSE j < 0 ORELSE i >= nx ORELSE j >= nz THEN RETURN [-1, -1]
     RETURN [i, j]
+ENDFUNC
+
+' The field units in the cell under x, z; 0 outside the field.
+EXPORT FUNC AMOUNT_AT(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM i AS INTEGER = FLOOR((x - x0) / cs)
+    DIM j AS INTEGER = FLOOR((z - z0) / cs)
+    IF i < 0 ORELSE j < 0 ORELSE i >= nx ORELSE j >= nz THEN RETURN 0.0
+    RETURN amount[i, j] * 1.0
 ENDFUNC
 
 ' [x, z] of the centre of cell (i, j).
