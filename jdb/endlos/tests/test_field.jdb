@@ -1,0 +1,462 @@
+' test_field.jdb - EKFIELD: distributions, the tool, depots, spills,
+' conservation under random operations, snapshots, the "hidden" rule, the
+' fill task played to the end, and the cost of WORK and PROGRESS.
+'
+'   cd jdb/endlos && jdBasic tests/test_field.jdb
+IMPORT TESTKIT, EKTASK, EKFIELD
+
+DIM EPS AS DOUBLE = 0.000000001
+
+FUNC LoadTask(path$ AS STRING) AS MAP
+    RETURN EKTASK.LOAD(path$){"task"}
+ENDFUNC
+
+FUNC Copy(m AS MAP) AS MAP
+    RETURN JSON.PARSE(JSON.STRINGIFY$(m))
+ENDFUNC
+
+' check-mini with another distribution, seed, mode or rule.
+FUNC Variant(base AS MAP, dist$ AS STRING, seed AS INTEGER, mode$ AS STRING) AS MAP
+    DIM t AS MAP = Copy(base)
+    t{"field"}{"distribution"} = dist$
+    t{"field"}{"seed"} = seed
+    t{"mode"} = mode$
+    RETURN t
+ENDFUNC
+
+FUNC FieldUnits() AS DOUBLE
+    RETURN SUM(EKFIELD.AMOUNT())
+ENDFUNC
+
+FUNC Units(cargo AS ARRAY) AS DOUBLE
+    RETURN DOT(cargo, EKFIELD.UNITS())
+ENDFUNC
+
+FUNC State$() AS STRING
+    RETURN JSON.STRINGIFY$(EKFIELD.SNAPSHOT())
+ENDFUNC
+
+FUNC BadLoad(n AS INTEGER) AS INTEGER
+    DIM l AS ARRAY = EKFIELD.WORK(0, 0, 1, 1, ZEROS([n]), 10)
+    RETURN LEN(l)
+ENDFUNC
+
+' A player on check-mini with the task's own rake: one frame moves the aim
+' 0.05 m along a row, rows lie spacing metres apart and are swept back and
+' forth, and a full rake is emptied at the depot. [frames, progress, trips].
+FUNC MiniBot(t AS MAP, spacing AS DOUBLE) AS ARRAY
+    EKFIELD.INIT(t)
+    DIM tl AS MAP = t{"tool"}
+    DIM rows AS INTEGER = CEIL(8 / spacing)
+    DIM cargo AS ARRAY = [0, 0]
+    DIM frames AS INTEGER = 0
+    DIM trips AS INTEGER = 0
+    DIM row AS INTEGER = 0
+    DIM x AS DOUBLE = -4
+    DIM heading AS DOUBLE = 1
+    DIM r AS MAP
+    FOR frames = 1 TO 60000
+        IF EKFIELD.PROGRESS() >= 1 THEN EXITFOR
+        cargo = EKFIELD.WORK(x, -4 + spacing / 2 + row * spacing, tl{"radius"}, tl{"rate"} / 60, cargo, tl{"capacity"})
+        IF tl{"capacity"} - SUM(cargo) < 0.000001 THEN
+            r = EKFIELD.SETTLE_FOR("p0", cargo, tl{"capacity"}, "compost-bin")
+            cargo = r{"load"}
+            trips = trips + 1
+        ENDIF
+        x = x + 0.05 * heading
+        IF x > 4 ORELSE x < -4 THEN
+            heading = 0 - heading
+            row = (row + 1) MOD rows
+        ENDIF
+    NEXT frames
+    RETURN [frames - 1, EKFIELD.PROGRESS(), trips]
+ENDFUNC
+
+DIM mini AS MAP = LoadTask("tasks/check-mini.json")
+DIM a AS MAP = LoadTask("tasks/check-a.json")
+DIM b AS MAP = LoadTask("tasks/check-b.json")
+DIM kinds AS ARRAY = ["noise", "uniform", "rings", "patches"]
+DIM k AS INTEGER = 0
+DIM i AS INTEGER = 0
+DIM f1 AS ARRAY
+DIM f2 AS ARRAY
+DIM amt AS ARRAY
+
+TESTKIT.SUITE("distributions hold the total in whole units")
+FOR k = 0 TO LEN(kinds) - 1
+    EKFIELD.INIT(Variant(mini, kinds[k], 5, "clear"))
+    f1 = FLATTEN(EKFIELD.AMOUNT())
+    TESTKIT.EQ(SUM(f1), 2000, kinds[k] + ": the sum is the total exactly")
+    TESTKIT.EQ(SUM(ABS(f1 - FLOOR(f1))), 0, kinds[k] + ": every cell holds whole units")
+    TESTKIT.ISTRUE(MIN(f1) >= 0, kinds[k] + ": no cell is negative")
+    TESTKIT.EQ(SUM(EKFIELD.TARGET()), 0, kinds[k] + ": clear aims at an empty field")
+    EKFIELD.INIT(Variant(mini, kinds[k], 5, "clear"))
+    TESTKIT.EQARRAY(FLATTEN(EKFIELD.AMOUNT()), f1, kinds[k] + ": the same seed gives the same field")
+    IF kinds[k] <> "uniform" THEN
+        EKFIELD.INIT(Variant(mini, kinds[k], 6, "clear"))
+        TESTKIT.NEARRAY(FLATTEN(EKFIELD.AMOUNT()), f1, kinds[k] + ": another seed gives another field")
+    ENDIF
+    EKFIELD.INIT(Variant(mini, kinds[k], 5, "fill"))
+    TESTKIT.EQARRAY(FLATTEN(EKFIELD.TARGET()), f1, kinds[k] + ": fill aims at the same layout")
+    TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 0, kinds[k] + ": fill starts empty")
+    TESTKIT.EQ(EKFIELD.PROGRESS(), 0, kinds[k] + ": fill starts at progress 0")
+NEXT k
+EKFIELD.INIT(a)
+amt = EKFIELD.AMOUNT()
+f1 = FLATTEN(amt)
+TESTKIT.EQ(SUM(f1), 200000, "check-a holds 200,000 units")
+DIM along AS DOUBLE = MEAN(ABS(FLATTEN(SLICE(amt, 0, 1, 127)) - FLATTEN(SLICE(amt, 0, 0, 127))))
+DIM spread AS DOUBLE = STDEV(f1)
+TESTKIT.ISTRUE(spread > 0.5 * MEAN(f1), "noise varies: stdev " + STR$(ROUND(spread, 2)) + " against mean " + STR$(ROUND(MEAN(f1), 2)))
+TESTKIT.ISTRUE(along < 0.25 * spread, "noise is smooth: neighbours differ by " + STR$(ROUND(along, 2)) + ", far below the stdev")
+TESTKIT.ISTRUE(MEDIAN(f1) < MEAN(f1), "noise gathers in drifts: the median cell holds less than the mean")
+TESTKIT.EQARRAY(EKFIELD.DIMS(), [128, 128, 0.25, -16, -16], "DIMS of check-a")
+TESTKIT.EQ(EKFIELD.PROGRESS(), 0, "clear starts at progress 0")
+TESTKIT.NEAR(MAX(EKFIELD.HEIGHTS()), 0.6, EPS, "the fullest cell is drawn at max_height")
+TESTKIT.EQ(LEN(EKFIELD.HEIGHTS()), 128, "HEIGHTS has nx rows")
+TESTKIT.EQ(LEN(EKFIELD.HEIGHTS()[0]), 128, "HEIGHTS has nz columns")
+
+TESTKIT.SUITE("cells and coordinates")
+TESTKIT.EQARRAY(EKFIELD.CELL_AT(-16, -16), [0, 0], "the lowest corner is cell 0, 0")
+TESTKIT.EQARRAY(EKFIELD.CELL_AT(15.99, 15.99), [127, 127], "the far corner is the last cell")
+TESTKIT.EQARRAY(EKFIELD.CELL_AT(16, 0), [-1, -1], "the far edge itself is outside")
+TESTKIT.EQARRAY(EKFIELD.CELL_AT(-16.01, 0), [-1, -1], "left of the field is outside")
+TESTKIT.EQARRAY(EKFIELD.CELL_CENTER(0, 127), [-15.875, 15.875], "CELL_CENTER of a corner cell")
+TESTKIT.EQARRAY(EKFIELD.CELL_AT(EKFIELD.CELL_CENTER(37, 90)[0], EKFIELD.CELL_CENTER(37, 90)[1]), [37, 90], "CELL_AT of a cell centre is that cell")
+
+TESTKIT.SUITE("WORK in clear mode")
+EKFIELD.INIT(a)
+amt = EKFIELD.AMOUNT()
+amt[0] = ZEROS([128])
+TESTKIT.NE(SUM(EKFIELD.AMOUNT()[0]), 0, "AMOUNT answers a copy")
+DIM cargo AS ARRAY = [0, 0, 0, 0]
+DIM before AS DOUBLE = FieldUnits()
+DIM v0 AS INTEGER = EKFIELD.VERSION()
+DIM got AS ARRAY = EKFIELD.WORK(0.1, 0.1, 0.15, 5 / 60, cargo, 50)
+TESTKIT.EQARRAY(cargo, [0, 0, 0, 0], "WORK leaves the cargo it was given alone")
+TESTKIT.NEAR(Units(got), 5 / 60, EPS, "the toothbrush moves rate x dt units")
+TESTKIT.NEAR(before - FieldUnits(), Units(got), EPS, "the field drops by what the cargo gained")
+TESTKIT.NEAR(got[1] / got[0], 0.1 / 0.9, EPS, "the take splits by share")
+TESTKIT.EQ(got[2] + got[3], 0, "materials without a share get nothing")
+TESTKIT.EQ(EKFIELD.VERSION(), v0 + 1, "a change bumps VERSION by one")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > 0, "progress moves")
+v0 = EKFIELD.VERSION()
+before = FieldUnits()
+TESTKIT.EQARRAY(EKFIELD.WORK(0, 0, 0.6, 0, got, 50), got, "zero rate moves nothing")
+TESTKIT.EQARRAY(EKFIELD.WORK(0, 0, 0, 1, got, 50), got, "zero radius moves nothing")
+TESTKIT.EQARRAY(EKFIELD.WORK(40, 40, 0.6, 1, got, 50), got, "a circle beside the field moves nothing")
+TESTKIT.EQARRAY(EKFIELD.WORK(0, 0, 0.6, 1, [50, 0, 0, 0], 50), [50, 0, 0, 0], "a full cargo takes nothing")
+TESTKIT.EQ(EKFIELD.VERSION(), v0, "nothing moved, VERSION stays")
+TESTKIT.EQ(FieldUnits(), before, "nothing moved, the field stays")
+got = EKFIELD.WORK(0, 0, 0.6, 1000, [49.5, 0, 0, 0], 50)
+TESTKIT.NEAR(SUM(got), 50, EPS, "an almost full cargo is filled exactly to cap")
+got = EKFIELD.WORK(0.03, -0.02, 0.05, 1, [0, 0, 0, 0], 1000)
+TESTKIT.ISTRUE(SUM(got) > 0, "a tool smaller than a cell still works the cell under it")
+got = EKFIELD.WORK(16.3, 0, 0.6, 1, [0, 0, 0, 0], 1000)
+TESTKIT.ISTRUE(SUM(got) > 0, "a circle just beside the edge reaches the border cells")
+got = EKFIELD.WORK(-15.99, -15.99, 0.3, 1, [0, 0, 0, 0], 1000)
+TESTKIT.ISTRUE(SUM(got) > 0, "the corner cell can be worked")
+TESTKIT.THROWS(BadLoad@, 2, "a cargo of two materials for four is an error")
+TESTKIT.THROWS(BadLoad@, 5, "a cargo of five materials for four is an error")
+EKFIELD.INIT(mini)
+got = EKFIELD.WORK(0, 0, 50, 1000000, [0, 0], 1000000)
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 0, "a circle over the whole field with rate to spare clears it exactly")
+TESTKIT.EQ(EKFIELD.PROGRESS(), 1, "a cleared field is progress 1 exactly")
+TESTKIT.NEAR(Units(got), 2000, EPS, "the cargo holds everything")
+TESTKIT.NEAR(got[0], 2000 * 0.85, 0.000001, "split by share over the whole field")
+EKFIELD.INIT(mini)
+amt = EKFIELD.AMOUNT()
+FOR i = 1 TO 400
+    got = EKFIELD.WORK(-4 + (i MOD 20) * 0.4, -4 + INT(i / 20) * 0.4, 0.7, 3, [0, 0], 1000)
+    IF MIN(EKFIELD.AMOUNT()) < 0 THEN EXITFOR
+NEXT i
+TESTKIT.ISTRUE(MIN(EKFIELD.AMOUNT()) >= 0, "clear never takes a cell below its target")
+TESTKIT.ISTRUE(MIN(amt - EKFIELD.AMOUNT()) >= 0, "clear never raises a cell")
+
+TESTKIT.SUITE("WORK in fill mode and the depot")
+EKFIELD.INIT(b)
+DIM r AS MAP = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQARRAY(r{"paid"}, [0, 0, 0, 0], "the first visit pays nothing")
+TESTKIT.NEAR(SUM(r{"load"}), 30, EPS, "the depot fills the cargo to cap")
+TESTKIT.NEAR(r{"load"}[0], 21, EPS, "in the proportions of the shares")
+TESTKIT.EQ(r{"load"}[3], 0, "nothing of a material without a share")
+TESTKIT.NEAR(EKFIELD.LEDGER(){"issued"}, 30, EPS, "the ledger counts what was handed out")
+cargo = r{"load"}
+before = FieldUnits()
+got = EKFIELD.WORK(EKFIELD.CELL_CENTER(32, 32)[0], EKFIELD.CELL_CENTER(32, 32)[1], 0.45, 6, cargo, 30)
+DIM placed AS DOUBLE = FieldUnits() - before
+TESTKIT.ISTRUE(placed > 0, "fill puts units into the field")
+TESTKIT.NEAR(placed, Units(cargo) - Units(got), EPS, "the field rises by what the cargo lost")
+TESTKIT.NEAR(got[1] / got[0], 0.2 / 0.7, EPS, "the cargo empties in proportion")
+TESTKIT.ISTRUE(MAX(EKFIELD.AMOUNT() - EKFIELD.TARGET()) <= 0, "fill never raises a cell above its target")
+r = EKFIELD.SETTLE_FOR("p0", got, 30, "soil-yard")
+TESTKIT.NEAR(Units(r{"paid"}), placed, EPS, "the next visit pays what was placed")
+TESTKIT.NEAR(SUM(r{"load"}), 30, EPS, "and fills the cargo again")
+r = EKFIELD.SETTLE_FOR("p0", r{"load"}, 30, "soil-yard")
+TESTKIT.EQ(SUM(r{"paid"}), 0, "a visit without placing pays nothing")
+r = EKFIELD.SETTLE_FOR("st4", [0, 0, 0, 0], 10, "")
+TESTKIT.NEAR(SUM(r{"load"}), 10, EPS, "each carrier has its own count")
+TESTKIT.EQ(TYPEOF(EKFIELD.SNAPSHOT(){"carriers"}{"st4"}), "ARRAY", "the count of a carrier is state")
+DIM lim AS MAP = Copy(b)
+lim{"depots"}[0]{"stock"} = 50
+EKFIELD.INIT(lim)
+r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 30, "soil-yard")
+r = EKFIELD.SETTLE_FOR("p1", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.NEAR(Units(r{"load"}), 20, EPS, "a stock hands out what is left")
+r = EKFIELD.SETTLE_FOR("p2", [0, 0, 0, 0], 30, "soil-yard")
+TESTKIT.EQ(SUM(r{"load"}), 0, "an empty stock hands out nothing")
+r = EKFIELD.SETTLE_FOR("p2", [0, 0, 0, 0], 30, "compost-heap")
+TESTKIT.NEAR(SUM(r{"load"}), 30, EPS, "a depot without stock never runs dry")
+EKFIELD.INIT(mini)
+r = EKFIELD.SETTLE_FOR("p0", [3, 1], 120, "compost-bin")
+TESTKIT.EQARRAY(r{"paid"}, [3, 1], "clear pays the cargo handed in")
+TESTKIT.EQARRAY(r{"load"}, [0, 0], "and empties it")
+TESTKIT.EQ(EKFIELD.LEDGER(){"paid"}, 4, "the ledger counts what was paid")
+
+TESTKIT.SUITE("SPILL")
+EKFIELD.INIT(mini)
+before = FieldUnits()
+v0 = EKFIELD.VERSION()
+EKFIELD.SPILL(1, 1, [10, 2])
+TESTKIT.NEAR(FieldUnits() - before, 12, EPS, "a spill lands in the field whole")
+TESTKIT.EQ(EKFIELD.VERSION(), v0 + 1, "a spill bumps VERSION")
+EKFIELD.SPILL(100, -100, [5, 0])
+TESTKIT.NEAR(FieldUnits() - before, 17, EPS, "a spill beside the field lands on its edge")
+EKFIELD.SPILL(0, 0, [0, 0])
+TESTKIT.EQ(EKFIELD.VERSION(), v0 + 2, "an empty spill changes nothing")
+EKFIELD.INIT(Variant(mini, "uniform", 3, "fill"))
+EKFIELD.SPILL(0, 0, [20, 0])
+TESTKIT.ISTRUE(MAX(EKFIELD.AMOUNT() - EKFIELD.TARGET()) <= EPS, "in fill a spill goes into cells below their target first")
+EKFIELD.SPILL(0, 0, [5000, 0])
+TESTKIT.NEAR(SUM(EKFIELD.AMOUNT()), 5020, EPS, "with no room left it piles up, still whole")
+got = EKFIELD.WORK(0, 0, 0.6, 50, [0, 0], 1000)
+TESTKIT.ISTRUE(SUM(got) > 0, "WORK takes an overfill back into the load")
+
+TESTKIT.SUITE("conservation over random operations")
+' Three carriers work, settle and spill at random. Each operation must keep
+' field + its carrier's load (+ paid in clear, - issued in fill) to 1e-9
+' field units. On check-a the field holds 200,000 units in 16,384 cells,
+' where SUM itself rounds by about 1e-9, so there the bound is relative.
+DIM runs AS ARRAY = [ _
+    {"task": Variant(mini, "patches", 11, "clear"), "depot": "compost-bin", "half": 4.5, "ops": 3000, "tol": EPS}, _
+    {"task": Variant(mini, "rings", 12, "fill"), "depot": "compost-bin", "half": 4.5, "ops": 3000, "tol": EPS}, _
+    {"task": Variant(a, "noise", 13, "clear"), "depot": "depot", "half": 17, "ops": 1500, "tol": 200000 * 0.000000000001}, _
+    {"task": Variant(a, "patches", 14, "fill"), "depot": "depot", "half": 17, "ops": 1500, "tol": 200000 * 0.000000000001} _
+]
+DIM run AS MAP
+DIM name$ AS STRING = ""
+DIM rng AS INTEGER = 0
+DIM m AS INTEGER = 0
+DIM op AS INTEGER = 0
+DIM worst AS DOUBLE = 0
+DIM worst_op AS DOUBLE = 0
+DIM drift AS DOUBLE = 0
+DIM ledger AS MAP
+DIM loads AS ARRAY
+DIM who AS INTEGER = 0
+DIM x AS DOUBLE = 0
+DIM z AS DOUBLE = 0
+DIM keep AS ARRAY
+DIM below AS INTEGER = 0
+DIM half AS DOUBLE = 0
+DIM nmat AS INTEGER = 0
+DIM total AS DOUBLE = 0
+DIM clear_run AS BOOLEAN = FALSE
+DIM limit AS DOUBLE = 0
+DIM start_sum AS DOUBLE = 0
+DIM over_cap AS INTEGER = 0
+FOR m = 0 TO LEN(runs) - 1
+    run = runs[m]
+    EKFIELD.INIT(run{"task"})
+    clear_run = run{"task"}{"mode"} = "clear"
+    total = run{"task"}{"field"}{"total"}
+    name$ = run{"task"}{"id"} + " " + run{"task"}{"mode"}
+    half = run{"half"}
+    nmat = LEN(run{"task"}{"materials"})
+    rng = RNG.NEW(4242 + m)
+    loads = [ZEROS([nmat]) + 0.0, ZEROS([nmat]) + 0.0, ZEROS([nmat]) + 0.0]
+    worst_op = 0
+    below = 0
+    over_cap = 0
+    FOR op = 1 TO run{"ops"}
+        who = RNG.INT(rng, 0, 2)
+        x = -half + 2 * half * RNG.NEXT(rng)
+        z = -half + 2 * half * RNG.NEXT(rng)
+        before = FieldUnits() + Units(loads[who])
+        SWITCH RNG.INT(rng, 0, 9)
+            CASE 0, 1
+                r = EKFIELD.SETTLE_FOR("c" + STR$(who), loads[who], 20 + 200 * RNG.NEXT(rng), run{"depot"})
+                loads[who] = r{"load"}
+                IF clear_run THEN
+                    before = before - Units(r{"paid"})
+                ELSE
+                    before = before + Units(r{"issued"})
+                ENDIF
+            CASE 2
+                keep = loads[who] * RNG.NEXT(rng)
+                EKFIELD.SPILL(x, z, loads[who] - keep)
+                loads[who] = keep
+            DEFAULT
+                limit = 300 * RNG.NEXT(rng)
+                start_sum = SUM(loads[who])
+                loads[who] = EKFIELD.WORK(x, z, 2 * RNG.NEXT(rng), 40 * RNG.NEXT(rng), loads[who], limit)
+                IF start_sum <= limit ANDALSO SUM(loads[who]) > limit THEN over_cap = over_cap + 1
+        ENDSWITCH
+        drift = ABS(FieldUnits() + Units(loads[who]) - before)
+        IF drift > worst_op THEN worst_op = drift
+        IF MIN(EKFIELD.AMOUNT()) < 0 THEN below = below + 1
+    NEXT op
+    RNG.FREE(rng)
+    ledger = EKFIELD.LEDGER()
+    IF clear_run THEN
+        worst = ABS(ledger{"field"} + Units(loads[0]) + Units(loads[1]) + Units(loads[2]) + ledger{"paid"} - total)
+    ELSE
+        worst = ABS(ledger{"field"} + Units(loads[0]) + Units(loads[1]) + Units(loads[2]) - ledger{"issued"})
+    ENDIF
+    TESTKIT.ISTRUE(worst_op <= run{"tol"}, name$ + ": each of " + STR$(run{"ops"}) + " operations conserves (worst " + FORMAT$("{:.2e}", worst_op) + ")")
+    TESTKIT.ISTRUE(worst <= run{"tol"} * 10, name$ + ": the ledger closes at the end (off by " + FORMAT$("{:.2e}", worst) + ")")
+    TESTKIT.EQ(below, 0, name$ + ": no cell ever went negative")
+    TESTKIT.EQ(over_cap, 0, name$ + ": WORK never lifted SUM(load) above cap, not by one ulp")
+NEXT m
+
+TESTKIT.SUITE("snapshots")
+EKFIELD.INIT(b)
+r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 300, "soil-yard")
+cargo = EKFIELD.WORK(0.3, -0.2, 0.9, 25, r{"load"}, 300)
+DIM saved$ AS STRING = State$()
+DIM saved_load AS ARRAY = cargo + 0.0
+DIM ops AS ARRAY = [[1.1, 0.4], [-2.2, 3.3], [0.5, 0.5], [-7.9, -7.9]]
+FOR i = 0 TO LEN(ops) - 1
+    cargo = EKFIELD.WORK(ops[i][0], ops[i][1], 0.7, 13, cargo, 300)
+NEXT i
+EKFIELD.SPILL(2, 2, [1.5, 0.25, 0, 0])
+DIM straight$ AS STRING = State$()
+DIM straight_load AS ARRAY = cargo + 0.0
+v0 = EKFIELD.VERSION()
+EKFIELD.RESTORE(JSON.PARSE(saved$))
+TESTKIT.EQ(State$(), saved$, "RESTORE of SNAPSHOT JSON is bit-exact")
+TESTKIT.ISTRUE(EKFIELD.VERSION() > v0, "RESTORE bumps VERSION")
+TESTKIT.ISFALSE(MAP.EXISTS(EKFIELD.SNAPSHOT(), "version"), "VERSION is not part of the state")
+DIM s1 AS MAP = EKFIELD.SNAPSHOT()
+s1{"amount"}[0] = 999
+s1{"carriers"}{"p0"}[0] = 999
+TESTKIT.EQ(State$(), saved$, "changing a SNAPSHOT leaves the field alone")
+cargo = JSON.PARSE(JSON.STRINGIFY$({"l": saved_load})){"l"}
+FOR i = 0 TO LEN(ops) - 1
+    cargo = EKFIELD.WORK(ops[i][0], ops[i][1], 0.7, 13, cargo, 300)
+NEXT i
+EKFIELD.SPILL(2, 2, [1.5, 0.25, 0, 0])
+TESTKIT.EQ(State$(), straight$, "save, cargo and go on ends where the run without a break ends")
+TESTKIT.EQARRAY(cargo, straight_load, "and with the same load")
+EKFIELD.INIT(b)
+r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 300, "soil-yard")
+cargo = EKFIELD.WORK(0.3, -0.2, 0.9, 25, r{"load"}, 300)
+TESTKIT.EQ(State$(), saved$, "the same commands from INIT give the same state")
+
+TESTKIT.SUITE("the hidden rule")
+EKFIELD.INIT(a)
+DIM fs AS ARRAY = EKFIELD.FINDS()
+TESTKIT.EQ(LEN(fs), 6, "check-a hides field.finds finds")
+TESTKIT.EQ(LEN(FILTER(LAMBDA q -> q{"revealed"}, fs)), 0, "none shows at the start")
+DIM fx AS DOUBLE = fs[2]{"x"}
+DIM fz AS DOUBLE = fs[2]{"z"}
+got = EKFIELD.WORK(fx, fz, 0.2, 1000, [0, 0, 0, 0], 100000)
+fs = EKFIELD.FINDS()
+TESTKIT.ISTRUE(fs[2]{"revealed"}, "clearing its cell reveals a find")
+TESTKIT.EQ(LEN(FILTER(LAMBDA q -> q{"revealed"}, fs)), 1, "and only that one")
+EKFIELD.INIT(mini)
+TESTKIT.EQ(LEN(EKFIELD.FINDS()), 0, "without the rule there are no finds")
+DIM ruled AS MAP = Copy(mini)
+ruled{"rule"} = "hidden"
+EKFIELD.INIT(ruled)
+f1 = FLATTEN(EKFIELD.AMOUNT())
+EKFIELD.INIT(mini)
+TESTKIT.EQARRAY(FLATTEN(EKFIELD.AMOUNT()), f1, "the rule does not change the field")
+
+TESTKIT.SUITE("check-b is filled to the end by WORK and SETTLE_FOR alone")
+EKFIELD.INIT(b)
+DIM tool AS MAP = b{"tool"}
+DIM cap AS DOUBLE = 600
+DIM paid_total AS DOUBLE = 0
+DIM trips AS INTEGER = 0
+DIM aims AS INTEGER = 0
+DIM last AS DOUBLE = 0
+DIM monotone AS BOOLEAN = TRUE
+DIM gaps AS ARRAY
+DIM cell AS INTEGER = 0
+DIM c AS ARRAY
+cargo = [0, 0, 0, 0]
+FOR aims = 1 TO 20000
+    IF EKFIELD.PROGRESS() >= 1 THEN EXITFOR
+    IF SUM(cargo) <= 0 THEN
+        r = EKFIELD.SETTLE_FOR("p0", cargo, cap, "compost-heap")
+        paid_total = paid_total + Units(r{"paid"})
+        cargo = r{"load"}
+        trips = trips + 1
+    ENDIF
+    gaps = FLATTEN(EKFIELD.TARGET() - EKFIELD.AMOUNT())
+    cell = INDEXOF(IIF(gaps > 0, 1, 0), 1)
+    c = EKFIELD.CELL_CENTER(INT(cell / 64), cell MOD 64)
+    cargo = EKFIELD.WORK(c[0], c[1], 0.45, 60, cargo, cap)
+    IF EKFIELD.PROGRESS() < last THEN monotone = FALSE
+    last = EKFIELD.PROGRESS()
+NEXT aims
+r = EKFIELD.SETTLE_FOR("p0", cargo, cap, "compost-heap")
+paid_total = paid_total + Units(r{"paid"})
+TESTKIT.EQ(EKFIELD.PROGRESS(), 1, "progress reaches 1 exactly (" + STR$(aims) + " aims, " + STR$(trips) + " trips)")
+TESTKIT.ISTRUE(monotone, "progress never falls")
+TESTKIT.EQ(SUM(ABS(EKFIELD.AMOUNT() - EKFIELD.TARGET())), 0, "every cell sits on its target")
+TESTKIT.NEAR(paid_total, 24000, EPS, "the depot paid for every unit placed")
+ledger = EKFIELD.LEDGER()
+TESTKIT.NEAR(ledger{"field"} + Units(r{"load"}) - ledger{"issued"}, 0, EPS, "field plus cargo is what the depots handed out")
+
+TESTKIT.SUITE("check-mini is raked to the end with its own tool")
+DIM bot AS ARRAY = MiniBot(mini, 0.5)
+PRINT "MEASURE check-mini, rows 0.5 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
+TESTKIT.EQ(bot[1], 1, "rows 0.5 m apart reach progress 1 exactly")
+TESTKIT.ISTRUE(bot[0] < 2 * 60 * 60, "within two minutes of play (" + STR$(bot[0]) + " frames; the rake alone needs 2000)")
+bot = MiniBot(mini, 1.0)
+PRINT "MEASURE check-mini, rows 1 m apart: "; bot[0]; " frames, "; bot[2]; " trips"
+TESTKIT.EQ(bot[1], 1, "rows 1 m apart reach progress 1 exactly")
+
+TESTKIT.SUITE("cost on check-a")
+EKFIELD.INIT(a)
+DIM t0 AS DOUBLE = TICK()
+EKFIELD.INIT(a)
+DIM init_ms AS DOUBLE = TICK() - t0
+cargo = [0, 0, 0, 0]
+t0 = TICK()
+FOR i = 1 TO 1000
+    cargo = EKFIELD.WORK(-8 + (i MOD 80) * 0.2, -3 + INT(i / 80) * 0.5, 0.6, 40 / 60, cargo, 1000000)
+NEXT i
+DIM work_ms AS DOUBLE = (TICK() - t0) / 1000
+t0 = TICK()
+FOR i = 1 TO 1000
+    last = EKFIELD.PROGRESS()
+NEXT i
+DIM progress_cached_ms AS DOUBLE = (TICK() - t0) / 1000
+t0 = TICK()
+FOR i = 1 TO 1000
+    cargo = EKFIELD.WORK(-8 + (i MOD 80) * 0.2, 4 + INT(i / 80) * 0.5, 0.6, 40 / 60, cargo, 1000000)
+    last = EKFIELD.PROGRESS()
+NEXT i
+DIM pair_ms AS DOUBLE = (TICK() - t0) / 1000
+t0 = TICK()
+FOR i = 1 TO 100
+    amt = EKFIELD.HEIGHTS()
+NEXT i
+DIM heights_ms AS DOUBLE = (TICK() - t0) / 100
+t0 = TICK()
+FOR i = 1 TO 100
+    saved$ = State$()
+NEXT i
+DIM snap_ms AS DOUBLE = (TICK() - t0) / 100
+PRINT "MEASURE init 128x128 noise: "; ROUND(init_ms, 2); " ms"
+PRINT "MEASURE WORK r=0.6: "; ROUND(work_ms, 4); " ms per call, "; ROUND(1 / work_ms, 2); " calls per ms"
+PRINT "MEASURE PROGRESS (field unchanged): "; ROUND(progress_cached_ms * 1000, 2); " us per call"
+PRINT "MEASURE WORK + PROGRESS: "; ROUND(pair_ms, 4); " ms per frame"
+PRINT "MEASURE HEIGHTS: "; ROUND(heights_ms, 3); " ms; SNAPSHOT as JSON: "; ROUND(snap_ms, 2); " ms"
+TESTKIT.ISTRUE(work_ms < 1, "WORK stays under 1 ms on 128 x 128")
+TESTKIT.ISTRUE(pair_ms < 1.5, "WORK and PROGRESS together stay under 1.5 ms")
+
+PRINT TESTKIT.REPORT()

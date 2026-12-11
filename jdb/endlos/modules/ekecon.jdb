@@ -1,0 +1,260 @@
+' ekecon.jdb - the economy of a world: shared money, upgrades, the values
+' of the materials, the part catalog after upgrades, and the per-player
+' inventory and tool.
+'
+'   EKECON.INIT(task)                         ' four player slots, 0..3
+'   r = EKFIELD.SETTLE_FOR("p0", EKECON.INVENTORY(0), cap)
+'   EKECON.SET_INVENTORY(0, r{"load"})
+'   PRINT EKECON.EARN(r{"paid"})              ' money for the units paid
+'   IF EKECON.BUY("up-faster") = "" THEN ...  ' else the reason it was refused
+'   radius = EKECON.TOOL(0){"radius"}
+'   rate = EKECON.PART("collector"){"rate"}
+'
+' Upgrades apply their "sets" onto this world's copy of the task values:
+' "tool.<key>" changes the tool of every player, "parts.<id>.<key>" the
+' catalog entry the factory reads through PART, "materials.<id>.value" a
+' value (it then counts as stated) and "economy.tier_bonus" the factor of
+' compaction; after each of these the values made by compactors are
+' derived again (EKTASK.DERIVE_VALUES). A part with "unlock" may be built
+' once that upgrade is owned.
+'
+' BUY refuses with "unknown", "owned", "requires <id>" or "price", in that
+' order, and a refused BUY or PAY changes nothing. Every getter answers a
+' copy. Money is paid from units (EARN), credited back for removed parts
+' (REFUND) and spent (PAY, BUY); STATS keeps the three apart and the units
+' delivered per material.
+
+EXPORT MODULE EKECON
+IMPORT EKTASK
+
+DIM PLAYER_SLOTS AS INTEGER = 4
+
+DIM world AS MAP = {}
+DIM values AS ARRAY = []
+DIM mat_ids AS ARRAY = []
+DIM money AS DOUBLE = 0
+DIM earned AS DOUBLE = 0
+DIM spent AS DOUBLE = 0
+DIM refunded AS DOUBLE = 0
+DIM delivered AS ARRAY = []
+DIM owned AS ARRAY = []
+DIM players AS ARRAY = []
+
+EXPORT SUB INIT(t AS MAP, slots AS INTEGER = 4)
+    world = EKTASK.DERIVE_VALUES({"materials": t{"materials"}, "parts": t{"parts"} ?? [], "upgrades": t{"upgrades"} ?? [], "economy": t{"economy"} ?? {"tier_bonus": 1.5}, "tool": t{"tool"}})
+    PLAYER_SLOTS = MAX([1, slots])
+    DIM nm AS INTEGER = LEN(world{"materials"})
+    money = 0
+    earned = 0
+    spent = 0
+    refunded = 0
+    delivered = ZEROS([nm]) + 0.0
+    owned = []
+    players = []
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO PLAYER_SLOTS - 1
+        PUSH(players, {"inventory": ZEROS([nm]) + 0.0, "tool": Copy(world{"tool"})})
+    NEXT p
+    Revalue()
+ENDSUB
+
+FUNC Copy(m AS MAP) AS MAP
+    RETURN JSON.PARSE(JSON.STRINGIFY$(m))
+ENDFUNC
+
+SUB Revalue()
+    world = EKTASK.DERIVE_VALUES(world)
+    DIM ms AS ARRAY = world{"materials"}
+    values = ZEROS([LEN(ms)]) + 0.0
+    mat_ids = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ms) - 1
+        values[k] = ms[k]{"value"}
+        mat_ids = APPEND(mat_ids, ms[k]{"id"})
+    NEXT k
+ENDSUB
+
+SUB NeedPlayer(p AS INTEGER)
+    IF p < 0 ORELSE p >= PLAYER_SLOTS THEN THROW "EKECON: player " + STR$(p) + " is not in 0.." + STR$(PLAYER_SLOTS - 1)
+ENDSUB
+
+FUNC FindId(items AS ARRAY, id$ AS STRING) AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(items) - 1
+        IF items[k]{"id"} = id$ THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+' --- money ---
+
+EXPORT FUNC MONEY() AS DOUBLE
+    RETURN money
+ENDFUNC
+
+' Adds SUM(paid * value) and books the units as delivered; answers the amount.
+EXPORT FUNC EARN(paid AS ARRAY) AS DOUBLE
+    IF LEN(paid) <> LEN(values) THEN THROW "EKECON: paid needs " + STR$(LEN(values)) + " materials, got " + STR$(LEN(paid))
+    DIM gain AS DOUBLE = SUM(paid * values)
+    money = money + gain
+    earned = earned + gain
+    delivered = delivered + paid
+    RETURN gain
+ENDFUNC
+
+EXPORT FUNC CAN_PAY(price AS DOUBLE) AS INTEGER
+    RETURN IIF(price >= 0 ANDALSO money >= price, 1, 0)
+ENDFUNC
+
+EXPORT FUNC PAY(price AS DOUBLE) AS INTEGER
+    IF CAN_PAY(price) = 0 THEN RETURN 0
+    money = money - price
+    spent = spent + price
+    RETURN 1
+ENDFUNC
+
+' Credits money for a removed part; booked as "refunded", never as spending.
+EXPORT SUB REFUND(amount AS DOUBLE)
+    IF amount < 0 THEN THROW "EKECON: a refund cannot be negative"
+    money = money + amount
+    refunded = refunded + amount
+ENDSUB
+
+' The value of one unit of each material, in material order.
+EXPORT FUNC VALUES() AS ARRAY
+    RETURN values + 0.0
+ENDFUNC
+
+' --- upgrades ---
+
+EXPORT FUNC OWNED(upgrade_id$ AS STRING) AS INTEGER
+    RETURN IIF(upgrade_id$ IN owned, 1, 0)
+ENDFUNC
+
+' "" when BUY would succeed now, else the reason it would refuse.
+EXPORT FUNC CAN_BUY(upgrade_id$ AS STRING) AS STRING
+    DIM k AS INTEGER = FindId(world{"upgrades"}, upgrade_id$)
+    IF k < 0 THEN RETURN "unknown"
+    IF OWNED(upgrade_id$) = 1 THEN RETURN "owned"
+    DIM u AS MAP = world{"upgrades"}[k]
+    DIM req$ AS STRING = u{"requires"} ?? ""
+    IF req$ <> "" ANDALSO OWNED(req$) = 0 THEN RETURN "requires " + req$
+    IF CAN_PAY(u{"price"}) = 0 THEN RETURN "price"
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC BUY(upgrade_id$ AS STRING) AS STRING
+    DIM why$ AS STRING = CAN_BUY(upgrade_id$)
+    IF why$ <> "" THEN RETURN why$
+    DIM u AS MAP = world{"upgrades"}[FindId(world{"upgrades"}, upgrade_id$)]
+    PAY(u{"price"})
+    owned = APPEND(owned, upgrade_id$)
+    ApplySets(u{"sets"} ?? {})
+    RETURN ""
+ENDFUNC
+
+SUB ApplySets(sets AS MAP)
+    DIM paths AS ARRAY = MAP.KEYS(sets)
+    DIM k AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    DIM bits AS ARRAY
+    DIM part AS MAP
+    DIM mat AS MAP
+    FOR k = 0 TO LEN(paths) - 1
+        bits = SPLIT(paths[k], ".")
+        IF bits[0] = "tool" THEN
+            world{"tool"}{bits[1]} = sets{paths[k]}
+            FOR p = 0 TO PLAYER_SLOTS - 1
+                players[p]{"tool"}{bits[1]} = sets{paths[k]}
+            NEXT p
+        ELSEIF bits[0] = "parts" THEN
+            part = world{"parts"}[FindId(world{"parts"}, bits[1])]
+            part{bits[2]} = sets{paths[k]}
+        ELSEIF bits[0] = "materials" THEN
+            mat = world{"materials"}[FindId(world{"materials"}, bits[1])]
+            mat{"value"} = sets{paths[k]}
+            mat{"derived"} = FALSE
+        ELSEIF bits[0] = "economy" THEN
+            world{"economy"}{bits[1]} = sets{paths[k]}
+        ENDIF
+    NEXT k
+    Revalue()
+ENDSUB
+
+' The shop list: maps id, name, price, owned, reason (CAN_BUY's answer).
+EXPORT FUNC UPGRADES() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM ups AS ARRAY = world{"upgrades"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ups) - 1
+        PUSH(out, {"id": ups[k]{"id"}, "name": ups[k]{"name"} ?? ups[k]{"id"}, "price": ups[k]{"price"}, "owned": OWNED(ups[k]{"id"}), "reason": CAN_BUY(ups[k]{"id"})})
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' --- parts ---
+
+EXPORT FUNC UNLOCKED(part_id$ AS STRING) AS INTEGER
+    DIM k AS INTEGER = FindId(world{"parts"}, part_id$)
+    IF k < 0 THEN RETURN 0
+    DIM need$ AS STRING = world{"parts"}[k]{"unlock"} ?? ""
+    IF need$ = "" THEN RETURN 1
+    RETURN OWNED(need$)
+ENDFUNC
+
+EXPORT FUNC PART(part_id$ AS STRING) AS MAP
+    DIM k AS INTEGER = FindId(world{"parts"}, part_id$)
+    IF k < 0 THEN RETURN {}
+    RETURN Copy(world{"parts"}[k])
+ENDFUNC
+
+' --- players ---
+
+EXPORT FUNC PLAYERS() AS INTEGER
+    RETURN PLAYER_SLOTS
+ENDFUNC
+
+EXPORT FUNC TOOL(player AS INTEGER) AS MAP
+    NeedPlayer(player)
+    RETURN Copy(players[player]{"tool"})
+ENDFUNC
+
+EXPORT FUNC INVENTORY(player AS INTEGER) AS ARRAY
+    NeedPlayer(player)
+    RETURN players[player]{"inventory"} + 0.0
+ENDFUNC
+
+EXPORT SUB SET_INVENTORY(player AS INTEGER, cargo AS ARRAY)
+    NeedPlayer(player)
+    IF LEN(cargo) <> LEN(values) THEN THROW "EKECON: a cargo needs " + STR$(LEN(values)) + " materials, got " + STR$(LEN(cargo))
+    players[player]{"inventory"} = cargo + 0.0
+ENDSUB
+
+' --- state ---
+
+EXPORT FUNC STATS() AS MAP
+    RETURN {"earned": earned, "spent": spent, "refunded": refunded, "delivered": delivered + 0.0}
+ENDFUNC
+
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"world": world, "money": money, "earned": earned, "spent": spent, "refunded": refunded, _
+        "delivered": delivered, "owned": owned, "players": players, "slots": PLAYER_SLOTS})
+ENDFUNC
+
+EXPORT SUB RESTORE(s AS MAP)
+    DIM c AS MAP = Copy(s)
+    world = c{"world"}
+    money = c{"money"}
+    earned = c{"earned"}
+    spent = c{"spent"}
+    refunded = c{"refunded"}
+    delivered = c{"delivered"} + 0.0
+    owned = c{"owned"}
+    players = c{"players"}
+    PLAYER_SLOTS = c{"slots"}
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO PLAYER_SLOTS - 1
+        players[p]{"inventory"} = players[p]{"inventory"} + 0.0
+    NEXT p
+    Revalue()
+ENDSUB

@@ -1,0 +1,190 @@
+' test_task.jdb - EKTASK: the three task files load, defaults are filled,
+' values are derived, every broken file names its block and field, and no
+' module names a material.
+'
+'   cd jdb/endlos && jdBasic tests/test_task.jdb
+IMPORT TESTKIT, EKTASK
+
+FUNC LoadTask(path$ AS STRING) AS MAP
+    DIM r AS MAP = EKTASK.LOAD(path$)
+    TESTKIT.ISTRUE(r{"ok"}, path$ + " loads (" + (r{"error"} ?? "") + ")")
+    RETURN r{"task"} ?? {}
+ENDFUNC
+
+FUNC Copy(m AS MAP) AS MAP
+    RETURN JSON.PARSE(JSON.STRINGIFY$(m))
+ENDFUNC
+
+TESTKIT.SUITE("the task files load")
+DIM a AS MAP = LoadTask("tasks/check-a.json")
+DIM b AS MAP = LoadTask("tasks/check-b.json")
+DIM mini AS MAP = LoadTask("tasks/check-mini.json")
+TESTKIT.EQ(a{"mode"}, "clear", "check-a clears")
+TESTKIT.EQ(b{"mode"}, "fill", "check-b fills")
+TESTKIT.EQ(mini{"field"}{"total"}, 2000, "check-mini holds 2,000 units")
+TESTKIT.EQARRAY(a{"field"}{"cells"}, [128, 128], "check-a is 128 x 128")
+TESTKIT.NE(a{"field"}{"distribution"}, b{"field"}{"distribution"}, "A and B lay out their field differently")
+TESTKIT.ISTRUE(LEN(b{"materials"}) >= 3 ANDALSO LEN(b{"parts"}) >= 4 ANDALSO LEN(b{"upgrades"}) >= 4, "check-b has its own catalog")
+TESTKIT.EQ(b{"tool"}{"name"}, "Handschaufel", "check-b's tool name is German")
+TESTKIT.EQ(EKTASK.CHECK(a), "", "CHECK accepts a loaded task again")
+
+TESTKIT.SUITE("defaults are filled")
+TESTKIT.EQ(mini{"parts"}[1]{"unlock"}, "", "a part without unlock gets an empty one")
+TESTKIT.EQ(LEN(mini{"prebuilt"}), 0, "prebuilt defaults to []")
+TESTKIT.EQ(mini{"rule"}, "", "rule defaults to an empty text")
+TESTKIT.EQ(mini{"refund"}, 0.5, "refund defaults to 0.5")
+TESTKIT.EQ(mini{"build"}{"margin"}, 6, "build.margin defaults to 6")
+TESTKIT.EQ(b{"build"}{"margin"}, 5, "a stated margin stays")
+TESTKIT.EQ(mini{"economy"}{"tier_bonus"}, 1.5, "economy.tier_bonus defaults to 1.5")
+TESTKIT.EQARRAY(mini{"field"}{"origin"}, [-4, -4], "the origin centres the field")
+TESTKIT.EQARRAY(b{"field"}{"origin"}, [-8, -8], "a stated origin stays")
+TESTKIT.EQ(mini{"field"}{"max_height"}, 0.4, "a stated max_height stays")
+TESTKIT.EQ(mini{"tool"}{"reach"}, 3, "tool.reach is there")
+TESTKIT.EQ(mini{"materials"}[0]{"units"}, 1, "units default to 1")
+TESTKIT.EQ(mini{"depots"}[0]{"stock"}, -1, "a depot without stock is unlimited (-1)")
+TESTKIT.EQ(b{"depots"}[0]{"stock"}, 30000, "a stated stock stays")
+TESTKIT.EQ(mini{"upgrades"}[0]{"requires"}, "", "requires defaults to an empty text")
+TESTKIT.EQ(MAP.SIZE(mini{"upgrades"}[0]{"sets"}), 0, "sets defaults to {}")
+TESTKIT.EQ(TYPEOF(mini{"look"}), "OBJECT", "look is a map")
+TESTKIT.EQ(EKTASK.UPGRADE(a, "up-broom"){"sets"}{"tool.radius"}, 0.6, "UPGRADE finds an upgrade")
+
+TESTKIT.SUITE("lookups")
+TESTKIT.EQ(EKTASK.MATERIAL_INDEX(a, "pebble"), 1, "MATERIAL_INDEX finds the second material")
+TESTKIT.EQ(EKTASK.MATERIAL_INDEX(a, "gold"), -1, "MATERIAL_INDEX of an unknown id is -1")
+TESTKIT.EQ(EKTASK.PART(a, "press"){"ratio"}, 100, "PART finds the press")
+TESTKIT.EQ(MAP.SIZE(EKTASK.PART(a, "crane")), 0, "PART of an unknown id is {}")
+TESTKIT.EQ(MAP.SIZE(EKTASK.UPGRADE(a, "up-none")), 0, "UPGRADE of an unknown id is {}")
+TESTKIT.EQ(EKTASK.DEPOT(b, "compost-heap"){"stock"}, -1, "DEPOT finds a depot")
+DIM pa AS MAP = EKTASK.PART(a, "press")
+pa{"ratio"} = 1
+TESTKIT.EQ(EKTASK.PART(a, "press"){"ratio"}, 100, "PART answers a copy")
+TESTKIT.EQARRAY(EKTASK.BUILD_AREA(a), [-22, -22, 22, 22], "the build area is the field plus the margin")
+
+TESTKIT.SUITE("values climb with each compaction")
+TESTKIT.EQ(a{"materials"}[0]{"tier"}, 0, "a raw material is tier 0")
+TESTKIT.EQ(a{"materials"}[2]{"tier"}, 1, "compacted once is tier 1")
+TESTKIT.EQ(a{"materials"}[3]{"tier"}, 2, "compacted twice is tier 2")
+TESTKIT.EQ(a{"materials"}[2]{"value"}, 2, "a stated value stays")
+TESTKIT.ISFALSE(a{"materials"}[2]{"derived"}, "a stated value is not derived")
+TESTKIT.NEAR(a{"materials"}[3]{"value"}, 2 * 4 * 1.5, 0.000000001, "value(block) = value(bale) x ratio x tier_bonus")
+TESTKIT.ISTRUE(a{"materials"}[3]{"derived"}, "a left out value is derived")
+TESTKIT.NEAR(b{"materials"}[3]{"value"}, 0.02 * 25 * 1.2, 0.000000001, "the compactor's own bonus overrides tier_bonus")
+DIM ta AS MAP = Copy(a)
+ta{"economy"}{"tier_bonus"} = 2
+TESTKIT.NEAR(EKTASK.DERIVE_VALUES(ta){"materials"}[3]{"value"}, 16, 0.000000001, "DERIVE_VALUES follows a new tier_bonus")
+ta{"materials"}[2]{"value"} = 3
+TESTKIT.NEAR(EKTASK.DERIVE_VALUES(ta){"materials"}[3]{"value"}, 24, 0.000000001, "DERIVE_VALUES follows a new input value down the chain")
+DIM chain AS MAP = Copy(a)
+MAP.DELETE(chain{"materials"}[2], "value")
+MAP.DELETE(chain{"materials"}[3], "value")
+DIM chained AS MAP = EKTASK.FILL_DEFAULTS(chain)
+TESTKIT.NEAR(chained{"materials"}[2]{"value"}, 0.01 * 100 * 1.5, 0.000000001, "tier 1 derived from the raw value")
+TESTKIT.NEAR(chained{"materials"}[3]{"value"}, 0.01 * 100 * 1.5 * 4 * 1.5, 0.000000001, "tier 2 derived from the derived tier 1")
+DIM order AS MAP = Copy(chain)
+DIM swapped AS ARRAY = [order{"materials"}[3], order{"materials"}[1], order{"materials"}[2], order{"materials"}[0]]
+order{"materials"} = swapped
+TESTKIT.EQ(EKTASK.CHECK(order), "", "materials in any order resolve")
+TESTKIT.NEAR(EKTASK.FILL_DEFAULTS(order){"materials"}[0]{"value"}, 9, 0.000000001, "the top of the chain resolves when it comes first")
+
+TESTKIT.SUITE("broken files name block and field")
+DIM bad AS ARRAY = [ _
+    ["share_range", "materials[1].share: must be between 0 and 1"], _
+    ["share_sum", "materials: shares must sum to 1, got 0.95"], _
+    ["cells_one", "field.cells: must be two integers >= 2"], _
+    ["cells_small", "field.cells: must be two integers >= 2"], _
+    ["total_fraction", "field.total: must be a whole number > 0"], _
+    ["requires_unknown", "upgrades[0].requires: unknown upgrade up-nothing"], _
+    ["requires_cycle", "upgrades[0].requires: cycle up-a -> up-b -> up-a"], _
+    ["unlock_unknown", "parts[0].unlock: unknown upgrade up-ghost"], _
+    ["compactor_units", "parts[0].ratio: units of bale (40) must be ratio x units of leaves (50 x 1)"], _
+    ["compactor_cycle", "materials[0].id: compactor cycle leaves -> bale -> leaves"], _
+    ["value_below", "materials[2].value: below ratio x input value"], _
+    ["value_missing", "materials[1].value: required (no compactor makes twigs)"], _
+    ["depot_outside", "depots[0].position: zone lies outside the build area x -10..10, z -10..10"], _
+    ["depot_duplicate", "depots[1].id: duplicate id bin"], _
+    ["sets_path", "upgrades[0].sets: unknown path tool.raduis"], _
+    ["mode_unknown", "mode: not one of clear, fill"], _
+    ["tool_missing", "tool: required"], _
+    ["key_typo", "materials[0].colour: not declared"], _
+    ["rule_unknown", "rule: unknown rule regrow (known: hidden)"], _
+    ["prebuilt_unknown", "prebuilt[0].part: unknown part crane"], _
+    ["filter_unknown", "parts[0].filter: unknown material pebble"], _
+    ["truncated", "json: brackets are not balanced"], _
+    ["bracket_missing", "json: brackets are not balanced"], _
+    ["comma_missing", "json: the text does not parse whole (a missing comma or a repeated key)"], _
+    ["key_repeated", "json: the text does not parse whole (a missing comma or a repeated key)"] _
+]
+DIM i AS INTEGER = 0
+DIM r AS MAP
+FOR i = 0 TO LEN(bad) - 1
+    r = EKTASK.LOAD("tests/bad/" + bad[i][0] + ".json")
+    TESTKIT.ISFALSE(r{"ok"}, bad[i][0] + " is refused")
+    TESTKIT.EQ(r{"error"} ?? "", bad[i][1], bad[i][0] + " names its field")
+NEXT i
+TESTKIT.EQ(EKTASK.LOAD("tests/bad/no_such_file.json"){"error"}, "file: cannot read tests/bad/no_such_file.json", "a missing file is named")
+TESTKIT.EQ(LEN(FILE.LIST("tests/bad/*.json")), LEN(bad), "every file in tests/bad has its expected error here")
+
+TESTKIT.SUITE("CHECK on maps")
+DIM t AS MAP = Copy(mini)
+t{"tool"}{"radius"} = 0
+TESTKIT.EQ(EKTASK.CHECK(t), "tool.radius: must be > 0", "a tool radius of 0 is refused")
+t = Copy(mini)
+t{"tool"}{"rate"} = 0
+TESTKIT.EQ(EKTASK.CHECK(t), "", "a zero tool rate is allowed")
+t = Copy(mini)
+t{"materials"}[0]{"color"} = [300, 0, 0]
+TESTKIT.EQ(EKTASK.CHECK(t), "materials[0].color: must be three numbers 0..255", "a colour channel above 255")
+t = Copy(mini)
+t{"materials"}[0]{"share"} = "lots"
+TESTKIT.EQ(EKTASK.CHECK(t), "materials[0].share: expected number, got string", "SCHEMA names a wrong type")
+t = Copy(a)
+t{"upgrades"}[0]{"sets"} = {"parts.crane.rate": 3}
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[0].sets.parts.crane.rate: unknown part crane", "a sets path to an unknown part")
+t{"upgrades"}[0]{"sets"} = {"materials.gold.value": 3}
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[0].sets.materials.gold.value: unknown material gold", "a sets path to an unknown material")
+t{"upgrades"}[0]{"sets"} = {"economy.tier_bonus": 0.5}
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[0].sets.economy.tier_bonus: must be a number >= 1", "a bonus that loses money")
+t{"upgrades"}[0]{"sets"} = {"tool.radius": -1}
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[0].sets.tool.radius: must be > 0", "a negative radius")
+t = Copy(a)
+MAP.DELETE(t{"parts"}[2], "filter")
+TESTKIT.EQ(EKTASK.CHECK(t), "parts[2].filter: required for a sorter", "a sorter needs a filter")
+t = Copy(a)
+t{"parts"}[3]{"bonus"} = 0.9
+TESTKIT.EQ(EKTASK.CHECK(t), "parts[3].bonus: must be >= 1", "a compactor bonus below 1")
+t = Copy(a)
+t{"economy"} = {"tier_bonus": 0.8}
+TESTKIT.EQ(EKTASK.CHECK(t), "economy.tier_bonus: must be >= 1", "a tier bonus below 1")
+t = Copy(a)
+t{"prebuilt"} = [{"part": "belt", "u": 44, "v": 0}]
+TESTKIT.EQ(EKTASK.CHECK(t), "prebuilt[0].u: outside the build grid 0..43", "a prebuilt part off the grid")
+t{"prebuilt"} = [{"part": "belt", "u": 43, "v": 43, "rot": 3}]
+TESTKIT.EQ(EKTASK.CHECK(t), "", "a prebuilt part on the last grid cell")
+t = Copy(a)
+t{"depots"}[0]{"position"} = [20.5, 0, 0]
+TESTKIT.EQ(EKTASK.CHECK(t), "", "a depot zone that touches the edge of the build area")
+t{"depots"}[0]{"position"} = [20.6, 0, 0]
+TESTKIT.ISTRUE(STARTSWITH(EKTASK.CHECK(t), "depots[0].position: zone lies outside"), "a depot zone 0.1 m over the edge")
+
+TESTKIT.SUITE("no module names a material")
+DIM ids AS ARRAY = []
+DIM tasks AS ARRAY = [a, b, mini]
+DIM k AS INTEGER = 0
+FOR i = 0 TO LEN(tasks) - 1
+    FOR k = 0 TO LEN(tasks[i]{"materials"}) - 1
+        ids = APPEND(ids, tasks[i]{"materials"}[k]{"id"})
+    NEXT k
+NEXT i
+DIM files AS ARRAY = FILE.LIST("modules/*.jdb")
+DIM text$ AS STRING = ""
+DIM hits AS ARRAY = []
+FOR i = 0 TO LEN(files) - 1
+    text$ = LCASE$(TXTREADER$("modules/" + files[i]))
+    FOR k = 0 TO LEN(ids) - 1
+        IF INSTR(text$, CHR$(34) + ids[k] + CHR$(34)) >= 0 THEN hits = APPEND(hits, files[i] + ": " + ids[k])
+    NEXT k
+NEXT i
+TESTKIT.EQ(JOIN(hits, ", "), "", "no module holds a material id of the three tasks as a literal")
+TESTKIT.ISTRUE(LEN(files) >= 3, "the scan saw the modules")
+
+PRINT TESTKIT.REPORT()

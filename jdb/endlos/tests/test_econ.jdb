@@ -1,0 +1,209 @@
+' test_econ.jdb - EKECON: money from settled units, upgrades with their
+' requirements and effects, value progression, refunds, per-player state,
+' refused commands that change nothing, snapshots.
+'
+'   cd jdb/endlos && jdBasic tests/test_econ.jdb
+IMPORT TESTKIT, EKTASK, EKFIELD, EKECON
+
+DIM EPS AS DOUBLE = 0.000000001
+
+FUNC State$() AS STRING
+    RETURN JSON.STRINGIFY$(EKECON.SNAPSHOT())
+ENDFUNC
+
+FUNC PlayerTool(p AS INTEGER) AS INTEGER
+    RETURN LEN(MAP.KEYS(EKECON.TOOL(p)))
+ENDFUNC
+
+FUNC WrongLoad(n AS INTEGER) AS INTEGER
+    EKECON.SET_INVENTORY(0, ZEROS([n]))
+    RETURN 0
+ENDFUNC
+
+FUNC NegativeRefund(v AS DOUBLE) AS INTEGER
+    EKECON.REFUND(v)
+    RETURN 0
+ENDFUNC
+
+DIM a AS MAP = EKTASK.LOAD("tasks/check-a.json"){"task"}
+DIM b AS MAP = EKTASK.LOAD("tasks/check-b.json"){"task"}
+DIM mini AS MAP = EKTASK.LOAD("tasks/check-mini.json"){"task"}
+
+TESTKIT.SUITE("a fresh world")
+EKECON.INIT(a)
+TESTKIT.EQ(EKECON.MONEY(), 0, "the world starts without money")
+TESTKIT.EQ(EKECON.PLAYERS(), 4, "four player slots by default")
+TESTKIT.EQ(EKECON.TOOL(0){"radius"}, 0.15, "player 0 starts with the task's tool")
+TESTKIT.EQ(EKECON.TOOL(3){"name"}, "Zahnbürste", "so does player 3")
+TESTKIT.EQ(EKECON.TOOL(0){"reach"}, 3, "the tool carries its reach")
+TESTKIT.EQARRAY(EKECON.INVENTORY(3), [0, 0, 0, 0], "player 3 starts empty")
+TESTKIT.THROWS(PlayerTool@, 4, "player 4 is out of range")
+TESTKIT.THROWS(PlayerTool@, -1, "player -1 is out of range")
+TESTKIT.EQARRAY(EKECON.VALUES(), [0.01, 0.05, 2, 12], "values in material order, the top tier derived")
+TESTKIT.EQ(EKECON.UNLOCKED("collector"), 0, "a part behind an upgrade is locked")
+TESTKIT.EQ(EKECON.UNLOCKED("crane"), 0, "an unknown part is not unlocked")
+TESTKIT.EQ(MAP.SIZE(EKECON.PART("crane")), 0, "PART of an unknown part is {}")
+EKECON.INIT(mini)
+TESTKIT.EQ(EKECON.UNLOCKED("belt"), 1, "a part without unlock is free to build")
+EKECON.INIT(mini, 2)
+TESTKIT.EQ(EKECON.PLAYERS(), 2, "INIT takes the number of slots")
+TESTKIT.THROWS(PlayerTool@, 2, "and refuses a player beyond them")
+
+TESTKIT.SUITE("settle, then earn")
+EKFIELD.INIT(a)
+EKECON.INIT(a)
+DIM tool AS MAP = EKECON.TOOL(0)
+DIM cargo AS ARRAY = EKECON.INVENTORY(0)
+DIM i AS INTEGER = 0
+FOR i = 1 TO 300
+    cargo = EKFIELD.WORK(0.1 * (i MOD 7), 0, tool{"radius"}, tool{"rate"} / 60, cargo, tool{"capacity"})
+NEXT i
+EKECON.SET_INVENTORY(0, cargo)
+TESTKIT.NEAR(DOT(EKECON.INVENTORY(0), EKFIELD.UNITS()), 200000 - SUM(EKFIELD.AMOUNT()), EPS, "the inventory holds what left the field")
+TESTKIT.ISTRUE(SUM(EKECON.INVENTORY(0)) > 0 ANDALSO SUM(EKECON.INVENTORY(0)) <= 300 * 5 / 60 + EPS, "300 frames of the toothbrush move at most rate x time")
+DIM r AS MAP = EKFIELD.SETTLE_FOR("p0", EKECON.INVENTORY(0), tool{"capacity"}, "depot")
+EKECON.SET_INVENTORY(0, r{"load"})
+DIM gain AS DOUBLE = EKECON.EARN(r{"paid"})
+TESTKIT.NEAR(gain, r{"paid"}[0] * 0.01 + r{"paid"}[1] * 0.05, EPS, "EARN pays units x value")
+TESTKIT.NEAR(EKECON.MONEY(), gain, EPS, "money is what was earned")
+TESTKIT.EQ(SUM(EKECON.INVENTORY(0)), 0, "the inventory is empty after delivering")
+TESTKIT.EQARRAY(EKECON.STATS(){"delivered"}, r{"paid"}, "STATS counts the delivered units")
+TESTKIT.NEAR(EKECON.STATS(){"earned"}, gain, EPS, "STATS counts the earnings")
+TESTKIT.EQ(EKECON.EARN([0, 0, 0, 0]), 0, "nothing delivered pays nothing")
+
+TESTKIT.SUITE("refused purchases change nothing")
+EKECON.INIT(a)
+DIM before$ AS STRING = State$()
+TESTKIT.EQ(EKECON.BUY("up-broom"), "price", "no money, no broom")
+TESTKIT.EQ(State$(), before$, "the refused purchase left the state bit-identical")
+TESTKIT.EQ(EKECON.BUY("up-gold"), "unknown", "an unknown upgrade is refused")
+TESTKIT.EQ(State$(), before$, "still identical")
+TESTKIT.EQ(EKECON.PAY(1), 0, "PAY without money is refused")
+TESTKIT.EQ(EKECON.PAY(-5), 0, "a negative price is refused")
+TESTKIT.EQ(State$(), before$, "still identical after the refused payments")
+EKECON.EARN([0, 0, 100, 0])
+TESTKIT.EQ(EKECON.MONEY(), 200, "100 bales pay 200")
+before$ = State$()
+TESTKIT.EQ(EKECON.BUY("up-collector"), "requires up-broom", "the collector needs the broom first")
+TESTKIT.EQ(State$(), before$, "the refused purchase left the state bit-identical")
+TESTKIT.EQ(EKECON.CAN_BUY("up-broom"), "", "CAN_BUY says the broom may be bought")
+TESTKIT.EQ(State$(), before$, "CAN_BUY changes nothing")
+
+TESTKIT.SUITE("upgrades")
+TESTKIT.EQ(EKECON.BUY("up-broom"), "", "the broom is bought")
+TESTKIT.EQ(EKECON.TOOL(0){"radius"}, 0.6, "after up-broom the radius is 0.6")
+TESTKIT.EQ(EKECON.TOOL(0){"rate"}, 40, "and the rate 40")
+TESTKIT.EQ(EKECON.TOOL(0){"capacity"}, 400, "and the capacity 400")
+TESTKIT.EQ(EKECON.TOOL(0){"name"}, "Besen", "and the tool has its new name")
+TESTKIT.EQ(EKECON.TOOL(2){"radius"}, 0.6, "every player gets the broom")
+TESTKIT.EQ(EKECON.MONEY(), 180, "the broom cost 20")
+TESTKIT.EQ(EKECON.STATS(){"spent"}, 20, "STATS counts the spending")
+TESTKIT.EQ(EKECON.OWNED("up-broom"), 1, "the broom is owned")
+before$ = State$()
+TESTKIT.EQ(EKECON.BUY("up-broom"), "owned", "it cannot be bought twice")
+TESTKIT.EQ(State$(), before$, "the refused purchase left the state bit-identical")
+TESTKIT.EQ(EKECON.BUY("up-sorter"), "requires up-collector", "the sorter needs the collector first")
+TESTKIT.EQ(State$(), before$, "and the refusal changed nothing")
+TESTKIT.EQ(EKECON.BUY("up-collector"), "", "the collector costs 150 of the 180")
+before$ = State$()
+TESTKIT.EQ(EKECON.BUY("up-fast-belt"), "price", "30 do not buy faster belts")
+TESTKIT.EQ(State$(), before$, "and the refusal changed nothing")
+EKECON.EARN([0, 0, 2000, 0])
+TESTKIT.EQ(EKECON.UNLOCKED("collector"), 1, "the collector may be built")
+TESTKIT.EQ(EKECON.UNLOCKED("belt"), 1, "the belt too, it shares the unlock")
+TESTKIT.EQ(EKECON.UNLOCKED("sorter"), 0, "the sorter is still locked")
+TESTKIT.EQ(EKECON.PART("belt"){"speed"}, 1, "the belt runs at its catalog speed")
+TESTKIT.EQ(EKECON.BUY("up-fast-belt"), "", "faster belts are bought")
+TESTKIT.EQ(EKECON.PART("belt"){"speed"}, 2, "parts.belt.speed changes the catalog entry")
+TESTKIT.EQ(EKECON.PART("collector"){"rate"}, 60, "parts.collector.rate too")
+DIM pc AS MAP = EKECON.PART("collector")
+pc{"rate"} = 1
+TESTKIT.EQ(EKECON.PART("collector"){"rate"}, 60, "PART answers a copy")
+DIM tc AS MAP = EKECON.TOOL(0)
+tc{"radius"} = 9
+TESTKIT.EQ(EKECON.TOOL(0){"radius"}, 0.6, "TOOL answers a copy")
+DIM shop AS ARRAY = EKECON.UPGRADES()
+TESTKIT.EQ(LEN(shop), 7, "the shop lists every upgrade")
+TESTKIT.EQ(shop[0]{"reason"}, "owned", "the shop marks the owned ones")
+TESTKIT.EQ(shop[3]{"reason"}, "requires up-sorter", "and says what a locked one needs")
+TESTKIT.EQ(shop[2]{"name"}, "Sortierer bauen", "with its German name")
+
+TESTKIT.SUITE("value progression")
+EKECON.INIT(a)
+EKECON.EARN([0, 0, 0, 1])
+TESTKIT.EQ(EKECON.MONEY(), 12, "a brick pays bale x 4 x 1.5")
+EKECON.EARN([0, 0, 10000, 0])
+TESTKIT.EQ(EKECON.BUY("up-broom") + EKECON.BUY("up-collector") + EKECON.BUY("up-sorter") + EKECON.BUY("up-press"), "", "the chain to the press is bought")
+DIM snap$ AS STRING = State$()
+TESTKIT.EQ(EKECON.BUY("up-market"), "", "better prices are bought")
+TESTKIT.NEAR(EKECON.VALUES()[2], 2.6, EPS, "materials.bale.value sets a stated value")
+TESTKIT.NEAR(EKECON.VALUES()[3], 2.6 * 4 * 1.8, EPS, "the brick is derived again from the new bale value and bonus")
+TESTKIT.NEAR(EKECON.VALUES()[0], 0.01, EPS, "raw values stay")
+DIM m0 AS DOUBLE = EKECON.MONEY()
+TESTKIT.NEAR(EKECON.EARN([0, 0, 0, 2]), 2 * 2.6 * 4 * 1.8, EPS, "the new value pays")
+EKECON.RESTORE(JSON.PARSE(snap$))
+TESTKIT.NEAR(EKECON.VALUES()[3], 12, EPS, "RESTORE brings the old values back")
+TESTKIT.EQ(EKECON.OWNED("up-market"), 0, "and the old purchases")
+EKECON.INIT(b)
+TESTKIT.NEAR(EKECON.VALUES()[3], 0.02 * 25 * 1.2, EPS, "check-b's sack uses its compactor's own bonus")
+
+TESTKIT.SUITE("fill pays with the same values")
+EKFIELD.INIT(b)
+EKECON.INIT(b)
+tool = EKECON.TOOL(0)
+r = EKFIELD.SETTLE_FOR("p0", EKECON.INVENTORY(0), tool{"capacity"}, "soil-yard")
+EKECON.SET_INVENTORY(0, r{"load"})
+TESTKIT.EQ(EKECON.EARN(r{"paid"}), 0, "picking up material pays nothing")
+DIM held AS ARRAY = EKECON.INVENTORY(0)
+DIM c AS ARRAY = EKFIELD.CELL_CENTER(32, 32)
+EKECON.SET_INVENTORY(0, EKFIELD.WORK(c[0], c[1], tool{"radius"}, 30, held, tool{"capacity"}))
+DIM placed AS ARRAY = held - EKECON.INVENTORY(0)
+r = EKFIELD.SETTLE_FOR("p0", EKECON.INVENTORY(0), tool{"capacity"}, "soil-yard")
+TESTKIT.NEAR(EKECON.EARN(r{"paid"}), SUM(placed * EKECON.VALUES()), EPS, "the next visit pays the placed units at their value")
+
+TESTKIT.SUITE("money in and out")
+EKECON.INIT(mini)
+EKECON.EARN([100, 0])
+TESTKIT.EQ(EKECON.CAN_PAY(5), 1, "5 can be paid")
+TESTKIT.EQ(EKECON.CAN_PAY(5.0001), 0, "5.0001 cannot")
+TESTKIT.EQ(EKECON.PAY(5), 1, "PAY takes the price")
+TESTKIT.EQ(EKECON.MONEY(), 0, "down to zero")
+TESTKIT.EQ(EKECON.PAY(0), 1, "a price of 0 is paid with no money")
+EKECON.REFUND(2.5)
+TESTKIT.EQ(EKECON.MONEY(), 2.5, "REFUND credits money")
+TESTKIT.EQ(EKECON.STATS(){"refunded"}, 2.5, "and books it as refunded")
+TESTKIT.EQ(EKECON.STATS(){"spent"}, 5, "spending is not touched by a refund")
+TESTKIT.EQ(EKECON.STATS(){"earned"}, 5, "nor are the earnings")
+TESTKIT.THROWS(NegativeRefund@, -1, "a negative refund is an error")
+TESTKIT.EQ(EKECON.MONEY(), 2.5, "and changed nothing")
+
+TESTKIT.SUITE("players")
+EKECON.INIT(mini)
+EKECON.SET_INVENTORY(2, [3, 1])
+TESTKIT.EQARRAY(EKECON.INVENTORY(2), [3, 1], "player 2 holds a load")
+TESTKIT.EQARRAY(EKECON.INVENTORY(0), [0, 0], "player 0 is not touched")
+DIM inv AS ARRAY = EKECON.INVENTORY(2)
+inv[0] = 99
+TESTKIT.EQARRAY(EKECON.INVENTORY(2), [3, 1], "INVENTORY answers a copy")
+TESTKIT.THROWS(WrongLoad@, 3, "a cargo of the wrong length is refused")
+
+TESTKIT.SUITE("snapshots")
+EKECON.INIT(a)
+EKECON.EARN([0, 0, 500, 0])
+EKECON.BUY("up-broom")
+EKECON.SET_INVENTORY(1, [1, 2, 0, 0])
+EKECON.REFUND(3)
+DIM saved$ AS STRING = State$()
+EKECON.BUY("up-collector")
+EKECON.SET_INVENTORY(1, [0, 0, 0, 0])
+EKECON.RESTORE(JSON.PARSE(saved$))
+TESTKIT.EQ(State$(), saved$, "RESTORE of SNAPSHOT JSON is bit-exact")
+TESTKIT.EQ(EKECON.OWNED("up-collector"), 0, "a purchase after the snapshot is undone")
+TESTKIT.EQARRAY(EKECON.INVENTORY(1), [1, 2, 0, 0], "the inventory is back")
+TESTKIT.EQ(EKECON.TOOL(1){"radius"}, 0.6, "the tool is back")
+DIM s1 AS MAP = EKECON.SNAPSHOT()
+s1{"money"} = 1000000
+s1{"players"}[1]{"inventory"}[0] = 50
+TESTKIT.EQ(State$(), saved$, "changing a SNAPSHOT leaves the economy alone")
+
+PRINT TESTKIT.REPORT()
