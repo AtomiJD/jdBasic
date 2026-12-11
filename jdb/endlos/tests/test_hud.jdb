@@ -6,6 +6,8 @@ IMPORT EKTASK
 IMPORT EKCMD
 IMPORT EKECON
 IMPORT EKHUD
+IMPORT EKMODEL
+IMPORT EKINPUT
 
 DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
 TESTKIT.ISTRUE(r{"ok"}, "check-a loads")
@@ -93,5 +95,47 @@ TESTKIT.ISTRUE(MAX(ABS(shown - want) * IIF(want <= 200, 1, 0)) < 0.6, "ACES show
 TESTKIT.ISTRUE(MIN(shown - 200) > 0 ORELSE MIN(IIF(want > 200, shown, 255)) > 200, "a brighter one as bright as the lens can")
 TESTKIT.ISTRUE(MAX(EKHUD.LENS_RGB([255, 255, 255], 1.05, "aces")) <= 255, "white stays a colour")
 TESTKIT.EQARRAY(EKHUD.LENS_RGB([10, 128, 250], 1, ""), [10, 128, 250], "no tone mapping, no change")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("stars from goals.stars")
+TESTKIT.EQ(EKHUD.STARS(5, [12, 20]), 3, "within the first threshold: three")
+TESTKIT.EQ(EKHUD.STARS(15, [12, 20]), 2, "within the second: two")
+TESTKIT.EQ(EKHUD.STARS(25, [12, 20]), 1, "slower: one for finishing")
+TESTKIT.EQ(EKHUD.STARS(12, [12, 20]), 3, "on the threshold counts as within")
+TESTKIT.EQ(EKHUD.STARS(5, []), 0, "no thresholds: no rating")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the pause stands the overlay still")
+EKMODEL.SETUP(t)
+EKINPUT.INIT(t)
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 55, "aspect": 16 / 9})
+EKHUD.INIT(eye, t, 16 / 9, 55)
+DIM dt AS DOUBLE = 1 / 60
+DIM i AS INTEGER = 0
+FOR i = 1 TO 5
+    EKHUD.UPDATE(dt, {"money": 0, "progress": 0})
+NEXT i
+EKHUD.TOAST("", [{"material": 0, "count": 10, "value": 2, "earned": 20}])
+FOR i = 1 TO 12
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM before AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(before{"money"} > 0 ANDALSO before{"money"} < 100, "the money is counting up: " + STR$(before{"money"}))
+TESTKIT.EQ(LEN(before{"toast_ages"}), 1, "one message shows")
+EKHUD.POSE({"pause": TRUE})
+FOR i = 1 TO 90
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM held AS MAP = EKHUD.TWEENS()
+TESTKIT.EQ(held{"money"}, before{"money"}, "paused for 1.5 s the count-up stands")
+TESTKIT.EQARRAY(held{"toast_ages"}, before{"toast_ages"}, "and the message keeps its age")
+TESTKIT.EQ(held{"float_age"}, before{"float_age"}, "and the float")
+EKHUD.POSE({})
+FOR i = 1 TO 60
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM after AS MAP = EKHUD.TWEENS()
+TESTKIT.EQ(after{"money"}, 100, "after the pause it counts on to the end")
+TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the message ages again")
 
 TESTKIT.REPORT()
