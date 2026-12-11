@@ -1,0 +1,242 @@
+' ekbuild.jdb (test double) - a build grid with parts, footprints, belt
+' strands and the checks the preview needs.
+EXPORT MODULE EKBUILD
+IMPORT EKFAB
+IMPORT EKECON
+
+DIM task AS MAP = {}
+DIM bx0 AS DOUBLE = 0
+DIM bz0 AS DOUBLE = 0
+DIM nu AS INTEGER = 0
+DIM nv AS INTEGER = 0
+DIM parts AS ARRAY = []
+DIM next_id AS INTEGER = 1
+DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+
+EXPORT SUB INIT(t AS MAP)
+    task = t
+    DIM f AS MAP = t{"field"}
+    DIM margin AS DOUBLE = t{"build"}{"margin"} ?? 6
+    bx0 = FLOOR(f{"origin"}[0] - margin)
+    bz0 = FLOOR(f{"origin"}[1] - margin)
+    nu = CEIL(f{"cells"}[0] * f{"cell_size"} + 2 * margin)
+    nv = CEIL(f{"cells"}[1] * f{"cell_size"} + 2 * margin)
+    parts = []
+    next_id = 1
+ENDSUB
+
+EXPORT FUNC ORIGIN() AS ARRAY
+    RETURN [bx0, bz0]
+ENDFUNC
+
+EXPORT FUNC SIZE() AS ARRAY
+    RETURN [nu, nv]
+ENDFUNC
+
+EXPORT FUNC CELL_AT(x AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM u AS INTEGER = FLOOR(x - bx0)
+    DIM v AS INTEGER = FLOOR(z - bz0)
+    IF u < 0 ORELSE v < 0 ORELSE u >= nu ORELSE v >= nv THEN RETURN [-1, -1]
+    RETURN [u, v]
+ENDFUNC
+
+FUNC Catalog(id$ AS STRING) AS MAP
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(task{"parts"}) - 1
+        IF task{"parts"}[k]{"id"} = id$ THEN RETURN task{"parts"}[k]
+    NEXT k
+    RETURN {}
+ENDFUNC
+
+EXPORT FUNC FOOTPRINT(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS ARRAY
+    DIM c AS MAP = Catalog(part_id$)
+    IF MAP.SIZE(c) = 0 THEN RETURN []
+    DIM fw AS INTEGER = c{"footprint"}[0]
+    DIM fd AS INTEGER = c{"footprint"}[1]
+    IF rot MOD 2 = 1 THEN
+        fw = c{"footprint"}[1]
+        fd = c{"footprint"}[0]
+    ENDIF
+    DIM cells AS ARRAY = []
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    FOR a = 0 TO fw - 1
+        FOR b = 0 TO fd - 1
+            cells = APPEND(cells, [[u + a, v + b]])
+        NEXT b
+    NEXT a
+    RETURN cells
+ENDFUNC
+
+FUNC PartAt(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR k = 0 TO LEN(parts) - 1
+        DIM cells AS ARRAY = parts[k]{"cells"}
+        FOR c = 0 TO LEN(cells) - 1
+            IF cells[c][0] = u ANDALSO cells[c][1] = v THEN RETURN k
+        NEXT c
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+FUNC InDepot(u AS INTEGER, v AS INTEGER) AS BOOLEAN
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(task{"depots"}) - 1
+        DIM d AS MAP = task{"depots"}[k]
+        DIM x AS DOUBLE = bx0 + u + 0.5
+        DIM z AS DOUBLE = bz0 + v + 0.5
+        IF ABS(x - d{"position"}[0]) < d{"size"}[0] / 2 ANDALSO ABS(z - d{"position"}[2]) < d{"size"}[2] / 2 THEN RETURN TRUE
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
+EXPORT FUNC CHECK(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS STRING
+    DIM cells AS ARRAY = FOOTPRINT(part_id$, u, v, rot)
+    IF LEN(cells) = 0 THEN RETURN "locked"
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cells) - 1
+        IF cells[k][0] < 0 ORELSE cells[k][1] < 0 ORELSE cells[k][0] >= nu ORELSE cells[k][1] >= nv THEN RETURN "outside"
+        IF InDepot(cells[k][0], cells[k][1]) THEN RETURN "depot"
+        IF PartAt(cells[k][0], cells[k][1]) >= 0 THEN RETURN "occupied"
+    NEXT k
+    IF EKECON.CAN_PAY(Catalog(part_id$){"price"}) = 0 THEN RETURN "money"
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC BUILD(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS INTEGER
+    RETURN PlacePart(part_id$, u, v, rot, FALSE)
+ENDFUNC
+
+EXPORT FUNC BUILD_FREE(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS INTEGER
+    RETURN PlacePart(part_id$, u, v, rot, TRUE)
+ENDFUNC
+
+EXPORT SUB REFRESH()
+ENDSUB
+
+FUNC PlacePart(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER, free AS BOOLEAN) AS INTEGER
+    DIM why$ AS STRING = CHECK(part_id$, u, v, rot)
+    IF why$ <> "" ANDALSO NOT (free ANDALSO why$ = "money") THEN RETURN -1
+    DIM c AS MAP = Catalog(part_id$)
+    IF NOT free THEN
+        DIM paid AS INTEGER = EKECON.PAY(c{"price"})
+    ENDIF
+    DIM cells AS ARRAY = FOOTPRINT(part_id$, u, v, rot)
+    DIM su AS DOUBLE = 0
+    DIM sv AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cells) - 1
+        su = su + cells[k][0] + 0.5
+        sv = sv + cells[k][1] + 0.5
+    NEXT k
+    DIM st AS INTEGER = EKFAB.ADD_STATION({"kind": c{"kind"}, "part": part_id$})
+    parts = APPEND(parts, {"id": next_id, "part": part_id$, "kind": c{"kind"}, "u": u, "v": v, "rot": rot, "cells": cells, "center": [bx0 + su / LEN(cells), bz0 + sv / LEN(cells)], "station": st})
+    next_id = next_id + 1
+    Relink()
+    RETURN next_id - 1
+ENDFUNC
+
+EXPORT FUNC REMOVE(u AS INTEGER, v AS INTEGER) AS MAP
+    DIM at AS INTEGER = PartAt(u, v)
+    IF at < 0 THEN RETURN {"ok": FALSE}
+    DIM p AS MAP = parts[at]
+    DIM held AS ARRAY = EKFAB.REMOVE_STATION(p{"station"})
+    DIM kept AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(parts) - 1
+        IF k <> at THEN kept = APPEND(kept, parts[k])
+    NEXT k
+    parts = kept
+    Relink()
+    RETURN {"ok": TRUE, "load": held, "x": p{"center"}[0], "z": p{"center"}[1]}
+ENDFUNC
+
+EXPORT FUNC PARTS() AS ARRAY
+    RETURN parts
+ENDFUNC
+
+FUNC BeltAt(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM at AS INTEGER = PartAt(u, v)
+    IF at < 0 THEN RETURN -1
+    IF parts[at]{"kind"} <> "belt" THEN RETURN -1
+    RETURN at
+ENDFUNC
+
+' A belt piece feeds the next one when it points into it and the next one
+' does not point back.
+FUNC NextBelt(at AS INTEGER) AS INTEGER
+    DIM d AS ARRAY = DIRS[parts[at]{"rot"}]
+    DIM nb AS INTEGER = BeltAt(parts[at]{"u"} + d[0], parts[at]{"v"} + d[1])
+    IF nb < 0 THEN RETURN -1
+    DIM back AS ARRAY = DIRS[parts[nb]{"rot"}]
+    IF back[0] = -d[0] ANDALSO back[1] = -d[1] THEN RETURN -1
+    RETURN nb
+ENDFUNC
+
+EXPORT FUNC STRANDS() AS ARRAY
+    DIM n AS INTEGER = LEN(parts)
+    DIM fed AS ARRAY = ZEROS([MAX([n, 1])])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        IF parts[k]{"kind"} = "belt" THEN
+            DIM nb AS INTEGER = NextBelt(k)
+            IF nb >= 0 THEN fed[nb] = 1
+        ENDIF
+    NEXT k
+    DIM out AS ARRAY = []
+    FOR k = 0 TO n - 1
+        IF parts[k]{"kind"} = "belt" ANDALSO fed[k] = 0 THEN
+            DIM cells AS ARRAY = []
+            DIM walk AS INTEGER = k
+            DIM guard AS INTEGER = 0
+            DO WHILE walk >= 0 ANDALSO guard <= n
+                cells = APPEND(cells, [[parts[walk]{"u"}, parts[walk]{"v"}]])
+                walk = NextBelt(walk)
+                guard = guard + 1
+            LOOP
+            out = APPEND(out, {"station": parts[k]{"station"}, "cells": cells})
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+SUB Relink()
+    DIM strands AS ARRAY = STRANDS()
+    DIM paths AS ARRAY = []
+    DIM pressed AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR k = 0 TO LEN(strands) - 1
+        DIM cells AS ARRAY = strands[k]{"cells"}
+        DIM first AS INTEGER = BeltAt(cells[0][0], cells[0][1])
+        DIM d AS ARRAY = DIRS[parts[first]{"rot"}]
+        DIM pts AS ARRAY = [bx0 + cells[0][0] + 0.5 - d[0] * 0.5, bz0 + cells[0][1] + 0.5 - d[1] * 0.5]
+        FOR c = 0 TO LEN(cells) - 1
+            pts = APPEND(pts, bx0 + cells[c][0] + 0.5)
+            pts = APPEND(pts, bz0 + cells[c][1] + 0.5)
+        NEXT c
+        DIM last AS INTEGER = BeltAt(cells[LEN(cells) - 1][0], cells[LEN(cells) - 1][1])
+        DIM ed AS ARRAY = DIRS[parts[last]{"rot"}]
+        pts = APPEND(pts, bx0 + cells[LEN(cells) - 1][0] + 0.5 + ed[0] * 0.5)
+        pts = APPEND(pts, bz0 + cells[LEN(cells) - 1][1] + 0.5 + ed[1] * 0.5)
+        DIM before AS INTEGER = PartAt(cells[0][0] - d[0], cells[0][1] - d[1])
+        DIM from_press AS INTEGER = 0
+        IF before >= 0 THEN
+            IF parts[before]{"kind"} = "compactor" THEN from_press = 1
+        ENDIF
+        paths = APPEND(paths, [pts])
+        pressed = APPEND(pressed, from_press)
+    NEXT k
+    EKFAB.SET_PATHS(paths, pressed)
+ENDSUB
+
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN {"parts": parts, "next": next_id}
+ENDFUNC
+
+EXPORT SUB RESTORE(s AS MAP)
+    parts = s{"parts"}
+    next_id = s{"next"}
+    Relink()
+ENDSUB

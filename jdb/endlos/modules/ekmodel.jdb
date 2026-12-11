@@ -1,0 +1,1259 @@
+' ekmodel.jdb - every model of the game as code: the worker, his tools, the
+' machines, the goods, the depots and the yard around the field.
+'
+'   EKMODEL.SETUP(t)                     palette from the task's look block
+'   DIM w AS MAP = EKMODEL.WORKER(parent, tool$, variant)   a skinned worker
+'   DIM g AS INTEGER = EKMODEL.TOOL_GEOMETRY(tool$)        the tool alone
+'   DIM tp AS MAP = EKMODEL.PART_TEMPLATE(part, shape$)    machine arrays
+'   DIM m AS MAP = EKMODEL.MERGE(placements)                many templates in one
+'   DIM y AS MAP = EKMODEL.YARD(t, build_origin, build_size) the static world
+'
+' Models are built from triangles with a colour per vertex (tubes, balls,
+' boxes and imported SCENE.MODEL shapes) into flat arrays; a template is a
+' map {"p", "c", "i", "j", "nv", "movers", "glows"} that EKVIEW places, merges
+' and hands to SCENE. The worker faces -z and stands on y = 0; every bone is
+' a group node, and each vertex follows exactly one bone. A machine template
+' lies around its footprint centre and flows along +x.
+
+EXPORT MODULE EKMODEL
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+
+' ---------------------------------------------------------------- palette
+
+DIM pal AS MAP = {}
+DIM mat_rgb AS ARRAY = []
+DIM mat_tier AS ARRAY = []
+
+FUNC Col(look AS MAP, key$ AS STRING, fallback AS ARRAY) AS ARRAY
+    IF TYPEOF(look{key$}) = "ARRAY" THEN RETURN look{key$} + 0.0
+    RETURN fallback + 0.0
+ENDFUNC
+
+EXPORT SUB SETUP(t AS MAP)
+    DIM look AS MAP = {}
+    IF TYPEOF(t{"look"}) = "OBJECT" THEN look = t{"look"}
+    DIM w AS MAP = {}
+    IF TYPEOF(look{"worker"}) = "OBJECT" THEN w = look{"worker"}
+    pal = {}
+    pal{"ground"} = Col(look, "ground", [112, 128, 84])
+    pal{"sky"} = Col(look, "sky", [116, 168, 232])
+    pal{"horizon"} = Col(look, "horizon", [220, 226, 222])
+    pal{"fog"} = Col(look, "fog", [204, 214, 214])
+    pal{"sun"} = Col(look, "sun", [255, 238, 212])
+    pal{"clean"} = Col(look, "clean", [206, 202, 192])
+    pal{"accent"} = Col(look, "accent", [242, 168, 34])
+    pal{"shirt"} = Col(w, "shirt", [64, 104, 176])
+    pal{"vest"} = Col(w, "vest", [255, 132, 28])
+    pal{"trousers"} = Col(w, "trousers", [52, 64, 92])
+    pal{"helmet"} = Col(w, "helmet", [255, 196, 32])
+    pal{"skin"} = Col(w, "skin", [240, 190, 150])
+    pal{"hair"} = Col(w, "hair", [96, 62, 40])
+    pal{"glove"} = Col(w, "glove", [226, 190, 120])
+    pal{"boot"} = Col(w, "boot", [92, 62, 42])
+    pal{"steel"} = [104, 116, 134]
+    pal{"dark"} = [46, 48, 56]
+    pal{"rubber"} = [40, 40, 46]
+    pal{"hazard"} = [250, 204, 40]
+    pal{"white"} = [246, 246, 240]
+    pal{"wood"} = [176, 126, 78]
+    pal{"collector"} = Col(look, "collector", pal{"accent"})
+    pal{"belt"} = Col(look, "belt", [86, 112, 150])
+    pal{"sorter"} = Col(look, "sorter", [40, 156, 160])
+    pal{"compactor"} = Col(look, "compactor", [70, 92, 168])
+    pal{"depot"} = Col(look, "depot", [196, 64, 56])
+    DIM mats AS ARRAY = t{"materials"}
+    mat_rgb = ZEROS([LEN(mats) * 3])
+    mat_tier = ZEROS([LEN(mats)])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(mats) - 1
+        mat_rgb[k * 3] = mats[k]{"color"}[0]
+        mat_rgb[k * 3 + 1] = mats[k]{"color"}[1]
+        mat_rgb[k * 3 + 2] = mats[k]{"color"}[2]
+        mat_tier[k] = mats[k]{"tier"} ?? 0
+    NEXT k
+ENDSUB
+
+EXPORT FUNC PALETTE(name$ AS STRING) AS ARRAY
+    RETURN pal{name$} ?? [255.0, 0.0, 255.0]
+ENDFUNC
+
+' The colour of material k, [r, g, b].
+EXPORT FUNC MATERIAL_RGB(k AS INTEGER) AS ARRAY
+    RETURN [mat_rgb[k * 3], mat_rgb[k * 3 + 1], mat_rgb[k * 3 + 2]]
+ENDFUNC
+
+EXPORT FUNC MATERIAL_TIERS() AS ARRAY
+    RETURN mat_tier + 0
+ENDFUNC
+
+FUNC Shade(tint AS ARRAY, f AS DOUBLE) AS ARRAY
+    RETURN CLAMP(tint * f, 0, 255)
+ENDFUNC
+
+FUNC Mix(a AS ARRAY, b AS ARRAY, share AS DOUBLE) AS ARRAY
+    RETURN a + (b - a) * share
+ENDFUNC
+
+' A number from 0 up to 1 for a whole number and a salt, the same in every run.
+EXPORT FUNC HASH01(n AS DOUBLE, salt AS DOUBLE) AS DOUBLE
+    DIM v AS DOUBLE = SIN(n * 12.9898 + salt * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' ---------------------------------------------------------------- builder
+
+DIM bp AS ARRAY = []
+DIM bc AS ARRAY = []
+DIM bj AS ARRAY = []
+DIM bi AS ARRAY = []
+DIM bv AS INTEGER = 0
+DIM bn AS INTEGER = 0
+DIM cur_joint AS INTEGER = 0
+' the transform applied to every vertex: rotation rows and translation
+DIM m00 AS DOUBLE = 1
+DIM m01 AS DOUBLE = 0
+DIM m02 AS DOUBLE = 0
+DIM m10 AS DOUBLE = 0
+DIM m11 AS DOUBLE = 1
+DIM m12 AS DOUBLE = 0
+DIM m20 AS DOUBLE = 0
+DIM m21 AS DOUBLE = 0
+DIM m22 AS DOUBLE = 1
+DIM tx_ AS DOUBLE = 0
+DIM ty_ AS DOUBLE = 0
+DIM tz_ AS DOUBLE = 0
+DIM sc_ AS DOUBLE = 1
+
+SUB Begin()
+    bp = ZEROS([30000])
+    bc = ZEROS([30000])
+    bj = ZEROS([10000])
+    bi = ZEROS([60000])
+    bv = 0
+    bn = 0
+    cur_joint = 0
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Joint(j AS INTEGER)
+    cur_joint = j
+ENDSUB
+
+' Vertices are scaled by s, turned about z (roll), then x (pitch), then y
+' (yaw), all in degrees, and moved to tx, ty, tz.
+SUB Xf(tx AS DOUBLE, ty AS DOUBLE, tz AS DOUBLE, yaw AS DOUBLE, pitch AS DOUBLE, roll AS DOUBLE, s AS DOUBLE)
+    DIM cy AS DOUBLE = COS(RADIANS(yaw))
+    DIM sy AS DOUBLE = SIN(RADIANS(yaw))
+    DIM cp AS DOUBLE = COS(RADIANS(pitch))
+    DIM sp AS DOUBLE = SIN(RADIANS(pitch))
+    DIM cr AS DOUBLE = COS(RADIANS(roll))
+    DIM sr AS DOUBLE = SIN(RADIANS(roll))
+    ' R = Ry * Rx * Rz
+    m00 = cy * cr + sy * sp * sr
+    m01 = -cy * sr + sy * sp * cr
+    m02 = sy * cp
+    m10 = cp * sr
+    m11 = cp * cr
+    m12 = -sp
+    m20 = -sy * cr + cy * sp * sr
+    m21 = sy * sr + cy * sp * cr
+    m22 = cy * cp
+    tx_ = tx
+    ty_ = ty
+    tz_ = tz
+    sc_ = s
+ENDSUB
+
+SUB Grow()
+    IF bv * 3 + 3 > LEN(bp) THEN
+        bp = APPEND(bp, ZEROS([30000]))
+        bc = APPEND(bc, ZEROS([30000]))
+        bj = APPEND(bj, ZEROS([10000]))
+    ENDIF
+    IF bn + 6 > LEN(bi) THEN bi = APPEND(bi, ZEROS([60000]))
+ENDSUB
+
+SUB Vert(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, tint AS ARRAY, at AS INTEGER)
+    Grow()
+    DIM o AS INTEGER = bv * 3
+    DIM lx AS DOUBLE = x * sc_
+    DIM ly AS DOUBLE = y * sc_
+    DIM lz AS DOUBLE = z * sc_
+    bp[o] = m00 * lx + m01 * ly + m02 * lz + tx_
+    bp[o + 1] = m10 * lx + m11 * ly + m12 * lz + ty_
+    bp[o + 2] = m20 * lx + m21 * ly + m22 * lz + tz_
+    bc[o] = tint[at]
+    bc[o + 1] = tint[at + 1]
+    bc[o + 2] = tint[at + 2]
+    bj[bv] = cur_joint
+    bv = bv + 1
+ENDSUB
+
+SUB Tri(a AS INTEGER, b AS INTEGER, c AS INTEGER)
+    Grow()
+    bi[bn] = a
+    bi[bn + 1] = b
+    bi[bn + 2] = c
+    bn = bn + 3
+ENDSUB
+
+FUNC Finish() AS MAP
+    RETURN {"p": TAKE(bv * 3, bp), "c": TAKE(bv * 3, bc), "j": TAKE(bv, bj), "i": TAKE(bn, bi), "nv": bv, "movers": [], "glows": []}
+ENDFUNC
+
+' A tube along pts (x, y, z each): a ring of `sides` vertices around every
+' point with that point's radius and colour (tints holds one colour or one
+' for each point). Rings stand across the path and start along ref x path;
+' squash flattens them along the second axis.
+SUB Tube(pts AS ARRAY, radii AS ARRAY, tints AS ARRAY, sides AS INTEGER, squash AS DOUBLE, ref AS ARRAY, closed AS BOOLEAN)
+    DIM m AS INTEGER = LEN(radii)
+    DIM first AS INTEGER = bv
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM ka AS INTEGER = 0
+    DIM kb AS INTEGER = 0
+    DIM ux AS DOUBLE = 0
+    DIM uy AS DOUBLE = 0
+    DIM uz AS DOUBLE = 0
+    DIM wx AS DOUBLE = 0
+    DIM wy AS DOUBLE = 0
+    DIM wz AS DOUBLE = 0
+    DIM size AS DOUBLE = 0
+    DIM c0 AS INTEGER = 0
+    FOR k = 0 TO m - 1
+        ka = k - 1
+        kb = k + 1
+        IF closed THEN
+            ka = (ka + m) MOD m
+            kb = kb MOD m
+        ELSE
+            IF ka < 0 THEN ka = 0
+            IF kb > m - 1 THEN kb = m - 1
+        ENDIF
+        DIM tx AS DOUBLE = pts[kb * 3] - pts[ka * 3]
+        DIM ty AS DOUBLE = pts[kb * 3 + 1] - pts[ka * 3 + 1]
+        DIM tz AS DOUBLE = pts[kb * 3 + 2] - pts[ka * 3 + 2]
+        size = SQR(tx * tx + ty * ty + tz * tz)
+        IF size < 0.0000001 THEN
+            tx = 0
+            ty = 1
+            tz = 0
+            size = 1
+        ENDIF
+        tx = tx / size
+        ty = ty / size
+        tz = tz / size
+        ux = ref[1] * tz - ref[2] * ty
+        uy = ref[2] * tx - ref[0] * tz
+        uz = ref[0] * ty - ref[1] * tx
+        size = SQR(ux * ux + uy * uy + uz * uz)
+        ux = ux / size
+        uy = uy / size
+        uz = uz / size
+        wx = ty * uz - tz * uy
+        wy = tz * ux - tx * uz
+        wz = tx * uy - ty * ux
+        IF LEN(tints) > 3 THEN c0 = k * 3
+        FOR j = 0 TO sides - 1
+            DIM ca AS DOUBLE = COS(TWO_PI * j / sides) * radii[k]
+            DIM sa AS DOUBLE = SIN(TWO_PI * j / sides) * radii[k] * squash
+            Vert(pts[k * 3] + ca * ux + sa * wx, pts[k * 3 + 1] + ca * uy + sa * wy, pts[k * 3 + 2] + ca * uz + sa * wz, tints, c0)
+        NEXT j
+    NEXT k
+    DIM spans AS INTEGER = m - 1
+    IF closed THEN spans = m
+    FOR k = 0 TO spans - 1
+        DIM r0 AS INTEGER = first + k * sides
+        DIM r1 AS INTEGER = first + ((k + 1) MOD m) * sides
+        FOR j = 0 TO sides - 1
+            DIM j1 AS INTEGER = (j + 1) MOD sides
+            Tri(r0 + j, r0 + j1, r1 + j1)
+            Tri(r0 + j, r1 + j1, r1 + j)
+        NEXT j
+    NEXT k
+ENDSUB
+
+' A ball with its own radius along each axis.
+SUB Ball(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, tint AS ARRAY, sides AS INTEGER, bands AS INTEGER)
+    DIM pts AS ARRAY = ZEROS([(bands + 1) * 3])
+    DIM radii AS ARRAY = ZEROS([bands + 1])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO bands
+        pts[k * 3] = cx
+        pts[k * 3 + 1] = cy - ry * COS(MATH.PI * k / bands)
+        pts[k * 3 + 2] = cz
+        radii[k] = rx * SIN(MATH.PI * k / bands) + 0.0004
+    NEXT k
+    Tube(pts, radii, tint, sides, rz / rx, [0, 0, 1], FALSE)
+ENDSUB
+
+' A tube between two points with flat caps: the rings at each end are doubled
+' so that the caps keep a hard edge.
+SUB Rod(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, r AS DOUBLE, tint AS ARRAY, sides AS INTEGER)
+    DIM dx AS DOUBLE = bx - ax
+    DIM dy AS DOUBLE = by - ay
+    DIM dz AS DOUBLE = bz - az
+    DIM length AS DOUBLE = SQR(dx * dx + dy * dy + dz * dz)
+    DIM ex AS DOUBLE = 0.001 / length
+    DIM ref AS ARRAY = [0, 0, 1]
+    IF ABS(dz) > 0.9 * length THEN ref = [1, 0, 0]
+    Tube([ax, ay, az, ax + dx * ex, ay + dy * ex, az + dz * ex, ax + dx * 2 * ex, ay + dy * 2 * ex, az + dz * 2 * ex, bx - dx * 2 * ex, by - dy * 2 * ex, bz - dz * 2 * ex, bx - dx * ex, by - dy * ex, bz - dz * ex, bx, by, bz], [0.0004, r * 0.97, r, r, r * 0.97, 0.0004], tint, sides, 1, ref, FALSE)
+ENDSUB
+
+' A tube between two points without caps, tapered from ra to rb.
+SUB Limb(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, ra AS DOUBLE, rb AS DOUBLE, tint AS ARRAY, sides AS INTEGER, squash AS DOUBLE)
+    Tube([ax, ay, az, (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, bx, by, bz], [ra, (ra + rb) / 2, rb], tint, sides, squash, [0, 0, 1], FALSE)
+ENDSUB
+
+' A box around its centre; each face has a colour of its own share of the
+' tint so that the three faces one sees are told apart before any light.
+SUB Box(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, tint AS ARRAY)
+    DIM hx AS DOUBLE = sx / 2
+    DIM hy AS DOUBLE = sy / 2
+    DIM hz AS DOUBLE = sz / 2
+    Face(cx + hx, cy - hy, cz + hz, cx + hx, cy - hy, cz - hz, cx + hx, cy + hy, cz - hz, cx + hx, cy + hy, cz + hz, Shade(tint, 0.86))
+    Face(cx - hx, cy - hy, cz - hz, cx - hx, cy - hy, cz + hz, cx - hx, cy + hy, cz + hz, cx - hx, cy + hy, cz - hz, Shade(tint, 0.86))
+    Face(cx - hx, cy + hy, cz + hz, cx + hx, cy + hy, cz + hz, cx + hx, cy + hy, cz - hz, cx - hx, cy + hy, cz - hz, Shade(tint, 1.04))
+    Face(cx - hx, cy - hy, cz - hz, cx + hx, cy - hy, cz - hz, cx + hx, cy - hy, cz + hz, cx - hx, cy - hy, cz + hz, Shade(tint, 0.7))
+    Face(cx - hx, cy - hy, cz + hz, cx + hx, cy - hy, cz + hz, cx + hx, cy + hy, cz + hz, cx - hx, cy + hy, cz + hz, Shade(tint, 0.95))
+    Face(cx + hx, cy - hy, cz - hz, cx - hx, cy - hy, cz - hz, cx - hx, cy + hy, cz - hz, cx + hx, cy + hy, cz - hz, Shade(tint, 0.95))
+ENDSUB
+
+' A quad, corners counter-clockwise seen from its front.
+SUB Face(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, dx AS DOUBLE, dy AS DOUBLE, dz AS DOUBLE, tint AS ARRAY)
+    DIM v0 AS INTEGER = bv
+    Vert(ax, ay, az, tint, 0)
+    Vert(bx, by, bz, tint, 0)
+    Vert(cx, cy, cz, tint, 0)
+    Vert(dx, dy, dz, tint, 0)
+    Tri(v0, v0 + 1, v0 + 2)
+    Tri(v0, v0 + 2, v0 + 3)
+ENDSUB
+
+' A box that stands on y0.
+SUB Block(cx AS DOUBLE, y0 AS DOUBLE, cz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, tint AS ARRAY)
+    Box(cx, y0 + sy / 2, cz, sx, sy, sz, tint)
+ENDSUB
+
+' An upright cylinder from y0 to y0 + h with hard rims.
+SUB Post(cx AS DOUBLE, y0 AS DOUBLE, cz AS DOUBLE, r AS DOUBLE, h AS DOUBLE, tint AS ARRAY, sides AS INTEGER)
+    Rod(cx, y0, cz, cx, y0 + h, cz, r, tint, sides)
+ENDSUB
+
+' The triangles of a geometry SCENE.MODEL made, in one colour.
+SUB TakeGeo(geo AS INTEGER, tint AS ARRAY)
+    DIM p AS ARRAY = SCENE.GET(geo, "positions")
+    DIM ix AS ARRAY = SCENE.GET(geo, "indices")
+    DIM n AS INTEGER = LEN(p) / 3
+    DIM first AS INTEGER = bv
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        Vert(p[k * 3], p[k * 3 + 1], p[k * 3 + 2], tint, 0)
+    NEXT k
+    FOR k = 0 TO LEN(ix) / 3 - 1
+        Tri(first + ix[k * 3], first + ix[k * 3 + 1], first + ix[k * 3 + 2])
+    NEXT k
+    SCENE.FREE(geo)
+ENDSUB
+
+' A rounded box around its centre.
+SUB Soft(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, r AS DOUBLE, tint AS ARRAY)
+    DIM keep_x AS DOUBLE = tx_
+    DIM keep_y AS DOUBLE = ty_
+    DIM keep_z AS DOUBLE = tz_
+    DIM geo AS INTEGER = SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box", {"width": sx, "height": sy, "depth": sz}), "width": r, "segments": 2})
+    ' the offset goes through the current turn as a vertex would
+    tx_ = keep_x + m00 * cx * sc_ + m01 * cy * sc_ + m02 * cz * sc_
+    ty_ = keep_y + m10 * cx * sc_ + m11 * cy * sc_ + m12 * cz * sc_
+    tz_ = keep_z + m20 * cx * sc_ + m21 * cy * sc_ + m22 * cz * sc_
+    TakeGeo(geo, tint)
+    tx_ = keep_x
+    ty_ = keep_y
+    tz_ = keep_z
+ENDSUB
+
+' Turns the result of Finish into a geometry; with joints for a skin.
+EXPORT FUNC GEOMETRY(m AS MAP, skinned AS BOOLEAN) AS INTEGER
+    IF NOT skinned THEN RETURN SCENE.CREATE("geometry", {"positions": m{"p"}, "colors": m{"c"}, "indices": m{"i"}})
+    DIM nv AS INTEGER = m{"nv"}
+    DIM zero AS ARRAY = ZEROS([nv])
+    DIM one AS ARRAY = zero + 1
+    RETURN SCENE.CREATE("geometry", {"positions": m{"p"}, "colors": m{"c"}, "indices": m{"i"}, "joints": FLATTEN(STACK(1, m{"j"}, zero, zero, zero)), "jointweights": FLATTEN(STACK(1, one, zero, zero, zero))})
+ENDFUNC
+
+' ---------------------------------------------------------------- materials
+
+' The toon look every model shares: three tones, a cool shade, a rim.
+EXPORT FUNC TOON() AS INTEGER
+    RETURN SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [150, 150, 196], "steps": 3, "edge": 0.04, "rim": 0.22, "rimcolor": [255, 246, 226]})
+ENDFUNC
+
+EXPORT FUNC TOON_SHINY() AS INTEGER
+    RETURN SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [140, 140, 190], "steps": 3, "edge": 0.04, "rim": 0.25, "rimcolor": [255, 246, 226], "highlight": 0.5, "highlightsize": 0.28})
+ENDFUNC
+
+DIM OUTLINE_TINT AS ARRAY = [34, 30, 46]
+DIM yard_glows AS ARRAY = []
+
+EXPORT FUNC OUTLINE_COLOR() AS ARRAY
+    RETURN OUTLINE_TINT + 0
+ENDFUNC
+
+' ---------------------------------------------------------------- worker
+
+' Bones of the worker: name, parent, place at rest in the model.
+DIM BONE_NAMES AS ARRAY = ["root", "hips", "spine", "head", "arm_l", "fore_l", "hand_l", "arm_r", "fore_r", "hand_r", "tool", "thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r", "pack"]
+DIM BONE_PARENT AS ARRAY = [-1, 0, 1, 2, 2, 4, 5, 2, 7, 8, 9, 1, 11, 12, 1, 14, 15, 2]
+DIM BONE_AT AS ARRAY = [0, 0, 0, 0, 0.95, 0, 0, 1.06, 0, 0, 1.47, 0, -0.235, 1.39, 0, -0.24, 1.12, 0, -0.24, 0.88, 0, 0.235, 1.39, 0, 0.24, 1.12, 0, 0.24, 0.88, 0, 0.24, 0.83, -0.02, -0.1, 0.92, 0, -0.105, 0.5, 0, -0.105, 0.1, 0, 0.1, 0.92, 0, 0.105, 0.5, 0, 0.105, 0.1, 0, 0, 1.2, 0.17]
+
+EXPORT FUNC BONES() AS ARRAY
+    RETURN BONE_NAMES + ""
+ENDFUNC
+
+FUNC BoneIndex(name$ AS STRING) AS INTEGER
+    RETURN FIND_IN_ARRAY(BONE_NAMES, name$)
+ENDFUNC
+
+' One side of the body: arm, glove, leg and boot. side is -1 (left, -x) or 1.
+SUB WorkerSide(side AS DOUBLE, shirt AS ARRAY, skin AS ARRAY, trousers AS ARRAY, glove AS ARRAY, boot AS ARRAY, vest AS ARRAY)
+    DIM sfx$ AS STRING = IIF(side < 0, "_l", "_r")
+    DIM x AS DOUBLE = 0.235 * side
+    Joint(BoneIndex("arm" + sfx$))
+    Ball(x, 1.375, 0, 0.088, 0.085, 0.085, shirt, 10, 6)
+    Limb(x, 1.38, 0, x + 0.005 * side, 1.13, 0, 0.074, 0.064, shirt, 10, 1)
+    Joint(BoneIndex("fore" + sfx$))
+    Tube([x + 0.005 * side, 1.15, 0, x + 0.005 * side, 1.115, 0, x + 0.005 * side, 1.08, 0], [0.07, 0.072, 0.064], Shade(shirt, 0.86), 10, 1, [0, 0, 1], FALSE)
+    Limb(x + 0.005 * side, 1.09, 0, x + 0.005 * side, 0.9, 0, 0.054, 0.045, skin, 9, 1)
+    Joint(BoneIndex("hand" + sfx$))
+    Tube([x + 0.005 * side, 0.915, 0, x + 0.005 * side, 0.9, 0, x + 0.005 * side, 0.875, 0], [0.058, 0.064, 0.058], Shade(glove, 0.82), 10, 1, [0, 0, 1], FALSE)
+    Ball(x + 0.005 * side, 0.825, -0.008, 0.056, 0.066, 0.05, glove, 9, 6)
+    Ball(x - 0.035 * side, 0.85, -0.04, 0.022, 0.038, 0.022, glove, 6, 4)
+    Joint(BoneIndex("thigh" + sfx$))
+    Limb(0.1 * side, 0.95, 0, 0.105 * side, 0.52, 0, 0.098, 0.078, trousers, 10, 1)
+    Ball(0.105 * side, 0.55, -0.055, 0.06, 0.07, 0.035, Shade(trousers, 0.7), 8, 5)
+    Joint(BoneIndex("shin" + sfx$))
+    Limb(0.105 * side, 0.52, 0, 0.105 * side, 0.16, 0, 0.075, 0.064, trousers, 10, 1)
+    Tube([0.105 * side, 0.2, 0, 0.105 * side, 0.17, 0, 0.105 * side, 0.15, 0], [0.068, 0.072, 0.068], Shade(trousers, 0.75), 10, 1, [0, 0, 1], FALSE)
+    Joint(BoneIndex("foot" + sfx$))
+    Ball(0.105 * side, 0.11, -0.035, 0.078, 0.075, 0.135, boot, 10, 6)
+    Ball(0.105 * side, 0.09, -0.12, 0.066, 0.055, 0.06, Shade(boot, 1.25), 8, 5)
+    Box(0.105 * side, 0.025, -0.035, 0.15, 0.05, 0.3, Shade(boot, 0.45))
+    Tube([0.105 * side, 0.17, 0.0, 0.105 * side, 0.185, 0.0], [0.07, 0.07], Shade(boot, 0.8), 10, 1, [0, 0, 1], FALSE)
+ENDSUB
+
+SUB WorkerBody(variant AS INTEGER)
+    DIM shirt AS ARRAY = pal{"shirt"}
+    DIM vest AS ARRAY = pal{"vest"}
+    DIM trousers AS ARRAY = pal{"trousers"}
+    DIM helmet AS ARRAY = pal{"helmet"}
+    IF variant MOD 3 = 1 THEN
+        vest = [148, 214, 60]
+        helmet = [246, 246, 240]
+        shirt = [176, 70, 60]
+    ELSEIF variant MOD 3 = 2 THEN
+        vest = [70, 200, 230]
+        helmet = [240, 90, 60]
+        shirt = [90, 90, 96]
+    ENDIF
+    DIM skin AS ARRAY = pal{"skin"}
+    DIM glove AS ARRAY = pal{"glove"}
+    DIM boot AS ARRAY = pal{"boot"}
+    DIM hair AS ARRAY = pal{"hair"}
+    DIM silver AS ARRAY = [236, 240, 244]
+
+    WorkerSide(-1, shirt, skin, trousers, glove, boot, vest)
+    WorkerSide(1, shirt, skin, trousers, glove, boot, vest)
+
+    Joint(BoneIndex("hips"))
+    Tube([0, 0.86, 0, 0, 0.94, 0, 0, 1.0, 0], [0.172, 0.176, 0.17], trousers, 14, 0.78, [0, 0, 1], FALSE)
+    Tube([0, 0.975, 0, 0, 1.0, 0, 0, 1.03, 0], [0.18, 0.183, 0.178], [84, 56, 38], 14, 0.78, [0, 0, 1], FALSE)
+    Box(0, 1.0, -0.142, 0.07, 0.05, 0.02, [222, 186, 80])
+    Box(0.16, 0.95, -0.04, 0.05, 0.1, 0.09, Shade(trousers, 0.8))
+
+    Joint(BoneIndex("spine"))
+    Tube([0, 1.0, 0, 0, 1.1, 0, 0, 1.24, 0, 0, 1.36, 0, 0, 1.42, 0, 0, 1.45, 0], [0.165, 0.178, 0.198, 0.2, 0.17, 0.07], shirt, 16, 0.7, [0, 0, 1], FALSE)
+    ' the vest, a little wider, open at the neck
+    Tube([0, 1.02, 0, 0, 1.1, 0, 0, 1.24, 0, 0, 1.35, 0, 0, 1.4, 0], [0.18, 0.192, 0.212, 0.212, 0.188], vest, 16, 0.72, [0, 0, 1], FALSE)
+    Tube([0, 1.12, 0, 0, 1.15, 0], [0.198, 0.2], silver, 16, 0.72, [0, 0, 1], FALSE)
+    Tube([0, 1.27, 0, 0, 1.3, 0], [0.214, 0.214], silver, 16, 0.72, [0, 0, 1], FALSE)
+    Box(-0.09, 1.2, -0.152, 0.09, 0.07, 0.02, Shade(vest, 0.82))
+    Box(0.09, 1.2, -0.152, 0.09, 0.07, 0.02, Shade(vest, 0.82))
+    Box(-0.09, 1.236, -0.163, 0.09, 0.012, 0.012, Shade(vest, 0.6))
+    Box(0.09, 1.236, -0.163, 0.09, 0.012, 0.012, Shade(vest, 0.6))
+    Box(0.07, 1.33, -0.15, 0.05, 0.035, 0.01, [250, 250, 250])
+    Tube([0, 1.4, 0, 0, 1.43, 0, 0, 1.46, 0], [0.1, 0.085, 0.06], Shade(shirt, 0.85), 14, 0.9, [0, 0, 1], FALSE)
+    ' straps of the sack over the shoulders
+    Tube([-0.1, 1.07, 0.13, -0.12, 1.3, 0.14, -0.12, 1.41, 0.05, -0.11, 1.38, -0.11, -0.1, 1.2, -0.15], [0.022, 0.022, 0.022, 0.022, 0.022], [96, 76, 52], 5, 0.5, [1, 0, 0], FALSE)
+    Tube([0.1, 1.07, 0.13, 0.12, 1.3, 0.14, 0.12, 1.41, 0.05, 0.11, 1.38, -0.11, 0.1, 1.2, -0.15], [0.022, 0.022, 0.022, 0.022, 0.022], [96, 76, 52], 5, 0.5, [1, 0, 0], FALSE)
+
+    Joint(BoneIndex("pack"))
+    Ball(0, 1.2, 0.21, 0.15, 0.17, 0.1, [196, 170, 120], 12, 8)
+    Ball(0, 1.31, 0.2, 0.12, 0.05, 0.08, [176, 148, 100], 10, 5)
+    Box(0, 1.16, 0.31, 0.12, 0.09, 0.02, [172, 140, 92])
+
+    Joint(BoneIndex("head"))
+    Tube([0, 1.42, 0, 0, 1.47, 0, 0, 1.5, 0], [0.058, 0.056, 0.06], skin, 10, 1, [0, 0, 1], FALSE)
+    Ball(0, 1.6, -0.005, 0.135, 0.15, 0.14, skin, 16, 10)
+    Ball(0, 1.53, -0.04, 0.1, 0.06, 0.1, skin, 12, 6)
+    Ball(0, 1.595, -0.143, 0.03, 0.034, 0.03, Shade(skin, 0.95), 8, 5)
+    Ball(-0.135, 1.6, 0.0, 0.026, 0.042, 0.026, Shade(skin, 0.92), 8, 5)
+    Ball(0.135, 1.6, 0.0, 0.026, 0.042, 0.026, Shade(skin, 0.92), 8, 5)
+    Ball(-0.075, 1.565, -0.115, 0.03, 0.022, 0.012, [246, 150, 140], 8, 4)
+    Ball(0.075, 1.565, -0.115, 0.03, 0.022, 0.012, [246, 150, 140], 8, 4)
+    ' eyes: white, dark iris, a highlight
+    Ball(-0.05, 1.628, -0.122, 0.026, 0.03, 0.014, [250, 250, 250], 8, 6)
+    Ball(0.05, 1.628, -0.122, 0.026, 0.03, 0.014, [250, 250, 250], 8, 6)
+    Ball(-0.048, 1.624, -0.133, 0.016, 0.02, 0.008, [40, 34, 44], 8, 5)
+    Ball(0.052, 1.624, -0.133, 0.016, 0.02, 0.008, [40, 34, 44], 8, 5)
+    Ball(-0.042, 1.632, -0.14, 0.005, 0.006, 0.003, [255, 255, 255], 5, 3)
+    Ball(0.058, 1.632, -0.14, 0.005, 0.006, 0.003, [255, 255, 255], 5, 3)
+    Tube([-0.08, 1.662, -0.112, -0.05, 1.672, -0.128, -0.02, 1.664, -0.13], [0.008, 0.01, 0.007], hair, 5, 0.6, [0, 0, 1], FALSE)
+    Tube([0.08, 1.662, -0.112, 0.05, 1.672, -0.128, 0.02, 1.664, -0.13], [0.008, 0.01, 0.007], hair, 5, 0.6, [0, 0, 1], FALSE)
+    ' a friendly mouth: a small arc
+    Tube([-0.035, 1.556, -0.124, -0.012, 1.546, -0.131, 0.012, 1.546, -0.131, 0.035, 1.556, -0.124], [0.005, 0.007, 0.007, 0.005], [150, 70, 70], 5, 0.7, [0, 0, 1], FALSE)
+    ' hair below the helmet, at the back and the temples
+    Ball(0, 1.63, 0.045, 0.142, 0.1, 0.12, hair, 12, 6)
+    Ball(-0.118, 1.635, -0.03, 0.03, 0.05, 0.05, hair, 6, 4)
+    Ball(0.118, 1.635, -0.03, 0.03, 0.05, 0.05, hair, 6, 4)
+    ' the hard hat: shell, brim, ridge, a badge
+    Tube([0, 1.665, 0, 0, 1.668, 0, 0, 1.675, 0, 0, 1.73, 0, 0, 1.78, 0, 0, 1.81, 0, 0, 1.822, 0], [0.2, 0.205, 0.158, 0.156, 0.13, 0.08, 0.0004], helmet, 18, 1.08, [0, 0, 1], FALSE)
+    Tube([0, 1.66, -0.02, 0, 1.672, -0.02], [0.205, 0.205], Shade(helmet, 0.72), 18, 1.1, [0, 0, 1], FALSE)
+    Ball(0, 1.671, -0.175, 0.13, 0.014, 0.075, helmet, 12, 4)
+    Tube([0, 1.68, -0.15, 0, 1.79, -0.08, 0, 1.822, 0.0, 0, 1.79, 0.08, 0, 1.68, 0.15], [0.018, 0.022, 0.022, 0.022, 0.018], Shade(helmet, 1.06), 6, 0.7, [1, 0, 0], FALSE)
+    Box(0, 1.73, -0.15, 0.06, 0.04, 0.012, [250, 250, 250])
+    Box(0, 1.73, -0.157, 0.03, 0.02, 0.006, pal{"accent"})
+ENDSUB
+
+' The tool in its own frame: the grip at the origin, the working end along
+' -y, the working face toward -z.
+SUB ToolBody(tool$ AS STRING)
+    DIM grip AS ARRAY = [44, 52, 60]
+    DIM accent AS ARRAY = pal{"accent"}
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    IF tool$ = "broom" THEN
+        Tube([0, 0.32, 0, 0, 0.3, 0, 0, -1.05, 0], [0.0004, 0.021, 0.018], pal{"wood"}, 8, 1, [0, 0, 1], FALSE)
+        Tube([0, 0.09, 0, 0, 0.06, 0, 0, -0.06, 0, 0, -0.09, 0], [0.021, 0.025, 0.025, 0.021], grip, 8, 1, [0, 0, 1], FALSE)
+        Tube([0, -0.98, 0, 0, -1.02, 0, 0, -1.06, 0], [0.024, 0.03, 0.03], accent, 8, 1, [0, 0, 1], FALSE)
+        Box(0, -1.09, 0, 0.44, 0.07, 0.085, [150, 96, 56])
+        Box(0, -1.062, 0, 0.42, 0.016, 0.09, accent)
+        FOR k = 0 TO 13
+            FOR j = 0 TO 2
+                DIM bx AS DOUBLE = -0.19 + k * 0.029
+                DIM bz AS DOUBLE = -0.026 + j * 0.026
+                DIM splay AS DOUBLE = (bx / 0.2) * 0.03
+                Tube([bx, -1.12, bz, bx + splay, -1.27, bz - 0.012], [0.009, 0.006], [236, 206, 120], 4, 1, [0, 0, 1], FALSE)
+            NEXT j
+        NEXT k
+    ELSEIF tool$ = "vacuum" THEN
+        Tube([0, 0.16, 0.0, 0, 0.12, 0.0, 0, -0.9, 0.0], [0.0004, 0.026, 0.024], [180, 188, 198], 10, 1, [0, 0, 1], FALSE)
+        Tube([0, 0.1, 0, 0, 0.07, 0, 0, -0.07, 0, 0, -0.1, 0], [0.026, 0.031, 0.031, 0.026], grip, 10, 1, [0, 0, 1], FALSE)
+        Box(0, 0.02, -0.04, 0.02, 0.05, 0.03, [220, 50, 40])
+        Tube([0, 0.14, 0.02, 0, 0.24, 0.1, 0, 0.3, 0.24, 0, 0.28, 0.38], [0.03, 0.032, 0.032, 0.032], [70, 76, 84], 9, 1, [1, 0, 0], FALSE)
+        Box(0, -0.94, -0.03, 0.36, 0.06, 0.14, [54, 58, 66])
+        Box(0, -0.905, -0.03, 0.34, 0.014, 0.12, accent)
+        Box(0, -0.972, -0.09, 0.35, 0.012, 0.02, [30, 30, 34])
+    ELSEIF tool$ = "shovel" THEN
+        Tube([0, 0.1, 0, 0, 0.08, 0, 0, -0.7, 0], [0.0004, 0.022, 0.02], pal{"wood"}, 8, 1, [0, 0, 1], FALSE)
+        Tube([-0.06, 0.1, 0, 0, 0.16, 0, 0.06, 0.1, 0], [0.016, 0.016, 0.016], grip, 6, 1, [0, 0, 1], FALSE)
+        Tube([0, -0.66, 0, 0, -0.74, 0], [0.026, 0.03], [150, 156, 166], 8, 1, [0, 0, 1], FALSE)
+        DIM keep_y AS DOUBLE = ty_
+        Xf(tx_, ty_, tz_, 0, 0, 0, sc_)
+        DIM blade AS INTEGER = SCENE.MODEL("extrude", {"shape": [-0.13, 0.0, 0.13, 0.0, 0.13, -0.24, 0.0, -0.33, -0.13, -0.24], "depth": 0.012})
+        tz_ = tz_ - 0.006 * sc_
+        ty_ = keep_y - 0.74 * sc_
+        TakeGeo(blade, [176, 184, 194])
+        ty_ = keep_y
+        tz_ = tz_ + 0.006 * sc_
+        Box(0, -0.78, 0.0, 0.2, 0.04, 0.02, accent)
+    ELSE
+        ' toothbrush: a big one
+        Tube([0, 0.1, 0, 0, 0.09, 0, 0, -0.06, 0, 0, -0.26, 0, 0, -0.34, 0.006, 0, -0.42, 0.012], [0.0004, 0.022, 0.026, 0.02, 0.012, 0.014], [236, 244, 250], 10, 0.72, [1, 0, 0], FALSE)
+        Tube([0, 0.06, 0, 0, 0.04, 0, 0, -0.08, 0, 0, -0.1, 0], [0.025, 0.029, 0.029, 0.025], [56, 196, 200], 10, 0.75, [1, 0, 0], FALSE)
+        Box(0, -0.465, 0.016, 0.052, 0.12, 0.024, [236, 244, 250])
+        FOR k = 0 TO 5
+            FOR j = 0 TO 2
+                DIM ty AS DOUBLE = -0.418 - k * 0.019
+                DIM ttx AS DOUBLE = -0.016 + j * 0.016
+                DIM tip AS ARRAY = IIF(k MOD 2 = 0, [255, 255, 255], [96, 200, 236])
+                Tube([ttx, ty, 0.004, ttx, ty, -0.05], [0.0075, 0.0068], tip, 5, 1, [0, 1, 0], FALSE)
+            NEXT j
+        NEXT k
+    ENDIF
+ENDSUB
+
+DIM worker_cache AS MAP = {}
+
+FUNC WorkerGeometry(tool$ AS STRING, variant AS INTEGER) AS INTEGER
+    DIM key$ AS STRING = tool$ + "/" + STR$(variant)
+    IF TYPEOF(worker_cache{key$}) <> "NONE" THEN RETURN worker_cache{key$}
+    Begin()
+    WorkerBody(variant)
+    Joint(BoneIndex("tool"))
+    Xf(BONE_AT[30], BONE_AT[31], BONE_AT[32], 0, 0, 0, 1)
+    ToolBody(tool$)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+    DIM geo AS INTEGER = GEOMETRY(Finish(), TRUE)
+    worker_cache{key$} = geo
+    RETURN geo
+ENDFUNC
+
+' A worker below parent: a group tree of bones in their rest pose and one
+' skinned mesh. Answers {"root", "mesh", "bones": [handles by BONES()]}.
+EXPORT FUNC WORKER(parent AS INTEGER, tool$ AS STRING, variant AS INTEGER) AS MAP
+    DIM n AS INTEGER = LEN(BONE_NAMES)
+    DIM bones AS ARRAY = ZEROS([n])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM up AS INTEGER = BONE_PARENT[k]
+        DIM at AS ARRAY = [BONE_AT[k * 3], BONE_AT[k * 3 + 1], BONE_AT[k * 3 + 2]]
+        IF up >= 0 THEN at = at - [BONE_AT[up * 3], BONE_AT[up * 3 + 1], BONE_AT[up * 3 + 2]]
+        bones[k] = SCENE.CREATE("group", {"name": BONE_NAMES[k], "position": at})
+        IF up >= 0 THEN
+            SCENE.ADD(CINT(bones[up]), CINT(bones[k]))
+        ELSE
+            SCENE.ADD(parent, CINT(bones[k]))
+        ENDIF
+    NEXT k
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "worker", "geometry": WorkerGeometry(tool$, variant), "material": TOON_SHINY(), "outline": 1.6, "outlinecolor": OUTLINE_TINT, "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(parent, mesh)
+    SCENE.SET(mesh, "bones", bones)
+    RETURN {"root": CINT(bones[0]), "mesh": mesh, "bones": bones, "tool": tool$, "variant": variant}
+ENDFUNC
+
+' Swaps the tool the worker holds; the bones must be at rest or not, the
+' binding stays.
+EXPORT SUB WORKER_TOOL(w AS MAP, tool$ AS STRING)
+    IF w{"tool"} = tool$ THEN EXITSUB
+    SCENE.SET(w{"mesh"}, "geometry", WorkerGeometry(tool$, w{"variant"}))
+    w{"tool"} = tool$
+ENDSUB
+
+DIM tool_cache AS MAP = {}
+
+' The tool alone, for the view in which only the tool is seen.
+EXPORT FUNC TOOL_GEOMETRY(tool$ AS STRING) AS INTEGER
+    IF TYPEOF(tool_cache{tool$}) <> "NONE" THEN RETURN tool_cache{tool$}
+    Begin()
+    ToolBody(tool$)
+    ' the gloved hand that holds it
+    Ball(0.0, 0.0, 0.0, 0.05, 0.068, 0.056, pal{"glove"}, 10, 6)
+    Tube([0, 0.03, 0.0, 0, 0.12, 0.0, 0, 0.2, 0.0], [0.05, 0.056, 0.062], Shade(pal{"glove"}, 0.82), 10, 1, [0, 0, 1], FALSE)
+    DIM geo AS INTEGER = GEOMETRY(Finish(), FALSE)
+    tool_cache{tool$} = geo
+    RETURN geo
+ENDFUNC
+
+' ---------------------------------------------------------------- machines
+
+' Hazard stripes along a box face that looks toward -z: n bands.
+SUB Stripes(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, w AS DOUBLE, h AS DOUBLE, n AS INTEGER)
+    DIM k AS INTEGER = 0
+    DIM step_w AS DOUBLE = w / n
+    FOR k = 0 TO n - 1
+        Box(cx - w / 2 + (k + 0.5) * step_w, cy, cz, step_w, h, 0.012, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
+    NEXT k
+ENDSUB
+
+FUNC Mover(kind$ AS STRING, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, a AS DOUBLE, b AS DOUBLE, c AS DOUBLE, tint AS ARRAY) AS MAP
+    RETURN {"kind": kind$, "at": [x, y, z], "a": a, "b": b, "c": c, "tint": tint}
+ENDFUNC
+
+DIM BELT_TOP AS DOUBLE = 0.52
+
+EXPORT FUNC BELT_HEIGHT() AS DOUBLE
+    RETURN BELT_TOP
+ENDFUNC
+
+' A belt piece of one cell. turn: 0 straight, 1 a corner that comes in from
+' the right side (-z) and leaves along +x, -1 one that comes in from +z.
+SUB BeltBody(turn AS INTEGER)
+    DIM frame AS ARRAY = pal{"belt"}
+    DIM rail_y AS DOUBLE = BELT_TOP - 0.02
+    DIM k AS INTEGER = 0
+    ' legs with feet, a cross brace
+    FOR k = 0 TO 3
+        DIM lx AS DOUBLE = IIF(k MOD 2 = 0, -0.36, 0.36)
+        DIM lz AS DOUBLE = IIF(k < 2, -0.4, 0.4)
+        Block(lx, 0, lz, 0.05, rail_y - 0.05, 0.05, pal{"steel"})
+        Block(lx, 0, lz, 0.11, 0.025, 0.11, pal{"dark"})
+    NEXT k
+    Box(0, 0.2, -0.4, 0.72, 0.035, 0.035, pal{"steel"})
+    Box(0, 0.2, 0.4, 0.72, 0.035, 0.035, pal{"steel"})
+    ' the bed and the rubber
+    Box(0, rail_y - 0.04, 0, 0.98, 0.06, 0.8, Shade(frame, 0.6))
+    Box(0, BELT_TOP - 0.012, 0, 1.0, 0.024, 0.74, pal{"rubber"})
+    IF turn = 0 THEN
+        Box(0, rail_y + 0.035, -0.43, 1.0, 0.11, 0.05, frame)
+        Box(0, rail_y + 0.035, 0.43, 1.0, 0.11, 0.05, frame)
+        Box(0, rail_y + 0.095, -0.43, 1.0, 0.012, 0.055, pal{"hazard"})
+        Box(0, rail_y + 0.095, 0.43, 1.0, 0.012, 0.055, pal{"hazard"})
+        ' arrows on the outside of the rails show the flow
+        Chevron(0.0, rail_y + 0.035, -0.458, -1)
+        Chevron(0.0, rail_y + 0.035, 0.458, 1)
+    ELSE
+        ' a corner: an outer rail around the far corner, an inner post
+        DIM side AS DOUBLE = turn
+        Box(-0.43, rail_y + 0.035, 0, 0.05, 0.11, 1.0, frame)
+        Box(0, rail_y + 0.035, 0.43 * side, 1.0, 0.11, 0.05, frame)
+        Box(-0.43, rail_y + 0.095, 0, 0.055, 0.012, 1.0, pal{"hazard"})
+        Box(0, rail_y + 0.095, 0.43 * side, 1.0, 0.012, 0.055, pal{"hazard"})
+        Post(0.43, 0, -0.43 * side, 0.05, rail_y + 0.1, frame, 10)
+        Post(-0.43, rail_y + 0.08, 0.43 * side, 0.06, 0.04, pal{"hazard"}, 10)
+    ENDIF
+ENDSUB
+
+SUB Chevron(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, facing AS DOUBLE)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 1
+        DIM ox AS DOUBLE = cx - 0.15 + k * 0.3
+        DIM v0 AS INTEGER = bv
+        DIM tint AS ARRAY = [250, 250, 250]
+        Vert(ox + 0.07, cy, cz, tint, 0)
+        Vert(ox - 0.05, cy + 0.04, cz, tint, 0)
+        Vert(ox - 0.05, cy - 0.04, cz, tint, 0)
+        IF facing < 0 THEN
+            Tri(v0, v0 + 2, v0 + 1)
+        ELSE
+            Tri(v0, v0 + 1, v0 + 2)
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB CollectorBody(fw AS DOUBLE, fd AS DOUBLE)
+    DIM body AS ARRAY = pal{"collector"}
+    DIM hw AS DOUBLE = fw / 2
+    DIM hd AS DOUBLE = fd / 2
+    Block(0, 0, 0, fw - 0.1, 0.12, fd - 0.1, pal{"dark"})
+    ' rubber skirt that sweeps the ground all around
+    Tube([0, 0.02, 0, 0, 0.14, 0], [hw * 0.92, hw * 0.94], pal{"rubber"}, 24, fd / fw, [0, 0, 1], FALSE)
+    Soft(0, 0.6, 0, fw - 0.4, 0.9, fd - 0.4, 0.12, body)
+    Stripes(0, 0.24, -(fd - 0.4) / 2 - 0.01, fw - 0.6, 0.1, 9)
+    ' vents on the sides
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        Box(-0.3 + k * 0.2, 0.72, (fd - 0.4) / 2 + 0.005, 0.12, 0.3, 0.02, Shade(body, 0.55))
+    NEXT k
+    ' the hopper on top
+    Tube([0, 1.0, 0, 0, 1.05, 0, 0, 1.35, 0, 0, 1.42, 0, 0, 1.44, 0], [0.42, 0.44, 0.62, 0.64, 0.6], [150, 160, 172], 20, 1, [0, 0, 1], FALSE)
+    Tube([0, 1.42, 0, 0, 1.12, 0], [0.58, 0.3], [70, 74, 84], 20, 1, [0, 0, 1], FALSE)
+    Post(0, 1.05, 0, 0.06, 0.25, pal{"dark"}, 10)
+    ' the chute to the output side (+x)
+    Soft(hw - 0.25, 0.55, 0, 0.5, 0.2, 0.5, 0.05, Shade(body, 0.8))
+    Block(hw - 0.12, 0.42, 0, 0.24, 0.06, 0.44, pal{"rubber"})
+    ' a ladder on the back
+    Rod(-hw + 0.22, 0.12, -0.2, -hw + 0.22, 1.25, -0.2, 0.018, pal{"steel"}, 6)
+    Rod(-hw + 0.22, 0.12, 0.2, -hw + 0.22, 1.25, 0.2, 0.018, pal{"steel"}, 6)
+    FOR k = 0 TO 4
+        Rod(-hw + 0.22, 0.3 + k * 0.22, -0.2, -hw + 0.22, 0.3 + k * 0.22, 0.2, 0.014, pal{"steel"}, 5)
+    NEXT k
+    ' a plate with the stripe of the machine colour
+    Box(0, 0.62, -(fd - 0.4) / 2 - 0.012, 0.5, 0.22, 0.02, [240, 240, 236])
+    Box(0, 0.62, -(fd - 0.4) / 2 - 0.022, 0.42, 0.05, 0.01, Shade(body, 0.7))
+ENDSUB
+
+SUB SorterBody(fw AS DOUBLE, fd AS DOUBLE)
+    DIM body AS ARRAY = pal{"sorter"}
+    DIM hw AS DOUBLE = fw / 2
+    Block(0, 0, 0, fw - 0.06, 0.1, fd - 0.06, pal{"dark"})
+    Soft(-0.1, 0.62, 0, fw - 0.5, 1.0, fd - 0.16, 0.1, body)
+    ' glass window on both long sides
+    Box(-0.15, 0.78, -(fd - 0.16) / 2 - 0.005, 0.7, 0.3, 0.02, [150, 210, 236])
+    Box(-0.15, 0.78, (fd - 0.16) / 2 + 0.005, 0.7, 0.3, 0.02, [150, 210, 236])
+    Box(-0.35, 0.83, -(fd - 0.16) / 2 - 0.016, 0.06, 0.2, 0.01, [236, 250, 255])
+    ' input funnel on the -x end and the two outlets
+    Tube([-hw + 0.25, 1.1, 0, -hw + 0.25, 1.32, 0], [0.18, 0.3], [150, 160, 172], 14, 1, [0, 0, 1], FALSE)
+    Block(hw - 0.2, 0.32, 0, 0.42, 0.24, 0.55, Shade(body, 0.8))
+    Block(hw - 0.2, BELT_TOP - 0.03, 0, 0.42, 0.03, 0.5, pal{"rubber"})
+    Block(0.35, 0.32, fd / 2 - 0.1, 0.4, 0.22, 0.2, Shade(body, 0.8))
+    Stripes(-0.1, 0.2, -(fd - 0.16) / 2 - 0.012, fw - 0.7, 0.08, 9)
+    ' the console
+    Soft(-hw + 0.35, 1.18, -0.25, 0.3, 0.16, 0.12, 0.03, [60, 64, 74])
+ENDSUB
+
+SUB CompactorBody(fw AS DOUBLE, fd AS DOUBLE)
+    DIM body AS ARRAY = pal{"compactor"}
+    DIM hw AS DOUBLE = fw / 2
+    DIM hd AS DOUBLE = fd / 2
+    Block(0, 0, 0, fw - 0.04, 0.18, fd - 0.04, pal{"dark"})
+    ' the press chamber: three walls and a floor, open toward the outlet
+    Block(-0.2, 0.18, -hd + 0.2, 1.2, 0.75, 0.08, body)
+    Block(-0.2, 0.18, hd - 0.2, 1.2, 0.75, 0.08, body)
+    Block(-0.76, 0.18, 0, 0.08, 0.75, fd - 0.32, body)
+    Stripes(-0.2, 0.86, -hd + 0.155, 1.2, 0.1, 10)
+    Stripes(-0.2, 0.86, hd - 0.155, 1.2, 0.1, 10)
+    ' four columns and the head beam
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        DIM cx AS DOUBLE = IIF(k MOD 2 = 0, -0.75, 0.35)
+        DIM cz AS DOUBLE = IIF(k < 2, -hd + 0.2, hd - 0.2)
+        Block(cx, 0.18, cz, 0.14, 1.75, 0.14, Shade(body, 0.75))
+    NEXT k
+    Soft(-0.2, 2.02, 0, 1.36, 0.3, fd - 0.2, 0.06, body)
+    ' the hydraulic cylinder above the piston
+    Post(-0.2, 2.17, 0, 0.16, 0.35, [176, 186, 198], 16)
+    Post(-0.2, 2.52, 0, 0.12, 0.04, pal{"dark"}, 16)
+    ' pipes from the motor
+    Tube([0.62, 1.15, -0.3, 0.62, 1.9, -0.3, 0.3, 2.1, -0.3, 0.0, 2.32, -0.12], [0.03, 0.03, 0.03, 0.03], [40, 40, 44], 6, 1, [0, 0, 1], FALSE)
+    Tube([0.62, 1.15, 0.3, 0.62, 1.9, 0.3, 0.3, 2.1, 0.3, 0.0, 2.32, 0.12], [0.03, 0.03, 0.03, 0.03], [40, 40, 44], 6, 1, [0, 0, 1], FALSE)
+    ' motor block on the outlet side and the bale chute below it
+    Soft(0.65, 0.95, 0, 0.5, 0.5, 0.8, 0.06, Shade(body, 0.9))
+    Rod(0.65, 0.95, -0.45, 0.65, 0.95, 0.45, 0.16, [180, 186, 196], 16)
+    Block(hw - 0.3, 0.18, 0, 0.6, 0.1, 0.8, pal{"rubber"})
+    Block(hw - 0.05, 0.18, -0.4, 0.06, 0.25, 0.06, pal{"hazard"})
+    Block(hw - 0.05, 0.18, 0.4, 0.06, 0.25, 0.06, pal{"hazard"})
+ENDSUB
+
+' A template of a part of the catalog: shape$ is "belt", "corner_l",
+' "corner_r" or the part's kind. Movers are what EKVIEW turns every frame.
+EXPORT FUNC PART_TEMPLATE(part AS MAP, shape$ AS STRING) AS MAP
+    DIM kind$ AS STRING = part{"kind"} ?? "belt"
+    DIM fw AS DOUBLE = 1
+    DIM fd AS DOUBLE = 1
+    IF TYPEOF(part{"footprint"}) = "ARRAY" THEN
+        fw = part{"footprint"}[0]
+        fd = part{"footprint"}[1]
+    ENDIF
+    Begin()
+    DIM movers AS ARRAY = []
+    DIM glows AS ARRAY = []
+    DIM k AS INTEGER = 0
+    IF shape$ = "corner_l" ORELSE shape$ = "corner_r" THEN
+        DIM turn AS INTEGER = IIF(shape$ = "corner_l", 1, -1)
+        BeltBody(turn)
+        FOR k = 0 TO 3
+            movers = APPEND(movers, Mover("arc", 0.0, BELT_TOP + 0.006, 0.0, k / 4.0, turn, 0.0, [70, 70, 78]))
+        NEXT k
+    ELSEIF kind$ = "belt" THEN
+        BeltBody(0)
+        FOR k = 0 TO 3
+            movers = APPEND(movers, Mover("rib", 0.0, BELT_TOP + 0.006, 0.0, k / 4.0, 0.0, 0.0, [70, 70, 78]))
+        NEXT k
+        movers = APPEND(movers, Mover("roller", 0.47, BELT_TOP - 0.035, 0.0, 0.04, 0.82, 0.0, [170, 176, 186]))
+        movers = APPEND(movers, Mover("roller", -0.47, BELT_TOP - 0.035, 0.0, 0.04, 0.82, 0.0, [170, 176, 186]))
+    ELSEIF kind$ = "collector" THEN
+        CollectorBody(fw, fd)
+        FOR k = 0 TO 3
+            movers = APPEND(movers, Mover("fan", 0.0, 1.32, 0.0, k * 90.0, 0.0, 0.0, [210, 214, 220]))
+        NEXT k
+        movers = APPEND(movers, Mover("roller", -fw / 2 + 0.12, 0.1, 0.0, 0.09, fd - 0.5, 0.0, [214, 92, 70]))
+        glows = APPEND(glows, {"at": [fw / 2 - 0.35, 1.08, -fd / 2 + 0.35], "kind": "status"})
+    ELSEIF kind$ = "sorter" THEN
+        SorterBody(fw, fd)
+        movers = APPEND(movers, Mover("flap", 0.15, 0.82, 0.0, 0.0, 0.0, 0.0, [240, 240, 236]))
+        glows = APPEND(glows, {"at": [-fw / 2 + 0.36, 1.27, -0.25], "kind": "filter"})
+        glows = APPEND(glows, {"at": [0.25, 1.14, -fd / 2 + 0.1], "kind": "status"})
+    ELSEIF kind$ = "compactor" THEN
+        CompactorBody(fw, fd)
+        movers = APPEND(movers, Mover("piston", -0.2, 1.4, 0.0, fd - 0.45, 0.0, 0.0, [196, 204, 214]))
+        movers = APPEND(movers, Mover("rod", -0.2, 1.9, 0.0, 0.0, 0.0, 0.0, [226, 232, 240]))
+        glows = APPEND(glows, {"at": [0.6, 1.3, -0.42], "kind": "status"})
+    ELSE
+        Soft(0, 0.5, 0, fw - 0.2, 1.0, fd - 0.2, 0.08, pal{"accent"})
+    ENDIF
+    DIM m AS MAP = Finish()
+    m{"movers"} = movers
+    m{"glows"} = glows
+    m{"size"} = [fw, fd]
+    RETURN m
+ENDFUNC
+
+' Many templates in one array set. placements: maps {"t": template, "x",
+' "z", "yaw"} with yaw in degrees about +y (a turn of rot quarters is
+' -rot * 90).
+EXPORT FUNC MERGE(placements AS ARRAY) AS MAP
+    DIM p AS ARRAY = []
+    DIM c AS ARRAY = []
+    DIM ix AS ARRAY = []
+    DIM base AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(placements) - 1
+        DIM tp AS MAP = placements[k]{"t"}
+        DIM nv AS INTEGER = tp{"nv"}
+        IF nv > 0 THEN
+            DIM src AS ARRAY = tp{"p"}
+            DIM sel AS ARRAY = IOTA(nv, 0) * 3
+            DIM px AS ARRAY = src[sel]
+            DIM py AS ARRAY = src[sel + 1]
+            DIM pz AS ARRAY = src[sel + 2]
+            DIM a AS DOUBLE = RADIANS(placements[k]{"yaw"})
+            DIM ca AS DOUBLE = COS(a)
+            DIM sa AS DOUBLE = SIN(a)
+            p = APPEND(p, FLATTEN(STACK(1, px * ca + pz * sa + placements[k]{"x"}, py + (placements[k]{"y"} ?? 0), pz * ca - px * sa + placements[k]{"z"})))
+            c = APPEND(c, tp{"c"})
+            ix = APPEND(ix, tp{"i"} + base)
+            base = base + nv
+        ENDIF
+    NEXT k
+    RETURN {"p": p, "c": c, "i": ix, "nv": base}
+ENDFUNC
+
+' ---------------------------------------------------------------- goods
+
+' A unit of goods by tier, about 0.2 m: 0 a loose clump, 1 a strapped bale,
+' 2 a dense block with metal corners. Coloured near white; the instance
+' colour of the material tints it.
+EXPORT FUNC GOODS_GEOMETRY(tier AS INTEGER) AS INTEGER
+    Begin()
+    IF tier <= 0 THEN
+        Ball(0, 0.045, 0, 0.085, 0.05, 0.075, [236, 236, 236], 9, 5)
+        Ball(0.04, 0.075, 0.02, 0.05, 0.04, 0.05, [250, 250, 250], 7, 4)
+        Ball(-0.035, 0.065, -0.025, 0.045, 0.035, 0.045, [214, 214, 214], 7, 4)
+        Ball(0.01, 0.03, -0.05, 0.04, 0.025, 0.035, [200, 200, 200], 6, 3)
+    ELSEIF tier = 1 THEN
+        Soft(0, 0.09, 0, 0.3, 0.18, 0.22, 0.03, [244, 244, 244])
+        Box(-0.08, 0.09, 0, 0.022, 0.186, 0.226, [60, 52, 44])
+        Box(0.08, 0.09, 0, 0.022, 0.186, 0.226, [60, 52, 44])
+        Box(0, 0.183, 0, 0.26, 0.004, 0.18, [255, 255, 255])
+    ELSE
+        Soft(0, 0.1, 0, 0.26, 0.2, 0.26, 0.02, [236, 236, 236])
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO 3
+            DIM sx AS DOUBLE = IIF(k MOD 2 = 0, -0.118, 0.118)
+            DIM sz AS DOUBLE = IIF(k < 2, -0.118, 0.118)
+            Box(sx, 0.1, sz, 0.04, 0.212, 0.04, [120, 110, 90])
+        NEXT k
+        Box(0, 0.1, 0, 0.27, 0.03, 0.27, [120, 110, 90])
+        Box(0, 0.202, 0, 0.12, 0.006, 0.12, [255, 255, 255])
+    ENDIF
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' ---------------------------------------------------------------- yard
+
+' A depot: a concrete pad with a striped rim, a canopy on four posts, a
+' back wall with a sign and a hopper, lamps under the canopy.
+SUB Depot(d AS MAP, title$ AS STRING)
+    DIM cx AS DOUBLE = d{"position"}[0]
+    DIM cz AS DOUBLE = d{"position"}[2]
+    DIM sx AS DOUBLE = d{"size"}[0]
+    DIM sh AS DOUBLE = MAX([d{"size"}[1], 2.2])
+    DIM sz AS DOUBLE = d{"size"}[2]
+    DIM tint AS ARRAY = pal{"depot"}
+    ' the back wall stands on the side away from the field centre
+    DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
+    Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
+    Block(0, 0, 0, sx + 0.6, 0.06, sz + 0.6, [176, 178, 182])
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = INT((sx + 0.6) / 0.3)
+    FOR k = 0 TO n - 1
+        Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, -(sz + 0.6) / 2 + 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
+        Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, (sz + 0.6) / 2 - 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
+    NEXT k
+    ' a painted arrow into the zone
+    Block(sx / 2 - 0.4, 0.06, 0, 0.6, 0.008, 0.16, [250, 250, 250])
+    ' canopy posts and roof
+    FOR k = 0 TO 3
+        DIM px AS DOUBLE = IIF(k MOD 2 = 0, -sx / 2, sx / 2)
+        DIM pz AS DOUBLE = IIF(k < 2, -sz / 2, sz / 2)
+        Post(px, 0.06, pz, 0.07, sh + 0.25, [230, 230, 226], 10)
+        Post(px, 0.06, pz, 0.09, 0.3, pal{"hazard"}, 10)
+    NEXT k
+    Soft(0, sh + 0.38, 0, sx + 0.7, 0.16, sz + 0.7, 0.05, tint)
+    Soft(0, sh + 0.5, 0, sx + 0.3, 0.1, sz + 0.3, 0.04, Shade(tint, 0.8))
+    Box(0, sh + 0.29, 0, sx + 0.75, 0.05, sz + 0.75, [244, 244, 240])
+    ' back wall with the hopper that takes the goods
+    Block(-sx / 2 - 0.15, 0.06, 0, 0.3, sh + 0.25, sz, Shade(tint, 0.9))
+    Soft(-sx / 2 + 0.35, 0.7, 0, 0.7, 1.3, sz * 0.6, 0.06, [150, 160, 172])
+    Tube([-sx / 2 + 0.45, 1.35, 0, -sx / 2 + 0.55, 1.55, 0], [sz * 0.25, sz * 0.32], [70, 74, 84], 16, 1, [0, 0, 1], FALSE)
+    Box(-sx / 2 + 0.71, 0.9, 0, 0.02, 0.4, 0.4, pal{"hazard"})
+    ' the sign above the roof
+    Soft(0, sh + 1.0, 0, 0.16, 0.8, MIN([sz + 0.4, 3.6]), 0.04, [250, 248, 240])
+    Box(0, sh + 1.0, 0, 0.18, 0.66, MIN([sz + 0.4, 3.6]) - 0.14, tint)
+    IF title$ <> "" THEN
+        DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+        ' the letters stand on the side of the sign that faces the field
+        Xf(cx - back * 0.09, sh + 0.86, cz, IIF(back < 0, 90, -90), 0, 0, 1)
+        TakeGeo(letters, [255, 255, 255])
+        Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
+    ENDIF
+    ' two lamps under the canopy
+    yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), sh + 0.2, cz - sz * 0.3], "kind": "lamp"})
+    yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), sh + 0.2, cz + sz * 0.3], "kind": "lamp"})
+    yard_glows = APPEND(yard_glows, {"at": [cx + back * (sx / 2 + 0.1), sh + 0.75, cz], "kind": "money"})
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Tree(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, kind AS INTEGER, hue AS DOUBLE)
+    Xf(x, 0, z, hue * 360, 0, 0, size)
+    DIM trunk AS ARRAY = [112, 80, 56]
+    IF kind = 0 THEN
+        DIM dark AS ARRAY = Mix([46, 110, 62], [70, 132, 60], hue)
+        Post(0, 0, 0, 0.12, 1.0, trunk, 7)
+        Tube([0, 0.7, 0, 0, 0.75, 0, 0, 1.9, 0], [0.0004, 1.05, 0.0004], dark, 9, 1, [0, 0, 1], FALSE)
+        Tube([0, 1.5, 0, 0, 1.55, 0, 0, 2.6, 0], [0.0004, 0.85, 0.0004], Shade(dark, 1.12), 9, 1, [0, 0, 1], FALSE)
+        Tube([0, 2.2, 0, 0, 2.25, 0, 0, 3.3, 0], [0.0004, 0.6, 0.0004], Shade(dark, 1.25), 8, 1, [0, 0, 1], FALSE)
+    ELSE
+        DIM leaf AS ARRAY = Mix([92, 150, 60], [140, 170, 70], hue)
+        Tube([0, 0, 0, 0, 1.2, 0, 0.1, 1.8, 0], [0.16, 0.12, 0.08], trunk, 7, 1, [0, 0, 1], FALSE)
+        Ball(0, 2.1, 0, 0.95, 0.85, 0.95, leaf, 10, 7)
+        Ball(0.55, 1.85, 0.2, 0.6, 0.55, 0.6, Shade(leaf, 0.9), 8, 6)
+        Ball(-0.45, 2.0, -0.3, 0.6, 0.55, 0.6, Shade(leaf, 1.1), 8, 6)
+        Ball(0.1, 2.65, -0.1, 0.55, 0.45, 0.55, Shade(leaf, 1.18), 8, 6)
+    ENDIF
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Crate(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, s AS DOUBLE, yaw AS DOUBLE)
+    Xf(x, y, z, yaw, 0, 0, s)
+    Block(0, 0, 0, 1, 1, 1, pal{"wood"})
+    DIM dark AS ARRAY = Shade(pal{"wood"}, 0.7)
+    Box(0, 0.5, -0.505, 0.9, 0.12, 0.012, dark)
+    Box(0, 0.5, 0.505, 0.9, 0.12, 0.012, dark)
+    Box(-0.505, 0.5, 0, 0.012, 0.12, 0.9, dark)
+    Box(0.505, 0.5, 0, 0.012, 0.12, 0.9, dark)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Barrel(x AS DOUBLE, z AS DOUBLE, tint AS ARRAY)
+    Xf(x, 0, z, 0, 0, 0, 1)
+    Tube([0, 0, 0, 0, 0.01, 0, 0, 0.02, 0, 0, 0.45, 0, 0, 0.88, 0, 0, 0.89, 0, 0, 0.9, 0], [0.0004, 0.29, 0.3, 0.31, 0.3, 0.29, 0.0004], tint, 14, 1, [0, 0, 1], FALSE)
+    Tube([0, 0.3, 0, 0, 0.33, 0], [0.315, 0.315], Shade(tint, 0.7), 14, 1, [0, 0, 1], FALSE)
+    Tube([0, 0.6, 0, 0, 0.63, 0], [0.315, 0.315], Shade(tint, 0.7), 14, 1, [0, 0, 1], FALSE)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Cone(x AS DOUBLE, z AS DOUBLE)
+    Xf(x, 0, z, 0, 0, 0, 1)
+    Block(0, 0, 0, 0.34, 0.03, 0.34, [230, 90, 30])
+    Tube([0, 0.03, 0, 0, 0.2, 0, 0, 0.23, 0, 0, 0.33, 0, 0, 0.36, 0, 0, 0.5, 0], [0.13, 0.095, 0.088, 0.065, 0.058, 0.02], [240, 100, 34, 240, 100, 34, 250, 250, 250, 250, 250, 250, 240, 100, 34, 240, 100, 34], 12, 1, [0, 0, 1], FALSE)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB LightPole(x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE)
+    Xf(x, 0, z, yaw, 0, 0, 1)
+    Block(0, 0, 0, 0.4, 0.2, 0.4, [170, 170, 166])
+    Post(0, 0.2, 0, 0.07, 5.6, [90, 96, 106], 10)
+    Tube([0, 5.6, 0, 0.3, 5.9, 0, 1.0, 5.95, 0], [0.055, 0.05, 0.045], [90, 96, 106], 8, 1, [0, 0, 1], FALSE)
+    Soft(1.15, 5.88, 0, 0.6, 0.12, 0.3, 0.04, [60, 64, 72])
+    Xf(0, 0, 0, 0, 0, 0, 1)
+    DIM a AS DOUBLE = RADIANS(yaw)
+    yard_glows = APPEND(yard_glows, {"at": [x + 1.15 * COS(a), 5.8, z - 1.15 * SIN(a)], "kind": "lamp"})
+ENDSUB
+
+' The site office: a container with windows and a door, steps, an AC box.
+SUB Office(x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE)
+    Xf(x, 0, z, yaw, 0, 0, 1)
+    Block(0, 0, 0, 6.0, 0.25, 2.5, [90, 90, 96])
+    Soft(0, 1.55, 0, 6.0, 2.6, 2.4, 0.06, [236, 232, 220])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 11
+        Box(-2.75 + k * 0.5, 1.55, -1.215, 0.06, 2.4, 0.02, [214, 210, 198])
+    NEXT k
+    Box(-1.6, 1.75, -1.23, 1.1, 0.75, 0.03, [70, 110, 140])
+    Box(0.4, 1.75, -1.23, 1.1, 0.75, 0.03, [70, 110, 140])
+    Box(-1.6, 1.75, -1.245, 1.2, 0.08, 0.03, [60, 60, 66])
+    Box(0.4, 1.75, -1.245, 1.2, 0.08, 0.03, [60, 60, 66])
+    Box(2.2, 1.35, -1.23, 0.9, 2.0, 0.04, pal{"depot"})
+    Box(2.5, 1.35, -1.26, 0.06, 0.06, 0.04, [240, 220, 120])
+    Block(2.2, 0, -1.6, 1.1, 0.25, 0.6, [150, 150, 150])
+    Soft(-2.4, 2.5, -1.35, 0.8, 0.5, 0.35, 0.04, [200, 204, 210])
+    Box(0, 2.9, 0, 6.2, 0.1, 2.6, Shade(pal{"depot"}, 0.85))
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' Everything that stands still around the field, in one array set, with
+' the places of its lamps. bo, bs: corner and size of the build area.
+EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
+    Begin()
+    yard_glows = []
+    DIM x0 AS DOUBLE = bo[0]
+    DIM z0 AS DOUBLE = bo[1]
+    DIM x1 AS DOUBLE = bo[0] + bs[0]
+    DIM z1 AS DOUBLE = bo[1] + bs[1]
+    ' the concrete pad of the build area: slabs of 4 m in a few tones over
+    ' a darker bed that shows in the joints
+    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 1, 0.06, z1 - z0 + 1, Shade(pal{"clean"}, 0.72))
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM sx AS DOUBLE = x0 - 0.5
+    DIM n_u AS INTEGER = CEIL((x1 - x0 + 1) / 4)
+    DIM n_v AS INTEGER = CEIL((z1 - z0 + 1) / 4)
+    FOR k = 0 TO n_u - 1
+        FOR j = 0 TO n_v - 1
+            DIM ax AS DOUBLE = sx + k * 4 + 0.03
+            DIM bx AS DOUBLE = MIN([sx + k * 4 + 3.97, x1 + 0.47])
+            DIM az AS DOUBLE = z0 - 0.5 + j * 4 + 0.03
+            DIM bz AS DOUBLE = MIN([z0 - 0.5 + j * 4 + 3.97, z1 + 0.47])
+            DIM tone AS ARRAY = Shade(pal{"clean"}, 0.9 + 0.1 * HASH01(k * 31 + j, 9))
+            Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
+        NEXT j
+    NEXT k
+    ' a kerb around the pad
+    Box((x0 + x1) / 2, 0.0, z0 - 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
+    Box((x0 + x1) / 2, 0.0, z1 + 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
+    Box(x0 - 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
+    Box(x1 + 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
+
+    ' the depots of the task
+    DIM look AS MAP = {}
+    IF TYPEOF(t{"look"}) = "OBJECT" THEN look = t{"look"}
+    DIM signs AS MAP = {}
+    IF TYPEOF(look{"signs"}) = "OBJECT" THEN signs = look{"signs"}
+    FOR k = 0 TO LEN(t{"depots"}) - 1
+        DIM d AS MAP = t{"depots"}[k]
+        Depot(d, signs{d{"id"}} ?? UCASE$(d{"id"}))
+    NEXT k
+
+    ' a fence around the pad, open in front of every depot
+    DIM fx0 AS DOUBLE = x0 - 1.6
+    DIM fz0 AS DOUBLE = z0 - 1.6
+    DIM fx1 AS DOUBLE = x1 + 1.6
+    DIM fz1 AS DOUBLE = z1 + 1.6
+    DIM sides AS INTEGER = 0
+    FOR sides = 0 TO 3
+        DIM ax AS DOUBLE = IIF(sides = 0 ORELSE sides = 3, fx0, fx1)
+        DIM az AS DOUBLE = IIF(sides < 2, fz0, fz1)
+        DIM bx AS DOUBLE = IIF(sides = 0 ORELSE sides = 1, fx1, fx0)
+        DIM bz AS DOUBLE = IIF(sides = 0, fz0, IIF(sides = 1, fz1, IIF(sides = 2, fz1, fz0)))
+        IF sides = 1 THEN
+            ax = fx1
+            az = fz0
+            bx = fx1
+            bz = fz1
+        ELSEIF sides = 2 THEN
+            ax = fx0
+            az = fz1
+            bx = fx1
+            bz = fz1
+        ELSEIF sides = 3 THEN
+            ax = fx0
+            az = fz0
+            bx = fx0
+            bz = fz1
+        ENDIF
+        DIM length AS DOUBLE = SQR((bx - ax) ^ 2 + (bz - az) ^ 2)
+        DIM posts AS INTEGER = INT(length / 2.5)
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO posts
+            DIM f AS DOUBLE = j / posts
+            DIM px AS DOUBLE = ax + (bx - ax) * f
+            DIM pz AS DOUBLE = az + (bz - az) * f
+            IF NOT NearDepot(t, px, pz, 2.2) THEN
+                Post(px, 0, pz, 0.06, 1.15, [236, 236, 230], 6)
+                Post(px, 1.15, pz, 0.075, 0.08, pal{"accent"}, 6)
+                IF j < posts THEN
+                    DIM qx AS DOUBLE = ax + (bx - ax) * (j + 1) / posts
+                    DIM qz AS DOUBLE = az + (bz - az) * (j + 1) / posts
+                    IF NOT NearDepot(t, qx, qz, 2.2) THEN
+                        Rod(px, 0.95, pz, qx, 0.95, qz, 0.03, [236, 236, 230], 5)
+                        Rod(px, 0.5, pz, qx, 0.5, qz, 0.03, [236, 236, 230], 5)
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT j
+    NEXT sides
+
+    ' light poles at the corners of the pad
+    LightPole(fx0 - 0.6, fz0 - 0.6, 45)
+    LightPole(fx1 + 0.6, fz0 - 0.6, 135)
+    LightPole(fx1 + 0.6, fz1 + 0.6, 225)
+    LightPole(fx0 - 0.6, fz1 + 0.6, 315)
+
+    ' the site office and stacks of things outside the fence
+    Office((x0 + x1) / 2 - 6, fz0 - 4.5, 180)
+    Crate(fx1 + 2.2, 0, fz0 + 3, 1, 12)
+    Crate(fx1 + 3.3, 0, fz0 + 3.4, 0.9, -8)
+    Crate(fx1 + 2.7, 1.0, fz0 + 3.2, 0.8, 30)
+    Crate(fx0 - 3.0, 0, fz1 - 5, 1.1, 5)
+    Crate(fx0 - 2.6, 0, fz1 - 3.6, 0.8, 40)
+    Barrel(fx1 + 2.0, fz1 - 4.0, [40, 110, 180])
+    Barrel(fx1 + 2.7, fz1 - 4.4, [40, 110, 180])
+    Barrel(fx1 + 2.3, fz1 - 3.3, [200, 60, 50])
+    Barrel((x0 + x1) / 2 + 3.5, fz0 - 3.4, [60, 140, 80])
+    Barrel((x0 + x1) / 2 + 4.2, fz0 - 3.0, [60, 140, 80])
+    FOR k = 0 TO 7
+        Cone(fx0 + 4 + k * 1.3, fz1 + 2.2 + 0.4 * HASH01(k, 3))
+    NEXT k
+    FOR k = 0 TO 5
+        Cone(fx1 + 1.4, fz0 + 8 + k * 1.6)
+    NEXT k
+
+    ' trees in a loose ring, two kinds, never on the pad
+    DIM n_trees AS INTEGER = 90
+    FOR k = 0 TO n_trees - 1
+        DIM a AS DOUBLE = TWO_PI * (k + HASH01(k, 1) * 0.6) / n_trees
+        DIM r AS DOUBLE = 0.5 * SQR((x1 - x0) ^ 2 + (z1 - z0) ^ 2) * (1.0 + 0.16 + HASH01(k, 2) * 0.55)
+        DIM size AS DOUBLE = 1.1 + HASH01(k, 4) * 1.0
+        Tree((x0 + x1) / 2 + COS(a) * r, (z0 + z1) / 2 + SIN(a) * r, size, IIF(HASH01(k, 5) < 0.55, 0, 1), HASH01(k, 6))
+    NEXT k
+    DIM m AS MAP = Finish()
+    m{"glows"} = yard_glows
+    RETURN m
+ENDFUNC
+
+FUNC NearDepot(t AS MAP, x AS DOUBLE, z AS DOUBLE, reach AS DOUBLE) AS BOOLEAN
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(t{"depots"}) - 1
+        DIM d AS MAP = t{"depots"}[k]
+        IF ABS(x - d{"position"}[0]) < d{"size"}[0] / 2 + reach ANDALSO ABS(z - d{"position"}[2]) < d{"size"}[2] / 2 + reach THEN RETURN TRUE
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
+' The ground beyond the pad: a wide sheet whose colour drifts between
+' grass, dry grass and earth, and low hills far out.
+EXPORT FUNC GROUND(size AS DOUBLE, cell AS DOUBLE) AS MAP
+    DIM n AS INTEGER = INT(size / cell) + 1
+    DIM idx AS ARRAY = IOTA(n * n, 0)
+    DIM x AS ARRAY = -size / 2 + (idx MOD n) * cell
+    DIM z AS ARRAY = -size / 2 + INT(idx / n) * cell
+    DIM r AS ARRAY = SQR(x * x + z * z)
+    DIM hills AS ARRAY = CLAMP((r - size * 0.2) / (size * 0.17), 0, 1) ^ 2 * (3.0 + 2.5 * SIN(ATAN2(z, x) * 5 + 1.3) + 1.5 * SIN(ATAN2(z, x) * 11))
+    DIM y AS ARRAY = -0.07 + hills + 0.05 * SIN(x * 0.7) * SIN(z * 0.6)
+    DIM n1 AS ARRAY = 0.5 + 0.25 * SIN(x * 0.13 + z * 0.07) + 0.15 * SIN(x * 0.41 - z * 0.37 + 2) + 0.1 * SIN(x * 1.3 + z * 1.1)
+    DIM g AS ARRAY = pal{"ground"}
+    DIM dry AS ARRAY = [168, 156, 98]
+    DIM earth AS ARRAY = [150, 124, 92]
+    DIM w_dry AS ARRAY = CLAMP((n1 - 0.55) * 3, 0, 1)
+    DIM w_earth AS ARRAY = CLAMP((0.3 - n1) * 4, 0, 1) + CLAMP(1 - r / 28, 0, 1) * 0.55
+    w_earth = CLAMP(w_earth, 0, 1)
+    DIM cr AS ARRAY = (g[0] * (1 - w_dry) + dry[0] * w_dry) * (1 - w_earth) + earth[0] * w_earth
+    DIM cg AS ARRAY = (g[1] * (1 - w_dry) + dry[1] * w_dry) * (1 - w_earth) + earth[1] * w_earth
+    DIM cb AS ARRAY = (g[2] * (1 - w_dry) + dry[2] * w_dry) * (1 - w_earth) + earth[2] * w_earth
+    DIM cells AS ARRAY = IOTA((n - 1) * (n - 1), 0)
+    DIM a AS ARRAY = INT(cells / (n - 1)) * n + (cells MOD (n - 1))
+    RETURN {"p": FLATTEN(STACK(1, x, y, z)), "c": FLATTEN(STACK(1, cr, cg, cb)), "i": FLATTEN(STACK(1, a, a + n, a + 1, a + 1, a + n, a + n + 1)), "nv": n * n}
+ENDFUNC
+
+' A dome of colour bands from horizon to zenith. Fog covers meshes, not the
+' background, so each band is lightened by what linear fog of fog_near to
+' fog_far would mix into it, seen from the dome's centre looking level.
+EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE) AS INTEGER
+    Begin()
+    DIM bands AS INTEGER = 12
+    DIM pts AS ARRAY = ZEROS([(bands + 1) * 3])
+    DIM radii AS ARRAY = ZEROS([bands + 1])
+    DIM tints AS ARRAY = ZEROS([(bands + 1) * 3])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO bands
+        DIM up AS DOUBLE = -0.08 + 1.08 * k / bands
+        DIM ang AS DOUBLE = ASIN(CLAMP(up, -1, 1))
+        pts[k * 3 + 1] = radius * SIN(ang)
+        radii[k] = radius * COS(ang) + 0.0004
+        DIM share AS DOUBLE = CLAMP(up * 1.6, 0, 1) ^ 0.7
+        DIM tint AS ARRAY = Mix(pal{"horizon"}, pal{"sky"}, share)
+        DIM f AS DOUBLE = CLAMP((radius * COS(ang) - fog_near) / (fog_far - fog_near), 0, 0.8)
+        tint = CLAMP((tint - fog_rgb * f) / (1 - f), 0, 255)
+        tints[k * 3] = tint[0]
+        tints[k * 3 + 1] = tint[1]
+        tints[k * 3 + 2] = tint[2]
+    NEXT k
+    Tube(pts, radii, tints, 32, 1, [0, 0, 1], FALSE)
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' A flat ring of radius 1 lying in y = 0, bright inside, fading outward.
+EXPORT FUNC RING_GEOMETRY() AS INTEGER
+    Begin()
+    Tube([0, 0, 0, 0, 0.0001, 0, 0, 0.0002, 0], [0.86, 1.0, 1.12], [0, 0, 0, 255, 255, 255, 0, 0, 0], 48, 1, [0, 0, 1], FALSE)
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' A roller of radius 1 and length 1 along z, white.
+EXPORT FUNC ROD_GEOMETRY() AS INTEGER
+    Begin()
+    Rod(0, 0, -0.5, 0, 0, 0.5, 1, [255, 255, 255], 12)
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC

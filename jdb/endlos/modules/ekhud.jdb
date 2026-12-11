@@ -1,0 +1,343 @@
+' ekhud.jdb - the overlay hung below the camera: money, the load against the
+' capacity in the colours of the materials, the progress of the field, the
+' tool, the build mode with part and price, the earnings of a delivery and
+' the crosshair.
+'
+'   EKHUD.INIT(eye, t, aspect, fov)
+'   EKHUD.UPDATE(dt, state)   state: {"money", "load" [per material], "cap",
+'                             "progress" 0..1, "tool", "build_mode", "part",
+'                             "price", "can_build", "view"}
+'   EKHUD.TOAST(title$, lines)   lines: [{"material": k, "count", "value", "earned"}, ...]
+'
+' The overlay lives in its own units: y runs from -1 at the bottom of the
+' picture to 1 at the top, x from -aspect to aspect, whatever the size of the
+' picture, so it reads the same at 1920 x 1080 and at 3840 x 2160.
+
+EXPORT MODULE EKHUD
+IMPORT EKMODEL
+
+DIM task AS MAP = {}
+DIM root AS INTEGER = 0
+DIM aspect AS DOUBLE = 1.7778
+DIM fill_geo AS INTEGER = 0
+DIM fill_pos AS ARRAY = []
+DIM fill_col AS ARRAY = []
+DIM fill_n AS INTEGER = 0
+DIM back AS INTEGER = 0
+DIM back_geo AS INTEGER = 0
+DIM labels AS MAP = {}
+DIM nm AS INTEGER = 0
+DIM currency$ AS STRING = "$"
+DIM toast_age AS DOUBLE = 99
+DIM toast_lines AS ARRAY = []
+DIM shown_money AS DOUBLE = -1
+DIM last_text AS MAP = {}
+
+DIM Z_BACK AS DOUBLE = -0.2
+DIM Z_FILL AS DOUBLE = -0.198
+DIM Z_TEXT AS DOUBLE = -0.196
+
+' quads of the fill mesh, in this order
+DIM Q_INV AS INTEGER = 0
+DIM Q_INV_TRACK AS INTEGER = 0
+DIM Q_PROG AS INTEGER = 0
+DIM Q_PROG_TRACK AS INTEGER = 0
+DIM Q_CROSS AS INTEGER = 0
+DIM Q_CHIPS AS INTEGER = 0
+DIM Q_ACCENT AS INTEGER = 0
+
+EXPORT SUB INIT(eye AS INTEGER, t AS MAP, picture_aspect AS DOUBLE, fov AS DOUBLE)
+    task = t
+    aspect = picture_aspect
+    nm = LEN(t{"materials"})
+    currency$ = "$"
+    IF TYPEOF(t{"look"}) = "OBJECT" THEN currency$ = t{"look"}{"currency"} ?? "$"
+    DIM k AS DOUBLE = -Z_BACK * TAN(RADIANS(fov / 2))
+    root = SCENE.CREATE("group", {"name": "hud", "scale": [k, k, 1]})
+    SCENE.ADD(eye, root)
+    ' the depth of the three layers stays in camera units; x and y are scaled
+    Q_INV = 0
+    Q_INV_TRACK = Q_INV + nm
+    Q_PROG = Q_INV_TRACK + 1
+    Q_PROG_TRACK = Q_PROG + 1
+    Q_CROSS = Q_PROG_TRACK + 1
+    Q_CHIPS = Q_CROSS + 5
+    Q_ACCENT = Q_CHIPS + 6
+    fill_n = Q_ACCENT + 3
+    fill_pos = ZEROS([fill_n * 12])
+    fill_col = ZEROS([fill_n * 12])
+    DIM idx AS ARRAY = ZEROS([fill_n * 6])
+    DIM q AS INTEGER = 0
+    FOR q = 0 TO fill_n - 1
+        idx[q * 6] = q * 4
+        idx[q * 6 + 1] = q * 4 + 1
+        idx[q * 6 + 2] = q * 4 + 2
+        idx[q * 6 + 3] = q * 4
+        idx[q * 6 + 4] = q * 4 + 2
+        idx[q * 6 + 5] = q * 4 + 3
+    NEXT q
+    fill_geo = SCENE.CREATE("geometry", {"positions": fill_pos, "colors": fill_col, "indices": idx})
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"name": "hud_fill", "geometry": fill_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]}), "frustumculled": FALSE}))
+
+    ' translucent panels: money and load top left, progress top centre,
+    ' build bottom centre, earnings top right
+    DIM bp AS ARRAY = []
+    bp = APPEND(bp, Panel(-aspect + 0.04, 0.96, -aspect + 0.92, 0.56))
+    bp = APPEND(bp, Panel(-0.56, 0.96, 0.56, 0.74))
+    bp = APPEND(bp, Panel(-0.95, -0.79, 0.95, -0.93))
+    bp = APPEND(bp, Panel(aspect - 1.34, 0.96, aspect - 0.04, 0.5))
+    back_geo = SCENE.CREATE("geometry", {"positions": bp, "indices": [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15]})
+    back = SCENE.CREATE("mesh", {"name": "hud_back", "geometry": back_geo, "material": SCENE.CREATE("basic", {"color": [14, 18, 32], "transparent": TRUE, "opacity": 0.72}), "position": [0, 0, Z_BACK], "frustumculled": FALSE})
+    SCENE.ADD(root, back)
+
+    labels = {}
+    MakeLabel("money", -aspect + 0.1, 0.77, 0.13, "left", [255, 255, 255])
+    MakeLabel("load", -aspect + 0.1, 0.65, 0.052, "left", [222, 228, 240])
+    MakeLabel("progress", 0, 0.865, 0.05, "center", [236, 240, 250])
+    MakeLabel("build", 0, -0.875, 0.044, "center", [255, 255, 255])
+    MakeLabel("toast", aspect - 1.27, 0.86, 0.044, "left", [255, 255, 255])
+    shown_money = -1
+    toast_age = 99
+    toast_lines = []
+    last_text = {}
+    rects = [[-aspect + 0.04, 0.96, -aspect + 0.92, 0.56], [-0.56, 0.96, 0.56, 0.74], [-0.95, -0.79, 0.95, -0.93], [aspect - 1.34, 0.96, aspect - 0.04, 0.5]]
+    panel_on = [TRUE, TRUE, TRUE, TRUE]
+    toast_x = aspect - 1.3
+ENDSUB
+
+FUNC Panel(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE) AS ARRAY
+    RETURN [x0, y1, 0, x1, y1, 0, x1, y0, 0, x0, y0, 0]
+ENDFUNC
+
+SUB MakeLabel(name$ AS STRING, x AS DOUBLE, y AS DOUBLE, size AS DOUBLE, align$ AS STRING, tint AS ARRAY)
+    DIM node AS INTEGER = SCENE.CREATE("label", {"name": "hud_" + name$, "text": "", "size": size, "align": align$, "color": tint, "resolution": 96, "position": [x, y, Z_TEXT]})
+    SCENE.ADD(root, node)
+    labels{name$} = node
+ENDSUB
+
+SUB SetText(name$ AS STRING, s$ AS STRING)
+    IF (last_text{name$} ?? "~") = s$ THEN EXITSUB
+    last_text{name$} = s$
+    SCENE.SET(CINT(labels{name$}), "text", s$)
+ENDSUB
+
+' A quad of the fill mesh from x0, y0 (bottom left) to x1, y1 in one colour.
+SUB Quad(q AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, tint AS ARRAY)
+    DIM o AS INTEGER = q * 12
+    fill_pos[o] = x0
+    fill_pos[o + 1] = y0
+    fill_pos[o + 2] = Z_FILL
+    fill_pos[o + 3] = x1
+    fill_pos[o + 4] = y0
+    fill_pos[o + 5] = Z_FILL
+    fill_pos[o + 6] = x1
+    fill_pos[o + 7] = y1
+    fill_pos[o + 8] = Z_FILL
+    fill_pos[o + 9] = x0
+    fill_pos[o + 10] = y1
+    fill_pos[o + 11] = Z_FILL
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        fill_col[o + k * 3] = tint[0]
+        fill_col[o + k * 3 + 1] = tint[1]
+        fill_col[o + k * 3 + 2] = tint[2]
+    NEXT k
+ENDSUB
+
+SUB Hide(q AS INTEGER)
+    Quad(q, 0, 0, 0, 0, [0, 0, 0])
+ENDSUB
+
+' Money with two decimals and a separator every three digits.
+EXPORT FUNC MONEY$(x AS DOUBLE) AS STRING
+    DIM cents AS INTEGER = INT(ABS(x) * 100 + 0.5)
+    DIM whole$ AS STRING = STR$(INT(cents / 100))
+    DIM out$ AS STRING = ""
+    DIM k AS INTEGER = LEN(whole$)
+    DO WHILE k > 3
+        out$ = "," + MID$(whole$, k - 3, 3) + out$
+        k = k - 3
+    LOOP
+    out$ = LEFT$(whole$, k) + out$
+    RETURN IIF(x < 0, "-", "") + currency$ + out$ + "." + LPAD$(STR$(cents MOD 100), 2, "0")
+ENDFUNC
+
+FUNC Amount$(x AS DOUBLE) AS STRING
+    IF ABS(x - INT(x)) < 0.005 ORELSE ABS(x) >= 100 THEN RETURN STR$(INT(x + 0.5))
+    RETURN STR$(INT(x * 10 + 0.5) / 10)
+ENDFUNC
+
+FUNC MatName$(k AS INTEGER) AS STRING
+    DIM m AS MAP = task{"materials"}[k]
+    DIM n$ AS STRING = m{"name"} ?? m{"id"}
+    RETURN UCASE$(LEFT$(n$, 1)) + MID$(n$, 1)
+ENDFUNC
+
+' Shows what a delivery earned. Deliveries while the last one still shows
+' are added up into one list, a line per material.
+EXPORT SUB TOAST(title$ AS STRING, lines AS ARRAY)
+    DIM merged AS ARRAY = []
+    IF toast_age < 4 THEN merged = toast_lines
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(lines) - 1
+        DIM found AS BOOLEAN = FALSE
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO LEN(merged) - 1
+            IF merged[j]{"material"} = lines[k]{"material"} THEN
+                DIM m AS MAP = merged[j]
+                m{"count"} = m{"count"} + lines[k]{"count"}
+                m{"earned"} = m{"earned"} + lines[k]{"earned"}
+                merged[j] = m
+                found = TRUE
+            ENDIF
+        NEXT j
+        IF NOT found THEN merged = APPEND(merged, [lines[k]])
+    NEXT k
+    toast_lines = merged
+    toast_age = 0
+    DIM total AS DOUBLE = 0
+    FOR k = 0 TO LEN(merged) - 1
+        total = total + merged[k]{"earned"}
+    NEXT k
+    DIM s$ AS STRING = title$ + "  +" + MONEY$(total)
+    FOR k = 0 TO MIN([LEN(merged), 5]) - 1
+        DIM ln AS MAP = merged[k]
+        DIM tier AS INTEGER = task{"materials"}[ln{"material"}]{"tier"} ?? 0
+        s$ = s$ + CHR$(10) + "    " + MatName$(ln{"material"}) + IIF(tier > 0, " (tier " + STR$(tier) + ")", "") + "  " + Amount$(ln{"count"}) + " x " + MONEY$(ln{"value"}) + " = " + MONEY$(ln{"earned"})
+    NEXT k
+    SetText("toast", s$)
+    FitToast(s$)
+ENDSUB
+
+EXPORT SUB UPDATE(dt AS DOUBLE, state AS MAP)
+    ' money counts up to the new value instead of jumping
+    DIM money AS DOUBLE = state{"money"} ?? 0
+    IF shown_money < 0 THEN shown_money = money
+    shown_money = shown_money + (money - shown_money) * CLAMP(dt * 8, 0, 1)
+    IF ABS(money - shown_money) < 0.005 THEN shown_money = money
+    SetText("money", MONEY$(shown_money))
+
+    DIM held AS ARRAY = state{"load"} ?? ZEROS([nm])
+    DIM cap AS DOUBLE = state{"cap"} ?? 1
+    DIM used AS DOUBLE = SUM(held)
+    SetText("load", (state{"tool"} ?? "") + "   " + Amount$(used) + " / " + Amount$(cap))
+    DIM x0 AS DOUBLE = -aspect + 0.1
+    DIM width AS DOUBLE = 0.74
+    DIM k AS INTEGER = 0
+    DIM at AS DOUBLE = x0
+    FOR k = 0 TO nm - 1
+        DIM w AS DOUBLE = 0
+        IF cap > 0 THEN w = width * CLAMP(held[k] / cap, 0, 1)
+        IF at + w > x0 + width THEN w = x0 + width - at
+        IF w > 0.0005 THEN
+            Quad(Q_INV + k, at, 0.6, at + w, 0.625, EKMODEL.MATERIAL_RGB(k))
+        ELSE
+            Hide(Q_INV + k)
+        ENDIF
+        at = at + MAX([w, 0])
+    NEXT k
+    DIM full AS BOOLEAN = cap > 0 ANDALSO used >= cap * 0.999
+    Quad(Q_INV_TRACK, x0 - 0.008, 0.592, x0 + width + 0.008, 0.633, IIF(full, [220, 60, 50], [60, 66, 84]))
+    Quad(Q_ACCENT, -aspect + 0.04, 0.955, -aspect + 0.92, 0.965, EKMODEL.PALETTE("accent"))
+
+    DIM prog AS DOUBLE = CLAMP(state{"progress"} ?? 0, 0, 1)
+    SetText("progress", (state{"progress_label"} ?? "Field") + "  " + STR$(INT(prog * 100)) + "%")
+    Quad(Q_PROG_TRACK, -0.46, 0.775, 0.46, 0.815, [60, 66, 84])
+    IF prog > 0.0005 THEN
+        Quad(Q_PROG, -0.452, 0.783, -0.452 + 0.904 * prog, 0.807, [110, 214, 120])
+    ELSE
+        Hide(Q_PROG)
+    ENDIF
+    Quad(Q_ACCENT + 1, -0.56, 0.955, 0.56, 0.965, EKMODEL.PALETTE("accent"))
+
+    DIM building AS BOOLEAN = state{"build_mode"} ?? FALSE
+    IF building THEN
+        DIM b$ AS STRING = "BUILD   " + (state{"part"} ?? "") + "   " + MONEY$(state{"price"} ?? 0)
+        IF NOT (state{"can_build"} ?? TRUE) THEN b$ = b$ + "   (" + (state{"why"} ?? "blocked") + ")"
+        IF TextChanged("build", b$ + "     R turn   1-9 part   X remove") THEN
+            DIM bw AS DOUBLE = TextBox(last_text{"build"}, 0.044)[0]
+            rects[2] = [-bw / 2 - 0.05, -0.79, bw / 2 + 0.05, -0.93]
+            panel_on[2] = FALSE
+        ENDIF
+        Quad(Q_ACCENT + 2, rects[2][0], -0.795, rects[2][2], -0.785, IIF(state{"can_build"} ?? TRUE, [110, 214, 120], [230, 80, 70]))
+    ELSE
+        DIM gone AS BOOLEAN = TextChanged("build", "")
+        Hide(Q_ACCENT + 2)
+    ENDIF
+    SetPanel(2, building)
+
+    ' crosshair: four ticks and a dot
+    DIM cw AS ARRAY = [255, 255, 255]
+    Quad(Q_CROSS, -0.006, 0.012, 0.006, 0.04, cw)
+    Quad(Q_CROSS + 1, -0.006, -0.04, 0.006, -0.012, cw)
+    Quad(Q_CROSS + 2, -0.04, -0.006, -0.012, 0.006, cw)
+    Quad(Q_CROSS + 3, 0.012, -0.006, 0.04, 0.006, cw)
+    Quad(Q_CROSS + 4, -0.004, -0.004, 0.004, 0.004, EKMODEL.PALETTE("accent"))
+
+    ' the earnings stay for four seconds, then fade
+    toast_age = toast_age + dt
+    DIM fade AS DOUBLE = CLAMP(5 - toast_age, 0, 1)
+    SCENE.SET(CINT(labels{"toast"}), "opacity", fade)
+    SetPanel(3, fade > 0)
+    FOR k = 0 TO 5
+        IF fade > 0 ANDALSO k < LEN(toast_lines) THEN
+            DIM ty AS DOUBLE = 0.86 - toast_step * (k + 1)
+            Quad(Q_CHIPS + k, toast_x + 0.015, ty - 0.004, toast_x + 0.055, ty + 0.032, EKMODEL.MATERIAL_RGB(toast_lines[k]{"material"}) * fade)
+        ELSE
+            Hide(Q_CHIPS + k)
+        ENDIF
+    NEXT k
+    SCENE.SET(fill_geo, "positions", fill_pos)
+    SCENE.SET(fill_geo, "colors", fill_col)
+ENDSUB
+
+DIM panel_on AS ARRAY = [TRUE, TRUE, TRUE, TRUE]
+DIM rects AS ARRAY = []
+DIM toast_x AS DOUBLE = 0
+DIM toast_step AS DOUBLE = 0.0575
+
+' Width and height of a text in the units of the overlay, as a label of
+' that size lays it out.
+FUNC TextBox(s$ AS STRING, size AS DOUBLE) AS ARRAY
+    IF s$ = "" THEN RETURN [0.0, 0.0]
+    DIM geo AS INTEGER = SCENE.MODEL("text", {"text": s$, "size": size})
+    DIM b AS ARRAY = SCENE.GET(geo, "bounds")
+    SCENE.FREE(geo)
+    RETURN [b[3] - b[0], b[4] - b[1]]
+ENDFUNC
+
+' The toast panel grows from the right edge to fit its text.
+SUB FitToast(s$ AS STRING)
+    DIM box AS ARRAY = TextBox(s$, 0.044)
+    DIM lines AS INTEGER = LEN(SPLIT(s$, CHR$(10)))
+    toast_x = aspect - 0.1 - box[0] * 1.06
+    IF lines > 1 THEN toast_step = (box[1] - 0.044) / (lines - 1)
+    SCENE.SET(CINT(labels{"toast"}), "position", [toast_x, 0.86, Z_TEXT])
+    rects[3] = [toast_x - 0.04, 0.96, aspect - 0.04, 0.86 - (box[1] - 0.044) - 0.05]
+    panel_on[3] = FALSE
+ENDSUB
+
+' Shows or hides panel k by folding its quad into a point.
+SUB SetPanel(k AS INTEGER, show AS BOOLEAN)
+    IF panel_on[k] = show THEN EXITSUB
+    panel_on[k] = show
+    DIM p AS ARRAY = SCENE.GET(back_geo, "positions")
+    DIM r AS ARRAY = rects[k]
+    DIM q AS ARRAY = Panel(r[0], r[1], r[2], r[3])
+    IF NOT show THEN q = q * [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO 11
+        p[k * 12 + j] = q[j]
+    NEXT j
+    SCENE.SET(back_geo, "positions", p)
+ENDSUB
+
+EXPORT SUB SHOW(shown AS BOOLEAN)
+    SCENE.SET(root, "visible", shown)
+ENDSUB
+
+FUNC TextChanged(name$ AS STRING, s$ AS STRING) AS BOOLEAN
+    IF (last_text{name$} ?? "~") = s$ THEN RETURN FALSE
+    SetText(name$, s$)
+    RETURN TRUE
+ENDFUNC

@@ -1,0 +1,75 @@
+' ekinput.jdb (test double) - keys and mouse through TAPE into an intent
+' and the commands of one frame, with the UI state of the player.
+EXPORT MODULE EKINPUT
+
+DIM task AS MAP = {}
+DIM was AS MAP = {}
+DIM ui AS MAP = {}
+DIM last_mx AS DOUBLE = 0
+DIM last_my AS DOUBLE = 0
+
+EXPORT SUB INIT(t AS MAP)
+    task = t
+    was = {}
+    ui = {}
+    last_mx = 0
+    last_my = 0
+ENDSUB
+
+FUNC Down(key$ AS STRING) AS BOOLEAN
+    RETURN GFX.KEYSTATE(key$)
+ENDFUNC
+
+' TRUE in the frame the key went down.
+FUNC Pressed(key$ AS STRING) AS BOOLEAN
+    DIM down_now AS BOOLEAN = Down(key$)
+    DIM before AS BOOLEAN = was{key$} ?? FALSE
+    was{key$} = down_now
+    RETURN down_now ANDALSO NOT before
+ENDFUNC
+
+FUNC Ui(player AS INTEGER) AS MAP
+    IF TYPEOF(ui{STR$(player)}) = "NONE" THEN ui{STR$(player)} = {"build_mode": FALSE, "part": 0, "rot": 0, "view": "worker", "shop": FALSE}
+    RETURN ui{STR$(player)}
+ENDFUNC
+
+EXPORT FUNC POLL(frame AS INTEGER, player AS INTEGER, aim AS MAP) AS MAP
+    DIM u AS MAP = Ui(player)
+    DIM intent AS MAP = {"forward": 0.0, "strafe": 0.0, "turn": 0.0, "tilt": 0.0, "jump": FALSE, "run": FALSE}
+    intent{"forward"} = IIF(Down("W"), 1.0, 0.0) - IIF(Down("S"), 1.0, 0.0)
+    intent{"strafe"} = IIF(Down("D"), 1.0, 0.0) - IIF(Down("A"), 1.0, 0.0)
+    intent{"turn"} = IIF(Down("Left"), 1.0, 0.0) - IIF(Down("Right"), 1.0, 0.0)
+    intent{"tilt"} = IIF(Down("Up"), 1.0, 0.0) - IIF(Down("Down"), 1.0, 0.0)
+    intent{"run"} = Down("LShift")
+    intent{"jump"} = Pressed("Space")
+    DIM mx AS DOUBLE = GFX.MOUSEX()
+    DIM my AS DOUBLE = GFX.MOUSEY()
+    IF GFX.MOUSEBUTTON(3) THEN
+        intent{"turn"} = intent{"turn"} - (mx - last_mx) * 0.15
+        intent{"tilt"} = intent{"tilt"} - (my - last_my) * 0.15
+    ENDIF
+    last_mx = mx
+    last_my = my
+
+    DIM cmds AS ARRAY = []
+    IF Pressed("V") THEN u{"view"} = IIF(u{"view"} = "worker", "tool", "worker")
+    IF Pressed("B") THEN u{"build_mode"} = NOT u{"build_mode"}
+    IF Pressed("R") THEN u{"rot"} = (u{"rot"} + 1) MOD 4
+    DIM d AS INTEGER = 0
+    FOR d = 1 TO 9
+        IF Pressed(STR$(d)) ANDALSO d <= LEN(task{"parts"}) THEN u{"part"} = d - 1
+    NEXT d
+    DIM hit AS BOOLEAN = aim{"hit"} ?? FALSE
+    IF hit THEN
+        IF u{"build_mode"} THEN
+            IF GFX.MOUSEBUTTON(1) ANDALSO NOT (was{"#build"} ?? FALSE) ANDALSO LEN(task{"parts"}) > 0 THEN
+                cmds = APPEND(cmds, {"cmd": "build", "player": player, "frame": frame, "part": task{"parts"}[u{"part"}]{"id"}, "u": aim{"u"}, "v": aim{"v"}, "rot": u{"rot"}})
+            ENDIF
+        ELSEIF GFX.MOUSEBUTTON(1) THEN
+            cmds = APPEND(cmds, {"cmd": "use_tool", "player": player, "frame": frame, "x": aim{"x"}, "z": aim{"z"}})
+        ENDIF
+        IF Pressed("X") THEN cmds = APPEND(cmds, {"cmd": "remove", "player": player, "frame": frame, "u": aim{"u"}, "v": aim{"v"}})
+    ENDIF
+    was{"#build"} = GFX.MOUSEBUTTON(1)
+    RETURN {"intent": intent, "commands": cmds, "ui": {"build_mode": u{"build_mode"}, "part": u{"part"}, "rot": u{"rot"}, "view": u{"view"}}}
+ENDFUNC

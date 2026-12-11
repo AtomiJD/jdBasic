@@ -1,0 +1,44 @@
+' bot_phase1.jdb - 60 frames in bot mode: the loop runs, a picture shows the
+' ground, SCENE.STATS warns of nothing, the budget of draw calls holds, and
+' the command log of the run applied anew gives the same state.
+IMPORT TESTKIT
+IMPORT PLAYTEST
+IMPORT EKLOOP
+IMPORT EKCMD
+IMPORT EKVIEW
+
+TESTKIT.SUITE("phase 1: loop, picture, log")
+DIM shot$ AS STRING = PATH.ABS$("tests/out/phase1.png")
+DIM plan AS ARRAY = PLAYTEST.PLAN()
+plan = PLAYTEST.HOLD(plan, "W", 5, 40)
+plan = PLAYTEST.HOLD(plan, "Left", 20, 30)
+DIM r AS MAP = EKLOOP.RUN("tests/doubles/view_task.json", "bot", {"plan": plan, "frames": 60, "players": 1, "shots": [{"frame": 60, "path": shot$, "width": 960, "height": 540}]})
+TESTKIT.ISTRUE(r{"ok"}, "the run starts: " + (r{"error"} ?? ""))
+TESTKIT.EQ(r{"frames"}, 60, "60 frames ran")
+TESTKIT.ISTRUE(r{"steps_ok"}, "PHYSICS.STEP made one step in every frame")
+TESTKIT.ISTRUE(FILE.EXISTS(shot$), "the picture was written")
+DIM st AS MAP = r{"stats"}[0]
+TESTKIT.EQ(st{"warning_count"}, 0, "SCENE.STATS warns of nothing")
+TESTKIT.ISTRUE(st{"draw_calls"} <= 30, "draw calls within 30: " + STR$(st{"draw_calls"}))
+
+' the lower middle of the picture is the dirt of the field or the floor
+DIM eye AS INTEGER = EKVIEW.CAMERA()
+DIM hit AS MAP = SCENE.PICK(EKVIEW.SCENE_ROOT(), eye, 480, 500, 960, 540)
+DIM hit_name$ AS STRING = ""
+IF TYPEOF(hit{"node"}) <> "NONE" ANDALSO hit{"node"} <> 0 THEN hit_name$ = SCENE.GET(hit{"node"}, "name")
+TESTKIT.ISTRUE(hit_name$ = "field" ORELSE hit_name$ = "ground" ORELSE hit_name$ = "yard", "the picture shows the ground: " + hit_name$)
+
+' the log of the run, applied to a fresh start, gives the same state
+DIM cmd_log AS ARRAY = EKCMD.LOG()
+TESTKIT.ISTRUE(LEN(cmd_log) > 10, "walk commands were logged: " + STR$(LEN(cmd_log)))
+DIM hash_run$ AS STRING = EKCMD.WORLD_HASH()
+EKCMD.REPLAY(EKLOOP.TASK(), 1, cmd_log, 60)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), hash_run$, "the replayed log gives the same world hash")
+
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

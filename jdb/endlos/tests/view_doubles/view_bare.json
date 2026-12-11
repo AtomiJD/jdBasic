@@ -1,0 +1,14 @@
+{
+  "id": "view-bare",
+  "title": "Bare test",
+  "mode": "clear",
+  "field": {"cells": [32, 32], "cell_size": 0.5, "total": 8000, "distribution": "noise", "seed": 1},
+  "materials": [
+    {"id": "dust", "value": 0.01, "color": [150, 118, 84]}
+  ],
+  "tool": {"name": "Brush", "radius": 0.3, "rate": 10, "capacity": 40},
+  "depots": [
+    {"id": "depot", "position": [-11, 0, 0], "size": [3, 2.5, 3]}
+  ],
+  "parts": []
+}

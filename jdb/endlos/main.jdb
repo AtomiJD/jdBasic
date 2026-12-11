@@ -1,0 +1,28 @@
+' main.jdb - starts the game.
+'
+'   jdBasic main.jdb [task.json] [play|bot|stills] [out_folder]
+'
+' play opens a window and records the input to endlos.tape; stills writes
+' the shots overview, worker, tool, factory and hud as PNG files.
+
+IMPORT EKLOOP
+
+DIM args AS ARRAY = OS.ARGS()
+DIM task$ AS STRING = "tasks/staubhof.json"
+DIM mode$ AS STRING = "play"
+DIM out$ AS STRING = PATH.ABS$("tests/out")
+IF LEN(args) > 1 THEN task$ = args[1]
+IF LEN(args) > 2 THEN mode$ = args[2]
+IF LEN(args) > 3 THEN out$ = PATH.ABS$(args[3])
+DIM opts AS MAP = {"players": 1, "out": out$, "tape": "endlos.tape"}
+IF mode$ = "stills" THEN
+    opts{"players"} = 2
+    opts{"hud_4k"} = TRUE
+ENDIF
+IF mode$ = "bot" THEN opts{"frames"} = 60
+DIM r AS MAP = EKLOOP.RUN(task$, mode$, opts)
+IF NOT r{"ok"} THEN
+    PRINT "endlos: " + r{"error"}
+    END 1
+ENDIF
+PRINT "frames "; r{"frames"}; "  money "; r{"money"}

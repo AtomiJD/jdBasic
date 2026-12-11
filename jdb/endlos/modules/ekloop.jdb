@@ -1,0 +1,402 @@
+' ekloop.jdb - one frame after the other in the order of the contract, and
+' the three ways to run the game.
+'
+'   DIM r AS MAP = EKLOOP.RUN(task_path$, mode$, opts)
+'
+' mode "play" opens a window and records the input to opts{"tape"};
+' "bot" feeds opts{"plan"} (a PLAYTEST plan) without a window; "stills"
+' plays a short bot scene and writes the named shots to opts{"out"}.
+' opts: "players" (1), "locals" (1), "frames" (bot: the plan's length),
+' "measure" (frames after which a picture is drawn and SCENE.STATS kept),
+' "shots" ([{"frame", "path", "width", "height"}] for bot), "width",
+' "height", "out", "tape".
+' The answer: {"ok", "error", "frames", "steps_ok", "stats" [per measured
+' frame], "script_ms" [per frame], "pose_start", "pose_end", "money"}.
+
+EXPORT MODULE EKLOOP
+IMPORT EKTASK
+IMPORT EKCMD
+IMPORT EKINPUT
+IMPORT EKFIELD
+IMPORT EKECON
+IMPORT EKBUILD
+IMPORT EKWALK
+IMPORT EKVIEW
+IMPORT EKDEPOT
+IMPORT EKHUD
+IMPORT PLAYTEST
+
+DIM DT AS DOUBLE = 1 / 60
+DIM task AS MAP = {}
+DIM n_players AS INTEGER = 1
+DIM n_local AS INTEGER = 1
+DIM frame AS INTEGER = 0
+DIM last_pose AS ARRAY = []
+DIM ui AS MAP = {}
+DIM aim AS MAP = {}
+DIM use_flags AS ARRAY = []
+DIM delivered_seen AS ARRAY = []
+DIM stats_seen AS MAP = {}
+DIM steps_ok AS BOOLEAN = TRUE
+DIM view_forced$ AS STRING = ""
+DIM ui_forced AS MAP = {}
+
+EXPORT FUNC TASK() AS MAP
+    RETURN task
+ENDFUNC
+
+' Loads the task and makes the world, the bodies and the overlay.
+EXPORT FUNC SETUP(task_path$ AS STRING, opts AS MAP) AS MAP
+    DIM r AS MAP = EKTASK.LOAD(task_path$)
+    IF NOT r{"ok"} THEN RETURN {"ok": FALSE, "error": r{"error"}}
+    task = r{"task"}
+    n_players = opts{"players"} ?? 1
+    n_local = MIN([opts{"locals"} ?? 1, n_players])
+    SCENE.TIME(0)
+    PHYSICS.CLEAR()
+    EKCMD.INIT(task, n_players)
+    EKINPUT.INIT(task)
+    EKVIEW.BUILD(task)
+    DIM poses AS ARRAY = []
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO n_players - 1
+        poses = APPEND(poses, EKCMD.PLAYER(p))
+    NEXT p
+    EKWALK.INIT(EKVIEW.SCENE_ROOT(), EKVIEW.CAMERA(), task, poses, n_local)
+    DIM figs AS ARRAY = ZEROS([n_players])
+    FOR p = 0 TO n_local - 1
+        figs[p] = EKWALK.FIGURE(p)
+    NEXT p
+    EKDEPOT.INIT(task, figs)
+    DIM w AS DOUBLE = opts{"width"} ?? 1920
+    DIM h AS DOUBLE = opts{"height"} ?? 1080
+    EKHUD.INIT(EKVIEW.CAMERA(), task, w / h, 55)
+    frame = 0
+    last_pose = ZEROS([n_players * 4]) - 9999
+    use_flags = ZEROS([n_players])
+    delivered_seen = EKECON.STATS(){"delivered"} + 0
+    ui = {"build_mode": FALSE, "part": 0, "rot": 0, "view": "worker"}
+    aim = {"hit": FALSE}
+    steps_ok = TRUE
+    view_forced$ = ""
+    ui_forced = {}
+    EKWALK.VIEW(0, "worker", DT)
+    RETURN {"ok": TRUE, "error": ""}
+ENDFUNC
+
+' A view or UI state that overrides what the input says (stills).
+EXPORT SUB FORCE_UI(u AS MAP)
+    ui_forced = u
+ENDSUB
+
+' One frame after TAPE.FRAME: input, physics, commands, the world's step and
+' the view, in the order of the contract.
+EXPORT SUB STEP_FRAME()
+    lap_t = TICK()
+    frame = frame + 1
+    DIM p AS INTEGER = 0
+    DIM cmds AS ARRAY = []
+    FOR p = 0 TO n_local - 1
+        DIM r AS MAP = EKINPUT.POLL(frame, p, aim)
+        IF p = 0 THEN
+            ui = r{"ui"}
+            DIM keys AS ARRAY = MAP.KEYS(ui_forced)
+            DIM k AS INTEGER = 0
+            FOR k = 0 TO LEN(keys) - 1
+                ui{keys[k]} = ui_forced{keys[k]}
+            NEXT k
+        ENDIF
+        EKWALK.DRIVE(p, r{"intent"}, DT)
+        cmds = APPEND(cmds, r{"commands"})
+    NEXT p
+    Lap(0)
+    IF PHYSICS.STEP() <> 1 THEN steps_ok = FALSE
+    Lap(1)
+    FOR p = 0 TO n_local - 1
+        DIM pose AS MAP = EKWALK.POSE(p)
+        DIM pos AS ARRAY = pose{"pos"}
+        DIM o AS INTEGER = p * 4
+        IF ABS(pos[0] - last_pose[o]) + ABS(pos[1] - last_pose[o + 1]) + ABS(pos[2] - last_pose[o + 2]) + ABS(pose{"yaw"} - last_pose[o + 3]) > 0.00001 THEN
+            DIM why$ AS STRING = EKCMD.APPLY({"cmd": "walk", "player": p, "frame": frame, "pos": pos, "yaw": pose{"yaw"}, "pitch": pose{"pitch"}})
+            last_pose[o] = pos[0]
+            last_pose[o + 1] = pos[1]
+            last_pose[o + 2] = pos[2]
+            last_pose[o + 3] = pose{"yaw"}
+        ENDIF
+    NEXT p
+    DIM got AS ARRAY = EKDEPOT.ARRIVALS()
+    FOR p = 0 TO LEN(got) - 1
+        cmds = APPEND(cmds, [{"cmd": "deliver", "player": got[p][0], "frame": frame, "depot": got[p][1]}])
+    NEXT p
+    ' a figure that stands in a zone with a load keeps handing it in: the
+    ' rules check the recorded pose, which the zone reports a little early
+    FOR p = 0 TO n_local - 1
+        DIM depot$ AS STRING = EKDEPOT.INSIDE(p)
+        IF depot$ <> "" ANDALSO frame MOD 15 = 0 ANDALSO SUM(EKCMD.PLAYER(p){"inventory"}) > 0 THEN
+            cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": frame, "depot": depot$}])
+        ENDIF
+    NEXT p
+    use_flags = ZEROS([n_players])
+    FOR p = 0 TO LEN(cmds) - 1
+        DIM c AS MAP = cmds[p]
+        DIM result$ AS STRING = EKCMD.APPLY(c)
+        IF c{"cmd"} = "use_tool" ANDALSO result$ = "" THEN use_flags[c{"player"}] = 1
+    NEXT p
+    Lap(2)
+    EKCMD.TICK(frame)
+    NoteDeliveries()
+
+    Lap(3)
+    FOR p = n_local TO n_players - 1
+        EKWALK.FOLLOW(p, EKCMD.PLAYER(p))
+    NEXT p
+    FOR p = 0 TO n_players - 1
+        DIM pl AS MAP = EKCMD.PLAYER(p)
+        DIM cap AS DOUBLE = pl{"tool"}{"capacity"} ?? 1
+        EKWALK.ANIMATE(p, DT, use_flags[p] = 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
+    NEXT p
+    EKWALK.VIEW(0, ui{"view"} ?? "worker", DT)
+    DIM ray AS MAP = EKWALK.EYE_RAY()
+    aim = EKVIEW.AIM(ray{"origin"}, ray{"direction"})
+    DIM me AS MAP = EKCMD.PLAYER(0)
+    Lap(4)
+    EKVIEW.UPDATE(DT, {"ui": ui, "aim": aim, "radius": me{"tool"}{"radius"}, "using": use_flags[0] = 1, "focus": me{"pos"}})
+    Lap(5)
+    EKHUD.UPDATE(DT, HudState(me))
+    Lap(6)
+ENDSUB
+
+FUNC HudState(me AS MAP) AS MAP
+    DIM s AS MAP = {"money": EKECON.MONEY(), "load": me{"inventory"}, "cap": me{"tool"}{"capacity"}, "progress": EKFIELD.PROGRESS(), "tool": me{"tool"}{"name"} ?? "", "build_mode": ui{"build_mode"} ?? FALSE, "view": ui{"view"} ?? "worker"}
+    IF TYPEOF(task{"look"}) = "OBJECT" THEN s{"progress_label"} = task{"look"}{"progress_label"} ?? "Field"
+    IF s{"build_mode"} ANDALSO LEN(task{"parts"}) > 0 THEN
+        DIM part AS MAP = task{"parts"}[CLAMP(ui{"part"} ?? 0, 0, LEN(task{"parts"}) - 1)]
+        DIM cat AS MAP = EKECON.PART(part{"id"})
+        s{"part"} = part{"name"} ?? part{"id"}
+        s{"price"} = cat{"price"} ?? part{"price"} ?? 0
+        DIM why$ AS STRING = "outside"
+        IF aim{"hit"} ?? FALSE THEN why$ = EKBUILD.CHECK(part{"id"}, aim{"u"}, aim{"v"}, ui{"rot"} ?? 0)
+        s{"can_build"} = why$ = ""
+        s{"why"} = why$
+    ENDIF
+    RETURN s
+ENDFUNC
+
+' What was paid at the depots in this frame, by the players or by the
+' factory, per material with its value.
+SUB NoteDeliveries()
+    DIM delivered_now AS ARRAY = EKECON.STATS(){"delivered"}
+    DIM paid AS ARRAY = delivered_now - delivered_seen
+    delivered_seen = delivered_now + 0
+    IF SUM(ABS(paid)) < 0.000001 THEN EXITSUB
+    DIM lines AS ARRAY = []
+    DIM total AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(paid) - 1
+        IF paid[k] > 0.000001 THEN
+            DIM value AS DOUBLE = task{"materials"}[k]{"value"} ?? 0
+            lines = APPEND(lines, [{"material": k, "count": paid[k], "value": value, "earned": paid[k] * value}])
+            total = total + paid[k] * value
+        ENDIF
+    NEXT k
+    EKHUD.TOAST("Delivered", lines)
+ENDSUB
+
+EXPORT FUNC FRAME_NUMBER() AS INTEGER
+    RETURN frame
+ENDFUNC
+
+EXPORT FUNC STEPS_OK() AS BOOLEAN
+    RETURN steps_ok
+ENDFUNC
+
+EXPORT FUNC AIM_NOW() AS MAP
+    RETURN aim
+ENDFUNC
+
+' Draws a picture without a window and answers SCENE.STATS of it.
+EXPORT FUNC SHOOT(path$ AS STRING, w AS INTEGER, h AS INTEGER) AS MAP
+    SCENE.SNAPSHOT(EKVIEW.SCENE_ROOT(), EKVIEW.CAMERA(), path$, w, h)
+    RETURN SCENE.STATS()
+ENDFUNC
+
+EXPORT FUNC RUN(task_path$ AS STRING, mode$ AS STRING, opts AS MAP) AS MAP
+    DIM s AS MAP = SETUP(task_path$, opts)
+    IF NOT s{"ok"} THEN RETURN s
+    IF mode$ = "bot" THEN RETURN RunBot(opts)
+    IF mode$ = "play" THEN RETURN RunPlay(opts)
+    IF mode$ = "stills" THEN RETURN RunStills(opts)
+    RETURN {"ok": FALSE, "error": "mode: " + mode$}
+ENDFUNC
+
+FUNC RunBot(opts AS MAP) AS MAP
+    DIM plan AS ARRAY = opts{"plan"} ?? []
+    DIM frames AS INTEGER = opts{"frames"} ?? (PLAYTEST.LAST(plan) + 1)
+    DIM measure AS ARRAY = opts{"measure"} ?? []
+    DIM shots AS ARRAY = opts{"shots"} ?? []
+    DIM stats AS ARRAY = []
+    DIM ms AS ARRAY = ZEROS([frames])
+    DIM scratch$ AS STRING = opts{"scratch"} ?? ""
+    DIM start AS MAP = EKWALK.POSE(0)
+    TAPE.BOT()
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO frames
+        PLAYTEST.FEED(plan, f)
+        DIM more AS BOOLEAN = TAPE.FRAME()
+        DIM t0 AS DOUBLE = TICK()
+        STEP_FRAME()
+        ms[f - 1] = TICK() - t0
+        IF FIND_IN_ARRAY(measure, f) >= 0 ANDALSO scratch$ <> "" THEN
+            DIM st AS MAP = SHOOT(scratch$, opts{"measure_width"} ?? 960, opts{"measure_height"} ?? 540)
+            st{"frame"} = f
+            stats = APPEND(stats, [st])
+        ENDIF
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(shots) - 1
+            IF shots[k]{"frame"} = f THEN
+                DIM st2 AS MAP = SHOOT(shots[k]{"path"}, shots[k]{"width"} ?? 960, shots[k]{"height"} ?? 540)
+                st2{"frame"} = f
+                stats = APPEND(stats, [st2])
+            ENDIF
+        NEXT k
+    NEXT f
+    DIM used AS INTEGER = TAPE.STOP()
+    RETURN {"ok": TRUE, "error": "", "frames": frames, "steps_ok": steps_ok, "stats": stats, "script_ms": ms, "phase_ms": PHASE_MS(), "pose_start": start, "pose_end": EKWALK.POSE(0), "money": EKECON.MONEY()}
+ENDFUNC
+
+FUNC RunPlay(opts AS MAP) AS MAP
+    DIM w AS INTEGER = opts{"width"} ?? 1920
+    DIM h AS INTEGER = opts{"height"} ?? 1080
+    GL.WINDOW(w, h, task{"title"} ?? "endlos")
+    TAPE.RECORD(opts{"tape"} ?? "endlos.tape")
+    DIM running AS BOOLEAN = TRUE
+    DO WHILE running
+        DIM more AS BOOLEAN = TAPE.FRAME()
+        STEP_FRAME()
+        SCENE.RENDER(EKVIEW.SCENE_ROOT(), EKVIEW.CAMERA())
+        GL.FLIP()
+        IF GFX.KEYSTATE("Escape") THEN running = FALSE
+    LOOP
+    DIM used AS INTEGER = TAPE.STOP()
+    GL.CLOSE()
+    RETURN {"ok": TRUE, "error": "", "frames": frame, "steps_ok": steps_ok, "stats": [], "script_ms": [], "pose_start": {}, "pose_end": EKWALK.POSE(0), "money": EKECON.MONEY()}
+ENDFUNC
+
+' A short scene played by a bot: the worker scrubs the dirt, turns to the
+' depot and hands the load in; then the named shots are drawn.
+FUNC RunStills(opts AS MAP) AS MAP
+    DIM out$ AS STRING = opts{"out"} ?? "tests/out"
+    DIM w AS INTEGER = opts{"width"} ?? 1920
+    DIM h AS INTEGER = opts{"height"} ?? 1080
+    DIM plan AS ARRAY = PLAYTEST.PLAN()
+    plan = APPEND(plan, [{"frame": 20, "what": "button", "button": 1, "down": TRUE}])
+    plan = PLAYTEST.HOLD(plan, "W", 60, 66)
+    plan = APPEND(plan, [{"frame": 150, "what": "button", "button": 1, "down": FALSE}])
+    DIM stats AS ARRAY = []
+    DIM names AS ARRAY = []
+    TAPE.BOT()
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO 150
+        PLAYTEST.FEED(plan, f)
+        DIM more AS BOOLEAN = TAPE.FRAME()
+        STEP_FRAME()
+        IF f = 120 THEN
+            stats = APPEND(stats, [SHOOT(out$ + "/worker.png", w, h)])
+            names = APPEND(names, "worker")
+        ENDIF
+    NEXT f
+    ' the same moment through the eyes, tool only
+    FORCE_UI({"view": "tool"})
+    DIM tool_plan AS ARRAY = PLAYTEST.PLAN()
+    tool_plan = APPEND(tool_plan, [{"frame": 151, "what": "button", "button": 1, "down": TRUE}])
+    tool_plan = APPEND(tool_plan, [{"frame": 190, "what": "button", "button": 1, "down": FALSE}])
+    FOR f = 151 TO 190
+        PLAYTEST.FEED(tool_plan, f)
+        DIM more2 AS BOOLEAN = TAPE.FRAME()
+        STEP_FRAME()
+        IF f = 186 THEN
+            stats = APPEND(stats, [SHOOT(out$ + "/tool.png", w, h)])
+            names = APPEND(names, "tool")
+        ENDIF
+    NEXT f
+    FORCE_UI({"view": "worker"})
+    ' turn to the depot and walk in
+    DIM me AS MAP = EKCMD.PLAYER(0)
+    DIM d AS MAP = task{"depots"}[0]
+    DIM dx AS DOUBLE = d{"position"}[0] - me{"pos"}[0]
+    DIM dz AS DOUBLE = d{"position"}[2] - me{"pos"}[2]
+    DIM want_yaw AS DOUBLE = ATAN2(-dx, -dz)
+    DIM turn AS DOUBLE = want_yaw - me{"yaw"}
+    DO WHILE turn > MATH.PI
+        turn = turn - 2 * MATH.PI
+    LOOP
+    DO WHILE turn < -MATH.PI
+        turn = turn + 2 * MATH.PI
+    LOOP
+    DIM turn_frames AS INTEGER = INT(ABS(turn) / (2.4 / 60) + 0.5)
+    DIM walk_frames AS INTEGER = INT((SQR(dx * dx + dz * dz) - 0.5) / 3 * 60)
+    DIM go_plan AS ARRAY = PLAYTEST.PLAN()
+    go_plan = PLAYTEST.HOLD(go_plan, IIF(turn > 0, "Left", "Right"), 191, 190 + turn_frames)
+    go_plan = PLAYTEST.HOLD(go_plan, "W", 192 + turn_frames, 191 + turn_frames + walk_frames)
+    go_plan = PLAYTEST.HOLD(go_plan, "Right", 200 + turn_frames + walk_frames, 278 + turn_frames + walk_frames)
+    go_plan = PLAYTEST.HOLD(go_plan, "W", 282 + turn_frames + walk_frames, 372 + turn_frames + walk_frames)
+    go_plan = PLAYTEST.HOLD(go_plan, "Left", 376 + turn_frames + walk_frames, 392 + turn_frames + walk_frames)
+    DIM last AS INTEGER = 410 + turn_frames + walk_frames
+    FOR f = 191 TO last
+        PLAYTEST.FEED(go_plan, f)
+        DIM more3 AS BOOLEAN = TAPE.FRAME()
+        STEP_FRAME()
+    NEXT f
+    ' the earnings are on the overlay now; build mode shows the preview
+    FORCE_UI({"build_mode": TRUE, "part": 1, "rot": 0})
+    FOR f = last + 1 TO last + 4
+        DIM more4 AS BOOLEAN = TAPE.FRAME()
+        STEP_FRAME()
+    NEXT f
+    stats = APPEND(stats, [SHOOT(out$ + "/hud.png", w, h)])
+    names = APPEND(names, "hud")
+    IF opts{"hud_4k"} ?? FALSE THEN
+        stats = APPEND(stats, [SHOOT(out$ + "/hud_4k.png", 3840, 2160)])
+        names = APPEND(names, "hud_4k")
+    ENDIF
+    FORCE_UI({"build_mode": FALSE})
+    DIM more5 AS BOOLEAN = TAPE.FRAME()
+    STEP_FRAME()
+    ' the yard from above and the factory up close, without the overlay
+    EKHUD.SHOW(FALSE)
+    DIM eye AS INTEGER = EKVIEW.CAMERA()
+    DIM parts AS ARRAY = EKBUILD.PARTS()
+    DIM cx AS DOUBLE = 0
+    DIM cz AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(parts) - 1
+        cx = cx + parts[k]{"center"}[0] / MAX([LEN(parts), 1])
+        cz = cz + parts[k]{"center"}[1] / MAX([LEN(parts), 1])
+    NEXT k
+    SCENE.SET(eye, "position", [cx + 13, 8.5, cz + 17])
+    SCENE.SET(eye, "lookat", [cx - 4, 0.5, cz - 4])
+    stats = APPEND(stats, [SHOOT(out$ + "/overview.png", w, h)])
+    names = APPEND(names, "overview")
+    SCENE.SET(eye, "position", [cx + 3.5, 3.2, cz + 6.5])
+    SCENE.SET(eye, "lookat", [cx - 0.5, 0.7, cz])
+    stats = APPEND(stats, [SHOOT(out$ + "/factory.png", w, h)])
+    names = APPEND(names, "factory")
+    EKHUD.SHOW(TRUE)
+    DIM used AS INTEGER = TAPE.STOP()
+    RETURN {"ok": TRUE, "error": "", "frames": frame, "steps_ok": steps_ok, "stats": stats, "names": names, "script_ms": [], "pose_start": {}, "pose_end": EKWALK.POSE(0), "money": EKECON.MONEY()}
+ENDFUNC
+
+DIM lap_t AS DOUBLE = 0
+DIM phase_ms AS ARRAY = ZEROS([7])
+
+SUB Lap(k AS INTEGER)
+    DIM t_now AS DOUBLE = TICK()
+    phase_ms[k] = phase_ms[k] + t_now - lap_t
+    lap_t = t_now
+ENDSUB
+
+' Milliseconds spent so far in the parts of a frame: input and steering,
+' physics, commands, the world's step, bodies and camera, view, overlay.
+EXPORT FUNC PHASE_MS() AS ARRAY
+    RETURN phase_ms + 0
+ENDFUNC

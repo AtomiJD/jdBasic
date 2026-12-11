@@ -1,0 +1,61 @@
+' bot_phase2.jdb - the bot holds W for 120 frames at 3 m/s: the figure ends
+' 6 m further along its forward direction (error below 0.1 m). One picture
+' per view: the worker view shows the worker, the tool view only the tool.
+' The second player stands in the picture as a worker.
+IMPORT TESTKIT
+IMPORT PLAYTEST
+IMPORT EKLOOP
+IMPORT EKWALK
+IMPORT EKCMD
+IMPORT EKVIEW
+
+TESTKIT.SUITE("phase 2: walking, two views, second player")
+DIM worker$ AS STRING = PATH.ABS$("tests/out/phase2_worker.png")
+DIM tool$ AS STRING = PATH.ABS$("tests/out/phase2_tool.png")
+DIM plan AS ARRAY = PLAYTEST.PLAN()
+plan = PLAYTEST.HOLD(plan, "W", 1, 120)
+plan = PLAYTEST.TAP(plan, "V", 220)
+DIM r AS MAP = EKLOOP.RUN("tests/doubles/view_task.json", "bot", {"plan": plan, "frames": 230, "players": 2, "shots": [{"frame": 200, "path": worker$, "width": 960, "height": 540}, {"frame": 230, "path": tool$, "width": 960, "height": 540}]})
+TESTKIT.ISTRUE(r{"ok"}, "the run starts: " + (r{"error"} ?? ""))
+TESTKIT.ISTRUE(r{"steps_ok"}, "PHYSICS.STEP made one step in every frame")
+
+DIM a AS ARRAY = r{"pose_start"}{"pos"}
+DIM yaw AS DOUBLE = r{"pose_start"}{"yaw"}
+DIM b AS ARRAY = r{"pose_end"}{"pos"}
+DIM fwd AS ARRAY = EKWALK.FORWARD(yaw)
+DIM along AS DOUBLE = (b[0] - a[0]) * fwd[0] + (b[2] - a[2]) * fwd[2]
+DIM across AS DOUBLE = (b[0] - a[0]) * fwd[2] - (b[2] - a[2]) * fwd[0]
+PRINT "walked "; along; " m along, "; across; " m across"
+TESTKIT.NEAR(along, 6.0, 0.1, "120 frames at 3 m/s carry the figure 6 m")
+TESTKIT.NEAR(across, 0.0, 0.05, "and not to the side")
+TESTKIT.EQARRAY(EKCMD.PLAYER(0){"pos"}, b, "the walk commands recorded the pose")
+
+DIM shots AS ARRAY = r{"stats"}
+TESTKIT.EQ(LEN(shots), 2, "two pictures")
+TESTKIT.ISTRUE(FILE.EXISTS(worker$) ANDALSO FILE.EXISTS(tool$), "both written")
+DIM k AS INTEGER = 0
+FOR k = 0 TO LEN(shots) - 1
+    TESTKIT.EQ(shots[k]{"warning_count"}, 0, "no warning in picture " + STR$(k))
+    TESTKIT.ISTRUE(shots[k]{"draw_calls"} <= 30, "draw calls within 30: " + STR$(shots[k]{"draw_calls"}))
+NEXT k
+
+' after the V in frame 220 the tool view is on: the own worker is hidden,
+' the held tool is drawn, the other worker still stands
+DIM w0 AS MAP = EKWALK.WORKER(0)
+DIM w1 AS MAP = EKWALK.WORKER(1)
+DIM held AS INTEGER = SCENE.FIND(EKVIEW.CAMERA(), "held_tool")
+TESTKIT.ISFALSE(SCENE.GET(w0{"mesh"}, "visible"), "tool view: own worker hidden")
+TESTKIT.ISTRUE(SCENE.GET(held, "visible"), "tool view: the held tool is drawn")
+TESTKIT.ISTRUE(SCENE.GET(w1{"mesh"}, "visible"), "the second player is drawn as a worker")
+DIM p1 AS ARRAY = SCENE.GET(EKWALK.NODE(1), "position")
+DIM c1 AS ARRAY = EKCMD.PLAYER(1){"pos"}
+TESTKIT.NEAR(p1[0], c1[0], 0.001, "the second worker stands at its player's x")
+TESTKIT.NEAR(p1[2], c1[2], 0.001, "and z")
+
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0
