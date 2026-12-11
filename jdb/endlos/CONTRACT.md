@@ -85,7 +85,27 @@ Each material has `units` (default 1): how many field units one unit of it
 stands for. A compactor turns `ratio` units of its input into one unit of
 its output, so the output material's `units` must equal `ratio` times the
 input's (`EKTASK.CHECK` refuses a task where it does not). Conservation is
-always counted in field units: `DOT(load, units)`. The sum of field, every
+always counted in field units: `DOT(load, units)`.
+
+**Value progression.** Compacting pays: a raw unit is worth `value`, a
+compacted unit more than the raw units it was made of. It is data, never
+code:
+
+- `economy.tier_bonus` (default 1.5): the factor a compaction step adds.
+- A material that is the output of a compactor may leave out `value`; it is
+  then derived as `value(input) * ratio * tier_bonus`. A compactor's own
+  `bonus` overrides `tier_bonus` for its step. Chains work the same way
+  (dust -> bale -> block gives tier 0, 1, 2), and EKTASK resolves them in
+  dependency order and refuses a cycle.
+- A material that states `value` keeps it. EKTASK refuses a task where a
+  compacted unit is worth less than the raw units it consumes, since
+  compacting would lose money (`materials[2].value: below ratio x input value`).
+- `EKTASK.LOAD` writes the resolved `value` and `tier` into every material,
+  so EKECON and the HUD read only those.
+- Upgrades may raise values through `sets` paths (`"materials.bale.value"`,
+  `"economy.tier_bonus"`); EKECON then re-derives the dependent values.
+- The same values pay in both modes: clear pays the units handed in, fill
+  pays the units placed since the last settle. The sum of field, every
 inventory, the factory (`EKFAB.TOTAL`) and everything paid at depots
 (`EKECON.STATS{"delivered"}`) is constant in field units for the whole game.
 

@@ -2,7 +2,7 @@
 
 ## Questions for the owner
 
-- Fill mode payout (CONTRACT.md, EKFIELD): PLAN.md says the depot turns material into money. In "fill" the depot hands material out, so the contract pays at the next depot visit for the units placed in the field since the last one. Is that the rule wanted?
+- Fill mode payout: decided 2026-12-11, pay at the next depot visit for units placed since the last one. Values follow the progression in CONTRACT.md "Value progression" (compacted worth more, generic via data).
 
 ## Contract changes
 

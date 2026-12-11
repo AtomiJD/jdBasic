@@ -1,0 +1,80 @@
+' run_all.jdb - runs every test of the core, each as its own process, logic
+' tests first, then the bot runs and the stills. Red is a non-zero exit, a
+' timeout, or a test file that is missing.
+'
+'   cd jdb/endlos && jdBasic tests/run_all.jdb [filter]
+'
+' The list is explicit so this file can never start itself. Each test's
+' output lands in tests/out/<name>.log.
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "run_all.jdb runs only interpreted"
+    END 2
+ENDIF
+
+DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
+DIM LIMIT_MS AS INTEGER = 300000
+
+DIM logic_tests AS ARRAY = ["test_task", "test_field", "test_econ", "test_fab", "test_build", "test_cmd", "test_save", "test_input"]
+DIM view_tests AS ARRAY = ["test_view", "bot_walk", "bot_tool", "bot_depot", "bot_build", "bot_mini"]
+
+DIM args AS ARRAY = OS.ARGS()
+DIM only AS STRING = ""
+IF LEN(args) > 0 THEN only = LCASE$(args[LEN(args) - 1])
+IF ENDSWITH(only, ".jdb") THEN only = ""
+
+DIM failed AS ARRAY = []
+DIM passed AS INTEGER = 0
+DIM skipped AS INTEGER = 0
+
+SUB RunOne(name AS STRING, required AS INTEGER)
+    DIM path AS STRING = "tests/" + name + ".jdb"
+    IF only <> "" ANDALSO INSTR(name, only) < 0 THEN EXITSUB
+    IF NOT FILE.EXISTS(path) THEN
+        IF required THEN
+            failed = APPEND(failed, name + " (missing)")
+            PRINT RPAD$(name, 14); "MISSING"
+        ELSE
+            skipped = skipped + 1
+            PRINT RPAD$(name, 14); "not there yet"
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM logf AS STRING = "tests/out/" + name + ".log"
+    IF FILE.EXISTS(logf) THEN KILL logf
+    DIM t0 AS DOUBLE = TICK()
+    DIM pid AS INTEGER = OS.SPAWN(RUNTIME, [path], {"output": logf, "hidden": TRUE})
+    DIM rc = OS.WAIT(pid, LIMIT_MS)
+    DIM secs AS DOUBLE = (TICK() - t0) / 1000
+    IF TYPEOF(rc) = "NONE" THEN
+        DIM gone AS INTEGER = OS.KILL(pid)
+        failed = APPEND(failed, name + " (timeout)")
+        PRINT RPAD$(name, 14); "TIMEOUT after "; ROUND(secs, 1); " s"
+        EXITSUB
+    ENDIF
+    IF rc = 0 THEN
+        passed = passed + 1
+        PRINT RPAD$(name, 14); "ok    "; ROUND(secs, 1); " s"
+    ELSE
+        failed = APPEND(failed, name + " (exit " + STR$(rc) + ")")
+        PRINT RPAD$(name, 14); "RED   exit "; rc; ", see "; logf
+    ENDIF
+ENDSUB
+
+MKDIR "tests/out"
+PRINT "logic"
+FOR EACH n IN logic_tests
+    RunOne(n, TRUE)
+NEXT
+PRINT "view and bot runs"
+FOR EACH n IN view_tests
+    RunOne(n, FALSE)
+NEXT
+
+PRINT
+PRINT "passed "; passed; ", red "; LEN(failed); ", not there yet "; skipped
+IF LEN(failed) > 0 THEN
+    PRINT "red: "; JOIN(failed, ", ")
+    END 1
+ENDIF
+END 0
