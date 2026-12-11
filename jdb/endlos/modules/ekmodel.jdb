@@ -22,6 +22,8 @@ DIM TWO_PI AS DOUBLE = 2 * MATH.PI
 ' ---------------------------------------------------------------- palette
 
 DIM pal AS MAP = {}
+DIM atmos AS MAP = {}
+DIM preset$ AS STRING = ""
 DIM mat_rgb AS ARRAY = []
 DIM mat_tier AS ARRAY = []
 
@@ -36,13 +38,34 @@ EXPORT SUB SETUP(t AS MAP)
     DIM w AS MAP = {}
     IF TYPEOF(look{"worker"}) = "OBJECT" THEN w = look{"worker"}
     pal = {}
-    pal{"ground"} = Col(look, "ground", [112, 128, 84])
-    pal{"sky"} = Col(look, "sky", [116, 168, 232])
-    pal{"horizon"} = Col(look, "horizon", [220, 226, 222])
-    pal{"fog"} = Col(look, "fog", [204, 214, 214])
-    pal{"sun"} = Col(look, "sun", [255, 238, 212])
+    ' the light and the air of the task: a preset sets sun, sky, fog and
+    ' hills; without look.preset the look's own sky, fog and sun apply
+    preset$ = look{"preset"} ?? ""
+    atmos = PRESET(preset$)
+    IF preset$ = "" THEN
+        atmos{"sky"} = Col(look, "sky", atmos{"sky"})
+        atmos{"horizon"} = Col(look, "horizon", atmos{"horizon"})
+        atmos{"fog"} = Col(look, "fog", atmos{"fog"})
+        atmos{"sun"} = Col(look, "sun", atmos{"sun"})
+    ENDIF
+    ' a task whose ground is snow lies under snow in every light
+    DIM own_ground AS ARRAY = Col(look, "ground", [0, 0, 0])
+    IF (own_ground[0] + own_ground[1] + own_ground[2]) / 3 > 190 THEN
+        atmos{"snow"} = TRUE
+        atmos{"hills"} = Mix(own_ground, [240, 244, 250], 0.5)
+    ENDIF
+    atmos{"hills"} = Col(look, "hills", atmos{"hills"})
+    pal{"sky"} = atmos{"sky"}
+    pal{"horizon"} = atmos{"horizon"}
+    pal{"fog"} = atmos{"fog"}
+    pal{"sun"} = atmos{"sun"}
+    pal{"hills"} = atmos{"hills"}
+    pal{"ground"} = Col(look, "ground", atmos{"hills"})
+    IF atmos{"snow"} THEN pal{"ground"} = Mix(pal{"ground"}, atmos{"hills"}, 0.7)
     pal{"clean"} = Col(look, "clean", [206, 202, 192])
-    pal{"floor"} = Col(look, "floor", [170, 173, 178])
+    floor_kind$ = look{"floor_kind"} ?? "tiles"
+    pal{"concrete"} = Col(look, "yard", [170, 173, 178])
+    pal{"floor"} = Col(look, "floor", IIF(floor_kind$ = "planks", [172, 122, 76], IIF(floor_kind$ = "carpet", [132, 58, 62], [188, 194, 200])))
     pal{"accent"} = Col(look, "accent", [242, 168, 34])
     pal{"shirt"} = Col(w, "shirt", [64, 104, 176])
     pal{"vest"} = Col(w, "vest", [255, 132, 28])
@@ -677,6 +700,11 @@ FUNC Mover(kind$ AS STRING, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, a AS DOUBLE, 
 ENDFUNC
 
 DIM BELT_TOP AS DOUBLE = 0.32
+DIM floor_kind$ AS STRING = "tiles"
+
+EXPORT FUNC FLOOR_KIND$() AS STRING
+    RETURN floor_kind$
+ENDFUNC
 
 EXPORT FUNC BELT_HEIGHT() AS DOUBLE
     RETURN BELT_TOP
@@ -977,6 +1005,11 @@ SUB Depot(d AS MAP, title$ AS STRING)
     ' the sign above the roof
     Soft(0, sh + 1.0, 0, 0.16, 0.8, MIN([sz + 0.4, 3.6]), 0.04, [250, 248, 240])
     Box(0, sh + 1.0, 0, 0.18, 0.66, MIN([sz + 0.4, 3.6]) - 0.14, tint)
+    ' a second board above, turned a quarter, so that one of the two faces
+    ' every camera
+    DIM sw AS DOUBLE = MIN([sx + 0.4, 3.6])
+    Soft(0, sh + 1.78, 0, sw, 0.8, 0.16, 0.04, [250, 248, 240])
+    Box(0, sh + 1.78, 0, sw - 0.14, 0.66, 0.18, tint)
     IF title$ <> "" THEN
         DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
         ' the letters on both faces of the sign
@@ -985,6 +1018,12 @@ SUB Depot(d AS MAP, title$ AS STRING)
         DIM letters_back AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
         Xf(cx + back * 0.09, sh + 0.86, cz, IIF(back < 0, -90, 90), 0, 0, 1)
         TakeGeo(letters_back, [255, 255, 255])
+        DIM letters_z AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+        Xf(cx, sh + 1.64, cz + 0.09, 0, 0, 0, 1)
+        TakeGeo(letters_z, [255, 255, 255])
+        DIM letters_zb AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+        Xf(cx, sh + 1.64, cz - 0.09, 180, 0, 0, 1)
+        TakeGeo(letters_zb, [255, 255, 255])
         Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
     ENDIF
     ' two lamps under the canopy
@@ -996,21 +1035,54 @@ ENDSUB
 
 SUB Tree(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, kind AS INTEGER, hue AS DOUBLE)
     Xf(x, 0, z, hue * 360, 0, 0, size)
-    DIM trunk AS ARRAY = [112, 80, 56]
+    DIM trunk AS ARRAY = Mix([112, 80, 56], [86, 70, 58], hue)
+    DIM snow AS BOOLEAN = atmos{"snow"} ?? FALSE
+    DIM white AS ARRAY = [240, 245, 252]
     IF kind = 0 THEN
-        DIM dark AS ARRAY = Mix([46, 110, 62], [70, 132, 60], hue)
+        DIM dark AS ARRAY = Mix(Mix([46, 110, 62], [70, 132, 60], hue), [40, 86, 74], HASH01(hue * 97, 3))
+        DIM tall AS DOUBLE = 0.85 + 0.35 * HASH01(hue * 31, 7)
         Post(0, 0, 0, 0.12, 1.0, trunk, 7)
-        Tube([0, 0.7, 0, 0, 0.75, 0, 0, 1.9, 0], [0.0004, 1.05, 0.0004], dark, 9, 1, [0, 0, 1], FALSE)
-        Tube([0, 1.5, 0, 0, 1.55, 0, 0, 2.6, 0], [0.0004, 0.85, 0.0004], Shade(dark, 1.12), 9, 1, [0, 0, 1], FALSE)
-        Tube([0, 2.2, 0, 0, 2.25, 0, 0, 3.3, 0], [0.0004, 0.6, 0.0004], Shade(dark, 1.25), 8, 1, [0, 0, 1], FALSE)
+        Tube([0, 0.7, 0, 0, 0.75, 0, 0, 1.9 * tall, 0], [0.0004, 1.05, 0.0004], dark, 9, 1, [0, 0, 1], FALSE)
+        Tube([0, 1.5 * tall, 0, 0, 1.55 * tall, 0, 0, 2.6 * tall, 0], [0.0004, 0.85, 0.0004], Shade(dark, 1.12), 9, 1, [0, 0, 1], FALSE)
+        Tube([0, 2.2 * tall, 0, 0, 2.25 * tall, 0, 0, 3.3 * tall, 0], [0.0004, 0.6, 0.0004], Shade(dark, 1.25), 8, 1, [0, 0, 1], FALSE)
+        IF snow THEN
+            Tube([0, 1.32 * tall, 0, 0, 1.36 * tall, 0, 0, 1.95 * tall, 0], [0.0004, 0.62, 0.0004], white, 9, 1, [0, 0, 1], FALSE)
+            Tube([0, 2.12 * tall, 0, 0, 2.16 * tall, 0, 0, 2.65 * tall, 0], [0.0004, 0.5, 0.0004], white, 9, 1, [0, 0, 1], FALSE)
+            Tube([0, 2.8 * tall, 0, 0, 2.84 * tall, 0, 0, 3.34 * tall, 0], [0.0004, 0.34, 0.0004], white, 8, 1, [0, 0, 1], FALSE)
+        ENDIF
     ELSE
-        DIM leaf AS ARRAY = Mix([92, 150, 60], [140, 170, 70], hue)
+        DIM leaf AS ARRAY = Mix(Mix([92, 150, 60], [140, 170, 70], hue), [170, 150, 64], HASH01(hue * 53, 5) * 0.5)
+        IF snow THEN leaf = Mix(leaf, [120, 110, 100], 0.6)
         Tube([0, 0, 0, 0, 1.2, 0, 0.1, 1.8, 0], [0.16, 0.12, 0.08], trunk, 7, 1, [0, 0, 1], FALSE)
         Ball(0, 2.1, 0, 0.95, 0.85, 0.95, leaf, 10, 7)
         Ball(0.55, 1.85, 0.2, 0.6, 0.55, 0.6, Shade(leaf, 0.9), 8, 6)
         Ball(-0.45, 2.0, -0.3, 0.6, 0.55, 0.6, Shade(leaf, 1.1), 8, 6)
         Ball(0.1, 2.65, -0.1, 0.55, 0.45, 0.55, Shade(leaf, 1.18), 8, 6)
+        IF snow THEN
+            Ball(0, 2.5, 0, 0.82, 0.42, 0.82, white, 10, 6)
+            Ball(0.1, 2.92, -0.1, 0.44, 0.24, 0.44, white, 8, 5)
+        ENDIF
     ENDIF
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Bush(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, hue AS DOUBLE)
+    Xf(x, 0, z, hue * 360, 0, 0, size)
+    DIM leaf AS ARRAY = Mix([70, 120, 56], [120, 140, 60], hue)
+    DIM snow AS BOOLEAN = atmos{"snow"} ?? FALSE
+    Ball(0, 0.35, 0, 0.7, 0.5, 0.6, leaf, 8, 5)
+    Ball(0.45, 0.28, 0.15, 0.45, 0.38, 0.45, Shade(leaf, 0.88), 7, 5)
+    Ball(-0.4, 0.3, -0.12, 0.5, 0.4, 0.45, Shade(leaf, 1.1), 7, 5)
+    IF snow THEN Ball(0, 0.62, 0, 0.6, 0.24, 0.52, [240, 245, 252], 8, 5)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+SUB Rock(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, hue AS DOUBLE)
+    Xf(x, 0, z, hue * 360, 0, 0, size)
+    DIM stone AS ARRAY = Mix([132, 128, 120], [108, 112, 118], hue)
+    Ball(0, 0.15, 0, 0.9, 0.55, 0.7, stone, 7, 5)
+    Ball(0.5, 0.08, 0.2, 0.5, 0.35, 0.45, Shade(stone, 0.86), 6, 4)
+    IF atmos{"snow"} ?? FALSE THEN Ball(0, 0.42, 0, 0.7, 0.2, 0.55, [240, 245, 252], 7, 4)
     Xf(0, 0, 0, 0, 0, 0, 1)
 ENDSUB
 
@@ -1072,6 +1144,64 @@ SUB Office(x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE)
     Xf(0, 0, 0, 0, 0, 0, 1)
 ENDSUB
 
+
+' The floor under the dirt over the field fx0..fx1, fz0..fz1, by look's
+' floor_kind: "tiles" (small glazed tiles), "planks" (boards in rows) or
+' "carpet" (a woven pattern with a border), in look's floor colour.
+SUB FieldFloor(kind$ AS STRING, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1 AS DOUBLE, base AS ARRAY)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM y AS DOUBLE = 0.001
+    Block((fx0 + fx1) / 2, -0.03, (fz0 + fz1) / 2, fx1 - fx0, 0.03, fz1 - fz0, Shade(base, 0.45))
+    IF kind$ = "planks" THEN
+        DIM bw AS DOUBLE = 0.2
+        DIM rows AS INTEGER = INT((fz1 - fz0) / bw)
+        FOR k = 0 TO rows - 1
+            DIM za AS DOUBLE = fz0 + k * bw + 0.008
+            DIM zb AS DOUBLE = fz0 + (k + 1) * bw - 0.008
+            DIM x AS DOUBLE = fx0 - HASH01(k, 3) * 1.6
+            j = 0
+            DO WHILE x < fx1
+                DIM len_b AS DOUBLE = 1.4 + 1.2 * HASH01(k * 17 + j, 5)
+                DIM xa AS DOUBLE = MAX([x, fx0]) + 0.006
+                DIM xb AS DOUBLE = MIN([x + len_b, fx1]) - 0.006
+                DIM tone AS ARRAY = Shade(base, 0.86 + 0.2 * HASH01(k * 31 + j, 7))
+                IF xb > xa THEN Face(xa, y, zb, xb, y, zb, xb, y, za, xa, y, za, tone)
+                x = x + len_b
+                j = j + 1
+            LOOP
+        NEXT k
+    ELSEIF kind$ = "carpet" THEN
+        DIM sq AS DOUBLE = 0.5
+        DIM nxs AS INTEGER = INT((fx1 - fx0) / sq)
+        DIM nzs AS INTEGER = INT((fz1 - fz0) / sq)
+        FOR k = 0 TO nxs - 1
+            FOR j = 0 TO nzs - 1
+                DIM border AS BOOLEAN = k = 0 ORELSE j = 0 ORELSE k = nxs - 1 ORELSE j = nzs - 1
+                DIM f AS DOUBLE = IIF(border, 0.62, IIF((k + j) MOD 2 = 0, 1.0, 0.9) + 0.04 * HASH01(k * 13 + j, 2))
+                DIM xa2 AS DOUBLE = fx0 + k * sq
+                DIM za2 AS DOUBLE = fz0 + j * sq
+                Face(xa2, y, za2 + sq, xa2 + sq, y, za2 + sq, xa2 + sq, y, za2, xa2, y, za2, Shade(base, f))
+                IF NOT border ANDALSO (k + j) MOD 2 = 0 THEN
+                    DIM m AS DOUBLE = sq * 0.3
+                    Face(xa2 + m, y + 0.001, za2 + sq - m, xa2 + sq - m, y + 0.001, za2 + sq - m, xa2 + sq - m, y + 0.001, za2 + m, xa2 + m, y + 0.001, za2 + m, Shade(base, 1.12))
+                ENDIF
+            NEXT j
+        NEXT k
+    ELSE
+        DIM ts AS DOUBLE = 0.5
+        DIM nxt AS INTEGER = INT((fx1 - fx0) / ts)
+        DIM nzt AS INTEGER = INT((fz1 - fz0) / ts)
+        FOR k = 0 TO nxt - 1
+            FOR j = 0 TO nzt - 1
+                DIM xa3 AS DOUBLE = fx0 + k * ts + 0.01
+                DIM za3 AS DOUBLE = fz0 + j * ts + 0.01
+                DIM tone3 AS ARRAY = Shade(base, 0.94 + 0.06 * HASH01(k * 29 + j, 11))
+                Face(xa3, y, za3 + ts - 0.02, xa3 + ts - 0.02, y, za3 + ts - 0.02, xa3 + ts - 0.02, y, za3, xa3, y, za3, tone3)
+            NEXT j
+        NEXT k
+    ENDIF
+ENDSUB
 ' Everything that stands still around the field, in one array set, with
 ' the places of its lamps. bo, bs: corner and size of the build area.
 EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
@@ -1083,17 +1213,24 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     DIM z1 AS DOUBLE = bo[1] + bs[1]
     ' the floor of the build area: concrete tiles of one build cell each, in a
     ' few tones, over a darker bed that shows in the joints
-    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 1, 0.06, z1 - z0 + 1, Shade(pal{"floor"}, 0.62))
+    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 1, 0.06, z1 - z0 + 1, Shade(pal{"concrete"}, 0.62))
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
+    ' the field lies on its own floor, which the cleaning uncovers
+    DIM fld AS MAP = t{"field"}
+    DIM fx0 AS DOUBLE = fld{"origin"}[0]
+    DIM fz0 AS DOUBLE = fld{"origin"}[1]
+    DIM fx1 AS DOUBLE = fx0 + fld{"cells"}[0] * fld{"cell_size"}
+    DIM fz1 AS DOUBLE = fz0 + fld{"cells"}[1] * fld{"cell_size"}
+    FieldFloor(FLOOR_KIND$(), fx0, fz0, fx1, fz1, pal{"floor"})
     FOR k = 0 TO INT(x1 - x0) - 1
         FOR j = 0 TO INT(z1 - z0) - 1
             DIM ax AS DOUBLE = x0 + k + 0.018
             DIM bx AS DOUBLE = x0 + k + 0.982
             DIM az AS DOUBLE = z0 + j + 0.018
             DIM bz AS DOUBLE = z0 + j + 0.982
-            DIM tone AS ARRAY = Shade(pal{"floor"}, 0.93 + 0.07 * HASH01(k * 31 + j, 9) + IIF((k + j) MOD 7 = 0, -0.04, 0))
-            Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
+            DIM tone AS ARRAY = Shade(pal{"concrete"}, 0.93 + 0.07 * HASH01(k * 31 + j, 9) + IIF((k + j) MOD 7 = 0, -0.04, 0))
+            IF ax < fx0 ORELSE bx > fx1 ORELSE az < fz0 ORELSE bz > fz1 THEN Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
         NEXT j
     NEXT k
     ' a kerb around the pad
@@ -1186,13 +1323,41 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
         Cone(fx1 + 1.4, fz0 + 8 + k * 1.6)
     NEXT k
 
-    ' trees in a loose ring, two kinds, never on the pad
-    DIM n_trees AS INTEGER = 90
-    FOR k = 0 TO n_trees - 1
-        DIM a AS DOUBLE = TWO_PI * (k + HASH01(k, 1) * 0.6) / n_trees
-        DIM r AS DOUBLE = 0.5 * SQR((x1 - x0) ^ 2 + (z1 - z0) ^ 2) * (1.0 + 0.16 + HASH01(k, 2) * 0.55)
-        DIM size AS DOUBLE = 1.1 + HASH01(k, 4) * 1.0
-        Tree((x0 + x1) / 2 + COS(a) * r, (z0 + z1) / 2 + SIN(a) * r, size, IIF(HASH01(k, 5) < 0.55, 0, 1), HASH01(k, 6))
+    ' trees in clusters and alone, bushes along the fence and rocks, never
+    ' on the pad: each with its own size, tint and turn
+    DIM cx0 AS DOUBLE = (x0 + x1) / 2
+    DIM cz0 AS DOUBLE = (z0 + z1) / 2
+    DIM r0 AS DOUBLE = 0.5 * SQR((x1 - x0) ^ 2 + (z1 - z0) ^ 2)
+    DIM n_groups AS INTEGER = 18
+    DIM gi AS INTEGER = 0
+    FOR gi = 0 TO n_groups - 1
+        DIM ga AS DOUBLE = TWO_PI * (gi + 0.9 * HASH01(gi, 21)) / n_groups
+        DIM gr AS DOUBLE = r0 * (1.2 + 1.3 * HASH01(gi, 22) ^ 1.5)
+        DIM gx AS DOUBLE = cx0 + COS(ga) * gr
+        DIM gz AS DOUBLE = cz0 + SIN(ga) * gr
+        DIM members AS INTEGER = 2 + INT(5 * HASH01(gi, 23))
+        DIM kind_g AS INTEGER = IIF(HASH01(gi, 24) < 0.5, 0, 1)
+        FOR k = 0 TO members - 1
+            DIM ma AS DOUBLE = TWO_PI * HASH01(gi * 17 + k, 25)
+            DIM md AS DOUBLE = 1.2 + 3.5 * HASH01(gi * 17 + k, 26)
+            DIM kind_t AS INTEGER = IIF(HASH01(gi * 17 + k, 27) < 0.8, kind_g, 1 - kind_g)
+            Tree(gx + COS(ma) * md, gz + SIN(ma) * md, 0.7 + 1.5 * HASH01(gi * 17 + k, 28), kind_t, HASH01(gi * 17 + k, 29))
+        NEXT k
+    NEXT gi
+    FOR k = 0 TO 24
+        DIM sa AS DOUBLE = TWO_PI * HASH01(k, 31)
+        DIM sr AS DOUBLE = r0 * (1.15 + 1.6 * HASH01(k, 32))
+        Tree(cx0 + COS(sa) * sr, cz0 + SIN(sa) * sr, 0.8 + 1.3 * HASH01(k, 33), IIF(HASH01(k, 34) < 0.5, 0, 1), HASH01(k, 35))
+    NEXT k
+    FOR k = 0 TO 39
+        DIM ba AS DOUBLE = TWO_PI * HASH01(k, 41)
+        DIM br AS DOUBLE = r0 * (1.06 + 0.5 * HASH01(k, 42))
+        Bush(cx0 + COS(ba) * br, cz0 + SIN(ba) * br, 0.5 + 0.6 * HASH01(k, 43), HASH01(k, 44))
+    NEXT k
+    FOR k = 0 TO 21
+        DIM ra AS DOUBLE = TWO_PI * HASH01(k, 51)
+        DIM rr AS DOUBLE = r0 * (1.08 + 1.2 * HASH01(k, 52))
+        Rock(cx0 + COS(ra) * rr, cz0 + SIN(ra) * rr, 0.3 + 0.9 * HASH01(k, 53) ^ 2, HASH01(k, 54))
     NEXT k
     DIM m AS MAP = Finish()
     m{"glows"} = yard_glows
@@ -1219,22 +1384,30 @@ EXPORT FUNC GROUND(size AS DOUBLE, cell AS DOUBLE) AS MAP
     DIM hills AS ARRAY = CLAMP((r - size * 0.2) / (size * 0.17), 0, 1) ^ 2 * (3.0 + 2.5 * SIN(ATAN2(z, x) * 5 + 1.3) + 1.5 * SIN(ATAN2(z, x) * 11))
     DIM y AS ARRAY = -0.07 + hills + 0.05 * SIN(x * 0.7) * SIN(z * 0.6)
     DIM n1 AS ARRAY = 0.5 + 0.25 * SIN(x * 0.13 + z * 0.07) + 0.15 * SIN(x * 0.41 - z * 0.37 + 2) + 0.1 * SIN(x * 1.3 + z * 1.1)
+    ' the land near the yard in the ground colour, going over into the hills
+    ' colour with the distance
+    DIM far_w AS ARRAY = CLAMP((r - 30) / 60, 0, 1)
     DIM g AS ARRAY = pal{"ground"}
-    DIM dry AS ARRAY = [168, 156, 98]
-    DIM earth AS ARRAY = [150, 124, 92]
+    DIM hl AS ARRAY = pal{"hills"}
+    DIM base_r AS ARRAY = g[0] * (1 - far_w) + hl[0] * far_w
+    DIM base_g AS ARRAY = g[1] * (1 - far_w) + hl[1] * far_w
+    DIM base_b AS ARRAY = g[2] * (1 - far_w) + hl[2] * far_w
+    DIM snow AS BOOLEAN = atmos{"snow"} ?? FALSE
+    DIM dry AS ARRAY = IIF(snow, Shade(hl, 0.94), Mix(hl, [168, 156, 98], 0.45))
+    DIM earth AS ARRAY = IIF(snow, Mix(hl, [200, 206, 220], 0.5), Mix(g, [150, 124, 92], 0.5))
     DIM w_dry AS ARRAY = CLAMP((n1 - 0.55) * 3, 0, 1)
-    DIM w_earth AS ARRAY = CLAMP((0.3 - n1) * 4, 0, 1) + CLAMP(1 - r / 28, 0, 1) * 0.55
+    DIM w_earth AS ARRAY = CLAMP((0.3 - n1) * 4, 0, 1) * 0.6 + CLAMP(1 - r / 28, 0, 1) * 0.4
     w_earth = CLAMP(w_earth, 0, 1)
-    DIM cr AS ARRAY = (g[0] * (1 - w_dry) + dry[0] * w_dry) * (1 - w_earth) + earth[0] * w_earth
-    DIM cg AS ARRAY = (g[1] * (1 - w_dry) + dry[1] * w_dry) * (1 - w_earth) + earth[1] * w_earth
-    DIM cb AS ARRAY = (g[2] * (1 - w_dry) + dry[2] * w_dry) * (1 - w_earth) + earth[2] * w_earth
+    DIM cr AS ARRAY = (base_r * (1 - w_dry) + dry[0] * w_dry) * (1 - w_earth) + earth[0] * w_earth
+    DIM cg AS ARRAY = (base_g * (1 - w_dry) + dry[1] * w_dry) * (1 - w_earth) + earth[1] * w_earth
+    DIM cb AS ARRAY = (base_b * (1 - w_dry) + dry[2] * w_dry) * (1 - w_earth) + earth[2] * w_earth
     DIM cells AS ARRAY = IOTA((n - 1) * (n - 1), 0)
     DIM a AS ARRAY = INT(cells / (n - 1)) * n + (cells MOD (n - 1))
     RETURN {"p": FLATTEN(STACK(1, x, y, z)), "c": FLATTEN(STACK(1, cr, cg, cb)), "i": FLATTEN(STACK(1, a, a + n, a + 1, a + 1, a + n, a + n + 1)), "nv": n * n}
 ENDFUNC
 
-' A dome of colour bands from horizon to zenith with the sun and a few
-' clouds on it. Fog covers meshes, not the background, so every colour is
+' A dome of colour bands from horizon to zenith with the sun on it.
+' Fog covers meshes, not the background, so every colour is
 ' lightened by what linear fog of fog_near to fog_far would mix into it at
 ' its distance; sun_dir points to the sun, length 1.
 EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE, sun_dir AS ARRAY) AS INTEGER
@@ -1259,27 +1432,45 @@ EXPORT FUNC SKY_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE,
     ' the sun with a glow around it
     DIM sd AS DOUBLE = radius * 0.9
     DIM sh AS DOUBLE = sd * SQR(sun_dir[0] ^ 2 + sun_dir[2] ^ 2)
-    Ball(sun_dir[0] * sd * 1.01, sun_dir[1] * sd * 1.01, sun_dir[2] * sd * 1.01, 9, 9, 9, Unfog(Mix(pal{"horizon"}, [255, 244, 214], 0.55), sh, fog_rgb, fog_near, fog_far), 14, 8)
-    Ball(sun_dir[0] * sd, sun_dir[1] * sd, sun_dir[2] * sd, 4.2, 4.2, 4.2, [255, 252, 236], 14, 8)
-    ' clouds: clusters of flattened puffs, white on top, grey-blue below
+    IF atmos{"disc"} ?? TRUE THEN Ball(sun_dir[0] * sd * 1.01, sun_dir[1] * sd * 1.01, sun_dir[2] * sd * 1.01, 9, 9, 9, Unfog(Mix(pal{"horizon"}, [255, 244, 214], 0.55), sh, fog_rgb, fog_near, fog_far), 14, 8)
+    IF atmos{"disc"} ?? TRUE THEN Ball(sun_dir[0] * sd, sun_dir[1] * sd, sun_dir[2] * sd, 4.2, 4.2, 4.2, Mix([255, 252, 236], pal{"sun"}, 0.3), 14, 8)
+    RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+' The clouds of the preset on a dome of the given radius: clusters of
+' flattened puffs, light on top and darker below, of different size, length
+' and height, scattered by the preset's seed and the task id. Turned slowly
+' about y they drift.
+EXPORT FUNC CLOUD_GEOMETRY(radius AS DOUBLE, fog_rgb AS ARRAY, fog_near AS DOUBLE, fog_far AS DOUBLE, salt$ AS STRING) AS INTEGER
+    Begin()
+    DIM n_c AS INTEGER = atmos{"clouds"} ?? 8
+    DIM seed AS DOUBLE = (atmos{"cloud_seed"} ?? 1) + LEN(salt$) * 0.37
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(salt$) - 1
+        seed = seed + ASC(MID$(salt$, k, 1)) * 0.013 * (k + 1)
+    NEXT k
+    DIM overcast AS BOOLEAN = n_c > 12
     DIM c AS INTEGER = 0
-    FOR c = 0 TO 8
-        DIM az AS DOUBLE = c * 0.71 * MATH.PI + HASH01(c, 3) * 0.5
-        DIM el AS DOUBLE = 0.1 + 0.22 * HASH01(c, 5)
-        DIM cd AS DOUBLE = radius * 0.86
+    FOR c = 0 TO n_c - 1
+        DIM az AS DOUBLE = TWO_PI * (c + 0.8 * HASH01(c, seed)) / n_c
+        DIM el AS DOUBLE = IIF(overcast, 0.16 + 0.3 * HASH01(c, seed + 2), 0.07 + 0.3 * HASH01(c, seed + 2) ^ 1.5)
+        DIM cd AS DOUBLE = radius * (0.8 + 0.12 * HASH01(c, seed + 4))
         DIM cx AS DOUBLE = COS(az) * COS(el) * cd
         DIM cy AS DOUBLE = SIN(el) * cd
         DIM cz AS DOUBLE = SIN(az) * COS(el) * cd
         DIM flat AS DOUBLE = cd * COS(el)
-        DIM top AS ARRAY = Unfog([252, 252, 255], flat, fog_rgb, fog_near, fog_far)
-        DIM low AS ARRAY = Unfog(Mix([214, 222, 238], pal{"sky"}, 0.25), flat, fog_rgb, fog_near, fog_far)
-        DIM size AS DOUBLE = 5 + 5 * HASH01(c, 7)
+        DIM top AS ARRAY = Unfog(atmos{"cloud_top"}, flat, fog_rgb, fog_near, fog_far)
+        DIM low AS ARRAY = Unfog(Mix(atmos{"cloud_low"}, pal{"sky"}, 0.2), flat, fog_rgb, fog_near, fog_far)
+        DIM size AS DOUBLE = IIF(overcast, 9, 3.5) + IIF(overcast, 8, 6) * HASH01(c, seed + 6)
+        DIM n_p AS INTEGER = 3 + INT(5 * HASH01(c, seed + 8))
+        DIM stretch AS DOUBLE = 0.4 + 0.35 * HASH01(c, seed + 10)
         DIM j AS INTEGER = 0
-        FOR j = 0 TO 4
-            DIM ox AS DOUBLE = (j - 2) * size * 0.55
-            DIM oy AS DOUBLE = size * 0.18 * (1 - ABS(j - 2) / 2) + size * 0.1 * HASH01(c * 7 + j, 11)
-            DIM r AS DOUBLE = size * (0.55 + 0.35 * (1 - ABS(j - 2) / 2))
-            ' along the tangent of the dome at the cluster
+        FOR j = 0 TO n_p - 1
+            DIM mid AS DOUBLE = (n_p - 1) / 2
+            DIM edge AS DOUBLE = ABS(j - mid) / MAX([mid, 1])
+            DIM ox AS DOUBLE = (j - mid) * size * stretch + size * 0.2 * (HASH01(c * 13 + j, seed + 12) - 0.5)
+            DIM oy AS DOUBLE = size * 0.2 * (1 - edge) + size * 0.12 * HASH01(c * 7 + j, seed + 14)
+            DIM r AS DOUBLE = size * (0.45 + 0.4 * (1 - edge)) * (0.8 + 0.4 * HASH01(c * 5 + j, seed + 16))
             DIM tx AS DOUBLE = -SIN(az)
             DIM tz AS DOUBLE = COS(az)
             Ball(cx + tx * ox, cy + oy - r * 0.2, cz + tz * ox, r * 1.1, r * 0.4, r * 0.8, low, 10, 5)
@@ -1307,4 +1498,39 @@ EXPORT FUNC ROD_GEOMETRY() AS INTEGER
     Begin()
     Rod(0, 0, -0.5, 0, 0, 0.5, 1, [255, 255, 255], 12)
     RETURN GEOMETRY(Finish(), FALSE)
+ENDFUNC
+
+EXPORT FUNC SHADED(tint AS ARRAY, f AS DOUBLE) AS ARRAY
+    RETURN Shade(tint, f)
+ENDFUNC
+
+' The colour of the floor under the dirt.
+EXPORT FUNC FLOOR_RGB() AS ARRAY
+    RETURN pal{"floor"} + 0
+ENDFUNC
+
+' The light and air of a preset: "clear" (a clear day), "golden" (low
+' warm sun), "overcast" (soft light under a grey sky) and "winter" (clear
+' and cold over snow). sun_dir points to the sun, length 1.
+EXPORT FUNC PRESET(name$ AS STRING) AS MAP
+    IF name$ = "golden" THEN
+        RETURN {"name": "golden", "sun_dir": Unit3([-0.7, 0.26, -0.66]), "sun": [255, 196, 130], "sun_i": 1.05, "sky": [110, 146, 206], "horizon": [252, 200, 150], "fog": [232, 200, 170], "fog_near": 50, "fog_far": 320, "hemi": [255, 214, 180], "hemi_ground": [120, 92, 70], "hemi_i": 0.3, "fill": [130, 140, 210], "fill_i": 0.2, "rim": [255, 196, 150], "rim_i": 0.42, "shade": [128, 98, 128], "hills": [86, 118, 58], "cloud_top": [255, 226, 196], "cloud_low": [196, 156, 168], "clouds": 7, "cloud_seed": 3, "disc": TRUE, "shadowsoft": 1.0, "bloom": 0.38, "snow": FALSE}
+    ENDIF
+    IF name$ = "overcast" THEN
+        RETURN {"name": "overcast", "sun_dir": Unit3([-0.35, 0.82, -0.45]), "sun": [236, 238, 242], "sun_i": 0.5, "sky": [168, 178, 192], "horizon": [208, 212, 216], "fog": [192, 198, 204], "fog_near": 40, "fog_far": 260, "hemi": [224, 230, 238], "hemi_ground": [150, 148, 136], "hemi_i": 0.62, "fill": [190, 200, 220], "fill_i": 0.25, "rim": [230, 234, 240], "rim_i": 0.16, "shade": [140, 146, 162], "hills": [104, 126, 88], "cloud_top": [226, 230, 236], "cloud_low": [150, 158, 172], "clouds": 16, "cloud_seed": 7, "disc": FALSE, "shadowsoft": 3.5, "bloom": 0.15, "snow": FALSE}
+    ENDIF
+    IF name$ = "winter" THEN
+        RETURN {"name": "winter", "sun_dir": Unit3([-0.6, 0.34, -0.72]), "sun": [255, 238, 224], "sun_i": 0.9, "sky": [112, 160, 224], "horizon": [222, 234, 246], "fog": [218, 228, 240], "fog_near": 60, "fog_far": 340, "hemi": [206, 222, 255], "hemi_ground": [176, 190, 220], "hemi_i": 0.3, "fill": [150, 182, 255], "fill_i": 0.24, "rim": [220, 236, 255], "rim_i": 0.36, "shade": [118, 150, 214], "hills": [234, 240, 248], "cloud_top": [255, 255, 255], "cloud_low": [200, 214, 236], "clouds": 5, "cloud_seed": 11, "disc": TRUE, "shadowsoft": 1.2, "bloom": 0.2, "snow": TRUE}
+    ENDIF
+    RETURN {"name": "clear", "sun_dir": Unit3([-0.55, 0.58, -0.6]), "sun": [255, 236, 210], "sun_i": 0.98, "sky": [104, 160, 232], "horizon": [214, 228, 236], "fog": [204, 216, 226], "fog_near": 70, "fog_far": 380, "hemi": [200, 220, 255], "hemi_ground": [140, 130, 104], "hemi_i": 0.32, "fill": [150, 180, 240], "fill_i": 0.22, "rim": [220, 232, 255], "rim_i": 0.3, "shade": [128, 132, 164], "hills": [104, 142, 76], "cloud_top": [255, 255, 255], "cloud_low": [206, 216, 236], "clouds": 9, "cloud_seed": 5, "disc": TRUE, "shadowsoft": 1.2, "bloom": 0.3, "snow": FALSE}
+ENDFUNC
+
+FUNC Unit3(v AS ARRAY) AS ARRAY
+    RETURN v / SQR(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+ENDFUNC
+
+' The light and air of the task, as PRESET answers them, with look's own
+' colours where the task sets no preset.
+EXPORT FUNC ATMOS() AS MAP
+    RETURN atmos
 ENDFUNC

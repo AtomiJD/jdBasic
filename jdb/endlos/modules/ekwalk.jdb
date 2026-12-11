@@ -298,6 +298,13 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
         DIM at AS ARRAY = [pos[0], pos[1] + 1.62 - kneel + bob, pos[2]]
         cam_pos = at
         cam_look = at + look * 4
+        ray_dir = look + 0
+        ' while the tool works the eyes go to its working end, which the aim
+        ' keeps within reach; otherwise they look where the player looks
+        IF p = 0 ANDALSO (target{"hit"} ?? FALSE) ANDALSO u > 0 THEN
+            DIM to_end AS ARRAY = Unit([target{"x"}, target{"y"} ?? 0, target{"z"}] - at)
+            cam_look = at + Unit(look * (1 - u) + to_end * u) * 4
+        ENDIF
         ray_from = [pos[0], pos[1] + 1.62 + bob, pos[2]]
         SCENE.SET(eye, "position", cam_pos)
         SCENE.SET(eye, "lookat", cam_look)
@@ -305,7 +312,7 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
             SCENE.SET(first_tool, "geometry", EKMODEL.TOOL_GEOMETRY(tool$))
             first_tool_name$ = tool$
         ENDIF
-        HeldTool(p, at, look, [rx, 0, rz], tool$, u)
+        HeldTool(p, at, Unit(cam_look - at), [rx, 0, rz], tool$, u)
         EXITSUB
     ENDIF
     SCENE.SET(w{"mesh"}, "visible", TRUE)
@@ -331,13 +338,15 @@ ENDSUB
 EXPORT FUNC EYE_RAY() AS MAP
     DIM d AS ARRAY = cam_look - cam_pos
     DIM size AS DOUBLE = SQR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
-    IF cam_view$ = "tool" THEN RETURN {"origin": ray_from + 0, "direction": d / size}
+    IF cam_view$ = "tool" THEN RETURN {"origin": ray_from + 0, "direction": ray_dir + 0}
     RETURN {"origin": cam_pos + 0, "direction": d / size}
 ENDFUNC
 
 ' Where the tool should touch the ground in the tool view: the aim of the
 ' frame before, from EKLOOP.
 DIM target AS MAP = {"hit": FALSE}
+DIM ARM_LEN AS DOUBLE = 0.58
+DIM ray_dir AS ARRAY = [0.0, -1.0, 0.0]
 DIM targets AS MAP = {}
 
 EXPORT SUB TARGET_OF(p AS INTEGER, aim AS MAP)
@@ -389,8 +398,8 @@ ENDFUNC
 
 ' The tool in the first person: the shoulder low on the right of the eyes,
 ' the arm reaching from it, the working end on the aimed ground, scrubbing
-' across while the tool is used. A tool too short for the way is drawn
-' longer, so that it still reaches.
+' across while the tool is used. The aim lies within ARM_REACH, so arm and
+' tool reach it at their own length.
 SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS STRING, u AS DOUBLE)
     DIM up AS ARRAY = CrossV(right, look)
     DIM shoulder AS ARRAY = at + right * 0.3 - up * 0.36 + look * 0.02
@@ -406,8 +415,7 @@ SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS 
     DIM d AS DOUBLE = SQR(span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
     DIM a AS ARRAY = Unit(span)
     DIM len0 AS DOUBLE = ToolLength(tool$)
-    DIM reach AS DOUBLE = CLAMP(d - len0, 0.22, 0.58)
-    DIM grow AS DOUBLE = CLAMP((d - reach) / len0, 1, 3.5)
+    DIM reach AS DOUBLE = CLAMP(d - len0, 0.22, ARM_LEN)
     DIM hand AS ARRAY = shoulder + a * reach
     ' tool axes: working end along -y, working face along -z, toward the ground
     DIM ty AS ARRAY = a * -1
@@ -417,7 +425,7 @@ SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS 
     DIM tx AS ARRAY = CrossV(ty, tz)
     SCENE.SET(first_tool, "position", hand)
     SCENE.SET(first_tool, "quaternion", Quat(tx, ty, tz))
-    SCENE.SET(first_tool, "scale", [1, grow, 1])
+    SCENE.SET(first_tool, "scale", [1, 1, 1])
     SCENE.SET(first_tool, "visible", TRUE)
     ' the arm runs from the hand back past the shoulder, out of the picture
     DIM back AS ARRAY = shoulder - a * 0.25 - up * 0.1
@@ -455,10 +463,12 @@ FUNC ArmToGround(dist AS DOUBLE, hip_y AS DOUBLE, lean AS DOUBLE, tool_len AS DO
     RETURN [DEGREES(a1) + lean, DEGREES(a2 - a1), tilt - DEGREES(a2)]
 ENDFUNC
 
-' How far in front of the feet the worker of player p reaches the ground
-' with the tool, in metres.
+' How far from the feet, along the ground, the tool of player p reaches:
+' the arm and the tool from the shoulder of the working stance, less a
+' margin for the scrubbing.
 EXPORT FUNC ARM_REACH(p AS INTEGER) AS DOUBLE
     DIM len_t AS DOUBLE = ToolLength(TOOL_MODEL(p))
-    IF len_t < 0.7 THEN RETURN 0.95
-    RETURN 0.55 + len_t
+    DIM shoulder_h AS DOUBLE = 1.62 - IIF(len_t < 0.7, 0.62, 0.18) - 0.36
+    DIM span AS DOUBLE = ARM_LEN + len_t
+    RETURN SQR(span * span - shoulder_h * shoulder_h) * 0.9
 ENDFUNC

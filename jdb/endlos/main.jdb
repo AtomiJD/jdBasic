@@ -6,6 +6,7 @@
 ' the shots overview, worker, tool, factory and hud as PNG files.
 
 IMPORT EKLOOP
+IMPORT EKINPUT
 
 DIM args AS ARRAY = OS.ARGS()
 DIM task$ AS STRING = "tasks/staubhof.json"
@@ -20,6 +21,8 @@ IF mode$ = "stills" THEN
     opts{"hud_4k"} = TRUE
 ENDIF
 IF mode$ = "bot" THEN opts{"frames"} = 60
+DIM s_err$ AS STRING = EKINPUT.LOAD_SETTINGS(PATH.JOIN$(PATH.DIRNAME$(OS.ARGS()[0]), "settings.json"))
+IF s_err$ <> "" THEN PRINT "endlos: settings.json: " + s_err$
 DIM r AS MAP = EKLOOP.RUN(task$, mode$, opts)
 IF NOT r{"ok"} THEN
     PRINT "endlos: " + r{"error"}

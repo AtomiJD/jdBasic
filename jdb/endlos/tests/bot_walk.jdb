@@ -12,6 +12,7 @@ IMPORT EKLOOP
 IMPORT EKWALK
 IMPORT EKCMD
 IMPORT EKVIEW
+IMPORT EKFIELD
 
 DIM YARD$ AS STRING = "tests/data/view_yard.json"
 
@@ -147,6 +148,52 @@ NEXT k
 PRINT "cpu_ms while the field changes: "; cpu; "  median "; MEDIAN(cpu)
 PRINT "script ms per frame: mean "; MEAN(DROP(30, rc{"script_ms"})); "  max "; MAX(DROP(30, rc{"script_ms"}))
 TESTKIT.ISTRUE(MEDIAN(cpu) <= 8, "cpu_ms within 8 while the field changes: " + STR$(MEDIAN(cpu)))
+TESTKIT.ISTRUE(MEAN(DROP(30, rc{"script_ms"})) <= 8.3, "script time within 8.3 ms a frame: " + STR$(MEAN(DROP(30, rc{"script_ms"}))))
+
+TESTKIT.SUITE("pause: the world stands and its frames stay gapless")
+' the same input with and without a pause of 120 frames after tape frame 45
+FUNC PausePlan(shift AS INTEGER) AS ARRAY
+    DIM pp AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "W", 1, 40)
+    pp = PLAYTEST.HOLD(pp, "Down", 1, 10)
+    pp = APPEND(pp, [{"frame": 41, "what": "button", "button": 1, "down": TRUE}])
+    RETURN APPEND(pp, [{"frame": 91 + shift, "what": "button", "button": 1, "down": FALSE}])
+ENDFUNC
+DIM ps AS MAP = EKLOOP.SETUP(YARD$, {"players": 1})
+TAPE.BOT()
+Steps(PausePlan(0), 1, 150)
+DIM plain_frame AS INTEGER = EKLOOP.FRAME_NUMBER()
+DIM plain$ AS STRING = EKCMD.WORLD_HASH()
+dummy = TAPE.STOP()
+ps = EKLOOP.SETUP(YARD$, {"players": 1})
+TAPE.BOT()
+DIM pplan AS ARRAY = PausePlan(120)
+Steps(pplan, 1, 45)
+EKLOOP.FORCE_UI({"pause": TRUE})
+DIM before$ AS STRING = EKCMD.WORLD_HASH()
+Steps(pplan, 46, 165)
+TESTKIT.EQ(EKLOOP.FRAME_NUMBER(), 45, "120 paused frames leave the world's frame number at 45")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), before$, "and the world unchanged")
+EKLOOP.FORCE_UI({})
+Steps(pplan, 166, 270)
+TESTKIT.EQ(EKLOOP.FRAME_NUMBER(), plain_frame, "after the pause the same number of world frames")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), plain$, "the world hash after 150 world frames equals the run without a pause")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > 0, "the run cleaned something, so the hash compares a changed world")
+dummy = TAPE.STOP()
+
+TESTKIT.SUITE("autosave: after the seconds of play, pause frames not counted")
+DIM save_file$ AS STRING = PATH.ABS$("tests/out/autosave_test.save")
+IF FILE.EXISTS(save_file$) THEN KILL save_file$
+ps = EKLOOP.SETUP(YARD$, {"players": 1, "save": save_file$, "autosave_s": 1})
+TAPE.BOT()
+DIM aplan AS ARRAY = PLAYTEST.PLAN()
+Steps(aplan, 1, 45)
+EKLOOP.FORCE_UI({"pause": TRUE})
+Steps(aplan, 46, 165)
+TESTKIT.ISFALSE(FILE.EXISTS(save_file$), "45 world frames and 120 paused ones: no autosave yet")
+EKLOOP.FORCE_UI({})
+Steps(aplan, 166, 181)
+TESTKIT.ISTRUE(FILE.EXISTS(save_file$), "at 60 world frames, one second of play, the autosave is written")
+dummy = TAPE.STOP()
 
 DIM failed AS DOUBLE = 0
 TRY

@@ -38,12 +38,11 @@ DIM lut_g AS ARRAY = []
 DIM lut_b AS ARRAY = []
 DIM lut_scale AS DOUBLE = 1
 DIM LUT_LEVELS AS INTEGER = 48
-DIM color_wait AS INTEGER = 0
-DIM surf_version AS INTEGER = -1
 DIM ghost AS INTEGER = 0
 DIM ghost_geo AS INTEGER = 0
 DIM ghost_pos AS ARRAY = []
-DIM height_scale AS DOUBLE = 0
+DIM amount_scale AS DOUBLE = 1
+DIM target_flat AS ARRAY = []
 DIM max_h AS DOUBLE = 0.6
 DIM dirt_rgb AS ARRAY = []
 DIM clean_rgb AS ARRAY = []
@@ -72,6 +71,9 @@ DIM preview_geos AS MAP = {}
 DIM grid AS INTEGER = 0
 DIM ring AS INTEGER = 0
 DIM puff AS INTEGER = 0
+DIM crumbs AS INTEGER = 0
+DIM clouds AS INTEGER = 0
+DIM atm AS MAP = {}
 
 DIM BELT_SPEED AS DOUBLE = 1.0
 DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
@@ -99,22 +101,26 @@ EXPORT SUB BUILD(t AS MAP)
     colliders = []
     templates = {}
     EKMODEL.SETUP(t)
-    DIM fogc AS ARRAY = LookColor("fog", [204, 214, 214])
-    world = SCENE.CREATE("scene", {"background": LookColor("sky", [116, 168, 232]), "fog": "linear", "fogcolor": fogc, "fognear": 60, "fogfar": 360})
-    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": "", "exposure": 1.0, "antialias": "msaa", "bloom": 0.3, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
+    atm = EKMODEL.ATMOS()
+    SUN_DIR = atm{"sun_dir"}
+    DIM fogc AS ARRAY = atm{"fog"}
+    world = SCENE.CREATE("scene", {"background": atm{"sky"}, "fog": "linear", "fogcolor": fogc, "fognear": atm{"fog_near"}, "fogfar": atm{"fog_far"}})
+    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": "", "exposure": 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
     SCENE.ADD(world, eye)
     SCENE.SET(eye, "lookat", [0, 0, 0])
 
-    ' a warm key low in the sky with long shadows, a cool fill from the other
+    ' the key light of the preset with its shadows, a fill from the other
     ' side and a rim from behind that draws a bright edge on the figures
-    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [150, 128, 100], "intensity": 0.3}))
-    sun = SCENE.CREATE("directional", {"name": "sun", "color": LookColor("sun", [255, 226, 186]), "intensity": 0.95, "position": SUN_DIR * 40, "target": [0, 0, 0], "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 36, "shadowfar": 110, "shadowsoft": 1.2, "shadowbias": 0.0015})
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": atm{"hemi"}, "groundcolor": atm{"hemi_ground"}, "intensity": atm{"hemi_i"}}))
+    sun = SCENE.CREATE("directional", {"name": "sun", "color": atm{"sun"}, "intensity": atm{"sun_i"}, "position": SUN_DIR * 40, "target": [0, 0, 0], "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 36, "shadowfar": 110, "shadowsoft": atm{"shadowsoft"}, "shadowbias": 0.0015})
     SCENE.ADD(world, sun)
-    SCENE.ADD(world, SCENE.CREATE("directional", {"color": [150, 180, 240], "intensity": 0.22, "position": [24, 12, 18], "target": [0, 0, 0]}))
-    SCENE.ADD(world, SCENE.CREATE("directional", {"color": [220, 232, 255], "intensity": 0.32, "position": [8, 14, -30], "target": [0, 0, 0]}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"fill"}, "intensity": atm{"fill_i"}, "position": [-SUN_DIR[0] * 30, 12, -SUN_DIR[2] * 30], "target": [0, 0, 0]}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"rim"}, "intensity": atm{"rim_i"}, "position": [8, 14, -30], "target": [0, 0, 0]}))
 
     DIM basic_vc AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "side": "both"})
-    SCENE.ADD(world, SCENE.CREATE("mesh", {"name": "sky", "geometry": EKMODEL.SKY_GEOMETRY(125, fogc, 60, 360, SUN_DIR), "material": basic_vc, "frustumculled": FALSE}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"name": "sky", "geometry": EKMODEL.SKY_GEOMETRY(125, fogc, atm{"fog_near"}, atm{"fog_far"}, SUN_DIR), "material": basic_vc, "frustumculled": FALSE}))
+    clouds = SCENE.CREATE("mesh", {"name": "clouds", "geometry": EKMODEL.CLOUD_GEOMETRY(118, fogc, atm{"fog_near"}, atm{"fog_far"}, task{"id"} ?? ""), "material": basic_vc, "frustumculled": FALSE})
+    SCENE.ADD(world, clouds)
 
     DIM g AS MAP = EKMODEL.GROUND(320, 4)
 
@@ -153,8 +159,10 @@ EXPORT SUB BUILD(t AS MAP)
     ring = SCENE.CREATE("mesh", {"name": "ring", "geometry": EKMODEL.RING_GEOMETRY(), "material": SCENE.CREATE("basic", {"color": LookColor("accent", [242, 168, 34]), "blending": "additive"}), "visible": FALSE})
     SCENE.ADD(world, ring)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
-    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 46, "life": 0.9, "lifespread": 0.35, "radius": 0.14, "velocity": [0, 0.8, 0], "spread": 70, "speedspread": 0.6, "gravity": [0, -0.6, 0], "size": 0.07, "sizeend": 0.32, "color": dirt_rgb * 0.5 + 110, "colorend": LookColor("fog", [204, 214, 214]), "opacity": 0.75, "opacityend": 0, "drag": 2.2, "wander": 0.08, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
+    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 40, "life": 1.1, "lifespread": 0.35, "radius": 0.05, "velocity": [0, 0.55, 0], "spread": 35, "speedspread": 0.5, "gravity": [0.12, 0.05, 0.04], "size": 0.05, "sizeend": 0.34, "color": dirt_rgb * 0.75 + 50, "colorend": dirt_rgb * 0.3 + atm{"fog"} * 0.7, "opacity": 0.7, "opacityend": 0, "drag": 1.6, "wander": 0.12, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
+    crumbs = SCENE.CREATE("emitter", {"name": "crumbs", "rate": 30, "life": 0.55, "lifespread": 0.3, "radius": 0.04, "velocity": [0, 1.5, 0], "spread": 55, "speedspread": 0.5, "gravity": [0, -9.8, 0], "size": 0.028, "sizeend": 0.022, "color": dirt_rgb * 0.62, "colorend": dirt_rgb * 0.5, "opacity": 1, "opacityend": 1, "drag": 0.3, "landing": TRUE, "floor": 0, "seed": 9, "visible": FALSE})
+    SCENE.ADD(world, crumbs)
     RefreshParts()
 ENDSUB
 
@@ -177,13 +185,14 @@ ENDSUB
 ' and a ring around them on the floor, (nx + 2) x (nz + 2) vertices. yslot
 ' and cslot are the places of y and of red for the cells in the order of
 ' FLATTEN(EKFIELD.HEIGHTS()).
-' The height a vertex of the surface is drawn at: on the dirt a little
-' above it, and below the floor where a cell is clean, so that the tiles
-' show there and the dirt runs down into them at its edge.
+' The height a vertex of the surface is drawn at: dirt stands at least LIP
+' high, so a layer ends in a step at its edge, and a clean cell sinks below
+' the floor, so that the floor shows there.
 DIM SUNK AS DOUBLE = -0.035
+DIM LIP AS DOUBLE = 0.03
 
 EXPORT FUNC SURFACE_Y(h AS ARRAY) AS ARRAY
-    RETURN IIF(h > 0.006, h + 0.006, SUNK)
+    RETURN IIF(h > 0.0005, CLAMP(h, LIP, 1000) + 0.006, SUNK)
 ENDFUNC
 
 EXPORT FUNC SURFACE_GRID(nx AS INTEGER, nz AS INTEGER, cs AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE) AS MAP
@@ -209,15 +218,18 @@ EXPORT FUNC SURFACE_TILE(nx AS INTEGER, nz AS INTEGER, cs AS DOUBLE, x0 AS DOUBL
     RETURN {"p": FLATTEN(STACK(1, x, y, z)), "i": FLATTEN(STACK(1, q, q + 1, q + d, q + d, q + 1, q + d + 1)), "cells": cells, "yslot": v * 3 + 1, "cslot": v * 3, "nv": w * d}
 ENDFUNC
 
-' The colour of every cell from its height: the clean floor where nothing
-' lies, the dirt where something does, darker the thicker it lies. noise
-' is a factor per cell around 1. Answers [r..., g..., b...] as three arrays.
-EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, clean AS ARRAY, noise AS ARRAY) AS ARRAY
+' The colour of every cell from its height and whether a clean cell lies
+' next to it: no dirt is the dark of the contact shadow (seen only on the
+' slope down to the floor), a cell at the edge is wet and dark, thin dirt a
+' little darker, thick dirt darker. noise is a factor per cell around 1.
+' Answers [r..., g..., b...] as three arrays.
+EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS ARRAY, noise AS ARRAY, edge AS ARRAY) AS ARRAY
     DIM t AS ARRAY = CLAMP(h / top, 0, 1)
-    DIM cover AS ARRAY = CLAMP(t * 9, 0, 1)
-    DIM shade AS ARRAY = (1.0 + 0.12 * (1 - cover) - 0.6 * t) * noise
+    DIM cover AS ARRAY = IIF(h > 0.0005, 1.0, 0.0)
+    DIM thin AS ARRAY = CLAMP(1 - t / 0.08, 0, 1)
+    DIM shade AS ARRAY = (1.0 - 0.38 * t - 0.16 * thin) * (1 - 0.42 * edge) * noise
     DIM keep AS ARRAY = 1 - cover
-    RETURN [CLAMP(clean[0] * keep + dirt[0] * shade * cover, 0, 255), CLAMP(clean[1] * keep + dirt[1] * shade * cover, 0, 255), CLAMP(clean[2] * keep + dirt[2] * shade * cover, 0, 255)]
+    RETURN [CLAMP(shadow[0] * keep + dirt[0] * shade * cover, 0, 255), CLAMP(shadow[1] * keep + dirt[1] * shade * cover, 0, 255), CLAMP(shadow[2] * keep + dirt[2] * shade * cover, 0, 255)]
 ENDFUNC
 
 ' The colour of the dirt: the raw materials mixed by their shares.
@@ -340,15 +352,20 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- surface
 
-' The surface is cut into four tiles, so that a change in one corner of the
-' field sends only that tile's vertices to the graphics card again.
+' The surface is cut into two tiles. Each frame only the cells the field
+' reports as changed (EKFIELD.DIRTY_RECTS, with a ring around them for the
+' wet edge) are worked out again; a tile is sent to the graphics card when
+' one of its cells changed. EKVIEW is the only caller of DIRTY_RECTS, since
+' the call resets it; a second reader would need one of its own.
 SUB BuildSurface()
     dims = EKFIELD.DIMS()
     DIM nx AS INTEGER = dims[0]
     DIM nz AS INTEGER = dims[1]
     max_h = task{"field"}{"max_height"} ?? 0.6
+    DIM snap AS MAP = EKFIELD.SNAPSHOT()
+    amount_scale = (snap{"max_height"} ?? max_h) / MAX([snap{"full"} ?? 1, 0.000001])
     dirt_rgb = DIRT_COLOR(task)
-    clean_rgb = LookColor("clean", [206, 202, 192])
+    clean_rgb = EKMODEL.SHADED(EKMODEL.FLOOR_RGB(), 0.42)
     DIM n AS INTEGER = nx * nz
     DIM idx AS ARRAY = IOTA(n, 0)
     DIM fi AS ARRAY = INT(idx / nz)
@@ -358,104 +375,135 @@ SUB BuildSurface()
     DIM grain AS ARRAY = SIN(fi * 12.9898 + fj * 78.233) * 43758.5453
     grain = grain - FLOOR(grain)
     surf_ncls = CLAMP(INT((drift * 0.6 + grain * 0.4) * 4), 0, 3)
-    DIM levels AS ARRAY = IOTA(LUT_LEVELS * 4, 0)
-    DIM lh AS ARRAY = INT(levels / 4) / (LUT_LEVELS - 1) * max_h
+    ' the colour table: height level, edge or not, grain class
+    DIM levels AS ARRAY = IOTA(LUT_LEVELS * 8, 0)
+    DIM lh AS ARRAY = INT(levels / 8) / (LUT_LEVELS - 1) * max_h
+    DIM ledge AS ARRAY = INT((levels MOD 8) / 4)
     DIM lnoise AS ARRAY = [0.88, 0.96, 1.03, 1.1][levels MOD 4]
-    DIM lut AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb, clean_rgb, lnoise)
+    DIM lut AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb, clean_rgb, lnoise, ledge)
+    ' snow: white with blue shadows and glints, and its wet edge is slush
+    DIM snowy AS BOOLEAN = (atm{"snow"} ?? FALSE) ANDALSO (dirt_rgb[0] + dirt_rgb[1] + dirt_rgb[2]) / 3 > 190
+    IF snowy THEN
+        DIM slush AS ARRAY = dirt_rgb * 0.3 + [112, 96, 78] * 0.7
+        DIM cold AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb * [0.86, 0.9, 0.96], slush * 0.6, lnoise, ledge)
+        lut = cold
+        DIM wet_lut AS ARRAY = SURFACE_COLORS(lh, max_h, slush / 0.75, slush * 0.6, lnoise, ledge)
+        lut[0] = IIF(ledge = 1, wet_lut[0], lut[0])
+        lut[1] = IIF(ledge = 1, wet_lut[1], lut[1])
+        lut[2] = IIF(ledge = 1, wet_lut[2], lut[2])
+    ENDIF
     lut_r = lut[0]
     lut_g = lut[1]
     lut_b = lut[2]
     lut_scale = (LUT_LEVELS - 1) / max_h
-    surf_h = ZEROS([n]) - 1
-    DIM toon AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [150, 128, 150], "steps": 4, "edge": 0.3})
+    surf_h = ZEROS([n])
+    DIM toon AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": atm{"shade"}, "steps": 4, "edge": 0.3})
+    IF snowy THEN
+        SCENE.SET(toon, "shadecolor", [140, 166, 222])
+        SCENE.SET(toon, "highlight", 0.6)
+        SCENE.SET(toon, "highlightsize", 0.04)
+    ENDIF
     surf = SCENE.CREATE("group", {"name": "field"})
     SCENE.ADD(world, surf)
     DIM ma AS INTEGER = INT((nx + 1) / 2)
-    DIM mb AS INTEGER = INT((nz + 1) / 2)
     tiles = []
     DIM t AS INTEGER = 0
     FOR t = 0 TO 1
         DIM a0 AS INTEGER = IIF(t = 0, 0, ma)
         DIM a1 AS INTEGER = IIF(t = 0, ma, nx + 1)
-        DIM b0 AS INTEGER = 0
-        DIM b1 AS INTEGER = nz + 1
-        DIM g AS MAP = SURFACE_TILE(nx, nz, dims[2], dims[3], dims[4], a0, a1, b0, b1)
+        DIM g AS MAP = SURFACE_TILE(nx, nz, dims[2], dims[3], dims[4], a0, a1, 0, nz + 1)
+        g{"p"} = Crumble(g{"p"}, dims)
         DIM nv AS INTEGER = g{"nv"}
         DIM col AS ARRAY = FLATTEN(STACK(1, ZEROS([nv]) + clean_rgb[0], ZEROS([nv]) + clean_rgb[1], ZEROS([nv]) + clean_rgb[2]))
         DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": g{"p"}, "colors": col, "indices": g{"i"}})
         DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "field", "geometry": geo, "material": toon, "castshadow": TRUE, "receiveshadow": TRUE})
         SCENE.ADD(surf, mesh)
-        tiles = APPEND(tiles, [{"geo": geo, "p": g{"p"}, "c": col, "cells": g{"cells"}, "yslot": g{"yslot"}, "cslot": g{"cslot"}, "dirty": TRUE}])
+        tiles = APPEND(tiles, [{"geo": geo, "p": g{"p"}, "c": col, "a0": a0, "a1": a1, "d": nz + 2}])
     NEXT t
-    surf_version = -1
-    color_wait = 1
     ' the target of a fill shows as a faint ghost over the floor
-    DIM tgt AS ARRAY = FLATTEN(EKFIELD.TARGET())
-    IF SUM(tgt) > 0 THEN
+    target_flat = FLATTEN(EKFIELD.TARGET()) + 0.0
+    ghost = 0
+    IF SUM(target_flat) > 0 THEN
         DIM gg AS MAP = SURFACE_GRID(nx, nz, dims[2], dims[3], dims[4])
         ghost_pos = gg{"p"}
         ghost_slot = gg{"yslot"}
         ghost_geo = SCENE.CREATE("geometry", {"positions": ghost_pos, "indices": gg{"i"}})
         ghost = SCENE.CREATE("mesh", {"name": "target", "geometry": ghost_geo, "material": SCENE.CREATE("lambert", {"color": LookColor("accent", [242, 168, 34]), "transparent": TRUE, "opacity": 0.22})})
         SCENE.ADD(world, ghost)
-        ' the outline of the target and its height lines, drawn on the cell edges
-        DIM snap AS MAP = EKFIELD.SNAPSHOT()
-        DIM tl AS ARRAY = TARGET_LINES(EKFIELD.TARGET(), dims, (snap{"max_height"} ?? max_h) / MAX([snap{"full"} ?? 1, 0.000001]), 4)
+        ' the outline of the target and its height lines
+        DIM tl AS ARRAY = TARGET_LINES(EKFIELD.TARGET(), dims, amount_scale, 4)
         DIM accent AS ARRAY = LookColor("accent", [242, 168, 34])
         IF LEN(tl[0]) > 0 THEN SCENE.ADD(world, SCENE.CREATE("lines", {"name": "target_outline", "positions": tl[0], "mode": "segments", "color": accent, "width": 3.5, "opacity": 0.95}))
         IF LEN(tl[1]) > 0 THEN SCENE.ADD(world, SCENE.CREATE("lines", {"name": "target_contours", "positions": tl[1], "mode": "segments", "color": accent * 0.5 + 127, "width": 1.6, "opacity": 0.75, "dash": 0.25, "gap": 0.12, "worlddash": TRUE}))
     ENDIF
-    UpdateSurface()
+    DIM skip AS ARRAY = EKFIELD.DIRTY_RECTS()
+    UpdateRect([0, 0, nx - 1, nz - 1])
 ENDSUB
 
-' The heights follow every change of the field; colours and the target
-' ghost follow every sixth frame, which the eye does not see as a lag.
 SUB UpdateSurface()
-    color_wait = color_wait - 1
-    DIM v AS INTEGER = EKFIELD.VERSION()
-    IF v = surf_version ANDALSO color_wait <> 0 THEN EXITSUB
+    DIM rects AS ARRAY = EKFIELD.DIRTY_RECTS()
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(rects) - 1
+        UpdateRect(rects[k])
+    NEXT k
+ENDSUB
+
+' Heights and colours of the cells i0..i1, j0..j1 of r and of the ring
+' around them, whose wet edge may have changed with them.
+SUB UpdateRect(r AS ARRAY)
+    DIM nx AS INTEGER = dims[0]
+    DIM nz AS INTEGER = dims[1]
+    DIM i0 AS INTEGER = MAX([r[0] - 1, 0])
+    DIM j0 AS INTEGER = MAX([r[1] - 1, 0])
+    DIM i1 AS INTEGER = MIN([r[2] + 1, nx - 1])
+    DIM j1 AS INTEGER = MIN([r[3] + 1, nz - 1])
+    ' read one more ring for the neighbours of the edge test
+    DIM ri0 AS INTEGER = MAX([i0 - 1, 0])
+    DIM rj0 AS INTEGER = MAX([j0 - 1, 0])
+    DIM ri1 AS INTEGER = MIN([i1 + 1, nx - 1])
+    DIM rj1 AS INTEGER = MIN([j1 + 1, nz - 1])
+    DIM rn AS INTEGER = ri1 - ri0 + 1
+    DIM rm AS INTEGER = rj1 - rj0 + 1
+    DIM amt AS ARRAY = RESHAPE(EKFIELD.AMOUNT_RECT(ri0, rj0, ri1, rj1), [rn, rm])
+    DIM h AS ARRAY = amt * amount_scale
+    DIM bare AS ARRAY = IIF(h > 0.0005, 0, 1)
+    ' beyond the field lies floor: a layer at the border has an edge too
+    DIM near AS ARRAY = SHIFT(bare, [1, 0], 1) + SHIFT(bare, [-1, 0], 1) + SHIFT(bare, [0, 1], 1) + SHIFT(bare, [0, -1], 1)
+    DIM wet AS ARRAY = IIF(near > 0, 1, 0) * (1 - bare)
+    DIM n_in AS INTEGER = (i1 - i0 + 1) * (j1 - j0 + 1)
+    DIM k AS ARRAY = IOTA(n_in, 0)
+    DIM ii AS ARRAY = i0 + INT(k / (j1 - j0 + 1))
+    DIM jj AS ARRAY = j0 + (k MOD (j1 - j0 + 1))
+    DIM local AS ARRAY = (ii - ri0) * rm + (jj - rj0)
+    DIM hf AS ARRAY = FLATTEN(h)[local]
+    DIM ef AS ARRAY = FLATTEN(wet)[local]
+    DIM cells AS ARRAY = ii * nz + jj
+    surf_h[cells] = hf
+    DIM q AS ARRAY = CLAMP(INT(hf * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 8 + ef * 4 + surf_ncls[cells]
+    DIM ys AS ARRAY = SURFACE_Y(hf)
     DIM t AS INTEGER = 0
-    DIM tile AS MAP = {}
-    IF v <> surf_version THEN
-        DIM h AS ARRAY = FLATTEN(EKFIELD.HEIGHTS())
-        DIM moved AS ARRAY = ABS(h - surf_h)
-        surf_h = h
-        FOR t = 0 TO LEN(tiles) - 1
-            tile = tiles[t]
-            DIM cells AS ARRAY = tile{"cells"}
-            IF MAX(moved[cells]) > 0 THEN
-                DIM p AS ARRAY = tile{"p"}
-                p[tile{"yslot"}] = SURFACE_Y(h[cells])
-                SCENE.SET(tile{"geo"}, "positions", p)
-                tile{"dirty"} = TRUE
-                tiles[t] = tile
-            ENDIF
-        NEXT t
-    ENDIF
-    surf_version = v
-    IF color_wait > 0 THEN EXITSUB
-    color_wait = 6
-    DIM q AS ARRAY = CLAMP(INT(surf_h * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 4 + surf_ncls
     FOR t = 0 TO LEN(tiles) - 1
-        tile = tiles[t]
-        IF tile{"dirty"} THEN
-            DIM qt AS ARRAY = q[tile{"cells"}]
+        DIM tile AS MAP = tiles[t]
+        DIM pick AS ARRAY = FILTER_IDX((ii + 1 >= tile{"a0"}) * (ii + 1 <= tile{"a1"}))
+        IF LEN(pick) > 0 THEN
+            DIM v AS ARRAY = (ii[pick] + 1 - tile{"a0"}) * tile{"d"} + jj[pick] + 1
+            DIM p AS ARRAY = tile{"p"}
             DIM c AS ARRAY = tile{"c"}
-            DIM cs AS ARRAY = tile{"cslot"}
-            c[cs] = lut_r[qt]
-            c[cs + 1] = lut_g[qt]
-            c[cs + 2] = lut_b[qt]
+            DIM qp AS ARRAY = q[pick]
+            p[v * 3 + 1] = ys[pick]
+            c[v * 3] = lut_r[qp]
+            c[v * 3 + 1] = lut_g[qp]
+            c[v * 3 + 2] = lut_b[qp]
+            SCENE.SET(tile{"geo"}, "positions", p)
             SCENE.SET(tile{"geo"}, "colors", c)
-            tile{"dirty"} = FALSE
+            tile{"p"} = p
+            tile{"c"} = c
             tiles[t] = tile
         ENDIF
     NEXT t
     IF ghost <> 0 THEN
-        DIM amt AS ARRAY = FLATTEN(EKFIELD.AMOUNT())
-        DIM tgt AS ARRAY = FLATTEN(EKFIELD.TARGET())
-        IF height_scale = 0 ANDALSO MAX(amt) > 0 THEN height_scale = MAX(surf_h) / MAX(amt)
-        IF height_scale = 0 THEN height_scale = max_h / MAX([MAX(tgt), 1])
-        ghost_pos[ghost_slot] = IIF(tgt > amt, CLAMP(tgt * height_scale, 0, max_h) + 0.01, -0.05)
+        DIM tg AS ARRAY = target_flat[cells]
+        ghost_pos[ghost_slot[cells]] = IIF(tg > hf / amount_scale, CLAMP(tg * amount_scale, 0, max_h) + 0.01, -0.05)
         SCENE.SET(ghost_geo, "positions", ghost_pos)
     ENDIF
 ENDSUB
@@ -760,12 +808,19 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     ENDIF
     DIM use_now AS BOOLEAN = show_ring ANDALSO (view{"using"} ?? FALSE)
     SCENE.SET(puff, "visible", use_now)
-    IF use_now THEN SCENE.SET(puff, "position", [aim{"x"}, aim{"y"} + 0.03, aim{"z"}])
+    SCENE.SET(crumbs, "visible", use_now)
+    IF use_now THEN
+        DIM contact AS ARRAY = [aim{"x"}, SurfaceAt(aim{"x"}, aim{"z"}) + 0.01, aim{"z"}]
+        SCENE.SET(puff, "position", contact)
+        SCENE.SET(crumbs, "position", contact)
+        SCENE.SET(crumbs, "floor", contact[1])
+    ENDIF
     UpdatePreview(building, ui, aim)
     ' the sun's shadow box follows the player
     DIM f AS ARRAY = view{"focus"} ?? [0, 0, 0]
     SCENE.SET(sun, "position", [f[0] + SUN_DIR[0] * 40, SUN_DIR[1] * 40, f[2] + SUN_DIR[2] * 40])
     SCENE.SET(sun, "target", [f[0], 0, f[2]])
+    SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
 ENDSUB
 
 SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
@@ -838,61 +893,98 @@ EXPORT FUNC AIM_WITHIN(a AS MAP, centre AS ARRAY, reach AS DOUBLE) AS MAP
     RETURN out
 ENDFUNC
 
-' Line segments on the cell edges of a fill target (EKFIELD.TARGET, nx by
-' nz): [outline, contours], each x, y, z pairs. The outline parts cells with
-' a target from cells without; a contour parts two of the `levels` steps of
-' height. Lines stand on the higher side, height = target * scale.
+' The lines of a fill target (EKFIELD.TARGET, nx by nz), smooth through
+' the cell centres: [outline, contours], each x, y, z pairs. The outline
+' goes round the cells with a target; a contour follows each of the
+' levels - 1 steps of height, at its height target * scale.
 EXPORT FUNC TARGET_LINES(tgt AS ARRAY, fd AS ARRAY, scale AS DOUBLE, levels AS INTEGER) AS ARRAY
     DIM nx AS INTEGER = fd[0]
     DIM nz AS INTEGER = fd[1]
-    DIM cs AS DOUBLE = fd[2]
-    DIM x0 AS DOUBLE = fd[3]
-    DIM z0 AS DOUBLE = fd[4]
     DIM flat AS ARRAY = FLATTEN(tgt) + 0.0
     DIM top AS DOUBLE = MAX(flat)
-    DIM outline AS ARRAY = []
+    IF top <= 0 THEN RETURN [[], []]
+    ' the cell centres with a ring of zeros around, so that every line closes
+    DIM pv AS ARRAY = PLACE(ZEROS([nx + 2, nz + 2]), RESHAPE(flat, [nx, nz]), [1, 1])
+    DIM low AS DOUBLE = MIN(flat[FILTER_IDX(IIF(flat > 0, 1, 0))])
+    DIM outline AS ARRAY = ContourAt(pv, fd, low * 0.5, 0.03)
     DIM contours AS ARRAY = []
-    IF top <= 0 THEN RETURN [outline, contours]
-    DIM lvl AS ARRAY = CEIL(flat / top * levels)
-    DIM i AS INTEGER = 0
-    DIM j AS INTEGER = 0
-    FOR i = 0 TO nx - 1
-        FOR j = 0 TO nz - 1
-            DIM here AS INTEGER = lvl[i * nz + j]
-            DIM hy AS DOUBLE = flat[i * nz + j] * scale + 0.03
-            ' the edge to the next cell along x, then along z; the field
-            ' border closes the outline
-            DIM there AS INTEGER = 0
-            DIM ty AS DOUBLE = 0
-            IF i + 1 < nx THEN
-                there = lvl[(i + 1) * nz + j]
-                ty = flat[(i + 1) * nz + j] * scale + 0.03
-            ENDIF
-            IF here <> there THEN
-                DIM sx AS ARRAY = [x0 + (i + 1) * cs, MAX([hy, ty]), z0 + j * cs, x0 + (i + 1) * cs, MAX([hy, ty]), z0 + (j + 1) * cs]
-                IF here = 0 ORELSE there = 0 THEN
-                    outline = APPEND(outline, sx)
-                ELSE
-                    contours = APPEND(contours, sx)
-                ENDIF
-            ENDIF
-            there = 0
-            ty = 0
-            IF j + 1 < nz THEN
-                there = lvl[i * nz + j + 1]
-                ty = flat[i * nz + j + 1] * scale + 0.03
-            ENDIF
-            IF here <> there THEN
-                DIM sz AS ARRAY = [x0 + i * cs, MAX([hy, ty]), z0 + (j + 1) * cs, x0 + (i + 1) * cs, MAX([hy, ty]), z0 + (j + 1) * cs]
-                IF here = 0 ORELSE there = 0 THEN
-                    outline = APPEND(outline, sz)
-                ELSE
-                    contours = APPEND(contours, sz)
-                ENDIF
-            ENDIF
-            IF here > 0 ANDALSO i = 0 THEN outline = APPEND(outline, [x0, hy, z0 + j * cs, x0, hy, z0 + (j + 1) * cs])
-            IF here > 0 ANDALSO j = 0 THEN outline = APPEND(outline, [x0 + i * cs, hy, z0, x0 + (i + 1) * cs, hy, z0])
-        NEXT j
-    NEXT i
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO levels - 1
+        contours = APPEND(contours, ContourAt(pv, fd, top * k / levels, top * k / levels * scale + 0.03))
+    NEXT k
     RETURN [outline, contours]
+ENDFUNC
+
+' Marching squares: the segments [x, y, z, x, y, z, ...] at height y where
+' the padded centre values pv cross the threshold th, each end placed
+' between two centres by the share of the way to the threshold.
+FUNC ContourAt(pv AS ARRAY, fd AS ARRAY, th AS DOUBLE, y AS DOUBLE) AS ARRAY
+    DIM ni AS INTEGER = fd[0] + 1
+    DIM nj AS INTEGER = fd[1] + 1
+    DIM cs AS DOUBLE = fd[2]
+    DIM va AS ARRAY = FLATTEN(SLICE(SLICE(pv, 0, 0, ni), 1, 0, nj))
+    DIM vb AS ARRAY = FLATTEN(SLICE(SLICE(pv, 0, 1, ni), 1, 0, nj))
+    DIM vc AS ARRAY = FLATTEN(SLICE(SLICE(pv, 0, 1, ni), 1, 1, nj))
+    DIM vd AS ARRAY = FLATTEN(SLICE(SLICE(pv, 0, 0, ni), 1, 1, nj))
+    DIM idx AS ARRAY = IOTA(ni * nj, 0)
+    DIM gx AS ARRAY = fd[3] + (INT(idx / nj) - 0.5) * cs
+    DIM gz AS ARRAY = fd[4] + ((idx MOD nj) - 0.5) * cs
+    DIM ia AS ARRAY = IIF(va > th, 1, 0)
+    DIM ib AS ARRAY = IIF(vb > th, 1, 0)
+    DIM ic AS ARRAY = IIF(vc > th, 1, 0)
+    DIM id AS ARRAY = IIF(vd > th, 1, 0)
+    DIM c0 AS ARRAY = ABS(ia - ib)
+    DIM c1 AS ARRAY = ABS(ib - ic)
+    DIM c2 AS ARRAY = ABS(id - ic)
+    DIM c3 AS ARRAY = ABS(ia - id)
+    DIM t0 AS ARRAY = CLAMP((th - va) / IIF(vb = va, 1, vb - va), 0, 1)
+    DIM t1 AS ARRAY = CLAMP((th - vb) / IIF(vc = vb, 1, vc - vb), 0, 1)
+    DIM t2 AS ARRAY = CLAMP((th - vd) / IIF(vc = vd, 1, vc - vd), 0, 1)
+    DIM t3 AS ARRAY = CLAMP((th - va) / IIF(vd = va, 1, vd - va), 0, 1)
+    ' the crossing on each side: 0 along x at the near z, 1 along z at the
+    ' far x, 2 along x at the far z, 3 along z at the near x
+    DIM px AS ARRAY = [gx + t0 * cs, gx + cs, gx + t2 * cs, gx]
+    DIM pz AS ARRAY = [gz, gz + t1 * cs, gz + cs, gz + t3 * cs]
+    DIM cr AS ARRAY = [c0, c1, c2, c3]
+    DIM n_cross AS ARRAY = c0 + c1 + c2 + c3
+    DIM pairs AS ARRAY = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        DIM e AS INTEGER = pairs[k][0]
+        DIM g AS INTEGER = pairs[k][1]
+        DIM want AS ARRAY = cr[e] * cr[g] * IIF(n_cross = 2, 1, 0)
+        IF (e = 0 ANDALSO g = 1) ORELSE (e = 2 ANDALSO g = 3) THEN want = want + IIF(n_cross = 4, 1, 0)
+        DIM pick AS ARRAY = FILTER_IDX(want)
+        IF LEN(pick) > 0 THEN
+            DIM ys AS ARRAY = ZEROS([LEN(pick)]) + y
+            out = APPEND(out, FLATTEN(STACK(1, px[e][pick], ys, pz[e][pick], px[g][pick], ys, pz[g][pick])))
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Moves the vertices inside the field by up to a third of a cell, the same
+' way every time, so that the edge of a layer is ragged and not a staircase.
+FUNC Crumble(p AS ARRAY, fd AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(p) / 3
+    DIM k AS ARRAY = IOTA(n, 0)
+    DIM x AS ARRAY = p[k * 3]
+    DIM z AS ARRAY = p[k * 3 + 2]
+    DIM inside AS ARRAY = (x > fd[3] + 0.001) * (x < fd[3] + fd[0] * fd[2] - 0.001) * (z > fd[4] + 0.001) * (z < fd[4] + fd[1] * fd[2] - 0.001)
+    DIM hx AS ARRAY = SIN(x * 127.1 + z * 311.7) * 43758.5453
+    DIM hz AS ARRAY = SIN(x * 269.5 + z * 183.3) * 43758.5453
+    hx = hx - FLOOR(hx) - 0.5
+    hz = hz - FLOOR(hz) - 0.5
+    DIM out AS ARRAY = p + 0
+    out[k * 3] = x + hx * fd[2] * 0.66 * inside
+    out[k * 3 + 2] = z + hz * fd[2] * 0.66 * inside
+    RETURN out
+ENDFUNC
+
+' The height of the drawn surface over the ground point x, z.
+FUNC SurfaceAt(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM c AS ARRAY = EKFIELD.CELL_AT(x, z)
+    IF c[0] < 0 THEN RETURN 0
+    RETURN MAX([SURFACE_Y([surf_h[c[0] * dims[1] + c[1]]])[0], 0])
 ENDFUNC
