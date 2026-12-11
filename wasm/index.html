@@ -146,7 +146,7 @@
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/xterm/addon-fit.js"></script>
   <script src="vendor/monaco/vs/loader.js"></script>
-  <script src="jdbasic.js"></script>
+  <script src="jdbasic.js?v=b133"></script>
   <script>
   const ide = (function(){
     let editor=null, term=null, fit=null, Mod=null, ready=false;
@@ -808,6 +808,7 @@
 
     // ---- wasm runtime ----
     createJdBasic({
+      locateFile: (file) => file + '?v=b133',
       canvas: document.getElementById('canvas'),
       jdbTermWrite: (bytes)=> term.write(latin1(bytes)),
       // INPUT's line starts where the program's prompt ended; the write

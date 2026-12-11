@@ -40,10 +40,10 @@ This is the example from the README. `FORM.CREATE` makes a window,
 until it is closed.
 
 ```basic
-DIM frm = FORM.CREATE("Hello", 320, 200, "MAIN")
-DIM btn = FORM.BUTTON(frm, "btnGo", "&Go", 110, 80, 100, 28)
+DIM frm AS DOUBLE = FORM.CREATE("Hello", 320, 200, "MAIN")
+DIM btn AS DOUBLE = FORM.BUTTON(frm, "btnGo", "&Go", 110, 80, 100, 28)
 
-SUB BTNGO_CLICK(e)
+SUB BTNGO_CLICK(e AS ARRAY)
     MSGBOX("Hello from jdBasic.", 64, "Hello")
 ENDSUB
 
@@ -73,17 +73,17 @@ mouse and focus events exist for every input control.
 items as an array through `ITEMS`, and `ADDITEM` appends one.
 
 ```basic
-DIM frm = FORM.CREATE("Shopping", 360, 260, "MAIN")
-DIM lbl = FORM.LABEL(frm, "lblItem", "Item:", 12, 14, 60, 18)
-DIM txt = FORM.TEXTBOX(frm, "txtItem", "", 70, 10, 180, 24)
-DIM btn = FORM.BUTTON(frm, "btnAdd", "&Add", 260, 9, 88, 26)
-DIM lst = FORM.LISTBOX(frm, "lstItems", 12, 44, 238, 200)
+DIM frm AS DOUBLE = FORM.CREATE("Shopping", 360, 260, "MAIN")
+DIM lbl AS DOUBLE = FORM.LABEL(frm, "lblItem", "Item:", 12, 14, 60, 18)
+DIM txt AS DOUBLE = FORM.TEXTBOX(frm, "txtItem", "", 70, 10, 180, 24)
+DIM btn AS DOUBLE = FORM.BUTTON(frm, "btnAdd", "&Add", 260, 9, 88, 26)
+DIM lst AS DOUBLE = FORM.LISTBOX(frm, "lstItems", 12, 44, 238, 200)
 
 FORM.SET(lst, "ITEMS", ["Bread", "Milk"])
 FORM.SET(btn, "ENABLED", FALSE)
 
 ' add the typed item to the list
-SUB BTNADD_CLICK(e)
+SUB BTNADD_CLICK(e AS ARRAY)
     DIM item AS STRING = FORM.GET(txt, "TEXT")
     IF item = "" THEN RETURN
     FORM.SET(lst, "ADDITEM", item)
@@ -92,11 +92,11 @@ SUB BTNADD_CLICK(e)
 ENDSUB
 
 ' enable the button only while there is text
-SUB TXTITEM_CHANGE(e)
+SUB TXTITEM_CHANGE(e AS ARRAY)
     FORM.SET(btn, "ENABLED", FORM.GET(txt, "TEXT") <> "")
 ENDSUB
 
-SUB LSTITEMS_CLICK(e)
+SUB LSTITEMS_CLICK(e AS ARRAY)
     PRINT "Selected "; e[0]{"index"}; ": "; e[0]{"text"}
 ENDSUB
 
@@ -115,23 +115,23 @@ question icon, `48` warning, `64` information) and returns the button: `1` OK,
 `"face,size,bold,italic"`. On Cancel they return `""` (`COLORDIALOG`: `-1`).
 
 ```basic
-DIM frm = FORM.CREATE("Dialogs", 300, 170, "MAIN")
-DIM lbl = FORM.LABEL(frm, "lblName", "Hello", 12, 12, 276, 40)
-DIM btnName = FORM.BUTTON(frm, "btnName", "&Name...", 12, 70, 88, 26)
-DIM btnColor = FORM.BUTTON(frm, "btnColor", "&Colour...", 106, 70, 88, 26)
+DIM frm AS DOUBLE = FORM.CREATE("Dialogs", 300, 170, "MAIN")
+DIM lbl AS DOUBLE = FORM.LABEL(frm, "lblName", "Hello", 12, 12, 276, 40)
+DIM btnName AS DOUBLE = FORM.BUTTON(frm, "btnName", "&Name...", 12, 70, 88, 26)
+DIM btnColor AS DOUBLE = FORM.BUTTON(frm, "btnColor", "&Colour...", 106, 70, 88, 26)
 
-SUB BTNNAME_CLICK(e)
+SUB BTNNAME_CLICK(e AS ARRAY)
     DIM answer AS STRING = INPUTBOX$("Your name:", "Dialogs", "World")
     IF answer <> "" THEN FORM.SET(lbl, "TEXT", "Hello, " + answer)
 ENDSUB
 
-SUB BTNCOLOR_CLICK(e)
+SUB BTNCOLOR_CLICK(e AS ARRAY)
     DIM rgb AS INTEGER = COLORDIALOG($FFFFFF)
     IF rgb >= 0 THEN FORM.SET(frm, "BACKCOLOR", rgb)
 ENDSUB
 
 ' ask before closing; setting cancel keeps the window open
-SUB MAIN_UNLOAD(e)
+SUB MAIN_UNLOAD(e AS ARRAY)
     IF MSGBOX("Quit the program?", 4 + 32, "Dialogs") = 7 THEN e[0]{"cancel"} = TRUE
 ENDSUB
 
@@ -146,9 +146,9 @@ keyboard shortcut. `FILEOPEN$` and `FILESAVE$` show the standard file dialogs
 with a filter in the form `"Text files|*.txt|All files|*.*"`.
 
 ```basic
-DIM frm = FORM.CREATE("Notes", 480, 320, "MAIN")
-DIM txt = FORM.TEXTBOX(frm, "txtBody", "", 0, 0, 480, 296, TRUE)
-DIM sbar = FORM.STATUSBAR(frm, "sbMain")
+DIM frm AS DOUBLE = FORM.CREATE("Notes", 480, 320, "MAIN")
+DIM txt AS DOUBLE = FORM.TEXTBOX(frm, "txtBody", "", 0, 0, 480, 296, TRUE)
+DIM sbar AS DOUBLE = FORM.STATUSBAR(frm, "sbMain")
 
 FORM.MENU(frm, [ _
     { "text": "&File", "items": [ _
@@ -159,26 +159,26 @@ FORM.MENU(frm, [ _
     ]} _
 ])
 
-SUB MNUOPEN_CLICK(e)
+SUB MNUOPEN_CLICK(e AS ARRAY)
     DIM path AS STRING = FILEOPEN$("Text files|*.txt|All files|*.*", "Open a note")
     IF path = "" THEN RETURN
     FORM.SET(txt, "TEXT", TXTREADER$(path))
     FORM.SET(sbar, "TEXT", path)
 ENDSUB
 
-SUB MNUSAVE_CLICK(e)
+SUB MNUSAVE_CLICK(e AS ARRAY)
     DIM path AS STRING = FILESAVE$("Text files|*.txt", "Save the note", "note.txt")
     IF path = "" THEN RETURN
     TXTWRITER path, FORM.GET(txt, "TEXT")
     FORM.SET(sbar, "TEXT", "Saved " + path)
 ENDSUB
 
-SUB MNUEXIT_CLICK(e)
+SUB MNUEXIT_CLICK(e AS ARRAY)
     FORM.CLOSE(frm)
 ENDSUB
 
 ' keep the text box filling the window above the status bar
-SUB MAIN_RESIZE(e)
+SUB MAIN_RESIZE(e AS ARRAY)
     FORM.SET(txt, "WIDTH", e[0]{"width"})
     FORM.SET(txt, "HEIGHT", e[0]{"height"} - FORM.GET(sbar, "HEIGHT"))
 ENDSUB
@@ -199,20 +199,20 @@ once per pass. It handles pending window messages and returns `TRUE` while
 any form is open.
 
 ```basic
-DIM frm = FORM.CREATE("Counter", 260, 120, "MAIN")
-DIM lbl = FORM.LABEL(frm, "lblCount", "0", 20, 20, 200, 20)
-DIM bar = FORM.PROGRESS(frm, "prgWork", 20, 50, 220, 20)
-DIM count AS INTEGER = 0
+DIM frm AS DOUBLE = FORM.CREATE("Counter", 260, 120, "MAIN")
+DIM lbl AS DOUBLE = FORM.LABEL(frm, "lblCount", "0", 20, 20, 200, 20)
+DIM bar AS DOUBLE = FORM.PROGRESS(frm, "prgWork", 20, 50, 220, 20)
+DIM done_steps AS INTEGER = 0
 
 FORM.SHOW(frm)
-WHILE FORM.DOEVENTS() AND count < 100
-    count = count + 1
-    FORM.SET(lbl, "TEXT", "Step " + STR$(count))
-    FORM.SET(bar, "VALUE", count)
+WHILE FORM.DOEVENTS() AND done_steps < 100
+    done_steps = done_steps + 1
+    FORM.SET(lbl, "TEXT", "Step " + STR$(done_steps))
+    FORM.SET(bar, "VALUE", done_steps)
     SLEEP 30
 WEND
-IF count = 100 THEN FORM.CLOSE(frm)
-PRINT "Stopped at step "; count
+IF done_steps = 100 THEN FORM.CLOSE(frm)
+PRINT "Stopped at step "; done_steps
 ```
 
 ### Layout in a file: .jdform and the designer
@@ -236,9 +236,9 @@ and this next to it as the code behind. `FORM.FIND` looks up a control by
 name.
 
 ```basic
-DIM frm = FORM.LOAD("hello.jdform")
+DIM frm AS DOUBLE = FORM.LOAD("hello.jdform")
 
-SUB BTNGREET_CLICK(e)
+SUB BTNGREET_CLICK(e AS ARRAY)
     DIM name AS STRING = FORM.GET(FORM.FIND(frm, "txtName"), "TEXT")
     FORM.SET(FORM.FIND(frm, "lblOut"), "TEXT", "Hello, " + name)
 ENDSUB
@@ -256,7 +256,7 @@ format is described under
 
 A forms program compiles like any other jdBasic program: `jdbasic -c notes.jdb`
 writes `notes.exe` and copies `jdbrt.dll` next to it. The native compiler is always STRICT
-and EXPLICIT, so every variable needs a `DIM`, as in the examples above. Both
+and EXPLICIT: every variable needs a `DIM`, and every variable and parameter a type, as in the examples above (a control `AS DOUBLE`, the event parameter `AS ARRAY`). Both
 the compiler and `jdbrt.dll` must be built with the `FORMS` flag, and the
 compiler also with `NATIVEC`.
 
@@ -298,8 +298,8 @@ variable.
 SCREEN 640, 400, "ImGui", 1
 
 DIM name$ = "World"
-DIM volume = 50.0
-DIM clicks = 0
+DIM volume AS DOUBLE = 50.0
+DIM clicks AS INTEGER = 0
 DIM key$ = ""
 
 DO
@@ -334,13 +334,13 @@ numbers as a line chart.
 SCREEN 800, 500, "Dashboard", 1
 GUI.THEME "DARK"
 
-DIM cities = ["Berlin", "Paris", "Rome"]
-DIM temps = [12.5, 15.0, 19.5]
-DIM pick = 0
-DIM samples = []
-DIM t = 0
+DIM cities AS ARRAY = ["Berlin", "Paris", "Rome"]
+DIM temps AS ARRAY = [12.5, 15.0, 19.5]
+DIM pick AS INTEGER = 0
+DIM samples AS ARRAY = []
+DIM t AS INTEGER = 0
 DIM key$ = ""
-DIM i = 0
+DIM i AS INTEGER = 0
 
 DO
     CLS
@@ -376,7 +376,7 @@ DO
 LOOP UNTIL key$ = CHR$(27)
 ```
 
-Both ImGui examples also compile with `jdbasic -c`. The `CINT` around
+Both ImGui examples also compile with `jdbasic -c`. Every `DIM` names its type, and the `CINT` around
 `GUI.COMBO` and the `50.0` for the slider value keep the types fixed, which
 the native compiler requires.
 

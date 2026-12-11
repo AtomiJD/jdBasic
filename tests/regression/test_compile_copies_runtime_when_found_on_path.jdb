@@ -1,0 +1,67 @@
+' jdBasic -c copies the runtime DLLs (jdbrt.dll and its closure) next to
+' the exe it writes. The compiler finds them in its own folder, which it
+' takes from the OS and not from the name it was started by: started as a
+' bare "jdBasic.exe" found on PATH, or from a WSL shell, that name has no
+' folder or one in the shell's own form. Windows only; elsewhere the program
+' finds libjdbrt through rpath and nothing is copied.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+IF OS.GETOS$() <> "WINDOWS" THEN
+    PRINT "skipped: the DLL closure is copied on Windows only"
+ELSE
+    DIM compiler$ AS STRING = ""
+    DIM candidates AS ARRAY = ["build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+    DIM c AS INTEGER = 0
+    FOR c = 0 TO LEN(candidates) - 1
+        IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = PATH.ABS$("" + candidates[c])
+    NEXT c
+    IF compiler$ = "" THEN
+        Check(FALSE, "the jdBasic binary is found under build/")
+    ELSE
+        DIM bin_dir$ AS STRING = PATH.DIRNAME$(compiler$)
+        DIM home$ AS STRING = PATH.ABS$(".")
+        DIM work$ AS STRING = MKTEMP$("rtcopy")
+        MKDIR work$
+        TXTWRITER work$ + "/hello.jdb", "PRINT " + CHR$(34) + "hello" + CHR$(34) + CHR$(10)
+        DIM old_path$ AS STRING = GETENV$("PATH")
+        SETENV "PATH", bin_dir$ + ";" + old_path$
+        CD work$
+        DIM child AS MAP = OS.EXEC("jdBasic.exe", ["-c", "hello.jdb"])
+        CD home$
+        SETENV "PATH", old_path$
+        Check(INSTR("" + child{"output"}, "Compiled:") >= 0, "-c started by its bare name compiles")
+        Check(FILE.EXISTS(work$ + "/jdbrt.dll"), "jdbrt.dll is copied beside the exe")
+        IF FILE.EXISTS(work$ + "/hello.exe") THEN
+            child = OS.EXEC(work$ + "/hello.exe", [])
+            Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = "hello", "the exe runs from its own folder")
+        ELSE
+            Check(FALSE, "the exe is written")
+        ENDIF
+        DIM made AS ARRAY = FILE.LIST(work$ + "/*")
+        DIM f AS INTEGER = 0
+        FOR f = 0 TO LEN(made) - 1
+            KILL work$ + "/" + made[f]
+        NEXT f
+        TRY
+            RMDIR work$
+        CATCH
+            PRINT "note: temp directory left behind: "; work$
+        ENDTRY
+    ENDIF
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
