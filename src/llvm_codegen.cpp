@@ -20551,8 +20551,9 @@ LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef by_loo
     return funcref_num_tag(LLVMBuildSelect(builder, by_loop, from_loop, t, "fr_tag2"));
 }
 
-// As funcref_wire_tag, but an integer, truth value or date keeps its tag:
-// it crossed the wire as the double of its value.
+// As funcref_wire_tag, but an integer, truth value, date or NONE keeps its
+// tag: the first three crossed the wire as the double of their value, NONE
+// has no value to read.
 LLVMValueRef LLVMCodegen::funcref_num_tag(LLVMValueRef t) {
     LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, t,
         LLVMConstInt(i32_type, JD_TAG_I64, 0), "fr_isint");
@@ -20560,8 +20561,10 @@ LLVMValueRef LLVMCodegen::funcref_num_tag(LLVMValueRef t) {
         LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "fr_isbool");
     LLVMValueRef is_date = LLVMBuildICmp(builder, LLVMIntEQ, t,
         LLVMConstInt(i32_type, JD_TAG_DATE, 0), "fr_isdate");
+    LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, t,
+        LLVMConstInt(i32_type, JD_TAG_NONE, 0), "fr_isnone");
     LLVMValueRef keep = LLVMBuildOr(builder, LLVMBuildOr(builder, is_int, is_bool, "fr_intish"),
-                                    is_date, "fr_keep");
+        LLVMBuildOr(builder, is_date, is_none, "fr_datenone"), "fr_keep");
     return LLVMBuildSelect(builder, keep, t, funcref_wire_tag(t), "fr_ntag");
 }
 
@@ -20869,11 +20872,15 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
                    expected == JD_TAG_NATIVE_MAP) {
             // Any other kind handed to such a parameter (the holder is
             // untyped, so STRICT cannot see it) is no pointer of this kind:
-            // a string parameter gets "", a container nothing.
+            // a string parameter gets "" ("NONE" for NONE), a container nothing.
             LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(p),
                                                     i8_ptr_type, "itoptr");
             LLVMValueRef none = (expected == JD_TAG_STR)
-                ? LLVMBuildGlobalStringPtr(builder, "", "fr_empty")
+                ? LLVMBuildSelect(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, arg_tag,
+                        LLVMConstInt(i32_type, JD_TAG_NONE, 0), "fr_isnone"),
+                    LLVMBuildGlobalStringPtr(builder, "NONE", "fr_none"),
+                    LLVMBuildGlobalStringPtr(builder, "", "fr_empty"), "fr_nostr")
                 : LLVMConstNull(i8_ptr_type);
             LLVMValueRef same = LLVMBuildICmp(builder, LLVMIntEQ, arg_tag,
                 LLVMConstInt(i32_type, expected, 0), "fr_same");
@@ -22353,6 +22360,29 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                           LLVMConstInt(i64_type, 0, 0), "ia_onz"), i64_type, "ia_obool")
                     : av.val;
                 args.push_back(LLVMBuildSelect(builder, is_int, own, from_num, "ia_arg"));
+            }
+            else if (expected_tag == JD_TAG_STR && av.tag == JD_TAG_RUNTIME && av.runtime_tag &&
+                     !(i < fi.date_params.size() && fi.date_params[i])) {
+                // NONE has no bits to render: a string parameter holds the
+                // word, as a string variable does.
+                LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "sa.none");
+                LLVMBasicBlockRef bb_val = LLVMAppendBasicBlock(current_fn, "sa.value");
+                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "sa.join");
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_NONE, 0), "sa_isnone"), bb_none, bb_val);
+                LLVMPositionBuilderAtEnd(builder, bb_none);
+                LLVMValueRef word = LLVMBuildGlobalStringPtr(builder, "NONE", ".sa_none");
+                LLVMBuildBr(builder, bb_join);
+                LLVMPositionBuilderAtEnd(builder, bb_val);
+                LLVMValueRef text = coerce_to(av, pt);
+                LLVMBasicBlockRef bb_val_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_join);
+                LLVMPositionBuilderAtEnd(builder, bb_join);
+                LLVMValueRef phi = LLVMBuildPhi(builder, pt, "sa_text");
+                LLVMValueRef vals[] = { word, text };
+                LLVMBasicBlockRef from[] = { bb_none, bb_val_end };
+                LLVMAddIncoming(phi, vals, from, 2);
+                args.push_back(phi);
             }
             else
                 args.push_back(coerce_to(av, pt));

@@ -5490,6 +5490,9 @@ bits, so `PRINT AWAIT t`, `STR$(AWAIT t)` and `(AWAIT t)` with `+`,
 `-`, `*` against a whole number keep every digit, and an `AS BOOLEAN`
 FUNC answers `TRUE` or `FALSE`. An
 untyped FUNC that hands back what it was given answers that kind.
+`NONE` handed to an `AS VARIANT` parameter of an `ASYNC FUNC` or of a
+function reference arrives as `NONE`; an `AS STRING` parameter holds the
+text `NONE`, as it does in a direct call with a variant that holds `NONE`.
 An `ASYNC FUNC ... AS VARIANT` answers each value with the kind it has, so
 a date, a truth value or a text it returns arrives as that.
 A plain `x = AWAIT t` into a variable declared `AS DOUBLE`, `AS INTEGER`
