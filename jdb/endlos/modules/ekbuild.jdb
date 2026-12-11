@@ -1,0 +1,694 @@
+' ekbuild.jdb - the build grid: occupied cells, footprints and rotation,
+' belt strands, automatic links, prices and refunds.
+'
+'   EKBUILD.INIT(task)                     after EKFIELD, EKECON and EKFAB
+'   DIM why$ AS STRING = EKBUILD.CHECK("sorter", u, v, rot)   "" or the reason
+'   DIM id AS INTEGER = EKBUILD.BUILD("sorter", u, v, rot)    the part id or -1
+'   DIM ids AS ARRAY = EKBUILD.BUILD_LINE("belt", u0, v0, u1, v1)   all or nothing
+'   DIM r AS MAP = EKBUILD.REMOVE(u, v)    {"ok", "load", "x", "z", "part", "refund"}
+'   EKBUILD.REFRESH()                      after an upgrade: built stations re-read EKECON.PART
+'
+' The grid has cells of 1 m over the field plus build.margin on every side;
+' cell (u, v) has its lower corner at ORIGIN() + (u, v). Every catalog value
+' is read through EKECON.PART, so upgrades reach the factory.
+'
+' Footprint and rotation. A part's footprint [w, d] is w cells along its
+' flow and d across. The anchor (u, v) is always the lowest corner of the
+' covered box; the box is w x d at rot 0 and 2 and d x w at rot 1 and 3. F is
+' the flow direction DIRS[rot], S = DIRS[(rot + 1) MOD 4] the side direction.
+' A sorter [2, 1] anchored at (u, v): i = in cell, o = out cell, s = the
+' cell its side port hands to, . = free; +v up the page, +u to the right:
+'
+'        rot 0, F +u        rot 1, F +v        rot 2, F -u        rot 3, F -v
+'   v+1    .  s        v+1   s  o                                v+1   i  .
+'   v      i  o        v     .  i         v     o  i             v     o  s
+'                                         v-1   s  .
+'          u  u+1           u-1 u               u  u+1                 u  u+1
+'
+' At rot 0 local cell (a, b), a = 0..w-1 along F and b = 0..d-1 along S, is
+' (u + a, v + b); every rotation keeps the box's lowest corner on (u, v).
+'
+' Sides. Every machine takes in on its back face (the a = 0 cells, from
+' the cell behind them, entering along F) and hands out on its front face
+' (the a = w-1 cells, to the cell in front). The sorter's "side" port is the
+' front cell at b = d-1 and hands to the cell beside it along S. A depot
+' takes from every side and hands out (fill mode) to any belt whose back
+' cell is in the depot.
+'
+' Belts. A belt is a 1 x 1 part with a direction. Belt c leads on into belt
+' n = c + DIRS[rot c] when n is a belt of the same catalog part that does
+' not point back into c; a corner is simply a belt whose next belt points
+' elsewhere. When two belts lead into the same n, the one straight behind n
+' is its predecessor, else the lower cell (u * nv + v); the other ends there
+' and feeds n from the side (a link into n's segment). A chain of
+' predecessors is a strand, one EKFAB station, tail first; a closed chain is
+' a ring that starts at its lowest cell. Strands depend on the grid only,
+' never on the order of building. A head whose next cell holds a machine's
+' back face (entering along that machine's F) or a depot links there;
+' anything else, two heads facing each other included, is a dead end and
+' the strand jams. Rebuilding strands carries every segment's load and the
+' phase over by cell, so building and removing never loses an item.
+
+EXPORT MODULE EKBUILD
+IMPORT EKECON
+IMPORT EKFAB
+IMPORT EKFIELD
+
+DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+
+DIM nu AS INTEGER = 0
+DIM nv AS INTEGER = 0
+DIM bx0 AS DOUBLE = 0
+DIM bz0 AS DOUBLE = 0
+DIM refund_share AS DOUBLE = 0.5
+DIM occ AS ARRAY = []
+DIM depot_at AS ARRAY = []
+DIM depot_st AS ARRAY = []
+DIM parts AS MAP = {}
+DIM part_order AS ARRAY = []
+DIM next_pid AS INTEGER = 0
+DIM strands AS ARRAY = []
+DIM cell_strand AS MAP = {}
+DIM link_list AS ARRAY = []
+
+FUNC Key$(n AS INTEGER) AS STRING
+    RETURN STR$(n)
+ENDFUNC
+
+FUNC Copy(m AS MAP) AS MAP
+    RETURN JSON.PARSE(JSON.STRINGIFY$(m))
+ENDFUNC
+
+FUNC Pair(a AS INTEGER, b AS INTEGER) AS ARRAY
+    RETURN [a, b]
+ENDFUNC
+
+FUNC CellNo(u AS INTEGER, v AS INTEGER) AS INTEGER
+    RETURN u * nv + v
+ENDFUNC
+
+FUNC Inside(u AS INTEGER, v AS INTEGER) AS INTEGER
+    RETURN IIF(u >= 0 AND v >= 0 AND u < nu AND v < nv, 1, 0)
+ENDFUNC
+
+FUNC Rot(r AS INTEGER) AS INTEGER
+    RETURN ((r MOD 4) + 4) MOD 4
+ENDFUNC
+
+FUNC Centre(u AS DOUBLE, v AS DOUBLE) AS ARRAY
+    RETURN [bx0 + u + 0.5, bz0 + v + 0.5]
+ENDFUNC
+
+EXPORT SUB INIT(t AS MAP)
+    DIM fd AS ARRAY = EKFIELD.DIMS()
+    DIM margin AS DOUBLE = 6
+    IF MAP.EXISTS(t, "build") THEN margin = t{"build"}{"margin"} ?? 6
+    bx0 = fd[3] - margin
+    bz0 = fd[4] - margin
+    nu = CEIL(fd[0] * fd[2] + 2 * margin)
+    nv = CEIL(fd[1] * fd[2] + 2 * margin)
+    refund_share = t{"refund"} ?? 0.5
+    occ = ZEROS([nu, nv]) - 1
+    depot_at = ZEROS([nu, nv]) - 1
+    depot_st = EKFAB.DEPOTS()
+    parts = {}
+    part_order = []
+    next_pid = 0
+    strands = []
+    cell_strand = {}
+    DIM k AS INTEGER = 0
+    DIM dp AS MAP = {}
+    DIM cu AS ARRAY = bx0 + IOTA(nu, 0) + 0.5
+    DIM cv AS ARRAY = bz0 + IOTA(nv, 0) + 0.5
+    DIM inu AS ARRAY = []
+    DIM inv AS ARRAY = []
+    DIM hit AS ARRAY = []
+    DIM c AS ARRAY = []
+    FOR k = 0 TO LEN(t{"depots"}) - 1
+        dp = t{"depots"}[k]
+        inu = IIF(ABS(cu - dp{"position"}[0]) <= dp{"size"}[0] / 2, 1, 0)
+        inv = IIF(ABS(cv - dp{"position"}[2]) <= dp{"size"}[2] / 2, 1, 0)
+        hit = OUTER(inu, inv, "*")
+        IF SUM(hit) = 0 THEN
+            c = CELL_AT(dp{"position"}[0], dp{"position"}[2])
+            IF c[0] >= 0 THEN depot_at[c[0], c[1]] = k
+        ELSE
+            depot_at = IIF(hit > 0, k, depot_at)
+        ENDIF
+    NEXT k
+ENDSUB
+
+EXPORT FUNC ORIGIN() AS ARRAY
+    RETURN [bx0, bz0]
+ENDFUNC
+
+EXPORT FUNC SIZE() AS ARRAY
+    RETURN [nu, nv]
+ENDFUNC
+
+EXPORT FUNC CELL_AT(x AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM u AS INTEGER = FLOOR(x - bx0)
+    DIM v AS INTEGER = FLOOR(z - bz0)
+    IF Inside(u, v) = 0 THEN RETURN [-1, -1]
+    RETURN [u, v]
+ENDFUNC
+
+' The depot index of a cell, -1 when none.
+EXPORT FUNC DEPOT_AT(u AS INTEGER, v AS INTEGER) AS INTEGER
+    IF Inside(u, v) = 0 THEN RETURN -1
+    RETURN depot_at[u, v]
+ENDFUNC
+
+' The part id covering a cell, -1 when none.
+EXPORT FUNC PART_AT(u AS INTEGER, v AS INTEGER) AS INTEGER
+    IF Inside(u, v) = 0 THEN RETURN -1
+    RETURN occ[u, v]
+ENDFUNC
+
+FUNC Size2(p AS MAP) AS ARRAY
+    DIM fp AS ARRAY = p{"footprint"} ?? [1, 1]
+    IF p{"kind"} = "belt" THEN RETURN [1, 1]
+    RETURN [MAX([1, fp[0]]), MAX([1, fp[1]])]
+ENDFUNC
+
+FUNC Local(w AS INTEGER, d AS INTEGER, u AS INTEGER, v AS INTEGER, rot AS INTEGER, a AS INTEGER, b AS INTEGER) AS ARRAY
+    IF rot = 0 THEN RETURN [u + a, v + b]
+    IF rot = 1 THEN RETURN [u + d - 1 - b, v + a]
+    IF rot = 2 THEN RETURN [u + w - 1 - a, v + d - 1 - b]
+    RETURN [u + b, v + w - 1 - a]
+ENDFUNC
+
+FUNC Cells(w AS INTEGER, d AS INTEGER, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS ARRAY
+    DIM cells AS ARRAY = []
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    FOR a = 0 TO w - 1
+        FOR b = 0 TO d - 1
+            cells = APPEND(cells, [Local(w, d, u, v, rot, a, b)])
+        NEXT b
+    NEXT a
+    RETURN cells
+ENDFUNC
+
+EXPORT FUNC FOOTPRINT(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS ARRAY
+    DIM p AS MAP = EKECON.PART(part_id$)
+    IF MAP.SIZE(p) = 0 THEN RETURN []
+    DIM wd AS ARRAY = Size2(p)
+    RETURN Cells(wd[0], wd[1], u, v, Rot(rot))
+ENDFUNC
+
+' The cells a part hands to from a port, each with the direction of the
+' hand-over: rows [u, v, du, dv].
+FUNC PortCells(rec AS MAP, port$ AS STRING) AS ARRAY
+    DIM r AS INTEGER = rec{"rot"}
+    DIM w AS INTEGER = rec{"w"}
+    DIM d AS INTEGER = rec{"d"}
+    DIM f AS ARRAY = DIRS[r]
+    DIM sd AS ARRAY = DIRS[(r + 1) MOD 4]
+    DIM c AS ARRAY = []
+    DIM rows AS ARRAY = []
+    DIM b AS INTEGER = 0
+    IF port$ = "side" THEN
+        c = Local(w, d, rec{"u"}, rec{"v"}, r, w - 1, d - 1)
+        RETURN [[c[0] + sd[0], c[1] + sd[1], sd[0], sd[1]]]
+    ENDIF
+    FOR b = 0 TO d - 1
+        c = Local(w, d, rec{"u"}, rec{"v"}, r, w - 1, b)
+        rows = APPEND(rows, [[c[0] + f[0], c[1] + f[1], f[0], f[1]]])
+    NEXT b
+    RETURN rows
+ENDFUNC
+
+' TRUE when cell (u, v) of machine rec is on its back face and a hand-over
+' along (du, dv) enters it there.
+FUNC TakesIn(rec AS MAP, u AS INTEGER, v AS INTEGER, du AS INTEGER, dv AS INTEGER) AS INTEGER
+    DIM f AS ARRAY = DIRS[rec{"rot"}]
+    IF f[0] <> du OR f[1] <> dv THEN RETURN 0
+    DIM b AS INTEGER = 0
+    DIM c AS ARRAY = []
+    FOR b = 0 TO rec{"d"} - 1
+        c = Local(rec{"w"}, rec{"d"}, rec{"u"}, rec{"v"}, rec{"rot"}, 0, b)
+        IF c[0] = u AND c[1] = v THEN RETURN 1
+    NEXT b
+    RETURN 0
+ENDFUNC
+
+FUNC Reason$(p AS MAP, u AS INTEGER, v AS INTEGER, rot AS INTEGER, free AS INTEGER, part_id$ AS STRING) AS STRING
+    IF MAP.SIZE(p) = 0 THEN RETURN "unknown"
+    IF free = 0 ANDALSO EKECON.UNLOCKED(part_id$) = 0 THEN RETURN "locked"
+    DIM wd AS ARRAY = Size2(p)
+    DIM cells AS ARRAY = Cells(wd[0], wd[1], u, v, Rot(rot))
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cells) - 1
+        IF Inside(cells[k][0], cells[k][1]) = 0 THEN RETURN "outside"
+    NEXT k
+    FOR k = 0 TO LEN(cells) - 1
+        IF depot_at[cells[k][0], cells[k][1]] >= 0 THEN RETURN "depot"
+    NEXT k
+    FOR k = 0 TO LEN(cells) - 1
+        IF occ[cells[k][0], cells[k][1]] >= 0 THEN RETURN "occupied"
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC CHECK(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS STRING
+    DIM p AS MAP = EKECON.PART(part_id$)
+    DIM why$ AS STRING = Reason$(p, u, v, rot, 0, part_id$)
+    IF why$ <> "" THEN RETURN why$
+    IF EKECON.CAN_PAY(p{"price"} ?? 0) = 0 THEN RETURN "money"
+    RETURN ""
+ENDFUNC
+
+' Records a part and its station; belts get their strand from Restrand.
+FUNC PutPart(part_id$ AS STRING, p AS MAP, u AS INTEGER, v AS INTEGER, rot AS INTEGER, price AS DOUBLE) AS INTEGER
+    DIM wd AS ARRAY = Size2(p)
+    DIM r AS INTEGER = Rot(rot)
+    DIM cells AS ARRAY = Cells(wd[0], wd[1], u, v, r)
+    DIM pid AS INTEGER = next_pid
+    next_pid = next_pid + 1
+    DIM cx AS DOUBLE = MEAN(SLICE(cells, 1, 0)) + bx0 + 0.5
+    DIM cz AS DOUBLE = MEAN(SLICE(cells, 1, 1)) + bz0 + 0.5
+    DIM rec AS MAP = {"id": pid, "part": part_id$, "kind": p{"kind"}, "u": u, "v": v, "rot": r, "w": wd[0], "d": wd[1], "cells": cells, "center": [cx, cz], "price": price, "station": -1}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cells) - 1
+        occ[cells[k][0], cells[k][1]] = pid
+    NEXT k
+    IF p{"kind"} <> "belt" THEN
+        DIM st AS MAP = Copy(p)
+        st{"kind"} = p{"kind"}
+        st{"part"} = part_id$
+        st{"x"} = cx
+        st{"z"} = cz
+        st{"rot"} = r
+        st{"w"} = wd[0]
+        st{"d"} = wd[1]
+        rec{"station"} = EKFAB.ADD_STATION(st)
+    ENDIF
+    parts{Key$(pid)} = rec
+    part_order = APPEND(part_order, pid)
+    RETURN pid
+ENDFUNC
+
+FUNC BuildAt(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER, free AS INTEGER) AS INTEGER
+    DIM p AS MAP = EKECON.PART(part_id$)
+    IF Reason$(p, u, v, rot, free, part_id$) <> "" THEN RETURN -1
+    DIM price AS DOUBLE = 0
+    IF free = 0 THEN
+        price = p{"price"} ?? 0
+        IF EKECON.PAY(price) = 0 THEN RETURN -1
+    ENDIF
+    DIM pid AS INTEGER = PutPart(part_id$, p, u, v, rot, price)
+    IF p{"kind"} = "belt" THEN Restrand()
+    Relink()
+    RETURN pid
+ENDFUNC
+
+EXPORT FUNC BUILD(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS INTEGER
+    RETURN BuildAt(part_id$, u, v, rot, 0)
+ENDFUNC
+
+EXPORT FUNC BUILD_FREE(part_id$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS INTEGER
+    RETURN BuildAt(part_id$, u, v, rot, 1)
+ENDFUNC
+
+FUNC LineRot(u0 AS INTEGER, v0 AS INTEGER, u1 AS INTEGER, v1 AS INTEGER) AS INTEGER
+    IF u1 > u0 THEN RETURN 0
+    IF v1 > v0 THEN RETURN 1
+    IF u1 < u0 THEN RETURN 2
+    IF v1 < v0 THEN RETURN 3
+    RETURN 0
+ENDFUNC
+
+' "" when a straight line of 1 x 1 parts from (u0, v0) to (u1, v1) may be
+' built as a whole, else the first reason ("line" for a diagonal or a part
+' larger than one cell).
+EXPORT FUNC CHECK_LINE(part_id$ AS STRING, u0 AS INTEGER, v0 AS INTEGER, u1 AS INTEGER, v1 AS INTEGER) AS STRING
+    DIM p AS MAP = EKECON.PART(part_id$)
+    IF MAP.SIZE(p) = 0 THEN RETURN "unknown"
+    IF u0 <> u1 AND v0 <> v1 THEN RETURN "line"
+    DIM wd AS ARRAY = Size2(p)
+    IF wd[0] * wd[1] <> 1 THEN RETURN "line"
+    DIM rot AS INTEGER = LineRot(u0, v0, u1, v1)
+    DIM n AS INTEGER = ABS(u1 - u0) + ABS(v1 - v0) + 1
+    DIM k AS INTEGER = 0
+    DIM why$ AS STRING = ""
+    FOR k = 0 TO n - 1
+        why$ = Reason$(p, u0 + DIRS[rot][0] * k, v0 + DIRS[rot][1] * k, rot, 0, part_id$)
+        IF why$ <> "" THEN RETURN why$
+    NEXT k
+    IF EKECON.CAN_PAY((p{"price"} ?? 0) * n) = 0 THEN RETURN "money"
+    RETURN ""
+ENDFUNC
+
+' Builds the whole line or nothing; answers the part ids, tail first.
+EXPORT FUNC BUILD_LINE(part_id$ AS STRING, u0 AS INTEGER, v0 AS INTEGER, u1 AS INTEGER, v1 AS INTEGER) AS ARRAY
+    IF CHECK_LINE(part_id$, u0, v0, u1, v1) <> "" THEN RETURN []
+    DIM p AS MAP = EKECON.PART(part_id$)
+    DIM rot AS INTEGER = LineRot(u0, v0, u1, v1)
+    DIM n AS INTEGER = ABS(u1 - u0) + ABS(v1 - v0) + 1
+    DIM price AS DOUBLE = p{"price"} ?? 0
+    IF EKECON.PAY(price * n) = 0 THEN RETURN []
+    DIM ids AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        ids = APPEND(ids, PutPart(part_id$, p, u0 + DIRS[rot][0] * k, v0 + DIRS[rot][1] * k, rot, price))
+    NEXT k
+    IF p{"kind"} = "belt" THEN Restrand()
+    Relink()
+    RETURN ids
+ENDFUNC
+
+FUNC BeltDir(u AS INTEGER, v AS INTEGER) AS INTEGER
+    IF Inside(u, v) = 0 THEN RETURN -1
+    IF occ[u, v] < 0 THEN RETURN -1
+    DIM rec AS MAP = parts{Key$(occ[u, v])}
+    IF rec{"kind"} <> "belt" THEN RETURN -1
+    RETURN rec{"rot"}
+ENDFUNC
+
+FUNC StrandKey$(cells AS ARRAY, ring AS INTEGER, part_id$ AS STRING) AS STRING
+    RETURN part_id$ + "|" + STR$(ring) + "|" + JSON.STRINGIFY$(cells)
+ENDFUNC
+
+' Recomputes every strand from the grid. A strand whose cells did not
+' change keeps its station; the others are rebuilt with their loads.
+SUB Restrand()
+    DIM belts AS ARRAY = []
+    DIM pid AS INTEGER = 0
+    DIM rec AS MAP = {}
+    FOR EACH pid IN part_order
+        rec = parts{Key$(pid)}
+        IF rec{"kind"} = "belt" THEN belts = APPEND(belts, CellNo(rec{"u"}, rec{"v"}))
+    NEXT pid
+    belts = SORT(belts)
+    DIM succ AS MAP = {}
+    DIM pred AS MAP = {}
+    DIM cn AS INTEGER = 0
+    DIM u AS INTEGER = 0
+    DIM v AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM nu2 AS INTEGER = 0
+    DIM nv2 AS INTEGER = 0
+    DIM r2 AS INTEGER = 0
+    DIM nn AS INTEGER = 0
+    FOR EACH cn IN belts
+        u = cn \ nv
+        v = cn MOD nv
+        r = BeltDir(u, v)
+        nu2 = u + DIRS[r][0]
+        nv2 = v + DIRS[r][1]
+        r2 = BeltDir(nu2, nv2)
+        IF r2 >= 0 ANDALSO (r2 + 2) MOD 4 <> r ANDALSO parts{Key$(occ[nu2, nv2])}{"part"} = parts{Key$(occ[u, v])}{"part"} THEN
+            nn = CellNo(nu2, nv2)
+            succ{Key$(cn)} = nn
+            IF NOT MAP.EXISTS(pred, Key$(nn)) ORELSE r2 = r THEN pred{Key$(nn)} = cn
+        ENDIF
+    NEXT cn
+    ' Old contents by cell, before the strands change.
+    DIM old_rows AS MAP = {}
+    DIM old_phase AS MAP = {}
+    DIM kept AS MAP = {}
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM sd AS MAP = {}
+    DIM bs AS MAP = {}
+    DIM seg AS ARRAY = []
+    DIM fresh AS ARRAY = []
+    DIM visited AS MAP = {}
+    DIM chain AS ARRAY = []
+    DIM cur AS INTEGER = 0
+    DIM going AS INTEGER = 0
+    DIM pass AS INTEGER = 0
+    FOR pass = 0 TO 1
+        FOR EACH cn IN belts
+            IF NOT MAP.EXISTS(visited, Key$(cn)) ANDALSO (pass = 1 ORELSE NOT MAP.EXISTS(pred, Key$(cn))) THEN
+                chain = [cn]
+                visited{Key$(cn)} = TRUE
+                cur = cn
+                going = 1
+                WHILE going
+                    going = 0
+                    IF MAP.EXISTS(succ, Key$(cur)) ANDALSO (pred{Key$(succ{Key$(cur)})} ?? -1) = cur ANDALSO NOT MAP.EXISTS(visited, Key$(succ{Key$(cur)})) THEN
+                        cur = succ{Key$(cur)}
+                        visited{Key$(cur)} = TRUE
+                        chain = APPEND(chain, cur)
+                        going = 1
+                    ENDIF
+                WEND
+                fresh = APPEND(fresh, {"nos": chain, "ring": pass})
+            ENDIF
+        NEXT cn
+    NEXT pass
+    DIM new_strands AS ARRAY = []
+    DIM cells AS ARRAY = []
+    DIM key$ AS STRING = ""
+    DIM old_keys AS MAP = {}
+    FOR k = 0 TO LEN(strands) - 1
+        old_keys{StrandKey$(strands[k]{"cells"}, strands[k]{"ring"}, strands[k]{"part"})} = k
+    NEXT k
+    DIM pidstr$ AS STRING = ""
+    FOR k = 0 TO LEN(fresh) - 1
+        cells = []
+        FOR EACH cn IN fresh[k]{"nos"}
+            cells = APPEND(cells, [[cn \ nv, cn MOD nv]])
+        NEXT cn
+        pidstr$ = parts{Key$(occ[cells[0][0], cells[0][1]])}{"part"}
+        key$ = StrandKey$(cells, fresh[k]{"ring"}, pidstr$)
+        IF MAP.EXISTS(old_keys, key$) THEN
+            kept{Key$(old_keys{key$})} = TRUE
+            new_strands = APPEND(new_strands, {"station": strands[old_keys{key$}]{"station"}, "cells": cells, "ring": fresh[k]{"ring"}, "part": pidstr$})
+        ELSE
+            new_strands = APPEND(new_strands, {"station": -1, "cells": cells, "ring": fresh[k]{"ring"}, "part": pidstr$})
+        ENDIF
+    NEXT k
+    FOR k = 0 TO LEN(strands) - 1
+        IF NOT MAP.EXISTS(kept, Key$(k)) THEN
+            sd = strands[k]
+            bs = EKFAB.BELT_STATE(sd{"station"})
+            IF MAP.SIZE(bs) > 0 THEN
+                seg = bs{"seg"}
+                FOR j = 0 TO LEN(sd{"cells"}) - 1
+                    cn = CellNo(sd{"cells"}[j][0], sd{"cells"}[j][1])
+                    old_rows{Key$(cn)} = seg[j] + 0
+                    old_phase{Key$(cn)} = bs{"phase"}
+                NEXT j
+                seg = EKFAB.REMOVE_STATION(sd{"station"})
+            ENDIF
+        ENDIF
+    NEXT k
+    DIM p AS MAP = {}
+    DIM n AS INTEGER = 0
+    DIM path AS ARRAY = []
+    DIM ph AS DOUBLE = 0
+    DIM st AS MAP = {}
+    DIM nmat AS INTEGER = LEN(EKFIELD.UNITS())
+    DIM hd AS INTEGER = 0
+    FOR k = 0 TO LEN(new_strands) - 1
+        sd = new_strands[k]
+        IF sd{"station"} < 0 THEN
+            cells = sd{"cells"}
+            n = LEN(cells)
+            path = []
+            seg = ZEROS([n, nmat]) + 0.0
+            ph = -1
+            FOR j = 0 TO n - 1
+                path = APPEND(path, [Centre(cells[j][0], cells[j][1])])
+                cn = CellNo(cells[j][0], cells[j][1])
+                IF MAP.EXISTS(old_rows, Key$(cn)) THEN
+                    seg[j] = old_rows{Key$(cn)}
+                    IF ph < 0 THEN ph = old_phase{Key$(cn)}
+                ENDIF
+            NEXT j
+            IF ph < 0 THEN ph = 0
+            hd = BeltDir(cells[n - 1][0], cells[n - 1][1])
+            p = EKECON.PART(sd{"part"})
+            st = Copy(p)
+            st{"kind"} = "belt"
+            st{"part"} = sd{"part"}
+            st{"path"} = path
+            st{"exit"} = Centre(cells[n - 1][0] + DIRS[hd][0], cells[n - 1][1] + DIRS[hd][1])
+            st{"ring"} = IIF(sd{"ring"} = 1, TRUE, FALSE)
+            st{"seg"} = seg
+            st{"phase"} = ph
+            st{"x"} = MEAN(SLICE(path, 1, 0))
+            st{"z"} = MEAN(SLICE(path, 1, 1))
+            st{"rot"} = hd
+            sd{"station"} = EKFAB.ADD_STATION(st)
+        ENDIF
+    NEXT k
+    strands = new_strands
+    IndexStrands()
+ENDSUB
+
+SUB IndexStrands()
+    cell_strand = {}
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM sd AS MAP = {}
+    DIM rec AS MAP = {}
+    FOR k = 0 TO LEN(strands) - 1
+        sd = strands[k]
+        FOR j = 0 TO LEN(sd{"cells"}) - 1
+            cell_strand{Key$(CellNo(sd{"cells"}[j][0], sd{"cells"}[j][1]))} = [sd{"station"}, j, k]
+            rec = parts{Key$(occ[sd{"cells"}[j][0], sd{"cells"}[j][1]])}
+            rec{"station"} = sd{"station"}
+        NEXT j
+    NEXT k
+ENDSUB
+
+' Where a hand-over from cell (fu, fv) along (du, dv) into cell (u, v)
+' lands: [station, segment] or [] when nothing takes it.
+FUNC Receiver(u AS INTEGER, v AS INTEGER, du AS INTEGER, dv AS INTEGER, from_pid AS INTEGER) AS ARRAY
+    IF Inside(u, v) = 0 THEN RETURN []
+    IF depot_at[u, v] >= 0 THEN RETURN [depot_st[depot_at[u, v]], 0]
+    DIM pid AS INTEGER = occ[u, v]
+    IF pid < 0 OR pid = from_pid THEN RETURN []
+    DIM rec AS MAP = parts{Key$(pid)}
+    IF rec{"kind"} = "belt" THEN
+        DIM bd AS ARRAY = DIRS[rec{"rot"}]
+        IF bd[0] = -du AND bd[1] = -dv THEN RETURN []
+        DIM cs AS ARRAY = cell_strand{Key$(CellNo(u, v))}
+        RETURN Pair(cs[0], cs[1])
+    ENDIF
+    IF TakesIn(rec, u, v, du, dv) THEN RETURN [rec{"station"}, 0]
+    RETURN []
+ENDFUNC
+
+SUB AddLink(from_st AS INTEGER, port$ AS STRING, got AS ARRAY)
+    IF LEN(got) = 0 THEN RETURN
+    DIM lk AS ARRAY = [from_st, port$, got[0], got[1]]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(link_list) - 1
+        IF JSON.STRINGIFY$(link_list[k]) = JSON.STRINGIFY$(lk) THEN RETURN
+    NEXT k
+    link_list = APPEND(link_list, [lk])
+ENDSUB
+
+SUB Relink()
+    link_list = []
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM sd AS MAP = {}
+    DIM hc AS ARRAY = []
+    DIM hd AS INTEGER = 0
+    DIM pid AS INTEGER = 0
+    DIM rec AS MAP = {}
+    DIM ports AS ARRAY = []
+    DIM q AS INTEGER = 0
+    DIM c AS ARRAY = []
+    DIM back AS ARRAY = []
+    FOR k = 0 TO LEN(strands) - 1
+        sd = strands[k]
+        IF sd{"ring"} = 0 THEN
+            hc = sd{"cells"}[LEN(sd{"cells"}) - 1]
+            hd = BeltDir(hc[0], hc[1])
+            AddLink(sd{"station"}, "out", Receiver(hc[0] + DIRS[hd][0], hc[1] + DIRS[hd][1], DIRS[hd][0], DIRS[hd][1], occ[hc[0], hc[1]]))
+        ENDIF
+    NEXT k
+    FOR EACH pid IN part_order
+        rec = parts{Key$(pid)}
+        IF rec{"kind"} <> "belt" THEN
+            ports = PortCells(rec, "out")
+            FOR q = 0 TO LEN(ports) - 1
+                AddLink(rec{"station"}, "out", Receiver(ports[q][0], ports[q][1], ports[q][2], ports[q][3], pid))
+            NEXT q
+            IF rec{"kind"} = "sorter" THEN
+                ports = PortCells(rec, "side")
+                AddLink(rec{"station"}, "side", Receiver(ports[0][0], ports[0][1], ports[0][2], ports[0][3], pid))
+            ENDIF
+        ELSE
+            hd = rec{"rot"}
+            back = [rec{"u"} - DIRS[hd][0], rec{"v"} - DIRS[hd][1]]
+            IF Inside(back[0], back[1]) ANDALSO depot_at[back[0], back[1]] >= 0 THEN
+                c = cell_strand{Key$(CellNo(rec{"u"}, rec{"v"}))}
+                AddLink(depot_st[depot_at[back[0], back[1]]], "out", Pair(c[0], c[1]))
+            ENDIF
+        ENDIF
+    NEXT pid
+    EKFAB.SET_LINKS(link_list)
+ENDSUB
+
+EXPORT FUNC REMOVE(u AS INTEGER, v AS INTEGER) AS MAP
+    DIM nmat AS INTEGER = LEN(EKFIELD.UNITS())
+    IF Inside(u, v) = 0 THEN RETURN {"ok": FALSE, "reason": "outside", "load": ZEROS([nmat])}
+    IF depot_at[u, v] >= 0 THEN RETURN {"ok": FALSE, "reason": "depot", "load": ZEROS([nmat])}
+    DIM pid AS INTEGER = occ[u, v]
+    IF pid < 0 THEN RETURN {"ok": FALSE, "reason": "empty", "load": ZEROS([nmat])}
+    DIM rec AS MAP = parts{Key$(pid)}
+    DIM held AS ARRAY = ZEROS([nmat])
+    DIM k AS INTEGER = 0
+    IF rec{"kind"} = "belt" THEN
+        DIM cs AS ARRAY = cell_strand{Key$(CellNo(u, v))}
+        DIM bs AS MAP = EKFAB.BELT_STATE(cs[0])
+        DIM seg AS ARRAY = bs{"seg"}
+        held = seg[cs[1]] + 0
+    ELSE
+        held = EKFAB.REMOVE_STATION(rec{"station"})
+    ENDIF
+    FOR k = 0 TO LEN(rec{"cells"}) - 1
+        occ[rec{"cells"}[k][0], rec{"cells"}[k][1]] = -1
+    NEXT k
+    MAP.DELETE(parts, Key$(pid))
+    part_order = FILTER(LAMBDA USE(pid) i -> i <> pid, part_order)
+    IF rec{"kind"} = "belt" THEN Restrand()
+    Relink()
+    DIM back AS DOUBLE = refund_share * rec{"price"}
+    IF back > 0 THEN EKECON.REFUND(back)
+    RETURN {"ok": TRUE, "reason": "", "load": held, "x": rec{"center"}[0], "z": rec{"center"}[1], "part": rec{"part"}, "refund": back}
+ENDFUNC
+
+EXPORT SUB REFRESH()
+    DIM pid AS INTEGER = 0
+    DIM rec AS MAP = {}
+    DIM k AS INTEGER = 0
+    FOR EACH pid IN part_order
+        rec = parts{Key$(pid)}
+        IF rec{"kind"} <> "belt" THEN EKFAB.TUNE(rec{"station"}, EKECON.PART(rec{"part"}))
+    NEXT pid
+    FOR k = 0 TO LEN(strands) - 1
+        EKFAB.TUNE(strands[k]{"station"}, EKECON.PART(strands[k]{"part"}))
+    NEXT k
+ENDSUB
+
+EXPORT FUNC PARTS() AS ARRAY
+    DIM found AS ARRAY = []
+    DIM pid AS INTEGER = 0
+    FOR EACH pid IN part_order
+        found = APPEND(found, Copy(parts{Key$(pid)}))
+    NEXT pid
+    RETURN found
+ENDFUNC
+
+EXPORT FUNC STRANDS() AS ARRAY
+    DIM found AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(strands) - 1
+        found = APPEND(found, Copy(strands[k]))
+    NEXT k
+    RETURN found
+ENDFUNC
+
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"parts": PARTS(), "next": next_pid, "strands": strands})
+ENDFUNC
+
+EXPORT SUB RESTORE(snap AS MAP)
+    DIM c AS MAP = Copy(snap)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM rec AS MAP = {}
+    parts = {}
+    part_order = []
+    occ = ZEROS([nu, nv]) - 1
+    FOR k = 0 TO LEN(c{"parts"}) - 1
+        rec = c{"parts"}[k]
+        parts{Key$(rec{"id"})} = rec
+        part_order = APPEND(part_order, rec{"id"})
+        FOR j = 0 TO LEN(rec{"cells"}) - 1
+            occ[rec{"cells"}[j][0], rec{"cells"}[j][1]] = rec{"id"}
+        NEXT j
+    NEXT k
+    next_pid = c{"next"}
+    strands = c{"strands"}
+    IndexStrands()
+ENDSUB
