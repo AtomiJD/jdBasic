@@ -1,0 +1,27 @@
+' save_child.jdb - the second process of test_save: loads a save of the
+' scripted run into a fresh world, plays the script on to the given frame
+' and prints the WORLD_HASH and the hash of the log. Starts no process.
+' Not a test on its own: without arguments it ends with 2.
+'
+'   jdBasic tests/save_child.jdb <save path> <last frame> [checkpoint every]
+
+IMPORT EKCMD, EKSAVE, EKSCRIPT
+
+IF LEN(OS.ARGS()) < 3 THEN
+    PRINT "ERROR usage: save_child.jdb <save path> <last frame> [checkpoint every] - a helper of tests/test_save.jdb, not a test"
+    END 2
+ENDIF
+DIM path$ AS STRING = OS.ARGS()[1]
+DIM upto AS INTEGER = VAL(OS.ARGS()[2])
+IF LEN(OS.ARGS()) > 3 THEN EKCMD.CHECKPOINTS(VAL(OS.ARGS()[3]))
+EKCMD.INIT(EKSCRIPT.TASK("tests/data/rules.json"), 2)
+IF NOT EKSAVE.READ(path$) THEN
+    PRINT "ERROR " + EKSAVE.LAST_ERROR$()
+    END 1
+ENDIF
+DIM refused AS ARRAY = EKSCRIPT.RUN(EKSCRIPT.SCRIPT(), EKSAVE.FRAME() + 1, upto)
+PRINT "FROM " + STR$(EKSAVE.FRAME())
+PRINT "REFUSED " + STR$(LEN(refused))
+PRINT "HASH " + EKCMD.WORLD_HASH()
+PRINT "LOG " + CODEC.SHA256$(EKCMD.CANON$(EKCMD.LOG()))
+END 0

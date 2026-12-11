@@ -1,0 +1,427 @@
+' test_input.jdb - EKINPUT under TAPE.BOT, headless: every binding gives
+' the intent or the command it should, a held key acts once, the left
+' button repeats use_tool and builds once per click, a belt is dragged as a
+' line, the right button turns with the mouse from where it was pressed,
+' the shop buys with the digits. The commands it makes are accepted by EKCMD.
+'
+'   cd jdb/endlos && jdBasic tests/test_input.jdb
+
+IMPORT TESTKIT, EKTASK, EKECON, EKCMD, EKINPUT, EKSCRIPT
+
+DIM EPS AS DOUBLE = 1e-12
+DIM t AS MAP = EKSCRIPT.TASK("tests/data/rules.json")
+DIM tune AS MAP = {}
+DIM frame_no AS INTEGER = 0
+DIM got AS MAP = {}
+DIM covered AS MAP = {}
+DIM aim AS MAP = {"hit": TRUE, "x": 0.5, "z": -0.5, "u": 5, "v": 6}
+DIM nohit AS MAP = {"hit": FALSE, "x": 0, "z": 0, "u": -1, "v": -1}
+
+SUB Hold(key$ AS STRING)
+    TAPE.KEY(key$, TRUE)
+ENDSUB
+
+SUB Free(key$ AS STRING)
+    TAPE.KEY(key$, FALSE)
+ENDSUB
+
+' One frame: TAPE hands out what was fed, EKINPUT reads it.
+SUB Frame(at AS MAP)
+    frame_no = frame_no + 1
+    DIM began AS INTEGER = TAPE.FRAME()
+    got = EKINPUT.POLL(frame_no, 0, at)
+ENDSUB
+
+SUB Tap(key$ AS STRING, at AS MAP)
+    Hold(key$)
+    Frame(at)
+    Free(key$)
+ENDSUB
+
+SUB Cover(action$ AS STRING)
+    covered{action$} = TRUE
+ENDSUB
+
+FUNC Cmds() AS ARRAY
+    RETURN got{"commands"}
+ENDFUNC
+
+FUNC Ui(key$ AS STRING) AS VARIANT
+    RETURN got{"ui"}{key$}
+ENDFUNC
+
+FUNC Intent(key$ AS STRING) AS VARIANT
+    RETURN got{"intent"}{key$}
+ENDFUNC
+
+EKCMD.INIT(t, 2)
+EKINPUT.INIT(t)
+tune = EKINPUT.TUNING()
+TAPE.BOT()
+
+' --------------------------------------------------------------- walking
+TESTKIT.SUITE("movement intent")
+Frame(aim)
+TESTKIT.EQ(Intent("forward"), 0, "no key, no movement")
+TESTKIT.EQ(LEN(Cmds()), 0, "no key, no command")
+TESTKIT.EQ(Ui("build_mode"), FALSE, "build mode starts off")
+TESTKIT.EQ(Ui("view"), "worker", "the worker view first")
+TESTKIT.ISTRUE(MAP.EXISTS(got{"ui"}, "part") ANDALSO MAP.EXISTS(got{"ui"}, "rot"), "ui carries part and rot")
+DIM moves AS ARRAY = [["W", "forward", "forward", 1], ["S", "back", "forward", -1], ["D", "right", "strafe", 1], ["A", "left", "strafe", -1]]
+FOR EACH mv IN moves
+    Hold(mv[0])
+    Frame(aim)
+    TESTKIT.EQ(Intent(mv[2]), mv[3], mv[0] + " gives " + mv[2] + " " + STR$(mv[3]))
+    Frame(aim)
+    TESTKIT.EQ(Intent(mv[2]), mv[3], mv[0] + " held keeps moving")
+    Free(mv[0])
+    Frame(aim)
+    TESTKIT.EQ(Intent(mv[2]), 0, mv[0] + " let go stops")
+    Cover(mv[1])
+NEXT mv
+Hold("W")
+Hold("S")
+Frame(aim)
+TESTKIT.EQ(Intent("forward"), 0, "W and S together cancel")
+Free("W")
+Free("S")
+DIM turns AS ARRAY = [["Right", "turn_right", "turn", 1, "turn_speed"], ["Left", "turn_left", "turn", -1, "turn_speed"], ["Up", "tilt_up", "tilt", 1, "tilt_speed"], ["Down", "tilt_down", "tilt", -1, "tilt_speed"]]
+FOR EACH mv IN turns
+    Hold(mv[0])
+    Frame(aim)
+    TESTKIT.NEAR(Intent(mv[2]), mv[3] * tune{mv[4]} * tune{"dt"}, EPS, mv[0] + " turns one frame's worth")
+    Frame(aim)
+    TESTKIT.NEAR(Intent(mv[2]), mv[3] * tune{mv[4]} * tune{"dt"}, EPS, mv[0] + " held turns every frame")
+    Free(mv[0])
+    Frame(aim)
+    TESTKIT.EQ(Intent(mv[2]), 0, mv[0] + " let go stops turning")
+    Cover(mv[1])
+NEXT mv
+Hold("Left Shift")
+Frame(aim)
+TESTKIT.ISTRUE(Intent("run"), "Left Shift runs")
+Frame(aim)
+TESTKIT.ISTRUE(Intent("run"), "Left Shift held keeps running")
+Free("Left Shift")
+Hold("Right Shift")
+Frame(aim)
+TESTKIT.ISTRUE(Intent("run"), "Right Shift runs too")
+Free("Right Shift")
+Frame(aim)
+TESTKIT.ISFALSE(Intent("run"), "no Shift, no running")
+Cover("run")
+Hold("Space")
+Frame(aim)
+TESTKIT.ISTRUE(Intent("jump"), "Space jumps in the frame it goes down")
+Frame(aim)
+TESTKIT.ISFALSE(Intent("jump"), "holding Space jumps once")
+Free("Space")
+Frame(aim)
+Tap("Space", aim)
+TESTKIT.ISTRUE(Intent("jump"), "pressed again, it jumps again")
+Cover("jump")
+
+' --------------------------------------------------------------- the mouse
+TESTKIT.SUITE("turning with the right button")
+TAPE.MOUSE(100, 100)
+TAPE.BUTTON(3, TRUE)
+Frame(aim)
+TESTKIT.EQ(Intent("turn"), 0, "the press itself does not turn (no jump from the mouse's old place)")
+TAPE.MOUSE(130, 90)
+Frame(aim)
+TESTKIT.NEAR(Intent("turn"), 30 * tune{"mouse_turn"}, EPS, "dragging right turns right")
+TESTKIT.NEAR(Intent("tilt"), 10 * tune{"mouse_tilt"}, EPS, "dragging up looks up")
+Frame(aim)
+TESTKIT.EQ(Intent("turn"), 0, "a still mouse does not turn")
+TAPE.MOUSE(110, 120)
+Frame(aim)
+TESTKIT.NEAR(Intent("turn"), -20 * tune{"mouse_turn"}, EPS, "dragging left turns left from the last place")
+TESTKIT.NEAR(Intent("tilt"), -30 * tune{"mouse_tilt"}, EPS, "dragging down looks down")
+TAPE.BUTTON(3, FALSE)
+TAPE.MOUSE(300, 300)
+Frame(aim)
+TESTKIT.EQ(Intent("turn"), 0, "without the button the mouse does not turn")
+TAPE.BUTTON(3, TRUE)
+Frame(aim)
+TESTKIT.EQ(Intent("turn"), 0, "a new press anchors where the mouse is now")
+Hold("Right")
+TAPE.MOUSE(310, 300)
+Frame(aim)
+TESTKIT.NEAR(Intent("turn"), 10 * tune{"mouse_turn"} + tune{"turn_speed"} * tune{"dt"}, EPS, "key and mouse turn add up")
+Free("Right")
+TAPE.BUTTON(3, FALSE)
+Frame(aim)
+
+' ----------------------------------------------------------- tool button
+TESTKIT.SUITE("the tool")
+TAPE.BUTTON(1, TRUE)
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 1, "the left button works the tool")
+TESTKIT.EQ(Cmds()[0]{"cmd"}, "use_tool", "with use_tool")
+TESTKIT.EQ(Cmds()[0]{"x"}, 0.5, "at the aimed x")
+TESTKIT.EQ(Cmds()[0]{"z"}, -0.5, "and z")
+TESTKIT.EQ(Cmds()[0]{"frame"}, frame_no, "in this frame")
+TESTKIT.EQ(Cmds()[0]{"player"}, 0, "for this player")
+TESTKIT.EQ(EKCMD.APPLY(Cmds()[0]), "", "EKCMD accepts it")
+DIM n_tool AS INTEGER = 0
+FOR ino = 1 TO 5
+    Frame(aim)
+    n_tool = n_tool + LEN(Cmds())
+    DIM why$ AS STRING = EKCMD.APPLY(Cmds()[0])
+NEXT ino
+TESTKIT.EQ(n_tool, 5, "held, it works every frame")
+Frame(nohit)
+TESTKIT.EQ(LEN(Cmds()), 0, "aimed at nothing, nothing happens")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 0, "let go, it stops")
+
+' ------------------------------------------------------- toggles and view
+TESTKIT.SUITE("toggles act on the edge")
+Hold("V")
+Frame(aim)
+TESTKIT.EQ(Ui("view"), "tool", "V switches to the tool view")
+FOR ino = 1 TO 4
+    Frame(aim)
+NEXT ino
+TESTKIT.EQ(Ui("view"), "tool", "holding V switches once")
+Free("V")
+Frame(aim)
+Tap("V", aim)
+TESTKIT.EQ(Ui("view"), "worker", "V again switches back")
+Cover("view")
+Hold("B")
+Frame(aim)
+TESTKIT.EQ(Ui("build_mode"), TRUE, "B turns build mode on")
+Frame(aim)
+Frame(aim)
+TESTKIT.EQ(Ui("build_mode"), TRUE, "holding B toggles once")
+Free("B")
+Frame(aim)
+Tap("B", aim)
+TESTKIT.EQ(Ui("build_mode"), FALSE, "B again turns it off")
+Cover("build_mode")
+Hold("R")
+Frame(aim)
+TESTKIT.EQ(Ui("rot"), 1, "R rotates by one step")
+Frame(aim)
+TESTKIT.EQ(Ui("rot"), 1, "holding R rotates once")
+Free("R")
+Frame(aim)
+Tap("R", aim)
+Frame(aim)
+Tap("R", aim)
+Frame(aim)
+TESTKIT.EQ(Ui("rot"), 3, "two more presses give 3")
+Tap("R", aim)
+TESTKIT.EQ(Ui("rot"), 0, "and the fourth wraps to 0")
+Cover("rotate")
+
+' ------------------------------------------------------- parts and build
+TESTKIT.SUITE("parts, building, removing")
+Frame(aim)
+Tap("1", aim)
+TESTKIT.EQ(Ui("part"), "", "a locked part is not selected")
+TESTKIT.EQ(Ui("hint"), "locked: collector", "the hint says why")
+TESTKIT.EQ(Ui("build_mode"), FALSE, "and build mode stays off")
+Frame(aim)
+Tap("9", aim)
+TESTKIT.EQ(Ui("hint"), "no part 9", "a digit beyond the catalog")
+DIM gain AS DOUBLE = EKECON.EARN([200, 0, 0])
+TESTKIT.EQ(EKECON.BUY("up-broom"), "", "unlock: up-broom")
+TESTKIT.EQ(EKECON.BUY("up-collector"), "", "unlock: up-collector")
+Frame(aim)
+Tap("1", aim)
+TESTKIT.EQ(Ui("part"), "collector", "1 selects the first part")
+TESTKIT.EQ(Ui("build_mode"), TRUE, "and turns build mode on")
+TESTKIT.EQ(Ui("hint"), "", "without a hint")
+Cover("slot1")
+TAPE.BUTTON(1, TRUE)
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 1, "a click in build mode builds")
+TESTKIT.EQ(Cmds()[0]{"cmd"}, "build", "a build command")
+TESTKIT.EQ(Cmds()[0]{"part"}, "collector", "of the selected part")
+TESTKIT.EQ(Cmds()[0]{"u"}, 5, "at the aimed cell u")
+TESTKIT.EQ(Cmds()[0]{"v"}, 6, "and v")
+TESTKIT.EQ(Cmds()[0]{"rot"}, 0, "with the rotation")
+TESTKIT.EQ(EKCMD.APPLY(Cmds()[0]), "", "EKCMD builds it")
+DIM n_build AS INTEGER = 0
+FOR ino = 1 TO 4
+    Frame(aim)
+    n_build = n_build + LEN(Cmds())
+NEXT ino
+TESTKIT.EQ(n_build, 0, "holding the button builds nothing more")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+Tap("R", aim)
+Frame(aim)
+TAPE.BUTTON(1, TRUE)
+Frame(nohit)
+TESTKIT.EQ(LEN(Cmds()), 0, "a click at nothing builds nothing")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+TAPE.BUTTON(1, TRUE)
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 2, "v": 2})
+TESTKIT.EQ(Cmds()[0]{"rot"}, 1, "the next click carries the new rotation")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+
+Tap("2", aim)
+TESTKIT.EQ(Ui("part"), "belt", "2 selects the belt")
+Cover("slot2")
+TAPE.BUTTON(1, TRUE)
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 3, "v": 10})
+TESTKIT.EQ(LEN(Cmds()), 0, "a belt is not built on the press")
+TESTKIT.EQARRAY(Ui("drag"), [3, 10, 3, 10], "the drag starts at the pressed cell")
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 5, "v": 11})
+Frame({"hit": FALSE, "x": 0, "z": 0, "u": -1, "v": -1})
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 7, "v": 11})
+TESTKIT.EQARRAY(Ui("drag"), [3, 10, 7, 11], "it follows the aim, skipping frames that hit nothing")
+TAPE.BUTTON(1, FALSE)
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 7, "v": 11})
+TESTKIT.EQ(LEN(Cmds()), 5, "the release builds a line of five belts")
+TESTKIT.EQ(Cmds()[0]{"u"}, 3, "from the pressed cell")
+TESTKIT.EQ(Cmds()[4]{"u"}, 7, "to the released one")
+TESTKIT.EQ(Cmds()[4]{"v"}, 10, "straight along the longer axis")
+TESTKIT.EQ(Cmds()[2]{"rot"}, 0, "flowing towards +u")
+TESTKIT.EQARRAY(Ui("drag"), [], "and the drag is over")
+DIM line_ok AS INTEGER = 0
+FOR EACH cv IN Cmds()
+    IF EKCMD.APPLY(cv) = "" THEN line_ok = line_ok + 1
+NEXT cv
+TESTKIT.EQ(line_ok, 5, "EKCMD builds every piece")
+TESTKIT.EQ(LEN(EKINPUT.BELT_LINE("belt", 7, 4, 7, 1, 0, 0, 1)), 4, "a line towards -v")
+TESTKIT.EQ(EKINPUT.BELT_LINE("belt", 7, 4, 7, 1, 0, 0, 1)[3]{"rot"}, 3, "flows towards -v")
+TESTKIT.EQ(EKINPUT.BELT_LINE("belt", 7, 4, 2, 5, 0, 0, 1)[0]{"rot"}, 2, "a line towards -u flows towards -u")
+TESTKIT.EQ(EKINPUT.BELT_LINE("belt", 7, 4, 8, 9, 0, 0, 1)[0]{"rot"}, 1, "a line towards +v flows towards +v")
+TESTKIT.EQ(EKINPUT.BELT_LINE("belt", 7, 4, 7, 4, 2, 0, 1)[0]{"rot"}, 2, "a single click keeps the chosen rotation")
+TESTKIT.EQ(LEN(EKINPUT.BELT_LINE("belt", 7, 4, 9, 6, 2, 0, 1)), 3, "a diagonal takes the u axis on a tie")
+TAPE.BUTTON(1, TRUE)
+Frame({"hit": TRUE, "x": 0, "z": 0, "u": 3, "v": 14})
+TAPE.BUTTON(1, FALSE)
+Frame({"hit": FALSE, "x": 0, "z": 0, "u": -1, "v": -1})
+TESTKIT.EQ(LEN(Cmds()), 1, "released over nothing, the belt ends at the last aimed cell")
+
+Tap("X", {"hit": TRUE, "x": 0, "z": 0, "u": 5, "v": 10})
+TESTKIT.EQ(LEN(Cmds()), 1, "X in build mode removes")
+TESTKIT.EQ(Cmds()[0]{"cmd"}, "remove", "with remove")
+TESTKIT.EQ(Cmds()[0]{"u"}, 5, "at the aimed cell")
+TESTKIT.EQ(EKCMD.APPLY(Cmds()[0]), "", "EKCMD removes the belt")
+Hold("X")
+Frame(aim)
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 0, "holding X removes once")
+Free("X")
+Frame(aim)
+Tap("X", nohit)
+TESTKIT.EQ(LEN(Cmds()), 0, "X at nothing removes nothing")
+Cover("remove")
+Tap("Escape", aim)
+TESTKIT.EQ(Ui("build_mode"), FALSE, "Escape leaves build mode")
+TESTKIT.EQ(Ui("part"), "belt", "the part stays selected")
+Frame(aim)
+Tap("X", aim)
+TESTKIT.EQ(LEN(Cmds()), 0, "outside build mode X does nothing")
+TAPE.BUTTON(1, TRUE)
+Frame(aim)
+TESTKIT.EQ(Cmds()[0]{"cmd"}, "use_tool", "outside build mode the button is the tool again")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+Tap("B", aim)
+TESTKIT.EQ(Ui("part"), "belt", "B back into build mode keeps the part")
+Frame(aim)
+Tap("B", aim)
+TESTKIT.EQ(Ui("build_mode"), FALSE, "and B leaves it")
+Hold("B")
+Free("B")
+Frame(aim)
+TESTKIT.EQ(Ui("build_mode"), FALSE, "a press and release inside one frame is not seen (keys are sampled per frame)")
+
+' ------------------------------------------------------------------ shop
+TESTKIT.SUITE("the shop")
+Frame(aim)
+Tap("U", aim)
+TESTKIT.EQ(Ui("shop"), TRUE, "U opens the shop")
+TESTKIT.EQARRAY(Ui("upgrades"), ["up-broom", "up-collector", "up-sorter"], "listing the task's upgrades in order")
+Cover("shop")
+Frame(aim)
+Tap("3", aim)
+TESTKIT.EQ(LEN(Cmds()), 1, "a digit in the shop buys")
+TESTKIT.EQ(Cmds()[0]{"cmd"}, "buy", "with buy")
+TESTKIT.EQ(Cmds()[0]{"upgrade"}, "up-sorter", "the n-th upgrade")
+TESTKIT.EQ(Ui("part"), "belt", "and selects no part")
+TESTKIT.EQ(EKCMD.APPLY(Cmds()[0]), "price", "EKCMD refuses it for want of money")
+Cover("slot3")
+FOR nno = 4 TO 9
+    Frame(aim)
+    Tap(STR$(nno), aim)
+    TESTKIT.EQ(Ui("hint"), "no upgrade " + STR$(nno), STR$(nno) + " is beyond the list of three")
+    Cover("slot" + STR$(nno))
+NEXT nno
+Hold("1")
+Frame(aim)
+TESTKIT.EQ(Cmds()[0]{"upgrade"}, "up-broom", "1 buys the first")
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 0, "holding the digit buys once")
+Free("1")
+Frame(aim)
+Tap("7", aim)
+TESTKIT.EQ(Ui("hint"), "no upgrade 7", "a digit beyond the list")
+TAPE.BUTTON(1, TRUE)
+Frame(aim)
+TESTKIT.EQ(LEN(Cmds()), 0, "the left button does nothing in the shop")
+TAPE.BUTTON(1, FALSE)
+Frame(aim)
+Tap("B", aim)
+TESTKIT.EQ(Ui("build_mode"), FALSE, "B does nothing in the shop")
+Frame(aim)
+Hold("W")
+Frame(aim)
+TESTKIT.EQ(Intent("forward"), 1, "walking still works with the shop open")
+Free("W")
+Frame(aim)
+Tap("U", aim)
+TESTKIT.EQ(Ui("shop"), FALSE, "U closes the shop")
+Frame(aim)
+Tap("U", aim)
+Frame(aim)
+Tap("Escape", aim)
+TESTKIT.EQ(Ui("shop"), FALSE, "Escape closes the shop")
+Cover("back_out")
+
+' ----------------------------------------------------- players and tables
+TESTKIT.SUITE("players, translation, bindings")
+DIM keys AS MAP = EKINPUT.READ_DEVICES(){"keys"}
+TESTKIT.EQ(MAP.SIZE(keys), MAP.SIZE(EKINPUT.BINDINGS_TABLE()), "READ_DEVICES reports every action")
+keys{"build_mode"} = TRUE
+DIM other AS MAP = EKINPUT.TRANSLATE(7, 1, {"keys": keys, "use": FALSE, "look": FALSE, "mouse": [0, 0]}, aim)
+TESTKIT.EQ(other{"ui"}{"build_mode"}, TRUE, "player 1 has its own build mode")
+TESTKIT.EQ(EKINPUT.UI(0){"build_mode"}, FALSE, "player 0's is untouched")
+keys{"build_mode"} = FALSE
+keys{"slot2"} = TRUE
+other = EKINPUT.TRANSLATE(8, 1, {"keys": keys, "use": TRUE, "look": FALSE, "mouse": [0, 0]}, {"hit": TRUE, "x": 0, "z": 0, "u": 12, "v": 1})
+TESTKIT.EQ(other{"ui"}{"part"}, "belt", "TRANSLATE takes a synthetic frame")
+TESTKIT.EQARRAY(other{"ui"}{"drag"}, [12, 1, 12, 1], "and starts its own belt drag")
+EKINPUT.REBIND("jump", ["J"])
+Hold("J")
+Frame(aim)
+TESTKIT.ISTRUE(Intent("jump"), "a rebound action listens to its new key")
+Free("J")
+Hold("Space")
+Frame(aim)
+Frame(aim)
+TESTKIT.ISFALSE(Intent("jump"), "and no longer to the old one")
+Free("Space")
+DIM missing$ AS STRING = ""
+FOR EACH action$ IN MAP.KEYS(EKINPUT.BINDINGS_TABLE())
+    IF NOT MAP.EXISTS(covered, action$) THEN missing$ = missing$ + " " + action$
+NEXT action$
+TESTKIT.EQ(missing$, "", "every binding of the table is exercised")
+DIM t0 AS DOUBLE = TICK()
+FOR ino = 1 TO 1000
+    Frame(aim)
+NEXT ino
+PRINT "TAPE.FRAME + EKINPUT.POLL: "; ROUND((TICK() - t0) / 1000, 4); " ms per frame"
+TAPE.STOP()
+
+PRINT TESTKIT.REPORT()

@@ -1,0 +1,15 @@
+{
+  "id": "rules-mini",
+  "title": "Regeltest: Mini",
+  "mode": "clear",
+  "field": {"cells": [4, 4], "cell_size": 0.5, "total": 40, "distribution": "noise", "seed": 3},
+  "materials": [
+    {"id": "dust", "value": 1.0, "color": [190, 180, 160], "share": 0.75},
+    {"id": "pebble", "value": 3.0, "color": [110, 110, 120], "share": 0.25}
+  ],
+  "tool": {"name": "Besen", "radius": 2, "rate": 60, "capacity": 100, "reach": 3},
+  "depots": [{"id": "depot", "position": [3, 0, 0], "size": [2, 2, 2]}],
+  "spawn": [[0, 0]],
+  "parts": [{"id": "belt", "kind": "belt", "price": 1, "footprint": [1, 1], "speed": 1.0}],
+  "prebuilt": [{"part": "belt", "u": 1, "v": 1, "rot": 2}]
+}

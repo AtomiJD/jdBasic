@@ -26,10 +26,11 @@ FUNC MakeTask(total AS DOUBLE, cells AS INTEGER, margin AS DOUBLE, depot AS MAP)
     t{"materials"} = [{"id": "dust", "value": 0.01, "color": [190, 180, 160], "share": 0.9}, {"id": "pebble", "value": 0.05, "color": [110, 110, 120], "share": 0.1}, {"id": "bale", "units": 10, "color": [150, 140, 120], "share": 0}]
     t{"tool"} = {"name": "broom", "radius": 0.5, "rate": 5, "capacity": 50}
     t{"depots"} = [depot]
-    t{"parts"} = [{"id": "collector", "kind": "collector", "price": 150, "footprint": [2, 2], "radius": 2, "rate": 40, "capacity": 20}, {"id": "belt", "kind": "belt", "price": 2, "footprint": [1, 1], "speed": 5, "capacity": 10}, {"id": "fastbelt", "kind": "belt", "price": 5, "footprint": [1, 1], "speed": 10, "capacity": 10}, {"id": "sorter", "kind": "sorter", "price": 400, "footprint": [2, 1], "rate": 60, "filter": "pebble", "unlock": "up-sorter"}, {"id": "press", "kind": "compactor", "price": 900, "footprint": [2, 2], "input": "dust", "output": "bale", "ratio": 10, "rate": 60}]
+    t{"parts"} = [{"id": "collector", "kind": "collector", "price": 150, "footprint": [2, 2], "radius": 2, "rate": 40, "capacity": 20}, {"id": "belt", "kind": "belt", "price": 2, "footprint": [1, 1], "speed": 5, "capacity": 10}, {"id": "fastbelt", "kind": "belt", "price": 5, "footprint": [1, 1], "speed": 10, "capacity": 10}, {"id": "sorter", "kind": "sorter", "price": 400, "footprint": [2, 1], "rate": 60, "filter": "pebble", "unlock": "up-sorter"}, {"id": "slide", "kind": "belt", "price": 2, "footprint": [1, 1], "speed": 5, "capacity": 10, "unlock": "up-sorter"}, {"id": "press", "kind": "compactor", "price": 900, "footprint": [2, 2], "input": "dust", "output": "bale", "ratio": 10, "rate": 60}]
     t{"upgrades"} = [{"id": "up-sorter", "price": 400}, {"id": "up-fast", "price": 10, "sets": {"parts.collector.rate": 80}}]
     TXTWRITER TASK_PATH$, JSON.STRINGIFY$(t)
     DIM r AS MAP = EKTASK.LOAD(TASK_PATH$)
+    IF NOT r{"ok"} THEN THROW "test task refused: " + r{"error"}
     RETURN r{"task"}
 ENDFUNC
 
@@ -103,6 +104,18 @@ FUNC StrandCells$() AS STRING
     RETURN out$
 ENDFUNC
 
+' Every strand as cells and ring, sorted: equal for equal strands whatever their order.
+FUNC StrandSet$() AS STRING
+    DIM ss AS ARRAY = EKBUILD.STRANDS()
+    DIM keys AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ss) - 1
+        keys = APPEND(keys, JSON.STRINGIFY$(ss[k]{"cells"}) + STR$(ss[k]{"ring"}))
+    NEXT k
+    IF LEN(keys) = 0 THEN RETURN ""
+    RETURN JOIN(SORT(keys), ";")
+ENDFUNC
+
 FUNC Station(id AS INTEGER) AS MAP
     DIM every AS ARRAY = EKFAB.STATIONS()
     DIM k AS INTEGER = 0
@@ -130,6 +143,7 @@ TESTKIT.SUITE("grid")
 Setup(0)
 TESTKIT.EQARRAY(EKBUILD.ORIGIN(), [-10, -10], "the grid starts margin metres before the field")
 TESTKIT.EQARRAY(EKBUILD.SIZE(), [20, 20], "8 m of field plus 2 x 6 m margin")
+TESTKIT.EQARRAY(APPEND(EKBUILD.ORIGIN(), EKBUILD.SIZE()), EKTASK.BUILD_GRID(task), "the grid is EKTASK.BUILD_GRID")
 TESTKIT.EQARRAY(EKBUILD.CELL_AT(-10, -10), [0, 0], "the lowest corner is cell 0, 0")
 TESTKIT.EQARRAY(EKBUILD.CELL_AT(9.999, 9.999), [19, 19], "the highest cell")
 TESTKIT.EQARRAY(EKBUILD.CELL_AT(10, 0), [-1, -1], "x = 10 is outside")
@@ -215,11 +229,17 @@ TESTKIT.SUITE("refusals")
 Setup(0)
 TESTKIT.EQ(EKBUILD.CHECK("belt", 3, 3, 0), "money", "no money: money")
 TESTKIT.EQ(EKBUILD.CHECK("nonsense", 3, 3, 0), "unknown", "a part not in the catalog: unknown")
+TESTKIT.EQ(EKBUILD.CHECK("sorter", 3, 3, 0), "locked", "locked before money")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("slide", 2, 2, 2, 5), "locked", "a locked line: locked before money")
 before$ = Snap$()
 TESTKIT.EQ(EKBUILD.BUILD("belt", 3, 3, 0), -1, "a build without money is refused")
 TESTKIT.EQ(Snap$(), before$, "and changes nothing, bit for bit")
 Setup(100000)
 TESTKIT.EQ(EKBUILD.CHECK("sorter", 3, 3, 0), "locked", "a locked part: locked")
+TESTKIT.EQ(EKBUILD.CHECK("sorter", 19, 19, 0), "outside", "outside before locked")
+TESTKIT.EQ(EKBUILD.CHECK("sorter", 16, 5, 0), "depot", "depot before locked")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("slide", 2, 2, 2, 30), "outside", "a locked line leaving the grid: outside")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("slide", 15, 6, 19, 6), "depot", "a locked line over the depot: depot")
 TESTKIT.EQ(EKBUILD.CHECK("collector", 19, 19, 0), "outside", "a footprint over the edge: outside")
 TESTKIT.EQ(EKBUILD.CHECK("belt", -1, 0, 0), "outside", "a cell before the grid: outside")
 TESTKIT.EQ(EKBUILD.CHECK("collector", 16, 4, 0), "depot", "a footprint touching the depot: depot")
@@ -228,11 +248,15 @@ TESTKIT.EQ(EKBUILD.CHECK("belt", 19, 19, 3), "", "and so is the far corner")
 pid = EKBUILD.BUILD("collector", 8, 8, 0)
 TESTKIT.EQ(EKBUILD.CHECK("belt", 9, 9, 0), "occupied", "a cell of a built part: occupied")
 TESTKIT.EQ(EKBUILD.CHECK("press", 7, 7, 0), "occupied", "an overlapping footprint: occupied")
+TESTKIT.EQ(EKBUILD.CHECK("sorter", 8, 8, 0), "occupied", "occupied before locked")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("slide", 9, 5, 9, 12), "occupied", "a locked line across a part: occupied")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 9, 5, 9, 25), "outside", "a line across a part that leaves the grid: outside")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 5, 8, 18, 8), "depot", "a line across a part into the depot: depot")
 before$ = Snap$()
 DIM bad AS ARRAY = [EKBUILD.BUILD("belt", 9, 9, 0), EKBUILD.BUILD("press", 7, 7, 1), EKBUILD.BUILD("sorter", 3, 3, 0), EKBUILD.BUILD("collector", 19, 19, 0), EKBUILD.BUILD("collector", 16, 4, 2), EKBUILD.BUILD("nonsense", 3, 3, 0)]
 TESTKIT.EQ(MAX(bad), -1, "every one of those builds is refused")
-TESTKIT.EQ(LEN(EKBUILD.BUILD_LINE("belt", 2, 2, 4, 4)), 0, "a diagonal line is refused")
-TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 2, 2, 4, 4), "line", "with the reason line")
+TESTKIT.EQ(LEN(EKBUILD.BUILD_LINE("belt", 2, 2, 4, 4, "w")), 0, "a line with an unknown first leg is refused")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 2, 2, 4, 4, "w"), "line", "with the reason line")
 TESTKIT.EQ(LEN(EKBUILD.BUILD_LINE("belt", 2, 9, 12, 9)), 0, "a line across the collector is refused whole")
 TESTKIT.EQ(EKBUILD.CHECK_LINE("press", 2, 2, 4, 2), "line", "a line of a part larger than a cell is refused")
 r = EKBUILD.REMOVE(3, 3)
@@ -367,6 +391,109 @@ other = EKBUILD.BUILD("belt", 10, 8, 2)
 TESTKIT.EQ(LEN(EKFAB.LINKS()), 0, "and one pointing at its front too")
 
 ' -------------------------------------------------------------------------
+TESTKIT.SUITE("L-shaped belt lines")
+Setup(10000)
+DIM m_l AS DOUBLE = EKECON.MONEY()
+ids = EKBUILD.BUILD_LINE("belt", 2, 3, 6, 8)
+TESTKIT.EQ(LEN(ids), 10, "an L from (2, 3) to (6, 8): 4 cells along u, the corner, 5 along v")
+TESTKIT.NEAR(m_l - EKECON.MONEY(), 20, 0.000000001, "priced as a whole: 10 belts at 2")
+TESTKIT.EQ(EKBUILD.PART_AT(6, 3) >= 0, TRUE, "the corner is (6, 3) when the first leg runs along u")
+TESTKIT.EQ(EKBUILD.PART_AT(2, 8), -1, "and not (2, 8)")
+TESTKIT.EQ(LEN(EKBUILD.STRANDS()), 1, "both legs form one strand")
+TESTKIT.EQ(StrandAt(2, 3), StrandAt(6, 8), "from the tail to the head")
+TESTKIT.EQARRAY(EKBUILD.STRANDS()[0]{"cells"}[9], [6, 8], "whose head is the end point")
+ids = EKBUILD.BUILD_LINE("belt", 10, 3, 14, 8, "v")
+TESTKIT.EQ(LEN(ids), 10, "first leg along v: 10 cells again")
+TESTKIT.ISTRUE(EKBUILD.PART_AT(10, 8) >= 0 ANDALSO EKBUILD.PART_AT(14, 3) < 0, "with the corner at (10, 8)")
+TESTKIT.EQ(LEN(EKBUILD.STRANDS()), 2, "a second strand")
+Setup(10000)
+pid = EKBUILD.BUILD("belt", 4, 17, 0)
+before$ = Snap$()
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 2, 12, 6, 17, "v"), "occupied", "a part on the second leg: occupied")
+TESTKIT.EQ(LEN(EKBUILD.BUILD_LINE("belt", 2, 12, 6, 17, "v")), 0, "and the whole L is refused")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 2, 12, 6, 17), "", "the other way round it is free")
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 12, 2, 25, 4), "outside", "an L whose second leg leaves the grid: outside")
+TESTKIT.EQ(Snap$(), before$, "refused Ls leave every snapshot bit-identical")
+Setup(19.99)
+TESTKIT.EQ(EKBUILD.CHECK_LINE("belt", 2, 3, 6, 8), "money", "10 belts for 19.99: money")
+Setup(20)
+TESTKIT.EQ(LEN(EKBUILD.BUILD_LINE("belt", 2, 3, 6, 8)), 10, "for 20 it stands")
+' Goods go round the corner.
+Setup(100000)
+pid = EKBUILD.BUILD("collector", 8, 8, 0)
+ids = EKBUILD.BUILD_LINE("belt", 10, 8, 15, 14)
+TESTKIT.ISTRUE(HasLink(StationOf(pid), "out", StrandAt(10, 8), 0) = 1, "the collector feeds the L")
+Run(60 * 20)
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(StrandAt(15, 14)){"seg"}[LEN(ids) - 1]) > 0, "the load reaches the head after the corner")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("restrand around the change matches a whole rebuild")
+Setup(10000000)
+pid = EKBUILD.BUILD("collector", 8, 8, 0)
+DIM orng AS INTEGER = RNG.NEW(1545)
+DIM ou AS INTEGER = 0
+DIM ov AS INTEGER = 0
+DIM step_no AS INTEGER = 0
+DIM same AS INTEGER = 0
+DIM before_all$ AS STRING = ""
+DIM loads0 AS ARRAY = []
+DIM built AS INTEGER = 0
+DIM removed AS INTEGER = 0
+FOR step_no = 1 TO 80
+    ou = RNG.INT(orng, 6, 16)
+    ov = RNG.INT(orng, 4, 16)
+    IF EKBUILD.PART_AT(ou, ov) >= 0 ANDALSO EKBUILD.PART_AT(ou, ov) <> pid THEN
+        r = EKBUILD.REMOVE(ou, ov)
+        removed = removed + 1
+    ELSEIF EKBUILD.PART_AT(ou, ov) < 0 THEN
+        k = EKBUILD.BUILD("belt", ou, ov, RNG.INT(orng, 0, 3))
+        IF k >= 0 THEN built = built + 1
+    ENDIF
+    Run(20)
+    before_all$ = StrandSet$() + "#" + STR$(LEN(EKFAB.LINKS()))
+    loads0 = EKFAB.TOTAL()
+    EKBUILD.RESTRAND()
+    IF StrandSet$() + "#" + STR$(LEN(EKFAB.LINKS())) = before_all$ ANDALSO SUM(ABS(EKFAB.TOTAL() - loads0)) <= 0.000000001 THEN same = same + 1
+NEXT step_no
+PRINT "  restrand oracle: "; built; " builds, "; removed; " removes, "; LEN(EKBUILD.STRANDS()); " strands at the end"
+TESTKIT.EQ(same, 80, "after each of 80 seeded builds and removes the strands, links and loads equal a whole rebuild")
+TESTKIT.ISTRUE(built > 20 ANDALSO removed > 5, "the sequence both builds and removes")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("phase continuity when strands merge")
+Setup(100000)
+pid = EKBUILD.BUILD("collector", 8, 8, 0)
+ids = EKBUILD.BUILD_LINE("belt", 10, 8, 13, 8)
+Run(7)
+ids = EKBUILD.BUILD_LINE("belt", 15, 8, 16, 8)
+Run(60)
+DIM ph_a AS DOUBLE = EKFAB.BELT_STATE(StrandAt(10, 8)){"phase"}
+DIM ph_b AS DOUBLE = EKFAB.BELT_STATE(StrandAt(15, 8)){"phase"}
+DIM seg_a AS ARRAY = EKFAB.BELT_STATE(StrandAt(10, 8)){"seg"}
+DIM all0 AS DOUBLE = Everything()
+TESTKIT.ISTRUE(ABS(ph_a - ph_b) > 0.1, "the two strands run out of phase")
+TESTKIT.ISTRUE(SUM(seg_a) > 0, "the first carries load")
+pid = EKBUILD.BUILD("belt", 14, 8, 0)
+TESTKIT.EQ(StrandAt(10, 8), StrandAt(16, 8), "the gap joins them into one strand")
+TESTKIT.NEAR(EKFAB.BELT_STATE(StrandAt(10, 8)){"phase"}, ph_a, 0, "which keeps the phase of the loaded one")
+TESTKIT.EQARRAY(TAKE(4, EKFAB.BELT_STATE(StrandAt(10, 8)){"seg"}), seg_a, "and its rows, cell by cell")
+TESTKIT.NEAR(Everything(), all0, 0.000000001, "nothing is lost in the merge")
+Setup(100000)
+pid = EKBUILD.BUILD("collector", 8, 8, 0)
+ids = EKBUILD.BUILD_LINE("belt", 10, 9, 13, 9)
+Run(7)
+ids = EKBUILD.BUILD_LINE("belt", 10, 4, 10, 7)
+Run(60)
+ph_a = EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}
+ph_b = EKFAB.BELT_STATE(StrandAt(10, 9)){"phase"}
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(StrandAt(10, 4)){"seg"}) = 0 ANDALSO SUM(EKFAB.BELT_STATE(StrandAt(10, 9)){"seg"}) > 0, "an empty strand upstream, a loaded one downstream")
+pid = EKBUILD.BUILD("belt", 10, 8, 1)
+TESTKIT.EQ(StrandAt(10, 4), StrandAt(13, 9), "joined through a corner")
+TESTKIT.NEAR(EKFAB.BELT_STATE(StrandAt(10, 4)){"phase"}, ph_b, 0, "the merged strand runs in the phase of the loaded, downstream one")
+TESTKIT.ISTRUE(ABS(ph_a - ph_b) > 0.1, "not in the phase of the empty one")
+
+
+' -------------------------------------------------------------------------
 TESTKIT.SUITE("links and rebuilding")
 Setup(10000)
 pid = EKBUILD.BUILD("collector", 8, 8, 0)
@@ -478,6 +605,7 @@ TESTKIT.SUITE("measurement: 200 belt segments and 10 machines")
 ' Five lanes over a 32 m field: collector -> 20 belts -> press -> 20 belts
 ' -> a depot along the east edge.
 SetupWith(MakeTask(200000, 128, 14, {"id": "depot", "position": [29, 0, 0], "size": [2, 2, 60]}), 10000000)
+TESTKIT.EQARRAY(APPEND(EKBUILD.ORIGIN(), EKBUILD.SIZE()), EKTASK.BUILD_GRID(task), "the large grid matches EKTASK.BUILD_GRID")
 DIM t0 AS DOUBLE = TICK()
 DIM lane AS INTEGER = 0
 DIM v0 AS INTEGER = 0
@@ -516,5 +644,68 @@ goods_ms = (TICK() - goods_ms) / 100
 PRINT "  measured: build "; build_ms; " ms for 70 parts; ADVANCE mean "; total_ms / 600; " ms, worst "; worst; " ms; GOODS "; goods_ms; " ms for "; LEN(rows); " items; bales paid "; paid_sum[2]
 TESTKIT.ISTRUE(paid_sum[2] > 0, "the lanes deliver")
 TESTKIT.ISTRUE(total_ms / 600 < 8, "ADVANCE stays inside one frame's 8 ms on average")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("fill mode on check-b")
+DIM rb AS MAP = EKTASK.LOAD("tasks/check-b.json")
+TESTKIT.ISTRUE(rb{"ok"}, "check-b loads")
+SetupWith(rb{"task"}, 0)
+TESTKIT.EQARRAY(APPEND(EKBUILD.ORIGIN(), EKBUILD.SIZE()), EKTASK.BUILD_GRID(task), "the check-b grid is EKTASK.BUILD_GRID")
+DIM yard_u AS INTEGER = 0
+DIM yard_v AS INTEGER = 0
+DIM g0 AS ARRAY = EKBUILD.ORIGIN()
+cells = EKBUILD.CELL_AT(-10, 0)
+yard_v = cells[1]
+yard_u = cells[0]
+DO WHILE EKBUILD.DEPOT_AT(yard_u + 1, yard_v) >= 0
+    yard_u = yard_u + 1
+LOOP
+' The spreader's best spot east of the yard: the most target under its circle.
+DIM fd AS ARRAY = EKFIELD.DIMS()
+DIM tgt AS ARRAY = EKFIELD.TARGET()
+DIM cx AS ARRAY = EKFIELD.CELL_CENTER(0, 0)
+DIM cs_b AS DOUBLE = task{"field"}{"cell_size"}
+DIM xs AS ARRAY = cx[0] + IOTA(fd[0], 0) * cs_b
+DIM zs AS ARRAY = cx[1] + IOTA(fd[1], 0) * cs_b
+DIM best_k AS INTEGER = -1
+DIM best_t AS DOUBLE = 0
+DIM under AS DOUBLE = 0
+DIM sx AS DOUBLE = 0
+DIM sz AS DOUBLE = g0[1] + yard_v + 1
+FOR k = 2 TO 12
+    sx = g0[0] + yard_u + k + 1
+    under = SUM(tgt * (OUTER((xs - sx) * (xs - sx), (zs - sz) * (zs - sz), "+") <= 2.25))
+    IF under > best_t THEN
+        best_t = under
+        best_k = k
+    ENDIF
+NEXT k
+TESTKIT.ISTRUE(best_k > 0, "a spot with target under the spreader")
+ids = []
+FOR k = 1 TO best_k - 1
+    ids = APPEND(ids, EKBUILD.BUILD_FREE("chute", yard_u + k, yard_v, 0))
+NEXT k
+DIM sp AS INTEGER = EKBUILD.BUILD_FREE("spreader", yard_u + best_k, yard_v, 0)
+TESTKIT.ISTRUE(MIN(ids) >= 0 ANDALSO sp >= 0, "the chutes and the spreader stand, free of money and unlocks")
+TESTKIT.EQ(HasLink(StationOf(ids[0]), "out", StationOf(sp), 0), 1, "the chute feeds the spreader")
+DIM p0 AS DOUBLE = EKFIELD.PROGRESS()
+DIM stock0 AS DOUBLE = EKFIELD.SNAPSHOT(){"stock"}[0]
+DIM led AS MAP = {}
+DIM drift AS DOUBLE = 0
+DIM worst_drift AS DOUBLE = 0
+FOR k = 1 TO 1800
+    r = OneTick()
+    led = EKFIELD.LEDGER()
+    drift = ABS(led{"field"} + DOT(EKFAB.TOTAL(), units) - led{"issued"})
+    IF drift > worst_drift THEN worst_drift = drift
+NEXT k
+PRINT "  fill: progress "; p0; " -> "; EKFIELD.PROGRESS(); ", field "; led{"field"}; ", issued "; led{"issued"}; ", paid "; led{"paid"}; ", worst drift "; worst_drift
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > p0, "progress rises while the factory spreads")
+TESTKIT.ISTRUE(worst_drift <= 0.000000001 * led{"issued"} + 0.000000001, "every tick: field + factory loads - issued = 0")
+TESTKIT.NEAR(led{"paid"}, led{"field"}, 0.000000001 * led{"field"} + 0.000000001, "what lies in the field is what was paid: paid on placement")
+TESTKIT.NEAR(DOT(paid_sum, units), led{"paid"}, 0.000000001 * led{"paid"} + 0.000000001, "ADVANCE reports every paid unit")
+TESTKIT.ISTRUE(EKECON.MONEY() > 0, "the spreading earns money")
+TESTKIT.NEAR(EKFIELD.SNAPSHOT(){"stock"}[0], stock0 - (led{"issued"} - DOT(Station(EKFAB.DEPOTS()[1]){"buf"}, units)), 0.000001, "the yard's stock falls by what it handed out")
+
 
 PRINT TESTKIT.REPORT()

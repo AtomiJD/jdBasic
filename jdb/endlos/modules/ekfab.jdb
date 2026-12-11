@@ -2,7 +2,7 @@
 ' per unit.
 '
 '   EKFAB.INIT(task)                     depots of the task become stations 0..k-1
-'   DIM id AS INTEGER = EKFAB.ADD_STATION({"kind": "sorter", "part": "sorter", "x": 2.5, "z": 1.0, "rot": 0, "w": 2, "d": 1, "rate": 60, "filter": "pebble"})
+'   DIM id AS INTEGER = EKFAB.ADD_STATION({"kind": "sorter", "part": "sorter", "x": 2.5, "z": 1.0, "rot": 0, "w": 2, "d": 1, "rate": 60, "filter": material_id$})
 '   EKFAB.SET_LINKS([[from_id, "out", to_id], [from_id, "side", to_id, segment]])
 '   DIM r AS MAP = EKFAB.ADVANCE(dt)     {"paid": units per material at depots, "moved": units}
 '   DIM rows AS ARRAY = EKFAB.GOODS()    [n, 5]: x, y, z, material index, size
@@ -15,6 +15,9 @@
 '              rate (10) field units per second on "buf"; port "out" pushes
 '              "buf" on. WORK decides the direction, so the same station
 '              gathers in clear mode and spreads what it is fed in fill mode.
+'              WORK runs under the carrier "st<id>"; in fill mode the station
+'              then settles that carrier with no room, so what it placed is
+'              paid at once (into ADVANCE's result) and nothing is issued.
 '   sorter     "in", "out", "side" (capacity 20 each). Moves up to rate (20)
 '              units per second from "in": the filter material to "side",
 '              everything else to "out". Each stream is limited only by the
@@ -51,6 +54,10 @@ IMPORT EKFIELD
 DIM EPS AS DOUBLE = 0.000000000001
 DIM BELT_Y AS DOUBLE = 0.32
 DIM MACHINE_Y AS DOUBLE = 0.9
+DIM ITEM_BASE AS DOUBLE = 0.12
+DIM ITEM_TIER AS DOUBLE = 0.05
+DIM ITEM_GROW AS DOUBLE = 0.25
+DIM ITEM_MAX AS DOUBLE = 0.6
 
 DIM nm AS INTEGER = 0
 DIM units AS ARRAY = []
@@ -65,6 +72,10 @@ DIM paid_now AS ARRAY = []
 DIM moved_now AS DOUBLE = 0
 ' A collector whose last WORK moved nothing, at this field version and with
 ' this buffer, would move nothing again: a cache, never part of the state.
+DIM fill_mode AS INTEGER = 0
+DIM mat_tier AS ARRAY = []
+DIM run_order AS ARRAY = []
+DIM run_seen AS MAP = {}
 DIM stall_ver AS MAP = {}
 DIM stall_buf AS MAP = {}
 
@@ -136,12 +147,18 @@ EXPORT SUB INIT(t AS MAP)
         mat_ids = APPEND(mat_ids, t{"materials"}[k]{"id"})
     NEXT k
     units = EKFIELD.UNITS()
+    mat_tier = ZEROS([nm])
+    FOR k = 0 TO nm - 1
+        mat_tier[k] = t{"materials"}[k]{"tier"} ?? 0
+    NEXT k
     tier_bonus = 1.5
+    fill_mode = IIF(t{"mode"} = "fill", 1, 0)
     IF MAP.EXISTS(t, "economy") THEN tier_bonus = t{"economy"}{"tier_bonus"} ?? 1.5
     sts = {}
     stall_ver = {}
     stall_buf = {}
     order = []
+    run_order = []
     links = []
     next_id = 0
     depot_ids = []
@@ -192,6 +209,7 @@ EXPORT FUNC ADD_STATION(st AS MAP) AS INTEGER
     ENDIF
     sts{Key$(next_id)} = s
     order = APPEND(order, next_id)
+    run_order = APPEND(run_order, next_id)
     next_id = next_id + 1
     RETURN next_id - 1
 ENDFUNC
@@ -219,6 +237,8 @@ EXPORT FUNC REMOVE_STATION(id AS INTEGER) AS ARRAY
     IF s{"kind"} = "depot" THEN RETURN Empty()
     DIM h AS ARRAY = Held(s)
     MAP.DELETE(sts, Key$(id))
+    IF MAP.EXISTS(stall_ver, Key$(id)) THEN MAP.DELETE(stall_ver, Key$(id))
+    IF MAP.EXISTS(stall_buf, Key$(id)) THEN MAP.DELETE(stall_buf, Key$(id))
     order = FILTER(LAMBDA USE(id) i -> i <> id, order)
     DIM kept AS ARRAY = []
     DIM k AS INTEGER = 0
@@ -252,6 +272,33 @@ EXPORT SUB SET_LINKS(new_links AS ARRAY)
             links = APPEND(links, [[lk[0], port$, lk[2], at]])
         ENDIF
     NEXT k
+    OrderRun()
+ENDSUB
+
+' The order ADVANCE runs the stations in: every station after the ones it
+' hands to (by id where links form a cycle), so a belt has shifted before
+' it is handed a row and moves each row once per shift.
+SUB OrderRun()
+    run_order = []
+    run_seen = {}
+    DIM id AS INTEGER = 0
+    FOR EACH id IN order
+        Visit(id)
+    NEXT id
+ENDSUB
+
+SUB Visit(id AS INTEGER)
+    IF MAP.EXISTS(run_seen, Key$(id)) THEN RETURN
+    run_seen{Key$(id)} = TRUE
+    DIM s AS MAP = sts{Key$(id)}
+    DIM tg AS ARRAY = []
+    FOR EACH tg IN s{"outs"}{"out"}
+        Visit(tg[0])
+    NEXT tg
+    FOR EACH tg IN s{"outs"}{"side"}
+        Visit(tg[0])
+    NEXT tg
+    run_order = APPEND(run_order, id)
 ENDSUB
 
 EXPORT FUNC LINKS() AS ARRAY
@@ -289,8 +336,22 @@ SUB Accept(id AS INTEGER, at AS INTEGER, ld AS ARRAY)
     ENDIF
 ENDSUB
 
-' Hands the load in buffer key$ to the targets of port$, in link order;
-' each takes what it has room for. Answers the units that left.
+' Index into the targets of port$ where this tick's round starts.
+FUNC Turn(s AS MAP, port$ AS STRING) AS INTEGER
+    DIM n AS INTEGER = LEN(s{"outs"}{port$})
+    IF n = 0 THEN RETURN 0
+    RETURN (s{"rr_" + port$} ?? 0) MOD n
+ENDFUNC
+
+' The next target begins the next round.
+SUB NextTurn(s AS MAP, port$ AS STRING)
+    DIM n AS INTEGER = LEN(s{"outs"}{port$})
+    IF n > 0 THEN s{"rr_" + port$} = (Turn(s, port$) + 1) MOD n
+ENDSUB
+
+' Hands the load in buffer key$ to the targets of port$, round-robin: the
+' round starts one target further each tick something left, and each
+' target takes what it has room for. Answers the units that left.
 FUNC HandOn(s AS MAP, port$ AS STRING, key$ AS STRING) AS DOUBLE
     DIM targets AS ARRAY = s{"outs"}{port$}
     IF LEN(targets) = 0 THEN RETURN 0
@@ -300,10 +361,13 @@ FUNC HandOn(s AS MAP, port$ AS STRING, key$ AS STRING) AS DOUBLE
     DIM have AS DOUBLE = 0
     DIM amt AS DOUBLE = 0
     DIM part AS ARRAY = []
+    DIM start AS INTEGER = Turn(s, port$)
+    DIM tg AS ARRAY = []
     FOR k = 0 TO LEN(targets) - 1
         have = SUM(src)
         IF have <= EPS THEN EXITFOR
-        amt = MIN([have, Room(targets[k][0], targets[k][1])])
+        tg = targets[(start + k) MOD LEN(targets)]
+        amt = MIN([have, Room(tg[0], tg[1])])
         IF amt > EPS THEN
             IF amt >= have - EPS THEN
                 part = src + 0
@@ -312,11 +376,12 @@ FUNC HandOn(s AS MAP, port$ AS STRING, key$ AS STRING) AS DOUBLE
                 part = src * (amt / have)
                 src = src - part
             ENDIF
-            Accept(targets[k][0], targets[k][1], part)
+            Accept(tg[0], tg[1], part)
             gone = gone + SUM(part)
         ENDIF
     NEXT k
     s{key$} = src
+    IF gone > EPS THEN NextTurn(s, port$)
     RETURN gone
 ENDFUNC
 
@@ -331,7 +396,13 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
         moved_now = moved_now + HandOn(s, "out", "buf")
         RETURN
     ENDIF
-    DIM after AS ARRAY = EKFIELD.WORK(s{"x"}, s{"z"}, s{"radius"}, budget, before, s{"cap"})
+    DIM carrier$ AS STRING = "st" + sk$
+    DIM after AS ARRAY = EKFIELD.WORK(s{"x"}, s{"z"}, s{"radius"}, budget, before, s{"cap"}, carrier$)
+    DIM r AS MAP
+    IF fill_mode = 1 THEN
+        r = EKFIELD.SETTLE_FOR(carrier$, after, SUM(after))
+        paid_now = paid_now + r{"paid"}
+    ENDIF
     DIM done AS DOUBLE = ABS(DOT(after - before, units))
     IF done = 0 THEN
         stall_ver{sk$} = EKFIELD.VERSION()
@@ -449,10 +520,34 @@ FUNC Moves(fill AS ARRAY, head_free AS INTEGER) AS ARRAY
     RETURN mv
 ENDFUNC
 
-FUNC HeadRoom(s AS MAP) AS DOUBLE
+' The target a belt's head row goes to: in round-robin order the first
+' with room for the whole row, else the one whose turn it is.
+FUNC HeadPick(s AS MAP) AS INTEGER
     DIM targets AS ARRAY = s{"outs"}{"out"}
-    IF LEN(targets) = 0 THEN RETURN 0
-    RETURN Room(targets[0][0], targets[0][1])
+    DIM n AS INTEGER = LEN(targets)
+    IF n = 0 THEN RETURN -1
+    DIM sg AS ARRAY = s{"seg"}
+    DIM head AS DOUBLE = SUM(sg[LEN(sg) - 1])
+    DIM start AS INTEGER = Turn(s, "out")
+    DIM k AS INTEGER = 0
+    DIM tg AS ARRAY = []
+    FOR k = 0 TO n - 1
+        tg = targets[(start + k) MOD n]
+        IF Room(tg[0], tg[1]) >= head - EPS THEN RETURN (start + k) MOD n
+    NEXT k
+    RETURN start
+ENDFUNC
+
+FUNC HeadTarget(s AS MAP) AS ARRAY
+    DIM pick AS INTEGER = HeadPick(s)
+    IF pick < 0 THEN RETURN []
+    RETURN s{"outs"}{"out"}[pick]
+ENDFUNC
+
+FUNC HeadRoom(s AS MAP) AS DOUBLE
+    DIM tg AS ARRAY = HeadTarget(s)
+    IF LEN(tg) = 0 THEN RETURN 0
+    RETURN Room(tg[0], tg[1])
 ENDFUNC
 
 SUB ShiftBelt(s AS MAP)
@@ -468,13 +563,14 @@ SUB ShiftBelt(s AS MAP)
     DIM free AS INTEGER = 0
     s{"blocked"} = 0
     IF head > EPS THEN
+        DIM pick AS INTEGER = HeadPick(s)
+        DIM tg AS ARRAY = HeadTarget(s)
         DIM room AS DOUBLE = HeadRoom(s)
-        DIM tg AS ARRAY = []
-        IF LEN(s{"outs"}{"out"}) > 0 THEN tg = s{"outs"}{"out"}[0]
         IF room >= head - EPS ANDALSO LEN(tg) > 0 THEN
             Accept(tg[0], tg[1], sg[n - 1] + 0)
             sg[n - 1] = Empty()
             free = 1
+            s{"rr_out"} = (pick + 1) MOD LEN(s{"outs"}{"out"})
             moved_now = moved_now + head
         ELSEIF room > EPS ANDALSO LEN(tg) > 0 THEN
             DIM part AS ARRAY = sg[n - 1] * (room / head)
@@ -511,7 +607,7 @@ EXPORT FUNC ADVANCE(dt AS DOUBLE) AS MAP
     DIM kind$ AS STRING = ""
     paid_now = Empty()
     moved_now = 0
-    FOR EACH id IN order
+    FOR EACH id IN run_order
         s = sts{Key$(id)}
         kind$ = s{"kind"}
         IF kind$ = "belt" THEN
@@ -536,6 +632,20 @@ EXPORT FUNC TOTAL() AS ARRAY
         h = h + Held(sts{Key$(id)})
     NEXT id
     RETURN h
+ENDFUNC
+
+' Edge of the drawn item for amt units of material k in a store of cap: it
+' grows with the cube root of the field units, from a base raised per tier,
+' so one compacted item reads larger than a full row of what it was made from.
+FUNC ItemSize(amt AS ARRAY, k AS INTEGER, cap AS DOUBLE) AS ARRAY
+    RETURN CLAMP(ITEM_BASE + ITEM_TIER * mat_tier[k] + ITEM_GROW * (amt * units[k] / MAX([cap, EPS])) ^ (1 / 3), ITEM_BASE, ITEM_MAX)
+ENDFUNC
+
+' The same for one amount per material, materials ks.
+FUNC ItemSizes(amt AS ARRAY, ks AS ARRAY, cap AS DOUBLE) AS ARRAY
+    DIM tiers AS ARRAY = mat_tier[ks]
+    DIM us AS ARRAY = units[ks]
+    RETURN CLAMP(ITEM_BASE + ITEM_TIER * tiers + ITEM_GROW * (amt * us / MAX([cap, EPS])) ^ (1 / 3), ITEM_BASE, ITEM_MAX)
 ENDFUNC
 
 ' Item rows of one belt: one per segment and material present, moved along
@@ -580,7 +690,7 @@ FUNC BeltGoods(s AS MAP) AS ARRAY
         IF cnt > 0 THEN
             pick = TAKE(cnt, GRADE(IIF(amt > EPS, 0, 1)))
             lat = (k - (nm - 1) / 2) * 0.12
-            rows = APPEND(rows, FLATTEN(TRANSPOSE(STACK(0, gx[pick] - dz[pick] * lat, ZEROS([cnt]) + BELT_Y, gz[pick] + dx[pick] * lat, ZEROS([cnt]) + k, CLAMP(0.16 + 0.3 * (amt[pick] / MAX([s{"cap"}, EPS])) ^ (1 / 3), 0.16, 0.5)))))
+            rows = APPEND(rows, FLATTEN(TRANSPOSE(STACK(0, gx[pick] - dz[pick] * lat, ZEROS([cnt]) + BELT_Y, gz[pick] + dx[pick] * lat, ZEROS([cnt]) + k, ItemSize(amt[pick], k, s{"cap"})))))
         ENDIF
     NEXT k
     RETURN rows
@@ -599,7 +709,7 @@ FUNC BufferGoods(s AS MAP, ld AS ARRAY, along AS DOUBLE, across AS DOUBLE) AS AR
     DIM pick AS ARRAY = TAKE(cnt, GRADE(IIF(ld > EPS, 0, 1)))
     DIM lat AS ARRAY = (IOTA(cnt, 0) - (cnt - 1) / 2) * 0.3
     DIM cap AS DOUBLE = MAX([s{"cap"}, EPS])
-    RETURN FLATTEN(TRANSPOSE(STACK(0, cx - fz * lat, ZEROS([cnt]) + MACHINE_Y, cz + fx * lat, pick + 0, CLAMP(0.16 + 0.3 * (ld[pick] / cap) ^ (1 / 3), 0.16, 0.5))))
+    RETURN FLATTEN(TRANSPOSE(STACK(0, cx - fz * lat, ZEROS([cnt]) + MACHINE_Y, cz + fx * lat, pick + 0, ItemSizes(ld[pick], pick, cap))))
 ENDFUNC
 
 EXPORT FUNC GOODS() AS ARRAY
@@ -691,17 +801,19 @@ EXPORT FUNC SNAPSHOT() AS MAP
     FOR EACH id IN order
         kept_st = APPEND(kept_st, sts{Key$(id)})
     NEXT id
-    RETURN Copy({"next": next_id, "links": links, "depots": depot_ids, "stations": kept_st})
+    RETURN Copy({"fill": fill_mode, "next": next_id, "links": links, "depots": depot_ids, "stations": kept_st})
 ENDFUNC
 
 EXPORT SUB RESTORE(snap AS MAP)
     DIM c AS MAP = Copy(snap)
+    fill_mode = c{"fill"} ?? 0
     DIM k AS INTEGER = 0
     DIM s AS MAP = {}
     sts = {}
     stall_ver = {}
     stall_buf = {}
     order = []
+    run_order = []
     FOR k = 0 TO LEN(c{"stations"}) - 1
         s = c{"stations"}[k]
         IF s{"kind"} = "belt" THEN

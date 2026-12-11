@@ -21,9 +21,11 @@ FUNC MakeTask(mode$ AS STRING, total AS DOUBLE, cells AS INTEGER) AS MAP
     t{"materials"} = [{"id": "dust", "value": 0.01, "color": [190, 180, 160], "share": 0.9}, {"id": "pebble", "value": 0.05, "color": [110, 110, 120], "share": 0.1}, {"id": "bale", "units": 10, "color": [150, 140, 120], "share": 0}, {"id": "block", "units": 50, "color": [90, 80, 70], "share": 0}]
     t{"tool"} = {"name": "broom", "radius": 0.5, "rate": 5, "capacity": 50}
     t{"depots"} = [{"id": "depot", "position": [-8, 0, 8], "size": [3, 2, 3]}]
+    t{"build"} = {"margin": 12}
     t{"parts"} = [{"id": "press", "kind": "compactor", "price": 900, "footprint": [2, 2], "input": "dust", "output": "bale", "ratio": 10, "rate": 60}, {"id": "brick", "kind": "compactor", "price": 2000, "footprint": [2, 2], "input": "bale", "output": "block", "ratio": 5, "rate": 10, "bonus": 2.0}]
     TXTWRITER TASK_PATH$, JSON.STRINGIFY$(t)
     DIM r AS MAP = EKTASK.LOAD(TASK_PATH$)
+    IF NOT r{"ok"} THEN THROW "test task refused: " + r{"error"}
     RETURN r{"task"}
 ENDFUNC
 
@@ -416,6 +418,47 @@ TESTKIT.EQARRAY(SegOf(bl)[1], [5, 0, 0, 0], "the rest stays on the head")
 TESTKIT.EQ(Station(bl){"blocked"}, 1, "the belt is blocked")
 
 ' -------------------------------------------------------------------------
+TESTKIT.SUITE("round-robin to several targets")
+Setup("clear", 200000, 16)
+DIM rr_c AS INTEGER = Machine("collector", 0, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM rr_a AS INTEGER = Belt(2, 0, 1, 0, 30, 1, 10)
+DIM rr_b AS INTEGER = Belt(2, 2, 1, 0, 30, 1, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_a, 0], [rr_c, "out", rr_b, 0]])
+Run(120)
+DIM in_a AS DOUBLE = SUM(EKFAB.BELT_STATE(rr_a){"seg"})
+DIM in_b AS DOUBLE = SUM(EKFAB.BELT_STATE(rr_b){"seg"})
+PRINT "  round-robin, machine: "; in_a; " / "; in_b
+TESTKIT.ISTRUE(in_a > 0 ANDALSO in_b > 0, "a machine with two links feeds both")
+TESTKIT.ISTRUE(ABS(in_a - in_b) <= 30 * DT + 0.000000001, "in turns: they differ by at most one tick's work")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing is lost on the way")
+Setup("clear", 200000, 16)
+rr_c = Machine("collector", 0, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM rr_h AS INTEGER = Belt(2, 0, 1, 0, 3, 2, 10)
+rr_a = Belt(5, 0, 1, 0, 40, 1, 10)
+rr_b = Belt(5, 2, 1, 0, 40, 1, 10)
+DIM rr_x AS INTEGER = Belt(5, 4, 1, 0, 40, 1, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_h, 0], [rr_h, "out", rr_a, 0], [rr_h, "out", rr_b, 0], [rr_h, "out", rr_x, 0]])
+Run(600)
+DIM rows_in AS ARRAY = [SUM(EKFAB.BELT_STATE(rr_a){"seg"}), SUM(EKFAB.BELT_STATE(rr_b){"seg"}), SUM(EKFAB.BELT_STATE(rr_x){"seg"})]
+PRINT "  round-robin, belt head: "; rows_in[0]; " / "; rows_in[1]; " / "; rows_in[2]
+TESTKIT.ISTRUE(MIN(rows_in) > 0, "a belt head with three links feeds all three")
+TESTKIT.ISTRUE(MAX(rows_in) - MIN(rows_in) <= 10 + 0.000000001, "whole rows in turns: they differ by at most one row")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "and nothing is lost")
+DIM rr_snap$ AS STRING = JSON.STRINGIFY$(EKFAB.SNAPSHOT())
+TESTKIT.ISTRUE(INSTR(rr_snap$, CHR$(34) + "rr_out" + CHR$(34)) >= 0, "whose turn it is is part of the snapshot")
+' A full target is skipped; the row goes to the next one with room.
+Setup("clear", 200000, 16)
+rr_c = Machine("collector", 0, 0, {"radius": 1.5, "rate": 10, "capacity": 20})
+rr_h = Belt(2, 0, 1, 0, 3, 2, 10)
+rr_a = Belt(5, 0, 1, 0, 1, 1, 10)
+rr_b = Belt(5, 2, 1, 0, 60, 3, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_h, 0], [rr_h, "out", rr_a, 0], [rr_h, "out", rr_b, 0]])
+Run(900)
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_a){"seg"}) > 9, "the dead-end target fills up to the last row that fits")
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_b){"seg"}) > 20, "the other keeps taking whole rows")
+TESTKIT.EQ(Station(rr_h){"blocked"}, 0, "so the head never jams")
+
+' -------------------------------------------------------------------------
 TESTKIT.SUITE("goods for drawing")
 Setup("clear", 200000, 16)
 col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
@@ -442,6 +485,48 @@ NEXT k
 TESTKIT.EQ(smooth, 1, "the leading item moves by speed * dt per tick, never back")
 Setup("clear", 200000, 16)
 TESTKIT.EQ(LEN(EKFAB.GOODS()), 0, "an empty factory draws nothing")
+' Sizes follow field units and tier: a row of dust, one bale, one block.
+Setup("clear", 200000, 16)
+DIM gb AS INTEGER = Belt(0, 0, 1, 0, 3, 1, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = gb THEN sl[k]{"seg"} = [[9, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+NEXT k
+EKFAB.RESTORE(st0)
+rows = EKFAB.GOODS()
+DIM size_of AS ARRAY = [0, 0, 0, 0]
+FOR k = 0 TO LEN(rows) - 1
+    size_of[rows[k][3]] = rows[k][4]
+NEXT k
+PRINT "  item sizes: dust row "; size_of[0]; ", bale "; size_of[2]; ", block "; size_of[3]
+TESTKIT.ISTRUE(size_of[0] < size_of[2] ANDALSO size_of[2] < size_of[3], "one bale draws larger than nine dust, one block larger than a bale")
+' One bale across a belt-to-belt hand-over: no jump, never back.
+Setup("clear", 200000, 16)
+DIM gb1 AS INTEGER = Belt(0, 0, 1, 0, 3, 1, 10)
+DIM gb2 AS INTEGER = Belt(3, 0, 1, 0, 3, 1, 10)
+EKFAB.SET_LINKS([[gb1, "out", gb2, 0]])
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = gb1 THEN sl[k]{"seg"}[0] = [0, 0, 1, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+DIM bale_x AS DOUBLE = 0
+DIM prev_x AS DOUBLE = -1
+DIM jumps AS INTEGER = 0
+FOR j = 1 TO 280
+    probe = OneTick()
+    rows = EKFAB.GOODS()
+    FOR k = 0 TO LEN(rows) - 1
+        IF rows[k][3] = 2 THEN bale_x = rows[k][0]
+    NEXT k
+    IF prev_x >= 0 ANDALSO (bale_x - prev_x > DT + 0.000001 OR bale_x < prev_x - 0.000001) THEN jumps = jumps + 1
+    prev_x = bale_x
+NEXT j
+PRINT "  bale at x "; bale_x; " after 280 ticks, "; jumps; " jumps"
+TESTKIT.ISTRUE(bale_x > 3.5, "the bale crosses onto the second belt")
+TESTKIT.EQ(jumps, 0, "and moves by speed * dt each tick across the hand-over")
 
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("remove, snapshot, determinism")

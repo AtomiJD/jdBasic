@@ -1,0 +1,110 @@
+' ekscript.jdb - scripted runs shared by test_cmd, test_save and the save
+' child process: a fixed command list with every command kind for the
+' task tests/data/rules.json (two players), and the frame loop that
+' plays such a list into EKCMD.
+'
+'   EKCMD.INIT(EKSCRIPT.TASK("tests/data/rules.json"), 2)
+'   DIM refused AS ARRAY = EKSCRIPT.RUN(EKSCRIPT.SCRIPT(), 1, EKSCRIPT.LAST())
+
+EXPORT MODULE EKSCRIPT
+IMPORT EKTASK, EKCMD
+
+DIM LAST_FRAME AS INTEGER = 580
+DIM plan AS ARRAY = []
+
+EXPORT FUNC TASK(path$ AS STRING) AS MAP
+    DIM r AS MAP = EKTASK.LOAD(path$)
+    IF NOT r{"ok"} THEN THROW "EKSCRIPT.TASK: " + r{"error"}
+    RETURN r{"task"}
+ENDFUNC
+
+EXPORT FUNC LAST() AS INTEGER
+    RETURN LAST_FRAME
+ENDFUNC
+
+SUB Add(c AS MAP)
+    plan = APPEND(plan, [c])
+ENDSUB
+
+SUB Walk(p AS INTEGER, f AS INTEGER, x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE)
+    Add({"cmd": "walk", "player": p, "frame": f, "pos": [x, 0, z], "yaw": yaw, "pitch": -0.1})
+ENDSUB
+
+SUB Work(p AS INTEGER, f AS INTEGER, x AS DOUBLE, z AS DOUBLE)
+    Add({"cmd": "use_tool", "player": p, "frame": f, "x": x, "z": z})
+ENDSUB
+
+EXPORT FUNC SCRIPT() AS ARRAY
+    DIM f AS INTEGER
+    plan = []
+    FOR f = 1 TO 40
+        Work(0, f, -1 + (f MOD 20) * 0.1, 0.5 - (f MOD 7) * 0.15)
+        IF f <= 30 THEN Work(1, f, 1.5 + (f MOD 5) * 0.2, -1)
+    NEXT f
+    Walk(0, 41, 6, 0.4, 0.5)
+    Add({"cmd": "deliver", "player": 0, "frame": 42, "depot": "depot"})
+    Add({"cmd": "buy", "player": 0, "frame": 43, "upgrade": "up-broom"})
+    Walk(0, 44, 0, 0, 1.0)
+    FOR f = 45 TO 84
+        Work(0, f, -2 + (f MOD 30) * 0.1, -1 + (f MOD 9) * 0.2)
+    NEXT f
+    Walk(1, 60, 0, -7, 3.1)
+    Add({"cmd": "deliver", "player": 1, "frame": 61, "depot": "north"})
+    Add({"cmd": "buy", "player": 0, "frame": 500, "upgrade": "up-collector"})
+    Add({"cmd": "build", "player": 0, "frame": 501, "part": "belt", "u": 3, "v": 3, "rot": 0})
+    Add({"cmd": "build", "player": 0, "frame": 502, "part": "belt", "u": 4, "v": 3, "rot": 0})
+    Add({"cmd": "build", "player": 0, "frame": 503, "part": "collector", "u": 12, "v": 12, "rot": 1})
+    Add({"cmd": "remove", "player": 0, "frame": 510, "u": 3, "v": 3})
+    Add({"cmd": "remove", "player": 0, "frame": 511, "u": 9, "v": 9})
+    Walk(0, 520, 6, 0, 0.2)
+    Add({"cmd": "deliver", "player": 0, "frame": 521, "depot": "depot"})
+    Walk(1, 525, 1, -1, 0)
+    FOR f = 526 TO 550
+        Work(1, f, 0.5 + (f MOD 4) * 0.3, -1.5 + (f MOD 6) * 0.2)
+    NEXT f
+    RETURN ByFrame(plan)
+ENDFUNC
+
+' Orders commands by frame, keeping the written order within a frame.
+EXPORT FUNC BY_FRAME(cmds AS ARRAY) AS ARRAY
+    RETURN ByFrame(cmds)
+ENDFUNC
+
+FUNC ByFrame(cmds AS ARRAY) AS ARRAY
+    DIM k AS INTEGER
+    DIM i AS VARIANT
+    DIM n AS INTEGER = LEN(cmds)
+    IF n = 0 THEN RETURN []
+    DIM keys AS ARRAY = IOTA(n, 0) * 0
+    FOR k = 0 TO n - 1
+        keys[k] = cmds[k]{"frame"} * n + k
+    NEXT k
+    DIM sorted AS ARRAY = []
+    FOR EACH i IN GRADE(keys)
+        sorted = APPEND(sorted, [cmds[i]])
+    NEXT i
+    RETURN sorted
+ENDFUNC
+
+' Plays the commands whose frame lies in [first, upto] and ticks every frame
+' of that range; answers the refusals as "frame: reason" texts.
+EXPORT FUNC RUN(cmds AS ARRAY, first AS INTEGER, upto AS INTEGER) AS ARRAY
+    DIM f AS INTEGER
+    DIM refused AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = LEN(cmds)
+    DO WHILE k < n
+        IF cmds[k]{"frame"} >= first THEN EXITDO
+        k = k + 1
+    LOOP
+    FOR f = first TO upto
+        DO WHILE k < n
+            IF cmds[k]{"frame"} > f THEN EXITDO
+            DIM why$ AS STRING = EKCMD.APPLY(cmds[k])
+            IF why$ <> "" THEN refused = APPEND(refused, STR$(f) + " " + cmds[k]{"cmd"} + ": " + why$)
+            k = k + 1
+        LOOP
+        EKCMD.TICK(f)
+    NEXT f
+    RETURN refused
+ENDFUNC

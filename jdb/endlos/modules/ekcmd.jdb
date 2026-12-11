@@ -1,0 +1,624 @@
+' ekcmd.jdb - the command layer: the only place that changes the state of a
+' world. Every change is a command map with a player index and a frame;
+' APPLY checks it completely before anything moves, so a refused command
+' leaves every SNAPSHOT as it was, and an accepted one is logged. The log
+' and the task are enough to build the same world again (REPLAY).
+'
+'   EKCMD.INIT(task, 1)                    ' prebuilt parts come in as system builds
+'   why$ = EKCMD.APPLY({"cmd": "use_tool", "player": 0, "frame": f, "x": 1.2, "z": -0.4})
+'   EKCMD.TICK(f)                          ' after the commands of frame f
+'   PRINT EKCMD.WORLD_HASH()               ' equal worlds, equal hashes
+'   PRINT EKCMD.EVENT_TEXT$(EKCMD.EVENTS(f)[0])   ' "Abgeliefert: 37 Staub (+0,37)"
+'
+' Commands: walk, use_tool, deliver, buy, build, remove (CONTRACT.md "EKCMD").
+' Frame order: the commands of frame f, then TICK(f). A command for frame f
+' first ends the frames before it (TICK(f - 1)), so every command is carried
+' out right after the tick of the frame before its own, live and in a replay
+' alike; a command for a frame that is already ticked is refused.
+'
+' Checkpoints: every CHECKPOINTS() frames (default 600, 0 = never) TICK keeps
+' a copy of STATE() and empties the log, which from then on holds only the
+' commands after the checkpoint. A save is the checkpoint plus that tail.
+' With CHECKPOINTS(0) the log holds every command since INIT (REPLAY).
+
+EXPORT MODULE EKCMD
+IMPORT EKTASK, EKFIELD, EKECON, EKFAB, EKBUILD
+
+DIM DT AS DOUBLE = 1 / 60
+DIM FINISH_AT AS DOUBLE = 1 - 1e-9
+DIM KEEP_EVENTS AS INTEGER = 200
+DIM INCOME_EVERY AS INTEGER = 60
+DIM MAX_AHEAD AS INTEGER = 3600
+DIM COMMANDS AS ARRAY = ["walk", "use_tool", "deliver", "buy", "build", "remove"]
+
+' Player texts. {name} is filled from the event's data; reasons are looked
+' up by their key, the part of a refusal before ": " (or "requires").
+DIM TEXTS AS MAP = { _
+    "delivered": "Abgeliefert: {load} (+{gain})", _
+    "bought": "Gekauft: {upgrade}", _
+    "built": "Gebaut: {part}", _
+    "removed": "Abgebaut: {part}", _
+    "income": "Die Fabrik hat {gain} verdient", _
+    "complete": "Aufgabe erledigt!", _
+    "refused": "{reason}"}
+DIM REASONS AS MAP = { _
+    "money": "Zu wenig Geld", _
+    "price": "Zu wenig Geld", _
+    "locked": "Noch nicht freigeschaltet", _
+    "occupied": "Der Platz ist belegt", _
+    "outside": "Außerhalb der Baufläche", _
+    "depot": "Hier steht eine Annahme", _
+    "unknown": "Gibt es nicht", _
+    "owned": "Schon gekauft", _
+    "requires": "Erst {arg} kaufen", _
+    "inventory full": "Die Ladung ist voll", _
+    "nothing to work here": "Hier gibt es nichts zu tun", _
+    "not in depot zone": "Zu weit weg von: {arg}", _
+    "out of reach": "Zu weit weg", _
+    "nothing to remove": "Hier steht nichts", _
+    "finished": "Die Aufgabe ist schon erledigt", _
+    "unknown depot": "Diese Annahme gibt es nicht", _
+    "unknown upgrade": "Dieses Upgrade gibt es nicht", _
+    "unknown part": "Dieses Teil gibt es nicht", _
+    "build failed": "Bauen ging nicht"}
+DIM OTHER_REASON$ AS STRING = "Geht nicht: {arg}"
+
+DIM task AS MAP = {}
+DIM n_players AS INTEGER = 0
+DIM poses AS ARRAY = []
+DIM ticked AS INTEGER = 0
+DIM last_frame AS INTEGER = 0
+DIM done AS INTEGER = FALSE
+DIM done_frame AS INTEGER = -1
+DIM journal AS ARRAY = []
+DIM in_init AS INTEGER = FALSE
+DIM prebuilt_errors AS ARRAY = []
+DIM field_seen AS INTEGER = -1
+DIM news AS ARRAY = []
+DIM income AS DOUBLE = 0
+DIM mat_ids AS ARRAY = []
+DIM cp_every AS INTEGER = 600
+DIM cp_frame AS INTEGER = -1
+DIM cp_state AS MAP = {}
+
+FUNC IsNumber(v AS VARIANT) AS INTEGER
+    IF NOT ISNUM(v) THEN RETURN FALSE
+    RETURN v = v ANDALSO ABS(v) < 1e300
+ENDFUNC
+
+FUNC IsWhole(v AS VARIANT) AS INTEGER
+    IF NOT IsNumber(v) THEN RETURN FALSE
+    RETURN v = INT(v) ANDALSO ABS(v) < 9007199254740992
+ENDFUNC
+
+FUNC Copy(v AS VARIANT) AS VARIANT
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+' "" when the field is there and of the kind; else the precise reason.
+FUNC Field$(c AS MAP, key$ AS STRING, kind$ AS STRING)
+    DIM v AS VARIANT = c{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN "missing field: " + key$
+    DIM ok AS INTEGER = FALSE
+    SWITCH kind$
+        CASE "string"
+            ok = ISSTR(v)
+        CASE "integer"
+            ok = IsWhole(v)
+        CASE "number"
+            ok = IsNumber(v)
+        CASE "point"
+            IF ISARR(v) THEN ok = LEN(v) = 3
+            IF ok THEN ok = IsNumber(v[0]) ANDALSO IsNumber(v[1]) ANDALSO IsNumber(v[2])
+    ENDSWITCH
+    IF ok THEN RETURN ""
+    IF kind$ = "point" THEN RETURN "wrong type: " + key$ + " must be [x, y, z]"
+    RETURN "wrong type: " + key$ + " must be " + IIF(kind$ = "integer", "an ", "a ") + kind$
+ENDFUNC
+
+FUNC Fields$(c AS MAP, keys AS ARRAY, kinds AS ARRAY)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(keys) - 1
+        DIM why$ AS STRING = Field$(c, keys[k], kinds[k])
+        IF why$ <> "" THEN RETURN why$
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC Num$(v AS DOUBLE)
+    RETURN STR$(ROUND(v, 2))
+ENDFUNC
+
+' A number the German way: "1.234,50" for (1234.5, 2), "-3" for (-3, 0).
+FUNC DeNum$(v AS DOUBLE, decimals AS INTEGER)
+    DIM scale AS DOUBLE = 10 ^ decimals
+    DIM n AS DOUBLE = ROUND(ABS(v) * scale)
+    DIM whole AS DOUBLE = INT(n / scale)
+    DIM digits$ AS STRING = STR$(whole)
+    DIM grouped$ AS STRING = ""
+    DO WHILE LEN(digits$) > 3
+        grouped$ = "." + RIGHT$(digits$, 3) + grouped$
+        digits$ = LEFT$(digits$, LEN(digits$) - 3)
+    LOOP
+    grouped$ = digits$ + grouped$
+    IF decimals > 0 THEN grouped$ = grouped$ + "," + RIGHT$(STR$(scale + (n - whole * scale)), decimals)
+    IF v < 0 ANDALSO n > 0 THEN grouped$ = "-" + grouped$
+    RETURN grouped$
+ENDFUNC
+
+FUNC LoadText$(cargo AS ARRAY)
+    DIM k AS INTEGER
+    DIM bits AS ARRAY = []
+    FOR k = 0 TO LEN(cargo) - 1
+        IF cargo[k] > 0 THEN bits = APPEND(bits, STR$(ROUND(cargo[k])) + " " + mat_ids[k])
+    NEXT k
+    IF LEN(bits) = 0 THEN RETURN "nothing"
+    RETURN JOIN(bits, ", ")
+ENDFUNC
+
+SUB Note(frame AS INTEGER, player AS INTEGER, kind$ AS STRING, text$ AS STRING, data AS MAP)
+    news = APPEND(news, {"frame": frame, "player": player, "kind": kind$, "text": text$, "data": data})
+    IF LEN(news) > KEEP_EVENTS THEN news = DROP(LEN(news) - KEEP_EVENTS, news)
+ENDSUB
+
+FUNC ById(items AS ARRAY, id$ AS STRING) AS MAP
+    DIM it AS VARIANT
+    FOR EACH it IN items
+        IF it{"id"} = id$ THEN RETURN it
+    NEXT it
+    RETURN {}
+ENDFUNC
+
+FUNC DepotOf(id$ AS STRING) AS MAP
+    RETURN ById(task{"depots"}, id$)
+ENDFUNC
+
+SUB CheckFinished(frame AS INTEGER)
+    IF done THEN EXITSUB
+    DIM ver AS INTEGER = EKFIELD.VERSION()
+    IF ver = field_seen THEN EXITSUB
+    field_seen = ver
+    IF EKFIELD.PROGRESS() >= FINISH_AT THEN
+        done = TRUE
+        done_frame = frame
+        Note(frame, -1, "complete", "task complete", {"progress": EKFIELD.PROGRESS()})
+    ENDIF
+ENDSUB
+
+' Shape of the command, who sends it and when. A command that passes may
+' end the frames before its own (APPLY), so these checks never look at the
+' world beyond the clock.
+FUNC Head$(c AS MAP)
+    DIM why$ AS STRING = Field$(c, "cmd", "string")
+    IF why$ <> "" THEN RETURN why$
+    DIM cmd$ AS STRING = c{"cmd"}
+    IF FIND_IN_ARRAY(COMMANDS, cmd$) < 0 THEN RETURN "unknown cmd: " + cmd$
+    why$ = Fields$(c, ["player", "frame"], ["integer", "integer"])
+    IF why$ <> "" THEN RETURN why$
+    DIM p AS INTEGER = c{"player"}
+    DIM f AS INTEGER = c{"frame"}
+    IF p = -1 THEN
+        IF NOT in_init ORELSE cmd$ <> "build" THEN RETURN "system player -1 only builds prebuilt parts"
+    ELSEIF p < 0 ORELSE p >= n_players THEN
+        RETURN "player out of range: " + STR$(p)
+    ENDIF
+    IF f < 0 THEN RETURN "frame out of range: " + STR$(f)
+    IF f < last_frame THEN RETURN "frame going backwards: " + STR$(f) + " < " + STR$(last_frame)
+    IF NOT in_init ANDALSO f <= ticked THEN RETURN "frame already ticked: " + STR$(f) + " <= " + STR$(ticked)
+    IF f - 1 - ticked > MAX_AHEAD THEN RETURN "frame too far ahead: " + STR$(f) + " > " + STR$(ticked + 1 + MAX_AHEAD)
+    RETURN ""
+ENDFUNC
+
+' What the command asks for, against the world as it is now.
+FUNC Body$(c AS MAP)
+    DIM why$ AS STRING = ""
+    DIM p AS INTEGER = c{"player"}
+    IF done THEN RETURN "finished"
+    SWITCH c{"cmd"}
+        CASE "walk"
+            RETURN Fields$(c, ["pos", "yaw", "pitch"], ["point", "number", "number"])
+        CASE "use_tool"
+            why$ = Fields$(c, ["x", "z"], ["number", "number"])
+            IF why$ <> "" THEN RETURN why$
+            DIM at AS ARRAY = poses[p]{"pos"}
+            DIM reach AS DOUBLE = EKECON.TOOL(p){"reach"} ?? (task{"tool"}{"reach"} ?? 3)
+            DIM dist AS DOUBLE = SQR((c{"x"} - at[0]) ^ 2 + (c{"z"} - at[2]) ^ 2)
+            IF dist > reach THEN RETURN "out of reach: " + Num$(dist) + " m > " + Num$(reach) + " m"
+        CASE "deliver"
+            why$ = Field$(c, "depot", "string")
+            IF why$ <> "" THEN RETURN why$
+            DIM d AS MAP = DepotOf(c{"depot"})
+            IF MAP.SIZE(d) = 0 THEN RETURN "unknown depot: " + c{"depot"}
+            DIM me AS ARRAY = poses[p]{"pos"}
+            IF ABS(me[0] - d{"position"}[0]) > d{"size"}[0] / 2 ORELSE ABS(me[2] - d{"position"}[2]) > d{"size"}[2] / 2 THEN RETURN "not in depot zone: " + c{"depot"}
+        CASE "buy"
+            why$ = Field$(c, "upgrade", "string")
+            IF why$ <> "" THEN RETURN why$
+            IF MAP.SIZE(EKTASK.UPGRADE(task, c{"upgrade"})) = 0 THEN RETURN "unknown upgrade: " + c{"upgrade"}
+        CASE "build"
+            why$ = Fields$(c, ["part", "u", "v", "rot"], ["string", "integer", "integer", "integer"])
+            IF why$ <> "" THEN RETURN why$
+            IF MAP.SIZE(EKTASK.PART(task, c{"part"})) = 0 THEN RETURN "unknown part: " + c{"part"}
+            IF c{"rot"} < 0 ORELSE c{"rot"} > 3 THEN RETURN "rot out of range: " + STR$(c{"rot"})
+            IF NOT in_init THEN RETURN EKBUILD.CHECK(c{"part"}, c{"u"}, c{"v"}, c{"rot"})
+        CASE "remove"
+            why$ = Fields$(c, ["u", "v"], ["integer", "integer"])
+            IF why$ <> "" THEN RETURN why$
+            IF EKBUILD.PART_AT(c{"u"}, c{"v"}) < 0 THEN RETURN "nothing to remove"
+    ENDSWITCH
+    RETURN ""
+ENDFUNC
+
+' The logged form of a command: only the fields of its kind, numbers as
+' numbers, a fresh copy that no caller can change afterwards.
+FUNC Clean(c AS MAP) AS MAP
+    DIM out AS MAP = {"cmd": c{"cmd"}, "player": INT(c{"player"}), "frame": INT(c{"frame"})}
+    SWITCH c{"cmd"}
+        CASE "walk"
+            out{"pos"} = [c{"pos"}[0] * 1.0, c{"pos"}[1] * 1.0, c{"pos"}[2] * 1.0]
+            out{"yaw"} = c{"yaw"} * 1.0
+            out{"pitch"} = c{"pitch"} * 1.0
+        CASE "use_tool"
+            out{"x"} = c{"x"} * 1.0
+            out{"z"} = c{"z"} * 1.0
+        CASE "deliver"
+            out{"depot"} = c{"depot"}
+        CASE "buy"
+            out{"upgrade"} = c{"upgrade"}
+        CASE "build"
+            out{"part"} = c{"part"}
+            out{"u"} = INT(c{"u"})
+            out{"v"} = INT(c{"v"})
+            out{"rot"} = INT(c{"rot"})
+        CASE "remove"
+            out{"u"} = INT(c{"u"})
+            out{"v"} = INT(c{"v"})
+    ENDSWITCH
+    RETURN out
+ENDFUNC
+
+' Carries out a command that passed Head$ and Body$. What the callee may
+' still refuse is refused before it changes anything.
+FUNC Carry$(c AS MAP)
+    DIM p AS INTEGER = c{"player"}
+    DIM f AS INTEGER = c{"frame"}
+    DIM carrier$ AS STRING = "p" + STR$(p)
+    SWITCH c{"cmd"}
+        CASE "walk"
+            poses[p] = {"pos": c{"pos"} + 0.0, "yaw": c{"yaw"} * 1.0, "pitch": c{"pitch"} * 1.0}
+        CASE "use_tool"
+            DIM kit AS MAP = EKECON.TOOL(p)
+            DIM held AS ARRAY = EKECON.INVENTORY(p)
+            DIM ver AS INTEGER = EKFIELD.VERSION()
+            DIM fresh AS ARRAY = EKFIELD.WORK(c{"x"}, c{"z"}, kit{"radius"}, kit{"rate"} * DT, held, kit{"capacity"}, carrier$)
+            IF EKFIELD.VERSION() = ver ANDALSO ALL(fresh = held) THEN
+                IF SUM(held) >= kit{"capacity"} THEN RETURN "inventory full"
+                RETURN "nothing to work here"
+            ENDIF
+            EKECON.SET_INVENTORY(p, fresh)
+        CASE "deliver"
+            DIM cap AS DOUBLE = EKECON.TOOL(p){"capacity"}
+            DIM r AS MAP = EKFIELD.SETTLE_FOR(carrier$, EKECON.INVENTORY(p), cap, c{"depot"})
+            EKECON.SET_INVENTORY(p, r{"load"})
+            DIM paid AS ARRAY = r{"paid"}
+            IF SUM(paid) > 0 THEN
+                DIM gain AS DOUBLE = EKECON.EARN(paid)
+                Note(f, p, "delivered", "delivered " + LoadText$(paid) + " (+" + Num$(gain) + ")", {"depot": c{"depot"}, "paid": paid, "gain": gain})
+            ENDIF
+        CASE "buy"
+            DIM why$ AS STRING = EKECON.BUY(c{"upgrade"})
+            IF why$ <> "" THEN RETURN why$
+            EKBUILD.REFRESH()
+            Note(f, p, "bought", "upgrade bought: " + c{"upgrade"}, {"upgrade": c{"upgrade"}})
+        CASE "build"
+            DIM id AS INTEGER = -1
+            IF in_init THEN
+                id = EKBUILD.BUILD_FREE(c{"part"}, c{"u"}, c{"v"}, c{"rot"})
+            ELSE
+                id = EKBUILD.BUILD(c{"part"}, c{"u"}, c{"v"}, c{"rot"})
+            ENDIF
+            IF id < 0 THEN RETURN "build failed"
+            IF NOT in_init THEN Note(f, p, "built", "built " + c{"part"}, {"part": c{"part"}, "u": c{"u"}, "v": c{"v"}, "rot": c{"rot"}})
+        CASE "remove"
+            DIM rm AS MAP = EKBUILD.REMOVE(c{"u"}, c{"v"})
+            IF NOT rm{"ok"} THEN RETURN "nothing to remove"
+            DIM back AS ARRAY = rm{"load"} + 0.0
+            DIM inv AS ARRAY = EKECON.INVENTORY(p)
+            DIM room AS DOUBLE = MAX([EKECON.TOOL(p){"capacity"} - SUM(inv), 0])
+            DIM carried AS ARRAY = back + 0.0
+            IF SUM(back) > room THEN carried = back * (room / SUM(back))
+            EKECON.SET_INVENTORY(p, inv + carried)
+            IF SUM(back - carried) > 0 THEN EKFIELD.SPILL(rm{"x"}, rm{"z"}, back - carried)
+            Note(f, p, "removed", "removed " + rm{"part"}, {"part": rm{"part"}, "u": c{"u"}, "v": c{"v"}, "load": back, "refund": rm{"refund"}})
+    ENDSWITCH
+    RETURN ""
+ENDFUNC
+
+SUB TakeCheckpoint()
+    IF cp_every <= 0 THEN EXITSUB
+    cp_state = STATE()
+    cp_frame = ticked
+    journal = []
+ENDSUB
+
+EXPORT SUB INIT(t AS MAP, players AS INTEGER)
+    DIM m AS VARIANT
+    DIM p AS INTEGER
+    DIM pb AS VARIANT
+    task = t
+    n_players = MAX([players, 1])
+    DIM spots AS ARRAY = t{"spawn"} ?? EKTASK.SPAWN(t)
+    IF LEN(spots) < n_players THEN THROW "EKCMD: the task has spawn points for " + STR$(LEN(spots)) + " players, not " + STR$(n_players)
+    EKFIELD.INIT(t)
+    EKECON.INIT(t, n_players)
+    EKFAB.INIT(t)
+    EKBUILD.INIT(t)
+    mat_ids = []
+    FOR EACH m IN t{"materials"}
+        mat_ids = APPEND(mat_ids, m{"id"})
+    NEXT m
+    poses = []
+    FOR p = 0 TO n_players - 1
+        poses = APPEND(poses, [{"pos": [spots[p][0] * 1.0, 0.0, spots[p][1] * 1.0], "yaw": 0.0, "pitch": 0.0}])
+    NEXT p
+    ticked = 0
+    last_frame = 0
+    done = FALSE
+    done_frame = -1
+    journal = []
+    news = []
+    income = 0
+    cp_frame = -1
+    cp_state = {}
+    field_seen = EKFIELD.VERSION()
+    prebuilt_errors = []
+    in_init = TRUE
+    FOR EACH pb IN t{"prebuilt"} ?? []
+        DIM why$ AS STRING = APPLY({"cmd": "build", "player": -1, "frame": 0, "part": pb{"part"} ?? "", "u": pb{"u"} ?? -1, "v": pb{"v"} ?? -1, "rot": pb{"rot"} ?? 0})
+        IF why$ <> "" THEN prebuilt_errors = APPEND(prebuilt_errors, (pb{"part"} ?? "?") + " at " + STR$(pb{"u"} ?? -1) + "," + STR$(pb{"v"} ?? -1) + ": " + why$)
+    NEXT pb
+    in_init = FALSE
+    TakeCheckpoint()
+ENDSUB
+
+EXPORT FUNC APPLY(c AS MAP) AS STRING
+    DIM why$ AS STRING = Head$(c)
+    IF why$ = "" THEN
+        IF NOT in_init THEN TICK(c{"frame"} - 1)
+        why$ = Body$(c)
+    ENDIF
+    IF why$ = "" THEN why$ = Carry$(c)
+    IF why$ <> "" THEN
+        DIM kind$ AS STRING = c{"cmd"} ?? ""
+        IF kind$ <> "walk" ANDALSO kind$ <> "use_tool" ANDALSO IsWhole(c{"frame"} ?? "") THEN Note(c{"frame"}, IIF(IsWhole(c{"player"} ?? ""), c{"player"}, -1), "refused", "refused: " + why$, {"cmd": kind$, "reason": why$})
+        RETURN why$
+    ENDIF
+    journal = APPEND(journal, Clean(c))
+    last_frame = c{"frame"}
+    CheckFinished(c{"frame"})
+    RETURN ""
+ENDFUNC
+
+EXPORT SUB TICK(frame AS INTEGER)
+    DO WHILE ticked < frame
+        ticked = ticked + 1
+        IF NOT done THEN
+            DIM r AS MAP = EKFAB.ADVANCE(DT)
+            DIM paid AS ARRAY = r{"paid"}
+            IF SUM(paid) > 0 THEN income = income + EKECON.EARN(paid)
+            CheckFinished(ticked)
+            IF ticked MOD INCOME_EVERY = 0 ANDALSO income > 0 THEN
+                Note(ticked, -1, "income", "factory earned +" + Num$(income), {"gain": income})
+                income = 0
+            ENDIF
+        ENDIF
+        IF cp_every > 0 ANDALSO ticked MOD cp_every = 0 THEN TakeCheckpoint()
+    LOOP
+ENDSUB
+
+' Frames between checkpoints; 0 keeps every command in the log and takes none.
+EXPORT SUB CHECKPOINTS(every AS INTEGER)
+    cp_every = MAX([every, 0])
+    IF cp_every = 0 THEN
+        cp_frame = -1
+        cp_state = {}
+    ENDIF
+ENDSUB
+
+EXPORT FUNC CHECKPOINT_EVERY() AS INTEGER
+    RETURN cp_every
+ENDFUNC
+
+' {"frame", "state"} of the newest checkpoint, {} when there is none.
+EXPORT FUNC CHECKPOINT() AS MAP
+    IF cp_frame < 0 THEN RETURN {}
+    RETURN {"frame": cp_frame, "state": Copy(cp_state)}
+ENDFUNC
+
+' Takes a checkpoint of the world as it is now (after a load).
+EXPORT SUB CHECKPOINT_NOW()
+    TakeCheckpoint()
+ENDSUB
+
+' Puts back a checkpoint CHECKPOINT gave ({} for none); the log is not touched.
+EXPORT SUB SET_CHECKPOINT(cp AS MAP)
+    IF MAP.SIZE(cp) = 0 THEN
+        cp_frame = -1
+        cp_state = {}
+    ELSE
+        cp_frame = cp{"frame"}
+        cp_state = Copy(cp{"state"})
+    ENDIF
+ENDSUB
+
+' The commands since the newest checkpoint, or since INIT without checkpoints.
+EXPORT FUNC LOG() AS ARRAY
+    RETURN Copy(journal)
+ENDFUNC
+
+EXPORT FUNC LOG_SIZE() AS INTEGER
+    RETURN LEN(journal)
+ENDFUNC
+
+' Plays logged commands on the world as it is, then ticks to upto: "" when
+' every one was accepted again, else the first that was not.
+EXPORT FUNC REPLAY_TAIL(entries AS ARRAY, upto AS INTEGER) AS STRING
+    DIM first$ AS STRING = ""
+    DIM k AS INTEGER = 0
+    DIM entry AS MAP
+    FOR k = 0 TO LEN(entries) - 1
+        entry = entries[k]
+        IF entry{"player"} <> -1 ANDALSO entry{"frame"} <= upto THEN
+            DIM why$ AS STRING = APPLY(entry)
+            IF why$ <> "" ANDALSO first$ = "" THEN first$ = "entry " + STR$(k) + " (frame " + STR$(entry{"frame"}) + ", " + entry{"cmd"} + "): " + why$
+        ENDIF
+    NEXT k
+    TICK(upto)
+    RETURN first$
+ENDFUNC
+
+' INIT, then the whole log of a game played with CHECKPOINTS(0).
+EXPORT FUNC REPLAY(t AS MAP, players AS INTEGER, entries AS ARRAY, upto AS INTEGER) AS STRING
+    INIT(t, players)
+    RETURN REPLAY_TAIL(entries, upto)
+ENDFUNC
+
+EXPORT FUNC PLAYER(p AS INTEGER) AS MAP
+    IF p < 0 ORELSE p >= n_players THEN RETURN {}
+    DIM pose AS MAP = poses[p]
+    RETURN {"pos": pose{"pos"} + 0, "yaw": pose{"yaw"}, "pitch": pose{"pitch"}, "tool": EKECON.TOOL(p), "inventory": EKECON.INVENTORY(p)}
+ENDFUNC
+
+EXPORT FUNC PLAYERS() AS INTEGER
+    RETURN n_players
+ENDFUNC
+
+EXPORT FUNC TASK() AS MAP
+    RETURN task
+ENDFUNC
+
+EXPORT FUNC STATUS() AS MAP
+    RETURN {"frame": ticked, "last_command_frame": last_frame, "finished": done, "finished_frame": done_frame, "players": n_players, "progress": EKFIELD.PROGRESS(), "money": EKECON.MONEY(), "log_size": LEN(journal), "checkpoint_frame": cp_frame, "prebuilt_errors": Copy(prebuilt_errors)}
+ENDFUNC
+
+EXPORT FUNC EVENTS(frame AS INTEGER) AS ARRAY
+    DIM ev AS VARIANT
+    DIM out AS ARRAY = []
+    FOR EACH ev IN news
+        IF ev{"frame"} = frame THEN out = APPEND(out, [ev])
+    NEXT ev
+    RETURN Copy(out)
+ENDFUNC
+
+EXPORT FUNC EVENTS_SINCE(frame AS INTEGER) AS ARRAY
+    DIM ev AS VARIANT
+    DIM out AS ARRAY = []
+    FOR EACH ev IN news
+        IF ev{"frame"} >= frame THEN out = APPEND(out, [ev])
+    NEXT ev
+    RETURN Copy(out)
+ENDFUNC
+
+FUNC NameOf$(items AS ARRAY, id$ AS STRING)
+    DIM it AS MAP = ById(items, id$)
+    RETURN it{"name"} ?? id$
+ENDFUNC
+
+FUNC LoadDe$(cargo AS ARRAY)
+    DIM k AS INTEGER
+    DIM bits AS ARRAY = []
+    DIM ms AS ARRAY = task{"materials"}
+    FOR k = 0 TO LEN(cargo) - 1
+        IF cargo[k] > 0 THEN bits = APPEND(bits, DeNum$(cargo[k], 0) + " " + (ms[k]{"name"} ?? ms[k]{"id"}))
+    NEXT k
+    IF LEN(bits) = 0 THEN RETURN "nichts"
+    RETURN JOIN(bits, ", ")
+ENDFUNC
+
+FUNC ReasonDe$(reason$ AS STRING)
+    DIM key$ AS STRING = reason$
+    DIM arg$ AS STRING = ""
+    DIM at AS INTEGER = INSTR(reason$, ": ")
+    IF at >= 0 THEN
+        key$ = LEFT$(reason$, at)
+        arg$ = MID$(reason$, at + 2)
+    ELSEIF STARTSWITH(reason$, "requires ") THEN
+        key$ = "requires"
+        arg$ = NameOf$(task{"upgrades"} ?? [], MID$(reason$, 9))
+    ENDIF
+    IF key$ = "not in depot zone" THEN arg$ = NameOf$(task{"depots"}, arg$)
+    DIM tpl$ AS STRING = REASONS{key$} ?? ""
+    IF tpl$ = "" THEN
+        tpl$ = OTHER_REASON$
+        arg$ = reason$
+    ENDIF
+    RETURN REPLACE$(tpl$, "{arg}", arg$)
+ENDFUNC
+
+' The German player text of an event from EVENTS: the template of its kind
+' with names from the task (materials, parts, upgrades, depots).
+EXPORT FUNC EVENT_TEXT$(ev AS MAP) AS STRING
+    DIM kind$ AS STRING = ev{"kind"} ?? ""
+    DIM d AS MAP = ev{"data"} ?? {}
+    DIM out$ AS STRING = TEXTS{kind$} ?? (ev{"text"} ?? "")
+    IF MAP.EXISTS(d, "paid") THEN out$ = REPLACE$(out$, "{load}", LoadDe$(d{"paid"}))
+    IF MAP.EXISTS(d, "gain") THEN out$ = REPLACE$(out$, "{gain}", DeNum$(d{"gain"}, 2))
+    IF MAP.EXISTS(d, "upgrade") THEN out$ = REPLACE$(out$, "{upgrade}", NameOf$(task{"upgrades"} ?? [], d{"upgrade"}))
+    IF MAP.EXISTS(d, "part") THEN out$ = REPLACE$(out$, "{part}", NameOf$(task{"parts"} ?? [], d{"part"}))
+    IF MAP.EXISTS(d, "reason") THEN out$ = REPLACE$(out$, "{reason}", ReasonDe$(d{"reason"}))
+    RETURN out$
+ENDFUNC
+
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"players": n_players, "poses": poses, "ticked": ticked, "last_frame": last_frame, "finished": done, "finished_frame": done_frame})
+ENDFUNC
+
+' Takes the map SNAPSHOT gave; a "log" beside it (as EKSAVE stores it)
+' becomes the log, else the log is emptied. The checkpoint is not touched.
+EXPORT SUB RESTORE(s AS MAP)
+    DIM c AS MAP = Copy(s)
+    n_players = c{"players"}
+    poses = c{"poses"}
+    ticked = c{"ticked"}
+    last_frame = c{"last_frame"}
+    done = c{"finished"}
+    done_frame = c{"finished_frame"}
+    journal = c{"log"} ?? []
+    news = []
+    income = 0
+    field_seen = EKFIELD.VERSION()
+ENDSUB
+
+' JSON with the keys of every map sorted, so that equal states give equal
+' text whatever order their maps were filled in.
+EXPORT FUNC CANON$(v AS VARIANT)
+    DIM key$ AS STRING
+    DIM ev AS VARIANT
+    IF ISMAP(v) THEN
+        DIM bits AS ARRAY = []
+        FOR EACH key$ IN SORT(MAP.KEYS(v))
+            bits = APPEND(bits, JSON.STRINGIFY$(key$) + ":" + CANON$(v{key$}))
+        NEXT key$
+        RETURN "{" + JOIN(bits, ",") + "}"
+    ENDIF
+    IF ISARR(v) THEN
+        DIM flat$ AS STRING = JSON.STRINGIFY$(v)
+        IF INSTR(flat$, "{") < 0 THEN RETURN flat$
+        DIM items AS ARRAY = []
+        FOR EACH ev IN v
+            items = APPEND(items, CANON$(ev))
+        NEXT ev
+        RETURN "[" + JOIN(items, ",") + "]"
+    ENDIF
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+' Every module's SNAPSHOT: what a save holds.
+EXPORT FUNC STATE() AS MAP
+    RETURN {"field": EKFIELD.SNAPSHOT(), "econ": EKECON.SNAPSHOT(), "fab": EKFAB.SNAPSHOT(), "build": EKBUILD.SNAPSHOT(), "cmd": SNAPSHOT()}
+ENDFUNC
+
+' Equal worlds give equal hashes; the field counts through its DIGEST.
+EXPORT FUNC WORLD_HASH() AS STRING
+    RETURN CODEC.SHA256$(CANON$({"field": EKFIELD.DIGEST(), "econ": EKECON.SNAPSHOT(), "fab": EKFAB.SNAPSHOT(), "build": EKBUILD.SNAPSHOT(), "cmd": SNAPSHOT()}))
+ENDFUNC

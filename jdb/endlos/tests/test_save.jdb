@@ -1,0 +1,244 @@
+' test_save.jdb - EKSAVE: a run saved in the middle, loaded into a fresh
+' world (in this process and in a second one) and played on ends in the
+' same WORLD_HASH and the same log as the run without a break, with
+' checkpoints (the save holds the newest checkpoint and the commands
+' since) and without (the save holds the world and the whole log); the
+' same at 50 % progress of a task that is played to its end. Every file
+' that cannot be loaded is refused with its reason and leaves the world,
+' its log and its checkpoint as they were.
+'
+'   cd jdb/endlos && jdBasic tests/test_save.jdb
+
+IF NOT OS.FEATURE("INTERPRETER") THEN END
+
+IMPORT TESTKIT, EKTASK, EKFIELD, EKECON, EKCMD, EKSAVE, EKSCRIPT
+
+DIM JDB$ AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
+DIM OUT_DIR$ AS STRING = "tests/out/"
+DIM SAVE$ AS STRING = OUT_DIR$ + "save_mid.json"
+DIM SAVE_AT AS INTEGER = 90
+DIM EVERY AS INTEGER = 60
+
+DIM t AS MAP = EKSCRIPT.TASK("tests/data/rules.json")
+DIM script AS ARRAY = EKSCRIPT.SCRIPT()
+DIM upto AS INTEGER = EKSCRIPT.LAST()
+
+FUNC LogHash$()
+    RETURN CODEC.SHA256$(EKCMD.CANON$(EKCMD.LOG()))
+ENDFUNC
+
+SUB Rejected(path$ AS STRING, want$ AS STRING, what$ AS STRING)
+    DIM before$ AS STRING = EKCMD.CANON$(EKCMD.STATE())
+    DIM log0$ AS STRING = LogHash$()
+    DIM cp0$ AS STRING = EKCMD.CANON$(EKCMD.CHECKPOINT())
+    TESTKIT.EQ(EKSAVE.READ(path$), FALSE, what$ + " is refused")
+    TESTKIT.ISTRUE(STARTSWITH(EKSAVE.LAST_ERROR$(), want$), what$ + ": " + EKSAVE.LAST_ERROR$())
+    TESTKIT.ISTRUE(EKCMD.CANON$(EKCMD.STATE()) = before$, what$ + ": the world is as it was")
+    TESTKIT.EQ(LogHash$(), log0$, what$ + ": the log is as it was")
+    TESTKIT.ISTRUE(EKCMD.CANON$(EKCMD.CHECKPOINT()) = cp0$, what$ + ": the checkpoint is as it was")
+ENDSUB
+
+FUNC Edited(body AS MAP, path$ AS STRING) AS STRING
+    MAP.DELETE(body, "check")
+    body{"check"} = CODEC.SHA256$(EKCMD.CANON$(body))
+    TXTWRITER path$, JSON.STRINGIFY$(body)
+    RETURN path$
+ENDFUNC
+
+' Saves the scripted run at SAVE_AT, loads it into a fresh world and plays
+' on; every and path$ name the mode and the file. Answers the log hash of
+' the straight run in this mode.
+FUNC RoundTrip$(every AS INTEGER, path$ AS STRING) AS STRING
+    DIM mode$ AS STRING = IIF(every > 0, " (checkpoints every " + STR$(every) + ")", " (whole log)")
+    EKCMD.CHECKPOINTS(every)
+    EKCMD.INIT(t, 2)
+    DIM bad AS ARRAY = EKSCRIPT.RUN(script, 1, upto)
+    TESTKIT.EQ(LEN(bad), 0, "the straight run is refused nothing" + mode$)
+    DIM straight$ AS STRING = EKCMD.WORLD_HASH()
+    DIM straight_log$ AS STRING = LogHash$()
+
+    EKCMD.INIT(t, 2)
+    bad = EKSCRIPT.RUN(script, 1, SAVE_AT)
+    DIM at_k$ AS STRING = EKCMD.WORLD_HASH()
+    DIM log_k$ AS STRING = LogHash$()
+    TESTKIT.EQ(EKSAVE.WRITE(path$), TRUE, "WRITE at frame " + STR$(SAVE_AT) + mode$)
+    TESTKIT.EQ(EKSAVE.FRAME(), SAVE_AT, "the save is taken after frame " + STR$(SAVE_AT))
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), at_k$, "writing changes nothing")
+    DIM body AS MAP = JSON.PARSE(TXTREADER$(path$))
+    IF every > 0 THEN
+        TESTKIT.EQ(body{"base_frame"}, 60, "the save's base is the checkpoint of frame 60")
+        TESTKIT.ISTRUE(LEN(body{"log"}) > 0 ANDALSO body{"log"}[0]{"frame"} > 60, "its log starts after the checkpoint")
+        TESTKIT.EQ(body{"replay_from"}, 0, "and is played whole on loading")
+    ELSE
+        TESTKIT.EQ(body{"base_frame"}, SAVE_AT, "the save's base is the world at the save")
+        TESTKIT.EQ(body{"replay_from"}, LEN(body{"log"}), "the whole log comes along, nothing to play")
+        TESTKIT.EQ(body{"log"}[0]{"player"}, -1, "from the prebuilt parts on")
+    ENDIF
+    TESTKIT.EQ(EKSAVE.WRITE(OUT_DIR$ + "save_again.json"), TRUE, "a second WRITE")
+    TESTKIT.EQ(TXTREADER$(OUT_DIR$ + "save_again.json"), TXTREADER$(path$), "of the same world gives the same file")
+    bad = EKSCRIPT.RUN(script, SAVE_AT + 1, upto)
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "the run that saved on the way ends like the straight one")
+
+    EKCMD.INIT(t, 2)
+    TESTKIT.EQ(EKSAVE.READ(path$), TRUE, "READ into a fresh world " + EKSAVE.LAST_ERROR$())
+    TESTKIT.EQ(EKSAVE.FRAME(), SAVE_AT, "the save was taken after frame " + STR$(SAVE_AT))
+    TESTKIT.EQ(EKCMD.STATUS(){"frame"}, SAVE_AT, "the world stands at that frame")
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), at_k$, "the loaded world is the saved one")
+    TESTKIT.EQ(LogHash$(), log_k$, "with the saved log")
+    bad = EKSCRIPT.RUN(script, EKSAVE.FRAME() + 1, upto)
+    TESTKIT.EQ(LEN(bad), 0, "the rest of the script is accepted")
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "load and play on ends in the straight run's WORLD_HASH")
+    TESTKIT.EQ(LogHash$(), straight_log$, "and with its log")
+    IF every = 0 THEN
+        TESTKIT.EQ(EKCMD.REPLAY(t, 2, EKCMD.LOG(), upto), "", "that log replays")
+        TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "to the same WORLD_HASH")
+    ENDIF
+    RETURN straight$ + " " + straight_log$
+ENDFUNC
+
+' ------------------------------------------------- straight and broken runs
+TESTKIT.SUITE("save in the middle, load, play on")
+DIM ends AS ARRAY = SPLIT(RoundTrip$(EVERY, SAVE$), " ")
+DIM straight$ AS STRING = ends[0]
+DIM whole_ends AS ARRAY = SPLIT(RoundTrip$(0, OUT_DIR$ + "save_whole.json"), " ")
+TESTKIT.EQ(whole_ends[0], straight$, "both modes end in the same world")
+EKCMD.CHECKPOINTS(EVERY)
+
+TESTKIT.SUITE("load in a second process")
+DIM child AS MAP = OS.EXEC(JDB$, ["tests/save_child.jdb", SAVE$, STR$(upto), STR$(EVERY)])
+DIM said$ AS STRING = child{"output"}
+TESTKIT.EQ(child{"exit_code"}, 0, "the second process ends with 0")
+TESTKIT.ISTRUE(INSTR(said$, "FROM " + STR$(SAVE_AT)) >= 0, "it played on from frame " + STR$(SAVE_AT))
+TESTKIT.ISTRUE(INSTR(said$, "REFUSED 0") >= 0, "it was refused nothing")
+TESTKIT.ISTRUE(INSTR(said$, "HASH " + straight$) >= 0, "its WORLD_HASH is the straight run's")
+TESTKIT.ISTRUE(INSTR(said$, "LOG " + ends[1]) >= 0, "and so is its log")
+IF INSTR(said$, "HASH " + straight$) < 0 THEN PRINT said$
+DIM bare AS MAP = OS.EXEC(JDB$, ["tests/save_child.jdb"])
+TESTKIT.EQ(bare{"exit_code"}, 2, "the child without arguments ends with 2")
+TESTKIT.ISTRUE(INSTR(bare{"output"}, "usage: save_child.jdb") >= 0, "and says how to call it: " + TRIM$(bare{"output"}))
+
+' --------------------------------------------- 50 % of a task to the end
+TESTKIT.SUITE("save at 50 % progress, finish")
+DIM mini AS MAP = EKSCRIPT.TASK("tests/data/mini.json")
+DIM sweep AS ARRAY = []
+FOR fno = 1 TO 120
+    sweep = APPEND(sweep, [{"cmd": "use_tool", "player": 0, "frame": fno, "x": -0.6 + (fno MOD 7) * 0.2, "z": -0.5 + (fno MOD 5) * 0.25}])
+NEXT fno
+EKCMD.INIT(mini, 1)
+DIM half AS INTEGER = 0
+FOR fno = 1 TO 120
+    DIM w$ AS STRING = EKCMD.APPLY(sweep[fno - 1])
+    EKCMD.TICK(fno)
+    IF half = 0 ANDALSO EKFIELD.PROGRESS() >= 0.5 THEN
+        half = fno
+        TESTKIT.EQ(EKSAVE.WRITE(OUT_DIR$ + "save_half.json"), TRUE, "WRITE at 50 % in frame " + STR$(fno))
+    ENDIF
+NEXT fno
+DIM end_status AS MAP = EKCMD.STATUS()
+DIM end$ AS STRING = EKCMD.WORLD_HASH()
+TESTKIT.EQ(end_status{"finished"}, TRUE, "the mini task is played to its end")
+TESTKIT.ISTRUE(half > 0 ANDALSO half < end_status{"finished_frame"}, "the save lies before the end (" + STR$(half) + " < " + STR$(end_status{"finished_frame"}) + ")")
+EKCMD.INIT(mini, 1)
+TESTKIT.EQ(EKSAVE.READ(OUT_DIR$ + "save_half.json"), TRUE, "READ the 50 % save")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() >= 0.5 ANDALSO EKFIELD.PROGRESS() < 1, "progress " + STR$(EKFIELD.PROGRESS()))
+FOR fno = EKSAVE.FRAME() + 1 TO 120
+    w$ = EKCMD.APPLY(sweep[fno - 1])
+    EKCMD.TICK(fno)
+NEXT fno
+TESTKIT.EQ(EKCMD.STATUS(){"finished_frame"}, end_status{"finished_frame"}, "the loaded game ends in the same frame")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), end$, "in the same state as the run without a break")
+
+' ----------------------------------------------------------- refusals
+TESTKIT.SUITE("files that are refused")
+EKCMD.INIT(t, 2)
+DIM bad AS ARRAY = EKSCRIPT.RUN(script, 1, 30)
+DIM b AS MAP = {}
+Rejected(OUT_DIR$ + "no_such_save.json", "no save at", "a missing file")
+TXTWRITER OUT_DIR$ + "save_garbage.json", "hello"
+Rejected(OUT_DIR$ + "save_garbage.json", "not a save", "a file that is not JSON")
+DIM whole$ AS STRING = TXTREADER$(SAVE$)
+TXTWRITER OUT_DIR$ + "save_cut.json", LEFT$(whole$, LEN(whole$) / 2)
+Rejected(OUT_DIR$ + "save_cut.json", "save is damaged: checksum does not match", "a save cut in half")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"snapshots"}{"econ"}{"money"} = 1000000
+TXTWRITER OUT_DIR$ + "save_cheat.json", JSON.STRINGIFY$(b)
+Rejected(OUT_DIR$ + "save_cheat.json", "save is damaged: checksum does not match", "a save edited by hand")
+TXTWRITER OUT_DIR$ + "save_array.json", "[1, 2]"
+Rejected(OUT_DIR$ + "save_array.json", "not a save: no JSON object", "a JSON array")
+
+b{"format"} = "other-game"
+Rejected(Edited(b, OUT_DIR$ + "save_format.json"), "not a save: format", "another format")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"version"} = 3
+Rejected(Edited(b, OUT_DIR$ + "save_version.json"), "save version 3, this game reads 2", "a newer version")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b, "version")
+Rejected(Edited(b, OUT_DIR$ + "save_noversion.json"), "not a save: version missing", "no version")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"task_id"} = "rules-fill"
+Rejected(Edited(b, OUT_DIR$ + "save_task.json"), "save belongs to task rules-fill, not rules-clear", "a save of another task")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"players"} = 1
+Rejected(Edited(b, OUT_DIR$ + "save_players.json"), "save has 1 players, the game 2", "another number of players")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b{"snapshots"}, "fab")
+Rejected(Edited(b, OUT_DIR$ + "save_nofab.json"), "save: snapshot fab missing", "a save without the factory")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b, "log")
+Rejected(Edited(b, OUT_DIR$ + "save_nolog.json"), "save: log missing", "a save without its log")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b{"snapshots"}{"econ"}, "slots")
+MAP.DELETE(b{"snapshots"}{"cmd"}, "poses")
+Rejected(Edited(b, OUT_DIR$ + "save_broken.json"), "save: snapshot does not fit this game", "a snapshot that does not fit, found halfway through restoring")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"version"} = 1
+Rejected(Edited(b, OUT_DIR$ + "save_v1.json"), "save version 1, this game reads 2", "a save of the first format")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b, "base_frame")
+Rejected(Edited(b, OUT_DIR$ + "save_nobase.json"), "save: base_frame missing", "a save without its base frame")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"base_frame"} = 91
+Rejected(Edited(b, OUT_DIR$ + "save_late_base.json"), "save: base_frame after frame", "a base after the save")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"replay_from"} = LEN(b{"log"}) + 1
+Rejected(Edited(b, OUT_DIR$ + "save_from.json"), "save: replay_from outside the log", "replay_from beyond the log")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+MAP.DELETE(b, "hash")
+Rejected(Edited(b, OUT_DIR$ + "save_nohash.json"), "save: hash missing", "a save without its hash")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+b{"hash"} = CODEC.SHA256$("another world")
+Rejected(Edited(b, OUT_DIR$ + "save_hash.json"), "save: the saved commands do not lead to the saved world", "a hash of another world")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+DIM lastk AS INTEGER = LEN(b{"log"}) - 1
+DO WHILE b{"log"}[lastk]{"cmd"} <> "use_tool"
+    lastk = lastk - 1
+LOOP
+b{"log"}[lastk]{"x"} = b{"log"}[lastk]{"x"} + 0.01
+Rejected(Edited(b, OUT_DIR$ + "save_tail_changed.json"), "save: the saved commands do not lead to the saved world", "a changed command in the tail")
+b = JSON.PARSE(TXTREADER$(SAVE$))
+DIM kk AS INTEGER = 0
+DO WHILE b{"log"}[kk]{"cmd"} <> "use_tool"
+    kk = kk + 1
+LOOP
+b{"log"}[kk]{"x"} = 99
+Rejected(Edited(b, OUT_DIR$ + "save_tail_refused.json"), "save: a saved command is refused: entry " + STR$(kk), "a command in the tail that the world refuses")
+EKCMD.INIT(EKSCRIPT.TASK("tests/data/rules_fill.json"), 2)
+TESTKIT.EQ(EKSAVE.WRITE(OUT_DIR$ + "save_fill.json"), TRUE, "a save of the fill task")
+EKCMD.INIT(t, 2)
+Rejected(OUT_DIR$ + "save_fill.json", "save belongs to task rules-fill, not rules-clear", "the fill save in the clear world")
+TESTKIT.EQ(EKSAVE.WRITE("tests/out/no/such/dir/save.json"), FALSE, "WRITE into a folder that does not exist fails")
+TESTKIT.ISTRUE(STARTSWITH(EKSAVE.LAST_ERROR$(), "cannot write"), "with the reason: " + EKSAVE.LAST_ERROR$())
+
+' ------------------------------------------------------- measurements
+TESTKIT.SUITE("measurements")
+EKCMD.INIT(t, 2)
+bad = EKSCRIPT.RUN(script, 1, upto)
+DIM t0 AS DOUBLE = TICK()
+DIM ok AS INTEGER = EKSAVE.WRITE(SAVE$)
+PRINT "WRITE 16x16, "; EKCMD.LOG_SIZE(); " commands: "; ROUND(TICK() - t0, 2); " ms, "; FILE.SIZE(SAVE$); " bytes"
+t0 = TICK()
+ok = EKSAVE.READ(SAVE$)
+PRINT "READ: "; ROUND(TICK() - t0, 2); " ms"
+TESTKIT.EQ(ok, TRUE, "measured round trip loads")
+
+PRINT TESTKIT.REPORT()

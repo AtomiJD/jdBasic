@@ -1,0 +1,182 @@
+' eksave.jdb - a saved game as one JSON file: every state module's SNAPSHOT
+' at a base frame, the commands after it, the frame of the save and the
+' WORLD_HASH the world had then. With checkpoints (EKCMD.CHECKPOINTS > 0)
+' the base is the newest checkpoint and the commands are the log since; READ
+' restores the base and plays the commands again up to the saved frame.
+' Without checkpoints the base is the world at the save and the log is the
+' whole log, kept for REPLAY.
+'
+' READ needs a world made by EKCMD.INIT with the same task first; it checks
+' the whole file before it restores anything, and puts the running world
+' back if the save does not lead to the world it was written from, so a
+' refused file leaves the running world as it was.
+'
+'   IF NOT EKSAVE.WRITE(path$) THEN PRINT EKSAVE.LAST_ERROR$()
+'   EKCMD.INIT(task, 1)
+'   IF EKSAVE.READ(path$) THEN frame = EKSAVE.FRAME() + 1 ELSE PRINT EKSAVE.LAST_ERROR$()
+
+EXPORT MODULE EKSAVE
+IMPORT EKFIELD, EKECON, EKFAB, EKBUILD, EKCMD
+
+DIM SAVE_FORMAT$ AS STRING = "endlos-save"
+DIM SAVE_VERSION AS INTEGER = 2
+DIM PARTS_NEEDED AS ARRAY = ["field", "econ", "fab", "build", "cmd"]
+
+DIM last_error$ AS STRING = ""
+DIM saved_frame AS INTEGER = 0
+
+' SHA-256 over the canonical JSON of everything but the check itself: a
+' file cut short or edited by hand no longer matches.
+FUNC Checksum$(body AS MAP)
+    DIM rest AS MAP = {}
+    DIM key$ AS STRING
+    FOR EACH key$ IN MAP.KEYS(body)
+        IF key$ <> "check" THEN rest{key$} = body{key$}
+    NEXT key$
+    RETURN CODEC.SHA256$(EKCMD.CANON$(rest))
+ENDFUNC
+
+FUNC Fail(why$ AS STRING) AS INTEGER
+    last_error$ = why$
+    RETURN FALSE
+ENDFUNC
+
+FUNC IsWhole(v AS VARIANT) AS INTEGER
+    IF NOT ISNUM(v) THEN RETURN FALSE
+    RETURN v = INT(v)
+ENDFUNC
+
+EXPORT FUNC WRITE(path$ AS STRING) AS INTEGER
+    last_error$ = ""
+    DIM st AS MAP = EKCMD.STATUS()
+    DIM cp AS MAP = EKCMD.CHECKPOINT()
+    DIM entries AS ARRAY = EKCMD.LOG()
+    DIM body AS MAP = {"format": SAVE_FORMAT$, "version": SAVE_VERSION, "task_id": EKCMD.TASK(){"id"}, "frame": st{"frame"}, "players": st{"players"}}
+    IF MAP.SIZE(cp) = 0 THEN
+        body{"base_frame"} = st{"frame"}
+        body{"snapshots"} = EKCMD.STATE()
+        body{"replay_from"} = LEN(entries)
+    ELSE
+        body{"base_frame"} = cp{"frame"}
+        body{"snapshots"} = cp{"state"}
+        body{"replay_from"} = 0
+    ENDIF
+    body{"log"} = entries
+    body{"hash"} = EKCMD.WORLD_HASH()
+    body{"check"} = Checksum$(body)
+    TRY
+        TXTWRITER path$, JSON.STRINGIFY$(body)
+    CATCH
+        RETURN Fail("cannot write " + path$ + ": " + ERRMSG$)
+    ENDTRY
+    saved_frame = st{"frame"}
+    RETURN TRUE
+ENDFUNC
+
+' The reason a parsed save cannot be restored into the running world, "" when it can.
+EXPORT FUNC VERDICT$(body AS VARIANT)
+    DIM part$ AS STRING
+    IF NOT ISMAP(body) THEN RETURN "not a save: no JSON object"
+    IF (body{"format"} ?? "") <> SAVE_FORMAT$ THEN RETURN "not a save: format is not " + SAVE_FORMAT$
+    IF NOT ISNUM(body{"version"} ?? "") THEN RETURN "not a save: version missing"
+    IF body{"version"} <> SAVE_VERSION THEN RETURN "save version " + STR$(body{"version"}) + ", this game reads " + STR$(SAVE_VERSION)
+    IF (body{"check"} ?? "") <> Checksum$(body) THEN RETURN "save is damaged: checksum does not match"
+    DIM want$ AS STRING = EKCMD.TASK(){"id"} ?? ""
+    IF (body{"task_id"} ?? "") <> want$ THEN RETURN "save belongs to task " + (body{"task_id"} ?? "?") + ", not " + want$
+    IF (body{"players"} ?? -1) <> EKCMD.PLAYERS() THEN RETURN "save has " + STR$(body{"players"} ?? 0) + " players, the game " + STR$(EKCMD.PLAYERS())
+    IF NOT IsWhole(body{"frame"} ?? "") THEN RETURN "save: frame missing"
+    IF NOT IsWhole(body{"base_frame"} ?? "") THEN RETURN "save: base_frame missing"
+    IF body{"base_frame"} > body{"frame"} THEN RETURN "save: base_frame after frame"
+    IF NOT ISARR(body{"log"} ?? 0) THEN RETURN "save: log missing"
+    IF NOT IsWhole(body{"replay_from"} ?? "") THEN RETURN "save: replay_from missing"
+    IF body{"replay_from"} < 0 ORELSE body{"replay_from"} > LEN(body{"log"}) THEN RETURN "save: replay_from outside the log"
+    IF NOT ISSTR(body{"hash"} ?? 0) THEN RETURN "save: hash missing"
+    IF NOT ISMAP(body{"snapshots"} ?? 0) THEN RETURN "save: snapshots missing"
+    FOR EACH part$ IN PARTS_NEEDED
+        IF NOT ISMAP(body{"snapshots"}{part$} ?? 0) THEN RETURN "save: snapshot " + part$ + " missing"
+    NEXT part$
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC READ(path$ AS STRING) AS INTEGER
+    last_error$ = ""
+    IF NOT FILE.EXISTS(path$) THEN RETURN Fail("no save at " + path$)
+    DIM body AS VARIANT = 0
+    TRY
+        body = JSON.PARSE(TXTREADER$(path$))
+    CATCH
+        RETURN Fail("not a save: " + ERRMSG$)
+    ENDTRY
+    DIM why$ AS STRING = VERDICT$(body)
+    IF why$ <> "" THEN RETURN Fail(why$)
+    DIM entries AS ARRAY = body{"log"}
+    DIM from AS INTEGER = body{"replay_from"}
+    DIM snaps AS MAP = body{"snapshots"}
+    snaps{"cmd"} = WithLog(snaps{"cmd"}, TAKE(from, entries))
+    DIM before AS MAP = EKCMD.STATE()
+    before{"cmd"} = WithLog(before{"cmd"}, EKCMD.LOG())
+    DIM before_cp AS MAP = EKCMD.CHECKPOINT()
+    DIM broken$ AS STRING = ""
+    TRY
+        RestoreAll(snaps)
+    CATCH
+        broken$ = "save: snapshot does not fit this game: " + ERRMSG$
+    ENDTRY
+    IF broken$ = "" THEN broken$ = Unsettled$(snaps)
+    IF broken$ = "" THEN
+        EKCMD.CHECKPOINT_NOW()
+        TRY
+            broken$ = EKCMD.REPLAY_TAIL(DROP(from, entries), body{"frame"})
+            IF broken$ <> "" THEN broken$ = "save: a saved command is refused: " + broken$
+        CATCH
+            broken$ = "save: the saved commands do not play: " + ERRMSG$
+        ENDTRY
+    ENDIF
+    IF broken$ = "" ANDALSO EKCMD.WORLD_HASH() <> body{"hash"} THEN broken$ = "save: the saved commands do not lead to the saved world"
+    IF broken$ <> "" THEN
+        RestoreAll(before)
+        EKCMD.SET_CHECKPOINT(before_cp)
+        RETURN Fail(broken$)
+    ENDIF
+    saved_frame = body{"frame"}
+    RETURN TRUE
+ENDFUNC
+
+' A module whose SNAPSHOT after RESTORE is not the snapshot it was given
+' did not take all of it (a missing or foreign field): the save does not fit.
+FUNC Unsettled$(snaps AS MAP)
+    DIM restored AS MAP = EKCMD.STATE()
+    DIM part$ AS STRING
+    FOR EACH part$ IN PARTS_NEEDED
+        DIM want AS MAP = snaps{part$}
+        IF part$ = "cmd" THEN
+            want = JSON.PARSE(JSON.STRINGIFY$(want))
+            MAP.DELETE(want, "log")
+        ENDIF
+        IF EKCMD.CANON$(restored{part$}) <> EKCMD.CANON$(want) THEN RETURN "save: snapshot does not fit this game: snapshot " + part$ + " does not restore to itself"
+    NEXT part$
+    RETURN ""
+ENDFUNC
+
+FUNC WithLog(snap AS MAP, entries AS ARRAY) AS MAP
+    DIM c AS MAP = JSON.PARSE(JSON.STRINGIFY$(snap))
+    c{"log"} = entries
+    RETURN c
+ENDFUNC
+
+SUB RestoreAll(snaps AS MAP)
+    EKFIELD.RESTORE(snaps{"field"})
+    EKECON.RESTORE(snaps{"econ"})
+    EKFAB.RESTORE(snaps{"fab"})
+    EKBUILD.RESTORE(snaps{"build"})
+    EKCMD.RESTORE(snaps{"cmd"})
+ENDSUB
+
+EXPORT FUNC LAST_ERROR$()
+    RETURN last_error$
+ENDFUNC
+
+' The frame the last save written or read was taken after; play goes on with the next one.
+EXPORT FUNC FRAME() AS INTEGER
+    RETURN saved_frame
+ENDFUNC
