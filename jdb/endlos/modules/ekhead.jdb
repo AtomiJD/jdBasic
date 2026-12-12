@@ -8,15 +8,15 @@
 ' other commands in player order, EKCMD.TICK, then the aim of every player
 ' for the next frame, held within the tool's reach outside build mode as
 ' the view's loop holds it, then the lift of every drawn body (EKWALK.LIFT),
-' which player 0's eye takes for the next frame. A kinematic walker stands
-' in for PHYSICS: a capsule of WALKER metres that machines and the depots'
-' back walls stop (it slides along them) and that climbs onto the deck of
-' a belt it touches and drops off its edge along the curves the view's
-' figure takes, measured at walking speed (UP_Y, DOWN_Y, shares of the deck
-' height; while it climbs it walks at SLOW_K of its pace). Dirt carries no
-' collider in the view, so the walker stands on the floor (y = 0) over it.
-' The dirt surface (EKFIELD.HEIGHT_AT) under the eye ray stands in for
-' SCENE.PICK.
+' which the eyes and the worker's shoulder take for the next frame. A
+' kinematic walker stands in for PHYSICS: a capsule of WALKER metres that
+' machines and the depots' back walls stop (it slides along them) and that
+' climbs onto the deck of a belt it touches and drops off its edge along
+' the curves the view's figure takes, measured at walking speed (UP_Y,
+' DOWN_Y, shares of the deck height; while it climbs it walks at SLOW_K of
+' its pace). Dirt carries no collider in the view, so the walker stands on
+' the floor (y = 0) over it. The dirt surface (EKFIELD.HEIGHT_AT) under the
+' eye ray stands in for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -149,7 +149,7 @@ FUNC WorkerAim(pose AS MAP, cam AS MAP, reach AS DOUBLE) AS MAP
         IF dx * fx + dz * fz >= WORKER_NEAR ANDALSO SQR(dx * dx + dz * dz) <= reach THEN RETURN cam
     ENDIF
     IF pose{"pitch"} >= WORKER_LEVEL THEN RETURN cam
-    DIM own AS MAP = GroundAim(pose, EKTOOL.SHOULDER(0))
+    DIM own AS MAP = GroundAim(pose, lifts[0] + EKTOOL.SHOULDER(0))
     IF own{"hit"} THEN RETURN own
     RETURN cam
 ENDFUNC
@@ -186,7 +186,7 @@ ENDFUNC
 
 FUNC AimOf(p AS INTEGER) AS MAP
     DIM ui AS MAP = EKINPUT.UI(p)
-    DIM a AS MAP = GroundAim(poses[p], EYE + IIF(p = 0, lifts[0], 0.0))
+    DIM a AS MAP = GroundAim(poses[p], EYE + lifts[p])
     IF ui{"build_mode"} ?? FALSE THEN RETURN a
     DIM reach AS DOUBLE = EKTOOL.REACH(p)
     IF p = 0 ANDALSO (ui{"view"} ?? "worker") = "worker" THEN a = WorkerAim(poses[p], a, reach)
@@ -485,7 +485,7 @@ ENDFUNC
 
 ' The camera pose of player p: position, yaw and pitch as the screen shows them.
 ' How far the drawn body of player p stands above the walker, on the dirt
-' (EKWALK.LIFT); player 0's eye looks from that height.
+' (EKWALK.LIFT); the eye and the worker's shoulder look from that height.
 EXPORT FUNC LIFT(p AS INTEGER = 0) AS DOUBLE
     RETURN lifts[p]
 ENDFUNC

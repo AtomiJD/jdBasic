@@ -807,6 +807,45 @@ DIM lf_pose AS MAP = EKHEAD.POSE(0)
 DIM lf_aim AS MAP = EKHEAD.AIM(0)
 DIM lf_ahead AS DOUBLE = SQR((lf_aim{"x"} - lf_pose{"pos"}[0]) ^ 2 + (lf_aim{"z"} - lf_pose{"pos"}[2]) ^ 2)
 TESTKIT.NEAR(lf_aim{"y"}, 1.6 + 0.5 + TAN(-1.2) * lf_ahead, 0.03, "the eye ray starts 1.6 m above the lifted body: it meets the dirt at " + STR$(lf_aim{"y"}) + " m, " + STR$(lf_ahead) + " m ahead")
+' looking down steeply past the reach, the worker's own ray from the
+' shoulder of the lifted body
+DIM lf_reach AS DOUBLE = EKTOOL.REACH(0)
+DIM lf_drop AS DOUBLE = 0.5 + EKTOOL.SHOULDER(0) - EKFIELD.HEIGHT_AT(lf_pile[0], lf_pile[1])
+DIM lf_pitch AS DOUBLE = -ATAN(lf_drop / (0.8 * lf_reach))
+lf_snap = EKHEAD.SNAPSHOT()
+lf_snap{"poses"}[0]{"pos"} = [lf_pile[0], 0.0, lf_pile[1]]
+lf_snap{"poses"}[0]{"pitch"} = lf_pitch
+lf_snap{"lifts"} = [0.5]
+EKHEAD.RESTORE(lf_snap)
+EKHEAD.FEED({})
+EKHEAD.PLAY()
+lf_pose = EKHEAD.POSE(0)
+lf_aim = EKHEAD.AIM(0)
+lf_ahead = SQR((lf_aim{"x"} - lf_pose{"pos"}[0]) ^ 2 + (lf_aim{"z"} - lf_pose{"pos"}[2]) ^ 2)
+TESTKIT.ISTRUE(lf_ahead < lf_reach, "at a tilt of " + STR$(lf_pitch) + " the eye's point lies past the reach, the shoulder's within: " + STR$(lf_ahead) + " m")
+TESTKIT.NEAR(lf_aim{"y"}, 0.5 + EKTOOL.SHOULDER(0) + TAN(lf_pitch) * lf_ahead, 0.03, "the shoulder ray starts at the lifted shoulder: it meets the dirt at " + STR$(lf_aim{"y"}) + " m")
+' a second player: its body lifts on the pile, and its eye looks from there
+EKHEAD.INIT(EKSCRIPT.TASK(PILE_WALK$), 2)
+lf_snap = EKHEAD.SNAPSHOT()
+lf_snap{"poses"}[1]{"pos"} = [lf_pile[0], 0.0, lf_pile[1]]
+EKHEAD.RESTORE(lf_snap)
+FOR k = 1 TO 60
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+NEXT k
+TESTKIT.NEAR(EKHEAD.LIFT(1), EKFIELD.HEIGHT_AT(lf_pile[0], lf_pile[1]), 0.03, "player 1 standing on the pile is lifted onto it: " + STR$(EKHEAD.LIFT(1)) + " m")
+TESTKIT.ISTRUE(EKHEAD.LIFT(0) < EKHEAD.LIFT(1) - 0.05, "player 0 at its spawn on the pile's foot keeps its own lift: " + STR$(EKHEAD.LIFT(0)) + " m")
+lf_snap = EKHEAD.SNAPSHOT()
+lf_snap{"poses"}[1]{"pitch"} = -1.2
+lf_snap{"lifts"} = [0.0, 0.5]
+EKHEAD.RESTORE(lf_snap)
+EKHEAD.FEED({})
+EKHEAD.PLAY()
+lf_pose = EKHEAD.POSE(1)
+lf_aim = EKHEAD.AIM(1)
+lf_ahead = SQR((lf_aim{"x"} - lf_pose{"pos"}[0]) ^ 2 + (lf_aim{"z"} - lf_pose{"pos"}[2]) ^ 2)
+TESTKIT.NEAR(lf_aim{"y"}, 1.6 + 0.5 + TAN(-1.2) * lf_ahead, 0.03, "player 1's eye ray starts 1.6 m above its lifted body: it meets the dirt at " + STR$(lf_aim{"y"}) + " m")
+
 
 PRINT "frames per plan: "; JSON.STRINGIFY$(frames_of); " save at "; half_frame; ", "; rest; " frames after the load"
 PRINT TESTKIT.REPORT()
