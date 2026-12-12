@@ -12,6 +12,7 @@
 '   PRINT EKFIELD.PROGRESS()                   ' 0..1, the task ends at 1
 '   IF EKFIELD.AMOUNT_AT(x, z) > 0 THEN ...      ' units in the cell under a point
 '   hash$ = EKFIELD.DIGEST()                   ' cheap SHA-256 of the state
+'   tint = EKFIELD.TINT()                       ' [nx, nz] 0..1, static: where the dirt leans to the minor material
 '
 ' Two arrays of shape [nx, nz]: amount and target, in field units. Mode
 ' "clear" starts with amount from the distribution and target 0; "fill"
@@ -104,6 +105,7 @@ DIM issued AS DOUBLE = 0
 DIM paid_units AS DOUBLE = 0
 DIM rule$ AS STRING = ""
 DIM finds AS ARRAY = []
+DIM tint AS ARRAY = []
 DIM target_hash$ AS STRING = ""
 DIM regrow_rate AS DOUBLE = 0
 DIM regrow_cap AS DOUBLE = -1
@@ -159,6 +161,7 @@ EXPORT SUB INIT(t AS MAP)
     rule$ = t{"rule"} ?? ""
     finds = []
     IF rule$ = "hidden" THEN finds = DrawFinds(f{"seed"}, f{"finds"} ?? 6)
+    tint = DrawTint(f{"seed"})
     DIM rp AS MAP = t{"rule_params"} ?? {}
     regrow_rate = rp{"rate"} ?? 0.05
     regrow_cap = rp{"cap"} ?? -1
@@ -379,6 +382,17 @@ FUNC DrawFinds(seed AS INTEGER, wanted AS INTEGER) AS ARRAY
     RETURN out
 ENDFUNC
 
+' How far each cell's dirt leans from the mixed colour of the materials
+' towards the minor material (1) or the main one (0), 0.5 the mix: broad
+' soft blotches from a stream of their own, so the field and the rules
+' stay as they are.
+FUNC DrawTint(seed AS INTEGER) AS ARRAY
+    DIM rng AS INTEGER = RNG.NEW(seed * 104729 + 31)
+    DIM s AS ARRAY = Smooth(rng, 3, 3, 3)
+    RNG.FREE(rng)
+    RETURN s * s * (3 - 2 * s)
+ENDFUNC
+
 ' --- reading ---
 
 EXPORT FUNC DIMS() AS ARRAY
@@ -403,6 +417,14 @@ ENDFUNC
 
 EXPORT FUNC VERSION() AS INTEGER
     RETURN version
+ENDFUNC
+
+' A fresh [nx, nz] copy of the look layer: per cell 0..1, how far the dirt
+' leans from the materials' mixed colour towards the minor material (1) or
+' the main one (0), 0.5 the mix. Drawn once by INIT from field.seed; work
+' does not change it, and DIGEST and the saves leave it out.
+EXPORT FUNC TINT() AS ARRAY
+    RETURN tint + 0.0
 ENDFUNC
 
 ' A fresh [ni, nj] copy of the amounts in the inclusive cell rectangle

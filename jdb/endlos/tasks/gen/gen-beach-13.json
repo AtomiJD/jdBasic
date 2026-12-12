@@ -10,30 +10,30 @@
     {"id":"seaweed-bale","name":"Tangballen","value":5.033,"color":[107,99,68],"share":0,"units":25},
     {"id":"fertiliser","name":"Dünger","value":29.52,"color":[82,71,49],"share":0,"units":100}
   ],
-  "tool": {"name":"Kehrschaufel","radius":0.1746,"rate":3.098,"capacity":83.89,"reach":3},
+  "tool": {"name":"Kehrschaufel","radius":0.1746,"rate":6.827,"capacity":184.9,"reach":3},
   "depots": [
     {"id":"beach-bar","name":"Strandbar","position":[-8.5,0,-0.6518],"size":[3,2,3]},
     {"id":"jetty","name":"Bootssteg","position":[8.5,0,0.6518],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":148,"footprint":[2,2],"radius":1.658,"rate":6.196,"unlock":"up-collector"},
+    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":192,"footprint":[2,2],"radius":1.658,"rate":13.65,"unlock":"up-collector"},
     {"id":"boardwalk","name":"Laufband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":222,"footprint":[2,1],"rate":9.294,"filter":"driftwood","unlock":"up-sorter"},
-    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":488,"footprint":[2,2],"input":"seaweed","output":"seaweed-bale","ratio":25,"rate":9.294,"unlock":"up-press"},
+    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":222,"footprint":[2,1],"rate":20.48,"filter":"driftwood","unlock":"up-sorter"},
+    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":488,"footprint":[2,2],"input":"seaweed","output":"seaweed-bale","ratio":25,"rate":20.48,"unlock":"up-press"},
     {"id":"stacker","name":"Stapler","kind":"compactor","price":409,"footprint":[3,2],"input":"seaweed-bale","output":"fertiliser","ratio":4,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
-    {"id":"up-tool-1","name":"Schaufel","price":67,"sets":{"tool.name":"Schaufel","tool.radius":0.4365,"tool.rate":12.15,"tool.capacity":394.7,"tool.reach":3.5}},
-    {"id":"up-tool-2","name":"Strandreiniger","price":296,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.6984,"tool.rate":31.47,"tool.capacity":1022,"tool.reach":4}},
-    {"id":"up-collector","name":"Gezeitenrechen bauen","price":81,"requires":"up-tool-1"},
+    {"id":"up-tool-1","name":"Schaufel","price":73,"sets":{"tool.name":"Schaufel","tool.radius":0.4365,"tool.rate":15.22,"tool.capacity":494.7,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Strandreiniger","price":296,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.6984,"tool.rate":25.41,"tool.capacity":825.8,"tool.reach":4}},
+    {"id":"up-collector","name":"Gezeitenrechen bauen","price":119,"requires":"up-tool-1"},
     {"id":"up-sorter","name":"Muschelsieb bauen","price":148,"requires":"up-collector"},
     {"id":"up-press","name":"Ballenpresse bauen","price":185,"requires":"up-sorter"},
     {"id":"up-stacker","name":"Stapler bauen","price":222,"requires":"up-press"},
     {"id":"up-market","name":"Souvenirladen","price":370,"requires":"up-press","sets":{"materials.seaweed-bale.value":6.543}}
   ],
   "rule": "hidden",
-  "goals": {"stars":[11,16],"length":"short"},
-  "look": {"preset":"clear","floor_kind":"tiles","ground":[213,198,161],"sky":[157,195,232],"fog":[228,235,241]},
+  "goals": {"stars":[12,17],"length":"short"},
+  "look": {"preset":"clear","setting":"outdoor","floor_kind":"tiles","ground":[213,198,161],"sky":[157,195,232],"fog":[228,235,241]},
   "sound": {"wind":0.3434,"birds":0.2882,"tools":{"Kehrschaufel":"shovel","Schaufel":"shovel","Strandreiniger":"broom"}}
 }

@@ -93,6 +93,11 @@ missing key. An undeclared key is an error that names it, for example
 Cell (i, j) covers x from `x0 + i * cell_size` and z from
 `z0 + j * cell_size`.
 
+The seed also draws a look layer, `EKFIELD.TINT()`: per cell 0..1, how far
+the dirt leans from the materials' mixed colour towards the minor material
+(1) or the main one (0), in broad soft blotches. It never changes during
+play, and the rules, the digest and the saves do not read it.
+
 ### materials[k]
 
 | Key | Type | Default | Range and meaning |
@@ -312,12 +317,13 @@ the sideways points out of it. Give the points by hand then.
 ## Look
 
 `look` sets up the scene. The rules never read it; the view does (see
-`CONTRACT.md`). Three keys are checked:
+`CONTRACT.md`). Four keys are checked:
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
 | `preset` | text | `"clear"` | `"clear"`, `"golden"`, `"overcast"` or `"winter"`: light and weather of the scene |
 | `floor_kind` | text | `"tiles"` | `"tiles"`, `"planks"` or `"carpet"`: what the floor is made of (`floor` stays its colour) |
+| `setting` | text | `"outdoor"` | `"indoor"` or `"outdoor"`: a room (walls, roof beams, lamps, no sky) or the open air |
 | `hills` | `[r, g, b]` | absent | three numbers 0..1: the colour of the hills; left out, the view takes it from the preset |
 
 Every other key is a free colour for the view, for example
@@ -587,6 +593,7 @@ seed would draw:
 | `rule=` | a rule of the theme, `none` for no rule |
 | `parts=` | `factory` (collector and belt), `sorter` (and the sorter), `full` (and both compactors, their products and the market upgrade; the default) |
 | `id=` | the task's id (and the default file name) |
+| `live=` | `on` (the default): tune against the bot as well; `off`: the formula alone |
 
 An option the theme does not offer is refused by name, for example
 `ERROR seed 5 theme yard: mode=fill: theme yard has clear`.
@@ -626,11 +633,16 @@ choices are drawn again, like a task outside the band:
 | spread | a main and a minor material at least 50 apart in RGB |
 | distribution | no `"uniform"` (one flat colour) |
 | fill | a fill task is never lit `"golden"`: the accent hides the target outline and ghost |
+| floor saturation | every floor, and so the floor a cleaned cell reveals, at most 0.35 saturated (HSL), the view's default colours included; the default carpet [132, 58, 62] (0.39) reads as a red stripe |
+| no snow | outside a winter look, no light colour (luminance above 0.45) where blue leads red by 8 or more |
 
 A theme's `floors` lists the floor kinds that fit, each with an optional
 `color` range (written to `look.floor`; without it the view's colour of the
-kind counts). `setting` is `"indoor"` or `"outdoor"`; the view does not
-read it yet. Each raw material carries a `mass` in kg per unit.
+kind counts). `setting` is `"indoor"` or `"outdoor"` and goes to
+`look.setting`. An optional `main_share` `[low, high]` (within 0.5..0.95,
+default 0.75..0.9) sets how much of the field the main material makes up;
+a lower share mixes more of the minor material in. Each raw material
+carries a `mass` in kg per unit.
 
 `jdBasic tools/taskgen.jdb look <task.json|theme>` runs only these checks
 and prints `LOOK <name>: reads well` (exit 0) or the fault (exit 1). It
@@ -643,41 +655,66 @@ works on hand-written tasks too, for example
 - A length, short, medium or long, written to `goals.length`, and a field
   that grows with it: 40 to 56 cells of 0.25 m a side for short, 56 to 80
   for medium, 80 to 112 for long.
-- Three tools: one in hand and two upgrades.
+- Three tools: one in hand, sized to the field, and two upgrades.
 - One or two depots beside the field.
 - A factory of collector, belt, sorter and two compactors behind an
   upgrade chain, and a market upgrade (less with `parts=`).
-- The look and the sound of its theme.
+- The look and the sound of its theme, with `look.setting` from the theme.
 - A rule: `"regrow"` only in clear mode.
 - Star thresholds from its pace.
 
 **Tuning.** Every random choice is drawn first, in a fixed order. Then the
-task is written, loaded back with `EKTASK.LOAD` and measured with
-`TASKPACE.REPORT`, the same code `taskcheck` prints from. The tool rate,
-the price of the first tool upgrade, the factory prices and the regrow rate
-are adjusted until the band holds and nothing warns:
+task is written, loaded back with `EKTASK.LOAD` and measured twice: by the
+formula (`TASKPACE.REPORT`, what `taskcheck` prints) and live, by the bot
+playing it through the input (`EKPACE.RUN` with `EKBOT`).
 
-| Band | Target |
-| --- | --- |
-| first purchase | 1 to 3 min |
-| hand finish with tool upgrades | the band of the length: short 10 to 15, medium 20 to 30, long 45 to 70 min |
-| factory payoff | below 50 % of the field |
+The starting tool is sized to the field: its rate is the field total times
+5 % over 3 minutes, divided by 0.75, the share of the rate the bot turns
+into progress (0.70 to 0.91 measured). So a long task starts as fast in
+per cent as a short one. The rate is what counts: on gen-garage-11, a wider
+radius alone gained nothing (0.62 % to 0.63 % in 3 min) and a doubled rate
+doubled the progress. Length then comes from the tool upgrades. A short
+task gets the gains it draws, a long one a small part of them, and the
+tuning moves that share until the formula's hand finish lies in the band.
+
+| Target | Measured by | Band |
+| --- | --- | --- |
+| by hand with the starting tool, first 3 min | bot, sweep plan | at least 4.2 % of the field |
+| first tool upgrade affordable | bot, sweep plan | 55 to 95 s |
+| first machine (collector and belt) building | bot, factory plan, chain of the collector | 2.5 to 4.5 min |
+| hand finish with tool upgrades | formula | the band of the length: short 10 to 15, medium 20 to 30, long 45 to 70 min |
+| factory payoff | formula | below 50 % of the field |
+
+A live miss moves the starting rate, the first upgrade's price or the
+price of the collector and its unlock, and the round runs again. With
+`live=off` only the formula counts, and the first purchase must lie in
+1 to 3 min. The bot finishes a task about 1.3 times slower than the formula
+says: gen-yard-13, 12.8 min by the formula, was finished by the bot with
+the finish plan (sweeping and shopping, no factory) at 16.2 min.
 
 The hand finish the tuning aims at is drawn inside the band, so the tasks
 of one length do not all take the same time. The bands live in
 `tools/taskpace.jdb` (`TASKPACE.LENGTH_BAND`), which taskcheck reads too.
 
-After 10 rounds without success the choices are drawn again (an attempt).
-After 6 attempts the generator exits 1 and names the seed. The last line
-reads
+After 14 rounds without success the choices are drawn again (an attempt).
+After 6 attempts the generator exits 1 and names the seed. The last two
+lines read
+`PACE <id> hand 1 min <p> %, 3 min <p> %, 10 min <p> %; first upgrade affordable at <s> s; first machine building at frame <f> (<m> min)`
+(the bot with the starting tool for 10 minutes, and the live check) and
 `GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]> length <name>`.
 A task in the band gets the `goals.stars` taskcheck suggests (see "Stars").
+A live run costs about 80 s per task. So `tests/test_taskgen.jdb` and
+`tests/test_campaign.jdb` regenerate one task live each (a showcase and a
+campaign entry) and the rest by the formula; with `live` as the argument
+they make every theme, showcase and generated entry live (about 25 and
+15 min).
 
-
-**Checking many seeds.** `tools/gensweep.jdb <count> [first_seed] [csv]`
-runs the generator and `taskcheck` on each seed. It writes one CSV row per
-seed and prints how the band numbers and the money are spread, over all
-seeds and for each length. Every tool creates the folder it writes into.
+**Checking many seeds.** `tools/gensweep.jdb <count> [first_seed] [csv] [option ...]`
+runs the generator and `taskcheck` on each seed, with the options passed on
+to every taskgen run. It writes one CSV row per seed and prints how the band
+numbers and the money are spread, over all seeds and for each length. With
+the live pace it adds the measured pace by length and by theme. Every tool
+creates the folder it writes into.
 
 **Looking at a field.** `tools/genpreview.jdb <task.json> <out.png>`
 draws the field from above. Each cell runs from near black to a light tint
@@ -686,6 +723,10 @@ white ground still shows its shape. It prints `SPREAD <cv> <empty>`: the standar
 deviation of the cells over their mean, and the share of nearly empty
 cells. A uniform field has a spread near 0, and the themes do not offer
 `"uniform"`.
+With `colours` after the output path it draws the colours the view starts
+from instead: the dirt (the raw materials mixed by share) over the floor
+colour by each cell's share, and a band across the middle swept clean to
+show the floor a cleaned cell reveals.
 
 The tasks in `tasks/gen/` are generated showcases, one per theme, two of
 each length, drawn without options. Each regenerates byte for byte from the seed and theme in its
@@ -723,8 +764,9 @@ capitals. It ends with "OK" (exit 0) or lists every error (exit 1):
 
 - every task loads, has the entry's id, makes taskcheck warn about nothing
   and states `goals.stars`;
-- difficulty rises: the hand finish with tool upgrades never falls from one
-  entry to the next;
+- difficulty rises: the hand finish with tool upgrades never falls by more
+  than 2 % from one entry to the next (generated tasks of one length are
+  tuned to nearly the same finish);
 - every mechanic is introduced before it is required: an entry brings at
   most one mechanic that no earlier entry had, new mechanics come in the
   order of `mechanics`, and each of them comes at some point;
@@ -737,15 +779,15 @@ The campaign has 12 entries:
 | # | Task | Length | Cells | Hand (min) | Unlock | New |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | check-mini | short | 16 | 0.4 | 0 | collector and belt |
-| 2 | camp-02 | short | 56 | 12.5 | 1 | |
-| 3 | camp-03 | short | 56 | 13.1 | 3 | sorter |
-| 4 | camp-04 | short | 48 | 14.5 | 4 | compactor |
+| 2 | camp-02 | short | 56 | 12.9 | 1 | |
+| 3 | camp-03 | short | 56 | 12.8 | 3 | sorter |
+| 4 | camp-04 | short | 48 | 14.0 | 4 | compactor |
 | 5 | check-b | medium | 64 | 17.4 | 6 | fill |
-| 6 | camp-06 | medium | 64 | 26.0 | 7 | regrow |
-| 7 | camp-07 | medium | 64 | 26.2 | 9 | |
-| 8 | camp-08 | long | 80 | 54.7 | 10 | |
-| 9 | camp-09 | long | 96 | 58.5 | 12 | hidden |
-| 10 | camp-10 | long | 112 | 64.0 | 13 | |
+| 6 | camp-06 | medium | 64 | 23.1 | 7 | regrow |
+| 7 | camp-07 | medium | 64 | 23.5 | 9 | |
+| 8 | camp-08 | long | 80 | 47.8 | 10 | |
+| 9 | camp-09 | long | 96 | 47.5 | 12 | hidden |
+| 10 | camp-10 | long | 112 | 47.7 | 13 | |
 | 11 | showcase-snow | long | 160 | 78.6 | 15 | |
 | 12 | check-a | long | 128 | 136.2 | 16 | |
 

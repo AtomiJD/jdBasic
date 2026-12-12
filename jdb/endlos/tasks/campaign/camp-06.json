@@ -5,36 +5,36 @@
   "mode": "clear",
   "field": {"cells":[64,64],"cell_size":0.25,"total":32768,"distribution":"rings","seed":564815,"max_height":0.5289},
   "materials": [
-    {"id":"oil-grit","name":"Ölbinder","value":0.0732,"color":[101,82,61],"share":0.7554,"mass":0.4},
-    {"id":"screws","name":"Schrauben","value":0.232,"color":[155,155,161],"share":0.2446,"mass":0.5},
-    {"id":"grit-bag","name":"Bindersack","value":10.98,"color":[102,94,81],"share":0,"units":100},
-    {"id":"grit-pallet","name":"Binderpalette","value":128.8,"color":[111,103,91],"share":0,"units":800}
+    {"id":"oil-grit","name":"Ölbinder","value":0.05703,"color":[101,82,61],"share":0.5554,"mass":0.4},
+    {"id":"screws","name":"Schrauben","value":0.1807,"color":[155,155,161],"share":0.4446,"mass":0.5},
+    {"id":"grit-bag","name":"Bindersack","value":8.555,"color":[102,94,81],"share":0,"units":100},
+    {"id":"grit-pallet","name":"Binderpalette","value":100.4,"color":[111,103,91],"share":0,"units":800}
   ],
-  "tool": {"name":"Handfeger","radius":0.2842,"rate":2.788,"capacity":42.77,"reach":3},
+  "tool": {"name":"Handfeger","radius":0.2842,"rate":12.14,"capacity":186.2,"reach":3},
   "depots": [
     {"id":"skip","name":"Container","position":[-10.5,0,3.451],"size":[3,2,3]},
     {"id":"stove","name":"Ofen","position":[10.5,0,-3.451],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"chip-vac","name":"Spänesauger","kind":"collector","price":147,"footprint":[2,2],"radius":2.211,"rate":5.576,"unlock":"up-collector"},
+    {"id":"chip-vac","name":"Spänesauger","kind":"collector","price":147,"footprint":[2,2],"radius":2.211,"rate":24.28,"unlock":"up-collector"},
     {"id":"roller","name":"Rollbahn","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"magnet","name":"Magnetabscheider","kind":"sorter","price":220,"footprint":[2,1],"rate":8.364,"filter":"screws","unlock":"up-sorter"},
-    {"id":"pelletiser","name":"Pelletpresse","kind":"compactor","price":453,"footprint":[2,2],"input":"oil-grit","output":"grit-bag","ratio":100,"rate":8.364,"unlock":"up-press"},
-    {"id":"briquetter","name":"Brikettpresse","kind":"compactor","price":380,"footprint":[3,2],"input":"grit-bag","output":"grit-pallet","ratio":8,"rate":1,"unlock":"up-stacker"}
+    {"id":"magnet","name":"Magnetabscheider","kind":"sorter","price":220,"footprint":[2,1],"rate":36.42,"filter":"screws","unlock":"up-sorter"},
+    {"id":"pelletiser","name":"Pelletpresse","kind":"compactor","price":260,"footprint":[2,2],"input":"oil-grit","output":"grit-bag","ratio":100,"rate":36.42,"unlock":"up-press"},
+    {"id":"briquetter","name":"Brikettpresse","kind":"compactor","price":218,"footprint":[3,2],"input":"grit-bag","output":"grit-pallet","ratio":8,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
-    {"id":"up-tool-1","name":"Werkstattbesen","price":30,"sets":{"tool.name":"Werkstattbesen","tool.radius":0.7105,"tool.rate":9.936,"tool.capacity":182.9,"tool.reach":3.5}},
-    {"id":"up-tool-2","name":"Nasssauger","price":294,"requires":"up-tool-1","sets":{"tool.name":"Nasssauger","tool.radius":1.137,"tool.rate":29.19,"tool.capacity":537.4,"tool.reach":4}},
-    {"id":"up-collector","name":"Spänesauger bauen","price":117,"requires":"up-tool-1"},
+    {"id":"up-tool-1","name":"Werkstattbesen","price":61,"sets":{"tool.name":"Werkstattbesen","tool.radius":0.7105,"tool.rate":19.27,"tool.capacity":354.6,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Nasssauger","price":294,"requires":"up-tool-1","sets":{"tool.name":"Nasssauger","tool.radius":1.137,"tool.rate":27.82,"tool.capacity":512,"tool.reach":4}},
+    {"id":"up-collector","name":"Spänesauger bauen","price":86,"requires":"up-tool-1"},
     {"id":"up-sorter","name":"Magnetabscheider bauen","price":147,"requires":"up-collector"},
     {"id":"up-press","name":"Pelletpresse bauen","price":184,"requires":"up-sorter"},
     {"id":"up-stacker","name":"Brikettpresse bauen","price":220,"requires":"up-press"},
-    {"id":"up-market","name":"Bessere Schrottpreise","price":367,"requires":"up-press","sets":{"materials.grit-bag.value":14.27}}
+    {"id":"up-market","name":"Bessere Schrottpreise","price":367,"requires":"up-press","sets":{"materials.grit-bag.value":11.12}}
   ],
   "rule": "regrow",
   "rule_params": {"rate":0.002,"cap":-1},
-  "goals": {"stars":[21,32],"length":"medium"},
-  "look": {"preset":"overcast","floor_kind":"tiles","ground":[133,132,130],"sky":[178,184,193],"fog":[211,209,208]},
+  "goals": {"stars":[19,28],"length":"medium"},
+  "look": {"preset":"overcast","setting":"indoor","floor_kind":"tiles","ground":[133,132,130],"sky":[178,184,193],"fog":[211,209,208]},
   "sound": {"wind":0.06621,"birds":0.1384,"tools":{"Handfeger":"brush","Werkstattbesen":"broom","Nasssauger":"broom"}}
 }

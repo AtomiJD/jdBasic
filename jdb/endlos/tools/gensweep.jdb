@@ -1,7 +1,12 @@
 ' gensweep.jdb - generates the tasks of many seeds and checks each one as an
 ' author would: tools/taskgen.jdb, then tools/taskcheck.jdb on its file.
 '
-'   cd jdb/endlos && jdBasic tools/gensweep.jdb <count> [first_seed] [csv]
+'   cd jdb/endlos && jdBasic tools/gensweep.jdb <count> [first_seed] [csv] [option ...]
+'
+' Options after the csv go to every taskgen run (live=off for the formula
+' alone). With the live pace on, the PACE line of each task is collected:
+' progress by hand at 1, 3 and 10 minutes, when the first upgrade is
+' affordable and when the first machine is built, by length and by theme.
 '
 ' Writes one CSV row per seed (default tests/out/gen/sweep.csv) and prints
 ' the distribution: generated / failed, taskcheck OK / warnings / invalid,
@@ -48,7 +53,7 @@ ENDFUNC
 
 DIM argv AS ARRAY = OS.ARGS()
 IF LEN(argv) < 2 THEN
-    PRINT "usage: jdBasic tools/gensweep.jdb <count> [first_seed] [csv]"
+    PRINT "usage: jdBasic tools/gensweep.jdb <count> [first_seed] [csv] [option ...]"
     END 1
 ENDIF
 DIM n_seeds AS INTEGER = VAL(argv[1])
@@ -56,8 +61,13 @@ DIM first_seed AS INTEGER = 1
 IF LEN(argv) > 2 THEN first_seed = VAL(argv[2])
 DIM csv$ AS STRING = "tests/out/gen/sweep.csv"
 IF LEN(argv) > 3 THEN csv$ = argv[3]
+DIM extra AS ARRAY = []
+DIM opt_k AS INTEGER = 0
+FOR opt_k = 4 TO LEN(argv) - 1
+    extra = APPEND(extra, argv[opt_k])
+NEXT opt_k
 
-DIM rows$ AS STRING = "seed,theme,length,cells,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought" + CHR$(10)
+DIM rows$ AS STRING = "seed,theme,length,cells,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought,p1,p3,p10,upgrade_s,build_min" + CHR$(10)
 DIM n_gen AS INTEGER = 0
 DIM n_ok AS INTEGER = 0
 DIM n_warn AS INTEGER = 0
@@ -73,6 +83,13 @@ DIM lengths_all AS ARRAY = []
 DIM cells_all AS ARRAY = []
 DIM in_band_all AS ARRAY = []
 DIM themes_seen AS MAP = {}
+DIM theme_all AS ARRAY = []
+DIM p1s AS ARRAY = []
+DIM p3s AS ARRAY = []
+DIM p10s AS ARRAY = []
+DIM ups_s AS ARRAY = []
+DIM builds AS ARRAY = []
+DIM pace$ AS STRING = ""
 DIM failures AS ARRAY = []
 DIM seed AS INTEGER = 0
 DIM g AS MAP
@@ -86,7 +103,7 @@ DIM bought$ AS STRING = ""
 DIM lines AS ARRAY
 DIM k AS INTEGER = 0
 FOR seed = first_seed TO first_seed + n_seeds - 1
-    g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", STR$(seed)])
+    g = OS.EXEC(RUNTIME, APPEND(["tools/taskgen.jdb", STR$(seed), "-", "-"], extra))
     IF g{"exit_code"} <> 0 THEN
         failures = APPEND(failures, "seed " + STR$(seed) + ": " + TRIM$(g{"output"}))
         rows$ = rows$ + STR$(seed) + ",,,,0,,,,,,,,,," + CHR$(10)
@@ -98,6 +115,13 @@ FOR seed = first_seed TO first_seed + n_seeds - 1
     id$ = Word$(g{"output"}, "GEN ")
     theme$ = SPLIT(id$, "-")[1]
     themes_seen{theme$} = (themes_seen{theme$} ?? 0) + 1
+    theme_all = APPEND(theme_all, theme$)
+    p1s = APPEND(p1s, After(g{"output"}, "hand 1 min "))
+    p3s = APPEND(p3s, After(g{"output"}, ", 3 min "))
+    p10s = APPEND(p10s, After(g{"output"}, ", 10 min "))
+    ups_s = APPEND(ups_s, After(g{"output"}, "affordable at "))
+    builds = APPEND(builds, IIF(After(g{"output"}, "building at frame ") >= 0, After(g{"output"}, "building at frame ") / 3600, -1))
+    pace$ = "," + STR$(p1s[LEN(p1s) - 1]) + "," + STR$(p3s[LEN(p3s) - 1]) + "," + STR$(p10s[LEN(p10s) - 1]) + "," + STR$(ups_s[LEN(ups_s) - 1]) + "," + FORMAT$("{:.2f}", builds[LEN(builds) - 1])
     attempts_all = APPEND(attempts_all, After(g{"output"}, " attempts "))
     c = OS.EXEC(RUNTIME, ["tools/taskcheck.jdb", path$])
     out$ = c{"output"}
@@ -124,7 +148,7 @@ FOR seed = first_seed TO first_seed + n_seeds - 1
     FOR k = 0 TO LEN(SPLIT(out$, CHR$(10))) - 1
         IF INSTR(SPLIT(out$, CHR$(10))[k], "with tool upgrades") < 0 ANDALSO INSTR(SPLIT(out$, CHR$(10))[k], "up-tool-1 at") >= 0 THEN bought$ = TRIM$(SPLIT(out$, CHR$(10))[k])
     NEXT k
-    rows$ = rows$ + STR$(seed) + "," + theme$ + "," + lengths_all[LEN(lengths_all) - 1] + "," + STR$(cells_all[LEN(cells_all) - 1]) + ",1," + STR$(After(g{"output"}, " attempts ")) + "," + STR$(After(g{"output"}, " rounds ")) + "," + verdict$ + "," + STR$(firsts[LEN(firsts) - 1]) + "," + STR$(hands[LEN(hands) - 1]) + "," + STR$(alones[LEN(alones) - 1]) + "," + STR$(factories[LEN(factories) - 1]) + "," + STR$(per_mins[LEN(per_mins) - 1]) + "," + STR$(raws[LEN(raws) - 1]) + "," + CHR$(34) + bought$ + CHR$(34) + CHR$(10)
+    rows$ = rows$ + STR$(seed) + "," + theme$ + "," + lengths_all[LEN(lengths_all) - 1] + "," + STR$(cells_all[LEN(cells_all) - 1]) + ",1," + STR$(After(g{"output"}, " attempts ")) + "," + STR$(After(g{"output"}, " rounds ")) + "," + verdict$ + "," + STR$(firsts[LEN(firsts) - 1]) + "," + STR$(hands[LEN(hands) - 1]) + "," + STR$(alones[LEN(alones) - 1]) + "," + STR$(factories[LEN(factories) - 1]) + "," + STR$(per_mins[LEN(per_mins) - 1]) + "," + STR$(raws[LEN(raws) - 1]) + "," + CHR$(34) + bought$ + CHR$(34) + pace$ + CHR$(10)
 NEXT seed
 MakeDirFor(csv$)
 TXTWRITER csv$, rows$
@@ -154,6 +178,17 @@ FOR EACH length$ IN ["short", "medium", "long"]
         PRINT "length " + RPAD$(length$, 7) + STR$(LEN(idx)) + " tasks, hand finish in its band " + STR$(SUM(in_band_all[idx])) + "; hand " + Stats$(hands[idx]) + " min; cells " + Stats$(cells_all[idx]) + "; first " + Stats$(firsts[idx]) + " min; field money " + Stats$(raws[idx])
     ENDIF
 NEXT length$
+IF LEN(p3s) > 0 ANDALSO MAX(p3s) >= 0 THEN
+    PRINT "measured pace (EKPACE: % of the field by hand at 1, 3 and 10 min; first upgrade affordable, s; first machine building, min)"
+    FOR EACH length$ IN ["short", "medium", "long"]
+        idx = FILTER(LAMBDA i -> lengths_all[i] = length$, IOTA(LEN(lengths_all), 0))
+        IF LEN(idx) > 0 THEN PRINT "pace " + RPAD$(length$, 8) + STR$(LEN(idx)) + " tasks; 1 min " + Stats$(p1s[idx]) + "; 3 min " + Stats$(p3s[idx]) + "; 10 min " + Stats$(p10s[idx]) + "; upgrade " + Stats$(ups_s[idx]) + "; machine " + Stats$(builds[idx])
+    NEXT length$
+    FOR EACH key$ IN SORT(MAP.KEYS(themes_seen))
+        idx = FILTER(LAMBDA i -> theme_all[i] = key$, IOTA(LEN(theme_all), 0))
+        PRINT "pace " + RPAD$(key$, 8) + STR$(LEN(idx)) + " tasks; 3 min " + Stats$(p3s[idx]) + "; upgrade " + Stats$(ups_s[idx]) + "; machine " + Stats$(builds[idx])
+    NEXT key$
+ENDIF
 FOR k = 0 TO LEN(failures) - 1
     PRINT "  - " + failures[k]
 NEXT k

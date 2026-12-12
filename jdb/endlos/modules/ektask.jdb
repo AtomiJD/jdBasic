@@ -24,7 +24,8 @@
 ' material's mass ratio x its input's (kg per unit; no mass stays absent) -
 ' depots[k].stock -1 (unlimited) -
 ' upgrades[k].requires "" and sets {} - parts[k].unlock "" -
-' look {} with preset "clear" and floor_kind "tiles" (hills stays absent) -
+' look {} with preset "clear", floor_kind "tiles" and setting "outdoor" (hills
+' stays absent) -
 ' sound.volume 0.8, music TRUE, wind 0.2, birds 0.2, tools {} - spawn, see
 ' SPAWN.
 '
@@ -45,6 +46,7 @@ DIM RULES AS ARRAY = ["", "hidden", "regrow"]
 DIM TOOL_FAMILIES AS ARRAY = ["brush", "broom", "shovel"]
 DIM LOOK_PRESETS AS ARRAY = ["clear", "golden", "overcast", "winter"]
 DIM FLOOR_KINDS AS ARRAY = ["tiles", "planks", "carpet"]
+DIM SETTINGS AS ARRAY = ["indoor", "outdoor"]
 DIM LENGTHS AS ARRAY = ["short", "medium", "long"]
 DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
 DIM PART_PATHS AS ARRAY = ["price", "radius", "rate", "speed", "capacity", "bonus"]
@@ -618,6 +620,7 @@ FUNC CheckLook$(t AS MAP) AS STRING
     DIM lk AS MAP = t{"look"} ?? {}
     IF MAP.EXISTS(lk, "preset") ANDALSO (NOT ISSTR(lk{"preset"}) ORELSE NOT (lk{"preset"} IN LOOK_PRESETS)) THEN RETURN "look.preset: not one of " + JOIN(LOOK_PRESETS, ", ")
     IF MAP.EXISTS(lk, "floor_kind") ANDALSO (NOT ISSTR(lk{"floor_kind"}) ORELSE NOT (lk{"floor_kind"} IN FLOOR_KINDS)) THEN RETURN "look.floor_kind: not one of " + JOIN(FLOOR_KINDS, ", ")
+    IF MAP.EXISTS(lk, "setting") ANDALSO (NOT ISSTR(lk{"setting"}) ORELSE NOT (lk{"setting"} IN SETTINGS)) THEN RETURN "look.setting: not one of " + JOIN(SETTINGS, ", ")
     IF NOT MAP.EXISTS(lk, "hills") THEN RETURN ""
     DIM hills AS VARIANT = lk{"hills"}
     IF NOT ISARR(hills) THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
@@ -723,6 +726,7 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
     IF NOT MAP.EXISTS(out{"look"}, "preset") THEN out{"look"}{"preset"} = "clear"
     IF NOT MAP.EXISTS(out{"look"}, "floor_kind") THEN out{"look"}{"floor_kind"} = "tiles"
+    IF NOT MAP.EXISTS(out{"look"}, "setting") THEN out{"look"}{"setting"} = "outdoor"
     IF NOT MAP.EXISTS(out, "sound") THEN out{"sound"} = {}
     DIM snd AS MAP = out{"sound"}
     IF NOT MAP.EXISTS(snd, "volume") THEN snd{"volume"} = 0.8

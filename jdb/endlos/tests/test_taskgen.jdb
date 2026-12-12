@@ -6,7 +6,13 @@
 ' look), materials carry a mass, and a sweep of 20 seeds passes taskcheck
 ' with every length and reads well.
 '
-'   cd jdb/endlos && jdBasic tests/test_taskgen.jdb
+'   cd jdb/endlos && jdBasic tests/test_taskgen.jdb [live]
+'
+' A live generation plays the task with the bot (about 90 s each). Without
+' "live" the themes are made by the formula (live=off) and one showcase,
+' LIVE_SHOW, is regenerated live and its pace checked, so the test stays
+' within the runner's five minutes; with "live" every theme and every
+' showcase is made live (about 25 min).
 '
 ' Each step starts taskgen or taskcheck as its own process with the
 ' installed runtime.
@@ -19,9 +25,31 @@ IMPORT TESTKIT, EKTASK
 
 DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 DIM OUT_DIR AS STRING = "tests/out/taskgen/"
+DIM LIVE_SHOW AS STRING = "gen-yard-13.json"
+DIM live_all AS INTEGER = IIF(LCASE$(OS.ARGS()[LEN(OS.ARGS()) - 1]) = "live", 1, 0)
 
 FUNC Gen(seed AS INTEGER, theme$ AS STRING, path$ AS STRING) AS MAP
     RETURN OS.EXEC(RUNTIME, ["tools/taskgen.jdb", STR$(seed), theme$, path$])
+ENDFUNC
+
+' The formula alone, without the live pace (live=off): for what the bot does
+' not change.
+FUNC GenOff(seed AS INTEGER, theme$ AS STRING, path$ AS STRING) AS MAP
+    RETURN OS.EXEC(RUNTIME, ["tools/taskgen.jdb", STR$(seed), theme$, path$, "live=off"])
+ENDFUNC
+
+' The live pace of a PACE line within its targets.
+SUB PaceHolds(out$ AS STRING, name$ AS STRING)
+    TESTKIT.ISTRUE(After(out$, ", 3 min ") >= 4, name$ + ": at least 4 % by hand in 3 min: " + STR$(After(out$, ", 3 min ")))
+    TESTKIT.ISTRUE(After(out$, "affordable at ") >= 55 ANDALSO After(out$, "affordable at ") <= 95, name$ + ": the first upgrade affordable at 55-95 s: " + STR$(After(out$, "affordable at ")))
+    TESTKIT.ISTRUE(After(out$, "building at frame ") >= 2.5 * 3600 ANDALSO After(out$, "building at frame ") <= 4.5 * 3600, name$ + ": the first machine building at 2.5-4.5 min: frame " + STR$(After(out$, "building at frame ")))
+ENDSUB
+
+' The value after label in text, -1 when the label is missing.
+FUNC After(text$ AS STRING, label$ AS STRING) AS DOUBLE
+    DIM at AS INTEGER = INSTR(text$, label$)
+    IF at < 0 THEN RETURN -1
+    RETURN VAL(MID$(text$, at + LEN(label$)))
 ENDFUNC
 
 FUNC Check(path$ AS STRING) AS MAP
@@ -73,12 +101,16 @@ DIM modes_seen AS MAP = {}
 FOR k = 0 TO LEN(themes) - 1
     theme$ = LEFT$(themes[k], LEN(themes[k]) - 5)
     path$ = OUT_DIR + theme$ + ".json"
-    g = Gen(7, theme$, path$)
+    IF live_all THEN
+        g = Gen(7, theme$, path$)
+    ELSE
+        g = GenOff(7, theme$, path$)
+    ENDIF
     TESTKIT.EQ(g{"exit_code"}, 0, theme$ + ": taskgen exits 0")
     c = Check(path$)
     TESTKIT.EQ(c{"exit_code"}, 0, theme$ + ": taskcheck says OK")
     out$ = c{"output"}
-    TESTKIT.ISTRUE(INSTR(out$, "first purchase 1-3 min: in band") >= 0, theme$ + ": first purchase in 1-3 min")
+    IF live_all THEN PaceHolds(g{"output"}, theme$)
     TESTKIT.ISTRUE(INSTR(out$, " min: in band; first purchase") >= 0, theme$ + ": hand finish in the band of its length")
     TESTKIT.ISTRUE(Num(out$, "factory payoff:") >= 0 ANDALSO Num(out$, "factory payoff:") < 50, theme$ + ": factory paid off before 50 %")
     r = EKTASK.LOAD(path$)
@@ -94,14 +126,14 @@ NEXT k
 TESTKIT.ISTRUE(MAP.EXISTS(modes_seen, "clear") ANDALSO MAP.EXISTS(modes_seen, "fill"), "clear and fill tasks are both made")
 
 TESTKIT.SUITE("a seed gives the same file")
-g = Gen(42, "-", OUT_DIR + "a.json")
+g = GenOff(42, "-", OUT_DIR + "a.json")
 DIM picked$ AS STRING = EKTASK.LOAD(OUT_DIR + "a.json"){"task"}{"id"}
-g = Gen(42, "-", OUT_DIR + "b.json")
+g = GenOff(42, "-", OUT_DIR + "b.json")
 TESTKIT.EQ(TXTREADER$(OUT_DIR + "b.json"), TXTREADER$(OUT_DIR + "a.json"), "seed 42 twice: the same bytes")
 DIM picked_theme$ AS STRING = SPLIT(picked$, "-")[1]
-g = Gen(42, picked_theme$, OUT_DIR + "c.json")
+g = GenOff(42, picked_theme$, OUT_DIR + "c.json")
 TESTKIT.EQ(TXTREADER$(OUT_DIR + "c.json"), TXTREADER$(OUT_DIR + "a.json"), "naming the theme the seed picked changes nothing")
-g = Gen(43, "-", OUT_DIR + "d.json")
+g = GenOff(43, "-", OUT_DIR + "d.json")
 TESTKIT.ISTRUE(TXTREADER$(OUT_DIR + "d.json") <> TXTREADER$(OUT_DIR + "a.json"), "another seed gives another task")
 
 TESTKIT.SUITE("the showcase tasks regenerate byte for byte")
@@ -112,8 +144,11 @@ DIM show_themes AS MAP = {}
 FOR k = 0 TO LEN(shows) - 1
     parts = SPLIT(LEFT$(shows[k], LEN(shows[k]) - 5), "-")
     show_themes{parts[1]} = 1
-    g = Gen(VAL(parts[2]), parts[1], OUT_DIR + "show.json")
-    TESTKIT.EQ(TXTREADER$(OUT_DIR + "show.json"), TXTREADER$("tasks/gen/" + shows[k]), shows[k] + " regenerates from seed " + parts[2] + " and theme " + parts[1])
+    IF live_all ORELSE shows[k] = LIVE_SHOW THEN
+        g = Gen(VAL(parts[2]), parts[1], OUT_DIR + "show.json")
+        PaceHolds(g{"output"}, shows[k])
+        TESTKIT.EQ(TXTREADER$(OUT_DIR + "show.json"), TXTREADER$("tasks/gen/" + shows[k]), shows[k] + " regenerates from seed " + parts[2] + " and theme " + parts[1])
+    ENDIF
     c = Check("tasks/gen/" + shows[k])
     TESTKIT.EQ(c{"exit_code"}, 0, shows[k] + ": taskcheck OK")
 NEXT k
@@ -149,7 +184,7 @@ DIM lengths_made AS ARRAY = ["short", "medium", "long"]
 DIM ln$ AS STRING = ""
 DIM hands AS ARRAY = []
 FOR EACH ln$ IN lengths_made
-    g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "yard", OUT_DIR + "len.json", "length=" + ln$])
+    g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "yard", OUT_DIR + "len.json", "length=" + ln$, "live=off"])
     TESTKIT.EQ(g{"exit_code"}, 0, "length=" + ln$ + " exits 0")
     t = EKTASK.LOAD(OUT_DIR + "len.json"){"task"}
     TESTKIT.EQ(t{"goals"}{"length"}, ln$, "length=" + ln$ + " is written to goals.length")
@@ -158,14 +193,14 @@ FOR EACH ln$ IN lengths_made
     hands = APPEND(hands, Num(c{"output"}, "hand finish:"))
 NEXT ln$
 TESTKIT.ISTRUE(hands[0] < hands[1] ANDALSO hands[1] < hands[2], "short, medium and long take longer in turn: " + JSON.STRINGIFY$(hands))
-g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "attic", OUT_DIR + "opt.json", "length=short", "rule=none", "parts=factory", "id=camp-x"])
+g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "attic", OUT_DIR + "opt.json", "length=short", "rule=none", "parts=factory", "id=camp-x", "live=off"])
 t = EKTASK.LOAD(OUT_DIR + "opt.json"){"task"}
 TESTKIT.EQ(t{"id"}, "camp-x", "id= names the task")
 TESTKIT.EQ(t{"rule"}, "", "rule=none gives no rule")
 TESTKIT.EQ(LEN(t{"parts"}), 2, "parts=factory: collector and belt only")
 TESTKIT.EQ(LEN(t{"materials"}), 2, "and no products to compact")
 TESTKIT.EQ(Check(OUT_DIR + "opt.json"){"exit_code"}, 0, "and taskcheck says OK")
-g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "beach", OUT_DIR + "opt.json", "length=short", "rule=regrow", "parts=sorter"])
+g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "11", "beach", OUT_DIR + "opt.json", "length=short", "rule=regrow", "parts=sorter", "live=off"])
 t = EKTASK.LOAD(OUT_DIR + "opt.json"){"task"}
 TESTKIT.EQ(t{"rule"}, "regrow", "rule=regrow")
 TESTKIT.EQ(t{"parts"}[2]{"kind"} + "/" + STR$(LEN(t{"parts"})), "sorter/3", "parts=sorter adds the sorter only")
@@ -200,7 +235,10 @@ DIM looks AS ARRAY = [ _
     ["look_golden", "presets: a fill task needs a preset other than golden"], _
     ["look_uniform", "distributions: uniform reads as one flat colour"], _
     ["look_setting", "setting must be indoor or outdoor"], _
-    ["look_mass", "pebbles: mass must be > 0 (kg per unit)"]]
+    ["look_mass", "pebbles: mass must be > 0 (kg per unit)"], _
+    ["look_icy", "pebbles [[150,156,170],[176,182,196]] reads as snow"], _
+    ["look_floor_sat", "floors: carpet [[132,58,62],[132,58,62]] is too saturated (at most 0.35)"], _
+    ["look_share", "main_share must be [low, high] within 0.5..0.95"]]
 FOR k = 0 TO LEN(looks) - 1
     g = Gen(3, "tests/taskgen/" + looks[k][0] + ".json", OUT_DIR + "x.json")
     TESTKIT.ISTRUE(g{"exit_code"} = 1 ANDALSO INSTR(g{"output"}, "ERROR theme " + looks[k][0] + ": " + looks[k][1]) >= 0, looks[k][0] + ": " + looks[k][1])
@@ -229,8 +267,8 @@ IF LEN(mats) > 2 THEN TESTKIT.ISTRUE(ABS(mats[2]{"mass"} - mats[0]{"mass"} * mat
 c = Check("tasks/gen/" + shows[0])
 TESTKIT.ISTRUE(INSTR(c{"output"}, "the field weighs") >= 0, "taskcheck reports the field's weight in kg")
 
-TESTKIT.SUITE("a sweep of 20 seeds")
-DIM sw AS MAP = OS.EXEC(RUNTIME, ["tools/gensweep.jdb", "20", "1000", OUT_DIR + "sweep.csv"])
+TESTKIT.SUITE("a sweep of 20 seeds by the formula (live=off)")
+DIM sw AS MAP = OS.EXEC(RUNTIME, ["tools/gensweep.jdb", "20", "1000", OUT_DIR + "sweep.csv", "live=off"])
 DIM tail$ AS STRING = MID$(sw{"output"}, INSTR(sw{"output"}, "SWEEP "))
 DIM nums AS ARRAY = SPLIT(TRIM$(tail$), " ")
 TESTKIT.EQ(VAL(nums[1]), 20, "all 20 seeds give a task")

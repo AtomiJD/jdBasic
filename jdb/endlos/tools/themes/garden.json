@@ -10,7 +10,7 @@
   "distributions": ["rings", "patches"],
   "presets": ["clear", "golden", "overcast"],
   "setting": "outdoor",
-  "floors": [{"kind": "tiles"}, {"kind": "planks"}],
+  "floors": [{"kind": "tiles"}, {"kind": "planks", "color": [[120, 94, 70], [134, 106, 80]]}],
   "rules": ["", "hidden"],
   "raw": [
     {"role": "main", "id": "soil", "name": "Gartenerde", "color": [[80, 56, 40], [104, 74, 52]], "mass": 0.5,

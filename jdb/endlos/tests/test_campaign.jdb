@@ -4,7 +4,11 @@
 ' broken one in tests/campaign; the generated entries regenerate from their
 ' recipe byte for byte, and every entry reads well in the view (taskgen look).
 '
-'   cd jdb/endlos && jdBasic tests/test_campaign.jdb
+'   cd jdb/endlos && jdBasic tests/test_campaign.jdb [live]
+'
+' A generated entry regenerates live, the bot playing it (about 2 min
+' each). Without "live" only LIVE_ENTRY is regenerated, so the test stays
+' within the runner's five minutes; with "live" every generated entry is.
 '
 ' The checks that start tools/campaign.jdb or tools/taskgen.jdb as a process
 ' run only interpreted.
@@ -12,6 +16,8 @@ IMPORT TESTKIT, EKTASK, EKCAMPAIGN
 
 DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 DIM OUT_DIR AS STRING = "tests/out/campaign/"
+DIM LIVE_ENTRY AS STRING = "camp-03"
+DIM live_all AS INTEGER = IIF(LCASE$(OS.ARGS()[LEN(OS.ARGS()) - 1]) = "live", 1, 0)
 
 DIM r AS MAP
 DIM c AS MAP
@@ -87,7 +93,7 @@ IF OS.FEATURE("INTERPRETER") THEN
     DIM broken AS ARRAY = [ _
         ["at_once", "entries[1] check-b: introduces sorter and compactor and fill at once"], _
         ["out_of_order", "entries[3] camp-06: introduces regrow before fill"], _
-        ["pacing_falls", "entries[2] camp-02: hand finish 12.5 min is shorter than the entry before (13.1 min)"], _
+        ["pacing_falls", "entries[3] camp-02: hand finish 12.9 min is more than 2 % shorter than the entry before (14.0 min)"], _
         ["unlock_high", "entries[1] camp-02: unlock.stars 5 is more than the entries before can give (3)"], _
         ["id_mismatch", "entries[1] camp-02: the file tasks/campaign/camp-03.json holds the task camp-03"], _
         ["no_file", "entries[1] camp-99: tasks/campaign/camp-99.json: file: cannot read tasks/campaign/camp-99.json"], _
@@ -105,7 +111,7 @@ IF OS.FEATURE("INTERPRETER") THEN
     DIM key$ AS STRING = ""
     FOR k = 0 TO LEN(c{"entries"}) - 1
         ent = c{"entries"}[k]
-        IF MAP.EXISTS(ent, "gen") THEN
+        IF MAP.EXISTS(ent, "gen") ANDALSO (live_all ORELSE ent{"id"} = LIVE_ENTRY) THEN
             args = ["tools/taskgen.jdb", STR$(ent{"gen"}{"seed"}), ent{"gen"}{"theme"}, OUT_DIR + ent{"id"} + ".json"]
             FOR EACH key$ IN ["length", "mode", "rule", "parts"]
                 IF MAP.EXISTS(ent{"gen"}, key$) THEN args = APPEND(args, key$ + "=" + ent{"gen"}{key$})

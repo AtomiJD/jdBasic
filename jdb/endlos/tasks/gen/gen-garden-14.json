@@ -10,29 +10,29 @@
     {"id":"soil-sack","name":"Erdsack","value":3.938,"color":[204,190,154],"share":0,"units":50},
     {"id":"soil-pallet","name":"Erdpalette","value":23.1,"color":[174,154,124],"share":0,"units":200}
   ],
-  "tool": {"name":"Handschaufel","radius":0.2359,"rate":5.259,"capacity":105.8,"reach":3},
+  "tool": {"name":"Handschaufel","radius":0.2359,"rate":18.96,"capacity":381.3,"reach":3},
   "depots": [
     {"id":"soil-yard","name":"Erdlager","position":[-12.5,0,-1.577],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"spreader","name":"Streuer","kind":"collector","price":138,"footprint":[2,2],"radius":2.764,"rate":10.52,"unlock":"up-collector"},
+    {"id":"spreader","name":"Streuer","kind":"collector","price":138,"footprint":[2,2],"radius":2.764,"rate":37.92,"unlock":"up-collector"},
     {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":207,"footprint":[2,1],"rate":15.78,"filter":"gravel","unlock":"up-sorter"},
-    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":598,"footprint":[2,2],"input":"soil","output":"soil-sack","ratio":50,"rate":15.78,"unlock":"up-press"},
-    {"id":"palletiser","name":"Palettierer","kind":"compactor","price":502,"footprint":[3,2],"input":"soil-sack","output":"soil-pallet","ratio":4,"rate":1,"unlock":"up-stacker"}
+    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":207,"footprint":[2,1],"rate":56.88,"filter":"gravel","unlock":"up-sorter"},
+    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":598,"footprint":[2,2],"input":"soil","output":"soil-sack","ratio":50,"rate":56.88,"unlock":"up-press"},
+    {"id":"palletiser","name":"Palettierer","kind":"compactor","price":502,"footprint":[3,2],"input":"soil-sack","output":"soil-pallet","ratio":4,"rate":1.138,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
-    {"id":"up-tool-1","name":"Gartenschaufel","price":31,"sets":{"tool.name":"Gartenschaufel","tool.radius":0.5898,"tool.rate":21.76,"tool.capacity":525.4,"tool.reach":3.5}},
-    {"id":"up-tool-2","name":"Minibagger","price":276,"requires":"up-tool-1","sets":{"tool.name":"Minibagger","tool.radius":0.9436,"tool.rate":52.92,"tool.capacity":1278,"tool.reach":4}},
-    {"id":"up-collector","name":"Streuer bauen","price":107,"requires":"up-tool-1"},
+    {"id":"up-tool-1","name":"Gartenschaufel","price":51,"sets":{"tool.name":"Gartenschaufel","tool.radius":0.5898,"tool.rate":35.36,"tool.capacity":853.3,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Minibagger","price":276,"requires":"up-tool-1","sets":{"tool.name":"Minibagger","tool.radius":0.9436,"tool.rate":49.32,"tool.capacity":1190,"tool.reach":4}},
+    {"id":"up-collector","name":"Streuer bauen","price":87,"requires":"up-tool-1"},
     {"id":"up-sorter","name":"Mulchsieb bauen","price":138,"requires":"up-collector"},
     {"id":"up-press","name":"Sackabfüller bauen","price":172,"requires":"up-sorter"},
     {"id":"up-stacker","name":"Palettierer bauen","price":207,"requires":"up-press"},
     {"id":"up-market","name":"Vertrag mit der Gärtnerei","price":345,"requires":"up-press","sets":{"materials.soil-sack.value":5.119}}
   ],
   "rule": "",
-  "goals": {"stars":[20,30],"length":"medium"},
-  "look": {"preset":"overcast","floor_kind":"tiles","ground":[129,159,95],"sky":[198,219,238],"fog":[207,220,228]},
+  "goals": {"stars":[19,28],"length":"medium"},
+  "look": {"preset":"overcast","setting":"outdoor","floor_kind":"tiles","ground":[129,159,95],"sky":[198,219,238],"fog":[207,220,228]},
   "sound": {"wind":0.2535,"birds":0.5155,"tools":{"Handschaufel":"shovel","Gartenschaufel":"shovel","Minibagger":"shovel"}}
 }

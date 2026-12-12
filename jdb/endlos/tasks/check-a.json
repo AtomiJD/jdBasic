@@ -33,6 +33,6 @@
   ],
   "rule": "hidden",
   "goals": {"stars": [109, 164], "length": "long"},
-  "look": {"preset": "golden", "floor_kind": "planks", "floor": [110, 76, 48], "ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]},
+  "look": {"preset": "golden", "floor_kind": "planks", "floor": [104, 82, 62], "ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]},
   "sound": {"wind": 0.15, "birds": 0.1, "tools": {"Zahnbürste": "brush", "Besen": "broom"}}
 }

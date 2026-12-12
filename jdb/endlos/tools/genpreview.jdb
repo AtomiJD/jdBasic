@@ -10,6 +10,13 @@
 ' Prints "SPREAD <cv> <empty>": the standard deviation of the cells over
 ' their mean, and the share of cells that hold less than 5 % of the
 ' fullest. A uniform field has a spread near 0.
+'
+'   jdBasic tools/genpreview.jdb <task.json> <out.png> colours
+'
+' draws the colours the view starts from instead: the dirt (the raw
+' materials mixed by share) over the floor colour (look.floor, else the
+' view's colour of the floor kind) by each cell's share, and a band across
+' the middle swept clean to show the floor a cleaned cell reveals.
 IMPORT EKTASK, EKFIELD, IMG
 
 ' Creates the folder a written file goes into, so a clean checkout works.
@@ -42,6 +49,20 @@ DIM nz AS INTEGER = LEN(cells[0])
 DIM top AS DOUBLE = MAX(cells)
 DIM share AS ARRAY = cells / top
 DIM stuff AS ARRAY = t{"materials"}[0]{"color"}
+DIM colours_mode AS INTEGER = IIF(LEN(argv) > 3 ANDALSO argv[3] = "colours", 1, 0)
+DIM floor_of AS MAP = {"tiles": [188, 194, 200], "planks": [172, 122, 76], "carpet": [132, 58, 62]}
+DIM floor_rgb AS ARRAY = t{"look"}{"floor"} ?? floor_of{t{"look"}{"floor_kind"} ?? "tiles"}
+DIM dirt_rgb AS ARRAY = [0, 0, 0]
+DIM mat AS VARIANT
+FOR EACH mat IN t{"materials"}
+    dirt_rgb = dirt_rgb + mat{"color"} * mat{"share"}
+NEXT mat
+IF colours_mode THEN
+    DIM band_k AS INTEGER = 0
+    FOR band_k = CINT(nz * 0.45) TO CINT(nz * 0.55)
+        share = MVLET(share, 1, band_k, ZEROS([nx]))
+    NEXT band_k
+ENDIF
 DIM rows_t AS ARRAY = TRANSPOSE(share)
 DIM widened AS ARRAY
 DIM big AS ARRAY = []
@@ -57,7 +78,11 @@ DIM px AS ARRAY
 DIM ch AS INTEGER = 0
 DIM chans AS ARRAY = []
 FOR ch = 0 TO 2
-    chans = APPEND(chans, [ROUND(DARK + (0.7 * 255 + 0.3 * stuff[ch] - DARK) * big, 0)])
+    IF colours_mode THEN
+        chans = APPEND(chans, [ROUND(floor_rgb[ch] + (dirt_rgb[ch] - floor_rgb[ch]) * CLAMP(big * 1.5, 0, 1), 0)])
+    ELSE
+        chans = APPEND(chans, [ROUND(DARK + (0.7 * 255 + 0.3 * stuff[ch] - DARK) * big, 0)])
+    ENDIF
 NEXT ch
 px = FLATTEN(TRANSPOSE(chans))
 DIM img AS MAP = IMG.FROMPIXELS(nx * SCALE, nz * SCALE, 3, px)
@@ -65,6 +90,6 @@ MakeDirFor(argv[2])
 DIM written AS INTEGER = IMG.WRITEPNG(img, argv[2])
 DIM mean_v AS DOUBLE = MEAN(FLATTEN(cells))
 DIM cv AS DOUBLE = STDEV(FLATTEN(cells)) / mean_v
-DIM empty AS DOUBLE = SUM(share < EMPTY_BELOW) / (nx * nz)
+DIM empty AS DOUBLE = SUM(cells / top < EMPTY_BELOW) / (nx * nz)
 PRINT "SPREAD " + FORMAT$("{:.3f}", cv) + " " + FORMAT$("{:.3f}", empty)
 END 0

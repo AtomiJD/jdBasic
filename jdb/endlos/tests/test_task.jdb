@@ -61,6 +61,7 @@ MAP.DELETE(bare{"materials"}[0], "mass")
 bare = EKTASK.FILL_DEFAULTS(bare)
 TESTKIT.EQ(bare{"look"}{"preset"}, "clear", "look.preset defaults to clear")
 TESTKIT.EQ(bare{"look"}{"floor_kind"}, "tiles", "look.floor_kind defaults to tiles")
+TESTKIT.EQ(bare{"look"}{"setting"}, "outdoor", "look.setting defaults to outdoor")
 TESTKIT.ISTRUE(NOT MAP.EXISTS(bare{"look"}, "hills"), "look.hills stays absent")
 TESTKIT.EQ(bare{"rule_params"}{"rate"}, 0.05, "rule_params.rate defaults to 0.05")
 TESTKIT.EQ(bare{"rule_params"}{"cap"}, -1, "rule_params.cap defaults to -1")
@@ -184,6 +185,7 @@ DIM bad AS ARRAY = [ _
     ["mass_zero", "materials[1].mass: must be > 0 (kg per unit)"], _
     ["look_preset", "look.preset: not one of clear, golden, overcast, winter"], _
     ["look_floor_kind", "look.floor_kind: not one of tiles, planks, carpet"], _
+    ["look_setting", "look.setting: not one of indoor, outdoor"], _
     ["look_hills_short", "look.hills: must be [r, g, b], three numbers between 0 and 1"], _
     ["look_hills_range", "look.hills: must be [r, g, b], three numbers between 0 and 1"], _
     ["prebuilt_unknown", "prebuilt[0].part: unknown part crane"], _

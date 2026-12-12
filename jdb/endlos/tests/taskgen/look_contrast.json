@@ -10,7 +10,7 @@
   "distributions": ["noise", "patches"],
   "presets": ["clear", "golden", "overcast"],
   "setting": "outdoor",
-  "floors": [{"kind": "tiles", "color": [[150, 104, 50], [160, 114, 60]]}],
+  "floors": [{"kind": "tiles", "color": [[112, 106, 98], [124, 118, 110]]}],
   "rules": ["", "hidden", "regrow"],
   "raw": [
     {"role": "main", "id": "leaves", "name": "Laub", "color": [[170, 100, 30], [210, 150, 60]], "mass": 0.05,

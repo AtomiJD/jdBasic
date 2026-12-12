@@ -1010,9 +1010,9 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
     ENDIF
     IF LEN(surf_tint) > 0 THEN
         DIM tk AS ARRAY = surf_tint[cells] * TINT_SHARE * IIF(hf > 0.0005, 1, IIF(sm > 0, 1, 0))
-        cr = cr * (1 + (tint_ratio[0] - 1) * tk)
-        cg = cg * (1 + (tint_ratio[1] - 1) * tk)
-        cb = cb * (1 + (tint_ratio[2] - 1) * tk)
+        cr = CLAMP(cr * (1 + (tint_ratio[0] - 1) * tk), 0, 255)
+        cg = CLAMP(cg * (1 + (tint_ratio[1] - 1) * tk), 0, 255)
+        cb = CLAMP(cb * (1 + (tint_ratio[2] - 1) * tk), 0, 255)
     ENDIF
     DIM at AS ARRAY = cleaned_at[cells]
     IF MAX(at) >= 0 THEN

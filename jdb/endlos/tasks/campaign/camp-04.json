@@ -5,35 +5,35 @@
   "mode": "clear",
   "field": {"cells":[48,48],"cell_size":0.25,"total":18432,"distribution":"rings","seed":974254,"max_height":0.5232},
   "materials": [
-    {"id":"sand-drift","name":"Flugsand","value":0.2193,"color":[213,193,144],"share":0.8566,"mass":0.6},
+    {"id":"sand-drift","name":"Flugsand","value":0.2193,"color":[195,163,113],"share":0.8566,"mass":0.6},
     {"id":"shells","name":"Muscheln","value":0.4862,"color":[226,212,202],"share":0.1434,"mass":0.2},
     {"id":"sandbag","name":"Sandsack","value":32.89,"color":[188,168,118],"share":0,"units":100},
     {"id":"sand-wall","name":"Sandmauer","value":193,"color":[182,162,116],"share":0,"units":400}
   ],
-  "tool": {"name":"Harke","radius":0.1534,"rate":3.039,"capacity":63.76,"reach":3},
+  "tool": {"name":"Harke","radius":0.1534,"rate":6.827,"capacity":143.2,"reach":3},
   "depots": [
     {"id":"dune-cart","name":"Dünenkarren","position":[-8.5,0,2.029],"size":[3,2,3]},
     {"id":"jetty","name":"Bootssteg","position":[8.5,0,-2.029],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":190,"footprint":[2,2],"radius":1.658,"rate":6.078,"unlock":"up-collector"},
+    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":247,"footprint":[2,2],"radius":1.658,"rate":13.65,"unlock":"up-collector"},
     {"id":"boardwalk","name":"Laufband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":285,"footprint":[2,1],"rate":9.117,"filter":"shells","unlock":"up-sorter"},
-    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":865,"footprint":[2,2],"input":"sand-drift","output":"sandbag","ratio":100,"rate":9.117,"unlock":"up-press"},
+    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":285,"footprint":[2,1],"rate":20.48,"filter":"shells","unlock":"up-sorter"},
+    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":865,"footprint":[2,2],"input":"sand-drift","output":"sandbag","ratio":100,"rate":20.48,"unlock":"up-press"},
     {"id":"stacker","name":"Stapler","kind":"compactor","price":728,"footprint":[3,2],"input":"sandbag","output":"sand-wall","ratio":4,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
-    {"id":"up-tool-1","name":"Strandrechen","price":85,"sets":{"tool.name":"Strandrechen","tool.radius":0.3835,"tool.rate":12.94,"tool.capacity":325.7,"tool.reach":3.5}},
-    {"id":"up-tool-2","name":"Strandreiniger","price":380,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.6136,"tool.rate":28.25,"tool.capacity":711,"tool.reach":4}},
-    {"id":"up-collector","name":"Gezeitenrechen bauen","price":105,"requires":"up-tool-1"},
+    {"id":"up-tool-1","name":"Strandrechen","price":95,"sets":{"tool.name":"Strandrechen","tool.radius":0.3835,"tool.rate":16.59,"tool.capacity":417.5,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Strandreiniger","price":380,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.6136,"tool.rate":25.21,"tool.capacity":634.3,"tool.reach":4}},
+    {"id":"up-collector","name":"Gezeitenrechen bauen","price":152,"requires":"up-tool-1"},
     {"id":"up-sorter","name":"Muschelsieb bauen","price":190,"requires":"up-collector"},
     {"id":"up-press","name":"Ballenpresse bauen","price":237,"requires":"up-sorter"},
     {"id":"up-stacker","name":"Stapler bauen","price":285,"requires":"up-press"},
     {"id":"up-market","name":"Vertrag mit der Kurverwaltung","price":475,"requires":"up-press","sets":{"materials.sandbag.value":42.76}}
   ],
   "rule": "",
-  "goals": {"stars":[12,18],"length":"short"},
-  "look": {"preset":"golden","floor_kind":"planks","ground":[218,203,166],"sky":[176,207,236],"fog":[230,236,242],"floor":[103,81,60]},
+  "goals": {"stars":[12,17],"length":"short"},
+  "look": {"preset":"golden","setting":"outdoor","floor_kind":"planks","ground":[218,203,166],"sky":[176,207,236],"fog":[230,236,242],"floor":[103,81,60]},
   "sound": {"wind":0.5377,"birds":0.4088,"tools":{"Harke":"brush","Strandrechen":"broom","Strandreiniger":"broom"}}
 }

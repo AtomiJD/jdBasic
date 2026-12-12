@@ -5,8 +5,9 @@
 ' For every entry: the task file loads, its id is the entry's id, and
 ' taskcheck's pacing (TASKPACE.REPORT) finds no warnings and gives the task
 ' star thresholds. Then over the whole list:
-' - difficulty rises: the hand finish with tool upgrades never falls from
-'   one entry to the next;
+' - difficulty rises: the hand finish with tool upgrades never falls by
+'   more than PACE_SLACK from one entry to the next (generated tasks of one
+'   length are tuned to nearly the same finish);
 ' - every mechanic is introduced before it is required: an entry brings at
 '   most one mechanic no earlier entry had, and new mechanics come in the
 '   order of the campaign's "mechanics" list, every one of them in the end;
@@ -17,6 +18,8 @@ IMPORT EKTASK, EKCAMPAIGN, TASKPACE
 
 ' The average stars an earlier entry may be asked for.
 DIM STARS_PER_ENTRY AS DOUBLE = 2
+' How much shorter an entry's hand finish may be than the one before.
+DIM PACE_SLACK AS DOUBLE = 0.02
 
 DIM argv AS ARRAY = OS.ARGS()
 DIM path$ AS STRING = "tasks/campaign.json"
@@ -69,7 +72,7 @@ FOR k = 0 TO LEN(entries) - 1
     NEXT j
     IF LEN(t{"goals"}{"stars"}) = 0 THEN errors = APPEND(errors, where$ + ": no goals.stars (taskcheck suggests " + JSON.STRINGIFY$(rep{"stars"}) + ")")
     hand = rep{"hand_min"}
-    IF hand < last_hand THEN errors = APPEND(errors, where$ + ": hand finish " + FORMAT$("{:.1f}", hand) + " min is shorter than the entry before (" + FORMAT$("{:.1f}", last_hand) + " min)")
+    IF hand < last_hand * (1 - PACE_SLACK) THEN errors = APPEND(errors, where$ + ": hand finish " + FORMAT$("{:.1f}", hand) + " min is more than " + STR$(CINT(PACE_SLACK * 100)) + " % shorter than the entry before (" + FORMAT$("{:.1f}", last_hand) + " min)")
     last_hand = hand
 
     mech = EKCAMPAIGN.MECHANICS(t)
