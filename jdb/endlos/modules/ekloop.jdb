@@ -193,7 +193,7 @@ EXPORT SUB STEP_FRAME()
         ELSEIF p < n_local THEN
             EKWALK.BUILDING(p, EKINPUT.UI(p){"build_mode"} ?? FALSE)
         ENDIF
-        EKWALK.ANIMATE(p, IIF(paused, 0, DT), use_flags[p] = 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
+        EKWALK.ANIMATE(p, IIF(paused, 0, DT), use_flags[p] >= 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
     NEXT p
     Lap(4)
     DIM load0 AS DOUBLE = SUM(me{"inventory"})
@@ -726,7 +726,14 @@ SUB WorldStep(cmds AS ARRAY)
     FOR p = 0 TO LEN(cmds) - 1
         DIM c AS MAP = cmds[p]
         DIM result$ AS STRING = EKCMD.APPLY(c)
-        IF c{"cmd"} = "use_tool" ANDALSO result$ = "" THEN use_flags[c{"player"}] = 1
+        ' 1 works the ground, 2 strokes where there is nothing to take or no room
+        IF c{"cmd"} = "use_tool" THEN
+            IF result$ = "" THEN
+                use_flags[c{"player"}] = 1
+            ELSEIF result$ = "nothing to work here" ORELSE result$ = "inventory full" THEN
+                use_flags[c{"player"}] = 2
+            ENDIF
+        ENDIF
     NEXT p
     Lap(2)
     EKCMD.TICK(frame)

@@ -10,6 +10,8 @@
 '   DIM m AS MAP = EKMODEL.MERGE(placements)                many templates in one
 '   DIM y AS MAP = EKMODEL.YARD(t, build_origin, build_size) the static world
 '   EKMODEL.SETTING$()                   "indoor" or "outdoor" (the default)
+'   EKMODEL.DEPOT_KIND$()                "yard", "attic" or "garage": which depot YARD draws
+'   EKMODEL.AUTHORED_DEPOTS(ids)         depots drawn by a model: YARD leaves them out
 '   DIM rm AS MAP = EKMODEL.ROOM_INFO()   the room YARD built, {} outdoors
 '
 ' Models are built from triangles with a colour per vertex (tubes, balls,
@@ -26,6 +28,8 @@ DIM TWO_PI AS DOUBLE = 2 * MATH.PI
 ' ---------------------------------------------------------------- palette
 
 DIM pal AS MAP = {}
+' ids of the depots a model draws in the view: YARD keeps their lamps only
+DIM authored_depots AS MAP = {}
 DIM atmos AS MAP = {}
 DIM preset$ AS STRING = ""
 DIM mat_rgb AS ARRAY = []
@@ -42,6 +46,7 @@ EXPORT SUB SETUP(t AS MAP)
     DIM w AS MAP = {}
     IF TYPEOF(look{"worker"}) = "OBJECT" THEN w = look{"worker"}
     pal = {}
+    authored_depots = {}
     ' the light and the air of the task: a preset sets sun, sky, fog and
     ' hills; without look.preset the look's own sky, fog and sun apply
     preset$ = look{"preset"} ?? ""
@@ -432,6 +437,25 @@ DIM OUTLINE_TINT AS ARRAY = [34, 30, 46]
 DIM yard_glows AS ARRAY = []
 ' canopy posts as [x, y0, z, height], for the view to draw and thin out
 DIM yard_posts AS ARRAY = []
+EXPORT SUB AUTHORED_DEPOTS(ids AS ARRAY)
+    authored_depots = {}
+    DIM id AS VARIANT
+    FOR EACH id IN ids
+        authored_depots{id} = TRUE
+    NEXT id
+ENDSUB
+
+EXPORT FUNC DEPOT_KIND$() AS STRING
+    IF setting$ <> "indoor" THEN RETURN "yard"
+    RETURN IIF(floor_kind$ = "tiles", "garage", "attic")
+ENDFUNC
+
+' The name on depot d's sign.
+EXPORT FUNC DEPOT_TITLE$(t AS MAP, d AS MAP) AS STRING
+    DIM signs AS MAP = {}
+    IF TYPEOF(t{"look"}) = "OBJECT" ANDALSO TYPEOF(t{"look"}{"signs"}) = "OBJECT" THEN signs = t{"look"}{"signs"}
+    RETURN UCASE$(signs{d{"id"}} ?? (d{"name"} ?? d{"id"}))
+ENDFUNC
 
 EXPORT FUNC OUTLINE_COLOR() AS ARRAY
     RETURN OUTLINE_TINT + 0
@@ -1000,6 +1024,14 @@ SUB Depot(d AS MAP, title$ AS STRING)
     DIM tint AS ARRAY = pal{"depot"}
     ' the back wall stands on the side away from the field centre
     DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
+    ' a model draws the depot: its two lanterns hang lower than the code lamps
+    IF authored_depots{d{"id"}} ?? FALSE THEN
+        DIM lamp_y AS DOUBLE = 2.13 * sh / 2.2
+        yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), lamp_y, cz - sz * 0.3], "kind": "lamp"})
+        yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), lamp_y, cz + sz * 0.3], "kind": "lamp"})
+        yard_glows = APPEND(yard_glows, {"at": [cx + back * (sx / 2 + 0.1), sh + 0.75, cz], "kind": "money"})
+        EXITSUB
+    ENDIF
     Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
     DIM k AS INTEGER = 0
     IF setting$ = "indoor" THEN
@@ -2072,13 +2104,8 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     ENDIF
 
     ' the depots of the task
-    DIM look AS MAP = {}
-    IF TYPEOF(t{"look"}) = "OBJECT" THEN look = t{"look"}
-    DIM signs AS MAP = {}
-    IF TYPEOF(look{"signs"}) = "OBJECT" THEN signs = look{"signs"}
     FOR k = 0 TO LEN(t{"depots"}) - 1
-        DIM d AS MAP = t{"depots"}[k]
-        Depot(d, UCASE$(signs{d{"id"}} ?? (d{"name"} ?? d{"id"})))
+        Depot(t{"depots"}[k], DEPOT_TITLE$(t, t{"depots"}[k]))
     NEXT k
 
     IF indoor THEN

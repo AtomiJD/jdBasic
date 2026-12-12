@@ -15,6 +15,18 @@
 '                                   floor (indoors only)
 '   EKVIEW.SHAFTS_FOR(p)            the shafts as a camera at p sees them, for a
 '                                   picture from another camera than the eye
+'   DIM ids AS ARRAY = EKVIEW.DEPOT_MODELS()   the depots drawn by a model
+'   EKVIEW.HOSE_NOZZLE(id, at)      a nozzle for collector id in place of the
+'                                   factory's ([] gives it back), for pictures
+'
+' Each collector whose EKFAB.STATUS names a nozzle (NOZZLE_FIELD$: [x, y, z]
+' or [x, z] on the ground) gets a hose from its hopper to that point; all
+' hoses are one mesh.
+'
+' A depot is drawn by assets/models/depot_<kind>.glb (EKMODEL.DEPOT_KIND$)
+' when that file loads and the depot is as deep as the model (3 m along x);
+' else, or with the environment EK_DEPOT=code (EK_WORKER=code when EK_DEPOT
+' is not set), by EKMODEL in the yard mesh. Its collider boxes are the same.
 '
 ' The functions in the middle part build plain drawing data from state
 ' arrays (vertices, colours, rows of nine numbers) and touch no SCENE node,
@@ -27,9 +39,30 @@ IMPORT EKFAB
 IMPORT EKBUILD
 IMPORT EKECON
 IMPORT EKMODEL
+IMPORT EKASSET
 
 DIM task AS MAP = {}
 DIM world AS INTEGER = 0
+DIM depot_models AS ARRAY = []
+DIM DEPOT_DEPTH AS DOUBLE = 3.0
+DIM NOZZLE_FIELD$ AS STRING = "nozzle"
+' where the hose leaves a collector, in its frame: the top of its hopper
+DIM HOSE_PORT AS ARRAY = [0.0, 1.42, 0.0]
+DIM HOSE_RINGS AS INTEGER = 20
+DIM HOSE_SIDES AS INTEGER = 8
+DIM HOSE_R AS DOUBLE = 0.045
+DIM hose_mesh AS INTEGER = 0
+DIM hose_geo AS INTEGER = 0
+DIM hose_n AS INTEGER = 0
+DIM hose_sig$ AS STRING = ""
+' [station, x, y, z] of each collector's port in the world
+DIM hose_ports AS ARRAY = []
+DIM hose_test AS MAP = {}
+' while no collector names a nozzle the factory is asked every HOSE_ASK frames
+DIM HOSE_ASK AS INTEGER = 30
+' a nozzle closer than this to its port is still at its station: no hose
+DIM HOSE_HOME AS DOUBLE = 0.05
+DIM hose_wait AS INTEGER = 0
 DIM eye AS INTEGER = 0
 DIM sun AS INTEGER = 0
 ' towards the sun, length 1: low in the south-west, behind the field seen
@@ -259,6 +292,7 @@ EXPORT SUB BUILD(t AS MAP)
     ENDIF
 
     BuildSurface()
+    EKMODEL.AUTHORED_DEPOTS(DepotModels())
     DIM y AS MAP = EKMODEL.YARD(t, EKBUILD.ORIGIN(), EKBUILD.SIZE())
     ' the land around is a mesh of its own that throws no shadow: under a
     ' low sun its hills would lay long shadows across the yard
@@ -302,12 +336,192 @@ EXPORT SUB BUILD(t AS MAP)
     SCENE.ADD(world, ring)
     reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([(ARC_POINTS + 4) * 3]), "mode": "strip", "strips": [ARC_POINTS, 2, 2], "widths": APPEND(ONES([ARC_POINTS]), [2, 2, 2, 2]), "color": [255, 250, 235], "width": 2.5, "opacity": 0.5, "depthtest": FALSE, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(world, reach_arc)
+    hose_mesh = SCENE.CREATE("mesh", {"name": "hoses", "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "castshadow": TRUE, "visible": FALSE, "frustumculled": FALSE})
+    SCENE.ADD(world, hose_mesh)
+    hose_geo = 0
+    hose_n = 0
+    hose_sig$ = ""
+    hose_test = {}
+    hose_wait = 0
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
     puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": PUFF_RATE, "life": PUFF_LIFE, "lifespread": 0.35, "radius": 0.06, "velocity": [0, 1.4, 0], "spread": 60, "speedspread": 0.6, "gravity": [0, -1.2, 0], "drag": 2.2, "wander": 0.05, "wanderspeed": 1.5, "size": 0.1, "sizeend": 0.34, "color": CLAMP(dirt_rgb * 0.65 + 90, 0, 255), "colorend": CLAMP(dirt_rgb * 0.45 + atm{"fog"} * 0.45 + 30, 0, 255), "opacity": 1, "opacityend": 0, "landing": TRUE, "floor": 0, "spin": 90, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
     RefreshParts()
 ENDSUB
 
+
+' The nozzle of collector station id: the test's, else the factory's
+' NOZZLE_FIELD$ as [x, y, z] (on the ground when it gives [x, z]); [] for none.
+FUNC Nozzle(id AS INTEGER) AS ARRAY
+    DIM v AS VARIANT = hose_test{STR$(id)} ?? NONE
+    IF ISNONE(v) THEN
+        TRY
+            DIM st AS MAP = EKFAB.STATUS(id)
+            v = st{NOZZLE_FIELD$} ?? NONE
+        CATCH
+            RETURN []
+        ENDTRY
+    ENDIF
+    IF NOT ISARR(v) THEN RETURN []
+    IF LEN(v) = 2 THEN RETURN [v[0] + 0.0, GROUND_AT(v[0], v[1]), v[1] + 0.0]
+    IF LEN(v) = 3 THEN RETURN [v[0] + 0.0, v[1] + 0.0, v[2] + 0.0]
+    RETURN []
+ENDFUNC
+
+EXPORT SUB HOSE_NOZZLE(id AS INTEGER, at AS ARRAY)
+    IF LEN(at) = 0 THEN
+        MAP.DELETE(hose_test, STR$(id))
+    ELSE
+        hose_test{STR$(id)} = at + 0.0
+    ENDIF
+ENDSUB
+
+' The hoses of the collectors that name a nozzle: one tube each from the
+' port up and over into the nozzle, which flares at its mouth. The mesh is
+' made again when their number changes, else its vertices are moved.
+SUB UpdateHoses()
+    IF hose_mesh = 0 THEN EXITSUB
+    IF LEN(hose_ports) = 0 THEN
+        IF hose_sig$ <> "" THEN SCENE.SET(hose_mesh, "visible", FALSE)
+        hose_sig$ = ""
+        EXITSUB
+    ENDIF
+    IF hose_wait > 0 ANDALSO MAP.SIZE(hose_test) = 0 THEN
+        hose_wait = hose_wait - 1
+        EXITSUB
+    ENDIF
+    DIM ends AS ARRAY = []
+    DIM hp AS VARIANT
+    FOR EACH hp IN hose_ports
+        DIM nz AS ARRAY = Nozzle(hp[0])
+        IF LEN(nz) = 3 ANDALSO NOT MAP.EXISTS(hose_test, STR$(hp[0])) ANDALSO ABS(nz[0] - hp[1]) + ABS(nz[2] - hp[3]) < HOSE_HOME THEN nz = []
+        IF LEN(nz) = 3 THEN ends = APPEND(ends, [[hp[1], hp[2], hp[3], nz[0], nz[1], nz[2]]])
+    NEXT hp
+    IF LEN(ends) = 0 THEN hose_wait = HOSE_ASK
+    DIM sig$ AS STRING = JSON.STRINGIFY$(ends)
+    IF sig$ = hose_sig$ THEN EXITSUB
+    hose_sig$ = sig$
+    IF LEN(ends) = 0 THEN
+        SCENE.SET(hose_mesh, "visible", FALSE)
+        EXITSUB
+    ENDIF
+    DIM pos AS ARRAY = []
+    DIM nrm AS ARRAY = []
+    DIM he AS VARIANT
+    FOR EACH he IN ends
+        DIM tube AS ARRAY = HoseTube([he[0], he[1], he[2]], [he[3], he[4], he[5]])
+        pos = APPEND(pos, tube[0])
+        nrm = APPEND(nrm, tube[1])
+    NEXT he
+    IF LEN(ends) <> hose_n ORELSE hose_geo = 0 THEN
+        hose_n = LEN(ends)
+        DIM per AS INTEGER = (HOSE_RINGS + 1) * HOSE_SIDES
+        DIM idx AS ARRAY = []
+        DIM h AS INTEGER = 0
+        DIM r AS INTEGER = 0
+        DIM s AS INTEGER = 0
+        FOR h = 0 TO hose_n - 1
+            FOR r = 0 TO HOSE_RINGS - 1
+                FOR s = 0 TO HOSE_SIDES - 1
+                    DIM v0 AS INTEGER = h * per + r * HOSE_SIDES + s
+                    DIM v1 AS INTEGER = h * per + r * HOSE_SIDES + (s + 1) MOD HOSE_SIDES
+                    idx = APPEND(idx, [v0, v1, v0 + HOSE_SIDES, v1, v1 + HOSE_SIDES, v0 + HOSE_SIDES])
+                NEXT s
+            NEXT r
+        NEXT h
+        DIM cols AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, ONES([hose_n * per]) * 58, ONES([hose_n * per]) * 62, ONES([hose_n * per]) * 72)))
+        DIM old AS INTEGER = hose_geo
+        hose_geo = SCENE.CREATE("geometry", {"positions": pos, "normals": nrm, "colors": cols, "indices": idx})
+        SCENE.SET(hose_mesh, "geometry", hose_geo)
+        IF old <> 0 THEN SCENE.FREE(old)
+    ELSE
+        SCENE.SET(hose_geo, "positions", pos)
+        SCENE.SET(hose_geo, "normals", nrm)
+    ENDIF
+    SCENE.SET(hose_mesh, "visible", TRUE)
+ENDSUB
+
+' The rings of one hose from port a to nozzle b along a curve that rises
+' from the port and falls into the nozzle: [positions, normals].
+FUNC HoseTube(a AS ARRAY, b AS ARRAY) AS ARRAY
+    DIM c1 AS ARRAY = a + [0.0, 0.5, 0.0]
+    DIM c2 AS ARRAY = b + [0.0, 0.7, 0.0]
+    DIM t AS ARRAY = IOTA(HOSE_RINGS + 1, 0) / HOSE_RINGS
+    DIM mt AS ARRAY = 1 - t
+    DIM w0 AS ARRAY = mt * mt * mt
+    DIM w1 AS ARRAY = 3 * mt * mt * t
+    DIM w2 AS ARRAY = 3 * mt * t * t
+    DIM w3 AS ARRAY = t * t * t
+    DIM cx AS ARRAY = a[0] * w0 + c1[0] * w1 + c2[0] * w2 + b[0] * w3
+    DIM cy AS ARRAY = a[1] * w0 + c1[1] * w1 + c2[1] * w2 + b[1] * w3
+    DIM cz AS ARRAY = a[2] * w0 + c1[2] * w1 + c2[2] * w2 + b[2] * w3
+    DIM d0 AS ARRAY = 3 * mt * mt
+    DIM d1 AS ARRAY = 6 * mt * t
+    DIM d2 AS ARRAY = 3 * t * t
+    DIM tx AS ARRAY = (c1[0] - a[0]) * d0 + (c2[0] - c1[0]) * d1 + (b[0] - c2[0]) * d2
+    DIM ty AS ARRAY = (c1[1] - a[1]) * d0 + (c2[1] - c1[1]) * d1 + (b[1] - c2[1]) * d2
+    DIM tz AS ARRAY = (c1[2] - a[2]) * d0 + (c2[2] - c1[2]) * d1 + (b[2] - c2[2]) * d2
+    DIM tl AS ARRAY = SQR(tx * tx + ty * ty + tz * tz) + 0.000001
+    tx = tx / tl
+    ty = ty / tl
+    tz = tz / tl
+    ' a side axis carried along the curve, square to it, and the third axis
+    DIM n AS INTEGER = HOSE_RINGS + 1
+    DIM sx AS ARRAY = ZEROS([n])
+    DIM sy AS ARRAY = ZEROS([n])
+    DIM sz AS ARRAY = ZEROS([n])
+    DIM side AS ARRAY = [1.0, 0.0, 0.0]
+    DIM r AS INTEGER = 0
+    FOR r = 0 TO n - 1
+        DIM tg AS ARRAY = [tx[r], ty[r], tz[r]]
+        side = side - tg * DOT(side, tg)
+        IF DOT(side, side) < 0.000001 THEN side = [0.0, 0.0, 1.0] - tg * tg[2]
+        side = side / SQR(DOT(side, side))
+        sx[r] = side[0]
+        sy[r] = side[1]
+        sz[r] = side[2]
+    NEXT r
+    DIM ox AS ARRAY = ty * sz - tz * sy
+    DIM oy AS ARRAY = tz * sx - tx * sz
+    DIM oz AS ARRAY = tx * sy - ty * sx
+    DIM rad AS ARRAY = IIF(IOTA(n, 0) >= HOSE_RINGS - 1, HOSE_R * 1.9, HOSE_R)
+    DIM ang AS ARRAY = IOTA(HOSE_SIDES, 0) * (2 * MATH.PI / HOSE_SIDES)
+    DIM ca AS ARRAY = COS(ang)
+    DIM sa AS ARRAY = SIN(ang)
+    DIM nx AS ARRAY = FLATTEN(OUTER(sx, ca, "*") + OUTER(ox, sa, "*"))
+    DIM ny AS ARRAY = FLATTEN(OUTER(sy, ca, "*") + OUTER(oy, sa, "*"))
+    DIM nz AS ARRAY = FLATTEN(OUTER(sz, ca, "*") + OUTER(oz, sa, "*"))
+    DIM one AS ARRAY = ONES([HOSE_SIDES])
+    DIM rr AS ARRAY = FLATTEN(OUTER(rad, one, "*"))
+    DIM px AS ARRAY = FLATTEN(OUTER(cx, one, "*")) + nx * rr
+    DIM py AS ARRAY = FLATTEN(OUTER(cy, one, "*")) + ny * rr
+    DIM pz AS ARRAY = FLATTEN(OUTER(cz, one, "*")) + nz * rr
+    RETURN [FLATTEN(TRANSPOSE(STACK(0, px, py, pz))), FLATTEN(TRANSPOSE(STACK(0, nx, ny, nz)))]
+ENDFUNC
+
+' The depots of the task a model draws, placed into the world; their ids.
+FUNC DepotModels() AS ARRAY
+    depot_models = []
+    DIM want$ AS STRING = UCASE$(GETENV$("EK_DEPOT"))
+    IF want$ = "" THEN want$ = UCASE$(GETENV$("EK_WORKER"))
+    IF want$ = "CODE" THEN RETURN []
+    DIM glb$ AS STRING = "assets/models/depot_" + EKMODEL.DEPOT_KIND$() + ".glb"
+    IF NOT FILE.EXISTS(glb$) THEN RETURN []
+    DIM d AS VARIANT
+    FOR EACH d IN task{"depots"} ?? []
+        IF ABS(d{"size"}[0] - DEPOT_DEPTH) > 0.25 THEN CONTINUEFOR
+        TRY
+            DIM g AS INTEGER = EKASSET.DEPOT(world, glb$, d, EKMODEL.DEPOT_TITLE$(task, d), {"material": EKMODEL.TOON(), "outline": 1.2})
+            depot_models = APPEND(depot_models, [d{"id"}])
+        CATCH
+        ENDTRY
+    NEXT d
+    RETURN depot_models
+ENDFUNC
+
+EXPORT FUNC DEPOT_MODELS() AS ARRAY
+    RETURN depot_models
+ENDFUNC
 
 ' Static boxes the figures cannot walk through: the back walls of each
 ' depot. depot_boxes holds the solid bodies the camera keeps out of, as
@@ -1172,6 +1386,14 @@ SUB RefreshParts()
     IF sig$ = parts_sig$ THEN EXITSUB
     parts_sig$ = sig$
     DIM places AS ARRAY = PLACEMENTS(parts, EKBUILD.STRANDS())
+    hose_ports = []
+    DIM hp AS VARIANT
+    FOR EACH hp IN places
+        IF hp{"kind"} = "collector" THEN
+            DIM hy AS DOUBLE = RADIANS(hp{"yaw"})
+            hose_ports = APPEND(hose_ports, [[hp{"station"}, hp{"x"} + HOSE_PORT[0] * COS(hy) + HOSE_PORT[2] * SIN(hy), HOSE_PORT[1], hp{"z"} + HOSE_PORT[2] * COS(hy) - HOSE_PORT[0] * SIN(hy)]])
+        ENDIF
+    NEXT hp
     DIM pl AS ARRAY = []
     movers = []
     lamps = []
@@ -1584,6 +1806,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     UpdateSurface()
     RefreshParts()
     UpdateMovers(dt)
+    UpdateHoses()
     UpdateLamps()
     UpdateGoods()
     DIM ui AS MAP = view{"ui"} ?? {}

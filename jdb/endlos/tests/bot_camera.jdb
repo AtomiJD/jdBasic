@@ -20,8 +20,6 @@ IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKHUD, EKVIEW, EKBUILD, EKECON, EKTOOL
 
 DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera.png")
 DIM TOOL_SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera_tool.png")
-' how far the tool's head scrubs to either side of the aim (EKWALK)
-DIM SCRUB_AMP AS DOUBLE = 0.035
 DIM held AS ARRAY = []
 DIM dists AS ARRAY = []
 DIM elevs AS ARRAY = []
@@ -421,7 +419,7 @@ SUB ToolOnGround(model$ AS STRING)
     TESTKIT.ISTRUE(SUM(EKECON.INVENTORY(0)) > load0, "the tool took dirt")
     TESTKIT.ISTRUE(samples >= 90 ANDALSO walk_samples >= 50, STR$(samples) + " frames measured, " + STR$(walk_samples) + " of them walking")
     TESTKIT.ISTRUE(high <= 0.05, "the head stays within 5 cm of the ground (" + STR$(ROUND(high, 4)) + " m)")
-    TESTKIT.ISTRUE(wide <= SCRUB_AMP + 0.01, "and within the scrub of the aim (" + STR$(ROUND(wide, 4)) + " m)")
+    TESTKIT.ISTRUE(wide <= EKWALK.SCRUB_REACH(model$) + 0.01, "and within the stroke of " + STR$(EKWALK.SCRUB_REACH(model$)) + " m to either side of the aim (" + STR$(ROUND(wide, 4)) + " m)")
     IF model$ = "broom" THEN
         DIM eff AS MAP = EKVIEW.EFFECTS()
         TESTKIT.ISTRUE(eff{"cap"} <= 40, "the dust holds at most " + STR$(eff{"cap"}) + " particles")
