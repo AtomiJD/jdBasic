@@ -9,9 +9,10 @@
 ' for the next frame, held within the tool's reach outside build mode as
 ' the view's loop holds it. A kinematic walker stands in for PHYSICS: a
 ' capsule of WALKER metres that machines and the depots' back walls stop
-' (it slides along them) and that steps over belts, as in the view; the
-' dirt surface (EKFIELD.HEIGHT_AT) under the eye ray stands in for
-' SCENE.PICK.
+' (it slides along them) and that steps up onto the deck of a belt it
+' touches, as the view's figure does; dirt carries no collider in the view,
+' so the walker stands on the floor (y = 0) over it. The dirt surface
+' (EKFIELD.HEIGHT_AT) under the eye ray stands in for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -30,7 +31,7 @@
 ' player's position.
 
 EXPORT MODULE EKHEAD
-IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL, EKFIELD
+IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL, EKFIELD, EKMODEL
 
 DIM DT AS DOUBLE = 1 / 60
 DIM WALK_SPEED AS DOUBLE = 3.0
@@ -43,6 +44,7 @@ DIM MOVED AS DOUBLE = 0.00001
 DIM BUTTON_USE AS INTEGER = 1
 DIM BUTTON_LOOK AS INTEGER = 3
 DIM WALKER AS DOUBLE = 0.32
+DIM BELT_SHRINK AS DOUBLE = 0.02
 DIM WALL_THICK AS DOUBLE = 0.4
 DIM SURFACE_PASSES AS INTEGER = 2
 DIM WORKER_NEAR AS DOUBLE = 0.3
@@ -169,6 +171,21 @@ FUNC Touches(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE, 
     RETURN ex * ex + ez * ez < r * r
 ENDFUNC
 
+' A walker standing at (x, z) touches the collider of a belt, a box of the
+' cell less BELT_SHRINK on each side, and stands on its deck.
+FUNC OnBelt(x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM u AS INTEGER
+    DIM v AS INTEGER
+    FOR u = MAX([0, FLOOR(x - WALKER - org[0])]) TO MIN([size[0] - 1, FLOOR(x + WALKER - org[0])])
+        FOR v = MAX([0, FLOOR(z - WALKER - org[1])]) TO MIN([size[1] - 1, FLOOR(z + WALKER - org[1])])
+            IF EKBUILD.KIND_AT(u, v) = "belt" ANDALSO Touches(x, z, WALKER, org[0] + u + BELT_SHRINK, org[1] + v + BELT_SHRINK, org[0] + u + 1 - BELT_SHRINK, org[1] + v + 1 - BELT_SHRINK) THEN RETURN TRUE
+        NEXT v
+    NEXT u
+    RETURN FALSE
+ENDFUNC
+
 ' A walker standing at (x, z) touches a cell of a machine or a depot's
 ' back wall, the static boxes of the view; belts it steps over.
 EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
@@ -219,6 +236,7 @@ FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
         pos[0] = dest[0]
         pos[2] = dest[1]
     ENDIF
+    pos[1] = IIF(OnBelt(pos[0], pos[2]), EKMODEL.BELT_HEIGHT(), 0.0)
     RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
 ENDFUNC
 

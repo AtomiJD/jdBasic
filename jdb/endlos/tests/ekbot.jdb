@@ -69,6 +69,7 @@ DIM SETTLE AS INTEGER = 12
 DIM AIM_GAIN AS DOUBLE = 0.6
 DIM BIAS_MAX AS DOUBLE = 1.0
 DIM MISS_TILT AS DOUBLE = 0.02
+DIM BAND_HIGH AS DOUBLE = 0.2
 DIM MOUSE_HOME AS ARRAY = [960, 540]
 DIM MOUSE_SPAN AS ARRAY = [800, 400]
 DIM STALL AS INTEGER = 300
@@ -102,6 +103,8 @@ DIM route AS ARRAY = []
 DIM route_goal AS ARRAY = [100000.0, 100000.0]
 DIM route_belts AS INTEGER = FALSE
 DIM aim_bias AS ARRAY = [0.0, 0.0]
+DIM aim_biases AS MAP = {}
+DIM aim_band$ AS STRING = ""
 DIM aim_last AS ARRAY = [0.0, 0.0]
 DIM aim_still AS INTEGER = 0
 DIM reach_seen AS DOUBLE = 0
@@ -154,7 +157,7 @@ ENDSUB
 
 ' Every player's bot keeps its own state; the globals belong to me_p.
 SUB SaveSlot()
-    slots{STR$(me_p)} = {"plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "view": view, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls}
+    slots{STR$(me_p)} = {"plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "view": view, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_biases": aim_biases, "aim_band": aim_band$, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls}
 ENDSUB
 
 SUB LoadSlot(p AS INTEGER)
@@ -184,6 +187,8 @@ SUB LoadSlot(p AS INTEGER)
     route_goal = c{"route_goal"} ?? [100000.0, 100000.0]
     route_belts = c{"route_belts"} ?? FALSE
     aim_bias = c{"aim_bias"} ?? [0.0, 0.0]
+    aim_biases = c{"aim_biases"} ?? {}
+    aim_band$ = c{"aim_band"} ?? ""
     aim_last = c{"aim_last"} ?? [0.0, 0.0]
     aim_still = c{"aim_still"} ?? 0
     reach_seen = c{"reach_seen"} ?? 0.0
@@ -226,6 +231,8 @@ EXPORT SUB PLAN(name$ AS STRING, options AS MAP)
     route_goal = [100000.0, 100000.0]
     route_belts = FALSE
     aim_bias = [0.0, 0.0]
+    aim_biases = {}
+    aim_band$ = ""
     aim_last = [0.0, 0.0]
     aim_still = 0
     ForgetWatch()
@@ -449,21 +456,30 @@ ENDSUB
 ' Aims the crosshair at the ground point (x, z) from where the player stands.
 ' The aim is closed over what the screen shows: once the camera has held
 ' still for SETTLE frames, the turn and tilt still missing between the
-' point hit and (x, z) are added to a bias that stays for the next aims.
-' It takes up what the eye model leaves out: a camera behind the worker,
-' the height of the dirt. A point hit behind the player, as the camera
-' behind the worker sees it when looking down steeply, counts as a point
-' close in front. An aim that meets no ground (past the edge of the grid)
-' tilts down by MISS_TILT until it does.
+' point hit and (x, z) are added to a bias kept for the next aims at a like
+' target: one bias per band of BAND_HIGH metres of dirt height, and one
+' apart for build mode, so a flat build cell does not inherit what a pile
+' taught. The eye model looks from the eye down to the dirt at (x, z);
+' the bias takes up what it leaves out, a camera behind the worker. A point
+' hit behind the player, as the camera behind the worker sees it when
+' looking down steeply, counts as a point close in front. An aim that
+' meets no ground (past the edge of the grid) tilts down by MISS_TILT
+' until it does.
 SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     DIM pose AS MAP = view{"pose"}
     DIM pos AS ARRAY = pose{"pos"}
     DIM dx AS DOUBLE = x - pos[0]
     DIM dz AS DOUBLE = z - pos[2]
     DIM dist AS DOUBLE = MAX([SQR(dx * dx + dz * dz), 0.05])
-    DIM high AS DOUBLE = pos[1] + (opts{"eye"} ?? EYE)
+    DIM high AS DOUBLE = MAX([pos[1] + (opts{"eye"} ?? EYE) - EKFIELD.HEIGHT_AT(x, z), 0.1])
     DIM yaw0 AS DOUBLE = Heading(dx, dz)
     DIM pitch0 AS DOUBLE = -ATAN(high / dist)
+    DIM band$ AS STRING = IIF(view{"ui"}{"build_mode"} ?? FALSE, "b", "w") + STR$(FLOOR(EKFIELD.HEIGHT_AT(x, z) / BAND_HIGH))
+    IF band$ <> aim_band$ THEN
+        IF aim_band$ <> "" THEN aim_biases{aim_band$} = aim_bias + 0.0
+        aim_bias = (aim_biases{band$} ?? [0.0, 0.0]) + 0.0
+        aim_band$ = band$
+    ENDIF
     DIM moved AS DOUBLE = ABS(Wrap(pose{"yaw"} - aim_last[0])) + ABS(pose{"pitch"} - aim_last[1])
     aim_last = [pose{"yaw"}, pose{"pitch"}]
     IF moved > 0.0001 THEN
@@ -1318,6 +1334,8 @@ SUB Watch()
             route = []
             route_goal = [100000.0, 100000.0]
             aim_bias = [0.0, 0.0]
+            aim_biases = {}
+            aim_band$ = ""
             short_last = []
             stalls = APPEND(stalls, [{"frame": at_frame, "at": what$, "pos": [pos[0], pos[2]]}])
             note$ = "stalled " + STR$(STALL) + " frames at " + what$ + ", re-planned"
@@ -1409,7 +1427,7 @@ EXPORT FUNC STATUS() AS MAP
 ENDFUNC
 
 EXPORT FUNC SNAPSHOT() AS MAP
-    RETURN Copy({"player": me_p, "plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls})
+    RETURN Copy({"player": me_p, "plan": plan$, "opts": opts, "mode": mode$, "mouse": mouse, "queue": queue, "spots": spots, "spot_k": spot_k, "spot_frames": spot_frames, "skipped": skipped, "held": held, "reentries": reentries, "layout": layout, "steps": steps, "step_k": step_k, "step_t": step_t, "earned0": earned0, "done": done, "note": note$, "marks": marks, "route": route, "route_goal": route_goal, "route_belts": route_belts, "aim_bias": aim_bias, "aim_biases": aim_biases, "aim_band": aim_band$, "aim_last": aim_last, "aim_still": aim_still, "reach_seen": reach_seen, "reach_tool": reach_tool$, "short_last": short_last, "still_mark": still_mark, "still_frames": still_frames, "stalls": stalls})
 ENDFUNC
 
 EXPORT SUB RESTORE(s AS MAP)
@@ -1439,6 +1457,8 @@ EXPORT SUB RESTORE(s AS MAP)
     route_goal = c{"route_goal"} ?? [100000.0, 100000.0]
     route_belts = c{"route_belts"} ?? FALSE
     aim_bias = c{"aim_bias"} ?? [0.0, 0.0]
+    aim_biases = c{"aim_biases"} ?? {}
+    aim_band$ = c{"aim_band"} ?? ""
     aim_last = c{"aim_last"} ?? [0.0, 0.0]
     aim_still = c{"aim_still"} ?? 0
     reach_seen = c{"reach_seen"} ?? 0.0

@@ -20,6 +20,8 @@
 '             spreader places at the rate of chute and spreader
 '   two       two bots steer two players in one world: the same session
 '             twice gives the same world and log, the log replays to it
+'   height    the walker steps onto a belt's deck and walks through dirt
+'             on the floor, as the view's figure does
 '   heights   on gen-yard-13's piles the eye ray meets the dirt surface
 '             (EKFIELD.HEIGHT_AT), not the floor, and the bot's closed aim
 '             lands on its cells
@@ -37,7 +39,7 @@
 '
 '   cd jdb/endlos && jdBasic tests/test_bot.jdb
 
-IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT, EKTOOL
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT, EKTOOL, EKMODEL
 
 DIM MINI$ AS STRING = "tasks/check-mini.json"
 DIM BROOM$ AS STRING = "tests/data/broom_light.json"
@@ -500,6 +502,57 @@ TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself: " + STR$(pr
 TESTKIT.NEAR(SUM(got_w), spread * fill_window / 60, spread * fill_window / 60 * 0.05, "placed at the rate of chute and spreader")
 TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "and paid for at the values")
 
+' ---------------------------------------------------------- walker height
+TESTKIT.SUITE("the walker's height: onto a belt's deck, through the dirt")
+EKHEAD.INIT(EKSCRIPT.TASK(CHAIN$), 1)
+DIM wh_pose AS MAP = EKHEAD.POSE(0)
+DIM wh_fx AS DOUBLE = -SIN(wh_pose{"yaw"})
+DIM wh_fz AS DOUBLE = -COS(wh_pose{"yaw"})
+DIM wh_cell AS ARRAY = EKBUILD.CELL_AT(wh_pose{"pos"}[0] + wh_fx * 2.5, wh_pose{"pos"}[2] + wh_fz * 2.5)
+DIM wh_built AS INTEGER = 0
+FOR k = -2 TO 2
+    IF ABS(wh_fx) > ABS(wh_fz) THEN
+        wh_built = wh_built + IIF(EKBUILD.BUILD_FREE("belt", wh_cell[0], wh_cell[1] + k, 1) > 0, 1, 0)
+    ELSE
+        wh_built = wh_built + IIF(EKBUILD.BUILD_FREE("belt", wh_cell[0] + k, wh_cell[1], 0) > 0, 1, 0)
+    ENDIF
+NEXT k
+TESTKIT.ISTRUE(wh_built >= 3, "a row of belts across the way: " + STR$(wh_built))
+DIM wh_top AS DOUBLE = -1
+DIM wh_after AS DOUBLE = -1
+DIM wh_crossed AS INTEGER = FALSE
+FOR k = 1 TO 120
+    EKHEAD.FEED({"keys": ["W"]})
+    EKHEAD.PLAY()
+    DIM wh_p AS ARRAY = EKHEAD.POSE(0){"pos"}
+    DIM wh_uv AS ARRAY = EKBUILD.CELL_AT(wh_p[0], wh_p[2])
+    IF EKBUILD.KIND_AT(wh_uv[0], wh_uv[1]) = "belt" THEN
+        wh_top = MAX([wh_top, wh_p[1]])
+        wh_crossed = TRUE
+    ELSEIF wh_crossed THEN
+        wh_after = wh_p[1]
+    ENDIF
+NEXT k
+TESTKIT.NEAR(wh_top, EKMODEL.BELT_HEIGHT(), 0.000001, "on the belt the walker stands on its deck, as the view's figure does (0.32 in the real loop)")
+TESTKIT.EQ(wh_after, 0.0, "past it, on the floor again")
+EKHEAD.INIT(EKSCRIPT.TASK(YARD$), 1)
+DIM wd_snap AS MAP = EKHEAD.SNAPSHOT()
+DIM wd_pile AS ARRAY = EKFIELD.CELL_CENTER(PILE_I, PILE_J)
+wd_snap{"poses"}[0]{"pos"} = [wd_pile[0] + 1.5, 0.0, wd_pile[1]]
+wd_snap{"poses"}[0]{"yaw"} = MATH.PI / 2
+EKHEAD.RESTORE(wd_snap)
+DIM wd_high AS DOUBLE = 0
+DIM wd_y AS DOUBLE = 0
+FOR k = 1 TO 60
+    EKHEAD.FEED({"keys": ["W"]})
+    EKHEAD.PLAY()
+    DIM wd_p AS ARRAY = EKHEAD.POSE(0){"pos"}
+    wd_high = MAX([wd_high, EKFIELD.HEIGHT_AT(wd_p[0], wd_p[2])])
+    wd_y = MAX([wd_y, ABS(wd_p[1])])
+NEXT k
+TESTKIT.ISTRUE(wd_high > 0.5, "the walk crosses the pile, dirt up to " + STR$(wd_high) + " m")
+TESTKIT.EQ(wd_y, 0.0, "and stays on the floor: the view's dirt has no collider")
+
 ' ------------------------------------------------------------ raised dirt
 TESTKIT.SUITE("the aim on raised dirt: gen-yard-13, a pile 0.57 m high")
 EKHEAD.INIT(EKSCRIPT.TASK(YARD$), 1)
@@ -536,6 +589,19 @@ FOR k = 1 TO 1800
 NEXT k
 TESTKIT.ISTRUE(aimed > 600 ANDALSO on_cell >= aimed * 0.8, "the bot's closed aim lands within the tool's radius of its cell on the piles: " + STR$(on_cell) + " of " + STR$(aimed) + " frames")
 TESTKIT.ISTRUE(Carried() + SUM(EKECON.STATS(){"delivered"}) > pile_load0 + 20, "and sweeps: " + STR$(Carried() + SUM(EKECON.STATS(){"delivered"})) + " units in 30 s")
+DIM band_snap AS MAP = EKBOT.SNAPSHOT()
+band_snap{"aim_band"} = "w2"
+band_snap{"aim_bias"} = [0.0, -0.4]
+band_snap{"aim_biases"} = {}
+EKBOT.RESTORE(band_snap)
+FOR k = 1 TO 300
+    act = Play()
+    IF EKBOT.SNAPSHOT(){"aim_band"} <> "w2" THEN EXITFOR
+NEXT k
+band_snap = EKBOT.SNAPSHOT()
+TESTKIT.EQ(band_snap{"aim_band"}, "w0", "the next flat cell aims in its own band of dirt height")
+TESTKIT.ISTRUE(band_snap{"aim_bias"}[1] > -0.2, "and does not take on the tilt learned on a pile: " + STR$(band_snap{"aim_bias"}[1]))
+TESTKIT.NEAR((band_snap{"aim_biases"}{"w2"} ?? [0.0, 0.0])[1], -0.4, 0.000001, "the pile's correction is kept for the next pile")
 
 ' -------------------------------------------------------------- worker ray
 TESTKIT.SUITE("the worker ray: the tool aim of the worker view looking down")
