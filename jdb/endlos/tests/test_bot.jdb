@@ -22,6 +22,8 @@
 '             twice gives the same world and log, the log replays to it
 '   height    the walker climbs onto a belt's deck and drops off it along
 '             the live figure's ramp, and walks through dirt on the floor
+'   lift      the drawn worker stands on the dirt as EKWALK.LIFT lifts it
+'             in the real loop, run headless, and the eye looks from there
 '   heights   on gen-yard-13's piles the eye ray meets the dirt surface
 '             (EKFIELD.HEIGHT_AT), not the floor, and the bot's closed aim
 '             lands on its cells
@@ -39,7 +41,7 @@
 '
 '   cd jdb/endlos && jdBasic tests/test_bot.jdb
 
-IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT, EKTOOL, EKMODEL
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKSAVE, EKHEAD, EKBOT, EKTOOL, EKMODEL, EKLOOP, EKWALK
 
 DIM MINI$ AS STRING = "tasks/check-mini.json"
 DIM BROOM$ AS STRING = "tests/data/broom_light.json"
@@ -58,6 +60,8 @@ DIM IDLE AS INTEGER = 600
 DIM YARD$ AS STRING = "tasks/gen/gen-yard-13.json"
 DIM PILE_I AS INTEGER = 31
 DIM PILE_J AS INTEGER = 38
+DIM PILE_WALK$ AS STRING = "tests/data/yard_pile.json"
+DIM LIFT_FRAMES AS INTEGER = 90
 
 DIM mini AS MAP = EKSCRIPT.TASK(MINI$)
 DIM frames_of AS MAP = {}
@@ -742,6 +746,67 @@ EKHEAD.FROM_WORLD()
 EKBOT.PLAN("finish", {})
 DIM fresh_rest AS INTEGER = PlayUntilDone()
 TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "finished from the save alone (" + STR$(fresh_rest) + " frames after the load)")
+
+' ------------------------------------------------------------ lift on dirt
+TESTKIT.SUITE("the lift onto the dirt: EKHEAD as EKWALK.LIFT over gen-yard-13's pile")
+' the real loop, headless: the figure walks over the 0.57 m pile
+DIM lf_s AS MAP = EKLOOP.SETUP(PILE_WALK$, {"players": 1})
+TESTKIT.ISTRUE(lf_s{"ok"}, "the real loop sets up without a window")
+IF TAPE.INFO(){"mode"} <> "off" THEN lf_s{"tape"} = TAPE.STOP()
+TAPE.BOT()
+DIM lf_live AS ARRAY = []
+TAPE.KEY("W", TRUE)
+FOR k = 1 TO LIFT_FRAMES
+    DIM lf_more AS BOOLEAN = TAPE.FRAME()
+    EKLOOP.STEP_FRAME()
+    DIM lf_pz AS MAP = EKWALK.POSE(0)
+    lf_live = APPEND(lf_live, [[lf_pz{"pos"}[0], lf_pz{"pos"}[1], lf_pz{"pos"}[2], lf_pz{"yaw"}, EKWALK.LIFT(0)]])
+NEXT k
+TAPE.KEY("W", FALSE)
+DIM lf_top AS DOUBLE = 0
+FOR k = 0 TO LIFT_FRAMES - 1
+    lf_top = MAX([lf_top, lf_live[k][4]])
+NEXT k
+TESTKIT.ISTRUE(lf_top > 0.5, "the drawn worker climbs the pile: lift up to " + STR$(lf_top) + " m")
+' EKHEAD at the live figure's place every frame, its own lift carried on
+EKHEAD.INIT(EKSCRIPT.TASK(PILE_WALK$), 1)
+DIM lf_lift AS DOUBLE = 0
+DIM lf_worst AS DOUBLE = 0
+DIM lf_snap AS MAP
+FOR k = 0 TO LIFT_FRAMES - 1
+    lf_snap = EKHEAD.SNAPSHOT()
+    lf_snap{"poses"}[0]{"pos"} = [lf_live[k][0], lf_live[k][1], lf_live[k][2]]
+    lf_snap{"poses"}[0]{"yaw"} = lf_live[k][3]
+    lf_snap{"lifts"} = [lf_lift]
+    EKHEAD.RESTORE(lf_snap)
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    lf_lift = EKHEAD.LIFT(0)
+    lf_worst = MAX([lf_worst, ABS(lf_lift - lf_live[k][4])])
+NEXT k
+TESTKIT.ISTRUE(lf_worst <= 0.01, "at the figure's places EKHEAD lifts as EKWALK.LIFT, frame by frame over " + STR$(LIFT_FRAMES) + " frames: off by " + STR$(lf_worst) + " at most")
+' EKHEAD walking on its own from the same spawn
+EKHEAD.INIT(EKSCRIPT.TASK(PILE_WALK$), 1)
+DIM lf_own AS DOUBLE = 0
+FOR k = 0 TO LIFT_FRAMES - 1
+    EKHEAD.FEED({"keys": ["W"]})
+    EKHEAD.PLAY()
+    lf_own = MAX([lf_own, EKHEAD.LIFT(0)])
+NEXT k
+TESTKIT.NEAR(lf_own, lf_top, 0.01, "walking on its own it climbs as high: " + STR$(lf_own) + " m")
+' the eye looks from the lifted body
+lf_snap = EKHEAD.SNAPSHOT()
+DIM lf_pile AS ARRAY = EKFIELD.CELL_CENTER(PILE_I, PILE_J)
+lf_snap{"poses"}[0]{"pos"} = [lf_pile[0], 0.0, lf_pile[1]]
+lf_snap{"poses"}[0]{"pitch"} = -1.2
+lf_snap{"lifts"} = [0.5]
+EKHEAD.RESTORE(lf_snap)
+EKHEAD.FEED({})
+EKHEAD.PLAY()
+DIM lf_pose AS MAP = EKHEAD.POSE(0)
+DIM lf_aim AS MAP = EKHEAD.AIM(0)
+DIM lf_ahead AS DOUBLE = SQR((lf_aim{"x"} - lf_pose{"pos"}[0]) ^ 2 + (lf_aim{"z"} - lf_pose{"pos"}[2]) ^ 2)
+TESTKIT.NEAR(lf_aim{"y"}, 1.6 + 0.5 + TAN(-1.2) * lf_ahead, 0.03, "the eye ray starts 1.6 m above the lifted body: it meets the dirt at " + STR$(lf_aim{"y"}) + " m, " + STR$(lf_ahead) + " m ahead")
 
 PRINT "frames per plan: "; JSON.STRINGIFY$(frames_of); " save at "; half_frame; ", "; rest; " frames after the load"
 PRINT TESTKIT.REPORT()

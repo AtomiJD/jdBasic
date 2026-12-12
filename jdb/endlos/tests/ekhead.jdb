@@ -7,14 +7,16 @@
 ' one (each only when EKCMD.WOULD_DELIVER says it changes anything), the
 ' other commands in player order, EKCMD.TICK, then the aim of every player
 ' for the next frame, held within the tool's reach outside build mode as
-' the view's loop holds it. A kinematic walker stands in for PHYSICS: a
-' capsule of WALKER metres that machines and the depots' back walls stop
-' (it slides along them) and that climbs onto the deck of a belt it
-' touches and drops off its edge along the curves the view's figure takes,
-' measured at walking speed (UP_Y, DOWN_Y, shares of the deck height; while
-' it climbs it walks at SLOW_K of its pace). Dirt carries no collider in
-' the view, so the walker stands on the floor (y = 0) over it. The dirt surface
-' (EKFIELD.HEIGHT_AT) under the eye ray stands in for SCENE.PICK.
+' the view's loop holds it, then the lift of every drawn body (EKWALK.LIFT),
+' which player 0's eye takes for the next frame. A kinematic walker stands
+' in for PHYSICS: a capsule of WALKER metres that machines and the depots'
+' back walls stop (it slides along them) and that climbs onto the deck of
+' a belt it touches and drops off its edge along the curves the view's
+' figure takes, measured at walking speed (UP_Y, DOWN_Y, shares of the deck
+' height; while it climbs it walks at SLOW_K of its pace). Dirt carries no
+' collider in the view, so the walker stands on the floor (y = 0) over it.
+' The dirt surface (EKFIELD.HEIGHT_AT) under the eye ray stands in for
+' SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -61,6 +63,9 @@ DIM WALL_THICK AS DOUBLE = 0.4
 DIM SURFACE_PASSES AS INTEGER = 2
 DIM WORKER_NEAR AS DOUBLE = 0.3
 DIM WORKER_LEVEL AS DOUBLE = -0.05
+DIM FOOT_SIDE AS DOUBLE = 0.14
+DIM LIFT_RATE AS DOUBLE = 12
+DIM LIFT_SNAP AS DOUBLE = 0.0005
 
 DIM task AS MAP = {}
 DIM n_players AS INTEGER = 1
@@ -68,6 +73,7 @@ DIM at_frame AS INTEGER = 0
 DIM poses AS ARRAY = []
 DIM sent AS ARRAY = []
 DIM aims AS ARRAY = []
+DIM lifts AS ARRAY = []
 DIM inside AS ARRAY = []
 DIM devices AS ARRAY = []
 DIM held_keys AS ARRAY = []
@@ -151,9 +157,36 @@ ENDFUNC
 ' The aim of player p for the next frame as the view's loop makes it: the
 ' worker ray for player 0 in the worker view, then AIM_WITHIN EKTOOL.REACH
 ' outside build mode.
+' The height of the field's surface as the view draws it at (x, z)
+' (EKVIEW.GROUND_AT): a point less than 2 cm beyond the field's border
+' counts as on its edge, farther out is 0.
+FUNC GroundAt(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM dims AS ARRAY = EKFIELD.DIMS()
+    DIM fx0 AS DOUBLE = dims[3]
+    DIM fz0 AS DOUBLE = dims[4]
+    DIM fx1 AS DOUBLE = fx0 + dims[0] * dims[2] - 0.000001
+    DIM fz1 AS DOUBLE = fz0 + dims[1] * dims[2] - 0.000001
+    IF x < fx0 - 0.02 ORELSE z < fz0 - 0.02 ORELSE x > fx1 + 0.02 ORELSE z > fz1 + 0.02 THEN RETURN 0
+    RETURN EKFIELD.HEIGHT_AT(CLAMP(x, fx0, fx1), CLAMP(z, fz0, fz1))
+ENDFUNC
+
+' The lift of player p's drawn body after this frame, as EKWALK.ANIMATE
+' eases it: towards the highest surface under the middle and the two feet
+' (FOOT_SIDE along the right), above the figure, at LIFT_RATE per second.
+FUNC Lifted(p AS INTEGER) AS DOUBLE
+    DIM pose AS MAP = poses[p]
+    DIM pos AS ARRAY = pose{"pos"}
+    DIM fs AS ARRAY = [COS(pose{"yaw"}), 0.0, -SIN(pose{"yaw"})] * FOOT_SIDE
+    DIM under AS DOUBLE = MAX([GroundAt(pos[0], pos[2]), GroundAt(pos[0] + fs[0], pos[2] + fs[2]), GroundAt(pos[0] - fs[0], pos[2] - fs[2])])
+    DIM lift_to AS DOUBLE = MAX([under - pos[1], 0.0])
+    DIM lift AS DOUBLE = lifts[p] + (lift_to - lifts[p]) * CLAMP(DT * LIFT_RATE, 0, 1)
+    IF ABS(lift - lift_to) < LIFT_SNAP THEN lift = lift_to
+    RETURN lift
+ENDFUNC
+
 FUNC AimOf(p AS INTEGER) AS MAP
     DIM ui AS MAP = EKINPUT.UI(p)
-    DIM a AS MAP = GroundAim(poses[p], EYE)
+    DIM a AS MAP = GroundAim(poses[p], EYE + IIF(p = 0, lifts[0], 0.0))
     IF ui{"build_mode"} ?? FALSE THEN RETURN a
     DIM reach AS DOUBLE = EKTOOL.REACH(p)
     IF p = 0 ANDALSO (ui{"view"} ?? "worker") = "worker" THEN a = WorkerAim(poses[p], a, reach)
@@ -232,7 +265,7 @@ ENDFUNC
 
 ' The walker's height at gap from a deck after standing at y0: up the
 ' climb, or down the drop off the edge, never faster than the figure.
-FUNC Lift(gap AS DOUBLE, y0 AS DOUBLE) AS DOUBLE
+FUNC DeckHeight(gap AS DOUBLE, y0 AS DOUBLE) AS DOUBLE
     DIM up AS DOUBLE = Climbed(gap)
     IF up >= y0 THEN RETURN up
     RETURN MIN([y0, EKMODEL.BELT_HEIGHT() * Curve(DOWN_E, DOWN_Y, gap)])
@@ -303,7 +336,7 @@ FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
         pos[0] = dest[0]
         pos[2] = dest[1]
     ENDIF
-    pos[1] = Lift(DeckGap(pos[0], pos[2]), pos[1])
+    pos[1] = DeckHeight(DeckGap(pos[0], pos[2]), pos[1])
     RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
 ENDFUNC
 
@@ -313,6 +346,7 @@ SUB PosesFromWorld()
     poses = []
     sent = []
     aims = []
+    lifts = ZEROS([n_players])
     inside = []
     devices = []
     FOR p = 0 TO n_players - 1
@@ -434,6 +468,9 @@ EXPORT SUB PLAY()
     FOR p = 0 TO n_players - 1
         aims[p] = AimOf(p)
     NEXT p
+    FOR p = 0 TO n_players - 1
+        lifts[p] = Lifted(p)
+    NEXT p
     last = {"frame": at_frame, "intents": intents, "intent": intents[0], "applied": done, "ui": uis[0], "uis": uis}
 ENDSUB
 
@@ -447,6 +484,12 @@ EXPORT FUNC AIM(p AS INTEGER = 0) AS MAP
 ENDFUNC
 
 ' The camera pose of player p: position, yaw and pitch as the screen shows them.
+' How far the drawn body of player p stands above the walker, on the dirt
+' (EKWALK.LIFT); player 0's eye looks from that height.
+EXPORT FUNC LIFT(p AS INTEGER = 0) AS DOUBLE
+    RETURN lifts[p]
+ENDFUNC
+
 EXPORT FUNC POSE(p AS INTEGER = 0) AS MAP
     RETURN Copy(poses[p])
 ENDFUNC
@@ -463,7 +506,7 @@ ENDFUNC
 
 ' The loop's own state, to resume a saved game exactly where it stood.
 EXPORT FUNC SNAPSHOT() AS MAP
-    RETURN Copy({"frame": at_frame, "poses": poses, "sent": sent, "aims": aims, "inside": inside, "devices": devices, "keys": held_keys, "left": held_left, "right": held_right, "mouse": mouse_at, "input": EKINPUT.SNAPSHOT()})
+    RETURN Copy({"frame": at_frame, "poses": poses, "sent": sent, "aims": aims, "lifts": lifts, "inside": inside, "devices": devices, "keys": held_keys, "left": held_left, "right": held_right, "mouse": mouse_at, "input": EKINPUT.SNAPSHOT()})
 ENDFUNC
 
 ' After EKCMD.INIT and EKSAVE.READ: the loop as SNAPSHOT left it. TAPE
@@ -479,6 +522,7 @@ EXPORT SUB RESTORE(s AS MAP)
     poses = c{"poses"}
     sent = c{"sent"}
     aims = c{"aims"}
+    lifts = c{"lifts"} ?? ZEROS([n_players])
     inside = c{"inside"}
     devices = c{"devices"}
     last = {}
