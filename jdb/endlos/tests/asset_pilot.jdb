@@ -306,6 +306,16 @@ FOR EACH tf IN FILE.LIST("assets/textures/*.png")
 NEXT tf
 numbers{"texture_bytes"} = tex_bytes
 
+' sheets kept from an earlier round in before/, each beside its current one
+DIM before_name AS VARIANT
+FOR EACH before_name IN ["worker_faces", "worker_rest", "worker_carry", "worker_attic"]
+    DIM before$ AS STRING = OUT$ + "before/" + before_name + ".png"
+    IF FILE.EXISTS(before$) THEN
+        DIM before_size AS ARRAY = IMAGE.SIZE(before$)
+        Sheet([before$, OUT$ + before_name + ".png"], 2, before_size[0], before_size[1], OUT$ + "compare_" + before_name + ".png")
+    ENDIF
+NEXT before_name
+
 TXTWRITER OUT$ + "numbers.json", JSON.STRINGIFY$(numbers)
 PRINT JSON.STRINGIFY$(numbers)
 PRINT IIF(fails = 0, "all checks passed", STR$(fails) + " checks failed")

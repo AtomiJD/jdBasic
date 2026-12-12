@@ -220,16 +220,18 @@ def ellipsoid(center, radii, nu=12, nv=8, deform=None):
 # ------------------------------------------------------------------ parts
 
 class Part:
-    def __init__(self, cage, region, rule, levels=1, name="part", smooth=True):
+    def __init__(self, cage, region, rule, levels=1, name="part", smooth=True, dec=None):
         self.cage = cage
         self.region = region
         self.rule = rule
         self.levels = levels
         self.name = name
         self.smooth = smooth
+        self.dec = dec
 
 
-# share of the faces a subdivided part keeps (collapse decimation per part)
+# share of the faces a subdivided part keeps (collapse decimation per part);
+# a part with dec set keeps that share instead, 1.0 keeps it whole
 DECIMATE = 1.0
 
 
@@ -249,10 +251,15 @@ def part_object(part, collection):
         m.use_creases = True
         m.quality = 3
         m.boundary_smooth = 'ALL'
-    if DECIMATE < 1.0 and (part.levels > 0 or len(me.polygons) > 300):
+    ratio = 1.0
+    if part.dec is not None:
+        ratio = part.dec
+    elif DECIMATE < 1.0 and (part.levels > 0 or len(me.polygons) > 300):
+        ratio = DECIMATE if part.levels > 0 else min(1.0, DECIMATE * 1.5)
+    if ratio < 1.0:
         d = ob.modifiers.new("dec", "DECIMATE")
         d.decimate_type = "COLLAPSE"
-        d.ratio = DECIMATE if part.levels > 0 else min(1.0, DECIMATE * 1.5)
+        d.ratio = ratio
         d.use_collapse_triangulate = True
     return ob
 

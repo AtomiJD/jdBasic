@@ -282,8 +282,8 @@ def body_parts():
     # reflective bands: two rings and a band over each shoulder
     for zc in (1.030, 1.128):
         h = 0.0165
-        o = [[T(z, 2 * math.pi * i / 64, VEST_OUT + 0.004) for i in range(64)] for z in (zc - h, zc + h)]
-        n_ = [[T(z, 2 * math.pi * i / 64, VEST_OUT - 0.004) for i in range(64)] for z in (zc - h, zc + h)]
+        o = [[T(z, 2 * math.pi * i / 40, VEST_OUT + 0.004) for i in range(40)] for z in (zc - h, zc + h)]
+        n_ = [[T(z, 2 * math.pi * i / 40, VEST_OUT - 0.004) for i in range(40)] for z in (zc - h, zc + h)]
         band = Cage()
         band.slab(o, n_, closed_u=True)
         P.append(Part(band, RID["reflect"], w_torso, 0, "band"))
@@ -330,7 +330,7 @@ def body_parts():
         rows = []
         for (z, rx, ry, yo) in prof:
             cx = s * (0.1 + 0.005 * smoothstep(0.92, 0.5, z))
-            rows.append(ring_pts(V((cx, yo, z)), V((1, 0, 0)), V((0, 1, 0)), rx, ry, 28, 2.2))
+            rows.append(ring_pts(V((cx, yo, z)), V((1, 0, 0)), V((0, 1, 0)), rx, ry, 20, 2.2))
         leg = Cage()
         leg.grid(rows, closed_u=True, cap0=True, cap1=True)
         P.append(Part(leg, RID["trousers"], w_leg(s), 0, "leg"))
@@ -371,7 +371,7 @@ def body_parts():
         P.append(Part(rounded_box(V((cx, 0.045, 0.08)), (0.13, 0.29, 0.13), (2, 4, 2), boot_shape), RID["boot"], w_boot(s), 1, "boot"))
         P.append(Part(tube_path([V((cx, -0.004, 0.07)), V((cx, -0.002, 0.14)), V((cx, 0.0, 0.215))], [0.068, 0.07, 0.072], 16),
                       RID["boot"], w_boot(s), 1, "shaft"))
-        P.append(Part(torus(V((cx, 0.0, 0.215)), 0.071, 0.013, 20, 8), RID["boot_dark"], w_boot(s), 0, "collar"))
+        P.append(Part(torus(V((cx, 0.0, 0.215)), 0.071, 0.013, 16, 6), RID["boot_dark"], w_boot(s), 0, "collar"))
         P.append(Part(rounded_box(V((cx + s * 0.006, 0.152, 0.052)), (0.122, 0.09, 0.082), (2, 2, 2),
                                   lambda q: V((q.x * (1 - 0.25 * smoothstep(0.0, 0.5, q.y)), q.y, q.z - 0.3 * smoothstep(0.1, 0.5, q.y) * (q.z + 0.5)))),
                       RID["boot_dark"], w_boot(s), 1, "toecap"))
@@ -388,14 +388,16 @@ def body_parts():
             y = 0.098 - k * 0.016
             lp = [V((cx - 0.034, y - 0.008, z - 0.006)), V((cx, y + 0.004, z + 0.004)), V((cx + 0.034, y - 0.008, z + 0.014))]
             P.append(Part(tube_path(catmull(lp, 2), [0.0055] * 5, 4), RID["lace"], w_boot(s), 0, "lace"))
-            lp2 = [V((cx + 0.034, y - 0.008, z - 0.006)), V((cx, y + 0.006, z + 0.006)), V((cx - 0.034, y - 0.008, z + 0.014))]
-            P.append(Part(tube_path(catmull(lp2, 2), [0.0055] * 5, 4), RID["lace"], w_boot(s), 0, "lace"))
-    # ---- arms: sleeve with its roll, skin, shoulder cap
+    # ---- arms: a short shirt sleeve from the shoulder seam, a turned-up cuff, skin
     for s in (-1, 1):
-        P.append(Part(ellipsoid(V((s * 0.214, -0.002, 1.376)), (0.077, 0.075, 0.07), 10, 6), RID["shirt"], w_arm(s), 1, "deltoid"))
-        P.append(Part(tube_path([V((s * 0.226, -0.002, 1.41)), V((s * 0.234, -0.002, 1.32)), V((s * 0.237, 0.0, 1.245))],
-                                [0.066, 0.064, 0.062], 12), RID["shirt"], w_arm(s), 1, "sleeve"))
-        P.append(Part(torus(V((s * 0.237, 0.0, 1.238)), 0.06, 0.015, 16, 6), RID["shirt_dark"], w_arm(s), 0, "roll"))
+        sp = catmull([V((s * 0.165, -0.004, 1.405)), V((s * 0.205, -0.004, 1.392)), V((s * 0.229, -0.002, 1.34)),
+                      V((s * 0.236, 0.0, 1.27)), V((s * 0.239, 0.001, 1.225))], 2)
+        P.append(Part(tube_path(sp, [0.05, 0.056, 0.061, 0.063, 0.064, 0.065, 0.066, 0.067, 0.068][:len(sp)], 12),
+                      RID["shirt"], w_arm(s), 1, "sleeve"))
+        cuff = lathe([(0.061, 1.208), (0.071, 1.212), (0.074, 1.226), (0.073, 1.244), (0.068, 1.25), (0.061, 1.246)], 16,
+                     center=V((s * 0.239, 0.001, 0)), cap0=False, cap1=False)
+        P.append(Part(cuff, RID["shirt_dark"], w_arm(s), 0, "cuff_sleeve"))
+    for s in (-1, 1):
         P.append(Part(tube_path([V((s * 0.234, 0.0, 1.3)), V((s * 0.237, 0.003, 1.2)), V((s * 0.24, 0.006, 1.12)),
                                  V((s * 0.241, 0.006, 1.02)), V((s * 0.242, 0.004, 0.93))], [0.05, 0.048, 0.046, 0.044, 0.038], 10),
                       RID["skin"], w_arm(s), 1, "arm"))
@@ -446,8 +448,8 @@ def skull_deform(p):
 
 def head_parts():
     P = []
-    skull = ellipsoid(HC, HR, 18, 12, skull_deform)
-    P.append(Part(skull, RID["skin"], w_head, 1, "skull"))
+    skull = ellipsoid(HC, HR, 24, 16, skull_deform)
+    P.append(Part(skull, RID["skin"], w_head, 0, "skull"))
     face_bvh = bvh_of([ellipsoid(HC, HR, 28, 18, skull_deform)])
 
     def on_face(x, z, off):
@@ -456,32 +458,37 @@ def head_parts():
     P.append(Part(tube_path([HC + V((0, -0.01, -0.2)), HC + V((0, -0.008, -0.13)), HC + V((0, -0.004, -0.07))],
                             [0.06, 0.06, 0.07], 14), RID["skin"], w_head, 1, "neck"))
     # nose, ears
-    np_, nn = on_face(0.0, 1.566, -0.004)
-    P.append(Part(ellipsoid(np_ + V((0, 0.01, 0)), (0.026, 0.024, 0.026), 10, 6), RID["nose"], w_head, 1, "nose"))
+    np_, nn = on_face(0.0, 1.552, -0.004)
+    P.append(Part(ellipsoid(np_ + V((0, 0.01, 0)), (0.019, 0.023, 0.025), 12, 8), RID["nose"], w_head, 0, "nose"))
     for s in (-1, 1):
         P.append(Part(ellipsoid(V((s * 0.142, -0.006, 1.598)), (0.02, 0.036, 0.046), 8, 6,
                                 lambda q: V((q.x, q.y, q.z + 0.15 * q.y * q.y))), RID["skin"], w_head, 1, "ear"))
-        P.append(Part(ellipsoid(V((s * 0.152, -0.002, 1.598)), (0.008, 0.02, 0.028), 8, 4), RID["ear_in"], w_head, 1, "ear_in"))
-    # eyes: white, iris, pupil, highlight, lash line; brows; mouth
+        P.append(Part(ellipsoid(V((s * 0.152, -0.002, 1.598)), (0.008, 0.02, 0.028), 8, 4), RID["ear_in"], w_head, 0, "ear_in"))
+    # eyes: small and dark with a little white and a glint, a thin lid line;
+    # soft arched brows, highest in their middle; a smile with lifted corners
     for s in (-1, 1):
-        ex, ez = s * 0.056, 1.604
-        ep, en = on_face(ex, ez, -0.01)
-        P.append(Part(ellipsoid(ep, (0.03, 0.018, 0.039), 10, 8), RID["eye_white"], w_head, 1, "eye"))
-        ip, _ = on_face(ex - s * 0.002, ez - 0.004, 0.004)
-        P.append(Part(ellipsoid(ip, (0.02, 0.008, 0.026), 8, 6), RID["iris"], w_head, 1, "iris"))
-        P.append(Part(ellipsoid(ip + V((0, 0.006, 0)), (0.012, 0.005, 0.015), 8, 4), RID["pupil"], w_head, 0, "pupil"))
-        P.append(Part(ellipsoid(ip + V((s * 0.007, 0.011, 0.009)), (0.006, 0.003, 0.006), 8, 4), RID["white"], w_head, 0, "glint"))
-        lash = [on_face(ex - 0.03, ez + 0.002, 0.007)[0], on_face(ex - 0.016, ez + 0.03, 0.009)[0], on_face(ex, ez + 0.038, 0.009)[0],
-                on_face(ex + 0.016, ez + 0.032, 0.009)[0], on_face(ex + 0.03, ez + 0.006, 0.007)[0]]
-        P.append(Part(tube_path(catmull(lash, 3), [0.0045] * 13, 6), RID["lash"], w_head, 0, "lash"))
-        brow = [on_face(s * 0.094, 1.646, 0.006)[0], on_face(s * 0.066, 1.661, 0.008)[0], on_face(s * 0.036, 1.668, 0.008)[0],
-                on_face(s * 0.016, 1.669, 0.007)[0]]
-        P.append(Part(tube_path(catmull(brow, 3), [0.008, 0.009, 0.011, 0.012, 0.012, 0.012, 0.012, 0.011, 0.01, 0.009][:10], 8, p=2.6, squash=0.7),
+        ex, ez = s * 0.054, 1.59
+        ep, en = on_face(ex, ez, -0.008)
+        P.append(Part(ellipsoid(ep, (0.022, 0.014, 0.027), 12, 8), RID["eye_white"], w_head, 0, "eye"))
+        ip, _ = on_face(ex - s * 0.002, ez - 0.002, 0.004)
+        P.append(Part(ellipsoid(ip, (0.016, 0.007, 0.02), 10, 6), RID["iris"], w_head, 0, "iris"))
+        P.append(Part(ellipsoid(ip + V((0, 0.005, 0)), (0.009, 0.004, 0.011), 8, 4), RID["pupil"], w_head, 0, "pupil"))
+        P.append(Part(ellipsoid(ip + V((s * 0.006, 0.009, 0.008)), (0.005, 0.003, 0.005), 8, 4), RID["white"], w_head, 0, "glint"))
+        lash = [on_face(ex - 0.022, ez + 0.004, 0.006)[0], on_face(ex - 0.011, ez + 0.022, 0.007)[0], on_face(ex, ez + 0.027, 0.007)[0],
+                on_face(ex + 0.011, ez + 0.023, 0.007)[0], on_face(ex + 0.022, ez + 0.007, 0.006)[0]]
+        P.append(Part(tube_path(catmull(lash, 3), [0.0028, 0.0032, 0.0035, 0.0036, 0.0036, 0.0036, 0.0036, 0.0036, 0.0035, 0.0034, 0.0032, 0.003, 0.0028], 6),
+                      RID["lash"], w_head, 0, "lash"))
+        brow = [on_face(s * 0.086, 1.624, 0.006)[0], on_face(s * 0.068, 1.635, 0.007)[0], on_face(s * 0.044, 1.638, 0.007)[0],
+                on_face(s * 0.024, 1.633, 0.006)[0]]
+        P.append(Part(tube_path(catmull(brow, 3), [0.005, 0.0065, 0.0078, 0.0085, 0.0088, 0.0088, 0.0085, 0.0078, 0.0068, 0.0058], 6, p=2.6, squash=0.6),
                       RID["hair"], w_head, 0, "brow"))
-    mouth = [on_face(-0.042, 1.522, 0.002)[0], on_face(-0.02, 1.51, 0.003)[0], on_face(0.0, 1.508, 0.003)[0],
-             on_face(0.02, 1.51, 0.003)[0], on_face(0.042, 1.522, 0.002)[0]]
-    P.append(Part(tube_path(catmull(mouth, 3), [0.004, 0.005, 0.0055, 0.006, 0.006, 0.0065, 0.0065, 0.006, 0.006, 0.0055, 0.005, 0.0045, 0.004], 6),
+    mouth = [on_face(-0.04, 1.514, 0.002)[0], on_face(-0.022, 1.503, 0.003)[0], on_face(0.0, 1.5, 0.003)[0],
+             on_face(0.022, 1.503, 0.003)[0], on_face(0.04, 1.514, 0.002)[0]]
+    P.append(Part(tube_path(catmull(mouth, 3), [0.0024, 0.003, 0.0035, 0.0038, 0.004, 0.0041, 0.0041, 0.004, 0.0038, 0.0035, 0.003, 0.0027, 0.0024], 6),
                   RID["mouth"], w_head, 0, "mouth"))
+    for s in (-1, 1):
+        dim = [on_face(s * 0.039, 1.521, 0.002)[0], on_face(s * 0.045, 1.515, 0.002)[0], on_face(s * 0.044, 1.507, 0.002)[0]]
+        P.append(Part(tube_path(catmull(dim, 2), [0.0016, 0.002, 0.0022, 0.002, 0.0016], 6), RID["mouth"], w_head, 0, "dimple"))
     # hair: a cap round the back of the head below the helmet, sideburns
     def hair_pt(adeg, z, scale):
         t = (z - HC.z) / HR[2]
@@ -499,7 +506,7 @@ def head_parts():
     hair.slab(outer, inner)
     P.append(Part(hair, RID["hair"], w_head, 0, "hair"))
     for s in (-1, 1):
-        P.append(Part(ellipsoid(V((s * 0.134, 0.03, 1.612)), (0.014, 0.024, 0.046), 8, 4), RID["hair"], w_head, 1, "sideburn"))
+        P.append(Part(ellipsoid(V((s * 0.134, 0.03, 1.612)), (0.014, 0.024, 0.046), 8, 4), RID["hair"], w_head, 0, "sideburn"))
     # ---- hard hat: dome, brim, ribs, inner band, badge
     dome_prof = [(0.17, 1.655), (0.169, 1.69), (0.161, 1.725), (0.143, 1.765), (0.11, 1.797), (0.062, 1.816), (0.02, 1.822)]
     dome = lathe(dome_prof, 24, scale_xy=(1.0, 1.1), center=V((0, 0.006, 0)), cap0=True, cap1=True)
@@ -528,9 +535,9 @@ def head_parts():
         for i in range(nb):
             a = 2 * math.pi * i / nb
             sa = math.sin(a)
-            r_in, r_out = 0.162, 0.198 + 0.05 * max(0.0, sa) ** 2 + 0.008 * max(0.0, -sa)
+            r_in, r_out = 0.162, 0.19 + 0.02 * max(0.0, sa) ** 2 + 0.008 * max(0.0, -sa)
             r = lerp(r_in, r_out, u)
-            droop = -0.014 * u * (0.4 + 0.6 * max(0.0, sa))
+            droop = -0.01 * u * (0.4 + 0.6 * max(0.0, sa))
             ring.append(V((math.cos(a) * r, 0.006 + sa * r * 1.06, 1.662 + dz + droop)))
         rows.append(ring)
     rows.append([p.copy() for p in rows[0]])
@@ -885,14 +892,15 @@ def clip_scrub(t):
 
 
 def clip_carry(t):
-    pose, off = gait(t, 1.5, 0.6, 0.06, 0.93, 0.018, -3, 0, 0)
+    # walking with the tool carried low at the right side, its head trailing
+    # behind and a little down; the left arm swings
+    pose, off = gait(t, 1.5, 0.6, 0.06, 0.93, 0.018, 3, 20, 14)
     ph = 2 * math.pi * t
-    b = 1.5 * math.cos(2 * ph)
-    for s, sfx in ((-1, "_l"), (1, "_r")):
-        pose["arm" + sfx] = (48 + b, -s * 8.0, s * 10)
-        pose["fore" + sfx] = (62 - b, 0.0, -s * 18)
-        pose["hand" + sfx] = (0.0, 0.0, -s * 28)
-    pose["tool"] = (80.0, 0.0, 0.0)
+    b = 2.0 * math.sin(ph - 0.25)
+    pose["arm_r"] = (-4 + b, 0.0, 9)
+    pose["fore_r"] = (24, 0.0, 0.0)
+    pose["hand_r"] = (-36, 0.0, -4)
+    pose["tool"] = (-66.0, 0.0, 0.0)
     return pose, off
 
 
@@ -948,13 +956,25 @@ def bake_clips(rig, fps=30):
         rig.animation_data.action = None
 
 
+# share kept per part name where it differs from ek_bl.DECIMATE: the face whole
+# so its shading stays smooth, hands lighter
+PART_DEC = {n: 1.0 for n in ("skull", "nose", "ear_in", "eye", "iris", "pupil", "glint", "lash", "brow",
+                             "mouth", "dimple", "sideburn")}
+PART_DEC.update({"ear": 0.5, "neck": 0.5, "hair": 0.4, "fist": 0.5, "knuckle": 0.5, "palm": 0.5, "thumb": 0.4, "finger": 0.25, "band": 0.4, "collar": 0.4, "stripe": 0.5, "vest_strap": 0.5, "strap": 0.5,
+                 "pelvis": 0.5, "shirt": 0.5,
+                 "belt": 0.25, "hem": 0.25, "vest_edge": 0.25, "vest_hem": 0.25, "rib": 0.4})
+
+
 def main():
     reset_scene()
-    ek_bl.DECIMATE = 0.3
+    ek_bl.DECIMATE = 0.22
     rig = make_rig()
     parts = body_parts() + head_parts() + pack_parts()
     vest_bvh = bvh_of([next(p.cage for p in parts if p.name == "vest")])
     parts.append(strap_part(vest_bvh))
+    for p in parts:
+        if p.dec is None:
+            p.dec = PART_DEC.get(p.name)
     body = assemble("body", parts, rig)
     stats = {"body_vertices": len(body.data.vertices), "body_triangles": sum(len(p.vertices) - 2 for p in body.data.polygons)}
     for tn in ("broom", "vacuum", "shovel", "toothbrush"):
