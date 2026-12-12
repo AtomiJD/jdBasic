@@ -23,8 +23,9 @@
 '                             "end_cursor", "overview" or "card" (a station id)
 '                             for stills ({} lets go)
 '   EKHUD.SHOW(shown)
-'   EKHUD.CROSSHAIR(wanted)   the crosshair alone shown (default) or hidden, for
-'                             camera shots that keep the money and the messages
+'   EKHUD.CROSSHAIR(wanted)   the crosshair and the aim card shown (default) or
+'                             hidden, for camera shots that keep the panels,
+'                             the money and the messages
 '   EKHUD.TWEENS()            where the count-up, the messages and the end stand
 '   EKHUD.STARS(minutes, thresholds)   the rating of a finish (goals.stars)
 '   EKHUD.INCOME_RATES()      [factory, by hand] in euro per minute, last 30 s
@@ -53,7 +54,8 @@
 ' colour to what is under it, so the black falls away on the dark panels.
 ' The card of the aimed part follows the eye ray (EKBUILD.PICK) within the
 ' reach of the tool, else the part on the ground the tool would work, and
-' reads EKFAB.STATUS; it is off while building, in a menu or in the overview.
+' reads EKFAB.STATUS; it is off while building, in a menu, in the overview
+' and while CROSSHAIR(FALSE) holds.
 ' While building, only the money stays of the base panels, without the rising
 ' amount beside it: the income toast carries that sum.
 
@@ -1285,7 +1287,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, state AS MAP)
     BookFactory()
     SampleIncome(tick_dt)
     Overview(overview_open ANDALSO NOT over ANDALSO NOT building)
-    AimCard(tick_dt, NOT over ANDALSO NOT building ANDALSO NOT overview_open, state)
+    AimCard(tick_dt, cross_on ANDALSO NOT over ANDALSO NOT building ANDALSO NOT overview_open, state)
     DIM at AS ARRAY = CrossAt(state)
     DrawCrosshair(cross_on ANDALSO at[2] > 0 ANDALSO NOT (shop_open ORELSE complete ORELSE paused), at[0], at[1], at[3] > 0)
     IF paused THEN
@@ -1643,6 +1645,7 @@ SUB AimCard(dt AS DOUBLE, allowed AS INTEGER, state AS MAP)
     ELSE
         card_age = card_age + dt
     ENDIF
+    IF NOT allowed THEN card_age = CARD_LINGER + 1
     IF NOT allowed ORELSE card_station < 0 ORELSE card_age > CARD_LINGER THEN
         HideCard()
         EXITSUB
@@ -2324,7 +2327,8 @@ EXPORT SUB SHOW(shown AS BOOLEAN)
     SCENE.SET(root, "visible", shown)
 ENDSUB
 
-' Shows or hides the crosshair alone; the rest of the overlay stays as it is.
+' Shows or hides what follows the aim: the crosshair and the aim card; the
+' panels, the money and the messages stay as they are.
 EXPORT SUB CROSSHAIR(wanted AS INTEGER)
     cross_on = wanted
 ENDSUB

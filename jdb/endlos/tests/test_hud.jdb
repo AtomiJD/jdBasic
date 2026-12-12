@@ -145,7 +145,7 @@ TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the 
 
 
 ' -------------------------------------------------------------------------
-TESTKIT.SUITE("the crosshair: hidden alone for camera shots, on the aim in third person")
+TESTKIT.SUITE("the crosshair and the aim card: hidden for camera shots, on the aim in third person")
 EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
 TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "the crosshair shows by default")
 EKHUD.CROSSHAIR(FALSE)
@@ -163,6 +163,19 @@ EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
 EKHUD.POSE({})
 EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
 TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "it stays hidden after a pause")
+' the aim card follows the aim too: it goes with the crosshair, at once
+DIM cross_dep AS INTEGER = EKFAB.DEPOTS()[0]
+EKHUD.POSE({"card": cross_dep})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "CROSSHAIR(FALSE) hides the aim card as well")
+TESTKIT.ISTRUE(LEN(EKHUD.TWEENS(){"toast_ages"}) >= 1, "while the message stays")
+EKHUD.CROSSHAIR(TRUE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, cross_dep, "CROSSHAIR(TRUE) brings the card back")
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "and hiding again takes it away on the same frame")
+EKHUD.POSE({})
 EKHUD.CROSSHAIR(TRUE)
 EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
 TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "CROSSHAIR(TRUE) shows it again")
