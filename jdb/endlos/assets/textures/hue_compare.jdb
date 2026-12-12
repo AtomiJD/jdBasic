@@ -1,0 +1,44 @@
+' hue_compare.jdb - mean colour, hue and saturation of the same rectangle in
+' the left (code) and right (authored) half of a two-shot comparison sheet.
+'   jdBasic assets/textures/hue_compare.jdb sheet.png x y w h
+' x, y, w, h are pixels inside the left half; the right half is sampled at
+' x + half the sheet width.
+
+IMPORT IMG
+
+FUNC Hsv(rgb AS ARRAY) AS ARRAY
+    DIM hi AS DOUBLE = MAX(rgb)
+    DIM lo AS DOUBLE = MIN(rgb)
+    DIM span AS DOUBLE = hi - lo
+    DIM hue AS DOUBLE = 0
+    IF span > 0 THEN
+        IF hi = rgb[0] THEN
+            hue = 60 * ((rgb[1] - rgb[2]) / span)
+        ELSEIF hi = rgb[1] THEN
+            hue = 60 * ((rgb[2] - rgb[0]) / span + 2)
+        ELSE
+            hue = 60 * ((rgb[0] - rgb[1]) / span + 4)
+        ENDIF
+    ENDIF
+    IF hue < 0 THEN hue = hue + 360
+    RETURN [ROUND(hue, 1), ROUND(IIF(hi > 0, span / hi, 0), 3), ROUND(hi / 255, 3)]
+ENDFUNC
+
+FUNC MeanRgb(px AS ARRAY, x0 AS INTEGER, y0 AS INTEGER, rw AS INTEGER, rh AS INTEGER, nc AS INTEGER, w AS INTEGER) AS ARRAY
+    DIM strip AS ARRAY = TRANSPOSE(RESHAPE(TAKE(rh, DROP(y0, px)), [rh, w * nc]))
+    DIM cells AS ARRAY = RESHAPE(TRANSPOSE(TAKE(rw * nc, DROP(x0 * nc, strip))), [rh * rw, nc])
+    RETURN [ROUND(MEAN(SLICE(cells, 1, 0)), 1), ROUND(MEAN(SLICE(cells, 1, 1)), 1), ROUND(MEAN(SLICE(cells, 1, 2)), 1)]
+ENDFUNC
+
+DIM args AS ARRAY = OS.ARGS()
+DIM im AS MAP = IMG.READPNG(args[1])
+DIM w AS INTEGER = IMG.WIDTH(im)
+DIM h AS INTEGER = IMG.HEIGHT(im)
+DIM px AS ARRAY = RESHAPE(IMG.PIXELS(im), [h, w, IMG.CHANNELS(im)])
+DIM x0 AS INTEGER = VAL(args[2])
+DIM y0 AS INTEGER = VAL(args[3])
+DIM rw AS INTEGER = VAL(args[4])
+DIM rh AS INTEGER = VAL(args[5])
+DIM left_rgb AS ARRAY = MeanRgb(px, x0, y0, rw, rh, IMG.CHANNELS(im), w)
+DIM right_rgb AS ARRAY = MeanRgb(px, x0 + w \ 2, y0, rw, rh, IMG.CHANNELS(im), w)
+PRINT JSON.STRINGIFY$({"file": args[1], "rect": [x0, y0, rw, rh], "code": {"rgb": left_rgb, "hsv": Hsv(left_rgb)}, "authored": {"rgb": right_rgb, "hsv": Hsv(right_rgb)}})

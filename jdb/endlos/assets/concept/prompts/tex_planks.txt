@@ -1,0 +1,3 @@
+A seamless, tileable texture of old attic floor planks, seen exactly top-down, flat and evenly lit, no perspective, no shadows cast by light, no vignette.
+Style: stylised hand-painted game texture that matches a toon-shaded 3D game: warm honey and orange-brown wood, clean readable shapes, soft painterly wood grain, a few knots, slightly varied plank tones, thin dark gaps between planks, small nail heads at the plank ends. Not photoreal, no noise, no text.
+Layout: planks run horizontally, 6 planks across the height of the image, each plank exactly one sixth of the image high, plank ends staggered, the pattern must continue seamlessly across all four edges.

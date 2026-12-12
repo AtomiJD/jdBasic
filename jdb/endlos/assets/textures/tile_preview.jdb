@@ -1,0 +1,11 @@
+' tile_preview.jdb - a picture of a texture laid 3 x 3 times, to see its seams.
+'   jdBasic assets/textures/tile_preview.jdb in.png out.png [pixels=1536]
+DIM args AS ARRAY = OS.ARGS()
+DIM px AS INTEGER = 1536
+IF LEN(args) > 3 THEN px = VAL(args[3])
+DIM s AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+DIM cam AS INTEGER = SCENE.CREATE("orthographic", {"left": -1.5, "right": 1.5, "bottom": -1.5, "top": 1.5, "near": 0.1, "far": 10, "position": [0, 0, 5]})
+SCENE.ADD(s, cam)
+DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$(args[1]), "repeat": [3, 3], "mipmaps": FALSE})
+SCENE.ADD(s, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 3, "height": 3}), "material": SCENE.CREATE("basic", {"map": tex})}))
+SCENE.SNAPSHOT(s, cam, PATH.ABS$(args[2]), px, px)

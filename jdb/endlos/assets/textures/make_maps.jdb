@@ -1,0 +1,122 @@
+' make_maps.jdb - derives the maps of one texture set from its pictures.
+'   jdBasic assets/textures/make_maps.jdb base=B.png height=H.png out=NAME
+'       [strength=4] [size=1024] [flipy=0] [target=R,G,B]
+' Writes NAME_color.png (the base colour), NAME_height.png (grey, levelled to
+' 0..255) and NAME_normal.png (tangent space, OpenGL: red +u right, green +v
+' up, blue out of the surface; flipy=1 writes the DirectX green). The normal
+' comes from the height by central differences that wrap around the edges, so
+' it tiles wherever the height does. Prints the 1:1 alignment of height to
+' base colour: the pixel shift at which their edges agree best.
+
+IMPORT IMG
+
+FUNC Arg$(args AS ARRAY, name$ AS STRING, fallback$ AS STRING) AS STRING
+    DIM a AS VARIANT
+    FOR EACH a IN args
+        IF LEFT$(a, LEN(name$) + 1) = name$ + "=" THEN RETURN MID$(a, LEN(name$) + 1)
+    NEXT a
+    RETURN fallback$
+ENDFUNC
+
+' h x w x 3 pictures as one grey h x w matrix (Rec. 709 luma)
+FUNC Grey(im AS MAP) AS ARRAY
+    DIM w AS INTEGER = IMG.WIDTH(im)
+    DIM h AS INTEGER = IMG.HEIGHT(im)
+    DIM c AS INTEGER = IMG.CHANNELS(im)
+    DIM px AS ARRAY = RESHAPE(IMG.PIXELS(im), [h * w, c])
+    IF c < 3 THEN RETURN RESHAPE(SLICE(px, 1, 0), [h, w])
+    RETURN RESHAPE(SLICE(px, 1, 0) * 0.2126 + SLICE(px, 1, 1) * 0.7152 + SLICE(px, 1, 2) * 0.0722, [h, w])
+ENDFUNC
+
+FUNC EdgeMag(g AS ARRAY) AS ARRAY
+    RETURN ABS(ROTATE(g, [0, 1]) - ROTATE(g, [0, -1])) + ABS(ROTATE(g, [1, 0]) - ROTATE(g, [-1, 0]))
+ENDFUNC
+
+FUNC Rgb(r AS ARRAY, g AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN FLATTEN(TRANSPOSE(STACK(0, FLATTEN(r), FLATTEN(g), FLATTEN(b))))
+ENDFUNC
+
+SUB WritePng(path$ AS STRING, w AS INTEGER, h AS INTEGER, c AS INTEGER, pixels AS ARRAY)
+    DIM n AS INTEGER = IMG.WRITEPNG({"width": w, "height": h, "channels": c, "pixels": CLAMP(ROUND(pixels), 0, 255)}, path$)
+    PRINT "wrote "; path$; " "; n; " bytes"
+ENDSUB
+
+DIM args AS ARRAY = OS.ARGS()
+DIM base_im AS MAP = IMG.READPNG(Arg$(args, "base", ""))
+DIM height_im AS MAP = IMG.READPNG(Arg$(args, "height", ""))
+DIM out$ AS STRING = Arg$(args, "out", "")
+DIM strength AS DOUBLE = VAL(Arg$(args, "strength", "4"))
+DIM target AS INTEGER = VAL(Arg$(args, "size", "1024"))
+DIM w AS INTEGER = IMG.WIDTH(height_im)
+DIM h AS INTEGER = IMG.HEIGHT(height_im)
+IF IMG.WIDTH(base_im) <> w ORELSE IMG.HEIGHT(base_im) <> h THEN
+    PRINT "size differs: base "; IMG.WIDTH(base_im); "x"; IMG.HEIGHT(base_im); ", height "; w; "x"; h
+    END
+ENDIF
+
+' alignment: correlation of edge strength at shifts of -4..4 pixels
+DIM eb AS ARRAY = EdgeMag(Grey(base_im))
+DIM eh AS ARRAY = EdgeMag(Grey(height_im))
+eb = eb - MEAN(eb)
+eh = eh - MEAN(eh)
+DIM best AS DOUBLE = -2
+DIM best_dx AS INTEGER = 0
+DIM best_dy AS INTEGER = 0
+DIM zero_r AS DOUBLE = 0
+DIM dx AS INTEGER
+DIM dy AS INTEGER
+DIM nb AS DOUBLE = SQR(SUM(eb * eb))
+DIM nh AS DOUBLE = SQR(SUM(eh * eh))
+FOR dy = -4 TO 4
+    FOR dx = -4 TO 4
+        DIM r AS DOUBLE = SUM(eb * ROTATE(eh, [dy, dx])) / MAX([nb * nh, 0.000001])
+        IF dx = 0 ANDALSO dy = 0 THEN zero_r = r
+        IF r > best THEN
+            best = r
+            best_dx = dx
+            best_dy = dy
+        ENDIF
+    NEXT dx
+NEXT dy
+PRINT "alignment: best shift ["; best_dx; ", "; best_dy; "] r="; ROUND(best, 3); ", at [0, 0] r="; ROUND(zero_r, 3)
+
+DIM hg AS ARRAY = Grey(height_im)
+DIM lo AS DOUBLE = MIN(hg)
+DIM hi AS DOUBLE = MAX(hg)
+hg = (hg - lo) / MAX([hi - lo, 1])
+' slopes in height units per pixel, height 1 = strength / 256 of the tile
+DIM su AS ARRAY = (ROTATE(hg, [0, 1]) - ROTATE(hg, [0, -1])) * 0.5 * strength
+DIM sv AS ARRAY = (ROTATE(hg, [1, 0]) - ROTATE(hg, [-1, 0])) * 0.5 * strength
+' ROTATE(a, [0, 1])[i, j] = a[i, j + 1]: su is dh/du, sv is dh/drow = -dh/dv
+DIM nx AS ARRAY = -su
+DIM ny AS ARRAY = sv
+IF Arg$(args, "flipy", "0") = "1" THEN ny = -ny
+DIM nl AS ARRAY = SQR(nx * nx + ny * ny + 1)
+nx = nx / nl
+ny = ny / nl
+DIM nz AS ARRAY = 1 / nl
+PRINT "normal: mean z "; ROUND(MEAN(nz), 3); ", min z "; ROUND(MIN(nz), 3)
+
+WritePng(out$ + "_normal.png", w, h, 3, Rgb((nx + 1) * 127.5, (ny + 1) * 127.5, (nz + 1) * 127.5))
+WritePng(out$ + "_height.png", w, h, 1, FLATTEN(hg * 255))
+DIM bc AS INTEGER = IMG.CHANNELS(base_im)
+DIM bp AS ARRAY = RESHAPE(IMG.PIXELS(base_im), [h * w, bc])
+DIM cr AS ARRAY = SLICE(bp, 1, 0)
+DIM cg AS ARRAY = SLICE(bp, 1, MIN([1, bc - 1]))
+DIM cb AS ARRAY = SLICE(bp, 1, MIN([2, bc - 1]))
+' target=r,g,b: each channel scaled so the mean colour becomes the target
+IF Arg$(args, "target", "") <> "" THEN
+    DIM wp AS ARRAY = SPLIT(Arg$(args, "target", ""), ",")
+    DIM want AS ARRAY = [VAL(wp[0]), VAL(wp[1]), VAL(wp[2])]
+    PRINT "colour: mean "; ROUND([MEAN(cr), MEAN(cg), MEAN(cb)], 1); " -> "; want
+    cr = cr * want[0] / MEAN(cr)
+    cg = cg * want[1] / MEAN(cg)
+    cb = cb * want[2] / MEAN(cb)
+ENDIF
+WritePng(out$ + "_color.png", w, h, 3, Rgb(cr, cg, cb))
+IF target < w THEN
+    DIM suffix AS VARIANT
+    FOR EACH suffix IN ["_normal.png", "_height.png", "_color.png"]
+        IMAGE.RESIZE(out$ + suffix, out$ + suffix, target, target)
+    NEXT suffix
+ENDIF

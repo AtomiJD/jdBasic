@@ -1,0 +1,206 @@
+' genimage.jdb - one image from Gemini (gemini-nano-banana-3) per run, logged.
+'
+'   jdBasic tools/genimage.jdb prompt=FILE out=BASE purpose=TEXT
+'       [api=interactions|content] [in=IMG1,IMG2] [aspect=1:1] [size=1K]
+'       [thinking=minimal|medium|high] [seed=N] [text=1] [extra=JSONFILE]
+'
+' prompt   a text file with the prompt
+' out      the output path without ending; the ending follows the answer's
+'          type (.png, .jpg)
+' api      "interactions" (default): POST v1beta/interactions, asks for a
+'          lossless PNG; "content": v1beta generateContent, answers JPEG
+' in       input pictures, sent after the prompt (interactions) or before it
+'          (content) as inline base64
+' thinking, seed   generation_config of the interactions call
+' text     also ask for a text part (the answer's text is printed)
+' extra    a JSON file whose members are merged into the generation config
+'          (for probing request fields)
+' The key comes from the environment variable GEMINI_API_KEY and is only
+' ever sent in the request header. Every call appends one row to
+' assets/concept/ledger.csv; the run refuses once the ledger holds
+' MAX_CALLS answered calls (a request the API rejects is logged, not counted).
+
+DIM MODEL$ AS STRING = "gemini-nano-banana-3"
+DIM BASE_URL$ AS STRING = "https://generativelanguage.googleapis.com/v1beta/"
+DIM LEDGER$ AS STRING = "assets/concept/ledger.csv"
+DIM MAX_CALLS AS INTEGER = 40
+DIM HEAD$ AS STRING = "time,purpose,size,aspect,prompt_tokens,candidates_tokens,thoughts_tokens,total_tokens,seconds,mime,file,api,usage"
+
+FUNC Arg$(args AS ARRAY, name$ AS STRING, fallback$ AS STRING) AS STRING
+    DIM a AS VARIANT
+    FOR EACH a IN args
+        IF LEFT$(a, LEN(name$) + 1) = name$ + "=" THEN RETURN MID$(a, LEN(name$) + 1)
+    NEXT a
+    RETURN fallback$
+ENDFUNC
+
+FUNC LedgerRows() AS ARRAY
+    IF NOT FILE.EXISTS(LEDGER$) THEN RETURN []
+    DIM rows AS ARRAY = []
+    DIM ln AS VARIANT
+    FOR EACH ln IN SPLIT(TXTREADER$(LEDGER$), CHR$(10))
+        IF TRIM$(ln) <> "" ANDALSO LEFT$(ln, 5) <> "time," ANDALSO INSTR(ln, ",HTTP ") < 0 THEN rows = APPEND(rows, [ln])
+    NEXT ln
+    RETURN rows
+ENDFUNC
+
+SUB LedgerAdd(row$ AS STRING)
+    DIM txt$ AS STRING = HEAD$ + CHR$(10)
+    IF FILE.EXISTS(LEDGER$) THEN txt$ = TXTREADER$(LEDGER$)
+    IF RIGHT$(txt$, 1) <> CHR$(10) THEN txt$ = txt$ + CHR$(10)
+    TXTWRITER(LEDGER$, txt$ + row$ + CHR$(10))
+ENDSUB
+
+FUNC Csv$(s$ AS STRING) AS STRING
+    RETURN CHR$(34) + REPLACE$(s$, CHR$(34), "'") + CHR$(34)
+ENDFUNC
+
+FUNC Mime$(path$ AS STRING) AS STRING
+    IF LCASE$(RIGHT$(path$, 4)) = ".png" THEN RETURN "image/png"
+    RETURN "image/jpeg"
+ENDFUNC
+
+FUNC Ending$(mime$ AS STRING) AS STRING
+    IF mime$ = "image/png" THEN RETURN ".png"
+    IF mime$ = "image/webp" THEN RETURN ".webp"
+    RETURN ".jpg"
+ENDFUNC
+
+' The first map below v that carries base64 picture data: {"data", "mime"}.
+FUNC FindImage(v AS VARIANT) AS MAP
+    IF TYPEOF(v) = "OBJECT" ORELSE TYPEOF(v) = "MAP" THEN
+        IF ISSTR(v{"data"} ?? 0) ANDALSO LEN(v{"data"}) > 1000 THEN RETURN {"data": v{"data"}, "mime": v{"mime_type"} ?? v{"mimeType"} ?? "image/png"}
+        DIM k AS VARIANT
+        FOR EACH k IN MAP.KEYS(v)
+            DIM r AS MAP = FindImage(v{k})
+            IF MAP.SIZE(r) > 0 THEN RETURN r
+        NEXT k
+    ELSEIF TYPEOF(v) = "ARRAY" THEN
+        DIM item AS VARIANT
+        FOR EACH item IN v
+            DIM r2 AS MAP = FindImage(item)
+            IF MAP.SIZE(r2) > 0 THEN RETURN r2
+        NEXT item
+    ENDIF
+    RETURN {}
+ENDFUNC
+
+' Every text found below v, joined.
+FUNC FindText$(v AS VARIANT) AS STRING
+    DIM out$ AS STRING = ""
+    IF TYPEOF(v) = "OBJECT" ORELSE TYPEOF(v) = "MAP" THEN
+        IF ISSTR(v{"text"} ?? 0) THEN out$ = out$ + v{"text"} + " "
+        DIM k AS VARIANT
+        FOR EACH k IN MAP.KEYS(v)
+            IF k <> "text" ANDALSO k <> "data" THEN out$ = out$ + FindText$(v{k})
+        NEXT k
+    ELSEIF TYPEOF(v) = "ARRAY" THEN
+        DIM item AS VARIANT
+        FOR EACH item IN v
+            out$ = out$ + FindText$(item)
+        NEXT item
+    ENDIF
+    RETURN out$
+ENDFUNC
+
+FUNC Num$(u AS MAP, names AS ARRAY) AS STRING
+    DIM n AS VARIANT
+    FOR EACH n IN names
+        IF TYPEOF(u{n}) <> "NONE" THEN RETURN STR$(u{n})
+    NEXT n
+    RETURN "0"
+ENDFUNC
+
+DIM args AS ARRAY = OS.ARGS()
+DIM prompt_file$ AS STRING = Arg$(args, "prompt", "")
+DIM out$ AS STRING = Arg$(args, "out", "")
+DIM purpose$ AS STRING = Arg$(args, "purpose", "")
+IF prompt_file$ = "" ORELSE out$ = "" ORELSE purpose$ = "" THEN
+    PRINT "usage: genimage.jdb prompt=FILE out=BASE purpose=TEXT [api=interactions|content] [in=A,B] [aspect=1:1] [size=1K] [thinking=..] [seed=N] [text=1] [extra=JSON]"
+    END
+ENDIF
+DIM calls AS INTEGER = LEN(LedgerRows())
+IF calls >= MAX_CALLS THEN
+    PRINT "refused: the ledger holds "; calls; " calls, the budget is "; MAX_CALLS
+    END
+ENDIF
+IF GETENV$("GEMINI_API_KEY") = "" THEN
+    PRINT "GEMINI_API_KEY is not set"
+    END
+ENDIF
+DIM api$ AS STRING = Arg$(args, "api", "interactions")
+DIM aspect$ AS STRING = Arg$(args, "aspect", "")
+DIM size$ AS STRING = Arg$(args, "size", "1K")
+DIM inputs$ AS STRING = Arg$(args, "in", "")
+DIM prompt$ AS STRING = TXTREADER$(prompt_file$)
+DIM extra AS MAP = {}
+IF Arg$(args, "extra", "") <> "" THEN extra = JSON.PARSE(TXTREADER$(Arg$(args, "extra", "")))
+DIM url$ AS STRING = ""
+DIM req AS MAP = {}
+IF api$ = "content" THEN
+    DIM parts AS ARRAY = []
+    IF inputs$ <> "" THEN
+        DIM img AS VARIANT
+        FOR EACH img IN SPLIT(inputs$, ",")
+            parts = APPEND(parts, [{"inlineData": {"mimeType": Mime$(img), "data": CODEC.BASE64_ENCODE$(BINREADER$(img))}}])
+        NEXT img
+    ENDIF
+    parts = APPEND(parts, [{"text": prompt$}])
+    DIM gen AS MAP = {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": IIF(aspect$ = "", "1:1", aspect$), "imageSize": size$}}
+    MAP.MERGE(gen, extra)
+    req = {"contents": [{"parts": parts}], "generationConfig": gen}
+    url$ = BASE_URL$ + "models/" + MODEL$ + ":generateContent"
+ELSE
+    DIM blocks AS ARRAY = [{"type": "text", "text": prompt$}]
+    IF inputs$ <> "" THEN
+        DIM img2 AS VARIANT
+        FOR EACH img2 IN SPLIT(inputs$, ",")
+            blocks = APPEND(blocks, [{"type": "image", "data": CODEC.BASE64_ENCODE$(BINREADER$(img2)), "mime_type": Mime$(img2)}])
+        NEXT img2
+    ENDIF
+    DIM fmt AS MAP = {"type": "image", "mime_type": "image/png", "image_size": size$}
+    IF aspect$ <> "" THEN fmt{"aspect_ratio"} = aspect$
+    DIM cfg AS MAP = {"thinking_level": Arg$(args, "thinking", "medium")}
+    IF Arg$(args, "seed", "") <> "" THEN cfg{"seed"} = VAL(Arg$(args, "seed", "0"))
+    MAP.MERGE(cfg, extra)
+    req = {"model": MODEL$, "input": blocks, "response_format": IIF(Arg$(args, "text", "") = "1", [{"type": "text"}, fmt], fmt), "generation_config": cfg}
+    url$ = BASE_URL$ + "interactions"
+ENDIF
+
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("x-goog-api-key", GETENV$("GEMINI_API_KEY"))
+HTTP.SETTIMEOUT(300)
+DIM t0 AS DOUBLE = TICK()
+DIM r$ AS STRING = HTTP.POST$(url$, JSON.STRINGIFY$(req), "application/json")
+DIM code AS INTEGER = HTTP.STATUSCODE()
+HTTP.CLEARHEADERS()
+DIM secs AS DOUBLE = ROUND((TICK() - t0) / 1000, 1)
+DIM file$ AS STRING = ""
+DIM mime$ AS STRING = ""
+DIM u AS MAP = {}
+IF code = 200 THEN
+    DIM j AS MAP = JSON.PARSE(r$)
+    IF TYPEOF(j{"usageMetadata"}) <> "NONE" THEN u = j{"usageMetadata"}
+    IF TYPEOF(j{"usage"}) <> "NONE" THEN u = j{"usage"}
+    DIM found AS MAP = FindImage(j)
+    IF MAP.SIZE(found) > 0 THEN
+        mime$ = found{"mime"}
+        file$ = out$ + Ending$(mime$)
+        BINWRITER file$, CODEC.BASE64_DECODE$(found{"data"})
+    ELSE
+        PRINT "no image; top-level members: "; MAP.KEYS(j)
+    ENDIF
+    DIM said$ AS STRING = TRIM$(FindText$(j))
+    IF said$ <> "" THEN PRINT "text: "; LEFT$(said$, 600)
+ELSE
+    PRINT "HTTP "; code; ": "; LEFT$(r$, 800)
+ENDIF
+' a call that answered is logged with its usage; a rejected one is logged too
+DIM pt$ AS STRING = Num$(u, ["promptTokenCount", "total_input_tokens", "input_tokens"])
+DIM ct$ AS STRING = Num$(u, ["candidatesTokenCount", "total_output_tokens", "output_tokens"])
+DIM tt$ AS STRING = Num$(u, ["thoughtsTokenCount", "total_thought_tokens", "thought_tokens"])
+DIM tot$ AS STRING = Num$(u, ["totalTokenCount", "total_tokens"])
+LedgerAdd(TIME$() + " " + DATE$() + "," + Csv$(purpose$) + "," + size$ + "," + IIF(aspect$ = "", "-", aspect$) + "," + pt$ + "," + ct$ + "," + tt$ + "," + tot$ + "," + STR$(secs) + "," + IIF(mime$ = "", "HTTP " + STR$(code), mime$) + "," + Csv$(file$) + "," + api$ + "," + Csv$(JSON.STRINGIFY$(u)))
+PRINT "HTTP "; code; " in "; secs; " s, mime "; mime$; ", usage "; JSON.STRINGIFY$(u)
+IF file$ <> "" THEN PRINT "saved "; file$; " "; IMAGE.SIZE(file$)
+PRINT "calls now "; LEN(LedgerRows()); " of "; MAX_CALLS

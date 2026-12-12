@@ -1,0 +1,32 @@
+' check_normal.jdb - compares a generated normal map with one derived from height.
+'   jdBasic assets/textures/check_normal.jdb generated.png derived.png
+' Both are decoded as v = rgb / 255 * 2 - 1. The correlation of each channel
+' of the generated map with the derived (OpenGL) one shows its convention:
+' about -1 on red means red is flipped (nx = -v.x), +1 means it is not.
+' Also prints how far the generated vectors are from unit length.
+
+IMPORT IMG
+
+FUNC Channels(path$ AS STRING) AS ARRAY
+    DIM im AS MAP = IMG.READPNG(path$)
+    DIM n AS INTEGER = IMG.WIDTH(im) * IMG.HEIGHT(im)
+    DIM px AS ARRAY = RESHAPE(IMG.PIXELS(im), [n, IMG.CHANNELS(im)])
+    RETURN [SLICE(px, 1, 0) / 127.5 - 1, SLICE(px, 1, 1) / 127.5 - 1, SLICE(px, 1, 2) / 127.5 - 1]
+ENDFUNC
+
+FUNC Corr(a AS ARRAY, b AS ARRAY) AS DOUBLE
+    DIM da AS ARRAY = a - MEAN(a)
+    DIM db AS ARRAY = b - MEAN(b)
+    RETURN SUM(da * db) / MAX([SQR(SUM(da * da) * SUM(db * db)), 0.000001])
+ENDFUNC
+
+DIM args AS ARRAY = OS.ARGS()
+DIM gen AS ARRAY = Channels(args[1])
+DIM der AS ARRAY = Channels(args[2])
+DIM names AS ARRAY = ["red/x", "green/y", "blue/z"]
+DIM k AS INTEGER
+FOR k = 0 TO 2
+    PRINT names[k]; ": corr "; ROUND(Corr(gen[k], der[k]), 3); ", generated mean "; ROUND(MEAN(gen[k]), 3); " sd "; ROUND(STDEV(gen[k]), 3); ", derived sd "; ROUND(STDEV(der[k]), 3)
+NEXT k
+DIM len_g AS ARRAY = SQR(gen[0] * gen[0] + gen[1] * gen[1] + gen[2] * gen[2])
+PRINT "generated length: mean "; ROUND(MEAN(len_g), 3); ", share within 0.8..1.2: "; ROUND(MEAN((len_g >= 0.8) * (len_g <= 1.2)), 3)

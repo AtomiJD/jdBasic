@@ -1,0 +1,41 @@
+' check_tile.jdb - how seamless a texture tiles, measured on its pixels.
+'   jdBasic assets/textures/check_tile.jdb a.png [b.png ...]
+' On the grey picture, the mean step between each pair of neighbouring
+' columns is taken, the wrapped pair (last column to first) included; the
+' same for rows. Reported per axis: the step across the wrap, the median
+' and the 95th percentile of all steps, and the share of inner steps that are
+' smaller than the wrap step. A seam that does not show sits inside the
+' spread of the inner steps (share well below 0.95).
+
+IMPORT IMG
+
+FUNC Grey(im AS MAP) AS ARRAY
+    DIM w AS INTEGER = IMG.WIDTH(im)
+    DIM h AS INTEGER = IMG.HEIGHT(im)
+    DIM c AS INTEGER = IMG.CHANNELS(im)
+    DIM px AS ARRAY = RESHAPE(IMG.PIXELS(im), [h * w, c])
+    IF c < 3 THEN RETURN RESHAPE(SLICE(px, 1, 0), [h, w])
+    RETURN RESHAPE(SLICE(px, 1, 0) * 0.2126 + SLICE(px, 1, 1) * 0.7152 + SLICE(px, 1, 2) * 0.0722, [h, w])
+ENDFUNC
+
+FUNC AxisReport(steps AS ARRAY) AS MAP
+    DIM n AS INTEGER = LEN(steps)
+    DIM seam AS DOUBLE = steps[n - 1]
+    DIM inner AS ARRAY = TAKE(n - 1, steps)
+    DIM sorted AS ARRAY = SORT(inner)
+    RETURN {"wrap": ROUND(seam, 2), "median": ROUND(sorted[(n - 1) \ 2], 2), "p95": ROUND(sorted[INT((n - 1) * 0.95)], 2), "share_below": ROUND(MEAN(inner < seam), 3)}
+ENDFUNC
+
+FUNC SeamReport(path$ AS STRING) AS MAP
+    DIM g AS ARRAY = Grey(IMG.READPNG(path$))
+    ' ROTATE(g, [0, 1])[i, j] = g[i, j + 1]: column j holds the step j -> j + 1
+    DIM colstep AS ARRAY = MEAN(ABS(ROTATE(g, [0, 1]) - g), 0)
+    DIM rowstep AS ARRAY = MEAN(ABS(ROTATE(g, [1, 0]) - g), 1)
+    RETURN {"file": path$, "x": AxisReport(colstep), "y": AxisReport(rowstep)}
+ENDFUNC
+
+DIM args AS ARRAY = OS.ARGS()
+DIM k AS INTEGER = 0
+FOR k = 1 TO LEN(args) - 1
+    PRINT JSON.STRINGIFY$(SeamReport(args[k]))
+NEXT k

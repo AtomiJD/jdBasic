@@ -1,0 +1,4 @@
+A seamless, tileable texture of a garage wall made of grey concrete blocks (cinder blocks) in running bond.
+Style: stylised hand-painted game texture for a toon-shaded 3D game: clean readable shapes, soft painterly detail, gentle value variation, no photographic noise, no text, no logos. Seen exactly top-down / straight-on, flat and evenly lit, no perspective, no cast shadows, no vignette, no lighting gradient. The texture must tile seamlessly: every shape that leaves one edge continues exactly at the opposite edge.
+Blocks: light cool grey with subtle variation between blocks (a few slightly warmer or darker), soft rounded edges, faint pores and a few small chips; mortar joints slightly recessed and a bit lighter than the blocks.
+Layout: exactly 4 rows of blocks over the image height, each block twice as wide as high, so 2 full blocks per row across the width; alternate rows offset by half a block. Joints exactly on the grid so the pattern tiles.

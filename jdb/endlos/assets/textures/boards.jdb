@@ -1,0 +1,74 @@
+' boards.jdb - breaks the repeat of a board texture: each board row of the
+' picture (and of its height map) slides sideways by its own amount and gets
+' its own tone. A board row is a horizontal band_h of height/rows pixels between
+' the dark gaps; sliding wraps round, so the picture still tiles.
+'   jdBasic assets/textures/boards.jdb base=B.png height=H.png rows=8 out=NAME [seed=1] [tone=0.12]
+' Writes NAME_base.png and NAME_heightsrc.png.
+
+IMPORT IMG
+
+FUNC Arg$(args AS ARRAY, name$ AS STRING, fallback$ AS STRING) AS STRING
+    DIM a AS VARIANT
+    FOR EACH a IN args
+        IF LEFT$(a, LEN(name$) + 1) = name$ + "=" THEN RETURN MID$(a, LEN(name$) + 1)
+    NEXT a
+    RETURN fallback$
+ENDFUNC
+
+DIM args AS ARRAY = OS.ARGS()
+DIM bi AS MAP = IMG.READPNG(Arg$(args, "base", ""))
+DIM hi AS MAP = IMG.READPNG(Arg$(args, "height", ""))
+DIM rows AS INTEGER = VAL(Arg$(args, "rows", "8"))
+DIM out$ AS STRING = Arg$(args, "out", "")
+DIM rng AS INTEGER = RNG.NEW(VAL(Arg$(args, "seed", "1")))
+DIM tone AS DOUBLE = VAL(Arg$(args, "tone", "0.12"))
+DIM w AS INTEGER = IMG.WIDTH(bi)
+DIM h AS INTEGER = IMG.HEIGHT(bi)
+DIM bc AS INTEGER = IMG.CHANNELS(bi)
+DIM hc AS INTEGER = IMG.CHANNELS(hi)
+DIM band_h AS INTEGER = h \ rows
+DIM b AS ARRAY = RESHAPE(IMG.PIXELS(bi), [h, w, bc])
+DIM g AS ARRAY = RESHAPE(IMG.PIXELS(hi), [h, w, hc])
+' the gaps: the row offset whose rows (one per band_h) are darkest in the height map
+DIM rowmean AS ARRAY = MEAN(RESHAPE(IMG.PIXELS(hi), [h, w * hc]), 1)
+DIM best AS DOUBLE = 1E+30
+DIM phase AS INTEGER = 0
+DIM p AS INTEGER
+FOR p = 0 TO band_h - 1
+    DIM s AS DOUBLE = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO rows - 1
+        s = s + rowmean[p + k * band_h]
+    NEXT k
+    IF s < best THEN
+        best = s
+        phase = p
+    ENDIF
+NEXT p
+PRINT "gap rows at "; phase; " + k * "; band_h
+' move the picture so that each band_h starts just after a gap, slide, move back
+b = ROTATE(b, [phase + 1, 0, 0])
+g = ROTATE(g, [phase + 1, 0, 0])
+' row tones: evenly spread from -tone to +tone, lighter and darker rows taking
+' turns so that no two dark boards lie side by side
+DIM lows AS ARRAY = LINSPACE(-1, -0.25, rows \ 2)
+DIM low_order AS ARRAY = GRADE(RNG.FILL(rng, rows \ 2))
+DIM highs AS ARRAY = LINSPACE(0.25, 1, rows - rows \ 2)
+DIM high_order AS ARRAY = GRADE(RNG.FILL(rng, rows - rows \ 2))
+DIM all_mean AS DOUBLE = MEAN(FLATTEN(b))
+DIM outb AS ARRAY = []
+DIM outg AS ARRAY = []
+FOR k = 0 TO rows - 1
+    DIM shift_x AS INTEGER = RNG.INT(rng, 0, w - 1)
+    DIM row_px AS ARRAY = TAKE(band_h, DROP(k * band_h, b))
+    DIM f AS DOUBLE = all_mean * (1 + tone * IIF(k MOD 2 = 0, highs[high_order[k \ 2]], lows[low_order[k \ 2]])) / MEAN(FLATTEN(row_px))
+    DIM bb AS ARRAY = ROTATE(row_px, [0, shift_x, 0]) * f
+    DIM gg AS ARRAY = ROTATE(TAKE(band_h, DROP(k * band_h, g)), [0, shift_x, 0])
+    outb = APPEND(outb, FLATTEN(bb))
+    outg = APPEND(outg, FLATTEN(gg))
+    PRINT "row "; k; " shift "; shift_x; " tone "; ROUND(f, 3)
+NEXT k
+DIM nb AS ARRAY = ROTATE(RESHAPE(outb, [h, w, bc]), [-(phase + 1), 0, 0])
+DIM ng AS ARRAY = ROTATE(RESHAPE(outg, [h, w, hc]), [-(phase + 1), 0, 0])
+IMG.WRITEPNG({"width": w, "height": h, "channels": bc, "pixels": CLAMP(ROUND(FLATTEN(nb)), 0, 255)}, out$ + "_base.png")
+IMG.WRITEPNG({"width": w, "height": h, "channels": hc, "pixels": FLATTEN(ng)}, out$ + "_heightsrc.png")
