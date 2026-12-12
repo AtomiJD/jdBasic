@@ -16,21 +16,19 @@
     {"id":"jetty","name":"Bootssteg","position":[8.5,0,-2.029],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":247,"footprint":[2,2],"radius":1.658,"rate":13.65,"unlock":"up-collector"},
-    {"id":"boardwalk","name":"Laufband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":285,"footprint":[2,1],"rate":20.48,"filter":"shells","unlock":"up-sorter"},
-    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":865,"footprint":[2,2],"input":"sand-drift","output":"sandbag","ratio":100,"rate":20.48,"unlock":"up-press"},
+    {"id":"tide-rake","name":"Gezeitenrechen","kind":"collector","price":104,"footprint":[2,2],"radius":1.658,"reach":6,"rate":17.07,"unlock":"up-collector"},
+    {"id":"boardwalk","name":"Laufband","kind":"belt","price":2,"footprint":[1,1],"speed":1.878,"capacity":10,"unlock":"up-collector"},
+    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":71,"footprint":[2,1],"rate":25.6,"filter":"shells","unlock":"up-collector"},
+    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":216,"footprint":[2,2],"input":"sand-drift","output":"sandbag","ratio":100,"rate":25.6,"unlock":"up-collector"},
     {"id":"stacker","name":"Stapler","kind":"compactor","price":728,"footprint":[3,2],"input":"sandbag","output":"sand-wall","ratio":4,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Strandrechen","price":95,"sets":{"tool.name":"Strandrechen","tool.radius":0.3835,"tool.rate":16.59,"tool.capacity":417.5,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Strandreiniger","price":380,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.6136,"tool.rate":25.21,"tool.capacity":634.3,"tool.reach":4}},
-    {"id":"up-collector","name":"Gezeitenrechen bauen","price":152,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Muschelsieb bauen","price":190,"requires":"up-collector"},
-    {"id":"up-press","name":"Ballenpresse bauen","price":237,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Stapler bauen","price":285,"requires":"up-press"},
-    {"id":"up-market","name":"Vertrag mit der Kurverwaltung","price":475,"requires":"up-press","sets":{"materials.sandbag.value":42.76}}
+    {"id":"up-collector","name":"Gezeitenrechen bauen","price":322,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Stapler bauen","price":285,"requires":"up-collector"},
+    {"id":"up-market","name":"Vertrag mit der Kurverwaltung","price":475,"requires":"up-collector","sets":{"materials.sandbag.value":42.76}}
   ],
   "rule": "",
   "goals": {"stars":[12,17],"length":"short"},

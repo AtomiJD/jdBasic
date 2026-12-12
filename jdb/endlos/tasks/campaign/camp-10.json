@@ -15,21 +15,19 @@
     {"id":"hatch","name":"Bodenluke","position":[-16.5,0,1.962],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"suction","name":"Absaugrohr","kind":"collector","price":120,"footprint":[2,2],"radius":3.87,"rate":74.34,"unlock":"up-collector"},
-    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"sifter","name":"Federsieb","kind":"sorter","price":320,"footprint":[2,1],"rate":111.5,"filter":"cobwebs","unlock":"up-sorter"},
-    {"id":"bagger","name":"Beutelpresse","kind":"compactor","price":779,"footprint":[2,2],"input":"lint","output":"lint-ball","ratio":20,"rate":111.5,"unlock":"up-press"},
+    {"id":"suction","name":"Absaugrohr","kind":"collector","price":53,"footprint":[2,2],"radius":3.87,"reach":6,"rate":74.34,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":8.177,"capacity":10,"unlock":"up-collector"},
+    {"id":"sifter","name":"Federsieb","kind":"sorter","price":80,"footprint":[2,1],"rate":111.5,"filter":"cobwebs","unlock":"up-collector"},
+    {"id":"bagger","name":"Beutelpresse","kind":"compactor","price":195,"footprint":[2,2],"input":"lint","output":"lint-ball","ratio":20,"rate":111.5,"unlock":"up-collector"},
     {"id":"brick-press","name":"Ziegelpresse","kind":"compactor","price":654,"footprint":[3,2],"input":"lint-ball","output":"felt-sheet","ratio":5,"rate":5.576,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Mopp","price":99,"sets":{"tool.name":"Mopp","tool.radius":0.5373,"tool.rate":41.01,"tool.capacity":1244,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Industriesauger","price":427,"requires":"up-tool-1","sets":{"tool.name":"Industriesauger","tool.radius":0.8596,"tool.rate":43.76,"tool.capacity":1328,"tool.reach":4}},
-    {"id":"up-collector","name":"Absaugrohr bauen","price":21,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Federsieb bauen","price":213,"requires":"up-collector"},
-    {"id":"up-press","name":"Beutelpresse bauen","price":267,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Ziegelpresse bauen","price":320,"requires":"up-press"},
-    {"id":"up-market","name":"Antiquitätenhändler","price":534,"requires":"up-press","sets":{"materials.lint-ball.value":1.603}}
+    {"id":"up-collector","name":"Absaugrohr bauen","price":114,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Ziegelpresse bauen","price":320,"requires":"up-collector"},
+    {"id":"up-market","name":"Antiquitätenhändler","price":534,"requires":"up-collector","sets":{"materials.lint-ball.value":1.603}}
   ],
   "rule": "hidden",
   "goals": {"stars":[39,58],"length":"long"},

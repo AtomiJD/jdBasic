@@ -143,6 +143,7 @@ play, and the rules, the digest and the saves do not read it.
 | `footprint` | `[w, d]`, *required* | | two whole numbers >= 1, build cells |
 | `rate` | number | | > 0; required for every kind except `belt` |
 | `radius` | number | | > 0; required for a `collector` |
+| `reach` | number | `radius` | a `collector` only: at least its `radius`, at most 8 m; how far from the station its nozzle may go |
 | `speed` | number | | > 0; required for a `belt` |
 | `capacity` | number | | > 0 when given |
 | `filter` | text | | required for a `sorter`: a material id |
@@ -156,6 +157,16 @@ What each kind does in the factory (stations, ports, jams) is defined in
 tool, a belt carries loads, a sorter sends its `filter` material out to
 the side, and a compactor turns `ratio` units of `input` into one unit of
 `output`.
+
+A collector with a `reach` beyond its `radius` works at its nozzle, at the
+station at first. When its circle yields nothing while it has room (clear
+mode) or a load to place (fill mode), the nozzle moves to the cell within
+`reach` of the station that is furthest from its target
+(`EKFIELD.DIRTIEST`; of equal cells the nearest, then the first in cell
+order, no randomness). With nothing in reach it looks again after a
+second. The nozzle is saved with the station; `EKFAB.STATUS(id)` gives it
+as `"nozzle"` `[x, z]`. A collector without `reach` stays at the station
+and saves as before.
 
 ### upgrades[k]
 
@@ -174,7 +185,7 @@ The paths `sets` accepts:
 | `tool.name` | a text |
 | `tool.radius`, `tool.capacity`, `tool.reach` | a number > 0 |
 | `tool.rate` | a number >= 0 |
-| `parts.<part id>.<price, radius, rate, speed, capacity or bonus>` | a number >= 0 |
+| `parts.<part id>.<price, radius, reach, rate, speed, capacity or bonus>` | a number >= 0; `reach` for a collector only, at most 8 m |
 | `materials.<material id>.value` | a number >= 0 |
 | `economy.tier_bonus` | a number >= 1 |
 
@@ -594,6 +605,7 @@ seed would draw:
 | `parts=` | `factory` (collector and belt), `sorter` (and the sorter), `full` (and both compactors, their products and the market upgrade; the default) |
 | `id=` | the task's id (and the default file name) |
 | `live=` | `on` (the default): tune against the bot as well; `off`: the formula alone |
+| `gain=` | `off` (the default); `on`: also play the task to the end by hand and with the factory, and tune until the factory saves its share of the time (see below). A task tuned that way can differ from the one `gain=off` writes |
 
 An option the theme does not offer is refused by name, for example
 `ERROR seed 5 theme yard: mode=fill: theme yard has clear`.
@@ -657,8 +669,9 @@ works on hand-written tasks too, for example
   for medium, 80 to 112 for long.
 - Three tools: one in hand, sized to the field, and two upgrades.
 - One or two depots beside the field.
-- A factory of collector, belt, sorter and two compactors behind an
-  upgrade chain, and a market upgrade (less with `parts=`).
+- A factory of collector, belt, sorter and two compactors. One upgrade
+  unlocks the chain of collector, belt, sorter and first compactor; the
+  second compactor and the market upgrade follow it (less with `parts=`).
 - The look and the sound of its theme, with `look.setting` from the theme.
 - A rule: `"regrow"` only in clear mode.
 - Star thresholds from its pace.
@@ -681,16 +694,35 @@ tuning moves that share until the formula's hand finish lies in the band.
 | --- | --- | --- |
 | by hand with the starting tool, first 3 min | bot, sweep plan | at least 4.2 % of the field |
 | first tool upgrade affordable | bot, sweep plan | 55 to 95 s |
-| first machine (collector and belt) building | bot, factory plan, chain of the collector | 2.5 to 4.5 min |
+| first machine (collector and belt) building | bot, factory plan, chain of the collector | 3 to 4.5 min |
 | hand finish with tool upgrades | formula | the band of the length: short 10 to 15, medium 20 to 30, long 45 to 70 min |
 | factory payoff | formula | below 50 % of the field |
+| factory gain (`gain=on`) | bot: finish by hand with the tool upgrades against the factory plan, then the finish plan | the factory saves at least 15 % of the hand time on short, 20 % on medium, 25 % on long |
 
 A live miss moves the starting rate, the first upgrade's price or the
 price of the collector and its unlock, and the round runs again. With
 `live=off` only the formula counts, and the first purchase must lie in
-1 to 3 min. The bot finishes a task about 1.3 times slower than the formula
-says: gen-yard-13, 12.8 min by the formula, was finished by the bot with
-the finish plan (sweeping and shopping, no factory) at 16.2 min.
+1 to 3 min. The bot finishes a task slower than the formula says:
+gen-yard-13, 12.8 min by the formula, was finished by the bot by hand (the
+finish plan buying only the tool upgrades) at 14.2 min.
+
+**The factory is the faster way to finish.** One upgrade unlocks collector,
+belt, sorter and first compactor; those parts cost a quarter of what they
+used to (`CHAIN_PRICE`). The collector's nozzle reaches 6 m, at most half the
+field side (`NOZZLE_REACH`), so it does not stall once its own circle is
+clean. The belt runs at least 1.5 (`BELT_SPEED`) and carries what the
+collector takes. On short tasks the factory rates start at 1.25 times the
+plain ones (`FAB_START`). Measured with the bot, factory plan then finish
+plan, against the hand finish:
+
+| Task | Length | By hand | Factory, then finish | Saved |
+| --- | --- | --- | --- | --- |
+| gen-yard-13 | short | 14.17 min | 11.70 min | 17.4 % |
+| camp-06 | medium | 25.08 min | 15.52 min | 38.1 % |
+| camp-09 | long | 50.59 min | 32.43 min | 35.9 % |
+
+Before this rework the factory made the finish slower or barely faster:
+gen-yard-13 18.57 min, camp-06 26.81 min, camp-09 48.62 min.
 
 The hand finish the tuning aims at is drawn inside the band, so the tasks
 of one length do not all take the same time. The bands live in
@@ -751,8 +783,10 @@ name.
   `unlock.stars`. Each task counts once, with its best finish.
   `EKCAMPAIGN.UNLOCKED(c, stars)` gives the open entries.
 - `gen` is the recipe of a generated task: `tools/taskgen.jdb <seed>
-  <theme> <file> length=... rule=... parts=... id=<id>` writes it again,
-  byte for byte. Its tasks lie in `tasks/campaign/`.
+  <theme> <file> length=... rule=... parts=... gain=... id=<id>` writes it
+  again, byte for byte. Its tasks lie in `tasks/campaign/`. camp-03
+  carries `"gain": "on"`: with the default factory rates its factory saved
+  11 % of the hand time, under the 15 % of a short task.
 - `mechanics` is the order the campaign brings its mechanics in. A task
   has the sorter or the compactor when they are among its parts, fill
   when it is a fill task, regrow or hidden by its rule

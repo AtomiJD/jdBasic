@@ -15,21 +15,19 @@
     {"id":"soil-yard","name":"Erdlager","position":[-14.5,0,0.6533],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"sprayer","name":"Erdwerfer","kind":"collector","price":155,"footprint":[2,2],"radius":3.317,"rate":54.62,"unlock":"up-collector"},
-    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":309,"footprint":[2,1],"rate":81.93,"filter":"mulch","unlock":"up-sorter"},
-    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":740,"footprint":[2,2],"input":"soil","output":"soil-sack","ratio":100,"rate":81.93,"unlock":"up-press"},
+    {"id":"sprayer","name":"Erdwerfer","kind":"collector","price":52,"footprint":[2,2],"radius":3.317,"reach":6,"rate":54.62,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":6.008,"capacity":10,"unlock":"up-collector"},
+    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":77,"footprint":[2,1],"rate":81.93,"filter":"mulch","unlock":"up-collector"},
+    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":185,"footprint":[2,2],"input":"soil","output":"soil-sack","ratio":100,"rate":81.93,"unlock":"up-collector"},
     {"id":"palletiser","name":"Palettierer","kind":"compactor","price":621,"footprint":[3,2],"input":"soil-sack","output":"soil-pallet","ratio":4,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Gartenschaufel","price":80,"sets":{"tool.name":"Gartenschaufel","tool.radius":0.3888,"tool.rate":31.63,"tool.capacity":806.3,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Schubkarre","price":412,"requires":"up-tool-1","sets":{"tool.name":"Schubkarre","tool.radius":0.622,"tool.rate":33.55,"tool.capacity":855.3,"tool.reach":4}},
-    {"id":"up-collector","name":"Erdwerfer bauen","price":75,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Mulchsieb bauen","price":206,"requires":"up-collector"},
-    {"id":"up-press","name":"Sackabfüller bauen","price":258,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Palettierer bauen","price":309,"requires":"up-press"},
-    {"id":"up-market","name":"Wochenmarkt","price":516,"requires":"up-press","sets":{"materials.soil-sack.value":9.706}}
+    {"id":"up-collector","name":"Erdwerfer bauen","price":126,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Palettierer bauen","price":309,"requires":"up-collector"},
+    {"id":"up-market","name":"Wochenmarkt","price":516,"requires":"up-collector","sets":{"materials.soil-sack.value":9.706}}
   ],
   "rule": "hidden",
   "goals": {"stars":[39,58],"length":"long"},

@@ -13,16 +13,15 @@
     {"id":"trailer","name":"Anhänger","position":[-9.5,0,0.4367],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"leaf-vac","name":"Laubsauger","kind":"collector","price":309,"footprint":[2,2],"radius":1.935,"rate":18.58,"unlock":"up-collector"},
-    {"id":"belt","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"sieve","name":"Rüttelsieb","kind":"sorter","price":357,"footprint":[2,1],"rate":27.88,"filter":"pebbles","unlock":"up-sorter"}
+    {"id":"leaf-vac","name":"Laubsauger","kind":"collector","price":131,"footprint":[2,2],"radius":1.935,"reach":6,"rate":36.3,"unlock":"up-collector"},
+    {"id":"belt","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":3.993,"capacity":10,"unlock":"up-collector"},
+    {"id":"sieve","name":"Rüttelsieb","kind":"sorter","price":89,"footprint":[2,1],"rate":54.45,"filter":"pebbles","unlock":"up-collector"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Laubrechen","price":119,"sets":{"tool.name":"Laubrechen","tool.radius":0.7165,"tool.rate":20.58,"tool.capacity":671.2,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Kehrmaschine","price":476,"requires":"up-tool-1","sets":{"tool.name":"Kehrmaschine","tool.radius":1.146,"tool.rate":39.92,"tool.capacity":1302,"tool.reach":4}},
-    {"id":"up-collector","name":"Laubsauger bauen","price":190,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Rüttelsieb bauen","price":238,"requires":"up-collector"}
+    {"id":"up-collector","name":"Laubsauger bauen","price":403,"requires":"up-tool-1"}
   ],
   "rule": "",
   "goals": {"stars":[11,16],"length":"short"},

@@ -5,7 +5,7 @@
   "entries": [
     {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 0}},
     {"id": "camp-02", "file": "tasks/campaign/camp-02.json", "unlock": {"stars": 1}, "gen": {"seed": 3, "theme": "attic", "length": "short", "rule": "none", "parts": "factory"}},
-    {"id": "camp-03", "file": "tasks/campaign/camp-03.json", "unlock": {"stars": 3}, "gen": {"seed": 4, "theme": "yard", "length": "short", "rule": "none", "parts": "sorter"}},
+    {"id": "camp-03", "file": "tasks/campaign/camp-03.json", "unlock": {"stars": 3}, "gen": {"seed": 4, "theme": "yard", "length": "short", "rule": "none", "parts": "sorter", "gain": "on"}},
     {"id": "camp-04", "file": "tasks/campaign/camp-04.json", "unlock": {"stars": 4}, "gen": {"seed": 4, "theme": "beach", "length": "short", "rule": "none", "parts": "full"}},
     {"id": "check-b", "file": "tasks/check-b.json", "unlock": {"stars": 6}},
     {"id": "camp-06", "file": "tasks/campaign/camp-06.json", "unlock": {"stars": 7}, "gen": {"seed": 2, "theme": "garage", "length": "medium", "rule": "regrow", "parts": "full"}},

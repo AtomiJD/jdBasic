@@ -212,6 +212,90 @@ Run(10)
 TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 1000, "a buffer of 0 takes nothing")
 
 ' -------------------------------------------------------------------------
+TESTKIT.SUITE("a collector with reach moves its nozzle")
+' 16 x 16 cells of 0.5 m around 0, 0: a collector of radius 1 with reach
+' 2.5 empties its circle, then works the dirtiest cell left within reach.
+FUNC NozzleOf(id AS INTEGER) AS ARRAY
+    RETURN EKFAB.STATUS(id){"nozzle"}
+ENDFUNC
+
+FUNC Far(p AS ARRAY) AS DOUBLE
+    RETURN SQR(p[0] * p[0] + p[1] * p[1])
+ENDFUNC
+
+Setup("clear", 2000, 16)
+DIM nz_c AS INTEGER = Machine("collector", 0, 0, {"radius": 1, "reach": 2.5, "rate": 400, "capacity": 100000})
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "the nozzle starts at the station")
+DIM nz_amount0 AS ARRAY = EKFIELD.AMOUNT()
+DIM nz_moves AS INTEGER = 0
+DIM nz_widest AS DOUBLE = 0
+DIM nz_last AS ARRAY = [0, 0]
+DIM nz_k AS INTEGER = 0
+FOR nz_k = 1 TO 600
+    Run(1)
+    IF NOT (NozzleOf(nz_c)[0] = nz_last[0] ANDALSO NozzleOf(nz_c)[1] = nz_last[1]) THEN
+        nz_moves = nz_moves + 1
+        nz_last = NozzleOf(nz_c)
+        nz_widest = MAX([nz_widest, Far(nz_last)])
+    ENDIF
+NEXT nz_k
+TESTKIT.ISTRUE(nz_moves > 1, "an idle collector moves its nozzle: " + STR$(nz_moves) + " moves")
+TESTKIT.ISTRUE(nz_widest <= 2.5 + 0.000000001, "never past its reach: widest " + STR$(nz_widest) + " m")
+DIM nz_amount AS ARRAY = EKFIELD.AMOUNT()
+DIM nz_i AS INTEGER = 0
+DIM nz_j AS INTEGER = 0
+DIM nz_out_same AS INTEGER = 1
+DIM nz_in_clean AS INTEGER = 1
+FOR nz_i = 0 TO 15
+    FOR nz_j = 0 TO 15
+        DIM nz_r AS DOUBLE = Far(EKFIELD.CELL_CENTER(nz_i, nz_j))
+        IF nz_r > 2.5 + 1 + 0.25 ANDALSO nz_amount[nz_i][nz_j] <> nz_amount0[nz_i][nz_j] THEN nz_out_same = 0
+        IF nz_r <= 2.5 ANDALSO nz_amount[nz_i][nz_j] > 0.000001 THEN nz_in_clean = 0
+    NEXT nz_j
+NEXT nz_i
+TESTKIT.EQ(nz_out_same, 1, "cells beyond reach and radius keep their dirt")
+TESTKIT.EQ(nz_in_clean, 1, "every cell within reach is worked clean")
+DIM nz_still AS ARRAY = NozzleOf(nz_c)
+DIM nz_buf AS DOUBLE = SUM(Station(nz_c){"buf"})
+Run(300)
+TESTKIT.EQARRAY(NozzleOf(nz_c), nz_still, "with nothing left in reach the nozzle stays put")
+TESTKIT.EQ(SUM(Station(nz_c){"buf"}), nz_buf, "and the collector takes nothing")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "field plus buffer is the start")
+
+Setup("clear", 2000, 16)
+nz_c = Machine("collector", 0, 0, {"radius": 1, "rate": 400, "capacity": 100000})
+Run(300)
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "without reach the nozzle stays at the station")
+TESTKIT.EQ(INSTR(JSON.STRINGIFY$(EKFAB.SNAPSHOT()), "nozzle"), -1, "and the snapshot holds no nozzle")
+Setup("clear", 2000, 16)
+nz_c = Machine("collector", 0, 0, {"radius": 1, "reach": 3, "rate": 0, "capacity": 100})
+Run(120)
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "a collector at rate 0 does not move its nozzle")
+TESTKIT.EQ(INSTR(JSON.STRINGIFY$(EKFAB.SNAPSHOT()), "look"), -1, "nor looks for dirt")
+
+FUNC NozzleScenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
+    Setup("clear", 2000, 16)
+    DIM c AS INTEGER = Machine("collector", 0, 0, {"radius": 1, "reach": 3, "rate": 60, "capacity": 20})
+    DIM b AS INTEGER = Belt(1.5, 0, 1, 0, 4, 6, 10)
+    EKFAB.SET_LINKS([[c, "out", b], [b, "out", Depot()]])
+    Run(ticks_a)
+    IF cut THEN
+        DIM fs AS MAP = EKFIELD.SNAPSHOT()
+        DIM ff AS MAP = EKFAB.SNAPSHOT()
+        Run(61)
+        EKFIELD.RESTORE(fs)
+        EKFAB.RESTORE(ff)
+    ENDIF
+    Run(ticks_b)
+    RETURN JSON.STRINGIFY$(NozzleOf(c)) + JSON.STRINGIFY$(EKFAB.SNAPSHOT()) + EKFIELD.DIGEST()
+ENDFUNC
+
+DIM nz_straight$ AS STRING = NozzleScenario(300, 400, 0)
+TESTKIT.ISTRUE(INSTR(nz_straight$, CHR$(34) + "nozzle" + CHR$(34)) >= 0, "the scenario moves the nozzle")
+TESTKIT.EQ(NozzleScenario(300, 400, 0), nz_straight$, "the same run twice gives the same nozzle and state")
+TESTKIT.EQ(NozzleScenario(300, 400, 1), nz_straight$, "after SNAPSHOT and RESTORE the nozzle and state are the same")
+
+' -------------------------------------------------------------------------
 TESTKIT.SUITE("back-pressure")
 Setup("clear", 200000, 16)
 col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})

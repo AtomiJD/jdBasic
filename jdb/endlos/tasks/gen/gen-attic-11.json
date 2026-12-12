@@ -15,21 +15,19 @@
     {"id":"skip","name":"Mulde","position":[-12.5,0,-2.632],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"vacuum-bot","name":"Saugroboter","kind":"collector","price":130,"footprint":[2,2],"radius":2.764,"rate":37.92,"unlock":"up-collector"},
-    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"sifter","name":"Federsieb","kind":"sorter","price":260,"footprint":[2,1],"rate":56.88,"filter":"cobwebs","unlock":"up-sorter"},
-    {"id":"bagger","name":"Beutelpresse","kind":"compactor","price":618,"footprint":[2,2],"input":"lint","output":"lint-ball","ratio":20,"rate":56.88,"unlock":"up-press"},
+    {"id":"vacuum-bot","name":"Saugroboter","kind":"collector","price":43,"footprint":[2,2],"radius":2.764,"reach":6,"rate":37.92,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":4.171,"capacity":10,"unlock":"up-collector"},
+    {"id":"sifter","name":"Federsieb","kind":"sorter","price":65,"footprint":[2,1],"rate":56.88,"filter":"cobwebs","unlock":"up-collector"},
+    {"id":"bagger","name":"Beutelpresse","kind":"compactor","price":155,"footprint":[2,2],"input":"lint","output":"lint-ball","ratio":20,"rate":56.88,"unlock":"up-collector"},
     {"id":"brick-press","name":"Ziegelpresse","kind":"compactor","price":519,"footprint":[3,2],"input":"lint-ball","output":"felt-sheet","ratio":5,"rate":2.844,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Mopp","price":87,"sets":{"tool.name":"Mopp","tool.radius":0.7383,"tool.rate":20.09,"tool.capacity":686.1,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Staubsauger","price":347,"requires":"up-tool-1","sets":{"tool.name":"Staubsauger","tool.radius":1.181,"tool.rate":20.78,"tool.capacity":709.6,"tool.reach":4}},
-    {"id":"up-collector","name":"Saugroboter bauen","price":43,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Federsieb bauen","price":173,"requires":"up-collector"},
-    {"id":"up-press","name":"Beutelpresse bauen","price":217,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Ziegelpresse bauen","price":260,"requires":"up-press"},
-    {"id":"up-market","name":"Antiquitätenhändler","price":434,"requires":"up-press","sets":{"materials.lint-ball.value":2.35}}
+    {"id":"up-collector","name":"Saugroboter bauen","price":86,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Ziegelpresse bauen","price":260,"requires":"up-collector"},
+    {"id":"up-market","name":"Antiquitätenhändler","price":434,"requires":"up-collector","sets":{"materials.lint-ball.value":2.35}}
   ],
   "rule": "hidden",
   "goals": {"stars":[39,58],"length":"long"},

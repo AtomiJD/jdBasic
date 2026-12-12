@@ -11,13 +11,45 @@
 ' within the runner's five minutes; with "live" every generated entry is.
 '
 ' The checks that start tools/campaign.jdb or tools/taskgen.jdb as a process
-' run only interpreted.
+' run only interpreted; those that do not wait on each other run side
+' by side, the live regeneration from the start.
 IMPORT TESTKIT, EKTASK, EKCAMPAIGN
 
 DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 DIM OUT_DIR AS STRING = "tests/out/campaign/"
-DIM LIVE_ENTRY AS STRING = "camp-03"
+DIM LIVE_ENTRY AS STRING = "camp-02"
 DIM live_all AS INTEGER = IIF(LCASE$(OS.ARGS()[LEN(OS.ARGS()) - 1]) = "live", 1, 0)
+DIM jobs_started AS INTEGER = 0
+
+' Starts the runtime on args with its output in a log of its own; Finish
+' waits for it and answers like OS.EXEC.
+FUNC Start(args AS ARRAY) AS MAP
+    jobs_started = jobs_started + 1
+    DIM log$ AS STRING = OUT_DIR + "job" + STR$(jobs_started) + ".log"
+    IF FILE.EXISTS(log$) THEN KILL log$
+    RETURN {"pid": OS.SPAWN(RUNTIME, args, {"output": log$, "hidden": TRUE}), "log": log$}
+ENDFUNC
+
+FUNC Finish(job AS MAP) AS MAP
+    DIM code AS DOUBLE = OS.WAIT(job{"pid"})
+    DIM out$ AS STRING = ""
+    IF FILE.EXISTS(job{"log"}) THEN out$ = TXTREADER$(job{"log"})
+    RETURN {"exit_code": code, "output": out$}
+ENDFUNC
+
+' Runs every argument list side by side; the answers in the same order.
+FUNC ExecAll(arg_lists AS ARRAY) AS ARRAY
+    DIM jobs AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(arg_lists) - 1
+        jobs = APPEND(jobs, [Start(arg_lists[k])])
+    NEXT k
+    DIM out AS ARRAY = []
+    FOR k = 0 TO LEN(jobs) - 1
+        out = APPEND(out, [Finish(jobs[k])])
+    NEXT k
+    RETURN out
+ENDFUNC
 
 DIM r AS MAP
 DIM c AS MAP
@@ -74,6 +106,23 @@ TESTKIT.EQ(EKCAMPAIGN.LOAD("tests/campaign/none.json"){"error"}, "file: cannot r
 IF OS.FEATURE("INTERPRETER") THEN
     MKDIR OUT_DIR
     DIM run AS MAP
+    DIM ent AS MAP
+    DIM args AS ARRAY
+    DIM key$ AS STRING = ""
+    DIM regen_jobs AS ARRAY = []
+    FOR k = 0 TO LEN(c{"entries"}) - 1
+        ent = c{"entries"}[k]
+        IF MAP.EXISTS(ent, "gen") ANDALSO (live_all ORELSE ent{"id"} = LIVE_ENTRY) THEN
+            args = ["tools/taskgen.jdb", STR$(ent{"gen"}{"seed"}), ent{"gen"}{"theme"}, OUT_DIR + ent{"id"} + ".json"]
+            FOR EACH key$ IN ["length", "mode", "rule", "parts", "gain"]
+                IF MAP.EXISTS(ent{"gen"}, key$) THEN args = APPEND(args, key$ + "=" + ent{"gen"}{key$})
+            NEXT key$
+            args = APPEND(args, "id=" + ent{"id"})
+            regen_jobs = APPEND(regen_jobs, [Start(args)])
+        ELSE
+            regen_jobs = APPEND(regen_jobs, [{}])
+        ENDIF
+    NEXT k
 
     TESTKIT.SUITE("tools/campaign.jdb on the campaign")
     run = OS.EXEC(RUNTIME, ["tools/campaign.jdb"])
@@ -98,36 +147,36 @@ IF OS.FEATURE("INTERPRETER") THEN
         ["id_mismatch", "entries[1] camp-02: the file tasks/campaign/camp-03.json holds the task camp-03"], _
         ["no_file", "entries[1] camp-99: tasks/campaign/camp-99.json: file: cannot read tasks/campaign/camp-99.json"], _
         ["duplicate", "INVALID tests/campaign/duplicate.json: entries[1].id: duplicate id check-mini"]]
+    DIM lists AS ARRAY = []
     FOR k = 0 TO LEN(broken) - 1
-        run = OS.EXEC(RUNTIME, ["tools/campaign.jdb", "tests/campaign/" + broken[k][0] + ".json"])
+        lists = APPEND(lists, [["tools/campaign.jdb", "tests/campaign/" + broken[k][0] + ".json"]])
+    NEXT k
+    DIM answers AS ARRAY = ExecAll(lists)
+    FOR k = 0 TO LEN(broken) - 1
+        run = answers[k]
         TESTKIT.EQ(run{"exit_code"}, 1, broken[k][0] + " exits 1")
         TESTKIT.ISTRUE(INSTR(run{"output"}, broken[k][1]) >= 0, broken[k][0] + ": " + broken[k][1])
     NEXT k
     TESTKIT.EQ(LEN(FILE.LIST("tests/campaign/*.json")), 12, "every file in tests/campaign is tested here")
 
     TESTKIT.SUITE("the generated entries regenerate from their recipe")
-    DIM ent AS MAP
-    DIM args AS ARRAY
-    DIM key$ AS STRING = ""
     FOR k = 0 TO LEN(c{"entries"}) - 1
         ent = c{"entries"}[k]
-        IF MAP.EXISTS(ent, "gen") ANDALSO (live_all ORELSE ent{"id"} = LIVE_ENTRY) THEN
-            args = ["tools/taskgen.jdb", STR$(ent{"gen"}{"seed"}), ent{"gen"}{"theme"}, OUT_DIR + ent{"id"} + ".json"]
-            FOR EACH key$ IN ["length", "mode", "rule", "parts"]
-                IF MAP.EXISTS(ent{"gen"}, key$) THEN args = APPEND(args, key$ + "=" + ent{"gen"}{key$})
-            NEXT key$
-            args = APPEND(args, "id=" + ent{"id"})
-            run = OS.EXEC(RUNTIME, args)
+        IF MAP.SIZE(regen_jobs[k]) > 0 THEN
+            run = Finish(regen_jobs[k])
             TESTKIT.EQ(run{"exit_code"}, 0, ent{"id"} + ": taskgen exits 0")
             TESTKIT.EQ(TXTREADER$(OUT_DIR + ent{"id"} + ".json"), TXTREADER$(ent{"file"}), ent{"id"} + " regenerates byte for byte")
         ENDIF
     NEXT k
 
     TESTKIT.SUITE("every entry reads well in the view")
+    lists = []
     FOR k = 0 TO LEN(c{"entries"}) - 1
-        ent = c{"entries"}[k]
-        run = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", "look", ent{"file"}])
-        TESTKIT.EQ(run{"exit_code"}, 0, TRIM$(run{"output"}))
+        lists = APPEND(lists, [["tools/taskgen.jdb", "look", c{"entries"}[k]{"file"}]])
+    NEXT k
+    answers = ExecAll(lists)
+    FOR k = 0 TO LEN(c{"entries"}) - 1
+        TESTKIT.EQ(answers[k]{"exit_code"}, 0, TRIM$(answers[k]{"output"}))
     NEXT k
 ENDIF
 

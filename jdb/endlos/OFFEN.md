@@ -15,6 +15,10 @@
 - Task key `spawn` (start points per player), `EKTASK.BUILD_GRID`, `EKFIELD.DIGEST`.
 - A command for frame f first ticks the frames before it, so live play and replay run in the same order.
 - `ekhud.jdb` moved from the view owner to the factory owner for the HUD redesign.
+- Collector part key `reach`, `EKFIELD.DIRTIEST`, `"nozzle"` in `EKFAB.STATUS` (field round 10; the field owner wrote in `ekfab.jdb` with approval).
+- Generated tasks: `up-collector` unlocks collector, belt, sorter and first compactor; `up-sorter` and `up-press` are gone from `tools/taskgen.jdb`. Hand-written tasks keep their own upgrade names.
+- New view exports: `EKVIEW.DEPOT_MODELS`, `EKVIEW.HOSE_NOZZLE`, `EKMODEL.AUTHORED_DEPOTS`, `EKMODEL.DEPOT_KIND$`, `EKMODEL.DEPOT_TITLE$`, `EKWALK.SCRUB_REACH`. `EK_DEPOT=code` keeps the code gantry.
+- `EKLOOP` keeps a refused tool use as use flag 2: only `EKWALK.ANIMATE` plays its stroke, every other reader still tests for 1.
 
 ## Measurements (installed Build 133, interpreter)
 

@@ -37,7 +37,7 @@
 '   jdBasic tools/taskgen.jdb look <task.json|theme>
 ' checks only how a task or a theme reads in the view (see LookFault$ and
 ' TaskLookFault$): "LOOK ...: reads well", exit 0, or the fault, exit 1.
-IMPORT EKTASK, TASKPACE, EKPACE, EKBOT
+IMPORT EKTASK, TASKPACE, EKPACE, EKBOT, EKHEAD, EKFIELD
 
 ' Creates the folder a written file goes into, so a clean checkout works.
 SUB MakeDirFor(path$ AS STRING)
@@ -88,12 +88,29 @@ DIM START_MIN AS DOUBLE = 0.042
 DIM PACE_EFF AS DOUBLE = 0.75
 DIM FIRST_UPGRADE_S AS ARRAY = [55, 95]
 DIM FIRST_UPGRADE_AIM AS DOUBLE = 75
-DIM FIRST_BUILD_MIN AS ARRAY = [2.5, 4.5]
+DIM FIRST_BUILD_MIN AS ARRAY = [3, 4.5]
 DIM GAIN_START AS MAP = {"short": 1, "medium": 0.35, "long": 0.1}
+' The factory: its chain (collector, belt, sorter, first compactor) unlocks
+' with one upgrade, its parts cost CHAIN_PRICE of their old price, the
+' collector's nozzle reaches NOZZLE_REACH metres (at most half the field
+' side), the belt runs at least BELT_SPEED and carries what the collector
+' takes. gain=on plays every task to the end by hand and with the factory
+' (GainCheck): the factory must save GAIN_AIM of the hand time, checked
+' every GAIN_STEP frames against DONE_AT progress.
+DIM CHAIN_PRICE AS DOUBLE = 0.25
+DIM NOZZLE_REACH AS DOUBLE = 6
+DIM BELT_SPEED AS DOUBLE = 1.5
+DIM GAIN_AIM AS MAP = {"short": 0.15, "medium": 0.2, "long": 0.25}
+' The factory rates (collector, sorter, first compactor) start at FAB_START
+' times the plain ones; gain=on raises them where the gain falls short.
+DIM FAB_START AS MAP = {"short": 1.25, "medium": 1, "long": 1}
+DIM GAIN_STEP AS INTEGER = 30
+DIM DONE_AT AS DOUBLE = 0.9999
 DIM FPS AS INTEGER = 60
 
 DIM rng AS INTEGER = 0
 DIM live_on AS INTEGER = 1
+DIM gain_on AS INTEGER = 0
 
 FUNC Rand(lo AS DOUBLE, hi AS DOUBLE) AS DOUBLE
     RETURN lo + RNG.NEXT(rng) * (hi - lo)
@@ -405,7 +422,7 @@ ENDFUNC
 FUNC Knobs(d AS MAP) AS MAP
     DIM side AS DOUBLE = d{"cells"} * 0.25
     DIM total AS DOUBLE = d{"cells"} * d{"cells"} * 8
-    RETURN {"total": total, "rate0": total * START_SHARE / (180 * PACE_EFF), "gain": GAIN_START{d{"length"}}, "aim": d{"aim"}, "first": d{"money"} * 0.004, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side}
+    RETURN {"total": total, "rate0": total * START_SHARE / (180 * PACE_EFF), "gain": GAIN_START{d{"length"}}, "aim": d{"aim"}, "first": d{"money"} * 0.004, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side, "fab": FAB_START{d{"length"}}}
 ENDFUNC
 
 FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
@@ -451,18 +468,21 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
 
     DIM entry AS DOUBLE = kn{"entry"} * money
     DIM p1 AS INTEGER = Price(kn{"first"})
-    DIM p_collector AS INTEGER = Price(entry * 0.5)
+    DIM p_collector AS INTEGER = Price(entry * 0.5 * CHAIN_PRICE)
     DIM p_unlock AS INTEGER = Price(entry * 0.5 - p1)
     DIM gain_press AS DOUBLE = total * s * (v1 / u1 - v_main)
     DIM gain_stack AS DOUBLE = total * s * (v2 / u2 - v1 / u1)
     DIM reach_c AS DOUBLE = Sig(CLAMP(SQR(0.06 * side * side / MATH.PI), 1.5, 4))
+    DIM rate_c AS DOUBLE = Sig(r0 * 2 * kn{"fab"})
+    DIM nozzle AS DOUBLE = Sig(MAX([reach_c, MIN([NOZZLE_REACH, side / 2])]))
+    DIM belt_speed AS DOUBLE = Sig(MAX([BELT_SPEED, rate_c * 1.1 / 10]))
     DIM ids AS MAP = {"c": d{"collector"}{"id"}, "b": d{"belt"}{"id"}, "s": d{"sorter"}{"id"}, "p": d{"compactor"}{"id"}, "k": d{"stacker"}{"id"}}
     DIM parts AS ARRAY = []
-    parts = APPEND(parts, [{"id": ids{"c"}, "name": d{"collector"}{"name"}, "kind": "collector", "price": p_collector, "footprint": [2, 2], "radius": reach_c, "rate": Sig(r0 * 2), "unlock": "up-collector"}])
-    parts = APPEND(parts, [{"id": ids{"b"}, "name": d{"belt"}{"name"}, "kind": "belt", "price": 2, "footprint": [1, 1], "speed": 1.0, "capacity": 10, "unlock": "up-collector"}])
-    IF d{"parts"} <> "factory" THEN parts = APPEND(parts, [{"id": ids{"s"}, "name": d{"sorter"}{"name"}, "kind": "sorter", "price": Price(money * 0.06), "footprint": [2, 1], "rate": Sig(r0 * 3), "filter": mi{"id"}, "unlock": "up-sorter"}])
+    parts = APPEND(parts, [{"id": ids{"c"}, "name": d{"collector"}{"name"}, "kind": "collector", "price": p_collector, "footprint": [2, 2], "radius": reach_c, "reach": nozzle, "rate": rate_c, "unlock": "up-collector"}])
+    parts = APPEND(parts, [{"id": ids{"b"}, "name": d{"belt"}{"name"}, "kind": "belt", "price": 2, "footprint": [1, 1], "speed": belt_speed, "capacity": 10, "unlock": "up-collector"}])
+    IF d{"parts"} <> "factory" THEN parts = APPEND(parts, [{"id": ids{"s"}, "name": d{"sorter"}{"name"}, "kind": "sorter", "price": Price(money * 0.06 * CHAIN_PRICE), "footprint": [2, 1], "rate": Sig(r0 * 3 * kn{"fab"}), "filter": mi{"id"}, "unlock": "up-collector"}])
     IF d{"parts"} = "full" THEN
-        parts = APPEND(parts, [{"id": ids{"p"}, "name": d{"compactor"}{"name"}, "kind": "compactor", "price": Price(kn{"press"} * gain_press), "footprint": [2, 2], "input": mn{"id"}, "output": t1{"id"}, "ratio": u1, "rate": Sig(r0 * 3), "unlock": "up-press"}])
+        parts = APPEND(parts, [{"id": ids{"p"}, "name": d{"compactor"}{"name"}, "kind": "compactor", "price": Price(kn{"press"} * gain_press * CHAIN_PRICE), "footprint": [2, 2], "input": mn{"id"}, "output": t1{"id"}, "ratio": u1, "rate": Sig(r0 * 3 * kn{"fab"}), "unlock": "up-collector"}])
         parts = APPEND(parts, [{"id": ids{"k"}, "name": d{"stacker"}{"name"}, "kind": "compactor", "price": Price(kn{"stack"} * gain_stack), "footprint": [3, 2], "input": t1{"id"}, "output": t2{"id"}, "ratio": d{"ratio2"}, "rate": Sig(MAX([1, r0 * 3 / u1])), "unlock": "up-stacker"}])
     ENDIF
 
@@ -474,11 +494,9 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     ups = APPEND(ups, [{"id": "up-tool-1", "name": d{"tool1"}{"name"}, "price": p1, "sets": tool_sets1}])
     ups = APPEND(ups, [{"id": "up-tool-2", "name": d{"tool2"}{"name"}, "price": Price(money * 0.08), "requires": "up-tool-1", "sets": tool_sets2}])
     ups = APPEND(ups, [{"id": "up-collector", "name": d{"collector"}{"name"} + " bauen", "price": p_unlock, "requires": "up-tool-1"}])
-    IF d{"parts"} <> "factory" THEN ups = APPEND(ups, [{"id": "up-sorter", "name": d{"sorter"}{"name"} + " bauen", "price": Price(money * 0.04), "requires": "up-collector"}])
     IF d{"parts"} = "full" THEN
-        ups = APPEND(ups, [{"id": "up-press", "name": d{"compactor"}{"name"} + " bauen", "price": Price(money * 0.05), "requires": "up-sorter"}])
-        ups = APPEND(ups, [{"id": "up-stacker", "name": d{"stacker"}{"name"} + " bauen", "price": Price(money * 0.06), "requires": "up-press"}])
-        ups = APPEND(ups, [{"id": "up-market", "name": d{"market"}, "price": Price(money * 0.1), "requires": "up-press", "sets": market_sets}])
+        ups = APPEND(ups, [{"id": "up-stacker", "name": d{"stacker"}{"name"} + " bauen", "price": Price(money * 0.06), "requires": "up-collector"}])
+        ups = APPEND(ups, [{"id": "up-market", "name": d{"market"}, "price": Price(money * 0.1), "requires": "up-collector", "sets": market_sets}])
     ENDIF
 
     DIM tools_sound AS MAP = {}
@@ -598,8 +616,10 @@ FUNC OptionError$(th AS MAP, key$ AS STRING, value$ AS STRING, opts AS MAP) AS S
             IF value$ = "" THEN RETURN "id= needs a value"
         CASE "live"
             IF NOT (value$ IN ["on", "off"]) THEN RETURN "live=" + value$ + ": on or off"
+        CASE "gain"
+            IF NOT (value$ IN ["on", "off"]) THEN RETURN "gain=" + value$ + ": on or off"
         DEFAULT
-            RETURN "unknown option " + key$ + " (length, mode, rule, parts, id, live)"
+            RETURN "unknown option " + key$ + " (length, mode, rule, parts, id, live, gain)"
     ENDSWITCH
     RETURN ""
 ENDFUNC
@@ -691,6 +711,89 @@ FUNC PaceLine$(t AS MAP, live AS MAP) AS STRING
     RETURN line$
 ENDFUNC
 
+' --- the factory gain: the finish with the factory against the finish by hand ---
+
+' The upgrades of t that set the tool: what the hand finish buys.
+FUNC ToolUpgrades(t AS MAP) AS ARRAY
+    DIM only AS ARRAY = []
+    DIM u AS VARIANT
+    DIM key AS VARIANT
+    FOR EACH u IN t{"upgrades"}
+        FOR EACH key IN MAP.KEYS(u{"sets"} ?? {})
+            IF STARTSWITH(key, "tool.") ANDALSO NOT (u{"id"} IN only) THEN only = APPEND(only, u{"id"})
+        NEXT key
+    NEXT u
+    RETURN only
+ENDFUNC
+
+' The frame the bot finishes task t in, -1 when it does not within
+' max_frames. By hand: the finish plan buying only the tool upgrades. With
+' the factory: the factory plan until the default chain earns, then the
+' finish plan buying every upgrade.
+FUNC FinishFrame(t AS MAP, factory AS INTEGER, max_frames AS INTEGER) AS INTEGER
+    EKHEAD.INIT(t, 1)
+    DIM phase$ AS STRING = IIF(factory, "factory", "finish")
+    IF factory THEN
+        EKBOT.PLAN("factory", {})
+    ELSE
+        EKBOT.PLAN("finish", {"only": ToolUpgrades(t)})
+    ENDIF
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO max_frames
+        EKBOT.SEE(EKHEAD.VIEW())
+        EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
+        EKHEAD.PLAY()
+        IF f MOD GAIN_STEP = 0 THEN
+            IF EKFIELD.PROGRESS() >= DONE_AT THEN RETURN f
+            IF phase$ = "factory" ANDALSO EKBOT.STATUS(){"done"} THEN
+                phase$ = "finish"
+                EKBOT.PLAN("finish", {})
+            ENDIF
+        ENDIF
+    NEXT f
+    RETURN -1
+ENDFUNC
+
+' The hand finish of the last task measured, kept by what it depends on (the
+' field, the materials, the depots, the tool and its upgrades), so a round
+' that only moves the factory does not play the hand again.
+DIM hand_key$ AS STRING = ""
+DIM hand_frame AS INTEGER = -1
+
+FUNC HandKey$(t AS MAP) AS STRING
+    DIM ups AS ARRAY = []
+    DIM u AS VARIANT
+    FOR EACH u IN t{"upgrades"}
+        IF u{"id"} IN ToolUpgrades(t) THEN ups = APPEND(ups, [u])
+    NEXT u
+    RETURN CODEC.SHA256$(JSON.STRINGIFY$([t{"field"}, t{"materials"}, t{"depots"}, t{"tool"}, ups, t{"rule"} ?? "", t{"rule_params"} ?? {}]))
+ENDFUNC
+
+' Plays task t to the end by hand and with the factory. Returns {"ok",
+' "hand_min", "factory_min", "gain" (the share of the hand time the factory
+' saves), "aim"}; a gain under GAIN_AIM of the length raises the factory's
+' rates (kn "fab") for the next round.
+FUNC GainCheck(t AS MAP, kn AS MAP, length$ AS STRING) AS MAP
+    DIM max_frames AS INTEGER = CINT(TASKPACE.LENGTH_BAND(length$)[1] * 1.3 * 60 * FPS)
+    DIM key$ AS STRING = HandKey$(t)
+    IF key$ <> hand_key$ THEN
+        hand_frame = FinishFrame(t, 0, max_frames)
+        hand_key$ = key$
+    ENDIF
+    DIM fab_used AS DOUBLE = kn{"fab"}
+    DIM fac AS INTEGER = FinishFrame(t, 1, max_frames)
+    DIM gain AS DOUBLE = -1
+    IF hand_frame > 0 ANDALSO fac > 0 THEN gain = 1 - fac / hand_frame
+    DIM aim AS DOUBLE = GAIN_AIM{length$}
+    DIM ok AS INTEGER = IIF(gain >= aim, 1, 0)
+    IF NOT ok THEN kn{"fab"} = kn{"fab"} * 1.25
+    RETURN {"ok": ok, "hand_min": hand_frame / (60 * FPS), "factory_min": fac / (60 * FPS), "gain": gain, "aim": aim, "fab": fab_used}
+ENDFUNC
+
+FUNC GainLine$(t AS MAP, g AS MAP) AS STRING
+    RETURN "GAIN " + t{"id"} + " hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + FORMAT$("{:.2f}", g{"factory_min"}) + " min, gain " + FORMAT$("{:.1f}", g{"gain"} * 100) + " % (aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " %), factory rates x" + FORMAT$("{:.3f}", g{"fab"})
+ENDFUNC
+
 ' --- main ---
 
 DIM argv AS ARRAY = OS.ARGS()
@@ -762,6 +865,7 @@ IF (opts{"mode"} ?? "") = "fill" ANDALSO (opts{"rule"} ?? "") = "regrow" THEN
     END 1
 ENDIF
 live_on = IIF((opts{"live"} ?? "on") = "on", 1, 0)
+gain_on = IIF((opts{"gain"} ?? "off") = "on" ANDALSO live_on, 1, 0)
 DIM task_id$ AS STRING = opts{"id"} ?? ("gen-" + th{"id"} + "-" + STR$(seed))
 DIM out_path$ AS STRING = "tests/out/gen/" + task_id$ + ".json"
 IF LEN(argv) > 3 ANDALSO argv[3] <> "-" THEN out_path$ = argv[3]
@@ -778,6 +882,7 @@ DIM rep AS MAP
 DIM quiet$ AS STRING = ""
 DIM look_fault$ AS STRING = ""
 DIM live AS MAP = {"ok": 1}
+DIM gain AS MAP = {"ok": 1}
 FOR attempt = 1 TO ATTEMPTS
     d = Draw(th, seed, opts)
     d{"id"} = task_id$
@@ -798,7 +903,9 @@ FOR attempt = 1 TO ATTEMPTS
         IF look_fault$ <> "" THEN EXITFOR
         live = {"ok": 1}
         IF InBand(rep) ANDALSO live_on THEN live = LiveCheck(loaded{"task"}, kn)
-        IF InBand(rep) ANDALSO live{"ok"} THEN
+        gain = {"ok": 1}
+        IF InBand(rep) ANDALSO live{"ok"} ANDALSO gain_on THEN gain = GainCheck(loaded{"task"}, kn, d{"length"})
+        IF InBand(rep) ANDALSO live{"ok"} ANDALSO gain{"ok"} THEN
             t{"goals"} = {"stars": rep{"stars"}, "length": d{"length"}}
             TXTWRITER out_path$, Text$(t)
             loaded = EKTASK.LOAD(out_path$)
@@ -808,11 +915,12 @@ FOR attempt = 1 TO ATTEMPTS
             ENDIF
             PRINT out_path$
             IF live_on THEN PRINT PaceLine$(loaded{"task"}, live)
+            IF gain_on THEN PRINT GainLine$(loaded{"task"}, gain)
             PRINT "GEN " + t{"id"} + " attempts " + STR$(attempt) + " rounds " + STR$(round_n) + " first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + " stars " + JSON.STRINGIFY$(rep{"stars"}) + " length " + d{"length"}
             END 0
         ENDIF
         Retune(kn, rep, t)
     NEXT round_n
 NEXT attempt
-PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": no task in the band after " + STR$(ATTEMPTS) + " attempts (last: first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + ", " + STR$(LEN(rep{"warns"})) + " warnings)" + IIF(look_fault$ <> "", "; reads poorly: " + look_fault$, "") + IIF(live{"ok"}, "", "; live: 3 min by hand " + FORMAT$("{:.1f}", live{"p3"} * 100) + " %, first upgrade at " + FORMAT$("{:.0f}", live{"upgrade_s"}) + " s, first machine frame " + STR$(live{"build_frame"}))
+PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": no task in the band after " + STR$(ATTEMPTS) + " attempts (last: first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + ", " + STR$(LEN(rep{"warns"})) + " warnings)" + IIF(look_fault$ <> "", "; reads poorly: " + look_fault$, "") + IIF(live{"ok"}, "", "; live: 3 min by hand " + FORMAT$("{:.1f}", live{"p3"} * 100) + " %, first upgrade at " + FORMAT$("{:.0f}", live{"upgrade_s"}) + " s, first machine frame " + STR$(live{"build_frame"})) + IIF(gain{"ok"}, "", "; factory gain " + FORMAT$("{:.1f}", gain{"gain"} * 100) + " %")
 END 1

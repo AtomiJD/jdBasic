@@ -142,6 +142,50 @@ TESTKIT.EQ(EKFIELD.DIGEST(), digest_a$, "the digest does not change with the lay
 EKFIELD.INIT(b)
 TESTKIT.ISTRUE(NOT ALL(TAKE(8, EKFIELD.TINT()[0]) = TAKE(8, tint_a[0])), "another seed draws another TINT")
 
+TESTKIT.SUITE("DIRTIEST: where a collector's nozzle goes")
+' The answer worked out cell by cell: the most dirt within reach, of equal
+' ones the nearest, then the first in cell order.
+FUNC DirtiestByHand(x AS DOUBLE, z AS DOUBLE, reach AS DOUBLE) AS ARRAY
+    DIM amt AS ARRAY = EKFIELD.AMOUNT()
+    DIM n AS ARRAY = EKFIELD.DIMS()
+    DIM best AS ARRAY = []
+    DIM best_gap AS DOUBLE = 0
+    DIM best_far AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR i = 0 TO n[0] - 1
+        FOR j = 0 TO n[1] - 1
+            DIM c AS ARRAY = EKFIELD.CELL_CENTER(i, j)
+            DIM far AS DOUBLE = (c[0] - x) * (c[0] - x) + (c[1] - z) * (c[1] - z)
+            IF far <= reach * reach ANDALSO amt[i][j] > 0 THEN
+                IF LEN(best) = 0 ORELSE amt[i][j] > best_gap ORELSE (amt[i][j] = best_gap ANDALSO far < best_far) THEN
+                    best = c
+                    best_gap = amt[i][j]
+                    best_far = far
+                ENDIF
+            ENDIF
+        NEXT j
+    NEXT i
+    RETURN best
+ENDFUNC
+
+EKFIELD.INIT(a)
+TESTKIT.EQARRAY(EKFIELD.DIRTIEST(0.1, -0.2, 2), DirtiestByHand(0.1, -0.2, 2), "the dirtiest cell within reach, as worked out by hand")
+TESTKIT.EQARRAY(EKFIELD.DIRTIEST(-15.5, 15.2, 1.5), DirtiestByHand(-15.5, 15.2, 1.5), "at a corner the window ends at the field")
+TESTKIT.EQARRAY(EKFIELD.DIRTIEST(0.1, -0.2, 2), EKFIELD.DIRTIEST(0.1, -0.2, 2), "the same question gives the same point")
+DIM dt_p AS ARRAY = EKFIELD.DIRTIEST(3, 1, 2.5)
+TESTKIT.ISTRUE((dt_p[0] - 3) * (dt_p[0] - 3) + (dt_p[1] - 1) * (dt_p[1] - 1) <= 2.5 * 2.5, "the point lies within reach")
+TESTKIT.EQ(LEN(EKFIELD.DIRTIEST(0, 0, 0)), 0, "no reach finds nothing")
+TESTKIT.EQ(LEN(EKFIELD.DIRTIEST(40, 40, 3)), 0, "a reach outside the field finds nothing")
+DIM dt_load AS ARRAY = EKFIELD.WORK(0, 0, 3, 1000000, ZEROS([LEN(a{"materials"})]) + 0.0, 1000000)
+TESTKIT.EQ(LEN(EKFIELD.DIRTIEST(0, 0, 2)), 0, "a clean circle finds nothing")
+dt_p = EKFIELD.DIRTIEST(0, 0, 4)
+TESTKIT.EQARRAY(dt_p, DirtiestByHand(0, 0, 4), "a wider reach finds the dirt around the clean circle")
+TESTKIT.ISTRUE(dt_p[0] * dt_p[0] + dt_p[1] * dt_p[1] > 4, "outside the clean circle")
+EKFIELD.INIT(mini)
+EKFIELD.INIT(Variant(mini, "uniform", 3, "clear"))
+TESTKIT.EQARRAY(EKFIELD.DIRTIEST(0.3, 0.1, 3), DirtiestByHand(0.3, 0.1, 3), "on an even field the tie goes to the nearest, then the first")
+
 TESTKIT.SUITE("WORK in clear mode")
 EKFIELD.INIT(a)
 amt = EKFIELD.AMOUNT()

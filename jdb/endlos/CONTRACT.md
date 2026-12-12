@@ -143,6 +143,7 @@ EKFIELD.WORK(x, z, radius, rate_dt, load AS ARRAY, cap) AS ARRAY
 EKFIELD.SETTLE_FOR(carrier$, load AS ARRAY, cap) AS MAP
 EKFIELD.SPILL(x, z, load AS ARRAY)  puts a load back into the field around a point (removed machines)
 EKFIELD.UNITS() AS ARRAY            field units per unit of each material
+EKFIELD.DIRTIEST(x, z, reach) AS ARRAY   centre [x, z] of the cell in reach furthest from its target, [] when none is off target
 EKFIELD.SNAPSHOT() AS MAP  /  EKFIELD.RESTORE(s AS MAP)
 ```
 
@@ -207,6 +208,14 @@ target stops a belt, and the jam propagates back by itself. A removed
 station's held load is not lost: `EKBUILD.REMOVE` returns it, and `EKCMD`
 adds it to the removing player's inventory up to capacity and hands the rest
 to `EKFIELD.SPILL` at the part's centre (conservation holds).
+
+A collector whose part gives `reach` works at a nozzle, not at its station.
+When its circle has nothing left it moves the nozzle to
+`EKFIELD.DIRTIEST` within `reach` of the station, and looks again after 1 s
+when nothing is in reach. `EKFAB.STATUS(id)` gives `"nozzle"` as `[x, z]`
+for every collector: the station's centre until the nozzle has moved, and
+always for a collector without `reach`, whose snapshot is what it was
+before. The view draws a hose only to a nozzle that has left its station.
 
 ## EKBUILD (factory owner)
 
@@ -312,6 +321,8 @@ On top of PLAN.md's example:
   `"patches"`.
 - `depots[k].stock` optional for fill (defaults to infinite).
 - `build.margin` (default 6).
+- `parts[k].reach` (metres, collector only, from `radius` to 8) and the
+  upgrade path `parts.<id>.reach`: how far the collector's nozzle goes.
 - `look` optional: colours of ground, sky and fog for the scene; the view
   reads it, the rules never do.
 

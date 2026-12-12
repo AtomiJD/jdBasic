@@ -13,6 +13,7 @@
 '   IF EKFIELD.AMOUNT_AT(x, z) > 0 THEN ...      ' units in the cell under a point
 '   hash$ = EKFIELD.DIGEST()                   ' cheap SHA-256 of the state
 '   tint = EKFIELD.TINT()                       ' [nx, nz] 0..1, static: where the dirt leans to the minor material
+'   xz = EKFIELD.DIRTIEST(x, z, reach)          ' [x, z] of the cell furthest from its target in reach, [] when none
 '
 ' Two arrays of shape [nx, nz]: amount and target, in field units. Mode
 ' "clear" starts with amount from the distribution and target 0; "fill"
@@ -522,6 +523,31 @@ ENDFUNC
 ' [x, z] of the centre of cell (i, j).
 EXPORT FUNC CELL_CENTER(i AS INTEGER, j AS INTEGER) AS ARRAY
     RETURN [x0 + (i + 0.5) * cs, z0 + (j + 0.5) * cs]
+ENDFUNC
+
+' The centre [x, z] of the cell within reach of (x, z) (its centre inside
+' the circle) that is furthest from its target (dirt to take in clear mode,
+' room to fill in fill mode); of equal ones the nearest, then the first in
+' cell order. [] when every cell in reach is on its target. A collector
+' moves its nozzle there when its circle has nothing left.
+EXPORT FUNC DIRTIEST(x AS DOUBLE, z AS DOUBLE, reach AS DOUBLE) AS ARRAY
+    IF reach <= 0 THEN RETURN []
+    DIM i0 AS INTEGER = MAX([0, CEIL((x - x0 - reach) / cs - 0.5)])
+    DIM i1 AS INTEGER = MIN([nx - 1, FLOOR((x - x0 + reach) / cs - 0.5)])
+    DIM j0 AS INTEGER = MAX([0, CEIL((z - z0 - reach) / cs - 0.5)])
+    DIM j1 AS INTEGER = MIN([nz - 1, FLOOR((z - z0 + reach) / cs - 0.5)])
+    IF i1 < i0 ORELSE j1 < j0 THEN RETURN []
+    DIM ni AS INTEGER = i1 - i0 + 1
+    DIM nj AS INTEGER = j1 - j0 + 1
+    DIM dx AS ARRAY = x0 + (IOTA(ni, i0) + 0.5) * cs - x
+    DIM dz AS ARRAY = z0 + (IOTA(nj, j0) + 0.5) * cs - z
+    DIM far AS ARRAY = FLATTEN(OUTER(dx * dx, dz * dz, "+"))
+    DIM gap AS ARRAY = FLATTEN(ABS(SLICE(SLICE(amount, 0, i0, ni), 1, j0, nj) - SLICE(SLICE(target, 0, i0, ni), 1, j0, nj))) * (far <= reach * reach)
+    DIM top AS DOUBLE = MAX(gap)
+    IF top <= EXACT_BELOW THEN RETURN []
+    DIM score AS ARRAY = (gap >= top * (1 - 0.000000001)) * (1 + reach * reach - far)
+    DIM best AS INTEGER = INDEXOF(score, MAX(score))
+    RETURN CELL_CENTER(i0 + INT(best / nj), j0 + best MOD nj)
 ENDFUNC
 
 EXPORT FUNC PROGRESS() AS DOUBLE

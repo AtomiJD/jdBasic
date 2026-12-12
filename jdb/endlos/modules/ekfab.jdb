@@ -9,7 +9,8 @@
 '   DIM st AS MAP = EKFAB.STATUS(id, span) {"state": "working" | "idle" | "blocked" | "starved",
 '                                        "why", "reason" (German), "rate_in", "rate_out", "in_mat",
 '                                        "out_mat" (units per s over the last span s, 2 to 30,
-'                                        default 2), "fill" 0..1, "goods", "next"}
+'                                        default 2), "fill" 0..1, "goods", "next",
+'                                        a collector's "nozzle" [x, z]}
 '   DIM lamps AS ARRAY = EKFAB.LAMPS()   [station id, 0 idle | 1 working | 2 blocked | 3 starved]
 '   DIM kinds AS ARRAY = EKFAB.SUMMARY(span) per built part: count, rates as STATUS, working, blocked, starved
 '   DIM paid AS ARRAY = EKFAB.PAID_TOTAL() units per material the factory has paid
@@ -25,6 +26,13 @@
 '              WORK runs under the carrier "st<id>"; in fill mode the station
 '              then settles that carrier with no room, so what it placed is
 '              paid at once (into ADVANCE's result) and nothing is issued.
+'              WORK runs at the nozzle, the station's centre at first. With
+'              a "reach" (metres, default the radius) beyond the radius, a
+'              WORK that moves nothing while the collector has room (clear)
+'              or a load to place (fill) moves the nozzle to EKFIELD.DIRTIEST
+'              within reach of the centre; with nothing there it looks again
+'              after LOOK_AGAIN s. "nozzle" and "look" are kept only once
+'              set, so a collector without reach saves as before.
 '   sorter     "in", "out", "side" (capacity 20 each). Moves up to rate (20)
 '              units per second from "in": the filter material to "side",
 '              everything else to "out". Each stream is limited only by the
@@ -63,6 +71,8 @@ EXPORT MODULE EKFAB
 IMPORT EKFIELD
 
 DIM EPS AS DOUBLE = 0.000000000001
+' Seconds an idle collector with reach waits before it looks for dirt again.
+DIM LOOK_AGAIN AS DOUBLE = 1
 DIM BELT_Y AS DOUBLE = 0.32
 DIM MACHINE_Y AS DOUBLE = 0.9
 DIM ITEM_BASE AS DOUBLE = 0.12
@@ -181,6 +191,7 @@ SUB Configure(st AS MAP, p AS MAP)
     st{"rate"} = NonNeg(p{"rate"} ?? (st{"rate"} ?? IIF(kind$ = "collector", 10, 20)))
     IF kind$ <> "belt" THEN st{"cap"} = NonNeg(p{"capacity"} ?? (st{"cap"} ?? IIF(kind$ = "depot", 50, 20)))
     IF kind$ = "collector" THEN st{"radius"} = NonNeg(p{"radius"} ?? (st{"radius"} ?? 1))
+    IF kind$ = "collector" ANDALSO MAP.EXISTS(p, "reach") THEN st{"reach"} = NonNeg(p{"reach"})
     IF kind$ = "sorter" THEN
         st{"filter"} = p{"filter"} ?? (st{"filter"} ?? "")
         st{"fidx"} = MatIndex(st{"filter"})
@@ -499,13 +510,17 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
         RETURN
     ENDIF
     DIM carrier$ AS STRING = "st" + sk$
-    DIM after AS ARRAY = EKFIELD.WORK(s{"x"}, s{"z"}, s{"radius"}, budget, before, s{"cap"}, carrier$)
+    DIM at AS ARRAY = s{"nozzle"} ?? [s{"x"}, s{"z"}]
+    DIM after AS ARRAY = EKFIELD.WORK(at[0], at[1], s{"radius"}, budget, before, s{"cap"}, carrier$)
     DIM r AS MAP
     IF fill_mode = 1 THEN
         r = EKFIELD.SETTLE_FOR(carrier$, after, SUM(after))
         paid_now = paid_now + r{"paid"}
     ENDIF
     DIM done AS DOUBLE = ABS(DOT(after - before, units))
+    IF done = 0 ANDALSO budget > 0 ANDALSO (s{"reach"} ?? 0) > s{"radius"} THEN
+        IF Nozzle(s, after, dt) THEN done = -1
+    ENDIF
     IF done = 0 ANDALSO EKFIELD.VERSION() = ver THEN
         stall_ver{sk$} = EKFIELD.VERSION()
         stall_buf{sk$} = after + 0
@@ -515,11 +530,34 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
     DIM gathered AS ARRAY = after - before
     IF SUM(gathered) > 0 THEN MeterIn(sk$, IIF(gathered > 0, gathered, 0.0))
     IF SUM(gathered) < 0 THEN MeterOut(sk$, IIF(gathered < 0, -gathered, 0.0))
+    IF done < 0 THEN done = 0
     IF budget > 0 THEN s{"busy"} = MIN([1, done / budget])
     s{"buf"} = after
     s{"blocked"} = IIF(SUM(after) >= s{"cap"} - EPS, 1, 0)
     moved_now = moved_now + HandOn(s, "out", "buf")
 ENDSUB
+
+' An idle collector with reach: TRUE when it moved its nozzle to the
+' dirtiest point within reach (the next tick works there), FALSE when it
+' waits (full, nothing to place, or nothing in reach but the point it
+' works already, until LOOK_AGAIN s).
+FUNC Nozzle(s AS MAP, held AS ARRAY, dt AS DOUBLE) AS INTEGER
+    IF fill_mode = 0 ANDALSO SUM(held) >= s{"cap"} - EPS THEN RETURN FALSE
+    IF fill_mode = 1 ANDALSO SUM(held) <= EPS THEN RETURN FALSE
+    IF (s{"look"} ?? 0) > EPS THEN
+        s{"look"} = MAX([0, s{"look"} - dt])
+        RETURN FALSE
+    ENDIF
+    DIM p AS ARRAY = EKFIELD.DIRTIEST(s{"x"}, s{"z"}, s{"reach"})
+    DIM was AS ARRAY = s{"nozzle"} ?? [s{"x"}, s{"z"}]
+    IF LEN(p) = 0 ORELSE (p[0] = was[0] ANDALSO p[1] = was[1]) THEN
+        s{"look"} = LOOK_AGAIN
+        RETURN FALSE
+    ENDIF
+    s{"nozzle"} = p
+    s{"look"} = 0
+    RETURN TRUE
+ENDFUNC
 
 SUB RunDepot(s AS MAP)
     DIM r AS MAP = EKFIELD.SETTLE_FOR("st" + Key$(s{"id"}), s{"buf"}, s{"cap"}, s{"part"})
@@ -1196,7 +1234,9 @@ EXPORT FUNC STATUS(id AS INTEGER, span AS DOUBLE = 2.0) AS MAP
     DIM nx$ AS STRING = ""
     IF st{"next"} >= 0 THEN nx$ = names{sts{Key$(st{"next"})}{"part"}} ?? sts{Key$(st{"next"})}{"part"}
     DIM why$ AS STRING = st{"why"}
-    RETURN {"id": id, "kind": s{"kind"}, "part": s{"part"}, "name": names{s{"part"}} ?? s{"part"}, "rate_in": SUM(wide{"in"}), "rate_out": SUM(wide{"out"}), "in_mat": wide{"in"} + 0.0, "out_mat": wide{"out"} + 0.0, "span": span, "blocked_share": st{"blocked"}, "fill": MIN([1, SUM(Held(s)) / MAX([EPS, Capacity(s)])]), "goods": Held(s), "next": st{"next"}, "next_name": nx$, "state": st{"state"}, "why": why$, "reason": WORDS{why$} + IIF(why$ = "full_out" ORELSE why$ = "slowed", nx$, "")}
+    DIM out AS MAP = {"id": id, "kind": s{"kind"}, "part": s{"part"}, "name": names{s{"part"}} ?? s{"part"}, "rate_in": SUM(wide{"in"}), "rate_out": SUM(wide{"out"}), "in_mat": wide{"in"} + 0.0, "out_mat": wide{"out"} + 0.0, "span": span, "blocked_share": st{"blocked"}, "fill": MIN([1, SUM(Held(s)) / MAX([EPS, Capacity(s)])]), "goods": Held(s), "next": st{"next"}, "next_name": nx$, "state": st{"state"}, "why": why$, "reason": WORDS{why$} + IIF(why$ = "full_out" ORELSE why$ = "slowed", nx$, "")}
+    IF s{"kind"} = "collector" THEN out{"nozzle"} = CopyArray(s{"nozzle"} ?? [s{"x"}, s{"z"}])
+    RETURN out
 ENDFUNC
 
 ' The state of station id as STATUS gives it: from the cache filled when the

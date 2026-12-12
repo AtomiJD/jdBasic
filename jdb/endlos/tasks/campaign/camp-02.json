@@ -14,14 +14,14 @@
     {"id":"skip","name":"Mulde","position":[9.5,0,-2.883],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"vacuum-bot","name":"Saugroboter","kind":"collector","price":196,"footprint":[2,2],"radius":1.935,"rate":18.58,"unlock":"up-collector"},
-    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"}
+    {"id":"vacuum-bot","name":"Saugroboter","kind":"collector","price":64,"footprint":[2,2],"radius":1.935,"reach":6,"rate":23.23,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":2.555,"capacity":10,"unlock":"up-collector"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Besen","price":71,"sets":{"tool.name":"Besen","tool.radius":0.4883,"tool.rate":21.93,"tool.capacity":663.9,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Industriesauger","price":301,"requires":"up-tool-1","sets":{"tool.name":"Industriesauger","tool.radius":0.7812,"tool.rate":39.35,"tool.capacity":1191,"tool.reach":4}},
-    {"id":"up-collector","name":"Saugroboter bauen","price":125,"requires":"up-tool-1"}
+    {"id":"up-collector","name":"Saugroboter bauen","price":183,"requires":"up-tool-1"}
   ],
   "rule": "",
   "goals": {"stars":[11,16],"length":"short"},

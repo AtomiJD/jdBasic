@@ -49,7 +49,10 @@ DIM FLOOR_KINDS AS ARRAY = ["tiles", "planks", "carpet"]
 DIM SETTINGS AS ARRAY = ["indoor", "outdoor"]
 DIM LENGTHS AS ARRAY = ["short", "medium", "long"]
 DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
-DIM PART_PATHS AS ARRAY = ["price", "radius", "rate", "speed", "capacity", "bonus"]
+DIM PART_PATHS AS ARRAY = ["price", "radius", "reach", "rate", "speed", "capacity", "bonus"]
+' The farthest a collector's nozzle reaches, metres: the frame cost of looking
+' for dirt grows with the square of it.
+DIM MAX_REACH AS DOUBLE = 8
 DIM SHARE_EPS AS DOUBLE = 0.000000001
 DIM SPAWN_PLAYERS AS INTEGER = 4
 DIM SPAWN_GAP AS DOUBLE = 1
@@ -64,7 +67,7 @@ FUNC TaskSchema() AS MAP
     DIM depot AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "position": "number[]!", "size": "number[]!", "stock": "number"}}
     ' SCHEMA reads a plain field map that holds a key "kind" as a built schema,
     ' so the part fields go through SCHEMA.NEW first.
-    DIM part AS MAP = {"type": "map", "fields": SCHEMA.NEW({"id": "string!", "name": "string", "kind": {"type": "string", "required": TRUE, "enum": KINDS}, "price": "number!", "footprint": "number[]!", "radius": "number", "rate": "number", "speed": "number", "capacity": "number", "filter": "string", "input": "string", "output": "string", "ratio": "number", "bonus": "number", "unlock": "string"})}
+    DIM part AS MAP = {"type": "map", "fields": SCHEMA.NEW({"id": "string!", "name": "string", "kind": {"type": "string", "required": TRUE, "enum": KINDS}, "price": "number!", "footprint": "number[]!", "radius": "number", "reach": "number", "rate": "number", "speed": "number", "capacity": "number", "filter": "string", "input": "string", "output": "string", "ratio": "number", "bonus": "number", "unlock": "string"})}
     DIM upgrade AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "price": "number!", "requires": "string", "sets": "map"}}
     DIM prebuilt AS MAP = {"type": "map", "fields": {"part": "string!", "u": "integer!", "v": "integer!", "rot": "integer"}}
     task_schema = SCHEMA.NEW({ _
@@ -269,6 +272,15 @@ FUNC Ids(items AS ARRAY, key$ AS STRING) AS ARRAY
     RETURN out
 ENDFUNC
 
+' The kind of part id$, "" when there is none.
+FUNC PartKind$(t AS MAP, id$ AS STRING) AS STRING
+    DIM p AS VARIANT
+    FOR EACH p IN t{"parts"} ?? []
+        IF p{"id"} = id$ THEN RETURN p{"kind"}
+    NEXT p
+    RETURN ""
+ENDFUNC
+
 FUNC CheckUpgrades$(t AS MAP) AS STRING
     DIM ups AS ARRAY = t{"upgrades"} ?? []
     DIM ids AS ARRAY = []
@@ -326,6 +338,8 @@ FUNC CheckSets$(t AS MAP, sets AS MAP, where$ AS STRING) AS STRING
         ELSEIF LEN(bits) = 3 ANDALSO bits[0] = "parts" ANDALSO bits[2] IN PART_PATHS THEN
             IF NOT (bits[1] IN pids) THEN RETURN where$ + "." + p$ + ": unknown part " + bits[1]
             IF NOT ISNUM(v) ORELSE v < 0 THEN RETURN where$ + "." + p$ + ": must be a number >= 0"
+            IF bits[2] = "reach" ANDALSO PartKind$(t, bits[1]) <> "collector" THEN RETURN where$ + "." + p$ + ": only a collector has a reach"
+            IF bits[2] = "reach" ANDALSO v > MAX_REACH THEN RETURN where$ + "." + p$ + ": at most " + STR$(MAX_REACH) + " m"
         ELSEIF LEN(bits) = 3 ANDALSO bits[0] = "materials" ANDALSO bits[2] = "value" THEN
             IF NOT (bits[1] IN mids) THEN RETURN where$ + "." + p$ + ": unknown material " + bits[1]
             IF NOT ISNUM(v) ORELSE v < 0 THEN RETURN where$ + "." + p$ + ": must be a number >= 0"
@@ -360,6 +374,11 @@ FUNC CheckParts$(t AS MAP) AS STRING
         IF (p{"unlock"} ?? "") <> "" ANDALSO NOT (p{"unlock"} IN uids) THEN RETURN At$("parts", k, "unlock") + ": unknown upgrade " + p{"unlock"}
         fault$ = NeedPositive$(p, k, "rate", kind$ <> "belt")
         IF fault$ = "" ANDALSO kind$ = "collector" THEN fault$ = NeedPositive$(p, k, "radius", TRUE)
+        IF fault$ = "" ANDALSO MAP.EXISTS(p, "reach") THEN
+            IF kind$ <> "collector" THEN RETURN At$("parts", k, "reach") + ": only a collector has a reach"
+            IF p{"reach"} < p{"radius"} THEN RETURN At$("parts", k, "reach") + ": must be >= the radius"
+            IF p{"reach"} > MAX_REACH THEN RETURN At$("parts", k, "reach") + ": at most " + STR$(MAX_REACH) + " m"
+        ENDIF
         IF fault$ = "" ANDALSO kind$ = "belt" THEN fault$ = NeedPositive$(p, k, "speed", TRUE)
         IF fault$ = "" THEN fault$ = NeedPositive$(p, k, "capacity", FALSE)
         IF fault$ <> "" THEN RETURN fault$

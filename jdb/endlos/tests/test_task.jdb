@@ -250,6 +250,26 @@ t = Copy(a)
 t{"parts"}[3]{"bonus"} = 0.9
 TESTKIT.EQ(EKTASK.CHECK(t), "parts[3].bonus: must be >= 1", "a compactor bonus below 1")
 t = Copy(a)
+t{"parts"}[0]{"reach"} = t{"parts"}[0]{"radius"} * 4
+TESTKIT.EQ(EKTASK.CHECK(t), "", "a collector may reach beyond its radius")
+t{"parts"}[0]{"reach"} = t{"parts"}[0]{"radius"} * 0.5
+TESTKIT.EQ(EKTASK.CHECK(t), "parts[0].reach: must be >= the radius", "a reach below the radius")
+t = Copy(a)
+t{"parts"}[1]{"reach"} = 5
+TESTKIT.EQ(EKTASK.CHECK(t), "parts[1].reach: only a collector has a reach", "only a collector has a reach")
+t = Copy(a)
+t{"upgrades"}[1]{"sets"} = {}
+t{"upgrades"}[1]{"sets"}{"parts." + t{"parts"}[0]{"id"} + ".reach"} = 7
+TESTKIT.EQ(EKTASK.CHECK(t), "", "an upgrade may set a collector's reach")
+t{"upgrades"}[1]{"sets"}{"parts." + t{"parts"}[0]{"id"} + ".reach"} = 9
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[1].sets.parts." + t{"parts"}[0]{"id"} + ".reach: at most 8 m", "an upgrade cannot reach past 8 m")
+t{"upgrades"}[1]{"sets"} = {}
+t{"upgrades"}[1]{"sets"}{"parts." + t{"parts"}[1]{"id"} + ".reach"} = 5
+TESTKIT.EQ(EKTASK.CHECK(t), "upgrades[1].sets.parts." + t{"parts"}[1]{"id"} + ".reach: only a collector has a reach", "an upgrade gives no belt a reach")
+t = Copy(a)
+t{"parts"}[0]{"reach"} = 8.5
+TESTKIT.EQ(EKTASK.CHECK(t), "parts[0].reach: at most 8 m", "a part reach past 8 m")
+t = Copy(a)
 t{"economy"} = {"tier_bonus": 0.8}
 TESTKIT.EQ(EKTASK.CHECK(t), "economy.tier_bonus: must be >= 1", "a tier bonus below 1")
 t = Copy(a)

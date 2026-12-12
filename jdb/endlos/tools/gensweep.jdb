@@ -7,6 +7,8 @@
 ' alone). With the live pace on, the PACE line of each task is collected:
 ' progress by hand at 1, 3 and 10 minutes, when the first upgrade is
 ' affordable and when the first machine is built, by length and by theme.
+' With gain=on also its GAIN line: the hand finish, the finish with the
+' factory and the share of the time the factory saves, by length.
 '
 ' Writes one CSV row per seed (default tests/out/gen/sweep.csv) and prints
 ' the distribution: generated / failed, taskcheck OK / warnings / invalid,
@@ -67,7 +69,7 @@ FOR opt_k = 4 TO LEN(argv) - 1
     extra = APPEND(extra, argv[opt_k])
 NEXT opt_k
 
-DIM rows$ AS STRING = "seed,theme,length,cells,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought,p1,p3,p10,upgrade_s,build_min" + CHR$(10)
+DIM rows$ AS STRING = "seed,theme,length,cells,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought,p1,p3,p10,upgrade_s,build_min,hand_live_min,factory_live_min,gain_pct" + CHR$(10)
 DIM n_gen AS INTEGER = 0
 DIM n_ok AS INTEGER = 0
 DIM n_warn AS INTEGER = 0
@@ -89,6 +91,9 @@ DIM p3s AS ARRAY = []
 DIM p10s AS ARRAY = []
 DIM ups_s AS ARRAY = []
 DIM builds AS ARRAY = []
+DIM hand_lives AS ARRAY = []
+DIM fac_lives AS ARRAY = []
+DIM gains AS ARRAY = []
 DIM pace$ AS STRING = ""
 DIM failures AS ARRAY = []
 DIM seed AS INTEGER = 0
@@ -121,7 +126,11 @@ FOR seed = first_seed TO first_seed + n_seeds - 1
     p10s = APPEND(p10s, After(g{"output"}, ", 10 min "))
     ups_s = APPEND(ups_s, After(g{"output"}, "affordable at "))
     builds = APPEND(builds, IIF(After(g{"output"}, "building at frame ") >= 0, After(g{"output"}, "building at frame ") / 3600, -1))
+    hand_lives = APPEND(hand_lives, After(g{"output"}, "GAIN " + id$ + " hand "))
+    fac_lives = APPEND(fac_lives, After(g{"output"}, "factory then finish "))
+    gains = APPEND(gains, IIF(INSTR(g{"output"}, "GAIN ") >= 0, After(g{"output"}, " min, gain "), -100))
     pace$ = "," + STR$(p1s[LEN(p1s) - 1]) + "," + STR$(p3s[LEN(p3s) - 1]) + "," + STR$(p10s[LEN(p10s) - 1]) + "," + STR$(ups_s[LEN(ups_s) - 1]) + "," + FORMAT$("{:.2f}", builds[LEN(builds) - 1])
+    pace$ = pace$ + "," + STR$(hand_lives[LEN(hand_lives) - 1]) + "," + STR$(fac_lives[LEN(fac_lives) - 1]) + "," + STR$(gains[LEN(gains) - 1])
     attempts_all = APPEND(attempts_all, After(g{"output"}, " attempts "))
     c = OS.EXEC(RUNTIME, ["tools/taskcheck.jdb", path$])
     out$ = c{"output"}
@@ -188,6 +197,13 @@ IF LEN(p3s) > 0 ANDALSO MAX(p3s) >= 0 THEN
         idx = FILTER(LAMBDA i -> theme_all[i] = key$, IOTA(LEN(theme_all), 0))
         PRINT "pace " + RPAD$(key$, 8) + STR$(LEN(idx)) + " tasks; 3 min " + Stats$(p3s[idx]) + "; upgrade " + Stats$(ups_s[idx]) + "; machine " + Stats$(builds[idx])
     NEXT key$
+ENDIF
+IF LEN(gains) > 0 ANDALSO MAX(gains) > -100 THEN
+    PRINT "factory gain (gain=on: the bot finishes by hand with tool upgrades, and with the factory then the rest; % of the hand time saved)"
+    FOR EACH length$ IN ["short", "medium", "long"]
+        idx = FILTER(LAMBDA i -> lengths_all[i] = length$ ANDALSO gains[i] > -100, IOTA(LEN(lengths_all), 0))
+        IF LEN(idx) > 0 THEN PRINT "gain " + RPAD$(length$, 8) + STR$(LEN(idx)) + " tasks; hand " + Stats$(hand_lives[idx]) + " min; factory " + Stats$(fac_lives[idx]) + " min; gain " + Stats$(gains[idx]) + " %"
+    NEXT length$
 ENDIF
 FOR k = 0 TO LEN(failures) - 1
     PRINT "  - " + failures[k]

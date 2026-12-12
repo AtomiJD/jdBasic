@@ -16,21 +16,19 @@
     {"id":"ice-store","name":"Eislager","position":[10.5,0,0.995],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"snow-vac","name":"Schneesauger","kind":"collector","price":184,"footprint":[2,2],"radius":2.211,"rate":24.28,"unlock":"up-collector"},
-    {"id":"conveyor","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"grit-sieve","name":"Splittsieb","kind":"sorter","price":276,"footprint":[2,1],"rate":36.42,"filter":"road-grit","unlock":"up-sorter"},
-    {"id":"baller","name":"Ballformer","kind":"compactor","price":722,"footprint":[2,2],"input":"powder-snow","output":"snowball","ratio":50,"rate":36.42,"unlock":"up-press"},
+    {"id":"snow-vac","name":"Schneesauger","kind":"collector","price":78,"footprint":[2,2],"radius":2.211,"reach":6,"rate":24.28,"unlock":"up-collector"},
+    {"id":"conveyor","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":2.671,"capacity":10,"unlock":"up-collector"},
+    {"id":"grit-sieve","name":"Splittsieb","kind":"sorter","price":69,"footprint":[2,1],"rate":36.42,"filter":"road-grit","unlock":"up-collector"},
+    {"id":"baller","name":"Ballformer","kind":"compactor","price":181,"footprint":[2,2],"input":"powder-snow","output":"snowball","ratio":50,"rate":36.42,"unlock":"up-collector"},
     {"id":"ice-press","name":"Eispresse","kind":"compactor","price":607,"footprint":[3,2],"input":"snowball","output":"ice-block","ratio":5,"rate":1,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Schneeschaufel","price":92,"sets":{"tool.name":"Schneeschaufel","tool.radius":0.5075,"tool.rate":20.28,"tool.capacity":469.6,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Schneefräse","price":368,"requires":"up-tool-1","sets":{"tool.name":"Schneefräse","tool.radius":0.812,"tool.rate":26.77,"tool.capacity":619.8,"tool.reach":4}},
-    {"id":"up-collector","name":"Schneesauger bauen","price":92,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Splittsieb bauen","price":184,"requires":"up-collector"},
-    {"id":"up-press","name":"Ballformer bauen","price":230,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Eispresse bauen","price":276,"requires":"up-press"},
-    {"id":"up-market","name":"Vertrag mit dem Skigebiet","price":459,"requires":"up-press","sets":{"materials.snowball.value":10.7}}
+    {"id":"up-collector","name":"Schneesauger bauen","price":219,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Eispresse bauen","price":276,"requires":"up-collector"},
+    {"id":"up-market","name":"Vertrag mit dem Skigebiet","price":459,"requires":"up-collector","sets":{"materials.snowball.value":10.7}}
   ],
   "rule": "",
   "goals": {"stars":[19,28],"length":"medium"},

@@ -16,21 +16,19 @@
     {"id":"skip","name":"Container","position":[16.5,0,5.782],"size":[3,2,3]}
   ],
   "parts": [
-    {"id":"chip-vac","name":"Spänesauger","kind":"collector","price":145,"footprint":[2,2],"radius":3.87,"rate":74.34,"unlock":"up-collector"},
-    {"id":"roller","name":"Rollbahn","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
-    {"id":"magnet","name":"Magnetabscheider","kind":"sorter","price":291,"footprint":[2,1],"rate":111.5,"filter":"screws","unlock":"up-sorter"},
-    {"id":"pelletiser","name":"Pelletpresse","kind":"compactor","price":391,"footprint":[2,2],"input":"oil-grit","output":"grit-bag","ratio":50,"rate":111.5,"unlock":"up-press"},
+    {"id":"chip-vac","name":"Spänesauger","kind":"collector","price":48,"footprint":[2,2],"radius":3.87,"reach":6,"rate":74.34,"unlock":"up-collector"},
+    {"id":"roller","name":"Rollbahn","kind":"belt","price":2,"footprint":[1,1],"speed":8.177,"capacity":10,"unlock":"up-collector"},
+    {"id":"magnet","name":"Magnetabscheider","kind":"sorter","price":73,"footprint":[2,1],"rate":111.5,"filter":"screws","unlock":"up-collector"},
+    {"id":"pelletiser","name":"Pelletpresse","kind":"compactor","price":98,"footprint":[2,2],"input":"oil-grit","output":"grit-bag","ratio":50,"rate":111.5,"unlock":"up-collector"},
     {"id":"briquetter","name":"Brikettpresse","kind":"compactor","price":329,"footprint":[3,2],"input":"grit-bag","output":"grit-pallet","ratio":4,"rate":2.23,"unlock":"up-stacker"}
   ],
   "refund": 0.5,
   "upgrades": [
     {"id":"up-tool-1","name":"Werkstattbesen","price":64,"sets":{"tool.name":"Werkstattbesen","tool.radius":0.52,"tool.rate":42.02,"tool.capacity":887,"tool.reach":3.5}},
     {"id":"up-tool-2","name":"Nasssauger","price":387,"requires":"up-tool-1","sets":{"tool.name":"Nasssauger","tool.radius":0.832,"tool.rate":45.34,"tool.capacity":957.1,"tool.reach":4}},
-    {"id":"up-collector","name":"Spänesauger bauen","price":81,"requires":"up-tool-1"},
-    {"id":"up-sorter","name":"Magnetabscheider bauen","price":194,"requires":"up-collector"},
-    {"id":"up-press","name":"Pelletpresse bauen","price":242,"requires":"up-sorter"},
-    {"id":"up-stacker","name":"Brikettpresse bauen","price":291,"requires":"up-press"},
-    {"id":"up-market","name":"Bessere Schrottpreise","price":484,"requires":"up-press","sets":{"materials.grit-bag.value":2.543}}
+    {"id":"up-collector","name":"Spänesauger bauen","price":130,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Brikettpresse bauen","price":291,"requires":"up-collector"},
+    {"id":"up-market","name":"Bessere Schrottpreise","price":484,"requires":"up-collector","sets":{"materials.grit-bag.value":2.543}}
   ],
   "rule": "hidden",
   "goals": {"stars":[38,57],"length":"long"},

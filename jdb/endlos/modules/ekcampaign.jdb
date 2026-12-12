@@ -9,7 +9,7 @@
 ' A campaign is one JSON object:
 '   id, title (German), mechanics (the order the campaign brings them in),
 '   entries [{id, file, unlock {stars}, gen {seed, theme, length, mode,
-'   rule, parts}}]; gen is only there for a task tools/taskgen.jdb makes.
+'   rule, parts, gain}}]; gen is only there for a task tools/taskgen.jdb makes.
 ' An entry opens when the stars of the whole campaign (each task's best
 ' finish counted once) reach its unlock.stars. LOAD checks the shape;
 ' tools/campaign.jdb checks the tasks themselves.
@@ -19,7 +19,7 @@ EXPORT MODULE EKCAMPAIGN
 IMPORT EKTASK
 
 DIM KNOWN_MECHANICS AS ARRAY = ["sorter", "compactor", "fill", "regrow", "hidden"]
-DIM GEN_KEYS AS ARRAY = ["seed", "theme", "length", "mode", "rule", "parts"]
+DIM GEN_KEYS AS ARRAY = ["seed", "theme", "length", "mode", "rule", "parts", "gain"]
 
 FUNC Shape$(c AS MAP) AS STRING
     DIM key$ AS STRING = ""
