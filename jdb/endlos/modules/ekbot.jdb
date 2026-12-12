@@ -36,7 +36,10 @@
 '              each two machines, with the first machine where the field
 '              asks most; belts run from the last machine and from a
 '              sorter's side port to a depot. In a fill task a chute runs
-'              from a depot to the collector, which spreads.
+'              from a depot to the collector, which spreads. A belt is
+'              dragged with the button held from its first cell while the
+'              bot walks up to its last; a run whose end it cannot aim at
+'              is pressed again, and after RELEASE_TRIES the plan ends.
 ' The mouse turns the camera: the right button is held and the mouse moves
 ' by whole pixels (EKINPUT.TUNING: radians per pixel); when it leaves the
 ' middle of the screen the button is let go for a frame and the mouse goes
@@ -47,7 +50,7 @@
 ' logs it in STATUS()["stalls"].
 
 EXPORT MODULE EKBOT
-IMPORT EKCMD, EKFIELD, EKECON, EKBUILD, EKINPUT
+IMPORT EKCMD, EKFIELD, EKECON, EKBUILD, EKINPUT, EKMODEL
 
 DIM EYE AS DOUBLE = 1.6
 DIM PI2 AS DOUBLE = 2 * MATH.PI
@@ -65,6 +68,7 @@ DIM STEP_COST AS INTEGER = 10
 DIM TURN_COST AS INTEGER = 4
 DIM SHUT_MAX AS INTEGER = 12
 DIM ROUTE_SIDE AS DOUBLE = 0.4
+DIM REACHED AS DOUBLE = 0.2
 DIM WALL_OUT AS DOUBLE = 0.15
 DIM WALL_THICK AS DOUBLE = 0.4
 DIM WALL_MARGIN AS DOUBLE = 0.05
@@ -76,6 +80,8 @@ DIM BAND_HIGH AS DOUBLE = 0.2
 DIM MOUSE_HOME AS ARRAY = [960, 540]
 DIM MOUSE_SPAN AS ARRAY = [800, 400]
 DIM STALL AS INTEGER = 300
+DIM RELEASE_MAX AS INTEGER = 900
+DIM RELEASE_TRIES AS INTEGER = 3
 DIM STALL_MOVE AS DOUBLE = 0.05
 
 DIM plan$ AS STRING = ""
@@ -109,6 +115,7 @@ DIM walls AS ARRAY = []
 DIM wall_grid AS ARRAY = []
 DIM wall_cols AS INTEGER = 1
 DIM wall_near AS DOUBLE = 0
+DIM room_stops AS ARRAY = []
 DIM aim_bias AS ARRAY = [0.0, 0.0]
 DIM aim_biases AS MAP = {}
 DIM aim_band$ AS STRING = ""
@@ -318,8 +325,11 @@ ENDSUB
 ' field, as long as the depot; each [x0, z0, x1, z1]. A cell of the build
 ' grid is marked in wall_grid when a walker on its middle would stand in a
 ' wall: the middle lies behind the depot's back edge, within the wall and a
-' walker's width, along the wall. The cells inside a depot stay free. Read
-' at PLAN and RESTORE, the task being fixed while a plan runs.
+' walker's width, along the wall. The cells inside a depot stay free. An
+' indoor task's room adds its stops as the view built them
+' (EKMODEL.ROOM_INFO), each [x0, z0, x1, z1], and marks the cells whose
+' middle lies within a walker's width of one. Read at PLAN and RESTORE, the
+' task being fixed while a plan runs.
 SUB ReadWalls()
     DIM org AS ARRAY = EKBUILD.ORIGIN()
     DIM gs AS ARRAY = EKBUILD.SIZE()
@@ -348,7 +358,56 @@ SUB ReadWalls()
             ENDIF
         NEXT u
     NEXT d
+    room_stops = []
+    IF NOT Indoor() THEN EXITSUB
+    DIM b AS VARIANT
+    FOR EACH b IN EKMODEL.ROOM_INFO(){"stops"} ?? []
+        room_stops = APPEND(room_stops, [[b[0], b[2], b[3], b[5]]])
+    NEXT b
+    DIM cu AS INTEGER
+    DIM cv AS INTEGER
+    FOR cu = 0 TO gs[0] - 1
+        FOR cv = 0 TO gs[1] - 1
+            IF InStop(org[0] + cu + 0.5, org[1] + cv + 0.5, ROUTE_SIDE) THEN wall_grid[cu * wall_cols + cv] = 1
+        NEXT cv
+    NEXT cu
 ENDSUB
+
+' TRUE for a task whose look sets it indoors, in a room, as EKMODEL.SETUP
+' reads it.
+FUNC Indoor() AS INTEGER
+    DIM look AS VARIANT = EKCMD.TASK(){"look"} ?? 0
+    IF TYPEOF(look) <> "OBJECT" THEN RETURN FALSE
+    DIM setting AS VARIANT = look{"setting"} ?? 0
+    RETURN ISSTR(setting) ANDALSO setting = "indoor"
+ENDFUNC
+
+' TRUE when (x, z) lies within margin of a stop of the room.
+FUNC InStop(x AS DOUBLE, z AS DOUBLE, margin AS DOUBLE) AS INTEGER
+    DIM b AS VARIANT
+    FOR EACH b IN room_stops
+        IF x > b[0] - margin ANDALSO x < b[2] + margin ANDALSO z > b[1] - margin ANDALSO z < b[3] + margin THEN RETURN TRUE
+    NEXT b
+    RETURN FALSE
+ENDFUNC
+
+' (x, z), moved out of the room's stops to where a walker fits beside them.
+FUNC OutOfStops(x AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM m AS DOUBLE = ROUTE_SIDE + WALL_MARGIN
+    DIM p AS ARRAY = [x, z]
+    DIM b AS VARIANT
+    FOR EACH b IN room_stops
+        IF p[0] > b[0] - m ANDALSO p[0] < b[2] + m ANDALSO p[1] > b[1] - m ANDALSO p[1] < b[3] + m THEN
+            DIM outs AS ARRAY = [p[0] - (b[0] - m), b[2] + m - p[0], p[1] - (b[1] - m), b[3] + m - p[1]]
+            DIM k AS INTEGER = INDEXOF(outs, MIN(outs))
+            IF k = 0 THEN p[0] = b[0] - m
+            IF k = 1 THEN p[0] = b[2] + m
+            IF k = 2 THEN p[1] = b[1] - m
+            IF k = 3 THEN p[1] = b[3] + m
+        ENDIF
+    NEXT b
+    RETURN p
+ENDFUNC
 
 ' TRUE when (x, z) lies within margin of a depot's back wall; the walls
 ' stand at least wall_near from x = 0.
@@ -375,15 +434,15 @@ FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
     RETURN kind$ <> "" ANDALSO kind$ <> "belt"
 ENDFUNC
 
-' The way around what stands on the build grid: machines and the depots'
-' back walls are solid to the walker, belts low enough to step over, but
-' the bot walks around both where it can, so it also gets through a loop
-' whose belts are solid. A straight line that crosses a part is replaced
-' by a walk over free cells; only when there is none does the walk cross
-' belts.
+' The way around what stands on the build grid: machines, the depots'
+' back walls and the room's stops are solid to the walker, belts low
+' enough to step over, but the bot walks around both where it can, so it
+' also gets through a loop whose belts are solid. A straight line that
+' crosses a part is replaced by a walk over free cells; only when there is
+' none does the walk cross belts.
 FUNC Solid(x AS DOUBLE, z AS DOUBLE) AS INTEGER
     DIM c AS ARRAY = EKBUILD.CELL_AT(x, z)
-    IF InWall(x, z, WALL_MARGIN) THEN RETURN TRUE
+    IF InWall(x, z, WALL_MARGIN) ORELSE InStop(x, z, WALL_MARGIN) THEN RETURN TRUE
     IF c[0] < 0 THEN RETURN FALSE
     RETURN NOT Passable(c[0], c[1], route_belts)
 ENDFUNC
@@ -467,7 +526,9 @@ FUNC WalkOver(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, over_belts
 ENDFUNC
 
 ' Where to head for on the way to (x, z): the goal when the line is clear,
-' else the farthest point of the route that is.
+' else the farthest point of the route that is, and past a point the walker
+' stands on the next one: the goal may lie on a belt, which the route
+' enters as its last cell but no clear line reaches.
 FUNC Waypoint(x AS DOUBLE, z AS DOUBLE) AS ARRAY
     DIM pos AS ARRAY = view{"pose"}{"pos"}
     IF ABS(route_goal[0] - x) + ABS(route_goal[1] - z) > 0.5 THEN
@@ -486,16 +547,19 @@ FUNC Waypoint(x AS DOUBLE, z AS DOUBLE) AS ARRAY
         k = k - 1
     LOOP
     route = DROP(k, route)
+    IF LEN(route) > 1 ANDALSO ABS(route[0][0] - pos[0]) + ABS(route[0][1] - pos[2]) < REACHED THEN route = DROP(1, route)
     RETURN route[0] + 0.0
 ENDFUNC
 
-' Turns towards (x, z) and walks when facing it; TRUE once within tol.
+' Turns towards (x, z), held out of the room's stops, and walks when facing
+' it; TRUE once within tol.
 FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, tol AS DOUBLE) AS INTEGER
     DIM pose AS MAP = view{"pose"}
-    DIM dx AS DOUBLE = x - pose{"pos"}[0]
-    DIM dz AS DOUBLE = z - pose{"pos"}[2]
+    DIM g AS ARRAY = OutOfStops(x, z)
+    DIM dx AS DOUBLE = g[0] - pose{"pos"}[0]
+    DIM dz AS DOUBLE = g[1] - pose{"pos"}[2]
     IF SQR(dx * dx + dz * dz) <= tol THEN RETURN TRUE
-    DIM wp AS ARRAY = Waypoint(x, z)
+    DIM wp AS ARRAY = Waypoint(g[0], g[1])
     DIM h AS DOUBLE = Heading(wp[0] - pose{"pos"}[0], wp[1] - pose{"pos"}[2])
     Look(h, WALK_PITCH)
     IF ABS(Wrap(h - pose{"yaw"})) < FACE_OK THEN out_keys = APPEND(out_keys, "W")
@@ -1283,13 +1347,36 @@ SUB Build()
             step_k = step_k + 1
             step_t = 0
         CASE "release"
+            ' the button stays down while the bot walks up to the run's last
+            ' cell: from afar one mouse step of tilt moves the aim by more
+            ' than a cell, and on a pile's edge the ray passes from the slope
+            ' to the floor behind it. A run whose end the aim does not find
+            ' in RELEASE_MAX frames is dropped with Escape and pressed afresh;
+            ' after RELEASE_TRIES the build gives up.
             DIM q AS ARRAY = CellPoint(st{"u"}, st{"v"})
-            AimAt(q[0], q[1])
-            IF AimedAt(st{"u"}, st{"v"}) THEN
-                step_k = step_k + 1
-                step_t = 0
-            ELSE
+            IF step_t = RELEASE_MAX + 1 THEN
                 out_left = TRUE
+                out_keys = APPEND(out_keys, "Escape")
+            ELSEIF step_t > RELEASE_MAX THEN
+                steps[step_k]{"tries"} = (st{"tries"} ?? 0) + 1
+                step_t = 0
+                IF steps[step_k]{"tries"} >= RELEASE_TRIES THEN
+                    note$ = "the belt run to " + STR$(st{"u"}) + "," + STR$(st{"v"}) + " was not laid"
+                    Mark("run given up " + STR$(step_k))
+                    done = TRUE
+                    step_k = LEN(steps)
+                ELSE
+                    Mark("run again " + STR$(step_k))
+                    step_k = step_k - 1
+                ENDIF
+            ELSE
+                DIM near_end AS INTEGER = Approach(q[0], q[1], 1.0, 4.0, BUILD_STAND)
+                IF AimedAt(st{"u"}, st{"v"}) THEN
+                    step_k = step_k + 1
+                    step_t = 0
+                ELSE
+                    out_left = TRUE
+                ENDIF
             ENDIF
         CASE "wait"
             IF step_t = 1 THEN

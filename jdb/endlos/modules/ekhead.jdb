@@ -10,7 +10,9 @@
 ' the view's loop holds it, then the lift of every drawn body (EKWALK.LIFT),
 ' which the eyes and the worker's shoulder take for the next frame. A
 ' kinematic walker stands in for PHYSICS: a capsule of WALKER metres that
-' machines and the depots' back walls stop (it slides along them) and that
+' machines, the depots' back walls and an indoor room's stops
+' (EKMODEL.ROOM_INFO, the boxes the view makes static bodies of) stop (it
+' slides along them) and that
 ' climbs onto the deck of a belt it touches and drops off its edge along
 ' the curves the view's figure takes, measured at walking speed (UP_Y,
 ' DOWN_Y, shares of the deck height; while it climbs it walks at SLOW_K of
@@ -81,6 +83,8 @@ DIM held_left AS INTEGER = 0
 DIM held_right AS INTEGER = 0
 DIM mouse_at AS ARRAY = [0, 0]
 DIM last AS MAP = {}
+DIM stops AS ARRAY = []
+DIM room_key$ AS STRING = ""
 
 FUNC Copy(v AS VARIANT) AS VARIANT
     RETURN JSON.PARSE(JSON.STRINGIFY$(v))
@@ -95,6 +99,20 @@ SUB StartTape()
     held_left = 0
     held_right = 0
     mouse_at = [0, 0]
+ENDSUB
+
+' The stops of the task's room as the view builds them, [x0, y0, z0, x1, y1,
+' z1] each; none outdoors. The room is built once per task and build area.
+SUB ReadRoom()
+    DIM key$ AS STRING = JSON.STRINGIFY$([task, EKBUILD.ORIGIN(), EKBUILD.SIZE()])
+    IF key$ = room_key$ ANDALSO (LEN(stops) = 0 ORELSE MAP.SIZE(EKMODEL.ROOM_INFO()) > 0) THEN EXITSUB
+    EKMODEL.SETUP(task)
+    stops = []
+    IF EKMODEL.SETTING$() = "indoor" THEN
+        DIM y AS MAP = EKMODEL.YARD(task, EKBUILD.ORIGIN(), EKBUILD.SIZE())
+        stops = EKMODEL.ROOM_INFO(){"stops"} ?? []
+    ENDIF
+    room_key$ = key$
 ENDSUB
 
 ' A device with nothing pressed.
@@ -272,7 +290,8 @@ FUNC DeckHeight(gap AS DOUBLE, y0 AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' A walker standing at (x, z) touches a cell of a machine or a depot's
-' back wall, the static boxes of the view; belts it steps over.
+' back wall or a stop of the room, the static boxes of the view; belts it
+' steps over.
 EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
     DIM org AS ARRAY = EKBUILD.ORIGIN()
     DIM size AS ARRAY = EKBUILD.SIZE()
@@ -292,6 +311,10 @@ EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
         DIM wz AS DOUBLE = d{"position"}[2]
         IF Touches(x, z, WALKER, wx - WALL_THICK / 2, wz - d{"size"}[2] / 2, wx + WALL_THICK / 2, wz + d{"size"}[2] / 2) THEN RETURN TRUE
     NEXT d
+    DIM b AS VARIANT
+    FOR EACH b IN stops
+        IF Touches(x, z, WALKER, b[0], b[2], b[3], b[5]) THEN RETURN TRUE
+    NEXT b
     RETURN FALSE
 ENDFUNC
 
@@ -365,6 +388,7 @@ EXPORT SUB INIT(t AS MAP, players AS INTEGER)
     n_players = MAX([players, 1])
     EKCMD.INIT(t, n_players)
     EKINPUT.INIT(t)
+    ReadRoom()
     StartTape()
     at_frame = 0
     PosesFromWorld()
@@ -517,6 +541,7 @@ EXPORT SUB RESTORE(s AS MAP)
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)
     EKINPUT.RESTORE(c{"input"})
+    ReadRoom()
     StartTape()
     at_frame = c{"frame"}
     poses = c{"poses"}
@@ -534,6 +559,7 @@ EXPORT SUB FROM_WORLD()
     task = EKCMD.TASK()
     n_players = EKCMD.PLAYERS()
     EKINPUT.INIT(task)
+    ReadRoom()
     StartTape()
     at_frame = EKCMD.STATUS(){"frame"}
     PosesFromWorld()
