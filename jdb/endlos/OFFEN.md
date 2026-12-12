@@ -56,3 +56,4 @@
 - A key press and release within one frame: solved in EKINPUT through ON "KEYDOWN" / "MOUSEDOWN" (TAPE calls them per event). Untested in a real window.
 - TAPE cannot carry gamepad state, so a recording with a pad does not replay (jdBasic ticket).
 - regrow conserves the field total, so clear-mode progress cannot drop under it; cleared cells get dirty again instead. Counting progress by clean cells is the option if that is wanted.
+- `tools/taskgen.jdb 56 - - gain=on` never ends (#1670); without `gain=on` the seed generates in 202 s. The other 59 of seeds 1-60 generate with `gain=on` and reach their aim.
