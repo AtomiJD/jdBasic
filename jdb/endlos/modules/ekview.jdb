@@ -44,9 +44,15 @@ DIM tiles AS ARRAY = []
 DIM surf_h AS ARRAY = []
 DIM ghost_slot AS ARRAY = []
 DIM surf_ncls AS ARRAY = []
-' EKFIELD.TINT per cell (empty: one hue) and the colour ratio it leans to
+' EKFIELD.TINT per cell (empty: one hue) and the colour ratios it leans to:
+' toward the minor material above 0.5, toward the main one below
 DIM surf_tint AS ARRAY = []
 DIM tint_ratio AS ARRAY = [1.0, 1.0, 1.0]
+DIM main_ratio AS ARRAY = [1.0, 1.0, 1.0]
+' per cell and channel, what the tint adds to the colour factor at full share
+DIM tint_r AS ARRAY = []
+DIM tint_g AS ARRAY = []
+DIM tint_b AS ARRAY = []
 DIM TINT_SHARE AS DOUBLE = 0.6
 ' cleaned ground stays wet for WET_S seconds and dries to the floor colour;
 ' per cell the clock time it was cleaned (-1: dirty or long dry), whether a
@@ -639,6 +645,18 @@ FUNC FieldTint(n AS INTEGER) AS ARRAY
     RETURN CLAMP(flat, 0, 1)
 ENDFUNC
 
+' The colour of the raw material with the largest share.
+FUNC MainColor(t AS MAP) AS ARRAY
+    DIM mats AS ARRAY = t{"materials"} ?? []
+    DIM most AS INTEGER = -1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(mats) - 1
+        IF (mats[k]{"share"} ?? 0) > 0 ANDALSO (most < 0 ORELSE mats[k]{"share"} > mats[most]{"share"}) THEN most = k
+    NEXT k
+    IF most < 0 THEN RETURN DIRT_COLOR(t)
+    RETURN mats[most]{"color"} + 0.0
+ENDFUNC
+
 ' The colour a tinted cell leans to: the raw material with the least share
 ' when several are mixed, else the main colour damp and darker.
 FUNC MinorColor(t AS MAP) AS ARRAY
@@ -818,6 +836,15 @@ SUB BuildSurface()
     DIM fine_m AS DOUBLE = IIF(under_roof, DETAIL_M * 1.6, DETAIL_M)
     surf_tint = FieldTint(n)
     tint_ratio = CLAMP(MinorColor(task) / (dirt_rgb + 0.001), 0.5, 1.6)
+    main_ratio = CLAMP(MainColor(task) / (dirt_rgb + 0.001), 0.5, 1.6)
+    IF LEN(surf_tint) > 0 THEN
+        DIM lean AS ARRAY = (surf_tint - 0.5) * 2
+        DIM to_minor AS ARRAY = (ABS(lean) + lean) / 2 * TINT_SHARE
+        DIM to_main AS ARRAY = (ABS(lean) - lean) / 2 * TINT_SHARE
+        tint_r = (tint_ratio[0] - 1) * to_minor + (main_ratio[0] - 1) * to_main
+        tint_g = (tint_ratio[1] - 1) * to_minor + (main_ratio[1] - 1) * to_main
+        tint_b = (tint_ratio[2] - 1) * to_minor + (main_ratio[2] - 1) * to_main
+    ENDIF
     DIM rel_m AS DOUBLE = IIF(under_roof, RELIEF_M * 0.45, RELIEF_M)
     ' the colour table: height level, edge or not, grain class
     DIM levels AS ARRAY = IOTA(LUT_LEVELS * 8, 0)
@@ -1009,10 +1036,10 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
         cb = IIF(sm > 0, (cb + dry_rgb[2]) / 2, cb)
     ENDIF
     IF LEN(surf_tint) > 0 THEN
-        DIM tk AS ARRAY = surf_tint[cells] * TINT_SHARE * IIF(hf > 0.0005, 1, IIF(sm > 0, 1, 0))
-        cr = CLAMP(cr * (1 + (tint_ratio[0] - 1) * tk), 0, 255)
-        cg = CLAMP(cg * (1 + (tint_ratio[1] - 1) * tk), 0, 255)
-        cb = CLAMP(cb * (1 + (tint_ratio[2] - 1) * tk), 0, 255)
+        DIM shown AS ARRAY = IIF(hf > 0.0005, 1, IIF(sm > 0, 1, 0))
+        cr = CLAMP(cr * (1 + tint_r[cells] * shown), 0, 255)
+        cg = CLAMP(cg * (1 + tint_g[cells] * shown), 0, 255)
+        cb = CLAMP(cb * (1 + tint_b[cells] * shown), 0, 255)
     ENDIF
     DIM at AS ARRAY = cleaned_at[cells]
     IF MAX(at) >= 0 THEN

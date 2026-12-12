@@ -4,6 +4,7 @@
 '
 '   EKMODEL.SETUP(t)                     palette from the task's look block
 '   DIM w AS MAP = EKMODEL.WORKER(parent, tool$, variant)   a skinned worker
+'   DIM c AS MAP = EKMODEL.WORKER_PALETTE(variant)          his colours by key
 '   DIM g AS INTEGER = EKMODEL.TOOL_GEOMETRY(tool$)        the tool alone
 '   DIM tp AS MAP = EKMODEL.PART_TEMPLATE(part, shape$)    machine arrays
 '   DIM m AS MAP = EKMODEL.MERGE(placements)                many templates in one
@@ -479,24 +480,32 @@ SUB WorkerSide(side AS DOUBLE, shirt AS ARRAY, skin AS ARRAY, trousers AS ARRAY,
     Tube([0.105 * side, 0.17, 0.0, 0.105 * side, 0.185, 0.0], [0.07, 0.07], Shade(boot, 0.8), 10, 1, [0, 0, 1], FALSE)
 ENDSUB
 
-SUB WorkerBody(variant AS INTEGER)
-    DIM shirt AS ARRAY = pal{"shirt"}
-    DIM vest AS ARRAY = pal{"vest"}
-    DIM trousers AS ARRAY = pal{"trousers"}
-    DIM helmet AS ARRAY = pal{"helmet"}
+' The worker's colours for a variant (a player number): skin, hair, helmet,
+' shirt, vest, trousers, glove, boot; every third player alike.
+EXPORT FUNC WORKER_PALETTE(variant AS INTEGER) AS MAP
+    DIM wp AS MAP = {"skin": pal{"skin"}, "hair": pal{"hair"}, "helmet": pal{"helmet"}, "shirt": pal{"shirt"}, "vest": pal{"vest"}, "trousers": pal{"trousers"}, "glove": pal{"glove"}, "boot": pal{"boot"}}
     IF variant MOD 3 = 1 THEN
-        vest = [148, 214, 60]
-        helmet = [246, 246, 240]
-        shirt = [176, 70, 60]
+        wp{"vest"} = [148, 214, 60]
+        wp{"helmet"} = [246, 246, 240]
+        wp{"shirt"} = [176, 70, 60]
     ELSEIF variant MOD 3 = 2 THEN
-        vest = [70, 200, 230]
-        helmet = [240, 90, 60]
-        shirt = [90, 90, 96]
+        wp{"vest"} = [70, 200, 230]
+        wp{"helmet"} = [240, 90, 60]
+        wp{"shirt"} = [90, 90, 96]
     ENDIF
-    DIM skin AS ARRAY = pal{"skin"}
-    DIM glove AS ARRAY = pal{"glove"}
-    DIM boot AS ARRAY = pal{"boot"}
-    DIM hair AS ARRAY = pal{"hair"}
+    RETURN wp
+ENDFUNC
+
+SUB WorkerBody(variant AS INTEGER)
+    DIM wp AS MAP = WORKER_PALETTE(variant)
+    DIM shirt AS ARRAY = wp{"shirt"}
+    DIM vest AS ARRAY = wp{"vest"}
+    DIM trousers AS ARRAY = wp{"trousers"}
+    DIM helmet AS ARRAY = wp{"helmet"}
+    DIM skin AS ARRAY = wp{"skin"}
+    DIM glove AS ARRAY = wp{"glove"}
+    DIM boot AS ARRAY = wp{"boot"}
+    DIM hair AS ARRAY = wp{"hair"}
     DIM silver AS ARRAY = [236, 240, 244]
 
     WorkerSide(-1, shirt, skin, trousers, glove, boot, vest)

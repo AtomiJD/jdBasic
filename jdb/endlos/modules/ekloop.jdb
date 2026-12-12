@@ -188,6 +188,11 @@ EXPORT SUB STEP_FRAME()
     FOR p = 0 TO n_players - 1
         DIM pl AS MAP = EKCMD.PLAYER(p)
         DIM cap AS DOUBLE = pl{"tool"}{"capacity"} ?? 1
+        IF p = 0 THEN
+            EKWALK.BUILDING(0, ui{"build_mode"} ?? FALSE)
+        ELSEIF p < n_local THEN
+            EKWALK.BUILDING(p, EKINPUT.UI(p){"build_mode"} ?? FALSE)
+        ENDIF
         EKWALK.ANIMATE(p, IIF(paused, 0, DT), use_flags[p] = 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
     NEXT p
     Lap(4)

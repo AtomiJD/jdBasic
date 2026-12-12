@@ -10,7 +10,17 @@
 '   DIM head AS ARRAY = EKWALK.TOOL_HEAD(p)   the tool's working end as drawn
 '   EKWALK.VIEW(p, view$, dt)             camera: "worker" or "tool"
 '   DIM ray AS MAP = EKWALK.EYE_RAY()     {"origin", "direction"} through the screen centre
+'   EKWALK.BUILDING(p, on)                player p is in build mode
+'   EKWALK.AUTHORED()                     TRUE when the bodies are the authored worker
 '
+' The worker is the authored one of assets/models/worker.glb (EKASSET) when
+' the file loads, else, or with the environment EK_WORKER=code or the
+' task's look.worker "code", the code worker of EKMODEL. On the authored
+' one the clips move legs, hips, spine, head and left arm, mixed by speed,
+' tool, load and build mode; the gaits run by the way walked (EKASSET.STRIDE)
+' so the feet do not slide. The right arm and the tool are the game's on
+' both, by the same IK; a short tool sends him to his knees, and in build
+' mode he puts the tool away.
 ' Yaw is in radians about +y; the player looks along [-SIN(yaw), 0, -COS(yaw)].
 ' Pitch is in radians, negative looks down.
 
@@ -19,6 +29,7 @@ IMPORT EKECON
 IMPORT EKTOOL
 IMPORT EKMODEL
 IMPORT EKVIEW
+IMPORT EKASSET
 
 DIM WALK_SPEED AS DOUBLE = 3.0
 DIM RUN_SPEED AS DOUBLE = 5.2
@@ -58,6 +69,25 @@ DIM rest_yaw AS ARRAY = []
 DIM rest_fill AS ARRAY = []
 ' how far each drawn body stands above its figure: the dirt under its feet
 DIM lifts AS ARRAY = []
+DIM WORKER_GLB$ AS STRING = "assets/models/worker.glb"
+DIM authored AS BOOLEAN = FALSE
+DIM worker_tp AS MAP = {}
+DIM building AS ARRAY = []
+' per player: the place in the gait cycle (0..1) and the shares of the clips
+' idle, walk, run, carry, work and build
+DIM gait_u AS ARRAY = []
+DIM mix_w AS ARRAY = []
+' 1 while the shares of player p have reached the state and stay
+DIM mix_still AS ARRAY = []
+DIM rest_build AS ARRAY = []
+DIM MIX_RATE AS DOUBLE = 8
+DIM LOADED_AT AS DOUBLE = 0.95
+' the share of walk speed from which the gaits carry the whole body
+DIM GAIT_FULL AS DOUBLE = 0.08
+' per gait clip: the left upper arm's forward swing in degrees at SWING_N
+' places of a cycle, its mean taken out
+DIM swings AS MAP = {}
+DIM SWING_N AS INTEGER = 32
 DIM SCRUB_M AS DOUBLE = 0.035
 ' how far the hips may go down for the tool to reach the ground
 DIM MAX_SINK AS DOUBLE = 0.3
@@ -111,7 +141,13 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     rest_yaw = ZEROS([n_players])
     rest_fill = ZEROS([n_players])
     lifts = ZEROS([n_players])
+    building = ZEROS([n_players])
+    gait_u = ZEROS([n_players])
+    mix_w = []
+    mix_still = ZEROS([n_players])
+    rest_build = ZEROS([n_players])
     clock = 0
+    authored = UseAuthored()
     ' the floor the figures stand on
     DIM floor_node AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
     DIM floor_body AS INTEGER = PHYSICS.BODY(floor_node, {"motion": "static", "size": [400, 1, 400]})
@@ -125,7 +161,8 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
         SCENE.ADD(node, body)
         nodes[p] = node
         bodies[p] = body
-        workers = APPEND(workers, EKMODEL.WORKER(body, TOOL_MODEL(p), p))
+        workers = APPEND(workers, NewWorker(body, p))
+        mix_w = APPEND(mix_w, [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
         IF p < local_count THEN figures[p] = PHYSICS.FIGURE(node, {"radius": 0.32, "height": 1.8})
         yaws[p] = pose{"yaw"} ?? 0
         pitches[p] = pose{"pitch"} ?? -0.3
@@ -139,6 +176,56 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     SCENE.ADD(world, first_arm)
     cam_view$ = ""
     esc_turn = 20
+ENDSUB
+
+' TRUE when the authored worker is wanted and its file loads.
+FUNC UseAuthored() AS BOOLEAN
+    IF UCASE$(GETENV$("EK_WORKER")) = "CODE" THEN RETURN FALSE
+    IF TYPEOF(task{"look"}) = "OBJECT" ANDALSO (task{"look"}{"worker"} ?? "") = "code" THEN RETURN FALSE
+    IF NOT FILE.EXISTS(WORKER_GLB$) THEN RETURN FALSE
+    TRY
+        worker_tp = EKASSET.LOAD_WORKER(WORKER_GLB$)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    IF MAP.SIZE(swings) = 0 THEN SampleSwings()
+    RETURN TRUE
+ENDFUNC
+
+' The left upper arm's swing of each gait clip, read from a worker that is
+' not in the world, so the right arm the game writes can swing against it.
+SUB SampleSwings()
+    DIM holder AS INTEGER = SCENE.CREATE("group", {})
+    DIM wt AS MAP = EKASSET.WORKER(holder, worker_tp, "broom", {})
+    DIM arm_l AS INTEGER = CINT(wt{"bones"}[4])
+    DIM c$ AS VARIANT
+    FOR EACH c$ IN ["walk", "run", "carry"]
+        DIM dur AS DOUBLE = worker_tp{"clips"}{c$}{"duration"}
+        DIM ang AS ARRAY = ZEROS([SWING_N])
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO SWING_N - 1
+            EKASSET.PLAY(wt, [{"clip": c$, "speed": 0, "offset": dur * k / SWING_N}])
+            DIM m AS ARRAY = SCENE.GET(arm_l, "matrix")
+            ang[k] = DEGREES(ATAN2(m[6], m[5]))
+        NEXT k
+        swings{c$} = ang - MEAN(ang)
+    NEXT c$
+ENDSUB
+
+' The worker of player p below body: authored or code.
+FUNC NewWorker(body AS INTEGER, p AS INTEGER) AS MAP
+    IF NOT authored THEN RETURN EKMODEL.WORKER(body, TOOL_MODEL(p), p)
+    DIM w AS MAP = EKASSET.WORKER(body, worker_tp, TOOL_MODEL(p), EKMODEL.WORKER_PALETTE(p))
+    EKASSET.ARM(w, "code")
+    RETURN w
+ENDFUNC
+
+EXPORT FUNC AUTHORED() AS BOOLEAN
+    RETURN authored
+ENDFUNC
+
+EXPORT SUB BUILDING(p AS INTEGER, on_now AS BOOLEAN)
+    building[p] = IIF(on_now, 1, 0)
 ENDSUB
 
 ' The tool model the player holds, by EKTOOL.MODEL.
@@ -232,7 +319,11 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     DIM w AS MAP = workers[p]
     DIM tool$ AS STRING = TOOL_MODEL(p)
     IF tool$ <> w{"tool"} THEN
-        EKMODEL.WORKER_TOOL(w, tool$)
+        IF authored THEN
+            EKASSET.WORKER_TOOL(w, tool$)
+        ELSE
+            EKMODEL.WORKER_TOOL(w, tool$)
+        ENDIF
         workers[p] = w
     ENDIF
     DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
@@ -255,7 +346,9 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     use_amt[p] = use_amt[p] + (IIF(using, 1.0, 0.0) - use_amt[p]) * CLAMP(dt * 12, 0, 1)
     IF using THEN use_t[p] = use_t[p] + dt
     DIM at_rest AS BOOLEAN = moved < 0.000001 ANDALSO amps[p] < 0.002 ANDALSO use_amt[p] < 0.002 ANDALSO NOT using
+    IF authored ANDALSO (mix_still[p] = 0 ORELSE rest_build[p] <> building[p]) THEN at_rest = FALSE
     IF at_rest ANDALSO rest_posed[p] = 1 ANDALSO rest_yaw[p] = yaws[p] ANDALSO rest_fill[p] = fill ANDALSO lifts[p] = lift_was THEN EXITSUB
+    rest_build[p] = building[p]
     rest_posed[p] = IIF(at_rest, 1, 0)
     rest_yaw[p] = yaws[p]
     rest_fill[p] = fill
@@ -268,6 +361,11 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     DIM still AS DOUBLE = 1 - CLAMP(amp, 0, 1)
     DIM work_k AS DOUBLE = use_amt[p]
     DIM rest_k AS DOUBLE = (1 - work_k) * still
+    ' building, the hand holds the tool off the ground
+    IF authored THEN
+        DIM up_k AS DOUBLE = CLAMP((0.7 - mix_w[p][5]) / 0.65, 0, 1)
+        rest_k = rest_k * up_k * up_k * (3 - 2 * up_k)
+    ENDIF
     DIM ground_k AS DOUBLE = work_k + rest_k
     DIM scrub AS DOUBLE = SIN(use_t[p] * 11)
     DIM breathe AS DOUBLE = SIN(clock * 2.1 + p) * (1 - ground_k)
@@ -278,16 +376,24 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     DIM drop AS DOUBLE = work_k * IIF(short_tool, 0.36, 0.1) + rest_k * IIF(short_tool, 0.2, 0.0)
     DIM lean AS DOUBLE = work_k * IIF(short_tool, 38, 20) + rest_k * IIF(short_tool, 20, 6) + amp * (5 + 9 * run_amt)
     DIM bob AS DOUBLE = (0.04 + 0.05 * run_amt) * amp * ABS(COS(ph)) - (0.015 + 0.04 * run_amt) * amp - drop
-    SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob, 0])
-    SCENE.SET(CINT(b[1]), "rotation", [0, (7 + 5 * run_amt) * amp * swing + 8 * work_k * scrub, 0])
-    SCENE.SET(CINT(b[2]), "rotation", [-lean, -(7 + 5 * run_amt) * amp * swing, 3 * work_k * scrub])
-    SCENE.SET(CINT(b[2]), "scale", [1 + 0.008 * breathe, 1 + 0.012 * breathe, 1 + 0.01 * breathe])
-    SCENE.SET(CINT(b[3]), "rotation", [lean * 0.45 - 18 * work_k - 2 * breathe, 0, 0])
+    IF authored THEN
+        PlayMix(p, w, tool$, dt, moved, amp, run_amt, work_k, fill)
+    ELSE
+        SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob, 0])
+        SCENE.SET(CINT(b[1]), "rotation", [0, (7 + 5 * run_amt) * amp * swing + 8 * work_k * scrub, 0])
+        SCENE.SET(CINT(b[2]), "rotation", [-lean, -(7 + 5 * run_amt) * amp * swing, 3 * work_k * scrub])
+        SCENE.SET(CINT(b[2]), "scale", [1 + 0.008 * breathe, 1 + 0.012 * breathe, 1 + 0.01 * breathe])
+        SCENE.SET(CINT(b[3]), "rotation", [lean * 0.45 - 18 * work_k - 2 * breathe, 0, 0])
+    ENDIF
     ' arms: arm_l 4, fore_l 5, hand_l 6, arm_r 7, fore_r 8, hand_r 9, tool 10;
     ' the left hand rests on the knee while the right one works
     DIM arm_swing AS DOUBLE = (26 + 16 * run_amt) * amp * swing
-    SCENE.SET(CINT(b[4]), "rotation", [arm_swing * (1 - ground_k) + (lean + 12) * ground_k + 2 * breathe, 0, -5 - 3 * amp])
-    SCENE.SET(CINT(b[5]), "rotation", [(14 + 50 * run_amt) * amp + 48 * ground_k, 0, 0])
+    IF authored THEN
+        arm_swing = ClipSwing(p)
+    ELSE
+        SCENE.SET(CINT(b[4]), "rotation", [arm_swing * (1 - ground_k) + (lean + 12) * ground_k + 2 * breathe, 0, -5 - 3 * amp])
+        SCENE.SET(CINT(b[5]), "rotation", [(14 + 50 * run_amt) * amp + 48 * ground_k, 0, 0])
+    ENDIF
     DIM q_arm AS ARRAY = QuatEuler(-arm_swing * 0.5 - 2 * breathe, 0, 5 + 2 * amp)
     DIM q_fore AS ARRAY = QuatEuler((18 + 50 * run_amt) * amp, 0, 0)
     DIM q_hand AS ARRAY = [0.0, 0.0, 0.0, 1.0]
@@ -325,28 +431,96 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
         q_hand = Nlerp(q_hand, ik{"hand"}, ground_k)
         q_tool = Nlerp(q_tool, [0.0, 0.0, 0.0, 1.0], ground_k)
     ENDIF
-    IF sink > 0 THEN SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob - sink, 0])
-    ' the legs bend so that the feet stay under the lowered hips
-    DIM bend AS ARRAY = LegBend(0.82 - drop - sink)
-    DIM thigh AS DOUBLE = (34 + 12 * run_amt) * amp * swing
-    DIM knee_l AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, COS(ph)]))
-    DIM knee_r AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, -COS(ph)]))
-    ' legs: thigh_l 11, shin_l 12, foot_l 13, thigh_r 14, shin_r 15, foot_r 16
-    DIM hip_l AS DOUBLE = thigh + bend[0]
-    DIM hip_r AS DOUBLE = -thigh + bend[0]
-    SCENE.SET(CINT(b[11]), "rotation", [hip_l, 0, -3 * work_k])
-    SCENE.SET(CINT(b[12]), "rotation", [-(knee_l + bend[1]), 0, 0])
-    SCENE.SET(CINT(b[13]), "rotation", [-hip_l + knee_l + bend[1], 0, 0])
-    SCENE.SET(CINT(b[14]), "rotation", [hip_r, 0, 3 * work_k])
-    SCENE.SET(CINT(b[15]), "rotation", [-(knee_r + bend[1]), 0, 0])
-    SCENE.SET(CINT(b[16]), "rotation", [-hip_r + knee_r + bend[1], 0, 0])
+    IF authored THEN
+        SCENE.SET(CINT(b[0]), "position", [0, -sink, 0])
+    ELSE
+        IF sink > 0 THEN SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob - sink, 0])
+        ' the legs bend so that the feet stay under the lowered hips
+        DIM bend AS ARRAY = LegBend(0.82 - drop - sink)
+        DIM thigh AS DOUBLE = (34 + 12 * run_amt) * amp * swing
+        DIM knee_l AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, COS(ph)]))
+        DIM knee_r AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, -COS(ph)]))
+        ' legs: thigh_l 11, shin_l 12, foot_l 13, thigh_r 14, shin_r 15, foot_r 16
+        DIM hip_l AS DOUBLE = thigh + bend[0]
+        DIM hip_r AS DOUBLE = -thigh + bend[0]
+        SCENE.SET(CINT(b[11]), "rotation", [hip_l, 0, -3 * work_k])
+        SCENE.SET(CINT(b[12]), "rotation", [-(knee_l + bend[1]), 0, 0])
+        SCENE.SET(CINT(b[13]), "rotation", [-hip_l + knee_l + bend[1], 0, 0])
+        SCENE.SET(CINT(b[14]), "rotation", [hip_r, 0, 3 * work_k])
+        SCENE.SET(CINT(b[15]), "rotation", [-(knee_r + bend[1]), 0, 0])
+        SCENE.SET(CINT(b[16]), "rotation", [-hip_r + knee_r + bend[1], 0, 0])
+    ENDIF
     SCENE.SET(CINT(b[7]), "quaternion", q_arm)
     SCENE.SET(CINT(b[8]), "quaternion", q_fore)
     SCENE.SET(CINT(b[9]), "quaternion", q_hand)
     SCENE.SET(CINT(b[10]), "quaternion", q_tool)
+    ' building, the tool is put away into the hand
+    IF authored THEN
+        DIM keep AS DOUBLE = CLAMP(1 - 2 * mix_w[p][5], 0, 1)
+        SCENE.SET(CINT(b[10]), "scale", [keep, keep, keep])
+    ENDIF
     DIM s AS DOUBLE = 0.45 + 0.75 * CLAMP(fill, 0, 1)
     SCENE.SET(CINT(b[17]), "scale", [s, 0.6 + 0.4 * s, 0.55 + 0.6 * s])
 ENDSUB
+
+' The clips of player p's authored worker for this frame: the shares
+' idle, walk, run, carry, work and build eased toward the state (the gait
+' by speed, carry instead of walk and run when the load is nearly full, the
+' tool's work clip while it is used or, with a short tool, while he stands
+' (he kneels by it), build in build mode), the gaits at the
+' place of the way walked, the work clip in time with the scrub of the arm,
+' idle and build with the scene clock.
+SUB PlayMix(p AS INTEGER, w AS MAP, tool$ AS STRING, dt AS DOUBLE, moved AS DOUBLE, amp AS DOUBLE, run_amt AS DOUBLE, work_k AS DOUBLE, fill AS DOUBLE)
+    DIM loaded AS BOOLEAN = fill >= LOADED_AT
+    DIM kneel AS DOUBLE = IIF(ToolLength(tool$) < 0.7, 1.0, 0.0)
+    ' a short tool keeps him low while he moves on with it
+    DIM gait AS DOUBLE = CLAMP(amp / GAIT_FULL, 0, 1) * (1 - 0.6 * work_k * kneel)
+    DIM want AS ARRAY = ZEROS([6])
+    IF loaded THEN
+        want[3] = gait
+    ELSE
+        want[1] = gait * (1 - run_amt)
+        want[2] = gait * run_amt
+    ENDIF
+    want[5] = (1 - gait) * (1 - work_k) * building[p]
+    want[4] = (1 - gait) * work_k + (1 - gait) * (1 - work_k) * (1 - building[p]) * kneel
+    want[0] = MAX([1 - SUM(want), 0])
+    DIM mw AS ARRAY = mix_w[p]
+    mw = mw + (want - mw) * CLAMP(dt * MIX_RATE, 0, 1)
+    mix_still[p] = IIF(MAX(ABS(want - mw)) < 0.002, 1, 0)
+    IF mix_still[p] = 1 THEN mw = want + 0
+    mix_w[p] = mw
+    DIM stride AS DOUBLE = IIF(loaded, EKASSET.STRIDE("carry"), EKASSET.STRIDE("walk") * (1 - run_amt) + EKASSET.STRIDE("run") * run_amt)
+    IF moved < 0.5 THEN gait_u[p] = gait_u[p] + moved / stride
+    gait_u[p] = gait_u[p] - FLOOR(gait_u[p])
+    DIM work$ AS STRING = IIF(tool$ = "vacuum", "vacuum", IIF(ToolLength(tool$) < 0.7, "scrub", "sweep"))
+    DIM names AS ARRAY = ["idle", "walk", "run", "carry", work$, "build"]
+    DIM clips AS MAP = worker_tp{"clips"}
+    DIM anims AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        IF mw[k] > 0.001 THEN
+            DIM c AS MAP = clips{names[k]}
+            DIM dur AS DOUBLE = c{"duration"}
+            IF k = 0 ORELSE k = 5 THEN
+                anims = APPEND(anims, [{"clip": c{"code"}, "weight": mw[k], "offset": p * 1.3}])
+            ELSE
+                DIM u AS DOUBLE = IIF(k = 4, use_t[p] * 11 / (2 * MATH.PI), gait_u[p])
+                anims = APPEND(anims, [{"clip": c{"code"}, "weight": mw[k], "speed": 0, "offset": (u - FLOOR(u)) * dur}])
+            ENDIF
+        ENDIF
+    NEXT k
+    SCENE.SET(CINT(w{"bones"}[0]), "position", [0, 0, 0])
+    SCENE.SET(CINT(w{"top"}), "animations", anims)
+ENDSUB
+
+' The forward swing of the left upper arm the gait clips of player p show
+' now, by their shares.
+FUNC ClipSwing(p AS INTEGER) AS DOUBLE
+    DIM mw AS ARRAY = mix_w[p]
+    DIM at AS INTEGER = INT(gait_u[p] * SWING_N) MOD SWING_N
+    RETURN mw[1] * swings{"walk"}[at] + mw[2] * swings{"run"}[at] + mw[3] * swings{"carry"}[at]
+ENDFUNC
 
 ' The right arm of the rig from the spine bone, as it stands now, to a
 ' tool whose working end is tool_len below the hand on goal: {"arm",
