@@ -6,6 +6,8 @@
 '   EKVIEW.UPDATE(dt, view)         follows the state; view: {"ui", "aim",
 '                                   "radius", "using", "focus" [x, y, z]}
 '   DIM aim AS MAP = EKVIEW.AIM(origin, direction)
+'   EKVIEW.GUIDES(wanted)           aim ring and reach arc shown (default) or
+'                                   hidden, for camera shots
 '
 ' The functions in the middle part build plain drawing data from state
 ' arrays (vertices, colours, rows of nine numbers) and touch no SCENE node,
@@ -144,6 +146,8 @@ DIM ring AS INTEGER = 0
 DIM reach_arc AS INTEGER = 0
 DIM arc_seen AS ARRAY = [0.0, 0.0, 0.0, 0.0]
 DIM ARC_POINTS AS INTEGER = 17
+' the aim ring and the reach arc are drawn (FALSE for camera shots)
+DIM guides_on AS INTEGER = TRUE
 DIM puff AS INTEGER = 0
 ' the tool's dust, kicked up and settling, in the colour of the dirt: one
 ' emitter of at most PUFF_RATE * PUFF_LIFE particles
@@ -171,6 +175,7 @@ ENDFUNC
 ' ---------------------------------------------------------------- build
 
 EXPORT SUB BUILD(t AS MAP)
+    guides_on = TRUE
     task = t
     clock = 0
     parts_geo = 0
@@ -246,7 +251,7 @@ EXPORT SUB BUILD(t AS MAP)
     reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([(ARC_POINTS + 4) * 3]), "mode": "strip", "strips": [ARC_POINTS, 2, 2], "widths": APPEND(ONES([ARC_POINTS]), [2, 2, 2, 2]), "color": [255, 250, 235], "width": 2.5, "opacity": 0.5, "depthtest": FALSE, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(world, reach_arc)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
-    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": PUFF_RATE, "life": PUFF_LIFE, "lifespread": 0.35, "radius": 0.06, "velocity": [0, 1.1, 0], "spread": 60, "speedspread": 0.6, "gravity": [0, -3.5, 0], "drag": 2.2, "wander": 0.05, "wanderspeed": 1.5, "size": 0.06, "sizeend": 0.2, "color": CLAMP(dirt_rgb * 0.9 + 28, 0, 255), "colorend": dirt_rgb * 0.55 + atm{"fog"} * 0.45, "opacity": 0.85, "opacityend": 0, "landing": TRUE, "floor": 0, "spin": 90, "spinspread": 1, "seed": 5, "visible": FALSE})
+    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": PUFF_RATE, "life": PUFF_LIFE, "lifespread": 0.35, "radius": 0.06, "velocity": [0, 1.4, 0], "spread": 60, "speedspread": 0.6, "gravity": [0, -1.2, 0], "drag": 2.2, "wander": 0.05, "wanderspeed": 1.5, "size": 0.1, "sizeend": 0.34, "color": CLAMP(dirt_rgb * 0.65 + 90, 0, 255), "colorend": CLAMP(dirt_rgb * 0.45 + atm{"fog"} * 0.45 + 30, 0, 255), "opacity": 1, "opacityend": 0, "landing": TRUE, "floor": 0, "spin": 90, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
     RefreshParts()
 ENDSUB
@@ -1248,6 +1253,8 @@ ENDFUNC
 
 EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     clock = clock + dt
+    ' the scene clock moves the dust with the world, still while paused
+    SCENE.TIME(clock)
     UpdateSurface()
     RefreshParts()
     UpdateMovers(dt)
@@ -1264,7 +1271,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     SCENE.SET(grid, "visible", building)
     ' the aim ring shows the reach of the tool on the ground
     DIM show_ring AS BOOLEAN = (aim{"hit"} ?? FALSE) ANDALSO NOT building
-    SCENE.SET(ring, "visible", show_ring)
+    SCENE.SET(ring, "visible", show_ring ANDALSO guides_on)
     IF show_ring THEN
         DIM r AS DOUBLE = view{"radius"} ?? 0.3
         DIM pulse AS DOUBLE = 1 + IIF(view{"using"} ?? FALSE, 0.08 * SIN(clock * 30), 0)
@@ -1279,7 +1286,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
         SCENE.SET(puff, "floor", contact[1])
     ENDIF
     UpdatePreview(building, ui, aim)
-    ReachArc(view, (ui{"view"} ?? "worker") = "worker" ANDALSO NOT building)
+    ReachArc(view, guides_on ANDALSO (ui{"view"} ?? "worker") = "worker" ANDALSO NOT building)
     ' the sun's shadow box follows the player
     DIM f AS ARRAY = view{"focus"} ?? [0, 0, 0]
     SCENE.SET(sun, "position", [f[0] + light_dir[0] * 40, light_dir[1] * 40, f[2] + light_dir[2] * 40])
@@ -1331,6 +1338,11 @@ SUB ReachArc(view AS MAP, shown AS BOOLEAN)
     ENDIF
     SCENE.SET(reach_arc, "positions", APPEND(FLATTEN(TRANSPOSE(STACK(0, xs, ys, zs))), cross))
     arc_seen = [f[0], f[2], yaw, r]
+ENDSUB
+
+' Shows or hides the aim ring and the reach arc; the dust stays.
+EXPORT SUB GUIDES(wanted AS INTEGER)
+    guides_on = wanted
 ENDSUB
 
 ' The worker's place, yaw and the radius the reach arc was last drawn at,
@@ -1431,6 +1443,19 @@ EXPORT FUNC BOX_ROOM(a AS ARRAY, b AS ARRAY) AS DOUBLE
     DIM t AS DOUBLE = BoxEntry(a, d)
     IF t >= 0 THEN near = MIN([near, t * size - 0.1])
     RETURN CLAMP(near / size, 0.15, 1)
+ENDFUNC
+
+' How far p lies from the nearest depot body (0 inside one, 99 with none).
+EXPORT FUNC BOX_GAP(p AS ARRAY) AS DOUBLE
+    DIM best AS DOUBLE = 99
+    DIM bx AS VARIANT
+    FOR EACH bx IN depot_boxes
+        DIM gx AS DOUBLE = MAX([bx[0] - p[0], 0, p[0] - bx[3]])
+        DIM gy AS DOUBLE = MAX([bx[1] - p[1], 0, p[1] - bx[4]])
+        DIM gz AS DOUBLE = MAX([bx[2] - p[2], 0, p[2] - bx[5]])
+        best = MIN([best, SQR(gx * gx + gy * gy + gz * gz)])
+    NEXT bx
+    RETURN best
 ENDFUNC
 
 ' TRUE when p lies in a depot body grown by BOX_MARGIN.

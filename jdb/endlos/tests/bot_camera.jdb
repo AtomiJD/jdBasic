@@ -29,8 +29,10 @@ DIM watched AS INTEGER = 0
 DIM cam_inside AS INTEGER = 0
 DIM head_out AS INTEGER = 0
 DIM aim_off AS INTEGER = 0
+DIM cam_tight AS INTEGER = 0
 
-' The camera of this frame: inside a depot body, the helmet above the top
+' The camera of this frame: inside a depot body or close to one while the
+' worker stands clear of them, the helmet above the top
 ' of the picture, the aim point outside it while the look is no steeper
 ' than the view may go.
 SUB Watch()
@@ -39,6 +41,7 @@ SUB Watch()
     FOR EACH bx IN EKVIEW.DEPOT_BOXES()
         IF c[0] > bx[0] ANDALSO c[0] < bx[3] ANDALSO c[1] > bx[1] ANDALSO c[1] < bx[4] ANDALSO c[2] > bx[2] ANDALSO c[2] < bx[5] THEN cam_inside = cam_inside + 1
     NEXT bx
+    IF EKVIEW.BOX_GAP(EKWALK.POSE(0){"pos"} + [0, 0.9, 0]) >= 0.8 ANDALSO EKVIEW.BOX_GAP(c) < 0.2 THEN cam_tight = cam_tight + 1
     DIM top AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
     IF top[2] ANDALSO top[1] > 1 THEN head_out = head_out + 1
     DIM a AS MAP = EKLOOP.HUD_STATE(){"aim"}
@@ -119,6 +122,7 @@ SUB RoundDepots(task$ AS STRING)
     cam_inside = 0
     head_out = 0
     aim_off = 0
+    cam_tight = 0
     DIM d AS VARIANT
     FOR EACH d IN EKLOOP.TASK(){"depots"}
         DIM ox AS DOUBLE = d{"size"}[0] / 2 + 1.4
@@ -153,6 +157,7 @@ SUB RoundDepots(task$ AS STRING)
     NEXT d
     TESTKIT.ISTRUE(watched > 300, task$ + ": camera watched on " + STR$(watched) + " frames round the depots")
     TESTKIT.EQ(cam_inside, 0, task$ + ": the camera is never inside a depot body")
+    TESTKIT.EQ(cam_tight, 0, task$ + ": with the worker clear of the depots the camera keeps 0.2 m from their bodies")
     TESTKIT.EQ(head_out, 0, task$ + ": the helmet stays in the picture, also looking down")
     TESTKIT.EQ(aim_off, 0, task$ + ": the crosshair point lies in the picture unless the look is steeper than the view")
     DIM dummy AS INTEGER = TAPE.STOP()
@@ -407,6 +412,19 @@ SUB ToolOnGround(model$ AS STRING)
     IF model$ = "broom" THEN
         DIM eff AS MAP = EKVIEW.EFFECTS()
         TESTKIT.ISTRUE(eff{"cap"} <= 40, "the dust holds at most " + STR$(eff{"cap"}) + " particles")
+        TESTKIT.ISTRUE(shot_stats{"particles"} >= 10, "the dust is a cloud, not a speck (" + STR$(shot_stats{"particles"}) + " particles)")
+        DIM clock0 AS DOUBLE = SCENE.TIME()
+        Frames(3)
+        TESTKIT.ISTRUE(ABS(SCENE.TIME() - clock0 - 3 / 60) < 0.001, "the scene clock moves with the world (" + STR$(ROUND(SCENE.TIME() - clock0, 4)) + " s over 3 frames)")
+        EKVIEW.GUIDES(FALSE)
+        Frames(1)
+        TESTKIT.ISTRUE(NOT EKVIEW.REACH_ARC(){"visible"} ANDALSO EKVIEW.EFFECTS(){"puff"}, "guides off: no reach arc, the dust stays")
+        EKVIEW.GUIDES(TRUE)
+        Frames(1)
+        TESTKIT.ISTRUE(EKVIEW.REACH_ARC(){"visible"}, "guides on: the reach arc is back")
+        DIM bx0 AS ARRAY = EKVIEW.DEPOT_BOXES()[0]
+        DIM mid_box AS ARRAY = [(bx0[0] + bx0[3]) / 2, (bx0[1] + bx0[4]) / 2, (bx0[2] + bx0[5]) / 2]
+        TESTKIT.ISTRUE(EKVIEW.BOX_GAP(mid_box) = 0 ANDALSO ABS(EKVIEW.BOX_GAP([mid_box[0], mid_box[1], bx0[5] + 1]) - 1) < 0.000001, "BOX_GAP: 0 inside a depot body, 1 m a metre beside it")
         TAPE.BUTTON(1, FALSE)
         Frames(2)
         DIM idle_stats AS MAP = EKLOOP.SHOOT(REPLACE$(TOOL_SHOT$, ".png", "_rest.png"), 960, 540)

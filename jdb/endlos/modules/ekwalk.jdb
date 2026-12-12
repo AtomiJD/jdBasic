@@ -66,6 +66,7 @@ DIM cam_look AS ARRAY = [0, 1, 0]
 DIM aim_look AS ARRAY = [0, 1, 0]
 DIM HALF_FOV AS DOUBLE = 27.5
 DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
+DIM CAM_CLEAR AS DOUBLE = 0.25
 DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
@@ -441,6 +442,17 @@ FUNC LegBend(reach_y AS DOUBLE) AS ARRAY
     RETURN [hip, knee]
 ENDFUNC
 
+' p pulled along the line from pivot until it keeps CAM_CLEAR from every
+' depot body; p as it is when the pivot itself stands closer.
+FUNC Clear(pivot AS ARRAY, p AS ARRAY) AS ARRAY
+    IF EKVIEW.BOX_GAP(pivot) < CAM_CLEAR ORELSE EKVIEW.BOX_GAP(p) >= CAM_CLEAR THEN RETURN p
+    DIM t AS DOUBLE = 1
+    DO WHILE t > 0.25 ANDALSO EKVIEW.BOX_GAP(pivot + (p - pivot) * t) < CAM_CLEAR
+        t = t - 0.075
+    LOOP
+    RETURN pivot + (p - pivot) * t
+ENDFUNC
+
 ' The camera of player p: behind and over the shoulder of the worker, or at
 ' the eyes with only the tool in the picture.
 EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
@@ -533,12 +545,24 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     ENDIF
     IF room < 1 THEN want = pivot + (want - pivot) * room
     IF want[1] < 0.6 THEN want[1] = 0.6
+    want = Clear(pivot, want)
     DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
     DIM share AS DOUBLE = 1 - EXP(-dt * 9)
     IF snap THEN share = 1
-    cam_pos = cam_pos + (want - cam_pos) * share
+    ' round the head, not through it: bearing, distance and height ease apart
+    DIM off_now AS ARRAY = cam_pos - head
+    DIM off_want AS ARRAY = want - head
+    DIM bear AS DOUBLE = ATAN2(off_now[0], off_now[2])
+    DIM turn AS DOUBLE = ATAN2(off_want[0], off_want[2]) - bear
+    IF turn > MATH.PI THEN turn = turn - 2 * MATH.PI
+    IF turn < -MATH.PI THEN turn = turn + 2 * MATH.PI
+    DIM reach_now AS DOUBLE = SQR(off_now[0] * off_now[0] + off_now[2] * off_now[2])
+    DIM reach_h AS DOUBLE = reach_now + (SQR(off_want[0] * off_want[0] + off_want[2] * off_want[2]) - reach_now) * share
+    bear = bear + turn * share
+    cam_pos = head + [SIN(bear) * reach_h, off_now[1] + (off_want[1] - off_now[1]) * share, COS(bear) * reach_h]
     ' a camera that would pass through a depot on its way cuts to the new place
     IF EKVIEW.BOX_ROOM(pivot, cam_pos) < 1 THEN cam_pos = want + 0
+    cam_pos = Clear(pivot, cam_pos)
     cam_look = cam_look + (aim_at - cam_look) * share
     aim_look = cam_look + 0
     ' the picture looks down no steeper than VIEW_PITCH_MIN and keeps
