@@ -68,6 +68,7 @@ DIM ROUTE_SIDE AS DOUBLE = 0.4
 DIM SETTLE AS INTEGER = 12
 DIM AIM_GAIN AS DOUBLE = 0.6
 DIM BIAS_MAX AS DOUBLE = 1.0
+DIM MISS_TILT AS DOUBLE = 0.02
 DIM MOUSE_HOME AS ARRAY = [960, 540]
 DIM MOUSE_SPAN AS ARRAY = [800, 400]
 DIM STALL AS INTEGER = 300
@@ -452,7 +453,8 @@ ENDSUB
 ' It takes up what the eye model leaves out: a camera behind the worker,
 ' the height of the dirt. A point hit behind the player, as the camera
 ' behind the worker sees it when looking down steeply, counts as a point
-' close in front.
+' close in front. An aim that meets no ground (past the edge of the grid)
+' tilts down by MISS_TILT until it does.
 SUB AimAt(x AS DOUBLE, z AS DOUBLE)
     DIM pose AS MAP = view{"pose"}
     DIM pos AS ARRAY = pose{"pos"}
@@ -484,6 +486,9 @@ SUB AimAt(x AS DOUBLE, z AS DOUBLE)
             aim_bias = [CLAMP(aim_bias[0] + miss_yaw * AIM_GAIN, -BIAS_MAX, BIAS_MAX), CLAMP(aim_bias[1] + miss_pitch * AIM_GAIN, -BIAS_MAX, BIAS_MAX)]
             aim_still = 0
         ENDIF
+    ELSEIF aim_still >= SETTLE ANDALSO aim_bias[1] > -BIAS_MAX THEN
+        aim_bias = [aim_bias[0], MAX([aim_bias[1] - MISS_TILT, -BIAS_MAX])]
+        aim_still = 0
     ENDIF
     Look(yaw0 + aim_bias[0], pitch0 + aim_bias[1])
 ENDSUB

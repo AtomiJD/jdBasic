@@ -20,6 +20,9 @@
 '             spreader places at the rate of chute and spreader
 '   two       two bots steer two players in one world: the same session
 '             twice gives the same world and log, the log replays to it
+'   heights   on gen-yard-13's piles the eye ray meets the dirt surface
+'             (EKFIELD.HEIGHT_AT), not the floor, and the bot's closed aim
+'             lands on its cells
 '   worker    looking down in the worker view, the tool aims where the ray
 '             from the shoulder meets the ground, within EKTOOL.REACH
 '   reach     the toothbrush reaches 0.75 m from the feet (the view's arm):
@@ -50,6 +53,9 @@ DIM SAVE$ AS STRING = "tests/out/bot_half.json"
 DIM LOOP$ AS STRING = "tests/out/bot_half_loop.json"
 DIM LIMIT AS INTEGER = 20000
 DIM IDLE AS INTEGER = 600
+DIM YARD$ AS STRING = "tasks/gen/gen-yard-13.json"
+DIM PILE_I AS INTEGER = 31
+DIM PILE_J AS INTEGER = 38
 
 DIM mini AS MAP = EKSCRIPT.TASK(MINI$)
 DIM frames_of AS MAP = {}
@@ -493,6 +499,43 @@ TESTKIT.EQ(idle_cmds, 0, "no input, no command")
 TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself: " + STR$(prog0) + " -> " + STR$(EKFIELD.PROGRESS()))
 TESTKIT.NEAR(SUM(got_w), spread * fill_window / 60, spread * fill_window / 60 * 0.05, "placed at the rate of chute and spreader")
 TESTKIT.NEAR(gain_w, SUM(got_w * EKECON.VALUES()), 0.000001, "and paid for at the values")
+
+' ------------------------------------------------------------ raised dirt
+TESTKIT.SUITE("the aim on raised dirt: gen-yard-13, a pile 0.57 m high")
+EKHEAD.INIT(EKSCRIPT.TASK(YARD$), 1)
+DIM pile AS ARRAY = EKFIELD.CELL_CENTER(PILE_I, PILE_J)
+DIM pile_h AS DOUBLE = EKFIELD.HEIGHT_AT(pile[0], pile[1])
+TESTKIT.ISTRUE(pile_h > 0.5, "the pile stands " + STR$(pile_h) + " m high")
+DIM pile_snap AS MAP = EKHEAD.SNAPSHOT()
+DIM pile_pitch AS DOUBLE = -ATAN(1.6 / 0.6)
+pile_snap{"poses"}[0]{"pos"} = [pile[0] + 0.6, 0.0, pile[1]]
+pile_snap{"poses"}[0]{"yaw"} = MATH.PI / 2
+pile_snap{"poses"}[0]{"pitch"} = pile_pitch
+EKHEAD.RESTORE(pile_snap)
+EKHEAD.FEED({})
+EKHEAD.PLAY()
+DIM pile_aim AS MAP = EKHEAD.AIM(0)
+DIM pile_ahead AS DOUBLE = pile[0] + 0.6 - pile_aim{"x"}
+DIM ray_y AS DOUBLE = 1.6 + TAN(pile_pitch) * pile_ahead
+TESTKIT.ISTRUE(pile_ahead < 0.45, "the eye ray that meets the floor 0.6 m ahead meets the pile sooner: " + STR$(pile_ahead) + " m")
+TESTKIT.NEAR(ray_y, EKFIELD.HEIGHT_AT(pile_aim{"x"}, pile_aim{"z"}), 0.03, "on its surface: the ray is " + STR$(ray_y) + " m high there")
+TESTKIT.NEAR(pile_aim{"y"}, ray_y, 0.03, "and the aim carries that height")
+EKBOT.PLAN("sweep", {"start": PILE_J / 48})
+DIM on_cell AS INTEGER = 0
+DIM aimed AS INTEGER = 0
+DIM pile_load0 AS DOUBLE = Carried()
+FOR k = 1 TO 1800
+    act = Play()
+    DIM pn$ AS STRING = EKBOT.STATUS(){"note"}
+    IF ENDSWITH(pn$, " aimed") ANDALSO EKHEAD.AIM(0){"hit"} THEN
+        DIM pc AS ARRAY = SPLIT(MID$(pn$, 5, LEN(pn$) - 11), ",")
+        DIM tc AS ARRAY = EKFIELD.CELL_CENTER(VAL(pc[0]), VAL(pc[1]))
+        aimed = aimed + 1
+        IF SQR((EKHEAD.AIM(0){"x"} - tc[0]) ^ 2 + (EKHEAD.AIM(0){"z"} - tc[1]) ^ 2) <= EKCMD.PLAYER(0){"tool"}{"radius"} THEN on_cell = on_cell + 1
+    ENDIF
+NEXT k
+TESTKIT.ISTRUE(aimed > 600 ANDALSO on_cell >= aimed * 0.8, "the bot's closed aim lands within the tool's radius of its cell on the piles: " + STR$(on_cell) + " of " + STR$(aimed) + " frames")
+TESTKIT.ISTRUE(Carried() + SUM(EKECON.STATS(){"delivered"}) > pile_load0 + 20, "and sweeps: " + STR$(Carried() + SUM(EKECON.STATS(){"delivered"})) + " units in 30 s")
 
 ' -------------------------------------------------------------- worker ray
 TESTKIT.SUITE("the worker ray: the tool aim of the worker view looking down")

@@ -10,7 +10,8 @@
 ' the view's loop holds it. A kinematic walker stands in for PHYSICS: a
 ' capsule of WALKER metres that machines and the depots' back walls stop
 ' (it slides along them) and that steps over belts, as in the view; the
-' dirt surface under the eye ray stands in for SCENE.PICK.
+' dirt surface (EKFIELD.HEIGHT_AT) under the eye ray stands in for
+' SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
 '   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
@@ -29,7 +30,7 @@
 ' player's position.
 
 EXPORT MODULE EKHEAD
-IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL
+IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL, EKFIELD
 
 DIM DT AS DOUBLE = 1 / 60
 DIM WALK_SPEED AS DOUBLE = 3.0
@@ -43,7 +44,7 @@ DIM BUTTON_USE AS INTEGER = 1
 DIM BUTTON_LOOK AS INTEGER = 3
 DIM WALKER AS DOUBLE = 0.32
 DIM WALL_THICK AS DOUBLE = 0.4
-DIM SURFACE_STEPS AS INTEGER = 3
+DIM SURFACE_PASSES AS INTEGER = 2
 DIM WORKER_NEAR AS DOUBLE = 0.3
 DIM WORKER_LEVEL AS DOUBLE = -0.05
 
@@ -91,14 +92,10 @@ EXPORT FUNC DEPOT_AT$(x AS DOUBLE, z AS DOUBLE)
     RETURN EKCMD.ZONE_AT(x, z)
 ENDFUNC
 
-' The height of the drawn dirt over (x, z), as the view draws it.
-FUNC SurfaceY(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
-    RETURN 0.0
-ENDFUNC
-
 ' The ground point ahead of a pose: where the ray from high metres over the
-' feet, along yaw and pitch, meets the dirt surface (from the flat floor,
-' SURFACE_STEPS refinements). With high = EYE it is the middle of the screen.
+' feet, along yaw and pitch, meets the dirt surface EKFIELD.HEIGHT_AT, found
+' as EKVIEW.AIM finds it: the floor, then SURFACE_PASSES times the height
+' found at the last point. With high = EYE it is the middle of the screen.
 FUNC GroundAim(pose AS MAP, high AS DOUBLE) AS MAP
     DIM pos AS ARRAY = pose{"pos"}
     DIM yaw AS DOUBLE = pose{"yaw"}
@@ -109,14 +106,14 @@ FUNC GroundAim(pose AS MAP, high AS DOUBLE) AS MAP
     DIM x AS DOUBLE = 0.0
     DIM z AS DOUBLE = 0.0
     DIM k AS INTEGER
-    FOR k = 0 TO SURFACE_STEPS
+    FOR k = 0 TO SURFACE_PASSES
+        IF k > 0 THEN ground = EKFIELD.HEIGHT_AT(x, z)
         DIM reach AS DOUBLE = MAX([0.0, pos[1] + high - ground]) / -dy * COS(pitch)
         x = pos[0] - SIN(yaw) * reach
         z = pos[2] - COS(yaw) * reach
-        ground = SurfaceY(x, z)
     NEXT k
     DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
-    RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "u": cell[0], "v": cell[1]}
+    RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "y": ground, "u": cell[0], "v": cell[1]}
 ENDFUNC
 
 ' The tool aim of the worker view (EKLOOP's WorkerAim): the camera's point
@@ -155,7 +152,7 @@ FUNC AimOf(p AS INTEGER) AS MAP
     DIM x AS DOUBLE = pos[0] + dx * reach / d
     DIM z AS DOUBLE = pos[2] + dz * reach / d
     DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
-    RETURN {"hit": TRUE, "x": x, "z": z, "u": cell[0], "v": cell[1]}
+    RETURN {"hit": TRUE, "x": x, "z": z, "y": EKFIELD.HEIGHT_AT(x, z), "u": cell[0], "v": cell[1]}
 ENDFUNC
 
 ' TRUE when a machine covers cell (u, v), FALSE for a belt and for no
