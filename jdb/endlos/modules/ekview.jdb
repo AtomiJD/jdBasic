@@ -11,6 +11,10 @@
 '                                   hidden, for camera shots
 '   DIM p AS ARRAY = EKVIEW.KEEP_IN(p)   a camera place held inside the room
 '                                   and under its roof (indoors only)
+'   DIM s AS ARRAY = EKVIEW.SHAFT_SPOTS()   where the shafts of sun meet the
+'                                   floor (indoors only)
+'   EKVIEW.SHAFTS_FOR(p)            the shafts as a camera at p sees them, for a
+'                                   picture from another camera than the eye
 '
 ' The functions in the middle part build plain drawing data from state
 ' arrays (vertices, colours, rows of nine numbers) and touch no SCENE node,
@@ -40,6 +44,10 @@ DIM tiles AS ARRAY = []
 DIM surf_h AS ARRAY = []
 DIM ghost_slot AS ARRAY = []
 DIM surf_ncls AS ARRAY = []
+' EKFIELD.TINT per cell (empty: one hue) and the colour ratio it leans to
+DIM surf_tint AS ARRAY = []
+DIM tint_ratio AS ARRAY = [1.0, 1.0, 1.0]
+DIM TINT_SHARE AS DOUBLE = 0.6
 ' cleaned ground stays wet for WET_S seconds and dries to the floor colour;
 ' per cell the clock time it was cleaned (-1: dirty or long dry), whether a
 ' smear of dirt is drawn on it next to the dirt (smear_k picks the cells by a
@@ -170,6 +178,9 @@ DIM atm AS MAP = {}
 ' of dust that sink through them in one points node
 DIM room AS MAP = {}
 DIM shafts AS INTEGER = 0
+DIM shaft_mat AS INTEGER = 0
+DIM shaft_axes AS ARRAY = []
+DIM shaft_fade AS DOUBLE = 1
 DIM motes AS INTEGER = 0
 DIM MOTES_N AS INTEGER = 480
 DIM MAX_LAMP_LIGHTS AS INTEGER = 6
@@ -213,7 +224,7 @@ EXPORT SUB BUILD(t AS MAP)
     light_dir = LightDir(SUN_DIR)
     DIM fogc AS ARRAY = atm{"fog"}
     world = SCENE.CREATE("scene", {"background": atm{"sky"}, "fog": "linear", "fogcolor": fogc, "fognear": atm{"fog_near"}, "fogfar": atm{"fog_far"}})
-    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": atm{"tonemap"} ?? "", "exposure": atm{"exposure"} ?? 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
+    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": atm{"tonemap"} ?? "", "exposure": atm{"exposure"} ?? 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": atm{"bloomthreshold"} ?? 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
     SCENE.ADD(world, eye)
     SCENE.SET(eye, "lookat", [0, 0, 0])
 
@@ -355,6 +366,8 @@ SUB Indoor(rm AS MAP, basic_vc AS INTEGER)
         SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 168, 92], "intensity": 2.2, "distance": 5, "decay": 1.5, "position": sp}))
     NEXT sp
     shaft_p = []
+    shaft_axes = []
+    shaft_fade = 1
     shaft_c = []
     shaft_i = []
     DIM dl AS ARRAY = [-light_dir[0], -light_dir[1], -light_dir[2]]
@@ -383,6 +396,9 @@ SUB Indoor(rm AS MAP, basic_vc AS INTEGER)
                 DIM cj AS ARRAY = TAKE(3, DROP(j * 3, c))
                 bot = APPEND(bot, cj + dl * ((cj[1] - 0.05) / -dl[1]))
             NEXT j
+            DIM c_mid AS ARRAY = (TAKE(3, c) + TAKE(3, DROP(3, c)) + TAKE(3, DROP(6, c)) + DROP(9, c)) / 4
+            DIM b_mid AS ARRAY = (TAKE(3, bot) + TAKE(3, DROP(3, bot)) + TAKE(3, DROP(6, bot)) + TAKE(3, DROP(9, bot))) / 4
+            shaft_axes = APPEND(shaft_axes, [APPEND(c_mid, b_mid)])
             DIM top_rgb AS ARRAY = [62, 50, 32]
             DIM low_rgb AS ARRAY = [14, 11, 7]
             FOR j = 0 TO 3
@@ -415,7 +431,8 @@ SUB Indoor(rm AS MAP, basic_vc AS INTEGER)
     NEXT gq
     IF LEN(shaft_p) > 0 THEN
         DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": shaft_p, "colors": shaft_c, "indices": shaft_i})
-        shafts = SCENE.CREATE("mesh", {"name": "shafts", "geometry": geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "side": "both", "blending": "additive"}), "frustumculled": FALSE})
+        shaft_mat = SCENE.CREATE("basic", {"color": [255, 255, 255], "side": "both", "blending": "additive", "transparent": TRUE, "opacity": 1})
+        shafts = SCENE.CREATE("mesh", {"name": "shafts", "geometry": geo, "material": shaft_mat, "frustumculled": FALSE})
         SCENE.ADD(world, shafts)
     ENDIF
     DIM n AS INTEGER = LEN(bx)
@@ -444,6 +461,37 @@ SUB ShaftQuad(a AS ARRAY, b AS ARRAY, c AS ARRAY, d AS ARRAY, ca AS ARRAY, cb AS
     shaft_i = APPEND(shaft_i, [v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3])
 ENDSUB
 
+' The shafts grow fainter as the camera comes into one, so a camera inside
+' the light does not see the whole room through every face of it.
+SUB FadeShafts()
+    IF shafts = 0 THEN EXITSUB
+    DIM want AS DOUBLE = ShaftFade(SCENE.GET(eye, "position"))
+    IF ABS(want - shaft_fade) < 0.01 THEN EXITSUB
+    shaft_fade = shaft_fade + (want - shaft_fade) * 0.25
+    SCENE.SET(shaft_mat, "color", [255, 255, 255] * shaft_fade)
+ENDSUB
+
+' The shafts at once as a camera at cp sees them, for a picture from a
+' camera other than the eye.
+EXPORT SUB SHAFTS_FOR(cp AS ARRAY)
+    IF shafts = 0 THEN EXITSUB
+    shaft_fade = ShaftFade(cp)
+    SCENE.SET(shaft_mat, "color", [255, 255, 255] * shaft_fade)
+ENDSUB
+
+' How strong the shafts show to a camera at cp.
+FUNC ShaftFade(cp AS ARRAY) AS DOUBLE
+    DIM near_d AS DOUBLE = 99
+    DIM ax AS VARIANT
+    FOR EACH ax IN shaft_axes
+        DIM a AS ARRAY = TAKE(3, ax)
+        DIM ab AS ARRAY = DROP(3, ax) - a
+        DIM t AS DOUBLE = CLAMP(DOT(cp - a, ab) / MAX([DOT(ab, ab), 0.000001]), 0, 1)
+        near_d = MIN([near_d, DISTANCE(cp, a + ab * t)])
+    NEXT ax
+    RETURN CLAMP((near_d - 1.2) / 2.0, 0.08, 1)
+ENDFUNC
+
 ' The dust in the shafts at the scene clock: each speck sinks along its
 ' shaft and starts again at the top, swaying a little, largest midway.
 SUB MoveMotes()
@@ -456,6 +504,17 @@ SUB MoveMotes()
     SCENE.SET(motes, "positions", FLATTEN(STACK(1, x, y, z)))
     SCENE.SET(motes, "sizes", 0.2 + SIN(s * MATH.PI))
 ENDSUB
+
+
+' Where each shaft of sun meets the floor, [x, y, z] each; none outdoors.
+EXPORT FUNC SHAFT_SPOTS() AS ARRAY
+    DIM spots AS ARRAY = []
+    DIM ax AS VARIANT
+    FOR EACH ax IN shaft_axes
+        spots = APPEND(spots, [DROP(3, ax)])
+    NEXT ax
+    RETURN spots
+ENDFUNC
 
 ' The height of the room's roof over x, z; 1000 outdoors.
 EXPORT FUNC ROOF_Y(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
@@ -563,6 +622,38 @@ EXPORT FUNC DARKER_SHARE(dirt AS ARRAY, floor_c AS ARRAY) AS DOUBLE
     DIM ld AS DOUBLE = 0.3 * dirt[0] + 0.59 * dirt[1] + 0.11 * dirt[2]
     DIM lf AS DOUBLE = 0.3 * floor_c[0] + 0.59 * floor_c[1] + 0.11 * floor_c[2]
     RETURN CLAMP((lf - ld) / 64, 0, 1)
+ENDFUNC
+
+' EKFIELD.TINT() flattened to one 0..1 value per cell; empty while the
+' field has none or its size does not match.
+FUNC FieldTint(n AS INTEGER) AS ARRAY
+    DIM tv AS VARIANT = NONE
+    TRY
+        tv = EVAL("EKFIELD.TINT()")
+    CATCH
+        RETURN []
+    ENDTRY
+    IF NOT ISARR(tv) THEN RETURN []
+    DIM flat AS ARRAY = FLATTEN(tv) + 0.0
+    IF LEN(flat) <> n THEN RETURN []
+    RETURN CLAMP(flat, 0, 1)
+ENDFUNC
+
+' The colour a tinted cell leans to: the raw material with the least share
+' when several are mixed, else the main colour damp and darker.
+FUNC MinorColor(t AS MAP) AS ARRAY
+    DIM mats AS ARRAY = t{"materials"} ?? []
+    DIM least AS INTEGER = -1
+    DIM n_raw AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(mats) - 1
+        IF (mats[k]{"share"} ?? 0) > 0 THEN
+            n_raw = n_raw + 1
+            IF least < 0 ORELSE mats[k]{"share"} < mats[least]{"share"} THEN least = k
+        ENDIF
+    NEXT k
+    IF n_raw < 2 THEN RETURN DIRT_COLOR(t) * [0.72, 0.7, 0.68]
+    RETURN mats[least]{"color"} + 0.0
 ENDFUNC
 
 ' The colour of the dirt: the raw materials mixed by their shares.
@@ -720,12 +811,18 @@ SUB BuildSurface()
     DIM drift AS ARRAY = 0.5 + 0.3 * SIN(fi * 0.21 + fj * 0.13) * SIN(fj * 0.17 - fi * 0.08)
     DIM grain AS ARRAY = SIN(fi * 12.9898 + fj * 78.233) * 43758.5453
     grain = grain - FLOOR(grain)
-    surf_ncls = CLAMP(INT((drift * 0.6 + grain * 0.4) * 4), 0, 3)
+    DIM under_roof AS BOOLEAN = EKMODEL.SETTING$() = "indoor"
+    ' under a roof the grain is finer: more of each class comes from the cell itself
+    DIM own AS DOUBLE = IIF(under_roof, 0.7, 0.4)
+    surf_ncls = CLAMP(INT((drift * (1 - own) + grain * own) * 4), 0, 3)
+    DIM fine_m AS DOUBLE = IIF(under_roof, DETAIL_M * 1.6, DETAIL_M)
+    surf_tint = FieldTint(n)
+    tint_ratio = CLAMP(MinorColor(task) / (dirt_rgb + 0.001), 0.5, 1.6)
+    DIM rel_m AS DOUBLE = IIF(under_roof, RELIEF_M * 0.45, RELIEF_M)
     ' the colour table: height level, edge or not, grain class
     DIM levels AS ARRAY = IOTA(LUT_LEVELS * 8, 0)
     DIM lh AS ARRAY = INT(levels / 8) / (LUT_LEVELS - 1) * max_h
     DIM ledge AS ARRAY = INT((levels MOD 8) / 4)
-    DIM under_roof AS BOOLEAN = EKMODEL.SETTING$() = "indoor"
     ' under a roof the light is soft, so the grain carries more of the relief
     DIM noise4 AS ARRAY = IIF(under_roof, [0.78, 0.92, 1.06, 1.2], [0.88, 0.96, 1.03, 1.1])
     DIM lnoise AS ARRAY = noise4[levels MOD 4]
@@ -775,7 +872,7 @@ SUB BuildSurface()
     IF detail_map$ <> "" THEN
         SCENE.SET(toon, "map", SCENE.CREATE("texture", {"file": detail_map$}))
         IF FILE.EXISTS("assets/dirt_normal.png") THEN
-            SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png"), "repeat": [DETAIL_M / RELIEF_M, DETAIL_M / RELIEF_M], "offset": [0.37, 0.61]}))
+            SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png"), "repeat": [fine_m / rel_m, fine_m / rel_m], "offset": [0.37, 0.61]}))
             SCENE.SET(toon, "normalscale", IIF(snowy, 0.3, IIF(under_roof, 1.4, 0.8)))
         ENDIF
     ENDIF
@@ -792,7 +889,7 @@ SUB BuildSurface()
         DIM nv AS INTEGER = g{"nv"}
         DIM col AS ARRAY = FLATTEN(STACK(1, ZEROS([nv]) + clean_rgb[0], ZEROS([nv]) + clean_rgb[1], ZEROS([nv]) + clean_rgb[2]))
         DIM vi AS ARRAY = IOTA(nv, 0) * 3
-        DIM uv AS ARRAY = FLATTEN(STACK(1, g{"p"}[vi], g{"p"}[vi + 2])) / DETAIL_M
+        DIM uv AS ARRAY = FLATTEN(STACK(1, g{"p"}[vi], g{"p"}[vi + 2])) / fine_m
         DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": g{"p"}, "colors": col, "uvs": uv, "indices": g{"i"}})
         DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "field", "geometry": geo, "material": toon, "castshadow": TRUE, "receiveshadow": TRUE})
         SCENE.ADD(surf, mesh)
@@ -910,6 +1007,12 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
         cr = IIF(sm > 0, (cr + dry_rgb[0]) / 2, cr)
         cg = IIF(sm > 0, (cg + dry_rgb[1]) / 2, cg)
         cb = IIF(sm > 0, (cb + dry_rgb[2]) / 2, cb)
+    ENDIF
+    IF LEN(surf_tint) > 0 THEN
+        DIM tk AS ARRAY = surf_tint[cells] * TINT_SHARE * IIF(hf > 0.0005, 1, IIF(sm > 0, 1, 0))
+        cr = cr * (1 + (tint_ratio[0] - 1) * tk)
+        cg = cg * (1 + (tint_ratio[1] - 1) * tk)
+        cb = cb * (1 + (tint_ratio[2] - 1) * tk)
     ENDIF
     DIM at AS ARRAY = cleaned_at[cells]
     IF MAX(at) >= 0 THEN
@@ -1489,6 +1592,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     SCENE.SET(sun, "target", [f[0], 0, f[2]])
     IF clouds <> 0 THEN SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
     MoveMotes()
+    FadeShafts()
 ENDSUB
 
 ' What the tool throws up as last drawn: "puff" and "crumbs" whether its one

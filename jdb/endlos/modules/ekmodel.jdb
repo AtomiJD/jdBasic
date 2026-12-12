@@ -75,7 +75,7 @@ EXPORT SUB SETUP(t AS MAP)
     pal{"clean"} = Col(look, "clean", [206, 202, 192])
     floor_kind$ = look{"floor_kind"} ?? "tiles"
     pal{"concrete"} = Col(look, "yard", [170, 173, 178])
-    pal{"floor"} = Col(look, "floor", IIF(floor_kind$ = "planks", [172, 122, 76], IIF(floor_kind$ = "carpet", [132, 58, 62], [188, 194, 200])))
+    pal{"floor"} = Col(look, "floor", IIF(floor_kind$ = "planks", [146, 116, 88], IIF(floor_kind$ = "carpet", [112, 92, 96], [188, 194, 200])))
     pal{"accent"} = Col(look, "accent", [242, 168, 34])
     pal{"shirt"} = Col(w, "shirt", [64, 104, 176])
     pal{"vest"} = Col(w, "vest", [255, 132, 28])
@@ -474,7 +474,8 @@ SUB WorkerSide(side AS DOUBLE, shirt AS ARRAY, skin AS ARRAY, trousers AS ARRAY,
     Joint(BoneIndex("foot" + sfx$))
     Ball(0.105 * side, 0.11, -0.035, 0.078, 0.075, 0.135, boot, 10, 6)
     Ball(0.105 * side, 0.09, -0.12, 0.066, 0.055, 0.06, Shade(boot, 1.25), 8, 5)
-    Box(0.105 * side, 0.025, -0.035, 0.15, 0.05, 0.3, Shade(boot, 0.45))
+    Box(0.105 * side, 0.013, -0.035, 0.13, 0.026, 0.27, [58, 40, 28])
+    Box(0.105 * side, 0.032, -0.035, 0.142, 0.012, 0.282, Mix(boot, [196, 160, 118], 0.35))
     Tube([0.105 * side, 0.17, 0.0, 0.105 * side, 0.185, 0.0], [0.07, 0.07], Shade(boot, 0.8), 10, 1, [0, 0, 1], FALSE)
 ENDSUB
 
@@ -1283,13 +1284,17 @@ ENDSUB
 
 ' The floor under the dirt over the field fx0..fx1, fz0..fz1, by look's
 ' floor_kind: "tiles" (small glazed tiles), "planks" (boards in rows) or
-' "carpet" (a woven pattern with a border), in look's floor colour.
+' "carpet" (a woven pattern with a border), in look's floor colour; any
+' other kind (soil, grass) is one face without joints. The joints show the
+' base below, a little darker than the floor.
 SUB FieldFloor(kind$ AS STRING, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1 AS DOUBLE, base AS ARRAY)
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
     DIM y AS DOUBLE = 0.001
-    Block((fx0 + fx1) / 2, -0.03, (fz0 + fz1) / 2, fx1 - fx0, 0.03, fz1 - fz0, Shade(base, 0.45))
-    IF kind$ = "planks" THEN
+    Block((fx0 + fx1) / 2, -0.03, (fz0 + fz1) / 2, fx1 - fx0, 0.03, fz1 - fz0, Shade(base, IIF(kind$ = "planks", 0.66, 0.8)))
+    IF kind$ <> "planks" ANDALSO kind$ <> "carpet" ANDALSO kind$ <> "tiles" THEN
+        Face(fx0, y, fz1, fx1, y, fz1, fx1, y, fz0, fx0, y, fz0, base)
+    ELSEIF kind$ = "planks" THEN
         DIM bw AS DOUBLE = 0.2
         DIM rows AS INTEGER = INT((fz1 - fz0) / bw)
         FOR k = 0 TO rows - 1
@@ -1330,10 +1335,10 @@ SUB FieldFloor(kind$ AS STRING, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1
         DIM nzt AS INTEGER = INT((fz1 - fz0) / ts)
         FOR k = 0 TO nxt - 1
             FOR j = 0 TO nzt - 1
-                DIM xa3 AS DOUBLE = fx0 + k * ts + 0.01
-                DIM za3 AS DOUBLE = fz0 + j * ts + 0.01
+                DIM xa3 AS DOUBLE = fx0 + k * ts + 0.004
+                DIM za3 AS DOUBLE = fz0 + j * ts + 0.004
                 DIM tone3 AS ARRAY = Shade(base, 0.94 + 0.06 * HASH01(k * 29 + j, 11))
-                Face(xa3, y, za3 + ts - 0.02, xa3 + ts - 0.02, y, za3 + ts - 0.02, xa3 + ts - 0.02, y, za3, xa3, y, za3, tone3)
+                Face(xa3, y, za3 + ts - 0.008, xa3 + ts - 0.008, y, za3 + ts - 0.008, xa3 + ts - 0.008, y, za3, xa3, y, za3, tone3)
             NEXT j
         NEXT k
     ENDIF
@@ -1388,6 +1393,7 @@ SUB IndoorAir(garage AS BOOLEAN)
     atmos{"disc"} = FALSE
     atmos{"clouds"} = 0
     atmos{"bloom"} = 0.45
+    atmos{"bloomthreshold"} = 1.0
     atmos{"shadowsoft"} = 1.6
     ' in a garage the highlights roll off instead of clipping: a skylight or
     ' the gate glows but keeps its detail; the attic's small windows need not

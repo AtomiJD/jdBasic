@@ -604,7 +604,7 @@ FUNC PlayerAim(p AS INTEGER) AS MAP
     DIM pos AS ARRAY = pose{"pos"}
     DIM yaw AS DOUBLE = pose{"yaw"}
     DIM pitch AS DOUBLE = pose{"pitch"}
-    DIM origin AS ARRAY = [pos[0], pos[1] + 1.6, pos[2]]
+    DIM origin AS ARRAY = [pos[0], pos[1] + EKWALK.LIFT(p) + 1.6, pos[2]]
     DIM a AS MAP = EKVIEW.AIM(origin, [-SIN(yaw) * COS(pitch), SIN(pitch), -COS(yaw) * COS(pitch)])
     IF EKINPUT.UI(p){"build_mode"} ?? FALSE THEN RETURN a
     RETURN EKVIEW.AIM_WITHIN(a, pos, ToolReach(p))
@@ -675,7 +675,7 @@ FUNC WorkerAim(cam_aim AS MAP) AS MAP
     ENDIF
     IF pz{"pitch"} >= -0.05 THEN RETURN cam_aim
     DIM cp AS DOUBLE = COS(pz{"pitch"})
-    DIM own AS MAP = EKVIEW.AIM(pz{"pos"} + [0, EKTOOL.SHOULDER(0), 0], [fw[0] * cp, SIN(pz{"pitch"}), fw[2] * cp])
+    DIM own AS MAP = EKVIEW.AIM(pz{"pos"} + [0, EKWALK.LIFT(0) + EKTOOL.SHOULDER(0), 0], [fw[0] * cp, SIN(pz{"pitch"}), fw[2] * cp])
     IF own{"hit"} ?? FALSE THEN RETURN own
     RETURN cam_aim
 ENDFUNC

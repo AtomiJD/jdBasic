@@ -255,7 +255,7 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     use_amt[p] = use_amt[p] + (IIF(using, 1.0, 0.0) - use_amt[p]) * CLAMP(dt * 12, 0, 1)
     IF using THEN use_t[p] = use_t[p] + dt
     DIM at_rest AS BOOLEAN = moved < 0.000001 ANDALSO amps[p] < 0.002 ANDALSO use_amt[p] < 0.002 ANDALSO NOT using
-    IF at_rest ANDALSO rest_posed[p] = 1 ANDALSO rest_yaw[p] = yaws[p] ANDALSO rest_fill[p] = fill THEN EXITSUB
+    IF at_rest ANDALSO rest_posed[p] = 1 ANDALSO rest_yaw[p] = yaws[p] ANDALSO rest_fill[p] = fill ANDALSO lifts[p] = lift_was THEN EXITSUB
     rest_posed[p] = IIF(at_rest, 1, 0)
     rest_yaw[p] = yaws[p]
     rest_fill[p] = fill
