@@ -65,6 +65,9 @@ DIM STEP_COST AS INTEGER = 10
 DIM TURN_COST AS INTEGER = 4
 DIM SHUT_MAX AS INTEGER = 12
 DIM ROUTE_SIDE AS DOUBLE = 0.4
+DIM WALL_OUT AS DOUBLE = 0.15
+DIM WALL_THICK AS DOUBLE = 0.4
+DIM WALL_MARGIN AS DOUBLE = 0.05
 DIM SETTLE AS INTEGER = 12
 DIM AIM_GAIN AS DOUBLE = 0.6
 DIM BIAS_MAX AS DOUBLE = 1.0
@@ -102,6 +105,10 @@ DIM slots AS MAP = {}
 DIM route AS ARRAY = []
 DIM route_goal AS ARRAY = [100000.0, 100000.0]
 DIM route_belts AS INTEGER = FALSE
+DIM walls AS ARRAY = []
+DIM wall_grid AS ARRAY = []
+DIM wall_cols AS INTEGER = 1
+DIM wall_near AS DOUBLE = 0
 DIM aim_bias AS ARRAY = [0.0, 0.0]
 DIM aim_biases AS MAP = {}
 DIM aim_band$ AS STRING = ""
@@ -237,6 +244,7 @@ EXPORT SUB PLAN(name$ AS STRING, options AS MAP)
     aim_still = 0
     ForgetWatch()
     tune = EKINPUT.TUNING()
+    ReadWalls()
     MakeSpots()
     spot_k = FLOOR(LEN(spots) * CLAMP(opts{"start"} ?? 0, 0, 0.999999))
     SaveSlot()
@@ -305,7 +313,61 @@ SUB Look(yaw AS DOUBLE, pitch AS DOUBLE)
     steer = TRUE
 ENDSUB
 
-' Turns towards (x, z) and walks when facing it; TRUE once within tol.
+' The back walls of the task's depots as the view builds them: WALL_THICK
+' thick, WALL_OUT beyond the depot's back edge on the side away from the
+' field, as long as the depot; each [x0, z0, x1, z1]. A cell of the build
+' grid is marked in wall_grid when a walker on its middle would stand in a
+' wall: the middle lies behind the depot's back edge, within the wall and a
+' walker's width, along the wall. The cells inside a depot stay free. Read
+' at PLAN and RESTORE, the task being fixed while a plan runs.
+SUB ReadWalls()
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM gs AS ARRAY = EKBUILD.SIZE()
+    walls = []
+    wall_near = 1e300
+    wall_cols = gs[1]
+    wall_grid = ZEROS([gs[0] * gs[1]])
+    DIM d AS VARIANT
+    FOR EACH d IN EKCMD.TASK(){"depots"} ?? []
+        DIM back AS DOUBLE = IIF(d{"position"}[0] < 0, -1, 1)
+        DIM edge AS DOUBLE = d{"position"}[0] + back * d{"size"}[0] / 2
+        DIM wx AS DOUBLE = edge + back * WALL_OUT
+        DIM z0 AS DOUBLE = d{"position"}[2] - d{"size"}[2] / 2
+        DIM z1 AS DOUBLE = d{"position"}[2] + d{"size"}[2] / 2
+        walls = APPEND(walls, [[wx - WALL_THICK / 2, z0, wx + WALL_THICK / 2, z1]])
+        wall_near = MIN([wall_near, IIF(ABS(wx) > WALL_THICK, ABS(wx) - WALL_THICK, 0.0)])
+        DIM u AS INTEGER
+        DIM v AS INTEGER
+        FOR u = 0 TO gs[0] - 1
+            DIM beyond AS DOUBLE = (org[0] + u + 0.5 - edge) * back
+            IF beyond > 0 ANDALSO beyond < WALL_OUT + WALL_THICK + ROUTE_SIDE THEN
+                FOR v = 0 TO gs[1] - 1
+                    DIM cz AS DOUBLE = org[1] + v + 0.5
+                    IF cz >= z0 - 0.5 ANDALSO cz <= z1 + 0.5 THEN wall_grid[u * wall_cols + v] = 1
+                NEXT v
+            ENDIF
+        NEXT u
+    NEXT d
+ENDSUB
+
+' TRUE when (x, z) lies within margin of a depot's back wall; the walls
+' stand at least wall_near from x = 0.
+FUNC InWall(x AS DOUBLE, z AS DOUBLE, margin AS DOUBLE) AS INTEGER
+    IF ABS(x) + margin < wall_near THEN RETURN FALSE
+    DIM w AS VARIANT
+    FOR EACH w IN walls
+        IF x >= w[0] - margin ANDALSO x <= w[2] + margin ANDALSO z >= w[1] - margin ANDALSO z <= w[3] + margin THEN RETURN TRUE
+    NEXT w
+    RETURN FALSE
+ENDFUNC
+
+' TRUE when a walker on the middle of cell (u, v) would stand in a depot's
+' back wall.
+FUNC WallCell(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = u * wall_cols + v
+    RETURN k < LEN(wall_grid) ANDALSO wall_grid[k] > 0
+ENDFUNC
+
 ' TRUE when a machine covers cell (u, v), FALSE for a belt and for no
 ' part: belts are low, a walker steps over them.
 FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
@@ -313,13 +375,15 @@ FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
     RETURN kind$ <> "" ANDALSO kind$ <> "belt"
 ENDFUNC
 
-' The way around what stands on the build grid: machines are solid to the
-' walker, belts low enough to step over, but the bot walks around both
-' where it can, so it also gets through a loop whose belts are solid. A
-' straight line that crosses a part is replaced by a walk over free cells;
-' only when there is none does the walk cross belts.
+' The way around what stands on the build grid: machines and the depots'
+' back walls are solid to the walker, belts low enough to step over, but
+' the bot walks around both where it can, so it also gets through a loop
+' whose belts are solid. A straight line that crosses a part is replaced
+' by a walk over free cells; only when there is none does the walk cross
+' belts.
 FUNC Solid(x AS DOUBLE, z AS DOUBLE) AS INTEGER
     DIM c AS ARRAY = EKBUILD.CELL_AT(x, z)
+    IF InWall(x, z, WALL_MARGIN) THEN RETURN TRUE
     IF c[0] < 0 THEN RETURN FALSE
     RETURN NOT Passable(c[0], c[1], route_belts)
 ENDFUNC
@@ -357,6 +421,7 @@ FUNC WalkRoute(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS ARRAY
 ENDFUNC
 
 FUNC Passable(u AS INTEGER, v AS INTEGER, over_belts AS INTEGER) AS INTEGER
+    IF WallCell(u, v) THEN RETURN FALSE
     IF EKBUILD.PART_AT(u, v) < 0 THEN RETURN TRUE
     RETURN over_belts ANDALSO NOT Machine(u, v)
 ENDFUNC
@@ -424,6 +489,7 @@ FUNC Waypoint(x AS DOUBLE, z AS DOUBLE) AS ARRAY
     RETURN route[0] + 0.0
 ENDFUNC
 
+' Turns towards (x, z) and walks when facing it; TRUE once within tol.
 FUNC WalkTo(x AS DOUBLE, z AS DOUBLE, tol AS DOUBLE) AS INTEGER
     DIM pose AS MAP = view{"pose"}
     DIM dx AS DOUBLE = x - pose{"pos"}[0]
@@ -1468,5 +1534,6 @@ EXPORT SUB RESTORE(s AS MAP)
     still_frames = c{"still_frames"} ?? 0
     stalls = c{"stalls"} ?? []
     tune = EKINPUT.TUNING()
+    ReadWalls()
     SaveSlot()
 ENDSUB

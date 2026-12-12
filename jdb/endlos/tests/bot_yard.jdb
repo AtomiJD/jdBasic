@@ -1,0 +1,38 @@
+' bot_yard.jdb - EKBOT on gen-yard-13, too slow for test_bot and bot_long:
+' the factory plan, then the rest by hand to 100 %. The factory's
+' compactors stand on the trailer's open side, so a full bot comes round
+' the trailer's back wall and has to find the way in; it must never stall
+' on the way into a depot. Prints the minutes of both plans.
+'
+'   cd jdb/endlos && jdBasic tests/bot_yard.jdb
+
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKHEAD, EKBOT
+
+DIM YARD$ AS STRING = "tasks/gen/gen-yard-13.json"
+DIM LIMIT AS INTEGER = 108000
+
+EKHEAD.INIT(EKSCRIPT.TASK(YARD$), 1)
+EKBOT.PLAN("factory", {})
+DIM factory_at AS INTEGER = -1
+DO WHILE NOT (EKCMD.STATUS(){"finished"} ?? FALSE) ANDALSO EKHEAD.FRAME() < LIMIT
+    EKBOT.SEE(EKHEAD.VIEW())
+    EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
+    EKHEAD.PLAY()
+    IF factory_at < 0 ANDALSO EKBOT.STATUS(){"done"} THEN
+        factory_at = EKHEAD.FRAME()
+        EKBOT.PLAN("finish", {})
+    ENDIF
+LOOP
+DIM stalls AS ARRAY = EKBOT.STATUS(){"stalls"}
+DIM at_depot AS INTEGER = 0
+DIM s AS VARIANT
+FOR EACH s IN stalls
+    IF s{"at"} = "depot" THEN at_depot = at_depot + 1
+NEXT s
+
+TESTKIT.SUITE("gen-yard-13: the factory beside the trailer, then the rest by hand")
+TESTKIT.ISTRUE(factory_at > 0, "the factory stands after " + FORMAT$("{:.2f}", factory_at / 3600) + " min")
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"} ?? FALSE, "finished after " + FORMAT$("{:.2f}", EKHEAD.FRAME() / 3600) + " min at " + FORMAT$("{:.1f}", EKFIELD.PROGRESS() * 100) + " %")
+TESTKIT.EQ(at_depot, 0, "never stuck on the way into a depot (" + STR$(LEN(stalls)) + " stalls at cells)")
+PRINT "frames: factory "; factory_at; ", finish "; EKHEAD.FRAME()
+PRINT TESTKIT.REPORT()

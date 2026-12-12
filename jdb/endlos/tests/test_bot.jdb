@@ -24,6 +24,8 @@
 '             the live figure's ramp, and walks through dirt on the floor
 '   lift      the drawn worker stands on the dirt as EKWALK.LIFT lifts it
 '             in the real loop, run headless, and the eye looks from there
+'   behind    a bot spawned behind each depot's back wall drops its load
+'             (fetches one on a fill task) within 15 s
 '   heights   on gen-yard-13's piles the eye ray meets the dirt surface
 '             (EKFIELD.HEIGHT_AT), not the floor, and the bot's closed aim
 '             lands on its cells
@@ -62,6 +64,8 @@ DIM PILE_I AS INTEGER = 31
 DIM PILE_J AS INTEGER = 38
 DIM PILE_WALK$ AS STRING = "tests/data/yard_pile.json"
 DIM LIFT_FRAMES AS INTEGER = 90
+DIM BEHIND AS DOUBLE = 1.2
+DIM BEHIND_FRAMES AS INTEGER = 900
 
 DIM mini AS MAP = EKSCRIPT.TASK(MINI$)
 DIM frames_of AS MAP = {}
@@ -654,6 +658,38 @@ ray_d = AimAhead(-0.3)
 TESTKIT.NEAR(ray_d, EKTOOL.REACH(0), 0.001, "flatter, both lie beyond reach: held at the reach " + STR$(EKTOOL.REACH(0)))
 ray_d = AimAhead(0.1)
 TESTKIT.ISFALSE(ray_aim{"hit"}, "looking up: no ground")
+
+' ------------------------------------------------------- depots from behind
+' a full bot drops its load, an empty one on a fill task fetches one
+TESTKIT.SUITE("a bot behind a depot's back wall walks around it and in")
+DIM bd_task$ AS STRING
+DIM bd_worst AS INTEGER = 0
+FOR EACH bd_task$ IN FILE.LIST("tasks/gen/*.json")
+    DIM bd_t AS MAP = EKSCRIPT.TASK("tasks/gen/" + bd_task$)
+    DIM bd_k AS INTEGER
+    FOR bd_k = 0 TO LEN(bd_t{"depots"}) - 1
+        DIM bd_d AS MAP = bd_t{"depots"}[bd_k]
+        DIM bd_back AS DOUBLE = IIF(bd_d{"position"}[0] < 0, -1, 1)
+        DIM bd_spawn AS ARRAY = [bd_d{"position"}[0] + bd_back * (bd_d{"size"}[0] / 2 + BEHIND), bd_d{"position"}[2]]
+        DIM bd_run AS MAP = JSON.PARSE(JSON.STRINGIFY$(bd_t))
+        bd_run{"spawn"} = [bd_spawn]
+        EKHEAD.INIT(bd_run, 1)
+        DIM bd_fill AS INTEGER = (bd_t{"mode"} ?? "") = "fill"
+        DIM bd_cap AS DOUBLE = EKCMD.PLAYER(0){"tool"}{"capacity"}
+        DIM bd_cargo AS ARRAY = EKECON.INVENTORY(0) * 0
+        IF NOT bd_fill THEN bd_cargo[0] = bd_cap
+        EKECON.SET_INVENTORY(0, bd_cargo)
+        EKBOT.PLAN("sweep", {})
+        DIM bd_f AS INTEGER = 0
+        DO WHILE IIF(bd_fill, Carried() < bd_cap * 0.999999, Carried() > 0) ANDALSO bd_f < BEHIND_FRAMES
+            act = Play()
+            bd_f = bd_f + 1
+        LOOP
+        bd_worst = MAX([bd_worst, bd_f])
+        TESTKIT.ISTRUE(bd_f < BEHIND_FRAMES, PATH.BASENAME$(bd_task$) + " " + bd_d{"id"} + ": from " + STR$(BEHIND) + " m behind its wall the load is " + IIF(bd_fill, "fetched", "dropped") + " after " + FORMAT$("{:.1f}", bd_f / 60) + " s")
+    NEXT bd_k
+NEXT bd_task$
+TESTKIT.ISTRUE(bd_worst < BEHIND_FRAMES, "every depot within " + STR$(BEHIND_FRAMES / 60) + " s, the slowest " + FORMAT$("{:.1f}", bd_worst / 60) + " s")
 
 ' ------------------------------------------------------------- reach and stall
 TESTKIT.SUITE("the arm's reach and the stall guard")
