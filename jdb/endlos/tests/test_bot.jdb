@@ -20,8 +20,8 @@
 '             spreader places at the rate of chute and spreader
 '   two       two bots steer two players in one world: the same session
 '             twice gives the same world and log, the log replays to it
-'   height    the walker steps onto a belt's deck and walks through dirt
-'             on the floor, as the view's figure does
+'   height    the walker climbs onto a belt's deck and drops off it along
+'             the live figure's ramp, and walks through dirt on the floor
 '   heights   on gen-yard-13's piles the eye ray meets the dirt surface
 '             (EKFIELD.HEIGHT_AT), not the floor, and the bot's closed aim
 '             lands on its cells
@@ -521,10 +521,12 @@ TESTKIT.ISTRUE(wh_built >= 3, "a row of belts across the way: " + STR$(wh_built)
 DIM wh_top AS DOUBLE = -1
 DIM wh_after AS DOUBLE = -1
 DIM wh_crossed AS INTEGER = FALSE
+DIM wh_ys AS ARRAY = []
 FOR k = 1 TO 120
     EKHEAD.FEED({"keys": ["W"]})
     EKHEAD.PLAY()
     DIM wh_p AS ARRAY = EKHEAD.POSE(0){"pos"}
+    IF wh_p[1] > 0 ORELSE LEN(wh_ys) > 0 THEN wh_ys = APPEND(wh_ys, wh_p[1])
     DIM wh_uv AS ARRAY = EKBUILD.CELL_AT(wh_p[0], wh_p[2])
     IF EKBUILD.KIND_AT(wh_uv[0], wh_uv[1]) = "belt" THEN
         wh_top = MAX([wh_top, wh_p[1]])
@@ -535,6 +537,24 @@ FOR k = 1 TO 120
 NEXT k
 TESTKIT.NEAR(wh_top, EKMODEL.BELT_HEIGHT(), 0.000001, "on the belt the walker stands on its deck, as the view's figure does (0.32 in the real loop)")
 TESTKIT.EQ(wh_after, 0.0, "past it, on the floor again")
+' the live figure's crossing at walking speed, frame by frame from the first
+' frame off the floor (belt_live in the real loop, deck 0.32)
+DIM wh_live AS ARRAY = [0.0711, 0.1618, 0.2174, 0.241, 0.2629, 0.283, 0.3001, 0.3132, 0.3211, 0.323, 0.32]
+DIM wh_worst AS DOUBLE = 0
+FOR k = 0 TO LEN(wh_live) - 1
+    wh_worst = MAX([wh_worst, ABS(wh_ys[k] - wh_live[k])])
+NEXT k
+TESTKIT.ISTRUE(wh_worst <= 0.02, "the climb follows the live figure's ramp over 11 frames, through 0.263 at the fifth: off by " + STR$(wh_worst) + " at most")
+DIM wh_down AS ARRAY = [0.3199, 0.3067, 0.3039, 0.2641, 0.2614, 0.1779, 0.0999, 0.0]
+DIM wh_off AS INTEGER = -1
+FOR k = LEN(wh_live) TO LEN(wh_ys) - 1
+    IF wh_off < 0 ANDALSO wh_ys[k] < EKMODEL.BELT_HEIGHT() THEN wh_off = k
+NEXT k
+wh_worst = 0
+FOR k = 0 TO LEN(wh_down) - 1
+    wh_worst = MAX([wh_worst, ABS(wh_ys[wh_off + k] - wh_down[k])])
+NEXT k
+TESTKIT.ISTRUE(wh_off > 0 ANDALSO wh_worst <= 0.02, "and the drop off the far edge its fall over 8 frames: off by " + STR$(wh_worst) + " at most")
 EKHEAD.INIT(EKSCRIPT.TASK(YARD$), 1)
 DIM wd_snap AS MAP = EKHEAD.SNAPSHOT()
 DIM wd_pile AS ARRAY = EKFIELD.CELL_CENTER(PILE_I, PILE_J)

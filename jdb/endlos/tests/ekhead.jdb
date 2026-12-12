@@ -9,9 +9,11 @@
 ' for the next frame, held within the tool's reach outside build mode as
 ' the view's loop holds it. A kinematic walker stands in for PHYSICS: a
 ' capsule of WALKER metres that machines and the depots' back walls stop
-' (it slides along them) and that steps up onto the deck of a belt it
-' touches, as the view's figure does; dirt carries no collider in the view,
-' so the walker stands on the floor (y = 0) over it. The dirt surface
+' (it slides along them) and that climbs onto the deck of a belt it
+' touches and drops off its edge along the curves the view's figure takes,
+' measured at walking speed (UP_Y, DOWN_Y, shares of the deck height; while
+' it climbs it walks at SLOW_K of its pace). Dirt carries no collider in
+' the view, so the walker stands on the floor (y = 0) over it. The dirt surface
 ' (EKFIELD.HEIGHT_AT) under the eye ray stands in for SCENE.PICK.
 '
 '   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
@@ -45,6 +47,16 @@ DIM BUTTON_USE AS INTEGER = 1
 DIM BUTTON_LOOK AS INTEGER = 3
 DIM WALKER AS DOUBLE = 0.32
 DIM BELT_SHRINK AS DOUBLE = 0.02
+DIM DECK_NEAR AS DOUBLE = 0.5
+DIM DECK_FAR AS DOUBLE = 10.0
+DIM SKIN AS DOUBLE = 0.02
+DIM TOUCH_IN AS DOUBLE = 0.0063
+DIM UP_D AS ARRAY = [0.0, 0.0063, 0.0563, 0.1063, 0.1321, 0.1633, 0.1992, 0.2395, 0.284, 0.32]
+DIM UP_Y AS ARRAY = [0.0, 0.2222, 0.5056, 0.6794, 0.7531, 0.8216, 0.8844, 0.9378, 0.9788, 1.0]
+DIM DOWN_E AS ARRAY = [0.0, 0.0011, 0.0511, 0.1011, 0.1511, 0.2011, 0.2511, 0.3011, 0.3511]
+DIM DOWN_Y AS ARRAY = [1.0, 0.9997, 0.9584, 0.9497, 0.8253, 0.8169, 0.5559, 0.3122, 0.0]
+DIM SLOW_D AS ARRAY = [0.0563, 0.1063, 0.1321, 0.1633, 0.1992, 0.2395, 0.284, 0.3316, 0.3811]
+DIM SLOW_K AS ARRAY = [1.0, 0.516, 0.624, 0.718, 0.806, 0.89, 0.952, 0.99, 1.0]
 DIM WALL_THICK AS DOUBLE = 0.4
 DIM SURFACE_PASSES AS INTEGER = 2
 DIM WORKER_NEAR AS DOUBLE = 0.3
@@ -171,19 +183,59 @@ FUNC Touches(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE, 
     RETURN ex * ex + ez * ez < r * r
 ENDFUNC
 
-' A walker standing at (x, z) touches the collider of a belt, a box of the
-' cell less BELT_SHRINK on each side, and stands on its deck.
-FUNC OnBelt(x AS DOUBLE, z AS DOUBLE) AS INTEGER
+' The value of the curve through the points (xs, ys) at v, held at its ends.
+FUNC Curve(xs AS ARRAY, ys AS ARRAY, v AS DOUBLE) AS DOUBLE
+    IF v <= xs[0] THEN RETURN ys[0]
+    DIM k AS INTEGER
+    FOR k = 1 TO LEN(xs) - 1
+        IF v <= xs[k] THEN RETURN ys[k - 1] + (ys[k] - ys[k - 1]) * (v - xs[k - 1]) / (xs[k] - xs[k - 1])
+    NEXT k
+    RETURN ys[LEN(ys) - 1]
+ENDFUNC
+
+' How far (x, z) lies outside the nearest belt collider, a box of the cell
+' less BELT_SHRINK on each side; below 0 inside one, DECK_FAR with none
+' within DECK_NEAR.
+FUNC DeckGap(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
     DIM org AS ARRAY = EKBUILD.ORIGIN()
     DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM best AS DOUBLE = DECK_FAR
     DIM u AS INTEGER
     DIM v AS INTEGER
-    FOR u = MAX([0, FLOOR(x - WALKER - org[0])]) TO MIN([size[0] - 1, FLOOR(x + WALKER - org[0])])
-        FOR v = MAX([0, FLOOR(z - WALKER - org[1])]) TO MIN([size[1] - 1, FLOOR(z + WALKER - org[1])])
-            IF EKBUILD.KIND_AT(u, v) = "belt" ANDALSO Touches(x, z, WALKER, org[0] + u + BELT_SHRINK, org[1] + v + BELT_SHRINK, org[0] + u + 1 - BELT_SHRINK, org[1] + v + 1 - BELT_SHRINK) THEN RETURN TRUE
+    FOR u = MAX([0, FLOOR(x - DECK_NEAR - org[0])]) TO MIN([size[0] - 1, FLOOR(x + DECK_NEAR - org[0])])
+        FOR v = MAX([0, FLOOR(z - DECK_NEAR - org[1])]) TO MIN([size[1] - 1, FLOOR(z + DECK_NEAR - org[1])])
+            IF EKBUILD.KIND_AT(u, v) = "belt" THEN
+                DIM x0 AS DOUBLE = org[0] + u + BELT_SHRINK
+                DIM x1 AS DOUBLE = org[0] + u + 1 - BELT_SHRINK
+                DIM z0 AS DOUBLE = org[1] + v + BELT_SHRINK
+                DIM z1 AS DOUBLE = org[1] + v + 1 - BELT_SHRINK
+                DIM ex AS DOUBLE = MAX([x0 - x, 0.0, x - x1])
+                DIM ez AS DOUBLE = MAX([z0 - z, 0.0, z - z1])
+                DIM gap AS DOUBLE
+                IF ex > 0 ORELSE ez > 0 THEN
+                    gap = SQR(ex * ex + ez * ez)
+                ELSE
+                    gap = -MIN([x - x0, x1 - x, z - z0, z1 - z])
+                ENDIF
+                best = MIN([best, gap])
+            ENDIF
         NEXT v
     NEXT u
-    RETURN FALSE
+    RETURN best
+ENDFUNC
+
+' The height the walker climbs to at gap from a deck while it reaches over
+' the edge.
+FUNC Climbed(gap AS DOUBLE) AS DOUBLE
+    RETURN EKMODEL.BELT_HEIGHT() * Curve(UP_D, UP_Y, WALKER - gap)
+ENDFUNC
+
+' The walker's height at gap from a deck after standing at y0: up the
+' climb, or down the drop off the edge, never faster than the figure.
+FUNC Lift(gap AS DOUBLE, y0 AS DOUBLE) AS DOUBLE
+    DIM up AS DOUBLE = Climbed(gap)
+    IF up >= y0 THEN RETURN up
+    RETURN MIN([y0, EKMODEL.BELT_HEIGHT() * Curve(DOWN_E, DOWN_Y, gap)])
 ENDFUNC
 
 ' A walker standing at (x, z) touches a cell of a machine or a depot's
@@ -231,12 +283,27 @@ FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
     ENDIF
     DIM speed AS DOUBLE = IIF(intent{"run"}, RUN_SPEED, WALK_SPEED) * DT
     DIM pos AS ARRAY = pose{"pos"} + 0.0
+    DIM gap0 AS DOUBLE = DeckGap(pos[0], pos[2])
     IF f <> 0 ORELSE s <> 0 THEN
-        DIM dest AS ARRAY = Moved(pos[0], pos[2], pos[0] + (-SIN(yaw) * f + COS(yaw) * s) * speed, pos[2] + (-COS(yaw) * f - SIN(yaw) * s) * speed)
+        DIM mx AS DOUBLE = (-SIN(yaw) * f + COS(yaw) * s) * speed
+        DIM mz AS DOUBLE = (-COS(yaw) * f - SIN(yaw) * s) * speed
+        IF pos[1] > 0 ANDALSO pos[1] < EKMODEL.BELT_HEIGHT() ANDALSO ABS(pos[1] - Climbed(gap0)) < 0.000001 THEN
+            DIM pace AS DOUBLE = Curve(SLOW_D, SLOW_K, WALKER - gap0)
+            mx = mx * pace
+            mz = mz * pace
+        ELSEIF pos[1] = 0 THEN
+            DIM reach_in AS DOUBLE = WALKER - DeckGap(pos[0] + mx, pos[2] + mz)
+            IF reach_in > -SKIN ANDALSO reach_in < TOUCH_IN ANDALSO reach_in > WALKER - gap0 THEN
+                DIM grow AS DOUBLE = 1 + (TOUCH_IN - reach_in) / SQR(mx * mx + mz * mz)
+                mx = mx * grow
+                mz = mz * grow
+            ENDIF
+        ENDIF
+        DIM dest AS ARRAY = Moved(pos[0], pos[2], pos[0] + mx, pos[2] + mz)
         pos[0] = dest[0]
         pos[2] = dest[1]
     ENDIF
-    pos[1] = IIF(OnBelt(pos[0], pos[2]), EKMODEL.BELT_HEIGHT(), 0.0)
+    pos[1] = Lift(DeckGap(pos[0], pos[2]), pos[1])
     RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
 ENDFUNC
 
