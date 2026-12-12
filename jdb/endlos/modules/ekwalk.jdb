@@ -56,6 +56,8 @@ DIM sweep_z AS ARRAY = []
 DIM rest_posed AS ARRAY = []
 DIM rest_yaw AS ARRAY = []
 DIM rest_fill AS ARRAY = []
+' how far each drawn body stands above its figure: the dirt under its feet
+DIM lifts AS ARRAY = []
 DIM SCRUB_M AS DOUBLE = 0.035
 ' how far the hips may go down for the tool to reach the ground
 DIM MAX_SINK AS DOUBLE = 0.3
@@ -66,6 +68,7 @@ DIM cam_look AS ARRAY = [0, 1, 0]
 DIM aim_look AS ARRAY = [0, 1, 0]
 DIM HALF_FOV AS DOUBLE = 27.5
 DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
+DIM LIFT_RATE AS DOUBLE = 12
 DIM CAM_CLEAR AS DOUBLE = 0.25
 DIM ESCAPE_CLEAR AS DOUBLE = 1.8
 DIM esc_turn AS DOUBLE = 20
@@ -107,6 +110,7 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     rest_posed = ZEROS([n_players])
     rest_yaw = ZEROS([n_players])
     rest_fill = ZEROS([n_players])
+    lifts = ZEROS([n_players])
     clock = 0
     ' the floor the figures stand on
     DIM floor_node AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
@@ -202,6 +206,11 @@ EXPORT SUB DRIVE(p AS INTEGER, intent AS MAP, dt AS DOUBLE)
     ENDIF
 ENDSUB
 
+' How far the drawn body of player p stands above its figure, on the dirt.
+EXPORT FUNC LIFT(p AS INTEGER) AS DOUBLE
+    RETURN lifts[p]
+ENDFUNC
+
 EXPORT FUNC POSE(p AS INTEGER) AS MAP
     DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
     RETURN {"pos": pos, "yaw": yaws[p], "pitch": pitches[p]}
@@ -227,6 +236,15 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
         workers[p] = w
     ENDIF
     DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
+    ' the drawn body stands on the dirt the figure walks through: the highest
+    ' surface under the middle and the two feet, eased
+    DIM fs AS ARRAY = [COS(yaws[p]), 0.0, -SIN(yaws[p])] * 0.14
+    DIM under AS DOUBLE = MAX([EKVIEW.GROUND_AT(pos[0], pos[2]), EKVIEW.GROUND_AT(pos[0] + fs[0], pos[2] + fs[2]), EKVIEW.GROUND_AT(pos[0] - fs[0], pos[2] - fs[2])])
+    DIM lift_to AS DOUBLE = MAX([under - pos[1], 0.0])
+    DIM lift_was AS DOUBLE = lifts[p]
+    lifts[p] = lift_was + (lift_to - lift_was) * CLAMP(dt * LIFT_RATE, 0, 1)
+    IF ABS(lifts[p] - lift_to) < 0.0005 THEN lifts[p] = lift_to
+    IF lifts[p] <> lift_was THEN SCENE.SET(CINT(bodies[p]), "position", [0, lifts[p], 0])
     DIM moved AS DOUBLE = SQR((pos[0] - last_x[p]) ^ 2 + (pos[2] - last_z[p]) ^ 2)
     last_x[p] = pos[0]
     last_z[p] = pos[2]
@@ -490,7 +508,7 @@ ENDFUNC
 ' The camera of player p: behind and over the shoulder of the worker, or at
 ' the eyes with only the tool in the picture.
 EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
-    DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
+    DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position") + [0, lifts[p], 0]
     DIM yaw AS DOUBLE = yaws[p]
     DIM pitch AS DOUBLE = pitches[p]
     DIM fx AS DOUBLE = -SIN(yaw)
@@ -711,6 +729,10 @@ SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS 
     DIM d AS DOUBLE = SQR(span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
     DIM a AS ARRAY = Unit(span)
     DIM len0 AS DOUBLE = ToolLength(tool$)
+    ' a goal beyond the arm draws the shoulder after it, as a lean
+    DIM lean_in AS DOUBLE = CLAMP(d - len0 - ARM_LEN, 0, 0.4)
+    shoulder = shoulder + a * lean_in
+    d = d - lean_in
     DIM reach AS DOUBLE = CLAMP(d - len0, 0.22, ARM_LEN)
     DIM hand AS ARRAY = shoulder + a * reach
     first_tip = hand + a * len0

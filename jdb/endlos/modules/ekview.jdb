@@ -213,7 +213,7 @@ EXPORT SUB BUILD(t AS MAP)
     light_dir = LightDir(SUN_DIR)
     DIM fogc AS ARRAY = atm{"fog"}
     world = SCENE.CREATE("scene", {"background": atm{"sky"}, "fog": "linear", "fogcolor": fogc, "fognear": atm{"fog_near"}, "fogfar": atm{"fog_far"}})
-    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": "", "exposure": 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
+    eye = SCENE.CREATE("perspective", {"name": "eye", "fov": 55, "near": 0.1, "far": 600, "position": [0, 6, 12], "tonemap": atm{"tonemap"} ?? "", "exposure": atm{"exposure"} ?? 1.0, "antialias": "msaa", "bloom": atm{"bloom"}, "bloomthreshold": 0.9, "vignette": 0.2, "occlusion": 0.6, "occlusionradius": 0.6})
     SCENE.ADD(world, eye)
     SCENE.SET(eye, "lookat", [0, 0, 0])
 
@@ -350,6 +350,10 @@ SUB Indoor(rm AS MAP, basic_vc AS INTEGER)
         static_glows = APPEND(static_glows, [{"at": at, "kind": "bulb"}])
         IF k < MAX_LAMP_LIGHTS THEN SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 184, 110], "intensity": IIF(rm{"style"} = "attic", 4, 2.6), "distance": 12, "decay": 1.5, "position": at - [0, 0.12, 0]}))
     NEXT k
+    DIM sp AS VARIANT
+    FOR EACH sp IN rm{"spills"} ?? []
+        SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 168, 92], "intensity": 2.2, "distance": 5, "decay": 1.5, "position": sp}))
+    NEXT sp
     shaft_p = []
     shaft_c = []
     shaft_i = []
@@ -721,7 +725,10 @@ SUB BuildSurface()
     DIM levels AS ARRAY = IOTA(LUT_LEVELS * 8, 0)
     DIM lh AS ARRAY = INT(levels / 8) / (LUT_LEVELS - 1) * max_h
     DIM ledge AS ARRAY = INT((levels MOD 8) / 4)
-    DIM lnoise AS ARRAY = [0.88, 0.96, 1.03, 1.1][levels MOD 4]
+    DIM under_roof AS BOOLEAN = EKMODEL.SETTING$() = "indoor"
+    ' under a roof the light is soft, so the grain carries more of the relief
+    DIM noise4 AS ARRAY = IIF(under_roof, [0.78, 0.92, 1.06, 1.2], [0.88, 0.96, 1.03, 1.1])
+    DIM lnoise AS ARRAY = noise4[levels MOD 4]
     DIM edge_wet AS DOUBLE = DARKER_SHARE(dirt_rgb, EKMODEL.FLOOR_RGB())
     DIM lut AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb, clean_rgb, lnoise, ledge, edge_wet)
     ' snow: white with blue shadows and glints, and its wet edge is slush
@@ -769,7 +776,7 @@ SUB BuildSurface()
         SCENE.SET(toon, "map", SCENE.CREATE("texture", {"file": detail_map$}))
         IF FILE.EXISTS("assets/dirt_normal.png") THEN
             SCENE.SET(toon, "normalmap", SCENE.CREATE("texture", {"file": PATH.ABS$("assets/dirt_normal.png"), "repeat": [DETAIL_M / RELIEF_M, DETAIL_M / RELIEF_M], "offset": [0.37, 0.61]}))
-            SCENE.SET(toon, "normalscale", IIF(snowy, 0.3, 0.8))
+            SCENE.SET(toon, "normalscale", IIF(snowy, 0.3, IIF(under_roof, 1.4, 0.8)))
         ENDIF
     ENDIF
     surf = SCENE.CREATE("group", {"name": "field"})

@@ -64,7 +64,7 @@ EXPORT SUB SETUP(t AS MAP)
         IF look{"setting"} = "indoor" THEN setting$ = "indoor"
     ENDIF
     room = {}
-    IF setting$ = "indoor" THEN IndoorAir()
+    IF setting$ = "indoor" THEN IndoorAir((look{"floor_kind"} ?? "tiles") = "tiles")
     pal{"sky"} = atmos{"sky"}
     pal{"horizon"} = atmos{"horizon"}
     pal{"fog"} = atmos{"fog"}
@@ -991,30 +991,41 @@ SUB Depot(d AS MAP, title$ AS STRING)
     ' the back wall stands on the side away from the field centre
     DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
     Xf(cx, 0, cz, IIF(back < 0, 0, 180), 0, 0, 1)
-    Block(0, 0, 0, sx + 0.6, 0.06, sz + 0.6, [176, 178, 182])
     DIM k AS INTEGER = 0
-    DIM n AS INTEGER = INT((sx + 0.6) / 0.3)
-    FOR k = 0 TO n - 1
-        Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, -(sz + 0.6) / 2 + 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
-        Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, (sz + 0.6) / 2 - 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
-    NEXT k
-    ' a painted arrow into the zone
-    Block(sx / 2 - 0.4, 0.06, 0, 0.6, 0.008, 0.16, [250, 250, 250])
-    ' canopy posts and roof
-    FOR k = 0 TO 3
-        DIM px AS DOUBLE = IIF(k MOD 2 = 0, -sx / 2, sx / 2)
-        DIM pz AS DOUBLE = IIF(k < 2, -sz / 2, sz / 2)
-        yard_posts = APPEND(yard_posts, [[cx + px, 0.06, cz + pz, sh + 0.25]])
-        Post(px, 0.06, pz, 0.09, 0.3, pal{"hazard"}, 10)
-    NEXT k
-    Soft(0, sh + 0.38, 0, sx + 0.7, 0.16, sz + 0.7, 0.05, tint)
-    Soft(0, sh + 0.5, 0, sx + 0.3, 0.1, sz + 0.3, 0.04, Shade(tint, 0.8))
-    Box(0, sh + 0.29, 0, sx + 0.75, 0.05, sz + 0.75, [244, 244, 240])
-    ' back wall with the hopper that takes the goods
-    Block(-sx / 2 - 0.15, 0.06, 0, 0.3, sh + 0.25, sz, Shade(tint, 0.9))
-    Soft(-sx / 2 + 0.35, 0.7, 0, 0.7, 1.3, sz * 0.6, 0.06, [150, 160, 172])
-    Tube([-sx / 2 + 0.45, 1.35, 0, -sx / 2 + 0.55, 1.55, 0], [sz * 0.25, sz * 0.32], [128, 134, 146], 16, 1, [0, 0, 1], FALSE)
-    Box(-sx / 2 + 0.71, 0.9, 0, 0.02, 0.4, 0.4, pal{"hazard"})
+    IF setting$ = "indoor" THEN
+        FOR k = 0 TO 3
+            yard_posts = APPEND(yard_posts, [[cx + IIF(k MOD 2 = 0, -sx / 2, sx / 2), 0.06, cz + IIF(k < 2, -sz / 2, sz / 2), sh + 0.25]])
+        NEXT k
+        IF floor_kind$ <> "tiles" THEN
+            AtticDepot(sx, sz, sh)
+        ELSE
+            GarageDepot(sx, sz, sh)
+        ENDIF
+    ELSE
+        Block(0, 0, 0, sx + 0.6, 0.06, sz + 0.6, [176, 178, 182])
+        DIM n AS INTEGER = INT((sx + 0.6) / 0.3)
+        FOR k = 0 TO n - 1
+            Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, -(sz + 0.6) / 2 + 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
+            Block(-(sx + 0.6) / 2 + (k + 0.5) * (sx + 0.6) / n, 0.06, (sz + 0.6) / 2 - 0.05, (sx + 0.6) / n, 0.012, 0.1, IIF(k MOD 2 = 0, pal{"hazard"}, [36, 36, 40]))
+        NEXT k
+        ' a painted arrow into the zone
+        Block(sx / 2 - 0.4, 0.06, 0, 0.6, 0.008, 0.16, [250, 250, 250])
+        ' canopy posts and roof
+        FOR k = 0 TO 3
+            DIM px AS DOUBLE = IIF(k MOD 2 = 0, -sx / 2, sx / 2)
+            DIM pz AS DOUBLE = IIF(k < 2, -sz / 2, sz / 2)
+            yard_posts = APPEND(yard_posts, [[cx + px, 0.06, cz + pz, sh + 0.25]])
+            Post(px, 0.06, pz, 0.09, 0.3, pal{"hazard"}, 10)
+        NEXT k
+        Soft(0, sh + 0.38, 0, sx + 0.7, 0.16, sz + 0.7, 0.05, tint)
+        Soft(0, sh + 0.5, 0, sx + 0.3, 0.1, sz + 0.3, 0.04, Shade(tint, 0.8))
+        Box(0, sh + 0.29, 0, sx + 0.75, 0.05, sz + 0.75, [244, 244, 240])
+        ' back wall with the hopper that takes the goods
+        Block(-sx / 2 - 0.15, 0.06, 0, 0.3, sh + 0.25, sz, Shade(tint, 0.9))
+        Soft(-sx / 2 + 0.35, 0.7, 0, 0.7, 1.3, sz * 0.6, 0.06, [150, 160, 172])
+        Tube([-sx / 2 + 0.45, 1.35, 0, -sx / 2 + 0.55, 1.55, 0], [sz * 0.25, sz * 0.32], [128, 134, 146], 16, 1, [0, 0, 1], FALSE)
+        Box(-sx / 2 + 0.71, 0.9, 0, 0.02, 0.4, 0.4, pal{"hazard"})
+    ENDIF
     ' the sign above the roof: a three-sided prism on a post, one face to
     ' the field, so that from any side one face reads square on or nearly
     Post(0, sh + 0.5, 0, 0.07, 0.5, Shade(tint, 0.6), 8)
@@ -1056,6 +1067,106 @@ SUB Depot(d AS MAP, title$ AS STRING)
     yard_glows = APPEND(yard_glows, {"at": [cx + back * (-sx * 0.25), sh + 0.2, cz + sz * 0.3], "kind": "lamp"})
     yard_glows = APPEND(yard_glows, {"at": [cx + back * (sx / 2 + 0.1), sh + 0.75, cz], "kind": "money"})
     Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' A depot in an attic, in the depot's frame (the field to +x): a timber
+' gantry on the four posts with a winch over a crate, a plank back wall
+' and a wooden chute down into a hatch in the floor.
+SUB AtticDepot(sx AS DOUBLE, sz AS DOUBLE, sh AS DOUBLE)
+    DIM wood AS ARRAY = Mix(pal{"wood"}, [100, 80, 62], 0.55)
+    DIM pale AS ARRAY = Mix(wood, [196, 164, 120], 0.45)
+    Block(0, 0, 0, sx + 0.6, 0.05, sz + 0.6, Shade(pale, 0.92))
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = INT((sz + 0.6) / 0.3)
+    FOR k = 1 TO n - 1
+        Box(0, 0.051, -(sz + 0.6) / 2 + k * (sz + 0.6) / n, sx + 0.6, 0.004, 0.02, Shade(wood, 0.6))
+    NEXT k
+    ' chalked edges and the arrow into the zone
+    Box(0, 0.052, -(sz + 0.6) / 2 + 0.06, sx + 0.5, 0.004, 0.06, [232, 224, 204])
+    Box(0, 0.052, (sz + 0.6) / 2 - 0.06, sx + 0.5, 0.004, 0.06, [232, 224, 204])
+    Block(sx / 2 - 0.4, 0.05, 0, 0.6, 0.006, 0.16, [232, 224, 204])
+    FOR k = 0 TO 3
+        Block(IIF(k MOD 2 = 0, -sx / 2, sx / 2), 0.05, IIF(k < 2, -sz / 2, sz / 2), 0.26, 0.1, 0.26, Shade(wood, 0.7))
+    NEXT k
+    ' the gantry: beams on the posts and a cross beam carrying winch and sign
+    Block(0, sh + 0.04, -sz / 2, sx + 0.36, 0.2, 0.2, wood)
+    Block(0, sh + 0.04, sz / 2, sx + 0.36, 0.2, 0.2, wood)
+    Block(-sx / 2, sh + 0.04, 0, 0.2, 0.2, sz + 0.2, Shade(wood, 0.9))
+    Block(sx / 2, sh + 0.04, 0, 0.2, 0.2, sz + 0.2, Shade(wood, 0.9))
+    Block(0, sh + 0.24, 0, 0.24, 0.24, sz + 0.36, Shade(wood, 1.05))
+    DIM wx AS DOUBLE = -sx / 4
+    Rod(wx, sh - 0.12, -0.3, wx, sh - 0.12, 0.3, 0.13, Shade(wood, 0.8), 12)
+    Rod(wx, sh - 0.12, -0.36, wx, sh - 0.12, 0.36, 0.035, [70, 72, 76], 8)
+    Block(wx, sh - 0.08, 0.36, 0.05, 0.3, 0.05, [70, 72, 76])
+    Rod(wx, sh - 0.25, 0.05, wx, 1.25, 0.05, 0.016, [212, 190, 148], 6)
+    Rod(wx, 1.25, 0.05, wx, 1.1, 0.05, 0.03, [80, 82, 86], 8)
+    ' the crate under the rope
+    Block(wx, 0.05, 0.05, 0.72, 0.62, 0.72, pal{"wood"})
+    Box(wx, 0.36, 0.05 - 0.365, 0.66, 0.1, 0.012, Shade(pal{"wood"}, 0.68))
+    Box(wx, 0.36, 0.05 + 0.365, 0.66, 0.1, 0.012, Shade(pal{"wood"}, 0.68))
+    ' back wall of planks with battens
+    Block(-sx / 2 - 0.15, 0.05, 0, 0.3, sh + 0.2, sz, Shade(wood, 0.85))
+    FOR k = 0 TO INT((sh + 0.2) / 0.22) - 1
+        Box(-sx / 2, 0.05 + (k + 1) * 0.22, 0, 0.012, 0.018, sz, Shade(wood, 0.55))
+    NEXT k
+    Box(-sx / 2 + 0.01, (sh + 0.25) / 2, -sz * 0.3, 0.04, sh + 0.1, 0.1, Shade(wood, 0.7))
+    Box(-sx / 2 + 0.01, (sh + 0.25) / 2, sz * 0.3, 0.04, sh + 0.1, 0.1, Shade(wood, 0.7))
+    ' the chute from the wall down into the hatch
+    Tube([-sx / 2 + 0.05, 1.55, 0, -sx / 2 + 0.5, 0.95, 0, -sx / 2 + 0.85, 0.3, 0], [sz * 0.22, sz * 0.22, sz * 0.22], Shade(wood, 1.1), 4, 1, [0, 0, 1], FALSE)
+    Block(-sx / 2 + 1.0, 0.05, 0, 0.9, 0.012, 0.9, [26, 20, 16])
+    Box(-sx / 2 + 1.0, 0.07, -0.47, 1.0, 0.04, 0.06, Shade(wood, 0.7))
+    Box(-sx / 2 + 1.0, 0.07, 0.47, 1.0, 0.04, 0.06, Shade(wood, 0.7))
+    Box(-sx / 2 + 0.53, 0.07, 0, 0.06, 0.04, 1.0, Shade(wood, 0.7))
+    Box(-sx / 2 + 1.47, 0.07, 0, 0.06, 0.04, 1.0, Shade(wood, 0.7))
+ENDSUB
+
+' A depot in a garage, in the depot's frame (the field to +x): a steel bay
+' on the four posts with a hoist rail, a painted bay on the floor and a
+' skip at the back before a corrugated panel.
+SUB GarageDepot(sx AS DOUBLE, sz AS DOUBLE, sh AS DOUBLE)
+    DIM steel AS ARRAY = [72, 98, 132]
+    DIM paint AS ARRAY = [232, 188, 40]
+    ' the bay marked on the floor: a border and hatching at the back
+    Box(0, 0.004, -(sz + 0.5) / 2, sx + 0.6, 0.008, 0.1, paint)
+    Box(0, 0.004, (sz + 0.5) / 2, sx + 0.6, 0.008, 0.1, paint)
+    Box(-(sx + 0.5) / 2, 0.004, 0, 0.1, 0.008, sz + 0.6, paint)
+    Box((sx + 0.5) / 2, 0.004, 0, 0.1, 0.008, sz + 0.6, paint)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO INT(sz / 0.45)
+        DIM hz AS DOUBLE = -sz / 2 + k * 0.45
+        Face(-sx / 2 + 0.9, 0.005, hz, -sx / 2 + 0.2, 0.005, hz + 0.7, -sx / 2 + 0.2, 0.005, hz + 0.84, -sx / 2 + 0.9, 0.005, hz + 0.14, paint)
+    NEXT k
+    Block(sx / 2 - 0.4, 0.0, 0, 0.6, 0.008, 0.16, [240, 240, 236])
+    FOR k = 0 TO 3
+        Block(IIF(k MOD 2 = 0, -sx / 2, sx / 2), 0, IIF(k < 2, -sz / 2, sz / 2), 0.32, 0.03, 0.32, Shade(steel, 0.8))
+    NEXT k
+    ' the frame: I-beams on the posts, a yellow hoist rail across
+    Block(0, sh + 0.02, -sz / 2, sx + 0.3, 0.22, 0.14, steel)
+    Block(0, sh + 0.02, sz / 2, sx + 0.3, 0.22, 0.14, steel)
+    Block(-sx / 2, sh + 0.02, 0, 0.14, 0.22, sz + 0.14, Shade(steel, 0.9))
+    Block(sx / 2, sh + 0.02, 0, 0.14, 0.22, sz + 0.14, Shade(steel, 0.9))
+    Block(0, sh + 0.24, 0, 0.18, 0.26, sz + 0.3, paint)
+    DIM hx AS DOUBLE = -sx / 4
+    Block(hx, sh - 0.2, 0, 0.3, 0.24, 0.26, [60, 62, 66])
+    Rod(hx, sh - 0.2, 0, hx, 1.35, 0, 0.022, [48, 50, 54], 6)
+    Block(hx, 1.18, 0, 0.12, 0.17, 0.12, paint)
+    ' the skip
+    DIM kx AS DOUBLE = -sx / 2 + 0.42
+    DIM kw AS DOUBLE = sz * 0.78
+    Block(kx, 0, 0, 0.78, 0.98, kw, [222, 172, 34])
+    Block(kx, 0.98, 0, 0.86, 0.06, kw + 0.08, Shade([222, 172, 34], 0.8))
+    Box(kx, 0.97, 0, 0.66, 0.02, kw - 0.12, [44, 40, 36])
+    FOR k = 0 TO 4
+        DIM rz AS DOUBLE = -kw / 2 + (k + 0.5) * kw / 5
+        Box(kx + 0.4, 0.5, rz, 0.03, 0.9, 0.06, Shade([222, 172, 34], 0.75))
+    NEXT k
+    Rod(kx + 0.42, 0.75, -kw / 2 - 0.02, kx + 0.42, 0.75, -kw / 2 - 0.12, 0.05, [70, 72, 76], 8)
+    Rod(kx + 0.42, 0.75, kw / 2 + 0.02, kx + 0.42, 0.75, kw / 2 + 0.12, 0.05, [70, 72, 76], 8)
+    ' the corrugated panel behind
+    Block(-sx / 2 - 0.15, 0, 0, 0.1, sh + 0.2, sz, [126, 134, 142])
+    FOR k = 0 TO INT(sz / 0.22)
+        Box(-sx / 2 - 0.09, (sh + 0.2) / 2, -sz / 2 + k * 0.22, 0.03, sh + 0.2, 0.06, [104, 112, 120])
+    NEXT k
 ENDSUB
 
 SUB Tree(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, kind AS INTEGER, hue AS DOUBLE)
@@ -1250,6 +1361,7 @@ DIM GATE_W AS DOUBLE = 4.2
 DIM GATE_H AS DOUBLE = 3.2
 DIM setting$ AS STRING = "outdoor"
 DIM room AS MAP = {}
+DIM gate_greens AS ARRAY = []
 
 EXPORT FUNC SETTING$() AS STRING
     RETURN setting$
@@ -1257,26 +1369,30 @@ ENDFUNC
 
 ' The light and air under a roof: a short warm haze, the sun only through
 ' the windows, the rest from the lamps and the warm bounce of the boards.
-SUB IndoorAir()
+SUB IndoorAir(garage AS BOOLEAN)
     DIM haze AS ARRAY = Mix(atmos{"fog"}, [62, 48, 36], 0.55)
     atmos{"fog"} = haze
     atmos{"sky"} = Shade(haze, 0.45)
     atmos{"horizon"} = haze
-    atmos{"fog_near"} = 8
-    atmos{"fog_far"} = 48
+    atmos{"fog_near"} = IIF(garage, 16, 8)
+    atmos{"fog_far"} = IIF(garage, 90, 48)
     atmos{"sun"} = [255, 226, 180]
     atmos{"sun_i"} = 1.5
     atmos{"hemi"} = [255, 208, 160]
     atmos{"hemi_ground"} = [84, 64, 48]
-    atmos{"hemi_i"} = 0.36
+    atmos{"hemi_i"} = IIF(garage, 0.3, 0.36)
     atmos{"fill"} = [255, 190, 130]
-    atmos{"fill_i"} = 0.08
+    atmos{"fill_i"} = IIF(garage, 0.26, 0.08)
     atmos{"rim"} = [255, 214, 170]
     atmos{"rim_i"} = 0.2
     atmos{"disc"} = FALSE
     atmos{"clouds"} = 0
     atmos{"bloom"} = 0.45
     atmos{"shadowsoft"} = 1.6
+    ' in a garage the highlights roll off instead of clipping: a skylight or
+    ' the gate glows but keeps its detail; the attic's small windows need not
+    atmos{"tonemap"} = IIF(garage, "aces", "")
+    atmos{"exposure"} = IIF(garage, 0.74, 1.0)
 ENDSUB
 
 ' Boards over the local plane u0..u1, v0..v1 (z = 0, its front to +z under
@@ -1380,7 +1496,7 @@ SUB RoomFloor(bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE, fx0 AS
     Xf(x0, 0.001, z1, 0, -90, 0, 1)
     DIM hole AS ARRAY = [[fx0 - x0, z1 - fz1, fx1 - x0, z1 - fz0]]
     IF floor_kind$ = "tiles" THEN
-        Boards(0, 0, x1 - x0, z1 - z0, 2, 2, 0, hole, Mix(pal{"concrete"}, [86, 86, 84], 0.6), 0.08, 99, 0, 13, 0.012, FALSE, 0)
+        Boards(0, 0, x1 - x0, z1 - z0, 3, 3, 0, hole, Mix(pal{"concrete"}, [62, 62, 60], 0.8), 0.1, 99, 0, 13, 0.02, FALSE, 0)
     ELSE
         Boards(0, 0, x1 - x0, z1 - z0, 0.24, 1.6, 2.4, hole, Mix(pal{"wood"}, [84, 64, 48], 0.6), 0.15, 99, 0, 17, 0.006, FALSE, 0)
     ENDIF
@@ -1401,7 +1517,8 @@ SUB Room(t AS MAP, bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE)
     DIM dw AS DOUBLE = IIF(attic, DOOR_W, GATE_W)
     DIM dh AS DOUBLE = IIF(attic, DOOR_H, GATE_H)
     DIM door AS ARRAY = DoorPlace(t, x0, z0, x1, z1, dw)
-    room = {"style": IIF(attic, "attic", "garage"), "box": [x0, z0, x1, z1], "knee": KNEE_H, "slope": IIF(attic, ROOF_SLOPE, 0), "top": top, "zc": zc, "door": door, "door_w": dw, "door_h": dh, "lamps": [], "windows": [], "glows": [], "walls": [], "stops": []}
+    room = {"style": IIF(attic, "attic", "garage"), "box": [x0, z0, x1, z1], "knee": KNEE_H, "slope": IIF(attic, ROOF_SLOPE, 0), "top": top, "zc": zc, "door": door, "door_w": dw, "door_h": dh, "lamps": [], "windows": [], "glows": [], "spills": [], "walls": [], "stops": []}
+    gate_greens = []
     DIM wood AS ARRAY = Mix(pal{"wood"}, [100, 80, 62], 0.55)
     DIM w AS INTEGER = 0
     FOR w = 0 TO 3
@@ -1448,10 +1565,19 @@ SUB Room(t AS MAP, bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE)
         IF w = 3 THEN sb[3] = sb[3] + STOP_IN
         room{"stops"} = APPEND(room{"stops"}, [sb])
     NEXT w
+    DIM gg AS VARIANT
+    FOR EACH gg IN gate_greens
+        IF gg[3] < 0 THEN
+            Bush(gg[0], gg[1], gg[2], gg[4])
+        ELSE
+            Tree(gg[0], gg[1], gg[2], gg[3], gg[4])
+        ENDIF
+    NEXT gg
     IF attic THEN
         AtticRoof(t, x0, z0, x1, z1, wood)
     ELSE
         GarageRoof(t, x0, z0, x1, z1)
+        GarageWear(t, x0, z0, x1, z1, door)
     ENDIF
     Clutter(t, x0, z0, x1, z1, bx0, bz0, bx1, bz1, attic, door)
     Xf(0, 0, 0, 0, 0, 0, 1)
@@ -1477,13 +1603,17 @@ SUB DoorFrame(u AS DOUBLE, dw AS DOUBLE, dh AS DOUBLE, attic AS BOOLEAN, wood AS
         FOR k = 0 TO 6
             DIM ty AS DOUBLE = -0.2 * (k + 1)
             DIM tz AS DOUBLE = -0.4 - 0.28 * k
-            Block(u, ty - 0.04, tz - 0.14, dw, 0.04, 0.28, Shade(wood, 0.75 - k * 0.07))
-            Face(ua, ty, tz, ub, ty, tz, ub, ty + 0.2, tz, ua, ty + 0.2, tz, Shade(wood, 0.5 - k * 0.05))
+            Block(u, ty - 0.04, tz - 0.14, dw, 0.04, 0.28, Shade(wood, 0.95 - k * 0.06))
+            Box(u, ty - 0.01, tz - 0.015, dw, 0.03, 0.03, Shade(wood, 1.15 - k * 0.06))
+            Face(ua, ty, tz, ub, ty, tz, ub, ty + 0.2, tz, ua, ty + 0.2, tz, Shade(wood, 0.62 - k * 0.04))
         NEXT k
         Face(ua, -1.6, -0.4, ua, -1.6, -2.4, ua, dh, -2.4, ua, dh, -0.4, [58, 44, 34])
         Face(ub, -1.6, -2.4, ub, -1.6, -0.4, ub, dh, -0.4, ub, dh, -2.4, [58, 44, 34])
         Face(ua, -1.6, -2.4, ub, -1.6, -2.4, ub, dh, -2.4, ua, dh, -2.4, [26, 20, 16])
         Face(ua, dh, -0.4, ua, dh, -2.4, ub, dh, -2.4, ub, dh, -0.4, [30, 24, 18])
+        ' warm light from the landing below
+        room{"spills"} = APPEND(room{"spills"}, [XfPoint(u, -1.0, -2.0)])
+        room{"glows"} = APPEND(room{"glows"}, [APPEND(APPEND(APPEND(APPEND(XfPoint(ua, -1.6, -2.38), XfPoint(ub, -1.6, -2.38)), XfPoint(ub, -0.5, -2.38)), XfPoint(ua, -0.5, -2.38)), [46, 28, 14])])
     ELSE
         DIM gh AS DOUBLE = dh * 0.66
         DIM rib AS INTEGER = 0
@@ -1492,10 +1622,124 @@ SUB DoorFrame(u AS DOUBLE, dw AS DOUBLE, dh AS DOUBLE, attic AS BOOLEAN, wood AS
             Box(u, ry + (dh - gh) / 16, -0.12, dw, (dh - gh) / 8 - 0.01, 0.04, IIF(rib MOD 2 = 0, [178, 184, 190], [160, 166, 174]))
         NEXT rib
         Rod(ua - 0.1, dh + 0.35, -0.12, ub + 0.1, dh + 0.35, -0.12, 0.28, [120, 126, 136], 14)
-        Block(u, -0.04, -1.8, dw + 1, 0.04, 2.8, [150, 152, 150])
-        ' the day outside, as a glow the haze does not swallow
-        room{"glows"} = APPEND(room{"glows"}, [APPEND(APPEND(APPEND(APPEND(XfPoint(ua, 0, -1.2), XfPoint(ub, 0, -1.2)), XfPoint(ub, gh, -1.2)), XfPoint(ua, gh, -1.2)), [250, 236, 206])])
+        ' the day outside: an apron, a street with a kerb and a pavement, a
+        ' verge with a hedge and trees, a parked van, and the sky in bands
+        Block(u, -0.04, -1.8, dw + 1, 0.04, 2.8, [128, 130, 128])
+        Block(u, -0.03, -5.6, 40, 0.03, 4.8, [74, 76, 80])
+        DIM dash AS INTEGER = 0
+        FOR dash = -6 TO 6
+            Box(u + dash * 3, 0.004, -5.6, 1.6, 0.008, 0.14, [226, 224, 214])
+        NEXT dash
+        Block(u, 0, -8.1, 40, 0.14, 0.2, [168, 168, 164])
+        Block(u, 0, -8.9, 40, 0.12, 1.4, [150, 148, 142])
+        Block(u, 0, -16, 40, 0.1, 12.8, [96, 132, 70])
+        Van(u + 3.2, -4.9)
+        Block(u - 3.4, 0, -2.4, 1.2, 0.14, 1.0, [150, 118, 80])
+        Block(u - 3.4, 0.14, -2.4, 0.8, 0.6, 0.7, [188, 150, 102])
+        Block(u - 2.5, 0, -1.6, 0.6, 0.9, 0.6, [52, 92, 150])
+        DIM g AS INTEGER = 0
+        FOR g = 0 TO 15
+            DIM gp AS ARRAY = XfPoint(u - 12 + g * 1.6 + 0.4 * HASH01(g, 41), 0, -10 + 0.3 * HASH01(g, 43))
+            gate_greens = APPEND(gate_greens, [[gp[0], gp[2], 1.25 + 0.3 * HASH01(g, 47), -1, HASH01(g, 53)]])
+        NEXT g
+        FOR g = 0 TO 7
+            DIM tp AS ARRAY = XfPoint(u - 13 + g * 3.7 + 1.2 * HASH01(g, 59), 0, -13 - 3 * HASH01(g, 61))
+            gate_greens = APPEND(gate_greens, [[tp[0], tp[2], 1.5 + 0.6 * HASH01(g, 67), g MOD 2, HASH01(g, 71)]])
+        NEXT g
+        DIM bands AS ARRAY = [[0, 2.5, 196, 204, 206], [2.5, 6, 170, 192, 220], [6, 12, 136, 170, 214], [12, 26, 112, 150, 206]]
+        DIM bd AS VARIANT
+        FOR EACH bd IN bands
+            room{"glows"} = APPEND(room{"glows"}, [APPEND(APPEND(APPEND(APPEND(XfPoint(u - 40, bd[0], -26), XfPoint(u + 40, bd[0], -26)), XfPoint(u + 40, bd[1], -26)), XfPoint(u - 40, bd[1], -26)), [bd[2], bd[3], bd[4]])])
+        NEXT bd
     ENDIF
+ENDSUB
+
+' A small van parked along u at cx, cz of the current frame.
+SUB Van(cx AS DOUBLE, cz AS DOUBLE)
+    DIM paint AS ARRAY = [226, 228, 224]
+    Soft(cx - 0.3, 0.95, cz, 3.6, 1.3, 1.8, 0.14, paint)
+    Soft(cx + 1.65, 0.78, cz, 1.0, 0.95, 1.76, 0.16, paint)
+    Box(cx + 1.62, 1.12, cz, 0.7, 0.36, 1.78, [54, 70, 84])
+    Box(cx - 0.3, 1.25, cz + 0.905, 2.4, 0.32, 0.02, [54, 70, 84])
+    Box(cx - 0.3, 0.62, cz + 0.905, 3.4, 0.14, 0.02, [36, 108, 170])
+    Box(cx - 0.3, 0.62, cz - 0.905, 3.4, 0.14, 0.02, [36, 108, 170])
+    Box(cx + 2.16, 0.5, cz, 0.04, 0.18, 1.6, [70, 72, 76])
+    DIM wx AS VARIANT
+    FOR EACH wx IN [cx - 1.3, cx + 1.4]
+        Rod(wx, 0.34, cz - 0.95, wx, 0.34, cz - 0.75, 0.34, [32, 32, 34], 14)
+        Rod(wx, 0.34, cz + 0.75, wx, 0.34, cz + 0.95, 0.34, [32, 32, 34], 14)
+    NEXT wx
+ENDSUB
+
+' Wear on the garage floor outside the field: oil stains, and two tyre
+' tracks from the gate into the room, broken where the field lies.
+SUB GarageWear(t AS MAP, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, door AS ARRAY)
+    DIM fld AS MAP = t{"field"}
+    DIM fx0 AS DOUBLE = fld{"origin"}[0] - 0.3
+    DIM fz0 AS DOUBLE = fld{"origin"}[1] - 0.3
+    DIM fx1 AS DOUBLE = fld{"origin"}[0] + fld{"cells"}[0] * fld{"cell_size"} + 0.3
+    DIM fz1 AS DOUBLE = fld{"origin"}[1] + fld{"cells"}[1] * fld{"cell_size"} + 0.3
+    DIM fr AS ARRAY = WallFrame(door[0], x0, z0, x1, z1)
+    Xf(fr[0], 0, fr[1], fr[2], 0, 0, 1)
+    DIM dp AS ARRAY = XfPoint(door[1], 0, 0)
+    DIM inw AS ARRAY = XfPoint(door[1], 0, 1) - dp
+    DIM alo AS ARRAY = XfPoint(door[1] + 1, 0, 0) - dp
+    Xf(0, 0, 0, 0, 0, 0, 1)
+    DIM side AS INTEGER = 0
+    FOR side = -1 TO 1 STEP 2
+        DIM s AS INTEGER = 0
+        FOR s = 0 TO 23
+            DIM a AS DOUBLE = s * 0.5
+            DIM b AS DOUBLE = a + 0.5
+            DIM bend_a AS DOUBLE = 0.025 * a * a * 0.5
+            DIM bend_b AS DOUBLE = 0.025 * b * b * 0.5
+            DIM pa AS ARRAY = dp + inw * a + alo * (side * 0.8 + bend_a)
+            DIM pb AS ARRAY = dp + inw * b + alo * (side * 0.8 + bend_b)
+            DIM seg_mid AS ARRAY = (pa + pb) / 2
+            IF seg_mid[0] > fx0 ANDALSO seg_mid[0] < fx1 ANDALSO seg_mid[2] > fz0 ANDALSO seg_mid[2] < fz1 THEN CONTINUEFOR
+            DIM fade AS DOUBLE = CLAMP(1 - s / 24, 0, 1)
+            DIM tone AS ARRAY = Mix([92, 92, 90], [48, 48, 48], 0.35 + 0.5 * fade)
+            DIM ha AS ARRAY = alo * 0.11
+            DIM q0 AS ARRAY = pa - ha
+            DIM q1 AS ARRAY = pa + ha
+            DIM q2 AS ARRAY = pb + ha
+            DIM q3 AS ARRAY = pb - ha
+            Face(q0[0], 0.004, q0[2], q1[0], 0.004, q1[2], q2[0], 0.004, q2[2], q3[0], 0.004, q3[2], tone)
+            Face(q0[0], 0.004, q0[2], q3[0], 0.004, q3[2], q2[0], 0.004, q2[2], q1[0], 0.004, q1[2], tone)
+        NEXT s
+    NEXT side
+    DIM k AS INTEGER = 0
+    DIM placed AS INTEGER = 0
+    FOR k = 0 TO 60
+        IF placed >= 9 THEN EXITFOR
+        DIM ox AS DOUBLE = x0 + 0.6 + (x1 - x0 - 1.2) * HASH01(k, 83)
+        DIM oz AS DOUBLE = z0 + 0.6 + (z1 - z0 - 1.2) * HASH01(k, 89)
+        IF ox > fx0 - 0.6 ANDALSO ox < fx1 + 0.6 ANDALSO oz > fz0 - 0.6 ANDALSO oz < fz1 + 0.6 THEN CONTINUEFOR
+        Stain(ox, oz, 0.35 + 0.5 * HASH01(k, 97), k)
+        placed = placed + 1
+    NEXT k
+ENDSUB
+
+' A dark, ragged stain of oil on the floor round x, z.
+SUB Stain(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, salt AS INTEGER)
+    DIM layer AS INTEGER = 0
+    FOR layer = 0 TO 1
+        DIM rr AS DOUBLE = IIF(layer = 0, r, r * 0.55)
+        DIM tone AS ARRAY = IIF(layer = 0, [70, 68, 64], [42, 40, 38])
+        DIM y AS DOUBLE = 0.005 + layer * 0.002
+        DIM c AS INTEGER = bv
+        Vert(x, y, z, tone, 0)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO 13
+            DIM ang AS DOUBLE = k * 2 * MATH.PI / 14
+            DIM wob AS DOUBLE = 0.65 + 0.35 * HASH01(salt * 31 + k + layer * 7, 101)
+            Vert(x + COS(ang) * rr * wob, y, z + SIN(ang) * rr * wob * 0.8, tone, 0)
+        NEXT k
+        FOR k = 0 TO 13
+            Tri(c, c + 1 + (k + 1) MOD 14, c + 1 + k)
+            Tri(c, c + 1 + k, c + 1 + (k + 1) MOD 14)
+        NEXT k
+    NEXT layer
 ENDSUB
 
 ' A point of the current local frame in the world, as Vert places it.
@@ -2125,10 +2369,17 @@ EXPORT FUNC ROD_GEOMETRY() AS INTEGER
     RETURN GEOMETRY(Finish(), FALSE)
 ENDFUNC
 
-' A canopy post of radius 1 and height 1 standing on y = 0.
+' A canopy post of radius 1 and height 1 standing on y = 0: a steel tube
+' outdoors, a squared timber in an attic, a steel column in a garage.
 EXPORT FUNC POST_GEOMETRY() AS INTEGER
     Begin()
-    Rod(0, 0, 0, 0, 1, 0, 1, [230, 230, 226], 10)
+    IF setting$ = "indoor" ANDALSO floor_kind$ <> "tiles" THEN
+        Rod(0, 0, 0, 0, 1, 0, 1.5, Mix(pal{"wood"}, [100, 80, 62], 0.55), 4)
+    ELSEIF setting$ = "indoor" THEN
+        Rod(0, 0, 0, 0, 1, 0, 1.1, [72, 98, 132], 4)
+    ELSE
+        Rod(0, 0, 0, 0, 1, 0, 1, [230, 230, 226], 10)
+    ENDIF
     RETURN GEOMETRY(Finish(), FALSE)
 ENDFUNC
 
