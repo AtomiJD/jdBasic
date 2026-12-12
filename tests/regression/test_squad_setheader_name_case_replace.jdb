@@ -1,0 +1,155 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Echo(req AS MAP) AS STRING
+    DIM tok AS STRING = req{"headers"}{"x-tok"} ?? "-"
+    DIM oth AS STRING = req{"headers"}{"x-other"} ?? "-"
+    RETURN "tok=" + tok + " other=" + oth
+ENDFUNC
+
+FUNC SetInFunc(n AS STRING, v AS STRING) AS STRING
+    HTTP.SETHEADER(n, v)
+    RETURN HTTP.GET$("http://127.0.0.1:18794/h")
+ENDFUNC
+
+FUNC NameOf(n AS STRING) AS STRING
+    RETURN n
+ENDFUNC
+
+DIM base AS STRING = "http://127.0.0.1:18794/h"
+DIM got AS STRING
+DIM resp AS MAP
+DIM task AS INTEGER
+DIM names[2] AS STRING
+DIM holder AS MAP
+
+HTTP.SERVER.ON_GET "/h", Echo@
+HTTP.SERVER.ON_POST "/h", Echo@
+DIM up AS BOOLEAN = HTTP.SERVER.START(18794)
+Check(up, "server starts")
+
+HTTP.CLEARHEADERS()
+
+' X-Tok then x-tok
+HTTP.SETHEADER("X-Tok", "one")
+HTTP.SETHEADER("x-tok", "two")
+got = HTTP.GET$(base)
+Check(got = "tok=two other=-", "X-Tok then x-tok: the next request carries two [" + got + "]")
+
+' x-tok then X-Tok
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("x-tok", "one")
+HTTP.SETHEADER("X-Tok", "two")
+got = HTTP.GET$(base)
+Check(got = "tok=two other=-", "x-tok then X-Tok: the next request carries two [" + got + "]")
+
+' same spelling twice
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("x-tok", "one")
+HTTP.SETHEADER("x-tok", "two")
+got = HTTP.GET$(base)
+Check(got = "tok=two other=-", "same spelling twice: the next request carries two [" + got + "]")
+
+' mixed case spellings, three calls
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("X-Tok", "one")
+HTTP.SETHEADER("x-TOK", "two")
+HTTP.SETHEADER("X-TOK", "three")
+got = HTTP.GET$(base)
+Check(got = "tok=three other=-", "three spellings: the last value three wins [" + got + "]")
+
+' another header set in between stays
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("X-Tok", "one")
+HTTP.SETHEADER("X-Other", "keep")
+HTTP.SETHEADER("x-tok", "two")
+got = HTTP.GET$(base)
+Check(got = "tok=two other=keep", "a header set in between stays, x-tok is two [" + got + "]")
+
+' another header with different case replaced independently
+HTTP.SETHEADER("x-other", "keep2")
+got = HTTP.GET$(base)
+Check(got = "tok=two other=keep2", "x-other replaces X-Other, x-tok stays two [" + got + "]")
+
+' values and names in other forms
+HTTP.CLEARHEADERS()
+DIM n1 AS STRING = "X-Tok"
+DIM v1 AS STRING = "var1"
+HTTP.SETHEADER(n1, v1)
+HTTP.SETHEADER(LCASE$("X-TOK"), "ex" + STR$(2))
+got = HTTP.GET$(base)
+Check(got = "tok=ex2 other=-", "variable then expression: ex2 [" + got + "]")
+
+names[0] = "X-Tok"
+names[1] = "x-tok"
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER(names[0], "cell1")
+HTTP.SETHEADER(names[1], "cell2")
+got = HTTP.GET$(base)
+Check(got = "tok=cell2 other=-", "names from array cells: cell2 [" + got + "]")
+
+holder{"a"} = "x-tok"
+holder{"b"} = "X-Tok"
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER(holder{"a"}, "field1")
+HTTP.SETHEADER(holder{"b"}, "field2")
+got = HTTP.GET$(base)
+Check(got = "tok=field2 other=-", "names from map fields: field2 [" + got + "]")
+
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER(NameOf("X-Tok"), "call1")
+HTTP.SETHEADER(NameOf("x-tok"), "call2")
+got = HTTP.GET$(base)
+Check(got = "tok=call2 other=-", "names from function answers: call2 [" + got + "]")
+
+' from inside a FUNC
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("X-Tok", "outer")
+got = SetInFunc("x-tok", "inner")
+Check(got = "tok=inner other=-", "set inside a FUNC replaces the outer value [" + got + "]")
+
+' other client calls
+HTTP.CLEARHEADERS()
+HTTP.SETHEADER("X-Tok", "one")
+HTTP.SETHEADER("x-tok", "two")
+got = HTTP.POST$(base, "body", "text/plain")
+Check(got = "tok=two other=-", "POST$ carries two [" + got + "]")
+resp = HTTP.REQUEST("GET", base)
+Check(resp{"body"} = "tok=two other=-", "REQUEST GET carries two [" + resp{"body"} + "]")
+resp = HTTP.REQUEST("POST", base, "body", "text/plain")
+Check(resp{"body"} = "tok=two other=-", "REQUEST POST carries two [" + resp{"body"} + "]")
+task = HTTP.GET_ASYNC(base)
+got = AWAIT task
+Check(got = "tok=two other=-", "GET_ASYNC carries two [" + got + "]")
+task = HTTP.POST_ASYNC(base, "body", "text/plain")
+got = AWAIT task
+Check(got = "tok=two other=-", "POST_ASYNC carries two [" + got + "]")
+
+' CLEARHEADERS removes all
+HTTP.SETHEADER("X-Other", "keep")
+HTTP.CLEARHEADERS()
+got = HTTP.GET$(base)
+Check(got = "tok=- other=-", "CLEARHEADERS removes every header [" + got + "]")
+
+' after clearing, a new set works
+HTTP.SETHEADER("x-tok", "fresh")
+got = HTTP.GET$(base)
+Check(got = "tok=fresh other=-", "a header set after CLEARHEADERS is sent [" + got + "]")
+HTTP.CLEARHEADERS()
+
+HTTP.SERVER.STOP
+
+PRINT "not covered: PUT$, DELETE$, PUT_ASYNC (no server handler to observe them)"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

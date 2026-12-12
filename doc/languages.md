@@ -2894,7 +2894,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.GET_ASYNC(url$) -> task_id`**: Non-blocking variant of `HTTP.GET$`. Returns an async task id that can be polled with `THREAD.ISDONE` / `THREAD.GETRESULT` or awaited with `AWAIT`.
 * **`HTTP.POST_ASYNC(url$, data$, contentType$) -> task_id`**: Non-blocking POST.
 * **`HTTP.PUT_ASYNC(url$, data$, contentType$) -> task_id`**: Non-blocking PUT.
-* **`HTTP.SETHEADER(name$, value$)`**: Sets a custom header for subsequent HTTP requests.
+* **`HTTP.SETHEADER(name$, value$)`**: Sets a custom header for subsequent HTTP requests. A later call with the same name replaces the earlier value, whatever the letter case of the name.
 * **`HTTP.CLEARHEADERS()`**: Clears all custom HTTP headers.
 * **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request.
 * **`HTTP.SETTIMEOUT(seconds)`**: Sets the connection / read / write timeout (seconds) for subsequent client calls. Default is 10s.
