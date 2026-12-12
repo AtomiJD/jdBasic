@@ -7,6 +7,7 @@
 '   DIM pose AS MAP = EKWALK.POSE(p)      {"pos", "yaw", "pitch"} after physics
 '   EKWALK.FOLLOW(p, pose)                a player of another machine
 '   EKWALK.ANIMATE(p, dt, using, fill)    limbs, tool, sack
+'   DIM head AS ARRAY = EKWALK.TOOL_HEAD(p)   the tool's working end as drawn
 '   EKWALK.VIEW(p, view$, dt)             camera: "worker" or "tool"
 '   DIM ray AS MAP = EKWALK.EYE_RAY()     {"origin", "direction"} through the screen centre
 '
@@ -46,6 +47,18 @@ DIM use_t AS ARRAY = []
 DIM use_amt AS ARRAY = []
 DIM last_x AS ARRAY = []
 DIM last_z AS ARRAY = []
+' the aim each player last worked at and the way it moved, for the scrub
+DIM aim_x AS ARRAY = []
+DIM aim_z AS ARRAY = []
+DIM sweep_x AS ARRAY = []
+DIM sweep_z AS ARRAY = []
+' a worker standing at rest is posed once: the yaw and fill it was posed at
+DIM rest_posed AS ARRAY = []
+DIM rest_yaw AS ARRAY = []
+DIM rest_fill AS ARRAY = []
+DIM SCRUB_M AS DOUBLE = 0.035
+' how far the hips may go down for the tool to reach the ground
+DIM MAX_SINK AS DOUBLE = 0.3
 DIM clock AS DOUBLE = 0
 
 DIM cam_pos AS ARRAY = [0, 5, 10]
@@ -83,6 +96,13 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     use_amt = ZEROS([n_players])
     last_x = ZEROS([n_players])
     last_z = ZEROS([n_players])
+    aim_x = ZEROS([n_players])
+    aim_z = ZEROS([n_players])
+    sweep_x = ZEROS([n_players])
+    sweep_z = ZEROS([n_players])
+    rest_posed = ZEROS([n_players])
+    rest_yaw = ZEROS([n_players])
+    rest_fill = ZEROS([n_players])
     clock = 0
     ' the floor the figures stand on
     DIM floor_node AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
@@ -189,7 +209,10 @@ EXPORT SUB FOLLOW(p AS INTEGER, pose AS MAP)
 ENDSUB
 
 ' Limbs from the way walked since the last frame, breathing at rest, the
-' tool scrubbing while it is used, the sack filled to fill (0..1).
+' sack filled to fill (0..1). While the tool is used the right arm puts
+' its working end on the ground at the aim, scrubbing along the sweep;
+' standing, it rests the tool on the ground beside the feet; the hips go
+' as low as arm and tool need. Walking without the tool, the arms swing.
 EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     IF p = 0 THEN clock = clock + dt
     DIM w AS MAP = workers[p]
@@ -208,6 +231,11 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     amps[p] = amps[p] + (CLAMP(speed / WALK_SPEED, 0, 1.4) - amps[p]) * CLAMP(dt * 10, 0, 1)
     use_amt[p] = use_amt[p] + (IIF(using, 1.0, 0.0) - use_amt[p]) * CLAMP(dt * 12, 0, 1)
     IF using THEN use_t[p] = use_t[p] + dt
+    DIM at_rest AS BOOLEAN = moved < 0.000001 ANDALSO amps[p] < 0.002 ANDALSO use_amt[p] < 0.002 ANDALSO NOT using
+    IF at_rest ANDALSO rest_posed[p] = 1 ANDALSO rest_yaw[p] = yaws[p] ANDALSO rest_fill[p] = fill THEN EXITSUB
+    rest_posed[p] = IIF(at_rest, 1, 0)
+    rest_yaw[p] = yaws[p]
+    rest_fill[p] = fill
     SCENE.SET(CINT(bodies[p]), "rotation", [0, DEGREES(yaws[p]), 0])
 
     DIM b AS ARRAY = w{"bones"}
@@ -215,52 +243,192 @@ EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
     DIM amp AS DOUBLE = amps[p]
     DIM run_amt AS DOUBLE = CLAMP((amp - 1) / 0.4, 0, 1)
     DIM still AS DOUBLE = 1 - CLAMP(amp, 0, 1)
-    DIM u AS DOUBLE = use_amt[p] * still
+    DIM work_k AS DOUBLE = use_amt[p]
+    DIM rest_k AS DOUBLE = (1 - work_k) * still
+    DIM ground_k AS DOUBLE = work_k + rest_k
     DIM scrub AS DOUBLE = SIN(use_t[p] * 11)
-    DIM breathe AS DOUBLE = SIN(clock * 2.1 + p)
+    DIM breathe AS DOUBLE = SIN(clock * 2.1 + p) * (1 - ground_k)
     DIM swing AS DOUBLE = SIN(ph)
     ' x turns: a hanging limb swings forward with a positive angle, the spine
     ' and head lean forward with a negative one
     DIM short_tool AS BOOLEAN = ToolLength(tool$) < 0.7
-    DIM drop AS DOUBLE = u * IIF(short_tool, 0.36, 0.1)
-    DIM lean AS DOUBLE = u * IIF(short_tool, 38, 20) + amp * (5 + 9 * run_amt)
+    DIM drop AS DOUBLE = work_k * IIF(short_tool, 0.36, 0.1) + rest_k * IIF(short_tool, 0.2, 0.0)
+    DIM lean AS DOUBLE = work_k * IIF(short_tool, 38, 20) + rest_k * IIF(short_tool, 20, 6) + amp * (5 + 9 * run_amt)
+    DIM bob AS DOUBLE = (0.04 + 0.05 * run_amt) * amp * ABS(COS(ph)) - (0.015 + 0.04 * run_amt) * amp - drop
+    SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob, 0])
+    SCENE.SET(CINT(b[1]), "rotation", [0, (7 + 5 * run_amt) * amp * swing + 8 * work_k * scrub, 0])
+    SCENE.SET(CINT(b[2]), "rotation", [-lean, -(7 + 5 * run_amt) * amp * swing, 3 * work_k * scrub])
+    SCENE.SET(CINT(b[2]), "scale", [1 + 0.008 * breathe, 1 + 0.012 * breathe, 1 + 0.01 * breathe])
+    SCENE.SET(CINT(b[3]), "rotation", [lean * 0.45 - 18 * work_k - 2 * breathe, 0, 0])
+    ' arms: arm_l 4, fore_l 5, hand_l 6, arm_r 7, fore_r 8, hand_r 9, tool 10;
+    ' the left hand rests on the knee while the right one works
+    DIM arm_swing AS DOUBLE = (26 + 16 * run_amt) * amp * swing
+    SCENE.SET(CINT(b[4]), "rotation", [arm_swing * (1 - ground_k) + (lean + 12) * ground_k + 2 * breathe, 0, -5 - 3 * amp])
+    SCENE.SET(CINT(b[5]), "rotation", [(14 + 50 * run_amt) * amp + 48 * ground_k, 0, 0])
+    DIM q_arm AS ARRAY = QuatEuler(-arm_swing * 0.5 - 2 * breathe, 0, 5 + 2 * amp)
+    DIM q_fore AS ARRAY = QuatEuler((18 + 50 * run_amt) * amp, 0, 0)
+    DIM q_hand AS ARRAY = [0.0, 0.0, 0.0, 1.0]
+    DIM q_tool AS ARRAY = QuatEuler(30, 0, 0)
+    DIM sink AS DOUBLE = 0
+    IF ground_k > 0.001 THEN
+        DIM tg AS MAP = targets{STR$(p)} ?? {"hit": FALSE}
+        DIM fw AS ARRAY = FORWARD(yaws[p])
+        DIM side AS ARRAY = [COS(yaws[p]), 0.0, -SIN(yaws[p])]
+        DIM goal AS ARRAY = pos + fw * IIF(short_tool, 0.45, 0.42) + side * 0.32
+        IF tg{"hit"} ?? FALSE THEN
+            DIM at_x AS DOUBLE = tg{"x"}
+            DIM at_z AS DOUBLE = tg{"z"}
+            DIM gone AS DOUBLE = SQR((at_x - aim_x[p]) ^ 2 + (at_z - aim_z[p]) ^ 2)
+            IF gone > 0.002 ANDALSO gone < 0.5 THEN
+                sweep_x[p] = sweep_x[p] * 0.8 + (at_x - aim_x[p]) / gone * 0.2
+                sweep_z[p] = sweep_z[p] * 0.8 + (at_z - aim_z[p]) / gone * 0.2
+            ENDIF
+            aim_x[p] = at_x
+            aim_z[p] = at_z
+            DIM sn AS DOUBLE = SQR(sweep_x[p] ^ 2 + sweep_z[p] ^ 2)
+            IF sn < 0.000001 THEN
+                sweep_x[p] = side[0]
+                sweep_z[p] = side[2]
+                sn = 1
+            ENDIF
+            DIM at AS ARRAY = [at_x + sweep_x[p] / sn * SCRUB_M * scrub, 0.0, at_z + sweep_z[p] / sn * SCRUB_M * scrub]
+            goal = goal + (at - goal) * (work_k / ground_k)
+        ENDIF
+        goal[1] = EKVIEW.GROUND_AT(goal[0], goal[2])
+        DIM ik AS MAP = ArmIK(CINT(b[2]), goal, fw, side, ToolLength(tool$) + 0.05)
+        sink = ik{"sink"} * ground_k
+        q_arm = Nlerp(q_arm, ik{"arm"}, ground_k)
+        q_fore = Nlerp(q_fore, ik{"fore"}, ground_k)
+        q_hand = Nlerp(q_hand, ik{"hand"}, ground_k)
+        q_tool = Nlerp(q_tool, [0.0, 0.0, 0.0, 1.0], ground_k)
+    ENDIF
+    IF sink > 0 THEN SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob - sink, 0])
     ' the legs bend so that the feet stay under the lowered hips
-    DIM bend AS ARRAY = LegBend(0.82 - drop)
+    DIM bend AS ARRAY = LegBend(0.82 - drop - sink)
     DIM thigh AS DOUBLE = (34 + 12 * run_amt) * amp * swing
     DIM knee_l AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, COS(ph)]))
     DIM knee_r AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, -COS(ph)]))
-    DIM bob AS DOUBLE = (0.04 + 0.05 * run_amt) * amp * ABS(COS(ph)) - (0.015 + 0.04 * run_amt) * amp - drop
-    SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob, 0])
-    SCENE.SET(CINT(b[1]), "rotation", [0, (7 + 5 * run_amt) * amp * swing + 8 * u * scrub, 0])
-    SCENE.SET(CINT(b[2]), "rotation", [-lean, -(7 + 5 * run_amt) * amp * swing, 3 * u * scrub])
-    SCENE.SET(CINT(b[2]), "scale", [1 + 0.008 * breathe, 1 + 0.012 * breathe, 1 + 0.01 * breathe])
-    SCENE.SET(CINT(b[3]), "rotation", [lean * 0.45 - 18 * u - 2 * breathe, 0, 0])
     ' legs: thigh_l 11, shin_l 12, foot_l 13, thigh_r 14, shin_r 15, foot_r 16
     DIM hip_l AS DOUBLE = thigh + bend[0]
     DIM hip_r AS DOUBLE = -thigh + bend[0]
-    SCENE.SET(CINT(b[11]), "rotation", [hip_l, 0, -3 * u])
+    SCENE.SET(CINT(b[11]), "rotation", [hip_l, 0, -3 * work_k])
     SCENE.SET(CINT(b[12]), "rotation", [-(knee_l + bend[1]), 0, 0])
     SCENE.SET(CINT(b[13]), "rotation", [-hip_l + knee_l + bend[1], 0, 0])
-    SCENE.SET(CINT(b[14]), "rotation", [hip_r, 0, 3 * u])
+    SCENE.SET(CINT(b[14]), "rotation", [hip_r, 0, 3 * work_k])
     SCENE.SET(CINT(b[15]), "rotation", [-(knee_r + bend[1]), 0, 0])
     SCENE.SET(CINT(b[16]), "rotation", [-hip_r + knee_r + bend[1], 0, 0])
-    ' arms: arm_l 4, fore_l 5, hand_l 6, arm_r 7, fore_r 8, hand_r 9, tool 10
-    ' the right hand works the ground in front of the feet, the left rests on the knee
-    DIM arm_swing AS DOUBLE = (26 + 16 * run_amt) * amp * swing
-    SCENE.SET(CINT(b[4]), "rotation", [arm_swing * (1 - u) + (lean + 12) * u + 2 * breathe, 0, -5 - 3 * amp])
-    SCENE.SET(CINT(b[5]), "rotation", [(14 + 50 * run_amt) * amp + 48 * u, 0, 0])
-    ' the right arm and the tool reach the aimed ground in front of the worker
-    DIM reach_d AS DOUBLE = IIF(short_tool, 0.75, 1.2)
-    DIM tg AS MAP = targets{STR$(p)} ?? {"hit": FALSE}
-    IF tg{"hit"} ?? FALSE THEN reach_d = MIN([SQR((tg{"x"} - pos[0]) ^ 2 + (tg{"z"} - pos[2]) ^ 2), ARM_REACH(p)])
-    reach_d = reach_d + 0.06 * scrub
-    DIM ik AS ARRAY = ArmToGround(reach_d, 0.95 - drop, lean, ToolLength(tool$), IIF(short_tool, 30, 40))
-    SCENE.SET(CINT(b[7]), "rotation", [(-arm_swing * 0.5 - 2 * breathe) * (1 - u) + ik[0] * u, 0, (5 + 2 * amp) * (1 - u)])
-    SCENE.SET(CINT(b[8]), "rotation", [((18 + 50 * run_amt) * amp) * (1 - u) + ik[1] * u, 0, 0])
-    SCENE.SET(CINT(b[10]), "rotation", [30 * (1 - u) + ik[2] * u, 0, 10 * u * scrub])
+    SCENE.SET(CINT(b[7]), "quaternion", q_arm)
+    SCENE.SET(CINT(b[8]), "quaternion", q_fore)
+    SCENE.SET(CINT(b[9]), "quaternion", q_hand)
+    SCENE.SET(CINT(b[10]), "quaternion", q_tool)
     DIM s AS DOUBLE = 0.45 + 0.75 * CLAMP(fill, 0, 1)
     SCENE.SET(CINT(b[17]), "scale", [s, 0.6 + 0.4 * s, 0.55 + 0.6 * s])
 ENDSUB
+
+' The right arm of the rig from the spine bone, as it stands now, to a
+' tool whose working end is tool_len below the hand on goal: {"arm",
+' "fore", "hand"} as turns relative to their parents, and "sink", how far
+' the hips must go down for arm and tool to reach the goal. The tool leans
+' from the hand toward the goal, its head across the reach; the elbow
+' points out and back.
+FUNC ArmIK(spine AS INTEGER, goal AS ARRAY, fw AS ARRAY, side AS ARRAY, tool_len AS DOUBLE) AS MAP
+    DIM m AS ARRAY = SCENE.GET(spine, "worldmatrix")
+    DIM cx AS ARRAY = [m[0], m[1], m[2]]
+    DIM cy AS ARRAY = [m[4], m[5], m[6]]
+    DIM cz AS ARRAY = [m[8], m[9], m[10]]
+    DIM sh AS ARRAY = [m[12], m[13], m[14]] + cx * 0.235 + cy * 0.33
+    DIM rs AS ARRAY = [Unit(cx), Unit(cy), Unit(cz)]
+    DIM up_len AS DOUBLE = 0.27
+    DIM fore_len AS DOUBLE = 0.24
+    DIM span AS DOUBLE = (up_len + fore_len) * 0.97 + tool_len
+    ' lower the shoulder until arm and tool span the way to the goal
+    DIM hd AS DOUBLE = SQR((sh[0] - goal[0]) ^ 2 + (sh[2] - goal[2]) ^ 2)
+    DIM vd AS DOUBLE = sh[1] - goal[1]
+    DIM sink AS DOUBLE = 0
+    IF hd < span THEN
+        sink = CLAMP(vd - SQR(span * span - hd * hd), 0, MAX_SINK)
+    ELSE
+        sink = MAX_SINK
+    ENDIF
+    sh[1] = sh[1] - sink
+    ' the wrist: on the circle where a sphere of a bent arm round the
+    ' shoulder meets one of tool_len round the goal, up and out to the side
+    DIM to_goal AS ARRAY = goal - sh
+    DIM dist AS DOUBLE = SQR(DOT(to_goal, to_goal))
+    DIM ax AS ARRAY = Unit(to_goal)
+    DIM arm_r AS DOUBLE = CLAMP(dist - tool_len, 0.4, 0.97 * (up_len + fore_len))
+    arm_r = MAX([arm_r, MIN([(up_len + fore_len) * 0.99, tool_len - dist + 0.01])])
+    DIM along AS DOUBLE = (arm_r * arm_r - tool_len * tool_len + dist * dist) / (2 * MAX([dist, 0.001]))
+    DIM ring AS DOUBLE = SQR(MAX([arm_r * arm_r - along * along, 0]))
+    DIM lift AS ARRAY = [0.0, 1.0, 0.0] + side * 0.8
+    lift = lift - ax * DOT(lift, ax)
+    IF DOT(lift, lift) < 0.000001 THEN lift = fw + 0
+    lift = Unit(lift)
+    DIM wrist AS ARRAY = sh + ax * along + lift * ring
+    DIM flat AS ARRAY = [to_goal[0], 0.0, to_goal[2]]
+    IF DOT(flat, flat) < 0.000001 THEN flat = fw + 0
+    DIM across AS ARRAY = Unit(CrossV(Unit(flat), [0.0, 1.0, 0.0]))
+    DIM rt AS ARRAY = Frame(Unit(wrist - goal), across)
+    ' the head sits 0.02 behind the hand's axis
+    wrist = wrist + rt[2] * 0.02
+    DIM to_w AS ARRAY = wrist - sh
+    DIM dw AS DOUBLE = MIN([SQR(DOT(to_w, to_w)), (up_len + fore_len) * 0.999])
+    DIM uw AS ARRAY = Unit(to_w)
+    DIM x1 AS DOUBLE = (up_len * up_len - fore_len * fore_len + dw * dw) / (2 * MAX([dw, 0.001]))
+    DIM h1 AS DOUBLE = SQR(MAX([up_len * up_len - x1 * x1, 0]))
+    DIM pole AS ARRAY = side * 0.7 - fw * 0.5 - [0.0, 0.2, 0.0]
+    pole = pole - uw * DOT(pole, uw)
+    IF DOT(pole, pole) < 0.000001 THEN pole = side + 0
+    DIM elbow AS ARRAY = sh + uw * x1 + Unit(pole) * h1
+    wrist = sh + uw * dw
+    DIM ra AS ARRAY = Frame(Unit(sh - elbow), across)
+    DIM rf AS ARRAY = Frame(Unit(elbow - wrist), across)
+    RETURN {"arm": LocalQuat(rs, ra), "fore": LocalQuat(ra, rf), "hand": LocalQuat(rf, rt), "sink": sink}
+ENDFUNC
+
+' Axes [x, y, z] of a bone whose y points along y_dir and whose x lies as
+' near x_ref as it can.
+FUNC Frame(y_dir AS ARRAY, x_ref AS ARRAY) AS ARRAY
+    DIM x AS ARRAY = x_ref - y_dir * DOT(x_ref, y_dir)
+    IF DOT(x, x) < 0.000001 THEN x = CrossV(y_dir, [0.0, 0.0, 1.0])
+    x = Unit(x)
+    RETURN [x, y_dir, CrossV(x, y_dir)]
+ENDFUNC
+
+' The turn of a child with axes child, below a parent with axes parent.
+FUNC LocalQuat(parent AS ARRAY, child AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = parent[0]
+    DIM py AS ARRAY = parent[1]
+    DIM pz AS ARRAY = parent[2]
+    DIM c0 AS ARRAY = child[0]
+    DIM c1 AS ARRAY = child[1]
+    DIM c2 AS ARRAY = child[2]
+    RETURN Quat([DOT(px, c0), DOT(py, c0), DOT(pz, c0)], [DOT(px, c1), DOT(py, c1), DOT(pz, c1)], [DOT(px, c2), DOT(py, c2), DOT(pz, c2)])
+ENDFUNC
+
+' The quaternion of "rotation" [x, y, z] in degrees (Rx * Ry * Rz).
+FUNC QuatEuler(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM hx AS DOUBLE = RADIANS(x) / 2
+    DIM hy AS DOUBLE = RADIANS(y) / 2
+    DIM hz AS DOUBLE = RADIANS(z) / 2
+    RETURN QMul(QMul([SIN(hx), 0.0, 0.0, COS(hx)], [0.0, SIN(hy), 0.0, COS(hy)]), [0.0, 0.0, SIN(hz), COS(hz)])
+ENDFUNC
+
+FUNC QMul(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]
+ENDFUNC
+
+FUNC Nlerp(a AS ARRAY, b AS ARRAY, t AS DOUBLE) AS ARRAY
+    DIM bb AS ARRAY = IIF(DOT(a, b) < 0, b * -1, b)
+    DIM r AS ARRAY = a * (1 - t) + bb * t
+    RETURN r / SQR(DOT(r, r))
+ENDFUNC
+
+' The working end of player p's tool as drawn: LENGTH below the tool bone.
+EXPORT FUNC TOOL_HEAD(p AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(CINT(workers[p]{"bones"}[10]), "worldmatrix")
+    RETURN [m[12], m[13], m[14]] - [m[4], m[5], m[6]] * ToolLength(TOOL_MODEL(p))
+ENDFUNC
 
 ' The forward turn of the thigh and the bend of the knee that bring the
 ' ankle straight below the hip at the height given (metres, hip joint to ankle).
@@ -503,31 +671,6 @@ SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS 
     SCENE.SET(first_arm, "quaternion", Quat(ax, ay, az))
     SCENE.SET(first_arm, "visible", TRUE)
 ENDSUB
-
-' The x turns of upper arm, forearm and tool (relative, degrees) that put the
-' tip of a tool of length tool_len on the ground dist metres in front of the
-' feet, the hips at hip_y, the spine leaned forward by lean degrees, the tool
-' pointing down and forward by tilt degrees.
-FUNC ArmToGround(dist AS DOUBLE, hip_y AS DOUBLE, lean AS DOUBLE, tool_len AS DOUBLE, tilt AS DOUBLE) AS ARRAY
-    DIM la AS DOUBLE = RADIANS(lean)
-    DIM sh_f AS DOUBLE = 0.44 * SIN(la)
-    DIM sh_y AS DOUBLE = hip_y + 0.44 * COS(la)
-    DIM up_len AS DOUBLE = 0.27
-    DIM fore_len AS DOUBLE = 0.29
-    DIM tl AS DOUBLE = RADIANS(tilt)
-    ' the wrist, from the tip back along the tool
-    DIM wx AS DOUBLE = dist - tool_len * SIN(tl) - sh_f
-    DIM wy AS DOUBLE = tool_len * COS(tl) - sh_y
-    DIM w AS DOUBLE = SQR(wx * wx + wy * wy)
-    DIM wc AS DOUBLE = CLAMP(w, 0.08, up_len + fore_len - 0.001)
-    DIM alpha AS DOUBLE = ATAN2(wx, -wy)
-    DIM beta AS DOUBLE = ACOS(CLAMP((up_len * up_len + wc * wc - fore_len * fore_len) / (2 * up_len * wc), -1, 1))
-    DIM a1 AS DOUBLE = alpha - beta
-    DIM ex AS DOUBLE = up_len * SIN(a1)
-    DIM ey AS DOUBLE = -up_len * COS(a1)
-    DIM a2 AS DOUBLE = ATAN2(wx * wc / MAX([w, 0.000001]) - ex, -(wy * wc / MAX([w, 0.000001]) - ey))
-    RETURN [DEGREES(a1) + lean, DEGREES(a2 - a1), tilt - DEGREES(a2)]
-ENDFUNC
 
 ' The working end of the tool in the first person, in the world, as last drawn.
 EXPORT FUNC FIRST_TIP() AS ARRAY

@@ -41,6 +41,10 @@ DIM ui AS MAP = {}
 DIM aim AS MAP = {}
 DIM aims AS ARRAY = []
 DIM tool_aim AS MAP = {}
+' player 0's load as last seen, and frames left in which the tool counts as
+' taking or placing: the dust of the view follows it
+DIM puff_load AS DOUBLE = 0
+DIM taking_left AS INTEGER = 0
 ' where the player points before the aim is held within reach
 DIM reach0 AS DOUBLE = 0
 DIM pic_aspect AS DOUBLE = 1.7778
@@ -100,6 +104,8 @@ EXPORT FUNC SETUP(task_path$ AS STRING, opts AS MAP) AS MAP
     ui = {"build_mode": FALSE, "part": 0, "rot": 0, "view": "worker"}
     aim = {"hit": FALSE}
     tool_aim = {"hit": FALSE}
+    puff_load = 0
+    taking_left = 0
     aims = []
     sound_pos = ZEROS([n_players * 3]) - 9999
     sound_load = ZEROS([n_players])
@@ -164,12 +170,6 @@ EXPORT SUB STEP_FRAME()
     ELSE
         WorldStep(cmds)
     ENDIF
-    FOR p = 0 TO n_players - 1
-        DIM pl AS MAP = EKCMD.PLAYER(p)
-        DIM cap AS DOUBLE = pl{"tool"}{"capacity"} ?? 1
-        EKWALK.ANIMATE(p, IIF(paused, 0, DT), use_flags[p] = 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
-    NEXT p
-    EKWALK.TARGET(aim)
     EKWALK.VIEW(0, ui{"view"} ?? "worker", IIF(paused, 0, DT))
     DIM ray AS MAP = EKWALK.EYE_RAY()
     reach0 = ToolReach(0)
@@ -184,8 +184,17 @@ EXPORT SUB STEP_FRAME()
         aims[p] = PlayerAim(p)
         EKWALK.TARGET_OF(p, aims[p])
     NEXT p
+    EKWALK.TARGET(aim)
+    FOR p = 0 TO n_players - 1
+        DIM pl AS MAP = EKCMD.PLAYER(p)
+        DIM cap AS DOUBLE = pl{"tool"}{"capacity"} ?? 1
+        EKWALK.ANIMATE(p, IIF(paused, 0, DT), use_flags[p] = 1, SUM(pl{"inventory"}) / MAX([cap, 0.000001]))
+    NEXT p
     Lap(4)
-    EKVIEW.UPDATE(IIF(paused, 0, DT), {"ui": ui, "aim": aim, "radius": me{"tool"}{"radius"}, "using": use_flags[0] = 1, "focus": me{"pos"}, "reach": reach0, "yaw": EKWALK.POSE(0){"yaw"}})
+    DIM load0 AS DOUBLE = SUM(me{"inventory"})
+    taking_left = IIF(use_flags[0] = 1 ANDALSO ABS(load0 - puff_load) > 0.0000001, 6, MAX([taking_left - 1, 0]))
+    puff_load = load0
+    EKVIEW.UPDATE(IIF(paused, 0, DT), {"ui": ui, "aim": aim, "radius": me{"tool"}{"radius"}, "using": use_flags[0] = 1, "taking": taking_left > 0, "focus": me{"pos"}, "reach": reach0, "yaw": EKWALK.POSE(0){"yaw"}})
     Lap(5)
     EKHUD.UPDATE(DT, HudState(me))
     Lap(6)

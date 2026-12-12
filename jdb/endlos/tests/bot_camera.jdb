@@ -7,13 +7,18 @@
 ' tests/out/bot_camera.png, one in the depot facing out, with its back wall
 ' close behind, at tests/out/bot_camera_depot.png. Last, a belt line is a
 ' deck the worker walks straight across and jumps from, and a collector
-' stops him.
+' stops him. Then, in the garage, the head of a toothbrush and of a broom stays
+' on the ground at the aim while it works, standing and walking, and rests
+' on the ground beside the feet after; its dust is one draw call.
 '
 '   cd jdb/endlos && jdBasic tests/bot_camera.jdb
 
 IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKHUD, EKVIEW, EKBUILD, EKECON, EKTOOL
 
 DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera.png")
+DIM TOOL_SHOT$ AS STRING = PATH.ABS$("tests/out/bot_camera_tool.png")
+' how far the tool's head scrubs to either side of the aim (EKWALK)
+DIM SCRUB_AMP AS DOUBLE = 0.035
 DIM held AS ARRAY = []
 DIM dists AS ARRAY = []
 DIM elevs AS ARRAY = []
@@ -350,6 +355,75 @@ DIM dummy AS INTEGER = TAPE.STOP()
 TESTKIT.SUITE("round the depots")
 RoundDepots("tasks/check-a.json")
 RoundDepots("tests/data/view_yard.json")
+
+' Works the dirt of the garage with the tool of `model$`, standing and then
+' walking, and rests; the tool's head as drawn is measured against the
+' ground and the aim on every frame after the stance settled.
+SUB ToolOnGround(model$ AS STRING)
+    DIM st AS MAP = EKLOOP.SETUP("tasks/gen/gen-garage-11.json", {"players": 1})
+    IF NOT st{"ok"} THEN THROW st{"error"}
+    TAPE.BOT()
+    IF model$ = "broom" THEN
+        EKECON.REFUND(1000)
+        DIM why$ AS STRING = EKECON.BUY("up-tool-1")
+    ENDIF
+    Frames(2)
+    TESTKIT.EQ(EKTOOL.MODEL(0), model$, "the worker holds a " + model$)
+    TESTKIT.ISTRUE(WalkTo(-10.8, -1.6, 600, FALSE) < 0.3, "into the field from its border")
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO 200
+        IF EKWALK.POSE(0){"pitch"} <= -0.7 THEN EXITFOR
+        Keys(["tilt_down"])
+        Frames(1)
+    NEXT f
+    Keys([])
+    DIM load0 AS DOUBLE = SUM(EKECON.INVENTORY(0))
+    TAPE.BUTTON(1, TRUE)
+    DIM samples AS INTEGER = 0
+    DIM high AS DOUBLE = 0
+    DIM wide AS DOUBLE = 0
+    DIM walk_samples AS INTEGER = 0
+    DIM shot_stats AS MAP = {}
+    FOR f = 1 TO 150
+        IF f = 70 THEN Keys(["forward"])
+        Frames(1)
+        IF (f > 30 ANDALSO f <= 70) ORELSE f > 90 THEN
+            DIM a AS MAP = EKLOOP.AIM_NOW()
+            IF a{"hit"} ?? FALSE THEN
+                DIM tip AS ARRAY = EKWALK.TOOL_HEAD(0)
+                high = MAX([high, ABS(tip[1] - EKVIEW.GROUND_AT(tip[0], tip[2]))])
+                wide = MAX([wide, SQR((tip[0] - a{"x"}) ^ 2 + (tip[2] - a{"z"}) ^ 2)])
+                samples = samples + 1
+                IF f > 90 THEN walk_samples = walk_samples + 1
+            ENDIF
+        ENDIF
+        IF f = 60 ANDALSO model$ = "broom" THEN shot_stats = EKLOOP.SHOOT(TOOL_SHOT$, 960, 540)
+    NEXT f
+    Keys([])
+    TESTKIT.ISTRUE(SUM(EKECON.INVENTORY(0)) > load0, "the tool took dirt")
+    TESTKIT.ISTRUE(samples >= 90 ANDALSO walk_samples >= 50, STR$(samples) + " frames measured, " + STR$(walk_samples) + " of them walking")
+    TESTKIT.ISTRUE(high <= 0.05, "the head stays within 5 cm of the ground (" + STR$(ROUND(high, 4)) + " m)")
+    TESTKIT.ISTRUE(wide <= SCRUB_AMP + 0.01, "and within the scrub of the aim (" + STR$(ROUND(wide, 4)) + " m)")
+    IF model$ = "broom" THEN
+        DIM eff AS MAP = EKVIEW.EFFECTS()
+        TESTKIT.ISTRUE(eff{"cap"} <= 40, "the dust holds at most " + STR$(eff{"cap"}) + " particles")
+        TAPE.BUTTON(1, FALSE)
+        Frames(2)
+        DIM idle_stats AS MAP = EKLOOP.SHOOT(REPLACE$(TOOL_SHOT$, ".png", "_rest.png"), 960, 540)
+        TESTKIT.EQ(shot_stats{"draw_calls"} - idle_stats{"draw_calls"}, 1, "the dust is one draw call (" + STR$(shot_stats{"particles"}) + " particles while working)")
+    ENDIF
+    TAPE.BUTTON(1, FALSE)
+    Frames(60)
+    DIM rest AS ARRAY = EKWALK.TOOL_HEAD(0)
+    DIM feet AS ARRAY = EKWALK.POSE(0){"pos"}
+    TESTKIT.ISTRUE(ABS(rest[1] - EKVIEW.GROUND_AT(rest[0], rest[2])) <= 0.05 ANDALSO SQR((rest[0] - feet[0]) ^ 2 + (rest[2] - feet[2]) ^ 2) < 0.8, "standing, the tool rests on the ground beside the feet")
+    DIM tape_end AS INTEGER = TAPE.STOP()
+ENDSUB
+
+TESTKIT.SUITE("the tool's head on the ground while it works")
+ToolOnGround("toothbrush")
+ToolOnGround("broom")
+
 DIM failed AS DOUBLE = 0
 TRY
     failed = TESTKIT.REPORT()

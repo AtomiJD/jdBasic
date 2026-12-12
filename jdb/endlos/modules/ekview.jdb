@@ -47,6 +47,8 @@ DIM surf_smear AS ARRAY = []
 ' per cell: the share of its eight neighbours with dirt, on clean cells
 DIM surf_film AS ARRAY = []
 DIM FILM_Y AS DOUBLE = 0.0035
+' how far the film goes from the floor to the colour of thin dirt
+DIM film_w AS DOUBLE = 0.6
 DIM surf_sunk AS ARRAY = []
 DIM surf_lip AS ARRAY = []
 DIM surf_ek AS ARRAY = []
@@ -143,7 +145,10 @@ DIM reach_arc AS INTEGER = 0
 DIM arc_seen AS ARRAY = [0.0, 0.0, 0.0, 0.0]
 DIM ARC_POINTS AS INTEGER = 17
 DIM puff AS INTEGER = 0
-DIM crumbs AS INTEGER = 0
+' the tool's dust, kicked up and settling, in the colour of the dirt: one
+' emitter of at most PUFF_RATE * PUFF_LIFE particles
+DIM PUFF_RATE AS DOUBLE = 36
+DIM PUFF_LIFE AS DOUBLE = 0.9
 DIM clouds AS INTEGER = 0
 DIM atm AS MAP = {}
 
@@ -241,11 +246,8 @@ EXPORT SUB BUILD(t AS MAP)
     reach_arc = SCENE.CREATE("lines", {"name": "reach_arc", "positions": ZEROS([(ARC_POINTS + 4) * 3]), "mode": "strip", "strips": [ARC_POINTS, 2, 2], "widths": APPEND(ONES([ARC_POINTS]), [2, 2, 2, 2]), "color": [255, 250, 235], "width": 2.5, "opacity": 0.5, "depthtest": FALSE, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(world, reach_arc)
     DIM puff_map$ AS STRING = IIF(FILE.EXISTS("assets/puff.png"), PATH.ABS$("assets/puff.png"), "")
-    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": 40, "life": 1.1, "lifespread": 0.35, "radius": 0.05, "velocity": [0, 0.55, 0], "spread": 35, "speedspread": 0.5, "gravity": [0.12, 0.05, 0.04], "size": 0.05, "sizeend": 0.34, "color": dirt_rgb * 0.75 + 50, "colorend": dirt_rgb * 0.3 + atm{"fog"} * 0.7, "opacity": 0.7, "opacityend": 0, "drag": 1.6, "wander": 0.12, "wanderspeed": 1.2, "spin": 60, "spinspread": 1, "seed": 5, "visible": FALSE})
+    puff = SCENE.CREATE("emitter", {"name": "puff", "map": puff_map$, "rate": PUFF_RATE, "life": PUFF_LIFE, "lifespread": 0.35, "radius": 0.06, "velocity": [0, 1.1, 0], "spread": 60, "speedspread": 0.6, "gravity": [0, -3.5, 0], "drag": 2.2, "wander": 0.05, "wanderspeed": 1.5, "size": 0.06, "sizeend": 0.2, "color": CLAMP(dirt_rgb * 0.9 + 28, 0, 255), "colorend": dirt_rgb * 0.55 + atm{"fog"} * 0.45, "opacity": 0.85, "opacityend": 0, "landing": TRUE, "floor": 0, "spin": 90, "spinspread": 1, "seed": 5, "visible": FALSE})
     SCENE.ADD(world, puff)
-    DIM crumb_map$ AS STRING = IIF(FILE.EXISTS("assets/crumb.png"), PATH.ABS$("assets/crumb.png"), "")
-    crumbs = SCENE.CREATE("emitter", {"name": "crumbs", "map": crumb_map$, "rate": 30, "life": 0.55, "lifespread": 0.3, "radius": 0.04, "velocity": [0, 1.5, 0], "spread": 55, "speedspread": 0.5, "gravity": [0, -9.8, 0], "size": 0.04, "sizeend": 0.03, "color": CLAMP(dirt_rgb * 1.05, 0, 255), "colorend": dirt_rgb * 0.85, "opacity": 1, "opacityend": 1, "drag": 0.3, "spin": 540, "spinspread": 1, "flutter": 420, "landing": TRUE, "floor": 0, "seed": 9, "visible": FALSE})
-    SCENE.ADD(world, crumbs)
     RefreshParts()
 ENDSUB
 
@@ -335,15 +337,17 @@ ENDFUNC
 
 ' The colour of every cell from its height and whether a clean cell lies
 ' next to it: no dirt is the dark of the contact shadow (seen only on the
-' slope down to the floor), a cell at the edge is wet and dark, thin dirt a
-' little darker, thick dirt darker and richer. noise is a factor per cell
-' around 1.
+' slope down to the floor), thin dirt a little darker, thick dirt darker
+' and richer. A cell at the edge is thin dirt over the floor, darkened as
+' wet by wet_k: 1 where the dirt is darker than the floor, 0 where it is
+' lighter (DARKER_SHARE), so a light layer has no dark rim. noise is a
+' factor per cell around 1.
 ' Answers [r..., g..., b...] as three arrays.
-EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS ARRAY, noise AS ARRAY, edge AS ARRAY) AS ARRAY
+EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS ARRAY, noise AS ARRAY, edge AS ARRAY, wet_k AS DOUBLE = 1) AS ARRAY
     DIM t AS ARRAY = CLAMP(h / top, 0, 1)
     DIM cover AS ARRAY = IIF(h > 0.0005, 1.0, 0.0)
     DIM thin AS ARRAY = CLAMP(1 - t / 0.08, 0, 1)
-    DIM shade AS ARRAY = (1.0 - 0.38 * t - 0.16 * thin) * (1 - 0.42 * edge) * noise
+    DIM shade AS ARRAY = (1.0 - 0.38 * t - 0.16 * thin) * noise
     DIM keep AS ARRAY = 1 - cover
     ' thicker dirt is richer: its colour moves away from its grey
     DIM rich AS ARRAY = 1 + 0.45 * t
@@ -352,9 +356,19 @@ EXPORT FUNC SURFACE_COLORS(h AS ARRAY, top AS DOUBLE, dirt AS ARRAY, shadow AS A
     DIM ch AS INTEGER = 0
     FOR ch = 0 TO 2
         DIM own AS ARRAY = (grey + (dirt[ch] - grey) * rich) * shade
+        DIM rim AS ARRAY = own * (1 - 0.42 * wet_k)
+        own = IIF(edge > 0, rim, own)
         out[ch] = CLAMP(shadow[ch] * keep + own * cover, 0, 255)
     NEXT ch
     RETURN out
+ENDFUNC
+
+' How much darker the dirt is than the floor under it, 0 (as light or
+' lighter) to 1 (a quarter of the scale darker or more), by luminance.
+EXPORT FUNC DARKER_SHARE(dirt AS ARRAY, floor_c AS ARRAY) AS DOUBLE
+    DIM ld AS DOUBLE = 0.3 * dirt[0] + 0.59 * dirt[1] + 0.11 * dirt[2]
+    DIM lf AS DOUBLE = 0.3 * floor_c[0] + 0.59 * floor_c[1] + 0.11 * floor_c[2]
+    RETURN CLAMP((lf - ld) / 64, 0, 1)
 ENDFUNC
 
 ' The colour of the dirt: the raw materials mixed by their shares.
@@ -515,14 +529,15 @@ SUB BuildSurface()
     DIM lh AS ARRAY = INT(levels / 8) / (LUT_LEVELS - 1) * max_h
     DIM ledge AS ARRAY = INT((levels MOD 8) / 4)
     DIM lnoise AS ARRAY = [0.88, 0.96, 1.03, 1.1][levels MOD 4]
-    DIM lut AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb, clean_rgb, lnoise, ledge)
+    DIM edge_wet AS DOUBLE = DARKER_SHARE(dirt_rgb, EKMODEL.FLOOR_RGB())
+    DIM lut AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb, clean_rgb, lnoise, ledge, edge_wet)
     ' snow: white with blue shadows and glints, and its wet edge is slush
     DIM snowy AS BOOLEAN = (atm{"snow"} ?? FALSE) ANDALSO (dirt_rgb[0] + dirt_rgb[1] + dirt_rgb[2]) / 3 > 190
     IF snowy THEN
         DIM slush AS ARRAY = dirt_rgb * 0.3 + [112, 96, 78] * 0.7
-        DIM cold AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb * [0.86, 0.9, 0.96], slush * 0.6, lnoise, ledge)
+        DIM cold AS ARRAY = SURFACE_COLORS(lh, max_h, dirt_rgb * [0.86, 0.9, 0.96], slush * 0.6, lnoise, ledge, edge_wet)
         lut = cold
-        DIM wet_lut AS ARRAY = SURFACE_COLORS(lh, max_h, slush / 0.75, slush * 0.6, lnoise, ledge)
+        DIM wet_lut AS ARRAY = SURFACE_COLORS(lh, max_h, slush / 0.75, slush * 0.6, lnoise, ledge, edge_wet)
         lut[0] = IIF(ledge = 1, wet_lut[0], lut[0])
         lut[1] = IIF(ledge = 1, wet_lut[1], lut[1])
         lut[2] = IIF(ledge = 1, wet_lut[2], lut[2])
@@ -538,6 +553,7 @@ SUB BuildSurface()
     surf_edge = ZEROS([n])
     surf_smear = ZEROS([n])
     surf_film = ZEROS([n])
+    film_w = 0.6 + 0.3 * (1 - DARKER_SHARE(dirt_rgb, EKMODEL.FLOOR_RGB()))
     ' per cell: how deep a clean cell sinks and how low dirt may stand, so
     ' the line where dirt meets the floor wanders instead of stepping along
     ' the cells; and how far an edge cell drops, for a soft falloff
@@ -709,7 +725,7 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
     DIM on_film AS ARRAY = FILTER_IDX(surf_film[cells] * (sm = 0))
     IF LEN(on_film) > 0 THEN
         DIM fc AS ARRAY = cells[on_film]
-        DIM wf AS ARRAY = 0.6 * surf_film[fc]
+        DIM wf AS ARRAY = film_w * surf_film[fc]
         DIM qe AS ARRAY = 8 + surf_ncls[fc]
         DIM was_wet AS ARRAY = ys[on_film] > 0.0035
         DIM base_r AS ARRAY = IIF(was_wet, cr[on_film], dry_rgb[0])
@@ -1255,14 +1271,12 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
         SCENE.SET(ring, "position", [aim{"x"}, aim{"y"} + 0.02, aim{"z"}])
         SCENE.SET(ring, "scale", [r * pulse, 1, r * pulse])
     ENDIF
-    DIM use_now AS BOOLEAN = show_ring ANDALSO (view{"using"} ?? FALSE)
+    DIM use_now AS BOOLEAN = show_ring ANDALSO (view{"using"} ?? FALSE) ANDALSO (view{"taking"} ?? TRUE)
     SCENE.SET(puff, "visible", use_now)
-    SCENE.SET(crumbs, "visible", use_now)
     IF use_now THEN
         DIM contact AS ARRAY = [aim{"x"}, SurfaceAt(aim{"x"}, aim{"z"}) + 0.01, aim{"z"}]
         SCENE.SET(puff, "position", contact)
-        SCENE.SET(crumbs, "position", contact)
-        SCENE.SET(crumbs, "floor", contact[1])
+        SCENE.SET(puff, "floor", contact[1])
     ENDIF
     UpdatePreview(building, ui, aim)
     ReachArc(view, (ui{"view"} ?? "worker") = "worker" ANDALSO NOT building)
@@ -1273,10 +1287,12 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
 ENDSUB
 
-' What the tool throws up as last drawn: {"puff", "crumbs"} shown or not,
-' "at" where both rise.
+' What the tool throws up as last drawn: "puff" and "crumbs" whether its one
+' emitter of dust that rises and settles shows, "at" where it rises, "cap"
+' the most particles it holds.
 EXPORT FUNC EFFECTS() AS MAP
-    RETURN {"puff": SCENE.GET(puff, "visible"), "crumbs": SCENE.GET(crumbs, "visible"), "at": SCENE.GET(puff, "position")}
+    DIM shown AS BOOLEAN = SCENE.GET(puff, "visible")
+    RETURN {"puff": shown, "crumbs": shown, "at": SCENE.GET(puff, "position"), "cap": CEIL(PUFF_RATE * PUFF_LIFE)}
 ENDFUNC
 
 ' The ghost of the part to build as last drawn: {"visible", "position",
@@ -1544,4 +1560,15 @@ FUNC SurfaceAt(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
     DIM c AS ARRAY = EKFIELD.CELL_AT(x, z)
     IF c[0] < 0 THEN RETURN 0
     RETURN MAX([SURFACE_Y([surf_h[c[0] * dims[1] + c[1]]])[0], 0])
+ENDFUNC
+
+' The height of the field's surface as drawn at x, z; a point less than
+' 2 cm beyond the field's border counts as on its edge, farther out is 0.
+EXPORT FUNC GROUND_AT(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM fx0 AS DOUBLE = dims[3]
+    DIM fz0 AS DOUBLE = dims[4]
+    DIM fx1 AS DOUBLE = fx0 + dims[0] * dims[2] - 0.000001
+    DIM fz1 AS DOUBLE = fz0 + dims[1] * dims[2] - 0.000001
+    IF x < fx0 - 0.02 ORELSE z < fz0 - 0.02 ORELSE x > fx1 + 0.02 ORELSE z > fz1 + 0.02 THEN RETURN 0
+    RETURN SurfaceAt(CLAMP(x, fx0, fx1), CLAMP(z, fz0, fz1))
 ENDFUNC
