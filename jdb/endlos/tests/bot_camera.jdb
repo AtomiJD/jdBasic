@@ -442,6 +442,36 @@ TESTKIT.SUITE("the tool's head on the ground while it works")
 ToolOnGround("toothbrush")
 ToolOnGround("broom")
 
+TESTKIT.SUITE("the build ghost round the worker")
+DIM gs AS MAP = EKLOOP.SETUP("tests/data/build_view.json", {"players": 1})
+IF NOT gs{"ok"} THEN THROW gs{"error"}
+TAPE.BOT()
+Frames(2)
+Keys(["slot1"])
+Frames(1)
+Keys([])
+Frames(1)
+DIM gf AS INTEGER = 0
+FOR gf = 1 TO 300
+    IF EKVIEW.GHOST(){"thin"} THEN EXITFOR
+    Keys(["tilt_down"])
+    Frames(1)
+NEXT gf
+Keys([])
+Frames(1)
+DIM near_g AS MAP = EKVIEW.GHOST()
+TESTKIT.ISTRUE(near_g{"visible"} ANDALSO near_g{"thin"} ANDALSO near_g{"opacity"} <= 0.54 * 0.35 + 0.001, "a ghost at the feet is drawn thin (" + STR$(ROUND(near_g{"opacity"}, 3)) + ")")
+FOR gf = 1 TO 300
+    IF EKWALK.POSE(0){"pitch"} >= -0.25 THEN EXITFOR
+    Keys(["tilt_up"])
+    Frames(1)
+NEXT gf
+Keys([])
+Frames(1)
+DIM far_g AS MAP = EKVIEW.GHOST()
+TESTKIT.ISTRUE(far_g{"visible"} ANDALSO NOT far_g{"thin"} ANDALSO far_g{"opacity"} >= 0.32 - 0.001, "farther out it is drawn full (" + STR$(ROUND(far_g{"opacity"}, 3)) + ")")
+DIM tape_g AS INTEGER = TAPE.STOP()
+
 DIM failed AS DOUBLE = 0
 TRY
     failed = TESTKIT.REPORT()

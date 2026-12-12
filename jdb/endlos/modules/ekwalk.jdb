@@ -67,6 +67,8 @@ DIM aim_look AS ARRAY = [0, 1, 0]
 DIM HALF_FOV AS DOUBLE = 27.5
 DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
 DIM CAM_CLEAR AS DOUBLE = 0.25
+DIM ESCAPE_CLEAR AS DOUBLE = 1.8
+DIM esc_turn AS DOUBLE = 20
 DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
@@ -131,6 +133,7 @@ EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, local
     first_arm = SCENE.CREATE("mesh", {"name": "held_arm", "geometry": EKMODEL.ARM_GEOMETRY(), "material": EKMODEL.TOON(), "outline": 1.5, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "visible": FALSE, "frustumculled": FALSE})
     SCENE.ADD(world, first_arm)
     cam_view$ = ""
+    esc_turn = 20
 ENDSUB
 
 ' The tool model the player holds, by EKTOOL.MODEL.
@@ -442,6 +445,36 @@ FUNC LegBend(reach_y AS DOUBLE) AS ARRAY
     RETURN [hip, knee]
 ENDFUNC
 
+' The camera place want, turned round the head by up to 40 degrees or
+' raised, when a depot body is closer to it than ESCAPE_CLEAR and the worker
+' stands clear: of the tries with an open view from pivot, the one farthest
+' from the depot bodies, a turn like the last one first among equals; want
+' as it is when no try gets 0.2 m farther away.
+FUNC Escape(head AS ARRAY, pivot AS ARRAY, want AS ARRAY) AS ARRAY
+    IF EKVIEW.BOX_GAP(pivot) < CAM_CLEAR THEN RETURN want
+    DIM gap0 AS DOUBLE = EKVIEW.BOX_GAP(want)
+    IF gap0 >= ESCAPE_CLEAR THEN RETURN want
+    DIM off AS ARRAY = want - head
+    DIM best AS ARRAY = want
+    DIM best_score AS DOUBLE = gap0 + 0.2
+    DIM best_turn AS DOUBLE = esc_turn
+    DIM tries AS ARRAY = [[20, 0], [-20, 0], [30, 0], [-30, 0], [40, 0], [-40, 0], [0, 0.5], [0, 1.0]]
+    DIM t AS VARIANT
+    FOR EACH t IN tries
+        DIM ca AS DOUBLE = COS(RADIANS(t[0]))
+        DIM sa AS DOUBLE = SIN(RADIANS(t[0]))
+        DIM cand AS ARRAY = head + [off[0] * ca + off[2] * sa, off[1] + t[1], off[2] * ca - off[0] * sa]
+        DIM g AS DOUBLE = MIN([EKVIEW.BOX_GAP(cand), ESCAPE_CLEAR]) - IIF(t[0] * esc_turn > 0, 0, 0.05)
+        IF g > best_score ANDALSO EKVIEW.ROOM(pivot, cand) >= 0.9 THEN
+            best = cand
+            best_score = g
+            best_turn = IIF(t[0] = 0, esc_turn, t[0])
+        ENDIF
+    NEXT t
+    esc_turn = best_turn
+    RETURN best
+ENDFUNC
+
 ' p pulled along the line from pivot until it keeps CAM_CLEAR from every
 ' depot body; p as it is when the pivot itself stands closer.
 FUNC Clear(pivot AS ARRAY, p AS ARRAY) AS ARRAY
@@ -545,7 +578,7 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     ENDIF
     IF room < 1 THEN want = pivot + (want - pivot) * room
     IF want[1] < 0.6 THEN want[1] = 0.6
-    want = Clear(pivot, want)
+    want = Clear(pivot, Escape(head, pivot, want))
     DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
     DIM share AS DOUBLE = 1 - EXP(-dt * 9)
     IF snap THEN share = 1

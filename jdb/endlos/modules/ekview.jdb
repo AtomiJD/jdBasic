@@ -139,6 +139,11 @@ DIM tiers AS ARRAY = []
 DIM preview AS INTEGER = 0
 DIM preview_key$ AS STRING = ""
 DIM preview_ok AS BOOLEAN = FALSE
+DIM preview_thin AS BOOLEAN = FALSE
+' a footprint cell within WORKER_R of the worker's feet thins the ghost to
+' GHOST_THIN of its opacity
+DIM WORKER_R AS DOUBLE = 0.35
+DIM GHOST_THIN AS DOUBLE = 0.35
 DIM preview_geos AS MAP = {}
 DIM grid AS INTEGER = 0
 DIM ring AS INTEGER = 0
@@ -1285,7 +1290,7 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
         SCENE.SET(puff, "position", contact)
         SCENE.SET(puff, "floor", contact[1])
     ENDIF
-    UpdatePreview(building, ui, aim)
+    UpdatePreview(building, ui, aim, view{"focus"} ?? [0, 0, 0])
     ReachArc(view, guides_on ANDALSO (ui{"view"} ?? "worker") = "worker" ANDALSO NOT building)
     ' the sun's shadow box follows the player
     DIM f AS ARRAY = view{"focus"} ?? [0, 0, 0]
@@ -1303,9 +1308,10 @@ EXPORT FUNC EFFECTS() AS MAP
 ENDFUNC
 
 ' The ghost of the part to build as last drawn: {"visible", "position",
-' "rotation", "ok"}, ok when the part fits where it stands.
+' "rotation", "ok", "thin", "opacity"}, ok when the part fits where it stands,
+' thin when it is drawn thinned round the worker.
 EXPORT FUNC GHOST() AS MAP
-    RETURN {"visible": SCENE.GET(preview, "visible"), "position": SCENE.GET(preview, "position"), "rotation": SCENE.GET(preview, "rotation"), "ok": preview_ok}
+    RETURN {"visible": SCENE.GET(preview, "visible"), "position": SCENE.GET(preview, "position"), "rotation": SCENE.GET(preview, "rotation"), "ok": preview_ok, "thin": preview_thin, "opacity": SCENE.GET(SCENE.GET(preview, "material"), "opacity")}
 ENDFUNC
 
 ' The arc on the ground at the reach of the tool, 120 degrees round the
@@ -1351,7 +1357,10 @@ EXPORT FUNC REACH_ARC() AS MAP
     RETURN {"at": arc_seen + 0, "visible": SCENE.GET(reach_arc, "visible")}
 ENDFUNC
 
-SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
+' The ghost of the part to build at the aim; around the worker (a footprint
+' cell within WORKER_R of him) it is drawn at GHOST_THIN of its opacity so
+' that he stays readable inside it.
+SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP, worker AS ARRAY)
     IF NOT building ORELSE NOT (aim{"hit"} ?? FALSE) ORELSE aim{"u"} < 0 ORELSE LEN(task{"parts"}) = 0 THEN
         SCENE.SET(preview, "visible", FALSE)
         EXITSUB
@@ -1382,7 +1391,13 @@ SUB UpdatePreview(building AS BOOLEAN, ui AS MAP, aim AS MAP)
     DIM pulse AS DOUBLE = 0.5 + 0.5 * SIN(clock * 6)
     DIM mat AS INTEGER = SCENE.GET(preview, "material")
     SCENE.SET(mat, "color", IIF(ok, [110, 255, 140], [255, 90, 80]))
-    SCENE.SET(mat, "opacity", 0.32 + 0.22 * pulse)
+    DIM wx AS DOUBLE = worker[0] - bo[0]
+    DIM wz AS DOUBLE = worker[2] - bo[1]
+    preview_thin = FALSE
+    FOR k = 0 TO LEN(cells) - 1
+        IF wx > cells[k][0] - WORKER_R ANDALSO wx < cells[k][0] + 1 + WORKER_R ANDALSO wz > cells[k][1] - WORKER_R ANDALSO wz < cells[k][1] + 1 + WORKER_R THEN preview_thin = TRUE
+    NEXT k
+    SCENE.SET(mat, "opacity", (0.32 + 0.22 * pulse) * IIF(preview_thin, GHOST_THIN, 1))
     SCENE.SET(preview, "position", [bo[0] + su / LEN(cells), 0.01, bo[1] + sv / LEN(cells)])
     SCENE.SET(preview, "rotation", [0, -rot * 90, 0])
     SCENE.SET(preview, "visible", TRUE)
