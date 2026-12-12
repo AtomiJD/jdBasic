@@ -1312,7 +1312,10 @@ void VM::register_array_builtins() {
             [](const Value& acc, const Value& x) { return Value::make_f64(acc.to_double() * x.to_double()); });
     });
     register_native("HISTOGRAM", 1, -1, [](const std::vector<Value>& args) -> Value {
+        if (args.size() >= 2 && args[1].type == ValueType::ARRAY)
+            throw std::runtime_error("HISTOGRAM: bins must be a number, not an array");
         int bins = (args.size() >= 2) ? (int)args[1].to_int() : 10;
+        if (bins < 1) throw std::runtime_error("HISTOGRAM: bins must be at least 1");
         bool seen = false;
         double mn = 0, mx = 0;
         for_each_leaf(args[0], [&](const Value& v) {
