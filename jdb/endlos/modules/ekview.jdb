@@ -1,6 +1,7 @@
-' ekview.jdb - the world as the player sees it: sky, ground, the yard, the
-' dirt surface of the field, the machines with their moving parts, the goods
-' on the belts, the build preview and the aim ring.
+' ekview.jdb - the world as the player sees it: sky, ground, the yard or the
+' room of an indoor task, the dirt surface of the field, the machines with
+' their moving parts, the goods on the belts, the build preview and the aim
+' ring.
 '
 '   EKVIEW.BUILD(t)                 makes the scene once
 '   EKVIEW.UPDATE(dt, view)         follows the state; view: {"ui", "aim",
@@ -8,6 +9,8 @@
 '   DIM aim AS MAP = EKVIEW.AIM(origin, direction)
 '   EKVIEW.GUIDES(wanted)           aim ring and reach arc shown (default) or
 '                                   hidden, for camera shots
+'   DIM p AS ARRAY = EKVIEW.KEEP_IN(p)   a camera place held inside the room
+'                                   and under its roof (indoors only)
 '
 ' The functions in the middle part build plain drawing data from state
 ' arrays (vertices, colours, rows of nine numbers) and touch no SCENE node,
@@ -161,6 +164,23 @@ DIM PUFF_LIFE AS DOUBLE = 0.9
 DIM clouds AS INTEGER = 0
 DIM atm AS MAP = {}
 
+' an indoor task's room (EKMODEL.ROOM_INFO, empty outdoors): its walls bound
+' the camera like the depot bodies, its roof bounds it from above; the
+' sun's shafts through the windows in one additive mesh, and MOTES_N specks
+' of dust that sink through them in one points node
+DIM room AS MAP = {}
+DIM shafts AS INTEGER = 0
+DIM motes AS INTEGER = 0
+DIM MOTES_N AS INTEGER = 480
+DIM MAX_LAMP_LIGHTS AS INTEGER = 6
+DIM ROOF_CLEAR AS DOUBLE = 0.35
+DIM WALL_CLEAR AS DOUBLE = 0.3
+DIM mote_b AS ARRAY = []
+DIM mote_d AS ARRAY = []
+DIM mote_s0 AS ARRAY = []
+DIM mote_v AS ARRAY = []
+DIM mote_ph AS ARRAY = []
+
 DIM BELT_SPEED AS DOUBLE = 1.0
 DIM DIRS AS ARRAY = [[1, 0], [0, 1], [-1, 0], [0, -1]]
 
@@ -207,23 +227,33 @@ EXPORT SUB BUILD(t AS MAP)
     SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"fill"}, "intensity": atm{"fill_i"}, "position": [-SUN_DIR[0] * 30, 12, -SUN_DIR[2] * 30], "target": [0, 0, 0]}))
     SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"rim"}, "intensity": atm{"rim_i"}, "position": [8, 14, -30], "target": [0, 0, 0]}))
 
+    ' indoors a room stands in place of the sky, the clouds and the land
+    room = {}
+    clouds = 0
+    land = 0
+    shafts = 0
+    motes = 0
+    DIM indoor AS BOOLEAN = EKMODEL.SETTING$() = "indoor"
     DIM basic_vc AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "side": "both"})
-    SCENE.ADD(world, SCENE.CREATE("mesh", {"name": "sky", "geometry": EKMODEL.SKY_GEOMETRY(125, fogc, atm{"fog_near"}, atm{"fog_far"}, SUN_DIR), "material": basic_vc, "frustumculled": FALSE}))
-    clouds = SCENE.CREATE("mesh", {"name": "clouds", "geometry": EKMODEL.CLOUD_GEOMETRY(118, fogc, atm{"fog_near"}, atm{"fog_far"}, task{"id"} ?? ""), "material": basic_vc, "frustumculled": FALSE})
-    SCENE.ADD(world, clouds)
-
-    DIM g AS MAP = EKMODEL.GROUND(320, 4)
+    IF NOT indoor THEN
+        SCENE.ADD(world, SCENE.CREATE("mesh", {"name": "sky", "geometry": EKMODEL.SKY_GEOMETRY(125, fogc, atm{"fog_near"}, atm{"fog_far"}, SUN_DIR), "material": basic_vc, "frustumculled": FALSE}))
+        clouds = SCENE.CREATE("mesh", {"name": "clouds", "geometry": EKMODEL.CLOUD_GEOMETRY(118, fogc, atm{"fog_near"}, atm{"fog_far"}, task{"id"} ?? ""), "material": basic_vc, "frustumculled": FALSE})
+        SCENE.ADD(world, clouds)
+    ENDIF
 
     BuildSurface()
     DIM y AS MAP = EKMODEL.YARD(t, EKBUILD.ORIGIN(), EKBUILD.SIZE())
     ' the land around is a mesh of its own that throws no shadow: under a
     ' low sun its hills would lay long shadows across the yard
-    land = SCENE.CREATE("mesh", {"name": "land", "geometry": EKMODEL.GEOMETRY(g, FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "receiveshadow": TRUE})
-    SCENE.ADD(world, land)
+    IF NOT indoor THEN
+        land = SCENE.CREATE("mesh", {"name": "land", "geometry": EKMODEL.GEOMETRY(EKMODEL.GROUND(320, 4), FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "receiveshadow": TRUE})
+        SCENE.ADD(world, land)
+    ENDIF
     yard = SCENE.CREATE("mesh", {"name": "yard", "geometry": EKMODEL.GEOMETRY(y, FALSE), "material": EKMODEL.TOON(), "outline": 1.2, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "castshadow": TRUE, "receiveshadow": TRUE})
     SCENE.ADD(world, yard)
     static_glows = y{"glows"}
     posts = y{"posts"} ?? []
+    IF indoor THEN Indoor(y{"room"}, basic_vc)
     post_mesh = SCENE.CREATE("mesh", {"name": "posts", "geometry": EKMODEL.POST_GEOMETRY(), "material": EKMODEL.TOON(), "castshadow": TRUE, "receiveshadow": TRUE, "frustumculled": FALSE, "visible": FALSE})
     SCENE.ADD(world, post_mesh)
     ShowPosts([], [], FALSE)
@@ -264,7 +294,8 @@ ENDSUB
 
 ' Static boxes the figures cannot walk through: the back walls of each
 ' depot. depot_boxes holds the solid bodies the camera keeps out of, as
-' [x0, y0, z0, x1, y1, z1]: the back wall, its hopper and the roof.
+' [x0, y0, z0, x1, y1, z1]: the back wall, its hopper and the roof, and
+' indoors the walls of the room.
 SUB YardColliders()
     depot_boxes = []
     DIM k AS INTEGER = 0
@@ -285,6 +316,16 @@ SUB YardColliders()
         depot_boxes = APPEND(depot_boxes, [[MIN([hx0, wx0]), 0, cz - sz * 0.32, MAX([hx0, wx0]), 1.55 + sz * 0.32, cz + sz * 0.32]])
         depot_boxes = APPEND(depot_boxes, [[cx - (sx + 0.75) / 2, sh + 0.25, cz - (sz + 0.75) / 2, cx + (sx + 0.75) / 2, sh + 0.6, cz + (sz + 0.75) / 2]])
     NEXT k
+    ' the walls of a room: boxes the camera keeps out of, and the deeper
+    ' stops as the bodies the figures halt at
+    DIM wb AS VARIANT
+    FOR EACH wb IN room{"walls"} ?? []
+        depot_boxes = APPEND(depot_boxes, [wb])
+    NEXT wb
+    FOR EACH wb IN room{"stops"} ?? room{"walls"} ?? []
+        DIM wall_node AS INTEGER = SCENE.CREATE("group", {"position": [(wb[0] + wb[3]) / 2, (wb[1] + wb[4]) / 2, (wb[2] + wb[5]) / 2]})
+        DIM wall_body AS INTEGER = PHYSICS.BODY(wall_node, {"motion": "static", "size": [wb[3] - wb[0], wb[4] - wb[1], wb[5] - wb[2]]})
+    NEXT wb
     box_lo = [[], [], []]
     box_hi = [[], [], []]
     DIM bx AS VARIANT
@@ -296,6 +337,144 @@ SUB YardColliders()
         NEXT j
     NEXT bx
 ENDSUB
+
+' The room of an indoor task: a glowing bulb and a warm point light at each
+' lamp, the first MAX_LAMP_LIGHTS of them lit, the sun's shafts down
+' through the windows it shines through, the glow of a door to the day, and
+' the dust that sinks through the shafts.
+SUB Indoor(rm AS MAP, basic_vc AS INTEGER)
+    room = rm
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(rm{"lamps"}) - 1
+        DIM at AS ARRAY = rm{"lamps"}[k]
+        static_glows = APPEND(static_glows, [{"at": at, "kind": "bulb"}])
+        IF k < MAX_LAMP_LIGHTS THEN SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 184, 110], "intensity": IIF(rm{"style"} = "attic", 4, 2.6), "distance": 12, "decay": 1.5, "position": at - [0, 0.12, 0]}))
+    NEXT k
+    shaft_p = []
+    shaft_c = []
+    shaft_i = []
+    DIM dl AS ARRAY = [-light_dir[0], -light_dir[1], -light_dir[2]]
+    DIM sunny AS INTEGER = 0
+    DIM w AS VARIANT
+    FOR EACH w IN rm{"windows"}
+        IF w{"sun"} THEN sunny = sunny + 1
+    NEXT w
+    DIM per AS INTEGER = IIF(sunny > 0, INT(MOTES_N / MAX([sunny, 1])), 0)
+    DIM bx AS ARRAY = []
+    DIM by AS ARRAY = []
+    DIM bz AS ARRAY = []
+    DIM dx AS ARRAY = []
+    DIM dy AS ARRAY = []
+    DIM dz AS ARRAY = []
+    DIM rng AS INTEGER = RNG.NEW(7)
+    FOR EACH w IN rm{"windows"}
+        DIM c AS ARRAY = w{"corners"}
+        DIM pane AS ARRAY = IIF(w{"sun"}, [255, 238, 204], [96, 104, 116])
+        ShaftQuad(TAKE(3, c), TAKE(3, DROP(3, c)), TAKE(3, DROP(6, c)), DROP(9, c), pane, pane)
+        IF w{"sun"} THEN
+            ' each corner of the opening down along the light to just above the floor
+            DIM bot AS ARRAY = []
+            DIM j AS INTEGER = 0
+            FOR j = 0 TO 3
+                DIM cj AS ARRAY = TAKE(3, DROP(j * 3, c))
+                bot = APPEND(bot, cj + dl * ((cj[1] - 0.05) / -dl[1]))
+            NEXT j
+            DIM top_rgb AS ARRAY = [62, 50, 32]
+            DIM low_rgb AS ARRAY = [14, 11, 7]
+            FOR j = 0 TO 3
+                DIM j2 AS INTEGER = (j + 1) MOD 4
+                ShaftQuad(TAKE(3, DROP(j * 3, c)), TAKE(3, DROP(j2 * 3, c)), TAKE(3, DROP(j2 * 3, bot)), TAKE(3, DROP(j * 3, bot)), top_rgb, low_rgb)
+            NEXT j
+            ShaftQuad(TAKE(3, c), TAKE(3, DROP(6, c)), TAKE(3, DROP(6, bot)), TAKE(3, bot), top_rgb, low_rgb)
+            ShaftQuad(TAKE(3, DROP(3, c)), TAKE(3, DROP(9, c)), TAKE(3, DROP(9, bot)), TAKE(3, DROP(3, bot)), top_rgb, low_rgb)
+            ' the dust: a start across the opening and the way down to the floor
+            DIM e1 AS ARRAY = TAKE(3, DROP(3, c)) - TAKE(3, c)
+            DIM e2 AS ARRAY = TAKE(3, DROP(9, c)) - TAKE(3, c)
+            FOR j = 1 TO per
+                DIM a AS DOUBLE = 0.08 + 0.84 * RNG.NEXT(rng)
+                DIM b AS DOUBLE = 0.08 + 0.84 * RNG.NEXT(rng)
+                DIM p0 AS ARRAY = TAKE(3, c) + e1 * a + e2 * b
+                DIM way AS ARRAY = dl * ((p0[1] - 0.1) / -dl[1])
+                bx = APPEND(bx, p0[0])
+                by = APPEND(by, p0[1])
+                bz = APPEND(bz, p0[2])
+                dx = APPEND(dx, way[0])
+                dy = APPEND(dy, way[1])
+                dz = APPEND(dz, way[2])
+            NEXT j
+        ENDIF
+    NEXT w
+    DIM gq AS VARIANT
+    FOR EACH gq IN rm{"glows"}
+        DIM glow_rgb AS ARRAY = TAKE(3, DROP(12, gq))
+        ShaftQuad(TAKE(3, gq), TAKE(3, DROP(3, gq)), TAKE(3, DROP(6, gq)), TAKE(3, DROP(9, gq)), glow_rgb, glow_rgb)
+    NEXT gq
+    IF LEN(shaft_p) > 0 THEN
+        DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": shaft_p, "colors": shaft_c, "indices": shaft_i})
+        shafts = SCENE.CREATE("mesh", {"name": "shafts", "geometry": geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "side": "both", "blending": "additive"}), "frustumculled": FALSE})
+        SCENE.ADD(world, shafts)
+    ENDIF
+    DIM n AS INTEGER = LEN(bx)
+    IF n > 0 THEN
+        mote_b = [bx, by, bz]
+        mote_d = [dx, dy, dz]
+        mote_s0 = RNG.FILL(rng, n)
+        mote_v = 0.006 + 0.01 * RNG.FILL(rng, n)
+        mote_ph = RNG.FILL(rng, n) * 6.283
+        motes = SCENE.CREATE("points", {"name": "motes", "positions": ZEROS([n * 3]), "size": 0.035, "worldsize": TRUE, "soft": 1, "color": [255, 236, 200], "opacity": 0.85, "blending": "additive", "frustumculled": FALSE})
+        SCENE.ADD(world, motes)
+        MoveMotes()
+    ENDIF
+    RNG.FREE(rng)
+ENDSUB
+
+DIM shaft_p AS ARRAY = []
+DIM shaft_c AS ARRAY = []
+DIM shaft_i AS ARRAY = []
+
+' A quad a, b, c, d of the shaft mesh, a and b in colour ca, c and d in cb.
+SUB ShaftQuad(a AS ARRAY, b AS ARRAY, c AS ARRAY, d AS ARRAY, ca AS ARRAY, cb AS ARRAY)
+    DIM v0 AS INTEGER = LEN(shaft_p) / 3
+    shaft_p = APPEND(shaft_p, APPEND(APPEND(APPEND(a, b), c), d))
+    shaft_c = APPEND(shaft_c, APPEND(APPEND(APPEND(ca, ca), cb), cb))
+    shaft_i = APPEND(shaft_i, [v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3])
+ENDSUB
+
+' The dust in the shafts at the scene clock: each speck sinks along its
+' shaft and starts again at the top, swaying a little, largest midway.
+SUB MoveMotes()
+    IF motes = 0 THEN EXITSUB
+    DIM s AS ARRAY = mote_s0 + clock * mote_v
+    s = s - FLOOR(s)
+    DIM x AS ARRAY = mote_b[0] + mote_d[0] * s + 0.06 * SIN(clock * 0.6 + mote_ph)
+    DIM y AS ARRAY = mote_b[1] + mote_d[1] * s + 0.04 * SIN(clock * 0.45 + mote_ph * 1.7)
+    DIM z AS ARRAY = mote_b[2] + mote_d[2] * s + 0.06 * COS(clock * 0.5 + mote_ph * 1.3)
+    SCENE.SET(motes, "positions", FLATTEN(STACK(1, x, y, z)))
+    SCENE.SET(motes, "sizes", 0.2 + SIN(s * MATH.PI))
+ENDSUB
+
+' The height of the room's roof over x, z; 1000 outdoors.
+EXPORT FUNC ROOF_Y(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    IF MAP.SIZE(room) = 0 THEN RETURN 1000
+    IF room{"slope"} <= 0 THEN RETURN room{"top"}
+    DIM half AS DOUBLE = (room{"box"}[3] - room{"box"}[1]) / 2
+    RETURN MIN([room{"knee"} + MAX([half - ABS(z - room{"zc"}), 0]) * room{"slope"}, room{"top"}])
+ENDFUNC
+
+' p held inside the room, WALL_CLEAR from its walls and ROOF_CLEAR under
+' its roof; outdoors p as it is.
+EXPORT FUNC KEEP_IN(p AS ARRAY) AS ARRAY
+    IF MAP.SIZE(room) = 0 THEN RETURN p
+    DIM b AS ARRAY = room{"box"}
+    DIM q AS ARRAY = [CLAMP(p[0], b[0] + WALL_CLEAR, b[2] - WALL_CLEAR), p[1], CLAMP(p[2], b[1] + WALL_CLEAR, b[3] - WALL_CLEAR)]
+    q[1] = MIN([q[1], ROOF_Y(q[0], q[2]) - ROOF_CLEAR])
+    RETURN q
+ENDFUNC
+
+' The room of an indoor task as EKMODEL.ROOM_INFO gave it; empty outdoors.
+EXPORT FUNC ROOM_INFO() AS MAP
+    RETURN room
+ENDFUNC
 
 ' The direction of the key light: that of the sun, raised to SHADOW_ELEV
 ' degrees when the sun stands lower. Length 1.
@@ -317,9 +496,10 @@ ENDFUNC
 ' the floor, so that the floor shows there.
 DIM SUNK AS DOUBLE = -0.035
 DIM LIP AS DOUBLE = 0.03
+DIM LIFT AS DOUBLE = 0.006
 
 EXPORT FUNC SURFACE_Y(h AS ARRAY) AS ARRAY
-    RETURN IIF(h > 0.0005, CLAMP(h, LIP, 1000) + 0.006, SUNK)
+    RETURN IIF(h > 0.0005, CLAMP(h, LIP, 1000) + LIFT, SUNK)
 ENDFUNC
 
 EXPORT FUNC SURFACE_GRID(nx AS INTEGER, nz AS INTEGER, cs AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE) AS MAP
@@ -501,8 +681,11 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- surface
 
-' The only two places where a field amount becomes a height in metres: the
+' The two places where a field amount becomes a height in metres, raw: the
 ' cells i0..i1, j0..j1 row by row, and the fill target as an nx by nz grid.
+' The paint needs the height below LIP for the level of a thin layer and the
+' lip of each cell, which EKFIELD.HEIGHTS_RECT holds at LIP; SURFACE_Y of
+' these heights is HEIGHTS_RECT (tests/test_height.jdb).
 FUNC RectHeights(i0 AS INTEGER, j0 AS INTEGER, i1 AS INTEGER, j1 AS INTEGER) AS ARRAY
     RETURN EKFIELD.AMOUNT_RECT(i0, j0, i1, j1) * amount_scale
 ENDFUNC
@@ -708,7 +891,7 @@ SUB PaintCells(cells AS ARRAY, ii AS ARRAY, jj AS ARRAY, hf AS ARRAY)
     DIM q AS ARRAY = CLAMP(INT(hf * lut_scale + 0.5), 0, LUT_LEVELS - 1) * 8 + surf_edge[cells] * 4 + surf_ncls[cells]
     DIM raw_y AS ARRAY = hf * IIF(surf_edge[cells] > 0, surf_ek[cells], 1)
     DIM lip_y AS ARRAY = surf_lip[cells]
-    DIM ys AS ARRAY = IIF(hf > 0.0005, IIF(raw_y < lip_y, lip_y, raw_y) + 0.006, surf_sunk[cells])
+    DIM ys AS ARRAY = IIF(hf > 0.0005, IIF(raw_y < lip_y, lip_y, raw_y) + LIFT, surf_sunk[cells])
     IF any_smear THEN
         q = IIF(sm > 0, 8 + surf_ncls[cells], q)
         ys = IIF(sm > 0, LIP * 0.4, ys)
@@ -1029,9 +1212,10 @@ SUB UpdateMovers(dt AS DOUBLE)
     FOR k = 0 TO n_glow - 1
         DIM gl AS MAP = static_glows[k]
         DIM at AS ARRAY = gl{"at"}
-        DIM gc AS ARRAY = [255, 226, 160]
-        IF gl{"kind"} = "money" THEN gc = [120, 255, 120]
-        Row(boxes, nb, at[0], at[1], at[2], 0, IIF(gl{"kind"} = "money", 0.2, 0.45), 0.05, IIF(gl{"kind"} = "money", 0.2, 0.45))
+        DIM gk$ AS STRING = gl{"kind"}
+        DIM gc AS ARRAY = IIF(gk$ = "money", [120, 255, 120], IIF(gk$ = "bulb", [255, 196, 128], [255, 226, 160]))
+        DIM gs AS ARRAY = IIF(gk$ = "money", [0.2, 0.05, 0.2], IIF(gk$ = "bulb", [0.12, 0.16, 0.12], [0.45, 0.05, 0.45]))
+        Row(boxes, nb, at[0], at[1], at[2], 0, gs[0], gs[1], gs[2])
         box_tint[nb * 3] = 255
         box_tint[nb * 3 + 1] = 255
         box_tint[nb * 3 + 2] = 255
@@ -1296,7 +1480,8 @@ EXPORT SUB UPDATE(dt AS DOUBLE, view AS MAP)
     DIM f AS ARRAY = view{"focus"} ?? [0, 0, 0]
     SCENE.SET(sun, "position", [f[0] + light_dir[0] * 40, light_dir[1] * 40, f[2] + light_dir[2] * 40])
     SCENE.SET(sun, "target", [f[0], 0, f[2]])
-    SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
+    IF clouds <> 0 THEN SCENE.SET(clouds, "rotation", [0, 37 + clock * 0.3, 0])
+    MoveMotes()
 ENDSUB
 
 ' What the tool throws up as last drawn: "puff" and "crumbs" whether its one
@@ -1460,7 +1645,8 @@ EXPORT FUNC BOX_ROOM(a AS ARRAY, b AS ARRAY) AS DOUBLE
     RETURN CLAMP(near / size, 0.15, 1)
 ENDFUNC
 
-' How far p lies from the nearest depot body (0 inside one, 99 with none).
+' How far p lies from the nearest depot body or wall, or under the roof of
+' the room (0 inside one, 99 with none).
 EXPORT FUNC BOX_GAP(p AS ARRAY) AS DOUBLE
     DIM best AS DOUBLE = 99
     DIM bx AS VARIANT
@@ -1470,6 +1656,7 @@ EXPORT FUNC BOX_GAP(p AS ARRAY) AS DOUBLE
         DIM gz AS DOUBLE = MAX([bx[2] - p[2], 0, p[2] - bx[5]])
         best = MIN([best, SQR(gx * gx + gy * gy + gz * gz)])
     NEXT bx
+    IF MAP.SIZE(room) > 0 THEN best = MIN([best, MAX([(ROOF_Y(p[0], p[2]) - p[1]) / SQR(1 + room{"slope"} * room{"slope"}), 0])])
     RETURN best
 ENDFUNC
 
@@ -1482,8 +1669,8 @@ EXPORT FUNC IN_BOX(p AS ARRAY) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-' The solid bodies of the depots the camera keeps out of, rows of
-' [x0, y0, z0, x1, y1, z1].
+' The solid bodies of the depots and the walls of a room the camera keeps
+' out of, rows of [x0, y0, z0, x1, y1, z1].
 EXPORT FUNC DEPOT_BOXES() AS ARRAY
     RETURN depot_boxes
 ENDFUNC
@@ -1595,11 +1782,10 @@ FUNC Crumble(p AS ARRAY, fd AS ARRAY) AS ARRAY
     RETURN out
 ENDFUNC
 
-' The height of the drawn surface over the ground point x, z.
+' The height of the field's surface over the ground point x, z, as the
+' field gives it (EKFIELD.HEIGHT_AT).
 FUNC SurfaceAt(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
-    DIM c AS ARRAY = EKFIELD.CELL_AT(x, z)
-    IF c[0] < 0 THEN RETURN 0
-    RETURN MAX([SURFACE_Y([surf_h[c[0] * dims[1] + c[1]]])[0], 0])
+    RETURN EKFIELD.HEIGHT_AT(x, z)
 ENDFUNC
 
 ' The height of the field's surface as drawn at x, z; a point less than

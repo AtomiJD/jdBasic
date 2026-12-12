@@ -69,6 +69,7 @@ DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
 DIM CAM_CLEAR AS DOUBLE = 0.25
 DIM ESCAPE_CLEAR AS DOUBLE = 1.8
 DIM esc_turn AS DOUBLE = 20
+DIM shoulder_side AS DOUBLE = 1
 DIM cam_view$ AS STRING = ""
 DIM first_tool AS INTEGER = 0
 DIM first_tool_name$ AS STRING = ""
@@ -558,22 +559,27 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
         NEXT t
     ENDIF
     ' with less than 1.5 m left, a close place over the shoulder with more room, at
-    ' head height, higher as the player looks down, instead of one behind the back
+    ' head height, higher as the player looks down, instead of one behind the back;
+    ' the shoulder of the last frame keeps it while the other is not clearly roomier
     IF room * dist < 1.5 THEN
         DIM best_room AS DOUBLE = -1
+        DIM best_side AS DOUBLE = shoulder_side
         DIM s_try AS VARIANT
         FOR EACH s_try IN [[0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [-0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [0.55, 0.22], [-0.55, 0.22]]
             DIM shoulder AS ARRAY = head + [rx, 0, rz] * s_try[0] + [0, s_try[1], 0]
             IF NOT EKVIEW.IN_BOX(shoulder) THEN
                 DIM close AS ARRAY = shoulder - [fx, 0, fz] * 1.2
                 DIM s_room AS DOUBLE = EKVIEW.ROOM(shoulder, close)
-                IF s_room > best_room + 0.05 THEN
-                    best_room = s_room
+                DIM s_score AS DOUBLE = s_room + IIF(s_try[0] * shoulder_side > 0, 0.15, 0)
+                IF s_score > best_room + 0.05 THEN
+                    best_room = s_score
+                    best_side = SGN(s_try[0])
                     want = shoulder + (close - shoulder) * MAX([s_room - 0.08, 0])
                     pivot = shoulder
                 ENDIF
             ENDIF
         NEXT s_try
+        shoulder_side = best_side
         room = 1
     ENDIF
     IF room < 1 THEN want = pivot + (want - pivot) * room
@@ -595,7 +601,7 @@ EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
     cam_pos = head + [SIN(bear) * reach_h, off_now[1] + (off_want[1] - off_now[1]) * share, COS(bear) * reach_h]
     ' a camera that would pass through a depot on its way cuts to the new place
     IF EKVIEW.BOX_ROOM(pivot, cam_pos) < 1 THEN cam_pos = want + 0
-    cam_pos = Clear(pivot, cam_pos)
+    cam_pos = EKVIEW.KEEP_IN(Clear(pivot, cam_pos))
     cam_look = cam_look + (aim_at - cam_look) * share
     aim_look = cam_look + 0
     ' the picture looks down no steeper than VIEW_PITCH_MIN and keeps

@@ -9,7 +9,10 @@
 ' deck the worker walks straight across and jumps from, and a collector
 ' stops him. Then, in the garage, the head of a toothbrush and of a broom stays
 ' on the ground at the aim while it works, standing and walking, and rests
-' on the ground beside the feet after; its dust is one draw call.
+' on the ground beside the feet after; its dust is one draw call. In the
+' attic of an indoor task the walls stop the worker and the camera stays
+' inside them and under the roof, also with his back in a corner; a picture
+' at tests/out/bot_camera_attic.png.
 '
 '   cd jdb/endlos && jdBasic tests/bot_camera.jdb
 
@@ -30,9 +33,14 @@ DIM cam_inside AS INTEGER = 0
 DIM head_out AS INTEGER = 0
 DIM aim_off AS INTEGER = 0
 DIM cam_tight AS INTEGER = 0
+DIM cam_out_room AS INTEGER = 0
+DIM cam_prev AS ARRAY = []
+DIM cam_jump AS DOUBLE = 0
+DIM cam_head AS DOUBLE = 99
 
 ' The camera of this frame: inside a depot body or close to one while the
-' worker stands clear of them, the helmet above the top
+' worker stands clear of them, outside the room of an indoor task or under
+' its roof by less than its clearance, the helmet above the top
 ' of the picture, the aim point outside it while the look is no steeper
 ' than the view may go.
 SUB Watch()
@@ -42,6 +50,11 @@ SUB Watch()
         IF c[0] > bx[0] ANDALSO c[0] < bx[3] ANDALSO c[1] > bx[1] ANDALSO c[1] < bx[4] ANDALSO c[2] > bx[2] ANDALSO c[2] < bx[5] THEN cam_inside = cam_inside + 1
     NEXT bx
     IF EKVIEW.BOX_GAP(EKWALK.POSE(0){"pos"} + [0, 0.9, 0]) >= 0.8 ANDALSO EKVIEW.BOX_GAP(c) < 0.2 THEN cam_tight = cam_tight + 1
+    DIM kept AS ARRAY = EKVIEW.KEEP_IN(c)
+    IF ABS(kept[0] - c[0]) + ABS(kept[1] - c[1]) + ABS(kept[2] - c[2]) > 0.0001 THEN cam_out_room = cam_out_room + 1
+    IF LEN(cam_prev) = 3 THEN cam_jump = MAX([cam_jump, DISTANCE(c, cam_prev)])
+    cam_prev = c + 0
+    cam_head = MIN([cam_head, DISTANCE(c, EKWALK.POSE(0){"pos"} + [0, 1.5, 0])])
     DIM top AS ARRAY = EKWALK.SCREEN_POINT(EKWALK.POSE(0){"pos"} + [0, 1.85, 0])
     IF top[2] ANDALSO top[1] > 1 THEN head_out = head_out + 1
     DIM a AS MAP = EKLOOP.HUD_STATE(){"aim"}
@@ -471,6 +484,62 @@ Frames(1)
 DIM far_g AS MAP = EKVIEW.GHOST()
 TESTKIT.ISTRUE(far_g{"visible"} ANDALSO NOT far_g{"thin"} ANDALSO far_g{"opacity"} >= 0.32 - 0.001, "farther out it is drawn full (" + STR$(ROUND(far_g{"opacity"}, 3)) + ")")
 DIM tape_g AS INTEGER = TAPE.STOP()
+
+TESTKIT.SUITE("the camera in the attic")
+DIM ats AS MAP = EKLOOP.SETUP("tests/data/view_attic.json", {"players": 1})
+IF NOT ats{"ok"} THEN THROW ats{"error"}
+TAPE.BOT()
+Frames(3)
+DIM rm AS MAP = EKVIEW.ROOM_INFO()
+TESTKIT.EQ(rm{"style"} ?? "", "attic", "look.setting indoor on planks builds an attic")
+DIM names AS ARRAY = []
+DIM node AS VARIANT
+FOR EACH node IN SCENE.DUMP(EKVIEW.SCENE_ROOT()){"children"}
+    names = APPEND(names, node{"name"} ?? "")
+NEXT node
+TESTKIT.ISTRUE(FIND_IN_ARRAY(names, "sky") < 0 ANDALSO FIND_IN_ARRAY(names, "land") < 0 ANDALSO FIND_IN_ARRAY(names, "clouds") < 0, "no sky, hills or clouds under the roof")
+TESTKIT.ISTRUE(FIND_IN_ARRAY(names, "shafts") >= 0 ANDALSO FIND_IN_ARRAY(names, "motes") >= 0, "shafts of sun with dust in them")
+DIM attic_shot AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/bot_camera_attic.png"), 1280, 720)
+TESTKIT.ISTRUE(attic_shot{"draw_calls"} <= 30, "the attic within 30 draw calls: " + STR$(attic_shot{"draw_calls"}))
+DIM rb AS ARRAY = rm{"box"}
+cam_inside = 0
+cam_out_room = 0
+cam_prev = []
+cam_jump = 0
+cam_head = 99
+head_out = 0
+watched = 0
+watch = TRUE
+' along the low side of the roof to its wall, into the corner, then back to it
+DIM left_wall AS DOUBLE = WalkTo(EKWALK.POSE(0){"pos"}[0], rb[1] + 0.2, 900, FALSE)
+DIM at_wall AS ARRAY = EKWALK.POSE(0){"pos"}
+DIM left_corner AS DOUBLE = WalkTo(rb[0] + 0.2, rb[1] + 0.2, 900, FALSE)
+DIM in_corner AS ARRAY = EKWALK.POSE(0){"pos"}
+DIM turned AS INTEGER = 0
+' turn till he faces the middle of the room, his back in the corner
+FOR turned = 1 TO 400
+    DIM tp AS MAP = EKWALK.POSE(0)
+    DIM face AS DOUBLE = ATAN2(-((rb[0] + rb[2]) / 2 - tp{"pos"}[0]), -((rb[1] + rb[3]) / 2 - tp{"pos"}[2])) - tp{"yaw"}
+    face = face - 2 * MATH.PI * FLOOR((face + MATH.PI) / (2 * MATH.PI))
+    IF ABS(face) < 0.08 THEN EXITFOR
+    Keys(["turn_left"])
+    Frames(1)
+    Watch()
+NEXT turned
+Keys([])
+FOR turned = 1 TO 40
+    Frames(1)
+    Watch()
+NEXT turned
+watch = FALSE
+TESTKIT.ISTRUE(at_wall[2] > rb[1] + 0.2 ANDALSO in_corner[0] > rb[0] + 0.2 ANDALSO in_corner[2] > rb[1] + 0.2, "the walls stop the worker (" + STR$(ROUND(at_wall[2] - rb[1], 2)) + " m, " + STR$(ROUND(in_corner[0] - rb[0], 2)) + " m)")
+TESTKIT.EQ(cam_out_room, 0, "the camera stays inside the walls and under the roof (" + STR$(watched) + " frames)")
+TESTKIT.EQ(cam_inside, 0, "and out of the walls and the depot")
+TESTKIT.EQ(head_out, 0, "the helmet stays in the picture by the walls and in the corner")
+TESTKIT.ISTRUE(cam_head >= 0.6, "the camera keeps off the head, over the shoulder at the closest (" + STR$(ROUND(cam_head, 2)) + " m at the least)")
+TESTKIT.ISTRUE(cam_jump <= 0.6, "and moves smoothly, at most " + STR$(ROUND(cam_jump, 2)) + " m in a frame")
+DIM corner_shot AS MAP = EKLOOP.SHOOT(PATH.ABS$("tests/out/bot_camera_attic_corner.png"), 1280, 720)
+DIM tape_a AS INTEGER = TAPE.STOP()
 
 DIM failed AS DOUBLE = 0
 TRY

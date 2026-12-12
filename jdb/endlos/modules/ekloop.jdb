@@ -514,11 +514,11 @@ FUNC RunStills(opts AS MAP) AS MAP
     DIM span AS DOUBLE = MAX([bx1 - bx0, bz1 - bz0]) * 1.12
     DIM fx AS DOUBLE = (bx0 + bx1) / 2
     DIM fz AS DOUBLE = (bz0 + bz1) / 2
-    SCENE.SET(eye, "position", [fx + span * 0.55, span * 0.42, fz + span * 0.75])
+    SCENE.SET(eye, "position", EKVIEW.KEEP_IN([fx + span * 0.55, span * 0.42, fz + span * 0.75]))
     SCENE.SET(eye, "lookat", [fx - span * 0.05, 0, fz - span * 0.05])
     stats = APPEND(stats, [SHOOT(out$ + "/overview.png", w, h)])
     names = APPEND(names, "overview")
-    SCENE.SET(eye, "position", [cen[0] + 3.5, 3.0, cen[1] + 6.5])
+    SCENE.SET(eye, "position", EKVIEW.KEEP_IN([cen[0] + 3.5, 3.0, cen[1] + 6.5]))
     SCENE.SET(eye, "lookat", [cen[0] - 0.5, 0.6, cen[1]])
     stats = APPEND(stats, [SHOOT(out$ + "/factory.png", w, h)])
     names = APPEND(names, "factory")

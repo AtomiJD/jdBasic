@@ -1,5 +1,6 @@
 ' ekmodel.jdb - every model of the game as code: the worker, his tools, the
-' machines, the goods, the depots and the yard around the field.
+' machines, the goods, the depots and the yard around the field, or for an
+' indoor task (look.setting "indoor") the room it lies in.
 '
 '   EKMODEL.SETUP(t)                     palette from the task's look block
 '   DIM w AS MAP = EKMODEL.WORKER(parent, tool$, variant)   a skinned worker
@@ -7,6 +8,8 @@
 '   DIM tp AS MAP = EKMODEL.PART_TEMPLATE(part, shape$)    machine arrays
 '   DIM m AS MAP = EKMODEL.MERGE(placements)                many templates in one
 '   DIM y AS MAP = EKMODEL.YARD(t, build_origin, build_size) the static world
+'   EKMODEL.SETTING$()                   "indoor" or "outdoor" (the default)
+'   DIM rm AS MAP = EKMODEL.ROOM_INFO()   the room YARD built, {} outdoors
 '
 ' Models are built from triangles with a colour per vertex (tubes, balls,
 ' boxes and imported SCENE.MODEL shapes) into flat arrays; a template is a
@@ -56,6 +59,12 @@ EXPORT SUB SETUP(t AS MAP)
         atmos{"hills"} = Mix(own_ground, [240, 244, 250], 0.5)
     ENDIF
     atmos{"hills"} = Col(look, "hills", atmos{"hills"})
+    setting$ = "outdoor"
+    IF ISSTR(look{"setting"} ?? 0) THEN
+        IF look{"setting"} = "indoor" THEN setting$ = "indoor"
+    ENDIF
+    room = {}
+    IF setting$ = "indoor" THEN IndoorAir()
     pal{"sky"} = atmos{"sky"}
     pal{"horizon"} = atmos{"horizon"}
     pal{"fog"} = atmos{"fog"}
@@ -1218,6 +1227,546 @@ SUB FieldFloor(kind$ AS STRING, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1
         NEXT k
     ENDIF
 ENDSUB
+
+' ---------------------------------------------------------------- indoor
+
+' A task whose look.setting is "indoor" stands in a room instead of a yard:
+' on planks or carpet an attic of boards under a pitched roof with rafters,
+' tie beams and roof windows, on tiles a garage of blocks under a flat roof
+' on steel beams with skylights. The walls stand ROOM_PAD beyond the build
+' area, the ridge runs along x, and a door opens in the wall nearest the
+' spawn. room holds what EKVIEW needs of it: the inner box, the roof, the
+' wall bodies (walls for the camera, stops STOP_IN thicker into the room for
+' the figures, which keeps them off the clutter strip and leaves the camera
+' room behind them), the door, the lamps and the windows the sun shines through.
+DIM ROOM_PAD AS DOUBLE = 0.8
+DIM STOP_IN AS DOUBLE = 0.8
+DIM KNEE_H AS DOUBLE = 2.4
+DIM ROOF_SLOPE AS DOUBLE = 0.625
+DIM CEILING_H AS DOUBLE = 5.6
+DIM DOOR_W AS DOUBLE = 1.6
+DIM DOOR_H AS DOUBLE = 2.2
+DIM GATE_W AS DOUBLE = 4.2
+DIM GATE_H AS DOUBLE = 3.2
+DIM setting$ AS STRING = "outdoor"
+DIM room AS MAP = {}
+
+EXPORT FUNC SETTING$() AS STRING
+    RETURN setting$
+ENDFUNC
+
+' The light and air under a roof: a short warm haze, the sun only through
+' the windows, the rest from the lamps and the warm bounce of the boards.
+SUB IndoorAir()
+    DIM haze AS ARRAY = Mix(atmos{"fog"}, [62, 48, 36], 0.55)
+    atmos{"fog"} = haze
+    atmos{"sky"} = Shade(haze, 0.45)
+    atmos{"horizon"} = haze
+    atmos{"fog_near"} = 8
+    atmos{"fog_far"} = 48
+    atmos{"sun"} = [255, 226, 180]
+    atmos{"sun_i"} = 1.5
+    atmos{"hemi"} = [255, 208, 160]
+    atmos{"hemi_ground"} = [84, 64, 48]
+    atmos{"hemi_i"} = 0.36
+    atmos{"fill"} = [255, 190, 130]
+    atmos{"fill_i"} = 0.08
+    atmos{"rim"} = [255, 214, 170]
+    atmos{"rim_i"} = 0.2
+    atmos{"disc"} = FALSE
+    atmos{"clouds"} = 0
+    atmos{"bloom"} = 0.45
+    atmos{"shadowsoft"} = 1.6
+ENDSUB
+
+' Boards over the local plane u0..u1, v0..v1 (z = 0, its front to +z under
+' the current Xf), in rows bw high along u, each row cut into lengths of
+' len0 plus up to len_var, every length with its own tone (tone_var: the
+' spread). holes, sorted by their u0, are rectangles [u0, v0, u1, v1] left
+' open. slope above 0 makes a gable: above v = knee a row ends where a roof
+' of that rise over run, standing on both ends of the wall, meets it. gap
+' leaves a seam between rows and lengths; flip turns the front to -z; dz
+' moves the boards off the plane along its front.
+SUB Boards(u0 AS DOUBLE, v0 AS DOUBLE, u1 AS DOUBLE, v1 AS DOUBLE, bw AS DOUBLE, len0 AS DOUBLE, len_var AS DOUBLE, holes AS ARRAY, tint AS ARRAY, tone_var AS DOUBLE, knee AS DOUBLE, slope AS DOUBLE, salt AS DOUBLE, gap AS DOUBLE, flip AS BOOLEAN, dz AS DOUBLE)
+    DIM rows AS INTEGER = CEIL((v1 - v0) / bw - 0.001)
+    DIM r AS INTEGER = 0
+    FOR r = 0 TO rows - 1
+        DIM va AS DOUBLE = v0 + r * bw
+        DIM vb AS DOUBLE = MIN([va + bw, v1])
+        DIM ra AS DOUBLE = u0
+        DIM rb AS DOUBLE = u1
+        IF slope > 0 ANDALSO vb > knee THEN
+            ra = u0 + (vb - knee) / slope
+            rb = u1 - (vb - knee) / slope
+        ENDIF
+        IF rb - ra > 0.05 THEN
+            DIM x AS DOUBLE = ra - HASH01(r, salt) * len0
+            DIM j AS INTEGER = 0
+            DO WHILE x < rb
+                DIM seg AS DOUBLE = len0 + len_var * HASH01(r * 37 + j, salt + 1)
+                DIM a AS DOUBLE = MAX([x, ra])
+                DIM b AS DOUBLE = MIN([x + seg, rb])
+                DIM tone AS ARRAY = Shade(tint, 1 - tone_var + 2 * tone_var * HASH01(r * 53 + j, salt + 2))
+                DIM h AS VARIANT
+                FOR EACH h IN holes
+                    IF h[1] < vb ANDALSO h[3] > va ANDALSO h[2] > a ANDALSO h[0] < b THEN
+                        IF h[0] > a THEN BoardQuad(a, va, h[0], vb, tone, gap, flip, dz)
+                        a = MAX([a, h[2]])
+                    ENDIF
+                NEXT h
+                IF b > a THEN BoardQuad(a, va, b, vb, tone, gap, flip, dz)
+                x = x + seg
+                j = j + 1
+            LOOP
+        ENDIF
+    NEXT r
+ENDSUB
+
+SUB BoardQuad(a AS DOUBLE, va AS DOUBLE, b AS DOUBLE, vb AS DOUBLE, tone AS ARRAY, gap AS DOUBLE, flip AS BOOLEAN, dz AS DOUBLE)
+    DIM ga AS DOUBLE = a + gap
+    DIM gb AS DOUBLE = b - gap
+    DIM ha AS DOUBLE = va + gap
+    DIM hb AS DOUBLE = vb - gap
+    IF gb - ga < 0.01 ORELSE hb - ha < 0.005 THEN EXITSUB
+    IF flip THEN
+        Face(ga, ha, dz, ga, hb, dz, gb, hb, dz, gb, ha, dz, tone)
+    ELSE
+        Face(ga, ha, dz, gb, ha, dz, gb, hb, dz, ga, hb, dz, tone)
+    ENDIF
+ENDSUB
+
+' The four walls as local planes: the place of the corner u = 0 and the yaw
+' that turns the plane's front into the room. Wall 0 at z = z0, 1 at x = x1,
+' 2 at z = z1, 3 at x = x0; u runs along the wall, v up.
+FUNC WallFrame(w AS INTEGER, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS ARRAY
+    IF w = 0 THEN RETURN [x0, z0, 0, x1 - x0]
+    IF w = 1 THEN RETURN [x1, z0, -90, z1 - z0]
+    IF w = 2 THEN RETURN [x1, z1, 180, x1 - x0]
+    RETURN [x0, z1, 90, z1 - z0]
+ENDFUNC
+
+' The wall nearest the spawn and where along it the door's middle lies,
+' moved off the depots that stand before that wall.
+FUNC DoorPlace(t AS MAP, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, width AS DOUBLE) AS ARRAY
+    DIM sp AS ARRAY = [(x0 + x1) / 2, z0]
+    IF ISARR(t{"spawn"} ?? 0) ANDALSO LEN(t{"spawn"}) > 0 THEN sp = t{"spawn"}[0]
+    DIM dist AS ARRAY = [sp[1] - z0, x1 - sp[0], z1 - sp[1], sp[0] - x0]
+    DIM w AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 3
+        IF dist[k] < dist[w] THEN w = k
+    NEXT k
+    DIM fr AS ARRAY = WallFrame(w, x0, z0, x1, z1)
+    DIM u AS DOUBLE = IIF(w = 0, sp[0] - x0, IIF(w = 1, sp[1] - z0, IIF(w = 2, x1 - sp[0], z1 - sp[1])))
+    ' a depot's span along this wall, grown by a metre, keeps the door out
+    DIM d AS VARIANT
+    FOR EACH d IN t{"depots"}
+        DIM du AS DOUBLE = IIF(w = 0, d{"position"}[0] - x0, IIF(w = 1, d{"position"}[2] - z0, IIF(w = 2, x1 - d{"position"}[0], z1 - d{"position"}[2])))
+        DIM half AS DOUBLE = IIF(w MOD 2 = 0, d{"size"}[0], d{"size"}[2]) / 2 + 1 + width / 2
+        IF ABS(u - du) < half THEN u = IIF(u >= du, du + half, du - half)
+    NEXT d
+    u = CLAMP(u, width / 2 + 1.5, fr[3] - width / 2 - 1.5)
+    RETURN [w, u]
+ENDFUNC
+
+' The floor of the room round the field: old boards in an attic, cast
+' slabs with joints in a garage, over a dark bed.
+SUB RoomFloor(bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE, fx0 AS DOUBLE, fz0 AS DOUBLE, fx1 AS DOUBLE, fz1 AS DOUBLE)
+    DIM x0 AS DOUBLE = bx0 - ROOM_PAD
+    DIM z0 AS DOUBLE = bz0 - ROOM_PAD
+    DIM x1 AS DOUBLE = bx1 + ROOM_PAD
+    DIM z1 AS DOUBLE = bz1 + ROOM_PAD
+    Block((x0 + x1) / 2, -0.06, (z0 + z1) / 2, x1 - x0 + 0.8, 0.06, z1 - z0 + 0.8, [40, 34, 30])
+    Xf(x0, 0.001, z1, 0, -90, 0, 1)
+    DIM hole AS ARRAY = [[fx0 - x0, z1 - fz1, fx1 - x0, z1 - fz0]]
+    IF floor_kind$ = "tiles" THEN
+        Boards(0, 0, x1 - x0, z1 - z0, 2, 2, 0, hole, Mix(pal{"concrete"}, [86, 86, 84], 0.6), 0.08, 99, 0, 13, 0.012, FALSE, 0)
+    ELSE
+        Boards(0, 0, x1 - x0, z1 - z0, 0.24, 1.6, 2.4, hole, Mix(pal{"wood"}, [84, 64, 48], 0.6), 0.15, 99, 0, 17, 0.006, FALSE, 0)
+    ENDIF
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' The room around the build area x0..x1, z0..z1 into the current arrays.
+SUB Room(t AS MAP, bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE)
+    DIM x0 AS DOUBLE = bx0 - ROOM_PAD
+    DIM z0 AS DOUBLE = bz0 - ROOM_PAD
+    DIM x1 AS DOUBLE = bx1 + ROOM_PAD
+    DIM z1 AS DOUBLE = bz1 + ROOM_PAD
+    DIM attic AS BOOLEAN = floor_kind$ <> "tiles"
+    DIM zc AS DOUBLE = (z0 + z1) / 2
+    DIM hd AS DOUBLE = (z1 - z0) / 2
+    DIM ridge AS DOUBLE = KNEE_H + hd * ROOF_SLOPE
+    DIM top AS DOUBLE = IIF(attic, ridge, CEILING_H)
+    DIM dw AS DOUBLE = IIF(attic, DOOR_W, GATE_W)
+    DIM dh AS DOUBLE = IIF(attic, DOOR_H, GATE_H)
+    DIM door AS ARRAY = DoorPlace(t, x0, z0, x1, z1, dw)
+    room = {"style": IIF(attic, "attic", "garage"), "box": [x0, z0, x1, z1], "knee": KNEE_H, "slope": IIF(attic, ROOF_SLOPE, 0), "top": top, "zc": zc, "door": door, "door_w": dw, "door_h": dh, "lamps": [], "windows": [], "glows": [], "walls": [], "stops": []}
+    DIM wood AS ARRAY = Mix(pal{"wood"}, [100, 80, 62], 0.55)
+    DIM w AS INTEGER = 0
+    FOR w = 0 TO 3
+        DIM fr AS ARRAY = WallFrame(w, x0, z0, x1, z1)
+        DIM holes AS ARRAY = []
+        IF w = door[0] THEN holes = [[door[1] - dw / 2, 0, door[1] + dw / 2, dh]]
+        DIM gable AS BOOLEAN = attic ANDALSO w MOD 2 = 1
+        DIM h AS DOUBLE = IIF(attic, IIF(gable, ridge, KNEE_H), CEILING_H)
+        DIM slope AS DOUBLE = IIF(gable, ROOF_SLOPE, 0)
+        Xf(fr[0], 0, fr[1], fr[2], 0, 0, 1)
+        ' the dark backing that shows between boards, and the outer skin
+        Boards(0, 0, fr[3], h, 0.6, 40, 0, holes, IIF(attic, [44, 32, 24], [70, 70, 72]), 0, KNEE_H, slope, 3, 0, FALSE, -0.012)
+        Boards(0, 0, fr[3], h, 0.6, 40, 0, holes, [60, 50, 44], 0, KNEE_H, slope, 3, 0, TRUE, -0.05)
+        Xf(fr[0], 0, fr[1], fr[2], 0, 0, 1)
+        IF attic ANDALSO NOT gable THEN
+            ' the knee walls: upright boards, laid as rows turned by 90 degrees
+            Xf(fr[0], 0, fr[1], fr[2], 0, 90, 1)
+            DIM vholes AS ARRAY = []
+            IF w = door[0] THEN vholes = [[0, -(door[1] + dw / 2), dh, -(door[1] - dw / 2)]]
+            Boards(0, -fr[3], h, 0, 0.19, 0.9, 1.6, vholes, Mix(wood, [150, 118, 84], 0.3), 0.12, 99, 0, 11 + w, 0.006, FALSE, 0)
+            Xf(fr[0], 0, fr[1], fr[2], 0, 0, 1)
+        ELSEIF attic THEN
+            Boards(0, 0, fr[3], h, 0.22, 1.4, 2.2, holes, wood, 0.13, KNEE_H, slope, 21 + w, 0.006, FALSE, 0)
+        ELSE
+            ' blocks: a painted band below, bare blocks above
+            Boards(0, 0, fr[3], 1.2, 0.4, 0.8, 0, holes, [84, 104, 114], 0.05, 99, 0, 31 + w, 0.01, FALSE, 0)
+            Boards(0, 1.2, fr[3], h, 0.4, 0.8, 0, holes, [160, 156, 148], 0.05, 99, 0, 41 + w, 0.01, FALSE, 0)
+            Box(fr[3] / 2, 1.22, 0.01, fr[3], 0.04, 0.02, [230, 190, 40])
+        ENDIF
+        ' a skirting board, the door's frame
+        Box(fr[3] / 2, 0.06, 0.02, fr[3], 0.12, 0.04, Shade(wood, 0.7))
+        IF w = door[0] THEN DoorFrame(door[1], dw, dh, attic, wood)
+        Xf(0, 0, 0, 0, 0, 0, 1)
+        ' the wall as a body, 0.4 thick outside its face
+        DIM wb AS ARRAY = [x0 - 0.4, 0, z0 - 0.4, x1 + 0.4, top, z0]
+        IF w = 1 THEN wb = [x1, 0, z0 - 0.4, x1 + 0.4, top, z1 + 0.4]
+        IF w = 2 THEN wb = [x0 - 0.4, 0, z1, x1 + 0.4, top, z1 + 0.4]
+        IF w = 3 THEN wb = [x0 - 0.4, 0, z0 - 0.4, x0, top, z1 + 0.4]
+        room{"walls"} = APPEND(room{"walls"}, [wb])
+        DIM sb AS ARRAY = wb + 0
+        IF w = 0 THEN sb[5] = sb[5] + STOP_IN
+        IF w = 1 THEN sb[0] = sb[0] - STOP_IN
+        IF w = 2 THEN sb[2] = sb[2] - STOP_IN
+        IF w = 3 THEN sb[3] = sb[3] + STOP_IN
+        room{"stops"} = APPEND(room{"stops"}, [sb])
+    NEXT w
+    IF attic THEN
+        AtticRoof(t, x0, z0, x1, z1, wood)
+    ELSE
+        GarageRoof(t, x0, z0, x1, z1)
+    ENDIF
+    Clutter(t, x0, z0, x1, z1, bx0, bz0, bx1, bz1, attic, door)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' The frame of the door at u along the current wall, and what lies behind
+' it: a stair down into the dark of the house, or the bright yard outside a
+' gate rolled up to two thirds.
+SUB DoorFrame(u AS DOUBLE, dw AS DOUBLE, dh AS DOUBLE, attic AS BOOLEAN, wood AS ARRAY)
+    DIM jamb AS ARRAY = IIF(attic, Shade(wood, 0.8), [70, 74, 80])
+    DIM ua AS DOUBLE = u - dw / 2
+    DIM ub AS DOUBLE = u + dw / 2
+    Box(ua - 0.06, dh / 2, 0.03, 0.12, dh + 0.1, 0.16, jamb)
+    Box(ub + 0.06, dh / 2, 0.03, 0.12, dh + 0.1, 0.16, jamb)
+    Box(u, dh + 0.07, 0.03, dw + 0.24, 0.14, 0.16, jamb)
+    ' the reveal: the wall's thickness round the opening
+    Face(ua, 0, 0, ua, 0, -0.4, ua, dh, -0.4, ua, dh, 0, Shade(jamb, 0.7))
+    Face(ub, 0, -0.4, ub, 0, 0, ub, dh, 0, ub, dh, -0.4, Shade(jamb, 0.7))
+    Face(ua, dh, 0, ua, dh, -0.4, ub, dh, -0.4, ub, dh, 0, Shade(jamb, 0.6))
+    IF attic THEN
+        ' a narrow stair down between two walls into the dark
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO 6
+            DIM ty AS DOUBLE = -0.2 * (k + 1)
+            DIM tz AS DOUBLE = -0.4 - 0.28 * k
+            Block(u, ty - 0.04, tz - 0.14, dw, 0.04, 0.28, Shade(wood, 0.75 - k * 0.07))
+            Face(ua, ty, tz, ub, ty, tz, ub, ty + 0.2, tz, ua, ty + 0.2, tz, Shade(wood, 0.5 - k * 0.05))
+        NEXT k
+        Face(ua, -1.6, -0.4, ua, -1.6, -2.4, ua, dh, -2.4, ua, dh, -0.4, [58, 44, 34])
+        Face(ub, -1.6, -2.4, ub, -1.6, -0.4, ub, dh, -0.4, ub, dh, -2.4, [58, 44, 34])
+        Face(ua, -1.6, -2.4, ub, -1.6, -2.4, ub, dh, -2.4, ua, dh, -2.4, [26, 20, 16])
+        Face(ua, dh, -0.4, ua, dh, -2.4, ub, dh, -2.4, ub, dh, -0.4, [30, 24, 18])
+    ELSE
+        DIM gh AS DOUBLE = dh * 0.66
+        DIM rib AS INTEGER = 0
+        FOR rib = 0 TO 7
+            DIM ry AS DOUBLE = gh + rib * (dh - gh) / 8
+            Box(u, ry + (dh - gh) / 16, -0.12, dw, (dh - gh) / 8 - 0.01, 0.04, IIF(rib MOD 2 = 0, [178, 184, 190], [160, 166, 174]))
+        NEXT rib
+        Rod(ua - 0.1, dh + 0.35, -0.12, ub + 0.1, dh + 0.35, -0.12, 0.28, [120, 126, 136], 14)
+        Block(u, -0.04, -1.8, dw + 1, 0.04, 2.8, [150, 152, 150])
+        ' the day outside, as a glow the haze does not swallow
+        room{"glows"} = APPEND(room{"glows"}, [APPEND(APPEND(APPEND(APPEND(XfPoint(ua, 0, -1.2), XfPoint(ub, 0, -1.2)), XfPoint(ub, gh, -1.2)), XfPoint(ua, gh, -1.2)), [250, 236, 206])])
+    ENDIF
+ENDSUB
+
+' A point of the current local frame in the world, as Vert places it.
+FUNC XfPoint(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM lx AS DOUBLE = x * sc_
+    DIM ly AS DOUBLE = y * sc_
+    DIM lz AS DOUBLE = z * sc_
+    RETURN [m00 * lx + m01 * ly + m02 * lz + tx_, m10 * lx + m11 * ly + m12 * lz + ty_, m20 * lx + m21 * ly + m22 * lz + tz_]
+ENDFUNC
+
+' The pitched roof of the attic: boards on rafters, purlins and a ridge
+' beam, tie beams across the room, roof windows on the side of the sun and
+' a bulb under every other tie beam.
+SUB AtticRoof(t AS MAP, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, wood AS ARRAY)
+    DIM zc AS DOUBLE = (z0 + z1) / 2
+    DIM hd AS DOUBLE = (z1 - z0) / 2
+    DIM wl AS DOUBLE = x1 - x0
+    DIM ang AS DOUBLE = DEGREES(ATAN(ROOF_SLOPE))
+    DIM run AS DOUBLE = SQR(1 + ROOF_SLOPE * ROOF_SLOPE)
+    DIM sl AS DOUBLE = hd * run
+    DIM sun_z AS DOUBLE = atmos{"sun_dir"}[2]
+    DIM sun_side AS INTEGER = IIF(sun_z < 0, 0, 1)
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        ' the slope's frame: u along the eave, v up the slope, front down
+        DIM ox AS DOUBLE = IIF(side = 0, x0, x1)
+        DIM oz AS DOUBLE = IIF(side = 0, z0, z1)
+        DIM yaw AS DOUBLE = IIF(side = 0, 0, 180)
+        DIM holes AS ARRAY = []
+        DIM n_win AS INTEGER = IIF(side = sun_side, 3, 2)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO n_win - 1
+            DIM wu AS DOUBLE = wl * (k + 1) / (n_win + 1) + IIF(side = sun_side, 0, 0.6)
+            DIM wv AS DOUBLE = IIF(side = sun_side, 0.36, 0.42) * sl
+            holes = APPEND(holes, [[wu - 0.7, wv - 0.85, wu + 0.7, wv + 0.85]])
+        NEXT k
+        Xf(ox, KNEE_H, oz, yaw, 90 - ang, 0, 1)
+        Boards(0, 0, wl, sl, 0.6, 60, 0, holes, [40, 30, 22], 0, 99, 0, 5, 0, FALSE, -0.012)
+        Boards(0, 0, wl, sl, 0.6, 60, 0, holes, [70, 52, 40], 0, 99, 0, 5, 0, TRUE, -0.05)
+        Xf(ox, KNEE_H, oz, yaw, 90 - ang, 0, 1)
+        Boards(0, 0, wl, sl, 0.28, 1.6, 2.4, holes, Shade(wood, 0.92), 0.14, 99, 0, 51 + side, 0.007, FALSE, 0)
+        ' rafters every 1.2 m, purlins at a third and two thirds
+        DIM nr AS INTEGER = INT(wl / 1.2)
+        FOR k = 0 TO nr
+            DIM ru AS DOUBLE = 0.1 + k * (wl - 0.2) / nr
+            DIM near_win AS BOOLEAN = FALSE
+            DIM hh AS VARIANT
+            FOR EACH hh IN holes
+                IF ru > hh[0] - 0.06 ANDALSO ru < hh[2] + 0.06 THEN near_win = TRUE
+            NEXT hh
+            IF NOT near_win THEN Box(ru, sl / 2, 0.09, 0.1, sl, 0.18, Shade(wood, 0.78))
+        NEXT k
+        Box(wl / 2, sl * 0.62, 0.27, wl, 0.16, 0.18, Shade(wood, 0.7))
+        Box(wl / 2, sl * 0.12, 0.27, wl, 0.16, 0.18, Shade(wood, 0.7))
+        ' the windows: a frame, the jambs through the roof, the panes
+        DIM hw AS VARIANT
+        FOR EACH hw IN holes
+            DIM cu AS DOUBLE = (hw[0] + hw[2]) / 2
+            DIM cv AS DOUBLE = (hw[1] + hw[3]) / 2
+            Box(cu, hw[1] - 0.05, 0.06, 1.6, 0.1, 0.12, [226, 220, 206])
+            Box(cu, hw[3] + 0.05, 0.06, 1.6, 0.1, 0.12, [226, 220, 206])
+            Box(hw[0] - 0.05, cv, 0.06, 0.1, 1.9, 0.12, [226, 220, 206])
+            Box(hw[2] + 0.05, cv, 0.06, 0.1, 1.9, 0.12, [226, 220, 206])
+            Box(cu, cv, -0.1, 0.05, 1.7, 0.04, [210, 206, 196])
+            ' the corners of the opening in the world, in order round it
+            DIM corners AS ARRAY = []
+            DIM cc AS VARIANT
+            FOR EACH cc IN [[hw[0], hw[1]], [hw[2], hw[1]], [hw[2], hw[3]], [hw[0], hw[3]]]
+                corners = APPEND(corners, SlopePoint(ox, oz, side, ang, cc[0], cc[1]))
+            NEXT cc
+            room{"windows"} = APPEND(room{"windows"}, [{"corners": corners, "sun": side = sun_side}])
+        NEXT hw
+    NEXT side
+    Xf(0, 0, 0, 0, 0, 0, 1)
+    DIM ridge AS DOUBLE = KNEE_H + hd * ROOF_SLOPE
+    Box((x0 + x1) / 2, ridge - 0.16, zc, wl, 0.3, 0.22, Shade(wood, 0.66))
+    ' tie beams across, each with a king post to the ridge, every 3.6 m
+    DIM tie_y AS DOUBLE = 6.2
+    DIM span AS DOUBLE = 2 * (hd - (tie_y - KNEE_H) / ROOF_SLOPE)
+    DIM nt AS INTEGER = INT(wl / 3.6)
+    DIM k2 AS INTEGER = 0
+    FOR k2 = 1 TO nt - 1
+        DIM tx AS DOUBLE = x0 + k2 * wl / nt
+        Box(tx, tie_y, zc, 0.18, 0.26, span + 0.4, Shade(wood, 0.74))
+        Box(tx, (tie_y + ridge) / 2, zc, 0.16, ridge - tie_y, 0.16, Shade(wood, 0.7))
+        IF k2 MOD 2 = 1 THEN
+            DIM lamp AS ARRAY = [tx, tie_y - 1.5, zc + IIF(k2 MOD 4 = 1, -1.2, 1.2)]
+            Rod(lamp[0], tie_y - 0.13, lamp[2], lamp[0], lamp[1] + 0.12, lamp[2], 0.012, [40, 36, 32], 5)
+            Tube([lamp[0], lamp[1] + 0.2, lamp[2], lamp[0], lamp[1] + 0.12, lamp[2], lamp[0], lamp[1] + 0.06, lamp[2]], [0.035, 0.04, 0.035], [70, 62, 54], 8, 1, [0, 0, 1], FALSE)
+            room{"lamps"} = APPEND(room{"lamps"}, [lamp])
+        ENDIF
+    NEXT k2
+ENDSUB
+
+' The world point at u, v on a slope of the attic roof (side 0 at z0, 1 at z1).
+FUNC SlopePoint(ox AS DOUBLE, oz AS DOUBLE, side AS INTEGER, ang AS DOUBLE, u AS DOUBLE, v AS DOUBLE) AS ARRAY
+    DIM y AS DOUBLE = KNEE_H + v * SIN(RADIANS(ang))
+    DIM along AS DOUBLE = v * COS(RADIANS(ang))
+    IF side = 0 THEN RETURN [ox + u, y, oz + along]
+    RETURN [ox - u, y, oz - along]
+ENDFUNC
+
+' The flat roof of the garage: sheet ribs across steel beams, skylights in
+' a row down the middle, enamel lamps hung from the beams.
+SUB GarageRoof(t AS MAP, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE)
+    DIM zc AS DOUBLE = (z0 + z1) / 2
+    DIM wl AS DOUBLE = x1 - x0
+    DIM dd AS DOUBLE = z1 - z0
+    DIM holes AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        DIM su AS DOUBLE = wl * (k + 0.5) / 4
+        holes = APPEND(holes, [[su - 1.2, dd / 2 - 1.3, su + 1.2, dd / 2 + 1.3]])
+    NEXT k
+    ' the ceiling plane: u along x, v along z, front down
+    Xf(x0, CEILING_H, z0, 0, 90, 0, 1)
+    Boards(0, 0, wl, dd, 0.6, 80, 0, holes, [58, 60, 64], 0, 99, 0, 7, 0, FALSE, 0)
+    Boards(0, 0, wl, dd, 0.6, 80, 0, holes, [90, 92, 96], 0, 99, 0, 7, 0, TRUE, -0.02)
+    Boards(0, 0, wl, dd, 0.4, 90, 0, holes, [112, 116, 122], 0.07, 99, 0, 61, 0.03, FALSE, 0.01)
+    Xf(0, 0, 0, 0, 0, 0, 1)
+    DIM steel AS ARRAY = [58, 92, 140]
+    DIM nb AS INTEGER = INT(wl / 5)
+    FOR k = 1 TO nb - 1
+        DIM bx AS DOUBLE = x0 + k * wl / nb
+        Box(bx, CEILING_H - 0.04, zc, 0.3, 0.05, dd, steel)
+        Box(bx, CEILING_H - 0.3, zc, 0.04, 0.48, dd, Shade(steel, 0.85))
+        Box(bx, CEILING_H - 0.56, zc, 0.3, 0.05, dd, steel)
+        IF k MOD 2 = 0 THEN
+            DIM f AS INTEGER = 0
+            FOR f = 0 TO 1
+                DIM lamp AS ARRAY = [bx, CEILING_H - 1.3, zc + IIF(f = 0, -dd / 4, dd / 4)]
+                Rod(lamp[0], CEILING_H - 0.58, lamp[2], lamp[0], lamp[1] + 0.2, lamp[2], 0.01, [36, 36, 40], 5)
+                Tube([lamp[0], lamp[1] + 0.26, lamp[2], lamp[0], lamp[1] + 0.2, lamp[2], lamp[0], lamp[1] + 0.02, lamp[2], lamp[0], lamp[1] - 0.04, lamp[2]], [0.05, 0.09, 0.3, 0.34], [44, 92, 76], 16, 1, [0, 0, 1], FALSE)
+                room{"lamps"} = APPEND(room{"lamps"}, [lamp])
+            NEXT f
+        ENDIF
+    NEXT k
+    ' purlins along x
+    FOR k = 0 TO 3
+        Box((x0 + x1) / 2, CEILING_H - 0.1, z0 + dd * (k + 0.5) / 4 + IIF(k < 2, -0.6, 0.6), wl, 0.14, 0.1, Shade(steel, 0.7))
+    NEXT k
+    DIM h AS VARIANT
+    FOR EACH h IN holes
+        DIM corners AS ARRAY = [x0 + h[0], CEILING_H, z0 + h[1], x0 + h[2], CEILING_H, z0 + h[1], x0 + h[2], CEILING_H, z0 + h[3], x0 + h[0], CEILING_H, z0 + h[3]]
+        Box(x0 + (h[0] + h[2]) / 2, CEILING_H - 0.06, z0 + h[1], h[2] - h[0] + 0.12, 0.12, 0.08, [200, 204, 208])
+        Box(x0 + (h[0] + h[2]) / 2, CEILING_H - 0.06, z0 + h[3], h[2] - h[0] + 0.12, 0.12, 0.08, [200, 204, 208])
+        room{"windows"} = APPEND(room{"windows"}, [{"corners": corners, "sun": TRUE}])
+    NEXT h
+ENDSUB
+
+' What is kept along the walls, in the strip between the build area and
+' the walls, never in front of the door or a depot.
+SUB Clutter(t AS MAP, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, bx0 AS DOUBLE, bz0 AS DOUBLE, bx1 AS DOUBLE, bz1 AS DOUBLE, attic AS BOOLEAN, door AS ARRAY)
+    DIM w AS INTEGER = 0
+    FOR w = 0 TO 3
+        DIM fr AS ARRAY = WallFrame(w, x0, z0, x1, z1)
+        DIM u AS DOUBLE = 1.2 + 2 * HASH01(w, 71)
+        DIM n AS INTEGER = 0
+        DO WHILE u < fr[3] - 1.4
+            DIM pick AS DOUBLE = HASH01(w * 41 + n, 72)
+            DIM size AS DOUBLE = 0.9 + 0.9 * HASH01(w * 41 + n, 73)
+            DIM a AS DOUBLE = RADIANS(fr[2])
+            ' the place on the floor ROOM_PAD / 2 in front of the wall
+            DIM wx AS DOUBLE = fr[0] + COS(a) * (u + size / 2) + SIN(a) * ROOM_PAD * 0.5
+            DIM wz AS DOUBLE = fr[1] - SIN(a) * (u + size / 2) + COS(a) * ROOM_PAD * 0.5
+            DIM free AS BOOLEAN = NOT NearDepot(t, wx, wz, 1.2)
+            IF w = door[0] ANDALSO ABS(u + size / 2 - door[1]) < size / 2 + 1.6 THEN free = FALSE
+            IF free ANDALSO pick < 0.72 THEN
+                IF attic THEN
+                    AtticThing(wx, wz, fr[2], size, w * 41 + n)
+                ELSE
+                    GarageThing(wx, wz, fr[2], size, w * 41 + n)
+                ENDIF
+            ENDIF
+            u = u + size + 0.3 + 1.6 * HASH01(w * 41 + n, 74)
+            n = n + 1
+        LOOP
+    NEXT w
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' One thing of an attic at x, z, its back to a wall of that yaw: a trunk,
+' a stack of boxes, old suitcases, a rolled carpet or a framed picture.
+SUB AtticThing(x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE, size AS DOUBLE, salt AS INTEGER)
+    DIM kind AS INTEGER = INT(HASH01(salt, 81) * 5)
+    DIM turn AS DOUBLE = yaw + (HASH01(salt, 82) - 0.5) * 14
+    Xf(x, 0, z, turn, 0, 0, 1)
+    IF kind = 0 THEN
+        DIM tint AS ARRAY = Mix([92, 58, 40], [60, 70, 92], HASH01(salt, 83))
+        Soft(0, 0.28, 0, size, 0.56, 0.6, 0.05, tint)
+        Box(0, 0.58, 0, size + 0.02, 0.06, 0.62, Shade(tint, 0.8))
+        Box(-size / 3, 0.3, 0, 0.06, 0.58, 0.62, [168, 140, 80])
+        Box(size / 3, 0.3, 0, 0.06, 0.58, 0.62, [168, 140, 80])
+        Box(0, 0.42, 0.31, 0.1, 0.12, 0.02, [200, 170, 90])
+    ELSEIF kind = 1 THEN
+        DIM layers AS INTEGER = 1 + INT(HASH01(salt, 84) * 3)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO layers - 1
+            DIM bs AS DOUBLE = 0.62 - k * 0.07
+            Xf(x, k * 0.5, z, turn + (HASH01(salt * 7 + k, 85) - 0.5) * 20, 0, 0, 1)
+            Block(0, 0, 0, bs, 0.5, bs * 0.9, Shade([176, 136, 92], 0.88 + 0.16 * HASH01(salt + k, 86)))
+            Box(0, 0.5, 0, 0.08, 0.004, bs * 0.9 + 0.004, [196, 180, 150])
+        NEXT k
+    ELSEIF kind = 2 THEN
+        Soft(0, 0.12, 0, 0.8, 0.24, 0.5, 0.05, [120, 78, 52])
+        Soft(0.05, 0.36, 0, 0.66, 0.22, 0.44, 0.05, [70, 96, 84])
+        Rod(-0.1, 0.48, 0, 0.18, 0.48, 0, 0.02, [40, 32, 26], 6)
+    ELSEIF kind = 3 THEN
+        Rod(-size / 2, 0.16, 0, size / 2, 0.16, 0, 0.16, [150, 60, 54], 12)
+        Rod(-size / 2 - 0.01, 0.16, 0, -size / 2 + 0.03, 0.16, 0, 0.12, [196, 170, 120], 12)
+    ELSE
+        Xf(x, 0, z, turn, -12, 0, 1)
+        Box(0, 0.5, -0.05, size * 0.8, 1.0, 0.06, [130, 96, 50])
+        Box(0, 0.5, -0.01, size * 0.8 - 0.14, 0.86, 0.02, Mix([90, 110, 130], [180, 150, 110], HASH01(salt, 87)))
+    ENDIF
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' One thing of a garage: a stack of tyres, a shelf with boxes, a drum, a
+' workbench or a tool chest.
+SUB GarageThing(x AS DOUBLE, z AS DOUBLE, yaw AS DOUBLE, size AS DOUBLE, salt AS INTEGER)
+    DIM kind AS INTEGER = INT(HASH01(salt, 91) * 5)
+    Xf(x, 0, z, yaw, 0, 0, 1)
+    IF kind = 0 THEN
+        DIM n AS INTEGER = 2 + INT(HASH01(salt, 92) * 4)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO n - 1
+            Tube([0, k * 0.22, 0, 0, k * 0.22 + 0.21, 0], [0.32, 0.32], [34, 34, 38], 14, 1, [0, 0, 1], FALSE)
+            Tube([0, k * 0.22 + 0.211, 0, 0, k * 0.22 + 0.212, 0], [0.32, 0.17], [50, 50, 56], 14, 1, [0, 0, 1], FALSE)
+        NEXT k
+    ELSEIF kind = 1 THEN
+        DIM sw AS DOUBLE = MAX([size, 1.2])
+        DIM s AS INTEGER = 0
+        FOR s = 0 TO 3
+            Box(0, 0.1 + s * 0.6, 0, sw, 0.04, 0.5, [70, 110, 160])
+            IF s < 3 THEN
+                DIM b AS INTEGER = 0
+                FOR b = 0 TO 2
+                    IF HASH01(salt * 11 + s * 3 + b, 93) < 0.7 THEN Block(-sw / 2 + (b + 0.5) * sw / 3, 0.12 + s * 0.6, 0, sw / 3 - 0.08, 0.3 + 0.15 * HASH01(salt + s + b, 94), 0.4, Mix([186, 146, 96], [200, 60, 50], IIF(HASH01(salt + b, 95) < 0.2, 0.7, 0)))
+                NEXT b
+            ENDIF
+        NEXT s
+        Post(-sw / 2, 0, -0.22, 0.03, 2.0, [70, 110, 160], 6)
+        Post(sw / 2, 0, -0.22, 0.03, 2.0, [70, 110, 160], 6)
+        Post(-sw / 2, 0, 0.22, 0.03, 2.0, [70, 110, 160], 6)
+        Post(sw / 2, 0, 0.22, 0.03, 2.0, [70, 110, 160], 6)
+    ELSEIF kind = 2 THEN
+        Xf(0, 0, 0, 0, 0, 0, 1)
+        Barrel(x, z, IIF(HASH01(salt, 96) < 0.5, [40, 110, 180], [200, 60, 50]))
+    ELSEIF kind = 3 THEN
+        Block(0, 0.86, 0, MAX([size, 1.4]), 0.08, 0.66, [150, 110, 70])
+        Block(-MAX([size, 1.4]) / 2 + 0.1, 0, 0, 0.08, 0.86, 0.6, [80, 84, 90])
+        Block(MAX([size, 1.4]) / 2 - 0.1, 0, 0, 0.08, 0.86, 0.6, [80, 84, 90])
+        Box(0, 1.5, -0.3, MAX([size, 1.4]), 1.0, 0.04, [120, 130, 120])
+        Rod(-0.3, 1.2, -0.26, -0.3, 1.7, -0.26, 0.015, [180, 180, 186], 6)
+        Rod(0.1, 1.25, -0.26, 0.1, 1.75, -0.26, 0.02, [200, 60, 50], 6)
+    ELSE
+        Soft(0, 0.55, 0, 0.9, 1.1, 0.5, 0.03, [190, 40, 36])
+        DIM dr AS INTEGER = 0
+        FOR dr = 0 TO 4
+            Box(0, 0.2 + dr * 0.2, 0.255, 0.8, 0.012, 0.01, [60, 20, 20])
+        NEXT dr
+    ENDIF
+    Xf(0, 0, 0, 0, 0, 0, 1)
+ENDSUB
+
+' The room the yard built last; empty for a task outdoors.
+EXPORT FUNC ROOM_INFO() AS MAP
+    RETURN room
+ENDFUNC
+
 ' Everything that stands still around the field, in one array set, with
 ' the places of its lamps ("glows") and the depots' canopy posts, drawn
 ' apart, as rows [x, y0, z, height] ("posts"). bo, bs: corner and size of
@@ -1242,21 +1791,26 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
     DIM fx1 AS DOUBLE = fx0 + fld{"cells"}[0] * fld{"cell_size"}
     DIM fz1 AS DOUBLE = fz0 + fld{"cells"}[1] * fld{"cell_size"}
     FieldFloor(FLOOR_KIND$(), fx0, fz0, fx1, fz1, pal{"floor"})
-    FOR k = 0 TO INT(x1 - x0) - 1
-        FOR j = 0 TO INT(z1 - z0) - 1
-            DIM ax AS DOUBLE = x0 + k + 0.018
-            DIM bx AS DOUBLE = x0 + k + 0.982
-            DIM az AS DOUBLE = z0 + j + 0.018
-            DIM bz AS DOUBLE = z0 + j + 0.982
-            DIM tone AS ARRAY = Shade(pal{"concrete"}, 0.93 + 0.07 * HASH01(k * 31 + j, 9) + IIF((k + j) MOD 7 = 0, -0.04, 0))
-            IF ax < fx0 ORELSE bx > fx1 ORELSE az < fz0 ORELSE bz > fz1 THEN Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
-        NEXT j
-    NEXT k
-    ' a kerb around the pad
-    Box((x0 + x1) / 2, 0.0, z0 - 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
-    Box((x0 + x1) / 2, 0.0, z1 + 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
-    Box(x0 - 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
-    Box(x1 + 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
+    DIM indoor AS BOOLEAN = setting$ = "indoor"
+    IF indoor THEN
+        RoomFloor(x0, z0, x1, z1, fx0, fz0, fx1, fz1)
+    ELSE
+        FOR k = 0 TO INT(x1 - x0) - 1
+            FOR j = 0 TO INT(z1 - z0) - 1
+                DIM ax AS DOUBLE = x0 + k + 0.018
+                DIM bx AS DOUBLE = x0 + k + 0.982
+                DIM az AS DOUBLE = z0 + j + 0.018
+                DIM bz AS DOUBLE = z0 + j + 0.982
+                DIM tone AS ARRAY = Shade(pal{"concrete"}, 0.93 + 0.07 * HASH01(k * 31 + j, 9) + IIF((k + j) MOD 7 = 0, -0.04, 0))
+                IF ax < fx0 ORELSE bx > fx1 ORELSE az < fz0 ORELSE bz > fz1 THEN Face(ax, 0.001, bz, bx, 0.001, bz, bx, 0.001, az, ax, 0.001, az, tone)
+            NEXT j
+        NEXT k
+        ' a kerb around the pad
+        Box((x0 + x1) / 2, 0.0, z0 - 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
+        Box((x0 + x1) / 2, 0.0, z1 + 0.6, x1 - x0 + 1.4, 0.12, 0.2, [190, 190, 186])
+        Box(x0 - 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
+        Box(x1 + 0.6, 0.0, (z0 + z1) / 2, 0.2, 0.12, z1 - z0 + 1.4, [190, 190, 186])
+    ENDIF
 
     ' the depots of the task
     DIM look AS MAP = {}
@@ -1267,6 +1821,15 @@ EXPORT FUNC YARD(t AS MAP, bo AS ARRAY, bs AS ARRAY) AS MAP
         DIM d AS MAP = t{"depots"}[k]
         Depot(d, UCASE$(signs{d{"id"}} ?? (d{"name"} ?? d{"id"})))
     NEXT k
+
+    IF indoor THEN
+        Room(t, x0, z0, x1, z1)
+        DIM mi AS MAP = Finish()
+        mi{"glows"} = yard_glows
+        mi{"posts"} = yard_posts
+        mi{"room"} = room
+        RETURN mi
+    ENDIF
 
     ' a fence around the pad, open in front of every depot
     DIM fx0 AS DOUBLE = x0 - 1.6
