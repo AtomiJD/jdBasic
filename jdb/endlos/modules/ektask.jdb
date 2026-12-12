@@ -17,10 +17,12 @@
 '
 ' LOAD fills every optional value, so no caller tests for a missing key:
 ' description "" - parts, upgrades, prebuilt [] - rule "" - rule_params.rate
-' 0.05 and cap -1 - goals.stars [] (no rating) - refund 0.5 - build.margin 6
-' - economy.tier_bonus 1.5 - economy.start_money 0 - field.origin the corner
-' that centres the field - field.max_height 0.6 - field.finds 6 - tool.reach
-' 3 - materials[k].units 1 - depots[k].stock -1 (unlimited) -
+' 0.05 and cap -1 - goals.stars [] (no rating) and length "medium" -
+' refund 0.5 - build.margin 6 - economy.tier_bonus 1.5 - economy.start_money
+' 0 - field.origin the corner that centres the field - field.max_height 0.6
+' - field.finds 6 - tool.reach 3 - materials[k].units 1 - a compacted
+' material's mass ratio x its input's (kg per unit; no mass stays absent) -
+' depots[k].stock -1 (unlimited) -
 ' upgrades[k].requires "" and sets {} - parts[k].unlock "" -
 ' look {} with preset "clear" and floor_kind "tiles" (hills stays absent) -
 ' sound.volume 0.8, music TRUE, wind 0.2, birds 0.2, tools {} - spawn, see
@@ -43,6 +45,7 @@ DIM RULES AS ARRAY = ["", "hidden", "regrow"]
 DIM TOOL_FAMILIES AS ARRAY = ["brush", "broom", "shovel"]
 DIM LOOK_PRESETS AS ARRAY = ["clear", "golden", "overcast", "winter"]
 DIM FLOOR_KINDS AS ARRAY = ["tiles", "planks", "carpet"]
+DIM LENGTHS AS ARRAY = ["short", "medium", "long"]
 DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
 DIM PART_PATHS AS ARRAY = ["price", "radius", "rate", "speed", "capacity", "bonus"]
 DIM SHARE_EPS AS DOUBLE = 0.000000001
@@ -55,7 +58,7 @@ DIM schema_ready AS BOOLEAN = FALSE
 
 FUNC TaskSchema() AS MAP
     IF schema_ready THEN RETURN task_schema
-    DIM material AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "value": "number", "color": "number[]!", "share": "number!", "units": "number", "tier": "integer", "derived": "boolean"}}
+    DIM material AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "value": "number", "color": "number[]!", "share": "number!", "units": "number", "mass": "number", "tier": "integer", "derived": "boolean"}}
     DIM depot AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "position": "number[]!", "size": "number[]!", "stock": "number"}}
     ' SCHEMA reads a plain field map that holds a key "kind" as a built schema,
     ' so the part fields go through SCHEMA.NEW first.
@@ -77,7 +80,7 @@ FUNC TaskSchema() AS MAP
         "prebuilt": {"type": "array", "items": prebuilt}, _
         "rule": "string", _
         "rule_params": {"type": "map", "fields": {"rate": "number", "cap": "number"}}, _
-        "goals": {"type": "map", "fields": {"stars": "number[]"}}, _
+        "goals": {"type": "map", "fields": {"stars": "number[]", "length": {"type": "string", "enum": LENGTHS}}}, _
         "build": {"type": "map", "fields": {"margin": "number"}}, _
         "economy": {"type": "map", "fields": {"tier_bonus": "number", "start_money": "number"}}, _
         "look": "map", _
@@ -228,6 +231,7 @@ FUNC CheckMaterials$(t AS MAP) AS STRING
         IF MIN(c) < 0 ORELSE MAX(c) > 255 THEN RETURN At$("materials", k, "color") + ": must be three numbers 0..255"
         IF m{"share"} < 0 ORELSE m{"share"} > 1 THEN RETURN At$("materials", k, "share") + ": must be between 0 and 1"
         IF (m{"units"} ?? 1) <= 0 THEN RETURN At$("materials", k, "units") + ": must be > 0"
+        IF MAP.EXISTS(m, "mass") ANDALSO m{"mass"} <= 0 THEN RETURN At$("materials", k, "mass") + ": must be > 0 (kg per unit)"
         total = total + m{"share"}
     NEXT k
     IF ABS(total - 1) > SHARE_EPS THEN RETURN "materials: shares must sum to 1, got " + Fmt$(total)
@@ -500,6 +504,7 @@ EXPORT FUNC DERIVE_VALUES(t AS MAP) AS MAP
                 IF done[i] = 1 THEN
                     m{"tier"} = ms[i]{"tier"} + 1
                     IF m{"derived"} THEN m{"value"} = ms[i]{"value"} * cs[c]{"ratio"} * (cs[c]{"bonus"} ?? bonus)
+                    IF NOT MAP.EXISTS(m, "mass") ANDALSO MAP.EXISTS(ms[i], "mass") THEN m{"mass"} = ms[i]{"mass"} * cs[c]{"ratio"}
                     done[k] = 1
                 ENDIF
             ENDIF
@@ -713,6 +718,7 @@ EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
     IF NOT MAP.EXISTS(out{"rule_params"}, "cap") THEN out{"rule_params"}{"cap"} = -1
     IF NOT MAP.EXISTS(out, "goals") THEN out{"goals"} = {}
     IF NOT MAP.EXISTS(out{"goals"}, "stars") THEN out{"goals"}{"stars"} = []
+    IF NOT MAP.EXISTS(out{"goals"}, "length") THEN out{"goals"}{"length"} = "medium"
     IF NOT MAP.EXISTS(out, "refund") THEN out{"refund"} = 0.5
     IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
     IF NOT MAP.EXISTS(out{"look"}, "preset") THEN out{"look"}{"preset"} = "clear"

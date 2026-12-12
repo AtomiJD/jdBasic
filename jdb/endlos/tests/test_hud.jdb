@@ -249,6 +249,12 @@ TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "nothing earned, nothing per minut
 ' -------------------------------------------------------------------------
 TESTKIT.SUITE("units a player reads")
 DIM tm AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+DIM tm_mats AS ARRAY = tm{"materials"}
+DIM tm_mat AS MAP
+FOR i = 0 TO LEN(tm_mats) - 1
+    tm_mat = tm_mats[i]
+    IF MAP.EXISTS(tm_mat, "mass") THEN MAP.DELETE(tm_mat, "mass")
+NEXT i
 EKHUD.INIT(eye, tm, 16 / 9, 55)
 TESTKIT.EQ(EKHUD.QUANTITY$(0, 1233), "1.233 Einh.", "dust without a mass: field units")
 TESTKIT.EQ(EKHUD.QUANTITY$(2, 6), "6", "a bale is a piece and counted")

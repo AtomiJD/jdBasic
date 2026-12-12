@@ -7,19 +7,20 @@
       "descriptions": ["Sägespäne und Metallschrott bedecken den Boden. Das Auto soll heute Abend wieder hinein.", "Die Werkstatt war jahrelang voll. Jetzt wird Platz für eine neue Werkbank geschaffen.", "Aus Spänen werden Briketts, aus Schrott wird Geld. Fang klein an."]
     }
   },
-  "distributions": ["noise", "patches"],
+  "distributions": ["patches", "rings"],
   "presets": ["clear", "overcast"],
-  "floor_kinds": ["tiles"],
+  "setting": "indoor",
+  "floors": [{"kind": "tiles"}, {"kind": "tiles", "color": [[92, 96, 100], [110, 114, 118]]}],
   "rules": ["", "hidden", "regrow"],
   "raw": [
-    {"role": "main", "id": "sawdust", "name": "Sägespäne", "color": [[200, 170, 120], [226, 196, 146]],
+    {"role": "main", "id": "sawdust", "name": "Sägespäne", "color": [[200, 170, 120], [226, 196, 146]], "mass": 0.08,
      "tier1": {"id": "pellet-bag", "name": "Pelletsack", "color": [[170, 140, 96], [196, 166, 120]]},
      "tier2": {"id": "briquette", "name": "Brikett", "color": [[110, 86, 60], [136, 110, 80]]}},
-    {"role": "main", "id": "oil-grit", "name": "Ölbinder", "color": [[120, 110, 96], [150, 140, 124]],
+    {"role": "main", "id": "oil-grit", "name": "Ölbinder", "color": [[96, 78, 58], [120, 98, 74]], "mass": 0.4,
      "tier1": {"id": "grit-bag", "name": "Bindersack", "color": [[100, 92, 80], [126, 118, 104]]},
      "tier2": {"id": "grit-pallet", "name": "Binderpalette", "color": [[90, 84, 72], [116, 108, 96]]}},
-    {"role": "minor", "id": "scrap", "name": "Metallschrott", "color": [[120, 124, 130], [160, 164, 170]]},
-    {"role": "minor", "id": "screws", "name": "Schrauben", "color": [[150, 150, 156], [186, 186, 190]]}
+    {"role": "minor", "id": "scrap", "name": "Metallschrott", "color": [[120, 124, 130], [160, 164, 170]], "mass": 0.8},
+    {"role": "minor", "id": "screws", "name": "Schrauben", "color": [[150, 150, 156], [186, 186, 190]], "mass": 0.5}
   ],
   "tools": [
     [{"name": "Handfeger", "family": "brush"}, {"name": "Kehrblech", "family": "brush"}],

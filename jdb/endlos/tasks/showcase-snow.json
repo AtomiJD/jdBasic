@@ -4,8 +4,8 @@
   "mode": "clear",
   "field": {"cells": [160, 160], "cell_size": 0.25, "total": 400000, "distribution": "patches", "seed": 21, "max_height": 0.9, "finds": 8},
   "materials": [
-    {"id": "powder-snow", "name": "Pulverschnee",  "value": 0.01, "color": [236, 240, 246], "share": 0.85},
-    {"id": "road-grit",   "name": "Streusplitt",   "value": 0.03, "color": [128, 118, 104], "share": 0.15},
+    {"id": "powder-snow", "name": "Pulverschnee",  "value": 0.01, "color": [236, 240, 246], "share": 0.85, "mass": 0.05},
+    {"id": "road-grit",   "name": "Streusplitt",   "value": 0.03, "color": [128, 118, 104], "share": 0.15, "mass": 0.6},
     {"id": "snowball",    "name": "Schneeball",    "value": 0.75, "color": [222, 230, 240], "share": 0, "units": 50},
     {"id": "ice-block",   "name": "Eisblock",                     "color": [170, 210, 236], "share": 0, "units": 400}
   ],
@@ -33,7 +33,7 @@
   ],
   "rule": "hidden",
   "build": {"margin": 6},
-  "goals": {"stars": [63, 95]},
-  "look": {"preset": "winter", "floor_kind": "tiles", "ground": [214, 220, 228], "sky": [168, 182, 200], "fog": [220, 226, 234]},
+  "goals": {"stars": [63, 95], "length": "long"},
+  "look": {"preset": "winter", "floor_kind": "tiles", "floor": [70, 76, 86], "ground": [214, 220, 228], "sky": [168, 182, 200], "fog": [220, 226, 234]},
   "sound": {"wind": 0.5, "birds": 0, "tools": {"Handfeger": "brush", "Schneeschieber": "shovel", "Schneefräse": "shovel"}}
 }

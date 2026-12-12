@@ -1,0 +1,152 @@
+' test_height.jdb - EKFIELD.HEIGHT_AT and HEIGHTS_RECT give the surface the
+' view draws: the vertex heights of EKVIEW.SURFACE_Y on the grid of
+' EKVIEW.SURFACE_GRID, interpolated inside the mesh's own triangles, never
+' below the floor. 200 random points each on check-a and on the generated
+' yard after some work, and on check-b after some dirt is placed, to 1e-9.
+'
+'   cd jdb/endlos && jdBasic tests/test_height.jdb
+IMPORT TESTKIT, EKTASK, EKFIELD, EKVIEW
+
+DIM POINTS AS INTEGER = 200
+
+FUNC LoadTask(path$ AS STRING) AS MAP
+    DIM r AS MAP = EKTASK.LOAD(path$)
+    IF NOT r{"ok"} THEN THROW path$ + ": " + r{"error"}
+    RETURN r{"task"}
+ENDFUNC
+
+' The surface of the view's mesh at x, z: the grid from EKVIEW.SURFACE_GRID
+' with the heights of EKVIEW.SURFACE_Y, the triangle of the quad that holds
+' the point found by barycentric weights.
+FUNC ViewSurface(g AS MAP, x AS DOUBLE, z AS DOUBLE, nx AS INTEGER, nz AS INTEGER) AS DOUBLE
+    DIM p AS ARRAY = g{"p"}
+    DIM idx AS ARRAY = g{"i"}
+    DIM d AS INTEGER = nz + 2
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO nx
+        IF p[(k * d) * 3] <= x THEN a = k
+    NEXT k
+    FOR k = 0 TO nz
+        IF p[k * 3 + 2] <= z THEN b = k
+    NEXT k
+    DIM quad AS INTEGER = a * (nz + 1) + b
+    DIM tri AS INTEGER = 0
+    DIM v0 AS INTEGER = 0
+    DIM v1 AS INTEGER = 0
+    DIM v2 AS INTEGER = 0
+    DIM w0 AS DOUBLE = 0
+    DIM w1 AS DOUBLE = 0
+    DIM w2 AS DOUBLE = 0
+    DIM den AS DOUBLE = 0
+    FOR tri = 0 TO 1
+        v0 = idx[quad * 6 + tri * 3]
+        v1 = idx[quad * 6 + tri * 3 + 1]
+        v2 = idx[quad * 6 + tri * 3 + 2]
+        den = (p[v1 * 3 + 2] - p[v2 * 3 + 2]) * (p[v0 * 3] - p[v2 * 3]) + (p[v2 * 3] - p[v1 * 3]) * (p[v0 * 3 + 2] - p[v2 * 3 + 2])
+        w0 = ((p[v1 * 3 + 2] - p[v2 * 3 + 2]) * (x - p[v2 * 3]) + (p[v2 * 3] - p[v1 * 3]) * (z - p[v2 * 3 + 2])) / den
+        w1 = ((p[v2 * 3 + 2] - p[v0 * 3 + 2]) * (x - p[v2 * 3]) + (p[v0 * 3] - p[v2 * 3]) * (z - p[v2 * 3 + 2])) / den
+        w2 = 1 - w0 - w1
+        IF w0 >= -0.000000001 ANDALSO w1 >= -0.000000001 ANDALSO w2 >= -0.000000001 THEN RETURN MAX([w0 * p[v0 * 3 + 1] + w1 * p[v1 * 3 + 1] + w2 * p[v2 * 3 + 1], 0.0])
+    NEXT tri
+    THROW "no triangle holds " + STR$(x) + ", " + STR$(z)
+ENDFUNC
+
+' Compares HEIGHT_AT with the view's surface at POINTS random points and
+' HEIGHTS_RECT with SURFACE_Y over a window; returns the largest differences.
+FUNC Compare(seed AS INTEGER) AS ARRAY
+    DIM dims AS ARRAY = EKFIELD.DIMS()
+    DIM nx AS INTEGER = dims[0]
+    DIM nz AS INTEGER = dims[1]
+    DIM snap AS MAP = EKFIELD.SNAPSHOT()
+    DIM scale AS DOUBLE = snap{"max_height"} / MAX([snap{"full"}, 0.000001])
+    DIM g AS MAP = EKVIEW.SURFACE_GRID(nx, nz, dims[2], dims[3], dims[4])
+    DIM p AS ARRAY = g{"p"}
+    DIM ys AS ARRAY = EKVIEW.SURFACE_Y(FLATTEN(EKFIELD.AMOUNT()) * scale)
+    p[g{"yslot"}] = ys[g{"cells"}]
+    g{"p"} = p
+    DIM rng AS INTEGER = RNG.NEW(seed)
+    DIM worst AS DOUBLE = 0
+    DIM floor_n AS INTEGER = 0
+    DIM h_here AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM x AS DOUBLE = 0
+    DIM z AS DOUBLE = 0
+    FOR k = 1 TO POINTS
+        x = dims[3] + RNG.NEXT(rng) * nx * dims[2]
+        z = dims[4] + RNG.NEXT(rng) * nz * dims[2]
+        h_here = EKFIELD.HEIGHT_AT(x, z)
+        IF h_here = 0 THEN floor_n = floor_n + 1
+        worst = MAX([worst, ABS(h_here - ViewSurface(g, x, z, nx, nz))])
+    NEXT k
+    DIM win AS ARRAY = EKFIELD.HEIGHTS_RECT(3, 5, 20, 17)
+    DIM ref AS ARRAY = EKVIEW.SURFACE_Y(FLATTEN(EKFIELD.AMOUNT_RECT(3, 5, 20, 17)) * scale)
+    RNG.FREE(rng)
+    RETURN [worst, MAX(ABS(win - ref)), LEN(win), floor_n]
+ENDFUNC
+
+DIM diffs AS ARRAY
+DIM cargo AS ARRAY = [0, 0, 0, 0]
+DIM i AS INTEGER = 0
+
+TESTKIT.SUITE("check-a: after some work")
+DIM a AS MAP = LoadTask("tasks/check-a.json")
+EKFIELD.INIT(a)
+FOR i = 0 TO 30
+    cargo = EKFIELD.WORK(-6 + i * 0.4, -2 + (i MOD 5) * 0.7, 0.6, 600, [0, 0, 0, 0], 100000000)
+NEXT i
+diffs = Compare(11)
+PRINT "MEASURE check-a: largest difference "; diffs[0]; " at "; POINTS; " points, "; diffs[3]; " of them on the floor, "; diffs[1]; " over "; diffs[2]; " cells"
+TESTKIT.ISTRUE(diffs[0] <= 0.000000001, "HEIGHT_AT is the view's surface at 200 points")
+TESTKIT.ISTRUE(diffs[3] > 0 ANDALSO diffs[3] < POINTS, "the points fall on dirt and on bare floor both: " + STR$(diffs[3]) + " on the floor")
+TESTKIT.ISTRUE(diffs[1] <= 0.000000001 ANDALSO diffs[2] = 18 * 13, "HEIGHTS_RECT is SURFACE_Y over the window")
+TESTKIT.EQ(EKFIELD.HEIGHT_AT(-1000, 0), 0, "off the field the floor: 0")
+
+TESTKIT.SUITE("check-b: dirt placed on a fill field")
+DIM b AS MAP = LoadTask("tasks/check-b.json")
+EKFIELD.INIT(b)
+DIM r AS MAP = EKFIELD.SETTLE_FOR("p0", cargo, 30, "soil-yard")
+DIM c32 AS ARRAY
+FOR i = 0 TO 20
+    r = EKFIELD.SETTLE_FOR("p0", [0, 0, 0, 0], 30, "soil-yard")
+    c32 = EKFIELD.CELL_CENTER(20 + i, 18 + (i MOD 7) * 4)
+    cargo = EKFIELD.WORK(c32[0], c32[1], 0.45, 6, r{"load"}, 30, "p0")
+NEXT i
+diffs = Compare(12)
+PRINT "MEASURE check-b: largest difference "; diffs[0]; " at "; POINTS; " points, "; diffs[3]; " of them on the floor, "; diffs[1]; " over "; diffs[2]; " cells"
+TESTKIT.ISTRUE(MAX(EKFIELD.HEIGHTS()) > 0, "some dirt lies on the field")
+TESTKIT.ISTRUE(diffs[0] <= 0.000000001, "HEIGHT_AT is the view's surface at 200 points")
+TESTKIT.ISTRUE(diffs[3] > 0 ANDALSO diffs[3] < POINTS, "the points fall on dirt and on bare floor both: " + STR$(diffs[3]) + " on the floor")
+TESTKIT.ISTRUE(diffs[1] <= 0.000000001, "HEIGHTS_RECT is SURFACE_Y over the window")
+
+TESTKIT.SUITE("gen-yard-13: the generated yard after the hand tool")
+DIM yard AS MAP = LoadTask("tasks/gen/gen-yard-13.json")
+EKFIELD.INIT(yard)
+DIM yd AS ARRAY = EKFIELD.DIMS()
+FOR i = 0 TO 30
+    cargo = EKFIELD.WORK(yd[3] + yd[0] * yd[2] * (0.2 + i * 0.02), yd[4] + yd[1] * yd[2] * (0.3 + (i MOD 5) * 0.1), 0.4, 600, [0, 0, 0, 0], 100000000)
+NEXT i
+diffs = Compare(13)
+PRINT "MEASURE gen-yard-13: largest difference "; diffs[0]; " at "; POINTS; " points, "; diffs[3]; " of them on the floor, "; diffs[1]; " over "; diffs[2]; " cells"
+TESTKIT.ISTRUE(diffs[0] <= 0.000000001, "HEIGHT_AT is the view's surface at 200 points")
+TESTKIT.ISTRUE(diffs[3] > 0 ANDALSO diffs[3] < POINTS, "the points fall on dirt and on bare floor both: " + STR$(diffs[3]) + " on the floor")
+TESTKIT.ISTRUE(diffs[1] <= 0.000000001, "HEIGHTS_RECT is SURFACE_Y over the window")
+
+TESTKIT.SUITE("cost")
+DIM runs AS ARRAY = ZEROS([5])
+DIM trial AS INTEGER = 0
+DIM t0 AS DOUBLE = 0
+DIM hsum AS DOUBLE = 0
+FOR trial = 0 TO 4
+    t0 = TICK()
+    FOR i = 1 TO 400
+        hsum = hsum + EKFIELD.HEIGHT_AT(-5 + i * 0.015, 2)
+    NEXT i
+    runs[trial] = (TICK() - t0) / 400
+NEXT trial
+DIM per_call AS DOUBLE = MEDIAN(runs)
+PRINT "MEASURE HEIGHT_AT: "; FORMAT$("{:.4f}", per_call); " ms per call (median of 5)"
+TESTKIT.ISTRUE(per_call < 0.05, "HEIGHT_AT costs " + FORMAT$("{:.4f}", per_call) + " ms (bound 0.05)")
+
+PRINT TESTKIT.REPORT()

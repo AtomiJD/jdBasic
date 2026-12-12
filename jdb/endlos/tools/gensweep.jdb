@@ -15,6 +15,13 @@ ENDIF
 DIM RUNTIME AS STRING = "D:/usr/bin/jdbasic/current/jdBasic.exe"
 
 ' The number after label$ on the first line that holds it, -1 when none.
+' Creates the folder a written file goes into, so a clean checkout works.
+SUB MakeDirFor(path$ AS STRING)
+    DIM d$ AS STRING = PATH.DIRNAME$(path$)
+    IF d$ <> "" ANDALSO NOT FILE.ISDIR(d$) THEN MKDIR d$
+ENDSUB
+
+
 FUNC After(text$ AS STRING, label$ AS STRING) AS DOUBLE
     DIM at AS INTEGER = INSTR(text$, label$)
     IF at < 0 THEN RETURN -1
@@ -50,7 +57,7 @@ IF LEN(argv) > 2 THEN first_seed = VAL(argv[2])
 DIM csv$ AS STRING = "tests/out/gen/sweep.csv"
 IF LEN(argv) > 3 THEN csv$ = argv[3]
 
-DIM rows$ AS STRING = "seed,theme,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought" + CHR$(10)
+DIM rows$ AS STRING = "seed,theme,length,cells,generated,attempts,rounds,check,first_min,hand_min,alone_min,factory_pct,per_min,raw_money,bought" + CHR$(10)
 DIM n_gen AS INTEGER = 0
 DIM n_ok AS INTEGER = 0
 DIM n_warn AS INTEGER = 0
@@ -62,6 +69,9 @@ DIM factories AS ARRAY = []
 DIM per_mins AS ARRAY = []
 DIM raws AS ARRAY = []
 DIM attempts_all AS ARRAY = []
+DIM lengths_all AS ARRAY = []
+DIM cells_all AS ARRAY = []
+DIM in_band_all AS ARRAY = []
 DIM themes_seen AS MAP = {}
 DIM failures AS ARRAY = []
 DIM seed AS INTEGER = 0
@@ -79,7 +89,7 @@ FOR seed = first_seed TO first_seed + n_seeds - 1
     g = OS.EXEC(RUNTIME, ["tools/taskgen.jdb", STR$(seed)])
     IF g{"exit_code"} <> 0 THEN
         failures = APPEND(failures, "seed " + STR$(seed) + ": " + TRIM$(g{"output"}))
-        rows$ = rows$ + STR$(seed) + ",,0,,,,,,,,,," + CHR$(10)
+        rows$ = rows$ + STR$(seed) + ",,,,0,,,,,,,,,," + CHR$(10)
         CONTINUEFOR
     ENDIF
     n_gen = n_gen + 1
@@ -107,12 +117,16 @@ FOR seed = first_seed TO first_seed + n_seeds - 1
     factories = APPEND(factories, After(out$, "factory payoff:"))
     per_mins = APPEND(per_mins, After(out$, "money per minute:"))
     raws = APPEND(raws, After(out$, "sold as collected (tier 0):"))
+    lengths_all = APPEND(lengths_all, TRIM$(Word$(g{"output"}, " length ")))
+    cells_all = APPEND(cells_all, After(out$, " m ("))
+    in_band_all = APPEND(in_band_all, IIF(INSTR(out$, " min: in band; first purchase") >= 0, 1, 0))
     bought$ = ""
     FOR k = 0 TO LEN(SPLIT(out$, CHR$(10))) - 1
         IF INSTR(SPLIT(out$, CHR$(10))[k], "with tool upgrades") < 0 ANDALSO INSTR(SPLIT(out$, CHR$(10))[k], "up-tool-1 at") >= 0 THEN bought$ = TRIM$(SPLIT(out$, CHR$(10))[k])
     NEXT k
-    rows$ = rows$ + STR$(seed) + "," + theme$ + ",1," + STR$(After(g{"output"}, " attempts ")) + "," + STR$(After(g{"output"}, " rounds ")) + "," + verdict$ + "," + STR$(firsts[LEN(firsts) - 1]) + "," + STR$(hands[LEN(hands) - 1]) + "," + STR$(alones[LEN(alones) - 1]) + "," + STR$(factories[LEN(factories) - 1]) + "," + STR$(per_mins[LEN(per_mins) - 1]) + "," + STR$(raws[LEN(raws) - 1]) + "," + CHR$(34) + bought$ + CHR$(34) + CHR$(10)
+    rows$ = rows$ + STR$(seed) + "," + theme$ + "," + lengths_all[LEN(lengths_all) - 1] + "," + STR$(cells_all[LEN(cells_all) - 1]) + ",1," + STR$(After(g{"output"}, " attempts ")) + "," + STR$(After(g{"output"}, " rounds ")) + "," + verdict$ + "," + STR$(firsts[LEN(firsts) - 1]) + "," + STR$(hands[LEN(hands) - 1]) + "," + STR$(alones[LEN(alones) - 1]) + "," + STR$(factories[LEN(factories) - 1]) + "," + STR$(per_mins[LEN(per_mins) - 1]) + "," + STR$(raws[LEN(raws) - 1]) + "," + CHR$(34) + bought$ + CHR$(34) + CHR$(10)
 NEXT seed
+MakeDirFor(csv$)
 TXTWRITER csv$, rows$
 
 PRINT "seeds " + STR$(first_seed) + ".." + STR$(first_seed + n_seeds - 1) + ": generated " + STR$(n_gen) + " of " + STR$(n_seeds)
@@ -130,6 +144,16 @@ PRINT "hand alone:       " + Stats$(alones) + " min"
 PRINT "factory payoff:   " + Stats$(factories) + " % of the field"
 PRINT "money per minute: " + Stats$(per_mins) + " (hand tool alone, tier 0)"
 PRINT "field money:      " + Stats$(raws) + " (sold as collected)"
+DIM length$ AS STRING = ""
+DIM idx AS ARRAY
+FOR EACH length$ IN ["short", "medium", "long"]
+    idx = FILTER(LAMBDA i -> lengths_all[i] = length$, IOTA(LEN(lengths_all), 0))
+    IF LEN(idx) = 0 THEN
+        PRINT "length " + RPAD$(length$, 7) + "none"
+    ELSE
+        PRINT "length " + RPAD$(length$, 7) + STR$(LEN(idx)) + " tasks, hand finish in its band " + STR$(SUM(in_band_all[idx])) + "; hand " + Stats$(hands[idx]) + " min; cells " + Stats$(cells_all[idx]) + "; first " + Stats$(firsts[idx]) + " min; field money " + Stats$(raws[idx])
+    ENDIF
+NEXT length$
 FOR k = 0 TO LEN(failures) - 1
     PRINT "  - " + failures[k]
 NEXT k

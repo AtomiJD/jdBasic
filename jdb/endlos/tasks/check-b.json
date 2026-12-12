@@ -4,9 +4,9 @@
   "mode": "fill",
   "field": {"cells": [64, 64], "cell_size": 0.25, "origin": [-8, -8], "total": 24000, "distribution": "rings", "seed": 7, "max_height": 0.45, "finds": 4},
   "materials": [
-    {"id": "soil",    "name": "Gartenerde",   "value": 0.02, "color": [92, 64, 44],   "share": 0.7},
-    {"id": "compost", "name": "Kompost",      "value": 0.03, "color": [60, 44, 30],   "share": 0.2},
-    {"id": "mulch",   "name": "Rindenmulch",  "value": 0.04, "color": [140, 96, 60],  "share": 0.1},
+    {"id": "soil",    "name": "Gartenerde",   "value": 0.02, "color": [92, 64, 44],   "share": 0.7, "mass": 0.5},
+    {"id": "compost", "name": "Kompost",      "value": 0.03, "color": [60, 44, 30],   "share": 0.2, "mass": 0.4},
+    {"id": "mulch",   "name": "Rindenmulch",  "value": 0.04, "color": [140, 96, 60],  "share": 0.1, "mass": 0.15},
     {"id": "sack",    "name": "Erdsack",                      "color": [200, 186, 150], "share": 0, "units": 25}
   ],
   "tool": {"name": "Handschaufel", "radius": 0.2, "rate": 8, "capacity": 30, "reach": 2.5},
@@ -31,7 +31,7 @@
   ],
   "build": {"margin": 5},
   "economy": {"tier_bonus": 1.4},
-  "goals": {"stars": [14, 21]},
+  "goals": {"stars": [14, 21], "length": "medium"},
   "look": {"preset": "clear", "floor_kind": "tiles", "ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]},
   "sound": {"wind": 0.2, "birds": 0.35, "tools": {"Handschaufel": "shovel", "Spaten": "shovel"}}
 }

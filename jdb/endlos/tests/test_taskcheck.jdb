@@ -25,12 +25,19 @@ ENDFUNC
 DIM r AS MAP
 DIM k AS INTEGER = 0
 DIM files AS ARRAY
+DIM name$ AS STRING = ""
 
 TESTKIT.SUITE("the tasks pass without warnings")
-files = FILE.LIST("tasks/*.json")
-TESTKIT.ISTRUE(LEN(files) >= 4, "the tasks are there")
+files = []
+FOR EACH name$ IN FILE.LIST("tasks/*.json")
+    IF name$ <> "campaign.json" THEN files = APPEND(files, "tasks/" + name$)
+NEXT name$
+FOR EACH name$ IN FILE.LIST("tasks/campaign/*.json")
+    files = APPEND(files, "tasks/campaign/" + name$)
+NEXT name$
+TESTKIT.ISTRUE(LEN(files) >= 12, "the tasks and the campaign's tasks are there (tasks/campaign.json is checked by tools/campaign.jdb)")
 FOR k = 0 TO LEN(files) - 1
-    r = Check("tasks/" + files[k])
+    r = Check(files[k])
     TESTKIT.EQ(r{"exit_code"}, 0, files[k] + " exits 0")
     TESTKIT.ISTRUE(Has(r, "OK, no warnings"), files[k] + " says OK")
 NEXT k

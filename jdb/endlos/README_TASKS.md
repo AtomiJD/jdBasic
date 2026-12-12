@@ -70,7 +70,7 @@ missing key. An undeclared key is an error that names it, for example
 | `refund` | number | `0.5` | 0..1: the share of a part's price paid back when it is removed |
 | `rule` | text | `""` | `""`, `"hidden"` or `"regrow"`, see "Rules" |
 | `rule_params` | map | `{"rate": 0.05, "cap": -1}` | for `"regrow"`: `rate` 0 < rate <= 1 per second, `cap` >= 0 or -1 (no cap), see "Rules" |
-| `goals` | map | `{"stars": []}` | `stars`: up to two thresholds in minutes, above 0 and ascending, see "Stars" |
+| `goals` | map | `{"stars": [], "length": "medium"}` | `stars`: up to two thresholds in minutes, above 0 and ascending, see "Stars"; `length`: `"short"`, `"medium"` or `"long"`, the band taskcheck measures the hand finish against |
 | `build` | map | `{"margin": 6}` | `margin` >= 0: metres of build area around the field |
 | `economy` | map | `{"tier_bonus": 1.5, "start_money": 0}` | `tier_bonus` >= 1, see "Value progression"; `start_money` >= 0: the shared money at the start, booked as "start" (neither earned nor refunded) |
 | `spawn` | list of `[x, z]` | see "Spawn" | start points of the players |
@@ -103,6 +103,7 @@ Cell (i, j) covers x from `x0 + i * cell_size` and z from
 | `color` | `[r, g, b]`, *required* | | three numbers 0..255 |
 | `share` | number, *required* | | 0..1, and all shares sum to 1. The part of the field this material makes up; a compacted material has share 0 |
 | `units` | number | `1` | > 0: field units one unit stands for. A compactor's output must have `ratio x` its input's units |
+| `mass` | number | `ratio x` the input's mass for a compacted material, else absent | > 0: kilograms per unit, for the HUD and taskcheck |
 | `tier` | whole number | written by `LOAD` | 0 for a raw material, +1 for each compaction |
 | `derived` | true/false | written by `LOAD` | true when `value` was computed, not stated |
 
@@ -350,7 +351,8 @@ For a valid task, `taskcheck` prints:
 
 1. The header: mode, field size, tool, depots, spawn.
 2. Materials: share, units, tier, value, value per field unit, derived,
-   and the value after all upgrades.
+   and the value after all upgrades. With `mass` set, a line per
+   material in kg per unit and the weight of the whole field.
 3. Money: the field total sold as collected (tier 0) and fully compacted,
    each with the start values and after all upgrades.
 4. Pace with the hand tool alone, for one player walking 3 m/s:
@@ -374,6 +376,10 @@ For a valid task, `taskcheck` prints:
    - First purchase: the minute the simulation of item 6 buys its first
      upgrade (0 when no upgrade changes the tool).
    - Hand finish: the minutes of item 6, and of item 4 (alone).
+   - Length: the band of the task's `goals.length` for the hand finish
+     with tool upgrades (short 10-15, medium 20-30, long 45-70 min) and the
+     band of the first purchase (1-3 min), each "in band", "below" or
+     "above". A task outside its band is not a warning.
    - Factory payoff: the share of the field done when the cheapest
      collector, with every upgrade it still needs, is affordable in that
      simulation, plus the share whose tier-0 value equals its whole cost
@@ -451,6 +457,7 @@ Pace with the hand tool alone (one player, walking 3 m/s)
 Band (what tools/taskgen.jdb tunes a task to)
   first purchase:           0.0 min
   hand finish:              0.4 min with tool upgrades, 0.4 min alone
+  length:                  short, hand finish 10-15 min: below; first purchase 1-3 min: below
   factory payoff:         110.5 % of the field (affordable at 60.0 %, then 55 earned back)
   finish with factory:      0.4 min (one collector beside the hand from when it is affordable)
   goals.stars:             [0.4,0.5] min (suggested [0.4,0.5])
@@ -567,7 +574,22 @@ To keep it as a tested task:
 $ jdBasic tools/taskgen.jdb 17               (theme picked by the seed)
 $ jdBasic tools/taskgen.jdb 17 snow          (theme named)
 $ jdBasic tools/taskgen.jdb 17 snow tasks/gen/gen-snow-17.json
+$ jdBasic tools/taskgen.jdb 17 snow - length=long rule=hidden parts=sorter id=my-task
 ```
+
+Options after the output path (`-` keeps the default path) fix what the
+seed would draw:
+
+| Option | Values |
+| --- | --- |
+| `length=` | `short`, `medium`, `long` |
+| `mode=` | a mode of the theme |
+| `rule=` | a rule of the theme, `none` for no rule |
+| `parts=` | `factory` (collector and belt), `sorter` (and the sorter), `full` (and both compactors, their products and the market upgrade; the default) |
+| `id=` | the task's id (and the default file name) |
+
+An option the theme does not offer is refused by name, for example
+`ERROR seed 5 theme yard: mode=fill: theme yard has clear`.
 
 The output defaults to `tests/out/gen/gen-<theme>-<seed>.json`, and the
 id is `gen-<theme>-<seed>`. The same seed and theme always give the same
@@ -577,9 +599,11 @@ same file too.
 **Themes are data.** Each file in `tools/themes/*.json` holds:
 
 - `modes`, and for each mode whole German titles and descriptions;
-- the distributions, look presets, floor kinds and rules that fit;
+- the distributions, look presets, floors (`floors`) and rules that fit, and
+  its `setting`;
 - the raw materials: `main` ones, each with its two products (`tier1`,
-  `tier2`), and `minor` ones, every colour as a `[low, high]` range;
+  `tier2`), and `minor` ones, every colour as a `[low, high]` range, each
+  raw material with its `mass`;
 - three levels of tools, each with its sound family;
 - names for depots, the five parts and the market upgrade;
 - ranges for ground, sky and fog, wind and birds, and `max_height`.
@@ -591,14 +615,38 @@ with broken JSON is refused by name, for example
 To add a theme, copy a file in `tools/themes/` and change its words and
 colours; nothing else changes.
 
+**How a task reads in the view.** A theme the view would show poorly is
+refused by name. A drawn task that reads poorly ends its attempt and the
+choices are drawn again, like a task outside the band:
+
+| Rule | Check |
+| --- | --- |
+| contrast | the dirt (the main and the minor colour mixed by share) differs from its floor by at least 0.25 in relative luminance. A theme pair needs one floor it stands out on; a task gets one of those floors |
+| no lawn | no material or product where green leads red and blue by 10 or more |
+| spread | a main and a minor material at least 50 apart in RGB |
+| distribution | no `"uniform"` (one flat colour) |
+| fill | a fill task is never lit `"golden"`: the accent hides the target outline and ghost |
+
+A theme's `floors` lists the floor kinds that fit, each with an optional
+`color` range (written to `look.floor`; without it the view's colour of the
+kind counts). `setting` is `"indoor"` or `"outdoor"`; the view does not
+read it yet. Each raw material carries a `mass` in kg per unit.
+
+`jdBasic tools/taskgen.jdb look <task.json|theme>` runs only these checks
+and prints `LOOK <name>: reads well` (exit 0) or the fault (exit 1). It
+works on hand-written tasks too, for example
+`LOOK tests/taskgen/task_golden_fill.json: look.preset: golden hides the target of a fill task`.
+
 **What a task gets.**
 
 - One main and one minor material, and the main material's two products.
-- A field of 48 to 96 cells of 0.25 m.
+- A length, short, medium or long, written to `goals.length`, and a field
+  that grows with it: 40 to 56 cells of 0.25 m a side for short, 56 to 80
+  for medium, 80 to 112 for long.
 - Three tools: one in hand and two upgrades.
 - One or two depots beside the field.
 - A factory of collector, belt, sorter and two compactors behind an
-  upgrade chain, and a market upgrade.
+  upgrade chain, and a market upgrade (less with `parts=`).
 - The look and the sound of its theme.
 - A rule: `"regrow"` only in clear mode.
 - Star thresholds from its pace.
@@ -612,29 +660,94 @@ are adjusted until the band holds and nothing warns:
 | Band | Target |
 | --- | --- |
 | first purchase | 1 to 3 min |
-| hand finish with tool upgrades | 15 to 40 min |
+| hand finish with tool upgrades | the band of the length: short 10 to 15, medium 20 to 30, long 45 to 70 min |
 | factory payoff | below 50 % of the field |
+
+The hand finish the tuning aims at is drawn inside the band, so the tasks
+of one length do not all take the same time. The bands live in
+`tools/taskpace.jdb` (`TASKPACE.LENGTH_BAND`), which taskcheck reads too.
 
 After 10 rounds without success the choices are drawn again (an attempt).
 After 6 attempts the generator exits 1 and names the seed. The last line
 reads
-`GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]>`.
+`GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]> length <name>`.
 A task in the band gets the `goals.stars` taskcheck suggests (see "Stars").
 
 
 **Checking many seeds.** `tools/gensweep.jdb <count> [first_seed] [csv]`
 runs the generator and `taskcheck` on each seed. It writes one CSV row per
-seed and prints how the band numbers and the money are spread.
+seed and prints how the band numbers and the money are spread, over all
+seeds and for each length. Every tool creates the folder it writes into.
 
 **Looking at a field.** `tools/genpreview.jdb <task.json> <out.png>`
-draws the field from above. Each cell is blended from the ground colour to
-the main material's colour. It prints `SPREAD <cv> <empty>`: the standard
+draws the field from above. Each cell runs from near black to a light tint
+of the main material's colour by its share of the fullest cell, so snow on
+white ground still shows its shape. It prints `SPREAD <cv> <empty>`: the standard
 deviation of the cells over their mean, and the share of nearly empty
 cells. A uniform field has a spread near 0, and the themes do not offer
 `"uniform"`.
 
-The tasks in `tasks/gen/` are generated showcases, one per theme. Each
-regenerates byte for byte from the seed and theme in its name.
+The tasks in `tasks/gen/` are generated showcases, one per theme, two of
+each length, drawn without options. Each regenerates byte for byte from the seed and theme in its
+name.
+
+## Campaign
+
+`tasks/campaign.json` puts tasks in the order a player meets them:
+
+```
+{
+  "id": "endlos", "title": "Endlos: vom Gartenweg zur Fabrik",
+  "mechanics": ["sorter", "compactor", "fill", "regrow", "hidden"],
+  "entries": [
+    {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 0}},
+    {"id": "camp-02", "file": "tasks/campaign/camp-02.json", "unlock": {"stars": 1},
+     "gen": {"seed": 3, "theme": "attic", "length": "short", "rule": "none", "parts": "factory"}},
+    ...
+```
+
+- An entry opens when the stars of the whole campaign reach its
+  `unlock.stars`. Each task counts once, with its best finish.
+  `EKCAMPAIGN.UNLOCKED(c, stars)` gives the open entries.
+- `gen` is the recipe of a generated task: `tools/taskgen.jdb <seed>
+  <theme> <file> length=... rule=... parts=... id=<id>` writes it again,
+  byte for byte. Its tasks lie in `tasks/campaign/`.
+- `mechanics` is the order the campaign brings its mechanics in. A task
+  has the sorter or the compactor when they are among its parts, fill
+  when it is a fill task, regrow or hidden by its rule
+  (`EKCAMPAIGN.MECHANICS`).
+
+`tools/campaign.jdb [file]` checks a campaign the way taskcheck checks a
+task. It prints a table of the entries, with each first mechanic in
+capitals. It ends with "OK" (exit 0) or lists every error (exit 1):
+
+- every task loads, has the entry's id, makes taskcheck warn about nothing
+  and states `goals.stars`;
+- difficulty rises: the hand finish with tool upgrades never falls from one
+  entry to the next;
+- every mechanic is introduced before it is required: an entry brings at
+  most one mechanic that no earlier entry had, new mechanics come in the
+  order of `mechanics`, and each of them comes at some point;
+- every unlock can be reached: at most two stars for each earlier entry,
+  and no more than the earlier entries can give together (1 star plus 1 for
+  each threshold).
+
+The campaign has 12 entries:
+
+| # | Task | Length | Cells | Hand (min) | Unlock | New |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | check-mini | short | 16 | 0.4 | 0 | collector and belt |
+| 2 | camp-02 | short | 56 | 12.5 | 1 | |
+| 3 | camp-03 | short | 56 | 13.1 | 3 | sorter |
+| 4 | camp-04 | short | 48 | 14.5 | 4 | compactor |
+| 5 | check-b | medium | 64 | 17.4 | 6 | fill |
+| 6 | camp-06 | medium | 64 | 26.0 | 7 | regrow |
+| 7 | camp-07 | medium | 64 | 26.2 | 9 | |
+| 8 | camp-08 | long | 80 | 54.7 | 10 | |
+| 9 | camp-09 | long | 96 | 58.5 | 12 | hidden |
+| 10 | camp-10 | long | 112 | 64.0 | 13 | |
+| 11 | showcase-snow | long | 160 | 78.6 | 15 | |
+| 12 | check-a | long | 128 | 136.2 | 16 | |
 
 ## Errors you will meet
 
@@ -645,6 +758,7 @@ Every error reads `block.field: reason`. Some examples, all from
 | --- | --- |
 | `materials: shares must sum to 1, got 0.95` | shares do not add up |
 | `materials[1].share: must be between 0 and 1` | a share out of range |
+| `materials[1].mass: must be > 0 (kg per unit)` | a mass of 0 or below |
 | `parts[0].ratio: units of bale (40) must be ratio x units of leaves (50 x 1)` | output units do not match the ratio |
 | `materials[0].id: compactor cycle leaves -> bale -> leaves` | a compactor chain that loops |
 | `upgrades[0].requires: cycle up-a -> up-b -> up-a` | requirements that loop |

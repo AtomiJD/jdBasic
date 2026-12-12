@@ -1,0 +1,6 @@
+{
+  "id": "first_locked", "title": "Probe", "levels": 3, "mechanics": ["sorter", "compactor", "fill", "regrow", "hidden"],
+  "entries": [
+    {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 2}}
+  ]
+}

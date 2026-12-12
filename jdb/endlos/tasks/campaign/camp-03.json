@@ -1,0 +1,31 @@
+{
+  "id": "camp-03",
+  "title": "Ordnung auf dem Bauernhof",
+  "description": "Die Nachbarn kommen am Wochenende zu Besuch. Bis dahin soll der Hof blitzblank sein.",
+  "mode": "clear",
+  "field": {"cells":[56,56],"cell_size":0.25,"total":25088,"distribution":"patches","seed":34240,"max_height":0.4054},
+  "materials": [
+    {"id":"grass-cuttings","name":"Grasschnitt","value":0.1941,"color":[118,111,67],"share":0.8055,"mass":0.08},
+    {"id":"pebbles","name":"Kiesel","value":0.4146,"color":[145,141,136],"share":0.1945,"mass":0.6}
+  ],
+  "tool": {"name":"Handfeger","radius":0.2866,"rate":4.509,"capacity":122.5,"reach":3},
+  "depots": [
+    {"id":"trailer","name":"Anhänger","position":[-9.5,0,0.4367],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"leaf-vac","name":"Laubsauger","kind":"collector","price":238,"footprint":[2,2],"radius":1.935,"rate":9.018,"unlock":"up-collector"},
+    {"id":"belt","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":1,"capacity":10,"unlock":"up-collector"},
+    {"id":"sieve","name":"Rüttelsieb","kind":"sorter","price":357,"footprint":[2,1],"rate":13.53,"filter":"pebbles","unlock":"up-sorter"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Laubrechen","price":107,"sets":{"tool.name":"Laubrechen","tool.radius":0.7165,"tool.rate":15.65,"tool.capacity":510.1,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Kehrmaschine","price":476,"requires":"up-tool-1","sets":{"tool.name":"Kehrmaschine","tool.radius":1.146,"tool.rate":45.54,"tool.capacity":1484,"tool.reach":4}},
+    {"id":"up-collector","name":"Laubsauger bauen","price":131,"requires":"up-tool-1"},
+    {"id":"up-sorter","name":"Rüttelsieb bauen","price":238,"requires":"up-collector"}
+  ],
+  "rule": "",
+  "goals": {"stars":[11,16],"length":"short"},
+  "look": {"preset":"golden","floor_kind":"tiles","ground":[106,101,84],"sky":[189,202,218],"fog":[211,208,201],"floor":[223,225,229]},
+  "sound": {"wind":0.242,"birds":0.3278,"tools":{"Handfeger":"brush","Laubrechen":"broom","Kehrmaschine":"broom"}}
+}

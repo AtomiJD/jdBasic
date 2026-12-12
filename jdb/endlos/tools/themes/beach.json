@@ -9,17 +9,18 @@
   },
   "distributions": ["noise", "patches", "rings"],
   "presets": ["clear", "golden"],
-  "floor_kinds": ["tiles", "planks"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles"}, {"kind": "planks", "color": [[84, 64, 46], [104, 82, 60]]}],
   "rules": ["", "hidden", "regrow"],
   "raw": [
-    {"role": "main", "id": "seaweed", "name": "Seetang", "color": [[50, 90, 50], [80, 120, 70]],
-     "tier1": {"id": "seaweed-bale", "name": "Tangballen", "color": [[60, 90, 56], [86, 116, 76]]},
+    {"role": "main", "id": "seaweed", "name": "Seetang", "color": [[70, 60, 40], [95, 82, 55]], "mass": 0.3,
+     "tier1": {"id": "seaweed-bale", "name": "Tangballen", "color": [[86, 80, 52], [110, 102, 70]]},
      "tier2": {"id": "fertiliser", "name": "Dünger", "color": [[70, 60, 40], [96, 84, 60]]}},
-    {"role": "main", "id": "sand-drift", "name": "Flugsand", "color": [[210, 190, 140], [236, 216, 170]],
+    {"role": "main", "id": "sand-drift", "name": "Flugsand", "color": [[210, 190, 140], [236, 216, 170]], "mass": 0.6,
      "tier1": {"id": "sandbag", "name": "Sandsack", "color": [[180, 160, 110], [206, 186, 136]]},
      "tier2": {"id": "sand-wall", "name": "Sandmauer", "color": [[170, 150, 104], [196, 176, 130]]}},
-    {"role": "minor", "id": "shells", "name": "Muscheln", "color": [[220, 206, 196], [244, 232, 222]]},
-    {"role": "minor", "id": "driftwood", "name": "Treibholz", "color": [[140, 120, 96], [170, 150, 120]]}
+    {"role": "minor", "id": "shells", "name": "Muscheln", "color": [[220, 206, 196], [244, 232, 222]], "mass": 0.2},
+    {"role": "minor", "id": "driftwood", "name": "Treibholz", "color": [[140, 120, 96], [170, 150, 120]], "mass": 0.4}
   ],
   "tools": [
     [{"name": "Harke", "family": "brush"}, {"name": "Kehrschaufel", "family": "shovel"}],

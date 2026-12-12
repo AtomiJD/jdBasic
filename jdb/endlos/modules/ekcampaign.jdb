@@ -1,0 +1,118 @@
+' ekcampaign.jdb - the campaign: an ordered list of tasks, each opened by the
+' stars earned so far.
+'
+'   DIM r AS MAP = EKCAMPAIGN.LOAD("tasks/campaign.json")
+'   IF NOT r{"ok"} THEN PRINT r{"error"}        ' "entries[3].unlock.stars: must be >= 0"
+'   DIM c AS MAP = r{"campaign"}
+'   DIM opened AS ARRAY = EKCAMPAIGN.UNLOCKED(c, 7)   ' 1 for each entry 7 stars open
+'
+' A campaign is one JSON object:
+'   id, title (German), mechanics (the order the campaign brings them in),
+'   entries [{id, file, unlock {stars}, gen {seed, theme, length, mode,
+'   rule, parts}}]; gen is only there for a task tools/taskgen.jdb makes.
+' An entry opens when the stars of the whole campaign (each task's best
+' finish counted once) reach its unlock.stars. LOAD checks the shape;
+' tools/campaign.jdb checks the tasks themselves.
+
+EXPORT MODULE EKCAMPAIGN
+
+IMPORT EKTASK
+
+DIM KNOWN_MECHANICS AS ARRAY = ["sorter", "compactor", "fill", "regrow", "hidden"]
+DIM GEN_KEYS AS ARRAY = ["seed", "theme", "length", "mode", "rule", "parts"]
+
+FUNC Shape$(c AS MAP) AS STRING
+    DIM key$ AS STRING = ""
+    DIM k AS INTEGER = 0
+    DIM ent AS MAP
+    DIM where$ AS STRING = ""
+    FOR EACH key$ IN MAP.KEYS(c)
+        IF NOT (key$ IN ["id", "title", "mechanics", "entries"]) THEN RETURN key$ + ": not declared"
+    NEXT key$
+    IF NOT ISSTR(c{"id"} ?? NONE) ORELSE c{"id"} = "" THEN RETURN "id: required text"
+    IF NOT ISSTR(c{"title"} ?? NONE) ORELSE c{"title"} = "" THEN RETURN "title: required text"
+    IF NOT ISARR(c{"mechanics"} ?? NONE) THEN RETURN "mechanics: required list"
+    DIM mechs AS ARRAY = c{"mechanics"}
+    FOR k = 0 TO LEN(c{"mechanics"}) - 1
+        IF NOT ISSTR(c{"mechanics"}[k]) ORELSE NOT (c{"mechanics"}[k] IN KNOWN_MECHANICS) THEN RETURN "mechanics[" + STR$(k) + "]: not one of " + JOIN(KNOWN_MECHANICS, ", ")
+        IF INDEXOF(mechs, mechs[k]) < k THEN RETURN "mechanics[" + STR$(k) + "]: " + mechs[k] + " twice"
+    NEXT k
+    IF NOT ISARR(c{"entries"} ?? NONE) ORELSE LEN(c{"entries"}) = 0 THEN RETURN "entries: required, at least one"
+    DIM ids AS ARRAY = []
+    FOR k = 0 TO LEN(c{"entries"}) - 1
+        where$ = "entries[" + STR$(k) + "]"
+        IF NOT ISMAP(c{"entries"}[k]) THEN RETURN where$ + ": must be an object"
+        ent = c{"entries"}[k]
+        FOR EACH key$ IN MAP.KEYS(ent)
+            IF NOT (key$ IN ["id", "file", "unlock", "gen"]) THEN RETURN where$ + "." + key$ + ": not declared"
+        NEXT key$
+        IF NOT ISSTR(ent{"id"} ?? NONE) ORELSE ent{"id"} = "" THEN RETURN where$ + ".id: required text"
+        IF ent{"id"} IN ids THEN RETURN where$ + ".id: duplicate id " + ent{"id"}
+        ids = APPEND(ids, ent{"id"})
+        IF NOT ISSTR(ent{"file"} ?? NONE) ORELSE ent{"file"} = "" THEN RETURN where$ + ".file: required text"
+        IF NOT ISMAP(ent{"unlock"} ?? NONE) ORELSE NOT ISNUM(ent{"unlock"}{"stars"} ?? NONE) THEN RETURN where$ + ".unlock.stars: required number"
+        IF ent{"unlock"}{"stars"} < 0 ORELSE ent{"unlock"}{"stars"} <> INT(ent{"unlock"}{"stars"}) THEN RETURN where$ + ".unlock.stars: must be a whole number >= 0"
+        IF k = 0 ANDALSO ent{"unlock"}{"stars"} <> 0 THEN RETURN where$ + ".unlock.stars: the first entry is open from the start (0)"
+        IF k > 0 ANDALSO ent{"unlock"}{"stars"} < c{"entries"}[k - 1]{"unlock"}{"stars"} THEN RETURN where$ + ".unlock.stars: below the entry before (" + STR$(c{"entries"}[k - 1]{"unlock"}{"stars"}) + ")"
+        IF MAP.EXISTS(ent, "gen") THEN
+            IF NOT ISMAP(ent{"gen"}) THEN RETURN where$ + ".gen: must be an object"
+            FOR EACH key$ IN MAP.KEYS(ent{"gen"})
+                IF NOT (key$ IN GEN_KEYS) THEN RETURN where$ + ".gen." + key$ + ": not declared"
+            NEXT key$
+            IF NOT ISNUM(ent{"gen"}{"seed"} ?? NONE) THEN RETURN where$ + ".gen.seed: required number"
+            IF NOT ISSTR(ent{"gen"}{"theme"} ?? NONE) THEN RETURN where$ + ".gen.theme: required text"
+        ENDIF
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+' {"ok": TRUE, "campaign": c} or {"ok": FALSE, "error": fault$}.
+EXPORT FUNC LOAD(path$ AS STRING) AS MAP
+    DIM text$ AS STRING = ""
+    TRY
+        text$ = TXTREADER$(path$)
+    CATCH
+        RETURN {"ok": FALSE, "error": "file: cannot read " + path$}
+    ENDTRY
+    DIM s$ AS STRING = TRIM$(text$)
+    IF LEN(s$) = 0 ORELSE LEFT$(s$, 1) <> "{" ORELSE RIGHT$(s$, 1) <> "}" THEN RETURN {"ok": FALSE, "error": "json: the file is not one JSON object"}
+    DIM parsed AS VARIANT = JSON.PARSE(s$)
+    IF NOT ISMAP(parsed) THEN RETURN {"ok": FALSE, "error": "json: the file does not parse"}
+    DIM c AS MAP = parsed
+    DIM fault$ AS STRING = Shape$(c)
+    IF fault$ <> "" THEN RETURN {"ok": FALSE, "error": fault$}
+    RETURN {"ok": TRUE, "campaign": c}
+ENDFUNC
+
+' The mechanics a task brings, in KNOWN_MECHANICS order: a sorter or a
+' compactor among its parts, fill mode, the rule regrow or hidden.
+EXPORT FUNC MECHANICS(t AS MAP) AS ARRAY
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM parts AS ARRAY = t{"parts"} ?? []
+    FOR k = 0 TO LEN(parts) - 1
+        kinds = APPEND(kinds, parts[k]{"kind"})
+    NEXT k
+    DIM out AS ARRAY = []
+    IF "sorter" IN kinds THEN out = APPEND(out, "sorter")
+    IF "compactor" IN kinds THEN out = APPEND(out, "compactor")
+    IF t{"mode"} = "fill" THEN out = APPEND(out, "fill")
+    IF (t{"rule"} ?? "") = "regrow" THEN out = APPEND(out, "regrow")
+    IF (t{"rule"} ?? "") = "hidden" THEN out = APPEND(out, "hidden")
+    RETURN out
+ENDFUNC
+
+' 1 for each entry the stars earned so far open, else 0.
+EXPORT FUNC UNLOCKED(c AS MAP, stars AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = ZEROS([LEN(c{"entries"})])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(c{"entries"}) - 1
+        IF stars >= c{"entries"}[k]{"unlock"}{"stars"} THEN out[k] = 1
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The task of an entry, loaded with every default filled.
+EXPORT FUNC TASK(c AS MAP, k AS INTEGER) AS MAP
+    RETURN EKTASK.LOAD(c{"entries"}[k]{"file"})
+ENDFUNC

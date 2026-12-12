@@ -18,23 +18,50 @@
 ' measured with TASKPACE.REPORT (what tools/taskcheck.jdb prints). The
 ' tool rate, the first tool upgrade's price, the factory prices and the
 ' regrow rate are adjusted until the band holds and nothing warns:
-'   first purchase BAND_FIRST minutes, hand finish with tool upgrades
-'   BAND_HAND minutes, factory paid off below BAND_FACTORY % of the field.
+'   first purchase and factory payoff in TASKPACE's bands, and the hand
+'   finish with tool upgrades in the band of the drawn goals.length
+'   (TASKPACE.LENGTH_BAND: short 10-15, medium 20-30, long 45-70 min).
+' A draw that reads poorly in the view (TaskLookFault$) ends its attempt.
 ' After TUNE_ROUNDS rounds the choices are drawn again from the same
 ' generator (an attempt); after ATTEMPTS attempts it gives up, exit 1.
 ' A task in the band gets goals.stars from TASKPACE.SUGGEST_STARS and is
 ' written once more.
 '
 ' Exit 0 with the path written; the last line reads
-'   GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]>
+'   GEN <id> attempts <a> rounds <r> first <m> hand <m> factory <pct> stars <[m1,m2]> length <name>
+'
+'   jdBasic tools/taskgen.jdb look <task.json|theme>
+' checks only how a task or a theme reads in the view (see LookFault$ and
+' TaskLookFault$): "LOOK ...: reads well", exit 0, or the fault, exit 1.
 IMPORT EKTASK, TASKPACE
 
-DIM BAND_FIRST AS ARRAY = [1, 3]
-DIM BAND_HAND AS ARRAY = [15, 40]
-DIM BAND_FACTORY AS DOUBLE = 50
+' Creates the folder a written file goes into, so a clean checkout works.
+SUB MakeDirFor(path$ AS STRING)
+    DIM d$ AS STRING = PATH.DIRNAME$(path$)
+    IF d$ <> "" ANDALSO NOT FILE.ISDIR(d$) THEN MKDIR d$
+ENDSUB
+
+
 DIM AIM_FIRST AS DOUBLE = 2
-DIM AIM_HAND AS DOUBLE = 26
 DIM AIM_FACTORY AS DOUBLE = 35
+' The hand finish a task aims at is drawn inside its band, this share of the
+' band's width away from either end.
+DIM AIM_INSIDE AS DOUBLE = 0.15
+' The factory a task offers: collector and belt; plus the sorter; plus the
+' two compactors, their products and the market upgrade.
+DIM PART_SETS AS ARRAY = ["factory", "sorter", "full"]
+' Readability in the view: the dirt differs from its floor by CONTRAST in
+' luminance; no colour where green leads by GREEN_LEAD; a main and a minor
+' material at least MIN_SPREAD apart in RGB. FLOOR_DEFAULT is the floor
+' colour of each kind when a theme gives none (the view's, EKMODEL).
+DIM CONTRAST AS DOUBLE = 0.25
+DIM GREEN_LEAD AS DOUBLE = 10
+DIM MIN_SPREAD AS DOUBLE = 50
+DIM FLOOR_DEFAULT AS MAP = {"tiles": [188, 194, 200], "planks": [172, 122, 76], "carpet": [132, 58, 62]}
+DIM MAIN_SHARE AS ARRAY = [0.75, 0.9]
+' Field sides in cells for each goals.length, so a longer task is also a
+' larger field.
+DIM FIELD_CELLS AS MAP = {"short": [40, 48, 56], "medium": [56, 64, 72, 80], "long": [80, 96, 112]}
 DIM TUNE_ROUNDS AS INTEGER = 10
 DIM ATTEMPTS AS INTEGER = 6
 DIM MONEY_SCALE AS ARRAY = [3000, 6000]
@@ -102,7 +129,7 @@ FUNC LoadTheme(id$ AS STRING) AS MAP
     IF NOT ISMAP(th) THEN THROW "theme " + id$ + ": not a JSON object"
     DIM fault$ AS STRING = ""
     DIM key$ AS STRING = ""
-    FOR EACH key$ IN ["modes", "texts", "distributions", "presets", "floor_kinds", "rules", "raw", "tools", "depots", "parts", "market", "look", "sound", "max_height"]
+    FOR EACH key$ IN ["modes", "texts", "distributions", "presets", "floors", "setting", "rules", "raw", "tools", "depots", "parts", "market", "look", "sound", "max_height"]
         IF fault$ = "" THEN fault$ = NeedKey$(th, key$, "theme " + id$)
     NEXT key$
     IF fault$ <> "" THEN THROW fault$
@@ -127,6 +154,9 @@ FUNC LoadTheme(id$ AS STRING) AS MAP
         IF NOT MAP.EXISTS(th{"texts"}, md$) THEN THROW "theme " + id$ + ": texts needs " + md$
     NEXT md$
     th{"id"} = id$
+    IF NOT (th{"setting"} IN ["indoor", "outdoor"]) THEN THROW "theme " + id$ + ": setting must be indoor or outdoor"
+    fault$ = LookFault$(th)
+    IF fault$ <> "" THEN THROW fault$
     RETURN th
 ENDFUNC
 
@@ -137,6 +167,109 @@ FUNC OfRole(th AS MAP, role$ AS STRING) AS ARRAY
         IF raw{"role"} = role$ THEN out = APPEND(out, [raw])
     NEXT raw
     RETURN out
+ENDFUNC
+
+' --- readability: what the 3D view needs to show a task well ---
+
+' The relative luminance of a colour, 0 (black) to 1 (white).
+FUNC Lum(rgb AS ARRAY) AS DOUBLE
+    RETURN (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+ENDFUNC
+
+' A colour reads as lawn when green leads red and blue by GREEN_LEAD.
+FUNC IsGreen(rgb AS ARRAY) AS INTEGER
+    RETURN IIF(rgb[1] >= MAX([rgb[0], rgb[2]]) + GREEN_LEAD, 1, 0)
+ENDFUNC
+
+FUNC Middle(span AS ARRAY) AS ARRAY
+    RETURN (span[0] + span[1]) / 2
+ENDFUNC
+
+' The floor colour of an entry of a theme's floors: its own range drawn, or
+' the view's default for its kind.
+FUNC FloorRange(fl AS MAP) AS ARRAY
+    IF MAP.EXISTS(fl, "color") THEN RETURN fl{"color"}
+    RETURN [FLOOR_DEFAULT{fl{"kind"}}, FLOOR_DEFAULT{fl{"kind"}}]
+ENDFUNC
+
+' The dirt as the view mixes it: the raw colours by their shares.
+FUNC Dirt(main_rgb AS ARRAY, minor_rgb AS ARRAY, share AS DOUBLE) AS ARRAY
+    RETURN main_rgb * share + minor_rgb * (1 - share)
+ENDFUNC
+
+FUNC Stands(dirt AS ARRAY, floor_rgb AS ARRAY) AS INTEGER
+    RETURN IIF(ABS(Lum(dirt) - Lum(floor_rgb)) >= CONTRAST, 1, 0)
+ENDFUNC
+
+' The floors of a theme the dirt stands out on.
+FUNC FloorsFor(th AS MAP, dirt AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM fl AS VARIANT
+    FOR EACH fl IN th{"floors"}
+        IF Stands(dirt, Middle(FloorRange(fl))) THEN out = APPEND(out, [fl])
+    NEXT fl
+    RETURN out
+ENDFUNC
+
+' Why a task would read poorly in the view, "" when it does not: its
+' dirt against its floor, a green material, golden light on a fill task.
+FUNC TaskLookFault$(t AS MAP) AS STRING
+    DIM look AS MAP = t{"look"} ?? {}
+    DIM kind$ AS STRING = look{"floor_kind"} ?? "tiles"
+    DIM floor_rgb AS ARRAY = look{"floor"} ?? FLOOR_DEFAULT{kind$}
+    IF (t{"mode"} ?? "clear") = "fill" ANDALSO (look{"preset"} ?? "clear") = "golden" THEN RETURN "look.preset: golden hides the target of a fill task"
+    DIM dirt AS ARRAY = [0, 0, 0]
+    DIM m AS VARIANT
+    FOR EACH m IN t{"materials"}
+        IF IsGreen(m{"color"}) THEN RETURN "materials " + m{"id"} + " " + JSON.STRINGIFY$(m{"color"}) + " reads as lawn"
+        dirt = dirt + m{"color"} * m{"share"}
+    NEXT m
+    IF NOT Stands(dirt, floor_rgb) THEN RETURN "the dirt (luminance " + FORMAT$("{:.2f}", Lum(dirt)) + ") does not stand out on the " + kind$ + " floor (" + FORMAT$("{:.2f}", Lum(floor_rgb)) + ") by " + STR$(CONTRAST)
+    RETURN ""
+ENDFUNC
+
+' Why a theme's colours would read poorly in the view, "" when they do not:
+' a green material, a main and a minor material too alike, a pair of them
+' without a floor it stands out on, a uniform distribution, a fill mode
+' with only the golden preset.
+FUNC LookFault$(th AS MAP) AS STRING
+    DIM where$ AS STRING = "theme " + th{"id"} + ": "
+    DIM raw AS VARIANT
+    DIM tier$ AS STRING = ""
+    DIM span AS ARRAY
+    FOR EACH raw IN th{"raw"}
+        span = raw{"color"}
+        IF IsGreen(span[0]) ORELSE IsGreen(span[1]) THEN RETURN where$ + raw{"id"} + " " + JSON.STRINGIFY$(span) + " reads as lawn (green leads by " + STR$(GREEN_LEAD) + " or more); darken it towards brown"
+        IF MAP.EXISTS(raw, "mass") ANDALSO raw{"mass"} <= 0 THEN RETURN where$ + raw{"id"} + ": mass must be > 0 (kg per unit)"
+        IF raw{"role"} = "main" THEN
+            FOR EACH tier$ IN ["tier1", "tier2"]
+                span = raw{tier$}{"color"}
+                IF IsGreen(span[0]) ORELSE IsGreen(span[1]) THEN RETURN where$ + raw{tier$}{"id"} + " " + JSON.STRINGIFY$(span) + " reads as lawn (green leads by " + STR$(GREEN_LEAD) + " or more); darken it towards brown"
+            NEXT tier$
+        ENDIF
+    NEXT raw
+    IF "uniform" IN th{"distributions"} THEN RETURN where$ + "distributions: uniform reads as one flat colour"
+    IF "fill" IN th{"modes"} ANDALSO LEN(Without(th{"presets"}, "golden")) = 0 THEN RETURN where$ + "presets: a fill task needs a preset other than golden (its accent hides the target)"
+    DIM fl AS VARIANT
+    FOR EACH fl IN th{"floors"}
+        IF NOT MAP.EXISTS(FLOOR_DEFAULT, fl{"kind"} ?? "") THEN RETURN where$ + "floors: kind " + (fl{"kind"} ?? "") + " is not one of " + JOIN(MAP.KEYS(FLOOR_DEFAULT), ", ")
+    NEXT fl
+    DIM mn AS VARIANT
+    DIM mi AS VARIANT
+    DIM dirt AS ARRAY
+    DIM any_floor AS INTEGER = 0
+    FOR EACH mn IN OfRole(th, "main")
+        FOR EACH mi IN OfRole(th, "minor")
+            IF Distance(Middle(mn{"color"}), Middle(mi{"color"})) < MIN_SPREAD THEN RETURN where$ + mn{"id"} + " and " + mi{"id"} + " are too alike (" + FORMAT$("{:.0f}", Distance(Middle(mn{"color"}), Middle(mi{"color"}))) + " apart in RGB, at least " + STR$(MIN_SPREAD) + ")"
+            dirt = Dirt(Middle(mn{"color"}), Middle(mi{"color"}), MEAN(MAIN_SHARE))
+            any_floor = 0
+            FOR EACH fl IN th{"floors"}
+                IF Stands(dirt, Middle(FloorRange(fl))) THEN any_floor = 1
+            NEXT fl
+            IF any_floor = 0 THEN RETURN where$ + mn{"id"} + " with " + mi{"id"} + " (luminance " + FORMAT$("{:.2f}", Lum(dirt)) + ") stands out on none of its floors by " + STR$(CONTRAST)
+        NEXT mi
+    NEXT mn
+    RETURN ""
 ENDFUNC
 
 FUNC Without(items AS ARRAY, drop$ AS STRING) AS ARRAY
@@ -159,23 +292,26 @@ ENDFUNC
 
 ' --- the draws: every random choice of one attempt, in a fixed order ---
 
-FUNC Draw(th AS MAP, seed AS INTEGER) AS MAP
+FUNC Draw(th AS MAP, seed AS INTEGER, opts AS MAP) AS MAP
     DIM d AS MAP = {}
-    d{"mode"} = Pick(th{"modes"})
+    d{"mode"} = opts{"mode"} ?? Pick(th{"modes"})
     d{"title"} = Pick(th{"texts"}{d{"mode"}}{"titles"})
     d{"description"} = Pick(th{"texts"}{d{"mode"}}{"descriptions"})
     d{"distribution"} = Pick(th{"distributions"})
-    d{"preset"} = Pick(th{"presets"})
-    d{"floor_kind"} = Pick(th{"floor_kinds"})
+    d{"preset"} = Pick(IIF(d{"mode"} = "fill", Without(th{"presets"}, "golden"), th{"presets"}))
     DIM rules AS ARRAY = th{"rules"}
     IF d{"mode"} = "fill" THEN rules = Without(rules, "regrow")
-    d{"rule"} = Pick(rules)
-    d{"cells"} = Pick([48, 64, 80, 96])
+    d{"rule"} = opts{"rule"} ?? Pick(rules)
+    d{"length"} = opts{"length"} ?? Pick(TASKPACE.LENGTHS())
+    d{"parts"} = opts{"parts"} ?? "full"
+    d{"cells"} = Pick(FIELD_CELLS{d{"length"}})
+    DIM hb AS ARRAY = TASKPACE.LENGTH_BAND(d{"length"})
+    d{"aim"} = Sig(Rand(hb[0] + (hb[1] - hb[0]) * AIM_INSIDE, hb[1] - (hb[1] - hb[0]) * AIM_INSIDE))
     d{"max_height"} = Sig(Rand(th{"max_height"}[0], th{"max_height"}[1]))
     d{"finds"} = RNG.INT(rng, 4, 8)
     d{"main"} = Pick(OfRole(th, "main"))
     d{"minor"} = Pick(OfRole(th, "minor"))
-    d{"main_share"} = Sig(Rand(0.75, 0.9))
+    d{"main_share"} = Sig(Rand(MAIN_SHARE[0], MAIN_SHARE[1]))
     d{"main_colour"} = Colour(d{"main"}{"color"})
     d{"minor_colour"} = Colour(d{"minor"}{"color"})
     d{"tier1_colour"} = Colour(d{"main"}{"tier1"}{"color"})
@@ -208,6 +344,11 @@ FUNC Draw(th AS MAP, seed AS INTEGER) AS MAP
     d{"wind"} = Sig(Rand(th{"sound"}{"wind"}[0], th{"sound"}{"wind"}[1]))
     d{"birds"} = Sig(Rand(th{"sound"}{"birds"}[0], th{"sound"}{"birds"}[1]))
     d{"field_seed"} = RNG.INT(rng, 1, 999999)
+    DIM floors AS ARRAY = FloorsFor(th, Dirt(d{"main_colour"}, d{"minor_colour"}, d{"main_share"}))
+    IF LEN(floors) = 0 THEN floors = th{"floors"}
+    DIM fl AS MAP = Pick(floors)
+    d{"floor_kind"} = fl{"kind"}
+    d{"floor"} = IIF(MAP.EXISTS(fl, "color"), Colour(FloorRange(fl)), [])
     RETURN d
 ENDFUNC
 
@@ -216,7 +357,7 @@ ENDFUNC
 FUNC Knobs(d AS MAP) AS MAP
     DIM side AS DOUBLE = d{"cells"} * 0.25
     DIM total AS DOUBLE = d{"cells"} * d{"cells"} * 8
-    RETURN {"total": total, "rate0": total / (AIM_HAND * 60 * 4), "first": d{"money"} * 0.006, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side}
+    RETURN {"total": total, "rate0": total / (d{"aim"} * 60 * 4), "aim": d{"aim"}, "first": d{"money"} * 0.006, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side}
 ENDFUNC
 
 FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
@@ -237,8 +378,12 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     DIM mats AS ARRAY = []
     mats = APPEND(mats, [{"id": mn{"id"}, "name": mn{"name"}, "value": v_main, "color": d{"main_colour"}, "share": s}])
     mats = APPEND(mats, [{"id": mi{"id"}, "name": mi{"name"}, "value": v_minor, "color": d{"minor_colour"}, "share": Sig(1 - s)}])
-    mats = APPEND(mats, [{"id": t1{"id"}, "name": t1{"name"}, "value": v1, "color": d{"tier1_colour"}, "share": 0, "units": u1}])
-    mats = APPEND(mats, [{"id": t2{"id"}, "name": t2{"name"}, "value": v2, "color": d{"tier2_colour"}, "share": 0, "units": u2}])
+    IF MAP.EXISTS(mn, "mass") THEN mats[0]{"mass"} = mn{"mass"}
+    IF MAP.EXISTS(mi, "mass") THEN mats[1]{"mass"} = mi{"mass"}
+    IF d{"parts"} = "full" THEN
+        mats = APPEND(mats, [{"id": t1{"id"}, "name": t1{"name"}, "value": v1, "color": d{"tier1_colour"}, "share": 0, "units": u1}])
+        mats = APPEND(mats, [{"id": t2{"id"}, "name": t2{"name"}, "value": v2, "color": d{"tier2_colour"}, "share": 0, "units": u2}])
+    ENDIF
 
     DIM r0 AS DOUBLE = Sig(kn{"rate0"})
     DIM c0 AS DOUBLE = Sig(r0 * d{"trip_s"})
@@ -265,9 +410,11 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     DIM parts AS ARRAY = []
     parts = APPEND(parts, [{"id": ids{"c"}, "name": d{"collector"}{"name"}, "kind": "collector", "price": p_collector, "footprint": [2, 2], "radius": reach_c, "rate": Sig(r0 * 2), "unlock": "up-collector"}])
     parts = APPEND(parts, [{"id": ids{"b"}, "name": d{"belt"}{"name"}, "kind": "belt", "price": 2, "footprint": [1, 1], "speed": 1.0, "capacity": 10, "unlock": "up-collector"}])
-    parts = APPEND(parts, [{"id": ids{"s"}, "name": d{"sorter"}{"name"}, "kind": "sorter", "price": Price(money * 0.06), "footprint": [2, 1], "rate": Sig(r0 * 3), "filter": mi{"id"}, "unlock": "up-sorter"}])
-    parts = APPEND(parts, [{"id": ids{"p"}, "name": d{"compactor"}{"name"}, "kind": "compactor", "price": Price(kn{"press"} * gain_press), "footprint": [2, 2], "input": mn{"id"}, "output": t1{"id"}, "ratio": u1, "rate": Sig(r0 * 3), "unlock": "up-press"}])
-    parts = APPEND(parts, [{"id": ids{"k"}, "name": d{"stacker"}{"name"}, "kind": "compactor", "price": Price(kn{"stack"} * gain_stack), "footprint": [3, 2], "input": t1{"id"}, "output": t2{"id"}, "ratio": d{"ratio2"}, "rate": Sig(MAX([1, r0 * 3 / u1])), "unlock": "up-stacker"}])
+    IF d{"parts"} <> "factory" THEN parts = APPEND(parts, [{"id": ids{"s"}, "name": d{"sorter"}{"name"}, "kind": "sorter", "price": Price(money * 0.06), "footprint": [2, 1], "rate": Sig(r0 * 3), "filter": mi{"id"}, "unlock": "up-sorter"}])
+    IF d{"parts"} = "full" THEN
+        parts = APPEND(parts, [{"id": ids{"p"}, "name": d{"compactor"}{"name"}, "kind": "compactor", "price": Price(kn{"press"} * gain_press), "footprint": [2, 2], "input": mn{"id"}, "output": t1{"id"}, "ratio": u1, "rate": Sig(r0 * 3), "unlock": "up-press"}])
+        parts = APPEND(parts, [{"id": ids{"k"}, "name": d{"stacker"}{"name"}, "kind": "compactor", "price": Price(kn{"stack"} * gain_stack), "footprint": [3, 2], "input": t1{"id"}, "output": t2{"id"}, "ratio": d{"ratio2"}, "rate": Sig(MAX([1, r0 * 3 / u1])), "unlock": "up-stacker"}])
+    ENDIF
 
     DIM tool_sets1 AS MAP = {"tool.name": d{"tool1"}{"name"}, "tool.radius": Sig(rad0 * 2.5), "tool.rate": r1, "tool.capacity": c1, "tool.reach": 3.5}
     DIM tool_sets2 AS MAP = {"tool.name": d{"tool2"}{"name"}, "tool.radius": Sig(rad0 * 4), "tool.rate": r2, "tool.capacity": c2, "tool.reach": 4}
@@ -277,10 +424,12 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     ups = APPEND(ups, [{"id": "up-tool-1", "name": d{"tool1"}{"name"}, "price": p1, "sets": tool_sets1}])
     ups = APPEND(ups, [{"id": "up-tool-2", "name": d{"tool2"}{"name"}, "price": Price(money * 0.08), "requires": "up-tool-1", "sets": tool_sets2}])
     ups = APPEND(ups, [{"id": "up-collector", "name": d{"collector"}{"name"} + " bauen", "price": p_unlock, "requires": "up-tool-1"}])
-    ups = APPEND(ups, [{"id": "up-sorter", "name": d{"sorter"}{"name"} + " bauen", "price": Price(money * 0.04), "requires": "up-collector"}])
-    ups = APPEND(ups, [{"id": "up-press", "name": d{"compactor"}{"name"} + " bauen", "price": Price(money * 0.05), "requires": "up-sorter"}])
-    ups = APPEND(ups, [{"id": "up-stacker", "name": d{"stacker"}{"name"} + " bauen", "price": Price(money * 0.06), "requires": "up-press"}])
-    ups = APPEND(ups, [{"id": "up-market", "name": d{"market"}, "price": Price(money * 0.1), "requires": "up-press", "sets": market_sets}])
+    IF d{"parts"} <> "factory" THEN ups = APPEND(ups, [{"id": "up-sorter", "name": d{"sorter"}{"name"} + " bauen", "price": Price(money * 0.04), "requires": "up-collector"}])
+    IF d{"parts"} = "full" THEN
+        ups = APPEND(ups, [{"id": "up-press", "name": d{"compactor"}{"name"} + " bauen", "price": Price(money * 0.05), "requires": "up-sorter"}])
+        ups = APPEND(ups, [{"id": "up-stacker", "name": d{"stacker"}{"name"} + " bauen", "price": Price(money * 0.06), "requires": "up-press"}])
+        ups = APPEND(ups, [{"id": "up-market", "name": d{"market"}, "price": Price(money * 0.1), "requires": "up-press", "sets": market_sets}])
+    ENDIF
 
     DIM tools_sound AS MAP = {}
     tools_sound{d{"tool0"}{"name"}} = d{"tool0"}{"family"}
@@ -291,7 +440,7 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     IF d{"rule"} = "hidden" THEN f{"finds"} = d{"finds"}
 
     DIM t AS MAP = {}
-    t{"id"} = "gen-" + th{"id"} + "-" + STR$(seed)
+    t{"id"} = d{"id"}
     t{"title"} = d{"title"}
     t{"description"} = d{"description"}
     t{"mode"} = d{"mode"}
@@ -304,7 +453,9 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     t{"upgrades"} = ups
     t{"rule"} = d{"rule"}
     IF d{"rule"} = "regrow" THEN t{"rule_params"} = {"rate": Sig(kn{"regrow"}), "cap": -1}
+    t{"goals"} = {"length": d{"length"}}
     t{"look"} = {"preset": d{"preset"}, "floor_kind": d{"floor_kind"}, "ground": d{"ground"}, "sky": d{"sky"}, "fog": d{"fog"}}
+    IF LEN(d{"floor"}) = 3 THEN t{"look"}{"floor"} = d{"floor"}
     t{"sound"} = {"wind": d{"wind"}, "birds": d{"birds"}, "tools": tools_sound}
     RETURN t
 ENDFUNC
@@ -352,25 +503,29 @@ ENDFUNC
 
 FUNC InBand(rep AS MAP) AS INTEGER
     IF LEN(rep{"warns"}) > 0 THEN RETURN 0
-    IF rep{"first_min"} < BAND_FIRST[0] ORELSE rep{"first_min"} > BAND_FIRST[1] THEN RETURN 0
-    IF rep{"hand_min"} < BAND_HAND[0] ORELSE rep{"hand_min"} > BAND_HAND[1] THEN RETURN 0
-    IF rep{"factory_pct"} < 0 ORELSE rep{"factory_pct"} >= BAND_FACTORY THEN RETURN 0
+    DIM fb AS ARRAY = TASKPACE.FIRST_BAND_MIN()
+    IF rep{"first_min"} < fb[0] ORELSE rep{"first_min"} > fb[1] THEN RETURN 0
+    IF rep{"hand_min"} < rep{"hand_band"}[0] ORELSE rep{"hand_min"} > rep{"hand_band"}[1] THEN RETURN 0
+    IF rep{"factory_pct"} < 0 ORELSE rep{"factory_pct"} >= TASKPACE.FACTORY_LIMIT() THEN RETURN 0
     RETURN 1
 ENDFUNC
 
 ' Moves the knobs towards the band from what the report measured.
 SUB Retune(kn AS MAP, rep AS MAP, t AS MAP)
     DIM hand AS DOUBLE = rep{"hand_min"}
-    IF hand < BAND_HAND[0] + 3 ORELSE hand > BAND_HAND[1] - 5 THEN kn{"rate0"} = kn{"rate0"} * CLAMP(hand / AIM_HAND, 0.25, 4)
+    DIM hb AS ARRAY = rep{"hand_band"}
+    DIM margin AS DOUBLE = (hb[1] - hb[0]) * AIM_INSIDE / 2
+    IF hand < hb[0] + margin ORELSE hand > hb[1] - margin THEN kn{"rate0"} = kn{"rate0"} * CLAMP(hand / kn{"aim"}, 0.25, 4)
+    DIM fb AS ARRAY = TASKPACE.FIRST_BAND_MIN()
     DIM first AS DOUBLE = rep{"first_min"}
-    IF first < BAND_FIRST[0] + 0.2 ORELSE first > BAND_FIRST[1] - 0.3 THEN kn{"first"} = kn{"first"} * CLAMP(AIM_FIRST / MAX([first, 0.3]), 0.3, 3)
+    IF first < fb[0] + 0.2 ORELSE first > fb[1] - 0.3 THEN kn{"first"} = kn{"first"} * CLAMP(AIM_FIRST / MAX([first, 0.3]), 0.3, 3)
     DIM fac AS DOUBLE = rep{"factory_pct"}
-    IF fac < 0 ORELSE fac > BAND_FACTORY - 5 THEN kn{"entry"} = kn{"entry"} * IIF(fac < 0, 0.5, CLAMP(AIM_FACTORY / fac, 0.4, 0.95))
+    IF fac < 0 ORELSE fac > TASKPACE.FACTORY_LIMIT() - 5 THEN kn{"entry"} = kn{"entry"} * IIF(fac < 0, 0.5, CLAMP(AIM_FACTORY / fac, 0.4, 0.95))
     DIM warns AS ARRAY = rep{"warns"}
     DIM ps AS ARRAY = t{"parts"}
     IF Has(warns, "] " + ps[0]{"id"} + ":") THEN kn{"entry"} = kn{"entry"} * 0.7
-    IF Has(warns, "] " + ps[3]{"id"} + ":") THEN kn{"press"} = kn{"press"} * 0.6
-    IF Has(warns, "] " + ps[4]{"id"} + ":") THEN kn{"stack"} = kn{"stack"} * 0.6
+    IF LEN(ps) > 4 ANDALSO Has(warns, "] " + ps[3]{"id"} + ":") THEN kn{"press"} = kn{"press"} * 0.6
+    IF LEN(ps) > 4 ANDALSO Has(warns, "] " + ps[4]{"id"} + ":") THEN kn{"stack"} = kn{"stack"} * 0.6
     IF Has(warns, "rule regrow") THEN kn{"regrow"} = kn{"regrow"} * 0.5
     IF Has(warns, "upgrades[") THEN
         kn{"press"} = kn{"press"} * 0.8
@@ -378,12 +533,58 @@ SUB Retune(kn AS MAP, rep AS MAP, t AS MAP)
     ENDIF
 ENDSUB
 
+' Why an option key=value does not fit the theme, "" when it does.
+FUNC OptionError$(th AS MAP, key$ AS STRING, value$ AS STRING, opts AS MAP) AS STRING
+    SWITCH key$
+        CASE "length"
+            IF NOT (value$ IN TASKPACE.LENGTHS()) THEN RETURN "length=" + value$ + ": not one of " + JOIN(TASKPACE.LENGTHS(), ", ")
+        CASE "mode"
+            IF NOT (value$ IN th{"modes"}) THEN RETURN "mode=" + value$ + ": theme " + th{"id"} + " has " + JOIN(th{"modes"}, ", ")
+        CASE "rule"
+            IF NOT (IIF(value$ = "none", "", value$) IN th{"rules"}) THEN RETURN "rule=" + value$ + ": not a rule of theme " + th{"id"} + " (none for no rule)"
+        CASE "parts"
+            IF NOT (value$ IN PART_SETS) THEN RETURN "parts=" + value$ + ": not one of " + JOIN(PART_SETS, ", ")
+        CASE "id"
+            IF value$ = "" THEN RETURN "id= needs a value"
+        DEFAULT
+            RETURN "unknown option " + key$ + " (length, mode, rule, parts, id)"
+    ENDSWITCH
+    RETURN ""
+ENDFUNC
+
 ' --- main ---
 
 DIM argv AS ARRAY = OS.ARGS()
 IF LEN(argv) < 2 THEN
     PRINT "usage: jdBasic tools/taskgen.jdb <seed> [theme|-] [out.json]   (run from jdb/endlos)"
     END 1
+ENDIF
+IF argv[1] = "look" THEN
+    IF LEN(argv) < 3 THEN
+        PRINT "usage: jdBasic tools/taskgen.jdb look <task.json|theme>"
+        END 1
+    ENDIF
+    DIM look_verdict$ AS STRING = ""
+    IF ENDSWITH(argv[2], ".json") ANDALSO NOT STARTSWITH(PATH.NORMALIZE$(argv[2]), PATH.NORMALIZE$(THEME_DIR)) THEN
+        DIM look_task AS MAP = EKTASK.LOAD(argv[2])
+        IF NOT look_task{"ok"} THEN
+            PRINT "INVALID " + argv[2] + ": " + look_task{"error"}
+            END 1
+        ENDIF
+        look_verdict$ = TaskLookFault$(look_task{"task"})
+    ELSE
+        TRY
+            DIM look_theme AS MAP = LoadTheme(argv[2])
+        CATCH
+            look_verdict$ = ERRMSG$
+        ENDTRY
+    ENDIF
+    IF look_verdict$ <> "" THEN
+        PRINT "LOOK " + argv[2] + ": " + look_verdict$
+        END 1
+    ENDIF
+    PRINT "LOOK " + argv[2] + ": reads well"
+    END 0
 ENDIF
 DIM seed AS INTEGER = VAL(argv[1])
 rng = RNG.NEW(seed)
@@ -400,9 +601,32 @@ ENDTRY
 ' The draws come from the seed and the theme together, so two themes with one
 ' seed differ; the seed alone only picked the theme.
 rng = RNG.NEW((seed * 7919 + CODEC.CRC32(th{"id"})) MOD 2147483647)
-DIM out_path$ AS STRING = "tests/out/gen/gen-" + th{"id"} + "-" + STR$(seed) + ".json"
-IF LEN(argv) > 3 THEN out_path$ = argv[3]
+DIM opts AS MAP = {}
+DIM why$ AS STRING = ""
+DIM opt_k AS INTEGER = 0
+DIM pair AS ARRAY
+FOR opt_k = 4 TO LEN(argv) - 1
+    pair = SPLIT(argv[opt_k], "=")
+    IF LEN(pair) <> 2 THEN
+        why$ = "option " + argv[opt_k] + " is not key=value"
+    ELSE
+        why$ = OptionError$(th, pair[0], pair[1], opts)
+    ENDIF
+    IF why$ <> "" THEN
+        PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": " + why$
+        END 1
+    ENDIF
+    opts{pair[0]} = IIF(pair[0] = "rule" ANDALSO pair[1] = "none", "", pair[1])
+NEXT opt_k
+IF (opts{"mode"} ?? "") = "fill" ANDALSO (opts{"rule"} ?? "") = "regrow" THEN
+    PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": rule=regrow needs mode=clear"
+    END 1
+ENDIF
+DIM task_id$ AS STRING = opts{"id"} ?? ("gen-" + th{"id"} + "-" + STR$(seed))
+DIM out_path$ AS STRING = "tests/out/gen/" + task_id$ + ".json"
+IF LEN(argv) > 3 ANDALSO argv[3] <> "-" THEN out_path$ = argv[3]
 
+MakeDirFor(out_path$)
 DIM attempt AS INTEGER = 0
 DIM round_n AS INTEGER = 0
 DIM d AS MAP
@@ -412,8 +636,10 @@ DIM text$ AS STRING = ""
 DIM loaded AS MAP
 DIM rep AS MAP
 DIM quiet$ AS STRING = ""
+DIM look_fault$ AS STRING = ""
 FOR attempt = 1 TO ATTEMPTS
-    d = Draw(th, seed)
+    d = Draw(th, seed, opts)
+    d{"id"} = task_id$
     kn = Knobs(d)
     FOR round_n = 1 TO TUNE_ROUNDS
         t = Build(th, d, kn, seed)
@@ -427,8 +653,10 @@ FOR attempt = 1 TO ATTEMPTS
         OUTPUT.CAPTURE_BEGIN
         rep = TASKPACE.REPORT(loaded{"task"})
         quiet$ = OUTPUT.CAPTURE_END$()
+        look_fault$ = TaskLookFault$(loaded{"task"})
+        IF look_fault$ <> "" THEN EXITFOR
         IF InBand(rep) THEN
-            t{"goals"} = {"stars": rep{"stars"}}
+            t{"goals"} = {"stars": rep{"stars"}, "length": d{"length"}}
             TXTWRITER out_path$, Text$(t)
             loaded = EKTASK.LOAD(out_path$)
             IF NOT loaded{"ok"} THEN
@@ -436,11 +664,11 @@ FOR attempt = 1 TO ATTEMPTS
                 END 1
             ENDIF
             PRINT out_path$
-            PRINT "GEN " + t{"id"} + " attempts " + STR$(attempt) + " rounds " + STR$(round_n) + " first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + " stars " + JSON.STRINGIFY$(rep{"stars"})
+            PRINT "GEN " + t{"id"} + " attempts " + STR$(attempt) + " rounds " + STR$(round_n) + " first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + " stars " + JSON.STRINGIFY$(rep{"stars"}) + " length " + d{"length"}
             END 0
         ENDIF
         Retune(kn, rep, t)
     NEXT round_n
 NEXT attempt
-PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": no task in the band after " + STR$(ATTEMPTS) + " attempts (last: first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + ", " + STR$(LEN(rep{"warns"})) + " warnings)"
+PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": no task in the band after " + STR$(ATTEMPTS) + " attempts (last: first " + FORMAT$("{:.1f}", rep{"first_min"}) + " hand " + FORMAT$("{:.1f}", rep{"hand_min"}) + " factory " + FORMAT$("{:.1f}", rep{"factory_pct"}) + ", " + STR$(LEN(rep{"warns"})) + " warnings)" + IIF(look_fault$ <> "", "; reads poorly: " + look_fault$, "")
 END 1

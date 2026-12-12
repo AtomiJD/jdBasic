@@ -9,17 +9,18 @@
   },
   "distributions": ["noise", "patches"],
   "presets": ["clear", "golden", "overcast"],
-  "floor_kinds": ["tiles", "planks"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles", "color": [[206, 210, 214], [224, 226, 230]]}, {"kind": "planks", "color": [[86, 62, 42], [104, 76, 52]]}],
   "rules": ["", "hidden", "regrow"],
   "raw": [
-    {"role": "main", "id": "leaves", "name": "Laub", "color": [[170, 100, 30], [210, 150, 60]],
+    {"role": "main", "id": "leaves", "name": "Laub", "color": [[170, 100, 30], [210, 150, 60]], "mass": 0.05,
      "tier1": {"id": "leaf-bale", "name": "Laubballen", "color": [[150, 96, 40], [180, 120, 60]]},
      "tier2": {"id": "compost-block", "name": "Kompostblock", "color": [[80, 60, 40], [110, 80, 54]]}},
-    {"role": "main", "id": "grass-cuttings", "name": "Grasschnitt", "color": [[90, 140, 50], [130, 170, 80]],
+    {"role": "main", "id": "grass-cuttings", "name": "Grasschnitt", "color": [[110, 104, 60], [135, 126, 80]], "mass": 0.08,
      "tier1": {"id": "hay-bale", "name": "Heuballen", "color": [[180, 170, 90], [210, 196, 120]]},
      "tier2": {"id": "hay-stack", "name": "Heuschober", "color": [[160, 150, 80], [190, 176, 100]]}},
-    {"role": "minor", "id": "twigs", "name": "Zweige", "color": [[90, 64, 40], [120, 90, 60]]},
-    {"role": "minor", "id": "pebbles", "name": "Kiesel", "color": [[110, 110, 110], [150, 146, 140]]}
+    {"role": "minor", "id": "twigs", "name": "Zweige", "color": [[70, 48, 30], [95, 68, 44]], "mass": 0.1},
+    {"role": "minor", "id": "pebbles", "name": "Kiesel", "color": [[110, 110, 110], [150, 146, 140]], "mass": 0.6}
   ],
   "tools": [
     [{"name": "Rechen", "family": "brush"}, {"name": "Handfeger", "family": "brush"}],

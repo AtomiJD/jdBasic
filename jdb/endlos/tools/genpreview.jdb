@@ -12,6 +12,13 @@
 ' fullest. A uniform field has a spread near 0.
 IMPORT EKTASK, EKFIELD, IMG
 
+' Creates the folder a written file goes into, so a clean checkout works.
+SUB MakeDirFor(path$ AS STRING)
+    DIM d$ AS STRING = PATH.DIRNAME$(path$)
+    IF d$ <> "" ANDALSO NOT FILE.ISDIR(d$) THEN MKDIR d$
+ENDSUB
+
+
 DIM SCALE AS INTEGER = 4
 DIM EMPTY_BELOW AS DOUBLE = 0.05
 DIM DARK AS DOUBLE = 20
@@ -54,6 +61,7 @@ FOR ch = 0 TO 2
 NEXT ch
 px = FLATTEN(TRANSPOSE(chans))
 DIM img AS MAP = IMG.FROMPIXELS(nx * SCALE, nz * SCALE, 3, px)
+MakeDirFor(argv[2])
 DIM written AS INTEGER = IMG.WRITEPNG(img, argv[2])
 DIM mean_v AS DOUBLE = MEAN(FLATTEN(cells))
 DIM cv AS DOUBLE = STDEV(FLATTEN(cells)) / mean_v

@@ -57,6 +57,7 @@ MAP.DELETE(bare, "look")
 MAP.DELETE(bare, "rule_params")
 MAP.DELETE(bare, "description")
 MAP.DELETE(bare, "goals")
+MAP.DELETE(bare{"materials"}[0], "mass")
 bare = EKTASK.FILL_DEFAULTS(bare)
 TESTKIT.EQ(bare{"look"}{"preset"}, "clear", "look.preset defaults to clear")
 TESTKIT.EQ(bare{"look"}{"floor_kind"}, "tiles", "look.floor_kind defaults to tiles")
@@ -65,6 +66,11 @@ TESTKIT.EQ(bare{"rule_params"}{"rate"}, 0.05, "rule_params.rate defaults to 0.05
 TESTKIT.EQ(bare{"rule_params"}{"cap"}, -1, "rule_params.cap defaults to -1")
 TESTKIT.EQ(bare{"description"}, "", "description defaults to empty")
 TESTKIT.EQ(LEN(bare{"goals"}{"stars"}), 0, "goals.stars defaults to [] (no rating)")
+TESTKIT.EQ(bare{"goals"}{"length"}, "medium", "goals.length defaults to medium")
+TESTKIT.ISTRUE(NOT MAP.EXISTS(bare{"materials"}[0], "mass"), "a material without mass stays without")
+TESTKIT.EQ(a{"materials"}[0]{"mass"}, 0.02, "check-a: dust weighs 0.02 kg")
+TESTKIT.ISTRUE(ABS(a{"materials"}[2]{"mass"} - 2) < 0.000000001, "a compacted material weighs ratio x its input: bale 100 x 0.02 = 2 kg")
+TESTKIT.ISTRUE(ABS(a{"materials"}[3]{"mass"} - 8) < 0.000000001, "along the chain: brick 4 x 2 = 8 kg")
 TESTKIT.EQ(mini{"look"}{"preset"} + "/" + mini{"look"}{"floor_kind"}, "overcast/carpet", "check-mini: overcast on carpet")
 TESTKIT.EQ(a{"look"}{"preset"} + "/" + a{"look"}{"floor_kind"}, "golden/planks", "check-a: golden on planks")
 TESTKIT.EQ(mini{"look"}{"ground"}[0], 120, "the colour keys of look stay")
@@ -174,6 +180,8 @@ DIM bad AS ARRAY = [ _
     ["stars_zero", "goals.stars[0]: must be above 0 minutes, got 0"], _
     ["stars_order", "goals.stars[1]: must be above goals.stars[0] (20), the thresholds ascend; got 10"], _
     ["stars_text", "goals.stars[0]: expected number, got string"], _
+    ["length_unknown", "goals.length: not one of short, medium, long"], _
+    ["mass_zero", "materials[1].mass: must be > 0 (kg per unit)"], _
     ["look_preset", "look.preset: not one of clear, golden, overcast, winter"], _
     ["look_floor_kind", "look.floor_kind: not one of tiles, planks, carpet"], _
     ["look_hills_short", "look.hills: must be [r, g, b], three numbers between 0 and 1"], _

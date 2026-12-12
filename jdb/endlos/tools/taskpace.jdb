@@ -25,6 +25,38 @@ DIM REGROW_LOOK AS DOUBLE = 600
 DIM REGROW_WARN AS DOUBLE = 0.5
 DIM STAR_SLACK AS DOUBLE = 1.2
 DIM STAR_TIGHT AS DOUBLE = 0.8
+' The hand finish with tool upgrades a task of each goals.length aims at, in
+' minutes; the first purchase and the factory payoff bands hold for all.
+DIM LENGTH_BANDS AS MAP = {"short": [10, 15], "medium": [20, 30], "long": [45, 70]}
+DIM FIRST_BAND AS ARRAY = [1, 3]
+DIM FACTORY_BELOW AS DOUBLE = 50
+
+' The goals.length names, shortest first.
+EXPORT FUNC LENGTHS() AS ARRAY
+    RETURN ["short", "medium", "long"]
+ENDFUNC
+
+' The hand-finish band in minutes for a goals.length.
+EXPORT FUNC LENGTH_BAND(length$ AS STRING) AS ARRAY
+    IF NOT MAP.EXISTS(LENGTH_BANDS, length$) THEN THROW "TASKPACE: unknown length " + length$
+    RETURN LENGTH_BANDS{length$} + 0
+ENDFUNC
+
+' The first-purchase band in minutes and the share of the field (%) the
+' factory must pay off below.
+EXPORT FUNC FIRST_BAND_MIN() AS ARRAY
+    RETURN FIRST_BAND + 0
+ENDFUNC
+
+EXPORT FUNC FACTORY_LIMIT() AS DOUBLE
+    RETURN FACTORY_BELOW
+ENDFUNC
+
+FUNC Where$(v AS DOUBLE, lo AS DOUBLE, hi AS DOUBLE) AS STRING
+    IF v < lo THEN RETURN "below"
+    IF v > hi THEN RETURN "above"
+    RETURN "in band"
+ENDFUNC
 
 FUNC F0$(v AS DOUBLE) AS STRING
     RETURN FORMAT$("{:.0f}", v)
@@ -303,6 +335,19 @@ EXPORT FUNC REPORT(t AS MAP) AS MAP
         PRINT "  "; RPAD$(ms[k]{"id"}, 12); RPAD$(ms[k]{"name"}, 16); LPAD$(F2$(shares[k]), 7); LPAD$(F0$(unit_arr[k]), 7); LPAD$(STR$(ms[k]{"tier"}), 5); LPAD$(F4$(vals[k]), 10); LPAD$(F4$(vals[k] / unit_arr[k]), 10); "  "; RPAD$(IIF(ms[k]{"derived"}, "yes", "no"), 8); LPAD$(F4$(vals_all[k]), 10)
     NEXT k
     PRINT
+    DIM kg AS DOUBLE = 0
+    DIM weighed AS INTEGER = 0
+    FOR k = 0 TO nm - 1
+        IF MAP.EXISTS(ms[k], "mass") THEN
+            PRINT "  mass "; RPAD$(ms[k]{"id"}, 12); LPAD$(F4$(ms[k]{"mass"}), 10); " kg per unit"
+            kg = kg + total * shares[k] * ms[k]{"mass"}
+            weighed = weighed + 1
+        ENDIF
+    NEXT k
+    IF weighed > 0 THEN
+        PRINT "  the field weighs "; F1$(kg); " kg"
+        PRINT
+    ENDIF
 
     PRINT "Money the field can yield (field total "; F0$(total); " units)"
     PRINT "  sold as collected (tier 0):   "; LPAD$(F2$(total * v0), 12); "   after all upgrades "; LPAD$(F2$(total * v0_all), 12)
@@ -495,6 +540,9 @@ EXPORT FUNC REPORT(t AS MAP) AS MAP
     PRINT "Band (what tools/taskgen.jdb tunes a task to)"
     PRINT "  "; RPAD$("first purchase:", 20); LPAD$(F1$(first_min), 9); " min"
     PRINT "  "; RPAD$("hand finish:", 20); LPAD$(F1$(clock / 60), 9); " min with tool upgrades, "; F1$(all_s / 60); " min alone"
+    DIM length$ AS STRING = t{"goals"}{"length"} ?? "medium"
+    DIM hand_band AS ARRAY = LENGTH_BAND(length$)
+    PRINT "  "; RPAD$("length:", 20); "     "; length$; ", hand finish "; F0$(hand_band[0]); "-"; F0$(hand_band[1]); " min: "; Where$(clock / 60, hand_band[0], hand_band[1]); "; first purchase "; F0$(FIRST_BAND[0]); "-"; F0$(FIRST_BAND[1]); " min: "; Where$(first_min, FIRST_BAND[0], FIRST_BAND[1])
     IF factory_full < 0 THEN
         PRINT "  "; RPAD$("factory payoff:", 20); "     none (no collector)"
     ELSEIF factory_pct < 0 THEN
@@ -584,5 +632,5 @@ EXPORT FUNC REPORT(t AS MAP) AS MAP
         IF limited ANDALSO stock_sum < total THEN PUSH(warns, "depots: their stock " + F0$(stock_sum) + " is less than the field needs (" + F0$(total) + "), the task cannot be finished")
     ENDIF
 
-    RETURN {"warns": warns, "first_min": first_min, "alone_min": all_s / 60, "hand_min": clock / 60, "factory_pct": factory_pct, "factory_min": factory_min, "stars": stars_hint, "per_min": per_min, "raw_money": total * v0, "v0": v0}
+    RETURN {"warns": warns, "first_min": first_min, "alone_min": all_s / 60, "hand_min": clock / 60, "factory_pct": factory_pct, "factory_min": factory_min, "stars": stars_hint, "length": length$, "hand_band": hand_band, "per_min": per_min, "raw_money": total * v0, "v0": v0}
 ENDFUNC

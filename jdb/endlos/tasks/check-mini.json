@@ -4,8 +4,8 @@
   "mode": "clear",
   "field": {"cells": [16, 16], "cell_size": 0.5, "total": 2000, "distribution": "patches", "seed": 3, "max_height": 0.4},
   "materials": [
-    {"id": "leaves", "name": "Laub",  "value": 0.05, "color": [196, 120, 40], "share": 0.85},
-    {"id": "twigs",  "name": "Zweige", "value": 0.08, "color": [104, 74, 50], "share": 0.15}
+    {"id": "leaves", "name": "Laub",  "value": 0.05, "color": [196, 120, 40], "share": 0.85, "mass": 0.05},
+    {"id": "twigs",  "name": "Zweige", "value": 0.08, "color": [104, 74, 50], "share": 0.15, "mass": 0.1}
   ],
   "tool": {"name": "Rechen", "radius": 0.75, "rate": 360, "capacity": 300, "reach": 3},
   "spawn": [[4, 0]],
@@ -19,6 +19,6 @@
   "upgrades": [
     {"id": "up-blower", "name": "Laubsauger bauen", "price": 30}
   ],
-  "goals": {"stars": [0.4, 0.5]},
-  "look": {"preset": "overcast", "floor_kind": "carpet", "ground": [120, 112, 96], "sky": [210, 196, 170], "fog": [220, 210, 190]}
+  "goals": {"stars": [0.4, 0.5], "length": "short"},
+  "look": {"preset": "overcast", "floor_kind": "carpet", "floor": [70, 34, 38], "ground": [120, 112, 96], "sky": [210, 196, 170], "fog": [220, 210, 190]}
 }

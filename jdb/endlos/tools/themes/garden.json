@@ -9,17 +9,18 @@
   },
   "distributions": ["rings", "patches"],
   "presets": ["clear", "golden", "overcast"],
-  "floor_kinds": ["tiles", "planks"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles"}, {"kind": "planks"}],
   "rules": ["", "hidden"],
   "raw": [
-    {"role": "main", "id": "soil", "name": "Gartenerde", "color": [[80, 56, 40], [104, 74, 52]],
+    {"role": "main", "id": "soil", "name": "Gartenerde", "color": [[80, 56, 40], [104, 74, 52]], "mass": 0.5,
      "tier1": {"id": "soil-sack", "name": "Erdsack", "color": [[190, 176, 140], [210, 196, 160]]},
      "tier2": {"id": "soil-pallet", "name": "Erdpalette", "color": [[160, 140, 110], [186, 166, 136]]}},
-    {"role": "main", "id": "potting-mix", "name": "Blumenerde", "color": [[60, 44, 32], [86, 62, 44]],
+    {"role": "main", "id": "potting-mix", "name": "Blumenerde", "color": [[60, 44, 32], [86, 62, 44]], "mass": 0.3,
      "tier1": {"id": "mix-sack", "name": "Erdbeutel", "color": [[170, 150, 120], [196, 176, 146]]},
      "tier2": {"id": "mix-pallet", "name": "Beutelpalette", "color": [[150, 130, 100], [176, 156, 126]]}},
-    {"role": "minor", "id": "compost", "name": "Kompost", "color": [[56, 42, 30], [80, 60, 42]]},
-    {"role": "minor", "id": "mulch", "name": "Rindenmulch", "color": [[130, 90, 56], [160, 114, 76]]}
+    {"role": "minor", "id": "gravel", "name": "Kies", "color": [[150, 146, 138], [176, 172, 164]], "mass": 0.7},
+    {"role": "minor", "id": "mulch", "name": "Rindenmulch", "color": [[130, 90, 56], [160, 114, 76]], "mass": 0.15}
   ],
   "tools": [
     [{"name": "Handschaufel", "family": "shovel"}, {"name": "Pflanzkelle", "family": "shovel"}],

@@ -7,6 +7,8 @@
 '   load = r{"load"}                           ' r{"paid"}: units per material
 '   EKFIELD.SPILL(x, z, load)                  ' a removed machine's load
 '   IF EKFIELD.VERSION() <> drawn THEN redraw EKFIELD.HEIGHTS()
+'   y = EKFIELD.HEIGHT_AT(x, z)                 ' the drawn surface over a ground point
+'   ys = EKFIELD.HEIGHTS_RECT(i0, j0, i1, j1)  ' the view's vertex heights of those cells
 '   PRINT EKFIELD.PROGRESS()                   ' 0..1, the task ends at 1
 '   IF EKFIELD.AMOUNT_AT(x, z) > 0 THEN ...      ' units in the cell under a point
 '   hash$ = EKFIELD.DIGEST()                   ' cheap SHA-256 of the state
@@ -70,6 +72,12 @@ DIM SPILL_RADIUS AS DOUBLE = 0.5
 DIM CAP_MARGIN AS DOUBLE = 0.999999999999
 DIM REGROW_EVERY AS INTEGER = 60
 DIM REGROW_MAX_SHARE AS DOUBLE = 0.25
+' The drawn surface (HEIGHT_AT): dirt above SURFACE_DIRT stands at least
+' SURFACE_LIP high, lifted by SURFACE_LIFT; a clean cell sinks to SURFACE_SUNK.
+DIM SURFACE_DIRT AS DOUBLE = 0.0005
+DIM SURFACE_LIP AS DOUBLE = 0.03
+DIM SURFACE_LIFT AS DOUBLE = 0.006
+DIM SURFACE_SUNK AS DOUBLE = -0.035
 
 DIM nx AS INTEGER = 0
 DIM nz AS INTEGER = 0
@@ -277,8 +285,8 @@ FUNC Smooth(rng AS INTEGER, gi AS INTEGER, gj AS INTEGER, octaves AS INTEGER) AS
     DIM lj AS INTEGER = 0
     DIM lat AS ARRAY
     FOR octave = 1 TO octaves
-        li = MIN([gi, nx - 1])
-        lj = MIN([gj, nz - 1])
+        li = CINT(MIN([gi, nx - 1]))
+        lj = CINT(MIN([gj, nz - 1]))
         lat = RESHAPE(RNG.FILL(rng, (li + 1) * (lj + 1)), [li + 1, lj + 1])
         sum_w = sum_w + amp * MATMUL(MATMUL(Lattice(nx, li), lat), TRANSPOSE(Lattice(nz, lj)))
         gi = gi * 2
@@ -428,6 +436,65 @@ EXPORT FUNC AMOUNT_AT(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
     DIM j AS INTEGER = FLOOR((z - z0) / cs)
     IF i < 0 ORELSE j < 0 ORELSE i >= nx ORELSE j >= nz THEN RETURN 0.0
     RETURN amount[i, j] * 1.0
+ENDFUNC
+
+' --- the drawn surface ---
+' The surface over the field is a mesh with one vertex over the centre of
+' every cell and a ring of vertices on the field's edge, two triangles to a
+' quad split from (i, j + 1) to (i + 1, j). A cell with dirt stands at least
+' SURFACE_LIP high plus SURFACE_LIFT, a clean cell and the ring sink to
+' SURFACE_SUNK below the floor, so the floor shows there.
+
+FUNC SurfaceScale() AS DOUBLE
+    RETURN max_height / MAX([full, 0.000001])
+ENDFUNC
+
+FUNC SurfaceY(h AS DOUBLE) AS DOUBLE
+    IF h > SURFACE_DIRT THEN RETURN CLAMP(h, SURFACE_LIP, 1000) + SURFACE_LIFT
+    RETURN SURFACE_SUNK
+ENDFUNC
+
+' The height of a mesh vertex (a, b), a in 0..nx + 1 and b in 0..nz + 1.
+FUNC VertexY(a AS INTEGER, b AS INTEGER, scale AS DOUBLE) AS DOUBLE
+    IF a < 1 ORELSE b < 1 ORELSE a > nx ORELSE b > nz THEN RETURN SURFACE_SUNK
+    RETURN SurfaceY(amount[a - 1, b - 1] * scale)
+ENDFUNC
+
+' The position of vertex a along one axis of n cells from the corner o.
+FUNC VertexAt(a AS INTEGER, n AS INTEGER, o AS DOUBLE) AS DOUBLE
+    RETURN o + CLAMP((a - 0.5) * cs, 0, n * cs)
+ENDFUNC
+
+' The height of the drawn surface over the ground point x, z: the mesh
+' interpolated inside its triangle, never below the floor (0); 0 off the
+' field.
+EXPORT FUNC HEIGHT_AT(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    IF x < x0 ORELSE z < z0 ORELSE x > x0 + nx * cs ORELSE z > z0 + nz * cs THEN RETURN 0.0
+    DIM a AS INTEGER = CINT(CLAMP(FLOOR((x - x0) / cs + 0.5), 0, nx))
+    DIM b AS INTEGER = CINT(CLAMP(FLOOR((z - z0) / cs + 0.5), 0, nz))
+    DIM xa AS DOUBLE = VertexAt(a, nx, x0)
+    DIM za AS DOUBLE = VertexAt(b, nz, z0)
+    DIM fa AS DOUBLE = (x - xa) / (VertexAt(a + 1, nx, x0) - xa)
+    DIM fb AS DOUBLE = (z - za) / (VertexAt(b + 1, nz, z0) - za)
+    DIM scale AS DOUBLE = SurfaceScale()
+    DIM y01 AS DOUBLE = VertexY(a, b + 1, scale)
+    DIM y10 AS DOUBLE = VertexY(a + 1, b, scale)
+    DIM y AS DOUBLE = 0
+    IF fa + fb <= 1 THEN
+        DIM y00 AS DOUBLE = VertexY(a, b, scale)
+        y = y00 + fa * (y10 - y00) + fb * (y01 - y00)
+    ELSE
+        DIM y11 AS DOUBLE = VertexY(a + 1, b + 1, scale)
+        y = y11 + (1 - fa) * (y01 - y11) + (1 - fb) * (y10 - y11)
+    ENDIF
+    RETURN MAX([y, 0.0])
+ENDFUNC
+
+' The heights of the mesh vertices over the cells i0..i1, j0..j1, row by
+' row as AMOUNT_RECT gives the amounts: what the view draws them at.
+EXPORT FUNC HEIGHTS_RECT(i0 AS INTEGER, j0 AS INTEGER, i1 AS INTEGER, j1 AS INTEGER) AS ARRAY
+    DIM h AS ARRAY = FLATTEN(AMOUNT_RECT(i0, j0, i1, j1)) * SurfaceScale()
+    RETURN IIF(h > SURFACE_DIRT, CLAMP(h, SURFACE_LIP, 1000) + SURFACE_LIFT, SURFACE_SUNK)
 ENDFUNC
 
 ' [x, z] of the centre of cell (i, j).
