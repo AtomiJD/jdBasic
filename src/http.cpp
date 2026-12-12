@@ -127,6 +127,8 @@ static void parse_url(const std::string& url, bool& use_ssl,
     size_t scheme_end = url.find("://");
     if (scheme_end == std::string::npos) throw std::runtime_error("HTTP: Invalid URL");
     std::string host_part = url.substr(scheme_end + 3);
+    // A #fragment is for the client only and is never sent.
+    host_part = host_part.substr(0, host_part.find('#'));
     size_t path_start = host_part.find('/');
     host = (path_start != std::string::npos) ? host_part.substr(0, path_start) : host_part;
     path = (path_start != std::string::npos) ? host_part.substr(path_start) : "/";

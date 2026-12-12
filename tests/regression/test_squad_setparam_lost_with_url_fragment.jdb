@@ -1,0 +1,123 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Echo(req AS MAP) AS STRING
+    DIM xv AS STRING = req{"params"}{"x"} ?? "-"
+    DIM kv AS STRING = req{"params"}{"k"} ?? "-"
+    RETURN req{"path"} + " x=" + xv + " k=" + kv
+ENDFUNC
+
+FUNC FromFunc(url AS STRING) AS STRING
+    RETURN HTTP.GET$(url)
+ENDFUNC
+
+DIM port AS INTEGER = 18793
+DIM base AS STRING = "http://127.0.0.1:18793"
+DIM got AS STRING
+DIM resp AS MAP
+DIM task AS INTEGER
+DIM urls[2] AS STRING
+DIM holder AS MAP
+
+HTTP.SERVER.ON_GET "/a", Echo@
+HTTP.SERVER.ON_POST "/a", Echo@
+DIM up AS BOOLEAN = HTTP.SERVER.START(port)
+Check(up, "server starts")
+
+HTTP.CLEARPARAMS()
+HTTP.SETPARAM("k", "v")
+
+' plain URL
+got = HTTP.GET$(base + "/a")
+Check(got = "/a x=- k=v", "GET plain url sends k=v [" + got + "]")
+
+' fragment only
+got = HTTP.GET$(base + "/a#top")
+Check(got = "/a x=- k=v", "GET url with #fragment: path /a and k=v [" + got + "]")
+
+' query plus fragment
+got = HTTP.GET$(base + "/a?x=1#top")
+Check(got = "/a x=1 k=v", "GET url with ?x=1#top: x is 1 and k=v [" + got + "]")
+
+' URL from a variable, an expression, a function answer, an array cell, a map field
+DIM u1 AS STRING = base + "/a?x=1#top"
+got = HTTP.GET$(u1)
+Check(got = "/a x=1 k=v", "GET url in a variable [" + got + "]")
+got = HTTP.GET$(base + "/a" + "?x=" + STR$(1 + 1) + "#" + "frag")
+Check(got = "/a x=2 k=v", "GET url built by an expression [" + got + "]")
+got = FromFunc(base + "/a#top")
+Check(got = "/a x=- k=v", "GET from inside a FUNC with #fragment [" + got + "]")
+urls[0] = base + "/a#top"
+urls[1] = base + "/a?x=1#top"
+got = HTTP.GET$(urls[0])
+Check(got = "/a x=- k=v", "GET url from an array cell, #fragment [" + got + "]")
+got = HTTP.GET$(urls[1])
+Check(got = "/a x=1 k=v", "GET url from an array cell, ?x=1#top [" + got + "]")
+holder{"u"} = base + "/a?x=1#top"
+got = HTTP.GET$(holder{"u"})
+Check(got = "/a x=1 k=v", "GET url from a map field [" + got + "]")
+
+' POST
+got = HTTP.POST$(base + "/a", "body", "text/plain")
+Check(got = "/a x=- k=v", "POST plain url sends k=v [" + got + "]")
+got = HTTP.POST$(base + "/a#top", "body", "text/plain")
+Check(got = "/a x=- k=v", "POST url with #fragment [" + got + "]")
+got = HTTP.POST$(base + "/a?x=1#top", "body", "text/plain")
+Check(got = "/a x=1 k=v", "POST url with ?x=1#top [" + got + "]")
+
+' REQUEST
+resp = HTTP.REQUEST("GET", base + "/a#top")
+Check(resp{"body"} = "/a x=- k=v", "REQUEST GET url with #fragment [" + resp{"body"} + "]")
+resp = HTTP.REQUEST("GET", base + "/a?x=1#top")
+Check(resp{"body"} = "/a x=1 k=v", "REQUEST GET url with ?x=1#top [" + resp{"body"} + "]")
+resp = HTTP.REQUEST("POST", base + "/a#top", "body", "text/plain")
+Check(resp{"body"} = "/a x=- k=v", "REQUEST POST url with #fragment [" + resp{"body"} + "]")
+resp = HTTP.REQUEST("POST", base + "/a?x=1#top", "body", "text/plain")
+Check(resp{"body"} = "/a x=1 k=v", "REQUEST POST url with ?x=1#top [" + resp{"body"} + "]")
+
+' async forms
+task = HTTP.GET_ASYNC(base + "/a#top")
+got = AWAIT task
+Check(got = "/a x=- k=v", "GET_ASYNC url with #fragment [" + got + "]")
+task = HTTP.GET_ASYNC(base + "/a?x=1#top")
+got = AWAIT task
+Check(got = "/a x=1 k=v", "GET_ASYNC url with ?x=1#top [" + got + "]")
+task = HTTP.POST_ASYNC(base + "/a#top", "body", "text/plain")
+got = AWAIT task
+Check(got = "/a x=- k=v", "POST_ASYNC url with #fragment [" + got + "]")
+task = HTTP.POST_ASYNC(base + "/a?x=1#top", "body", "text/plain")
+got = AWAIT task
+Check(got = "/a x=1 k=v", "POST_ASYNC url with ?x=1#top [" + got + "]")
+
+' a later SETPARAM value replaces the earlier one
+HTTP.SETPARAM("k", "w")
+got = HTTP.GET$(base + "/a#top")
+Check(got = "/a x=- k=w", "updated parameter k=w is sent with #fragment [" + got + "]")
+
+' without SETPARAM the fragment is no part of path or value
+HTTP.CLEARPARAMS()
+got = HTTP.GET$(base + "/a#top")
+Check(got = "/a x=- k=-", "no params: #fragment is not part of the path [" + got + "]")
+got = HTTP.GET$(base + "/a?x=1#top")
+Check(got = "/a x=1 k=-", "no params: x is 1, not 1#top [" + got + "]")
+got = HTTP.POST$(base + "/a?x=1#top", "body", "text/plain")
+Check(got = "/a x=1 k=-", "no params, POST: x is 1, not 1#top [" + got + "]")
+resp = HTTP.REQUEST("GET", base + "/a?x=1#top")
+Check(resp{"body"} = "/a x=1 k=-", "no params, REQUEST: x is 1, not 1#top [" + resp{"body"} + "]")
+
+HTTP.SERVER.STOP
+
+PRINT "not covered: PUT$, DELETE$, PUT_ASYNC (no server handler to observe them)"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
