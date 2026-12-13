@@ -1,0 +1,132 @@
+' Array MOD a number keeps the fraction of every cell: each cell gives
+' c - trunc(c/d) * d, the same as the scalar operation.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Two() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+FUNC Angles() AS ARRAY
+    RETURN [370.5, 725.25, 90, -10.5]
+ENDFUNC
+
+FUNC ModInFunc(v AS ARRAY, d AS INTEGER) AS ARRAY
+    RETURN v MOD d
+ENDFUNC
+
+FUNC ModLiteralInFunc() AS ARRAY
+    RETURN [7.5, 2.5] MOD 2
+ENDFUNC
+
+FUNC ScalarInFunc() AS DOUBLE
+    DIM x AS DOUBLE = 7.5
+    RETURN x MOD 2
+ENDFUNC
+
+DIM angles AS ARRAY = [370.5, 725.25, 90, -10.5]
+DIM halves AS ARRAY = [7.5, 2.5]
+DIM r AS ARRAY
+DIM d360 AS INTEGER = 360
+DIM cfg AS MAP
+cfg{"v"} = [7.5, 2.5]
+cfg{"d"} = 2
+DIM divs AS ARRAY = [2, 2]
+DIM mat AS ARRAY = [[7.5, 2.5], [9.5, 4.5]]
+DIM sc AS DOUBLE = 7.5
+DIM raised AS BOOLEAN
+
+' variable array, scalar literal / variable divisor
+r = angles MOD 360
+Check(Shown(r) = "[10.5, 5.25, 90, -10.5]", "[370.5, 725.25, 90, -10.5] MOD 360 is [10.5, 5.25, 90, -10.5]")
+r = angles MOD d360
+Check(Shown(r) = "[10.5, 5.25, 90, -10.5]", "array variable MOD an integer variable keeps the fractions")
+r = angles MOD (180 + 180)
+Check(Shown(r) = "[10.5, 5.25, 90, -10.5]", "array MOD an expression divisor keeps the fractions")
+
+' array literal
+r = [370.5, 725.25, 90, -10.5] MOD 360
+Check(Shown(r) = "[10.5, 5.25, 90, -10.5]", "array literal MOD 360 keeps the fractions")
+r = [7.5, 2.5] MOD 2
+Check(Shown(r) = "[1.5, 0.5]", "[7.5, 2.5] MOD 2 is [1.5, 0.5]")
+r = halves MOD Two()
+Check(Shown(r) = "[1.5, 0.5]", "array MOD the answer of a function call is [1.5, 0.5]")
+r = Angles() MOD 360
+Check(Shown(r) = "[10.5, 5.25, 90, -10.5]", "the answer of a function call MOD 360 keeps the fractions")
+
+' map field
+r = cfg{"v"} MOD 2
+Check(Shown(r) = "[1.5, 0.5]", "cfg{v} MOD 2 is [1.5, 0.5]")
+r = cfg{"v"} MOD cfg{"d"}
+Check(Shown(r) = "[1.5, 0.5]", "map field array MOD a map field divisor is [1.5, 0.5]")
+
+' array cell used as divisor
+r = halves MOD divs[0]
+Check(Shown(r) = "[1.5, 0.5]", "array MOD a cell of an array is [1.5, 0.5]")
+
+' inside a FUNC
+Check(Shown(ModInFunc(halves, 2)) = "[1.5, 0.5]", "AS ARRAY parameter MOD 2 inside a FUNC is [1.5, 0.5]")
+Check(Shown(ModLiteralInFunc()) = "[1.5, 0.5]", "array literal MOD 2 inside a FUNC is [1.5, 0.5]")
+Check(Shown(ModInFunc(angles, 360)) = "[10.5, 5.25, 90, -10.5]", "parameter MOD 360 inside a FUNC keeps the fractions")
+
+' array MOD array
+r = [7.5, 2.5, 9.25] MOD [2, 2, 4]
+Check(Shown(r) = "[1.5, 0.5, 1.25]", "[7.5, 2.5, 9.25] MOD [2, 2, 4] is [1.5, 0.5, 1.25]")
+r = halves MOD divs
+Check(Shown(r) = "[1.5, 0.5]", "array variable MOD array variable is [1.5, 0.5]")
+r = [7.5, 2.5] MOD [2.5, 1.5]
+Check(Shown(r) = "[0, 1]", "fractional divisors are kept: [7.5, 2.5] MOD [2.5, 1.5] is [0, 1]")
+
+' matrix
+r = mat MOD 2
+Check(Shown(r) = "[[1.5, 0.5], [1.5, 0.5]]", "matrix MOD 2 keeps shape and fractions")
+r = [[7.5, 2.5], [9.5, 4.5]] MOD 2
+Check(Shown(r) = "[[1.5, 0.5], [1.5, 0.5]]", "matrix literal MOD 2 keeps shape and fractions")
+r = mat MOD [2, 4]
+Check(Shown(r) = "[[1.5, 2.5], [1.5, 0.5]]", "matrix MOD a row-broadcast array is [[1.5, 2.5], [1.5, 0.5]]")
+
+' whole numbers stay whole, sign follows the dividend
+r = [90, 7, -7] MOD 4
+Check(Shown(r) = "[2, 3, -3]", "whole-number cells give whole numbers")
+r = [-7.5, 7.5] MOD -2
+Check(Shown(r) = "[-1.5, 1.5]", "the sign follows the dividend with a negative divisor")
+
+' scalar on the left and scalar MOD
+r = 5 MOD [1.5, 2]
+Check(Shown(r) = "[0.5, 1]", "5 MOD [1.5, 2] is [0.5, 1]")
+Check(7.5 MOD 2 = 1.5, "scalar 7.5 MOD 2 is 1.5")
+Check(sc MOD 2 = 1.5, "scalar variable 7.5 MOD 2 is 1.5")
+Check(ScalarInFunc() = 1.5, "scalar 7.5 MOD 2 inside a FUNC is 1.5")
+
+' backslash keeps truncating
+r = [7.5, 2.5] \ 2
+Check(Shown(r) = "[3, 1]", "[7.5, 2.5] \ 2 is [3, 1]")
+
+' zero divisor stays an error
+raised = FALSE
+TRY
+    r = halves MOD 0
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "array MOD a zero divisor raises")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

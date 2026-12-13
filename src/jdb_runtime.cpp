@@ -3391,7 +3391,7 @@ static inline double scalar_op(double a, double b, int op) {
             return (double)jdb_num::shift_right(to_i64(a), to_i64(b));
         }
         case 9: { // MOD - integer modulo (matches interp's MOD on doubles)
-            if (frac_divisor(b)) return std::fmod(a, b);
+            if (frac_divisor(b) || (std::isfinite(a) && a != std::trunc(a))) return b != 0 ? std::fmod(a, b) : 0;
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_mod(to_i64(a), bi);
