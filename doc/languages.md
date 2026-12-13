@@ -166,6 +166,7 @@ jdBasic has two scalar numeric types:
 ### Literals
 
 * Plain digits (no decimal/exponent) → **INTEGER**: `0`, `42`, `9223372036854775807`
+  The lowest value can be written as `-9223372036854775808` (the minus sign and the digits are read together).
 * With decimal point → **DOUBLE**: `1.0`
 * Hex/bin: `$FF`, `%1010` → **INTEGER**
 

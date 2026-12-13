@@ -1,5 +1,8 @@
 #include "parser.h"
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <cstdint>
 #include "lexer.h"
 #include "jdb_stack.h"
 #include "builtin_sigs.h"
@@ -740,7 +743,14 @@ StmtPtr Parser::parse_statement() {
                         next_val = std::stoll(advance().value);
                     } else if (check(TokenType::MINUS)) {
                         advance();
-                        next_val = -std::stoll(expect(TokenType::INTEGER_LIT, "integer").value);
+                        std::string digits = expect(TokenType::INTEGER_LIT, "integer").value;
+                        errno = 0;
+                        char* end = nullptr;
+                        unsigned long long mag = std::strtoull(digits.c_str(), &end, 10);
+                        if (errno == 0 && end && *end == '\0' && mag == 9223372036854775808ULL)
+                            next_val = INT64_MIN;
+                        else
+                            next_val = -std::stoll(digits);
                     }
                 }
                 s->ext().enum_members.push_back({member, next_val});
@@ -2645,6 +2655,17 @@ ExprPtr Parser::parse_unary() {
     if (check(TokenType::MINUS)) {
         int ln = current().line;
         advance();
+        // -9223372036854775808 is the lowest INTEGER; the digits alone do not fit
+        if (check(TokenType::INTEGER_LIT) && peek_at(1).type != TokenType::CARET) {
+            const std::string& digits = current().value;
+            errno = 0;
+            char* end = nullptr;
+            unsigned long long mag = std::strtoull(digits.c_str(), &end, 10);
+            if (errno == 0 && end && *end == '\0' && mag == 9223372036854775808ULL) {
+                advance();
+                return make_int_lit(INT64_MIN, ln);
+            }
+        }
         auto operand = parse_unary();
         return make_unary(TokenType::MINUS, std::move(operand), ln);
     }
