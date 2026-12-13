@@ -2385,9 +2385,9 @@ void register_node_builtins(VM& vm) {
                 call = served->buffer.front();
                 served->buffer.pop_front();
             }
-            auto it = serve.find(lower(field_str(call, "METHOD")));
+            auto it = serve.find(lower(field_str(call, "method")));
             try {
-                if (it == serve.end()) throw std::runtime_error("no handler for " + field_str(call, "METHOD"));
+                if (it == serve.end()) throw std::runtime_error("no handler for " + field_str(call, "method"));
                 Value result = vmp->call_function(it->second, {call});
                 answer(call, K_REPLY, result, "NODE.POLL");
             } catch (const std::exception& ex) {
