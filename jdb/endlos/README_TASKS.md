@@ -727,21 +727,25 @@ Before this rework the factory made the finish slower or barely faster:
 gen-yard-13 18.57 min, camp-06 26.81 min, camp-09 48.62 min.
 
 **`gain=on` ends.** A round that misses the gain raises the factory rates
-by a quarter and plays the factory again. Two bounds end that, each with
+by a quarter and plays the factory again. Where that raise brought the
+factory at most 2 % more field units than the round before, the collector's
+`reach` goes to its limit instead (8 m, at most half the field side) and
+the rates go back to those of the round before. Two bounds end that, each with
 an `ERROR seed <n> theme <t>: gain=on: ...` line and exit 1:
 
 | Bound | Refusal |
 | --- | --- |
 | the hand run: 1.3 times the upper end of the length band (`HAND_LIMIT`, or `gain_min=`) | `the bot does not finish <id> by hand within <m> min (progress <p> %, <plan and the bot's note>)` |
-| 8 factory runs for a seed (`GAIN_ROUNDS`, or `gain_rounds=`) | `factory gain <g> % under the aim <a> % at factory rates x<f> (hand <m> min, factory then finish <m> min) after 8 gain rounds; the factory took <u> of <total> field units, <u> in the round before` |
+| 8 factory runs for a seed (`GAIN_ROUNDS`, or `gain_rounds=`) | `factory gain <g> % under the aim <a> % at factory rates x<f> and nozzle reach <r> m (hand <m> min, factory then finish <m> min) after 8 gain rounds; the factory took <u> of <total> field units, <u> in the round before` |
 
 `gain=on` also works with `live=off`: the formula tunes, the bot plays only
 the gain. A factory run plays no longer than the hand took.
 
-The units in the refusal show a factory that higher rates do not help: it
-has emptied what its nozzle reaches. On gen-beach-56 (long, 28 m a side)
-the factory took 28 to 29 % of the field at rates x1, x4 and x16, and the
-gain stayed at 18 to 22 % against an aim of 25 %.
+A factory that higher rates do not help has emptied what its nozzle
+reaches. On gen-beach-56 (long, 28 m a side) the factory took 28 to 29 % of
+the field at rates x1, x4 and x16 with reach 6 m, and the gain stayed at 18
+to 22 % against an aim of 25 %; with reach 8 m at rates x1 it is 27.3 %.
+The `GAIN` line ends with the reach the task was written with.
 
 The hand finish the tuning aims at is drawn inside the band, so the tasks
 of one length do not all take the same time. The bands live in

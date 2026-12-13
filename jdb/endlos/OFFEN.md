@@ -19,6 +19,8 @@
 - Generated tasks: `up-collector` unlocks collector, belt, sorter and first compactor; `up-sorter` and `up-press` are gone from `tools/taskgen.jdb`. Hand-written tasks keep their own upgrade names.
 - New view exports: `EKVIEW.DEPOT_MODELS`, `EKVIEW.HOSE_NOZZLE`, `EKMODEL.AUTHORED_DEPOTS`, `EKMODEL.DEPOT_KIND$`, `EKMODEL.DEPOT_TITLE$`, `EKWALK.SCRUB_REACH`. `EK_DEPOT=code` keeps the code gantry.
 - `EKLOOP` keeps a refused tool use as use flag 2: only `EKWALK.ANIMATE` plays its stroke, every other reader still tests for 1.
+- `EKTASK.REACH_LIMIT()`: the most a collector's `reach` may be (the lead wrote in `ektask.jdb`). `tools/taskgen.jdb` options `gain_rounds=` and `gain_min=`; its `GAIN` line ends with the nozzle reach.
+- A waiting collector runs its nozzle's look timer, and `EKFAB.TUNE` drops its stall: an upgrade bought while it waits works from the next tick (rules round 17; the lead took the rules owner's change into `ekfab.jdb`). A save written before that is refused more often on load; `SAVE_VERSION` was not raised.
 
 ## Measurements (installed Build 133, interpreter)
 
@@ -56,4 +58,5 @@
 - A key press and release within one frame: solved in EKINPUT through ON "KEYDOWN" / "MOUSEDOWN" (TAPE calls them per event). Untested in a real window.
 - TAPE cannot carry gamepad state, so a recording with a pad does not replay (jdBasic ticket).
 - regrow conserves the field total, so clear-mode progress cannot drop under it; cleared cells get dirty again instead. Counting progress by clean cells is the option if that is wanted.
-- `tools/taskgen.jdb 56 - - gain=on` is refused after 8 gain rounds, about 68 min (#1670): on gen-beach-56 the collector has emptied what its nozzle reaches, so higher factory rates leave the gain at 18 to 22 % against an aim of 25 %. With collector `reach` 8 at rates x1 the gain is 27.3 %; the generator tunes rates only. `GAIN_ROUNDS` 8 has no margin: seed 22 needs 8 runs, seed 4 needs 7. Without `gain=on` seed 56 generates in 202 s.
+- `tools/taskgen.jdb` with `gain=on` raises the collector's `reach` to its limit where higher factory rates bring no more field units (#1670). Seed 56 generates that way (gen-beach-56, gain 27.3 % at rates x1, reach 8 m; 2703 s with five other generations beside it). Seed 22 now generates at x1.953 with reach 8 m (gain 32.2 %) instead of x4.768 with reach 6 m; camp-03 and seeds 4, 9, 29 are byte for byte as before. The 60-seed sweep was not rerun, and neither the reach step nor the round cap is in the suite: both need a task played to the end more than once.
+- `tests/bot_walk.jdb` with the authored worker sits on its limit "script time within 1.32 of the reference": 1.312, 1.316 and 1.324 in three runs alone on 2026-12-13, red once in a full `run_all long`. The code worker passes. The limit is the view owner's.

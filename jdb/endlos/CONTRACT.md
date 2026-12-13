@@ -117,6 +117,7 @@ EKTASK.LOAD(path$) AS MAP          {"ok": TRUE, "task": t} or {"ok": FALSE, "err
 EKTASK.CHECK(t AS MAP) AS STRING   "" when valid, else the first error as "block.field: reason"
 EKTASK.MATERIAL_INDEX(t, id$) AS INTEGER   -1 when absent
 EKTASK.PART(t, id$) AS MAP         the catalog entry, {} when absent
+EKTASK.REACH_LIMIT() AS DOUBLE     the most a collector's reach may be, metres
 EKTASK.UPGRADE(t, id$) AS MAP      {} when absent
 ```
 

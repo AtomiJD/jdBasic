@@ -5,6 +5,7 @@
 '   DIM t AS MAP = r{"task"}
 '   DIM k AS INTEGER = EKTASK.MATERIAL_INDEX(t, "sand")
 '   DIM press AS MAP = EKTASK.PART(t, "press")
+'   DIM far AS DOUBLE = EKTASK.REACH_LIMIT()    ' 8: the most a collector's "reach" may be
 '
 ' A task is one JSON object. SCHEMA checks types, required keys and refuses
 ' undeclared keys (a typo is named: "tool.raduis: not declared"); CHECK adds
@@ -486,6 +487,11 @@ FUNC CompactorCycle$(t AS MAP) AS STRING
         NEXT hops
     NEXT k
     RETURN ""
+ENDFUNC
+
+' The farthest a collector's nozzle may reach, metres.
+EXPORT FUNC REACH_LIMIT() AS DOUBLE
+    RETURN MAX_REACH
 ENDFUNC
 
 ' A copy of t whose materials carry the resolved "value", "tier" and

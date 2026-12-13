@@ -102,13 +102,17 @@ DIM NOZZLE_REACH AS DOUBLE = 6
 DIM BELT_SPEED AS DOUBLE = 1.5
 DIM GAIN_AIM AS MAP = {"short": 0.15, "medium": 0.2, "long": 0.25}
 ' The factory rates (collector, sorter, first compactor) start at FAB_START
-' times the plain ones; gain=on raises them where the gain falls short.
+' times the plain ones; gain=on raises them where the gain falls short. Where
+' higher rates deliver at most FLAT_FED times the field units of the round
+' before, the nozzle's reach goes to its limit instead (EKTASK.REACH_LIMIT, at
+' most half the field side) and the rates go back to those of that round.
 DIM FAB_START AS MAP = {"short": 1.25, "medium": 1, "long": 1}
 ' gain=on is bounded. A hand run plays at most HAND_LIMIT times the upper end
 ' of the length band (gain_min=<minutes> sets another limit) and a factory
 ' run no longer than the hand took. A seed gets GAIN_ROUNDS factory runs in
 ' all (gain_rounds=<n>). A hand run over its limit or a seed out of rounds
 ' is refused at once.
+DIM FLAT_FED AS DOUBLE = 1.02
 DIM GAIN_ROUNDS AS INTEGER = 8
 DIM HAND_LIMIT AS DOUBLE = 1.3
 DIM GAIN_STEP AS INTEGER = 30
@@ -429,7 +433,7 @@ ENDFUNC
 FUNC Knobs(d AS MAP) AS MAP
     DIM side AS DOUBLE = d{"cells"} * 0.25
     DIM total AS DOUBLE = d{"cells"} * d{"cells"} * 8
-    RETURN {"total": total, "rate0": total * START_SHARE / (180 * PACE_EFF), "gain": GAIN_START{d{"length"}}, "aim": d{"aim"}, "first": d{"money"} * 0.004, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side, "fab": FAB_START{d{"length"}}}
+    RETURN {"total": total, "rate0": total * START_SHARE / (180 * PACE_EFF), "gain": GAIN_START{d{"length"}}, "aim": d{"aim"}, "first": d{"money"} * 0.004, "entry": 0.08, "press": 0.5, "stack": 0.5, "regrow": 0.004, "side": side, "fab": FAB_START{d{"length"}}, "reach": NOZZLE_REACH}
 ENDFUNC
 
 FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
@@ -481,7 +485,7 @@ FUNC Build(th AS MAP, d AS MAP, kn AS MAP, seed AS INTEGER) AS MAP
     DIM gain_stack AS DOUBLE = total * s * (v2 / u2 - v1 / u1)
     DIM reach_c AS DOUBLE = Sig(CLAMP(SQR(0.06 * side * side / MATH.PI), 1.5, 4))
     DIM rate_c AS DOUBLE = Sig(r0 * 2 * kn{"fab"})
-    DIM nozzle AS DOUBLE = Sig(MAX([reach_c, MIN([NOZZLE_REACH, side / 2])]))
+    DIM nozzle AS DOUBLE = Sig(MAX([reach_c, MIN([kn{"reach"}, side / 2])]))
     DIM belt_speed AS DOUBLE = Sig(MAX([BELT_SPEED, rate_c * 1.1 / 10]))
     DIM ids AS MAP = {"c": d{"collector"}{"id"}, "b": d{"belt"}{"id"}, "s": d{"sorter"}{"id"}, "p": d{"compactor"}{"id"}, "k": d{"stacker"}{"id"}}
     DIM parts AS ARRAY = []
@@ -777,13 +781,15 @@ ENDFUNC
 ' field, the materials, the depots, the tool and its upgrades), so a round
 ' that only moves the factory does not play the hand again. hand_end is how
 ' that run ended; fed_before is what the factory delivered in the round
-' before with the same hand, -1 when there was none. rounds_used counts the
+' before with the same hand, -1 when there was none, at the rates fab_before.
+' rounds_used counts the
 ' factory runs of the seed against rounds_max; hand_limit_min is the hand
 ' limit in minutes an option set, 0 for the one of the length band.
 DIM hand_key$ AS STRING = ""
 DIM hand_frame AS INTEGER = -1
 DIM hand_end AS MAP = {}
 DIM fed_before AS DOUBLE = -1
+DIM fab_before AS DOUBLE = 1
 DIM rounds_used AS INTEGER = 0
 DIM rounds_max AS INTEGER = GAIN_ROUNDS
 DIM hand_limit_min AS DOUBLE = 0
@@ -800,8 +806,9 @@ ENDFUNC
 ' Plays task t to the end by hand and with the factory. Returns {"ok",
 ' "hand_min", "factory_min", "gain" (the share of the hand time the factory
 ' saves, -1 when the factory run is not done when the hand was), "aim",
-' "fab", "refuse"}. A gain under GAIN_AIM of the length raises the factory's
-' rates (kn "fab") for the next round. "refuse" says why no further round
+' "fab", "reach", "refuse"}. A gain under GAIN_AIM of the length raises the factory's
+' rates (kn "fab") for the next round, or the nozzle's reach (kn "reach") where
+' the last raise of the rates delivered no more. "refuse" says why no further round
 ' can help, "" while one can: the hand run did not finish within its limit,
 ' or the seed's rounds are used up.
 FUNC GainCheck(t AS MAP, kn AS MAP, length$ AS STRING) AS MAP
@@ -813,7 +820,7 @@ FUNC GainCheck(t AS MAP, kn AS MAP, length$ AS STRING) AS MAP
         hand_end = run_end
         fed_before = -1
     ENDIF
-    DIM g AS MAP = {"ok": 0, "hand_min": hand_frame / (60 * FPS), "factory_min": -1, "gain": -1, "aim": GAIN_AIM{length$}, "fab": kn{"fab"}, "refuse": ""}
+    DIM g AS MAP = {"ok": 0, "hand_min": hand_frame / (60 * FPS), "factory_min": -1, "gain": -1, "aim": GAIN_AIM{length$}, "fab": kn{"fab"}, "reach": MIN([kn{"reach"}, kn{"side"} / 2]), "refuse": ""}
     IF hand_frame < 0 THEN
         g{"refuse"} = "the bot does not finish " + t{"id"} + " by hand within " + FORMAT$("{:.1f}", limit_min) + " min (progress " + FORMAT$("{:.2f}", hand_end{"progress"} * 100) + " %, " + hand_end{"note"} + ")"
         RETURN g
@@ -829,15 +836,22 @@ FUNC GainCheck(t AS MAP, kn AS MAP, length$ AS STRING) AS MAP
         g{"ok"} = 1
         RETURN g
     ENDIF
-    DIM miss$ AS STRING = "factory gain " + IIF(fac > 0, FORMAT$("{:.1f}", g{"gain"} * 100) + " %", "none") + " under the aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " % at factory rates x" + FORMAT$("{:.3f}", g{"fab"}) + " (hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + IIF(fac > 0, FORMAT$("{:.2f}", g{"factory_min"}) + " min", "not done in that time, progress " + FORMAT$("{:.2f}", run_end{"progress"} * 100) + " %, " + run_end{"note"}) + ")"
+    DIM miss$ AS STRING = "factory gain " + IIF(fac > 0, FORMAT$("{:.1f}", g{"gain"} * 100) + " %", "none") + " under the aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " % at factory rates x" + FORMAT$("{:.3f}", g{"fab"}) + " and nozzle reach " + STR$(g{"reach"}) + " m (hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + IIF(fac > 0, FORMAT$("{:.2f}", g{"factory_min"}) + " min", "not done in that time, progress " + FORMAT$("{:.2f}", run_end{"progress"} * 100) + " %, " + run_end{"note"}) + ")"
     IF rounds_used >= rounds_max THEN g{"refuse"} = miss$ + " after " + STR$(rounds_used) + " gain rounds; the factory took " + FORMAT$("{:.0f}", fed) + " of " + FORMAT$("{:.0f}", t{"field"}{"total"}) + " field units" + IIF(fed_before >= 0, ", " + FORMAT$("{:.0f}", fed_before) + " in the round before", "")
+    DIM reach_cap AS DOUBLE = MIN([EKTASK.REACH_LIMIT(), kn{"side"} / 2])
+    IF fed_before >= 0 ANDALSO fed <= fed_before * FLAT_FED ANDALSO kn{"reach"} < reach_cap THEN
+        kn{"reach"} = reach_cap
+        kn{"fab"} = fab_before
+    ELSE
+        fab_before = kn{"fab"}
+        kn{"fab"} = kn{"fab"} * 1.25
+    ENDIF
     fed_before = fed
-    kn{"fab"} = kn{"fab"} * 1.25
     RETURN g
 ENDFUNC
 
 FUNC GainLine$(t AS MAP, g AS MAP) AS STRING
-    RETURN "GAIN " + t{"id"} + " hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + FORMAT$("{:.2f}", g{"factory_min"}) + " min, gain " + FORMAT$("{:.1f}", g{"gain"} * 100) + " % (aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " %), factory rates x" + FORMAT$("{:.3f}", g{"fab"})
+    RETURN "GAIN " + t{"id"} + " hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + FORMAT$("{:.2f}", g{"factory_min"}) + " min, gain " + FORMAT$("{:.1f}", g{"gain"} * 100) + " % (aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " %), factory rates x" + FORMAT$("{:.3f}", g{"fab"}) + ", nozzle reach " + STR$(g{"reach"}) + " m"
 ENDFUNC
 
 ' --- main ---

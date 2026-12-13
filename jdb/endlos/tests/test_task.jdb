@@ -254,6 +254,10 @@ t{"parts"}[0]{"reach"} = t{"parts"}[0]{"radius"} * 4
 TESTKIT.EQ(EKTASK.CHECK(t), "", "a collector may reach beyond its radius")
 t{"parts"}[0]{"reach"} = t{"parts"}[0]{"radius"} * 0.5
 TESTKIT.EQ(EKTASK.CHECK(t), "parts[0].reach: must be >= the radius", "a reach below the radius")
+t{"parts"}[0]{"reach"} = EKTASK.REACH_LIMIT()
+TESTKIT.EQ(EKTASK.CHECK(t), "", "a collector may reach REACH_LIMIT")
+t{"parts"}[0]{"reach"} = EKTASK.REACH_LIMIT() + 0.5
+TESTKIT.ISTRUE(INSTR(EKTASK.CHECK(t), "parts[0].reach: at most ") = 0, "and no farther: " + EKTASK.CHECK(t))
 t = Copy(a)
 t{"parts"}[1]{"reach"} = 5
 TESTKIT.EQ(EKTASK.CHECK(t), "parts[1].reach: only a collector has a reach", "only a collector has a reach")
