@@ -505,6 +505,10 @@ SUB RunCollector(s AS MAP, dt AS DOUBLE)
     s{"busy"} = 0
     DIM sk$ AS STRING = Key$(s{"id"})
     IF (stall_ver{sk$} ?? -1) = ver ANDALSO SUM(ABS(before - stall_buf{sk$})) = 0 THEN
+        ' The WORK is skipped, the nozzle's step is not: its timer runs as in a full pass.
+        IF budget > 0 ANDALSO (s{"reach"} ?? 0) > s{"radius"} THEN
+            IF Nozzle(s, before, dt) THEN MAP.DELETE(stall_ver, sk$)
+        ENDIF
         s{"blocked"} = IIF(SUM(before) >= s{"cap"} - EPS, 1, 0)
         moved_now = moved_now + HandOn(s, "out", "buf")
         RETURN
@@ -1035,6 +1039,8 @@ ENDFUNC
 EXPORT SUB TUNE(id AS INTEGER, p AS MAP)
     IF NOT MAP.EXISTS(sts, Key$(id)) THEN RETURN
     Configure(sts{Key$(id)}, p)
+    ' New values may let a collector work where it moved nothing before.
+    IF MAP.EXISTS(stall_ver, Key$(id)) THEN MAP.DELETE(stall_ver, Key$(id))
 ENDSUB
 
 EXPORT FUNC SNAPSHOT() AS MAP

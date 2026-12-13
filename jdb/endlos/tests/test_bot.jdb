@@ -39,6 +39,9 @@
 '   run       a belt run of 36 cells is laid by walking to its end with the
 '             button held; a run whose end the aim never finds is dropped
 '             with Escape and pressed again, three times, then given up
+'   edge      a run of two cells on a pile's edge, its end in range but
+'             not to be aimed at from there: the bot steps nearer and lays
+'             it without the Escape
 '   on belt   a cell whose stand point lies on a belt row is worked: the
 '             bot steps onto the belt
 '   room      the stops of an indoor room halt EKHEAD's walker where they
@@ -77,6 +80,11 @@ DIM RUN_ROW AS INTEGER = 40
 DIM RUN_FROM AS INTEGER = 4
 DIM RUN_TO AS INTEGER = 39
 DIM RUN_FRAMES AS INTEGER = 1500
+DIM EDGE_ROW AS INTEGER = 22
+DIM EDGE_FROM AS INTEGER = 28
+DIM EDGE_TO AS INTEGER = 29
+DIM EDGE_STAND AS DOUBLE = 3.9
+DIM EDGE_FRAMES AS INTEGER = 400
 DIM ROOM_WALK$ AS STRING = "tests/data/room_wall.json"
 DIM ROOM_FRAMES AS INTEGER = 120
 
@@ -949,6 +957,48 @@ DIM run_left AS INTEGER = PlayUntilDone()
 run_marks = EKBOT.STATUS(){"marks"}
 TESTKIT.ISTRUE(MAP.EXISTS(run_marks, "run given up 3"), "after three tries the build gives up: " + EKBOT.STATUS(){"note"})
 TESTKIT.EQ(BeltsOnRow(RUN_ROW), 0, "still without a belt")
+
+' ------------------------------------------------------------- a short run on a pile
+TESTKIT.SUITE("a belt run of two cells on a pile's edge: the bot steps nearer")
+' The field clean but for a pile from x = 5.75 to 9 m; the run lies on it,
+' its end 1.5 m before the far edge. From 3.9 m the aim passes from the
+' cell before the end to the floor behind the pile.
+OneRun(EDGE_FROM, EDGE_TO)
+DIM eg_steps AS MAP = EKBOT.SNAPSHOT()
+eg_steps{"steps"}[2]{"v"} = EDGE_ROW
+eg_steps{"steps"}[3]{"v"} = EDGE_ROW
+EKBOT.RESTORE(eg_steps)
+DIM eg_fs AS MAP = EKFIELD.SNAPSHOT()
+DIM eg_dims AS ARRAY = EKFIELD.DIMS()
+DIM eg_amount AS ARRAY = eg_fs{"target"} + 0.0
+DIM eg_i AS INTEGER
+DIM eg_j AS INTEGER
+FOR eg_i = 87 TO 99
+    FOR eg_j = 56 TO 76
+        eg_amount[eg_i * eg_dims[1] + eg_j] = eg_fs{"full"}
+    NEXT eg_j
+NEXT eg_i
+eg_fs{"amount"} = eg_amount
+EKFIELD.RESTORE(eg_fs)
+DIM eg_end AS ARRAY = [EKBUILD.ORIGIN()[0] + EDGE_TO + 0.5, EKBUILD.ORIGIN()[1] + EDGE_ROW + 0.5]
+TESTKIT.ISTRUE(EKFIELD.HEIGHT_AT(eg_end[0], eg_end[1]) > 0.5, "the run's end lies " + STR$(EKFIELD.HEIGHT_AT(eg_end[0], eg_end[1])) + " m high on the pile")
+TESTKIT.ISTRUE(EKFIELD.HEIGHT_AT(eg_end[0] + 2.0, eg_end[1]) <= 0, "the floor 2 m behind it is clean")
+DIM eg_head AS MAP = EKHEAD.SNAPSHOT()
+eg_head{"poses"}[0]{"pos"} = [eg_end[0] - EDGE_STAND, 0.0, eg_end[1]]
+EKHEAD.RESTORE(eg_head)
+DIM eg_f AS INTEGER
+DIM eg_pressed AS DOUBLE = -1
+FOR eg_f = 1 TO EDGE_FRAMES
+    act = Play()
+    IF eg_pressed < 0 ANDALSO EKBOT.SNAPSHOT(){"step_k"} = 3 THEN eg_pressed = eg_end[0] - EKHEAD.POSE(0){"pos"}[0]
+    IF EKBOT.SNAPSHOT(){"step_k"} >= 4 THEN EXITFOR
+NEXT eg_f
+DIM eg_stands AS DOUBLE = eg_end[0] - EKHEAD.POSE(0){"pos"}[0]
+TESTKIT.ISTRUE(eg_pressed > 3.5 ANDALSO eg_pressed <= 4.0, "the run is pressed with its end in range, " + STR$(eg_pressed) + " m away")
+TESTKIT.ISTRUE(eg_f <= EDGE_FRAMES, "the run is let go at its end after " + FORMAT$("{:.1f}", eg_f / 60) + " s, long before the Escape of " + FORMAT$("{:.0f}", 900 / 60) + " s")
+TESTKIT.EQ(BeltsOnRow(EDGE_ROW), EDGE_TO - EDGE_FROM + 1, "both cells of the run are belts")
+TESTKIT.EQ(MAP.SIZE(EKBOT.STATUS(){"marks"}), 0, "pressed once")
+TESTKIT.ISTRUE(eg_stands < eg_pressed - 0.3, "the bot walked nearer: " + STR$(eg_stands) + " m from the end")
 
 ' ------------------------------------------------------------- a stand on a belt
 TESTKIT.SUITE("a cell whose stand point lies on a belt row: the bot steps onto the belt")

@@ -38,8 +38,10 @@
 '              sorter's side port to a depot. In a fill task a chute runs
 '              from a depot to the collector, which spreads. A belt is
 '              dragged with the button held from its first cell while the
-'              bot walks up to its last; a run whose end it cannot aim at
-'              is pressed again, and after RELEASE_TRIES the plan ends.
+'              bot walks up to its last, and nearer still when the aim does
+'              not meet that cell from where it stands; a run whose end it
+'              cannot aim at is pressed again, and after RELEASE_TRIES the
+'              plan ends.
 ' The mouse turns the camera: the right button is held and the mouse moves
 ' by whole pixels (EKINPUT.TUNING: radians per pixel); when it leaves the
 ' middle of the screen the button is let go for a frame and the mouse goes
@@ -83,6 +85,11 @@ DIM STALL AS INTEGER = 300
 DIM RELEASE_MAX AS INTEGER = 900
 DIM RELEASE_TRIES AS INTEGER = 3
 DIM STALL_MOVE AS DOUBLE = 0.05
+DIM RUN_FAR AS DOUBLE = 4.0
+DIM NEARER_AFTER AS INTEGER = 72
+DIM NEARER_STEP AS DOUBLE = 0.75
+DIM NEARER_MIN AS DOUBLE = 1.5
+DIM NEARER_KEEP AS DOUBLE = 0.25
 
 DIM plan$ AS STRING = ""
 DIM opts AS MAP = {}
@@ -1352,8 +1359,12 @@ SUB Build()
             ' than a cell, and on a pile's edge the ray passes from the slope
             ' to the floor behind it. A run whose end the aim does not find
             ' in RELEASE_MAX frames is dropped with Escape and pressed afresh;
-            ' after RELEASE_TRIES the build gives up.
+            ' after RELEASE_TRIES the build gives up. A bot that stands within
+            ' range of the end and has aimed for NEARER_AFTER frames without
+            ' meeting the cell walks NEARER_STEP closer (down to NEARER_MIN):
+            ' a steeper ray clears the pile's edge.
             DIM q AS ARRAY = CellPoint(st{"u"}, st{"v"})
+            DIM far AS DOUBLE = st{"far"} ?? RUN_FAR
             IF step_t = RELEASE_MAX + 1 THEN
                 out_left = TRUE
                 out_keys = APPEND(out_keys, "Escape")
@@ -1370,12 +1381,20 @@ SUB Build()
                     step_k = step_k - 1
                 ENDIF
             ELSE
-                DIM near_end AS INTEGER = Approach(q[0], q[1], 1.0, 4.0, BUILD_STAND)
+                DIM near_end AS INTEGER = Approach(q[0], q[1], 1.0, far, MIN([BUILD_STAND, far - NEARER_KEEP]))
                 IF AimedAt(st{"u"}, st{"v"}) THEN
                     step_k = step_k + 1
                     step_t = 0
                 ELSE
                     out_left = TRUE
+                    IF near_end THEN
+                        steps[step_k]{"aimed"} = (st{"aimed"} ?? 0) + 1
+                        IF steps[step_k]{"aimed"} >= NEARER_AFTER ANDALSO far > NEARER_MIN THEN
+                            DIM from_end AS ARRAY = view{"pose"}{"pos"}
+                            steps[step_k]{"far"} = MAX([NEARER_MIN, MIN([far, SQR((from_end[0] - q[0]) ^ 2 + (from_end[2] - q[1]) ^ 2)]) - NEARER_STEP])
+                            steps[step_k]{"aimed"} = 0
+                        ENDIF
+                    ENDIF
                 ENDIF
             ENDIF
         CASE "wait"

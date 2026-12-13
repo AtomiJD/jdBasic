@@ -408,6 +408,76 @@ FOR fno = 7201 TO 10900
 NEXT fno
 TESTKIT.EQARRAY(loaded_at, [10800], "after a load, 60 s from the frame loaded")
 
+' ------------------------------------------------- a collector that waits
+TESTKIT.SUITE("a collector with nothing to do: saved after a checkpoint, loaded")
+DIM IDLE_AT AS INTEGER = 100
+DIM IDLE_SAVE AS INTEGER = 241
+
+' tests/data/rules.json with only its prebuilt collector, fast and roomy, so
+' that it has emptied everything it reaches long before IDLE_AT. "reach":
+' the collector has a nozzle that looks for dirt again every second.
+' "upgrade": the first upgrade is free and widens the collector's circle.
+FUNC IdleTask(how$ AS STRING) AS MAP
+    DIM it AS MAP = EKTASK.LOAD("tests/data/rules.json"){"task"}
+    DIM ps AS ARRAY = it{"parts"}
+    DIM col AS MAP = ps[0]
+    col{"rate"} = 4000
+    col{"capacity"} = 100000
+    IF how$ = "reach" THEN col{"reach"} = 3
+    ps[0] = col
+    it{"parts"} = ps
+    it{"prebuilt"} = [it{"prebuilt"}[0]]
+    IF how$ = "upgrade" THEN
+        DIM us AS ARRAY = it{"upgrades"}
+        DIM up AS MAP = us[0]
+        up{"price"} = 0
+        up{"sets"} = {"parts.collector.radius": 3}
+        us[0] = up
+        it{"upgrades"} = us
+    ENDIF
+    RETURN it
+ENDFUNC
+
+SUB IdleSave(how$ AS STRING)
+    DIM it AS MAP = IdleTask(how$)
+    DIM path$ AS STRING = OUT_DIR$ + "save_idle_" + how$ + ".json"
+    EKCMD.CHECKPOINTS(EVERY)
+    EKCMD.INIT(it, 1)
+    EKCMD.TICK(IDLE_AT - 10)
+    DIM idle$ AS STRING = EKFIELD.DIGEST()
+    EKCMD.TICK(IDLE_AT)
+    TESTKIT.EQ(EKFIELD.DIGEST(), idle$, how$ + ": the collector has emptied what it reaches and moves nothing")
+    IF how$ = "upgrade" THEN
+        TESTKIT.EQ(EKCMD.APPLY({"cmd": "buy", "player": 0, "frame": IDLE_AT + 1, "upgrade": "up-broom"}), "", "upgrade: the wider circle is bought while the collector waits")
+        EKCMD.TICK(IDLE_AT + 2)
+        TESTKIT.ISTRUE(EKFIELD.DIGEST() <> idle$, "upgrade: the collector gathers in its wider circle from the next tick on")
+    ENDIF
+    EKCMD.TICK(IDLE_SAVE)
+    DIM live$ AS STRING = EKCMD.WORLD_HASH()
+    TESTKIT.EQ(EKSAVE.WRITE(path$), TRUE, how$ + ": WRITE at frame " + STR$(IDLE_SAVE))
+    TESTKIT.EQ(JSON.PARSE(TXTREADER$(path$)){"base_frame"}, IDLE_SAVE - 1, how$ + ": the save's base is the checkpoint one frame before")
+    EKCMD.INIT(it, 1)
+    TESTKIT.EQ(EKSAVE.READ(path$), TRUE, how$ + ": the save loads " + EKSAVE.LAST_ERROR$())
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), live$, how$ + ": into the saved world")
+    ' without checkpoints the save is the world itself: it must go on as the live one does
+    EKCMD.CHECKPOINTS(0)
+    EKCMD.INIT(it, 1)
+    EKCMD.TICK(IDLE_AT)
+    IF how$ = "upgrade" THEN TESTKIT.EQ(EKCMD.APPLY({"cmd": "buy", "player": 0, "frame": IDLE_AT + 1, "upgrade": "up-broom"}), "", "upgrade: bought again in the run without checkpoints")
+    EKCMD.TICK(IDLE_AT + 1)
+    TESTKIT.EQ(EKSAVE.WRITE(path$), TRUE, how$ + ": WRITE of the whole world")
+    EKCMD.TICK(IDLE_SAVE)
+    live$ = EKCMD.WORLD_HASH()
+    EKCMD.INIT(it, 1)
+    TESTKIT.EQ(EKSAVE.READ(path$), TRUE, how$ + ": the whole world loads " + EKSAVE.LAST_ERROR$())
+    EKCMD.TICK(IDLE_SAVE)
+    TESTKIT.EQ(EKCMD.WORLD_HASH(), live$, how$ + ": and plays on to the world of the run without a break")
+    EKCMD.CHECKPOINTS(EVERY)
+ENDSUB
+
+IdleSave("reach")
+IdleSave("upgrade")
+
 ' ------------------------------------------------------- measurements
 TESTKIT.SUITE("measurements")
 EKCMD.INIT(t, 2)
