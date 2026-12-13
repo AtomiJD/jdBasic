@@ -606,6 +606,8 @@ seed would draw:
 | `id=` | the task's id (and the default file name) |
 | `live=` | `on` (the default): tune against the bot as well; `off`: the formula alone |
 | `gain=` | `off` (the default); `on`: also play the task to the end by hand and with the factory, and tune until the factory saves its share of the time (see below). A task tuned that way can differ from the one `gain=off` writes |
+| `gain_rounds=` | with `gain=on`: how many factory runs a seed gets, a whole number from 1 (default 8) |
+| `gain_min=` | with `gain=on`: the minutes a hand run may take (default 1.3 times the upper end of the length band) |
 
 An option the theme does not offer is refused by name, for example
 `ERROR seed 5 theme yard: mode=fill: theme yard has clear`.
@@ -723,6 +725,23 @@ plan, against the hand finish:
 
 Before this rework the factory made the finish slower or barely faster:
 gen-yard-13 18.57 min, camp-06 26.81 min, camp-09 48.62 min.
+
+**`gain=on` ends.** A round that misses the gain raises the factory rates
+by a quarter and plays the factory again. Two bounds end that, each with
+an `ERROR seed <n> theme <t>: gain=on: ...` line and exit 1:
+
+| Bound | Refusal |
+| --- | --- |
+| the hand run: 1.3 times the upper end of the length band (`HAND_LIMIT`, or `gain_min=`) | `the bot does not finish <id> by hand within <m> min (progress <p> %, <plan and the bot's note>)` |
+| 8 factory runs for a seed (`GAIN_ROUNDS`, or `gain_rounds=`) | `factory gain <g> % under the aim <a> % at factory rates x<f> (hand <m> min, factory then finish <m> min) after 8 gain rounds; the factory took <u> of <total> field units, <u> in the round before` |
+
+`gain=on` also works with `live=off`: the formula tunes, the bot plays only
+the gain. A factory run plays no longer than the hand took.
+
+The units in the refusal show a factory that higher rates do not help: it
+has emptied what its nozzle reaches. On gen-beach-56 (long, 28 m a side)
+the factory took 28 to 29 % of the field at rates x1, x4 and x16, and the
+gain stayed at 18 to 22 % against an aim of 25 %.
 
 The hand finish the tuning aims at is drawn inside the band, so the tasks
 of one length do not all take the same time. The bands live in

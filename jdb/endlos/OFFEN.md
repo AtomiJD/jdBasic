@@ -56,4 +56,4 @@
 - A key press and release within one frame: solved in EKINPUT through ON "KEYDOWN" / "MOUSEDOWN" (TAPE calls them per event). Untested in a real window.
 - TAPE cannot carry gamepad state, so a recording with a pad does not replay (jdBasic ticket).
 - regrow conserves the field total, so clear-mode progress cannot drop under it; cleared cells get dirty again instead. Counting progress by clean cells is the option if that is wanted.
-- `tools/taskgen.jdb 56 - - gain=on` never ends (#1670); without `gain=on` the seed generates in 202 s. The other 59 of seeds 1-60 generate with `gain=on` and reach their aim.
+- `tools/taskgen.jdb 56 - - gain=on` is refused after 8 gain rounds, about 68 min (#1670): on gen-beach-56 the collector has emptied what its nozzle reaches, so higher factory rates leave the gain at 18 to 22 % against an aim of 25 %. With collector `reach` 8 at rates x1 the gain is 27.3 %; the generator tunes rates only. `GAIN_ROUNDS` 8 has no margin: seed 22 needs 8 runs, seed 4 needs 7. Without `gain=on` seed 56 generates in 202 s.

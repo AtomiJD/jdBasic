@@ -4,8 +4,8 @@
 ' options choose length, mode, rule, parts and id, a broken theme or option
 ' is named, a theme or task that reads poorly in the view is named (taskgen
 ' look), the factory chain unlocks at once with a nozzle and a belt that
-' keeps up, materials carry a mass, and a sweep of 20 seeds passes taskcheck
-' with every length and reads well.
+' keeps up, materials carry a mass, gain=on refuses a seed at its bound, and
+' a sweep of 20 seeds passes taskcheck with every length and reads well.
 '
 '   cd jdb/endlos && jdBasic tests/test_taskgen.jdb [live]
 '
@@ -282,6 +282,11 @@ lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x3.json", 
 lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x4.json", "parts=all"]])
 lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x5.json", "size=9"]])
 lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x6.json", "gain=maybe"]])
+lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x7.json", "gain_rounds=0"]])
+lists = APPEND(lists, [["tools/taskgen.jdb", "11", "yard", OUT_DIR + "x8.json", "gain_min=soon"]])
+' gain=on with a hand limit of half a minute: the bound that ends a gain
+' check is reached without playing a task to its end.
+lists = APPEND(lists, [["tools/taskgen.jdb", "5", "yard", OUT_DIR + "bound.json", "live=off", "gain=on", "gain_min=0.5"]])
 answers = ExecAll(lists)
 DIM checks AS ARRAY = ExecAll([CheckArgs(OUT_DIR + "len-short.json"), CheckArgs(OUT_DIR + "len-medium.json"), CheckArgs(OUT_DIR + "len-long.json"), CheckArgs(OUT_DIR + "opt.json"), CheckArgs(OUT_DIR + "opt2.json")])
 DIM hands AS ARRAY = []
@@ -311,6 +316,14 @@ TESTKIT.ISTRUE(INSTR(answers[7]{"output"}, "length=endless: not one of short, me
 TESTKIT.ISTRUE(INSTR(answers[8]{"output"}, "parts=all: not one of factory, sorter, full") >= 0, "so is a part set")
 TESTKIT.ISTRUE(INSTR(answers[9]{"output"}, "unknown option size") >= 0, "and an unknown option")
 TESTKIT.ISTRUE(INSTR(answers[10]{"output"}, "gain=maybe: on or off") >= 0, "gain takes on or off")
+TESTKIT.ISTRUE(answers[11]{"exit_code"} = 1 ANDALSO INSTR(answers[11]{"output"}, "gain_rounds=0: a whole number from 1") >= 0, "gain_rounds takes a whole number from 1")
+TESTKIT.ISTRUE(answers[12]{"exit_code"} = 1 ANDALSO INSTR(answers[12]{"output"}, "gain_min=soon: minutes above 0") >= 0, "gain_min takes minutes")
+
+TESTKIT.SUITE("gain=on ends at its bound")
+g = answers[13]
+TESTKIT.EQ(g{"exit_code"}, 1, "a hand run over its limit refuses the seed")
+TESTKIT.ISTRUE(INSTR(g{"output"}, "ERROR seed 5 theme yard: gain=on: the bot does not finish gen-yard-5 by hand within 0.5 min (progress ") >= 0, "and says so with the limit and the progress: " + TRIM$(g{"output"}))
+TESTKIT.ISTRUE(INSTR(g{"output"}, "GEN ") < 0 ANDALSO INSTR(g{"output"}, "GAIN ") < 0, "no task is announced")
 
 TESTKIT.SUITE("a broken theme is named")
 answers = ExecAll([GenArgs(3, "tests/taskgen/missing_keys.json", OUT_DIR + "b1.json"), GenArgs(3, "tests/taskgen/no_minor.json", OUT_DIR + "b2.json"), GenArgs(3, "tests/taskgen/not_json.json", OUT_DIR + "b3.json"), GenArgs(3, "no-such-theme", OUT_DIR + "b4.json")])

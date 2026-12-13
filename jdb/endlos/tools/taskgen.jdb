@@ -37,7 +37,7 @@
 '   jdBasic tools/taskgen.jdb look <task.json|theme>
 ' checks only how a task or a theme reads in the view (see LookFault$ and
 ' TaskLookFault$): "LOOK ...: reads well", exit 0, or the fault, exit 1.
-IMPORT EKTASK, TASKPACE, EKPACE, EKBOT, EKHEAD, EKFIELD
+IMPORT EKTASK, TASKPACE, EKPACE, EKBOT, EKHEAD, EKFIELD, EKFAB
 
 ' Creates the folder a written file goes into, so a clean checkout works.
 SUB MakeDirFor(path$ AS STRING)
@@ -104,6 +104,13 @@ DIM GAIN_AIM AS MAP = {"short": 0.15, "medium": 0.2, "long": 0.25}
 ' The factory rates (collector, sorter, first compactor) start at FAB_START
 ' times the plain ones; gain=on raises them where the gain falls short.
 DIM FAB_START AS MAP = {"short": 1.25, "medium": 1, "long": 1}
+' gain=on is bounded. A hand run plays at most HAND_LIMIT times the upper end
+' of the length band (gain_min=<minutes> sets another limit) and a factory
+' run no longer than the hand took. A seed gets GAIN_ROUNDS factory runs in
+' all (gain_rounds=<n>). A hand run over its limit or a seed out of rounds
+' is refused at once.
+DIM GAIN_ROUNDS AS INTEGER = 8
+DIM HAND_LIMIT AS DOUBLE = 1.3
 DIM GAIN_STEP AS INTEGER = 30
 DIM DONE_AT AS DOUBLE = 0.9999
 DIM FPS AS INTEGER = 60
@@ -616,10 +623,14 @@ FUNC OptionError$(th AS MAP, key$ AS STRING, value$ AS STRING, opts AS MAP) AS S
             IF value$ = "" THEN RETURN "id= needs a value"
         CASE "live"
             IF NOT (value$ IN ["on", "off"]) THEN RETURN "live=" + value$ + ": on or off"
+        CASE "gain_rounds"
+            IF VAL(value$) < 1 ORELSE VAL(value$) <> INT(VAL(value$)) THEN RETURN "gain_rounds=" + value$ + ": a whole number from 1"
+        CASE "gain_min"
+            IF VAL(value$) <= 0 THEN RETURN "gain_min=" + value$ + ": minutes above 0"
         CASE "gain"
             IF NOT (value$ IN ["on", "off"]) THEN RETURN "gain=" + value$ + ": on or off"
         DEFAULT
-            RETURN "unknown option " + key$ + " (length, mode, rule, parts, id, live, gain)"
+            RETURN "unknown option " + key$ + " (length, mode, rule, parts, id, live, gain, gain_rounds, gain_min)"
     ENDSWITCH
     RETURN ""
 ENDFUNC
@@ -729,7 +740,10 @@ ENDFUNC
 ' The frame the bot finishes task t in, -1 when it does not within
 ' max_frames. By hand: the finish plan buying only the tool upgrades. With
 ' the factory: the factory plan until the default chain earns, then the
-' finish plan buying every upgrade.
+' finish plan buying every upgrade. Leaves how the run ended in run_end:
+' the progress, the bot's note and the field units the factory delivered.
+DIM run_end AS MAP = {"progress": 0, "note": "", "fed": 0}
+
 FUNC FinishFrame(t AS MAP, factory AS INTEGER, max_frames AS INTEGER) AS INTEGER
     EKHEAD.INIT(t, 1)
     DIM phase$ AS STRING = IIF(factory, "factory", "finish")
@@ -738,27 +752,41 @@ FUNC FinishFrame(t AS MAP, factory AS INTEGER, max_frames AS INTEGER) AS INTEGER
     ELSE
         EKBOT.PLAN("finish", {"only": ToolUpgrades(t)})
     ENDIF
+    DIM ended AS INTEGER = -1
     DIM f AS INTEGER = 0
     FOR f = 1 TO max_frames
         EKBOT.SEE(EKHEAD.VIEW())
         EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
         EKHEAD.PLAY()
         IF f MOD GAIN_STEP = 0 THEN
-            IF EKFIELD.PROGRESS() >= DONE_AT THEN RETURN f
+            IF EKFIELD.PROGRESS() >= DONE_AT THEN
+                ended = f
+                EXITFOR
+            ENDIF
             IF phase$ = "factory" ANDALSO EKBOT.STATUS(){"done"} THEN
                 phase$ = "finish"
                 EKBOT.PLAN("finish", {})
             ENDIF
         ENDIF
     NEXT f
-    RETURN -1
+    run_end = {"progress": EKFIELD.PROGRESS(), "note": phase$ + " plan, " + EKBOT.STATUS(){"note"}, "fed": DOT(EKFAB.PAID_TOTAL(), EKFIELD.UNITS())}
+    RETURN ended
 ENDFUNC
 
 ' The hand finish of the last task measured, kept by what it depends on (the
 ' field, the materials, the depots, the tool and its upgrades), so a round
-' that only moves the factory does not play the hand again.
+' that only moves the factory does not play the hand again. hand_end is how
+' that run ended; fed_before is what the factory delivered in the round
+' before with the same hand, -1 when there was none. rounds_used counts the
+' factory runs of the seed against rounds_max; hand_limit_min is the hand
+' limit in minutes an option set, 0 for the one of the length band.
 DIM hand_key$ AS STRING = ""
 DIM hand_frame AS INTEGER = -1
+DIM hand_end AS MAP = {}
+DIM fed_before AS DOUBLE = -1
+DIM rounds_used AS INTEGER = 0
+DIM rounds_max AS INTEGER = GAIN_ROUNDS
+DIM hand_limit_min AS DOUBLE = 0
 
 FUNC HandKey$(t AS MAP) AS STRING
     DIM ups AS ARRAY = []
@@ -771,23 +799,41 @@ ENDFUNC
 
 ' Plays task t to the end by hand and with the factory. Returns {"ok",
 ' "hand_min", "factory_min", "gain" (the share of the hand time the factory
-' saves), "aim"}; a gain under GAIN_AIM of the length raises the factory's
-' rates (kn "fab") for the next round.
+' saves, -1 when the factory run is not done when the hand was), "aim",
+' "fab", "refuse"}. A gain under GAIN_AIM of the length raises the factory's
+' rates (kn "fab") for the next round. "refuse" says why no further round
+' can help, "" while one can: the hand run did not finish within its limit,
+' or the seed's rounds are used up.
 FUNC GainCheck(t AS MAP, kn AS MAP, length$ AS STRING) AS MAP
-    DIM max_frames AS INTEGER = CINT(TASKPACE.LENGTH_BAND(length$)[1] * 1.3 * 60 * FPS)
+    DIM limit_min AS DOUBLE = IIF(hand_limit_min > 0, hand_limit_min, TASKPACE.LENGTH_BAND(length$)[1] * HAND_LIMIT)
     DIM key$ AS STRING = HandKey$(t)
     IF key$ <> hand_key$ THEN
-        hand_frame = FinishFrame(t, 0, max_frames)
+        hand_frame = FinishFrame(t, 0, CINT(limit_min * 60 * FPS))
         hand_key$ = key$
+        hand_end = run_end
+        fed_before = -1
     ENDIF
-    DIM fab_used AS DOUBLE = kn{"fab"}
-    DIM fac AS INTEGER = FinishFrame(t, 1, max_frames)
-    DIM gain AS DOUBLE = -1
-    IF hand_frame > 0 ANDALSO fac > 0 THEN gain = 1 - fac / hand_frame
-    DIM aim AS DOUBLE = GAIN_AIM{length$}
-    DIM ok AS INTEGER = IIF(gain >= aim, 1, 0)
-    IF NOT ok THEN kn{"fab"} = kn{"fab"} * 1.25
-    RETURN {"ok": ok, "hand_min": hand_frame / (60 * FPS), "factory_min": fac / (60 * FPS), "gain": gain, "aim": aim, "fab": fab_used}
+    DIM g AS MAP = {"ok": 0, "hand_min": hand_frame / (60 * FPS), "factory_min": -1, "gain": -1, "aim": GAIN_AIM{length$}, "fab": kn{"fab"}, "refuse": ""}
+    IF hand_frame < 0 THEN
+        g{"refuse"} = "the bot does not finish " + t{"id"} + " by hand within " + FORMAT$("{:.1f}", limit_min) + " min (progress " + FORMAT$("{:.2f}", hand_end{"progress"} * 100) + " %, " + hand_end{"note"} + ")"
+        RETURN g
+    ENDIF
+    rounds_used = rounds_used + 1
+    DIM fac AS INTEGER = FinishFrame(t, 1, hand_frame)
+    DIM fed AS DOUBLE = run_end{"fed"}
+    IF fac > 0 THEN
+        g{"factory_min"} = fac / (60 * FPS)
+        g{"gain"} = 1 - fac / hand_frame
+    ENDIF
+    IF g{"gain"} >= g{"aim"} THEN
+        g{"ok"} = 1
+        RETURN g
+    ENDIF
+    DIM miss$ AS STRING = "factory gain " + IIF(fac > 0, FORMAT$("{:.1f}", g{"gain"} * 100) + " %", "none") + " under the aim " + FORMAT$("{:.0f}", g{"aim"} * 100) + " % at factory rates x" + FORMAT$("{:.3f}", g{"fab"}) + " (hand " + FORMAT$("{:.2f}", g{"hand_min"}) + " min, factory then finish " + IIF(fac > 0, FORMAT$("{:.2f}", g{"factory_min"}) + " min", "not done in that time, progress " + FORMAT$("{:.2f}", run_end{"progress"} * 100) + " %, " + run_end{"note"}) + ")"
+    IF rounds_used >= rounds_max THEN g{"refuse"} = miss$ + " after " + STR$(rounds_used) + " gain rounds; the factory took " + FORMAT$("{:.0f}", fed) + " of " + FORMAT$("{:.0f}", t{"field"}{"total"}) + " field units" + IIF(fed_before >= 0, ", " + FORMAT$("{:.0f}", fed_before) + " in the round before", "")
+    fed_before = fed
+    kn{"fab"} = kn{"fab"} * 1.25
+    RETURN g
 ENDFUNC
 
 FUNC GainLine$(t AS MAP, g AS MAP) AS STRING
@@ -865,7 +911,9 @@ IF (opts{"mode"} ?? "") = "fill" ANDALSO (opts{"rule"} ?? "") = "regrow" THEN
     END 1
 ENDIF
 live_on = IIF((opts{"live"} ?? "on") = "on", 1, 0)
-gain_on = IIF((opts{"gain"} ?? "off") = "on" ANDALSO live_on, 1, 0)
+gain_on = IIF((opts{"gain"} ?? "off") = "on", 1, 0)
+rounds_max = CINT(VAL(opts{"gain_rounds"} ?? STR$(GAIN_ROUNDS)))
+hand_limit_min = VAL(opts{"gain_min"} ?? "0")
 DIM task_id$ AS STRING = opts{"id"} ?? ("gen-" + th{"id"} + "-" + STR$(seed))
 DIM out_path$ AS STRING = "tests/out/gen/" + task_id$ + ".json"
 IF LEN(argv) > 3 ANDALSO argv[3] <> "-" THEN out_path$ = argv[3]
@@ -905,6 +953,10 @@ FOR attempt = 1 TO ATTEMPTS
         IF InBand(rep) ANDALSO live_on THEN live = LiveCheck(loaded{"task"}, kn)
         gain = {"ok": 1}
         IF InBand(rep) ANDALSO live{"ok"} ANDALSO gain_on THEN gain = GainCheck(loaded{"task"}, kn, d{"length"})
+        IF (gain{"refuse"} ?? "") <> "" THEN
+            PRINT "ERROR seed " + STR$(seed) + " theme " + theme$ + ": gain=on: " + gain{"refuse"}
+            END 1
+        ENDIF
         IF InBand(rep) ANDALSO live{"ok"} ANDALSO gain{"ok"} THEN
             t{"goals"} = {"stars": rep{"stars"}, "length": d{"length"}}
             TXTWRITER out_path$, Text$(t)
