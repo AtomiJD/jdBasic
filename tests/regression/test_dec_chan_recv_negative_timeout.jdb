@@ -1,0 +1,100 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' The error text of CHAN.RECV(ch, ms), "" when it does not raise.
+FUNC RecvError(ch AS INTEGER, ms AS INTEGER) AS STRING
+    DIM caught AS STRING = ""
+    TRY
+        DIM got AS VARIANT = CHAN.RECV(ch, ms)
+    CATCH
+        caught = ERRMSG$
+    ENDTRY
+    RETURN caught
+ENDFUNC
+
+FUNC MinusTwo() AS INTEGER
+    RETURN -2
+ENDFUNC
+
+DIM msg AS STRING
+DIM v AS VARIANT
+DIM waits[2] AS INTEGER
+DIM holder AS MAP
+DIM neg AS INTEGER = -7
+
+' a channel with a value waiting: a negative timeout raises and leaves the value
+DIM full AS INTEGER = CHAN.OPEN(4)
+CHAN.SEND full, 11
+msg = ""
+TRY
+    v = CHAN.RECV(full, -1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "CHAN.RECV") >= 0 ANDALSO INSTR(msg, "timeout_ms") >= 0, "literal -1 raises a CHAN.RECV timeout_ms error [" + msg + "]")
+Check(INSTR(msg, "-1") >= 0, "the error names the value -1 [" + msg + "]")
+Check(CHAN.LEN(full) = 1, "the value stays in the channel after the error")
+
+' the negative number in other forms
+msg = RecvError(full, neg)
+Check(INSTR(msg, "timeout_ms") >= 0, "variable -7 raises [" + msg + "]")
+msg = RecvError(full, 3 - 10)
+Check(INSTR(msg, "timeout_ms") >= 0, "expression 3 - 10 raises [" + msg + "]")
+msg = RecvError(full, MinusTwo())
+Check(INSTR(msg, "timeout_ms") >= 0, "function answer -2 raises [" + msg + "]")
+waits[0] = -3
+msg = RecvError(full, waits[0])
+Check(INSTR(msg, "timeout_ms") >= 0, "array cell -3 raises [" + msg + "]")
+holder{"w"} = -4
+msg = ""
+TRY
+    v = CHAN.RECV(full, holder{"w"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "timeout_ms") >= 0, "map field -4 raises [" + msg + "]")
+msg = RecvError(full, -2147483647)
+Check(INSTR(msg, "timeout_ms") >= 0, "a large negative number raises [" + msg + "]")
+Check(CHAN.LEN(full) = 1, "the value is still there after every error")
+
+' a closed channel: the negative timeout raises before the EOF marker is answered
+DIM shut AS INTEGER = CHAN.OPEN(1)
+CHAN.CLOSE shut
+msg = RecvError(shut, -1)
+Check(INSTR(msg, "timeout_ms") >= 0, "negative timeout on a closed channel raises [" + msg + "]")
+
+' an unknown handle is named first
+msg = RecvError(987654, -1)
+Check(INSTR(msg, "invalid channel handle") >= 0, "unknown handle is reported as such [" + msg + "]")
+
+' timeouts from 0 work as before
+v = CHAN.RECV(full, 0)
+Check(v = 11, "timeout 0 takes the waiting value")
+v = CHAN.RECV(full, 0)
+Check(CHAN.IS_TIMEOUT(v), "timeout 0 on an empty channel answers the timeout marker")
+DIM started AS DOUBLE = TICK()
+v = CHAN.RECV(full, 40)
+Check(CHAN.IS_TIMEOUT(v), "timeout 40 on an empty channel answers the timeout marker")
+Check(TICK() - started < 5000, "and comes back in time")
+CHAN.SEND full, 12
+v = CHAN.RECV(full)
+Check(v = 12, "no timeout takes the waiting value")
+v = CHAN.RECV(shut, 0)
+Check(CHAN.IS_EOF(v), "timeout 0 on a closed channel answers the EOF marker")
+v = CHAN.RECV(shut)
+Check(CHAN.IS_EOF(v), "no timeout on a closed channel answers the EOF marker")
+CHAN.CLOSE full
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

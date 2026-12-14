@@ -5451,8 +5451,8 @@ closed channel throws.
 
 `CHAN.RECV(ch, timeout_ms)` gives up after `timeout_ms` milliseconds and
 returns the **timeout marker** (`MAP { __chan_timeout__: TRUE }`,
-recognised by `CHAN.IS_TIMEOUT`); `CHAN.TRY_RECV` does the same without
-waiting at all. `CHAN.SELECT` waits on several channels at once and names
+recognised by `CHAN.IS_TIMEOUT`); a negative `timeout_ms` raises an error.
+`CHAN.TRY_RECV` answers the same marker without waiting at all. `CHAN.SELECT` waits on several channels at once and names
 the first that is ready; a closed channel counts as ready, so the loop
 sees its EOF. `SELECT` does not take the value, and on a channel with
 several receivers another one can take it first, which `TRY_RECV` then
@@ -5532,7 +5532,7 @@ number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 |---|---|---|
 | `CHAN.OPEN(capacity, [policy$])` | `INTEGER, STRING → handle` | `capacity = 0` → unbuffered rendezvous; `> 0` → bounded queue. `policy$` `"block"` (default), `"latest"` (newest value only) or `"ring"` (newest `capacity` values); the last two never block SEND. |
 | `CHAN.SEND(ch, value)` | `handle, ANY` | Blocks while buffer full (`"block"`), drops the oldest value (`"latest"`, `"ring"`). Throws on a closed channel. |
-| `CHAN.RECV(ch, [timeout_ms])` | `handle, INTEGER → value` | Blocks while empty, at most `timeout_ms` when given, then returns the timeout marker. Returns the EOF marker on a closed-and-drained channel. |
+| `CHAN.RECV(ch, [timeout_ms])` | `handle, INTEGER → value` | Blocks while empty, at most `timeout_ms` when given, then returns the timeout marker. A negative `timeout_ms` raises an error. Returns the EOF marker on a closed-and-drained channel. |
 | `CHAN.TRY_RECV(ch)` | `handle → value` | Never blocks: a waiting value, the EOF marker when closed and drained, else the timeout marker. |
 | `CHAN.SELECT(channels, [timeout_ms])` | `ARRAY, INTEGER → INTEGER` | Index of the first channel with a value waiting or closed; `-1` after `timeout_ms`. No or a negative timeout waits indefinitely. |
 | `CHAN.IS_TIMEOUT(value)` | `ANY → BOOLEAN` | Tests if a `RECV` / `TRY_RECV` result is the timeout marker. |

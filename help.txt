@@ -494,7 +494,7 @@ Description: Pushes a value into the channel. Blocks while the buffer is full; a
 
 [CHAN.RECV]
 Syntax: CHAN.RECV(handle, [timeout_ms]) -> value
-Description: Pops a value from the channel. Blocks while empty; with timeout_ms it waits at most that long and then returns the timeout marker (test with CHAN.IS_TIMEOUT). Returns the EOF marker once the channel is closed AND drained. Use CHAN.IS_EOF to test the result.
+Description: Pops a value from the channel. Blocks while empty; with timeout_ms it waits at most that long and then returns the timeout marker (test with CHAN.IS_TIMEOUT). A negative timeout_ms raises an error. Returns the EOF marker once the channel is closed AND drained. Use CHAN.IS_EOF to test the result.
 
 [CHAN.CLOSE]
 Syntax: CHAN.CLOSE(handle)

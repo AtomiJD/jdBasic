@@ -153,13 +153,22 @@ void VM::register_async_builtins() {
     // CHAN.RECV(ch, [timeout_ms]) → value. Blocks while empty, at most
     // timeout_ms when given, then returns the timeout marker. Returns the
     // EOF marker when the channel is closed AND the buffer is drained.
+    // A negative timeout_ms raises.
     register_native("CHAN.RECV", 1, 2, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
         if (!ch) {
             throw std::runtime_error("CHAN.RECV: invalid channel handle " + std::to_string(handle));
         }
-        int64_t timeout_ms = args.size() >= 2 ? args[1].to_int() : -1;
+        // -1 stands for no timeout given: the receive waits until a value
+        // comes or the channel closes.
+        int64_t timeout_ms = -1;
+        if (args.size() >= 2) {
+            timeout_ms = args[1].to_int();
+            if (timeout_ms < 0)
+                throw std::runtime_error("CHAN.RECV: timeout_ms must be 0 or more, not " +
+                                         std::to_string(timeout_ms));
+        }
         // An HTTP handler may run on this VM while the receive waits.
         ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
         std::unique_lock<std::mutex> lock(ch->mtx);
