@@ -3919,7 +3919,7 @@ Description: Type checking for the native compiler (-c). Under STRICT an assignm
 
 [STRING]
 Syntax: DIM variable AS STRING
-Description: Declares a variable to hold a string of text.
+Description: Declares a variable to hold a string of text. A string literal ends on the line it starts on: one without its closing quote is a parse error that names the line.
 
 [SUB]
 Syntax: SUB name(parameters) ... ENDSUB

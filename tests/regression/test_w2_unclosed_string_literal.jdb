@@ -1,0 +1,67 @@
+' A string literal that is not closed on its line is a parse error that
+' names the line; a closed literal, a doubled quote inside one and a quote
+' inside a comment are unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM nl AS STRING = CHR$(10)
+DIM answer AS STRING
+DIM phrase AS STRING
+
+IF OS.FEATURE("INTERPRETER") THEN
+    ' the last line of a program
+    answer = JDB.CHECK$("PRINT " + q + "start" + q + nl + "PRINT " + q + "never closed")
+    Check(INSTR(answer, "Parse error at line 2") >= 0, "an open literal on the last line names line 2")
+    Check(INSTR(answer, "string literal is not closed") >= 0, "the message says the literal is not closed")
+
+    ' a line in the middle: the lines after it are not read as its phrase
+    answer = JDB.CHECK$("DIM s AS STRING = " + q + "abc" + nl + "PRINT s" + nl + "PRINT " + q + "x" + q + nl)
+    Check(INSTR(answer, "Parse error at line 1") >= 0, "an open literal on line 1 names line 1")
+
+    ' an interpolated literal
+    answer = JDB.CHECK$("PRINT 1" + nl + "PRINT 2" + nl + "PRINT $" + q + "abc {{ 1 }}" + nl)
+    Check(INSTR(answer, "Parse error at line 3") >= 0, "an open interpolated literal names line 3")
+
+    ' a doubled quote does not close the literal
+    answer = JDB.CHECK$("PRINT " + q + "say " + q + q + "hi" + nl)
+    Check(INSTR(answer, "Parse error at line 1") >= 0, "a literal that ends in a doubled quote is open")
+
+    ' closed literals parse
+    Check(JDB.CHECK$("PRINT " + q + "closed" + q + nl) = "", "a closed literal parses")
+    Check(JDB.CHECK$("PRINT " + q + "say " + q + q + "hi" + q + q + q + nl) = "", "doubled quotes inside a closed literal parse")
+    Check(JDB.CHECK$("PRINT 1 ' a " + q + " in a comment" + nl + "PRINT 2" + nl) = "", "a quote inside a comment is no literal")
+    Check(JDB.CHECK$("PRINT " + q + q + nl) = "", "the empty literal parses")
+
+    ' EXECUTE raises the same error, catchable
+    answer = ""
+    TRY
+        EXECUTE("PRINT " + q + "open")
+    CATCH
+        answer = ERRMSG$
+    ENDTRY
+    Check(INSTR(answer, "string literal is not closed") >= 0, "EXECUTE of an open literal raises the parse error")
+ENDIF
+
+' literals of this file are read as before
+phrase = "a ""quoted"" word"
+Check(LEN(phrase) = 15, "a doubled quote is one character")
+Check(MID$(phrase, 2, 1) = q, "a doubled quote reads as a quote")
+phrase = "tick ' inside"
+Check(LEN(phrase) = 13, "an apostrophe inside a literal is text")
+phrase = ""
+Check(LEN(phrase) = 0, "the empty literal is empty")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
