@@ -303,14 +303,23 @@ void VM::register_file_builtins() {
             for (auto& c : lo) c = (char)std::tolower((unsigned char)c);
             return Value::make_bool(lo == "1" || lo == "true" || lo == "yes");
         }
-        // AUTO / unknown type name: infer.
-        try {
-            size_t np;
-            int64_t iv = std::stoll(cell, &np);
-            if (np == cell.size()) return Value::make_i64(iv);
-            double dv = parse_csv_double(cell, &np);
-            if (np == cell.size()) return Value::make_f64(dv);
-        } catch (...) {}
+        // AUTO / unknown type name: infer. A number may stand between blanks
+        // (spaces and tabs) and is written in decimal: digits, a sign, a
+        // point and an exponent. Hexadecimal, nan and inf hold other
+        // characters and stay text, as does every cell that is no number,
+        // with its blanks.
+        size_t from = cell.find_first_not_of(" \t");
+        size_t to = cell.find_last_not_of(" \t");
+        const std::string num = (from == std::string::npos) ? std::string() : cell.substr(from, to - from + 1);
+        if (num.find_first_not_of("0123456789+-.eE") == std::string::npos) {
+            try {
+                size_t np;
+                int64_t iv = std::stoll(num, &np);
+                if (np == num.size()) return Value::make_i64(iv);
+                double dv = parse_csv_double(num, &np);
+                if (np == num.size()) return Value::make_f64(dv);
+            } catch (...) {}
+        }
         return Value::make_string(cell);
     };
 
