@@ -5705,7 +5705,7 @@ LOOP
 * **`NODE.REPLY(call, value) -> boolean`** / **`NODE.FAIL(call, message$) -> boolean`**: Answer a call taken from the inbox. `FALSE` when it was answered already or the caller has gone.
 * **`NODE.IS_FAIL(value) -> boolean`**: Whether a `CALL_ASYNC` answer is a failure.
 * **`NODE.SERVE method$, func$, [node]`**: Calls of `method$` (case does not matter) go to `func$` (a FUNC name as text, case does not matter, or `Name@`) instead of the inbox: a `FUNC` that takes the call map and returns the answer. An empty `func$` removes it. Handlers run inside `NODE.POLL`, on the thread that calls it, so they see the program's globals.
-* **`NODE.POLL([timeout_ms], [node]) -> number`**: Runs the served calls that are waiting and returns how many ran. With a timeout it waits that long for the first one; 0 (the default) only takes what is there, which suits a frame loop. Compiled, an error inside a handler does not reach the caller yet: the call is answered with `NONE`.
+* **`NODE.POLL([timeout_ms], [node]) -> number`**: Runs the served calls that are waiting and returns how many ran. With a timeout it waits that long for the first one; 0 (the default) only takes what is there, which suits a frame loop.
 
 ```basic
 FUNC ADD_HANDLER(c)
