@@ -1,0 +1,137 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC H1(req AS MAP) AS STRING
+    RETURN "h1"
+ENDFUNC
+
+FUNC H2(req AS MAP) AS STRING
+    RETURN "h2"
+ENDFUNC
+
+' The error text of ON_GET or ON_POST for route, "" when it does not raise.
+FUNC RegisterError(verb AS STRING, route AS STRING) AS STRING
+    DIM caught AS STRING = ""
+    TRY
+        IF verb = "GET" THEN
+            HTTP.SERVER.ON_GET(route, H2@)
+        ELSE
+            HTTP.SERVER.ON_POST(route, H2@)
+        ENDIF
+    CATCH
+        caught = ERRMSG$
+    ENDTRY
+    RETURN caught
+ENDFUNC
+
+' The body and status of a GET as "status body".
+FUNC Fetch(url AS STRING) AS STRING
+    DIM resp AS MAP = HTTP.REQUEST("GET", url)
+    RETURN STR$(resp{"status"}) + " " + resp{"body"}
+ENDFUNC
+
+' Registers from inside a handler and answers the error text.
+FUNC Late(req AS MAP) AS STRING
+    RETURN "late:" + RegisterError("GET", "/from_handler")
+ENDFUNC
+
+DIM base AS STRING = "http://127.0.0.1:18978"
+DIM msg AS STRING
+DIM got AS STRING
+DIM routes[2] AS STRING
+DIM holder AS MAP
+
+' before START registering works, also twice for one path
+HTTP.SERVER.ON_GET("/a", H2@)
+HTTP.SERVER.ON_GET("/a", H1@)
+HTTP.SERVER.ON_POST("/p", H1@)
+HTTP.SERVER.ON_GET("/late", Late@)
+DIM up AS BOOLEAN = HTTP.SERVER.START(18978)
+Check(up, "server starts")
+Check(Fetch(base + "/a") = "200 h1", "the last handler registered before START serves /a")
+
+' while the server runs ON_GET and ON_POST raise
+msg = ""
+TRY
+    HTTP.SERVER.ON_GET("/a", H2@)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "HTTP.SERVER.ON_GET") >= 0 ANDALSO INSTR(msg, "running") >= 0, "ON_GET of a registered path while running raises [" + msg + "]")
+msg = ""
+TRY
+    HTTP.SERVER.ON_GET "/b", H2@
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "HTTP.SERVER.ON_GET") >= 0 ANDALSO INSTR(msg, "running") >= 0, "ON_GET of a new path while running raises [" + msg + "]")
+msg = ""
+TRY
+    HTTP.SERVER.ON_POST("/p", H2@)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "HTTP.SERVER.ON_POST") >= 0 ANDALSO INSTR(msg, "running") >= 0, "ON_POST of a registered path while running raises [" + msg + "]")
+msg = RegisterError("POST", "/q")
+Check(INSTR(msg, "HTTP.SERVER.ON_POST") >= 0 ANDALSO INSTR(msg, "running") >= 0, "ON_POST of a new path inside a FUNC raises [" + msg + "]")
+routes[1] = "/c"
+msg = RegisterError("GET", routes[1])
+Check(INSTR(msg, "running") >= 0, "ON_GET with the path from an array cell raises [" + msg + "]")
+holder{"r"} = "/d"
+msg = ""
+TRY
+    HTTP.SERVER.ON_GET(holder{"r"}, H2@)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "running") >= 0, "ON_GET with the path from a map field raises [" + msg + "]")
+msg = ""
+TRY
+    HTTP.SERVER.ON_GET("/e", "H2")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "running") >= 0, "ON_GET with the handler name as text raises [" + msg + "]")
+got = HTTP.GET$(base + "/late")
+Check(INSTR(got, "late:") = 0 ANDALSO INSTR(got, "running") >= 0, "ON_GET from inside a handler raises [" + got + "]")
+
+' the running server is as it was started
+Check(Fetch(base + "/a") = "200 h1", "/a still answers h1")
+got = HTTP.POST$(base + "/p", "x", "text/plain")
+Check(got = "h1", "POST /p still answers h1 [" + got + "]")
+got = Fetch(base + "/b")
+Check(INSTR(got, "404") = 0, "/b is not served [" + got + "]")
+
+' after STOP registering works again and the next START serves it
+HTTP.SERVER.STOP
+msg = RegisterError("GET", "/b")
+Check(msg = "", "ON_GET after STOP does not raise [" + msg + "]")
+msg = RegisterError("POST", "/p")
+Check(msg = "", "ON_POST after STOP does not raise [" + msg + "]")
+msg = RegisterError("GET", "/a")
+Check(msg = "", "ON_GET of /a after STOP does not raise [" + msg + "]")
+up = HTTP.SERVER.START(18978)
+Check(up, "server starts again")
+IF up THEN
+    Check(Fetch(base + "/b") = "200 h2", "/b registered after STOP is served")
+    Check(Fetch(base + "/a") = "200 h2", "/a answers the handler registered after STOP")
+    got = HTTP.POST$(base + "/p", "x", "text/plain")
+    Check(got = "h2", "POST /p answers the handler registered after STOP [" + got + "]")
+    msg = RegisterError("GET", "/z")
+    Check(INSTR(msg, "running") >= 0, "ON_GET raises again while the second server runs [" + msg + "]")
+    HTTP.SERVER.STOP
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

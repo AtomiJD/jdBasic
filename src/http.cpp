@@ -709,14 +709,20 @@ void register_http_builtins(VM& vm) {
         return s;
     };
 
+    // The routes are handed to the server when it starts, so ON_GET and
+    // ON_POST raise while a server exists.
     vm.register_native("HTTP.SERVER.ON_GET", 2, 2, [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_GET: the server is running; register handlers before HTTP.SERVER.START");
         g_get_handlers[args[0].as_string()->data] = handler_name(args[1]);
         return Value::make_none();
     });
 
     vm.register_native("HTTP.SERVER.ON_POST", 2, 2, [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_POST: the server is running; register handlers before HTTP.SERVER.START");
         g_post_handlers[args[0].as_string()->data] = handler_name(args[1]);
         return Value::make_none();
     });

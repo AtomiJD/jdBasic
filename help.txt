@@ -2240,11 +2240,11 @@ Description: Generic HTTP call. Returns a map with 'status', 'body', 'headers'. 
 
 [HTTP.SERVER.ON_GET]
 Syntax: HTTP.SERVER.ON_GET(path$, handler@)
-Description: Registers a function to handle incoming HTTP GET requests for the built-in server.
+Description: Registers a function to handle incoming HTTP GET requests for the built-in server. Call before HTTP.SERVER.START; a call while the server runs raises an error.
 
 [HTTP.SERVER.ON_POST]
 Syntax: HTTP.SERVER.ON_POST(path$, handler@)
-Description: Registers a function to handle incoming HTTP POST requests for the built-in server.
+Description: Registers a function to handle incoming HTTP POST requests for the built-in server. Call before HTTP.SERVER.START; a call while the server runs raises an error.
 
 [HTTP.SERVER.ON_NOTFOUND]
 Syntax: HTTP.SERVER.ON_NOTFOUND(handler@)
