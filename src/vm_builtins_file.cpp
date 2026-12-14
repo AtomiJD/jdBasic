@@ -465,6 +465,11 @@ void VM::register_file_builtins() {
                 pattern += "*";
             }
         }
+        // The directory part of the pattern, separator included: with a name
+        // from the listing it is the path of that entry.
+        std::string dir_prefix;
+        size_t dir_cut = pattern.find_last_of("\\/:");
+        if (dir_cut != std::string::npos) dir_prefix = pattern.substr(0, dir_cut + 1);
         WIN32_FIND_DATAA fd;
         HANDLE hFind = FindFirstFileA(pattern.c_str(), &fd);
         if (hFind != INVALID_HANDLE_VALUE) {
@@ -477,19 +482,45 @@ void VM::register_file_builtins() {
                     Value row = Value::make_array();
                     row.as_array()->elements.push_back(Value::make_string(name));
                     int64_t size = ((int64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                    DWORD attrs = fd.dwFileAttributes;
+                    FILETIME changed = fd.ftLastWriteTime;
+                    // The listing answers for a link itself. Opening the name
+                    // follows the link, so the row takes size, date and
+                    // attributes from the target; a link whose target is gone
+                    // keeps its own and is a LINK, also when it was made for
+                    // a directory.
+                    bool dangling = false;
+                    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+                        HANDLE target = CreateFileA((dir_prefix + name).c_str(), 0,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                        if (target != INVALID_HANDLE_VALUE) {
+                            BY_HANDLE_FILE_INFORMATION info;
+                            if (GetFileInformationByHandle(target, &info)) {
+                                size = ((int64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+                                changed = info.ftLastWriteTime;
+                                attrs = info.dwFileAttributes | FILE_ATTRIBUTE_REPARSE_POINT;
+                            }
+                            CloseHandle(target);
+                        } else {
+                            DWORD why = GetLastError();
+                            dangling = why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
+                        }
+                    }
                     row.as_array()->elements.push_back(Value::make_i64(size));
-                    std::string type = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "DIR" :
-                                       (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? "LINK" : "FILE";
+                    std::string type = dangling ? "LINK" :
+                                       (attrs & FILE_ATTRIBUTE_DIRECTORY) ? "DIR" :
+                                       (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? "LINK" : "FILE";
                     row.as_array()->elements.push_back(Value::make_string(type));
-                    SYSTEMTIME utc, st; FileTimeToSystemTime(&fd.ftLastWriteTime, &utc);
+                    SYSTEMTIME utc, st; FileTimeToSystemTime(&changed, &utc);
                     SystemTimeToTzSpecificLocalTime(nullptr, &utc, &st);
                     char dt[32]; snprintf(dt, sizeof(dt), "%04d-%02d-%02d %02d:%02d:%02d",
                         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
                     row.as_array()->elements.push_back(Value::make_string(dt));
                     std::string attr;
-                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) attr += "R";
-                    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY)) attr += "W";
-                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) attr += "H";
+                    if (attrs & FILE_ATTRIBUTE_READONLY) attr += "R";
+                    if (!(attrs & FILE_ATTRIBUTE_READONLY)) attr += "W";
+                    if (attrs & FILE_ATTRIBUTE_HIDDEN) attr += "H";
                     row.as_array()->elements.push_back(Value::make_string(attr));
                     result.as_array()->elements.push_back(std::move(row));
                 }
@@ -542,15 +573,26 @@ void VM::register_file_builtins() {
                     struct stat st; int64_t size = 0;
                     std::string type = "FILE", attr = "W";
                     char dt[32] = "";
-                    if (stat(full.c_str(), &st) == 0) {
-                        size = (int64_t)st.st_size;
+                    // stat answers for the target, lstat for the entry itself:
+                    // a link takes size, date and attributes from its target.
+                    bool known = stat(full.c_str(), &st) == 0;
+                    if (known) {
                         if (S_ISDIR(st.st_mode)) type = "DIR";
 #ifndef JDB_MCU
-                        // stat answers for the target, lstat for the entry itself
                         struct stat lst;
                         if (type != "DIR" && lstat(full.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode))
                             type = "LINK";
 #endif
+                    }
+#ifndef JDB_MCU
+                    // A link whose target is gone has only itself to answer for.
+                    else if (lstat(full.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+                        known = true;
+                        type = "LINK";
+                    }
+#endif
+                    if (known) {
+                        size = (int64_t)st.st_size;
                         if ((st.st_mode & S_IWUSR) == 0) attr = "R";
                         struct tm tmbuf{};
                         struct tm* tmv = jdb_cal::local_tm(st.st_mtime, tmbuf) ? &tmbuf : nullptr;

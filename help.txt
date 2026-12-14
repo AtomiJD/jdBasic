@@ -939,7 +939,7 @@ Description: Lists files and directories in the current or specified path.
 [FILE.LIST]
 Syntax: FILE.LIST(wildcard$, [extended_info_bool])
 Description: Lists files matching a pattern.
-If extended_info is TRUE, returns a 2D matrix: [Name, Size, Type, Date, Attr].
+If extended_info is TRUE, returns a 2D matrix: [Name, Size, Type, Date, Attr]. Type is FILE, DIR or LINK: a link to a file is LINK and a link to a directory DIR, both with the size, date and attributes of the target; a link whose target is missing is LINK with those of the link itself.
 Otherwise, returns a 1D array of filenames.
 
 [DIR$]
