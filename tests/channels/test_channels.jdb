@@ -130,15 +130,15 @@ CHAN.CLOSE ch5
 ' query), so the accumulator must be typed double to satisfy STRICT
 ' mode in native compile. Interp accepts either.
 DIM total AS DOUBLE = 0.0
-DIM count = 0
+DIM n_seen = 0
 DO
     DIM v = CHAN.RECV(ch5)
     IF CHAN.IS_EOF(v) THEN EXITDO
     total = total + v
-    count = count + 1
+    n_seen = n_seen + 1
 LOOP
 Assert(total = 150,               "DO/RECV/EOF loop sums [10..50] = 150")
-Assert(count = 5,                 "DO/RECV/EOF loop visits 5 elements")
+Assert(n_seen = 5,                "DO/RECV/EOF loop visits 5 elements")
 
 ' ── Invalid handle errors cleanly ─────────────────────────────────
 Header("Invalid handle handling")
@@ -149,7 +149,13 @@ CATCH
     bad_threw = TRUE
 ENDTRY
 Assert(bad_threw,                 "RECV on non-existent handle throws")
-Assert(CHAN.IS_CLOSED(99999),     "IS_CLOSED on missing handle returns true")
+DIM closed_threw = FALSE
+TRY
+    DIM closed_state = CHAN.IS_CLOSED(99999)
+CATCH
+    closed_threw = TRUE
+ENDTRY
+Assert(closed_threw,              "IS_CLOSED on non-existent handle throws")
 
 ' ══════════════════════════════════════════════════════════════════
 PRINT ""
