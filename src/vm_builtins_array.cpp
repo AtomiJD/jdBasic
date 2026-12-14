@@ -999,6 +999,30 @@ void VM::register_array_builtins() {
     register_native("SELECT", 2, 3, [this](const std::vector<Value>& args) -> Value {
         // SELECT(func, array, [row_wise])   - function first, APL/functional style
         Value fn = args[0];
+        // The function is called with one argument, so it must be able to
+        // take exactly one: beside the values a closure carries, one
+        // parameter is required at most (the rest have defaults) and one is
+        // there at least.
+        {
+            const Value* named = &fn;
+            size_t carried = 0;
+            if (fn.type == ValueType::ARRAY && !fn.as_array()->elements.empty()) {
+                named = &fn.as_array()->elements[0];
+                carried = fn.as_array()->elements.size() - 1;
+            }
+            if (named->type == ValueType::STRING) {
+                const std::string& fname = named->as_string()->data;
+                bool takes_one = true;
+                if (const NativeEntry* ne = native_find(fname)) {
+                    takes_one = ne->min_args <= 1 && (ne->max_args < 0 || ne->max_args >= 1);
+                } else if (auto fit = func_map.find(fname); fit != func_map.end()) {
+                    const FuncProto& proto = (*func_protos)[fit->second];
+                    takes_one = (size_t)proto.min_arity <= carried + 1 && (size_t)proto.arity >= carried + 1;
+                }
+                if (!takes_one)
+                    throw std::runtime_error("SELECT: the function must take exactly one argument");
+            }
+        }
         auto* arr = args[1].as_array();
         bool row_wise = (args.size() >= 3 && args[2].to_bool());
         Value r = Value::make_array();

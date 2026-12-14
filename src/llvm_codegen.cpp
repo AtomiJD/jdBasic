@@ -23353,6 +23353,45 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     }
     if ((upper == "SELECT" || upper == "FILTER" ||
          upper == "TAKE_WHILE" || upper == "DROP_WHILE") && expr.args.size() >= 2) {
+        // SELECT calls its function with one argument: a LAMBDA written here
+        // or a FUNC named here that cannot take exactly one raises when the
+        // call is reached, as the interpreter does.
+        if (upper == "SELECT" && expr.args[0]) {
+            const Expr& fe = *expr.args[0];
+            bool takes_one = true;
+            if (fe.kind == ExprKind::LAMBDA_EXPR) {
+                takes_one = fe.lambda_params.size() == 1;
+            } else if (fe.kind == ExprKind::LITERAL_STRING && fe.is_funcref_lit) {
+                auto uf = user_functions.find(fe.str_val);
+                if (uf != user_functions.end()) {
+                    const auto& fi = uf->second;
+                    size_t n_params = fi.param_tags.size();
+                    size_t required = n_params;
+                    while (required > 0 && required - 1 < fi.param_defaults.size() &&
+                           fi.param_defaults[required - 1] != nullptr)
+                        required--;
+                    takes_one = required <= 1 && n_params >= 1;
+                }
+            }
+            if (!takes_one) {
+                auto& es = runtime_funcs["__err_set"];
+                LLVMValueRef eargs[] = {
+                    LLVMBuildGlobalStringPtr(builder,
+                        "SELECT: the function must take exactly one argument", ".sel_arity"),
+                    LLVMConstInt(i64_type, 1, 0) };
+                LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                emit_err_line(expr.line);
+                emit_raise_exit();
+                // What follows the call in this statement is never reached.
+                LLVMPositionBuilderAtEnd(builder,
+                    LLVMAppendBasicBlockInContext(ctx, current_fn, "sel.unreached"));
+                auto& an = runtime_funcs["__array_new"];
+                LLVMValueRef zero[] = { LLVMConstInt(i64_type, 0, 0) };
+                TypedValue none{ LLVMBuildCall2(builder, an.fn_type, an.fn, zero, 1, "sel_none"), JD_TAG_ARR };
+                none.fresh_container = true;
+                return none;
+            }
+        }
         int elem = expr.args[1] ? hof_elem_kind(*expr.args[1]) : JD_TAG_RUNTIME;
         TypedValue fn_val = hof_funcref(*expr.args[0], 1, 1, elem, 0);
         TypedValue arr_val = codegen_expr(*expr.args[1]);

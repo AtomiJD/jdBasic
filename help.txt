@@ -3381,7 +3381,7 @@ Description: Returns the width of the current graphics screen in pixels.
 
 [SELECT]
 Syntax: SELECT(function@, array)
-Description: Applies a function to each element of an array, returning a new array of the results.
+Description: Applies a function to each element of an array, returning a new array of the results. The function must accept exactly one argument; one that cannot (LAMBDA w, i -> ..., a FUNC that requires two) raises an error TRY catches, on both backends.
 
 [SETFONT]
 Syntax: SETFONT filename$, size
