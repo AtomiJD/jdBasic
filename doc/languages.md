@@ -2769,13 +2769,6 @@ C runtime, whose range starts at 1970 and which answers -1 or nothing for
 anything earlier. Daylight saving for such a date is read from the rules in
 force now, because the rules of the time are not in the machine.
 
-**What a date is, in each backend.** Interpreted, a `DateTime` is a number
-tagged as a date: it prints as a timestamp and `TYPEOF` says `DATE`. Compiled,
-it is the timestamp itself, an ISO string, and `TYPEOF` says `STRING`. The
-verbs above take either, so the difference only shows when a program asks a
-date what type it is. A cell of a date array a builtin gave, read by index or by
-a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both and is the portable way to render one.
-
 ### Type Inspection
 
 * **`TYPEOF(value) -> string$`**: Returns the type name as a string: `"INT64"`, `"FLOAT64"`, `"STRING"`, `"BOOLEAN"`, `"ARRAY"`, `"OBJECT"` (every map), `"DATE"`, `"FUNCREF"` or `"NONE"`. There is no `"NUMBER"`; use `ISNUM(v)` to test for a number. Compiled with `-c`, a number read out of an array is `FLOAT64`, and a function reference held in a variable is `FUNCREF` (the interpreter answers `STRING`).
