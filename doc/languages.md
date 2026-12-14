@@ -1112,6 +1112,12 @@ PRINT [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)   ' [[2, 3], [4, 5]]
 PRINT [1, 2, 3] |> SUM(?)                       ' 6
 ```
 
+`|>` binds looser than every other operator. Everything on its left is the
+value piped in, and the whole expression on its right, up to the next `|>`,
+is its right side: `1 + 7 |> ? * 2` answers 16 and
+`[10, 20, 30] |> SUM(?) * 2` answers 120. A chain runs from left to right:
+`[10, 20, 30] |> SUM(?) + 1 |> ? * 2` answers 122.
+
 A variable that holds a function reference is called like a function name:
 after `DIM f AS VARIANT = Dbl@`, `5 |> f` answers `Dbl(5)`. Any other right
 side is an expression in which every `?`, at any depth, reads the value
