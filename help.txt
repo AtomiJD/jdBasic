@@ -736,7 +736,7 @@ Description: A call without waiting; the answer, or a failure map, arrives on th
 
 [NODE.IS_CALL]
 Syntax: NODE.IS_CALL(value) -> boolean
-Description: Whether an inbox value is a call (a map with METHOD, ARG, FROM).
+Description: Whether an inbox value is a call (a map with "method", "arg", "from" and "__call__", the number NODE.REPLY and NODE.FAIL find the call by).
 
 [NODE.IS_FAIL]
 Syntax: NODE.IS_FAIL(value) -> boolean
