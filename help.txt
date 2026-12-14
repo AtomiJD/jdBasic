@@ -2772,7 +2772,7 @@ Description: Returns the next line without its LF or CR LF. "" on timeout.
 
 [NET.SEND]
 Syntax: NET.SEND(handle, data$) -> bytes
-Description: Sends all of data$ on a TCP connection. Returns the bytes sent, -1 when nothing could be sent.
+Description: Sends all of data$ on a TCP connection. Returns the bytes sent, -1 when the send fails on an open socket. A handle that is not open raises "NET.SEND: no open socket N".
 
 [NET.SENDTO]
 Syntax: NET.SENDTO(handle, host$, port, data$) -> bytes
