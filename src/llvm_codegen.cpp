@@ -22783,8 +22783,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         store_tag(i, 'h');
                         arg_raws[i] = av.val;
                     } else if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
-                        // Runtime branch: a number goes as 'd' with its f64 bits,
-                        // so {:.2f} keeps working; a VM handle goes as 'h', which
+                        // Runtime branch: a whole number goes as 'i' with its 64 bits,
+                        // a double as 'd' with its f64 bits, so {:.2f} keeps working; a VM handle goes as 'h', which
                         // the formatter reads as a number or text by the spec;
                         // everything else is rendered to text first and goes as 's'.
                         LLVMValueRef is_i64 = LLVMBuildICmp(builder, LLVMIntEQ,
@@ -22823,9 +22823,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         LLVMBasicBlockRef end_s = LLVMGetInsertBlock(builder);
 
                         LLVMPositionBuilderAtEnd(builder, bb_n);
-                        store_tag(i, 'd');
+                        // A whole number keeps its 64 bits and goes as 'i'.
+                        LLVMBuildStore(builder,
+                            LLVMBuildSelect(builder, is_i64,
+                                LLVMConstInt(i8_ty, 'i', 0), LLVMConstInt(i8_ty, 'd', 0), "rt_ntag"),
+                            tbuf_slot(i));
                         LLVMValueRef nd   = coerce_to(av, f64_type);
-                        LLVMValueRef nraw = pun_f64_to_i64(nd);
+                        LLVMValueRef nraw = LLVMBuildSelect(builder, is_i64, av.val,
+                            pun_f64_to_i64(nd), "rt_nraw");
                         LLVMBuildBr(builder, bb_m);
                         LLVMBasicBlockRef end_n = LLVMGetInsertBlock(builder);
 
