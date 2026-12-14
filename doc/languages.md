@@ -5451,6 +5451,11 @@ the rest of the buffer and then keep returning the **EOF marker** (a
 `MAP { __chan_eof__: TRUE }`, recognised by `CHAN.IS_EOF`). Send on a
 closed channel throws.
 
+`CHAN.SEND` passes an array or a map as a copy taken at the send, down
+through the arrays and maps inside it, on both backends: a write the
+sender makes afterwards does not reach the receiver, so a loop may fill
+one map and send it once per round.
+
 `CHAN.RECV(ch, timeout_ms)` gives up after `timeout_ms` milliseconds and
 returns the **timeout marker** (`MAP { __chan_timeout__: TRUE }`,
 recognised by `CHAN.IS_TIMEOUT`); a negative `timeout_ms` raises an error.

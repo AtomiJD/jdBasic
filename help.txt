@@ -490,7 +490,7 @@ Description: Creates a bounded MP/MC channel. Capacity 0 = unbuffered rendezvous
 
 [CHAN.SEND]
 Syntax: CHAN.SEND(handle, value)
-Description: Pushes a value into the channel. Blocks while the buffer is full; a latest or ring channel drops its oldest value instead. Throws if the channel is closed.
+Description: Pushes a value into the channel. Blocks while the buffer is full; a latest or ring channel drops its oldest value instead. Throws if the channel is closed. An array or a map is passed as a copy taken at the send, down through the arrays and maps inside it: a write the sender makes afterwards does not reach the receiver.
 
 [CHAN.RECV]
 Syntax: CHAN.RECV(handle, [timeout_ms]) -> value
