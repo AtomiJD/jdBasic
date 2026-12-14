@@ -1,0 +1,144 @@
+' FILE.STREAM_LINES and FILE.STREAM_TAIL raise for a file that cannot be
+' opened, as FILE.OPEN_LINES does; the channel stays open and usable. A file
+' that opens is streamed as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' "" when the call went through, else the message of the error.
+FUNC LinesError(path AS STRING, ch AS INTEGER) AS STRING
+    DIM msg AS STRING = ""
+    TRY
+        FILE.STREAM_LINES path, ch
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC TailError(path AS STRING, ch AS INTEGER) AS STRING
+    DIM msg AS STRING = ""
+    TRY
+        FILE.STREAM_TAIL path, ch
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+DIM base AS STRING = MKTEMP$()
+DIM missing AS STRING = base + ".missing.log"
+DIM folder AS STRING = PATH.DIRNAME$(base)
+DIM real AS STRING = base + ".real.log"
+DIM msg AS STRING
+DIM got AS VARIANT
+DIM back AS INTEGER = 0
+
+' a missing file
+DIM ch1 AS INTEGER = CHAN.OPEN(4)
+msg = LinesError(missing, ch1)
+Check(msg <> "", "STREAM_LINES of a missing file raises")
+Check(INSTR(msg, "FILE.STREAM_LINES") >= 0, "the error names FILE.STREAM_LINES")
+Check(INSTR(msg, "cannot open") >= 0, "the error says cannot open")
+Check(INSTR(msg, missing) >= 0, "the error names the path")
+Check(NOT CHAN.IS_CLOSED(ch1), "the channel stays open after the error")
+Check(CHAN.LEN(ch1) = 0, "the channel stays empty after the error")
+got = ""
+IF NOT CHAN.IS_CLOSED(ch1) THEN
+    CHAN.SEND ch1, "own"
+    got = CHAN.RECV(ch1, 500)
+ENDIF
+Check(NOT CHAN.IS_EOF(got) ANDALSO got = "own", "the channel still carries a value after the error")
+
+DIM ch2 AS INTEGER = CHAN.OPEN(4)
+msg = TailError(missing, ch2)
+Check(msg <> "", "STREAM_TAIL of a missing file raises")
+Check(INSTR(msg, "FILE.STREAM_TAIL") >= 0, "the error names FILE.STREAM_TAIL")
+Check(INSTR(msg, missing) >= 0, "the STREAM_TAIL error names the path")
+Check(NOT CHAN.IS_CLOSED(ch2), "the channel stays open after the STREAM_TAIL error")
+
+' the function form in an expression
+msg = ""
+TRY
+    back = FILE.STREAM_LINES(missing, ch1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "cannot open") >= 0, "the function form of STREAM_LINES raises")
+msg = ""
+TRY
+    back = FILE.STREAM_TAIL(missing, ch2)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "cannot open") >= 0, "the function form of STREAM_TAIL raises")
+
+' the same error FILE.OPEN_LINES gives
+DIM open_msg AS STRING = ""
+TRY
+    back = FILE.OPEN_LINES(missing)
+CATCH
+    open_msg = ERRMSG$
+ENDTRY
+Check(REPLACE$(open_msg, "FILE.OPEN_LINES", "FILE.STREAM_LINES") = LinesError(missing, ch1), "the message matches the one of FILE.OPEN_LINES")
+
+' a directory
+msg = LinesError(folder, ch1)
+Check(INSTR(msg, "is a directory") >= 0, "STREAM_LINES of a directory raises")
+msg = TailError(folder, ch2)
+Check(INSTR(msg, "is a directory") >= 0, "STREAM_TAIL of a directory raises")
+Check(NOT CHAN.IS_CLOSED(ch1), "the channel stays open after the directory error")
+
+' an empty path
+msg = LinesError("", ch1)
+Check(msg <> "", "STREAM_LINES of an empty path raises")
+
+' a file that opens is streamed and the channel closes at its end
+TXTWRITER real, "one" + CHR$(10) + "two" + CHR$(10) + "three" + CHR$(10)
+DIM ch3 AS INTEGER = CHAN.OPEN(8)
+msg = LinesError(real, ch3)
+Check(msg = "", "STREAM_LINES of a file that opens raises nothing")
+DIM seen AS STRING = ""
+DIM n AS INTEGER
+FOR n = 1 TO 10
+    got = CHAN.RECV(ch3, 5000)
+    IF CHAN.IS_EOF(got) THEN EXITFOR
+    seen = seen + got + "|"
+NEXT
+Check(seen = "one|two|three|", "the three lines arrive in order")
+Check(CHAN.IS_EOF(got), "the channel ends after the last line")
+
+' an empty file is no error
+TXTWRITER real, ""
+DIM ch4 AS INTEGER = CHAN.OPEN(4)
+msg = LinesError(real, ch4)
+Check(msg = "", "STREAM_LINES of an empty file raises nothing")
+got = CHAN.RECV(ch4, 5000)
+Check(CHAN.IS_EOF(got), "an empty file ends the channel at once")
+
+' STREAM_TAIL of a file that opens follows it until the channel is closed
+TXTWRITER real, "first" + CHR$(10)
+DIM ch5 AS INTEGER = CHAN.OPEN(4)
+msg = TailError(real, ch5)
+Check(msg = "", "STREAM_TAIL of a file that opens raises nothing")
+got = CHAN.RECV(ch5, 5000)
+Check(NOT CHAN.IS_EOF(got) ANDALSO got = "first", "STREAM_TAIL delivers the line of the file")
+CHAN.CLOSE ch5
+SLEEP 200
+
+CHAN.CLOSE ch1
+CHAN.CLOSE ch2
+KILL real
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

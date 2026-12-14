@@ -376,17 +376,21 @@ void VM::register_async_builtins() {
     // The user supplies the channel so they own its lifetime. Pass an
     // already-open channel - its policy decides whether a full channel makes
     // the producer wait ("block") or lets the oldest line go.
-    auto file_pump_lines = [](int64_t ch_handle, std::string path, bool tail) {
-        auto ch = chan_lookup(ch_handle);
-        if (!ch) return; // gone already
+    //
+    // A path that is a directory or cannot be opened throws on the calling
+    // thread, as FILE.OPEN_LINES does: no producer starts and the channel
+    // stays as it was.
+    auto file_pump_lines = [](const char* who, int64_t ch_handle, std::string path, bool tail) {
+        if (jdb_path::is_dir(path))
+            throw std::runtime_error("Cannot open file: " + path + " is a directory");
         auto fh = std::make_shared<FileHandle>();
         fh->path = path;
         fh->tail_mode = tail;
         fh->stream.open(path, std::ios::in | std::ios::binary);
-        if (!fh->stream.is_open()) {
-            chan_close(*ch);
-            return;
-        }
+        if (!fh->stream.is_open())
+            throw std::runtime_error(std::string(who) + ": cannot open '" + path + "'");
+        auto ch = chan_lookup(ch_handle);
+        if (!ch) return; // gone already
         int64_t f_handle = file_register(fh);
         std::thread([ch, fh, f_handle]() {
             // We can't use file_readline() here because its poll loop
@@ -456,7 +460,7 @@ void VM::register_async_builtins() {
             // capacity arg is informational here - the channel was opened
             // by the caller with whatever capacity they chose.
             (void)args; // silence unused-warning
-            file_pump_lines(ch_handle, path, /*tail=*/false);
+            file_pump_lines("FILE.STREAM_LINES", ch_handle, path, /*tail=*/false);
             return Value::make_i64(ch_handle);
         });
 
@@ -465,7 +469,7 @@ void VM::register_async_builtins() {
             std::string path = args[0].as_string()->data;
             int64_t ch_handle = args[1].to_int();
             (void)args;
-            file_pump_lines(ch_handle, path, /*tail=*/true);
+            file_pump_lines("FILE.STREAM_TAIL", ch_handle, path, /*tail=*/true);
             return Value::make_i64(ch_handle);
         });
 }
