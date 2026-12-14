@@ -2477,7 +2477,7 @@ Description: Defines a small, anonymous function.
 
 [LCASE$]
 Syntax: LCASE$(string$)
-Description: Converts a string to lowercase, letters beyond ASCII too (umlauts, accents, Greek, Cyrillic). The sharp s has no capital and stays as it is.
+Description: Converts a string to lowercase, letters beyond ASCII too (umlauts, accents, Greek, Cyrillic). The sharp s has no capital and stays as it is. The dotted capital I (U+0130) becomes i; the dotless i (U+0131) stays.
 
 [LCM]
 Syntax: LCM(a, b, ...)
@@ -4553,7 +4553,7 @@ Description: Returns the type name of a value: "INT64", "FLOAT64", "STRING", "BO
 
 [UCASE$]
 Syntax: UCASE$(string$)
-Description: Converts a string to uppercase, letters beyond ASCII too (umlauts, accents, Greek, Cyrillic). The sharp s has no capital and stays as it is.
+Description: Converts a string to uppercase, letters beyond ASCII too (umlauts, accents, Greek, Cyrillic). The sharp s has no capital and stays as it is. The dotless i (U+0131) becomes I; the dotted capital I (U+0130) stays.
 
 [UNIQUE]
 Syntax: UNIQUE(array)

@@ -79,6 +79,8 @@ inline std::string slice(View s, int64_t n, bool from_left) {
 // Simple case mapping of one code point, the same on every platform:
 // ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic. ß has no simple
 // capital and stays; everything else outside these blocks stays as it is.
+// Dotless i (U+0131) has the capital I and dotted capital I (U+0130) the
+// small letter i; neither is the other's case.
 inline uint32_t case_map(uint32_t c, bool to_upper) {
     if (c < 0x80) {
         if (to_upper && c >= 'a' && c <= 'z') return c - 32;
@@ -88,6 +90,7 @@ inline uint32_t case_map(uint32_t c, bool to_upper) {
     if (to_upper) {
         if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
         if (c == 0xFF) return 0x178;
+        if (c == 0x131) return 'I';
         if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177))
             return (c & 1) ? c - 1 : c;
         if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
@@ -99,6 +102,7 @@ inline uint32_t case_map(uint32_t c, bool to_upper) {
     }
     if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 0x20;
     if (c == 0x178) return 0xFF;
+    if (c == 0x130) return 'i';
     if (c == 0x1E9E) return 0xDF;
     if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177))
         return (c & 1) ? c : c + 1;

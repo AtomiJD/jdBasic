@@ -1,0 +1,78 @@
+' UCASE$ of the dotless i (U+0131) is I and LCASE$ of the dotted capital I
+' (U+0130) is i; the two letters are not each other's case. The other pairs
+' of Latin Extended-A are unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC UpperOf(t AS STRING) AS STRING
+    RETURN UCASE$(t)
+ENDFUNC
+
+FUNC LowerOf(t AS STRING) AS STRING
+    RETURN LCASE$(t)
+ENDFUNC
+
+DIM dotless AS STRING = CHR$(305)
+DIM dotted AS STRING = CHR$(304)
+DIM words AS ARRAY = [dotless, dotted, "k" + dotless + "z"]
+DIM book AS MAP
+book{"small"} = dotless
+book{"big"} = dotted
+DIM mapped AS ARRAY
+
+Check(LEN(dotless) = 2 ANDALSO LEN(dotted) = 2, "both letters are two bytes of UTF-8")
+
+' the dotless i
+Check(UCASE$(dotless) = "I", "UCASE$ of the dotless i is I")
+Check(UPPER$(dotless) = "I", "UPPER$ of the dotless i is I")
+Check(UCASE$(dotless) = UCASE$("i"), "UCASE$ of the dotless i equals UCASE$ of i")
+Check(LCASE$(dotless) = dotless, "LCASE$ leaves the dotless i as it is")
+Check(UpperOf(dotless) = "I", "UCASE$ of the dotless i inside a FUNC is I")
+Check(UCASE$(words[0]) = "I", "UCASE$ of the dotless i from an array cell is I")
+Check(UCASE$(book{"small"}) = "I", "UCASE$ of the dotless i from a map field is I")
+Check(UCASE$("k" + dotless + "z") = "KIZ", "UCASE$ of a word with a dotless i is KIZ")
+Check(UCASE$(words[2]) = "KIZ", "UCASE$ of a word with a dotless i from an array cell is KIZ")
+
+' the dotted capital I
+Check(LCASE$(dotted) = "i", "LCASE$ of the dotted capital I is i")
+Check(LOWER$(dotted) = "i", "LOWER$ of the dotted capital I is i")
+Check(LCASE$(dotted) = LCASE$("I"), "LCASE$ of the dotted capital I equals LCASE$ of I")
+Check(UCASE$(dotted) = dotted, "UCASE$ leaves the dotted capital I as it is")
+Check(LowerOf(dotted) = "i", "LCASE$ of the dotted capital I inside a FUNC is i")
+Check(LCASE$(words[1]) = "i", "LCASE$ of the dotted capital I from an array cell is i")
+Check(LCASE$(book{"big"}) = "i", "LCASE$ of the dotted capital I from a map field is i")
+Check(LCASE$(dotted + "STANBUL") = "istanbul", "LCASE$ of a word that starts with the dotted capital I is istanbul")
+
+' an array is taken cell by cell
+mapped = UCASE$(words)
+Check(mapped[0] = "I" ANDALSO mapped[1] = dotted ANDALSO mapped[2] = "KIZ", "UCASE$ of an array maps each cell")
+mapped = LCASE$(words)
+Check(mapped[0] = dotless ANDALSO mapped[1] = "i", "LCASE$ of an array maps each cell")
+
+' a round trip does not produce the dotted capital I
+Check(UCASE$(LCASE$(dotless)) = "I", "UCASE$ of LCASE$ of the dotless i is I")
+Check(LCASE$(UCASE$(dotted)) = "i", "LCASE$ of UCASE$ of the dotted capital I is i")
+
+' the neighbours and plain ASCII are unchanged
+Check(UCASE$("i") = "I" ANDALSO LCASE$("I") = "i", "ASCII i and I map onto each other")
+Check(UCASE$(CHR$(303)) = CHR$(302), "UCASE$ of U+012F is U+012E")
+Check(LCASE$(CHR$(302)) = CHR$(303), "LCASE$ of U+012E is U+012F")
+Check(UCASE$(CHR$(307)) = CHR$(306), "UCASE$ of U+0133 is U+0132")
+Check(LCASE$(CHR$(306)) = CHR$(307), "LCASE$ of U+0132 is U+0133")
+Check(UCASE$(CHR$(311)) = CHR$(310), "UCASE$ of U+0137 is U+0136")
+Check(UCASE$(CHR$(945)) = CHR$(913), "UCASE$ of small alpha is capital alpha")
+Check(LCASE$(CHR$(1040)) = CHR$(1072), "LCASE$ of Cyrillic capital A is the small one")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
