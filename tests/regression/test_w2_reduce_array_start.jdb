@@ -1,0 +1,77 @@
+' REDUCE whose start value is a call of an array-building builtin, a FUNC
+' that answers an array or an array expression carries an array between the
+' calls, on both backends; a number start stays a number.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Start() AS ARRAY
+    RETURN [10, 20, 30]
+ENDFUNC
+
+FUNC BinCounts(items AS ARRAY, bins AS INTEGER) AS ARRAY
+    RETURN REDUCE(LAMBDA USE(bins) acc, b -> acc + (IOTA(bins) = b + 1), items, ZEROS([bins]))
+ENDFUNC
+
+DIM v AS ARRAY = [1, 2, 3]
+DIM base AS ARRAY = [1, 1, 1]
+DIM c AS ARRAY
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, ZEROS([3]))
+Check(TYPEOF(c) = "ARRAY", "a ZEROS start answers an array")
+Check(LEN(c) = 3, "a ZEROS start keeps its three cells")
+Check(c[1] = 6, "a ZEROS start: cell 1 is 6")
+Check(JOIN(c, ",") = "6,6,6", "a ZEROS start answers [6, 6, 6]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, ONES([3]))
+Check(JOIN(c, ",") = "7,7,7", "a ONES start answers [7, 7, 7]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, IOTA(3))
+Check(JOIN(c, ",") = "7,8,9", "an IOTA start answers [7, 8, 9]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, RESHAPE(IOTA(4), [2, 2]))
+Check(c[0][0] = 7 ANDALSO c[1][1] = 10 ANDALSO LEN(c) = 2, "a RESHAPE start keeps its rows")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, base * 2)
+Check(JOIN(c, ",") = "8,8,8", "an array product as the start answers [8, 8, 8]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, -base)
+Check(JOIN(c, ",") = "5,5,5", "a negated array as the start answers [5, 5, 5]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, IOTA(3) * 2)
+Check(JOIN(c, ",") = "8,10,12", "a builtin call times a number as the start answers [8, 10, 12]")
+
+c = REDUCE(LAMBDA acc, b -> acc + b, v, Start())
+Check(JOIN(c, ",") = "16,26,36", "a FUNC AS ARRAY as the start answers [16, 26, 36]")
+
+c = REDUCE(LAMBDA acc, b -> APPEND(acc, b * 2), v, TAKE(0, base))
+Check(JOIN(c, ",") = "2,4,6", "an empty TAKE as the start collects the cells")
+
+c = BinCounts([0, 2, 2, 1, 2], 3)
+Check(JOIN(c, ",") = "1,1,3", "a histogram over ZEROS inside a FUNC counts per bin")
+
+' a number start is still a number
+DIM total AS DOUBLE = REDUCE(LAMBDA acc, b -> acc + b, v, SUM(base))
+Check(total = 9, "a SUM call as the start stays a number")
+total = REDUCE(LAMBDA acc, b -> acc + b, v, LEN(base) + 1)
+Check(total = 10, "a number expression as the start stays a number")
+total = REDUCE(LAMBDA acc, b -> acc + b, v, 0)
+Check(total = 6, "a number literal as the start stays a number")
+
+' the start held in a variable, as before
+DIM held AS ARRAY = ZEROS([3])
+c = REDUCE(LAMBDA acc, b -> acc + b, v, held)
+Check(JOIN(c, ",") = "6,6,6", "an array variable as the start answers [6, 6, 6]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

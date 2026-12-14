@@ -3137,7 +3137,7 @@ Description: Starts a background task that executes code_string$ every interval_
 
 [REDUCE]
 Syntax: REDUCE(function@, array, [initial_value])
-Description: Performs a cumulative reduction on an array using a custom function.
+Description: Performs a cumulative reduction on an array using a custom function. A start value that is an array - a literal, a call such as ZEROS([n]) or an expression on arrays - keeps the accumulator an array on both backends.
 
 [REGEX.FINDALL]
 Syntax: REGEX.FINDALL(pattern$, text$)

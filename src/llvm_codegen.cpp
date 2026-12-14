@@ -23143,6 +23143,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                            : builtin_returns_date(u))
                 return JD_TAG_DATE;
         }
+        // A call or an expression that answers an array is an array start.
+        if (a.kind == ExprKind::CALL) {
+            auto uf = user_functions.find(a.func_name);
+            if (uf != user_functions.end() ? uf->second.return_tag == JD_TAG_ARR
+                                           : builtin_ret(upper_name(a.func_name)) == BuiltinRet::Arr)
+                return JD_TAG_ARR;
+        }
+        if ((a.kind == ExprKind::CALL || a.kind == ExprKind::BINARY || a.kind == ExprKind::UNARY) &&
+            infer_expr_type(a).kind == StaticType::Kind::ARRAY)
+            return JD_TAG_ARR;
         return JD_TAG_F64;
     };
     // The lambda a higher-order call will actually run: the expression itself,
