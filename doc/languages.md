@@ -5744,6 +5744,8 @@ Each subscription chooses a **policy**:
 * `"latest"`: only the newest value, so every read gets the most recent state. For clocks, meters, frames.
 * `"ring:N"`: the newest N values.
 
+N is a whole number from 1, written in digits; any other N (`"queue:0"`, `"queue:"`, `"ring:-1"`, `"queue:abc"`) raises the policy error.
+
 * **`TOPIC.OPEN(name$, [mode$], [node]) -> channel`**: Publishes `name$` (no `*`, `?`, quote or backslash). `mode$` is `"drop"` (default) or `"block"`: what `CHAN.SEND` does when a queue reader is full. `CHAN.CLOSE` on the channel ends the topic.
 * **`TOPIC.SUBSCRIBE(pattern$, [policy$], [envelope], [node]) -> channel`**: Subscribes to every topic matching `pattern$` (`*`, `?`). With `envelope` `TRUE` each value arrives as `{"data", "from", "topic", "seq", "t"}`: the value, the publishing node, the topic, its sequence number and the `NODE.TIME` it was sent at.
 * **`TOPIC.SHARE(name$, [capacity], [node]) -> channel`**: A work queue: each value of the topic goes to exactly one of the channels sharing it, the next one with room. `capacity` (default 64) is how far a worker may fall behind.

@@ -776,7 +776,7 @@ Description: Publishes a topic; CHAN.SEND on the channel publishes. mode$ "drop"
 
 [TOPIC.SUBSCRIBE]
 Syntax: TOPIC.SUBSCRIBE(pattern$, [policy$], [envelope], [node]) -> channel
-Description: Receives every topic matching pattern$. policy$ "queue:N" (default queue:256), "latest" or "ring:N". envelope TRUE wraps values as DATA, FROM, TOPIC, SEQ, T.
+Description: Receives every topic matching pattern$. policy$ "queue:N" (default queue:256), "latest" or "ring:N"; N is a whole number from 1, anything else raises an error. envelope TRUE wraps values as DATA, FROM, TOPIC, SEQ, T.
 
 [TOPIC.SHARE]
 Syntax: TOPIC.SHARE(name$, [capacity], [node]) -> channel
