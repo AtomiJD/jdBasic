@@ -2420,7 +2420,7 @@ Description: Old name of JSON.PARSE, still accepted for one release; --lint, jdb
 
 [JSON.STRINGIFY$]
 Syntax: JSON.STRINGIFY$(map_or_array)
-Description: Converts a Map or Array into a JSON string representation.
+Description: Converts a Map or Array into a JSON string representation. A map that refers back to itself, or a value nested too deeply, raises an error.
 
 [JOY.AXIS]
 Syntax: JOY.AXIS(id, axis_index)

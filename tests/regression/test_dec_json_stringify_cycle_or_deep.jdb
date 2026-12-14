@@ -1,0 +1,174 @@
+' JSON.STRINGIFY$ of a map that refers back to itself raises an error TRY
+' catches, in both backends, and so does a map nested deeper than it can
+' follow; neither ends the program. Maps without a back link are written.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM backLink$ AS STRING = "map that refers back to itself cannot be converted"
+
+' ================= a map that refers back to itself =================
+
+SUB TestParentChild()
+    DIM parent AS MAP = {"name": "root"}
+    DIM child AS MAP = {"name": "leaf"}
+    child{"parent"} = parent
+    parent{"child"} = child
+    DIM message$ AS STRING = ""
+    TRY
+        DIM text$ AS STRING = JSON.STRINGIFY$(parent)
+        Check(FALSE, "parent and child: raises, but answered " + LEFT$(text$, 60))
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(message$, backLink$) >= 0, "parent and child: the error says the map refers back to itself, got [" + message$ + "]")
+    message$ = ""
+    TRY
+        DIM other$ AS STRING = JSON.STRINGIFY$(child)
+        Check(FALSE, "parent and child, from the child: raises")
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(message$, backLink$) >= 0, "parent and child, from the child: the error says so, got [" + message$ + "]")
+    Check(parent{"name"} = "root" ANDALSO child{"name"} = "leaf", "parent and child: both maps are as before")
+ENDSUB
+TestParentChild()
+
+SUB TestSelf()
+    DIM node AS MAP = {"id": 1}
+    node{"self"} = node
+    DIM message$ AS STRING = ""
+    TRY
+        DIM text$ AS STRING = JSON.STRINGIFY$(node)
+        Check(FALSE, "a map holding itself: raises")
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(message$, backLink$) >= 0, "a map holding itself: the error says so, got [" + message$ + "]")
+ENDSUB
+TestSelf()
+
+SUB TestRing()
+    DIM a AS MAP = {"n": "a"}
+    DIM b AS MAP = {"n": "b"}
+    DIM c AS MAP = {"n": "c"}
+    a{"next"} = b
+    b{"next"} = c
+    c{"next"} = a
+    DIM message$ AS STRING = ""
+    TRY
+        DIM text$ AS STRING = JSON.STRINGIFY$(a)
+        Check(FALSE, "a ring of three maps: raises")
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(message$, backLink$) >= 0, "a ring of three maps: the error says so, got [" + message$ + "]")
+ENDSUB
+TestRing()
+
+' ================= the program goes on =================
+
+SUB TestGoesOn()
+    DIM node AS MAP = {"id": 1}
+    node{"self"} = node
+    DIM caught AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        TRY
+            DIM text$ AS STRING = JSON.STRINGIFY$(node)
+        CATCH
+            caught = caught + 1
+        ENDTRY
+    NEXT
+    Check(caught = 3, "the same map raises on every call, got " + STR$(caught))
+    TRY
+        DIM plain AS MAP = {"a": 1, "b": [1, 2], "c": {"d": "x"}}
+        Check(JSON.STRINGIFY$(plain) = "{""a"":1,""b"":[1,2],""c"":{""d"":""x""}}", "after the error an ordinary map is written")
+    CATCH
+        Check(FALSE, "after the error an ordinary map raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestGoesOn()
+
+' ================= one map in two places is no back link =================
+
+SUB TestShared()
+    TRY
+        DIM leaf AS MAP = {"v": 7}
+        DIM holder AS MAP = {"left": leaf, "right": leaf}
+        Check(JSON.STRINGIFY$(holder) = "{""left"":{""v"":7},""right"":{""v"":7}}", "one map under two keys is written twice")
+        DIM pair AS ARRAY = [leaf, leaf]
+        Check(JSON.STRINGIFY$(pair) = "[{""v"":7},{""v"":7}]", "one map in two array cells is written twice")
+        DIM outer AS MAP = {"first": holder, "again": holder}
+        Check(LEN(JSON.STRINGIFY$(outer)) = 83, "a map of shared maps under two keys is written, got " + STR$(LEN(JSON.STRINGIFY$(outer))))
+    CATCH
+        Check(FALSE, "one map in two places: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestShared()
+
+' ================= nesting =================
+
+FUNC Nested(levels AS INTEGER) AS MAP
+    DIM deep AS MAP = {"v": 1}
+    DIM i AS INTEGER
+    FOR i = 1 TO levels
+        DIM outer AS MAP = {"n": deep}
+        deep = outer
+    NEXT
+    RETURN deep
+ENDFUNC
+
+SUB TestModerate()
+    TRY
+        DIM deep AS MAP = Nested(500)
+        DIM text$ AS STRING = JSON.STRINGIFY$(deep)
+        Check(LEN(text$) = 500 * 6 + 7, "500 levels are written in full, got " + STR$(LEN(text$)))
+        Check(LEFT$(text$, 11) = "{""n"":{""n"":{", "500 levels: the text starts with the outer maps")
+        Check(INSTR(text$, "{""v"":1}") = 500 * 5, "500 levels: the innermost map follows the 500 outer ones, at " + STR$(INSTR(text$, "{""v"":1}")))
+    CATCH
+        Check(FALSE, "500 levels: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestModerate()
+
+' Past what the call stack carries the answer is an error TRY catches;
+' where the stack carries it, the whole text.
+SUB TestVeryDeep(levels AS INTEGER)
+    DIM deep AS MAP = Nested(levels)
+    DIM outcome$ AS STRING = ""
+    TRY
+        DIM text$ AS STRING = JSON.STRINGIFY$(deep)
+        IF LEN(text$) = levels * 6 + 7 THEN
+            outcome$ = "written"
+        ELSE
+            outcome$ = "a text of " + STR$(LEN(text$)) + " bytes"
+        ENDIF
+    CATCH
+        outcome$ = ERRMSG$
+    ENDTRY
+    Check(outcome$ = "written" ORELSE INSTR(outcome$, "nests too deeply") >= 0, STR$(levels) + " levels: written in full or an error that says it nests too deeply, got [" + outcome$ + "]")
+    TRY
+        Check(JSON.STRINGIFY$({"after": levels}) = "{""after"":" + STR$(levels) + "}", STR$(levels) + " levels: the next call works")
+    CATCH
+        Check(FALSE, STR$(levels) + " levels: the next call raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestVeryDeep(5000)
+' A compiled program first copies the map for the builtin, and that copy
+' has no depth check of its own, so the deepest case runs interpreted only.
+IF OS.FEATURE("INTERPRETER") THEN TestVeryDeep(100000)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

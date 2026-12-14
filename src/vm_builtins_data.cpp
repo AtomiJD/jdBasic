@@ -443,7 +443,13 @@ void VM::register_data_builtins() {
             out.push_back('"');
             return out;
         };
+        // The maps and arrays to_json is inside of right now. Meeting one of
+        // them again means the value refers back to itself.
+        std::unordered_set<const void*> on_path;
         std::function<std::string(const Value&)> to_json = [&](const Value& v) -> std::string {
+            if (jdb_stack::low())
+                throw jdError(ErrCode::RUNTIME_ERROR,
+                              "JSON.STRINGIFY$: the value nests too deeply");
             switch (v.type) {
                 case ValueType::NONE: return "null";
                 case ValueType::BOOLEAN: return v.boolean ? "true" : "false";
@@ -474,19 +480,27 @@ void VM::register_data_builtins() {
                 case ValueType::ARRAY: {
                     std::string r = "[";
                     auto* a = v.as_array();
+                    if (!on_path.insert(a).second)
+                        throw jdError(ErrCode::RUNTIME_ERROR,
+                            "JSON.STRINGIFY$: an array that refers back to itself cannot be converted");
                     for (size_t i = 0; i < a->elements.size(); i++) {
                         if (i > 0) r += ",";
                         r += to_json(a->elements[i]);
                     }
+                    on_path.erase(a);
                     return r + "]";
                 }
                 case ValueType::OBJECT: {
                     std::string r = "{";
                     auto* o = v.as_object();
+                    if (!on_path.insert(o).second)
+                        throw jdError(ErrCode::RUNTIME_ERROR,
+                            "JSON.STRINGIFY$: a map that refers back to itself cannot be converted");
                     for (size_t i = 0; i < o->fields.size(); i++) {
                         if (i > 0) r += ",";
                         r += escape_string(o->fields[i].first) + ":" + to_json(o->fields[i].second);
                     }
+                    on_path.erase(o);
                     return r + "}";
                 }
                 default: return v.to_string();
