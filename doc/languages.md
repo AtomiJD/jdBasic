@@ -2456,7 +2456,7 @@ All numeric functions are vectorized: they also accept arrays and apply element-
 * **`INT(x)`**: Traditional BASIC integer function (floor for positives).
 * **`FLOOR(x)`**: Rounds down toward `-∞`.
 * **`CEIL(x)`**: Rounds up toward `+∞`.
-* **`ROUND(n, [decimals])`**: Rounds to the specified number of decimal places (default 0).
+* **`ROUND(n, [decimals])`**: Rounds to the specified number of decimal places (default 0). It multiplies `n` by ten to the power of `decimals`, rounds that to the nearest whole number with a half going away from zero, and divides again: `ROUND(2.5)` is 3, `ROUND(-2.5)` is -3 and `ROUND(2.675, 2)` is 2.68. `FORMAT$` rounds the binary value the number is stored as, which for 2.675 lies just below it, so `FORMAT$("{:.2f}", 2.675)` is `2.67`.
 * **`TRUNC(x)`**: Truncates toward zero.
 * **`ABS(x)`**: Absolute value.
 * **`SGN(x)`**, **`SIGN(x)`**: Returns -1, 0, or +1 depending on the sign of `x`; an array is answered element by element. `SIGN` is the same function under a second name.

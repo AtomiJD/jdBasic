@@ -3245,7 +3245,7 @@ Description: Right-pads string$ to width characters using pad$ (default " "). Mu
 
 [ROUND]
 Syntax: ROUND(number, [decimals])
-Description: Rounds a number to a specified number of decimal places.
+Description: Rounds a number to a specified number of decimal places. The number is multiplied by ten to the power of decimals, rounded to the nearest whole number with a half going away from zero, and divided again: ROUND(2.675, 2) is 2.68. FORMAT$ rounds the binary value the number is stored as: FORMAT$("{:.2f}", 2.675) is 2.67.
 
 [ROUNDED_RECT]
 Syntax: ROUNDED_RECT x, y, w, h, radius, [fill], [r, g, b]
