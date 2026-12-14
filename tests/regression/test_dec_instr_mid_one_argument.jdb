@@ -1,0 +1,186 @@
+' INSTR and MID$ called with one argument raise the argument-count error
+' LEFT$ raises, catchable with TRY; calls with two or three arguments are
+' unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC InstrOneInFunc(t AS STRING) AS STRING
+    DIM msg AS STRING = ""
+    DIM at AS INTEGER = 0
+    TRY
+        at = INSTR(t)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC MidOneInFunc(t AS STRING) AS STRING
+    DIM msg AS STRING = ""
+    DIM part AS STRING = ""
+    TRY
+        part = MID$(t)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC Word() AS STRING
+    RETURN "hello"
+ENDFUNC
+
+DIM s AS STRING = "hello"
+DIM words AS ARRAY = ["hello", "world"]
+DIM book AS MAP
+book{"w"} = "hello"
+DIM msg AS STRING
+DIM pos AS INTEGER
+DIM part AS STRING
+DIM reached AS BOOLEAN
+DIM instrText AS STRING = "INSTR: expected at least 2 argument(s), got 1"
+DIM midText AS STRING = "MID$: expected at least 2 argument(s), got 1"
+
+' INSTR with one argument
+msg = ""
+pos = 77
+TRY
+    pos = INSTR(s)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR(s) assigned raises the argument-count error")
+Check(pos = 77, "the target of the failed assignment keeps its value")
+
+msg = ""
+TRY
+    pos = INSTR("hello")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR of a literal alone raises the argument-count error")
+
+msg = ""
+reached = FALSE
+TRY
+    IF INSTR(s) >= 0 THEN reached = TRUE
+    reached = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR(s) in an IF condition raises the argument-count error")
+Check(NOT reached, "the statements after the failed IF are not run")
+
+msg = ""
+TRY
+    pos = INSTR(s) + 1
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR(s) inside an expression raises the argument-count error")
+
+msg = ""
+TRY
+    part = STR$(INSTR(s))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR(s) as an argument of STR$ raises the argument-count error")
+
+msg = ""
+TRY
+    pos = INSTR(words[0])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR of an array cell alone raises the argument-count error")
+
+msg = ""
+TRY
+    pos = INSTR(book{"w"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR of a map field alone raises the argument-count error")
+
+msg = ""
+TRY
+    pos = INSTR(Word())
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR of a function call alone raises the argument-count error")
+
+msg = ""
+TRY
+    pos = INSTR(s + "x")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = instrText, "INSTR of a joined text alone raises the argument-count error")
+
+Check(InstrOneInFunc("hello") = instrText, "INSTR with one argument inside a FUNC raises the argument-count error")
+
+' MID$ with one argument
+msg = ""
+part = "kept"
+TRY
+    part = MID$(s)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = midText, "MID$(s) assigned raises the argument-count error")
+Check(part = "kept", "the target of the failed MID$ assignment keeps its value")
+
+msg = ""
+TRY
+    part = MID$(words[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = midText, "MID$ of an array cell alone raises the argument-count error")
+
+msg = ""
+TRY
+    part = "<" + MID$(s) + ">"
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = midText, "MID$(s) inside an expression raises the argument-count error")
+
+Check(MidOneInFunc("hello") = midText, "MID$ with one argument inside a FUNC raises the argument-count error")
+
+' the same kind of error as LEFT$
+msg = ""
+TRY
+    part = LEFT$(s)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "LEFT$: expected at least 2 argument(s), got 1", "LEFT$(s) raises its argument-count error")
+
+' the program goes on, and full calls are unchanged
+Check(INSTR(s, "l") = 2, "INSTR(s, l) is 2")
+Check(INSTR(s, "z") = -1, "INSTR of an absent needle is -1")
+Check(INSTR(3, s, "l") = 3, "INSTR(3, s, l) is 3")
+Check(INSTR(s, "") = 0, "INSTR of an empty needle is 0")
+Check(INSTR(12345, "3") = 2, "INSTR reads a number as its text")
+Check(INSTR(words[1], "r") = 2, "INSTR of an array cell and a needle is unchanged")
+Check(INSTR(book{"w"}, "e") = 1, "INSTR of a map field and a needle is unchanged")
+Check(MID$(s, 1) = "ello", "MID$(s, 1) is ello")
+Check(MID$(s, 1, 3) = "ell", "MID$(s, 1, 3) is ell")
+Check(MID$(s, 9) = "", "MID$ with a start past the end is empty")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -134,7 +134,7 @@ void VM::register_string_builtins() {
     register_native("CHR$", [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_text::chr(args[0].to_int()));
     });
-    register_native("INSTR$", [](const std::vector<Value>& args) -> Value {
+    register_native("INSTR$", 2, -1, [](const std::vector<Value>& args) -> Value {
         // Same as INSTR
         int64_t start = 0;
         size_t at = 0;
@@ -160,7 +160,7 @@ void VM::register_string_builtins() {
     });
 
     // INSTR
-    register_native("INSTR", [](const std::vector<Value>& args) -> Value {
+    register_native("INSTR", 2, -1, [](const std::vector<Value>& args) -> Value {
         int64_t start = 0;
         size_t at = 0;
         if (args.size() >= 3) {

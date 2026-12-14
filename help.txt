@@ -2312,7 +2312,7 @@ Description: Pauses execution and waits for the user to enter data from the cons
 
 [INSTR]
 Syntax: INSTR([start_pos, ]haystack$, needle$)
-Description: Returns the 0-based starting position of a substring within a string, or -1 when it is not there. The start position comes first.
+Description: Returns the 0-based starting position of a substring within a string, or -1 when it is not there. The start position comes first. Haystack and needle are both required; one argument alone raises an error.
 
 [INSTR$]
 Syntax: INSTR$([start_pos, ]haystack$, needle$)
