@@ -1,0 +1,119 @@
+' CSVREADER, forced INTEGER column: a number outside the signed 64-bit range
+' is an error that names the cell by row and column. The limits themselves
+' and everything inside them read as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM csv_path AS STRING = MKTEMP$() + ".w2int.csv"
+DIM NL AS STRING = CHR$(10)
+
+' "" when the file read, else the message of the error.
+FUNC ReadError(body AS STRING, has_header AS BOOLEAN, types AS ARRAY) AS STRING
+    DIM msg AS STRING = ""
+    DIM rows AS ARRAY
+    TXTWRITER csv_path, body
+    TRY
+        rows = CSVREADER(csv_path, ",", has_header, types)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC ReadForced(body AS STRING, types AS ARRAY) AS ARRAY
+    TXTWRITER csv_path, body
+    RETURN CSVREADER(csv_path, ",", FALSE, types)
+ENDFUNC
+
+DIM as_int AS ARRAY = ["INTEGER"]
+DIM text_int AS ARRAY = ["STRING", "INTEGER"]
+DIM msg AS STRING
+DIM rows AS ARRAY
+
+' one cell outside the range
+msg = ReadError("99999999999999999999", FALSE, as_int)
+Check(msg <> "", "99999999999999999999 in an INTEGER column raises")
+Check(INSTR(msg, "CSVREADER") >= 0, "the error names CSVREADER")
+Check(INSTR(msg, "row 1, column 1") >= 0, "the error names row 1, column 1: " + msg)
+Check(INSTR(msg, "99999999999999999999") >= 0, "the error shows the cell")
+Check(INSTR(msg, "INTEGER") >= 0, "the error names the INTEGER range")
+
+' the literal call, outside a FUNC
+TXTWRITER csv_path, "5" + NL + "-99999999999999999999"
+msg = ""
+TRY
+    rows = CSVREADER(csv_path, ",", FALSE, ["INTEGER"])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "row 2, column 1") >= 0, "a negative number below the range raises and names row 2: " + msg)
+
+' the first number above and below the limits
+Check(ReadError("9223372036854775808", FALSE, as_int) <> "", "9223372036854775808 raises")
+Check(ReadError("-9223372036854775809", FALSE, as_int) <> "", "-9223372036854775809 raises")
+
+' other spellings of a number outside the range
+Check(ReadError("1e30", FALSE, as_int) <> "", "1e30 raises")
+Check(ReadError("-1e30", FALSE, as_int) <> "", "-1e30 raises")
+Check(ReadError("1e400", FALSE, as_int) <> "", "1e400 raises")
+Check(ReadError("99999999999999999999.5", FALSE, as_int) <> "", "99999999999999999999.5 raises")
+
+' row and column of the cell, the header row counted
+msg = ReadError("name,n" + NL + "a,1" + NL + "b,99999999999999999999" + NL + "c,3", TRUE, text_int)
+Check(INSTR(msg, "row 3, column 2") >= 0, "with a header the cell is named by its row in the file: " + msg)
+msg = ReadError("a,1" + NL + "b,2" + NL + "c,3" + NL + "d,99999999999999999999", FALSE, text_int)
+Check(INSTR(msg, "row 4, column 2") >= 0, "without a header row 4, column 2 is named: " + msg)
+
+' the limits and what lies inside them
+rows = ReadForced("9223372036854775807,-9223372036854775808,0,-7,1e3,2.9,-2.9", ["INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER"])
+Check(STR$(rows[0][0]) = "9223372036854775807", "the upper limit reads exactly")
+Check(STR$(rows[0][1]) = "-9223372036854775808", "the lower limit reads exactly")
+Check(rows[0][2] = 0 ANDALSO rows[0][3] = -7, "0 and -7 read")
+Check(rows[0][4] = 1000, "1e3 reads as 1000")
+Check(rows[0][5] = 2 ANDALSO rows[0][6] = -2, "2.9 and -2.9 lose their fraction")
+rows = ReadForced("9223372036854775807.9,-9223372036854775808.5,-0.9,.5,-.5,5.", ["INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER"])
+Check(STR$(rows[0][0]) = "9223372036854775807", "the upper limit with a fraction reads as the limit")
+Check(STR$(rows[0][1]) = "-9223372036854775808", "the lower limit with a fraction reads as the limit")
+Check(rows[0][2] = 0 ANDALSO rows[0][3] = 0 ANDALSO rows[0][4] = 0, "-0.9, .5 and -.5 read as 0")
+Check(rows[0][5] = 5, "5. reads as 5")
+Check(ReadError("9223372036854775808.5", FALSE, as_int) <> "", "9223372036854775808.5 raises")
+Check(ReadError("-9223372036854775809.5", FALSE, as_int) <> "", "-9223372036854775809.5 raises")
+Check(ReadError("99999999999999999999abc", FALSE, as_int) = "", "digits followed by text are text and raise nothing")
+rows = ReadForced("100000000000000000000e-5,1e18,-25e2", ["INTEGER", "INTEGER", "INTEGER"])
+Check(STR$(rows[0][0]) = "1000000000000000", "many digits with an exponent that brings them into the range read: 100000000000000000000e-5")
+Check(STR$(rows[0][1]) = "1000000000000000000" ANDALSO rows[0][2] = -2500, "1e18 and -25e2 read")
+Check(ReadError("100000000000000000000e5", FALSE, as_int) <> "", "100000000000000000000e5 raises")
+
+' a cell that is no number is 0, not an error
+rows = ReadForced("abc,,nan,inf,-inf,infinity", ["INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER", "INTEGER"])
+Check(rows[0][0] = 0 ANDALSO rows[0][1] = 0, "text and an empty cell read as 0")
+Check(rows[0][2] = 0, "nan reads as 0")
+Check(rows[0][3] = 0 ANDALSO rows[0][4] = 0 ANDALSO rows[0][5] = 0, "inf, -inf and infinity read as 0")
+
+' the same number in other columns is no error
+Check(ReadError("99999999999999999999", FALSE, ["STRING"]) = "", "a STRING column takes the digits")
+Check(ReadError("99999999999999999999", FALSE, ["DOUBLE"]) = "", "a DOUBLE column takes the number")
+Check(ReadError("99999999999999999999", FALSE, ["AUTO"]) = "", "an AUTO column takes the cell")
+rows = ReadForced("99999999999999999999,99999999999999999999,7", ["STRING", "DOUBLE"])
+Check(rows[0][0] = "99999999999999999999", "the STRING column keeps every digit")
+Check(rows[0][1] = 1e20, "the DOUBLE column reads 1e20")
+Check(rows[0][2] = 7, "a column beyond the list still infers")
+TXTWRITER csv_path, "99999999999999999999,7"
+rows = CSVREADER(csv_path)
+Check(TYPEOF(rows[0][0]) = "STRING" ANDALSO rows[0][0] = "99999999999999999999", "an inferred column keeps the digits as text")
+
+KILL csv_path
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

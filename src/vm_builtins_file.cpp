@@ -260,18 +260,30 @@ void VM::register_file_builtins() {
     auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
-            // A whole number keeps all 64 bits; other spellings go through double.
+            // A cell that is no number reads as 0. nan and inf are no numbers
+            // here; of all the spellings strtod takes only theirs hold an n.
+            char* end = nullptr;
+            double d = std::strtod(cell.c_str(), &end);
+            if (end == cell.c_str() || (size_t)(end - cell.c_str()) != cell.size() ||
+                cell.find_first_of("nN") != std::string::npos)
+                return Value::make_i64(0);
+            // A whole number keeps all 64 bits, with or without a fraction
+            // after it; other spellings go through double. A number beyond
+            // the 64-bit range, 1e400 included, throws std::out_of_range for
+            // the caller, which knows the cell's place.
             try {
                 size_t np;
                 int64_t iv = std::stoll(cell, &np);
                 if (np == cell.size()) return Value::make_i64(iv);
+                if (cell[np] == '.' && cell.find_first_not_of("0123456789", np + 1) == std::string::npos)
+                    return Value::make_i64(iv);
+            } catch (const std::out_of_range&) {
+                // Digits beyond 64 bits; with an exponent the value may still fit.
+                if (cell.find_first_of("eE") == std::string::npos) throw;
             } catch (...) {}
-            try {
-                size_t np;
-                double d = std::stod(cell, &np);
-                if (np == cell.size()) return Value::make_i64((int64_t)d);
-            } catch (...) {}
-            return Value::make_i64(0);
+            if (d >= 9223372036854775808.0 || d < -9223372036854775808.0)
+                throw std::out_of_range(cell);
+            return Value::make_i64((int64_t)d);
         }
         if (want == "DOUBLE") {
             try {
@@ -324,13 +336,21 @@ void VM::register_file_builtins() {
         std::vector<std::string> cells;
         bool first = true;
         static const std::string kAuto = "AUTO";
+        // Records read so far, the header among them: the row a cell is named by.
+        size_t record = 0;
         while (read_csv_record(f, delim, cells)) {
+            record++;
             if (first && has_header) { first = false; continue; }
             first = false;
             Value row = Value::make_array();
             for (size_t col = 0; col < cells.size(); col++) {
                 const std::string& want = (col < col_types.size()) ? col_types[col] : kAuto;
-                row.as_array()->elements.push_back(csv_cell_value(cells[col], want));
+                try {
+                    row.as_array()->elements.push_back(csv_cell_value(cells[col], want));
+                } catch (const std::out_of_range&) {
+                    throw std::runtime_error("row " + std::to_string(record) + ", column " +
+                        std::to_string(col + 1) + ": " + cells[col] + " is outside the INTEGER range");
+                }
             }
             result.as_array()->elements.push_back(std::move(row));
         }
