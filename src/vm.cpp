@@ -2542,12 +2542,11 @@ void VM::run() {
                     push(arr->elements[i]);
                 }
             } else if (container.type == ValueType::STRING) {
-                int64_t i = idx.to_int();
-                auto* s = container.as_string();
-                if (i < 0 || i >= (int64_t)s->data.size()) {
-                    throw std::runtime_error("String index out of bounds");
-                }
-                push(Value::make_string(std::string(1, s->data[i])));
+                // A text has no cells: MID$ reads its characters.
+                int eln = cf.chunk->line_at(trace_ip);
+                throw jdError(ErrCode::TYPE_MISMATCH,
+                    "Cannot index a text with [" + idx.to_string() +
+                    "]: use MID$(text, index, 1) to read one character", eln);
             } else if (container.type == ValueType::TENSOR) {
                 int64_t i = idx.to_int();
                 auto* t = container.as_tensor();

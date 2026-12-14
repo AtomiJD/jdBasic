@@ -2664,7 +2664,7 @@ a second value to compare; write MAX([a, b]) for that.
 
 [MID$]
 Syntax: MID$(string$, start, [length])
-Description: Returns a substring from a string.
+Description: Returns a substring from a string. MID$(text, i, 1) reads one character; a text has no [index], text[i] is an error.
 
 [MIDW$]
 Syntax: MIDW$(string$, start, [length])
