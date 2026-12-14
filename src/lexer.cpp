@@ -1,5 +1,7 @@
 #include "lexer.h"
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <stdexcept>
 
 Lexer::Lexer(const std::string& source) : src(source) {}
@@ -235,7 +237,7 @@ Token Lexer::scan() {
             std::string hex;
             while (pos < src.size() && std::isxdigit(peek())) hex += advance();
             return make_token(TokenType::INTEGER_LIT,
-                std::to_string((int64_t)std::stoull(hex, nullptr, 16)));
+                std::to_string((int64_t)based_literal_value(hex, 16, '$')));
         }
 
         // Binary literal: %0101  (classic-BASIC syntax)
@@ -244,7 +246,7 @@ Token Lexer::scan() {
             std::string bin;
             while (pos < src.size() && (peek() == '0' || peek() == '1')) bin += advance();
             return make_token(TokenType::INTEGER_LIT,
-                std::to_string((int64_t)std::stoull(bin, nullptr, 2)));
+                std::to_string((int64_t)based_literal_value(bin, 2, '%')));
         }
 
         // Number

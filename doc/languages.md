@@ -169,6 +169,7 @@ jdBasic has two scalar numeric types:
   The lowest value can be written as `-9223372036854775808` (the minus sign and the digits are read together).
 * With decimal point → **DOUBLE**: `1.0`
 * Hex/bin: `$FF`, `%1010` → **INTEGER**
+* A number that does not fit its type (`9223372036854775808`, `$1FFFFFFFFFFFFFFFF`, `1E400`) is a parse error that names the number and its line, interpreted and under `-c`; it does not become a DOUBLE.
 * Text in double quotes → **STRING**: `"hello"`. A quote inside the text is written twice: `"say ""hi"""`. A string literal ends on the line it starts on: one without its closing quote is a parse error that names the line.
 
 ### Built-in Constants

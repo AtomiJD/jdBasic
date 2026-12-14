@@ -1,6 +1,7 @@
 #include "parser.h"
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstdint>
 #include "lexer.h"
@@ -431,6 +432,39 @@ void Parser::validate_unique_procs(const std::vector<StmtPtr>& stmts) {
     }
 }
 
+// ── Numeric literals ─────────────────────────────────────────
+
+// The value of a whole-number literal. One that does not fit INTEGER is a
+// parse error that names the literal and its line.
+static int64_t int_literal_value(const Token& t) {
+    errno = 0;
+    char* end = nullptr;
+    long long v = std::strtoll(t.value.c_str(), &end, 10);
+    if (errno == ERANGE || !end || *end != '\0')
+        throw std::runtime_error("Parse error at line " + std::to_string(t.line) +
+            ": the number " + t.value + " is out of range for INTEGER");
+    return (int64_t)v;
+}
+
+// The value of a literal with a fraction or an exponent. One above the
+// range of DOUBLE, or one with digits that rounds to zero, is a parse error.
+static double float_literal_value(const Token& t) {
+    char* end = nullptr;
+    double v = std::strtod(t.value.c_str(), &end);
+    bool overflow = v == HUGE_VAL || v == -HUGE_VAL;
+    bool underflow = false;
+    if (v == 0.0) {
+        for (char ch : t.value) {
+            if (ch == 'e' || ch == 'E') break;
+            if (ch >= '1' && ch <= '9') { underflow = true; break; }
+        }
+    }
+    if (overflow || underflow)
+        throw std::runtime_error("Parse error at line " + std::to_string(t.line) +
+            ": the number " + t.value + " is out of range for DOUBLE");
+    return v;
+}
+
 // ── Statements ───────────────────────────────────────────────
 
 
@@ -740,17 +774,18 @@ StmtPtr Parser::parse_statement() {
                 if (match(TokenType::ASSIGN)) {
                     // Explicit value
                     if (check(TokenType::INTEGER_LIT)) {
-                        next_val = std::stoll(advance().value);
+                        next_val = int_literal_value(advance());
                     } else if (check(TokenType::MINUS)) {
                         advance();
-                        std::string digits = expect(TokenType::INTEGER_LIT, "integer").value;
+                        Token digits_tok = expect(TokenType::INTEGER_LIT, "integer");
+                        const std::string& digits = digits_tok.value;
                         errno = 0;
                         char* end = nullptr;
                         unsigned long long mag = std::strtoull(digits.c_str(), &end, 10);
                         if (errno == 0 && end && *end == '\0' && mag == 9223372036854775808ULL)
                             next_val = INT64_MIN;
                         else
-                            next_val = -std::stoll(digits);
+                            next_val = -int_literal_value(digits_tok);
                     }
                 }
                 s->ext().enum_members.push_back({member, next_val});
@@ -2687,13 +2722,13 @@ ExprPtr Parser::parse_primary() {
 
     // Integer literal
     if (check(TokenType::INTEGER_LIT)) {
-        int64_t val = std::stoll(advance().value);
+        int64_t val = int_literal_value(advance());
         return make_int_lit(val, ln);
     }
 
     // Float literal
     if (check(TokenType::FLOAT_LIT)) {
-        double val = std::stod(advance().value);
+        double val = float_literal_value(advance());
         return make_float_lit(val, ln);
     }
 

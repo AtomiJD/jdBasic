@@ -1,0 +1,89 @@
+' A numeric literal that does not fit its type is a parse error that names
+' the literal and the line; the literals at the edge of the range are
+' unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM nl AS STRING = CHR$(10)
+DIM answer AS STRING
+DIM big AS INTEGER
+DIM low AS INTEGER
+DIM wide AS DOUBLE
+
+IF OS.FEATURE("INTERPRETER") THEN
+    answer = JDB.CHECK$("PRINT 1" + nl + "PRINT 9223372036854775808" + nl)
+    Check(answer = "Parse error at line 2: the number 9223372036854775808 is out of range for INTEGER", "a whole number above the range names the literal and line 2")
+
+    answer = JDB.CHECK$("DIM a AS INTEGER = 99999999999999999999" + nl)
+    Check(answer = "Parse error at line 1: the number 99999999999999999999 is out of range for INTEGER", "a 20-digit whole number is out of range")
+
+    answer = JDB.CHECK$("DIM a AS INTEGER = -9223372036854775809" + nl)
+    Check(answer = "Parse error at line 1: the number 9223372036854775809 is out of range for INTEGER", "a whole number below the range is out of range")
+
+    answer = JDB.CHECK$("PRINT 1" + nl + "PRINT 2" + nl + "PRINT $1FFFFFFFFFFFFFFFF" + nl)
+    Check(answer = "Parse error at line 3: the number $1FFFFFFFFFFFFFFFF is out of range for INTEGER", "a hex literal of 17 digits names the literal and line 3")
+
+    answer = JDB.CHECK$("PRINT %10000000000000000000000000000000000000000000000000000000000000000" + nl)
+    Check(answer = "Parse error at line 1: the number %10000000000000000000000000000000000000000000000000000000000000000 is out of range for INTEGER", "a binary literal of 65 digits is out of range")
+
+    answer = JDB.CHECK$("PRINT 1E400" + nl)
+    Check(answer = "Parse error at line 1: the number 1E400 is out of range for DOUBLE", "1E400 names the literal and line 1")
+
+    answer = JDB.CHECK$("DIM d AS DOUBLE = 2.5e999" + nl)
+    Check(answer = "Parse error at line 1: the number 2.5e999 is out of range for DOUBLE", "2.5e999 is out of range")
+
+    answer = JDB.CHECK$("PRINT 1E-400" + nl)
+    Check(answer = "Parse error at line 1: the number 1E-400 is out of range for DOUBLE", "1E-400, which rounds to zero, is out of range")
+
+    answer = JDB.CHECK$("ENUM Big" + nl + "  One = 9223372036854775808" + nl + "ENDENUM" + nl)
+    Check(answer = "Parse error at line 2: the number 9223372036854775808 is out of range for INTEGER", "an ENUM value above the range names the literal and line 2")
+
+    ' the error can be caught when the code is run from a text
+    answer = ""
+    TRY
+        EXECUTE("PRINT 9223372036854775808")
+    CATCH
+        answer = ERRMSG$
+    ENDTRY
+    Check(INSTR(answer, "the number 9223372036854775808 is out of range for INTEGER") >= 0, "EXECUTE of the literal raises the worded error")
+
+    ' literals inside the range parse
+    Check(JDB.CHECK$("PRINT 9223372036854775807" + nl) = "", "the highest INTEGER parses")
+    Check(JDB.CHECK$("PRINT -9223372036854775808" + nl) = "", "the lowest INTEGER parses")
+    Check(JDB.CHECK$("PRINT $FFFFFFFFFFFFFFFF" + nl) = "", "a hex literal of 16 digits parses")
+    Check(JDB.CHECK$("PRINT 1E308" + nl) = "", "1E308 parses")
+    Check(JDB.CHECK$("PRINT 0E400; 0.0; 4.9E-324" + nl) = "", "zero with an exponent and the smallest DOUBLE parse")
+ENDIF
+
+' the edges of the range keep their values
+big = 9223372036854775807
+low = -9223372036854775808
+Check(STR$(big) = "9223372036854775807", "the highest INTEGER keeps every digit")
+Check(STR$(low) = "-9223372036854775808", "the lowest INTEGER keeps every digit")
+Check(big + low = -1, "the highest and the lowest INTEGER add up to -1")
+big = $7FFFFFFFFFFFFFFF
+Check(STR$(big) = "9223372036854775807", "$7FFFFFFFFFFFFFFF is the highest INTEGER")
+big = $FFFFFFFFFFFFFFFF
+Check(big = -1, "$FFFFFFFFFFFFFFFF is -1")
+big = %1111
+Check(big = 15, "%1111 is 15")
+wide = 1E308
+Check(wide > 9.9E307, "1E308 is a DOUBLE")
+wide = 4.9E-324
+Check(wide > 0, "4.9E-324 is above zero")
+wide = 0E400
+Check(wide = 0, "0E400 is zero")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -982,7 +982,7 @@ Description: Creates a loop that continues until a condition is met.
 
 [DOUBLE]
 Syntax: DIM variable AS DOUBLE
-Description: Declares a variable to hold a 64-bit floating-point number.
+Description: Declares a variable to hold a 64-bit floating-point number. A literal out of range (1E400) is a parse error that names the number and its line.
 
 [DRAWCOLOR]
 Syntax: DRAWCOLOR r, g, b, [a]
@@ -2340,7 +2340,7 @@ Description: Declares a variable to hold a 64-bit signed integer. INTEGER and LO
 
 [INTEGER]
 Syntax: DIM variable AS INTEGER
-Description: Declares a variable to hold a 64-bit signed integer.
+Description: Declares a variable to hold a 64-bit signed integer. A literal that does not fit (9223372036854775808, $1FFFFFFFFFFFFFFFF) is a parse error that names the number and its line; it does not become a DOUBLE.
 
 [FLOAT16]
 Syntax: DIM variable AS FLOAT16
