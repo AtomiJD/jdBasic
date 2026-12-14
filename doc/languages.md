@@ -2904,7 +2904,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.PUT_ASYNC(url$, data$, contentType$) -> task_id`**: Non-blocking PUT.
 * **`HTTP.SETHEADER(name$, value$)`**: Sets a custom header for subsequent HTTP requests. A later call with the same name replaces the earlier value, whatever the letter case of the name.
 * **`HTTP.CLEARHEADERS()`**: Clears all custom HTTP headers.
-* **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request.
+* **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request. It is `0` after a request that got no response (connection refused, timeout, host not found).
 * **`HTTP.SETTIMEOUT(seconds)`**: Sets the connection / read / write timeout (seconds) for subsequent client calls. Default is 10s.
 * **`HTTP.FOLLOWREDIRECTS(flag)`**: Enables (default) or disables automatic follow-redirect on client calls.
 * **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.

@@ -2280,7 +2280,7 @@ Description: Sets the connection/read/write timeout in seconds for subsequent HT
 
 [HTTP.STATUSCODE]
 Syntax: HTTP.STATUSCODE()
-Description: Returns the HTTP status code from the last request.
+Description: Returns the HTTP status code from the last request, 0 after a request that got no response (connection refused, timeout).
 
 [IF]
 Syntax: IF condition THEN ...

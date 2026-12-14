@@ -123,6 +123,12 @@ static std::string apply_query_params(const std::string& path,
     return out;
 }
 
+// A request that got no response leaves 0 as the status HTTP.STATUSCODE answers.
+static void clear_last_status() {
+    std::lock_guard<std::mutex> lock(g_http_mutex);
+    g_http_last_status = 0;
+}
+
 // Parse a URL into (use_ssl, host, path). Throws on malformed input.
 static void parse_url(const std::string& url, bool& use_ssl,
                       std::string& host, std::string& path) {
@@ -376,6 +382,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP GET failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -407,6 +414,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP POST failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -431,6 +439,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP PUT failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -555,7 +564,10 @@ void register_http_builtins(VM& vm) {
                 else if (method == "PUT")     res = cli.Put(path, hdrs, body, ct.c_str());
                 else                          res = cli.Patch(path, hdrs, body, ct.c_str());
             }
-            if (!res) throw std::runtime_error("HTTP.REQUEST transport failure: " + url);
+            if (!res) {
+                clear_last_status();
+                throw std::runtime_error("HTTP.REQUEST transport failure: " + url);
+            }
             { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
             return response_to_map(res);
         };
@@ -579,6 +591,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP DELETE failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -618,6 +631,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP GET failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -646,6 +660,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP POST failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -669,6 +684,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP PUT failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
