@@ -995,6 +995,14 @@ parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
+A number handed to a text parameter (`s$` or `AS STRING`): the interpreter
+passes the number on with its kind. `jdBasic -c` refuses the call at compile
+time where the declarations say the argument is a number or a truth value (a
+literal, a variable or parameter declared so, a `FUNC` declared to answer one,
+arithmetic and math on those): `cannot pass INTEGER to parameter 1 of SHOW,
+which is a $ parameter; wrap it with STR$`. A `VARIANT`, a map field or an
+array cell that holds a number arrives as the text `STR$` gives it.
+
 A parameter of a `TYPE` method declared `AS BOOLEAN` shows as `TRUE` or `FALSE`
 in the body. Compiled, a number handed to it is `TRUE` when it is not 0, and a
 text literal or text cell passed directly is read as `VAL` reads it; the

@@ -215,7 +215,14 @@ private:
     // Scope stack for local variables (functions push/pop scopes)
     struct Scope {
         std::unordered_map<std::string, VarInfo> vars;
+        // The parameters and locals of this scope declared AS a number type
+        // or AS BOOLEAN.
+        std::unordered_set<std::string> declared_numbers;
     };
+    // True when the declarations say the expression is a number or a truth
+    // value: a literal, a variable or parameter declared so, a FUNC declared
+    // to answer one, or arithmetic on those.
+    bool declared_number_expr(const Expr& e) const;
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);

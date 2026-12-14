@@ -77,6 +77,75 @@ const LLVMCodegen::StaticType* LLVMCodegen::global_type(const std::string& name)
     return it == type_env.end() ? nullptr : &it->second;
 }
 
+static bool is_number_vartype(VarType t) {
+    switch (t) {
+    case VarType::BOOLEAN: case VarType::BYTE: case VarType::INT16: case VarType::INT32:
+    case VarType::INT64: case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool LLVMCodegen::declared_number_expr(const Expr& e) const {
+    using K = StaticType::Kind;
+    auto number_kind = [](K k) { return k == K::INTEGER || k == K::NUMBER || k == K::BOOLEAN; };
+    switch (e.kind) {
+    case ExprKind::LITERAL_INT:
+    case ExprKind::LITERAL_FLOAT:
+    case ExprKind::LITERAL_BOOL:
+        return true;
+    case ExprKind::VARIABLE: {
+        // A slot that holds a number is one; an array of numbers declared
+        // with the same words holds a pointer.
+        for (size_t i = scopes.size(); i-- > 1;) {
+            auto vit = scopes[i].vars.find(e.str_val);
+            if (vit == scopes[i].vars.end()) continue;
+            int t = vit->second.tag;
+            return scopes[i].declared_numbers.count(e.str_val) != 0 &&
+                   (t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_BOOL);
+        }
+        if (!e.str_val.empty() && e.str_val.back() == '$') return false;
+        auto it = type_env.find(e.str_val);
+        if (it == type_env.end() || !number_kind(it->second.kind) || scopes.empty()) return false;
+        auto git = scopes[0].vars.find(e.str_val);
+        if (git == scopes[0].vars.end()) return false;
+        int t = git->second.tag;
+        return t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_BOOL;
+    }
+    case ExprKind::UNARY:
+        return e.op == TokenType::MINUS && e.right && declared_number_expr(*e.right);
+    case ExprKind::BINARY:
+        switch (e.op) {
+        case TokenType::PLUS: case TokenType::MINUS: case TokenType::STAR:
+        case TokenType::SLASH: case TokenType::BACKSLASH: case TokenType::CARET:
+        case TokenType::MOD:
+            return e.left && e.right && declared_number_expr(*e.left) && declared_number_expr(*e.right);
+        default:
+            return false;
+        }
+    case ExprKind::CALL: {
+        auto uf = user_functions.find(e.func_name);
+        if (uf == user_functions.end()) {
+            // Math that computes a number from the numbers it is given.
+            static const std::unordered_set<std::string> number_math = {
+                "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "ATAN2", "SINH", "COSH", "TANH",
+                "EXP", "LOG", "LOG10", "SQR", "ABS", "FLOOR", "CEIL", "ROUND", "TRUNC",
+                "RADIANS", "DEGREES", "INT", "SGN", "SIGN", "CINT", "CDBL", "FIX" };
+            if (!number_math.count(upper_name(e.func_name))) return false;
+            for (auto& a : e.args)
+                if (!a || !declared_number_expr(*a)) return false;
+            return !e.args.empty();
+        }
+        if (uf->second.is_async) return false;
+        int rt = uf->second.return_tag;
+        return rt == JD_TAG_I64 || rt == JD_TAG_F64 || rt == JD_TAG_BOOL;
+    }
+    default:
+        return false;
+    }
+}
+
 // A `+` chain of text literals, `$` names, `$` calls over single values and
 // number literals, with at least one text among them: "a" + STR$(i).
 bool LLVMCodegen::is_text_concat(const Expr& e) const {
@@ -9335,6 +9404,9 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
         int ptag = fit->second.param_tags[i];
         bool tag_the_text = ptag == JD_TAG_STR && received_text_locals.count(stmt.params()[i].name);
         VarInfo& vi = create_var(stmt.params()[i].name, tag_the_text ? JD_TAG_RUNTIME : ptag);
+        if (i < fit->second.declared_types.size() && is_number_vartype(fit->second.declared_types[i]) &&
+            (ptag == JD_TAG_I64 || ptag == JD_TAG_F64 || ptag == JD_TAG_BOOL))
+            scopes.back().declared_numbers.insert(stmt.params()[i].name);
         LLVMValueRef arg = LLVMGetParam(current_fn, llvm_arg_idx);
         if (tag_the_text) arg = LLVMBuildPtrToInt(builder, arg, i64_type, "param_text");
         LLVMBuildStore(builder, arg, vi.alloca_val);
@@ -11522,6 +11594,12 @@ bool LLVMCodegen::index_admits_array(const Expr& idx) {
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type != VarType::NONE && stmt.var_type != VarType::ANY && !stmt.var_name.empty())
         declared_type_vars.insert(stmt.var_name);
+    if (scopes.size() > 1 && !stmt.var_name.empty()) {
+        if (is_number_vartype(stmt.var_type) && !stmt.declares_variant)
+            scopes.back().declared_numbers.insert(stmt.var_name);
+        else
+            scopes.back().declared_numbers.erase(stmt.var_name);
+    }
     if (scopes.size() > 1 && !stmt.var_name.empty()) {
         if (names_no_type(stmt) && !stmt.declares_variant &&
             (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT))
@@ -22370,16 +22448,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // DIM s AS STRING = 7 is refused; its bits would be read as a
             // pointer. An f64 that is not a literal may carry a text on its
             // bits, so it is left to run time.
-            if (expected_tag == JD_TAG_STR &&
-                i < fi.declared_types.size() && fi.declared_types[i] == VarType::STRING &&
+            // A $ parameter is a text parameter in the same way; it takes a
+            // date as its text. An f64 the declarations say is a number (a
+            // DOUBLE variable, a FUNC AS DOUBLE, arithmetic on those) is
+            // refused like the literal.
+            const bool as_string_param = i < fi.declared_types.size() &&
+                                         fi.declared_types[i] == VarType::STRING;
+            const bool sigil_param = i < fi.declared_types.size() &&
+                                     fi.declared_types[i] == VarType::NONE;
+            if (expected_tag == JD_TAG_STR && (as_string_param || sigil_param) &&
                 !(i < fi.date_params.size() && fi.date_params[i]) &&
-                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE ||
-                 (call_args[i] && call_args[i]->kind == ExprKind::LITERAL_FLOAT))) {
+                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL ||
+                 (av.tag == JD_TAG_DATE && as_string_param) ||
+                 (call_args[i] && call_args[i]->kind == ExprKind::LITERAL_FLOAT) ||
+                 (av.tag == JD_TAG_F64 && call_args[i] && declared_number_expr(*call_args[i])))) {
                 const char* got = av.tag == JD_TAG_I64 ? "INTEGER" : av.tag == JD_TAG_BOOL ? "BOOLEAN" :
                                   av.tag == JD_TAG_DATE ? "DATE" : "DOUBLE";
                 report_error(m_current_stmt_file, expr.line,
                     std::string("cannot pass ") + got + " to parameter " + std::to_string(i + 1) +
-                    " of " + name + ", which is declared AS STRING; wrap it with STR$");
+                    " of " + name + (as_string_param ? ", which is declared AS STRING" : ", which is a $ parameter") +
+                    "; wrap it with STR$");
             }
             LLVMTypeRef pt = (expected_tag == JD_TAG_STR || expected_tag == JD_TAG_ARR ||
                               expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_FUNCREF) ? i8_ptr_type :

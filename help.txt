@@ -1220,7 +1220,7 @@ Description: Formats a 1D or 2D array into a display-friendly string grid.
 
 [FUNC]
 Syntax: FUNC name(parameters) ... ENDFUNC
-Description: Begins the definition of a user-defined function that returns a value.
+Description: Begins the definition of a user-defined function that returns a value. A number handed to a text parameter (s$ or AS STRING): the interpreter passes it on, jdBasic -c refuses the call where the declarations say the argument is a number; wrap it with STR$.
 
 [FUNCTION]
 Syntax: FUNCTION name(parameters) ... END FUNCTION
@@ -3923,7 +3923,7 @@ Description: Declares a variable to hold a string of text.
 
 [SUB]
 Syntax: SUB name(parameters) ... ENDSUB
-Description: Begins the definition of a user-defined subroutine.
+Description: Begins the definition of a user-defined subroutine. A number handed to a text parameter (s$ or AS STRING): the interpreter passes it on, jdBasic -c refuses the call where the declarations say the argument is a number; wrap it with STR$.
 
 [SUM]
 Syntax: SUM(array) or SUM(array, axis)
