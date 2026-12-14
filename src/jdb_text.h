@@ -210,13 +210,23 @@ inline std::string spaces(int64_t n) {
     return n > 0 ? std::string((size_t)n, ' ') : std::string();
 }
 
-// The pad text repeated and cut to fill the text up to n bytes, on the
-// left for lpad and on the right for rpad; an empty pad is a space.
+inline size_t char_bytes(View s, size_t at);
+
+// The pad text repeated character by character to fill the text up to n
+// bytes, on the left for lpad and on the right for rpad; an empty pad is a
+// space. The fill ends before the first character that does not fit whole,
+// so it may stay shorter than asked.
 inline std::string fill(View pad, size_t need) {
     View p = pad.n ? pad : View(" ", 1);
     std::string f;
     f.reserve(need);
-    for (size_t i = 0; i < need; i++) f.push_back(p.p[i % p.n]);
+    for (size_t at = 0;;) {
+        size_t len = char_bytes(p, at);
+        if (f.size() + len > need) break;
+        f.append(p.p + at, len);
+        at += len;
+        if (at >= p.n) at = 0;
+    }
     return f;
 }
 

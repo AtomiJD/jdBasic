@@ -1,0 +1,101 @@
+' LPAD$ and RPAD$ count the width in bytes and never cut a character of the
+' pad text: the padding ends before the first character that does not fit
+' whole, so the result may be shorter than the width. ASCII pads are unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC PadLeft(t AS STRING, w AS INTEGER, p AS STRING) AS STRING
+    RETURN LPAD$(t, w, p)
+ENDFUNC
+
+FUNC PadRight(t AS STRING, w AS INTEGER, p AS STRING) AS STRING
+    RETURN RPAD$(t, w, p)
+ENDFUNC
+
+DIM two AS STRING = CHR$(1072)
+DIM three AS STRING = CHR$(8364)
+DIM four AS STRING = CHR$(128512)
+DIM pads AS ARRAY = [two, three, "-" + two]
+DIM book AS MAP
+book{"pad"} = two
+book{"w"} = 4
+DIM r AS STRING
+DIM w AS INTEGER = 4
+
+Check(LEN(two) = 2 ANDALSO LEN(three) = 3 ANDALSO LEN(four) = 4, "the pad characters are 2, 3 and 4 bytes")
+
+' a two-byte pad character
+r = LPAD$("x", 4, two)
+Check(r = two + "x", "LPAD$ to 4 with a two-byte pad is one pad character and x")
+Check(LEN(r) = 3, "LPAD$ to 4 with a two-byte pad is 3 bytes long")
+Check(LENW(r) = 2, "LPAD$ to 4 with a two-byte pad is 2 characters")
+r = RPAD$("x", 4, two)
+Check(r = "x" + two, "RPAD$ to 4 with a two-byte pad is x and one pad character")
+Check(LEN(r) = 3, "RPAD$ to 4 with a two-byte pad is 3 bytes long")
+Check(LPAD$("x", 5, two) = two + two + "x", "LPAD$ to 5 with a two-byte pad is two pad characters and x")
+Check(RPAD$("x", 5, two) = "x" + two + two, "RPAD$ to 5 with a two-byte pad is x and two pad characters")
+Check(LPAD$("x", 2, two) = "x", "LPAD$ to 2 with a two-byte pad adds nothing")
+Check(RPAD$("x", 2, two) = "x", "RPAD$ to 2 with a two-byte pad adds nothing")
+Check(LPAD$("", 3, two) = two, "LPAD$ of an empty text to 3 with a two-byte pad is one pad character")
+Check(LPAD$("x", 4, "ä") = "äx", "LPAD$ to 4 with a literal a umlaut is one umlaut and x")
+
+' three and four bytes
+Check(LPAD$("x", 3, three) = "x", "LPAD$ to 3 with a three-byte pad adds nothing")
+Check(LPAD$("x", 4, three) = three + "x", "LPAD$ to 4 with a three-byte pad is one pad character and x")
+Check(RPAD$("x", 6, three) = "x" + three, "RPAD$ to 6 with a three-byte pad is x and one pad character")
+Check(RPAD$("x", 7, three) = "x" + three + three, "RPAD$ to 7 with a three-byte pad is x and two pad characters")
+Check(LPAD$("x", 4, four) = "x", "LPAD$ to 4 with a four-byte pad adds nothing")
+Check(LPAD$("x", 5, four) = four + "x", "LPAD$ to 5 with a four-byte pad is one pad character and x")
+Check(RPAD$("x", 8, four) = "x" + four, "RPAD$ to 8 with a four-byte pad is x and one pad character")
+
+' a pad of several characters cycles character by character
+Check(LPAD$("x", 4, "-" + two) = "-" + two + "x", "LPAD$ to 4 with dash and a two-byte character takes both")
+Check(LPAD$("x", 3, "-" + two) = "-x", "LPAD$ to 3 with dash and a two-byte character ends after the dash")
+Check(RPAD$("x", 5, "-" + two) = "x-" + two + "-", "RPAD$ to 5 with dash and a two-byte character starts the pad again")
+Check(LPAD$("x", 4, two + "-") = two + "-x", "LPAD$ to 4 with a two-byte character and dash takes both")
+Check(LPAD$("x", 3, two + "-") = two + "x", "LPAD$ to 3 with a two-byte character and dash takes the character")
+Check(RPAD$("x", 6, two + three) = "x" + two + three, "RPAD$ to 6 with a two-byte and a three-byte character takes both")
+Check(RPAD$("x", 5, two + three) = "x" + two, "RPAD$ to 5 with a two-byte and a three-byte character ends after the first")
+
+' the width counts the bytes of the text
+Check(LPAD$(two, 3, ".") = "." + two, "LPAD$ of a two-byte character to 3 adds one dot")
+Check(RPAD$(two, 3, ".") = two + ".", "RPAD$ of a two-byte character to 3 adds one dot")
+Check(LPAD$(two, 2, ".") = two, "LPAD$ of a two-byte character to 2 is unchanged")
+Check(LEN(RPAD$(three, 6, ".")) = 6, "RPAD$ of a three-byte character to 6 is 6 bytes long")
+
+' other sources of the arguments
+Check(LPAD$("x", w, two) = two + "x", "the width from a variable")
+Check(LPAD$("x", 4, pads[0]) = two + "x", "the pad from an array cell")
+Check(RPAD$("x", 4, pads[1]) = "x" + three, "a three-byte pad from an array cell")
+Check(LPAD$("x", 3, pads[2]) = "-x", "a mixed pad from an array cell")
+Check(RPAD$("x", book{"w"}, book{"pad"}) = "x" + two, "the width and the pad from map fields")
+Check(PadLeft("x", 4, two) = two + "x", "LPAD$ inside a FUNC with a two-byte pad")
+Check(PadRight("x", 4, two) = "x" + two, "RPAD$ inside a FUNC with a two-byte pad")
+Check(PadLeft("ab", 9, three) = three + three + "ab", "LPAD$ inside a FUNC with a three-byte pad")
+
+' ASCII pads are unchanged
+Check(LPAD$("x", 5) = "    x", "LPAD$ with the default pad")
+Check(RPAD$("x", 5) = "x    ", "RPAD$ with the default pad")
+Check(LPAD$("x", 5, "-") = "----x", "LPAD$ with a dash")
+Check(LPAD$("x", 5, "-=") = "-=-=x", "LPAD$ with a pad of two ASCII characters")
+Check(LPAD$("x", 4, "-=") = "-=-x", "LPAD$ with a pad of two ASCII characters and an odd gap")
+Check(RPAD$("x", 4, "abc") = "xabc", "RPAD$ with a pad of three ASCII characters")
+Check(RPAD$("x", 6, "abc") = "xabcab", "RPAD$ with a pad of three ASCII characters started again")
+Check(LPAD$("x", 3, "") = "  x", "LPAD$ with an empty pad uses spaces")
+Check(LPAD$("hello", 3, two) = "hello", "LPAD$ of a text longer than the width is unchanged")
+Check(RPAD$("", 3, "-") = "---", "RPAD$ of an empty text")
+Check(LPAD$("x", 0, two) = "x" ANDALSO LPAD$("x", -2, two) = "x", "a width of zero or below leaves the text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
