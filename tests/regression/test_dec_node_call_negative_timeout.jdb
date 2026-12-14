@@ -1,0 +1,108 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' The error text of NODE.CALL(addr, "M", 1, ms, node), "" when it does not raise.
+FUNC CallError(addr AS STRING, ms AS INTEGER, node AS INTEGER) AS STRING
+    DIM caught AS STRING = ""
+    TRY
+        DIM r AS VARIANT = NODE.CALL(addr, "M", 1, ms, node)
+    CATCH
+        caught = ERRMSG$
+    ENDTRY
+    RETURN caught
+ENDFUNC
+
+FUNC MinusNine() AS INTEGER
+    RETURN -9
+ENDFUNC
+
+DIM tag AS STRING = STR$(CLNG(TICK() MOD 100000000)) + "_" + STR$(CLNG(RND(1) * 1000000))
+DIM name_a AS STRING = "decd_a_" + tag
+DIM name_b AS STRING = "decd_b_" + tag
+DIM a AS INTEGER = NODE.JOIN(name_a)
+DIM b AS INTEGER = NODE.OPEN(name_b)
+DIM inbox_b AS INTEGER = NODE.INBOX(b)
+DIM v AS VARIANT
+DIM msg AS STRING
+DIM i AS INTEGER
+DIM waits[2] AS INTEGER
+DIM holder AS MAP
+DIM neg AS INTEGER = -5
+
+' timeouts from 0 answer the timeout marker; the call reaches the other node
+v = NODE.CALL(name_b, "M", 1, 0, a)
+Check(CHAN.IS_TIMEOUT(v), "timeout 0 answers the timeout marker")
+v = NODE.CALL(name_b, "M", 1, 120, a)
+Check(CHAN.IS_TIMEOUT(v), "timeout 120 answers the timeout marker")
+v = CHAN.RECV(inbox_b, 3000)
+Check(NODE.IS_CALL(v), "the first call arrived in the other inbox")
+v = CHAN.RECV(inbox_b, 3000)
+Check(NODE.IS_CALL(v), "the second call arrived in the other inbox")
+FOR i = 1 TO 20
+    v = CHAN.RECV(inbox_b, 100)
+    IF CHAN.IS_TIMEOUT(v) THEN EXITFOR
+NEXT i
+Check(CHAN.IS_TIMEOUT(v), "the other inbox is empty before the negative calls")
+
+' a negative timeout raises
+msg = ""
+TRY
+    v = NODE.CALL(name_b, "M", 1, -5, a)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "NODE.CALL") >= 0 ANDALSO INSTR(msg, "timeout_ms") >= 0, "literal -5 raises a NODE.CALL timeout_ms error [" + msg + "]")
+Check(INSTR(msg, "-5") >= 0, "the error names the value -5 [" + msg + "]")
+msg = CallError(name_b, neg, a)
+Check(INSTR(msg, "timeout_ms") >= 0, "variable -5 raises [" + msg + "]")
+msg = CallError(name_b, 10 - 11, a)
+Check(INSTR(msg, "timeout_ms") >= 0, "expression 10 - 11 raises [" + msg + "]")
+msg = CallError(name_b, MinusNine(), a)
+Check(INSTR(msg, "timeout_ms") >= 0, "function answer -9 raises [" + msg + "]")
+waits[1] = -3
+msg = CallError(name_b, waits[1], a)
+Check(INSTR(msg, "timeout_ms") >= 0, "array cell -3 raises [" + msg + "]")
+holder{"w"} = -4
+msg = ""
+TRY
+    v = NODE.CALL(name_b, "M", 1, holder{"w"}, a)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "timeout_ms") >= 0, "map field -4 raises [" + msg + "]")
+msg = ""
+TRY
+    v = NODE.CALL(name_b, "M", 1, -1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "timeout_ms") >= 0, "negative timeout without a node argument raises [" + msg + "]")
+msg = CallError("decd_nobody_" + tag, -1, a)
+Check(INSTR(msg, "timeout_ms") >= 0, "negative timeout to an unknown node raises the timeout error [" + msg + "]")
+
+' nothing was sent by the calls that raised
+v = CHAN.RECV(inbox_b, 300)
+Check(CHAN.IS_TIMEOUT(v), "no call reached the other node")
+
+' a call still works afterwards
+v = NODE.CALL(name_b, "M", 1, 50, a)
+Check(CHAN.IS_TIMEOUT(v), "a call with timeout 50 after the errors answers the timeout marker")
+v = CHAN.RECV(inbox_b, 3000)
+Check(NODE.IS_CALL(v), "and arrives in the other inbox")
+
+NODE.LEAVE b
+NODE.LEAVE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

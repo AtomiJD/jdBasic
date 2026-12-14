@@ -5713,7 +5713,7 @@ LOOP
 
 ### Calls
 
-* **`NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> value`**: Asks another node and waits for its answer, at most `timeout_ms` (default 5000); after that it returns the timeout marker (`CHAN.IS_TIMEOUT`). An answer given with `NODE.FAIL`, or a handler that raised, raises here as `remote <addr>: <message>`. A node that does not exist raises.
+* **`NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> value`**: Asks another node and waits for its answer, at most `timeout_ms` (default 5000); after that it returns the timeout marker (`CHAN.IS_TIMEOUT`). A negative `timeout_ms` raises an error and sends nothing. An answer given with `NODE.FAIL`, or a handler that raised, raises here as `remote <addr>: <message>`. A node that does not exist raises.
 * **`NODE.CALL_ASYNC(addr$, method$, arg, [node]) -> channel`**: The same without waiting: the answer arrives on the returned channel, which then closes. A failure arrives as a map `NODE.IS_FAIL` recognises, with the message in `"error"`.
 * **`NODE.IS_CALL(value) -> boolean`**: Whether an inbox value is a call: a map with `"method"`, `"arg"`, `"from"` (the caller's name) and `"__call__"`, the number by which `NODE.REPLY` and `NODE.FAIL` find the call to answer. `PRINT`, `MAP.KEYS` and `JSON.STRINGIFY$` show `"__call__"` like any other key. A map without it is not a call, and `NODE.REPLY` on one raises `NODE.REPLY: expects a call taken from the inbox`.
 * **`NODE.REPLY(call, value) -> boolean`** / **`NODE.FAIL(call, message$) -> boolean`**: Answer a call taken from the inbox. `FALSE` when it was answered already or the caller has gone.

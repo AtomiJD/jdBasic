@@ -2300,15 +2300,20 @@ void register_node_builtins(VM& vm) {
     });
 
     // NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> the reply.
+    // A negative timeout_ms raises before anything is sent; the wait is
+    // capped at INT32_MAX milliseconds.
     vm.register_native("NODE.CALL", 3, 5, [](const std::vector<Value>& args) -> Value {
         int64_t ms = args.size() > 3 && args[3].type != ValueType::NONE ? args[3].to_int() : 5000;
+        if (ms < 0)
+            throw std::runtime_error("NODE.CALL: timeout_ms must be 0 or more, not " + std::to_string(ms));
+        if (ms > INT32_MAX) ms = INT32_MAX;
         int64_t h = 0;
         std::shared_ptr<Channel> ch;
         Value idv = call_wait(node_arg(args, 4), args[0].to_string(), args[1].to_string(), args[2], false, h, ch);
         Value got;
         {
             std::unique_lock<std::mutex> lk(ch->mtx);
-            bool ready = ch->cv_recv.wait_for(lk, std::chrono::milliseconds(ms < 0 ? INT32_MAX : ms),
+            bool ready = ch->cv_recv.wait_for(lk, std::chrono::milliseconds(ms),
                                               [&] { return !ch->buffer.empty(); });
             if (ready) {
                 got = ch->buffer.front();

@@ -728,7 +728,7 @@ Description: Why the last NODE.SEND or NODE.FIND failed.
 
 [NODE.CALL]
 Syntax: NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> value
-Description: Asks another node and waits for the answer; the timeout marker after timeout_ms (default 5000). A failure raises.
+Description: Asks another node and waits for the answer; the timeout marker after timeout_ms (default 5000). A negative timeout_ms raises an error. A failure raises.
 
 [NODE.CALL_ASYNC]
 Syntax: NODE.CALL_ASYNC(addr$, method$, arg, [node]) -> channel
