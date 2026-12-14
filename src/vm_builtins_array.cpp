@@ -971,6 +971,12 @@ void VM::register_array_builtins() {
                 throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: a coordinate must be a number");
             at.push_back(cv[k].to_int());
         }
+        // A source needs an axis for every axis of the destination. An empty
+        // source has no cells to place and is taken at any rank.
+        size_t src_rank = (size_t)jdb_shape::depth<VmShape>(args[1]);
+        if (src_rank < rank && !args[1].as_array()->elements.empty())
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: a source of rank " + std::to_string(src_rank) +
+                " does not fit a destination of rank " + std::to_string(rank));
         std::function<Value(const Value&)> copy = [&](const Value& v) -> Value {
             if (v.type != ValueType::ARRAY) return v;
             Value c = Value::make_array();

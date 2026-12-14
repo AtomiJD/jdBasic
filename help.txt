@@ -854,7 +854,7 @@ Description: Returns the first CSV line as a string array of column names.
 
 [CSVREADER]
 Syntax: CSVREADER(filename$, [delimiter$], [has_header], [types])
-Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180). A line break inside the quotes is kept byte for byte; outside quotes LF or CR+LF ends a record.
+Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). An inferred number is written in decimal and blanks (spaces, tabs) on both sides of it are cut; hexadecimal (0x10), nan and inf are text. Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly; a number outside that range is an error that names the cell (`CSVREADER: row 3, column 2: 99999999999999999999 is outside the INTEGER range`, counted from 1, the header row included). A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180). A line break inside the quotes is kept byte for byte; outside quotes LF or CR+LF ends a record.
 
 [CSVWRITER]
 Syntax: CSVWRITER filename$, array, [delimiter$], [header_array]
@@ -939,7 +939,7 @@ Description: Lists files and directories in the current or specified path.
 [FILE.LIST]
 Syntax: FILE.LIST(wildcard$, [extended_info_bool])
 Description: Lists files matching a pattern.
-If extended_info is TRUE, returns a 2D matrix: [Name, Size, Type, Date, Attr].
+If extended_info is TRUE, returns a 2D matrix: [Name, Size, Type, Date, Attr]. Type is FILE, DIR or LINK: a link to a file is LINK and a link to a directory DIR, both with the size, date and attributes of the target; a link whose target is missing is LINK with those of the link itself.
 Otherwise, returns a 1D array of filenames.
 
 [DIR$]
@@ -1153,11 +1153,11 @@ Description: Idempotent. Wakes any tail reader parked in its poll loop within ~5
 
 [FILE.STREAM_LINES]
 Syntax: FILE.STREAM_LINES(path$, ch [, capacity])
-Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch` by the channel's policy, as CHAN.SEND does: "block" waits for room, "latest" and "ring" drop the oldest line and count it in CHAN.DROPPED. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Interp-only.
+Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch` by the channel's policy, as CHAN.SEND does: "block" waits for room, "latest" and "ring" drop the oldest line and count it in CHAN.DROPPED. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Throws if the file cannot be opened or path$ is a directory, as FILE.OPEN_LINES does; `ch` then stays open and empty.
 
 [FILE.STREAM_TAIL]
 Syntax: FILE.STREAM_TAIL(path$, ch [, capacity])
-Description: Like FILE.STREAM_LINES but follows growth (`tail -f`). Stops when the consumer closes the channel.
+Description: Like FILE.STREAM_LINES but follows growth (`tail -f`). Stops when the consumer closes the channel. Throws as FILE.STREAM_LINES does for a file that cannot be opened: the file has to exist before it is followed.
 
 [FILE.MOVE]
 Syntax: FILE.MOVE(source$, target$, [overwrite]) -> boolean
@@ -3081,7 +3081,7 @@ Description: Answers gravity, step, time, steps, bodies and active of the physic
 
 [PLACE]
 Syntax: PLACE(destination_array, source_array, coordinates)
-Description: Places a source array into a destination array of any rank at a given location: one 0-based coordinate per axis, outermost first. Answers a new array; cells outside the destination are dropped.
+Description: Places a source array into a destination array of any rank at a given location: one 0-based coordinate per axis, outermost first. Answers a new array; cells outside the destination are dropped. The source is clipped at every edge; a coordinate may be negative, which drops the source cells that would land before index 0. A source of lower rank than the destination (a vector into a matrix) is an error; an empty source places nothing.
 
 [PLOTRAW]
 Syntax: PLOTRAW x, y, matrix, [scaleX, scaleY]

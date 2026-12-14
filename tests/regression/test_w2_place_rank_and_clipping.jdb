@@ -1,0 +1,114 @@
+' PLACE: a source of lower rank than the destination is an error. A source
+' that overhangs an edge and a negative coordinate are clipped, as the
+' reference says; the destination keeps its shape and stays unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+' "" when PLACE answered, else the message of the error.
+FUNC PlaceError(dest AS ARRAY, src AS ARRAY, at AS ARRAY) AS STRING
+    DIM msg AS STRING = ""
+    DIM answer AS ARRAY
+    TRY
+        answer = PLACE(dest, src, at)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC Placed(dest AS ARRAY, src AS ARRAY, at AS ARRAY) AS STRING
+    RETURN Shown(PLACE(dest, src, at))
+ENDFUNC
+
+FUNC PairVector() AS ARRAY
+    RETURN [5, 6]
+ENDFUNC
+
+DIM grid AS ARRAY = ZEROS([3, 3])
+DIM cube AS ARRAY = ZEROS([2, 2, 2])
+DIM flat AS ARRAY = ZEROS([4])
+DIM pair AS ARRAY = [5, 6]
+DIM block AS ARRAY = [[1, 2], [3, 4]]
+DIM blank_src AS ARRAY = []
+DIM holder AS ARRAY = [[5, 6], [1, 0]]
+DIM parts AS MAP
+parts{"src"} = [5, 6]
+DIM msg AS STRING
+DIM res AS ARRAY
+
+' a source of lower rank is an error
+msg = ""
+TRY
+    res = PLACE(grid, [5, 6], [1, 0])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg <> "", "a vector literal into a matrix raises")
+Check(INSTR(msg, "PLACE") >= 0, "the error names PLACE")
+Check(INSTR(msg, "a source of rank 1 does not fit a destination of rank 2") >= 0, "the error names both ranks: " + msg)
+Check(PlaceError(grid, pair, [1, 0]) <> "", "a vector from a variable into a matrix raises")
+Check(PlaceError(grid, PairVector(), [1, 0]) <> "", "a vector from a FUNC into a matrix raises")
+Check(PlaceError(grid, holder[0], [1, 0]) <> "", "a vector from an array cell into a matrix raises")
+Check(PlaceError(grid, parts{"src"}, [1, 0]) <> "", "a vector from a map field into a matrix raises")
+Check(PlaceError(grid, pair * 2, [0, 0]) <> "", "a vector from an expression into a matrix raises")
+Check(PlaceError(grid, pair, [9, 9]) <> "", "a vector into a matrix raises wherever it would land")
+Check(INSTR(PlaceError(cube, pair, [0, 0, 0]), "rank 1 does not fit a destination of rank 3") >= 0, "a vector into a cube raises")
+Check(INSTR(PlaceError(cube, block, [0, 0, 0]), "rank 2 does not fit a destination of rank 3") >= 0, "a matrix into a cube raises")
+Check(Shown(grid) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "the destination is unchanged after the errors")
+
+' the vector as one row or one column is accepted
+Check(Placed(grid, [pair], [1, 0]) = "[[0, 0, 0], [5, 6, 0], [0, 0, 0]]", "the vector as one row lands in a row")
+Check(Placed(grid, [[5], [6]], [0, 1]) = "[[0, 5, 0], [0, 6, 0], [0, 0, 0]]", "the vector as one column lands in a column")
+Check(Placed(grid, TRANSPOSE([pair]), [0, 1]) = "[[0, 5, 0], [0, 6, 0], [0, 0, 0]]", "TRANSPOSE of the row lands in a column")
+
+' the same rank is placed as before
+Check(Placed(flat, pair, [1]) = "[0, 5, 6, 0]", "a vector into a vector is placed")
+Check(Placed(grid, block, [0, 1]) = "[[0, 1, 2], [0, 3, 4], [0, 0, 0]]", "a matrix into a matrix is placed")
+Check(Placed(cube, [[[7]]], [1, 0, 1]) = "[[[0, 0], [0, 0]], [[0, 7], [0, 0]]]", "a cube into a cube is placed")
+
+' an empty source places nothing and is no error
+Check(PlaceError(grid, blank_src, [0, 0]) = "", "an empty source into a matrix raises nothing")
+Check(Placed(grid, blank_src, [0, 0]) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "an empty source leaves the matrix as it is")
+Check(Placed(flat, blank_src, [0]) = "[0, 0, 0, 0]", "an empty source leaves the vector as it is")
+
+' clipping at the far edges
+Check(Placed(grid, block, [2, 2]) = "[[0, 0, 0], [0, 0, 0], [0, 0, 1]]", "a block at the last corner keeps its first cell")
+Check(Placed(grid, block, [2, 0]) = "[[0, 0, 0], [0, 0, 0], [1, 2, 0]]", "a block overhanging the last row keeps its first row")
+Check(Placed(grid, block, [0, 2]) = "[[0, 0, 1], [0, 0, 3], [0, 0, 0]]", "a block overhanging the last column keeps its first column")
+Check(Placed(flat, [1, 2, 3], [2]) = "[0, 0, 1, 2]", "a vector overhanging the end is cut")
+Check(Placed(flat, [1, 2, 3, 4, 5, 6], [0]) = "[1, 2, 3, 4]", "a source longer than the destination is cut")
+Check(Placed(grid, block, [3, 3]) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "a block wholly outside changes nothing")
+Check(Placed(grid, block, [50, 0]) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "a block far outside changes nothing")
+
+' negative coordinates
+Check(Placed(grid, block, [-1, -1]) = "[[4, 0, 0], [0, 0, 0], [0, 0, 0]]", "a block at -1, -1 keeps its last cell")
+Check(Placed(grid, block, [-1, 0]) = "[[3, 4, 0], [0, 0, 0], [0, 0, 0]]", "a block at row -1 keeps its second row")
+Check(Placed(grid, block, [0, -1]) = "[[2, 0, 0], [4, 0, 0], [0, 0, 0]]", "a block at column -1 keeps its second column")
+Check(Placed(flat, [1, 2, 3], [-2]) = "[3, 0, 0, 0]", "a vector at -2 keeps its last cell")
+Check(Placed(grid, block, [-2, -2]) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "a block wholly before index 0 changes nothing")
+Check(Placed(cube, [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], [-1, 1, -1]) = "[[[0, 0], [6, 0]], [[0, 0], [0, 0]]]", "a cube clipped on three axes keeps one cell")
+
+' the result has the shape of the destination, and the destination stays
+res = PLACE(grid, block, [2, 2])
+Check(LEN(res) = 3 ANDALSO LEN(res[0]) = 3 ANDALSO LEN(res[2]) = 3, "the result keeps the shape of the destination")
+Check(Shown(grid) = "[[0, 0, 0], [0, 0, 0], [0, 0, 0]]", "the destination is unchanged after the placements")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

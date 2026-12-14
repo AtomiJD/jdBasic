@@ -260,18 +260,30 @@ void VM::register_file_builtins() {
     auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
-            // A whole number keeps all 64 bits; other spellings go through double.
+            // A cell that is no number reads as 0. nan and inf are no numbers
+            // here; of all the spellings strtod takes only theirs hold an n.
+            char* end = nullptr;
+            double d = std::strtod(cell.c_str(), &end);
+            if (end == cell.c_str() || (size_t)(end - cell.c_str()) != cell.size() ||
+                cell.find_first_of("nN") != std::string::npos)
+                return Value::make_i64(0);
+            // A whole number keeps all 64 bits, with or without a fraction
+            // after it; other spellings go through double. A number beyond
+            // the 64-bit range, 1e400 included, throws std::out_of_range for
+            // the caller, which knows the cell's place.
             try {
                 size_t np;
                 int64_t iv = std::stoll(cell, &np);
                 if (np == cell.size()) return Value::make_i64(iv);
+                if (cell[np] == '.' && cell.find_first_not_of("0123456789", np + 1) == std::string::npos)
+                    return Value::make_i64(iv);
+            } catch (const std::out_of_range&) {
+                // Digits beyond 64 bits; with an exponent the value may still fit.
+                if (cell.find_first_of("eE") == std::string::npos) throw;
             } catch (...) {}
-            try {
-                size_t np;
-                double d = std::stod(cell, &np);
-                if (np == cell.size()) return Value::make_i64((int64_t)d);
-            } catch (...) {}
-            return Value::make_i64(0);
+            if (d >= 9223372036854775808.0 || d < -9223372036854775808.0)
+                throw std::out_of_range(cell);
+            return Value::make_i64((int64_t)d);
         }
         if (want == "DOUBLE") {
             try {
@@ -291,14 +303,23 @@ void VM::register_file_builtins() {
             for (auto& c : lo) c = (char)std::tolower((unsigned char)c);
             return Value::make_bool(lo == "1" || lo == "true" || lo == "yes");
         }
-        // AUTO / unknown type name: infer.
-        try {
-            size_t np;
-            int64_t iv = std::stoll(cell, &np);
-            if (np == cell.size()) return Value::make_i64(iv);
-            double dv = parse_csv_double(cell, &np);
-            if (np == cell.size()) return Value::make_f64(dv);
-        } catch (...) {}
+        // AUTO / unknown type name: infer. A number may stand between blanks
+        // (spaces and tabs) and is written in decimal: digits, a sign, a
+        // point and an exponent. Hexadecimal, nan and inf hold other
+        // characters and stay text, as does every cell that is no number,
+        // with its blanks.
+        size_t from = cell.find_first_not_of(" \t");
+        size_t to = cell.find_last_not_of(" \t");
+        const std::string num = (from == std::string::npos) ? std::string() : cell.substr(from, to - from + 1);
+        if (num.find_first_not_of("0123456789+-.eE") == std::string::npos) {
+            try {
+                size_t np;
+                int64_t iv = std::stoll(num, &np);
+                if (np == num.size()) return Value::make_i64(iv);
+                double dv = parse_csv_double(num, &np);
+                if (np == num.size()) return Value::make_f64(dv);
+            } catch (...) {}
+        }
         return Value::make_string(cell);
     };
 
@@ -324,13 +345,21 @@ void VM::register_file_builtins() {
         std::vector<std::string> cells;
         bool first = true;
         static const std::string kAuto = "AUTO";
+        // Records read so far, the header among them: the row a cell is named by.
+        size_t record = 0;
         while (read_csv_record(f, delim, cells)) {
+            record++;
             if (first && has_header) { first = false; continue; }
             first = false;
             Value row = Value::make_array();
             for (size_t col = 0; col < cells.size(); col++) {
                 const std::string& want = (col < col_types.size()) ? col_types[col] : kAuto;
-                row.as_array()->elements.push_back(csv_cell_value(cells[col], want));
+                try {
+                    row.as_array()->elements.push_back(csv_cell_value(cells[col], want));
+                } catch (const std::out_of_range&) {
+                    throw std::runtime_error("row " + std::to_string(record) + ", column " +
+                        std::to_string(col + 1) + ": " + cells[col] + " is outside the INTEGER range");
+                }
             }
             result.as_array()->elements.push_back(std::move(row));
         }
@@ -436,6 +465,11 @@ void VM::register_file_builtins() {
                 pattern += "*";
             }
         }
+        // The directory part of the pattern, separator included: with a name
+        // from the listing it is the path of that entry.
+        std::string dir_prefix;
+        size_t dir_cut = pattern.find_last_of("\\/:");
+        if (dir_cut != std::string::npos) dir_prefix = pattern.substr(0, dir_cut + 1);
         WIN32_FIND_DATAA fd;
         HANDLE hFind = FindFirstFileA(pattern.c_str(), &fd);
         if (hFind != INVALID_HANDLE_VALUE) {
@@ -448,19 +482,45 @@ void VM::register_file_builtins() {
                     Value row = Value::make_array();
                     row.as_array()->elements.push_back(Value::make_string(name));
                     int64_t size = ((int64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                    DWORD attrs = fd.dwFileAttributes;
+                    FILETIME changed = fd.ftLastWriteTime;
+                    // The listing answers for a link itself. Opening the name
+                    // follows the link, so the row takes size, date and
+                    // attributes from the target; a link whose target is gone
+                    // keeps its own and is a LINK, also when it was made for
+                    // a directory.
+                    bool dangling = false;
+                    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+                        HANDLE target = CreateFileA((dir_prefix + name).c_str(), 0,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                        if (target != INVALID_HANDLE_VALUE) {
+                            BY_HANDLE_FILE_INFORMATION info;
+                            if (GetFileInformationByHandle(target, &info)) {
+                                size = ((int64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+                                changed = info.ftLastWriteTime;
+                                attrs = info.dwFileAttributes | FILE_ATTRIBUTE_REPARSE_POINT;
+                            }
+                            CloseHandle(target);
+                        } else {
+                            DWORD why = GetLastError();
+                            dangling = why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
+                        }
+                    }
                     row.as_array()->elements.push_back(Value::make_i64(size));
-                    std::string type = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "DIR" :
-                                       (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? "LINK" : "FILE";
+                    std::string type = dangling ? "LINK" :
+                                       (attrs & FILE_ATTRIBUTE_DIRECTORY) ? "DIR" :
+                                       (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? "LINK" : "FILE";
                     row.as_array()->elements.push_back(Value::make_string(type));
-                    SYSTEMTIME utc, st; FileTimeToSystemTime(&fd.ftLastWriteTime, &utc);
+                    SYSTEMTIME utc, st; FileTimeToSystemTime(&changed, &utc);
                     SystemTimeToTzSpecificLocalTime(nullptr, &utc, &st);
                     char dt[32]; snprintf(dt, sizeof(dt), "%04d-%02d-%02d %02d:%02d:%02d",
                         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
                     row.as_array()->elements.push_back(Value::make_string(dt));
                     std::string attr;
-                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) attr += "R";
-                    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY)) attr += "W";
-                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) attr += "H";
+                    if (attrs & FILE_ATTRIBUTE_READONLY) attr += "R";
+                    if (!(attrs & FILE_ATTRIBUTE_READONLY)) attr += "W";
+                    if (attrs & FILE_ATTRIBUTE_HIDDEN) attr += "H";
                     row.as_array()->elements.push_back(Value::make_string(attr));
                     result.as_array()->elements.push_back(std::move(row));
                 }
@@ -513,15 +573,26 @@ void VM::register_file_builtins() {
                     struct stat st; int64_t size = 0;
                     std::string type = "FILE", attr = "W";
                     char dt[32] = "";
-                    if (stat(full.c_str(), &st) == 0) {
-                        size = (int64_t)st.st_size;
+                    // stat answers for the target, lstat for the entry itself:
+                    // a link takes size, date and attributes from its target.
+                    bool known = stat(full.c_str(), &st) == 0;
+                    if (known) {
                         if (S_ISDIR(st.st_mode)) type = "DIR";
 #ifndef JDB_MCU
-                        // stat answers for the target, lstat for the entry itself
                         struct stat lst;
                         if (type != "DIR" && lstat(full.c_str(), &lst) == 0 && S_ISLNK(lst.st_mode))
                             type = "LINK";
 #endif
+                    }
+#ifndef JDB_MCU
+                    // A link whose target is gone has only itself to answer for.
+                    else if (lstat(full.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+                        known = true;
+                        type = "LINK";
+                    }
+#endif
+                    if (known) {
+                        size = (int64_t)st.st_size;
                         if ((st.st_mode & S_IWUSR) == 0) attr = "R";
                         struct tm tmbuf{};
                         struct tm* tmv = jdb_cal::local_tm(st.st_mtime, tmbuf) ? &tmbuf : nullptr;
