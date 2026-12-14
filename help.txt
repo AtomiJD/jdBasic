@@ -518,19 +518,19 @@ Description: Returns TRUE if `value` is the timeout marker (a small map with key
 
 [CHAN.IS_CLOSED]
 Syntax: CHAN.IS_CLOSED(handle) -> boolean
-Description: TRUE if the channel was closed (or the handle is invalid).
+Description: TRUE if the channel was closed. A handle that was never opened raises "invalid channel handle".
 
 [CHAN.LEN]
 Syntax: CHAN.LEN(handle) -> integer
-Description: Current depth of the channel buffer (queued items waiting for RECV).
+Description: Current depth of the channel buffer (queued items waiting for RECV). A handle that was never opened raises "invalid channel handle".
 
 [CHAN.CAP]
 Syntax: CHAN.CAP(handle) -> integer
-Description: Capacity the channel was opened with. 0 means unbuffered rendezvous.
+Description: Capacity the channel was opened with. 0 means unbuffered rendezvous. A handle that was never opened raises "invalid channel handle".
 
 [CHAN.DROPPED]
 Syntax: CHAN.DROPPED(handle) -> integer
-Description: How many values a latest or ring channel dropped to make room.
+Description: How many values a latest or ring channel dropped to make room. A handle that was never opened raises "invalid channel handle".
 
 [CLAMP]
 Syntax: CLAMP(value_or_array, min, max) -> number or array

@@ -5538,10 +5538,10 @@ number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 | `CHAN.IS_TIMEOUT(value)` | `ANY → BOOLEAN` | Tests if a `RECV` / `TRY_RECV` result is the timeout marker. |
 | `CHAN.CLOSE(ch)` | `handle` | Idempotent. Wakes every parked SEND/RECV. |
 | `CHAN.IS_EOF(value)` | `ANY → BOOLEAN` | Tests if a `RECV` result is the EOF marker. |
-| `CHAN.IS_CLOSED(ch)` | `handle → BOOLEAN` | Status query. Returns `TRUE` for unknown handles. |
-| `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. |
-| `CHAN.CAP(ch)` | `handle → INTEGER` | Configured capacity (for diagnostics). |
-| `CHAN.DROPPED(ch)` | `handle → INTEGER` | Values a `"latest"` or `"ring"` channel dropped to make room. |
+| `CHAN.IS_CLOSED(ch)` | `handle → BOOLEAN` | Status query. A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.CAP(ch)` | `handle → INTEGER` | Configured capacity (for diagnostics). A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.DROPPED(ch)` | `handle → INTEGER` | Values a `"latest"` or `"ring"` channel dropped to make room. A handle that was never opened raises `invalid channel handle`. |
 
 ```basic
 ASYNC FUNC produce(handle, n)

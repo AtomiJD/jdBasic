@@ -266,11 +266,11 @@ void VM::register_async_builtins() {
         return Value::make_bool(chan_value_is_timeout(args[0]));
     });
 
-    // CHAN.IS_CLOSED(ch) → BOOLEAN.
+    // CHAN.IS_CLOSED(ch) → BOOLEAN. Raises for a handle that was never opened.
     register_native("CHAN.IS_CLOSED", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_bool(true); // gone = effectively closed
+        if (!ch) throw std::runtime_error("CHAN.IS_CLOSED: invalid channel handle " + std::to_string(handle));
         return Value::make_bool(ch->closed.load());
     });
 
@@ -278,7 +278,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.LEN", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.LEN: invalid channel handle " + std::to_string(handle));
         std::lock_guard<std::mutex> lock(ch->mtx);
         return Value::make_i64((int64_t)ch->buffer.size());
     });
@@ -287,7 +287,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.CAP", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.CAP: invalid channel handle " + std::to_string(handle));
         return Value::make_i64(ch->capacity);
     });
 
@@ -295,7 +295,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.DROPPED", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.DROPPED: invalid channel handle " + std::to_string(handle));
         std::lock_guard<std::mutex> lock(ch->mtx);
         return Value::make_i64((int64_t)ch->dropped);
     });

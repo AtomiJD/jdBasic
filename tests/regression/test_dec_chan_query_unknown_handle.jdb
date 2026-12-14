@@ -1,0 +1,109 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' The error text of one CHAN query on handle h, "" when it does not raise.
+FUNC QueryError(which AS STRING, h AS INTEGER) AS STRING
+    DIM caught AS STRING = ""
+    DIM n AS INTEGER = 0
+    DIM b AS BOOLEAN = FALSE
+    TRY
+        IF which = "LEN" THEN n = CHAN.LEN(h)
+        IF which = "CAP" THEN n = CHAN.CAP(h)
+        IF which = "DROPPED" THEN n = CHAN.DROPPED(h)
+        IF which = "IS_CLOSED" THEN b = CHAN.IS_CLOSED(h)
+    CATCH
+        caught = ERRMSG$
+    ENDTRY
+    RETURN caught
+ENDFUNC
+
+SUB ExpectInvalid(which AS STRING, h AS INTEGER, what AS STRING)
+    DIM msg AS STRING = QueryError(which, h)
+    DIM want AS STRING = "CHAN." + which + ": invalid channel handle " + STR$(h)
+    Check(INSTR(msg, want) >= 0, what + ": CHAN." + which + " raises [" + msg + "]")
+ENDSUB
+
+DIM names[4] AS STRING
+names[0] = "LEN"
+names[1] = "CAP"
+names[2] = "DROPPED"
+names[3] = "IS_CLOSED"
+DIM i AS INTEGER
+DIM msg AS STRING
+DIM handles[2] AS INTEGER
+DIM holder AS MAP
+
+' handles that were never opened
+FOR i = 0 TO 3
+    ExpectInvalid(names[i], 987654, "handle 987654")
+    ExpectInvalid(names[i], 0, "handle 0")
+    ExpectInvalid(names[i], -1, "handle -1")
+NEXT i
+
+' the unknown handle in other forms, outside a FUNC
+msg = ""
+TRY
+    PRINT CHAN.LEN(987654)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "CHAN.LEN: invalid channel handle 987654") >= 0, "literal in PRINT raises [" + msg + "]")
+handles[1] = 876543
+msg = ""
+TRY
+    IF CHAN.IS_CLOSED(handles[1]) THEN msg = "answered TRUE"
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "CHAN.IS_CLOSED: invalid channel handle 876543") >= 0, "array cell in IF raises [" + msg + "]")
+holder{"h"} = 765432
+msg = ""
+TRY
+    i = CHAN.CAP(holder{"h"}) + CHAN.DROPPED(holder{"h"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, ": invalid channel handle 765432") >= 0, "map field in an expression raises [" + msg + "]")
+
+' an open channel answers
+DIM ch AS INTEGER = CHAN.OPEN(3)
+CHAN.SEND ch, 1
+CHAN.SEND ch, 2
+Check(CHAN.LEN(ch) = 2, "LEN of an open channel")
+Check(CHAN.CAP(ch) = 3, "CAP of an open channel")
+Check(CHAN.DROPPED(ch) = 0, "DROPPED of an open channel")
+Check(NOT CHAN.IS_CLOSED(ch), "IS_CLOSED of an open channel is FALSE")
+
+' a closed channel is still known
+CHAN.CLOSE ch
+FOR i = 0 TO 3
+    msg = QueryError(names[i], ch)
+    Check(msg = "", "closed channel: CHAN." + names[i] + " does not raise [" + msg + "]")
+NEXT i
+Check(CHAN.IS_CLOSED(ch), "IS_CLOSED of a closed channel is TRUE")
+Check(CHAN.LEN(ch) = 2, "LEN of a closed channel counts what is left")
+Check(CHAN.CAP(ch) = 3, "CAP of a closed channel")
+DIM v AS VARIANT = CHAN.RECV(ch)
+v = CHAN.RECV(ch)
+Check(CHAN.LEN(ch) = 0 ANDALSO CHAN.IS_CLOSED(ch), "closed and drained: LEN 0, IS_CLOSED TRUE")
+
+' a ring channel counts its drops
+DIM ring AS INTEGER = CHAN.OPEN(1, "ring")
+CHAN.SEND ring, 1
+CHAN.SEND ring, 2
+Check(CHAN.DROPPED(ring) = 1, "DROPPED of a ring channel")
+CHAN.CLOSE ring
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
