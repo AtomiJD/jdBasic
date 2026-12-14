@@ -1,0 +1,181 @@
+' MAP.FROM raises an error that names the text when the text is not one
+' complete JSON object, in both backends; a JSON object is still read.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' What MAP.FROM raises for source$, or "" when it raises nothing.
+FUNC Raised(source$ AS STRING) AS STRING
+    DIM message$ AS STRING = ""
+    TRY
+        DIM m AS MAP = MAP.FROM(source$)
+        message$ = ""
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    RETURN message$
+ENDFUNC
+
+SUB CheckRefused(source$ AS STRING, detail$ AS STRING, label$ AS STRING)
+    DIM message$ AS STRING = Raised(source$)
+    Check(message$ <> "", label$ + ": raises")
+    Check(INSTR(message$, "MAP.FROM: ") >= 0, label$ + ": the error names MAP.FROM, got [" + message$ + "]")
+    Check(INSTR(message$, "is not a JSON object") >= 0, label$ + ": the error says it is not a JSON object, got [" + message$ + "]")
+    Check(INSTR(message$, detail$) >= 0, label$ + ": the error says " + detail$ + ", got [" + message$ + "]")
+ENDSUB
+
+DIM quote$ AS STRING = CHR$(34)
+
+' ================= text that is no object at all =================
+
+CheckRefused("hello", "'{' expected at offset 0", "a plain word")
+Check(Raised("hello") = "MAP.FROM: " + quote$ + "hello" + quote$ + " is not a JSON object: '{' expected at offset 0", "a plain word: the whole error text")
+CheckRefused("", "'{' expected at offset 0", "an empty text")
+CheckRefused("   ", "'{' expected at offset 3", "only spaces")
+CheckRefused("[1, 2]", "'{' expected", "a JSON array")
+CheckRefused("42", "'{' expected", "a JSON number")
+CheckRefused(quote$ + "text" + quote$, "'{' expected", "a JSON string")
+CheckRefused("null", "'{' expected", "null")
+CheckRefused("x = {""a"": 1}", "'{' expected at offset 0", "an object after other text")
+
+' ================= an object that is not complete =================
+
+CheckRefused("{", "',' or '}' expected", "an opening brace alone")
+CheckRefused("{""a"": 1", "',' or '}' expected", "no closing brace")
+CheckRefused("{""a"": {""b"": 2}", "',' or '}' expected", "the outer brace is not closed")
+CheckRefused("{""a"": [1, 2}", "',' or ']' expected", "an array that is not closed")
+CheckRefused("{""a"": ""open}", "a string without its closing quote", "a string that is not closed")
+CheckRefused("{""a"":", "the text ends where a value is expected", "the text ends after the colon")
+
+' ================= an object that is malformed =================
+
+CheckRefused("{a: 1}", "a key in quotes expected at offset 1", "a key without quotes")
+CheckRefused("{""a"" 1}", "':' expected after the key", "no colon")
+CheckRefused("{""a"": 1,}", "a key in quotes expected", "a comma before the closing brace")
+CheckRefused("{""a"": 1 ""b"": 2}", "',' or '}' expected", "no comma between two keys")
+CheckRefused("{""a"": hello}", "a value expected at offset 6", "a bare word as a value")
+CheckRefused("{""a"": tru}", "a value expected", "a cut true")
+CheckRefused("{""a"": nul}", "a value expected", "a cut null")
+CheckRefused("{""a"": 1.2.3}", "a value expected", "a number with two dots")
+CheckRefused("{""a"": 1-2}", "a value expected", "a number with a minus inside")
+CheckRefused("{""a"": -}", "a value expected", "a minus alone")
+CheckRefused("{""a"": 1e}", "a value expected", "an exponent without digits")
+
+' ================= text after the object =================
+
+CheckRefused("{""a"": 1} tail", "text after the closing '}' at offset 9", "a word after the object")
+CheckRefused("{""a"": 1}{""b"": 2}", "text after the closing '}'", "two objects")
+CheckRefused("{}}", "text after the closing '}' at offset 2", "one closing brace too many")
+
+' ================= the text in the error =================
+
+SUB TestExcerpt()
+    DIM long$ AS STRING = REPEAT$("abcdefghij", 10)
+    DIM message$ AS STRING = Raised(long$)
+    Check(INSTR(message$, quote$ + LEFT$(long$, 40) + "..." + quote$) >= 0, "a long text: the error shows its first 40 bytes and three dots, got [" + message$ + "]")
+    Check(INSTR(message$, LEFT$(long$, 41)) < 0, "a long text: the error does not carry the whole text")
+    DIM short$ AS STRING = REPEAT$("abcdefghij", 4)
+    Check(INSTR(Raised(short$), quote$ + short$ + quote$ + " is not") >= 0, "a text of 40 bytes is shown whole")
+ENDSUB
+TestExcerpt()
+
+' ================= the forms the text arrives in =================
+
+FUNC BadText() AS STRING
+    RETURN "no object"
+ENDFUNC
+
+SUB TestForms()
+    DIM caught AS INTEGER = 0
+    TRY
+        DIM a AS MAP = MAP.FROM("no object")
+    CATCH
+        IF INSTR(ERRMSG$, "is not a JSON object") >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        DIM b AS MAP = MAP.FROM(BadText())
+    CATCH
+        IF INSTR(ERRMSG$, "is not a JSON object") >= 0 THEN caught = caught + 1
+    ENDTRY
+    DIM cells AS ARRAY = ["{}", "no object"]
+    TRY
+        DIM c AS MAP = MAP.FROM(cells[1])
+    CATCH
+        IF INSTR(ERRMSG$, "is not a JSON object") >= 0 THEN caught = caught + 1
+    ENDTRY
+    DIM holder AS MAP = {"json": "no object"}
+    TRY
+        DIM d AS MAP = MAP.FROM(holder{"json"})
+    CATCH
+        IF INSTR(ERRMSG$, "is not a JSON object") >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        PRINT MAP.SIZE(MAP.FROM("no " + "object"))
+    CATCH
+        IF INSTR(ERRMSG$, "is not a JSON object") >= 0 THEN caught = caught + 1
+    ENDTRY
+    Check(caught = 5, "literal, FUNC result, array cell, map field and expression all raise, got " + STR$(caught))
+ENDSUB
+TestForms()
+
+SUB TestGoesOn()
+    DIM before AS MAP = {"k": 1}
+    TRY
+        before = MAP.FROM("oops")
+        Check(FALSE, "after the error: the assignment did not happen")
+    CATCH
+        Check(MAP.SIZE(before) = 1 ANDALSO before{"k"} = 1, "after the error: the map on the left keeps its value")
+    ENDTRY
+    DIM after AS MAP = MAP.FROM("{""ok"": true}")
+    Check(MAP.SIZE(after) = 1, "after the error: the next MAP.FROM reads its object")
+ENDSUB
+TestGoesOn()
+
+' ================= JSON objects are read as before =================
+
+SUB CheckRead(source$ AS STRING, keys AS INTEGER, label$ AS STRING)
+    TRY
+        DIM m AS MAP = MAP.FROM(source$)
+        Check(MAP.SIZE(m) = keys, label$ + ": " + STR$(keys) + " keys")
+    CATCH
+        Check(FALSE, label$ + ": raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+DIM ws$ AS STRING = " " + CHR$(9) + CHR$(13) + CHR$(10)
+CheckRead("{}", 0, "an empty object")
+CheckRead(ws$ + "{" + ws$ + "}" + ws$, 0, "an empty object in white space")
+CheckRead("{""a"": 1}", 1, "one key")
+CheckRead(CHR$(239) + CHR$(187) + CHR$(191) + "{""a"": 1}", 1, "a leading UTF-8 BOM")
+CheckRead("{""a"": {""b"": [1, 2, {""c"": null}]}, ""d"": ""x""}", 2, "nested objects and arrays")
+CheckRead("{""t"": true, ""f"": false, ""n"": null}", 3, "true, false, null")
+CheckRead("{""a"": 0, ""b"": -17, ""c"": 3.25, ""d"": 1E3, ""e"": -2.5e-7, ""f"": 1e+3, ""g"": 12345678901234567890}", 7, "every form of number")
+CheckRead("{""a"": ""} , {"", ""b"": ""]""}", 2, "braces and brackets inside strings")
+CheckRead("{""a"": ""q\""k"", ""b\\"": 2}", 2, "escaped quote and backslash")
+CheckRead("{""a"" : [ ] , ""b"" : { } }", 2, "empty array and empty object as values")
+
+SUB TestValues()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""name"": ""ann"", ""age"": 30, ""tags"": [""x"", ""y""]}")
+        Check(m{"name"} = "ann" ANDALSO m{"age"} = 30, "a JSON object: its values")
+        DIM tags AS ARRAY = m{"tags"}
+        Check(LEN(tags) = 2 ANDALSO tags[1] = "y", "a JSON object: its array")
+    CATCH
+        Check(FALSE, "a JSON object: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestValues()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

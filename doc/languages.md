@@ -2376,6 +2376,8 @@ Creates a Map directly from a string formatted as a JSON object (e.g., `{"key":"
 
 A JSON object is read as `JSON.PARSE` reads it: nested objects and arrays, numbers with a fraction or an exponent, all string escapes including `\uXXXX`, and a leading UTF-8 BOM.
 
+The text must be one complete JSON object and nothing else; white space around it is allowed. Any other text is an error that names the text (its first 40 bytes) and the place: a text that does not start with `{` (a word, an array, a number, an empty text), an object that is not closed, a key without quotes, a missing colon or comma, a value that is no JSON value, and text after the closing `}`. `MAP.FROM("hello")` raises `MAP.FROM: "hello" is not a JSON object: '{' expected at offset 0`. `JSON.PARSE` reads an array or a scalar.
+
 ### JSON Functions
 
 * **`JSON.PARSE(json_string$)`**: Parses a JSON string and returns a `Map` or an `Array`, accessed the usual way. It has no `$`, because a `$` marks a function that answers a string and this one answers a container. A whole number beyond the 64-bit integer range is read as a double, which keeps about 17 digits. A very small number is read down to the smallest double above zero (about `4.9e-324`).
