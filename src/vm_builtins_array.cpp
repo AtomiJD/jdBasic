@@ -338,6 +338,8 @@ void VM::register_array_builtins() {
         std::vector<Value> flat;
         for (size_t i = 0; i < args.size(); i++) {
             const Value& a = args[i];
+            // NONE in the place of the array is an array without cells.
+            if (i == 0 && a.type == ValueType::NONE) continue;
             // A closure appended as the value is one cell, not its parts.
             if (a.type == ValueType::ARRAY && !(i == 1 && a.as_array()->is_closure))
                 for (auto& e : a.as_array()->elements) flat.push_back(e);
