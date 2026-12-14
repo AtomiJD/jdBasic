@@ -253,24 +253,36 @@ inline std::string base64_encode(const char* in, size_t n) {
     return out;
 }
 
-// Decodes up to the first '='; a character outside the alphabet (a line
-// break, a space) is passed over.
-inline std::string base64_decode(const char* in, size_t n) {
+// Decodes the characters of the alphabet; white space (a line break, a
+// space, a tab) is passed over wherever it stands. *valid is false when the
+// text is not Base64: a character outside the alphabet, something other
+// than '=' and white space after the first '=', padding that does not fill
+// the last group of four, or a single character left over. Padding may be
+// left out altogether.
+inline std::string base64_decode(const char* in, size_t n, bool* valid) {
     std::string out;
     out.reserve(n / 4 * 3 + 3);
     unsigned val = 0;
     int bits = -8;
+    size_t chars = 0, pads = 0;
+    *valid = true;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)in[i];
-        if (c == '=') break;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f') continue;
+        if (c == '=') { pads++; continue; }
         int v = c >= 'A' && c <= 'Z' ? c - 'A'
               : c >= 'a' && c <= 'z' ? c - 'a' + 26
               : c >= '0' && c <= '9' ? c - '0' + 52
               : c == '+' ? 62 : c == '/' ? 63 : -1;
-        if (v < 0) continue;
+        if (v < 0 || pads > 0) { *valid = false; return std::string(); }
+        chars++;
         val = (val << 6) + (unsigned)v;
         bits += 6;
         if (bits >= 0) { out += (char)((val >> bits) & 0xFF); bits -= 8; }
+    }
+    if (chars % 4 == 1 || (pads > 0 && (chars + pads) % 4 != 0) || pads > 2) {
+        *valid = false;
+        return std::string();
     }
     return out;
 }

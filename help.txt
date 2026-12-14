@@ -636,7 +636,7 @@ Description: Clears the console screen; with r, g, b the console background take
 
 [CODEC.BASE64_DECODE$]
 Syntax: CODEC.BASE64_DECODE$(string$)
-Description: Decodes a Base64 encoded string.
+Description: Decodes a Base64 encoded string. A text that is not Base64 raises an error TRY catches, on both backends; white space is passed over and the padding may be left out.
 
 [CODEC.BASE64_ENCODE$]
 Syntax: CODEC.BASE64_ENCODE$(string$)

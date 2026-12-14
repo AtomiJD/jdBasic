@@ -8364,12 +8364,12 @@ char* jdb_base64_encode(const char* input) {
 
 char* jdb_base64_decode(const char* input) {
     jdb_text::View s = text_in(input);
-    try {
-        return text_out(jdb_crypto::base64_decode(s.p, s.n));
-    } catch (...) {
-        jdb_err_set("CODEC.BASE64_DECODE$: out of memory", 1);
-        return _strdup("");
-    }
+    return jdb_guard([&]() -> char* {
+        bool valid = true;
+        std::string out = jdb_crypto::base64_decode(s.p, s.n, &valid);
+        if (!valid) throw std::runtime_error("CODEC.BASE64_DECODE$: the text is not Base64");
+        return text_out(out);
+    }, [] { return _strdup(""); });
 }
 
 char* jdb_uuid() {

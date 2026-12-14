@@ -2993,7 +2993,7 @@ These three natives redirect `PRINT`/all script output to an in-memory string bu
 ### Encoding & Hashing (CODEC)
 
 * **`CODEC.BASE64_ENCODE$(string$) -> string$`**: Encodes a string into Base64 format. Useful for API authentication headers.
-* **`CODEC.BASE64_DECODE$(string$) -> string$`**: Decodes a Base64 encoded string back to its original format.
+* **`CODEC.BASE64_DECODE$(string$) -> string$`**: Decodes a Base64 encoded string back to its original format. A text that is not Base64 raises an error `TRY` catches, on both backends: a character outside the alphabet, anything but `=` after the first `=`, padding that does not fill the last group of four, or a single character left over. White space (line breaks, spaces, tabs) is passed over, and the padding may be left out altogether.
 * **`CODEC.SHA256$(string$) -> string$`**: Calculates the SHA256 hash of a string and returns it as a 64-character hex string.
 * **`CODEC.CRC32$(string$) -> string$`**: CRC-32 checksum as an 8-character hex string, the variant ZIP and PNG use. `CODEC.CRC32$("123456789")` is `"cbf43926"`, the check value every implementation agrees on.
 * **`CODEC.CRC32(data$, [running_crc]) -> number`**: The same checksum as a number from 0 to 4294967295 (`3421780262` for `"123456789"`). Pass the previous result to continue over the next piece, as with Python's `zlib.crc32(data, value)`: `CODEC.CRC32(b$, CODEC.CRC32(a$))` equals `CODEC.CRC32(a$ + b$)`, so a large file can be checked chunk by chunk.
