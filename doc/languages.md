@@ -411,7 +411,10 @@ for a field, `?{` for a key, `?[` for an index. Where a step cannot be
 absent you can leave it off: `r?{"choices"}[0]{"message"}` guards only
 the part that needs it. Both backends raise the same errors for the
 unguarded step, `Cannot index into ...` and `Array index out of
-bounds: N`, and `TRY` catches them in compiled code as well. A read
+bounds: N`, and `TRY` catches them in compiled code as well. A field
+read on an absent value or on a number is an error too, on both backends:
+with `mp{"n"} = 5`, `mp{"nope"}.x` and `mp{"n"}.x` raise
+`Cannot access field on non-object`. A read
 outside the array, `a[-1]` or `a[LEN(a)]`, stops the statement it stands
 in: no SUB or FUNC is called with it, nothing is stored, no branch is
 taken, no operand to its right is evaluated (`x = a[i] + Bump()` does not
