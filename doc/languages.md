@@ -5733,11 +5733,11 @@ LOOP
 
 ### Topics
 
-A topic is a named stream such as `"song/clock"`. `TOPIC.OPEN` returns a channel, and `CHAN.SEND` on it publishes. `TOPIC.SUBSCRIBE` takes a pattern and returns a channel that receives from every node publishing a matching topic, now or later, and it finds a publisher again that left and came back. A topic nobody subscribes to costs only the call.
+A topic is a named stream such as `"song/clock"`. `TOPIC.OPEN` returns a channel, and `CHAN.SEND` on it publishes. `TOPIC.SUBSCRIBE` takes a pattern and returns a channel that receives from every node publishing a matching topic, now or later, and it finds a publisher again that left and came back. The link from a subscriber to a publisher takes a moment to come up: a value published right after `TOPIC.SUBSCRIBE` returns can be lost for that subscriber, and a `CHAN.RECV` without a timeout then waits for the next one. A topic nobody subscribes to costs only the call.
 
 Each subscription chooses a **policy**:
 
-* `"queue:N"` (default `"queue:256"`): nothing is lost while both sides run. The publisher may be N values ahead of the reader, and every value the reader takes gives room back. A topic opened with `"drop"` drops values for a reader that is N behind and counts them; one opened with `"block"` waits.
+* `"queue:N"` (default `"queue:256"`): once the link is up, nothing is lost while both sides run. The publisher may be N values ahead of the reader, and every value the reader takes gives room back. A topic opened with `"drop"` drops values for a reader that is N behind and counts them; one opened with `"block"` waits.
 * `"latest"`: only the newest value, so every read gets the most recent state. For clocks, meters, frames.
 * `"ring:N"`: the newest N values.
 
