@@ -7110,7 +7110,7 @@ extern "C" void jdb_runtime_set_handle(void* h) {
 }
 
 // types[i] is 'd' for an f64 bit pun, 'i' for a whole number, 's' for a
-// const char*, or 'h' for a VM handle (an i64 key into the VM's value
+// const char*, 'b' for a BOOLEAN, or 'h' for a VM handle (an i64 key into the VM's value
 // store). A handle is read as a
 // number when the spec asks for one and as text otherwise, which is the
 // only stage that knows both the spec and the value's type: p{"name"} may
@@ -7142,6 +7142,11 @@ static char* jdb_format_tagged_impl(const char* fmt, const char* types,
                     }
                 } else if (tag == 'i') {
                     jdb_format_int_arg(out, spec.c_str(), r64);
+                } else if (tag == 'b') {
+                    jdb_fmt::Spec s;
+                    bool numeric = jdb_fmt::parse_spec(spec.c_str(), s) && jdb_fmt::wants_number(s);
+                    if (numeric) jdb_format_int_arg(out, spec.c_str(), r64 ? 1 : 0);
+                    else jdb_format_one_arg(out, spec.c_str(), 0.0, r64 ? "TRUE" : "FALSE", true);
                 } else {
                     union { double d; int64_t i; } u; u.i = r64;
                     jdb_format_one_arg(out, spec.c_str(), u.d, nullptr, false);

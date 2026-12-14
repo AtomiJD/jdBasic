@@ -22801,10 +22801,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         LLVMBasicBlockRef bb_s   = LLVMAppendBasicBlock(current_fn, "fmt.rt_s");
                         LLVMBasicBlockRef bb_n   = LLVMAppendBasicBlock(current_fn, "fmt.rt_n");
                         LLVMBasicBlockRef bb_m   = LLVMAppendBasicBlock(current_fn, "fmt.rt_m");
+                        LLVMBasicBlockRef bb_chk2 = LLVMAppendBasicBlock(current_fn, "fmt.rt_chk2");
+                        LLVMBasicBlockRef bb_b   = LLVMAppendBasicBlock(current_fn, "fmt.rt_b");
                         LLVMBuildCondBr(builder, is_num, bb_n, bb_chk);
 
                         LLVMPositionBuilderAtEnd(builder, bb_chk);
-                        LLVMBuildCondBr(builder, is_vmh, bb_h, bb_s);
+                        LLVMBuildCondBr(builder, is_vmh, bb_h, bb_chk2);
+
+                        LLVMPositionBuilderAtEnd(builder, bb_chk2);
+                        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ,
+                            av.runtime_tag, LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "rt_isbool"), bb_b, bb_s);
+
+                        LLVMPositionBuilderAtEnd(builder, bb_b);
+                        store_tag(i, 'b');
+                        LLVMValueRef braw = av.val;
+                        LLVMBuildBr(builder, bb_m);
+                        LLVMBasicBlockRef end_b = LLVMGetInsertBlock(builder);
 
                         LLVMPositionBuilderAtEnd(builder, bb_h);
                         store_tag(i, 'h');
@@ -22838,26 +22850,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
 
                         LLVMPositionBuilderAtEnd(builder, bb_m);
                         LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "rt_raw");
-                        LLVMValueRef vals[] = { sraw, nraw, hraw };
-                        LLVMBasicBlockRef bbs[] = { end_s, end_n, end_h };
-                        LLVMAddIncoming(phi, vals, bbs, 3);
+                        LLVMValueRef vals[] = { sraw, nraw, hraw, braw };
+                        LLVMBasicBlockRef bbs[] = { end_s, end_n, end_h, end_b };
+                        LLVMAddIncoming(phi, vals, bbs, 4);
                         LLVMValueRef mphi = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "rt_madep");
                         LLVMValueRef no = LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
-                        LLVMValueRef mvals[] = { s_made, no, no };
-                        LLVMAddIncoming(mphi, mvals, bbs, 3);
+                        LLVMValueRef mvals[] = { s_made, no, no, no };
+                        LLVMAddIncoming(mphi, mvals, bbs, 4);
                         made.push_back({ LLVMBuildIntToPtr(builder, phi, i8_ptr_type, "rt_mptr"), mphi });
                         arg_raws[i] = phi;
                     } else if (av.tag == JD_TAG_BOOL) {
-                        store_tag(i, 's');
+                        store_tag(i, 'b');
                         LLVMValueRef b = av.val;
                         if (LLVMGetTypeKind(LLVMTypeOf(b)) == LLVMIntegerTypeKind &&
                             LLVMGetIntTypeWidth(LLVMTypeOf(b)) < 64)
                             b = LLVMBuildZExt(builder, b, i64_type, "fmt_b2i");
-                        auto& sb = runtime_funcs["__str_bool"];
-                        LLVMValueRef sargs[] = { b };
-                        LLVMValueRef s = LLVMBuildCall2(builder, sb.fn_type, sb.fn, sargs, 1, "fmt_bool");
-                        made.push_back({ s, nullptr });
-                        arg_raws[i] = LLVMBuildPtrToInt(builder, s, i64_type, "ptoi");
+                        arg_raws[i] = b;
                     } else if (av.tag == JD_TAG_ARR) {
                         store_tag(i, 's');
                         auto& fv = runtime_funcs["__arr_text"];
