@@ -288,7 +288,7 @@ Description: Returns TRUE if any element in an array is true, otherwise FALSE.
 
 [APPEND]
 Syntax: APPEND(array, value)
-Description: Appends a value or another array to an array, returning a new flat 1D array. A LAMBDA USE(...) closure given as the value becomes one cell.
+Description: Appends a value or another array to an array, returning a new flat 1D array. A LAMBDA USE(...) closure given as the value becomes one cell. NONE given as the array (a missing map key, a variable that holds NONE) is an array without cells: APPEND(NONE, 5) is [5].
 
 [AS]
 Syntax: DIM variable AS type
@@ -490,7 +490,7 @@ Description: Creates a bounded MP/MC channel. Capacity 0 = unbuffered rendezvous
 
 [CHAN.SEND]
 Syntax: CHAN.SEND(handle, value)
-Description: Pushes a value into the channel. Blocks while the buffer is full; a latest or ring channel drops its oldest value instead. Throws if the channel is closed.
+Description: Pushes a value into the channel. Blocks while the buffer is full; a latest or ring channel drops its oldest value instead. Throws if the channel is closed. An array or a map is passed as a copy taken at the send, down through the arrays and maps inside it: a write the sender makes afterwards does not reach the receiver.
 
 [CHAN.RECV]
 Syntax: CHAN.RECV(handle, [timeout_ms]) -> value

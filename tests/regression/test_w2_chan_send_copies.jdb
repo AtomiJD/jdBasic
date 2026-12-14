@@ -1,0 +1,194 @@
+' CHAN.SEND passes an array or a map as a copy taken at the send: a write the
+' sender makes afterwards does not reach the receiver, and a write the
+' receiver makes does not reach the sender.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+SUB SendFrom(dest AS INTEGER, payload AS MAP)
+    CHAN.SEND dest, payload
+    payload{"id"} = payload{"id"} + 100
+ENDSUB
+
+ASYNC FUNC Producer(dest AS INTEGER) AS INTEGER
+    DIM job AS MAP = {}
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 3
+        job{"id"} = k
+        CHAN.SEND dest, job
+    NEXT
+    CHAN.CLOSE dest
+    RETURN 0
+ENDFUNC
+
+DIM ch AS INTEGER = CHAN.OPEN(8)
+DIM i AS INTEGER = 0
+
+' one map filled and sent once per round
+DIM m AS MAP = {}
+FOR i = 1 TO 3
+    m{"id"} = i
+    CHAN.SEND ch, m
+NEXT
+DIM ids AS STRING = ""
+FOR i = 1 TO 3
+    DIM r AS MAP = CHAN.RECV(ch)
+    ids = ids + STR$(r{"id"})
+NEXT
+Check(ids = "123", "a map sent three times in a loop arrives as 1, 2, 3")
+
+' an array of numbers
+DIM nums AS ARRAY = [1, 2, 3]
+CHAN.SEND ch, nums
+nums[0] = 99
+DIM gotNums AS ARRAY = CHAN.RECV(ch)
+Check(Shown(gotNums) = "[1, 2, 3]", "an array of numbers changed after the send arrives as sent")
+Check(nums[0] = 99, "the sender's array keeps its own write")
+
+' an array of strings
+DIM texts AS ARRAY = ["x", "y"]
+CHAN.SEND ch, texts
+texts[0] = "changed"
+DIM gotTexts AS ARRAY = CHAN.RECV(ch)
+Check(Shown(gotTexts) = "[x, y]", "an array of strings changed after the send arrives as sent")
+
+' a map inside a map and an array inside a map
+DIM nest AS MAP = {"in": {"k": 1}, "list": [1, 2]}
+CHAN.SEND ch, nest
+nest{"in"}{"k"} = 2
+nest{"list"}[0] = 50
+nest{"late"} = TRUE
+DIM gotNest AS MAP = CHAN.RECV(ch)
+Check(gotNest{"in"}{"k"} = 1, "a map inside the sent map arrives as sent")
+Check(Shown(gotNest{"list"}) = "[1, 2]", "an array inside the sent map arrives as sent")
+Check(NOT MAP.EXISTS(gotNest, "late"), "a key added after the send does not arrive")
+
+' the rows of a matrix
+DIM rows AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, rows
+rows[0][0] = 77
+DIM gotRows AS ARRAY = CHAN.RECV(ch)
+Check(Shown(gotRows) = "[[1, 2], [3, 4]]", "a row changed after the send arrives as sent")
+
+' maps in the cells of an array
+DIM recs AS ARRAY = [{"n": 1}, {"n": 2}]
+CHAN.SEND ch, recs
+recs[1]{"n"} = 20
+DIM gotRecs AS ARRAY = CHAN.RECV(ch)
+Check(gotRecs[1]{"n"} = 2, "a map in a cell changed after the send arrives as sent")
+
+' the receiver's writes stay with the receiver
+DIM src AS MAP = {"v": 1, "list": [1, 2]}
+CHAN.SEND ch, src
+DIM mine AS MAP = CHAN.RECV(ch)
+mine{"v"} = 5
+mine{"list"}[0] = 9
+Check(src{"v"} = 1, "a field the receiver writes does not change the sender's map")
+Check(Shown(src{"list"}) = "[1, 2]", "a cell the receiver writes does not change the sender's array")
+
+' sent twice: two copies
+DIM twice AS MAP = {"v": 1}
+CHAN.SEND ch, twice
+CHAN.SEND ch, twice
+DIM copyA AS MAP = CHAN.RECV(ch)
+DIM copyB AS MAP = CHAN.RECV(ch)
+copyA{"v"} = 2
+Check(copyB{"v"} = 1, "the same map sent twice arrives as two maps")
+
+' sent from a SUB that writes its parameter afterwards
+DIM viaSub AS MAP = {"id": 7}
+SendFrom(ch, viaSub)
+DIM gotSub AS MAP = CHAN.RECV(ch)
+Check(gotSub{"id"} = 7, "a map a SUB sends and then changes arrives as sent")
+Check(viaSub{"id"} = 107, "the SUB's write reaches the caller's map")
+
+' a map literal, numbers and texts pass as before
+CHAN.SEND ch, {"T": 4}
+DIM lit AS MAP = CHAN.RECV(ch)
+Check(lit{"T"} = 4, "a map literal arrives with its field")
+CHAN.SEND ch, 42
+CHAN.SEND ch, "text"
+CHAN.SEND ch, 2.5
+DIM n1 AS VARIANT = CHAN.RECV(ch)
+DIM s1 AS STRING = CHAN.RECV(ch)
+DIM f1 AS VARIANT = CHAN.RECV(ch)
+Check(n1 = 42, "a whole number arrives")
+Check(s1 = "text", "a text arrives")
+Check(f1 = 2.5, "a number with a fraction arrives")
+CHAN.SEND ch, []
+DIM none0 AS ARRAY = CHAN.RECV(ch)
+Check(LEN(none0) = 0, "an empty array arrives empty")
+
+' a ring channel and a latest channel copy as well
+DIM ring AS INTEGER = CHAN.OPEN(2, "ring")
+DIM beat AS MAP = {}
+FOR i = 1 TO 4
+    beat{"n"} = i
+    CHAN.SEND ring, beat
+NEXT
+DIM b1 AS MAP = CHAN.RECV(ring)
+DIM b2 AS MAP = CHAN.RECV(ring)
+Check(b1{"n"} = 3 ANDALSO b2{"n"} = 4, "a ring channel keeps the last two maps as sent")
+DIM latest AS INTEGER = CHAN.OPEN(1, "latest")
+FOR i = 1 TO 3
+    beat{"n"} = i * 10
+    CHAN.SEND latest, beat
+NEXT
+beat{"n"} = -1
+DIM b3 AS MAP = CHAN.RECV(latest)
+Check(b3{"n"} = 30, "a latest channel keeps the last map as sent")
+
+' a task that fills one map and sends it once per round
+DIM work AS INTEGER = CHAN.OPEN(4)
+DIM task AS INTEGER = Producer(work)
+DIM seen AS STRING = ""
+DIM running AS BOOLEAN = TRUE
+WHILE running
+    DIM job AS VARIANT = CHAN.RECV(work)
+    IF CHAN.IS_EOF(job) THEN
+        running = FALSE
+    ELSE
+        seen = seen + STR$(job{"id"})
+    ENDIF
+WEND
+DIM done AS VARIANT = AWAIT task
+Check(seen = "123", "a task that sends one map three times delivers 1, 2, 3")
+
+' a map that holds itself, and one map in two cells
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM ring2 AS MAP = {"v": 1}
+    ring2{"self"} = ring2
+    CHAN.SEND ch, ring2
+    ring2{"v"} = 2
+    DIM gotRing AS MAP = CHAN.RECV(ch)
+    Check(gotRing{"v"} = 1, "a map that holds itself arrives as sent")
+    Check(gotRing{"self"}{"self"}{"v"} = 1, "the copy of a map that holds itself holds itself")
+    gotRing{"v"} = 3
+    Check(gotRing{"self"}{"v"} = 3, "a write to the copy is seen through its own link")
+    DIM part AS MAP = {"v": 1}
+    DIM pair AS ARRAY = [part, part]
+    CHAN.SEND ch, pair
+    DIM gotPair AS ARRAY = CHAN.RECV(ch)
+    gotPair[0]{"v"} = 8
+    Check(gotPair[1]{"v"} = 8, "one map in two cells is one map in the copy")
+    Check(part{"v"} = 1, "the sender's map in two cells is unchanged")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -3,6 +3,44 @@
 #include "vm_internal.h"
 #include "jdb_path.h"
 
+#include <unordered_map>
+
+// What CHAN.SEND puts into the channel: an array or a map is a copy of what
+// the sender holds, down through the arrays and maps inside it, so a write
+// the sender makes afterwards does not reach the receiver. An array or a map
+// that occurs twice, or holds itself, does so in the copy as well. A closure,
+// an instance of a TYPE and any other object travel as they are.
+static Value sent_copy(const Value& v, std::unordered_map<const HeapObject*, Value>& made) {
+    if (v.type == ValueType::ARRAY && v.obj) {
+        const ArrayObj* src = v.as_array();
+        if (src->is_closure) return v;
+        auto seen = made.find(v.obj);
+        if (seen != made.end()) return seen->second;
+        Value r = Value::make_array();
+        made.emplace(v.obj, r);
+        ArrayObj* dst = r.as_array();
+        dst->elem_type = src->elem_type;
+        dst->elements.reserve(src->elements.size());
+        for (const Value& e : src->elements) dst->elements.push_back(sent_copy(e, made));
+        return r;
+    }
+    if (v.type == ValueType::OBJECT && v.obj) {
+        ObjectObj* src = dynamic_cast<ObjectObj*>(v.obj);
+        if (!src || src->get("__TYPE__")) return v;
+        auto seen = made.find(v.obj);
+        if (seen != made.end()) return seen->second;
+        Value r = Value::make_object();
+        made.emplace(v.obj, r);
+        ObjectObj* dst = r.as_object();
+        dst->lower_keys = src->lower_keys;
+        dst->fields.reserve(src->fields.size());
+        for (const auto& field : src->fields)
+            dst->fields.emplace_back(field.first, sent_copy(field.second, made));
+        return r;
+    }
+    return v;
+}
+
 void VM::register_async_builtins() {
     // ── Async / Thread ────────────────────────────────────────
 
@@ -98,7 +136,9 @@ void VM::register_async_builtins() {
         if (!ch) {
             throw std::runtime_error("CHAN.SEND: invalid channel handle " + std::to_string(handle));
         }
-        Value v = args[1];
+        std::unordered_map<const HeapObject*, Value> made;
+        Value v = sent_copy(args[1], made);
+        made.clear();
         if (ch->forward) {
             if (ch->closed.load()) throw std::runtime_error("CHAN.SEND: channel is closed");
             ch->forward(v);

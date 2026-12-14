@@ -1,0 +1,104 @@
+' APPEND with NONE in the place of the array answers an array of the value
+' alone: NONE stands for an array without cells.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Grow(v AS VARIANT, item AS VARIANT) AS VARIANT
+    RETURN APPEND(v, item)
+ENDFUNC
+
+FUNC NoValue() AS VARIANT
+    RETURN NONE
+ENDFUNC
+
+FUNC Collect(src AS MAP, names AS ARRAY) AS VARIANT
+    DIM acc AS VARIANT = NONE
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(names) - 1
+        acc = APPEND(acc, src{names[i]})
+    NEXT
+    RETURN acc
+ENDFUNC
+
+DIM m AS MAP = {"a": 1, "b": 2}
+DIM r AS VARIANT
+
+' a VARIANT that holds NONE
+DIM n AS VARIANT = NONE
+n = APPEND(n, "Red")
+Check(Shown(n) = "[Red]", "APPEND to a VARIANT that holds NONE gives [Red]")
+Check(LEN(n) = 1, "the answer has one cell")
+n = APPEND(n, "Blue")
+Check(Shown(n) = "[Red, Blue]", "the next APPEND adds the second cell")
+
+DIM k AS VARIANT = NONE
+k = APPEND(k, 5)
+Check(Shown(k) = "[5]", "APPEND of a number to NONE gives [5]")
+
+DIM later AS VARIANT = [1]
+later = NONE
+later = APPEND(later, 2)
+Check(Shown(later) = "[2]", "APPEND to a VARIANT set back to NONE gives [2]")
+
+' the literal NONE
+r = APPEND(NONE, 1)
+Check(Shown(r) = "[1]", "APPEND(NONE, 1) gives [1]")
+r = APPEND(NONE, "x")
+Check(Shown(r) = "[x]", "APPEND(NONE, x) gives [x]")
+
+' a missing map key
+r = APPEND(m{"missing"}, 5)
+Check(Shown(r) = "[5]", "APPEND to a missing map key gives [5]")
+m{"list"} = APPEND(m{"list"}, "first")
+m{"list"} = APPEND(m{"list"}, "second")
+Check(Shown(m{"list"}) = "[first, second]", "a map field grown from a missing key holds both values")
+
+' NONE from a FUNC and through a parameter
+r = APPEND(NoValue(), 3)
+Check(Shown(r) = "[3]", "APPEND to NONE a FUNC answers gives [3]")
+r = Grow(NONE, 4)
+Check(Shown(r) = "[4]", "APPEND to a VARIANT parameter that holds NONE gives [4]")
+r = Grow(m{"missing"}, "p")
+Check(Shown(r) = "[p]", "APPEND to a parameter that took a missing map key gives [p]")
+
+' an array as the value is appended flat
+r = APPEND(NONE, [1, 2])
+Check(Shown(r) = "[1, 2]", "APPEND(NONE, [1, 2]) gives [1, 2]")
+r = APPEND(m{"missing"}, ["a", "b"])
+Check(Shown(r) = "[a, b]", "APPEND of an array to a missing map key gives its cells")
+
+' a loop that starts from NONE
+r = Collect(m, ["a", "b"])
+Check(Shown(r) = "[1, 2]", "a loop that appends to a VARIANT starting as NONE collects every value")
+
+' an array as first argument is unchanged
+DIM empty AS ARRAY = []
+r = APPEND(empty, 7)
+Check(Shown(r) = "[7]", "APPEND to an empty array gives [7]")
+r = APPEND([1, 2], 3)
+Check(Shown(r) = "[1, 2, 3]", "APPEND to an array adds the value at the end")
+r = APPEND([1, 2], [3, 4])
+Check(Shown(r) = "[1, 2, 3, 4]", "APPEND of an array to an array is flat")
+DIM held AS ARRAY = ["a"]
+held = APPEND(held, "b")
+Check(Shown(held) = "[a, b]", "APPEND to an array variable adds the value at the end")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
