@@ -18722,6 +18722,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         ScopedLeafTag _lr(this, cell_hint(*expr.right, *expr.left));
         rhs = codegen_expr(*expr.right);
     }
+    // A text compared with a whole number, both kinds named by the declarations.
+    if (is_compare) {
+        // A cell is a text by what the array was seen to hold, not by a declaration.
+        auto text_side = [&](const TypedValue& tv, const Expr& e) {
+            return tv.tag == JD_TAG_STR && e.kind != ExprKind::INDEX;
+        };
+        if ((text_side(lhs, *expr.left) && rhs.tag == JD_TAG_I64) ||
+            (text_side(rhs, *expr.right) && lhs.tag == JD_TAG_I64))
+            report_error(m_current_stmt_file, expr.line,
+                "cannot compare a text with an INTEGER; compare texts with STR$ of the number, "
+                "or numbers with VAL of the text");
+    }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
     // MOD, \, ^ and the bitwise operators have no mixed path of their own,
