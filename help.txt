@@ -3914,7 +3914,7 @@ Description: Halts program execution and enters a break state.
 
 [STR$]
 Syntax: STR$(number)
-Description: Converts a number to its string representation.
+Description: Converts a number to its string representation. Of an array it answers an array with one text per cell, a matrix keeping its rows; JOIN(STR$(arr), ",") gives one text.
 
 [STRICT]
 Syntax: OPTION "STRICT"
