@@ -2404,7 +2404,7 @@ Description: Generates a 1D array of N numbers.
 
 [JOIN]
 Syntax: JOIN(array, [delimiter$])
-Description: Concatenates the elements of an array into one string, with delimiter$ between them (none when omitted). Numbers are written as PRINT writes them. The inverse of SPLIT.
+Description: Concatenates the elements of an array into one string, with delimiter$ between them (none when omitted). Numbers are written as PRINT writes them. A number given as the delimiter is read as the text STR$ gives it. The inverse of SPLIT.
 
 [JSON]
 Syntax: DIM variable AS JSON
@@ -2546,7 +2546,7 @@ Description: Loads a source code file into memory.
 
 [LPAD$]
 Syntax: LPAD$(string$, width [, pad$])
-Description: Left-pads string$ to width bytes (as LEN counts) using pad$ (default " "). Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
+Description: Left-pads string$ to width bytes (as LEN counts) using pad$ (default " "). A number given as string$ or pad$ is read as the text STR$ gives it. Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
 
 [LOADWS]
 Syntax: LOADWS "workspacename"
@@ -3189,7 +3189,7 @@ Description: Reverses the characters in a string. Given an array, returns a new 
 
 [REPEAT$]
 Syntax: REPEAT$(string$, count)
-Description: Returns string$ concatenated count times. Returns "" for count <= 0 or empty input.
+Description: Returns string$ concatenated count times. Returns "" for count <= 0 or empty input. A number given as string$ is read as the text STR$ gives it.
 
 [RIGHT$]
 Syntax: RIGHT$(string$, length)
@@ -3241,7 +3241,7 @@ Description: Bit rotation right of integer x by n positions. Optional bits argum
 
 [RPAD$]
 Syntax: RPAD$(string$, width [, pad$])
-Description: Right-pads string$ to width bytes (as LEN counts) using pad$ (default " "). Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
+Description: Right-pads string$ to width bytes (as LEN counts) using pad$ (default " "). A number given as string$ or pad$ is read as the text STR$ gives it. Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
 
 [ROUND]
 Syntax: ROUND(number, [decimals])

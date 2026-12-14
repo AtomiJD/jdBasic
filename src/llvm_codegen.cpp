@@ -25265,6 +25265,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // INSTR and its twins of three arguments take the position first.
         size_t first_text = (upper == "INSTR" || upper == "INSTR$" || upper == "INSTRW") &&
                             expr.args.size() >= 3 ? 1 : 0;
+        // The same holds for these, whose texts do not stand in a row: one
+        // bit per argument that is a text.
+        static const std::unordered_map<std::string, unsigned> text_at = {
+            {"LPAD$", 5u}, {"RPAD$", 5u}, {"REPEAT$", 1u}, {"JOIN", 2u} };
+        unsigned text_mask = 0;
+        if (rat != reads_as_text.end())
+            text_mask = ((1u << rat->second) - 1u) << first_text;
+        else if (auto ta = text_at.find(upper); ta != text_at.end())
+            text_mask = ta->second;
+        auto text_pos = [&](size_t i) { return i < 32 && ((text_mask >> i) & 1u) != 0; };
+        size_t lowest_text = 0;
+        while (lowest_text < 32 && !text_pos(lowest_text)) lowest_text++;
         for (size_t i = 0; i < expr.args.size(); i++) {
             int hint = (i < pc_h && (pts_h[i] == f64_type || pts_h[i] == i64_type)) ? JD_TAG_F64 : -1;
             if ((keeps_kind || (clamp_kind && i == 0)) &&
@@ -25281,8 +25293,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // cell the compiler sees as a number may hold a text. A read by
             // a text key keeps its own path, which hands an array value on
             // cell by cell.
-            if (rat != reads_as_text.end() && i >= first_text && i < first_text + rat->second &&
-                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) {
+            if (text_pos(i) && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) {
                 const Expr* key = expr.args[i]->right.get();
                 bool text_key = key &&
                     (key->kind == ExprKind::LITERAL_STRING ||
@@ -25334,14 +25345,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // twins take no arrays that way.
         static const std::unordered_set<std::string> no_cells = {
             "LENW", "INSTRW", "LEFTW$", "RIGHTW$", "MIDW$"};
-        if (rat != reads_as_text.end() && !no_cells.count(upper) &&
+        if (text_mask && !no_cells.count(upper) &&
             LLVMGetNamedGlobal(module, "__jdrt_handle")) {
             bool surely = false;
             LLVMValueRef maybe = nullptr;
-            for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++) {
+            for (size_t i = 0; i < arg_cache.size(); i++) {
+                if (!text_pos(i)) continue;
                 const TypedValue& a = arg_cache[i];
                 // The paths below take an array as the first text only.
-                if (a.tag == JD_TAG_ARR && i > first_text) surely = true;
+                if (a.tag == JD_TAG_ARR && i > lowest_text) surely = true;
                 if (a.tag == JD_TAG_RUNTIME && a.runtime_tag &&
                     LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind) {
                     LLVMValueRef is = holds_array(a);
@@ -25361,9 +25373,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMPositionBuilderAtEnd(builder, bb_one);
             }
         }
-        if (rat != reads_as_text.end())
-            for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++)
-                // Past the branch above, an inner call's answer is no array.
+        for (size_t i = 0; i < arg_cache.size(); i++)
+            // Past the branch above, an inner call's answer is no array.
+            if (text_pos(i))
                 arg_cache[i] = scalar_text(arg_cache[i],
                     (i < text_cell.size() && text_cell[i]) || arg_cache[i].cells_answer);
     }
@@ -26364,9 +26376,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // A builtin that only reads its string arguments, and answers no
         // string or a fresh one, leaves an argument this expression
         // allocated with nobody holding it: it dies after the call.
-        // COUNT reads the text it looks for and keeps nothing of it.
+        // COUNT reads the text it looks for and keeps nothing of it, and
+        // REPEAT$ answers a new text from the one it reads.
         auto reads_text = [&](size_t i) {
-            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1);
+            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1) ||
+                   (upper == "REPEAT$" && i == 0);
         };
         std::vector<LLVMValueRef> native_drops;
         if (!std::getenv("JDB_NO_STROWN") &&
