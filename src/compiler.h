@@ -125,6 +125,9 @@ private:
         size_t switch_depth = 0;          // SWITCH values on the stack when the loop began
     };
     std::vector<LoopCtx> loop_stack;
+    // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
+    // the kind it names, or the innermost loop when none of that kind is open.
+    LoopCtx& loop_target(const Stmt& stmt);
     // Each open SWITCH keeps its value on the stack until ENDSWITCH, so a
     // jump out of one pops the values of the SWITCHes it leaves.
     struct SwitchCtx {

@@ -386,6 +386,11 @@ struct Stmt {
     bool is_while = true;        // WHILE vs UNTIL
     bool is_async_func = false;  // ASYNC FUNC
 
+    // EXIT_LOOP / CONTINUE_LOOP: 'F' when the statement names the innermost
+    // FOR (EXITFOR, CONTINUEFOR), 'D' when it names the innermost DO or
+    // WHILE (EXITDO, CONTINUEDO); 0 for EXITFUNC.
+    char loop_kind = 0;
+
     // FOR_LOOP: FOR var_name = expr TO end_expr [STEP step_expr]
     ExprPtr end_expr;
     ExprPtr step_expr;           // nullptr means STEP 1

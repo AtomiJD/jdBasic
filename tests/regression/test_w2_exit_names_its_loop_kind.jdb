@@ -1,0 +1,278 @@
+' EXITDO leaves the innermost DO or WHILE loop, EXITFOR and CONTINUEFOR act
+' on the innermost FOR, CONTINUEDO on the innermost DO or WHILE, also when a
+' loop of the other kind lies in between.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM i AS INTEGER
+DIM j AS INTEGER
+DIM n AS INTEGER
+DIM rounds AS INTEGER
+DIM trail AS STRING
+DIM word AS STRING
+DIM words AS ARRAY = ["a", "b", "c"]
+DIM book AS MAP = {"x": 1, "y": 2, "z": 3}
+DIM k AS STRING
+DIM v AS INTEGER
+
+' EXITDO inside a FOR inside a DO leaves the DO
+n = 0
+trail = ""
+DO
+    n = n + 1
+    FOR i = 1 TO 3
+        IF i = 2 THEN EXITDO
+        trail = trail + STR$(n) + STR$(i) + ","
+    NEXT
+    IF n >= 5 THEN EXITDO
+LOOP
+Check(trail = "11,", "EXITDO inside a FOR leaves the DO around it")
+Check(n = 1, "the DO ran once")
+Check(i = 2, "the FOR counter stays where EXITDO found it")
+
+' EXITDO inside a FOR inside a WHILE leaves the WHILE
+n = 0
+trail = ""
+WHILE n < 5
+    n = n + 1
+    FOR i = 1 TO 3
+        IF i = 3 THEN EXITDO
+        trail = trail + STR$(i)
+    NEXT
+WEND
+Check(trail = "12", "EXITDO inside a FOR leaves the WHILE around it")
+Check(n = 1, "the WHILE ran once")
+
+' EXITFOR inside a WHILE inside a FOR leaves the FOR
+trail = ""
+FOR i = 1 TO 3
+    n = 0
+    WHILE n < 3
+        n = n + 1
+        IF i = 2 AND n = 2 THEN EXITFOR
+        trail = trail + STR$(i) + STR$(n) + ","
+    WEND
+NEXT
+Check(trail = "11,12,13,21,", "EXITFOR inside a WHILE leaves the FOR around it")
+Check(i = 2, "the FOR stopped at 2")
+
+' CONTINUEFOR inside a WHILE inside a FOR starts the next pass of the FOR
+trail = ""
+FOR i = 1 TO 3
+    n = 0
+    WHILE n < 3
+        n = n + 1
+        IF n = 2 THEN CONTINUEFOR
+        trail = trail + STR$(i) + STR$(n) + ","
+    WEND
+NEXT
+Check(trail = "11,21,31,", "CONTINUEFOR inside a WHILE continues the FOR around it")
+Check(i = 4, "the FOR ran to its end")
+
+' CONTINUEDO inside a FOR inside a DO starts the next pass of the DO
+trail = ""
+n = 0
+DO WHILE n < 3
+    n = n + 1
+    FOR i = 1 TO 3
+        IF i = 2 THEN CONTINUEDO
+        trail = trail + STR$(n) + STR$(i) + ","
+    NEXT
+    trail = trail + "end,"
+LOOP
+Check(trail = "11,21,31,", "CONTINUEDO inside a FOR continues the DO around it")
+
+' a FOR EACH between: over an array, a map and a text
+n = 0
+trail = ""
+DO
+    n = n + 1
+    FOR EACH word IN words
+        IF word = "b" THEN EXITDO
+        trail = trail + word
+    NEXT
+    IF n >= 5 THEN EXITDO
+LOOP
+Check(trail = "a" AND n = 1, "EXITDO inside a FOR EACH over an array leaves the DO")
+
+n = 0
+trail = ""
+DO
+    n = n + 1
+    FOR EACH k, v IN book
+        IF v = 2 THEN EXITDO
+        trail = trail + k
+    NEXT
+    IF n >= 5 THEN EXITDO
+LOOP
+Check(trail = "x" AND n = 1, "EXITDO inside a FOR EACH over a map leaves the DO")
+
+trail = ""
+FOR EACH word IN words
+    n = 0
+    DO
+        n = n + 1
+        IF n >= 9 THEN EXITDO
+        IF word = "b" THEN CONTINUEFOR
+        IF word = "c" THEN EXITFOR
+        trail = trail + word + STR$(n)
+    LOOP UNTIL n >= 2
+NEXT
+Check(trail = "a1a2", "CONTINUEFOR and EXITFOR inside a DO act on the FOR EACH around it")
+
+' two FORs between the statement and its DO
+n = 0
+trail = ""
+DO
+    n = n + 1
+    FOR i = 1 TO 2
+        FOR j = 1 TO 2
+            IF i = 2 AND j = 1 THEN EXITDO
+            trail = trail + STR$(i) + STR$(j) + ","
+        NEXT
+    NEXT
+    IF n >= 5 THEN EXITDO
+LOOP
+Check(trail = "11,12," AND n = 1, "EXITDO leaves a DO two FORs out")
+
+' two DOs between the statement and its FOR
+trail = ""
+FOR i = 1 TO 3
+    n = 0
+    DO
+        n = n + 1
+        j = 0
+        WHILE j < 2
+            j = j + 1
+            IF i = 2 THEN CONTINUEFOR
+            IF i = 3 THEN EXITFOR
+            trail = trail + STR$(n) + STR$(j) + ","
+        WEND
+    LOOP UNTIL n >= 2
+NEXT
+Check(trail = "11,12,21,22," AND i = 3, "CONTINUEFOR and EXITFOR reach a FOR two loops out")
+
+' a TRY and a SWITCH between
+n = 0
+trail = ""
+DO
+    n = n + 1
+    TRY
+        FOR i = 1 TO 3
+            SWITCH i
+                CASE 2
+                    EXITDO
+                DEFAULT
+                    trail = trail + STR$(i)
+            ENDSWITCH
+        NEXT
+    CATCH
+        trail = trail + "caught"
+    ENDTRY
+    IF n >= 5 THEN EXITDO
+LOOP
+Check(trail = "1" AND n = 1, "EXITDO leaves the DO through a SWITCH, a FOR and a TRY")
+
+' a TRY left by EXITDO does not keep its handler
+TRY
+    THROW "after"
+CATCH
+    trail = trail + ERRMSG$
+ENDTRY
+Check(trail = "1after", "an error after the loop reaches its own CATCH")
+
+' the loops are entered a second time after the jump
+trail = ""
+FOR rounds = 1 TO 2
+    n = 0
+    DO
+        n = n + 1
+        FOR i = 1 TO 3
+            IF i = rounds + 1 THEN EXITDO
+            trail = trail + STR$(rounds) + STR$(i) + ","
+        NEXT
+        IF n >= 5 THEN EXITDO
+    LOOP
+    trail = trail + "out,"
+NEXT
+Check(trail = "11,out,21,22,out,", "the DO is left again on the second pass of the loop around it")
+
+' inside a SUB and a FUNC
+SUB LeaveDoFromFor()
+    DIM a AS INTEGER
+    DIM c AS INTEGER = 0
+    DIM seen AS STRING = ""
+    DO
+        c = c + 1
+        FOR a = 1 TO 3
+            IF a = 2 THEN EXITDO
+            seen = seen + STR$(a)
+        NEXT
+        IF c >= 5 THEN EXITDO
+    LOOP
+    Check(seen = "1" AND c = 1, "EXITDO inside a FOR leaves the DO inside a SUB")
+ENDSUB
+LeaveDoFromFor()
+
+FUNC FirstPairOver(limit AS INTEGER) AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM found AS INTEGER = -1
+    FOR a = 1 TO 5
+        b = 0
+        WHILE b < 5
+            b = b + 1
+            IF a * b > limit THEN
+                found = a * 10 + b
+                EXITFOR
+            ENDIF
+        WEND
+    NEXT
+    RETURN found
+ENDFUNC
+Check(FirstPairOver(7) = 24, "EXITFOR inside a WHILE leaves the FOR inside a FUNC")
+
+' a statement that names the innermost loop acts as before
+trail = ""
+FOR i = 1 TO 3
+    FOR j = 1 TO 3
+        IF j = 2 THEN EXITFOR
+        trail = trail + STR$(i) + STR$(j) + ","
+    NEXT
+NEXT
+Check(trail = "11,21,31,", "EXITFOR leaves only the inner of two FORs")
+
+n = 0
+trail = ""
+DO
+    n = n + 1
+    j = 0
+    DO
+        j = j + 1
+        IF j = 2 THEN EXITDO
+        trail = trail + STR$(n) + STR$(j) + ","
+    LOOP
+LOOP UNTIL n >= 2
+Check(trail = "11,21,", "EXITDO leaves only the inner of two DOs")
+
+trail = ""
+FOR i = 1 TO 4
+    IF i = 2 THEN CONTINUEFOR
+    IF i = 4 THEN EXITFOR
+    trail = trail + STR$(i)
+NEXT
+Check(trail = "13", "CONTINUEFOR and EXITFOR in a single FOR act as before")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,5 +1,7 @@
 #include "lexer.h"
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <stdexcept>
 
 Lexer::Lexer(const std::string& source) : src(source) {}
@@ -47,20 +49,39 @@ Token Lexer::read_string() {
     // so paths like "C:\Users\test" or "\" parse as the user expects.
     // Use "" (doubled quote) to embed a literal quote, CHR$(10) for newline,
     // CHR$(9) for tab, VBNEWLINE / VBCRLF / VBTAB for the common cases.
+    // A literal ends on the line it starts on.
+    bool closed = false;
     while (pos < src.size()) {
         char c = peek();
+        if (c == '\n') break;
         if (c == '"') {
             if (pos + 1 < src.size() && src[pos + 1] == '"') {
                 result += '"';
                 advance(); advance();
                 continue;
             }
-            break; // real closing quote
+            closed = true; // real closing quote
+            break;
         }
         result += advance();
     }
-    if (pos < src.size()) advance(); // skip closing "
+    if (!closed)
+        throw std::runtime_error("Parse error at line " + std::to_string(line) +
+            ": string literal is not closed - the closing \" is missing");
+    advance(); // skip closing "
     return make_token(TokenType::STRING_LIT, result);
+}
+
+// The 64 bits a hex ($) or binary (%) literal names. More bits than 64 is a
+// parse error that names the literal and its line.
+uint64_t Lexer::based_literal_value(const std::string& digits, int base, char prefix) const {
+    errno = 0;
+    char* end = nullptr;
+    unsigned long long v = std::strtoull(digits.c_str(), &end, base);
+    if (errno == ERANGE || !end || *end != '\0')
+        throw std::runtime_error("Parse error at line " + std::to_string(line) +
+            ": the number " + std::string(1, prefix) + digits + " is out of range for INTEGER");
+    return (uint64_t)v;
 }
 
 Token Lexer::read_number() {
@@ -216,7 +237,7 @@ Token Lexer::scan() {
             std::string hex;
             while (pos < src.size() && std::isxdigit(peek())) hex += advance();
             return make_token(TokenType::INTEGER_LIT,
-                std::to_string((int64_t)std::stoull(hex, nullptr, 16)));
+                std::to_string((int64_t)based_literal_value(hex, 16, '$')));
         }
 
         // Binary literal: %0101  (classic-BASIC syntax)
@@ -225,7 +246,7 @@ Token Lexer::scan() {
             std::string bin;
             while (pos < src.size() && (peek() == '0' || peek() == '1')) bin += advance();
             return make_token(TokenType::INTEGER_LIT,
-                std::to_string((int64_t)std::stoull(bin, nullptr, 2)));
+                std::to_string((int64_t)based_literal_value(bin, 2, '%')));
         }
 
         // Number

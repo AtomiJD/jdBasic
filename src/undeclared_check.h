@@ -321,3 +321,111 @@ inline std::vector<UndeclaredRef> find_unforeseeable_results(
     walk(ast);
     return out;
 }
+
+// Index reads of a name the program declares only as a text. A text has no
+// cells, so -c refuses `word[i]` and points to MID$. Scopes are flat, as
+// above: a name counts as a text when every DIM and every parameter of that
+// name says AS STRING without dimensions, and nothing else (LET, CONST, a
+// loop variable, a lambda parameter, a destructuring target) introduces it.
+// A text key in quotes, `word["k"]`, is left to the run.
+inline std::vector<UndeclaredRef> find_text_index_reads(const std::vector<StmtPtr>& ast) {
+    std::set<std::string> text;
+    std::set<std::string> other;
+    std::function<void(const Expr*)> collect_expr = [&](const Expr* e) {
+        if (!e) return;
+        undeclared_check_depth(e);
+        if (e->kind == ExprKind::LAMBDA_EXPR) {
+            for (auto& p : e->lambda_params) other.insert(p);
+            for (auto& c : e->lambda_captures) other.insert(c);
+        }
+        collect_expr(e->left.get());
+        collect_expr(e->right.get());
+        for (auto& a : e->args) collect_expr(a.get());
+    };
+    std::function<void(const std::vector<StmtPtr>&)> collect = [&](const std::vector<StmtPtr>& stmts) {
+        for (auto& s : stmts) {
+            if (!s) continue;
+            switch (s->kind) {
+                case StmtKind::DIM: {
+                    std::string type_name = s->label;
+                    std::transform(type_name.begin(), type_name.end(), type_name.begin(), ::toupper);
+                    bool is_text = s->var_type == VarType::STRING && s->elem_type == VarType::NONE &&
+                                   !s->declares_variant && !s->exported_date && type_name != "DATE";
+                    (is_text ? text : other).insert(s->var_name);
+                    break;
+                }
+                case StmtKind::LET:
+                case StmtKind::REACT_ASSIGN:
+                case StmtKind::FOR_LOOP:
+                    other.insert(s->var_name);
+                    break;
+                case StmtKind::FOR_EACH:
+                    other.insert(s->var_name);
+                    if (!s->label.empty()) other.insert(s->label);
+                    break;
+                case StmtKind::DESTRUCTURE:
+                    for (auto& v : s->destruct_vars()) other.insert(v);
+                    break;
+                case StmtKind::SUB:
+                case StmtKind::FUNCTION:
+                    for (auto& p : s->params()) {
+                        bool is_text = p.type == VarType::STRING && !p.as_date && !p.as_variant;
+                        (is_text ? text : other).insert(p.name);
+                    }
+                    break;
+                default: break;
+            }
+            collect_expr(s->expr.get());
+            for (auto& pe : s->print_exprs) collect_expr(pe.get());
+            for (auto& ix : s->index_chain) collect_expr(ix.get());
+            collect_expr(s->loop_cond.get());
+            collect_expr(s->end_expr.get());
+            collect_expr(s->step_expr.get());
+            for (auto& br : s->branches) collect_expr(br.condition.get());
+            collect(s->body);
+            collect(s->catch_body());
+            collect(s->finally_body());
+            for (auto& br : s->branches) collect(br.body);
+        }
+    };
+    collect(ast);
+
+    std::vector<UndeclaredRef> out;
+    std::string file;
+    std::function<void(const Expr*)> walk_expr = [&](const Expr* e) {
+        if (!e) return;
+        undeclared_check_depth(e);
+        if (e->kind == ExprKind::INDEX && e->left && e->left->kind == ExprKind::VARIABLE &&
+            e->right && e->right->kind != ExprKind::LITERAL_STRING &&
+            text.count(e->left->str_val) && !other.count(e->left->str_val))
+            out.push_back({e->left->str_val, e->line, file});
+        walk_expr(e->left.get());
+        walk_expr(e->right.get());
+        for (auto& a : e->args) walk_expr(a.get());
+    };
+    std::function<void(const std::vector<StmtPtr>&)> walk = [&](const std::vector<StmtPtr>& stmts) {
+        for (auto& s : stmts) {
+            if (!s) continue;
+            file = s->source_file();
+            walk_expr(s->expr.get());
+            for (auto& pe : s->print_exprs) walk_expr(pe.get());
+            for (auto& ix : s->index_chain) walk_expr(ix.get());
+            walk_expr(s->loop_cond.get());
+            walk_expr(s->end_expr.get());
+            walk_expr(s->step_expr.get());
+            for (auto& br : s->branches) {
+                walk_expr(br.condition.get());
+                for (auto& cl : br.case_labels) {
+                    walk_expr(cl.first.get());
+                    walk_expr(cl.second.get());
+                }
+            }
+            walk(s->body);
+            walk(s->catch_body());
+            walk(s->finally_body());
+            for (auto& br : s->branches) walk(br.body);
+        }
+    };
+    walk(ast);
+    return out;
+}

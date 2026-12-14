@@ -1,6 +1,7 @@
 #include "parser.h"
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstdint>
 #include "lexer.h"
@@ -162,6 +163,32 @@ bool Parser::call_chain_assign_ahead() {
         stepped = true;
     }
     return stepped && peek_at(k).type == TokenType::ASSIGN;
+}
+
+bool Parser::index_chain_assign_ahead() {
+    size_t k = 0;
+    for (;;) {
+        TokenType t = peek_at(k).type;
+        if (t == TokenType::LBRACKET || t == TokenType::LBRACE) {
+            int depth = 0;
+            for (;; k++) {
+                TokenType g = peek_at(k).type;
+                if (g == TokenType::EOF_TOKEN || g == TokenType::NEWLINE) return false;
+                if (g == TokenType::LPAREN || g == TokenType::LBRACKET || g == TokenType::LBRACE) {
+                    depth++;
+                } else if (g == TokenType::RPAREN || g == TokenType::RBRACKET || g == TokenType::RBRACE) {
+                    if (--depth == 0) { k++; break; }
+                }
+            }
+        } else if (t == TokenType::DOT && k > 0) {
+            TokenType f = peek_at(k + 1).type;
+            if (f == TokenType::EOF_TOKEN || f == TokenType::NEWLINE) return false;
+            k += 2;
+        } else {
+            break;
+        }
+    }
+    return k > 0 && peek_at(k).type == TokenType::ASSIGN;
 }
 
 StmtPtr Parser::make_expr_index_assign(ExprPtr container, ExprPtr index, ExprPtr val, int line) {
@@ -431,6 +458,51 @@ void Parser::validate_unique_procs(const std::vector<StmtPtr>& stmts) {
     }
 }
 
+// ── Numeric literals ─────────────────────────────────────────
+
+// The value of a whole-number literal. One that does not fit INTEGER is a
+// parse error that names the literal and its line.
+static int64_t int_literal_value(const Token& t) {
+    errno = 0;
+    char* end = nullptr;
+    long long v = std::strtoll(t.value.c_str(), &end, 10);
+    if (errno == ERANGE || !end || *end != '\0')
+        throw std::runtime_error("Parse error at line " + std::to_string(t.line) +
+            ": the number " + t.value + " is out of range for INTEGER");
+    return (int64_t)v;
+}
+
+// The value of a literal with a fraction or an exponent. One above the
+// range of DOUBLE, or one with digits that rounds to zero, is a parse error.
+static double float_literal_value(const Token& t) {
+    char* end = nullptr;
+    double v = std::strtod(t.value.c_str(), &end);
+    bool overflow = v == HUGE_VAL || v == -HUGE_VAL;
+    bool underflow = false;
+    if (v == 0.0) {
+        for (char ch : t.value) {
+            if (ch == 'e' || ch == 'E') break;
+            if (ch >= '1' && ch <= '9') { underflow = true; break; }
+        }
+    }
+    if (overflow || underflow)
+        throw std::runtime_error("Parse error at line " + std::to_string(t.line) +
+            ": the number " + t.value + " is out of range for DOUBLE");
+    return v;
+}
+
+// A statement that ends in a member name, as in obj.Show, calls that
+// method without arguments: the same call as obj.Show().
+static ExprPtr call_bare_member(ExprPtr e, int ln) {
+    if (!e || e->kind != ExprKind::MEMBER_ACCESS) return e;
+    auto call = std::make_unique<Expr>();
+    call->kind = ExprKind::CALL;
+    call->func_name = "__METHOD__";
+    call->left = std::move(e);
+    call->line = ln;
+    return call;
+}
+
 // ── Statements ───────────────────────────────────────────────
 
 
@@ -500,9 +572,17 @@ StmtPtr Parser::parse_statement() {
         case TokenType::THIS_KW: {
             // THIS.field = expr (inside TYPE methods)
             int ln = current().line;
+            size_t this_pos = pos;
+            mark(this_pos);
             advance(); // THIS
             expect(TokenType::DOT, "'.'");
             std::string field = advance().value; // accept any token as field
+            // THIS.member[i] = v, THIS.member{key} = v, THIS.a.b = v: THIS
+            // heads the target as a variable name does.
+            if (check(TokenType::LBRACKET) || check(TokenType::LBRACE) || check(TokenType::DOT)) {
+                pos = this_pos;
+                return parse_ident_stmt();
+            }
             if (check(TokenType::ASSIGN)) {
                 advance(); // =
                 ExprPtr val = parse_expr();
@@ -525,15 +605,9 @@ StmtPtr Parser::parse_statement() {
                 expect_newline();
                 return make_expr_stmt(std::move(expr), ln);
             }
-            // THIS.field as expression
-            auto expr = make_var("THIS", ln);
-            auto member = std::make_unique<Expr>();
-            member->kind = ExprKind::MEMBER_ACCESS;
-            member->str_val = field;
-            member->left = std::move(expr);
-            member->line = ln;
+            // THIS.Method without parentheses calls the method
             expect_newline();
-            return make_expr_stmt(std::move(member), ln);
+            return make_expr_stmt(make_call("THIS." + field, {}, ln), ln);
         }
         case TokenType::TYPE_KW: {
             int ln = current().line;
@@ -740,17 +814,18 @@ StmtPtr Parser::parse_statement() {
                 if (match(TokenType::ASSIGN)) {
                     // Explicit value
                     if (check(TokenType::INTEGER_LIT)) {
-                        next_val = std::stoll(advance().value);
+                        next_val = int_literal_value(advance());
                     } else if (check(TokenType::MINUS)) {
                         advance();
-                        std::string digits = expect(TokenType::INTEGER_LIT, "integer").value;
+                        Token digits_tok = expect(TokenType::INTEGER_LIT, "integer");
+                        const std::string& digits = digits_tok.value;
                         errno = 0;
                         char* end = nullptr;
                         unsigned long long mag = std::strtoull(digits.c_str(), &end, 10);
                         if (errno == 0 && end && *end == '\0' && mag == 9223372036854775808ULL)
                             next_val = INT64_MIN;
                         else
-                            next_val = -std::stoll(digits);
+                            next_val = -int_literal_value(digits_tok);
                     }
                 }
                 s->ext().enum_members.push_back({member, next_val});
@@ -842,9 +917,12 @@ StmtPtr Parser::parse_statement() {
         case TokenType::EXITFOR: case TokenType::EXITDO: case TokenType::EXITFUNC: {
             int ln = current().line;
             bool is_func = (current().type == TokenType::EXITFUNC);
+            char loop_kind = current().type == TokenType::EXITFOR ? 'F'
+                           : current().type == TokenType::EXITDO ? 'D' : 0;
             advance();
             auto s = std::make_unique<Stmt>(); s->kind = StmtKind::EXIT_LOOP;
             s->line = ln; s->is_while = is_func; // reuse: is_while=true means EXITFUNC
+            s->loop_kind = loop_kind;
             expect_newline(); return s;
         }
         case TokenType::EXITSWITCH: {
@@ -853,8 +931,11 @@ StmtPtr Parser::parse_statement() {
             expect_newline(); return s;
         }
         case TokenType::CONTINUEFOR: case TokenType::CONTINUEDO: {
-            int ln = current().line; advance();
+            int ln = current().line;
+            char loop_kind = current().type == TokenType::CONTINUEFOR ? 'F' : 'D';
+            advance();
             auto s = std::make_unique<Stmt>(); s->kind = StmtKind::CONTINUE_LOOP; s->line = ln;
+            s->loop_kind = loop_kind;
             expect_newline(); return s;
         }
         case TokenType::HELP_KW: {
@@ -1957,13 +2038,14 @@ StmtPtr Parser::parse_ident_stmt() {
                 s->expr = std::move(val);
                 return s;
             }
-            // Module-qualified indexed assignment: MOD.ARR[i, j][k]{key} = val
+            // Indexed assignment through a dotted name: MOD.ARR[i, j][k]{key} = val,
+            // obj.member[i] = val, obj.member{key} = val.
             // Disambiguates against the no-parens dotted call `MOD.FN [arr]`
             // by peeking past the matching `]` for an `=`. Emits the same
             // shape as the local `name[i, j] = val` path so module-rename
             // and codegen_index_assign treat it identically.
             bool mod_target = imported_modules.count(dotted.substr(0, dotted.find('.'))) > 0;
-            if (pure_dots && (check(TokenType::LBRACKET) || (mod_target && check(TokenType::LBRACE)))) {
+            if (pure_dots && (check(TokenType::LBRACKET) || check(TokenType::LBRACE))) {
                 // Scan past the [..] / {..} groups; only a module target takes more than one.
                 size_t la = pos;
                 int depth = 0;
@@ -2001,6 +2083,11 @@ StmtPtr Parser::parse_ident_stmt() {
                                              std::move(val), ln);
                 }
             }
+            // A longer target (obj.member{a}{b} = val, obj.list[i].field = val)
+            // is built by the chain parser below.
+            bool chain_assign = pure_dots && !mod_target &&
+                (check(TokenType::LBRACKET) || check(TokenType::LBRACE)) &&
+                index_chain_assign_ahead();
             // Check if this is a module function call or a method call on a variable.
             // Module calls have known prefixes (multiple dots or known module names).
             // Single-dot names like "q.INIT" could be method calls on local vars.
@@ -2038,7 +2125,7 @@ StmtPtr Parser::parse_ident_stmt() {
             }
 
             // No-parens dotted call (only for module-style calls, not method calls)
-            if (pure_dots && !likely_method_call) {
+            if (pure_dots && !likely_method_call && !chain_assign) {
                 TokenType nt = current().type;
                 if (nt == TokenType::STRING_LIT || nt == TokenType::INTEGER_LIT ||
                     nt == TokenType::FLOAT_LIT || nt == TokenType::TRUE_KW ||
@@ -2054,9 +2141,10 @@ StmtPtr Parser::parse_ident_stmt() {
                     return make_expr_stmt(std::move(call), ln);
                 }
             }
-            if (pure_dots && !likely_method_call &&
+            if (pure_dots &&
                 (check(TokenType::NEWLINE) || check(TokenType::EOF_TOKEN) || check(TokenType::COLON))) {
-                // Dotted name at end of line → no-args function call (e.g. SOUND.INIT, SOUND.RESET)
+                // A dotted name that ends the statement is a call without arguments:
+                // SOUND.INIT, obj.Show, o.Show.
                 std::vector<ExprPtr> no_args;
                 auto call = make_call(dotted, std::move(no_args), ln);
                 expect_newline();
@@ -2102,6 +2190,10 @@ StmtPtr Parser::parse_ident_stmt() {
                         nt == TokenType::LBRACE || nt == TokenType::IDENTIFIER ||
                         nt == TokenType::MINUS || nt == TokenType::LPAREN ||
                         nt == TokenType::NOT || nt == TokenType::THIS_KW);
+                    // [..] or {..} that ends in `=` is the rest of the target
+                    if ((nt == TokenType::LBRACKET || nt == TokenType::LBRACE) &&
+                        index_chain_assign_ahead())
+                        has_args = false;
                     // But NOT if followed by another dot (chain continues) or assign
                     if (has_args && nt != TokenType::DOT && !check(TokenType::ASSIGN)) {
                         // No-parens method call: obj.method arg1, arg2
@@ -2195,7 +2287,7 @@ StmtPtr Parser::parse_ident_stmt() {
         }
 
         expect_newline();
-        return make_expr_stmt(std::move(lhs), ln);
+        return make_expr_stmt(call_bare_member(std::move(lhs), ln), ln);
     }
 
     // Index/field assignment: identifier[i1]{i2}.field[i3]... = expr
@@ -2312,7 +2404,7 @@ StmtPtr Parser::parse_ident_stmt() {
         // Expression statement, not an assignment
         if (pure_index) into_expr();
         expect_newline();
-        return make_expr_stmt(std::move(chain_expr), ln);
+        return make_expr_stmt(call_bare_member(std::move(chain_expr), ln), ln);
     }
 
     // Function call with parens: NAME(args)
@@ -2687,13 +2779,13 @@ ExprPtr Parser::parse_primary() {
 
     // Integer literal
     if (check(TokenType::INTEGER_LIT)) {
-        int64_t val = std::stoll(advance().value);
+        int64_t val = int_literal_value(advance());
         return make_int_lit(val, ln);
     }
 
     // Float literal
     if (check(TokenType::FLOAT_LIT)) {
-        double val = std::stod(advance().value);
+        double val = float_literal_value(advance());
         return make_float_lit(val, ln);
     }
 

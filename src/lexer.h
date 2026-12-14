@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <deque>
 #include <vector>
@@ -36,6 +37,7 @@ private:
     Token make_token(TokenType type, const std::string& val);
     Token read_string();
     Token read_number();
+    uint64_t based_literal_value(const std::string& digits, int base, char prefix) const;
     Token read_identifier();
     Token scan();
     bool read_alias(Token& out);

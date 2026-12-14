@@ -134,7 +134,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 
 * **Boolean**: `TRUE` or `FALSE`.
 * **Number**: 64-bit double-precision floating-point numbers.
-* **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`).
+* **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`). A text has no `[index]`: its characters are read with `MID$(text, i, 1)`, `BYTEAT` or `FOR EACH`. `text[i]` with a number raises an error that points to `MID$`, and `-c` refuses to compile it when the name is declared `AS STRING`.
 * **DateTime**: A type for storing date and time values, created with `NOW()` or `CVDATE()`.
 * **Array**: A multi-dimensional array of other Basic values. An array not declared `AS STRING` takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it. A map in a cell is a map: after `DIM list[2] : list[0] = {"id": 2}`, `MAP.SIZE(list[0])` is 1, and `list[0]` can be assigned to an `AS MAP` variable or passed to an `AS MAP` parameter, and an untyped `FUNC` can `RETURN list[i]`, whatever that cell holds. An instance of a `TYPE` stored in a cell beside a map still takes its method calls. A cell read straight from an array literal, as in `["p", 5][0]`, is the same value as that cell read from a variable that holds the literal.
 * **Map**: A key-value dictionary where keys are strings and values can be any Basic value. Used for creating complex data structures.
@@ -169,6 +169,8 @@ jdBasic has two scalar numeric types:
   The lowest value can be written as `-9223372036854775808` (the minus sign and the digits are read together).
 * With decimal point → **DOUBLE**: `1.0`
 * Hex/bin: `$FF`, `%1010` → **INTEGER**
+* A number that does not fit its type (`9223372036854775808`, `$1FFFFFFFFFFFFFFFF`, `1E400`) is a parse error that names the number and its line, interpreted and under `-c`; it does not become a DOUBLE.
+* Text in double quotes → **STRING**: `"hello"`. A quote inside the text is written twice: `"say ""hi"""`. A string literal ends on the line it starts on: one without its closing quote is a parse error that names the line.
 
 ### Built-in Constants
 
@@ -709,6 +711,8 @@ A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on 
 
 You create an instance of your custom type using the `DIM` command. You can then access its members and call its methods using dot notation (`.`).
 
+A method is called with parentheses (`obj.Show()`, `obj.Say(3)`) or as a statement without them (`obj.Say 3`). A method without arguments named alone is that call too: `obj.Show` calls `Show`, as `obj.Show()` does, also as `THIS.Show` inside a method, through an array cell (`list[0].Show`) and after `THEN` on one line, on both backends.
+
 For arrays of UDTs, constructor arguments are supplied as **vectors** of the same length as the array shape: each slot `i` receives `(vec1[i], vec2[i], ...)` and `INIT` is invoked once per slot.
 
 ```basic
@@ -912,6 +916,10 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 ```
 
 A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
+
+A key of a member declared `AS MAP` is written in place the same way: `obj.member{"k"} = v`, inside a method `THIS.member{"k"} = v`, and further down as in `obj.member{"a"}{"b"} = v`, `obj.child.tags{"k"} = v` and `list[0].member{"k"} = v`, on both backends.
+
+A text in square brackets names the same key as in braces: `m["k"]` reads what `m{"k"}` reads, and `m["k"] = v` writes it, also for a member declared `AS MAP` (`obj.member["k"] = v`, `THIS.member["k"] = v`, `obj.member["a"]["b"] = v`), on both backends.
 
 A key is text. A number, a truth value or a date given as a key stands for its `STR$` text, in `{}` and in `MAP.EXISTS` and `MAP.DELETE` alike, on both backends: `m{1} = "a"` stores under `"1"`, and `m{"1"}`, `m{1}`, `MAP.EXISTS(m, 1)` and `MAP.DELETE(m, 1)` all find that entry; `1200.0` names `"1200"`, `1.5` names `"1.5"` and `TRUE` names `"TRUE"`. `MAP.KEYS` answers the texts.
 
@@ -1356,6 +1364,7 @@ NEXT
 * **`TRY ... CATCH ... FINALLY ... ENDTRY`**: Structured error handling. See section below.
 * **`EXITSUB`, `EXITFUNC`, `EXITDO`, `EXITFOR`, `EXITSWITCH`**: Leave a SUB, a function, a loop or a `SWITCH` block. Each is one word.
 * **`CONTINUEFOR`, `CONTINUEDO`, `CONTINUELOOP`**: Skips the rest of the current loop iteration and continues with the next one.
+* Each of them names the kind of loop it acts on: `EXITDO` and `CONTINUEDO` the innermost `DO` or `WHILE` loop, `EXITFOR` and `CONTINUEFOR` the innermost `FOR` or `FOR EACH`, also when a loop of the other kind lies in between. `EXITDO` inside a `FOR` inside a `DO` leaves the `DO`; `CONTINUEFOR` inside a `WHILE` inside a `FOR` starts the next pass of the `FOR`. Interpreter and `-c` alike.
 * **`OPTION option$`**: Sets a VM option.
   * `OPTION "NOPAUSE"` disables the ESC/Space break/pause functionality.
   * `OPTION "EXPLICIT"` asks for declarations: variables are introduced with `DIM` before first use (read or write). With **EXPLICITOFF** (default), variables are created on first use; a name read before any assignment yields `NONE` (`NONE + 1` is `1`).
