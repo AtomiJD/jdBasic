@@ -853,6 +853,8 @@ A text divided by a text is an error on both backends, which `TRY`/`CATCH` catch
 
 These operators perform bit-level calculations on numeric values, which are treated as 64-bit integers.
 
+A text operand of `BAND`, `BOR`, `BXOR`, `BNOT`, `SHL` or `SHR` (also of `XOR`, which is the same operator as `BXOR`, and of the function forms `SHL(a, b)` and `SHR(a, b)`) is an error on both backends, which `TRY`/`CATCH` catches: `BAND: an operand is a text; the bitwise operators take numbers, VAL reads a text as a number`. `jdBasic -c` refuses the operator at compile time where the operand is declared as a text (`s$ BAND 255`). An array operand goes cell by cell as before.
+
 **`BAND`**: (Bitwise AND): 5 BAND 3 -> 1 (%0101 & %0011 = %0001)
 
 **`BOR`**: (Bitwise OR): 5 BOR 3 -> 7 (%0101 | %0011 = %0111)

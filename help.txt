@@ -400,7 +400,7 @@ Description: Writes a raw string of bytes to a file, overwriting it.
 
 [BAND]
 Syntax: expression BAND expression
-Description: Performs a bitwise AND operation on two numeric expressions.
+Description: Performs a bitwise AND operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BOOL]
 Syntax: DIM variable AS BOOL
@@ -416,11 +416,11 @@ Description: Declares a variable to hold a single character.
 
 [BOR]
 Syntax: expression BOR expression
-Description: Performs a bitwise OR operation on two numeric expressions.
+Description: Performs a bitwise OR operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BXOR]
 Syntax: expression BXOR expression
-Description: Performs a bitwise XOR operation on two numeric expressions.
+Description: Performs a bitwise XOR operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BMM]
 Syntax: BMM(a, b)
@@ -430,7 +430,7 @@ matrices answer as MATMUL does.
 
 [BNOT]
 Syntax: BNOT expression
-Description: Unary bitwise NOT (~). Operand is coerced to 64-bit integer; vectorises element-wise over arrays. Example: BNOT 5 = -6, (BNOT $AA) BAND $FF = $55.
+Description: Unary bitwise NOT (~). Operand is coerced to 64-bit integer; vectorises element-wise over arrays. Example: BNOT 5 = -6, (BNOT $AA) BAND $FF = $55. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BYTEAT]
 Syntax: BYTEAT(str$, index)
@@ -3439,13 +3439,13 @@ Syntax: value SHL bits         (infix)
         SHL(value, bits)       (function form, also vectorises over arrays)
 Description: Bitwise left shift. Operands are coerced to 64-bit signed
 integers. Precedence is looser than +/- and tighter than comparison
-and BAND/BOR/BXOR.
+and BAND/BOR/BXOR. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [SHR]
 Syntax: value SHR bits         (infix)
         SHR(value, bits)       (function form, also vectorises over arrays)
 Description: Arithmetic (sign-preserving) bitwise right shift. Operands
-are coerced to 64-bit signed integers. Same precedence as SHL.
+are coerced to 64-bit signed integers. Same precedence as SHL. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [RADIANS]
 Syntax: RADIANS(degrees)

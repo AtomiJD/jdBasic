@@ -4,6 +4,7 @@
 #include "llvm_codegen.h"
 #include "jdb_aliases.h"
 #include "jdb_tags.h"
+#include "jdb_number.h"
 #include "builtin_sigs.h"
 #include "jdb_stack.h"
 #include "llvm-c/Core.h"
@@ -966,6 +967,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_str_cmp",  "__str_cmp", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp",  "__dyn_cmp", i64_type, {i64_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_dyn_truth", "__dyn_truth", i64_type, {i64_type, i32_type}, JD_TAG_I64);
+    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, i8_ptr_type}, -1);
     reg("jdb_dyn_arith", "__dyn_arith", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp_arr", "__dyn_cmp_arr", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_logic", "__dyn_logic", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
@@ -18734,6 +18736,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 "cannot compare a text with an INTEGER; compare texts with STR$ of the number, "
                 "or numbers with VAL of the text");
     }
+    // XOR and BXOR are one operator once parsed.
+    if (expr.op == TokenType::BAND || expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||
+        expr.op == TokenType::XOR || expr.op == TokenType::SHL || expr.op == TokenType::SHR) {
+        const char* op_name = expr.op == TokenType::BAND ? "BAND" : expr.op == TokenType::BOR ? "BOR"
+                            : expr.op == TokenType::SHL ? "SHL" : expr.op == TokenType::SHR ? "SHR" : "BXOR";
+        if (bit_operand_is_text(op_name, expr.line, lhs, expr.left.get()) ||
+            bit_operand_is_text(op_name, expr.line, rhs, expr.right.get()))
+            return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
+    }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
     // MOD, \, ^ and the bitwise operators have no mixed path of their own,
@@ -20069,8 +20080,44 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
 }
 
+// An operand of BAND, BOR, BXOR, BNOT, SHL or SHR. A declared text is refused.
+// A text cell raises where it runs, as does a value that names its kind only
+// then and turns out to be a text. Answers true when the operand is a text
+// here; the caller then has nothing to compute.
+bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e) {
+    std::string msg = std::string(op_name) + jdb_num::BIT_TEXT_OPERAND;
+    if (tv.tag == JD_TAG_STR) {
+        if (!(e && e->kind == ExprKind::INDEX)) {
+            report_error(m_current_stmt_file, line, msg);
+            return true;
+        }
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = {
+            LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".bit_text"),
+            LLVMConstInt(i64_type, 1, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        emit_err_line(line);
+        emit_raise_exit();
+        LLVMPositionBuilderAtEnd(builder,
+            LLVMAppendBasicBlockInContext(ctx, current_fn, "bit.unreached"));
+        return true;
+    }
+    if (tv.tag == JD_TAG_RUNTIME && tv.runtime_tag) {
+        LLVMValueRef bits, tag;
+        to_bits_tag(tv, bits, tag);
+        auto& fn = runtime_funcs["__bit_operand"];
+        LLVMValueRef args[] = { bits, tag, LLVMBuildGlobalStringPtr(builder, op_name, ".bit_op") };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "");
+        emit_err_check();
+    }
+    return false;
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
     TypedValue operand = codegen_expr(*expr.right);
+    if (expr.op == TokenType::BNOT &&
+        bit_operand_is_text("BNOT", expr.line, operand, expr.right.get()))
+        return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     // Under JDB_VARIANT NOT of a value of any kind goes cell by cell when an
     // array is behind the tag.
     if (expr.op == TokenType::NOT) {

@@ -7727,6 +7727,19 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
     union { double d; int64_t i; } u; u.d = r; return u.i;
 }
 
+// An operand of a bitwise operator whose kind is known only now: a text, or
+// a VM value that holds one, raises under the operator's name.
+void jdb_bit_operand(int64_t bits, int32_t tag, const char* op_name) {
+    bool text = tag == JD_TAG_STR ||
+                (tag == JD_TAG_VM_HANDLE && g_jdrt_handle && jdrt_val_kind(g_jdrt_handle, bits) == 3);
+    if (!text) return;
+    try {
+        jdb_err_set((std::string(op_name ? op_name : "") + jdb_num::BIT_TEXT_OPERAND).c_str(), 1);
+    } catch (...) {
+        jdb_err_set("a bitwise operator met a text", 1);
+    }
+}
+
 // The truth of a value whose kind is known only now, as the interpreter
 // reads it: a string is true when it is not empty, an array when every cell
 // is, a map never, a number when it is not 0.
