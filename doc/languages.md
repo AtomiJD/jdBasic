@@ -2528,6 +2528,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`REGEX.REPLACE$(pattern$, text$, replacement$) -> String`**: Replaces all occurrences of `pattern$` in `text$` with `replacement$`. The replacement string can use backreferences like `$1`, `$2` to insert captured group content.
 
 * **`REGEX_MATCH(pattern$, text$)`**, **`REGEX_REPLACE$(text$, pattern$, replacement$)`**: The underscore forms, accepted for backwards compatibility. `REGEX_MATCH` is `REGEX.MATCH`; `REGEX_REPLACE$` is `REGEX.REPLACE$` with the text first and the pattern second.
+* A pattern that does not compile (an unclosed `(` or `[`, for example) is an error that names the pattern, in `REGEX.MATCH`, `REGEX.FINDALL` and `REGEX.REPLACE$` and in the underscore forms: `REGEX.MATCH("(", "x")` raises an error whose `ERRMSG$` holds `REGEX: "(" is not a valid regular expression`. A pattern that compiles and finds nothing is no error: `REGEX.MATCH` answers `FALSE`, `REGEX.FINDALL` an empty array, `REGEX.REPLACE$` the text.
 * The regex functions read the pattern, the text and the replacement over their full byte length: a NUL byte (`CHR$(0)`) is a byte like any other, a NUL in the pattern matches a NUL in the text, and matches, groups and results keep it. Both backends answer alike.
 
 ### Array & Matrix Functions

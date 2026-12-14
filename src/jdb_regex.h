@@ -4,8 +4,9 @@
 // is read here and turned into icase, the one flag worth carrying; anywhere
 // but the front it still means what ECMAScript says it means. A pattern
 // compiles once and stays cached, since compiling is the dominant cost when
-// one pattern runs over many lines. A pattern that does not compile, or a
-// match that exceeds the engine's limits, finds nothing and replaces nothing.
+// one pattern runs over many lines. A pattern that does not compile is an
+// error that names the pattern, and so is a match that exceeds the engine's
+// limits.
 #pragma once
 
 #include <mutex>
@@ -23,7 +24,11 @@ inline std::regex compile(const std::string& pattern) {
     return std::regex(pattern);
 }
 
-// The compiled pattern, nullptr when it does not compile. The map never
+[[noreturn]] inline void raise_invalid(const std::string& pattern) {
+    throw std::runtime_error("REGEX: \"" + pattern + "\" is not a valid regular expression");
+}
+
+// The compiled pattern; one that does not compile raises. The map never
 // moves its nodes, so the pointer stays good after later insertions.
 inline const std::regex* cached(const std::string& pattern) {
     static std::mutex guard;
@@ -36,11 +41,11 @@ inline const std::regex* cached(const std::string& pattern) {
         if (cache.size() >= 512) {
             static thread_local std::regex scratch;
             try { scratch = compile(pattern); }
-            catch (...) { return nullptr; }
+            catch (const std::regex_error&) { raise_invalid(pattern); }
             return &scratch;
         }
         try { it = cache.emplace(pattern, compile(pattern)).first; }
-        catch (...) { return nullptr; }
+        catch (const std::regex_error&) { raise_invalid(pattern); }
     }
     return &it->second;
 }
@@ -58,7 +63,6 @@ inline void raise_if_engine_gave_up(const std::regex_error& e) {
 // Whether the pattern occurs anywhere in text.
 inline bool search(const std::string& pattern, const std::string& text) {
     const std::regex* re = cached(pattern);
-    if (!re) return false;
     try { return std::regex_search(text, *re); }
     catch (const std::regex_error& e) { raise_if_engine_gave_up(e); return false; }
 }
@@ -68,7 +72,6 @@ inline bool search(const std::string& pattern, const std::string& text) {
 inline bool match(const std::string& pattern, const std::string& text, std::vector<std::string>& groups) {
     groups.clear();
     const std::regex* re = cached(pattern);
-    if (!re) return false;
     try {
         std::smatch m;
         if (!std::regex_match(text, m, *re)) return false;
@@ -81,7 +84,6 @@ inline bool match(const std::string& pattern, const std::string& text, std::vect
 inline std::vector<std::string> matches(const std::string& pattern, const std::string& text) {
     std::vector<std::string> out;
     const std::regex* re = cached(pattern);
-    if (!re) return out;
     try {
         for (std::sregex_iterator it(text.begin(), text.end(), *re), end; it != end; ++it)
             out.push_back((*it)[0].str());
@@ -96,7 +98,6 @@ inline void find_all(const std::string& pattern, const std::string& text,
     rows.clear();
     has_groups = false;
     const std::regex* re = cached(pattern);
-    if (!re) return;
     try {
         for (std::sregex_iterator it(text.begin(), text.end(), *re), end; it != end; ++it) {
             const std::smatch& m = *it;
@@ -113,10 +114,9 @@ inline void find_all(const std::string& pattern, const std::string& text,
 }
 
 // text with every match replaced; $1, $2 and $& in the replacement refer to
-// the match. The text itself when the pattern does not compile.
+// the match.
 inline std::string replace(const std::string& pattern, const std::string& text, const std::string& replacement) {
     const std::regex* re = cached(pattern);
-    if (!re) return text;
     try { return std::regex_replace(text, *re, replacement); }
     catch (const std::regex_error& e) { raise_if_engine_gave_up(e); return text; }
 }
