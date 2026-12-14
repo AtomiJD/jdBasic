@@ -421,7 +421,7 @@ void VM::register_array_builtins() {
     });
 
     // ── NORMALIZE ────────────────────────────────────────────
-    register_native("NORMALIZE", [](const std::vector<Value>& args) -> Value {
+    register_native("NORMALIZE", 1, -1, [](const std::vector<Value>& args) -> Value {
         bool seen = false;
         double mn = 0, mx = 0;
         size_t n = 0;
@@ -459,7 +459,7 @@ void VM::register_array_builtins() {
     // ── GRADE ────────────────────────────────────────────────
     // Strings order lexicographically after every number; equal keys
     // keep their original order.
-    register_native("GRADE", [](const std::vector<Value>& args) -> Value {
+    register_native("GRADE", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto& cells = args[0].as_array()->elements;
         std::vector<int64_t> idx = jdb_shape::order((int64_t)cells.size(), [&](int64_t a, int64_t b) {
             const Value& va = cells[(size_t)a];
@@ -492,7 +492,7 @@ void VM::register_array_builtins() {
         if (desc) std::reverse(idx.begin(), idx.end());
         return jdb_shape::take<VmShape>(args[0], idx);
     });
-    register_native("XSORT", [](const std::vector<Value>& args) -> Value {
+    register_native("XSORT", 1, -1, [](const std::vector<Value>& args) -> Value {
         // Type-aware ordering: numerics sort before strings, strings compare
         // lexicographically. Shared by the 1D path and the 2D
         // sort-rows-by-column path, so string columns work as sort keys.
@@ -540,7 +540,7 @@ void VM::register_array_builtins() {
         return jdb_shape::move_axes<VmShape>(args[0], shifts, 0, true, Value::make_i64(0));
     });
 
-    register_native("SHIFT", [](const std::vector<Value>& args) -> Value {
+    register_native("SHIFT", 2, -1, [](const std::vector<Value>& args) -> Value {
         auto shifts = shift_vector(args[1]);
         if (shifts.empty()) return args[0];
         check_shift_rank("SHIFT", args[0], shifts.size());
@@ -635,7 +635,7 @@ void VM::register_array_builtins() {
     });
 
     // ── TRANSPOSE ────────────────────────────────────────────
-    register_native("TRANSPOSE", [](const std::vector<Value>& args) -> Value {
+    register_native("TRANSPOSE", 1, -1, [](const std::vector<Value>& args) -> Value {
         require_rectangle(args[0], "TRANSPOSE");
         int rows, cols; get_2d(args[0], rows, cols);
         if (cols == 0) return args[0];
@@ -747,7 +747,7 @@ void VM::register_array_builtins() {
     });
 
     // ── STACK ────────────────────────────────────────────────
-    register_native("STACK", [](const std::vector<Value>& args) -> Value {
+    register_native("STACK", 1, -1, [](const std::vector<Value>& args) -> Value {
         int dim = (int)args[0].to_int();
         Value stacked = Value::make_array();
         for (size_t i = 1; i < args.size(); i++) {
@@ -775,7 +775,7 @@ void VM::register_array_builtins() {
     // SLICE(matrix, axis, index) is a row or a column; SLICE(matrix, axis,
     // start, count) a band of rows or of columns. Both by jdb_shape::take,
     // span_indices and column, which the native runtime shares.
-    register_native("SLICE", [](const std::vector<Value>& args) -> Value {
+    register_native("SLICE", 3, -1, [](const std::vector<Value>& args) -> Value {
         int dim = (int)args[1].to_int();
         int idx = (int)args[2].to_int();
         auto* src = args[0].as_array();
@@ -903,7 +903,7 @@ void VM::register_array_builtins() {
 #endif
 
     // ── CONVOLVE ─────────────────────────────────────────────
-    register_native("CONVOLVE", [](const std::vector<Value>& args) -> Value {
+    register_native("CONVOLVE", 2, -1, [](const std::vector<Value>& args) -> Value {
         auto* src = args[0].as_array();
         auto* ker = args.size() >= 2 ? args[1].as_array() : nullptr;
         if (!src || !ker) throw std::runtime_error("CONVOLVE: needs an array and a kernel");
@@ -1311,8 +1311,11 @@ void VM::register_array_builtins() {
         return jdb_shape::cumulate<VmShape>(args[0], Value::make_f64(1.0),
             [](const Value& acc, const Value& x) { return Value::make_f64(acc.to_double() * x.to_double()); });
     });
-    register_native("HISTOGRAM", [](const std::vector<Value>& args) -> Value {
+    register_native("HISTOGRAM", 1, -1, [](const std::vector<Value>& args) -> Value {
+        if (args.size() >= 2 && args[1].type == ValueType::ARRAY)
+            throw std::runtime_error("HISTOGRAM: bins must be a number, not an array");
         int bins = (args.size() >= 2) ? (int)args[1].to_int() : 10;
+        if (bins < 1) throw std::runtime_error("HISTOGRAM: bins must be at least 1");
         bool seen = false;
         double mn = 0, mx = 0;
         for_each_leaf(args[0], [&](const Value& v) {
@@ -1366,12 +1369,12 @@ void VM::register_array_builtins() {
 
     // ── 4. Array Utilities ───────────────────────────────────
 
-    register_native("FLATTEN", [](const std::vector<Value>& args) -> Value {
+    register_native("FLATTEN", 1, -1, [](const std::vector<Value>& args) -> Value {
         Value r = Value::make_array();
         r.as_array()->elements = flatten_values(args[0]);
         return r;
     });
-    register_native("ZIP", [](const std::vector<Value>& args) -> Value {
+    register_native("ZIP", 1, -1, [](const std::vector<Value>& args) -> Value {
         size_t n = args[0].as_array()->elements.size();
         for (size_t a = 1; a < args.size(); a++)
             n = std::min(n, args[a].as_array()->elements.size());
@@ -1407,7 +1410,7 @@ void VM::register_array_builtins() {
         };
         return build(0);
     };
-    register_native("ZEROS", [make_filled](const std::vector<Value>& args) -> Value {
+    register_native("ZEROS", 1, -1, [make_filled](const std::vector<Value>& args) -> Value {
         return make_filled(args[0], Value::make_i64(0));
     });
     // __MAKE_UDT_ARRAY__(shape, "TypeName" [, vec1, vec2, ...]) - fill an
@@ -1483,10 +1486,10 @@ void VM::register_array_builtins() {
         Value* f = owner.as_object()->get(field);
         return f ? *f : Value::make_none();
     });
-    register_native("ONES", [make_filled](const std::vector<Value>& args) -> Value {
+    register_native("ONES", 1, -1, [make_filled](const std::vector<Value>& args) -> Value {
         return make_filled(args[0], Value::make_i64(1));
     });
-    register_native("RANGE", [](const std::vector<Value>& args) -> Value {
+    register_native("RANGE", 2, -1, [](const std::vector<Value>& args) -> Value {
         int64_t start = args[0].to_int();
         int64_t end = args[1].to_int();
         int64_t step = (args.size() >= 3) ? args[2].to_int() : (start <= end ? 1 : -1);

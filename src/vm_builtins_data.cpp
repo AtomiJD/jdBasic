@@ -131,21 +131,21 @@ void VM::register_data_builtins() {
         return Value::make_bool(o->get(key) != nullptr);
     });
 
-    register_native("MAP.KEYS", [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.KEYS", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto* o = args[0].as_object();
         Value r = Value::make_array();
         for (auto& [k, v] : o->fields) r.as_array()->elements.push_back(Value::make_string(k));
         return r;
     });
 
-    register_native("MAP.VALUES", [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.VALUES", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto* o = args[0].as_object();
         Value r = Value::make_array();
         for (auto& [k, v] : o->fields) r.as_array()->elements.push_back(v);
         return r;
     });
 
-    register_native("MAP.ITEMS", [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.ITEMS", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto* o = args[0].as_object();
         Value r = Value::make_array();
         for (auto& [k, v] : o->fields) {
@@ -157,7 +157,7 @@ void VM::register_data_builtins() {
         return r;
     });
 
-    register_native("MAP.SIZE", [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.SIZE", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(args[0].as_object()->fields.size());
     });
 
@@ -185,59 +185,6 @@ void VM::register_data_builtins() {
         return Value::make_none();
     });
 
-    register_native("MAP.FROM", [](const std::vector<Value>& args) -> Value {
-        // Simple JSON object parser: {"key":"val", "key2": 123}
-        std::string s = args[0].as_string()->data;
-        Value m = Value::make_object();
-        auto* o = m.as_object();
-        size_t i = s.find('{');
-        if (i == std::string::npos) return m;
-        i++;
-        auto skip_ws = [&]() { while (i < s.size() && std::isspace(s[i])) i++; };
-        auto parse_str = [&]() -> std::string {
-            skip_ws();
-            if (i >= s.size() || s[i] != '"') return "";
-            i++; // "
-            std::string r;
-            while (i < s.size() && s[i] != '"') { if (s[i] == '\\' && i+1 < s.size()) { i++; } r += s[i++]; }
-            if (i < s.size()) i++; // closing "
-            return r;
-        };
-        while (i < s.size()) {
-            skip_ws();
-            if (s[i] == '}') break;
-            if (s[i] == ',') { i++; continue; }
-            std::string key = parse_str();
-            skip_ws();
-            if (i < s.size() && s[i] == ':') i++;
-            skip_ws();
-            // Parse value
-            if (i < s.size() && s[i] == '"') {
-                o->set(key, Value::make_string(parse_str()));
-            } else if (i < s.size() && (s[i] == 't' || s[i] == 'f')) {
-                bool val = (s[i] == 't');
-                while (i < s.size() && std::isalpha(s[i])) i++;
-                o->set(key, Value::make_bool(val));
-            } else if (i < s.size() && s[i] == 'n') {
-                while (i < s.size() && std::isalpha(s[i])) i++;
-                o->set(key, Value::make_none());
-            } else {
-                // Number
-                size_t start = i;
-                bool is_float = false;
-                if (i < s.size() && s[i] == '-') i++;
-                while (i < s.size() && (std::isdigit(s[i]) || s[i] == '.')) {
-                    if (s[i] == '.') is_float = true;
-                    i++;
-                }
-                std::string ns = s.substr(start, i - start);
-                if (is_float) o->set(key, Value::make_f64(std::stod(ns)));
-                else o->set(key, Value::make_i64(std::stoll(ns)));
-            }
-        }
-        return m;
-    });
-
     // ── JSON functions ───────────────────────────────────────
 
     // JSON.PARSE and JSON.PARSE$ are the same function. The $ says "answers a
@@ -245,7 +192,7 @@ void VM::register_data_builtins() {
     // array, so the plain name is the honest one; the $ form stays for the code
     // that already uses it.
     auto json_parse = [](const std::vector<Value>& args) -> Value {
-        // Reuse MAP.FROM for objects, also handle arrays
+        // Objects, arrays and scalars; MAP.FROM reads through this too.
         std::string s = args[0].as_string()->data;
         size_t p = 0;
         // Skip UTF-8 BOM (EF BB BF). Files written by VBA's ADODB.Stream,
@@ -380,8 +327,20 @@ void VM::register_data_builtins() {
                     std::to_string(start));
             }
             try {
-                if (is_f) return Value::make_f64(std::stod(ns));
-                return Value::make_i64(std::stoll(ns));
+                if (!is_f) {
+                    // A whole number beyond 64 bits is read as a double.
+                    try { return Value::make_i64(std::stoll(ns)); }
+                    catch (const std::out_of_range&) {}
+                }
+                // Subnormals are read; a text that overflows, or that is
+                // not zero and comes out as zero, is a bad number.
+                char* end = nullptr;
+                double d = std::strtod(ns.c_str(), &end);
+                size_t used = (size_t)(end - ns.c_str());
+                bool nonzero = ns.find_first_of("123456789") < std::min(used, ns.find_first_of("eE"));
+                if (end == ns.c_str() || std::isinf(d) || (d == 0.0 && nonzero))
+                    throw std::out_of_range(ns);
+                return Value::make_f64(d);
             } catch (const std::exception&) {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                     "JSON.PARSE$: bad number '" + ns + "' at offset " +
@@ -391,10 +350,18 @@ void VM::register_data_builtins() {
 
         return parse_value();
     };
-    register_native("JSON.PARSE", json_parse);
-    register_native("JSON.PARSE$", json_parse);
+    register_native("JSON.PARSE", 1, -1, json_parse);
+    register_native("JSON.PARSE$", 1, -1, json_parse);
 
-    register_native("JSON.STRINGIFY$", [](const std::vector<Value>& args) -> Value {
+    register_native("MAP.FROM", 1, -1, [json_parse](const std::vector<Value>& args) -> Value {
+        // Reads from the first '{'; text without an object answers an empty map.
+        const std::string& s = args[0].as_string()->data;
+        size_t start = s.find('{');
+        if (start == std::string::npos) return Value::make_object();
+        return json_parse({ Value::make_string(s.substr(start)) });
+    });
+
+    register_native("JSON.STRINGIFY$", 1, -1, [](const std::vector<Value>& args) -> Value {
         // RFC 8259-compliant string escape: " \ and the C0 control range
         // must be escaped, otherwise the output is not valid JSON.
         auto escape_string = [](const std::string& s) -> std::string {
@@ -478,37 +445,37 @@ void VM::register_data_builtins() {
 
     // ── 5. Type Checking ─────────────────────────────────────
 
-    register_native("ISNUM", [](const std::vector<Value>& args) -> Value {
+    register_native("ISNUM", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(is_numeric(args[0].type) && args[0].type != ValueType::BOOLEAN);
     });
-    register_native("ISSTR", [](const std::vector<Value>& args) -> Value {
+    register_native("ISSTR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::STRING);
     });
-    register_native("ISARR", [](const std::vector<Value>& args) -> Value {
+    register_native("ISARR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::ARRAY);
     });
-    register_native("ISMAP", [](const std::vector<Value>& args) -> Value {
+    register_native("ISMAP", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::OBJECT);
     });
-    register_native("ISBOOL", [](const std::vector<Value>& args) -> Value {
+    register_native("ISBOOL", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::BOOLEAN);
     });
-    register_native("ISNONE", [](const std::vector<Value>& args) -> Value {
+    register_native("ISNONE", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::NONE);
     });
-    register_native("ISNULL", [](const std::vector<Value>& args) -> Value {
+    register_native("ISNULL", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_bool(args[0].type == ValueType::NONE);
     });
-    register_native("TONUM", [](const std::vector<Value>& args) -> Value {
+    register_native("TONUM", 1, -1, [](const std::vector<Value>& args) -> Value {
         // Mirror VAL: strings go through stod so "1.5" → 1.5, not 0.
         if (args[0].type == ValueType::STRING)
             return Value::make_f64(jdb_num::parse_prefix(args[0].as_string()->data.c_str()));
         return Value::make_f64(args[0].to_double());
     });
-    register_native("TOSTR", [](const std::vector<Value>& args) -> Value {
+    register_native("TOSTR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(args[0].to_string());
     });
-    register_native("CSTR", [](const std::vector<Value>& args) -> Value {
+    register_native("CSTR", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(args[0].to_string());
     });
 }

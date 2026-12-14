@@ -1,0 +1,224 @@
+' A text may hold CHR$(0) anywhere. An array of texts handed to JSON.STRINGIFY$
+' or NODE.PACK$ keeps every byte of every cell.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " -- got "; got; " expected "; expected
+    ENDIF
+ENDSUB
+
+' length and byte values of a text, so that a NUL is visible
+FUNC Bytes(t AS STRING) AS STRING
+    DIM shown AS STRING = STR$(LEN(t)) + ":"
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(t) - 1
+        shown = shown + " " + STR$(BYTEAT(t, i))
+    NEXT i
+    RETURN shown
+ENDFUNC
+
+' the first cell of a packed array of texts, after unpacking
+FUNC FirstCell(blob AS STRING) AS STRING
+    DIM back AS ARRAY = NODE.UNPACK(blob)
+    DIM cellText AS STRING = back[0]
+    RETURN Bytes(cellText)
+ENDFUNC
+
+FUNC CellAt(blob AS STRING, idx AS INTEGER) AS STRING
+    DIM back AS ARRAY = NODE.UNPACK(blob)
+    DIM cellText AS STRING = back[idx]
+    RETURN Bytes(cellText)
+ENDFUNC
+
+FUNC CellCount(blob AS STRING) AS STRING
+    DIM back AS ARRAY = NODE.UNPACK(blob)
+    RETURN STR$(LEN(back))
+ENDFUNC
+
+FUNC NestedCell(blob AS STRING, row AS INTEGER) AS STRING
+    DIM back AS ARRAY = NODE.UNPACK(blob)
+    DIM cellText AS STRING = back[row][0]
+    RETURN Bytes(cellText)
+ENDFUNC
+
+FUNC ListCell(blob AS STRING) AS STRING
+    DIM back AS MAP = NODE.UNPACK(blob)
+    DIM cellText AS STRING = back{"list"}[0]
+    RETURN Bytes(cellText)
+ENDFUNC
+
+FUNC MakeText() AS STRING
+    RETURN "ab" + CHR$(0) + "cd"
+ENDFUNC
+
+FUNC MakeArray() AS ARRAY
+    DIM t AS STRING = MakeText()
+    RETURN [t]
+ENDFUNC
+
+FUNC JsonOfParam(items AS ARRAY) AS STRING
+    RETURN JSON.STRINGIFY$(items)
+ENDFUNC
+
+FUNC PackOfParam(items AS ARRAY) AS STRING
+    RETURN NODE.PACK$(items)
+ENDFUNC
+
+FUNC JsonInsideFunc() AS STRING
+    DIM t AS STRING = "ab" + CHR$(0) + "cd"
+    DIM local AS ARRAY = [t]
+    RETURN JSON.STRINGIFY$(local)
+ENDFUNC
+
+FUNC PackInsideFunc() AS STRING
+    DIM t AS STRING = "ab" + CHR$(0) + "cd"
+    DIM local AS ARRAY = [t]
+    RETURN NODE.PACK$(local)
+ENDFUNC
+
+DIM s AS STRING = "ab" + CHR$(0) + "cd"
+DIM q AS STRING = CHR$(34)
+DIM esc AS STRING = CHR$(92) + "u0000"
+DIM full AS STRING = "5: 97 98 0 99 100"
+DIM item AS STRING = q + "ab" + esc + "cd" + q
+DIM one AS STRING = "[" + item + "]"
+DIM xItem AS STRING = q + "x" + q
+DIM zItem AS STRING = q + "z" + q
+DIM listJson AS STRING = "{" + q + "list" + q + ":" + one + "}"
+
+Check("the text has LEN 5", Bytes(s), full)
+
+' ---- literal in a variable and written in the call ----
+DIM lit AS ARRAY = [s]
+Check("JSON of a literal [s] in a variable", JSON.STRINGIFY$(lit), one)
+Check("PACK of a literal [s] in a variable", FirstCell(NODE.PACK$(lit)), full)
+Check("JSON of a literal [s] written in the call", JSON.STRINGIFY$([s]), one)
+Check("PACK of a literal [s] written in the call", FirstCell(NODE.PACK$([s])), full)
+Check("JSON of a literal holding an expression", JSON.STRINGIFY$(["ab" + CHR$(0) + "cd"]), one)
+Check("PACK of a literal holding an expression", FirstCell(NODE.PACK$(["ab" + CHR$(0) + "cd"])), full)
+Check("JSON of a literal holding a FUNC answer", JSON.STRINGIFY$([MakeText()]), one)
+Check("PACK of a literal holding a FUNC answer", FirstCell(NODE.PACK$([MakeText()])), full)
+Check("JSON of a literal holding an array cell", JSON.STRINGIFY$([lit[0]]), one)
+Check("PACK of a literal holding an array cell", FirstCell(NODE.PACK$([lit[0]])), full)
+DIM src AS MAP
+src{"t"} = s
+Check("JSON of a literal holding a map field", JSON.STRINGIFY$([src{"t"}]), one)
+Check("PACK of a literal holding a map field", FirstCell(NODE.PACK$([src{"t"}])), full)
+Check("JSON of an array built inside a FUNC", JsonInsideFunc(), one)
+Check("PACK of an array built inside a FUNC", FirstCell(PackInsideFunc()), full)
+
+' ---- every cell, NUL anywhere ----
+DIM atStart AS STRING = CHR$(0) + "ab"
+DIM atEnd AS STRING = "ab" + CHR$(0)
+DIM several AS STRING = CHR$(0) + "a" + CHR$(0) + CHR$(0) + "b" + CHR$(0)
+DIM onlyNul AS STRING = CHR$(0)
+DIM spots AS ARRAY = [atStart, atEnd, several, onlyNul, "plain", ""]
+DIM spotsJson AS STRING = "[" + q + esc + "ab" + q + "," + q + "ab" + esc + q + "," + q + esc + "a" + esc + esc + "b" + esc + q + "," + q + esc + q + "," + q + "plain" + q + "," + q + q + "]"
+Check("JSON keeps NUL at start, end, several times, alone, and plain and empty cells", JSON.STRINGIFY$(spots), spotsJson)
+DIM spotsBlob AS STRING = NODE.PACK$(spots)
+Check("PACK keeps all six cells", CellCount(spotsBlob), "6")
+Check("PACK keeps a NUL at the start", CellAt(spotsBlob, 0), "3: 0 97 98")
+Check("PACK keeps a NUL at the end", CellAt(spotsBlob, 1), "3: 97 98 0")
+Check("PACK keeps several NULs", CellAt(spotsBlob, 2), "6: 0 97 0 0 98 0")
+Check("PACK keeps a text that is only NUL", CellAt(spotsBlob, 3), "1: 0")
+Check("PACK leaves a text without NUL unchanged", CellAt(spotsBlob, 4), "5: 112 108 97 105 110")
+Check("PACK leaves the empty last cell unchanged", CellAt(spotsBlob, 5), "0:")
+
+' ---- empty and plain ----
+DIM none1 AS ARRAY = []
+Check("JSON of an empty array", JSON.STRINGIFY$(none1), "[]")
+Check("PACK of an empty array", CellCount(NODE.PACK$(none1)), "0")
+Check("JSON of an array with the empty text", JSON.STRINGIFY$([""]), "[" + q + q + "]")
+Check("PACK of an array with the empty text", FirstCell(NODE.PACK$([""])), "0:")
+Check("JSON of texts without NUL", JSON.STRINGIFY$(["x", "z"]), "[" + xItem + "," + zItem + "]")
+
+' ---- nested literal ----
+DIM nested AS ARRAY = [[s], ["z"]]
+DIM nestedJson AS STRING = "[" + one + ",[" + zItem + "]]"
+Check("JSON of a nested literal in a variable", JSON.STRINGIFY$(nested), nestedJson)
+Check("JSON of a nested literal written in the call", JSON.STRINGIFY$([[s], ["z"]]), nestedJson)
+Check("PACK of a nested literal, first row", NestedCell(NODE.PACK$(nested), 0), full)
+Check("PACK of a nested literal, last row", NestedCell(NODE.PACK$(nested), 1), "1: 122")
+Check("PACK of a nested literal written in the call", NestedCell(NODE.PACK$([[s], ["z"]]), 0), full)
+
+' ---- SPLIT, REVERSE, TAKE ----
+DIM parts AS ARRAY = SPLIT(s + ",x", ",")
+DIM partsJson AS STRING = "[" + item + "," + xItem + "]"
+Check("JSON of a SPLIT result", JSON.STRINGIFY$(parts), partsJson)
+Check("PACK of a SPLIT result", FirstCell(NODE.PACK$(parts)), full)
+Check("JSON of SPLIT written in the call", JSON.STRINGIFY$(SPLIT(s + ",x", ",")), partsJson)
+Check("PACK of SPLIT written in the call", FirstCell(NODE.PACK$(SPLIT(s + ",x", ","))), full)
+Check("JSON of a SPLIT result whose last piece holds the NUL", JSON.STRINGIFY$(SPLIT("x," + s, ",")), "[" + xItem + "," + item + "]")
+
+DIM turned AS ARRAY = REVERSE(lit)
+Check("JSON of a REVERSE result", JSON.STRINGIFY$(turned), one)
+Check("PACK of a REVERSE result", FirstCell(NODE.PACK$(turned)), full)
+Check("JSON of REVERSE written in the call", JSON.STRINGIFY$(REVERSE(lit)), one)
+Check("PACK of REVERSE written in the call", FirstCell(NODE.PACK$(REVERSE(lit))), full)
+
+DIM taken AS ARRAY = TAKE(1, lit)
+Check("JSON of a TAKE result", JSON.STRINGIFY$(taken), one)
+Check("PACK of a TAKE result", FirstCell(NODE.PACK$(taken)), full)
+Check("JSON of TAKE written in the call", JSON.STRINGIFY$(TAKE(1, lit)), one)
+Check("PACK of TAKE written in the call", FirstCell(NODE.PACK$(TAKE(1, lit))), full)
+Check("JSON of TAKE of no elements", JSON.STRINGIFY$(TAKE(0, lit)), "[]")
+
+' ---- FUNC answer and AS ARRAY parameter ----
+DIM answered AS ARRAY = MakeArray()
+Check("JSON of an array returned by a FUNC", JSON.STRINGIFY$(answered), one)
+Check("PACK of an array returned by a FUNC", FirstCell(NODE.PACK$(answered)), full)
+Check("JSON of a FUNC call written in the call", JSON.STRINGIFY$(MakeArray()), one)
+Check("PACK of a FUNC call written in the call", FirstCell(NODE.PACK$(MakeArray())), full)
+Check("JSON of an array passed through AS ARRAY", JsonOfParam(lit), one)
+Check("PACK of an array passed through AS ARRAY", FirstCell(PackOfParam(lit)), full)
+Check("JSON of a literal passed through AS ARRAY", JsonOfParam([s]), one)
+Check("PACK of a literal passed through AS ARRAY", FirstCell(PackOfParam([s])), full)
+
+' ---- array held by a map ----
+DIM m AS MAP
+m{"list"} = lit
+Check("JSON of a map holding a literal array", JSON.STRINGIFY$(m), listJson)
+Check("PACK of a map holding a literal array", ListCell(NODE.PACK$(m)), full)
+Check("JSON of the array read from a map field", JSON.STRINGIFY$(m{"list"}), one)
+Check("PACK of the array read from a map field", FirstCell(NODE.PACK$(m{"list"})), full)
+DIM m2 AS MAP = {"list": [s]}
+Check("JSON of a map literal holding [s]", JSON.STRINGIFY$(m2), listJson)
+Check("PACK of a map literal holding [s]", ListCell(NODE.PACK$(m2)), full)
+Check("JSON of a map literal written in the call", JSON.STRINGIFY$({"list": [s]}), listJson)
+Check("PACK of a map literal written in the call", ListCell(NODE.PACK$({"list": [s]})), full)
+
+' ---- array held in an array cell ----
+Check("JSON of an array taken from an array cell", JSON.STRINGIFY$(nested[0]), one)
+Check("PACK of an array taken from an array cell", FirstCell(NODE.PACK$(nested[0])), full)
+
+' ---- forms that are right today ----
+DIM b[1]
+b[0] = s
+Check("JSON of DIM b[1] with b[0] = s", JSON.STRINGIFY$(b), one)
+Check("PACK of DIM b[1] with b[0] = s", FirstCell(NODE.PACK$(b)), full)
+DIM mixed AS ARRAY = [s, 1]
+Check("JSON of a mixed literal", JSON.STRINGIFY$(mixed), "[" + item + ",1]")
+Check("PACK of a mixed literal", FirstCell(NODE.PACK$(mixed)), full)
+DIM grown AS ARRAY = []
+grown = APPEND(grown, s)
+Check("JSON of an APPEND result", JSON.STRINGIFY$(grown), one)
+Check("PACK of an APPEND result", FirstCell(NODE.PACK$(grown)), full)
+DIM pushed AS ARRAY = []
+PUSH pushed, s
+Check("JSON of an array filled by PUSH", JSON.STRINGIFY$(pushed), one)
+Check("PACK of an array filled by PUSH", FirstCell(NODE.PACK$(pushed)), full)
+Check("JSON of a text directly in a map field", JSON.STRINGIFY$(src), "{" + q + "t" + q + ":" + item + "}")
+DIM srcBack AS MAP = NODE.UNPACK(NODE.PACK$(src))
+DIM srcText AS STRING = srcBack{"t"}
+Check("PACK of a text directly in a map field", Bytes(srcText), full)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

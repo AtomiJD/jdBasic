@@ -70,6 +70,7 @@ extern "C" int64_t jdrt_promote_handle(void* rt, int64_t h);
 extern "C" int32_t jdrt_val_kind(void* rt, int64_t h);
 extern "C" double jdrt_val_to_f64(void* rt, int64_t handle);
 extern "C" int64_t jdrt_val_truth(void* rt, int64_t handle);
+extern "C" int32_t jdrt_val_num_tag(void* rt, int64_t handle);
 extern "C" const char* jdrt_val_to_str(void* rt, int64_t handle);
 extern "C" void jdrt_str_free(char* s);
 extern "C" void* jdrt_handle_to_hof_array(void* rt, int64_t h);
@@ -1979,6 +1980,7 @@ static int8_t jdb_tag_from_flags(int32_t flags) {
     if (flags & 2) return JD_TAG_STR;
     if (flags & 1) return JD_TAG_ARR;
     if (flags & 4) return JD_TAG_BOOL;
+    if (flags & 16) return JD_TAG_DATE;
     return JD_TAG_F64;
 }
 
@@ -1996,7 +1998,7 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
                 r->elem_tags = (int8_t*)malloc(newlen);
                 memcpy(r->elem_tags, arr->elem_tags, arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
-            } else if (arr->flags & 7) {
+            } else if (arr->flags & (7 | 16)) {
                 r->elem_tags = (int8_t*)malloc(newlen);
                 memset(r->elem_tags, jdb_tag_from_flags(arr->flags), (size_t)arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
@@ -2498,7 +2500,7 @@ JdbArray* jdb_array_append_tagged(JdbArray* arr, double val, int32_t tag) {
             int32_t kind = jdrt_val_kind(g_jdrt_handle, u.i);
             if (kind == 2 || kind == 1) {
                 val = jdrt_val_to_f64(g_jdrt_handle, u.i);
-                tag = kind == 2 ? JD_TAG_F64 : JD_TAG_BOOL;
+                tag = kind == 2 ? jdrt_val_num_tag(g_jdrt_handle, u.i) : JD_TAG_BOOL;
             }
         }
         int64_t newlen = arr ? arr->length + 1 : 1;
@@ -2704,10 +2706,12 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         int32_t fa = alen > 0 ? a->flags : 0;
         int32_t fb = blen > 0 ? b->flags : 0;
         r->flags |= (fa | fb) & 7;
+        // The date bit stays only when every cell is a date.
+        r->flags |= (alen == 0 ? fb : blen == 0 ? fa : fa & fb) & 16;
         // When either side carries per-cell tags, or the two sides hold
         // different kinds, every cell of the result gets its own tag.
         bool tagged = ((fa & 8) && a && a->elem_tags) || ((fb & 8) && b && b->elem_tags) ||
-                      (alen > 0 && blen > 0 && (fa & 7) != (fb & 7));
+                      (alen > 0 && blen > 0 && (fa & (7 | 16)) != (fb & (7 | 16)));
         if (tagged) {
             r->elem_tags = (int8_t*)malloc((size_t)(alen + blen > 0 ? alen + blen : 1));
             for (int64_t i = 0; i < alen; i++)
@@ -3058,11 +3062,13 @@ static bool cell_equality_key(JdbArray* a, int64_t i, std::string& key) {
 
 static void jdb_value_text(std::string& out, double val, int32_t tag);
 static std::string cell_text(double v, int k);
+static bool untagged_dates(const JdbArray* a);
 
 // A cell's string form: a text as it is, anything else as PRINT writes it.
 static std::string cell_string_form(JdbArray* a, int64_t i) {
     int kind = cell_kind(a, i);
     if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
+    if (kind == JD_TAG_F64 && untagged_dates(a)) kind = JD_TAG_DATE;
     if (kind == JD_TAG_STR) return cell_text(a->data[i], kind);
     std::string out;
     if (kind == JD_TAG_F64 || kind == JD_TAG_I64) {
@@ -3385,7 +3391,7 @@ static inline double scalar_op(double a, double b, int op) {
             return (double)jdb_num::shift_right(to_i64(a), to_i64(b));
         }
         case 9: { // MOD - integer modulo (matches interp's MOD on doubles)
-            if (frac_divisor(b)) return std::fmod(a, b);
+            if (frac_divisor(b) || (std::isfinite(a) && a != std::trunc(a))) return b != 0 ? std::fmod(a, b) : 0;
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_mod(to_i64(a), bi);
@@ -4050,6 +4056,22 @@ static bool arr_has_zero(const JdbArray* a) {
     return false;
 }
 
+// Frees an answer nobody holds yet, rows included.
+static void arr_discard(JdbArray* a) {
+    if (!a) return;
+    for (int64_t i = 0; i < a->length; i++)
+        if (cell_kind(a, i) == JD_TAG_ARR) arr_discard(decode_inner(a->data[i]));
+    array_free_shallow(a);
+}
+
+// Some cell of a, at any depth, is not a row.
+static bool arr_has_cell(const JdbArray* a) {
+    if (!a) return false;
+    for (int64_t i = 0; i < a->length; i++)
+        if (cell_kind(a, i) != JD_TAG_ARR || arr_has_cell(decode_inner(a->data[i]))) return true;
+    return false;
+}
+
 // op: 0=add,1=sub,2=mul,3=div
 JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
     return jdb_guard([&]() -> JdbArray* {
@@ -4057,12 +4079,21 @@ JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
             jdb_err_set("Division by zero", 12);
             return jdb_array_new(0);
         }
-        return arr_pair(a, b, op, false);
+        JdbArray* r = arr_pair(a, b, op, false);
+        // The answer tells whether any divisor was used: a shape error and
+        // empty operands leave it without a cell.
+        if (op == 3 && arr_has_zero(b)) {
+            if (!arr_has_cell(r)) return r;
+            arr_discard(r);
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
+        return r;
     }, [] { return jdb_array_new(0); });
 }
 JdbArray* jdb_array_scalar_op(JdbArray* a, double s, int32_t op, int32_t scalar_left) {
     return jdb_guard([&]() -> JdbArray* {
-        if ((op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0)) {
+        if ((op == 3 || op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0 && arr_has_cell(a))) {
             jdb_err_set("Division by zero", 12);
             return jdb_array_new(0);
         }
@@ -4930,6 +4961,7 @@ struct RcEntry {
     uint8_t kind;        // JD_TAG_ARR or JD_TAG_NATIVE_MAP
     uint8_t pinned;
     uint8_t owns_cells;  // an array whose string cells nobody else points at
+    uint8_t lend;        // a FUNC's answer: how its receiver may take the texts
     uintptr_t owner;     // the array whose cell holds it and counts for it
     uint64_t owner_gen;
 };
@@ -5101,6 +5133,7 @@ static RcEntry* rc_insert(uintptr_t k) {
             RcEntry* at = tomb ? tomb : &e;
             if (!tomb) g_rc.used++;
             at->key = k;
+            at->lend = 0;
             g_rc.live++;
             return at;
         }
@@ -5798,6 +5831,29 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
         }
     }
     e->owns_cells = 1;
+}
+
+// A RETURN says how the receiver of its array may take the texts in it:
+// 1 they were made for it, 2 they are another array's and are copied, 3 as 1
+// with the rows of a table, 4 as 1 for a whole tree. 0 takes none.
+extern "C" void jdb_rc_lend_texts(int64_t bits, int32_t how) {
+    if (!g_rc.cap || !rc_ready()) return;
+    if (RcEntry* e = rc_find((uintptr_t)bits)) e->lend = (uint8_t)how;
+}
+
+// The call site of a FUNC whose receiver only reads the cells takes them,
+// once, while nothing holds the answer yet.
+extern "C" void jdb_rc_claim_texts(int64_t bits) {
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || !e->lend) return;
+    int how = e->lend;
+    e->lend = 0;
+    if (e->rc != 0 || e->owner || e->pinned || g_rc.extra.count(e->key)) return;
+    if (how == 1) jdb_rc_own_cells(bits);
+    else if (how == 2) jdb_rc_take_cells(bits);
+    else if (how == 3) jdb_rc_own_row_cells(bits);
+    else jdb_rc_own_tree_cells(bits);
 }
 
 extern "C" void jdb_rc_pin(int64_t bits) {
@@ -7037,10 +7093,24 @@ extern "C" {
 }
 // The text of a VM value is a copy the bridge made for the caller.
 static void bridge_text_free(const char* s) { if (s) jdrt_str_free((char*)s); }
-extern "C" void jdb_runtime_set_handle(void* h) { g_jdrt_handle = h; }
+// What the program has buffered, for the bridge to write out before a child
+// process shares its stdout or stderr.
+static void flush_program_output() {
+    fflush(stdout);
+    fflush(stderr);
+}
+extern "C"
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void jdrt_set_output_flush_hook(void (*flush)(void));
+extern "C" void jdb_runtime_set_handle(void* h) {
+    g_jdrt_handle = h;
+    jdrt_set_output_flush_hook(flush_program_output);
+}
 
 // types[i] is 'd' for an f64 bit pun, 'i' for a whole number, 's' for a
-// const char*, or 'h' for a VM handle (an i64 key into the VM's value
+// const char*, 'b' for a BOOLEAN, or 'h' for a VM handle (an i64 key into the VM's value
 // store). A handle is read as a
 // number when the spec asks for one and as text otherwise, which is the
 // only stage that knows both the spec and the value's type: p{"name"} may
@@ -7072,6 +7142,11 @@ static char* jdb_format_tagged_impl(const char* fmt, const char* types,
                     }
                 } else if (tag == 'i') {
                     jdb_format_int_arg(out, spec.c_str(), r64);
+                } else if (tag == 'b') {
+                    jdb_fmt::Spec s;
+                    bool numeric = jdb_fmt::parse_spec(spec.c_str(), s) && jdb_fmt::wants_number(s);
+                    if (numeric) jdb_format_int_arg(out, spec.c_str(), r64 ? 1 : 0);
+                    else jdb_format_one_arg(out, spec.c_str(), 0.0, r64 ? "TRUE" : "FALSE", true);
                 } else {
                     union { double d; int64_t i; } u; u.i = r64;
                     jdb_format_one_arg(out, spec.c_str(), u.d, nullptr, false);
@@ -7265,6 +7340,26 @@ JdbArray* jdb_array_str(JdbArray* arr) {
 // TRUE/FALSE; nested maps and arrays recurse.
 char* jdb_frmv(JdbArray* arr);  // forward decl - definition below
 static void jdb_map_text(JdbMap* m, std::string& out);
+
+// The maps and arrays whose text is being written right now. One that holds
+// itself, directly or further down, is not entered a second time.
+struct TextPath {
+    static std::vector<const void*>& stack() {
+        static thread_local std::vector<const void*> s;
+        return s;
+    }
+    bool entered = false;
+    // False when p is already on the path.
+    bool enter(const void* p) {
+        auto& s = stack();
+        if (std::find(s.begin(), s.end(), p) != s.end()) return false;
+        s.push_back(p);
+        entered = true;
+        return true;
+    }
+    ~TextPath() { if (entered) stack().pop_back(); }
+};
+
 static void jdb_value_text(std::string& out, double val, int32_t tag) {
     union { double d; int64_t i; } u; u.d = val;
     char num[512];
@@ -7320,6 +7415,8 @@ static void jdb_map_text(JdbMap* m, std::string& out) {
     // A TYPE instance travels where a map does.
     if (m && udt_text(m, out)) return;
     if (!m || m->count == 0) { out += "{}"; return; }
+    TextPath path;
+    if (!path.enter(m)) { out += "{...}"; return; }
     out += '{';
     for (int64_t i = 0; i < m->count; i++) {
         if (i > 0) out += ", ";
@@ -7733,28 +7830,13 @@ char* jdb_join_arr(JdbArray* arr, const char* delim) {
         try {
             jdb_text::View d = text_in(delim);
             std::string out;
-            char num[512];
             for (int64_t i = 0; i < arr->length; i++) {
                 if (i > 0 && d.n) out.append(d.p, d.n);
-                int k = cell_kind(arr, i);
-                if (k == JD_TAG_STR) {
+                if (cell_kind(arr, i) == JD_TAG_STR) {
                     jdb_text::View s = text_in(decode_str(arr->data[i]));
                     if (s.n) out.append(s.p, s.n);
-                } else if (k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr))) {
-                    out += arr->data[i] != 0.0 ? "TRUE" : "FALSE";
-                } else if (k == JD_TAG_ARR) {
-                    char* sub = jdb_frmv(decode_inner(arr->data[i]));
-                    jdb_text::View s = text_in(sub);
-                    if (s.n) out.append(s.p, s.n);
-                    free(sub);
-                } else if (k == JD_TAG_VM_HANDLE && g_jdrt_handle) {
-                    union { double d; int64_t i; } u; u.d = arr->data[i];
-                    const char* vt = jdrt_val_to_str(g_jdrt_handle, u.i);
-                    if (vt) out += vt;
-                    bridge_text_free(vt);
                 } else {
-                    cell_num_text(num, (int)sizeof num, arr, i);
-                    out += num;
+                    out += cell_string_form(arr, i);
                 }
             }
             return text_out(out);
@@ -7843,7 +7925,7 @@ char* jdb_txtreader(const char* path) {
 }
 
 // Writes the text with its full byte length; a file that cannot be opened
-// is an error, as in the interpreter.
+// or cannot take all of it is an error, as in the interpreter.
 static void txt_write(const char* path, const char* content, const char* mode) {
     FILE* f = path ? fopen(path, mode) : nullptr;
     if (!f) {
@@ -7851,8 +7933,9 @@ static void txt_write(const char* path, const char* content, const char* mode) {
         return;
     }
     jdb_text::View s = text_in(content);
-    if (s.n) fwrite(s.p, 1, s.n, f);
-    fclose(f);
+    bool stored = !s.n || fwrite(s.p, 1, s.n, f) == s.n;
+    if (fclose(f) != 0) stored = false;
+    if (!stored) txtwriter_failed(path);
 }
 
 void jdb_txtwriter(const char* path, const char* content) {
@@ -7926,8 +8009,9 @@ void jdb_txtwriter_enc(const char* path, const char* content, int64_t append,
         txtwriter_failed(path);
         return;
     }
-    if (!out.empty()) fwrite(out.data(), 1, out.size(), f);
-    fclose(f);
+    bool stored = out.empty() || fwrite(out.data(), 1, out.size(), f) == out.size();
+    if (fclose(f) != 0) stored = false;
+    if (!stored) txtwriter_failed(path);
 }
 
 char* jdb_pwd() {
@@ -8084,9 +8168,9 @@ void jdb_setenv(const char* name, const char* val) {
     if (!name) return;
 #ifdef _WIN32
     _putenv_s(name, val ? val : "");
-    SetEnvironmentVariableA(name, val);
+    SetEnvironmentVariableA(name, (val && *val) ? val : NULL);
 #else
-    if (val) setenv(name, val, 1);
+    if (val && *val) setenv(name, val, 1);
     else unsetenv(name);
 #endif
 }
@@ -8717,6 +8801,8 @@ char* jdb_frmv(JdbArray* arr) {
             if (udt_text(arr, text)) return text_out(text);
         }
         if (!arr || arr->length == 0) return _strdup("[]");
+        TextPath path;
+        if (!path.enter(arr)) return _strdup("[...]");
         bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
         bool is_str = (arr->flags & 2) != 0;
         bool is_nested = (arr->flags & 1) != 0 && !is_str;
@@ -9528,11 +9614,19 @@ static thread_local int32_t g_hof_ret_depth = -1;
 // whose answer is always a fresh text says so after its answer's kind.
 static thread_local bool g_hof_ret_fresh = false;
 
+// An array of dates may say so with one array-wide bit in place of cell tags.
+static bool untagged_dates(const JdbArray* a) { return (a->flags & 16) && !arr_tagged(a); }
+// The kind a cell is handed to a callee as.
+static int32_t arg_kind(const JdbArray* a, int64_t i) {
+    return untagged_dates(a) ? JD_TAG_DATE : cell_kind(a, i);
+}
+
 // Publishes element i of arr for the lambda or FUNC about to be called.
 static void hof_publish(JdbArray* arr, int64_t i) {
     if (arr->flags & (1 | 8)) rc_cell_out(arr, i);
     int32_t t = (arr->flags & 8) && arr->elem_tags ? (int32_t)arr->elem_tags[i]
                                                    : (int32_t)jdb_tag_from_flags(arr->flags);
+    if (t == JD_TAG_F64 && untagged_dates(arr)) t = JD_TAG_DATE;
     union { double d; int64_t i; } u; u.d = arr->data[i];
     g_hof_elem_tag = t;
     g_hof_elem_bits = (t == JD_TAG_BOOL || (t == JD_TAG_I64 && !cell_is_int(arr, i))) ? (int64_t)arr->data[i] : u.i;
@@ -9818,6 +9912,10 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
     }, [] { return jdb_array_new(0); });
 }
 
+// The kind of the answer of the last REDUCE walk on this thread.
+static thread_local int32_t g_reduce_ret_tag = JD_TAG_F64;
+int32_t jdb_reduce_ret_tag(void) { return g_reduce_ret_tag; }
+
 // The accumulator walk of REDUCE over the cells from `first` on. The function
 // is handed the accumulator with its kind (the start value's, then the kind
 // of its own last answer) and the cell with the cell's.
@@ -9852,6 +9950,7 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
     // A caller that takes a text gets one also when the start value or the
     // last answer was a number.
     else if (acc_tag != JD_TAG_STR && text_answer) acc = encode_str(jdb_double_to_str(acc));
+    g_reduce_ret_tag = acc_tag;
     return acc;
 }
 
@@ -9860,6 +9959,7 @@ double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t 
     return jdb_guard([&]() -> double {
         // mode: 1 the walk may let go of the texts it made, 2 the caller takes
         // a text.
+        g_reduce_ret_tag = init_tag;
         if (arr) return reduce_from(fn, arr, init, 0, init_tag, (mode & 1) != 0, (mode & 2) != 0);
         if (init_tag != JD_TAG_STR) return (mode & 2) ? encode_str(jdb_double_to_str(init)) : init;
         union { double d; int64_t i; } u; u.d = init;
@@ -9938,7 +10038,7 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
             for (int64_t j = 0; j < nb && j < b->length; j++) {
                 g_hof_ret_tag = -1;
                 g_hof_ret_fresh = false;
-                set_arg_tags(cell_kind(a, i), cell_kind(b, j));
+                set_arg_tags(arg_kind(a, i), arg_kind(b, j));
                 row->data[j] = call_compiled(op, cell_num(a, i), cell_num(b, j));
                 int32_t t = hof_answer_tag();
                 // A text answer may be one of a's or b's own cells: the row

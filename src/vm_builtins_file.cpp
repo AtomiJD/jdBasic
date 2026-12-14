@@ -2,6 +2,8 @@
 
 #include "vm_internal.h"
 #include <cstring>
+#include <cerrno>
+#include <cmath>
 #include "jdb_path.h"
 #include "jdb_calendar.h"
 #include <ctime>
@@ -57,14 +59,13 @@ static void skip_utf8_bom(std::istream& f) {
 
 // One CSV record as in RFC 4180: a field that starts with a quote runs to
 // the closing quote, may hold the delimiter and line breaks, and writes a
-// quote as "". Answers false at the end of the stream.
+// quote as "". Outside quotes the CR of a CR+LF is not data. Answers false
+// at the end of the stream.
 static bool read_csv_record(std::istream& f, const std::string& delim,
                             std::vector<std::string>& cells) {
     cells.clear();
     std::string line;
     if (!std::getline(f, line)) return false;
-    auto chop_cr = [](std::string& s) { if (!s.empty() && s.back() == '\r') s.pop_back(); };
-    chop_cr(line);
     const std::string sep = delim.empty() ? std::string(",") : delim;
     std::string cell;
     bool in_quotes = false;
@@ -74,7 +75,6 @@ static bool read_csv_record(std::istream& f, const std::string& delim,
         if (i >= line.size()) {
             if (!in_quotes) break;
             if (!std::getline(f, line)) break;
-            chop_cr(line);
             cell += '\n';
             i = 0;
             continue;
@@ -88,6 +88,8 @@ static bool read_csv_record(std::istream& f, const std::string& delim,
                 cell += c;
                 i++;
             }
+        } else if (c == '\r' && i + 1 == line.size()) {
+            i++;
         } else if (at_start && c == '"') {
             in_quotes = true;
             at_start = false;
@@ -147,10 +149,12 @@ void VM::register_file_builtins() {
         std::ofstream f(fname, mode);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
         f.write(out.data(), out.size());
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 
-    register_native("BINREADER$", [](const std::vector<Value>& args) -> Value {
+    register_native("BINREADER$", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         if (path_is_directory(fname))
             throw std::runtime_error("Cannot open file: " + fname + " is a directory");
@@ -169,6 +173,8 @@ void VM::register_file_builtins() {
         std::ofstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
         f.write(data.c_str(), data.size());
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 
@@ -176,7 +182,7 @@ void VM::register_file_builtins() {
     // streams). Encrypted PDFs and image-only pages yield what is decodable.
     // Simple PDFs carry WinAnsi (cp1252) string bytes, so a non-UTF-8 extract
     // is re-decoded as cp1252 to keep umlauts intact.
-    register_native("PDF.TEXT$", [](const std::vector<Value>& args) -> Value {
+    register_native("PDF.TEXT$", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         if (path_is_directory(fname))
             throw std::runtime_error("Cannot open file: " + fname + " is a directory");
@@ -236,10 +242,22 @@ void VM::register_file_builtins() {
         return true;
     };
 
+    // std::stod, except that a subnormal result is returned. Throws on no
+    // number, on overflow and on a value that underflows to zero.
+    auto parse_csv_double = [](const std::string& cell, size_t* used) -> double {
+        char* end = nullptr;
+        errno = 0;
+        double d = std::strtod(cell.c_str(), &end);
+        if (end == cell.c_str()) throw std::invalid_argument(cell);
+        if (errno == ERANGE && (d == 0.0 || std::isinf(d))) throw std::out_of_range(cell);
+        *used = (size_t)(end - cell.c_str());
+        return d;
+    };
+
     // One CSV cell → Value, honoring a per-column target type. Type names
     // follow the AS declaration types: AUTO (infer int → double → string),
     // STRING, INTEGER, DOUBLE, DATE, BOOLEAN.
-    auto csv_cell_value = [parse_csv_date](const std::string& cell, const std::string& want) -> Value {
+    auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& cell, const std::string& want) -> Value {
         if (want == "STRING") return Value::make_string(cell);
         if (want == "INTEGER") {
             // A whole number keeps all 64 bits; other spellings go through double.
@@ -258,7 +276,7 @@ void VM::register_file_builtins() {
         if (want == "DOUBLE") {
             try {
                 size_t np;
-                double d = std::stod(cell, &np);
+                double d = parse_csv_double(cell, &np);
                 if (np == cell.size()) return Value::make_f64(d);
             } catch (...) {}
             return Value::make_f64(0.0);
@@ -278,13 +296,13 @@ void VM::register_file_builtins() {
             size_t np;
             int64_t iv = std::stoll(cell, &np);
             if (np == cell.size()) return Value::make_i64(iv);
-            double dv = std::stod(cell, &np);
+            double dv = parse_csv_double(cell, &np);
             if (np == cell.size()) return Value::make_f64(dv);
         } catch (...) {}
         return Value::make_string(cell);
     };
 
-    register_native("CSVREADER", [csv_cell_value](const std::vector<Value>& args) -> Value {
+    register_native("CSVREADER", 1, -1, [csv_cell_value](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
         bool has_header = (args.size() >= 3) ? args[2].to_bool() : false;
@@ -320,7 +338,7 @@ void VM::register_file_builtins() {
     });
 
     // Header row as a string array (CSVREADER discards it on skip).
-    register_native("CSVHEADER", [](const std::vector<Value>& args) -> Value {
+    register_native("CSVHEADER", 1, -1, [](const std::vector<Value>& args) -> Value {
         std::string fname = args[0].as_string()->data;
         std::string delim = (args.size() >= 2) ? args[1].as_string()->data : ",";
         if (path_is_directory(fname))
@@ -343,8 +361,14 @@ void VM::register_file_builtins() {
         int digits = (args.size() >= 5) ? (int)args[4].to_int() : 0;
         if (digits < 0) digits = 0;
         if (digits > 17) digits = 17;
-        std::ofstream f(fname);
+        // Binary, so the line breaks inside a field reach the file unchanged.
+        std::ofstream f(fname, std::ios::binary);
         if (!f) throw std::runtime_error("Cannot write file: " + fname);
+#if defined(_WIN32)
+        const char* eol = "\r\n";
+#else
+        const char* eol = "\n";
+#endif
         // A text field quoted as RFC 4180 asks when it holds the delimiter,
         // a quote or a line break; a quote inside becomes "".
         auto field = [&delim](const std::string& s) {
@@ -369,7 +393,7 @@ void VM::register_file_builtins() {
                 if (i > 0) f << delim;
                 f << field(hdr->elements[i].to_string());
             }
-            f << "\n";
+            f << eol;
         }
         // Data rows
         for (auto& row : data->elements) {
@@ -386,8 +410,10 @@ void VM::register_file_builtins() {
             } else {
                 f << number(row);
             }
-            f << "\n";
+            f << eol;
         }
+        f.close();
+        if (!f) throw std::runtime_error("Cannot write file: " + fname);
         return Value::make_none();
     });
 
@@ -464,7 +490,11 @@ void VM::register_file_builtins() {
             base_pat = "*";
         } else {
             size_t sl = pattern.find_last_of('/');
-            if (sl != std::string::npos) { dir_part = pattern.substr(0, sl); base_pat = pattern.substr(sl + 1); }
+            if (sl != std::string::npos) {
+                // a leading slash alone names the root directory
+                dir_part = pattern.substr(0, sl == 0 ? 1 : sl);
+                base_pat = pattern.substr(sl + 1);
+            }
             if (base_pat.empty()) base_pat = "*";
         }
         DIR* d = opendir(dir_part.c_str());
@@ -804,11 +834,11 @@ void VM::register_file_builtins() {
         return Value::make_string(jdb_path::join(parts));
     });
 
-    register_native("PATH.BASENAME$", [](const std::vector<Value>& args) -> Value {
+    register_native("PATH.BASENAME$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_path::basename(args[0].as_string()->data));
     });
 
-    register_native("PATH.EXT$", [](const std::vector<Value>& args) -> Value {
+    register_native("PATH.EXT$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(jdb_path::ext(args[0].as_string()->data));
     });
 

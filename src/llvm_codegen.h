@@ -131,6 +131,8 @@ public:
     int m_current_stmt_line = 0;
     // A call was emitted since the last error check, so an error may be set
     bool m_raise_pending = false;
+    // The function in whose code a call's arguments are being generated
+    LLVMValueRef m_call_args_fn = nullptr;
     // Set once the walk ran out of stack, so the error is reported only once.
     bool stack_error_reported = false;
     // Thrown out of an expression walk that ran out of stack; the statement
@@ -151,6 +153,8 @@ public:
     // Set while the left side of an int index is read: an array cell read
     // there asks its own tag whether it stores a VM value (cell_vm).
     bool m_want_cell_kind = false;
+    // The array literal an INDEX reads from, while it is generated.
+    const Expr* m_indexed_literal = nullptr;
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
@@ -511,6 +515,8 @@ private:
         // array it answers was allocated for this read alone (a copy out of
         // a VM object). drop_read_temp releases it after a reading consumer.
         LLVMValueRef fresh_ptr = nullptr;
+        // An array whose texts this expression made for it.
+        bool fresh_texts = false;
         // An array or map this call built for its caller alone (the bridge
         // copies every answer); the caller registers it with the counts.
         bool fresh_container = false;
@@ -534,11 +540,27 @@ private:
         // index into the cell asks the array for the cell's kind.
         LLVMValueRef cell_arr = nullptr;
         LLVMValueRef cell_idx = nullptr;
+        // The joined answer of a call that takes an array or one text.
+        bool cells_answer = false;
     };
     // An argument a builtin's own path already evaluated before it fell
     // through to the general call: the general path takes it from here
     // instead of evaluating it a second time.
     std::unordered_map<const Expr*, TypedValue> call_arg_preset;
+    // The branch of the call being generated that took an array in a text
+    // argument to the VM; codegen_call joins it with the one-value branch.
+    struct CellsArm {
+        LLVMBasicBlockRef end = nullptr;
+        TypedValue answer{};
+    };
+    CellsArm m_cells_arm;
+    TypedValue codegen_call_body(const Expr& expr);
+    TypedValue join_cells_arm(const Expr& expr, TypedValue one, const CellsArm& arm);
+    // i1: a value that carries its kind holds an array.
+    LLVMValueRef holds_array(const TypedValue& v);
+    // The call run in the VM on arguments already evaluated, each with its tag.
+    TypedValue call_vm_tagged(const Expr& expr, const std::string& upper,
+                              const std::vector<TypedValue>& args);
     // The values of the pipes whose call is being generated, innermost last;
     // a ? placeholder reads the last one.
     std::vector<TypedValue> pipe_values;
@@ -619,6 +641,13 @@ private:
     // The same for top-level variables, over the whole program: a SUB body
     // may assign a global long after the main body has read it statically.
     std::unordered_set<std::string> runtime_later_globals;
+    // `$` names declared without AS that a plain assignment feeds from a
+    // channel receive; their slots are runtime-typed from the declaration on.
+    std::unordered_set<std::string> received_text_globals;
+    std::unordered_set<std::string> received_text_locals;
+    std::unordered_map<std::string, std::unordered_set<std::string>> received_text_locals_by_fn;
+    void scan_received_texts(const std::vector<StmtPtr>& program);
+    bool takes_receive(const std::string& var_name) const;
     std::unordered_map<std::string, LLVMValueRef> owned_local_shadow;
     void scan_owned_str_locals(const std::vector<StmtPtr>& program);
     bool owns_local_string(const std::string& var_name) const;
@@ -742,6 +771,8 @@ private:
     // an array the bridge built for one of them takes its strings with it
     // when it is freed.
     std::unordered_set<std::string> cell_owner_vars;
+    // Locals a FUNC returns whose texts its call site may take, by kind.
+    std::unordered_map<std::string, int> lent_locals;
     const Expr* cell_owner_rhs = nullptr;
     // Whether the call being compiled answers into a place that escapes the
     // counts, as the statement around it sees it (inside the call the
@@ -792,6 +823,10 @@ private:
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
     void scan_cell_owners(const std::vector<StmtPtr>& program);
     bool hands_on_cells(const Expr& e);
+    int lend_kind(const Expr& e);
+    void if_array(const TypedValue& tv, const std::function<void(LLVMValueRef)>& call);
+    void rc_lend_texts(const TypedValue& tv, int how);
+    void rc_claim_texts(const TypedValue& tv);
     bool reverse_of_cells(const Expr& e);
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
@@ -1141,6 +1176,8 @@ private:
     // The key a value names in a map: a number, a truth value or a date
     // names its text, a runtime-tagged value decides by its tag. made is an
     // i32: 0 the key is kept, 1 a native text to drop, 2 a bridge text.
+    // Whether a tagged key is a text, native or held by a VM value.
+    LLVMValueRef key_is_text(const TypedValue& k);
     LLVMValueRef map_key_text(const TypedValue& k, LLVMValueRef& made);
     void drop_map_key_text(LLVMValueRef key, LLVMValueRef made);
     // Releases an array cell read as a map key once the write is done.

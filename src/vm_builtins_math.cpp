@@ -140,13 +140,13 @@ void VM::register_math_builtins() {
 
     // ── 1. Additional Math ─────────────────────────────────────
 
-    register_native("ASIN", [](const std::vector<Value>& args) -> Value {
+    register_native("ASIN", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::asin(args[0].to_double()));
     });
-    register_native("ACOS", [](const std::vector<Value>& args) -> Value {
+    register_native("ACOS", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::acos(args[0].to_double()));
     });
-    register_native("ATAN", [](const std::vector<Value>& args) -> Value {
+    register_native("ATAN", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::atan(args[0].to_double()));
     });
     register_native("ATAN2", 2, 2, [](const std::vector<Value>& args) -> Value {
@@ -165,16 +165,16 @@ void VM::register_math_builtins() {
             return Value::make_string(a.to_string() + b.to_string());
         return arithmetic(a, b, OpCode::POW);
     });
-    register_native("SINH", [](const std::vector<Value>& args) -> Value {
+    register_native("SINH", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::sinh(args[0].to_double()));
     });
-    register_native("COSH", [](const std::vector<Value>& args) -> Value {
+    register_native("COSH", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::cosh(args[0].to_double()));
     });
-    register_native("TANH", [](const std::vector<Value>& args) -> Value {
+    register_native("TANH", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::tanh(args[0].to_double()));
     });
-    register_native("SGN", [](const std::vector<Value>& args) -> Value {
+    register_native("SGN", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(jdb_num::sign(args[0].to_double()));
     });
     // Math constants, readable as MATH.PI or MATH.PI().
@@ -192,7 +192,7 @@ void VM::register_math_builtins() {
         else if (args.size() >= 2) { lo = args[0].to_double(); hi = args[1].to_double(); }
         return Value::make_f64(lo + (double)rand() / ((double)RAND_MAX + 1.0) * (hi - lo));
     });
-    register_native("RANDOMSEED", [](const std::vector<Value>& args) -> Value {
+    register_native("RANDOMSEED", 1, -1, [](const std::vector<Value>& args) -> Value {
         srand((unsigned)args[0].to_int()); return Value::make_none();
     });
 

@@ -1,0 +1,319 @@
+' NODE.PACK$ of a map that refers back to itself raises the catchable "nested
+' deeper than 64 levels" error and the program goes on. 64 levels still pack, a
+' map that only occurs twice is no cycle, and JSON.STRINGIFY$ gets no 64 level
+' limit.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " -- got "; got; " expected "; expected
+    ENDIF
+ENDSUB
+
+FUNC Q(s AS STRING) AS STRING
+    RETURN CHR$(34) + s + CHR$(34)
+ENDFUNC
+
+FUNC SelfMap() AS MAP
+    DIM m AS MAP
+    m{"id"} = 3
+    m{"me"} = m
+    RETURN m
+ENDFUNC
+
+FUNC PackParam(m AS MAP) AS STRING
+    RETURN NODE.PACK$(m)
+ENDFUNC
+
+FUNC PackArrayParam(items AS ARRAY) AS STRING
+    RETURN NODE.PACK$(items)
+ENDFUNC
+
+SUB PackInSub(m AS MAP)
+    DIM blob AS STRING = NODE.PACK$(m)
+ENDSUB
+
+FUNC BuildAndPackInside() AS STRING
+    DIM top AS MAP
+    DIM sub1 AS MAP
+    top{"kid"} = sub1
+    sub1{"parent"} = top
+    RETURN NODE.PACK$(top)
+ENDFUNC
+
+FUNC CatchInsideFunc() AS STRING
+    DIM m AS MAP
+    m{"me"} = m
+    TRY
+        DIM blob AS STRING = NODE.PACK$(m)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "no error"
+ENDFUNC
+
+' ---- one cyclic case, run in a child process so that a crash or a hang ----
+' ---- shows up as one failed check instead of ending the whole test     ----
+SUB CyclicCase(which AS STRING)
+    DIM me AS MAP
+    me{"id"} = 7
+    me{"me"} = me
+    DIM top AS MAP
+    DIM kid AS MAP
+    top{"id"} = 1
+    kid{"id"} = 2
+    top{"kid"} = kid
+    kid{"parent"} = top
+    DIM viaCell AS MAP
+    viaCell{"cells"} = [viaCell]
+    DIM lastCell AS MAP
+    DIM plain AS MAP
+    plain{"n"} = 1
+    lastCell{"cells"} = [plain, lastCell]
+    DIM twice AS MAP
+    twice{"a"} = twice
+    twice{"b"} = twice
+    DIM dad AS MAP
+    DIM son AS MAP
+    dad{"first"} = son
+    dad{"second"} = son
+    son{"first"} = dad
+    son{"second"} = dad
+    DIM twoCells AS MAP
+    twoCells{"cells"} = [twoCells, twoCells]
+    DIM below AS MAP
+    below{"down"} = SelfMap()
+    DIM cells AS ARRAY = [me]
+    DIM later AS ARRAY = [plain, me]
+    DIM holder AS MAP
+    holder{"m"} = me
+
+    DIM blob AS STRING = ""
+    DIM msg AS STRING = "no error"
+    TRY
+        IF which = "var" THEN
+            blob = NODE.PACK$(me)
+        ELSEIF which = "expr" THEN
+            DIM size AS INTEGER = LEN("x" + NODE.PACK$(me))
+        ELSEIF which = "param" THEN
+            blob = PackParam(me)
+        ELSEIF which = "sub" THEN
+            PackInSub(me)
+        ELSEIF which = "answer" THEN
+            blob = NODE.PACK$(SelfMap())
+        ELSEIF which = "cell" THEN
+            blob = NODE.PACK$(cells[0])
+        ELSEIF which = "field" THEN
+            blob = NODE.PACK$(holder{"m"})
+        ELSEIF which = "maplit" THEN
+            blob = NODE.PACK$({"k": me})
+        ELSEIF which = "below" THEN
+            blob = NODE.PACK$(below)
+        ELSEIF which = "parent" THEN
+            blob = NODE.PACK$(top)
+        ELSEIF which = "child" THEN
+            blob = NODE.PACK$(kid)
+        ELSEIF which = "built" THEN
+            blob = BuildAndPackInside()
+        ELSEIF which = "viacell" THEN
+            blob = NODE.PACK$(viaCell)
+        ELSEIF which = "lastcell" THEN
+            blob = NODE.PACK$(lastCell)
+        ELSEIF which = "twokeys" THEN
+            blob = NODE.PACK$(twice)
+        ELSEIF which = "twokeysparam" THEN
+            blob = PackParam(twice)
+        ELSEIF which = "twoboth" THEN
+            blob = NODE.PACK$(dad)
+        ELSEIF which = "twocells" THEN
+            blob = NODE.PACK$(twoCells)
+        ELSEIF which = "arrayvar" THEN
+            blob = NODE.PACK$(cells)
+        ELSEIF which = "arraylast" THEN
+            blob = NODE.PACK$(later)
+        ELSEIF which = "arraylit" THEN
+            blob = NODE.PACK$([me])
+        ELSEIF which = "arrayparam" THEN
+            blob = PackArrayParam(cells)
+        ELSEIF which = "arraytwokeys" THEN
+            blob = NODE.PACK$([twice])
+        ELSEIF which = "infunc" THEN
+            msg = CatchInsideFunc()
+        ENDIF
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+
+    IF INSTR(msg, "nested deeper than 64 levels") < 0 THEN
+        PRINT "child "; which; ": "; msg
+        END 11
+    ENDIF
+
+    ' a failed pack must leave NODE.PACK$ usable, and fail the same way again
+    DIM back AS MAP = NODE.UNPACK(NODE.PACK$(plain))
+    IF JSON.STRINGIFY$(back) <> "{" + Q("n") + ":1}" THEN END 12
+    DIM again AS STRING = "no error"
+    TRY
+        blob = NODE.PACK$(me)
+    CATCH
+        again = ERRMSG$
+    ENDTRY
+    IF INSTR(again, "nested deeper than 64 levels") < 0 THEN END 13
+    END 10
+ENDSUB
+
+DIM cmdArgs AS ARRAY = OS.ARGS()
+IF LEN(cmdArgs) > 1 THEN
+    CyclicCase(cmdArgs[1])
+    END 0
+ENDIF
+
+' exit code 10: raised the depth error, was caught, and the program went on
+SUB CheckCycle(label AS STRING, which AS STRING)
+    DIM argList AS ARRAY = [which]
+    IF OS.FEATURE("INTERPRETER") THEN
+        DIM own AS ARRAY = OS.ARGS()
+        argList = [own[0], which]
+    ENDIF
+    DIM pid AS INTEGER = OS.SPAWN(OS.SELF$(), argList)
+    DIM code AS VARIANT = OS.WAIT(pid, 20000)
+    DIM outcome AS STRING = ""
+    IF TYPEOF(code) = "NONE" THEN
+        DIM killed AS BOOLEAN = OS.KILL(pid)
+        outcome = "still running after 20 s"
+    ELSE
+        outcome = "exit " + STR$(code)
+    ENDIF
+    Check(label + " raises the catchable depth error and the program goes on", outcome, "exit 10")
+ENDSUB
+
+' ---- shared but not cyclic ----
+DIM shared AS MAP
+shared{"n"} = 1
+DIM sharedText AS STRING = "{" + Q("n") + ":1}"
+DIM pair AS MAP
+pair{"x"} = shared
+pair{"y"} = shared
+DIM pairText AS STRING = "{" + Q("x") + ":" + sharedText + "," + Q("y") + ":" + sharedText + "}"
+DIM pairBack AS MAP = NODE.UNPACK(NODE.PACK$(pair))
+Check("the same child under two keys is no cycle and packs", JSON.STRINGIFY$(pairBack), pairText)
+DIM paramBack AS MAP = NODE.UNPACK(PackParam(pair))
+Check("the same child under two keys packs through a FUNC parameter", JSON.STRINGIFY$(paramBack), pairText)
+DIM listBack AS ARRAY = NODE.UNPACK(NODE.PACK$([shared, shared]))
+Check("the same map in two array cells is no cycle and packs", JSON.STRINGIFY$(listBack), "[" + sharedText + "," + sharedText + "]")
+DIM branches AS MAP
+branches{"left"} = pair
+branches{"right"} = pair
+DIM branchBack AS MAP = NODE.UNPACK(NODE.PACK$(branches))
+Check("a shared subtree on two branches is no cycle and packs", JSON.STRINGIFY$(branchBack), "{" + Q("left") + ":" + pairText + "," + Q("right") + ":" + pairText + "}")
+
+DIM hollow AS MAP
+DIM hollowBack AS MAP = NODE.UNPACK(NODE.PACK$(hollow))
+Check("an empty map packs and unpacks", JSON.STRINGIFY$(hollowBack), "{}")
+DIM hollowPair AS MAP
+hollowPair{"x"} = hollow
+hollowPair{"y"} = hollow
+DIM hollowPairBack AS MAP = NODE.UNPACK(NODE.PACK$(hollowPair))
+Check("an empty map under two keys is no cycle and packs", JSON.STRINGIFY$(hollowPairBack), "{" + Q("x") + ":{}," + Q("y") + ":{}}")
+
+' ---- 64 levels pack, 65 and more raise ----
+' count nested maps, the innermost one included
+FUNC Chain(levels AS INTEGER) AS MAP
+    DIM inner AS MAP
+    inner{"end"} = 0
+    DIM i AS INTEGER
+    FOR i = 2 TO levels
+        DIM outer AS MAP = MAP.FROM("{}")
+        outer{"next"} = inner
+        inner = outer
+    NEXT i
+    RETURN inner
+ENDFUNC
+
+FUNC ChainText(levels AS INTEGER) AS STRING
+    DIM built AS STRING = "{" + Q("end") + ":0}"
+    DIM i AS INTEGER
+    FOR i = 2 TO levels
+        built = "{" + Q("next") + ":" + built + "}"
+    NEXT i
+    RETURN built
+ENDFUNC
+
+FUNC DepthError(m AS MAP) AS STRING
+    TRY
+        DIM blob AS STRING = NODE.PACK$(m)
+    CATCH
+        IF INSTR(ERRMSG$, "nested deeper than 64 levels") >= 0 THEN RETURN "depth error"
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "no error"
+ENDFUNC
+
+DIM deep64 AS MAP = Chain(64)
+DIM back64 AS MAP = NODE.UNPACK(NODE.PACK$(deep64))
+Check("64 nested maps still pack and unpack", JSON.STRINGIFY$(back64), ChainText(64))
+DIM answerBack AS MAP = NODE.UNPACK(NODE.PACK$(Chain(64)))
+Check("64 nested maps answered by a FUNC pack and unpack", JSON.STRINGIFY$(answerBack), ChainText(64))
+Check("65 nested maps raise", DepthError(Chain(65)), "depth error")
+Check("70 nested maps raise", DepthError(Chain(70)), "depth error")
+Check("200 nested maps raise", DepthError(Chain(200)), "depth error")
+
+DIM deep65 AS MAP = Chain(65)
+DIM direct AS STRING = "no error"
+TRY
+    DIM blob65 AS STRING = NODE.PACK$(deep65)
+CATCH
+    direct = ERRMSG$
+ENDTRY
+Check("65 nested maps in a variable raise an error TRY catches", IIF(INSTR(direct, "nested deeper than 64 levels") >= 0, "depth error", direct), "depth error")
+
+DIM twoWays AS MAP
+twoWays{"x"} = Chain(63)
+twoWays{"y"} = twoWays{"x"}
+DIM twoWaysBack AS MAP = NODE.UNPACK(NODE.PACK$(twoWays))
+Check("a shared child that reaches level 64 under two keys packs", JSON.STRINGIFY$(twoWaysBack), "{" + Q("x") + ":" + ChainText(63) + "," + Q("y") + ":" + ChainText(63) + "}")
+
+' ---- JSON.STRINGIFY$ keeps working past 64 levels ----
+DIM deep100 AS MAP = Chain(100)
+Check("JSON.STRINGIFY$ of a 100 deep chain still works", JSON.STRINGIFY$(deep100), ChainText(100))
+Check("JSON.STRINGIFY$ of a 100 deep chain answered by a FUNC", JSON.STRINGIFY$(Chain(100)), ChainText(100))
+Check("JSON.STRINGIFY$ of an array holding a 100 deep chain", JSON.STRINGIFY$([deep100]), "[" + ChainText(100) + "]")
+DIM wrapper AS MAP
+wrapper{"c"} = deep100
+Check("JSON.STRINGIFY$ of a 100 deep chain in a map field", JSON.STRINGIFY$(wrapper{"c"}), ChainText(100))
+
+' ---- maps that refer back to themselves ----
+CheckCycle("NODE.PACK$ of m{me} = m in a variable", "var")
+CheckCycle("NODE.PACK$ of a cyclic map inside an expression", "expr")
+CheckCycle("NODE.PACK$ of a cyclic map arriving as a FUNC parameter", "param")
+CheckCycle("NODE.PACK$ of a cyclic map arriving as a SUB parameter", "sub")
+CheckCycle("NODE.PACK$ of a cyclic map answered by a FUNC", "answer")
+CheckCycle("NODE.PACK$ of a cyclic map in an array cell", "cell")
+CheckCycle("NODE.PACK$ of a cyclic map in a map field", "field")
+CheckCycle("NODE.PACK$ of a map literal holding a cyclic map", "maplit")
+CheckCycle("NODE.PACK$ of a map whose child refers to itself", "below")
+CheckCycle("NODE.PACK$ of parent -> child -> parent from the parent", "parent")
+CheckCycle("NODE.PACK$ of parent -> child -> parent from the child", "child")
+CheckCycle("NODE.PACK$ of a cycle built inside a FUNC", "built")
+CheckCycle("NODE.PACK$ of map -> array cell -> same map", "viacell")
+CheckCycle("NODE.PACK$ of map -> last array cell -> same map", "lastcell")
+CheckCycle("NODE.PACK$ of a map with two keys back to itself", "twokeys")
+CheckCycle("NODE.PACK$ of two back keys arriving as a FUNC parameter", "twokeysparam")
+CheckCycle("NODE.PACK$ of parent and child linked by two keys each", "twoboth")
+CheckCycle("NODE.PACK$ of map -> two array cells -> same map", "twocells")
+CheckCycle("NODE.PACK$ of an array holding a cyclic map", "arrayvar")
+CheckCycle("NODE.PACK$ of an array whose last cell is a cyclic map", "arraylast")
+CheckCycle("NODE.PACK$ of an array literal holding a cyclic map", "arraylit")
+CheckCycle("NODE.PACK$ of an array parameter holding a cyclic map", "arrayparam")
+CheckCycle("NODE.PACK$ of an array holding a map with two back keys", "arraytwokeys")
+CheckCycle("NODE.PACK$ of a cyclic map with TRY inside a FUNC", "infunc")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

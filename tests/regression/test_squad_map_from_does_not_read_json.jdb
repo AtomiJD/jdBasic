@@ -1,0 +1,345 @@
+' MAP.FROM answers the same map JSON.PARSE answers for every text that is a
+' valid JSON object, in both backends, whatever form the text arrives in.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Joined(items AS ARRAY) AS STRING
+    DIM buffer AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(items) - 1
+        buffer = buffer + STR$(items[i]) + ";"
+    NEXT
+    RETURN buffer
+ENDFUNC
+
+FUNC Near(got AS DOUBLE, want AS DOUBLE) AS BOOLEAN
+    RETURN ABS(got - want) <= ABS(want) * 0.000000001
+ENDFUNC
+
+SUB CheckSame(source$ AS STRING, label$ AS STRING)
+    TRY
+        DIM mine AS MAP = MAP.FROM(source$)
+        DIM theirs AS MAP = JSON.PARSE(source$)
+        Check(JSON.STRINGIFY$(mine) = JSON.STRINGIFY$(theirs), label$ + ": same map as JSON.PARSE")
+        Check(Joined(MAP.KEYS(mine)) = Joined(MAP.KEYS(theirs)), label$ + ": same keys in the same order as JSON.PARSE")
+    CATCH
+        Check(FALSE, label$ + ": MAP.FROM reads the valid JSON object, but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ================= nested objects =================
+
+SUB TestNested()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""user"": {""name"": ""ann"", ""age"": 30}, ""z"": 1}")
+        Check(MAP.SIZE(m) = 2, "nested object: the outer map has two keys")
+        Check(Joined(MAP.KEYS(m)) = "user;z;", "nested object: the keys after the nested value keep their place")
+        Check(m{"user"}{"name"} = "ann", "nested object: m{""user""}{""name""} is ann")
+        Check(m{"user"}{"age"} + 1 = 31, "nested object: the nested number is a number")
+        Check(m{"z"} = 1, "nested object: the key after the nested value has its value")
+        m{"user"}{"age"} = 31
+        m{"new"} = "w"
+        Check(m{"user"}{"age"} = 31, "the answer is an ordinary map: a write into the nested map works")
+        Check(Joined(MAP.KEYS(m)) = "user;z;new;", "the answer is an ordinary map: a new key follows")
+        MAP.MERGE m, {"z": 2, "q": 3}
+        Check(m{"z"} = 2 ANDALSO m{"q"} = 3 ANDALSO MAP.SIZE(m) = 4, "the answer is an ordinary map: MAP.MERGE into it works")
+        DIM target AS MAP = {"a": 0}
+        MAP.MERGE(target, MAP.FROM("{""sub"": {""k"": 5}}"))
+        Check(target{"sub"}{"k"} = 5, "the answer is an ordinary map: it merges into another map with its nested map")
+    CATCH
+        Check(FALSE, "nested object: reading and using it raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestNested()
+CheckSame("{""user"": {""name"": ""ann"", ""age"": 30}, ""z"": 1}", "nested object")
+CheckSame("{""a"": {}, ""b"": 2}", "nested empty object")
+CheckSame("{""a"": {""b"": {""c"": {""d"": 4}, ""e"": 5}}, ""f"": 6}", "objects nested several levels")
+CheckSame("{""last"": 1, ""o"": {""x"": ""} , {""}}", "braces and commas inside a nested string, object last")
+
+SUB TestDeep()
+    TRY
+        DIM levels AS INTEGER = 40
+        DIM source$ AS STRING = REPEAT$("{""n"": ", levels) + "7" + REPEAT$("}", levels)
+        DIM walk AS MAP = MAP.FROM(source$)
+        DIM i AS INTEGER
+        FOR i = 2 TO levels
+            DIM child AS MAP = walk{"n"}
+            walk = child
+        NEXT
+        Check(walk{"n"} = 7, "objects nested 40 deep: the innermost value is there")
+    CATCH
+        Check(FALSE, "objects nested 40 deep: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestDeep()
+
+' ================= arrays =================
+
+SUB TestArrays()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""none"": [], ""one"": [5], ""mix"": [1, ""two"", true, null, [3, 4], {""k"": 9}], ""objs"": [{""id"": 1}, {""id"": 2}], ""z"": 8}")
+        Check(Joined(MAP.KEYS(m)) = "none;one;mix;objs;z;", "arrays: the keys after an array keep their place")
+        DIM vacant AS ARRAY = m{"none"}
+        Check(LEN(vacant) = 0, "arrays: an empty array has no cells")
+        DIM one AS ARRAY = m{"one"}
+        Check(LEN(one) = 1 ANDALSO one[0] = 5, "arrays: an array of one element")
+        DIM mix AS ARRAY = m{"mix"}
+        Check(LEN(mix) = 6, "arrays: an array of any JSON values has all six")
+        Check(mix[0] = 1 ANDALSO mix[1] = "two", "arrays: number and string cells")
+        Check(STR$(mix[2]) = "TRUE", "arrays: a true cell")
+        DIM inner AS ARRAY = mix[4]
+        Check(LEN(inner) = 2 ANDALSO inner[1] = 4, "arrays: an array in an array")
+        DIM last AS MAP = mix[5]
+        Check(last{"k"} = 9, "arrays: an object as the last cell")
+        DIM objs AS ARRAY = m{"objs"}
+        Check(LEN(objs) = 2, "arrays of objects: both objects")
+        DIM second AS MAP = objs[1]
+        Check(second{"id"} = 2, "arrays of objects: the last object has its value")
+        Check(m{"z"} = 8, "arrays: the last key has its value")
+    CATCH
+        Check(FALSE, "arrays: reading them raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestArrays()
+CheckSame("{""a"": []}", "empty array")
+CheckSame("{""a"": [5], ""b"": 1}", "array of one element")
+CheckSame("{""a"": [1, ""two"", true, false, null, [], [[2]], {}, {""k"": [9]}], ""z"": 8}", "array of any JSON values")
+CheckSame("{""a"": [{""id"": 1}, {""id"": 2}]}", "array of objects")
+CheckSame("{""a"": [""]"", "",""], ""b"": 2}", "brackets and commas inside strings of an array")
+
+' ================= numbers =================
+
+SUB TestNumbers()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""w"": 42, ""zero"": 0, ""neg"": -17, ""frac"": 3.25, ""nfrac"": -0.5}")
+        Check(m{"w"} = 42 ANDALSO m{"zero"} = 0, "numbers: whole and zero")
+        Check(m{"neg"} = -17, "numbers: negative")
+        Check(m{"frac"} = 3.25 ANDALSO m{"nfrac"} = -0.5, "numbers: with a fraction")
+    CATCH
+        Check(FALSE, "numbers: plain numbers raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestNumbers()
+
+SUB TestExponents()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""a"": 1E3, ""b"": -2.5e-7, ""c"": 1e+3, ""d"": 2e0, ""z"": 5}")
+        Check(m{"a"} = 1000, "numbers: 1E3 is 1000")
+        Check(Near(m{"b"}, -0.00000025), "numbers: -2.5e-7 has its value")
+        Check(m{"c"} = 1000, "numbers: 1e+3 is 1000")
+        Check(m{"d"} = 2, "numbers: 2e0 is 2")
+        Check(m{"z"} = 5, "numbers: the key after the exponents keeps its value")
+    CATCH
+        Check(FALSE, "numbers with an exponent: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestExponents()
+CheckSame("{""a"": 1E3}", "exponent 1E3")
+CheckSame("{""a"": -2.5e-7}", "exponent -2.5e-7")
+CheckSame("{""a"": 1e+3}", "exponent 1e+3")
+
+SUB TestLongNumber()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""big"": 12345678901234567890, ""z"": 1}")
+        Check(Near(m{"big"}, 12345678901234567890.0), "numbers: a 20-digit whole number has its value")
+        Check(m{"z"} = 1, "numbers: the key after a 20-digit number keeps its value")
+    CATCH
+        Check(FALSE, "a 20-digit number: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestLongNumber()
+CheckSame("{""big"": 12345678901234567890}", "20-digit number")
+
+' ================= strings and escapes (jdBasic keeps a backslash as it is) =================
+
+SUB CheckEscape(source$ AS STRING, want$ AS STRING, label$ AS STRING)
+    TRY
+        DIM m AS MAP = MAP.FROM(source$)
+        Check(m{"v"} = want$, label$)
+    CATCH
+        Check(FALSE, label$ + ": raised " + ERRMSG$)
+    ENDTRY
+    CheckSame(source$, label$)
+ENDSUB
+
+CheckEscape("{""v"": ""a\nb""}", "a" + CHR$(10) + "b", "escape \n is a line feed")
+CheckEscape("{""v"": ""a\tb""}", "a" + CHR$(9) + "b", "escape \t is a tab")
+CheckEscape("{""v"": ""a\rb""}", "a" + CHR$(13) + "b", "escape \r is a carriage return")
+CheckEscape("{""v"": ""a\bb""}", "a" + CHR$(8) + "b", "escape \b is a backspace")
+CheckEscape("{""v"": ""a\fb""}", "a" + CHR$(12) + "b", "escape \f is a form feed")
+CheckEscape("{""v"": ""a\/b""}", "a/b", "escape \/ is a slash")
+CheckEscape("{""v"": ""a\\b""}", "a\b", "escape \\ is one backslash")
+CheckEscape("{""v"": ""a\\nb""}", "a\nb", "\\n is a backslash and the letter n")
+CheckEscape("{""v"": ""a\""b""}", "a" + CHR$(34) + "b", "escape \"" is a quote")
+CheckEscape("{""v"": ""end\\""}", "end\", "an escaped backslash as the last character")
+CheckEscape("{""v"": ""A""}", "A", "A is A")
+CheckEscape("{""v"": ""é""}", CHR$(195) + CHR$(169), "é is e acute in UTF-8")
+CheckEscape("{""v"": ""€""}", CHR$(8364), "€ is the euro sign")
+CheckEscape("{""v"": ""x😀y""}", "x" + CHR$(128512) + "y", "a surrogate pair is one character")
+CheckEscape("{""v"": """"}", "", "an empty string value")
+CheckEscape("{""v"": ""\n""}", CHR$(10), "a string that is only one escape")
+
+SUB TestEscapedKeys()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""a\nb"": 1, ""é"": 2, ""q\""k"": 3, ""s\\t\/"": 4, ""😀"": 5}")
+        Check(MAP.SIZE(m) = 5, "escapes in keys: five keys")
+        Check(MAP.EXISTS(m, "a" + CHR$(10) + "b"), "escapes in keys: \n in a key is a line feed")
+        Check(MAP.EXISTS(m, CHR$(195) + CHR$(169)), "escapes in keys: é in a key")
+        Check(MAP.EXISTS(m, "q" + CHR$(34) + "k"), "escapes in keys: an escaped quote in a key")
+        Check(MAP.EXISTS(m, "s\t/"), "escapes in keys: backslash and slash in a key")
+        Check(MAP.EXISTS(m, CHR$(128512)), "escapes in keys: a surrogate pair in a key")
+    CATCH
+        Check(FALSE, "escapes in keys: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestEscapedKeys()
+CheckSame("{""a\nb"": 1, ""\t\r\b\f"": 2}", "control escapes in keys")
+
+' ================= true, false, null =================
+
+SUB TestWords()
+    TRY
+        DIM m AS MAP = MAP.FROM("{""t"": true, ""f"": false, ""n"": null, ""z"": 1}")
+        DIM p AS MAP = JSON.PARSE("{""t"": true, ""f"": false, ""n"": null, ""z"": 1}")
+        Check(STR$(m{"t"}) = "TRUE", "true is TRUE")
+        Check(STR$(m{"f"}) = "FALSE", "false is FALSE")
+        Check(MAP.EXISTS(m, "n"), "a null value keeps its key")
+        Check(TYPEOF(m{"n"}) = TYPEOF(p{"n"}), "null is what JSON.PARSE answers for it")
+        Check(m{"z"} = 1, "the key after null has its value")
+    CATCH
+        Check(FALSE, "true, false, null: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestWords()
+CheckSame("{""t"": true, ""f"": false, ""n"": null}", "true, false, null")
+
+' ================= empty object, white space, BOM =================
+
+SUB TestEmpty()
+    TRY
+        DIM m AS MAP = MAP.FROM("{}")
+        Check(MAP.SIZE(m) = 0, "{} is an empty map")
+        m{"a"} = 1
+        Check(MAP.SIZE(m) = 1 ANDALSO m{"a"} = 1, "the map of {} takes a write")
+        Check(NOT MAP.EXISTS(m, "b"), "an absent key does not exist")
+    CATCH
+        Check(FALSE, "empty object: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestEmpty()
+CheckSame("{}", "empty object")
+CheckSame("  {   }  ", "empty object with white space")
+
+DIM ws$ AS STRING = " " + CHR$(9) + CHR$(13) + CHR$(10) + " "
+DIM spaced$ AS STRING = ws$ + "{" + ws$ + """a""" + ws$ + ":" + ws$ + "[" + ws$ + "1" + ws$ + "," + ws$ + "{" + ws$ + "}" + ws$ + "]" + ws$ + "," + ws$ + """b""" + ws$ + ":" + ws$ + "true" + ws$ + "}" + ws$
+CheckSame(spaced$, "white space anywhere between tokens")
+
+DIM bom$ AS STRING = CHR$(239) + CHR$(187) + CHR$(191)
+
+SUB TestBom(source$ AS STRING)
+    TRY
+        DIM m AS MAP = MAP.FROM(source$)
+        Check(MAP.SIZE(m) = 1 ANDALSO m{"a"} = 1, "a leading UTF-8 BOM is skipped")
+    CATCH
+        Check(FALSE, "a leading UTF-8 BOM: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestBom(bom$ + "{""a"": 1}")
+CheckSame(bom$ + "{""a"": {""b"": [1e2]}}", "leading BOM before a nested object")
+
+' ================= the forms the text arrives in =================
+
+FUNC MakeText() AS STRING
+    RETURN "{""o"": {""k"": ""x\ny""}, ""e"": 1E3}"
+ENDFUNC
+
+SUB CheckForm(m AS MAP, what$ AS STRING)
+    TRY
+        Check(Joined(MAP.KEYS(m)) = "o;e;", what$ + ": keys o and e")
+        Check(m{"o"}{"k"} = "x" + CHR$(10) + "y", what$ + ": the nested string with its line feed")
+        Check(m{"e"} = 1000, what$ + ": the exponent number")
+    CATCH
+        Check(FALSE, what$ + ": reading the answer raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+TRY
+    CheckForm(MAP.FROM("{""o"": {""k"": ""x\ny""}, ""e"": 1E3}"), "text as a literal")
+CATCH
+    Check(FALSE, "text as a literal: raised " + ERRMSG$)
+ENDTRY
+
+DIM textVar$ AS STRING = "{""o"": {""k"": ""x\ny""}, ""e"": 1E3}"
+TRY
+    DIM fromVar AS MAP = MAP.FROM(textVar$)
+    CheckForm(fromVar, "text as a variable")
+CATCH
+    Check(FALSE, "text as a variable: raised " + ERRMSG$)
+ENDTRY
+
+TRY
+    DIM fromExpr AS MAP = MAP.FROM("{""o"": {""k"": ""x\ny""}," + " ""e"": 1E" + STR$(1 + 2) + "}")
+    CheckForm(fromExpr, "text as an expression")
+CATCH
+    Check(FALSE, "text as an expression: raised " + ERRMSG$)
+ENDTRY
+
+TRY
+    DIM fromCall AS MAP = MAP.FROM(MakeText())
+    CheckForm(fromCall, "text as a FUNC result")
+CATCH
+    Check(FALSE, "text as a FUNC result: raised " + ERRMSG$)
+ENDTRY
+
+DIM cells AS ARRAY = ["{}", textVar$]
+TRY
+    DIM fromCell AS MAP = MAP.FROM(cells[1])
+    CheckForm(fromCell, "text as an array cell")
+CATCH
+    Check(FALSE, "text as an array cell: raised " + ERRMSG$)
+ENDTRY
+
+DIM holder AS MAP = {"json": textVar$}
+TRY
+    DIM fromField AS MAP = MAP.FROM(holder{"json"})
+    CheckForm(fromField, "text as a map field")
+CATCH
+    Check(FALSE, "text as a map field: raised " + ERRMSG$)
+ENDTRY
+
+SUB FromParam(source$ AS STRING)
+    TRY
+        DIM fromArg AS MAP = MAP.FROM(source$)
+        CheckForm(fromArg, "text as a parameter")
+    CATCH
+        Check(FALSE, "text as a parameter: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+FromParam(textVar$)
+
+FUNC ParseInside() AS MAP
+    DIM localText$ AS STRING = MakeText()
+    RETURN MAP.FROM(localText$)
+ENDFUNC
+
+TRY
+    DIM fromInside AS MAP = ParseInside()
+    CheckForm(fromInside, "MAP.FROM inside a FUNC")
+CATCH
+    Check(FALSE, "MAP.FROM inside a FUNC: raised " + ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

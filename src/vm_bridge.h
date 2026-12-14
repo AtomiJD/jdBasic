@@ -193,6 +193,10 @@ JDRT_API void jdrt_register_compiled_fn(JdRT rt, const char* name, JdrtCompiledF
 // thread counts and frees what it made.
 JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave);
 
+// A compiled program hands over a function that flushes its own stdout and
+// stderr; the VM calls it before it starts a child process.
+JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void));
+
 // Get last error message (NULL if no error)
 JDRT_API const char* jdrt_last_error(JdRT rt);
 

@@ -1,0 +1,375 @@
+' FILE.STREAM_LINES and FILE.STREAM_TAIL push each line by the channel's
+' policy, exactly as a CHAN.SEND of that line would: "latest" and "ring" drop
+' the oldest line and never make the producer wait, "block" waits for room.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    Check(got$ = want$, label$ + " (want [" + want$ + "], got [" + got$ + "])")
+ENDSUB
+
+SUB SameNum(got AS INTEGER, want AS INTEGER, label$ AS STRING)
+    Check(got = want, label$ + " (want " + STR$(want) + ", got " + STR$(got) + ")")
+ENDSUB
+
+' text$ uses "/" for the line feed that ends each line.
+SUB WriteLines(path$ AS STRING, text$ AS STRING)
+    TXTWRITER path$, REPLACE$(text$, "/", CHR$(10))
+ENDSUB
+
+SUB AppendLines(path$ AS STRING, text$ AS STRING)
+    TXTWRITER path$, REPLACE$(text$, "/", CHR$(10)), TRUE
+ENDSUB
+
+FUNC NewFile$(text$ AS STRING) AS STRING
+    DIM path$ AS STRING = MKTEMP$("stream_policy") + ".lines"
+    WriteLines(path$, text$)
+    RETURN path$
+ENDFUNC
+
+FUNC WaitClosed(ch AS INTEGER) AS BOOLEAN
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 200
+        IF CHAN.IS_CLOSED(ch) THEN RETURN TRUE
+        SLEEP 10
+    NEXT i
+    RETURN CHAN.IS_CLOSED(ch)
+ENDFUNC
+
+' Waits until the channel has reached both counts, then a little longer so
+' that anything the producer does beyond them shows too.
+SUB Settle(ch AS INTEGER, held AS INTEGER, dropped AS INTEGER)
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 200
+        IF CHAN.LEN(ch) >= held ANDALSO CHAN.DROPPED(ch) >= dropped THEN EXITFOR
+        SLEEP 10
+    NEXT i
+    SLEEP 200
+ENDSUB
+
+' Everything the channel gives, each line in <>, ending in "EOF" for a closed
+' channel and in "open" for one that has nothing more for now.
+FUNC Drain$(ch AS INTEGER) AS STRING
+    DIM seen$ AS STRING = ""
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 1000
+        DIM item$ = CHAN.RECV(ch, 500)
+        IF CHAN.IS_EOF(item$) THEN RETURN seen$ + "EOF"
+        IF CHAN.IS_TIMEOUT(item$) THEN RETURN seen$ + "open"
+        seen$ = seen$ + "<" + item$ + ">"
+    NEXT i
+    RETURN seen$ + "endless"
+ENDFUNC
+
+' For a dropping channel nobody reads while STREAM_LINES runs.
+SUB ExpectKept(ch AS INTEGER, held AS INTEGER, dropped AS INTEGER, kept$ AS STRING, label$ AS STRING)
+    DIM closedByItself AS BOOLEAN = WaitClosed(ch)
+    Check(closedByItself, label$ + ": the channel is closed once the whole file has been read, with nobody reading")
+    SameNum(CHAN.LEN(ch), held, label$ + ": lines held")
+    SameNum(CHAN.DROPPED(ch), dropped, label$ + ": CHAN.DROPPED counts each line let go")
+    IF NOT closedByItself THEN CHAN.CLOSE ch
+    Same(Drain$(ch), kept$ + "EOF", label$ + ": the kept newest lines can still be received, then EOF")
+ENDSUB
+
+DIM fiveFile$ AS STRING = NewFile$("one/two/three/four/five/")
+DIM oneFile$ AS STRING = NewFile$("solo/")
+DIM emptyFile$ AS STRING = NewFile$("")
+DIM gapFile$ AS STRING = NewFile$("a//b//")
+DIM blankLastFile$ AS STRING = NewFile$("first//")
+DIM crFile$ AS STRING = MKTEMP$("stream_policy_cr") + ".lines"
+TXTWRITER crFile$, "x" + CHR$(13) + CHR$(10) + CHR$(13) + CHR$(10) + "z" + CHR$(13) + CHR$(10)
+
+
+' ---- STREAM_LINES, "latest" ----
+
+DIM ch AS INTEGER = CHAN.OPEN(1, "latest")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 1, 4, "<five>", "latest, five lines")
+
+ch = CHAN.OPEN(5, "latest")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 1, 4, "<five>", "latest opened with capacity 5 holds one line")
+
+ch = CHAN.OPEN(0, "latest")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 1, 4, "<five>", "latest opened with capacity 0 holds one line")
+
+ch = CHAN.OPEN(1, "latest")
+FILE.STREAM_LINES oneFile$, ch
+ExpectKept(ch, 1, 0, "<solo>", "latest, one line")
+
+ch = CHAN.OPEN(1, "latest")
+FILE.STREAM_LINES emptyFile$, ch
+ExpectKept(ch, 0, 0, "", "latest, empty file")
+
+ch = CHAN.OPEN(1, "latest")
+FILE.STREAM_LINES blankLastFile$, ch
+ExpectKept(ch, 1, 1, "<>", "latest, an empty last line is a value like any other")
+
+ch = CHAN.OPEN(1, "latest")
+FILE.STREAM_LINES crFile$, ch
+ExpectKept(ch, 1, 2, "<z>", "latest, the trailing CR is stripped")
+
+
+' ---- STREAM_LINES, "ring" ----
+
+ch = CHAN.OPEN(2, "ring")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 2, 3, "<four><five>", "ring 2, five lines")
+
+ch = CHAN.OPEN(1, "ring")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 1, 4, "<five>", "ring 1, five lines")
+
+ch = CHAN.OPEN(4, "ring")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 4, 1, "<two><three><four><five>", "ring 4, one line more than fits")
+
+ch = CHAN.OPEN(5, "ring")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 5, 0, "<one><two><three><four><five>", "ring 5, exactly n lines drop nothing")
+
+ch = CHAN.OPEN(9, "ring")
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 5, 0, "<one><two><three><four><five>", "ring 9, fewer than n lines drop nothing")
+
+ch = CHAN.OPEN(2, "ring")
+FILE.STREAM_LINES emptyFile$, ch
+ExpectKept(ch, 0, 0, "", "ring, empty file")
+
+ch = CHAN.OPEN(10, "ring")
+FILE.STREAM_LINES gapFile$, ch
+ExpectKept(ch, 4, 0, "<a><><b><>", "ring, empty lines are values")
+
+ch = CHAN.OPEN(3, "ring")
+FILE.STREAM_LINES gapFile$, ch
+ExpectKept(ch, 3, 1, "<><b><>", "ring 3, empty lines count as lines")
+
+ch = CHAN.OPEN(10, "ring")
+FILE.STREAM_LINES crFile$, ch
+ExpectKept(ch, 3, 0, "<x><><z>", "ring, the trailing CR is stripped")
+
+ch = CHAN.OPEN(2, "ring")
+CHAN.SEND ch, "sent before"
+FILE.STREAM_LINES fiveFile$, ch
+ExpectKept(ch, 2, 4, "<four><five>", "ring already holding a sent value lets it go like any older one")
+
+DIM longText$ AS STRING = ""
+DIM n AS INTEGER = 0
+FOR n = 1 TO 500
+    longText$ = longText$ + "row" + STR$(n) + "/"
+NEXT n
+DIM longFile$ AS STRING = NewFile$(longText$)
+ch = CHAN.OPEN(3, "ring")
+FILE.STREAM_LINES longFile$, ch
+ExpectKept(ch, 3, 497, "<row498><row499><row500>", "ring 3, five hundred lines")
+
+
+' ---- path, capacity, policy and handle in other forms ----
+
+FUNC PathOf$(p$ AS STRING) AS STRING
+    RETURN p$
+ENDFUNC
+
+FUNC Two() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+FUNC RingName$() AS STRING
+    RETURN "ring"
+ENDFUNC
+
+DIM capVar AS INTEGER = 2
+DIM policyVar$ AS STRING = "ring"
+ch = CHAN.OPEN(capVar, policyVar$)
+DIM returned AS INTEGER = FILE.STREAM_LINES(fiveFile$, ch)
+SameNum(returned, ch, "STREAM_LINES returns the channel handle")
+ExpectKept(returned, 2, 3, "<four><five>", "capacity and policy from variables")
+
+ch = CHAN.OPEN(capVar * 2 - 2, "ri" + "ng")
+FILE.STREAM_LINES fiveFile$ + "", ch
+ExpectKept(ch, 2, 3, "<four><five>", "path, capacity and policy from expressions")
+
+ch = CHAN.OPEN(Two(), RingName$())
+FILE.STREAM_LINES PathOf$(fiveFile$), ch
+ExpectKept(ch, 2, 3, "<four><five>", "path, capacity and policy from function calls")
+
+DIM paths AS ARRAY = [fiveFile$]
+DIM caps AS ARRAY = [2]
+DIM policies AS ARRAY = ["ring"]
+DIM handles AS ARRAY = [0]
+handles[0] = CHAN.OPEN(caps[0], policies[0])
+FILE.STREAM_LINES paths[0], handles[0]
+ExpectKept(handles[0], 2, 3, "<four><five>", "path, capacity, policy and handle from array cells")
+
+DIM cfg AS MAP = {"path": fiveFile$, "cap": 2, "policy": "ring", "ch": 0}
+cfg{"ch"} = CHAN.OPEN(cfg{"cap"}, cfg{"policy"})
+FILE.STREAM_LINES cfg{"path"}, cfg{"ch"}
+ExpectKept(cfg{"ch"}, 2, 3, "<four><five>", "path, capacity, policy and handle from map fields")
+
+SUB StreamInSub(path$ AS STRING, cap AS INTEGER, policy$ AS STRING, held AS INTEGER, dropped AS INTEGER, kept$ AS STRING)
+    DIM own AS INTEGER = CHAN.OPEN(cap, policy$)
+    FILE.STREAM_LINES path$, own
+    ExpectKept(own, held, dropped, kept$, "inside a SUB, " + policy$)
+ENDSUB
+
+StreamInSub(fiveFile$, 2, "ring", 2, 3, "<four><five>")
+StreamInSub(fiveFile$, 1, "latest", 1, 4, "<five>")
+
+FUNC DroppedInFunc(path$ AS STRING) AS INTEGER
+    DIM own AS INTEGER = CHAN.OPEN(2, "ring")
+    FILE.STREAM_LINES path$, own
+    DIM closedByItself AS BOOLEAN = WaitClosed(own)
+    DIM count AS INTEGER = CHAN.DROPPED(own)
+    CHAN.CLOSE own
+    RETURN count
+ENDFUNC
+
+SameNum(DroppedInFunc(fiveFile$), 3, "inside a FUNC, ring 2 over five lines drops three")
+
+
+' ---- STREAM_TAIL, dropping ----
+
+DIM tailFile$ AS STRING = NewFile$("one/two/three/four/five/")
+ch = CHAN.OPEN(2, "ring")
+FILE.STREAM_TAIL tailFile$, ch
+Settle(ch, 2, 3)
+SameNum(CHAN.LEN(ch), 2, "tail into ring 2 holds two lines")
+SameNum(CHAN.DROPPED(ch), 3, "tail into ring 2 drops the three older lines without waiting for a reader")
+Check(NOT CHAN.IS_CLOSED(ch), "tail: the channel stays open after the file has been read")
+AppendLines(tailFile$, "six//eight/")
+Settle(ch, 2, 6)
+SameNum(CHAN.LEN(ch), 2, "tail into ring 2 still holds two lines after an append")
+SameNum(CHAN.DROPPED(ch), 6, "tail drops for appended lines too")
+Same(Drain$(ch), "<><eight>open", "tail into ring 2 holds the newest appended lines, an empty one included, and stays open")
+CHAN.CLOSE ch
+KILL tailFile$
+
+tailFile$ = NewFile$("one/two/three/")
+ch = CHAN.OPEN(1, "latest")
+FILE.STREAM_TAIL tailFile$, ch
+Settle(ch, 1, 2)
+SameNum(CHAN.LEN(ch), 1, "tail into latest holds one line")
+SameNum(CHAN.DROPPED(ch), 2, "tail into latest counts each replaced line")
+AppendLines(tailFile$, "four/five/")
+Settle(ch, 1, 4)
+SameNum(CHAN.DROPPED(ch), 4, "tail into latest counts replaced appended lines")
+Check(NOT CHAN.IS_CLOSED(ch), "tail into latest stays open until the consumer closes it")
+Same(Drain$(ch), "<five>open", "tail into latest holds the newest appended line")
+CHAN.CLOSE ch
+KILL tailFile$
+
+tailFile$ = NewFile$("")
+ch = CHAN.OPEN(2, "ring")
+DIM tailHandle AS INTEGER = FILE.STREAM_TAIL(tailFile$, ch)
+SameNum(tailHandle, ch, "STREAM_TAIL returns the channel handle")
+SLEEP 200
+SameNum(CHAN.LEN(ch), 0, "tail of an empty file holds nothing")
+Check(NOT CHAN.IS_CLOSED(ch), "tail of an empty file stays open")
+AppendLines(tailFile$, "late/")
+Settle(ch, 1, 0)
+SameNum(CHAN.LEN(ch), 1, "tail of an empty file receives the first appended line")
+SameNum(CHAN.DROPPED(ch), 0, "tail into ring with room drops nothing")
+Same(Drain$(ch), "<late>open", "the line appended to an empty file arrives")
+CHAN.CLOSE ch
+KILL tailFile$
+
+
+' ---- a consumer that closes stops the producer ----
+
+SUB CloseStopsTail(cap AS INTEGER, policy$ AS STRING)
+    DIM path$ AS STRING = NewFile$("one/two/three/")
+    DIM own AS INTEGER = CHAN.OPEN(cap, policy$)
+    FILE.STREAM_TAIL path$, own
+    Settle(own, 1, 0)
+    CHAN.CLOSE own
+    SLEEP 200
+    DIM heldAtClose AS INTEGER = CHAN.LEN(own)
+    DIM droppedAtClose AS INTEGER = CHAN.DROPPED(own)
+    AppendLines(path$, "four/five/")
+    SLEEP 400
+    SameNum(CHAN.LEN(own), heldAtClose, policy$ + ": after the consumer closed, no appended line enters the channel")
+    SameNum(CHAN.DROPPED(own), droppedAtClose, policy$ + ": after the consumer closed, nothing more is dropped")
+    KILL path$
+ENDSUB
+
+CloseStopsTail(2, "ring")
+CloseStopsTail(1, "latest")
+CloseStopsTail(8, "block")
+
+ch = CHAN.OPEN(2)
+FILE.STREAM_LINES fiveFile$, ch
+Settle(ch, 2, 0)
+CHAN.CLOSE ch
+SLEEP 200
+Same(Drain$(ch), "<one><two>EOF", "block: a consumer that closes stops the waiting producer")
+
+
+' ---- "block" is unchanged ----
+
+SUB BlockWaits(own AS INTEGER, label$ AS STRING)
+    FILE.STREAM_LINES fiveFile$, own
+    Settle(own, 2, 0)
+    SLEEP 200
+    Check(NOT CHAN.IS_CLOSED(own), label$ + ": the producer waits for room")
+    SameNum(CHAN.LEN(own), 2, label$ + ": the channel is full")
+    SameNum(CHAN.DROPPED(own), 0, label$ + ": nothing is dropped while waiting")
+    Same(Drain$(own), "<one><two><three><four><five>EOF", label$ + ": all lines arrive in order")
+    SameNum(CHAN.DROPPED(own), 0, label$ + ": nothing was dropped")
+ENDSUB
+
+BlockWaits(CHAN.OPEN(2), "default policy, capacity 2")
+BlockWaits(CHAN.OPEN(2, "block"), "block, capacity 2")
+
+ch = CHAN.OPEN(0)
+FILE.STREAM_LINES fiveFile$, ch
+SLEEP 200
+Check(NOT CHAN.IS_CLOSED(ch), "unbuffered: the producer waits for a reader")
+Same(Drain$(ch), "<one><two><three><four><five>EOF", "unbuffered: all lines arrive in order")
+SameNum(CHAN.DROPPED(ch), 0, "unbuffered: nothing is dropped")
+
+ch = CHAN.OPEN(1, "block")
+FILE.STREAM_LINES gapFile$, ch
+Same(Drain$(ch), "<a><><b><>EOF", "block: empty lines are values like any other")
+
+ch = CHAN.OPEN(1)
+FILE.STREAM_LINES crFile$, ch
+Same(Drain$(ch), "<x><><z>EOF", "block: the trailing CR is stripped")
+
+ch = CHAN.OPEN(2)
+FILE.STREAM_LINES emptyFile$, ch
+Same(Drain$(ch), "EOF", "block: an empty file closes the channel")
+
+tailFile$ = NewFile$("one/two/three/")
+ch = CHAN.OPEN(2)
+FILE.STREAM_TAIL tailFile$, ch
+Settle(ch, 2, 0)
+SameNum(CHAN.LEN(ch), 2, "tail into block holds a full channel")
+SameNum(CHAN.DROPPED(ch), 0, "tail into block drops nothing")
+AppendLines(tailFile$, "four/")
+Same(Drain$(ch), "<one><two><three><four>open", "tail into block delivers all lines in order and stays open")
+CHAN.CLOSE ch
+KILL tailFile$
+
+
+KILL fiveFile$
+KILL oneFile$
+KILL emptyFile$
+KILL gapFile$
+KILL blankLastFile$
+KILL crFile$
+KILL longFile$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

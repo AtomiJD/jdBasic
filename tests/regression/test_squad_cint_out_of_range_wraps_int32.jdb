@@ -1,0 +1,126 @@
+' CINT truncates toward zero, then keeps the low 32 bits as a signed
+' two's-complement number (wraps like C int32_t).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Big() AS DOUBLE
+    RETURN 3000000000
+ENDFUNC
+
+FUNC CintOfDouble(v AS DOUBLE) AS INTEGER
+    RETURN CINT(v)
+ENDFUNC
+
+FUNC CintOfInteger(v AS INTEGER) AS INTEGER
+    RETURN CINT(v)
+ENDFUNC
+
+FUNC CintLiteralInFunc() AS INTEGER
+    RETURN CINT(4000000000)
+ENDFUNC
+
+FUNC CintLocalInFunc() AS INTEGER
+    DIM x AS DOUBLE = 5000000000.7
+    RETURN CINT(x)
+ENDFUNC
+
+DIM d AS DOUBLE
+DIM n AS INTEGER
+DIM r AS INTEGER
+DIM cells AS ARRAY = [3000000000, 5000000000.7, -3000000000, 4294967297, 4000000000, 2147483648]
+DIM cfg AS MAP
+cfg{"big"} = 3000000000
+cfg{"frac"} = 5000000000.7
+
+' literals
+Check(CINT(3000000000) = -1294967296, "CINT(3000000000) is -1294967296")
+Check(CINT(5000000000.7) = 705032704, "CINT(5000000000.7) truncates then wraps to 705032704")
+Check(CINT(-3000000000) = 1294967296, "CINT(-3000000000) is 1294967296")
+Check(CINT(4294967297) = 1, "CINT(4294967297) is 1")
+Check(CINT(4000000000) = -294967296, "CINT(4000000000) is -294967296")
+Check(CINT(2147483648) = -2147483648, "CINT(2147483648) is -2147483648")
+Check(CINT(2147483647) = 2147483647, "CINT(2147483647) is 2147483647")
+Check(CINT(-1.9) = -1, "CINT(-1.9) is -1")
+Check(CINT(4294967296) = 0, "CINT(4294967296) is 0")
+Check(CINT(-2147483649) = 2147483647, "CINT(-2147483649) is 2147483647")
+Check(CINT(-2147483648) = -2147483648, "CINT(-2147483648) is -2147483648")
+Check(CINT(9007199254740991) = -1, "CINT(2^53-1) keeps the low 32 bits, which is -1")
+
+' DOUBLE variable
+d = 3000000000
+Check(CINT(d) = -1294967296, "DOUBLE variable 3000000000 gives -1294967296")
+d = 5000000000.7
+Check(CINT(d) = 705032704, "DOUBLE variable 5000000000.7 gives 705032704")
+d = -3000000000
+Check(CINT(d) = 1294967296, "DOUBLE variable -3000000000 gives 1294967296")
+d = 4294967297
+Check(CINT(d) = 1, "DOUBLE variable 4294967297 gives 1")
+d = 4000000000
+Check(CINT(d) = -294967296, "DOUBLE variable 4000000000 gives -294967296")
+d = 2147483648
+Check(CINT(d) = -2147483648, "DOUBLE variable 2147483648 gives -2147483648")
+d = 2147483647
+Check(CINT(d) = 2147483647, "DOUBLE variable 2147483647 is unchanged")
+d = -1.9
+Check(CINT(d) = -1, "DOUBLE variable -1.9 gives -1")
+
+' INTEGER variable
+n = 3000000000
+Check(CINT(n) = -1294967296, "INTEGER variable 3000000000 gives -1294967296")
+n = -3000000000
+Check(CINT(n) = 1294967296, "INTEGER variable -3000000000 gives 1294967296")
+n = 4294967297
+Check(CINT(n) = 1, "INTEGER variable 4294967297 gives 1")
+n = 4000000000
+Check(CINT(n) = -294967296, "INTEGER variable 4000000000 gives -294967296")
+n = 2147483648
+Check(CINT(n) = -2147483648, "INTEGER variable 2147483648 gives -2147483648")
+n = 2147483647
+Check(CINT(n) = 2147483647, "INTEGER variable 2147483647 is unchanged")
+
+' expressions
+d = 1500000000
+Check(CINT(d * 2) = -1294967296, "CINT(d * 2) with d = 1500000000 gives -1294967296")
+Check(CINT(d + d + 0.7) = -1294967296, "CINT(d + d + 0.7) truncates then wraps")
+n = 2000000000
+Check(CINT(n + 2000000000) = -294967296, "CINT(n + 2000000000) gives -294967296")
+Check(CINT(2147483647 + 1) = -2147483648, "CINT(2147483647 + 1) gives -2147483648")
+Check(CINT(-n - 1000000000) = 1294967296, "CINT(-n - 1000000000) gives 1294967296")
+r = CINT(d * 2)
+Check(r = -1294967296, "the wrapped value can be stored in an INTEGER variable")
+
+' answer of a function call
+Check(CINT(Big()) = -1294967296, "CINT of a function answer 3000000000 gives -1294967296")
+Check(CintOfDouble(5000000000.7) = 705032704, "CINT of a DOUBLE parameter gives 705032704")
+Check(CintOfDouble(-3000000000) = 1294967296, "CINT of a DOUBLE parameter -3000000000 gives 1294967296")
+Check(CintOfInteger(4294967297) = 1, "CINT of an INTEGER parameter 4294967297 gives 1")
+Check(CintOfInteger(4000000000) = -294967296, "CINT of an INTEGER parameter 4000000000 gives -294967296")
+Check(CintOfDouble(2147483647) = 2147483647, "CINT of a parameter 2147483647 is unchanged")
+Check(CintLiteralInFunc() = -294967296, "CINT of a literal inside a FUNC wraps")
+Check(CintLocalInFunc() = 705032704, "CINT of a local DOUBLE inside a FUNC wraps")
+
+' array cells
+Check(CINT(cells[0]) = -1294967296, "CINT of array cell 3000000000 gives -1294967296")
+Check(CINT(cells[1]) = 705032704, "CINT of array cell 5000000000.7 gives 705032704")
+Check(CINT(cells[2]) = 1294967296, "CINT of array cell -3000000000 gives 1294967296")
+Check(CINT(cells[3]) = 1, "CINT of array cell 4294967297 gives 1")
+Check(CINT(cells[4]) = -294967296, "CINT of array cell 4000000000 gives -294967296")
+Check(CINT(cells[5]) = -2147483648, "CINT of the last array cell 2147483648 gives -2147483648")
+
+' map fields
+Check(CINT(cfg{"big"}) = -1294967296, "CINT of map field 3000000000 gives -1294967296")
+Check(CINT(cfg{"frac"}) = 705032704, "CINT of map field 5000000000.7 gives 705032704")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

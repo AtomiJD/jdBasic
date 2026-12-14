@@ -4,10 +4,13 @@
 // vm_builtins_system.cpp only, after vm_internal.h has pulled in the
 // platform headers.
 
+#include "host_output.h"
 #include <cerrno>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstring>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -173,6 +176,16 @@ inline std::string find_program(const std::string& prog) {
 }
 #endif
 
+// Writes out what the program has buffered, so that it comes before the
+// child's output in a shared pipe or file.
+inline void flush_own_output() {
+    if (auto hook = host_output::flush_hook.load()) hook();
+    std::cout.flush();
+    std::cerr.flush();
+    std::fflush(stdout);
+    std::fflush(stderr);
+}
+
 // Starts the program and returns its pid. argv[0] is the program; with
 // use_shell the single string in argv[0] is a command line for the shell.
 inline int64_t start(const std::vector<std::string>& argv, bool use_shell, const Options& opts) {
@@ -225,6 +238,7 @@ inline int64_t start(const std::vector<std::string>& argv, bool use_shell, const
         flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
     PROCESS_INFORMATION pi = {};
+    flush_own_output();
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, out ? TRUE : FALSE, flags, env.data(),
                              wcwd.empty() ? nullptr : wcwd.c_str(), &si.StartupInfo, &pi);
     DWORD err = GetLastError();
@@ -272,6 +286,7 @@ inline int64_t start(const std::vector<std::string>& argv, bool use_shell, const
     if (pipe(fail_pipe) != 0) throw std::runtime_error("OS.SPAWN: cannot create a pipe");
     fcntl(fail_pipe[1], F_SETFD, FD_CLOEXEC);
 
+    flush_own_output();
     pid_t pid = fork();
     if (pid == 0) {
         // Only async-signal-safe calls from here to execve.

@@ -526,6 +526,17 @@ ELSEIF pattern$ = "vmkeypath" THEN
         vcfg{"s"}{"k"} = i
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "vmkeyread" THEN
+    ' a text read from a map under a key that is a JSON array cell
+    DIM kdoc AS VARIANT = JSON.PARSE("{""o"": [""ink""], ""c"": {""ink"": ""blue""}}")
+    DIM korder AS VARIANT = kdoc{"o"}
+    DIM kpaint AS VARIANT = kdoc{"c"}
+    DIM kown AS VARIANT = {"ink": "red"}
+    FOR i = 1 TO passes
+        sink$ = kpaint{korder[0]}
+        sink$ = kown{korder[0]}
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "rowfill" THEN
     ' a number and a shorter vector written over matrix rows
     DIM fillgrid AS ARRAY = RESHAPE(IOTA(12), [3, 4])

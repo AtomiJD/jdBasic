@@ -1,0 +1,126 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+FUNC DoubleIt(c AS MAP) AS DOUBLE
+    RETURN c{"arg"} * 2
+ENDFUNC
+
+FUNC TripleIt(c AS MAP) AS DOUBLE
+    RETURN c{"arg"} * 3
+ENDFUNC
+
+DIM tag AS STRING = STR$(OS.PID())
+DIM callerNode AS DOUBLE = NODE.JOIN("hc" + tag)
+DIM serverNode AS DOUBLE = NODE.OPEN("hs" + tag)
+DIM serverAddr AS STRING = "hs" + tag
+
+' Calls method on the server node and returns the answer (or a failure map).
+FUNC AskServer(method AS STRING, argument AS DOUBLE) AS MAP
+    DIM ch AS DOUBLE = NODE.CALL_ASYNC(serverAddr, method, argument, callerNode)
+    DIM ran AS DOUBLE = NODE.POLL(3000, serverNode)
+    DIM ans AS VARIANT = CHAN.RECV(ch, 3000)
+    DIM res AS MAP = {"ran": ran}
+    IF NODE.IS_FAIL(ans) THEN
+        res{"failed"} = TRUE
+        res{"error"} = ans{"error"}
+    ELSE
+        res{"failed"} = FALSE
+        res{"answer"} = ans
+    ENDIF
+    RETURN res
+ENDFUNC
+
+FUNC ServeAndAsk(handlerName AS STRING) AS DOUBLE
+    NODE.SERVE "dbl", handlerName, serverNode
+    DIM r AS MAP = AskServer("dbl", 21)
+    RETURN r{"answer"}
+ENDFUNC
+
+FUNC HandlerNameOf() AS STRING
+    RETURN "doubleit"
+ENDFUNC
+
+SUB ServeAndCheck(label AS STRING, handlerName AS STRING)
+    NODE.SERVE "dbl", handlerName, serverNode
+    DIM r AS MAP = AskServer("dbl", 21)
+    Check(label + ": call is not a failure", r{"failed"} = FALSE)
+    Check(label + ": answer is 42", r{"answer"} = 42)
+    Check(label + ": exactly one call ran", r{"ran"} = 1)
+ENDSUB
+
+ServeAndCheck("upper case literal DOUBLEIT", "DOUBLEIT")
+ServeAndCheck("mixed case literal DoubleIt", "DoubleIt")
+ServeAndCheck("lower case literal doubleit", "doubleit")
+ServeAndCheck("odd case literal dOUBLEiT", "dOUBLEiT")
+
+DIM nameVar AS STRING = "DoubleIt"
+ServeAndCheck("variable holding DoubleIt", nameVar)
+
+DIM nameList AS ARRAY = ["x", "doubleit", "DOUBLEIT"]
+ServeAndCheck("array cell holding doubleit", nameList[1])
+ServeAndCheck("last array cell holding DOUBLEIT", nameList[2])
+
+DIM nameMap AS MAP = {"h": "DoubleIt"}
+ServeAndCheck("map field holding DoubleIt", nameMap{"h"})
+
+DIM part AS STRING = "ouble"
+ServeAndCheck("expression building DoubleIt", "D" + part + "It")
+ServeAndCheck("function answer doubleit", HandlerNameOf())
+
+Check("serving by name inside a FUNC answers 42 for doubleit", ServeAndAsk("doubleit") = 42)
+Check("serving by name inside a FUNC answers 42 for DoubleIt", ServeAndAsk("DoubleIt") = 42)
+
+NODE.SERVE "dbl", DoubleIt@, serverNode
+DIM refRes AS MAP = AskServer("dbl", 21)
+Check("funcref form DoubleIt@ answers 42", refRes{"failed"} = FALSE AND refRes{"answer"} = 42)
+
+NODE.SERVE "dbl", "tripleit", serverNode
+DIM triple AS MAP = AskServer("dbl", 5)
+Check("handler named in lower case is the one that runs, not another", triple{"answer"} = 15)
+
+NODE.SERVE "dbl", "doubleit", serverNode
+Check("method name stays case-insensitive: call DBL", AskServer("DBL", 21){"answer"} = 42)
+Check("method name stays case-insensitive: call Dbl", AskServer("Dbl", 21){"answer"} = 42)
+
+NODE.SERVE "DBL", "DoubleIt", serverNode
+Check("method served as DBL, called as dbl, mixed-case handler", AskServer("dbl", 21){"answer"} = 42)
+
+NODE.SERVE "dbl", "NoSuchFunc", serverNode
+DIM bad AS MAP = AskServer("dbl", 21)
+Check("a name no FUNC has fails the call", bad{"failed"} = TRUE)
+Check("the failure says Undefined function", INSTR(bad{"error"}, "Undefined function") >= 0)
+
+NODE.SERVE "dbl", "nosuchfunc", serverNode
+DIM bad2 AS MAP = AskServer("dbl", 21)
+Check("a lower case name no FUNC has fails the call", bad2{"failed"} = TRUE)
+
+NODE.SERVE "dbl", "DoubleIt", serverNode
+NODE.SERVE "dbl", "", serverNode
+DIM gone AS DOUBLE = NODE.CALL_ASYNC(serverAddr, "dbl", 21, callerNode)
+DIM ranGone AS DOUBLE = NODE.POLL(300, serverNode)
+Check("an empty func name removes the handler: no call ran", ranGone = 0)
+DIM goneAns AS VARIANT = CHAN.RECV(gone, 300)
+Check("an empty func name removes the handler: caller gets no answer", CHAN.IS_TIMEOUT(goneAns))
+
+NODE.SERVE "dbl", "doubleit", serverNode
+NODE.SERVE "dbl", "", serverNode
+DIM gone2 AS DOUBLE = NODE.CALL_ASYNC(serverAddr, "dbl", 21, callerNode)
+DIM ranGone2 AS DOUBLE = NODE.POLL(300, serverNode)
+Check("an empty func name removes a handler served with a lower case name", ranGone2 = 0)
+
+NODE.LEAVE serverNode
+NODE.LEAVE callerNode
+
+PRINT "RESULTS: " + STR$(passed) + " passed, " + STR$(failed) + " failed"
+IF failed > 0 THEN END 1

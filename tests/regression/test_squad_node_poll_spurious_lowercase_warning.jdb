@@ -1,0 +1,181 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+FUNC AddHandler(c AS MAP) AS DOUBLE
+    DIM pair AS ARRAY = c{"arg"}
+    RETURN pair[0] + pair[1]
+ENDFUNC
+
+FUNC MetaHandler(c AS MAP) AS STRING
+    DIM pair AS ARRAY = c{"arg"}
+    RETURN c{"method"} + "|" + c{"from"} + "|" + STR$(LEN(pair))
+ENDFUNC
+
+FUNC UpperHandler(c AS MAP) AS STRING
+    RETURN c{"METHOD"}
+ENDFUNC
+
+FUNC FailHandler(c AS MAP) AS DOUBLE
+    DIM sent AS BOOLEAN = NODE.FAIL(c, "refused " + c{"method"})
+    RETURN 0
+ENDFUNC
+
+FUNC Ask(addr AS STRING, method AS STRING, caller AS DOUBLE, server AS DOUBLE) AS DOUBLE
+    DIM ch AS DOUBLE = NODE.CALL_ASYNC(addr, method, [2, 3], caller)
+    DIM ran AS DOUBLE = NODE.POLL(3000, server)
+    PRINT "ran=" + STR$(ran)
+    DIM ans AS DOUBLE = CHAN.RECV(ch, 3000)
+    RETURN ans
+ENDFUNC
+
+FUNC MethodName() AS STRING
+    RETURN "Add"
+ENDFUNC
+
+' child mode: args are mode, served name, called name, server node, caller node
+SUB RunChild(args AS ARRAY)
+    DIM mode AS STRING = args[1]
+    DIM served AS STRING = args[2]
+    DIM called AS STRING = args[3]
+    DIM srvName AS STRING = args[4]
+    DIM callerName AS STRING = args[5]
+    DIM viaHandle AS BOOLEAN = (mode = "handle")
+    DIM server AS DOUBLE
+    DIM caller AS DOUBLE
+    IF viaHandle THEN
+        caller = NODE.JOIN(callerName)
+        server = NODE.OPEN(srvName)
+    ELSE
+        server = NODE.JOIN(srvName)
+        caller = NODE.OPEN(callerName)
+    ENDIF
+    IF mode = "meta" THEN
+        NODE.SERVE served, MetaHandler@, server
+    ELSEIF mode = "upper" THEN
+        NODE.SERVE served, UpperHandler@, server
+    ELSEIF mode = "fail" THEN
+        NODE.SERVE served, FailHandler@, server
+    ELSE
+        NODE.SERVE served, AddHandler@, server
+    ENDIF
+
+    IF mode = "meta" OR mode = "upper" THEN
+        DIM rounds AS INTEGER = 1
+        IF mode = "upper" THEN rounds = 2
+        DIM i AS INTEGER
+        FOR i = 1 TO rounds
+            DIM chs AS DOUBLE = NODE.CALL_ASYNC(srvName, called, [2, 3], caller)
+            DIM rans AS DOUBLE = NODE.POLL(3000, server)
+            DIM texts AS STRING = CHAN.RECV(chs, 3000)
+            PRINT "ran=" + STR$(rans)
+            PRINT "answer=" + texts
+        NEXT i
+    ELSEIF mode = "fail" THEN
+        DIM chf AS DOUBLE = NODE.CALL_ASYNC(srvName, called, [2, 3], caller)
+        DIM ranf AS DOUBLE = NODE.POLL(3000, server)
+        DIM failure AS MAP = CHAN.RECV(chf, 3000)
+        PRINT "ran=" + STR$(ranf)
+        PRINT "failed=" + STR$(NODE.IS_FAIL(failure))
+        PRINT "error=" + failure{"error"}
+    ELSEIF mode = "forms" THEN
+        DIM names AS ARRAY = ["x", "ADD", "add"]
+        DIM holder AS MAP = {"m": "aDd"}
+        DIM suffix AS STRING = "DD"
+        PRINT "answer=" + STR$(Ask(srvName, "ADD", caller, server))
+        PRINT "answer=" + STR$(Ask(srvName, called, caller, server))
+        PRINT "answer=" + STR$(Ask(srvName, "A" + suffix, caller, server))
+        PRINT "answer=" + STR$(Ask(srvName, names[1], caller, server))
+        PRINT "answer=" + STR$(Ask(srvName, holder{"m"}, caller, server))
+        PRINT "answer=" + STR$(Ask(srvName, MethodName(), caller, server))
+    ELSE
+        DIM ch AS DOUBLE = NODE.CALL_ASYNC(srvName, called, [2, 3], caller)
+        DIM ran AS DOUBLE = NODE.POLL(3000, server)
+        DIM ans AS DOUBLE = CHAN.RECV(ch, 3000)
+        PRINT "ran=" + STR$(ran)
+        PRINT "answer=" + STR$(ans)
+    ENDIF
+ENDSUB
+
+DIM argv AS ARRAY = OS.ARGS()
+IF LEN(argv) >= 6 THEN
+    RunChild(argv)
+    END 0
+ENDIF
+
+DIM LF AS STRING = CHR$(10)
+DIM tag AS STRING = "sp" + STR$(OS.PID())
+DIM base AS STRING = "tmp/node_poll_spurious_" + STR$(OS.PID())
+MKDIR "tmp"
+DIM selfCmd AS STRING = "'" + OS.SELF$() + "'"
+IF OS.FEATURE("INTERPRETER") THEN selfCmd = selfCmd + " '" + argv[0] + "'"
+DIM runNo AS INTEGER = 0
+
+' Runs this program as a child and returns stdout and stderr together.
+FUNC Child(mode AS STRING, served AS STRING, called AS STRING) AS STRING
+    runNo = runNo + 1
+    DIM srvName AS STRING = "s" + STR$(runNo) + tag
+    DIM callerName AS STRING = "c" + STR$(runNo) + tag
+    DIM script AS STRING = base + ".sh"
+    DIM outFile AS STRING = base + ".out"
+    TXTWRITER script, selfCmd + " " + mode + " " + served + " " + called + " " + srvName + " " + callerName + " > '" + outFile + "' 2>&1" + LF
+    TXTWRITER outFile, ""
+    DIM res AS MAP = OS.EXEC("sh " + script)
+    RETURN TXTREADER$(outFile)
+ENDFUNC
+
+FUNC CountOf(haystack AS STRING, needle AS STRING) AS INTEGER
+    RETURN (LEN(haystack) - LEN(REPLACE$(haystack, needle, ""))) / LEN(needle)
+ENDFUNC
+
+SUB Quiet(mode AS STRING, served AS STRING, called AS STRING, label AS STRING)
+    DIM got AS STRING = Child(mode, served, called)
+    DIM want AS STRING = "ran=1" + LF + "answer=5" + LF
+    Check("POLL prints nothing by itself, " + label, got = want)
+    IF got <> want THEN PRINT "  got: " + REPLACE$(got, LF, "\n")
+ENDSUB
+
+Quiet("default", "add", "add", "default node, served add called add")
+Quiet("default", "add", "ADD", "default node, served add called ADD")
+Quiet("default", "ADD", "add", "default node, served ADD called add")
+Quiet("default", "Add", "aDD", "default node, mixed case")
+Quiet("handle", "add", "add", "node handle, served add called add")
+Quiet("handle", "add", "ADD", "node handle, served add called ADD")
+Quiet("handle", "ADD", "Add", "node handle, served ADD called Add")
+
+DIM forms AS STRING = Child("forms", "add", "AdD")
+Check("a call method given as literal, variable, expression, array cell, map field and function answer is served silently", CountOf(forms, "warning") = 0 AND CountOf(forms, "answer=5") = 6 AND CountOf(forms, "ran=1") = 6)
+
+DIM meta AS STRING = Child("meta", "add", "ADD")
+Check("the call map keeps the method as the caller sent it", INSTR(meta, "answer=ADD|") >= 0)
+Check("the call map has the caller in from", INSTR(meta, "|c" + STR$(runNo) + tag) >= 0)
+Check("the call map has the argument in arg", INSTR(meta, "|2" + LF) >= 0)
+Check("reading method, arg and from by their lower-case keys warns about nothing", CountOf(meta, "warning") = 0)
+
+DIM upper AS STRING = Child("upper", "add", "add")
+Check("a real read of c{METHOD} still finds the value", CountOf(upper, "answer=add") = 2)
+Check("a real read of c{METHOD} warns", CountOf(upper, "warning:") >= 1)
+Check("a real read of c{METHOD} warns once, not per call", CountOf(upper, "warning:") = 1)
+Check("the warning names the key METHOD", INSTR(upper, "METHOD") >= 0)
+
+DIM fails AS STRING = Child("fail", "boom", "BOOM")
+Check("NODE.FAIL in a handler reaches the caller as a failure", INSTR(fails, "failed=TRUE") >= 0)
+Check("the failure message uses the method as the caller sent it", INSTR(fails, "error=refused BOOM" + LF) >= 0)
+Check("POLL counts the failing call", INSTR(fails, "ran=1") >= 0)
+Check("a failing handler prints no warning", CountOf(fails, "warning") = 0)
+
+KILL base + ".sh"
+KILL base + ".out"
+
+PRINT "RESULTS: " + STR$(passed) + " passed, " + STR$(failed) + " failed"
+IF failed > 0 THEN END 1

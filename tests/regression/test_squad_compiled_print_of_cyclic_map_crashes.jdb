@@ -1,0 +1,262 @@
+' PRINT and STR$ of maps and arrays that refer back to themselves: a map or
+' array already being written on the current path appears as {...} or [...],
+' while one that only occurs twice is written in full both times.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " -- got "; got; " expected "; expected
+    ENDIF
+ENDSUB
+
+FUNC Q(s AS STRING) AS STRING
+    RETURN CHR$(34) + s + CHR$(34)
+ENDFUNC
+
+FUNC SelfMap(id AS INTEGER) AS MAP
+    DIM m AS MAP
+    m{"id"} = id
+    m{"self"} = m
+    RETURN m
+ENDFUNC
+
+FUNC TextInsideFunc(m AS MAP) AS STRING
+    RETURN STR$(m)
+ENDFUNC
+
+FUNC BuildAndTextInsideFunc() AS STRING
+    DIM a AS MAP
+    DIM b AS MAP
+    a{"id"} = 1
+    b{"id"} = 2
+    a{"kid"} = b
+    b{"parent"} = a
+    RETURN STR$(a)
+ENDFUNC
+
+' ---- PRINT itself, read from a child process that runs one case ----
+SUB PrintCase(which AS STRING)
+    DIM s AS MAP
+    s{"n"} = 1
+    DIM me AS MAP
+    me{"id"} = 7
+    me{"self"} = me
+    me{"tail"} = "end"
+    DIM parent AS MAP
+    DIM child AS MAP
+    parent{"id"} = 1
+    child{"id"} = 2
+    parent{"kid"} = child
+    child{"parent"} = parent
+    DIM dad AS MAP
+    DIM son AS MAP
+    dad{"id"} = 1
+    son{"id"} = 2
+    dad{"kids"} = [son]
+    son{"parent"} = dad
+    DIM cells AS ARRAY = [SelfMap(3)]
+    DIM holder AS MAP
+    holder{"m"} = SelfMap(3)
+
+    IF which = "shared" THEN
+        DIM pair AS MAP
+        pair{"x"} = s
+        pair{"y"} = s
+        PRINT pair
+    ELSEIF which = "sharedcells" THEN
+        PRINT [s, s]
+    ELSEIF which = "self" THEN
+        PRINT me
+        PRINT me
+    ELSEIF which = "answer" THEN
+        PRINT SelfMap(3)
+    ELSEIF which = "cell" THEN
+        PRINT cells[0]
+    ELSEIF which = "array" THEN
+        PRINT cells
+    ELSEIF which = "twocycles" THEN
+        PRINT [cells[0], cells[0]]
+    ELSEIF which = "field" THEN
+        PRINT holder{"m"}
+    ELSEIF which = "parent" THEN
+        PRINT parent
+    ELSEIF which = "child" THEN
+        PRINT child
+    ELSEIF which = "dad" THEN
+        PRINT dad
+    ELSEIF which = "son" THEN
+        PRINT son
+    ELSEIF which = "kids" THEN
+        PRINT dad{"kids"}
+        PRINT dad{"kids"}
+        PRINT dad
+    ENDIF
+ENDSUB
+
+DIM cmdArgs AS ARRAY = OS.ARGS()
+IF LEN(cmdArgs) > 1 THEN
+    PrintCase(cmdArgs[1])
+    END 0
+ENDIF
+
+SUB CheckPrint(label AS STRING, which AS STRING, expected AS STRING)
+    DIM argList AS ARRAY = [which]
+    IF OS.FEATURE("INTERPRETER") THEN
+        DIM own AS ARRAY = OS.ARGS()
+        argList = [own[0], which]
+    ENDIF
+    DIM res AS MAP = OS.EXEC(OS.SELF$(), argList)
+    DIM shown AS STRING = TRIM$(REPLACE$(res{"output"}, CHR$(13), ""))
+    DIM code AS INTEGER = res{"exit_code"}
+    Check(label + " (PRINT ends normally)", STR$(code), "0")
+    Check(label, LEFT$(shown, 400), expected)
+ENDSUB
+
+DIM selfOne AS STRING = "{" + Q("id") + ": 3, " + Q("self") + ": {...}}"
+DIM oneN AS STRING = "{" + Q("n") + ": 1}"
+DIM selfSeven AS STRING = "{" + Q("id") + ": 7, " + Q("self") + ": {...}, " + Q("tail") + ": " + Q("end") + "}"
+DIM up AS STRING = "{" + Q("id") + ": 1, " + Q("kid") + ": {" + Q("id") + ": 2, " + Q("parent") + ": {...}}}"
+DIM down AS STRING = "{" + Q("id") + ": 2, " + Q("parent") + ": {" + Q("id") + ": 1, " + Q("kid") + ": {...}}}"
+DIM viaDad AS STRING = "{" + Q("id") + ": 1, " + Q("kids") + ": [{" + Q("id") + ": 2, " + Q("parent") + ": {...}}]}"
+DIM viaSon AS STRING = "{" + Q("id") + ": 2, " + Q("parent") + ": {" + Q("id") + ": 1, " + Q("kids") + ": [{...}]}}"
+DIM viaKids AS STRING = "[{" + Q("id") + ": 2, " + Q("parent") + ": {" + Q("id") + ": 1, " + Q("kids") + ": [...]}}]"
+
+CheckPrint("PRINT writes a map that occurs twice in full both times", "shared", "{" + Q("x") + ": " + oneN + ", " + Q("y") + ": " + oneN + "}")
+CheckPrint("PRINT writes a map in two array cells in full both times", "sharedcells", "[" + oneN + ", " + oneN + "]")
+CheckPrint("PRINT of a map holding itself, twice, gives the same text", "self", selfSeven + CHR$(10) + selfSeven)
+CheckPrint("PRINT of a cyclic map answered by a FUNC", "answer", selfOne)
+CheckPrint("PRINT of a cyclic map in an array cell", "cell", selfOne)
+CheckPrint("PRINT of an array holding a cyclic map", "array", "[" + selfOne + "]")
+CheckPrint("PRINT writes a cyclic map that occurs twice the same both times", "twocycles", "[" + selfOne + ", " + selfOne + "]")
+CheckPrint("PRINT of a cyclic map in a map field", "field", selfOne)
+CheckPrint("PRINT from the parent end", "parent", up)
+CheckPrint("PRINT from the child end", "child", down)
+CheckPrint("PRINT of a cycle through an array, from the parent", "dad", viaDad)
+CheckPrint("PRINT of a cycle through an array, from the child", "son", viaSon)
+CheckPrint("PRINT of the array field shows [...] where it comes round again", "kids", viaKids + CHR$(10) + viaKids + CHR$(10) + viaDad)
+
+' ---- shared but not cyclic: written in full every time ----
+DIM s AS MAP
+s{"n"} = 1
+DIM pair AS MAP
+pair{"x"} = s
+pair{"y"} = s
+DIM sText AS STRING = "{" + Q("n") + ": 1}"
+DIM pairText AS STRING = "{" + Q("x") + ": " + sText + ", " + Q("y") + ": " + sText + "}"
+Check("a map that occurs twice is written in full both times", STR$(pair), pairText)
+
+DIM nums AS ARRAY = [4, 5]
+DIM both AS MAP
+both{"x"} = nums
+both{"y"} = nums
+Check("an array that occurs twice is written in full both times", STR$(both), "{" + Q("x") + ": [4, 5], " + Q("y") + ": [4, 5]}")
+
+DIM hollow AS MAP
+DIM hollowPair AS MAP
+hollowPair{"x"} = hollow
+hollowPair{"y"} = hollow
+Check("an empty map that occurs twice is written in full both times", STR$(hollowPair), "{" + Q("x") + ": {}, " + Q("y") + ": {}}")
+
+' a cousin reached over two different branches is no cycle either
+DIM branches AS MAP
+branches{"left"} = pair
+branches{"right"} = pair
+Check("a shared subtree is written in full on both branches", STR$(branches), "{" + Q("left") + ": " + pairText + ", " + Q("right") + ": " + pairText + "}")
+
+' ---- deep, not cyclic: nothing is cut off ----
+DIM chain AS MAP
+chain{"end"} = 0
+DIM chainText AS STRING = "{" + Q("end") + ": 0}"
+DIM i AS INTEGER
+FOR i = 1 TO 200
+    DIM outer AS MAP = MAP.FROM("{}")
+    outer{"next"} = chain
+    chain = outer
+    chainText = "{" + Q("next") + ": " + chainText + "}"
+NEXT i
+Check("200 nested maps are written without a cut", STR$(chain), chainText)
+
+DIM mixed AS MAP
+mixed{"end"} = 0
+DIM mixedText AS STRING = "{" + Q("end") + ": 0}"
+FOR i = 1 TO 100
+    DIM wrap AS MAP = MAP.FROM("{}")
+    wrap{"next"} = [mixed]
+    mixed = wrap
+    mixedText = "{" + Q("next") + ": [" + mixedText + "]}"
+NEXT i
+Check("100 levels of maps and arrays are written without a cut", STR$(mixed), mixedText)
+
+' ---- a map holding itself ----
+DIM me1 AS MAP
+me1{"self"} = me1
+Check("a map whose only value is itself shows {...}", STR$(me1), "{" + Q("self") + ": {...}}")
+
+DIM me2 AS MAP
+me2{"id"} = 7
+me2{"self"} = me2
+me2{"tail"} = "end"
+DIM me2Text AS STRING = "{" + Q("id") + ": 7, " + Q("self") + ": {...}, " + Q("tail") + ": " + Q("end") + "}"
+Check("the text goes on normally after the back link", STR$(me2), me2Text)
+Check("a second STR$ of the same structure gives the same text", STR$(me2), me2Text)
+Check("STR$ inside an expression", "<" + STR$(me2) + ">", "<" + me2Text + ">")
+DIM saved AS STRING = STR$(me2)
+Check("STR$ assigned to a variable", saved, me2Text)
+Check("STR$ of a map passed into a FUNC", TextInsideFunc(me2), me2Text)
+
+DIM selfText AS STRING = "{" + Q("id") + ": 3, " + Q("self") + ": {...}}"
+Check("STR$ of a cyclic map answered by a FUNC", STR$(SelfMap(3)), selfText)
+DIM cells AS ARRAY = [SelfMap(3)]
+Check("STR$ of a cyclic map in an array cell", STR$(cells[0]), selfText)
+DIM holder AS MAP
+holder{"m"} = SelfMap(3)
+Check("STR$ of a cyclic map in a map field", STR$(holder{"m"}), selfText)
+
+' ---- parent and child linked through a map field ----
+DIM parent AS MAP
+DIM child AS MAP
+parent{"id"} = 1
+child{"id"} = 2
+parent{"kid"} = child
+child{"parent"} = parent
+DIM fromParent AS STRING = "{" + Q("id") + ": 1, " + Q("kid") + ": {" + Q("id") + ": 2, " + Q("parent") + ": {...}}}"
+DIM fromChild AS STRING = "{" + Q("id") + ": 2, " + Q("parent") + ": {" + Q("id") + ": 1, " + Q("kid") + ": {...}}}"
+Check("printing from the parent end cuts at the back link", STR$(parent), fromParent)
+Check("printing from the child end cuts at the back link", STR$(child), fromChild)
+Check("STR$ of the child reached as a map field", STR$(parent{"kid"}), fromChild)
+Check("the parent gives the same text again", STR$(parent), fromParent)
+Check("a cycle built and written inside a FUNC", BuildAndTextInsideFunc(), "{" + Q("id") + ": 1, " + Q("kid") + ": {" + Q("id") + ": 2, " + Q("parent") + ": {...}}}")
+
+' ---- the link going through an array ----
+DIM dad AS MAP
+DIM son AS MAP
+dad{"id"} = 1
+son{"id"} = 2
+dad{"kids"} = [son]
+son{"parent"} = dad
+DIM dadText AS STRING = "{" + Q("id") + ": 1, " + Q("kids") + ": [{" + Q("id") + ": 2, " + Q("parent") + ": {...}}]}"
+DIM sonText AS STRING = "{" + Q("id") + ": 2, " + Q("parent") + ": {" + Q("id") + ": 1, " + Q("kids") + ": [{...}]}}"
+Check("a cycle through an array, printed from the parent", STR$(dad), dadText)
+Check("a cycle through an array, printed from the child", STR$(son), sonText)
+Check("the parent gives the same text after the array was written", STR$(dad), dadText)
+
+DIM mum AS MAP
+DIM first AS MAP
+DIM last AS MAP
+mum{"id"} = 1
+first{"id"} = 2
+last{"id"} = 3
+mum{"kids"} = [first, last]
+first{"parent"} = mum
+last{"parent"} = mum
+Check("every child up to the last one is written", STR$(mum), "{" + Q("id") + ": 1, " + Q("kids") + ": [{" + Q("id") + ": 2, " + Q("parent") + ": {...}}, {" + Q("id") + ": 3, " + Q("parent") + ": {...}}]}")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

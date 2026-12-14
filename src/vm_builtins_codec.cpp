@@ -397,21 +397,21 @@ static std::string ascii_lower(std::string s) {
 void VM::register_codec_builtins() {
     // ── CODEC: Encoding & Hashing ───────────────────────────
 
-    register_native("CODEC.BASE64_ENCODE$", [](const std::vector<Value>& args) -> Value {
+    register_native("CODEC.BASE64_ENCODE$", 1, -1, [](const std::vector<Value>& args) -> Value {
         const std::string& in = args[0].as_string()->data;
         return Value::make_string(jdb_crypto::base64_encode(in.data(), in.size()));
     });
 
-    register_native("CODEC.BASE64_DECODE$", [](const std::vector<Value>& args) -> Value {
+    register_native("CODEC.BASE64_DECODE$", 1, -1, [](const std::vector<Value>& args) -> Value {
         const std::string& in = args[0].as_string()->data;
         return Value::make_string(jdb_crypto::base64_decode(in.data(), in.size()));
     });
 
-    register_native("CODEC.SHA256$", [](const std::vector<Value>& args) -> Value {
+    register_native("CODEC.SHA256$", 1, -1, [](const std::vector<Value>& args) -> Value {
         return Value::make_string(sha256_hex(args[0].as_string()->data));
     });
 
-    register_native("CODEC.CRC32$", [](const std::vector<Value>& args) -> Value {
+    register_native("CODEC.CRC32$", 1, -1, [](const std::vector<Value>& args) -> Value {
         const std::string& s = args[0].as_string()->data;
         char hex[9];
         snprintf(hex, sizeof(hex), "%08x", crc32_bytes((const uint8_t*)s.data(), s.size()));

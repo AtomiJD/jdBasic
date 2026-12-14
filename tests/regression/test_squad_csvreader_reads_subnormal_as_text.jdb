@@ -1,0 +1,207 @@
+' A cell that spells a subnormal double is a number for CSVREADER, in an
+' inferred column and in a "DOUBLE" column.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM NL AS STRING = CHR$(10)
+DIM Q AS STRING = CHR$(34)
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Halved(times AS INTEGER) AS DOUBLE
+    DIM x AS DOUBLE = 1.0
+    DIM i AS INTEGER
+    FOR i = 1 TO times
+        x = x / 2.0
+    NEXT i
+    RETURN x
+ENDFUNC
+
+SUB CheckNumber(rows AS ARRAY, r AS INTEGER, c AS INTEGER, want AS DOUBLE, label$ AS STRING)
+    TRY
+        Check(TYPEOF(rows[r][c]) = TYPEOF(1.5), label$ + ": the cell is a DOUBLE")
+        Check(rows[r][c] = want, label$ + ": the cell has that value")
+        IF want > 0.0 THEN
+            Check(rows[r][c] > 0, label$ + ": cell > 0 is TRUE")
+            Check(NOT (rows[r][c] < 0), label$ + ": cell < 0 is FALSE")
+        ELSE
+            Check(rows[r][c] < 0, label$ + ": cell < 0 is TRUE")
+            Check(NOT (rows[r][c] > 0), label$ + ": cell > 0 is FALSE")
+        ENDIF
+        Check(rows[r][c] + 1 = 1, label$ + ": cell + 1 is 1")
+    CATCH
+        Check(FALSE, label$ + ": the cell is a number, but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB CheckPlain(rows AS ARRAY, r AS INTEGER, c AS INTEGER, want AS DOUBLE, label$ AS STRING)
+    TRY
+        Check(TYPEOF(rows[r][c]) <> TYPEOF("a") ANDALSO rows[r][c] = want, label$)
+    CATCH
+        Check(FALSE, label$ + ", but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB CheckString(rows AS ARRAY, r AS INTEGER, c AS INTEGER, want$ AS STRING, label$ AS STRING)
+    TRY
+        Check(TYPEOF(rows[r][c]) = TYPEOF("a") ANDALSO rows[r][c] = want$, label$)
+    CATCH
+        Check(FALSE, label$ + ", but raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+DIM smallest AS DOUBLE = Halved(1074)
+DIM smallestNormal AS DOUBLE = Halved(1022)
+' 1e-320 is nearest to 2024 * 2^-1074, and 4.9e-324 to 2^-1074
+DIM tiny AS DOUBLE = smallest * 2024.0
+DIM negTiny AS DOUBLE = 0.0 - tiny
+
+Check(smallest > 0.0 ANDALSO smallest / 2.0 = 0.0, "setup: 2^-1074 is the smallest double above zero")
+Check(VAL("1e-320") = tiny, "setup: VAL of 1e-320 is 2024 * 2^-1074")
+
+DIM path AS STRING = MKTEMP$("csvsubnormal") + ".csv"
+DIM rows AS ARRAY
+
+DIM spellings AS ARRAY = ["1e-320", "-1e-320", "4.9e-324", "1E-320", "9.9998886718268301e-321", "-4.9e-324"]
+DIM wants AS ARRAY = [tiny, negTiny, smallest, tiny, tiny, 0.0 - smallest]
+DIM i AS INTEGER
+DIM want AS DOUBLE
+FOR i = 0 TO LEN(spellings) - 1
+    want = wants[i]
+    TXTWRITER path, spellings[i] + NL
+    rows = CSVREADER(path)
+    CheckNumber(rows, 0, 0, want, spellings[i] + " without types")
+    rows = CSVREADER(path, ",", FALSE, ["AUTO"])
+    CheckNumber(rows, 0, 0, want, spellings[i] + " in an AUTO column")
+    rows = CSVREADER(path, ",", FALSE, ["DOUBLE"])
+    CheckNumber(rows, 0, 0, want, spellings[i] + " in a DOUBLE column")
+
+    TXTWRITER path, Q + spellings[i] + Q + NL
+    rows = CSVREADER(path)
+    CheckNumber(rows, 0, 0, want, spellings[i] + " quoted, inferred")
+    rows = CSVREADER(path, ",", FALSE, ["DOUBLE"])
+    CheckNumber(rows, 0, 0, want, spellings[i] + " quoted, DOUBLE column")
+NEXT i
+
+' columns beyond the types list, and the last row
+TXTWRITER path, "a,1e-320,-1e-320" + NL + "b,2,4.9e-324" + NL
+rows = CSVREADER(path, ",", FALSE, ["STRING"])
+CheckNumber(rows, 0, 1, tiny, "first column beyond the types list")
+CheckNumber(rows, 0, 2, negTiny, "last column beyond the types list")
+CheckNumber(rows, 1, 2, smallest, "last cell of the last row")
+CheckPlain(rows, 1, 1, 2.0, "an integer beside subnormals stays 2")
+CheckString(rows, 1, 0, "b", "a STRING column stays text")
+rows = CSVREADER(path, ",", FALSE, [])
+CheckNumber(rows, 0, 1, tiny, "an empty types list infers")
+
+' header and other delimiters
+DIM delims AS ARRAY = [";", "|", CHR$(9)]
+DIM d AS INTEGER
+FOR d = 0 TO LEN(delims) - 1
+    TXTWRITER path, "p" + delims[d] + "n" + NL + "1e-320" + delims[d] + "-1e-320" + NL
+    rows = CSVREADER(path, delims[d], TRUE)
+    CheckNumber(rows, 0, 0, tiny, "header and delimiter " + STR$(ASC(delims[d])) + ", inferred")
+    CheckNumber(rows, 0, 1, negTiny, "header and delimiter " + STR$(ASC(delims[d])) + ", inferred negative")
+    rows = CSVREADER(path, delims[d], TRUE, ["DOUBLE", "DOUBLE"])
+    CheckNumber(rows, 0, 0, tiny, "header and delimiter " + STR$(ASC(delims[d])) + ", DOUBLE")
+    CheckNumber(rows, 0, 1, negTiny, "header and delimiter " + STR$(ASC(delims[d])) + ", DOUBLE negative")
+NEXT d
+
+' the forms the arguments and the results take
+FUNC EchoText(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+TXTWRITER path, EchoText("1e-" + "320") + NL
+DIM kinds AS ARRAY = ["DOUBLE"]
+DIM opts AS MAP = {"path": path, "delim": ",", "header": FALSE, "kinds": kinds}
+DIM paths AS ARRAY = [path]
+rows = CSVREADER(opts{"path"}, opts{"delim"}, opts{"header"}, opts{"kinds"})
+CheckNumber(rows, 0, 0, tiny, "arguments from map fields")
+rows = CSVREADER(paths[0], EchoText(","), NOT TRUE, [EchoText("DOU" + "BLE")])
+CheckNumber(rows, 0, 0, tiny, "arguments from array cells, expressions and FUNC answers")
+
+DIM typed AS DOUBLE = 0.0
+TRY
+    typed = rows[0][0]
+    Check(typed = tiny, "a DOUBLE variable takes the cell's value")
+CATCH
+    Check(FALSE, "a DOUBLE variable takes the cell, but raised " + ERRMSG$)
+ENDTRY
+
+FUNC InferredInside(p AS STRING) AS DOUBLE
+    DIM found AS ARRAY = CSVREADER(p)
+    RETURN found[0][0]
+ENDFUNC
+
+FUNC DoubleInside(p AS STRING) AS DOUBLE
+    DIM found AS ARRAY = CSVREADER(p, ",", FALSE, ["DOUBLE"])
+    RETURN found[0][0]
+ENDFUNC
+
+TRY
+    Check(InferredInside(path) = tiny, "inside a FUNC an inferred cell has the value")
+CATCH
+    Check(FALSE, "inside a FUNC an inferred cell has the value, but raised " + ERRMSG$)
+ENDTRY
+TRY
+    Check(DoubleInside(path) = tiny, "inside a FUNC a DOUBLE cell has the value")
+CATCH
+    Check(FALSE, "inside a FUNC a DOUBLE cell has the value, but raised " + ERRMSG$)
+ENDTRY
+
+' round trip through CSVWRITER with 17 digits
+DIM largestSub AS DOUBLE = smallestNormal - smallest
+DIM holder AS MAP = {"v": Halved(1030)}
+DIM cells AS ARRAY = [Halved(1060)]
+DIM outRows AS ARRAY = [[tiny, negTiny, smallest, 0.0 - smallest], [largestSub, holder{"v"}, cells[0], Halved(1050) / 3.0]]
+CSVWRITER path, outRows, ",", ["a", "b", "c", "d"], 17
+DIM r AS INTEGER
+DIM c AS INTEGER
+FOR r = 0 TO 1
+    FOR c = 0 TO 3
+        want = outRows[r][c]
+        rows = CSVREADER(path, ",", TRUE)
+        CheckNumber(rows, r, c, want, "round trip inferred, row " + STR$(r) + " column " + STR$(c))
+        rows = CSVREADER(path, ",", TRUE, ["DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE"])
+        CheckNumber(rows, r, c, want, "round trip DOUBLE, row " + STR$(r) + " column " + STR$(c))
+    NEXT c
+NEXT r
+
+' unchanged cells
+TXTWRITER path, "42,-7,2.5,1e-5,2.2250738585072014e-308,0,0.0,abc,1e-320x" + NL
+rows = CSVREADER(path)
+CheckPlain(rows, 0, 0, 42.0, "unchanged: 42 inferred")
+CheckPlain(rows, 0, 1, -7.0, "unchanged: -7 inferred")
+CheckPlain(rows, 0, 2, 2.5, "unchanged: 2.5 inferred")
+CheckPlain(rows, 0, 3, 0.00001, "unchanged: 1e-5 inferred")
+CheckPlain(rows, 0, 4, smallestNormal, "unchanged: the smallest normal double inferred")
+CheckPlain(rows, 0, 5, 0.0, "unchanged: 0 inferred")
+CheckPlain(rows, 0, 6, 0.0, "unchanged: 0.0 inferred")
+CheckString(rows, 0, 7, "abc", "unchanged: abc stays text")
+CheckString(rows, 0, 8, "1e-320x", "unchanged: 1e-320x stays text")
+
+DIM allDouble AS ARRAY = ["DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE"]
+rows = CSVREADER(path, ",", FALSE, allDouble)
+CheckPlain(rows, 0, 0, 42.0, "unchanged: 42 in a DOUBLE column")
+CheckPlain(rows, 0, 1, -7.0, "unchanged: -7 in a DOUBLE column")
+CheckPlain(rows, 0, 2, 2.5, "unchanged: 2.5 in a DOUBLE column")
+CheckPlain(rows, 0, 3, 0.00001, "unchanged: 1e-5 in a DOUBLE column")
+CheckPlain(rows, 0, 4, smallestNormal, "unchanged: the smallest normal double in a DOUBLE column")
+CheckPlain(rows, 0, 5, 0.0, "unchanged: 0 in a DOUBLE column")
+CheckPlain(rows, 0, 6, 0.0, "unchanged: 0.0 in a DOUBLE column")
+CheckPlain(rows, 0, 7, 0.0, "unchanged: abc is 0 in a DOUBLE column")
+CheckPlain(rows, 0, 8, 0.0, "unchanged: 1e-320x is 0 in a DOUBLE column")
+
+KILL path
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

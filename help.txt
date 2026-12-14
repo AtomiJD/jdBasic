@@ -680,7 +680,7 @@ Description: Generates a random Version 4 UUID from the secure random source.
 
 [NODE.PACK$]
 Syntax: NODE.PACK$(value) -> string$
-Description: Encodes any value as a binary JDV1 string (magic "JDV" + version). Kinds, map key order and dates are kept; an array of one numeric kind is stored as one block of raw numbers. Up to 64 levels deep. A UDT becomes a map with "__TYPE__" (interpreter only).
+Description: Encodes any value as a binary JDV1 string (magic "JDV" + version). Kinds, map key order and dates are kept; an array of one numeric kind is stored as one block of raw numbers. Up to 64 levels deep; a map that refers back to itself raises. A UDT becomes a map with "__TYPE__" (interpreter only).
 
 [NODE.UNPACK]
 Syntax: NODE.UNPACK(s$) -> value
@@ -854,7 +854,7 @@ Description: Returns the first CSV line as a string array of column names.
 
 [CSVREADER]
 Syntax: CSVREADER(filename$, [delimiter$], [has_header], [types])
-Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180).
+Description: Reads a CSV file into a 2D array with per-cell type inference (int, double, string). Optional types array forces column types using the AS type names: AUTO, STRING, INTEGER, DOUBLE, DATE, BOOLEAN. An INTEGER column reads a whole number inside the signed 64-bit range exactly. A field in double quotes may hold the delimiter, line breaks and "" for a quote (RFC 4180). A line break inside the quotes is kept byte for byte; outside quotes LF or CR+LF ends a record.
 
 [CSVWRITER]
 Syntax: CSVWRITER filename$, array, [delimiter$], [header_array]
@@ -1153,7 +1153,7 @@ Description: Idempotent. Wakes any tail reader parked in its poll loop within ~5
 
 [FILE.STREAM_LINES]
 Syntax: FILE.STREAM_LINES(path$, ch [, capacity])
-Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch`. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Interp-only.
+Description: Spawns a producer thread that reads `path$` line by line and pushes each line into the channel `ch` by the channel's policy, as CHAN.SEND does: "block" waits for room, "latest" and "ring" drop the oldest line and count it in CHAN.DROPPED. Closes `ch` on EOF (or when the consumer closes it from outside). Returns `ch`. Pair with CHAN.OPEN beforehand. Interp-only.
 
 [FILE.STREAM_TAIL]
 Syntax: FILE.STREAM_TAIL(path$, ch [, capacity])

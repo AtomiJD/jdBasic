@@ -1,0 +1,427 @@
+' A string function given a row of a table of texts answers cell by cell,
+' wherever the row comes from.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " -- got "; got; " expected "; expected
+    ENDIF
+ENDSUB
+
+FUNC MakeRow() AS ARRAY
+    RETURN ["Name", "City"]
+ENDFUNC
+
+FUNC FirstRow() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+SUB CheckParamInSub(rows AS ARRAY)
+    IF ISARR(UCASE$(rows[0])) THEN
+        Check("SUB parameter row: UCASE$", STR$(LEN(UCASE$(rows[0]))) + ":" + JOIN(UCASE$(rows[0]), "|"), "2:NAME|CITY")
+    ELSE
+        Check("SUB parameter row: UCASE$", "no array", "2:NAME|CITY")
+    ENDIF
+    IF ISARR(LCASE$(rows[0])) THEN
+        Check("SUB parameter row: LCASE$", STR$(LEN(LCASE$(rows[0]))) + ":" + JOIN(LCASE$(rows[0]), "|"), "2:name|city")
+    ELSE
+        Check("SUB parameter row: LCASE$", "no array", "2:name|city")
+    ENDIF
+    IF ISARR(UPPER$(rows[0])) THEN
+        Check("SUB parameter row: UPPER$", STR$(LEN(UPPER$(rows[0]))) + ":" + JOIN(UPPER$(rows[0]), "|"), "2:NAME|CITY")
+    ELSE
+        Check("SUB parameter row: UPPER$", "no array", "2:NAME|CITY")
+    ENDIF
+    IF ISARR(LOWER$(rows[0])) THEN
+        Check("SUB parameter row: LOWER$", STR$(LEN(LOWER$(rows[0]))) + ":" + JOIN(LOWER$(rows[0]), "|"), "2:name|city")
+    ELSE
+        Check("SUB parameter row: LOWER$", "no array", "2:name|city")
+    ENDIF
+    IF ISARR(TRIM$(rows[1])) THEN
+        Check("SUB parameter row: TRIM$", STR$(LEN(TRIM$(rows[1]))) + ":" + JOIN(TRIM$(rows[1]), "|"), "2:Ann|Oslo")
+    ELSE
+        Check("SUB parameter row: TRIM$", "no array", "2:Ann|Oslo")
+    ENDIF
+    IF ISARR(LTRIM$(rows[1])) THEN
+        Check("SUB parameter row: LTRIM$", STR$(LEN(LTRIM$(rows[1]))) + ":" + JOIN(LTRIM$(rows[1]), "|"), "2:Ann |Oslo ")
+    ELSE
+        Check("SUB parameter row: LTRIM$", "no array", "2:Ann |Oslo ")
+    ENDIF
+    IF ISARR(RTRIM$(rows[1])) THEN
+        Check("SUB parameter row: RTRIM$", STR$(LEN(RTRIM$(rows[1]))) + ":" + JOIN(RTRIM$(rows[1]), "|"), "2: Ann| Oslo")
+    ELSE
+        Check("SUB parameter row: RTRIM$", "no array", "2: Ann| Oslo")
+    ENDIF
+    IF ISARR(LEFT$(rows[0], 2)) THEN
+        Check("SUB parameter row: LEFT$", STR$(LEN(LEFT$(rows[0], 2))) + ":" + JOIN(LEFT$(rows[0], 2), "|"), "2:Na|Ci")
+    ELSE
+        Check("SUB parameter row: LEFT$", "no array", "2:Na|Ci")
+    ENDIF
+    IF ISARR(RIGHT$(rows[0], 2)) THEN
+        Check("SUB parameter row: RIGHT$", STR$(LEN(RIGHT$(rows[0], 2))) + ":" + JOIN(RIGHT$(rows[0], 2), "|"), "2:me|ty")
+    ELSE
+        Check("SUB parameter row: RIGHT$", "no array", "2:me|ty")
+    ENDIF
+    IF ISARR(MID$(rows[0], 1, 2)) THEN
+        Check("SUB parameter row: MID$", STR$(LEN(MID$(rows[0], 1, 2))) + ":" + JOIN(MID$(rows[0], 1, 2), "|"), "2:am|it")
+    ELSE
+        Check("SUB parameter row: MID$", "no array", "2:am|it")
+    ENDIF
+    IF ISARR(REPLACE$(rows[0], "i", "_")) THEN
+        Check("SUB parameter row: REPLACE$", STR$(LEN(REPLACE$(rows[0], "i", "_"))) + ":" + JOIN(REPLACE$(rows[0], "i", "_"), "|"), "2:Name|C_ty")
+    ELSE
+        Check("SUB parameter row: REPLACE$", "no array", "2:Name|C_ty")
+    ENDIF
+    IF ISARR(ASC(rows[0])) THEN
+        Check("SUB parameter row: ASC", STR$(LEN(ASC(rows[0]))) + ":" + JOIN(ASC(rows[0]), "|"), "2:78|67")
+    ELSE
+        Check("SUB parameter row: ASC", "no array", "2:78|67")
+    ENDIF
+    IF ISARR(INSTR(rows[0], "i")) THEN
+        Check("SUB parameter row: INSTR", STR$(LEN(INSTR(rows[0], "i"))) + ":" + JOIN(INSTR(rows[0], "i"), "|"), "2:-1|1")
+    ELSE
+        Check("SUB parameter row: INSTR", "no array", "2:-1|1")
+    ENDIF
+    IF ISARR(STARTSWITH(rows[0], "N")) THEN
+        Check("SUB parameter row: STARTSWITH", STR$(LEN(STARTSWITH(rows[0], "N"))) + ":" + JOIN(STARTSWITH(rows[0], "N"), "|"), "2:TRUE|FALSE")
+    ELSE
+        Check("SUB parameter row: STARTSWITH", "no array", "2:TRUE|FALSE")
+    ENDIF
+    IF ISARR(ENDSWITH(rows[0], "y")) THEN
+        Check("SUB parameter row: ENDSWITH", STR$(LEN(ENDSWITH(rows[0], "y"))) + ":" + JOIN(ENDSWITH(rows[0], "y"), "|"), "2:FALSE|TRUE")
+    ELSE
+        Check("SUB parameter row: ENDSWITH", "no array", "2:FALSE|TRUE")
+    ENDIF
+ENDSUB
+
+FUNC UpperOfParam(rows AS ARRAY) AS STRING
+    DIM up AS ARRAY = UCASE$(rows[0])
+    RETURN STR$(LEN(up)) + ":" + JOIN(up, "|")
+ENDFUNC
+
+FUNC UpperInsideFunc() AS STRING
+    DIM local AS ARRAY = [["Name", "City"]]
+    RETURN STR$(LEN(UCASE$(local[0]))) + ":" + JOIN(UCASE$(local[0]), "|")
+ENDFUNC
+
+FUNC LeftInsideFunc() AS STRING
+    DIM local AS ARRAY = [["Name", "City"]]
+    DIM i AS INTEGER = 0
+    RETURN STR$(LEN(LEFT$(local[i], 1))) + ":" + JOIN(LEFT$(local[i], 1), "|")
+ENDFUNC
+
+DIM tbl AS ARRAY = [["Name", "City"], ["  Ann ", " Oslo  "]]
+DIM pad AS ARRAY = [["Name", "City"], [" Ann ", " Oslo "]]
+DIM i AS INTEGER = 0
+DIM k AS INTEGER = 1
+
+' ---- row read by a literal position ----
+IF ISARR(UCASE$(tbl[0])) THEN
+    Check("tbl[0]: UCASE$", STR$(LEN(UCASE$(tbl[0]))) + ":" + JOIN(UCASE$(tbl[0]), "|"), "2:NAME|CITY")
+ELSE
+    Check("tbl[0]: UCASE$", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(LCASE$(tbl[0])) THEN
+    Check("tbl[0]: LCASE$", STR$(LEN(LCASE$(tbl[0]))) + ":" + JOIN(LCASE$(tbl[0]), "|"), "2:name|city")
+ELSE
+    Check("tbl[0]: LCASE$", "no array", "2:name|city")
+ENDIF
+IF ISARR(UPPER$(tbl[0])) THEN
+    Check("tbl[0]: UPPER$", STR$(LEN(UPPER$(tbl[0]))) + ":" + JOIN(UPPER$(tbl[0]), "|"), "2:NAME|CITY")
+ELSE
+    Check("tbl[0]: UPPER$", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(LOWER$(tbl[0])) THEN
+    Check("tbl[0]: LOWER$", STR$(LEN(LOWER$(tbl[0]))) + ":" + JOIN(LOWER$(tbl[0]), "|"), "2:name|city")
+ELSE
+    Check("tbl[0]: LOWER$", "no array", "2:name|city")
+ENDIF
+IF ISARR(TRIM$(pad[1])) THEN
+    Check("tbl[1], last row: TRIM$", STR$(LEN(TRIM$(pad[1]))) + ":" + JOIN(TRIM$(pad[1]), "|"), "2:Ann|Oslo")
+ELSE
+    Check("tbl[1], last row: TRIM$", "no array", "2:Ann|Oslo")
+ENDIF
+IF ISARR(LTRIM$(pad[1])) THEN
+    Check("tbl[1]: LTRIM$", STR$(LEN(LTRIM$(pad[1]))) + ":" + JOIN(LTRIM$(pad[1]), "|"), "2:Ann |Oslo ")
+ELSE
+    Check("tbl[1]: LTRIM$", "no array", "2:Ann |Oslo ")
+ENDIF
+IF ISARR(RTRIM$(pad[1])) THEN
+    Check("tbl[1]: RTRIM$", STR$(LEN(RTRIM$(pad[1]))) + ":" + JOIN(RTRIM$(pad[1]), "|"), "2: Ann| Oslo")
+ELSE
+    Check("tbl[1]: RTRIM$", "no array", "2: Ann| Oslo")
+ENDIF
+IF ISARR(LEFT$(tbl[0], 2)) THEN
+    Check("tbl[0]: LEFT$", STR$(LEN(LEFT$(tbl[0], 2))) + ":" + JOIN(LEFT$(tbl[0], 2), "|"), "2:Na|Ci")
+ELSE
+    Check("tbl[0]: LEFT$", "no array", "2:Na|Ci")
+ENDIF
+IF ISARR(LEFT$(tbl[0], 0)) THEN
+    Check("tbl[0]: LEFT$ of zero characters", STR$(LEN(LEFT$(tbl[0], 0))) + ":" + JOIN(LEFT$(tbl[0], 0), "|"), "2:|")
+ELSE
+    Check("tbl[0]: LEFT$ of zero characters", "no array", "2:|")
+ENDIF
+IF ISARR(RIGHT$(tbl[0], 2)) THEN
+    Check("tbl[0]: RIGHT$", STR$(LEN(RIGHT$(tbl[0], 2))) + ":" + JOIN(RIGHT$(tbl[0], 2), "|"), "2:me|ty")
+ELSE
+    Check("tbl[0]: RIGHT$", "no array", "2:me|ty")
+ENDIF
+IF ISARR(MID$(tbl[0], 1, 2)) THEN
+    Check("tbl[0]: MID$ with length", STR$(LEN(MID$(tbl[0], 1, 2))) + ":" + JOIN(MID$(tbl[0], 1, 2), "|"), "2:am|it")
+ELSE
+    Check("tbl[0]: MID$ with length", "no array", "2:am|it")
+ENDIF
+IF ISARR(MID$(tbl[0], 1)) THEN
+    Check("tbl[0]: MID$ without length", STR$(LEN(MID$(tbl[0], 1))) + ":" + JOIN(MID$(tbl[0], 1), "|"), "2:ame|ity")
+ELSE
+    Check("tbl[0]: MID$ without length", "no array", "2:ame|ity")
+ENDIF
+IF ISARR(REPLACE$(tbl[0], "i", "_")) THEN
+    Check("tbl[0]: REPLACE$ first argument", STR$(LEN(REPLACE$(tbl[0], "i", "_"))) + ":" + JOIN(REPLACE$(tbl[0], "i", "_"), "|"), "2:Name|C_ty")
+ELSE
+    Check("tbl[0]: REPLACE$ first argument", "no array", "2:Name|C_ty")
+ENDIF
+IF ISARR(ASC(tbl[0])) THEN
+    Check("tbl[0]: ASC", STR$(LEN(ASC(tbl[0]))) + ":" + JOIN(ASC(tbl[0]), "|"), "2:78|67")
+ELSE
+    Check("tbl[0]: ASC", "no array", "2:78|67")
+ENDIF
+IF ISARR(INSTR(tbl[0], "i")) THEN
+    Check("tbl[0]: INSTR", STR$(LEN(INSTR(tbl[0], "i"))) + ":" + JOIN(INSTR(tbl[0], "i"), "|"), "2:-1|1")
+ELSE
+    Check("tbl[0]: INSTR", "no array", "2:-1|1")
+ENDIF
+IF ISARR(STARTSWITH(tbl[0], "N")) THEN
+    Check("tbl[0]: STARTSWITH", STR$(LEN(STARTSWITH(tbl[0], "N"))) + ":" + JOIN(STARTSWITH(tbl[0], "N"), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("tbl[0]: STARTSWITH", "no array", "2:TRUE|FALSE")
+ENDIF
+IF ISARR(ENDSWITH(tbl[0], "y")) THEN
+    Check("tbl[0]: ENDSWITH", STR$(LEN(ENDSWITH(tbl[0], "y"))) + ":" + JOIN(ENDSWITH(tbl[0], "y"), "|"), "2:FALSE|TRUE")
+ELSE
+    Check("tbl[0]: ENDSWITH", "no array", "2:FALSE|TRUE")
+ENDIF
+
+' ---- the answer is an array of the row's length ----
+Check("LEN(UCASE$(tbl[0])) is 2", STR$(LEN(UCASE$(tbl[0]))), "2")
+DIM up AS ARRAY = UCASE$(tbl[0])
+Check("the answer can be stored AS ARRAY and joined", JOIN(up, ","), "NAME,CITY")
+Check("the stored answer has 2 cells", STR$(LEN(up)), "2")
+IF ISARR(tbl[0]) THEN
+    Check("the row itself is unchanged", STR$(LEN(tbl[0])) + ":" + JOIN(tbl[0], "|"), "2:Name|City")
+ELSE
+    Check("the row itself is unchanged", "no array", "2:Name|City")
+ENDIF
+
+' ---- position from a variable, an expression, a FUNC ----
+IF ISARR(UCASE$(tbl[i])) THEN
+    Check("tbl[i]: UCASE$", STR$(LEN(UCASE$(tbl[i]))) + ":" + JOIN(UCASE$(tbl[i]), "|"), "2:NAME|CITY")
+ELSE
+    Check("tbl[i]: UCASE$", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(TRIM$(tbl[k])) THEN
+    Check("tbl[k], last row: TRIM$", STR$(LEN(TRIM$(tbl[k]))) + ":" + JOIN(TRIM$(tbl[k]), "|"), "2:Ann|Oslo")
+ELSE
+    Check("tbl[k], last row: TRIM$", "no array", "2:Ann|Oslo")
+ENDIF
+IF ISARR(TRIM$(tbl[i + 1])) THEN
+    Check("tbl[i + 1]: TRIM$", STR$(LEN(TRIM$(tbl[i + 1]))) + ":" + JOIN(TRIM$(tbl[i + 1]), "|"), "2:Ann|Oslo")
+ELSE
+    Check("tbl[i + 1]: TRIM$", "no array", "2:Ann|Oslo")
+ENDIF
+IF ISARR(LCASE$(tbl[FirstRow()])) THEN
+    Check("tbl[FirstRow()]: LCASE$", STR$(LEN(LCASE$(tbl[FirstRow()]))) + ":" + JOIN(LCASE$(tbl[FirstRow()]), "|"), "2:name|city")
+ELSE
+    Check("tbl[FirstRow()]: LCASE$", "no array", "2:name|city")
+ENDIF
+IF ISARR(LEFT$(tbl[i], k + 1)) THEN
+    Check("tbl[i]: LEFT$ with a computed count", STR$(LEN(LEFT$(tbl[i], k + 1))) + ":" + JOIN(LEFT$(tbl[i], k + 1), "|"), "2:Na|Ci")
+ELSE
+    Check("tbl[i]: LEFT$ with a computed count", "no array", "2:Na|Ci")
+ENDIF
+IF ISARR(ASC(tbl[i])) THEN
+    Check("tbl[i]: ASC", STR$(LEN(ASC(tbl[i]))) + ":" + JOIN(ASC(tbl[i]), "|"), "2:78|67")
+ELSE
+    Check("tbl[i]: ASC", "no array", "2:78|67")
+ENDIF
+IF ISARR(INSTR(tbl[i], "a")) THEN
+    Check("tbl[i]: INSTR", STR$(LEN(INSTR(tbl[i], "a"))) + ":" + JOIN(INSTR(tbl[i], "a"), "|"), "2:1|-1")
+ELSE
+    Check("tbl[i]: INSTR", "no array", "2:1|-1")
+ENDIF
+FOR i = 0 TO 1
+    IF i = 1 THEN Check("tbl[i] as loop variable: TRIM$", STR$(LEN(TRIM$(tbl[i]))) + ":" + JOIN(TRIM$(tbl[i]), "|"), "2:Ann|Oslo")
+NEXT i
+i = 0
+
+' ---- empty, one element, deeper nesting ----
+DIM edge AS ARRAY = [[], ["solo"]]
+Check("empty row: UCASE$ has no cells", STR$(LEN(UCASE$(edge[0]))), "0")
+Check("empty row: LEFT$ has no cells", STR$(LEN(LEFT$(edge[0], 1))), "0")
+Check("empty row: ASC has no cells", STR$(LEN(ASC(edge[0]))), "0")
+Check("empty row: STARTSWITH has no cells", STR$(LEN(STARTSWITH(edge[0], "a"))), "0")
+IF ISARR(UCASE$(edge[1])) THEN
+    Check("one-element row: UCASE$", STR$(LEN(UCASE$(edge[1]))) + ":" + JOIN(UCASE$(edge[1]), "|"), "1:SOLO")
+ELSE
+    Check("one-element row: UCASE$", "no array", "1:SOLO")
+ENDIF
+IF ISARR(INSTR(edge[1], "o")) THEN
+    Check("one-element row: INSTR", STR$(LEN(INSTR(edge[1], "o"))) + ":" + JOIN(INSTR(edge[1], "o"), "|"), "1:1")
+ELSE
+    Check("one-element row: INSTR", "no array", "1:1")
+ENDIF
+DIM cube AS ARRAY = [[["ab", "cd"]]]
+IF ISARR(UCASE$(cube[0][0])) THEN
+    Check("row of a deeper nested array", STR$(LEN(UCASE$(cube[0][0]))) + ":" + JOIN(UCASE$(cube[0][0]), "|"), "2:AB|CD")
+ELSE
+    Check("row of a deeper nested array", "no array", "2:AB|CD")
+ENDIF
+
+' ---- row of an array held by a map key ----
+DIM sheets AS MAP
+sheets{"staff"} = tbl
+DIM staffKey AS STRING = "staff"
+IF ISARR(UCASE$(sheets{"staff"}[0])) THEN
+    Check("sheets{key}[0]: UCASE$", STR$(LEN(UCASE$(sheets{"staff"}[0]))) + ":" + JOIN(UCASE$(sheets{"staff"}[0]), "|"), "2:NAME|CITY")
+ELSE
+    Check("sheets{key}[0]: UCASE$", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(LCASE$(sheets{staffKey}[i])) THEN
+    Check("sheets{variable}[i]: LCASE$", STR$(LEN(LCASE$(sheets{staffKey}[i]))) + ":" + JOIN(LCASE$(sheets{staffKey}[i]), "|"), "2:name|city")
+ELSE
+    Check("sheets{variable}[i]: LCASE$", "no array", "2:name|city")
+ENDIF
+IF ISARR(TRIM$(sheets{"staff"}[1])) THEN
+    Check("sheets{key}[1], last row: TRIM$", STR$(LEN(TRIM$(sheets{"staff"}[1]))) + ":" + JOIN(TRIM$(sheets{"staff"}[1]), "|"), "2:Ann|Oslo")
+ELSE
+    Check("sheets{key}[1], last row: TRIM$", "no array", "2:Ann|Oslo")
+ENDIF
+IF ISARR(LEFT$(sheets{"staff"}[0], 1)) THEN
+    Check("sheets{key}[0]: LEFT$", STR$(LEN(LEFT$(sheets{"staff"}[0], 1))) + ":" + JOIN(LEFT$(sheets{"staff"}[0], 1), "|"), "2:N|C")
+ELSE
+    Check("sheets{key}[0]: LEFT$", "no array", "2:N|C")
+ENDIF
+IF ISARR(REPLACE$(sheets{"staff"}[0], "a", "4")) THEN
+    Check("sheets{key}[0]: REPLACE$", STR$(LEN(REPLACE$(sheets{"staff"}[0], "a", "4"))) + ":" + JOIN(REPLACE$(sheets{"staff"}[0], "a", "4"), "|"), "2:N4me|City")
+ELSE
+    Check("sheets{key}[0]: REPLACE$", "no array", "2:N4me|City")
+ENDIF
+IF ISARR(ENDSWITH(sheets{"staff"}[0], "e")) THEN
+    Check("sheets{key}[0]: ENDSWITH", STR$(LEN(ENDSWITH(sheets{"staff"}[0], "e"))) + ":" + JOIN(ENDSWITH(sheets{"staff"}[0], "e"), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("sheets{key}[0]: ENDSWITH", "no array", "2:TRUE|FALSE")
+ENDIF
+
+' ---- row of an AS ARRAY parameter, row inside a FUNC ----
+CheckParamInSub(pad)
+Check("FUNC parameter rows[0] stored AS ARRAY", UpperOfParam(tbl), "2:NAME|CITY")
+Check("literal passed AS ARRAY, rows[0]", UpperOfParam([["x", "y"]]), "2:X|Y")
+Check("row of a local table inside a FUNC", UpperInsideFunc(), "2:NAME|CITY")
+Check("row by variable position inside a FUNC", LeftInsideFunc(), "2:N|C")
+
+' ---- forms that work and must stay ----
+DIM head AS ARRAY = tbl[0]
+IF ISARR(UCASE$(head)) THEN
+    Check("row held in a variable", STR$(LEN(UCASE$(head))) + ":" + JOIN(UCASE$(head), "|"), "2:NAME|CITY")
+ELSE
+    Check("row held in a variable", "no array", "2:NAME|CITY")
+ENDIF
+DIM m AS MAP
+m{"k"} = ["Name", "City"]
+IF ISARR(UCASE$(m{"k"})) THEN
+    Check("array read by a map key", STR$(LEN(UCASE$(m{"k"}))) + ":" + JOIN(UCASE$(m{"k"}), "|"), "2:NAME|CITY")
+ELSE
+    Check("array read by a map key", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(UCASE$(MakeRow())) THEN
+    Check("array answered by a FUNC", STR$(LEN(UCASE$(MakeRow()))) + ":" + JOIN(UCASE$(MakeRow()), "|"), "2:NAME|CITY")
+ELSE
+    Check("array answered by a FUNC", "no array", "2:NAME|CITY")
+ENDIF
+IF ISARR(UCASE$(["Name", "City"])) THEN
+    Check("array literal", STR$(LEN(UCASE$(["Name", "City"]))) + ":" + JOIN(UCASE$(["Name", "City"]), "|"), "2:NAME|CITY")
+ELSE
+    Check("array literal", "no array", "2:NAME|CITY")
+ENDIF
+DIM seen AS STRING = ""
+FOR EACH row IN tbl
+    seen = seen + STR$(LEN(LCASE$(row))) + ":" + JOIN(LCASE$(row), "|") + ";"
+NEXT row
+Check("FOR EACH element", seen, "2:name|city;2:  ann | oslo  ;")
+
+' ---- a single text cell answers one value ----
+DIM names AS ARRAY = ["Ann", "Bob"]
+Check("tbl[0][1] answers one text", UCASE$(tbl[0][1]), "CITY")
+Check("names[i] answers one text", UCASE$(names[i]), "ANN")
+Check("names[1], last cell, answers one text", LEFT$(names[1], 2), "Bo")
+Check("tbl[0][0]: ASC answers one number", STR$(ASC(tbl[0][0])), "78")
+Check("tbl[0][1]: INSTR answers one number", STR$(INSTR(tbl[0][1], "i")), "1")
+Check("tbl[0][0]: STARTSWITH answers one truth value", STR$(STARTSWITH(tbl[0][0], "N")), "TRUE")
+Check("an empty text cell stays one empty text", "<" + UCASE$([""][0]) + ">", "<>")
+
+' ---- number, truth value and date cells are read as STR$ text ----
+DIM numbers AS ARRAY = [123, 45]
+DIM truths AS ARRAY = [TRUE, FALSE]
+DIM dates AS ARRAY = [CDATE("2024-01-15")]
+Check("number cell is read as its STR$ text", UCASE$(numbers[0]), "123")
+Check("number cell: INSTR", STR$(INSTR(numbers[i], "3")), "2")
+Check("truth value cell is read as its STR$ text", LCASE$(truths[0]), "true")
+Check("date cell is read as its STR$ text", LEFT$(dates[0], 10), "2024-01-15")
+
+' ---- array as the second text argument ----
+DIM a AS ARRAY = [["a", "b"], ["c", "b"]]
+DIM second AS ARRAY = a[0]
+IF ISARR(INSTR("xbx", second)) THEN
+    Check("INSTR, second argument in a variable", STR$(LEN(INSTR("xbx", second))) + ":" + JOIN(INSTR("xbx", second), "|"), "2:-1|1")
+ELSE
+    Check("INSTR, second argument in a variable", "no array", "2:-1|1")
+ENDIF
+IF ISARR(STARTSWITH("abc", second)) THEN
+    Check("STARTSWITH, second argument in a variable", STR$(LEN(STARTSWITH("abc", second))) + ":" + JOIN(STARTSWITH("abc", second), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("STARTSWITH, second argument in a variable", "no array", "2:TRUE|FALSE")
+ENDIF
+IF ISARR(INSTR("xbx", a[0])) THEN
+    Check("INSTR(text, a[0])", STR$(LEN(INSTR("xbx", a[0]))) + ":" + JOIN(INSTR("xbx", a[0]), "|"), "2:-1|1")
+ELSE
+    Check("INSTR(text, a[0])", "no array", "2:-1|1")
+ENDIF
+IF ISARR(STARTSWITH("abc", a[0])) THEN
+    Check("STARTSWITH(text, a[0])", STR$(LEN(STARTSWITH("abc", a[0]))) + ":" + JOIN(STARTSWITH("abc", a[0]), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("STARTSWITH(text, a[0])", "no array", "2:TRUE|FALSE")
+ENDIF
+IF ISARR(ENDSWITH("abc", a[1])) THEN
+    Check("ENDSWITH(text, a[1])", STR$(LEN(ENDSWITH("abc", a[1]))) + ":" + JOIN(ENDSWITH("abc", a[1]), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("ENDSWITH(text, a[1])", "no array", "2:TRUE|FALSE")
+ENDIF
+IF ISARR(INSTR("xbx", a[i])) THEN
+    Check("INSTR(text, a[i])", STR$(LEN(INSTR("xbx", a[i]))) + ":" + JOIN(INSTR("xbx", a[i]), "|"), "2:-1|1")
+ELSE
+    Check("INSTR(text, a[i])", "no array", "2:-1|1")
+ENDIF
+DIM held AS MAP
+held{"t"} = a
+IF ISARR(STARTSWITH("abc", held{"t"}[0])) THEN
+    Check("STARTSWITH(text, map{key}[0])", STR$(LEN(STARTSWITH("abc", held{"t"}[0]))) + ":" + JOIN(STARTSWITH("abc", held{"t"}[0]), "|"), "2:TRUE|FALSE")
+ELSE
+    Check("STARTSWITH(text, map{key}[0])", "no array", "2:TRUE|FALSE")
+ENDIF
+Check("INSTR(text, empty row) has no cells", STR$(LEN(INSTR("xbx", edge[0]))), "0")
+
+' ---- REPLACE$ with an array as the replacement ----
+DIM repl AS STRING = REPLACE$("abc", "b", second)
+Check("REPLACE$ with the replacement in a variable", repl, "a[a, b]c")
+DIM replCell AS STRING = REPLACE$("abc", "b", a[0])
+Check("REPLACE$(text, find, a[0]) answers what the variable form answers", replCell, "a[a, b]c")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

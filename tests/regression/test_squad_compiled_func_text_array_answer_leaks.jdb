@@ -1,0 +1,376 @@
+' An array answered by a FUNC is freed once nothing holds it, like an array a
+' builtin answers directly: a loop that calls the FUNC and overwrites the
+' variable stays at a flat heap size, and the values stay unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+CONST ROW_TEXT$ = "abcdefg,"
+DIM text400$ = REPEAT$(ROW_TEXT$, 49) + "lastone!"
+DIM words AS ARRAY = ["ab", "cd", "ef"]
+DIM table_of AS MAP = {"alpha": 1, "beta": 2, "gamma": 3}
+DIM base_list AS ARRAY = ["g1", "g2", "g3"]
+
+FUNC SplitIt(s$) AS ARRAY
+    RETURN SPLIT(s$, ",")
+ENDFUNC
+FUNC SplitLocal(s$) AS ARRAY
+    DIM r AS ARRAY = SPLIT(s$, ",")
+    RETURN r
+ENDFUNC
+FUNC Upper(a AS ARRAY) AS ARRAY
+    RETURN UCASE$(a)
+ENDFUNC
+FUNC Marked(a AS ARRAY) AS ARRAY
+    RETURN SELECT(LAMBDA s -> s + "!", a)
+ENDFUNC
+FUNC Suffixed(a AS ARRAY) AS ARRAY
+    RETURN a + "x"
+ENDFUNC
+FUNC Extended(a AS ARRAY) AS ARRAY
+    RETURN APPEND(a, [1, 2])
+ENDFUNC
+FUNC KeysOf(m AS MAP) AS ARRAY
+    RETURN MAP.KEYS(m)
+ENDFUNC
+FUNC SplitAny(s$) AS VARIANT
+    RETURN SPLIT(s$, ",")
+ENDFUNC
+FUNC Grid() AS ARRAY
+    RETURN JSON.PARSE("[{""v"": 1}, [2, 3], ""t""]")
+ENDFUNC
+
+FUNC LiteralList() AS ARRAY
+    RETURN ["l1", "l2", "l3"]
+ENDFUNC
+FUNC OneMore(a AS ARRAY) AS ARRAY
+    RETURN APPEND(a, "d")
+ENDFUNC
+FUNC Sorted(a AS ARRAY) AS ARRAY
+    RETURN SORT(a)
+ENDFUNC
+FUNC Reversed(a AS ARRAY) AS ARRAY
+    RETURN REVERSE(a)
+ENDFUNC
+FUNC FirstTwo(a AS ARRAY) AS ARRAY
+    RETURN TAKE(2, a)
+ENDFUNC
+FUNC LongOnes(a AS ARRAY) AS ARRAY
+    RETURN FILTER(LAMBDA s -> LEN(s) = 2, a)
+ENDFUNC
+FUNC Numbers() AS ARRAY
+    RETURN IOTA(5)
+ENDFUNC
+FUNC BaseList() AS ARRAY
+    RETURN base_list
+ENDFUNC
+
+' ---- values stay unchanged -------------------------------------------------
+
+DIM got AS ARRAY = SplitIt(text400$)
+Check(LEN(got) = 50 AND got[0] = "abcdefg" AND got[49] = "lastone!", "RETURN SPLIT answers every part of a 400-byte text, first and last")
+got = SplitIt("one")
+Check(LEN(got) = 1 AND got[0] = "one", "RETURN SPLIT of a literal with one element")
+DIM line_var$ = "q,r"
+got = SplitIt(line_var$)
+Check(JOIN(got, "|") = "q|r", "RETURN SPLIT of a variable")
+got = SplitIt(line_var$ + ",s")
+Check(JOIN(got, "|") = "q|r|s", "RETURN SPLIT of an expression")
+got = SplitIt(UCASE$("m,n"))
+Check(JOIN(got, "|") = "M|N", "RETURN SPLIT of a function answer")
+DIM lines AS ARRAY = ["c1,c2"]
+got = SplitIt(lines[0])
+Check(JOIN(got, "|") = "c1|c2", "RETURN SPLIT of an array cell")
+DIM conf AS MAP = {"line": "f1,f2"}
+got = SplitIt(conf{"line"})
+Check(JOIN(got, "|") = "f1|f2", "RETURN SPLIT of a map field")
+
+FUNC InsideSplit() AS STRING
+    DIM own AS ARRAY = SplitIt("i1,i2")
+    DIM first_seen$ = JOIN(own, "|")
+    own = SplitIt("i3")
+    RETURN first_seen$ + "/" + JOIN(own, "|") + "/" + STR$(LEN(SplitIt("a,b,c")))
+ENDFUNC
+Check(InsideSplit() = "i1|i2/i3/3", "answers received inside a FUNC read right")
+
+got = SplitLocal("u,v")
+Check(JOIN(got, "|") = "u|v", "RETURN of a local DIM from SPLIT answers its cells")
+
+got = Upper(words)
+Check(JOIN(got, "|") = "AB|CD|EF", "RETURN UCASE$(a) of a variable")
+got = Upper(["z"])
+Check(LEN(got) = 1 AND got[0] = "Z", "RETURN UCASE$(a) of a one-element literal")
+got = Upper([])
+Check(LEN(got) = 0, "RETURN UCASE$(a) of an empty array")
+got = Upper(words + "q")
+Check(JOIN(got, "|") = "ABQ|CDQ|EFQ", "RETURN UCASE$(a) of an expression")
+got = Upper(SplitIt("h,i"))
+Check(JOIN(got, "|") = "H|I", "RETURN UCASE$(a) of a function answer")
+DIM nest AS ARRAY = [["n1", "n2"]]
+got = Upper(nest[0])
+Check(JOIN(got, "|") = "N1|N2", "RETURN UCASE$(a) of an array cell")
+DIM holder AS MAP = {"list": ["m1", "m2"]}
+got = Upper(holder{"list"})
+Check(JOIN(got, "|") = "M1|M2", "RETURN UCASE$(a) of a map field")
+Check(JOIN(words, "|") = "ab|cd|ef", "the argument stays as it was")
+
+got = Marked(words)
+Check(JOIN(got, "|") = "ab!|cd!|ef!", "RETURN SELECT answers the mapped texts")
+got = Marked([])
+Check(LEN(got) = 0, "RETURN SELECT over an empty array")
+got = Suffixed(words)
+Check(JOIN(got, "|") = "abx|cdx|efx", "RETURN a + ""x"" joins every cell")
+got = Suffixed([])
+Check(LEN(got) = 0, "RETURN a + ""x"" of an empty array")
+got = Extended(words)
+Check(LEN(got) = 5 AND JOIN(got, "|") = "ab|cd|ef|1|2", "RETURN APPEND(a, [1, 2]) adds both elements")
+got = KeysOf(table_of)
+Check(JOIN(got, "|") = "alpha|beta|gamma", "RETURN MAP.KEYS(m) answers the keys")
+DIM no_keys AS MAP = {}
+got = KeysOf(no_keys)
+Check(LEN(got) = 0, "RETURN MAP.KEYS of an empty map")
+got = SplitAny("v1,v2")
+Check(JOIN(got, "|") = "v1|v2", "a FUNC AS VARIANT answers the parts")
+got = Grid()
+Check(LEN(got) = 3 AND got[0]{"v"} = 1 AND got[1][1] = 3 AND got[2] = "t", "a JSON.PARSE list with a map and an array reads back")
+
+' ---- another holder keeps reading the same cells ---------------------------
+
+DIM shelf AS ARRAY = [0]
+DIM store AS MAP = {}
+DIM twin AS ARRAY = []
+DIM reader AS VARIANT
+
+FUNC Same(a AS ARRAY) AS ARRAY
+    RETURN a
+ENDFUNC
+FUNC IntoCell() AS ARRAY
+    DIM r AS ARRAY = SPLIT("cell1,cell2", ",")
+    shelf[0] = r
+    RETURN r
+ENDFUNC
+FUNC IntoKey() AS ARRAY
+    DIM r AS ARRAY = SPLIT("key1,key2", ",")
+    store{"k"} = r
+    RETURN r
+ENDFUNC
+FUNC IntoCapture() AS ARRAY
+    DIM r AS ARRAY = SPLIT("cap1,cap2", ",")
+    reader = LAMBDA USE(r) i -> r[i]
+    RETURN r
+ENDFUNC
+FUNC IntoTwin() AS ARRAY
+    DIM r AS ARRAY = SPLIT("twin1,twin2", ",")
+    twin = r
+    RETURN r
+ENDFUNC
+FUNC FromCell() AS ARRAY
+    RETURN shelf[0]
+ENDFUNC
+FUNC FromKey() AS ARRAY
+    RETURN store{"k"}
+ENDFUNC
+
+' New arrays of the same size take over any block that was freed too early.
+SUB Scramble()
+    DIM j AS INTEGER
+    FOR j = 1 TO 200
+        DIM junk AS ARRAY = SPLIT("junk1,junk2", ",")
+    NEXT j
+ENDSUB
+
+DIM mine AS ARRAY = SPLIT("par1,par2", ",")
+DIM round_no AS INTEGER
+FOR round_no = 1 TO 100
+    got = Same(mine)
+    got = ["other"]
+    DIM brief AS ARRAY = Same(mine)
+NEXT round_no
+Scramble()
+Check(JOIN(mine, "|") = "par1|par2", "a FUNC that returns its parameter leaves the caller's array alone")
+got = Same(mine)
+got[1] = "written"
+Check(mine[1] = "written", "the returned parameter is the same array as the caller's")
+
+FOR round_no = 1 TO 100
+    got = BaseList()
+    got = ["other"]
+    DIM brief2 AS ARRAY = BaseList()
+NEXT round_no
+Scramble()
+Check(JOIN(base_list, "|") = "g1|g2|g3", "a FUNC that returns a global does not free it")
+
+FOR round_no = 1 TO 100
+    got = IntoCell()
+    got = ["other"]
+NEXT round_no
+Scramble()
+Check(JOIN(shelf[0], "|") = "cell1|cell2", "an array stored in a cell is still there after the answer is dropped")
+FOR round_no = 1 TO 100
+    got = FromCell()
+    got = ["other"]
+NEXT round_no
+Scramble()
+Check(JOIN(shelf[0], "|") = "cell1|cell2", "a FUNC that returns a cell's array does not free it")
+
+FOR round_no = 1 TO 100
+    got = IntoKey()
+    got = ["other"]
+NEXT round_no
+Scramble()
+Check(JOIN(store{"k"}, "|") = "key1|key2", "an array stored under a map key is still there after the answer is dropped")
+FOR round_no = 1 TO 100
+    got = FromKey()
+    got = ["other"]
+NEXT round_no
+Scramble()
+Check(JOIN(store{"k"}, "|") = "key1|key2", "a FUNC that returns a map key's array does not free it")
+
+FOR round_no = 1 TO 100
+    got = IntoCapture()
+    got = ["other"]
+NEXT round_no
+Scramble()
+DIM picks AS ARRAY = SELECT(reader, [0, 1])
+Check(JOIN(picks, "|") = "cap1|cap2", "a captured array is still there after the answer is dropped")
+
+FOR round_no = 1 TO 100
+    got = IntoTwin()
+    got = ["other"]
+NEXT round_no
+Scramble()
+Check(JOIN(twin, "|") = "twin1|twin2", "an array another variable holds is still there after the answer is dropped")
+
+' ---- the heap stays flat ---------------------------------------------------
+
+CONST HEAP_LIMIT = 65536
+CONST WARMUP = 300
+CONST PASSES = 5000
+
+' These two are only assigned and read: a cell write or an alias of a name
+' anywhere in the program keeps the strings of its arrays.
+DIM slot AS ARRAY = []
+DIM direct AS ARRAY = []
+
+SUB Churn(form AS INTEGER, passes AS INTEGER)
+    DIM j AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR j = 1 TO passes
+        IF form = 1 THEN slot = SplitIt(text400$)
+        IF form = 2 THEN slot = SplitLocal(text400$)
+        IF form = 3 THEN slot = Upper(words)
+        IF form = 4 THEN slot = Marked(words)
+        IF form = 5 THEN slot = Suffixed(words)
+        IF form = 6 THEN slot = Extended(words)
+        IF form = 7 THEN slot = KeysOf(table_of)
+        IF form = 8 THEN slot = SplitAny(text400$)
+        IF form = 9 THEN slot = Grid()
+        IF form = 10 THEN
+            DIM own AS ARRAY = SplitIt(text400$)
+        ENDIF
+        IF form = 11 THEN n = LEN(SplitIt(text400$))
+        IF form = 12 THEN
+            DIM own_up AS ARRAY = Upper(words)
+        ENDIF
+        IF form = 13 THEN n = LEN(KeysOf(table_of))
+        IF form = 20 THEN slot = LiteralList()
+        IF form = 21 THEN slot = OneMore(words)
+        IF form = 22 THEN slot = Sorted(words)
+        IF form = 23 THEN slot = Reversed(words)
+        IF form = 24 THEN slot = FirstTwo(words)
+        IF form = 25 THEN slot = LongOnes(words)
+        IF form = 26 THEN slot = Numbers()
+        IF form = 27 THEN slot = BaseList()
+        IF form = 28 THEN direct = SPLIT(text400$, ",")
+    NEXT j
+ENDSUB
+
+' The heap is read after N and after 3N passes: a leak grows over both
+' stretches, a one-off step of the allocator lands in one of them only.
+' Under JDB_RC_POISON nothing is handed back.
+SUB Judge(h0 AS INTEGER, h1 AS INTEGER, h3 AS INTEGER, what AS STRING)
+    IF GETENV$("JDB_RC_POISON") <> "" THEN RETURN
+    DIM leaks AS BOOLEAN = h1 - h0 >= HEAP_LIMIT ANDALSO h3 - h1 >= HEAP_LIMIT
+    IF leaks THEN PRINT "  grew by "; h1 - h0; " over N and "; h3 - h1; " over the next 2N"
+    Check(NOT leaks, what)
+ENDSUB
+
+SUB Flat(form AS INTEGER, what AS STRING)
+    Churn(form, WARMUP)
+    DIM h0 AS INTEGER = SYS.HEAP()
+    Churn(form, PASSES)
+    DIM h1 AS INTEGER = SYS.HEAP()
+    Churn(form, 2 * PASSES)
+    DIM h3 AS INTEGER = SYS.HEAP()
+    Judge(h0, h1, h3, what)
+ENDSUB
+
+Flat(1, "flat heap: RETURN SPLIT assigned to a global in a SUB loop")
+Flat(2, "flat heap: DIM r = SPLIT then RETURN r")
+Flat(3, "flat heap: RETURN UCASE$(a)")
+Flat(4, "flat heap: RETURN SELECT(lambda, a)")
+Flat(5, "flat heap: RETURN a + ""x""")
+Flat(6, "flat heap: RETURN APPEND(a, [1, 2])")
+Flat(7, "flat heap: RETURN MAP.KEYS(m)")
+Flat(8, "flat heap: a FUNC AS VARIANT that returns SPLIT")
+Flat(9, "flat heap: RETURN JSON.PARSE of a list holding a map and an array")
+Flat(10, "flat heap: DIM own AS ARRAY = F() inside the loop, SPLIT")
+Flat(11, "flat heap: LEN(F()) only reads the answer, SPLIT")
+Flat(12, "flat heap: DIM own AS ARRAY = F() inside the loop, UCASE$")
+Flat(13, "flat heap: LEN(F()) only reads the answer, MAP.KEYS")
+Flat(20, "stays flat: RETURN of a literal")
+Flat(21, "stays flat: RETURN APPEND(a, ""d"")")
+Flat(22, "stays flat: RETURN SORT(a)")
+Flat(23, "stays flat: RETURN REVERSE(a)")
+Flat(24, "stays flat: RETURN TAKE")
+Flat(25, "stays flat: RETURN FILTER")
+Flat(26, "stays flat: RETURN IOTA")
+Flat(27, "stays flat: RETURN of the global itself")
+Flat(28, "stays flat: g = SPLIT without a FUNC")
+Check(JOIN(words, "|") = "ab|cd|ef" AND JOIN(base_list, "|") = "g1|g2|g3", "the sources read the same after all the passes")
+
+' The same in a loop at the top level of the program.
+DIM k AS INTEGER
+DIM top_slot AS ARRAY = []
+FOR k = 1 TO WARMUP
+    top_slot = SplitIt(text400$)
+NEXT k
+DIM top0 AS INTEGER = SYS.HEAP()
+FOR k = 1 TO PASSES
+    top_slot = SplitIt(text400$)
+NEXT k
+DIM top1 AS INTEGER = SYS.HEAP()
+FOR k = 1 TO 2 * PASSES
+    top_slot = SplitIt(text400$)
+NEXT k
+DIM top3 AS INTEGER = SYS.HEAP()
+Judge(top0, top1, top3, "flat heap: RETURN SPLIT assigned to a global in a top-level loop")
+Check(LEN(top_slot) = 50 AND top_slot[49] = "lastone!", "the last answer of the top-level loop reads back")
+
+FOR k = 1 TO WARMUP
+    DIM top_own AS ARRAY = Suffixed(words)
+NEXT k
+top0 = SYS.HEAP()
+FOR k = 1 TO PASSES
+    DIM top_own AS ARRAY = Suffixed(words)
+NEXT k
+top1 = SYS.HEAP()
+FOR k = 1 TO 2 * PASSES
+    DIM top_own AS ARRAY = Suffixed(words)
+NEXT k
+top3 = SYS.HEAP()
+Judge(top0, top1, top3, "flat heap: DIM own AS ARRAY = F() in a top-level loop")
+Check(JOIN(top_own, "|") = "abx|cdx|efx", "the declared answer of the top-level loop reads back")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

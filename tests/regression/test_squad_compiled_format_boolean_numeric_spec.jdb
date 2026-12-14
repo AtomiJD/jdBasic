@@ -1,0 +1,110 @@
+OPTION "EXPLICIT"
+' FORMAT$ with a number spec formats a BOOLEAN as 1 (TRUE) or 0 (FALSE).
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " got ["; got; "] want ["; want; "]"
+    ENDIF
+ENDSUB
+
+FUNC IsBig(x AS INTEGER) AS BOOLEAN
+    RETURN x > 3
+ENDFUNC
+
+FUNC InFunc(flag AS BOOLEAN) AS STRING
+    RETURN FORMAT$("{:d}|{:.1f}|{:5d}", flag, flag, flag)
+ENDFUNC
+
+FUNC FromMap(rec AS MAP) AS STRING
+    RETURN FORMAT$("{:d}", rec{"on"})
+ENDFUNC
+
+DIM t AS BOOLEAN = TRUE
+DIM f AS BOOLEAN = FALSE
+DIM n AS INTEGER = 5
+DIM fromCmp AS BOOLEAN = n > 3
+DIM fromCmpFalse AS BOOLEAN = n > 30
+DIM flags[2] AS BOOLEAN
+flags[0] = TRUE
+flags[1] = FALSE
+DIM m AS MAP = {"on": TRUE, "off": FALSE}
+
+Check FORMAT$("{}", t), "TRUE", "{} of a TRUE variable prints TRUE"
+Check FORMAT$("{}", f), "FALSE", "{} of a FALSE variable prints FALSE"
+Check FORMAT$("{}", TRUE), "TRUE", "{} of the literal TRUE prints TRUE"
+Check FORMAT$("{}", FALSE), "FALSE", "{} of the literal FALSE prints FALSE"
+
+Check FORMAT$("{:d}", t), "1", "{:d} of a TRUE variable is 1"
+Check FORMAT$("{:.1f}", t), "1.0", "{:.1f} of a TRUE variable is 1.0"
+Check FORMAT$("{:5d}", t), "    1", "{:5d} of a TRUE variable is padded 1"
+Check FORMAT$("{:d}", f), "0", "{:d} of a FALSE variable is 0"
+Check FORMAT$("{:.1f}", f), "0.0", "{:.1f} of a FALSE variable is 0.0"
+Check FORMAT$("{:5d}", f), "    0", "{:5d} of a FALSE variable is padded 0"
+
+Check FORMAT$("{:d}", TRUE), "1", "{:d} of the literal TRUE is 1"
+Check FORMAT$("{:.1f}", TRUE), "1.0", "{:.1f} of the literal TRUE is 1.0"
+Check FORMAT$("{:5d}", TRUE), "    1", "{:5d} of the literal TRUE is padded 1"
+Check FORMAT$("{:d}", FALSE), "0", "{:d} of the literal FALSE is 0"
+Check FORMAT$("{:.1f}", FALSE), "0.0", "{:.1f} of the literal FALSE is 0.0"
+
+Check FORMAT$("{:d}", fromCmp), "1", "{:d} of a variable set from a true comparison is 1"
+Check FORMAT$("{:.1f}", fromCmp), "1.0", "{:.1f} of a variable set from a true comparison is 1.0"
+Check FORMAT$("{:d}", fromCmpFalse), "0", "{:d} of a variable set from a false comparison is 0"
+
+Check FORMAT$("{:d}", n > 3), "1", "{:d} of the comparison n > 3 is 1"
+Check FORMAT$("{:.1f}", n > 3), "1.0", "{:.1f} of the comparison n > 3 is 1.0"
+Check FORMAT$("{:5d}", n > 3), "    1", "{:5d} of the comparison n > 3 is padded 1"
+Check FORMAT$("{:d}", n > 30), "0", "{:d} of the comparison n > 30 is 0"
+Check FORMAT$("{:d}", NOT (n > 30)), "1", "{:d} of NOT of a false comparison is 1"
+
+Check FORMAT$("{:d}", IsBig(9)), "1", "{:d} of a BOOLEAN FUNC answering TRUE is 1"
+Check FORMAT$("{:.1f}", IsBig(9)), "1.0", "{:.1f} of a BOOLEAN FUNC answering TRUE is 1.0"
+Check FORMAT$("{:5d}", IsBig(9)), "    1", "{:5d} of a BOOLEAN FUNC answering TRUE is padded 1"
+Check FORMAT$("{:d}", IsBig(1)), "0", "{:d} of a BOOLEAN FUNC answering FALSE is 0"
+
+Check FORMAT$("{:d}", flags[0]), "1", "{:d} of an array cell holding TRUE is 1"
+Check FORMAT$("{:.1f}", flags[0]), "1.0", "{:.1f} of an array cell holding TRUE is 1.0"
+Check FORMAT$("{:5d}", flags[0]), "    1", "{:5d} of an array cell holding TRUE is padded 1"
+Check FORMAT$("{:d}", flags[1]), "0", "{:d} of an array cell holding FALSE is 0"
+
+Check FORMAT$("{:d}", m{"on"}), "1", "{:d} of a map field holding TRUE is 1"
+Check FORMAT$("{:.1f}", m{"on"}), "1.0", "{:.1f} of a map field holding TRUE is 1.0"
+Check FORMAT$("{:5d}", m{"on"}), "    1", "{:5d} of a map field holding TRUE is padded 1"
+Check FORMAT$("{:d}", m{"off"}), "0", "{:d} of a map field holding FALSE is 0"
+
+Check InFunc(TRUE), "1|1.0|    1", "three numeric specs of a BOOLEAN parameter TRUE inside a FUNC"
+Check InFunc(FALSE), "0|0.0|    0", "three numeric specs of a BOOLEAN parameter FALSE inside a FUNC"
+Check InFunc(n > 3), "1|1.0|    1", "a comparison passed to a FUNC and formatted"
+Check FromMap(m), "1", "{:d} of a map field TRUE inside a FUNC is 1"
+
+Check FORMAT$("{:+d}", t), "+1", "{:+d} of TRUE is +1"
+Check FORMAT$("{:+d}", f), "+0", "{:+d} of FALSE is +0"
+Check FORMAT$("{:05d}", t), "00001", "{:05d} of TRUE is 00001"
+Check FORMAT$("{:<4d}|", t), "1   |", "{:<4d} of TRUE is left aligned"
+Check FORMAT$("{:.2e}", t), "1.00e+00", "{:.2e} of TRUE is 1.00e+00"
+Check FORMAT$("{:.2e}", f), "0.00e+00", "{:.2e} of FALSE is 0.00e+00"
+Check FORMAT$("{:g}", t), "1", "{:g} of TRUE is 1"
+Check FORMAT$("{:g}", f), "0", "{:g} of FALSE is 0"
+Check FORMAT$("{:x}", t), "1", "{:x} of TRUE is 1"
+Check FORMAT$("{:x}", f), "0", "{:x} of FALSE is 0"
+Check FORMAT$("{:.0%}", t), "100%", "{:.0%} of TRUE is 100%"
+Check FORMAT$("{:.0%}", f), "0%", "{:.0%} of FALSE is 0%"
+
+Check FORMAT$("{:d}|{}", t, f), "1|FALSE", "TRUE numeric in first position, FALSE plain in second"
+Check FORMAT$("{}|{:d}", f, t), "FALSE|1", "TRUE numeric in second position"
+Check FORMAT$("{}|{}|{:d}", 7, f, t), "7|FALSE|1", "TRUE numeric in third position"
+Check FORMAT$("{:d}|{:d}|{:d}", t, f, t), "1|0|1", "three BOOLEANs numeric"
+Check FORMAT$("{}|{}|{}|{:d}", 7, 8, 9, t), "7|8|9|1", "TRUE numeric in fourth position"
+Check FORMAT$("{:d}|{}|{}|{}", t, 7, 8, 9), "1|7|8|9", "TRUE numeric in first of four"
+Check FORMAT$("{}|{:d}|{}|{}", 7, t, 8, 9), "7|1|8|9", "TRUE numeric in second of four"
+Check FORMAT$("{}|{}|{:d}|{}", 7, 8, t, 9), "7|8|1|9", "TRUE numeric in third of four"
+Check FORMAT$("{:d}|{:.1f}|{:5d}|{:d}", t, t, flags[0], m{"on"}), "1|1.0|    1|1", "four numeric BOOLEANs of different forms"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

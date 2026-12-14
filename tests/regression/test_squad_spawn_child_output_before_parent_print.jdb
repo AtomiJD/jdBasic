@@ -1,0 +1,312 @@
+' With stdout a pipe or a file, what the program printed before OS.SPAWN
+' comes before anything the child writes. The test starts itself with
+' "probe <case>", captures that run through the shell and compares the text.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB WaitChild(pid AS DOUBLE)
+    DIM code AS DOUBLE = OS.WAIT(pid, 20000)
+ENDSUB
+
+FUNC EchoLine(item AS STRING) AS STRING
+    RETURN "echo " + item
+ENDFUNC
+
+FUNC GiveBack(phrase AS STRING) AS STRING
+    RETURN phrase
+ENDFUNC
+
+FUNC EchoArgs(item AS STRING) AS ARRAY
+    DIM list AS ARRAY = [item]
+    RETURN list
+ENDFUNC
+
+SUB SpawnInSub()
+    PRINT "sub before"
+    WaitChild(OS.SPAWN("echo subchild"))
+    PRINT "sub open ";
+    WaitChild(OS.SPAWN("/bin/echo", ["subchild2"]))
+ENDSUB
+
+FUNC SpawnInFunc(cmd AS STRING, argWord AS STRING) AS DOUBLE
+    DIM local AS STRING = "func local"
+    PRINT local
+    WaitChild(OS.SPAWN(cmd))
+    PRINT "func " + "open ";
+    DIM list AS ARRAY = [argWord]
+    DIM pid AS DOUBLE = OS.SPAWN("/bin/echo", list)
+    WaitChild(pid)
+    RETURN pid
+ENDFUNC
+
+SUB RunProbe(name AS STRING, base AS STRING)
+    DIM childFile AS STRING = base + ".child"
+    DIM i AS INTEGER
+    IF name = "line_shell" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("echo hi"))
+        PRINT "after"
+    ELSEIF name = "line_args" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("/bin/echo", ["hi"]))
+        PRINT "after"
+    ELSEIF name = "open_shell" THEN
+        PRINT "a ";
+        WaitChild(OS.SPAWN("echo child1"))
+        PRINT "c"
+    ELSEIF name = "open_args" THEN
+        PRINT "a ";
+        WaitChild(OS.SPAWN("/bin/echo", ["child1"]))
+        PRINT "c"
+    ELSEIF name = "mixed" THEN
+        PRINT "one"
+        WaitChild(OS.SPAWN("echo child1"))
+        PRINT "a ";
+        WaitChild(OS.SPAWN("echo child2"))
+        PRINT "b"
+        PRINT "c"
+    ELSEIF name = "variable" THEN
+        DIM phrase AS STRING = "var text "
+        DIM cmd AS STRING = "echo varchild"
+        PRINT phrase;
+        WaitChild(OS.SPAWN(cmd))
+        DIM prog AS STRING = "/bin/echo"
+        DIM list AS ARRAY = ["varchild2"]
+        PRINT phrase;
+        WaitChild(OS.SPAWN(prog, list))
+    ELSEIF name = "expression" THEN
+        DIM part AS STRING = "expr"
+        PRINT part + " text ";
+        WaitChild(OS.SPAWN("echo " + part + "child"))
+        PRINT 6 * 7
+        WaitChild(OS.SPAWN("/bin/" + "echo", [part + "child2"]))
+    ELSEIF name = "func_answer" THEN
+        PRINT GiveBack("answer text ");
+        WaitChild(OS.SPAWN(EchoLine("answerchild")))
+        PRINT GiveBack("answer line")
+        WaitChild(OS.SPAWN(GiveBack("/bin/echo"), EchoArgs("answerchild2")))
+    ELSEIF name = "array_cell" THEN
+        DIM cells AS ARRAY = ["cell text ", "echo cellchild", "/bin/echo", "cellchild2"]
+        PRINT cells[0];
+        WaitChild(OS.SPAWN(cells[1]))
+        PRINT cells[0];
+        WaitChild(OS.SPAWN(cells[2], [cells[3]]))
+    ELSEIF name = "map_field" THEN
+        DIM rec AS MAP = {"text": "field text ", "line": "echo fieldchild", "prog": "/bin/echo", "args": ["fieldchild2"]}
+        PRINT rec{"text"};
+        WaitChild(OS.SPAWN(rec{"line"}))
+        PRINT rec{"text"};
+        WaitChild(OS.SPAWN(rec{"prog"}, rec{"args"}))
+    ELSEIF name = "in_sub" THEN
+        PRINT "main ";
+        SpawnInSub()
+        PRINT "end"
+    ELSEIF name = "in_func" THEN
+        PRINT "main ";
+        DIM pid AS DOUBLE = SpawnInFunc("echo funcchild", "funcchild2")
+        PRINT "end"
+    ELSEIF name = "first" THEN
+        WaitChild(OS.SPAWN("echo first"))
+        PRINT "after"
+    ELSEIF name = "empty_print" THEN
+        PRINT ""
+        WaitChild(OS.SPAWN("echo child"))
+    ELSEIF name = "empty_args" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("/bin/echo", []))
+        PRINT "after"
+    ELSEIF name = "silent_child" THEN
+        PRINT "a ";
+        WaitChild(OS.SPAWN("true"))
+        PRINT "b"
+    ELSEIF name = "large" THEN
+        FOR i = 1 TO 3000
+            PRINT "row "; i
+        NEXT i
+        PRINT "tail ";
+        WaitChild(OS.SPAWN("echo child"))
+    ELSEIF name = "loop" THEN
+        FOR i = 1 TO 5
+            PRINT "step "; i; " ";
+            WaitChild(OS.SPAWN("/bin/echo", ["done"]))
+        NEXT i
+    ELSEIF name = "stderr_shell" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("echo oops >&2"))
+        PRINT "a ";
+        WaitChild(OS.SPAWN("echo oops2 >&2"))
+    ELSEIF name = "stderr_args" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("/bin/sh", ["-c", "echo oops >&2"]))
+        PRINT "a ";
+        WaitChild(OS.SPAWN("/bin/sh", ["-c", "echo oops2 >&2"]))
+    ELSEIF name = "output_stderr" THEN
+        PRINT "before"
+        WaitChild(OS.SPAWN("/bin/sh", ["-c", "echo filed; echo filederr >&2"], {"output": childFile}))
+        PRINT "a ";
+        WaitChild(OS.SPAWN("/bin/echo", ["filed2"], {"output": childFile}))
+        PRINT "c"
+    ELSEIF name = "output_args" THEN
+        DIM opts AS MAP = {"output": childFile}
+        PRINT "before"
+        WaitChild(OS.SPAWN("/bin/echo", ["filed"], opts))
+        PRINT "a ";
+        WaitChild(OS.SPAWN("/bin/echo", ["filed2"], opts))
+        PRINT "c"
+    ELSEIF name = "exit_code" THEN
+        PRINT "before ";
+        DIM child AS DOUBLE = OS.SPAWN("exit 3")
+        DIM code AS DOUBLE = OS.WAIT(child, 20000)
+        PRINT code
+        PRINT OS.WAIT(child, 20000)
+    ELSEIF name = "bad_program" THEN
+        PRINT "a ";
+        TRY
+            WaitChild(OS.SPAWN("/no/such/program_1608", []))
+            PRINT "started"
+        CATCH
+            PRINT "raised"
+        ENDTRY
+    ELSEIF name = "bad_cwd" THEN
+        PRINT "a ";
+        TRY
+            WaitChild(OS.SPAWN("echo child", {"cwd": "/no/such/dir_1608"}))
+            PRINT "started"
+        CATCH
+            PRINT "raised"
+        ENDTRY
+    ENDIF
+ENDSUB
+
+DIM argv AS ARRAY = OS.ARGS()
+IF LEN(argv) >= 4 THEN
+    IF argv[1] = "probe" THEN
+        ' one case runs in the main program itself, not in a SUB
+        IF argv[2] = "main_level" THEN
+            PRINT "main line"
+            DIM mainPid AS DOUBLE = OS.SPAWN("echo mainchild")
+            WaitChild(mainPid)
+            PRINT "main open ";
+            mainPid = OS.SPAWN("/bin/echo", ["mainchild2"])
+            WaitChild(mainPid)
+        ELSE
+            RunProbe(argv[2], argv[3])
+        ENDIF
+        END 0
+    ENDIF
+ENDIF
+
+IF OS.GETOS$() = "WINDOWS" THEN
+    PRINT "skipped: needs sh and /bin/echo"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END 0
+ENDIF
+
+DIM LF AS STRING = CHR$(10)
+MKDIR "tmp"
+DIM base AS STRING = "tmp/spawn_order_" + STR$(OS.PID())
+
+DIM selfCmd AS STRING = "'" + OS.SELF$() + "'"
+IF OS.FEATURE("INTERPRETER") THEN selfCmd = selfCmd + " '" + argv[0] + "'"
+
+FUNC Capture(name AS STRING, viaPipe AS BOOLEAN, withStderr AS BOOLEAN) AS STRING
+    DIM outFile AS STRING = base + ".out"
+    DIM script AS STRING = base + ".sh"
+    DIM cmd AS STRING = selfCmd + " probe " + name + " '" + base + "'"
+    DIM merge AS STRING = ""
+    IF withStderr THEN merge = " 2>&1"
+    IF FILE.EXISTS(base + ".child") THEN KILL base + ".child"
+    IF viaPipe THEN
+        cmd = cmd + merge + " | cat > '" + outFile + "'"
+    ELSE
+        cmd = cmd + " > '" + outFile + "'" + merge
+    ENDIF
+    TXTWRITER script, cmd + CHR$(10)
+    TXTWRITER outFile, ""
+    DIM res AS MAP = OS.EXEC("sh " + script)
+    RETURN TXTREADER$(outFile)
+ENDFUNC
+
+SUB Expect(name AS STRING, want AS STRING, withStderr AS BOOLEAN, label AS STRING)
+    DIM got AS STRING = Capture(name, TRUE, withStderr)
+    Check(got = want, label + " (stdout a pipe)")
+    IF got <> want THEN PRINT "  got:  "; REPLACE$(got, CHR$(10), "\n")
+    got = Capture(name, FALSE, withStderr)
+    Check(got = want, label + " (stdout a file)")
+    IF got <> want THEN PRINT "  got:  "; REPLACE$(got, CHR$(10), "\n")
+ENDSUB
+
+Expect("line_shell", "before" + LF + "hi" + LF + "after" + LF, FALSE, "a finished line comes before the child of the shell-line form")
+Expect("line_args", "before" + LF + "hi" + LF + "after" + LF, FALSE, "a finished line comes before the child of the argument-array form")
+Expect("open_shell", "a child1" + LF + "c" + LF, FALSE, "an open line comes before the child of the shell-line form")
+Expect("open_args", "a child1" + LF + "c" + LF, FALSE, "an open line comes before the child of the argument-array form")
+Expect("mixed", "one" + LF + "child1" + LF + "a child2" + LF + "b" + LF + "c" + LF, FALSE, "text before each of two spawns comes before that child")
+Expect("main_level", "main line" + LF + "mainchild" + LF + "main open mainchild2" + LF, FALSE, "called from the main program, earlier text comes first")
+Expect("in_sub", "main sub before" + LF + "subchild" + LF + "sub open subchild2" + LF + "end" + LF, FALSE, "called from inside a SUB, earlier text comes first")
+Expect("in_func", "main func local" + LF + "funcchild" + LF + "func open funcchild2" + LF + "end" + LF, FALSE, "called from inside a FUNC, earlier text comes first")
+Expect("variable", "var text varchild" + LF + "var text varchild2" + LF, FALSE, "command and arguments from variables keep the order")
+Expect("expression", "expr text exprchild" + LF + "42" + LF + "exprchild2" + LF, FALSE, "command and arguments from expressions keep the order")
+Expect("func_answer", "answer text answerchild" + LF + "answer line" + LF + "answerchild2" + LF, FALSE, "command and arguments from function answers keep the order")
+Expect("array_cell", "cell text cellchild" + LF + "cell text cellchild2" + LF, FALSE, "command and arguments from array cells keep the order")
+Expect("map_field", "field text fieldchild" + LF + "field text fieldchild2" + LF, FALSE, "command and arguments from map fields keep the order")
+Expect("first", "first" + LF + "after" + LF, FALSE, "with nothing printed before, the child's text is first")
+Expect("empty_print", LF + "child" + LF, FALSE, "an empty line printed before comes before the child")
+Expect("empty_args", "before" + LF + LF + "after" + LF, FALSE, "an empty argument array keeps the order")
+Expect("silent_child", "a b" + LF, FALSE, "a child that writes nothing leaves the program's output unchanged")
+
+DIM bulk AS STRING = ""
+DIM n AS INTEGER
+FOR n = 1 TO 3000
+    bulk = bulk + "row " + STR$(n) + LF
+NEXT n
+Expect("large", bulk + "tail child" + LF, FALSE, "everything of a long output comes before the child")
+
+DIM steps AS STRING = ""
+FOR n = 1 TO 5
+    steps = steps + "step " + STR$(n) + " done" + LF
+NEXT n
+Expect("loop", steps, FALSE, "every spawn in a loop comes after the text printed before it")
+
+Expect("stderr_shell", "before" + LF + "oops" + LF + "a oops2" + LF, TRUE, "with 2>&1 the child's standard error comes after earlier text, shell line")
+Expect("stderr_args", "before" + LF + "oops" + LF + "a oops2" + LF, TRUE, "with 2>&1 the child's standard error comes after earlier text, argument array")
+
+DIM childText AS STRING
+Expect("output_stderr", "before" + LF + "a c" + LF, FALSE, "with output: file the program's own output is unchanged, options as a literal")
+childText = ""
+IF FILE.EXISTS(base + ".child") THEN childText = TXTREADER$(base + ".child")
+Check(childText = "filed" + LF + "filederr" + LF + "filed2" + LF, "with output: file the child's output and standard error go to the file and nothing of the program's is in it")
+Expect("output_args", "before" + LF + "a c" + LF, FALSE, "with output: file the program's own output is unchanged, options from a variable")
+childText = ""
+IF FILE.EXISTS(base + ".child") THEN childText = TXTREADER$(base + ".child")
+Check(childText = "filed" + LF + "filed2" + LF, "with output: file the child writes to the file and nothing of the program's is in it")
+
+Expect("exit_code", "before 3" + LF + "3" + LF, FALSE, "OS.WAIT still answers the exit code, asked again too")
+Expect("bad_program", "a raised" + LF, FALSE, "a program that cannot start still raises, earlier text appears once")
+Expect("bad_cwd", "a raised" + LF, FALSE, "a missing cwd still raises, earlier text appears once")
+
+DIM started AS DOUBLE = TICK()
+DIM sleeper AS DOUBLE = OS.SPAWN("sleep", ["10"])
+DIM elapsed AS DOUBLE = TICK() - started
+Check(sleeper > 0, "OS.SPAWN answers a process id")
+Check(elapsed < 5000, "OS.SPAWN still returns at once")
+Check(OS.ALIVE(sleeper), "the child is still running after OS.SPAWN returned")
+DIM killed AS BOOLEAN = OS.KILL(sleeper)
+DIM ended AS DOUBLE = OS.WAIT(sleeper, 20000)
+
+IF FILE.EXISTS(base + ".out") THEN KILL base + ".out"
+IF FILE.EXISTS(base + ".sh") THEN KILL base + ".sh"
+IF FILE.EXISTS(base + ".child") THEN KILL base + ".child"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

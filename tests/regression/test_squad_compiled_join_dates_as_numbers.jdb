@@ -1,0 +1,195 @@
+' JOIN writes every cell as the text PRINT and STR$ give for that cell, on both
+' backends: dates as YYYY-MM-DD HH:MM:SS, a map cell as its text, a NONE cell
+' as NONE.
+OPTION "EXPLICIT"
+
+TYPE Booking
+    Arrival AS DATE
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, expected$ AS STRING, label$ AS STRING)
+    IF got$ <> expected$ THEN PRINT "  got:      "; got$; CHR$(10); "  expected: "; expected$
+    Check(got$ = expected$, label$)
+ENDSUB
+
+FUNC JoinParam$(p AS ARRAY, sep$ AS STRING) AS STRING
+    RETURN JOIN(p, sep$)
+ENDFUNC
+
+FUNC JoinBuiltInside$() AS STRING
+    DIM a AS DATE = CVDATE("2026-01-05")
+    DIM inner AS ARRAY = [a, CVDATE("2026-02-10 08:30:15")]
+    RETURN JOIN(inner, ", ")
+ENDFUNC
+
+FUNC JoinRangeInside$() AS STRING
+    RETURN JOIN(DATERANGE(CVDATE("2026-01-01"), CVDATE("2026-01-03")), ", ")
+ENDFUNC
+
+FUNC JoinMixedInside$() AS STRING
+    DIM none_src AS MAP
+    DIM inner AS ARRAY = ["Ada", none_src{"gone"}, {"a": 1}, CVDATE("2026-03-01")]
+    RETURN JOIN(inner, ";")
+ENDFUNC
+
+FUNC MakeDates() AS ARRAY
+    RETURN [CVDATE("2026-01-05"), CVDATE("2026-02-10")]
+ENDFUNC
+
+FUNC MakeDate() AS DATE
+    RETURN CVDATE("2026-03-01")
+ENDFUNC
+
+FUNC SemiSep$() AS STRING
+    RETURN ";"
+ENDFUNC
+
+DIM two$ AS STRING = "2026-01-05 00:00:00, 2026-02-10 00:00:00"
+DIM three$ AS STRING = "2026-01-01 00:00:00, 2026-01-02 00:00:00, 2026-01-03 00:00:00"
+DIM march$ AS STRING = "2026-03-01 00:00:00"
+
+DIM d1 AS DATE = CVDATE("2026-01-05")
+DIM d2 AS DATE = CVDATE("2026-02-10")
+DIM d AS DATE = CVDATE("2026-03-01")
+DIM timed AS DATE = CVDATE("2026-07-08 09:10:11")
+DIM sep$ AS STRING = ", "
+
+' ---- array literals of CVDATE values ----
+
+DIM dates AS ARRAY = [d1, d2]
+Same(JOIN(dates, ", "), two$, "date literal array in a variable: JOIN writes the dates")
+Same(JOIN(dates, sep$), two$, "date array with the delimiter in a variable: JOIN writes the dates")
+Same(JOIN(dates, "," + " "), two$, "date array with the delimiter as an expression: JOIN writes the dates")
+Same(JOIN(dates, SemiSep$()), "2026-01-05 00:00:00;2026-02-10 00:00:00", "date array with the delimiter from a function: JOIN writes the dates")
+Same(JOIN([d], ", "), march$, "one-element date array written in place: JOIN writes the date")
+Same(JOIN([timed], ", "), "2026-07-08 09:10:11", "a date with a time of day: JOIN writes date and time")
+Same(JOIN([CVDATE("2026-01-05"), CVDATE("2026-02-10")], ", "), two$, "CVDATE calls written in place: JOIN writes the dates")
+Same(JOIN([DATEADD("D", 1, d1)], ", "), "2026-01-06 00:00:00", "a date computed by DATEADD: JOIN writes the date")
+Same(JOIN([MakeDate()], ", "), march$, "a date answered by a FUNC AS DATE: JOIN writes the date")
+Same(JOIN([dates[1]], ", "), "2026-02-10 00:00:00", "a date taken from an array cell into a literal: JOIN writes the date")
+Same(JOIN(MakeDates(), ", "), two$, "a date array answered by a function: JOIN writes the dates")
+Same(JoinBuiltInside$(), "2026-01-05 00:00:00, 2026-02-10 08:30:15", "a date array built and joined inside a FUNC: JOIN writes the dates")
+Same(JOIN(dates, ""), "2026-01-05 00:00:002026-02-10 00:00:00", "date array with an empty delimiter: the dates follow each other")
+Same(JOIN(dates, " -- "), "2026-01-05 00:00:00 -- 2026-02-10 00:00:00", "date array with a multi-character delimiter")
+
+DIM arr_holder AS MAP
+arr_holder{"ds"} = dates
+Same(JOIN(arr_holder{"ds"}, ", "), two$, "a date array held in a map field: JOIN writes the dates")
+DIM outer_cells AS ARRAY = [dates, 1]
+Same(JOIN(outer_cells[0], ", "), two$, "a date array held in an array cell: JOIN writes the dates")
+
+DIM per_cell$ AS STRING = STR$(dates[0]) + ", " + STR$(dates[1])
+Same(JOIN(dates, ", "), per_cell$, "JOIN writes each date cell as STR$ gives it")
+
+' ---- DATERANGE ----
+
+DIM span AS ARRAY = DATERANGE(CVDATE("2026-01-01"), CVDATE("2026-01-03"))
+Same(JOIN(span, ", "), three$, "the answer of DATERANGE: JOIN writes the dates")
+Same(JOIN(DATERANGE(CVDATE("2026-01-01"), CVDATE("2026-01-03")), ", "), three$, "DATERANGE written in place: JOIN writes the dates")
+Same(JoinRangeInside$(), three$, "DATERANGE joined inside a FUNC: JOIN writes the dates")
+Same(JoinParam$(span, ", "), three$, "the answer of DATERANGE handed to a FUNC AS ARRAY: JOIN writes the dates")
+Same(JOIN(DATERANGE(d, d), ", "), march$, "a one-element DATERANGE: JOIN writes the date")
+DIM span_holder AS MAP
+span_holder{"r"} = span
+Same(JOIN(span_holder{"r"}, ", "), three$, "the answer of DATERANGE held in a map field: JOIN writes the dates")
+Same(JOIN([span[2]], ", "), "2026-01-03 00:00:00", "the last cell of a DATERANGE in a literal: JOIN writes the date")
+
+' ---- a date put in with APPEND ----
+
+DIM grown AS ARRAY = []
+grown = APPEND(grown, d1)
+Same(JOIN(grown, ", "), "2026-01-05 00:00:00", "a date APPENDed to an empty array: JOIN writes the date")
+grown = APPEND(grown, CVDATE("2026-02-10"))
+Same(JOIN(grown, ", "), two$, "a second date APPENDed in place: JOIN writes the dates")
+Same(JOIN(APPEND(["x"], MakeDate()), ", "), "x, " + march$, "a date from a function APPENDed to a text array: JOIN writes the date")
+Same(JOIN(APPEND([7], dates[0]), ", "), "7, 2026-01-05 00:00:00", "a date from an array cell APPENDed to a number array: JOIN writes the date")
+Same(JOIN(APPEND(span, d), ", "), three$ + ", " + march$, "a date APPENDed to the answer of DATERANGE: JOIN writes all dates")
+
+' ---- map field and TYPE member AS DATE ----
+
+DIM rec AS MAP
+rec{"due"} = CVDATE("2026-03-01")
+Same(JOIN([rec{"due"}], ", "), march$, "a date from a map field in a literal: JOIN writes the date")
+DIM from_field AS ARRAY = [1, rec{"due"}]
+Same(JOIN(from_field, ", "), "1, " + march$, "a date from a map field beside a number: JOIN writes the date")
+
+DIM book AS Booking
+book.Arrival = CVDATE("2026-03-01")
+Same(JOIN([book.Arrival], ", "), march$, "a date from a TYPE member AS DATE in a literal: JOIN writes the date")
+DIM from_member AS ARRAY = ["at", book.Arrival]
+Same(JOIN(from_member, " "), "at " + march$, "a date from a TYPE member beside a text: JOIN writes the date")
+
+' ---- a mixed array ----
+
+DIM mix AS ARRAY = ["x", d, 7, TRUE]
+Same(JOIN(mix, ", "), "x, " + march$ + ", 7, TRUE", "a mixed array: JOIN gives x, the date, 7, TRUE")
+Same(JOIN(["x", CVDATE("2026-03-01"), 7, TRUE], ", "), "x, " + march$ + ", 7, TRUE", "a mixed array written in place: JOIN gives x, the date, 7, TRUE")
+Same(JoinParam$(mix, ", "), "x, " + march$ + ", 7, TRUE", "a mixed array handed to a FUNC AS ARRAY: JOIN writes the date")
+Same(JoinParam$(dates, ", "), two$, "a date array handed to a FUNC AS ARRAY: JOIN writes the dates")
+
+' ---- a table of dates ----
+
+DIM g AS ARRAY = [[d1, d2], [d, timed]]
+Same(JOIN(g[0], ", "), two$, "a row of a table of dates: JOIN writes the dates")
+Same(JOIN(g[1], ", "), march$ + ", 2026-07-08 09:10:11", "the last row of a table of dates: JOIN writes the dates")
+Same(JoinParam$(g[0], ", "), two$, "a row of a table of dates handed to a FUNC: JOIN writes the dates")
+Same(JOIN(g, ", "), "[" + two$ + "], [" + march$ + ", 2026-07-08 09:10:11]", "a whole table of dates: each row prints in brackets with its dates")
+
+' ---- an AS VARIANT holding an array of dates ----
+
+DIM anything AS VARIANT = [d1, d2]
+Same(JOIN(anything, ", "), two$, "an AS VARIANT holding an array of dates: JOIN writes the dates")
+
+' ---- a map cell ----
+
+Same(JOIN([1, {"a": 1}], ";"), "1;{""a"": 1}", "a map cell: JOIN([1, {""a"": 1}], "";"") gives 1;{""a"": 1}")
+DIM item AS MAP
+item{"a"} = 1
+Same(JOIN([1, item], ";"), "1;{""a"": 1}", "a map from a variable in a literal: JOIN writes the map")
+Same(JOIN([item], ";"), "{""a"": 1}", "a one-element array holding a map: JOIN writes the map")
+DIM appended_map AS ARRAY = APPEND([1], item)
+Same(JOIN(appended_map, ";"), "1;{""a"": 1}", "a map put in with APPEND: JOIN writes the map")
+Same(JoinParam$(appended_map, ";"), "1;{""a"": 1}", "a map cell in an array handed to a FUNC: JOIN writes the map")
+
+' ---- a NONE cell ----
+
+Same(JOIN(["Ada", NONE, 5], ";"), "Ada;NONE;5", "a NONE cell: JOIN writes NONE")
+Same(JOIN([NONE], ";"), "NONE", "a one-element array holding NONE: JOIN writes NONE")
+Same(JOIN([1, NONE], ";"), "1;NONE", "NONE as the last cell among numbers: JOIN writes NONE")
+DIM absent AS MAP
+DIM gaps AS ARRAY = ["Ada", absent{"nick"}, 5]
+Same(JOIN(gaps, ";"), "Ada;NONE;5", "an absent map key in a literal: JOIN writes NONE")
+Same(JoinParam$(gaps, ";"), "Ada;NONE;5", "a NONE cell in an array handed to a FUNC: JOIN writes NONE")
+DIM parsed AS ARRAY = JSON.PARSE("[5, null, ""x""]")
+Same(JOIN(parsed, ";"), "5;NONE;x", "a JSON null cell: JOIN writes NONE")
+Same(JoinMixedInside$(), "Ada;NONE;{""a"": 1};" + march$, "NONE, map and date cells joined inside a FUNC")
+
+' ---- edges that already work ----
+
+DIM empty_cells AS ARRAY = []
+Same(JOIN(empty_cells, ", "), "", "an empty array gives an empty text")
+Same(JOIN([], ", "), "", "an empty array written in place gives an empty text")
+Same(JOIN(["solo"], ", "), "solo", "a one-element array gets no delimiter")
+Same(JOIN(["a", "b", "c"], "-"), "a-b-c", "text cells")
+Same(JOIN([1, 2, 3], ", "), "1, 2, 3", "whole number cells")
+Same(JOIN([2.5, -0.25], "; "), "2.5; -0.25", "fraction cells")
+Same(JOIN([TRUE, FALSE], ","), "TRUE,FALSE", "TRUE/FALSE cells")
+Same(JOIN([[1, 2], [3, 4]], ", "), "[1, 2], [3, 4]", "nested-array cells print in brackets")
+Same(JOIN(["a", "b"], ""), "ab", "an empty delimiter")
+Same(JOIN(["a", "b"], "<=>"), "a<=>b", "a multi-character delimiter")
+Same(JOIN([9007199254740993, 9007199254740995], ","), "9007199254740993,9007199254740995", "whole numbers beyond 2^53 keep all digits")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

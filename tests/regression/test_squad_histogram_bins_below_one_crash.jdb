@@ -1,0 +1,210 @@
+' HISTOGRAM with a bin count below 1 raises a catchable error and the program
+' goes on; a bin count of 1 or more is unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Zero() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC SampleData() AS ARRAY
+    RETURN [1, 2, 2, 3, 3, 3, 4]
+ENDFUNC
+
+' Error text of HISTOGRAM(v, b), or "" when nothing was raised.
+FUNC ErrorOf(v AS ARRAY, b AS INTEGER) AS STRING
+    DIM msg AS STRING = ""
+    TRY
+        DIM h AS ARRAY = HISTOGRAM(v, b)
+        msg = ""
+    CATCH
+        msg = ERRMSG$
+        IF msg = "" THEN msg = "?"
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+FUNC CleanText(msg AS STRING) AS BOOLEAN
+    RETURN INSTR(msg, "vector::") < 0 ANDALSO INSTR(msg, "_M_fill_insert") < 0
+ENDFUNC
+
+FUNC InFuncLiteralZero() AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    TRY
+        DIM h AS ARRAY = HISTOGRAM([1, 2, 3], 0)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+FUNC InFuncGood() AS ARRAY
+    DIM v AS ARRAY = [1, 2, 2, 3, 3, 3, 4]
+    DIM h AS ARRAY = HISTOGRAM(v, 4)
+    RETURN h
+ENDFUNC
+
+DIM data AS ARRAY = [1, 2, 2, 3, 3, 3, 4]
+DIM raised AS BOOLEAN
+DIM msg AS STRING
+DIM h AS ARRAY
+DIM zeroVar AS INTEGER = 0
+DIM negVar AS INTEGER = -1
+DIM binsArr AS ARRAY = [0, -3, 4]
+DIM binsMap AS MAP
+binsMap{"n"} = 0
+
+' bins >= 1 unchanged
+h = HISTOGRAM([1, 2, 2, 3, 3, 3, 4], 4)
+Check(Shown(h) = "[1, 2, 3, 1]", "HISTOGRAM([1,2,2,3,3,3,4], 4) is [1, 2, 3, 1]")
+h = HISTOGRAM(data, 1)
+Check(Shown(h) = "[7]", "bins 1 gives [7]")
+h = HISTOGRAM(data, 2 + 2)
+Check(Shown(h) = "[1, 2, 3, 1]", "bins given as an expression 2 + 2 gives [1, 2, 3, 1]")
+h = HISTOGRAM(data, binsArr[2])
+Check(Shown(h) = "[1, 2, 3, 1]", "bins taken from an array cell gives [1, 2, 3, 1]")
+Check(Shown(InFuncGood()) = "[1, 2, 3, 1]", "inside a FUNC, bins 4 gives [1, 2, 3, 1]")
+
+' bins 0
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, 0)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with literal bins 0 raises")
+
+raised = FALSE
+msg = ""
+TRY
+    h = HISTOGRAM(data, zeroVar)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "HISTOGRAM with bins 0 from a variable raises")
+Check(CleanText(msg), "the bins 0 error carries no internal C++ text")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, 1 - 1)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins 1 - 1 as an expression raises")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, Zero())
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins 0 from a function call raises")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, binsArr[0])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins 0 from an array cell raises")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, binsMap{"n"})
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins 0 from a map field raises")
+
+Check(InFuncLiteralZero(), "HISTOGRAM with bins 0 inside a FUNC raises")
+Check(ErrorOf(data, 0) <> "", "HISTOGRAM with bins 0 raises inside a FUNC with a parameter")
+Check(CleanText(ErrorOf(data, 0)), "the bins 0 error from a FUNC carries no internal C++ text")
+
+' negative bins
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, -1)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with literal bins -1 raises")
+
+raised = FALSE
+msg = ""
+TRY
+    h = HISTOGRAM(data, negVar)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "HISTOGRAM with bins -1 from a variable raises")
+Check(CleanText(msg), "the bins -1 error carries no internal C++ text")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, 2 - 5)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins 2 - 5 as an expression raises")
+
+raised = FALSE
+TRY
+    h = HISTOGRAM(data, binsArr[1])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "HISTOGRAM with bins -3 from an array cell raises")
+
+Check(ErrorOf(data, -1) <> "", "HISTOGRAM with bins -1 raises inside a FUNC")
+Check(CleanText(ErrorOf(data, -1)), "the bins -1 error from a FUNC carries no internal C++ text")
+Check(ErrorOf(SampleData(), -100) <> "", "HISTOGRAM of a call result with bins -100 raises")
+
+' same wording as HISTEDGES
+msg = ""
+TRY
+    h = HISTEDGES(data, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+DIM edgesMsg AS STRING = msg
+msg = ErrorOf(data, 0)
+Check(INSTR(msg, "bins must be at least 1") >= 0, "the bins 0 error says bins must be at least 1")
+Check(INSTR(edgesMsg, "bins must be at least 1") >= 0, "HISTEDGES refuses bins 0 with bins must be at least 1")
+
+' program goes on and a valid call works afterwards
+h = HISTOGRAM(data, 4)
+Check(Shown(h) = "[1, 2, 3, 1]", "after a caught error HISTOGRAM with bins 4 still gives [1, 2, 3, 1]")
+
+' an array of edges as bins
+raised = FALSE
+msg = ""
+TRY
+    h = HISTOGRAM(data, [50, 100, 150, 200])
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "HISTOGRAM with an array of edges as bins raises")
+Check(CleanText(msg), "the array-as-bins error carries no internal C++ text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

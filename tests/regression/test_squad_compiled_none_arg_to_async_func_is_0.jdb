@@ -1,0 +1,290 @@
+' NONE handed to an ASYNC FUNC, or to a function reference with an AS VARIANT
+' parameter, arrives as NONE on both backends. 0, FALSE and "" stay what they are.
+' Ticket 1633.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    IF got$ <> want$ THEN PRINT "  got: "; got$
+    Check(got$ = want$, label$)
+ENDSUB
+
+ASYNC FUNC KindOf(v AS VARIANT) AS STRING
+    RETURN TYPEOF(v)
+ENDFUNC
+
+ASYNC FUNC IsMissing(v AS VARIANT) AS BOOLEAN
+    RETURN ISNONE(v)
+ENDFUNC
+
+ASYNC FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v
+    DIM text$ AS STRING = OUTPUT.CAPTURE_END$()
+    text$ = REPLACE$(text$, CHR$(13), "")
+    RETURN REPLACE$(text$, CHR$(10), "")
+ENDFUNC
+
+ASYNC FUNC Echo(v AS VARIANT) AS VARIANT
+    RETURN v
+ENDFUNC
+
+ASYNC FUNC TextOf(s AS STRING) AS STRING
+    RETURN "[" + s + "]"
+ENDFUNC
+
+ASYNC FUNC Kinds3(a AS VARIANT, b AS VARIANT, c AS VARIANT) AS STRING
+    RETURN TYPEOF(a) + "," + TYPEOF(b) + "," + TYPEOF(c)
+ENDFUNC
+
+ASYNC FUNC Mixed(n AS INTEGER, v AS VARIANT, s AS STRING) AS STRING
+    RETURN STR$(n) + "|" + TYPEOF(v) + "|" + STR$(s)
+ENDFUNC
+
+FUNC PlainTextOf(s AS STRING) AS STRING
+    RETURN "[" + s + "]"
+ENDFUNC
+
+ASYNC FUNC RenderedText(s AS STRING) AS STRING
+    RETURN "[" + STR$(s) + "]"
+ENDFUNC
+
+FUNC RefKind(v AS VARIANT) AS STRING
+    RETURN TYPEOF(v)
+ENDFUNC
+
+FUNC RefIsMissing(v AS VARIANT) AS BOOLEAN
+    RETURN ISNONE(v)
+ENDFUNC
+
+FUNC RefEcho(v AS VARIANT) AS VARIANT
+    RETURN v
+ENDFUNC
+
+FUNC RefKinds2(a AS VARIANT, b AS VARIANT) AS STRING
+    RETURN TYPEOF(a) + "," + TYPEOF(b)
+ENDFUNC
+
+FUNC GiveNone() AS VARIANT
+    RETURN NONE
+ENDFUNC
+
+FUNC MissingKey$() AS STRING
+    RETURN "zz"
+ENDFUNC
+
+' Every statement about a VARIANT parameter, for one value that is NONE.
+SUB CheckNone(x AS VARIANT, source$ AS STRING)
+    Same(AWAIT KindOf(x), "NONE", source$ + ": TYPEOF of the ASYNC parameter is NONE")
+    Check(AWAIT IsMissing(x), source$ + ": ISNONE of the ASYNC parameter is TRUE")
+    Same(AWAIT Shown(x), "NONE", source$ + ": PRINT of the ASYNC parameter shows NONE")
+    DIM back AS VARIANT = AWAIT Echo(x)
+    Same(TYPEOF(back), "NONE", source$ + ": RETURN v makes AWAIT answer NONE")
+ENDSUB
+
+DIM cfg AS MAP = {"name": "x", "empty": NONE, "zero": 0, "no": FALSE, "blank": ""}
+DIM cells AS ARRAY = [NONE, 7, NONE]
+DIM one AS ARRAY = [NONE]
+DIM holder AS VARIANT = NONE
+DIM keyName$ AS STRING = "zz"
+
+' ---- top level: each source written straight into the call ----
+
+DIM t AS VARIANT = KindOf(NONE)
+Same(AWAIT t, "NONE", "literal NONE: TYPEOF is NONE")
+t = KindOf(cfg{"zz"})
+Same(AWAIT t, "NONE", "missing map key: TYPEOF is NONE")
+t = KindOf(cfg{keyName$})
+Same(AWAIT t, "NONE", "missing key named by a variable: TYPEOF is NONE")
+t = KindOf(cfg{"z" + "z"})
+Same(AWAIT t, "NONE", "missing key named by an expression: TYPEOF is NONE")
+t = KindOf(cfg{MissingKey$()})
+Same(AWAIT t, "NONE", "missing key named by a function answer: TYPEOF is NONE")
+t = KindOf(cfg{"empty"})
+Same(AWAIT t, "NONE", "map field that holds NONE: TYPEOF is NONE")
+t = KindOf(cells[0])
+Same(AWAIT t, "NONE", "first array cell that holds NONE: TYPEOF is NONE")
+t = KindOf(cells[LEN(cells) - 1])
+Same(AWAIT t, "NONE", "last array cell that holds NONE: TYPEOF is NONE")
+t = KindOf(one[0])
+Same(AWAIT t, "NONE", "only cell of a one element array: TYPEOF is NONE")
+t = KindOf(holder)
+Same(AWAIT t, "NONE", "VARIANT variable that holds NONE: TYPEOF is NONE")
+t = KindOf(GiveNone())
+Same(AWAIT t, "NONE", "answer of a FUNC that returns NONE: TYPEOF is NONE")
+
+DIM b AS VARIANT = IsMissing(NONE)
+Check(AWAIT b, "literal NONE: ISNONE is TRUE")
+b = IsMissing(cfg{"zz"})
+Check(AWAIT b, "missing map key: ISNONE is TRUE")
+b = IsMissing(cells[0])
+Check(AWAIT b, "array cell: ISNONE is TRUE")
+b = IsMissing(GiveNone())
+Check(AWAIT b, "FUNC answer: ISNONE is TRUE")
+
+DIM sh AS VARIANT = Shown(NONE)
+Same(AWAIT sh, "NONE", "literal NONE: PRINT v shows NONE")
+sh = Shown(cfg{"zz"})
+Same(AWAIT sh, "NONE", "missing map key: PRINT v shows NONE")
+
+DIM e AS VARIANT = Echo(NONE)
+DIM got AS VARIANT = AWAIT e
+Check(ISNONE(got), "literal NONE: AWAIT of RETURN v answers NONE")
+e = Echo(cfg{"zz"})
+got = AWAIT e
+Same(TYPEOF(got), "NONE", "missing map key: AWAIT of RETURN v answers NONE")
+e = Echo(cells[0])
+Same(STR$(AWAIT e), "NONE", "array cell: the AWAIT answer renders as NONE")
+
+CheckNone(NONE, "literal NONE through a SUB parameter")
+CheckNone(cfg{"zz"}, "missing map key through a SUB parameter")
+CheckNone(cfg{"empty"}, "NONE field through a SUB parameter")
+CheckNone(cells[0], "NONE cell through a SUB parameter")
+CheckNone(holder, "NONE variable through a SUB parameter")
+CheckNone(GiveNone(), "FUNC answer through a SUB parameter")
+
+' ---- inside a FUNC, from its own locals ----
+
+FUNC InsideKinds$() AS STRING
+    DIM m AS MAP = {"empty": NONE}
+    DIM arr AS ARRAY = [NONE]
+    DIM v AS VARIANT = NONE
+    DIM job AS VARIANT = KindOf(NONE)
+    DIM all$ AS STRING = AWAIT job
+    job = KindOf(m{"zz"})
+    all$ = all$ + " " + AWAIT job
+    job = KindOf(m{"empty"})
+    all$ = all$ + " " + AWAIT job
+    job = KindOf(arr[0])
+    all$ = all$ + " " + AWAIT job
+    job = KindOf(v)
+    all$ = all$ + " " + AWAIT job
+    job = KindOf(GiveNone())
+    all$ = all$ + " " + AWAIT job
+    RETURN all$
+ENDFUNC
+
+Same(InsideKinds$(), "NONE NONE NONE NONE NONE NONE", "inside a FUNC: every source of NONE arrives as NONE")
+
+' ---- tasks held in an array ----
+
+DIM tasks AS ARRAY = [KindOf(NONE), KindOf(cfg{"zz"}), KindOf(cells[0]), KindOf(holder)]
+Same(AWAIT tasks[0], "NONE", "task in an array: literal NONE arrives as NONE")
+Same(AWAIT tasks[1], "NONE", "task in an array: missing key arrives as NONE")
+Same(AWAIT tasks[2], "NONE", "task in an array: NONE cell arrives as NONE")
+Same(AWAIT tasks[3], "NONE", "last task in an array: NONE variable arrives as NONE")
+
+' ---- AS STRING parameter ----
+
+SUB CheckText(x AS VARIANT, source$ AS STRING)
+    DIM job AS VARIANT = RenderedText(x)
+    Same(AWAIT job, "[NONE]", "AS STRING: " + source$ + " holds the text NONE")
+    job = TextOf(x)
+    Same(AWAIT job, PlainTextOf(x), "AS STRING: " + source$ + " is held as the same call of a plain FUNC holds it")
+ENDSUB
+
+CheckText(NONE, "literal NONE")
+CheckText(cfg{"zz"}, "missing map key")
+CheckText(cfg{"empty"}, "NONE field")
+CheckText(cells[0], "NONE cell")
+CheckText(holder, "NONE variable")
+CheckText(GiveNone(), "FUNC answer NONE")
+
+DIM st AS VARIANT = RenderedText(NONE)
+Same(AWAIT st, "[NONE]", "AS STRING: literal NONE written into the call is the text NONE")
+st = RenderedText(cfg{"zz"})
+Same(AWAIT st, "[NONE]", "AS STRING: missing map key written into the call is the text NONE")
+st = RenderedText(cells[0])
+Same(AWAIT st, "[NONE]", "AS STRING: NONE cell written into the call is the text NONE")
+st = TextOf(cfg{"zz"})
+Same(AWAIT st, PlainTextOf(cfg{"zz"}), "AS STRING: missing key written into both calls, ASYNC matches the plain FUNC")
+
+' ---- several parameters keep their own kinds ----
+
+DIM k AS VARIANT = Kinds3(cfg{"zz"}, "txt", NONE)
+Same(AWAIT k, "NONE,STRING,NONE", "NONE beside a text keeps each kind")
+k = Kinds3(TRUE, holder, cfg{"name"})
+Same(AWAIT k, "BOOLEAN,NONE,STRING", "NONE between a truth value and a text keeps each kind")
+DIM mx AS VARIANT = Mixed(5, cfg{"zz"}, "abc")
+Same(AWAIT mx, "5|NONE|abc", "NONE beside a number and a text parameter")
+mx = Mixed(0, "q", cfg{"zz"})
+Same(AWAIT mx, "0|STRING|NONE", "NONE for the text parameter beside a number and a text")
+
+' ---- values that are not NONE ----
+
+SUB CheckNotNone(x AS VARIANT, want$ AS STRING, label$ AS STRING)
+    DIM job AS VARIANT = IsMissing(x)
+    Check(NOT (AWAIT job), label$ + " is not NONE in the ASYNC FUNC")
+    job = Shown(x)
+    Same(AWAIT job, want$, label$ + " prints as itself")
+ENDSUB
+
+CheckNotNone(0, "0", "a real 0")
+CheckNotNone(cfg{"zero"}, "0", "0 from a map field")
+CheckNotNone(FALSE, "FALSE", "FALSE")
+CheckNotNone(cfg{"no"}, "FALSE", "FALSE from a map field")
+CheckNotNone("", "", "empty text")
+CheckNotNone(cfg{"blank"}, "", "empty text from a map field")
+
+b = IsMissing(0)
+Check(NOT (AWAIT b), "literal 0 written into the call is not NONE")
+b = IsMissing(cfg{"zero"})
+Check(NOT (AWAIT b), "0 map field written into the call is not NONE")
+b = IsMissing(FALSE)
+Check(NOT (AWAIT b), "literal FALSE written into the call is not NONE")
+b = IsMissing("")
+Check(NOT (AWAIT b), "literal empty text written into the call is not NONE")
+st = TextOf("")
+Same(AWAIT st, "[]", "AS STRING: empty text stays empty")
+
+' ---- function references ----
+
+DIM cb AS VARIANT = RefKind@
+Same(cb(NONE), "NONE", "reference: literal NONE arrives as NONE")
+Same(cb(cfg{"zz"}), "NONE", "reference: missing map key arrives as NONE")
+Same(cb(cfg{"empty"}), "NONE", "reference: NONE field arrives as NONE")
+Same(cb(cells[0]), "NONE", "reference: NONE cell arrives as NONE")
+Same(cb(holder), "NONE", "reference: NONE variable arrives as NONE")
+Same(cb(GiveNone()), "NONE", "reference: FUNC answer NONE arrives as NONE")
+DIM cbIs AS VARIANT = RefIsMissing@
+Check(cbIs(cfg{"zz"}), "reference: ISNONE of a missing key is TRUE")
+Check(NOT cbIs(0), "reference: 0 is not NONE")
+Check(NOT cbIs(cfg{"zero"}), "reference: 0 from a map field is not NONE")
+Check(NOT cbIs(FALSE), "reference: FALSE is not NONE")
+Check(NOT cbIs(""), "reference: empty text is not NONE")
+DIM cbEcho AS VARIANT = RefEcho@
+DIM refBack AS VARIANT = cbEcho(cfg{"zz"})
+Same(TYPEOF(refBack), "NONE", "reference: RETURN v answers NONE")
+DIM cbTwo AS VARIANT = RefKinds2@
+Same(cbTwo(cfg{"zz"}, "txt"), "NONE,STRING", "reference: NONE beside a text keeps each kind")
+
+SUB ThroughParam(fn AS VARIANT)
+    DIM m AS MAP = {"empty": NONE}
+    Same(fn(NONE), "NONE", "callback parameter: literal NONE arrives as NONE")
+    Same(fn(m{"x"}), "NONE", "callback parameter: missing map key arrives as NONE")
+    Same(fn(m{"empty"}), "NONE", "callback parameter: NONE field arrives as NONE")
+ENDSUB
+ThroughParam(RefKind@)
+
+DIM kinds AS ARRAY = SELECT(RefKind@, [NONE, 1])
+Same(kinds[0], "NONE", "SELECT: a NONE cell arrives as NONE")
+Check(kinds[1] <> "NONE", "SELECT: the number beside NONE is not NONE")
+DIM oneKinds AS ARRAY = SELECT(RefKind@, one)
+Same(oneKinds[0], "NONE", "SELECT over a one element array: NONE arrives as NONE")
+DIM flags AS ARRAY = SELECT(RefIsMissing@, [0, NONE])
+Check(NOT flags[0], "SELECT: a 0 cell is not NONE")
+Check(flags[1], "SELECT: the last cell NONE is NONE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

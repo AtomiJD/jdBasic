@@ -1,0 +1,1086 @@
+' A map, an array, a text, a number or the end-of-channel marker that comes from
+' CHAN.RECV, CHAN.TRY_RECV or AWAIT and is stored straight into an array cell
+' keeps its value and its kind, compiled as interpreted.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(got$ AS STRING, want$ AS STRING, label$ AS STRING)
+    Check(got$ = want$, label$ + " (want [" + want$ + "], got [" + got$ + "])")
+ENDSUB
+
+FUNC Chomp$(s$ AS STRING) AS STRING
+    RETURN REPLACE$(REPLACE$(s$, CHR$(13), ""), CHR$(10), "")
+ENDFUNC
+
+SUB CellIsMap(a AS ARRAY, i AS INTEGER, label$ AS STRING)
+    Same(TYPEOF(a[i]), "OBJECT", label$ + ": TYPEOF of the cell is OBJECT")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT a[i]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shown$), "{" + CHR$(34) + "k" + CHR$(34) + ": 1}", label$ + ": PRINT of the cell shows the map")
+    DIM field$ AS STRING = "unread"
+    TRY
+        field$ = STR$(a[i]{"k"})
+    CATCH
+        field$ = "raised"
+    ENDTRY
+    Same(field$, "1", label$ + ": the key of the map in the cell reads")
+ENDSUB
+
+SUB CellIsArr(a AS ARRAY, i AS INTEGER, label$ AS STRING)
+    Same(TYPEOF(a[i]), "ARRAY", label$ + ": TYPEOF of the cell is ARRAY")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT a[i]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shown$), "[7, 8]", label$ + ": PRINT of the cell shows the array")
+    DIM item$ AS STRING = "unread"
+    TRY
+        item$ = STR$(a[i][1])
+    CATCH
+        item$ = "raised"
+    ENDTRY
+    Same(item$, "8", label$ + ": the element of the array in the cell reads")
+ENDSUB
+
+SUB CellIsText(a AS ARRAY, i AS INTEGER, want$ AS STRING, label$ AS STRING)
+    Same(TYPEOF(a[i]), "STRING", label$ + ": TYPEOF of the cell is STRING")
+    Same(STR$(a[i]), want$, label$ + ": the cell holds the text")
+ENDSUB
+
+SUB CellIsNum(a AS ARRAY, i AS INTEGER, want$ AS STRING, label$ AS STRING)
+    Check(TYPEOF(a[i]) <> "STRING", label$ + ": the cell holds a number, not a text")
+    Same(STR$(a[i]), want$, label$ + ": the cell holds the number")
+ENDSUB
+
+SUB CellIsEof(a AS ARRAY, i AS INTEGER, label$ AS STRING)
+    Check(CHAN.IS_EOF(a[i]), label$ + ": CHAN.IS_EOF of the cell is TRUE")
+ENDSUB
+
+SUB MatIsMap(g AS ARRAY, label$ AS STRING)
+    Same(TYPEOF(g[0, 1]), "OBJECT", label$ + ": TYPEOF of the cell is OBJECT")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT g[0, 1]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shown$), "{" + CHR$(34) + "k" + CHR$(34) + ": 1}", label$ + ": PRINT of the cell shows the map")
+    DIM field$ AS STRING = "unread"
+    TRY
+        field$ = STR$(g[0, 1]{"k"})
+    CATCH
+        field$ = "raised"
+    ENDTRY
+    Same(field$, "1", label$ + ": the key of the map in the cell reads")
+ENDSUB
+
+SUB MatIsArr(g AS ARRAY, label$ AS STRING)
+    Same(TYPEOF(g[0, 1]), "ARRAY", label$ + ": TYPEOF of the cell is ARRAY")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT g[0, 1]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    Same(Chomp$(shown$), "[7, 8]", label$ + ": PRINT of the cell shows the array")
+    DIM item$ AS STRING = "unread"
+    TRY
+        item$ = STR$(g[0, 1][1])
+    CATCH
+        item$ = "raised"
+    ENDTRY
+    Same(item$, "8", label$ + ": the element of the array in the cell reads")
+ENDSUB
+
+SUB MatIsText(g AS ARRAY, want$ AS STRING, label$ AS STRING)
+    Same(TYPEOF(g[0, 1]), "STRING", label$ + ": TYPEOF of the cell is STRING")
+    Same(STR$(g[0, 1]), want$, label$ + ": the cell holds the text")
+ENDSUB
+
+SUB MatIsNum(g AS ARRAY, want$ AS STRING, label$ AS STRING)
+    Check(TYPEOF(g[0, 1]) <> "STRING", label$ + ": the cell holds a number, not a text")
+    Same(STR$(g[0, 1]), want$, label$ + ": the cell holds the number")
+ENDSUB
+
+SUB MatIsEof(g AS ARRAY, label$ AS STRING)
+    Check(CHAN.IS_EOF(g[0, 1]), label$ + ": CHAN.IS_EOF of the cell is TRUE")
+ENDSUB
+
+FUNC MakeMap() AS MAP
+    DIM m AS MAP = {"k": 1}
+    RETURN m
+ENDFUNC
+
+FUNC MakeArr() AS ARRAY
+    RETURN [7, 8]
+ENDFUNC
+
+ASYNC FUNC EchoMap(m AS MAP) AS MAP
+    RETURN m
+ENDFUNC
+
+ASYNC FUNC EchoArr(a AS ARRAY) AS ARRAY
+    RETURN a
+ENDFUNC
+
+ASYNC FUNC EchoText(s$ AS STRING) AS STRING
+    RETURN s$
+ENDFUNC
+
+ASYNC FUNC EchoNum(n AS DOUBLE) AS DOUBLE
+    RETURN n
+ENDFUNC
+
+DIM ch AS DOUBLE = CHAN.OPEN(4)
+DIM srcMap AS MAP = {"k": 1}
+DIM srcArr AS ARRAY = [7, 8]
+DIM mapCells AS ARRAY = [{"k": 1}]
+DIM arrCells AS ARRAY = [[7, 8], [0]]
+DIM holder AS MAP = {"m": {"k": 1}, "a": [7, 8]}
+
+
+' ---- CHAN.RECV(ch) ----
+DIM t1 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, {"k": 1}
+t1[0] = CHAN.RECV(ch)
+CellIsMap(t1, 0, "CHAN.RECV(ch), a map sent as {k: 1}, text array, first cell")
+Same(STR$(t1[1]), "q", "CHAN.RECV(ch), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t1[2]), "r", "CHAN.RECV(ch), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+DIM t2 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, [7, 8]
+t2[0] = CHAN.RECV(ch)
+CellIsArr(t2, 0, "CHAN.RECV(ch), an array sent as [7, 8], text array, first cell")
+Same(STR$(t2[1]), "q", "CHAN.RECV(ch), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+Same(STR$(t2[2]), "r", "CHAN.RECV(ch), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+DIM t3 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, "hello"
+t3[0] = CHAN.RECV(ch)
+CellIsText(t3, 0, "hello", "CHAN.RECV(ch), a text sent as hello, text array, first cell")
+Same(STR$(t3[1]), "q", "CHAN.RECV(ch), a text sent as hello, text array, first cell: the other cells stay unchanged")
+Same(STR$(t3[2]), "r", "CHAN.RECV(ch), a text sent as hello, text array, first cell: the other cells stay unchanged")
+DIM t4 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, 42
+t4[0] = CHAN.RECV(ch)
+CellIsNum(t4, 0, "42", "CHAN.RECV(ch), a number sent as 42, text array, first cell")
+Same(STR$(t4[1]), "q", "CHAN.RECV(ch), a number sent as 42, text array, first cell: the other cells stay unchanged")
+Same(STR$(t4[2]), "r", "CHAN.RECV(ch), a number sent as 42, text array, first cell: the other cells stay unchanged")
+DIM t5 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, {"k": 1}
+t5[2] = CHAN.RECV(ch)
+CellIsMap(t5, 2, "CHAN.RECV(ch), a map sent as {k: 1}, numeric array, last cell")
+Same(STR$(t5[0]), "10", "CHAN.RECV(ch), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t5[1]), "20", "CHAN.RECV(ch), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+DIM t6 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, [7, 8]
+t6[2] = CHAN.RECV(ch)
+CellIsArr(t6, 2, "CHAN.RECV(ch), an array sent as [7, 8], numeric array, last cell")
+Same(STR$(t6[0]), "10", "CHAN.RECV(ch), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t6[1]), "20", "CHAN.RECV(ch), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+DIM t7 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, "hello"
+t7[2] = CHAN.RECV(ch)
+CellIsText(t7, 2, "hello", "CHAN.RECV(ch), a text sent as hello, numeric array, last cell")
+Same(STR$(t7[0]), "10", "CHAN.RECV(ch), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t7[1]), "20", "CHAN.RECV(ch), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+DIM t8 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, 42
+t8[2] = CHAN.RECV(ch)
+CellIsNum(t8, 2, "42", "CHAN.RECV(ch), a number sent as 42, numeric array, last cell")
+Same(STR$(t8[0]), "10", "CHAN.RECV(ch), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t8[1]), "20", "CHAN.RECV(ch), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+DIM t9 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, {"k": 1}
+t9[0, 1] = CHAN.RECV(ch)
+MatIsMap(t9, "CHAN.RECV(ch), a map sent as {k: 1}, matrix cell")
+Same(STR$(t9[0, 0]), "1", "CHAN.RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t9[1, 0]), "3", "CHAN.RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t9[1, 1]), "4", "CHAN.RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+DIM t10 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, [7, 8]
+t10[0, 1] = CHAN.RECV(ch)
+MatIsArr(t10, "CHAN.RECV(ch), an array sent as [7, 8], matrix cell")
+Same(STR$(t10[0, 0]), "1", "CHAN.RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t10[1, 0]), "3", "CHAN.RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t10[1, 1]), "4", "CHAN.RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+DIM t11 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, "hello"
+t11[0, 1] = CHAN.RECV(ch)
+MatIsText(t11, "hello", "CHAN.RECV(ch), a text sent as hello, matrix cell")
+Same(STR$(t11[0, 0]), "1", "CHAN.RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t11[1, 0]), "3", "CHAN.RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t11[1, 1]), "4", "CHAN.RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+DIM t12 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, 42
+t12[0, 1] = CHAN.RECV(ch)
+MatIsNum(t12, "42", "CHAN.RECV(ch), a number sent as 42, matrix cell")
+Same(STR$(t12[0, 0]), "1", "CHAN.RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t12[1, 0]), "3", "CHAN.RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t12[1, 1]), "4", "CHAN.RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+DIM t13 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, srcMap
+t13[0] = CHAN.RECV(ch)
+CellIsMap(t13, 0, "CHAN.RECV(ch), a map sent as srcMap, text array, first cell")
+Same(STR$(t13[1]), "q", "CHAN.RECV(ch), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+Same(STR$(t13[2]), "r", "CHAN.RECV(ch), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+DIM t14 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, MakeMap()
+t14[2] = CHAN.RECV(ch)
+CellIsMap(t14, 2, "CHAN.RECV(ch), a map sent as MakeMap(), numeric array, last cell")
+Same(STR$(t14[0]), "10", "CHAN.RECV(ch), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t14[1]), "20", "CHAN.RECV(ch), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+DIM t15 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, mapCells[0]
+t15[0, 1] = CHAN.RECV(ch)
+MatIsMap(t15, "CHAN.RECV(ch), a map sent as mapCells[0], matrix cell")
+Same(STR$(t15[0, 0]), "1", "CHAN.RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t15[1, 0]), "3", "CHAN.RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t15[1, 1]), "4", "CHAN.RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+DIM t16 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, holder{"m"}
+t16[0] = CHAN.RECV(ch)
+CellIsMap(t16, 0, "CHAN.RECV(ch), a map sent as holder{m}, text array, first cell")
+Same(STR$(t16[1]), "q", "CHAN.RECV(ch), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t16[2]), "r", "CHAN.RECV(ch), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+DIM t17 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, srcArr
+t17[0] = CHAN.RECV(ch)
+CellIsArr(t17, 0, "CHAN.RECV(ch), an array sent as srcArr, text array, first cell")
+Same(STR$(t17[1]), "q", "CHAN.RECV(ch), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+Same(STR$(t17[2]), "r", "CHAN.RECV(ch), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+DIM t18 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, MakeArr()
+t18[2] = CHAN.RECV(ch)
+CellIsArr(t18, 2, "CHAN.RECV(ch), an array sent as MakeArr(), numeric array, last cell")
+Same(STR$(t18[0]), "10", "CHAN.RECV(ch), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t18[1]), "20", "CHAN.RECV(ch), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+DIM t19 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, arrCells[0]
+t19[0, 1] = CHAN.RECV(ch)
+MatIsArr(t19, "CHAN.RECV(ch), an array sent as arrCells[0], matrix cell")
+Same(STR$(t19[0, 0]), "1", "CHAN.RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t19[1, 0]), "3", "CHAN.RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t19[1, 1]), "4", "CHAN.RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+DIM t20 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, holder{"a"}
+t20[0] = CHAN.RECV(ch)
+CellIsArr(t20, 0, "CHAN.RECV(ch), an array sent as holder{a}, text array, first cell")
+Same(STR$(t20[1]), "q", "CHAN.RECV(ch), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t20[2]), "r", "CHAN.RECV(ch), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+DIM t21 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, [3, 4] + 4
+t21[2] = CHAN.RECV(ch)
+CellIsArr(t21, 2, "CHAN.RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell")
+Same(STR$(t21[0]), "10", "CHAN.RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t21[1]), "20", "CHAN.RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+DIM t22 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, "hel" + "lo"
+t22[0] = CHAN.RECV(ch)
+CellIsText(t22, 0, "hello", "CHAN.RECV(ch), a text sent as hel + lo, text array, first cell")
+Same(STR$(t22[1]), "q", "CHAN.RECV(ch), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+Same(STR$(t22[2]), "r", "CHAN.RECV(ch), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+DIM t23 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, 40 + 2
+t23[0] = CHAN.RECV(ch)
+CellIsNum(t23, 0, "42", "CHAN.RECV(ch), a number sent as 40 + 2, text array, first cell")
+Same(STR$(t23[1]), "q", "CHAN.RECV(ch), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+Same(STR$(t23[2]), "r", "CHAN.RECV(ch), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+
+' ---- CHAN.TRY_RECV(ch) ----
+DIM t24 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, {"k": 1}
+t24[0] = CHAN.TRY_RECV(ch)
+CellIsMap(t24, 0, "CHAN.TRY_RECV(ch), a map sent as {k: 1}, text array, first cell")
+Same(STR$(t24[1]), "q", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t24[2]), "r", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+DIM t25 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, [7, 8]
+t25[0] = CHAN.TRY_RECV(ch)
+CellIsArr(t25, 0, "CHAN.TRY_RECV(ch), an array sent as [7, 8], text array, first cell")
+Same(STR$(t25[1]), "q", "CHAN.TRY_RECV(ch), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+Same(STR$(t25[2]), "r", "CHAN.TRY_RECV(ch), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+DIM t26 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, "hello"
+t26[0] = CHAN.TRY_RECV(ch)
+CellIsText(t26, 0, "hello", "CHAN.TRY_RECV(ch), a text sent as hello, text array, first cell")
+Same(STR$(t26[1]), "q", "CHAN.TRY_RECV(ch), a text sent as hello, text array, first cell: the other cells stay unchanged")
+Same(STR$(t26[2]), "r", "CHAN.TRY_RECV(ch), a text sent as hello, text array, first cell: the other cells stay unchanged")
+DIM t27 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, 42
+t27[0] = CHAN.TRY_RECV(ch)
+CellIsNum(t27, 0, "42", "CHAN.TRY_RECV(ch), a number sent as 42, text array, first cell")
+Same(STR$(t27[1]), "q", "CHAN.TRY_RECV(ch), a number sent as 42, text array, first cell: the other cells stay unchanged")
+Same(STR$(t27[2]), "r", "CHAN.TRY_RECV(ch), a number sent as 42, text array, first cell: the other cells stay unchanged")
+DIM t28 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, {"k": 1}
+t28[2] = CHAN.TRY_RECV(ch)
+CellIsMap(t28, 2, "CHAN.TRY_RECV(ch), a map sent as {k: 1}, numeric array, last cell")
+Same(STR$(t28[0]), "10", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t28[1]), "20", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+DIM t29 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, [7, 8]
+t29[2] = CHAN.TRY_RECV(ch)
+CellIsArr(t29, 2, "CHAN.TRY_RECV(ch), an array sent as [7, 8], numeric array, last cell")
+Same(STR$(t29[0]), "10", "CHAN.TRY_RECV(ch), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t29[1]), "20", "CHAN.TRY_RECV(ch), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+DIM t30 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, "hello"
+t30[2] = CHAN.TRY_RECV(ch)
+CellIsText(t30, 2, "hello", "CHAN.TRY_RECV(ch), a text sent as hello, numeric array, last cell")
+Same(STR$(t30[0]), "10", "CHAN.TRY_RECV(ch), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t30[1]), "20", "CHAN.TRY_RECV(ch), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+DIM t31 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, 42
+t31[2] = CHAN.TRY_RECV(ch)
+CellIsNum(t31, 2, "42", "CHAN.TRY_RECV(ch), a number sent as 42, numeric array, last cell")
+Same(STR$(t31[0]), "10", "CHAN.TRY_RECV(ch), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t31[1]), "20", "CHAN.TRY_RECV(ch), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+DIM t32 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, {"k": 1}
+t32[0, 1] = CHAN.TRY_RECV(ch)
+MatIsMap(t32, "CHAN.TRY_RECV(ch), a map sent as {k: 1}, matrix cell")
+Same(STR$(t32[0, 0]), "1", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t32[1, 0]), "3", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t32[1, 1]), "4", "CHAN.TRY_RECV(ch), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+DIM t33 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, [7, 8]
+t33[0, 1] = CHAN.TRY_RECV(ch)
+MatIsArr(t33, "CHAN.TRY_RECV(ch), an array sent as [7, 8], matrix cell")
+Same(STR$(t33[0, 0]), "1", "CHAN.TRY_RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t33[1, 0]), "3", "CHAN.TRY_RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t33[1, 1]), "4", "CHAN.TRY_RECV(ch), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+DIM t34 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, "hello"
+t34[0, 1] = CHAN.TRY_RECV(ch)
+MatIsText(t34, "hello", "CHAN.TRY_RECV(ch), a text sent as hello, matrix cell")
+Same(STR$(t34[0, 0]), "1", "CHAN.TRY_RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t34[1, 0]), "3", "CHAN.TRY_RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t34[1, 1]), "4", "CHAN.TRY_RECV(ch), a text sent as hello, matrix cell: the other cells stay unchanged")
+DIM t35 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, 42
+t35[0, 1] = CHAN.TRY_RECV(ch)
+MatIsNum(t35, "42", "CHAN.TRY_RECV(ch), a number sent as 42, matrix cell")
+Same(STR$(t35[0, 0]), "1", "CHAN.TRY_RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t35[1, 0]), "3", "CHAN.TRY_RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t35[1, 1]), "4", "CHAN.TRY_RECV(ch), a number sent as 42, matrix cell: the other cells stay unchanged")
+DIM t36 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, srcMap
+t36[0] = CHAN.TRY_RECV(ch)
+CellIsMap(t36, 0, "CHAN.TRY_RECV(ch), a map sent as srcMap, text array, first cell")
+Same(STR$(t36[1]), "q", "CHAN.TRY_RECV(ch), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+Same(STR$(t36[2]), "r", "CHAN.TRY_RECV(ch), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+DIM t37 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, MakeMap()
+t37[2] = CHAN.TRY_RECV(ch)
+CellIsMap(t37, 2, "CHAN.TRY_RECV(ch), a map sent as MakeMap(), numeric array, last cell")
+Same(STR$(t37[0]), "10", "CHAN.TRY_RECV(ch), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t37[1]), "20", "CHAN.TRY_RECV(ch), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+DIM t38 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, mapCells[0]
+t38[0, 1] = CHAN.TRY_RECV(ch)
+MatIsMap(t38, "CHAN.TRY_RECV(ch), a map sent as mapCells[0], matrix cell")
+Same(STR$(t38[0, 0]), "1", "CHAN.TRY_RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t38[1, 0]), "3", "CHAN.TRY_RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t38[1, 1]), "4", "CHAN.TRY_RECV(ch), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+DIM t39 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, holder{"m"}
+t39[0] = CHAN.TRY_RECV(ch)
+CellIsMap(t39, 0, "CHAN.TRY_RECV(ch), a map sent as holder{m}, text array, first cell")
+Same(STR$(t39[1]), "q", "CHAN.TRY_RECV(ch), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t39[2]), "r", "CHAN.TRY_RECV(ch), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+DIM t40 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, srcArr
+t40[0] = CHAN.TRY_RECV(ch)
+CellIsArr(t40, 0, "CHAN.TRY_RECV(ch), an array sent as srcArr, text array, first cell")
+Same(STR$(t40[1]), "q", "CHAN.TRY_RECV(ch), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+Same(STR$(t40[2]), "r", "CHAN.TRY_RECV(ch), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+DIM t41 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, MakeArr()
+t41[2] = CHAN.TRY_RECV(ch)
+CellIsArr(t41, 2, "CHAN.TRY_RECV(ch), an array sent as MakeArr(), numeric array, last cell")
+Same(STR$(t41[0]), "10", "CHAN.TRY_RECV(ch), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t41[1]), "20", "CHAN.TRY_RECV(ch), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+DIM t42 AS ARRAY = [[1, 2], [3, 4]]
+CHAN.SEND ch, arrCells[0]
+t42[0, 1] = CHAN.TRY_RECV(ch)
+MatIsArr(t42, "CHAN.TRY_RECV(ch), an array sent as arrCells[0], matrix cell")
+Same(STR$(t42[0, 0]), "1", "CHAN.TRY_RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t42[1, 0]), "3", "CHAN.TRY_RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t42[1, 1]), "4", "CHAN.TRY_RECV(ch), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+DIM t43 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, holder{"a"}
+t43[0] = CHAN.TRY_RECV(ch)
+CellIsArr(t43, 0, "CHAN.TRY_RECV(ch), an array sent as holder{a}, text array, first cell")
+Same(STR$(t43[1]), "q", "CHAN.TRY_RECV(ch), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t43[2]), "r", "CHAN.TRY_RECV(ch), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+DIM t44 AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, [3, 4] + 4
+t44[2] = CHAN.TRY_RECV(ch)
+CellIsArr(t44, 2, "CHAN.TRY_RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell")
+Same(STR$(t44[0]), "10", "CHAN.TRY_RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t44[1]), "20", "CHAN.TRY_RECV(ch), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+DIM t45 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, "hel" + "lo"
+t45[0] = CHAN.TRY_RECV(ch)
+CellIsText(t45, 0, "hello", "CHAN.TRY_RECV(ch), a text sent as hel + lo, text array, first cell")
+Same(STR$(t45[1]), "q", "CHAN.TRY_RECV(ch), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+Same(STR$(t45[2]), "r", "CHAN.TRY_RECV(ch), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+DIM t46 AS ARRAY = ["p", "q", "r"]
+CHAN.SEND ch, 40 + 2
+t46[0] = CHAN.TRY_RECV(ch)
+CellIsNum(t46, 0, "42", "CHAN.TRY_RECV(ch), a number sent as 40 + 2, text array, first cell")
+Same(STR$(t46[1]), "q", "CHAN.TRY_RECV(ch), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+Same(STR$(t46[2]), "r", "CHAN.TRY_RECV(ch), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+
+' ---- AWAIT t ----
+DIM t47 AS ARRAY = ["p", "q", "r"]
+DIM pending1 AS ARRAY = [EchoMap({"k": 1})]
+t47[0] = AWAIT pending1[0]
+CellIsMap(t47, 0, "AWAIT t, a map sent as {k: 1}, text array, first cell")
+Same(STR$(t47[1]), "q", "AWAIT t, a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t47[2]), "r", "AWAIT t, a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+DIM t48 AS ARRAY = ["p", "q", "r"]
+DIM pending2 AS ARRAY = [EchoArr([7, 8])]
+t48[0] = AWAIT pending2[0]
+CellIsArr(t48, 0, "AWAIT t, an array sent as [7, 8], text array, first cell")
+Same(STR$(t48[1]), "q", "AWAIT t, an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+Same(STR$(t48[2]), "r", "AWAIT t, an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+DIM t49 AS ARRAY = ["p", "q", "r"]
+DIM pending3 AS ARRAY = [EchoText("hello")]
+t49[0] = AWAIT pending3[0]
+CellIsText(t49, 0, "hello", "AWAIT t, a text sent as hello, text array, first cell")
+Same(STR$(t49[1]), "q", "AWAIT t, a text sent as hello, text array, first cell: the other cells stay unchanged")
+Same(STR$(t49[2]), "r", "AWAIT t, a text sent as hello, text array, first cell: the other cells stay unchanged")
+DIM t50 AS ARRAY = ["p", "q", "r"]
+DIM pending4 AS ARRAY = [EchoNum(42)]
+t50[0] = AWAIT pending4[0]
+CellIsNum(t50, 0, "42", "AWAIT t, a number sent as 42, text array, first cell")
+Same(STR$(t50[1]), "q", "AWAIT t, a number sent as 42, text array, first cell: the other cells stay unchanged")
+Same(STR$(t50[2]), "r", "AWAIT t, a number sent as 42, text array, first cell: the other cells stay unchanged")
+DIM t51 AS ARRAY = [10, 20, 30]
+DIM pending5 AS ARRAY = [EchoMap({"k": 1})]
+t51[2] = AWAIT pending5[0]
+CellIsMap(t51, 2, "AWAIT t, a map sent as {k: 1}, numeric array, last cell")
+Same(STR$(t51[0]), "10", "AWAIT t, a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t51[1]), "20", "AWAIT t, a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+DIM t52 AS ARRAY = [10, 20, 30]
+DIM pending6 AS ARRAY = [EchoArr([7, 8])]
+t52[2] = AWAIT pending6[0]
+CellIsArr(t52, 2, "AWAIT t, an array sent as [7, 8], numeric array, last cell")
+Same(STR$(t52[0]), "10", "AWAIT t, an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t52[1]), "20", "AWAIT t, an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+DIM t53 AS ARRAY = [10, 20, 30]
+DIM pending7 AS ARRAY = [EchoText("hello")]
+t53[2] = AWAIT pending7[0]
+CellIsText(t53, 2, "hello", "AWAIT t, a text sent as hello, numeric array, last cell")
+Same(STR$(t53[0]), "10", "AWAIT t, a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t53[1]), "20", "AWAIT t, a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+DIM t54 AS ARRAY = [10, 20, 30]
+DIM pending8 AS ARRAY = [EchoNum(42)]
+t54[2] = AWAIT pending8[0]
+CellIsNum(t54, 2, "42", "AWAIT t, a number sent as 42, numeric array, last cell")
+Same(STR$(t54[0]), "10", "AWAIT t, a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t54[1]), "20", "AWAIT t, a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+DIM t55 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending9 AS ARRAY = [EchoMap({"k": 1})]
+t55[0, 1] = AWAIT pending9[0]
+MatIsMap(t55, "AWAIT t, a map sent as {k: 1}, matrix cell")
+Same(STR$(t55[0, 0]), "1", "AWAIT t, a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t55[1, 0]), "3", "AWAIT t, a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t55[1, 1]), "4", "AWAIT t, a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+DIM t56 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending10 AS ARRAY = [EchoArr([7, 8])]
+t56[0, 1] = AWAIT pending10[0]
+MatIsArr(t56, "AWAIT t, an array sent as [7, 8], matrix cell")
+Same(STR$(t56[0, 0]), "1", "AWAIT t, an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t56[1, 0]), "3", "AWAIT t, an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t56[1, 1]), "4", "AWAIT t, an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+DIM t57 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending11 AS ARRAY = [EchoText("hello")]
+t57[0, 1] = AWAIT pending11[0]
+MatIsText(t57, "hello", "AWAIT t, a text sent as hello, matrix cell")
+Same(STR$(t57[0, 0]), "1", "AWAIT t, a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t57[1, 0]), "3", "AWAIT t, a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t57[1, 1]), "4", "AWAIT t, a text sent as hello, matrix cell: the other cells stay unchanged")
+DIM t58 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending12 AS ARRAY = [EchoNum(42)]
+t58[0, 1] = AWAIT pending12[0]
+MatIsNum(t58, "42", "AWAIT t, a number sent as 42, matrix cell")
+Same(STR$(t58[0, 0]), "1", "AWAIT t, a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t58[1, 0]), "3", "AWAIT t, a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t58[1, 1]), "4", "AWAIT t, a number sent as 42, matrix cell: the other cells stay unchanged")
+DIM t59 AS ARRAY = ["p", "q", "r"]
+DIM pending13 AS ARRAY = [EchoMap(srcMap)]
+t59[0] = AWAIT pending13[0]
+CellIsMap(t59, 0, "AWAIT t, a map sent as srcMap, text array, first cell")
+Same(STR$(t59[1]), "q", "AWAIT t, a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+Same(STR$(t59[2]), "r", "AWAIT t, a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+DIM t60 AS ARRAY = [10, 20, 30]
+DIM pending14 AS ARRAY = [EchoMap(MakeMap())]
+t60[2] = AWAIT pending14[0]
+CellIsMap(t60, 2, "AWAIT t, a map sent as MakeMap(), numeric array, last cell")
+Same(STR$(t60[0]), "10", "AWAIT t, a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t60[1]), "20", "AWAIT t, a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+DIM t61 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending15 AS ARRAY = [EchoMap(mapCells[0])]
+t61[0, 1] = AWAIT pending15[0]
+MatIsMap(t61, "AWAIT t, a map sent as mapCells[0], matrix cell")
+Same(STR$(t61[0, 0]), "1", "AWAIT t, a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t61[1, 0]), "3", "AWAIT t, a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t61[1, 1]), "4", "AWAIT t, a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+DIM t62 AS ARRAY = ["p", "q", "r"]
+DIM pending16 AS ARRAY = [EchoMap(holder{"m"})]
+t62[0] = AWAIT pending16[0]
+CellIsMap(t62, 0, "AWAIT t, a map sent as holder{m}, text array, first cell")
+Same(STR$(t62[1]), "q", "AWAIT t, a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t62[2]), "r", "AWAIT t, a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+DIM t63 AS ARRAY = ["p", "q", "r"]
+DIM pending17 AS ARRAY = [EchoArr(srcArr)]
+t63[0] = AWAIT pending17[0]
+CellIsArr(t63, 0, "AWAIT t, an array sent as srcArr, text array, first cell")
+Same(STR$(t63[1]), "q", "AWAIT t, an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+Same(STR$(t63[2]), "r", "AWAIT t, an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+DIM t64 AS ARRAY = [10, 20, 30]
+DIM pending18 AS ARRAY = [EchoArr(MakeArr())]
+t64[2] = AWAIT pending18[0]
+CellIsArr(t64, 2, "AWAIT t, an array sent as MakeArr(), numeric array, last cell")
+Same(STR$(t64[0]), "10", "AWAIT t, an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t64[1]), "20", "AWAIT t, an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+DIM t65 AS ARRAY = [[1, 2], [3, 4]]
+DIM pending19 AS ARRAY = [EchoArr(arrCells[0])]
+t65[0, 1] = AWAIT pending19[0]
+MatIsArr(t65, "AWAIT t, an array sent as arrCells[0], matrix cell")
+Same(STR$(t65[0, 0]), "1", "AWAIT t, an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t65[1, 0]), "3", "AWAIT t, an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t65[1, 1]), "4", "AWAIT t, an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+DIM t66 AS ARRAY = ["p", "q", "r"]
+DIM pending20 AS ARRAY = [EchoArr(holder{"a"})]
+t66[0] = AWAIT pending20[0]
+CellIsArr(t66, 0, "AWAIT t, an array sent as holder{a}, text array, first cell")
+Same(STR$(t66[1]), "q", "AWAIT t, an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t66[2]), "r", "AWAIT t, an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+DIM t67 AS ARRAY = [10, 20, 30]
+DIM pending21 AS ARRAY = [EchoArr([3, 4] + 4)]
+t67[2] = AWAIT pending21[0]
+CellIsArr(t67, 2, "AWAIT t, an array sent as [3, 4] + 4, numeric array, last cell")
+Same(STR$(t67[0]), "10", "AWAIT t, an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t67[1]), "20", "AWAIT t, an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+DIM t68 AS ARRAY = ["p", "q", "r"]
+DIM pending22 AS ARRAY = [EchoText("hel" + "lo")]
+t68[0] = AWAIT pending22[0]
+CellIsText(t68, 0, "hello", "AWAIT t, a text sent as hel + lo, text array, first cell")
+Same(STR$(t68[1]), "q", "AWAIT t, a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+Same(STR$(t68[2]), "r", "AWAIT t, a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+DIM t69 AS ARRAY = ["p", "q", "r"]
+DIM pending23 AS ARRAY = [EchoNum(40 + 2)]
+t69[0] = AWAIT pending23[0]
+CellIsNum(t69, 0, "42", "AWAIT t, a number sent as 40 + 2, text array, first cell")
+Same(STR$(t69[1]), "q", "AWAIT t, a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+Same(STR$(t69[2]), "r", "AWAIT t, a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+
+' ---- AWAIT F(x) ----
+DIM t70 AS ARRAY = ["p", "q", "r"]
+t70[0] = AWAIT EchoMap({"k": 1})
+CellIsMap(t70, 0, "AWAIT F(x), a map sent as {k: 1}, text array, first cell")
+Same(STR$(t70[1]), "q", "AWAIT F(x), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t70[2]), "r", "AWAIT F(x), a map sent as {k: 1}, text array, first cell: the other cells stay unchanged")
+DIM t71 AS ARRAY = ["p", "q", "r"]
+t71[0] = AWAIT EchoArr([7, 8])
+CellIsArr(t71, 0, "AWAIT F(x), an array sent as [7, 8], text array, first cell")
+Same(STR$(t71[1]), "q", "AWAIT F(x), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+Same(STR$(t71[2]), "r", "AWAIT F(x), an array sent as [7, 8], text array, first cell: the other cells stay unchanged")
+DIM t72 AS ARRAY = ["p", "q", "r"]
+t72[0] = AWAIT EchoText("hello")
+CellIsText(t72, 0, "hello", "AWAIT F(x), a text sent as hello, text array, first cell")
+Same(STR$(t72[1]), "q", "AWAIT F(x), a text sent as hello, text array, first cell: the other cells stay unchanged")
+Same(STR$(t72[2]), "r", "AWAIT F(x), a text sent as hello, text array, first cell: the other cells stay unchanged")
+DIM t73 AS ARRAY = ["p", "q", "r"]
+t73[0] = AWAIT EchoNum(42)
+CellIsNum(t73, 0, "42", "AWAIT F(x), a number sent as 42, text array, first cell")
+Same(STR$(t73[1]), "q", "AWAIT F(x), a number sent as 42, text array, first cell: the other cells stay unchanged")
+Same(STR$(t73[2]), "r", "AWAIT F(x), a number sent as 42, text array, first cell: the other cells stay unchanged")
+DIM t74 AS ARRAY = [10, 20, 30]
+t74[2] = AWAIT EchoMap({"k": 1})
+CellIsMap(t74, 2, "AWAIT F(x), a map sent as {k: 1}, numeric array, last cell")
+Same(STR$(t74[0]), "10", "AWAIT F(x), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t74[1]), "20", "AWAIT F(x), a map sent as {k: 1}, numeric array, last cell: the other cells stay unchanged")
+DIM t75 AS ARRAY = [10, 20, 30]
+t75[2] = AWAIT EchoArr([7, 8])
+CellIsArr(t75, 2, "AWAIT F(x), an array sent as [7, 8], numeric array, last cell")
+Same(STR$(t75[0]), "10", "AWAIT F(x), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t75[1]), "20", "AWAIT F(x), an array sent as [7, 8], numeric array, last cell: the other cells stay unchanged")
+DIM t76 AS ARRAY = [10, 20, 30]
+t76[2] = AWAIT EchoText("hello")
+CellIsText(t76, 2, "hello", "AWAIT F(x), a text sent as hello, numeric array, last cell")
+Same(STR$(t76[0]), "10", "AWAIT F(x), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t76[1]), "20", "AWAIT F(x), a text sent as hello, numeric array, last cell: the other cells stay unchanged")
+DIM t77 AS ARRAY = [10, 20, 30]
+t77[2] = AWAIT EchoNum(42)
+CellIsNum(t77, 2, "42", "AWAIT F(x), a number sent as 42, numeric array, last cell")
+Same(STR$(t77[0]), "10", "AWAIT F(x), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t77[1]), "20", "AWAIT F(x), a number sent as 42, numeric array, last cell: the other cells stay unchanged")
+DIM t78 AS ARRAY = [[1, 2], [3, 4]]
+t78[0, 1] = AWAIT EchoMap({"k": 1})
+MatIsMap(t78, "AWAIT F(x), a map sent as {k: 1}, matrix cell")
+Same(STR$(t78[0, 0]), "1", "AWAIT F(x), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t78[1, 0]), "3", "AWAIT F(x), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+Same(STR$(t78[1, 1]), "4", "AWAIT F(x), a map sent as {k: 1}, matrix cell: the other cells stay unchanged")
+DIM t79 AS ARRAY = [[1, 2], [3, 4]]
+t79[0, 1] = AWAIT EchoArr([7, 8])
+MatIsArr(t79, "AWAIT F(x), an array sent as [7, 8], matrix cell")
+Same(STR$(t79[0, 0]), "1", "AWAIT F(x), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t79[1, 0]), "3", "AWAIT F(x), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+Same(STR$(t79[1, 1]), "4", "AWAIT F(x), an array sent as [7, 8], matrix cell: the other cells stay unchanged")
+DIM t80 AS ARRAY = [[1, 2], [3, 4]]
+t80[0, 1] = AWAIT EchoText("hello")
+MatIsText(t80, "hello", "AWAIT F(x), a text sent as hello, matrix cell")
+Same(STR$(t80[0, 0]), "1", "AWAIT F(x), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t80[1, 0]), "3", "AWAIT F(x), a text sent as hello, matrix cell: the other cells stay unchanged")
+Same(STR$(t80[1, 1]), "4", "AWAIT F(x), a text sent as hello, matrix cell: the other cells stay unchanged")
+DIM t81 AS ARRAY = [[1, 2], [3, 4]]
+t81[0, 1] = AWAIT EchoNum(42)
+MatIsNum(t81, "42", "AWAIT F(x), a number sent as 42, matrix cell")
+Same(STR$(t81[0, 0]), "1", "AWAIT F(x), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t81[1, 0]), "3", "AWAIT F(x), a number sent as 42, matrix cell: the other cells stay unchanged")
+Same(STR$(t81[1, 1]), "4", "AWAIT F(x), a number sent as 42, matrix cell: the other cells stay unchanged")
+DIM t82 AS ARRAY = ["p", "q", "r"]
+t82[0] = AWAIT EchoMap(srcMap)
+CellIsMap(t82, 0, "AWAIT F(x), a map sent as srcMap, text array, first cell")
+Same(STR$(t82[1]), "q", "AWAIT F(x), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+Same(STR$(t82[2]), "r", "AWAIT F(x), a map sent as srcMap, text array, first cell: the other cells stay unchanged")
+DIM t83 AS ARRAY = [10, 20, 30]
+t83[2] = AWAIT EchoMap(MakeMap())
+CellIsMap(t83, 2, "AWAIT F(x), a map sent as MakeMap(), numeric array, last cell")
+Same(STR$(t83[0]), "10", "AWAIT F(x), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t83[1]), "20", "AWAIT F(x), a map sent as MakeMap(), numeric array, last cell: the other cells stay unchanged")
+DIM t84 AS ARRAY = [[1, 2], [3, 4]]
+t84[0, 1] = AWAIT EchoMap(mapCells[0])
+MatIsMap(t84, "AWAIT F(x), a map sent as mapCells[0], matrix cell")
+Same(STR$(t84[0, 0]), "1", "AWAIT F(x), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t84[1, 0]), "3", "AWAIT F(x), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t84[1, 1]), "4", "AWAIT F(x), a map sent as mapCells[0], matrix cell: the other cells stay unchanged")
+DIM t85 AS ARRAY = ["p", "q", "r"]
+t85[0] = AWAIT EchoMap(holder{"m"})
+CellIsMap(t85, 0, "AWAIT F(x), a map sent as holder{m}, text array, first cell")
+Same(STR$(t85[1]), "q", "AWAIT F(x), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t85[2]), "r", "AWAIT F(x), a map sent as holder{m}, text array, first cell: the other cells stay unchanged")
+DIM t86 AS ARRAY = ["p", "q", "r"]
+t86[0] = AWAIT EchoArr(srcArr)
+CellIsArr(t86, 0, "AWAIT F(x), an array sent as srcArr, text array, first cell")
+Same(STR$(t86[1]), "q", "AWAIT F(x), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+Same(STR$(t86[2]), "r", "AWAIT F(x), an array sent as srcArr, text array, first cell: the other cells stay unchanged")
+DIM t87 AS ARRAY = [10, 20, 30]
+t87[2] = AWAIT EchoArr(MakeArr())
+CellIsArr(t87, 2, "AWAIT F(x), an array sent as MakeArr(), numeric array, last cell")
+Same(STR$(t87[0]), "10", "AWAIT F(x), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t87[1]), "20", "AWAIT F(x), an array sent as MakeArr(), numeric array, last cell: the other cells stay unchanged")
+DIM t88 AS ARRAY = [[1, 2], [3, 4]]
+t88[0, 1] = AWAIT EchoArr(arrCells[0])
+MatIsArr(t88, "AWAIT F(x), an array sent as arrCells[0], matrix cell")
+Same(STR$(t88[0, 0]), "1", "AWAIT F(x), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t88[1, 0]), "3", "AWAIT F(x), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+Same(STR$(t88[1, 1]), "4", "AWAIT F(x), an array sent as arrCells[0], matrix cell: the other cells stay unchanged")
+DIM t89 AS ARRAY = ["p", "q", "r"]
+t89[0] = AWAIT EchoArr(holder{"a"})
+CellIsArr(t89, 0, "AWAIT F(x), an array sent as holder{a}, text array, first cell")
+Same(STR$(t89[1]), "q", "AWAIT F(x), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+Same(STR$(t89[2]), "r", "AWAIT F(x), an array sent as holder{a}, text array, first cell: the other cells stay unchanged")
+DIM t90 AS ARRAY = [10, 20, 30]
+t90[2] = AWAIT EchoArr([3, 4] + 4)
+CellIsArr(t90, 2, "AWAIT F(x), an array sent as [3, 4] + 4, numeric array, last cell")
+Same(STR$(t90[0]), "10", "AWAIT F(x), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(t90[1]), "20", "AWAIT F(x), an array sent as [3, 4] + 4, numeric array, last cell: the other cells stay unchanged")
+DIM t91 AS ARRAY = ["p", "q", "r"]
+t91[0] = AWAIT EchoText("hel" + "lo")
+CellIsText(t91, 0, "hello", "AWAIT F(x), a text sent as hel + lo, text array, first cell")
+Same(STR$(t91[1]), "q", "AWAIT F(x), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+Same(STR$(t91[2]), "r", "AWAIT F(x), a text sent as hel + lo, text array, first cell: the other cells stay unchanged")
+DIM t92 AS ARRAY = ["p", "q", "r"]
+t92[0] = AWAIT EchoNum(40 + 2)
+CellIsNum(t92, 0, "42", "AWAIT F(x), a number sent as 40 + 2, text array, first cell")
+Same(STR$(t92[1]), "q", "AWAIT F(x), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+Same(STR$(t92[2]), "r", "AWAIT F(x), a number sent as 40 + 2, text array, first cell: the other cells stay unchanged")
+
+SUB PutRecvMap(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, srcMap
+    a[i] = CHAN.RECV(ch)
+    CellIsMap(a, i, "CHAN.RECV(ch), a map, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutRecvMap AS ARRAY = ["p", "q", "r"]
+PutRecvMap(textPutRecvMap, 1)
+CellIsMap(textPutRecvMap, 1, "CHAN.RECV(ch), a map, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutRecvMap[0]), "p", "CHAN.RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutRecvMap[2]), "r", "CHAN.RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutRecvMap AS ARRAY = [10, 20, 30]
+PutRecvMap(numPutRecvMap, 2)
+CellIsMap(numPutRecvMap, 2, "CHAN.RECV(ch), a map, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutRecvMap[0]), "10", "CHAN.RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutRecvMap[1]), "20", "CHAN.RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutRecvArr(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, srcArr
+    a[i] = CHAN.RECV(ch)
+    CellIsArr(a, i, "CHAN.RECV(ch), an array, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutRecvArr AS ARRAY = ["p", "q", "r"]
+PutRecvArr(textPutRecvArr, 1)
+CellIsArr(textPutRecvArr, 1, "CHAN.RECV(ch), an array, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutRecvArr[0]), "p", "CHAN.RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutRecvArr[2]), "r", "CHAN.RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutRecvArr AS ARRAY = [10, 20, 30]
+PutRecvArr(numPutRecvArr, 2)
+CellIsArr(numPutRecvArr, 2, "CHAN.RECV(ch), an array, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutRecvArr[0]), "10", "CHAN.RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutRecvArr[1]), "20", "CHAN.RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutRecvText(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, "hel" + "lo"
+    a[i] = CHAN.RECV(ch)
+    CellIsText(a, i, "hello", "CHAN.RECV(ch), a text, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutRecvText AS ARRAY = ["p", "q", "r"]
+PutRecvText(textPutRecvText, 1)
+CellIsText(textPutRecvText, 1, "hello", "CHAN.RECV(ch), a text, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutRecvText[0]), "p", "CHAN.RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutRecvText[2]), "r", "CHAN.RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutRecvText AS ARRAY = [10, 20, 30]
+PutRecvText(numPutRecvText, 2)
+CellIsText(numPutRecvText, 2, "hello", "CHAN.RECV(ch), a text, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutRecvText[0]), "10", "CHAN.RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutRecvText[1]), "20", "CHAN.RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutRecvNum(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, 40 + 2
+    a[i] = CHAN.RECV(ch)
+    CellIsNum(a, i, "42", "CHAN.RECV(ch), a number, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutRecvNum AS ARRAY = ["p", "q", "r"]
+PutRecvNum(textPutRecvNum, 1)
+CellIsNum(textPutRecvNum, 1, "42", "CHAN.RECV(ch), a number, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutRecvNum[0]), "p", "CHAN.RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutRecvNum[2]), "r", "CHAN.RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutRecvNum AS ARRAY = [10, 20, 30]
+PutRecvNum(numPutRecvNum, 2)
+CellIsNum(numPutRecvNum, 2, "42", "CHAN.RECV(ch), a number, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutRecvNum[0]), "10", "CHAN.RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutRecvNum[1]), "20", "CHAN.RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutTryRecvMap(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, srcMap
+    a[i] = CHAN.TRY_RECV(ch)
+    CellIsMap(a, i, "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutTryRecvMap AS ARRAY = ["p", "q", "r"]
+PutTryRecvMap(textPutTryRecvMap, 1)
+CellIsMap(textPutTryRecvMap, 1, "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutTryRecvMap[0]), "p", "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutTryRecvMap[2]), "r", "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutTryRecvMap AS ARRAY = [10, 20, 30]
+PutTryRecvMap(numPutTryRecvMap, 2)
+CellIsMap(numPutTryRecvMap, 2, "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutTryRecvMap[0]), "10", "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutTryRecvMap[1]), "20", "CHAN.TRY_RECV(ch), a map, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutTryRecvArr(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, srcArr
+    a[i] = CHAN.TRY_RECV(ch)
+    CellIsArr(a, i, "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutTryRecvArr AS ARRAY = ["p", "q", "r"]
+PutTryRecvArr(textPutTryRecvArr, 1)
+CellIsArr(textPutTryRecvArr, 1, "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutTryRecvArr[0]), "p", "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutTryRecvArr[2]), "r", "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutTryRecvArr AS ARRAY = [10, 20, 30]
+PutTryRecvArr(numPutTryRecvArr, 2)
+CellIsArr(numPutTryRecvArr, 2, "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutTryRecvArr[0]), "10", "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutTryRecvArr[1]), "20", "CHAN.TRY_RECV(ch), an array, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutTryRecvText(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, "hel" + "lo"
+    a[i] = CHAN.TRY_RECV(ch)
+    CellIsText(a, i, "hello", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutTryRecvText AS ARRAY = ["p", "q", "r"]
+PutTryRecvText(textPutTryRecvText, 1)
+CellIsText(textPutTryRecvText, 1, "hello", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutTryRecvText[0]), "p", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutTryRecvText[2]), "r", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutTryRecvText AS ARRAY = [10, 20, 30]
+PutTryRecvText(numPutTryRecvText, 2)
+CellIsText(numPutTryRecvText, 2, "hello", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutTryRecvText[0]), "10", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutTryRecvText[1]), "20", "CHAN.TRY_RECV(ch), a text, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutTryRecvNum(a AS ARRAY, i AS INTEGER)
+    CHAN.SEND ch, 40 + 2
+    a[i] = CHAN.TRY_RECV(ch)
+    CellIsNum(a, i, "42", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutTryRecvNum AS ARRAY = ["p", "q", "r"]
+PutTryRecvNum(textPutTryRecvNum, 1)
+CellIsNum(textPutTryRecvNum, 1, "42", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutTryRecvNum[0]), "p", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutTryRecvNum[2]), "r", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutTryRecvNum AS ARRAY = [10, 20, 30]
+PutTryRecvNum(numPutTryRecvNum, 2)
+CellIsNum(numPutTryRecvNum, 2, "42", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutTryRecvNum[0]), "10", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutTryRecvNum[1]), "20", "CHAN.TRY_RECV(ch), a number, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitTaskMap(a AS ARRAY, i AS INTEGER)
+    DIM pending24 AS ARRAY = [EchoMap(srcMap)]
+    a[i] = AWAIT pending24[0]
+    CellIsMap(a, i, "AWAIT t, a map, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitTaskMap AS ARRAY = ["p", "q", "r"]
+PutAwaitTaskMap(textPutAwaitTaskMap, 1)
+CellIsMap(textPutAwaitTaskMap, 1, "AWAIT t, a map, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitTaskMap[0]), "p", "AWAIT t, a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitTaskMap[2]), "r", "AWAIT t, a map, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitTaskMap AS ARRAY = [10, 20, 30]
+PutAwaitTaskMap(numPutAwaitTaskMap, 2)
+CellIsMap(numPutAwaitTaskMap, 2, "AWAIT t, a map, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitTaskMap[0]), "10", "AWAIT t, a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitTaskMap[1]), "20", "AWAIT t, a map, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitTaskArr(a AS ARRAY, i AS INTEGER)
+    DIM pending25 AS ARRAY = [EchoArr(srcArr)]
+    a[i] = AWAIT pending25[0]
+    CellIsArr(a, i, "AWAIT t, an array, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitTaskArr AS ARRAY = ["p", "q", "r"]
+PutAwaitTaskArr(textPutAwaitTaskArr, 1)
+CellIsArr(textPutAwaitTaskArr, 1, "AWAIT t, an array, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitTaskArr[0]), "p", "AWAIT t, an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitTaskArr[2]), "r", "AWAIT t, an array, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitTaskArr AS ARRAY = [10, 20, 30]
+PutAwaitTaskArr(numPutAwaitTaskArr, 2)
+CellIsArr(numPutAwaitTaskArr, 2, "AWAIT t, an array, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitTaskArr[0]), "10", "AWAIT t, an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitTaskArr[1]), "20", "AWAIT t, an array, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitTaskText(a AS ARRAY, i AS INTEGER)
+    DIM pending26 AS ARRAY = [EchoText("hel" + "lo")]
+    a[i] = AWAIT pending26[0]
+    CellIsText(a, i, "hello", "AWAIT t, a text, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitTaskText AS ARRAY = ["p", "q", "r"]
+PutAwaitTaskText(textPutAwaitTaskText, 1)
+CellIsText(textPutAwaitTaskText, 1, "hello", "AWAIT t, a text, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitTaskText[0]), "p", "AWAIT t, a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitTaskText[2]), "r", "AWAIT t, a text, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitTaskText AS ARRAY = [10, 20, 30]
+PutAwaitTaskText(numPutAwaitTaskText, 2)
+CellIsText(numPutAwaitTaskText, 2, "hello", "AWAIT t, a text, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitTaskText[0]), "10", "AWAIT t, a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitTaskText[1]), "20", "AWAIT t, a text, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitTaskNum(a AS ARRAY, i AS INTEGER)
+    DIM pending27 AS ARRAY = [EchoNum(40 + 2)]
+    a[i] = AWAIT pending27[0]
+    CellIsNum(a, i, "42", "AWAIT t, a number, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitTaskNum AS ARRAY = ["p", "q", "r"]
+PutAwaitTaskNum(textPutAwaitTaskNum, 1)
+CellIsNum(textPutAwaitTaskNum, 1, "42", "AWAIT t, a number, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitTaskNum[0]), "p", "AWAIT t, a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitTaskNum[2]), "r", "AWAIT t, a number, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitTaskNum AS ARRAY = [10, 20, 30]
+PutAwaitTaskNum(numPutAwaitTaskNum, 2)
+CellIsNum(numPutAwaitTaskNum, 2, "42", "AWAIT t, a number, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitTaskNum[0]), "10", "AWAIT t, a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitTaskNum[1]), "20", "AWAIT t, a number, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitCallMap(a AS ARRAY, i AS INTEGER)
+    a[i] = AWAIT EchoMap(srcMap)
+    CellIsMap(a, i, "AWAIT F(x), a map, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitCallMap AS ARRAY = ["p", "q", "r"]
+PutAwaitCallMap(textPutAwaitCallMap, 1)
+CellIsMap(textPutAwaitCallMap, 1, "AWAIT F(x), a map, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitCallMap[0]), "p", "AWAIT F(x), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitCallMap[2]), "r", "AWAIT F(x), a map, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitCallMap AS ARRAY = [10, 20, 30]
+PutAwaitCallMap(numPutAwaitCallMap, 2)
+CellIsMap(numPutAwaitCallMap, 2, "AWAIT F(x), a map, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitCallMap[0]), "10", "AWAIT F(x), a map, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitCallMap[1]), "20", "AWAIT F(x), a map, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitCallArr(a AS ARRAY, i AS INTEGER)
+    a[i] = AWAIT EchoArr(srcArr)
+    CellIsArr(a, i, "AWAIT F(x), an array, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitCallArr AS ARRAY = ["p", "q", "r"]
+PutAwaitCallArr(textPutAwaitCallArr, 1)
+CellIsArr(textPutAwaitCallArr, 1, "AWAIT F(x), an array, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitCallArr[0]), "p", "AWAIT F(x), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitCallArr[2]), "r", "AWAIT F(x), an array, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitCallArr AS ARRAY = [10, 20, 30]
+PutAwaitCallArr(numPutAwaitCallArr, 2)
+CellIsArr(numPutAwaitCallArr, 2, "AWAIT F(x), an array, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitCallArr[0]), "10", "AWAIT F(x), an array, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitCallArr[1]), "20", "AWAIT F(x), an array, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitCallText(a AS ARRAY, i AS INTEGER)
+    a[i] = AWAIT EchoText("hel" + "lo")
+    CellIsText(a, i, "hello", "AWAIT F(x), a text, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitCallText AS ARRAY = ["p", "q", "r"]
+PutAwaitCallText(textPutAwaitCallText, 1)
+CellIsText(textPutAwaitCallText, 1, "hello", "AWAIT F(x), a text, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitCallText[0]), "p", "AWAIT F(x), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitCallText[2]), "r", "AWAIT F(x), a text, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitCallText AS ARRAY = [10, 20, 30]
+PutAwaitCallText(numPutAwaitCallText, 2)
+CellIsText(numPutAwaitCallText, 2, "hello", "AWAIT F(x), a text, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitCallText[0]), "10", "AWAIT F(x), a text, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitCallText[1]), "20", "AWAIT F(x), a text, array parameter inside a SUB: the other cells stay unchanged")
+
+SUB PutAwaitCallNum(a AS ARRAY, i AS INTEGER)
+    a[i] = AWAIT EchoNum(40 + 2)
+    CellIsNum(a, i, "42", "AWAIT F(x), a number, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM textPutAwaitCallNum AS ARRAY = ["p", "q", "r"]
+PutAwaitCallNum(textPutAwaitCallNum, 1)
+CellIsNum(textPutAwaitCallNum, 1, "42", "AWAIT F(x), a number, array parameter inside a SUB, text array of the caller")
+Same(STR$(textPutAwaitCallNum[0]), "p", "AWAIT F(x), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(textPutAwaitCallNum[2]), "r", "AWAIT F(x), a number, array parameter inside a SUB: the other cells stay unchanged")
+DIM numPutAwaitCallNum AS ARRAY = [10, 20, 30]
+PutAwaitCallNum(numPutAwaitCallNum, 2)
+CellIsNum(numPutAwaitCallNum, 2, "42", "AWAIT F(x), a number, array parameter inside a SUB, num array of the caller")
+Same(STR$(numPutAwaitCallNum[0]), "10", "AWAIT F(x), a number, array parameter inside a SUB: the other cells stay unchanged")
+Same(STR$(numPutAwaitCallNum[1]), "20", "AWAIT F(x), a number, array parameter inside a SUB: the other cells stay unchanged")
+
+' ---- end-of-channel marker ----
+DIM done AS DOUBLE = CHAN.OPEN(1)
+CHAN.CLOSE(done)
+DIM eofRECV92 AS ARRAY = ["p", "q", "r"]
+eofRECV92[0] = CHAN.RECV(done)
+CellIsEof(eofRECV92, 0, "CHAN.RECV, end-of-channel marker, text array, first cell")
+Same(STR$(eofRECV92[1]), "q", "CHAN.RECV, end-of-channel marker, text array, first cell: the other cells stay unchanged")
+Same(STR$(eofRECV92[2]), "r", "CHAN.RECV, end-of-channel marker, text array, first cell: the other cells stay unchanged")
+DIM eofRECV93 AS ARRAY = [10, 20, 30]
+eofRECV93[2] = CHAN.RECV(done)
+CellIsEof(eofRECV93, 2, "CHAN.RECV, end-of-channel marker, numeric array, last cell")
+Same(STR$(eofRECV93[0]), "10", "CHAN.RECV, end-of-channel marker, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(eofRECV93[1]), "20", "CHAN.RECV, end-of-channel marker, numeric array, last cell: the other cells stay unchanged")
+DIM eofRECV94 AS ARRAY = [[1, 2], [3, 4]]
+eofRECV94[0, 1] = CHAN.RECV(done)
+MatIsEof(eofRECV94, "CHAN.RECV, end-of-channel marker, matrix cell")
+Same(STR$(eofRECV94[0, 0]), "1", "CHAN.RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+Same(STR$(eofRECV94[1, 0]), "3", "CHAN.RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+Same(STR$(eofRECV94[1, 1]), "4", "CHAN.RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+SUB PutEofRECV(a AS ARRAY, i AS INTEGER)
+    a[i] = CHAN.RECV(done)
+    CellIsEof(a, i, "CHAN.RECV, end-of-channel marker, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM subRECV AS ARRAY = ["p"]
+PutEofRECV(subRECV, 0)
+CellIsEof(subRECV, 0, "CHAN.RECV, end-of-channel marker, array parameter inside a SUB, one element array of the caller")
+DIM eofTRYRECV95 AS ARRAY = ["p", "q", "r"]
+eofTRYRECV95[0] = CHAN.TRY_RECV(done)
+CellIsEof(eofTRYRECV95, 0, "CHAN.TRY_RECV, end-of-channel marker, text array, first cell")
+Same(STR$(eofTRYRECV95[1]), "q", "CHAN.TRY_RECV, end-of-channel marker, text array, first cell: the other cells stay unchanged")
+Same(STR$(eofTRYRECV95[2]), "r", "CHAN.TRY_RECV, end-of-channel marker, text array, first cell: the other cells stay unchanged")
+DIM eofTRYRECV96 AS ARRAY = [10, 20, 30]
+eofTRYRECV96[2] = CHAN.TRY_RECV(done)
+CellIsEof(eofTRYRECV96, 2, "CHAN.TRY_RECV, end-of-channel marker, numeric array, last cell")
+Same(STR$(eofTRYRECV96[0]), "10", "CHAN.TRY_RECV, end-of-channel marker, numeric array, last cell: the other cells stay unchanged")
+Same(STR$(eofTRYRECV96[1]), "20", "CHAN.TRY_RECV, end-of-channel marker, numeric array, last cell: the other cells stay unchanged")
+DIM eofTRYRECV97 AS ARRAY = [[1, 2], [3, 4]]
+eofTRYRECV97[0, 1] = CHAN.TRY_RECV(done)
+MatIsEof(eofTRYRECV97, "CHAN.TRY_RECV, end-of-channel marker, matrix cell")
+Same(STR$(eofTRYRECV97[0, 0]), "1", "CHAN.TRY_RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+Same(STR$(eofTRYRECV97[1, 0]), "3", "CHAN.TRY_RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+Same(STR$(eofTRYRECV97[1, 1]), "4", "CHAN.TRY_RECV, end-of-channel marker, matrix cell: the other cells stay unchanged")
+SUB PutEofTRYRECV(a AS ARRAY, i AS INTEGER)
+    a[i] = CHAN.TRY_RECV(done)
+    CellIsEof(a, i, "CHAN.TRY_RECV, end-of-channel marker, array parameter inside a SUB, read in the SUB")
+ENDSUB
+DIM subTRYRECV AS ARRAY = ["p"]
+PutEofTRYRECV(subTRYRECV, 0)
+CellIsEof(subTRYRECV, 0, "CHAN.TRY_RECV, end-of-channel marker, array parameter inside a SUB, one element array of the caller")
+
+' ---- edges: one element, index forms, empty and zero values ----
+DIM lone AS ARRAY = ["p"]
+CHAN.SEND ch, srcMap
+lone[0] = CHAN.RECV(ch)
+CellIsMap(lone, 0, "CHAN.RECV, a map, one element array")
+
+DIM spot AS INTEGER = 0
+DIM byIndex AS ARRAY = [10, 20, 30]
+CHAN.SEND ch, srcArr
+byIndex[spot] = CHAN.RECV(ch)
+CellIsArr(byIndex, 0, "CHAN.RECV, an array, cell named by a variable")
+CHAN.SEND ch, srcMap
+byIndex[spot + 1] = CHAN.TRY_RECV(ch)
+CellIsMap(byIndex, 1, "CHAN.TRY_RECV, a map, cell named by an expression")
+CHAN.SEND ch, srcMap
+byIndex[LEN(byIndex) - 1] = CHAN.RECV(ch)
+CellIsMap(byIndex, 2, "CHAN.RECV, a map, cell named by a function answer")
+
+DIM hollow AS ARRAY = ["p", "q", "r", "s"]
+CHAN.SEND ch, {}
+hollow[0] = CHAN.RECV(ch)
+Same(TYPEOF(hollow[0]), "OBJECT", "CHAN.RECV, an empty map: TYPEOF of the cell is OBJECT")
+CHAN.SEND ch, []
+hollow[1] = CHAN.TRY_RECV(ch)
+Same(TYPEOF(hollow[1]), "ARRAY", "CHAN.TRY_RECV, an empty array: TYPEOF of the cell is ARRAY")
+CHAN.SEND ch, ""
+hollow[2] = CHAN.RECV(ch)
+CellIsText(hollow, 2, "", "CHAN.RECV, an empty text")
+CHAN.SEND ch, 0
+hollow[3] = CHAN.RECV(ch)
+CellIsNum(hollow, 3, "0", "CHAN.RECV, the number zero")
+
+' ---- the store happens inside a FUNC ----
+FUNC Collect() AS ARRAY
+    DIM inner AS DOUBLE = CHAN.OPEN(4)
+    DIM got AS ARRAY = ["p", "q", "r", "s"]
+    CHAN.SEND inner, MakeMap()
+    got[0] = CHAN.RECV(inner)
+    CHAN.SEND inner, MakeArr()
+    got[1] = CHAN.TRY_RECV(inner)
+    DIM pending28 AS ARRAY = [EchoMap(MakeMap())]
+    got[2] = AWAIT pending28[0]
+    got[3] = AWAIT EchoArr(MakeArr())
+    RETURN got
+ENDFUNC
+
+DIM fromFunc AS ARRAY = Collect()
+CellIsMap(fromFunc, 0, "in a FUNC, CHAN.RECV, a map")
+CellIsArr(fromFunc, 1, "in a FUNC, CHAN.TRY_RECV, an array")
+CellIsMap(fromFunc, 2, "in a FUNC, AWAIT t, a map")
+CellIsArr(fromFunc, 3, "in a FUNC, AWAIT F(x), an array")
+
+' ---- store into a map field ----
+DIM box AS MAP = {}
+CHAN.SEND ch, srcMap
+box{"c"} = CHAN.RECV(ch)
+Same(TYPEOF(box{"c"}), "OBJECT", "a map from CHAN.RECV stored into a map field stays a map")
+Same(STR$(box{"c"}{"k"}), "1", "the key of the map in the map field reads")
+CHAN.SEND ch, srcArr
+box{"c"} = CHAN.RECV(ch)
+Same(TYPEOF(box{"c"}), "ARRAY", "an array from CHAN.RECV stored into a map field stays an array")
+Same(STR$(box{"c"}[1]), "8", "the element of the array in the map field reads")
+
+' ---- taken into a VARIANT first, then stored ----
+DIM viaVar AS ARRAY = ["p", "q"]
+DIM v AS VARIANT = 0
+CHAN.SEND ch, srcMap
+v = CHAN.RECV(ch)
+viaVar[0] = v
+CellIsMap(viaVar, 0, "a map taken into a VARIANT first and then stored")
+CHAN.SEND ch, srcArr
+v = CHAN.RECV(ch)
+viaVar[1] = v
+CellIsArr(viaVar, 1, "an array taken into a VARIANT first and then stored")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

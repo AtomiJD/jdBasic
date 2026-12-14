@@ -2355,6 +2355,7 @@ void register_node_builtins(VM& vm) {
         std::lock_guard<std::mutex> lock(g_mu);
         LocalNode& n = require_node(node_arg(args, 2), "NODE.SERVE");
         std::string fn = args[1].to_string();
+        for (auto& c : fn) c = (char)std::toupper((unsigned char)c);
         if (fn.empty()) n.serve.erase(lower(args[0].to_string()));
         else n.serve[lower(args[0].to_string())] = fn;
         return Value::make_none();
@@ -2385,9 +2386,9 @@ void register_node_builtins(VM& vm) {
                 call = served->buffer.front();
                 served->buffer.pop_front();
             }
-            auto it = serve.find(lower(field_str(call, "METHOD")));
+            auto it = serve.find(lower(field_str(call, "method")));
             try {
-                if (it == serve.end()) throw std::runtime_error("no handler for " + field_str(call, "METHOD"));
+                if (it == serve.end()) throw std::runtime_error("no handler for " + field_str(call, "method"));
                 Value result = vmp->call_function(it->second, {call});
                 answer(call, K_REPLY, result, "NODE.POLL");
             } catch (const std::exception& ex) {

@@ -1,0 +1,92 @@
+' The smallest INTEGER, -9223372036854775808, can be written as a literal
+' wherever a negated number literal is accepted and holds all 64 bits.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC ShownInt(v AS INTEGER) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+ENUM Limits
+    Lowest = -9223372036854775808
+    Zero = 0
+ENDENUM
+
+CONST LOWEST_CONST = -9223372036854775808
+
+FUNC LowestFromFunc() AS INTEGER
+    RETURN -9223372036854775808
+ENDFUNC
+
+FUNC InFuncLocal() AS BOOLEAN
+    DIM lo AS INTEGER = -9223372036854775808
+    RETURN lo + 1 = -9223372036854775807 ANDALSO lo < -9223372036854775807
+ENDFUNC
+
+FUNC Echo(v AS INTEGER) AS INTEGER
+    RETURN v
+ENDFUNC
+
+DIM lo AS INTEGER = -9223372036854775808
+DIM viaAssign AS INTEGER = 0
+DIM control AS INTEGER = -9223372036854775807 - 1
+DIM cells AS ARRAY = [-9223372036854775808, 5]
+DIM fields AS MAP
+fields{"min"} = -9223372036854775808
+
+Check(ShownInt(lo) = "-9223372036854775808", "PRINT of the DIM initialiser shows -9223372036854775808")
+Check(lo + 1 = -9223372036854775807, "lo + 1 is -9223372036854775807")
+Check(ShownInt(lo + 1) = "-9223372036854775807", "PRINT of lo + 1 shows -9223372036854775807")
+Check(lo = -9223372036854775807 - 1, "lo = -9223372036854775807 - 1 is TRUE")
+Check(lo = control, "lo equals the value written as -9223372036854775807 - 1")
+Check(lo < -9223372036854775807, "lo < -9223372036854775807 is TRUE")
+Check(-9223372036854775807 > lo, "-9223372036854775807 > lo is TRUE")
+Check(lo <> -9223372036854775807, "lo <> -9223372036854775807 is TRUE")
+Check(lo + 0 = lo, "lo + 0 keeps all 64 bits")
+
+viaAssign = -9223372036854775808
+Check(ShownInt(viaAssign) = "-9223372036854775808", "assignment of the literal holds -9223372036854775808")
+Check(viaAssign = control, "assigned literal equals -9223372036854775807 - 1")
+
+Check(LOWEST_CONST = control, "CONST of the literal equals -9223372036854775807 - 1")
+Check(ShownInt(LOWEST_CONST) = "-9223372036854775808", "PRINT of the CONST shows -9223372036854775808")
+
+Check(cells[0] = control, "array literal cell holds -9223372036854775808")
+Check(ShownInt(cells[0]) = "-9223372036854775808", "PRINT of the array cell shows -9223372036854775808")
+Check(cells[1] = 5, "the other array cell is untouched")
+
+Check(fields{"min"} = control, "map value holds -9223372036854775808")
+Check(ShownInt(fields{"min"}) = "-9223372036854775808", "PRINT of the map value shows -9223372036854775808")
+
+Check(Echo(-9223372036854775808) = control, "call argument -9223372036854775808 arrives unchanged")
+Check(ShownInt(Echo(-9223372036854775808)) = "-9223372036854775808", "PRINT of the returned call argument shows -9223372036854775808")
+
+Check(LowestFromFunc() = control, "FUNC returning the literal gives -9223372036854775808")
+Check(ShownInt(LowestFromFunc()) = "-9223372036854775808", "PRINT of the FUNC answer shows -9223372036854775808")
+Check(InFuncLocal(), "inside a FUNC the literal holds all 64 bits")
+
+Check(Limits.Lowest = control, "ENUM member -9223372036854775808 holds the lowest value")
+Check(Limits.Zero = 0, "the ENUM member after it is 0")
+
+Check(-9223372036854775808 = control, "literal in an expression equals -9223372036854775807 - 1")
+Check(-9223372036854775808 + 1 = -9223372036854775807, "literal + 1 is -9223372036854775807")
+Check(-9223372036854775808 < -9223372036854775807, "literal < -9223372036854775807 is TRUE")
+
+DIM sameBits AS INTEGER = -9223372036854775807 - 1
+Check(ShownInt(sameBits) = "-9223372036854775808", "control -9223372036854775807 - 1 prints -9223372036854775808")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

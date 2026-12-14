@@ -1,0 +1,85 @@
+OPTION "EXPLICIT"
+' FORMAT$ of a whole number held in a map field prints every digit of the 64-bit value.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " got ["; got; "] want ["; want; "]"
+    ENDIF
+ENDSUB
+
+FUNC FromFunc(rec AS MAP) AS STRING
+    RETURN FORMAT$("{}", rec{"id"})
+ENDFUNC
+
+FUNC FromFuncTwo(rec AS MAP) AS STRING
+    RETURN FORMAT$("{}|{:d}", rec{"id"}, rec{"neg"})
+ENDFUNC
+
+FUNC MakeRec() AS MAP
+    DIM r AS MAP = {"id": 9007199254740993}
+    RETURN r
+ENDFUNC
+
+DIM m AS MAP = {"id": 9007199254740993, "neg": -9007199254740993, "big": 9223372036854775807, "low": -9223372036854775807, "dbl": 3.5, "huge": 1E21, "three": 3.0, "small": 42}
+DIM k AS STRING = "id"
+DIM n AS INTEGER = 9007199254740993
+DIM list[2] AS MAP
+list[0] = {"id": 9007199254740993}
+list[1] = {"id": -9007199254740993}
+
+Check FORMAT$("{}", m{"id"}), "9007199254740993", "{} of a literal key past 2^53"
+Check FORMAT$("{:d}", m{"id"}), "9007199254740993", "{:d} of a literal key past 2^53"
+Check FORMAT$("{}", m{k}), "9007199254740993", "{} of a variable key"
+Check FORMAT$("{:d}", m{k}), "9007199254740993", "{:d} of a variable key"
+Check FORMAT$("{}", m{"i" + "d"}), "9007199254740993", "{} of an expression key"
+Check FORMAT$("{}", n), "9007199254740993", "{} of an INTEGER variable"
+Check FORMAT$("{}", list[0]{"id"}), "9007199254740993", "{} of a field in an array of maps"
+Check FORMAT$("{}", list[1]{"id"}), "-9007199254740993", "{} of a negative field in an array of maps"
+Check FORMAT$("{:d}", list[0]{"id"}), "9007199254740993", "{:d} of a field in an array of maps"
+Check FromFunc(m), "9007199254740993", "{} of a field inside a FUNC"
+Check FromFunc(MakeRec()), "9007199254740993", "{} of a field of a map returned by a function"
+Check FORMAT$("{}", MakeRec(){"id"}), "9007199254740993", "{} of a field of a function answer"
+Check FromFuncTwo(m), "9007199254740993|-9007199254740993", "two fields inside a FUNC"
+
+Check FORMAT$("{}", m{"neg"}), "-9007199254740993", "{} of a negative whole number past 2^53"
+Check FORMAT$("{:d}", m{"neg"}), "-9007199254740993", "{:d} of a negative whole number past 2^53"
+Check FORMAT$("{}", m{"big"}), "9223372036854775807", "{} of INTEGER max"
+Check FORMAT$("{:d}", m{"big"}), "9223372036854775807", "{:d} of INTEGER max"
+Check FORMAT$("{}", m{"low"}), "-9223372036854775807", "{} of the negative INTEGER extreme"
+Check FORMAT$("{:d}", m{"low"}), "-9223372036854775807", "{:d} of the negative INTEGER extreme"
+
+Check FORMAT$("{:x}", m{"id"}), "20000000000001", "{:x} of 2^53+1"
+Check FORMAT$("{:x}", m{"big"}), "7fffffffffffffff", "{:x} of INTEGER max"
+Check FORMAT$("{:+d}", m{"id"}), "+9007199254740993", "{:+d} of 2^53+1"
+Check FORMAT$("{:+d}", m{"neg"}), "-9007199254740993", "{:+d} of the negative value"
+Check FORMAT$("{:20d}", m{"id"}), "    9007199254740993", "width 20 right aligned"
+Check FORMAT$("{:<20d}", m{"id"}), "9007199254740993    ", "width 20 left aligned"
+Check FORMAT$("{:20}", m{"neg"}), "   -9007199254740993", "width 20 of the negative value"
+
+Check FORMAT$("{}-{}", m{"id"}, 7), "9007199254740993-7", "field in first position of two"
+Check FORMAT$("{}-{}", 7, m{"id"}), "7-9007199254740993", "field in second position of two"
+Check FORMAT$("{}-{}", m{"id"}, m{"neg"}), "9007199254740993--9007199254740993", "two fields"
+Check FORMAT$("{}|{}|{}", 1, m{"id"}, 2), "1|9007199254740993|2", "field in the middle of three"
+Check FORMAT$("{}|{}|{}", 1, 2, m{"id"}), "1|2|9007199254740993", "field in the last of three"
+Check FORMAT$("{}|{}|{}|{}", m{"id"}, 1, 2, 3), "9007199254740993|1|2|3", "field first of four"
+Check FORMAT$("{}|{}|{}|{}", 1, 2, 3, m{"id"}), "1|2|3|9007199254740993", "field last of four"
+Check FORMAT$("{}|{}|{}|{}", m{"id"}, m{"neg"}, m{"big"}, m{"low"}), "9007199254740993|-9007199254740993|9223372036854775807|-9223372036854775807", "four fields"
+
+Check FORMAT$("{}", m{"small"}), "42", "a small whole number"
+Check FORMAT$("{}", m{"three"}), "3", "a field holding 3.0 stays 3"
+Check FORMAT$("{:d}", m{"three"}), "3", "{:d} of a field holding 3.0"
+Check FORMAT$("{}", m{"dbl"}), "3.5", "a field holding a DOUBLE"
+Check FORMAT$("{:.2f}", m{"dbl"}), "3.50", "{:.2f} of a DOUBLE field"
+Check FORMAT$("{:.1f}", m{"huge"}), "1000000000000000000000.0", "a DOUBLE field of 1E21 stays a double"
+Check FORMAT$("{}-{}", m{"dbl"}, m{"id"}), "3.5-9007199254740993", "DOUBLE field beside a whole number field"
+
+Check STR$(m{"id"}), "9007199254740993", "STR$ of the field"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

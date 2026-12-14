@@ -1,0 +1,414 @@
+' `/` with an array on either side raises "Division by zero" as soon as any
+' number cell used as a divisor is zero, on both backends. Ticket 1313.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckRaised(raised AS BOOLEAN, msg$ AS STRING, kept AS BOOLEAN, label$ AS STRING)
+    Check(raised, label$ + " raises an error")
+    Check(msg$ = "Division by zero", label$ + " raises Division by zero")
+    Check(kept, label$ + " produces no result")
+ENDSUB
+
+SUB CheckSame(got AS ARRAY, want AS ARRAY, label$ AS STRING)
+    Check(LEN(got) = LEN(want) ANDALSO SUM(ABS(got - want)) = 0, label$)
+ENDSUB
+
+FUNC ZeroInt() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC ZeroDbl() AS DOUBLE
+    RETURN 0.0
+ENDFUNC
+
+FUNC ZeroCells() AS ARRAY
+    RETURN [1, 0]
+ENDFUNC
+
+FUNC FiveSix() AS ARRAY
+    RETURN [5, 6]
+ENDFUNC
+
+FUNC ParamByScalar(a AS ARRAY, d AS DOUBLE) AS ARRAY
+    RETURN a / d
+ENDFUNC
+
+FUNC ParamByArray(a AS ARRAY, d AS ARRAY) AS ARRAY
+    RETURN a / d
+ENDFUNC
+
+FUNC ScalarByParam(n AS INTEGER, d AS ARRAY) AS ARRAY
+    RETURN n / d
+ENDFUNC
+
+FUNC CaughtInFunc() AS BOOLEAN
+    DIM a AS ARRAY = [5, 6]
+    DIM zero AS INTEGER = 0
+    DIM msg$ AS STRING = ""
+    TRY
+        a = a / zero
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$ = "Division by zero" ANDALSO a[0] = 5 ANDALSO a[1] = 6
+ENDFUNC
+
+' Child mode: the same program, started again, divides without TRY.
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 1 THEN
+    DIM top AS ARRAY = [5, 6]
+    DIM bottom AS INTEGER = 0
+    IF args[1] = "uncaught-scalar" THEN
+        top = top / bottom
+        PRINT "STILL RUNNING"
+        END 0
+    ENDIF
+    IF args[1] = "uncaught-cells" THEN
+        top = 10 / [1, 0]
+        PRINT "STILL RUNNING"
+        END 0
+    ENDIF
+ENDIF
+
+DIM v AS ARRAY = [5, 6]
+DIM z AS ARRAY = [1, 0]
+DIM zfirst AS ARRAY = [0, 1]
+DIM zi AS INTEGER = 0
+DIM zd AS DOUBLE = 0.0
+DIM ten AS INTEGER = 10
+DIM zeros AS ARRAY = [7, 0]
+DIM m AS ARRAY = [[1, 2], [3, 4]]
+DIM mz AS ARRAY = [[1, 2], [0, 4]]
+DIM col AS ARRAY = [[1], [0]]
+DIM flatrow AS ARRAY = [1, 0]
+DIM holder AS MAP
+holder{"zero"} = 0
+holder{"dzero"} = 0.0
+holder{"ten"} = 10
+holder{"arr"} = [5, 6]
+holder{"zarr"} = [1, 0]
+holder{"mat"} = [[1, 2], [3, 4]]
+holder{"zmat"} = [[1, 2], [0, 4]]
+DIM parsed AS MAP = JSON.PARSE("{" + CHR$(34) + "d" + CHR$(34) + ": [2, 0]}")
+
+DIM r AS ARRAY = [-1]
+DIM raised AS BOOLEAN = FALSE
+DIM msg$ AS STRING = ""
+DIM k AS INTEGER = 0
+DIM label$ AS STRING = ""
+
+FOR k = 0 TO 53
+    raised = FALSE
+    msg$ = ""
+    label$ = ""
+    r = [-1]
+    TRY
+        SWITCH k
+            CASE 0
+                label$ = "[5,6] / 0 (both literals)"
+                r = [5, 6] / 0
+            CASE 1
+                label$ = "array variable / literal 0"
+                r = v / 0
+            CASE 2
+                label$ = "array / INTEGER variable 0"
+                r = v / zi
+            CASE 3
+                label$ = "array / DOUBLE variable 0"
+                r = v / zd
+            CASE 4
+                label$ = "array / 0.0"
+                r = v / 0.0
+            CASE 5
+                label$ = "array / -0.0"
+                r = v / -0.0
+            CASE 6
+                label$ = "array / map field 0"
+                r = v / holder{"zero"}
+            CASE 7
+                label$ = "array / map field 0.0"
+                r = v / holder{"dzero"}
+            CASE 8
+                label$ = "array / expression that is 0"
+                r = v / (zi * 3)
+            CASE 9
+                label$ = "array / INTEGER function result 0"
+                r = v / ZeroInt()
+            CASE 10
+                label$ = "array / DOUBLE function result 0"
+                r = v / ZeroDbl()
+            CASE 11
+                label$ = "array / array cell holding 0"
+                r = v / zeros[1]
+            CASE 12
+                label$ = "array expression / 0"
+                r = (v + 1) / 0
+            CASE 13
+                label$ = "array function result / 0"
+                r = FiveSix() / 0
+            CASE 14
+                label$ = "map field array / 0"
+                r = holder{"arr"} / 0
+            CASE 15
+                label$ = "one-cell array / 0"
+                r = [5] / 0
+            CASE 16
+                label$ = "[0] / 0"
+                r = [0] / 0
+            CASE 17
+                label$ = "FUNC parameter array / 0"
+                r = ParamByScalar(v, 0.0)
+            CASE 18
+                label$ = "[5,6] / [1,0] (both literals)"
+                r = [5, 6] / [1, 0]
+            CASE 19
+                label$ = "array / array with a zero in the last cell"
+                r = v / z
+            CASE 20
+                label$ = "array / array with a zero in the first cell"
+                r = v / zfirst
+            CASE 21
+                label$ = "array / array holding 0.0"
+                r = v / [1.5, 0.0]
+            CASE 22
+                label$ = "array / array holding -0.0"
+                r = v / [-0.0, 2.0]
+            CASE 23
+                label$ = "array / array expression with a zero cell"
+                r = v / (z * 2)
+            CASE 24
+                label$ = "array / array function result with a zero cell"
+                r = v / ZeroCells()
+            CASE 25
+                label$ = "array / map field array with a zero cell"
+                r = v / holder{"zarr"}
+            CASE 26
+                label$ = "map field array / map field array with a zero cell"
+                r = holder{"arr"} / holder{"zarr"}
+            CASE 27
+                label$ = "array / parsed JSON array with a zero cell"
+                r = v / parsed{"d"}
+            CASE 28
+                label$ = "one-cell array / one-cell zero array"
+                r = [5] / [0]
+            CASE 29
+                label$ = "array / one-cell zero array"
+                r = v / [0]
+            CASE 30
+                label$ = "FUNC parameter arrays with a zero cell"
+                r = ParamByArray(v, z)
+            CASE 31
+                label$ = "10 / [1,0]"
+                r = 10 / [1, 0]
+            CASE 32
+                label$ = "INTEGER variable / array with a zero cell"
+                r = ten / z
+            CASE 33
+                label$ = "DOUBLE / array with a zero cell"
+                r = 2.5 / z
+            CASE 34
+                label$ = "0 / array with a zero cell"
+                r = 0 / z
+            CASE 35
+                label$ = "map field number / array with a zero cell"
+                r = holder{"ten"} / z
+            CASE 36
+                label$ = "expression / array with a zero cell"
+                r = (ten + 1) / z
+            CASE 37
+                label$ = "function result / array with a zero cell"
+                r = LEN(v) / z
+            CASE 38
+                label$ = "array cell / array with a zero cell"
+                r = v[0] / z
+            CASE 39
+                label$ = "scalar / map field array with a zero cell"
+                r = 10 / holder{"zarr"}
+            CASE 40
+                label$ = "scalar / array function result with a zero cell"
+                r = 10 / ZeroCells()
+            CASE 41
+                label$ = "scalar / FUNC parameter array with a zero cell"
+                r = ScalarByParam(10, z)
+            CASE 42
+                label$ = "matrix / matrix with a zero cell"
+                r = m / mz
+            CASE 43
+                label$ = "[[1,2],[3,4]] / [[1,2],[0,4]] (both literals)"
+                r = [[1, 2], [3, 4]] / [[1, 2], [0, 4]]
+            CASE 44
+                label$ = "matrix / column [N,1] with a zero cell"
+                r = m / col
+            CASE 45
+                label$ = "matrix / flat row [k] with a zero cell"
+                r = m / flatrow
+            CASE 46
+                label$ = "matrix / scalar 0"
+                r = m / 0
+            CASE 47
+                label$ = "matrix / DOUBLE variable 0"
+                r = m / zd
+            CASE 48
+                label$ = "scalar / matrix with a zero cell"
+                r = 10 / mz
+            CASE 49
+                label$ = "map field matrix / map field matrix with a zero cell"
+                r = holder{"mat"} / holder{"zmat"}
+            CASE 50
+                label$ = "OUTER with the / operator and a zero divisor"
+                r = OUTER(v, z, "/")
+            CASE 51
+                label$ = "SCAN with / meeting a zero"
+                r = SCAN("/", [8, 0])
+            CASE 52
+                label$ = "integer division of an array by zero (stays an error)"
+                r = v \ zi
+            CASE 53
+                label$ = "array MOD array with a zero cell (stays an error)"
+                r = v MOD z
+        ENDSWITCH
+    CATCH
+        raised = TRUE
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRaised(raised, msg$, LEN(r) = 1 ANDALSO r[0] = -1, label$)
+NEXT
+
+' ---- scalar / scalar by zero stays an error ----
+DIM q AS DOUBLE = -1.0
+raised = FALSE
+msg$ = ""
+TRY
+    q = ten / zi
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, q = -1.0, "scalar / zero variable")
+
+raised = FALSE
+msg$ = ""
+TRY
+    q = v[0] / holder{"zero"}
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, q = -1.0, "array cell / map field 0")
+
+' ---- a failed v = v / 0 leaves v unchanged ----
+DIM keep AS ARRAY = [5, 6]
+raised = FALSE
+msg$ = ""
+TRY
+    keep = keep / 0
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, LEN(keep) = 2 ANDALSO keep[0] = 5 ANDALSO keep[1] = 6, "keep = keep / 0")
+
+raised = FALSE
+msg$ = ""
+TRY
+    keep = keep / [1, 0]
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, LEN(keep) = 2 ANDALSO keep[0] = 5 ANDALSO keep[1] = 6, "keep = keep / [1,0]")
+
+Check(CaughtInFunc(), "inside a FUNC, a = a / zero raises Division by zero and leaves a unchanged")
+
+' ---- no zero among the divisor cells: no error ----
+DIM nothingness AS ARRAY = []
+raised = FALSE
+TRY
+    CheckSame([0, 6] / 3, [0, 2], "[0,6] / 3 is [0, 2]")
+    CheckSame(0 / [1, 2], [0, 0], "0 / [1,2] is [0, 0]")
+    CheckSame(zi / [1, 2], [0, 0], "a zero variable as dividend over [1,2] is [0, 0]")
+    CheckSame([0, 0] / [1, 2], [0, 0], "zeros in the dividend only give [0, 0]")
+    CheckSame([0] / [4], [0], "[0] / [4] is [0]")
+    CheckSame(v / 2, [2.5, 3], "[5,6] / 2 is [2.5, 3]")
+    CheckSame(v / -2, [-2.5, -3], "[5,6] / -2 is [-2.5, -3]")
+    CheckSame(v / 0.5, [10, 12], "[5,6] / 0.5 is [10, 12]")
+    CheckSame(v / [2, 4], [2.5, 1.5], "[5,6] / [2,4] is [2.5, 1.5]")
+    CheckSame(10 / [4, 5], [2.5, 2], "10 / [4,5] is [2.5, 2]")
+    CheckSame(m / [[1, 2], [3, 4]], [[1, 1], [1, 1]], "matrix / itself is all ones")
+    CheckSame(m / [[1], [2]], [[1, 2], [1.5, 2]], "matrix / column [N,1] without a zero works")
+    CheckSame(m / [1, 2], [[1, 1], [3, 2]], "matrix / flat row [k] without a zero works")
+    CheckSame(holder{"arr"} / holder{"ten"}, [0.5, 0.6], "map field array / map field number works")
+    CheckSame(ParamByArray(v, [5, 3]), [1, 2], "FUNC parameter arrays without a zero work")
+CATCH
+    raised = TRUE
+    PRINT "unexpected error: "; ERRMSG$
+ENDTRY
+Check(NOT raised, "a divisor without a zero raises nothing")
+
+' ---- [] / 0 answers [] ----
+raised = FALSE
+TRY
+    r = [-1]
+    r = [] / 0
+    Check(LEN(r) = 0, "[] / 0 answers []")
+    r = [-1]
+    r = nothingness / zi
+    Check(LEN(r) = 0, "empty array variable / zero variable answers []")
+    r = [-1]
+    r = nothingness / 0.0
+    Check(LEN(r) = 0, "empty array variable / 0.0 answers []")
+    r = [-1]
+    r = ParamByScalar(nothingness, 0.0)
+    Check(LEN(r) = 0, "empty FUNC parameter array / 0 answers []")
+CATCH
+    raised = TRUE
+    PRINT "unexpected error: "; ERRMSG$
+ENDTRY
+Check(NOT raised, "an empty array / 0 raises nothing")
+
+' ---- + - * and the comparisons with a zero are unaffected ----
+raised = FALSE
+TRY
+    CheckSame(v + 0, [5, 6], "array + 0 is unaffected")
+    CheckSame(v - zi, [5, 6], "array - 0 is unaffected")
+    CheckSame(v * 0, [0, 0], "array * 0 is [0, 0]")
+    CheckSame(v * z, [5, 0], "array * array with a zero cell is unaffected")
+    CheckSame(10 - z, [9, 10], "scalar - array with a zero cell is unaffected")
+    r = v > 0
+    Check(r[0] ANDALSO r[1], "array > 0 is unaffected")
+    r = v = z
+    Check(NOT r[0] ANDALSO NOT r[1], "array = array with a zero cell is unaffected")
+    r = 0 < z
+    Check(r[0] ANDALSO NOT r[1], "0 < array with a zero cell is unaffected")
+CATCH
+    raised = TRUE
+    PRINT "unexpected error: "; ERRMSG$
+ENDTRY
+Check(NOT raised, "+ - * and comparisons with a zero raise nothing")
+
+' ---- uncaught, the program stops with the error ----
+FOR EACH mode$ IN ["uncaught-scalar", "uncaught-cells"]
+    DIM childArgs AS ARRAY = [mode$]
+    DIM program$ AS STRING = args[0]
+    ' A script has to be handed to the interpreter again, a compiled program is itself.
+    IF RIGHT$(program$, 4) = ".jdb" THEN childArgs = [program$, mode$]
+    DIM child AS MAP = OS.EXEC(OS.SELF$(), childArgs)
+    DIM output$ AS STRING = child{"output"}
+    Check(INSTR(output$, "Division by zero") >= 0, mode$ + ": uncaught, the error is Division by zero")
+    Check(INSTR(output$, "STILL RUNNING") < 0, mode$ + ": uncaught, the program stops")
+    Check(child{"exit_code"} <> 0, mode$ + ": uncaught, the program ends as failed")
+NEXT
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -127,6 +127,8 @@ static void parse_url(const std::string& url, bool& use_ssl,
     size_t scheme_end = url.find("://");
     if (scheme_end == std::string::npos) throw std::runtime_error("HTTP: Invalid URL");
     std::string host_part = url.substr(scheme_end + 3);
+    // A #fragment is for the client only and is never sent.
+    host_part = host_part.substr(0, host_part.find('#'));
     size_t path_start = host_part.find('/');
     host = (path_start != std::string::npos) ? host_part.substr(0, path_start) : host_part;
     path = (path_start != std::string::npos) ? host_part.substr(path_start) : "/";
@@ -434,7 +436,15 @@ void register_http_builtins(VM& vm) {
 
     vm.register_native("HTTP.SETHEADER", 2, 2, [](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_http_mutex);
-        g_http_headers[args[0].as_string()->data] = args[1].as_string()->data;
+        const std::string& name = args[0].as_string()->data;
+        for (auto it = g_http_headers.begin(); it != g_http_headers.end();) {
+            const std::string& k = it->first;
+            bool same = k.size() == name.size();
+            for (size_t i = 0; same && i < k.size(); i++)
+                same = std::tolower((unsigned char)k[i]) == std::tolower((unsigned char)name[i]);
+            if (same) it = g_http_headers.erase(it); else ++it;
+        }
+        g_http_headers[name] = args[1].as_string()->data;
         return Value::make_none();
     });
 

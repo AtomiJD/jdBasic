@@ -4,6 +4,7 @@
 #include "vm.h"
 #include "vm_bridge.h"
 #include "jdb_tags.h"
+#include "host_output.h"
 #include "lexer.h"
 #include "parser.h"
 #include "compiler.h"
@@ -468,12 +469,21 @@ static inline bool bits_look_like_ptr(double d) {
 struct JdbMapFwd;
 static Value jdbmap_to_value(JdbMapFwd* m);
 
+struct CyclicMap : std::runtime_error {
+    CyclicMap() : std::runtime_error("A map that refers back to itself cannot be converted") {}
+};
+// What jdrt_map_to_handle answers for such a map. No value is ever stored
+// under this key; a builtin that receives it raises instead of running.
+static constexpr int64_t CYCLIC_MAP_HANDLE = INT64_MIN;
+
 JDRT_API void jdrt_event_writeback(void* map) {
     if (!tls_event_info || !map) return;
-    Value back = jdbmap_to_value((JdbMapFwd*)map);
-    auto* src = back.as_object();
-    if (!src) return;
-    for (auto& field : src->fields) tls_event_info->set(field.first, field.second);
+    bridge_guard_void((JdRT)current_rt(), [&] {
+        Value back = jdbmap_to_value((JdbMapFwd*)map);
+        auto* src = back.as_object();
+        if (!src) return;
+        for (auto& field : src->fields) tls_event_info->set(field.first, field.second);
+    });
 }
 
 static Value jdbarray_to_value(JdbArrayFwd* arr) {
@@ -533,7 +543,7 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
                 continue;
             }
             if (has_string) {
-                out->elements.push_back(Value::make_string((const char*)p));
+                out->elements.push_back(value_from_native_str((const char*)p));
             } else {
                 // Nested array: recurse
                 out->elements.push_back(jdbarray_to_value((JdbArrayFwd*)p));
@@ -600,6 +610,7 @@ static std::vector<Value> typed_args_to_values(JdRTImpl* rt, const int64_t* args
                 break;
             }
             case JdTag::VM_HANDLE: {
+                if (args[i] == CYCLIC_MAP_HANDLE) throw CyclicMap();
                 auto it = rt->value_store.find(args[i]);
                 if (it != rt->value_store.end())
                     vargs.push_back(it->second);
@@ -743,6 +754,11 @@ JDRT_API char* jdrt_call_typed_str(JdRT handle, const char* name,
             return buf;
         }
         return native_str_from_string(result.to_string());
+    } catch (const CyclicMap& e) {
+        // NODE.PACK$ words it as its own depth limit, as the interpreter does.
+        rt->last_error = strcmp(name, "NODE.PACK$") == 0
+            ? "NODE.PACK: nested deeper than 64 levels" : e.what();
+        return _strdup("");
     } catch (const std::exception& e) {
         rt->last_error = e.what();
         return _strdup("");
@@ -1260,6 +1276,18 @@ struct JdbMapFwd {
     int64_t  vm_origin;  // set by the runtime; 0 in a map made here
 };
 
+// The maps jdbmap_to_value is inside of right now. Meeting one of them again
+// means a map refers back to itself, which no VM copy can follow.
+static thread_local std::unordered_set<const JdbMapFwd*> tls_map_path;
+
+struct MapPathEntry {
+    const JdbMapFwd* m;
+    explicit MapPathEntry(const JdbMapFwd* map) : m(map) {
+        if (!tls_map_path.insert(m).second) throw CyclicMap();
+    }
+    ~MapPathEntry() { tls_map_path.erase(m); }
+};
+
 // Walk a native JdbMap*, build a fresh Value::OBJECT mirroring its
 // entries. Recurses into nested arrays and maps so array-of-map and
 // map-of-map values marshal faithfully. Caller retains ownership of
@@ -1267,6 +1295,7 @@ struct JdbMapFwd {
 static Value jdbmap_to_value(JdbMapFwd* m) {
     Value v = Value::make_object();
     if (!m) return v;
+    MapPathEntry on_path(m);
     auto* obj = v.as_object();
     obj->lower_keys = m->lower_keys != 0;
     // A native map's keys are unique, so each field is appended instead of
@@ -1482,8 +1511,13 @@ JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t
 JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
     return bridge_guard(handle, [&]() -> int64_t {
         auto* rt = resolve_rt(handle);
-        Value v = jdbmap_to_value(m_ptr ? (JdbMapFwd*)m_ptr : nullptr);
-        return rt->store_value(std::move(v));
+        try {
+            Value v = jdbmap_to_value(m_ptr ? (JdbMapFwd*)m_ptr : nullptr);
+            return rt->store_value(std::move(v));
+        } catch (const CyclicMap& e) {
+            rt->last_error = e.what();
+            return CYCLIC_MAP_HANDLE;
+        }
     }, [] { return 0; });
 }
 
@@ -1570,6 +1604,12 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         result = it != rt->value_store.end() ? it->second : Value::make_none();
                         break;
                     }
+                    case JD_TAG_DATE:
+                        result = Value::make_date(r);
+                        break;
+                    case JD_TAG_NONE:
+                        result = Value::make_none();
+                        break;
                     case -1: // SUB return - discard
                         result = Value::make_none();
                         break;
@@ -1616,6 +1656,17 @@ JDRT_API int32_t jdrt_val_whole(JdRT handle, int64_t h, int64_t* out) {
         *out = it->second.i64;
         return 1;
     }, [] { return (int32_t)0; });
+}
+
+// The tag of a stored number read out as a double: DATE for a date, else F64.
+JDRT_API int32_t jdrt_val_num_tag(JdRT handle, int64_t h) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        bool date = it != rt->value_store.end() && it->second.type == ValueType::FLOAT64 &&
+                    it->second.subtype == ValueSubtype::DATE;
+        return jd_tag(date ? JdTag::DATE : JdTag::F64);
+    }, [] { return jd_tag(JdTag::F64); });
 }
 
 // The truth of a stored Value, by the interpreter's own rule (an array is
@@ -1720,6 +1771,11 @@ JDRT_API int64_t jdrt_val_arr_gather(JdRT handle, int64_t h, int64_t idx_bits, i
         }
         auto it = rt->value_store.find(h);
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) {
+            // A text is a key, not a position: the field of that name.
+            if (idx.type == ValueType::STRING) {
+                const Value* v = obj_field(rt, h, idx.as_string()->data.c_str());
+                return rt->store_value(v ? *v : Value::make_none());
+            }
             if (idx.type == ValueType::ARRAY || idx.type == ValueType::TENSOR)
                 throw std::runtime_error("Only an array takes an array of positions");
             return (int64_t)0;
@@ -2529,8 +2585,8 @@ JDRT_API void jdrt_foreach_end(JdRT handle, int64_t bits) {
     free(a);
 }
 
-// Tag-7 INDEX dispatch when the key is tagged too: a string key reads the
-// base as a map, a number reads a VM or native array, and a number on a
+// Tag-7 INDEX dispatch when the key is tagged too: a string key, native or
+// held by a VM value, reads the base as a map, a number reads a VM or native array, and a number on a
 // map is the map key spelled as text.
 JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_tag,
                                     int64_t key_bits, int32_t key_tag, int64_t* out_val) {
@@ -2540,14 +2596,34 @@ JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_ta
             const char* key = (const char*)(intptr_t)key_bits;
             return jdrt_tagged_get(handle, val_bits, val_tag, key ? key : "", out_val);
         }
-        int64_t idx;
-        if (key_tag == jd_tag(JdTag::I64) || key_tag == jd_tag(JdTag::BOOL)) {
+        int64_t idx = -1;
+        // NaN or a number outside the int64 range is -1, which the reads refuse.
+        auto position = [](double d) {
+            return (d >= -9.0e18 && d <= 9.0e18) ? (int64_t)d : (int64_t)-1;
+        };
+        if (key_tag == jd_tag(JdTag::VM_HANDLE)) {
+            auto* rt = resolve_rt(handle);
+            auto it = rt->value_store.find(key_bits);
+            if (it != rt->value_store.end()) {
+                const Value& k = it->second;
+                if (k.type == ValueType::STRING) {
+                    // A copy: the read may grow value_store.
+                    std::string key = k.as_string()->data;
+                    return jdrt_tagged_get(handle, val_bits, val_tag, key.c_str(), out_val);
+                }
+                if (k.type != ValueType::NONE && k.type != ValueType::ARRAY &&
+                    k.type != ValueType::TENSOR && k.type != ValueType::OBJECT)
+                    idx = position(k.to_double());
+                // Any other kind names no entry of a map.
+                else if (val_tag == jd_tag(JdTag::NATIVE_MAP))
+                    return jd_tag(JdTag::NONE);
+            }
+        } else if (key_tag == jd_tag(JdTag::I64) || key_tag == jd_tag(JdTag::BOOL)) {
             idx = key_bits;
         } else {
             union { double d; int64_t i; } u;
             u.i = key_bits;
-            // NaN or a number outside the int64 range is -1, which the reads refuse.
-            idx = (u.d >= -9.0e18 && u.d <= 9.0e18) ? (int64_t)u.d : -1;
+            idx = position(u.d);
         }
         if (val_tag == jd_tag(JdTag::ARR)) return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
@@ -2695,6 +2771,10 @@ JDRT_API void jdrt_register_compiled_fn(JdRT handle, const char* name, JdrtCompi
     if (!rt->vm.compiled_call_hook) rt->vm.compiled_call_hook = call_compiled_fn;
     if (g_primary_rt && !g_primary_rt->vm.compiled_call_hook)
         g_primary_rt->vm.compiled_call_hook = call_compiled_fn;
+}
+
+JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void)) {
+    host_output::flush_hook = flush;
 }
 
 JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave) {

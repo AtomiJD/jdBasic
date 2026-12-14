@@ -1697,35 +1697,13 @@ void VM::run() {
         case OpCode::LOG_OR: {
             Value b = pop();
             Value a = pop();
-            // Element-wise on arrays so APL-style boolean masks compose, and
-            // recursive so 2-D matrices (`board`-shaped arrays of rows) work
-            // for `(board = 0) AND (neighbors = 3)`-style expressions.
-            std::function<Value(const Value&, const Value&)> rec =
-                [&](const Value& la, const Value& lb) -> Value {
-                if (la.type == ValueType::ARRAY || lb.type == ValueType::ARRAY) {
-                    Value result = Value::make_array();
-                    auto* out = result.as_array();
-                    if (la.type == ValueType::ARRAY && lb.type == ValueType::ARRAY) {
-                        auto& aa = la.as_array()->elements;
-                        auto& bb = lb.as_array()->elements;
-                        size_t len = std::min(aa.size(), bb.size());
-                        out->elements.reserve(len);
-                        for (size_t i = 0; i < len; i++)
-                            out->elements.push_back(rec(aa[i], bb[i]));
-                    } else if (la.type == ValueType::ARRAY) {
-                        for (auto& e : la.as_array()->elements)
-                            out->elements.push_back(rec(e, lb));
-                    } else {
-                        for (auto& e : lb.as_array()->elements)
-                            out->elements.push_back(rec(la, e));
-                    }
-                    return result;
-                }
-                bool av = la.to_bool(), bv = lb.to_bool();
-                bool r = (op == OpCode::LOG_AND) ? (av && bv) : (av || bv);
+            // Element-wise on arrays so APL-style boolean masks compose, under
+            // the same shape rule as the arithmetic.
+            push(array_pair(a, b, [&](const Value& x, const Value& y) {
+                bool r = (op == OpCode::LOG_AND) ? (x.to_bool() && y.to_bool())
+                                                 : (x.to_bool() || y.to_bool());
                 return Value::make_bool(r);
-            };
-            push(rec(a, b));
+            }));
             break;
         }
 
