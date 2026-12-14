@@ -2220,7 +2220,7 @@ Description: Enables (default) or disables automatic redirect-following for subs
 
 [HTTP.GET$]
 Syntax: HTTP.GET$(url$)
-Description: Performs an HTTP GET request and returns the response body as a string.
+Description: Performs an HTTP GET request and returns the response body as a string. A query or fragment may follow the host directly: http://host:8080?x=1 requests /?x=1.
 
 [HTTP.GETCOOKIE$]
 Syntax: HTTP.GETCOOKIE$(name$)

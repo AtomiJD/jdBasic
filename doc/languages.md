@@ -2896,7 +2896,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 
 ### HTTP Functions
 
-* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string.
+* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string. In every client call the URL is `http://` or `https://`, the host with an optional `:port`, then an optional path, `?query` and `#fragment`; a query or fragment may follow the host directly (`http://127.0.0.1:8080?x=1` requests `/?x=1`).
 * **`HTTP.POST$(url$, data$, contentType$)`**: Performs an HTTP POST request with the given data and content type, returning the response body.
 * **`HTTP.PUT$(url$, data$, contentType$)`**: Performs an HTTP PUT request.
 * **`HTTP.GET_ASYNC(url$) -> task_id`**: Non-blocking variant of `HTTP.GET$`. Returns an async task id that can be polled with `THREAD.ISDONE` / `THREAD.GETRESULT` or awaited with `AWAIT`.
