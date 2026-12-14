@@ -22410,6 +22410,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             if (av.tag == JD_TAG_RUNTIME && (av.fresh_ptr || av.fresh_native) &&
                 !param_escapes_at(name, i))
                 user_read_drops.push_back(av);
+            // AS DYNAMIC is array storage: a map or an instance of a TYPE
+            // known here is refused, where the parameter would read it as an
+            // array.
+            if (i < fi.declared_types.size() && fi.declared_types[i] == VarType::ANY && call_args[i]) {
+                std::string inst = av.tag == JD_TAG_ARR || av.tag == JD_TAG_NATIVE_MAP
+                    ? expr_udt_type(*call_args[i]) : std::string();
+                if (av.tag == JD_TAG_NATIVE_MAP || !inst.empty())
+                    report_error(m_current_stmt_file, expr.line,
+                        "cannot pass " + (inst.empty() ? std::string("a MAP") : "an instance of " + inst) +
+                        " to parameter " + std::to_string(i + 1) + " of " + name +
+                        ", which is declared AS DYNAMIC; declare it AS " +
+                        (inst.empty() ? std::string("MAP") : inst) + " or AS VARIANT");
+            }
             if (expected_tag == JD_TAG_RUNTIME) {
                 push_runtime_arg(av, args);
                 continue;

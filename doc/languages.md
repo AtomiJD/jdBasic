@@ -154,7 +154,7 @@ mxFmt$("INSERT t(name,age,email) VALUES (?,?,?)", _
        [m{"name"}, m{"age"}, m{"email"}])
 ```
 
-The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`.
+The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`. A map or an instance of a `TYPE` handed to an `AS DYNAMIC` parameter: the interpreter passes it on, `jdBasic -c` refuses the call where the declarations say so (a `MAP` variable or parameter, a map literal, a `FUNC ... AS MAP`, a variable of a `TYPE`): `cannot pass a MAP to parameter 1 of SHOW, which is declared AS DYNAMIC; declare it AS MAP or AS VARIANT`. A `VARIANT`, a map field or an array cell that holds a map is not known to the compiler and is not refused.
 
 ## Numeric Semantics
 

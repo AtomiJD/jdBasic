@@ -1,0 +1,106 @@
+' A parameter declared AS DYNAMIC is array storage. jdBasic -c refuses a map
+' or an instance of a TYPE handed to one, with a message that names the call
+' and the declaration to use; before, the compiled body read the map as an
+' array. The interpreter, where DYNAMIC is ARRAY, passes the value on. An
+' array of any make is accepted by both backends.
+'
+' The programs are written to a temp directory. In the source lines ~ stands
+' for a double quote and | for a line break.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC WriteCase$(case_name$, body$) AS STRING
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    TXTWRITER source_path$, REPLACE$(REPLACE$(body$, "~", CHR$(34)), "|", CHR$(10)) + CHR$(10)
+    RETURN source_path$
+ENDFUNC
+
+' -c writes no exe and says the wanted words; the interpreter prints wanted$.
+SUB Refused(case_name$, body$, says$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ": the interpreter passes the value on")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = "" + child{"output"}
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(INSTR(said$, says$) >= 0, title$ + ": -c says " + says$)
+    IF NOT no_exe ORELSE INSTR(said$, says$) < 0 THEN PRINT "  compiler said: "; said$
+ENDSUB
+
+SUB Accepted(case_name$, body$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ", interpreted")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        child = OS.EXEC(exe_path$, [])
+        DIM got$ AS STRING = TRIM$(REPLACE$("" + child{"output"}, CHR$(13), ""))
+        Check(got$ = wanted$, title$ + ", compiled")
+        IF got$ <> wanted$ THEN PRINT "  got: "; got$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("dynparam")
+    MKDIR work$
+
+
+    DIM head$ AS STRING = "OPTION ~EXPLICIT~|TYPE Pt|    title AS STRING|    x AS INTEGER|ENDTYPE|FUNC Info() AS MAP|    DIM made AS MAP = {}|    made{~k~} = ~v~|    RETURN made|ENDFUNC|SUB Show(p AS DYNAMIC)|    PRINT TYPEOF(p)|ENDSUB|FUNC Cells(first AS INTEGER, p AS DYNAMIC) AS INTEGER|    RETURN first + LEN(p)|ENDFUNC|DIM m AS MAP = Info()|DIM pt AS Pt|pt.title = ~n~|"
+    DIM as_map$ AS STRING = "cannot pass a MAP to parameter 1 of SHOW, which is declared AS DYNAMIC; declare it AS MAP or AS VARIANT"
+
+    Refused("map_var", head$ + "Show(m)", "error at 20: " + as_map$, "OBJECT", "a MAP variable to an AS DYNAMIC parameter")
+    Refused("map_stmt", head$ + "Show m", as_map$, "OBJECT", "a MAP variable in a SUB call without brackets")
+    Refused("map_func", head$ + "Show(Info())", as_map$, "OBJECT", "the answer of a FUNC AS MAP")
+    Refused("map_lit", head$ + "Show({~a~: 1})", as_map$, "OBJECT", "a map literal")
+    Refused("map_second", head$ + "PRINT Cells(1, m)", "cannot pass a MAP to parameter 2 of CELLS, which is declared AS DYNAMIC", "2", "a MAP to the second parameter of a FUNC")
+    Refused("instance", head$ + "Show(pt)", "cannot pass an instance of PT to parameter 1 of SHOW, which is declared AS DYNAMIC; declare it AS PT or AS VARIANT", "OBJECT", "an instance of a TYPE")
+    Refused("map_local", head$ + "SUB Inner(q AS MAP)|    Show(q)|ENDSUB|Inner(m)", "error at 21: " + as_map$, "OBJECT", "a MAP parameter handed on")
+
+    Accepted("arrays", head$ + "DIM a AS ARRAY = [1, ~two~, 3]|DIM dy AS DYNAMIC = [1, ~x~]|DIM v AS VARIANT = [4, 5]|Show(a)|Show(dy)|Show([7, 8, 9])|Show(v)|Show(SPLIT(~a,b~, ~,~))|PRINT Cells(1, a)|PRINT Cells(1, [m{~k~}, 2])", "ARRAY" + CHR$(10) + "ARRAY" + CHR$(10) + "ARRAY" + CHR$(10) + "ARRAY" + CHR$(10) + "ARRAY" + CHR$(10) + "4" + CHR$(10) + "3", "arrays to an AS DYNAMIC parameter")
+    Accepted("typed", head$ + "SUB ShowMap(p AS MAP)|    PRINT p{~k~}|ENDSUB|SUB ShowPt(p AS Pt)|    PRINT p.title|ENDSUB|SUB ShowAny(p AS VARIANT)|    PRINT TYPEOF(p)|ENDSUB|ShowMap(m)|ShowPt(pt)|ShowAny(m)", "v" + CHR$(10) + "n" + CHR$(10) + "OBJECT", "the map and the instance to AS MAP, AS Pt and AS VARIANT")
+
+    ' The directory is this test's own: the sources, the programs and the
+    ' runtime files -c put beside them all go.
+    DIM left AS ARRAY = FILE.LIST(work$)
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(left) - 1
+        KILL work$ + "/" + left[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

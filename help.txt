@@ -1005,7 +1005,10 @@ The native compiler emits a `[warn]` diagnostic when a mixed-element array
 literal is passed to a non-DYNAMIC parameter; annotate the param to fix.
 Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; AS
 DYNAMIC on a plain numeric array forces the tagged-storage path and slows
-reads with no benefit. Interpreter treats DYNAMIC like ARRAY.
+reads with no benefit. Interpreter treats DYNAMIC like ARRAY. A map or an
+instance of a TYPE handed to an AS DYNAMIC parameter: the interpreter passes
+it on, jdBasic -c refuses the call; declare the parameter AS MAP, AS the TYPE
+or AS VARIANT.
 
 [DROP_WHILE]
 Syntax: DROP_WHILE(predicate@, array)
