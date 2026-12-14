@@ -7646,7 +7646,7 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                 out = sa ? jdb_text::slice(text_in((const char*)(intptr_t)a), (int64_t)dyn_num(b, tb), false)
                          : jdb_text::slice(text_in((const char*)(intptr_t)b), (int64_t)dyn_num(a, ta), true);
             else if (op == 3)
-                out = text_of(a, ta);
+                jdb_err_set("/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter", 1);
             else
                 out = text_of(a, ta) + text_of(b, tb);
         } catch (...) {

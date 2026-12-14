@@ -101,6 +101,8 @@ static Value string_binop(const Value& a, const Value& b, OpCode op) {
             return Value::make_string(jdb_text::slice(a.as_string()->data, b.to_int(), false));
         if (is_numeric(a.type) && b.type == ValueType::STRING)
             return Value::make_string(jdb_text::slice(b.as_string()->data, a.to_int(), true));
+        if (a.type == ValueType::STRING && b.type == ValueType::STRING)
+            throw std::runtime_error("/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter");
         return Value::make_string(a.to_string());
     }
     return Value::make_string(a.to_string() + b.to_string());

@@ -841,6 +841,8 @@ Standard arithmetic operators are overloaded for string manipulation.
 "Welcome" / 4 -> "come" (Right part)
 ```
 
+A text divided by a text is an error on both backends, which `TRY`/`CATCH` catches: `/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter`. `jdBasic -c` refuses the division at compile time where the declarations name both sides as texts (`s$ / CHR$(10)`).
+
 **`-`**: (Unary Split): Splits a string into an array of its characters.
 
 ```basic

@@ -19277,6 +19277,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
          expr.op == TokenType::BACKSLASH ||
          (expr.op == TokenType::MINUS && (lhs.tag != JD_TAG_STR || rhs.tag != JD_TAG_STR)) ||
          (expr.op == TokenType::SLASH && lhs.tag == JD_TAG_STR && rhs.tag == JD_TAG_STR))) {
+        if (expr.op == TokenType::SLASH) {
+            static const char* const msg =
+                "/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter";
+            // A cell is a text by what the array was seen to hold, so the
+            // running program raises; two declared texts are refused here.
+            bool cell = (expr.left && expr.left->kind == ExprKind::INDEX) ||
+                        (expr.right && expr.right->kind == ExprKind::INDEX);
+            if (!cell) report_error(m_current_stmt_file, expr.line, msg);
+            if (expr.left) drop_fresh_temp(*expr.left, lhs);
+            if (expr.right) drop_fresh_temp(*expr.right, rhs);
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = {
+                LLVMBuildGlobalStringPtr(builder, msg, ".div_text"),
+                LLVMConstInt(i64_type, 1, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(expr.line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder,
+                LLVMAppendBasicBlockInContext(ctx, current_fn, "div.unreached"));
+            return { LLVMBuildGlobalStringPtr(builder, "", ".div_none"), JD_TAG_STR };
+        }
         auto text_of = [&](const TypedValue& tv, bool& made) -> LLVMValueRef {
             made = false;
             if (tv.tag == JD_TAG_STR) return tv.val;
