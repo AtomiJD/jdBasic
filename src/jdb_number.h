@@ -251,7 +251,10 @@ inline double lerp(double a, double b, double t) { return a + (b - a) * t; }
 
 // CINT keeps the low 32 bits of the whole part, CLNG the whole part, CSNG
 // the single precision value.
-inline int64_t cint(double v) { return (int64_t)(int32_t)v; }
+inline int64_t cint(double v) {
+    if (!(v > -9.2e18 && v < 9.2e18)) return INT32_MIN;
+    return (int64_t)(int32_t)(uint32_t)(uint64_t)(int64_t)v;
+}
 inline int64_t clng(double v) { return (int64_t)v; }
 inline double csng(double v) { return (double)(float)v; }
 
