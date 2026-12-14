@@ -874,7 +874,7 @@ Description: Returns the current system date as a string in "YYYY-MM-DD" format.
 
 [DATEADD]
 Syntax: DATEADD(part$, number, date [, tz_hours])
-Description: Adds a time interval to a date. part$ is Y, M, W, D, H, N or S, in upper or lower case; any other part$ is an error. Y, M, W and D are calendar units: they move the local calendar and keep the wall clock, so a day added across a daylight saving change is still the same time of day. Y and M are counted from the date given, the day of the month clamped to the length of the month it lands in. H, N and S add elapsed time and take a fraction. Optional tz_hours (numeric UTC offset in hours) is accepted for symmetry but has no effect on the arithmetic.
+Description: Adds a time interval to a date. part$ is Y, M, W, D, H, N or S, in upper or lower case; any other part$ is an error. Y, M, W and D are calendar units: they move the local calendar and keep the wall clock, so a day added across a daylight saving change is still the same time of day. Y and M are counted from the date given, the day of the month clamped to the length of the month it lands in. H, N and S add elapsed time and take a fraction. D and W add the fraction of a day as elapsed time (half a day is twelve hours, half a week three and a half days); M and Y cut a fraction off toward zero (1.9 months is one month). Optional tz_hours (numeric UTC offset in hours) is accepted for symmetry but has no effect on the arithmetic.
 
 [DATEDIFF]
 Syntax: DATEDIFF(part$, date1, date2 [, tz_hours])
