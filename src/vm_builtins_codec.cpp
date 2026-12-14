@@ -404,7 +404,10 @@ void VM::register_codec_builtins() {
 
     register_native("CODEC.BASE64_DECODE$", 1, -1, [](const std::vector<Value>& args) -> Value {
         const std::string& in = args[0].as_string()->data;
-        return Value::make_string(jdb_crypto::base64_decode(in.data(), in.size()));
+        bool valid = true;
+        std::string out = jdb_crypto::base64_decode(in.data(), in.size(), &valid);
+        if (!valid) throw std::runtime_error("CODEC.BASE64_DECODE$: the text is not Base64");
+        return Value::make_string(std::move(out));
     });
 
     register_native("CODEC.SHA256$", 1, -1, [](const std::vector<Value>& args) -> Value {

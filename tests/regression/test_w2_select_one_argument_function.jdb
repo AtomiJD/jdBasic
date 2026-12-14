@@ -1,0 +1,146 @@
+' SELECT with a function that cannot take exactly one argument raises an
+' error TRY catches, on both backends: a LAMBDA of two parameters, a FUNC
+' that requires two. A FUNC whose further parameters have defaults, a
+' LAMBDA of one parameter and a builtin of one argument work as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Two(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a * 10 + b
+ENDFUNC
+
+FUNC WithDefault(a AS DOUBLE, b AS DOUBLE = 5) AS DOUBLE
+    RETURN a + b
+ENDFUNC
+
+FUNC Twice(a AS DOUBLE) AS DOUBLE
+    RETURN a * 2
+ENDFUNC
+
+FUNC InFunc(items AS ARRAY) AS STRING
+    DIM msg AS STRING = ""
+    DIM got AS ARRAY
+    TRY
+        got = SELECT(LAMBDA a, b -> a + b, items)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+DIM want AS STRING = "SELECT: the function must take exactly one argument"
+DIM fruits AS ARRAY = ["apple", "banana", "cherry"]
+DIM v AS ARRAY = [1, 2, 3]
+DIM got AS ARRAY = [0]
+DIM msg AS STRING
+DIM reached AS BOOLEAN
+DIM lim AS INTEGER = 2
+
+' a LAMBDA of two parameters over texts
+msg = ""
+reached = FALSE
+TRY
+    got = SELECT(LAMBDA w, i -> STR$(i + 1) + ": " + w, fruits)
+    reached = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a LAMBDA of two parameters over texts raises")
+Check(NOT reached, "the statements after the failed SELECT are not run")
+Check(LEN(got) = 1 ANDALSO got[0] = 0, "the target of the failed assignment keeps its value")
+
+' a LAMBDA of two parameters over numbers
+msg = ""
+TRY
+    got = SELECT(LAMBDA a, b -> a + b, v)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a LAMBDA of two parameters over numbers raises")
+Check(ERR = 1, "the error number is 1")
+
+' in a pipe
+msg = ""
+TRY
+    got = v |> SELECT(LAMBDA a, b -> a + b, ?)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a LAMBDA of two parameters in a pipe raises")
+
+' a closure of two parameters
+msg = ""
+TRY
+    got = SELECT(LAMBDA USE(lim) a, b -> a + lim, v)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a closure of two parameters raises")
+
+' a FUNC that requires two arguments
+msg = ""
+TRY
+    got = SELECT(Two@, v)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a FUNC that requires two arguments raises")
+
+' inside an expression and inside a FUNC
+msg = ""
+TRY
+    PRINT LEN(SELECT(LAMBDA a, b -> a + b, v))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "inside an expression the call raises")
+Check(InFunc(v) = want, "inside a FUNC the call raises")
+
+' a function held in a variable: the interpreter knows its parameters
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM held AS VARIANT = LAMBDA a, b -> a + b
+    msg = ""
+    TRY
+        got = SELECT(held, v)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(msg = want, "interpreted: a LAMBDA of two parameters held in a variable raises")
+ELSE
+    Check(TRUE, "compiled: a function held in a variable is not checked")
+ENDIF
+
+' the program goes on; functions of one argument are unchanged
+got = SELECT(LAMBDA a -> a * 2, v)
+Check(JOIN(got, ",") = "2,4,6", "a LAMBDA of one parameter doubles")
+got = SELECT(LAMBDA w -> UCASE$(w), fruits)
+Check(JOIN(got, ",") = "APPLE,BANANA,CHERRY", "a LAMBDA of one parameter over texts")
+got = v |> SELECT(LAMBDA a -> a + 1, ?)
+Check(JOIN(got, ",") = "2,3,4", "a LAMBDA of one parameter in a pipe")
+got = SELECT(LAMBDA USE(lim) a -> a + lim, v)
+Check(JOIN(got, ",") = "3,4,5", "a closure of one parameter")
+got = SELECT(Twice@, v)
+Check(JOIN(got, ",") = "2,4,6", "a FUNC of one parameter")
+got = SELECT(WithDefault@, v)
+Check(JOIN(got, ",") = "6,7,8", "a FUNC whose second parameter has a default")
+got = SELECT(SQR@, [4, 9])
+Check(JOIN(got, ",") = "2,3", "a builtin of one argument")
+got = SELECT(LAMBDA r -> SUM(r), [[1, 2], [3, 4]], TRUE)
+Check(JOIN(got, ",") = "3,7", "row-wise SELECT with a LAMBDA of one parameter")
+DIM one AS VARIANT = LAMBDA a -> a * 3
+got = SELECT(one, v)
+Check(JOIN(got, ",") = "3,6,9", "a LAMBDA of one parameter held in a variable")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

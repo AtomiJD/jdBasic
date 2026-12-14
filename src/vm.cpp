@@ -101,6 +101,8 @@ static Value string_binop(const Value& a, const Value& b, OpCode op) {
             return Value::make_string(jdb_text::slice(a.as_string()->data, b.to_int(), false));
         if (is_numeric(a.type) && b.type == ValueType::STRING)
             return Value::make_string(jdb_text::slice(b.as_string()->data, a.to_int(), true));
+        if (a.type == ValueType::STRING && b.type == ValueType::STRING)
+            throw std::runtime_error("/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter");
         return Value::make_string(a.to_string());
     }
     return Value::make_string(a.to_string() + b.to_string());
@@ -1735,6 +1737,11 @@ void VM::run() {
         case OpCode::BIT_SHL:
         case OpCode::BIT_SHR: {
             Value b = pop(); Value a = pop();
+            if (a.type == ValueType::STRING || b.type == ValueType::STRING) {
+                const char* name = op == OpCode::BIT_AND ? "BAND" : op == OpCode::BIT_OR ? "BOR"
+                                 : op == OpCode::BIT_XOR ? "BXOR" : op == OpCode::BIT_SHL ? "SHL" : "SHR";
+                throw std::runtime_error(std::string(name) + jdb_num::BIT_TEXT_OPERAND);
+            }
             if (a.type == ValueType::ARRAY || b.type == ValueType::ARRAY) {
                 push(array_arithmetic(a, b, op));
             } else {
@@ -1750,6 +1757,8 @@ void VM::run() {
                 // (all-bits-set sign-extended) - semantically identical
                 // and avoids a parallel codepath.
                 push(array_arithmetic(a, Value::make_i64(-1), OpCode::BIT_XOR));
+            } else if (a.type == ValueType::STRING) {
+                throw std::runtime_error(std::string("BNOT") + jdb_num::BIT_TEXT_OPERAND);
             } else {
                 push(Value::make_i64(~a.to_int()));
             }

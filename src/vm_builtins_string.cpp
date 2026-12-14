@@ -458,7 +458,7 @@ void VM::register_string_builtins() {
 
     register_native("JOIN", 1, -1, [](const std::vector<Value>& args) -> Value {
         auto* arr = args[0].as_array();
-        std::string delim = (args.size() >= 2) ? args[1].as_string()->data : "";
+        std::string delim = (args.size() >= 2) ? TextArg(args[1]).get() : "";
         std::string r;
         for (size_t i = 0; i < arr->elements.size(); i++) {
             if (i > 0) r += delim;
@@ -482,15 +482,15 @@ void VM::register_string_builtins() {
         return Value::make_string(jdb_text::spaces(args[0].to_int()));
     });
     register_native("REPEAT$", 2, 2, [](const std::vector<Value>& args) -> Value {
-        return Value::make_string(jdb_text::repeat(args[0].as_string()->data, args[1].to_int()));
+        return Value::make_string(jdb_text::repeat(TextArg(args[0]).get(), args[1].to_int()));
     });
     register_native("LPAD$", 2, 3, [](const std::vector<Value>& args) -> Value {
-        std::string pad = args.size() >= 3 ? args[2].as_string()->data : " ";
-        return Value::make_string(jdb_text::lpad(args[0].as_string()->data, args[1].to_int(), pad));
+        std::string pad = args.size() >= 3 ? TextArg(args[2]).get() : " ";
+        return Value::make_string(jdb_text::lpad(TextArg(args[0]).get(), args[1].to_int(), pad));
     });
     register_native("RPAD$", 2, 3, [](const std::vector<Value>& args) -> Value {
-        std::string pad = args.size() >= 3 ? args[2].as_string()->data : " ";
-        return Value::make_string(jdb_text::rpad(args[0].as_string()->data, args[1].to_int(), pad));
+        std::string pad = args.size() >= 3 ? TextArg(args[2]).get() : " ";
+        return Value::make_string(jdb_text::rpad(TextArg(args[0]).get(), args[1].to_int(), pad));
     });
     register_native("HEX$", [](const std::vector<Value>& args) -> Value {
         char buf[32]; jdb_num::format_hex(buf, sizeof(buf), args[0].to_int());

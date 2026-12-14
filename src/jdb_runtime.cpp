@@ -7646,7 +7646,7 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                 out = sa ? jdb_text::slice(text_in((const char*)(intptr_t)a), (int64_t)dyn_num(b, tb), false)
                          : jdb_text::slice(text_in((const char*)(intptr_t)b), (int64_t)dyn_num(a, ta), true);
             else if (op == 3)
-                out = text_of(a, ta);
+                jdb_err_set("/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter", 1);
             else
                 out = text_of(a, ta) + text_of(b, tb);
         } catch (...) {
@@ -7725,6 +7725,19 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             break;
     }
     union { double d; int64_t i; } u; u.d = r; return u.i;
+}
+
+// An operand of a bitwise operator whose kind is known only now: a text, or
+// a VM value that holds one, raises under the operator's name.
+void jdb_bit_operand(int64_t bits, int32_t tag, const char* op_name) {
+    bool text = tag == JD_TAG_STR ||
+                (tag == JD_TAG_VM_HANDLE && g_jdrt_handle && jdrt_val_kind(g_jdrt_handle, bits) == 3);
+    if (!text) return;
+    try {
+        jdb_err_set((std::string(op_name ? op_name : "") + jdb_num::BIT_TEXT_OPERAND).c_str(), 1);
+    } catch (...) {
+        jdb_err_set("a bitwise operator met a text", 1);
+    }
 }
 
 // The truth of a value whose kind is known only now, as the interpreter
@@ -8364,12 +8377,12 @@ char* jdb_base64_encode(const char* input) {
 
 char* jdb_base64_decode(const char* input) {
     jdb_text::View s = text_in(input);
-    try {
-        return text_out(jdb_crypto::base64_decode(s.p, s.n));
-    } catch (...) {
-        jdb_err_set("CODEC.BASE64_DECODE$: out of memory", 1);
-        return _strdup("");
-    }
+    return jdb_guard([&]() -> char* {
+        bool valid = true;
+        std::string out = jdb_crypto::base64_decode(s.p, s.n, &valid);
+        if (!valid) throw std::runtime_error("CODEC.BASE64_DECODE$: the text is not Base64");
+        return text_out(out);
+    }, [] { return _strdup(""); });
 }
 
 char* jdb_uuid() {
@@ -9975,10 +9988,14 @@ double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
 }
 
 // REDUCE without a start value: a first cell that is a number is the start
-// and the walk begins at the second cell. Otherwise the start is 0.
+// and the walk begins at the second cell. A first cell that is a text
+// raises: the walk carries a number between the calls. Any other first cell
+// starts at 0.
 double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr, int32_t mode) {
     return jdb_guard([&]() -> double {
         if (!arr) return (mode & 2) ? encode_str(jdb_double_to_str(0.0)) : 0.0;
+        if (arr->length > 0 && cell_is_text(arr, 0))
+            throw std::runtime_error("REDUCE: without a start value the first element must be a number or a truth value, it is a text; pass a start value");
         if (arr->length > 0 && cell_is_num(arr, 0))
             return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0), (mode & 1) != 0, (mode & 2) != 0);
         return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64, (mode & 1) != 0, (mode & 2) != 0);

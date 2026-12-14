@@ -400,7 +400,7 @@ Description: Writes a raw string of bytes to a file, overwriting it.
 
 [BAND]
 Syntax: expression BAND expression
-Description: Performs a bitwise AND operation on two numeric expressions.
+Description: Performs a bitwise AND operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BOOL]
 Syntax: DIM variable AS BOOL
@@ -416,11 +416,11 @@ Description: Declares a variable to hold a single character.
 
 [BOR]
 Syntax: expression BOR expression
-Description: Performs a bitwise OR operation on two numeric expressions.
+Description: Performs a bitwise OR operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BXOR]
 Syntax: expression BXOR expression
-Description: Performs a bitwise XOR operation on two numeric expressions.
+Description: Performs a bitwise XOR operation on two numeric expressions. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BMM]
 Syntax: BMM(a, b)
@@ -430,7 +430,7 @@ matrices answer as MATMUL does.
 
 [BNOT]
 Syntax: BNOT expression
-Description: Unary bitwise NOT (~). Operand is coerced to 64-bit integer; vectorises element-wise over arrays. Example: BNOT 5 = -6, (BNOT $AA) BAND $FF = $55.
+Description: Unary bitwise NOT (~). Operand is coerced to 64-bit integer; vectorises element-wise over arrays. Example: BNOT 5 = -6, (BNOT $AA) BAND $FF = $55. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [BYTEAT]
 Syntax: BYTEAT(str$, index)
@@ -636,7 +636,7 @@ Description: Clears the console screen; with r, g, b the console background take
 
 [CODEC.BASE64_DECODE$]
 Syntax: CODEC.BASE64_DECODE$(string$)
-Description: Decodes a Base64 encoded string.
+Description: Decodes a Base64 encoded string. A text that is not Base64 raises an error TRY catches, on both backends; white space is passed over and the padding may be left out.
 
 [CODEC.BASE64_ENCODE$]
 Syntax: CODEC.BASE64_ENCODE$(string$)
@@ -1005,7 +1005,10 @@ The native compiler emits a `[warn]` diagnostic when a mixed-element array
 literal is passed to a non-DYNAMIC parameter; annotate the param to fix.
 Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; AS
 DYNAMIC on a plain numeric array forces the tagged-storage path and slows
-reads with no benefit. Interpreter treats DYNAMIC like ARRAY.
+reads with no benefit. Interpreter treats DYNAMIC like ARRAY. A map or an
+instance of a TYPE handed to an AS DYNAMIC parameter: the interpreter passes
+it on, jdBasic -c refuses the call; declare the parameter AS MAP, AS the TYPE
+or AS VARIANT.
 
 [DROP_WHILE]
 Syntax: DROP_WHILE(predicate@, array)
@@ -1220,7 +1223,7 @@ Description: Formats a 1D or 2D array into a display-friendly string grid.
 
 [FUNC]
 Syntax: FUNC name(parameters) ... ENDFUNC
-Description: Begins the definition of a user-defined function that returns a value.
+Description: Begins the definition of a user-defined function that returns a value. A number handed to a text parameter (s$ or AS STRING): the interpreter passes it on, jdBasic -c refuses the call where the declarations say the argument is a number; wrap it with STR$.
 
 [FUNCTION]
 Syntax: FUNCTION name(parameters) ... END FUNCTION
@@ -2404,7 +2407,7 @@ Description: Generates a 1D array of N numbers.
 
 [JOIN]
 Syntax: JOIN(array, [delimiter$])
-Description: Concatenates the elements of an array into one string, with delimiter$ between them (none when omitted). Numbers are written as PRINT writes them. The inverse of SPLIT.
+Description: Concatenates the elements of an array into one string, with delimiter$ between them (none when omitted). Numbers are written as PRINT writes them. A number given as the delimiter is read as the text STR$ gives it. The inverse of SPLIT.
 
 [JSON]
 Syntax: DIM variable AS JSON
@@ -2546,7 +2549,7 @@ Description: Loads a source code file into memory.
 
 [LPAD$]
 Syntax: LPAD$(string$, width [, pad$])
-Description: Left-pads string$ to width bytes (as LEN counts) using pad$ (default " "). Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
+Description: Left-pads string$ to width bytes (as LEN counts) using pad$ (default " "). A number given as string$ or pad$ is read as the text STR$ gives it. Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
 
 [LOADWS]
 Syntax: LOADWS "workspacename"
@@ -3137,7 +3140,7 @@ Description: Starts a background task that executes code_string$ every interval_
 
 [REDUCE]
 Syntax: REDUCE(function@, array, [initial_value])
-Description: Performs a cumulative reduction on an array using a custom function.
+Description: Performs a cumulative reduction on an array using a custom function. Without a start value the first element is the start; under -c that holds for a number or a truth value, and a text there raises an error TRY catches, so pass a start value such as "". A start value that is an array - a literal, a call such as ZEROS([n]) or an expression on arrays - keeps the accumulator an array on both backends.
 
 [REGEX.FINDALL]
 Syntax: REGEX.FINDALL(pattern$, text$)
@@ -3189,7 +3192,7 @@ Description: Reverses the characters in a string. Given an array, returns a new 
 
 [REPEAT$]
 Syntax: REPEAT$(string$, count)
-Description: Returns string$ concatenated count times. Returns "" for count <= 0 or empty input.
+Description: Returns string$ concatenated count times. Returns "" for count <= 0 or empty input. A number given as string$ is read as the text STR$ gives it.
 
 [RIGHT$]
 Syntax: RIGHT$(string$, length)
@@ -3241,7 +3244,7 @@ Description: Bit rotation right of integer x by n positions. Optional bits argum
 
 [RPAD$]
 Syntax: RPAD$(string$, width [, pad$])
-Description: Right-pads string$ to width bytes (as LEN counts) using pad$ (default " "). Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
+Description: Right-pads string$ to width bytes (as LEN counts) using pad$ (default " "). A number given as string$ or pad$ is read as the text STR$ gives it. Multi-character pad$ cycles character by character; a character that does not fit whole ends the padding, so the result may be shorter than width.
 
 [ROUND]
 Syntax: ROUND(number, [decimals])
@@ -3381,7 +3384,7 @@ Description: Returns the width of the current graphics screen in pixels.
 
 [SELECT]
 Syntax: SELECT(function@, array)
-Description: Applies a function to each element of an array, returning a new array of the results.
+Description: Applies a function to each element of an array, returning a new array of the results. The function must accept exactly one argument; one that cannot (LAMBDA w, i -> ..., a FUNC that requires two) raises an error TRY catches, on both backends.
 
 [SETFONT]
 Syntax: SETFONT filename$, size
@@ -3436,13 +3439,13 @@ Syntax: value SHL bits         (infix)
         SHL(value, bits)       (function form, also vectorises over arrays)
 Description: Bitwise left shift. Operands are coerced to 64-bit signed
 integers. Precedence is looser than +/- and tighter than comparison
-and BAND/BOR/BXOR.
+and BAND/BOR/BXOR. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [SHR]
 Syntax: value SHR bits         (infix)
         SHR(value, bits)       (function form, also vectorises over arrays)
 Description: Arithmetic (sign-preserving) bitwise right shift. Operands
-are coerced to 64-bit signed integers. Same precedence as SHL.
+are coerced to 64-bit signed integers. Same precedence as SHL. A text operand is an error TRY/CATCH catches; jdBasic -c refuses an operand declared as a text.
 
 [RADIANS]
 Syntax: RADIANS(degrees)
@@ -3911,7 +3914,7 @@ Description: Halts program execution and enters a break state.
 
 [STR$]
 Syntax: STR$(number)
-Description: Converts a number to its string representation.
+Description: Converts a number to its string representation. Of an array it answers an array with one text per cell, a matrix keeping its rows; JOIN(STR$(arr), ",") gives one text.
 
 [STRICT]
 Syntax: OPTION "STRICT"
@@ -3923,7 +3926,7 @@ Description: Declares a variable to hold a string of text. A string literal ends
 
 [SUB]
 Syntax: SUB name(parameters) ... ENDSUB
-Description: Begins the definition of a user-defined subroutine.
+Description: Begins the definition of a user-defined subroutine. A number handed to a text parameter (s$ or AS STRING): the interpreter passes it on, jdBasic -c refuses the call where the declarations say the argument is a number; wrap it with STR$.
 
 [SUM]
 Syntax: SUM(array) or SUM(array, axis)

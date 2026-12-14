@@ -215,7 +215,14 @@ private:
     // Scope stack for local variables (functions push/pop scopes)
     struct Scope {
         std::unordered_map<std::string, VarInfo> vars;
+        // The parameters and locals of this scope declared AS a number type
+        // or AS BOOLEAN.
+        std::unordered_set<std::string> declared_numbers;
     };
+    // True when the declarations say the expression is a number or a truth
+    // value: a literal, a variable or parameter declared so, a FUNC declared
+    // to answer one, or arithmetic on those.
+    bool declared_number_expr(const Expr& e) const;
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);
@@ -1115,6 +1122,7 @@ private:
                               const std::function<TypedValue()>& getter);
     // Any value as (i64 bits, i32 tag), the pair a runtime-tagged slot holds.
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
+    bool bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e);
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
     // Every dotted name a declaration in the program introduces.
     std::unordered_set<std::string> declared_dotted;

@@ -1,0 +1,63 @@
+' STR$ of an array answers an array with one text per cell, a matrix keeping
+' its rows, on both backends: an array variable, a literal, the answer of a
+' FUNC, an AS ARRAY parameter, a VARIANT that holds an array and an array
+' expression. JOIN of it and FORMAT$ give one text. STR$ of a number is a
+' text.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Pair() AS ARRAY
+    RETURN [4, 5]
+ENDFUNC
+
+FUNC Joined$(cells AS ARRAY) AS STRING
+    DIM texts AS ARRAY = STR$(cells)
+    RETURN TYPEOF(texts) + ":" + STR$(LEN(texts)) + ":" + JOIN(texts, "|")
+ENDFUNC
+
+DIM nums AS ARRAY = [1, 2.5, 3]
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
+DIM mixed AS ARRAY = [1, "two", TRUE]
+DIM held AS VARIANT = [7, 8]
+DIM texts AS ARRAY = STR$(nums)
+
+Check(TYPEOF(STR$(nums)) = "ARRAY", "STR$ of an array variable is an array")
+Check(LEN(STR$(nums)) = 3, "with one cell per cell")
+Check(TYPEOF(texts[0]) = "STRING", "each cell is a text")
+Check(texts[1] + "!" = "2.5!", "the text of the number in that cell")
+Check(JOIN("t" + STR$(nums), ",") = "t1,t2.5,t3", "a text added in front goes to every cell")
+Check(JOIN(STR$(nums) + "u", ",") = "1u,2.5u,3u", "a text added behind goes to every cell")
+Check(JOIN(STR$(nums), ",") = "1,2.5,3", "JOIN gives one text")
+Check(FORMAT$("{}", nums) = "[1, 2.5, 3]", "FORMAT$ gives one text")
+
+Check(TYPEOF(STR$([1, 2])) = "ARRAY", "STR$ of an array literal")
+Check(JOIN(STR$([1, 2]), "+") = "1+2", "the cells of the literal")
+Check(TYPEOF(STR$(Pair())) = "ARRAY", "STR$ of the answer of a FUNC AS ARRAY")
+Check(JOIN(STR$(Pair()), "+") = "4+5", "the cells of the answer")
+Check(JOIN(STR$(mixed), "+") = "1+two+TRUE", "cells of several kinds, each as PRINT shows it")
+Check(TYPEOF(STR$(held)) = "ARRAY", "STR$ of a VARIANT that holds an array")
+Check(LEN(STR$(held)) = 2, "with its two cells")
+Check(JOIN(STR$(nums * 2), "+") = "2+5+6", "STR$ of an array expression")
+Check(Joined$(nums) = "ARRAY:3:1|2.5|3", "STR$ of an AS ARRAY parameter")
+
+Check(TYPEOF(STR$(grid)) = "ARRAY", "STR$ of a matrix is an array")
+Check(LEN(STR$(grid)) = 2, "that keeps its two rows")
+Check(FORMAT$("{}", STR$(grid)) = "[[1, 2], [3, 4]]", "and their cells")
+
+Check(TYPEOF(STR$(5)) = "STRING", "STR$ of a number is a text")
+Check(JOIN(nums, ",") = "1,2.5,3", "the array is not changed")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

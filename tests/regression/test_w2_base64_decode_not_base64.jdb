@@ -1,0 +1,106 @@
+' CODEC.BASE64_DECODE$ raises an error TRY catches for a text that is not
+' Base64, on both backends: a character outside the alphabet, data after the
+' padding, padding that does not fill the last group, one character left
+' over. White space is passed over and padding may be left out.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM want AS STRING = "CODEC.BASE64_DECODE$: the text is not Base64"
+
+FUNC Raises(coded AS STRING) AS STRING
+    DIM msg AS STRING = ""
+    DIM plain AS STRING = ""
+    TRY
+        plain = CODEC.BASE64_DECODE$(coded)
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    RETURN msg
+ENDFUNC
+
+DIM msg AS STRING
+DIM plain AS STRING
+DIM reached AS BOOLEAN
+DIM book AS MAP
+book{"bad"} = "!!!!"
+book{"good"} = "SGVsbG8="
+DIM cells AS ARRAY = ["SGVsbG8=", "SGVs*G8="]
+
+' a text that is not Base64
+msg = ""
+plain = "kept"
+reached = FALSE
+TRY
+    plain = CODEC.BASE64_DECODE$("!!!!")
+    reached = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "a text of four exclamation marks raises")
+Check(plain = "kept", "the target of the failed assignment keeps its value")
+Check(NOT reached, "the statements after the failed call are not run")
+
+Check(Raises("SGVs*G8=") = want, "a character outside the alphabet raises")
+Check(Raises("SGVsbG8=SGVsbG8=") = want, "data after the padding raises")
+Check(Raises("SGVsbG8==") = want, "padding that overfills the last group raises")
+Check(Raises("SGVsbA=") = want, "padding that does not fill the last group raises")
+Check(Raises("SGVsb") = want, "one character left over raises")
+Check(Raises("=") = want, "padding alone raises")
+Check(Raises("SGVs-_8=") = want, "the URL alphabet raises")
+Check(Raises(book{"bad"}) = want, "a map field that is not Base64 raises")
+Check(Raises(cells[1]) = want, "an array cell that is not Base64 raises")
+
+msg = ""
+TRY
+    plain = "<" + CODEC.BASE64_DECODE$("a b!") + ">"
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "inside an expression the call raises")
+
+msg = ""
+TRY
+    IF LEN(CODEC.BASE64_DECODE$("%%%%")) >= 0 THEN reached = TRUE
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = want, "inside an IF condition the call raises")
+
+' Base64 decodes as before
+Check(CODEC.BASE64_DECODE$("SGVsbG8=") = "Hello", "SGVsbG8= is Hello")
+Check(CODEC.BASE64_DECODE$("SGVsbG8") = "Hello", "padding left out: SGVsbG8 is Hello")
+Check(CODEC.BASE64_DECODE$("Zm9vYg==") = "foob", "two padding characters")
+Check(CODEC.BASE64_DECODE$("Zm9vYg") = "foob", "two padding characters left out")
+Check(CODEC.BASE64_DECODE$("Zm9vYmFy") = "foobar", "no padding needed")
+Check(CODEC.BASE64_DECODE$("") = "", "an empty text is an empty text")
+Check(CODEC.BASE64_DECODE$("   ") = "", "white space alone is an empty text")
+Check(CODEC.BASE64_DECODE$("Zm9v" + CHR$(13) + CHR$(10) + "YmFy" + CHR$(10)) = "foobar", "line breaks are passed over")
+Check(CODEC.BASE64_DECODE$(" Zm9v YmE= ") = "fooba", "spaces are passed over, also after the padding")
+Check(CODEC.BASE64_DECODE$("Zm9v" + CHR$(9) + "Yg= =") = "foob", "a tab and a space inside the padding are passed over")
+Check(LEN(CODEC.BASE64_DECODE$("+/+/")) = 3, "plus and slash belong to the alphabet")
+Check(CODEC.BASE64_DECODE$(book{"good"}) = "Hello", "a map field holding Base64 decodes")
+Check(CODEC.BASE64_DECODE$(cells[0]) = "Hello", "an array cell holding Base64 decodes")
+Check(Raises("SGVsbG8=") = "", "Base64 raises nothing")
+
+DIM every AS STRING = ""
+DIM i AS INTEGER
+FOR i = 0 TO 255
+    every = every + CHR$(i)
+NEXT i
+Check(CODEC.BASE64_DECODE$(CODEC.BASE64_ENCODE$(every)) = every, "every byte value survives encode and decode")
+Check(LEN(CODEC.BASE64_DECODE$(CODEC.BASE64_ENCODE$("a"))) = 1, "one byte round-trips")
+Check(LEN(CODEC.BASE64_DECODE$(CODEC.BASE64_ENCODE$("ab"))) = 2, "two bytes round-trip")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
