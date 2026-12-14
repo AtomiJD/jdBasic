@@ -220,6 +220,18 @@ std::string text_of(const Value& v) {
     return v.type == ValueType::STRING ? v.as_string()->data : v.to_string();
 }
 
+// The port number in v, a whole number from 0 to 65535, read into port.
+// For any other number it answers false and the error names fn and the range.
+bool port_arg(const Value& v, const char* fn, int64_t& port) {
+    double d = v.to_double();
+    if (!(d > -1.0 && d < 65536.0)) {
+        set_error(std::string(fn) + ": port " + text_of(v) + " is outside 0..65535");
+        return false;
+    }
+    port = (int64_t)d;
+    return true;
+}
+
 addrinfo* resolve(const std::string& host, int64_t port, int socktype, bool passive) {
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -388,15 +400,21 @@ void close_all() {
 
 } // namespace
 
+void net_set_error(const std::string& msg) {
+    set_error(msg);
+}
+
 void register_net_builtins(VM& vm) {
     static std::once_flag exit_hook;
     std::call_once(exit_hook, [] { std::atexit(close_all); });
 
-    // NET.CONNECT(host$, port, [timeout_ms]) -> handle, 0 when it fails.
+    // NET.CONNECT(host$, port, [timeout_ms]) -> handle, 0 when it fails or
+    // the port is outside 0..65535.
     vm.register_native("NET.CONNECT", [](const std::vector<Value>& args) -> Value {
         need_args(args, 2, "NET.CONNECT");
         std::string host = text_of(args[0]);
-        int64_t port = args[1].to_int();
+        int64_t port = 0;
+        if (!port_arg(args[1], "NET.CONNECT", port)) return Value::make_i64(0);
         int64_t timeout = args.size() > 2 ? args[2].to_int() : 5000;
         if (!ensure_started()) {
             set_error("NET.CONNECT: the socket layer did not start");
@@ -447,10 +465,12 @@ void register_net_builtins(VM& vm) {
         return Value::make_i64(0);
     });
 
-    // NET.LISTEN(port, [bind$]) -> handle of a listening socket, 0 when it fails.
+    // NET.LISTEN(port, [bind$]) -> handle of a listening socket, 0 when it fails
+    // or the port is outside 0..65535.
     vm.register_native("NET.LISTEN", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.LISTEN");
-        int64_t port = args[0].to_int();
+        int64_t port = 0;
+        if (!port_arg(args[0], "NET.LISTEN", port)) return Value::make_i64(0);
         std::string host = args.size() > 1 ? text_of(args[1]) : "0.0.0.0";
         if (!ensure_started()) {
             set_error("NET.LISTEN: the socket layer did not start");
@@ -566,9 +586,11 @@ void register_net_builtins(VM& vm) {
         }
     });
 
-    // NET.UDP([port], [bind$]) -> handle of a UDP socket, 0 when it fails.
+    // NET.UDP([port], [bind$]) -> handle of a UDP socket, 0 when it fails or
+    // the port is outside 0..65535.
     vm.register_native("NET.UDP", [](const std::vector<Value>& args) -> Value {
-        int64_t port = args.size() > 0 ? args[0].to_int() : 0;
+        int64_t port = 0;
+        if (args.size() > 0 && !port_arg(args[0], "NET.UDP", port)) return Value::make_i64(0);
         std::string host = args.size() > 1 ? text_of(args[1]) : "0.0.0.0";
         if (!ensure_started()) {
             set_error("NET.UDP: the socket layer did not start");
@@ -591,7 +613,8 @@ void register_net_builtins(VM& vm) {
         return Value::make_i64(add_sock(std::move(s)));
     });
 
-    // NET.SENDTO(handle, host$, port, data$) -> bytes sent, -1 on error.
+    // NET.SENDTO(handle, host$, port, data$) -> bytes sent, -1 on error or
+    // when the port is outside 0..65535.
     vm.register_native("NET.SENDTO", 4, 4, [](const std::vector<Value>& args) -> Value {
         need_args(args, 4, "NET.SENDTO");
         Sock* s = get_sock(args[0].to_int(), "NET.SENDTO");
@@ -599,7 +622,8 @@ void register_net_builtins(VM& vm) {
             throw std::runtime_error("NET.SENDTO: socket " + std::to_string(args[0].to_int()) +
                                      " is not a UDP socket");
         std::string host = text_of(args[1]);
-        int64_t port = args[2].to_int();
+        int64_t port = 0;
+        if (!port_arg(args[2], "NET.SENDTO", port)) return Value::make_i64(-1);
         std::string data = text_of(args[3]);
         sockaddr_storage local{};
         addr_len_t local_len = sizeof(local);

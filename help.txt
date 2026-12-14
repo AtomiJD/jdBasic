@@ -2252,7 +2252,7 @@ Description: Registers a function to render unmatched routes (HTTP 404). It rece
 
 [HTTP.SERVER.START]
 Syntax: HTTP.SERVER.START(port [, host$])
-Description: Starts the built-in non-blocking HTTP server on a specified port. host$ defaults to "127.0.0.1" (loopback only); pass "0.0.0.0" to expose the server to the LAN.
+Description: Starts the built-in non-blocking HTTP server on a specified port. host$ defaults to "127.0.0.1" (loopback only); pass "0.0.0.0" to expose the server to the LAN. A port outside 0..65535 answers FALSE and NET.ERROR$() says so.
 
 [HTTP.SERVER.STOP]
 Syntax: HTTP.SERVER.STOP
@@ -2740,7 +2740,7 @@ Description: Closes a socket. FALSE when the handle was not open.
 
 [NET.CONNECT]
 Syntax: NET.CONNECT(host$, port, [timeout_ms]) -> handle
-Description: Opens a TCP connection. timeout_ms defaults to 5000. Returns 0 on failure, NET.ERROR$() says why.
+Description: Opens a TCP connection. timeout_ms defaults to 5000. Returns 0 on failure or when port is outside 0..65535, NET.ERROR$() says why.
 
 [NET.ERROR$]
 Syntax: NET.ERROR$() -> string$
@@ -2748,7 +2748,7 @@ Description: The message of the last failed NET call.
 
 [NET.LISTEN]
 Syntax: NET.LISTEN(port, [bind$]) -> handle
-Description: Opens a listening TCP socket. bind$ defaults to "0.0.0.0". Port 0 picks a free port, read it with NET.PORT. Returns 0 on failure.
+Description: Opens a listening TCP socket. bind$ defaults to "0.0.0.0". Port 0 picks a free port, read it with NET.PORT. Returns 0 on failure or when port is outside 0..65535.
 
 [NET.PEER$]
 Syntax: NET.PEER$(handle) -> string$
@@ -2776,11 +2776,11 @@ Description: Sends all of data$ on a TCP connection. Returns the bytes sent, -1 
 
 [NET.SENDTO]
 Syntax: NET.SENDTO(handle, host$, port, data$) -> bytes
-Description: Sends one UDP datagram. Returns -1 on error.
+Description: Sends one UDP datagram. Returns -1 on error or when port is outside 0..65535.
 
 [NET.UDP]
 Syntax: NET.UDP([port], [bind$]) -> handle
-Description: Opens a UDP socket. port defaults to 0, bind$ to "0.0.0.0". Returns 0 on failure.
+Description: Opens a UDP socket. port defaults to 0, bind$ to "0.0.0.0". Returns 0 on failure or when port is outside 0..65535.
 
 [NEW]
 Syntax: NEW

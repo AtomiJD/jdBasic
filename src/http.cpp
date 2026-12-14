@@ -6,6 +6,9 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "value.h"
 #include "vm.h"
+#ifdef NET
+#include "net.h"
+#endif
 
 // httplib.h must come after our headers to avoid conflicts
 #ifdef _WIN32
@@ -707,7 +710,16 @@ void register_http_builtins(VM& vm) {
     vm.register_native("HTTP.SERVER.START", [&vm](const std::vector<Value>& args) -> Value {
         if (args.empty())
             throw std::runtime_error("HTTP.SERVER.START: port required");
-        int port = (int)args[0].to_int();
+        // A port outside 0..65535 answers FALSE; NET.ERROR$ names the range
+        // in a build with sockets.
+        double port_number = args[0].to_double();
+        if (!(port_number > -1.0 && port_number < 65536.0)) {
+#ifdef NET
+            net_set_error("HTTP.SERVER.START: port " + args[0].to_string() + " is outside 0..65535");
+#endif
+            return Value::make_bool(false);
+        }
+        int port = (int)port_number;
         // Default bind: localhost only. Pass "0.0.0.0" explicitly to expose
         // the server to the LAN. The default is loopback because anything
         // less is a foot-gun for tools like the MCP server (was 0.0.0.0
