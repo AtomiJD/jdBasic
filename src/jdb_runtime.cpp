@@ -9975,10 +9975,14 @@ double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
 }
 
 // REDUCE without a start value: a first cell that is a number is the start
-// and the walk begins at the second cell. Otherwise the start is 0.
+// and the walk begins at the second cell. A first cell that is a text
+// raises: the walk carries a number between the calls. Any other first cell
+// starts at 0.
 double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr, int32_t mode) {
     return jdb_guard([&]() -> double {
         if (!arr) return (mode & 2) ? encode_str(jdb_double_to_str(0.0)) : 0.0;
+        if (arr->length > 0 && cell_is_text(arr, 0))
+            throw std::runtime_error("REDUCE: without a start value the first element must be a number or a truth value, it is a text; pass a start value");
         if (arr->length > 0 && cell_is_num(arr, 0))
             return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0), (mode & 1) != 0, (mode & 2) != 0);
         return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64, (mode & 1) != 0, (mode & 2) != 0);

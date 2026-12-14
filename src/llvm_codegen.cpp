@@ -23482,6 +23482,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 ? LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 5, "red")
                 : LLVMBuildCall2(builder, fn.fn_type, fn.fn, first_args, 3, "red");
             closure_leave(fn_val.val, expr.args[0].get());
+            // Without a start value the walk raises over an array of texts.
+            if (!has_init) emit_err_code_branch();
             if (acc == JD_TAG_STR || acc == JD_TAG_ARR || acc == JD_TAG_NATIVE_MAP) {
                 LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(result),
                                                    i8_ptr_type, "red_s");
