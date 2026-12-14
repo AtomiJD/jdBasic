@@ -915,6 +915,8 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 
 A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
 
+A key of a member declared `AS MAP` is written in place the same way: `obj.member{"k"} = v`, inside a method `THIS.member{"k"} = v`, and further down as in `obj.member{"a"}{"b"} = v`, `obj.child.tags{"k"} = v` and `list[0].member{"k"} = v`, on both backends.
+
 A key is text. A number, a truth value or a date given as a key stands for its `STR$` text, in `{}` and in `MAP.EXISTS` and `MAP.DELETE` alike, on both backends: `m{1} = "a"` stores under `"1"`, and `m{"1"}`, `m{1}`, `MAP.EXISTS(m, 1)` and `MAP.DELETE(m, 1)` all find that entry; `1200.0` names `"1200"`, `1.5` names `"1.5"` and `TRUE` names `"TRUE"`. `MAP.KEYS` answers the texts.
 
 A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error. Read, `F(x).field` answers the member of the instance the call returned, as `e = F(x) : e.field` does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (`MkBox().p.x`); on a map the call returned it is NONE, since a map has keys, not members.

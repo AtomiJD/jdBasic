@@ -2570,7 +2570,7 @@ Description: Marks the end of a DO loop.
 
 [MAP]
 Syntax: DIM variable AS MAP
-Description: Declares a variable as a key-value dictionary.
+Description: Declares a variable as a key-value dictionary. m{"k"} = v writes a key; a member declared AS MAP is written in place the same way: obj.member{"k"} = v, inside a method THIS.member{"k"} = v.
 
 [MAP.CLEAR]
 Syntax: MAP.CLEAR(map_variable)

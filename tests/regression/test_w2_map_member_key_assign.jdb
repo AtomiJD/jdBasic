@@ -1,0 +1,142 @@
+' obj.member{key} = value writes a key into a member declared AS MAP, also
+' as THIS.member{key} = value inside a method, through an array cell, a
+' nested member and a chain of keys.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Inner
+    tags AS MAP
+ENDTYPE
+
+TYPE Pt
+    x AS INTEGER
+    m AS MAP
+    child AS Inner
+    cells AS ARRAY
+
+    SUB Put(k AS STRING, v AS INTEGER)
+        THIS.m{k} = v
+    ENDSUB
+
+    SUB PutFixed()
+        THIS.m{"fixed"} = 11
+    ENDSUB
+
+    SUB PutTag(k AS STRING, v AS INTEGER)
+        THIS.child.tags{k} = v
+    ENDSUB
+
+    SUB PutUnder(a AS STRING, b AS STRING, v AS INTEGER)
+        THIS.m{a}{b} = v
+    ENDSUB
+
+    SUB PutCell(i AS INTEGER, v AS INTEGER)
+        THIS.cells[i] = v
+    ENDSUB
+
+    FUNC Get(k AS STRING) AS INTEGER
+        RETURN THIS.m{k}
+    ENDFUNC
+ENDTYPE
+
+SUB WriteLocal()
+    DIM loc AS Pt
+    loc.m = {}
+    loc.m{"i"} = 3
+    Check(loc.m{"i"} = 3, "a key written into the member of a local instance reads back")
+    Check(MAP.SIZE(loc.m) = 1, "the member of the local instance holds one key")
+ENDSUB
+
+SUB WriteParam(p AS Pt)
+    p.m{"p"} = 6
+ENDSUB
+
+DIM q AS Pt
+DIM group AS ARRAY = [q]
+DIM k AS STRING = "kk"
+DIM longname AS Pt
+
+q.m = {"k": 1}
+
+' a literal key, a variable key, a key expression
+q.m{"z"} = 5
+Check(q.m{"z"} = 5, "q.m{""z""} = 5 reads back as 5")
+Check(q.m{"k"} = 1, "the key the map had before is kept")
+q.m{k} = 6
+Check(q.m{"kk"} = 6, "a key given by a variable is written")
+q.m{k + "2"} = 7
+Check(q.m{"kk2"} = 7, "a key given by an expression is written")
+q.m{"z"} = 8
+Check(q.m{"z"} = 8, "a second write replaces the value")
+Check(MAP.SIZE(q.m) = 4, "the member holds four keys")
+
+' a receiver with a longer name
+longname.m = {}
+longname.m{"a"} = 1
+longname.m{"b"} = "two"
+Check(longname.m{"a"} = 1, "a key is written through a longer variable name")
+Check(longname.m{"b"} = "two", "a text value is written through a longer variable name")
+
+' after THEN on one line
+IF TRUE THEN q.m{"one"} = 1
+Check(q.m{"one"} = 1, "the write works after THEN on one line")
+
+' inside a method
+q.Put("a", 2)
+Check(q.m{"a"} = 2, "THIS.m{k} = v writes the key")
+q.PutFixed()
+Check(q.m{"fixed"} = 11, "THIS.m{""fixed""} = 11 writes the key")
+Check(q.Get("a") = 2, "a method reads the key another method wrote")
+
+' a nested member
+q.child.tags = {}
+q.child.tags{"c"} = 4
+Check(q.child.tags{"c"} = 4, "q.child.tags{""c""} = 4 writes the key")
+q.PutTag("d", 5)
+Check(q.child.tags{"d"} = 5, "THIS.child.tags{k} = v writes the key")
+
+' a chain of keys
+q.m{"sub"} = {"a": 1}
+q.m{"sub"}{"b"} = 7
+Check(q.m{"sub"}{"b"} = 7, "q.m{""sub""}{""b""} = 7 writes into the inner map")
+Check(q.m{"sub"}{"a"} = 1, "the inner map keeps its other key")
+q.PutUnder("sub", "t", 9)
+Check(q.m{"sub"}{"t"} = 9, "THIS.m{a}{b} = v writes into the inner map")
+
+' an array member
+q.cells = [0, 0]
+q.PutCell(1, 4)
+Check(q.cells[1] = 4, "THIS.cells[i] = v writes the cell")
+
+' through an array cell, a local and a parameter
+group[0].m{"w"} = 9
+Check(q.m{"w"} = 9, "group[0].m{""w""} = 9 writes into the instance the cell holds")
+WriteLocal()
+WriteParam(q)
+Check(q.m{"p"} = 6, "a key written through a parameter AS Pt reaches the instance")
+
+' a method call with a map literal as its only argument stays a call
+TYPE Sink
+    total AS INTEGER
+    SUB Take(part AS MAP)
+        THIS.total = THIS.total + part{"n"}
+    ENDSUB
+ENDTYPE
+DIM sk AS Sink
+sk.Take {"n": 4}
+sk.Take({"n": 5})
+Check(sk.total = 9, "sk.Take {""n"": 4} is still a call with a map")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

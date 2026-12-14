@@ -165,6 +165,32 @@ bool Parser::call_chain_assign_ahead() {
     return stepped && peek_at(k).type == TokenType::ASSIGN;
 }
 
+bool Parser::index_chain_assign_ahead() {
+    size_t k = 0;
+    for (;;) {
+        TokenType t = peek_at(k).type;
+        if (t == TokenType::LBRACKET || t == TokenType::LBRACE) {
+            int depth = 0;
+            for (;; k++) {
+                TokenType g = peek_at(k).type;
+                if (g == TokenType::EOF_TOKEN || g == TokenType::NEWLINE) return false;
+                if (g == TokenType::LPAREN || g == TokenType::LBRACKET || g == TokenType::LBRACE) {
+                    depth++;
+                } else if (g == TokenType::RPAREN || g == TokenType::RBRACKET || g == TokenType::RBRACE) {
+                    if (--depth == 0) { k++; break; }
+                }
+            }
+        } else if (t == TokenType::DOT && k > 0) {
+            TokenType f = peek_at(k + 1).type;
+            if (f == TokenType::EOF_TOKEN || f == TokenType::NEWLINE) return false;
+            k += 2;
+        } else {
+            break;
+        }
+    }
+    return k > 0 && peek_at(k).type == TokenType::ASSIGN;
+}
+
 StmtPtr Parser::make_expr_index_assign(ExprPtr container, ExprPtr index, ExprPtr val, int line) {
     // DESTRUCTURE with a body runs its statements in order on both backends,
     // and the native pre-pass leaves `__destr_*` temps to the LET itself.
@@ -534,9 +560,17 @@ StmtPtr Parser::parse_statement() {
         case TokenType::THIS_KW: {
             // THIS.field = expr (inside TYPE methods)
             int ln = current().line;
+            size_t this_pos = pos;
+            mark(this_pos);
             advance(); // THIS
             expect(TokenType::DOT, "'.'");
             std::string field = advance().value; // accept any token as field
+            // THIS.member[i] = v, THIS.member{key} = v, THIS.a.b = v: THIS
+            // heads the target as a variable name does.
+            if (check(TokenType::LBRACKET) || check(TokenType::LBRACE) || check(TokenType::DOT)) {
+                pos = this_pos;
+                return parse_ident_stmt();
+            }
             if (check(TokenType::ASSIGN)) {
                 advance(); // =
                 ExprPtr val = parse_expr();
@@ -1992,13 +2026,14 @@ StmtPtr Parser::parse_ident_stmt() {
                 s->expr = std::move(val);
                 return s;
             }
-            // Module-qualified indexed assignment: MOD.ARR[i, j][k]{key} = val
+            // Indexed assignment through a dotted name: MOD.ARR[i, j][k]{key} = val,
+            // obj.member[i] = val, obj.member{key} = val.
             // Disambiguates against the no-parens dotted call `MOD.FN [arr]`
             // by peeking past the matching `]` for an `=`. Emits the same
             // shape as the local `name[i, j] = val` path so module-rename
             // and codegen_index_assign treat it identically.
             bool mod_target = imported_modules.count(dotted.substr(0, dotted.find('.'))) > 0;
-            if (pure_dots && (check(TokenType::LBRACKET) || (mod_target && check(TokenType::LBRACE)))) {
+            if (pure_dots && (check(TokenType::LBRACKET) || check(TokenType::LBRACE))) {
                 // Scan past the [..] / {..} groups; only a module target takes more than one.
                 size_t la = pos;
                 int depth = 0;
@@ -2036,6 +2071,11 @@ StmtPtr Parser::parse_ident_stmt() {
                                              std::move(val), ln);
                 }
             }
+            // A longer target (obj.member{a}{b} = val, obj.list[i].field = val)
+            // is built by the chain parser below.
+            bool chain_assign = pure_dots && !mod_target &&
+                (check(TokenType::LBRACKET) || check(TokenType::LBRACE)) &&
+                index_chain_assign_ahead();
             // Check if this is a module function call or a method call on a variable.
             // Module calls have known prefixes (multiple dots or known module names).
             // Single-dot names like "q.INIT" could be method calls on local vars.
@@ -2073,7 +2113,7 @@ StmtPtr Parser::parse_ident_stmt() {
             }
 
             // No-parens dotted call (only for module-style calls, not method calls)
-            if (pure_dots && !likely_method_call) {
+            if (pure_dots && !likely_method_call && !chain_assign) {
                 TokenType nt = current().type;
                 if (nt == TokenType::STRING_LIT || nt == TokenType::INTEGER_LIT ||
                     nt == TokenType::FLOAT_LIT || nt == TokenType::TRUE_KW ||
@@ -2137,6 +2177,10 @@ StmtPtr Parser::parse_ident_stmt() {
                         nt == TokenType::LBRACE || nt == TokenType::IDENTIFIER ||
                         nt == TokenType::MINUS || nt == TokenType::LPAREN ||
                         nt == TokenType::NOT || nt == TokenType::THIS_KW);
+                    // [..] or {..} that ends in `=` is the rest of the target
+                    if ((nt == TokenType::LBRACKET || nt == TokenType::LBRACE) &&
+                        index_chain_assign_ahead())
+                        has_args = false;
                     // But NOT if followed by another dot (chain continues) or assign
                     if (has_args && nt != TokenType::DOT && !check(TokenType::ASSIGN)) {
                         // No-parens method call: obj.method arg1, arg2
