@@ -711,6 +711,8 @@ A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on 
 
 You create an instance of your custom type using the `DIM` command. You can then access its members and call its methods using dot notation (`.`).
 
+A method is called with parentheses (`obj.Show()`, `obj.Say(3)`) or as a statement without them (`obj.Say 3`). A method without arguments named alone is that call too: `obj.Show` calls `Show`, as `obj.Show()` does, also as `THIS.Show` inside a method, through an array cell (`list[0].Show`) and after `THEN` on one line, on both backends.
+
 For arrays of UDTs, constructor arguments are supplied as **vectors** of the same length as the array shape: each slot `i` receives `(vec1[i], vec2[i], ...)` and `INIT` is invoked once per slot.
 
 ```basic

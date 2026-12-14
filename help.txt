@@ -4521,6 +4521,8 @@ Syntax: TYPE name ... ENDTYPE
 Description: Begins the definition of a user-defined data type (struct).
 May contain field declarations, methods (SUB/FUNC), an optional
 SUB INIT(params) constructor, and an optional SUB DISPOSE() destructor.
+A method is called as obj.Method(args) or obj.Method args; obj.Method alone
+calls a method without arguments, as obj.Method() does.
 
 [THIS]
 Syntax: THIS.field   |   THIS.Method()   (inside a TYPE method)

@@ -491,6 +491,18 @@ static double float_literal_value(const Token& t) {
     return v;
 }
 
+// A statement that ends in a member name, as in obj.Show, calls that
+// method without arguments: the same call as obj.Show().
+static ExprPtr call_bare_member(ExprPtr e, int ln) {
+    if (!e || e->kind != ExprKind::MEMBER_ACCESS) return e;
+    auto call = std::make_unique<Expr>();
+    call->kind = ExprKind::CALL;
+    call->func_name = "__METHOD__";
+    call->left = std::move(e);
+    call->line = ln;
+    return call;
+}
+
 // ── Statements ───────────────────────────────────────────────
 
 
@@ -593,15 +605,9 @@ StmtPtr Parser::parse_statement() {
                 expect_newline();
                 return make_expr_stmt(std::move(expr), ln);
             }
-            // THIS.field as expression
-            auto expr = make_var("THIS", ln);
-            auto member = std::make_unique<Expr>();
-            member->kind = ExprKind::MEMBER_ACCESS;
-            member->str_val = field;
-            member->left = std::move(expr);
-            member->line = ln;
+            // THIS.Method without parentheses calls the method
             expect_newline();
-            return make_expr_stmt(std::move(member), ln);
+            return make_expr_stmt(make_call("THIS." + field, {}, ln), ln);
         }
         case TokenType::TYPE_KW: {
             int ln = current().line;
@@ -2129,9 +2135,10 @@ StmtPtr Parser::parse_ident_stmt() {
                     return make_expr_stmt(std::move(call), ln);
                 }
             }
-            if (pure_dots && !likely_method_call &&
+            if (pure_dots &&
                 (check(TokenType::NEWLINE) || check(TokenType::EOF_TOKEN) || check(TokenType::COLON))) {
-                // Dotted name at end of line → no-args function call (e.g. SOUND.INIT, SOUND.RESET)
+                // A dotted name that ends the statement is a call without arguments:
+                // SOUND.INIT, obj.Show, o.Show.
                 std::vector<ExprPtr> no_args;
                 auto call = make_call(dotted, std::move(no_args), ln);
                 expect_newline();
@@ -2274,7 +2281,7 @@ StmtPtr Parser::parse_ident_stmt() {
         }
 
         expect_newline();
-        return make_expr_stmt(std::move(lhs), ln);
+        return make_expr_stmt(call_bare_member(std::move(lhs), ln), ln);
     }
 
     // Index/field assignment: identifier[i1]{i2}.field[i3]... = expr
@@ -2391,7 +2398,7 @@ StmtPtr Parser::parse_ident_stmt() {
         // Expression statement, not an assignment
         if (pure_index) into_expr();
         expect_newline();
-        return make_expr_stmt(std::move(chain_expr), ln);
+        return make_expr_stmt(call_bare_member(std::move(chain_expr), ln), ln);
     }
 
     // Function call with parens: NAME(args)
