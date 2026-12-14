@@ -11,6 +11,7 @@
 // that occurs twice, or holds itself, does so in the copy as well. A closure,
 // an instance of a TYPE and any other object travel as they are.
 static Value sent_copy(const Value& v, std::unordered_map<const HeapObject*, Value>& made) {
+    check_walk_depth();
     if (v.type == ValueType::ARRAY && v.obj) {
         const ArrayObj* src = v.as_array();
         if (src->is_closure) return v;
