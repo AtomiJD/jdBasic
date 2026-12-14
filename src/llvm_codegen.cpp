@@ -22731,9 +22731,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // Each argument carries its own type; a string hint from the
             // outer context would send a numeric map cell through the
             // string getter and concatenate where it should add.
+            // An array cell answers with its own kind, so a whole number past
+            // 2^53 keeps its 64 bits.
             TypedValue av;
             {
-                ScopedLeafTag _lt(this, -1);
+                ScopedLeafTag _lt(this, expr.args[i + 1]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
                 av = codegen_expr(*expr.args[i + 1]);
             }
             if (av.tag == JD_TAG_STR || av.tag == JD_TAG_I64 ||
@@ -25247,6 +25249,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             int hint = (i < pc_h && (pts_h[i] == f64_type || pts_h[i] == i64_type)) ? JD_TAG_F64 : -1;
             if ((keeps_kind || (clamp_kind && i == 0)) &&
                 expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_RUNTIME;
+            // HEX$ of a cell past 2^53 reads the cell's 64 bits.
+            if (upper == "HEX$" && expr.args.size() == 1 &&
+                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_I64;
             // YEAR .. SECOND read a cell or a map field as text or as a date.
             static const std::unordered_set<std::string> date_parts = {
                 "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"};

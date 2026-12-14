@@ -1,0 +1,82 @@
+OPTION "EXPLICIT"
+' FORMAT$ of a whole number held in an array cell prints every digit of the 64-bit value.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " got ["; got; "] want ["; want; "]"
+    ENDIF
+ENDSUB
+
+FUNC FromFunc(a AS ARRAY) AS STRING
+    RETURN FORMAT$("{}", a[0])
+ENDFUNC
+
+FUNC FromFuncIdx(a AS ARRAY, i AS INTEGER) AS STRING
+    RETURN FORMAT$("{:d}", a[i])
+ENDFUNC
+
+FUNC FromFuncTwo(a AS ARRAY) AS STRING
+    RETURN FORMAT$("{}|{:d}", a[0], a[1])
+ENDFUNC
+
+FUNC MakeIds() AS ARRAY
+    DIM r AS ARRAY = [9007199254740993, -9007199254740993]
+    RETURN r
+ENDFUNC
+
+DIM ids AS ARRAY = [9007199254740993, -9007199254740993, 5, 9223372036854775807, 20000000000001]
+DIM mixed AS ARRAY = [3.5, 9007199254740993]
+DIM i AS INTEGER = 0
+DIM s AS STRING = ""
+
+Check FORMAT$("{}", ids[0]), "9007199254740993", "{} of a literal index past 2^53"
+Check FORMAT$("{:d}", ids[0]), "9007199254740993", "{:d} of a literal index past 2^53"
+Check FORMAT$("{}", ids[i]), "9007199254740993", "{} of a variable index"
+Check FORMAT$("{:d}", ids[i]), "9007199254740993", "{:d} of a variable index"
+Check FORMAT$("{}", ids[i + 0]), "9007199254740993", "{} of an expression index"
+Check FORMAT$("{}", ids[1]), "-9007199254740993", "{} of a negative cell"
+Check FORMAT$("{:d}", ids[1]), "-9007199254740993", "{:d} of a negative cell"
+Check FORMAT$("{:>20}", ids[1]), "   -9007199254740993", "{:>20} of a negative cell"
+Check FORMAT$("{:>20}", ids[0]), "    9007199254740993", "{:>20} of a cell"
+Check FORMAT$("{:<20}", ids[0]), "9007199254740993    ", "{:<20} of a cell"
+Check FORMAT$("{:20d}", ids[0]), "    9007199254740993", "{:20d} of a cell"
+Check FORMAT$("{}", ids[3]), "9223372036854775807", "{} of INTEGER max in a cell"
+Check FORMAT$("{:d}", ids[3]), "9223372036854775807", "{:d} of INTEGER max in a cell"
+Check FORMAT$("{}", ids[4]), "20000000000001", "{} of the last cell"
+Check FORMAT$("{}", MakeIds()[0]), "9007199254740993", "{} of a cell of a function answer"
+Check FORMAT$("{}", MakeIds()[1]), "-9007199254740993", "{} of a negative cell of a function answer"
+Check FromFunc(ids), "9007199254740993", "{} of a cell inside a FUNC"
+Check FromFuncIdx(ids, 1), "-9007199254740993", "{:d} of a cell by parameter index inside a FUNC"
+Check FromFuncTwo(ids), "9007199254740993|-9007199254740993", "two cells inside a FUNC"
+
+FOR i = 0 TO 1
+    s = s + FORMAT$("[{}]", ids[i])
+NEXT
+Check s, "[9007199254740993][-9007199254740993]", "cells in a loop"
+
+Check FORMAT$("{}-{}", ids[0], 7), "9007199254740993-7", "cell first of two"
+Check FORMAT$("{}-{}", 7, ids[0]), "7-9007199254740993", "cell second of two"
+Check FORMAT$("{}|{}", ids[0], ids[1]), "9007199254740993|-9007199254740993", "two cells"
+Check FORMAT$("{}|{}|{}", 1, ids[0], 2), "1|9007199254740993|2", "cell in the middle of three"
+Check FORMAT$("{}|{}|{}|{}", ids[0], ids[1], ids[3], ids[4]), "9007199254740993|-9007199254740993|9223372036854775807|20000000000001", "four cells"
+Check "id " + FORMAT$("{}", ids[0]), "id 9007199254740993", "text before a formatted cell"
+Check "id " + FORMAT$("{}", ids[1]), "id -9007199254740993", "text before a formatted negative cell"
+
+Check FORMAT$("{}", ids[2]), "5", "a small whole number in a cell"
+Check FORMAT$("{}", mixed[0]), "3.5", "a DOUBLE cell"
+Check FORMAT$("{:.2f}", mixed[0]), "3.50", "{:.2f} of a DOUBLE cell"
+Check FORMAT$("{}-{}", mixed[0], mixed[1]), "3.5-9007199254740993", "DOUBLE cell beside a whole number cell"
+
+Check FORMAT$("{:x}", ids[0]), "20000000000001", "{:x} of a cell past 2^53"
+Check HEX$(ids[0]), "20000000000001", "HEX$ of a cell past 2^53"
+
+Check STR$(ids[0]), "9007199254740993", "STR$ of a cell"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
