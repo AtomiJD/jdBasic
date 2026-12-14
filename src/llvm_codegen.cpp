@@ -8323,12 +8323,12 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_exitfunc");
                 LLVMPositionBuilderAtEnd(builder, dead);
             } else if (!loop_stack.empty()) {
-                LLVMBuildBr(builder, loop_stack.top().break_bb);
+                LLVMBuildBr(builder, leave_to_loop(stmt).break_bb);
             }
             break;
         case StmtKind::CONTINUE_LOOP:
             if (!loop_stack.empty())
-                LLVMBuildBr(builder, loop_stack.top().continue_bb);
+                LLVMBuildBr(builder, leave_to_loop(stmt).continue_bb);
             break;
         case StmtKind::EXIT_SWITCH:
             if (switch_exits.empty())
@@ -14390,7 +14390,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
         exit_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "for.exit");
     }
 
-    loop_stack.push({ end_bb, inc_bb });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
 
     LLVMBuildBr(builder, cond_bb);
 
@@ -14731,7 +14731,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
     LLVMBasicBlockRef cont_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cont");
     if (stmt.cond_at_top && stmt.loop_cond) {
         LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cond");
-        loop_stack.push({ end_bb, cont_bb });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
 
         LLVMBuildBr(builder, cond_bb);
 
@@ -14762,7 +14762,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
 
         loop_stack.pop();
     } else {
-        loop_stack.push({ end_bb, cont_bb });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
 
         LLVMBuildBr(builder, body_bb);
 
@@ -15153,7 +15153,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), passes);
     }
 
-    loop_stack.push({ end_bb, inc_bb });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
     LLVMBuildBr(builder, cond_bb);
 
     // Condition: idx < len. A direct array is measured on every pass: the
@@ -15354,6 +15354,19 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     emit_frame_end(wm);
     rc_drain(rcm);
     emit_foreach_release(hold);
+}
+
+LLVMCodegen::LoopCtx LLVMCodegen::leave_to_loop(const Stmt& stmt) {
+    LoopCtx target = loop_stack.top();
+    if (stmt.loop_kind) {
+        bool want_for = stmt.loop_kind == 'F';
+        std::stack<LoopCtx> open = loop_stack;
+        while (!open.empty() && open.top().is_for != want_for) open.pop();
+        if (!open.empty()) target = open.top();
+    }
+    for (size_t i = foreach_holds.size(); i-- > target.holds; )
+        emit_foreach_release(foreach_holds[i]);
+    return target;
 }
 
 void LLVMCodegen::emit_foreach_release(const ForEachHold& h) {

@@ -917,9 +917,12 @@ StmtPtr Parser::parse_statement() {
         case TokenType::EXITFOR: case TokenType::EXITDO: case TokenType::EXITFUNC: {
             int ln = current().line;
             bool is_func = (current().type == TokenType::EXITFUNC);
+            char loop_kind = current().type == TokenType::EXITFOR ? 'F'
+                           : current().type == TokenType::EXITDO ? 'D' : 0;
             advance();
             auto s = std::make_unique<Stmt>(); s->kind = StmtKind::EXIT_LOOP;
             s->line = ln; s->is_while = is_func; // reuse: is_while=true means EXITFUNC
+            s->loop_kind = loop_kind;
             expect_newline(); return s;
         }
         case TokenType::EXITSWITCH: {
@@ -928,8 +931,11 @@ StmtPtr Parser::parse_statement() {
             expect_newline(); return s;
         }
         case TokenType::CONTINUEFOR: case TokenType::CONTINUEDO: {
-            int ln = current().line; advance();
+            int ln = current().line;
+            char loop_kind = current().type == TokenType::CONTINUEFOR ? 'F' : 'D';
+            advance();
             auto s = std::make_unique<Stmt>(); s->kind = StmtKind::CONTINUE_LOOP; s->line = ln;
+            s->loop_kind = loop_kind;
             expect_newline(); return s;
         }
         case TokenType::HELP_KW: {

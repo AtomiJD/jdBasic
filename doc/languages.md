@@ -1362,6 +1362,7 @@ NEXT
 * **`TRY ... CATCH ... FINALLY ... ENDTRY`**: Structured error handling. See section below.
 * **`EXITSUB`, `EXITFUNC`, `EXITDO`, `EXITFOR`, `EXITSWITCH`**: Leave a SUB, a function, a loop or a `SWITCH` block. Each is one word.
 * **`CONTINUEFOR`, `CONTINUEDO`, `CONTINUELOOP`**: Skips the rest of the current loop iteration and continues with the next one.
+* Each of them names the kind of loop it acts on: `EXITDO` and `CONTINUEDO` the innermost `DO` or `WHILE` loop, `EXITFOR` and `CONTINUEFOR` the innermost `FOR` or `FOR EACH`, also when a loop of the other kind lies in between. `EXITDO` inside a `FOR` inside a `DO` leaves the `DO`; `CONTINUEFOR` inside a `WHILE` inside a `FOR` starts the next pass of the `FOR`. Interpreter and `-c` alike.
 * **`OPTION option$`**: Sets a VM option.
   * `OPTION "NOPAUSE"` disables the ESC/Space break/pause functionality.
   * `OPTION "EXPLICIT"` asks for declarations: variables are introduced with `DIM` before first use (read or write). With **EXPLICITOFF** (default), variables are created on first use; a name read before any assignment yields `NONE` (`NONE + 1` is `1`).

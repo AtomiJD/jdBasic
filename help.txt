@@ -809,11 +809,11 @@ Description: Compiles the source code currently in memory into bytecode.
 
 [CONTINUEDO]
 Syntax: CONTINUEDO
-Description: Skips the rest of the current DO loop iteration and jumps to the condition check.
+Description: Skips the rest of the current pass of the innermost DO or WHILE loop and jumps to the condition check, also from inside a FOR loop nested in it.
 
 [CONTINUEFOR]
 Syntax: CONTINUEFOR
-Description: Skips the rest of the current FOR loop iteration and jumps to the NEXT statement.
+Description: Skips the rest of the current pass of the innermost FOR or FOR EACH loop and jumps to the NEXT statement, also from inside a DO or WHILE loop nested in it.
 
 [CONTINUELOOP]
 Syntax: CONTINUELOOP
@@ -1085,11 +1085,11 @@ Description: Executes a string of jdBasic code at runtime.
 
 [EXITDO]
 Syntax: EXITDO
-Description: Exits the current DO...LOOP immediately.
+Description: Exits the innermost DO...LOOP or WHILE...WEND immediately, also from inside a FOR loop nested in it.
 
 [EXITFOR]
 Syntax: EXITFOR
-Description: Exits the current FOR...NEXT loop immediately.
+Description: Exits the innermost FOR...NEXT or FOR EACH loop immediately, also from inside a DO or WHILE loop nested in it.
 
 [EXITFUNC]
 Syntax: EXITFUNC

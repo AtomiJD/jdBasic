@@ -291,8 +291,14 @@ private:
     struct LoopCtx {
         LLVMBasicBlockRef break_bb;
         LLVMBasicBlockRef continue_bb;
+        bool is_for = false;   // FOR and FOR EACH; DO and WHILE are not
+        size_t holds = 0;      // FOR EACH walks open when the body begins
     };
     std::stack<LoopCtx> loop_stack;
+    // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
+    // the kind it names, or the innermost loop when none of that kind is
+    // open. Lets go of the walk of every FOR EACH the jump leaves.
+    LoopCtx leave_to_loop(const Stmt& stmt);
     std::vector<LLVMBasicBlockRef> switch_exits;  // EXITSWITCH targets, innermost last
 
     // TRY/CATCH: stack of catch-block labels. THROW and guarded div-by-zero
