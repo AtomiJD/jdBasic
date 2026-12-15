@@ -1382,8 +1382,8 @@ StmtPtr Parser::parse_dim_clause(int ln) {
     if (match(TokenType::ASSIGN)) {
         val = parse_expr();
     }
-    // `DIM x AS VARIANT` without a value starts as 0, as `DIM x` does.
-    if (as_variant && !val) val = make_int_lit(0, ln);
+    // `DIM x AS VARIANT` without a value starts as NONE: it holds nothing yet.
+    if (as_variant && !val) val = make_var("NONE", ln);
     // `DIM x AS DYNAMIC` without a value is `DIM x AS DYNAMIC = []`.
     if (vt == VarType::ANY && !val) {
         auto lit = std::make_unique<Expr>();

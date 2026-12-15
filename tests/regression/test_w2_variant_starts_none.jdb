@@ -1,0 +1,57 @@
+' A DIM AS VARIANT without a value starts as NONE on both backends: TYPEOF
+' answers NONE, PRINT shows NONE, and APPEND on it answers an array of the
+' value alone. A DIM inside a FUNC starts as NONE on every call.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Collect(n_items AS INTEGER) AS VARIANT
+    DIM acc AS VARIANT
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n_items
+        acc = APPEND(acc, k)
+    NEXT
+    RETURN acc
+ENDFUNC
+
+DIM fresh AS VARIANT
+Check(TYPEOF(fresh) = "NONE", "TYPEOF of an unassigned VARIANT: " + TYPEOF(fresh))
+Check(ISNONE(fresh), "ISNONE of an unassigned VARIANT")
+Check(Shown(fresh) = "NONE", "PRINT of an unassigned VARIANT: " + Shown(fresh))
+
+DIM colors AS VARIANT
+colors = APPEND(colors, "Red")
+Check(Shown(colors) = "[Red]", "APPEND to an unassigned VARIANT: " + Shown(colors))
+colors = APPEND(colors, "Green")
+Check(Shown(colors) = "[Red, Green]", "a second APPEND grows it: " + Shown(colors))
+
+Check(Shown(Collect(3)) = "[1, 2, 3]", "a VARIANT in a FUNC collects: " + Shown(Collect(3)))
+Check(LEN(Collect(2)) = 2, "a VARIANT in a FUNC starts as NONE on every call")
+
+DIM later AS VARIANT
+later = 5
+Check(later + 1 = 6, "an unassigned VARIANT takes a number")
+later = "text"
+Check(later = "text", "and then a text")
+
+DIM zero AS VARIANT = 0
+Check(TYPEOF(zero) <> "NONE" ANDALSO zero = 0, "a VARIANT given 0 holds 0")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

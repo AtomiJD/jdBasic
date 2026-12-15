@@ -2,7 +2,7 @@
 ' x <> NONE is its negation, so 0, "" and "x" are not NONE and m{"k"} = NONE
 ' tests whether a key is missing. In arithmetic, joining and ordering NONE
 ' counts as VB6's Empty (0, or "" beside a text). A variable declared
-' without a value starts as 0, not NONE.
+' AS VARIANT without a value starts as NONE, one AS INTEGER as 0.
 
 OPTION "EXPLICIT"
 
@@ -285,16 +285,16 @@ Check(NoAnswer() <= 0, "a FUNC without a value <= 0 is TRUE")
 Check(NoneF() < 2, "a FUNC that returns NONE < 2 is TRUE")
 Check(3 > m{"missing"}, "3 > a missing key is TRUE")
 
-' --- a variable declared without a value starts as 0, not NONE
+' --- AS VARIANT without a value starts as NONE, AS INTEGER as 0
 DIM freshInt AS INTEGER
 DIM freshVar AS VARIANT
-Check(NOT ISNONE(freshVar), "ISNONE of a VARIANT declared without a value is FALSE")
-Check(TYPEOF(freshVar) <> "NONE", "TYPEOF of a VARIANT declared without a value is not NONE")
+Check(ISNONE(freshVar), "ISNONE of a VARIANT declared without a value is TRUE")
+Check(TYPEOF(freshVar) = "NONE", "TYPEOF of a VARIANT declared without a value is NONE")
 Check(freshInt = 0, "an INTEGER declared without a value = 0 is TRUE")
 Check(NOT (freshInt = NONE), "an INTEGER declared without a value = NONE is FALSE")
-Check(freshVar = 0, "a VARIANT declared without a value = 0 is TRUE")
-Check(NOT (freshVar = NONE), "a VARIANT declared without a value = NONE is FALSE")
-Check(freshVar <> NONE, "a VARIANT declared without a value <> NONE is TRUE")
+Check(NOT (freshVar = 0), "a VARIANT declared without a value = 0 is FALSE")
+Check(freshVar = NONE, "a VARIANT declared without a value = NONE is TRUE")
+Check(NOT (freshVar <> NONE), "a VARIANT declared without a value <> NONE is FALSE")
 ' -c refuses a DIM with neither a type nor a value under STRICT
 IF OS.FEATURE("INTERPRETER") THEN
     EXECUTE("DIM ne_fresh")
@@ -305,8 +305,8 @@ IF OS.FEATURE("INTERPRETER") THEN
 ELSE
     PRINT "interpreter-only: DIM without AS and without a value"
 ENDIF
-Check(FreshLocalIsZero(), "inside a FUNC a variable declared without a value = 0 is TRUE")
-Check(NOT FreshLocalIsNone(), "inside a FUNC a variable declared without a value = NONE is FALSE")
+Check(NOT FreshLocalIsZero(), "inside a FUNC a VARIANT declared without a value = 0 is FALSE")
+Check(FreshLocalIsNone(), "inside a FUNC a VARIANT declared without a value = NONE is TRUE")
 
 ' --- related rules
 Check(ISNONE(NONE), "ISNONE(NONE) is TRUE")

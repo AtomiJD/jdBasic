@@ -77,12 +77,11 @@ FUNC FirstCell(arr AS ARRAY) AS VARIANT
     RETURN c
 ENDFUNC
 
-' --- DIM without a value starts as 0, as DIM without AS does
+' --- DIM AS VARIANT without a value starts as NONE
 DIM v0 AS VARIANT
-DIM p0 AS INTEGER
-Check(ISNUM(v0), "a DIM AS VARIANT without a value holds a number")
-Check(v0 = 0, "a DIM AS VARIANT without a value starts as 0")
-CheckEq(TYPEOF(v0), TYPEOF(p0), "a DIM AS VARIANT without a value has the kind DIM without AS gives")
+Check(ISNONE(v0), "a DIM AS VARIANT without a value holds NONE")
+Check(v0 = NONE, "a DIM AS VARIANT without a value = NONE")
+CheckEq(TYPEOF(v0), "NONE", "TYPEOF of a DIM AS VARIANT without a value is NONE")
 Check(TYPEOF(v0) <> "VARIANT", "TYPEOF of a fresh VARIANT is not VARIANT")
 
 ' --- DIM with a value, in several forms
@@ -251,8 +250,8 @@ FOR k = 1 TO 6
 NEXT k
 
 ' --- a VARIANT DIMmed inside a FUNC
-CheckEq(LocalVariant$(), TYPEOF(p0) + ",STRING,ARRAY,FLOAT64", "a VARIANT local to a FUNC starts as DIM does and follows each assignment")
-CheckEq(LocalVariant$(), TYPEOF(p0) + ",STRING,ARRAY,FLOAT64", "and starts afresh on the next call")
+CheckEq(LocalVariant$(), "NONE,STRING,ARRAY,FLOAT64", "a VARIANT local to a FUNC starts as NONE and follows each assignment")
+CheckEq(LocalVariant$(), "NONE,STRING,ARRAY,FLOAT64", "and starts afresh on the next call")
 
 ' --- VARIANT as an ordinary name
 DIM variant AS INTEGER = 3
