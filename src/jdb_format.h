@@ -101,10 +101,24 @@ inline std::string number_text(const Spec& s, double val, int64_t ival, const st
     }
 }
 
-// The rendered text laid into its field: the sign of a number, zeros after
-// it up to the width, then fill and alignment. Text aligns right unless the
-// spec says otherwise.
+// The byte length of the first `chars` UTF-8 characters of text, or of the
+// whole text when it has no more.
+inline size_t prefix_bytes(const std::string& text, int chars) {
+    size_t at = 0;
+    for (int seen = 0; at < text.size(); at++) {
+        if (((unsigned char)text[at] & 0xC0) == 0x80) continue;
+        if (seen++ == chars) break;
+    }
+    return at;
+}
+
+// The rendered text laid into its field: a text under a precision keeps its
+// first prec characters; then the sign of a number, zeros after it up to
+// the width, then fill and alignment. Text aligns right unless the spec
+// says otherwise.
 inline std::string lay_out(Spec s, std::string text, bool is_number) {
+    if (!is_number && s.prec >= 0 && !wants_number(s))
+        text.resize(prefix_bytes(text, s.prec));
     if (is_number && (s.sign == '+' || s.sign == ' ') && !text.empty() && text[0] != '-')
         text.insert(text.begin(), s.sign);
     if (s.zero && s.width > 0 && (int)text.size() < s.width) {

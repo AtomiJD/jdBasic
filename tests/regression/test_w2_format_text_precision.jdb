@@ -1,0 +1,109 @@
+' FORMAT$: a precision on a text, without a type or under s, keeps the first
+' N characters of the text; a precision on a number without a type stays its
+' count of decimals.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Cut(v AS VARIANT) AS STRING
+    RETURN FORMAT$("[{:.3}]", v)
+ENDFUNC
+
+ASYNC FUNC Answer() AS VARIANT
+    RETURN 9876.54321
+ENDFUNC
+
+FUNC SixLetters() AS STRING
+    RETURN "abcdef"
+ENDFUNC
+
+DIM t AS STRING = "abcdef"
+DIM cells AS ARRAY = [1.5, "hello", 3]
+DIM words AS ARRAY = ["alpha", "beta"]
+DIM rec AS MAP = {}
+rec{"n"} = "abcdef"
+rec{"p"} = 2.5
+DIM doc AS MAP = JSON.PARSE("{""p"": 2.5, ""n"": ""abcdef"", ""list"": [1.25, ""xyz""]}")
+DIM v AS VARIANT = "abcdef"
+DIM w AS VARIANT = 2.5
+
+' a text is cut to the precision
+Check(FORMAT$("[{:.3}]", t) = "[abc]", "{:.3} on a string variable gives abc")
+Check(FORMAT$("[{:.3s}]", t) = "[abc]", "{:.3s} on a string variable gives abc")
+Check(FORMAT$("[{:.3}]", "abcdef") = "[abc]", "{:.3} on a string literal gives abc")
+Check(FORMAT$("[{:.2s}]", "abcdef") = "[ab]", "{:.2s} on a string literal gives ab")
+Check(FORMAT$("[{:.3}]", t + "gh") = "[abc]", "{:.3} on a string expression gives abc")
+Check(FORMAT$("[{:.3}]", SixLetters()) = "[abc]", "{:.3} on a string a FUNC answers gives abc")
+Check(FORMAT$("[{:.3}]", words[0]) = "[alp]", "{:.3} on a cell of an array of strings gives alp")
+Check(FORMAT$("[{:.3}]", cells[1]) = "[hel]", "{:.3} on a string cell of a mixed array gives hel")
+Check(FORMAT$("[{:.3}]", rec{"n"}) = "[abc]", "{:.3} on a string map field gives abc")
+Check(FORMAT$("[{:.3}]", doc{"n"}) = "[abc]", "{:.3} on a string field of JSON data gives abc")
+Check(FORMAT$("[{:.2}]", doc{"list"}[1]) = "[xy]", "{:.2} on a string cell of JSON data gives xy")
+Check(FORMAT$("[{:.3}]", v) = "[abc]", "{:.3} on a VARIANT that holds a string gives abc")
+Check(Cut("abcdef") = "[abc]", "{:.3} on a VARIANT parameter that holds a string gives abc")
+
+' the edges of the precision
+Check(FORMAT$("[{:.0}]", t) = "[]", "{:.0} gives the empty text")
+Check(FORMAT$("[{:.6}]", t) = "[abcdef]", "{:.6} on six characters keeps them all")
+Check(FORMAT$("[{:.9}]", t) = "[abcdef]", "{:.9} on six characters keeps them all")
+Check(FORMAT$("[{:.3}]", "") = "[]", "{:.3} on the empty text gives the empty text")
+Check(FORMAT$("[{:.3}]", "äöüß") = "[äöü]", "{:.3} counts a letter beyond ASCII as one character")
+Check(FORMAT$("[{:.1s}]", "€uro") = "[€]", "{:.1s} keeps a three-byte character whole")
+
+' width, fill and alignment apply to the cut text
+Check(FORMAT$("[{:>6.2}]", t) = "[    ab]", "{:>6.2} pads the cut text on the left")
+Check(FORMAT$("[{:<6.2}]", t) = "[ab    ]", "{:<6.2} pads the cut text on the right")
+Check(FORMAT$("[{:*^7.3}]", t) = "[**abc**]", "{:*^7.3} centres the cut text")
+Check(FORMAT$("[{:6.2s}]", t) = "[    ab]", "{:6.2s} pads the cut text to the width")
+Check(FORMAT$("[{1:.2}] [{0:.1s}]", "abc", "xyz") = "[xy] [a]", "numbered placeholders cut their own text")
+Check(FORMAT$("{:.2}-{:.1}", "abc", "xyz") = "ab-x", "two placeholders in a row cut their own text")
+
+' a text without a precision is unchanged
+Check(FORMAT$("[{}]", t) = "[abcdef]", "{} keeps the text")
+Check(FORMAT$("[{:s}]", t) = "[abcdef]", "{:s} keeps the text")
+Check(FORMAT$("[{:>8}]", t) = "[  abcdef]", "{:>8} keeps the text")
+
+' a number without a type keeps the precision as its count of decimals
+Check(FORMAT$("[{:.3}]", 123456.789) = "[123456.789]", "{:.3} on 123456.789 gives three decimals")
+Check(FORMAT$("[{:.3}]", 2.5) = "[2.500]", "{:.3} on 2.5 gives 2.500")
+Check(FORMAT$("[{:.1}]", 123456.789) = "[123456.8]", "{:.1} on 123456.789 gives 123456.8")
+Check(FORMAT$("[{:.2}]", 7) = "[7.00]", "{:.2} on a whole number gives 7.00")
+Check(FORMAT$("[{:.3}]", w) = "[2.500]", "{:.3} on a VARIANT that holds a number gives 2.500")
+Check(Cut(2.5) = "[2.500]", "{:.3} on a VARIANT parameter that holds a number gives 2.500")
+Check(FORMAT$("[{:.3}]", cells[0]) = "[1.500]", "{:.3} on a number cell of a mixed array gives 1.500")
+Check(FORMAT$("[{:.3}]", rec{"p"}) = "[2.500]", "{:.3} on a number map field gives 2.500")
+Check(FORMAT$("[{:.3}]", doc{"p"}) = "[2.500]", "{:.3} on a number field of JSON data gives 2.500")
+Check(FORMAT$("[{:.3}]", doc{"list"}[0]) = "[1.250]", "{:.3} on a number cell of JSON data gives 1.250")
+
+' a number spec reads a text as the number it spells
+Check(FORMAT$("[{:.2f}]", "3.14159") = "[3.14]", "{:.2f} on the text 3.14159 gives 3.14")
+Check(FORMAT$("[{:.1f}]", 2.25 * 2) = "[4.5]", "{:.1f} on a number gives one decimal")
+
+' a value that arrives through a channel or a task keeps its kind
+DIM pipe AS INTEGER = CHAN.OPEN(4)
+CHAN.SEND pipe, 123456.789
+CHAN.SEND pipe, TRUE
+CHAN.SEND pipe, "abcdef"
+DIM fromChan AS VARIANT = CHAN.RECV(pipe)
+Check(FORMAT$("[{:.3}]", fromChan) = "[123456.789]", "{:.3} on a number from a channel gives 123456.789")
+Check(FORMAT$("[{:.1}]", fromChan) = "[123456.8]", "{:.1} on a number from a channel gives 123456.8")
+DIM flag AS VARIANT = CHAN.RECV(pipe)
+Check(FORMAT$("[{}]", flag) = "[TRUE]", "{} on a BOOLEAN from a channel gives TRUE")
+Check(FORMAT$("[{:d}]", flag) = "[1]", "{:d} on a BOOLEAN from a channel gives 1")
+DIM word AS VARIANT = CHAN.RECV(pipe)
+Check(FORMAT$("[{:.3}]", word) = "[abc]", "{:.3} on a text from a channel gives abc")
+DIM job AS VARIANT = AWAIT Answer()
+Check(FORMAT$("[{:.2}]", job) = "[9876.54]", "{:.2} on a number from AWAIT gives 9876.54")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

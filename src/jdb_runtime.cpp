@@ -7128,9 +7128,20 @@ static char* jdb_format_tagged_impl(const char* fmt, const char* types,
                     jdb_format_one_arg(out, spec.c_str(), 0.0,
                                        (const char*)(intptr_t)r64, true);
                 } else if (tag == 'h') {
+                    // A VM value is formatted by the kind it holds: a number
+                    // as a number, a BOOLEAN as under tag 'b', anything else
+                    // (a date included) as its text.
                     jdb_fmt::Spec s;
-                    bool numeric = jdb_fmt::parse_spec(spec.c_str(), s) && jdb_fmt::wants_number(s);
-                    if (numeric && g_jdrt_handle) {
+                    bool parsed = jdb_fmt::parse_spec(spec.c_str(), s);
+                    bool numeric = parsed && jdb_fmt::wants_number(s);
+                    int32_t kind = g_jdrt_handle ? jdrt_val_kind(g_jdrt_handle, r64) : -1;
+                    bool plain_number = kind == 2 &&
+                        jdrt_val_num_tag(g_jdrt_handle, r64) != JD_TAG_DATE;
+                    if (kind == 1) {
+                        bool truth = jdrt_val_truth(g_jdrt_handle, r64) != 0;
+                        if (numeric) jdb_format_int_arg(out, spec.c_str(), truth ? 1 : 0);
+                        else jdb_format_one_arg(out, spec.c_str(), 0.0, truth ? "TRUE" : "FALSE", true);
+                    } else if (g_jdrt_handle && (numeric || (plain_number && parsed && s.prec >= 0))) {
                         jdb_format_one_arg(out, spec.c_str(),
                                            jdrt_val_to_f64(g_jdrt_handle, r64), nullptr, false);
                     } else if (g_jdrt_handle) {

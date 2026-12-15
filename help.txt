@@ -1207,7 +1207,7 @@ Description: Begins a loop that repeats a specific number of times.
 
 [FORMAT$]
 Syntax: FORMAT$(format_string$, arg1, ...)
-Description: Formats a string using C++20-style format specifiers: {}, {0}, {:spec} with spec = [[fill]align][sign][#][0][width][.precision][type]; type is d, f, e, E, g, G, x, X, s or % (the value times 100 with a % sign); sign + or a space marks positive numbers; # puts 0x before x and X; 0 pads a number with zeros after its sign, so FORMAT$("{:04X}", 375) is 0177. Any other spec is an error. A compiled program formats at most four values per call; more is a compile error.
+Description: Formats a string using C++20-style format specifiers: {}, {0}, {:spec} with spec = [[fill]align][sign][#][0][width][.precision][type]; type is d, f, e, E, g, G, x, X, s or % (the value times 100 with a % sign); sign + or a space marks positive numbers; # puts 0x before x and X; 0 pads a number with zeros after its sign, so FORMAT$("{:04X}", 375) is 0177. A precision on a text, without a type or under s, keeps its first N characters: FORMAT$("{:.3}", "abcdef") and FORMAT$("{:.3s}", "abcdef") are abc, and a letter beyond ASCII counts as one character. A precision on a number without a type is its count of decimals, as under f: FORMAT$("{:.3}", 2.5) is 2.500. Any other spec is an error. A compiled program formats at most four values per call; more is a compile error.
 
 [FORMAT_DATE$]
 Syntax: FORMAT_DATE$(date, format_string$ [, tz_hours])
