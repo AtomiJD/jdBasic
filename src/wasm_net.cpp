@@ -76,8 +76,9 @@ static std::string wasm_fetch(const std::string& url, const char* method,
         char* e = jdb_fetch_error();
         std::string msg = e ? e : "";
         std::free(e);
+        msg = msg.substr(0, msg.find('?'));
         throw std::runtime_error(std::string("HTTP ") + method + " failed: " +
-                                 url + " (" + msg + ")");
+                                 url.substr(0, url.find('?')) + " (" + msg + ")");
     }
     std::string out(p);
     std::free(p);

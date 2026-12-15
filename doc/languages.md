@@ -2929,7 +2929,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request. It is `0` after a request that got no response (connection refused, timeout, host not found).
 * **`HTTP.SETTIMEOUT(seconds)`**: Sets the connection / read / write timeout (seconds) for subsequent client calls. Default is 10s.
 * **`HTTP.FOLLOWREDIRECTS(flag)`**: Enables (default) or disables automatic follow-redirect on client calls.
-* **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.
+* **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. An error of a client call names host and path but not the query, so a key passed this way (or in the URL) does not reach ERRMSG$. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.
 * **`HTTP.CLEARPARAMS()`**: Removes all query parameters set via `HTTP.SETPARAM`.
 * **`HTTP.SETCOOKIE(name$, value$)`**: Stores a cookie sent as a `Cookie:` header on subsequent requests.
 * **`HTTP.CLEARCOOKIES()`**: Removes all client-side cookies.

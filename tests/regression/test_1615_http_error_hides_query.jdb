@@ -1,0 +1,49 @@
+' An HTTP error names host and path, never the query, which may carry keys.
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+DIM secret$ AS STRING = "k3y" + STR$(OS.PID()) + "zz"
+DIM msg$ AS STRING = ""
+
+HTTP.SETTIMEOUT(2)
+HTTP.SETPARAM("api_key", secret$)
+TRY
+    msg$ = HTTP.GET$("http://127.0.0.1:1/data")
+    msg$ = ""
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(LEN(msg$) > 0, "GET to a closed port raises")
+Check(INSTR(msg$, secret$) < 0, "GET error does not carry the HTTP.SETPARAM value")
+Check(INSTR(msg$, "127.0.0.1") >= 0, "GET error names the host")
+
+TRY
+    msg$ = HTTP.POST$("http://127.0.0.1:1/data", "x", "text/plain")
+    msg$ = ""
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, secret$) < 0, "POST error does not carry the HTTP.SETPARAM value")
+HTTP.CLEARPARAMS()
+
+TRY
+    msg$ = HTTP.GET$("http://127.0.0.1:1/data?token=" + secret$)
+    msg$ = ""
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(LEN(msg$) > 0, "GET with a query in the url raises")
+Check(INSTR(msg$, secret$) < 0, "GET error does not carry the query of the url")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
