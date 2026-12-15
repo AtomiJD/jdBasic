@@ -293,6 +293,8 @@ void Compiler::collect_globals_stmt(const Stmt& stmt) {
                 std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::toupper);
                 if (lbl != "DATE") text_typed_globals.insert(stmt.var_name);
             }
+            if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
+                map_typed_globals.insert(stmt.var_name);
             break;
         case StmtKind::LET:
         case StmtKind::ASSIGN:
@@ -1037,6 +1039,17 @@ void Compiler::compile_dim(const Stmt& stmt) {
                     break;
             }
         }
+        if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
+        else map_typed_vars.erase(stmt.var_name);
+        if (stmt.expr) {
+            uint8_t refuse = 0;
+            if (stmt.var_type == VarType::STRING && !date_typed) refuse = CAST_REFUSE_MARKER;
+            if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) refuse = CAST_REFUSE_NONE;
+            if (refuse) {
+                current_chunk().emit(OpCode::CAST, stmt.line);
+                current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | refuse), stmt.line);
+            }
+        }
         if (!date_typed && stmt.var_type != VarType::NONE && stmt.var_type != VarType::ARRAY &&
             stmt.var_type != VarType::ANY && stmt.var_type != VarType::OBJECT) {
             current_chunk().emit(OpCode::CAST, stmt.line);
@@ -1117,6 +1130,17 @@ void Compiler::compile_dim(const Stmt& stmt) {
                 break;
         }
     }
+    if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
+    else map_typed_vars.erase(stmt.var_name);
+    if (stmt.expr) {
+        uint8_t refuse = 0;
+        if (stmt.var_type == VarType::STRING && !date_typed) refuse = CAST_REFUSE_MARKER;
+        if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) refuse = CAST_REFUSE_NONE;
+        if (refuse) {
+            current_chunk().emit(OpCode::CAST, stmt.line);
+            current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | refuse), stmt.line);
+        }
+    }
     if (!date_typed && stmt.var_type != VarType::NONE && stmt.var_type != VarType::ARRAY &&
         stmt.var_type != VarType::ANY && stmt.var_type != VarType::OBJECT) {
         current_chunk().emit(OpCode::CAST, stmt.line);
@@ -1161,8 +1185,19 @@ void Compiler::emit_date_to_text(const std::string& name, int line) {
                             CAST_DATE_ONLY), line);
 }
 
+void Compiler::emit_kind_guard(const std::string& name, int line) {
+    bool in_func = scopes.size() > 1 && should_use_global(name);
+    uint8_t flags = 0;
+    if (text_typed_vars.count(name) || (in_func && text_typed_globals.count(name))) flags |= CAST_REFUSE_MARKER;
+    if (map_typed_vars.count(name) || (in_func && map_typed_globals.count(name))) flags |= CAST_REFUSE_NONE;
+    if (!flags) return;
+    current_chunk().emit(OpCode::CAST, line);
+    current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | flags), line);
+}
+
 void Compiler::compile_assign(const Stmt& stmt) {
     compile_expr(*stmt.expr);
+    emit_kind_guard(stmt.var_name, stmt.line);
     emit_date_to_text(stmt.var_name, stmt.line);
     emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
 }
@@ -1558,6 +1593,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
     // Push a new scope for the function body
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    OwnTextNames own_map_names(map_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     // Propagate source file for debugger (module file, or inherit from main chunk)
@@ -1616,6 +1652,7 @@ void Compiler::compile_function(const Stmt& stmt) {
 
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    OwnTextNames own_map_names(map_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;

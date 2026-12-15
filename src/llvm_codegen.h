@@ -602,7 +602,8 @@ private:
     // Drops text when made (an i1) is set.
     void drop_made_text(LLVMValueRef text, LLVMValueRef made);
     TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
-    TypedValue vm_handle_into_container(const TypedValue& rhs, bool is_map, const Expr* src = nullptr);
+    TypedValue vm_handle_into_container(const TypedValue& rhs, bool is_map, const Expr* src = nullptr,
+                                        bool variable = false);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
@@ -887,6 +888,11 @@ private:
     std::unordered_map<std::string, int> declared_container_globals;
     std::unordered_map<std::string, int> declared_container_locals;
     int declared_container_kind(const std::string& name);
+    // Variables declared AS STRING (not a date), found the same way: a channel
+    // marker stored into one is refused.
+    std::unordered_set<std::string> declared_text_globals;
+    std::unordered_set<std::string> declared_text_locals;
+    bool declared_as_text(const std::string& name);
     // An index expression that is a variable declared AS ARRAY or a cell
     // read, or arithmetic over one: it may hold an array of positions, so a
     // runtime-tagged value of it is dispatched on its tag instead of being

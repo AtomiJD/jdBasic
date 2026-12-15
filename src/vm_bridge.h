@@ -81,6 +81,9 @@ JDRT_API int64_t     jdrt_obj_delete (JdRT rt, int64_t h, const char* key);
 // concrete scalar (passing to a runtime function expecting f64/str).
 JDRT_API double      jdrt_val_to_f64 (JdRT rt, int64_t h);
 JDRT_API const char* jdrt_val_to_str (JdRT rt, int64_t h);
+// The same, for a variable declared AS STRING: a channel marker is refused
+// with an error in the runtime's error slot.
+JDRT_API const char* jdrt_val_to_declared_str(JdRT rt, int64_t h);
 // The stored Value's TYPEOF name, so a handle reports NONE / ARRAY / STRING
 // rather than the blanket OBJECT its static tag implies.
 JDRT_API const char* jdrt_val_type_str(JdRT rt, int64_t h);

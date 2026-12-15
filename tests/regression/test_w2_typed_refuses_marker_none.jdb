@@ -1,0 +1,119 @@
+' A variable declared AS STRING refuses the end-of-channel and timeout
+' markers of CHAN.RECV, one declared AS MAP refuses NONE, by DIM and by
+' assignment, with an error TRY catches. A $ name without AS keeps a marker,
+' AS MAP keeps a marker (a marker is a map), AS VARIANT keeps both.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM shut AS INTEGER = CHAN.OPEN(2)
+CHAN.CLOSE shut
+DIM quiet AS INTEGER = CHAN.OPEN(2)
+DIM said$ AS STRING = ""
+
+' AS STRING by DIM, timeout and end of channel
+TRY
+    DIM t1 AS STRING = CHAN.RECV(quiet, 5)
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(INSTR(said$, "timeout marker") >= 0 ANDALSO INSTR(said$, "AS VARIANT") >= 0, "DIM AS STRING refuses the timeout marker: " + said$)
+said$ = ""
+TRY
+    DIM t2 AS STRING = CHAN.RECV(shut)
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(INSTR(said$, "end-of-channel marker") >= 0, "DIM AS STRING refuses the end-of-channel marker: " + said$)
+
+' AS STRING by assignment, the old text stays
+DIM kept AS STRING = "before"
+said$ = ""
+TRY
+    kept = CHAN.RECV(shut)
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(INSTR(said$, "end-of-channel marker") >= 0, "an assignment to AS STRING refuses the marker")
+Check(kept = "before", "the refused assignment leaves the text as it was")
+
+' a text arrives as before
+DIM full AS INTEGER = CHAN.OPEN(2)
+CHAN.SEND full, "hello"
+DIM word AS STRING = CHAN.RECV(full)
+Check(word = "hello", "AS STRING takes a text from a channel")
+
+' a $ name without AS keeps the marker
+DIM tok$ = CHAN.RECV(shut)
+Check(CHAN.IS_EOF(tok$), "a $ name without AS keeps the end-of-channel marker")
+
+' AS MAP keeps a marker, AS VARIANT keeps both
+DIM got AS MAP = CHAN.RECV(quiet, 5)
+Check(CHAN.IS_TIMEOUT(got), "AS MAP keeps the timeout marker")
+DIM any AS VARIANT = CHAN.RECV(shut)
+Check(CHAN.IS_EOF(any), "AS VARIANT keeps the end-of-channel marker")
+DIM blank AS VARIANT = JSON.PARSE("null")
+Check(ISNONE(blank), "AS VARIANT keeps NONE")
+
+' AS MAP refuses NONE, by DIM and by assignment
+said$ = ""
+TRY
+    DIM doc AS MAP = JSON.PARSE("null")
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(INSTR(said$, "NONE cannot be kept") >= 0 ANDALSO INSTR(said$, "AS VARIANT") >= 0, "DIM AS MAP refuses NONE: " + said$)
+DIM held AS MAP = JSON.PARSE("{""a"": 1}")
+said$ = ""
+TRY
+    held = JSON.PARSE("null")
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(INSTR(said$, "NONE cannot be kept") >= 0, "an assignment to AS MAP refuses NONE")
+Check(held{"a"} = 1, "the refused assignment leaves the map as it was")
+
+' the same inside a FUNC, for a local and for a global
+FUNC LocalText(ch AS INTEGER) AS STRING
+    DIM inside AS STRING = "x"
+    TRY
+        inside = CHAN.RECV(ch)
+    CATCH
+        RETURN "refused"
+    ENDTRY
+    RETURN inside
+ENDFUNC
+Check(LocalText(shut) = "refused", "a local AS STRING in a FUNC refuses the marker")
+
+FUNC LocalMap() AS STRING
+    TRY
+        DIM inner AS MAP = JSON.PARSE("null")
+    CATCH
+        RETURN "refused"
+    ENDTRY
+    RETURN "kept"
+ENDFUNC
+Check(LocalMap() = "refused", "a local AS MAP in a FUNC refuses NONE")
+
+SUB FillGlobal()
+    TRY
+        kept = CHAN.RECV(shut)
+    CATCH
+        kept = "refused in a SUB"
+    ENDTRY
+ENDSUB
+FillGlobal()
+Check(kept = "refused in a SUB", "a global AS STRING assigned in a SUB refuses the marker")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

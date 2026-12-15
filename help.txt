@@ -494,7 +494,7 @@ Description: Pushes a value into the channel. Blocks while the buffer is full; a
 
 [CHAN.RECV]
 Syntax: CHAN.RECV(handle, [timeout_ms]) -> value
-Description: Pops a value from the channel. Blocks while empty; with timeout_ms it waits at most that long and then returns the timeout marker (test with CHAN.IS_TIMEOUT). A negative timeout_ms raises an error. Returns the EOF marker once the channel is closed AND drained. Use CHAN.IS_EOF to test the result.
+Description: Pops a value from the channel. Blocks while empty; with timeout_ms it waits at most that long and then returns the timeout marker (test with CHAN.IS_TIMEOUT). A negative timeout_ms raises an error. Returns the EOF marker once the channel is closed AND drained. Use CHAN.IS_EOF to test the result. A variable declared AS STRING refuses a marker with an error; keep the answer in a name without AS, AS VARIANT or AS MAP.
 
 [CHAN.CLOSE]
 Syntax: CHAN.CLOSE(handle)
@@ -2767,7 +2767,7 @@ Description: Returns the bytes that have arrived, at most max_bytes (default 655
 
 [NET.RECVFROM]
 Syntax: NET.RECVFROM(handle, [timeout_ms]) -> map
-Description: Returns the next UDP datagram as {"data", "host", "port"}, or NONE on timeout.
+Description: Returns the next UDP datagram as {"data", "host", "port"}, or NONE on timeout. Keep the answer in a variable without AS or one declared AS VARIANT: NONE stored into a variable declared AS MAP raises an error.
 
 [NET.RECVLINE$]
 Syntax: NET.RECVLINE$(handle, [timeout_ms]) -> string$

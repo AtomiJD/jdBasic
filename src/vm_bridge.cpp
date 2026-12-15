@@ -10,6 +10,7 @@
 #include "compiler.h"
 #include "async_task.h"
 #include "jdb_module_path.h"
+#include "channels.h"
 #include <cstring>
 #include <deque>
 #include <cstdlib>
@@ -1482,6 +1483,8 @@ JDRT_API void* jdrt_handle_to_map(JdRT handle, int64_t val_handle) {
 // bit 1 (a variable declared AS ARRAY or AS MAP) a kind other than NONE also
 // sets a Type mismatch. With bit 2 the value is the fresh answer of a builtin
 // (a positive key nothing else knows) and is released once it is converted.
+// With bit 3 the target is a variable, and NONE bound for a variable declared
+// AS MAP is refused.
 JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t mode) {
     bool want_map = (mode & 1) != 0;
     return bridge_guard(handle, [&]() -> void* {
@@ -1496,6 +1499,9 @@ JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t
             if ((mode & 2) && it != rt->value_store.end() && it->second.type != ValueType::NONE)
                 rt->last_error = std::string("Type mismatch: the variable is AS ") +
                                  (want_map ? "MAP" : "ARRAY") + ", the value is not one";
+            if (want_map && (mode & 8) && it != rt->value_store.end() &&
+                it->second.type == ValueType::NONE)
+                rt->last_error = "NONE cannot be kept in a variable declared AS MAP; declare it AS VARIANT";
             built = want_map ? (void*)new_jdbmap(1) : (void*)value_to_jdbarray(Value());
         }
         if ((mode & 4) && val_handle > 0 && it != rt->value_store.end()) {
@@ -1687,6 +1693,21 @@ JDRT_API const char* jdrt_val_to_str(JdRT handle, int64_t h) {
         if (it->second.type == ValueType::STRING)
             return native_str_from_string(it->second.as_string()->data);
         return native_str_from_string(it->second.to_string());
+    }, [] { return (const char*)_strdup(""); });
+}
+
+JDRT_API const char* jdrt_val_to_declared_str(JdRT handle, int64_t h) {
+    return bridge_guard(handle, [&]() -> const char* {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it != rt->value_store.end() &&
+            (chan_value_is_eof(it->second) || chan_value_is_timeout(it->second))) {
+            rt->last_error = std::string(chan_value_is_eof(it->second) ? "The end-of-channel marker"
+                                                                       : "The timeout marker") +
+                " cannot be kept in a variable declared AS STRING; declare it AS VARIANT, or use a name ending in $ without AS";
+            return nullptr;
+        }
+        return jdrt_val_to_str(handle, h);
     }, [] { return (const char*)_strdup(""); });
 }
 

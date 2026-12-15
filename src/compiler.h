@@ -104,6 +104,11 @@ private:
     std::unordered_set<std::string> text_typed_globals;
     // A date stored into a text variable (a $ name or one in text_typed_vars) becomes text.
     void emit_date_to_text(const std::string& name, int line);
+    // Names last declared AS MAP, and the globals among them.
+    std::unordered_set<std::string> map_typed_vars;
+    std::unordered_set<std::string> map_typed_globals;
+    // A store into a variable declared AS STRING refuses a channel marker, one into AS MAP refuses NONE.
+    void emit_kind_guard(const std::string& name, int line);
 
     // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
     // its value to __TYPETRACE, which writes the kind it holds

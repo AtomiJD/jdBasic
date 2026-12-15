@@ -77,8 +77,15 @@ Check(mixed[5][1][0] = 2 AND mixed[6]{"k"} = "v", "nested containers read throug
 Check(STR$(mixed[7]) = "9007199254740993", "a whole number past 2^53 keeps its digits")
 Check(JSON.STRINGIFY$(mixed) = "[1,2.5,true,null,""t"",[1,[2]],{""k"":""v""},9007199254740993]", "the array stringifies as parsed")
 
-DIM empty_doc AS MAP = JSON.PARSE("null")
-Check(MAP.SIZE(empty_doc) = 0 OR TYPEOF(empty_doc) = "NONE", "null into a MAP is empty")
+DIM empty_doc AS VARIANT = JSON.PARSE("null")
+Check(TYPEOF(empty_doc) = "NONE", "null into a VARIANT is NONE")
+DIM null_refused AS BOOLEAN = FALSE
+TRY
+    DIM null_doc AS MAP = JSON.PARSE("null")
+CATCH
+    null_refused = TRUE
+ENDTRY
+Check(null_refused, "null into a MAP is refused")
 
 DIM pass_no AS INTEGER
 FOR pass_no = 1 TO 2000

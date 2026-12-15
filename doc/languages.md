@@ -2964,7 +2964,7 @@ A port is a whole number from `0` to `65535`. With any other port `NET.CONNECT`,
 * **`NET.RECVLINE$(handle, [timeout_ms]) -> string$`**: Returns the next line without its `LF` or `CR LF`. Returns `""` on timeout; after the peer closes, the rest of an unfinished line.
 * **`NET.UDP([port], [bind$]) -> handle`**: Opens a UDP socket. `port` defaults to `0`, `bind$` to `"0.0.0.0"`. The socket may send to broadcast addresses such as `"255.255.255.255"`. Returns `0` when `port` is outside `0..65535`.
 * **`NET.SENDTO(handle, host$, port, data$) -> bytes`**: Sends one datagram. Returns `-1` on error, also when `port` is outside `0..65535`.
-* **`NET.RECVFROM(handle, [timeout_ms]) -> map`**: Returns the next datagram as `{"data", "host", "port"}`, or `NONE` on timeout. Test with `TYPEOF(msg) = "NONE"`.
+* **`NET.RECVFROM(handle, [timeout_ms]) -> map`**: Returns the next datagram as `{"data", "host", "port"}`, or `NONE` on timeout. Test with `TYPEOF(msg) = "NONE"`. Keep the answer in a variable without `AS` or one declared `AS VARIANT`: `NONE` stored into a variable declared `AS MAP` raises an error that `TRY` catches, as any `NONE` does there.
 * **`NET.CLOSE(handle) -> bool`**: Closes the socket. `FALSE` when the handle was not open.
 * **`NET.ALIVE(handle) -> bool`**: `TRUE` while the socket is open and, for TCP, the peer has not closed or unread data is left.
 * **`NET.PEER$(handle) -> string$`**: `"host:port"` of the other end of a TCP connection.
@@ -5571,6 +5571,8 @@ number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 | `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. A handle that was never opened raises `invalid channel handle`. |
 | `CHAN.CAP(ch)` | `handle → INTEGER` | Configured capacity (for diagnostics). A handle that was never opened raises `invalid channel handle`. |
 | `CHAN.DROPPED(ch)` | `handle → INTEGER` | Values a `"latest"` or `"ring"` channel dropped to make room. A handle that was never opened raises `invalid channel handle`. |
+
+A marker is kept by a name without `AS` (`tok$`, `v`), by one declared `AS VARIANT` and by one declared `AS MAP`, since a marker is a map. Stored into a variable declared `AS STRING`, by `DIM` or by assignment, it raises an error that `TRY` catches and the variable keeps what it held, on both backends.
 
 ```basic
 ASYNC FUNC produce(handle, n)

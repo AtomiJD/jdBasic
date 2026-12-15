@@ -143,6 +143,12 @@ enum class OpCode : uint8_t {
 constexpr uint8_t CAST_SCALAR_ONLY = 0x80;
 // Flag in the CAST operand: cast a date, pass any other value through.
 constexpr uint8_t CAST_DATE_ONLY = 0x40;
+// Flag in the CAST operand: NONE is refused, as for a variable declared AS MAP.
+constexpr uint8_t CAST_REFUSE_NONE = 0x20;
+// Flag in the CAST operand: a channel marker is refused, as for a variable declared AS STRING.
+constexpr uint8_t CAST_REFUSE_MARKER = 0x10;
+// Target of a CAST that only refuses: the value itself is left as it is.
+constexpr uint8_t CAST_KEEP = 0x00;
 
 struct Chunk {
     std::vector<uint8_t> code;

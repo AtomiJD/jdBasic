@@ -76,6 +76,7 @@ void install_seh_translator_for_this_thread() {}
 #include <atomic>
 #include <map>
 #include "async_task.h"
+#include "channels.h"
 #include "jdb_shape.h"
 #include "jdb_text.h"
 #include "jdb_stack.h"
@@ -2744,6 +2745,15 @@ void VM::run() {
         case OpCode::CAST: {
             uint8_t target = read_byte();
             Value v = pop();
+            if (target & (CAST_REFUSE_NONE | CAST_REFUSE_MARKER)) {
+                if ((target & CAST_REFUSE_NONE) && v.type == ValueType::NONE)
+                    throw std::runtime_error("NONE cannot be kept in a variable declared AS MAP; declare it AS VARIANT");
+                if ((target & CAST_REFUSE_MARKER) && (chan_value_is_eof(v) || chan_value_is_timeout(v)))
+                    throw std::runtime_error(std::string(chan_value_is_eof(v) ? "The end-of-channel marker" : "The timeout marker") +
+                        " cannot be kept in a variable declared AS STRING; declare it AS VARIANT, or use a name ending in $ without AS");
+                target &= static_cast<uint8_t>(~(CAST_REFUSE_NONE | CAST_REFUSE_MARKER));
+                if (target == CAST_KEEP) { push(v); break; }
+            }
             if (target & CAST_SCALAR_ONLY) {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
                 if (!is_numeric(v.type)) { push(v); break; }
