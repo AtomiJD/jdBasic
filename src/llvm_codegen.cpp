@@ -8157,6 +8157,16 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 held_code = scratch_alloca(i64_type, "held_code");
                 held_line = scratch_alloca(i64_type, "held_line");
                 held_msg  = scratch_alloca(LLVMArrayType(LLVMInt8TypeInContext(ctx), 512), "held_msg");
+                // Cleared in the entry block too, so a path that reaches the
+                // check after FINALLY without passing here reads 0.
+                {
+                    LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+                    LLVMValueRef after_alloca = LLVMGetNextInstruction(held_flag);
+                    if (after_alloca) LLVMPositionBuilderBefore(builder, after_alloca);
+                    else LLVMPositionBuilderAtEnd(builder, LLVMGetEntryBasicBlock(current_fn));
+                    LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), held_flag);
+                    LLVMPositionBuilderAtEnd(builder, cur);
+                }
                 LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), held_flag);
             }
 
@@ -8211,6 +8221,7 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBasicBlockRef done_bb = LLVMAppendBasicBlock(current_fn, "finally_done");
                 LLVMBuildCondBr(builder, is_held, pass_bb, done_bb);
                 LLVMPositionBuilderAtEnd(builder, pass_bb);
+                LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), held_flag);
                 auto& ep = runtime_funcs["__err_pass_on"];
                 LLVMValueRef pa[] = {
                     held_msg,

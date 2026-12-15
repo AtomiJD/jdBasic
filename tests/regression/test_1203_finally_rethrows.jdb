@@ -290,5 +290,16 @@ IF OS.FEATURE("INTERPRETER") THEN
     Check(INSTR(JDB.CHECK$(enter_src$), "a label inside the FINALLY") >= 0, "a label inside FINALLY without CATCH is refused")
 ENDIF
 
+' a GOTO into the body of such a TRY that ends without an error raises nothing
+DIM entered AS INTEGER = 0
+GOTO into_body
+TRY
+into_body:
+    entered = entered + 1
+FINALLY
+    entered = entered + 10
+ENDTRY
+Check(entered = 11, "a GOTO into the TRY body ends without a false error")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
