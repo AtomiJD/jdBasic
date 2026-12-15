@@ -170,17 +170,31 @@ WEND
 DIM done AS VARIANT = AWAIT task
 Check(seen = "123", "a task that sends one map three times delivers 1, 2, 3")
 
-' a map that holds itself, and one map in two cells
-IF OS.FEATURE("INTERPRETER") THEN
-    DIM ring2 AS MAP = {"v": 1}
-    ring2{"self"} = ring2
+' a map that holds itself is refused with an error TRY catches, also one
+' that reaches itself through another map; nothing arrives
+DIM ring2 AS MAP = {"v": 1}
+ring2{"self"} = ring2
+DIM refused$ AS STRING = ""
+TRY
     CHAN.SEND ch, ring2
-    ring2{"v"} = 2
-    DIM gotRing AS MAP = CHAN.RECV(ch)
-    Check(gotRing{"v"} = 1, "a map that holds itself arrives as sent")
-    Check(gotRing{"self"}{"self"}{"v"} = 1, "the copy of a map that holds itself holds itself")
-    gotRing{"v"} = 3
-    Check(gotRing{"self"}{"v"} = 3, "a write to the copy is seen through its own link")
+CATCH
+    refused$ = ERRMSG$
+ENDTRY
+Check(INSTR(refused$, "itself") >= 0, "a map that holds itself is refused: " + refused$)
+DIM outer AS MAP = {"v": 1}
+DIM inner AS MAP = {"up": outer}
+outer{"down"} = inner
+refused$ = ""
+TRY
+    CHAN.SEND ch, outer
+CATCH
+    refused$ = ERRMSG$
+ENDTRY
+Check(INSTR(refused$, "itself") >= 0, "a map that reaches itself through another is refused: " + refused$)
+Check(CHAN.LEN(ch) = 0, "a refused send puts nothing into the channel")
+
+' one map in two cells
+IF OS.FEATURE("INTERPRETER") THEN
     DIM part AS MAP = {"v": 1}
     DIM pair AS ARRAY = [part, part]
     CHAN.SEND ch, pair
