@@ -11,6 +11,10 @@
 #include <shellapi.h>
 #pragma comment(lib, "shell32.lib")
 #endif
+#if defined(_WIN32)
+#include <winioctl.h>
+#include <cwchar>
+#endif
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #include <utime.h>
@@ -27,6 +31,58 @@
 // A directory opens and reads as nothing where open(2) accepts one, so a
 // reader has to ask instead of answering an empty file.
 static bool path_is_directory(const std::string& p) { return jdb_path::is_dir(p); }
+
+#if defined(_WIN32)
+// The target a symbolic link or junction names, read from the link itself
+// without following it; empty for any other entry.
+static std::wstring link_target(const std::string& path) {
+    HANDLE h = CreateFileA(path.c_str(), 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return L"";
+    alignas(8) static thread_local unsigned char buf[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf, sizeof(buf), &got, nullptr);
+    CloseHandle(h);
+    // Header: tag (4), data length (2), reserved (2); then the substitute
+    // name's offset and length (2 each), the print name's (2 each), and for
+    // a symbolic link 4 bytes of flags before the names.
+    if (!ok || got < 12) return L"";
+    DWORD tag;
+    std::memcpy(&tag, buf, sizeof(tag));
+    size_t names;
+    if (tag == IO_REPARSE_TAG_SYMLINK) names = 20;
+    else if (tag == IO_REPARSE_TAG_MOUNT_POINT) names = 16;
+    else return L"";
+    unsigned short off, len;
+    std::memcpy(&off, buf + 8, sizeof(off));
+    std::memcpy(&len, buf + 10, sizeof(len));
+    if (names > got || (size_t)off + len > got - names) return L"";
+    std::wstring target(len / sizeof(wchar_t), L'\0');
+    std::memcpy(&target[0], buf + names + off, target.size() * sizeof(wchar_t));
+    return target;
+}
+
+// A link whose target lies on another machine: a share (\\host\share,
+// \??\UNC\host\share) or a drive letter mapped to one. Following it would
+// contact that host, with the user's credentials, from a plain listing.
+static bool link_leaves_machine(const std::string& path) {
+    std::wstring t = link_target(path);
+    if (t.empty()) return false;
+    auto begins = [&](const wchar_t* p, size_t at) {
+        size_t n = wcslen(p);
+        return t.size() >= at + n && _wcsnicmp(t.c_str() + at, p, n) == 0;
+    };
+    size_t at = 0;
+    if (begins(L"\\??\\", 0) || begins(L"\\\\?\\", 0)) at = 4;
+    if (begins(L"UNC\\", at) || begins(L"\\\\", at) || begins(L"\\Device\\Mup\\", at)) return true;
+    if (t.size() >= at + 2 && t[at + 1] == L':') {
+        wchar_t drive_root[4] = { t[at], L':', L'\\', L'\0' };
+        return GetDriveTypeW(drive_root) == DRIVE_REMOTE;
+    }
+    return false;
+}
+#endif
 
 // The current directory, however long: the buffer is sized by asking first.
 static std::string current_dir() {
@@ -487,10 +543,12 @@ void VM::register_file_builtins() {
                     // The listing answers for a link itself. Opening the name
                     // follows the link, so the row takes size, date and
                     // attributes from the target; a link whose target is gone
-                    // keeps its own and is a LINK, also when it was made for
-                    // a directory.
-                    bool dangling = false;
-                    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+                    // or lies on another machine keeps its own and is a LINK,
+                    // also when it was made for a directory.
+                    bool own_data = false;
+                    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) && link_leaves_machine(dir_prefix + name)) {
+                        own_data = true;
+                    } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
                         HANDLE target = CreateFileA((dir_prefix + name).c_str(), 0,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
@@ -504,11 +562,11 @@ void VM::register_file_builtins() {
                             CloseHandle(target);
                         } else {
                             DWORD why = GetLastError();
-                            dangling = why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
+                            own_data = why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
                         }
                     }
                     row.as_array()->elements.push_back(Value::make_i64(size));
-                    std::string type = dangling ? "LINK" :
+                    std::string type = own_data ? "LINK" :
                                        (attrs & FILE_ATTRIBUTE_DIRECTORY) ? "DIR" :
                                        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? "LINK" : "FILE";
                     row.as_array()->elements.push_back(Value::make_string(type));

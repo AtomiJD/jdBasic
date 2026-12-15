@@ -164,6 +164,22 @@ IF Listed("flink") ANDALSO Listed("dlink") ANDALSO Listed("broken") ANDALSO List
     IF on_windows THEN
         Check(KindOf("jd") = "DIR", "a junction to a directory is DIR: " + KindOf("jd"))
         Check(KindOf("jgone") = "LINK", "a junction to a removed directory is LINK: " + KindOf("jgone"))
+
+        ' a link to a share on another machine is not followed: the listing
+        ' does not contact the host (192.0.2.1 answers nobody) and the row
+        ' carries what the link itself has
+        MakeLink("uncfile", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share" + CHR$(92) + "x.txt", "file")
+        MakeLink("uncdir", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share", "dir")
+        DIM began AS DOUBLE = TICK()
+        DIM uncfile_row AS ARRAY = RowOf("uncfile")
+        DIM uncdir_row AS ARRAY = RowOf("uncdir")
+        DIM took AS DOUBLE = TICK() - began
+        Check(took < 3000, "listing links to a share on another machine does not wait for the host: " + STR$(took) + " ms")
+        Check(LEN(uncfile_row) = 5 ANDALSO uncfile_row[2] = "LINK", "a link to a file on a share is LINK")
+        Check(LEN(uncdir_row) = 5 ANDALSO uncdir_row[2] = "LINK", "a link to a directory on a share is LINK")
+        Check(LEN(uncfile_row) = 5 ANDALSO LEN(uncfile_row[3]) = 19, "the link to a share carries its own date")
+        RemoveEntry("uncfile", FALSE)
+        RemoveEntry("uncdir", TRUE)
     ENDIF
 
     ' the short listing names links like any entry
