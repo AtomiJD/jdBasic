@@ -1,0 +1,47 @@
+' A handler that raises answers status 500 with a fixed body; the error
+' text stays on the server's stderr.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Boom(req AS MAP) AS STRING
+    THROW "cannot open C:/srv/private/conf.ini key=S3CR3T"
+    RETURN "never"
+ENDFUNC
+
+FUNC Fine(req AS MAP) AS STRING
+    RETURN "fine"
+ENDFUNC
+
+HTTP.SERVER.ON_GET("/boom", Boom@)
+HTTP.SERVER.ON_POST("/boom", Boom@)
+HTTP.SERVER.ON_GET("/fine", Fine@)
+DIM up AS BOOLEAN = HTTP.SERVER.START(18979)
+Check(up, "server starts")
+DIM base AS STRING = "http://127.0.0.1:18979"
+
+DIM resp AS MAP = HTTP.REQUEST("GET", base + "/boom")
+Check(resp{"status"} = 500, "GET to a raising handler answers 500")
+Check(resp{"body"} = "Internal Server Error", "GET body is the fixed text [" + resp{"body"} + "]")
+Check(INSTR(resp{"body"}, "S3CR3T") < 0, "GET body does not carry the error text")
+
+resp = HTTP.REQUEST("POST", base + "/boom", "x", "text/plain")
+Check(resp{"status"} = 500, "POST to a raising handler answers 500")
+Check(INSTR(resp{"body"}, "S3CR3T") < 0 ANDALSO INSTR(resp{"body"}, "C:/srv") < 0, "POST body does not carry the error text")
+
+resp = HTTP.REQUEST("GET", base + "/fine")
+Check(resp{"status"} = 200 ANDALSO resp{"body"} = "fine", "a handler that answers still answers")
+
+HTTP.SERVER.STOP
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

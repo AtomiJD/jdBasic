@@ -826,7 +826,7 @@ void register_http_builtins(VM& vm) {
                     std::cerr << "[" << req.method << " " << req.path
                               << "] ERROR: " << e.what() << std::endl;
                     res.status = 500;
-                    res.set_content(std::string("Error: ") + e.what(), "text/plain");
+                    res.set_content("Internal Server Error", "text/plain");
                 }
             });
         }
@@ -853,7 +853,7 @@ void register_http_builtins(VM& vm) {
                     std::cerr << "[" << req.method << " " << req.path
                               << "] ERROR: " << e.what() << std::endl;
                     res.status = 500;
-                    res.set_content(std::string("Error: ") + e.what(), "text/plain");
+                    res.set_content("Internal Server Error", "text/plain");
                 }
             });
         }
