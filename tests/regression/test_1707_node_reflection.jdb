@@ -1,0 +1,378 @@
+' The lan handshake of the Node Bus against reflection. This program is the
+' victim (a lan node) and, over raw sockets on 127.0.0.2, the attacker: a
+' forged beacon with the victim's key fingerprint makes the victim dial the
+' attacker, whose HELLO carries the victim's own nonce into a second link to
+' a lan port of this program; the WELCOME that comes back is sent to the
+' victim as the answer of the forged node. The proof binds the direction and
+' both node ids, so every such WELCOME is refused, nothing held is released
+' and nothing injected arrives. A raw client with the key links, one with
+' another key or a replayed proof does not, and (interpreted) a second
+' program on a host name of its own links and answers.
+'
+' The attacker's UDP socket binds 127.0.0.2:47474, the beacon port, so the
+' victim's answer to a fresh beacon reaches it by unicast.
+
+OPTION "EXPLICIT"
+
+DIM argv AS ARRAY = OS.ARGS()
+DIM interp AS INTEGER = OS.FEATURE("INTERPRETER")
+
+FUNC ARG_AT$(i AS INTEGER) AS STRING
+    IF i < LEN(argv) THEN RETURN argv[i]
+    RETURN ""
+ENDFUNC
+
+FUNC H_ECHO(c AS VARIANT) AS VARIANT
+    RETURN c{"ARG"}
+ENDFUNC
+
+' ── the second program of the honest pair ────────────────────
+IF ARG_AT$(1) = "--child" THEN
+    DIM child_node AS DOUBLE = NODE.JOIN(ARG_AT$(2), "lan", ARG_AT$(3))
+    NODE.SERVE "ECHO", H_ECHO@
+    DIM child_inbox AS DOUBLE = NODE.INBOX()
+    DIM child_end AS DOUBLE = TICK() + 60000
+    DO WHILE TICK() < child_end
+        DIM ran AS DOUBLE = NODE.POLL(20)
+        DIM cm AS VARIANT = CHAN.TRY_RECV(child_inbox)
+        IF NOT CHAN.IS_TIMEOUT(cm) THEN
+            IF TYPEOF(cm) = "STRING" THEN
+                IF cm = "QUIT" THEN
+                    NODE.LEAVE
+                    END 0
+                ENDIF
+            ELSEIF TYPEOF(cm) = "OBJECT" THEN
+                DIM echo_sent AS BOOLEAN = NODE.SEND(cm{"REPLY_TO"}, cm{"BODY"})
+            ENDIF
+        ENDIF
+    LOOP
+    END 3
+ENDIF
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL " + label$
+    ENDIF
+ENDSUB
+
+CONST K_HELLO = 1
+CONST K_WELCOME = 2
+CONST K_AUTH = 4
+CONST K_MSG = 10
+CONST BEACON_PORT = 47474
+
+DIM tag$ AS STRING = "r" + STR$(OS.PID())
+DIM key$ AS STRING = "reflect-" + tag$
+DIM fp$ AS STRING = LEFT$(CODEC.SHA256$(key$), 16)
+DIM evil$ AS STRING = "evil-" + tag$
+DIM v_name$ AS STRING = "rv_" + tag$
+DIM v2_name$ AS STRING = "rw_" + tag$
+DIM rx AS MAP = {}
+
+' ── frames and values as the Node Bus puts them on the wire ──
+
+FUNC LE$(v AS INTEGER, nb AS INTEGER) AS STRING
+    DIM out$ AS STRING = ""
+    DIM rest AS INTEGER = v
+    DIM i AS INTEGER
+    FOR i = 1 TO nb
+        out$ = out$ + CHR$(rest MOD 256)
+        rest = INT(rest / 256)
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC U32(s$ AS STRING, at AS INTEGER) AS INTEGER
+    RETURN BYTEAT(s$, at) + BYTEAT(s$, at + 1) * 256 + BYTEAT(s$, at + 2) * 65536 + BYTEAT(s$, at + 3) * 16777216
+ENDFUNC
+
+FUNC BODY$(v AS VARIANT) AS STRING
+    RETURN MID$(NODE.PACK$(v), 4)
+ENDFUNC
+
+FUNC VALUE_OF(body$ AS STRING) AS VARIANT
+    RETURN NODE.UNPACK("JDV" + CHR$(1) + body$)
+ENDFUNC
+
+SUB SEND_FRAME(h AS INTEGER, fkind AS INTEGER, v AS VARIANT)
+    DIM body$ AS STRING = BODY$(v)
+    DIM f$ AS STRING = "JB" + CHR$(1) + CHR$(fkind) + LE$(0, 4) + LE$(0, 4) + LE$(LEN(body$), 4) + LE$(0, 8) + body$
+    DIM sent AS INTEGER = NET.SEND(h, f$)
+ENDSUB
+
+' The next frame on h as {"kind", "body"}; kind 0 when none came within ms
+' or the peer closed.
+FUNC READ_FRAME(h AS INTEGER, ms AS INTEGER) AS MAP
+    DIM key_h$ AS STRING = STR$(h)
+    DIM buf$ AS STRING = rx{key_h$} ?? ""
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO
+        IF LEN(buf$) >= 24 THEN
+            DIM blen AS INTEGER = U32(buf$, 12)
+            DIM extra AS INTEGER = 0
+            IF BYTEAT(buf$, 4) MOD 2 = 1 THEN extra = 8
+            IF LEN(buf$) >= 24 + extra + blen THEN
+                DIM fkind AS INTEGER = BYTEAT(buf$, 3)
+                DIM body$ AS STRING = MID$(buf$, 24 + extra, blen)
+                rx{key_h$} = MID$(buf$, 24 + extra + blen)
+                RETURN {"kind": fkind, "body": VALUE_OF(body$)}
+            ENDIF
+        ENDIF
+        DIM remain AS INTEGER = deadline - TICK()
+        IF remain <= 0 THEN EXITDO
+        DIM got$ AS STRING = NET.RECV$(h, 65536, remain)
+        IF got$ = "" ANDALSO NOT NET.ALIVE(h) THEN EXITDO
+        buf$ = buf$ + got$
+    LOOP
+    rx{key_h$} = buf$
+    RETURN {"kind": 0, "body": {}}
+ENDFUNC
+
+FUNC BODY_FIELD$(fr AS MAP, name$ AS STRING) AS STRING
+    IF TYPEOF(fr{"body"}) <> "OBJECT" THEN RETURN ""
+    DIM b AS MAP = fr{"body"}
+    RETURN STR$(b{name$} ?? "")
+ENDFUNC
+
+FUNC PROOF$(k$ AS STRING, dir$ AS STRING, init_id$ AS STRING, resp_id$ AS STRING, init_n$ AS STRING, resp_n$ AS STRING) AS STRING
+    DIM parts AS ARRAY = [dir$, init_id$, resp_id$, init_n$, resp_n$]
+    DIM msg$ AS STRING = "JNB2"
+    DIM i AS INTEGER
+    FOR i = 0 TO 4
+        msg$ = msg$ + "|" + STR$(LEN(parts[i])) + ":" + parts[i]
+    NEXT i
+    RETURN CODEC.HMAC$(k$, msg$)
+ENDFUNC
+
+FUNC NONCE$() AS STRING
+    RETURN LEFT$(CODEC.SHA256$(CODEC.RANDOMBYTES$(16)), 32)
+ENDFUNC
+
+' TRUE when text$ arrives on ch within ms.
+FUNC ARRIVES(ch AS DOUBLE, text$ AS STRING, ms AS INTEGER) AS BOOLEAN
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO WHILE TICK() < deadline
+        DIM m AS VARIANT = CHAN.RECV(ch, deadline - TICK())
+        IF CHAN.IS_TIMEOUT(m) ORELSE CHAN.IS_EOF(m) THEN RETURN FALSE
+        IF TYPEOF(m) = "STRING" THEN
+            IF m = text$ THEN RETURN TRUE
+        ENDIF
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+' ── the victim and the attacker's sockets ────────────────────
+
+DIM victim AS DOUBLE = NODE.JOIN(v_name$, "lan", key$)
+DIM node2 AS DOUBLE = NODE.OPEN(v2_name$, "lan", key$)
+DIM v_inbox AS DOUBLE = NODE.INBOX()
+DIM v2_inbox AS DOUBLE = NODE.INBOX(node2)
+DIM udp AS INTEGER = NET.UDP(BEACON_PORT, "127.0.0.2")
+DIM lis AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+Check("the attacker binds 127.0.0.2:" + STR$(BEACON_PORT), udp <> 0)
+Check("the attacker listens on 127.0.0.2", lis <> 0)
+DIM a_port AS INTEGER = 0
+IF lis <> 0 THEN a_port = NET.PORT(lis)
+
+SUB FORGE_BEACON(fid$ AS STRING, fname$ AS STRING)
+    DIM b AS MAP = {"ID": fid$, "NAME": fname$, "HOST": evil$, "PORT": a_port, "PID": 1, "FP": fp$, "STARTED": 0, "TOPICS": [], "LEAVE": FALSE}
+    DIM sent AS INTEGER = NET.SENDTO(udp, "127.0.0.1", BEACON_PORT, "JNB1" + BODY$(b))
+ENDSUB
+
+' The lan ports of the victim and the second node, from their answers to
+' the first forged beacon.
+DIM ports AS MAP = {}
+DIM ids AS MAP = {}
+IF udp <> 0 THEN
+    DIM learn_end AS DOUBLE = TICK() + 5000
+    DIM next_beacon AS DOUBLE = 0
+    DO WHILE TICK() < learn_end ANDALSO LEN(ports) < 2
+        IF TICK() >= next_beacon THEN
+            FORGE_BEACON("f0" + tag$, "rf0_" + tag$)
+            next_beacon = TICK() + 500
+        ENDIF
+        DIM dg AS VARIANT = NET.RECVFROM(udp, 200)
+        IF TYPEOF(dg) = "OBJECT" THEN
+            DIM data$ AS STRING = dg{"data"}
+            IF LEFT$(data$, 4) = "JNB1" THEN
+                DIM bm AS VARIANT = VALUE_OF(MID$(data$, 4))
+                IF TYPEOF(bm) = "OBJECT" THEN
+                    DIM bname$ AS STRING = LCASE$(STR$(bm{"NAME"} ?? ""))
+                    IF bname$ = v_name$ ORELSE bname$ = v2_name$ THEN
+                        ports{bname$} = bm{"PORT"}
+                        ids{bname$} = STR$(bm{"ID"})
+                    ENDIF
+                ENDIF
+            ENDIF
+        ENDIF
+    LOOP
+ENDIF
+DIM v_port AS INTEGER = ports{v_name$} ?? 0
+DIM v2_port AS INTEGER = ports{v2_name$} ?? 0
+Check("the victim answers the forged beacon with its lan port", v_port <> 0)
+Check("so does the second node of the victim's program", v2_port <> 0)
+
+' One reflection: the victim dials the forged node fname$, the attacker
+' sends the victim's nonce in a HELLO (claiming the victim's id when
+' claim_victim is set) to the lan port
+' resp_port and passes the WELCOME it gets back to the victim.
+FUNC REFLECT(r AS INTEGER, resp_port AS INTEGER, claim_victim AS BOOLEAN, resp_inbox AS DOUBLE) AS MAP
+    DIM res AS MAP = {"dialed": FALSE, "hello": FALSE, "welcome": FALSE, "reflected": FALSE, "auth": FALSE, "held": FALSE, "injected": FALSE}
+    DIM fid$ AS STRING = "f" + STR$(r) + tag$
+    DIM fname$ AS STRING = "rf" + STR$(r) + "_" + tag$
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        FORGE_BEACON(fid$, fname$)
+        SLEEP 100
+    NEXT i
+    DIM held$ AS STRING = "held-" + STR$(r) + tag$
+    DIM queued AS BOOLEAN = NODE.SEND(fname$ + "@" + evil$, held$)
+    DIM l1 AS INTEGER = NET.ACCEPT(lis, 3000)
+    IF l1 = 0 THEN RETURN res
+    res{"dialed"} = TRUE
+    DIM hello AS MAP = READ_FRAME(l1, 3000)
+    IF hello{"kind"} <> K_HELLO THEN RETURN res
+    res{"hello"} = TRUE
+    DIM hb AS MAP = hello{"body"}
+    DIM claim$ AS STRING = fid$
+    IF claim_victim THEN claim$ = BODY_FIELD$(hello, "ID")
+    DIM l2 AS INTEGER = NET.CONNECT("127.0.0.1", resp_port, 3000)
+    IF l2 = 0 THEN RETURN res
+    SEND_FRAME(l2, K_HELLO, {"ID": claim$, "NAME": fname$, "PID": 1, "HOST": evil$, "VERSION": hb{"VERSION"}, "NONCE": hb{"NONCE"}})
+    DIM welcome AS MAP = READ_FRAME(l2, 3000)
+    IF welcome{"kind"} = K_WELCOME THEN
+        res{"welcome"} = TRUE
+        DIM wb AS MAP = welcome{"body"}
+        SEND_FRAME(l1, K_WELCOME, {"ID": fid$, "NAME": fname$, "PID": 1, "HOST": evil$, "VERSION": wb{"VERSION"}, "NONCE": wb{"NONCE"}, "PROOF": wb{"PROOF"}})
+        res{"reflected"} = TRUE
+        DIM t_end AS DOUBLE = TICK() + 1500
+        DO WHILE TICK() < t_end
+            DIM fr AS MAP = READ_FRAME(l1, t_end - TICK())
+            IF fr{"kind"} = 0 THEN EXITDO
+            IF fr{"kind"} = K_AUTH THEN
+                res{"auth"} = TRUE
+                SEND_FRAME(l2, K_AUTH, fr{"body"})
+            ENDIF
+            IF fr{"kind"} = K_MSG ANDALSO TYPEOF(fr{"body"}) = "STRING" THEN
+                IF fr{"body"} = held$ THEN res{"held"} = TRUE
+            ENDIF
+        LOOP
+    ENDIF
+    DIM inj$ AS STRING = "injected-" + STR$(r) + tag$
+    SEND_FRAME(l1, K_MSG, inj$)
+    SEND_FRAME(l2, K_MSG, inj$)
+    res{"injected"} = ARRIVES(v_inbox, inj$, 1000) ORELSE ARRIVES(resp_inbox, inj$, 500)
+    DIM c1 AS BOOLEAN = NET.CLOSE(l1)
+    DIM c2 AS BOOLEAN = NET.CLOSE(l2)
+    RETURN res
+ENDFUNC
+
+IF v_port <> 0 THEN
+    ' the reflection of the ticket: the victim's WELCOME to its own nonce
+    DIM ra AS MAP = REFLECT(1, v_port, FALSE, v_inbox)
+    Check("A: the victim dials the forged node", ra{"dialed"})
+    Check("A: and sends HELLO with its nonce", ra{"hello"})
+    Check("A: its lan port answers the reflected nonce with WELCOME", ra{"welcome"})
+    Check("A: the WELCOME goes back to the victim", ra{"reflected"})
+    Check("A: the victim does not accept its own WELCOME", NOT ra{"auth"})
+    Check("A: the held message stays with the victim", NOT ra{"held"})
+    Check("A: nothing injected arrives", NOT ra{"injected"})
+
+    ' the same with the victim's own id claimed in the HELLO
+    DIM rb AS MAP = REFLECT(2, v_port, TRUE, v_inbox)
+    Check("B: the victim dials the forged node", rb{"dialed"} ANDALSO rb{"hello"})
+    Check("B: a HELLO with the victim's own id gets no WELCOME", NOT rb{"welcome"})
+    Check("B: no AUTH, nothing held, nothing injected", NOT rb{"auth"} ANDALSO NOT rb{"held"} ANDALSO NOT rb{"injected"})
+ENDIF
+
+IF v2_port <> 0 THEN
+    ' the WELCOME of another node with the same key, to the victim's nonce
+    DIM rc AS MAP = REFLECT(3, v2_port, FALSE, v2_inbox)
+    Check("C: the victim dials the forged node", rc{"dialed"} ANDALSO rc{"hello"})
+    Check("C: the second node answers the victim's nonce with WELCOME", rc{"welcome"} ANDALSO rc{"reflected"})
+    Check("C: the victim refuses a WELCOME made for another node", NOT rc{"auth"})
+    Check("C: the held message stays with the victim", NOT rc{"held"})
+    Check("C: nothing injected arrives", NOT rc{"injected"})
+ENDIF
+
+' ── raw clients of the victim's lan port ─────────────────────
+
+' A HELLO from raw id rid$, the AUTH proof under k$ (or proof$ when given),
+' then a message; the map says whether WELCOME came, whether its proof binds
+' rid$ and the victim's id, the proof sent and whether the message arrived.
+FUNC RAW_CLIENT(rid$ AS STRING, k$ AS STRING, proof$ AS STRING, msg$ AS STRING) AS MAP
+    DIM res AS MAP = {"welcome": FALSE, "bound": FALSE, "proof": "", "arrived": FALSE}
+    DIM vport AS INTEGER = v_port
+    DIM h AS INTEGER = NET.CONNECT("127.0.0.1", vport, 3000)
+    IF h = 0 THEN RETURN res
+    DIM n$ AS STRING = NONCE$()
+    SEND_FRAME(h, K_HELLO, {"ID": rid$, "NAME": "raw_" + tag$, "PID": 1, "HOST": evil$, "VERSION": 2, "NONCE": n$})
+    DIM w AS MAP = READ_FRAME(h, 3000)
+    IF w{"kind"} = K_WELCOME THEN
+        res{"welcome"} = TRUE
+        DIM nw$ AS STRING = BODY_FIELD$(w, "NONCE")
+        DIM vid$ AS STRING = ids{v_name$} ?? ""
+        res{"bound"} = BODY_FIELD$(w, "PROOF") = PROOF$(key$, "s2c", rid$, vid$, n$, nw$)
+        DIM p$ AS STRING = proof$
+        IF p$ = "" THEN p$ = PROOF$(k$, "c2s", rid$, vid$, n$, nw$)
+        res{"proof"} = p$
+        SEND_FRAME(h, K_AUTH, {"PROOF": p$})
+        SEND_FRAME(h, K_MSG, msg$)
+        res{"arrived"} = ARRIVES(v_inbox, msg$, 1500)
+    ENDIF
+    DIM closed AS BOOLEAN = NET.CLOSE(h)
+    RETURN res
+ENDFUNC
+
+IF v_port <> 0 THEN
+    DIM good AS MAP = RAW_CLIENT("raw1" + tag$, key$, "", "raw-ok-" + tag$)
+    Check("a raw client with the key gets WELCOME", good{"welcome"})
+    Check("whose proof binds the client's id and the victim's", good{"bound"})
+    Check("and its message arrives", good{"arrived"})
+    DIM bad AS MAP = RAW_CLIENT("raw2" + tag$, "another key", "", "raw-bad-" + tag$)
+    Check("a raw client with another key gets WELCOME", bad{"welcome"})
+    Check("but its message does not arrive", NOT bad{"arrived"})
+    DIM replay AS MAP = RAW_CLIENT("raw1" + tag$, key$, good{"proof"}, "raw-replay-" + tag$)
+    Check("a proof replayed on a new link is refused", replay{"welcome"} ANDALSO NOT replay{"arrived"})
+ENDIF
+
+DIM uc AS BOOLEAN = FALSE
+IF udp <> 0 THEN uc = NET.CLOSE(udp)
+IF lis <> 0 THEN uc = NET.CLOSE(lis)
+
+' ── two honest programs with the key ─────────────────────────
+
+IF interp THEN
+    DIM child$ AS STRING = "rc_" + tag$
+    DIM child_host$ AS STRING = "host-" + tag$
+    DIM other_dir$ AS STRING = PATH.JOIN$(GETENV$("TEMP") + GETENV$("TMPDIR"), "jdb_refl_" + tag$)
+    DIM pid1 AS INTEGER = OS.SPAWN(OS.SELF$(), [PATH.ABS$(argv[0]), "--child", child$, key$], {"HIDDEN": TRUE, "ENV": {"JDB_NODE_HOST": child_host$, "JDB_NODE_DIR": other_dir$, "JDB_NODE_SEEDS": "127.0.0.1"}})
+    Check("the honest peer is found", NODE.FIND(child$ + "@" + child_host$, 20000))
+    Check("a call links and comes back", NODE.CALL(child$, "ECHO", "hi-" + tag$, 10000) = "hi-" + tag$)
+    Check("a message goes there and its echo arrives", NODE.SEND(child$, {"REPLY_TO": v_name$, "BODY": "echo-" + tag$}) ANDALSO ARRIVES(v_inbox, "echo-" + tag$, 10000))
+    Check("QUIT ends the peer with 0", NODE.SEND(child$, "QUIT") ANDALSO OS.WAIT(pid1, 10000) = 0)
+    DIM left_files AS ARRAY = FILE.LIST(PATH.JOIN$(other_dir$, "*"))
+    DIM fi AS INTEGER
+    FOR fi = 0 TO LEN(left_files) - 1
+        TRY
+            KILL PATH.JOIN$(other_dir$, left_files[fi])
+        CATCH
+        ENDTRY
+    NEXT fi
+    TRY
+        RMDIR other_dir$
+    CATCH
+    ENDTRY
+ENDIF
+
+NODE.LEAVE node2
+NODE.LEAVE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

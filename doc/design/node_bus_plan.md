@@ -405,8 +405,10 @@ somewhat longer history (4096 samples) so the receiver can pick the aligned
   runtime directory, so only the same user reaches them; TCP fallback binds
   `127.0.0.1` only.
 - `"lan"` scope requires `JDB_NODE_KEY` (or `NODE.JOIN name$, "lan", key$`).
-  HELLO/AUTH is a challenge-response with HMAC-SHA256 over both nonces; links
-  without a valid answer are closed before any payload is decoded.
+  HELLO/AUTH is a challenge-response with HMAC-SHA256 over the direction
+  (`s2c` for WELCOME, `c2s` for AUTH), the initiator's and the responder's
+  node id and both nonces (handshake version 2); links without a valid
+  answer are closed before any payload is decoded.
   `src/jdb_crypto.h` already carries SHA-256 and PBKDF2-HMAC-SHA256, the HMAC
   comes from there.
 - No encryption in v1: the farm LAN is trusted. TLS is a later option on the

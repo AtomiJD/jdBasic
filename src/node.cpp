@@ -12,8 +12,9 @@
 // A node in the "lan" scope also listens on TCP and sends a beacon once a
 // second (multicast, broadcast and the seeds in JDB_NODE_SEEDS). Nodes with
 // the same key find each other through the beacons, prove the key with
-// HMAC-SHA256 over both nonces before any other frame, and keep measuring
-// each other's clock offset with PING/PONG.
+// HMAC-SHA256 over the direction, both node ids and both nonces before any
+// other frame (lan_proof), and keep measuring each other's clock offset
+// with PING/PONG.
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -194,12 +195,11 @@ std::string hex_of(const uint8_t* p, size_t n) {
     return s;
 }
 
+// n bytes from the system random source as hex, or "" when it fails: a
+// handshake nonce has no weaker substitute.
 std::string random_hex(size_t n) {
     std::vector<uint8_t> b(n);
-    if (!jdb_crypto::random_bytes(b.data(), n)) {
-        std::mt19937_64 gen((uint64_t)now_ns() ^ ((uint64_t)self_pid() << 20));
-        for (auto& x : b) x = (uint8_t)gen();
-    }
+    if (!jdb_crypto::random_bytes(b.data(), n)) return "";
     return hex_of(b.data(), n);
 }
 
@@ -207,6 +207,22 @@ std::string hmac_hex(const std::string& key, const std::string& msg) {
     uint8_t out[32];
     jdb_crypto::hmac_sha256((const uint8_t*)key.data(), key.size(), (const uint8_t*)msg.data(), msg.size(), out);
     return hex_of(out, 32);
+}
+
+// The version of the lan handshake in HELLO and WELCOME.
+const int64_t LAN_PROTOCOL = 2;
+const size_t NONCE_HEX = 32;
+
+// The proof of one side of the lan handshake: HMAC-SHA256 under the key
+// over its direction ("s2c" for the responder's WELCOME, "c2s" for the
+// initiator's AUTH), the initiator's and the responder's node id and both
+// nonces, each field preceded by its length.
+std::string lan_proof(const std::string& key, const char* dir, const std::string& init_id, const std::string& resp_id,
+                      const std::string& init_nonce, const std::string& resp_nonce) {
+    std::string msg = "JNB2";
+    for (const std::string& f : {std::string(dir), init_id, resp_id, init_nonce, resp_nonce})
+        msg += "|" + std::to_string(f.size()) + ":" + f;
+    return hmac_hex(key, msg);
 }
 
 // The first 8 bytes of SHA-256 of the key: nodes with different keys tell
@@ -840,7 +856,7 @@ Value hello_map(const LocalNode& n) {
                    {"NAME", Value::make_string(n.display)},
                    {"PID", Value::make_i64(self_pid())},
                    {"HOST", Value::make_string(host_name())},
-                   {"VERSION", Value::make_i64(1)}});
+                   {"VERSION", Value::make_i64(n.lan ? LAN_PROTOCOL : 1)}});
 }
 
 std::string hello_body(const LocalNode& n) { return body_of(hello_map(n)); }
@@ -891,6 +907,11 @@ std::string ip_text(uint32_t ip) {
 
 // Connects node to a lan peer; the handshake starts with HELLO and its nonce.
 Link* connect_lan(LocalNode& n, const DirEntry& e) {
+    std::string nonce = random_hex(NONCE_HEX / 2);
+    if (nonce.empty()) {
+        set_error("cannot connect to node " + e.display + ": the system random source failed");
+        return nullptr;
+    }
     sock_t s = tcp_connect(e.ip, e.tcp, 2000);
     if (s == BAD_SOCK) {
         set_error("cannot connect to node " + e.display + "@" + e.host + " at " + ip_text(e.ip) + ":" + std::to_string(e.tcp));
@@ -906,7 +927,7 @@ Link* connect_lan(LocalNode& n, const DirEntry& e) {
     l.peer_host = e.host;
     l.outbound = true;
     l.lan = true;
-    l.nonce_mine = random_hex(16);
+    l.nonce_mine = nonce;
     auto& stored = g_links[l.id] = std::move(l);
     Value hello = hello_map(n);
     hello.as_object()->set("NONCE", Value::make_string(stored.nonce_mine));
@@ -1117,15 +1138,33 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
                 send_frame(l, make_frame(K_WELCOME, 0, 0, hello_body(*n)));
                 return;
             }
-            l.nonce_peer = field_str(m, "NONCE");
-            if (l.nonce_peer.size() != 32) {
+            if (field_int(m, "VERSION") != LAN_PROTOCOL) {
+                std::fprintf(stderr, "[node] %s@%s speaks lan protocol %lld, this node %lld; link closed\n", l.peer_name.c_str(),
+                             l.peer_host.c_str(), (long long)field_int(m, "VERSION"), (long long)LAN_PROTOCOL);
                 l.dead = true;
                 return;
             }
-            l.nonce_mine = random_hex(16);
+            l.nonce_peer = field_str(m, "NONCE");
+            if (l.nonce_peer.size() != NONCE_HEX || l.peer_id.empty()) {
+                l.dead = true;
+                return;
+            }
+            // no node of this program dials itself over the lan
+            for (auto& kv : g_nodes) {
+                if (kv.second.id == l.peer_id) {
+                    std::fprintf(stderr, "[node] a lan link claims the id of node %s of this program, closed\n", kv.second.display.c_str());
+                    l.dead = true;
+                    return;
+                }
+            }
+            l.nonce_mine = random_hex(NONCE_HEX / 2);
+            if (l.nonce_mine.empty()) {
+                l.dead = true;
+                return;
+            }
             Value w = hello_map(*n);
             w.as_object()->set("NONCE", Value::make_string(l.nonce_mine));
-            w.as_object()->set("PROOF", Value::make_string(hmac_hex(n->key, "S" + l.nonce_peer + l.nonce_mine)));
+            w.as_object()->set("PROOF", Value::make_string(lan_proof(n->key, "s2c", l.peer_id, n->id, l.nonce_peer, l.nonce_mine)));
             send_frame(l, make_frame(K_WELCOME, 0, 0, body_of(w)));
             return;
         }
@@ -1135,20 +1174,28 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
             l.peer_host = field_str(m, "HOST");
             l.welcomed = true;
             if (!l.lan) return;
+            if (field_int(m, "VERSION") != LAN_PROTOCOL) {
+                std::fprintf(stderr, "[node] %s@%s speaks lan protocol %lld, this node %lld; link closed\n", l.peer_name.c_str(),
+                             l.peer_host.c_str(), (long long)field_int(m, "VERSION"), (long long)LAN_PROTOCOL);
+                l.dead = true;
+                return;
+            }
             l.nonce_peer = field_str(m, "NONCE");
-            if (!same_secret(field_str(m, "PROOF"), hmac_hex(n->key, "S" + l.nonce_mine + l.nonce_peer))) {
+            // the responder is the node the beacon named: its id is in the proof
+            if (l.nonce_peer.size() != NONCE_HEX || field_str(m, "ID") != l.peer_id ||
+                !same_secret(field_str(m, "PROOF"), lan_proof(n->key, "s2c", n->id, l.peer_id, l.nonce_mine, l.nonce_peer))) {
                 std::fprintf(stderr, "[node] %s@%s does not prove the key, link closed\n", l.peer_name.c_str(), l.peer_host.c_str());
                 l.dead = true;
                 return;
             }
-            Value a = map_of({{"PROOF", Value::make_string(hmac_hex(n->key, "C" + l.nonce_mine + l.nonce_peer))}});
+            Value a = map_of({{"PROOF", Value::make_string(lan_proof(n->key, "c2s", n->id, l.peer_id, l.nonce_mine, l.nonce_peer))}});
             send_frame(l, make_frame(K_AUTH, 0, 0, body_of(a)));
             release_held(l);
             return;
         }
         case K_AUTH: {
             Value m = value_of(body);
-            if (!l.lan || !same_secret(field_str(m, "PROOF"), hmac_hex(n->key, "C" + l.nonce_peer + l.nonce_mine))) {
+            if (!l.lan || !same_secret(field_str(m, "PROOF"), lan_proof(n->key, "c2s", l.peer_id, n->id, l.nonce_peer, l.nonce_mine))) {
                 std::fprintf(stderr, "[node] %s@%s does not prove the key, link closed\n", l.peer_name.c_str(), l.peer_host.c_str());
                 l.dead = true;
                 return;

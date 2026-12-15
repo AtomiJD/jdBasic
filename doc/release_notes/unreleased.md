@@ -22,6 +22,13 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Node Bus, lan scope:** the key proof of the handshake now covers its
+  direction and the ids of both nodes besides both nonces, so a node can no
+  longer be made to accept its own answer, or the answer of another node
+  with the key, as the proof of a node that does not have the key (#1707).
+  A lan node of this version does not link with lan nodes of earlier
+  versions: it speaks handshake version 2, closes a link that speaks
+  another one and says so on stderr. The local scope is unchanged.
 - **Linux:** `FILE.COPY` of a file onto itself with overwrite `TRUE` no
   longer empties the file (#1538, c4e1092a); `FILE.LIST` with extended info
   lists a symbolic link to a file as `LINK` (#1536, bb1b010f).
