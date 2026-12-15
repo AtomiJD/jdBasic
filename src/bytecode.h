@@ -137,6 +137,13 @@ enum class OpCode : uint8_t {
     // The value of a LAMBDA USE(...): the lambda's name and its captures,
     // gathered into an array marked as a closure.
     MAKE_CLOSURE,                // u16 count
+
+    // TRY ... FINALLY without CATCH. ERR_HOLD pushes the error the handler
+    // has just caught as a map (code, line, file, msg, stack); ERR_PASS_ON
+    // pops what ERR_HOLD pushed, or NONE when nothing was caught, and raises
+    // that error again unchanged.
+    ERR_HOLD,
+    ERR_PASS_ON,
 };
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.

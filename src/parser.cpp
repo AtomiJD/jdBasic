@@ -762,6 +762,7 @@ StmtPtr Parser::parse_statement() {
             // CATCH block (optional)
             if (check(TokenType::CATCH)) {
                 advance(); // CATCH
+                s->ext().has_catch = true;
                 expect_newline();
                 skip_newlines();
                 while (owes_statement() || !check(TokenType::FINALLY) && !check(TokenType::ENDTRY) && !check(TokenType::EOF_TOKEN)) {
@@ -773,6 +774,7 @@ StmtPtr Parser::parse_statement() {
             // FINALLY block (optional)
             if (check(TokenType::FINALLY)) {
                 advance(); // FINALLY
+                s->ext().has_finally = true;
                 expect_newline();
                 skip_newlines();
                 while (owes_statement() || !check(TokenType::ENDTRY) && !check(TokenType::EOF_TOKEN)) {
@@ -782,6 +784,24 @@ StmtPtr Parser::parse_statement() {
             }
 
             expect(TokenType::ENDTRY, "'ENDTRY'", ln);
+            // A FINALLY without CATCH ends by passing the error on; a GOTO
+            // in it would leave without doing so, and a label in it would let
+            // a GOTO enter it without the error it passes on.
+            if (s->finally_passes_error()) {
+                std::function<void(const Stmt&)> no_goto = [&](const Stmt& st) {
+                    if (st.kind == StmtKind::GOTO)
+                        throw std::runtime_error("Parse error at line " + std::to_string(st.line) +
+                            ": GOTO inside the FINALLY of a TRY without CATCH");
+                    if (st.kind == StmtKind::LABEL)
+                        throw std::runtime_error("Parse error at line " + std::to_string(st.line) +
+                            ": a label inside the FINALLY of a TRY without CATCH");
+                    for (auto& b : st.body) if (b) no_goto(*b);
+                    for (auto& b : st.catch_body()) if (b) no_goto(*b);
+                    for (auto& b : st.finally_body()) if (b) no_goto(*b);
+                    for (auto& br : st.branches) for (auto& b : br.body) if (b) no_goto(*b);
+                };
+                for (auto& b : s->finally_body()) if (b) no_goto(*b);
+            }
             expect_newline();
             return s;
         }

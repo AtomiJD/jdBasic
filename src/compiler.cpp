@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <limits>
 #include <cstdint>
+#include <atomic>
 
 static int16_t jump_offset(long long d);
 static uint16_t operand_u16(size_t n, const char* what);
@@ -693,6 +694,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 LoopCtx& target = loop_target(stmt);
                 emit_leave_trys(target.try_depth, stmt.line);
                 emit_leave_switches(target.switch_depth, stmt.line);
+                emit_leave_held(target.held_depth, stmt.line);
                 size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
                 target.break_patches.push_back(jmp);
             }
@@ -703,6 +705,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 throw std::runtime_error("Line " + std::to_string(stmt.line) +
                                          ": EXITSWITCH outside a SWITCH");
             emit_leave_trys(switch_stack.back().try_depth, stmt.line);
+            emit_leave_held(switch_stack.back().held_depth, stmt.line);
             size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
             switch_stack.back().exit_patches.push_back(jmp);
             break;
@@ -712,6 +715,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 LoopCtx& target = loop_target(stmt);
                 emit_leave_trys(target.try_depth, stmt.line);
                 emit_leave_switches(target.switch_depth, stmt.line);
+                emit_leave_held(target.held_depth, stmt.line);
                 if (target.is_for) {
                     // FOR loops: continue_addr not yet known, use patch
                     size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
@@ -755,7 +759,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             emit_constant(Value::make_i64(pair ? 1 : 0), stmt.line);
             emit_store_temp(state_slot);
 
-            { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); loop_stack.push_back(std::move(lc)); }
+            { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
             size_t loop_start = current_chunk().code.size();
 
             // Push iter, state; opcode pops both. On exit it jumps to
@@ -810,6 +814,11 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             break;
         }
         case StmtKind::TRY_CATCH: {
+            // Without a CATCH the caught error waits on the stack while
+            // FINALLY runs and is raised again after it; NONE waits there
+            // when the body finished.
+            bool passes_on = stmt.finally_passes_error();
+
             // SETUP_TRY catch_offset
             current_chunk().emit(OpCode::SETUP_TRY, stmt.line);
             size_t catch_addr = current_chunk().code.size();
@@ -822,6 +831,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
 
             // POP_TRY (no error occurred)
             current_chunk().emit(OpCode::POP_TRY, stmt.line);
+            if (passes_on) emit_constant(Value(), stmt.line);
 
             // Jump over CATCH to FINALLY
             size_t jump_to_finally = emit_jump(OpCode::JUMP, stmt.line);
@@ -833,18 +843,24 @@ void Compiler::compile_stmt(const Stmt& stmt) {
 
             // CATCH body
             for (auto& s : stmt.catch_body()) compile_stmt(*s);
+            if (passes_on) current_chunk().emit(OpCode::ERR_HOLD, stmt.line);
 
             // FINALLY label (reached from both paths)
             patch_jump(jump_to_finally);
 
             // FINALLY body
+            if (passes_on) held_depth++;
             for (auto& s : stmt.finally_body()) compile_stmt(*s);
+            if (passes_on) {
+                held_depth--;
+                current_chunk().emit(OpCode::ERR_PASS_ON, stmt.line);
+            }
             break;
         }
         case StmtKind::SWITCH_STMT: {
             // Evaluate switch expression once, keep on stack
             compile_expr(*stmt.expr);
-            { SwitchCtx sc; sc.try_depth = try_depth; switch_stack.push_back(std::move(sc)); }
+            { SwitchCtx sc; sc.try_depth = try_depth; sc.held_depth = held_depth; switch_stack.push_back(std::move(sc)); }
 
             std::vector<size_t> end_jumps;
 
@@ -1385,7 +1401,7 @@ Compiler::LoopCtx& Compiler::loop_target(const Stmt& stmt) {
 
 void Compiler::compile_do_loop(const Stmt& stmt) {
     size_t loop_start = current_chunk().code.size();
-    { LoopCtx lc; lc.is_for = false; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); loop_stack.push_back(std::move(lc)); }
+    { LoopCtx lc; lc.is_for = false; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
     loop_stack.back().continue_addr = loop_start;
 
     if (stmt.cond_at_top && stmt.loop_cond) {
@@ -1484,7 +1500,7 @@ void Compiler::compile_for(const Stmt& stmt) {
     size_t exit_jump = emit_jump(OpCode::JUMP_IF_FALSE, stmt.line);
 
     // 3. Body (with loop context for EXITFOR/CONTINUEFOR)
-    { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); loop_stack.push_back(std::move(lc)); }
+    { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
     for (auto& s : stmt.body) compile_stmt(*s);
 
     // 4. Continue point + Increment: var = var + step
@@ -1521,6 +1537,11 @@ void Compiler::emit_leave_trys(size_t to_depth, int line) {
 
 void Compiler::emit_leave_switches(size_t to_depth, int line) {
     for (size_t d = switch_stack.size(); d > to_depth; --d)
+        current_chunk().emit(OpCode::POP, line);
+}
+
+void Compiler::emit_leave_held(size_t to_depth, int line) {
+    for (size_t d = held_depth; d > to_depth; --d)
         current_chunk().emit(OpCode::POP, line);
 }
 

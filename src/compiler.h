@@ -128,6 +128,7 @@ private:
         bool is_for;                      // FOR vs DO
         size_t try_depth = 0;             // TRY blocks open when the loop began
         size_t switch_depth = 0;          // SWITCH values on the stack when the loop began
+        size_t held_depth = 0;            // held errors on the stack when the loop began
     };
     std::vector<LoopCtx> loop_stack;
     // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
@@ -138,11 +139,16 @@ private:
     struct SwitchCtx {
         std::vector<size_t> exit_patches; // EXITSWITCH jumps to the ENDSWITCH
         size_t try_depth = 0;
+        size_t held_depth = 0;
     };
     std::vector<SwitchCtx> switch_stack;
     size_t try_depth = 0;                 // TRY bodies being compiled
     void emit_leave_trys(size_t to_depth, int line);
     void emit_leave_switches(size_t to_depth, int line);
+    // Each FINALLY of a TRY without CATCH being compiled keeps the error it
+    // passes on (or NONE) on the stack, so a jump out of one pops it.
+    size_t held_depth = 0;
+    void emit_leave_held(size_t to_depth, int line);
 
     CompilerScope& current_scope();
     Chunk& current_chunk();

@@ -1496,7 +1496,7 @@ jdBasic uses a modern, structured error handling system. The old ON ERROR system
 
 * **`TRY`**: Begins a block of code that is protected.
 * **`CATCH`**: If an error occurs inside the TRY block, execution jumps to the CATCH block. When a call that is an argument of another call raises, the outer call does not run and the rest of the statement takes no effect.
-* **`FINALLY`**: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files.
+* **`FINALLY`**: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files. Without a `CATCH` (`TRY ... FINALLY ... ENDTRY`) the error is not handled: FINALLY runs, then the error goes on to the enclosing `TRY ... CATCH`, also one in a calling `SUB` or `FUNC`, with its own `ERR`, `ERL` and `ERRMSG$`; with no enclosing handler the program stops with it as with any uncaught error. A `CATCH`, even an empty one, handles the error, and nothing goes on after FINALLY unless the CATCH block raises. An error raised inside FINALLY replaces the one that was going on.
 * **`ENDTRY`**: Ends the error handling block.
 
 Inside a CATCH block, you can use the following built-in variables. A `TRY` inside the CATCH block, also one in a `SUB` or `FUNC` called from it, that catches an error of its own does not empty them: they still describe a caught error.

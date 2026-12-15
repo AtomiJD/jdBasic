@@ -315,6 +315,9 @@ struct StmtExtra {
     // TRY_CATCH: the statement's body is the TRY block
     std::vector<StmtPtr> catch_body;
     std::vector<StmtPtr> finally_body;
+    // The CATCH and FINALLY keywords were written, with or without statements
+    bool has_catch = false;
+    bool has_finally = false;
     // SUB / FUNCTION of a module: names the body assigns without declaring
     // them. They are locals of the function, never a global of the program
     // that imports the module.
@@ -420,6 +423,8 @@ struct Stmt {
     const std::vector<ExprPtr>& ctor_args() const { return x ? x->ctor_args : StmtExtra::none().ctor_args; }
     const std::vector<StmtPtr>& catch_body() const { return x ? x->catch_body : StmtExtra::none().catch_body; }
     const std::vector<StmtPtr>& finally_body() const { return x ? x->finally_body : StmtExtra::none().finally_body; }
+    // TRY ... FINALLY without CATCH: the error goes on once FINALLY has run
+    bool finally_passes_error() const { return x && x->has_finally && !x->has_catch; }
     const std::string& return_udt() const { return x ? x->return_udt : StmtExtra::none().return_udt; }
     const std::vector<std::string>& implicit_locals() const { return x ? x->implicit_locals : StmtExtra::none().implicit_locals; }
 

@@ -1191,7 +1191,7 @@ Description: Creates a new 1D array containing only the elements for which the p
 
 [FINALLY]
 Syntax: TRY ... CATCH ... FINALLY
-Description: A block of code that always executes after a TRY or CATCH block, regardless of errors.
+Description: A block of code that always executes after a TRY or CATCH block, regardless of errors. Without a CATCH the error is not handled: FINALLY runs, then the error goes on to the enclosing TRY ... CATCH (or stops the program) with its own ERR, ERL and ERRMSG$. A CATCH, even an empty one, handles it. An error raised inside FINALLY replaces the one going on.
 
 [FIND_IN_ARRAY]
 Syntax: FIND_IN_ARRAY(array, value)
@@ -4155,7 +4155,7 @@ Description: Truncates the decimal part of a number, rounding towards zero.
 
 [TRY]
 Syntax: TRY ... CATCH ... ENDTRY
-Description: Begins a block of code with structured error handling.
+Description: Begins a block of code with structured error handling. TRY ... FINALLY ... ENDTRY without CATCH runs FINALLY and passes the error on to the enclosing handler.
 
 [TURTLE.BACKWARD]
 Syntax: TURTLE.BACKWARD(distance)

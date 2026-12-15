@@ -260,6 +260,9 @@ private:
 
     // Exception handling
     std::vector<TryHandler> try_handlers;
+    // The error the last TRY handler caught, whole, for ERR_HOLD.
+    struct CaughtError { int code = 0; int line = 0; std::string file, msg, stack; };
+    CaughtError last_caught;
     // A frame that returns takes the handlers of its TRY blocks with it.
     void drop_frame_trys() {
         while (!try_handlers.empty() &&

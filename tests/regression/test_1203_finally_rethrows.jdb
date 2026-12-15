@@ -1,0 +1,294 @@
+' TRY ... FINALLY without CATCH: FINALLY runs, then the error goes on to the
+' enclosing handler with its own message, ERR and ERL. With a CATCH the CATCH
+' handles the error and FINALLY runs after it; nothing goes on unless the
+' CATCH raises.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM trail AS STRING = ""
+
+SUB Cleanup(k AS INTEGER)
+    TRY
+        IF k = 1 THEN THROW "inner"
+        trail = trail + "w" + STR$(k)
+    FINALLY
+        trail = trail + "c" + STR$(k)
+    ENDTRY
+    trail = trail + "after" + STR$(k)
+ENDSUB
+
+FUNC Halve(n AS INTEGER) AS INTEGER
+    TRY
+        IF n < 0 THEN THROW "negative"
+        trail = trail + "h"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    RETURN n / 2
+ENDFUNC
+
+SUB TwoLevels()
+    TRY
+        TRY
+            THROW "deep"
+        FINALLY
+            trail = trail + "1"
+        ENDTRY
+        trail = trail + "x"
+    FINALLY
+        trail = trail + "2"
+    ENDTRY
+    trail = trail + "y"
+ENDSUB
+
+SUB FinallyRaises()
+    TRY
+        THROW "first"
+    FINALLY
+        trail = trail + "f"
+        THROW "second"
+    ENDTRY
+ENDSUB
+
+SUB FinallyCatchesItsOwn()
+    TRY
+        THROW "kept"
+    FINALLY
+        TRY
+            THROW "local"
+        CATCH
+            trail = trail + "L:" + ERRMSG$
+        ENDTRY
+        trail = trail + "|"
+    ENDTRY
+ENDSUB
+
+' without an error FINALLY runs once and the program goes on
+trail = ""
+Cleanup 0
+Check(trail = "w0c0after0", "no error: body, FINALLY, the rest: " + trail)
+
+' the error goes on to the caller's CATCH after FINALLY
+trail = ""
+DIM seen AS STRING = ""
+TRY
+    Cleanup 1
+    trail = trail + "!"
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "c1", "FINALLY ran and nothing after it in the SUB: " + trail)
+Check(seen = "inner", "the outer CATCH sees the message: " + seen)
+
+' ERR and ERL are those of the original error
+DIM caught_err AS INTEGER = 0
+DIM caught_erl AS INTEGER = 0
+TRY
+    TRY
+        THROW "here"
+    FINALLY
+        trail = "fin"
+    ENDTRY
+CATCH
+    caught_err = ERR
+    caught_erl = ERL
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "here", "message of the original error: " + seen)
+Check(caught_err = 1, "ERR of the original error: " + STR$(caught_err))
+Check(caught_erl = 99, "ERL is the line of the THROW: " + STR$(caught_erl))
+
+' out of a FUNC: the caller's CATCH gets it and nothing is assigned
+trail = ""
+DIM half AS INTEGER = 7
+TRY
+    half = Halve(-4)
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "f", "FINALLY of the FUNC ran: " + trail)
+Check(seen = "negative", "the FUNC's error reaches the caller: " + seen)
+Check(half = 7, "the assignment did not happen: " + STR$(half))
+trail = ""
+half = Halve(10)
+Check(half = 5 ANDALSO trail = "hf", "the FUNC without an error: " + STR$(half) + " " + trail)
+
+' two levels of FINALLY, each runs once on the way out
+trail = ""
+TRY
+    TwoLevels
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "12", "both FINALLY blocks ran, innermost first: " + trail)
+Check(seen = "deep", "the error passes both: " + seen)
+
+' an error raised inside FINALLY replaces the original
+trail = ""
+TRY
+    FinallyRaises
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "f", "FINALLY ran up to its own THROW: " + trail)
+Check(seen = "second", "the error of FINALLY replaces the original: " + seen)
+
+' a TRY ... CATCH inside FINALLY does not lose the pending error
+trail = ""
+TRY
+    FinallyCatchesItsOwn
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "L:local|", "the inner CATCH ran inside FINALLY: " + trail)
+Check(seen = "kept", "the pending error survives a caught one: " + seen)
+
+' in a loop only the pass that throws passes the error on
+DIM i AS INTEGER
+DIM fins AS INTEGER = 0
+DIM catches AS INTEGER = 0
+DIM bodies AS INTEGER = 0
+FOR i = 1 TO 4
+    TRY
+        TRY
+            IF i = 3 THEN THROW "pass three"
+            bodies = bodies + 1
+        FINALLY
+            fins = fins + 1
+        ENDTRY
+    CATCH
+        catches = catches + 1
+        seen = ERRMSG$
+    ENDTRY
+NEXT i
+Check(fins = 4, "FINALLY ran on every pass: " + STR$(fins))
+Check(bodies = 3, "three passes finished their body: " + STR$(bodies))
+Check(catches = 1 ANDALSO seen = "pass three", "one pass passed its error on: " + STR$(catches))
+
+' a runtime error goes on the same way as a THROW
+DIM cells AS ARRAY = [1, 2, 3]
+DIM got AS DOUBLE = 0
+DIM reached AS INTEGER = 0
+trail = ""
+TRY
+    TRY
+        got = cells[99]
+        trail = trail + "x"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "y"
+CATCH
+    reached = 1
+ENDTRY
+Check(trail = "f" ANDALSO reached = 1, "a runtime error goes on after FINALLY: " + trail)
+
+' with a CATCH the error is handled there and goes no further
+trail = ""
+reached = 0
+TRY
+    TRY
+        THROW "handled"
+    CATCH
+        trail = trail + "c"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "y"
+CATCH
+    reached = 1
+ENDTRY
+Check(trail = "cfy" ANDALSO reached = 0, "CATCH handles it, FINALLY runs, no rethrow: " + trail)
+
+' an empty CATCH is a CATCH: it swallows the error
+trail = ""
+reached = 0
+TRY
+    TRY
+        THROW "swallowed"
+    CATCH
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "y"
+CATCH
+    reached = 1
+ENDTRY
+Check(trail = "fy" ANDALSO reached = 0, "an empty CATCH swallows the error: " + trail)
+
+' a CATCH that raises passes its own error on
+reached = 0
+TRY
+    TRY
+        THROW "one"
+    CATCH
+        THROW "two"
+    ENDTRY
+CATCH
+    reached = 1
+    seen = ERRMSG$
+ENDTRY
+Check(reached = 1 ANDALSO seen = "two", "a CATCH that raises passes its error on: " + seen)
+
+' after the error has been handled the program runs on normally
+trail = ""
+Cleanup 2
+Check(trail = "w2c2after2", "a later TRY ... FINALLY without an error: " + trail)
+
+' leaving FINALLY by CONTINUEFOR and EXITFOR many times keeps the program
+' running, and the error after the loop still goes on
+DIM laps AS INTEGER = 0
+DIM lap AS INTEGER = 0
+FOR lap = 1 TO 200000
+    TRY
+        laps = laps + 1
+    FINALLY
+        IF lap > 0 THEN CONTINUEFOR
+    ENDTRY
+NEXT
+Check(laps = 200000, "CONTINUEFOR out of FINALLY 200000 times")
+DIM rounds AS INTEGER = 0
+DIM k AS INTEGER = 0
+FOR lap = 1 TO 50000
+    FOR k = 1 TO 3
+        TRY
+            rounds = rounds + 1
+        FINALLY
+            IF k = 1 THEN EXITFOR
+        ENDTRY
+    NEXT
+NEXT
+Check(rounds = 50000, "EXITFOR out of FINALLY 50000 times")
+DIM after_loops$ AS STRING = ""
+TRY
+    TRY
+        THROW "after loops"
+    FINALLY
+        after_loops$ = "fin"
+    ENDTRY
+CATCH
+    after_loops$ = after_loops$ + ":" + ERRMSG$
+ENDTRY
+Check(after_loops$ = "fin:after loops", "the error still goes on after the loops: " + after_loops$)
+
+' a GOTO inside such a FINALLY would leave without passing the error on
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM jump_src$ AS STRING = "again:" + CHR$(10) + "TRY" + CHR$(10) + "PRINT 1" + CHR$(10) + "FINALLY" + CHR$(10) + "GOTO again" + CHR$(10) + "ENDTRY"
+    Check(INSTR(JDB.CHECK$(jump_src$), "GOTO inside the FINALLY") >= 0, "GOTO inside FINALLY without CATCH is refused")
+    DIM enter_src$ AS STRING = "TRY" + CHR$(10) + "GOTO inside" + CHR$(10) + "FINALLY" + CHR$(10) + "inside:" + CHR$(10) + "PRINT 1" + CHR$(10) + "ENDTRY"
+    Check(INSTR(JDB.CHECK$(enter_src$), "a label inside the FINALLY") >= 0, "a label inside FINALLY without CATCH is refused")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

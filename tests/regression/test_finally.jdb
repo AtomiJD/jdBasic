@@ -30,8 +30,8 @@ IF thrown$ <> "tcf" THEN
     PRINT "with a throw: "; thrown$
 ENDIF
 
-' A FINALLY with no CATCH still runs. That it also swallows the error is the
-' same on both backends, so it is the language's answer, not a difference.
+' A FINALLY with no CATCH still runs, and the error then goes on to the
+' enclosing CATCH.
 DIM lone$ = ""
 DIM reached_outer AS INTEGER = 0
 TRY
@@ -44,7 +44,7 @@ TRY
 CATCH
     reached_outer = 1
 ENDTRY
-IF lone$ <> "tf" ORELSE reached_outer <> 0 THEN
+IF lone$ <> "tf" ORELSE reached_outer <> 1 THEN
     bad = bad + 1
     PRINT "without a catch: "; lone$; " outer "; reached_outer
 ENDIF

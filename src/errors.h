@@ -51,3 +51,13 @@ public:
     jdError(ErrCode c, const std::string& msg, int ln = 0, const std::string& f = "")
         : std::runtime_error(msg), code(c), line(ln), file(f) {}
 };
+
+// An error that a TRY ... FINALLY without CATCH passes on once FINALLY has
+// run. Line, file and call stack are those of the place it was raised.
+class PassedOnError : public jdError {
+public:
+    std::string stack;
+    PassedOnError(ErrCode c, const std::string& msg, int ln, const std::string& f,
+                  const std::string& st)
+        : jdError(c, msg, ln, f), stack(st) {}
+};

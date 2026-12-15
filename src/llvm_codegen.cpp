@@ -879,6 +879,10 @@ void LLVMCodegen::declare_runtime_functions() {
     // Clears only g_err_code, leaves g_err_msg alone (so ERRMSG$ still
     // works inside a catch body).
     reg("jdb_err_code_clear","__err_code_clear", void_type, {}, -1);
+    // TRY ... FINALLY without CATCH keeps the caught error in its frame
+    // while FINALLY runs and sets it again afterwards.
+    reg("jdb_err_hold",      "__err_hold",    void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_err_pass_on",   "__err_pass_on", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
 
     // Recursion guard - one enter at each user FUNC/SUB entry, one leave
     // on the common exit path. __rec_depth snapshots the counter on TRY
@@ -8142,6 +8146,20 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 }
             }
 
+            // Without a CATCH the caught error is kept in this frame while
+            // FINALLY runs and raised again after it; the flag tells the
+            // way out of FINALLY whether there is one.
+            bool passes_on = stmt.finally_passes_error();
+            LLVMValueRef held_flag = nullptr, held_msg = nullptr,
+                         held_code = nullptr, held_line = nullptr;
+            if (passes_on) {
+                held_flag = scratch_alloca(i64_type, "held_flag");
+                held_code = scratch_alloca(i64_type, "held_code");
+                held_line = scratch_alloca(i64_type, "held_line");
+                held_msg  = scratch_alloca(LLVMArrayType(LLVMInt8TypeInContext(ctx), 512), "held_msg");
+                LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), held_flag);
+            }
+
             LLVMBuildBr(builder, try_bb);
             LLVMPositionBuilderAtEnd(builder, try_bb);
             try_stack.push_back(catch_bb);
@@ -8168,6 +8186,12 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             }
             for (auto& s : stmt.catch_body()) { if (s) codegen_stmt(*s); }
             if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
+                if (passes_on) {
+                    auto& eh = runtime_funcs["__err_hold"];
+                    LLVMValueRef ha[] = { held_msg, held_code, held_line };
+                    LLVMBuildCall2(builder, eh.fn_type, eh.fn, ha, 3, "");
+                    LLVMBuildStore(builder, LLVMConstInt(i64_type, 1, 0), held_flag);
+                }
                 // Leaving the catch body ends the pending error. ERRMSG$,
                 // ERR and ERL keep answering for the last caught one.
                 auto& ec = runtime_funcs["__err_clear"];
@@ -8177,9 +8201,25 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
 
             LLVMPositionBuilderAtEnd(builder, after_bb);
             // FINALLY runs on the way out, which is where both paths meet:
-            // the body finishing and the catch body finishing. It was not
-            // emitted at all before, so the block simply never ran.
+            // the body finishing and the catch body finishing.
             for (auto& s : stmt.finally_body()) { if (s) codegen_stmt(*s); }
+            if (passes_on && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
+                LLVMValueRef held = LLVMBuildLoad2(builder, i64_type, held_flag, "held");
+                LLVMValueRef is_held = LLVMBuildICmp(builder, LLVMIntNE, held,
+                                                     LLVMConstInt(i64_type, 0, 0), "is_held");
+                LLVMBasicBlockRef pass_bb = LLVMAppendBasicBlock(current_fn, "finally_pass_on");
+                LLVMBasicBlockRef done_bb = LLVMAppendBasicBlock(current_fn, "finally_done");
+                LLVMBuildCondBr(builder, is_held, pass_bb, done_bb);
+                LLVMPositionBuilderAtEnd(builder, pass_bb);
+                auto& ep = runtime_funcs["__err_pass_on"];
+                LLVMValueRef pa[] = {
+                    held_msg,
+                    LLVMBuildLoad2(builder, i64_type, held_code, "hcode"),
+                    LLVMBuildLoad2(builder, i64_type, held_line, "hline") };
+                LLVMBuildCall2(builder, ep.fn_type, ep.fn, pa, 3, "");
+                emit_raise_exit();
+                LLVMPositionBuilderAtEnd(builder, done_bb);
+            }
             break;
         }
         case StmtKind::ENUM_DECL:

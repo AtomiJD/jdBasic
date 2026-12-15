@@ -508,6 +508,24 @@ void jdb_err_code_clear() {
     g_err_code = 0;
 }
 
+// TRY ... FINALLY without CATCH: the catch block keeps the caught error in
+// the caller's frame (a 512-byte message buffer, its code and its line)
+// while FINALLY runs, whose own TRY blocks may set and clear errors of
+// their own; afterwards it is set again as it was raised.
+void jdb_err_hold(char* msg, int64_t* code, int64_t* line) {
+    const char* src = g_err_msg[0] ? g_err_msg : g_last_msg;
+    strncpy(msg, src, sizeof(g_err_msg) - 1);
+    msg[sizeof(g_err_msg) - 1] = '\0';
+    *code = g_err_code ? g_err_code : g_last_code;
+    *line = g_err_line ? g_err_line : g_last_line;
+}
+
+void jdb_err_pass_on(const char* msg, int64_t code, int64_t line) {
+    jdb_err_set(msg, code);
+    g_err_line = line;
+    g_last_line = line;
+}
+
 void jdb_recursion_leave() {
     if (g_rec_depth > 0) g_rec_depth--;
 }

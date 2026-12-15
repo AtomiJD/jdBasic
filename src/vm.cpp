@@ -2796,6 +2796,34 @@ void VM::run() {
             throw std::runtime_error(msg.to_string());
         }
 
+        case OpCode::ERR_HOLD: {
+            Value held = Value::make_object();
+            auto* o = held.as_object();
+            o->set("code", Value::make_i64(last_caught.code));
+            o->set("line", Value::make_i64(last_caught.line));
+            o->set("file", Value::make_string(last_caught.file));
+            o->set("msg", Value::make_string(last_caught.msg));
+            o->set("stack", Value::make_string(last_caught.stack));
+            push(std::move(held));
+            break;
+        }
+
+        case OpCode::ERR_PASS_ON: {
+            Value held = pop();
+            if (held.type != ValueType::OBJECT) break;
+            auto* o = held.as_object();
+            auto text = [&](const char* k) {
+                Value* f = o->get(k);
+                return f ? f->to_string() : std::string();
+            };
+            auto num = [&](const char* k) {
+                Value* f = o->get(k);
+                return f ? (int)f->to_int() : 0;
+            };
+            throw PassedOnError((ErrCode)num("code"), text("msg"), num("line"),
+                                text("file"), text("stack"));
+        }
+
         case OpCode::STOP_OP: {
             int stop_line = 0;
             if (frame().ip > 0)
@@ -3126,19 +3154,33 @@ void VM::run() {
         if (!try_handlers.empty()) {
             auto handler = try_handlers.back();
             try_handlers.pop_back();
+            // A passed-on error keeps the line, file and stack of the place
+            // it was raised; the frame that passes it on is the last entry
+            // of that stack already.
+            auto* passed = dynamic_cast<const PassedOnError*>(&e);
 
             // Get error line
             int err_line = 0;
-            if (!frames.empty() && frame().ip > 0)
+            std::string err_file;
+            if (passed) {
+                err_line = passed->line;
+                err_file = passed->file;
+            } else if (!frames.empty() && frame().ip > 0) {
                 err_line = frame().chunk->line_at(frame().ip - 1);
+                const std::string& f = frame().chunk->file_at(frame().ip - 1);
+                if (!f.empty() && f != frames.front().chunk->source_file)
+                    err_file = f.substr(f.find_last_of("/\\") + 1);
+            }
 
             // STACK$: innermost first, down to the frame that holds the TRY,
             // e.g. "line 4 of BADM.jdb in POKE < line 12"
-            std::string err_stack;
+            std::string err_stack = passed ? passed->stack : std::string();
             {
                 const std::string& main_file = frames.front().chunk->source_file;
                 size_t lowest = handler.saved_frame_count > 0 ? handler.saved_frame_count - 1 : 0;
-                for (size_t fi = frames.size(); fi-- > lowest;) {
+                size_t top = frames.size();
+                if (passed && top > 0) top--;
+                for (size_t fi = top; fi-- > lowest;) {
                     const CallFrame& f = frames[fi];
                     size_t ip = f.ip > 0 ? f.ip - 1 : 0;
                     std::string part = "line " + std::to_string(f.chunk->line_at(ip));
@@ -3163,6 +3205,14 @@ void VM::run() {
             set_global("ERL", Value::make_i64(err_line));
             set_global("ERRMSG$", Value::make_string(e.what()));
             set_global("STACK$", Value::make_string(err_stack));
+            {
+                auto* je = dynamic_cast<const jdError*>(&e);
+                last_caught.code = (int)(je ? je->code : ErrCode::RUNTIME_ERROR);
+                last_caught.line = err_line;
+                last_caught.file = err_file;
+                last_caught.msg = e.what();
+                last_caught.stack = err_stack;
+            }
 
             // Jump to catch block
             frame().ip = handler.catch_addr;
