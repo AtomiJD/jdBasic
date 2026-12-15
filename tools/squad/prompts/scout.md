@@ -81,9 +81,10 @@ else the first sections of `doc/llms-primer.md`. Signatures are in
 `doc/languages.md` is the judge. A defect is behaviour that contradicts a
 sentence of the reference, a crash, or the two backends answering
 differently where neither is refused by design. Where the reference is
-silent and the backends agree, it is not a defect: write it down as a
-finding of type `idea` with the question, and move on. Never decide such a
-question yourself.
+silent and the backends agree, it is not a defect. Write it down as a
+finding of type `idea` only when a program written to the rules runs into
+the question in ordinary use; otherwise drop it. Never decide such a
+question yourself. At most two findings of type `idea` per night.
 
 A defect also needs a program someone would write. Count only code that
 follows the reference and the STRICT style: declared variables, the
@@ -99,7 +100,22 @@ written to the rules would ever do this. Not themes and not findings:
   interpreter crashes on it;
 - values outside a documented range when both backends answer the same;
 - a second ticket for the same root as one already filed tonight: add it
-  to that finding instead.
+  to that finding instead;
+- input that is nonsense for the builtin, whatever the backends answer
+  (unless one crashes): an empty prefix to `MKTEMP$`, a text that is not a
+  date to `YEAR` or `WEEKDAY`, `COUNT` over cells of mixed kinds, `REDUCE`
+  over a matrix or an empty array without a start value, `VAL` of digits
+  past 2^53, a codepage name on a platform that has none;
+- differences only in how a result or an error looks: the sign of `NaN` or
+  of `-0`, an error number or the wording of an error message, a time zone
+  name;
+- a rarely used corner of the language that no program depends on: what
+  `ERR` answers outside a `CATCH`, how an instance prints whose member was
+  never written, a field of a module's exported instance.
+
+These were filed before and parked as misuse (trakr #1136, #1230, #1256,
+#1316, #1325, #1329, #1330, #1337, #1338, #1528, #1533, #1609, #1688,
+#1690, #1704, #1724, #1726): do not file them or their kind again.
 
 When the reference promises one of these, it is the sentence that is too
 wide: file one finding of type `idea` that names it, not a bug.
