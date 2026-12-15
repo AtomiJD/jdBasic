@@ -1,0 +1,83 @@
+' WAV headers with a chunk size that wraps, a sample rate far below audio
+' rates or a bit depth no loader reads are refused or read, never looped on
+' or blown up. The checks reach the loader of builds without GFX; with GFX
+' the files go through SDL and the test shows it ends on each of them.
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+IF NOT OS.FEATURE("SOUND") THEN
+    PRINT "SKIP: build has no SOUND sequencer"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END
+ENDIF
+
+FUNC MakeWav(chunk_size AS INTEGER, srate AS INTEGER, bits AS INTEGER, data_len AS INTEGER) AS STRING
+    DIM fmt_chunk$ AS STRING = PACK$("<4aissiiss", "fmt ", 16, 1, 1, srate, srate * 2, 2, bits)
+    DIM odd_chunk$ AS STRING = PACK$("<4ai", "junk", chunk_size)
+    DIM data_chunk$ AS STRING = PACK$("<4ai", "data", data_len) + REPEAT$(CHR$(0), data_len)
+    DIM body$ AS STRING = "WAVE" + fmt_chunk$ + data_chunk$ + odd_chunk$
+    RETURN PACK$("<4ai", "RIFF", LEN(body$)) + body$
+ENDFUNC
+
+FUNC LoadEnds(path$ AS STRING) AS STRING
+    DIM what$ AS STRING = "loaded"
+    TRY
+        SFX.LOAD 3, path$
+    CATCH
+        what$ = "refused"
+    ENDTRY
+    RETURN what$
+ENDFUNC
+
+SOUND.INIT "PULL"
+DIM dir$ AS STRING = MKTEMP$("wav1617")
+MKDIR dir$
+
+DIM wrap_a$ AS STRING = PATH.JOIN$(dir$, "wrap_a.wav")
+BINWRITER wrap_a$, MakeWav(4294967288, 48000, 16, 64)
+DIM t0 AS DOUBLE = TICK()
+DIM got$ AS STRING = LoadEnds(wrap_a$)
+Check(TICK() - t0 < 5000, "a chunk size of FFFFFFF8 ends (" + got$ + ")")
+
+DIM wrap_b$ AS STRING = PATH.JOIN$(dir$, "wrap_b.wav")
+BINWRITER wrap_b$, MakeWav(4294967287, 48000, 16, 64)
+t0 = TICK()
+got$ = LoadEnds(wrap_b$)
+Check(TICK() - t0 < 5000, "a chunk size of FFFFFFF7 ends (" + got$ + ")")
+
+DIM slow$ AS STRING = PATH.JOIN$(dir$, "slow.wav")
+BINWRITER slow$, MakeWav(4, 1, 16, 4000)
+DIM heap0 AS INTEGER = SYS.HEAP()
+t0 = TICK()
+got$ = LoadEnds(slow$)
+Check(TICK() - t0 < 5000, "a sample rate of 1 ends (" + got$ + ")")
+Check(SYS.HEAP() - heap0 < 100000000, "a sample rate of 1 does not allocate for 48000 times the frames")
+
+DIM odd_bits$ AS STRING = PATH.JOIN$(dir$, "bits12.wav")
+BINWRITER odd_bits$, MakeWav(4, 48000, 12, 64)
+got$ = LoadEnds(odd_bits$)
+Check(LEN(got$) > 0, "12-bit samples end (" + got$ + ")")
+
+DIM fine$ AS STRING = PATH.JOIN$(dir$, "fine.wav")
+BINWRITER fine$, MakeWav(4, 48000, 16, 64)
+Check(LoadEnds(fine$) = "loaded", "a plain 16-bit WAV with a trailing chunk loads")
+
+KILL wrap_a$
+KILL wrap_b$
+KILL slow$
+KILL odd_bits$
+KILL fine$
+RMDIR dir$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

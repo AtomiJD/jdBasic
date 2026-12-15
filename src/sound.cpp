@@ -3040,10 +3040,15 @@ static SoundChunk load_wav_file(const std::string& path, const std::string& who)
         } else if (memcmp(&b[p], "data", 4) == 0) {
             dataOff = (uint32_t)(p + 8); dataLen = csz;
         }
-        p += 8 + csz + (csz & 1); // chunks are word-aligned
+        if ((size_t)csz > (size_t)fsz - p - 8) break;
+        p += 8 + (size_t)csz + (csz & 1); // chunks are word-aligned
     }
     if (dataOff == 0 || channels == 0 || bits == 0)
         throw jdError(ErrCode::RUNTIME_ERROR, who + " failed: malformed WAV: " + path);
+    if (bits != 8 && bits != 16 && bits != 24 && bits != 32)
+        throw jdError(ErrCode::RUNTIME_ERROR, who + " failed: " + std::to_string(bits) + "-bit samples are not read: " + path);
+    if (srate != 0 && (srate < 1000 || srate > 768000))
+        throw jdError(ErrCode::RUNTIME_ERROR, who + " failed: sample rate " + std::to_string(srate) + " outside 1000 to 768000: " + path);
     if ((size_t)dataOff + dataLen > (size_t)fsz) dataLen = (uint32_t)fsz - dataOff;
 
     size_t bytesPerSample = bits / 8;
@@ -3091,6 +3096,10 @@ static SoundChunk load_wav_file(const std::string& path, const std::string& who)
     Uint8* buf; Uint32 len;
     if (!SDL_LoadWAV(path.c_str(), &spec, &buf, &len))
         throw jdError(ErrCode::RUNTIME_ERROR, who + " failed: " + std::string(SDL_GetError()));
+    if (spec.freq < 1000 || spec.freq > 768000) {
+        SDL_free(buf);
+        throw jdError(ErrCode::RUNTIME_ERROR, who + " failed: sample rate " + std::to_string(spec.freq) + " outside 1000 to 768000: " + path);
+    }
 
     // Convert to target format
     SDL_AudioSpec target; target.freq = SAMPLE_RATE; target.format = SDL_AUDIO_F32; target.channels = 2;

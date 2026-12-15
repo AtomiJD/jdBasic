@@ -4429,7 +4429,7 @@ GUI.END
 * **`SOUND.QUEUED() -> integer`**: Returns the number of bytes still waiting in the PLAYBUFFER queue. Useful for keeping the buffer between min/max watermarks without overflowing or underrunning. Returns 0 if `SOUND.INIT` hasn't run.
 * **`SOUND.NOTE pattern$, [loop], [debug]`**: Programs a note pattern into the live-coding sequencer, in the same mini-notation `SOUND.SEQ` uses, including the parallel form `< melody , bass >`. `loop` repeats the pattern (default `FALSE`); `debug` dumps the parsed events per track to stderr.
 * **`SOUND.STATS$() -> string`**: Returns `"triggers=N alloc_fail=M"` since the last call and resets both counters. `alloc_fail` counting up means the mixer ran out of voices.
-* **`SFX.LOAD id, "filepath.wav"`**: Loads a WAV file into memory slot `id`.
+* **`SFX.LOAD id, "filepath.wav"`**: Loads a WAV file into memory slot `id`. A file whose sample rate lies outside 1000 to 768000 Hz is refused with an error TRY catches, as by every builtin that reads a WAV file.
 * **`SFX.PLAY id`**: Plays a loaded WAV file once (fire-and-forget).
 * **`MUSIC.PLAY id, [loop_bool]`**: Plays a loaded WAV file as background music. Defaults to looping.
 * **`MUSIC.STOP`**: Immediately stops the background music.
