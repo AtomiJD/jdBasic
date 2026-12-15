@@ -11629,8 +11629,7 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_container(const TypedValue& 
     // The answer of a builtin called right here is a value nothing else
     // knows, and goes once it is converted. A user FUNC may answer its
     // parameter, which is the caller's value.
-    bool fresh = src && src->kind == ExprKind::CALL && !user_functions.count(src->func_name) &&
-                 !lookup_var(src->func_name);
+    bool fresh = call_answers_own_vm_value(src);
     int mode = (is_map ? 1 : 0) | 2 | (fresh ? 4 : 0) | (variable ? 8 : 0);
     LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
     LLVMValueRef a[] = { rt, bits, LLVMConstInt(i32_type, mode, 0) };
@@ -11644,6 +11643,78 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_container(const TypedValue& 
     }
     m_raise_pending = true;
     return { p, kind };
+}
+
+// The answer of a builtin called right here is a value nothing else knows.
+// A user FUNC may answer its parameter, and IIF answers one of its arms,
+// both values the caller still holds.
+bool LLVMCodegen::call_answers_own_vm_value(const Expr* src) {
+    if (!src || src->kind != ExprKind::CALL) return false;
+    if (user_functions.count(src->func_name) || lookup_var(src->func_name)) return false;
+    std::string up = src->func_name;
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    return up != "IIF";
+}
+
+LLVMValueRef LLVMCodegen::native_array_arg(const TypedValue& tv, const Expr* src) {
+    // A VM value that is no array is an empty array, as the interpreter
+    // reads it here. A builtin's answer goes once it is converted. The tree
+    // is never registered: the answer may keep its maps and texts where no
+    // count sees them, so no drain may free it.
+    auto from_vm = [&](LLVMValueRef bits) -> LLVMValueRef {
+        auto* conv = get_runtime_func("__jdrt_handle_to_container");
+        LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+        if (!conv || !hg) return LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "naa_raw");
+        bool fresh = call_answers_own_vm_value(src);
+        LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+        LLVMValueRef a[] = { rt, bits, LLVMConstInt(i32_type, fresh ? 4 : 0, 0) };
+        return LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "naa_tree");
+    };
+    if (tv.tag == JD_TAG_VM_HANDLE) {
+        LLVMValueRef bits = tv.val;
+        if (LLVMTypeOf(bits) == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "naa_bits");
+        return from_vm(bits);
+    }
+    if (jd_is_f64_tag(tv.tag))
+        return LLVMBuildIntToPtr(builder, pun_f64_to_i64(tv.val), i8_ptr_type, "itoptr");
+    if (tv.tag == JD_TAG_RUNTIME && tv.runtime_tag &&
+        LLVMGetTypeKind(LLVMTypeOf(tv.val)) == LLVMIntegerTypeKind) {
+        // A native array passes as it is, a VM value is converted, and any
+        // other kind (a number, a text, a map) is an empty array.
+        LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "naa_isvmh");
+        LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_ARR, 0), "naa_isarr");
+        LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "naa.vm");
+        LLVMBasicBlockRef bb_not_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "naa.notvm");
+        LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlockInContext(ctx, current_fn, "naa.arr");
+        LLVMBasicBlockRef bb_other = LLVMAppendBasicBlockInContext(ctx, current_fn, "naa.other");
+        LLVMBasicBlockRef bb_join = LLVMAppendBasicBlockInContext(ctx, current_fn, "naa.join");
+        LLVMBuildCondBr(builder, is_vmh, bb_vm, bb_not_vm);
+        LLVMPositionBuilderAtEnd(builder, bb_not_vm);
+        LLVMBuildCondBr(builder, is_arr, bb_arr, bb_other);
+        LLVMPositionBuilderAtEnd(builder, bb_arr);
+        LLVMValueRef direct = LLVMBuildIntToPtr(builder, tv.val, i8_ptr_type, "naa_ptr");
+        LLVMBuildBr(builder, bb_join);
+        LLVMPositionBuilderAtEnd(builder, bb_other);
+        auto& an = runtime_funcs["__array_new"];
+        LLVMValueRef zero[] = { LLVMConstInt(i64_type, 0, 0) };
+        LLVMValueRef empty = LLVMBuildCall2(builder, an.fn_type, an.fn, zero, 1, "naa_empty");
+        LLVMBasicBlockRef bb_other_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_join);
+        LLVMPositionBuilderAtEnd(builder, bb_vm);
+        LLVMValueRef built = from_vm(tv.val);
+        LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_join);
+        LLVMPositionBuilderAtEnd(builder, bb_join);
+        LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "naa");
+        LLVMValueRef vals[] = { direct, empty, built };
+        LLVMBasicBlockRef bbs[] = { bb_arr, bb_other_end, bb_vm_end };
+        LLVMAddIncoming(phi, vals, bbs, 3);
+        return phi;
+    }
+    if (LLVMGetTypeKind(LLVMTypeOf(tv.val)) != LLVMPointerTypeKind) return coerce_to(tv, i8_ptr_type);
+    return tv.val;
 }
 
 int LLVMCodegen::declared_container_kind(const std::string& name) {
@@ -23357,16 +23428,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         TypedValue op_val = resolve_funcref(*expr.args[2], 2);
         if (op_val.tag == JD_TAG_FUNCREF) {
             TypedValue a_val = codegen_expr(*expr.args[0]);
+            LLVMValueRef a_ptr = native_array_arg(a_val, expr.args[0].get());
             TypedValue b_val = codegen_expr(*expr.args[1]);
-            auto to_ptr = [&](TypedValue tv) -> LLVMValueRef {
-                if (jd_is_f64_tag(tv.tag)) {
-                    LLVMValueRef as_i = pun_f64_to_i64(tv.val);
-                    return LLVMBuildIntToPtr(builder, as_i, i8_ptr_type, "itoptr");
-                }
-                return tv.val;
-            };
+            LLVMValueRef b_ptr = native_array_arg(b_val, expr.args[1].get());
             auto& fn = runtime_funcs["__outer_fn"];
-            LLVMValueRef args[] = { to_ptr(a_val), to_ptr(b_val), closure_enter(op_val.val) };
+            LLVMValueRef args[] = { a_ptr, b_ptr, closure_enter(op_val.val) };
             LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "outer");
             closure_leave(op_val.val, expr.args[2].get());
             TypedValue out{ result, JD_TAG_ARR };
@@ -23895,17 +23961,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         }
         if (reducer || lambda_reducer) {
             TypedValue keys_tv = codegen_expr(*expr.args[0]);
+            LLVMValueRef keys_ptr = native_array_arg(keys_tv, expr.args[0].get());
             TypedValue vals_tv = codegen_expr(*expr.args[1]);
-            auto to_ptr = [&](TypedValue tv) -> LLVMValueRef {
-                if (jd_is_f64_tag(tv.tag)) {
-                    LLVMValueRef as_i = pun_f64_to_i64(tv.val);
-                    return LLVMBuildIntToPtr(builder, as_i, i8_ptr_type, "itoptr");
-                }
-                if (LLVMGetTypeKind(LLVMTypeOf(tv.val)) != LLVMPointerTypeKind) return coerce_to(tv, i8_ptr_type);
-                return tv.val;
-            };
-            LLVMValueRef keys_ptr = to_ptr(keys_tv);
-            LLVMValueRef vals_ptr = to_ptr(vals_tv);
+            LLVMValueRef vals_ptr = native_array_arg(vals_tv, expr.args[1].get());
             // The lambda is emitted as every higher-order lambda is, with the
             // group bound as an array; with USE(...) it is a closure.
             TypedValue fn_val{ reducer, JD_TAG_FUNCREF };

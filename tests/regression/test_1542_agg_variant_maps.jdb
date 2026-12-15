@@ -1,0 +1,136 @@
+' AGG and OUTER over a VARIANT that holds an array of maps from JSON.PARSE,
+' as the values and as the keys, read from a global, a FUNC local, a VARIANT
+' parameter and a call written in place; a VARIANT of numbers alongside.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM two AS STRING = "[{" + q + "v" + q + ": 1}, {" + q + "v" + q + ": 2}]"
+DIM three AS STRING = "[{" + q + "v" + q + ": 1}, {" + q + "v" + q + ": 2}, {" + q + "v" + q + ": 5}]"
+
+' The values are the maps
+DIM docs AS VARIANT = JSON.PARSE(two)
+DIM ks AS ARRAY = [100, 100]
+DIM bands AS ARRAY = AGG(ks, docs, LAMBDA g -> LEN(g))
+Check(LEN(bands) = 1, "one group: " + STR$(LEN(bands)))
+Check(bands[0][0] = 100 ANDALSO bands[0][1] = 2, "group 100 holds two maps")
+
+DIM docs3 AS VARIANT = JSON.PARSE(three)
+DIM k3 AS ARRAY = [1, 2, 1]
+DIM firstv AS ARRAY = AGG(k3, docs3, LAMBDA g -> g[LEN(g) - 1]{"v"})
+Check(LEN(firstv) = 2, "two groups")
+Check(firstv[0][0] = 1 ANDALSO firstv[0][1] = 5, "group 1 ends with v 5")
+Check(firstv[1][0] = 2 ANDALSO firstv[1][1] = 2, "group 2 holds v 2")
+
+' A group the reducer answers stays readable after the VARIANT lets go
+DIM kept AS ARRAY = AGG(k3, docs3, LAMBDA g -> g)
+docs3 = 0
+DIM filler AS ARRAY = JSON.PARSE("[1, 2, 3, 4, 5, 6, 7, 8]")
+Check(LEN(kept) = 2 ANDALSO LEN(kept[0][1]) = 2, "kept groups have their sizes")
+Check(kept[0][1][1]{"v"} = 5 ANDALSO kept[1][1][0]{"v"} = 2, "kept groups read their maps")
+
+' The keys are the maps
+DIM dk AS VARIANT = JSON.PARSE(three)
+DIM byk AS ARRAY = AGG(dk, [7, 7, 7], LAMBDA g -> SUM(g))
+dk = 0
+Check(LEN(byk) = 3, "three map keys, three groups: " + STR$(LEN(byk)))
+Check(byk[2][0]{"v"} = 5 ANDALSO byk[2][1] = 7, "last map key and its sum")
+
+' A JSON.PARSE written in place
+DIM inl AS ARRAY = AGG([3, 3, 4], JSON.PARSE(three), LAMBDA g -> LEN(g))
+Check(LEN(inl) = 2 ANDALSO inl[0][1] = 2 ANDALSO inl[1][1] = 1, "in place: [[3, 2], [4, 1]]")
+
+' A FUNC local and a VARIANT parameter
+FUNC BandsLocal(srcText AS STRING) AS ARRAY
+    DIM loc AS VARIANT = JSON.PARSE(srcText)
+    RETURN AGG([9, 9, 8], loc, LAMBDA g -> LEN(g))
+ENDFUNC
+FUNC BandsOf(v AS VARIANT) AS ARRAY
+    RETURN AGG([9, 9, 8], v, LAMBDA g -> LEN(g))
+ENDFUNC
+DIM fl AS ARRAY = BandsLocal(three)
+Check(LEN(fl) = 2 ANDALSO fl[0][0] = 9 ANDALSO fl[0][1] = 2 ANDALSO fl[1][1] = 1, "FUNC local VARIANT")
+DIM dp AS VARIANT = JSON.PARSE(three)
+DIM fp AS ARRAY = BandsOf(dp)
+Check(LEN(fp) = 2 ANDALSO fp[0][1] = 2 ANDALSO fp[1][0] = 8, "VARIANT parameter")
+
+' A VARIANT of numbers
+DIM nums AS VARIANT = [4, 5, 6]
+DIM ns AS ARRAY = AGG([1, 1, 2], nums, LAMBDA g -> SUM(g))
+Check(LEN(ns) = 2 ANDALSO ns[0][1] = 9 ANDALSO ns[1][1] = 6, "VARIANT of numbers")
+
+' OUTER over the maps
+DIM od AS VARIANT = JSON.PARSE(three)
+DIM table AS ARRAY = OUTER(od, [1, 2], LAMBDA d, n -> d{"v"} * n)
+Check(LEN(table) = 3 ANDALSO table[0][1] = 2 ANDALSO table[2][1] = 10, "OUTER over maps")
+
+' Many passes over one VARIANT
+DIM i AS INTEGER
+DIM total AS DOUBLE = 0
+DIM again AS ARRAY
+FOR i = 1 TO 200
+    again = AGG(k3, od, LAMBDA g -> LEN(g))
+    total = total + again[0][1]
+NEXT i
+Check(total = 400, "200 passes: " + STR$(total))
+
+' Loops end their passes by letting go of what a pass made: what the answer
+' keeps of the maps stays readable after them
+DIM dl AS VARIANT = JSON.PARSE(three)
+DIM keptl AS ARRAY
+FOR i = 1 TO 3
+    keptl = AGG(k3, dl, LAMBDA g -> g)
+NEXT i
+DIM spill AS ARRAY
+FOR i = 1 TO 3
+    spill = JSON.PARSE(three)
+NEXT i
+Check(keptl[0][1][0]{"v"} = 1 ANDALSO keptl[0][1][1]{"v"} = 5 ANDALSO keptl[1][1][0]{"v"} = 2, "groups kept over loop passes")
+
+DIM rowsl AS ARRAY = []
+FOR i = 1 TO 3
+    rowsl = APPEND(rowsl, AGG(dl, [7, 7, 7], LAMBDA g -> SUM(g)))
+    spill = JSON.PARSE(three)
+NEXT i
+Check(LEN(rowsl) = 9 ANDALSO rowsl[2][0]{"v"} = 5 ANDALSO rowsl[3][0]{"v"} = 1, "map keys appended over loop passes")
+
+DIM names AS VARIANT = JSON.PARSE("[" + q + "a" + q + ", " + q + "bb" + q + ", " + q + "a" + q + "]")
+DIM byname AS ARRAY
+DIM lens AS ARRAY
+FOR i = 1 TO 50
+    byname = AGG(names, [1, 2, 3], LAMBDA g -> SUM(g))
+    lens = OUTER(names, [1, 2], LAMBDA s, n -> LEN(s) * n)
+NEXT i
+Check(LEN(byname) = 2 ANDALSO byname[0][0] = "a" ANDALSO byname[0][1] = 4 ANDALSO byname[1][0] = "bb", "text keys over loop passes")
+Check(lens[1][1] = 4 ANDALSO lens[2][0] = 1, "OUTER over texts over loop passes")
+
+' IIF hands back one of the variables it names, which keep their values
+DIM pick_a AS VARIANT = JSON.PARSE("[{" + q + "v" + q + ": 1}, {" + q + "v" + q + ": 2}]")
+DIM pick_b AS VARIANT = JSON.PARSE("[{" + q + "v" + q + ": 3}]")
+DIM use_a AS BOOLEAN = TRUE
+DIM via_iif AS ARRAY = AGG([5, 5], IIF(use_a, pick_a, pick_b), LAMBDA g -> LEN(g))
+Check(LEN(via_iif) = 1, "AGG over IIF of two VARIANTs")
+DIM again_a AS ARRAY = AGG([5, 5], pick_a, LAMBDA g -> LEN(g))
+Check(LEN(again_a) = 1 ANDALSO again_a[0][1] = 2, "the VARIANT IIF chose still holds its array")
+
+' a VARIANT holding a number or a text is an empty array
+DIM num_v AS VARIANT = 5
+DIM txt_v AS VARIANT = "abc"
+DIM from_num AS ARRAY = AGG(num_v, [1], LAMBDA g -> LEN(g))
+Check(LEN(from_num) = 0, "AGG over a VARIANT holding a number answers an empty array")
+DIM from_txt AS ARRAY = AGG([1], txt_v, LAMBDA g -> LEN(g))
+Check(LEN(from_txt) = 0, "AGG over a VARIANT holding a text answers an empty array")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

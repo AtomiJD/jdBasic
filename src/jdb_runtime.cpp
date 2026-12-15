@@ -9902,7 +9902,12 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
             int32_t answer_tag = hof_answer_tag();
             if (answer_tag < 0) answer_tag = reduced_tag;
             union { double d; int64_t i; } ur0; ur0.d = reduced;
-            if (ur0.i == ug.i) jdb_rc_pin(ug.i);
+            // The group kept for good keeps the maps and rows it shares with
+            // the values for good as well: no count of its own holds them.
+            if (ur0.i == ug.i) {
+                jdb_rc_pin(ug.i);
+                jdb_rc_pin_cells(grp);
+            }
 
             // For a holder that frees them, the row's texts are its own: a
             // copy of a text key, and the reducer's text answer, kept when it

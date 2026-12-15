@@ -604,6 +604,10 @@ private:
     TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
     TypedValue vm_handle_into_container(const TypedValue& rhs, bool is_map, const Expr* src = nullptr,
                                         bool variable = false);
+    // The array argument of AGG or OUTER as a native array pointer: a VM
+    // array becomes a counted native tree, as a variable AS ARRAY holds it.
+    bool call_answers_own_vm_value(const Expr* src);
+    LLVMValueRef native_array_arg(const TypedValue& tv, const Expr* src);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
