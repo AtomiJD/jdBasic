@@ -423,7 +423,7 @@ ELSEIF pattern$ = "strcompare" THEN
     FOR i = 1 TO passes
         IF "x" + STR$(i) = "y" THEN hits = hits + 1
         IF "x" + STR$(i) < "a" THEN hits = hits + 1
-        IF STR$(i) = i THEN hits = hits + 1
+        IF VAL(STR$(i)) = i THEN hits = hits + 1
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "formattagged" THEN
