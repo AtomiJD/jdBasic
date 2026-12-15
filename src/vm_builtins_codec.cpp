@@ -3,6 +3,7 @@
 #include "vm_internal.h"
 #include "jdv.h"
 #include "jdb_crypto.h"
+#include <algorithm>
 
 // ── SHA-256 (FIPS 180-4) ────────────────────────────────────
 // Byte oriented, so a key or message carrying a NUL is hashed in full.
@@ -273,6 +274,8 @@ static std::vector<ZipEntry> zip_scan(const std::string& buf) {
         uint16_t extra_len = get16(buf, p + 30);
         uint16_t comment_len = get16(buf, p + 32);
         e.local_offset = get32(buf, p + 42);
+        if (p + 46 + name_len > buf.size())
+            throw std::runtime_error("ZIP: damaged central directory");
         e.name = buf.substr(p + 46, name_len);
         entries.push_back(e);
         p += 46 + name_len + extra_len + comment_len;
@@ -280,22 +283,57 @@ static std::vector<ZipEntry> zip_scan(const std::string& buf) {
     return entries;
 }
 
-static std::string zip_extract(const std::string& buf, const ZipEntry& e) {
+// ZIP.READ unpacks at most this many bytes in total, summed over the sizes
+// the central directory declares.
+constexpr uint64_t kZipReadLimit = (uint64_t)1 << 30;
+
+// Checks an entry's local header, whose name must be the central directory's
+// name, and answers where its data starts.
+static size_t zip_locate(const std::string& buf, const ZipEntry& e) {
     size_t p = e.local_offset;
     if (p + 30 > buf.size() || get32(buf, p) != 0x04034b50)
         throw std::runtime_error("ZIP: damaged local header for '" + e.name + "'");
     uint16_t name_len = get16(buf, p + 26);
     uint16_t extra_len = get16(buf, p + 28);
+    if (p + 30 + name_len > buf.size() || buf.compare(p + 30, name_len, e.name) != 0)
+        throw std::runtime_error("ZIP: the local header of '" + e.name + "' names another entry");
     size_t data = p + 30 + name_len + extra_len;
     if (data + e.comp_size > buf.size())
         throw std::runtime_error("ZIP: entry '" + e.name + "' runs past the end of the file");
+    return data;
+}
+
+// Every entry must own its bytes: the ranges from local header to end of
+// data may not overlap, and the declared sizes together stay within
+// kZipReadLimit. Checked before anything is unpacked.
+static void zip_check_layout(const std::string& buf, const std::vector<ZipEntry>& entries) {
+    std::vector<std::pair<size_t, size_t>> ranges;
+    uint64_t total = 0;
+    for (auto& e : entries) {
+        size_t data = zip_locate(buf, e);
+        ranges.push_back({(size_t)e.local_offset, data + e.comp_size});
+        if (!e.name.empty() && e.name.back() == '/') continue;
+        total += e.size;
+        if (total > kZipReadLimit)
+            throw std::runtime_error("ZIP: the archive unpacks to more than 1 GiB");
+    }
+    std::sort(ranges.begin(), ranges.end());
+    for (size_t i = 1; i < ranges.size(); i++)
+        if (ranges[i].first < ranges[i - 1].second)
+            throw std::runtime_error("ZIP: two entries share the same bytes of the archive");
+}
+
+static std::string zip_extract(const std::string& buf, const ZipEntry& e) {
+    size_t data = zip_locate(buf, e);
 
     std::string content;
     if (e.method == 0) {
         content = buf.substr(data, e.comp_size);
     } else if (e.method == 8) {
         std::vector<uint8_t> out;
-        if (!pdf_extract::tinfl::inflate((const uint8_t*)buf.data() + data, e.comp_size, out, false))
+        // The stream may not unpack past the size the central directory declares.
+        if (!pdf_extract::tinfl::inflate((const uint8_t*)buf.data() + data, e.comp_size, out, false,
+                                         nullptr, (size_t)e.size))
             throw std::runtime_error("ZIP: cannot inflate '" + e.name + "'");
         content.assign(out.begin(), out.end());
     } else {
@@ -501,7 +539,9 @@ void VM::register_codec_builtins() {
         std::string buf = zip_slurp(args[0].as_string()->data);
         Value m = Value::make_object();
         auto* o = m.as_object();
-        for (auto& e : zip_scan(buf)) {
+        std::vector<ZipEntry> entries = zip_scan(buf);
+        zip_check_layout(buf, entries);
+        for (auto& e : entries) {
             if (!e.name.empty() && e.name.back() == '/') continue;  // directory marker
             o->set(e.name, Value::make_string(zip_extract(buf, e)));
         }

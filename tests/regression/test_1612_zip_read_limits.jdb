@@ -1,0 +1,157 @@
+' ZIP.READ refuses an archive whose entries share bytes of the file, whose
+' local header names another entry than the central directory, or whose
+' entries together declare more than 1 GiB; ordinary archives still read.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+CONST LOCAL_SIG = 67324752
+CONST CENTRAL_SIG = 33639248
+CONST END_SIG = 101010256
+
+FUNC LocalRec(entry$ AS STRING, method AS INTEGER, crc AS DOUBLE, packed$ AS STRING, size AS DOUBLE) AS STRING
+    RETURN PACK$("<isssssiiiss", LOCAL_SIG, 20, 0, method, 0, 0, crc, LEN(packed$), size, LEN(entry$), 0) + entry$ + packed$
+ENDFUNC
+
+FUNC CentralRec(entry$ AS STRING, method AS INTEGER, crc AS DOUBLE, packed_len AS DOUBLE, size AS DOUBLE, at AS DOUBLE) AS STRING
+    RETURN PACK$("<issssssiiisssssii", CENTRAL_SIG, 20, 20, 0, method, 0, 0, crc, packed_len, size, LEN(entry$), 0, 0, 0, 0, 0, at) + entry$
+ENDFUNC
+
+FUNC Archive(body$ AS STRING, central$ AS STRING, n_entries AS INTEGER) AS STRING
+    RETURN body$ + central$ + PACK$("<issssiis", END_SIG, 0, 0, n_entries, n_entries, LEN(central$), LEN(body$), 0)
+ENDFUNC
+
+DIM dir$ AS STRING = MKTEMP$("zrl")
+MKDIR dir$
+
+FUNC ReadError(path$ AS STRING) AS STRING
+    DIM msg$ AS STRING = ""
+    TRY
+        DIM got AS MAP = ZIP.READ(path$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+DIM said$ AS STRING = ""
+DIM hello$ AS STRING = "hello"
+DIM hello_crc AS DOUBLE = CODEC.CRC32(hello$)
+
+' Two central entries naming one local record.
+DIM rec_a$ AS STRING = LocalRec("a.txt", 0, hello_crc, hello$, 5)
+DIM shared_cd$ AS STRING = CentralRec("a.txt", 0, hello_crc, 5, 5, 0)
+DIM shared$ AS STRING = dir$ + "/shared.zip"
+BINWRITER shared$, Archive(rec_a$, shared_cd$ + shared_cd$, 2)
+said$ = ReadError(shared$)
+Check(said$ <> "", "two central entries on one local record are refused")
+Check(INSTR(said$, "share") >= 0, "the refusal says the entries share bytes: " + said$)
+Check(LEN(ZIP.LIST(shared$)) = 2, "ZIP.LIST still names both central entries")
+
+' The same local record named by ten central entries.
+DIM many_cd$ AS STRING = ""
+DIM k AS INTEGER
+FOR k = 1 TO 10
+    many_cd$ = many_cd$ + CentralRec("a.txt", 0, hello_crc, 5, 5, 0)
+NEXT k
+DIM many$ AS STRING = dir$ + "/many.zip"
+BINWRITER many$, Archive(rec_a$, many_cd$, 10)
+Check(ReadError(many$) <> "", "ten central entries on one local record are refused")
+
+' Record b sits inside the stored data of record outer.
+DIM rec_b$ AS STRING = LocalRec("b.txt", 0, hello_crc, hello$, 5)
+DIM outer_crc AS DOUBLE = CODEC.CRC32(rec_b$)
+DIM rec_outer$ AS STRING = LocalRec("outer.bin", 0, outer_crc, rec_b$, LEN(rec_b$))
+DIM nested_cd$ AS STRING = CentralRec("outer.bin", 0, outer_crc, LEN(rec_b$), LEN(rec_b$), 0)
+nested_cd$ = nested_cd$ + CentralRec("b.txt", 0, hello_crc, 5, 5, 30 + LEN("outer.bin"))
+DIM nested$ AS STRING = dir$ + "/nested.zip"
+BINWRITER nested$, Archive(rec_outer$, nested_cd$, 2)
+said$ = ReadError(nested$)
+Check(said$ <> "", "a record inside another record's data is refused")
+Check(INSTR(said$, "share") >= 0, "the refusal for overlapping records says so: " + said$)
+
+' The central directory names an entry the local header does not.
+DIM renamed$ AS STRING = dir$ + "/renamed.zip"
+BINWRITER renamed$, Archive(rec_a$, CentralRec("b.txt", 0, hello_crc, 5, 5, 0), 1)
+said$ = ReadError(renamed$)
+Check(said$ <> "", "a local name other than the central name is refused")
+Check(INSTR(said$, "another") >= 0, "the refusal names the mismatch: " + said$)
+
+' Three entries of 400 MB declared each, made of a small deflate of zeros.
+DIM zeros$ AS STRING = CODEC.DEFLATE$(REPEAT$(CHR$(0), 1000), "raw")
+DIM zeros_crc AS DOUBLE = CODEC.CRC32(REPEAT$(CHR$(0), 1000))
+DIM big_body$ AS STRING = ""
+DIM big_cd$ AS STRING = ""
+DIM declared AS DOUBLE = 400 * 1024 * 1024
+DIM entry$ AS STRING
+FOR k = 1 TO 3
+    entry$ = "z" + STR$(k) + ".bin"
+    big_cd$ = big_cd$ + CentralRec(entry$, 8, zeros_crc, LEN(zeros$), declared, LEN(big_body$))
+    big_body$ = big_body$ + LocalRec(entry$, 8, zeros_crc, zeros$, declared)
+NEXT k
+DIM big$ AS STRING = dir$ + "/big.zip"
+BINWRITER big$, Archive(big_body$, big_cd$, 3)
+said$ = ReadError(big$)
+Check(said$ <> "", "entries declaring more than 1 GiB together are refused")
+Check(INSTR(said$, "1 GiB") >= 0, "the refusal names the limit: " + said$)
+
+' A deflate stream that unpacks past its declared size stops there.
+DIM long_zeros$ AS STRING = CODEC.DEFLATE$(REPEAT$(CHR$(0), 2000000), "raw")
+DIM short_crc AS DOUBLE = CODEC.CRC32(REPEAT$(CHR$(0), 1000))
+DIM over$ AS STRING = dir$ + "/over.zip"
+BINWRITER over$, Archive(LocalRec("o.bin", 8, short_crc, long_zeros$, 1000), CentralRec("o.bin", 8, short_crc, LEN(long_zeros$), 1000, 0), 1)
+Check(ReadError(over$) <> "", "a deflate stream longer than its declared size is refused")
+
+' A hand-built archive with a directory marker, a stored and a deflated entry.
+DIM text$ AS STRING = "line one" + CHR$(10) + "line two" + CHR$(10) + "line one" + CHR$(10)
+DIM text_crc AS DOUBLE = CODEC.CRC32(text$)
+DIM text_packed$ AS STRING = CODEC.DEFLATE$(text$, "raw")
+DIM good_body$ AS STRING = LocalRec("docs/", 0, 0, "", 0)
+DIM good_cd$ AS STRING = CentralRec("docs/", 0, 0, 0, 0, 0)
+good_cd$ = good_cd$ + CentralRec("docs/a.txt", 0, hello_crc, 5, 5, LEN(good_body$))
+good_body$ = good_body$ + LocalRec("docs/a.txt", 0, hello_crc, hello$, 5)
+good_cd$ = good_cd$ + CentralRec("docs/t.txt", 8, text_crc, LEN(text_packed$), LEN(text$), LEN(good_body$))
+good_body$ = good_body$ + LocalRec("docs/t.txt", 8, text_crc, text_packed$, LEN(text$))
+DIM hand$ AS STRING = dir$ + "/hand.zip"
+BINWRITER hand$, Archive(good_body$, good_cd$, 3)
+Check(ReadError(hand$) = "", "a hand-built archive with a directory reads")
+DIM hand_back AS MAP = ZIP.READ(hand$)
+Check(MAP.SIZE(hand_back) = 2, "the directory marker is skipped")
+Check(hand_back{"docs/a.txt"} = "hello", "the stored entry reads back")
+Check(hand_back{"docs/t.txt"} = text$, "the deflated entry reads back")
+
+' An archive ZIP.WRITE made.
+DIM files AS MAP = {}
+files{"a.txt"} = "abc"
+files{"data/rows.csv"} = REPEAT$("x", 5000)
+files{"bin.dat"} = CHR$(0) + CHR$(255) + CHR$(1)
+DIM written$ AS STRING = dir$ + "/written.zip"
+DIM n_written AS DOUBLE = ZIP.WRITE(written$, files)
+Check(ReadError(written$) = "", "a ZIP.WRITE archive reads")
+DIM back AS MAP = ZIP.READ(written$)
+Check(MAP.SIZE(back) = 3, "every ZIP.WRITE entry comes back")
+Check(back{"data/rows.csv"} = files{"data/rows.csv"}, "the deflated ZIP.WRITE entry is unchanged")
+Check(back{"bin.dat"} = files{"bin.dat"}, "the binary ZIP.WRITE entry is unchanged")
+
+KILL shared$
+KILL many$
+KILL nested$
+KILL renamed$
+KILL big$
+KILL over$
+KILL hand$
+KILL written$
+RMDIR dir$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
