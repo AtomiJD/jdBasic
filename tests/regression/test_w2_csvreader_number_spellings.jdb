@@ -126,11 +126,11 @@ t = CSVREADER(csv_path)
 Check(IsNumber(t[0][0], 5), "a quoted ' 5 ' is 5")
 Check(IsText(t[0][1], "0x10"), "a quoted 0x10 is text")
 
-' forced columns read as before
+' forced number columns cut the blanks around the number, as inference does
 c = ReadTyped(" 5,5 ,0x10", ["INTEGER", "INTEGER", "INTEGER"])
-Check(c[0] = 5 ANDALSO c[1] = 0 ANDALSO c[2] = 16, "an INTEGER column reads ' 5' as 5, '5 ' as 0 and 0x10 as 16")
+Check(c[0] = 5 ANDALSO c[1] = 5 ANDALSO c[2] = 16, "an INTEGER column reads ' 5' and '5 ' as 5 and 0x10 as 16")
 c = ReadTyped(" 1.5,1.5 ,0x10", ["DOUBLE", "DOUBLE", "DOUBLE"])
-Check(c[0] = 1.5 ANDALSO c[1] = 0 ANDALSO c[2] = 16, "a DOUBLE column reads ' 1.5' as 1.5, '1.5 ' as 0 and 0x10 as 16")
+Check(c[0] = 1.5 ANDALSO c[1] = 1.5 ANDALSO c[2] = 16, "a DOUBLE column reads ' 1.5' and '1.5 ' as 1.5 and 0x10 as 16")
 c = ReadTyped(" 5 ,0x10", ["STRING", "STRING"])
 Check(IsText(c[0], " 5 ") ANDALSO IsText(c[1], "0x10"), "a STRING column keeps the cell as written")
 c = ReadTyped(" 5 , 6 ", ["AUTO"])

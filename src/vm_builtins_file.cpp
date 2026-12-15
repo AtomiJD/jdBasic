@@ -313,8 +313,16 @@ void VM::register_file_builtins() {
     // One CSV cell → Value, honoring a per-column target type. Type names
     // follow the AS declaration types: AUTO (infer int → double → string),
     // STRING, INTEGER, DOUBLE, DATE, BOOLEAN.
-    auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& cell, const std::string& want) -> Value {
-        if (want == "STRING") return Value::make_string(cell);
+    auto csv_cell_value = [parse_csv_date, parse_csv_double](const std::string& raw, const std::string& want) -> Value {
+        if (want == "STRING") return Value::make_string(raw);
+        // A number column reads the cell without the blanks around it, as
+        // inference does.
+        std::string cell = raw;
+        if (want == "INTEGER" || want == "DOUBLE") {
+            size_t from = raw.find_first_not_of(" \t");
+            size_t to = raw.find_last_not_of(" \t");
+            cell = (from == std::string::npos) ? std::string() : raw.substr(from, to - from + 1);
+        }
         if (want == "INTEGER") {
             // A cell that is no number reads as 0. nan and inf are no numbers
             // here; of all the spellings strtod takes only theirs hold an n.
