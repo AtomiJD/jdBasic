@@ -1,0 +1,186 @@
+' A regular expression that does not compile is an error that names the
+' pattern, in REGEX.MATCH, REGEX.FINDALL and REGEX.REPLACE$, in both backends.
+' A pattern that compiles and finds nothing is no error.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM quote$ AS STRING = CHR$(34)
+
+' What each function raises, or "" when it raises nothing.
+FUNC MatchError(pattern$ AS STRING, text$ AS STRING) AS STRING
+    DIM message$ AS STRING = ""
+    TRY
+        DIM answer AS VARIANT = REGEX.MATCH(pattern$, text$)
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    RETURN message$
+ENDFUNC
+
+FUNC FindallError(pattern$ AS STRING, text$ AS STRING) AS STRING
+    DIM message$ AS STRING = ""
+    TRY
+        DIM found AS ARRAY = REGEX.FINDALL(pattern$, text$)
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    RETURN message$
+ENDFUNC
+
+FUNC ReplaceError(pattern$ AS STRING, text$ AS STRING) AS STRING
+    DIM message$ AS STRING = ""
+    TRY
+        DIM changed$ AS STRING = REGEX.REPLACE$(pattern$, text$, "X")
+    CATCH
+        message$ = ERRMSG$
+    ENDTRY
+    RETURN message$
+ENDFUNC
+
+FUNC Wanted(pattern$ AS STRING) AS STRING
+    RETURN "REGEX: " + quote$ + pattern$ + quote$ + " is not a valid regular expression"
+ENDFUNC
+
+SUB CheckInvalid(pattern$ AS STRING)
+    DIM want$ AS STRING = Wanted(pattern$)
+    DIM got$ AS STRING = MatchError(pattern$, "abc")
+    Check(INSTR(got$, want$) >= 0, "REGEX.MATCH with " + pattern$ + " raises and names the pattern, got [" + got$ + "]")
+    got$ = FindallError(pattern$, "abc")
+    Check(INSTR(got$, want$) >= 0, "REGEX.FINDALL with " + pattern$ + " raises and names the pattern, got [" + got$ + "]")
+    got$ = ReplaceError(pattern$, "abc")
+    Check(INSTR(got$, want$) >= 0, "REGEX.REPLACE$ with " + pattern$ + " raises and names the pattern, got [" + got$ + "]")
+ENDSUB
+
+' ================= patterns that do not compile =================
+
+CheckInvalid("(")
+CheckInvalid("[a-")
+CheckInvalid("(a")
+CheckInvalid("[")
+CheckInvalid("a(b")
+CheckInvalid("x[0-9")
+CheckInvalid("(?i)(")
+
+' ================= the forms the pattern arrives in =================
+
+FUNC BadPattern() AS STRING
+    RETURN "[a-"
+ENDFUNC
+
+SUB TestForms()
+    DIM caught AS INTEGER = 0
+    TRY
+        IF REGEX.MATCH("(", "x") THEN PRINT "matched"
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("(")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        PRINT LEN(REGEX.FINDALL("[a-", "abc"))
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("[a-")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        PRINT REGEX.REPLACE$("(", "a(b", "X")
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("(")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        PRINT LEN(REGEX.FINDALL(BadPattern(), "abc"))
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("[a-")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    DIM cells AS ARRAY = ["a", "("]
+    TRY
+        PRINT REGEX.REPLACE$(cells[1], "abc", "X")
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("(")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    DIM holder AS MAP = {"pattern": "(a"}
+    TRY
+        PRINT LEN(REGEX.FINDALL(holder{"pattern"}, "abc"))
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("(a")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    TRY
+        PRINT REGEX.REPLACE$("[" + "a-", "abc", "X")
+    CATCH
+        IF INSTR(ERRMSG$, Wanted("[a-")) >= 0 THEN caught = caught + 1
+    ENDTRY
+    Check(caught = 7, "literal, FUNC result, array cell, map field and expression all raise, got " + STR$(caught))
+ENDSUB
+TestForms()
+
+' ================= the same pattern raises every time =================
+
+SUB TestAgain()
+    DIM i AS INTEGER
+    DIM times AS INTEGER = 0
+    FOR i = 1 TO 3
+        IF MatchError("(", "x") <> "" THEN times = times + 1
+    NEXT
+    Check(times = 3, "the same invalid pattern raises on every call, got " + STR$(times))
+ENDSUB
+TestAgain()
+
+' ================= patterns that compile =================
+
+SUB TestValid()
+    TRY
+        DIM yes AS VARIANT = REGEX.MATCH("[a-c]+", "abc")
+        Check(STR$(yes) = "TRUE", "a pattern that matches answers TRUE")
+        DIM nope AS VARIANT = REGEX.MATCH("[a-c]+", "xyz")
+        Check(STR$(nope) = "FALSE", "a pattern that does not match answers FALSE and raises nothing")
+        DIM groups AS VARIANT = REGEX.MATCH("(\d+)-(\d+)", "12-34")
+        Check(LEN(groups) = 2, "a pattern with groups answers the groups")
+        DIM found AS ARRAY = REGEX.FINDALL("\d+", "a1b22c333")
+        Check(LEN(found) = 3 ANDALSO found[2] = "333", "REGEX.FINDALL finds every match")
+        DIM unmatched AS ARRAY = REGEX.FINDALL("\d+", "abc")
+        Check(LEN(unmatched) = 0, "REGEX.FINDALL without a match answers an empty array and raises nothing")
+        Check(REGEX.REPLACE$("\(", "a(b", "X") = "aXb", "an escaped parenthesis is a valid pattern")
+        Check(REGEX.REPLACE$("\d", "abc", "X") = "abc", "REGEX.REPLACE$ without a match answers the text and raises nothing")
+        Check(REGEX.REPLACE$("(?i)HELLO", "say hello", "bye") = "say bye", "a leading (?i) is read")
+        Check(REGEX.REPLACE$("", "ab", "-") = "-a-b-", "an empty pattern is valid")
+    CATCH
+        Check(FALSE, "valid patterns: raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestValid()
+
+' ================= after many different patterns =================
+
+SUB TestManyPatterns()
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    TRY
+        FOR i = 1 TO 600
+            IF REGEX.REPLACE$("k" + STR$(i) + "$", "k" + STR$(i), "") = "" THEN hits = hits + 1
+        NEXT
+    CATCH
+        Check(FALSE, "600 different patterns: raised " + ERRMSG$)
+    ENDTRY
+    Check(hits = 600, "600 different patterns each match, got " + STR$(hits))
+    CheckInvalid("(late")
+    CheckInvalid("[late")
+    Check(MatchError("(late", "x") <> "", "after 600 patterns an invalid one raises on every call")
+    TRY
+        Check(REGEX.REPLACE$("z+", "azzb", "-") = "a-b", "after 600 patterns a new valid one works")
+    CATCH
+        Check(FALSE, "after 600 patterns a new valid one raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+TestManyPatterns()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -127,6 +127,11 @@ private:
     // NAME(args) followed by [..], {..} or .field steps and then `=`.
     // Looks at tokens only and consumes none.
     bool call_chain_assign_ahead();
+    // TRUE when the tokens from the current `[` or `{` on read as [..],
+    // {..} and .field steps followed by `=`: the rest of an assignment
+    // target, not the first argument of a call without parentheses.
+    // Looks at tokens only and consumes none.
+    bool index_chain_assign_ahead();
     // container[index] = val where the container is an expression: the
     // container is held in a temp and written through it, the statements
     // of `t = container` + `t[index] = val`. A map or an array is a

@@ -1,0 +1,121 @@
+' A number handed to a $ parameter of a SUB or FUNC is refused by jdBasic -c
+' with a message that names the call, as for a parameter declared AS STRING;
+' before, the compiled program crashed. The same holds for a number the
+' declarations name (a DOUBLE variable, a FUNC AS DOUBLE, arithmetic and
+' math on those) handed to either kind of text parameter. The interpreter
+' passes the number on. A text, a date, a VARIANT, a map field and an array
+' cell are accepted by both backends.
+'
+' The programs are written to a temp directory. In the source lines ~ stands
+' for a double quote and | for a line break.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC WriteCase$(case_name$, body$) AS STRING
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    TXTWRITER source_path$, REPLACE$(REPLACE$(body$, "~", CHR$(34)), "|", CHR$(10)) + CHR$(10)
+    RETURN source_path$
+ENDFUNC
+
+' -c writes no exe and says the wanted words; the interpreter prints wanted$.
+SUB Refused(case_name$, body$, says$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ": the interpreter passes the value on")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = "" + child{"output"}
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(INSTR(said$, says$) >= 0, title$ + ": -c says " + says$)
+    IF NOT no_exe ORELSE INSTR(said$, says$) < 0 THEN PRINT "  compiler said: "; said$
+ENDSUB
+
+SUB Accepted(case_name$, body$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ", interpreted")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        child = OS.EXEC(exe_path$, [])
+        DIM got$ AS STRING = TRIM$(REPLACE$("" + child{"output"}, CHR$(13), ""))
+        Check(got$ = wanted$, title$ + ", compiled")
+        IF got$ <> wanted$ THEN PRINT "  got: "; got$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sigilnum")
+    MKDIR work$
+
+    DIM head$ AS STRING = "OPTION ~EXPLICIT~|SUB Show(label$)|    PRINT ~[~ + label$ + ~]~|ENDSUB|SUB ShowText(label AS STRING)|    PRINT ~[~ + label + ~]~|ENDSUB|FUNC Half(x AS DOUBLE) AS DOUBLE|    RETURN x / 2|ENDFUNC|DIM d AS DOUBLE = 2.5|DIM n AS INTEGER = 5|"
+    DIM sigil$ AS STRING = "to parameter 1 of SHOW, which is a $ parameter; wrap it with STR$"
+    DIM declared$ AS STRING = "to parameter 1 of SHOWTEXT, which is declared AS STRING; wrap it with STR$"
+
+    ' a $ parameter
+    Refused("lit_int", head$ + "Show(7)", "error at 13: cannot pass INTEGER " + sigil$, "[7]", "a whole number literal to a $ parameter")
+    Refused("lit_dbl", head$ + "Show(1.5)", "cannot pass DOUBLE " + sigil$, "[1.5]", "a fraction literal to a $ parameter")
+    Refused("lit_bool", head$ + "Show(TRUE)", "cannot pass BOOLEAN " + sigil$, "[TRUE]", "a truth value to a $ parameter")
+    Refused("var_int", head$ + "Show(n)", "cannot pass INTEGER " + sigil$, "[5]", "an INTEGER variable to a $ parameter")
+    Refused("var_dbl", head$ + "Show(d)", "cannot pass DOUBLE " + sigil$, "[2.5]", "a DOUBLE variable to a $ parameter")
+    Refused("sum", head$ + "Show(d + 1)", "cannot pass DOUBLE " + sigil$, "[3.5]", "a sum of numbers to a $ parameter")
+    Refused("func", head$ + "Show(Half(9))", "cannot pass DOUBLE " + sigil$, "[4.5]", "the answer of a FUNC AS DOUBLE to a $ parameter")
+    Refused("math", head$ + "Show(SQR(16))", "cannot pass DOUBLE " + sigil$, "[4]", "the answer of SQR to a $ parameter")
+    Refused("len", head$ + "Show(LEN(~ab~))", "cannot pass INTEGER " + sigil$, "[2]", "the answer of LEN to a $ parameter")
+    Refused("local", head$ + "SUB Inner(p AS DOUBLE)|    DIM q AS DOUBLE = p * 2|    Show(q)|ENDSUB|Inner(4)", "error at 15: cannot pass DOUBLE " + sigil$, "[8]", "a DOUBLE local to a $ parameter")
+    Refused("param", head$ + "SUB Inner(p AS DOUBLE)|    Show(p)|ENDSUB|Inner(4)", "error at 14: cannot pass DOUBLE " + sigil$, "[4]", "a DOUBLE parameter to a $ parameter")
+    Refused("second", "OPTION ~EXPLICIT~|SUB Pair(label$, got$, want$)|    PRINT label$ + ~:~ + got$ + ~:~ + want$|ENDSUB|Pair(~a~, ~24~, 24)", "error at 5: cannot pass INTEGER to parameter 3 of PAIR, which is a $ parameter", "a:24:24", "a number to the third $ parameter")
+
+    ' a parameter declared AS STRING takes the same numbers the same way
+    Refused("str_var", head$ + "ShowText(d)", "cannot pass DOUBLE " + declared$, "[2.5]", "a DOUBLE variable to an AS STRING parameter")
+    Refused("str_func", head$ + "ShowText(Half(9))", "cannot pass DOUBLE " + declared$, "[4.5]", "the answer of a FUNC AS DOUBLE to an AS STRING parameter")
+    Refused("str_sum", head$ + "ShowText(d + 1)", "cannot pass DOUBLE " + declared$, "[3.5]", "a sum of numbers to an AS STRING parameter")
+
+    ' texts and values whose kind the running program knows
+    Accepted("texts", head$ + "DIM s$ AS STRING = ~sv~|Show(~t~)|Show(s$)|Show(STR$(d))|Show(~n=~ + n)|ShowText(STR$(n))", "[t]" + CHR$(10) + "[sv]" + CHR$(10) + "[2.5]" + CHR$(10) + "[n=5]" + CHR$(10) + "[5]", "texts to a $ parameter")
+    Accepted("kinds", head$ + "FUNC Twice(x AS VARIANT) AS VARIANT|    RETURN 2 * x|ENDFUNC|DIM m AS MAP = {~n~: 42}|DIM a AS ARRAY = [7, ~x~]|DIM v AS VARIANT = 9|Show(Twice(12))|Show(m{~n~})|Show(a[0])|Show(a[1])|Show(v)", "[24]" + CHR$(10) + "[42]" + CHR$(10) + "[7]" + CHR$(10) + "[x]" + CHR$(10) + "[9]", "a VARIANT, a map field and array cells to a $ parameter")
+    Accepted("date", head$ + "DIM day1 AS DATE = CVDATE(~2024-01-15~)|Show(day1)", "[2024-01-15 00:00:00]", "a date to a $ parameter")
+
+    ' The directory is this test's own: the sources, the programs and the
+    ' runtime files -c put beside them all go.
+    DIM left AS ARRAY = FILE.LIST(work$)
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(left) - 1
+        KILL work$ + "/" + left[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

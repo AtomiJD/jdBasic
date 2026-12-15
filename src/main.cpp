@@ -2409,6 +2409,22 @@ int main(int argc, char* argv[]) {
                       << std::endl;
         }
 
+        // A name declared AS STRING is a text, and a text has no [index].
+        {
+            auto text_reads = find_text_index_reads(ast);
+            for (auto& u : text_reads) {
+                std::cerr << "error at ";
+                if (!u.file.empty()) std::cerr << u.file << ":";
+                std::cerr << u.line << ": " << u.name << " is declared AS STRING and a text"
+                          << " has no [index]; use MID$(" << u.name << ", index, 1) to read"
+                          << " one character" << std::endl;
+            }
+            if (!text_reads.empty()) {
+                std::cerr << text_reads.size() << " error(s). Compilation aborted." << std::endl;
+                return 1;
+            }
+        }
+
         if (compile_output.empty()) {
             compile_output =
                 std::filesystem::path(filename).replace_extension(".exe").string();

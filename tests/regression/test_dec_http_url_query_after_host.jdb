@@ -1,0 +1,114 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' Answers the path and the query values x and k the server saw.
+FUNC Show(req AS MAP) AS STRING
+    DIM x AS STRING = req{"params"}{"x"} ?? "-"
+    DIM k AS STRING = req{"params"}{"k"} ?? "-"
+    RETURN "path=" + req{"path"} + " x=" + x + " k=" + k
+ENDFUNC
+
+' The body of HTTP.GET$(url), or "raised: " and the error text.
+FUNC Fetch(url AS STRING) AS STRING
+    DIM got AS STRING = ""
+    TRY
+        got = HTTP.GET$(url)
+    CATCH
+        got = "raised: " + ERRMSG$
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+DIM host AS STRING = "http://127.0.0.1:18977"
+DIM got AS STRING
+DIM resp AS MAP
+DIM task AS INTEGER
+DIM urls[2] AS STRING
+DIM holder AS MAP
+
+HTTP.SERVER.ON_GET "/", Show@
+HTTP.SERVER.ON_POST "/", Show@
+HTTP.SERVER.ON_GET "/sub", Show@
+DIM up AS BOOLEAN = HTTP.SERVER.START(18977)
+Check(up, "server starts")
+HTTP.CLEARPARAMS()
+
+' a query right after the host
+got = ""
+TRY
+    got = HTTP.GET$("http://127.0.0.1:18977?x=1")
+CATCH
+    got = "raised: " + ERRMSG$
+ENDTRY
+Check(got = "path=/ x=1 k=-", "literal host?x=1 reaches / with x=1 [" + got + "]")
+got = Fetch(host + "?x=2")
+Check(got = "path=/ x=2 k=-", "host?x=2 from an expression [" + got + "]")
+urls[1] = host + "?x=3&k=4"
+got = Fetch(urls[1])
+Check(got = "path=/ x=3 k=4", "host?x=3&k=4 from an array cell [" + got + "]")
+holder{"u"} = host + "?x=5"
+got = ""
+TRY
+    got = HTTP.GET$(holder{"u"})
+CATCH
+    got = "raised: " + ERRMSG$
+ENDTRY
+Check(got = "path=/ x=5 k=-", "host?x=5 from a map field [" + got + "]")
+got = Fetch(host + "?x=a/b")
+Check(got = "path=/ x=a/b k=-", "a slash inside the query stays in the query [" + got + "]")
+got = Fetch(host + "?x=6#top")
+Check(got = "path=/ x=6 k=-", "host?x=6#top drops the fragment [" + got + "]")
+got = Fetch(host + "?")
+Check(got = "path=/ x=- k=-", "host? with an empty query reaches / [" + got + "]")
+
+' a fragment right after the host
+got = Fetch(host + "#top")
+Check(got = "path=/ x=- k=-", "host#top reaches / [" + got + "]")
+got = Fetch(host + "#a?x=9")
+Check(got = "path=/ x=- k=-", "a ? inside the fragment is not a query [" + got + "]")
+
+' HTTP.SETPARAM joins the query that follows the host
+HTTP.SETPARAM("k", "v")
+got = Fetch(host + "?x=7")
+Check(got = "path=/ x=7 k=v", "host?x=7 with SETPARAM k=v [" + got + "]")
+got = Fetch(host)
+Check(got = "path=/ x=- k=v", "host alone with SETPARAM k=v [" + got + "]")
+HTTP.CLEARPARAMS()
+
+' the other client calls
+got = HTTP.POST$(host + "?x=8", "body", "text/plain")
+Check(got = "path=/ x=8 k=-", "POST$ host?x=8 [" + got + "]")
+resp = HTTP.REQUEST("GET", host + "?x=9")
+Check(resp{"body"} = "path=/ x=9 k=-", "REQUEST GET host?x=9 [" + resp{"body"} + "]")
+task = HTTP.GET_ASYNC(host + "?x=10")
+got = AWAIT task
+Check(got = "path=/ x=10 k=-", "GET_ASYNC host?x=10 [" + got + "]")
+
+' the forms that worked before
+got = Fetch(host)
+Check(got = "path=/ x=- k=-", "host alone [" + got + "]")
+got = Fetch(host + "/")
+Check(got = "path=/ x=- k=-", "host/ [" + got + "]")
+got = Fetch(host + "/?x=11")
+Check(got = "path=/ x=11 k=-", "host/?x=11 [" + got + "]")
+got = Fetch(host + "/sub?x=12")
+Check(got = "path=/sub x=12 k=-", "host/sub?x=12 [" + got + "]")
+got = Fetch(host + "/sub#frag")
+Check(got = "path=/sub x=- k=-", "host/sub#frag [" + got + "]")
+
+HTTP.SERVER.STOP
+
+PRINT "not covered: PUT$, DELETE$, PUT_ASYNC, POST_ASYNC (same URL parser), HTTPS"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

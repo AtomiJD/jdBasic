@@ -1,0 +1,121 @@
+' A method without arguments named without parentheses is called: o.Show
+' is the call o.Show(), for a receiver name of any length, THIS, an array
+' cell and a nested member, alone on a line, after THEN and before ELSE.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Leaf
+    hits AS INTEGER
+    SUB Bump()
+        THIS.hits = THIS.hits + 1
+    ENDSUB
+ENDTYPE
+
+TYPE Counter
+    hits AS INTEGER
+    kid AS Leaf
+
+    SUB Bump()
+        THIS.hits = THIS.hits + 1
+    ENDSUB
+
+    SUB Add(n AS INTEGER)
+        THIS.hits = THIS.hits + n
+    ENDSUB
+
+    SUB Twice()
+        THIS.Bump
+        THIS.Bump
+    ENDSUB
+
+    SUB BumpKid()
+        THIS.kid.Bump
+    ENDSUB
+ENDTYPE
+
+SUB BumpParam(p AS Counter)
+    p.Bump
+ENDSUB
+
+SUB BumpLocal()
+    DIM c AS Counter
+    c.Bump
+    c.Bump
+    Check(c.hits = 2, "a local instance takes the call without parentheses")
+ENDSUB
+
+DIM o AS Counter
+DIM ob AS Counter
+DIM longer AS Counter
+DIM cells AS ARRAY = [o]
+DIM flag AS BOOLEAN = TRUE
+
+' a receiver name of one, two and more letters
+o.Bump
+Check(o.hits = 1, "o.Bump calls the method")
+ob.Bump
+Check(ob.hits = 1, "ob.Bump calls the method")
+longer.Bump
+Check(longer.hits = 1, "longer.Bump calls the method")
+
+' the same call as the form with parentheses and the form with an argument
+o.Bump()
+Check(o.hits = 2, "o.Bump() calls the method")
+o.Add 3
+Check(o.hits = 5, "o.Add 3 calls the method with its argument")
+
+' inside a method
+o.hits = 0
+o.Twice
+Check(o.hits = 2, "THIS.Bump inside a method calls the method, twice")
+o.Twice()
+Check(o.hits = 4, "the method called with parentheses does the same")
+
+' a nested member
+o.kid.Bump
+Check(o.kid.hits = 1, "o.kid.Bump calls the method of the member")
+o.BumpKid
+Check(o.kid.hits = 2, "THIS.kid.Bump calls the method of the member")
+
+' an array cell
+o.hits = 0
+cells[0].Bump
+Check(o.hits = 1, "cells[0].Bump calls the method of the instance in the cell")
+
+' after THEN, before ELSE, between colons
+o.hits = 0
+IF flag THEN o.Bump
+Check(o.hits = 1, "IF flag THEN o.Bump calls the method")
+IF flag THEN o.Bump ELSE o.Add 10
+Check(o.hits = 2, "o.Bump before ELSE calls the method")
+IF NOT flag THEN o.Add 10 ELSE o.Bump
+Check(o.hits = 3, "o.Bump after ELSE calls the method")
+o.Bump : o.Bump
+Check(o.hits = 5, "o.Bump : o.Bump calls the method twice")
+longer.hits = 0
+IF flag THEN longer.Bump ELSE longer.Add 10
+Check(longer.hits = 1, "longer.Bump before ELSE calls the method")
+
+' a parameter and a local
+o.hits = 0
+BumpParam(o)
+Check(o.hits = 1, "p.Bump on a parameter calls the method")
+BumpLocal()
+
+' reading and writing a member is unchanged
+o.hits = 7
+Check(o.hits = 7, "a member is assigned and read as before")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

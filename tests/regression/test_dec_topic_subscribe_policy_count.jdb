@@ -1,0 +1,142 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' The error text of TOPIC.SUBSCRIBE(pattern, policy), "" when it does not raise.
+FUNC SubscribeError(pattern AS STRING, policy AS STRING) AS STRING
+    DIM caught AS STRING = ""
+    TRY
+        DIM h AS INTEGER = TOPIC.SUBSCRIBE(pattern, policy)
+    CATCH
+        caught = ERRMSG$
+    ENDTRY
+    RETURN caught
+ENDFUNC
+
+SUB ExpectPolicyError(pattern AS STRING, policy AS STRING)
+    DIM msg AS STRING = SubscribeError(pattern, policy)
+    Check(INSTR(msg, "TOPIC.SUBSCRIBE: policy must be") >= 0, "policy " + CHR$(34) + policy + CHR$(34) + " raises the policy error [" + msg + "]")
+    Check(INSTR(msg, CHR$(34) + policy + CHR$(34)) >= 0, "the error quotes " + CHR$(34) + policy + CHR$(34) + " [" + msg + "]")
+ENDSUB
+
+FUNC PolicyOf(n AS INTEGER) AS STRING
+    RETURN "ring:" + STR$(n)
+ENDFUNC
+
+' Waits until ch holds want values, at most 3 seconds.
+FUNC WaitLen(ch AS INTEGER, want AS INTEGER) AS BOOLEAN
+    DIM deadline AS DOUBLE = TICK() + 3000
+    DO WHILE TICK() < deadline
+        IF CHAN.LEN(ch) >= want THEN RETURN TRUE
+        SLEEP 20
+    LOOP
+    RETURN CHAN.LEN(ch) >= want
+ENDFUNC
+
+DIM tag AS STRING = STR$(CLNG(TICK() MOD 100000000)) + "_" + STR$(CLNG(RND(1) * 1000000))
+DIM a AS INTEGER = NODE.JOIN("decd_ta_" + tag)
+DIM b AS INTEGER = NODE.OPEN("decd_tb_" + tag)
+DIM pat AS STRING = "decd/" + tag + "/x"
+DIM msg AS STRING
+DIM k AS INTEGER
+DIM v AS VARIANT
+DIM bad[12] AS STRING
+DIM holder AS MAP
+
+' N that is not a whole number from 1
+bad[0] = "queue:abc"
+bad[1] = "queue:"
+bad[2] = "queue:0"
+bad[3] = "ring:0"
+bad[4] = "ring:-1"
+bad[5] = "queue:-5"
+bad[6] = "ring:"
+bad[7] = "ring:2.5"
+bad[8] = "queue:4x"
+bad[9] = "queue: 4"
+bad[10] = "ring:+3"
+bad[11] = "queue:99999999999999999999"
+FOR k = 0 TO 11
+    ExpectPolicyError(pat, bad[k])
+NEXT k
+
+' the bad policy in other forms
+msg = ""
+TRY
+    k = TOPIC.SUBSCRIBE(pat, "ring:0")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "policy must be") >= 0, "literal ring:0 outside a FUNC raises [" + msg + "]")
+msg = SubscribeError(pat, PolicyOf(0))
+Check(INSTR(msg, "policy must be") >= 0, "function answer ring:0 raises [" + msg + "]")
+msg = SubscribeError(pat, "queue:" + STR$(3 - 3))
+Check(INSTR(msg, "policy must be") >= 0, "expression queue:0 raises [" + msg + "]")
+holder{"p"} = "queue:none"
+msg = ""
+TRY
+    k = TOPIC.SUBSCRIBE(pat, holder{"p"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "policy must be") >= 0, "map field queue:none raises [" + msg + "]")
+msg = ""
+TRY
+    k = TOPIC.SUBSCRIBE(pat, "ring:0", TRUE, a)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "policy must be") >= 0, "ring:0 with envelope and node raises [" + msg + "]")
+msg = SubscribeError(pat, "bogus")
+Check(INSTR(msg, "policy must be") >= 0, "an unknown policy name still raises [" + msg + "]")
+
+' N from 1 subscribes and delivers
+DIM pub AS INTEGER = TOPIC.OPEN(pat, "drop", b)
+DIM ring1 AS INTEGER = TOPIC.SUBSCRIBE(pat, "ring:1")
+DIM ring3 AS INTEGER = TOPIC.SUBSCRIBE(pat, PolicyOf(3))
+DIM queue1 AS INTEGER = TOPIC.SUBSCRIBE(pat, "queue:1")
+DIM queue8 AS INTEGER = TOPIC.SUBSCRIBE(pat, "QUEUE:008")
+DIM newest AS INTEGER = TOPIC.SUBSCRIBE(pat, "latest")
+DIM plain AS INTEGER = TOPIC.SUBSCRIBE(pat)
+Check(CHAN.CAP(ring1) = 1, "ring:1 has capacity 1")
+Check(CHAN.CAP(ring3) = 3, "ring:3 has capacity 3")
+Check(CHAN.CAP(queue1) = 1, "queue:1 has capacity 1")
+Check(CHAN.CAP(queue8) = 8, "QUEUE:008 has capacity 8")
+Check(CHAN.CAP(newest) = 1, "latest has capacity 1")
+Check(CHAN.CAP(plain) = 256, "no policy has capacity 256")
+SLEEP 400
+FOR k = 1 TO 6
+    CHAN.SEND pub, k
+NEXT k
+Check(WaitLen(plain, 6), "the default queue received six values")
+Check(WaitLen(ring3, 3), "ring:3 holds values")
+SLEEP 200
+Check(CHAN.LEN(ring1) = 1, "ring:1 keeps one value")
+v = CHAN.RECV(ring1, 1000)
+Check(v = 6, "ring:1 keeps the newest value")
+Check(CHAN.LEN(ring3) = 3, "ring:3 keeps three values")
+v = CHAN.RECV(ring3, 1000)
+Check(v = 4, "ring:3 keeps the newest three")
+v = CHAN.RECV(queue1, 1000)
+Check(v = 1, "queue:1 delivers the first value")
+v = CHAN.RECV(queue8, 1000)
+Check(v = 1, "queue:8 delivers the first value")
+v = CHAN.RECV(newest, 1000)
+Check(v = 6, "latest delivers the newest value")
+
+CHAN.CLOSE pub
+NODE.LEAVE b
+NODE.LEAVE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

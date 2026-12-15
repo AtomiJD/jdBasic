@@ -338,6 +338,8 @@ void VM::register_array_builtins() {
         std::vector<Value> flat;
         for (size_t i = 0; i < args.size(); i++) {
             const Value& a = args[i];
+            // NONE in the place of the array is an array without cells.
+            if (i == 0 && a.type == ValueType::NONE) continue;
             // A closure appended as the value is one cell, not its parts.
             if (a.type == ValueType::ARRAY && !(i == 1 && a.as_array()->is_closure))
                 for (auto& e : a.as_array()->elements) flat.push_back(e);
@@ -971,6 +973,12 @@ void VM::register_array_builtins() {
                 throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: a coordinate must be a number");
             at.push_back(cv[k].to_int());
         }
+        // A source needs an axis for every axis of the destination. An empty
+        // source has no cells to place and is taken at any rank.
+        size_t src_rank = (size_t)jdb_shape::depth<VmShape>(args[1]);
+        if (src_rank < rank && !args[1].as_array()->elements.empty())
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: a source of rank " + std::to_string(src_rank) +
+                " does not fit a destination of rank " + std::to_string(rank));
         std::function<Value(const Value&)> copy = [&](const Value& v) -> Value {
             if (v.type != ValueType::ARRAY) return v;
             Value c = Value::make_array();
@@ -999,6 +1007,30 @@ void VM::register_array_builtins() {
     register_native("SELECT", 2, 3, [this](const std::vector<Value>& args) -> Value {
         // SELECT(func, array, [row_wise])   - function first, APL/functional style
         Value fn = args[0];
+        // The function is called with one argument, so it must be able to
+        // take exactly one: beside the values a closure carries, one
+        // parameter is required at most (the rest have defaults) and one is
+        // there at least.
+        {
+            const Value* named = &fn;
+            size_t carried = 0;
+            if (fn.type == ValueType::ARRAY && !fn.as_array()->elements.empty()) {
+                named = &fn.as_array()->elements[0];
+                carried = fn.as_array()->elements.size() - 1;
+            }
+            if (named->type == ValueType::STRING) {
+                const std::string& fname = named->as_string()->data;
+                bool takes_one = true;
+                if (const NativeEntry* ne = native_find(fname)) {
+                    takes_one = ne->min_args <= 1 && (ne->max_args < 0 || ne->max_args >= 1);
+                } else if (auto fit = func_map.find(fname); fit != func_map.end()) {
+                    const FuncProto& proto = (*func_protos)[fit->second];
+                    takes_one = (size_t)proto.min_arity <= carried + 1 && (size_t)proto.arity >= carried + 1;
+                }
+                if (!takes_one)
+                    throw std::runtime_error("SELECT: the function must take exactly one argument");
+            }
+        }
         auto* arr = args[1].as_array();
         bool row_wise = (args.size() >= 3 && args[2].to_bool());
         Value r = Value::make_array();
@@ -1360,8 +1392,8 @@ void VM::register_array_builtins() {
         double start = args[0].to_double(), end = args[1].to_double();
         int n = (int)args[2].to_int();
         Value r = Value::make_array();
-        if (n == 0) return r;
-        if (n < 0 || n == 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
+        if (n <= 0) return r;
+        if (n == 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
         for (int i = 0; i < n; i++)
             r.as_array()->elements.push_back(Value::make_f64(start + (end - start) * i / (n - 1)));
         return r;

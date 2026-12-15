@@ -1,7 +1,7 @@
 ' Text that the runtime builds grows to its full length, and values of the
 ' wrong kind are not read as pointers: the text of a map longer than 8 KB,
-' CODEC.BASE64_DECODE$ of input that is not a multiple of 4 or holds line
-' breaks and other characters outside the alphabet, PUSH after POP into an
+' CODEC.BASE64_DECODE$ of input without its padding or with line breaks, and
+' its error for input that is not Base64, PUSH after POP into an
 ' array that keeps per-cell kinds, JOIN of mixed cells, VAL of a number,
 ' arithmetic on map values that are strings, a position written on a value
 ' that is no array, through an untyped parameter, and a map written back
@@ -16,6 +16,17 @@ SUB Check(ok AS BOOLEAN, what$)
     ENDIF
 ENDSUB
 
+FUNC DecodeRaises(coded$) AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    DIM plain AS STRING = ""
+    TRY
+        plain = CODEC.BASE64_DECODE$(coded$)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
 DIM m AS MAP = {}
 m{"k"} = SPACE$(9000) + "one"
 m{"j"} = SPACE$(9000) + "two"
@@ -23,9 +34,10 @@ DIM holder AS ARRAY = [m]
 DIM t AS STRING = FRMV$(holder)
 Check(LEN(t) > 18000 ANDALSO INSTR(t, "two") >= 0, "the text of a long map")
 
-Check(CODEC.BASE64_DECODE$("QUJDR") = "ABC", "base64 of a length that is not a multiple of 4")
+Check(CODEC.BASE64_DECODE$("QUJDRA") = "ABCD", "base64 of a length that is not a multiple of 4")
+Check(DecodeRaises("QUJDR"), "base64 with one character left over is an error")
 Check(CODEC.BASE64_DECODE$("QUJD" + CHR$(13) + CHR$(10) + "REVG") = "ABCDEF", "base64 across a line break")
-Check(CODEC.BASE64_DECODE$("QU~JD") = "ABC", "base64 passes over a character outside the alphabet")
+Check(DecodeRaises("QU~JD"), "base64 with a character outside the alphabet is an error")
 Check(CODEC.BASE64_ENCODE$("ABCDEF") = "QUJDREVG", "base64 encode")
 Check(CODEC.BASE64_DECODE$(CODEC.BASE64_ENCODE$("x")) = "x", "base64 round trip with padding")
 

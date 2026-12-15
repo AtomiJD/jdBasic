@@ -1,0 +1,140 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Hi(req AS MAP) AS STRING
+    RETURN "hi"
+ENDFUNC
+
+' NET.LISTEN on 127.0.0.1 answers 0 and NET.ERROR$ names the range.
+SUB ExpectListenRefused(port AS DOUBLE, what AS STRING)
+    DIM h AS INTEGER = NET.LISTEN(port, "127.0.0.1")
+    DIM why AS STRING = NET.ERROR$()
+    Check(h = 0, "NET.LISTEN " + what + " answers 0")
+    Check(INSTR(why, "NET.LISTEN") >= 0 ANDALSO INSTR(why, "outside 0..65535") >= 0, "NET.LISTEN " + what + ": NET.ERROR$ names the range [" + why + "]")
+    IF h <> 0 THEN NET.CLOSE(h)
+ENDSUB
+
+SUB ExpectUdpRefused(port AS DOUBLE, what AS STRING)
+    DIM h AS INTEGER = NET.UDP(port, "127.0.0.1")
+    DIM why AS STRING = NET.ERROR$()
+    Check(h = 0, "NET.UDP " + what + " answers 0")
+    Check(INSTR(why, "NET.UDP") >= 0 ANDALSO INSTR(why, "outside 0..65535") >= 0, "NET.UDP " + what + ": NET.ERROR$ names the range [" + why + "]")
+    IF h <> 0 THEN NET.CLOSE(h)
+ENDSUB
+
+SUB ExpectConnectRefused(port AS DOUBLE, what AS STRING)
+    DIM h AS INTEGER = NET.CONNECT("127.0.0.1", port, 500)
+    DIM why AS STRING = NET.ERROR$()
+    Check(h = 0, "NET.CONNECT " + what + " answers 0")
+    Check(INSTR(why, "NET.CONNECT") >= 0 ANDALSO INSTR(why, "outside 0..65535") >= 0, "NET.CONNECT " + what + ": NET.ERROR$ names the range [" + why + "]")
+    IF h <> 0 THEN NET.CLOSE(h)
+ENDSUB
+
+SUB ExpectStartRefused(port AS DOUBLE, what AS STRING)
+    DIM up AS BOOLEAN = HTTP.SERVER.START(port)
+    DIM why AS STRING = NET.ERROR$()
+    Check(NOT up, "HTTP.SERVER.START " + what + " answers FALSE")
+    Check(INSTR(why, "HTTP.SERVER.START") >= 0 ANDALSO INSTR(why, "outside 0..65535") >= 0, "HTTP.SERVER.START " + what + ": NET.ERROR$ names the range [" + why + "]")
+    IF up THEN HTTP.SERVER.STOP
+ENDSUB
+
+DIM why AS STRING
+DIM n AS INTEGER
+DIM ports[2] AS DOUBLE
+DIM holder AS MAP
+DIM big AS DOUBLE = 70000
+
+' a listener and a UDP socket on ports the system picks
+DIM listener AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+Check(listener <> 0, "NET.LISTEN with port 0 opens a listener")
+DIM tcp_port AS INTEGER = NET.PORT(listener)
+Check(tcp_port >= 1 ANDALSO tcp_port <= 65535, "its port is in range")
+DIM udp_in AS INTEGER = NET.UDP(0, "127.0.0.1")
+Check(udp_in <> 0, "NET.UDP with port 0 opens a socket")
+DIM udp_port AS INTEGER = NET.PORT(udp_in)
+DIM udp_out AS INTEGER = NET.UDP(0, "127.0.0.1")
+
+' NET.LISTEN
+ExpectListenRefused(65536, "65536")
+ExpectListenRefused(-5, "-5")
+ExpectListenRefused(-1, "-1")
+ExpectListenRefused(big, "70000 from a variable")
+ExpectListenRefused(65536 * 3, "an expression of 196608")
+ExpectListenRefused(4294967296, "4294967296")
+ports[1] = 131072
+ExpectListenRefused(ports[1], "131072 from an array cell")
+holder{"p"} = 65536
+n = NET.LISTEN(holder{"p"}, "127.0.0.1")
+why = NET.ERROR$()
+Check(n = 0, "NET.LISTEN 65536 from a map field answers 0")
+Check(INSTR(why, "outside 0..65535") >= 0, "and NET.ERROR$ names the range [" + why + "]")
+IF n <> 0 THEN NET.CLOSE(n)
+Check(INSTR(why, "65536") >= 0, "the message names the port [" + why + "]")
+
+' NET.UDP
+ExpectUdpRefused(65536, "65536")
+ExpectUdpRefused(-5, "-5")
+ExpectUdpRefused(big, "70000 from a variable")
+
+' NET.CONNECT: 65536 + the listener's port is not the listener
+ExpectConnectRefused(65536 + tcp_port, "65536 + the listener's port")
+ExpectConnectRefused(-5, "-5")
+ExpectConnectRefused(big, "70000 from a variable")
+n = NET.ACCEPT(listener, 200)
+Check(n = 0, "no connection reached the listener")
+IF n <> 0 THEN NET.CLOSE(n)
+
+' NET.SENDTO answers -1, its failure value
+n = NET.SENDTO(udp_out, "127.0.0.1", 65536 + udp_port, "x")
+why = NET.ERROR$()
+Check(n = -1, "NET.SENDTO to 65536 + the socket's port answers -1")
+Check(INSTR(why, "NET.SENDTO") >= 0 ANDALSO INSTR(why, "outside 0..65535") >= 0, "NET.SENDTO: NET.ERROR$ names the range [" + why + "]")
+n = NET.SENDTO(udp_out, "127.0.0.1", -5, "x")
+why = NET.ERROR$()
+Check(n = -1, "NET.SENDTO to port -5 answers -1")
+Check(INSTR(why, "outside 0..65535") >= 0, "NET.SENDTO -5: NET.ERROR$ names the range [" + why + "]")
+DIM dgram AS VARIANT = NET.RECVFROM(udp_in, 200)
+Check(TYPEOF(dgram) = "NONE", "no datagram reached the socket")
+
+' HTTP.SERVER.START
+HTTP.SERVER.ON_GET "/", Hi@
+ExpectStartRefused(65536 + 18975, "65536 + 18975")
+ExpectStartRefused(-1, "-1")
+ExpectStartRefused(big, "70000 from a variable")
+ExpectStartRefused(4294967296 + 18975, "4294967296 + 18975")
+
+' ports in range work as before
+DIM conn AS INTEGER = NET.CONNECT("127.0.0.1", tcp_port, 2000)
+Check(conn <> 0, "NET.CONNECT to the listener's port connects")
+DIM served AS INTEGER = NET.ACCEPT(listener, 2000)
+Check(served <> 0, "and the listener accepts it")
+n = NET.SENDTO(udp_out, "127.0.0.1", udp_port, "abc")
+Check(n = 3, "NET.SENDTO to the socket's port sends 3 bytes")
+dgram = NET.RECVFROM(udp_in, 2000)
+Check(TYPEOF(dgram) <> "NONE", "and the datagram arrives")
+DIM up AS BOOLEAN = HTTP.SERVER.START(18975)
+Check(up, "HTTP.SERVER.START(18975) starts")
+IF up THEN
+    Check(HTTP.GET$("http://127.0.0.1:18975/") = "hi", "and serves")
+    HTTP.SERVER.STOP
+ENDIF
+
+IF conn <> 0 THEN NET.CLOSE(conn)
+IF served <> 0 THEN NET.CLOSE(served)
+NET.CLOSE(listener)
+NET.CLOSE(udp_in)
+NET.CLOSE(udp_out)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

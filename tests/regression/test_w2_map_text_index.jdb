@@ -1,0 +1,104 @@
+' map["key"], a text in square brackets, names the same key as map{"key"},
+' read and written, also for a member declared AS MAP: through a variable,
+' THIS, a nested member, an array cell, a parameter and a chain of keys.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Inner
+    tags AS MAP
+ENDTYPE
+
+TYPE Pt
+    Nm AS STRING
+    Pos AS MAP
+    child AS Inner
+
+    SUB Put(k AS STRING, v AS INTEGER)
+        THIS.Pos[k] = v
+    ENDSUB
+
+    SUB PutUnder(a AS STRING, b AS STRING, v AS INTEGER)
+        THIS.Pos[a][b] = v
+    ENDSUB
+
+    FUNC Get(k AS STRING) AS INTEGER
+        RETURN THIS.Pos[k]
+    ENDFUNC
+ENDTYPE
+
+SUB WriteLocal()
+    DIM loc AS Pt
+    loc.Pos = {}
+    loc.Pos["i"] = 3
+    Check(loc.Pos["i"] = 3, "a key written into the member of a local instance reads back")
+    Check(STR$(loc.Pos) = "{""i"": 3}", "the member of the local instance prints its key")
+ENDSUB
+
+SUB WriteParam(p AS Pt)
+    p.Pos["p"] = 6
+ENDSUB
+
+DIM q AS Pt
+DIM group AS ARRAY = [q]
+DIM mm AS MAP
+DIM k AS STRING = "kk"
+
+' a map variable
+mm["b"] = 2
+Check(mm["b"] = 2, "mm[""b""] = 2 reads back through [ ]")
+Check(mm{"b"} = 2, "the key written through [ ] reads back through { }")
+mm{"c"} = 3
+Check(mm["c"] = 3, "a key written through { } reads back through [ ]")
+mm[k] = 4
+Check(mm{"kk"} = 4, "a key given by a variable is written through [ ]")
+Check(STR$(mm) = "{""b"": 2, ""c"": 3, ""kk"": 4}", "the map prints its three keys")
+Check(MAP.EXISTS(mm, "b"), "MAP.EXISTS finds the key written through [ ]")
+Check(ISNONE(mm["absent"]), "a missing key read through [ ] is NONE")
+
+' a member declared AS MAP
+q.Pos["y"] = 2
+Check(q.Pos["y"] = 2, "q.Pos[""y""] = 2 reads back through [ ]")
+Check(q.Pos{"y"} = 2, "q.Pos[""y""] = 2 reads back through { }")
+Check(STR$(q.Pos) = "{""y"": 2}", "the member prints its key")
+q.Pos[k] = 5
+Check(q.Pos{"kk"} = 5, "a key given by a variable is written into the member")
+q.Pos["y"] = 9
+Check(q.Pos["y"] = 9, "a second write replaces the value")
+Check(MAP.SIZE(q.Pos) = 2, "the member holds two keys")
+
+' inside a method
+q.Put("a", 7)
+Check(q.Pos{"a"} = 7, "THIS.Pos[k] = v writes the key")
+Check(q.Get("a") = 7, "THIS.Pos[k] reads the key")
+
+' a chain of keys
+q.Pos["sub"] = {"n": 1}
+q.Pos["sub"]["b"] = 8
+Check(q.Pos["sub"]["b"] = 8, "q.Pos[""sub""][""b""] = 8 writes into the inner map")
+Check(q.Pos{"sub"}{"n"} = 1, "the inner map keeps its other key")
+q.PutUnder("sub", "t", 4)
+Check(q.Pos{"sub"}{"t"} = 4, "THIS.Pos[a][b] = v writes into the inner map")
+
+' a nested member, an array cell, a local and a parameter
+q.child.tags = {}
+q.child.tags["c"] = 4
+Check(q.child.tags{"c"} = 4, "q.child.tags[""c""] = 4 writes the key")
+group[0].Pos["w"] = 1
+Check(q.Pos{"w"} = 1, "group[0].Pos[""w""] = 1 writes into the instance the cell holds")
+WriteLocal()
+WriteParam(q)
+Check(q.Pos{"p"} = 6, "a key written through a parameter AS Pt reaches the instance")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

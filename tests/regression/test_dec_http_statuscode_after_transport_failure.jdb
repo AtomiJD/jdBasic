@@ -1,0 +1,157 @@
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Fine(req AS MAP) AS STRING
+    RETURN "fine"
+ENDFUNC
+
+FUNC Slow(req AS MAP) AS STRING
+    SLEEP 2500
+    RETURN "late"
+ENDFUNC
+
+DIM base AS STRING = "http://127.0.0.1:18976"
+DIM got AS STRING
+DIM resp AS MAP
+DIM task AS INTEGER
+DIM raised AS BOOLEAN
+
+' Leaves 404 as the last status.
+SUB Leave404()
+    DIM body AS STRING = HTTP.GET$(base + "/nope")
+    Check(HTTP.STATUSCODE() = 404, "a missing path leaves status 404")
+ENDSUB
+
+' The status read inside a FUNC.
+FUNC StatusNow() AS INTEGER
+    RETURN HTTP.STATUSCODE()
+ENDFUNC
+
+HTTP.SERVER.ON_GET "/fine", Fine@
+HTTP.SERVER.ON_POST "/fine", Fine@
+HTTP.SERVER.ON_GET "/slow", Slow@
+DIM up AS BOOLEAN = HTTP.SERVER.START(18976)
+Check(up, "server starts")
+
+' a port on 127.0.0.1 nobody listens on
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+DIM dead_port AS INTEGER = NET.PORT(probe)
+NET.CLOSE(probe)
+DIM dead AS STRING = "http://127.0.0.1:" + STR$(dead_port) + "/x"
+
+HTTP.SETTIMEOUT(1)
+
+' a request that times out
+Leave404()
+raised = FALSE
+TRY
+    got = HTTP.GET$(base + "/slow")
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "GET$ of a handler slower than the timeout raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after GET$ timed out, not " + STR$(HTTP.STATUSCODE()))
+
+' a successful request sets the status again, once the slow handler is through
+SLEEP 2200
+got = HTTP.GET$(base + "/fine")
+Check(got = "fine" ANDALSO HTTP.STATUSCODE() = 200, "a request that works leaves 200")
+
+' a refused connection, each client call
+Leave404()
+raised = FALSE
+TRY
+    got = HTTP.GET$(dead)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "GET$ to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after GET$ was refused, not " + STR$(HTTP.STATUSCODE()))
+Check(StatusNow() = 0, "and read inside a FUNC")
+
+Leave404()
+raised = FALSE
+TRY
+    got = HTTP.POST$(dead, "body", "text/plain")
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "POST$ to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after POST$ was refused, not " + STR$(HTTP.STATUSCODE()))
+
+Leave404()
+raised = FALSE
+TRY
+    got = HTTP.PUT$(dead, "body", "text/plain")
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "PUT$ to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after PUT$ was refused, not " + STR$(HTTP.STATUSCODE()))
+
+Leave404()
+raised = FALSE
+TRY
+    got = HTTP.DELETE$(dead)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "DELETE$ to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after DELETE$ was refused, not " + STR$(HTTP.STATUSCODE()))
+
+Leave404()
+raised = FALSE
+TRY
+    resp = HTTP.REQUEST("GET", dead)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "REQUEST GET to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after REQUEST GET was refused, not " + STR$(HTTP.STATUSCODE()))
+
+Leave404()
+raised = FALSE
+TRY
+    resp = HTTP.REQUEST("POST", dead, "body", "text/plain")
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "REQUEST POST to a closed port raises")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after REQUEST POST was refused, not " + STR$(HTTP.STATUSCODE()))
+
+' the async calls answer their error as text
+Leave404()
+task = HTTP.GET_ASYNC(dead)
+got = AWAIT task
+Check(INSTR(got, "ERROR") = 0, "GET_ASYNC to a closed port answers an error text [" + got + "]")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after GET_ASYNC was refused, not " + STR$(HTTP.STATUSCODE()))
+
+Leave404()
+task = HTTP.POST_ASYNC(dead, "body", "text/plain")
+got = AWAIT task
+Check(INSTR(got, "ERROR") = 0, "POST_ASYNC to a closed port answers an error text [" + got + "]")
+Check(HTTP.STATUSCODE() = 0, "status is 0 after POST_ASYNC was refused, not " + STR$(HTTP.STATUSCODE()))
+
+' statuses of answered requests are kept as they are
+resp = HTTP.REQUEST("GET", base + "/nope")
+Check(resp{"status"} = 404 ANDALSO HTTP.STATUSCODE() = 404, "REQUEST of a missing path leaves 404")
+got = HTTP.POST$(base + "/fine", "body", "text/plain")
+Check(got = "fine" ANDALSO HTTP.STATUSCODE() = 200, "POST$ that works leaves 200")
+
+HTTP.SETTIMEOUT(10)
+HTTP.SERVER.STOP
+
+PRINT "not covered: PUT_ASYNC (same code path as POST_ASYNC), HTTPS"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

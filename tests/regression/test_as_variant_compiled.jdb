@@ -43,7 +43,7 @@ Check(LEN(Pick(2)) = 3, "the same FUNC answers an array")
 Check(Pick(3) = 2.5, "and a fraction")
 
 DIM empty AS VARIANT
-Check(empty = 0, "without a value it starts as 0")
+Check(ISNONE(empty), "without a value it starts as NONE")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

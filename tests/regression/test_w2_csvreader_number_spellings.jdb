@@ -1,0 +1,142 @@
+' CSVREADER inference: a number is written in decimal. Blanks (spaces, tabs)
+' on both sides of a number are cut; hexadecimal, nan and inf are text. A
+' forced column reads as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM csv_path AS STRING = MKTEMP$() + ".w2num.csv"
+DIM TB AS STRING = CHR$(9)
+
+FUNC ReadCells(body AS STRING) AS ARRAY
+    TXTWRITER csv_path, body
+    DIM rows AS ARRAY = CSVREADER(csv_path)
+    RETURN rows[0]
+ENDFUNC
+
+FUNC ReadTyped(body AS STRING, types AS ARRAY) AS ARRAY
+    TXTWRITER csv_path, body
+    DIM rows AS ARRAY = CSVREADER(csv_path, ",", FALSE, types)
+    RETURN rows[0]
+ENDFUNC
+
+' TRUE when the cell is the text given, blanks and all.
+FUNC IsText(cell AS VARIANT, wanted AS STRING) AS BOOLEAN
+    IF TYPEOF(cell) <> "STRING" THEN RETURN FALSE
+    RETURN cell = wanted
+ENDFUNC
+
+' TRUE when the cell is a number of that value.
+FUNC IsNumber(cell AS VARIANT, wanted AS DOUBLE) AS BOOLEAN
+    IF TYPEOF(cell) = "STRING" THEN RETURN FALSE
+    RETURN cell = wanted
+ENDFUNC
+
+DIM c AS ARRAY
+
+' the program of the ticket
+TXTWRITER csv_path, "0x10, 5,5 "
+DIM t AS ARRAY = CSVREADER(csv_path)
+Check(TYPEOF(t[0][0]) = "STRING" ANDALSO t[0][0] = "0x10", "0x10 is text")
+Check(t[0][1] + 1 = 6, "a blank before 5 is cut: 5 + 1 is 6")
+Check(t[0][2] + 1 = 6, "a blank after 5 is cut: 5 + 1 is 6")
+
+' blanks around a number
+c = ReadCells(" 5,5 ,  5  , 1.5 ,1.5  ,  -3,+4 ," + TB + "7" + TB + ", " + TB + " 8 " + TB + " , 1e3 , -0.25 ")
+Check(IsNumber(c[0], 5), "' 5' is 5")
+Check(IsNumber(c[1], 5), "'5 ' is 5")
+Check(IsNumber(c[2], 5), "'  5  ' is 5")
+Check(IsNumber(c[3], 1.5), "' 1.5 ' is 1.5")
+Check(IsNumber(c[4], 1.5), "'1.5  ' is 1.5")
+Check(IsNumber(c[5], -3), "'  -3' is -3")
+Check(IsNumber(c[6], 4), "'+4 ' is 4")
+Check(IsNumber(c[7], 7), "7 between tabs is 7")
+Check(IsNumber(c[8], 8), "8 between blanks and tabs is 8")
+Check(IsNumber(c[9], 1000), "' 1e3 ' is 1000")
+Check(IsNumber(c[10], -0.25), "' -0.25 ' is -0.25")
+Check(c[0] + c[1] = 10, "the two cut cells add as numbers")
+
+' a blank inside is no number, and text keeps its blanks
+c = ReadCells("1 2, abc ,- 5, ,5 x," + TB)
+Check(IsText(c[0], "1 2"), "'1 2' is text")
+Check(IsText(c[1], " abc "), "' abc ' keeps its blanks")
+Check(IsText(c[2], "- 5"), "'- 5' is text")
+Check(IsText(c[3], " "), "a cell of one blank is text")
+Check(IsText(c[4], "5 x"), "'5 x' is text")
+Check(IsText(c[5], TB), "a cell of one tab is text")
+
+' hexadecimal is text
+c = ReadCells("0x10,0X1F,0xFF, 0x10 ,-0x10,0x1p3,0x,0x1.8")
+Check(IsText(c[0], "0x10"), "0x10 is text")
+Check(IsText(c[1], "0X1F"), "0X1F is text")
+Check(IsText(c[2], "0xFF"), "0xFF is text")
+Check(IsText(c[3], " 0x10 "), "' 0x10 ' is text and keeps its blanks")
+Check(IsText(c[4], "-0x10"), "-0x10 is text")
+Check(IsText(c[5], "0x1p3"), "0x1p3 is text")
+Check(IsText(c[6], "0x"), "0x is text")
+Check(IsText(c[7], "0x1.8"), "0x1.8 is text")
+
+' nan and inf stay text
+c = ReadCells("nan,inf,-inf,NaN,INF,infinity,+inf, nan , inf ")
+Check(IsText(c[0], "nan"), "nan is text")
+Check(IsText(c[1], "inf"), "inf is text")
+Check(IsText(c[2], "-inf"), "-inf is text")
+Check(IsText(c[3], "NaN"), "NaN is text")
+Check(IsText(c[4], "INF"), "INF is text")
+Check(IsText(c[5], "infinity"), "infinity is text")
+Check(IsText(c[6], "+inf"), "+inf is text")
+Check(IsText(c[7], " nan "), "' nan ' is text and keeps its blanks")
+Check(IsText(c[8], " inf "), "' inf ' is text and keeps its blanks")
+
+' decimal spellings read as before
+c = ReadCells("5,-5,+5,007,5.,1.5,1e3,1E3,2.5e-1,-0,1e-320")
+Check(IsNumber(c[0], 5) ANDALSO IsNumber(c[1], -5) ANDALSO IsNumber(c[2], 5), "5, -5 and +5 are numbers")
+Check(IsNumber(c[3], 7), "007 is 7")
+Check(IsNumber(c[4], 5), "5. is 5")
+Check(IsNumber(c[5], 1.5), "1.5 is 1.5")
+Check(IsNumber(c[6], 1000) ANDALSO IsNumber(c[7], 1000), "1e3 and 1E3 are 1000")
+Check(IsNumber(c[8], 0.25), "2.5e-1 is 0.25")
+Check(IsNumber(c[9], 0), "-0 is 0")
+Check(TYPEOF(c[10]) <> "STRING" ANDALSO c[10] > 0, "1e-320 is a number above 0")
+
+' what was text before stays text
+c = ReadCells(".5,-.5, .5 ")
+Check(IsText(c[0], ".5") ANDALSO IsText(c[1], "-.5") ANDALSO IsText(c[2], " .5 "), "a number starts with a digit: .5 and -.5 are text")
+c = ReadCells("-,+,1e,1_0,1e400,99999999999999999999,abc,12ab,1.2.3")
+Check(IsText(c[0], "-") ANDALSO IsText(c[1], "+"), "a lone sign is text")
+Check(IsText(c[2], "1e"), "1e is text")
+Check(IsText(c[3], "1_0"), "1_0 is text")
+Check(IsText(c[4], "1e400"), "1e400 is text")
+Check(IsText(c[5], "99999999999999999999"), "99999999999999999999 is text")
+Check(IsText(c[6], "abc") ANDALSO IsText(c[7], "12ab") ANDALSO IsText(c[8], "1.2.3"), "abc, 12ab and 1.2.3 are text")
+
+' a quoted field is inferred the same way
+TXTWRITER csv_path, CHR$(34) + " 5 " + CHR$(34) + "," + CHR$(34) + "0x10" + CHR$(34)
+t = CSVREADER(csv_path)
+Check(IsNumber(t[0][0], 5), "a quoted ' 5 ' is 5")
+Check(IsText(t[0][1], "0x10"), "a quoted 0x10 is text")
+
+' forced number columns cut the blanks around the number, as inference does
+c = ReadTyped(" 5,5 ,0x10", ["INTEGER", "INTEGER", "INTEGER"])
+Check(c[0] = 5 ANDALSO c[1] = 5 ANDALSO c[2] = 16, "an INTEGER column reads ' 5' and '5 ' as 5 and 0x10 as 16")
+c = ReadTyped(" 1.5,1.5 ,0x10", ["DOUBLE", "DOUBLE", "DOUBLE"])
+Check(c[0] = 1.5 ANDALSO c[1] = 1.5 ANDALSO c[2] = 16, "a DOUBLE column reads ' 1.5' and '1.5 ' as 1.5 and 0x10 as 16")
+c = ReadTyped(" 5 ,0x10", ["STRING", "STRING"])
+Check(IsText(c[0], " 5 ") ANDALSO IsText(c[1], "0x10"), "a STRING column keeps the cell as written")
+c = ReadTyped(" 5 , 6 ", ["AUTO"])
+Check(IsNumber(c[0], 5) ANDALSO IsNumber(c[1], 6), "an AUTO column and a column beyond the list cut the blanks")
+
+KILL csv_path
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

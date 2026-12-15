@@ -1,0 +1,113 @@
+' LPAD$, RPAD$, REPEAT$ and JOIN read a number, a truth value or a date
+' given where they expect a text as the text STR$ gives it, on both
+' backends: the text to pad, the pad text, the text to repeat and the
+' delimiter of JOIN.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC PadAny(s AS VARIANT, width AS INTEGER) AS STRING
+    RETURN LPAD$(s, width, "*")
+ENDFUNC
+
+FUNC RepeatAny(s AS VARIANT, times AS INTEGER) AS STRING
+    RETURN REPEAT$(s, times)
+ENDFUNC
+
+FUNC JoinAny(items AS ARRAY, delim AS VARIANT) AS STRING
+    RETURN JOIN(items, delim)
+ENDFUNC
+
+FUNC Seven() AS INTEGER
+    RETURN 7
+ENDFUNC
+
+DIM n AS INTEGER = 12345
+DIM zero AS INTEGER = 0
+DIM d AS DOUBLE = 1.5
+DIM big AS INTEGER = 9007199254740993
+DIM flag AS BOOLEAN = TRUE
+DIM when AS DATE = CVDATE("2024-01-15")
+DIM v AS VARIANT = 42
+DIM book AS MAP = {"t": "ab", "n": 42}
+DIM cells AS ARRAY = ["q", 7]
+DIM words AS ARRAY = ["a", "bb"]
+DIM nums AS ARRAY = [1, 2, 3]
+
+' literals
+Check(RPAD$(12345, 7, "0") = "1234500", "RPAD$ of a number literal pads its text")
+Check(LPAD$(7, 3, 0) = "007", "LPAD$ of a number literal with a number as the pad")
+Check(LPAD$(7, 3) = "  7", "LPAD$ of a number literal with the default pad")
+Check(RPAD$(1.5, 5, "x") = "1.5xx", "RPAD$ of a fraction literal")
+Check(REPEAT$(12, 2) = "1212", "REPEAT$ of a number literal")
+Check(REPEAT$(TRUE, 2) = "TRUETRUE", "REPEAT$ of a truth value")
+Check(JOIN([1, 2, 3], 0) = "10203", "JOIN with a number literal as the delimiter")
+
+' declared variables
+Check(RPAD$(n, 7, "0") = "1234500", "RPAD$ of an INTEGER variable")
+Check(LPAD$(n, 7, zero) = "0012345", "LPAD$ with an INTEGER variable as the pad")
+Check(LPAD$(d, 5, "*") = "**1.5", "LPAD$ of a DOUBLE variable")
+Check(RPAD$(flag, 6, ".") = "TRUE..", "RPAD$ of a BOOLEAN variable")
+Check(LPAD$(big, 18, "0") = "009007199254740993", "LPAD$ of a whole number past 2^53 keeps every digit")
+Check(RPAD$(when, 21, "!") = "2024-01-15 00:00:00!!", "RPAD$ of a date pads its date and time text")
+Check(REPEAT$(n, 2) = "1234512345", "REPEAT$ of an INTEGER variable")
+Check(REPEAT$(d, 2) = "1.51.5", "REPEAT$ of a DOUBLE variable")
+Check(JOIN(nums, zero) = "10203", "JOIN with an INTEGER variable as the delimiter")
+Check(JOIN(words, d) = "a1.5bb", "JOIN with a DOUBLE variable as the delimiter")
+Check(JOIN(words, flag) = "aTRUEbb", "JOIN with a BOOLEAN variable as the delimiter")
+
+' expressions and calls
+Check(LPAD$(n + 1, 7, "0") = "0012346", "LPAD$ of a sum")
+Check(RPAD$(Seven(), 3, Seven()) = "777", "RPAD$ of a FUNC answer padded with a FUNC answer")
+Check(REPEAT$(Seven() * 2, 2) = "1414", "REPEAT$ of a product")
+Check(JOIN(nums, Seven()) = "17273", "JOIN with a FUNC answer as the delimiter")
+Check(LPAD$(LEN("abc"), 2, "0") = "03", "LPAD$ of the answer of LEN")
+
+' values whose kind the running program knows
+Check(LPAD$(v, 4, ".") = "..42", "LPAD$ of a VARIANT holding a number")
+Check(LPAD$(book{"n"}, 4, ".") = "..42", "LPAD$ of a map field holding a number")
+Check(LPAD$(book{"t"}, 4, ".") = "..ab", "LPAD$ of a map field holding a text")
+Check(LPAD$(cells[1], 4, ".") = "...7", "LPAD$ of an array cell holding a number")
+Check(LPAD$(cells[0], 4, ".") = "...q", "LPAD$ of an array cell holding a text")
+Check(RPAD$("x", 3, cells[1]) = "x77", "RPAD$ with an array cell holding a number as the pad")
+Check(RPAD$("x", 3, book{"n"}) = "x42", "RPAD$ with a map field holding a number as the pad")
+Check(REPEAT$(book{"n"}, 2) = "4242", "REPEAT$ of a map field holding a number")
+Check(REPEAT$(cells[1], 3) = "777", "REPEAT$ of an array cell holding a number")
+Check(REPEAT$(v, 2) = "4242", "REPEAT$ of a VARIANT holding a number")
+Check(JOIN(words, book{"n"}) = "a42bb", "JOIN with a map field holding a number as the delimiter")
+Check(JOIN(words, cells[1]) = "a7bb", "JOIN with an array cell holding a number as the delimiter")
+Check(JOIN(words, v) = "a42bb", "JOIN with a VARIANT holding a number as the delimiter")
+
+' through a VARIANT parameter
+Check(PadAny(5, 3) = "**5", "LPAD$ of a VARIANT parameter holding a number")
+Check(PadAny("ab", 4) = "**ab", "LPAD$ of a VARIANT parameter holding a text")
+Check(RepeatAny(5, 2) = "55", "REPEAT$ of a VARIANT parameter holding a number")
+Check(JoinAny(words, 5) = "a5bb", "JOIN with a VARIANT parameter holding a number")
+Check(JoinAny(words, "-") = "a-bb", "JOIN with a VARIANT parameter holding a text")
+
+' inside a lambda over numbers
+Check(JOIN(SELECT(LAMBDA w -> LPAD$(w, 3, "."), [1, 22]), "|") = "..1|.22", "LPAD$ in a lambda over numbers")
+Check(JOIN(SELECT(LAMBDA w -> LPAD$(w, 3, "."), cells), "|") = "..q|..7", "LPAD$ in a lambda over mixed cells")
+Check(JOIN(SELECT(LAMBDA w -> REPEAT$(w, 2), [1, 22]), "|") = "11|2222", "REPEAT$ in a lambda over numbers")
+
+' texts are unchanged
+Check(LPAD$("ab", 5, "*") = "***ab", "LPAD$ of a text")
+Check(RPAD$("ab", 5) = "ab   ", "RPAD$ of a text with the default pad")
+Check(REPEAT$("ab", 2) = "abab", "REPEAT$ of a text")
+Check(JOIN(words, ", ") = "a, bb", "JOIN with a text delimiter")
+Check(JOIN(nums, "") = "123", "JOIN with an empty delimiter")
+Check(JOIN(LPAD$(words, 3, "."), "|") = "..a|.bb", "LPAD$ of an array pads cell by cell")
+Check(JOIN(REPEAT$(words, 2), "|") = "aa|bbbb", "REPEAT$ of an array repeats cell by cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

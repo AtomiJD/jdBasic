@@ -1,0 +1,126 @@
+' BAND, BOR, BXOR, BNOT, SHL and SHR take numbers. With a text operand they
+' raise an error TRY/CATCH catches, interpreted and compiled; before, the
+' interpreter counted the text as 0 and the compiled program computed with
+' the bits of the text or did not build. Where the declarations name the
+' operand as a text jdBasic -c refuses the operator at compile time. XOR is
+' the same operator as BXOR. SHL(a, b) and SHR(a, b) follow the operators.
+'
+' The programs are written to a temp directory. In the source lines ~ stands
+' for a double quote and | for a line break.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC WriteCase$(case_name$, body$) AS STRING
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    TXTWRITER source_path$, REPLACE$(REPLACE$(body$, "~", CHR$(34)), "|", CHR$(10)) + CHR$(10)
+    RETURN source_path$
+ENDFUNC
+
+' -c writes no exe and says the wanted words; the interpreter prints wanted$.
+SUB Refused(case_name$, body$, says$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ": the interpreter raises")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = "" + child{"output"}
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(INSTR(said$, says$) >= 0, title$ + ": -c says " + says$)
+    IF NOT no_exe ORELSE INSTR(said$, says$) < 0 THEN PRINT "  compiler said: "; said$
+ENDSUB
+
+SUB Accepted(case_name$, body$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ", interpreted")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        child = OS.EXEC(exe_path$, [])
+        DIM got$ AS STRING = TRIM$(REPLACE$("" + child{"output"}, CHR$(13), ""))
+        Check(got$ = wanted$, title$ + ", compiled")
+        IF got$ <> wanted$ THEN PRINT "  got: "; got$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("bittext")
+    MKDIR work$
+
+
+    DIM head$ AS STRING = "OPTION ~EXPLICIT~|FUNC Pass(x AS VARIANT) AS VARIANT|    RETURN x|ENDFUNC|FUNC Txt() AS STRING|    RETURN ~5~|ENDFUNC|DIM s AS STRING = ~5~|DIM n AS INTEGER = 5|DIM d AS DOUBLE = 5|DIM m AS MAP = {~k~: ~5~, ~n~: 5}|DIM cells AS ARRAY = [~1~, ~2~]|DIM v AS VARIANT = ~5~|DIM r AS VARIANT = 0|"
+    DIM tried$ AS STRING = "TRY|    r = @|    PRINT ~no error~|CATCH|    PRINT ERR; ~ ~; ERRMSG$|ENDTRY"
+    DIM tail$ AS STRING = ": an operand is a text; the bitwise operators take numbers, VAL reads a text as a number"
+
+    ' a declared text
+    Refused("band", head$ + REPLACE$(tried$, "@", "s BAND 255"), "error at 16: BAND" + tail$, "1 BAND" + tail$, "a STRING variable BAND a number")
+    Refused("bor", head$ + REPLACE$(tried$, "@", "255 BOR s"), "BOR" + tail$, "1 BOR" + tail$, "a number BOR a STRING variable")
+    Refused("bxor", head$ + REPLACE$(tried$, "@", "s BXOR 1"), "BXOR" + tail$, "1 BXOR" + tail$, "a STRING variable BXOR a number")
+    Refused("xor", head$ + REPLACE$(tried$, "@", "1 XOR s"), "BXOR" + tail$, "1 BXOR" + tail$, "a number XOR a STRING variable")
+    Refused("shl", head$ + REPLACE$(tried$, "@", "s SHL 1"), "SHL" + tail$, "1 SHL" + tail$, "a STRING variable SHL a number")
+    Refused("shr", head$ + REPLACE$(tried$, "@", "s SHR 1"), "SHR" + tail$, "1 SHR" + tail$, "a STRING variable SHR a number")
+    Refused("bnot", head$ + REPLACE$(tried$, "@", "BNOT s"), "BNOT" + tail$, "1 BNOT" + tail$, "BNOT of a STRING variable")
+    Refused("literal", head$ + REPLACE$(tried$, "@", "BNOT ~7~"), "BNOT" + tail$, "1 BNOT" + tail$, "BNOT of a text literal")
+    Refused("both", head$ + REPLACE$(tried$, "@", "~a~ BAND ~b~"), "BAND" + tail$, "1 BAND" + tail$, "two text literals")
+    Refused("func", head$ + REPLACE$(tried$, "@", "Txt() BAND 1"), "BAND" + tail$, "1 BAND" + tail$, "a FUNC AS STRING BAND a number")
+    Refused("param", head$ + "FUNC Flip(q AS STRING) AS VARIANT|    RETURN BNOT q|ENDFUNC|" + REPLACE$(tried$, "@", "Flip(~7~)"), "error at 16: BNOT" + tail$, "1 BNOT" + tail$, "BNOT of an AS STRING parameter")
+    Refused("shl_call", head$ + REPLACE$(tried$, "@", "SHL(s, 1)"), "SHL" + tail$, "1 SHL" + tail$, "SHL(text, number)")
+
+    ' an operand whose kind the running program knows
+    Accepted("field", head$ + REPLACE$(tried$, "@", "m{~k~} BAND 255"), "1 BAND" + tail$, "a map field that holds a text BAND a number")
+    Accepted("field_right", head$ + REPLACE$(tried$, "@", "255 BOR m{~k~}"), "1 BOR" + tail$, "a number BOR a map field that holds a text")
+    Accepted("variant", head$ + REPLACE$(tried$, "@", "v SHL 1"), "1 SHL" + tail$, "a VARIANT that holds a text SHL a number")
+    Accepted("variants", head$ + REPLACE$(tried$, "@", "v BXOR v"), "1 BXOR" + tail$, "two VARIANTs that hold texts")
+    Accepted("cell", head$ + REPLACE$(tried$, "@", "cells[0] BOR 1"), "1 BOR" + tail$, "a cell that holds a text BOR a number")
+    Accepted("bnot_field", head$ + REPLACE$(tried$, "@", "BNOT m{~k~}"), "1 BNOT" + tail$, "BNOT of a map field that holds a text")
+    Accepted("bnot_cell", head$ + REPLACE$(tried$, "@", "BNOT cells[0]"), "1 BNOT" + tail$, "BNOT of a cell that holds a text")
+    Accepted("bnot_answer", head$ + REPLACE$(tried$, "@", "BNOT Pass(~7~)"), "1 BNOT" + tail$, "BNOT of a FUNC AS VARIANT that answers a text")
+    Accepted("shr_call", head$ + REPLACE$(tried$, "@", "SHR(8, v)"), "1 SHR" + tail$, "SHR(number, VARIANT that holds a text)")
+    Accepted("after", head$ + REPLACE$(tried$, "@", "BNOT v") + "|PRINT ~on~", "1 BNOT" + tail$ + CHR$(10) + "on", "the program goes on after the CATCH")
+
+    ' numbers
+    Accepted("numbers", head$ + "PRINT n BAND 3|PRINT BNOT n|PRINT m{~n~} BAND 3|PRINT d SHL 1|PRINT BNOT d|PRINT m{~n~} SHL m{~n~}|PRINT BNOT m{~n~}|PRINT SHL(1, 3)|PRINT BNOT TRUE|PRINT 6 BXOR 3|PRINT VAL(s) BOR 2", "1" + CHR$(10) + "-6" + CHR$(10) + "1" + CHR$(10) + "10" + CHR$(10) + "-6" + CHR$(10) + "160" + CHR$(10) + "-6" + CHR$(10) + "8" + CHR$(10) + "-2" + CHR$(10) + "5" + CHR$(10) + "7", "numbers of every make")
+
+    ' The directory is this test's own: the sources, the programs and the
+    ' runtime files -c put beside them all go.
+    DIM left AS ARRAY = FILE.LIST(work$)
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(left) - 1
+        KILL work$ + "/" + left[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,62 @@
+' CHAN.SEND of an array or a map nested deeper than the stack can copy raises
+' an error TRY catches, on the main thread and inside an ASYNC FUNC.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC TrySend(c AS INTEGER, v AS VARIANT) AS STRING
+    TRY
+        CHAN.SEND c, v
+        RETURN "sent"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC SendInTask(c AS INTEGER, v AS ARRAY) AS STRING
+    TRY
+        CHAN.SEND c, v
+        RETURN "sent"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM levels AS INTEGER = 3000000
+DIM k AS INTEGER = 0
+DIM deep AS ARRAY = [1]
+FOR k = 1 TO levels
+    deep = [deep]
+NEXT
+DIM deepMap AS MAP = {"v": 1}
+FOR k = 1 TO levels
+    deepMap = {"in": deepMap}
+NEXT
+
+DIM ch AS INTEGER = CHAN.OPEN(4)
+DIM said AS STRING = TrySend(ch, deep)
+Check(INSTR(said, "nests too deeply") >= 0, "deep array on the main thread raises: " + said)
+said = TrySend(ch, deepMap)
+Check(INSTR(said, "nests too deeply") >= 0, "deep map on the main thread raises: " + said)
+
+DIM task AS VARIANT = SendInTask(ch, deep)
+said = AWAIT task
+Check(INSTR(said, "nests too deeply") >= 0, "deep array in an ASYNC FUNC raises: " + said)
+
+DIM flat AS ARRAY = [[1, 2], [3]]
+Check(TrySend(ch, flat) = "sent", "a shallow array is still sent")
+DIM got AS ARRAY = CHAN.RECV(ch)
+Check(LEN(got) = 2, "the shallow array arrives")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

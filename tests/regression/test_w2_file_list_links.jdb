@@ -1,0 +1,213 @@
+' FILE.LIST with extended info: a link to a directory is DIR, a link whose
+' target is gone is LINK, a link to a file is LINK with the size, date and
+' attributes of its target. Plain files and directories list as before.
+' The link cases run where the program may create links (Linux, macOS,
+' Windows with developer mode); elsewhere they are left out.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM on_windows AS BOOLEAN = OS.GETOS$() = "WINDOWS"
+DIM sep AS STRING = "/"
+IF on_windows THEN sep = CHR$(92)
+DIM root AS STRING = MKTEMP$() + ".w2links"
+DIM Q AS STRING = CHR$(34)
+
+FUNC InRoot(entry AS STRING) AS STRING
+    RETURN root + sep + entry
+ENDFUNC
+
+' Makes a link through the shell; kind is "file", "dir" or "junction".
+SUB MakeLink(entry AS STRING, target AS STRING, kind AS STRING)
+    DIM cmd AS STRING
+    IF on_windows THEN
+        cmd = "mklink "
+        IF kind = "dir" THEN cmd = "mklink /D "
+        IF kind = "junction" THEN cmd = "mklink /J "
+        cmd = cmd + Q + InRoot(entry) + Q + " " + Q + target + Q
+    ELSE
+        cmd = "ln -s " + Q + target + Q + " " + Q + InRoot(entry) + Q
+    ENDIF
+    DIM ran AS MAP = OS.EXEC(cmd)
+ENDSUB
+
+' The row of an entry in the extended listing, or [] when it is not listed.
+FUNC RowOf(entry AS STRING) AS ARRAY
+    DIM listing AS ARRAY = FILE.LIST(root + sep + "*", TRUE)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(listing) - 1
+        IF listing[i][0] = entry THEN RETURN listing[i]
+    NEXT
+    RETURN []
+ENDFUNC
+
+FUNC KindOf(entry AS STRING) AS STRING
+    DIM row AS ARRAY = RowOf(entry)
+    IF LEN(row) = 0 THEN RETURN "(not listed)"
+    DIM kind_name AS STRING = row[2]
+    RETURN kind_name
+ENDFUNC
+
+FUNC Listed(entry AS STRING) AS BOOLEAN
+    RETURN LEN(RowOf(entry)) > 0
+ENDFUNC
+
+' Removes an entry the test made: a link made for a directory goes with
+' RMDIR on Windows, every other link and file with KILL.
+SUB RemoveEntry(entry AS STRING, dir_kind AS BOOLEAN)
+    IF NOT Listed(entry) THEN EXITSUB
+    TRY
+        IF dir_kind ANDALSO on_windows THEN
+            RMDIR InRoot(entry)
+        ELSE
+            KILL InRoot(entry)
+        ENDIF
+    CATCH
+        PRINT "cleanup: "; ERRMSG$
+    ENDTRY
+ENDSUB
+
+MKDIR root
+MKDIR InRoot("d")
+MKDIR InRoot("gone_dir")
+TXTWRITER InRoot("f.txt"), "hello links"
+TXTWRITER InRoot("ro.txt"), "read only"
+DIM stamped AS BOOLEAN = FILE.SET_MTIME(InRoot("f.txt"), "2020-01-02 03:04:05")
+
+DIM row AS ARRAY
+DIM plain AS ARRAY
+
+' plain entries
+row = RowOf("f.txt")
+Check(LEN(row) = 5, "a file row has five columns")
+Check(row[2] = "FILE" ANDALSO row[1] = 11, "a file is FILE with its size")
+Check(row[3] = "2020-01-02 03:04:05", "a file carries its date: " + row[3])
+Check(row[4] = "W", "a writable file has the attribute W")
+row = RowOf("d")
+Check(row[2] = "DIR", "a directory is DIR")
+Check(LEN(FILE.LIST(root + sep + "*")) = 4, "the short listing names the four entries")
+
+MakeLink("flink", InRoot("f.txt"), "file")
+MakeLink("dlink", InRoot("d"), "dir")
+MakeLink("broken", InRoot("nothing"), "file")
+MakeLink("goner", InRoot("gone_dir"), "dir")
+MakeLink("rolink", InRoot("ro.txt"), "file")
+IF on_windows THEN
+    MakeLink("jd", InRoot("d"), "junction")
+    MakeLink("jgone", InRoot("gone_dir"), "junction")
+ENDIF
+RMDIR InRoot("gone_dir")
+
+IF Listed("flink") ANDALSO Listed("dlink") ANDALSO Listed("broken") ANDALSO Listed("goner") ANDALSO Listed("rolink") THEN
+    ' a link to a file: LINK, with what the target has
+    plain = RowOf("f.txt")
+    row = RowOf("flink")
+    Check(row[2] = "LINK", "a link to a file is LINK: " + row[2])
+    Check(row[1] = 11, "a link to a file has the size of the target: " + STR$(row[1]))
+    Check(row[3] = plain[3], "a link to a file has the date of the target: " + row[3])
+    Check(row[4] = plain[4], "a link to a file has the attributes of the target")
+
+    ' the same row when the folder is named without a pattern, and from inside it
+    DIM by_name AS ARRAY = FILE.LIST(root, TRUE)
+    DIM came_from AS STRING = PWD()
+    CD root
+    DIM from_inside AS ARRAY = FILE.LIST("*", TRUE)
+    CD came_from
+    DIM n AS INTEGER
+    DIM sizes AS STRING = ""
+    FOR n = 0 TO LEN(by_name) - 1
+        IF by_name[n][0] = "flink" THEN sizes = sizes + "name:" + STR$(by_name[n][1]) + " "
+    NEXT
+    FOR n = 0 TO LEN(from_inside) - 1
+        IF from_inside[n][0] = "flink" THEN sizes = sizes + "inside:" + STR$(from_inside[n][1])
+    NEXT
+    Check(sizes = "name:11 inside:11", "the link has the target's size however the folder is named: " + sizes)
+
+    ' the attributes follow the target
+    IF on_windows THEN
+        DIM locked AS MAP = OS.EXEC("attrib +R " + Q + InRoot("ro.txt") + Q)
+    ELSE
+        DIM locked_posix AS MAP = OS.EXEC("chmod a-w " + Q + InRoot("ro.txt") + Q)
+    ENDIF
+    plain = RowOf("ro.txt")
+    row = RowOf("rolink")
+    Check(INSTR(plain[4], "R") >= 0, "a read-only file has the attribute R")
+    Check(row[2] = "LINK" ANDALSO row[4] = plain[4], "a link to a read-only file has the attributes of the target: " + row[4])
+    IF on_windows THEN
+        DIM freed AS MAP = OS.EXEC("attrib -R " + Q + InRoot("ro.txt") + Q)
+    ELSE
+        DIM freed_posix AS MAP = OS.EXEC("chmod u+w " + Q + InRoot("ro.txt") + Q)
+    ENDIF
+
+    ' a link to a directory: DIR
+    Check(KindOf("dlink") = "DIR", "a link to a directory is DIR: " + KindOf("dlink"))
+
+    ' a link whose target is gone: LINK, with what the link itself has
+    row = RowOf("broken")
+    Check(row[2] = "LINK", "a link to a missing file is LINK: " + row[2])
+    Check(LEN(row[3]) = 19, "a dangling link carries its own date: " + row[3])
+    Check(row[1] >= 0 ANDALSO row[4] <> "", "a dangling link carries its own size and attributes")
+    row = RowOf("goner")
+    Check(row[2] = "LINK", "a link to a directory that was removed is LINK: " + row[2])
+    Check(LEN(row[3]) = 19, "the link to the removed directory carries its own date: " + row[3])
+
+    IF on_windows THEN
+        Check(KindOf("jd") = "DIR", "a junction to a directory is DIR: " + KindOf("jd"))
+        Check(KindOf("jgone") = "LINK", "a junction to a removed directory is LINK: " + KindOf("jgone"))
+
+        ' a link to a share on another machine is not followed: the listing
+        ' does not contact the host (192.0.2.1 answers nobody) and the row
+        ' carries what the link itself has
+        MakeLink("uncfile", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share" + CHR$(92) + "x.txt", "file")
+        MakeLink("uncdir", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share", "dir")
+        DIM began AS DOUBLE = TICK()
+        DIM uncfile_row AS ARRAY = RowOf("uncfile")
+        DIM uncdir_row AS ARRAY = RowOf("uncdir")
+        DIM took AS DOUBLE = TICK() - began
+        Check(took < 3000, "listing links to a share on another machine does not wait for the host: " + STR$(took) + " ms")
+        Check(LEN(uncfile_row) = 5 ANDALSO uncfile_row[2] = "LINK", "a link to a file on a share is LINK")
+        Check(LEN(uncdir_row) = 5 ANDALSO uncdir_row[2] = "LINK", "a link to a directory on a share is LINK")
+        Check(LEN(uncfile_row) = 5 ANDALSO LEN(uncfile_row[3]) = 19, "the link to a share carries its own date")
+        RemoveEntry("uncfile", FALSE)
+        RemoveEntry("uncdir", TRUE)
+    ENDIF
+
+    ' the short listing names links like any entry
+    DIM names AS ARRAY = FILE.LIST(root + sep + "*")
+    Check(FIND_IN_ARRAY(names, "flink") >= 0 ANDALSO FIND_IN_ARRAY(names, "broken") >= 0 ANDALSO FIND_IN_ARRAY(names, "dlink") >= 0, "the short listing names the links")
+
+    ' a link to a directory lists the directory behind it
+    TXTWRITER InRoot("d") + sep + "inside.txt", "x"
+    DIM behind AS ARRAY = FILE.LIST(InRoot("dlink"))
+    Check(LEN(behind) = 1 ANDALSO behind[0] = "inside.txt", "listing a link to a directory lists the directory")
+    KILL InRoot("d") + sep + "inside.txt"
+ELSE
+    PRINT "links cannot be created here: link cases left out"
+ENDIF
+
+' the test's own entries, by name
+RemoveEntry("flink", FALSE)
+RemoveEntry("rolink", FALSE)
+RemoveEntry("broken", FALSE)
+RemoveEntry("dlink", TRUE)
+RemoveEntry("goner", TRUE)
+RemoveEntry("jd", TRUE)
+RemoveEntry("jgone", TRUE)
+KILL InRoot("f.txt")
+KILL InRoot("ro.txt")
+RMDIR InRoot("d")
+RMDIR root
+Check(NOT FILE.EXISTS(root), "the test folder is removed")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

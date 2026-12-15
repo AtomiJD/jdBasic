@@ -191,10 +191,39 @@ void VM::register_data_builtins() {
     // string" everywhere else in the language, and this one answers a map or an
     // array, so the plain name is the honest one; the $ form stays for the code
     // that already uses it.
-    auto json_parse = [](const std::vector<Value>& args) -> Value {
-        // Objects, arrays and scalars; MAP.FROM reads through this too.
-        std::string s = args[0].as_string()->data;
+    // Reads objects, arrays and scalars. JSON.PARSE reads leniently: what is
+    // missing or left over in the text is passed over. With object_only the
+    // text must be one complete JSON object and nothing else, and whatever
+    // breaks that is an error that names the text and the place.
+    auto json_read = [](const std::string& s, bool object_only) -> Value {
         size_t p = 0;
+        auto not_an_object = [&](const std::string& what, size_t at) {
+            size_t cut = std::min<size_t>(s.size(), 40);
+            while (cut < s.size() && cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;
+            throw jdError(ErrCode::RUNTIME_ERROR,
+                "MAP.FROM: \"" + s.substr(0, cut) + (cut < s.size() ? "..." : "") +
+                "\" is not a JSON object: " + what + " at offset " + std::to_string(at));
+        };
+        // A minus, digits without a leading zero, then an optional fraction
+        // and an optional exponent.
+        auto json_number = [](const std::string& n) -> bool {
+            size_t i = 0;
+            auto digits = [&]() -> size_t {
+                size_t from = i;
+                while (i < n.size() && std::isdigit((unsigned char)n[i])) i++;
+                return i - from;
+            };
+            if (i < n.size() && n[i] == '-') i++;
+            size_t whole_at = i, whole = digits();
+            if (whole == 0 || (whole > 1 && n[whole_at] == '0')) return false;
+            if (i < n.size() && n[i] == '.') { i++; if (digits() == 0) return false; }
+            if (i < n.size() && (n[i] == 'e' || n[i] == 'E')) {
+                i++;
+                if (i < n.size() && (n[i] == '+' || n[i] == '-')) i++;
+                if (digits() == 0) return false;
+            }
+            return i == n.size();
+        };
         // Skip UTF-8 BOM (EF BB BF). Files written by VBA's ADODB.Stream,
         // .NET StreamWriter, Notepad-on-save etc. all emit a BOM by default.
         // Without this skip the first byte (0xEF) falls through the parser's
@@ -269,6 +298,7 @@ void VM::register_data_builtins() {
                 p++;
             }
             if (p < s.size()) p++;
+            else if (object_only) not_an_object("a string without its closing quote", p);
             return r;
         };
 
@@ -277,7 +307,10 @@ void VM::register_data_builtins() {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                               "JSON.PARSE: the document nests too deeply");
             skip_ws();
-            if (p >= s.size()) return Value::make_none();
+            if (p >= s.size()) {
+                if (object_only) not_an_object("the text ends where a value is expected", p);
+                return Value::make_none();
+            }
             char c = s[p];
             if (c == '"') return Value::make_string(parse_string());
             if (c == '{') {
@@ -288,13 +321,20 @@ void VM::register_data_builtins() {
                 if (p < s.size() && s[p] == '}') { p++; return m; }
                 while (p < s.size()) {
                     skip_ws();
-                    if (s[p] != '"') break;
+                    if (s[p] != '"') {
+                        if (object_only) not_an_object("a key in quotes expected", p);
+                        break;
+                    }
                     std::string key = parse_string();
-                    skip_ws(); if (p < s.size() && s[p] == ':') p++;
+                    skip_ws();
+                    if (p < s.size() && s[p] == ':') p++;
+                    else if (object_only) not_an_object("':' expected after the key", p);
                     o->set(key, parse_value());
                     skip_ws(); if (p < s.size() && s[p] == ',') p++; else break;
                 }
-                skip_ws(); if (p < s.size() && s[p] == '}') p++;
+                skip_ws();
+                if (p < s.size() && s[p] == '}') p++;
+                else if (object_only) not_an_object("',' or '}' expected", p);
                 return m;
             }
             if (c == '[') {
@@ -306,8 +346,14 @@ void VM::register_data_builtins() {
                     a.as_array()->elements.push_back(parse_value());
                     skip_ws(); if (p < s.size() && s[p] == ',') p++; else break;
                 }
-                skip_ws(); if (p < s.size() && s[p] == ']') p++;
+                skip_ws();
+                if (p < s.size() && s[p] == ']') p++;
+                else if (object_only) not_an_object("',' or ']' expected", p);
                 return a;
+            }
+            if (object_only && (c == 't' || c == 'f' || c == 'n')) {
+                const char* word = c == 't' ? "true" : c == 'f' ? "false" : "null";
+                if (s.compare(p, strlen(word), word) != 0) not_an_object("a value expected", p);
             }
             if (c == 't') { p += 4; return Value::make_bool(true); }
             if (c == 'f') { p += 5; return Value::make_bool(false); }
@@ -320,6 +366,7 @@ void VM::register_data_builtins() {
                 p++;
             }
             std::string ns = s.substr(start, p - start);
+            if (object_only && !json_number(ns)) not_an_object("a value expected", start);
             if (ns.empty() || ns == "-") {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                     "JSON.PARSE$: unexpected character '" +
@@ -348,17 +395,22 @@ void VM::register_data_builtins() {
             }
         };
 
-        return parse_value();
+        if (!object_only) return parse_value();
+        skip_ws();
+        if (p >= s.size() || s[p] != '{') not_an_object("'{' expected", p);
+        Value object = parse_value();
+        skip_ws();
+        if (p < s.size()) not_an_object("text after the closing '}'", p);
+        return object;
+    };
+    auto json_parse = [json_read](const std::vector<Value>& args) -> Value {
+        return json_read(args[0].as_string()->data, false);
     };
     register_native("JSON.PARSE", 1, -1, json_parse);
     register_native("JSON.PARSE$", 1, -1, json_parse);
 
-    register_native("MAP.FROM", 1, -1, [json_parse](const std::vector<Value>& args) -> Value {
-        // Reads from the first '{'; text without an object answers an empty map.
-        const std::string& s = args[0].as_string()->data;
-        size_t start = s.find('{');
-        if (start == std::string::npos) return Value::make_object();
-        return json_parse({ Value::make_string(s.substr(start)) });
+    register_native("MAP.FROM", 1, -1, [json_read](const std::vector<Value>& args) -> Value {
+        return json_read(args[0].as_string()->data, true);
     });
 
     register_native("JSON.STRINGIFY$", 1, -1, [](const std::vector<Value>& args) -> Value {
@@ -391,7 +443,13 @@ void VM::register_data_builtins() {
             out.push_back('"');
             return out;
         };
+        // The maps and arrays to_json is inside of right now. Meeting one of
+        // them again means the value refers back to itself.
+        std::unordered_set<const void*> on_path;
         std::function<std::string(const Value&)> to_json = [&](const Value& v) -> std::string {
+            if (jdb_stack::low())
+                throw jdError(ErrCode::RUNTIME_ERROR,
+                              "JSON.STRINGIFY$: the value nests too deeply");
             switch (v.type) {
                 case ValueType::NONE: return "null";
                 case ValueType::BOOLEAN: return v.boolean ? "true" : "false";
@@ -422,19 +480,27 @@ void VM::register_data_builtins() {
                 case ValueType::ARRAY: {
                     std::string r = "[";
                     auto* a = v.as_array();
+                    if (!on_path.insert(a).second)
+                        throw jdError(ErrCode::RUNTIME_ERROR,
+                            "JSON.STRINGIFY$: an array that refers back to itself cannot be converted");
                     for (size_t i = 0; i < a->elements.size(); i++) {
                         if (i > 0) r += ",";
                         r += to_json(a->elements[i]);
                     }
+                    on_path.erase(a);
                     return r + "]";
                 }
                 case ValueType::OBJECT: {
                     std::string r = "{";
                     auto* o = v.as_object();
+                    if (!on_path.insert(o).second)
+                        throw jdError(ErrCode::RUNTIME_ERROR,
+                            "JSON.STRINGIFY$: a map that refers back to itself cannot be converted");
                     for (size_t i = 0; i < o->fields.size(); i++) {
                         if (i > 0) r += ",";
                         r += escape_string(o->fields[i].first) + ":" + to_json(o->fields[i].second);
                     }
+                    on_path.erase(o);
                     return r + "}";
                 }
                 default: return v.to_string();

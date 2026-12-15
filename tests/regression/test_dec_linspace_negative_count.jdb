@@ -1,0 +1,73 @@
+' LINSPACE with a negative sample count answers an empty array, like a count
+' of zero; a count of 1 or more is unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown(table AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT table;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC MinusThree() AS INTEGER
+    RETURN -3
+ENDFUNC
+
+FUNC InFunc(n AS INTEGER) AS ARRAY
+    DIM r AS ARRAY = LINSPACE(2, 9, n)
+    RETURN r
+ENDFUNC
+
+DIM r AS ARRAY
+DIM negVar AS INTEGER = -2
+DIM zeroVar AS INTEGER = 0
+DIM counts AS ARRAY = [-1, -5, 3]
+DIM cfg AS MAP
+cfg{"n"} = -4
+
+' negative count
+r = LINSPACE(2, 9, -1)
+Check(LEN(r) = 0, "literal count -1 gives an empty array")
+Check(Shown(r) = "[]", "literal count -1 prints []")
+r = LINSPACE(2, 9, negVar)
+Check(LEN(r) = 0, "count -2 from a variable gives an empty array")
+r = LINSPACE(2, 9, 1 - 4)
+Check(LEN(r) = 0, "count 1 - 4 as an expression gives an empty array")
+r = LINSPACE(2, 9, MinusThree())
+Check(LEN(r) = 0, "count -3 from a function call gives an empty array")
+r = LINSPACE(2, 9, counts[0])
+Check(LEN(r) = 0, "count -1 from an array cell gives an empty array")
+r = LINSPACE(2, 9, counts[1])
+Check(LEN(r) = 0, "count -5 from an array cell gives an empty array")
+r = LINSPACE(2, 9, cfg{"n"})
+Check(LEN(r) = 0, "count -4 from a map field gives an empty array")
+Check(LEN(InFunc(-2)) = 0, "count -2 inside a FUNC gives an empty array")
+Check(LEN(LINSPACE(0, 1, -1000000)) = 0, "count -1000000 gives an empty array")
+Check(LEN(LINSPACE(-5, -1, -2)) = 0, "negative bounds with count -2 give an empty array")
+
+' zero, one and more are unchanged
+r = LINSPACE(2, 9, 0)
+Check(LEN(r) = 0, "count 0 gives an empty array")
+r = LINSPACE(2, 9, zeroVar)
+Check(LEN(r) = 0, "count 0 from a variable gives an empty array")
+r = LINSPACE(2, 9, 1)
+Check(Shown(r) = "[2]", "count 1 gives [2]")
+r = LINSPACE(0, 1, 5)
+Check(Shown(r) = "[0, 0.25, 0.5, 0.75, 1]", "count 5 over 0..1 gives [0, 0.25, 0.5, 0.75, 1]")
+r = LINSPACE(2, 9, counts[2])
+Check(LEN(r) = 3 ANDALSO r[0] = 2 ANDALSO r[2] = 9, "count 3 from an array cell gives 3 samples from 2 to 9")
+Check(LEN(InFunc(4)) = 4, "count 4 inside a FUNC gives 4 samples")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

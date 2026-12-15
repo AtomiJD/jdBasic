@@ -1,0 +1,140 @@
+' text[i] is not part of the language: reading a text with a numeric index
+' raises an error that points to MID$. MID$, a text key on a text, FOR EACH
+' over a text and array cells are unchanged.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Tag
+    nm AS STRING
+ENDTYPE
+
+FUNC Word() AS STRING
+    RETURN "hello"
+ENDFUNC
+
+DIM q AS STRING = CHR$(34)
+DIM anyv AS VARIANT = "ACB"
+DIM word AS STRING = "ACB"
+DIM parts AS ARRAY = ["ab", "cd"]
+DIM book AS MAP = {"t": "xyz"}
+DIM o AS Tag
+DIM got AS STRING
+DIM msg AS STRING
+DIM raised AS BOOLEAN
+DIM ch AS STRING
+DIM seen AS STRING
+
+' a text held in a VARIANT: an error on both backends
+raised = FALSE
+got = "kept"
+TRY
+    got = anyv[0]
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "anyv[0] on a text raises an error")
+Check(got = "kept", "the target of the failed assignment keeps its value")
+
+IF OS.FEATURE("INTERPRETER") THEN
+    ' the message points to MID$
+    msg = ""
+    TRY
+        got = anyv[1]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(msg = "Cannot index a text with [1]: use MID$(text, index, 1) to read one character", "the error names the index and points to MID$")
+
+    ' a variable declared AS STRING
+    msg = ""
+    TRY
+        EXECUTE("DIM w AS STRING = " + q + "ACB" + q + " : PRINT w[0]")
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$(text, index, 1)") >= 0, "w[0] on a variable declared AS STRING raises the error")
+
+    ' a $ name
+    msg = ""
+    TRY
+        EXECUTE("DIM names$ = " + q + "ACB" + q + " : PRINT names$[0]")
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$(text, index, 1)") >= 0, "names$[0] on a text raises the error")
+
+    ' an index past the end is the same error
+    msg = ""
+    TRY
+        got = anyv[9]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "Cannot index a text with [9]") >= 0, "an index past the end raises the same error")
+
+    ' a text reached through a call, a map field, a member and an array cell
+    msg = ""
+    TRY
+        got = Word()[1]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$") >= 0, "Word()[1] raises the error")
+
+    msg = ""
+    TRY
+        got = book{"t"}[1]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$") >= 0, "an index on a map field that holds a text raises the error")
+
+    o.nm = "abc"
+    msg = ""
+    TRY
+        got = o.nm[1]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$") >= 0, "an index on a member that holds a text raises the error")
+
+    msg = ""
+    TRY
+        got = parts[1][0]
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "use MID$") >= 0, "an index on an array cell that holds a text raises the error")
+ENDIF
+
+' the documented ways to reach a character are unchanged
+Check(MID$(word, 0, 1) = "A", "MID$(word, 0, 1) is the first character")
+Check(MID$(word, 2, 1) = "B", "MID$(word, 2, 1) is the third character")
+Check(BYTEAT(word, 1) = 67, "BYTEAT(word, 1) is the byte of C")
+seen = ""
+FOR EACH ch IN word
+    seen = seen + ch + "."
+NEXT
+Check(seen = "A.C.B.", "FOR EACH walks the characters of a text")
+
+' a text key on a text reads as absent, as before
+Check(ISNONE(word["k"]), "a text key on a text is NONE")
+
+' arrays and maps are indexed as before
+Check(parts[1] = "cd", "an array cell is read with [i]")
+Check(book{"t"} = "xyz", "a map field is read with {key}")
+Check(MID$(parts[1], 0, 1) = "c", "MID$ reads a character of an array cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

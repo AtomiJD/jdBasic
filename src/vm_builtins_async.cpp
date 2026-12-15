@@ -3,6 +3,45 @@
 #include "vm_internal.h"
 #include "jdb_path.h"
 
+#include <unordered_map>
+
+// What CHAN.SEND puts into the channel: an array or a map is a copy of what
+// the sender holds, down through the arrays and maps inside it, so a write
+// the sender makes afterwards does not reach the receiver. An array or a map
+// that occurs twice, or holds itself, does so in the copy as well. A closure,
+// an instance of a TYPE and any other object travel as they are.
+static Value sent_copy(const Value& v, std::unordered_map<const HeapObject*, Value>& made) {
+    check_walk_depth();
+    if (v.type == ValueType::ARRAY && v.obj) {
+        const ArrayObj* src = v.as_array();
+        if (src->is_closure) return v;
+        auto seen = made.find(v.obj);
+        if (seen != made.end()) return seen->second;
+        Value r = Value::make_array();
+        made.emplace(v.obj, r);
+        ArrayObj* dst = r.as_array();
+        dst->elem_type = src->elem_type;
+        dst->elements.reserve(src->elements.size());
+        for (const Value& e : src->elements) dst->elements.push_back(sent_copy(e, made));
+        return r;
+    }
+    if (v.type == ValueType::OBJECT && v.obj) {
+        ObjectObj* src = dynamic_cast<ObjectObj*>(v.obj);
+        if (!src || src->get("__TYPE__")) return v;
+        auto seen = made.find(v.obj);
+        if (seen != made.end()) return seen->second;
+        Value r = Value::make_object();
+        made.emplace(v.obj, r);
+        ObjectObj* dst = r.as_object();
+        dst->lower_keys = src->lower_keys;
+        dst->fields.reserve(src->fields.size());
+        for (const auto& field : src->fields)
+            dst->fields.emplace_back(field.first, sent_copy(field.second, made));
+        return r;
+    }
+    return v;
+}
+
 void VM::register_async_builtins() {
     // ── Async / Thread ────────────────────────────────────────
 
@@ -98,7 +137,9 @@ void VM::register_async_builtins() {
         if (!ch) {
             throw std::runtime_error("CHAN.SEND: invalid channel handle " + std::to_string(handle));
         }
-        Value v = args[1];
+        std::unordered_map<const HeapObject*, Value> made;
+        Value v = sent_copy(args[1], made);
+        made.clear();
         if (ch->forward) {
             if (ch->closed.load()) throw std::runtime_error("CHAN.SEND: channel is closed");
             ch->forward(v);
@@ -153,13 +194,22 @@ void VM::register_async_builtins() {
     // CHAN.RECV(ch, [timeout_ms]) → value. Blocks while empty, at most
     // timeout_ms when given, then returns the timeout marker. Returns the
     // EOF marker when the channel is closed AND the buffer is drained.
+    // A negative timeout_ms raises.
     register_native("CHAN.RECV", 1, 2, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
         if (!ch) {
             throw std::runtime_error("CHAN.RECV: invalid channel handle " + std::to_string(handle));
         }
-        int64_t timeout_ms = args.size() >= 2 ? args[1].to_int() : -1;
+        // -1 stands for no timeout given: the receive waits until a value
+        // comes or the channel closes.
+        int64_t timeout_ms = -1;
+        if (args.size() >= 2) {
+            timeout_ms = args[1].to_int();
+            if (timeout_ms < 0)
+                throw std::runtime_error("CHAN.RECV: timeout_ms must be 0 or more, not " +
+                                         std::to_string(timeout_ms));
+        }
         // An HTTP handler may run on this VM while the receive waits.
         ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
         std::unique_lock<std::mutex> lock(ch->mtx);
@@ -257,11 +307,11 @@ void VM::register_async_builtins() {
         return Value::make_bool(chan_value_is_timeout(args[0]));
     });
 
-    // CHAN.IS_CLOSED(ch) → BOOLEAN.
+    // CHAN.IS_CLOSED(ch) → BOOLEAN. Raises for a handle that was never opened.
     register_native("CHAN.IS_CLOSED", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_bool(true); // gone = effectively closed
+        if (!ch) throw std::runtime_error("CHAN.IS_CLOSED: invalid channel handle " + std::to_string(handle));
         return Value::make_bool(ch->closed.load());
     });
 
@@ -269,7 +319,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.LEN", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.LEN: invalid channel handle " + std::to_string(handle));
         std::lock_guard<std::mutex> lock(ch->mtx);
         return Value::make_i64((int64_t)ch->buffer.size());
     });
@@ -278,7 +328,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.CAP", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.CAP: invalid channel handle " + std::to_string(handle));
         return Value::make_i64(ch->capacity);
     });
 
@@ -286,7 +336,7 @@ void VM::register_async_builtins() {
     register_native("CHAN.DROPPED", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t handle = args[0].to_int();
         auto ch = chan_lookup(handle);
-        if (!ch) return Value::make_i64(0);
+        if (!ch) throw std::runtime_error("CHAN.DROPPED: invalid channel handle " + std::to_string(handle));
         std::lock_guard<std::mutex> lock(ch->mtx);
         return Value::make_i64((int64_t)ch->dropped);
     });
@@ -367,17 +417,21 @@ void VM::register_async_builtins() {
     // The user supplies the channel so they own its lifetime. Pass an
     // already-open channel - its policy decides whether a full channel makes
     // the producer wait ("block") or lets the oldest line go.
-    auto file_pump_lines = [](int64_t ch_handle, std::string path, bool tail) {
-        auto ch = chan_lookup(ch_handle);
-        if (!ch) return; // gone already
+    //
+    // A path that is a directory or cannot be opened throws on the calling
+    // thread, as FILE.OPEN_LINES does: no producer starts and the channel
+    // stays as it was.
+    auto file_pump_lines = [](const char* who, int64_t ch_handle, std::string path, bool tail) {
+        if (jdb_path::is_dir(path))
+            throw std::runtime_error("Cannot open file: " + path + " is a directory");
         auto fh = std::make_shared<FileHandle>();
         fh->path = path;
         fh->tail_mode = tail;
         fh->stream.open(path, std::ios::in | std::ios::binary);
-        if (!fh->stream.is_open()) {
-            chan_close(*ch);
-            return;
-        }
+        if (!fh->stream.is_open())
+            throw std::runtime_error(std::string(who) + ": cannot open '" + path + "'");
+        auto ch = chan_lookup(ch_handle);
+        if (!ch) return; // gone already
         int64_t f_handle = file_register(fh);
         std::thread([ch, fh, f_handle]() {
             // We can't use file_readline() here because its poll loop
@@ -447,7 +501,7 @@ void VM::register_async_builtins() {
             // capacity arg is informational here - the channel was opened
             // by the caller with whatever capacity they chose.
             (void)args; // silence unused-warning
-            file_pump_lines(ch_handle, path, /*tail=*/false);
+            file_pump_lines("FILE.STREAM_LINES", ch_handle, path, /*tail=*/false);
             return Value::make_i64(ch_handle);
         });
 
@@ -456,7 +510,7 @@ void VM::register_async_builtins() {
             std::string path = args[0].as_string()->data;
             int64_t ch_handle = args[1].to_int();
             (void)args;
-            file_pump_lines(ch_handle, path, /*tail=*/true);
+            file_pump_lines("FILE.STREAM_TAIL", ch_handle, path, /*tail=*/true);
             return Value::make_i64(ch_handle);
         });
 }

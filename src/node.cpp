@@ -2005,14 +2005,36 @@ int64_t node_arg(const std::vector<Value>& args, size_t i) {
     return args.size() > i && args[i].type != ValueType::NONE ? args[i].to_int() : 0;
 }
 
+// The N of "queue:N" or "ring:N": decimal digits only, a whole number from 1
+// that fits an int64_t. False for anything else.
+bool policy_count(const std::string& digits, int64_t& n) {
+    if (digits.empty()) return false;
+    int64_t v = 0;
+    for (char c : digits) {
+        if (c < '0' || c > '9') return false;
+        int d = c - '0';
+        if (v > (INT64_MAX - d) / 10) return false;
+        v = v * 10 + d;
+    }
+    if (v < 1) return false;
+    n = v;
+    return true;
+}
+
+// "queue" and "ring" without ":N" take 256 and 64.
 void parse_policy(const std::string& text, std::string& policy, int64_t& cap) {
     std::string p = lower(text);
     size_t colon = p.find(':');
     std::string kind = p.substr(0, colon);
-    int64_t n = colon == std::string::npos ? 0 : std::atoll(p.c_str() + colon + 1);
     if (kind == "latest") { policy = "latest"; cap = 1; return; }
-    if (kind == "queue") { policy = "queue"; cap = n > 0 ? n : 256; return; }
-    if (kind == "ring") { policy = "ring"; cap = n > 0 ? n : 64; return; }
+    if (kind == "queue" || kind == "ring") {
+        int64_t n = kind == "queue" ? 256 : 64;
+        if (colon == std::string::npos || policy_count(p.substr(colon + 1), n)) {
+            policy = kind;
+            cap = n;
+            return;
+        }
+    }
     throw std::runtime_error("policy must be \"queue:N\", \"latest\" or \"ring:N\", not \"" + text + "\"");
 }
 
@@ -2300,15 +2322,20 @@ void register_node_builtins(VM& vm) {
     });
 
     // NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> the reply.
+    // A negative timeout_ms raises before anything is sent; the wait is
+    // capped at INT32_MAX milliseconds.
     vm.register_native("NODE.CALL", 3, 5, [](const std::vector<Value>& args) -> Value {
         int64_t ms = args.size() > 3 && args[3].type != ValueType::NONE ? args[3].to_int() : 5000;
+        if (ms < 0)
+            throw std::runtime_error("NODE.CALL: timeout_ms must be 0 or more, not " + std::to_string(ms));
+        if (ms > INT32_MAX) ms = INT32_MAX;
         int64_t h = 0;
         std::shared_ptr<Channel> ch;
         Value idv = call_wait(node_arg(args, 4), args[0].to_string(), args[1].to_string(), args[2], false, h, ch);
         Value got;
         {
             std::unique_lock<std::mutex> lk(ch->mtx);
-            bool ready = ch->cv_recv.wait_for(lk, std::chrono::milliseconds(ms < 0 ? INT32_MAX : ms),
+            bool ready = ch->cv_recv.wait_for(lk, std::chrono::milliseconds(ms),
                                               [&] { return !ch->buffer.empty(); });
             if (ready) {
                 got = ch->buffer.front();

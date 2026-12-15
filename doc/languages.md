@@ -134,7 +134,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 
 * **Boolean**: `TRUE` or `FALSE`.
 * **Number**: 64-bit double-precision floating-point numbers.
-* **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`).
+* **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`). A text has no `[index]`: its characters are read with `MID$(text, i, 1)`, `BYTEAT` or `FOR EACH`. `text[i]` with a number raises an error that points to `MID$`, and `-c` refuses to compile it when the name is declared `AS STRING`.
 * **DateTime**: A type for storing date and time values, created with `NOW()` or `CVDATE()`.
 * **Array**: A multi-dimensional array of other Basic values. An array not declared `AS STRING` takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it. A map in a cell is a map: after `DIM list[2] : list[0] = {"id": 2}`, `MAP.SIZE(list[0])` is 1, and `list[0]` can be assigned to an `AS MAP` variable or passed to an `AS MAP` parameter, and an untyped `FUNC` can `RETURN list[i]`, whatever that cell holds. An instance of a `TYPE` stored in a cell beside a map still takes its method calls. A cell read straight from an array literal, as in `["p", 5][0]`, is the same value as that cell read from a variable that holds the literal.
 * **Map**: A key-value dictionary where keys are strings and values can be any Basic value. Used for creating complex data structures.
@@ -142,7 +142,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
 * **JsonObject**: A special type returned by `JSON.PARSE`, which can be accessed like a Map or Array.
 * **ComObject**: A special type returned by `CREATEOBJECT`, representing an instance of a COM Automation object.
-* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A parameter without `AS` takes whatever the caller hands it, compiled as interpreted, also an array the caller computes in place: with `FUNC SumSq(x) : RETURN SUM(x * x)`, `SumSq(v - 1)` squares each cell of `v - 1`, whether `v` is a variable of the main program or another FUNC's parameter. A `DIM v AS VARIANT` without a value starts as `0`, as `DIM v` does. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. A whole number written into a map field reads back with all its 64 bits on both backends. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
+* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A parameter without `AS` takes whatever the caller hands it, compiled as interpreted, also an array the caller computes in place: with `FUNC SumSq(x) : RETURN SUM(x * x)`, `SumSq(v - 1)` squares each cell of `v - 1`, whether `v` is a variable of the main program or another FUNC's parameter. A `DIM v AS VARIANT` without a value starts as `NONE` on both backends (`TYPEOF` answers `NONE`, `PRINT` shows `NONE`), so `APPEND(v, x)` on it answers `[x]`; a `DIM v` without `AS` starts as `0`. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. A whole number written into a map field reads back with all its 64 bits on both backends. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
 * **DYNAMIC**: A tagged-mixed array, opt-in storage for arrays whose elements have heterogeneous types known only at runtime (e.g. `[m{"name"}, m{"age"}, m{"email"}]`). Each cell carries its own JdTag so reads via `arr[i]` recover the actual type. Use on FUNC parameters or DIM destinations that receive such arrays:
 
 ```basic
@@ -154,7 +154,7 @@ mxFmt$("INSERT t(name,age,email) VALUES (?,?,?)", _
        [m{"name"}, m{"age"}, m{"email"}])
 ```
 
-The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`.
+The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`. A map or an instance of a `TYPE` handed to an `AS DYNAMIC` parameter: the interpreter passes it on, `jdBasic -c` refuses the call where the declarations say so (a `MAP` variable or parameter, a map literal, a `FUNC ... AS MAP`, a variable of a `TYPE`): `cannot pass a MAP to parameter 1 of SHOW, which is declared AS DYNAMIC; declare it AS MAP or AS VARIANT`. A `VARIANT`, a map field or an array cell that holds a map is not known to the compiler and is not refused.
 
 ## Numeric Semantics
 
@@ -169,6 +169,8 @@ jdBasic has two scalar numeric types:
   The lowest value can be written as `-9223372036854775808` (the minus sign and the digits are read together).
 * With decimal point → **DOUBLE**: `1.0`
 * Hex/bin: `$FF`, `%1010` → **INTEGER**
+* A number that does not fit its type (`9223372036854775808`, `$1FFFFFFFFFFFFFFFF`, `1E400`) is a parse error that names the number and its line, interpreted and under `-c`; it does not become a DOUBLE.
+* Text in double quotes → **STRING**: `"hello"`. A quote inside the text is written twice: `"say ""hi"""`. A string literal ends on the line it starts on: one without its closing quote is a parse error that names the line.
 
 ### Built-in Constants
 
@@ -208,7 +210,7 @@ PRINT MultiLine$
 | `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
 | `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |
 | `^`                                   | numeric                    | DOUBLE  | Power.                                                                                          |
-| `BAND` `BOR` `BXOR` `BNOT` `SHL` `SHR` | numeric                    | INTEGER | Operands coerced to 64-bit integer (trunc toward 0 first). `BNOT` is unary prefix. Shift counts are clamped to `0..63`. |
+| `BAND` `BOR` `BXOR` `BNOT` `SHL` `SHR` | numeric                    | INTEGER | Operands coerced to 64-bit integer (trunc toward 0 first). `BNOT` is unary prefix. A shift count past 63 shifts every bit out: `SHL` answers `0`, `SHR` answers `0` for a value that is not negative and `-1` for a negative one. A negative shift count answers `0`. |
 
 **Arrays:** `+ - * / \ MOD`, the comparisons, the bitwise ops and `AND`, `OR`, `XOR` apply **element-wise**. `MOD` keeps the fraction of a cell on both backends (`[370.5, -10.5] MOD 360` is `[10.5, -10.5]`), the sign following the dividend. Two arrays of equal length meet cell by cell (rows of a matrix row by row); a flat array of `k` cells meets every row of a matrix with `k` columns (`[N,k] op [k]`); an array of one cell, among them a column `[N,1]` against `[N,k]`, gives its cell to every cell it meets; any other pair of lengths is a type mismatch, `shapes differ: 3 and 2`. A scalar meets every cell. An array without any cell has nothing to divide: `[] / 0`, `[] \ 0` and `[] MOD 0` raise nothing and answer `[]`, and rows without cells keep their shape (`[[], []] MOD 0` is `[[], []]`). The answer is an array on both backends, and `-c` knows it: `sa + "!"`, `na > 1`, `(na > 1) AND (na < 3)`, `NOT (na > 1)` and `-"abc"` may be assigned to a variable declared `AS ARRAY` and are refused for one declared `AS STRING` or `AS BOOLEAN`. A text joined by `+` onto a value whose kind `-c` cannot tell (`Same(sa) + "!"` with an untyped FUNC) is let through, and a text read from a map field joins onto every cell compiled as well (`sa + cfg{"mark"}`). A text or a number with no array beside it (`r = "x" + k`, `r = LEN(sa)`) is still refused for an `AS ARRAY` variable. An array read from a map field, or a variable that took one, meets `^`, `MOD`, `\` and the bitwise ops element-wise compiled as well, on either side (`m{"v"} MOD 5`, `100 \ m{"v"}`, `2 ^ m{"w"}`, `m{"v"} BXOR m{"w"}`). `BNOT m{"v"}`, `NOT m{"ok"}`, `(NOT m{"ok"}) AND m{"ok"}` answer an array too, a matrix keeping its shape, and `LENV` of such a value answers its shape; a field holding a scalar still answers a scalar. Unary minus of an array is `0 - cell` for every cell, so a 0 cell stays `0` (`-[0, 5]` is `[0, -5]`), also a cell holding `0.0`, on both backends, a matrix keeping its shape; a scalar follows the unary `-` row of the table above. `*` on an array answers `0` for a zero product of two whole factors, never `-0` (`[0, 5] * -1` is `[0, -5]`, `[-5, 3] * 0` is `[0, 0]`), also a cell or factor holding a whole `0.0` or `-1.0`, on both backends; a factor with a fraction keeps the sign (`[0, 5] * -1.5` is `[-0, -7.5]`).
 **Tensors:** `/` is supported; `\` (integer division) and `MOD` are **not supported** for tensors.
@@ -218,6 +220,7 @@ PRINT MultiLine$
 * `INTEGER` vs `INTEGER` → integer comparison, all 64 bits, also when a side is a map field or a VARIANT holding a whole number
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
+* A text compared with a number is misuse and no answer is promised for it. `jdBasic -c` refuses the comparison where the declarations name a text and a number (`DIM s AS STRING`, `DIM n AS INTEGER`, `s = n`; a `DOUBLE` or a fraction likewise): `cannot compare a text with an INTEGER; compare texts with STR$ of the number, or numbers with VAL of the text`, or `... with a DOUBLE; ...`.
 * **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
 
 ### `TYPEOF`
@@ -254,7 +257,7 @@ PRINT TYPEOF(2 * 3), TYPEOF(2 * 3.0)  ' INT64, FLOAT64
 ' Bitwise are integer-only
 PRINT 5 BAND 3       ' 1
 PRINT TYPEOF(5 BAND 3)  ' INT64
-PRINT SHL(1, 65)     ' shift count clamped to 63
+PRINT SHL(1, 65)     ' 0     (a count past 63 shifts every bit out)
 
 ' Arrays (element-wise; scalar broadcast)
 PRINT [1,2,3] \ 2           ' [0 1 1]
@@ -411,7 +414,10 @@ for a field, `?{` for a key, `?[` for an index. Where a step cannot be
 absent you can leave it off: `r?{"choices"}[0]{"message"}` guards only
 the part that needs it. Both backends raise the same errors for the
 unguarded step, `Cannot index into ...` and `Array index out of
-bounds: N`, and `TRY` catches them in compiled code as well. A read
+bounds: N`, and `TRY` catches them in compiled code as well. A field
+read on an absent value or on a number is an error too, on both backends:
+with `mp{"n"} = 5`, `mp{"nope"}.x` and `mp{"n"}.x` raise
+`Cannot access field on non-object`. A read
 outside the array, `a[-1]` or `a[LEN(a)]`, stops the statement it stands
 in: no SUB or FUNC is called with it, nothing is stored, no branch is
 taken, no operand to its right is evaluated (`x = a[i] + Bump()` does not
@@ -692,6 +698,8 @@ You can create your own complex data structures, similar to a `struct` in C or a
 * **`SUB DISPOSE()`**: Optional **destructor**. Always parameter-less. The interpreter runs `DISPOSE` automatically when the object loses its last reference (going out of scope, being re-assigned, last copy released). The native compiler runs `DISPOSE` when a tracked local goes out of scope (function return / end of `main`); a variable that is written a variable, a parameter, a member or a cell (`q = p`) names an instance it does not own: that instance is not disposed through it, and the instance it made itself is disposed at that write, unless the variable was handed on (passed, stored, returned) somewhere in its frame. Any other re-assignment disposes nothing, since native UDTs are not refcounted.
 * **`ENDTYPE`**: Ends the type definition. A `TYPE` declared in a module works inside that module as in a main program: `DIM ps[2] AS Pt`, a member `p AS Pt` of another module `TYPE`, and a parameter `v AS Pt` all name the module's own `Pt`, and `b.p.Twice()` answers on both backends.
 
+A TYPE instance is shared by reference, like an array or a map. Assigning one to a variable, storing it in a member or an array cell and passing it to a `SUB` or `FUNC` hand on the same instance, not a copy. After `DIM c AS Seg = segs[1]`, `c.A.X = -1` changes `segs[1].A.X` as well; after `segs[0].B = p`, `p.X = 8` is what `segs[0].B.X` reads; and a `SUB` that writes a member of its parameter changes the caller's instance.
+
 A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on both backends:
 
 * `DIM a AS Link` makes no instance for `a.nxt`. Reading a member that was never written answers `NONE` and makes nothing, also a member behind it (`a.nxt.nxt`, `cells[0].nxt.nxt`, `MakeLink().nxt.nxt`), so `ISNONE(cur)` ends a walk over a list (`cur = cur.nxt`).
@@ -703,6 +711,8 @@ A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on 
 ### Instantiation and Usage
 
 You create an instance of your custom type using the `DIM` command. You can then access its members and call its methods using dot notation (`.`).
+
+A method is called with parentheses (`obj.Show()`, `obj.Say(3)`) or as a statement without them (`obj.Say 3`). A method without arguments named alone is that call too: `obj.Show` calls `Show`, as `obj.Show()` does, also as `THIS.Show` inside a method, through an array cell (`list[0].Show`) and after `THEN` on one line, on both backends.
 
 For arrays of UDTs, constructor arguments are supplied as **vectors** of the same length as the array shape: each slot `i` receives `(vec1[i], vec2[i], ...)` and `INIT` is invoked once per slot.
 
@@ -835,6 +845,8 @@ Standard arithmetic operators are overloaded for string manipulation.
 "Welcome" / 4 -> "come" (Right part)
 ```
 
+A text divided by a text is an error on both backends, which `TRY`/`CATCH` catches: `/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter`. `jdBasic -c` refuses the division at compile time where the declarations name both sides as texts (`s$ / CHR$(10)`).
+
 **`-`**: (Unary Split): Splits a string into an array of its characters.
 
 ```basic
@@ -844,6 +856,8 @@ Standard arithmetic operators are overloaded for string manipulation.
 ### Bitwise Operators / Operations
 
 These operators perform bit-level calculations on numeric values, which are treated as 64-bit integers.
+
+A text operand of `BAND`, `BOR`, `BXOR`, `BNOT`, `SHL` or `SHR` (also of `XOR`, which is the same operator as `BXOR`, and of the function forms `SHL(a, b)` and `SHR(a, b)`) is an error on both backends, which `TRY`/`CATCH` catches: `BAND: an operand is a text; the bitwise operators take numbers, VAL reads a text as a number`. `jdBasic -c` refuses the operator at compile time where the operand is declared as a text (`s$ BAND 255`). An array operand goes cell by cell as before.
 
 **`BAND`**: (Bitwise AND): 5 BAND 3 -> 1 (%0101 & %0011 = %0001)
 
@@ -907,6 +921,10 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 ```
 
 A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
+
+A key of a member declared `AS MAP` is written in place the same way: `obj.member{"k"} = v`, inside a method `THIS.member{"k"} = v`, and further down as in `obj.member{"a"}{"b"} = v`, `obj.child.tags{"k"} = v` and `list[0].member{"k"} = v`, on both backends.
+
+A text in square brackets names the same key as in braces: `m["k"]` reads what `m{"k"}` reads, and `m["k"] = v` writes it, also for a member declared `AS MAP` (`obj.member["k"] = v`, `THIS.member["k"] = v`, `obj.member["a"]["b"] = v`), on both backends.
 
 A key is text. A number, a truth value or a date given as a key stands for its `STR$` text, in `{}` and in `MAP.EXISTS` and `MAP.DELETE` alike, on both backends: `m{1} = "a"` stores under `"1"`, and `m{"1"}`, `m{1}`, `MAP.EXISTS(m, 1)` and `MAP.DELETE(m, 1)` all find that entry; `1200.0` names `"1200"`, `1.5` names `"1.5"` and `TRUE` names `"TRUE"`. `MAP.KEYS` answers the texts.
 
@@ -989,6 +1007,14 @@ parameter that receives a string needs `s$` or `AS STRING`: an untyped
 parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
+
+A number handed to a text parameter (`s$` or `AS STRING`): the interpreter
+passes the number on with its kind. `jdBasic -c` refuses the call at compile
+time where the declarations say the argument is a number or a truth value (a
+literal, a variable or parameter declared so, a `FUNC` declared to answer one,
+arithmetic and math on those): `cannot pass INTEGER to parameter 1 of SHOW,
+which is a $ parameter; wrap it with STR$`. A `VARIANT`, a map field or an
+array cell that holds a number arrives as the text `STR$` gives it.
 
 A parameter of a `TYPE` method declared `AS BOOLEAN` shows as `TRUE` or `FALSE`
 in the body. Compiled, a number handed to it is `TRUE` when it is not 0, and a
@@ -1112,6 +1138,12 @@ PRINT [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)   ' [[2, 3], [4, 5]]
 PRINT [1, 2, 3] |> SUM(?)                       ' 6
 ```
 
+`|>` binds looser than every other operator. Everything on its left is the
+value piped in, and the whole expression on its right, up to the next `|>`,
+is its right side: `1 + 7 |> ? * 2` answers 16 and
+`[10, 20, 30] |> SUM(?) * 2` answers 120. A chain runs from left to right:
+`[10, 20, 30] |> SUM(?) + 1 |> ? * 2` answers 122.
+
 A variable that holds a function reference is called like a function name:
 after `DIM f AS VARIANT = Dbl@`, `5 |> f` answers `Dbl(5)`. Any other right
 side is an expression in which every `?`, at any depth, reads the value
@@ -1143,7 +1175,7 @@ The interpreter gives a lambda parameter whatever value arrives. The native comp
 
 * A parameter whose name ends in `$` is a string, everywhere.
 * A `LAMBDA` written in place as the function argument of `SELECT`, `FILTER`, `TAKE_WHILE`, `DROP_WHILE` or `REDUCE` takes the element kind of the array it walks. The element is a number when the array is visibly numeric (a literal of numbers, `IOTA`, `ZEROS`, `ONES`, `LINSPACE`, `RANGE`, `CUMSUM`, `GRADE` or arithmetic on arrays), a string when it is a literal of strings, `SPLIT` or a variable known to hold strings, and otherwise runtime-typed: each call receives the element with its own kind, so numbers, strings, maps and the rows of `CSVREADER` or `JSON.PARSE` all arrive intact.
-* The accumulator of `REDUCE` is a string when the start value is a string literal, a `$` variable or a `$` function call, an array when it is an array literal such as `[]`, a map when it is a map literal such as `{}`, and otherwise the kind the start value's own variable carries, or a number. `REDUCE` then answers a string or an array. When the start value is a date (an `AS DATE` variable or parameter, or a call that answers a date), the accumulator is runtime-typed and `REDUCE` answers whatever the last call answered, with its kind.
+* The accumulator of `REDUCE` is a string when the start value is a string literal, a `$` variable or a `$` function call, an array when it is an array literal such as `[]`, a map when it is a map literal such as `{}`, an array also when it is a call of a builtin that answers an array (`ZEROS`, `ONES`, `IOTA`, `RESHAPE`, ...), of a `FUNC ... AS ARRAY` or an expression on arrays such as `base * 2`, and otherwise the kind the start value's own variable carries, or a number. `REDUCE` then answers a string or an array. When the start value is a date (an `AS DATE` variable or parameter, or a call that answers a date), the accumulator is runtime-typed and `REDUCE` answers whatever the last call answered, with its kind.
 * A capture-free `LAMBDA` stored in a variable and handed to one of those five later is treated the same way: the compiler emits a second instance for the array it walks, and uses it while the variable still holds that lambda. Re-point the variable at another lambda and the call follows the variable.
 * Every other lambda parameter is runtime-typed: a lambda in a variable that is called directly (`same(start)`) receives each argument with its own kind, a date, text or truth value included. A named `FUNC` behind a funcref (`SELECT(Up@, words)`) keeps the kinds of its own declaration, so give it a typed or `$`-suffixed parameter when it receives strings.
 
@@ -1156,7 +1188,7 @@ PRINT FILTER(LAMBDA w -> LEN(w) = 3, ["pdf", "docx"])  ' [pdf]
 PRINT REDUCE(LAMBDA acc$, r -> acc$ + r{"n"}, rows, "")  ' ab
 ```
 
-Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. `USE(...)` takes the value each named variable holds when the `LAMBDA` expression is evaluated, for a variable of the main program as for a local: a later assignment to the variable does not change what the lambda answers, while a write into the same array, map or instance is seen. Under `-c` each closure carries its own copy of the captured values, wherever the `LAMBDA` stands, so the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
+Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. `USE(...)` takes the value each named variable holds when the `LAMBDA` expression is evaluated, for a variable of the main program as for a local: a later assignment to the variable does not change what the lambda answers, while a write into the same array, map or instance is seen. Each closure keeps its own captures, wherever the `LAMBDA` stands: a number or a string is the value the variable had, an array or a map is captured by reference, the same array or map the variable named and not a copy of it. So under `-c` the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
 
 ### Function as operators
 
@@ -1345,6 +1377,7 @@ NEXT
 * **`TRY ... CATCH ... FINALLY ... ENDTRY`**: Structured error handling. See section below.
 * **`EXITSUB`, `EXITFUNC`, `EXITDO`, `EXITFOR`, `EXITSWITCH`**: Leave a SUB, a function, a loop or a `SWITCH` block. Each is one word.
 * **`CONTINUEFOR`, `CONTINUEDO`, `CONTINUELOOP`**: Skips the rest of the current loop iteration and continues with the next one.
+* Each of them names the kind of loop it acts on: `EXITDO` and `CONTINUEDO` the innermost `DO` or `WHILE` loop, `EXITFOR` and `CONTINUEFOR` the innermost `FOR` or `FOR EACH`, also when a loop of the other kind lies in between. `EXITDO` inside a `FOR` inside a `DO` leaves the `DO`; `CONTINUEFOR` inside a `WHILE` inside a `FOR` starts the next pass of the `FOR`. Interpreter and `-c` alike.
 * **`OPTION option$`**: Sets a VM option.
   * `OPTION "NOPAUSE"` disables the ESC/Space break/pause functionality.
   * `OPTION "EXPLICIT"` asks for declarations: variables are introduced with `DIM` before first use (read or write). With **EXPLICITOFF** (default), variables are created on first use; a name read before any assignment yields `NONE` (`NONE + 1` is `1`).
@@ -1597,7 +1630,7 @@ echo "? 6 * 7" | jdbasic --repl-script -
   * If `extended_info` is `TRUE`, it returns a **2D Matrix** (Nx5) containing details for each file:
     * **Col 0**: Filename (String)
     * **Col 1**: Size in bytes (Number)
-    * **Col 2**: Type ("FILE", "DIR", "LINK"). On Linux and macOS a symbolic link to a file is `"LINK"`, with the size, date and attributes of its target; a symbolic link to a directory is `"DIR"`.
+    * **Col 2**: Type ("FILE", "DIR", "LINK"). A symbolic link to a file is `"LINK"`, with the size, date and attributes of its target; a symbolic link to a directory (on Windows also a junction) is `"DIR"`, with those of the directory. A link whose target is missing is `"LINK"`, with the size, date and attributes of the link itself.
     * **Col 3**: Date of the last change in local time (YYYY-MM-DD HH:MM:SS)
     * **Col 4**: Attributes ("R", "W", "X", etc.)
 * **`CD "path"`**: Changes the current working directory. A path that cannot be entered (missing, or a file) raises `Cannot change to directory: <path>`.
@@ -2365,10 +2398,12 @@ Creates a Map directly from a string formatted as a JSON object (e.g., `{"key":"
 
 A JSON object is read as `JSON.PARSE` reads it: nested objects and arrays, numbers with a fraction or an exponent, all string escapes including `\uXXXX`, and a leading UTF-8 BOM.
 
+The text must be one complete JSON object and nothing else; white space around it is allowed. Any other text is an error that names the text (its first 40 bytes) and the place: a text that does not start with `{` (a word, an array, a number, an empty text), an object that is not closed, a key without quotes, a missing colon or comma, a value that is no JSON value, and text after the closing `}`. `MAP.FROM("hello")` raises `MAP.FROM: "hello" is not a JSON object: '{' expected at offset 0`. `JSON.PARSE` reads an array or a scalar.
+
 ### JSON Functions
 
 * **`JSON.PARSE(json_string$)`**: Parses a JSON string and returns a `Map` or an `Array`, accessed the usual way. It has no `$`, because a `$` marks a function that answers a string and this one answers a container. A whole number beyond the 64-bit integer range is read as a double, which keeps about 17 digits. A very small number is read down to the smallest double above zero (about `4.9e-324`).
-* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. A number is written with the digits it needs to read back as the same value (`1/3` is `0.3333333333333333`, `-2.5e-7` stays `-2.5e-7`), with a dot whatever `SETLOCALE` chose and an exponent without leading zeros; `-0` is `0`, and NaN and the infinities, which JSON has no number for, are `null`. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
+* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. A number is written with the digits it needs to read back as the same value (`1/3` is `0.3333333333333333`, `-2.5e-7` stays `-2.5e-7`), with a dot whatever `SETLOCALE` chose and an exponent without leading zeros; `-0` is `0`, and NaN and the infinities, which JSON has no number for, are `null`. A map that refers back to itself, directly or through other maps, raises an error `TRY` catches, whose `ERRMSG$` holds `map that refers back to itself cannot be converted`; a map that stands in two places without a back link is written twice. A value nested deeper than the call stack carries (tens of thousands of levels) raises `JSON.STRINGIFY$: the value nests too deeply`. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
 
 ### COM Automation Functions
 
@@ -2378,21 +2413,21 @@ A JSON object is read as `JSON.PARSE` reads it: nested objects and arrays, numbe
 
 ### String Functions
 
-A number, truth value or date passed where a string function expects a text is read as the text `STR$` gives it, in both backends: `UCASE$(123)` is `"123"`, `INSTR(12345, "3")` is `2`, `REPLACE$("a3b", 3, 4)` is `"a4b"`. This holds for `LEFT$`, `RIGHT$`, `MID$`, their `W` twins, `LENW`, `INSTR`, `INSTRW`, `UCASE$`, `LCASE$`, `UPPER$`, `LOWER$`, `TRIM$`, `LTRIM$`, `RTRIM$`, `ASC`, `REPLACE$`, `STARTSWITH` and `ENDSWITH`. An array is still taken cell by cell, wherever it comes from: a variable, a map key, a function's answer or a row of a table such as `tbl[0]` (`LENW` and the `W` twins excepted).
+A number, truth value or date passed where a string function expects a text is read as the text `STR$` gives it, in both backends: `UCASE$(123)` is `"123"`, `INSTR(12345, "3")` is `2`, `REPLACE$("a3b", 3, 4)` is `"a4b"`. This holds for `LEFT$`, `RIGHT$`, `MID$`, their `W` twins, `LENW`, `INSTR`, `INSTRW`, `UCASE$`, `LCASE$`, `UPPER$`, `LOWER$`, `TRIM$`, `LTRIM$`, `RTRIM$`, `ASC`, `REPLACE$`, `STARTSWITH` and `ENDSWITH`, for the text and the pad text of `LPAD$` and `RPAD$`, the text of `REPEAT$` and the delimiter of `JOIN`: `RPAD$(12345, 7, "0")` is `"1234500"`, `LPAD$(7, 3, 0)` is `"007"`, `REPEAT$(12, 2)` is `"1212"`, `JOIN([1, 2, 3], 0)` is `"10203"`. An array is still taken cell by cell, wherever it comes from: a variable, a map key, a function's answer or a row of a table such as `tbl[0]` (`LENW` and the `W` twins excepted).
 
 * **`LEFT$(str$, n)`**, **`RIGHT$(str$, n)`**, **`MID$(str$, start, [len])`**: Extracts parts of a string. The start position is 0-based. A number passed as the text is turned into its string form, and a start past the end answers an empty string.
 * **`LEN(expression)`**: Returns a scalar length. For strings, the byte count; for maps, the number of keys; for arrays, the element count of the outermost dimension. Always returns a scalar; use `LENV` when you need the full shape of a nested array.
 * **`LENV(expression)`**: Returns a shape vector `[dim0, dim1, ...]` describing the full extent of a nested array. For a 1D array returns `[n]`; for a string returns `[byte_count]`.
-* **`LCASE$(str$)`**, **`UCASE$(str$)`**, **`TRIM$(str$)`**: Manipulates string case and whitespace. Also available as the VB6-style spellings **`LOWER$(str$)`** and **`UPPER$(str$)`**. The case functions change letters beyond ASCII too (umlauts, accents, Greek, Cyrillic): `UCASE$("müller")` is `"MÜLLER"`, so `LCASE$(a$) = LCASE$(b$)` compares names with umlauts without regard to case. The sharp s `ß` has no capital and stays as it is.
+* **`LCASE$(str$)`**, **`UCASE$(str$)`**, **`TRIM$(str$)`**: Manipulates string case and whitespace. Also available as the VB6-style spellings **`LOWER$(str$)`** and **`UPPER$(str$)`**. The case functions change letters beyond ASCII too (umlauts, accents, Greek, Cyrillic): `UCASE$("müller")` is `"MÜLLER"`, so `LCASE$(a$) = LCASE$(b$)` compares names with umlauts without regard to case. The sharp s `ß` has no capital and stays as it is. The Turkish dotless `ı` (U+0131) has the capital `I`, and the dotted capital `İ` (U+0130) has the small letter `i`: `UCASE$("ı")` is `"I"`, `LCASE$("İ")` is `"i"`.
 * **`LTRIM$(str$)`** / **`RTRIM$(str$)`**: Trims whitespace from the left or right end only.
 * **`STARTSWITH(str$, prefix$) -> bool`** / **`ENDSWITH(str$, suffix$) -> bool`**: Returns `TRUE` if `str$` starts/ends with the given substring.
 * **`SPACE$(n) -> string$`**: Returns a string of `n` spaces, for padding.
 * **`REPEAT$(str$, n) -> string$`**: Returns `str$` concatenated `n` times. `n <= 0` or empty input returns `""`.
-* **`LPAD$(str$, width [, pad$]) -> string$`** / **`RPAD$(str$, width [, pad$]) -> string$`**: Left- or right-pads `str$` to `width` characters using `pad$` (default `" "`). Multi-character `pad$` cycles (e.g. `LPAD$("x", 5, "-=")` -> `"-=-=x"`). If `str$` is already `>= width`, it is returned unchanged.
+* **`LPAD$(str$, width [, pad$]) -> string$`** / **`RPAD$(str$, width [, pad$]) -> string$`**: Left- or right-pads `str$` to `width` bytes using `pad$` (default `" "`). `width` counts bytes, as `LEN` does, so a letter beyond ASCII in `str$` takes two or more of them: `LPAD$("ä", 3, ".")` is `".ä"`. Multi-character `pad$` cycles character by character (e.g. `LPAD$("x", 5, "-=")` -> `"-=-=x"`, `LPAD$("x", 4, "-=")` -> `"-=-x"`). A character of `pad$` is never cut: the padding ends before the first character that does not fit whole, and the result is then shorter than `width` (`LPAD$("x", 4, "ä")` is `"äx"`, 3 bytes). If `str$` is already `>= width` bytes, it is returned unchanged.
 * **`BIN$(n)` / `HEX$(n)` / `OCT$(n)` -> string$**: Converts an integer into its binary, hexadecimal or octal string representation.
-* **`STR$(number)`**, **`VAL(string$)`**: Converts between numbers and strings. `VAL` reads the number at the start of the string; given a number, it answers that number.
+* **`STR$(number)`**, **`VAL(string$)`**: Converts between numbers and strings. `STR$` of an array answers an array with one text per cell. `VAL` reads the number at the start of the string; given a number, it answers that number.
 * **`CHR$(code)`**, **`ASC(char$)`**: Convert between codes and characters. `CHR$` of 0 to 255 is that single byte; a code above 255 is the Unicode character in UTF-8, so `CHR$(8364)` is the euro sign.
-* **`INSTR([start, ]haystack$, needle$)`**: Finds the position of one string within another. Positions are 0-based. Returns -1 if not found. It has no `$`, because it answers a number.
+* **`INSTR([start, ]haystack$, needle$)`**: Finds the position of one string within another. Positions are 0-based. Returns -1 if not found. Both texts are required: `INSTR(s$)` raises `INSTR: expected at least 2 argument(s), got 1`. It has no `$`, because it answers a number.
 * **`LENW(str$)`**, **`LEFTW$(str$, n)`**, **`RIGHTW$(str$, n)`**, **`MIDW$(str$, start, [len])`**, **`INSTRW([start, ]haystack$, needle$)`**: The twins of `LEN`, `LEFT$`, `RIGHT$`, `MID$` and `INSTR` that count UTF-8 characters instead of bytes, so `MIDW$("aäb", 1, 1)` is `"ä"` where `MID$` answers its first byte. Positions are 0-based character positions, and `INSTRW` answers one. A byte that does not start a whole UTF-8 sequence (a stray continuation byte, a lead byte cut short) counts as one character. Code that needs byte offsets, for `BYTEAT` or a file position, keeps the byte versions.
 * **`INSERT$(target_string or array, text_to_insert$ string or array, position or array) -> string or array`**: Inserts a text_to_insert$ in target at position.
 * **`SPLIT(source$, delimiter$)`**: Splits a string by a delimiter and returns a 1D array of strings.
@@ -2450,7 +2485,7 @@ All numeric functions are vectorized: they also accept arrays and apply element-
 * **`INT(x)`**: Traditional BASIC integer function (floor for positives).
 * **`FLOOR(x)`**: Rounds down toward `-∞`.
 * **`CEIL(x)`**: Rounds up toward `+∞`.
-* **`ROUND(n, [decimals])`**: Rounds to the specified number of decimal places (default 0).
+* **`ROUND(n, [decimals])`**: Rounds to the specified number of decimal places (default 0). It multiplies `n` by ten to the power of `decimals`, rounds that to the nearest whole number with a half going away from zero, and divides again: `ROUND(2.5)` is 3, `ROUND(-2.5)` is -3 and `ROUND(2.675, 2)` is 2.68. `FORMAT$` rounds the binary value the number is stored as, which for 2.675 lies just below it, so `FORMAT$("{:.2f}", 2.675)` is `2.67`.
 * **`TRUNC(x)`**: Truncates toward zero.
 * **`ABS(x)`**: Absolute value.
 * **`SGN(x)`**, **`SIGN(x)`**: Returns -1, 0, or +1 depending on the sign of `x`; an array is answered element by element. `SIGN` is the same function under a second name.
@@ -2491,7 +2526,7 @@ an array element by element.
 * **`CSNG(x)`**: Roundtrip through 32-bit float, to force single-precision loss on doubles.
 * **`CDBL(x)`**: Cast to double-precision float.
 * **`CBOOL(x)`**: Returns `0` for zero, `1` for any non-zero value.
-* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. A cell that holds `NONE` (a missing map key, the literal `NONE`) renders as `NONE` in `PRINT` and `STR$` on both backends: `[5, NONE, x]`, while a `0` cell stays `0`. A map value that holds `NONE` renders as `NONE` too: `{"k": NONE}`, while a `0` value stays `0`. A map value that is a map or an array from `JSON.PARSE` renders as the same shape built natively, on both backends: `{"rec": {"n": 1, "s": "x"}, "list": [3, y], "e": {}}`. A cell that holds a map renders as `PRINT` shows it, also in an array that `JSON.PARSE` gave, and so does a date cell of an array the program built: `[{"n": 1}, 2024-01-15 00:00:00]`. The array is not changed by the call. A map or array that holds itself, directly or further down (a child map with a `"parent"` link back), is written as `{...}` or `[...]` where it comes round again, by `PRINT` and by `STR$` of a map, on both backends; one that only occurs twice is written in full both times. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
+* **`STR$(x) -> string$`**: Converts any value to its string form. Of an array it answers an array with one text per cell, a matrix keeping its rows, on both backends: `STR$([1, 2.5, 3])` is `["1", "2.5", "3"]`, `TYPEOF` of it says `ARRAY`, and `"t" + STR$(arr)` is `[t1, t2.5, t3]`; `JOIN(STR$(arr), ",")` or `FORMAT$("{}", arr)` gives one text. This holds for an array in a variable, a parameter or a VARIANT, an array literal, the answer of a FUNC and an array expression. Compiled, an array read out of a cell where the call stands (a matrix row `STR$(m[0])`, a map field `STR$(rec{"list"})`) answers the one text `PRINT` shows, `[1, 2]`. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. A cell that holds `NONE` (a missing map key, the literal `NONE`) renders as `NONE` in `PRINT` and `STR$` on both backends: `[5, NONE, x]`, while a `0` cell stays `0`. A map value that holds `NONE` renders as `NONE` too: `{"k": NONE}`, while a `0` value stays `0`. A map value that is a map or an array from `JSON.PARSE` renders as the same shape built natively, on both backends: `{"rec": {"n": 1, "s": "x"}, "list": [3, y], "e": {}}`. A cell that holds a map renders as `PRINT` shows it, also in an array that `JSON.PARSE` gave, and so does a date cell of an array the program built: `[{"n": 1}, 2024-01-15 00:00:00]`. The array is not changed by the call. A map or array that holds itself, directly or further down (a child map with a `"parent"` link back), is written as `{...}` or `[...]` where it comes round again, by `PRINT` and by `STR$` of a map, on both backends; one that only occurs twice is written in full both times. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
 * **`CDATE(str$)`** / **`CVDATE(str$)`**: Parses `"YYYY-MM-DD"` or `"DD.MM.YYYY"`, each optionally with a time, into a `DateTime`. Any other text, such as `"10/05/2026"`, is an error that names it.
 * **`TONUM(str$) -> number`** / **`VAL(str$) -> number`**: Parses a string as a number.
 
@@ -2515,13 +2550,14 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`REGEX.REPLACE$(pattern$, text$, replacement$) -> String`**: Replaces all occurrences of `pattern$` in `text$` with `replacement$`. The replacement string can use backreferences like `$1`, `$2` to insert captured group content.
 
 * **`REGEX_MATCH(pattern$, text$)`**, **`REGEX_REPLACE$(text$, pattern$, replacement$)`**: The underscore forms, accepted for backwards compatibility. `REGEX_MATCH` is `REGEX.MATCH`; `REGEX_REPLACE$` is `REGEX.REPLACE$` with the text first and the pattern second.
+* A pattern that does not compile (an unclosed `(` or `[`, for example) is an error that names the pattern, in `REGEX.MATCH`, `REGEX.FINDALL` and `REGEX.REPLACE$` and in the underscore forms: `REGEX.MATCH("(", "x")` raises an error whose `ERRMSG$` holds `REGEX: "(" is not a valid regular expression`. A pattern that compiles and finds nothing is no error: `REGEX.MATCH` answers `FALSE`, `REGEX.FINDALL` an empty array, `REGEX.REPLACE$` the text.
 * The regex functions read the pattern, the text and the replacement over their full byte length: a NUL byte (`CHR$(0)`) is a byte like any other, a NUL in the pattern matches a NUL in the text, and matches, groups and results keep it. Both backends answer alike.
 
 ### Array & Matrix Functions
 
 > **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
 
-* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A date given as `value` stays a date in its cell. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. A text from `AWAIT` or `CHAN.RECV` becomes one cell that `PRINT` writes as that text. An array taken from `JSON.PARSE` data (`doc{"tags"}`, `doc{"a"}{"tags"}`, `doc{"rows"}[0]`) is an array like any other in either place, whatever its cells hold: `APPEND(doc{"tags"}, "c")` gives `[a, b, c]` and `APPEND(other, doc{"tags"})` is flat. Both backends answer alike.
+* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A date given as `value` stays a date in its cell. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. A text from `AWAIT` or `CHAN.RECV` becomes one cell that `PRINT` writes as that text. An array taken from `JSON.PARSE` data (`doc{"tags"}`, `doc{"a"}{"tags"}`, `doc{"rows"}[0]`) is an array like any other in either place, whatever its cells hold: `APPEND(doc{"tags"}, "c")` gives `[a, b, c]` and `APPEND(other, doc{"tags"})` is flat. `NONE` given as `array` (a missing map key, a variable that holds `NONE`) is an array without cells: `APPEND(NONE, 5)` is `[5]` and `APPEND(m{"missing"}, [1, 2])` is `[1, 2]`. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match, and a date matches the same date, not its epoch number. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
 * **`SUM(array, [axis])`**, **`PRODUCT(array, [axis])`**, **`MIN(array, [axis])`**, **`MAX(array, [axis])`**, **`MEAN(array, [axis])`**, **`MEDIAN(array, [axis])`**, **`VARIANCE(array, [axis])`**, **`STDEV(array, [axis])`**, **`ANY(array, [axis])`**, **`ALL(array, [axis])`**: The reductions. Functions that reduce an array to a single value (`SUM(my_array)`, every cell of every depth) or along one axis (`SUM(my_array, axis)`): the answer is the array with that axis taken out. For a matrix axis 0 reduces down the rows (one value per column) and axis 1 across each row; for a 3-D array `[B][M][K]` axis 0 answers `[M][K]`, axis 2 answers `[B][M]`. An axis the array does not have is an error.
@@ -2535,11 +2571,11 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
   PRINT MAX(m, 1)   ' [3, 6]    - one value per row
   ```
 * **`SCAN(operator, array) -> array`**: Performs a cumulative reduction (scan) along the last axis of an array.
-* **`SELECT(function@, array, [row_wise_bool]) -> array`**: Applies a user-defined function to each element of an array, returning a new array with the same dimensions containing the transformed elements. The provided function must accept exactly one argument. If the optional third argument 'row_wise_bool' is TRUE, it applies the function to each row of a 2D matrix instead. The result of a row-wise select is always a 1D array. Compiled, a function whose parameter is declared a number raises an error when it is handed a row or a text; declare it `AS ARRAY` or `AS VARIANT` to take them.
+* **`SELECT(function@, array, [row_wise_bool]) -> array`**: Applies a user-defined function to each element of an array, returning a new array with the same dimensions containing the transformed elements. The provided function must accept exactly one argument: one that cannot be called with exactly one (`LAMBDA w, i -> ...`, a `FUNC` that requires two) raises an error `TRY` catches, on both backends, and the index is not passed; parameters with defaults beyond the first are allowed. Compiled, the check covers a `LAMBDA` written in the call and a `FUNC` named with `@`, not a function held in a variable. If the optional third argument 'row_wise_bool' is TRUE, it applies the function to each row of a 2D matrix instead. The result of a row-wise select is always a 1D array. Compiled, a function whose parameter is declared a number raises an error when it is handed a row or a text; declare it `AS ARRAY` or `AS VARIANT` to take them.
 * **`FILTER(function@, array) -> array`**: Filters an array by applying a user-defined predicate function to each element. It returns a new 1D array containing only the elements for which the predicate function returned `TRUE`. The provided function must accept one argument and should return a boolean value.
 
   > **Native (`-c`) and string arrays:** `SELECT`/`FILTER` over string arrays compile native, including string-returning mappers (`SELECT(upper$@, names)`) and predicates over strings; `FILTER` preserves the element type of its source. A named `FUNC` used as mapper or predicate that *receives* a string must declare its parameter as a string (`FUNC f(s$)` or `AS STRING`); an untyped `FUNC` parameter (`FUNC f(s)`) is treated as a number under `-c` and reads the string as garbage. A `LAMBDA` written in place needs no such declaration: see *Lambda parameters under `-c`* in the lambda section.
-* **`REDUCE(function@, array, [initial_value]) -> value`**: Performs a cumulative reduction on an array using a user-provided function. Without `initial_value` the first element is the start and the function is first called with the second one: `REDUCE(LAMBDA a, b -> a - b, [10, 3])` is 7 (under `-c` this holds where the first element is a number or a truth value).
+* **`REDUCE(function@, array, [initial_value]) -> value`**: Performs a cumulative reduction on an array using a user-provided function. Without `initial_value` the first element is the start and the function is first called with the second one: `REDUCE(LAMBDA a, b -> a - b, [10, 3])` is 7 (under `-c` this holds where the first element is a number or a truth value; where it is a text the compiled program raises an error `TRY` catches, so pass a start value such as `""`). A start value that is an array - a literal, a call such as `ZEROS([n])` or an expression on arrays - keeps the accumulator an array on both backends.
 * **`TAKE(N, array)`**, **`DROP(N, array)`**: Takes or drops N elements from the beginning (or end if N is negative) of an array.
 * **`TAKE_WHILE(predicate@, array) -> array`**: Returns the longest prefix of `array` for which `predicate(element)` is true. Stops at the first false. Compiles native (the predicate runs through its funcref wrapper).
 * **`DROP_WHILE(predicate@, array) -> array`**: Drops the longest prefix where `predicate(element)` is true, returning the remainder. Compiles native.
@@ -2588,7 +2624,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`SORT(array, [descending]) -> array`**: Returns a sorted copy of a 1D array, ascending, or descending when `descending` is `TRUE`. When the first element is a string the array sorts as strings (byte order, so `"C"` before `"a"`), otherwise by numeric value. `SORT([3,1,2], TRUE)` is `[3, 2, 1]`. A cell that holds a row orders as 0, so a matrix comes back unchanged (reversed when `descending`); sort rows with `XSORT`.
 * **`XSORT(array, [dimension], [descending_bool]) -> array`**: A high-performance sort that can operate along a dimension of a 2D matrix. Sorts numbers and strings (lexicographic); in a mixed array numbers order before strings. For a 2D matrix, `dimension` selects the column whose values order the rows; string key columns work (`XSORT(rows, 0)` sorts `[["bob",30],["alice",25]]` by name).
 * **`CONVOLVE(array, kernel, [wrap_mode]) -> array`**: Slides `kernel` over `array`, centred on each element, and sums the products; the result has the shape of `array`. A vector takes a vector kernel, a matrix a matrix kernel. The kernel is **not flipped**, so strictly this is a correlation; for a symmetric kernel the two agree, otherwise reverse the kernel first for a true convolution. `wrap_mode` `TRUE` wraps around the edges, `FALSE` (the default) treats cells outside as absent. `CONVOLVE([1,2,3,4], [1,1,1])` is `[3, 6, 9, 7]`.
-* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged. The destination may have any rank: `coordinates_vector` holds one 0-based entry per axis, outermost first, and the source cell at index `j` along an axis lands at that coordinate plus `j`; cells that fall outside the destination are dropped. `PLACE(ZEROS([6]), [7, 8], [2])` is `[0, 0, 7, 8, 0, 0]`, `PLACE(ZEROS([2, 3]), [[5, 6]], [1, 1])` is `[[0, 0, 0], [0, 5, 6]]`. A destination, source or `coordinates_vector` that is not an array, a coordinate that is not a number, and fewer coordinates than the destination has axes, are errors.
+* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged. The destination may have any rank: `coordinates_vector` holds one 0-based entry per axis, outermost first, and the source cell at index `j` along an axis lands at that coordinate plus `j`; cells that fall outside the destination are dropped. `PLACE(ZEROS([6]), [7, 8], [2])` is `[0, 0, 7, 8, 0, 0]`, `PLACE(ZEROS([2, 3]), [[5, 6]], [1, 1])` is `[[0, 0, 0], [0, 5, 6]]`. The source is clipped at every edge and the result keeps the shape of the destination: a source that overhangs the end of an axis loses the cells beyond it, and a coordinate may be negative, which drops the source cells that would land before index 0. `PLACE(ZEROS([3, 3]), [[1, 2], [3, 4]], [2, 2])` is `[[0, 0, 0], [0, 0, 0], [0, 0, 1]]` and with `[-1, -1]` it is `[[4, 0, 0], [0, 0, 0], [0, 0, 0]]`; a source that lies wholly outside changes nothing. A source of lower rank than the destination (a vector into a matrix) is an error, `PLACE: a source of rank 1 does not fit a destination of rank 2`: write the vector as one row, `[v]`, or one column. An empty source `[]` places nothing. A destination, source or `coordinates_vector` that is not an array, a coordinate that is not a number, and fewer coordinates than the destination has axes, are errors too.
 
 #### Constructors & Flattening
 
@@ -2598,7 +2634,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`COPYV dst, src`** / **`COPYV(dst, src) -> dst`**: **In-place** bulk copy from `src` into `dst`. Same-shape fast path is a single `memcpy`. On shape mismatch broadcasts cyclically (`dst[i] = src[i mod len(src)]`) and never throws. `src` may also be a scalar, in which case `COPYV` behaves like `FILLV`. Returns `dst` for chaining.
   > **Mutator note:** `FILLV` and `COPYV` modify the destination array's storage in place (unlike `ZEROS` which allocates a fresh array, or `dst = src + 0` which deep-copies). Use for bulk pixel buffers, visplane resets, and any hot loop where you'd otherwise pay per-element jdBasic overhead.
 * **`RANGE(start, stop, [step=1]) -> vector`**: Python-style range; returns `[start, start+step, ..., stop)`.
-* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive. `n = 0` gives an empty vector and `n = 1` gives `[start]`.
+* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive. `n = 0` or a negative `n` gives an empty vector and `n = 1` gives `[start]`.
 * **`FLATTEN(array) -> vector`**: Flattens a multi-dimensional array into a 1D vector.
 * **`ZIP(arr1, arr2, ...) -> 2D matrix`**: Combines multiple vectors into a matrix where each row is `[arr1[i], arr2[i], ...]`.
 
@@ -2633,7 +2669,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
     src$ = REPLACE$(src$, "Datensätze", "Datensätze (geprüft)")
     TXTWRITER "modAuftragFachlich.bas", src$, FALSE, "cp1252"
     ```
-* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. A very small (subnormal) number such as `1e-320` is a double, in an inferred and in a `"DOUBLE"` column. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. An `"INTEGER"` column reads a whole number inside the signed 64-bit range exactly. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A line break inside the quotes is kept byte for byte, CR+LF as CR+LF and LF as LF; outside quotes LF or CR+LF ends a record. A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`. A path that names a directory raises `Cannot open file: <path> is a directory`.
+* **`CSVREADER(filename$, [delimiter$], [has_header], [types])`**: Reads a CSV file into a 2D array of rows. Each cell is inferred per value (integer → double → string), so mixed files load with real types. An inferred number is written in decimal: an optional sign, digits, and optionally a decimal point and an exponent (`-12`, `3.5`, `1e3`); it starts with a digit, so `.5` is text. Blanks (spaces and tabs) on both sides of a number are cut: ` 5` and `5 ` are the number 5. Hexadecimal (`0x10`), `nan` and `inf` are text, and a cell that is text keeps its blanks. A very small (subnormal) number such as `1e-320` is a double, in an inferred and in a `"DOUBLE"` column. The optional `types` array forces a target type per column, using the `AS` declaration type names: `"AUTO"`, `"STRING"`, `"INTEGER"`, `"DOUBLE"`, `"DATE"` (ISO `YYYY-MM-DD[ HH:MM:SS]` or `DD.MM.YYYY`; pre-1970 dates work), `"BOOLEAN"` (`1`/`true`/`yes`); columns beyond the list keep inferring. An `"INTEGER"` or `"DOUBLE"` column cuts the blanks around a cell too, so `5 ` reads as 5. An `"INTEGER"` column reads a whole number inside the signed 64-bit range exactly; a number outside that range, such as `99999999999999999999` or `1e30`, is an error that names the cell, `CSVREADER: row 3, column 2: 99999999999999999999 is outside the INTEGER range`, with rows and columns counted from 1 and the header row counted. A cell of such a column that is no number (text, an empty cell, `nan`, `inf`) reads as 0. Use `"STRING"` to protect values that would otherwise lose information to inference (ZIP codes, phone numbers, IDs with leading zeros). A field in double quotes may hold the delimiter, line breaks and `""` for a quote (RFC 4180). A line break inside the quotes is kept byte for byte, CR+LF as CR+LF and LF as LF; outside quotes LF or CR+LF ends a record. A UTF-8 BOM on the first line is stripped. Example: `CSVREADER("people.csv", ";", TRUE, ["INTEGER", "STRING", "INTEGER", "DATE", "BOOLEAN"])`. A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`CSVHEADER(filename$, [delimiter$]) -> array`**: Returns the first record of a CSV file as a string array of column names (which `CSVREADER` discards when `has_header` is set). A quoted name may hold line breaks, kept as `CSVREADER` keeps them. A path that names a directory raises `Cannot open file: <path> is a directory`.
 * **`CSVWRITER filename$, array, [delimiter$], [header_array], [digits]`**: Writes a 2D array to a CSV file. A text field that holds the delimiter, a quote or a line break is written in double quotes, with `""` for a quote, so `CSVREADER` reads it back unchanged. The line breaks of a field are written as they are; each record ends with CR+LF on Windows and LF elsewhere. A number is written with 6 significant digits; `digits` (1 to 17) writes it with that many instead, 17 for a round trip of every double. A file that cannot be written (it cannot be opened, or the disk is full) raises `CSVWRITER: Cannot write file: <path>`.
 * **`BINREADER$(filename$) -> string$`**: Reads the entire content of a binary file into a single string. Unlike `TXTREADER$`, this preserves raw bytes (including null bytes, `CHR$(0)`) and performs no newline translation. A path that names a directory raises `Cannot open file: <path> is a directory`.
@@ -2699,7 +2735,7 @@ SQL.CLOSE(db)
 * **`DATE$()` / `TIME$()`**: Returns the current system date/time as a string.
 * **`NOW()`**: Returns a `DateTime` object for the current moment.
 * **`NOW_EPOCH()`**: Returns the current wallclock time as plain seconds since 1970-01-01 UTC. Unlike `TICK()` it is comparable across program runs; unlike `NOW()` it is an untagged number, safe to store in databases or JSON.
-* **`DATEADD(part$, num, date [, tz_hours])`**: Adds an interval to a `DateTime` object. Interval part$: `S` seconds, `N` minutes, `H` hours, `D` days, `W` weeks, `M` months, `Y` years (`M` and `Y` move along the local calendar and clamp the day, see below). The letter may be upper or lower case; any other part is an error. `D`, `W`, `M` and `Y` are calendar units and keep the wall clock; `H`, `N` and `S` add elapsed time (see **Calendar units and clock units** below). Optional numeric UTC offset (hours, may be fractional e.g. `5.5`) is accepted for symmetry but has no effect on the arithmetic.
+* **`DATEADD(part$, num, date [, tz_hours])`**: Adds an interval to a `DateTime` object. Interval part$: `S` seconds, `N` minutes, `H` hours, `D` days, `W` weeks, `M` months, `Y` years (`M` and `Y` move along the local calendar and clamp the day, see below). The letter may be upper or lower case; any other part is an error. `D`, `W`, `M` and `Y` are calendar units and keep the wall clock; `H`, `N` and `S` add elapsed time (see **Calendar units and clock units** below). Of a fractional `num`, `D` and `W` add the fraction of a day as elapsed time: `DATEADD("D", 0.5, d)` is twelve hours later and `DATEADD("W", 0.5, d)` three and a half days later. `M` and `Y` cut the fraction off toward zero: `1.9` months is one month, `-1.9` months is one month back and `0.5` years leaves the date as it is. Optional numeric UTC offset (hours, may be fractional e.g. `5.5`) is accepted for symmetry but has no effect on the arithmetic.
 * **`DATEDIFF(part$, date1, date2 [, tz_hours]) -> number`**: Calculates the difference between two dates in the specified unit. Interval part$: `D`, `H`, `N`, `S` only, in upper or lower case; any other part (`M`, `W`, `Y`) is an error. The result is fractional where the span is not a whole number of units. `D` counts days on the local clock, so two midnights are always a whole number of days apart, also across a daylight saving change; `H`, `N` and `S` count elapsed time. Optional `tz_hours` is accepted but has no effect.
 * **`CVDATE(date_string$ [, tz_hours])`**: Converts a string (`"YYYY-MM-DD[ HH:MM[:SS]]"` or `"DD.MM.YYYY[ HH:MM[:SS]]"`) to a `DateTime` object; any other text is an error. When `tz_hours` is given, the input string is interpreted as wall-clock time in that UTC offset (e.g. `CVDATE("2024-01-15 14:00:00", 2)` yields the same instant as `CVDATE("2024-01-15 12:00:00", 0)`).
 * **`FORMAT_DATE$(date, format_string$ [, tz_hours]) -> string$`**: Formats a `DateTime` using C-style specifiers (`%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, ...). Without `tz_hours` the wall-clock is local time; with `tz_hours` the output reflects the chosen UTC offset (`0` = UTC, `2` = UTC+2, `-5` = UTC−5, `5.5` = UTC+5:30). A specifier outside the C99 set (`%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %z %Z %%`, optionally with the `E` or `O` modifier or the `#` flag) raises an error on every platform, as does a year the C library cannot show.
@@ -2768,13 +2804,6 @@ the arithmetic all go through the proleptic Gregorian calendar rather than the
 C runtime, whose range starts at 1970 and which answers -1 or nothing for
 anything earlier. Daylight saving for such a date is read from the rules in
 force now, because the rules of the time are not in the machine.
-
-**What a date is, in each backend.** Interpreted, a `DateTime` is a number
-tagged as a date: it prints as a timestamp and `TYPEOF` says `DATE`. Compiled,
-it is the timestamp itself, an ISO string, and `TYPEOF` says `STRING`. The
-verbs above take either, so the difference only shows when a program asks a
-date what type it is. A cell of a date array a builtin gave, read by index or by
-a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both and is the portable way to render one.
 
 ### Type Inspection
 
@@ -2889,7 +2918,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 
 ### HTTP Functions
 
-* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string.
+* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string. In every client call the URL is `http://` or `https://`, the host with an optional `:port`, then an optional path, `?query` and `#fragment`; a query or fragment may follow the host directly (`http://127.0.0.1:8080?x=1` requests `/?x=1`).
 * **`HTTP.POST$(url$, data$, contentType$)`**: Performs an HTTP POST request with the given data and content type, returning the response body.
 * **`HTTP.PUT$(url$, data$, contentType$)`**: Performs an HTTP PUT request.
 * **`HTTP.GET_ASYNC(url$) -> task_id`**: Non-blocking variant of `HTTP.GET$`. Returns an async task id that can be polled with `THREAD.ISDONE` / `THREAD.GETRESULT` or awaited with `AWAIT`.
@@ -2897,7 +2926,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.PUT_ASYNC(url$, data$, contentType$) -> task_id`**: Non-blocking PUT.
 * **`HTTP.SETHEADER(name$, value$)`**: Sets a custom header for subsequent HTTP requests. A later call with the same name replaces the earlier value, whatever the letter case of the name.
 * **`HTTP.CLEARHEADERS()`**: Clears all custom HTTP headers.
-* **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request.
+* **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request. It is `0` after a request that got no response (connection refused, timeout, host not found).
 * **`HTTP.SETTIMEOUT(seconds)`**: Sets the connection / read / write timeout (seconds) for subsequent client calls. Default is 10s.
 * **`HTTP.FOLLOWREDIRECTS(flag)`**: Enables (default) or disables automatic follow-redirect on client calls.
 * **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.
@@ -2906,16 +2935,16 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.CLEARCOOKIES()`**: Removes all client-side cookies.
 * **`HTTP.GETCOOKIE$(name$)`**: Returns the stored cookie value, or empty string if the key is unknown.
 * **`HTTP.DELETE$(url$)`**: Performs an HTTP DELETE request and returns the response body. Status is available via `HTTP.STATUSCODE()`.
-* **`HTTP.REQUEST(method$, url$ [, body$ [, content_type$]]) -> map`**: Generic HTTP call. Returns a map with `status`, `body`, and `headers`. A header name the server sends more than once (several `Set-Cookie` lines) maps to an array of its values in arrival order; every other header is a string. Unlike the shortcut forms this does not throw on HTTP-level errors (4xx/5xx), only on transport failure. `method$` accepts `GET`, `DELETE`, `HEAD`, `POST`, `PUT`, `PATCH`.
-* **`HTTP.SERVER.START(port [, host$])`**: Starts a non-blocking HTTP server on the specified port, returning `TRUE` on success. `host$` defaults to `"127.0.0.1"` (loopback only); pass `"0.0.0.0"` to expose the server to the LAN. A port another program holds, on any address of `host$`, answers `FALSE` (see [TCP and UDP Sockets](#tcp-and-udp-sockets-net)).
+* **`HTTP.REQUEST(method$, url$ [, body$ [, content_type$]]) -> map`**: Generic HTTP call. Returns a map with `status`, `body`, and `headers`. A header name the server sends more than once (several `Set-Cookie` lines) maps to an array of its values in arrival order; every other header is a string. An HTTP-level error (4xx/5xx) is not raised, neither here nor by the shortcut forms (`HTTP.GET$`, `HTTP.POST$`, `HTTP.PUT$`, `HTTP.DELETE$`): this call answers it in `status`, the shortcut forms return the body the server sent and `HTTP.STATUSCODE()` holds the status. Only a transport failure, such as a host that does not answer, raises. `method$` accepts `GET`, `DELETE`, `HEAD`, `POST`, `PUT`, `PATCH`.
+* **`HTTP.SERVER.START(port [, host$])`**: Starts a non-blocking HTTP server on the specified port, returning `TRUE` on success. `host$` defaults to `"127.0.0.1"` (loopback only); pass `"0.0.0.0"` to expose the server to the LAN. A port another program holds, on any address of `host$`, answers `FALSE` (see [TCP and UDP Sockets](#tcp-and-udp-sockets-net)). A port outside `0..65535` answers `FALSE` and, in a build with the `NET` flag, `NET.ERROR$()` says so.
 * **`HTTP.SERVER.STOP`**: Stops the running HTTP server.
 * **`HTTP.SERVER.LOG(on)`**: Writes one line per request (method, path and the start of the body) to the console while `on` is `TRUE`. Off by default, because a request body can hold a password from a form; `JDBASIC_HTTP_LOG=1` in the environment turns it on from the start.
-* **`HTTP.SERVER.ON_GET(path$, handler@)`**: Registers a `jdBasic` function to handle incoming `GET` requests for a specific URL path. Every builtin that takes a handler takes it as a funcref, `Name@`; the name as a string still works for one release and `--lint` names the funcref.
-* **`HTTP.SERVER.ON_POST(path$, handler@)`**: Registers a `jdBasic` function to handle incoming `POST` requests for a specific URL path.
+* **`HTTP.SERVER.ON_GET(path$, handler@)`**: Registers a `jdBasic` function to handle incoming `GET` requests for a specific URL path. Every builtin that takes a handler takes it as a funcref, `Name@`; the name as a string still works for one release and `--lint` names the funcref. Call it before `HTTP.SERVER.START`: the server takes its routes when it starts, and a call while the server runs raises an error. After `HTTP.SERVER.STOP` routes can be registered again for the next start.
+* **`HTTP.SERVER.ON_POST(path$, handler@)`**: Registers a `jdBasic` function to handle incoming `POST` requests for a specific URL path. Call it before `HTTP.SERVER.START`; a call while the server runs raises an error.
 
 * **`HTTP.SERVER.ON_NOTFOUND(handler@)`**: Registers a `jdBasic` function to render unmatched routes (HTTP 404). The function receives the request map and may return HTML (sent as `text/html` with status 404) or a rich-response map (`{__http_status, __http_body, __http_content_type, __http_headers}`). Wired through httplib's `set_error_handler`; it fires only for 404, so handler-set statuses like 401/500 keep their own output. Call it before `HTTP.SERVER.START`.
 
-* **`HTTP.SERVER.WAIT`**: Parks the main thread in C++ until the server stops, and returns when a handler calls `HTTP.SERVER.STOP` (or the process exits). A handler never runs at the same time as the program or another handler: it runs while the program waits (`HTTP.SERVER.WAIT`, `SLEEP`, `AWAIT`, `CHAN.RECV`, `INPUT`, `OS.EXEC`, an HTTP client call) or, while the interpreter computes, between two of its instructions, as an event handler does. So a handler reads and writes the program's globals alone. A handler that takes seconds holds the program up for that long; a compiled program serves requests only while it waits.
+* **`HTTP.SERVER.WAIT`**: Parks the main thread in C++ until the server stops, and returns when a handler calls `HTTP.SERVER.STOP` (or the process exits). A handler never runs at the same time as the program or another handler: it runs while the program waits (`HTTP.SERVER.WAIT`, `SLEEP`, `AWAIT`, `CHAN.RECV`, `INPUT`, `OS.EXEC`, an HTTP client call) or, while the interpreter computes, between two of its instructions, as an event handler does. So a handler reads and writes the program's globals alone. A handler that takes seconds holds the program up for that long; a compiled program serves requests only while it waits. No handler runs during `NET.RECV$` or `NET.RECVLINE$`: a program that sends its own server a request over a raw socket reads `""` at the timeout, and the answer is there to read after one of the waits above, such as `SLEEP`.
 
 ### TCP and UDP Sockets (NET)
 
@@ -2925,14 +2954,16 @@ A socket is an integer handle, `0` means the call failed and `NET.ERROR$()` says
 
 A port that another program holds makes `NET.LISTEN` and `NET.UDP` return `0`. A socket they open keeps every other program off its address and port, and one on `"0.0.0.0"` also off a single address such as `"127.0.0.1"` of that port. A host name with several addresses, such as `"localhost"` (`::1` and `127.0.0.1`), binds the first one and fails when any of them is taken on the port. `HTTP.SERVER.START` follows the same rules and answers `FALSE`.
 
-* **`NET.CONNECT(host$, port, [timeout_ms]) -> handle`**: Opens a TCP connection. `timeout_ms` defaults to `5000`. Returns `0` when the host does not answer or refuses.
-* **`NET.LISTEN(port, [bind$]) -> handle`**: Opens a listening TCP socket. `bind$` defaults to `"0.0.0.0"` (every interface); `"127.0.0.1"` keeps it local. Port `0` lets the system pick one, `NET.PORT` reads it back.
+A port is a whole number from `0` to `65535`. With any other port `NET.CONNECT`, `NET.LISTEN` and `NET.UDP` return `0`, `NET.SENDTO` returns `-1` and `HTTP.SERVER.START` answers `FALSE`; nothing is opened or sent, and `NET.ERROR$()` names the call and the range.
+
+* **`NET.CONNECT(host$, port, [timeout_ms]) -> handle`**: Opens a TCP connection. `timeout_ms` defaults to `5000`. Returns `0` when the host does not answer or refuses, or when `port` is outside `0..65535`.
+* **`NET.LISTEN(port, [bind$]) -> handle`**: Opens a listening TCP socket. `bind$` defaults to `"0.0.0.0"` (every interface); `"127.0.0.1"` keeps it local. Port `0` lets the system pick one, `NET.PORT` reads it back. Returns `0` when `port` is outside `0..65535`.
 * **`NET.ACCEPT(listener, [timeout_ms]) -> handle`**: Takes the next waiting connection. Returns `0` on timeout. `timeout_ms` defaults to `-1`.
-* **`NET.SEND(handle, data$) -> bytes`**: Sends all of `data$` on a TCP connection. Returns the bytes sent, `-1` when nothing could be sent.
+* **`NET.SEND(handle, data$) -> bytes`**: Sends all of `data$` on a TCP connection. Returns the bytes sent, `-1` when the send fails on an open socket. A handle that is not open, because the program closed it or it never was one, is an error: `NET.SEND`, `NET.RECV$`, `NET.RECVLINE$` and `NET.PEER$` raise `no open socket N` under their own name (`NET.SEND: no open socket 3`), which `TRY` catches, while `NET.ALIVE` and `NET.CLOSE` answer `FALSE` for it.
 * **`NET.RECV$(handle, [max_bytes], [timeout_ms]) -> string$`**: Returns what has arrived, at most `max_bytes` (default `65536`). Returns `""` on timeout or once the peer has closed and everything is read.
 * **`NET.RECVLINE$(handle, [timeout_ms]) -> string$`**: Returns the next line without its `LF` or `CR LF`. Returns `""` on timeout; after the peer closes, the rest of an unfinished line.
-* **`NET.UDP([port], [bind$]) -> handle`**: Opens a UDP socket. `port` defaults to `0`, `bind$` to `"0.0.0.0"`. The socket may send to broadcast addresses such as `"255.255.255.255"`.
-* **`NET.SENDTO(handle, host$, port, data$) -> bytes`**: Sends one datagram. Returns `-1` on error.
+* **`NET.UDP([port], [bind$]) -> handle`**: Opens a UDP socket. `port` defaults to `0`, `bind$` to `"0.0.0.0"`. The socket may send to broadcast addresses such as `"255.255.255.255"`. Returns `0` when `port` is outside `0..65535`.
+* **`NET.SENDTO(handle, host$, port, data$) -> bytes`**: Sends one datagram. Returns `-1` on error, also when `port` is outside `0..65535`.
 * **`NET.RECVFROM(handle, [timeout_ms]) -> map`**: Returns the next datagram as `{"data", "host", "port"}`, or `NONE` on timeout. Test with `TYPEOF(msg) = "NONE"`.
 * **`NET.CLOSE(handle) -> bool`**: Closes the socket. `FALSE` when the handle was not open.
 * **`NET.ALIVE(handle) -> bool`**: `TRUE` while the socket is open and, for TCP, the peer has not closed or unread data is left.
@@ -2984,7 +3015,7 @@ These three natives redirect `PRINT`/all script output to an in-memory string bu
 ### Encoding & Hashing (CODEC)
 
 * **`CODEC.BASE64_ENCODE$(string$) -> string$`**: Encodes a string into Base64 format. Useful for API authentication headers.
-* **`CODEC.BASE64_DECODE$(string$) -> string$`**: Decodes a Base64 encoded string back to its original format.
+* **`CODEC.BASE64_DECODE$(string$) -> string$`**: Decodes a Base64 encoded string back to its original format. A text that is not Base64 raises an error `TRY` catches, on both backends: a character outside the alphabet, anything but `=` after the first `=`, padding that does not fill the last group of four, or a single character left over. White space (line breaks, spaces, tabs) is passed over, and the padding may be left out altogether.
 * **`CODEC.SHA256$(string$) -> string$`**: Calculates the SHA256 hash of a string and returns it as a 64-character hex string.
 * **`CODEC.CRC32$(string$) -> string$`**: CRC-32 checksum as an 8-character hex string, the variant ZIP and PNG use. `CODEC.CRC32$("123456789")` is `"cbf43926"`, the check value every implementation agrees on.
 * **`CODEC.CRC32(data$, [running_crc]) -> number`**: The same checksum as a number from 0 to 4294967295 (`3421780262` for `"123456789"`). Pass the previous result to continue over the next piece, as with Python's `zlib.crc32(data, value)`: `CODEC.CRC32(b$, CODEC.CRC32(a$))` equals `CODEC.CRC32(a$ + b$)`, so a large file can be checked chunk by chunk.
@@ -5391,8 +5422,8 @@ ASYNC FUNC is usable from any other.
 | `FILE.READLINE$(handle)` | `handle → STRING` | Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed. |
 | `FILE.AT_EOF(handle)` | `handle → BOOLEAN` | Non-tail: true after the last line. Tail: only true once `FILE.CLOSE` has been called. |
 | `FILE.CLOSE(handle)` | `handle` | Idempotent. Wakes any tail reader within ~50ms. |
-| `FILE.STREAM_LINES(path$, ch [, cap])` | `STRING, channel handle` | Spawns a producer thread that reads `path$` line by line and pushes each line into `ch` by the channel's policy, as `CHAN.SEND` does: `"block"` waits for room, `"latest"` and `"ring"` drop the oldest line without waiting and count it in `CHAN.DROPPED`. Closes `ch` when the file is exhausted (or when the consumer closes it from outside). Returns the channel handle for chaining. |
-| `FILE.STREAM_TAIL(path$, ch [, cap])` | `STRING, channel handle` | Like `STREAM_LINES` but follows growth. Stops when the consumer closes the channel. |
+| `FILE.STREAM_LINES(path$, ch [, cap])` | `STRING, channel handle` | Spawns a producer thread that reads `path$` line by line and pushes each line into `ch` by the channel's policy, as `CHAN.SEND` does: `"block"` waits for room, `"latest"` and `"ring"` drop the oldest line without waiting and count it in `CHAN.DROPPED`. Closes `ch` when the file is exhausted (or when the consumer closes it from outside). Returns the channel handle for chaining. Throws if the file cannot be opened, as `OPEN_LINES` does (`FILE.STREAM_LINES: cannot open '<path>'`, a directory `Cannot open file: <path> is a directory`); `ch` then stays open and empty. |
+| `FILE.STREAM_TAIL(path$, ch [, cap])` | `STRING, channel handle` | Like `STREAM_LINES` but follows growth. Stops when the consumer closes the channel. Throws as `STREAM_LINES` does for a file that cannot be opened: the file has to exist before it is followed. |
 
 ```basic
 ' Slurp replaced with streaming - constant memory regardless of file size.
@@ -5442,10 +5473,15 @@ the rest of the buffer and then keep returning the **EOF marker** (a
 `MAP { __chan_eof__: TRUE }`, recognised by `CHAN.IS_EOF`). Send on a
 closed channel throws.
 
+`CHAN.SEND` passes an array or a map as a copy taken at the send, down
+through the arrays and maps inside it, on both backends: a write the
+sender makes afterwards does not reach the receiver, so a loop may fill
+one map and send it once per round.
+
 `CHAN.RECV(ch, timeout_ms)` gives up after `timeout_ms` milliseconds and
 returns the **timeout marker** (`MAP { __chan_timeout__: TRUE }`,
-recognised by `CHAN.IS_TIMEOUT`); `CHAN.TRY_RECV` does the same without
-waiting at all. `CHAN.SELECT` waits on several channels at once and names
+recognised by `CHAN.IS_TIMEOUT`); a negative `timeout_ms` raises an error.
+`CHAN.TRY_RECV` answers the same marker without waiting at all. `CHAN.SELECT` waits on several channels at once and names
 the first that is ready; a closed channel counts as ready, so the loop
 sees its EOF. `SELECT` does not take the value, and on a channel with
 several receivers another one can take it first, which `TRY_RECV` then
@@ -5525,16 +5561,16 @@ number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 |---|---|---|
 | `CHAN.OPEN(capacity, [policy$])` | `INTEGER, STRING → handle` | `capacity = 0` → unbuffered rendezvous; `> 0` → bounded queue. `policy$` `"block"` (default), `"latest"` (newest value only) or `"ring"` (newest `capacity` values); the last two never block SEND. |
 | `CHAN.SEND(ch, value)` | `handle, ANY` | Blocks while buffer full (`"block"`), drops the oldest value (`"latest"`, `"ring"`). Throws on a closed channel. |
-| `CHAN.RECV(ch, [timeout_ms])` | `handle, INTEGER → value` | Blocks while empty, at most `timeout_ms` when given, then returns the timeout marker. Returns the EOF marker on a closed-and-drained channel. |
+| `CHAN.RECV(ch, [timeout_ms])` | `handle, INTEGER → value` | Blocks while empty, at most `timeout_ms` when given, then returns the timeout marker. A negative `timeout_ms` raises an error. Returns the EOF marker on a closed-and-drained channel. |
 | `CHAN.TRY_RECV(ch)` | `handle → value` | Never blocks: a waiting value, the EOF marker when closed and drained, else the timeout marker. |
 | `CHAN.SELECT(channels, [timeout_ms])` | `ARRAY, INTEGER → INTEGER` | Index of the first channel with a value waiting or closed; `-1` after `timeout_ms`. No or a negative timeout waits indefinitely. |
 | `CHAN.IS_TIMEOUT(value)` | `ANY → BOOLEAN` | Tests if a `RECV` / `TRY_RECV` result is the timeout marker. |
 | `CHAN.CLOSE(ch)` | `handle` | Idempotent. Wakes every parked SEND/RECV. |
 | `CHAN.IS_EOF(value)` | `ANY → BOOLEAN` | Tests if a `RECV` result is the EOF marker. |
-| `CHAN.IS_CLOSED(ch)` | `handle → BOOLEAN` | Status query. Returns `TRUE` for unknown handles. |
-| `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. |
-| `CHAN.CAP(ch)` | `handle → INTEGER` | Configured capacity (for diagnostics). |
-| `CHAN.DROPPED(ch)` | `handle → INTEGER` | Values a `"latest"` or `"ring"` channel dropped to make room. |
+| `CHAN.IS_CLOSED(ch)` | `handle → BOOLEAN` | Status query. A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.CAP(ch)` | `handle → INTEGER` | Configured capacity (for diagnostics). A handle that was never opened raises `invalid channel handle`. |
+| `CHAN.DROPPED(ch)` | `handle → INTEGER` | Values a `"latest"` or `"ring"` channel dropped to make room. A handle that was never opened raises `invalid channel handle`. |
 
 ```basic
 ASYNC FUNC produce(handle, n)
@@ -5706,13 +5742,13 @@ LOOP
 
 ### Calls
 
-* **`NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> value`**: Asks another node and waits for its answer, at most `timeout_ms` (default 5000); after that it returns the timeout marker (`CHAN.IS_TIMEOUT`). An answer given with `NODE.FAIL`, or a handler that raised, raises here as `remote <addr>: <message>`. A node that does not exist raises.
+* **`NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -> value`**: Asks another node and waits for its answer, at most `timeout_ms` (default 5000); after that it returns the timeout marker (`CHAN.IS_TIMEOUT`). A negative `timeout_ms` raises an error and sends nothing. An answer given with `NODE.FAIL`, or a handler that raised, raises here as `remote <addr>: <message>`. A node that does not exist raises.
 * **`NODE.CALL_ASYNC(addr$, method$, arg, [node]) -> channel`**: The same without waiting: the answer arrives on the returned channel, which then closes. A failure arrives as a map `NODE.IS_FAIL` recognises, with the message in `"error"`.
-* **`NODE.IS_CALL(value) -> boolean`**: Whether an inbox value is a call: a map with `"method"`, `"arg"` and `"from"` (the caller's name).
+* **`NODE.IS_CALL(value) -> boolean`**: Whether an inbox value is a call: a map with `"method"`, `"arg"`, `"from"` (the caller's name) and `"__call__"`, the number by which `NODE.REPLY` and `NODE.FAIL` find the call to answer. `PRINT`, `MAP.KEYS` and `JSON.STRINGIFY$` show `"__call__"` like any other key. A map without it is not a call, and `NODE.REPLY` on one raises `NODE.REPLY: expects a call taken from the inbox`.
 * **`NODE.REPLY(call, value) -> boolean`** / **`NODE.FAIL(call, message$) -> boolean`**: Answer a call taken from the inbox. `FALSE` when it was answered already or the caller has gone.
 * **`NODE.IS_FAIL(value) -> boolean`**: Whether a `CALL_ASYNC` answer is a failure.
 * **`NODE.SERVE method$, func$, [node]`**: Calls of `method$` (case does not matter) go to `func$` (a FUNC name as text, case does not matter, or `Name@`) instead of the inbox: a `FUNC` that takes the call map and returns the answer. An empty `func$` removes it. Handlers run inside `NODE.POLL`, on the thread that calls it, so they see the program's globals.
-* **`NODE.POLL([timeout_ms], [node]) -> number`**: Runs the served calls that are waiting and returns how many ran. With a timeout it waits that long for the first one; 0 (the default) only takes what is there, which suits a frame loop. Compiled, an error inside a handler does not reach the caller yet: the call is answered with `NONE`.
+* **`NODE.POLL([timeout_ms], [node]) -> number`**: Runs the served calls that are waiting and returns how many ran. With a timeout it waits that long for the first one; 0 (the default) only takes what is there, which suits a frame loop.
 
 ```basic
 FUNC ADD_HANDLER(c)
@@ -5729,13 +5765,15 @@ LOOP
 
 ### Topics
 
-A topic is a named stream such as `"song/clock"`. `TOPIC.OPEN` returns a channel, and `CHAN.SEND` on it publishes. `TOPIC.SUBSCRIBE` takes a pattern and returns a channel that receives from every node publishing a matching topic, now or later, and it finds a publisher again that left and came back. A topic nobody subscribes to costs only the call.
+A topic is a named stream such as `"song/clock"`. `TOPIC.OPEN` returns a channel, and `CHAN.SEND` on it publishes. `TOPIC.SUBSCRIBE` takes a pattern and returns a channel that receives from every node publishing a matching topic, now or later, and it finds a publisher again that left and came back. The link from a subscriber to a publisher takes a moment to come up: a value published right after `TOPIC.SUBSCRIBE` returns can be lost for that subscriber, and a `CHAN.RECV` without a timeout then waits for the next one. A topic nobody subscribes to costs only the call.
 
 Each subscription chooses a **policy**:
 
-* `"queue:N"` (default `"queue:256"`): nothing is lost while both sides run. The publisher may be N values ahead of the reader, and every value the reader takes gives room back. A topic opened with `"drop"` drops values for a reader that is N behind and counts them; one opened with `"block"` waits.
+* `"queue:N"` (default `"queue:256"`): once the link is up, nothing is lost while both sides run. The publisher may be N values ahead of the reader, and every value the reader takes gives room back. A topic opened with `"drop"` drops values for a reader that is N behind and counts them; one opened with `"block"` waits.
 * `"latest"`: only the newest value, so every read gets the most recent state. For clocks, meters, frames.
 * `"ring:N"`: the newest N values.
+
+N is a whole number from 1, written in digits; any other N (`"queue:0"`, `"queue:"`, `"ring:-1"`, `"queue:abc"`) raises the policy error.
 
 * **`TOPIC.OPEN(name$, [mode$], [node]) -> channel`**: Publishes `name$` (no `*`, `?`, quote or backslash). `mode$` is `"drop"` (default) or `"block"`: what `CHAN.SEND` does when a queue reader is full. `CHAN.CLOSE` on the channel ends the topic.
 * **`TOPIC.SUBSCRIBE(pattern$, [policy$], [envelope], [node]) -> channel`**: Subscribes to every topic matching `pattern$` (`*`, `?`). With `envelope` `TRUE` each value arrives as `{"data", "from", "topic", "seq", "t"}`: the value, the publishing node, the topic, its sequence number and the `NODE.TIME` it was sent at.

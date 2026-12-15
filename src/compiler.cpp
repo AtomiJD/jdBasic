@@ -688,10 +688,11 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 // EXITFUNC → RETURN NONE
                 current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
             } else if (!loop_stack.empty()) {
-                emit_leave_trys(loop_stack.back().try_depth, stmt.line);
-                emit_leave_switches(loop_stack.back().switch_depth, stmt.line);
+                LoopCtx& target = loop_target(stmt);
+                emit_leave_trys(target.try_depth, stmt.line);
+                emit_leave_switches(target.switch_depth, stmt.line);
                 size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
-                loop_stack.back().break_patches.push_back(jmp);
+                target.break_patches.push_back(jmp);
             }
             break;
         }
@@ -706,17 +707,18 @@ void Compiler::compile_stmt(const Stmt& stmt) {
         }
         case StmtKind::CONTINUE_LOOP: {
             if (!loop_stack.empty()) {
-                emit_leave_trys(loop_stack.back().try_depth, stmt.line);
-                emit_leave_switches(loop_stack.back().switch_depth, stmt.line);
-                if (loop_stack.back().is_for) {
+                LoopCtx& target = loop_target(stmt);
+                emit_leave_trys(target.try_depth, stmt.line);
+                emit_leave_switches(target.switch_depth, stmt.line);
+                if (target.is_for) {
                     // FOR loops: continue_addr not yet known, use patch
                     size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
-                    loop_stack.back().continue_patches.push_back(jmp);
+                    target.continue_patches.push_back(jmp);
                 } else {
                     // DO loops: continue_addr = loop_start (already known)
                     current_chunk().emit(OpCode::JUMP, stmt.line);
                     size_t addr = current_chunk().code.size();
-                    int16_t offset = jump_offset((long long)loop_stack.back().continue_addr - addr - 2);
+                    int16_t offset = jump_offset((long long)target.continue_addr - addr - 2);
                     current_chunk().emit_i16(offset, stmt.line);
                 }
             }
@@ -1335,6 +1337,15 @@ void Compiler::compile_if(const Stmt& stmt) {
     }
 
     for (size_t addr : end_jumps) patch_jump(addr);
+}
+
+Compiler::LoopCtx& Compiler::loop_target(const Stmt& stmt) {
+    if (stmt.loop_kind) {
+        bool want_for = stmt.loop_kind == 'F';
+        for (size_t i = loop_stack.size(); i-- > 0; )
+            if (loop_stack[i].is_for == want_for) return loop_stack[i];
+    }
+    return loop_stack.back();
 }
 
 void Compiler::compile_do_loop(const Stmt& stmt) {

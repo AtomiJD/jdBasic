@@ -139,8 +139,8 @@ rows = CSVREADER(path, ",", FALSE)
 CheckText("without a types array the number is exact", want, STR$(rows[0][0]))
 
 ' Unchanged answers of an INTEGER column
-DIM old_texts AS ARRAY = ["3.9", "-3.9", "1e3", "0x10", "abc", "12abc", "", " 7 ", "42", "+5", "007"]
-DIM old_wants AS ARRAY = ["3", "-3", "1000", "16", "0", "0", "0", "0", "42", "5", "7"]
+DIM old_texts AS ARRAY = ["3.9", "-3.9", "1e3", "0x10", "abc", "12abc", "", "42", "+5", "007"]
+DIM old_wants AS ARRAY = ["3", "-3", "1000", "16", "0", "0", "0", "42", "5", "7"]
 FOR i = 0 TO LEN(old_texts) - 1
     TXTWRITER path, old_texts[i] + ",end" + NL
     rows = CSVREADER(path, ",", FALSE, ["INTEGER", "STRING"])

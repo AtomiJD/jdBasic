@@ -6,6 +6,9 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "value.h"
 #include "vm.h"
+#ifdef NET
+#include "net.h"
+#endif
 
 // httplib.h must come after our headers to avoid conflicts
 #ifdef _WIN32
@@ -120,6 +123,12 @@ static std::string apply_query_params(const std::string& path,
     return out;
 }
 
+// A request that got no response leaves 0 as the status HTTP.STATUSCODE answers.
+static void clear_last_status() {
+    std::lock_guard<std::mutex> lock(g_http_mutex);
+    g_http_last_status = 0;
+}
+
 // Parse a URL into (use_ssl, host, path). Throws on malformed input.
 static void parse_url(const std::string& url, bool& use_ssl,
                       std::string& host, std::string& path) {
@@ -129,9 +138,17 @@ static void parse_url(const std::string& url, bool& use_ssl,
     std::string host_part = url.substr(scheme_end + 3);
     // A #fragment is for the client only and is never sent.
     host_part = host_part.substr(0, host_part.find('#'));
-    size_t path_start = host_part.find('/');
-    host = (path_start != std::string::npos) ? host_part.substr(0, path_start) : host_part;
-    path = (path_start != std::string::npos) ? host_part.substr(path_start) : "/";
+    // The host ends at the first '/' or '?'. A query that follows the host
+    // directly belongs to the path "/".
+    size_t path_start = host_part.find_first_of("/?");
+    if (path_start == std::string::npos) {
+        host = host_part;
+        path = "/";
+        return;
+    }
+    host = host_part.substr(0, path_start);
+    path = host_part.substr(path_start);
+    if (path[0] == '?') path.insert(0, "/");
 }
 
 template <typename ClientT>
@@ -373,6 +390,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP GET failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -404,6 +422,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP POST failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -428,6 +447,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP PUT failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -552,7 +572,10 @@ void register_http_builtins(VM& vm) {
                 else if (method == "PUT")     res = cli.Put(path, hdrs, body, ct.c_str());
                 else                          res = cli.Patch(path, hdrs, body, ct.c_str());
             }
-            if (!res) throw std::runtime_error("HTTP.REQUEST transport failure: " + url);
+            if (!res) {
+                clear_last_status();
+                throw std::runtime_error("HTTP.REQUEST transport failure: " + url);
+            }
             { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
             return response_to_map(res);
         };
@@ -576,6 +599,7 @@ void register_http_builtins(VM& vm) {
                 g_http_last_status = res->status;
                 return Value::make_string(res->body);
             }
+            clear_last_status();
             throw std::runtime_error("HTTP DELETE failed: " + host + path);
         };
         if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -615,6 +639,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP GET failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -643,6 +668,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP POST failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -666,6 +692,7 @@ void register_http_builtins(VM& vm) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
                     return Value::make_string(res->body);
                 }
+                clear_last_status();
                 throw std::runtime_error("HTTP PUT failed: " + url);
             };
             if (use_ssl) { httplib::SSLClient cli(host); return run(cli); }
@@ -682,14 +709,20 @@ void register_http_builtins(VM& vm) {
         return s;
     };
 
+    // The routes are handed to the server when it starts, so ON_GET and
+    // ON_POST raise while a server exists.
     vm.register_native("HTTP.SERVER.ON_GET", 2, 2, [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_GET: the server is running; register handlers before HTTP.SERVER.START");
         g_get_handlers[args[0].as_string()->data] = handler_name(args[1]);
         return Value::make_none();
     });
 
     vm.register_native("HTTP.SERVER.ON_POST", 2, 2, [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_POST: the server is running; register handlers before HTTP.SERVER.START");
         g_post_handlers[args[0].as_string()->data] = handler_name(args[1]);
         return Value::make_none();
     });
@@ -707,7 +740,16 @@ void register_http_builtins(VM& vm) {
     vm.register_native("HTTP.SERVER.START", [&vm](const std::vector<Value>& args) -> Value {
         if (args.empty())
             throw std::runtime_error("HTTP.SERVER.START: port required");
-        int port = (int)args[0].to_int();
+        // A port outside 0..65535 answers FALSE; NET.ERROR$ names the range
+        // in a build with sockets.
+        double port_number = args[0].to_double();
+        if (!(port_number > -1.0 && port_number < 65536.0)) {
+#ifdef NET
+            net_set_error("HTTP.SERVER.START: port " + args[0].to_string() + " is outside 0..65535");
+#endif
+            return Value::make_bool(false);
+        }
+        int port = (int)port_number;
         // Default bind: localhost only. Pass "0.0.0.0" explicitly to expose
         // the server to the LAN. The default is loopback because anything
         // less is a foot-gun for tools like the MCP server (was 0.0.0.0

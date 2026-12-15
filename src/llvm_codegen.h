@@ -215,7 +215,14 @@ private:
     // Scope stack for local variables (functions push/pop scopes)
     struct Scope {
         std::unordered_map<std::string, VarInfo> vars;
+        // The parameters and locals of this scope declared AS a number type
+        // or AS BOOLEAN.
+        std::unordered_set<std::string> declared_numbers;
     };
+    // True when the declarations say the expression is a number or a truth
+    // value: a literal, a variable or parameter declared so, a FUNC declared
+    // to answer one, or arithmetic on those.
+    bool declared_number_expr(const Expr& e) const;
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);
@@ -291,8 +298,14 @@ private:
     struct LoopCtx {
         LLVMBasicBlockRef break_bb;
         LLVMBasicBlockRef continue_bb;
+        bool is_for = false;   // FOR and FOR EACH; DO and WHILE are not
+        size_t holds = 0;      // FOR EACH walks open when the body begins
     };
     std::stack<LoopCtx> loop_stack;
+    // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
+    // the kind it names, or the innermost loop when none of that kind is
+    // open. Lets go of the walk of every FOR EACH the jump leaves.
+    LoopCtx leave_to_loop(const Stmt& stmt);
     std::vector<LLVMBasicBlockRef> switch_exits;  // EXITSWITCH targets, innermost last
 
     // TRY/CATCH: stack of catch-block labels. THROW and guarded div-by-zero
@@ -1109,6 +1122,7 @@ private:
                               const std::function<TypedValue()>& getter);
     // Any value as (i64 bits, i32 tag), the pair a runtime-tagged slot holds.
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
+    bool bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e);
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
     // Every dotted name a declaration in the program introduces.
     std::unordered_set<std::string> declared_dotted;

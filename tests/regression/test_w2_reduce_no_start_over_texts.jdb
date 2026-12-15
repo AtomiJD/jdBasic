@@ -1,0 +1,164 @@
+' REDUCE without a start value over an array whose first element is a text:
+' the compiled program raises an error TRY catches, where it used to answer
+' 0; the interpreter joins the texts. With a start value, and over numbers,
+' both backends answer as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Joined(a AS STRING, b AS STRING) AS STRING
+    RETURN a + b
+ENDFUNC
+
+FUNC Plus(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a + b
+ENDFUNC
+
+FUNC InFunc(items AS ARRAY) AS STRING
+    DIM msg AS STRING = ""
+    DIM shown AS STRING = ""
+    TRY
+        shown = STR$(REDUCE(LAMBDA x, y -> x + y, items))
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    IF msg = "" THEN RETURN shown
+    RETURN "raised"
+ENDFUNC
+
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+DIM want AS STRING = "REDUCE: without a start value the first element must be a number or a truth value, it is a text; pass a start value"
+DIM words AS ARRAY = ["a", "b"]
+DIM parsed AS ARRAY = JSON.PARSE("[""p"", ""q""]")
+DIM book AS MAP = {"l": ["x", "y"]}
+DIM msg AS STRING
+DIM shown AS STRING
+
+' a literal of texts
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> x + y, ["a", "b"]))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: a literal of texts without a start value raises")
+    Check(shown = "", "compiled: nothing is answered for the literal of texts")
+ELSE
+    Check(msg = "" ANDALSO shown = "ab", "interpreted: a literal of texts without a start value joins to ab")
+    Check(TRUE, "interpreted: nothing to check for the answer")
+ENDIF
+
+' a lambda that answers its second argument
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> y, ["a", "b"]))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: the last-element lambda over texts raises")
+ELSE
+    Check(shown = "b", "interpreted: the last-element lambda over texts answers b")
+ENDIF
+
+' an array variable
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> x + y, words))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: an array variable of texts raises")
+ELSE
+    Check(shown = "ab", "interpreted: an array variable of texts joins to ab")
+ENDIF
+
+' the answer of SPLIT
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> x + y, SPLIT("a,b", ",")))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: the answer of SPLIT raises")
+ELSE
+    Check(shown = "ab", "interpreted: the answer of SPLIT joins to ab")
+ENDIF
+
+' an array JSON.PARSE gave
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> x + y, parsed))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: a parsed array of texts raises")
+ELSE
+    Check(shown = "pq", "interpreted: a parsed array of texts joins to pq")
+ENDIF
+
+' an array held in a map field
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(LAMBDA x, y -> x + y, book{"l"}))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: a map field holding texts raises")
+ELSE
+    Check(shown = "xy", "interpreted: a map field holding texts joins to xy")
+ENDIF
+
+' a named FUNC as the function
+msg = ""
+shown = ""
+TRY
+    shown = STR$(REDUCE(Joined@, words))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF compiled THEN
+    Check(msg = want, "compiled: a named FUNC over texts raises")
+ELSE
+    Check(shown = "ab", "interpreted: a named FUNC over texts joins to ab")
+ENDIF
+
+' inside a FUNC
+IF compiled THEN
+    Check(InFunc(words) = "raised", "compiled: the error is caught inside a FUNC")
+ELSE
+    Check(InFunc(words) = "ab", "interpreted: inside a FUNC the texts join to ab")
+ENDIF
+
+' the program goes on; a start value and numbers are unchanged on both backends
+Check(REDUCE(LAMBDA x, y -> x + y, words, "") = "ab", "a text start value joins to ab")
+Check(REDUCE(LAMBDA x, y -> x + y, words, ">") = ">ab", "a text start value comes first")
+Check(REDUCE(LAMBDA x, y -> x + y, [1, 2, 3]) = 6, "numbers without a start value add to 6")
+Check(REDUCE(LAMBDA x, y -> x - y, [10, 3]) = 7, "the first number is the start: 10 - 3 is 7")
+Check(REDUCE(LAMBDA x, y -> x + y, [TRUE, 2]) = 3, "a truth value as the first element is the start")
+Check(REDUCE(Plus@, [1, 2, 3]) = 6, "a named FUNC over numbers adds to 6")
+Check(InFunc([4, 5]) = "9", "inside a FUNC numbers add to 9")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -34,6 +34,11 @@ inline int64_t int_mod(int64_t a, int64_t b) {
     return b == -1 ? 0 : a % b;
 }
 
+// What follows the operator's name when BAND, BOR, BXOR, BNOT, SHL or SHR
+// meets a text.
+inline constexpr const char* BIT_TEXT_OPERAND =
+    ": an operand is a text; the bitwise operators take numbers, VAL reads a text as a number";
+
 // The punctuation a locale writes numbers with: its decimal mark and the
 // separator between groups of three digits, 0 for no grouping.
 struct Punct {

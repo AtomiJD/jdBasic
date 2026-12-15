@@ -4,6 +4,7 @@
 #include "llvm_codegen.h"
 #include "jdb_aliases.h"
 #include "jdb_tags.h"
+#include "jdb_number.h"
 #include "builtin_sigs.h"
 #include "jdb_stack.h"
 #include "llvm-c/Core.h"
@@ -75,6 +76,75 @@ const LLVMCodegen::StaticType* LLVMCodegen::global_type(const std::string& name)
         if (scopes[i].vars.count(name)) return nullptr;
     auto it = type_env.find(name);
     return it == type_env.end() ? nullptr : &it->second;
+}
+
+static bool is_number_vartype(VarType t) {
+    switch (t) {
+    case VarType::BOOLEAN: case VarType::BYTE: case VarType::INT16: case VarType::INT32:
+    case VarType::INT64: case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool LLVMCodegen::declared_number_expr(const Expr& e) const {
+    using K = StaticType::Kind;
+    auto number_kind = [](K k) { return k == K::INTEGER || k == K::NUMBER || k == K::BOOLEAN; };
+    switch (e.kind) {
+    case ExprKind::LITERAL_INT:
+    case ExprKind::LITERAL_FLOAT:
+    case ExprKind::LITERAL_BOOL:
+        return true;
+    case ExprKind::VARIABLE: {
+        // A slot that holds a number is one; an array of numbers declared
+        // with the same words holds a pointer.
+        for (size_t i = scopes.size(); i-- > 1;) {
+            auto vit = scopes[i].vars.find(e.str_val);
+            if (vit == scopes[i].vars.end()) continue;
+            int t = vit->second.tag;
+            return scopes[i].declared_numbers.count(e.str_val) != 0 &&
+                   (t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_BOOL);
+        }
+        if (!e.str_val.empty() && e.str_val.back() == '$') return false;
+        auto it = type_env.find(e.str_val);
+        if (it == type_env.end() || !number_kind(it->second.kind) || scopes.empty()) return false;
+        auto git = scopes[0].vars.find(e.str_val);
+        if (git == scopes[0].vars.end()) return false;
+        int t = git->second.tag;
+        return t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_BOOL;
+    }
+    case ExprKind::UNARY:
+        return e.op == TokenType::MINUS && e.right && declared_number_expr(*e.right);
+    case ExprKind::BINARY:
+        switch (e.op) {
+        case TokenType::PLUS: case TokenType::MINUS: case TokenType::STAR:
+        case TokenType::SLASH: case TokenType::BACKSLASH: case TokenType::CARET:
+        case TokenType::MOD:
+            return e.left && e.right && declared_number_expr(*e.left) && declared_number_expr(*e.right);
+        default:
+            return false;
+        }
+    case ExprKind::CALL: {
+        auto uf = user_functions.find(e.func_name);
+        if (uf == user_functions.end()) {
+            // Math that computes a number from the numbers it is given.
+            static const std::unordered_set<std::string> number_math = {
+                "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "ATAN2", "SINH", "COSH", "TANH",
+                "EXP", "LOG", "LOG10", "SQR", "ABS", "FLOOR", "CEIL", "ROUND", "TRUNC",
+                "RADIANS", "DEGREES", "INT", "SGN", "SIGN", "CINT", "CDBL", "FIX" };
+            if (!number_math.count(upper_name(e.func_name))) return false;
+            for (auto& a : e.args)
+                if (!a || !declared_number_expr(*a)) return false;
+            return !e.args.empty();
+        }
+        if (uf->second.is_async) return false;
+        int rt = uf->second.return_tag;
+        return rt == JD_TAG_I64 || rt == JD_TAG_F64 || rt == JD_TAG_BOOL;
+    }
+    default:
+        return false;
+    }
 }
 
 // A `+` chain of text literals, `$` names, `$` calls over single values and
@@ -897,6 +967,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_str_cmp",  "__str_cmp", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp",  "__dyn_cmp", i64_type, {i64_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_dyn_truth", "__dyn_truth", i64_type, {i64_type, i32_type}, JD_TAG_I64);
+    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, i8_ptr_type}, -1);
     reg("jdb_dyn_arith", "__dyn_arith", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp_arr", "__dyn_cmp_arr", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_logic", "__dyn_logic", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
@@ -8323,12 +8394,12 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_exitfunc");
                 LLVMPositionBuilderAtEnd(builder, dead);
             } else if (!loop_stack.empty()) {
-                LLVMBuildBr(builder, loop_stack.top().break_bb);
+                LLVMBuildBr(builder, leave_to_loop(stmt).break_bb);
             }
             break;
         case StmtKind::CONTINUE_LOOP:
             if (!loop_stack.empty())
-                LLVMBuildBr(builder, loop_stack.top().continue_bb);
+                LLVMBuildBr(builder, leave_to_loop(stmt).continue_bb);
             break;
         case StmtKind::EXIT_SWITCH:
             if (switch_exits.empty())
@@ -9335,6 +9406,9 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
         int ptag = fit->second.param_tags[i];
         bool tag_the_text = ptag == JD_TAG_STR && received_text_locals.count(stmt.params()[i].name);
         VarInfo& vi = create_var(stmt.params()[i].name, tag_the_text ? JD_TAG_RUNTIME : ptag);
+        if (i < fit->second.declared_types.size() && is_number_vartype(fit->second.declared_types[i]) &&
+            (ptag == JD_TAG_I64 || ptag == JD_TAG_F64 || ptag == JD_TAG_BOOL))
+            scopes.back().declared_numbers.insert(stmt.params()[i].name);
         LLVMValueRef arg = LLVMGetParam(current_fn, llvm_arg_idx);
         if (tag_the_text) arg = LLVMBuildPtrToInt(builder, arg, i64_type, "param_text");
         LLVMBuildStore(builder, arg, vi.alloca_val);
@@ -11522,6 +11596,12 @@ bool LLVMCodegen::index_admits_array(const Expr& idx) {
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type != VarType::NONE && stmt.var_type != VarType::ANY && !stmt.var_name.empty())
         declared_type_vars.insert(stmt.var_name);
+    if (scopes.size() > 1 && !stmt.var_name.empty()) {
+        if (is_number_vartype(stmt.var_type) && !stmt.declares_variant)
+            scopes.back().declared_numbers.insert(stmt.var_name);
+        else
+            scopes.back().declared_numbers.erase(stmt.var_name);
+    }
     if (scopes.size() > 1 && !stmt.var_name.empty()) {
         if (names_no_type(stmt) && !stmt.declares_variant &&
             (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT))
@@ -14390,7 +14470,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
         exit_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "for.exit");
     }
 
-    loop_stack.push({ end_bb, inc_bb });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
 
     LLVMBuildBr(builder, cond_bb);
 
@@ -14731,7 +14811,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
     LLVMBasicBlockRef cont_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cont");
     if (stmt.cond_at_top && stmt.loop_cond) {
         LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cond");
-        loop_stack.push({ end_bb, cont_bb });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
 
         LLVMBuildBr(builder, cond_bb);
 
@@ -14762,7 +14842,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
 
         loop_stack.pop();
     } else {
-        loop_stack.push({ end_bb, cont_bb });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
 
         LLVMBuildBr(builder, body_bb);
 
@@ -15153,7 +15233,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), passes);
     }
 
-    loop_stack.push({ end_bb, inc_bb });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
     LLVMBuildBr(builder, cond_bb);
 
     // Condition: idx < len. A direct array is measured on every pass: the
@@ -15354,6 +15434,19 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     emit_frame_end(wm);
     rc_drain(rcm);
     emit_foreach_release(hold);
+}
+
+LLVMCodegen::LoopCtx LLVMCodegen::leave_to_loop(const Stmt& stmt) {
+    LoopCtx target = loop_stack.top();
+    if (stmt.loop_kind) {
+        bool want_for = stmt.loop_kind == 'F';
+        std::stack<LoopCtx> open = loop_stack;
+        while (!open.empty() && open.top().is_for != want_for) open.pop();
+        if (!open.empty()) target = open.top();
+    }
+    for (size_t i = foreach_holds.size(); i-- > target.holds; )
+        emit_foreach_release(foreach_holds[i]);
+    return target;
 }
 
 void LLVMCodegen::emit_foreach_release(const ForEachHold& h) {
@@ -18644,6 +18737,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         ScopedLeafTag _lr(this, cell_hint(*expr.right, *expr.left));
         rhs = codegen_expr(*expr.right);
     }
+    // A text compared with a number, both kinds named by the declarations.
+    if (is_compare) {
+        // A cell is a text by what the array was seen to hold, not by a declaration.
+        auto text_side = [&](const TypedValue& tv, const Expr& e) {
+            return tv.tag == JD_TAG_STR && e.kind != ExprKind::INDEX;
+        };
+        auto number_name = [](int32_t tag) -> const char* {
+            return tag == JD_TAG_I64 ? "an INTEGER" : tag == JD_TAG_F64 ? "a DOUBLE" : nullptr;
+        };
+        const char* other = text_side(lhs, *expr.left) ? number_name(rhs.tag)
+                          : text_side(rhs, *expr.right) ? number_name(lhs.tag) : nullptr;
+        if (other)
+            report_error(m_current_stmt_file, expr.line,
+                std::string("cannot compare a text with ") + other +
+                "; compare texts with STR$ of the number, or numbers with VAL of the text");
+    }
+    // XOR and BXOR are one operator once parsed.
+    if (expr.op == TokenType::BAND || expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||
+        expr.op == TokenType::XOR || expr.op == TokenType::SHL || expr.op == TokenType::SHR) {
+        const char* op_name = expr.op == TokenType::BAND ? "BAND" : expr.op == TokenType::BOR ? "BOR"
+                            : expr.op == TokenType::SHL ? "SHL" : expr.op == TokenType::SHR ? "SHR" : "BXOR";
+        if (bit_operand_is_text(op_name, expr.line, lhs, expr.left.get()) ||
+            bit_operand_is_text(op_name, expr.line, rhs, expr.right.get()))
+            return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
+    }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
     // MOD, \, ^ and the bitwise operators have no mixed path of their own,
@@ -19187,6 +19305,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
          expr.op == TokenType::BACKSLASH ||
          (expr.op == TokenType::MINUS && (lhs.tag != JD_TAG_STR || rhs.tag != JD_TAG_STR)) ||
          (expr.op == TokenType::SLASH && lhs.tag == JD_TAG_STR && rhs.tag == JD_TAG_STR))) {
+        if (expr.op == TokenType::SLASH) {
+            static const char* const msg =
+                "/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter";
+            // A cell is a text by what the array was seen to hold, so the
+            // running program raises; two declared texts are refused here.
+            bool cell = (expr.left && expr.left->kind == ExprKind::INDEX) ||
+                        (expr.right && expr.right->kind == ExprKind::INDEX);
+            if (!cell) report_error(m_current_stmt_file, expr.line, msg);
+            if (expr.left) drop_fresh_temp(*expr.left, lhs);
+            if (expr.right) drop_fresh_temp(*expr.right, rhs);
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = {
+                LLVMBuildGlobalStringPtr(builder, msg, ".div_text"),
+                LLVMConstInt(i64_type, 1, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(expr.line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder,
+                LLVMAppendBasicBlockInContext(ctx, current_fn, "div.unreached"));
+            return { LLVMBuildGlobalStringPtr(builder, "", ".div_none"), JD_TAG_STR };
+        }
         auto text_of = [&](const TypedValue& tv, bool& made) -> LLVMValueRef {
             made = false;
             if (tv.tag == JD_TAG_STR) return tv.val;
@@ -19958,8 +20097,44 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
 }
 
+// An operand of BAND, BOR, BXOR, BNOT, SHL or SHR. A declared text is refused.
+// A text cell raises where it runs, as does a value that names its kind only
+// then and turns out to be a text. Answers true when the operand is a text
+// here; the caller then has nothing to compute.
+bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e) {
+    std::string msg = std::string(op_name) + jdb_num::BIT_TEXT_OPERAND;
+    if (tv.tag == JD_TAG_STR) {
+        if (!(e && e->kind == ExprKind::INDEX)) {
+            report_error(m_current_stmt_file, line, msg);
+            return true;
+        }
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = {
+            LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".bit_text"),
+            LLVMConstInt(i64_type, 1, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        emit_err_line(line);
+        emit_raise_exit();
+        LLVMPositionBuilderAtEnd(builder,
+            LLVMAppendBasicBlockInContext(ctx, current_fn, "bit.unreached"));
+        return true;
+    }
+    if (tv.tag == JD_TAG_RUNTIME && tv.runtime_tag) {
+        LLVMValueRef bits, tag;
+        to_bits_tag(tv, bits, tag);
+        auto& fn = runtime_funcs["__bit_operand"];
+        LLVMValueRef args[] = { bits, tag, LLVMBuildGlobalStringPtr(builder, op_name, ".bit_op") };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "");
+        emit_err_check();
+    }
+    return false;
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
     TypedValue operand = codegen_expr(*expr.right);
+    if (expr.op == TokenType::BNOT &&
+        bit_operand_is_text("BNOT", expr.line, operand, expr.right.get()))
+        return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     // Under JDB_VARIANT NOT of a value of any kind goes cell by cell when an
     // array is behind the tag.
     if (expr.op == TokenType::NOT) {
@@ -22332,6 +22507,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             if (av.tag == JD_TAG_RUNTIME && (av.fresh_ptr || av.fresh_native) &&
                 !param_escapes_at(name, i))
                 user_read_drops.push_back(av);
+            // AS DYNAMIC is array storage: a map or an instance of a TYPE
+            // known here is refused, where the parameter would read it as an
+            // array.
+            if (i < fi.declared_types.size() && fi.declared_types[i] == VarType::ANY && call_args[i]) {
+                std::string inst = av.tag == JD_TAG_ARR || av.tag == JD_TAG_NATIVE_MAP
+                    ? expr_udt_type(*call_args[i]) : std::string();
+                if (av.tag == JD_TAG_NATIVE_MAP || !inst.empty())
+                    report_error(m_current_stmt_file, expr.line,
+                        "cannot pass " + (inst.empty() ? std::string("a MAP") : "an instance of " + inst) +
+                        " to parameter " + std::to_string(i + 1) + " of " + name +
+                        ", which is declared AS DYNAMIC; declare it AS " +
+                        (inst.empty() ? std::string("MAP") : inst) + " or AS VARIANT");
+            }
             if (expected_tag == JD_TAG_RUNTIME) {
                 push_runtime_arg(av, args);
                 continue;
@@ -22370,16 +22558,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // DIM s AS STRING = 7 is refused; its bits would be read as a
             // pointer. An f64 that is not a literal may carry a text on its
             // bits, so it is left to run time.
-            if (expected_tag == JD_TAG_STR &&
-                i < fi.declared_types.size() && fi.declared_types[i] == VarType::STRING &&
+            // A $ parameter is a text parameter in the same way; it takes a
+            // date as its text. An f64 the declarations say is a number (a
+            // DOUBLE variable, a FUNC AS DOUBLE, arithmetic on those) is
+            // refused like the literal.
+            const bool as_string_param = i < fi.declared_types.size() &&
+                                         fi.declared_types[i] == VarType::STRING;
+            const bool sigil_param = i < fi.declared_types.size() &&
+                                     fi.declared_types[i] == VarType::NONE;
+            if (expected_tag == JD_TAG_STR && (as_string_param || sigil_param) &&
                 !(i < fi.date_params.size() && fi.date_params[i]) &&
-                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE ||
-                 (call_args[i] && call_args[i]->kind == ExprKind::LITERAL_FLOAT))) {
+                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL ||
+                 (av.tag == JD_TAG_DATE && as_string_param) ||
+                 (call_args[i] && call_args[i]->kind == ExprKind::LITERAL_FLOAT) ||
+                 (av.tag == JD_TAG_F64 && call_args[i] && declared_number_expr(*call_args[i])))) {
                 const char* got = av.tag == JD_TAG_I64 ? "INTEGER" : av.tag == JD_TAG_BOOL ? "BOOLEAN" :
                                   av.tag == JD_TAG_DATE ? "DATE" : "DOUBLE";
                 report_error(m_current_stmt_file, expr.line,
                     std::string("cannot pass ") + got + " to parameter " + std::to_string(i + 1) +
-                    " of " + name + ", which is declared AS STRING; wrap it with STR$");
+                    " of " + name + (as_string_param ? ", which is declared AS STRING" : ", which is a $ parameter") +
+                    "; wrap it with STR$");
             }
             LLVMTypeRef pt = (expected_tag == JD_TAG_STR || expected_tag == JD_TAG_ARR ||
                               expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_FUNCREF) ? i8_ptr_type :
@@ -23143,6 +23341,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                            : builtin_returns_date(u))
                 return JD_TAG_DATE;
         }
+        // A call or an expression that answers an array is an array start.
+        if (a.kind == ExprKind::CALL) {
+            auto uf = user_functions.find(a.func_name);
+            if (uf != user_functions.end() ? uf->second.return_tag == JD_TAG_ARR
+                                           : builtin_ret(upper_name(a.func_name)) == BuiltinRet::Arr)
+                return JD_TAG_ARR;
+        }
+        if ((a.kind == ExprKind::CALL || a.kind == ExprKind::BINARY || a.kind == ExprKind::UNARY) &&
+            infer_expr_type(a).kind == StaticType::Kind::ARRAY)
+            return JD_TAG_ARR;
         return JD_TAG_F64;
     };
     // The lambda a higher-order call will actually run: the expression itself,
@@ -23343,6 +23551,45 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     }
     if ((upper == "SELECT" || upper == "FILTER" ||
          upper == "TAKE_WHILE" || upper == "DROP_WHILE") && expr.args.size() >= 2) {
+        // SELECT calls its function with one argument: a LAMBDA written here
+        // or a FUNC named here that cannot take exactly one raises when the
+        // call is reached, as the interpreter does.
+        if (upper == "SELECT" && expr.args[0]) {
+            const Expr& fe = *expr.args[0];
+            bool takes_one = true;
+            if (fe.kind == ExprKind::LAMBDA_EXPR) {
+                takes_one = fe.lambda_params.size() == 1;
+            } else if (fe.kind == ExprKind::LITERAL_STRING && fe.is_funcref_lit) {
+                auto uf = user_functions.find(fe.str_val);
+                if (uf != user_functions.end()) {
+                    const auto& fi = uf->second;
+                    size_t n_params = fi.param_tags.size();
+                    size_t required = n_params;
+                    while (required > 0 && required - 1 < fi.param_defaults.size() &&
+                           fi.param_defaults[required - 1] != nullptr)
+                        required--;
+                    takes_one = required <= 1 && n_params >= 1;
+                }
+            }
+            if (!takes_one) {
+                auto& es = runtime_funcs["__err_set"];
+                LLVMValueRef eargs[] = {
+                    LLVMBuildGlobalStringPtr(builder,
+                        "SELECT: the function must take exactly one argument", ".sel_arity"),
+                    LLVMConstInt(i64_type, 1, 0) };
+                LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                emit_err_line(expr.line);
+                emit_raise_exit();
+                // What follows the call in this statement is never reached.
+                LLVMPositionBuilderAtEnd(builder,
+                    LLVMAppendBasicBlockInContext(ctx, current_fn, "sel.unreached"));
+                auto& an = runtime_funcs["__array_new"];
+                LLVMValueRef zero[] = { LLVMConstInt(i64_type, 0, 0) };
+                TypedValue none{ LLVMBuildCall2(builder, an.fn_type, an.fn, zero, 1, "sel_none"), JD_TAG_ARR };
+                none.fresh_container = true;
+                return none;
+            }
+        }
         int elem = expr.args[1] ? hof_elem_kind(*expr.args[1]) : JD_TAG_RUNTIME;
         TypedValue fn_val = hof_funcref(*expr.args[0], 1, 1, elem, 0);
         TypedValue arr_val = codegen_expr(*expr.args[1]);
@@ -23472,6 +23719,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 ? LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 5, "red")
                 : LLVMBuildCall2(builder, fn.fn_type, fn.fn, first_args, 3, "red");
             closure_leave(fn_val.val, expr.args[0].get());
+            // Without a start value the walk raises over an array of texts.
+            if (!has_init) emit_err_code_branch();
             if (acc == JD_TAG_STR || acc == JD_TAG_ARR || acc == JD_TAG_NATIVE_MAP) {
                 LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(result),
                                                    i8_ptr_type, "red_s");
@@ -25253,6 +25502,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // INSTR and its twins of three arguments take the position first.
         size_t first_text = (upper == "INSTR" || upper == "INSTR$" || upper == "INSTRW") &&
                             expr.args.size() >= 3 ? 1 : 0;
+        // The same holds for these, whose texts do not stand in a row: one
+        // bit per argument that is a text.
+        static const std::unordered_map<std::string, unsigned> text_at = {
+            {"LPAD$", 5u}, {"RPAD$", 5u}, {"REPEAT$", 1u}, {"JOIN", 2u} };
+        unsigned text_mask = 0;
+        if (rat != reads_as_text.end())
+            text_mask = ((1u << rat->second) - 1u) << first_text;
+        else if (auto ta = text_at.find(upper); ta != text_at.end())
+            text_mask = ta->second;
+        auto text_pos = [&](size_t i) { return i < 32 && ((text_mask >> i) & 1u) != 0; };
+        size_t lowest_text = 0;
+        while (lowest_text < 32 && !text_pos(lowest_text)) lowest_text++;
         for (size_t i = 0; i < expr.args.size(); i++) {
             int hint = (i < pc_h && (pts_h[i] == f64_type || pts_h[i] == i64_type)) ? JD_TAG_F64 : -1;
             if ((keeps_kind || (clamp_kind && i == 0)) &&
@@ -25269,8 +25530,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // cell the compiler sees as a number may hold a text. A read by
             // a text key keeps its own path, which hands an array value on
             // cell by cell.
-            if (rat != reads_as_text.end() && i >= first_text && i < first_text + rat->second &&
-                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) {
+            if (text_pos(i) && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) {
                 const Expr* key = expr.args[i]->right.get();
                 bool text_key = key &&
                     (key->kind == ExprKind::LITERAL_STRING ||
@@ -25322,14 +25582,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // twins take no arrays that way.
         static const std::unordered_set<std::string> no_cells = {
             "LENW", "INSTRW", "LEFTW$", "RIGHTW$", "MIDW$"};
-        if (rat != reads_as_text.end() && !no_cells.count(upper) &&
+        if (text_mask && !no_cells.count(upper) &&
             LLVMGetNamedGlobal(module, "__jdrt_handle")) {
             bool surely = false;
             LLVMValueRef maybe = nullptr;
-            for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++) {
+            for (size_t i = 0; i < arg_cache.size(); i++) {
+                if (!text_pos(i)) continue;
                 const TypedValue& a = arg_cache[i];
                 // The paths below take an array as the first text only.
-                if (a.tag == JD_TAG_ARR && i > first_text) surely = true;
+                if (a.tag == JD_TAG_ARR && i > lowest_text) surely = true;
                 if (a.tag == JD_TAG_RUNTIME && a.runtime_tag &&
                     LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind) {
                     LLVMValueRef is = holds_array(a);
@@ -25349,9 +25610,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMPositionBuilderAtEnd(builder, bb_one);
             }
         }
-        if (rat != reads_as_text.end())
-            for (size_t i = first_text; i < first_text + rat->second && i < arg_cache.size(); i++)
-                // Past the branch above, an inner call's answer is no array.
+        for (size_t i = 0; i < arg_cache.size(); i++)
+            // Past the branch above, an inner call's answer is no array.
+            if (text_pos(i))
                 arg_cache[i] = scalar_text(arg_cache[i],
                     (i < text_cell.size() && text_cell[i]) || arg_cache[i].cells_answer);
     }
@@ -26352,9 +26613,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // A builtin that only reads its string arguments, and answers no
         // string or a fresh one, leaves an argument this expression
         // allocated with nobody holding it: it dies after the call.
-        // COUNT reads the text it looks for and keeps nothing of it.
+        // COUNT reads the text it looks for and keeps nothing of it, and
+        // REPEAT$ answers a new text from the one it reads.
         auto reads_text = [&](size_t i) {
-            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1);
+            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1) ||
+                   (upper == "REPEAT$" && i == 0);
         };
         std::vector<LLVMValueRef> native_drops;
         if (!std::getenv("JDB_NO_STROWN") &&
