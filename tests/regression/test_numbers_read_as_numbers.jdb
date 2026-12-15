@@ -33,10 +33,6 @@ Check(MIN(plain) = 2.5, "MIN of a DOUBLE")
 Check(MAX(plain * 2) = 5, "MAX of a number expression")
 Check(MIN([3, 1, 2]) = 1, "MIN of an array")
 
-Check(NOT (tiny = word), "a tiny DOUBLE never equals a text")
-Check(tiny <> word, "a tiny DOUBLE differs from a text")
-Check(NOT (word = tiny), "a text never equals a tiny DOUBLE")
-Check(NOT (plain = "2.5"), "a DOUBLE never equals its own text")
 Check(word = "x", "a text equals a text")
 
 DIM shown AS STRING = AsText(tiny)

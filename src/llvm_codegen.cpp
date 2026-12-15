@@ -18737,17 +18737,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         ScopedLeafTag _lr(this, cell_hint(*expr.right, *expr.left));
         rhs = codegen_expr(*expr.right);
     }
-    // A text compared with a whole number, both kinds named by the declarations.
+    // A text compared with a number, both kinds named by the declarations.
     if (is_compare) {
         // A cell is a text by what the array was seen to hold, not by a declaration.
         auto text_side = [&](const TypedValue& tv, const Expr& e) {
             return tv.tag == JD_TAG_STR && e.kind != ExprKind::INDEX;
         };
-        if ((text_side(lhs, *expr.left) && rhs.tag == JD_TAG_I64) ||
-            (text_side(rhs, *expr.right) && lhs.tag == JD_TAG_I64))
+        auto number_name = [](int32_t tag) -> const char* {
+            return tag == JD_TAG_I64 ? "an INTEGER" : tag == JD_TAG_F64 ? "a DOUBLE" : nullptr;
+        };
+        const char* other = text_side(lhs, *expr.left) ? number_name(rhs.tag)
+                          : text_side(rhs, *expr.right) ? number_name(lhs.tag) : nullptr;
+        if (other)
             report_error(m_current_stmt_file, expr.line,
-                "cannot compare a text with an INTEGER; compare texts with STR$ of the number, "
-                "or numbers with VAL of the text");
+                std::string("cannot compare a text with ") + other +
+                "; compare texts with STR$ of the number, or numbers with VAL of the text");
     }
     // XOR and BXOR are one operator once parsed.
     if (expr.op == TokenType::BAND || expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||

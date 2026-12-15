@@ -1,11 +1,11 @@
-' A text compared with a whole number is misuse. Where the declarations name
+' A text compared with a number is misuse. Where the declarations name
 ' both kinds (a STRING or $ variable, a text literal, a FUNC AS STRING on
-' one side; an INTEGER variable, a whole number literal, a FUNC AS INTEGER,
-' arithmetic on those on the other) jdBasic -c refuses the comparison;
+' one side; an INTEGER or DOUBLE variable, a number literal, a FUNC AS
+' INTEGER, arithmetic on those on the other) jdBasic -c refuses the comparison;
 ' before, the compiled program answered TRUE for "5" = 5 where the
 ' interpreter answers FALSE. The interpreter is unchanged. A VARIANT, a map
 ' field and an array cell carry their kind at run time and are compared as
-' before on both backends, as is a text against a DOUBLE.
+' before on both backends.
 '
 ' The programs are written to a temp directory. In the source lines ~ stands
 ' for a double quote and | for a line break.
@@ -95,7 +95,11 @@ ELSE
     Refused("in_func", head$ + "FUNC Same(p$, q AS INTEGER) AS BOOLEAN|    RETURN p$ = q|ENDFUNC|PRINT Same(~5~, 5)", "error at 13: " + whole$, "FALSE", "a $ parameter = an INTEGER parameter")
 
     Accepted("same_kind", head$ + "PRINT s = s|PRINT s = ~5~|PRINT n = d|PRINT s = STR$(n)|PRINT VAL(s) = n|PRINT t$ < s", "TRUE" + CHR$(10) + "TRUE" + CHR$(10) + "TRUE" + CHR$(10) + "TRUE" + CHR$(10) + "TRUE" + CHR$(10) + "TRUE", "text with text and number with number")
-    Accepted("fraction", head$ + "PRINT s = d|PRINT d <> s|PRINT s = 2.5|PRINT s = d / 2", "FALSE" + CHR$(10) + "TRUE" + CHR$(10) + "FALSE" + CHR$(10) + "FALSE", "a text against a DOUBLE")
+    DIM fraction$ AS STRING = "cannot compare a text with a DOUBLE; compare texts with STR$ of the number, or numbers with VAL of the text"
+    Refused("dbl_eq", head$ + "PRINT s = d", "error at 12: " + fraction$, "FALSE", "a STRING variable = a DOUBLE variable")
+    Refused("dbl_ne", head$ + "PRINT d <> s", fraction$, "TRUE", "a DOUBLE variable <> a STRING variable")
+    Refused("dbl_lit", head$ + "PRINT s = 2.5", fraction$, "FALSE", "a STRING variable = a fraction literal")
+    Refused("dbl_div", head$ + "PRINT s = d / 2", fraction$, "FALSE", "a STRING variable = a quotient")
     Accepted("run_kinds", head$ + "DIM v AS VARIANT = ~5~|DIM m AS MAP = {~k~: ~5~, ~n~: 5}|PRINT v = n|PRINT s = v|PRINT m{~k~} = n|PRINT s = m{~n~}|PRINT m{~n~} = n", "FALSE" + CHR$(10) + "TRUE" + CHR$(10) + "FALSE" + CHR$(10) + "FALSE" + CHR$(10) + "TRUE", "a VARIANT and map fields against a text and a number")
 
     ' The directory is this test's own: the sources, the programs and the

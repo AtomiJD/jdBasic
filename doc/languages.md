@@ -220,7 +220,7 @@ PRINT MultiLine$
 * `INTEGER` vs `INTEGER` → integer comparison, all 64 bits, also when a side is a map field or a VARIANT holding a whole number
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
-* A text compared with a number is misuse and no answer is promised for it. `jdBasic -c` refuses the comparison where the declarations name a text and a whole number (`DIM s AS STRING`, `DIM n AS INTEGER`, `s = n`): `cannot compare a text with an INTEGER; compare texts with STR$ of the number, or numbers with VAL of the text`.
+* A text compared with a number is misuse and no answer is promised for it. `jdBasic -c` refuses the comparison where the declarations name a text and a number (`DIM s AS STRING`, `DIM n AS INTEGER`, `s = n`; a `DOUBLE` or a fraction likewise): `cannot compare a text with an INTEGER; compare texts with STR$ of the number, or numbers with VAL of the text`, or `... with a DOUBLE; ...`.
 * **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
 
 ### `TYPEOF`
