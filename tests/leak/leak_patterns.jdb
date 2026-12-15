@@ -582,6 +582,29 @@ ELSEIF pattern$ = "lambdatext" THEN
         total = total + LEN(pick("a"))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "bittext" THEN
+    DIM bbag AS MAP = {}
+    DIM braised AS INTEGER = 0
+    DIM bcells AS ARRAY = ["a", "b"]
+    FOR i = 1 TO passes
+        bbag{"k"} = "t" + STR$(i)
+        TRY
+            total = total + (bbag{"k"} BAND 1)
+        CATCH
+            braised = braised + 1
+        ENDTRY
+        TRY
+            total = total + (BNOT bbag{"k"})
+        CATCH
+            braised = braised + 1
+        ENDTRY
+        TRY
+            total = total + (bcells[0] BAND bbag{"k"})
+        CATCH
+            braised = braised + 1
+        ENDTRY
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "iiftext" THEN
     DIM iflags AS ARRAY = [TRUE, FALSE, TRUE]
     DIM icfg AS MAP = {}

@@ -1122,7 +1122,8 @@ private:
                               const std::function<TypedValue()>& getter);
     // Any value as (i64 bits, i32 tag), the pair a runtime-tagged slot holds.
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
-    bool bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e);
+    bool bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e,
+                            const std::function<void()>& on_err = {});
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
     // Every dotted name a declaration in the program introduces.
     std::unordered_set<std::string> declared_dotted;

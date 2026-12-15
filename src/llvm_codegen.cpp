@@ -18758,8 +18758,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         expr.op == TokenType::XOR || expr.op == TokenType::SHL || expr.op == TokenType::SHR) {
         const char* op_name = expr.op == TokenType::BAND ? "BAND" : expr.op == TokenType::BOR ? "BOR"
                             : expr.op == TokenType::SHL ? "SHL" : expr.op == TokenType::SHR ? "SHR" : "BXOR";
-        if (bit_operand_is_text(op_name, expr.line, lhs, expr.left.get()) ||
-            bit_operand_is_text(op_name, expr.line, rhs, expr.right.get()))
+        auto drop_both = [&]() { drop_read_temp(lhs); drop_read_temp(rhs); };
+        if (bit_operand_is_text(op_name, expr.line, lhs, expr.left.get(), drop_both) ||
+            bit_operand_is_text(op_name, expr.line, rhs, expr.right.get(), drop_both))
             return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
@@ -20100,8 +20101,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
 // An operand of BAND, BOR, BXOR, BNOT, SHL or SHR. A declared text is refused.
 // A text cell raises where it runs, as does a value that names its kind only
 // then and turns out to be a text. Answers true when the operand is a text
-// here; the caller then has nothing to compute.
-bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e) {
+// here; the caller then has nothing to compute. on_err drops what the caller
+// holds when the run-time check raises.
+bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const TypedValue& tv, const Expr* e,
+                                      const std::function<void()>& on_err) {
     std::string msg = std::string(op_name) + jdb_num::BIT_TEXT_OPERAND;
     if (tv.tag == JD_TAG_STR) {
         if (!(e && e->kind == ExprKind::INDEX)) {
@@ -20114,6 +20117,7 @@ bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const Typed
             LLVMConstInt(i64_type, 1, 0) };
         LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
         emit_err_line(line);
+        if (on_err) on_err();
         emit_raise_exit();
         LLVMPositionBuilderAtEnd(builder,
             LLVMAppendBasicBlockInContext(ctx, current_fn, "bit.unreached"));
@@ -20125,7 +20129,7 @@ bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const Typed
         auto& fn = runtime_funcs["__bit_operand"];
         LLVMValueRef args[] = { bits, tag, LLVMBuildGlobalStringPtr(builder, op_name, ".bit_op") };
         LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "");
-        emit_err_check();
+        emit_err_check(on_err);
     }
     return false;
 }
@@ -20133,7 +20137,8 @@ bool LLVMCodegen::bit_operand_is_text(const char* op_name, int line, const Typed
 LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
     TypedValue operand = codegen_expr(*expr.right);
     if (expr.op == TokenType::BNOT &&
-        bit_operand_is_text("BNOT", expr.line, operand, expr.right.get()))
+        bit_operand_is_text("BNOT", expr.line, operand, expr.right.get(),
+                            [&]() { drop_read_temp(operand); }))
         return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     // Under JDB_VARIANT NOT of a value of any kind goes cell by cell when an
     // array is behind the tag.
