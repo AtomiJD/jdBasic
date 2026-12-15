@@ -29,6 +29,13 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   A lan node of this version does not link with lan nodes of earlier
   versions: it speaks handshake version 2, closes a link that speaks
   another one and says so on stderr. The local scope is unchanged.
+- **Node Bus, lan scope:** a link whose HELLO names a node no longer takes
+  `NODE.SEND`, `NODE.CALL` or subscriptions for that node before the key
+  is proven, so a host without the key cannot catch them with a HELLO
+  alone; a lan link that has not proven the key within 5 seconds is
+  closed, and so is a proven link that sends HELLO, WELCOME or AUTH again.
+  A node that answers a dial with another handshake version is not dialed
+  again for 30 seconds and named on stderr once (#1744).
 - **Linux:** `FILE.COPY` of a file onto itself with overwrite `TRUE` no
   longer empties the file (#1538, c4e1092a); `FILE.LIST` with extended info
   lists a symbolic link to a file as `LINK` (#1536, bb1b010f).

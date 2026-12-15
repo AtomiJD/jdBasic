@@ -408,7 +408,12 @@ somewhat longer history (4096 samples) so the receiver can pick the aligned
   HELLO/AUTH is a challenge-response with HMAC-SHA256 over the direction
   (`s2c` for WELCOME, `c2s` for AUTH), the initiator's and the responder's
   node id and both nonces (handshake version 2); links without a valid
-  answer are closed before any payload is decoded.
+  answer are closed before any payload is decoded. A lan link that has not
+  proven the key 5 s after it was accepted or dialed is closed, and a link
+  the peer opened carries nothing for the node its HELLO names until the
+  proof, so a HELLO alone does not take that node's traffic. A proven link
+  that sends HELLO, WELCOME or AUTH again is closed. A peer this node dialed
+  that answers with another handshake version is not dialed again for 30 s.
   `src/jdb_crypto.h` already carries SHA-256 and PBKDF2-HMAC-SHA256, the HMAC
   comes from there.
 - No encryption in v1: the farm LAN is trusted. TLS is a later option on the

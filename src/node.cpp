@@ -356,9 +356,13 @@ struct Link {
     size_t tx_off = 0;
     size_t tx_bytes = 0;
     // lan links: nothing but the handshake passes until the key is proven;
-    // frames sent before that wait in held
+    // frames sent before that wait in held. A lan link not proven by
+    // proof_by (now_ns) is closed.
     bool lan = false;
     bool authed = false;
+    int64_t proof_by = 0;
+    int64_t polled_at = 0;     // when the I/O loop last read what had arrived
+    std::string dialed;        // outbound lan links: redial_key of the peer dialed
     std::string nonce_mine, nonce_peer;
     std::deque<std::string> held;
     int64_t next_ping = 0;
@@ -505,15 +509,45 @@ const char* BEACON_GROUP = "239.255.74.66";
 const int64_t BEACON_EVERY = 1000000000LL;
 const int64_t PEER_EXPIRES = 3500000000LL;
 
+const int64_t PROOF_WITHIN = 5000000000LL;      // a lan link proves the key within this, from accept or dial
+const int64_t REDIAL_AFTER = 30000000000LL;     // a lan peer of another handshake version is dialed again after this
+const size_t PEER_MEMORY = 256;                 // entries in g_redial_at and g_version_told
+const size_t ID_MAX = 64;                       // longest node id a lan peer may name
+
+// Lan peers this node dialed and that answered with another handshake
+// version, by redial_key: the time before which they are not dialed again.
+std::map<std::string, int64_t> g_redial_at;
+// Node ids whose other handshake version stderr has shown already.
+std::set<std::string> g_version_told;
+
 const size_t LATEST_BACKLOG = 8u * 1024 * 1024;   // a latest/ring frame waits behind at most this much
 const int64_t INBOX_CAP = 4096;
 
 void set_error(const std::string& e) { g_last_error = e; }
 
+// Text a peer sent, fit for a line on stderr: at most 64 bytes, each byte
+// outside printable ASCII shown as '?', and "..." when it was longer.
+std::string shown(const std::string& s) {
+    const size_t cap = 64;
+    std::string out;
+    for (size_t i = 0; i < s.size() && i < cap; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        out.push_back(c >= 0x20 && c < 0x7f ? (char)c : '?');
+    }
+    if (s.size() > cap) out += "...";
+    return out;
+}
+
+// The peer of a link as stderr names it: name@host, or name alone.
+std::string shown_peer(const Link& l) {
+    if (l.peer_name.empty()) return "?";
+    return l.peer_host.empty() ? shown(l.peer_name) : shown(l.peer_name) + "@" + shown(l.peer_host);
+}
+
 void trace(const char* dir, const Link& l, uint8_t kind, uint32_t stream, size_t bytes) {
     if (!g_trace.load()) return;
     std::fprintf(stderr, "[node] %s %s %s stream=%u bytes=%zu\n", dir,
-                 l.peer_name.empty() ? "?" : l.peer_name.c_str(), kind_name(kind), stream, bytes);
+                 l.peer_name.empty() ? "?" : shown(l.peer_name).c_str(), kind_name(kind), stream, bytes);
 }
 
 void wake_io() {
@@ -845,9 +879,16 @@ LocalNode* node_of(int64_t h) {
     return it == g_nodes.end() ? nullptr : &it->second;
 }
 
+// Whether frames for the peer a link names may go on it: a lan link the
+// peer opened names it only once the key is proven; a lan link this node
+// opened names the node it dialed and holds frames until the proof.
+bool carries_for_peer(const Link& l) {
+    return !l.dead && (!l.lan || l.authed || l.outbound);
+}
+
 Link* link_to(int64_t node, const std::string& peer_id) {
     for (auto& kv : g_links)
-        if (kv.second.node == node && kv.second.peer_id == peer_id && !kv.second.dead) return &kv.second;
+        if (kv.second.node == node && kv.second.peer_id == peer_id && carries_for_peer(kv.second)) return &kv.second;
     return nullptr;
 }
 
@@ -905,8 +946,28 @@ std::string ip_text(uint32_t ip) {
     return b;
 }
 
+// A lan peer as g_redial_at knows it: its id and the address dialed, so a
+// beacon that gives the id another address does not hold back the dial
+// to the address of the peer's own beacon.
+std::string redial_key(const DirEntry& e) {
+    return e.id + "|" + ip_text(e.ip) + ":" + std::to_string(e.tcp);
+}
+
 // Connects node to a lan peer; the handshake starts with HELLO and its nonce.
+// A peer that answered an earlier dial with another handshake version is
+// not dialed before its time in g_redial_at.
 Link* connect_lan(LocalNode& n, const DirEntry& e) {
+    std::string rkey = redial_key(e);
+    auto rit = g_redial_at.find(rkey);
+    if (rit != g_redial_at.end()) {
+        int64_t wait = rit->second - now_ns();
+        if (wait > 0) {
+            set_error("node " + e.display + "@" + e.host + " speaks another lan protocol; next try in " +
+                      std::to_string((wait + 999999999LL) / 1000000000LL) + " s");
+            return nullptr;
+        }
+        g_redial_at.erase(rit);
+    }
     std::string nonce = random_hex(NONCE_HEX / 2);
     if (nonce.empty()) {
         set_error("cannot connect to node " + e.display + ": the system random source failed");
@@ -927,6 +988,8 @@ Link* connect_lan(LocalNode& n, const DirEntry& e) {
     l.peer_host = e.host;
     l.outbound = true;
     l.lan = true;
+    l.proof_by = now_ns() + PROOF_WITHIN;
+    l.dialed = rkey;
     l.nonce_mine = nonce;
     auto& stored = g_links[l.id] = std::move(l);
     Value hello = hello_map(n);
@@ -1055,7 +1118,7 @@ Link* reach(LocalNode& n, const std::string& addr) {
     }
     for (auto& kv : g_links) {
         Link& l = kv.second;
-        if (l.node != n.handle || l.dead || l.peer_name.empty() || lower(l.peer_name) != name) continue;
+        if (l.node != n.handle || !carries_for_peer(l) || l.peer_name.empty() || lower(l.peer_name) != name) continue;
         if (host.empty() || (is_here(host) ? is_here(l.peer_host) : l.peer_host == host)) return &l;
     }
     DirEntry e;
@@ -1089,6 +1152,29 @@ void forget_link(int64_t id) {
     g_cv.notify_all();
 }
 
+// Closes a lan link whose peer speaks handshake version v. stderr says so
+// once per node id. The id and address this node dialed are not dialed
+// again for REDIAL_AFTER; the id an unproven peer claims in its HELLO only
+// quiets the line, so a claim cannot keep this node from dialing the real one.
+void refuse_version(Link& l, int64_t v) {
+    int64_t now = now_ns();
+    if (g_version_told.size() >= PEER_MEMORY) g_version_told.clear();
+    if (g_version_told.insert(l.peer_id.substr(0, ID_MAX)).second)
+        std::fprintf(stderr, "[node] %s speaks lan protocol %lld, this node %lld; link closed\n", shown_peer(l).c_str(),
+                     (long long)v, (long long)LAN_PROTOCOL);
+    if (l.outbound) {
+        if (g_redial_at.size() >= PEER_MEMORY) {
+            for (auto it = g_redial_at.begin(); it != g_redial_at.end();) {
+                if (it->second <= now) it = g_redial_at.erase(it);
+                else ++it;
+            }
+            if (g_redial_at.size() >= PEER_MEMORY) g_redial_at.erase(g_redial_at.begin());
+        }
+        g_redial_at[l.dialed] = now + REDIAL_AFTER;
+    }
+    l.dead = true;
+}
+
 // ── delivery ────────────────────────────────────────────────────────
 
 void deliver_pub(Attachment& a, const std::string& body, uint64_t seq, int64_t t) {
@@ -1118,6 +1204,12 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
     trace("<-", l, kind, stream, body.size() + HDR);
     LocalNode* n = node_of(l.node);
     if (!n) return;
+    if (l.lan && l.authed && (kind == K_HELLO || kind == K_WELCOME || kind == K_AUTH)) {
+        // the handshake is over: who the peer is was proven and stays
+        std::fprintf(stderr, "[node] %s sent %s after the key was proven, link closed\n", shown_peer(l).c_str(), kind_name(kind));
+        l.dead = true;
+        return;
+    }
     if (l.lan && !l.authed) {
         // the server takes HELLO then AUTH, the client WELCOME; nothing else
         bool expected = l.outbound ? kind == K_WELCOME : (kind == K_HELLO && l.nonce_peer.empty()) || (kind == K_AUTH && !l.nonce_peer.empty());
@@ -1134,14 +1226,16 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
             l.peer_name = field_str(m, "NAME");
             l.peer_host = field_str(m, "HOST");
             l.welcomed = true;
+            if (l.lan && l.peer_id.size() > ID_MAX) {
+                l.dead = true;
+                return;
+            }
             if (!l.lan) {
                 send_frame(l, make_frame(K_WELCOME, 0, 0, hello_body(*n)));
                 return;
             }
             if (field_int(m, "VERSION") != LAN_PROTOCOL) {
-                std::fprintf(stderr, "[node] %s@%s speaks lan protocol %lld, this node %lld; link closed\n", l.peer_name.c_str(),
-                             l.peer_host.c_str(), (long long)field_int(m, "VERSION"), (long long)LAN_PROTOCOL);
-                l.dead = true;
+                refuse_version(l, field_int(m, "VERSION"));
                 return;
             }
             l.nonce_peer = field_str(m, "NONCE");
@@ -1166,6 +1260,7 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
             w.as_object()->set("NONCE", Value::make_string(l.nonce_mine));
             w.as_object()->set("PROOF", Value::make_string(lan_proof(n->key, "s2c", l.peer_id, n->id, l.nonce_peer, l.nonce_mine)));
             send_frame(l, make_frame(K_WELCOME, 0, 0, body_of(w)));
+            l.proof_by = now_ns() + PROOF_WITHIN;   // the peer's AUTH gets the full time
             return;
         }
         case K_WELCOME: {
@@ -1175,16 +1270,14 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
             l.welcomed = true;
             if (!l.lan) return;
             if (field_int(m, "VERSION") != LAN_PROTOCOL) {
-                std::fprintf(stderr, "[node] %s@%s speaks lan protocol %lld, this node %lld; link closed\n", l.peer_name.c_str(),
-                             l.peer_host.c_str(), (long long)field_int(m, "VERSION"), (long long)LAN_PROTOCOL);
-                l.dead = true;
+                refuse_version(l, field_int(m, "VERSION"));
                 return;
             }
             l.nonce_peer = field_str(m, "NONCE");
             // the responder is the node the beacon named: its id is in the proof
             if (l.nonce_peer.size() != NONCE_HEX || field_str(m, "ID") != l.peer_id ||
                 !same_secret(field_str(m, "PROOF"), lan_proof(n->key, "s2c", n->id, l.peer_id, l.nonce_mine, l.nonce_peer))) {
-                std::fprintf(stderr, "[node] %s@%s does not prove the key, link closed\n", l.peer_name.c_str(), l.peer_host.c_str());
+                std::fprintf(stderr, "[node] %s does not prove the key, link closed\n", shown_peer(l).c_str());
                 l.dead = true;
                 return;
             }
@@ -1196,7 +1289,7 @@ void handle_frame(Link& l, uint8_t kind, uint16_t flags, uint32_t stream, uint64
         case K_AUTH: {
             Value m = value_of(body);
             if (!l.lan || !same_secret(field_str(m, "PROOF"), lan_proof(n->key, "c2s", l.peer_id, n->id, l.nonce_peer, l.nonce_mine))) {
-                std::fprintf(stderr, "[node] %s@%s does not prove the key, link closed\n", l.peer_name.c_str(), l.peer_host.c_str());
+                std::fprintf(stderr, "[node] %s does not prove the key, link closed\n", shown_peer(l).c_str());
                 l.dead = true;
                 return;
             }
@@ -1316,7 +1409,7 @@ void read_frames(Link& l) {
     while (l.rx.size() - off >= HDR) {
         const char* p = l.rx.data() + off;
         if (p[0] != 'J' || p[1] != 'B' || p[2] != 1) {
-            std::fprintf(stderr, "[node] malformed frame from %s, link closed\n", l.peer_name.c_str());
+            std::fprintf(stderr, "[node] malformed frame from %s, link closed\n", shown(l.peer_name).c_str());
             l.dead = true;
             return;
         }
@@ -1326,7 +1419,7 @@ void read_frames(Link& l) {
         uint32_t len = get_le<uint32_t>(p + 12);
         uint64_t seq = get_le<uint64_t>(p + 16);
         if (len > MAX_FRAME) {
-            std::fprintf(stderr, "[node] frame of %u bytes from %s, link closed\n", len, l.peer_name.c_str());
+            std::fprintf(stderr, "[node] frame of %u bytes from %s, link closed\n", len, shown(l.peer_name).c_str());
             l.dead = true;
             return;
         }
@@ -1338,7 +1431,7 @@ void read_frames(Link& l) {
         try {
             handle_frame(l, kind, flags, stream, seq, t, body);
         } catch (const std::exception& ex) {
-            std::fprintf(stderr, "[node] bad frame from %s (%s), link closed\n", l.peer_name.c_str(), ex.what());
+            std::fprintf(stderr, "[node] bad frame from %s (%s), link closed\n", shown(l.peer_name).c_str(), ex.what());
             l.dead = true;
             return;
         }
@@ -1664,6 +1757,20 @@ void expire_lan_peers() {
     }
 }
 
+// Closes every lan link that has not proven the key by its proof_by, once
+// the I/O loop has read what arrived after that time, so a pass the loop
+// spent blocked does not count against the peer; the frames it held go
+// with it.
+void close_unproven() {
+    for (auto& kv : g_links) {
+        Link& l = kv.second;
+        if (!l.lan || l.authed || l.dead || l.polled_at < l.proof_by) continue;
+        std::fprintf(stderr, "[node] lan link %s %s did not prove the key within %lld s, closed\n", l.outbound ? "to" : "from",
+                     shown_peer(l).c_str(), (long long)(PROOF_WITHIN / 1000000000LL));
+        l.dead = true;
+    }
+}
+
 void ping_links() {
     int64_t now = now_ns();
     for (auto& kv : g_links) {
@@ -1688,6 +1795,7 @@ void accept_on(LocalNode& n, bool lan) {
         l.fd = s;
         l.node = n.handle;
         l.lan = lan;
+        if (lan) l.proof_by = now_ns() + PROOF_WITHIN;
         g_links[l.id] = std::move(l);
     }
 }
@@ -1753,6 +1861,7 @@ void io_loop() {
             }
         }
         poll_fds(fds.data(), fds.size(), busy ? 5 : 100);
+        int64_t polled = now_ns();
         if (g_stop.load()) break;
         char buf[65536];
         if (fds[0].revents & POLLIN) {
@@ -1773,6 +1882,7 @@ void io_loop() {
             auto it = g_links.find(owners[i].second);
             if (it == g_links.end()) continue;
             Link& l = it->second;
+            l.polled_at = polled;
             if (fds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
                 for (;;) {
                     int k = recv(l.fd, buf, sizeof(buf), 0);
@@ -1793,6 +1903,7 @@ void io_loop() {
         for (auto& kv : g_pubs) if (kv.second.closed->load()) gone_pubs.push_back(kv.first);
         for (int64_t id : gone_subs) unsubscribe_locked(id);
         for (int64_t h : gone_pubs) unpublish_locked(h);
+        close_unproven();
         for (auto it = g_links.begin(); it != g_links.end();) {
             if (it->second.dead) {
                 close_sock(it->second.fd);
