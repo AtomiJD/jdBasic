@@ -170,14 +170,43 @@ IF Listed("flink") ANDALSO Listed("dlink") ANDALSO Listed("broken") ANDALSO List
         ' carries what the link itself has
         MakeLink("uncfile", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share" + CHR$(92) + "x.txt", "file")
         MakeLink("uncdir", CHR$(92) + CHR$(92) + "192.0.2.1" + CHR$(92) + "share", "dir")
+        ' a link to a link that goes there, and a link through a directory
+        ' link that goes there, are not followed either
+        MakeLink("hop", InRoot("uncfile"), "file")
+        MakeLink("through", InRoot("uncdir") + sep + "x.txt", "file")
+        MakeLink("slashed", REPLACE$(InRoot("uncdir"), CHR$(92), "/") + "/x.txt", "file")
         DIM began AS DOUBLE = TICK()
         DIM uncfile_row AS ARRAY = RowOf("uncfile")
         DIM uncdir_row AS ARRAY = RowOf("uncdir")
+        DIM hop_row AS ARRAY = RowOf("hop")
+        DIM through_row AS ARRAY = RowOf("through")
+        DIM slashed_row AS ARRAY = RowOf("slashed")
         DIM took AS DOUBLE = TICK() - began
         Check(took < 3000, "listing links to a share on another machine does not wait for the host: " + STR$(took) + " ms")
         Check(LEN(uncfile_row) = 5 ANDALSO uncfile_row[2] = "LINK", "a link to a file on a share is LINK")
         Check(LEN(uncdir_row) = 5 ANDALSO uncdir_row[2] = "LINK", "a link to a directory on a share is LINK")
         Check(LEN(uncfile_row) = 5 ANDALSO LEN(uncfile_row[3]) = 19, "the link to a share carries its own date")
+        Check(LEN(hop_row) = 5 ANDALSO hop_row[2] = "LINK", "a link to a link to a share is LINK")
+        Check(LEN(through_row) = 5 ANDALSO through_row[2] = "LINK", "a link through a directory link to a share is LINK")
+        Check(LEN(slashed_row) = 5 ANDALSO slashed_row[2] = "LINK", "a link written with forward slashes through a directory link to a share is LINK")
+        ' a relative link read through a junction is taken from the
+        ' junction's place, as Windows takes it: jj\up is ..\uncfile next
+        ' to jj, not next to the junction's target
+        MKDIR InRoot("d") + sep + "deep"
+        MakeLink("jj", InRoot("d") + sep + "deep", "junction")
+        DIM up_cmd AS STRING = "mklink " + Q + InRoot("d") + sep + "deep" + sep + "up" + Q + " " + Q + ".." + sep + "uncfile" + Q
+        DIM up_made AS MAP = OS.EXEC(up_cmd)
+        began = TICK()
+        DIM through_junction AS ARRAY = FILE.LIST(InRoot("jj") + sep + "*", TRUE)
+        took = TICK() - began
+        Check(took < 3000, "a relative link read through a junction is not followed to the share: " + STR$(took) + " ms")
+        Check(LEN(through_junction) = 1 ANDALSO through_junction[0][2] = "LINK", "the relative link behind the junction is LINK")
+        KILL InRoot("d") + sep + "deep" + sep + "up"
+        RemoveEntry("jj", TRUE)
+        RMDIR InRoot("d") + sep + "deep"
+        RemoveEntry("hop", FALSE)
+        RemoveEntry("through", FALSE)
+        RemoveEntry("slashed", FALSE)
         RemoveEntry("uncfile", FALSE)
         RemoveEntry("uncdir", TRUE)
     ENDIF

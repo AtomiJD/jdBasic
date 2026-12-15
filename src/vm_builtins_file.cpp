@@ -33,54 +33,197 @@
 static bool path_is_directory(const std::string& p) { return jdb_path::is_dir(p); }
 
 #if defined(_WIN32)
-// The target a symbolic link or junction names, read from the link itself
-// without following it; empty for any other entry.
-static std::wstring link_target(const std::string& path) {
-    HANDLE h = CreateFileA(path.c_str(), 0,
+// What a symbolic link or junction names, read from the entry itself without
+// following it. kind tells a link from an entry that is no link and from one
+// that could not be read; relative is set only for a symbolic link that
+// carries SYMLINK_FLAG_RELATIVE (a junction always names an absolute path).
+struct LinkTarget {
+    enum Kind { NOT_LINK, LINK, UNREADABLE } kind = UNREADABLE;
+    std::wstring target;
+    bool relative = false;
+    bool junction = false;
+};
+
+static LinkTarget link_target(const std::wstring& path) {
+    LinkTarget out;
+    HANDLE h = CreateFileW(path.c_str(), 0,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return L"";
+    if (h == INVALID_HANDLE_VALUE) return out;
     alignas(8) static thread_local unsigned char buf[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
     DWORD got = 0;
     BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf, sizeof(buf), &got, nullptr);
+    DWORD why = ok ? 0 : GetLastError();
     CloseHandle(h);
+    if (!ok) {
+        if (why == ERROR_NOT_A_REPARSE_POINT) out.kind = LinkTarget::NOT_LINK;
+        return out;
+    }
     // Header: tag (4), data length (2), reserved (2); then the substitute
     // name's offset and length (2 each), the print name's (2 each), and for
     // a symbolic link 4 bytes of flags before the names.
-    if (!ok || got < 12) return L"";
+    if (got < 8) return out;
     DWORD tag;
     std::memcpy(&tag, buf, sizeof(tag));
     size_t names;
     if (tag == IO_REPARSE_TAG_SYMLINK) names = 20;
     else if (tag == IO_REPARSE_TAG_MOUNT_POINT) names = 16;
-    else return L"";
+    else { out.kind = LinkTarget::NOT_LINK; return out; }
+    if (names > got) return out;
     unsigned short off, len;
     std::memcpy(&off, buf + 8, sizeof(off));
     std::memcpy(&len, buf + 10, sizeof(len));
-    if (names > got || (size_t)off + len > got - names) return L"";
-    std::wstring target(len / sizeof(wchar_t), L'\0');
-    std::memcpy(&target[0], buf + names + off, target.size() * sizeof(wchar_t));
-    return target;
+    if ((size_t)off + len > got - names || len == 0) return out;
+    out.junction = (tag == IO_REPARSE_TAG_MOUNT_POINT);
+    if (tag == IO_REPARSE_TAG_SYMLINK) {
+        ULONG flags;
+        std::memcpy(&flags, buf + 16, sizeof(flags));
+        out.relative = (flags & 0x1) != 0;  // SYMLINK_FLAG_RELATIVE
+    }
+    out.target.assign(len / sizeof(wchar_t), L'\0');
+    std::memcpy(&out.target[0], buf + names + off, out.target.size() * sizeof(wchar_t));
+    out.kind = LinkTarget::LINK;
+    return out;
 }
 
-// A link whose target lies on another machine: a share (\\host\share,
-// \??\UNC\host\share) or a drive letter mapped to one. Following it would
-// contact that host, with the user's credentials, from a plain listing.
-static bool link_leaves_machine(const std::string& path) {
-    std::wstring t = link_target(path);
-    if (t.empty()) return false;
-    auto begins = [&](const wchar_t* p, size_t at) {
-        size_t n = wcslen(p);
-        return t.size() >= at + n && _wcsnicmp(t.c_str() + at, p, n) == 0;
-    };
-    size_t at = 0;
-    if (begins(L"\\??\\", 0) || begins(L"\\\\?\\", 0)) at = 4;
-    if (begins(L"UNC\\", at) || begins(L"\\\\", at) || begins(L"\\Device\\Mup\\", at)) return true;
-    if (t.size() >= at + 2 && t[at + 1] == L':') {
-        wchar_t drive_root[4] = { t[at], L':', L'\\', L'\0' };
-        return GetDriveTypeW(drive_root) == DRIVE_REMOTE;
+static std::wstring full_path_of(const std::wstring& p) {
+    DWORD need = GetFullPathNameW(p.c_str(), 0, nullptr, nullptr);
+    if (need == 0) return L"";
+    std::wstring out(need, L'\0');
+    DWORD got = GetFullPathNameW(p.c_str(), need, &out[0], nullptr);
+    if (got == 0 || got >= need) return L"";
+    out.resize(got);
+    return out;
+}
+
+// The components of a path below its root, with . dropped and .. taken
+// back, split at either slash; nothing on disk is asked.
+static std::vector<std::wstring> path_parts(const std::wstring& rest) {
+    std::vector<std::wstring> parts;
+    size_t from = 0;
+    while (from <= rest.size()) {
+        size_t to = rest.find_first_of(L"\\/", from);
+        if (to == std::wstring::npos) to = rest.size();
+        std::wstring part = rest.substr(from, to - from);
+        if (part == L"..") { if (!parts.empty()) parts.pop_back(); }
+        else if (!part.empty() && part != L".") parts.push_back(part);
+        from = to + 1;
     }
-    return false;
+    return parts;
+}
+
+enum class PathPlace { LOCAL, REMOTE, UNKNOWN };
+
+// Where a path leads: onto another machine (a share such as \\host\share,
+// \??\UNC\host\share, \Device\Mup\..., or a drive mapped to one), onto this
+// one, or somewhere that cannot be told. Every directory on the way and the
+// entry itself are looked at from the root down, through \\?\ so that no
+// name is rewritten and no length limit applies; a symbolic link among them
+// is replaced by its target, which is looked at the same way, and a
+// junction has its target looked at by itself. The links are read, never
+// followed, so nothing here contacts another host. A name that does not
+// exist ends the walk on this machine; one that cannot be read, a link that
+// cannot be read, a root of another form and a chain longer than 32 links
+// cannot be told.
+static PathPlace path_place(std::wstring p, int hops) {
+    for (;;) {
+        if (hops > 32) return PathPlace::UNKNOWN;
+        for (auto& ch : p) if (ch == L'/') ch = L'\\';
+        auto begins = [&](const wchar_t* pre, size_t at) {
+            size_t n = wcslen(pre);
+            return p.size() >= at + n && _wcsnicmp(p.c_str() + at, pre, n) == 0;
+        };
+        size_t at = 0;
+        if (begins(L"\\??\\", 0) || begins(L"\\\\?\\", 0) || begins(L"\\\\.\\", 0)) at = 4;
+        else if (begins(L"\\GLOBAL??\\", 0)) at = 10;
+        if (begins(L"UNC\\", at) || begins(L"\\\\", at) || begins(L"\\Device\\Mup\\", at))
+            return PathPlace::REMOTE;
+        if (at) p.erase(0, at);
+        // The root: a drive (C:\) or a volume without a letter (Volume{guid}\).
+        std::wstring root;
+        if (p.size() >= 2 && p[1] == L':') {
+            root = p.substr(0, 2) + L"\\";
+            p.erase(0, 2);
+        } else if (begins(L"Volume{", 0)) {
+            size_t end = p.find(L'\\');
+            root = (end == std::wstring::npos ? p : p.substr(0, end)) + L"\\";
+            p.erase(0, end == std::wstring::npos ? p.size() : end);
+        } else {
+            return PathPlace::UNKNOWN;
+        }
+        std::wstring api_root = (root[1] == L':') ? root : L"\\\\?\\" + root;
+        if (GetDriveTypeW(api_root.c_str()) == DRIVE_REMOTE) return PathPlace::REMOTE;
+        std::vector<std::wstring> parts = path_parts(p);
+        std::wstring here = root;
+        bool replaced = false;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i > 0) here += L"\\";
+            here += parts[i];
+            std::wstring api = L"\\\\?\\" + here;
+            DWORD attrs = GetFileAttributesW(api.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES) {
+                DWORD why = GetLastError();
+                return (why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND)
+                    ? PathPlace::LOCAL : PathPlace::UNKNOWN;
+            }
+            if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            LinkTarget link = link_target(api);
+            if (link.kind == LinkTarget::UNREADABLE) return PathPlace::UNKNOWN;
+            if (link.kind == LinkTarget::NOT_LINK) continue;
+            const std::wstring& target = link.target;
+            // A junction stays in the path as opened: what lies below it, and
+            // a relative link there, is reached through its name, so only its
+            // target is looked at, by itself.
+            if (link.junction) {
+                PathPlace behind = path_place(target, hops + 1);
+                if (behind != PathPlace::LOCAL) return behind;
+                continue;
+            }
+            std::wstring after;
+            for (size_t j = i + 1; j < parts.size(); ++j) after += L"\\" + parts[j];
+            if (!link.relative) {
+                p = target + after;
+            } else if (target[0] == L'\\' || target[0] == L'/') {
+                p = root.substr(0, root.size() - 1) + target + after;
+            } else {
+                size_t slash = here.find_last_of(L'\\');
+                p = here.substr(0, slash) + L"\\" + target + after;
+            }
+            ++hops;
+            replaced = true;
+            break;
+        }
+        if (!replaced) return PathPlace::LOCAL;
+    }
+}
+
+// Whether the extended listing may follow a listed link. On this machine:
+// when everything it leads through stays here. In a directory that lies on
+// another machine, which the caller asked to contact: only a junction, which
+// that server resolves itself; a symbolic link there is not followed. A
+// link that leads elsewhere, or whose place cannot be told, keeps its own
+// data: following it would contact that host, with the user's credentials,
+// from a plain listing.
+static bool link_may_be_followed(const std::string& path) {
+    int n = MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, nullptr, 0);
+    if (n <= 0) return false;
+    std::wstring wide(n, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, &wide[0], n);
+    wide.resize(n - 1);
+    std::wstring full = full_path_of(wide);
+    if (full.empty()) return false;
+    size_t slash = full.find_last_of(L"\\/");
+    if (slash != std::wstring::npos &&
+        path_place(full.substr(0, slash + 1), 0) == PathPlace::REMOTE) {
+        std::wstring api;
+        if (full.rfind(L"\\\\?\\", 0) == 0 || full.rfind(L"\\\\.\\", 0) == 0) api = full;
+        else if (full.rfind(L"\\\\", 0) == 0) api = L"\\\\?\\UNC\\" + full.substr(2);
+        else api = L"\\\\?\\" + full;
+        LinkTarget link = link_target(api);
+        return link.kind == LinkTarget::NOT_LINK ||
+               (link.kind == LinkTarget::LINK && link.junction);
+    }
+    return path_place(full, 0) == PathPlace::LOCAL;
 }
 #endif
 
@@ -550,11 +693,11 @@ void VM::register_file_builtins() {
                     FILETIME changed = fd.ftLastWriteTime;
                     // The listing answers for a link itself. Opening the name
                     // follows the link, so the row takes size, date and
-                    // attributes from the target; a link whose target is gone
-                    // or lies on another machine keeps its own and is a LINK,
-                    // also when it was made for a directory.
+                    // attributes from the target; a link whose target is gone,
+                    // lies on another machine or cannot be told keeps its own
+                    // and is a LINK, also when it was made for a directory.
                     bool own_data = false;
-                    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) && link_leaves_machine(dir_prefix + name)) {
+                    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) && !link_may_be_followed(dir_prefix + name)) {
                         own_data = true;
                     } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
                         HANDLE target = CreateFileA((dir_prefix + name).c_str(), 0,
