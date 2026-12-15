@@ -14,5 +14,24 @@ PRINT "replace icase: "; REGEX.REPLACE$("(?i)ORDER", t$, "Job")
 PRINT "replace none: "; REGEX.REPLACE$("zzz", "abc", "-")
 PRINT "old match: "; REGEX_MATCH(t$, "\d+"); " "; REGEX_MATCH(t$, "(?i)bob")
 PRINT "old replace: "; REGEX_REPLACE$(t$, "\s+", "_")
-PRINT "bad pattern: "; REGEX.MATCH("(", "x"); " "; REGEX.FINDALL("(", "x"); " "; REGEX.REPLACE$("(", "x", "y"); " "; REGEX_REPLACE$("x", "(", "y")
+TRY
+    PRINT REGEX.MATCH("(", "x")
+CATCH
+    PRINT "bad pattern match: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+ENDTRY
+TRY
+    PRINT REGEX.FINDALL("(", "x")
+CATCH
+    PRINT "bad pattern findall: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+ENDTRY
+TRY
+    PRINT REGEX.REPLACE$("(", "x", "y")
+CATCH
+    PRINT "bad pattern replace: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+ENDTRY
+TRY
+    PRINT REGEX_REPLACE$("x", "(", "y")
+CATCH
+    PRINT "bad pattern old replace: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+ENDTRY
 PRINT "empty: "; REGEX.MATCH("", ""); " "; REGEX.FINDALL("a*", "b"); " "; REGEX.REPLACE$("", "ab", "-")
