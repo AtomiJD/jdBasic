@@ -32,6 +32,7 @@
 '   jdBasic film.jdb video    computes every frame without a window, 3840x2160
 '                             or with the height that follows, and makes
 '                             video/chain_reaction.mp4 with ffmpeg
+'   jdBasic film.jdb sound    computes the sound again and puts it into that video
 '
 ' Needs a build with GFX OPENGL JOLT; SOUND for the sound.
 
@@ -47,7 +48,7 @@ ENDIF
 DIM how$ AS STRING = "show"
 DIM given AS ARRAY = OS.ARGS()
 IF LEN(given) > 1 THEN how$ = LCASE$(given[1])
-DIM with_window AS BOOLEAN = how$ <> "check" ANDALSO how$ <> "video"
+DIM with_window AS BOOLEAN = how$ <> "check" ANDALSO how$ <> "video" ANDALSO how$ <> "sound"
 DIM load_from AS DOUBLE = TICK()
 
 ' The height of the pictures that are written to files. Strokes are given in
@@ -1635,6 +1636,20 @@ IF with_sound THEN
         made = APPEND(made, [pad * (1 - EXP(-t_pad * 5)) * EXP(-t_pad * 0.9) * CLAMP((3.33 - t_pad) * 2, 0, 1)])
     NEXT st
 
+    ' The last chord: seven bells struck one after the other from the bass up,
+    ' which ring for seven seconds.
+    DIM n_end AS INTEGER = SLICE_LEN * 420
+    DIM t_end_tone AS ARRAY = IOTA(n_end, 0) / RATE
+    DIM last_notes AS ARRAY = [36, 43, 48, 55, 60, 64, 72]
+    DIM farewell AS ARRAY = ZEROS([n_end])
+    FOR nt = 0 TO LEN(last_notes) - 1
+        hz = 440 * 2 ^ ((last_notes[nt] - 69) / 12)
+        DIM since AS ARRAY = CLAMP(t_end_tone - nt * 0.085, 0, 10)
+        farewell = farewell + (0.34 * SIN(turn * hz * since) + 0.1 * SIN(turn * 2 * hz * since) + 0.07 * SIN(turn * 3.98 * hz * since) * EXP(-since * 9)) * EXP(-since * (0.45 + nt * 0.07)) * (1 - EXP(-since * 400))
+    NEXT nt
+    names = APPEND(names, "farewell")
+    made = APPEND(made, [farewell * CLAMP((6.9 - t_end_tone) * 0.5, 0, 1)])
+
     ' The stones: a wooden bar with a bell in it, one for each note.
     DIM n_note AS INTEGER = SLICE_LEN * 54
     DIM t_note AS ARRAY = IOTA(n_note, 0) / RATE
@@ -1711,7 +1726,7 @@ SUB MixFrame(speed AS DOUBLE)
     out = out * 0.6
     mix_peak = MAX([mix_peak, MAX(ABS(out))])
     IF with_window THEN SOUND.PLAYBUFFER TANH(out), RATE
-    IF how$ = "video" THEN
+    IF how$ = "video" ORELSE how$ = "sound" THEN
         IF tape_fill + SLICE_LEN > LEN(sound_tape) THEN sound_tape = APPEND(sound_tape, ZEROS([RATE * 20]))
         sound_tape[tape_fill + INT(ramp)] = TANH(out)
         tape_fill = tape_fill + SLICE_LEN
@@ -2266,12 +2281,17 @@ ENDSUB
 ' The music of the title and of the end: the song the stones have played.
 DIM title_note AS INTEGER = 0
 DIM end_note AS INTEGER = 0
+DIM farewell_said AS BOOLEAN = FALSE
 SUB Score()
     IF NOT launched ANDALSO clock_s > BOOT_END + 0.9 + title_note * 0.28 THEN
         PlayStone(title_note, 1, 0.35)
         title_note = title_note + 1
     ENDIF
     IF word_s = NEVER THEN RETURN
+    IF NOT farewell_said ANDALSO clock_s > word_s + T_END + 0.9 THEN
+        farewell_said = TRUE
+        Sfx("farewell", 0.8)
+    ENDIF
     DIM t AS DOUBLE = clock_s - word_s - T_FINAL - 3
     IF t > end_note * 0.24 ANDALSO clock_s < word_s + T_END THEN
         PlayStone(end_note, 1, 0.4)
@@ -2973,6 +2993,14 @@ SUB FinishVideo()
     PRINT "written: video/chain_reaction.mp4, "; out_wide; " x "; out_high; ", "; frame; " frames"
 ENDSUB
 
+' The same film with the sound of this run; its pictures stay as they are.
+SUB RenewSound()
+    WAV.WRITE("video/sound.wav", TAKE(tape_fill, sound_tape), RATE, 1)
+    RunFfmpeg(["-y", "-loglevel", "error", "-i", "video/chain_reaction.mp4", "-i", "video/sound.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "video/renewed.mp4"])
+    FILE.MOVE("video/renewed.mp4", "video/chain_reaction.mp4", TRUE)
+    PRINT "new sound in video/chain_reaction.mp4, "; frame; " frames"
+ENDSUB
+
 ' The bot: Space in frame 60, or with "wait" among the arguments no key, so
 ' the ball starts by itself as in the window. Then frames until the film is over,
 ' at most 150 seconds. "shots" among the arguments keeps a picture of every shot.
@@ -3021,6 +3049,7 @@ DO
     ENDIF
 LOOP WHILE frame < 60 * 150 ANDALSO (word_s = NEVER ORELSE clock_s < word_s + T_CLOSE)
 IF how$ = "video" THEN FinishVideo()
+IF how$ = "sound" THEN RenewSound()
 DIM n_frames AS INTEGER = TAPE.STOP()
 
 DIM still_up AS INTEGER = Standing()
