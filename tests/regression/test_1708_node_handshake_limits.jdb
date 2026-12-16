@@ -1,0 +1,298 @@
+' Lan links of the Node Bus before the key is proven. This program is the
+' victim (a lan node) and, over raw sockets, a host on the same machine.
+'   A: a frame header that announces more than 64 KiB before the key is
+'      proven closes the link at once.
+'   B: after the key is proven, a message of 100 KiB arrives.
+'   C: with 8 inbound lan connections from one address still in the
+'      handshake, the next one from there is closed at once; once they
+'      are gone, a new one stays open.
+'
+' The attacker's UDP socket binds 127.0.0.2:47474, the beacon port, so the
+' victim's answer to a fresh beacon reaches it by unicast.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL " + label$
+    ENDIF
+ENDSUB
+
+CONST K_HELLO = 1
+CONST K_WELCOME = 2
+CONST K_AUTH = 4
+CONST K_MSG = 10
+CONST K_CALL = 11
+CONST K_REPLY = 12
+CONST BEACON_PORT = 47474
+
+DIM tag$ AS STRING = "h" + STR$(OS.PID())
+DIM key$ AS STRING = "hslimit-" + tag$
+DIM fp$ AS STRING = LEFT$(CODEC.SHA256$(key$), 16)
+DIM evil$ AS STRING = "evil-" + tag$
+DIM v_name$ AS STRING = "hv_" + tag$
+DIM v2_name$ AS STRING = "hw_" + tag$
+DIM rx AS MAP = {}
+
+' ── frames and values as the Node Bus puts them on the wire ──
+
+FUNC LE$(v AS INTEGER, nb AS INTEGER) AS STRING
+    DIM out$ AS STRING = ""
+    DIM rest AS INTEGER = v
+    DIM i AS INTEGER
+    FOR i = 1 TO nb
+        out$ = out$ + CHR$(rest MOD 256)
+        rest = INT(rest / 256)
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC U32(s$ AS STRING, at AS INTEGER) AS INTEGER
+    RETURN BYTEAT(s$, at) + BYTEAT(s$, at + 1) * 256 + BYTEAT(s$, at + 2) * 65536 + BYTEAT(s$, at + 3) * 16777216
+ENDFUNC
+
+FUNC BODY$(v AS VARIANT) AS STRING
+    RETURN MID$(NODE.PACK$(v), 4)
+ENDFUNC
+
+FUNC VALUE_OF(body$ AS STRING) AS VARIANT
+    RETURN NODE.UNPACK("JDV" + CHR$(1) + body$)
+ENDFUNC
+
+SUB SEND_ON(h AS INTEGER, fkind AS INTEGER, stream AS INTEGER, v AS VARIANT)
+    DIM body$ AS STRING = BODY$(v)
+    DIM f$ AS STRING = "JB" + CHR$(1) + CHR$(fkind) + LE$(0, 4) + LE$(stream, 4) + LE$(LEN(body$), 4) + LE$(0, 8) + body$
+    DIM sent AS INTEGER = NET.SEND(h, f$)
+ENDSUB
+
+SUB SEND_FRAME(h AS INTEGER, fkind AS INTEGER, v AS VARIANT)
+    SEND_ON(h, fkind, 0, v)
+ENDSUB
+
+' The next frame on h as {"kind", "stream", "body"}; kind 0 when none came
+' within ms or the peer closed.
+FUNC READ_FRAME(h AS INTEGER, ms AS INTEGER) AS MAP
+    DIM key_h$ AS STRING = STR$(h)
+    DIM buf$ AS STRING = rx{key_h$} ?? ""
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO
+        IF LEN(buf$) >= 24 THEN
+            DIM blen AS INTEGER = U32(buf$, 12)
+            DIM extra AS INTEGER = 0
+            IF BYTEAT(buf$, 4) MOD 2 = 1 THEN extra = 8
+            IF LEN(buf$) >= 24 + extra + blen THEN
+                DIM fkind AS INTEGER = BYTEAT(buf$, 3)
+                DIM fstream AS INTEGER = U32(buf$, 8)
+                DIM body$ AS STRING = MID$(buf$, 24 + extra, blen)
+                rx{key_h$} = MID$(buf$, 24 + extra + blen)
+                RETURN {"kind": fkind, "stream": fstream, "body": VALUE_OF(body$)}
+            ENDIF
+        ENDIF
+        DIM remain AS INTEGER = deadline - TICK()
+        IF remain <= 0 THEN EXITDO
+        DIM got$ AS STRING = NET.RECV$(h, 65536, remain)
+        IF got$ = "" ANDALSO NOT NET.ALIVE(h) THEN EXITDO
+        buf$ = buf$ + got$
+    LOOP
+    rx{key_h$} = buf$
+    RETURN {"kind": 0, "stream": 0, "body": {}}
+ENDFUNC
+
+' The first frame of kind want on h within ms; kind 0 when none came.
+FUNC READ_KIND(h AS INTEGER, want AS INTEGER, ms AS INTEGER) AS MAP
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO WHILE TICK() < deadline
+        DIM fr AS MAP = READ_FRAME(h, deadline - TICK())
+        IF fr{"kind"} = 0 THEN EXITDO
+        IF fr{"kind"} = want THEN RETURN fr
+    LOOP
+    RETURN {"kind": 0, "stream": 0, "body": {}}
+ENDFUNC
+
+FUNC BODY_FIELD$(fr AS MAP, name$ AS STRING) AS STRING
+    IF TYPEOF(fr{"body"}) <> "OBJECT" THEN RETURN ""
+    DIM b AS MAP = fr{"body"}
+    RETURN STR$(b{name$} ?? "")
+ENDFUNC
+
+FUNC PROOF$(k$ AS STRING, dir$ AS STRING, init_id$ AS STRING, resp_id$ AS STRING, init_n$ AS STRING, resp_n$ AS STRING) AS STRING
+    DIM parts AS ARRAY = [dir$, init_id$, resp_id$, init_n$, resp_n$]
+    DIM msg$ AS STRING = "JNB2"
+    DIM i AS INTEGER
+    FOR i = 0 TO 4
+        msg$ = msg$ + "|" + STR$(LEN(parts[i])) + ":" + parts[i]
+    NEXT i
+    RETURN CODEC.HMAC$(k$, msg$)
+ENDFUNC
+
+FUNC NONCE$() AS STRING
+    RETURN LEFT$(CODEC.SHA256$(CODEC.RANDOMBYTES$(16)), 32)
+ENDFUNC
+
+' TRUE when text$ arrives on ch within ms.
+FUNC ARRIVES(ch AS DOUBLE, text$ AS STRING, ms AS INTEGER) AS BOOLEAN
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO WHILE TICK() < deadline
+        DIM m AS VARIANT = CHAN.RECV(ch, deadline - TICK())
+        IF CHAN.IS_TIMEOUT(m) ORELSE CHAN.IS_EOF(m) THEN RETURN FALSE
+        IF TYPEOF(m) = "STRING" THEN
+            IF m = text$ THEN RETURN TRUE
+        ENDIF
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+' The milliseconds after which the peer closed h, reading and dropping
+' what comes; -1 when h is still open after ms.
+FUNC CLOSED_AFTER(h AS INTEGER, ms AS INTEGER) AS DOUBLE
+    DIM t0 AS DOUBLE = TICK()
+    DIM deadline AS DOUBLE = t0 + ms
+    DO WHILE TICK() < deadline
+        DIM got$ AS STRING = NET.RECV$(h, 65536, deadline - TICK())
+        IF got$ = "" ANDALSO NOT NET.ALIVE(h) THEN RETURN TICK() - t0
+    LOOP
+    RETURN -1
+ENDFUNC
+
+' A HELLO-only link to the lan port vport: the WELCOME is read, nothing
+' answers it. Returns the socket, 0 when no WELCOME came.
+FUNC HELLO_ONLY(vport AS INTEGER, hid$ AS STRING, hname$ AS STRING) AS INTEGER
+    DIM h AS INTEGER = NET.CONNECT("127.0.0.1", vport, 3000)
+    IF h = 0 THEN RETURN 0
+    SEND_FRAME(h, K_HELLO, {"ID": hid$, "NAME": hname$, "PID": 1, "HOST": evil$, "VERSION": 2, "NONCE": NONCE$()})
+    DIM w AS MAP = READ_FRAME(h, 3000)
+    IF w{"kind"} <> K_WELCOME THEN RETURN 0
+    RETURN h
+ENDFUNC
+
+' ── the victim and the attacker's sockets ────────────────────
+
+DIM victim AS DOUBLE = NODE.JOIN(v_name$, "lan", key$)
+DIM node2 AS DOUBLE = NODE.OPEN(v2_name$, "lan", key$)
+DIM v_inbox AS DOUBLE = NODE.INBOX()
+DIM v2_inbox AS DOUBLE = NODE.INBOX(node2)
+DIM udp AS INTEGER = NET.UDP(BEACON_PORT, "127.0.0.2")
+DIM lis AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+Check("the attacker binds 127.0.0.2:" + STR$(BEACON_PORT), udp <> 0)
+Check("the attacker listens on 127.0.0.2", lis <> 0)
+DIM a_port AS INTEGER = 0
+IF lis <> 0 THEN a_port = NET.PORT(lis)
+
+SUB FORGE_BEACON(fid$ AS STRING, fname$ AS STRING, topics AS ARRAY)
+    DIM b AS MAP = {"ID": fid$, "NAME": fname$, "HOST": evil$, "PORT": a_port, "PID": 1, "FP": fp$, "STARTED": 0, "TOPICS": topics, "LEAVE": FALSE}
+    DIM sent AS INTEGER = NET.SENDTO(udp, "127.0.0.1", BEACON_PORT, "JNB1" + BODY$(b))
+ENDSUB
+
+SUB FORGE_BEACONS(fid$ AS STRING, fname$ AS STRING)
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        FORGE_BEACON(fid$, fname$, [])
+        SLEEP 100
+    NEXT i
+ENDSUB
+
+' The victim's lan port and id, from its answer to a forged beacon.
+DIM v_port AS INTEGER = 0
+DIM v_id$ AS STRING = ""
+IF udp <> 0 THEN
+    DIM learn_end AS DOUBLE = TICK() + 5000
+    DIM next_beacon AS DOUBLE = 0
+    DO WHILE TICK() < learn_end ANDALSO v_port = 0
+        IF TICK() >= next_beacon THEN
+            FORGE_BEACON("f0" + tag$, "uf0_" + tag$, [])
+            next_beacon = TICK() + 500
+        ENDIF
+        DIM dg AS VARIANT = NET.RECVFROM(udp, 200)
+        IF TYPEOF(dg) = "OBJECT" THEN
+            DIM data$ AS STRING = dg{"data"}
+            IF LEFT$(data$, 4) = "JNB1" THEN
+                DIM bm AS VARIANT = VALUE_OF(MID$(data$, 4))
+                IF TYPEOF(bm) = "OBJECT" THEN
+                    IF LCASE$(STR$(bm{"NAME"} ?? "")) = v_name$ THEN
+                        v_port = bm{"PORT"}
+                        v_id$ = STR$(bm{"ID"})
+                    ENDIF
+                ENDIF
+            ENDIF
+        ENDIF
+    LOOP
+ENDIF
+Check("the victim answers a forged beacon with its lan port", v_port <> 0)
+
+' ── A: a large frame before the key is proven ────────────────
+
+IF v_port <> 0 THEN
+    DIM h_a AS INTEGER = NET.CONNECT("127.0.0.1", v_port, 3000)
+    Check("A: the attacker connects", h_a <> 0)
+    IF h_a <> 0 THEN
+        DIM big_hdr$ AS STRING = "JB" + CHR$(1) + CHR$(K_HELLO) + LE$(0, 4) + LE$(0, 4) + LE$(100000, 4) + LE$(0, 8)
+        DIM sent_a AS INTEGER = NET.SEND(h_a, big_hdr$ + REPEAT$("x", 1000))
+        Check("A: a header announcing 100000 bytes closes the link within 1.5 s", CLOSED_AFTER(h_a, 1500) >= 0)
+        DIM cl_a AS BOOLEAN = NET.CLOSE(h_a)
+    ENDIF
+ENDIF
+
+' ── B: a large message after the key is proven ───────────────
+
+IF v_port <> 0 THEN
+    DIM h_b AS INTEGER = NET.CONNECT("127.0.0.1", v_port, 3000)
+    IF h_b <> 0 THEN
+        DIM rid$ AS STRING = "rb" + tag$
+        DIM n_b$ AS STRING = NONCE$()
+        SEND_FRAME(h_b, K_HELLO, {"ID": rid$, "NAME": "raw_" + tag$, "PID": 1, "HOST": evil$, "VERSION": 2, "NONCE": n_b$})
+        DIM w_b AS MAP = READ_FRAME(h_b, 3000)
+        Check("B: the victim answers HELLO with WELCOME", w_b{"kind"} = K_WELCOME)
+        IF w_b{"kind"} = K_WELCOME THEN
+            SEND_FRAME(h_b, K_AUTH, {"PROOF": PROOF$(key$, "c2s", rid$, v_id$, n_b$, BODY_FIELD$(w_b, "NONCE"))})
+            DIM big$ AS STRING = "big-" + tag$ + REPEAT$("y", 102400)
+            SEND_FRAME(h_b, K_MSG, big$)
+            Check("B: a message of 100 KiB after AUTH arrives", ARRIVES(v_inbox, big$, 3000))
+        ENDIF
+        DIM cl_b AS BOOLEAN = NET.CLOSE(h_b)
+    ENDIF
+ENDIF
+
+' ── C: the number of links still in the handshake ────────────
+
+IF v_port <> 0 THEN
+    DIM held AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM hc AS INTEGER = 0
+    FOR k = 1 TO 8
+        hc = NET.CONNECT("127.0.0.1", v_port, 3000)
+        IF hc <> 0 THEN held = APPEND(held, hc)
+    NEXT k
+    Check("C: 8 silent connections are open", LEN(held) = 8)
+    SLEEP 300
+    DIM over AS INTEGER = NET.CONNECT("127.0.0.1", v_port, 3000)
+    Check("C: the 9th connects", over <> 0)
+    IF over <> 0 THEN
+        Check("C: and is closed within 1.5 s", CLOSED_AFTER(over, 1500) >= 0)
+        DIM cl_o AS BOOLEAN = NET.CLOSE(over)
+    ENDIF
+    Check("C: the 8 are still open", CLOSED_AFTER(held[0], 10) < 0 ANDALSO CLOSED_AFTER(held[7], 10) < 0)
+    DIM cl_h AS BOOLEAN = FALSE
+    FOR k = 0 TO LEN(held) - 1
+        cl_h = NET.CLOSE(held[k])
+    NEXT k
+    SLEEP 500
+    DIM again AS INTEGER = NET.CONNECT("127.0.0.1", v_port, 3000)
+    Check("C: after they closed, a new connection stays open for a second", again <> 0 ANDALSO CLOSED_AFTER(again, 1000) < 0)
+    IF again <> 0 THEN cl_h = NET.CLOSE(again)
+ENDIF
+
+DIM uc AS BOOLEAN = FALSE
+IF udp <> 0 THEN uc = NET.CLOSE(udp)
+IF lis <> 0 THEN uc = NET.CLOSE(lis)
+
+NODE.LEAVE node2
+NODE.LEAVE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

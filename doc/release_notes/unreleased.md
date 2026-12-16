@@ -35,7 +35,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   alone; a lan link that has not proven the key within 5 seconds is
   closed, and so is a proven link that sends HELLO, WELCOME or AUTH again.
   A node that answers a dial with another handshake version is not dialed
-  again for 30 seconds and named on stderr once (#1744).
+  again for 30 seconds and named on stderr once (#1744). Before the proof a
+  frame holds at most 64 KiB instead of 64 MiB, and a node keeps at most 64
+  inbound lan connections in the handshake, 8 from one address, and closes
+  further ones at once
+  (#1708).
 - **Linux and macOS:** `NET.*` waits on a socket with poll, so a socket
   whose descriptor lies past 1024, in a process allowed to open that many
   files, no longer writes outside the descriptor set of select (#1710).

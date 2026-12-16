@@ -256,6 +256,9 @@ enum Kind : uint8_t {
 const size_t HDR = 24;
 const uint16_t F_TIME = 1;
 const uint32_t MAX_FRAME = 64u * 1024 * 1024;
+const uint32_t MAX_HANDSHAKE_FRAME = 64u * 1024;   // a lan link before the key is proven
+const size_t MAX_UNPROVEN = 64;                     // inbound lan links per node still in the handshake
+const size_t MAX_UNPROVEN_PER_HOST = 8;             // of them from one address
 
 const char* kind_name(uint8_t k) {
     switch (k) {
@@ -348,6 +351,7 @@ struct Link {
     std::string peer_id;       // the remote node's id
     std::string peer_name;     // the remote node's name
     std::string peer_host;
+    uint32_t peer_addr = 0;    // inbound lan links: the address the connection came from
     bool outbound = false;
     bool welcomed = false;
     bool dead = false;
@@ -1418,7 +1422,7 @@ void read_frames(Link& l) {
         uint32_t stream = get_le<uint32_t>(p + 8);
         uint32_t len = get_le<uint32_t>(p + 12);
         uint64_t seq = get_le<uint64_t>(p + 16);
-        if (len > MAX_FRAME) {
+        if (len > (l.lan && !l.authed ? MAX_HANDSHAKE_FRAME : MAX_FRAME)) {
             std::fprintf(stderr, "[node] frame of %u bytes from %s, link closed\n", len, shown(l.peer_name).c_str());
             l.dead = true;
             return;
@@ -1784,10 +1788,43 @@ void ping_links() {
 
 // ── the I/O thread ──────────────────────────────────────────────────
 
+// Inbound lan links of node still in the handshake: all, and those from addr.
+std::pair<size_t, size_t> unproven_inbound(int64_t node, uint32_t addr) {
+    size_t all = 0, from = 0;
+    for (auto& kv : g_links) {
+        const Link& l = kv.second;
+        if (l.node != node || !l.lan || l.outbound || l.authed || l.dead) continue;
+        all++;
+        if (l.peer_addr == addr) from++;
+    }
+    return {all, from};
+}
+
+// A lan connection over MAX_UNPROVEN still in the handshake, or over
+// MAX_UNPROVEN_PER_HOST of them from its address, is closed at once;
+// stderr names it at most every 10 seconds.
 void accept_on(LocalNode& n, bool lan) {
+    static int64_t refused_told = 0;
     for (;;) {
-        sock_t s = accept(lan ? n.lan_lfd : n.lfd, nullptr, nullptr);
+        sockaddr_in from{};
+#if defined(_WIN32)
+        int from_len = sizeof(from);
+#else
+        socklen_t from_len = sizeof(from);
+#endif
+        sock_t s = accept(lan ? n.lan_lfd : n.lfd, lan ? (sockaddr*)&from : nullptr, lan ? &from_len : nullptr);
         if (s == BAD_SOCK) return;
+        std::pair<size_t, size_t> waiting = lan ? unproven_inbound(n.handle, from.sin_addr.s_addr) : std::pair<size_t, size_t>{0, 0};
+        if (waiting.first >= MAX_UNPROVEN || waiting.second >= MAX_UNPROVEN_PER_HOST) {
+            close_sock(s);
+            int64_t now = now_ns();
+            if (now - refused_told >= 10000000000LL) {
+                refused_told = now;
+                std::fprintf(stderr, "[node] too many lan connections from %s have not proven the key yet, new ones are closed\n",
+                             waiting.first >= MAX_UNPROVEN ? "all hosts" : ip_text(from.sin_addr.s_addr).c_str());
+            }
+            continue;
+        }
         tune_stream(s, lan || !n.unix_sock);
         set_nonblocking(s);
         Link l;
@@ -1795,7 +1832,10 @@ void accept_on(LocalNode& n, bool lan) {
         l.fd = s;
         l.node = n.handle;
         l.lan = lan;
-        if (lan) l.proof_by = now_ns() + PROOF_WITHIN;
+        if (lan) {
+            l.proof_by = now_ns() + PROOF_WITHIN;
+            l.peer_addr = from.sin_addr.s_addr;
+        }
         g_links[l.id] = std::move(l);
     }
 }
@@ -1889,6 +1929,7 @@ void io_loop() {
                     if (k > 0) {
                         l.rx.append(buf, (size_t)k);
                         if (k < (int)sizeof(buf)) break;
+                        if (l.lan && !l.authed && l.rx.size() > HDR + 8 + MAX_HANDSHAKE_FRAME) break;
                         continue;
                     }
                     if (k == 0 || !would_block()) l.dead = true;
