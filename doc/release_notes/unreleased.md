@@ -36,6 +36,9 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   closed, and so is a proven link that sends HELLO, WELCOME or AUTH again.
   A node that answers a dial with another handshake version is not dialed
   again for 30 seconds and named on stderr once (#1744).
+- **Linux and macOS:** `NET.*` waits on a socket with poll, so a socket
+  whose descriptor lies past 1024, in a process allowed to open that many
+  files, no longer writes outside the descriptor set of select (#1710).
 - **Linux:** `FILE.COPY` of a file onto itself with overwrite `TRUE` no
   longer empties the file (#1538, c4e1092a); `FILE.LIST` with extended info
   lists a symbolic link to a file as `LINK` (#1536, bb1b010f).

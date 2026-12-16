@@ -22,7 +22,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -157,6 +158,7 @@ const int SEND_FLAGS = MSG_NOSIGNAL;
 const int SEND_FLAGS = 0;
 #endif
 
+#if defined(_WIN32)
 timeval* to_timeval(int64_t timeout_ms, timeval& tv) {
     if (timeout_ms < 0) return nullptr;
     tv.tv_sec = (long)(timeout_ms / 1000);
@@ -187,6 +189,30 @@ int wait_connect(sock_t fd, int64_t timeout_ms) {
     int r = select((int)fd + 1, nullptr, &wset, &eset, to_timeval(timeout_ms, tv));
     return r > 0 ? 1 : (r == 0 ? 0 : -1);
 }
+#else
+// poll has no descriptor ceiling, unlike an fd_set of FD_SETSIZE bits.
+// An error or hang-up counts as ready, as select reports it.
+int wait_events(sock_t fd, short events, int64_t timeout_ms) {
+    pollfd p{};
+    p.fd = fd;
+    p.events = events;
+    int ms = timeout_ms < 0 ? -1 : (int)std::min<int64_t>(timeout_ms, INT_MAX);
+    int r = ::poll(&p, 1, ms);
+    if (r < 0 || (r > 0 && (p.revents & POLLNVAL))) return -1;
+    return r > 0 ? 1 : 0;
+}
+
+// 1 when the socket is readable (or writable), 0 on timeout, -1 on error.
+int wait_fd(sock_t fd, bool for_write, int64_t timeout_ms) {
+    return wait_events(fd, for_write ? POLLOUT : POLLIN, timeout_ms);
+}
+
+// A connect that is still under way is done when the socket turns writable
+// or reports an error.
+int wait_connect(sock_t fd, int64_t timeout_ms) {
+    return wait_events(fd, POLLOUT, timeout_ms);
+}
+#endif
 
 using steady = std::chrono::steady_clock;
 

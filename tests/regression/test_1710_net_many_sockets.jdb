@@ -1,0 +1,59 @@
+' NET.* keeps working on a socket opened after more than a thousand others:
+' on POSIX its descriptor lies past 1024 when the process may open that many
+' files (ulimit -n), and waiting on it must not depend on an fd_set.
+' The checks hold everywhere; the descriptors only pass 1024 where the
+' file limit allows it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(name$ AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+        PRINT "PASS "; name$
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; name$
+    ENDIF
+ENDSUB
+
+DIM listeners AS ARRAY = []
+DIM k AS INTEGER = 0
+DIM h AS INTEGER = 0
+DO WHILE k < 1100
+    h = NET.LISTEN(0, "127.0.0.1")
+    IF h = 0 THEN EXITDO
+    listeners = APPEND(listeners, h)
+    k = k + 1
+LOOP
+PRINT "listeners opened: "; LEN(listeners)
+Check "at least one listener opened", LEN(listeners) > 0
+
+DIM last AS INTEGER = listeners[LEN(listeners) - 1]
+DIM port AS INTEGER = NET.PORT(last)
+Check "last listener has a port", port > 0
+
+DIM t0 AS DOUBLE = TICK()
+Check "accept on the last listener times out with 0", NET.ACCEPT(last, 50) = 0
+Check "the timeout took about 50 ms", TICK() - t0 < 2000
+
+DIM client AS INTEGER = NET.CONNECT("127.0.0.1", port, 2000)
+Check "connect to the last listener", client > 0
+DIM conn AS INTEGER = NET.ACCEPT(last, 2000)
+Check "accept on the last listener", conn > 0
+Check "send a line", NET.SEND(client, "hello" + CHR$(10)) = 6
+Check "receive the line on the accepted socket", NET.RECVLINE$(conn, 2000) = "hello"
+Check "accepted socket is alive", NET.ALIVE(conn)
+Check "empty read times out", NET.RECV$(conn, 100, 50) = ""
+DIM closed AS BOOLEAN = NET.CLOSE(client)
+DIM rest$ AS STRING = NET.RECV$(conn, 100, 2000)
+Check "peer close is seen", NOT NET.ALIVE(conn)
+
+closed = NET.CLOSE(conn)
+FOR EACH h IN listeners
+    closed = NET.CLOSE(h)
+NEXT
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
