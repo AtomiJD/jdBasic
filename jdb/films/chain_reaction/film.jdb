@@ -1,0 +1,3058 @@
+' Chain reaction - a machine of toys on the floorboards of a room plays its
+' own song and ends as a screen.
+'
+' A steel ball rolls down a ruler into a curve of dominoes that climb a stair
+' onto a book and push a marble over a bridge of sticks and twine, down a
+' slide and across a seesaw into a lift. The lift carries it up to a track
+' with a loop; a strip of felt brakes it in front of the next dominoes. They
+' shove a candle under a string, the string burns through and drops a weight
+' on a pair of scissors, the scissors cut the line of a steel ball, and the
+' ball swings into books that grow until the last one hits the red button.
+' The button switches the fairy lights and a toy train on. The train knocks
+' over a long ruler, and the ruler a field of 99 x 41 dominoes: 4059 stones,
+' green on black, that spell jdBasic. Then the lights go out and the fallen
+' stones are the cells of a screen: the word lights up letter by letter, a
+' program is typed and runs, patterns cross the field, and the word comes
+' back while the camera rises over the whole machine.
+'
+' Every step is a rigid body, a hinge, a slider or a rope of the physics
+' world; the lift and the train are moved by the program, as motors would.
+' Every domino that falls strikes a note. Where a string snaps, scissors cut
+' and a ball hits, time slows down for picture, bodies and sound alike.
+'
+'   jdBasic film.jdb          watch it: Space starts the ball (it starts by
+'                             itself after the title), M switches the chords
+'                             under the notes off and on, H what is written over
+'                             the picture, ESC ends it; the
+'                             number of late frames is printed at the end
+'   jdBasic film.jdb check    a bot presses Space and plays the run without a
+'                             window or sound, checks every station and writes
+'                             stills/end.png; further numbers are frames to
+'                             keep as stills/f<frame>.png
+'   jdBasic film.jdb video    computes every frame without a window, 3840x2160
+'                             or with the height that follows, and makes
+'                             video/chain_reaction.mp4 with ffmpeg
+'
+' Needs a build with GFX OPENGL JOLT; SOUND for the sound.
+
+OPTION "EXPLICIT"
+
+IMPORT PLAYTEST
+
+IF NOT OS.FEATURE("JOLT") ORELSE NOT OS.FEATURE("OPENGL") THEN
+    PRINT "This film needs a build with the OPENGL and JOLT flags."
+    END
+ENDIF
+
+DIM how$ AS STRING = "show"
+DIM given AS ARRAY = OS.ARGS()
+IF LEN(given) > 1 THEN how$ = LCASE$(given[1])
+DIM with_window AS BOOLEAN = how$ <> "check" ANDALSO how$ <> "video"
+DIM load_from AS DOUBLE = TICK()
+
+' The height of the pictures that are written to files. Strokes are given in
+' pixels of a picture 900 high.
+DIM out_high AS INTEGER = 900
+IF how$ = "video" THEN out_high = 2160
+IF how$ = "video" ANDALSO LEN(given) > 2 THEN out_high = CINT(VAL(given[2]))
+DIM out_wide AS INTEGER = out_high * 16 \ 9
+DIM px AS DOUBLE = out_high / 900
+DIM with_sound AS BOOLEAN = NOT with_window ORELSE OS.FEATURE("SOUND")
+
+CONST GAP = 0.45
+CONST RISE = 0.13
+CONST NEVER = 1000000
+CONST DECK = 0.91
+CONST LANE = 0.55
+CONST NECK = 0.7
+CONST ROOM_FROM = -15
+CONST ROOM_TO = 165
+CONST N_BULBS = 172
+' Steps of the physics world in one frame at full speed, for the machine and
+' for the field; slow motion makes fewer.
+CONST FINE = 4
+CONST COARSE = 2
+
+' ── pictures for the surfaces ────────────────────────────
+
+' The floorboards, the wallpaper and the room that shiny things mirror are
+' computed once into a folder of their own and removed at the end.
+DIM art_dir$ AS STRING = MKTEMP$("chain")
+MKDIR art_dir$
+DIM boards_file$ AS STRING = PATH.JOIN$(art_dir$, "boards.png")
+DIM grain_file$ AS STRING = PATH.JOIN$(art_dir$, "grain.png")
+DIM legs_file$ AS STRING = PATH.JOIN$(art_dir$, "legs.png")
+DIM paper_file$ AS STRING = PATH.JOIN$(art_dir$, "paper.png")
+DIM room_file$ AS STRING = PATH.JOIN$(art_dir$, "room.hdr")
+
+FUNC PngPart$(tag$ AS STRING, body$ AS STRING) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' rows: one string of RGB bytes for each row of pixels.
+SUB WritePng(path$ AS STRING, w AS INTEGER, h AS INTEGER, rows AS ARRAY)
+    DIM raw$ AS STRING = CHR$(0) + JOIN(rows, CHR$(0))
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    BINWRITER path$, sig$ + PngPart$("IHDR", PACK$(">iibbbbb", w, h, 8, 2, 0, 0, 0)) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDSUB
+
+FUNC RgbRow$(r AS ARRAY, g AS ARRAY, b AS ARRAY) AS STRING
+    RETURN JOIN(CHR$(INT(CLAMP(FLATTEN(TRANSPOSE(STACK(0, r, g, b))), 0, 255))), "")
+ENDFUNC
+
+' Wood: n_planks boards along x, each with its own bent rings, pores and a
+' dark seam; the picture repeats without a step.
+SUB WriteWood(path$ AS STRING, n_planks AS INTEGER, tint AS ARRAY, seed AS INTEGER, upright AS BOOLEAN)
+    DIM size AS INTEGER = 512
+    DIM dice AS INTEGER = RNG.NEW(seed)
+    DIM across AS ARRAY = IOTA(size, 0)
+    DIM turn AS DOUBLE = 2 * MATH.PI / size
+    DIM rows AS ARRAY = ZEROS([size])
+    DIM high AS INTEGER = size \ n_planks
+    DIM y AS INTEGER = 0
+    FOR y = 0 TO size - 1
+        DIM plank AS INTEGER = y \ high
+        DIM bend AS ARRAY = 0.9 * SIN(across * turn * 2 + 1.3 + plank * 2.1) + 0.35 * SIN(across * turn * 7 + plank) + 0.12 * SIN(across * turn * 23)
+        DIM ring AS ARRAY = 0.5 + 0.5 * SIN((y * turn * 33) + bend * 1.6)
+        IF upright THEN ring = 0.5 + 0.5 * SIN(across * turn * 21 + 1.6 * (0.9 * SIN(y * turn * 2 + 1.3) + 0.35 * SIN(y * turn * 7)))
+        ring = ring * ring * ring * ring
+        DIM seam AS DOUBLE = 1
+        IF n_planks > 1 ANDALSO y MOD high < 3 THEN seam = 0.4
+        DIM shade AS ARRAY = seam * (1 - 0.2 * ring - 0.08 * RNG.FILL(dice, size) + 0.07 * SIN(plank * 1.7))
+        rows[y] = RgbRow$(tint[0] * shade, tint[1] * shade, tint[2] * shade)
+    NEXT y
+    WritePng(path$, size, size, rows)
+    RNG.FREE(dice)
+ENDSUB
+
+' Wallpaper: soft stripes with a little grain.
+SUB WritePaper(path$ AS STRING)
+    DIM size AS INTEGER = 256
+    DIM dice AS INTEGER = RNG.NEW(77)
+    DIM across AS ARRAY = IOTA(size, 0)
+    DIM stripe AS ARRAY = 0.5 + 0.5 * SIN(across * 2 * MATH.PI / size * 4)
+    stripe = stripe * stripe
+    DIM rows AS ARRAY = ZEROS([size])
+    DIM y AS INTEGER = 0
+    FOR y = 0 TO size - 1
+        DIM shade AS ARRAY = 1 - 0.1 * stripe - 0.04 * RNG.FILL(dice, size)
+        rows[y] = RgbRow$(176 * shade, 196 * shade, 186 * shade)
+    NEXT y
+    WritePng(path$, size, size, rows)
+    RNG.FREE(dice)
+ENDSUB
+
+FUNC Rgbe$(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE) AS STRING
+    DIM peak AS DOUBLE = MAX([r, g, b])
+    IF peak < 0.000001 THEN RETURN REPEAT$(CHR$(0), 4)
+    DIM expo AS INTEGER = CINT(FLOOR(LOG(peak) / LOG(2))) + 1
+    DIM factor AS DOUBLE = 256 / (2 ^ expo)
+    RETURN CHR$(CINT(FLOOR(r * factor))) + CHR$(CINT(FLOOR(g * factor))) + CHR$(CINT(FLOOR(b * factor))) + CHR$(expo + 128)
+ENDFUNC
+
+' The room as shiny things see it: a wooden floor below, a pale wall and a
+' ceiling above, a bright window to the front left and a lamp overhead.
+SUB WriteRoom(path$ AS STRING, w AS INTEGER, h AS INTEGER)
+    DIM rows AS ARRAY = ZEROS([h])
+    DIM ry AS INTEGER = 0
+    DIM cx AS INTEGER = 0
+    FOR ry = 0 TO h - 1
+        DIM text$ AS STRING = ""
+        DIM polar AS DOUBLE = (ry + 0.5) / h * MATH.PI
+        DIM dir_y AS DOUBLE = COS(polar)
+        FOR cx = 0 TO w - 1
+            DIM turn AS DOUBLE = ((cx + 0.5) / w - 0.5) * 2 * MATH.PI
+            DIM dir_x AS DOUBLE = SIN(turn) * SIN(polar)
+            DIM dir_z AS DOUBLE = -COS(turn) * SIN(polar)
+            IF dir_y < -0.05 THEN
+                text$ = text$ + Rgbe$(0.3, 0.19, 0.11)
+            ELSEIF dir_z > 0.35 ANDALSO dir_x < 0.2 ANDALSO dir_x > -0.75 ANDALSO dir_y > 0.1 ANDALSO dir_y < 0.75 THEN
+                text$ = text$ + Rgbe$(7, 6.4, 5.4)
+            ELSEIF dir_y > 0.93 THEN
+                text$ = text$ + Rgbe$(5, 4.2, 3)
+            ELSE
+                text$ = text$ + Rgbe$(0.62 + 0.25 * dir_y, 0.64 + 0.24 * dir_y, 0.58 + 0.22 * dir_y)
+            ENDIF
+        NEXT cx
+        rows[ry] = text$
+    NEXT ry
+    BINWRITER path$, "#?RADIANCE" + CHR$(10) + "FORMAT=32-bit_rle_rgbe" + CHR$(10) + CHR$(10) + "-Y " + TRIM$(STR$(h)) + " +X " + TRIM$(STR$(w)) + CHR$(10) + JOIN(rows, "")
+ENDSUB
+
+WriteWood(boards_file$, 4, [150, 96, 54], 1414, FALSE)
+WriteWood(grain_file$, 1, [214, 170, 118], 2718, FALSE)
+WriteWood(legs_file$, 1, [214, 170, 118], 3141, TRUE)
+WritePaper(paper_file$)
+WriteRoom(room_file$, 128, 64)
+
+IF with_window THEN
+    GL.WINDOW(1600, 900, "Chain reaction")
+ELSE
+    IF NOT FILE.EXISTS("stills") THEN MKDIR "stills"
+    IF how$ = "video" ANDALSO NOT FILE.EXISTS("video") THEN MKDIR "video"
+    TAPE.BOT()
+ENDIF
+PHYSICS.WORLD({"step": 1 / (60 * FINE)})
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [150, 160, 150], "environment": room_file$, "environmentintensity": 0.45})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 36, "far": 500, "position": [-6, 5, 12]})
+SCENE.SET(eye, "lookat", [0, 1, 0])
+SCENE.SET(eye, "tonemap", "aces")
+SCENE.SET(eye, "exposure", 0.85)
+SCENE.SET(eye, "bloom", 0.5)
+SCENE.SET(eye, "bloomradius", 0.6)
+SCENE.SET(eye, "vignette", 0.35)
+SCENE.SET(eye, "antialias", "msaa")
+SCENE.SET(eye, "aperture", 1.2)
+SCENE.SET(eye, "occlusion", 0.7)
+SCENE.SET(eye, "occlusionradius", 0.6)
+
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [-4, 26, 22], "target": [22, 0, 0], "color": [255, 232, 196], "intensity": 1.5, "castshadow": TRUE, "lightangle": 1.5, _
+    "shadowsize": 4096, "shadowbox": 44, "shadowfar": 140, "cascades": 4, "cascadesplit": 0.8})
+SCENE.ADD(world, sun)
+DIM sky AS INTEGER = SCENE.CREATE("hemisphere", {"color": [226, 232, 255], "groundcolor": [150, 100, 60], "intensity": 0.18})
+SCENE.ADD(world, sky)
+
+' ── paint and parts ──────────────────────────────────────
+
+FUNC Paint(tint AS ARRAY, rough AS DOUBLE, metal AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("standard", {"color": tint, "roughness": rough, "metalness": metal})
+ENDFUNC
+
+FUNC Timber(tint AS ARRAY, rough AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("standard", {"color": tint, "map": grain_file$, "roughness": rough})
+ENDFUNC
+
+DIM lacquer AS ARRAY = [[196, 52, 44], [226, 132, 40], [232, 190, 52], [70, 150, 84], [52, 150, 160], [48, 96, 176], [120, 76, 160], [214, 104, 132]]
+DIM paints AS ARRAY = []
+DIM p AS INTEGER = 0
+FOR p = 0 TO 7
+    paints = APPEND(paints, Paint(lacquer[p], 0.32, 0))
+NEXT p
+DIM pine AS INTEGER = Timber([255, 255, 255], 0.55)
+DIM oak AS INTEGER = Timber([178, 130, 96], 0.5)
+DIM wide_grain AS INTEGER = SCENE.CREATE("texture", {"file": grain_file$, "repeat": [5, 2]})
+DIM oak_wide AS INTEGER = SCENE.CREATE("standard", {"color": [178, 130, 96], "map": wide_grain, "roughness": 0.5})
+DIM walnut_wide AS INTEGER = SCENE.CREATE("standard", {"color": [120, 84, 62], "map": wide_grain, "roughness": 0.45})
+DIM walnut AS INTEGER = Timber([120, 84, 62], 0.45)
+DIM leg_wood AS INTEGER = SCENE.CREATE("standard", {"color": [120, 84, 62], "map": SCENE.CREATE("texture", {"file": legs_file$, "repeat": [1, 5]}), "roughness": 0.45})
+DIM chair_wood AS INTEGER = SCENE.CREATE("standard", {"color": [178, 130, 96], "map": SCENE.CREATE("texture", {"file": legs_file$, "repeat": [1, 5]}), "roughness": 0.5})
+DIM steel AS INTEGER = Paint([226, 230, 236], 0.12, 1)
+DIM iron AS INTEGER = Paint([70, 72, 80], 0.45, 0.9)
+DIM brass AS INTEGER = Paint([230, 180, 84], 0.25, 1)
+DIM pages AS INTEGER = Paint([240, 232, 210], 0.9, 0)
+DIM wax_paint AS INTEGER = SCENE.CREATE("standard", {"color": [246, 240, 224], "roughness": 0.6, "translucency": 0.6, "translucentcolor": [255, 196, 140]})
+DIM plastic_red AS INTEGER = Paint([206, 40, 36], 0.25, 0)
+DIM rubber AS INTEGER = Paint([40, 40, 46], 0.8, 0)
+DIM glass_marble AS INTEGER = Paint([240, 196, 60], 0.08, 0.2)
+DIM mat_green AS INTEGER = Paint([60, 128, 96], 0.7, 0)
+
+' A mesh in the scene that throws and takes shadows.
+FUNC Part(geo AS INTEGER, paint AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": paint, "position": [x, y, z], "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(world, node)
+    RETURN node
+ENDFUNC
+
+FUNC Child(parent AS INTEGER, geo AS INTEGER, paint AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": paint, "position": [x, y, z], "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+FUNC Box(w AS DOUBLE, h AS DOUBLE, d AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("box", {"width": w, "height": h, "depth": d})
+ENDFUNC
+
+FUNC Rod(radius AS DOUBLE, height AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("cylinder", {"radiustop": radius, "radiusbottom": radius, "height": height})
+ENDFUNC
+
+FUNC Solid(node AS INTEGER) AS INTEGER
+    RETURN PHYSICS.BODY(node, {"motion": "static", "friction": 0.8})
+ENDFUNC
+
+' A rod that lies along x, or along z.
+FUNC LayRod(parent AS INTEGER, radius AS DOUBLE, length AS DOUBLE, paint AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, along_x AS BOOLEAN) AS INTEGER
+    DIM node AS INTEGER = Child(parent, Rod(radius, length), paint, x, y, z)
+    IF along_x THEN SCENE.SET(node, "rotation", [0, 0, 90]) ELSE SCENE.SET(node, "rotation", [90, 0, 0])
+    RETURN node
+ENDFUNC
+
+' The same shape at many places of one node, each place [x, y, z, three turns, three sizes].
+FUNC Many(parent AS INTEGER, geo AS INTEGER, paint AS INTEGER, places AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": paint, "instances": places, "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+' ── the room ─────────────────────────────────────────────
+
+' One domino is 5 cm high in this room, so a table leg is a tower and the
+' skirting board a wall. The floor runs from the back wall to behind the camera.
+DIM boards AS INTEGER = SCENE.CREATE("texture", {"file": boards_file$, "repeat": [22.5, 15]})
+DIM floor_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": Box(180, 1, 120), "material": SCENE.CREATE("standard", {"map": boards, "roughness": 0.42}), _
+    "position": [75, -0.5, 48], "receiveshadow": TRUE})
+SCENE.ADD(world, floor_node)
+DIM ground AS INTEGER = SCENE.CREATE("group", {"position": [75, -0.5, 8]})
+SCENE.ADD(world, ground)
+PHYSICS.BODY(ground, {"motion": "static", "friction": 0.8, "size": [180, 1, 44]})
+
+DIM wallpaper AS INTEGER = SCENE.CREATE("standard", {"map": SCENE.CREATE("texture", {"file": paper_file$, "repeat": [18, 1]}), "roughness": 0.95})
+DIM skirting AS INTEGER = Paint([236, 232, 222], 0.5, 0)
+DIM back_wall AS INTEGER = Part(Box(180, 60, 1), wallpaper, 75, 30, -12.5)
+Part(Box(180, 2.4, 0.5), skirting, 75, 1.2, -11.8)
+Part(Box(180, 0.3, 0.7), skirting, 75, 2.5, -11.75)
+Part(Box(1, 60, 120), wallpaper, -15.5, 30, 48)
+Part(Box(0.5, 2.4, 120), skirting, -14.8, 1.2, 48)
+
+' A table over the middle of the machine and a chair and a toy chest
+' to the left, a low shelf of books against the wall.
+DIM leg_geo AS INTEGER = Box(1.7, 26, 1.7)
+DIM tl AS INTEGER = 0
+FOR tl = 0 TO 3
+    Part(leg_geo, leg_wood, 15 + (tl MOD 2) * 26, 13, -9.5 + (tl \ 2) * 5.6)
+NEXT tl
+Part(Box(26, 2, 0.8), walnut_wide, 28, 23.5, -9.5)
+Part(Box(26, 2, 0.8), walnut_wide, 28, 23.5, -3.9)
+Part(Box(32, 1.2, 12), walnut_wide, 28, 26.6, -7)
+DIM chair_geo AS INTEGER = Box(1.1, 18, 1.1)
+FOR tl = 0 TO 3
+    Part(chair_geo, chair_wood, 3.5 + (tl MOD 2) * 9, 9, -10 + (tl \ 2) * 7)
+NEXT tl
+Part(Box(9, 0.8, 0.6), oak, 8, 6, -10)
+Part(Box(0.6, 0.8, 7), oak, 3.5, 5, -6.5)
+Part(Box(0.6, 0.8, 7), oak, 12.5, 5, -6.5)
+Part(Box(11, 1, 9), oak_wide, 8, 18.5, -6.5)
+DIM chest AS INTEGER = Part(Box(13, 7.5, 5.5), oak_wide, -5.5, 3.75, -8.6)
+Part(Box(13.4, 1.2, 5.9), walnut_wide, -5.5, 8.1, -8.6)
+Part(Box(1.6, 1.2, 0.3), brass, -5.5, 6.6, -5.75)
+Part(Box(14, 0.5, 4.6), walnut_wide, 57, 0.25, -9.4)
+Part(Box(14, 0.5, 4.6), walnut_wide, 57, 8.3, -9.4)
+Part(Box(0.6, 8.6, 4.6), walnut_wide, 50, 4.3, -9.4)
+Part(Box(0.6, 8.6, 4.6), walnut_wide, 64, 4.3, -9.4)
+DIM spines AS ARRAY = []
+DIM spine_tint AS ARRAY = []
+DIM mess AS INTEGER = RNG.NEW(2024)
+DIM shelf_x AS DOUBLE = 50.6
+DO WHILE shelf_x < 62.9
+    DIM thick AS DOUBLE = 0.5 + 0.8 * RNG.NEXT(mess)
+    DIM tall AS DOUBLE = 5.2 + 2 * RNG.NEXT(mess)
+    spines = APPEND(spines, [shelf_x + thick / 2, 0.5 + tall / 2, -9.2 - 0.4 * RNG.NEXT(mess), 0, 0, 0, thick, tall, 3.6])
+    spine_tint = APPEND(spine_tint, lacquer[INT(RNG.NEXT(mess) * 8)] * (0.55 + 0.4 * RNG.NEXT(mess)))
+    shelf_x = shelf_x + thick + 0.04
+LOOP
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": Box(1, 1, 1), "material": Paint([255, 255, 255], 0.6, 0), "instances": spines, "instancecolors": spine_tint, _
+    "castshadow": TRUE, "receiveshadow": TRUE}))
+
+' A round rug under the start.
+Part(Rod(8.5, 0.05), Paint([150, 52, 48], 1, 0), 3, 0.025, 4)
+Part(Rod(7.2, 0.06), Paint([214, 190, 150], 1, 0), 3, 0.03, 4)
+Part(Rod(5.4, 0.07), Paint([60, 92, 120], 1, 0), 3, 0.035, 4)
+
+' ── things that lie about ────────────────────────────────
+
+' Where nothing may lie, each [x from, x to, z from, z to]: the lane of the
+' machine, the swing of the curve, the field, the wall and the furniture.
+DIM keep_out AS ARRAY = [[-99, 999, -1.7, 1.7], [-1, 10, -1.7, 3.8], [73, 91, -1.7, 7.6], [88, 136, -9.6, 15.4], [-99, 999, -99, -11.3], _
+    [14.1, 15.9, -10.4, -8.6], [40.1, 41.9, -10.4, -8.6], [14.1, 15.9, -4.8, -3], [40.1, 41.9, -4.8, -3], _
+    [2.9, 4.1, -10.6, -9.4], [11.9, 13.1, -10.6, -9.4], [2.9, 4.1, -3.6, -2.4], [11.9, 13.1, -3.6, -2.4], _
+    [-12.3, 1.3, -11.6, -5.5], [49.6, 64.4, -11.8, -7]]
+DIM keep_x0 AS ARRAY = SLICE(keep_out, 1, 0)
+DIM keep_x1 AS ARRAY = SLICE(keep_out, 1, 1)
+DIM keep_z0 AS ARRAY = SLICE(keep_out, 1, 2)
+DIM keep_z1 AS ARRAY = SLICE(keep_out, 1, 3)
+
+' The floor that is taken, as discs: their x, z and radius, kept for each
+' metre of x in which another disc of at most REACH could touch them.
+CONST REACH = 0.6
+DIM disc_x AS MAP = {}
+DIM disc_z AS MAP = {}
+DIM disc_r AS MAP = {}
+
+SUB Occupy(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE)
+    DIM m AS INTEGER = 0
+    FOR m = CINT(FLOOR(x - radius - REACH)) TO CINT(FLOOR(x + radius + REACH))
+        DIM strip$ AS STRING = STR$(m)
+        IF NOT MAP.EXISTS(disc_x, strip$) THEN
+            disc_x{strip$} = []
+            disc_z{strip$} = []
+            disc_r{strip$} = []
+        ENDIF
+        disc_x{strip$} = APPEND(disc_x{strip$}, x)
+        disc_z{strip$} = APPEND(disc_z{strip$}, z)
+        disc_r{strip$} = APPEND(disc_r{strip$}, radius)
+    NEXT m
+ENDSUB
+
+FUNC IsFree(x AS DOUBLE, z AS DOUBLE, radius AS DOUBLE) AS BOOLEAN
+    IF MAX((keep_x0 < x + radius) * (keep_x1 > x - radius) * (keep_z0 < z + radius) * (keep_z1 > z - radius)) > 0 THEN RETURN FALSE
+    DIM strip$ AS STRING = STR$(CINT(FLOOR(x)))
+    IF NOT MAP.EXISTS(disc_x, strip$) THEN RETURN TRUE
+    RETURN MIN((disc_x{strip$} - x) ^ 2 + (disc_z{strip$} - z) ^ 2 - (disc_r{strip$} + radius) ^ 2) > 0
+ENDFUNC
+
+' The footprint of a thing as discs [x, z, radius] around its middle.
+FUNC RoundPrint(radius AS DOUBLE) AS ARRAY
+    RETURN [[0, 0, radius]]
+ENDFUNC
+
+' n squares of this width side by side along x: each one disc and four in its corners.
+FUNC SquarePrint(wide AS DOUBLE, n AS INTEGER) AS ARRAY
+    DIM discs AS ARRAY = []
+    DIM j AS INTEGER = 0
+    DIM sx AS INTEGER = 0
+    DIM sz AS INTEGER = 0
+    FOR j = 0 TO n - 1
+        DIM mid_x AS DOUBLE = (j - (n - 1) / 2) * wide
+        discs = APPEND(discs, [[mid_x, 0, wide * 0.5]])
+        FOR sx = -1 TO 1 STEP 2
+            FOR sz = -1 TO 1 STEP 2
+                discs = APPEND(discs, [[mid_x + sx * wide * 0.36, sz * wide * 0.36, wide * 0.2]])
+            NEXT sz
+        NEXT sx
+    NEXT j
+    RETURN discs
+ENDFUNC
+
+FUNC RodPrint(length AS DOUBLE, radius AS DOUBLE) AS ARRAY
+    DIM discs AS ARRAY = []
+    DIM n AS INTEGER = CINT(CEIL(length / radius / 1.5))
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n - 1
+        discs = APPEND(discs, [[((j + 0.5) / n - 0.5) * length, 0, radius * 1.2]])
+    NEXT j
+    RETURN discs
+ENDFUNC
+
+' Up to n places on the floor around the machine, each [x, z, a turn in
+' degrees], where the footprint touches nothing that lies there already.
+DIM not_laid AS INTEGER = 0
+FUNC Scatter(n AS INTEGER, near AS DOUBLE, far AS DOUBLE, behind AS BOOLEAN, discs AS ARRAY) AS ARRAY
+    DIM spots AS ARRAY = []
+    DIM tries AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DO WHILE LEN(spots) < n ANDALSO tries < n * 60
+        tries = tries + 1
+        DIM sx AS DOUBLE = -11 + 160 * RNG.NEXT(mess)
+        DIM sz AS DOUBLE = near + (far - near) * RNG.NEXT(mess)
+        DIM turn AS DOUBLE = 360 * RNG.NEXT(mess)
+        IF behind THEN
+            sz = -2.4 - 8 * RNG.NEXT(mess)
+        ELSEIF RNG.NEXT(mess) < 0.6 THEN
+            sz = -sz * 1.8
+        ENDIF
+        DIM c AS DOUBLE = COS(RADIANS(turn))
+        DIM s AS DOUBLE = SIN(RADIANS(turn))
+        DIM fits AS BOOLEAN = TRUE
+        FOR j = 0 TO LEN(discs) - 1
+            DIM disc AS ARRAY = discs[j]
+            IF NOT IsFree(sx + disc[0] * c + disc[1] * s, sz - disc[0] * s + disc[1] * c, disc[2]) THEN
+                fits = FALSE
+                EXITFOR
+            ENDIF
+        NEXT j
+        IF fits THEN
+            FOR j = 0 TO LEN(discs) - 1
+                DIM used AS ARRAY = discs[j]
+                Occupy(sx + used[0] * c + used[1] * s, sz - used[0] * s + used[1] * c, used[2])
+            NEXT j
+            spots = APPEND(spots, [[sx, sz, turn]])
+        ENDIF
+    LOOP
+    not_laid = not_laid + n - LEN(spots)
+    RETURN spots
+ENDFUNC
+
+SUB Strew(geo AS INTEGER, paint AS INTEGER, spots AS ARRAY, lift AS DOUBLE, lie AS ARRAY, tints AS ARRAY, tint_step AS INTEGER)
+    DIM at AS ARRAY = []
+    DIM hue AS ARRAY = []
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO LEN(spots) - 1
+        DIM spot AS ARRAY = spots[j]
+        DIM rug AS DOUBLE = 0
+        IF (spot[0] - 3) ^ 2 + (spot[1] - 4) ^ 2 < 81 THEN rug = 0.07
+        at = APPEND(at, [spot[0], lift + rug, spot[1], lie[0], spot[2], lie[1], 1, 1, 1])
+        hue = APPEND(hue, tints[(j * tint_step) MOD LEN(tints)])
+    NEXT j
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": geo, "material": paint, "instances": at, "instancecolors": hue, "castshadow": TRUE, "receiveshadow": TRUE}))
+ENDSUB
+
+DIM glassy AS ARRAY = [[230, 70, 60], [60, 130, 230], [250, 200, 60], [70, 190, 110], [240, 240, 246], [150, 90, 210], [250, 130, 50], [60, 200, 200]]
+DIM block_tints AS ARRAY = [[236, 96, 80], [250, 206, 90], [110, 170, 230], [130, 200, 130], [240, 226, 200], [226, 150, 90]]
+
+' Towers of blocks and loose marbles beside the lane; what falls may hit them.
+DIM loose AS ARRAY = []
+SUB AddTower(x AS DOUBLE, z AS DOUBLE, storeys AS INTEGER)
+    Occupy(x, z, 0.8)
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO storeys - 1
+        DIM brick AS INTEGER = SCENE.CREATE("mesh", {"geometry": Box(1.1, 1.1, 1.1), "material": SCENE.CREATE("standard", {"color": block_tints[(s + INT(x)) MOD 6], "map": grain_file$, "roughness": 0.5}), _
+            "position": [x, 0.55 + s * 1.1, z], "rotation": [0, s * 17 + x * 7, 0], "castshadow": TRUE, "receiveshadow": TRUE})
+        SCENE.ADD(world, brick)
+        PHYSICS.BODY(brick, {"mass": 3, "friction": 0.7, "asleep": TRUE})
+        loose = APPEND(loose, brick)
+    NEXT s
+ENDSUB
+
+' ── dominoes and books ───────────────────────────────────
+
+' One domino is 0.12 thick, 1 high and 0.5 wide and falls along its x.
+' tiles holds the nodes of all of them in the order they are made, homes
+' where each one stands. A book is a domino with boards and a spine.
+DIM tile_geo AS INTEGER = Box(0.12, 1, 0.5)
+DIM board_geo AS INTEGER = Box(0.018, 1.03, 0.52)
+DIM spine_geo AS INTEGER = Box(0.156, 1.03, 0.018)
+DIM tiles AS ARRAY = []
+DIM homes AS ARRAY = []
+DIM next_paint AS INTEGER = 0
+
+SUB AddTile(x AS DOUBLE, base AS DOUBLE, z AS DOUBLE, heading AS DOUBLE, grow AS DOUBLE, book AS BOOLEAN)
+    DIM paint AS INTEGER = paints[LEN(tiles) MOD 8]
+    IF next_paint <> 0 THEN paint = next_paint
+    DIM node AS INTEGER = Part(tile_geo, IIF(book, pages, paint), x, base + 0.5 * grow, z)
+    SCENE.SET(node, "rotation", [0, heading, 0])
+    SCENE.SET(node, "scale", [grow, grow, grow])
+    IF book THEN
+        Child(node, board_geo, paint, -0.069, 0, -0.005)
+        Child(node, board_geo, paint, 0.069, 0, -0.005)
+        Child(node, spine_geo, paint, 0, 0, 0.256)
+    ENDIF
+    PHYSICS.BODY(node, {"asleep": TRUE, "friction": 0.6})
+    tiles = APPEND(tiles, node)
+    homes = APPEND(homes, [[x, base + 0.5 * grow, z]])
+ENDSUB
+
+' How upright a node stands: 1 standing, 0 lying.
+FUNC Upright(node AS INTEGER) AS DOUBLE
+    DIM q AS ARRAY = SCENE.GET(node, "quaternion")
+    RETURN 1 - 2 * (q[0] * q[0] + q[2] * q[2])
+ENDFUNC
+
+' ── station 1: the ruler and the steel ball ──────────────
+
+DIM ramp1 AS INTEGER = Part(Box(2.8, 0.16, 0.9), pine, -2.0, 0.92, 0)
+SCENE.SET(ramp1, "rotation", [0, 0, -28])
+Solid(ramp1)
+Solid(Part(Box(0.3, 1.5, 0.9), oak, -3.25, 0.75, 0))
+DIM ball1_home AS ARRAY = [-2.95, 1.9, 0]
+DIM ball1_node AS INTEGER = Part(SCENE.CREATE("sphere", {"radius": 0.3}), steel, ball1_home[0], ball1_home[1], ball1_home[2])
+DIM ball1 AS INTEGER = PHYSICS.BODY(ball1_node, {"shape": "sphere", "radius": 0.3, "mass": 150, "friction": 0.8, "asleep": TRUE})
+
+' ── station 2: a curve of dominoes and a stair of blocks ─
+
+' The curve swings out to z = 2.4 and comes back; the stair climbs to DECK,
+' the top of a book that lies on the floor.
+DIM x AS DOUBLE = 0
+DIM z AS DOUBLE = 0
+DIM k AS INTEGER = 0
+DO WHILE x < 9
+    DIM slope AS DOUBLE = 1.2 * (2 * MATH.PI / 9) * SIN(2 * MATH.PI * x / 9)
+    z = 1.2 * (1 - COS(2 * MATH.PI * x / 9))
+    AddTile(x, 0, z, -DEGREES(ATAN(slope)), 1, FALSE)
+    x = x + GAP / SQR(1 + slope * slope)
+LOOP
+DIM step_geo AS INTEGER = Box(GAP, 1, 1.4)
+FOR k = 1 TO 10
+    DIM top AS DOUBLE = MIN([k, 7]) * RISE
+    IF k <= 6 THEN
+        DIM stair AS INTEGER = Part(step_geo, IIF(k MOD 2 = 0, pine, oak), x, top / 2, 0)
+        SCENE.SET(stair, "scale", [1, top, 1])
+        Solid(stair)
+    ENDIF
+    AddTile(x, top, 0, 0, 1, FALSE)
+    x = x + GAP
+NEXT k
+DIM line1_end AS INTEGER = LEN(tiles)
+DIM deck_from AS DOUBLE = x - 4 * GAP - GAP / 2
+DIM deck_to AS DOUBLE = x + 0.12
+DIM deck_len AS DOUBLE = deck_to - deck_from
+DIM book_deck AS INTEGER = Part(Box(deck_len, DECK, 1.4), pages, (deck_from + deck_to) / 2, DECK / 2, 0)
+Solid(book_deck)
+Child(book_deck, Box(deck_len + 0.02, 0.05, 1.46), paints[5], 0, DECK / 2 - 0.024, -0.02)
+Child(book_deck, Box(deck_len + 0.02, 0.05, 1.46), paints[5], 0, -DECK / 2 + 0.026, -0.02)
+Child(book_deck, Box(deck_len + 0.02, DECK, 0.05), paints[5], 0, 0, -0.73)
+
+DIM ball2_home AS ARRAY = [x - 0.02, DECK + 0.3, 0]
+DIM ball2_node AS INTEGER = Part(SCENE.CREATE("sphere", {"radius": 0.3}), glass_marble, ball2_home[0], ball2_home[1], 0)
+DIM ball2 AS INTEGER = PHYSICS.BODY(ball2_node, {"shape": "sphere", "radius": 0.3, "mass": 30, "friction": 0.05, "asleep": TRUE})
+
+' ── station 3: the bridge of sticks and twine ────────────
+
+' Eight sticks, hinged to each other and to the two banks, hang in a shallow
+' bow; the twine is drawn along them in every frame.
+CONST N_PLANKS = 8
+DIM bridge_from AS ARRAY = [deck_to, DECK]
+DIM bridge_to AS ARRAY = [deck_to + 4, DECK - 0.42]
+DIM knots AS ARRAY = []
+FOR k = 0 TO N_PLANKS
+    DIM share AS DOUBLE = k / N_PLANKS
+    knots = APPEND(knots, [[bridge_from[0] + 4 * share, bridge_from[1] + (bridge_to[1] - bridge_from[1]) * share - 0.56 * share * (1 - share)]])
+NEXT k
+DIM planks AS ARRAY = []
+DIM plank_bodies AS ARRAY = []
+FOR k = 0 TO N_PLANKS - 1
+    DIM from_knot AS ARRAY = knots[k]
+    DIM to_knot AS ARRAY = knots[k + 1]
+    DIM span AS DOUBLE = SQR((to_knot[0] - from_knot[0]) ^ 2 + (to_knot[1] - from_knot[1]) ^ 2)
+    DIM pitch AS DOUBLE = DEGREES(ATAN2(to_knot[1] - from_knot[1], to_knot[0] - from_knot[0]))
+    DIM plank AS INTEGER = Part(Box(span - 0.03, 0.08, 1.1), IIF(k MOD 2 = 0, pine, oak), (from_knot[0] + to_knot[0]) / 2, (from_knot[1] + to_knot[1]) / 2 - 0.04, 0)
+    SCENE.SET(plank, "rotation", [0, 0, pitch])
+    planks = APPEND(planks, plank)
+    plank_bodies = APPEND(plank_bodies, PHYSICS.BODY(plank, {"mass": 25, "friction": 0.8}))
+NEXT k
+FOR k = 0 TO N_PLANKS
+    DIM knot AS ARRAY = knots[k]
+    IF k = 0 THEN
+        PHYSICS.JOINT(plank_bodies[0], 0, {"kind": "hinge", "anchor": [knot[0], knot[1] - 0.04, 0], "axis": [0, 0, 1]})
+    ELSEIF k = N_PLANKS THEN
+        PHYSICS.JOINT(plank_bodies[N_PLANKS - 1], 0, {"kind": "hinge", "anchor": [knot[0], knot[1] - 0.04, 0], "axis": [0, 0, 1]})
+    ELSE
+        PHYSICS.JOINT(plank_bodies[k - 1], plank_bodies[k], {"kind": "hinge", "anchor": [knot[0], knot[1] - 0.04, 0], "axis": [0, 0, 1]})
+    ENDIF
+NEXT k
+DIM post_geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.09, "radiusbottom": 0.11, "height": 2.2})
+DIM side AS INTEGER = 0
+FOR side = -1 TO 1 STEP 2
+    Part(post_geo, lacquer_post(side), bridge_from[0], 1.1, side * 0.7)
+    Part(post_geo, lacquer_post(-side), bridge_to[0], 0.9, side * 0.7)
+NEXT side
+DIM rails AS INTEGER = SCENE.CREATE("lines", {"positions": [0, 0, 0, 0, 1, 0], "mode": "segments", "width": 3 * px, "color": [214, 190, 150]})
+SCENE.ADD(world, rails)
+
+' The posts of the bridge are crayons that stand on end.
+FUNC lacquer_post(which AS INTEGER) AS INTEGER
+    RETURN paints[IIF(which < 0, 0, 5)]
+ENDFUNC
+
+SUB DrawBridge()
+    DIM dots AS ARRAY = []
+    DIM last AS ARRAY = [bridge_from[0], 2.1]
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO N_PLANKS
+        DIM here AS ARRAY = [bridge_to[0], 1.9]
+        IF j < N_PLANKS THEN
+            DIM at AS ARRAY = SCENE.GET(planks[j], "position")
+            here = [at[0], at[1] + 0.75 + 0.18 * ABS(j - 3.5)]
+        ENDIF
+        DIM s AS INTEGER = 0
+        FOR s = -1 TO 1 STEP 2
+            dots = APPEND(dots, [last[0], last[1], s * 0.7, here[0], here[1], s * 0.7])
+            IF j < N_PLANKS THEN dots = APPEND(dots, [here[0], here[1], s * 0.7, here[0], here[1] - 0.75 - 0.18 * ABS(j - 3.5), s * 0.55])
+        NEXT s
+        last = here
+    NEXT j
+    SCENE.SET(rails, "positions", dots)
+ENDSUB
+
+' ── station 4: the slide and the seesaw ──────────────────
+
+DIM slide_len AS DOUBLE = 2.2
+DIM slide AS INTEGER = Part(Box(slide_len, 0.12, 1.1), mat_green, bridge_to[0] + 1.05, bridge_to[1] - 0.2, 0)
+SCENE.SET(slide, "rotation", [0, 0, -7])
+Solid(slide)
+DIM seesaw_x AS DOUBLE = bridge_to[0] + 3.82
+DIM seesaw_node AS INTEGER = Part(Box(3.2, 0.1, 1.0), pine, seesaw_x - 0.08, 0.42, 0)
+SCENE.SET(seesaw_node, "rotation", [0, 0, 11])
+DIM seesaw AS INTEGER = PHYSICS.BODY(seesaw_node, {"mass": 40, "friction": 0.8})
+DIM seesaw_hinge AS INTEGER = PHYSICS.JOINT(seesaw, 0, {"kind": "hinge", "anchor": [seesaw_x, 0.42, 0], "axis": [0, 0, 1], "min": -22, "max": 0})
+DIM wedge AS INTEGER = Part(SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 0.4, "height": 0.36, "radialsegments": 4}), paints[0], seesaw_x, 0.18, 0)
+
+' ── station 5: the lift and the loop ─────────────────────
+
+' The plate of the lift lies in the floor. When the marble stands on it, it
+' rises along a wall; above the wall it tips and the marble rolls off.
+CONST TOP = 4.8
+DIM lift_x AS DOUBLE = seesaw_x + 3.6
+DIM lift_wall AS DOUBLE = TOP - 0.06
+Solid(Part(Box(0.1, lift_wall, 0.9), oak, lift_x + 0.47, lift_wall / 2, 0))
+FOR side = -1 TO 1 STEP 2
+    Part(Box(0.16, TOP + 1.4, 0.16), pine, lift_x - 0.52, (TOP + 1.4) / 2, side * 0.6)
+    Part(Box(0.16, TOP + 1.4, 0.16), pine, lift_x + 0.5, (TOP + 1.4) / 2, side * 0.6)
+    Part(Box(1.18, 0.16, 0.16), pine, lift_x, TOP + 1.4, side * 0.6)
+    Solid(Part(Box(lift_x - 0.6 - seesaw_x - 1.6, 0.4, 0.08), paints[0], (lift_x - 0.6 + seesaw_x + 1.6) / 2, 0.2, side * 0.46))
+NEXT side
+Part(Box(1.2, 0.16, 1.36), pine, lift_x, TOP + 1.5, 0)
+DIM crank_wheel AS INTEGER = Part(SCENE.CREATE("torus", {"radius": 0.42, "tube": 0.08}), brass, lift_x, TOP + 1.5, 0.78)
+FOR k = 0 TO 2
+    DIM spoke AS INTEGER = Child(crank_wheel, Box(0.82, 0.06, 0.06), brass, 0, 0, 0)
+    SCENE.SET(spoke, "rotation", [0, 0, k * 60])
+NEXT k
+DIM car AS INTEGER = SCENE.CREATE("group", {"position": [lift_x, 0, 0]})
+SCENE.ADD(world, car)
+PHYSICS.BODY(Child(car, Box(0.9, 0.12, 0.84), plastic_red, 0, -0.05, 0), {"motion": "kinematic", "friction": 0.3})
+FOR side = -1 TO 1 STEP 2
+    PHYSICS.BODY(Child(car, Box(0.9, 0.36, 0.05), brass, 0, 0.19, side * 0.41), {"motion": "kinematic", "friction": 0.1})
+NEXT side
+DIM lift_rope AS INTEGER = SCENE.CREATE("lines", {"positions": [lift_x, 0, 0.41, lift_x, TOP, 0.41], "mode": "segments", "width": 3 * px, "color": [214, 190, 150]})
+SCENE.ADD(world, lift_rope)
+
+' The track is a half pipe swept along a line: down from the lift, once
+' around the loop, which moves it to the side by its own width, and out.
+CONST PIPE = 0.42
+CONST LOOP_R = 1.45
+CONST N_CROSS = 13
+DIM ramp_x AS DOUBLE = lift_x + 0.56
+DIM loop_x AS DOUBLE = ramp_x + 8
+DIM track_x AS ARRAY = []
+DIM track_y AS ARRAY = []
+DIM track_z AS ARRAY = []
+DIM u AS DOUBLE = 0
+FOR k = 0 TO 63
+    u = k / 64
+    track_x = APPEND(track_x, ramp_x + 8 * u)
+    track_y = APPEND(track_y, 0.06 + (TOP - 0.2) * (COS(MATH.PI * (0.2 + 0.8 * u)) + 1) / (COS(MATH.PI * 0.2) + 1))
+    track_z = APPEND(track_z, -1.05 * u * u * (3 - 2 * u))
+NEXT k
+FOR k = 0 TO 95
+    u = k / 96
+    track_x = APPEND(track_x, loop_x + LOOP_R * SIN(2 * MATH.PI * u))
+    track_y = APPEND(track_y, 0.06 + LOOP_R * (1 - COS(2 * MATH.PI * u)))
+    track_z = APPEND(track_z, -1.05 + 1.05 * u * u * (3 - 2 * u))
+NEXT k
+FOR k = 0 TO 16
+    track_x = APPEND(track_x, loop_x + 0.15 * k)
+    track_y = APPEND(track_y, 0.06)
+    track_z = APPEND(track_z, 0.0)
+NEXT k
+DIM n_track AS INTEGER = LEN(track_x)
+DIM skin_at AS ARRAY = ZEROS([n_track * N_CROSS * 3])
+DIM skin_of AS ARRAY = ZEROS([(n_track - 1) * (N_CROSS - 1) * 6])
+DIM m AS INTEGER = 0
+DIM n_fill AS INTEGER = 0
+FOR k = 0 TO n_track - 1
+    DIM k0 AS INTEGER = MAX([k - 1, 0])
+    DIM k1 AS INTEGER = MIN([k + 1, n_track - 1])
+    DIM lean AS DOUBLE = ATAN2(track_y[k1] - track_y[k0], track_x[k1] - track_x[k0])
+    FOR m = 0 TO N_CROSS - 1
+        DIM bow AS DOUBLE = RADIANS(-84 + 168 * m / (N_CROSS - 1))
+        DIM rises AS DOUBLE = PIPE * (1 - COS(bow))
+        DIM corner AS INTEGER = (k * N_CROSS + m) * 3
+        skin_at[corner] = track_x[k] - rises * SIN(lean)
+        skin_at[corner + 1] = track_y[k] + rises * COS(lean)
+        skin_at[corner + 2] = track_z[k] + PIPE * SIN(bow)
+        IF k < n_track - 1 ANDALSO m < N_CROSS - 1 THEN
+            DIM c0 AS INTEGER = k * N_CROSS + m
+            skin_of[n_fill] = c0
+            skin_of[n_fill + 1] = c0 + 1
+            skin_of[n_fill + 2] = c0 + N_CROSS
+            skin_of[n_fill + 3] = c0 + 1
+            skin_of[n_fill + 4] = c0 + N_CROSS + 1
+            skin_of[n_fill + 5] = c0 + N_CROSS
+            n_fill = n_fill + 6
+        ENDIF
+    NEXT m
+NEXT k
+DIM track_paint AS INTEGER = SCENE.CREATE("standard", {"color": [255, 120, 30], "roughness": 0.15, "side": "both", "transparent": TRUE, "opacity": 0.5})
+DIM track AS INTEGER = Part(SCENE.CREATE("geometry", {"positions": skin_at, "indices": skin_of}), track_paint, 0, 0, 0)
+PHYSICS.BODY(track, {"motion": "static", "shape": "mesh", "friction": 0.1})
+SCENE.SET(track, "sortfaces", TRUE)
+FOR k = 10 TO 50 STEP 10
+    Part(Rod(0.09, track_y[k]), pine, track_x[k], track_y[k] / 2 - 0.02, track_z[k])
+NEXT k
+FOR side = -1 TO 1 STEP 2
+    Part(Rod(0.1, 2 * LOOP_R + 0.5), pine, loop_x, LOOP_R + 0.25, -0.5 + side * 0.95)
+NEXT side
+Part(Box(0.14, 0.14, 2.04), pine, loop_x, 2 * LOOP_R + 0.56, -0.5)
+
+' Felt lies behind the loop and takes the marble's speed.
+CONST CALM = 1.7
+DIM felt_from AS DOUBLE = loop_x + 2.5
+DIM felt_to AS DOUBLE = felt_from + 4.4
+Part(Box(4.4, 0.02, 0.9), Paint([70, 40, 110], 1, 0), (felt_from + felt_to) / 2, 0.005, 0)
+FOR side = -1 TO 1 STEP 2
+    Solid(Part(Box(4.4, 0.3, 0.1), pine, (felt_from + felt_to) / 2, 0.15, side * 0.5))
+NEXT side
+
+' ── station 6: more dominoes and the candle ──────────────
+
+x = felt_to + 0.15
+DIM line2_from AS INTEGER = LEN(tiles)
+FOR k = 1 TO 10
+    AddTile(x, 0, 0, 0, 1, FALSE)
+    x = x + GAP
+NEXT k
+DIM line2_end AS INTEGER = LEN(tiles)
+
+' The candle stands on a brass foot that slides on a rail, without friction,
+' to a bumper.
+DIM candle_home AS ARRAY = [x + 0.1, 0.45, 0]
+DIM burn_x AS DOUBLE = candle_home[0] + 1.6
+DIM foot AS INTEGER = Part(Box(0.44, 0.9, 0.44), brass, candle_home[0], candle_home[1], 0)
+Child(foot, SCENE.CREATE("cylinder", {"radiustop": 0.1, "radiusbottom": 0.12, "height": 0.9}), wax_paint, 0, 0.9, 0)
+DIM flame AS INTEGER = SCENE.CREATE("emitter", {"rate": 70, "life": 0.4, "lifespread": 0.3, "radius": 0.02, "velocity": [0, 0.8, 0], "spread": 10, _
+    "size": 0.13, "sizeend": 0.02, "color": [255, 200, 70], "colorend": [255, 80, 20], "intensity": 1.6, "blending": "additive", "seed": 5})
+SCENE.SET(flame, "position", [0, 1.4, 0])
+SCENE.ADD(foot, flame)
+DIM candle_light AS INTEGER = SCENE.CREATE("point", {"position": [0, 1.6, 0.3], "color": [255, 170, 80], "intensity": 2.5, "distance": 9})
+SCENE.ADD(foot, candle_light)
+DIM candle AS INTEGER = PHYSICS.BODY(foot, {"mass": 20, "friction": 0, "size": [0.44, 0.9, 0.44]})
+PHYSICS.JOINT(candle, 0, {"kind": "slider", "axis": [1, 0, 0]})
+Solid(Part(Box(0.25, 0.9, 0.6), rubber, burn_x + 0.36, 0.45, 0))
+Part(Box(2.6, 0.04, 0.12), iron, candle_home[0] + 0.8, 0.02, 0.3)
+Part(Box(2.6, 0.04, 0.12), iron, candle_home[0] + 0.8, 0.02, -0.3)
+
+' ── station 7: the string, the weight and the scissors ───
+
+' The weight hangs on a string that runs over two eyes down to a hook; the
+' candle stops under the slanting part of it.
+DIM gantry_y AS DOUBLE = 3.5
+DIM pulley1 AS ARRAY = [burn_x - 0.5, gantry_y, 0]
+DIM pulley2 AS ARRAY = [burn_x + 2.0, gantry_y, 0]
+DIM hook AS ARRAY = [burn_x + 0.75, 0.1, 0]
+DIM dowel AS INTEGER = Rod(0.12, 4.1)
+Part(dowel, pine, pulley1[0] - 0.4, 2.05, -0.9)
+Part(dowel, pine, pulley2[0] + 0.4, 2.05, -0.9)
+Part(Box(3.6, 0.24, 0.24), pine, (pulley1[0] + pulley2[0]) / 2, gantry_y + 0.45, -0.9)
+DIM wheel_geo AS INTEGER = SCENE.CREATE("torus", {"radius": 0.2, "tube": 0.07})
+Part(wheel_geo, brass, pulley1[0], gantry_y, 0)
+Part(wheel_geo, brass, pulley2[0], gantry_y, 0)
+Part(Box(0.12, 0.12, 1.0), pine, pulley1[0], gantry_y + 0.3, -0.45)
+Part(Box(0.12, 0.12, 1.0), pine, pulley2[0], gantry_y + 0.3, -0.45)
+Part(wheel_geo, brass, hook[0], 0.12, 0)
+
+DIM weight_home AS ARRAY = [pulley2[0], 2.45, 0.08]
+DIM weight_node AS INTEGER = SCENE.CREATE("group", {"position": weight_home})
+SCENE.ADD(world, weight_node)
+DIM cast_iron AS INTEGER = Paint([30, 30, 36], 0.45, 0.7)
+DIM lump AS INTEGER = Child(weight_node, SCENE.CREATE("cylinder", {"radiustop": 0.36, "radiusbottom": 0.57, "height": 0.6, "radialsegments": 4}), cast_iron, 0, 0, 0)
+SCENE.SET(lump, "rotation", [0, 45, 0])
+Child(weight_node, SCENE.CREATE("torus", {"radius": 0.13, "tube": 0.045}), cast_iron, 0, 0.4, 0)
+DIM mark AS INTEGER = SCENE.CREATE("label", {"text": "1 t", "size": 0.32, "color": [240, 236, 224], "align": "center", "position": [0, -0.12, 0.4], "rotation": [-14, 0, 0]})
+SCENE.ADD(weight_node, mark)
+DIM weight AS INTEGER = PHYSICS.BODY(weight_node, {"size": [0.75, 0.6, 0.6], "mass": 300, "friction": 0.7, "asleep": TRUE})
+DIM weight_rope AS INTEGER = PHYSICS.JOINT(weight, 0, {"kind": "distance", "anchor": [weight_home[0], weight_home[1] + 0.3, 0], "anchorb": [pulley2[0], gantry_y, 0]})
+DIM rope1 AS INTEGER = SCENE.CREATE("lines", {"positions": [hook[0], hook[1], 0, pulley1[0], gantry_y + 0.2, 0, pulley2[0], gantry_y + 0.2, 0, weight_home[0], weight_home[1] + 0.3, 0], _
+    "width": 6 * px, "color": [214, 190, 150]})
+SCENE.ADD(world, rope1)
+DIM smoke AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 40, "start": NEVER, "life": 1.8, "lifespread": 0.4, "radius": 0.08, "velocity": [0, 1.2, 0], "spread": 30, _
+    "size": 0.12, "sizeend": 0.5, "color": [150, 146, 150], "colorend": [220, 218, 222], "opacity": 0.16, "opacityend": 0, "seed": 21})
+SCENE.SET(smoke, "wander", 0.4)
+SCENE.SET(smoke, "position", [burn_x, 1.9, 0])
+SCENE.ADD(world, smoke)
+
+' The scissors stand on edge: one blade is fixed, the other turns around
+' the screw when the weight comes down on its handle.
+DIM screw AS ARRAY = [pulley2[0] + 1.05, 1.0]
+DIM blade_steel AS INTEGER = Paint([196, 202, 212], 0.3, 1)
+DIM grip AS INTEGER = Paint([34, 34, 40], 0.7, 0)
+
+' One half of the scissors, its tip toward +x, its cutting edge on the side
+' of edge_side (1 is above, -1 below): blade with ground edge and groove,
+' neck, and a handle with a soft lining.
+SUB ScissorHalf(half AS INTEGER, edge_side AS INTEGER, z AS DOUBLE)
+    DIM outline AS ARRAY = [-0.5, -0.07, -0.2, -0.13, 0.15, -0.18, 0.7, -0.165, 1.2, -0.11, 1.5, -0.03, 1.61, 0.045, 1.6, 0.06, 0.18, 0.06, 0.1, 0.12, -0.2, 0.13, -0.5, 0.07]
+    DIM ground AS ARRAY = [0.2, 0.015, 1.45, 0.015, 1.6, 0.06, 0.2, 0.06]
+    DIM groove AS ARRAY = [0.3, -0.085, 1.02, -0.07, 1.06, -0.055, 1.02, -0.045, 0.3, -0.05]
+    IF edge_side < 0 THEN
+        outline = Mirrored(outline)
+        ground = Mirrored(ground)
+        groove = Mirrored(groove)
+    ENDIF
+    Child(half, SCENE.MODEL("extrude", {"shape": outline, "depth": 0.045}), blade_steel, 0, 0, z - 0.0225)
+    Child(half, SCENE.MODEL("extrude", {"shape": ground, "depth": 0.051}), steel, 0, 0, z - 0.0255)
+    Child(half, SCENE.MODEL("extrude", {"shape": groove, "depth": 0.049}), iron, 0, 0, z - 0.0245)
+    ' The handle: a neck that swings into an oval ring.
+    DIM ring AS ARRAY = []
+    DIM lining AS ARRAY = []
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO 23
+        DIM a AS DOUBLE = j * MATH.PI / 12
+        ring = APPEND(ring, [-1.74 + 0.36 * COS(a), 0.29 * SIN(a), z])
+        lining = APPEND(lining, [-1.74 + 0.31 * COS(a), 0.24 * SIN(a), z])
+    NEXT j
+    Child(half, SCENE.MODEL("sweep", {"path": ring, "radius": 0.085, "radialsegments": 14, "closed": TRUE}), plastic_red, 0, 0, 0)
+    Child(half, SCENE.MODEL("sweep", {"path": lining, "radius": 0.06, "radialsegments": 12, "closed": TRUE}), grip, 0, 0, 0)
+    Child(half, SCENE.MODEL("sweep", {"path": [-0.36, 0, z, -0.7, edge_side * 0.01, z, -1.1, edge_side * -0.02, z, -1.42, 0, z], "radius": 0.095, "radialsegments": 14, "smooth": 6}), plastic_red, 0, 0, 0)
+    LayRod(half, 0.11, 0.07, brass, -0.37, 0, z, TRUE)
+    Many(half, SCENE.CREATE("sphere", {"radius": 0.028}), brass, [[-0.62, 0.01, z + 0.085, 0, 0, 0, 1, 1, 0.5], [-0.86, 0, z + 0.085, 0, 0, 0, 1, 1, 0.5]])
+ENDSUB
+
+' The outline with top and bottom changed, its corners in the same sense.
+FUNC Mirrored(outline AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(outline) \ 2
+    DIM turned AS ARRAY = ZEROS([n * 2])
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n - 1
+        turned[j * 2] = outline[(n - 1 - j) * 2]
+        turned[j * 2 + 1] = -outline[(n - 1 - j) * 2 + 1]
+    NEXT j
+    RETURN turned
+ENDFUNC
+
+DIM fixed_blade AS INTEGER = SCENE.CREATE("group", {"position": [screw[0], screw[1], -0.05], "rotation": [0, 0, 20]})
+SCENE.ADD(world, fixed_blade)
+ScissorHalf(fixed_blade, -1, 0)
+DIM blade_node AS INTEGER = SCENE.CREATE("group", {"position": [screw[0], screw[1], 0.07], "rotation": [0, 0, -20]})
+SCENE.ADD(world, blade_node)
+ScissorHalf(blade_node, 1, -0.06)
+SCENE.ADD(blade_node, SCENE.CREATE("label", {"text": "jdBasic  INOX", "size": 0.06, "color": [50, 54, 64], "align": "center", "position": [0.62, -0.155, -0.03]}))
+DIM blade AS INTEGER = PHYSICS.BODY(blade_node, {"size": [3.4, 0.14, 0.5], "mass": 30, "friction": 0.6})
+DIM screw_hinge AS INTEGER = PHYSICS.JOINT(blade, 0, {"kind": "hinge", "anchor": [screw[0], screw[1], 0.07], "axis": [0, 0, 1], "min": 0, "max": 40})
+PHYSICS.SET(blade, "spin", [0, 0, -5])
+
+' The screw: washer, domed head and slot. It goes through to a post on a foot.
+DIM screw_node AS INTEGER = SCENE.CREATE("group", {"position": [screw[0], screw[1], 0.04]})
+SCENE.ADD(world, screw_node)
+LayRod(screw_node, 0.115, 0.02, steel, 0, 0, 0.01, FALSE)
+DIM screw_head AS INTEGER = Child(screw_node, SCENE.MODEL("lathe", {"points": [0.09, 0, 0.09, 0.025, 0.07, 0.045, 0.035, 0.055, 0, 0.058], "segments": 32}), brass, 0, 0, 0.02)
+SCENE.SET(screw_head, "rotation", [90, 0, 0])
+DIM slot AS INTEGER = Child(screw_node, Box(0.15, 0.022, 0.02), grip, 0, 0, 0.07)
+SCENE.SET(slot, "rotation", [0, 0, 35])
+LayRod(screw_node, 0.045, 0.4, steel, 0, 0, -0.2, FALSE)
+Part(Rod(0.1, 1.1), pine, screw[0], 0.55, -0.3)
+Part(Rod(0.12, 0.05), brass, screw[0], 0.84, -0.3)
+Part(Rod(0.28, 0.08), walnut, screw[0], 0.04, -0.3)
+Part(Rod(0.14, 0.05), brass, screw[0], 0.1, -0.3)
+DIM snip AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 60, "start": NEVER, "life": 0.5, "lifespread": 0.4, "velocity": [0, 2.4, 0], "spread": 180, _
+    "size": 0.06, "sizeend": 0.01, "color": [255, 255, 220], "colorend": [255, 200, 90], "intensity": 3, "blending": "additive", "gravity": [0, -5, 0], "seed": 33})
+SCENE.SET(snip, "position", [screw[0] + 1.5, 1.0, 0])
+SCENE.ADD(world, snip)
+
+' ── station 8: the steel ball on its cord ────────────────
+
+' It hangs from a ruler that sticks out of a pile of books and is held back
+' by a line that runs over the top of a mast and down to the floor, between
+' the tips of the scissors.
+CONST ROPE_LEN = 4.6
+DIM crane AS ARRAY = [screw[0] + 5.92, 6.0, 0]
+DIM tie_at AS ARRAY = [screw[0] + 1.5, 5.3, 0]
+DIM held AS DOUBLE = RADIANS(50)
+DIM wreck_home AS ARRAY = [crane[0] - ROPE_LEN * SIN(held), crane[1] - ROPE_LEN * COS(held), 0]
+FOR k = 0 TO 5
+    DIM pile AS INTEGER = Part(Box(3.4 - (k MOD 2) * 0.5, 0.96, 2.6), pages, crane[0] + 0.5, 0.5 + k, -3.0)
+    SCENE.SET(pile, "rotation", [0, k * 9 - 20, 0])
+    Child(pile, Box(3.44 - (k MOD 2) * 0.5, 0.08, 2.66), paints[(k * 3 + 1) MOD 8], 0, 0.46, 0.02)
+    Child(pile, Box(3.44 - (k MOD 2) * 0.5, 0.08, 2.66), paints[(k * 3 + 1) MOD 8], 0, -0.46, 0.02)
+    Child(pile, Box(3.44 - (k MOD 2) * 0.5, 1.0, 0.08), paints[(k * 3 + 1) MOD 8], 0, 0, 1.33)
+NEXT k
+Occupy(crane[0] + 0.5, -3, 2.2)
+Part(Box(0.5, 0.12, 4.6), pine, crane[0], crane[1] + 0.07, -1.6)
+DIM wreck_node AS INTEGER = Part(SCENE.CREATE("sphere", {"radius": 0.7, "widthsegments": 48, "heightsegments": 24}), steel, wreck_home[0], wreck_home[1], 0)
+DIM wreck AS INTEGER = PHYSICS.BODY(wreck_node, {"shape": "sphere", "radius": 0.7, "mass": 900, "friction": 0.5})
+PHYSICS.JOINT(wreck, 0, {"kind": "distance", "anchor": wreck_home, "anchorb": crane, "min": 0, "max": ROPE_LEN})
+DIM tie_len AS DOUBLE = SQR((wreck_home[0] - tie_at[0]) ^ 2 + (wreck_home[1] - tie_at[1]) ^ 2)
+Part(wheel_geo, brass, tie_at[0], 0.12, 0)
+Part(Rod(0.12, 5.5), pine, tie_at[0], 2.75, -0.6)
+Part(Box(0.14, 0.14, 0.8), pine, tie_at[0], 5.45, -0.3)
+Part(wheel_geo, brass, tie_at[0], tie_at[1], 0)
+DIM tie AS INTEGER = PHYSICS.JOINT(wreck, 0, {"kind": "distance", "anchor": wreck_home, "anchorb": tie_at, "min": 0, "max": tie_len})
+DIM rope2 AS INTEGER = SCENE.CREATE("lines", {"positions": [crane[0], crane[1], 0, wreck_home[0], wreck_home[1], 0], "width": 4 * px, "color": [60, 56, 60]})
+SCENE.ADD(world, rope2)
+DIM rope3 AS INTEGER = SCENE.CREATE("lines", {"positions": [tie_at[0], 0.12, 0, tie_at[0], tie_at[1] + 0.2, 0, wreck_home[0], wreck_home[1], 0], "width": 3 * px, "color": [214, 190, 150]})
+SCENE.ADD(world, rope3)
+
+' ── station 9: the books and the button ──────────────────
+
+DIM giants_from AS INTEGER = LEN(tiles)
+DIM grow AS DOUBLE = 1.4
+x = crane[0] + 1.25
+FOR k = 1 TO 6
+    AddTile(x, 0, 0, 0, grow, TRUE)
+    x = x + 0.5 * grow + 0.08 * grow
+    grow = grow * 1.3
+NEXT k
+DIM n_tiles AS INTEGER = LEN(tiles)
+DIM button_x AS DOUBLE = x + grow / 1.3 * 0.72
+Part(SCENE.CREATE("cylinder", {"radiustop": 1.0, "radiusbottom": 1.1, "height": 0.16}), iron, button_x, 0.08, 0)
+DIM button AS INTEGER = Part(SCENE.CREATE("cylinder", {"radiustop": 0.75, "radiusbottom": 0.8, "height": 0.2}), plastic_red, button_x, 0.24, 0)
+
+' ── station 10: the train ────────────────────────────────
+
+' It stands behind the button and drives in a bow to the long ruler.
+CONST FIELD_Z = 3
+CONST TRAIN_LEN = 4.6
+DIM rail_x AS DOUBLE = button_x + 1.7
+DIM field_x AS DOUBLE = rail_x + 15.5
+DIM rail_at AS ARRAY = ZEROS([121, 2])
+DIM rail_way AS ARRAY = ZEROS([121])
+FOR k = 0 TO 120
+    u = k / 120
+    rail_at[k, 0] = rail_x + 15.5 * u
+    rail_at[k, 1] = FIELD_Z * u * u * (3 - 2 * u) + 3 * SIN(MATH.PI * u) ^ 4
+    IF k > 0 THEN rail_way[k] = rail_way[k - 1] + SQR((rail_at[k, 0] - rail_at[k - 1, 0]) ^ 2 + (rail_at[k, 1] - rail_at[k - 1, 1]) ^ 2)
+NEXT k
+DIM rail_len AS DOUBLE = rail_way[120]
+
+' Where the rail is after so many metres: [x, z, heading in degrees].
+FUNC RailAt(way AS DOUBLE) AS ARRAY
+    DIM at AS DOUBLE = CLAMP(way, 0, rail_len - 0.001)
+    DIM j AS INTEGER = CINT(CLAMP(SUM(rail_way <= at) - 1, 0, 119))
+    DIM share AS DOUBLE = (at - rail_way[j]) / (rail_way[j + 1] - rail_way[j])
+    DIM dx AS DOUBLE = rail_at[j + 1, 0] - rail_at[j, 0]
+    DIM dz AS DOUBLE = rail_at[j + 1, 1] - rail_at[j, 1]
+    RETURN [rail_at[j, 0] + dx * share, rail_at[j, 1] + dz * share, -DEGREES(ATAN2(dz, dx))]
+ENDFUNC
+
+DIM sleepers AS ARRAY = []
+DIM rail_lines AS ARRAY = []
+FOR side = -1 TO 1 STEP 2
+    DIM rail_dots AS ARRAY = []
+    FOR k = 0 TO 120
+        DIM here AS ARRAY = RailAt(rail_len * k / 120)
+        DIM turned AS DOUBLE = RADIANS(here[2])
+        rail_dots = APPEND(rail_dots, [here[0] + SIN(turned) * 0.34 * side, 0.1, here[1] + COS(turned) * 0.34 * side])
+        IF side = 1 ANDALSO k MOD 3 = 0 THEN sleepers = APPEND(sleepers, [here[0], 0.03, here[1], 0, here[2], 0, 1, 1, 1])
+    NEXT k
+    SCENE.ADD(world, SCENE.CREATE("lines", {"positions": rail_dots, "width": 0.07, "worldwidth": TRUE, "color": [190, 190, 200]}))
+NEXT side
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": Box(0.18, 0.06, 1.0), "material": walnut, "instances": sleepers, "castshadow": TRUE, "receiveshadow": TRUE}))
+
+' A wheel with a rim, a hub and spokes, in a node that turns around its axle.
+FUNC SpokeWheel(wagon AS INTEGER, radius AS DOUBLE, spokes AS INTEGER, paint AS INTEGER, x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [x, 0.1 + radius, z]})
+    SCENE.ADD(wagon, node)
+    Child(node, SCENE.CREATE("torus", {"radius": radius - 0.022, "tube": 0.022, "radialsegments": 10, "tubularsegments": 36}), steel, 0, 0, SGN(z) * 0.012)
+    Child(node, SCENE.CREATE("torus", {"radius": radius - 0.045, "tube": 0.026, "radialsegments": 10, "tubularsegments": 36}), paint, 0, 0, 0)
+    LayRod(node, 0.045, 0.09, paint, 0, 0, 0, FALSE)
+    LayRod(node, 0.022, 0.11, brass, 0, 0, 0, FALSE)
+    DIM arms AS ARRAY = []
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO spokes - 1
+        DIM a AS DOUBLE = j * 2 * MATH.PI / spokes
+        arms = APPEND(arms, [COS(a) * radius * 0.45, SIN(a) * radius * 0.45, 0, 0, 0, DEGREES(a), radius * 0.8, 1, 1])
+    NEXT j
+    Many(node, Box(1, 0.018, 0.022), paint, arms)
+    RETURN node
+ENDFUNC
+
+DIM train AS ARRAY = []
+DIM train_back AS ARRAY = [0.85, 2.45, 3.85]
+DIM wheels AS ARRAY = []
+DIM wheel_size AS ARRAY = []
+SUB AddAxle(wagon AS INTEGER, radius AS DOUBLE, spokes AS INTEGER, paint AS INTEGER, x AS DOUBLE)
+    DIM wz AS INTEGER = 0
+    FOR wz = -1 TO 1 STEP 2
+        wheels = APPEND(wheels, SpokeWheel(wagon, radius, spokes, paint, x, wz * 0.36))
+        wheel_size = APPEND(wheel_size, radius)
+    NEXT wz
+    LayRod(wagon, 0.025, 0.7, iron, x, 0.1 + radius, 0, FALSE)
+ENDSUB
+FOR k = 0 TO 2
+    DIM wagon AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(world, wagon)
+    train = APPEND(train, wagon)
+NEXT k
+DIM rivet AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.012, "widthsegments": 8, "heightsegments": 6})
+
+' The engine: frame, boiler with bands, smoke box with its door, funnel, dome.
+CONST DRIVE_R = 0.2
+CONST CRANK = 0.08
+DIM engine AS INTEGER = train[0]
+Child(engine, Box(1.3, 0.1, 0.5), iron, 0, 0.42, 0)
+AddAxle(engine, DRIVE_R, 12, plastic_red, -0.42)
+AddAxle(engine, DRIVE_R, 12, plastic_red, 0.02)
+AddAxle(engine, 0.14, 9, plastic_red, 0.47)
+LayRod(engine, 0.28, 0.85, paints[3], 0.2, 0.74, 0, TRUE)
+FOR k = 0 TO 2
+    LayRod(engine, 0.286, 0.025, brass, -0.08 + k * 0.24, 0.74, 0, TRUE)
+NEXT k
+LayRod(engine, 0.292, 0.2, iron, 0.56, 0.74, 0, TRUE)
+LayRod(engine, 0.22, 0.03, iron, 0.67, 0.72, 0, TRUE)
+LayRod(engine, 0.035, 0.05, brass, 0.69, 0.72, 0, TRUE)
+DIM door_bar AS INTEGER = Child(engine, Box(0.015, 0.17, 0.018), brass, 0.71, 0.72, 0)
+SCENE.SET(door_bar, "rotation", [35, 0, 0])
+Child(engine, Box(0.02, 0.025, 0.2), steel, 0.69, 0.80, -0.12)
+Child(engine, Box(0.02, 0.025, 0.2), steel, 0.69, 0.64, -0.12)
+DIM studs AS ARRAY = []
+FOR k = 0 TO 19
+    studs = APPEND(studs, [0.66, 0.74 + 0.262 * SIN(k * MATH.PI / 10), 0.262 * COS(k * MATH.PI / 10), 0, 0, 0, 1, 1, 1])
+NEXT k
+Many(engine, rivet, brass, studs)
+Child(engine, SCENE.MODEL("lathe", {"points": [0.12, 0, 0.08, 0.05, 0.085, 0.2, 0.15, 0.33, 0.155, 0.37, 0.125, 0.37, 0.07, 0.2, 0, 0.2], "segments": 32}), iron, 0.42, 0.98, 0)
+DIM funnel_rim AS INTEGER = Child(engine, SCENE.CREATE("torus", {"radius": 0.15, "tube": 0.016}), brass, 0.42, 1.34, 0)
+SCENE.SET(funnel_rim, "rotation", [90, 0, 0])
+Child(engine, SCENE.MODEL("lathe", {"points": [0.15, 0, 0.12, 0.04, 0.12, 0.11, 0.1, 0.16, 0.05, 0.195, 0, 0.2], "segments": 32}), brass, 0.08, 0.99, 0)
+Child(engine, SCENE.MODEL("lathe", {"points": [0.03, 0, 0.02, 0.03, 0.02, 0.09, 0.035, 0.1, 0.035, 0.16, 0, 0.18], "segments": 20}), brass, -0.13, 1.0, 0)
+DIM ram AS INTEGER = Child(engine, Rod(0.1, 1.0), paints[2], 0.95, 0.98, 0)
+SCENE.SET(ram, "rotation", [0, 0, 90])
+PHYSICS.BODY(ram, {"motion": "kinematic", "shape": "cylinder", "friction": 0.2})
+LayRod(engine, 0.112, 0.06, brass, 0.72, 0.98, 0, TRUE)
+LayRod(engine, 0.112, 0.06, brass, 1.36, 0.98, 0, TRUE)
+Many(engine, SCENE.CREATE("cylinder", {"radiustop": 0.103, "radiusbottom": 0.103, "height": 0.07}), plastic_red, [[0.92, 0.98, 0, 0, 0, 90, 1, 1, 1], [1.06, 0.98, 0, 0, 0, 90, 1, 1, 1], [1.2, 0.98, 0, 0, 0, 90, 1, 1, 1]])
+
+' The cab: walls with windows, a bent roof, and the driver.
+FOR side = -1 TO 1 STEP 2
+    Child(engine, SCENE.MODEL("extrude", {"shape": [-0.64, 0.46, -0.2, 0.46, -0.2, 1.22, -0.64, 1.22], "holes": [[-0.56, 0.84, -0.3, 0.84, -0.3, 1.1, -0.34, 1.14, -0.52, 1.14, -0.56, 1.1]], "depth": 0.03}), plastic_red, 0, 0, side * 0.3 - 0.015)
+    Child(engine, Box(0.3, 0.022, 0.05), brass, -0.43, 0.83, side * 0.31)
+    LayRod(engine, 0.011, 0.72, brass, 0.2, 0.9, side * 0.275, TRUE)
+    Many(engine, rivet, brass, [[-0.1, 0.9, side * 0.26, 0, 0, 0, 1.6, 1.6, 2], [0.2, 0.9, side * 0.26, 0, 0, 0, 1.6, 1.6, 2], [0.5, 0.9, side * 0.26, 0, 0, 0, 1.6, 1.6, 2]])
+    ' Running board, steps, cylinder with its covers, buffer and lamp.
+    Child(engine, Box(0.88, 0.025, 0.16), walnut, 0.24, 0.545, side * 0.34)
+    Child(engine, Box(0.88, 0.035, 0.015), brass, 0.24, 0.54, side * 0.42)
+    Child(engine, Box(0.16, 0.02, 0.1), iron, -0.56, 0.3, side * 0.42)
+    Child(engine, Box(0.02, 0.2, 0.08), iron, -0.63, 0.38, side * 0.4)
+    LayRod(engine, 0.075, 0.22, paints[3], 0.56, 0.1 + DRIVE_R, side * 0.47, TRUE)
+    LayRod(engine, 0.08, 0.025, brass, 0.45, 0.1 + DRIVE_R, side * 0.47, TRUE)
+    LayRod(engine, 0.08, 0.025, brass, 0.67, 0.1 + DRIVE_R, side * 0.47, TRUE)
+    LayRod(engine, 0.03, 0.1, iron, 0.74, 0.42, side * 0.22, TRUE)
+    LayRod(engine, 0.06, 0.025, steel, 0.79, 0.42, side * 0.22, TRUE)
+NEXT side
+DIM cab_studs AS ARRAY = []
+FOR k = 0 TO 7
+    cab_studs = APPEND(cab_studs, [-0.62, 0.5 + k * 0.095, 0.318, 0, 0, 0, 1, 1, 1])
+    cab_studs = APPEND(cab_studs, [-0.22, 0.5 + k * 0.095, 0.318, 0, 0, 0, 1, 1, 1])
+NEXT k
+Many(engine, rivet, brass, cab_studs)
+DIM round_left AS ARRAY = []
+DIM round_right AS ARRAY = []
+DIM roof_top AS ARRAY = []
+DIM roof_low AS ARRAY = []
+FOR k = 0 TO 15
+    round_left = APPEND(round_left, [-0.15 + 0.08 * COS(k * MATH.PI / 8), 1.1 + 0.08 * SIN(k * MATH.PI / 8)])
+    round_right = APPEND(round_right, [0.15 + 0.08 * COS(k * MATH.PI / 8), 1.1 + 0.08 * SIN(k * MATH.PI / 8)])
+    u = RADIANS(50 + 80 * k / 15)
+    roof_top = APPEND(roof_top, [0.59 * COS(u), 0.74 + 0.59 * SIN(u)])
+    u = RADIANS(130 - 80 * k / 15)
+    roof_low = APPEND(roof_low, [0.56 * COS(u), 0.74 + 0.56 * SIN(u)])
+NEXT k
+DIM cab_front AS INTEGER = Child(engine, SCENE.MODEL("extrude", {"shape": [-0.29, 0.46, 0.29, 0.46, 0.29, 1.22, -0.29, 1.22], "holes": [round_left, round_right], "depth": 0.03}), plastic_red, -0.23, 0, 0)
+SCENE.SET(cab_front, "rotation", [0, 90, 0])
+FOR side = -1 TO 1 STEP 2
+    DIM porthole AS INTEGER = Child(engine, SCENE.CREATE("torus", {"radius": 0.085, "tube": 0.012}), brass, -0.195, 1.1, side * 0.15)
+    SCENE.SET(porthole, "rotation", [0, 90, 0])
+NEXT side
+DIM roof AS INTEGER = Child(engine, SCENE.MODEL("extrude", {"shape": APPEND(roof_top, roof_low), "depth": 0.62}), iron, -0.76, 0, 0)
+SCENE.SET(roof, "rotation", [0, 90, 0])
+DIM face_paint AS INTEGER = Paint([240, 190, 150], 0.5, 0)
+Child(engine, Rod(0.1, 0.4), paints[5], -0.44, 0.72, 0.1)
+Child(engine, SCENE.CREATE("sphere", {"radius": 0.09}), face_paint, -0.44, 0.98, 0.1)
+Child(engine, Rod(0.094, 0.05), grip, -0.44, 1.05, 0.1)
+Child(engine, Box(0.09, 0.012, 0.11), grip, -0.36, 1.03, 0.12)
+Many(engine, rivet, grip, [[-0.365, 0.99, 0.14, 0, 0, 0, 1, 1.3, 1], [-0.395, 0.985, 0.175, 0, 0, 0, 1, 1.3, 1], [-0.35, 0.96, 0.15, 0, 0, 0, 0.1, 0.1, 0.1]])
+SCENE.ADD(engine, SCENE.CREATE("label", {"text": "1964", "size": 0.13, "color": [250, 214, 120], "align": "center", "position": [-0.42, 0.6, 0.32]}))
+
+' The beam in front with the hook, and two lamps whose glass glows later.
+Child(engine, Box(0.05, 0.15, 0.72), plastic_red, 0.68, 0.42, 0)
+Child(engine, SCENE.CREATE("torus", {"radius": 0.04, "tube": 0.013}), steel, 0.75, 0.4, 0)
+DIM lamp_glass AS INTEGER = SCENE.CREATE("standard", {"color": [250, 240, 214], "roughness": 0.15, "emissive": [255, 214, 140], "emissiveintensity": 0})
+FOR side = -1 TO 1 STEP 2
+    LayRod(engine, 0.06, 0.1, brass, 0.69, 0.56, side * 0.24, TRUE)
+    LayRod(engine, 0.048, 0.02, lamp_glass, 0.745, 0.56, side * 0.24, TRUE)
+    Child(engine, Rod(0.02, 0.06), brass, 0.69, 0.63, side * 0.24)
+NEXT side
+
+' The rods of both sides: the long one joins the drive wheels, the thin one
+' goes to the piston. Their places are set with the train.
+DIM rod_steel AS INTEGER = Paint([206, 210, 218], 0.5, 0.25)
+DIM side_rods AS ARRAY = []
+DIM main_rods AS ARRAY = []
+DIM pistons AS ARRAY = []
+CONST MAIN_LEN = 0.32
+FOR side = -1 TO 1 STEP 2
+    DIM side_rod AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(engine, side_rod)
+    Child(side_rod, Box(0.44, 0.032, 0.018), rod_steel, 0, 0, 0)
+    LayRod(side_rod, 0.032, 0.03, brass, -0.22, 0, 0, FALSE)
+    LayRod(side_rod, 0.032, 0.03, brass, 0.22, 0, 0, FALSE)
+    side_rods = APPEND(side_rods, side_rod)
+    main_rods = APPEND(main_rods, Child(engine, Box(MAIN_LEN, 0.028, 0.016), rod_steel, 0, 0, 0))
+    DIM piston AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(engine, piston)
+    Child(piston, Box(0.06, 0.06, 0.04), brass, 0, 0, 0)
+    LayRod(piston, 0.013, 0.24, steel, 0.12, 0, 0, TRUE)
+    pistons = APPEND(pistons, piston)
+NEXT side
+
+' The wagons: planks between iron posts, with a load of marbles.
+FOR k = 1 TO 2
+    Child(train[k], Box(1.3, 0.08, 0.5), walnut, 0, 0.4, 0)
+    Child(train[k], Box(1.24, 0.03, 0.6), pine, 0, 0.45, 0)
+    AddAxle(train[k], 0.16, 8, iron, -0.4)
+    AddAxle(train[k], 0.16, 8, iron, 0.4)
+    DIM slats AS ARRAY = []
+    DIM ends AS ARRAY = []
+    FOR p = 0 TO 2
+        FOR side = -1 TO 1 STEP 2
+            slats = APPEND(slats, [0, 0.515 + p * 0.115, side * 0.29, 0, 0, 0, 1, 1, 1])
+            ends = APPEND(ends, [side * 0.59, 0.515 + p * 0.115, 0, 0, 0, 0, 1, 1, 1])
+        NEXT side
+    NEXT p
+    Many(train[k], Box(1.2, 0.1, 0.035), paints[k * 2], slats)
+    Many(train[k], Box(0.035, 0.1, 0.54), paints[k * 2], ends)
+    DIM posts AS ARRAY = []
+    DIM bolts AS ARRAY = []
+    FOR p = 0 TO 3
+        FOR side = -1 TO 1 STEP 2
+            posts = APPEND(posts, [-0.585 + p * 0.39, 0.63, side * 0.315, 0, 0, 0, 1, 1, 1])
+            bolts = APPEND(bolts, [-0.585 + p * 0.39, 0.515, side * 0.328, 0, 0, 0, 1, 1, 1])
+            bolts = APPEND(bolts, [-0.585 + p * 0.39, 0.63, side * 0.328, 0, 0, 0, 1, 1, 1])
+            bolts = APPEND(bolts, [-0.585 + p * 0.39, 0.745, side * 0.328, 0, 0, 0, 1, 1, 1])
+        NEXT side
+    NEXT p
+    Many(train[k], Box(0.045, 0.36, 0.015), iron, posts)
+    Many(train[k], rivet, brass, bolts)
+    FOR side = -1 TO 1 STEP 2
+        Child(train[k], Box(0.09, 0.1, 0.05), brass, -0.4, 0.28, side * 0.42)
+        Child(train[k], Box(0.09, 0.1, 0.05), brass, 0.4, 0.28, side * 0.42)
+        Child(train[k], Box(0.9, 0.03, 0.03), iron, 0, 0.345, side * 0.42)
+    NEXT side
+    Child(train[k], Box(0.56, 0.14, 0.014), walnut, 0, 0.64, 0.335)
+    SCENE.ADD(train[k], SCENE.CREATE("label", {"text": IIF(k = 1, "jdBasic", "EXPRESS"), "size": 0.1, "color": [250, 244, 226], "align": "center", "position": [0, 0.605, 0.345]}))
+    ' The coupling to the one in front.
+    DIM gap_len AS DOUBLE = train_back[k] - train_back[k - 1] - 1.3
+    LayRod(train[k], 0.022, gap_len + 0.1, steel, 0.65 + gap_len / 2, 0.4, 0, TRUE)
+    Child(train[k], SCENE.CREATE("torus", {"radius": 0.04, "tube": 0.014}), brass, 0.65 + gap_len / 2, 0.4, 0)
+NEXT k
+DIM freight AS INTEGER = 0
+FOR freight = 0 TO 7
+    Child(train[1 + freight \ 4], SCENE.CREATE("sphere", {"radius": 0.19}), Paint([[230, 70, 60], [60, 130, 230], [250, 200, 60], [70, 190, 110]][freight MOD 4], 0.08, 0.15), -0.39 + (freight MOD 4) * 0.26, 0.72, IIF(freight MOD 2 = 0, 0.1, -0.1))
+NEXT freight
+DIM head_lamp AS INTEGER = SCENE.CREATE("spot", {"position": [0.8, 0.95, 0], "target": [0, 0, 0], "color": [255, 226, 170], "intensity": 0, "distance": 14, "angle": 34, "penumbra": 0.6})
+SCENE.ADD(world, head_lamp)
+DIM steam AS INTEGER = SCENE.CREATE("emitter", {"rate": 45, "start": NEVER, "duration": 5, "life": 1.5, "lifespread": 0.4, "radius": 0.05, "velocity": [0, 1.4, 0], "spread": 22, _
+    "size": 0.16, "sizeend": 0.7, "color": [210, 206, 210], "colorend": [236, 234, 238], "opacity": 0.3, "opacityend": 0, "seed": 91})
+SCENE.SET(steam, "position", [0.42, 1.36, 0])
+SCENE.ADD(engine, steam)
+
+' Puts the engine so many metres along the rail, the wagons behind it.
+SUB DriveTrain(way AS DOUBLE)
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO 2
+        DIM spot AS ARRAY = RailAt(way - train_back[j])
+        SCENE.SET(train[j], "position", [spot[0], 0, spot[1]])
+        SCENE.SET(train[j], "rotation", [0, spot[2], 0])
+    NEXT j
+    FOR j = 0 TO LEN(wheels) - 1
+        SCENE.SET(wheels[j], "rotation", [0, 0, -DEGREES(way / wheel_size[j])])
+    NEXT j
+    ' The cranks of the two sides stand a quarter turn apart.
+    FOR j = 0 TO 1
+        DIM a AS DOUBLE = -way / DRIVE_R + j * MATH.PI / 2
+        DIM pin_x AS DOUBLE = CRANK * COS(a)
+        DIM pin_y AS DOUBLE = CRANK * SIN(a)
+        DIM out_z AS DOUBLE = j * 2 - 1
+        DIM reach AS DOUBLE = SQR(MAIN_LEN * MAIN_LEN - pin_y * pin_y)
+        SCENE.SET(side_rods[j], "position", [pin_x - 0.2, 0.1 + DRIVE_R + pin_y, out_z * 0.425])
+        SCENE.SET(main_rods[j], "position", [0.02 + pin_x + reach / 2, 0.1 + DRIVE_R + pin_y / 2, out_z * 0.45])
+        SCENE.SET(main_rods[j], "rotation", [0, 0, -DEGREES(ATAN2(pin_y, reach))])
+        SCENE.SET(pistons[j], "position", [0.02 + pin_x + reach, 0.1 + DRIVE_R, out_z * 0.47])
+    NEXT j
+    DIM nose AS ARRAY = RailAt(way)
+    SCENE.SET(head_lamp, "position", [nose[0], 0.9, nose[1]])
+    DIM ahead AS DOUBLE = RADIANS(nose[2])
+    SCENE.SET(head_lamp, "target", [nose[0] + 4 * COS(ahead), 0.1, nose[1] - 4 * SIN(ahead)])
+ENDSUB
+DriveTrain(TRAIN_LEN)
+
+' ── station 11: the field ────────────────────────────────
+
+' 99 columns of 41 dominoes. Each one is a group with a body; they are drawn
+' as instances, one mesh for every BLOCK columns. Cells are counted down a
+' column, then on to the next.
+CONST COLS = 99
+CONST ROWS = 41
+CONST BLOCK = 8
+CONST N_CELLS = 4059
+DIM ruler AS INTEGER = Part(Box(0.12, 1.2, ROWS * LANE), pine, field_x, 0.6, FIELD_Z)
+PHYSICS.BODY(ruler, {"mass": 2400, "friction": 0.6, "asleep": TRUE})
+DIM ticks_at AS ARRAY = []
+FOR k = 0 TO 110
+    ticks_at = APPEND(ticks_at, [-0.064, 0.6 - IIF(k MOD 10 = 0, 0.2, IIF(k MOD 5 = 0, 0.14, 0.09)), (k - 55) * 0.2, 0, 0, 0, 1, IIF(k MOD 10 = 0, 0.4, IIF(k MOD 5 = 0, 0.28, 0.18)), 1])
+NEXT k
+SCENE.ADD(ruler, SCENE.CREATE("mesh", {"geometry": Box(0.01, 1, 0.025), "material": rubber, "instances": ticks_at}))
+
+DIM cells AS ARRAY = ZEROS([N_CELLS])
+DIM cell_bodies AS ARRAY = ZEROS([N_CELLS])
+DIM poses AS ARRAY = ZEROS([N_CELLS * 9])
+DIM cell_col AS ARRAY = FLOOR(IOTA(N_CELLS, 0) / ROWS)
+DIM cell_row AS ARRAY = IOTA(N_CELLS, 0) - cell_col * ROWS
+DIM c AS INTEGER = 0
+DIM r AS INTEGER = 0
+DIM cell AS INTEGER = 0
+FOR c = 0 TO COLS - 1
+    FOR r = 0 TO ROWS - 1
+        cell = c * ROWS + r
+        DIM stone AS INTEGER = SCENE.CREATE("group", {"position": [field_x + (c + 1) * GAP, 0.5, FIELD_Z + (r - 20) * LANE]})
+        SCENE.ADD(world, stone)
+        cells[cell] = stone
+        cell_bodies[cell] = PHYSICS.BODY(stone, {"size": [0.12, 1, 0.5], "friction": 0.6, "asleep": TRUE})
+        poses[cell * 9] = field_x + (c + 1) * GAP
+        poses[cell * 9 + 1] = 0.5
+        poses[cell * 9 + 2] = FIELD_Z + (r - 20) * LANE
+        poses[cell * 9 + 6] = 1
+        poses[cell * 9 + 7] = 1
+        poses[cell * 9 + 8] = 1
+    NEXT r
+NEXT c
+DIM field_to AS DOUBLE = field_x + COLS * GAP + 1
+DIM field_mid AS DOUBLE = (field_x + field_to) / 2 + 0.4
+
+' Letters of 5 x 7 cells, seven rows of five each.
+DIM font AS MAP = {}
+font{"j"} = "...#......" + "..##....#." + "...#.#..#." + ".##.."
+font{"d"} = "....#....#" + ".##.##..##" + "#...##...#" + ".####"
+font{"B"} = "####.#...#" + "#...#####." + "#...##...#" + "####."
+font{"a"} = ".........." + ".###.....#" + ".#####...#" + ".####"
+font{"s"} = ".........." + ".#####...." + ".###.....#" + "####."
+font{"i"} = "..#......." + ".##....#.." + "..#....#.." + ".###."
+font{"c"} = ".........." + ".###.#...." + "#....#...#" + ".###."
+font{"0"} = ".###.#...#" + "#..###.#.#" + "##..##...#" + ".###."
+font{"*"} = ".....#.#.#" + ".###.#####" + ".###.#.#.#" + "....."
+font{"2"} = ".###.#...#" + "....#...#." + "..#...#..." + "#####"
+font{"P"} = "####.#...#" + "#...#####." + "#....#...." + "#...."
+font{"R"} = "####.#...#" + "#...#####." + "#.#..#..#." + "#...#"
+font{"I"} = ".###...#.." + "..#....#.." + "..#....#.." + ".###."
+font{"N"} = "#...###..#" + "#.#.##..##" + "#...##...#" + "#...#"
+font{"T"} = "#####..#.." + "..#....#.." + "..#....#.." + "..#.."
+font{CHR$(34)} = ".#.#..#.#." + ".#.#......" + ".........." + "....."
+font{"_"} = REPEAT$("#", 35)
+
+' The cells a letter lights, counted from its upper left corner, with each
+' dot as big x big cells.
+FUNC LetterCells(letter$ AS STRING, big AS INTEGER) AS ARRAY
+    DIM lit AS ARRAY = []
+    IF NOT MAP.EXISTS(font, letter$) THEN RETURN lit
+    DIM dots$ AS STRING = font{letter$}
+    DIM j AS INTEGER = 0
+    DIM bx AS INTEGER = 0
+    DIM by AS INTEGER = 0
+    FOR j = 0 TO 34
+        IF MID$(dots$, j, 1) = "#" THEN
+            FOR bx = 0 TO big - 1
+                FOR by = 0 TO big - 1
+                    lit = APPEND(lit, ((j MOD 5) * big + bx) * ROWS + (j \ 5) * big + by)
+                NEXT by
+            NEXT bx
+        ENDIF
+    NEXT j
+    RETURN lit
+ENDFUNC
+
+DIM small AS MAP = {}
+DIM letter_key AS VARIANT
+FOR EACH letter_key IN MAP.KEYS(font)
+    DIM key_text$ AS STRING = letter_key
+    small{key_text$} = LetterCells(key_text$, 1)
+NEXT letter_key
+
+' The word, each letter twice as large, in the middle. letter_of holds for
+' every cell which letter of it lights there, from 1, or 0.
+CONST WORD$ = "jdBasic"
+CONST WORD_COL = 8
+CONST WORD_ROW = 13
+DIM letter_of AS ARRAY = ZEROS([N_CELLS])
+FOR k = 0 TO 6
+    DIM stroke AS ARRAY = LetterCells(MID$(WORD$, k, 1), 2)
+    letter_of[stroke + (WORD_COL + k * 12) * ROWS + WORD_ROW] = k + 1
+NEXT k
+DIM word_mask AS ARRAY = ZEROS([N_CELLS])
+word_mask = (letter_of > 0) * 1.0
+
+CONST INK_R = 40
+CONST INK_G = 230
+CONST INK_B = 80
+DIM stone_paint AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "roughness": 0.4, "emissive": [36, 255, 84], "emissiveintensity": 1.5})
+DIM n_blocks AS INTEGER = (COLS + BLOCK - 1) \ BLOCK
+DIM screens AS ARRAY = []
+FUNC CellsIn(b AS INTEGER) AS INTEGER
+    RETURN MIN([BLOCK, COLS - b * BLOCK]) * ROWS
+ENDFUNC
+DIM b AS INTEGER = 0
+FOR b = 0 TO n_blocks - 1
+    DIM n_in AS INTEGER = CellsIn(b)
+    DIM from_cell AS INTEGER = b * BLOCK * ROWS
+    DIM is_ink AS ARRAY = word_mask[from_cell + IOTA(n_in, 0)]
+    DIM pane AS INTEGER = SCENE.CREATE("mesh", {"geometry": tile_geo, "material": stone_paint, "instances": poses[from_cell * 9 + IOTA(n_in * 9, 0)], _
+        "instancecolors": TRANSPOSE(STACK(0, 10 + (INK_R - 10) * is_ink, 10 + (INK_G - 10) * is_ink, 12 + (INK_B - 12) * is_ink)), "instanceemissive": ZEROS([n_in, 3]), "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(world, pane)
+    screens = APPEND(screens, pane)
+NEXT b
+
+' Shows a brightness from 0 to 1 for every cell as glow of the stones.
+DIM glow_shown AS ARRAY = ZEROS([N_CELLS])
+DIM triple AS ARRAY = FLOOR(IOTA(BLOCK * ROWS * 3, 0) / 3)
+SUB ShowGlow(level AS ARRAY)
+    glow_shown = CLAMP(level, 0, 1)
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n_blocks - 1
+        DIM n_here AS INTEGER = CellsIn(j)
+        SCENE.SET(screens[j], "instanceemissive", RESHAPE(255 * glow_shown[j * BLOCK * ROWS + triple[IOTA(n_here * 3, 0)]], [n_here, 3]))
+    NEXT j
+ENDSUB
+
+' All stones turn black: from now on only their glow shows anything.
+SUB BlackenStones()
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n_blocks - 1
+        SCENE.SET(screens[j], "instancecolors", ONES([CellsIn(j), 3]) * 10)
+    NEXT j
+ENDSUB
+
+AddTower(crane[0] + 3.0, -2.3, 4)
+AddTower(crane[0] + 5.2, -2.6, 5)
+AddTower(crane[0] + 7.6, -3.0, 6)
+AddTower(crane[0] + 9.6, -3.2, 4)
+AddTower(button_x - 1.5, -3.4, 5)
+AddTower(button_x + 0.5, -3.0, 6)
+DIM marble_geo AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.22})
+FOR k = 0 TO 47
+    DIM mx AS DOUBLE = crane[0] + 1.5 + RNG.NEXT(mess) * (button_x - crane[0])
+    DIM mz AS DOUBLE = (0.5 + 2.2 * RNG.NEXT(mess)) * IIF(k MOD 2 = 0, 1, -1)
+    DIM marble AS INTEGER = Part(marble_geo, Paint(glassy[k MOD 8], 0.08, 0.15), mx, 0.22, mz)
+    PHYSICS.BODY(marble, {"shape": "sphere", "radius": 0.22, "mass": 0.6, "friction": 0.4, "damping": 0.25, "asleep": TRUE})
+    loose = APPEND(loose, marble)
+    Occupy(mx, mz, 0.22)
+NEXT k
+
+' What only lies about is laid last, the large things first, around all that
+' stands there by now.
+DIM white AS INTEGER = Paint([255, 255, 255], 0.1, 0.15)
+DIM block_paint AS INTEGER = Timber([255, 255, 255], 0.5)
+Strew(Box(2.2, 1.1, 1.1), block_paint, Scatter(40, 0, 0, TRUE, SquarePrint(1.1, 2)), 0.55, [0, 0], block_tints, 5)
+Strew(Box(1.1, 1.1, 1.1), block_paint, Scatter(90, 0, 0, TRUE, SquarePrint(1.1, 1)), 0.55, [0, 0], block_tints, 1)
+Strew(Rod(0.55, 2.2), block_paint, Scatter(30, 0, 0, TRUE, RoundPrint(0.55)), 1.1, [0, 0], block_tints, 1)
+Strew(SCENE.CREATE("cylinder", {"radiustop": 0.13, "radiusbottom": 0.13, "height": 3.2, "radialsegments": 6}), Paint([255, 255, 255], 0.5, 0), Scatter(120, 1.9, 5.6, FALSE, RodPrint(3.2, 0.2)), 0.13, [0, 90], lacquer, 3)
+Strew(SCENE.CREATE("cylinder", {"radiustop": 0.42, "radiusbottom": 0.42, "height": 0.06, "radialsegments": 28}), Paint([255, 255, 255], 0.25, 1), Scatter(70, 1.8, 5.6, FALSE, RoundPrint(0.42)), 0.03, [0, 0], [[230, 180, 84], [200, 120, 84], [214, 214, 222]], 1)
+Strew(SCENE.CREATE("cylinder", {"radiustop": 0.36, "radiusbottom": 0.36, "height": 0.09, "radialsegments": 24}), Paint([255, 255, 255], 0.35, 0), Scatter(180, 1.8, 5.6, FALSE, RoundPrint(0.36)), 0.045, [0, 0], glassy, 1)
+Strew(SCENE.CREATE("sphere", {"radius": 0.32}), white, Scatter(60, 2, 5, FALSE, RoundPrint(0.32)), 0.32, [0, 0], glassy, 5)
+Strew(Box(0.34, 0.34, 0.34), Paint([255, 255, 255], 0.3, 0), Scatter(60, 1.8, 5.2, FALSE, SquarePrint(0.34, 1)), 0.17, [0, 0], [[250, 250, 250], [220, 50, 50], [50, 50, 60]], 1)
+Strew(SCENE.CREATE("sphere", {"radius": 0.2}), white, Scatter(330, 1.8, 5.4, FALSE, RoundPrint(0.2)), 0.2, [0, 0], glassy, 3)
+
+' Balloons float on their strings beside the books.
+DIM balloons AS ARRAY = []
+DIM pegs AS ARRAY = []
+DIM lifts AS ARRAY = []
+DIM knot_geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0.02, "radiusbottom": 0.09, "height": 0.12})
+
+' Where the string is tied: the neck of the balloon, however it leans.
+FUNC NeckOf(node AS INTEGER) AS ARRAY
+    DIM at AS ARRAY = SCENE.GET(node, "position")
+    DIM q AS ARRAY = SCENE.GET(node, "quaternion")
+    RETURN [at[0] - NECK * 2 * (q[0] * q[1] - q[3] * q[2]), at[1] - NECK * (1 - 2 * (q[0] * q[0] + q[2] * q[2])), at[2] - NECK * 2 * (q[1] * q[2] + q[3] * q[0])]
+ENDFUNC
+FOR k = 0 TO 11
+    DIM peg AS ARRAY = [crane[0] + 3 + k * 1.7, 0.05, IIF(k MOD 2 = 0, -5.2, 5.4)]
+    DIM skin AS INTEGER = SCENE.CREATE("standard", {"color": lacquer[(k * 3) MOD 8], "roughness": 0.12, "opacity": 0.72, "transparent": TRUE, "translucency": 0.5})
+    DIM balloon AS INTEGER = Part(SCENE.CREATE("sphere", {"radius": 0.55}), skin, peg[0], 2.6 + (k MOD 3) * 0.5, peg[2])
+    SCENE.SET(balloon, "scale", [1, 1.2, 1])
+    SCENE.SET(balloon, "sortfaces", TRUE)
+    Child(balloon, knot_geo, paints[(k * 3) MOD 8], 0, -0.58, 0)
+    DIM lift AS INTEGER = PHYSICS.BODY(balloon, {"shape": "sphere", "radius": 0.55, "mass": 2, "gravity": -0.25, "damping": 0.25})
+    PHYSICS.JOINT(lift, 0, {"kind": "distance", "anchor": NeckOf(balloon), "anchorb": peg, "min": 0, "max": 2.6 + (k MOD 3) * 0.5 - NECK})
+    balloons = APPEND(balloons, balloon)
+    lifts = APPEND(lifts, lift)
+    pegs = APPEND(pegs, [peg])
+NEXT k
+DIM strings AS INTEGER = SCENE.CREATE("lines", {"positions": [0, 0, 0, 0, 1, 0], "mode": "segments", "width": 1.5 * px, "color": [230, 226, 214]})
+SCENE.ADD(world, strings)
+
+' Fairy lights hang in bows along the back wall; the button switches them on.
+DIM bulb_at AS ARRAY = []
+DIM bulb_tint AS ARRAY = []
+DIM cord AS ARRAY = []
+
+FOR b = 0 TO N_BULBS - 1
+    DIM hang AS DOUBLE = 5.6 - 1.3 * SIN(MATH.PI * ((b MOD 12) / 12))
+    bulb_at = APPEND(bulb_at, [-12 + b, hang, -11.4, 0, 0, 0, 1, 1, 1])
+    bulb_tint = APPEND(bulb_tint, glassy[b MOD 4])
+    cord = APPEND(cord, [-12 + b, hang + 0.2, -11.4])
+NEXT b
+DIM bulb_glass AS INTEGER = SCENE.CREATE("standard", {"color": [150, 150, 150], "roughness": 0.2, "emissive": [255, 255, 255], "emissiveintensity": 3})
+DIM bulbs AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.24}), "material": bulb_glass, "instances": bulb_at, "instancecolors": bulb_tint, _
+    "instanceemissive": ZEROS([N_BULBS, 3])})
+DIM bulb_glow AS ARRAY = 128 + FLATTEN(bulb_tint) / 2
+DIM bulb_of AS ARRAY = FLOOR(IOTA(N_BULBS * 3, 0) / 3)
+SCENE.ADD(world, bulbs)
+SCENE.ADD(world, SCENE.CREATE("lines", {"positions": FLATTEN(cord), "width": 2 * px, "color": [40, 60, 40]}))
+DIM lamp_homes AS ARRAY = [[8, 5, -8.6], [36, 5, -8.6], [60, 5, -6.6], [80, 5, -8.6], [97, 6, -9], [112, 6, -9], [127, 6, -9]]
+DIM glow AS ARRAY = []
+FOR b = 0 TO 6
+    DIM lamp AS INTEGER = SCENE.CREATE("point", {"position": lamp_homes[b], "color": [255, 196, 120], "intensity": 0, "distance": 40})
+    SCENE.ADD(world, lamp)
+    glow = APPEND(glow, lamp)
+NEXT b
+
+' Dust in the light of the window.
+FOR b = 0 TO 3
+    DIM dust AS INTEGER = SCENE.CREATE("emitter", {"rate": 20, "burst": 200, "life": 14, "lifespread": 0.4, "radius": 9, "velocity": [0.05, 0.03, 0], "spread": 180, _
+        "size": 0.014, "sizeend": 0.014, "color": [255, 240, 210], "colorend": [255, 240, 210], "intensity": 1.2, "opacity": 0.5, "opacityend": 0, "blending": "additive", "seed": 60 + b})
+    SCENE.SET(dust, "wander", 0.5)
+    SCENE.SET(dust, "wanderspeed", 0.15)
+    SCENE.SET(dust, "position", [6 + b * 24, 4.5, 1])
+    SCENE.ADD(world, dust)
+NEXT b
+
+' ── confetti and sparklers ───────────────────────────────
+
+DIM tints AS ARRAY = [[255, 40, 90], [40, 160, 255], [255, 210, 30], [60, 220, 80], [180, 80, 255]]
+DIM confetti AS ARRAY = []
+FOR k = 0 TO 9
+    DIM piece AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 420, "start": NEVER, "life": 10, "lifespread": 0.2, "velocity": [0, 15, 0], "spread": 30, _
+        "speedspread": 0.45, "gravity": [0, -3, 0], "size": 0.13, "sizeend": 0.13, "color": tints[k MOD 5], "colorend": tints[k MOD 5], _
+        "opacity": 1, "opacityend": 0.7, "seed": 300 + k})
+    SCENE.SET(piece, "drag", 2.4)
+    SCENE.SET(piece, "spin", 420)
+    SCENE.SET(piece, "spinspread", 1)
+    SCENE.SET(piece, "flutter", 600)
+    SCENE.SET(piece, "wander", 0.5)
+    SCENE.SET(piece, "wanderspeed", 0.4)
+    SCENE.SET(piece, "landing", TRUE)
+    SCENE.SET(piece, "floor", 0)
+    SCENE.SET(piece, "position", [field_mid - 18 + (k MOD 5) * 9, 0.3, IIF(k < 5, FIELD_Z - 12.4, FIELD_Z + 12.4)])
+    SCENE.SET(piece, "rotation", [IIF(k < 5, -14, 14), 0, 0])
+    SCENE.ADD(world, piece)
+    confetti = APPEND(confetti, piece)
+NEXT k
+DIM sparks AS ARRAY = [[255, 220, 150], [255, 190, 90], [255, 240, 200]]
+DIM shells AS ARRAY = []
+FOR k = 0 TO 13
+    DIM shell AS INTEGER = SCENE.CREATE("emitter", {"rate": 900, "start": NEVER, "duration": 5, "life": 0.6, "lifespread": 0.5, "velocity": [0, 5, 0], "spread": 70, _
+        "speedspread": 0.6, "gravity": [0, -9, 0], "size": 0.05, "sizeend": 0.01, "color": sparks[k MOD 3], "colorend": [255, 120, 30], _
+        "intensity": 4, "blending": "additive", "seed": 100 + k})
+    SCENE.SET(shell, "position", [field_x - 1.5 + k * 3.7, 0.2, IIF(k MOD 2 = 0, FIELD_Z - 12.6, FIELD_Z + 12.6)])
+    SCENE.ADD(world, shell)
+    shells = APPEND(shells, shell)
+NEXT k
+
+' A band of things in front of the field.
+Strew(SCENE.CREATE("sphere", {"radius": 0.32}), white, Scatter(70, 15.8, 19, FALSE, RoundPrint(0.32)), 0.32, [0, 0], glassy, 5)
+Strew(SCENE.CREATE("sphere", {"radius": 0.2}), white, Scatter(110, 15.8, 19, FALSE, RoundPrint(0.2)), 0.2, [0, 0], glassy, 3)
+Strew(SCENE.CREATE("cylinder", {"radiustop": 0.13, "radiusbottom": 0.13, "height": 3.2, "radialsegments": 6}), Paint([255, 255, 255], 0.5, 0), Scatter(40, 16, 19, FALSE, RodPrint(3.2, 0.2)), 0.13, [0, 90], lacquer, 3)
+
+' Sunlight that falls through the window in shafts, strongest in the middle
+' of each and fading to its edges and to the floor.
+DIM beams AS ARRAY = []
+FOR k = 0 TO 6
+    DIM bx AS DOUBLE = -4 + k * 11
+    DIM half AS DOUBLE = 1.1 + 0.5 * (k MOD 3)
+    DIM beam_at AS ARRAY = [bx - half - 13, 24, 12, bx - 13, 24, 12, bx + half - 13, 24, 12, _
+        bx - half * 1.5 - 4, 8, 1.5, bx - 4, 8, 1.5, bx + half * 1.5 - 4, 8, 1.5, _
+        bx - half * 1.8, 0.02, -4, bx, 0.02, -4, bx + half * 1.8, 0.02, -4]
+    DIM beam_tint AS ARRAY = [0, 0, 0, 120, 108, 84, 0, 0, 0, 0, 0, 0, 90, 80, 62, 0, 0, 0, 0, 0, 0, 20, 18, 14, 0, 0, 0]
+    DIM beam_paint AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "transparent": TRUE, "blending": "additive", "opacity": 0.3, "side": "both"})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": beam_at, "colors": beam_tint, _
+        "indices": [0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5, 3, 6, 4, 4, 6, 7, 4, 7, 5, 5, 7, 8]}), "material": beam_paint}))
+    beams = APPEND(beams, beam_paint)
+NEXT k
+
+' While the screen plays, the lamps stand low around the field and are its
+' light on the floor: four behind it, three before it.
+CONST LAMP_FROM = 0
+SUB LampsToScreen(green AS BOOLEAN)
+    DIM j AS INTEGER = 0
+    FOR j = LAMP_FROM TO 6
+        IF green THEN
+            IF j < 4 THEN SCENE.SET(glow[j], "position", [field_x + 5 + j * 11.0, 1.6, -9.6]) ELSE SCENE.SET(glow[j], "position", [field_x + 7 + (j - 4) * 14.5, 1.6, 16.2])
+            SCENE.SET(glow[j], "color", [60, 255, 110])
+        ELSE
+            SCENE.SET(glow[j], "position", lamp_homes[j])
+            SCENE.SET(glow[j], "color", [255, 196, 120])
+        ENDIF
+    NEXT j
+ENDSUB
+
+' ── sound ────────────────────────────────────────────────
+
+' Every sound is computed once into one long row of samples. A voice is a
+' place in it that moves on; a frame mixes its 1/60 second of all voices and
+' hands that to the sound card. In slow motion the voices move slower too,
+' so everything that sounds then sinks in pitch with the time.
+CONST RATE = 22080
+CONST SLICE_LEN = 368
+CONST NOTE_LO = 33
+CONST NOTE_HI = 100
+DIM bank AS ARRAY = []
+DIM sfx_from AS MAP = {}
+DIM sfx_len AS MAP = {}
+DIM voice_at AS ARRAY = []
+DIM voice_end AS ARRAY = []
+DIM voice_gain AS ARRAY = []
+DIM music_on AS BOOLEAN = TRUE
+DIM sounds_played AS INTEGER = 0
+DIM notes_played AS INTEGER = 0
+DIM mix_peak AS DOUBLE = 0
+DIM ramp AS ARRAY = IOTA(SLICE_LEN, 0)
+DIM sound_tape AS ARRAY = ZEROS([RATE * 20])
+DIM tape_fill AS INTEGER = 0
+
+' The chords the machine plays through, as notes above C.
+DIM chords AS ARRAY = [[0, 4, 7, 11], [9, 12, 16, 19], [5, 9, 12, 16], [7, 11, 14, 17]]
+' The order in which eight falling stones run through a chord: which of its
+' notes, and how many octaves higher.
+DIM arp_note AS ARRAY = [0, 2, 1, 3, 0, 2, 3, 1]
+DIM arp_up AS ARRAY = [0, 0, 1, 0, 1, 1, 0, 1]
+
+IF with_sound THEN
+    DIM hiss AS INTEGER = RNG.NEW(808)
+    DIM made AS ARRAY = []
+    DIM names AS ARRAY = []
+    DIM turn AS DOUBLE = 2 * MATH.PI
+
+    ' Samples of whole frames, so no sound ends inside a frame.
+    DIM n_short AS INTEGER = SLICE_LEN * 6
+    DIM t_short AS ARRAY = IOTA(n_short, 0) / RATE
+    DIM n_mid AS INTEGER = SLICE_LEN * 24
+    DIM t_mid AS ARRAY = IOTA(n_mid, 0) / RATE
+    DIM n_long AS INTEGER = SLICE_LEN * 84
+    DIM t_long AS ARRAY = IOTA(n_long, 0) / RATE
+    DIM n_pad AS INTEGER = SLICE_LEN * 200
+    DIM t_pad AS ARRAY = IOTA(n_pad, 0) / RATE
+
+    names = APPEND(names, "clack")
+    made = APPEND(made, [(0.55 * SIN(turn * 1900 * t_short) + 0.3 * SIN(turn * 3100 * t_short) + 0.5 * (RNG.FILL(hiss, n_short) - 0.5)) * EXP(-t_short * 80)])
+    names = APPEND(names, "tock")
+    made = APPEND(made, [(0.9 * SIN(turn * 190 * t_mid) + 0.4 * SIN(turn * 420 * t_mid) + 0.3 * (RNG.FILL(hiss, n_mid) - 0.5) * EXP(-t_mid * 60)) * EXP(-t_mid * 16)])
+    names = APPEND(names, "creak")
+    made = APPEND(made, [0.35 * SIN(turn * (310 + 90 * SIN(turn * 3 * t_mid)) * t_mid) * (0.5 + 0.5 * SIN(turn * 38 * t_mid)) * SIN(MATH.PI * t_mid / 0.4) ^ 2])
+    names = APPEND(names, "sizzle")
+    made = APPEND(made, [0.5 * (RNG.FILL(hiss, n_long) - 0.5) * (0.5 + 0.5 * SIN(turn * 31 * t_long)) * SIN(MATH.PI * t_long / 1.4) ^ 2])
+    names = APPEND(names, "snap")
+    made = APPEND(made, [(0.8 * SIN(turn * (520 - 900 * t_mid) * t_mid) + 0.5 * (RNG.FILL(hiss, n_mid) - 0.5) * EXP(-t_mid * 50)) * EXP(-t_mid * 14)])
+    names = APPEND(names, "thud")
+    made = APPEND(made, [(1.0 * SIN(turn * 68 * t_mid) + 0.5 * SIN(turn * 110 * t_mid) + 0.6 * (RNG.FILL(hiss, n_mid) - 0.5) * EXP(-t_mid * 40)) * EXP(-t_mid * 9)])
+    names = APPEND(names, "snip")
+    made = APPEND(made, [(0.5 * SIN(turn * 3300 * t_mid) + 0.4 * SIN(turn * 4900 * t_mid) + 0.3 * SIN(turn * 6100 * t_mid)) * (EXP(-t_mid * 45) + EXP(-ABS(t_mid - 0.07) * 60) * (t_mid > 0.07))])
+    names = APPEND(names, "whoosh")
+    made = APPEND(made, [0.6 * (RNG.FILL(hiss, n_long) - 0.5) * SIN(turn * 55 * t_long) * SIN(MATH.PI * t_long / 1.4) ^ 3])
+    names = APPEND(names, "ding")
+    made = APPEND(made, [(0.5 * SIN(turn * 1318 * t_long) + 0.3 * SIN(turn * 2637 * t_long) + 0.15 * SIN(turn * 3951 * t_long)) * EXP(-t_long * 3.5)])
+    names = APPEND(names, "fizz")
+    made = APPEND(made, [0.4 * (RNG.FILL(hiss, n_long) - 0.5) * (RNG.FILL(hiss, n_long) > 0.6) * SIN(MATH.PI * t_long / 1.4)])
+    names = APPEND(names, "whistle")
+    made = APPEND(made, [(0.3 * SIN(turn * 740 * t_long) + 0.3 * SIN(turn * 932 * t_long) + 0.2 * SIN(turn * 1109 * t_long) + 0.12 * (RNG.FILL(hiss, n_long) - 0.5)) * (t_long < 1.2) * (1 - EXP(-t_long * 30)) * (1 - 0.95 * (t_long > 0.3) * (t_long < 0.42)) * CLAMP((1.2 - t_long) * 8, 0, 1)])
+    names = APPEND(names, "chug")
+    made = APPEND(made, [(RNG.FILL(hiss, n_short) - 0.5) * EXP(-t_short * 34) + 0.4 * SIN(turn * 90 * t_short) * EXP(-t_short * 30)])
+    names = APPEND(names, "off")
+    made = APPEND(made, [(0.6 * SIN(turn * (220 * t_long - 70 * t_long * t_long)) + 0.25 * SIN(turn * (440 * t_long - 140 * t_long * t_long))) * EXP(-t_long * 2.2) * CLAMP((1.4 - t_long) * 10, 0, 1)])
+    names = APPEND(names, "beep")
+    made = APPEND(made, [0.3 * SGN(SIN(turn * 880 * t_short)) * CLAMP((0.05 - t_short) * 200, 0, 1)])
+
+    DIM st AS INTEGER = 0
+    DIM nt AS INTEGER = 0
+    DIM hz AS DOUBLE = 0
+    ' A soft chord that swells and dies away, one for each chord.
+    FOR st = 0 TO 3
+        DIM pad AS ARRAY = ZEROS([n_pad])
+        DIM chord_of AS ARRAY = chords[st]
+        FOR nt = 0 TO 3
+            hz = 440 * 2 ^ ((48 + chord_of[nt] - 69) / 12)
+            pad = pad + 0.16 * (SIN(turn * hz * t_pad) + 0.5 * SIN(turn * hz * 1.004 * t_pad) + 0.22 * SIN(turn * hz * 2 * t_pad))
+        NEXT nt
+        hz = 440 * 2 ^ ((36 + chord_of[0] MOD 12 - 69) / 12)
+        pad = pad + 0.3 * SIN(turn * hz * t_pad)
+        names = APPEND(names, "pad" + STR$(st))
+        made = APPEND(made, [pad * (1 - EXP(-t_pad * 5)) * EXP(-t_pad * 0.9) * CLAMP((3.33 - t_pad) * 2, 0, 1)])
+    NEXT st
+
+    ' The stones: a wooden bar with a bell in it, one for each note.
+    DIM n_note AS INTEGER = SLICE_LEN * 54
+    DIM t_note AS ARRAY = IOTA(n_note, 0) / RATE
+    DIM knock AS ARRAY = 0.25 * (RNG.FILL(hiss, n_note) - 0.5) * EXP(-t_note * 160)
+    FOR nt = NOTE_LO TO NOTE_HI
+        hz = 440 * 2 ^ ((nt - 69) / 12)
+        names = APPEND(names, "n" + STR$(nt))
+        made = APPEND(made, [(0.6 * SIN(turn * hz * t_note) + 0.2 * SIN(turn * 3.98 * hz * t_note) * EXP(-t_note * 18) + 0.1 * SIN(turn * 2 * hz * t_note)) * EXP(-t_note * (3.4 + nt / 40)) * CLAMP((0.9 - t_note) * 10, 0, 1) + knock])
+    NEXT nt
+
+    DIM total AS INTEGER = 0
+    FOR st = 0 TO LEN(made) - 1
+        total = total + LEN(made[st])
+    NEXT st
+    bank = ZEROS([total])
+    DIM fill AS INTEGER = 0
+    FOR st = 0 TO LEN(made) - 1
+        DIM one AS ARRAY = made[st]
+        bank[fill + IOTA(LEN(one), 0)] = one
+        sfx_from{names[st]} = fill
+        sfx_len{names[st]} = LEN(one)
+        fill = fill + LEN(one)
+    NEXT st
+    RNG.FREE(hiss)
+    IF with_window THEN SOUND.INIT
+ENDIF
+
+SUB Sfx(name$ AS STRING, gain AS DOUBLE)
+    sounds_played = sounds_played + 1
+    IF NOT with_sound THEN RETURN
+    voice_at = APPEND(voice_at, sfx_from{name$} * 1.0)
+    voice_end = APPEND(voice_end, sfx_from{name$} + sfx_len{name$})
+    voice_gain = APPEND(voice_gain, gain)
+ENDSUB
+
+SUB PlayNote(note AS INTEGER, gain AS DOUBLE)
+    notes_played = notes_played + 1
+    Sfx("n" + STR$(CINT(CLAMP(note, NOTE_LO, NOTE_HI))), gain)
+ENDSUB
+
+' The n-th stone of a row: eight stones to a chord, its first one with a
+' bass note and the soft chord under it.
+SUB PlayStone(n AS INTEGER, octave AS INTEGER, gain AS DOUBLE)
+    DIM which AS INTEGER = (n \ 8) MOD 4
+    DIM chord AS ARRAY = chords[which]
+    DIM beat AS INTEGER = n MOD 8
+    PlayNote(48 + octave * 12 + chord[arp_note[beat]] + 12 * arp_up[beat], gain)
+    IF beat = 0 THEN
+        PlayNote(36 + chord[0] MOD 12, gain * 0.9)
+        IF music_on THEN Sfx("pad" + STR$(which), 0.5)
+    ENDIF
+ENDSUB
+
+SUB MixFrame(speed AS DOUBLE)
+    DIM out AS ARRAY = ZEROS([SLICE_LEN])
+    DIM keep_at AS ARRAY = []
+    DIM keep_end AS ARRAY = []
+    DIM keep_gain AS ARRAY = []
+    DIM walk AS ARRAY = INT(ramp * speed)
+    DIM way AS DOUBLE = SLICE_LEN * speed
+    DIM v AS INTEGER = 0
+    FOR v = 0 TO LEN(voice_at) - 1
+        DIM from_at AS INTEGER = CINT(INT(voice_at[v]))
+        out = out + bank[from_at + walk] * voice_gain[v]
+        IF voice_at[v] + way * 2 <= voice_end[v] THEN
+            keep_at = APPEND(keep_at, voice_at[v] + way)
+            keep_end = APPEND(keep_end, voice_end[v])
+            keep_gain = APPEND(keep_gain, voice_gain[v])
+        ENDIF
+    NEXT v
+    voice_at = keep_at
+    voice_end = keep_end
+    voice_gain = keep_gain
+    out = out * 0.6
+    mix_peak = MAX([mix_peak, MAX(ABS(out))])
+    IF with_window THEN SOUND.PLAYBUFFER TANH(out), RATE
+    IF how$ = "video" THEN
+        IF tape_fill + SLICE_LEN > LEN(sound_tape) THEN sound_tape = APPEND(sound_tape, ZEROS([RATE * 20]))
+        sound_tape[tape_fill + INT(ramp)] = TANH(out)
+        tape_fill = tape_fill + SLICE_LEN
+    ENDIF
+ENDSUB
+
+' ── the program of the screen ────────────────────────────
+
+' Seconds after the last stone has fallen.
+CONST T_WORD = 1.7
+CONST T_WIPE = 5.8
+CONST T_TYPE = 6.6
+CONST T_RUN = 9.9
+CONST T_RIPPLE = 12.8
+CONST T_LIFE = 16.3
+CONST T_RAIN = 20.6
+CONST T_FINAL = 26.5
+CONST T_HOME = 41.5
+CONST T_END = 50
+CONST T_CLOSE = 58
+CONST TYPE_CPS = 15
+DIM text_shown$ AS STRING = "?"
+DIM text_level AS ARRAY = ZEROS([N_CELLS])
+DIM life AS ARRAY = ZEROS([COLS, ROWS])
+DIM life_trail AS ARRAY = ZEROS([N_CELLS])
+DIM life_turns AS INTEGER = 0
+DIM letters_lit AS INTEGER = 0
+DIM typed_heard AS INTEGER = 0
+DIM scroll_heard AS INTEGER = 0
+DIM screen_dice AS INTEGER = RNG.NEW(1964)
+DIM rain_lead AS ARRAY = 34 * RNG.FILL(screen_dice, COLS)
+DIM rain_pace AS ARRAY = 15 + 14 * RNG.FILL(screen_dice, COLS)
+DIM cell_lead AS ARRAY = rain_lead[cell_col]
+DIM cell_pace AS ARRAY = rain_pace[cell_col]
+DIM level_next AS ARRAY = ZEROS([N_CELLS])
+
+' Five lines of sixteen letters, divided by "|"; "_" is the cursor.
+FUNC TextLevel(text$ AS STRING) AS ARRAY
+    IF text$ = text_shown$ THEN RETURN text_level
+    text_shown$ = text$
+    text_level = ZEROS([N_CELLS])
+    DIM text_rows AS ARRAY = SPLIT(text$, "|")
+    DIM j AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    FOR j = 0 TO MIN([LEN(text_rows), 5]) - 1
+        DIM row$ AS STRING = text_rows[j]
+        FOR p = 0 TO MIN([LEN(row$), 16]) - 1
+            DIM sign$ AS STRING = MID$(row$, p, 1)
+            IF sign$ <> " " THEN text_level[small{sign$} + (2 + p * 6) * ROWS + 1 + j * 8] = 1
+        NEXT p
+    NEXT j
+    RETURN text_level
+ENDFUNC
+
+' The statement as it is typed. The screen is as wide as its first line.
+DIM listing$ AS STRING = "PRINT " + CHR$(34) + "jdBasic " + CHR$(34) + "| * 20"
+FUNC Typed$(t AS DOUBLE) AS STRING
+    DIM n AS INTEGER = CINT(INT((t - T_TYPE) * TYPE_CPS))
+    DIM shown$ AS STRING = LEFT$(listing$, CINT(CLAMP(n, 0, LEN(listing$))))
+    IF n < LEN(listing$) ORELSE CINT(INT(t * 4)) MOD 2 = 0 THEN shown$ = shown$ + "_"
+    IF n > typed_heard ANDALSO n <= LEN(listing$) THEN
+        typed_heard = n
+        Sfx("beep", 0.25)
+    ENDIF
+    RETURN shown$
+ENDFUNC
+
+' The words the statement prints, two on a line, and the cursor behind them.
+CONST N_WORDS = 20
+FUNC Printed$(t AS DOUBLE) AS STRING
+    DIM n AS INTEGER = CINT(MIN([INT((t - T_RUN) * 10) + 1, N_WORDS]))
+    IF n > scroll_heard THEN
+        scroll_heard = n
+        PlayStone(n * 3, 1, 0.3)
+    ENDIF
+    DIM shown AS ARRAY = SPLIT(listing$, "|")
+    DIM j AS INTEGER = 0
+    FOR j = 1 TO (n + 1) \ 2
+        shown = APPEND(shown, IIF(j * 2 <= n, "jdBasic jdBasic", "jdBasic"))
+    NEXT j
+    IF n = N_WORDS THEN shown = APPEND(shown, IIF(CINT(INT(t * 4)) MOD 2 = 0, "_", " "))
+    RETURN JOIN(TAKE(-CINT(MIN([LEN(shown), 5])), shown), "|")
+ENDFUNC
+
+' One turn of the game of life on the field, its edges joined.
+SUB LifeTurn()
+    DIM near AS ARRAY = ZEROS([COLS, ROWS])
+    DIM dx AS INTEGER = 0
+    DIM dy AS INTEGER = 0
+    FOR dx = -1 TO 1
+        FOR dy = -1 TO 1
+            IF dx <> 0 ORELSE dy <> 0 THEN near = near + ROTATE(life, [dx, dy])
+        NEXT dy
+    NEXT dx
+    life = ((near = 3) + (near = 2) * life) * 1.0
+ENDSUB
+
+' How bright every cell glows t seconds after the last stone has fallen.
+FUNC ScreenLevel(t AS DOUBLE) AS ARRAY
+    DIM level AS ARRAY = ZEROS([N_CELLS])
+    IF t < T_WORD THEN RETURN level
+    IF t < T_TYPE THEN
+        DIM lit AS DOUBLE = (t - T_WORD) / 0.34
+        DIM n AS INTEGER = CINT(CLAMP(INT(lit) + 1, 0, 7))
+        IF n > letters_lit THEN
+            letters_lit = n
+            PlayNote([60, 64, 67, 72, 76, 79, 84][n - 1], 0.8)
+            PlayNote([48, 48, 55, 55, 60, 60, 36][n - 1], 0.6)
+            IF n = 7 ANDALSO music_on THEN Sfx("pad0", 0.8)
+        ENDIF
+        level = (letter_of > 0) * (letter_of <= n) * (0.72 + 0.28 * EXP(-CLAMP(lit - letter_of + 1, 0, 60) * 0.9))
+        ' The cursor waits behind the last letter that is lit.
+        DIM cursor_col AS INTEGER = WORD_COL + n * 12
+        IF CINT(INT(t * 5)) MOD 2 = 0 THEN level = level + (cell_col >= cursor_col) * (cell_col < cursor_col + 6) * (cell_row >= WORD_ROW) * (cell_row < WORD_ROW + 14) * 0.8
+        IF t > T_WIPE THEN level = level * (cell_col > (t - T_WIPE) / 0.7 * COLS) + (ABS(cell_col - (t - T_WIPE) / 0.7 * COLS) < 1.5)
+        RETURN level
+    ENDIF
+    IF t < T_RUN THEN RETURN TextLevel(Typed$(t)) * 0.85
+    IF t < T_RIPPLE THEN RETURN TextLevel(Printed$(t)) * 0.85
+    IF t < T_LIFE THEN
+        DIM since AS DOUBLE = t - T_RIPPLE
+        DIM ax AS ARRAY = (cell_col - 49 - 26 * SIN(since * 0.9)) * 0.82
+        DIM ay AS ARRAY = cell_row - 20 - 9 * COS(since * 1.3)
+        DIM away AS ARRAY = SQR(ax * ax + ay * ay)
+        ax = (cell_col - 49 + 26 * SIN(since * 0.9)) * 0.82
+        ay = cell_row - 20 + 9 * COS(since * 1.3)
+        DIM away2 AS ARRAY = SQR(ax * ax + ay * ay)
+        DIM wave AS ARRAY = 0.25 * (2 + SIN(away * 0.62 - since * 9) + SIN(away2 * 0.62 - since * 9))
+        RETURN wave * wave * wave * (away < since * 70) * CLAMP((T_LIFE - t) * 3, 0, 1)
+    ENDIF
+    IF t < T_RAIN THEN
+        DIM turns AS INTEGER = CINT(INT((t - T_LIFE) * 12)) + 1
+        IF life_turns = 0 THEN
+            life = RESHAPE(CLAMP(TextLevel("jdBasic jdBasic|PRINT PRINT|jdBasic|PRINT jdBasic|jdBasic jdBasic") + 1.0 * (RNG.FILL(screen_dice, N_CELLS) < 0.1), 0, 1), [COLS, ROWS])
+            life_turns = 1
+        ENDIF
+        DO WHILE life_turns < turns
+            LifeTurn()
+            life_turns = life_turns + 1
+            life_trail = life_trail * 0.72 + 0.3 * FLATTEN(life)
+            IF life_turns MOD 3 = 0 THEN PlayStone(life_turns \ 3, 1, 0.3)
+        LOOP
+        RETURN CLAMP(0.75 * FLATTEN(life) + 0.35 * life_trail, 0, 1) * CLAMP((T_RAIN + 0.1 - t) * 4, 0, 1)
+    ENDIF
+    ' Drops fall down every column. The last drop of a column leaves the
+    ' word's cells lit where it has passed.
+    DIM fell AS ARRAY = (t - T_RAIN) * cell_pace - cell_lead
+    DIM head AS ARRAY = fell - 52 * FLOOR(fell / 52)
+    DIM tail AS ARRAY = head - cell_row
+    DIM fade AS DOUBLE = CLAMP((T_FINAL - 1.5 - t) / 1.5, 0, 1)
+    level = (fell > 0) * (tail >= 0) * EXP(-CLAMP(tail, 0, 60) * 0.22) * fade
+    DIM passed AS ARRAY = (t - T_RAIN - 2.2) * cell_pace * 0.9 - cell_lead * 0.6 - cell_row
+    DIM kept AS ARRAY = word_mask * (passed > 0) * (0.8 + 0.2 * EXP(-CLAMP(passed, 0, 60) * 0.3))
+    IF t >= T_FINAL THEN RETURN word_mask * 0.85
+    RETURN CLAMP(level * (1 - word_mask * (passed > 0)) + kept, 0, 1)
+ENDFUNC
+
+' ── the run ──────────────────────────────────────────────
+
+' clock_s is the time in the film; in slow motion it goes slower. Pictures,
+' bodies and voices all follow it.
+DIM running AS BOOLEAN = TRUE
+DIM frame AS INTEGER = 0
+DIM clock_s AS DOUBLE = 0
+DIM full AS INTEGER = FINE
+DIM pace AS INTEGER = FINE
+DIM dt AS DOUBLE = 0
+DIM launched AS BOOLEAN = FALSE
+CONST SELF_START = 13.2
+DIM front1 AS INTEGER = -1
+DIM front2 AS INTEGER = line2_from - 1
+DIM front3 AS INTEGER = giants_from - 1
+DIM planks_heard AS INTEGER = 0
+DIM clicks_heard AS INTEGER = 0
+DIM loop_heard AS INTEGER = 0
+DIM chugs_heard AS INTEGER = 0
+DIM pushed_s AS DOUBLE = NEVER
+DIM tipped_s AS DOUBLE = NEVER
+DIM lift_s AS DOUBLE = NEVER
+DIM looped_s AS DOUBLE = NEVER
+DIM candle_s AS DOUBLE = NEVER
+DIM burn_s AS DOUBLE = NEVER
+DIM drop_s AS DOUBLE = NEVER
+DIM snip_s AS DOUBLE = NEVER
+DIM hit_s AS DOUBLE = NEVER
+DIM final_s AS DOUBLE = NEVER
+DIM rammed_s AS DOUBLE = NEVER
+DIM word_s AS DOUBLE = NEVER
+DIM relit AS BOOLEAN = FALSE
+DIM blackened AS BOOLEAN = FALSE
+DIM front AS INTEGER = -1
+DIM retired AS INTEGER = 0
+DIM fell_at AS ARRAY = ZEROS([COLS])
+DIM most_live AS INTEGER = 0
+DIM loop_top AS DOUBLE = 0
+DIM shells_fired AS INTEGER = 0
+DIM marble AS ARRAY = ball2_home + 0
+
+SUB Launch()
+    IF launched THEN RETURN
+    launched = TRUE
+    launch_s = clock_s
+    Tell("releasing one steel ball", "GO")
+    PHYSICS.SET(ball1, "active", TRUE)
+    Sfx("tock", 0.5)
+ENDSUB
+
+SUB OnKey(ev AS VARIANT)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN Launch()
+    IF name$ = "M" THEN music_on = NOT music_on
+    IF name$ = "H" THEN hud_on = NOT hud_on
+ENDSUB
+
+SUB OnQuit(ev AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+FUNC Smooth(v AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = CLAMP(v, 0, 1)
+    RETURN s * s * (3 - 2 * s)
+ENDFUNC
+
+FUNC Within(from_s AS DOUBLE, seconds AS DOUBLE) AS BOOLEAN
+    RETURN clock_s >= from_s ANDALSO clock_s < from_s + seconds
+ENDFUNC
+
+' The number of steps the world makes in this frame: it eases towards the
+' pace the moment asks for, one step every third frame.
+SUB SetPace()
+    DIM want AS INTEGER = full
+    IF full = FINE THEN
+        IF lift_s <> NEVER ANDALSO looped_s = NEVER ANDALSO marble[0] > loop_x ANDALSO marble[1] > 1.2 THEN want = 2
+        IF burn_s <> NEVER ANDALSO Within(burn_s + 1.15, 0.5) THEN want = 1
+        IF Within(snip_s, 0.28) THEN want = 1
+        IF Within(hit_s, 0.3) THEN want = 1
+        IF front3 = n_tiles - 1 ANDALSO final_s = NEVER THEN want = 2
+    ELSEIF front >= COLS - 5 ANDALSO word_s = NEVER THEN
+        want = 1
+    ENDIF
+    IF frame MOD 3 = 0 THEN pace = pace + CINT(SGN(want - pace))
+    IF pace > full THEN pace = full
+ENDSUB
+
+' The marble: the planks it crosses, the lift, the loop and the felt.
+SUB Marble_()
+    IF looped_s <> NEVER ANDALSO clock_s > looped_s + 6 THEN RETURN
+    marble = PHYSICS.GET(ball2, "position")
+    IF pushed_s = NEVER THEN
+        IF marble[0] > ball2_home[0] + 0.15 THEN
+            pushed_s = clock_s
+            Tell("dominoes push the marble off the book", STR$(front1 + 1) + " fell")
+            Sfx("creak", 0.6)
+        ENDIF
+        RETURN
+    ENDIF
+    DO WHILE planks_heard < N_PLANKS ANDALSO marble[0] > bridge_from[0] + 4 * (planks_heard + 0.4) / N_PLANKS
+        PlayNote([64, 67, 71, 72, 76, 79, 83, 84][planks_heard], 0.5)
+        planks_heard = planks_heard + 1
+    LOOP
+    IF tipped_s = NEVER ANDALSO PHYSICS.GET(seesaw_hinge, "angle") < -11 THEN
+        tipped_s = clock_s
+        Tell("seesaw tips, hinge asked politely", Fixed$(ABS(PHYSICS.GET(seesaw_hinge, "angle")), 0) + " deg")
+        Sfx("tock", 0.7)
+        PlayNote(45, 0.6)
+    ENDIF
+    IF lift_s = NEVER THEN
+        IF marble[0] > lift_x - 0.1 THEN
+            lift_s = clock_s + 0.4
+            Tell("lifting the marble " + Fixed$(TOP, 1) + " m", Thousands$(PHYSICS.GET(ball2, "mass") * 9.81 * TOP) + " J")
+        ENDIF
+    ELSEIF looped_s = NEVER THEN
+        DIM up AS DOUBLE = TOP * Smooth((clock_s - lift_s) / 3)
+        SCENE.SET(car, "position", [lift_x, up, 0])
+        SCENE.SET(car, "rotation", [0, 0, -14 * Smooth((clock_s - lift_s - 3) / 0.4)])
+        SCENE.SET(crank_wheel, "rotation", [0, 0, -up * 140])
+        SCENE.SET(lift_rope, "positions", [lift_x, up + 0.3, 0.41, lift_x, TOP + 1.4, 0.6, lift_x, up + 0.3, -0.41, lift_x, TOP + 1.4, -0.6])
+        IF INT(up / TOP * 15.5) > clicks_heard THEN
+            clicks_heard = clicks_heard + 1
+            PlayNote(48 + [0, 2, 4, 5, 7, 9, 11][clicks_heard MOD 7] + 12 * (clicks_heard \ 7), 0.4)
+            Sfx("clack", 0.15)
+        ENDIF
+        IF marble[0] > loop_x - 3 THEN
+            IF marble[0] > loop_x - 2 ANDALSO marble[1] > loop_top THEN
+                loop_top = marble[1]
+                DIM over AS ARRAY = PHYSICS.GET(ball2, "velocity")
+                loop_speed = SQR(SUM(over * over))
+            ENDIF
+            DIM climbed AS INTEGER = CINT(INT(CLAMP((marble[0] - loop_x + 3) / 0.5, 0, 12)))
+            IF marble[0] > loop_x - 0.2 THEN climbed = CINT(INT(6 + marble[1] * 4))
+            IF climbed <> loop_heard THEN
+                loop_heard = climbed
+                PlayNote(60 + [0, 2, 4, 7, 9][climbed MOD 5] + 12 * (climbed \ 5), 0.35)
+            ENDIF
+        ENDIF
+        IF marble[0] > felt_from ANDALSO marble[1] < 0.8 THEN
+            looped_s = clock_s
+            Tell("loop: speed at the top, upside down", Fixed$(loop_speed, 1) + " m/s")
+            Tell("applying felt, the marble calms down", "OK")
+            Sfx("whoosh", 0.5)
+        ENDIF
+    ENDIF
+    IF looped_s <> NEVER ANDALSO marble[0] < felt_to + 0.2 THEN
+        DIM fast AS ARRAY = PHYSICS.GET(ball2, "velocity")
+        IF fast[0] > CALM THEN PHYSICS.PUSH(ball2, [-30 * (fast[0] - CALM) * CLAMP(3.2 * dt, 0, 1), 0, 0])
+    ENDIF
+ENDSUB
+
+' What one station sets off in the next, where that is not a push, and the
+' sound of each.
+SUB Stations()
+    DO WHILE front1 + 1 < line1_end ANDALSO Upright(tiles[front1 + 1]) < 0.96
+        front1 = front1 + 1
+        PlayStone(front1, 1, 0.6)
+        Sfx("clack", 0.2)
+    LOOP
+    DO WHILE front2 + 1 < line2_end ANDALSO Upright(tiles[front2 + 1]) < 0.96
+        front2 = front2 + 1
+        PlayStone(front2 - line2_from + 8, 1, 0.6)
+        Sfx("clack", 0.2)
+    LOOP
+    DO WHILE front3 + 1 < n_tiles ANDALSO Upright(tiles[front3 + 1]) < 0.96
+        front3 = front3 + 1
+        IF hit_s = NEVER THEN
+            hit_s = clock_s
+            DIM blow AS ARRAY = PHYSICS.GET(wreck, "velocity")
+            Tell("wrecking ball meets literature", Fixed$(SQR(SUM(blow * blow)), 1) + " m/s")
+        ENDIF
+        Sfx("thud", 0.4 + 0.1 * (front3 - giants_from))
+        PlayNote([60, 57, 53, 48, 43, 36][front3 - giants_from], 0.9)
+        PlayNote([64, 60, 57, 55, 47, 43][front3 - giants_from], 0.6)
+    LOOP
+    IF burn_s = NEVER THEN
+        DIM stands AS ARRAY = PHYSICS.GET(candle, "position")
+        IF candle_s = NEVER ANDALSO stands[0] > candle_home[0] + 0.1 THEN candle_s = clock_s
+        IF stands[0] > burn_x - 0.12 THEN
+            burn_s = clock_s
+            Tell("candle under the string, please wait", "1.3 s")
+            SCENE.SET(flame, "rate", 180)
+            SCENE.SET(flame, "size", 0.24)
+            Sfx("tock", 0.4)
+            Sfx("sizzle", 0.9)
+        ENDIF
+    ELSEIF drop_s = NEVER ANDALSO clock_s >= burn_s + 1.3 THEN
+        drop_s = clock_s
+        Tell("string burnt, joint removed", Fixed$(PHYSICS.GET(weight, "mass"), 0) + " kg fall")
+        PHYSICS.FREE(weight_rope)
+        SCENE.SET(rope1, "visible", FALSE)
+        SCENE.SET(smoke, "start", clock_s)
+        SCENE.SET(flame, "rate", 70)
+        SCENE.SET(flame, "size", 0.13)
+        Sfx("snap", 0.9)
+        PlayNote(40, 0.8)
+    ENDIF
+    IF snip_s = NEVER ANDALSO PHYSICS.GET(screw_hinge, "angle") > 30 THEN
+        snip_s = clock_s
+        Tell("snip. releasing the wrecking ball", Fixed$(PHYSICS.GET(wreck, "mass"), 0) + " kg")
+        PHYSICS.FREE(tie)
+        SCENE.SET(rope3, "visible", FALSE)
+        SCENE.SET(snip, "start", clock_s)
+        Sfx("thud", 0.6)
+        Sfx("snip", 0.8)
+        Sfx("whoosh", 0.9)
+    ENDIF
+    IF final_s = NEVER ANDALSO Upright(tiles[n_tiles - 1]) < 0.3 THEN
+        final_s = clock_s
+        Tell("red button pressed. nobody asked why", "")
+        Tell("switching on the fairy lights", STR$(N_BULBS) + " bulbs")
+        Tell("departing on time: toy express", Fixed$(rail_len, 1) + " m")
+        SCENE.SET(button, "position", [button_x, 0.14, 0])
+        SCENE.SET(steam, "start", clock_s + 0.5)
+        Sfx("thud", 1.0)
+        Sfx("ding", 0.8)
+        Sfx("whistle", 0.6)
+    ENDIF
+ENDSUB
+
+' The train waits for a moment, then drives until its ram is through the ruler.
+CONST TRAIN_WAIT = 0.9
+DIM train_way AS DOUBLE = TRAIN_LEN
+DIM train_fast AS DOUBLE = 0
+SUB RunTrain()
+    IF final_s = NEVER ORELSE clock_s < final_s + TRAIN_WAIT THEN RETURN
+    DIM stop_at AS DOUBLE = rail_len - 0.1
+    IF train_way < stop_at THEN
+        train_fast = MIN([train_fast + 2.6 * dt, 5.2])
+        train_way = MIN([train_way + train_fast * dt, stop_at])
+        DriveTrain(train_way)
+        IF INT(train_way * 1.1) > chugs_heard THEN
+            chugs_heard = CINT(INT(train_way * 1.1))
+            Sfx("chug", 0.5)
+            PlayNote(IIF(chugs_heard MOD 2 = 0, 43, 50), 0.3)
+        ENDIF
+    ENDIF
+    IF rammed_s = NEVER ANDALSO Upright(ruler) < 0.97 THEN
+        rammed_s = clock_s
+        Tell("ruler down. waking the domino field", Thousands$(N_CELLS))
+        Sfx("thud", 0.9)
+        PlayNote(36, 1.0)
+    ENDIF
+ENDSUB
+
+' The wave through the field. Stones near its front have their places read
+' from the world; those that have lain for a second leave it.
+SUB FieldWave()
+    IF rammed_s = NEVER ORELSE retired >= COLS THEN RETURN
+    IF full = FINE THEN
+        PHYSICS.WORLD({"step": 1 / (60 * COARSE)})
+        full = COARSE
+        pace = COARSE
+    ENDIF
+    DIM j AS INTEGER = 0
+    DO WHILE front < COLS - 1
+        IF Upright(cells[(front + 1) * ROWS + 20]) > 0.96 THEN EXITDO
+        front = front + 1
+        fell_at[front] = clock_s
+        IF front = 12 ORELSE front = 50 ORELSE front = 80 THEN Tell("wave speed at column " + STR$(front), Fixed$(12 * GAP / (fell_at[front] - fell_at[front - 12]), 1) + " m/s")
+        IF front = 30 ORELSE front = 65 THEN Tell("freeing bodies that came to rest", Thousands$(retired * ROWS))
+        PlayStone(front, 1, 0.55)
+        PlayNote(72 + [0, 4, 7, 12][front MOD 4], 0.16)
+        Sfx("clack", 0.3)
+        IF front MOD 2 = 0 THEN Sfx("tock", 0.16)
+    LOOP
+    DIM upto AS INTEGER = MIN([(front + 5) * ROWS, N_CELLS])
+    FOR j = retired * ROWS TO upto - 1
+        DIM at AS ARRAY = SCENE.GET(cells[j], "position")
+        DIM turned AS ARRAY = SCENE.GET(cells[j], "rotation")
+        DIM row AS INTEGER = j * 9
+        poses[row] = at[0]
+        poses[row + 1] = at[1]
+        poses[row + 2] = at[2]
+        poses[row + 3] = turned[0]
+        poses[row + 4] = turned[1]
+        poses[row + 5] = turned[2]
+    NEXT j
+    most_live = CINT(MAX([most_live, upto - retired * ROWS]))
+    FOR j = retired \ BLOCK TO (upto - 1) \ (BLOCK * ROWS)
+        SCENE.SET(screens[j], "instances", poses[j * BLOCK * ROWS * 9 + IOTA(CellsIn(j) * 9, 0)])
+    NEXT j
+    DO WHILE retired <= front ANDALSO (retired < front - 4 ORELSE front = COLS - 1)
+        IF clock_s < fell_at[retired] + 1 THEN EXITDO
+        FOR j = retired * ROWS TO retired * ROWS + ROWS - 1
+            PHYSICS.FREE(cell_bodies[j])
+        NEXT j
+        retired = retired + 1
+    LOOP
+    IF retired >= COLS THEN
+        word_s = clock_s
+        Tell("every domino is down", Thousands$(Fallen()))
+        Sfx("off", 0.7)
+    ENDIF
+ENDSUB
+
+' After the last stone the field is a screen. part_lit keeps how many cells
+' glowed at most in each part of its program.
+CONST PART_NAMES = "word,program,waves,life,rain"
+DIM part_lit AS ARRAY = ZEROS([5])
+SUB RunScreen()
+    IF word_s = NEVER THEN RETURN
+    DIM t AS DOUBLE = clock_s - word_s
+    IF NOT blackened ANDALSO t > T_WORD - 0.1 THEN
+        BlackenStones()
+        LampsToScreen(TRUE)
+        blackened = TRUE
+    ENDIF
+    DIM j AS INTEGER = 0
+    IF blackened ANDALSO NOT relit THEN
+        ' One frame computes a picture of the screen, the next one shows it.
+        IF frame MOD 2 = 0 THEN level_next = ScreenLevel(t) ELSE ShowGlow(level_next)
+        DIM bright AS DOUBLE = MEAN(glow_shown)
+        DIM part AS INTEGER = CINT((t > T_TYPE + 0.1) + (t > T_RIPPLE + 0.1) + (t > T_LIFE + 0.1) + (t > T_RAIN + 0.3))
+        IF t < T_FINAL - 2 THEN part_lit[part] = MAX([part_lit[part], SUM((glow_shown > 0.3) * 1.0)])
+        FOR j = LAMP_FROM TO 6
+            SCENE.SET(glow[j], "intensity", 2 + 30 * bright)
+        NEXT j
+    ENDIF
+    IF NOT relit ANDALSO t >= T_FINAL THEN
+        relit = TRUE
+        ShowGlow(word_mask * 0.85)
+        LampsToScreen(FALSE)
+        FOR j = 0 TO 9
+            SCENE.SET(confetti[j], "start", clock_s + (j MOD 5) * 0.1)
+        NEXT j
+        FOR j = 0 TO 5
+            PlayNote([36, 48, 60, 64, 67, 72][j], 0.7)
+        NEXT j
+        PlayNote(84, 0.5)
+        Sfx("pad0", 0.9)
+        Sfx("ding", 0.5)
+    ENDIF
+    IF shells_fired < LEN(shells) ANDALSO t >= T_FINAL + 0.4 + shells_fired * 0.2 THEN
+        SCENE.SET(shells[shells_fired], "start", clock_s)
+        shells_fired = shells_fired + 1
+        IF shells_fired MOD 3 = 1 THEN Sfx("fizz", 0.3)
+    ENDIF
+ENDSUB
+
+' The ropes and the light follow the clock and the bodies. Sunlight fades
+' while the marble is under way, the scissors bring the evening, the button
+' switches the lights on, and the last stone switches all of them off.
+DIM light_shown AS DOUBLE = -1
+SUB Dress()
+    DIM j AS INTEGER = 0
+    IF pushed_s <> NEVER ANDALSO clock_s < pushed_s + 8 THEN DrawBridge()
+    DIM hangs AS ARRAY = SCENE.GET(wreck_node, "position")
+    SCENE.SET(rope2, "positions", [crane[0], crane[1], 0, hangs[0], hangs[1], hangs[2]])
+    IF drop_s = NEVER ANDALSO burn_s <> NEVER THEN SCENE.SET(rope1, "color", LERP([214, 190, 150], [30, 22, 20], CLAMP((clock_s - burn_s) / 1.3, 0, 1)))
+    DIM lines_at AS ARRAY = []
+    FOR j = 0 TO LEN(balloons) - 1
+        DIM tied AS ARRAY = NeckOf(balloons[j])
+        DIM peg AS ARRAY = pegs[j]
+        lines_at = APPEND(lines_at, [peg[0], peg[1], peg[2], tied[0], tied[1], tied[2]])
+        PHYSICS.PUSH(lifts[j], [1.5 * dt * SIN(clock_s * 0.9 + j * 1.7), 0, 1.5 * dt * COS(clock_s * 0.6 + j * 2.3)])
+    NEXT j
+    SCENE.SET(strings, "positions", lines_at)
+    SCENE.SET(candle_light, "intensity", 2.3 + 0.5 * SIN(clock_s * 23) + 0.3 * SIN(clock_s * 37))
+
+    DIM evening AS DOUBLE = 0
+    IF snip_s <> NEVER THEN evening = Smooth((clock_s - snip_s) / 4)
+    DIM late AS DOUBLE = 0
+    IF lift_s <> NEVER THEN late = Smooth((clock_s - lift_s) / 12)
+    DIM lit AS DOUBLE = 0
+    IF final_s <> NEVER THEN lit = Smooth((clock_s - final_s) / 0.6)
+    DIM power AS DOUBLE = 1
+    IF word_s <> NEVER THEN power = 1 - Smooth((clock_s - word_s) / 0.9) + Smooth((clock_s - word_s - T_FINAL) / 1.5)
+    IF final_s <> NEVER THEN
+        DIM lit_bulbs AS DOUBLE = (clock_s - final_s) / 1.8 * N_BULBS
+        SCENE.SET(bulbs, "instanceemissive", RESHAPE(power * bulb_glow * (bulb_of < lit_bulbs) * (0.75 + 0.25 * SIN(clock_s * 3 + bulb_of * 1.3)), [N_BULBS, 3]))
+        SCENE.SET(head_lamp, "intensity", 9 * lit * power)
+        SCENE.SET(lamp_glass, "emissiveintensity", 2.5 * lit * power)
+    ENDIF
+    DIM now_lit AS DOUBLE = late + evening * 10 + lit * 100 + power * 1000
+    IF now_lit = light_shown THEN RETURN
+    light_shown = now_lit
+    DIM dim_to AS DOUBLE = 0.1 + 0.9 * power
+    SCENE.SET(sun, "intensity", (1.6 - 0.25 * late - 1.05 * evening) * power + 0.02)
+    SCENE.SET(sun, "color", LERP(LERP([255, 236, 206], [255, 206, 150], late), [150, 170, 255], evening))
+    SCENE.SET(sky, "intensity", (0.2 - 0.08 * evening) * dim_to)
+    SCENE.SET(world, "environmentintensity", (0.45 - 0.3 * evening + 0.14 * lit) * dim_to)
+    FOR j = 0 TO LEN(beams) - 1
+        SCENE.SET(beams[j], "opacity", 0.34 * (1 - 0.4 * late) * (1 - evening))
+    NEXT j
+    FOR j = 0 TO LEN(glow) - 1
+        SCENE.SET(glow[j], "intensity", 5 * lit * power)
+    NEXT j
+ENDSUB
+
+' The music of the title and of the end: the song the stones have played.
+DIM title_note AS INTEGER = 0
+DIM end_note AS INTEGER = 0
+SUB Score()
+    IF NOT launched ANDALSO clock_s > BOOT_END + 0.9 + title_note * 0.28 THEN
+        PlayStone(title_note, 1, 0.35)
+        title_note = title_note + 1
+    ENDIF
+    IF word_s = NEVER THEN RETURN
+    DIM t AS DOUBLE = clock_s - word_s - T_FINAL - 3
+    IF t > end_note * 0.24 ANDALSO clock_s < word_s + T_END THEN
+        PlayStone(end_note, 1, 0.4)
+        IF end_note MOD 4 = 0 THEN PlayNote(72 + [4, 7, 12, 7, 9, 4, 5, 2][(end_note \ 4) MOD 8], 0.3)
+        end_note = end_note + 1
+    ENDIF
+ENDSUB
+
+' ── letters over the picture ─────────────────────────────
+
+' Everything that is written over the film is a list of texts and bars in a
+' space of 1600 x 900, y downward. In the window OpenGL draws the list over
+' the rendered picture; without one it becomes a flat scene of labels in
+' front of the picture.
+CONST HUD_W = 1600
+CONST HUD_H = 900
+CONST ADVANCE = 0.6
+DIM hud_on AS BOOLEAN = TRUE
+DIM hud_texts AS ARRAY = []
+DIM hud_bars AS ARRAY = []
+DIM green AS ARRAY = [120, 255, 160]
+DIM dim_green AS ARRAY = [105, 210, 140]
+DIM off_white AS ARRAY = [245, 245, 238]
+DIM amber AS ARRAY = [255, 206, 120]
+DIM black AS ARRAY = [0, 0, 0]
+
+' A text whose first letter stands at x on the line y, in one of the sizes 20, 30 and 110.
+SUB Write(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, size AS INTEGER, tint AS ARRAY, alpha AS DOUBLE)
+    IF alpha < 0.01 ORELSE LEN(text$) = 0 THEN RETURN
+    hud_texts = APPEND(hud_texts, {"text": text$, "x": INT(x), "y": INT(y), "size": size, "tint": tint, "alpha": alpha})
+ENDSUB
+
+' The same with a shadow, around the middle x.
+SUB WriteMid(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, size AS INTEGER, tint AS ARRAY, alpha AS DOUBLE)
+    DIM left_x AS DOUBLE = x - LEN(text$) * size * ADVANCE / 2
+    DIM off AS DOUBLE = MAX([2, size / 22])
+    Write(text$, left_x + off, y + off, size, black, alpha * 0.8)
+    Write(text$, left_x, y, size, tint, alpha)
+ENDSUB
+
+SUB Bar(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, tint AS ARRAY, alpha AS DOUBLE)
+    IF alpha < 0.01 ORELSE w <= 0 ORELSE h <= 0 THEN RETURN
+    hud_bars = APPEND(hud_bars, {"x": x, "y": y, "w": w, "h": h, "tint": tint, "alpha": alpha})
+ENDSUB
+
+' The letters for the window: for each size one picture of 16 x 6 letters.
+DIM hud_shader AS INTEGER = 0
+DIM atlas AS MAP = {}
+DIM slot_key AS ARRAY = []
+DIM slot_vao AS ARRAY = []
+DIM slot_vbo AS ARRAY = []
+DIM bar_vao AS INTEGER = 0
+DIM bar_vbo AS INTEGER = 0
+
+FUNC LetterSheet(size AS INTEGER) AS INTEGER
+    DIM sheet AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+    DIM wide AS DOUBLE = 16 * 0.8 * size
+    DIM high AS DOUBLE = 6 * 1.6 * size
+    DIM look AS INTEGER = SCENE.CREATE("orthographic", {"left": 0, "right": wide, "top": 0, "bottom": -high, "near": -10, "far": 10})
+    DIM code AS INTEGER = 0
+    FOR code = 33 TO 126
+        SCENE.ADD(sheet, SCENE.CREATE("label", {"text": CHR$(code), "size": size, "resolution": 128, "position": [((code - 32) MOD 16) * 0.8 * size + 0.1 * size, -(((code - 32) \ 16) * 1.6 + 1.2) * size, 0]}))
+    NEXT code
+    DIM file$ AS STRING = PATH.JOIN$(art_dir$, "letters" + STR$(size) + ".png")
+    SCENE.SNAPSHOT(sheet, look, file$, CINT(wide), CINT(high))
+    SCENE.FREE(sheet)
+    DIM sheet_id AS INTEGER = GL.TEX.LOAD(file$)
+    KILL file$
+    RETURN sheet_id
+ENDFUNC
+
+' Two triangles for each letter: x and y in letter sizes, then the place in the sheet.
+FUNC LetterQuads(text$ AS STRING) AS ARRAY
+    DIM n AS INTEGER = LEN(text$)
+    DIM codes AS ARRAY = UNPACK(STR$(n) + "B", text$) - 32
+    codes = codes * (codes >= 0) * (codes < 95)
+    DIM x0 AS ARRAY = IOTA(n, 0) * ADVANCE - 0.1
+    DIM u0 AS ARRAY = (codes MOD 16) / 16
+    DIM v0 AS ARRAY = INT(codes / 16) / 6
+    DIM top_y AS ARRAY = ZEROS([n]) - 1.2
+    DIM low_y AS ARRAY = ZEROS([n]) + 0.4
+    DIM x1 AS ARRAY = x0 + 0.8
+    DIM u1 AS ARRAY = u0 + 0.0625
+    DIM v1 AS ARRAY = v0 + 1 / 6
+    RETURN FLATTEN(TRANSPOSE(STACK(0, x0, top_y, u0, v0, x1, top_y, u1, v0, x1, low_y, u1, v1, x0, top_y, u0, v0, x1, low_y, u1, v1, x0, low_y, u0, v1)))
+ENDFUNC
+
+SUB OpenHud()
+    DIM nl$ AS STRING = CHR$(10)
+    hud_shader = GL.SHADER("#version 330 core" + nl$ + "layout(location=0) in vec2 place; layout(location=1) in vec2 spot; uniform vec4 box; out vec2 uv;" + nl$ + _
+        "void main() { vec2 p = box.xy + place * box.zw; uv = spot; gl_Position = vec4(p.x / 800.0 - 1.0, 1.0 - p.y / 450.0, 0.0, 1.0); }", _
+        "#version 330 core" + nl$ + "in vec2 uv; uniform sampler2D sheet; uniform vec4 tint; uniform float letters; out vec4 colour;" + nl$ + _
+        "void main() { colour = vec4(tint.rgb, tint.a * mix(1.0, texture(sheet, uv).r, letters)); }")
+    atlas{"20"} = LetterSheet(20)
+    atlas{"30"} = LetterSheet(30)
+    atlas{"110"} = LetterSheet(110)
+    bar_vao = GL.VAO()
+    GL.VAO.BIND(bar_vao)
+    bar_vbo = GL.VBO([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0])
+    GL.ATTRIB(0, 2, 16, 0)
+    GL.ATTRIB(1, 2, 16, 8)
+ENDSUB
+
+' How a drawn colour is mixed with the one below it, which GL.* has no command for.
+DECLARE FUNC BlendWindows LIB "opengl32" ALIAS "glBlendFunc" (from_factor AS INTEGER, to_factor AS INTEGER) AS INTEGER
+DECLARE FUNC BlendLinux LIB "libGL.so.1" ALIAS "glBlendFunc" (from_factor AS INTEGER, to_factor AS INTEGER) AS INTEGER
+CONST SRC_ALPHA = 770
+CONST ONE_MINUS_SRC_ALPHA = 771
+SUB MixByAlpha()
+    DIM done AS DOUBLE = 0
+    GL.ENABLE("BLEND")
+    IF PATH.EXT$(OS.SELF$()) = ".exe" THEN
+        done = BlendWindows(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)
+    ELSE
+        done = BlendLinux(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)
+    ENDIF
+ENDSUB
+
+' Draws the list over what is in the window. The triangles of a text are
+' kept until another text takes its place in the list.
+SUB DrawHud()
+    DIM j AS INTEGER = 0
+    GL.DISABLE("DEPTH_TEST")
+    GL.DISABLE("CULL_FACE")
+    MixByAlpha()
+    GL.USE(hud_shader)
+    GL.UNIFORM.I1("sheet", 0)
+    GL.UNIFORM.F1("letters", 0.0)
+    GL.VAO.BIND(bar_vao)
+    FOR j = 0 TO LEN(hud_bars) - 1
+        DIM plate AS MAP = hud_bars[j]
+        DIM shade AS ARRAY = plate{"tint"}
+        GL.UNIFORM.F4("box", plate{"x"}, plate{"y"}, plate{"w"}, plate{"h"})
+        GL.UNIFORM.F4("tint", shade[0] / 255, shade[1] / 255, shade[2] / 255, plate{"alpha"})
+        GL.DRAW.TRIS(0, 6)
+    NEXT j
+    GL.UNIFORM.F1("letters", 1.0)
+    FOR j = 0 TO LEN(hud_texts) - 1
+        DIM run AS MAP = hud_texts[j]
+        DIM words$ AS STRING = run{"text"}
+        DIM ink_of AS ARRAY = run{"tint"}
+        IF j >= LEN(slot_key) THEN
+            slot_key = APPEND(slot_key, "")
+            slot_vao = APPEND(slot_vao, GL.VAO())
+            slot_vbo = APPEND(slot_vbo, 0)
+        ENDIF
+        GL.VAO.BIND(slot_vao[j])
+        IF slot_key[j] <> words$ THEN
+            IF slot_vbo[j] <> 0 THEN GL.BUFFER.DELETE(slot_vbo[j])
+            slot_vbo[j] = GL.VBO(LetterQuads(words$))
+            GL.ATTRIB(0, 2, 16, 0)
+            GL.ATTRIB(1, 2, 16, 8)
+            slot_key[j] = words$
+        ENDIF
+        DIM sheet_key$ AS STRING = STR$(run{"size"})
+        GL.TEX.BIND(atlas{sheet_key$}, 0)
+        GL.UNIFORM.F4("box", run{"x"}, run{"y"}, run{"size"}, run{"size"})
+        GL.UNIFORM.F4("tint", ink_of[0] / 255, ink_of[1] / 255, ink_of[2] / 255, run{"alpha"})
+        GL.DRAW.TRIS(0, LEN(words$) * 6)
+    NEXT j
+    GL.VAO.BIND(0)
+    GL.DISABLE("BLEND")
+ENDSUB
+
+' Without a window: the picture of the world on a sheet, bars and labels before it.
+DIM flat_world AS INTEGER = 0
+DIM flat_eye AS INTEGER = 0
+DIM flat_paint AS INTEGER = 0
+DIM flat_square AS INTEGER = 0
+DIM flat_map AS INTEGER = 0
+DIM flat_labels AS ARRAY = []
+DIM flat_bars AS ARRAY = []
+DIM flat_tints AS ARRAY = []
+DIM pictures_made AS INTEGER = 0
+DIM world_stats AS MAP = {}
+
+SUB SavePicture(path$ AS STRING, wide AS INTEGER, high AS INTEGER)
+    DIM j AS INTEGER = 0
+    IF flat_world = 0 THEN
+        flat_world = SCENE.CREATE("scene", {"background": [0, 0, 0]})
+        flat_eye = SCENE.CREATE("orthographic", {"left": 0, "right": HUD_W, "top": 0, "bottom": -HUD_H, "near": -10, "far": 10})
+        flat_paint = SCENE.CREATE("basic")
+        flat_square = SCENE.CREATE("plane")
+        DIM back AS INTEGER = SCENE.CREATE("mesh", {"geometry": flat_square, "material": flat_paint, "position": [HUD_W / 2, -HUD_H / 2, -5], "scale": [HUD_W, HUD_H, 1]})
+        SCENE.ADD(flat_world, back)
+    ENDIF
+    pictures_made = pictures_made + 1
+    DIM below$ AS STRING = PATH.JOIN$(art_dir$, "world" + STR$(pictures_made) + ".png")
+    SCENE.SNAPSHOT(world, eye, below$, wide, high)
+    world_stats = SCENE.STATS()
+    DIM new_map AS INTEGER = SCENE.CREATE("texture", {"file": below$, "wraps": "clamp", "wrapt": "clamp", "filter": "nearest", "mipmaps": FALSE})
+    SCENE.SET(flat_paint, "map", new_map)
+    IF flat_map <> 0 THEN SCENE.FREE(flat_map)
+    flat_map = new_map
+    FOR j = LEN(flat_bars) TO LEN(hud_bars) - 1
+        flat_tints = APPEND(flat_tints, SCENE.CREATE("basic", {"transparent": TRUE}))
+        flat_bars = APPEND(flat_bars, SCENE.CREATE("mesh", {"geometry": flat_square, "material": flat_tints[j]}))
+        SCENE.ADD(flat_world, flat_bars[j])
+    NEXT j
+    FOR j = 0 TO LEN(flat_bars) - 1
+        SCENE.SET(flat_bars[j], "visible", j < LEN(hud_bars))
+        IF j < LEN(hud_bars) THEN
+            DIM plate AS MAP = hud_bars[j]
+            SCENE.SET(flat_bars[j], "position", [plate{"x"} + plate{"w"} / 2, -plate{"y"} - plate{"h"} / 2, j * 0.002])
+            SCENE.SET(flat_bars[j], "scale", [plate{"w"}, plate{"h"}, 1])
+            SCENE.SET(flat_tints[j], "color", plate{"tint"})
+            SCENE.SET(flat_tints[j], "opacity", plate{"alpha"})
+        ENDIF
+    NEXT j
+    FOR j = LEN(flat_labels) TO LEN(hud_texts) - 1
+        flat_labels = APPEND(flat_labels, SCENE.CREATE("label", {"resolution": 128}))
+        SCENE.ADD(flat_world, flat_labels[j])
+    NEXT j
+    FOR j = 0 TO LEN(flat_labels) - 1
+        SCENE.SET(flat_labels[j], "visible", j < LEN(hud_texts))
+        IF j < LEN(hud_texts) THEN
+            DIM run AS MAP = hud_texts[j]
+            SCENE.SET(flat_labels[j], "text", run{"text"})
+            SCENE.SET(flat_labels[j], "size", run{"size"})
+            SCENE.SET(flat_labels[j], "position", [run{"x"}, -run{"y"}, 5 + j * 0.002])
+            SCENE.SET(flat_labels[j], "color", run{"tint"})
+            SCENE.SET(flat_labels[j], "opacity", run{"alpha"})
+        ENDIF
+    NEXT j
+    SCENE.SNAPSHOT(flat_world, flat_eye, path$, wide, high)
+    KILL below$
+ENDSUB
+
+' ── the console ──────────────────────────────────────────
+
+' Its lines are written letter by letter, each from the moment it was logged.
+CONST CONSOLE_CPS = 90
+CONST CONSOLE_LINES = 6
+CONST CONSOLE_WIDE = 50
+DIM log_lines AS ARRAY = []
+DIM log_times AS ARRAY = []
+DIM load_ms AS DOUBLE = TICK() - load_from
+
+SUB Tell(what$ AS STRING, result$ AS STRING)
+    DIM entry$ AS STRING = "> " + what$
+    IF LEN(result$) > 0 THEN entry$ = entry$ + " " + REPEAT$(".", CINT(MAX([2, CONSOLE_WIDE - LEN(entry$) - LEN(result$) - 2]))) + " " + result$
+    log_lines = APPEND(log_lines, entry$)
+    log_times = APPEND(log_times, clock_s)
+    Sfx("beep", 0.05)
+ENDSUB
+
+FUNC Thousands$(n AS DOUBLE) AS STRING
+    DIM digits$ AS STRING = STR$(CINT(n))
+    DIM shown$ AS STRING = ""
+    DO WHILE LEN(digits$) > 3
+        shown$ = "," + RIGHT$(digits$, 3) + shown$
+        digits$ = LEFT$(digits$, LEN(digits$) - 3)
+    LOOP
+    RETURN digits$ + shown$
+ENDFUNC
+
+FUNC Fixed$(v AS DOUBLE, places AS INTEGER) AS STRING
+    RETURN FORMAT$("{:." + STR$(places) + "f}", v * 1.0)
+ENDFUNC
+
+' The start of the console: one line each BOOT_STEP seconds.
+CONST BOOT_STEP = 0.5
+CONST BOOT_END = 7.4
+DIM boot_shown AS INTEGER = 0
+SUB Boot()
+    IF boot_shown > 12 ORELSE clock_s < 0.4 + boot_shown * BOOT_STEP THEN RETURN
+    DIM physics_now AS MAP = PHYSICS.WORLD()
+    DIM pull AS ARRAY = physics_now{"gravity"}
+    SWITCH boot_shown
+        CASE 0
+            Tell("jdBasic film.jdb", "")
+        CASE 1
+            Tell("creating a toy universe", Fixed$(load_ms / 1000, 1) + " s")
+        CASE 2
+            Tell("growing wood, ring by ring", "OK")
+        CASE 3
+            Tell("loading gravity", Fixed$(ABS(pull[1]), 2) + " m/s2")
+        CASE 4
+            Tell("applying physics", "1/" + STR$(CINT(1 / physics_now{"step"})) + " s a step")
+        CASE 5
+            Tell("making things solid", Thousands$(physics_now{"bodies"}) + " bodies")
+        CASE 6
+            Tell("adding hinges, ropes and sliders", STR$(physics_now{"joints"}) + " joints")
+        CASE 7
+            Tell("standing up dominoes, one by one", Thousands$(n_tiles + N_CELLS))
+        CASE 8
+            Tell("tuning them", STR$(NOTE_HI - NOTE_LO + 1) + " notes")
+        CASE 9
+            Tell("heating up the sun", "OK")
+        CASE 10
+            Tell("hiding the bugs under the carpet", "OK")
+        CASE 11
+            Tell("asking everybody to hold still", "OK")
+        CASE 12
+            Tell("universe ready. do not touch anything", "")
+    ENDSWITCH
+    boot_shown = boot_shown + 1
+ENDSUB
+
+' ── what is written, frame by frame ──────────────────────
+
+' The name of a station comes with its shot.
+DIM station_names AS MAP = {"curve": "01  THE CURVE", "stair": "02  THE STAIRWAY", "bridge": "03  THE ROPE BRIDGE", "seesaw": "04  THE SEESAW", "lift": "05  THE MARBLE LIFT", "loop": "06  THE LOOP", "candle": "07  THE CANDLE", "scissors": "08  THE SCISSORS", "wreck": "09  THE WRECKING BALL", "books": "10  THE LIBRARY", "train": "11  THE EXPRESS", "flank": "12  4,059 DOMINOES"}
+DIM station$ AS STRING = ""
+DIM station_s AS DOUBLE = 0
+DIM launch_s AS DOUBLE = NEVER
+DIM compute_ms AS DOUBLE = 0
+DIM load_curve AS ARRAY = ZEROS([62])
+DIM world_now AS MAP = PHYSICS.WORLD()
+DIM loop_speed AS DOUBLE = 0
+
+DIM credits AS ARRAY = ["CHAIN REACTION", "", "", "STARRING", "", "The Steel Ball", "The Yellow Marble", "The Candle", "Scissors", "The Wrecking Ball", "Engine No. 1964", "and its driver, Peg", "", "", "INTRODUCING", "", Thousands$(n_tiles + N_CELLS) + " dominoes", "as themselves", "", "", "STUNTS", "", "The Yellow Marble", "did the loop without a double", "", "", "MUSIC", "", "played by the dominoes", "as they fall", "", "", "LAWS OF NATURE", "", "Isaac Newton", "", "", "CATERING", "", "none. it is a computer", "", "", "No domino was harmed.", "All of them were knocked over."]
+
+' 1 between two moments, with soft edges of so many seconds.
+FUNC Shown(from_s AS DOUBLE, to_s AS DOUBLE, edge AS DOUBLE) AS DOUBLE
+    RETURN CLAMP((clock_s - from_s) / edge, 0, 1) * CLAMP((to_s - clock_s) / edge, 0, 1)
+ENDFUNC
+
+FUNC Fallen() AS INTEGER
+    RETURN front1 + 1 + front2 - line2_from + 1 + front3 - giants_from + 1 + (front + 1) * ROWS
+ENDFUNC
+
+SUB Counter(row_no AS INTEGER, name$ AS STRING, value$ AS STRING, alpha AS DOUBLE)
+    Write(name$, 1232, 60 + row_no * 29, 20, dim_green, alpha)
+    Write(value$, 1564 - LEN(value$) * 12, 60 + row_no * 29, 20, green, alpha)
+ENDSUB
+
+SUB Compose()
+    hud_texts = []
+    hud_bars = []
+    IF NOT launched THEN Boot()
+    IF frame MOD 2 = 0 THEN world_now = PHYSICS.WORLD()
+    IF frame MOD 3 = 0 THEN load_curve = APPEND(DROP(1, load_curve), world_now{"active"})
+    IF NOT hud_on THEN RETURN
+    DIM j AS INTEGER = 0
+    DIM alpha AS DOUBLE = 1
+    DIM intro_end AS DOUBLE = MIN([BOOT_END, launch_s])
+    DIM t AS DOUBLE = clock_s - word_s
+
+    ' The start: a dark screen on which the console writes.
+    DIM dark AS DOUBLE = 1 - Smooth((clock_s - intro_end) / 1.2)
+    Bar(0, 0, HUD_W, HUD_H, black, dark)
+    DIM writing AS DOUBLE = 1 - Smooth((clock_s - intro_end) / 0.5)
+    IF writing > 0 THEN
+        FOR j = 0 TO LEN(log_lines) - 1
+            DIM typed$ AS STRING = LEFT$(log_lines[j], CINT(CLAMP((clock_s - log_times[j]) * CONSOLE_CPS, 0, 200)))
+            IF j = LEN(log_lines) - 1 ANDALSO CINT(INT(clock_s * 4)) MOD 2 = 0 THEN typed$ = typed$ + "_"
+            Write(typed$, 350, 170 + j * 46, 30, green, writing)
+        NEXT j
+    ENDIF
+
+    ' The title.
+    alpha = Shown(BOOT_END + 0.9, MIN([BOOT_END + 5.4, launch_s + 0.6]), 0.6)
+    Bar(0, 330, HUD_W, 220, black, alpha * 0.5)
+    WriteMid("CHAIN REACTION", 800, 452, 110, off_white, alpha)
+    alpha = alpha * CLAMP(clock_s - BOOT_END - 1.6, 0, 1)
+    WriteMid("one push. " + Thousands$(n_tiles + N_CELLS) + " dominoes. real physics. written in jdBasic", 800, 515, 30, amber, alpha)
+
+    ' Console, counters and the name of the station.
+    alpha = Smooth((clock_s - MIN([SELF_START, launch_s])) / 0.8)
+    IF word_s <> NEVER THEN alpha = alpha * (1 - Smooth(t / 0.8))
+    IF alpha > 0 THEN
+        Bar(24, 690, 628, 188, black, alpha * 0.62)
+        Bar(24, 690, 628, 2, green, alpha * 0.7)
+        DIM first AS INTEGER = CINT(MAX([0, LEN(log_lines) - CONSOLE_LINES]))
+        FOR j = first TO LEN(log_lines) - 1
+            DIM letters AS INTEGER = CINT(CLAMP((clock_s - log_times[j]) * CONSOLE_CPS, 0, 200))
+            Write(LEFT$(log_lines[j], letters), 38, 722 + (j - first) * 28, 20, IIF(j = LEN(log_lines) - 1, green, dim_green), alpha)
+        NEXT j
+
+        Bar(1216, 24, 360, 312, black, alpha * 0.62)
+        Bar(1216, 24, 360, 2, green, alpha * 0.7)
+        Counter(0, "TIME", Fixed$(clock_s - MIN([launch_s, clock_s]), 2) + " s", alpha)
+        Counter(1, "DOMINOES DOWN", Thousands$(Fallen()) + " / " + Thousands$(n_tiles + N_CELLS), alpha)
+        Counter(2, "PHYSICS STEPS", Thousands$(world_now{"steps"}), alpha)
+        Counter(3, "BODIES", Thousands$(world_now{"bodies"}), alpha)
+        Counter(4, "NOTES PLAYED", Thousands$(notes_played), alpha)
+        Counter(5, "CPU PER FRAME", Fixed$(compute_ms, 1) + " ms", alpha)
+        DIM quick AS DOUBLE = 0
+        DIM mover$ AS STRING = "MARBLE"
+        IF final_s <> NEVER THEN
+            mover$ = "TRAIN"
+            IF front < 0 THEN quick = train_fast
+        ELSEIF pushed_s <> NEVER ANDALSO looped_s = NEVER THEN
+            DIM rush AS ARRAY = PHYSICS.GET(ball2, "velocity")
+            quick = SQR(SUM(rush * rush))
+        ENDIF
+        Counter(6, mover$, Fixed$(quick, 1) + " m/s", alpha)
+        Counter(7, "IN MOTION", STR$(world_now{"active"}), alpha)
+        DIM highest AS DOUBLE = MAX([8, MAX(load_curve)])
+        FOR j = 0 TO 61
+            Bar(1232 + j * 5.35, 326 - 50 * load_curve[j] / highest, 4, 50 * load_curve[j] / highest, green, alpha * 0.75)
+        NEXT j
+
+        IF station$ <> "" THEN
+            DIM seen AS DOUBLE = Shown(station_s, station_s + 3, 0.35) * alpha
+            DIM wide AS DOUBLE = LEN(station$) * 18 + 44
+            Bar(24, 24, wide * Smooth((clock_s - station_s) / 0.35), 58, black, seen * 0.62)
+            Bar(24, 24, 5, 58, amber, seen)
+            Write(station$, 46, 64, 30, off_white, seen)
+        ENDIF
+        IF pace < full ANDALSO launched THEN
+            Bar(930, 826, 360, 52, black, alpha * 0.62)
+            WriteMid("SLOW MOTION  " + Fixed$(full / pace, 1) + "x", 1110, 862, 30, amber, alpha)
+        ENDIF
+    ENDIF
+
+    IF word_s = NEVER THEN RETURN
+    alpha = Shown(word_s + 0.3, word_s + T_WIPE, 0.5)
+    WriteMid(STR$(COLS) + " x " + STR$(ROWS) + " dominoes = " + Thousands$(N_CELLS) + " pixels", 800, 868, 30, amber, alpha)
+
+    ' The credits roll over the floor on the left.
+    alpha = Shown(word_s + T_FINAL + 2.4, word_s + T_HOME + 0.4, 0.8)
+    IF alpha > 0 THEN
+        Bar(0, 0, 590, HUD_H, black, alpha * 0.55)
+        DIM up AS DOUBLE = (t - T_FINAL - 2.6) * (HUD_H + LEN(credits) * 38) / (T_HOME - T_FINAL - 2.4)
+        FOR j = 0 TO LEN(credits) - 1
+            DIM words$ AS STRING = credits[j]
+            DIM y AS DOUBLE = HUD_H + 30 + j * 38 - up
+            IF y > -10 ANDALSO y < HUD_H + 40 ANDALSO LEN(words$) > 0 THEN Write(words$, 295 - LEN(words$) * 9, y, 30, IIF(words$ = UCASE$(words$), amber, off_white), alpha)
+        NEXT j
+    ENDIF
+
+    ' The last card.
+    IF t > T_END THEN
+        alpha = Smooth((t - T_END) / 1.2)
+        Bar(0, 0, HUD_W, HUD_H, black, alpha)
+        alpha = Smooth((t - T_END - 1) / 0.8) * CLAMP((T_CLOSE - t) * 2, 0, 1)
+        WriteMid("jdBasic" + IIF(CINT(INT(t * 2.5)) MOD 2 = 0, "_", " "), 800, 420, 110, green, alpha)
+        WriteMid("no footage. no 3D editor. one BASIC program.", 800, 510, 30, off_white, alpha)
+        WriteMid(Thousands$(world_now{"steps"}) + " physics steps, " + Thousands$(notes_played) + " notes, " + Thousands$(Fallen()) + " dominoes", 800, 560, 30, dim_green, alpha)
+        WriteMid("jdbasic.org", 800, 680, 30, amber, alpha)
+    ENDIF
+ENDSUB
+
+' ── the camera ───────────────────────────────────────────
+
+' Aim names a shot and where it stands and looks now. A new name is a cut,
+' unless it begins with "~": then the camera glides over. Within a shot it
+' eases towards its place by the given share in every frame.
+DIM shot$ AS STRING = ""
+DIM cam_at AS ARRAY = [-9.0, 5.0, 11.0]
+DIM cam_look AS ARRAY = [1.0, 1.0, 0.0]
+DIM cam_fov AS DOUBLE = 36
+SUB Aim(name$ AS STRING, at AS ARRAY, look AS ARRAY, fov AS DOUBLE, ease AS DOUBLE)
+    IF name$ <> shot$ THEN
+        shot$ = name$
+        IF MAP.EXISTS(station_names, name$) THEN
+            station$ = station_names{name$}
+            station_s = clock_s
+        ENDIF
+        IF NOT STARTSWITH(name$, "~") THEN
+            cam_at = at + 0
+            cam_look = look + 0
+            cam_fov = fov
+        ENDIF
+    ENDIF
+    cam_at = cam_at + (at - cam_at) * ease
+    cam_look = cam_look + (look - cam_look) * ease
+    cam_fov = cam_fov + (fov - cam_fov) * ease
+ENDSUB
+
+SUB ChooseShot()
+    DIM f AS ARRAY = [0.0, 0.0, 0.0]
+    DIM t AS DOUBLE = 0
+    IF word_s <> NEVER THEN
+        t = clock_s - word_s
+        IF t < T_FINAL + 1.5 THEN
+            Aim("~screen", [field_mid, 43 - 0.12 * t, FIELD_Z + 10], [field_mid, 0.0, FIELD_Z + 0.4], 36, 0.03)
+        ELSEIF t < T_HOME THEN
+            Aim("~reveal", [field_to + 15, 35, FIELD_Z + 37], [field_mid - 24, 0.0, FIELD_Z - 3], 50, 0.011)
+        ELSE
+            Aim("~home", [field_mid - 1, 29, FIELD_Z + 33.5], [field_mid - 0.5, 0.0, FIELD_Z - 1.2], 40, 0.013)
+        ENDIF
+    ELSEIF front >= 0 THEN
+        DIM crest AS DOUBLE = field_x + (front + 1) * GAP
+        IF front < 22 THEN
+            Aim("flank", [crest + 5.5, 1.9, FIELD_Z + 15.6], [crest + 0.5, 0.2, FIELD_Z + 7], 40, 0.08)
+        ELSEIF front < 58 THEN
+            Aim("crest", [crest + 10, 3.1, FIELD_Z + 1.5], [crest, 0.1, FIELD_Z - 0.5], 46, 0.08)
+        ELSE
+            Aim("~rise", [field_mid + 4, 34, FIELD_Z + 17], [field_mid + 3, 0.0, FIELD_Z], 38, 0.018)
+        ENDIF
+    ELSEIF final_s <> NEVER THEN
+        f = SCENE.GET(engine, "position")
+        IF clock_s < final_s + 0.75 THEN
+            Aim("button", [button_x + 2.6, 1.3, 4.6], [button_x - 0.2, 0.7, 0.0], 36, 0.1)
+        ELSEIF train_way < rail_len * 0.62 THEN
+            ' The camera drives beside the train: first all of it, then the rods.
+            DIM turn AS ARRAY = SCENE.GET(engine, "rotation")
+            DIM to_x AS DOUBLE = COS(RADIANS(turn[1]))
+            DIM to_z AS DOUBLE = -SIN(RADIANS(turn[1]))
+            IF train_way < rail_len * 0.4 THEN
+                Aim("train", [f[0] + to_x * 1.5 - to_z * 3.7, 1.25, f[2] + to_z * 1.5 + to_x * 3.7], [f[0] - to_x * 0.75, 0.62, f[2] - to_z * 0.75], 38, 0.2)
+            ELSE
+                Aim("rods", [f[0] + to_x * 0.95 - to_z * 1.9, 0.62, f[2] + to_z * 0.95 + to_x * 1.9], [f[0] + to_x * 0.12, 0.58, f[2] + to_z * 0.12], 38, 0.35)
+            ENDIF
+        ELSE
+            Aim("ram", [field_x + 2.6, 2.5, FIELD_Z + 4.2], [field_x - 2.2, 0.8, FIELD_Z + 0.2], 44, 0.1)
+        ENDIF
+    ELSEIF snip_s <> NEVER ANDALSO clock_s > snip_s + 0.16 THEN
+        f = SCENE.GET(wreck_node, "position")
+        IF front3 < giants_from + 2 THEN
+            Aim("wreck", [crane[0] + 4.6, 0.75, 4.2], [f[0] * 0.6 + crane[0] * 0.4 + 0.4, f[1] * 0.5 + 1.3, 0.0], 46, 0.14)
+        ELSE
+            Aim("books", [button_x + 2.4, 1.1, 6.4], [button_x - 3.6, 2.1, 0.0], 44, 0.1)
+        ENDIF
+    ELSEIF drop_s <> NEVER ANDALSO clock_s > drop_s + 0.12 THEN
+        Aim("scissors", [screw[0] + 0.7, 1.35, 4.2], [screw[0] - 0.15, 1.25, 0.0], 38, 0.08)
+    ELSEIF burn_s <> NEVER THEN
+        t = clock_s - burn_s
+        Aim("string", [burn_x + 1.1 - 0.5 * t, 2.35, 2.7 - 0.5 * t], [burn_x + 0.12, 1.95, 0.0], 34, 0.1)
+    ELSEIF front2 >= line2_from + 5 THEN
+        f = SCENE.GET(foot, "position")
+        Aim("candle", [f[0] + 2.4, 1.9, 4.6], [f[0] + 0.5, 1.3, 0.0], 38, 0.08)
+    ELSEIF looped_s <> NEVER THEN
+        Aim("felt", [felt_to + 4.6, 1.0, 2.1], [felt_to - 1.2, 0.5, 0.0], 40, 0.06)
+    ELSEIF lift_s <> NEVER THEN
+        IF marble[0] > lift_x + 0.7 THEN
+            Aim("loop", [loop_x - 0.6 + 0.12 * (marble[0] - loop_x), 2.1, 9.2], [loop_x - 1.6 + 0.2 * (marble[0] - loop_x), 2.3, -0.5], 40, 0.07)
+        ELSE
+            Aim("lift", [lift_x - 2.8, 1.1 + marble[1] * 1.12, 4.0], [lift_x + 0.3, marble[1] + 0.2, 0.0], 40, 0.08)
+        ENDIF
+    ELSEIF pushed_s <> NEVER THEN
+        IF marble[0] < bridge_to[0] + 0.6 THEN
+            Aim("bridge", [marble[0] - 2.7, marble[1] + 1.5, 0.25], [marble[0] + 1.8, marble[1] - 0.35, 0.0], 48, 0.09)
+        ELSE
+            Aim("seesaw", [seesaw_x + 2.6, 1.3, 5.0], [seesaw_x + 0.4, 0.5, 0.0], 38, 0.06)
+        ENDIF
+    ELSEIF front1 >= 24 THEN
+        f = homes[MIN([front1 + 2, line1_end - 1])]
+        Aim("stair", [ball2_home[0] + 2.6, 2.5, 3.1], [f[0] + 0.4, f[1] + 0.1, 0.0], 42, 0.08)
+    ELSEIF front1 >= 1 THEN
+        f = homes[front1 + 3]
+        Aim("curve", [f[0] + 2.4, 1.3, f[2] + 3.7], [f[0] - 0.2, 0.45, f[2]], 44, 0.07)
+    ELSEIF launched THEN
+        f = SCENE.GET(ball1_node, "position")
+        Aim("ball", [1.5, 0.95, 2.9], [f[0] * 0.8, f[1] * 0.7, 0.0], 38, 0.12)
+    ELSE
+        t = Smooth((clock_s - BOOT_END) / 5.5)
+        Aim("open", [13 - 9 * t, 7.5 - 4.5 * t, 17 - 5 * t], [4 - 4 * t, 2.5 - 1.2 * t, 0.0], 40, 1)
+    ENDIF
+ENDSUB
+
+SUB Film()
+    ChooseShot()
+    SCENE.SET(eye, "position", cam_at)
+    SCENE.SET(eye, "lookat", cam_look)
+    SCENE.SET(eye, "fov", cam_fov)
+    DIM apart AS ARRAY = cam_at - cam_look
+    DIM focal AS DOUBLE = SQR(SUM(apart * apart))
+    SCENE.SET(eye, "focus", focal)
+    SCENE.SET(eye, "aperture", IIF(focal > 20, 0.0, 1.2))
+ENDSUB
+
+SUB OneFrame()
+    SetPace()
+    dt = pace / (60 * full)
+    clock_s = clock_s + dt
+    SCENE.TIME(clock_s)
+    Marble_()
+    RunTrain()
+    PHYSICS.STEP(pace)
+    Stations()
+    FieldWave()
+    RunScreen()
+    Dress()
+    Score()
+    Film()
+    Compose()
+ENDSUB
+
+FUNC Standing() AS INTEGER
+    DIM up AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO n_tiles - 1
+        IF Upright(tiles[j]) >= 0.9 THEN up = up + 1
+    NEXT j
+    FOR j = 0 TO N_CELLS - 1
+        IF Upright(cells[j]) >= 0.9 THEN up = up + 1
+    NEXT j
+    RETURN up
+ENDFUNC
+
+SUB CleanUp()
+    KILL boards_file$
+    KILL grain_file$
+    KILL legs_file$
+    KILL paper_file$
+    KILL room_file$
+    RMDIR art_dir$
+ENDSUB
+
+DrawBridge()
+
+IF with_window THEN
+    SCENE.PRELOAD(world, eye)
+    OpenHud()
+    DIM frame_ms AS DOUBLE = 1000 / 60
+    DIM due_ms AS DOUBLE = TICK()
+    DIM was_ms AS DOUBLE = due_ms
+    DIM over17 AS INTEGER = 0
+    DIM over33 AS INTEGER = 0
+    DIM slowest AS DOUBLE = 0
+    DIM slowest_in$ AS STRING = ""
+    DO WHILE running
+        frame = frame + 1
+        IF clock_s >= SELF_START THEN Launch()
+        DIM step_from AS DOUBLE = TICK()
+        OneFrame()
+        compute_ms = compute_ms * 0.9 + (TICK() - step_from) * 0.1
+        IF with_sound THEN
+            MixFrame(pace / full)
+            IF frame < 4 ORELSE SOUND.QUEUED() < SLICE_LEN * 4 THEN MixFrame(pace / full)
+        ENDIF
+        SCENE.RENDER(world, eye)
+        DrawHud()
+        GL.FLIP()
+        DIM took AS DOUBLE = TICK() - was_ms
+        was_ms = was_ms + took
+        IF frame > 5 THEN
+            IF took > 17.5 THEN over17 = over17 + 1
+            IF took > 33.4 THEN over33 = over33 + 1
+            IF took > slowest THEN
+                slowest = took
+                slowest_in$ = shot$
+            ENDIF
+        ENDIF
+        due_ms = due_ms + frame_ms
+        DIM spare AS DOUBLE = due_ms - TICK()
+        ' Sleeps most of the time that is left and watches the clock for the rest.
+        IF spare > 3 THEN SLEEP spare - 2
+        IF spare < -200 THEN due_ms = TICK()
+        DO WHILE TICK() < due_ms
+        LOOP
+        IF word_s <> NEVER ANDALSO clock_s > word_s + T_CLOSE THEN running = FALSE
+    LOOP
+    IF with_sound THEN SOUND.SHUTDOWN
+    GL.CLOSE()
+    CleanUp()
+    PRINT "frames "; frame; ", over 17.5 ms: "; over17; ", over 33.4 ms: "; over33; ", slowest "; ROUND(slowest, 1); " ms in shot "; slowest_in$
+    END
+ENDIF
+
+' ── the video ────────────────────────────────────────────
+
+' The frames of CHUNK_LEN pictures become one piece of film, then they are
+' removed; at the end the pieces and the sound are put together.
+CONST CHUNK_LEN = 300
+DIM end_kept AS BOOLEAN = FALSE
+DIM pieces AS ARRAY = []
+DIM in_piece AS INTEGER = 0
+DIM piece_from AS DOUBLE = TICK()
+
+SUB RunFfmpeg(args AS ARRAY)
+    DIM told AS MAP = OS.EXEC("ffmpeg", args)
+    IF told{"exit_code"} <> 0 THEN THROW "ffmpeg: " + RIGHT$(told{"output"}, 600)
+ENDSUB
+
+FUNC PicturePath$(n AS INTEGER) AS STRING
+    RETURN "video/p" + RIGHT$("0000" + STR$(n), 4) + ".png"
+ENDFUNC
+
+SUB ClosePiece()
+    IF in_piece = 0 THEN RETURN
+    DIM j AS INTEGER = 0
+    DIM piece$ AS STRING = "piece" + RIGHT$("000" + STR$(LEN(pieces)), 3) + ".mp4"
+    DIM piece_len AS INTEGER = in_piece
+    RunFfmpeg(["-y", "-loglevel", "error", "-framerate", "60", "-i", "video/p%04d.png", "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "video/" + piece$])
+    pieces = APPEND(pieces, piece$)
+    FOR j = 0 TO in_piece - 1
+        KILL PicturePath$(j)
+    NEXT j
+    in_piece = 0
+    PRINT "film time "; ROUND(clock_s, 1); " s, "; frame; " frames, "; ROUND((TICK() - piece_from) / piece_len, 0); " ms a frame, free memory "; SYS.MEMORY()
+    piece_from = TICK()
+ENDSUB
+
+SUB VideoFrame()
+    SavePicture(PicturePath$(in_piece), out_wide, out_high)
+    in_piece = in_piece + 1
+    IF in_piece = CHUNK_LEN THEN ClosePiece()
+ENDSUB
+
+SUB FinishVideo()
+    DIM j AS INTEGER = 0
+    ClosePiece()
+    DIM list$ AS STRING = ""
+    FOR j = 0 TO LEN(pieces) - 1
+        list$ = list$ + "file '" + pieces[j] + "'" + CHR$(10)
+    NEXT j
+    TXTWRITER "video/pieces.txt", list$
+    WAV.WRITE("video/sound.wav", TAKE(tape_fill, sound_tape), RATE, 1)
+    RunFfmpeg(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "video/pieces.txt", "-i", "video/sound.wav", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "video/chain_reaction.mp4"])
+    FOR j = 0 TO LEN(pieces) - 1
+        KILL "video/" + pieces[j]
+    NEXT j
+    KILL "video/pieces.txt"
+    PRINT "written: video/chain_reaction.mp4, "; out_wide; " x "; out_high; ", "; frame; " frames"
+ENDSUB
+
+' The bot: Space in frame 60, or with "wait" among the arguments no key, so
+' the ball starts by itself as in the window. Then frames until the film is over,
+' at most 150 seconds. "shots" among the arguments keeps a picture of every shot.
+DIM plan AS ARRAY = PLAYTEST.TAP(PLAYTEST.PLAN(), "Space", 60)
+DIM run AS MAP = PLAYTEST.START()
+DIM stills AS MAP = {}
+DIM busy_ms AS DOUBLE = 0
+DIM worst_ms AS DOUBLE = 0
+DIM worst_at AS INTEGER = 0
+DIM last_shot$ AS STRING = ""
+DIM long_frames AS INTEGER = 0
+IF LEN(given) > 2 THEN
+    FOR k = 2 TO LEN(given) - 1
+        stills{given[k]} = TRUE
+    NEXT k
+ENDIF
+DO
+    frame = frame + 1
+    IF how$ = "check" ANDALSO NOT MAP.EXISTS(stills, "wait") THEN PLAYTEST.FEED(plan, frame)
+    IF clock_s >= SELF_START THEN Launch()
+    TAPE.FRAME()
+    DIM t_from AS DOUBLE = TICK()
+    OneFrame()
+    MixFrame(pace / full)
+    DIM t_took AS DOUBLE = TICK() - t_from
+    compute_ms = compute_ms * 0.9 + t_took * 0.1
+    busy_ms = busy_ms + t_took
+    IF t_took > worst_ms THEN
+        worst_ms = t_took
+        worst_at = frame
+    ENDIF
+    IF t_took > 8 THEN long_frames = long_frames + 1
+    IF shot$ <> last_shot$ THEN
+        last_shot$ = shot$
+        PRINT "shot "; shot$; " from frame "; frame; " at "; ROUND(clock_s, 2)
+        IF MAP.EXISTS(stills, "shots") THEN stills{STR$(frame + 25)} = TRUE
+    ENDIF
+    IF how$ = "video" THEN VideoFrame()
+    IF how$ = "check" ANDALSO MAP.EXISTS(stills, STR$(frame)) THEN
+        SavePicture("stills/f" + RIGHT$("0000" + STR$(frame), 5) + ".png", out_wide, out_high)
+        PRINT "still "; frame; " in "; shot$; ": gpu "; ROUND(world_stats{"gpu_ms"}, 1); " ms, cpu "; ROUND(world_stats{"cpu_ms"}, 1); " ms"
+    ENDIF
+    IF word_s <> NEVER ANDALSO NOT end_kept ANDALSO clock_s >= word_s + T_END - 0.1 THEN
+        end_kept = TRUE
+        SavePicture("stills/end.png", out_wide, out_high)
+    ENDIF
+LOOP WHILE frame < 60 * 150 ANDALSO (word_s = NEVER ORELSE clock_s < word_s + T_CLOSE)
+IF how$ = "video" THEN FinishVideo()
+DIM n_frames AS INTEGER = TAPE.STOP()
+
+DIM still_up AS INTEGER = Standing()
+run = PLAYTEST.CHECK(run, "the steel ball was set rolling", launched)
+run = PLAYTEST.CHECK(run, "the curve and the stair fell", front1 = line1_end - 1)
+run = PLAYTEST.CHECK(run, "the marble was pushed off the book", pushed_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the seesaw tipped under it", tipped_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the lift took it up", lift_s <> NEVER)
+run = PLAYTEST.CHECK(run, "it went through the top of the loop: " + STR$(ROUND(loop_top, 2)), loop_top > 2 * LOOP_R - 0.6)
+run = PLAYTEST.CHECK(run, "it came out of the loop onto the felt", looped_s <> NEVER)
+run = PLAYTEST.CHECK(run, "it reached the second row and that fell", front2 = line2_end - 1)
+run = PLAYTEST.CHECK(run, "the candle slid under the string", burn_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the string burnt through and the weight fell", drop_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the scissors cut the line", snip_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the last book hit the button", final_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the train knocked the ruler over", rammed_s <> NEVER)
+run = PLAYTEST.CHECK(run, "no domino or book is left standing: " + STR$(still_up) + " of " + STR$(n_tiles + N_CELLS), still_up = 0)
+run = PLAYTEST.CHECK(run, "the whole field fell", word_s <> NEVER)
+run = PLAYTEST.CHECK(run, "the screen ends on the word and nothing else", SUM(ABS((glow_shown > 0.5) * 1.0 - word_mask)) = 0 ANDALSO MAX(glow_shown * (1 - word_mask)) = 0)
+FOR k = 0 TO 4
+    run = PLAYTEST.CHECK(run, "the screen showed the " + SPLIT(PART_NAMES, ",")[k] + ": " + STR$(part_lit[k]) + " cells", part_lit[k] > 100)
+NEXT k
+run = PLAYTEST.CHECK(run, "all sparklers burn", shells_fired = LEN(shells))
+run = PLAYTEST.CHECK(run, "every stone struck its note: " + STR$(notes_played), notes_played >= n_tiles + COLS)
+run = PLAYTEST.CHECK(run, "the mix of all voices stays in range: peak " + STR$(ROUND(mix_peak, 2)), mix_peak > 0.2 ANDALSO mix_peak < 2.5)
+
+DIM stats AS MAP = world_stats
+PRINT "props that found no place: "; not_laid; ", marble at "; marble
+PRINT "dominoes and books: "; n_tiles + N_CELLS; ", most read in one frame: "; most_live
+PRINT "frames:   "; n_frames; "  pushed "; ROUND(pushed_s, 2); "  lift "; ROUND(lift_s, 2); "  loop "; ROUND(looped_s, 2); "  burn "; ROUND(burn_s, 2); "  snip "; ROUND(snip_s, 2); "  final "; ROUND(final_s, 2); "  rammed "; ROUND(rammed_s, 2); "  word "; ROUND(word_s, 2)
+PRINT "script and physics: "; ROUND(busy_ms / n_frames, 2); " ms a frame, worst "; ROUND(worst_ms, 2); " in frame "; worst_at; ", over 8 ms: "; long_frames
+PRINT "picture:  "; stats{"draw_calls"}; " draw calls, "; stats{"triangles"}; " triangles, gpu "; stats{"gpu_ms"}; " ms, warnings "; stats{"warnings"}
+PRINT PLAYTEST.REPORT$(run)
+CleanUp()
+IF run{"failed"} > 0 THEN END 1
