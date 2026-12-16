@@ -127,7 +127,7 @@ count from 0. A builtin that is nowhere in this file does not exist.
 
 ## TCP and UDP Sockets (NET)
 
-`NET.CONNECT(host$, port, [timeout_ms]) -> handle` · `NET.LISTEN(port, [bind$]) -> handle` · `NET.ACCEPT(listener, [timeout_ms]) -> handle` · `NET.SEND(handle, data$) -> bytes` · `NET.RECV$(handle, [max_bytes], [timeout_ms]) -> string$` · `NET.RECVLINE$(handle, [timeout_ms]) -> string$` · `NET.UDP([port], [bind$]) -> handle` · `NET.SENDTO(handle, host$, port, data$) -> bytes` · `NET.RECVFROM(handle, [timeout_ms]) -> map` · `NET.CLOSE(handle) -> bool` · `NET.ALIVE(handle) -> bool` · `NET.PEER$(handle) -> string$` · `NET.PORT(handle) -> number` · `NET.ERROR$() -> string$`
+`NET.CONNECT(host$, port, [timeout_ms]) -> handle` · `NET.LISTEN(port, [bind$]) -> handle` · `NET.ACCEPT(listener, [timeout_ms]) -> handle` · `NET.SEND(handle, data$) -> bytes` · `NET.RECV$(handle, [max_bytes], [timeout_ms]) -> string$` · `NET.RECVLINE$(handle, [timeout_ms], [max_bytes]) -> string$` · `NET.UDP([port], [bind$]) -> handle` · `NET.SENDTO(handle, host$, port, data$) -> bytes` · `NET.RECVFROM(handle, [timeout_ms]) -> map` · `NET.CLOSE(handle) -> bool` · `NET.ALIVE(handle) -> bool` · `NET.PEER$(handle) -> string$` · `NET.PORT(handle) -> number` · `NET.ERROR$() -> string$`
 
 ## Output capture
 

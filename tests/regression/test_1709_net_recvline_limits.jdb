@@ -1,0 +1,207 @@
+' NET.RECVLINE$ on the loopback interface: the timeout counts from the start
+' of the call and ends it also while bytes keep arriving, a line longer than
+' the limit raises an error TRY catches and leaves its bytes buffered, and
+' ordinary lines still read one per call.
+'
+' The streams that never send a line end come from a second sender: an
+' ASYNC FUNC when compiled, this file started again with --child when
+' interpreted (an interpreted ASYNC FUNC has no NET.*).
+OPTION "EXPLICIT"
+
+DIM argv AS ARRAY = OS.ARGS()
+DIM interp AS BOOLEAN = OS.FEATURE("INTERPRETER")
+
+' Connects to port and sends blocks of 64 KiB without a line end until the
+' peer closes or the blocks run out: 640 for "stream", 40 for "flood".
+' Then it keeps the connection open until the peer closes it.
+FUNC SendStream(port AS INTEGER, mode$ AS STRING) AS INTEGER
+    DIM sock AS INTEGER = NET.CONNECT("127.0.0.1", port, 2000)
+    IF sock = 0 THEN RETURN -1
+    DIM block$ AS STRING = REPEAT$("y", 65536)
+    DIM blocks AS INTEGER = 40
+    IF mode$ = "stream" THEN blocks = 640
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = 0
+    DO WHILE k < blocks ANDALSO n >= 0
+        n = NET.SEND(sock, block$)
+        IF n > 0 THEN total = total + n
+        k = k + 1
+    LOOP
+    DIM until_peer_closes$ AS STRING = NET.RECV$(sock, 100, 5000)
+    DIM closed AS BOOLEAN = NET.CLOSE(sock)
+    RETURN total
+ENDFUNC
+
+ASYNC FUNC SendTask(port AS INTEGER, mode$ AS STRING) AS INTEGER
+    RETURN SendStream(port, mode$)
+ENDFUNC
+
+' A run with --child anywhere among its arguments is a sender and never
+' reaches the part below that starts senders.
+DIM is_child AS BOOLEAN = FALSE
+DIM arg_no AS INTEGER = 0
+FOR arg_no = 0 TO LEN(argv) - 1
+    IF argv[arg_no] = "--child" THEN is_child = TRUE
+NEXT
+IF is_child THEN
+    IF LEN(argv) > 3 THEN
+        DIM child_sent AS INTEGER = SendStream(VAL(argv[3]), argv[2])
+    ENDIF
+    END 0
+ENDIF
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC ReadLimited(sock AS INTEGER, wait_ms AS INTEGER, limit AS INTEGER) AS STRING
+    TRY
+        RETURN NET.RECVLINE$(sock, wait_ms, limit)
+    CATCH
+        RETURN "ERROR: " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC ReadDefault(sock AS INTEGER, wait_ms AS INTEGER) AS STRING
+    TRY
+        RETURN NET.RECVLINE$(sock, wait_ms)
+    CATCH
+        RETURN "ERROR: " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM listener AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+Check(listener > 0, "listen")
+DIM port AS INTEGER = NET.PORT(listener)
+DIM client AS INTEGER = NET.CONNECT("127.0.0.1", port, 2000)
+Check(client > 0, "connect")
+DIM server AS INTEGER = NET.ACCEPT(listener, 2000)
+Check(server > 0, "accept")
+
+DIM lf$ AS STRING = CHR$(10)
+DIM crlf$ AS STRING = CHR$(13) + CHR$(10)
+
+' Two lines in one packet read as two calls.
+DIM sent AS INTEGER = NET.SEND(client, "alpha" + lf$ + "beta" + crlf$)
+Check(sent = 12, "send two lines")
+DIM first$ AS STRING = NET.RECVLINE$(server, 2000)
+Check(first$ = "alpha", "first line")
+DIM second$ AS STRING = NET.RECVLINE$(server, 2000)
+Check(second$ = "beta", "second line, CR LF taken off")
+DIM quiet$ AS STRING = NET.RECVLINE$(server, 50)
+Check(quiet$ = "", "nothing more: timeout gives an empty text")
+
+' Bytes of a line that timed out stay buffered for the next call.
+sent = NET.SEND(client, "abc")
+DIM early$ AS STRING = NET.RECVLINE$(server, 100)
+Check(early$ = "", "an unfinished line times out")
+sent = NET.SEND(client, "def" + lf$)
+DIM joined$ AS STRING = NET.RECVLINE$(server, 2000)
+Check(joined$ = "abcdef", "the next call returns the whole line, got " + joined$)
+
+' With a timeout of 0 a line that has fully arrived reads in one call, also
+' when it is longer than one receive block.
+sent = NET.SEND(client, REPEAT$("q", 20000) + lf$)
+SLEEP 100
+DIM waiting$ AS STRING = NET.RECVLINE$(server, 0)
+Check(waiting$ = REPEAT$("q", 20000), "timeout 0 reads a waiting line of 20000 bytes, got " + STR$(LEN(waiting$)))
+
+' A line of exactly the limit reads; one byte more raises.
+sent = NET.SEND(client, REPEAT$("w", 100) + crlf$)
+DIM exact$ AS STRING = ReadLimited(server, 2000, 100)
+Check(exact$ = REPEAT$("w", 100), "a line of exactly the limit reads")
+sent = NET.SEND(client, REPEAT$("v", 101) + lf$)
+DIM over$ AS STRING = ReadLimited(server, 2000, 100)
+Check(INSTR(over$, "ERROR: ") = 0, "a line one byte over the limit raises, got " + LEFT$(over$, 60))
+DIM over_kept$ AS STRING = NET.RECV$(server, 1000, 500)
+Check(over_kept$ = REPEAT$("v", 101) + lf$, "the refused line stays buffered")
+
+' A line without its end over the limit raises before the timeout and its
+' bytes stay buffered.
+sent = NET.SEND(client, REPEAT$("z", 500))
+DIM t0 AS DOUBLE = TICK()
+DIM refused$ AS STRING = ReadLimited(server, 2000, 100)
+DIM waited AS DOUBLE = TICK() - t0
+Check(INSTR(refused$, "ERROR: ") = 0, "a line over the limit raises, got " + LEFT$(refused$, 60))
+Check(INSTR(refused$, "longer than 100 bytes") >= 0, "the error names the limit: " + refused$)
+Check(waited < 1500, "raised before the timeout, took " + STR$(waited) + " ms")
+DIM kept$ AS STRING = ""
+DIM piece$ AS STRING = NET.RECV$(server, 10000, 500)
+DO WHILE LEN(piece$) > 0 ANDALSO LEN(kept$) < 500
+    kept$ = kept$ + piece$
+    IF LEN(kept$) < 500 THEN piece$ = NET.RECV$(server, 10000, 500)
+LOOP
+Check(LEN(kept$) = 500, "the refused bytes stay buffered, got " + STR$(LEN(kept$)))
+sent = NET.SEND(client, "after" + lf$)
+DIM after$ AS STRING = ReadLimited(server, 2000, 100)
+Check(after$ = "after", "the connection still reads lines")
+
+DIM sender AS INTEGER = 0
+DIM feed AS INTEGER = 0
+DIM self_args AS ARRAY = []
+
+' The timeout is a deadline from the start of the call: a stream that keeps
+' bytes waiting does not hold the call past it.
+IF interp THEN
+    self_args = [PATH.ABS$(argv[0]), "--child", "stream", STR$(port)]
+    sender = OS.SPAWN(OS.SELF$(), self_args, {"HIDDEN": TRUE})
+ELSE
+    sender = SendTask(port, "stream")
+ENDIF
+feed = NET.ACCEPT(listener, 5000)
+Check(feed > 0, "the streaming sender connected")
+t0 = TICK()
+DIM partial$ AS STRING = ReadLimited(feed, 200, 64 * 1048576)
+waited = TICK() - t0
+Check(partial$ = "", "timeout while bytes keep arriving gives an empty text, got " + LEFT$(partial$, 60))
+Check(waited < 1500, "the timeout ends after about 200 ms, took " + STR$(waited) + " ms")
+DIM got_some$ AS STRING = NET.RECV$(feed, 64 * 1048576, 0)
+Check(LEN(got_some$) > 0, "the bytes that arrived stay buffered")
+DIM closed_feed AS BOOLEAN = NET.CLOSE(feed)
+IF interp THEN
+    DIM stream_exit AS DOUBLE = OS.WAIT(sender, 10000)
+ELSE
+    DIM stream_sent AS INTEGER = AWAIT sender
+ENDIF
+
+' Without the argument the limit is 1 MiB: an endless line is refused with
+' at most one receive block beyond the limit buffered.
+DIM limit AS INTEGER = 1048576
+IF interp THEN
+    self_args = [PATH.ABS$(argv[0]), "--child", "flood", STR$(port)]
+    sender = OS.SPAWN(OS.SELF$(), self_args, {"HIDDEN": TRUE})
+ELSE
+    sender = SendTask(port, "flood")
+ENDIF
+feed = NET.ACCEPT(listener, 5000)
+Check(feed > 0, "the flooding sender connected")
+t0 = TICK()
+DIM flooded$ AS STRING = ReadDefault(feed, 3000)
+waited = TICK() - t0
+Check(INSTR(flooded$, "longer than 1048576 bytes") >= 0, "an endless line is refused, got " + LEFT$(flooded$, 60))
+Check(waited < 2500, "refused before the timeout, took " + STR$(waited) + " ms")
+DIM buffered$ AS STRING = NET.RECV$(feed, 8 * limit, 0)
+Check(LEN(buffered$) > limit, "more than the limit had arrived, got " + STR$(LEN(buffered$)))
+Check(LEN(buffered$) <= limit + 65536, "the buffer stopped near the limit, got " + STR$(LEN(buffered$)))
+closed_feed = NET.CLOSE(feed)
+IF interp THEN
+    DIM flood_exit AS DOUBLE = OS.WAIT(sender, 10000)
+ELSE
+    DIM flood_sent AS INTEGER = AWAIT sender
+ENDIF
+
+DIM closed_server AS BOOLEAN = NET.CLOSE(server)
+DIM closed_client AS BOOLEAN = NET.CLOSE(client)
+DIM closed_listener AS BOOLEAN = NET.CLOSE(listener)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

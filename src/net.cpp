@@ -558,27 +558,58 @@ void register_net_builtins(VM& vm) {
         return Value::make_string(out);
     });
 
-    // NET.RECVLINE$(handle, [timeout_ms]) -> the next line without its line end,
-    // "" on timeout; after a close, the rest of an unfinished line.
+    // NET.RECVLINE$(handle, [timeout_ms], [max_bytes]) -> the next line without
+    // its line end, "" when timeout_ms has passed since the call began, also
+    // while bytes keep arriving; after a close, the rest of an unfinished line.
+    // A line longer than max_bytes (default 1 MiB) raises and leaves its bytes
+    // in the receive buffer, which then holds at most one receive block more.
     vm.register_native("NET.RECVLINE$", [](const std::vector<Value>& args) -> Value {
+        constexpr int64_t kDefaultMaxLine = 1048576;
         need_args(args, 1, "NET.RECVLINE$");
         Sock* s = stream_sock(args, "NET.RECVLINE$");
         int64_t timeout = args.size() > 1 ? args[1].to_int() : -1;
+        int64_t max_line = args.size() > 2 ? args[2].to_int() : kDefaultMaxLine;
+        if (max_line <= 0) max_line = kDefaultMaxLine;
+        auto too_long = [max_line]() {
+            throw std::runtime_error("NET.RECVLINE$: line longer than " + std::to_string(max_line) + " bytes");
+        };
         auto start = steady::now();
+        constexpr size_t kLateBytes = 1048576;
+        size_t scanned = 0;
+        size_t late_bytes = 0;
+        bool pulled = false;
         for (;;) {
-            size_t nl = s->rx.find('\n');
+            size_t nl = s->rx.find('\n', scanned);
             if (nl != std::string::npos) {
-                std::string line = s->rx.substr(0, nl);
+                size_t len = nl;
+                if (len > 0 && s->rx[len - 1] == '\r') --len;
+                if ((int64_t)len > max_line) too_long();
+                std::string line = s->rx.substr(0, len);
                 s->rx.erase(0, nl + 1);
-                if (!line.empty() && line.back() == '\r') line.pop_back();
                 return Value::make_string(line);
             }
+            scanned = s->rx.size();
+            // Without its line end the line is already too long once more than
+            // max_line + 1 bytes wait: the last one may be the CR of a CR LF.
+            if (!s->rx.empty() && (int64_t)s->rx.size() - 1 > max_line) too_long();
             int64_t rem = remaining_ms(timeout, start);
-            if (!pull(s, rem)) {
+            // Past the deadline only bytes that already wait are taken, at most
+            // kLateBytes of them, so a peer that keeps sending cannot hold the call.
+            bool late = pulled && rem == 0;
+            if (late && late_bytes >= kLateBytes) return Value::make_string("");
+            pulled = true;
+            size_t before = s->rx.size();
+            if (pull(s, rem)) {
+                if (late) {
+                    if (s->rx.size() == before) return Value::make_string("");
+                    late_bytes += s->rx.size() - before;
+                }
+            } else {
                 if (s->peer_closed && !s->rx.empty()) {
                     std::string line = s->rx;
-                    s->rx.clear();
                     if (!line.empty() && line.back() == '\r') line.pop_back();
+                    if ((int64_t)line.size() > max_line) too_long();
+                    s->rx.clear();
                     return Value::make_string(line);
                 }
                 if (s->peer_closed || timeout >= 0) return Value::make_string("");

@@ -2770,8 +2770,8 @@ Syntax: NET.RECVFROM(handle, [timeout_ms]) -> map
 Description: Returns the next UDP datagram as {"data", "host", "port"}, or NONE on timeout. Keep the answer in a variable without AS or one declared AS VARIANT: NONE stored into a variable declared AS MAP raises an error.
 
 [NET.RECVLINE$]
-Syntax: NET.RECVLINE$(handle, [timeout_ms]) -> string$
-Description: Returns the next line without its LF or CR LF. "" on timeout.
+Syntax: NET.RECVLINE$(handle, [timeout_ms], [max_bytes]) -> string$
+Description: Returns the next line without its LF or CR LF. "" when timeout_ms has passed since the call began, also while bytes keep arriving. A line longer than max_bytes (default 1048576) raises an error; its bytes stay buffered.
 
 [NET.SEND]
 Syntax: NET.SEND(handle, data$) -> bytes
