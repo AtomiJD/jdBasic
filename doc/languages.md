@@ -5476,7 +5476,10 @@ closed channel throws.
 `CHAN.SEND` passes an array or a map as a copy taken at the send, down
 through the arrays and maps inside it, on both backends: a write the
 sender makes afterwards does not reach the receiver, so a loop may fill
-one map and send it once per round.
+one map and send it once per round. An array or a map nested deeper than
+the copy can follow (millions of levels) is refused with the error "the
+array nests too deeply (or contains itself)", which TRY catches, on both
+backends; nothing goes into the channel.
 
 `CHAN.RECV(ch, timeout_ms)` gives up after `timeout_ms` milliseconds and
 returns the **timeout marker** (`MAP { __chan_timeout__: TRUE }`,

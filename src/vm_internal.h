@@ -110,14 +110,6 @@ bool jdb_date_arith(const Value& a, const Value& b, OpCode op, Value& out);
 // leaves costs as much as the array already holds: on 100000 elements
 // that is another 2.4 MB, which is what makes SUM fail on a board with
 // megabytes still free.
-// An array nested deeper than the stack allows, or one that holds itself,
-// ends in an error rather than a stack overflow.
-inline void check_walk_depth() {
-    if (jdb_stack::low())
-        throw jdError(ErrCode::RUNTIME_ERROR,
-                      "the array nests too deeply (or contains itself)");
-}
-
 template <class F>
 static void for_each_leaf(const Value& v, F&& fn) {
     if (v.type == ValueType::ARRAY) {

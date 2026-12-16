@@ -10,6 +10,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
+
+#include "errors.h"
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -78,3 +81,15 @@ inline bool low() {
 }
 
 } // namespace jdb_stack
+
+// An array or a map nested deeper than the stack allows, or one that holds
+// itself, ends in an error rather than a stack overflow: the walks over
+// values in the VM, and the bridge's copies between compiled and VM values.
+struct WalkTooDeep : jdError {
+    WalkTooDeep()
+        : jdError(ErrCode::RUNTIME_ERROR, "the array nests too deeply (or contains itself)") {}
+};
+
+inline void check_walk_depth() {
+    if (jdb_stack::low()) throw WalkTooDeep();
+}

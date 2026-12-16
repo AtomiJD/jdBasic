@@ -1,0 +1,130 @@
+' CHAN.SEND of an array or a map nested deeper than the copy can follow raises
+' "the array nests too deeply" on both backends, and TRY catches it: sent
+' directly, through a VARIANT parameter and inside an ASYNC FUNC. A refused
+' send puts nothing into the channel; a shallow value is still sent.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+        PRINT "ok: "; label
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC SendVariant(c AS INTEGER, v AS VARIANT) AS STRING
+    TRY
+        CHAN.SEND c, v
+        RETURN "sent"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC SendArrayInTask(c AS INTEGER, v AS ARRAY) AS STRING
+    TRY
+        CHAN.SEND c, v
+        RETURN "sent"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC SendMapInTask(c AS INTEGER, v AS MAP) AS STRING
+    TRY
+        CHAN.SEND c, v
+        RETURN "sent"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC TooDeep(said AS STRING) AS BOOLEAN
+    RETURN INSTR(said, "nests too deeply") >= 0
+ENDFUNC
+
+DIM levels AS INTEGER = 3000000
+DIM k AS INTEGER = 0
+DIM deep AS ARRAY = [1]
+FOR k = 1 TO levels
+    deep = [deep]
+NEXT
+DIM deepMap AS MAP = {"v": 1}
+FOR k = 1 TO levels
+    deepMap = {"in": deepMap}
+NEXT
+
+DIM ch AS INTEGER = CHAN.OPEN(8)
+DIM said AS STRING = ""
+
+said = "sent"
+TRY
+    CHAN.SEND ch, deep
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(TooDeep(said), "a deep array sent directly raises: " + said)
+
+said = "sent"
+TRY
+    CHAN.SEND ch, deepMap
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(TooDeep(said), "a deep map sent directly raises: " + said)
+
+said = SendVariant(ch, deep)
+Check(TooDeep(said), "a deep array through a VARIANT parameter raises: " + said)
+said = SendVariant(ch, deepMap)
+Check(TooDeep(said), "a deep map through a VARIANT parameter raises: " + said)
+
+DIM task AS VARIANT = SendArrayInTask(ch, deep)
+said = AWAIT task
+Check(TooDeep(said), "a deep array sent in an ASYNC FUNC raises: " + said)
+task = SendMapInTask(ch, deepMap)
+said = AWAIT task
+Check(TooDeep(said), "a deep map sent in an ASYNC FUNC raises: " + said)
+
+Check(CHAN.LEN(ch) = 0, "the refused sends put nothing into the channel")
+
+DIM flat AS ARRAY = [[1, 2], [3]]
+Check(SendVariant(ch, flat) = "sent", "a shallow array is still sent")
+DIM got AS ARRAY = CHAN.RECV(ch)
+Check(LEN(got) = 2 AND got[0][1] = 2, "the shallow array arrives")
+DIM small AS MAP = {"in": {"v": 7}}
+CHAN.SEND ch, small
+DIM gotMap AS MAP = CHAN.RECV(ch)
+Check(gotMap{"in"}{"v"} = 7, "a shallow map arrives")
+
+' a deep document JSON.PARSE accepts is sent or refused, never a crash
+DIM opens AS STRING = ""
+DIM closes AS STRING = ""
+DIM unitO AS STRING = "["
+DIM unitC AS STRING = "]"
+k = 50000
+WHILE k > 0
+    IF k MOD 2 = 1 THEN
+        opens = opens + unitO
+        closes = closes + unitC
+    ENDIF
+    unitO = unitO + unitO
+    unitC = unitC + unitC
+    k = k \ 2
+WEND
+said = "?"
+TRY
+    DIM doc AS VARIANT = JSON.PARSE(opens + "1" + closes)
+    CHAN.SEND ch, doc
+    said = "sent"
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(said = "sent" OR TooDeep(said), "a parsed deep document is sent or refused: " + said)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

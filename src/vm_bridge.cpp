@@ -4,6 +4,7 @@
 #include "vm.h"
 #include "vm_bridge.h"
 #include "jdb_tags.h"
+#include "jdb_stack.h"
 #include "host_output.h"
 #include "lexer.h"
 #include "parser.h"
@@ -476,6 +477,8 @@ struct CyclicMap : std::runtime_error {
 // What jdrt_map_to_handle answers for such a map. No value is ever stored
 // under this key; a builtin that receives it raises instead of running.
 static constexpr int64_t CYCLIC_MAP_HANDLE = INT64_MIN;
+// The same for a map nested deeper than the copy can follow.
+static constexpr int64_t TOO_DEEP_MAP_HANDLE = INT64_MIN + 1;
 
 JDRT_API void jdrt_event_writeback(void* map) {
     if (!tls_event_info || !map) return;
@@ -488,6 +491,7 @@ JDRT_API void jdrt_event_writeback(void* map) {
 }
 
 static Value jdbarray_to_value(JdbArrayFwd* arr) {
+    check_walk_depth();
     if (!arr) return Value::make_array();
     Value r = Value::make_array();
     auto* out = r.as_array();
@@ -612,6 +616,7 @@ static std::vector<Value> typed_args_to_values(JdRTImpl* rt, const int64_t* args
             }
             case JdTag::VM_HANDLE: {
                 if (args[i] == CYCLIC_MAP_HANDLE) throw CyclicMap();
+                if (args[i] == TOO_DEEP_MAP_HANDLE) throw WalkTooDeep();
                 auto it = rt->value_store.find(args[i]);
                 if (it != rt->value_store.end())
                     vargs.push_back(it->second);
@@ -1303,6 +1308,7 @@ struct MapPathEntry {
 // map-of-map values marshal faithfully. Caller retains ownership of
 // the JdbMap. Tag values follow JdTag enum.
 static Value jdbmap_to_value(JdbMapFwd* m) {
+    check_walk_depth();
     Value v = Value::make_object();
     if (!m) return v;
     MapPathEntry on_path(m);
@@ -1532,6 +1538,9 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
         } catch (const CyclicMap& e) {
             rt->last_error = e.what();
             return CYCLIC_MAP_HANDLE;
+        } catch (const WalkTooDeep& e) {
+            rt->last_error = e.what();
+            return TOO_DEEP_MAP_HANDLE;
         }
     }, [] { return 0; });
 }
@@ -2731,6 +2740,11 @@ static bool call_compiled_fn(const std::string& name, const std::vector<Value>& 
         fn = it->second;
     }
     bool saved_primary = tls_use_primary;
+    // Restores the thread's choice also when a conversion below throws.
+    struct PrimaryRestore {
+        bool saved;
+        ~PrimaryRestore() { tls_use_primary = saved; }
+    } primary_restore{ saved_primary };
     tls_use_primary = g_primary_rt != nullptr;
     JdRTImpl* rt = g_primary_rt ? g_primary_rt : thread_rt();
     std::vector<int64_t> bits;
