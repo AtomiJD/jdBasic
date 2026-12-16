@@ -694,11 +694,20 @@ static Value value_from_native_str(const char* s) {
     return Value::make_string(s);
 }
 
+// Memory a value crossing the bridge cannot do without is gone: as in the
+// runtime, nothing can go on.
+static void* bridge_must(void* p) {
+    if (p) return p;
+    fputs("Out of memory", stderr);
+    fputc(10, stderr);
+    exit(7);
+}
+
 // The way back: a VM string handed to compiled code as a char*. Copies the
 // whole std::string and registers the length when it holds an interior NUL,
 // so LEN and the next concat on the native side still see all of it.
 static char* native_str_from_string(const std::string& s) {
-    char* r = (char*)malloc(s.size() + 1);
+    char* r = (char*)bridge_must(malloc(s.size() + 1));
     if (!s.empty()) memcpy(r, s.data(), s.size());
     r[s.size()] = '\0';
     if (s.size() != strlen(r)) jdrt_register_binary(r, (int64_t)s.size());
@@ -748,7 +757,7 @@ JDRT_API char* jdrt_call_typed_str(JdRT handle, const char* name,
             // strcpy would truncate; register the length so LEN$ can
             // recover it later.
             const std::string& s = result.as_string()->data;
-            char* buf = (char*)malloc(s.size() + 1);
+            char* buf = (char*)bridge_must(malloc(s.size() + 1));
             memcpy(buf, s.data(), s.size());
             buf[s.size()] = '\0';
             register_binary_string(buf, s.size());
@@ -893,7 +902,7 @@ JDRT_API int64_t jdrt_adopt_handle(JdRT handle, int64_t owner, int64_t old_key, 
 JDRT_API void* jdrt_handle_to_hof_array(JdRT handle, int64_t h) {
     return bridge_guard(handle, [&]() -> void* {
         auto* rt = resolve_rt(handle);
-        auto* r = (JdbArrayFwd*)malloc(sizeof(JdbArrayFwd));
+        auto* r = (JdbArrayFwd*)bridge_must(malloc(sizeof(JdbArrayFwd)));
         r->data = nullptr;
         r->length = 0;
         r->flags = 0;
@@ -907,8 +916,8 @@ JDRT_API void* jdrt_handle_to_hof_array(JdRT handle, int64_t h) {
         int64_t n = (int64_t)arr->elements.size();
         r->length = n;
         r->capacity = n > 0 ? n : 1;
-        r->data = (double*)calloc((size_t)r->capacity, sizeof(double));
-        r->elem_tags = (int8_t*)malloc((size_t)r->capacity);
+        r->data = (double*)bridge_must(calloc((size_t)r->capacity, sizeof(double)));
+        r->elem_tags = (int8_t*)bridge_must(malloc((size_t)r->capacity));
         bool any_ptr = false;
         for (int64_t i = 0; i < n; i++) {
             const Value& e = arr->elements[(size_t)i];
@@ -1150,7 +1159,7 @@ struct JdbArray {
 static JdbMapFwd* value_to_jdbmap(const Value& v);
 
 static JdbArray* value_to_jdbarray(const Value& v) {
-    auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+    auto* r = (JdbArray*)bridge_must(malloc(sizeof(JdbArray)));
     r->data = nullptr;
     r->length = 0;
     r->flags = 0;
@@ -1160,7 +1169,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
     if (v.type != ValueType::ARRAY) return r;
     auto* arr = v.as_array();
     r->length = (int64_t)arr->elements.size();
-    r->data = (double*)calloc(r->length > 0 ? r->length : 1, sizeof(double));
+    r->data = (double*)bridge_must(calloc(r->length > 0 ? r->length : 1, sizeof(double)));
     r->capacity = r->length > 0 ? r->length : 1;
     bool has_ptr = false, has_string = false, has_other = false, has_none = false;
     bool has_map = false, has_big_int = false;
@@ -1245,7 +1254,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
     if ((has_string && has_other) || has_none || has_map || ptr_with_values || has_big_int ||
         (date_cells > 0 && date_cells != r->length) ||
         (bool_cells > 0 && bool_cells != r->length)) {
-        r->elem_tags = (int8_t*)malloc((size_t)(r->length > 0 ? r->length : 1));
+        r->elem_tags = (int8_t*)bridge_must(malloc((size_t)(r->length > 0 ? r->length : 1)));
         memcpy(r->elem_tags, cell_tags.data(), (size_t)(r->length > 0 ? r->length : 1));
         r->flags |= 8;
     }
@@ -1370,12 +1379,12 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
 // built here rather than through the runtime helpers, which live in the
 // executable and not in this library.
 static JdbMapFwd* new_jdbmap(int64_t room) {
-    auto* m = (JdbMapFwd*)malloc(sizeof(JdbMapFwd));
+    auto* m = (JdbMapFwd*)bridge_must(malloc(sizeof(JdbMapFwd)));
     m->count = 0;
     m->capacity = room > 0 ? room : 1;
-    m->keys = (char**)malloc(sizeof(char*) * m->capacity);
-    m->values = (double*)malloc(sizeof(double) * m->capacity);
-    m->tags = (int32_t*)malloc(sizeof(int32_t) * m->capacity);
+    m->keys = (char**)bridge_must(malloc(sizeof(char*) * m->capacity));
+    m->values = (double*)bridge_must(malloc(sizeof(double) * m->capacity));
+    m->tags = (int32_t*)bridge_must(malloc(sizeof(int32_t) * m->capacity));
     m->index = nullptr;
     m->lower_keys = 0;
     m->vm_origin = 0;
@@ -1402,9 +1411,9 @@ static void set_jdbmap_key(JdbMapFwd* m, const std::string& key, double val, int
     }
     if (m->count >= m->capacity) {
         int64_t room = m->capacity > 0 ? m->capacity * 2 : 4;
-        m->keys = (char**)realloc(m->keys, sizeof(char*) * room);
-        m->values = (double*)realloc(m->values, sizeof(double) * room);
-        m->tags = (int32_t*)realloc(m->tags, sizeof(int32_t) * room);
+        m->keys = (char**)bridge_must(realloc(m->keys, sizeof(char*) * room));
+        m->values = (double*)bridge_must(realloc(m->values, sizeof(double) * room));
+        m->tags = (int32_t*)bridge_must(realloc(m->tags, sizeof(int32_t) * room));
         m->capacity = room;
     }
     int64_t at = m->count++;
@@ -2666,7 +2675,7 @@ JDRT_API void* jdrt_obj_get_arr(JdRT handle, int64_t h, const char* key) {
         auto* rt = resolve_rt(handle);
         const Value* v = obj_field(rt, h, key);
         if (!v) {
-            auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+            auto* r = (JdbArray*)bridge_must(malloc(sizeof(JdbArray)));
             r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
             return r;
         }
@@ -2685,12 +2694,12 @@ JDRT_API void* jdrt_call_typed_arr(JdRT handle, const char* name,
         return value_to_jdbarray(result);
     } catch (const std::exception& e) {
         rt->last_error = e.what();
-        auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+        auto* r = (JdbArray*)bridge_must(malloc(sizeof(JdbArray)));
         r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
         return r;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
-        auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+        auto* r = (JdbArray*)bridge_must(malloc(sizeof(JdbArray)));
         r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
         return r;
     }
