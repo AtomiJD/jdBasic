@@ -1,5 +1,5 @@
 ---
-title: One push, 4,109 dominoes, one BASIC program - Chain Reaction in jdBasic (4K)
+title: Claude Code wrote this BASIC program: one push, 4,109 dominoes - Chain Reaction in jdBasic (4K)
 hook: 1 push, 4,109 dominoes
 tags: domino, dominoes, chain reaction, rube goldberg, physics simulation, jolt physics, jdBasic, basic, creative coding, demoscene, 3d engine, opengl, real-time rendering, claude, claude code, ai coding
 playlist: none
