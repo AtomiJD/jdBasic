@@ -919,6 +919,14 @@ bool proven_link_to(const std::string& peer_id) {
     return false;
 }
 
+// The address of a live proven lan link to peer_id, or 0 when there is none.
+uint32_t proven_link_addr(const std::string& peer_id) {
+    for (auto& kv : g_links)
+        if (kv.second.lan && kv.second.authed && !kv.second.dead && kv.second.peer_id == peer_id &&
+            now_ns() - kv.second.heard_at < PEER_EXPIRES) return kv.second.peer_addr;
+    return 0;
+}
+
 Value hello_map(const LocalNode& n) {
     return map_of({{"ID", Value::make_string(n.id)},
                    {"NAME", Value::make_string(n.display)},
@@ -1819,19 +1827,24 @@ void read_beacons() {
         for (auto& kv : g_nodes) if (kv.second.id == e.id) ours = true;
         if (ours) continue;
         if (field_int(m, "LEAVE") != 0) {
-            // Beacons carry no proof. A LEAVE counts only from the address the
-            // peer beacons from, and a peer with a proven link stays until
-            // that link closes.
+            // Beacons carry no proof. A LEAVE counts only from the address of
+            // the peer's live proven link, or without one from the address it
+            // beacons from; a peer with a proven link stays until that link
+            // goes.
             auto pit = g_lan_peers.find(e.id);
-            if (pit == g_lan_peers.end() || pit->second.ip != from.sin_addr.s_addr) continue;
-            if (proven_link_to(e.id)) pit->second.left = true;
+            if (pit == g_lan_peers.end()) continue;
+            uint32_t linked = proven_link_addr(e.id);
+            if ((linked ? linked : pit->second.ip) != from.sin_addr.s_addr) continue;
+            if (linked) pit->second.left = true;
             else g_lan_peers.erase(pit);
             continue;
         }
-        // A peer with a live proven link keeps the address it is linked
-        // at, so a beacon from elsewhere cannot move it.
+        // While a live proven link to the peer is open, only beacons from
+        // the link's own address count, so a beacon from elsewhere can
+        // neither move the peer nor have moved it before the proof.
+        uint32_t linked_at = proven_link_addr(e.id);
+        if (linked_at != 0 && linked_at != from.sin_addr.s_addr) continue;
         auto known = g_lan_peers.find(e.id);
-        if (known != g_lan_peers.end() && known->second.ip != from.sin_addr.s_addr && proven_link_to(e.id)) continue;
         Value* t = m.as_object()->get("TOPICS");
         if (t && t->type == ValueType::ARRAY) {
             auto& items = t->as_array()->elements;

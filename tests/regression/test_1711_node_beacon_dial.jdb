@@ -363,9 +363,14 @@ IF udp2 <> 0 ANDALSO udp3 <> 0 THEN
             DIM v_id$ AS STRING = BODY_FIELD$(hello_d, "ID")
             DIM early AS MAP = READ_KIND(l_d, K_SUB, 600)
             Check("D: no subscription goes out before the key is proven", early{"kind"} = 0)
+            BEACON(udp3, pid$, pname$, 1, [topic_d$], FALSE)
+            SLEEP 150
             SEND_FRAME(l_d, K_WELCOME, {"ID": pid$, "NAME": pname$, "PID": 1, "HOST": evil$, "VERSION": 2, "NONCE": n_d$, "PROOF": PROOF$(key$, "s2c", v_id$, pid$, BODY_FIELD$(hello_d, "NONCE"), n_d$)})
             DIM sub_fr AS MAP = READ_KIND(l_d, K_SUB, 3000)
             Check("D: the link is proven and carries the subscription", sub_fr{"kind"} = K_SUB)
+            BEACON(udp2, pid$, pname$, d_port, [topic_d$], FALSE)
+            SLEEP 300
+            Check("D: a beacon from elsewhere just before the proof does not keep the node off its link address", PEER_IP$(pname$) = "127.0.0.2")
 
             BEACON(udp3, pid$, pname$, 1, [topic_d$], FALSE)
             SLEEP 300
