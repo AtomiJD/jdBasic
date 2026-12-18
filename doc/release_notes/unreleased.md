@@ -49,6 +49,18 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   inbound lan connections in the handshake, 8 from one address, and closes
   further ones at once
   (#1708).
+- **Node Bus, lan scope:** dialing a lan node no longer blocks the I/O
+  thread, so beacons naming an address that does not answer no longer stall
+  every `NODE.*` and `TOPIC.*` call for 2 s per dial. At most 64 dials (8 to
+  one address) are in the handshake at once, a node whose dial failed before
+  the key was proven is not dialed again for 5 s (`NODE.SEND` and
+  `NODE.CALL` to it fail at once meanwhile), a call over such a dial fails
+  when it closes, and the messages it held are dropped with `NODE.ERROR$`
+  saying so. Subscriptions attach to a lan node once the key is proven. A
+  node keeps the address it was first heard from, a LEAVE beacon counts only
+  from there and does not drop a node with a proven link, and beacons with
+  more than 256 topics, a topic over 256 bytes or an id over 64 bytes are
+  ignored (#1711).
 - **Linux and macOS:** `NET.*` waits on a socket with poll, so a socket
   whose descriptor lies past 1024, in a process allowed to open that many
   files, no longer writes outside the descriptor set of select (#1710).

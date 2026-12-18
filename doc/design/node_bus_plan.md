@@ -304,6 +304,25 @@ A directory of small files, one per node: `<runtime dir>/nodes/<name>.json` with
   192.168.0.113` sends the same beacon by unicast to each seed, and seeds pass
   their peer lists on in `WELCOME`.
 - Broadcast fallback (`255.255.255.255`) when the multicast join fails.
+- Beacons carry no proof: anyone on the network can send one with the
+  fingerprint. A peer keeps the address it was first heard from until it
+  expires, so a beacon from another address cannot move it. A beacon with
+  `LEAVE` counts only from that address, and a peer with a proven link
+  stays (also past 3.5 s without beacons) until that link closes; the link,
+  not the beacon, says the peer is gone. A beacon with more than 256
+  topics, a topic over 256 bytes, an id over 64 bytes, a name over 64 or a
+  host over 255 is ignored.
+- Dials to lan peers do not wait: the connect is non-blocking and the I/O
+  thread finishes it, so a beacon naming an address that drops SYNs costs a
+  socket, not time under the lock. HELLO and the frames after it wait in the
+  link until the connect completes. A node has at most 64 dials in the
+  handshake, 8 to one address; a dial that closes by itself before the key
+  is proven (refused, timed out, closed by the peer, not proven within 5 s)
+  holds back the next dial to that peer id and address for 5 s, sets
+  `NODE.ERROR$` with the number of messages it dropped, and fails the calls
+  that went out on it at once. A dial this program closes (`NODE.LEAVE`)
+  holds nothing back. Subscriptions attach to a lan link only once it has
+  proven the key, so an unproven dial carries no SUB frames.
 
 ### 7.3 Topic routing
 
@@ -417,7 +436,10 @@ somewhat longer history (4096 samples) so the receiver can pick the aligned
   Before the proof a frame holds at most 64 KiB, and a node keeps at most
   64 inbound lan links in the handshake, 8 from one address; a further
   connection is closed at
-  once.
+  once. Dials are non-blocking and bounded the same way (64 in the
+  handshake, 8 to one address), a peer whose dial closed before the proof
+  is not dialed again for 5 s, and a LEAVE beacon does not drop a peer with
+  a proven link (7.2).
   `src/jdb_crypto.h` already carries SHA-256 and PBKDF2-HMAC-SHA256, the HMAC
   comes from there.
 - No encryption in v1: the farm LAN is trusted. TLS is a later option on the

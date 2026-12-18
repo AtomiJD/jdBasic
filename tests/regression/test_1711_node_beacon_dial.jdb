@@ -1,0 +1,508 @@
+' Forged beacons against a lan node of the Node Bus. This program is the
+' victim (lan nodes, subscriptions) and, over raw sockets on 127.0.0.2 and
+' 127.0.0.3, hosts without the key that send beacons with the key's
+' fingerprint.
+'   A: beacons of 3 nodes that publish a subscribed topic and name a port
+'      nobody listens on: NODE.SEND, NODE.PEERS and TOPIC stay answered
+'      within 500 ms while the victim dials them.
+'   B: a beaconed node that closes every dial is dialed once in 3 s.
+'   C: 12 beaconed nodes on one address that accept and stay silent: at
+'      most 8 dials to that address are open at once.
+'   D: no subscription goes out before the key is proven. A beacon from
+'      another address does not move a node, and a node with a proven link
+'      stays listed without beacons. A LEAVE beacon for a node with a
+'      proven link, from another address or from the node's own, keeps it
+'      in NODE.PEERS and keeps the link; once that link closes the node is
+'      gone. A LEAVE for a node without a link removes it only from the
+'      node's own address.
+'   E: NODE.CALL_ASYNC to a beaconed node on a port nobody listens on
+'      returns at once, and the call fails when the dial does.
+'   F: a node that leaves while it dials does not keep another node of
+'      the program from dialing the same peer.
+'   G: a message to a node whose dial fails is reported in NODE.ERROR$,
+'      and the next NODE.SEND to it fails at once.
+'   H: beacons with more than 256 topics, a topic over 256 bytes or an id
+'      over 64 bytes are ignored.
+'
+' A closed port on 127.0.0.2 is the address that does not answer: Windows
+' refuses a loopback connection to a closed port only after about 2 s of
+' retries, which a blocking dial waits for; Linux refuses it at once, so
+' there A passes either way and the other parts carry the check.
+' The attacker's UDP sockets bind port 47474, the beacon port, so the
+' victim's answer to a fresh beacon reaches them by unicast.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL " + label$
+    ENDIF
+ENDSUB
+
+CONST K_HELLO = 1
+CONST K_WELCOME = 2
+CONST K_MSG = 10
+CONST K_SUB = 20
+CONST K_PING = 30
+CONST K_PONG = 31
+CONST BEACON_PORT = 47474
+
+DIM tag$ AS STRING = "b" + STR$(OS.PID())
+DIM key$ AS STRING = "beacondial-" + tag$
+DIM fp$ AS STRING = LEFT$(CODEC.SHA256$(key$), 16)
+DIM evil$ AS STRING = "evil-" + tag$
+DIM v_name$ AS STRING = "bv_" + tag$
+DIM v2_name$ AS STRING = "bw_" + tag$
+DIM rx AS MAP = {}
+
+' ── frames and values as the Node Bus puts them on the wire ──
+
+FUNC LE$(v AS INTEGER, nb AS INTEGER) AS STRING
+    DIM out$ AS STRING = ""
+    DIM rest AS INTEGER = v
+    DIM i AS INTEGER
+    FOR i = 1 TO nb
+        out$ = out$ + CHR$(rest MOD 256)
+        rest = INT(rest / 256)
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC U32(s$ AS STRING, at AS INTEGER) AS INTEGER
+    RETURN BYTEAT(s$, at) + BYTEAT(s$, at + 1) * 256 + BYTEAT(s$, at + 2) * 65536 + BYTEAT(s$, at + 3) * 16777216
+ENDFUNC
+
+FUNC BODY$(v AS VARIANT) AS STRING
+    RETURN MID$(NODE.PACK$(v), 4)
+ENDFUNC
+
+FUNC VALUE_OF(body$ AS STRING) AS VARIANT
+    RETURN NODE.UNPACK("JDV" + CHR$(1) + body$)
+ENDFUNC
+
+SUB SEND_FRAME(h AS INTEGER, fkind AS INTEGER, v AS VARIANT)
+    DIM body$ AS STRING = BODY$(v)
+    DIM f$ AS STRING = "JB" + CHR$(1) + CHR$(fkind) + LE$(0, 4) + LE$(0, 4) + LE$(LEN(body$), 4) + LE$(0, 8) + body$
+    DIM sent AS INTEGER = NET.SEND(h, f$)
+ENDSUB
+
+' The next frame on h as {"kind", "stream", "body"}; kind 0 when none came
+' within ms or the peer closed.
+FUNC READ_FRAME(h AS INTEGER, ms AS INTEGER) AS MAP
+    DIM key_h$ AS STRING = STR$(h)
+    DIM buf$ AS STRING = rx{key_h$} ?? ""
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO
+        IF LEN(buf$) >= 24 THEN
+            DIM blen AS INTEGER = U32(buf$, 12)
+            DIM extra AS INTEGER = 0
+            IF BYTEAT(buf$, 4) MOD 2 = 1 THEN extra = 8
+            IF LEN(buf$) >= 24 + extra + blen THEN
+                DIM fkind AS INTEGER = BYTEAT(buf$, 3)
+                DIM fstream AS INTEGER = U32(buf$, 8)
+                DIM body$ AS STRING = MID$(buf$, 24 + extra, blen)
+                rx{key_h$} = MID$(buf$, 24 + extra + blen)
+                RETURN {"kind": fkind, "stream": fstream, "body": VALUE_OF(body$)}
+            ENDIF
+        ENDIF
+        DIM remain AS INTEGER = deadline - TICK()
+        IF remain <= 0 THEN EXITDO
+        DIM got$ AS STRING = NET.RECV$(h, 65536, remain)
+        IF got$ = "" ANDALSO NOT NET.ALIVE(h) THEN EXITDO
+        buf$ = buf$ + got$
+    LOOP
+    rx{key_h$} = buf$
+    RETURN {"kind": 0, "stream": 0, "body": {}}
+ENDFUNC
+
+' The first frame of kind want on h within ms; kind 0 when none came.
+' Reads h for ms and answers every PING with a PONG, as a live node does.
+SUB ANSWER_PINGS(h AS INTEGER, ms AS INTEGER)
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO WHILE TICK() < deadline
+        DIM fr AS MAP = READ_FRAME(h, deadline - TICK())
+        IF fr{"kind"} = K_PING THEN SEND_FRAME(h, K_PONG, {"T1": fr{"body"}{"T1"}, "T2": 0, "T3": 0})
+    LOOP
+ENDSUB
+
+FUNC READ_KIND(h AS INTEGER, want AS INTEGER, ms AS INTEGER) AS MAP
+    DIM deadline AS DOUBLE = TICK() + ms
+    DO WHILE TICK() < deadline
+        DIM fr AS MAP = READ_FRAME(h, deadline - TICK())
+        IF fr{"kind"} = 0 THEN EXITDO
+        IF fr{"kind"} = want THEN RETURN fr
+    LOOP
+    RETURN {"kind": 0, "stream": 0, "body": {}}
+ENDFUNC
+
+FUNC BODY_FIELD$(fr AS MAP, name$ AS STRING) AS STRING
+    IF TYPEOF(fr{"body"}) <> "OBJECT" THEN RETURN ""
+    DIM b AS MAP = fr{"body"}
+    RETURN STR$(b{name$} ?? "")
+ENDFUNC
+
+FUNC PROOF$(k$ AS STRING, dir$ AS STRING, init_id$ AS STRING, resp_id$ AS STRING, init_n$ AS STRING, resp_n$ AS STRING) AS STRING
+    DIM parts AS ARRAY = [dir$, init_id$, resp_id$, init_n$, resp_n$]
+    DIM msg$ AS STRING = "JNB2"
+    DIM i AS INTEGER
+    FOR i = 0 TO 4
+        msg$ = msg$ + "|" + STR$(LEN(parts[i])) + ":" + parts[i]
+    NEXT i
+    RETURN CODEC.HMAC$(k$, msg$)
+ENDFUNC
+
+FUNC NONCE$() AS STRING
+    RETURN LEFT$(CODEC.SHA256$(CODEC.RANDOMBYTES$(16)), 32)
+ENDFUNC
+
+' The milliseconds text$ took to arrive on ch, -1 when it did not within ms.
+FUNC ARRIVES_AFTER(ch AS DOUBLE, text$ AS STRING, t0 AS DOUBLE, ms AS INTEGER) AS DOUBLE
+    DIM deadline AS DOUBLE = t0 + ms
+    DO WHILE TICK() < deadline
+        DIM m AS VARIANT = CHAN.RECV(ch, deadline - TICK())
+        IF CHAN.IS_TIMEOUT(m) ORELSE CHAN.IS_EOF(m) THEN RETURN -1
+        IF TYPEOF(m) = "STRING" THEN
+            IF m = text$ THEN RETURN TICK() - t0
+        ENDIF
+    LOOP
+    RETURN -1
+ENDFUNC
+
+' The milliseconds after which the peer closed h, reading and dropping
+' what comes; -1 when h is still open after ms.
+FUNC CLOSED_AFTER(h AS INTEGER, ms AS INTEGER) AS DOUBLE
+    DIM t0 AS DOUBLE = TICK()
+    DIM deadline AS DOUBLE = t0 + ms
+    DO WHILE TICK() < deadline
+        DIM got$ AS STRING = NET.RECV$(h, 65536, deadline - TICK())
+        IF got$ = "" ANDALSO NOT NET.ALIVE(h) THEN RETURN TICK() - t0
+    LOOP
+    RETURN -1
+ENDFUNC
+
+' TRUE when NODE.PEERS of the victim lists a node named pname$.
+FUNC LISTED(pname$ AS STRING) AS BOOLEAN
+    DIM peers AS ARRAY = NODE.PEERS(pname$)
+    RETURN LEN(peers) > 0
+ENDFUNC
+
+' The "ip" NODE.PEERS gives for the node named pname$, "" when none.
+FUNC PEER_IP$(pname$ AS STRING) AS STRING
+    DIM peers AS ARRAY = NODE.PEERS(pname$)
+    IF LEN(peers) = 0 THEN RETURN ""
+    DIM p AS MAP = peers[0]
+    RETURN STR$(p{"ip"} ?? "")
+ENDFUNC
+
+' ── the victim and the attacker's sockets ────────────────────
+
+DIM victim AS DOUBLE = NODE.JOIN(v_name$, "lan", key$)
+DIM node2 AS DOUBLE = NODE.OPEN(v2_name$, "lan", key$)
+DIM v2_inbox AS DOUBLE = NODE.INBOX(node2)
+DIM udp2 AS INTEGER = NET.UDP(BEACON_PORT, "127.0.0.2")
+DIM udp3 AS INTEGER = NET.UDP(BEACON_PORT, "127.0.0.3")
+Check("the attacker binds 127.0.0.2 and 127.0.0.3 on port " + STR$(BEACON_PORT), udp2 <> 0 ANDALSO udp3 <> 0)
+
+' A port of 127.0.0.2 nobody listens on: one that was free a moment ago.
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+DIM closed_port AS INTEGER = 0
+IF probe <> 0 THEN
+    closed_port = NET.PORT(probe)
+    DIM cl_p AS BOOLEAN = NET.CLOSE(probe)
+ENDIF
+Check("a closed port on 127.0.0.2", closed_port <> 0)
+
+SUB BEACON(udp AS INTEGER, bid$ AS STRING, bname$ AS STRING, bport AS INTEGER, topics AS ARRAY, leaving AS BOOLEAN)
+    DIM b AS MAP = {"ID": bid$, "NAME": bname$, "HOST": evil$, "PORT": bport, "PID": 1, "FP": fp$, "STARTED": 0, "TOPICS": topics, "LEAVE": leaving}
+    DIM sent AS INTEGER = NET.SENDTO(udp, "127.0.0.1", BEACON_PORT, "JNB1" + BODY$(b))
+ENDSUB
+
+DIM topic_a$ AS STRING = "t1711a_" + tag$
+DIM sub_a AS DOUBLE = TOPIC.SUBSCRIBE(topic_a$)
+DIM pub_local AS DOUBLE = TOPIC.OPEN("t1711l_" + tag$, "drop", node2)
+DIM sub_local AS DOUBLE = TOPIC.SUBSCRIBE("t1711l_" + tag$)
+
+' The subscription attaches to the second node's topic within a scan.
+DIM attached AS BOOLEAN = FALSE
+DIM att_end AS DOUBLE = TICK() + 3000
+DO WHILE TICK() < att_end ANDALSO NOT attached
+    CHAN.SEND pub_local, 0
+    DIM first_l AS VARIANT = CHAN.RECV(sub_local, 200)
+    IF NOT CHAN.IS_TIMEOUT(first_l) THEN attached = TRUE
+LOOP
+Check("the victim's subscription gets the second node's topic", attached)
+DO WHILE attached
+    DIM extra_l AS VARIANT = CHAN.RECV(sub_local, 300)
+    IF CHAN.IS_TIMEOUT(extra_l) THEN EXITDO
+LOOP
+
+' ── A: dials to an address that does not answer ──────────────
+
+IF udp2 <> 0 ANDALSO closed_port <> 0 THEN
+    DIM worst AS DOUBLE = 0
+    DIM lost AS INTEGER = 0
+    DIM rounds AS INTEGER = 0
+    DIM seen_fake AS BOOLEAN = FALSE
+    DIM a_end AS DOUBLE = TICK() + 4000
+    DIM a_beacon AS DOUBLE = 0
+    DO WHILE TICK() < a_end
+        IF TICK() >= a_beacon THEN
+            DIM j AS INTEGER
+            FOR j = 1 TO 3
+                BEACON(udp2, "fa" + STR$(j) + tag$, "ufa" + STR$(j) + "_" + tag$, closed_port, [topic_a$], FALSE)
+            NEXT j
+            a_beacon = TICK() + 300
+        ENDIF
+        rounds = rounds + 1
+        DIM text$ AS STRING = "a" + STR$(rounds) + "-" + tag$
+        DIM t0 AS DOUBLE = TICK()
+        DIM sent_a AS BOOLEAN = NODE.SEND(v2_name$, text$)
+        DIM took AS DOUBLE = ARRIVES_AFTER(v2_inbox, text$, t0, 8000)
+        IF took < 0 THEN
+            lost = lost + 1
+        ELSEIF took > worst THEN
+            worst = took
+        ENDIF
+        t0 = TICK()
+        IF LISTED("ufa1_" + tag$) THEN seen_fake = TRUE
+        IF TICK() - t0 > worst THEN worst = TICK() - t0
+        t0 = TICK()
+        CHAN.SEND pub_local, rounds
+        DIM got_l AS VARIANT = CHAN.RECV(sub_local, 8000)
+        IF CHAN.IS_TIMEOUT(got_l) THEN
+            lost = lost + 1
+        ELSEIF TICK() - t0 > worst THEN
+            worst = TICK() - t0
+        ENDIF
+        SLEEP 100
+    LOOP
+    Check("A: the victim hears the forged beacons", seen_fake)
+    Check("A: every message and value arrives (" + STR$(lost) + " lost)", lost = 0)
+    Check("A: NODE.SEND, NODE.PEERS and TOPIC stay answered within 500 ms (worst " + STR$(INT(worst)) + " ms in " + STR$(rounds) + " rounds)", worst < 500)
+ENDIF
+
+' ── B: a node that closes every dial ─────────────────────────
+
+IF udp2 <> 0 THEN
+    DIM lis_b AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+    IF lis_b <> 0 THEN
+        DIM dials_b AS INTEGER = 0
+        DIM b_end AS DOUBLE = TICK() + 3000
+        DIM b_beacon AS DOUBLE = 0
+        DO WHILE TICK() < b_end
+            IF TICK() >= b_beacon THEN
+                BEACON(udp2, "fb" + tag$, "ufb_" + tag$, NET.PORT(lis_b), [topic_a$], FALSE)
+                b_beacon = TICK() + 300
+            ENDIF
+            DIM l_b AS INTEGER = NET.ACCEPT(lis_b, 100)
+            IF l_b <> 0 THEN
+                dials_b = dials_b + 1
+                DIM cl_b AS BOOLEAN = NET.CLOSE(l_b)
+            ENDIF
+        LOOP
+        Check("B: a node that closes every dial is dialed once in 3 s (" + STR$(dials_b) + ")", dials_b = 1)
+        DIM cl_lb AS BOOLEAN = NET.CLOSE(lis_b)
+    ENDIF
+ENDIF
+
+' ── C: dials in flight to one address ────────────────────────
+
+IF udp3 <> 0 THEN
+    DIM lis_c AS INTEGER = NET.LISTEN(0, "127.0.0.3")
+    IF lis_c <> 0 THEN
+        DIM open_c AS ARRAY = []
+        DIM c_end AS DOUBLE = TICK() + 2000
+        DIM c_beacon AS DOUBLE = 0
+        DO WHILE TICK() < c_end
+            IF TICK() >= c_beacon THEN
+                DIM k AS INTEGER
+                FOR k = 1 TO 12
+                    BEACON(udp3, "fc" + STR$(k) + tag$, "ufc" + STR$(k) + "_" + tag$, NET.PORT(lis_c), [topic_a$], FALSE)
+                NEXT k
+                c_beacon = TICK() + 300
+            ENDIF
+            DIM l_c AS INTEGER = NET.ACCEPT(lis_c, 100)
+            IF l_c <> 0 THEN open_c = APPEND(open_c, l_c)
+        LOOP
+        Check("C: 12 silent nodes on one address get 1 to 8 dials at once (" + STR$(LEN(open_c)) + ")", LEN(open_c) >= 1 ANDALSO LEN(open_c) <= 8)
+        DIM q AS INTEGER
+        DIM cl_c AS BOOLEAN = FALSE
+        FOR q = 0 TO LEN(open_c) - 1
+            cl_c = NET.CLOSE(open_c[q])
+        NEXT q
+        cl_c = NET.CLOSE(lis_c)
+    ENDIF
+ENDIF
+
+' ── D: LEAVE beacons ─────────────────────────────────────────
+
+IF udp2 <> 0 ANDALSO udp3 <> 0 THEN
+    DIM topic_d$ AS STRING = "t1711d_" + tag$
+    DIM pid$ AS STRING = "fd" + tag$
+    DIM pname$ AS STRING = "ufd_" + tag$
+    DIM lis_d AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+    DIM l_d AS INTEGER = 0
+    IF lis_d <> 0 THEN
+        DIM d_port AS INTEGER = NET.PORT(lis_d)
+        DIM sub_d AS DOUBLE = TOPIC.SUBSCRIBE(topic_d$)
+        DIM d_end AS DOUBLE = TICK() + 3000
+        DO WHILE TICK() < d_end ANDALSO l_d = 0
+            BEACON(udp2, pid$, pname$, d_port, [topic_d$], FALSE)
+            l_d = NET.ACCEPT(lis_d, 300)
+        LOOP
+        Check("D: the victim dials the node of the subscribed topic", l_d <> 0)
+        IF l_d <> 0 THEN
+            DIM hello_d AS MAP = READ_FRAME(l_d, 3000)
+            DIM n_d$ AS STRING = NONCE$()
+            DIM v_id$ AS STRING = BODY_FIELD$(hello_d, "ID")
+            DIM early AS MAP = READ_KIND(l_d, K_SUB, 600)
+            Check("D: no subscription goes out before the key is proven", early{"kind"} = 0)
+            SEND_FRAME(l_d, K_WELCOME, {"ID": pid$, "NAME": pname$, "PID": 1, "HOST": evil$, "VERSION": 2, "NONCE": n_d$, "PROOF": PROOF$(key$, "s2c", v_id$, pid$, BODY_FIELD$(hello_d, "NONCE"), n_d$)})
+            DIM sub_fr AS MAP = READ_KIND(l_d, K_SUB, 3000)
+            Check("D: the link is proven and carries the subscription", sub_fr{"kind"} = K_SUB)
+
+            BEACON(udp3, pid$, pname$, 1, [topic_d$], FALSE)
+            SLEEP 300
+            Check("D: a beacon from another address does not move the node", PEER_IP$(pname$) = "127.0.0.2")
+            ANSWER_PINGS(l_d, 4000)
+            Check("D: with its proven link answering PINGs the node stays listed 4 s after its last beacon", LISTED(pname$))
+
+            BEACON(udp2, pid$, pname$, d_port, [topic_d$], FALSE)
+            SLEEP 100
+            BEACON(udp3, pid$, pname$, d_port, [topic_d$], TRUE)
+            SLEEP 300
+            Check("D: a LEAVE from another address keeps the linked node", LISTED(pname$))
+            BEACON(udp2, pid$, pname$, d_port, [topic_d$], TRUE)
+            SLEEP 300
+            Check("D: a LEAVE from its own address keeps the node while its proven link is open", LISTED(pname$))
+            Check("D: and keeps the link", CLOSED_AFTER(l_d, 10) < 0)
+            DIM sent_d AS BOOLEAN = NODE.SEND(pname$ + "@" + evil$, "d-" + tag$)
+            DIM msg_d AS MAP = READ_KIND(l_d, K_MSG, 2000)
+            Check("D: a message to the node still goes over the link", sent_d ANDALSO STR$(msg_d{"body"}) = "d-" + tag$)
+            SLEEP 4500
+            Check("D: a node whose proven link stays silent for 3.5 s is gone", NOT LISTED(pname$))
+            DIM cl_d AS BOOLEAN = NET.CLOSE(l_d)
+            DIM gone_end AS DOUBLE = TICK() + 1000
+            DO WHILE TICK() < gone_end ANDALSO LISTED(pname$)
+                SLEEP 50
+            LOOP
+            Check("D: once the link closes, the node that said LEAVE is gone within 1 s", NOT LISTED(pname$))
+        ENDIF
+        TOPIC.UNSUBSCRIBE sub_d
+        DIM cl_ld AS BOOLEAN = NET.CLOSE(lis_d)
+    ENDIF
+
+    DIM qid$ AS STRING = "fq" + tag$
+    DIM qname$ AS STRING = "ufq_" + tag$
+    BEACON(udp2, qid$, qname$, 1, [], FALSE)
+    SLEEP 300
+    Check("D: a node without a link is listed", LISTED(qname$))
+    BEACON(udp3, qid$, qname$, 1, [], TRUE)
+    SLEEP 300
+    Check("D: a LEAVE from another address keeps it", LISTED(qname$))
+    BEACON(udp2, qid$, qname$, 1, [], TRUE)
+    SLEEP 300
+    Check("D: a LEAVE from its own address removes it", NOT LISTED(qname$))
+ENDIF
+
+' ── E: a call over a dial that fails ─────────────────────────
+
+IF udp2 <> 0 ANDALSO closed_port <> 0 THEN
+    DIM ename$ AS STRING = "ufe_" + tag$
+    BEACON(udp2, "fe" + tag$, ename$, closed_port, [], FALSE)
+    SLEEP 300
+    DIM t_e AS DOUBLE = TICK()
+    DIM call_e AS DOUBLE = NODE.CALL_ASYNC(ename$ + "@" + evil$, "PING1711", 1)
+    Check("E: NODE.CALL_ASYNC to a node that does not answer returns at once", TICK() - t_e < 500)
+    DIM answer_e AS VARIANT = CHAN.RECV(call_e, 4500)
+    DIM failed_e AS BOOLEAN = FALSE
+    IF NOT CHAN.IS_TIMEOUT(answer_e) THEN failed_e = NODE.IS_FAIL(answer_e)
+    Check("E: and the call fails when the dial does, before the 5 s proof deadline", failed_e)
+ENDIF
+
+' ── F: NODE.LEAVE during a dial ──────────────────────────────
+
+IF udp2 <> 0 THEN
+    DIM lis_f AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+    IF lis_f <> 0 THEN
+        DIM fname$ AS STRING = "uff_" + tag$
+        BEACON(udp2, "ff" + tag$, fname$, NET.PORT(lis_f), [], FALSE)
+        SLEEP 300
+        DIM node3 AS DOUBLE = NODE.OPEN("bx_" + tag$, "lan", key$)
+        DIM sent_f1 AS BOOLEAN = NODE.SEND(fname$ + "@" + evil$, "f1-" + tag$, node3)
+        DIM l_f1 AS INTEGER = NET.ACCEPT(lis_f, 2000)
+        Check("F: a third node dials the beaconed node", sent_f1 ANDALSO l_f1 <> 0)
+        NODE.LEAVE node3
+        SLEEP 300
+        BEACON(udp2, "ff" + tag$, fname$, NET.PORT(lis_f), [], FALSE)
+        DIM sent_f2 AS BOOLEAN = NODE.SEND(fname$ + "@" + evil$, "f2-" + tag$)
+        Check("F: after that node left mid-dial, another node may still send to the peer (" + NODE.ERROR$() + ")", sent_f2)
+        DIM l_f2 AS INTEGER = NET.ACCEPT(lis_f, 2000)
+        Check("F: and dials it", l_f2 <> 0)
+        DIM cl_f AS BOOLEAN = FALSE
+        IF l_f1 <> 0 THEN cl_f = NET.CLOSE(l_f1)
+        IF l_f2 <> 0 THEN cl_f = NET.CLOSE(l_f2)
+        cl_f = NET.CLOSE(lis_f)
+    ENDIF
+ENDIF
+
+' ── G: a message to a node whose dial fails ──────────────────
+
+IF udp2 <> 0 ANDALSO closed_port <> 0 THEN
+    DIM gname$ AS STRING = "ufg_" + tag$
+    BEACON(udp2, "fg" + tag$, gname$, closed_port, [], FALSE)
+    SLEEP 300
+    DIM sent_g AS BOOLEAN = NODE.SEND(gname$ + "@" + evil$, "g-" + tag$)
+    DIM reported AS BOOLEAN = FALSE
+    IF sent_g THEN
+        ' queued: the loss is reported once the dial fails
+        DIM g_end AS DOUBLE = TICK() + 4500
+        DO WHILE TICK() < g_end ANDALSO NOT reported
+            IF INSTR(NODE.ERROR$(), gname$) >= 0 ANDALSO INSTR(NODE.ERROR$(), "dropped") >= 0 THEN reported = TRUE
+            SLEEP 50
+        LOOP
+    ELSE
+        reported = INSTR(NODE.ERROR$(), gname$) >= 0
+    ENDIF
+    Check("G: a message to a node that cannot be reached is reported in NODE.ERROR$ (" + NODE.ERROR$() + ")", reported)
+    Check("G: the next NODE.SEND to it fails at once", NOT NODE.SEND(gname$ + "@" + evil$, "g2-" + tag$))
+    Check("G: and NODE.ERROR$ says when it is tried again", INSTR(NODE.ERROR$(), "next try") >= 0)
+ENDIF
+
+' ── H: beacons over the limits ───────────────────────────────
+
+IF udp2 <> 0 THEN
+    DIM many AS ARRAY = []
+    DIM m_i AS INTEGER
+    FOR m_i = 1 TO 257
+        many = APPEND(many, "h" + STR$(m_i))
+    NEXT m_i
+    BEACON(udp2, "fh1" + tag$, "ufh1_" + tag$, 1, many, FALSE)
+    BEACON(udp2, "fh2" + tag$, "ufh2_" + tag$, 1, [REPEAT$("t", 257)], FALSE)
+    BEACON(udp2, "fh3" + REPEAT$("x", 64), "ufh3_" + tag$, 1, [], FALSE)
+    BEACON(udp2, "fh4" + tag$, "ufh4_" + tag$, 1, TAKE(256, many), FALSE)
+    SLEEP 300
+    Check("H: a beacon with 257 topics is ignored", NOT LISTED("ufh1_" + tag$))
+    Check("H: a beacon with a topic of 257 bytes is ignored", NOT LISTED("ufh2_" + tag$))
+    Check("H: a beacon with an id over 64 bytes is ignored", NOT LISTED("ufh3_" + tag$))
+    Check("H: a beacon with 256 topics is heard", LISTED("ufh4_" + tag$))
+ENDIF
+
+TOPIC.UNSUBSCRIBE sub_a
+TOPIC.UNSUBSCRIBE sub_local
+CHAN.CLOSE pub_local
+DIM uc AS BOOLEAN = FALSE
+IF udp2 <> 0 THEN uc = NET.CLOSE(udp2)
+IF udp3 <> 0 THEN uc = NET.CLOSE(udp3)
+
+NODE.LEAVE node2
+NODE.LEAVE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

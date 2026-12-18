@@ -351,8 +351,11 @@ struct Link {
     std::string peer_id;       // the remote node's id
     std::string peer_name;     // the remote node's name
     std::string peer_host;
-    uint32_t peer_addr = 0;    // inbound lan links: the address the connection came from
+    uint32_t peer_addr = 0;    // lan links: the address the connection came from or went to
     bool outbound = false;
+    bool connecting = false;   // outbound lan links: the TCP connect has not completed yet
+    std::string failed_why;    // outbound lan links: why the link closed before the proof, for its calls
+    bool closed_here = false;  // this program closed the link (NODE.LEAVE), the peer did nothing wrong
     bool welcomed = false;
     bool dead = false;
     std::string rx;
@@ -366,6 +369,7 @@ struct Link {
     bool authed = false;
     int64_t proof_by = 0;
     int64_t polled_at = 0;     // when the I/O loop last read what had arrived
+    int64_t heard_at = 0;      // when bytes last arrived on the link
     std::string dialed;        // outbound lan links: redial_key of the peer dialed
     std::string nonce_mine, nonce_peer;
     std::deque<std::string> held;
@@ -471,11 +475,13 @@ struct DirEntry {
     uint32_t ip = 0;           // network byte order
     std::string fp;
     int64_t heard = 0;
+    bool left = false;         // a LEAVE came while a proven link to it was open
 };
 
 struct PendingCall {
     std::shared_ptr<Channel> ch;
     bool raw = false;          // CALL_ASYNC: the bare reply, or a failure map
+    int64_t link = 0;          // the link the call went out on
 };
 
 struct CallToken {
@@ -515,12 +521,22 @@ const int64_t PEER_EXPIRES = 3500000000LL;
 
 const int64_t PROOF_WITHIN = 5000000000LL;      // a lan link proves the key within this, from accept or dial
 const int64_t REDIAL_AFTER = 30000000000LL;     // a lan peer of another handshake version is dialed again after this
+const int64_t REDIAL_UNPROVEN = 5000000000LL;   // a lan peer whose dial closed before the proof is dialed again after this
 const size_t PEER_MEMORY = 256;                 // entries in g_redial_at and g_version_told
 const size_t ID_MAX = 64;                       // longest node id a lan peer may name
+const size_t BEACON_NAME_MAX = 64;              // a beacon with a longer name, host, more or longer
+const size_t BEACON_HOST_MAX = 255;             // topics is ignored
+const size_t BEACON_TOPICS_MAX = 256;
+const size_t BEACON_TOPIC_MAX = 256;
 
-// Lan peers this node dialed and that answered with another handshake
-// version, by redial_key: the time before which they are not dialed again.
-std::map<std::string, int64_t> g_redial_at;
+// Lan peers this node dialed whose link closed before the key was proven,
+// by redial_key: the time before which they are not dialed again, and
+// whether they answered with another handshake version.
+struct RedialHold {
+    int64_t until = 0;
+    bool version = false;
+};
+std::map<std::string, RedialHold> g_redial_at;
 // Node ids whose other handshake version stderr has shown already.
 std::set<std::string> g_version_told;
 
@@ -592,7 +608,7 @@ void send_frame(Link& l, std::string frame) {
     }
     trace("->", l, kind, get_le<uint32_t>(frame.data() + 8), frame.size());
     size_t off = 0;
-    if (l.tx.empty()) {
+    if (l.tx.empty() && !l.connecting) {
         // Nothing queued ahead of it: straight onto the socket, the I/O
         // thread only takes what does not fit.
         int k = send(l.fd, frame.data(), (int)std::min<size_t>(frame.size(), 1u << 30), SEND_FLAGS);
@@ -896,6 +912,13 @@ Link* link_to(int64_t node, const std::string& peer_id) {
     return nullptr;
 }
 
+bool proven_link_to(const std::string& peer_id) {
+    for (auto& kv : g_links)
+        if (kv.second.lan && kv.second.authed && !kv.second.dead && kv.second.peer_id == peer_id &&
+            now_ns() - kv.second.heard_at < PEER_EXPIRES) return true;
+    return false;
+}
+
 Value hello_map(const LocalNode& n) {
     return map_of({{"ID", Value::make_string(n.id)},
                    {"NAME", Value::make_string(n.display)},
@@ -906,11 +929,15 @@ Value hello_map(const LocalNode& n) {
 
 std::string hello_body(const LocalNode& n) { return body_of(hello_map(n)); }
 
-// A TCP connection to ip:port within ms milliseconds, or BAD_SOCK.
-sock_t tcp_connect(uint32_t ip, int port, int ms) {
+// A non-blocking TCP connect to ip:port that does not wait: the socket,
+// with pending set while the connect is still under way (the I/O loop
+// finishes it), or BAD_SOCK when it failed at once.
+sock_t tcp_dial(uint32_t ip, int port, bool& pending) {
+    pending = false;
     sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == BAD_SOCK) return s;
     set_nonblocking(s);
+    tune_stream(s, true);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = ip;
@@ -920,26 +947,23 @@ sock_t tcp_connect(uint32_t ip, int port, int ms) {
             close_sock(s);
             return BAD_SOCK;
         }
-        pollfd_t p{};
-        p.fd = s;
-        p.events = POLLOUT;
-        if (poll_fds(&p, 1, ms) <= 0 || (p.revents & (POLLERR | POLLHUP))) {
-            close_sock(s);
-            return BAD_SOCK;
-        }
-        int err = 0;
-#if defined(_WIN32)
-        int len = sizeof(err);
-#else
-        socklen_t len = sizeof(err);
-#endif
-        getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len);
-        if (err != 0) {
-            close_sock(s);
-            return BAD_SOCK;
-        }
+        pending = true;
     }
     return s;
+}
+
+// Whether a connect tcp_dial left pending has completed: 1 connected,
+// -1 failed, 0 still under way. revents are the socket's poll events.
+int dial_done(sock_t s, short revents) {
+    if (!(revents & (POLLOUT | POLLERR | POLLHUP))) return 0;
+    int err = 0;
+#if defined(_WIN32)
+    int len = sizeof(err);
+#else
+    socklen_t len = sizeof(err);
+#endif
+    if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0 || err != 0) return -1;
+    return (revents & (POLLERR | POLLHUP)) ? -1 : 1;
 }
 
 std::string ip_text(uint32_t ip) {
@@ -957,32 +981,75 @@ std::string redial_key(const DirEntry& e) {
     return e.id + "|" + ip_text(e.ip) + ":" + std::to_string(e.tcp);
 }
 
+// Holds back dials to the lan peer rkey names until until; a hold for
+// another handshake version is not shortened by a later one.
+void hold_back(const std::string& rkey, int64_t until, bool version) {
+    int64_t now = now_ns();
+    if (g_redial_at.size() >= PEER_MEMORY && !g_redial_at.count(rkey)) {
+        for (auto it = g_redial_at.begin(); it != g_redial_at.end();) {
+            if (it->second.until <= now) it = g_redial_at.erase(it);
+            else ++it;
+        }
+        if (g_redial_at.size() >= PEER_MEMORY) g_redial_at.erase(g_redial_at.begin());
+    }
+    RedialHold& h = g_redial_at[rkey];
+    if (h.until > now && h.until >= until) return;
+    h.until = until;
+    h.version = version;
+}
+
+// Lan links of node still in the handshake in one direction: all, and
+// those whose peer_addr is addr.
+std::pair<size_t, size_t> unproven_links(int64_t node, uint32_t addr, bool outbound) {
+    size_t all = 0, at = 0;
+    for (auto& kv : g_links) {
+        const Link& l = kv.second;
+        if (l.node != node || !l.lan || l.outbound != outbound || l.authed || l.dead) continue;
+        all++;
+        if (l.peer_addr == addr) at++;
+    }
+    return {all, at};
+}
+
 // Connects node to a lan peer; the handshake starts with HELLO and its nonce.
-// A peer that answered an earlier dial with another handshake version is
-// not dialed before its time in g_redial_at.
+// The connect does not wait: the I/O loop completes it, and HELLO and the
+// frames after it wait in the link until then. A peer whose last dial
+// closed before the key was proven is not dialed before its time in
+// g_redial_at; while MAX_UNPROVEN dials of node, or MAX_UNPROVEN_PER_HOST
+// to the peer's address, are in the handshake, no further one starts.
 Link* connect_lan(LocalNode& n, const DirEntry& e) {
     std::string rkey = redial_key(e);
     auto rit = g_redial_at.find(rkey);
     if (rit != g_redial_at.end()) {
-        int64_t wait = rit->second - now_ns();
+        int64_t wait = rit->second.until - now_ns();
         if (wait > 0) {
-            set_error("node " + e.display + "@" + e.host + " speaks another lan protocol; next try in " +
-                      std::to_string((wait + 999999999LL) / 1000000000LL) + " s");
+            std::string secs = std::to_string((wait + 999999999LL) / 1000000000LL);
+            if (rit->second.version)
+                set_error("node " + e.display + "@" + e.host + " speaks another lan protocol; next try in " + secs + " s");
+            else
+                set_error("node " + e.display + "@" + e.host + " did not prove the key on the last dial; next try in " + secs + " s");
             return nullptr;
         }
         g_redial_at.erase(rit);
+    }
+    std::pair<size_t, size_t> dialing = unproven_links(n.handle, e.ip, true);
+    if (dialing.first >= MAX_UNPROVEN || dialing.second >= MAX_UNPROVEN_PER_HOST) {
+        set_error("cannot connect to node " + e.display + "@" + e.host + ": too many dials to " +
+                  (dialing.first >= MAX_UNPROVEN ? std::string("all hosts") : ip_text(e.ip)) + " have not proven the key yet");
+        return nullptr;
     }
     std::string nonce = random_hex(NONCE_HEX / 2);
     if (nonce.empty()) {
         set_error("cannot connect to node " + e.display + ": the system random source failed");
         return nullptr;
     }
-    sock_t s = tcp_connect(e.ip, e.tcp, 2000);
+    bool pending = false;
+    sock_t s = tcp_dial(e.ip, e.tcp, pending);
     if (s == BAD_SOCK) {
+        hold_back(rkey, now_ns() + REDIAL_UNPROVEN, false);
         set_error("cannot connect to node " + e.display + "@" + e.host + " at " + ip_text(e.ip) + ":" + std::to_string(e.tcp));
         return nullptr;
     }
-    tune_stream(s, true);
     Link l;
     l.id = g_next_link++;
     l.fd = s;
@@ -990,7 +1057,10 @@ Link* connect_lan(LocalNode& n, const DirEntry& e) {
     l.peer_id = e.id;
     l.peer_name = e.display;
     l.peer_host = e.host;
+    l.peer_addr = e.ip;
     l.outbound = true;
+    l.connecting = pending;
+    l.failed_why = "cannot connect to node " + e.display + "@" + e.host + " at " + ip_text(e.ip) + ":" + std::to_string(e.tcp);
     l.lan = true;
     l.proof_by = now_ns() + PROOF_WITHIN;
     l.dialed = rkey;
@@ -1056,13 +1126,14 @@ Link* connect_link(LocalNode& n, const DirEntry& e) {
     return &stored;
 }
 
-// The lan peers n may talk to: heard recently, with n's key.
+// The lan peers n may talk to: with n's key, heard recently or with a
+// proven link open.
 std::vector<DirEntry> lan_peers_for(const LocalNode* n) {
     std::vector<DirEntry> out;
     if (!n || !n->lan) return out;
     int64_t now = now_ns();
     for (auto& kv : g_lan_peers)
-        if (kv.second.fp == n->fp && now - kv.second.heard < PEER_EXPIRES) out.push_back(kv.second);
+        if (kv.second.fp == n->fp && (now - kv.second.heard < PEER_EXPIRES || proven_link_to(kv.first))) out.push_back(kv.second);
     return out;
 }
 
@@ -1137,6 +1208,24 @@ void close_link(Link& l, bool say_bye) {
         send(l.fd, bye.data(), (int)bye.size(), SEND_FLAGS);
     }
     l.dead = true;
+    l.closed_here = true;
+}
+
+// Fails every call still waiting for a reply over link id with why, as a
+// FAIL frame would.
+void fail_calls(int64_t id, const std::string& why) {
+    for (auto it = g_calls.begin(); it != g_calls.end();) {
+        if (it->second.link != id) {
+            ++it;
+            continue;
+        }
+        Value v = Value::make_string(why);
+        Value out = it->second.raw ? user_map_of({{"error", v}, {"__node_fail__", Value::make_bool(true)}})
+                                   : map_of({{"__fail__", v}});
+        push_value(*it->second.ch, std::move(out));
+        if (it->second.raw) chan_close(*it->second.ch);
+        it = g_calls.erase(it);
+    }
 }
 
 // Everything that hung on a link that is gone.
@@ -1167,14 +1256,8 @@ void refuse_version(Link& l, int64_t v) {
         std::fprintf(stderr, "[node] %s speaks lan protocol %lld, this node %lld; link closed\n", shown_peer(l).c_str(),
                      (long long)v, (long long)LAN_PROTOCOL);
     if (l.outbound) {
-        if (g_redial_at.size() >= PEER_MEMORY) {
-            for (auto it = g_redial_at.begin(); it != g_redial_at.end();) {
-                if (it->second <= now) it = g_redial_at.erase(it);
-                else ++it;
-            }
-            if (g_redial_at.size() >= PEER_MEMORY) g_redial_at.erase(g_redial_at.begin());
-        }
-        g_redial_at[l.dialed] = now + REDIAL_AFTER;
+        hold_back(l.dialed, now + REDIAL_AFTER, true);
+        l.failed_why = "node " + l.peer_name + "@" + l.peer_host + " speaks another lan protocol";
     }
     l.dead = true;
 }
@@ -1475,7 +1558,8 @@ void attach(Subscription& s, const std::vector<DirEntry>& dir) {
                 if (kv.second.sub == s.id && kv.second.peer_id == e.id && kv.second.topic == topic) have = true;
             if (have) continue;
             Link* l = connect_link(*n, e);
-            if (!l) continue;
+            // no link, or a lan link that has not proven the key yet: a later scan attaches
+            if (!l || (l->lan && !l->authed)) break;
             Attachment a;
             a.id = g_next_att++;
             a.sub = s.id;
@@ -1657,7 +1741,9 @@ void open_beacon() {
 std::string beacon_packet(const LocalNode& n, bool leaving) {
     Value topics = Value::make_array();
     for (auto& kv : g_pubs)
-        if (kv.second.node == n.handle) topics.as_array()->elements.push_back(Value::make_string(kv.second.topic));
+        if (kv.second.node == n.handle && kv.second.topic.size() <= BEACON_TOPIC_MAX &&
+            topics.as_array()->elements.size() < BEACON_TOPICS_MAX)
+            topics.as_array()->elements.push_back(Value::make_string(kv.second.topic));
     Value m = map_of({{"ID", Value::make_string(n.id)},
                       {"NAME", Value::make_string(n.display)},
                       {"HOST", Value::make_string(host_name())},
@@ -1728,12 +1814,34 @@ void read_beacons() {
         e.name = lower(e.display);
         e.host = lower(field_str(m, "HOST"));
         if (e.id.empty() || e.name.empty() || e.host == host_name()) continue;
+        if (e.id.size() > ID_MAX || e.display.size() > BEACON_NAME_MAX || e.host.size() > BEACON_HOST_MAX) continue;
         bool ours = false;
         for (auto& kv : g_nodes) if (kv.second.id == e.id) ours = true;
         if (ours) continue;
         if (field_int(m, "LEAVE") != 0) {
-            g_lan_peers.erase(e.id);
+            // Beacons carry no proof. A LEAVE counts only from the address the
+            // peer beacons from, and a peer with a proven link stays until
+            // that link closes.
+            auto pit = g_lan_peers.find(e.id);
+            if (pit == g_lan_peers.end() || pit->second.ip != from.sin_addr.s_addr) continue;
+            if (proven_link_to(e.id)) pit->second.left = true;
+            else g_lan_peers.erase(pit);
             continue;
+        }
+        // A peer with a live proven link keeps the address it is linked
+        // at, so a beacon from elsewhere cannot move it.
+        auto known = g_lan_peers.find(e.id);
+        if (known != g_lan_peers.end() && known->second.ip != from.sin_addr.s_addr && proven_link_to(e.id)) continue;
+        Value* t = m.as_object()->get("TOPICS");
+        if (t && t->type == ValueType::ARRAY) {
+            auto& items = t->as_array()->elements;
+            if (items.size() > BEACON_TOPICS_MAX) continue;
+            bool too_long = false;
+            for (auto& x : items) {
+                e.topics.push_back(x.to_string());
+                if (e.topics.back().size() > BEACON_TOPIC_MAX) too_long = true;
+            }
+            if (too_long) continue;
         }
         e.lan = true;
         e.ip = from.sin_addr.s_addr;
@@ -1742,10 +1850,7 @@ void read_beacons() {
         e.fp = field_str(m, "FP");
         e.started = field_int(m, "STARTED");
         e.heard = now_ns();
-        if (Value* t = m.as_object()->get("TOPICS"))
-            if (t->type == ValueType::ARRAY)
-                for (auto& x : t->as_array()->elements) e.topics.push_back(x.to_string());
-        bool fresh = !g_lan_peers.count(e.id);
+        bool fresh = known == g_lan_peers.end();
         g_lan_peers[e.id] = e;
         if (fresh)
             for (auto& kv : g_nodes)
@@ -1753,10 +1858,12 @@ void read_beacons() {
     }
 }
 
+// A lan peer not heard for PEER_EXPIRES is gone, unless a proven link to
+// it has carried bytes within that time (PINGs and PONGs keep it busy).
 void expire_lan_peers() {
     int64_t now = now_ns();
     for (auto it = g_lan_peers.begin(); it != g_lan_peers.end();) {
-        if (now - it->second.heard >= PEER_EXPIRES) it = g_lan_peers.erase(it);
+        if (now - it->second.heard >= PEER_EXPIRES && !proven_link_to(it->first)) it = g_lan_peers.erase(it);
         else ++it;
     }
 }
@@ -1788,18 +1895,6 @@ void ping_links() {
 
 // ── the I/O thread ──────────────────────────────────────────────────
 
-// Inbound lan links of node still in the handshake: all, and those from addr.
-std::pair<size_t, size_t> unproven_inbound(int64_t node, uint32_t addr) {
-    size_t all = 0, from = 0;
-    for (auto& kv : g_links) {
-        const Link& l = kv.second;
-        if (l.node != node || !l.lan || l.outbound || l.authed || l.dead) continue;
-        all++;
-        if (l.peer_addr == addr) from++;
-    }
-    return {all, from};
-}
-
 // A lan connection over MAX_UNPROVEN still in the handshake, or over
 // MAX_UNPROVEN_PER_HOST of them from its address, is closed at once;
 // stderr names it at most every 10 seconds.
@@ -1814,7 +1909,7 @@ void accept_on(LocalNode& n, bool lan) {
 #endif
         sock_t s = accept(lan ? n.lan_lfd : n.lfd, lan ? (sockaddr*)&from : nullptr, lan ? &from_len : nullptr);
         if (s == BAD_SOCK) return;
-        std::pair<size_t, size_t> waiting = lan ? unproven_inbound(n.handle, from.sin_addr.s_addr) : std::pair<size_t, size_t>{0, 0};
+        std::pair<size_t, size_t> waiting = lan ? unproven_links(n.handle, from.sin_addr.s_addr, false) : std::pair<size_t, size_t>{0, 0};
         if (waiting.first >= MAX_UNPROVEN || waiting.second >= MAX_UNPROVEN_PER_HOST) {
             close_sock(s);
             int64_t now = now_ns();
@@ -1855,7 +1950,10 @@ void scan_directory(std::chrono::steady_clock::time_point& next_scan) {
         for (auto& e : lan_peers_for(&kv.second)) all.push_back(e);
         seen[kv.first] = std::move(all);
     }
+    // a dial the scan cannot make is not an answer to a call of the program
+    std::string program_error = g_last_error;
     for (auto& kv : g_subs) attach(kv.second, seen[kv.second.node]);
+    g_last_error = program_error;
     for (auto& kv : g_nodes) {
         LocalNode& n = kv.second;
         if (!n.events) continue;
@@ -1897,7 +1995,8 @@ void io_loop() {
             }
             for (auto& kv : g_links) {
                 if (kv.second.dead) continue;
-                watch(kv.second.fd, (short)(POLLIN | (kv.second.tx.empty() ? 0 : POLLOUT)), O_LINK, kv.first);
+                if (kv.second.connecting) watch(kv.second.fd, POLLOUT, O_LINK, kv.first);
+                else watch(kv.second.fd, (short)(POLLIN | (kv.second.tx.empty() ? 0 : POLLOUT)), O_LINK, kv.first);
             }
         }
         poll_fds(fds.data(), fds.size(), busy ? 5 : 100);
@@ -1923,11 +2022,22 @@ void io_loop() {
             if (it == g_links.end()) continue;
             Link& l = it->second;
             l.polled_at = polled;
+            if (l.connecting) {
+                int done = dial_done(l.fd, fds[i].revents);
+                if (done < 0) {
+                    l.dead = true;
+                } else if (done > 0) {
+                    l.connecting = false;
+                    l.failed_why = "node " + l.peer_name + "@" + l.peer_host + " did not prove the key";
+                }
+                continue;
+            }
             if (fds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
                 for (;;) {
                     int k = recv(l.fd, buf, sizeof(buf), 0);
                     if (k > 0) {
                         l.rx.append(buf, (size_t)k);
+                        l.heard_at = now_ns();
                         if (k < (int)sizeof(buf)) break;
                         if (l.lan && !l.authed && l.rx.size() > HDR + 8 + MAX_HANDSHAKE_FRAME) break;
                         continue;
@@ -1938,27 +2048,47 @@ void io_loop() {
                 read_frames(l);
             }
         }
-        for (auto& kv : g_links) if (!kv.second.dead && !kv.second.tx.empty()) write_link(kv.second);
+        for (auto& kv : g_links)
+            if (!kv.second.dead && !kv.second.connecting && !kv.second.tx.empty()) write_link(kv.second);
         std::vector<int64_t> gone_subs, gone_pubs;
         for (auto& kv : g_subs) if (kv.second.closed->load()) gone_subs.push_back(kv.first);
         for (auto& kv : g_pubs) if (kv.second.closed->load()) gone_pubs.push_back(kv.first);
         for (int64_t id : gone_subs) unsubscribe_locked(id);
         for (int64_t h : gone_pubs) unpublish_locked(h);
         close_unproven();
+        std::vector<std::string> proven_gone;
         for (auto it = g_links.begin(); it != g_links.end();) {
-            if (it->second.dead) {
-                close_sock(it->second.fd);
+            Link& l = it->second;
+            if (l.dead) {
+                if (l.lan && l.outbound && !l.authed) {
+                    if (!l.closed_here) {
+                        hold_back(l.dialed, polled + REDIAL_UNPROVEN, false);
+                        size_t dropped = 0;
+                        for (auto& f : l.held)
+                            if ((uint8_t)f[3] == K_MSG) dropped++;
+                        if (dropped > 0)
+                            set_error(l.failed_why + "; " + std::to_string(dropped) + " message" + (dropped == 1 ? "" : "s") +
+                                      " sent to it dropped");
+                    }
+                    fail_calls(l.id, l.failed_why);
+                }
+                if (l.lan && l.authed) proven_gone.push_back(l.peer_id);
+                close_sock(l.fd);
                 forget_link(it->first);
                 it = g_links.erase(it);
             } else {
                 ++it;
             }
         }
+        for (auto& id : proven_gone) {
+            auto pit = g_lan_peers.find(id);
+            if (pit != g_lan_peers.end() && pit->second.left && !proven_link_to(id)) g_lan_peers.erase(pit);
+        }
         busy = return_credits();
         ping_links();
         send_beacons();
         expire_lan_peers();
-        for (auto& kv : g_links) if (!kv.second.tx.empty()) busy = true;
+        for (auto& kv : g_links) if (!kv.second.connecting && !kv.second.tx.empty()) busy = true;
         if (!g_dir_retry.empty()) {
             std::vector<int64_t> retry(g_dir_retry.begin(), g_dir_retry.end());
             for (int64_t h : retry) {
@@ -2361,6 +2491,7 @@ Value call_wait(int64_t node, const std::string& addr, const std::string& method
     PendingCall pc;
     pc.ch = new_channel(1, ChanPolicy::Block, out_handle);
     pc.raw = raw;
+    pc.link = l->id;
     out_ch = pc.ch;
     g_calls[id] = pc;
     Value req = map_of({{"M", Value::make_string(method)}, {"A", arg}});
