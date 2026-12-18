@@ -208,14 +208,16 @@ static void setup_all_builtins(VM& vm) {
 
 // The last error of the bridge: its text and, when the error carries one,
 // the ERR code the compiled program sees (0 = none carried, ERR is 1). A
-// plain text assigned to it carries no code.
+// plain text assigned to it carries no code. An error is pending from the
+// assignment until clear(), also when its text is empty.
 struct BridgeError {
     std::string text;
     int64_t code = 0;
-    BridgeError& operator=(const std::string& s) { text = s; code = 0; return *this; }
-    BridgeError& operator=(const char* s) { text = s; code = 0; return *this; }
-    bool empty() const { return text.empty(); }
-    void clear() { text.clear(); code = 0; }
+    bool pending = false;
+    BridgeError& operator=(const std::string& s) { text = s; code = 0; pending = true; return *this; }
+    BridgeError& operator=(const char* s) { text = s ? s : ""; code = 0; pending = true; return *this; }
+    bool empty() const { return !pending; }
+    void clear() { text.clear(); code = 0; pending = false; }
     const char* c_str() const { return text.c_str(); }
 };
 

@@ -37,6 +37,11 @@ ASYNC FUNC ThrowCode(n AS INTEGER) AS INTEGER
     RETURN n
 ENDFUNC
 
+ASYNC FUNC ThrowEmpty(n AS INTEGER) AS INTEGER
+    IF n > 0 THEN THROW ""
+    RETURN n
+ENDFUNC
+
 FUNC Inner(n AS INTEGER) AS INTEGER
     IF n = 0 THEN THROW "inner failed"
     RETURN n * 5
@@ -169,6 +174,10 @@ TRY
 CATCH
     direct_throw_err = ERR
 ENDTRY
+
+' THROW of an empty text still fails the task.
+DIM te AS VARIANT = ThrowEmpty(3)
+Check(AwaitMsg$(te) = "", "THROW of an empty text raises at AWAIT with an empty ERRMSG$")
 DIM tc2 AS VARIANT = ThrowCode(5)
 DIM throw_err AS INTEGER = AwaitErr(tc2)
 Check(throw_err = direct_throw_err, "THROW 42 arrives with the ERR of a direct call, got " + STR$(throw_err) + " expected " + STR$(direct_throw_err))
