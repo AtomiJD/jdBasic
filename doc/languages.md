@@ -6499,6 +6499,13 @@ These work on every board with a console.
 * **Format**: the file begins with `JDPB` and carries the format revision and
   the opcode count; a file from a different build is refused. The loader
   identifies the file by this header and ignores the extension.
+* **Checked before it runs**: every chunk of the file, the main program and
+  each function, is checked at load before any of its code runs: each opcode
+  must be known and its operands inside the code, every constant, name, local
+  and `STATIC` index inside its table, every jump on an instruction of the same
+  chunk, and the code must not run past its end. A file that fails is refused
+  with `invalid p-code in <chunk>: ...` and exit code 1. The check does not
+  follow the depth of the value stack.
 * **Transfer**: `RECV prog.jdpb 12788` takes exactly that many raw bytes. The
   board answers every 256 stored bytes with `#` and the sender must wait for
   it: a flash erase stops reading for about 50 ms and the port buffers 64 bytes.

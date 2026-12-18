@@ -264,7 +264,138 @@ bool write_chunk(std::ostream& o, const Chunk& c, std::string& err) {
     return (bool)o;
 }
 
-bool read_chunk(std::istream& i, Chunk& c, std::string& err) {
+// Every operand of every instruction is checked against the table it
+// indexes before any code of the file runs: the VM reads operands without
+// a bounds check, so a file is held to what the compiler could have
+// written. `natives` are the slots the file names in its builtin list.
+bool verify_chunk(const Chunk& c, const std::vector<uint32_t>& natives, std::string& err) {
+    const size_t n = c.code.size();
+    const size_t names = c.name_offsets.size();
+
+    for (size_t k = 0; k < names; k++) {
+        uint32_t off = c.name_offsets[k] & ~Chunk::kDottedName;
+        if (off >= c.name_blob.size()) {
+            err = "name " + std::to_string(k) + " starts at " + std::to_string(off)
+                + ", outside the name table of " + std::to_string(c.name_blob.size()) + " bytes";
+            return false;
+        }
+        bool dotted = std::strchr(c.name_blob.c_str() + off, '.') != nullptr;
+        if (dotted != c.name_is_dotted(k)) {
+            err = "name " + std::to_string(k) + " carries the wrong dotted mark";
+            return false;
+        }
+    }
+
+    if (n == 0) { err = "a chunk without code"; return false; }
+
+    const uint32_t opcodes = opcode_count();
+    std::vector<uint8_t> starts(n, 0);
+    size_t ip = 0, last = 0;
+    while (ip < n) {
+        uint8_t b = c.code[ip];
+        OpCode op = (OpCode)b;
+        if (b >= opcodes || op == OpCode::BREAK_LOOP || op == OpCode::CONTINUE_LOOP_OP) {
+            err = "unknown opcode " + std::to_string(b) + " at offset " + std::to_string(ip);
+            return false;
+        }
+        size_t w = (size_t)opcode_width(op);
+        if (ip + w > n) {
+            err = "the operand of opcode " + std::to_string(b) + " at offset "
+                + std::to_string(ip) + " runs past the end of the code";
+            return false;
+        }
+        starts[ip] = 1;
+        last = ip;
+        ip += w;
+    }
+
+    switch ((OpCode)c.code[last]) {
+        case OpCode::HALT: case OpCode::END_PROGRAM:
+        case OpCode::RETURN_VOID: case OpCode::RETURN_VAL: case OpCode::LOAD_VAR_RETURN:
+        case OpCode::JUMP: case OpCode::JUMP_ABS:
+            break;
+        default:
+            err = "the code ends in opcode " + std::to_string(c.code[last])
+                + ", which continues past the end";
+            return false;
+    }
+
+    auto u16 = [&](size_t at) { return (uint32_t)(c.code[at] | (c.code[at + 1] << 8)); };
+    auto i16 = [&](size_t at) { return (int64_t)(int16_t)u16(at); };
+    auto bad = [&](const std::string& what, uint32_t idx, size_t count, size_t at) {
+        err = what + " " + std::to_string(idx) + " at offset " + std::to_string(at)
+            + ", the chunk has " + std::to_string(count);
+        return false;
+    };
+    auto constant = [&](uint32_t idx, size_t at) {
+        return idx < c.constants.size() || bad("constant", idx, c.constants.size(), at);
+    };
+    auto text_constant = [&](uint32_t idx, size_t at) {
+        if (!constant(idx, at)) return false;
+        if (c.constants[idx].type == ValueType::STRING) return true;
+        err = "constant " + std::to_string(idx) + " at offset " + std::to_string(at)
+            + " names a function, method or field but is no text";
+        return false;
+    };
+    auto name = [&](uint32_t idx, size_t at) {
+        return idx < names || bad("name or local slot", idx, names, at);
+    };
+    auto stat = [&](uint32_t idx, size_t at) {
+        return idx < c.static_values.size() || bad("STATIC slot", idx, c.static_values.size(), at);
+    };
+    auto target = [&](int64_t to, size_t at) {
+        if (to >= 0 && (size_t)to < n && starts[(size_t)to]) return true;
+        err = "the jump at offset " + std::to_string(at) + " goes to " + std::to_string(to)
+            + ", which is no instruction of the chunk";
+        return false;
+    };
+
+    for (ip = 0; ip < n; ip += (size_t)opcode_width((OpCode)c.code[ip])) {
+        OpCode op = (OpCode)c.code[ip];
+        bool ok = true;
+        switch (op) {
+            case OpCode::LOAD_CONST:
+                ok = constant(u16(ip + 1), ip); break;
+            case OpCode::LOAD_VAR: case OpCode::STORE_VAR: case OpCode::LOAD_VAR_RETURN:
+            case OpCode::LOAD_GLOBAL: case OpCode::STORE_GLOBAL:
+            case OpCode::MARK_CONST: case OpCode::INPUT_VAR:
+                ok = name(u16(ip + 1), ip); break;
+            case OpCode::LOAD_VAR_ADD_CONST: case OpCode::LOAD_VAR_SUB_CONST:
+            case OpCode::LOAD_VAR_MUL_CONST:
+            case OpCode::LOAD_VAR_CMP_LT_CONST: case OpCode::LOAD_VAR_CMP_GT_CONST:
+            case OpCode::LOAD_VAR_CMP_LE_CONST: case OpCode::LOAD_VAR_CMP_GE_CONST:
+            case OpCode::LOAD_VAR_CMP_EQ_CONST: case OpCode::LOAD_VAR_CMP_NE_CONST:
+                ok = name(u16(ip + 1), ip) && constant(u16(ip + 3), ip); break;
+            case OpCode::LOAD_STATIC: case OpCode::STORE_STATIC:
+                ok = stat(u16(ip + 1), ip); break;
+            case OpCode::MAYBE_INIT_STATIC:
+                ok = stat(u16(ip + 1), ip) && target((int64_t)ip + 5 + i16(ip + 3), ip); break;
+            case OpCode::JUMP: case OpCode::JUMP_IF_FALSE: case OpCode::JUMP_IF_TRUE:
+            case OpCode::JUMP_IF_NOT_NONE: case OpCode::FOREACH_NEXT:
+                ok = target((int64_t)ip + 3 + i16(ip + 1), ip); break;
+            case OpCode::SETUP_TRY:
+                ok = target((int64_t)ip + 3 + u16(ip + 1), ip); break;
+            case OpCode::JUMP_ABS:
+                ok = target(u16(ip + 1), ip); break;
+            case OpCode::CALL: case OpCode::CALL_METHOD:
+            case OpCode::GET_FIELD: case OpCode::SET_FIELD:
+                ok = text_constant(u16(ip + 1), ip); break;
+            case OpCode::CALL_NATIVE:
+                if (std::find(natives.begin(), natives.end(), u16(ip + 1)) == natives.end()) {
+                    err = "builtin slot " + std::to_string(u16(ip + 1)) + " at offset "
+                        + std::to_string(ip) + " is not in the file's list of builtins";
+                    ok = false;
+                }
+                break;
+            default:
+                break;
+        }
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool read_chunk(std::istream& i, Chunk& c, const std::string& where, std::string& err) {
     uint32_t n;
 
     if (!get_u32(i, n) || n > PCODE_MAX_BLOB) { err = "bad code length"; return false; }
@@ -297,15 +428,22 @@ bool read_chunk(std::istream& i, Chunk& c, std::string& err) {
 
     if (!get_u32(i, n) || n > PCODE_MAX_BLOB) { err = "bad native count"; return false; }
     std::map<uint16_t, uint16_t> remap;
+    std::vector<uint32_t> listed;
     for (uint32_t k = 0; k < n; k++) {
         uint32_t was;
         std::string name;
         if (!get_u32(i, was)) { err = "truncated natives"; return false; }
+        if (was > 0xFFFFu) { err = "bad native slot"; return false; }
         if (!get_str(i, name, 128)) { err = "bad native name"; return false; }
         if (name.empty()) { err = "empty native name"; return false; }
         int now = jdb_native_slot(name);
         if (now < 0) { err = "unknown builtin: " + name; return false; }
         if ((uint32_t)now != was) remap[(uint16_t)was] = (uint16_t)now;
+        listed.push_back(was);
+    }
+    if (!verify_chunk(c, listed, err)) {
+        err = "invalid p-code in " + where + ": " + err;
+        return false;
     }
     remap_native_slots(c, remap);
     return true;
@@ -369,7 +507,7 @@ bool pcode_read(std::istream& in, Chunk& main_chunk,
         return false;
     }
 
-    if (!read_chunk(in, main_chunk, err)) return false;
+    if (!read_chunk(in, main_chunk, "the main program", err)) return false;
 
     uint32_t n;
     if (!get_u32(in, n) || n > 65536) { err = "bad function count"; return false; }
@@ -410,7 +548,7 @@ bool pcode_read(std::istream& in, Chunk& main_chunk,
             return false;
         }
 
-        if (!read_chunk(in, f.chunk, err)) return false;
+        if (!read_chunk(in, f.chunk, "function " + f.name, err)) return false;
     }
     return true;
 }

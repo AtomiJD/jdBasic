@@ -1,0 +1,200 @@
+' A .jdpb file is checked before any of its code runs: every opcode is
+' known, no operand runs past the code, constant, name, local and STATIC
+' indices lie inside their tables, name offsets inside the name blob, jump
+' targets on an instruction of the same chunk, and the code cannot run off
+' its end. Crafted files are refused with "invalid p-code" and exit code 1;
+' a file the compiler wrote still runs.
+' The exe under test is this interpreter; JDB_PCODE_EXE names another one.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "interpreter-only: runs crafted p-code files with jdBasic"
+    PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+    END
+ENDIF
+
+' Opcode numbers of a build with 81 opcodes.
+DIM OP_LOAD_CONST AS INTEGER = 0
+DIM OP_LOAD_VAR AS INTEGER = 1
+DIM OP_LOAD_GLOBAL AS INTEGER = 3
+DIM OP_JUMP AS INTEGER = 29
+DIM OP_JUMP_ABS AS INTEGER = 33
+DIM OP_CALL AS INTEGER = 34
+DIM OP_CALL_NATIVE AS INTEGER = 35
+DIM OP_RETURN_VOID AS INTEGER = 36
+DIM OP_PRINT AS INTEGER = 38
+DIM OP_PRINT_NL AS INTEGER = 39
+DIM OP_POP AS INTEGER = 42
+DIM OP_BREAK_LOOP AS INTEGER = 52
+DIM OP_SETUP_TRY AS INTEGER = 54
+DIM OP_HALT AS INTEGER = 60
+DIM OP_NOP AS INTEGER = 63
+DIM OP_LOAD_VAR_ADD_CONST AS INTEGER = 64
+DIM OP_LOAD_STATIC AS INTEGER = 74
+DIM OP_MAYBE_INIT_STATIC AS INTEGER = 76
+
+DIM exe$ AS STRING = GETENV$("JDB_PCODE_EXE")
+IF exe$ = "" THEN exe$ = OS.SELF$()
+DIM work$ AS STRING = MKTEMP$("pcv")
+MKDIR work$
+
+FUNC Bytes$(codes AS ARRAY) AS STRING
+    DIM out$ AS STRING = ""
+    DIM b AS INTEGER
+    FOR EACH b IN codes
+        out$ = out$ + PACK$("<b", b)
+    NEXT
+    RETURN out$
+ENDFUNC
+
+FUNC U32$(v AS INTEGER) AS STRING
+    RETURN PACK$("<i", v)
+ENDFUNC
+
+FUNC Sized$(s AS STRING) AS STRING
+    RETURN U32$(LEN(s)) + s
+ENDFUNC
+
+' One chunk: code, constants (already encoded), name blob, name offsets,
+' STATIC count, builtin list (already encoded, with its count).
+FUNC Chunk$(code AS ARRAY, nconst AS INTEGER, consts$ AS STRING, blob$ AS STRING, offsets AS ARRAY, statics AS INTEGER, natives$ AS STRING) AS STRING
+    DIM c$ AS STRING = U32$(LEN(code)) + Bytes$(code)
+    c$ = c$ + U32$(nconst) + consts$
+    c$ = c$ + Sized$(blob$)
+    c$ = c$ + U32$(LEN(offsets))
+    DIM o AS INTEGER
+    FOR EACH o IN offsets
+        c$ = c$ + U32$(o)
+    NEXT
+    c$ = c$ + U32$(0) + Sized$("crafted.jdb") + U32$(statics) + natives$
+    RETURN c$
+ENDFUNC
+
+FUNC Main$(code AS ARRAY) AS STRING
+    RETURN Chunk$(code, 0, "", "", [], 0, U32$(0))
+ENDFUNC
+
+FUNC TextConst$(s AS STRING) AS STRING
+    RETURN PACK$("<b", 9) + Sized$(s)
+ENDFUNC
+
+' The header comes from a file the exe under test wrote itself.
+DIM probe_src$ AS STRING = PATH.JOIN$(work$, "probe.jdb")
+TXTWRITER probe_src$, "PRINT " + CHR$(34) + "probe" + CHR$(34) + CHR$(10)
+DIM made AS MAP = OS.EXEC(exe$, ["--pcode", probe_src$])
+DIM probe_pc$ AS STRING = PATH.JOIN$(work$, "probe.jdpb")
+Check(FILE.EXISTS(probe_pc$), "--pcode writes a .jdpb: " + made{"output"})
+DIM header$ AS STRING = LEFT$(BINREADER$(probe_pc$), 12)
+DIM head AS ARRAY = UNPACK("<4aii", header$)
+Check(head[0] = "JDPB", "the header begins with JDPB")
+Check(head[2] = 81, "the opcode numbers of this test follow 81 opcodes, the build has " + STR$(head[2]))
+
+DIM crashes AS INTEGER = 0
+
+' Writes header + main chunk + functions, runs it, and expects a refusal
+' that names `want$`.
+SUB Refused(name$ AS STRING, body$ AS STRING, want$ AS STRING)
+    DIM path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    BINWRITER path$, header$ + body$
+    DIM r AS MAP = OS.EXEC(exe$, [path$])
+    DIM said$ AS STRING = r{"output"}
+    DIM code AS INTEGER = r{"exit_code"}
+    IF code <> 0 ANDALSO code <> 1 THEN crashes = crashes + 1
+    Check(code = 1, name$ + ": exit code 1, got " + STR$(code) + " " + said$)
+    Check(INSTR(said$, "invalid p-code") >= 0 ANDALSO INSTR(said$, want$) >= 0, name$ + ": refused naming '" + want$ + "': " + said$)
+ENDSUB
+
+DIM nofuncs$ AS STRING = U32$(0)
+DIM int_const$ AS STRING = PACK$("<b", 5) + PACK$("<l", 7)
+
+Refused("const_index", Main$([OP_LOAD_CONST, 255, 255, OP_POP, OP_HALT]) + nofuncs$, "constant 65535")
+Refused("name_offset", Chunk$([OP_LOAD_GLOBAL, 0, 0, OP_POP, OP_HALT], 0, "", "", [2147483647], 0, U32$(0)) + nofuncs$, "outside the name table")
+Refused("name_index", Chunk$([OP_LOAD_GLOBAL, 9, 0, OP_POP, OP_HALT], 0, "", "a" + CHR$(0), [0], 0, U32$(0)) + nofuncs$, "name or local slot 9")
+Refused("local_slot", Main$([OP_LOAD_VAR, 5, 0, OP_POP, OP_HALT]) + nofuncs$, "name or local slot 5")
+Refused("dotted_mark", Chunk$([OP_HALT], 0, "", "a.b" + CHR$(0), [0], 0, U32$(0)) + nofuncs$, "dotted mark")
+Refused("jump_outside", Main$([OP_JUMP, 0, 16, OP_HALT]) + nofuncs$, "goes to 4099")
+Refused("jump_backwards", Main$([OP_JUMP, 0, 128, OP_HALT]) + nofuncs$, "goes to -32765")
+Refused("jump_into_operand", Chunk$([OP_JUMP, 1, 0, OP_LOAD_CONST, 0, 0, OP_POP, OP_HALT], 1, int_const$, "", [], 0, U32$(0)) + nofuncs$, "goes to 4")
+Refused("jump_abs", Main$([OP_JUMP_ABS, 0, 1, OP_HALT]) + nofuncs$, "goes to 256")
+Refused("try_target", Main$([OP_SETUP_TRY, 255, 255, OP_HALT]) + nofuncs$, "goes to 65538")
+Refused("static_slot", Main$([OP_LOAD_STATIC, 0, 0, OP_POP, OP_HALT]) + nofuncs$, "STATIC slot 0")
+Refused("static_init_jump", Chunk$([OP_MAYBE_INIT_STATIC, 0, 0, 0, 16, OP_HALT], 0, "", "", [], 1, U32$(0)) + nofuncs$, "goes to 4101")
+Refused("fused_const", Chunk$([OP_LOAD_VAR_ADD_CONST, 0, 0, 255, 255, OP_NOP, OP_NOP, OP_POP, OP_HALT], 0, "", "a" + CHR$(0), [0], 0, U32$(0)) + nofuncs$, "constant 65535")
+Refused("call_not_text", Chunk$([OP_CALL, 0, 0, 0, OP_POP, OP_HALT], 1, int_const$, "", [], 0, U32$(0)) + nofuncs$, "is no text")
+Refused("native_unlisted", Main$([OP_CALL_NATIVE, 0, 0, 0, OP_POP, OP_HALT]) + nofuncs$, "not in the file's list")
+Refused("unknown_opcode", Main$([200, OP_HALT]) + nofuncs$, "unknown opcode 200")
+Refused("removed_opcode", Main$([OP_BREAK_LOOP, 0, 0, OP_HALT]) + nofuncs$, "unknown opcode 52")
+Refused("operand_past_end", Main$([OP_HALT, OP_LOAD_CONST, 0]) + nofuncs$, "runs past the end")
+Refused("runs_off_end", Chunk$([OP_LOAD_CONST, 0, 0], 1, int_const$, "", [], 0, U32$(0)) + nofuncs$, "continues past the end")
+Refused("empty_code", Main$([]) + nofuncs$, "without code")
+
+' A function chunk is checked as the main chunk is.
+DIM fn$ AS STRING = Sized$("BROKEN") + U32$(0) + U32$(0) + PACK$("<b", 1) + U32$(0) + U32$(0)
+fn$ = fn$ + Main$([OP_LOAD_CONST, 255, 255, OP_POP, OP_RETURN_VOID])
+Refused("function_chunk", Main$([OP_HALT]) + U32$(1) + fn$, "function BROKEN: constant 65535")
+
+Check(crashes = 0, STR$(crashes) + " crafted files ended the process with neither 0 nor 1")
+
+' A hand-written valid file runs.
+DIM hello$ AS STRING = Chunk$([OP_LOAD_CONST, 0, 0, OP_PRINT, OP_PRINT_NL, OP_HALT], 1, TextConst$("crafted hello"), "", [], 0, U32$(0)) + nofuncs$
+DIM hello_path$ AS STRING = PATH.JOIN$(work$, "hello.jdpb")
+BINWRITER hello_path$, header$ + hello$
+DIM hr AS MAP = OS.EXEC(exe$, [hello_path$])
+Check(hr{"exit_code"} = 0 ANDALSO INSTR(hr{"output"}, "crafted hello") >= 0, "a valid hand-written file runs: " + hr{"output"})
+
+' A file the compiler wrote, with STATIC, FOR EACH, TRY, a lambda with USE
+' and GOTO, runs and prints what the source prints.
+DIM q$ AS STRING = CHR$(34)
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = "FUNC Counter()" + nl$
+src$ = src$ + "    STATIC DIM n = 0" + nl$
+src$ = src$ + "    n = n + 1" + nl$
+src$ = src$ + "    RETURN n" + nl$
+src$ = src$ + "ENDFUNC" + nl$
+src$ = src$ + "DIM total = 0" + nl$
+src$ = src$ + "FOR EACH v IN [1, 2, 3]" + nl$
+src$ = src$ + "    total = total + v" + nl$
+src$ = src$ + "NEXT" + nl$
+src$ = src$ + "DIM k = Counter() + Counter()" + nl$
+src$ = src$ + "DIM msg$ = " + q$ + q$ + nl$
+src$ = src$ + "TRY" + nl$
+src$ = src$ + "    THROW " + q$ + "boom" + q$ + nl$
+src$ = src$ + "CATCH" + nl$
+src$ = src$ + "    msg$ = ERRMSG$" + nl$
+src$ = src$ + "ENDTRY" + nl$
+src$ = src$ + "DIM add = 10" + nl$
+src$ = src$ + "DIM f = LAMBDA USE(add) x -> x + add" + nl$
+src$ = src$ + "GOTO skip" + nl$
+src$ = src$ + "PRINT " + q$ + "not reached" + q$ + nl$
+src$ = src$ + "skip:" + nl$
+src$ = src$ + "PRINT total; " + q$ + " " + q$ + "; k; " + q$ + " " + q$ + "; msg$; " + q$ + " " + q$ + "; f(5)" + nl$
+DIM full_src$ AS STRING = PATH.JOIN$(work$, "full.jdb")
+TXTWRITER full_src$, src$
+DIM from_src AS MAP = OS.EXEC(exe$, [full_src$])
+DIM made_full AS MAP = OS.EXEC(exe$, ["--pcode", full_src$])
+DIM full_pc$ AS STRING = PATH.JOIN$(work$, "full.jdpb")
+Check(FILE.EXISTS(full_pc$), "--pcode writes full.jdpb: " + made_full{"output"})
+DIM from_pc AS MAP = OS.EXEC(exe$, [full_pc$])
+Check(from_src{"exit_code"} = 0 ANDALSO INSTR(from_src{"output"}, "6 3 boom 15") >= 0, "the source prints 6 3 boom 15: " + from_src{"output"})
+Check(from_pc{"exit_code"} = 0 ANDALSO from_pc{"output"} = from_src{"output"}, "the compiled file prints what the source prints: " + from_pc{"output"})
+
+DIM leftover AS STRING
+FOR EACH leftover IN FILE.LIST(PATH.JOIN$(work$, "*"))
+    KILL PATH.JOIN$(work$, PATH.BASENAME$(leftover))
+NEXT
+RMDIR work$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
