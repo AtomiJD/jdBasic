@@ -5369,7 +5369,7 @@ LOOP
 This section describes functions for low-level, background-threaded tasks, distinct from the `ASYNC`/`AWAIT` pattern. A function launched with `THREAD` will run in parallel.
 
 * **`THREAD.ISDONE(handle)`**: Returns `TRUE` if the background thread associated with the handle has finished its execution.
-* **`THREAD.GETRESULT(handle)`**: Waits for the thread to complete and returns its result. This is a blocking call.
+* **`THREAD.GETRESULT(handle)`**: Waits for the thread to complete and returns its result. This is a blocking call. When the function raised an error it did not catch, `THREAD.GETRESULT` raises that error, as `AWAIT` does.
 
 ### Background Tasks & Timers
 
@@ -5380,7 +5380,7 @@ This section describes functions for low-level, background-threaded tasks, disti
 ### Async Functions
 
 * **`ASYNC FUNC FUNCTIONNAME(args)`**: Marks a function as asynchronous.
-* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function. The result has the kind the function returns: a whole number from an `AS INTEGER` function, `TRUE` or `FALSE` from an `AS BOOLEAN` one. A call of an `ASYNC FUNC` answers a task, also when its name ends in `$`: `DIM tasks = [Echo$("a"), Echo$("b")]` holds two tasks, and `AWAIT tasks[i]` waits for each.
+* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function. The result has the kind the function returns: a whole number from an `AS INTEGER` function, `TRUE` or `FALSE` from an `AS BOOLEAN` one. A call of an `ASYNC FUNC` answers a task, also when its name ends in `$`: `DIM tasks = [Echo$("a"), Echo$("b")]` holds two tasks, and `AWAIT tasks[i]` waits for each. When the function raised an error it did not catch, `AWAIT` raises that error again, on both backends: `ERRMSG$` is the message the function raised and `ERR` its code, the one a `CATCH` around a direct call of the function sees, so a `TRY ... CATCH` around the `AWAIT` catches it, and uncaught it ends the program like any error. A text the function returns is its result, also one that starts with `ERROR:`. A task is collected by the first `AWAIT`; awaiting it again raises `Invalid async task ID`.
 
 ### LLM Streaming via Channel (sugar)
 

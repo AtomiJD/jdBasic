@@ -52,6 +52,16 @@ static Value sent_copy(const Value& v, std::unordered_map<const HeapObject*, Val
     return v;
 }
 
+// The answer of a finished task, which leaves the registry with it. A task
+// whose function failed raises that function's error, message and code.
+static Value collect_task(int task_id, const std::shared_ptr<AsyncTask>& task) {
+    { std::lock_guard<std::mutex> lock(g_async_mutex);
+      g_async_tasks.erase(task_id); }
+    if (task->failed)
+        throw AsyncTaskError(task->error_code, task->error_msg);
+    return task->result;
+}
+
 void VM::register_async_builtins() {
     // ── Async / Thread ────────────────────────────────────────
 
@@ -70,11 +80,7 @@ void VM::register_async_builtins() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
-        Value result = task->result;
-        // Cleanup
-        { std::lock_guard<std::mutex> lock(g_async_mutex);
-          g_async_tasks.erase(task_id); }
-        return result;
+        return collect_task(task_id, task);
     });
 
 #ifndef JDB_LEAN
@@ -96,10 +102,7 @@ void VM::register_async_builtins() {
           if (it == g_async_tasks.end()) throw std::runtime_error("Invalid task ID");
           task = it->second; }
         while (!task->done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        Value result = task->result;
-        { std::lock_guard<std::mutex> lock(g_async_mutex);
-          g_async_tasks.erase(task_id); }
-        return result;
+        return collect_task(task_id, task);
     });
 #endif
 

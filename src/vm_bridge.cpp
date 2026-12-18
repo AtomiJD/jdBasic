@@ -206,12 +206,25 @@ static void setup_all_builtins(VM& vm) {
 #endif
 }
 
+// The last error of the bridge: its text and, when the error carries one,
+// the ERR code the compiled program sees (0 = none carried, ERR is 1). A
+// plain text assigned to it carries no code.
+struct BridgeError {
+    std::string text;
+    int64_t code = 0;
+    BridgeError& operator=(const std::string& s) { text = s; code = 0; return *this; }
+    BridgeError& operator=(const char* s) { text = s; code = 0; return *this; }
+    bool empty() const { return text.empty(); }
+    void clear() { text.clear(); code = 0; }
+    const char* c_str() const { return text.c_str(); }
+};
+
 // One VM instance per jdrt_init() caller, plus the side tables used to
 // translate between VM Values and the integer handles the native-compiled
 // code can store in i64 variables.
 struct JdRTImpl {
     VM vm;
-    std::string last_error;
+    BridgeError last_error;
     std::unordered_map<int64_t, Value> value_store;
     int64_t next_handle = 1;            // positive - frame-temp, swept
     int64_t next_persistent = -1;       // negative - persistent, never swept
@@ -310,10 +323,23 @@ static inline JdRTImpl* resolve_rt(JdRT handle) {
     return rt;
 }
 
+// An error caught from the VM: a failed task's error carries the code its
+// function raised, any other error none.
+static void note_error(JdRTImpl* rt, const std::exception& e) {
+    rt->last_error = e.what();
+    if (auto* failed = dynamic_cast<const AsyncTaskError*>(&e))
+        rt->last_error.code = (int64_t)failed->code;
+}
+
 // Compiled code has no unwind tables, so no exception may leave an entry it
 // calls: what body throws becomes the bridge's last error, which the program
 // reads after the statement, and fail() is answered instead.
-static void bridge_report(JdRT handle, const char* msg) {
+static void bridge_report(JdRT handle, const std::exception& e) {
+    if (!handle) return;
+    if (auto* rt = resolve_rt(handle)) note_error(rt, e);
+}
+
+static void bridge_report_text(JdRT handle, const char* msg) {
     if (!handle) return;
     if (auto* rt = resolve_rt(handle)) rt->last_error = msg;
 }
@@ -325,9 +351,9 @@ static auto bridge_guard(JdRT handle, F&& body, G&& fail) -> decltype(body()) {
     try {
         return body();
     } catch (const std::exception& e) {
-        bridge_report(handle, e.what());
+        bridge_report(handle, e);
     } catch (...) {
-        bridge_report(handle, "Internal error in the runtime");
+        bridge_report_text(handle, "Internal error in the runtime");
     }
     return fail();
 }
@@ -337,9 +363,9 @@ static void bridge_guard_void(JdRT handle, F&& body) {
     try {
         body();
     } catch (const std::exception& e) {
-        bridge_report(handle, e.what());
+        bridge_report(handle, e);
     } catch (...) {
-        bridge_report(handle, "Internal error in the runtime");
+        bridge_report_text(handle, "Internal error in the runtime");
     }
 }
 
@@ -394,7 +420,7 @@ JDRT_API double jdrt_call_f64(JdRT handle, const char* name,
         rt->last_error.clear();
         return result.to_double();
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return 0.0;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -411,7 +437,7 @@ JDRT_API char* jdrt_call_str(JdRT handle, const char* name,
         rt->last_error.clear();
         return native_str_from_string(result.to_string());
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return _strdup("");
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -427,7 +453,7 @@ JDRT_API void jdrt_call_void(JdRT handle, const char* name,
         rt->vm.call_function(name, vargs);
         rt->last_error.clear();
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
     }
@@ -663,7 +689,7 @@ JDRT_API double jdrt_call_typed_f64(JdRT handle, const char* name,
         rt->last_error.clear();
         return result.to_double();
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return 0.0;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -775,7 +801,7 @@ JDRT_API char* jdrt_call_typed_str(JdRT handle, const char* name,
             ? "NODE.PACK: nested deeper than 64 levels" : e.what();
         return _strdup("");
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return _strdup("");
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -792,7 +818,7 @@ JDRT_API void jdrt_call_typed_void(JdRT handle, const char* name,
         rt->vm.event_poll();
         rt->last_error.clear();
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
     }
@@ -807,7 +833,7 @@ JDRT_API int64_t jdrt_call_typed_obj(JdRT handle, const char* name,
         rt->last_error.clear();
         return rt->store_value(std::move(result));
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return 0;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -1536,10 +1562,10 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
             Value v = jdbmap_to_value(m_ptr ? (JdbMapFwd*)m_ptr : nullptr);
             return rt->store_value(std::move(v));
         } catch (const CyclicMap& e) {
-            rt->last_error = e.what();
+            note_error(rt, e);
             return CYCLIC_MAP_HANDLE;
         } catch (const WalkTooDeep& e) {
-            rt->last_error = e.what();
+            note_error(rt, e);
             return TOO_DEEP_MAP_HANDLE;
         }
     }, [] { return 0; });
@@ -1565,7 +1591,8 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
 JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                                    const double* args, int nargs,
                                    int return_tag, const int32_t* tags,
-                                   void* set_tags, void* get_ret_tag) {
+                                   void* set_tags, void* get_ret_tag,
+                                   void* take_err) {
     return bridge_guard(handle, [&]() -> int64_t {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
@@ -1574,7 +1601,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
         if (tags && nargs > 0) tags_copy.assign(tags, tags + nargs);
         int rtag = return_tag;
 
-        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, rtag, task]() {
+        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, take_err, rtag, task]() {
             double r = 0.0;
             try {
                 if (set_tags && !tags_copy.empty())
@@ -1593,6 +1620,18 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                     default:
                         throw std::runtime_error(
                             "ASYNC FUNC native dispatch supports up to 8 args");
+                }
+                // An error the function raised and did not catch is still
+                // pending in this thread's error state; take_err hands it
+                // over and clears it. The answer bits carry nothing then.
+                if (take_err) {
+                    char msg[512] = "";
+                    int64_t code = ((int64_t(*)(char*, int64_t))take_err)(msg, (int64_t)sizeof msg);
+                    if (code != 0) {
+                        task->fail(msg, (int)code);
+                        task->done = true;
+                        return;
+                    }
                 }
                 Value result;
                 int64_t bits;
@@ -1643,10 +1682,12 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         break;
                 }
                 task->result = std::move(result);
+            } catch (const jdError& e) {
+                task->fail(e.what(), (int)e.code);
             } catch (const std::exception& e) {
-                task->result = Value::make_string("ERROR: " + std::string(e.what()));
+                task->fail(e.what(), (int)ErrCode::RUNTIME_ERROR);
             } catch (...) {
-                task->result = Value::make_string("ERROR: " + std::string("Internal error in the runtime"));
+                task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR);
             }
             task->done = true;
         });
@@ -1956,7 +1997,7 @@ JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
         if (out_tag) *out_tag = t;
         return bits;
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return 0;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -2011,7 +2052,7 @@ JDRT_API int64_t jdrt_call_typed_native(JdRT handle, const char* name,
         if (out_tag) *out_tag = t;
         return bits;
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return 0;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -2044,7 +2085,7 @@ JDRT_API int32_t jdrt_member_get(JdRT handle, int64_t obj_bits, int32_t obj_tag,
         }
         throw std::runtime_error(std::string("no member '") + name + "'");
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return jd_tag(JdTag::NONE);
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -2072,7 +2113,7 @@ JDRT_API void jdrt_member_set(JdRT handle, int64_t obj_bits, int32_t obj_tag,
         }
         throw std::runtime_error(std::string("cannot set member '") + name + "'");
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
     }
@@ -2101,7 +2142,7 @@ JDRT_API int32_t jdrt_member_call(JdRT handle, int64_t obj_bits, int32_t obj_tag
 #endif
         throw std::runtime_error(std::string("no method '") + name + "'");
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         return jd_tag(JdTag::NONE);
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
@@ -2702,7 +2743,7 @@ JDRT_API void* jdrt_call_typed_arr(JdRT handle, const char* name,
         rt->last_error.clear();
         return value_to_jdbarray(result);
     } catch (const std::exception& e) {
-        rt->last_error = e.what();
+        note_error(rt, e);
         auto* r = (JdbArray*)bridge_must(malloc(sizeof(JdbArray)));
         r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
         return r;
@@ -2717,6 +2758,12 @@ JDRT_API void* jdrt_call_typed_arr(JdRT handle, const char* name,
 JDRT_API const char* jdrt_last_error(JdRT handle) {
     auto* rt = resolve_rt(handle);
     return rt->last_error.empty() ? nullptr : rt->last_error.c_str();
+}
+
+// The ERR code of the last error: the one it carries, else 1.
+JDRT_API int64_t jdrt_last_error_code(JdRT handle) {
+    auto* rt = resolve_rt(handle);
+    return rt->last_error.code != 0 ? rt->last_error.code : 1;
 }
 
 // Compiled functions the VM reaches by name. One process-wide table: a

@@ -203,6 +203,10 @@ JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void));
 // Get last error message (NULL if no error)
 JDRT_API const char* jdrt_last_error(JdRT rt);
 
+// ERR code of the last error: the code a failed ASYNC task's error carries,
+// 1 for any other error.
+JDRT_API int64_t jdrt_last_error_code(JdRT rt);
+
 // Clear the bridge's last-error slot. Called by generated code once it
 // has pulled the message into the native runtime's g_err_msg, so the
 // next per-stmt propagation check doesn't re-read the same error.

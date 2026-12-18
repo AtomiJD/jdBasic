@@ -1,0 +1,284 @@
+' AWAIT of an ASYNC FUNC that raised an error raises that error again, with
+' the message and ERR code the function raised, so TRY ... CATCH around the AWAIT
+' catches it. THREAD.GETRESULT does the same. A task that succeeded, also
+' one whose function caught its own error, answers its result, and a text
+' that starts with "ERROR:" is an ordinary result.
+'
+' Uncaught, the failing AWAIT ends the program with a non-zero exit code:
+' checked by running this file again with --child, interpreted only.
+OPTION "EXPLICIT"
+
+DIM argv AS ARRAY = OS.ARGS()
+DIM interp AS BOOLEAN = OS.FEATURE("INTERPRETER")
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(cond AS BOOLEAN, label$ AS STRING)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Doubled(n AS INTEGER) AS INTEGER
+    IF n < 0 THEN THROW "negative id"
+    RETURN n * 2
+ENDFUNC
+
+ASYNC FUNC FetchIt(n AS INTEGER) AS INTEGER
+    IF n < 0 THEN THROW "negative id"
+    RETURN n * 2
+ENDFUNC
+
+ASYNC FUNC ThrowCode(n AS INTEGER) AS INTEGER
+    IF n > 0 THEN THROW 42
+    RETURN n
+ENDFUNC
+
+FUNC Inner(n AS INTEGER) AS INTEGER
+    IF n = 0 THEN THROW "inner failed"
+    RETURN n * 5
+ENDFUNC
+
+ASYNC FUNC Wrapper(n AS INTEGER) AS INTEGER
+    DIM r AS INTEGER = Inner(n)
+    RETURN r + 1
+ENDFUNC
+
+FUNC CellOf(i AS INTEGER) AS INTEGER
+    DIM a AS ARRAY = [1, 2, 3]
+    RETURN a[i]
+ENDFUNC
+
+ASYNC FUNC AsyncCellOf(i AS INTEGER) AS INTEGER
+    DIM a AS ARRAY = [1, 2, 3]
+    RETURN a[i]
+ENDFUNC
+
+ASYNC FUNC Greet$(who$ AS STRING) AS STRING
+    RETURN "hello " + who$
+ENDFUNC
+
+ASYNC FUNC Squares(n AS INTEGER) AS ARRAY
+    RETURN IOTA(n) * IOTA(n)
+ENDFUNC
+
+ASYNC FUNC Record(id AS INTEGER) AS MAP
+    DIM m AS MAP = {"id": id, "name": "rec"}
+    RETURN m
+ENDFUNC
+
+ASYNC FUNC ErrorText$(s$ AS STRING) AS STRING
+    RETURN "ERROR: " + s$
+ENDFUNC
+
+ASYNC FUNC CatchReturns(n AS INTEGER) AS INTEGER
+    TRY
+        THROW "inside"
+    CATCH
+        RETURN n + 1
+    ENDTRY
+    RETURN 0
+ENDFUNC
+
+ASYNC FUNC CatchGoesOn(n AS INTEGER) AS INTEGER
+    DIM r AS INTEGER = 0
+    TRY
+        r = CellOf(9)
+    CATCH
+        r = n
+    ENDTRY
+    RETURN r * 2
+ENDFUNC
+
+' The message of the error AWAIT raises for task t, or "none" when it
+' answers a value.
+FUNC AwaitMsg$(t AS VARIANT) AS STRING
+    TRY
+        DIM v AS VARIANT = AWAIT t
+        RETURN "none"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "none"
+ENDFUNC
+
+' ERR of the error AWAIT raises for task t, or -1 when it answers a value.
+FUNC AwaitErr(t AS VARIANT) AS INTEGER
+    TRY
+        DIM v AS VARIANT = AWAIT t
+        RETURN -1
+    CATCH
+        RETURN ERR
+    ENDTRY
+    RETURN -1
+ENDFUNC
+
+FUNC DirectThrowCode(n AS INTEGER) AS INTEGER
+    IF n > 0 THEN THROW 42
+    RETURN n
+ENDFUNC
+
+IF LEN(argv) > 1 THEN
+    IF argv[1] = "--child" THEN
+        DIM lost AS VARIANT = FetchIt(-7)
+        DIM never AS INTEGER = AWAIT lost
+        PRINT "not reached "; never
+        END 0
+    ENDIF
+ENDIF
+
+' A failing task: CATCH runs with the message and code.
+DIM t AS VARIANT = FetchIt(-1)
+DIM x AS INTEGER = 0
+DIM caught AS BOOLEAN = FALSE
+DIM msg$ AS STRING = ""
+DIM code AS INTEGER = 0
+TRY
+    x = AWAIT t
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+    code = ERR
+ENDTRY
+Check(caught, "a failing ASYNC FUNC raises at AWAIT")
+Check(msg$ = "negative id", "ERRMSG$ is the message the function raised, got " + msg$)
+Check(x = 0, "the variable keeps its value when AWAIT raises, got " + STR$(x))
+
+' The same function called directly gives the code and message to compare.
+DIM direct_code AS INTEGER = 0
+DIM direct_msg$ AS STRING = ""
+TRY
+    x = Doubled(-1)
+CATCH
+    direct_code = ERR
+    direct_msg$ = ERRMSG$
+ENDTRY
+Check(code = direct_code, "ERR is the code of the error, got " + STR$(code) + " expected " + STR$(direct_code))
+Check(code <> 0, "ERR is not 0 in the CATCH")
+Check(msg$ = direct_msg$, "the message is the one a direct call raises")
+
+' THROW with a number.
+DIM tc AS VARIANT = ThrowCode(5)
+Check(AwaitMsg$(tc) = "42", "THROW 42 arrives as ERRMSG$ 42")
+DIM direct_throw_err AS INTEGER = 0
+TRY
+    x = DirectThrowCode(5)
+CATCH
+    direct_throw_err = ERR
+ENDTRY
+DIM tc2 AS VARIANT = ThrowCode(5)
+DIM throw_err AS INTEGER = AwaitErr(tc2)
+Check(throw_err = direct_throw_err, "THROW 42 arrives with the ERR of a direct call, got " + STR$(throw_err) + " expected " + STR$(direct_throw_err))
+
+' An error raised in a FUNC the ASYNC FUNC calls.
+DIM tn AS VARIANT = Wrapper(0)
+Check(AwaitMsg$(tn) = "inner failed", "an error from a nested call arrives")
+DIM tok AS VARIANT = Wrapper(4)
+DIM nested_ok AS INTEGER = AWAIT tok
+Check(nested_ok = 21, "the nested call that succeeds answers 21, got " + STR$(nested_ok))
+
+' A runtime error, not a THROW: the message and ERR a direct call gives.
+DIM direct_cell$ AS STRING = ""
+DIM direct_cell_err AS INTEGER = 0
+TRY
+    x = CellOf(9)
+CATCH
+    direct_cell$ = ERRMSG$
+    direct_cell_err = ERR
+ENDTRY
+DIM tcell AS VARIANT = AsyncCellOf(9)
+DIM cell_msg$ AS STRING = AwaitMsg$(tcell)
+Check(LEN(direct_cell$) > 0, "a direct out-of-range read raises")
+Check(cell_msg$ = direct_cell$, "a runtime error arrives with its message, got " + cell_msg$)
+Check(LEFT$(cell_msg$, 7) <> "ERROR: ", "the message carries no ERROR: prefix")
+DIM tcell2 AS VARIANT = AsyncCellOf(9)
+DIM cell_err AS INTEGER = AwaitErr(tcell2)
+Check(cell_err = direct_cell_err, "a runtime error arrives with the ERR of a direct call, got " + STR$(cell_err) + " expected " + STR$(direct_cell_err))
+DIM tcell3 AS VARIANT = AsyncCellOf(9)
+DIM via_get_err AS INTEGER = 0
+TRY
+    DIM gone AS VARIANT = THREAD.GETRESULT(tcell3)
+CATCH
+    via_get_err = ERR
+ENDTRY
+Check(via_get_err = direct_cell_err, "THREAD.GETRESULT raises with the ERR of a direct call, got " + STR$(via_get_err))
+
+' Another error the bridge reports keeps its own ERR after a task's error.
+DIM other_err AS INTEGER = 0
+TRY
+    DIM unknown AS VARIANT = AWAIT 987654
+CATCH
+    other_err = ERR
+ENDTRY
+Check(other_err = 1, "AWAIT of an unknown task id raises with ERR 1, got " + STR$(other_err))
+
+' Tasks that succeed answer their results.
+DIM ti AS VARIANT = FetchIt(21)
+DIM got_i AS INTEGER = AWAIT ti
+Check(got_i = 42, "an INTEGER result arrives, got " + STR$(got_i))
+DIM ts AS VARIANT = Greet$("world")
+DIM got_s$ AS STRING = AWAIT ts
+Check(got_s$ = "hello world", "a STRING result arrives, got " + got_s$)
+DIM ta AS VARIANT = Squares(4)
+DIM got_a AS ARRAY = AWAIT ta
+Check(LEN(got_a) = 4, "an ARRAY result arrives with 4 cells")
+Check(SUM(got_a) = 30, "the ARRAY cells are the squares")
+DIM tm AS VARIANT = Record(7)
+DIM got_m AS MAP = AWAIT tm
+Check(got_m{"id"} = 7, "a MAP result arrives with its id")
+Check(got_m{"name"} = "rec", "a MAP result arrives with its name")
+
+' A function that catches its own error answers its result.
+DIM tcr AS VARIANT = CatchReturns(4)
+DIM got_cr AS INTEGER = AWAIT tcr
+Check(got_cr = 5, "RETURN inside CATCH of the function answers 5, got " + STR$(got_cr))
+DIM tcg AS VARIANT = CatchGoesOn(6)
+DIM got_cg AS INTEGER = AWAIT tcg
+Check(got_cg = 12, "a function that goes on after its CATCH answers 12, got " + STR$(got_cg))
+
+' Two tasks, one failing and one not.
+DIM bad AS VARIANT = FetchIt(-2)
+DIM good AS VARIANT = FetchIt(5)
+Check(AwaitMsg$(bad) = "negative id", "the failing task of two raises")
+DIM got_good AS INTEGER = AWAIT good
+Check(got_good = 10, "the other task of two answers 10, got " + STR$(got_good))
+
+' The failed task awaited a second time raises again.
+DIM twice AS VARIANT = FetchIt(-3)
+Check(AwaitMsg$(twice) = "negative id", "the first AWAIT of a failed task raises")
+DIM second$ AS STRING = AwaitMsg$(twice)
+Check(INSTR(second$, "Invalid async task ID") >= 0, "the second AWAIT raises that the task is gone, got " + second$)
+
+' THREAD.GETRESULT follows the same rule.
+DIM tg AS VARIANT = FetchIt(-4)
+DIM g_msg$ AS STRING = "none"
+TRY
+    DIM gv AS VARIANT = THREAD.GETRESULT(tg)
+CATCH
+    g_msg$ = ERRMSG$
+ENDTRY
+Check(g_msg$ = "negative id", "THREAD.GETRESULT of a failed task raises, got " + g_msg$)
+DIM tg2 AS VARIANT = FetchIt(8)
+DIM g_ok AS VARIANT = THREAD.GETRESULT(tg2)
+Check(g_ok = 16, "THREAD.GETRESULT of a task that succeeded answers 16")
+
+' A text that starts with ERROR: is a result like any other.
+DIM te AS VARIANT = ErrorText$("x")
+Check(AwaitMsg$(te) = "none", "RETURN of an ERROR: text raises nothing")
+DIM te2 AS VARIANT = ErrorText$("x")
+DIM got_e$ AS STRING = AWAIT te2
+Check(got_e$ = "ERROR: x", "RETURN of an ERROR: text answers that text, got " + got_e$)
+
+' Uncaught, the error ends the program with a non-zero exit code.
+IF interp THEN
+    DIM child AS MAP = OS.EXEC(OS.SELF$(), [PATH.ABS$(argv[0]), "--child"])
+    Check(child{"exit_code"} <> 0, "an uncaught failing AWAIT ends the program non-zero")
+    Check(INSTR(child{"output"}, "not reached") < 0, "nothing after the uncaught AWAIT runs")
+    Check(INSTR(child{"output"}, "negative id") >= 0, "the uncaught error names its message")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

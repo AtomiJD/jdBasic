@@ -22,6 +22,15 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **AWAIT raises the error of a failed ASYNC FUNC** (#1627): an error the
+  function raised and did not catch is raised again by `AWAIT` and
+  `THREAD.GETRESULT`, with the function's message in `ERRMSG$` and its
+  code in `ERR` (compiled, a runtime error such as an index out of range
+  keeps its 13), so `TRY ... CATCH` around the `AWAIT` catches it and uncaught
+  it ends the program. Before, the interpreter answered the text
+  `ERROR: ...` and a compiled program `0`. A function that returns a text
+  starting with `ERROR:` answers that text as before. Compiled, `THROW` of a
+  number (`THROW 42`) raises the error `42` instead of crashing.
 - **Node Bus, lan scope:** the key proof of the handshake now covers its
   direction and the ids of both nodes besides both nonces, so a node can no
   longer be made to accept its own answer, or the answer of another node

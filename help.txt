@@ -380,7 +380,7 @@ Description: Sets the music volume (0..128). Returns the previous value.
 
 [AWAIT]
 Syntax: AWAIT task_handle
-Description: Pauses execution until an asynchronous task is complete and retrieves its result.
+Description: Pauses execution until an asynchronous task is complete and retrieves its result. When the task's function raised an error it did not catch, AWAIT raises that error again (ERRMSG$ is its message), so TRY ... CATCH around the AWAIT catches it.
 
 [BIN$]
 Syntax: BIN$(n) -> string$
@@ -4007,7 +4007,7 @@ Description: Executes a function call in a separate, parallel background thread.
 
 [THREAD.GETRESULT]
 Syntax: THREAD.GETRESULT(handle)
-Description: Waits for a background thread to finish and retrieves its return value.
+Description: Waits for a background thread to finish and retrieves its return value. When the function raised an error it did not catch, THREAD.GETRESULT raises that error, as AWAIT does.
 
 [THREAD.ISDONE]
 Syntax: THREAD.ISDONE(handle)

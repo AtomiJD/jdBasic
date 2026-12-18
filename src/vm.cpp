@@ -2225,8 +2225,12 @@ void VM::run() {
                         }
                         async_vm.restore_state(st);
                         task->result = async_vm.call_function(fn, async_args);
+                    } catch (const jdError& e) {
+                        task->fail(e.what(), (int)e.code);
                     } catch (const std::exception& e) {
-                        task->result = Value::make_string("ERROR: " + std::string(e.what()));
+                        task->fail(e.what(), (int)ErrCode::RUNTIME_ERROR);
+                    } catch (...) {
+                        task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR);
                     }
                     task->done = true;
                 });

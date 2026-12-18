@@ -883,6 +883,8 @@ void LLVMCodegen::declare_runtime_functions() {
     // while FINALLY runs and sets it again afterwards.
     reg("jdb_err_hold",      "__err_hold",    void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_err_pass_on",   "__err_pass_on", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
+    // Hands the pending error of the calling thread over and clears it.
+    reg("jdb_err_take",      "__err_take",    i64_type,  {i8_ptr_type, i64_type}, -1);
 
     // Recursion guard - one enter at each user FUNC/SUB entry, one leave
     // on the common exit path. __rec_depth snapshots the counter on TRY
@@ -1185,10 +1187,10 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     // ASYNC FUNC dispatch - handle, fn ptr, args ptr (f64*), nargs (i32),
     // return_tag (i32), arg tags (i32*), tag setter (fn ptr), answer tag getter
-    // (fn ptr). Returns task id (i64).
+    // (fn ptr), error taker (fn ptr, jdb_err_take). Returns task id (i64).
     reg("jdrt_async_spawn", "__jdrt_async_spawn", i64_type,
         {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i32_type, i8_ptr_type, i8_ptr_type,
-         i8_ptr_type},
+         i8_ptr_type, i8_ptr_type},
         JD_TAG_I64);
     reg("jdrt_val_to_f64",  "__jdrt_val_to_f64",  f64_type,
         {i8_ptr_type, i64_type}, JD_TAG_F64);
@@ -1260,6 +1262,8 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type}, -1);
     reg("jdrt_last_error",  "__jdrt_last_error",  i8_ptr_type,
         {i8_ptr_type}, JD_TAG_STR);
+    reg("jdrt_last_error_code", "__jdrt_last_error_code", i64_type,
+        {i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_clear_last_error", "__jdrt_clear_last_error", void_type,
         {i8_ptr_type}, -1);
 
@@ -8429,15 +8433,23 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             // jump to the enclosing catch or abort via jdb_throw_uncaught.
             TypedValue thrown{ nullptr, JD_TAG_F64 };
             LLVMValueRef msg_str;
+            // A number, a truth value or a date is thrown as its text.
+            bool made_text = false;
             if (stmt.expr) {
                 thrown = codegen_expr(*stmt.expr);
-                msg_str = coerce_to(thrown, i8_ptr_type);
+                made_text = thrown.tag == JD_TAG_I64 || thrown.tag == JD_TAG_BOOL ||
+                            jd_is_f64_tag(thrown.tag);
+                msg_str = made_text ? to_string_ptr(thrown) : coerce_to(thrown, i8_ptr_type);
             } else {
                 msg_str = LLVMBuildGlobalStringPtr(builder, "", ".emsg");
             }
             auto& es = runtime_funcs["__err_set"];
             LLVMValueRef args[] = { msg_str, LLVMConstInt(i64_type, 1, 0) };
             LLVMBuildCall2(builder, es.fn_type, es.fn, args, 2, "");
+            if (made_text) {
+                auto& drop = runtime_funcs["__str_drop"];
+                LLVMBuildCall2(builder, drop.fn_type, drop.fn, &msg_str, 1, "");
+            }
             // The runtime keeps its own copy of the message.
             if (stmt.expr) drop_fresh_temp(*stmt.expr, thrown);
             // A THROW goes straight to the catch without passing an error
@@ -8654,7 +8666,12 @@ void LLVMCodegen::emit_bridge_err_pull() {
         LLVMBuildCondBr(builder, has_bmsg, pull_bb, post_bb);
 
         LLVMPositionBuilderAtEnd(builder, pull_bb);
-        LLVMValueRef es_args[] = { bmsg, LLVMConstInt(i64_type, 1, 0) };
+        // The bridge says the code: a failed ASYNC task's own, else 1.
+        auto lc_it = runtime_funcs.find("__jdrt_last_error_code");
+        LLVMValueRef bcode = lc_it != runtime_funcs.end()
+            ? LLVMBuildCall2(builder, lc_it->second.fn_type, lc_it->second.fn, le_args, 1, "bcode")
+            : LLVMConstInt(i64_type, 1, 0);
+        LLVMValueRef es_args[] = { bmsg, bcode };
         LLVMBuildCall2(builder, es_it->second.fn_type, es_it->second.fn, es_args, 2, "");
         if (cle_it != runtime_funcs.end()) {
             LLVMBuildCall2(builder, cle_it->second.fn_type, cle_it->second.fn, le_args, 1, "");
@@ -22690,15 +22707,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     LLVMBuildRet(builder, LLVMBuildLoad2(builder, i32_type, ch, "rtag"));
                     LLVMPositionBuilderAtEnd(builder, here);
                 }
+                // The spawned thread hands the error the function left
+                // pending over to the task through this runtime entry.
+                auto* take_err = get_runtime_func("__err_take");
                 LLVMValueRef call_args[] = {
                     rt, fn_ptr, args_ptr,
                     LLVMConstInt(i32_type, arity, 0),
                     LLVMConstInt(i32_type, fi.return_tag, 0),
                     tags_ptr, setter,
-                    LLVMBuildBitCast(builder, getter, i8_ptr_type, "rtag_get_p")
+                    LLVMBuildBitCast(builder, getter, i8_ptr_type, "rtag_get_p"),
+                    take_err ? LLVMBuildBitCast(builder, take_err->fn, i8_ptr_type, "err_take_p")
+                             : LLVMConstNull(i8_ptr_type)
                 };
                 LLVMValueRef task_id = LLVMBuildCall2(builder, spawn->fn_type, spawn->fn,
-                                                      call_args, 8, "async_id");
+                                                      call_args, 9, "async_id");
                 return { task_id, JD_TAG_I64 };
             }
             // No wrapper / no helper - fall through to the synchronous

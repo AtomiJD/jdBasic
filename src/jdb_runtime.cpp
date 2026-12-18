@@ -520,6 +520,19 @@ void jdb_err_hold(char* msg, int64_t* code, int64_t* line) {
     *line = g_err_line ? g_err_line : g_last_line;
 }
 
+// The pending error of this thread, handed over and cleared: the code is
+// the answer (0 when none is pending) and the message goes into msg. The
+// thread of an ASYNC FUNC calls it after the function has returned.
+int64_t jdb_err_take(char* msg, int64_t cap) {
+    int64_t code = g_err_code;
+    if (msg && cap > 0) {
+        strncpy(msg, code ? g_err_msg : "", (size_t)cap - 1);
+        msg[cap - 1] = '\0';
+    }
+    jdb_err_clear();
+    return code;
+}
+
 void jdb_err_pass_on(const char* msg, int64_t code, int64_t line) {
     jdb_err_set(msg, code);
     g_err_line = line;
