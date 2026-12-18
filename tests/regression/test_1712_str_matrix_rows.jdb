@@ -1,0 +1,246 @@
+' STR$ of a matrix answers a matrix of texts: a cell taken with one index is
+' a row, an array of texts, and a cell taken with every index is a text. STR$
+' of a flat array answers an array of texts.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC MatrixTexts() AS ARRAY
+    DIM fm AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+    RETURN STR$(fm)
+ENDFUNC
+
+FUNC FlatTexts() AS ARRAY
+    RETURN STR$([7, 8])
+ENDFUNC
+
+FUNC TextsOf(a AS ARRAY) AS ARRAY
+    RETURN STR$(a)
+ENDFUNC
+
+FUNC SignedTexts() AS ARRAY
+    RETURN STR$([-1, 2])
+ENDFUNC
+
+FUNC ViaLocal(a AS ARRAY) AS ARRAY
+    DIM t AS ARRAY = STR$(a)
+    RETURN t
+ENDFUNC
+
+FUNC Joined(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN APPEND(STR$(a), STR$(b))
+ENDFUNC
+
+FUNC Collected(a AS ARRAY) AS ARRAY
+    DIM t AS ARRAY = STR$(a)
+    DIM out AS ARRAY = []
+    FOR i = 0 TO LEN(t) - 1
+        out = APPEND(out, [t[i]])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC Doubled(a AS ARRAY) AS ARRAY
+    RETURN STR$(a * 2)
+ENDFUNC
+
+FUNC RowsOrTexts(a AS ARRAY, rows AS BOOLEAN) AS ARRAY
+    IF rows THEN RETURN [[1, 2]]
+    RETURN STR$(a)
+ENDFUNC
+
+FUNC CountAndTag(a AS ARRAY) AS ARRAY
+    RETURN [STR$(LEN(a)), "x"]
+ENDFUNC
+
+FUNC CountsAppended(a AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    out = APPEND(out, [STR$(LEN(a))])
+    out = APPEND(out, [STR$(a[0])])
+    RETURN out
+ENDFUNC
+
+FUNC Negated(a AS ARRAY) AS ARRAY
+    RETURN STR$(-a)
+ENDFUNC
+
+FUNC Labels(upto AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    FOR i = 1 TO upto
+        out = APPEND(out, STR$(i))
+    NEXT i
+    RETURN out
+ENDFUNC
+
+SUB FromLocal()
+    DIM lm AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+    DIM ls AS ARRAY = STR$(lm)
+    Check(TYPEOF(ls[1]) = "ARRAY", "a row of STR$ of a local matrix is an array")
+    Check(JOIN(ls[1], ",") = "4,5,6", "a row of STR$ of a local matrix holds 4,5,6")
+ENDSUB
+
+SUB FromParam(pm AS ARRAY, pv AS ARRAY)
+    DIM ps AS ARRAY = STR$(pm)
+    Check(TYPEOF(ps[0]) = "ARRAY", "a row of STR$ of a matrix parameter is an array")
+    DIM pr AS ARRAY = ps[1]
+    Check(pr[2] = "6", "a cell of a row of STR$ of a matrix parameter is 6")
+    DIM qs AS ARRAY = STR$(pv)
+    Check(TYPEOF(qs[1]) = "STRING", "a cell of STR$ of a flat parameter is a string")
+    Check("t" + qs[1] = "t2.5", "a cell of STR$ of a flat parameter concatenates")
+ENDSUB
+
+' flat array: one text per cell
+DIM v AS ARRAY = [1, 2.5, 3]
+DIM sv AS ARRAY = STR$(v)
+Check(LEN(sv) = 3, "STR$ of a flat array has 3 cells")
+Check(TYPEOF(sv[0]) = "STRING", "a cell of STR$ of a flat array is a string")
+Check(sv[1] = "2.5", "a cell of STR$ of a flat array is 2.5")
+Check("t" + sv[0] = "t1", "a cell of STR$ of a flat array concatenates")
+Check(JOIN(sv, ",") = "1,2.5,3", "JOIN of STR$ of a flat array")
+DIM fl AS ARRAY = FlatTexts()
+Check(fl[1] + "!" = "8!", "a cell of STR$ of a flat literal returned by a FUNC")
+
+' matrix from RESHAPE
+DIM m AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+DIM sm AS ARRAY = STR$(m)
+Check(LEN(sm) = 2, "STR$ of a 2x3 matrix has 2 rows")
+Check(TYPEOF(sm[0]) = "ARRAY", "a row of STR$ of a matrix is an array")
+Check(LEN(sm[0]) = 3, "a row of STR$ of a matrix has 3 cells")
+Check(JOIN(sm[1], ",") = "4,5,6", "JOIN of a row of STR$ of a matrix")
+Check(sm[1, 2] = "6", "a cell of STR$ of a matrix by two indices is 6")
+Check(TYPEOF(sm[1, 2]) = "STRING", "a cell of STR$ of a matrix by two indices is a string")
+DIM r AS ARRAY = sm[1]
+Check(r[0] = "4", "a row of STR$ of a matrix in a variable reads 4")
+Check(TYPEOF(r[0]) = "STRING", "a cell of a row of STR$ of a matrix is a string")
+Check(r[0] + r[1] = "45", "cells of a row of STR$ of a matrix concatenate")
+
+' assigned after DIM
+DIM sa AS ARRAY = [0]
+sa = STR$(m)
+Check(TYPEOF(sa[0]) = "ARRAY", "a row of STR$ of a matrix assigned after DIM is an array")
+Check(JOIN(sa[0], ",") = "1,2,3", "a row of STR$ of a matrix assigned after DIM holds 1,2,3")
+
+' literal of literals
+DIM lit AS ARRAY = [[1, 2], [3, 4]]
+DIM sl AS ARRAY = STR$(lit)
+DIM q AS ARRAY = sl[0]
+Check(TYPEOF(sl[0]) = "ARRAY", "a row of STR$ of a literal of rows is an array")
+Check(q[1] = "2", "a cell of a row of STR$ of a literal of rows is 2")
+
+' the argument written where the call stands
+DIM y AS ARRAY = STR$(RESHAPE(IOTA(4), [2, 2]))
+Check(TYPEOF(y[0]) = "ARRAY", "a row of STR$ of a RESHAPE call is an array")
+Check(JOIN(y[1], ",") = "3,4", "a row of STR$ of a RESHAPE call holds 3,4")
+DIM z AS ARRAY = STR$([[1, 2], [3, 4]])
+Check(TYPEOF(z[1]) = "ARRAY", "a row of STR$ of a literal of rows written in place is an array")
+Check(JOIN(z[1], ",") = "3,4", "a row of STR$ of a literal of rows written in place holds 3,4")
+Check(TYPEOF(STR$(m)[0]) = "ARRAY", "a row of STR$ of a matrix read where the call stands")
+
+' rank 3
+DIM c AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
+DIM sc AS ARRAY = STR$(c)
+Check(TYPEOF(sc[1]) = "ARRAY", "a plane of STR$ of a 3D array is an array")
+DIM p AS ARRAY = sc[1]
+Check(TYPEOF(p[1]) = "ARRAY", "a row of a plane of STR$ of a 3D array is an array")
+Check(JOIN(p[1], ",") = "7,8", "a row of a plane of STR$ of a 3D array holds 7,8")
+Check(sc[1, 1, 0] = "7", "a cell of STR$ of a 3D array by three indices is 7")
+
+' a FUNC, a SUB local and parameters
+DIM x AS ARRAY = MatrixTexts()
+Check(TYPEOF(x[0]) = "ARRAY", "a row of STR$ of a matrix returned by a FUNC is an array")
+Check(JOIN(x[1], ",") = "4,5,6", "a row of STR$ of a matrix returned by a FUNC holds 4,5,6")
+Check(TYPEOF(MatrixTexts()[0]) = "ARRAY", "a row read where the FUNC call stands is an array")
+FromLocal()
+FromParam(m, v)
+
+' a FUNC that returns STR$ of its parameter or of a literal with signed cells
+DIM tx AS ARRAY = TextsOf([1, 2])
+Check(tx[0] + tx[1] = "12", "cells of STR$ of an array parameter returned by a FUNC concatenate")
+Check(TYPEOF(tx[0]) = "STRING", "a cell of STR$ of an array parameter returned by a FUNC is a string")
+DIM tm AS ARRAY = TextsOf(m)
+Check(TYPEOF(tm[1]) = "ARRAY", "a row of STR$ of a matrix parameter returned by a FUNC is an array")
+Check(JOIN(tm[1], ",") = "4,5,6", "a row of STR$ of a matrix parameter returned by a FUNC holds 4,5,6")
+DIM sg AS ARRAY = SignedTexts()
+Check(sg[0] + sg[1] = "-12", "cells of STR$ of a literal with a signed cell returned by a FUNC concatenate")
+
+' a FUNC that keeps STR$ of its parameter in a local, joins two with APPEND,
+' collects cells with APPEND, or takes STR$ of an arithmetic expression
+DIM lv AS ARRAY = ViaLocal([1, 2])
+Check(lv[0] + lv[1] = "12", "cells of STR$ kept in a local and returned concatenate")
+Check(LEN(lv) = 2, "STR$ of a vector kept in a local and returned has 2 cells")
+Check(ViaLocal([1, 2])[1] + "!" = "2!", "a cell read where the FUNC call that returns a local stands")
+DIM wm AS ARRAY = ViaLocal(m)
+Check(LEN(wm) = 2, "STR$ of a matrix kept in a local and returned has 2 rows")
+Check(TYPEOF(wm[0]) = "ARRAY", "a row of STR$ of a matrix kept in a local and returned is an array")
+Check(JOIN(wm[1], ",") = "4,5,6", "a row of STR$ of a matrix kept in a local and returned holds 4,5,6")
+Check(TYPEOF(ViaLocal(m)[0]) = "ARRAY", "a row read where the FUNC call on a matrix stands is an array")
+DIM jv AS ARRAY = Joined([1, 2], [3])
+Check(LEN(jv) = 3, "APPEND of two STR$ results returned by a FUNC has 3 cells")
+Check(jv[0] + jv[2] = "13", "cells of APPEND of two STR$ results returned by a FUNC concatenate")
+DIM jm AS ARRAY = Joined(m, m)
+Check(LEN(jm) = 4, "APPEND of STR$ of two matrices returned by a FUNC has 4 rows")
+Check(TYPEOF(jm[3]) = "ARRAY", "a row of APPEND of STR$ of two matrices is an array")
+Check(JOIN(jm[3], ",") = "4,5,6", "a row of APPEND of STR$ of two matrices holds 4,5,6")
+DIM cv AS ARRAY = Collected([7, 8, 9])
+Check(LEN(cv) = 3, "cells of STR$ collected with APPEND and returned: 3 cells")
+Check(cv[0] + cv[2] = "79", "cells of STR$ collected with APPEND and returned concatenate")
+DIM cm AS ARRAY = Collected(m)
+Check(LEN(cm) = 2, "rows of STR$ of a matrix collected with APPEND and returned: 2 rows")
+Check(TYPEOF(cm[1]) = "ARRAY", "a row of STR$ of a matrix collected with APPEND is an array")
+Check(JOIN(cm[1], ",") = "4,5,6", "a row of STR$ of a matrix collected with APPEND holds 4,5,6")
+DIM dv AS ARRAY = Doubled([1, 2])
+Check(dv[0] + dv[1] = "24", "cells of STR$ of a vector times 2 returned by a FUNC concatenate")
+DIM dm AS ARRAY = Doubled(m)
+Check(LEN(dm) = 2, "STR$ of a matrix times 2 returned by a FUNC has 2 rows")
+Check(TYPEOF(dm[0]) = "ARRAY", "a row of STR$ of a matrix times 2 returned by a FUNC is an array")
+Check(JOIN(dm[1], ",") = "8,10,12", "a row of STR$ of a matrix times 2 returned by a FUNC holds 8,10,12")
+Check(TYPEOF(Doubled(m)[1]) = "ARRAY", "a row read where the FUNC call on a matrix times 2 stands is an array")
+Check(JOIN(Doubled(m)[1], ",") = "8,10,12", "a row read where the FUNC call on a matrix times 2 stands holds 8,10,12")
+DIM nm AS ARRAY = Negated(m)
+Check(TYPEOF(nm[0]) = "ARRAY", "a row of STR$ of a negated matrix returned by a FUNC is an array")
+Check(JOIN(nm[0], ",") = "-1,-2,-3", "a row of STR$ of a negated matrix returned by a FUNC holds -1,-2,-3")
+DIM lb AS ARRAY = Labels(3)
+Check(LEN(lb) = 3, "STR$ of a counter appended in a FUNC: 3 cells")
+Check(lb[0] + lb[2] = "13", "cells of STR$ of a counter appended in a FUNC concatenate")
+Check(TYPEOF(lb[1]) = "STRING", "a cell of STR$ of a counter appended in a FUNC is a string")
+PRINT "vector via local: "; lv[0]; " "; lv[1]
+PRINT "matrix via local: "; wm[0]; " "; wm[1]
+PRINT "matrix times 2: "; dm[0]; " "; Doubled(m)[1]
+
+' other expressions that answer a matrix
+DIM zs AS ARRAY = STR$(ZEROS([2, 3]))
+Check(TYPEOF(zs[0]) = "ARRAY", "a row of STR$ of ZEROS with two axes is an array")
+Check(JOIN(zs[1], ",") = "0,0,0", "a row of STR$ of ZEROS with two axes holds 0,0,0")
+DIM ms AS ARRAY = STR$(m * 2)
+Check(TYPEOF(ms[1]) = "ARRAY", "a row of STR$ of a matrix times 2 is an array")
+Check(JOIN(ms[1], ",") = "8,10,12", "a row of STR$ of a matrix times 2 holds 8,10,12")
+DIM shp AS ARRAY = [3, 2]
+DIM vs AS ARRAY = STR$(RESHAPE(IOTA(6), shp))
+Check(TYPEOF(vs[2]) = "ARRAY", "a row of STR$ of RESHAPE with its shape in a variable is an array")
+Check(JOIN(vs[2], ",") = "5,6", "a row of STR$ of RESHAPE with its shape in a variable holds 5,6")
+
+' a scalar stays one text
+DIM five AS INTEGER = 5
+DIM one AS STRING = STR$(five)
+Check(one + "!" = "5!", "STR$ of an integer variable is one text")
+DIM two AS STRING = STR$(2.5) + "x"
+Check(two = "2.5x", "STR$ of a number literal joins a text")
+
+Check(RowsOrTexts([7, 8], FALSE)[0] = "7", "a cell of a FUNC answering rows or texts, read directly, is the text 7")
+Check(TYPEOF(RowsOrTexts([7, 8], FALSE)[1]) = "STRING", "a cell of a FUNC answering rows or texts, read directly, is a string")
+Check(TYPEOF(RowsOrTexts([7, 8], TRUE)[0]) = "ARRAY", "a row of a FUNC answering rows or texts, read directly, is an array")
+DIM ct AS ARRAY = CountAndTag([4, 5, 6])
+Check(ct[0] + ct[1] = "3x", "cells of a literal of STR$ of LEN and a text join as texts")
+DIM ca AS ARRAY = CountsAppended([9, 8])
+Check(ca[0] + ca[1] = "29", "cells appended from STR$ of LEN and of a cell join as texts")
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

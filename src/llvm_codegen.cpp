@@ -3765,7 +3765,9 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     // We do a fixpoint over FUNCs because callee flags inform caller body
     // classification (e.g. recursive walk needs walk's own flag set on
     // pass 2 before APPEND(out, walk(...)) can mark the LHS).
-    auto scan_for_str_arr = [&](const Stmt& body, const FuncDecl& fd) -> bool {
+    // With cells true, an array whose cells are texts or rows (STR$ of an array
+    // that may hold rows) counts as well.
+    auto scan_for_str_arr = [&](const Stmt& body, const FuncDecl& fd, bool cells) -> bool {
         std::unordered_set<std::string> local_str_arr;
         std::unordered_set<std::string> local_str_var;
         // Locals that also had a value of another kind appended.
@@ -3777,6 +3779,36 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 (!p.name.empty() && p.name.back() == '$'))
                 local_str_var.insert(p.name);
         }
+        // Locals that hold one number: numeric and BOOLEAN parameters and
+        // DIMs, and FOR counters.
+        std::unordered_set<std::string> local_num_var;
+        auto num_type = [](VarType t) {
+            return t == VarType::BOOLEAN || t == VarType::BYTE || t == VarType::INT16 ||
+                   t == VarType::INT32 || t == VarType::INT64 || t == VarType::FLOAT16 ||
+                   t == VarType::FLOAT32 || t == VarType::FLOAT64;
+        };
+        for (auto& p : fd.stmt->params())
+            if (num_type(p.type)) local_num_var.insert(p.name);
+        std::function<void(const Stmt&)> find_nums = [&](const Stmt& s) {
+            if ((s.kind == StmtKind::FOR_LOOP && !s.var_name.empty()) ||
+                (s.kind == StmtKind::DIM && num_type(s.var_type)))
+                local_num_var.insert(s.var_name);
+            for (auto& b : s.body) if (b) find_nums(*b);
+            for (auto& br : s.branches)
+                for (auto& b : br.body) if (b) find_nums(*b);
+            for (auto& c : s.catch_body()) if (c) find_nums(*c);
+            for (auto& f : s.finally_body()) if (f) find_nums(*f);
+        };
+        find_nums(body);
+        std::function<bool(const Expr&)> is_num_scalar = [&](const Expr& e) -> bool {
+            if (e.kind == ExprKind::LITERAL_INT || e.kind == ExprKind::LITERAL_FLOAT ||
+                e.kind == ExprKind::LITERAL_BOOL) return true;
+            if (e.kind == ExprKind::VARIABLE) return local_num_var.count(e.str_val) != 0;
+            if (e.kind == ExprKind::UNARY) return e.right && is_num_scalar(*e.right);
+            if (e.kind == ExprKind::BINARY)
+                return e.left && e.right && is_num_scalar(*e.left) && is_num_scalar(*e.right);
+            return false;
+        };
         bool returns_str = false;
         // Recognise expressions that produce a scalar string.
         std::function<bool(const Expr&)> is_string_scalar = [&](const Expr& e) -> bool {
@@ -3789,6 +3821,12 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 // REVERSE$ answers the kind of its argument.
                 if (upper_name(e.func_name) == "REVERSE$" && e.args.size() == 1 && e.args[0])
                     return is_string_scalar(*e.args[0]);
+                // STR$ of an array answers an array; one text only for a text
+                // or a number. When cells are read by their own tag, any STR$
+                // counts, as a row among the cells is read as a row.
+                if (upper_name(e.func_name) == "STR$")
+                    return cells || (e.args.size() == 1 && e.args[0] &&
+                           (is_num_scalar(*e.args[0]) || is_string_scalar(*e.args[0])));
                 if (!e.func_name.empty() && e.func_name.back() == '$') return true;
             }
             if (e.kind == ExprKind::BINARY && e.op == TokenType::PLUS) {
@@ -3821,9 +3859,20 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 std::string u = e.func_name;
                 std::transform(u.begin(), u.end(), u.begin(), ::toupper);
                 if (u == "SPLIT" || u == "TILED.LAYERS$" || u == "TILED.LAYERS" || u == "LINES" ||
-                    u == "WORDS" || u == "CHARS" || u == "STR$" ||
-                    u == "OS.ARGS")
+                    u == "WORDS" || u == "CHARS" || u == "OS.ARGS")
                     return true;
+                // STR$ answers texts only when no cell can be a row: of a
+                // string array, a text, a number or a literal of texts and
+                // numbers.
+                if (u == "STR$") {
+                    if (cells) return true;
+                    const Expr* a = e.args.empty() ? nullptr : e.args[0].get();
+                    if (!a || is_str_arr_expr(*a) || is_string_scalar(*a) || is_num_scalar(*a)) return true;
+                    if (a->kind != ExprKind::ARRAY_LITERAL) return false;
+                    for (auto& el : a->args)
+                        if (el && !is_num_scalar(*el) && !is_string_scalar(*el)) return false;
+                    return true;
+                }
                 if (u == "DIR$" || u == "FILE.LIST") {
                     bool extended = false;
                     if (e.args.size() >= 2 && e.args[1]) {
@@ -3849,6 +3898,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                     return is_str_arr_expr(*e.args[0]);
                 auto cit = decls.find(e.func_name);
                 if (cit != decls.end() && cit->second.returns_string_array) return true;
+                if (cells && str_cells_returning_funcs.count(e.func_name)) return true;
             }
             return false;
         };
@@ -3945,7 +3995,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         for (auto& [name, decl] : decls) {
             if (decl.return_tag != JD_TAG_ARR || !decl.stmt || decl.returns_string_array)
                 continue;
-            if (scan_for_str_arr(*decl.stmt, decl)) {
+            if (scan_for_str_arr(*decl.stmt, decl, false)) {
                 decl.returns_string_array = true;
                 sa_changed = true;
             }
@@ -4028,6 +4078,25 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             if (decl.return_tag != JD_TAG_ARR || !decl.stmt) continue;
             if (decl.returns_string_array) continue;
             if (builds_nested(*decl.stmt)) nested_array_returning_funcs.insert(name);
+        }
+    }
+    // A function whose answer holds texts or rows - STR$ of an array that may
+    // hold rows, also through a local, APPEND or another such function: the
+    // caller reads each cell by the kind it carries.
+    {
+        bool sc_changed = true;
+        int sc_guard = 0;
+        while (sc_changed && sc_guard++ < 4) {
+            sc_changed = false;
+            for (auto& [name, decl] : decls) {
+                if (decl.return_tag != JD_TAG_ARR || !decl.stmt || decl.returns_string_array ||
+                    str_cells_returning_funcs.count(name))
+                    continue;
+                if (scan_for_str_arr(*decl.stmt, decl, true)) {
+                    str_cells_returning_funcs.insert(name);
+                    sc_changed = true;
+                }
+            }
         }
     }
 
@@ -10689,10 +10758,10 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         !stmt.expr->func_name.empty()) {
         std::string u = stmt.expr->func_name;
         std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-        // STR$(arr) returns an array of strings - mark so arr[i] reads
-        // back as STRING instead of the default-punned f64.
+        // STR$(arr) answers one text per cell, a matrix keeping its rows;
+        // the cells read back by the kind the argument gives them.
         if (u == "STR$" && !stmt.expr->args.empty()) {
-            string_array_vars.insert(stmt.var_name);
+            track_str_result(stmt.var_name, stmt.expr->args[0].get());
         }
         // OS.ARGS() returns argv as a 1D string array - without this
         // tracking, args[i] decoded as f64 garbage (regression 2026-05-01).
@@ -10893,6 +10962,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (string_array_returning_funcs.count(stmt.expr->func_name)) {
             string_array_vars.insert(stmt.var_name);
         }
+        if (str_cells_returning_funcs.count(stmt.expr->func_name))
+            mixed_array_vars.insert(stmt.var_name);
     }
     TypedValue rhs;
     // Return tag of the FUNC a `name@` RHS points at, carried onto the
@@ -11726,6 +11797,73 @@ int LLVMCodegen::declared_container_kind(const std::string& name) {
     return it == kinds.end() ? 0 : it->second;
 }
 
+LLVMCodegen::StrCells LLVMCodegen::str_cells_of(const Expr* a) {
+    if (!a) return StrCells::Texts;
+    // A value the compiler knows to be one number, text, truth value, date
+    // or map: STR$ of it is one text.
+    auto scalar = [&](const Expr& e) -> bool {
+        using K = StaticType::Kind;
+        if (e.kind == ExprKind::VARIABLE) {
+            VarInfo* vi = lookup_var(e.str_val);
+            if (vi && (vi->tag == JD_TAG_STR || vi->tag == JD_TAG_I64 || vi->tag == JD_TAG_BOOL ||
+                       vi->tag == JD_TAG_DATE || vi->tag == JD_TAG_NATIVE_MAP ||
+                       jd_is_f64_tag(vi->tag)))
+                return true;
+        }
+        K k = infer_expr_type(e).kind;
+        return k == K::INTEGER || k == K::NUMBER || k == K::STRING || k == K::BOOLEAN ||
+               k == K::DATE || k == K::MAP;
+    };
+    if (a->kind == ExprKind::VARIABLE) {
+        const std::string& n = a->str_val;
+        if (array_array_vars.count(n) && !mixed_array_vars.count(n)) return StrCells::Rows;
+        if (mixed_array_vars.count(n)) return StrCells::PerCell;
+        // An array of numbers may still be a matrix (ZEROS([2, 3])).
+        if (date_array_vars.count(n) || text_cells_only(n) || scalar(*a)) return StrCells::Texts;
+        return StrCells::PerCell;
+    }
+    if (a->kind == ExprKind::ARRAY_LITERAL) {
+        size_t rows = 0, scalars = 0;
+        for (auto& e : a->args) {
+            if (!e) continue;
+            if (e->kind == ExprKind::ARRAY_LITERAL) rows++;
+            else if (scalar(*e)) scalars++;
+        }
+        if (rows && rows == a->args.size()) return StrCells::Rows;
+        if (scalars && scalars == a->args.size()) return StrCells::Texts;
+        return StrCells::PerCell;
+    }
+    if (a->kind == ExprKind::CALL && !a->func_name.empty()) {
+        std::string u = a->func_name;
+        std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+        if (u == "RESHAPE" && a->args.size() >= 2 && a->args[1] &&
+            a->args[1]->kind == ExprKind::ARRAY_LITERAL && a->args[1]->args.size() >= 2)
+            return StrCells::Rows;
+        if (u == "CSVREADER" || u == "ZIP" || u == "TRANSPOSE" || u == "OUTER" || u == "AGG" ||
+            u == "TILED.OBJECTS" || u == "SQL.QUERY" || u == "SQLITE.QUERY" ||
+            nested_array_returning_funcs.count(a->func_name))
+            return StrCells::Rows;
+        if (string_array_returning_funcs.count(a->func_name)) return StrCells::Texts;
+    }
+    return scalar(*a) ? StrCells::Texts : StrCells::PerCell;
+}
+
+void LLVMCodegen::track_str_result(const std::string& name, const Expr* arg) {
+    switch (str_cells_of(arg)) {
+    case StrCells::Texts:
+        string_array_vars.insert(name);
+        if (array_array_vars.count(name)) mixed_array_vars.insert(name);
+        break;
+    case StrCells::Rows:
+        array_array_vars.insert(name);
+        if (string_array_vars.count(name)) mixed_array_vars.insert(name);
+        break;
+    case StrCells::PerCell:
+        mixed_array_vars.insert(name);
+        break;
+    }
+}
+
 bool LLVMCodegen::declared_as_text(const std::string& name) {
     VarInfo* vi = lookup_var(name);
     if (!vi) return false;
@@ -12276,7 +12414,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         std::string u = stmt.expr->func_name;
         std::transform(u.begin(), u.end(), u.begin(), ::toupper);
         if (u == "STR$" && !stmt.expr->args.empty()) {
-            string_array_vars.insert(stmt.var_name);
+            track_str_result(stmt.var_name, stmt.expr->args[0].get());
         }
         if (u == "OS.ARGS")
             string_array_vars.insert(stmt.var_name);
@@ -12454,6 +12592,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         if (string_array_returning_funcs.count(stmt.expr->func_name)) {
             string_array_vars.insert(stmt.var_name);
         }
+        if (str_cells_returning_funcs.count(stmt.expr->func_name))
+            mixed_array_vars.insert(stmt.var_name);
     }
 
     // DIM arr[N] AS TypeName → CALL("__MAKE_UDT_ARRAY__", [shape, "TypeName" [, vec1, vec2, ...]])
@@ -18478,9 +18618,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             if (expr.left && expr.left->kind == ExprKind::CALL) {
                 std::string fn = expr.left->func_name;
                 int kind = -1;
+                // kind -2: some of the function's answers hold texts and others
+                // do not, so each cell is read by its own tag below.
                 auto ask = [&](const std::string& n) {
-                    if (kind >= 0 || n.empty()) return;
-                    if (string_array_returning_funcs.count(n)) kind = JD_TAG_STR;
+                    if (kind != -1 || n.empty()) return;
+                    if (str_cells_returning_funcs.count(n)) kind = -2;
+                    else if (string_array_returning_funcs.count(n)) kind = JD_TAG_STR;
                     else if (nested_array_returning_funcs.count(n)) kind = JD_TAG_ARR;
                 };
                 ask(fn);

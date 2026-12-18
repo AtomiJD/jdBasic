@@ -367,6 +367,9 @@ private:
     // Functions that answer an array whose cells are arrays, so a caller
     // reading a cell gets the array rather than the bits of one.
     std::unordered_set<std::string> nested_array_returning_funcs;
+    // Functions that return STR$ of an array that may hold rows: a caller
+    // reads each cell of the answer by the kind it carries.
+    std::unordered_set<std::string> str_cells_returning_funcs;
 
     // Top-level vars that hold a scalar string (DIM x AS STRING / DIM x$ /
     // assigned a LITERAL_STRING). Lets ARRAY_LITERAL tracking recognise
@@ -400,6 +403,14 @@ private:
     bool text_cells_only(const std::string& name) const {
         return string_array_vars.count(name) > 0 && number_cell_vars.count(name) == 0;
     }
+    // What the cells of STR$(arg) hold, as far as the argument's kind is known
+    // before the program runs: only texts (a flat array), only rows (an array
+    // of arrays, a matrix), or an array of unknown rank, where each cell is
+    // read by its own tag.
+    enum class StrCells { Texts, Rows, PerCell };
+    StrCells str_cells_of(const Expr* arg);
+    // Files the name that STR$(arg) is stored into under the matching set.
+    void track_str_result(const std::string& name, const Expr* arg);
 
     // Vars whose array elements are known to hold map pointers - INDEX decodes
     // the punned-f64 and returns tag=4 so `q = arr[i]; q{"k"} = v` mutates
