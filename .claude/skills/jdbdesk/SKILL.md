@@ -93,7 +93,7 @@ masks). A field without a label has an empty name: reach it with `nth`.
 - **Not at all:** `SCREEN`, `GL` and ImGui windows, games: `jdbeyes`. A page
   in a browser: `jdbweb`.
 
-`UIA` is not in the default flags. Ask the build first:
+`UIA` is in the full pack that is installed on the machines here, not in the default flags. Ask the build first:
 
 ```basic
 IF NOT OS.FEATURE("UIA") THEN PRINT "this build reads Win32 controls only"
