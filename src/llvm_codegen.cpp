@@ -800,6 +800,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_chain_cell_tag", "__chain_cell_tag", i32_type, {i8_ptr_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
@@ -13652,6 +13653,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         if (!keyish) key_path = false;
     }
     std::optional<ScopedJoin> vm_path_join;
+    // The root's kind as its slot holds it, on the native side of a key path.
+    LLVMValueRef kp_root_tag = nullptr;
     if (key_path) {
         LLVMValueRef h;
         LLVMBasicBlockRef bb_nat = nullptr;
@@ -13660,6 +13663,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMValueRef tag = vi->runtime_tag_alloca
                 ? LLVMBuildLoad2(builder, i32_type, vi->runtime_tag_alloca, "kp_tag")
                 : LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0);
+            kp_root_tag = tag;
             LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tag,
                 LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "kp_isvmh");
             LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "kp.vm");
@@ -14122,17 +14126,21 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         if (k.tag == JD_TAG_ARR) gather_key = true;
     int base_kind = cell_route ? vi->tag : JD_TAG_NONE;
     LLVMBasicBlockRef bb_vmcell = nullptr;
-    auto route_if = [&](const char* fn_name, LLVMValueRef a0, LLVMValueRef a1) {
+    auto route_on = [&](LLVMValueRef is_vm) {
         if (!bb_vmcell) bb_vmcell = LLVMAppendBasicBlock(current_fn, "aw.vmcell");
         LLVMBasicBlockRef bb_cont = LLVMAppendBasicBlock(current_fn, "aw.native");
+        LLVMBuildCondBr(builder, is_vm, bb_vmcell, bb_cont);
+        LLVMPositionBuilderAtEnd(builder, bb_cont);
+    };
+    auto route_if = [&](const char* fn_name, LLVMValueRef a0, LLVMValueRef a1) {
         auto& cv = runtime_funcs[fn_name];
         LLVMValueRef cargs[] = { a0, a1 };
         LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "aw_isvm");
-        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, is_vm,
-                                               LLVMConstInt(i32_type, 0, 0), "aw_vm"),
-                        bb_vmcell, bb_cont);
-        LLVMPositionBuilderAtEnd(builder, bb_cont);
+        route_on(LLVMBuildICmp(builder, LLVMIntNE, is_vm, LLVMConstInt(i32_type, 0, 0), "aw_vm"));
     };
+    // The kind of the container a step stands on, read from the tag of the
+    // cell the step before landed on, where the compiler does not know it.
+    LLVMValueRef step_kind = cell_route ? nullptr : kp_root_tag;
     for (size_t ic = 0; ic + 1 < stmt.index_chain.size(); ic++) {
         TypedValue idx_tv = chain_keys[ic];
         bool number_after = false;
@@ -14140,10 +14148,26 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             if (chain_keys[j].tag != JD_TAG_STR) number_after = true;
         int stands_on = base_kind;
         base_kind = JD_TAG_NONE;
+        LLVMValueRef kind_here = stands_on != JD_TAG_NONE
+            ? LLVMConstInt(i32_type, stands_on, 0) : step_kind;
+        step_kind = nullptr;
+        // Without a number after it, a step whose container's kind is known
+        // asks the cell it lands on for its tag: a VM value hands the chain
+        // to the runtime, and the tag is the kind the next step stands on.
+        auto ask_cell = [&](LLVMValueRef key_bits, bool text) {
+            auto& ct = runtime_funcs["__chain_cell_tag"];
+            LLVMValueRef cargs[] = { arr_ptr, kind_here, key_bits,
+                                     LLVMConstInt(i32_type, text ? 1 : 0, 0) };
+            step_kind = LLVMBuildCall2(builder, ct.fn_type, ct.fn, cargs, 4, "aw_celltag");
+            route_on(LLVMBuildICmp(builder, LLVMIntEQ, step_kind,
+                LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "aw_vm"));
+        };
         if (idx_tv.tag == JD_TAG_STR) {
             if (stands_on == JD_TAG_NATIVE_MAP && number_after) {
                 route_if("__map_value_takes_chain", arr_ptr, idx_tv.val);
                 base_kind = JD_TAG_ARR;
+            } else if (kind_here && !number_after) {
+                ask_cell(LLVMBuildPtrToInt(builder, idx_tv.val, i64_type, "aw_key"), true);
             }
             LLVMValueRef get_args[] = { arr_ptr, idx_tv.val };
             arr_ptr = LLVMBuildCall2(builder, map_get_obj.fn_type, map_get_obj.fn,
@@ -14155,8 +14179,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             if (stands_on == JD_TAG_ARR && number_after) {
                 route_if("__arr_cell_takes_chain", arr_ptr, idx);
                 base_kind = JD_TAG_ARR;
-            } else if (stands_on == JD_TAG_ARR && ic == 0) {
-                route_if("__arr_cell_is_vm", arr_ptr, idx);
+            } else if (kind_here && !number_after) {
+                ask_cell(idx, false);
             }
             // The cell must hold a row or a map, and the index must be in
             // range; otherwise the error goes to the enclosing TRY.
@@ -14165,6 +14189,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             emit_err_check();
         }
     }
+    // Joins the native write with the runtime's; inside the key path's join.
+    std::optional<ScopedJoin> cell_path_join;
     if (bb_vmcell) {
         LLVMBasicBlockRef bb_native = LLVMGetInsertBlock(builder);
         LLVMBasicBlockRef bb_after = LLVMAppendBasicBlock(current_fn, "aw.after");
@@ -14172,7 +14198,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         codegen_chain_set(stmt, *vi, chain_keys);
         if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_after);
         LLVMPositionBuilderAtEnd(builder, bb_native);
-        vm_path_join.emplace(this, bb_after);
+        cell_path_join.emplace(this, bb_after);
     }
 
     // Last index: route to map_set_* if string-keyed, else array_set.

@@ -6135,6 +6135,27 @@ int32_t jdb_map_value_takes_chain(JdbMap* m, const char* key) {
     return t == JD_TAG_NATIVE_MAP || t == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
+// The tag of the cell a step of an assignment chain lands on: the cell under
+// a text key of a native map, or at a position of a native array, with the
+// container's kind as the step before read it. NONE when the container is
+// neither, the key does not fit it, or there is no such cell.
+int32_t jdb_chain_cell_tag(void* c, int32_t kind, int64_t key, int32_t key_is_text) {
+    if (!c) return JD_TAG_NONE;
+    if (kind == JD_TAG_NATIVE_MAP && key_is_text) {
+        int32_t t = JD_TAG_NONE;
+        int64_t bits = 0;
+        const char* k = (const char*)(intptr_t)key;
+        if (!k || map_find_key((JdbMap*)c, k, &t, &bits) < 0) return JD_TAG_NONE;
+        return t;
+    }
+    if (kind == JD_TAG_ARR && !key_is_text) {
+        JdbArray* arr = (JdbArray*)c;
+        if (key < 0 || key >= arr->length) return JD_TAG_NONE;
+        return cell_kind(arr, key);
+    }
+    return JD_TAG_NONE;
+}
+
 // Forward decl - the unified dispatcher that picks between this and
 // jdrt_obj_get_tagged based on val_tag.
 int32_t jdb_tagged_get(int64_t val_bits, int32_t val_tag, const char* key, int64_t* out_val);

@@ -79,6 +79,10 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Linux and macOS:** `NET.*` waits on a socket with poll, so a socket
   whose descriptor lies past 1024, in a process allowed to open that many
   files, no longer writes outside the descriptor set of select (#1710).
+- **Compiled:** a key written through a map from `JSON.PARSE` that sits in
+  a cell of a native map or array (`outer{"cmd"}{"log"} = 5`, also further
+  down a chain or on a VARIANT parameter) goes into that map, as in the
+  interpreter; it was the error `Cannot index into -nan` (#1641).
 - **Linux:** `FILE.COPY` of a file onto itself with overwrite `TRUE` no
   longer empties the file (#1538, c4e1092a); `FILE.LIST` with extended info
   lists a symbolic link to a file as `LINK` (#1536, bb1b010f).

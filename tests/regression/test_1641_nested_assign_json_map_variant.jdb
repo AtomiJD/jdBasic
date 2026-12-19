@@ -1,0 +1,50 @@
+' A key written through a map from JSON.PARSE that sits in a cell of a native
+' map, in a program with VARIANTs: the map held by a global, a VARIANT
+' parameter, a VARIANT local and a VARIANT that holds the parsed map itself.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Snap() AS MAP
+    RETURN JSON.PARSE("{""a"": 1}")
+ENDFUNC
+FUNC State() AS MAP
+    RETURN {"cmd": Snap(), "n": 2}
+ENDFUNC
+
+DIM outer AS MAP = State()
+outer{"cmd"}{"log"} = 5
+Check(JSON.STRINGIFY$(outer) = "{""cmd"":{""a"":1,""log"":5},""n"":2}", "global MAP: " + JSON.STRINGIFY$(outer))
+
+SUB Mark(p AS VARIANT, v AS INTEGER)
+    p{"cmd"}{"log"} = v
+ENDSUB
+DIM held AS VARIANT = State()
+Mark(held, 6)
+Check(held{"cmd"}{"log"} = 6, "VARIANT parameter")
+
+FUNC LocalWrite() AS STRING
+    DIM loc AS VARIANT = State()
+    loc{"cmd"}{"log"} = 7
+    loc{"cmd"}{"deep"} = {"x": 1}
+    loc{"cmd"}{"deep"}{"x"} = 8
+    RETURN JSON.STRINGIFY$(loc)
+ENDFUNC
+Check(LocalWrite() = "{""cmd"":{""a"":1,""log"":7,""deep"":{""x"":8}},""n"":2}", "VARIANT local: " + LocalWrite())
+
+DIM parsed AS VARIANT = JSON.PARSE("{""cmd"": {""a"": 1}}")
+parsed{"cmd"}{"log"} = 9
+Check(JSON.STRINGIFY$(parsed) = "{""cmd"":{""a"":1,""log"":9}}", "VARIANT holding the parsed map")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

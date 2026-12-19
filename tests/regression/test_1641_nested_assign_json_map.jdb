@@ -1,0 +1,87 @@
+' A key written through a map from JSON.PARSE that sits in a cell of a native
+' map or array: from a FUNC answer, a map literal, an array cell, a FUNC that
+' writes into its parameter, and one and two native levels above the parsed
+' map.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Snap() AS MAP
+    RETURN JSON.PARSE("{""a"": 1}")
+ENDFUNC
+FUNC State() AS MAP
+    RETURN {"cmd": Snap(), "n": 2}
+ENDFUNC
+
+DIM outer AS MAP = State()
+outer{"cmd"}{"log"} = 5
+Check(JSON.STRINGIFY$(outer) = "{""cmd"":{""a"":1,""log"":5},""n"":2}", "FUNC answer: " + JSON.STRINGIFY$(outer))
+Check(outer{"cmd"}{"log"} = 5, "the written key reads back")
+outer{"cmd"}{"a"} = "one"
+Check(outer{"cmd"}{"a"} = "one", "an existing key takes a text")
+
+DIM lit AS MAP = {"cmd": JSON.PARSE("{""a"": 1}")}
+lit{"cmd"}{"b"} = 2
+Check(JSON.STRINGIFY$(lit) = "{""cmd"":{""a"":1,""b"":2}}", "map literal")
+
+DIM row AS ARRAY = [JSON.PARSE("{""a"": 1}"), 7]
+row[0]{"log"} = 5
+Check(JSON.STRINGIFY$(row) = "[{""a"":1,""log"":5},7]", "array cell")
+
+' Two and three steps below the root
+DIM deep AS MAP = {"a": {"b": JSON.PARSE("{""c"": 1}")}}
+deep{"a"}{"b"}{"c"} = 9
+Check(JSON.STRINGIFY$(deep) = "{""a"":{""b"":{""c"":9}}}", "parsed map one native level down: " + JSON.STRINGIFY$(deep))
+deep{"a"}{"b"}{"d"} = "x"
+Check(deep{"a"}{"b"}{"d"} = "x", "a new key one native level down")
+
+DIM nested AS MAP = {"a": JSON.PARSE("{""b"": {""c"": 1}}")}
+nested{"a"}{"b"}{"c"} = 3
+Check(JSON.STRINGIFY$(nested) = "{""a"":{""b"":{""c"":3}}}", "into a map inside the parsed map")
+
+DIM rows AS ARRAY = [{"m": JSON.PARSE("{""k"": 0}")}]
+rows[0]{"m"}{"k"} = 4
+Check(JSON.STRINGIFY$(rows) = "[{""m"":{""k"":4}}]", "array cell, then a native map, then the parsed map")
+
+' Inside a FUNC, on a local and on a MAP parameter
+FUNC Bump(m AS MAP) AS MAP
+    m{"cmd"}{"log"} = 6
+    RETURN m
+ENDFUNC
+DIM bumped AS MAP = Bump(State())
+Check(bumped{"cmd"}{"log"} = 6, "MAP parameter")
+
+FUNC LocalWrite() AS STRING
+    DIM loc AS MAP = State()
+    loc{"cmd"}{"log"} = 7
+    RETURN JSON.STRINGIFY$(loc)
+ENDFUNC
+Check(LocalWrite() = "{""cmd"":{""a"":1,""log"":7},""n"":2}", "FUNC local")
+
+' Native maps all the way down still write as before
+DIM plain AS MAP = {"a": {"b": {"c": 1}}}
+plain{"a"}{"b"}{"c"} = 2
+Check(plain{"a"}{"b"}{"c"} = 2, "native maps three deep")
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
+grid[1][0] = 9
+Check(grid[1][0] = 9, "native rows")
+
+' Over many passes the writes stay right
+DIM i AS INTEGER
+FOR i = 1 TO 200
+    outer{"cmd"}{"log"} = i
+NEXT i
+Check(outer{"cmd"}{"log"} = 200, "200 passes write: " + STR$(outer{"cmd"}{"log"}))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
