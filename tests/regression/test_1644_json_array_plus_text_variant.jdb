@@ -1,0 +1,166 @@
+' An array from JSON.PARSE held by a VARIANT, joined with a text, answers the
+' array of joined cells where the program asks for an array (a VARIANT or
+' AS ARRAY target or parameter, JSON.STRINGIFY$): a global, a key read on
+' the call, a VARIANT parameter, a FUNC local and a map field; a VARIANT
+' holding a text still joins as a text, and where the program asks for a
+' text the join is a text.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM v AS VARIANT = JSON.PARSE("[""x"", ""y""]")
+Check(JSON.STRINGIFY$(v + "") = "[""x"",""y""]", "VARIANT + text: " + JSON.STRINGIFY$(v + ""))
+Check(JSON.STRINGIFY$("<" + v) = "[""<x"",""<y""]", "text + VARIANT")
+
+DIM w AS VARIANT = JSON.PARSE("{""d"": [1, ""a"", [2, 3]]}"){"d"}
+Check(JSON.STRINGIFY$(w + "!") = "[""1!"",""a!"",[""2!"",""3!""]]", "VARIANT from call{key}, mixed and nested")
+
+DIM b AS ARRAY = JSON.PARSE("{""d"": [""x"", ""y""]}"){"d"}
+Check(JSON.STRINGIFY$(b + "") = "[""x"",""y""]", "AS ARRAY from call{key}")
+
+FUNC Joined(p AS VARIANT, tail AS STRING) AS VARIANT
+    RETURN p + tail
+ENDFUNC
+Check(JSON.STRINGIFY$(Joined(JSON.PARSE("[""x"", ""y""]"), "!")) = "[""x!"",""y!""]", "VARIANT parameter + text")
+Check(Joined("ab", "c") = "abc", "VARIANT parameter holding a text + text")
+
+FUNC LocalJoin() AS VARIANT
+    DIM loc AS VARIANT = JSON.PARSE("[3, 4]")
+    RETURN loc + "x"
+ENDFUNC
+Check(JSON.STRINGIFY$(LocalJoin()) = "[""3x"",""4x""]", "FUNC local VARIANT + text")
+
+DIM holder AS MAP = {"d": JSON.PARSE("[""x"", ""y""]"), "name": "Bob"}
+Check(JSON.STRINGIFY$(holder{"d"} + "") = "[""x"",""y""]", "map field + text")
+Check(holder{"name"} + "!" = "Bob!", "text field + text")
+
+DIM t AS VARIANT = "ab"
+Check(t + "c" = "abc", "VARIANT text + text")
+
+' A text joined from a field goes when its reader is done, a VARIANT
+' parameter included: 20000 passes leave the heap where 20000 left it
+CONST HEAP_LIMIT = 32768
+' JDB_RC_POISON=1 keeps what the counts free, so the heap grows there by design
+DIM heap_counts AS BOOLEAN = GETENV$("JDB_RC_POISON") = ""
+DIM person AS MAP = {"name": "Bob"}
+
+FUNC TextLength(p AS VARIANT) AS INTEGER
+    RETURN LEN(p)
+ENDFUNC
+
+FUNC JoinReaders(passes AS INTEGER) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM upper AS STRING = ""
+    FOR i = 1 TO passes
+        IF TextLength(person{"name"} + "!") = 4 THEN hits = hits + 1
+        upper = UCASE$(person{"name"} + "!")
+        IF MID$(person{"name"} + "!", 2, 1) = "b" THEN hits = hits + 1
+        IF upper = "BOB!" THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+DIM join_hits AS INTEGER = JoinReaders(500)
+DIM heap_before AS INTEGER = SYS.HEAP()
+join_hits = join_hits + JoinReaders(20000)
+DIM heap_middle AS INTEGER = SYS.HEAP()
+join_hits = join_hits + JoinReaders(20000)
+DIM heap_after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = heap_middle - heap_before
+IF heap_after - heap_middle < grown THEN grown = heap_after - heap_middle
+IF heap_counts AND grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(NOT heap_counts OR grown < HEAP_LIMIT, "joined texts read by a VARIANT parameter, UCASE$ and MID$ keep the heap flat")
+Check(join_hits = 3 * 40500, "every joined text read right: " + STR$(join_hits))
+
+' Where the program asks for a text, a join with a VARIANT that holds a VM
+' array is a text: a RETURN in a FUNC AS STRING, a STRING parameter. The
+' interpreter joins cell by cell everywhere, so these checks are the
+' compiled program's.
+DIM parsed AS VARIANT = JSON.PARSE("[""x"", ""y""]")
+FUNC LabelOf(tail AS STRING) AS STRING
+    RETURN tail + parsed
+ENDFUNC
+FUNC Bracketed(s AS STRING) AS STRING
+    RETURN "<" + s + ">"
+ENDFUNC
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    Check(LabelOf("x") = "x[x, y]", "RETURN in a FUNC AS STRING: " + LabelOf("x"))
+    Check(Bracketed("x" + parsed) = "<x[x, y]>", "STRING parameter: " + Bracketed("x" + parsed))
+ENDIF
+
+' A joined map key and a joined THROW message go when they are used
+FUNC KeyAndThrow(passes AS INTEGER) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM keyed AS MAP = {"k": 0}
+    FOR i = 1 TO passes
+        keyed{"k" + parsed} = i
+        TRY
+            THROW "bad " + parsed
+        CATCH
+            hits = hits + 1
+        ENDTRY
+    NEXT i
+    RETURN hits + MAP.SIZE(keyed) - 2
+ENDFUNC
+
+DIM key_hits AS INTEGER = KeyAndThrow(500)
+heap_before = SYS.HEAP()
+key_hits = key_hits + KeyAndThrow(20000)
+heap_middle = SYS.HEAP()
+key_hits = key_hits + KeyAndThrow(20000)
+heap_after = SYS.HEAP()
+grown = heap_middle - heap_before
+IF heap_after - heap_middle < grown THEN grown = heap_after - heap_middle
+IF heap_counts AND grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(NOT heap_counts OR grown < HEAP_LIMIT, "a joined map key and THROW message keep the heap flat")
+Check(key_hits = 40500, "every key written and every THROW caught: " + STR$(key_hits))
+
+' A chain of joins into a VARIANT frees the texts made for it: a VM value
+' from a channel, a text field of a parsed map, and a VARIANT text, each
+' joined with a STR$ made for the join
+DIM chain_words AS MAP = {"t": JSON.PARSE("{""t"": ""abc""}"){"t"}}
+DIM chain_word AS VARIANT = "w"
+
+FUNC ChainJoins(passes AS INTEGER) AS INTEGER
+    DIM ch AS INTEGER = CHAN.OPEN(4)
+    DIM chained AS VARIANT = ""
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO passes
+        CHAN.SEND(ch, "abc")
+        chained = CHAN.RECV(ch) + "," + STR$(i)
+        IF chained = "abc," + STR$(i) THEN hits = hits + 1
+        chained = chain_words{"t"} + "," + STR$(i)
+        IF LEN(chained) > 4 THEN hits = hits + 1
+        chained = chain_word + STR$(i)
+        IF LEN(chained) > 1 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+DIM chain_hits AS INTEGER = ChainJoins(500)
+heap_before = SYS.HEAP()
+chain_hits = chain_hits + ChainJoins(20000)
+heap_middle = SYS.HEAP()
+chain_hits = chain_hits + ChainJoins(20000)
+heap_after = SYS.HEAP()
+grown = heap_middle - heap_before
+IF heap_after - heap_middle < grown THEN grown = heap_after - heap_middle
+IF heap_counts AND grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(NOT heap_counts OR grown < HEAP_LIMIT, "chained joins into a VARIANT keep the heap flat")
+Check(chain_hits = 3 * 40500, "every chained join right: " + STR$(chain_hits))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

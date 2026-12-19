@@ -1905,6 +1905,16 @@ JDRT_API int32_t jdrt_val_kind(JdRT handle, int64_t h) {
     }, [] { return jd_tag(JdTag::NONE); });
 }
 
+// 1 when the VM value at h is an array of cells; a tensor, which
+// jdrt_val_kind counts as an array too, answers 0, as every other kind.
+JDRT_API int32_t jdrt_val_is_cell_array(JdRT handle, int64_t h) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        return it != rt->value_store.end() && it->second.type == ValueType::ARRAY ? 1 : 0;
+    }, [] { return 0; });
+}
+
 // Pull `key` out of the VM Value stored at handle `h` and return it as a
 // (tag, bits) pair. Used by the tag-7 dispatch path in compiled code.
 // A VM value as the bits and tag native code reads: strings as native

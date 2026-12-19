@@ -1,0 +1,207 @@
+' An array from JSON.PARSE joined with a text answers the array of joined
+' cells where the program asks for an array (an AS ARRAY variable or
+' parameter, JSON.STRINGIFY$): read through a key of the call, a map field,
+' an array cell, a FUNC answer and a FUNC local; strings, numbers, mixed and
+' nested arrays; the text on either side. Where it asks for a text the join
+' is a text, and so is a join with a TYPE instance or a tensor.
+OPTION "EXPLICIT"
+
+TYPE Spot
+    x AS INTEGER
+    y AS INTEGER
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC J$(v AS ARRAY)
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+DIM src AS STRING = "{""d"": [""x"", ""y""], ""n"": [1, 2], ""mx"": [1, ""a"", [2, 3]], ""name"": ""Bob""}"
+
+' A key read on the call itself
+DIM b AS ARRAY = JSON.PARSE("{""d"": [""x"", ""y""]}"){"d"}
+Check(J$(b + "") = "[""x"",""y""]", "call{key} + text: " + J$(b + ""))
+Check(J$("<" + b) = "[""<x"",""<y""]", "text + call{key}")
+DIM joined_b AS ARRAY = b + "!"
+Check(LEN(joined_b) = 2, "the join into an AS ARRAY has two cells")
+Check(joined_b[1] = "y!", "second cell of the join")
+
+' A map field that holds a VM array
+DIM holder AS MAP = {"d": JSON.PARSE("[""x"", ""y""]"), "n": JSON.PARSE("[1, 2]"), "mx": JSON.PARSE("[1, ""a"", [2, 3]]")}
+Check(J$(holder{"d"} + "") = "[""x"",""y""]", "map field of strings")
+Check(J$(holder{"n"} + "") = "[""1"",""2""]", "map field of numbers")
+Check(J$(holder{"mx"} + "!") = "[""1!"",""a!"",[""2!"",""3!""]]", "map field of a mixed nested array")
+Check(J$("<" + holder{"n"}) = "[""<1"",""<2""]", "text + map field of numbers")
+
+' One cell
+DIM one AS ARRAY = JSON.PARSE("{""d"": [""compost-bin""]}"){"d"}
+Check(J$(one + "") = "[""compost-bin""]", "one cell: " + J$(one + ""))
+
+' An array cell that holds a VM array
+DIM cells AS ARRAY = [JSON.PARSE("[""x"", ""y""]"), 1]
+Check(J$(cells[0] + "") = "[""x"",""y""]", "array cell")
+
+' Text fields still join as text
+DIM whole AS MAP = JSON.PARSE(src)
+Check(whole{"name"} + "!" = "Bob!", "text field + text")
+DIM joined AS STRING = "Hi " + whole{"name"}
+Check(joined = "Hi Bob", "text + text field into a STRING")
+Check(LEN(holder{"none"} + "x") = 1, "a missing field joins as empty")
+
+' A FUNC answer and a FUNC local
+FUNC Names() AS ARRAY
+    RETURN JSON.PARSE("{""d"": [""x"", ""y""]}"){"d"}
+ENDFUNC
+FUNC Suffixed(tail AS STRING) AS ARRAY
+    DIM m AS MAP = {"d": JSON.PARSE("[""p"", ""q""]")}
+    RETURN m{"d"} + tail
+ENDFUNC
+Check(J$(Names() + "") = "[""x"",""y""]", "FUNC answer + text")
+Check(J$(Suffixed("!")) = "[""p!"",""q!""]", "FUNC local field + text")
+
+' Over many passes the joins stay right
+DIM loops AS INTEGER = 0
+DIM i AS INTEGER
+DIM row AS ARRAY
+FOR i = 1 TO 200
+    row = holder{"d"} + STR$(i)
+    IF row[1] = "y" + STR$(i) THEN loops = loops + 1
+NEXT i
+Check(loops = 200, "200 passes join: " + STR$(loops))
+
+' A VM tensor joined with a text is the tensor's text, as in the interpreter
+DIM zb AS STRING = CHR$(0)
+DIM packed AS STRING = "JDV" + CHR$(1) + CHR$(11) + CHR$(1) + CHR$(2) + CHR$(2) + zb + zb + zb + zb + zb + zb + CHR$(240) + CHR$(63) + zb + zb + zb + zb + zb + zb + zb + CHR$(64)
+DIM tensors AS MAP = {"t": NODE.UNPACK(packed)}
+Check(TYPEOF(tensors{"t"}) = "TENSOR", "NODE.UNPACK gives a tensor")
+DIM tensor_text AS STRING = "m: " + tensors{"t"}
+Check(LEFT$(tensor_text, 9) = "m: Tensor", "text + tensor field: " + tensor_text)
+Check(ISSTR(tensors{"t"} + "!"), "tensor field + text is a text")
+
+' A text joined from a field whose kind the running program knows goes when
+' its reader is done: 20000 passes leave the heap where 20000 left it
+CONST HEAP_LIMIT = 32768
+' JDB_RC_POISON=1 keeps what the counts free, so the heap grows there by design
+DIM heap_counts AS BOOLEAN = GETENV$("JDB_RC_POISON") = ""
+DIM person AS MAP = {"name": "Bob"}
+DIM stack AS ARRAY = JSON.PARSE("{""l"": [""a""]}"){"l"}
+
+FUNC JoinReaders(passes AS INTEGER) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM pair AS ARRAY
+    DIM heap_sink AS STRING = ""
+    FOR i = 1 TO passes
+        heap_sink = UCASE$(person{"name"} + "!")
+        IF heap_sink = "BOB!" THEN hits = hits + 1
+        heap_sink = MID$(person{"name"} + "!", 1, 2)
+        IF INSTR(person{"name"} + "!", "!") = 3 THEN hits = hits + 1
+        pair = [person{"name"} + "!", 1]
+        IF pair[0] = "Bob!" THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' PUSH and POP on a VM array cost the same with a joined text as with a
+' literal one
+FUNC PushReaders(passes AS INTEGER, joined AS BOOLEAN) AS INTEGER
+    DIM popped AS STRING = ""
+    DIM i AS INTEGER
+    DIM before AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO passes
+        IF joined THEN
+            PUSH stack, person{"name"} + "!"
+        ELSE
+            PUSH stack, "Bob!"
+        ENDIF
+        popped = POP(stack)
+    NEXT i
+    RETURN SYS.HEAP() - before
+ENDFUNC
+
+DIM join_hits AS INTEGER = JoinReaders(500)
+DIM heap_before AS INTEGER = SYS.HEAP()
+join_hits = join_hits + JoinReaders(20000)
+DIM heap_middle AS INTEGER = SYS.HEAP()
+join_hits = join_hits + JoinReaders(20000)
+DIM heap_after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = heap_middle - heap_before
+IF heap_after - heap_middle < grown THEN grown = heap_after - heap_middle
+IF heap_counts AND grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(NOT heap_counts OR grown < HEAP_LIMIT, "joined texts read by UCASE$, MID$, INSTR and a literal keep the heap flat")
+Check(join_hits = 3 * 40500, "every joined text read right: " + STR$(join_hits))
+
+DIM push_cost AS INTEGER = PushReaders(500, TRUE) + PushReaders(500, FALSE)
+DIM extra AS INTEGER = PushReaders(20000, TRUE) - PushReaders(20000, FALSE)
+DIM extra2 AS INTEGER = PushReaders(20000, TRUE) - PushReaders(20000, FALSE)
+IF extra2 < extra THEN extra = extra2
+IF heap_counts AND extra >= HEAP_LIMIT THEN PRINT "  a joined PUSH costs "; extra; " bytes more"
+Check(NOT heap_counts OR extra < HEAP_LIMIT, "PUSH of a joined text into a VM array frees the join")
+Check(LEN(stack) = 1 AND stack[0] = "a", "PUSH and POP keep the VM array")
+
+' Where the program asks for a text, a join is a text: a RETURN in a FUNC
+' AS STRING, a STRING parameter, a STRING variable. The interpreter joins
+' cell by cell everywhere, so these checks are the compiled program's.
+FUNC LabelOf(tail AS STRING) AS STRING
+    RETURN tail + holder{"d"}
+ENDFUNC
+FUNC Bracketed(s AS STRING) AS STRING
+    RETURN "<" + s + ">"
+ENDFUNC
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    Check(LabelOf("x") = "x[x, y]", "RETURN in a FUNC AS STRING: " + LabelOf("x"))
+    Check(Bracketed("x" + holder{"d"}) = "<x[x, y]>", "STRING parameter: " + Bracketed("x" + holder{"d"}))
+    DIM as_text AS STRING = "x" + holder{"d"}
+    Check(as_text = "x[x, y]", "STRING variable: " + as_text)
+ENDIF
+
+' A TYPE instance joined with a text is its text, also where an array may come
+DIM spot AS Spot
+spot.x = 3
+DIM spots AS MAP = {"p": spot}
+DIM spot_text AS STRING = "a: " + spots{"p"}
+Check(spot_text = "a: {""__TYPE__"": ""SPOT"", ""X"": 3, ""Y"": 0}", "TYPE instance + text: " + spot_text)
+Check(JSON.STRINGIFY$("a: " + spots{"p"}) = JSON.STRINGIFY$(spot_text), "TYPE instance + text for JSON.STRINGIFY$")
+Check(JSON.STRINGIFY$("m: " + tensors{"t"}) = JSON.STRINGIFY$(tensor_text), "tensor + text for JSON.STRINGIFY$")
+
+' A joined map key and a joined THROW message go when they are used
+FUNC KeyAndThrow(passes AS INTEGER) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM keyed AS MAP = {"k": 0}
+    FOR i = 1 TO passes
+        keyed{"k" + holder{"d"}} = i
+        TRY
+            THROW "bad " + holder{"d"}
+        CATCH
+            hits = hits + 1
+        ENDTRY
+    NEXT i
+    RETURN hits + MAP.SIZE(keyed) - 2
+ENDFUNC
+
+DIM key_hits AS INTEGER = KeyAndThrow(500)
+heap_before = SYS.HEAP()
+key_hits = key_hits + KeyAndThrow(20000)
+heap_middle = SYS.HEAP()
+key_hits = key_hits + KeyAndThrow(20000)
+heap_after = SYS.HEAP()
+grown = heap_middle - heap_before
+IF heap_after - heap_middle < grown THEN grown = heap_after - heap_middle
+IF heap_counts AND grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(NOT heap_counts OR grown < HEAP_LIMIT, "a joined map key and THROW message keep the heap flat")
+Check(key_hits = 40500, "every key written and every THROW caught: " + STR$(key_hits))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

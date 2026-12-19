@@ -1299,6 +1299,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_str_mark_none", "__str_mark_none", void_type, {i8_ptr_type}, -1);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
     reg("jdb_val_is_udt", "__val_is_udt", i64_type, {i64_type, i64_type}, JD_TAG_I64);
+    reg("jdb_val_is_array", "__val_is_array", i32_type, {i64_type, i32_type}, JD_TAG_I64);
 
     // FRMV$ (format array)
     reg("jdb_frmv", "__arr_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
@@ -5940,6 +5941,9 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
             for (auto& p : decl.stmt->params())
                 user_functions[name].date_params.push_back(p.as_date);
+            for (auto& p : decl.stmt->params())
+                user_functions[name].join_params.push_back(
+                    p.as_variant || (p.type == VarType::ARRAY && p.type_name.empty()));
         }
     }
 }
@@ -6871,6 +6875,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     declared_date_globals.clear();
     declared_container_globals.clear();
     declared_text_globals.clear();
+    array_join_globals.clear();
     // A global DIMmed to a table is an array of rows for the FUNCs and SUBs
     // too, which are compiled before its DIM; codegen_function takes the
     // mark off again for its own parameters and locals of the same name.
@@ -6913,6 +6918,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             if (s->kind == StmtKind::DIM && names_no_type(*s) && !s->declares_variant &&
                 s->var_type == VarType::STRING && !stmt_declares_date(*s))
                 declared_text_globals.insert(s->var_name);
+            if (s->kind == StmtKind::DIM && (s->declares_variant ||
+                    (s->var_type == VarType::ARRAY && names_no_type(*s))))
+                array_join_globals.insert(s->var_name);
             for (auto& b : s->body) nested(b.get());
             for (auto& b : s->catch_body()) nested(b.get());
             for (auto& b : s->finally_body()) nested(b.get());
@@ -6937,6 +6945,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         if (stmt && stmt->kind == StmtKind::DIM && names_no_type(*stmt) && !stmt->declares_variant &&
             stmt->var_type == VarType::STRING && !stmt_declares_date(*stmt))
             declared_text_globals.insert(stmt->var_name);
+        if (stmt && stmt->kind == StmtKind::DIM && (stmt->declares_variant ||
+                (stmt->var_type == VarType::ARRAY && names_no_type(*stmt))))
+            array_join_globals.insert(stmt->var_name);
         if (stmt && stmt->kind == StmtKind::DIM && stmt_declares_date(*stmt))
             declared_date_globals.insert(stmt->var_name);
         if (stmt && stmt->kind == StmtKind::DIM && !stmt->label.empty() &&
@@ -8137,6 +8148,8 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         case StmtKind::LET:
         case StmtKind::ASSIGN: {
             UdtWrite uw = udt_write_begin(stmt);
+            ScopedArrayJoin _array_join(this, stmt.var_name.find('.') == std::string::npos &&
+                takes_array_join(stmt.var_name) ? stmt.expr.get() : nullptr);
             if (!codegen_self_append(stmt)) codegen_let_or_assign(stmt);
             finish_pending_adopts();
             udt_write_end(uw);
@@ -8170,8 +8183,11 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             // Already compiled in first pass
             break;
         case StmtKind::RETURN:
+        {
+            ScopedArrayJoin _array_join(this, m_fn_returns_join ? stmt.expr.get() : nullptr);
             codegen_return(stmt);
             break;
+        }
         case StmtKind::EXPR_STMT: {
             // Parked in HTTP.SERVER.WAIT the program is at a statement of its
             // own, so a handler may free what the program let go of.
@@ -8535,7 +8551,10 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBuildCall2(builder, drop.fn_type, drop.fn, &msg_str, 1, "");
             }
             // The runtime keeps its own copy of the message.
-            if (stmt.expr) drop_fresh_temp(*stmt.expr, thrown);
+            if (stmt.expr) {
+                drop_fresh_temp(*stmt.expr, thrown);
+                drop_read_temp(thrown);
+            }
             // A THROW goes straight to the catch without passing an error
             // check, so this is the only place that knows its line.
             emit_err_line(stmt.line);
@@ -9365,6 +9384,13 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     declared_container_locals.clear();
     auto saved_text_locals = std::move(declared_text_locals);
     declared_text_locals.clear();
+    auto saved_join_locals = std::move(array_join_locals);
+    array_join_locals.clear();
+    ScopedFlag _returns_join(m_fn_returns_join, stmt.declares_variant ||
+        (stmt.return_type == VarType::ARRAY && stmt.return_udt().empty()));
+    for (auto& pn : stmt.params())
+        if (pn.as_variant || (pn.type == VarType::ARRAY && pn.type_name.empty()))
+            array_join_locals.insert(pn.name);
     for (auto& pn : stmt.params()) {
         current_param_names.insert(pn.name);
         if (pn.type_name.empty()) current_untyped_params.insert(pn.name);
@@ -9781,6 +9807,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     declared_container_locals = std::move(saved_container_locals);
     declared_text_locals = std::move(saved_text_locals);
     current_udt_locals = std::move(saved_udt_locals);
+    array_join_locals = std::move(saved_join_locals);
     orphan_loop_slots = std::move(saved_orphan_loop_slots);
     copy_param_returns = saved_copy_param_returns;
     copy_all_text_returns = saved_copy_all;
@@ -12007,6 +12034,13 @@ bool LLVMCodegen::declared_as_text(const std::string& name) {
     return (global ? declared_text_globals : declared_text_locals).count(name) > 0;
 }
 
+bool LLVMCodegen::takes_array_join(const std::string& name) {
+    VarInfo* vi = lookup_var(name);
+    if (!vi) return false;
+    bool global = !scopes.empty() && scopes[0].vars.count(name) && &scopes[0].vars.at(name) == vi;
+    return (global ? array_join_globals : array_join_locals).count(name) > 0;
+}
+
 bool LLVMCodegen::index_admits_array(const Expr& idx) {
     if (idx.kind == ExprKind::INDEX) return true;
     // Arithmetic over such a value answers an array when the value is one.
@@ -12018,6 +12052,9 @@ bool LLVMCodegen::index_admits_array(const Expr& idx) {
 }
 
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
+    const bool dim_takes_join = stmt.declares_variant ||
+        (stmt.var_type == VarType::ARRAY && names_no_type(stmt));
+    ScopedArrayJoin _array_join(this, dim_takes_join ? stmt.expr.get() : nullptr);
     if (stmt.expr && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
         stmt.var_type == VarType::OBJECT && names_no_type(stmt) && !stmt.declares_variant) {
         report_error(stmt.source_file(), stmt.line,
@@ -12043,6 +12080,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             declared_text_locals.insert(stmt.var_name);
         else
             declared_text_locals.erase(stmt.var_name);
+        if (dim_takes_join)
+            array_join_locals.insert(stmt.var_name);
+        else
+            array_join_locals.erase(stmt.var_name);
         if (names_no_type(stmt)) hide_udt_type(stmt.var_name);
     }
     struct Declaring {
@@ -13804,6 +13845,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                 key_ptr = map_key_text(k, key_made_at_run);
             else
                 key_ptr = to_string_ptr(k);
+            if (k.tag == JD_TAG_RUNTIME && k.fresh_native) key_cell = k;
         }
         bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
         TypedValue v;
@@ -13880,6 +13922,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         bool key_made = false;
         LLVMValueRef key_made_at_run = nullptr;
         TypedValue key_cell{ nullptr, JD_TAG_F64 };
+        // A runtime-typed key the expression made in this program's heap.
+        TypedValue key_read{ nullptr, JD_TAG_F64 };
         if (stmt.index_chain[0]->kind == ExprKind::LITERAL_STRING) {
             field_name = stmt.index_chain[0]->str_val;
             field_str = LLVMBuildGlobalStringPtr(builder, field_name.c_str(), ".fld");
@@ -13894,6 +13938,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             ScopedLeafTag _lt(this, JD_TAG_STR);
             TypedValue key_tv = codegen_expr(*stmt.index_chain[0]);
             field_str = to_string_ptr(key_tv);
+            if (key_tv.tag == JD_TAG_RUNTIME && key_tv.fresh_native) key_read = key_tv;
             key_made = !std::getenv("JDB_NO_STROWN") &&
                 ((key_tv.tag == JD_TAG_STR &&
                   (key_tv.owned || expr_yields_fresh_string(*stmt.index_chain[0]))) ||
@@ -13902,6 +13947,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
         auto drop_key = [&]() {
             if (key_cell.val) drop_cell_key(key_cell);
+            if (key_read.val) drop_read_temp(key_read);
             if (key_made_at_run) { drop_map_key_text(field_str, key_made_at_run); return; }
             if (!key_made) return;
             auto& drop = runtime_funcs["__str_drop"];
@@ -15068,6 +15114,55 @@ void LLVMCodegen::rc_born_if_array(LLVMValueRef bits, LLVMValueRef tag) {
     LLVMBuildCondBr(builder, is_arr, bb_reg, bb_end);
     LLVMPositionBuilderAtEnd(builder, bb_reg);
     rc_born(LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "rcb_p"), JD_TAG_ARR, true);
+    LLVMBuildBr(builder, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_end);
+}
+
+LLVMValueRef LLVMCodegen::runtime_is_array(LLVMValueRef bits, LLVMValueRef tag, const char* name,
+                                           bool native_too) {
+    LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+    LLVMValueRef is_arr = native_too
+        ? LLVMBuildICmp(builder, LLVMIntEQ, tag, LLVMConstInt(i32_type, JD_TAG_ARR, 0), name)
+        : LLVMConstInt(i1, 0, 0);
+    auto* fn = get_runtime_func("__val_is_array");
+    if (!fn) return is_arr;
+    // Only a VM value is asked for its kind.
+    LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "via_isvmh");
+    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef bb_ask = LLVMAppendBasicBlock(current_fn, "via.ask");
+    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "via.end");
+    LLVMBuildCondBr(builder, is_vmh, bb_ask, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_ask);
+    LLVMTypeRef bt = LLVMTypeOf(bits);
+    if (bt == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "via_bits");
+    else if (LLVMGetTypeKind(bt) == LLVMPointerTypeKind) bits = LLVMBuildPtrToInt(builder, bits, i64_type, "via_bits");
+    LLVMValueRef a[] = { bits, tag };
+    LLVMValueRef asked = LLVMBuildICmp(builder, LLVMIntNE,
+        LLVMBuildCall2(builder, fn->fn_type, fn->fn, a, 2, "via_kind"),
+        LLVMConstInt(i32_type, 0, 0), "via_vmarr");
+    LLVMBasicBlockRef bb_ask_end = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_end);
+    LLVMValueRef phi = LLVMBuildPhi(builder, i1, name);
+    LLVMValueRef vals[] = { is_arr, asked };
+    LLVMBasicBlockRef bbs[] = { bb_from, bb_ask_end };
+    LLVMAddIncoming(phi, vals, bbs, 2);
+    return phi;
+}
+
+void LLVMCodegen::own_join_texts(const TypedValue& tv) {
+    if (!rc_on || rc_escape || tv.tag != JD_TAG_RUNTIME || !tv.runtime_tag) return;
+    if (LLVMGetTypeKind(LLVMTypeOf(tv.val)) != LLVMIntegerTypeKind) return;
+    LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "ojt_isarr");
+    LLVMBasicBlockRef bb_own = LLVMAppendBasicBlock(current_fn, "ojt.own");
+    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "ojt.end");
+    LLVMBuildCondBr(builder, is_arr, bb_own, bb_end);
+    LLVMPositionBuilderAtEnd(builder, bb_own);
+    auto& own = runtime_funcs["__rc_own_tree_cells"];
+    LLVMValueRef oa[] = { tv.val };
+    LLVMBuildCall2(builder, own.fn_type, own.fn, oa, 1, "");
     LLVMBuildBr(builder, bb_end);
     LLVMPositionBuilderAtEnd(builder, bb_end);
 }
@@ -19517,15 +19612,25 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         // with the cell's own tag.
         return lookup_var(e.left->str_val) ? JD_TAG_RUNTIME : -1;
     };
+    // A join that may answer an array passes that on to a join it is made of.
+    const bool array_join = expr.op == TokenType::PLUS && m_array_join == &expr;
+    auto inner_join = [&](const Expr& e) -> const Expr* {
+        return array_join && e.kind == ExprKind::BINARY && e.op == TokenType::PLUS ? &e : nullptr;
+    };
     TypedValue lhs, rhs;
     {
         ScopedLeafTag _ll(this, cell_hint(*expr.left, *expr.right));
+        ScopedArrayJoin _jl(this, inner_join(*expr.left));
         lhs = codegen_expr(*expr.left);
     }
     {
         ScopedLeafTag _lr(this, cell_hint(*expr.right, *expr.left));
+        ScopedArrayJoin _jr(this, inner_join(*expr.right));
         rhs = codegen_expr(*expr.right);
     }
+    // A join this one is made of is read here and nowhere else.
+    if (inner_join(*expr.left)) own_join_texts(lhs);
+    if (inner_join(*expr.right)) own_join_texts(rhs);
     // A text compared with a number, both kinds named by the declarations.
     if (is_compare) {
         // A cell is a text by what the array was seen to hold, not by a declaration.
@@ -19575,9 +19680,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         bool rt_ = rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag;
         if (lt_ != rt_) {
             TypedValue& other = lt_ ? rhs : lhs;
+            const Expr* other_src = lt_ ? expr.right.get() : expr.left.get();
+            // A text made for this join is the boxed value's own: its flag
+            // hands it to the join, which frees it once read.
+            bool made_text = expr.op == TokenType::PLUS && other.tag == JD_TAG_STR &&
+                             !std::getenv("JDB_NO_STROWN") &&
+                             (other.owned || (other_src && expr_yields_fresh_string(*other_src)));
             if (variant_boxable(other.tag)) {
                 auto [bits, tag] = to_tagged_bits(other);
                 other.val = bits; other.tag = JD_TAG_RUNTIME; other.runtime_tag = tag;
+                if (made_text) {
+                    other.owned = false;
+                    other.fresh_native = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
+                }
             }
         }
     }
@@ -19667,6 +19782,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
              expr.op == TokenType::LT || expr.op == TokenType::LE ||
              expr.op == TokenType::GT || expr.op == TokenType::GE)) return;
         bool want_str = (other.tag == JD_TAG_STR);
+        // Joined with a text where the join may answer an array, the value
+        // goes on runtime-typed as the VM value it is: a VM array joins cell
+        // by cell.
+        if (want_str && array_join && get_runtime_func("__val_is_array")) {
+            LLVMValueRef bits = tv.val;
+            if (LLVMTypeOf(bits) == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "vmh_bits");
+            tv.val = bits;
+            tv.runtime_tag = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
+            tv.tag = JD_TAG_RUNTIME;
+            return;
+        }
         if (want_str) {
             auto* fn = get_runtime_func("__jdrt_val_to_str");
             if (!fn) return;
@@ -19833,6 +19959,42 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             runtime_drops.push_back({ phi, LLVMBuildNot(builder, kept, "cat_local"), is_vmh });
             return phi;
         };
+        // Where the join may answer an array, a runtime-typed side beside a
+        // text that holds a VM array joins cell by cell and answers an array,
+        // so the answer's kind is known only when it runs.
+        bool rt_l = array_join && lhs.tag == JD_TAG_RUNTIME && lhs.runtime_tag && rhs.tag == JD_TAG_STR;
+        bool rt_r = array_join && rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag && lhs.tag == JD_TAG_STR;
+        LLVMBasicBlockRef bb_cat_arr_end = nullptr, bb_cat_merge = nullptr;
+        LLVMValueRef cat_arr_bits = nullptr;
+        if (rt_l || rt_r) {
+            const TypedValue& rtv = rt_l ? lhs : rhs;
+            LLVMValueRef is_arr = runtime_is_array(rtv.val, rtv.runtime_tag, "cat_rtarr", false);
+            LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlock(current_fn, "cat.rtarr");
+            LLVMBasicBlockRef bb_txt = LLVMAppendBasicBlock(current_fn, "cat.text");
+            bb_cat_merge = LLVMAppendBasicBlock(current_fn, "cat.merge");
+            LLVMBuildCondBr(builder, is_arr, bb_arr, bb_txt);
+            LLVMPositionBuilderAtEnd(builder, bb_arr);
+            LLVMValueRef lb, lt, rb, rtg;
+            to_bits_tag(lhs, lb, lt);
+            to_bits_tag(rhs, rb, rtg);
+            auto& dyna = runtime_funcs["__dyn_arith"];
+            LLVMValueRef out_tag = scratch_alloca(i32_type, "cat_rttag");
+            LLVMValueRef dargs[] = { lb, lt, rb, rtg, LLVMConstInt(i32_type, 0, 0), out_tag };
+            cat_arr_bits = LLVMBuildCall2(builder, dyna.fn_type, dyna.fn, dargs, 6, "cat_rtjoin");
+            // The join copied the text out of the string side.
+            bool own_s = rt_l ? own_r : own_l;
+            if (own_s && !std::getenv("JDB_NO_STROWN")) {
+                auto& sdrop = runtime_funcs["__str_drop"];
+                LLVMValueRef d[] = { (rt_l ? rhs : lhs).val };
+                LLVMBuildCall2(builder, sdrop.fn_type, sdrop.fn, d, 1, "");
+            }
+            cat_arr_bits = LLVMBuildPtrToInt(builder,
+                rc_born(LLVMBuildIntToPtr(builder, cat_arr_bits, i8_ptr_type, "cat_rtp"), JD_TAG_ARR, true),
+                i64_type, "cat_rtbits");
+            bb_cat_arr_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_cat_merge);
+            LLVMPositionBuilderAtEnd(builder, bb_txt);
+        }
         auto& concat = runtime_funcs["__str_concat"];
         LLVMValueRef args[] = { to_str(lhs, own_l), to_str(rhs, own_r) };
         LLVMValueRef result = LLVMBuildCall2(builder, concat.fn_type, concat.fn, args, 2, "concat");
@@ -19852,6 +20014,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMValueRef b[] = { LLVMBuildSelect(builder, rd.bridge, rd.text, null_p, "cat_bfree") };
                 LLVMBuildCall2(builder, bridge_free.fn_type, bridge_free.fn, b, 1, "");
             }
+        if (bb_cat_merge) {
+            LLVMValueRef tbits = LLVMBuildPtrToInt(builder, result, i64_type, "cat_tbits");
+            LLVMBasicBlockRef bb_txt_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_cat_merge);
+            LLVMPositionBuilderAtEnd(builder, bb_cat_merge);
+            LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+            LLVMBasicBlockRef bbs[] = { bb_cat_arr_end, bb_txt_end };
+            LLVMValueRef pv = LLVMBuildPhi(builder, i64_type, "cat_v");
+            LLVMValueRef vv[] = { cat_arr_bits, tbits };
+            LLVMAddIncoming(pv, vv, bbs, 2);
+            LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "cat_t");
+            LLVMValueRef tv[] = { LLVMConstInt(i32_type, JD_TAG_ARR, 0),
+                                  LLVMConstInt(i32_type, JD_TAG_STR, 0) };
+            LLVMAddIncoming(pt, tv, bbs, 2);
+            LLVMValueRef pf = LLVMBuildPhi(builder, i1, "cat_fresh");
+            LLVMValueRef fv[] = { LLVMConstInt(i1, 0, 0), LLVMConstInt(i1, 1, 0) };
+            LLVMAddIncoming(pf, fv, bbs, 2);
+            drop_read_temp(lhs);
+            drop_read_temp(rhs);
+            // The joined text is a new one in this program's heap.
+            TypedValue out{ pv, JD_TAG_RUNTIME, pt };
+            out.fresh_native = pf;
+            if (array_join && &expr == cell_owner_rhs) own_join_texts(out);
+            return out;
+        }
         drop_read_temp(lhs);
         drop_read_temp(rhs);
         TypedValue out{ result, JD_TAG_STR };
@@ -20225,11 +20412,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMConstInt(i32_type, JD_TAG_STR, 0), "dyy_lstr");
             LLVMValueRef r_str = LLVMBuildICmp(builder, LLVMIntEQ, rhs.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_STR, 0), "dyy_rstr");
-            LLVMValueRef any_arr = LLVMBuildOr(builder,
-                LLVMBuildICmp(builder, LLVMIntEQ, lhs.runtime_tag,
-                              LLVMConstInt(i32_type, JD_TAG_ARR, 0), "dyy_larr"),
-                LLVMBuildICmp(builder, LLVMIntEQ, rhs.runtime_tag,
-                              LLVMConstInt(i32_type, JD_TAG_ARR, 0), "dyy_rarr"), "dyy_arr");
+            // A native array on either side is element-wise, and so is a VM
+            // array where the join may answer an array.
+            auto side_arr = [&](const TypedValue& s, const char* name) {
+                return array_join ? runtime_is_array(s.val, s.runtime_tag, name, true)
+                    : LLVMBuildICmp(builder, LLVMIntEQ, s.runtime_tag,
+                                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), name);
+            };
+            LLVMValueRef any_arr = LLVMBuildOr(builder, side_arr(lhs, "dyy_larr"),
+                                               side_arr(rhs, "dyy_rarr"), "dyy_arr");
             LLVMValueRef any_str = LLVMBuildAnd(builder,
                 LLVMBuildOr(builder, l_str, r_str, "dyy_anystr"),
                 LLVMBuildNot(builder, any_arr, "dyy_noarr"), "dyy_str");
@@ -20263,6 +20454,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
                 LLVMBuildBr(builder, bb_kept);
                 LLVMPositionBuilderAtEnd(builder, bb_kept);
+                // The text of a VM value was rendered by the bridge, which takes it back.
+                auto* bfree = get_runtime_func("__jdrt_str_free");
+                if (bfree && get_runtime_func("__jdrt_val_to_str") &&
+                    LLVMGetNamedGlobal(module, "__jdrt_handle")) {
+                    LLVMBasicBlockRef bb_vfree = LLVMAppendBasicBlock(current_fn, "dyy.vfree");
+                    LLVMBasicBlockRef bb_vdone = LLVMAppendBasicBlock(current_fn, "dyy.vdone");
+                    LLVMBuildCondBr(builder, tag_is(JD_TAG_VM_HANDLE), bb_vfree, bb_vdone);
+                    LLVMPositionBuilderAtEnd(builder, bb_vfree);
+                    LLVMValueRef b[] = { cargs[side] };
+                    LLVMBuildCall2(builder, bfree->fn_type, bfree->fn, b, 1, "");
+                    LLVMBuildBr(builder, bb_vdone);
+                    LLVMPositionBuilderAtEnd(builder, bb_vdone);
+                }
             }
             LLVMValueRef jbits = LLVMBuildPtrToInt(builder, joined, i64_type, "dyy_jbits");
             LLVMBuildBr(builder, bb_end);
@@ -20293,6 +20497,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             // The joined text is a new one in this program's heap.
             TypedValue out{ pv, JD_TAG_RUNTIME, pt };
             out.fresh_native = pf;
+            if (array_join && &expr == cell_owner_rhs) own_join_texts(out);
             return out;
         }
     }
@@ -23294,6 +23499,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                  call_args[i]->kind == ExprKind::INDEX) ? JD_TAG_RUNTIME : -1;
             {
                 ScopedLeafTag _lt(this, arg_leaf_hint);
+                ScopedArrayJoin _aj(this, fi.takes_join(i) ? call_args[i] : nullptr);
                 av = codegen_expr(*call_args[i]);
             }
             if (type_report)
@@ -23542,6 +23748,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 std::string(upper == "NODE.PACK$" ? "value" : "JSON") + " from its fields");
         }
     }
+    // The value JSON.STRINGIFY$ writes may be a join that answers an array.
+    ScopedArrayJoin _stringify_join(this, upper == "JSON.STRINGIFY$" && !expr.args.empty()
+                                              ? expr.args[0].get() : nullptr);
 
     // STR$(arg) and STR(arg) - tag-aware. Default `jdb_str(double)` punnes strings
     // and prints booleans as 1/0; route to specific helpers when the
@@ -26418,6 +26627,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     LLVMBuildCall2(builder, oc.fn_type, oc.fn, ob, 1, "");
                 }
     }
+    // A join JSON.STRINGIFY$ writes is read there alone.
+    if (upper == "JSON.STRINGIFY$" && !arg_cache.empty() && !expr.args.empty() &&
+        expr.args[0] && expr.args[0]->kind == ExprKind::BINARY && expr.args[0]->op == TokenType::PLUS)
+        own_join_texts(arg_cache[0]);
 
     // A matrix product of two arrays runs on the program's own arrays; through
     // the bridge every cell was boxed into a VM value and back.
@@ -31088,9 +31301,10 @@ LLVMCodegen::TypedValue LLVMCodegen::scalar_text(const TypedValue& av, bool cell
         auto& fn = runtime_funcs["STR$"];
         LLVMValueRef args[] = { av.val };
         s = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "snum");
-    } else if (cell && av.tag == JD_TAG_RUNTIME && av.runtime_tag &&
+    } else if ((cell || av.fresh_native) && av.tag == JD_TAG_RUNTIME && av.runtime_tag &&
                LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMIntegerTypeKind) {
-        // A cell whose kind only the running program knows. Every arm
+        // A cell whose kind only the running program knows, or a value the
+        // expression made in this program's heap (a join). Every arm
         // answers a text of its own, so the caller drops it either way: a
         // text cell is copied, a VM value read out, a number rendered as
         // STR$ renders it, a container or NONE taken as the empty text.

@@ -86,3 +86,10 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Linux:** `FILE.COPY` of a file onto itself with overwrite `TRUE` no
   longer empties the file (#1538, c4e1092a); `FILE.LIST` with extended info
   lists a symbolic link to a file as `LINK` (#1536, bb1b010f).
+- **Compiled:** an array from `JSON.PARSE` joined with a text with `+`
+  answers the array of joined cells, as in the interpreter, where the
+  program asks for an array: a variable or parameter declared `AS ARRAY`
+  or `AS VARIANT`, a FUNC declared so, and `JSON.STRINGIFY$`; also read
+  through a key of the call, a map or array cell that holds it or a
+  VARIANT, and with nested rows. It was the whole array written as one
+  text, which it still is where the program asks for a text (#1644).

@@ -68,6 +68,7 @@ extern "C" JdbArray* jdb_array_new(int64_t size);
 static void* g_jdrt_handle = nullptr;
 extern "C" int64_t jdrt_promote_handle(void* rt, int64_t h);
 extern "C" int32_t jdrt_val_kind(void* rt, int64_t h);
+extern "C" int32_t jdrt_val_is_cell_array(void* rt, int64_t h);
 extern "C" double jdrt_val_to_f64(void* rt, int64_t handle);
 extern "C" int64_t jdrt_val_truth(void* rt, int64_t handle);
 extern "C" int32_t jdrt_val_num_tag(void* rt, int64_t handle);
@@ -6489,9 +6490,23 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
     }
 }
 
+// A VM value that is an array, joined cell by cell with s as
+// jdb_array_str_concat joins a native array; null when the VM value is no
+// array. The native copy it reads from is freed before it answers.
+JdbArray* jdb_array_str_concat(JdbArray* arr, const char* s, int32_t scalar_left);
+static JdbArray* vm_array_str_concat(int64_t h, const char* s, int32_t scalar_left) {
+    if (!g_jdrt_handle || !jdrt_val_is_cell_array(g_jdrt_handle, h)) return nullptr;
+    void* flat = jdrt_handle_to_hof_array(g_jdrt_handle, h);
+    if (!flat) return nullptr;
+    JdbArray* r = jdb_array_str_concat((JdbArray*)flat, s, scalar_left);
+    jdrt_free_hof_array(g_jdrt_handle, flat);
+    return r;
+}
+
 // Element-wise concat: each cell of arr + the scalar as suffix (or prefix if
 // scalar_left). A string cell is joined as it is, a number cell as PRINT
-// writes it; the answer is a string array.
+// writes it, a row or a VM array cell row by row; the answer is a string
+// array.
 JdbArray* jdb_array_str_concat(JdbArray* arr, const char* s, int32_t scalar_left) {
     if (!arr || !s) return jdb_array_new(0);
     auto* r = jdb_array_new(arr->length);
@@ -6504,6 +6519,13 @@ JdbArray* jdb_array_str_concat(JdbArray* arr, const char* s, int32_t scalar_left
                 JdbArray* sub = jdb_array_str_concat(decode_inner(arr->data[i]), s, scalar_left);
                 put_kind(r, i, encode_inner(sub), JD_TAG_ARR);
                 continue;
+            }
+            if (k == JD_TAG_VM_HANDLE) {
+                union { double d; int64_t i; } u; u.d = arr->data[i];
+                if (JdbArray* sub = vm_array_str_concat(u.i, s, scalar_left)) {
+                    put_kind(r, i, encode_inner(sub), JD_TAG_ARR);
+                    continue;
+                }
             }
             std::string elem = (k == JD_TAG_STR || kind_is_num(k)) ? cell_text(arr->data[i], k) : std::string();
             put_kind(r, i, encode_str(text_out(scalar_left ? scalar + elem : elem + scalar)), JD_TAG_STR);
@@ -7652,6 +7674,18 @@ int64_t jdb_dyn_cmp_arr(int64_t a, int32_t ta, int64_t b, int32_t tb,
 // answer from out_tag.
 int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                       int32_t op, int32_t* out_tag) {
+    // A VM array joined with a text answers the array of joined cells, as a
+    // native array does.
+    if (op == 0 && ((ta == JD_TAG_VM_HANDLE && tb == JD_TAG_STR) ||
+                    (tb == JD_TAG_VM_HANDLE && ta == JD_TAG_STR))) {
+        bool left = ta == JD_TAG_VM_HANDLE;
+        JdbArray* joined = vm_array_str_concat(left ? a : b,
+            (const char*)(intptr_t)(left ? b : a), left ? 0 : 1);
+        if (joined) {
+            if (out_tag) *out_tag = JD_TAG_ARR;
+            return (int64_t)(intptr_t)joined;
+        }
+    }
     // A VM value (a map field read through the bridge) takes part as the
     // text or the number it holds.
     std::string vm_text[2];
@@ -8859,6 +8893,15 @@ char* jdb_typeof_val(int64_t tag, int64_t bits) {
     if (tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits))
         return interned_word("OBJECT");
     return jdb_typeof_tag(tag);
+}
+
+// 1 when a value with this tag and these bits is an array: a native array, or
+// a VM value whose own kind is an array. Else 0.
+int32_t jdb_val_is_array(int64_t bits, int32_t tag) {
+    if (tag == JD_TAG_ARR) return 1;
+    if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle)
+        return jdrt_val_is_cell_array(g_jdrt_handle, bits);
+    return 0;
 }
 
 // Whether a value with this tag and these bits is a TYPE instance, which

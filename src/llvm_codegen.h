@@ -153,6 +153,14 @@ public:
     // Set while the left side of an int index is read: an array cell read
     // there asks its own tag whether it stores a VM value (cell_vm).
     bool m_want_cell_kind = false;
+    // The one + expression whose join with a text may answer an array: the
+    // value of a target declared AS ARRAY or AS VARIANT, an argument for such
+    // a parameter, or the argument of JSON.STRINGIFY$. Every other join of a
+    // runtime-typed value and a text is a text. Set with ScopedArrayJoin.
+    const Expr* m_array_join = nullptr;
+    // The FUNC being compiled is declared AS ARRAY or AS VARIANT: the join
+    // it returns may answer an array.
+    bool m_fn_returns_join = false;
     // The array literal an INDEX reads from, while it is generated.
     const Expr* m_indexed_literal = nullptr;
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
@@ -268,6 +276,10 @@ private:
         // Method parameters declared AS ARRAY; a TYPE parameter shares their tag.
         std::vector<bool> array_params;
         bool takes_array(size_t i) const { return i < array_params.size() && array_params[i]; }
+        // Parameters declared AS ARRAY or AS VARIANT: a join handed to one may
+        // answer an array.
+        std::vector<bool> join_params;
+        bool takes_join(size_t i) const { return i < join_params.size() && join_params[i]; }
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
     // FUNCs and methods declared AS MAP: a RETURN of a TYPE instance there is refused.
@@ -830,6 +842,13 @@ private:
     std::unordered_map<LLVMValueRef, LLVMValueRef> rc_count_flags;
     LLVMValueRef rc_count_flag(LLVMValueRef slot);
     void rc_born_if_array(LLVMValueRef bits, LLVMValueRef tag);
+    // i1: the value behind bits and a runtime tag is a VM array of cells, or,
+    // with native_too, a native array.
+    LLVMValueRef runtime_is_array(LLVMValueRef bits, LLVMValueRef tag, const char* name,
+                                  bool native_too);
+    // A join answer that is an array, read only by its one consumer: the
+    // texts the join made in it go with it.
+    void own_join_texts(const TypedValue& tv);
     void rc_pin(const TypedValue& tv);
     void rc_slot_store(LLVMValueRef slot, LLVMValueRef val, int old_tag, int new_tag);
     void rc_retain_slot(LLVMValueRef slot);
@@ -987,6 +1006,11 @@ private:
     std::unordered_set<std::string> declared_text_globals;
     std::unordered_set<std::string> declared_text_locals;
     bool declared_as_text(const std::string& name);
+    // Variables and parameters declared AS ARRAY or AS VARIANT, found the
+    // same way: a join written into one may answer an array.
+    std::unordered_set<std::string> array_join_globals;
+    std::unordered_set<std::string> array_join_locals;
+    bool takes_array_join(const std::string& name);
     // An index expression that is a variable declared AS ARRAY or a cell
     // read, or arithmetic over one: it may hold an array of positions, so a
     // runtime-tagged value of it is dispatched on its tag instead of being
@@ -1370,6 +1394,17 @@ struct ScopedRcEscape {
     ~ScopedRcEscape() { gen->rc_escape = saved; }
     ScopedRcEscape(const ScopedRcEscape&) = delete;
     ScopedRcEscape& operator=(const ScopedRcEscape&) = delete;
+};
+
+// Names the + expression whose join may answer an array (m_array_join).
+struct ScopedArrayJoin {
+    LLVMCodegen* gen;
+    const Expr* saved;
+    ScopedArrayJoin(LLVMCodegen* g, const Expr* e)
+        : gen(g), saved(g->m_array_join) { gen->m_array_join = e; }
+    ~ScopedArrayJoin() { gen->m_array_join = saved; }
+    ScopedArrayJoin(const ScopedArrayJoin&) = delete;
+    ScopedArrayJoin& operator=(const ScopedArrayJoin&) = delete;
 };
 
 struct ScopedPtrResult {
