@@ -1,0 +1,802 @@
+' desk.jdb - a native Windows window read and driven as text, for GUI
+' tests that need no picture and no mouse: the controls of a window as
+' one line each, clicks and typing by role and name, waits on what the
+' window shows.
+'
+'   IMPORT DESK
+'   DIM win AS INTEGER = DESK.WINDOW("Task List", 5000)
+'   PRINT DESK.SNAPSHOT$(win)                 ' roles, names, values, states
+'   DESK.FILL(win, "textbox", "Task", "Buy milk")
+'   DESK.CLICK(win, "button", "Add")
+'   IF NOT DESK.WAIT_TEXT(win, "Buy milk") THEN DESK.SHOT(win, "failed.png")
+'
+' It talks to the controls with window messages, so the real cursor
+' stays where it is and the window needs no focus. It reads windows made
+' of Win32 controls (FORM.*, VB6, classic dialogs, message boxes); a
+' window that draws its own controls shows as one line. Windows only.
+' The lines and the calls match CDP, which does the same for a web page.
+' Stands in for: pywinauto, pyautogui.
+' version: 1.0.0
+
+EXPORT MODULE DESK
+
+DECLARE FUNC DeskGetDesktopWindow LIB "user32.dll" ALIAS "GetDesktopWindow" () AS INTEGER
+DECLARE FUNC DeskGetWindow LIB "user32.dll" ALIAS "GetWindow" (hwnd AS INTEGER, rel AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetParent LIB "user32.dll" ALIAS "GetParent" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskIsWindow LIB "user32.dll" ALIAS "IsWindow" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskIsEnabled LIB "user32.dll" ALIAS "IsWindowEnabled" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskIsVisible LIB "user32.dll" ALIAS "IsWindowVisible" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetStyle LIB "user32.dll" ALIAS "GetWindowLongW" (hwnd AS INTEGER, idx AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetDlgCtrlID LIB "user32.dll" ALIAS "GetDlgCtrlID" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetClass LIB "user32.dll" ALIAS "GetClassNameA" (hwnd AS INTEGER, buf AS RETURN, n AS INTEGER) AS ARRAY
+DECLARE FUNC DeskGetRect LIB "user32.dll" ALIAS "GetWindowRect" (hwnd AS INTEGER, r AS ARRAY) AS ARRAY
+DECLARE FUNC DeskSendTimeout LIB "user32.dll" ALIAS "SendMessageTimeoutW" (hwnd AS INTEGER, msg AS INTEGER, wp AS INTEGER, lp AS INTEGER, flags AS INTEGER, wait_ms AS INTEGER, res AS INTEGER) AS INTEGER
+DECLARE FUNC DeskPost LIB "user32.dll" ALIAS "PostMessageW" (hwnd AS INTEGER, msg AS INTEGER, wp AS INTEGER, lp AS INTEGER) AS INTEGER
+DECLARE FUNC DeskThreadOf LIB "user32.dll" ALIAS "GetWindowThreadProcessId" (hwnd AS INTEGER, pid_out AS INTEGER) AS INTEGER
+DECLARE FUNC DeskThreadInfo LIB "user32.dll" ALIAS "GetGUIThreadInfo" (thread_id AS INTEGER, info AS ARRAY) AS ARRAY
+DECLARE FUNC DeskIsChild LIB "user32.dll" ALIAS "IsChild" (parent AS INTEGER, hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskThisThread LIB "kernel32.dll" ALIAS "GetCurrentThreadId" () AS INTEGER
+DECLARE FUNC DeskAttach LIB "user32.dll" ALIAS "AttachThreadInput" (from_thread AS INTEGER, to_thread AS INTEGER, attach AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetKeys LIB "user32.dll" ALIAS "GetKeyboardState" (state AS ARRAY) AS ARRAY
+DECLARE FUNC DeskSetKeys LIB "user32.dll" ALIAS "SetKeyboardState" (state AS ARRAY) AS ARRAY
+DECLARE FUNC DeskKeyDown LIB "user32.dll" ALIAS "GetKeyState" (vk AS INTEGER) AS INTEGER
+DECLARE FUNC DeskFromPoint LIB "user32.dll" ALIAS "WindowFromPoint" (pt AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetDC LIB "user32.dll" ALIAS "GetDC" (hwnd AS INTEGER) AS INTEGER
+DECLARE FUNC DeskReleaseDC LIB "user32.dll" ALIAS "ReleaseDC" (hwnd AS INTEGER, dc AS INTEGER) AS INTEGER
+DECLARE FUNC DeskGetPixel LIB "gdi32.dll" ALIAS "GetPixel" (dc AS INTEGER, x AS INTEGER, y AS INTEGER) AS INTEGER
+DECLARE FUNC DeskAlloc LIB "kernel32.dll" ALIAS "GlobalAlloc" (flags AS INTEGER, n AS INTEGER) AS INTEGER
+DECLARE FUNC DeskCopyOut LIB "kernel32.dll" ALIAS "RtlMoveMemory" (dest AS ARRAY, src AS INTEGER, n AS INTEGER) AS ARRAY
+DECLARE FUNC DeskWideToUtf8 LIB "kernel32.dll" ALIAS "WideCharToMultiByte" (cp AS INTEGER, flags AS INTEGER, wide AS INTEGER, n_wide AS INTEGER, buf AS RETURN, n_buf AS INTEGER, def_char AS INTEGER, used_def AS INTEGER) AS ARRAY
+DECLARE FUNC DeskUtf8ToWide LIB "kernel32.dll" ALIAS "MultiByteToWideChar" (cp AS INTEGER, flags AS INTEGER, utf8 AS STRING, n_utf8 AS INTEGER, wide AS INTEGER, n_wide AS INTEGER) AS INTEGER
+
+' One block of memory the window messages write their texts into, and
+' eight bytes behind it for the answer of a message.
+DIM gBuf AS INTEGER = 0
+DIM BUF_CHARS AS INTEGER = 32000
+DIM SEP$ = CHR$(1)
+' Where the controls are read from: "auto", "messages" or "uia".
+DIM gSource$ = "auto"
+' The child window with the keyboard focus while a window is read.
+DIM gFocus AS INTEGER = 0
+
+' -- messages ---------------------------------------------------------
+
+SUB NeedWindows()
+    IF UCASE$(OS.GETOS$()) <> "WINDOWS" THEN THROW "DESK: Windows only"
+    IF gBuf = 0 THEN gBuf = DeskAlloc(64, BUF_CHARS * 2 + 64)
+    IF gBuf = 0 THEN THROW "DESK: no memory for the text buffer"
+ENDSUB
+
+' A message sent with a time limit, so a window that hangs raises
+' instead of holding the test.
+FUNC Send(hwnd AS INTEGER, msg AS INTEGER, wp AS INTEGER, lp AS INTEGER) AS INTEGER
+    DIM res_at AS INTEGER = gBuf + BUF_CHARS * 2 + 16
+    DIM done AS INTEGER = DeskSendTimeout(hwnd, msg, wp, lp, 2, 3000, res_at)
+    IF done = 0 THEN THROW "DESK: the window does not answer"
+    DIM slot AS ARRAY = [0]
+    DIM copied AS ARRAY = DeskCopyOut(slot, res_at, 8)
+    DIM cells AS ARRAY = copied[1]
+    DIM as_int AS ARRAY = UNPACK("l", PACK$("d", cells[0]))
+    DIM answer AS INTEGER = as_int[0]
+    RETURN answer
+ENDFUNC
+
+FUNC BufText$()
+    DIM conv AS ARRAY = DeskWideToUtf8(65001, 0, gBuf, -1, BUF_CHARS * 3, BUF_CHARS * 3, 0, 0)
+    DIM out$ = conv[1]
+    RETURN out$
+ENDFUNC
+
+FUNC OneLine$(s$)
+    RETURN TRIM$(REPLACE$(REPLACE$(REPLACE$(s$, CHR$(13), " "), CHR$(10), " "), SEP$, " "))
+ENDFUNC
+
+' The text of a window or control: a caption, what a field holds.
+FUNC RawText$(hwnd AS INTEGER)
+    IF Send(hwnd, 14, 0, 0) = 0 THEN RETURN ""
+    DIM got AS INTEGER = Send(hwnd, 13, BUF_CHARS, gBuf)
+    RETURN BufText$()
+ENDFUNC
+
+FUNC ItemText$(hwnd AS INTEGER, get_msg AS INTEGER, len_msg AS INTEGER, at AS INTEGER)
+    DIM n AS INTEGER = Send(hwnd, len_msg, at, 0)
+    IF n <= 0 ORELSE n >= BUF_CHARS THEN RETURN ""
+    DIM got AS INTEGER = Send(hwnd, get_msg, at, gBuf)
+    RETURN BufText$()
+ENDFUNC
+
+FUNC ClassOf$(hwnd AS INTEGER)
+    DIM got AS ARRAY = DeskGetClass(hwnd, 128, 128)
+    DIM out$ = got[1]
+    RETURN LCASE$(out$)
+ENDFUNC
+
+FUNC BoxOf(hwnd AS INTEGER) AS ARRAY
+    DIM got AS ARRAY = DeskGetRect(hwnd, [0, 0])
+    DIM cells AS ARRAY = got[1]
+    DIM edges AS ARRAY = UNPACK("4n", PACK$("2d", cells[0], cells[1]))
+    DIM box AS ARRAY = [edges[0], edges[1], edges[2] - edges[0], edges[3] - edges[1]]
+    RETURN box
+ENDFUNC
+
+FUNC StyleBit(style AS INTEGER, bit_value AS INTEGER) AS BOOLEAN
+    DIM low AS INTEGER = ((style MOD 65536) + 65536) MOD 65536
+    RETURN INT(low / bit_value) MOD 2 = 1
+ENDFUNC
+
+' -- roles ------------------------------------------------------------
+
+' The role of a control from its window class and its style bits:
+' button, checkbox, radio, group, textbox, text, list, combobox, or the
+' class name for anything else.
+EXPORT FUNC ROLE$(class_name$, style AS INTEGER)
+    DIM kind$ = LCASE$(class_name$)
+    IF kind$ = "button" THEN
+        DIM sub_kind AS INTEGER = ((style MOD 16) + 16) MOD 16
+        IF sub_kind = 2 ORELSE sub_kind = 3 ORELSE sub_kind = 5 ORELSE sub_kind = 6 THEN RETURN "checkbox"
+        IF sub_kind = 4 ORELSE sub_kind = 9 THEN RETURN "radio"
+        IF sub_kind = 7 THEN RETURN "group"
+        RETURN "button"
+    ENDIF
+    IF kind$ = "edit" ORELSE STARTSWITH(kind$, "richedit") THEN RETURN "textbox"
+    IF kind$ = "static" THEN RETURN "text"
+    IF kind$ = "listbox" THEN RETURN "list"
+    IF kind$ = "combobox" THEN RETURN "combobox"
+    IF kind$ = "#32770" THEN RETURN "dialog"
+    RETURN kind$
+ENDFUNC
+
+' A caption as a name: the & of the access key and a closing colon go.
+EXPORT FUNC LABEL$(caption$)
+    DIM out$ = OneLine$(REPLACE$(REPLACE$(caption$, "&&", CHR$(2)), "&", ""))
+    out$ = REPLACE$(out$, CHR$(2), "&")
+    IF ENDSWITH(out$, ":") THEN out$ = TRIM$(LEFT$(out$, LEN(out$) - 1))
+    RETURN out$
+ENDFUNC
+
+FUNC Quoted$(s$)
+    RETURN CHR$(34) + s$ + CHR$(34)
+ENDFUNC
+
+' One control as fields joined by SEP$: handle, depth, role, name, value,
+' states, and the four numbers of its box on the screen.
+FUNC Entry$(hwnd AS INTEGER, depth AS INTEGER, role_name$, label$, value_text$, states$)
+    DIM box AS ARRAY = BoxOf(hwnd)
+    DIM out$ = STR$(hwnd) + SEP$ + STR$(depth) + SEP$ + role_name$ + SEP$ + label$ + SEP$ + value_text$ + SEP$ + TRIM$(states$)
+    RETURN out$ + SEP$ + STR$(box[0]) + SEP$ + STR$(box[1]) + SEP$ + STR$(box[2]) + SEP$ + STR$(box[3])
+ENDFUNC
+
+' The controls under a window, depth first. A text right before a field,
+' a list or a combobox is taken as its label and gets no line of its own;
+' the items of a list or combobox follow it as lines of their own.
+FUNC Collect(parent AS INTEGER, depth AS INTEGER, entries AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = entries
+    DIM hwnd AS INTEGER = DeskGetWindow(parent, 5)
+    DIM pending_label$ = ""
+    DIM pending_at AS INTEGER = -1
+    DIM style AS INTEGER = 0
+    DIM role_name$ = ""
+    DIM label$ = ""
+    DIM value_text$ = ""
+    DIM states$ = ""
+    DIM n_items AS INTEGER = 0
+    DIM picked AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM shown AS INTEGER = 0
+    DO WHILE hwnd <> 0
+        IF DeskIsVisible(hwnd) <> 0 THEN
+            style = DeskGetStyle(hwnd, -16)
+            role_name$ = ROLE$(ClassOf$(hwnd), style)
+            label$ = ""
+            value_text$ = ""
+            states$ = ""
+            IF DeskIsEnabled(hwnd) = 0 THEN states$ = states$ + " disabled"
+            IF role_name$ = "textbox" THEN
+                label$ = pending_label$
+                IF StyleBit(style, 32) THEN
+                    value_text$ = REPEAT$("*", Send(hwnd, 14, 0, 0))
+                ELSE
+                    value_text$ = OneLine$(RawText$(hwnd))
+                ENDIF
+                IF StyleBit(style, 2048) THEN states$ = states$ + " readonly"
+            ELSEIF role_name$ = "list" ORELSE role_name$ = "combobox" THEN
+                label$ = pending_label$
+                IF role_name$ = "combobox" THEN value_text$ = OneLine$(RawText$(hwnd))
+            ELSEIF role_name$ = "checkbox" ORELSE role_name$ = "radio" THEN
+                label$ = LABEL$(RawText$(hwnd))
+                picked = Send(hwnd, 240, 0, 0)
+                states$ = states$ + IIF(picked = 1, " checked", IIF(picked = 2, " checked=mixed", " unchecked"))
+            ELSE
+                label$ = LABEL$(RawText$(hwnd))
+            ENDIF
+            ' A label that was used by the control after it loses its own line.
+            IF LEN(pending_label$) > 0 ANDALSO label$ = pending_label$ ANDALSO pending_at = LEN(out) - 1 ANDALSO role_name$ <> "text" THEN
+                out = TAKE(pending_at, out)
+            ENDIF
+            pending_label$ = ""
+            pending_at = -1
+            IF hwnd = gFocus THEN states$ = states$ + " focused"
+            out = APPEND(out, Entry$(hwnd, depth, role_name$, label$, value_text$, states$))
+            IF role_name$ = "text" ANDALSO LEN(label$) > 0 THEN
+                pending_label$ = label$
+                pending_at = LEN(out) - 1
+            ENDIF
+            IF role_name$ = "list" ORELSE role_name$ = "combobox" THEN
+                n_items = Send(hwnd, IIF(role_name$ = "list", 395, 326), 0, 0)
+                picked = Send(hwnd, IIF(role_name$ = "list", 392, 327), 0, 0)
+                shown = n_items
+                IF shown > 50 THEN shown = 50
+                FOR k = 0 TO shown - 1
+                    IF role_name$ = "list" THEN
+                        value_text$ = ItemText$(hwnd, 393, 394, k)
+                    ELSE
+                        value_text$ = ItemText$(hwnd, 328, 329, k)
+                    ENDIF
+                    out = APPEND(out, Entry$(hwnd, depth + 1, "item", OneLine$(value_text$), "", IIF(k = picked, "selected", "")))
+                NEXT k
+                IF n_items > shown THEN out = APPEND(out, Entry$(hwnd, depth + 1, "more", STR$(n_items - shown) + " more items", "", ""))
+            ELSE
+                out = Collect(hwnd, depth + 1, out)
+            ENDIF
+        ENDIF
+        hwnd = DeskGetWindow(hwnd, 2)
+    LOOP
+    RETURN out
+ENDFUNC
+
+' The elements of a window through the UIA.* builtins, as entries. An
+' entry of this kind starts with u and the id of the element. The title
+' bar, scroll bars and what lies in them are left out.
+FUNC UiaEntries(win AS INTEGER) AS ARRAY
+    DIM rows AS ARRAY = SPLIT(UIA.DUMP$(win), CHR$(10))
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM skip_below AS INTEGER = -1
+    DIM depth AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        DIM f AS ARRAY = SPLIT(rows[i], SEP$)
+        IF LEN(f) >= 10 THEN
+            depth = VAL(f[1])
+            IF skip_below >= 0 ANDALSO depth > skip_below THEN CONTINUEFOR
+            skip_below = -1
+            IF f[2] = "titlebar" ORELSE f[2] = "scrollbar" ORELSE f[2] = "more" THEN
+                skip_below = depth
+                CONTINUEFOR
+            ENDIF
+            out = APPEND(out, "u" + f[0] + SEP$ + f[1] + SEP$ + f[2] + SEP$ + f[3] + SEP$ + f[4] + SEP$ + f[5] + SEP$ + f[6] + SEP$ + f[7] + SEP$ + f[8] + SEP$ + f[9])
+        ENDIF
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' TRUE when messages can read every window under the top one: a child
+' under its bare class name is a surface they cannot look into.
+FUNC AllReadable(entries AS ARRAY) AS BOOLEAN
+    DIM known$ = " button checkbox radio group textbox text list combobox item more "
+    IF LEN(entries) < 2 THEN RETURN FALSE
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO LEN(entries) - 1
+        DIM f AS ARRAY = SPLIT(entries[i], SEP$)
+        IF INSTR(known$, " " + f[2] + " ") < 0 THEN RETURN FALSE
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+
+FUNC HasUia() AS BOOLEAN
+    RETURN OS.FEATURE("UIA")
+ENDFUNC
+
+FUNC Entries(win AS INTEGER) AS ARRAY
+    NeedWindows()
+    IF DeskIsWindow(win) = 0 THEN THROW "DESK: the window is gone"
+    gFocus = FocusChild(win)
+    DIM style AS INTEGER = DeskGetStyle(win, -16)
+    DIM top_role$ = ROLE$(ClassOf$(win), style)
+    IF top_role$ <> "dialog" THEN top_role$ = "window"
+    DIM first AS ARRAY = [Entry$(win, 0, top_role$, OneLine$(RawText$(win)), "", "")]
+    IF gSource$ = "uia" THEN RETURN UiaEntries(win)
+    DIM found AS ARRAY = Collect(win, 1, first)
+    IF gSource$ = "auto" ANDALSO NOT AllReadable(found) ANDALSO HasUia() THEN RETURN UiaEntries(win)
+    RETURN found
+ENDFUNC
+
+' -- lines ------------------------------------------------------------
+
+' One line for a control: role "name" value="..." [states], and with a
+' box its place on the screen as box=x,y,width,height.
+EXPORT FUNC LINE$(role_name$, label$, value_text$, states$, box AS VARIANT = 0)
+    DIM row$ = role_name$ + " " + Quoted$(label$)
+    IF LEN(value_text$) > 0 THEN row$ = row$ + " value=" + Quoted$(value_text$)
+    IF LEN(TRIM$(states$)) > 0 THEN row$ = row$ + " [" + TRIM$(states$) + "]"
+    IF TYPEOF(box) = "ARRAY" THEN row$ = row$ + " box=" + STR$(box[0]) + "," + STR$(box[1]) + "," + STR$(box[2]) + "," + STR$(box[3])
+    RETURN row$
+ENDFUNC
+
+FUNC Render$(entries AS ARRAY, limit AS INTEGER, with_box AS BOOLEAN, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    DIM rows AS ARRAY = []
+    DIM n_rows AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM inside AS BOOLEAN = FALSE
+    DIM row$ = ""
+    FOR i = 0 TO LEN(entries) - 1
+        DIM f AS ARRAY = SPLIT(entries[i], SEP$)
+        DIM box AS ARRAY = [VAL(f[6]), VAL(f[7]), VAL(f[8]), VAL(f[9])]
+        inside = TRUE
+        IF with_box THEN inside = box[2] > 0 ANDALSO box[3] > 0 ANDALSO box[0] < x + w ANDALSO box[0] + box[2] > x ANDALSO box[1] < y + h ANDALSO box[1] + box[3] > y
+        IF inside THEN
+            IF with_box THEN
+                row$ = REPEAT$("  ", VAL(f[1])) + LINE$(f[2], f[3], f[4], f[5], box)
+            ELSE
+                row$ = REPEAT$("  ", VAL(f[1])) + LINE$(f[2], f[3], f[4], f[5])
+            ENDIF
+            IF n_rows < limit THEN rows = APPEND(rows, row$)
+            n_rows = n_rows + 1
+        ENDIF
+    NEXT i
+    IF n_rows > limit THEN rows = APPEND(rows, "... " + STR$(n_rows - limit) + " more lines")
+    RETURN JOIN(rows, CHR$(10))
+ENDFUNC
+
+' The window as text: one line per control, indented by depth.
+EXPORT FUNC SNAPSHOT$(win AS INTEGER, limit AS INTEGER = 400)
+    RETURN Render$(Entries(win), limit, FALSE, 0, 0, 0, 0)
+ENDFUNC
+
+' The controls of the window that touch a rectangle of the screen, each
+' line with its box.
+EXPORT FUNC AREA$(win AS INTEGER, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, limit AS INTEGER = 400)
+    RETURN Render$(Entries(win), limit, TRUE, x, y, w, h)
+ENDFUNC
+
+' The control at a point of the screen as one line with its box and the
+' color of the pixel there. "" where no window is.
+EXPORT FUNC AT$(x AS INTEGER, y AS INTEGER)
+    NeedWindows()
+    DIM hwnd AS INTEGER = DeskFromPoint(x + y * 4294967296)
+    IF hwnd = 0 THEN RETURN ""
+    DIM style AS INTEGER = DeskGetStyle(hwnd, -16)
+    DIM role_name$ = ROLE$(ClassOf$(hwnd), style)
+    DIM value_text$ = ""
+    DIM label$ = ""
+    IF role_name$ = "textbox" THEN
+        IF NOT StyleBit(style, 32) THEN value_text$ = OneLine$(RawText$(hwnd))
+    ELSE
+        label$ = LABEL$(RawText$(hwnd))
+    ENDIF
+    DIM dc AS INTEGER = DeskGetDC(0)
+    DIM pixel AS INTEGER = DeskGetPixel(dc, x, y)
+    DIM freed AS INTEGER = DeskReleaseDC(0, dc)
+    DIM row$ = LINE$(role_name$, label$, value_text$, IIF(DeskIsEnabled(hwnd) = 0, "disabled", ""), BoxOf(hwnd))
+    IF pixel >= 0 ANDALSO pixel < 16777216 THEN row$ = row$ + " px=rgb(" + STR$(pixel MOD 256) + ", " + STR$(INT(pixel / 256) MOD 256) + ", " + STR$(INT(pixel / 65536) MOD 256) + ")"
+    RETURN row$
+ENDFUNC
+
+' -- finding ----------------------------------------------------------
+
+' The visible windows of the desktop, one line each: handle, class, title.
+EXPORT FUNC WINDOWS$()
+    NeedWindows()
+    DIM rows AS ARRAY = []
+    DIM hwnd AS INTEGER = DeskGetWindow(DeskGetDesktopWindow(), 5)
+    DIM title$ = ""
+    DO WHILE hwnd <> 0
+        IF DeskIsVisible(hwnd) <> 0 THEN
+            title$ = ""
+            TRY
+                title$ = OneLine$(RawText$(hwnd))
+            CATCH
+                title$ = ""
+            ENDTRY
+            IF LEN(title$) > 0 THEN rows = APPEND(rows, STR$(hwnd) + " " + ClassOf$(hwnd) + " " + Quoted$(title$))
+        ENDIF
+        hwnd = DeskGetWindow(hwnd, 2)
+    LOOP
+    RETURN JOIN(rows, CHR$(10))
+ENDFUNC
+
+FUNC TopWindow(title_part$, class_name$) AS INTEGER
+    DIM hwnd AS INTEGER = DeskGetWindow(DeskGetDesktopWindow(), 5)
+    DIM title$ = ""
+    DIM wanted_class$ = LCASE$(class_name$)
+    DO WHILE hwnd <> 0
+        IF DeskIsVisible(hwnd) <> 0 THEN
+            IF LEN(wanted_class$) = 0 ORELSE ClassOf$(hwnd) = wanted_class$ THEN
+                title$ = ""
+                TRY
+                    title$ = RawText$(hwnd)
+                CATCH
+                    title$ = ""
+                ENDTRY
+                IF LEN(title$) > 0 ANDALSO INSTR(title$, title_part$) >= 0 THEN RETURN hwnd
+            ENDIF
+        ENDIF
+        hwnd = DeskGetWindow(hwnd, 2)
+    LOOP
+    RETURN 0
+ENDFUNC
+
+' The handle of the first visible window whose title holds title_part$,
+' waited for up to timeout_ms; 0 when none appears. class_name$ narrows
+' it to one window class, "#32770" for a dialog or a message box.
+EXPORT FUNC WINDOW(title_part$, timeout_ms AS DOUBLE = 0, class_name$ = "") AS INTEGER
+    NeedWindows()
+    DIM started AS DOUBLE = TICK()
+    DIM hwnd AS INTEGER = 0
+    DO
+        hwnd = TopWindow(title_part$, class_name$)
+        IF hwnd <> 0 THEN RETURN hwnd
+        IF TICK() - started >= timeout_ms THEN RETURN 0
+        SLEEP 25
+    LOOP
+ENDFUNC
+
+FUNC FindEntry$(win AS INTEGER, role_name$, label$, nth AS INTEGER)
+    DIM entries AS ARRAY = Entries(win)
+    DIM i AS INTEGER = 0
+    DIM seen AS INTEGER = 0
+    FOR i = 0 TO LEN(entries) - 1
+        DIM f AS ARRAY = SPLIT(entries[i], SEP$)
+        IF f[2] = role_name$ ANDALSO (LEN(label$) = 0 ORELSE f[3] = label$) THEN
+            seen = seen + 1
+            IF seen = nth THEN RETURN entries[i]
+        ENDIF
+    NEXT i
+    RETURN ""
+ENDFUNC
+
+' The child window that holds the keyboard focus in the program of a
+' window, 0 when the focus is on no child of it.
+FUNC FocusChild(win AS INTEGER) AS INTEGER
+    DIM size_cell AS ARRAY = UNPACK("d", PACK$("l", 72))
+    DIM got AS ARRAY = DeskThreadInfo(DeskThreadOf(win, 0), [size_cell[0], 0, 0, 0, 0, 0, 0, 0, 0])
+    DIM cells AS ARRAY = got[1]
+    DIM as_int AS ARRAY = UNPACK("l", PACK$("d", cells[2]))
+    DIM hwnd AS INTEGER = as_int[0]
+    IF hwnd = 0 ORELSE DeskIsChild(win, hwnd) = 0 THEN RETURN 0
+    RETURN hwnd
+ENDFUNC
+
+' Writes a text into a window with WM_SETTEXT.
+SUB SetText(hwnd AS INTEGER, txt$, caller$)
+    DIM chars AS INTEGER = DeskUtf8ToWide(65001, 0, txt$ + CHR$(0), -1, gBuf, BUF_CHARS)
+    IF chars = 0 THEN THROW caller$ + ": the text does not fit"
+    DIM done AS INTEGER = Send(hwnd, 12, 0, gBuf)
+ENDSUB
+
+' The id of the element when the entry was read through UI Automation,
+' 0 when it is a control read by messages or there is none. Raises for
+' a disabled element.
+FUNC UiaTarget(win AS INTEGER, role_name$, label$, nth AS INTEGER, caller$) AS INTEGER
+    DIM found$ = FindEntry$(win, role_name$, label$, nth)
+    IF NOT STARTSWITH(found$, "u") THEN RETURN 0
+    DIM f AS ARRAY = SPLIT(found$, SEP$)
+    IF INSTR(" " + f[5] + " ", " disabled ") >= 0 THEN THROW caller$ + ": the " + role_name$ + " " + Quoted$(label$) + " is disabled"
+    DIM element AS INTEGER = VAL(MID$(f[0], 1))
+    RETURN element
+ENDFUNC
+
+' Where the controls are read from. "messages": the Win32 controls of the
+' window. "uia": Windows UI Automation, on a build with the UIA flag.
+' "auto" (the start value): messages, and UI Automation for a window that
+' shows no control of its own to them.
+EXPORT SUB SOURCE(mode$)
+    DIM wanted$ = LCASE$(mode$)
+    IF wanted$ <> "auto" ANDALSO wanted$ <> "messages" ANDALSO wanted$ <> "uia" THEN THROW "DESK.SOURCE: auto, messages or uia"
+    IF wanted$ = "uia" ANDALSO NOT HasUia() THEN THROW "DESK.SOURCE: this build has no UIA"
+    gSource$ = wanted$
+ENDSUB
+
+' The handle of the control with this role and name, 0 when there is
+' none; for an element read through UI Automation its id of that read.
+' An empty name takes any control of the role, nth the nth match.
+EXPORT FUNC FIND(win AS INTEGER, role_name$, label$ = "", nth AS INTEGER = 1) AS INTEGER
+    DIM found$ = FindEntry$(win, role_name$, label$, nth)
+    IF LEN(found$) = 0 THEN RETURN 0
+    DIM f AS ARRAY = SPLIT(found$, SEP$)
+    DIM hwnd AS INTEGER = VAL(IIF(STARTSWITH(f[0], "u"), MID$(f[0], 1), f[0]))
+    RETURN hwnd
+ENDFUNC
+
+FUNC Need(win AS INTEGER, role_name$, label$, nth AS INTEGER, caller$) AS INTEGER
+    DIM hwnd AS INTEGER = FIND(win, role_name$, label$, nth)
+    IF hwnd = 0 THEN THROW caller$ + ": no " + role_name$ + " named " + Quoted$(label$)
+    IF DeskIsEnabled(hwnd) = 0 THEN THROW caller$ + ": the " + role_name$ + " " + Quoted$(label$) + " is disabled"
+    RETURN hwnd
+ENDFUNC
+
+' What a control holds: the text of a field or a combobox, the caption
+' of anything else.
+EXPORT FUNC VALUE$(win AS INTEGER, role_name$, label$ = "", nth AS INTEGER = 1)
+    DIM found$ = FindEntry$(win, role_name$, label$, nth)
+    IF LEN(found$) = 0 THEN THROW "DESK.VALUE$: no " + role_name$ + " named " + Quoted$(label$)
+    DIM f AS ARRAY = SPLIT(found$, SEP$)
+    IF STARTSWITH(f[0], "u") THEN RETURN IIF(LEN(f[4]) > 0, f[4], f[3])
+    DIM hwnd AS INTEGER = VAL(f[0])
+    RETURN RawText$(hwnd)
+ENDFUNC
+
+' -- acting -----------------------------------------------------------
+
+' A click on a control, posted as a message: a button is pressed, a
+' checkbox changes, anything else gets a mouse click in its middle. The
+' call returns at once; wait for what the click does with WAIT_TEXT.
+EXPORT SUB CLICK(win AS INTEGER, role_name$, label$ = "", nth AS INTEGER = 1)
+    DIM element AS INTEGER = UiaTarget(win, role_name$, label$, nth, "DESK.CLICK")
+    IF element > 0 THEN
+        DIM action$ = "invoke"
+        IF role_name$ = "checkbox" THEN action$ = "toggle"
+        IF role_name$ = "item" ORELSE role_name$ = "tabitem" ORELSE role_name$ = "radio" ORELSE role_name$ = "treeitem" ORELSE role_name$ = "cell" THEN action$ = "select"
+        DIM answer AS INTEGER = UIA.ACT(element, action$)
+        IF answer = 0 ANDALSO action$ <> "invoke" THEN answer = UIA.ACT(element, "invoke")
+        IF answer = 0 THEN THROW "DESK.CLICK: the " + role_name$ + " " + Quoted$(label$) + " offers no click"
+        EXITSUB
+    ENDIF
+    DIM hwnd AS INTEGER = Need(win, role_name$, label$, nth, "DESK.CLICK")
+    DIM posted AS INTEGER = 0
+    IF role_name$ = "button" ORELSE role_name$ = "checkbox" ORELSE role_name$ = "radio" THEN
+        posted = DeskPost(hwnd, 245, 0, 0)
+    ELSE
+        DIM box AS ARRAY = BoxOf(hwnd)
+        DIM spot AS INTEGER = INT(box[2] / 2) + INT(box[3] / 2) * 65536
+        posted = DeskPost(hwnd, 513, 1, spot)
+        posted = DeskPost(hwnd, 514, 0, spot)
+    ENDIF
+ENDSUB
+
+' Replaces what a text field holds; the window is told as after typing.
+EXPORT SUB FILL(win AS INTEGER, role_name$, label$, txt$, nth AS INTEGER = 1)
+    DIM element AS INTEGER = UiaTarget(win, role_name$, label$, nth, "DESK.FILL")
+    IF element > 0 THEN
+        IF UIA.SET(element, txt$) = 0 THEN
+            ' A program that edits a field in a window of its own, laid over
+            ' the field once it has the focus (Access), takes the text there.
+            DIM focused AS INTEGER = UIA.ACT(element, "focus")
+            SLEEP 150
+            DIM editor AS INTEGER = FocusChild(win)
+            DIM over_field AS BOOLEAN = FALSE
+            IF editor <> 0 THEN
+                DIM place_now AS ARRAY = SPLIT(FindEntry$(win, role_name$, label$, nth), SEP$)
+                DIM edit_box AS ARRAY = BoxOf(editor)
+                IF LEN(place_now) >= 10 THEN over_field = edit_box[0] >= VAL(place_now[6]) - 4 ANDALSO edit_box[1] >= VAL(place_now[7]) - 4 ANDALSO edit_box[0] + edit_box[2] <= VAL(place_now[6]) + VAL(place_now[8]) + 4 ANDALSO edit_box[1] + edit_box[3] <= VAL(place_now[7]) + VAL(place_now[9]) + 4
+            ENDIF
+            IF NOT over_field THEN THROW "DESK.FILL: the " + role_name$ + " " + Quoted$(label$) + " takes no text"
+            SetText(editor, txt$, "DESK.FILL")
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM hwnd AS INTEGER = Need(win, role_name$, label$, nth, "DESK.FILL")
+    DIM chars AS INTEGER = DeskUtf8ToWide(65001, 0, txt$ + CHR$(0), -1, gBuf, BUF_CHARS)
+    IF chars = 0 THEN THROW "DESK.FILL: the text does not fit"
+    DIM done AS INTEGER = Send(hwnd, 12, 0, gBuf)
+    ' EN_CHANGE to the parent, which WM_SETTEXT on a single-line field sends itself.
+    IF StyleBit(DeskGetStyle(hwnd, -16), 4) THEN done = DeskPost(DeskGetParent(hwnd), 273, DeskGetDlgCtrlID(hwnd) + 768 * 65536, hwnd)
+ENDSUB
+
+' The id of the element named item_text$ under the nth container of a
+' role, 0 when the container shows no such element.
+FUNC UiaItem(win AS INTEGER, role_name$, label$, item_text$, nth AS INTEGER) AS INTEGER
+    DIM entries AS ARRAY = Entries(win)
+    DIM i AS INTEGER = 0
+    DIM seen AS INTEGER = 0
+    DIM inside AS INTEGER = -1
+    FOR i = 0 TO LEN(entries) - 1
+        DIM f AS ARRAY = SPLIT(entries[i], SEP$)
+        IF inside >= 0 THEN
+            IF VAL(f[1]) <= inside THEN RETURN 0
+            IF f[3] = item_text$ THEN RETURN VAL(MID$(f[0], 1))
+        ELSEIF f[2] = role_name$ ANDALSO (LEN(label$) = 0 ORELSE f[3] = label$) THEN
+            seen = seen + 1
+            IF seen = nth THEN inside = VAL(f[1])
+        ENDIF
+    NEXT i
+    RETURN 0
+ENDFUNC
+
+SUB UiaChoose(win AS INTEGER, role_name$, label$, item_text$, nth AS INTEGER)
+    DIM element AS INTEGER = UiaItem(win, role_name$, label$, item_text$, nth)
+    DIM opened AS INTEGER = 0
+    IF element = 0 THEN
+        ' A closed combobox lists its items once it is open.
+        opened = UIA.ACT(UiaTarget(win, role_name$, label$, nth, "DESK.CHOOSE"), "expand")
+        SLEEP 150
+        element = UiaItem(win, role_name$, label$, item_text$, nth)
+    ENDIF
+    IF element = 0 THEN THROW "DESK.CHOOSE: no item " + Quoted$(item_text$)
+    IF UIA.ACT(element, "select") = 0 THEN
+        IF UIA.ACT(element, "invoke") = 0 THEN THROW "DESK.CHOOSE: the item " + Quoted$(item_text$) + " cannot be picked"
+    ENDIF
+    IF opened <> 0 THEN opened = UIA.ACT(UiaTarget(win, role_name$, label$, nth, "DESK.CHOOSE"), "collapse")
+ENDSUB
+
+' Picks the item of a list or a combobox by its text; the window is told
+' as after a pick by the user.
+EXPORT SUB CHOOSE(win AS INTEGER, role_name$, label$, item_text$, nth AS INTEGER = 1)
+    IF UiaTarget(win, role_name$, label$, nth, "DESK.CHOOSE") > 0 THEN
+        UiaChoose(win, role_name$, label$, item_text$, nth)
+        EXITSUB
+    ENDIF
+    DIM hwnd AS INTEGER = Need(win, role_name$, label$, nth, "DESK.CHOOSE")
+    DIM is_list AS BOOLEAN = role_name$ = "list"
+    IF NOT is_list ANDALSO role_name$ <> "combobox" THEN THROW "DESK.CHOOSE: a " + role_name$ + " has no items"
+    DIM chars AS INTEGER = DeskUtf8ToWide(65001, 0, item_text$ + CHR$(0), -1, gBuf, BUF_CHARS)
+    DIM at AS INTEGER = Send(hwnd, IIF(is_list, 418, 344), -1, gBuf)
+    IF at < 0 ORELSE at > 2000000000 THEN THROW "DESK.CHOOSE: no item " + Quoted$(item_text$)
+    DIM done AS INTEGER = Send(hwnd, IIF(is_list, 390, 334), at, 0)
+    done = DeskPost(DeskGetParent(hwnd), 273, DeskGetDlgCtrlID(hwnd) + 65536, hwnd)
+ENDSUB
+
+' The virtual key code, scan code and extended-key flag of a key name,
+' [] for a name that is no key.
+FUNC KeyCodes(key_name$) AS ARRAY
+    DIM wanted$ = LCASE$(key_name$)
+    DIM names AS ARRAY = ["enter", "tab", "escape", "space", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "left", "up", "right", "down"]
+    DIM vks AS ARRAY = [13, 9, 27, 32, 8, 46, 45, 36, 35, 33, 34, 37, 38, 39, 40]
+    DIM scans AS ARRAY = [28, 15, 1, 57, 14, 83, 82, 71, 79, 73, 81, 75, 72, 77, 80]
+    DIM at AS INTEGER = INDEXOF(names, wanted$)
+    IF at >= 0 THEN RETURN [vks[at], scans[at], IIF(at >= 5, 1, 0)]
+    IF LEN(wanted$) >= 2 ANDALSO LEFT$(wanted$, 1) = "f" THEN
+        DIM f_number AS INTEGER = VAL(MID$(wanted$, 1))
+        IF f_number >= 1 ANDALSO f_number <= 12 ANDALSO STR$(f_number) = MID$(wanted$, 1) THEN RETURN [111 + f_number, IIF(f_number <= 10, 58 + f_number, 76 + f_number), 0]
+    ENDIF
+    IF LEN(wanted$) = 1 THEN
+        DIM code AS INTEGER = ASC(UCASE$(wanted$))
+        IF (code >= 48 ANDALSO code <= 57) ORELSE (code >= 65 ANDALSO code <= 90) THEN RETURN [code, 0, 0]
+    ENDIF
+    RETURN []
+ENDFUNC
+
+' The control a key or a text goes to: the named one, else the one with
+' the keyboard focus, else the window.
+FUNC KeyTarget(win AS INTEGER, role_name$, label$, nth AS INTEGER, caller$) AS INTEGER
+    NeedWindows()
+    IF DeskIsWindow(win) = 0 THEN THROW caller$ + ": the window is gone"
+    DIM target AS INTEGER = 0
+    IF LEN(role_name$) > 0 THEN
+        DIM element AS INTEGER = UiaTarget(win, role_name$, label$, nth, caller$)
+        IF element > 0 THEN
+            DIM focused AS INTEGER = UIA.ACT(element, "focus")
+            SLEEP 150
+        ELSE
+            target = Need(win, role_name$, label$, nth, caller$)
+        ENDIF
+    ENDIF
+    IF target = 0 THEN target = FocusChild(win)
+    IF target = 0 THEN target = win
+    RETURN target
+ENDFUNC
+
+' The keyboard state of the input queue this thread is attached to, as
+' 256 bytes, with the bytes of Shift and Ctrl set as given.
+FUNC HeldState$(shift_down AS BOOLEAN, ctrl_down AS BOOLEAN)
+    DIM got AS ARRAY = DeskGetKeys([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    DIM cells AS ARRAY = got[1]
+    DIM state$ = ""
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 31
+        state$ = state$ + PACK$("d", cells[i])
+    NEXT i
+    state$ = LEFT$(state$, 16) + PACK$("2b", IIF(shift_down, 128, 0), IIF(ctrl_down, 128, 0)) + MID$(state$, 18)
+    RETURN state$
+ENDFUNC
+
+' Presses a key in the window. Names: "Enter", "Tab", "Escape", "Space",
+' "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+' "Left", "Up", "Right", "Down", "F1" to "F12", a letter or a digit. "Shift+"
+' and "Ctrl+" before the name hold those keys, as in "Shift+Tab" or
+' "Ctrl+S". Without a role the key goes to the control that has the
+' keyboard focus, with one to that control. The key is posted as a
+' message, so the real keyboard is not used.
+EXPORT SUB KEY(win AS INTEGER, key_name$, role_name$ = "", label$ = "", nth AS INTEGER = 1)
+    DIM parts AS ARRAY = SPLIT(key_name$, "+")
+    DIM shift_down AS BOOLEAN = FALSE
+    DIM ctrl_down AS BOOLEAN = FALSE
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(parts) - 2
+        DIM held$ = LCASE$(TRIM$(parts[i]))
+        IF held$ = "shift" THEN
+            shift_down = TRUE
+        ELSEIF held$ = "ctrl" THEN
+            ctrl_down = TRUE
+        ELSE
+            THROW "DESK.KEY: Shift+ or Ctrl+ before a key, not " + Quoted$(parts[i])
+        ENDIF
+    NEXT i
+    DIM codes AS ARRAY = KeyCodes(TRIM$(parts[LEN(parts) - 1]))
+    IF LEN(codes) = 0 THEN THROW "DESK.KEY: no key named " + Quoted$(key_name$)
+    DIM target AS INTEGER = KeyTarget(win, role_name$, label$, nth, "DESK.KEY")
+    DIM down_bits AS INTEGER = 1 + codes[1] * 65536 + codes[2] * 16777216
+    DIM posted AS INTEGER = 0
+    IF NOT shift_down ANDALSO NOT ctrl_down THEN
+        posted = DeskPost(target, 256, codes[0], down_bits)
+        posted = DeskPost(target, 257, codes[0], down_bits + 3221225472)
+        ' A key that makes a character does so one step later in the program;
+        ' the pause keeps what is sent next behind it.
+        IF DeskThisThread() <> DeskThreadOf(win, 0) THEN SLEEP 30
+        EXITSUB
+    ENDIF
+    ' The program asks for Shift and Ctrl when it works on the key, so
+    ' they are held in its keyboard state until it has.
+    DIM own_thread AS INTEGER = DeskThisThread()
+    DIM its_thread AS INTEGER = DeskThreadOf(win, 0)
+    IF own_thread = its_thread THEN THROW "DESK.KEY: no held keys for a window of the program itself"
+    IF DeskAttach(own_thread, its_thread, 1) = 0 THEN THROW "DESK.KEY: the window takes no held keys"
+    DIM before$ = HeldState$(INT(DeskKeyDown(16) / 32768) MOD 2 = 1, INT(DeskKeyDown(17) / 32768) MOD 2 = 1)
+    DIM held_cells AS ARRAY = UNPACK("32d", HeldState$(shift_down, ctrl_down))
+    DIM set_done AS ARRAY = DeskSetKeys(held_cells)
+    posted = DeskPost(target, 256, codes[0], down_bits)
+    posted = DeskPost(target, 257, codes[0], down_bits + 3221225472)
+    SLEEP 120
+    DIM back_cells AS ARRAY = UNPACK("32d", before$)
+    set_done = DeskSetKeys(back_cells)
+    posted = DeskAttach(own_thread, its_thread, 0)
+ENDSUB
+
+' Types a text into the window, character by character as the keyboard
+' would, at the caret of the control that has the keyboard focus, or of
+' the named one. A line end in the text is the Enter key. Posted as
+' messages, so the real keyboard is not used.
+EXPORT SUB TYPE_TEXT(win AS INTEGER, txt$, role_name$ = "", label$ = "", nth AS INTEGER = 1)
+    DIM target AS INTEGER = KeyTarget(win, role_name$, label$, nth, "DESK.TYPE_TEXT")
+    IF LEN(txt$) = 0 THEN EXITSUB
+    DIM chars AS INTEGER = DeskUtf8ToWide(65001, 0, txt$ + CHR$(0), -1, gBuf, BUF_CHARS)
+    IF chars = 0 THEN THROW "DESK.TYPE_TEXT: the text does not fit"
+    DIM n_cells AS INTEGER = INT((chars * 2 + 7) / 8)
+    DIM copied AS ARRAY = DeskCopyOut(ZEROS([n_cells]), gBuf, n_cells * 8)
+    DIM cells AS ARRAY = copied[1]
+    DIM raw$ = ""
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n_cells - 1
+        raw$ = raw$ + PACK$("d", cells[i])
+    NEXT i
+    DIM units AS ARRAY = UNPACK(STR$(chars - 1) + "s", raw$)
+    DIM posted AS INTEGER = 0
+    DIM unit AS INTEGER = 0
+    FOR i = 0 TO LEN(units) - 1
+        unit = units[i]
+        IF unit = 10 THEN
+            IF i > 0 ANDALSO units[i - 1] = 13 THEN CONTINUEFOR
+            unit = 13
+        ENDIF
+        posted = DeskPost(target, 258, unit, 1)
+    NEXT i
+ENDSUB
+
+' Asks the window to close, as its close button does.
+EXPORT SUB DISMISS(win AS INTEGER)
+    DIM posted AS INTEGER = DeskPost(win, 16, 0, 0)
+ENDSUB
+
+' -- waiting ----------------------------------------------------------
+
+' Waits until the text of the window, as SNAPSHOT$ gives it, holds txt$.
+' FALSE when the time runs out or the window is gone.
+EXPORT FUNC WAIT_TEXT(win AS INTEGER, txt$, timeout_ms AS DOUBLE = 5000) AS BOOLEAN
+    DIM started AS DOUBLE = TICK()
+    DIM seen$ = ""
+    DO
+        IF DeskIsWindow(win) = 0 THEN RETURN FALSE
+        seen$ = SNAPSHOT$(win, 100000)
+        IF INSTR(seen$, txt$) >= 0 THEN RETURN TRUE
+        IF TICK() - started >= timeout_ms THEN RETURN FALSE
+        SLEEP 20
+    LOOP
+ENDFUNC
+
+' Waits until the window is closed.
+EXPORT FUNC WAIT_GONE(win AS INTEGER, timeout_ms AS DOUBLE = 5000) AS BOOLEAN
+    NeedWindows()
+    DIM started AS DOUBLE = TICK()
+    DO
+        IF DeskIsWindow(win) = 0 THEN RETURN TRUE
+        IF TICK() - started >= timeout_ms THEN RETURN FALSE
+        SLEEP 20
+    LOOP
+ENDFUNC
+
+' A picture of the window, for the case a check failed.
+EXPORT SUB SHOT(win AS INTEGER, png_path$)
+    NeedWindows()
+    DIM title$ = RawText$(win)
+    DIM done AS INTEGER = OS.SCREENSHOT(png_path$, "window", title$)
+    IF done <> 0 THEN THROW "DESK.SHOT: no picture of " + Quoted$(title$)
+ENDSUB

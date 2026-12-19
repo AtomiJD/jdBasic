@@ -7,6 +7,15 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **GUI tests as text** (#1761): the library module `CDP` reads and drives
+  a web page in Chrome, Chromium or Edge over the DevTools Protocol, and
+  `DESK` a native Windows window through window messages, both as one line
+  per control with role, name, value and states, with clicks, typing and
+  waits by role and name and no picture. The build flag `UIA`
+  (`OS.FEATURE("UIA")`, Windows) adds `UIA.DUMP$`, `UIA.AT$`, `UIA.ACT`
+  and `UIA.SET`, a client for Windows UI Automation that reaches programs
+  which draw their own controls, on both backends. The Windows packs are
+  built without `UIA` so far.
 - **Compressed glTF and KTX2 pictures in SCENE** (#1446): the build flag
   `MESHOPT` (with `OPENGL`; `OS.FEATURE("MESHOPT")`) compiles in the decoder
   of meshoptimizer v1.3 (MIT, `libs/meshoptimizer`), and `SCENE.LOAD`

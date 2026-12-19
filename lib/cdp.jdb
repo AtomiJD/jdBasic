@@ -1,0 +1,981 @@
+' cdp.jdb - a web page read and driven as text: Chrome or Edge over the
+' DevTools protocol, for GUI tests that need no picture and no mouse.
+'
+'   IMPORT CDP
+'   DIM page AS MAP = CDP.LAUNCH("http://127.0.0.1:8080/")
+'   PRINT CDP.SNAPSHOT$(page)                  ' roles, names, values, states
+'   PRINT CDP.AREA$(page, 300, 200, 400, 120)  ' the same for a rectangle, with colors
+'   CDP.FILL(page, "textbox", "Customer", "ACME Ltd")
+'   CDP.CLICK(page, "button", "Save order")
+'   IF NOT CDP.WAIT_TEXT(page, "Saved") THEN CDP.SHOT(page, "failed.png")
+'   CDP.QUIT(page)
+'
+' The page comes back as its accessibility tree, one line per control,
+' so a test compares text and takes a screenshot only when a check
+' fails. Clicks and keys go to the page, not to the real cursor, and the
+' browser runs without a window unless asked. The WebSocket client the
+' protocol needs is written on NET.*.
+' Stands in for: playwright, selenium, pyppeteer.
+' version: 1.0.0
+
+EXPORT MODULE CDP
+
+DIM gNextId AS INTEGER = 0
+
+' -- WebSocket frames -------------------------------------------------
+
+FUNC Crlf$()
+    RETURN CHR$(13) + CHR$(10)
+ENDFUNC
+
+' One final frame from client to server. The mask key is zero, so the
+' payload travels as it is.
+FUNC FrameOp$(opcode AS INTEGER, payload$)
+    DIM n AS INTEGER = LEN(payload$)
+    DIM hd$ = CHR$(128 + opcode)
+    IF n < 126 THEN
+        hd$ = hd$ + CHR$(128 + n)
+    ELSEIF n < 65536 THEN
+        hd$ = hd$ + CHR$(254) + CHR$(INT(n / 256)) + CHR$(n MOD 256)
+    ELSE
+        hd$ = hd$ + CHR$(255) + REPEAT$(CHR$(0), 4)
+        hd$ = hd$ + CHR$(INT(n / 16777216) MOD 256) + CHR$(INT(n / 65536) MOD 256)
+        hd$ = hd$ + CHR$(INT(n / 256) MOD 256) + CHR$(n MOD 256)
+    ENDIF
+    RETURN hd$ + REPEAT$(CHR$(0), 4) + payload$
+ENDFUNC
+
+' The bytes of a text frame that carries txt$.
+EXPORT FUNC FRAME$(txt$)
+    RETURN FrameOp$(1, txt$)
+ENDFUNC
+
+' How many length bytes follow the first two bytes of a frame.
+FUNC FrameExtra(second_byte AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = second_byte MOD 128
+    IF n = 126 THEN RETURN 2
+    IF n = 127 THEN RETURN 8
+    RETURN 0
+ENDFUNC
+
+' The payload length from a frame header with its length bytes.
+FUNC FrameLen(hd$) AS DOUBLE
+    DIM n AS DOUBLE = BYTEAT(hd$, 1) MOD 128
+    IF n = 126 THEN RETURN BYTEAT(hd$, 2) * 256 + BYTEAT(hd$, 3)
+    IF n = 127 THEN RETURN ((BYTEAT(hd$, 6) * 256 + BYTEAT(hd$, 7)) * 256 + BYTEAT(hd$, 8)) * 256 + BYTEAT(hd$, 9)
+    RETURN n
+ENDFUNC
+
+' The first frame in buf$ as a map: complete, fin, opcode, text, used
+' (the bytes it took). A buffer that ends inside the frame answers
+' complete = FALSE.
+EXPORT FUNC UNFRAME(buf$) AS MAP
+    DIM out AS MAP
+    out{"complete"} = FALSE
+    out{"fin"} = FALSE
+    out{"opcode"} = 0
+    out{"text"} = ""
+    out{"used"} = 0
+    IF LEN(buf$) < 2 THEN RETURN out
+    DIM b1 AS INTEGER = BYTEAT(buf$, 1)
+    DIM extra AS INTEGER = FrameExtra(b1)
+    IF LEN(buf$) < 2 + extra THEN RETURN out
+    DIM n AS DOUBLE = FrameLen(LEFT$(buf$, 2 + extra))
+    DIM at AS INTEGER = 2 + extra
+    IF b1 >= 128 THEN
+        IF LEN(buf$) < at + 4 THEN RETURN out
+        IF MID$(buf$, at, 4) <> REPEAT$(CHR$(0), 4) THEN THROW "CDP.UNFRAME: frame masked with a key"
+        at = at + 4
+    ENDIF
+    IF LEN(buf$) < at + n THEN RETURN out
+    out{"complete"} = TRUE
+    out{"fin"} = BYTEAT(buf$, 0) >= 128
+    out{"opcode"} = BYTEAT(buf$, 0) MOD 16
+    out{"text"} = MID$(buf$, at, n)
+    out{"used"} = at + n
+    RETURN out
+ENDFUNC
+
+' -- socket -----------------------------------------------------------
+
+FUNC ReadN$(sock AS INTEGER, n_bytes AS DOUBLE, wait_ms AS DOUBLE)
+    DIM buf$ = ""
+    DIM part$ = ""
+    DIM started AS DOUBLE = TICK()
+    DO WHILE LEN(buf$) < n_bytes
+        part$ = NET.RECV$(sock, n_bytes - LEN(buf$), 250)
+        buf$ = buf$ + part$
+        IF LEN(part$) = 0 THEN
+            IF NOT NET.ALIVE(sock) THEN THROW "CDP: the browser closed the connection"
+            IF TICK() - started > wait_ms THEN THROW "CDP: no answer from the browser within " + STR$(wait_ms) + " ms"
+        ENDIF
+    LOOP
+    RETURN buf$
+ENDFUNC
+
+' The next whole text message: continuation frames joined, pings answered.
+FUNC RecvMessage$(sock AS INTEGER, wait_ms AS DOUBLE)
+    DIM msg$ = ""
+    DIM whole AS BOOLEAN = FALSE
+    DIM hd$ = ""
+    DIM body$ = ""
+    DIM b0 AS INTEGER = 0
+    DIM opcode AS INTEGER = 0
+    DIM extra AS INTEGER = 0
+    DIM n AS DOUBLE = 0
+    DIM sent AS INTEGER = 0
+    DO WHILE NOT whole
+        hd$ = ReadN$(sock, 2, wait_ms)
+        b0 = BYTEAT(hd$, 0)
+        opcode = b0 MOD 16
+        extra = FrameExtra(BYTEAT(hd$, 1))
+        IF extra > 0 THEN hd$ = hd$ + ReadN$(sock, extra, wait_ms)
+        n = FrameLen(hd$)
+        body$ = ""
+        IF n > 0 THEN body$ = ReadN$(sock, n, wait_ms)
+        IF opcode = 8 THEN THROW "CDP: the browser closed the connection"
+        IF opcode = 9 THEN sent = NET.SEND(sock, FrameOp$(10, body$))
+        IF opcode <= 2 THEN
+            msg$ = msg$ + body$
+            whole = b0 >= 128
+        ENDIF
+    LOOP
+    RETURN msg$
+ENDFUNC
+
+FUNC WsOpen(tcp_port AS INTEGER, ws_path$) AS INTEGER
+    DIM sock AS INTEGER = NET.CONNECT("127.0.0.1", tcp_port, 3000)
+    IF sock = 0 THEN THROW "CDP: " + NET.ERROR$()
+    DIM req$ = "GET " + ws_path$ + " HTTP/1.1" + Crlf$()
+    req$ = req$ + "Host: 127.0.0.1:" + STR$(tcp_port) + Crlf$()
+    req$ = req$ + "Upgrade: websocket" + Crlf$() + "Connection: Upgrade" + Crlf$()
+    req$ = req$ + "Sec-WebSocket-Key: " + CODEC.BASE64_ENCODE$(CODEC.RANDOMBYTES$(16)) + Crlf$()
+    req$ = req$ + "Sec-WebSocket-Version: 13" + Crlf$() + Crlf$()
+    DIM sent AS INTEGER = NET.SEND(sock, req$)
+    DIM hdr$ = NET.RECVLINE$(sock, 3000)
+    IF INSTR(hdr$, " 101 ") < 0 THEN
+        DIM closed AS BOOLEAN = NET.CLOSE(sock)
+        THROW "CDP: the browser refused the WebSocket: " + hdr$
+    ENDIF
+    DO WHILE LEN(hdr$) > 0
+        hdr$ = NET.RECVLINE$(sock, 3000)
+    LOOP
+    RETURN sock
+ENDFUNC
+
+' The body of a GET on the browser's own debugging port.
+FUNC HttpGet$(tcp_port AS INTEGER, url_path$)
+    DIM sock AS INTEGER = NET.CONNECT("127.0.0.1", tcp_port, 1000)
+    IF sock = 0 THEN RETURN ""
+    DIM req$ = "GET " + url_path$ + " HTTP/1.1" + Crlf$() + "Host: 127.0.0.1:" + STR$(tcp_port) + Crlf$() + Crlf$()
+    DIM sent AS INTEGER = NET.SEND(sock, req$)
+    DIM hdr$ = NET.RECVLINE$(sock, 3000)
+    DIM body_len AS DOUBLE = 0
+    DO WHILE LEN(hdr$) > 0
+        IF STARTSWITH(LCASE$(hdr$), "content-length:") THEN body_len = VAL(TRIM$(MID$(hdr$, 15)))
+        hdr$ = NET.RECVLINE$(sock, 3000)
+    LOOP
+    DIM body$ = ""
+    IF body_len > 0 THEN body$ = ReadN$(sock, body_len, 5000)
+    DIM closed AS BOOLEAN = NET.CLOSE(sock)
+    RETURN body$
+ENDFUNC
+
+' -- the protocol -----------------------------------------------------
+
+' One protocol command, for example CDP.CMD(page, "Page.reload", 0).
+' Answers its result map; an error of the browser is raised.
+EXPORT FUNC CMD(conn AS MAP, meth$, args AS VARIANT = 0) AS MAP
+    gNextId = gNextId + 1
+    DIM my_id AS INTEGER = gNextId
+    DIM req AS MAP
+    req{"id"} = my_id
+    req{"method"} = meth$
+    IF TYPEOF(args) = "OBJECT" THEN req{"params"} = args
+    DIM sock AS INTEGER = conn{"sock"}
+    DIM sent AS INTEGER = NET.SEND(sock, FRAME$(JSON.STRINGIFY$(req)))
+    DIM raw$ = ""
+    DIM reply AS MAP
+    DIM mine AS BOOLEAN = FALSE
+    DO WHILE NOT mine
+        raw$ = RecvMessage$(sock, 30000)
+        reply = JSON.PARSE(raw$)
+        IF MAP.EXISTS(reply, "id") THEN mine = reply{"id"} = my_id
+    LOOP
+    IF MAP.EXISTS(reply, "error") THEN
+        DIM fault AS MAP = reply{"error"}
+        DIM reason$ = fault{"message"}
+        THROW "CDP." + meth$ + ": " + reason$
+    ENDIF
+    DIM res AS MAP = reply{"result"}
+    RETURN res
+ENDFUNC
+
+' The value of a JavaScript expression in the page. A promise is
+' awaited; undefined answers NONE; an exception in the page is raised.
+EXPORT FUNC JS(conn AS MAP, expr$) AS VARIANT
+    DIM args AS MAP
+    args{"expression"} = expr$
+    args{"returnByValue"} = TRUE
+    args{"awaitPromise"} = TRUE
+    DIM res AS MAP = CMD(conn, "Runtime.evaluate", args)
+    IF MAP.EXISTS(res, "exceptionDetails") THEN
+        DIM details AS MAP = res{"exceptionDetails"}
+        DIM reason$ = details{"text"}
+        IF MAP.EXISTS(details, "exception") THEN
+            DIM thrown AS MAP = details{"exception"}
+            IF MAP.EXISTS(thrown, "description") THEN reason$ = thrown{"description"}
+        ENDIF
+        THROW "CDP.JS: " + reason$
+    ENDIF
+    DIM inner AS MAP = res{"result"}
+    IF NOT MAP.EXISTS(inner, "value") THEN RETURN NONE
+    RETURN inner{"value"}
+ENDFUNC
+
+FUNC JsStr$(s$)
+    RETURN JSON.STRINGIFY$(s$)
+ENDFUNC
+
+' -- browser ----------------------------------------------------------
+
+' The Chrome or Edge this machine has, or "". The variable JDB_BROWSER
+' names another one.
+EXPORT FUNC BROWSER$()
+    DIM named$ = GETENV$("JDB_BROWSER")
+    IF LEN(named$) > 0 THEN RETURN named$
+    DIM places AS ARRAY = []
+    IF UCASE$(OS.GETOS$()) = "WINDOWS" THEN
+        places = APPEND(places, GETENV$("ProgramFiles") + "/Google/Chrome/Application/chrome.exe")
+        places = APPEND(places, GETENV$("ProgramFiles(x86)") + "/Google/Chrome/Application/chrome.exe")
+        places = APPEND(places, GETENV$("LOCALAPPDATA") + "/Google/Chrome/Application/chrome.exe")
+        places = APPEND(places, GETENV$("ProgramFiles(x86)") + "/Microsoft/Edge/Application/msedge.exe")
+        places = APPEND(places, GETENV$("ProgramFiles") + "/Microsoft/Edge/Application/msedge.exe")
+    ELSE
+        places = APPEND(places, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        places = APPEND(places, "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
+        places = APPEND(places, "/usr/bin/google-chrome")
+        places = APPEND(places, "/usr/bin/chromium")
+        places = APPEND(places, "/usr/bin/chromium-browser")
+        places = APPEND(places, "/snap/bin/chromium")
+    ENDIF
+    DIM i AS INTEGER = 0
+    DIM slot_of$ = ""
+    FOR i = 0 TO LEN(places) - 1
+        slot_of$ = places[i]
+        IF FILE.EXISTS(slot_of$) THEN RETURN slot_of$
+    NEXT i
+    RETURN ""
+ENDFUNC
+
+FUNC PageSocket(tcp_port AS INTEGER) AS INTEGER
+    DIM listing$ = ""
+    DIM tries AS INTEGER = 0
+    DO WHILE LEN(listing$) = 0 ANDALSO tries < 100
+        listing$ = HttpGet$(tcp_port, "/json/list")
+        IF LEN(listing$) = 0 THEN SLEEP 50
+        tries = tries + 1
+    LOOP
+    IF LEN(listing$) = 0 THEN THROW "CDP: no browser answers on port " + STR$(tcp_port)
+    DIM targets AS ARRAY = JSON.PARSE(listing$)
+    DIM i AS INTEGER = 0
+    DIM kind$ = ""
+    DIM ws_url$ = ""
+    FOR i = 0 TO LEN(targets) - 1
+        DIM target AS MAP = targets[i]
+        kind$ = target{"type"}
+        IF kind$ = "page" ANDALSO LEN(ws_url$) = 0 THEN ws_url$ = target{"webSocketDebuggerUrl"}
+    NEXT i
+    IF LEN(ws_url$) = 0 THEN THROW "CDP: the browser on port " + STR$(tcp_port) + " has no page"
+    RETURN WsOpen(tcp_port, MID$(ws_url$, INSTR(ws_url$, "/devtools/")))
+ENDFUNC
+
+' Connects to a browser that was started with --remote-debugging-port.
+' CDP.QUIT then closes the connection and leaves that browser running.
+EXPORT FUNC ATTACH(tcp_port AS INTEGER) AS MAP
+    DIM conn AS MAP
+    conn{"sock"} = PageSocket(tcp_port)
+    conn{"port"} = tcp_port
+    conn{"pid"} = 0
+    conn{"profile"} = ""
+    RETURN conn
+ENDFUNC
+
+' Starts a browser with a profile of its own and opens url$ in it.
+' opts: "browser" (path), "headless" (default TRUE), "width", "height".
+EXPORT FUNC LAUNCH(url$ = "about:blank", opts AS VARIANT = 0) AS MAP
+    DIM exe$ = BROWSER$()
+    DIM headless AS BOOLEAN = TRUE
+    DIM win_w AS INTEGER = 1280
+    DIM win_h AS INTEGER = 800
+    IF TYPEOF(opts) = "OBJECT" THEN
+        IF MAP.EXISTS(opts, "browser") THEN exe$ = opts{"browser"}
+        IF MAP.EXISTS(opts, "headless") THEN headless = opts{"headless"}
+        IF MAP.EXISTS(opts, "width") THEN win_w = opts{"width"}
+        IF MAP.EXISTS(opts, "height") THEN win_h = opts{"height"}
+    ENDIF
+    IF LEN(exe$) = 0 THEN THROW "CDP.LAUNCH: no Chrome or Edge found; set JDB_BROWSER"
+    DIM profile$ = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    DIM flags AS ARRAY = ["--remote-debugging-port=0", "--user-data-dir=" + profile$]
+    flags = APPEND(flags, "--no-first-run")
+    flags = APPEND(flags, "--no-default-browser-check")
+    flags = APPEND(flags, "--window-size=" + STR$(win_w) + "," + STR$(win_h))
+    IF headless THEN flags = APPEND(flags, "--headless=new")
+    flags = APPEND(flags, "about:blank")
+    DIM spawn_opts AS MAP
+    spawn_opts{"hidden"} = TRUE
+    spawn_opts{"output"} = profile$ + "/browser.log"
+    DIM pid AS INTEGER = OS.SPAWN(exe$, flags, spawn_opts)
+
+    ' The browser writes the port it picked into its profile.
+    DIM port_file$ = profile$ + "/DevToolsActivePort"
+    DIM tcp_port AS INTEGER = 0
+    DIM started AS DOUBLE = TICK()
+    DIM port_text$ = ""
+    DO WHILE tcp_port = 0 ANDALSO TICK() - started < 20000
+        IF FILE.EXISTS(port_file$) THEN
+            port_text$ = TXTREADER$(port_file$)
+            IF INSTR(port_text$, CHR$(10)) >= 0 THEN tcp_port = VAL(LEFT$(port_text$, INSTR(port_text$, CHR$(10))))
+        ENDIF
+        IF tcp_port = 0 THEN SLEEP 25
+    LOOP
+    DIM conn AS MAP
+    conn{"sock"} = 0
+    conn{"port"} = tcp_port
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    DIM failure$ = ""
+    IF tcp_port = 0 THEN failure$ = "CDP.LAUNCH: the browser did not open a debugging port"
+    IF LEN(failure$) = 0 THEN
+        TRY
+            conn{"sock"} = PageSocket(tcp_port)
+            IF url$ <> "about:blank" THEN NAVIGATE(conn, url$)
+        CATCH
+            failure$ = ERRMSG$
+        ENDTRY
+    ENDIF
+    IF LEN(failure$) > 0 THEN
+        QUIT(conn)
+        THROW failure$
+    ENDIF
+    RETURN conn
+ENDFUNC
+
+' Opens url$ and waits until the page has loaded.
+EXPORT SUB NAVIGATE(conn AS MAP, url$, timeout_ms AS DOUBLE = 15000)
+    DIM args AS MAP
+    args{"url"} = url$
+    DIM res AS MAP = CMD(conn, "Page.navigate", args)
+    IF MAP.EXISTS(res, "errorText") THEN
+        DIM reason$ = res{"errorText"}
+        THROW "CDP.NAVIGATE: " + reason$ + " (" + url$ + ")"
+    ENDIF
+    IF NOT WAIT_JS(conn, "document.readyState === 'complete'", timeout_ms) THEN THROW "CDP.NAVIGATE: " + url$ + " did not finish loading"
+ENDSUB
+
+SUB RemoveTree(folder$)
+    DIM entries AS ARRAY = FILE.LIST(folder$ + "/*", TRUE)
+    DIM i AS INTEGER = 0
+    DIM entry$ = ""
+    DIM kind$ = ""
+    FOR i = 0 TO LEN(entries) - 1
+        entry$ = entries[i, 0]
+        kind$ = entries[i, 2]
+        IF kind$ = "DIR" THEN
+            RemoveTree(folder$ + "/" + entry$)
+        ELSE
+            TRY
+                KILL folder$ + "/" + entry$
+            CATCH
+            ENDTRY
+        ENDIF
+    NEXT i
+    TRY
+        RMDIR folder$
+    CATCH
+    ENDTRY
+ENDSUB
+
+' Closes the connection. A browser CDP.LAUNCH started is ended and its
+' profile folder removed.
+EXPORT SUB QUIT(conn AS MAP)
+    DIM sock AS INTEGER = conn{"sock"}
+    DIM pid AS INTEGER = conn{"pid"}
+    DIM profile$ = conn{"profile"}
+    IF sock <> 0 ANDALSO pid <> 0 THEN
+        TRY
+            DIM bye AS MAP = CMD(conn, "Browser.close", 0)
+        CATCH
+        ENDTRY
+    ENDIF
+    IF sock <> 0 THEN
+        DIM closed AS BOOLEAN = NET.CLOSE(sock)
+    ENDIF
+    conn{"sock"} = 0
+    IF pid <> 0 THEN
+        DIM exit_code AS VARIANT = OS.WAIT(pid, 5000)
+        IF TYPEOF(exit_code) = "NONE" THEN
+            DIM killed AS BOOLEAN = OS.KILL(pid)
+            exit_code = OS.WAIT(pid, 2000)
+        ENDIF
+        conn{"pid"} = 0
+    ENDIF
+    ' Only a folder this module made is removed.
+    IF ENDSWITH(profile$, "_profile") ANDALSO FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN
+        DIM attempt AS INTEGER = 0
+        DO WHILE FILE.EXISTS(profile$) ANDALSO attempt < 10
+            RemoveTree(profile$)
+            IF FILE.EXISTS(profile$) THEN SLEEP 100
+            attempt = attempt + 1
+        LOOP
+    ENDIF
+ENDSUB
+
+' -- the page as text -------------------------------------------------
+
+FUNC AxVal$(ax AS MAP, field$)
+    IF NOT MAP.EXISTS(ax, field$) THEN RETURN ""
+    DIM holder AS MAP = ax{field$}
+    IF NOT MAP.EXISTS(holder, "value") THEN RETURN ""
+    RETURN "" + holder{"value"}
+ENDFUNC
+
+FUNC OneLine$(s$)
+    DIM flat$ = REPLACE$(REPLACE$(s$, CHR$(13), " "), CHR$(10), " ")
+    RETURN TRIM$(flat$)
+ENDFUNC
+
+' The states worth a word: checked, disabled, expanded and the like.
+FUNC AxStates$(ax AS MAP)
+    IF NOT MAP.EXISTS(ax, "properties") THEN RETURN ""
+    DIM props AS ARRAY = ax{"properties"}
+    DIM out$ = ""
+    DIM i AS INTEGER = 0
+    DIM key$ = ""
+    DIM v$ = ""
+    FOR i = 0 TO LEN(props) - 1
+        DIM prop AS MAP = props[i]
+        key$ = prop{"name"}
+        v$ = LCASE$(AxVal$(prop, "value"))
+        IF INSTR("|checked|pressed|disabled|expanded|selected|required|invalid|focused|readonly|", "|" + key$ + "|") >= 0 THEN
+            IF v$ = "true" THEN
+                out$ = out$ + " " + key$
+            ELSEIF v$ = "false" THEN
+                IF key$ = "checked" THEN out$ = out$ + " unchecked"
+                IF key$ = "expanded" THEN out$ = out$ + " collapsed"
+            ELSE
+                out$ = out$ + " " + key$ + "=" + v$
+            ENDIF
+        ENDIF
+    NEXT i
+    IF LEN(out$) = 0 THEN RETURN ""
+    RETURN " [" + TRIM$(out$) + "]"
+ENDFUNC
+
+FUNC SilentRole(role_name$) AS BOOLEAN
+    RETURN INSTR("|generic|none|InlineTextBox|LabelText|LineBreak|MenuListPopup|", "|" + role_name$ + "|") >= 0
+ENDFUNC
+
+' The text under a node, for a control that carries no name of its own.
+' A node with controls under it answers "": its lines say it better.
+FUNC FoldText$(nodes AS ARRAY, slot_of AS MAP, start_at AS INTEGER)
+    DIM pending AS ARRAY = [start_at]
+    DIM top AS INTEGER = 1
+    DIM out$ = ""
+    DIM at AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM child_id$ = ""
+    DIM role_name$ = ""
+    DIM hidden AS BOOLEAN = FALSE
+    DO WHILE top > 0 ANDALSO LEN(out$) < 200
+        top = top - 1
+        at = pending[top]
+        DIM ax AS MAP = nodes[at]
+        role_name$ = AxVal$(ax, "role")
+        hidden = ax{"ignored"}
+        IF role_name$ = "StaticText" THEN
+            out$ = out$ + " " + AxVal$(ax, "name")
+        ELSEIF at <> start_at ANDALSO NOT hidden ANDALSO NOT SilentRole(role_name$) THEN
+            RETURN ""
+        ENDIF
+        IF MAP.EXISTS(ax, "childIds") THEN
+            DIM kids AS ARRAY = ax{"childIds"}
+            FOR k = LEN(kids) - 1 TO 0 STEP -1
+                child_id$ = kids[k]
+                IF MAP.EXISTS(slot_of, child_id$) THEN
+                    IF top < LEN(pending) THEN
+                        pending[top] = slot_of{child_id$}
+                    ELSE
+                        pending = APPEND(pending, slot_of{child_id$})
+                    ENDIF
+                    top = top + 1
+                ENDIF
+            NEXT k
+        ENDIF
+    LOOP
+    RETURN OneLine$(out$)
+ENDFUNC
+
+' The nodes of Accessibility.getFullAXTree as text, in document order:
+' one line per control with its role, name, value and states, indented
+' by depth. root_backend limits it to the subtree of one DOM node, limit
+' to that many lines. hints maps a DOM node id to a text that is added to
+' the line of that node; with only, a map of DOM node ids, the nodes that
+' are not in it get no line.
+EXPORT FUNC RENDER$(nodes AS ARRAY, root_backend AS INTEGER = 0, limit AS INTEGER = 400, hints AS VARIANT = 0, only AS VARIANT = 0)
+    DIM filtered AS BOOLEAN = TYPEOF(only) = "OBJECT"
+    DIM hinted AS BOOLEAN = TYPEOF(hints) = "OBJECT"
+    DIM hint_key$ = ""
+    DIM total AS INTEGER = LEN(nodes)
+    DIM slot_of AS MAP
+    DIM root_at AS INTEGER = -1
+    DIM i AS INTEGER = 0
+    DIM node_id$ = ""
+    FOR i = 0 TO total - 1
+        DIM listed AS MAP = nodes[i]
+        node_id$ = listed{"nodeId"}
+        slot_of{node_id$} = i
+        IF root_at < 0 THEN
+            IF root_backend = 0 THEN
+                IF NOT MAP.EXISTS(listed, "parentId") THEN root_at = i
+            ELSEIF MAP.EXISTS(listed, "backendDOMNodeId") THEN
+                IF listed{"backendDOMNodeId"} = root_backend THEN root_at = i
+            ENDIF
+        ENDIF
+    NEXT i
+    IF root_at < 0 THEN RETURN ""
+
+    DIM st_at AS ARRAY = [root_at]
+    DIM st_depth AS ARRAY = [0]
+    DIM st_label AS ARRAY = [""]
+    DIM top AS INTEGER = 1
+    DIM lines AS ARRAY = []
+    DIM n_lines AS INTEGER = 0
+    DIM at AS INTEGER = 0
+    DIM depth AS INTEGER = 0
+    DIM above$ = ""
+    DIM role_name$ = ""
+    DIM label$ = ""
+    DIM value_text$ = ""
+    DIM row$ = ""
+    DIM shown AS BOOLEAN = FALSE
+    DIM hidden AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
+    DIM child_id$ = ""
+    DIM child_depth AS INTEGER = 0
+    DIM child_label$ = ""
+    DO WHILE top > 0
+        top = top - 1
+        at = st_at[top]
+        depth = st_depth[top]
+        above$ = st_label[top]
+        DIM ax AS MAP = nodes[at]
+        role_name$ = AxVal$(ax, "role")
+        hidden = ax{"ignored"}
+        shown = NOT hidden ANDALSO NOT SilentRole(role_name$)
+        label$ = OneLine$(AxVal$(ax, "name"))
+        ' Text the line above already says, and the text of a label, whose
+        ' control carries it as its name, is not said again.
+        IF shown ANDALSO role_name$ = "StaticText" THEN
+            IF LEN(label$) = 0 ORELSE above$ = CHR$(1) ORELSE INSTR(above$, label$) >= 0 THEN shown = FALSE
+        ENDIF
+        IF shown ANDALSO filtered THEN
+            shown = FALSE
+            IF MAP.EXISTS(ax, "backendDOMNodeId") THEN shown = MAP.EXISTS(only, STR$(ax{"backendDOMNodeId"}))
+        ENDIF
+        child_depth = depth
+        child_label$ = above$
+        IF role_name$ = "LabelText" THEN child_label$ = CHR$(1)
+        IF shown THEN
+            IF LEN(label$) = 0 THEN label$ = FoldText$(nodes, slot_of, at)
+            IF role_name$ = "StaticText" THEN role_name$ = "text"
+            row$ = REPEAT$("  ", depth) + role_name$ + " " + CHR$(34) + label$ + CHR$(34)
+            value_text$ = OneLine$(AxVal$(ax, "value"))
+            IF LEN(value_text$) > 0 THEN row$ = row$ + " value=" + CHR$(34) + value_text$ + CHR$(34)
+            row$ = row$ + AxStates$(ax)
+            IF hinted ANDALSO MAP.EXISTS(ax, "backendDOMNodeId") THEN
+                hint_key$ = STR$(ax{"backendDOMNodeId"})
+                IF MAP.EXISTS(hints, hint_key$) THEN row$ = row$ + " " + hints{hint_key$}
+            ENDIF
+            IF n_lines < limit THEN lines = APPEND(lines, row$)
+            n_lines = n_lines + 1
+            child_depth = depth + 1
+            child_label$ = label$ + " " + value_text$
+        ENDIF
+        IF MAP.EXISTS(ax, "childIds") THEN
+            DIM kids AS ARRAY = ax{"childIds"}
+            FOR k = LEN(kids) - 1 TO 0 STEP -1
+                child_id$ = kids[k]
+                IF MAP.EXISTS(slot_of, child_id$) THEN
+                    IF top < LEN(st_at) THEN
+                        st_at[top] = slot_of{child_id$}
+                        st_depth[top] = child_depth
+                        st_label[top] = child_label$
+                    ELSE
+                        st_at = APPEND(st_at, slot_of{child_id$})
+                        st_depth = APPEND(st_depth, child_depth)
+                        st_label = APPEND(st_label, child_label$)
+                    ENDIF
+                    top = top + 1
+                ENDIF
+            NEXT k
+        ENDIF
+    LOOP
+    IF n_lines > limit THEN lines = APPEND(lines, "... " + STR$(n_lines - limit) + " more lines")
+    RETURN JOIN(lines, CHR$(10))
+ENDFUNC
+
+FUNC AxNodes(conn AS MAP) AS ARRAY
+    DIM tree AS MAP = CMD(conn, "Accessibility.getFullAXTree", 0)
+    DIM nodes AS ARRAY = tree{"nodes"}
+    RETURN nodes
+ENDFUNC
+
+' The DOM node a CSS selector names, as the id the protocol uses.
+FUNC BackendOf(conn AS MAP, selector$, caller$) AS INTEGER
+    DIM args AS MAP
+    args{"expression"} = "document.querySelector(" + JsStr$(selector$) + ")"
+    DIM res AS MAP = CMD(conn, "Runtime.evaluate", args)
+    DIM inner AS MAP = res{"result"}
+    IF NOT MAP.EXISTS(inner, "objectId") THEN THROW caller$ + ": no element matches " + selector$
+    DIM ask AS MAP
+    ask{"objectId"} = inner{"objectId"}
+    DIM described AS MAP = CMD(conn, "DOM.describeNode", ask)
+    DIM dom_node AS MAP = described{"node"}
+    DIM backend AS INTEGER = dom_node{"backendNodeId"}
+    RETURN backend
+ENDFUNC
+
+' Runs a JavaScript function with a DOM node as its this and one text
+' argument, and answers what it returns as text.
+FUNC CallOn$(conn AS MAP, backend AS INTEGER, code$, arg$)
+    DIM ask AS MAP
+    ask{"backendNodeId"} = backend
+    DIM resolved AS MAP = CMD(conn, "DOM.resolveNode", ask)
+    DIM remote AS MAP = resolved{"object"}
+    DIM passed AS MAP
+    passed{"value"} = arg$
+    DIM invoke AS MAP
+    invoke{"objectId"} = remote{"objectId"}
+    invoke{"functionDeclaration"} = code$
+    invoke{"arguments"} = [passed]
+    invoke{"returnByValue"} = TRUE
+    DIM res AS MAP = CMD(conn, "Runtime.callFunctionOn", invoke)
+    DIM inner AS MAP = res{"result"}
+    IF NOT MAP.EXISTS(inner, "value") THEN RETURN ""
+    RETURN "" + inner{"value"}
+ENDFUNC
+
+' A CSS selector that names this DOM node and no other: its id, its
+' name, or the way down to it from the nearest element with an id.
+' "" when none of them is unique.
+FUNC SelectorOf$(conn AS MAP, backend AS INTEGER)
+    DIM code$ = "function(){var e=this;function one(s){try{return document.querySelectorAll(s).length===1}catch(x){return false}}"
+    code$ = code$ + "var s;if(e.id){s='#'+CSS.escape(e.id);if(one(s))return s}"
+    code$ = code$ + "var n=e.getAttribute('name');if(n){s=e.localName+'[name='+JSON.stringify(n)+']';if(one(s))return s}"
+    code$ = code$ + "var p=[],c=e;while(c&&c.nodeType===1&&c!==document.documentElement){"
+    code$ = code$ + "if(c.id){s='#'+CSS.escape(c.id);if(one(s)){p.unshift(s);break}}"
+    code$ = code$ + "var i=1,b=c;while(b=b.previousElementSibling){if(b.localName===c.localName)i++}"
+    code$ = code$ + "p.unshift(c.localName+':nth-of-type('+i+')');c=c.parentElement}"
+    code$ = code$ + "s=p.join(' > ');return one(s)?s:''}"
+    RETURN CallOn$(conn, backend, code$, "")
+ENDFUNC
+
+' The page as text; with a CSS selector, the part of it under that element.
+' A control without a name gets css=<selector>, for the _CSS calls.
+EXPORT FUNC SNAPSHOT$(conn AS MAP, selector$ = "", limit AS INTEGER = 400)
+    DIM root_backend AS INTEGER = 0
+    IF LEN(selector$) > 0 THEN root_backend = BackendOf(conn, selector$, "CDP.SNAPSHOT$")
+    DIM nodes AS ARRAY = AxNodes(conn)
+    DIM hints AS MAP
+    DIM i AS INTEGER = 0
+    DIM hidden AS BOOLEAN = FALSE
+    DIM backend AS INTEGER = 0
+    DIM controls$ = "|textbox|searchbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton|button|link|"
+    DIM found$ = ""
+    FOR i = 0 TO LEN(nodes) - 1
+        DIM ax AS MAP = nodes[i]
+        hidden = ax{"ignored"}
+        IF NOT hidden ANDALSO MAP.EXISTS(ax, "backendDOMNodeId") ANDALSO LEN(AxVal$(ax, "name")) = 0 THEN
+            IF INSTR(controls$, "|" + AxVal$(ax, "role") + "|") >= 0 THEN
+                backend = ax{"backendDOMNodeId"}
+                found$ = SelectorOf$(conn, backend)
+                IF LEN(found$) > 0 THEN hints{STR$(backend)} = "css=" + found$
+            ENDIF
+        ENDIF
+    NEXT i
+    RETURN RENDER$(nodes, root_backend, limit, hints)
+ENDFUNC
+
+' The part of the page inside a rectangle of the window, as SNAPSHOT$
+' writes it, each line with the text color, the background and the box
+' of its element: fg=... bg=... box=x,y,width,height.
+EXPORT FUNC AREA$(conn AS MAP, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, limit AS INTEGER = 400)
+    DIM ask AS MAP
+    ask{"computedStyles"} = ["color", "background-color"]
+    DIM snap AS MAP = CMD(conn, "DOMSnapshot.captureSnapshot", ask)
+    DIM texts AS ARRAY = snap{"strings"}
+    DIM docs AS ARRAY = snap{"documents"}
+    DIM main_doc AS MAP = docs[0]
+    DIM dom AS MAP = main_doc{"nodes"}
+    DIM backends AS ARRAY = dom{"backendNodeId"}
+    DIM laid AS MAP = main_doc{"layout"}
+    DIM owners AS ARRAY = laid{"nodeIndex"}
+    DIM boxes AS ARRAY = laid{"bounds"}
+    DIM looks AS ARRAY = laid{"styles"}
+    DIM scroll$ = JS(conn, "window.scrollX+','+window.scrollY")
+    DIM scroll_xy AS ARRAY = SPLIT(scroll$, ",")
+    DIM scroll_x AS DOUBLE = VAL(scroll_xy[0])
+    DIM scroll_y AS DOUBLE = VAL(scroll_xy[1])
+    DIM x0 AS DOUBLE = x + scroll_x
+    DIM y0 AS DOUBLE = y + scroll_y
+    DIM only AS MAP
+    DIM notes AS MAP
+    DIM i AS INTEGER = 0
+    DIM owner AS INTEGER = 0
+    DIM backend AS INTEGER = 0
+    DIM bx AS DOUBLE = 0
+    DIM by AS DOUBLE = 0
+    DIM bw AS DOUBLE = 0
+    DIM bh AS DOUBLE = 0
+    DIM fg_at AS INTEGER = 0
+    DIM bg_at AS INTEGER = 0
+    DIM note$ = ""
+    DIM bg$ = ""
+    FOR i = 0 TO LEN(owners) - 1
+        DIM bounds AS ARRAY = boxes[i]
+        bx = bounds[0]
+        by = bounds[1]
+        bw = bounds[2]
+        bh = bounds[3]
+        IF bw > 0 ANDALSO bh > 0 ANDALSO bx < x0 + w ANDALSO bx + bw > x0 ANDALSO by < y0 + h ANDALSO by + bh > y0 THEN
+            owner = owners[i]
+            backend = backends[owner]
+            DIM look AS ARRAY = looks[i]
+            note$ = ""
+            IF LEN(look) >= 2 THEN
+                fg_at = look[0]
+                bg_at = look[1]
+                IF fg_at >= 0 THEN note$ = "fg=" + texts[fg_at] + " "
+                IF bg_at >= 0 THEN
+                    bg$ = texts[bg_at]
+                    IF bg$ <> "rgba(0, 0, 0, 0)" THEN note$ = note$ + "bg=" + bg$ + " "
+                ENDIF
+            ENDIF
+            note$ = note$ + "box=" + STR$(CINT(bx - scroll_x)) + "," + STR$(CINT(by - scroll_y)) + "," + STR$(CINT(bw)) + "," + STR$(CINT(bh))
+            only{STR$(backend)} = TRUE
+            notes{STR$(backend)} = note$
+        ENDIF
+    NEXT i
+    DIM nodes AS ARRAY = AxNodes(conn)
+    RETURN RENDER$(nodes, 0, limit, notes, only)
+ENDFUNC
+
+' The element at a point of the page as one line: tag, text, colors, box.
+EXPORT FUNC AT$(conn AS MAP, x AS DOUBLE, y AS DOUBLE)
+    DIM code$ = "(function(x,y){var e=document.elementFromPoint(x,y);if(!e)return '';"
+    code$ = code$ + "var c=getComputedStyle(e),b=e,bg=c.backgroundColor;"
+    code$ = code$ + "while((bg==='rgba(0, 0, 0, 0)'||bg==='transparent')&&b.parentElement){b=b.parentElement;bg=getComputedStyle(b).backgroundColor;}"
+    code$ = code$ + "var r=e.getBoundingClientRect(),t=(e.type==='password'?'':(e.value||e.innerText||'')).trim().replace(/\s+/g,' ').slice(0,120);"
+    code$ = code$ + "return e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+' " + CHR$(34) + "'+t+'" + CHR$(34) + " fg='+c.color+' bg='+bg+"
+    code$ = code$ + "' box='+Math.round(r.x)+','+Math.round(r.y)+','+Math.round(r.width)+','+Math.round(r.height);"
+    code$ = code$ + "})(" + STR$(x) + "," + STR$(y) + ")"
+    DIM answer$ = JS(conn, code$)
+    RETURN answer$
+ENDFUNC
+
+' The DOM node id of the first control with this role and name, or 0.
+' An empty name takes the first control of the role.
+EXPORT FUNC FIND(conn AS MAP, role_name$, label$ = "") AS INTEGER
+    DIM nodes AS ARRAY = AxNodes(conn)
+    DIM i AS INTEGER = 0
+    DIM hidden AS BOOLEAN = FALSE
+    DIM backend AS INTEGER = 0
+    FOR i = 0 TO LEN(nodes) - 1
+        DIM ax AS MAP = nodes[i]
+        hidden = ax{"ignored"}
+        IF NOT hidden ANDALSO AxVal$(ax, "role") = role_name$ ANDALSO MAP.EXISTS(ax, "backendDOMNodeId") THEN
+            IF LEN(label$) = 0 ORELSE OneLine$(AxVal$(ax, "name")) = label$ THEN
+                backend = ax{"backendDOMNodeId"}
+                RETURN backend
+            ENDIF
+        ENDIF
+    NEXT i
+    RETURN 0
+ENDFUNC
+
+FUNC Need(conn AS MAP, role_name$, label$, caller$) AS INTEGER
+    DIM backend AS INTEGER = FIND(conn, role_name$, label$)
+    IF backend = 0 THEN THROW caller$ + ": no " + role_name$ + " named " + CHR$(34) + label$ + CHR$(34)
+    RETURN backend
+ENDFUNC
+
+' -- acting -----------------------------------------------------------
+
+SUB Mouse(conn AS MAP, kind$, x AS DOUBLE, y AS DOUBLE)
+    DIM args AS MAP
+    args{"type"} = kind$
+    args{"x"} = x
+    args{"y"} = y
+    args{"button"} = IIF(kind$ = "mouseMoved", "none", "left")
+    args{"clickCount"} = IIF(kind$ = "mouseMoved", 0, 1)
+    DIM res AS MAP = CMD(conn, "Input.dispatchMouseEvent", args)
+ENDSUB
+
+' A click at a point of the page.
+EXPORT SUB CLICK_AT(conn AS MAP, x AS DOUBLE, y AS DOUBLE)
+    Mouse(conn, "mouseMoved", x, y)
+    Mouse(conn, "mousePressed", x, y)
+    Mouse(conn, "mouseReleased", x, y)
+ENDSUB
+
+SUB ClickNode(conn AS MAP, backend AS INTEGER)
+    DIM args AS MAP
+    args{"backendNodeId"} = backend
+    DIM scrolled AS MAP = CMD(conn, "DOM.scrollIntoViewIfNeeded", args)
+    DIM boxed AS MAP = CMD(conn, "DOM.getBoxModel", args)
+    DIM model AS MAP = boxed{"model"}
+    DIM quad AS ARRAY = model{"content"}
+    DIM x AS DOUBLE = (quad[0] + quad[4]) / 2
+    DIM y AS DOUBLE = (quad[1] + quad[5]) / 2
+    CLICK_AT(conn, x, y)
+ENDSUB
+
+' A click on the control with this role and name; it is scrolled into
+' view first. No such control raises.
+EXPORT SUB CLICK(conn AS MAP, role_name$, label$ = "")
+    ClickNode(conn, Need(conn, role_name$, label$, "CDP.CLICK"))
+ENDSUB
+
+' A click on the element a CSS selector names.
+EXPORT SUB CLICK_CSS(conn AS MAP, selector$)
+    ClickNode(conn, BackendOf(conn, selector$, "CDP.CLICK_CSS"))
+ENDSUB
+
+SUB FillNode(conn AS MAP, backend AS INTEGER, txt$)
+    DIM args AS MAP
+    args{"backendNodeId"} = backend
+    DIM focused AS MAP = CMD(conn, "DOM.focus", args)
+    DIM picked AS VARIANT = JS(conn, "(function(){var e=document.activeElement;if(e&&e.select)e.select();return 1})()")
+    IF LEN(txt$) = 0 THEN
+        KEY(conn, "Delete")
+    ELSE
+        DIM typed AS MAP
+        typed{"text"} = txt$
+        DIM res AS MAP = CMD(conn, "Input.insertText", typed)
+    ENDIF
+ENDSUB
+
+' Replaces what a text field holds, as typing would.
+EXPORT SUB FILL(conn AS MAP, role_name$, label$, txt$)
+    FillNode(conn, Need(conn, role_name$, label$, "CDP.FILL"), txt$)
+ENDSUB
+
+EXPORT SUB FILL_CSS(conn AS MAP, selector$, txt$)
+    FillNode(conn, BackendOf(conn, selector$, "CDP.FILL_CSS"), txt$)
+ENDSUB
+
+SUB ChooseNode(conn AS MAP, backend AS INTEGER, option_text$, caller$)
+    DIM code$ = "function(t){if(!this.options)return 'no list';for(var i=0;i<this.options.length;i++){var o=this.options[i];"
+    code$ = code$ + "if(o.text.trim()===t||o.value===t){this.value=o.value;"
+    code$ = code$ + "this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}}return 'no option';}"
+    DIM outcome$ = CallOn$(conn, backend, code$, option_text$)
+    IF outcome$ = "no list" THEN THROW caller$ + ": the control is not a select"
+    IF outcome$ <> "ok" THEN THROW caller$ + ": no option " + CHR$(34) + option_text$ + CHR$(34)
+ENDSUB
+
+' Picks the option of a select by its text or its value; the page gets
+' the input and change events a user's pick gives it.
+EXPORT SUB CHOOSE(conn AS MAP, role_name$, label$, option_text$)
+    ChooseNode(conn, Need(conn, role_name$, label$, "CDP.CHOOSE"), option_text$, "CDP.CHOOSE")
+ENDSUB
+
+EXPORT SUB CHOOSE_CSS(conn AS MAP, selector$, option_text$)
+    ChooseNode(conn, BackendOf(conn, selector$, "CDP.CHOOSE_CSS"), option_text$, "CDP.CHOOSE_CSS")
+ENDSUB
+
+' One key, pressed and released: Enter, Tab, Escape, Backspace, Delete,
+' ArrowUp, ArrowDown, ArrowLeft, ArrowRight.
+EXPORT SUB KEY(conn AS MAP, key_name$)
+    DIM codes AS MAP
+    codes{"Enter"} = 13
+    codes{"Tab"} = 9
+    codes{"Escape"} = 27
+    codes{"Backspace"} = 8
+    codes{"Delete"} = 46
+    codes{"ArrowLeft"} = 37
+    codes{"ArrowUp"} = 38
+    codes{"ArrowRight"} = 39
+    codes{"ArrowDown"} = 40
+    IF NOT MAP.EXISTS(codes, key_name$) THEN THROW "CDP.KEY: unknown key " + key_name$
+    DIM args AS MAP
+    args{"type"} = "keyDown"
+    args{"key"} = key_name$
+    args{"code"} = key_name$
+    args{"windowsVirtualKeyCode"} = codes{key_name$}
+    args{"nativeVirtualKeyCode"} = codes{key_name$}
+    IF key_name$ = "Enter" THEN args{"text"} = CHR$(13)
+    DIM down AS MAP = CMD(conn, "Input.dispatchKeyEvent", args)
+    args{"type"} = "keyUp"
+    IF key_name$ = "Enter" THEN MAP.DELETE(args, "text")
+    DIM up AS MAP = CMD(conn, "Input.dispatchKeyEvent", args)
+ENDSUB
+
+' -- waiting and reading ----------------------------------------------
+
+' Waits until a JavaScript expression is true in the page. FALSE when
+' the time runs out.
+EXPORT FUNC WAIT_JS(conn AS MAP, expr$, timeout_ms AS DOUBLE = 5000) AS BOOLEAN
+    DIM started AS DOUBLE = TICK()
+    DIM probe$ = "!!(" + expr$ + ")"
+    DIM seen AS BOOLEAN = FALSE
+    DO
+        TRY
+            seen = JS(conn, probe$)
+        CATCH
+            seen = FALSE
+        ENDTRY
+        IF seen THEN RETURN TRUE
+        IF TICK() - started >= timeout_ms THEN RETURN FALSE
+        SLEEP 25
+    LOOP
+ENDFUNC
+
+' Waits until the page shows txt$ somewhere.
+EXPORT FUNC WAIT_TEXT(conn AS MAP, txt$, timeout_ms AS DOUBLE = 5000) AS BOOLEAN
+    RETURN WAIT_JS(conn, "document.body.innerText.includes(" + JsStr$(txt$) + ")", timeout_ms)
+ENDFUNC
+
+FUNC OfElement$(conn AS MAP, selector$, js_body$, caller$)
+    DIM code$ = "(function(){var e=document.querySelector(" + JsStr$(selector$) + ");if(!e)return null;" + js_body$ + "})()"
+    DIM answer AS VARIANT = JS(conn, code$)
+    IF TYPEOF(answer) <> "STRING" THEN THROW caller$ + ": no element matches " + selector$
+    DIM text_out$ = answer
+    RETURN text_out$
+ENDFUNC
+
+' The visible text of the element a CSS selector names.
+EXPORT FUNC INNER$(conn AS MAP, selector$)
+    RETURN OfElement$(conn, selector$, "return ''+e.innerText;", "CDP.INNER$")
+ENDFUNC
+
+' A computed style of an element, for example "background-color".
+EXPORT FUNC STYLE$(conn AS MAP, selector$, prop$)
+    RETURN OfElement$(conn, selector$, "return ''+getComputedStyle(e).getPropertyValue(" + JsStr$(prop$) + ");", "CDP.STYLE$")
+ENDFUNC
+
+' A PNG of the page, or of one element when a CSS selector is given.
+EXPORT SUB SHOT(conn AS MAP, png_path$, selector$ = "")
+    DIM args AS MAP
+    args{"format"} = "png"
+    IF LEN(selector$) > 0 THEN
+        DIM rect$ = OfElement$(conn, selector$, "e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return JSON.stringify({x:r.x+window.scrollX,y:r.y+window.scrollY,width:r.width,height:r.height,scale:1});", "CDP.SHOT")
+        DIM clip AS MAP = JSON.PARSE(rect$)
+        args{"clip"} = clip
+        args{"captureBeyondViewport"} = TRUE
+    ENDIF
+    DIM res AS MAP = CMD(conn, "Page.captureScreenshot", args)
+    DIM encoded$ = res{"data"}
+    BINWRITER png_path$, CODEC.BASE64_DECODE$(encoded$)
+ENDSUB

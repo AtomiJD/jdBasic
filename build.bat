@@ -136,6 +136,11 @@ for %%A in (%*) do (
         set DEFS=!DEFS! /DKERNEL
         echo [+] Kernel Target - freestanding ELF objects
     )
+    if /I "%%A"=="UIA" (
+        set DEFS=!DEFS! /DJDB_USE_UIA
+        set EXTRA_SRC=!EXTRA_SRC! src\uia.cpp
+        echo [+] UIA - Windows UI Automation client
+    )
     if /I "%%A"=="SQLITE" (
         set DEFS=!DEFS! /DSQLITE
         set EXTRA_SRC=!EXTRA_SRC! src\sql.cpp

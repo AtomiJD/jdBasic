@@ -74,6 +74,9 @@ extern void register_llm_builtins(VM& vm);
 #ifdef SQLITE
 extern void register_sql_builtins(VM& vm);
 #endif
+#ifdef JDB_USE_UIA
+extern void register_uia_builtins(VM& vm);
+#endif
 #ifdef COM
 extern void register_com_builtins(VM& vm);
 #include "com.h"
@@ -203,6 +206,9 @@ static void setup_all_builtins(VM& vm) {
     register_llm_builtins(vm);
 #ifdef SQLITE
     register_sql_builtins(vm);
+#endif
+#ifdef JDB_USE_UIA
+    register_uia_builtins(vm);
 #endif
 }
 

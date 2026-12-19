@@ -597,6 +597,9 @@ int64_t jdb_os_feature(const char* name) {
 #ifdef SQLITE
     if (strcmp(up, "SQLITE")      == 0) return 1;
 #endif
+#ifdef JDB_USE_UIA
+    if (strcmp(up, "UIA")         == 0) return 1;
+#endif
 #ifdef PYTHON
     if (strcmp(up, "PYTHON")      == 0) return 1;
 #endif

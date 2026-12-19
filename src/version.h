@@ -93,6 +93,10 @@ inline std::string jdbasic_features() {
     if (!f.empty()) f += ", ";
     f += "SQLite";
 #endif
+#ifdef JDB_USE_UIA
+    if (!f.empty()) f += ", ";
+    f += "UIA";
+#endif
 #ifdef PYTHON
     if (!f.empty()) f += ", ";
     f += "Python";

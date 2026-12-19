@@ -184,6 +184,9 @@ static std::vector<std::string> pe_imported_dlls(const std::filesystem::path& fi
 #ifdef SQLITE
 #include "sql.h"
 #endif
+#ifdef JDB_USE_UIA
+#include "uia.h"
+#endif
 #include "pybridge.h"
 #include "llm.h"
 #include "version.h"
@@ -648,6 +651,9 @@ static void setup_dynamic_code(VM& vm) {
     register_numerics_builtins(vm);
 #ifdef SQLITE
     register_sql_builtins(vm);
+#endif
+#ifdef JDB_USE_UIA
+    register_uia_builtins(vm);
 #endif
     register_python_builtins(vm);
     register_llm_builtins(vm);

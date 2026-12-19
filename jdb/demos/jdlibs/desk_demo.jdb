@@ -1,0 +1,57 @@
+' A GUI test without a picture: this program opens a small form, then
+' reads it as text, fills it, clicks and checks the result through DESK,
+' the way a test would do it with the window of another program.
+' Needs Windows; the form needs a build with the FORMS flag.
+
+IMPORT DESK
+
+DIM frm AS DOUBLE = 0
+DIM txtName AS DOUBLE = 0
+DIM lblHello AS DOUBLE = 0
+
+SUB BTNGREET_CLICK(e AS VARIANT)
+    FORM.SET(lblHello, "TEXT", "Hello, " + FORM.GET(txtName, "TEXT") + "!")
+ENDSUB
+
+IF UCASE$(OS.GETOS$()) <> "WINDOWS" THEN
+    PRINT "DESK reads native Windows windows; nothing to show here."
+    END
+ENDIF
+
+IF NOT OS.FEATURE("FORMS") THEN
+    PRINT "No FORMS in this build. The windows on this desktop:"
+    PRINT DESK.WINDOWS$()
+    END
+ENDIF
+
+DIM title$ = "DESK demo " + STR$(OS.PID())
+frm = FORM.CREATE(title$, 360, 160, "MAIN")
+DIM lblName AS DOUBLE = FORM.LABEL(frm, "lblName", "&Name:", 12, 16, 60, 18)
+txtName = FORM.TEXTBOX(frm, "txtName", "", 80, 14, 160, 24)
+DIM btnGreet AS DOUBLE = FORM.BUTTON(frm, "btnGreet", "&Greet", 250, 13, 90, 26)
+lblHello = FORM.LABEL(frm, "lblHello", "Nobody greeted yet", 12, 56, 320, 18)
+FORM.SHOW(frm)
+DIM open AS BOOLEAN = FORM.DOEVENTS()
+
+DIM win AS INTEGER = DESK.WINDOW(title$, 2000)
+DIM t0 AS DOUBLE = TICK()
+DIM before$ = DESK.SNAPSHOT$(win)
+PRINT "The window as text ("; ROUND(TICK() - t0, 1); " ms):"
+PRINT before$
+PRINT
+
+t0 = TICK()
+DESK.FILL(win, "textbox", "Name", "Ada")
+DESK.CLICK(win, "button", "Greet")
+DIM arrived AS BOOLEAN = FALSE
+DO WHILE NOT arrived ANDALSO TICK() - t0 < 2000
+    open = FORM.DOEVENTS()
+    arrived = INSTR(DESK.SNAPSHOT$(win), "Hello, Ada!") >= 0
+LOOP
+PRINT "fill, click and wait for the answer: "; ROUND(TICK() - t0, 1); " ms"
+PRINT IIF(arrived, "PASS", "FAIL")
+
+DESK.DISMISS(win)
+DO WHILE FORM.DOEVENTS()
+    SLEEP 5
+LOOP

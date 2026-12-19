@@ -135,6 +135,7 @@ automations only through the tools you wrote.
 `jdb_eval` exposes whatever the binary was built with; gate on `OS.FEATURE(name$)`:
 
 - `SQLITE` (`SQL.*`): an embedded SQLite engine, statically linked (no DLL/install). Query a `.db` straight from the VM.
+- `UIA` (`UIA.*`): Windows UI Automation, the controls of any window as text and actions on them. Windows only.
 - `PYTHON` (`PYTHON$` / `PY.EVAL` / `PY.SET` / `PY.GET` / `PY.DIR$` / `PY.HELP$`): an embedded CPython interpreter with one persistent namespace, so you can reach numpy/scipy/etc. for what jdBasic can't do natively, handing arrays back and forth with zero subprocess cost. Values convert recursively (list↔array, dict↔map, numpy/`array.array`→native array). The **first** heavy import (e.g. `numpy`) in a cold process can exceed the default 30 s `timeout_ms`; raise it on that first call, after which it stays warm.
 
 ### Why the persistent VM matters

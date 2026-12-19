@@ -1,0 +1,59 @@
+' A GUI test without a picture: a page is written to the temp folder,
+' opened in a browser without a window, read as text, filled, clicked
+' and checked. Needs Chrome or Edge on this machine.
+
+IMPORT CDP
+
+DIM quote$ = CHR$(34)
+DIM html$ = "<!DOCTYPE html><html><head><title>Sign up</title></head><body>"
+html$ = html$ + "<h1>Newsletter</h1>"
+html$ = html$ + "<label>E-mail <input id=" + quote$ + "mail" + quote$ + "></label>"
+html$ = html$ + "<label><input type=" + quote$ + "checkbox" + quote$ + " id=" + quote$ + "weekly" + quote$ + "> Weekly digest</label>"
+html$ = html$ + "<button id=" + quote$ + "go" + quote$ + ">Subscribe</button>"
+html$ = html$ + "<p id=" + quote$ + "msg" + quote$ + " role=" + quote$ + "status" + quote$ + ">Not subscribed</p>"
+html$ = html$ + "<script>document.getElementById('go').onclick=function(){setTimeout(function(){"
+html$ = html$ + "var m=document.getElementById('msg');var w=document.getElementById('weekly').checked;"
+html$ = html$ + "m.textContent='Subscribed '+document.getElementById('mail').value+(w?' (weekly)':'');"
+html$ = html$ + "m.style.background='rgb(0, 255, 65)';},200);};</script></body></html>"
+
+IF LEN(CDP.BROWSER$()) = 0 THEN
+    PRINT "No Chrome or Edge found. Set JDB_BROWSER to the browser to use."
+    END
+ENDIF
+
+DIM page_file$ = MKTEMP$("cdp") + ".html"
+TXTWRITER page_file$, html$
+DIM abs_file$ = REPLACE$(page_file$, CHR$(92), "/")
+DIM page_url$ = IIF(LEFT$(abs_file$, 1) = "/", "file://", "file:///") + abs_file$
+
+DIM t0 AS DOUBLE = TICK()
+DIM page AS MAP = CDP.LAUNCH(page_url$)
+PRINT "browser up and page loaded in "; INT(TICK() - t0); " ms"
+PRINT
+
+t0 = TICK()
+DIM before$ = CDP.SNAPSHOT$(page)
+PRINT "The page as text ("; ROUND(TICK() - t0, 1); " ms):"
+PRINT before$
+PRINT
+
+t0 = TICK()
+CDP.FILL(page, "textbox", "E-mail", "ada@example.org")
+CDP.CLICK(page, "checkbox", "Weekly digest")
+CDP.CLICK(page, "button", "Subscribe")
+DIM arrived AS BOOLEAN = CDP.WAIT_TEXT(page, "Subscribed ada@example.org (weekly)", 3000)
+PRINT "fill, tick, click and wait for the answer: "; INT(TICK() - t0); " ms"
+
+DIM status_text$ = CDP.INNER$(page, "#msg")
+DIM status_color$ = CDP.STYLE$(page, "#msg", "background-color")
+PRINT "status: "; status_text$; " on "; status_color$
+IF arrived ANDALSO status_color$ = "rgb(0, 255, 65)" THEN
+    PRINT "PASS"
+ELSE
+    DIM proof$ = MKTEMP$("cdp") + ".png"
+    CDP.SHOT(page, proof$, "#msg")
+    PRINT "FAIL, picture of the status line in "; proof$
+ENDIF
+
+CDP.QUIT(page)
+KILL page_file$

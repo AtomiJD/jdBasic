@@ -5,6 +5,13 @@ description: Give Claude "eyes" and "hands" on jdBasic output - capture a window
 
 # jdbeyes - see jdBasic (and any window) output
 
+**Text before pictures.** A web page: skill `jdbweb` (module CDP). A native
+window made of Win32 controls (FORM.*, VB6, dialogs, message boxes): module
+DESK, `lib/desk_lib_readme.md` - `DESK.SNAPSHOT$(DESK.WINDOW(title$))` gives
+it as one line per control, `DESK.CLICK` / `FILL` / `CHOOSE` act without the
+real mouse. Both are faster and exact; use the channels below for what they
+cannot read (drawn surfaces, graphics, 3D) and after a failed check.
+
 Claude is text-only, but the **Read tool renders PNG/JPG visually**. So: capture
 to an image file, then `Read` it. Four channels, pick by what you're verifying.
 
