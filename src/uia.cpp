@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <oleauto.h>
 #include <uiautomation.h>
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
@@ -251,7 +253,8 @@ std::string cached_text(IUIAutomationElement* el, PROPERTYID prop, int max_chars
 }
 
 // One line for an element whose properties are cached, under the id given.
-std::string line_of(IUIAutomationElement* el, int depth, long long id) {
+// window_states are states of the window itself, put before the others.
+std::string line_of(IUIAutomationElement* el, int depth, long long id, const std::string& window_states = std::string()) {
     CONTROLTYPEID type = cached_int(el, UIA_ControlTypePropertyId, 0);
     // Anything but a plain "no" counts as a password field.
     VARIANT is_password = cached(el, UIA_IsPasswordPropertyId);
@@ -263,7 +266,7 @@ std::string line_of(IUIAutomationElement* el, int depth, long long id) {
         if (value.empty()) value = cached_text(el, UIA_LegacyIAccessibleValuePropertyId);
     }
 
-    std::string states;
+    std::string states = window_states;
     auto add_state = [&states](const char* s) {
         if (!states.empty()) states += ' ';
         states += s;
@@ -321,6 +324,7 @@ struct Walk {
     int max_nodes;
     int nodes = 0;
     bool cut = false;
+    std::string root_states;
     std::chrono::steady_clock::time_point deadline;
     std::string out;
 };
@@ -335,7 +339,7 @@ void walk_cached(IUIAutomationElement* el, int depth, Walk& w) {
     if (!w.out.empty()) w.out += '\n';
     el->AddRef();
     g_elements.push_back(el);
-    w.out += line_of(el, depth, g_next_id++);
+    w.out += line_of(el, depth, g_next_id++, depth == 0 ? w.root_states : std::string());
     if (depth >= w.max_depth) return;
 
     IUIAutomationElementArray* kids = nullptr;
@@ -361,7 +365,7 @@ void walk(IUIAutomationElement* el, int depth, Walk& w) {
     if (!w.out.empty()) w.out += '\n';
     el->AddRef();
     g_elements.push_back(el);
-    w.out += line_of(el, depth, g_next_id++);
+    w.out += line_of(el, depth, g_next_id++, depth == 0 ? w.root_states : std::string());
     if (depth >= w.max_depth) return;
 
     IUIAutomationElement* kid = nullptr;
@@ -485,6 +489,16 @@ bool dump(intptr_t hwnd, int max_depth, int max_nodes, std::string& out, std::st
         return false;
     }
     Walk w{max_depth, max_nodes};
+    // The first line says when the window is hidden, minimized or cloaked
+    // (kept from the screen by the system, as on another virtual desktop):
+    // a hidden window answers little more than its frame.
+    HWND window = reinterpret_cast<HWND>(hwnd);
+    if (!IsWindowVisible(window)) w.root_states = "hidden";
+    if (IsIconic(window)) w.root_states += w.root_states.empty() ? "minimized" : " minimized";
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        w.root_states += w.root_states.empty() ? "cloaked" : " cloaked";
+    }
     w.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(DUMP_WAIT_MS);
     if (whole) walk_cached(root, 0, w);
     else walk(root, 0, w);

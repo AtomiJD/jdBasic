@@ -126,7 +126,10 @@ that is gone, a window that does not answer within three seconds.
   never, and `"auto"` uses it for a window in which messages find a
   surface they cannot look into. The lines are the same, with more roles (`menuitem`,
   `tabitem`, `treeitem`, `cell`, ...) and more states (`expanded`,
-  `collapsed`, `focused`, `offscreen`); a label keeps its own line.
+  `collapsed`, `focused`, `offscreen`); a label keeps its own line. The
+  line of the window says `hidden`, `minimized` or `cloaked` when the
+  window is in that state (this source only; a hidden window answers
+  little more than its frame).
   Reading takes tens of milliseconds, not one. `CLICK`, `FILL` and
   `CHOOSE` act through UI Automation on such a window. `AREA$` works,
   `AT$` stays with messages.

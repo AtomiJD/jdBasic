@@ -1,0 +1,80 @@
+' UIA.DUMP$ names the state of the window itself on its first line: hidden,
+' minimized or cloaked (kept from the screen by the system).
+' Needs a build with UIA and FORMS.
+
+OPTION "STRICT"
+OPTION "EXPLICIT"
+
+IF NOT OS.FEATURE("UIA") ORELSE NOT OS.FEATURE("FORMS") THEN
+    PRINT "SKIP: built without UIA or FORMS"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END 0
+ENDIF
+
+DECLARE FUNC ShowState LIB "user32.dll" ALIAS "ShowWindow" (hwnd AS INTEGER, how AS INTEGER) AS INTEGER
+DECLARE FUNC SetCloak LIB "dwmapi.dll" ALIAS "DwmSetWindowAttribute" (hwnd AS INTEGER, attr AS INTEGER, value AS ARRAY, size AS INTEGER) AS INTEGER
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + what
+    ENDIF
+ENDSUB
+
+SUB Pump(ms AS DOUBLE)
+    DIM started AS DOUBLE = TICK()
+    DIM open AS BOOLEAN = TRUE
+    DO WHILE TICK() - started < ms
+        open = FORM.DOEVENTS()
+        SLEEP 5
+    LOOP
+ENDSUB
+
+' The states field of the first line of a dump.
+FUNC WindowStates(hwnd AS INTEGER) AS STRING
+    DIM rows AS ARRAY = SPLIT(UIA.DUMP$(hwnd), CHR$(10))
+    DIM fields AS ARRAY = SPLIT(rows[0], CHR$(1))
+    RETURN " " + fields[5] + " "
+ENDFUNC
+
+DIM frm AS DOUBLE = FORM.CREATE("UIA window state " + STR$(OS.PID()), 320, 160, "UIAWS")
+DIM btn AS DOUBLE = FORM.BUTTON(frm, "btnOne", "One", 10, 10, 100, 28)
+DIM hwnd AS INTEGER = FORM.GET(frm, "HWND")
+
+Check(INSTR(WindowStates(hwnd), " hidden ") >= 0, "a window that was never shown says hidden")
+
+FORM.SHOW(frm)
+Pump(300)
+DIM shown AS STRING = WindowStates(hwnd)
+Check(INSTR(shown, " hidden ") < 0 ANDALSO INSTR(shown, " minimized ") < 0 ANDALSO INSTR(shown, " cloaked ") < 0, "a shown window says none of the three")
+Check(LEN(SPLIT(UIA.DUMP$(hwnd), CHR$(10))) >= 2, "a shown window answers its button too")
+
+DIM did AS INTEGER = ShowState(hwnd, 6)
+Pump(300)
+Check(INSTR(WindowStates(hwnd), " minimized ") >= 0, "a minimized window says minimized")
+
+DIM restored AS INTEGER = ShowState(hwnd, 9)
+Pump(300)
+Check(INSTR(WindowStates(hwnd), " minimized ") < 0, "restored, it no longer does")
+
+' An array reaches the library as 8-byte numbers: this one carries the 32-bit 1.
+DIM one_bits AS ARRAY = UNPACK("d", PACK$("ii", 1, 0))
+DIM cloak AS INTEGER = SetCloak(hwnd, 13, one_bits, 4)
+Pump(200)
+Check(INSTR(WindowStates(hwnd), " cloaked ") >= 0, "a cloaked window says cloaked")
+DIM uncloak AS INTEGER = SetCloak(hwnd, 13, [0], 4)
+Pump(200)
+Check(INSTR(WindowStates(hwnd), " cloaked ") < 0, "uncloaked, it no longer does")
+
+DIM hid AS INTEGER = ShowState(hwnd, 0)
+Pump(200)
+Check(INSTR(WindowStates(hwnd), " hidden ") >= 0, "a window hidden again says hidden")
+
+FORM.CLOSE(frm)
+PRINT "RESULTS: " + STR$(passed) + " passed, " + STR$(failed) + " failed"
+IF failed > 0 THEN END 1
