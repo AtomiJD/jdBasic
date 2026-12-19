@@ -1,0 +1,670 @@
+' UIA.DUMP$, UIA.AT$, UIA.ACT and UIA.SET against a small FORM.* window of
+' the test's own process. Actions on an own window answer -1 and are carried
+' out once FORM.DOEVENTS() lets the window work. Needs a build with FORMS and
+' UIA on Windows.
+
+OPTION "EXPLICIT"
+
+DIM N_PASS AS INTEGER = 0
+DIM N_FAIL AS INTEGER = 0
+
+SUB Check(cond AS BOOLEAN, label AS STRING)
+    IF cond THEN
+        N_PASS = N_PASS + 1
+    ELSE
+        N_FAIL = N_FAIL + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+IF NOT OS.FEATURE("UIA") ORELSE NOT OS.FEATURE("FORMS") THEN
+    PRINT "SKIP: built without UIA or FORMS"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END
+ENDIF
+
+DIM SEP AS STRING = CHR$(1)
+DIM NL AS STRING = CHR$(10)
+
+DIM frm AS DOUBLE = 0
+DIM lbl AS DOUBLE = 0
+DIM txt AS DOUBLE = 0
+DIM secretBox AS DOUBLE = 0
+DIM lck AS DOUBLE = 0
+DIM chk AS DOUBLE = 0
+DIM btn AS DOUBLE = 0
+DIM frz AS DOUBLE = 0
+DIM lst AS DOUBLE = 0
+DIM clicks AS INTEGER = 0
+DIM frozen_clicks AS INTEGER = 0
+
+SUB BTNPRESS_CLICK(e AS VARIANT)
+    clicks = clicks + 1
+ENDSUB
+
+SUB BTNFROZEN_CLICK(e AS VARIANT)
+    frozen_clicks = frozen_clicks + 1
+ENDSUB
+
+' ---- helpers on dump text ---------------------------------------------------
+
+FUNC Lines(dumpText AS STRING) AS ARRAY
+    DIM no_lines AS ARRAY = []
+    IF dumpText = "" THEN RETURN no_lines
+    RETURN SPLIT(dumpText, NL)
+ENDFUNC
+
+FUNC CountSep(ln AS STRING) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(ln) - 1
+        IF MID$(ln, i, 1) = SEP THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+FUNC Fld(ln AS STRING, idx AS INTEGER) AS STRING
+    DIM f AS ARRAY = SPLIT(ln, SEP)
+    IF idx >= LEN(f) THEN RETURN ""
+    DIM s AS STRING = f[idx]
+    RETURN s
+ENDFUNC
+
+FUNC IsWhole(s AS STRING) AS BOOLEAN
+    IF LEN(s) = 0 THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM c AS INTEGER
+    FOR i = 0 TO LEN(s) - 1
+        c = ASC(MID$(s, i, 1))
+        IF c < 48 ORELSE c > 57 THEN RETURN FALSE
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+
+' A pixel field: digits, with an optional leading minus for a window left of
+' or above the primary screen.
+FUNC IsPixel(s AS STRING) AS BOOLEAN
+    IF LEN(s) > 1 ANDALSO MID$(s, 0, 1) = "-" THEN RETURN IsWhole(MID$(s, 1))
+    RETURN IsWhole(s)
+ENDFUNC
+
+FUNC IdOf(ln AS STRING) AS INTEGER
+    IF ln = "" THEN RETURN 0
+    DIM n AS INTEGER = VAL(Fld(ln, 0))
+    RETURN n
+ENDFUNC
+
+FUNC DepthOf(ln AS STRING) AS INTEGER
+    DIM n AS INTEGER = VAL(Fld(ln, 1))
+    RETURN n
+ENDFUNC
+
+FUNC HasState(ln AS STRING, word AS STRING) AS BOOLEAN
+    RETURN INSTR(" " + Fld(ln, 5) + " ", " " + word + " ") >= 0
+ENDFUNC
+
+FUNC IndexByName(lns AS ARRAY, wantRole AS STRING, wantName AS STRING) AS INTEGER
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(lns) - 1
+        IF Fld(lns[i], 2) = wantRole ANDALSO Fld(lns[i], 3) = wantName THEN RETURN i
+    NEXT i
+    RETURN -1
+ENDFUNC
+
+FUNC FindByName(lns AS ARRAY, wantRole AS STRING, wantName AS STRING) AS STRING
+    DIM i AS INTEGER = IndexByName(lns, wantRole, wantName)
+    IF i < 0 THEN RETURN ""
+    DIM s AS STRING = lns[i]
+    RETURN s
+ENDFUNC
+
+FUNC FindByValue(lns AS ARRAY, wantRole AS STRING, wantValue AS STRING) AS STRING
+    DIM i AS INTEGER
+    DIM s AS STRING = ""
+    FOR i = 0 TO LEN(lns) - 1
+        IF Fld(lns[i], 2) = wantRole ANDALSO Fld(lns[i], 4) = wantValue THEN
+            s = lns[i]
+            RETURN s
+        ENDIF
+    NEXT i
+    RETURN ""
+ENDFUNC
+
+FUNC FindByState(lns AS ARRAY, word AS STRING) AS STRING
+    DIM i AS INTEGER
+    DIM s AS STRING = ""
+    FOR i = 0 TO LEN(lns) - 1
+        IF HasState(lns[i], word) THEN
+            s = lns[i]
+            RETURN s
+        ENDIF
+    NEXT i
+    RETURN ""
+ENDFUNC
+
+FUNC MaxId(lns AS ARRAY) AS INTEGER
+    DIM m AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(lns) - 1
+        IF IdOf(lns[i]) > m THEN m = IdOf(lns[i])
+    NEXT i
+    RETURN m
+ENDFUNC
+
+FUNC MinId(lns AS ARRAY) AS INTEGER
+    DIM m AS INTEGER = IdOf(lns[0])
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(lns) - 1
+        IF IdOf(lns[i]) < m THEN m = IdOf(lns[i])
+    NEXT i
+    RETURN m
+ENDFUNC
+
+FUNC MaxDepth(lns AS ARRAY) AS INTEGER
+    DIM m AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(lns) - 1
+        IF DepthOf(lns[i]) > m THEN m = DepthOf(lns[i])
+    NEXT i
+    RETURN m
+ENDFUNC
+
+FUNC HasMoreLine(lns AS ARRAY) AS BOOLEAN
+    IF LEN(lns) = 0 THEN RETURN FALSE
+    DIM lastLn AS STRING = lns[LEN(lns) - 1]
+    RETURN Fld(lastLn, 0) = "0" ANDALSO Fld(lastLn, 2) = "more"
+ENDFUNC
+
+' Role and name of every line, without the ids, to compare two dumps.
+FUNC Outline(lns AS ARRAY) AS STRING
+    DIM s AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(lns) - 1
+        s = s + Fld(lns[i], 1) + ":" + Fld(lns[i], 2) + ":" + Fld(lns[i], 3) + "|"
+    NEXT i
+    RETURN s
+ENDFUNC
+
+FUNC CenterX(ln AS STRING) AS INTEGER
+    DIM n AS INTEGER = INT(VAL(Fld(ln, 6)) + VAL(Fld(ln, 8)) / 2)
+    RETURN n
+ENDFUNC
+
+FUNC CenterY(ln AS STRING) AS INTEGER
+    DIM n AS INTEGER = INT(VAL(Fld(ln, 7)) + VAL(Fld(ln, 9)) / 2)
+    RETURN n
+ENDFUNC
+
+' ---- helpers that call the feature -----------------------------------------
+
+FUNC DumpLines(hw AS INTEGER) AS ARRAY
+    RETURN Lines(UIA.DUMP$(hw))
+ENDFUNC
+
+FUNC ActRaises(eid AS INTEGER, action AS STRING) AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    DIM r AS DOUBLE = 0
+    TRY
+        r = UIA.ACT(eid, action)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+FUNC SetRaises(eid AS INTEGER, newText AS STRING) AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    DIM r AS DOUBLE = 0
+    TRY
+        r = UIA.SET(eid, newText)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+FUNC DumpRaises(hw AS INTEGER) AS BOOLEAN
+    DIM raised AS BOOLEAN = FALSE
+    DIM s AS STRING = ""
+    TRY
+        s = UIA.DUMP$(hw)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+FUNC FormHwnd() AS INTEGER
+    DIM hw AS INTEGER = FORM.GET(frm, "HWND")
+    RETURN hw
+ENDFUNC
+
+FUNC ThreeNodes() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC ToggleWord() AS STRING
+    RETURN "toggle"
+ENDFUNC
+
+' ---- the window's state as text, and pumping until it is reached -----------
+
+FUNC Probe(what AS STRING) AS STRING
+    IF what = "clicks" THEN RETURN TRIM$(STR$(clicks))
+    IF what = "text" THEN
+        DIM s AS STRING = FORM.GET(txt, "TEXT")
+        RETURN s
+    ENDIF
+    IF what = "locked" THEN
+        DIM t AS STRING = FORM.GET(lck, "TEXT")
+        RETURN t
+    ENDIF
+    IF what = "checked" THEN
+        IF FORM.GET(chk, "CHECKED") THEN RETURN "yes"
+        RETURN "no"
+    ENDIF
+    IF what = "sel" THEN
+        DIM n AS INTEGER = FORM.GET(lst, "SELINDEX")
+        RETURN TRIM$(STR$(n))
+    ENDIF
+    RETURN "?"
+ENDFUNC
+
+SUB Pump(rounds AS INTEGER)
+    DIM i AS INTEGER
+    DIM alive AS BOOLEAN
+    FOR i = 1 TO rounds
+        alive = FORM.DOEVENTS()
+        SLEEP 10
+    NEXT i
+ENDSUB
+
+' Lets the window work until the state is reached, for 4 seconds at most.
+SUB PumpUntil(what AS STRING, want AS STRING)
+    DIM i AS INTEGER
+    DIM alive AS BOOLEAN
+    FOR i = 1 TO 400
+        alive = FORM.DOEVENTS()
+        IF Probe(what) = want THEN EXITFOR
+        SLEEP 10
+    NEXT i
+    Pump(5)
+ENDSUB
+
+' ---- the test ---------------------------------------------------------------
+
+DIM winTitle AS STRING = "uia test 1761 pid " + TRIM$(STR$(OS.PID()))
+DIM hwnd AS INTEGER = 0
+DIM window_open AS BOOLEAN = FALSE
+
+Check(LEN(SPLIT("a" + SEP + SEP + "b" + SEP, SEP)) = 4, "fixture: SPLIT keeps empty fields, also the last one")
+
+TRY
+    frm = FORM.CREATE(winTitle, 300, 270, "UIAT")
+    FORM.SET(frm, "X", 0)
+    FORM.SET(frm, "Y", 0)
+    FORM.SET(frm, "TOPMOST", TRUE)
+    lbl = FORM.LABEL(frm, "lblInfo", "Caption here", 10, 10, 200, 18)
+    txt = FORM.TEXTBOX(frm, "txtName", "first text", 10, 34, 200, 22)
+    secretBox = FORM.TEXTBOX(frm, "txtSecret", "secret77", 10, 60, 200, 22)
+    FORM.SET(secretBox, "PASSWORD", TRUE)
+    lck = FORM.TEXTBOX(frm, "txtLocked", "lockedtext", 10, 86, 200, 22)
+    FORM.SET(lck, "LOCKED", TRUE)
+    chk = FORM.CHECKBOX(frm, "chkAgree", "Agree", 10, 112, 120, 20)
+    btn = FORM.BUTTON(frm, "btnPress", "Press", 10, 138, 80, 26)
+    frz = FORM.BUTTON(frm, "btnFrozen", "Frozen", 100, 138, 80, 26)
+    FORM.SET(frz, "ENABLED", FALSE)
+    lst = FORM.LISTBOX(frm, "lstItems", 10, 172, 200, 86)
+    FORM.SET(lst, "ITEMS", ["alpha", "beta", "gamma"])
+    FORM.SHOW(frm)
+    window_open = TRUE
+    Pump(10)
+
+    hwnd = FormHwnd()
+    Check(hwnd <> 0, "fixture: the form has a window handle")
+    Check(FORM.GET(chk, "CHECKED") = FALSE, "fixture: the checkbox starts unchecked")
+
+    ' ---- the shape of a dump ------------------------------------------------
+    DIM dumpA AS STRING = UIA.DUMP$(hwnd)
+    DIM a AS ARRAY = Lines(dumpA)
+    DIM nA AS INTEGER = LEN(a)
+    Check(nA >= 9, "UIA.DUMP$ answers one line per element: the window and its eight controls at least")
+    Check(nA > 0 ANDALSO a[nA - 1] <> "", "lines are separated by CHR$(10): no empty line after the last one")
+    Check(INSTR(dumpA, CHR$(13)) < 0, "lines are separated by CHR$(10) alone, no CHR$(13)")
+
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM bad_fields AS INTEGER = 0
+    DIM bad_ids AS INTEGER = 0
+    DIM bad_depths AS INTEGER = 0
+    DIM bad_pixels AS INTEGER = 0
+    DIM bad_order AS INTEGER = 0
+    DIM bad_roles AS INTEGER = 0
+    DIM bad_states AS INTEGER = 0
+    DIM dup_ids AS INTEGER = 0
+    DIM roles AS STRING = " window button checkbox radio textbox text list item combobox menu menubar menuitem tab tabitem tree treeitem grid cell table header headeritem group pane document link image toolbar statusbar titlebar scrollbar slider spinner progressbar splitbutton tooltip calendar thumb separator custom element "
+    DIM known_states AS STRING = " disabled checked unchecked checked=mixed selected expanded collapsed readonly password focused offscreen "
+    DIM stateList AS ARRAY = []
+    FOR i = 0 TO nA - 1
+        IF CountSep(a[i]) <> 11 THEN bad_fields = bad_fields + 1
+        IF NOT IsWhole(Fld(a[i], 0)) ORELSE IdOf(a[i]) < 1 THEN bad_ids = bad_ids + 1
+        IF NOT IsWhole(Fld(a[i], 1)) THEN bad_depths = bad_depths + 1
+        IF i > 0 ANDALSO (DepthOf(a[i]) < 1 ORELSE DepthOf(a[i]) > DepthOf(a[i - 1]) + 1) THEN bad_order = bad_order + 1
+        IF Fld(a[i], 2) = "" ORELSE INSTR(roles, " " + Fld(a[i], 2) + " ") < 0 THEN bad_roles = bad_roles + 1
+        FOR j = 6 TO 9
+            IF NOT IsPixel(Fld(a[i], j)) THEN bad_pixels = bad_pixels + 1
+        NEXT j
+        IF Fld(a[i], 5) <> "" THEN
+            stateList = SPLIT(Fld(a[i], 5), " ")
+            FOR j = 0 TO LEN(stateList) - 1
+                IF INSTR(known_states, " " + stateList[j] + " ") < 0 THEN bad_states = bad_states + 1
+            NEXT j
+        ENDIF
+        FOR j = 0 TO i - 1
+            IF IdOf(a[j]) = IdOf(a[i]) THEN dup_ids = dup_ids + 1
+        NEXT j
+    NEXT i
+    Check(bad_fields = 0, "every line has twelve fields separated by CHR$(1)")
+    Check(bad_ids = 0, "the id of every line is a whole number from 1 up")
+    Check(dup_ids = 0, "no two lines of one dump share an id")
+    Check(bad_depths = 0, "the depth of every line is a whole number")
+    Check(bad_order = 0, "depth first: only the first line has depth 0 and a line is at most one level deeper than the line before")
+    Check(bad_roles = 0, "every role is one of the lower-case role words of the specification")
+    Check(bad_states = 0, "states are words of the specification separated by a space")
+    Check(bad_pixels = 0, "x, y, width and height of every line are numbers")
+
+    DIM win AS STRING = a[0]
+    Check(Fld(win, 1) = "0", "the window itself has depth 0")
+    Check(Fld(win, 2) = "window", "the window has the role window")
+    Check(Fld(win, 3) = winTitle, "the name of the window is its title")
+    Check(VAL(Fld(win, 8)) > 0 ANDALSO VAL(Fld(win, 9)) > 0, "the window has a width and a height above 0")
+
+    ' ---- roles, names and states of the controls ---------------------------
+    DIM rowBtn AS STRING = FindByName(a, "button", "Press")
+    DIM rowFrz AS STRING = FindByName(a, "button", "Frozen")
+    DIM rowChk AS STRING = FindByName(a, "checkbox", "Agree")
+    DIM rowLbl AS STRING = FindByName(a, "text", "Caption here")
+    DIM rowTxt AS STRING = FindByValue(a, "textbox", "first text")
+    DIM rowLck AS STRING = FindByValue(a, "textbox", "lockedtext")
+    DIM rowPwd AS STRING = FindByState(a, "password")
+    Check(rowBtn <> "", "a button is a line with role button and its caption as name")
+    Check(rowBtn <> "" ANDALSO DepthOf(rowBtn) >= 1, "a control of the window is deeper than the window")
+    Check(rowBtn <> "" ANDALSO VAL(Fld(rowBtn, 8)) > 0 ANDALSO VAL(Fld(rowBtn, 9)) > 0, "the button has a width and a height above 0")
+    Check(rowBtn <> "" ANDALSO VAL(Fld(rowBtn, 6)) >= VAL(Fld(win, 6)) ANDALSO VAL(Fld(rowBtn, 7)) >= VAL(Fld(win, 7)), "the button lies right of and below the window's corner on the screen")
+    Check(rowBtn <> "" ANDALSO VAL(Fld(rowBtn, 6)) + VAL(Fld(rowBtn, 8)) <= VAL(Fld(win, 6)) + VAL(Fld(win, 8)), "the button ends inside the window's width")
+    Check(rowBtn <> "" ANDALSO NOT HasState(rowBtn, "disabled"), "an enabled button has no state disabled")
+    Check(rowFrz <> "", "a disabled button is still a line with role button and its caption")
+    Check(rowFrz <> "" ANDALSO HasState(rowFrz, "disabled"), "a disabled control has the state disabled")
+    Check(rowChk <> "", "a checkbox is a line with role checkbox and its caption as name")
+    Check(rowChk <> "" ANDALSO HasState(rowChk, "unchecked"), "a checkbox that is not checked has the state unchecked")
+    Check(rowChk <> "" ANDALSO NOT HasState(rowChk, "checked"), "a checkbox that is not checked has no state checked")
+    Check(rowChk <> "" ANDALSO NOT HasState(rowChk, "disabled"), "an enabled checkbox has no state disabled")
+    Check(rowLbl <> "", "a label is a line with role text and its caption as name")
+    Check(rowTxt <> "", "a textbox is a line with role textbox and its text as value")
+    Check(rowTxt <> "" ANDALSO NOT HasState(rowTxt, "readonly") ANDALSO NOT HasState(rowTxt, "password"), "a plain textbox is neither readonly nor password")
+    Check(rowLck <> "", "a locked textbox is a line with role textbox and its text as value")
+    Check(rowLck <> "" ANDALSO HasState(rowLck, "readonly"), "a locked textbox has the state readonly")
+    Check(rowPwd <> "", "a password field has the state password")
+    Check(rowPwd <> "" ANDALSO Fld(rowPwd, 4) = "", "the value of a password field is left empty")
+    Check(INSTR(dumpA, "secret77") < 0, "the text of a password field appears nowhere in the dump")
+
+    DIM idxList AS INTEGER = -1
+    FOR i = 0 TO nA - 1
+        IF Fld(a[i], 2) = "list" THEN
+            idxList = i
+            EXITFOR
+        ENDIF
+    NEXT i
+    DIM idxAlpha AS INTEGER = IndexByName(a, "item", "alpha")
+    DIM idxBeta AS INTEGER = IndexByName(a, "item", "beta")
+    DIM idxGamma AS INTEGER = IndexByName(a, "item", "gamma")
+    Check(idxList >= 0, "a listbox is a line with role list")
+    Check(idxAlpha >= 0 ANDALSO idxBeta >= 0 ANDALSO idxGamma >= 0, "each list entry is a line with role item and its text as name")
+    Check(idxList >= 0 ANDALSO idxAlpha > idxList ANDALSO idxBeta > idxAlpha ANDALSO idxGamma > idxBeta, "depth first: the items follow their list in the order of the list")
+    Check(idxList >= 0 ANDALSO idxAlpha >= 0 ANDALSO DepthOf(a[idxAlpha]) > DepthOf(a[idxList]), "an item is deeper than its list")
+    Check(idxGamma >= 0 ANDALSO NOT HasState(a[idxGamma], "selected"), "an item that is not selected has no state selected")
+
+    ' ---- max_depth ----------------------------------------------------------
+    DIM full_depth AS INTEGER = MaxDepth(a)
+    DIM d0 AS ARRAY = Lines(UIA.DUMP$(hwnd, 0))
+    Check(LEN(d0) = 1, "max_depth 0 answers the window alone")
+    Check(LEN(d0) = 1 ANDALSO Fld(d0[0], 1) = "0" ANDALSO Fld(d0[0], 2) = "window" ANDALSO Fld(d0[0], 3) = winTitle, "the line of max_depth 0 is the window with depth 0")
+    Check(LEN(d0) = 1 ANDALSO CountSep(d0[0]) = 11, "the line of max_depth 0 has twelve fields")
+    DIM oneLevel AS INTEGER = 1
+    DIM d1 AS ARRAY = Lines(UIA.DUMP$(hwnd, oneLevel))
+    Check(MaxDepth(d1) = 1, "max_depth 1 from a variable answers no line deeper than 1")
+    Check(LEN(d1) > 1 ANDALSO LEN(d1) <= nA, "max_depth 1 answers the window and its children")
+    DIM d40 AS ARRAY = Lines(UIA.DUMP$(FORM.GET(frm, "HWND"), 20 + 20, 2000))
+    Check(LEN(d40) = nA, "max_depth 40 and max_nodes 2000 are the defaults: as many lines as without them")
+    Check(Outline(d40) = Outline(a), "the defaults written out answer the same depths, roles and names")
+    Check(HasMoreLine(d40) = FALSE ANDALSO HasMoreLine(a) = FALSE, "a walk that max_nodes did not cut has no line with role more")
+    DIM dDeep AS ARRAY = Lines(UIA.DUMP$(hwnd, full_depth))
+    Check(LEN(dDeep) = nA, "max_depth equal to the deepest level of the window leaves no line out")
+
+    ' ---- max_nodes ----------------------------------------------------------
+    DIM m3 AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, 3))
+    Check(HasMoreLine(m3), "max_nodes 3 as a literal: the last line has id 0 and role more")
+    Check(LEN(m3) >= 2 ANDALSO LEN(m3) <= 4, "max_nodes 3: at most three elements before the more line")
+    Check(LEN(m3) >= 1 ANDALSO Fld(m3[0], 2) = "window" ANDALSO Fld(m3[0], 1) = "0", "max_nodes 3: the walk still starts at the window")
+    DIM more_count AS INTEGER = 0
+    FOR i = 0 TO LEN(m3) - 1
+        IF Fld(m3[i], 2) = "more" ORELSE Fld(m3[i], 0) = "0" THEN more_count = more_count + 1
+    NEXT i
+    Check(more_count = 1, "max_nodes 3: only the last line has id 0 and role more")
+    DIM node_limit AS INTEGER = 3
+    DIM m3v AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, node_limit))
+    Check(HasMoreLine(m3v) ANDALSO LEN(m3v) = LEN(m3), "max_nodes 3 from a variable answers as many lines as the literal")
+    DIM m3e AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, node_limit * 2 - 3))
+    Check(HasMoreLine(m3e) ANDALSO LEN(m3e) = LEN(m3), "max_nodes 3 from an expression answers as many lines as the literal")
+    DIM m3f AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, ThreeNodes()))
+    Check(HasMoreLine(m3f) ANDALSO LEN(m3f) = LEN(m3), "max_nodes 3 from a FUNC answer answers as many lines as the literal")
+    DIM limits AS ARRAY = [1, 3, 5]
+    DIM m3c AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, limits[1]))
+    Check(HasMoreLine(m3c) ANDALSO LEN(m3c) = LEN(m3), "max_nodes 3 from an array cell answers as many lines as the literal")
+    DIM cfg AS MAP = {"nodes": 3, "hwnd": hwnd}
+    DIM m3m AS ARRAY = Lines(UIA.DUMP$(cfg{"hwnd"}, 40, cfg{"nodes"}))
+    Check(HasMoreLine(m3m) ANDALSO LEN(m3m) = LEN(m3), "handle and max_nodes 3 from map fields answer as many lines as the literal")
+    DIM m1 AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, limits[0]))
+    Check(HasMoreLine(m1) ANDALSO LEN(m1) = 2, "max_nodes 1: the window, then the more line")
+    DIM mBig AS ARRAY = Lines(UIA.DUMP$(hwnd, 40, nA + 50))
+    Check(LEN(mBig) = nA ANDALSO NOT HasMoreLine(mBig), "max_nodes above the number of elements cuts nothing: no more line")
+    DIM mShallow AS ARRAY = Lines(UIA.DUMP$(hwnd, 0, 1000))
+    Check(LEN(mShallow) = 1 ANDALSO NOT HasMoreLine(mShallow), "a walk bounded by max_depth alone has no more line")
+
+    ' ---- the handle in other forms -----------------------------------------
+    DIM handles AS ARRAY = [0, hwnd]
+    DIM dCell AS ARRAY = Lines(UIA.DUMP$(handles[1]))
+    Check(LEN(dCell) = nA ANDALSO Outline(dCell) = Outline(a), "the handle from an array cell answers the same elements")
+    DIM dFunc AS ARRAY = Lines(UIA.DUMP$(FormHwnd()))
+    Check(LEN(dFunc) = nA, "the handle from a FUNC answer answers the same elements")
+    DIM dInner AS ARRAY = DumpLines(hwnd)
+    Check(LEN(dInner) = nA ANDALSO Outline(dInner) = Outline(a), "UIA.DUMP$ called inside a FUNC answers the same elements")
+    DIM btn_hwnd AS INTEGER = FORM.GET(btn, "HWND")
+    DIM dBtn AS ARRAY = Lines(UIA.DUMP$(btn_hwnd))
+    Check(LEN(dBtn) >= 1 ANDALSO Fld(dBtn[0], 1) = "0", "the handle of a control: the control itself is the line with depth 0")
+    Check(LEN(dBtn) >= 1 ANDALSO Fld(dBtn[0], 2) = "button" ANDALSO Fld(dBtn[0], 3) = "Press", "the handle of a button: the first line is the button with its caption")
+
+    ' ---- ids count on, ids of an older dump raise -------------------------
+    DIM maxA AS INTEGER = MaxId(a)
+    DIM oldBtnId AS INTEGER = IdOf(rowBtn)
+    DIM b AS ARRAY = Lines(UIA.DUMP$(hwnd))
+    DIM maxB AS INTEGER = MaxId(b)
+    Check(LEN(b) = nA, "a later dump of the unchanged window has as many lines")
+    Check(MinId(b) > maxA, "ids count on over all calls: every id of a later dump is above the ids of an earlier one")
+    Check(ActRaises(oldBtnId, "focus"), "UIA.ACT raises for an id of an older UIA.DUMP$")
+    Check(SetRaises(IdOf(rowTxt), "stale"), "UIA.SET raises for an id of an older UIA.DUMP$")
+    Check(clicks = 0, "a raised UIA.ACT pressed nothing")
+
+    DIM bBtn AS STRING = FindByName(b, "button", "Press")
+    DIM bChk AS STRING = FindByName(b, "checkbox", "Agree")
+    DIM bTxt AS STRING = FindByValue(b, "textbox", "first text")
+    DIM bLck AS STRING = FindByValue(b, "textbox", "lockedtext")
+    DIM bLbl AS STRING = FindByName(b, "text", "Caption here")
+    DIM bBeta AS STRING = FindByName(b, "item", "beta")
+    DIM r AS DOUBLE = 0
+
+    ' ---- invoke on a button --------------------------------------------------
+    IF bBtn <> "" THEN
+        r = UIA.ACT(IdOf(bBtn), "invoke")
+        Check(r = -1, "invoke on a button of the program's own window answers -1")
+        Check(clicks = 0, "the invoke is not carried out before the program lets the window work")
+        PumpUntil("clicks", "1")
+        Check(clicks = 1, "the invoke is carried out once FORM.DOEVENTS() runs: the button's CLICK fired once")
+    ELSE
+        Check(FALSE, "invoke on a button: the button was not found in the dump")
+    ENDIF
+
+    ' ---- UIA.SET on a textbox ------------------------------------------------
+    DIM new_text AS STRING = "typed " + "by uia"
+    IF bTxt <> "" THEN
+        r = UIA.SET(IdOf(bTxt), "typed " + "by uia")
+        Check(r = -1, "UIA.SET on a textbox of the program's own window answers -1")
+        Check(Probe("text") = "first text", "the text is not set before the program lets the window work")
+        PumpUntil("text", new_text)
+        Check(Probe("text") = new_text, "UIA.SET sets the text of the field once FORM.DOEVENTS() runs")
+    ELSE
+        Check(FALSE, "UIA.SET on a textbox: the textbox was not found in the dump")
+    ENDIF
+
+    ' ---- UIA.AT$ --------------------------------------------------------------
+    DIM atChk AS STRING = ""
+    DIM atBtn AS STRING = ""
+    IF bBtn <> "" ANDALSO bChk <> "" THEN
+        atChk = UIA.AT$(CenterX(bChk), CenterY(bChk))
+        Check(INSTR(atChk, NL) < 0 ANDALSO CountSep(atChk) = 11, "UIA.AT$ answers one line of twelve fields")
+        Check(Fld(atChk, 1) = "0", "the line of UIA.AT$ has depth 0")
+        Check(Fld(atChk, 2) = "checkbox" ANDALSO Fld(atChk, 3) = "Agree", "UIA.AT$ at the middle of the checkbox answers the checkbox")
+        Check(IsWhole(Fld(atChk, 0)) ANDALSO IdOf(atChk) > maxB, "the id of UIA.AT$ counts on above the ids of the dump before")
+        Check(HasState(atChk, "unchecked"), "the line of UIA.AT$ carries the state unchecked of the checkbox")
+
+        DIM px AS INTEGER = CenterX(bBtn)
+        DIM py AS INTEGER = CenterY(bBtn)
+        atBtn = UIA.AT$(px, py)
+        Check(Fld(atBtn, 2) = "button" ANDALSO Fld(atBtn, 3) = "Press", "UIA.AT$ at the middle of the button, from variables, answers the button")
+        Check(Fld(atBtn, 6) = Fld(bBtn, 6) ANDALSO Fld(atBtn, 7) = Fld(bBtn, 7) ANDALSO Fld(atBtn, 8) = Fld(bBtn, 8) ANDALSO Fld(atBtn, 9) = Fld(bBtn, 9), "UIA.AT$ answers the same pixel fields for the button as the dump")
+        Check(IdOf(atBtn) > IdOf(atChk), "the id of a later UIA.AT$ is above the id of an earlier one")
+        Check(ActRaises(IdOf(atChk), "focus"), "the id of a UIA.AT$ holds until the next UIA.AT$: UIA.ACT raises for it afterwards")
+
+        r = UIA.ACT(IdOf(atBtn), "inv" + "oke")
+        Check(r = -1, "invoke through the id of UIA.AT$ answers -1 on the program's own window")
+        PumpUntil("clicks", "2")
+        Check(clicks = 2, "invoke through the id of UIA.AT$ is carried out once FORM.DOEVENTS() runs")
+    ELSE
+        Check(FALSE, "UIA.AT$: button or checkbox was not found in the dump")
+    ENDIF
+    DIM farLn AS STRING = UIA.AT$(-32000, -32000)
+    Check(farLn = "" ORELSE CountSep(farLn) = 11, "UIA.AT$ at a point far off the screen answers an empty text or one line of twelve fields")
+
+    ' ---- toggle on a checkbox, with an id of the dump after UIA.AT$ ----------
+    IF bChk <> "" THEN
+        DIM idCells AS ARRAY = [IdOf(bChk)]
+        r = UIA.ACT(idCells[0], ToggleWord())
+        Check(r = -1, "the ids of a UIA.DUMP$ hold after UIA.AT$: toggle on the checkbox answers -1, it does not raise")
+        Check(Probe("checked") = "no", "the toggle is not carried out before the program lets the window work")
+        PumpUntil("checked", "yes")
+        Check(Probe("checked") = "yes", "toggle checks the checkbox once FORM.DOEVENTS() runs")
+    ELSE
+        Check(FALSE, "toggle on a checkbox: the checkbox was not found in the dump")
+    ENDIF
+
+    ' ---- select on a list item -----------------------------------------------
+    IF bBeta <> "" THEN
+        DIM act_name AS STRING = "select"
+        DIM pickMap AS MAP = {"id": IdOf(bBeta)}
+        r = UIA.ACT(pickMap{"id"}, act_name)
+        Check(r = -1, "select on a list item of the program's own window answers -1")
+        PumpUntil("sel", "1")
+        Check(Probe("sel") = "1", "select picks the list item once FORM.DOEVENTS() runs: the second entry is selected")
+    ELSE
+        Check(FALSE, "select on a list item: the item was not found in the dump")
+    ENDIF
+
+    ' ---- actions an element does not offer ----------------------------------
+    IF bLbl <> "" THEN
+        r = UIA.ACT(IdOf(bLbl), "toggle")
+        Check(r = 0 ORELSE r = -1, "toggle on a label answers 0 (not offered) or -1 (own window), never 1")
+        Pump(20)
+        Check(Probe("checked") = "yes" ANDALSO clicks = 2, "toggle on a label changes nothing in the window")
+    ENDIF
+    IF bLck <> "" THEN
+        r = UIA.SET(IdOf(bLck), "overwritten")
+        Check(r = 0 ORELSE r = -1, "UIA.SET on a read-only field answers 0 (read-only) or -1 (own window), never 1")
+        Pump(20)
+        Check(Probe("locked") = "lockedtext", "UIA.SET on a read-only field leaves its text as it was")
+    ENDIF
+
+    ' ---- an action of another name -------------------------------------------
+    Check(ActRaises(IdOf(bBtn), "press"), "UIA.ACT raises for an action of another name (press)")
+    Check(ActRaises(IdOf(bBtn), ""), "UIA.ACT raises for an empty action name")
+    DIM wrong AS ARRAY = ["click", "invoke now"]
+    Check(ActRaises(IdOf(bBtn), wrong[0]), "UIA.ACT raises for an action of another name from an array cell (click)")
+    Check(ActRaises(IdOf(bBtn), wrong[1]), "UIA.ACT raises for a name that only starts like an action")
+    DIM raised_inline AS BOOLEAN = FALSE
+    TRY
+        r = UIA.ACT(IdOf(bChk), "check")
+    CATCH
+        raised_inline = TRUE
+    ENDTRY
+    Check(raised_inline, "UIA.ACT raises for an action of another name outside a FUNC (check)")
+    Pump(20)
+    Check(clicks = 2 ANDALSO Probe("checked") = "yes", "a raised UIA.ACT changed nothing in the window")
+
+    ' ---- a new dump shows the changes and ends the older ids ----------------
+    DIM c AS ARRAY = Lines(UIA.DUMP$(hwnd))
+    DIM cChk AS STRING = FindByName(c, "checkbox", "Agree")
+    DIM cBeta AS STRING = FindByName(c, "item", "beta")
+    DIM cAlpha AS STRING = FindByName(c, "item", "alpha")
+    Check(FindByValue(c, "textbox", new_text) <> "", "a new dump shows the text UIA.SET put into the textbox as its value")
+    Check(FindByValue(c, "textbox", "first text") = "", "a new dump no longer shows the old text of the textbox")
+    Check(cChk <> "" ANDALSO HasState(cChk, "checked"), "a new dump shows the toggled checkbox with the state checked")
+    Check(cChk <> "" ANDALSO NOT HasState(cChk, "unchecked"), "a checked checkbox has no state unchecked")
+    Check(cBeta <> "" ANDALSO HasState(cBeta, "selected"), "a new dump shows the selected list item with the state selected")
+    Check(cAlpha <> "" ANDALSO NOT HasState(cAlpha, "selected"), "a list item that was not selected has no state selected")
+    Check(FindByValue(c, "textbox", "lockedtext") <> "", "the read-only field still has its value in a new dump")
+    Check(LEN(c) > 0 ANDALSO MinId(c) > maxB, "the ids of the new dump are above those of the dump before")
+    IF atBtn <> "" THEN
+        Check(LEN(c) > 0 ANDALSO MinId(c) > IdOf(atBtn), "the ids of the new dump are above the ids UIA.AT$ gave in between")
+        Check(ActRaises(IdOf(atBtn), "focus"), "the id of a UIA.AT$ holds until the next UIA.DUMP$: UIA.ACT raises for it afterwards")
+    ENDIF
+    Check(ActRaises(IdOf(bBtn), "invoke"), "UIA.ACT raises for the id of the dump before, once a new dump was made")
+    Check(SetRaises(IdOf(bTxt), "stale"), "UIA.SET raises for the id of the dump before, once a new dump was made")
+
+    ' ---- numbers that were never ids ---------------------------------------
+    DIM maxC AS INTEGER = MaxId(c)
+    DIM never AS INTEGER = maxC + 100000
+    Check(ActRaises(never, "invoke"), "UIA.ACT raises for a number that was never an id (far above the last id)")
+    Check(SetRaises(never, "x"), "UIA.SET raises for a number that was never an id (far above the last id)")
+    Check(ActRaises(0, "invoke"), "UIA.ACT raises for 0: ids count from 1")
+    Check(SetRaises(0, "x"), "UIA.SET raises for 0: ids count from 1")
+    Check(ActRaises(-1, "invoke"), "UIA.ACT raises for a negative number")
+    Check(SetRaises(0 - 5, "x"), "UIA.SET raises for a negative number")
+    Pump(20)
+    Check(clicks = 2, "no raised call pressed the button")
+    Check(Probe("text") = new_text, "no raised call changed the textbox")
+
+    ' ---- a handle that is no window -------------------------------------------
+    Check(DumpRaises(0), "UIA.DUMP$ raises for the handle 0, which names no window")
+    DIM raised_dump AS BOOLEAN = FALSE
+    DIM unused AS STRING = ""
+    DIM no_window AS INTEGER = 0
+    TRY
+        unused = UIA.DUMP$(no_window, 5, 10)
+    CATCH
+        raised_dump = TRUE
+    ENDTRY
+    Check(raised_dump, "UIA.DUMP$ with max_depth and max_nodes raises for a handle that names no window")
+CATCH
+    N_FAIL = N_FAIL + 1
+    PRINT "FAIL: the test ran to its end without an error, got: "; ERRMSG$
+ENDTRY
+
+IF window_open THEN
+    FORM.CLOSE(frm)
+    Pump(10)
+    IF hwnd <> 0 THEN
+        Check(DumpRaises(hwnd), "UIA.DUMP$ raises for the handle of a window that was closed")
+    ENDIF
+ENDIF
+
+PRINT "RESULTS: "; N_PASS; " passed, "; N_FAIL; " failed"
+IF N_FAIL > 0 THEN END 1

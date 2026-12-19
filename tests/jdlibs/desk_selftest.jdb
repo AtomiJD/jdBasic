@@ -1,0 +1,273 @@
+' DESK: roles from window classes, captions as names, the line of a
+' control, and the module against a real window of Win32 controls that
+' this program opens itself: reading, filling, clicking, picking,
+' waiting, an area, a point, a picture. The part with the window runs
+' with JDB_DESK_LIVE=1 on a Windows build with the FORMS flag; it shows a
+' small window for about a second and does not touch mouse or keyboard.
+
+IMPORT TESTKIT, DESK
+
+DIM quote$ = CHR$(34)
+DIM frm AS DOUBLE = 0
+DIM txtTask AS DOUBLE = 0
+DIM lstTasks AS DOUBLE = 0
+DIM lblState AS DOUBLE = 0
+DIM cboKind AS DOUBLE = 0
+DIM win AS INTEGER = 0
+DIM kind_changes AS INTEGER = 0
+
+SUB BTNADD_CLICK(e AS VARIANT)
+    DIM task AS STRING = FORM.GET(txtTask, "TEXT")
+    FORM.SET(lstTasks, "ADDITEM", task)
+    FORM.SET(txtTask, "TEXT", "")
+    FORM.SET(lblState, "TEXT", "Added " + task)
+ENDSUB
+
+SUB LSTTASKS_CLICK(e AS VARIANT)
+    FORM.SET(lblState, "TEXT", "Picked " + FORM.GET(lstTasks, "SELTEXT"))
+ENDSUB
+
+SUB CBOKIND_CHANGE(e AS VARIANT)
+    kind_changes = kind_changes + 1
+ENDSUB
+
+' Lets the window work on its messages until its text holds wanted$.
+FUNC PumpUntil(wanted$, wait_ms AS DOUBLE) AS BOOLEAN
+    DIM started AS DOUBLE = TICK()
+    DIM open AS BOOLEAN = TRUE
+    DO
+        open = FORM.DOEVENTS()
+        IF INSTR(DESK.SNAPSHOT$(win), wanted$) >= 0 THEN RETURN TRUE
+        IF TICK() - started >= wait_ms THEN RETURN FALSE
+        SLEEP 5
+    LOOP
+ENDFUNC
+
+FUNC HasLine(text_block$, wanted$) AS BOOLEAN
+    RETURN INSTR(CHR$(10) + text_block$ + CHR$(10), CHR$(10) + wanted$ + CHR$(10)) >= 0
+ENDFUNC
+
+FUNC ClickMissing(n AS VARIANT) AS INTEGER
+    DESK.CLICK(win, "button", "No such button")
+    RETURN 0
+ENDFUNC
+
+FUNC ClickDisabled(n AS VARIANT) AS INTEGER
+    DESK.CLICK(win, "button", "Cancel")
+    RETURN 0
+ENDFUNC
+
+FUNC ChooseMissing(n AS VARIANT) AS INTEGER
+    DESK.CHOOSE(win, "list", "", "Nothing like it")
+    RETURN 0
+ENDFUNC
+
+FUNC BadSource(n AS VARIANT) AS INTEGER
+    DESK.SOURCE("pixels")
+    RETURN 0
+ENDFUNC
+
+FUNC UiaSource(n AS VARIANT) AS INTEGER
+    DESK.SOURCE("uia")
+    RETURN 0
+ENDFUNC
+
+FUNC HeldOwn(n AS VARIANT) AS INTEGER
+    DESK.KEY(win, "Shift+Tab")
+    RETURN 0
+ENDFUNC
+
+FUNC AltKey(n AS VARIANT) AS INTEGER
+    DESK.KEY(win, "Alt+F4")
+    RETURN 0
+ENDFUNC
+
+FUNC BadKey(n AS VARIANT) AS INTEGER
+    DESK.KEY(win, "F13")
+    RETURN 0
+ENDFUNC
+
+FUNC GoneWindow(n AS VARIANT) AS INTEGER
+    DIM s$ = DESK.SNAPSHOT$(win)
+    RETURN 0
+ENDFUNC
+
+' -- roles, names, lines ----------------------------------------------
+
+TESTKIT.SUITE("roles")
+TESTKIT.EQ(DESK.ROLE$("Button", 1342242816), "button", "a push button")
+TESTKIT.EQ(DESK.ROLE$("Button", 1342242819), "checkbox", "an auto checkbox")
+TESTKIT.EQ(DESK.ROLE$("BUTTON", 1342242825), "radio", "an auto radio button")
+TESTKIT.EQ(DESK.ROLE$("Button", 1342177287), "group", "a group box")
+TESTKIT.EQ(DESK.ROLE$("Edit", 0), "textbox", "an edit field")
+TESTKIT.EQ(DESK.ROLE$("RichEdit50W", 0), "textbox", "a rich edit field")
+TESTKIT.EQ(DESK.ROLE$("Static", 0), "text", "a label")
+TESTKIT.EQ(DESK.ROLE$("ListBox", 0), "list", "a list box")
+TESTKIT.EQ(DESK.ROLE$("ComboBox", 0), "combobox", "a combo box")
+TESTKIT.EQ(DESK.ROLE$("#32770", 0), "dialog", "a dialog")
+TESTKIT.EQ(DESK.ROLE$("SysTabControl32", 0), "systabcontrol32", "any other class under its own name")
+TESTKIT.EQ(DESK.ROLE$("Button", -2147483645), "checkbox", "style bits with the top bit set")
+
+TESTKIT.SUITE("names")
+TESTKIT.EQ(DESK.LABEL$("&Add"), "Add", "the access key mark goes")
+TESTKIT.EQ(DESK.LABEL$("Save && close"), "Save & close", "a doubled one is an ampersand")
+TESTKIT.EQ(DESK.LABEL$("Customer:"), "Customer", "a closing colon goes")
+TESTKIT.EQ(DESK.LABEL$("  two" + CHR$(13) + CHR$(10) + "lines "), "two  lines", "line ends become spaces")
+TESTKIT.EQ(DESK.LABEL$(""), "", "no caption, no name")
+
+TESTKIT.SUITE("lines")
+TESTKIT.EQ(DESK.LINE$("button", "Add", "", ""), "button " + quote$ + "Add" + quote$, "role and name")
+TESTKIT.EQ(DESK.LINE$("textbox", "Task", "Buy milk", ""), "textbox " + quote$ + "Task" + quote$ + " value=" + quote$ + "Buy milk" + quote$, "a value")
+TESTKIT.EQ(DESK.LINE$("checkbox", "Express", "", " checked disabled"), "checkbox " + quote$ + "Express" + quote$ + " [checked disabled]", "states in brackets")
+TESTKIT.EQ(DESK.LINE$("button", "OK", "", "", [10, 20, 80, 26]), "button " + quote$ + "OK" + quote$ + " box=10,20,80,26", "a box")
+
+' -- a real window ----------------------------------------------------
+
+TESTKIT.SUITE("a real window")
+DIM live AS BOOLEAN = GETENV$("JDB_DESK_LIVE") = "1" ANDALSO OS.FEATURE("FORMS")
+IF NOT live THEN
+    TESTKIT.SKIP("the part with a window runs with JDB_DESK_LIVE=1 on a FORMS build")
+ELSE
+    DIM title$ = "DESK self test " + STR$(OS.PID())
+    frm = FORM.CREATE(title$, 420, 300, "MAIN")
+    DIM lblTask AS DOUBLE = FORM.LABEL(frm, "lblTask", "&Task:", 12, 14, 60, 18)
+    txtTask = FORM.TEXTBOX(frm, "txtTask", "Buy milk", 80, 12, 200, 24)
+    DIM btnAdd AS DOUBLE = FORM.BUTTON(frm, "btnAdd", "&Add", 290, 11, 100, 26)
+    DIM btnCancel AS DOUBLE = FORM.BUTTON(frm, "btnCancel", "Cancel", 290, 43, 100, 26)
+    lstTasks = FORM.LISTBOX(frm, "lstTasks", 12, 46, 268, 120)
+    DIM chkDone AS DOUBLE = FORM.CHECKBOX(frm, "chkDone", "Show done", 12, 172, 120, 22)
+    DIM lblKind AS DOUBLE = FORM.LABEL(frm, "lblKind", "Kind", 12, 202, 60, 18)
+    cboKind = FORM.COMBO(frm, "cboKind", 80, 200, 200, 120)
+    lblState = FORM.LABEL(frm, "lblState", "Nothing yet", 12, 236, 380, 18)
+    FORM.SET(btnCancel, "ENABLED", FALSE)
+    FORM.SET(lstTasks, "ITEMS", ["Port VB6 forms", "Ship P1"])
+    FORM.SET(cboKind, "ITEMS", ["bug", "feature", "chore"])
+    FORM.SET(chkDone, "CHECKED", TRUE)
+    FORM.SHOW(frm)
+    DIM open AS BOOLEAN = FORM.DOEVENTS()
+
+    DIM live_error$ = ""
+    TRY
+        win = DESK.WINDOW(title$, 2000)
+        TESTKIT.ISTRUE(win <> 0, "WINDOW finds the window by a part of its title")
+        TESTKIT.EQ(win, FORM.GET(frm, "HWND"), "and answers its handle")
+        TESTKIT.EQ(DESK.WINDOW("no window has this title 7391", 60), 0, "a window that is not there answers 0 after the wait")
+        TESTKIT.ISTRUE(INSTR(DESK.WINDOWS$(), quote$ + title$ + quote$) >= 0, "WINDOWS$ lists it")
+
+        DIM seen$ = DESK.SNAPSHOT$(win)
+        DIM rows AS ARRAY = SPLIT(seen$, CHR$(10))
+        TESTKIT.EQ(rows[0], "window " + quote$ + title$ + quote$, "the window comes first")
+        TESTKIT.ISTRUE(HasLine(seen$, "  textbox " + quote$ + "Task" + quote$ + " value=" + quote$ + "Buy milk" + quote$), "a field takes the text before it as its name")
+        TESTKIT.EQ(INSTR(seen$, "text " + quote$ + "Task"), -1, "and that text has no line of its own")
+        TESTKIT.ISTRUE(HasLine(seen$, "  button " + quote$ + "Add" + quote$), "a button")
+        TESTKIT.ISTRUE(HasLine(seen$, "  button " + quote$ + "Cancel" + quote$ + " [disabled]"), "a disabled button")
+        TESTKIT.ISTRUE(HasLine(seen$, "  checkbox " + quote$ + "Show done" + quote$ + " [checked]"), "a ticked checkbox")
+        TESTKIT.ISTRUE(HasLine(seen$, "    item " + quote$ + "Ship P1" + quote$), "the items of a list, one step in")
+        TESTKIT.ISTRUE(HasLine(seen$, "  combobox " + quote$ + "Kind" + quote$), "a combobox with its label")
+        TESTKIT.ISTRUE(HasLine(seen$, "    item " + quote$ + "feature" + quote$), "and its items")
+        TESTKIT.ISTRUE(HasLine(seen$, "  text " + quote$ + "Nothing yet" + quote$), "a text that labels nothing keeps its line")
+        TESTKIT.EQ(LEN(SPLIT(DESK.SNAPSHOT$(win, 3), CHR$(10))), 4, "a limit of three gives three lines and a count")
+
+        TESTKIT.SUITE("acting on the window")
+        DESK.FILL(win, "textbox", "Task", "Grüße an Zoë")
+        TESTKIT.EQ(FORM.GET(txtTask, "TEXT"), "Grüße an Zoë", "FILL writes the text, letters beyond ASCII too")
+        TESTKIT.EQ(DESK.VALUE$(win, "textbox", "Task"), "Grüße an Zoë", "VALUE$ reads it back")
+        DESK.CLICK(win, "button", "Add")
+        TESTKIT.ISTRUE(PumpUntil("text " + quote$ + "Added Grüße an Zoë" + quote$, 2000), "a click runs the handler of the button")
+        TESTKIT.ISTRUE(HasLine(DESK.SNAPSHOT$(win), "    item " + quote$ + "Grüße an Zoë" + quote$), "the new item is in the list")
+        TESTKIT.EQ(DESK.VALUE$(win, "textbox", "Task"), "", "and the field is empty")
+        DESK.CLICK(win, "checkbox", "Show done")
+        TESTKIT.ISTRUE(PumpUntil("checkbox " + quote$ + "Show done" + quote$ + " [unchecked", 2000), "a click unticks the checkbox")
+        DESK.CHOOSE(win, "list", "", "Ship P1")
+        TESTKIT.ISTRUE(PumpUntil("text " + quote$ + "Picked Ship P1" + quote$, 2000), "CHOOSE picks an item and the window hears of it")
+        TESTKIT.ISTRUE(HasLine(DESK.SNAPSHOT$(win), "    item " + quote$ + "Ship P1" + quote$ + " [selected]"), "the item shows as selected")
+        DESK.CHOOSE(win, "combobox", "Kind", "feature")
+        TESTKIT.ISTRUE(PumpUntil("combobox " + quote$ + "Kind" + quote$ + " value=" + quote$ + "feature" + quote$, 2000), "CHOOSE on a combobox sets its value")
+        TESTKIT.ISTRUE(kind_changes >= 1, "and its change handler ran")
+        TESTKIT.EQ(DESK.FIND(win, "button", "Add"), FORM.GET(FORM.FIND(frm, "BTNADD"), "HWND"), "FIND answers the handle of a control")
+        TESTKIT.EQ(DESK.FIND(win, "button", "Nope"), 0, "and 0 for one that is not there")
+        TESTKIT.EQ(DESK.FIND(win, "button", "", 2), FORM.GET(btnCancel, "HWND"), "the second control of a role")
+        TESTKIT.ISTRUE(DESK.WAIT_TEXT(win, "Picked Ship P1", 200), "WAIT_TEXT answers at once for a text that is there")
+        TESTKIT.ISFALSE(DESK.WAIT_TEXT(win, "This never appears", 80), "and FALSE when the time runs out")
+
+        TESTKIT.SUITE("keys")
+        FORM.SET(txtTask, "FOCUS", TRUE)
+        TESTKIT.ISTRUE(PumpUntil("textbox " + quote$ + "Task" + quote$ + " [focused]", 2000), "the control with the keyboard focus shows as focused")
+        DESK.KEY(win, "Tab")
+        TESTKIT.ISTRUE(PumpUntil("button " + quote$ + "Add" + quote$ + " [focused]", 2000), "Tab moves the focus to the next control")
+        DESK.FILL(win, "textbox", "Task", "By the Enter key")
+        DESK.KEY(win, "enter")
+        TESTKIT.ISTRUE(PumpUntil("text " + quote$ + "Added By the Enter key" + quote$, 2000), "Enter presses the focused button")
+        DESK.KEY(win, "Tab", "textbox", "Task")
+        TESTKIT.ISTRUE(PumpUntil("button " + quote$ + "Add" + quote$ + " [focused]", 2000), "a key sent to a named control acts from there")
+        FORM.SET(txtTask, "TEXT", "")
+        DESK.TYPE_TEXT(win, "Zoë types 42", "textbox", "Task")
+        TESTKIT.ISTRUE(PumpUntil("value=" + quote$ + "Zoë types 42" + quote$, 2000), "TYPE_TEXT types into a named field, letters beyond ASCII too")
+        DESK.KEY(win, "Backspace", "textbox", "Task")
+        TESTKIT.ISTRUE(PumpUntil("value=" + quote$ + "Zoë types 4" + quote$, 2000), "Backspace takes the last character")
+        TESTKIT.EQ(FORM.GET(txtTask, "TEXT"), "Zoë types 4", "and only that one")
+        DESK.KEY(win, "Home", "textbox", "Task")
+        DESK.KEY(win, "Delete", "textbox", "Task")
+        TESTKIT.ISTRUE(PumpUntil("value=" + quote$ + "oë types 4" + quote$, 2000), "Home and Delete take the first one")
+        DESK.KEY(win, "Down", "list")
+        TESTKIT.ISTRUE(PumpUntil("[selected", 2000), "an arrow key moves the selection of a list")
+        TESTKIT.THROWS(HeldOwn@, 0, "a held key raises for a window of the program itself")
+        TESTKIT.THROWS(AltKey@, 0, "Alt+ raises")
+        TESTKIT.THROWS(BadKey@, 0, "a key of another name raises")
+
+        TESTKIT.SUITE("an area, a point, a picture")
+        DIM add_box AS ARRAY = [FORM.GET(btnAdd, "X"), 0, 0, 0]
+        DIM whole$ = DESK.AREA$(win, -100000, -100000, 200000, 200000)
+        TESTKIT.ISTRUE(INSTR(whole$, "button " + quote$ + "Cancel" + quote$ + " [disabled] box=") >= 0, "an area gives each control with its box")
+        DIM add_row$ = ""
+        DIM scan_row AS INTEGER = 0
+        DIM area_rows AS ARRAY = SPLIT(whole$, CHR$(10))
+        FOR scan_row = 0 TO LEN(area_rows) - 1
+            IF INSTR(area_rows[scan_row], "button " + quote$ + "Add" + quote$) >= 0 THEN add_row$ = area_rows[scan_row]
+        NEXT scan_row
+        DIM edges AS ARRAY = SPLIT(MID$(add_row$, INSTR(add_row$, "box=") + 4), ",")
+        DIM near$ = DESK.AREA$(win, VAL(edges[0]) + 2, VAL(edges[1]) + 2, 4, 4)
+        TESTKIT.ISTRUE(INSTR(near$, "button " + quote$ + "Add" + quote$) >= 0, "a small area on a button holds the button")
+        TESTKIT.EQ(INSTR(near$, "Cancel"), -1, "and not the one below it")
+        DIM spot$ = DESK.AT$(VAL(edges[0]) + 4, VAL(edges[1]) + 4)
+        TESTKIT.ISTRUE(STARTSWITH(spot$, "button " + quote$ + "Add" + quote$ + " box=" + edges[0] + "," + edges[1] + ","), "the control at a point of the screen")
+        TESTKIT.ISTRUE(INSTR(spot$, " px=rgb(") >= 0, "with the color of the pixel there")
+        DIM png_path$ = MKTEMP$("dsk") + ".png"
+        DESK.SHOT(win, png_path$)
+        TESTKIT.EQ(MID$(BINREADER$(png_path$), 1, 3), "PNG", "SHOT writes a PNG of the window")
+        KILL png_path$
+
+        TESTKIT.SUITE("read through UI Automation")
+        IF OS.FEATURE("UIA") THEN
+            DESK.SOURCE("uia")
+            DIM uia_seen$ = DESK.SNAPSHOT$(win)
+            DESK.SOURCE("auto")
+            TESTKIT.EQ(SPLIT(uia_seen$, CHR$(10))[0], "window " + quote$ + title$ + quote$, "the window comes first")
+            TESTKIT.ISTRUE(INSTR(uia_seen$, "  button " + quote$ + "Add" + quote$) >= 0, "a button, its access key mark gone")
+            TESTKIT.ISTRUE(HasLine(uia_seen$, "  button " + quote$ + "Cancel" + quote$ + " [disabled]"), "a disabled button")
+            TESTKIT.ISTRUE(INSTR(uia_seen$, "    item " + quote$ + "Ship P1" + quote$) >= 0, "the items of a list")
+            TESTKIT.ISTRUE(INSTR(DESK.SNAPSHOT$(win), "  textbox " + quote$ + "Task" + quote$) >= 0, "auto reads a window of Win32 controls by messages")
+            TESTKIT.THROWS(BadSource@, 0, "a source of another name raises")
+        ELSE
+            TESTKIT.THROWS(UiaSource@, 0, "the uia source raises on a build without UIA")
+        ENDIF
+
+        TESTKIT.SUITE("errors and the end")
+        TESTKIT.THROWS(ClickMissing@, 0, "a click on a control that is not there raises")
+        TESTKIT.THROWS(ClickDisabled@, 0, "a click on a disabled control raises")
+        TESTKIT.THROWS(ChooseMissing@, 0, "an item that is not there raises")
+        DESK.DISMISS(win)
+        DIM waited AS DOUBLE = TICK()
+        DO WHILE FORM.DOEVENTS() ANDALSO TICK() - waited < 2000
+            SLEEP 5
+        LOOP
+        TESTKIT.ISTRUE(DESK.WAIT_GONE(win, 500), "DISMISS closes the window")
+        TESTKIT.THROWS(GoneWindow@, 0, "a snapshot of a window that is gone raises")
+    CATCH
+        live_error$ = ERRMSG$
+    ENDTRY
+    TESTKIT.EQ(live_error$, "", "the part with the window ran to its end")
+    IF FORM.DOEVENTS() THEN FORM.CLOSE(frm)
+ENDIF
+
+DIM failures AS DOUBLE = TESTKIT.REPORT()

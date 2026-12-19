@@ -66,7 +66,7 @@ SAY("ANY names its kind", TYPEOF(ANY([TRUE, FALSE])), "BOOLEAN")
 ' Every optional build flag the version banner names is a name OS.FEATURE
 ' takes, and each answers a truth value whichever way the build went.
 DIM names AS ARRAY = ["FORMS", "OPENGL", "MINIAUDIO", "FX", "MIDI", "MCPSERVER", _
-    "SQLITE", "PYTHON", "COM", "HTTP", "NET", "SERIAL", "GFX", "IMGUI", "LLM", "ONNX"]
+    "SQLITE", "PYTHON", "UIA", "COM", "HTTP", "NET", "SERIAL", "GFX", "IMGUI", "LLM", "ONNX"]
 DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(names) - 1
     DIM one AS STRING = names[k]

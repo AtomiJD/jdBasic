@@ -1,0 +1,247 @@
+' CDP: the WebSocket frames, the accessibility tree turned into text
+' (from a saved tree, so it runs without a browser), and the same module
+' against a real Chrome or Edge on a local page: reading, filling,
+' clicking, waiting, colors, a picture of one element, and the end of the
+' browser. The live part runs with JDB_CDP_LIVE=1 where a browser is
+' installed and starts; it needs no network.
+'
+' fixtures/cdp_axtree.json is the answer of Accessibility.getFullAXTree
+' for fixtures/cdp_page.html, saved from Chrome right after the load.
+
+IMPORT TESTKIT, CDP
+
+DIM base$ = "tests/jdlibs/fixtures/"
+IF NOT FILE.EXISTS(base$ + "cdp_axtree.json") THEN base$ = "fixtures/"
+DIM quote$ = CHR$(34)
+DIM page AS MAP
+
+FUNC MaskedWithKey(n AS VARIANT) AS INTEGER
+    DIM m AS MAP = CDP.UNFRAME(CHR$(129) + CHR$(129) + "abcd" + "x")
+    RETURN 0
+ENDFUNC
+
+FUNC ClickMissing(n AS VARIANT) AS INTEGER
+    CDP.CLICK(page, "button", "No such button")
+    RETURN 0
+ENDFUNC
+
+FUNC BadSelector(n AS VARIANT) AS INTEGER
+    DIM s$ = CDP.INNER$(page, "#nothing-here")
+    RETURN 0
+ENDFUNC
+
+FUNC BadCommand(n AS VARIANT) AS INTEGER
+    DIM m AS MAP = CDP.CMD(page, "No.suchMethod", 0)
+    RETURN 0
+ENDFUNC
+
+FUNC ChooseMissing(n AS VARIANT) AS INTEGER
+    CDP.CHOOSE(page, "combobox", "Country", "Atlantis")
+    RETURN 0
+ENDFUNC
+
+FUNC PageThrows(n AS VARIANT) AS INTEGER
+    DIM v AS VARIANT = CDP.JS(page, "nothingDefinedHere.field")
+    RETURN 0
+ENDFUNC
+
+FUNC HasLine(text_block$, wanted$) AS BOOLEAN
+    RETURN INSTR(CHR$(10) + text_block$ + CHR$(10), CHR$(10) + wanted$ + CHR$(10)) >= 0
+ENDFUNC
+
+' -- frames -----------------------------------------------------------
+
+TESTKIT.SUITE("frames out")
+DIM small$ = CDP.FRAME$("hello")
+TESTKIT.EQ(LEN(small$), 11, "a short text takes 2 + 4 + n bytes")
+TESTKIT.EQ(BYTEAT(small$, 0), 129, "final text frame")
+TESTKIT.EQ(BYTEAT(small$, 1), 133, "mask bit and the length in one byte")
+TESTKIT.EQ(RIGHT$(small$, 5), "hello", "payload as it is")
+DIM medium$ = CDP.FRAME$(REPEAT$("m", 300))
+TESTKIT.EQ(LEN(medium$), 308, "300 bytes take a 16 bit length")
+TESTKIT.EQ(BYTEAT(medium$, 1), 254, "marker 126 with the mask bit")
+TESTKIT.EQ(BYTEAT(medium$, 2) * 256 + BYTEAT(medium$, 3), 300, "length high byte first")
+DIM large$ = CDP.FRAME$(REPEAT$("x", 70000))
+TESTKIT.EQ(LEN(large$), 70014, "70000 bytes take a 64 bit length")
+TESTKIT.EQ(BYTEAT(large$, 1), 255, "marker 127 with the mask bit")
+
+TESTKIT.SUITE("frames in")
+DIM back AS MAP = CDP.UNFRAME(small$)
+TESTKIT.ISTRUE(back{"complete"}, "the frame FRAME$ wrote reads back")
+TESTKIT.EQ(back{"text"}, "hello", "with its text")
+TESTKIT.EQ(back{"used"}, 11, "and its size")
+back = CDP.UNFRAME(large$)
+TESTKIT.EQ(LEN(back{"text"}), 70000, "the 64 bit length reads back")
+DIM from_server$ = CHR$(129) + CHR$(5) + "hello"
+back = CDP.UNFRAME(from_server$ + CHR$(129) + CHR$(2) + "ok")
+TESTKIT.EQ(back{"text"}, "hello", "an unmasked frame")
+TESTKIT.EQ(back{"used"}, 7, "takes only its own bytes from the buffer")
+TESTKIT.EQ(back{"opcode"}, 1, "opcode text")
+back = CDP.UNFRAME(CHR$(129) + CHR$(126) + CHR$(1) + CHR$(44) + REPEAT$("y", 300))
+TESTKIT.EQ(LEN(back{"text"}), 300, "a 16 bit length from the server")
+back = CDP.UNFRAME(CHR$(1) + CHR$(2) + "he")
+TESTKIT.ISFALSE(back{"fin"}, "a first fragment is not final")
+back = CDP.UNFRAME(LEFT$(from_server$, 4))
+TESTKIT.ISFALSE(back{"complete"}, "a buffer that ends inside the frame is not complete")
+back = CDP.UNFRAME(CHR$(129))
+TESTKIT.ISFALSE(back{"complete"}, "one byte is not a frame")
+back = CDP.UNFRAME(CHR$(137) + CHR$(0))
+TESTKIT.EQ(back{"opcode"}, 9, "a ping without payload")
+TESTKIT.THROWS(MaskedWithKey@, 0, "a frame masked with a key is refused")
+
+' -- the tree as text -------------------------------------------------
+
+TESTKIT.SUITE("a saved tree as text")
+DIM nodes AS ARRAY = JSON.PARSE(TXTREADER$(base$ + "cdp_axtree.json"))
+DIM whole$ = CDP.RENDER$(nodes)
+DIM rows AS ARRAY = SPLIT(whole$, CHR$(10))
+TESTKIT.EQ(rows[0], "RootWebArea " + quote$ + "Order desk" + quote$, "the page title comes first")
+TESTKIT.EQ(rows[1], "  heading " + quote$ + "Order form" + quote$, "then the heading, one step in")
+TESTKIT.ISTRUE(HasLine(whole$, "    link " + quote$ + "Customers" + quote$), "a link inside the navigation, two steps in")
+TESTKIT.ISTRUE(HasLine(whole$, "    textbox " + quote$ + "Customer" + quote$ + " value=" + quote$ + "ACME Ltd" + quote$), "a text field with its label and value")
+TESTKIT.ISTRUE(HasLine(whole$, "    checkbox " + quote$ + "Express delivery" + quote$ + " [checked]"), "a ticked checkbox")
+TESTKIT.ISTRUE(HasLine(whole$, "    button " + quote$ + "Cancel" + quote$ + " [disabled]"), "a disabled button")
+TESTKIT.ISTRUE(HasLine(whole$, "      option " + quote$ + "Germany" + quote$ + " [selected]"), "the selected option")
+TESTKIT.ISTRUE(HasLine(whole$, "    combobox " + quote$ + "Country" + quote$ + " value=" + quote$ + "Germany" + quote$ + " [collapsed]"), "a closed select with its value")
+TESTKIT.ISTRUE(HasLine(whole$, "  status " + quote$ + "Not saved" + quote$), "a control without a name takes the text under it")
+TESTKIT.ISTRUE(HasLine(whole$, "  text " + quote$ + "Loose text in a plain box" + quote$), "text in a plain box has a line of its own")
+TESTKIT.ISTRUE(HasLine(whole$, "  form " + quote$ + quote$), "a container does not repeat the text of its controls")
+TESTKIT.EQ(INSTR(whole$, "hunter2"), -1, "the password is not in the text")
+TESTKIT.EQ(INSTR(whole$, "text " + quote$ + "ACME Ltd"), -1, "the value of a field is not said twice")
+TESTKIT.EQ(LEN(rows), 18, "eighteen lines for the page")
+TESTKIT.ISTRUE(INSTR(whole$, "Orders") < INSTR(whole$, "Customer" + quote$ + " value") ANDALSO INSTR(whole$, "Save order") < INSTR(whole$, "Far below"), "lines are in document order")
+
+DIM capped$ = CDP.RENDER$(nodes, 0, 5)
+DIM capped_rows AS ARRAY = SPLIT(capped$, CHR$(10))
+TESTKIT.EQ(LEN(capped_rows), 6, "a limit of five gives five lines and a count")
+TESTKIT.EQ(capped_rows[5], "... 13 more lines", "the count of what was left out")
+TESTKIT.EQ(CDP.RENDER$(nodes, 999999), "", "a subtree root that is not in the tree gives no text")
+DIM form_backend AS INTEGER = 0
+DIM scan_at AS INTEGER = 0
+FOR scan_at = 0 TO LEN(nodes) - 1
+    DIM saved AS MAP = nodes[scan_at]
+    DIM saved_role AS MAP = saved{"role"}
+    IF saved_role{"value"} = "form" THEN form_backend = saved{"backendDOMNodeId"}
+NEXT scan_at
+DIM hints AS MAP
+hints{STR$(form_backend)} = "css=#order"
+TESTKIT.ISTRUE(HasLine(CDP.RENDER$(nodes, 0, 400, hints), "  form " + quote$ + quote$ + " css=#order"), "a hint is added to the line of its node")
+TESTKIT.ISTRUE(STARTSWITH(CDP.RENDER$(nodes, form_backend), "form "), "a subtree starts at its root, without indent")
+DIM empty_nodes AS ARRAY = []
+TESTKIT.EQ(CDP.RENDER$(empty_nodes), "", "no nodes, no text")
+
+' -- a real browser ---------------------------------------------------
+
+TESTKIT.SUITE("a real browser")
+DIM live AS BOOLEAN = LEN(CDP.BROWSER$()) > 0 ANDALSO GETENV$("JDB_CDP_LIVE") = "1"
+DIM started AS BOOLEAN = FALSE
+IF live THEN
+    DIM abs_page$ = REPLACE$(PATH.ABS$(base$ + "cdp_page.html"), CHR$(92), "/")
+    DIM page_url$ = IIF(LEFT$(abs_page$, 1) = "/", "file://", "file:///") + abs_page$
+    TRY
+        page = CDP.LAUNCH(page_url$)
+        started = TRUE
+    CATCH
+        started = FALSE
+    ENDTRY
+ENDIF
+
+IF NOT started THEN
+    TESTKIT.SKIP("the live part runs with JDB_CDP_LIVE=1 and a browser")
+ELSE
+    DIM profile$ = page{"profile"}
+    DIM browser_pid AS INTEGER = page{"pid"}
+    DIM live_error$ = ""
+    TRY
+    DIM seen$ = CDP.SNAPSHOT$(page)
+    TESTKIT.ISTRUE(HasLine(seen$, "    textbox " + quote$ + "Customer" + quote$ + " value=" + quote$ + "ACME Ltd" + quote$), "the live page shows a field with its value")
+    TESTKIT.ISTRUE(HasLine(seen$, "  status " + quote$ + "Not saved" + quote$), "and the status line")
+    DIM form_only$ = CDP.SNAPSHOT$(page, "#order")
+    TESTKIT.ISTRUE(STARTSWITH(form_only$, "form "), "a selector limits the text to that element")
+    TESTKIT.EQ(INSTR(form_only$, "Far below"), -1, "and leaves the rest of the page out")
+    TESTKIT.EQ(LEN(SPLIT(CDP.SNAPSHOT$(page, "#order", 3), CHR$(10))), 4, "a limit holds on a live page")
+    DIM status_at$ = CDP.JS(page, "(function(){var r=document.getElementById('status').getBoundingClientRect();return Math.round(r.x)+','+Math.round(r.y)+','+Math.round(r.height)})()")
+    DIM status_box AS ARRAY = SPLIT(status_at$, ",")
+    DIM around$ = CDP.AREA$(page, VAL(status_box[0]) + 10, VAL(status_box[1]) + 2, 200, VAL(status_box[2]) - 4)
+    TESTKIT.ISTRUE(INSTR(around$, "status " + quote$ + "Not saved" + quote$ + " fg=rgb(224, 227, 230) bg=rgb(49, 53, 56) box=" + status_box[0] + ",") >= 0, "an area gives the control in it with its colors and its box")
+    TESTKIT.EQ(INSTR(around$, "Order form"), -1, "and nothing that lies outside it")
+    TESTKIT.EQ(INSTR(around$, "no key yet"), -1, "not even the line right below")
+
+    TESTKIT.EQ(CDP.JS(page, "6 * 7"), 42, "a number from the page")
+    TESTKIT.EQ(CDP.JS(page, "document.title"), "Order desk", "a text from the page")
+    TESTKIT.EQ(TYPEOF(CDP.JS(page, "undefined")), "NONE", "undefined answers NONE")
+    TESTKIT.EQ(CDP.JS(page, "new Promise(function(r){setTimeout(function(){r('later')},30)})"), "later", "a promise is awaited")
+
+    TESTKIT.SUITE("acting on the page")
+    CDP.FILL(page, "textbox", "Customer", "Globex")
+    TESTKIT.EQ(CDP.JS(page, "document.getElementById('customer').value"), "Globex", "FILL replaces what the field held")
+    CDP.KEY(page, "Enter")
+    TESTKIT.EQ(CDP.INNER$(page, "#keys"), "Enter in customer", "a key reaches the focused field")
+    CDP.FILL_CSS(page, "#customer", "")
+    TESTKIT.EQ(CDP.JS(page, "document.getElementById('customer').value"), "", "FILL with an empty text clears the field")
+    CDP.FILL_CSS(page, "#customer", "Initech")
+    CDP.CLICK(page, "button", "Save order")
+    TESTKIT.ISTRUE(CDP.WAIT_TEXT(page, "Saved for Initech", 3000), "the page answers the click after its delay")
+    TESTKIT.EQ(CDP.INNER$(page, "#status"), "Saved for Initech", "the status text")
+    TESTKIT.EQ(CDP.STYLE$(page, "#status", "background-color"), "rgb(0, 255, 65)", "the status color")
+    TESTKIT.ISTRUE(HasLine(CDP.SNAPSHOT$(page), "  status " + quote$ + "Saved for Initech" + quote$), "the next snapshot shows the change")
+    TESTKIT.ISFALSE(CDP.WAIT_TEXT(page, "This never appears", 150), "a wait that runs out answers FALSE")
+    CDP.CLICK(page, "checkbox", "Express delivery")
+    DIM after_click$ = CDP.SNAPSHOT$(page, "#order")
+    TESTKIT.ISTRUE(INSTR(after_click$, "checkbox " + quote$ + "Express delivery" + quote$ + " [") >= 0 ANDALSO INSTR(after_click$, "unchecked]") >= 0, "a click unticks the checkbox")
+    CDP.CHOOSE(page, "combobox", "Country", "Austria")
+    TESTKIT.ISTRUE(HasLine(CDP.SNAPSHOT$(page, "#order"), "  combobox " + quote$ + "Country" + quote$ + " value=" + quote$ + "Austria" + quote$ + " [collapsed]"), "CHOOSE picks an option by its text")
+    CDP.CHOOSE_CSS(page, "#country", "Germany")
+    TESTKIT.EQ(CDP.JS(page, "document.getElementById('country').value"), "Germany", "and by selector")
+    TESTKIT.THROWS(ChooseMissing@, 0, "an option that is not there raises")
+    DIM unnamed$ = CDP.JS(page, "(function(){var i=document.createElement('input');i.name='coupon';document.getElementById('order').appendChild(i);return 'added'})()")
+    TESTKIT.ISTRUE(HasLine(CDP.SNAPSHOT$(page, "#order"), "  textbox " + quote$ + quote$ + " css=input[name=" + quote$ + "coupon" + quote$ + "]"), "a control without a name is shown with a selector for it")
+    DIM bare$ = CDP.JS(page, "(function(){var f=document.getElementById('order');for(var k=0;k<2;k++){var i=document.createElement('input');i.className='bare';f.appendChild(i)}return 'added'})()")
+    DIM with_bare$ = CDP.SNAPSHOT$(page, "#order")
+    TESTKIT.ISTRUE(HasLine(with_bare$, "  textbox " + quote$ + quote$ + " css=#order > input:nth-of-type(2)") ANDALSO HasLine(with_bare$, "  textbox " + quote$ + quote$ + " css=#order > input:nth-of-type(3)"), "two controls without a name or an id get selectors of their own")
+    CDP.FILL_CSS(page, "#order > input:nth-of-type(3)", "second")
+    TESTKIT.EQ(CDP.JS(page, "document.querySelectorAll('input.bare')[1].value"), "second", "and each selector reaches its own control")
+    CDP.CLICK(page, "button", "Far below")
+    TESTKIT.EQ(CDP.INNER$(page, "#keys"), "far button clicked", "a control below the fold is scrolled to and clicked")
+    DIM low_view$ = CDP.AREA$(page, 0, 0, 1280, 800)
+    TESTKIT.ISTRUE(INSTR(low_view$, "button " + quote$ + "Far below" + quote$) >= 0 ANDALSO INSTR(low_view$, "Order form") < 0, "an area is measured in the window, also on a scrolled page")
+    CDP.CLICK_CSS(page, "#save")
+    TESTKIT.ISTRUE(CDP.WAIT_JS(page, "document.getElementById('status').className === 'ok'", 3000), "a click by selector")
+    TESTKIT.EQ(CDP.FIND(page, "button", "Cancel") > 0, TRUE, "FIND answers the node of a control")
+    TESTKIT.EQ(CDP.FIND(page, "button", "Nope"), 0, "and 0 for one that is not there")
+
+    TESTKIT.SUITE("a point and a picture")
+    DIM scrolled AS VARIANT = CDP.JS(page, "window.scrollTo(0, 0)")
+    DIM head_at$ = CDP.JS(page, "(function(){var r=document.querySelector('h1').getBoundingClientRect();return Math.round(r.x+5)+','+Math.round(r.y+5)})()")
+    DIM head_xy AS ARRAY = SPLIT(head_at$, ",")
+    DIM spot$ = CDP.AT$(page, VAL(head_xy[0]), VAL(head_xy[1]))
+    TESTKIT.ISTRUE(STARTSWITH(spot$, "h1 " + quote$ + "Order form" + quote$), "the element at a point with its text")
+    TESTKIT.ISTRUE(INSTR(spot$, "fg=rgb(224, 227, 230) bg=rgb(16, 20, 23)") >= 0, "with its color and the background behind it")
+    DIM secret_at$ = CDP.JS(page, "(function(){var r=document.getElementById('secret').getBoundingClientRect();return Math.round(r.x+5)+','+Math.round(r.y+5)})()")
+    DIM secret_xy AS ARRAY = SPLIT(secret_at$, ",")
+    DIM secret_spot$ = CDP.AT$(page, VAL(secret_xy[0]), VAL(secret_xy[1]))
+    TESTKIT.ISTRUE(STARTSWITH(secret_spot$, "input#secret " + quote$ + quote$), "a password field at a point shows no value")
+    DIM png_path$ = MKTEMP$("cdp") + ".png"
+    CDP.SHOT(page, png_path$, "#status")
+    DIM png$ = BINREADER$(png_path$)
+    TESTKIT.EQ(MID$(png$, 1, 3), "PNG", "SHOT writes a PNG")
+    DIM png_size AS ARRAY = IMAGE.SIZE(png_path$)
+    TESTKIT.ISTRUE(png_size[1] < 100, "of the one element, not of the page")
+    KILL png_path$
+
+    TESTKIT.SUITE("errors and the end")
+    TESTKIT.THROWS(ClickMissing@, 0, "a click on a control that is not there raises")
+    TESTKIT.THROWS(BadSelector@, 0, "a selector that matches nothing raises")
+    TESTKIT.THROWS(BadCommand@, 0, "an unknown protocol command raises")
+    TESTKIT.THROWS(PageThrows@, 0, "an exception in the page raises")
+    TESTKIT.EQ(CDP.JS(page, "1 + 1"), 2, "and the connection goes on after them")
+    CATCH
+        live_error$ = ERRMSG$
+    ENDTRY
+    TESTKIT.EQ(live_error$, "", "the live part ran to its end")
+    CDP.QUIT(page)
+    TESTKIT.ISFALSE(OS.ALIVE(browser_pid), "QUIT ends the browser")
+    TESTKIT.ISFALSE(FILE.EXISTS(profile$), "and removes its profile folder")
+ENDIF
+
+DIM failures AS DOUBLE = TESTKIT.REPORT()

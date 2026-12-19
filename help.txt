@@ -2878,7 +2878,7 @@ Syntax: OS.FEATURE(name$) -> BOOLEAN
 Description: TRUE iff the running binary advertises the named build feature.
 Use to gate VM-only paths in programs that may run from a --compile'd .exe.
 Names: NATIVEC, INTERPRETER, COM, HTTP, NET, SERIAL, GFX, IMGUI, FORMS, OPENGL,
-MINIAUDIO, FX, MIDI, LLM, ONNX, SQLITE, PYTHON, MCPSERVER, LLVMC.
+MINIAUDIO, FX, MIDI, LLM, ONNX, SQLITE, PYTHON, UIA, MCPSERVER, LLVMC.
 Example: IF NOT OS.FEATURE("NATIVEC") THEN ... ENDIF
 
 [OS.SCREENSHOT]
@@ -3823,6 +3823,22 @@ Description: Returns the result column names of a query as a string array.
 [SQL.ERRMSG$]
 Syntax: SQL.ERRMSG$(handle)
 Description: Last SQLite error message for the handle (handle 0 = last failed SQL.OPEN).
+
+[UIA.DUMP$]
+Syntax: UIA.DUMP$(hwnd, [max_depth], [max_nodes])
+Description: The elements under a window through Windows UI Automation, one line per element, fields separated by CHR$(1): id, depth, role, name, value, states, x, y, width, height, automation id, class name. Needs the UIA build flag; check OS.FEATURE("UIA").
+
+[UIA.AT$]
+Syntax: UIA.AT$(x, y)
+Description: The element at a point of the screen as one line with the fields of UIA.DUMP$, "" when there is none.
+
+[UIA.ACT]
+Syntax: UIA.ACT(id, action$)
+Description: Carries out invoke, toggle, select, expand, collapse, focus or scroll on an element of the last UIA.DUMP$. Answers 1 (done), 0 (not offered) or -1 (no answer after 1.5 seconds).
+
+[UIA.SET]
+Syntax: UIA.SET(id, text$)
+Description: Sets the value of an element of the last UIA.DUMP$, such as the text of a field. Answers 1, 0 or -1 as UIA.ACT.
 
 [PYTHON$]
 Syntax: PYTHON$(code$)

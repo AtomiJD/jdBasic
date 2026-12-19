@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Order desk</title>
+<style>
+body { font-family: sans-serif; background: #101417; color: #e0e3e6; margin: 0; padding: 24px; }
+#status { padding: 8px; background: #313538; }
+#status.ok { background: #00ff41; color: #101417; }
+#far { margin-top: 3000px; }
+</style>
+</head>
+<body>
+<h1>Order form</h1>
+<nav aria-label="Main">
+  <a href="#orders">Orders</a>
+  <a href="#customers">Customers</a>
+</nav>
+<form id="order" onsubmit="return false">
+  <label>Customer <input id="customer" value="ACME Ltd"></label>
+  <label>Password <input id="secret" type="password" value="hunter2-do-not-show"></label>
+  <label><input type="checkbox" id="express" checked> Express delivery</label>
+  <label>Country
+    <select id="country">
+      <option>Austria</option>
+      <option selected>Germany</option>
+    </select>
+  </label>
+  <button id="save" type="button">Save order</button>
+  <button id="cancel" type="button" disabled>Cancel</button>
+</form>
+<div>Loose text in a plain box</div>
+<p id="status" role="status">Not saved</p>
+<p id="keys">no key yet</p>
+<button id="far" type="button">Far below</button>
+<script>
+document.getElementById('save').addEventListener('click', function () {
+  setTimeout(function () {
+    var s = document.getElementById('status');
+    s.textContent = 'Saved for ' + document.getElementById('customer').value;
+    s.className = 'ok';
+  }, 150);
+});
+document.getElementById('customer').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') document.getElementById('keys').textContent = 'Enter in customer';
+});
+document.getElementById('far').addEventListener('click', function () {
+  document.getElementById('keys').textContent = 'far button clicked';
+});
+</script>
+</body>
+</html>

@@ -871,6 +871,9 @@ void VM::register_system_builtins() {
 #ifdef SQLITE
         if (name == "SQLITE") on = true;
 #endif
+#ifdef JDB_USE_UIA
+        if (name == "UIA") on = true;
+#endif
 #ifdef PYTHON
         if (name == "PYTHON") on = true;
 #endif
