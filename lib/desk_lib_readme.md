@@ -149,7 +149,7 @@ that is gone, a window that does not answer within three seconds.
   boxes, labels and buttons, and `FILL` sets a text box. Pressing or
   focusing one of its controls through UI Automation makes Office fail
   in its forms library, so `CLICK`, and `KEY` or `TYPE_TEXT` with a
-  role, raise on such a form: press `KEY(form, "Enter")` or
+  role, raise on such a form: and so does `CHOOSE`, and `FILL` on a control that takes no text; press `KEY(form, "Enter")` or
   `KEY(form, "Escape")` without a role. A program that started Excel
   through COM calls `RELEASEALL` after `Quit`; Excel stays in memory as
   long as the program holds one of its objects.

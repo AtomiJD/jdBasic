@@ -570,6 +570,7 @@ EXPORT SUB FILL(win AS INTEGER, role_name$, label$, txt$, nth AS INTEGER = 1)
         IF UIA.SET(element, txt$) = 0 THEN
             ' A program that edits a field in a window of its own, laid over
             ' the field once it has the focus (Access), takes the text there.
+            RefuseVbaForm(win, "DESK.FILL")
             DIM focused AS INTEGER = UIA.ACT(element, "focus")
             SLEEP 150
             DIM editor AS INTEGER = FocusChild(win)
@@ -613,6 +614,7 @@ FUNC UiaItem(win AS INTEGER, role_name$, label$, item_text$, nth AS INTEGER) AS 
 ENDFUNC
 
 SUB UiaChoose(win AS INTEGER, role_name$, label$, item_text$, nth AS INTEGER)
+    RefuseVbaForm(win, "DESK.CHOOSE")
     DIM element AS INTEGER = UiaItem(win, role_name$, label$, item_text$, nth)
     DIM opened AS INTEGER = 0
     IF element = 0 THEN
