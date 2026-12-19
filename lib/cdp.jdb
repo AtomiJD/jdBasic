@@ -169,14 +169,18 @@ FUNC HttpGet$(tcp_port AS INTEGER, url_path$)
     IF sock = 0 THEN RETURN ""
     DIM req$ = "GET " + url_path$ + " HTTP/1.1" + Crlf$() + "Host: 127.0.0.1:" + STR$(tcp_port) + Crlf$() + Crlf$()
     DIM sent AS INTEGER = NET.SEND(sock, req$)
-    DIM hdr$ = NET.RECVLINE$(sock, 3000)
-    DIM body_len AS DOUBLE = 0
-    DO WHILE LEN(hdr$) > 0
-        IF STARTSWITH(LCASE$(hdr$), "content-length:") THEN body_len = VAL(TRIM$(MID$(hdr$, 15)))
-        hdr$ = NET.RECVLINE$(sock, 3000)
-    LOOP
     DIM body$ = ""
-    IF body_len > 0 THEN body$ = ReadN$(sock, body_len, 5000)
+    TRY
+        DIM hdr$ = NET.RECVLINE$(sock, 3000)
+        DIM body_len AS DOUBLE = 0
+        DO WHILE LEN(hdr$) > 0
+            IF STARTSWITH(LCASE$(hdr$), "content-length:") THEN body_len = VAL(TRIM$(MID$(hdr$, 15)))
+            hdr$ = NET.RECVLINE$(sock, 3000)
+        LOOP
+        IF body_len > 0 THEN body$ = ReadN$(sock, body_len, 5000)
+    CATCH
+        body$ = ""
+    ENDTRY
     DIM closed AS BOOLEAN = NET.CLOSE(sock)
     RETURN body$
 ENDFUNC
@@ -317,6 +321,7 @@ EXPORT FUNC LAUNCH(url$ = "about:blank", opts AS VARIANT = 0) AS MAP
     IF LEN(exe$) = 0 THEN THROW "CDP.LAUNCH: no Chrome or Edge found; set JDB_BROWSER"
     DIM profile$ = MKTEMP$("cdp") + "_profile"
     MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
     DIM flags AS ARRAY = ["--remote-debugging-port=0", "--user-data-dir=" + profile$]
     flags = APPEND(flags, "--no-first-run")
     flags = APPEND(flags, "--no-default-browser-check")
@@ -383,7 +388,20 @@ SUB RemoveTree(folder$)
         entry$ = entries[i, 0]
         kind$ = entries[i, 2]
         IF kind$ = "DIR" THEN
-            RemoveTree(folder$ + "/" + entry$)
+            ' A link to a folder is listed as a folder. Removing the entry
+            ' itself takes a link away and leaves a folder that holds
+            ' something; only what is left then is walked into.
+            TRY
+                RMDIR folder$ + "/" + entry$
+            CATCH
+            ENDTRY
+            IF FILE.EXISTS(folder$ + "/" + entry$) THEN
+                TRY
+                    KILL folder$ + "/" + entry$
+                CATCH
+                ENDTRY
+            ENDIF
+            IF FILE.EXISTS(folder$ + "/" + entry$) THEN RemoveTree(folder$ + "/" + entry$)
         ELSE
             TRY
                 KILL folder$ + "/" + entry$
@@ -422,7 +440,7 @@ EXPORT SUB QUIT(conn AS MAP)
         conn{"pid"} = 0
     ENDIF
     ' Only a folder this module made is removed.
-    IF ENDSWITH(profile$, "_profile") ANDALSO FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN
+    IF ENDSWITH(profile$, "_profile") ANDALSO FILE.EXISTS(profile$ + "/cdp_profile.mark") THEN
         DIM attempt AS INTEGER = 0
         DO WHILE FILE.EXISTS(profile$) ANDALSO attempt < 10
             RemoveTree(profile$)

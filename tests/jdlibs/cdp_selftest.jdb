@@ -132,6 +132,43 @@ TESTKIT.EQ(CDP.RENDER$(empty_nodes), "", "no nodes, no text")
 
 ' -- a real browser ---------------------------------------------------
 
+' QUIT removes the profile folder LAUNCH made, and what a link in it
+' points to stays.
+TESTKIT.SUITE("the profile folder")
+DIM keep_dir$ = MKTEMP$("cdpkeep") + "_dir"
+DIM fake_profile$ = MKTEMP$("cdpfake") + "_profile"
+MKDIR keep_dir$
+MKDIR fake_profile$
+MKDIR fake_profile$ + "/Default"
+TXTWRITER keep_dir$ + "/precious.txt", "keep me"
+TXTWRITER fake_profile$ + "/Default/prefs.txt", "x"
+TXTWRITER fake_profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+DIM linked AS MAP
+IF UCASE$(OS.GETOS$()) = "WINDOWS" THEN
+    linked = OS.EXEC("cmd", ["/c", "mklink", "/J", REPLACE$(fake_profile$ + "/link", "/", "\"), REPLACE$(keep_dir$, "/", "\")])
+ELSE
+    linked = OS.EXEC("ln", ["-s", keep_dir$, fake_profile$ + "/link"])
+ENDIF
+TESTKIT.ISTRUE(FILE.EXISTS(fake_profile$ + "/link/precious.txt"), "a link in the profile reaches a folder outside it")
+DIM old_conn AS MAP
+old_conn{"sock"} = 0
+old_conn{"port"} = 0
+old_conn{"pid"} = 0
+old_conn{"profile"} = fake_profile$
+CDP.QUIT(old_conn)
+TESTKIT.ISFALSE(FILE.EXISTS(fake_profile$), "QUIT removes the profile folder with what it holds")
+TESTKIT.ISTRUE(FILE.EXISTS(keep_dir$ + "/precious.txt"), "and leaves what the link points to")
+DIM no_mark$ = MKTEMP$("cdpother") + "_profile"
+MKDIR no_mark$
+TXTWRITER no_mark$ + "/data.txt", "not ours"
+old_conn{"profile"} = no_mark$
+CDP.QUIT(old_conn)
+TESTKIT.ISTRUE(FILE.EXISTS(no_mark$ + "/data.txt"), "a folder without the mark of LAUNCH is left alone")
+KILL keep_dir$ + "/precious.txt"
+RMDIR keep_dir$
+KILL no_mark$ + "/data.txt"
+RMDIR no_mark$
+
 TESTKIT.SUITE("a real browser")
 DIM live AS BOOLEAN = LEN(CDP.BROWSER$()) > 0 ANDALSO GETENV$("JDB_CDP_LIVE") = "1"
 DIM started AS BOOLEAN = FALSE

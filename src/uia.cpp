@@ -211,6 +211,8 @@ bool ensure(std::string& err) {
     hr = g_automation->get_ControlViewWalker(&g_walker);
     if (FAILED(hr) || !g_walker) {
         err = hr_text("the control view", hr);
+        if (g_tree_cache) g_tree_cache->Release();
+        g_tree_cache = nullptr;
         g_cache->Release();
         g_cache = nullptr;
         g_automation->Release();
