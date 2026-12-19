@@ -97,4 +97,5 @@ selectors, then put the finished steps into one program.
 - **Not handled:** iframes, a second tab, downloads, browser dialogs. Say so
   instead of working around it with pictures; it is a ticket in project
   `jdbasic`.
-- **Not a web page?** A native window, GFX, GL or TUI output is `jdbeyes`.
+- **Not a web page?** A native Windows window is `jdbdesk`; GFX, GL or TUI
+  output is `jdbeyes`.
