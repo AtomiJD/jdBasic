@@ -1,0 +1,296 @@
+' PRINT and STR$ of a DOUBLE keep six decimals; a non-zero value that would
+' print as 0 is written in exponent form instead (trakr #1501).
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$, got$, want$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got '"; got$; "', want '"; want$; "')"
+    ENDIF
+ENDSUB
+
+FUNC Near(got AS DOUBLE, want AS DOUBLE) AS BOOLEAN
+    RETURN ABS(got - want) <= ABS(want) * 0.0001
+ENDFUNC
+
+FUNC HoldsE(txt$) AS BOOLEAN
+    RETURN INSTR(UCASE$(txt$), "E") >= 0
+ENDFUNC
+
+' The three things the decision says about a non-zero value that six
+' decimals would show as 0: the text is not 0, it is in exponent form, and
+' it still names the value.
+SUB CheckSmall(label$, raw$, want AS DOUBLE)
+    DIM txt$ = TRIM$(raw$)
+    Check(label$ + ": the text is not 0", txt$ <> "0" ANDALSO txt$ <> "-0" ANDALSO txt$ <> "")
+    Check(label$ + ": the text is in exponent form (holds E or e)", HoldsE(txt$))
+    Check(label$ + ": VAL of the text is close to the value", Near(VAL(txt$), want))
+    IF want < 0 THEN
+        Check(label$ + ": the text of a negative value starts with a minus", LEFT$(txt$, 1) = "-")
+    ENDIF
+ENDSUB
+
+FUNC TextOf$(v AS DOUBLE)
+    RETURN STR$(v)
+ENDFUNC
+
+FUNC Tiny() AS DOUBLE
+    RETURN 0.0000001
+ENDFUNC
+
+FUNC Scaled(v AS DOUBLE, by AS DOUBLE) AS DOUBLE
+    RETURN v / by
+ENDFUNC
+
+SUB PrintIt(v AS DOUBLE)
+    PRINT v
+ENDSUB
+
+DIM shown$ = ""
+
+' --- what the checks below lean on: VAL reads exponent text ---
+Check("VAL reads exponent text with E", Near(VAL("1E-07") * 10000000, 1))
+Check("VAL reads exponent text with e and a minus", Near(VAL("-2.5e-7") * 10000000, -2.5))
+
+' --- STR$ of a small non-zero value, in each form a value comes in ---
+DIM tiny AS DOUBLE = 0.0000001
+DIM negTiny AS DOUBLE = -0.0000001
+DIM one AS DOUBLE = 1
+DIM cells AS ARRAY = [0.5, 0.0000001, -0.00000025, 0.00000000015]
+DIM fields AS MAP = {}
+fields{"tiny"} = 0.0000001
+fields{"neg"} = -0.0000001
+fields{"half"} = 0.5
+DIM at AS INTEGER = 1
+
+CheckSmall("STR$ of the literal 0.0000001", STR$(0.0000001), 0.0000001)
+CheckSmall("STR$ of a DOUBLE variable holding 0.0000001", STR$(tiny), 0.0000001)
+CheckSmall("STR$ of the expression 1 / 10000000", STR$(one / 10000000), 0.0000001)
+CheckSmall("STR$ of the expression tiny * 2.5", STR$(tiny * 2.5), 0.00000025)
+CheckSmall("STR$ of the answer of a FUNC", STR$(Tiny()), 0.0000001)
+CheckSmall("STR$ of the answer of a FUNC with arguments", STR$(Scaled(3, 100000000)), 0.00000003)
+CheckSmall("STR$ of a cell of an array", STR$(cells[1]), 0.0000001)
+CheckSmall("STR$ of a cell of an array by a variable index", STR$(cells[at]), 0.0000001)
+CheckSmall("STR$ of the last cell of an array", STR$(cells[3]), 0.00000000015)
+CheckSmall("STR$ of a field of a map", STR$(fields{"tiny"}), 0.0000001)
+CheckSmall("STR$ inside a FUNC", TextOf$(tiny), 0.0000001)
+CheckSmall("STR$ inside a FUNC handed a literal", TextOf$(0.00000004), 0.00000004)
+CheckSmall("STR$ of a value far below six decimals (1.5 / 10^20)", STR$(1.5 / 10000000000.0 / 10000000000.0),0.000000000000000000015)
+
+' --- negative small values ---
+CheckSmall("STR$ of the literal -0.0000001", STR$(-0.0000001), -0.0000001)
+CheckSmall("STR$ of a negative DOUBLE variable", STR$(negTiny), -0.0000001)
+CheckSmall("STR$ of the expression 0 - tiny", STR$(0 - tiny), -0.0000001)
+CheckSmall("STR$ of a negative cell of an array", STR$(cells[2]), -0.00000025)
+CheckSmall("STR$ of a negative field of a map", STR$(fields{"neg"}), -0.0000001)
+CheckSmall("STR$ of a negative value inside a FUNC", TextOf$(negTiny), -0.0000001)
+
+' --- the edge: the largest values six decimals show as 0 ---
+CheckSmall("STR$ of 0.0000004, which six decimals show as 0", STR$(0.0000004), 0.0000004)
+CheckSmall("STR$ of -0.0000004, which six decimals show as 0", STR$(-0.0000004), -0.0000004)
+
+' --- PRINT of a small non-zero value ---
+OUTPUT.CAPTURE_BEGIN
+PRINT 0.0000001
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of the literal 0.0000001", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT tiny
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a DOUBLE variable holding 0.0000001", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT one / 10000000
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of the expression 1 / 10000000", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT Tiny()
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of the answer of a FUNC", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT cells[1]
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a cell of an array", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT fields{"tiny"}
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a field of a map", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PrintIt(tiny)
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT inside a SUB", shown$, 0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT -0.0000001
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of the literal -0.0000001", shown$, -0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT negTiny
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a negative DOUBLE variable", shown$, -0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT cells[2]
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a negative cell of an array", shown$, -0.00000025)
+
+OUTPUT.CAPTURE_BEGIN
+PrintIt(negTiny)
+shown$ = OUTPUT.CAPTURE_END$()
+CheckSmall("PRINT of a negative value inside a SUB", shown$, -0.0000001)
+
+OUTPUT.CAPTURE_BEGIN
+PRINT "v="; tiny
+shown$ = TRIM$(OUTPUT.CAPTURE_END$())
+Check("PRINT of a label and a small value: the text is not v=0", shown$ <> "v=0" ANDALSO LEFT$(shown$, 2) = "v=")
+CheckSmall("PRINT of a label and a small value, after the label", MID$(shown$, 2), 0.0000001)
+
+' --- the value itself is untouched by its text ---
+Check("a small DOUBLE is still greater than 0", tiny > 0)
+Check("a small negative DOUBLE is still less than 0", negTiny < 0)
+
+' --- a value six decimals round up to a visible digit is not shown as 0 ---
+DIM edgeUp$ = STR$(0.0000006)
+Check("STR$ of 0.0000006 is not 0", edgeUp$ <> "0" ANDALSO edgeUp$ <> "")
+Check("VAL of STR$ of 0.0000006 is greater than 0", VAL(edgeUp$) > 0)
+
+' --- what stays: 0 ---
+DIM zero AS DOUBLE = 0
+DIM half AS DOUBLE = 0.5
+DIM kept AS ARRAY = [0, 0.5, 1.25, 100, 0.000001]
+DIM keptMap AS MAP = {}
+keptMap{"zero"} = 0
+keptMap{"micro"} = 0.000001
+keptMap{"quarter"} = 1.25
+
+CheckText("STR$ of the literal 0 is 0", STR$(0), "0")
+CheckText("STR$ of the literal 0.0 is 0", STR$(0.0), "0")
+CheckText("STR$ of a DOUBLE variable holding 0 is 0", STR$(zero), "0")
+CheckText("STR$ of the expression 1.5 - 1.5 is 0", STR$(half * 3 - 1.5), "0")
+CheckText("STR$ of the expression tiny - tiny is 0", STR$(tiny - tiny), "0")
+CheckText("STR$ of a zero cell of an array is 0", STR$(kept[0]), "0")
+CheckText("STR$ of a zero field of a map is 0", STR$(keptMap{"zero"}), "0")
+CheckText("STR$ of zero inside a FUNC is 0", TextOf$(zero), "0")
+Check("STR$ of zero holds no E", NOT HoldsE(STR$(zero)))
+
+OUTPUT.CAPTURE_BEGIN
+PRINT zero
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of a DOUBLE variable holding 0 prints 0", TRIM$(shown$), "0")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT 0
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of the literal 0 prints 0", TRIM$(shown$), "0")
+
+OUTPUT.CAPTURE_BEGIN
+PrintIt(tiny - tiny)
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of zero inside a SUB prints 0", TRIM$(shown$), "0")
+
+' --- what stays: ordinary values ---
+DIM quarter AS DOUBLE = 1.25
+DIM hundred AS DOUBLE = 100
+DIM whole AS DOUBLE = 3.0
+DIM micro AS DOUBLE = 0.000001
+
+CheckText("STR$ of the literal 0.5 is 0.5", STR$(0.5), "0.5")
+CheckText("STR$ of a DOUBLE variable holding 0.5 is 0.5", STR$(half), "0.5")
+CheckText("STR$ of the literal -0.5 is -0.5", STR$(-0.5), "-0.5")
+CheckText("STR$ of the literal 1.25 is 1.25", STR$(1.25), "1.25")
+CheckText("STR$ of a DOUBLE variable holding 1.25 is 1.25", STR$(quarter), "1.25")
+CheckText("STR$ of the expression 5 / 4 is 1.25", STR$(quarter * 4 / 4), "1.25")
+CheckText("STR$ of a cell of an array holding 1.25 is 1.25", STR$(kept[2]), "1.25")
+CheckText("STR$ of a field of a map holding 1.25 is 1.25", STR$(keptMap{"quarter"}), "1.25")
+CheckText("STR$ of 1.25 inside a FUNC is 1.25", TextOf$(quarter), "1.25")
+CheckText("STR$ of the literal 100 is 100", STR$(100), "100")
+CheckText("STR$ of a DOUBLE variable holding 100 is 100", STR$(hundred), "100")
+CheckText("STR$ of a whole DOUBLE 3.0 is 3", STR$(whole), "3")
+CheckText("STR$ of a whole negative DOUBLE is -2", STR$(0 - whole + 1), "-2")
+CheckText("STR$ of a whole DOUBLE from an expression (2.5 * 4) is 10", STR$(2.5 * 4), "10")
+CheckText("STR$ of a whole DOUBLE inside a FUNC is 3", TextOf$(whole), "3")
+CheckText("STR$ of 123456.5 is 123456.5", STR$(123456.5), "123456.5")
+Check("STR$ of 0.5 holds no E", NOT HoldsE(STR$(half)))
+Check("STR$ of 100 holds no E", NOT HoldsE(STR$(hundred)))
+
+' --- what stays: six decimals ---
+CheckText("STR$ of the literal 0.000001 is 0.000001 (six decimals still show it)", STR$(0.000001), "0.000001")
+CheckText("STR$ of a DOUBLE variable holding 0.000001 is 0.000001", STR$(micro), "0.000001")
+CheckText("STR$ of the expression 1 / 1000000 is 0.000001", STR$(one / 1000000), "0.000001")
+CheckText("STR$ of a cell of an array holding 0.000001 is 0.000001", STR$(kept[4]), "0.000001")
+CheckText("STR$ of a field of a map holding 0.000001 is 0.000001", STR$(keptMap{"micro"}), "0.000001")
+CheckText("STR$ of 0.000001 inside a FUNC is 0.000001", TextOf$(micro), "0.000001")
+CheckText("STR$ of -0.000001 is -0.000001", STR$(0 - micro), "-0.000001")
+CheckText("STR$ of 0.000025 is 0.000025", STR$(0.000025), "0.000025")
+CheckText("STR$ of 0.123456 keeps six decimals", STR$(0.123456), "0.123456")
+CheckText("STR$ of 2.000001 keeps six decimals", STR$(2.000001), "2.000001")
+Check("STR$ of 0.000001 holds no E", NOT HoldsE(STR$(micro)))
+
+OUTPUT.CAPTURE_BEGIN
+PRINT micro
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of 0.000001 prints 0.000001", TRIM$(shown$), "0.000001")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT 0.5
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of the literal 0.5 prints 0.5", TRIM$(shown$), "0.5")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT quarter
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of a DOUBLE variable holding 1.25 prints 1.25", TRIM$(shown$), "1.25")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT hundred
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of a DOUBLE variable holding 100 prints 100", TRIM$(shown$), "100")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT whole
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of a whole DOUBLE 3.0 prints 3", TRIM$(shown$), "3")
+
+OUTPUT.CAPTURE_BEGIN
+PrintIt(kept[1])
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText("PRINT of 0.5 inside a SUB prints 0.5", TRIM$(shown$), "0.5")
+
+' --- what stays: large values still name their value ---
+DIM large AS DOUBLE = 10000000000.0 * 10000000000.0
+DIM largeText$ = STR$(large)
+Check("STR$ of a large DOUBLE (10^20) is not 0", largeText$ <> "0" ANDALSO largeText$ <> "")
+Check("VAL of STR$ of a large DOUBLE (10^20) is close to the value", Near(VAL(largeText$), large))
+DIM negLargeText$ = STR$(0 - large)
+Check("VAL of STR$ of a large negative DOUBLE is close to the value", Near(VAL(negLargeText$), 0 - large))
+Check("STR$ of a large negative DOUBLE starts with a minus", LEFT$(negLargeText$, 1) = "-")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT large
+shown$ = TRIM$(OUTPUT.CAPTURE_END$())
+Check("PRINT of a large DOUBLE (10^20) prints the text STR$ gives", shown$ = largeText$)
+CheckText("STR$ of a whole DOUBLE 1000000 is 1000000", STR$(hundred * 10000), "1000000")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

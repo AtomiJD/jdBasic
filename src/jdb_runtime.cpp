@@ -6572,7 +6572,6 @@ static void kind_leaves(JdbArray* a, const std::vector<int8_t>& kinds, size_t& i
         else
             put_kind(a, i, a->data[i], k);
     }
-    settle_kinds(a);
 }
 
 // RESHAPE(array, shape): the cells of the array, in order and again from the
@@ -6605,9 +6604,9 @@ JdbArray* jdb_reshape(JdbArray* src, JdbArray* shape) {
         if (dims.empty()) return jdb_array_new(0);
         size_t idx = 0;
         JdbArray* out = settle_shape(jdb_shape::build<RtShape>(dims, 0, flat, idx));
-        bool all_num = true;
-        for (int8_t k : kinds) all_num = all_num && kind_is_num(k);
-        if (!all_num) {
+        bool plain = true;
+        for (int8_t k : kinds) plain = plain && (k == JD_TAG_F64 || k == JD_TAG_I64);
+        if (!plain) {
             size_t kidx = 0;
             kind_leaves(out, kinds, kidx);
         }
@@ -8549,6 +8548,9 @@ static char rt_date_unit(const char* part, const char* allowed, const char* fn, 
 // form answers "" after raising it.
 double jdb_cvdate_to_num(const char* datestr) {
     jdb_cal::Civil c;
+    jdb_cal::TextZone zone;
+    if (jdb_cal::parse_text_zone(datestr ? datestr : "", c, zone) && zone.given)
+        return jdb_cal::utc_to_epoch(c) - (double)zone.east_sec;
     if (!rt_parse_cdate_text(datestr, c)) return 0.0;
     return jdb_cal::local_to_epoch(c);
 }

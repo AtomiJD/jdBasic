@@ -1,0 +1,195 @@
+' An absent value goes into a text variable through ?? with a text.
+' This program compiles under -c and answers alike on both backends.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+FUNC Fallback$()
+    RETURN "fromfunc"
+ENDFUNC
+
+FUNC ReadKey$(src AS MAP, k AS STRING)
+    DIM local AS STRING = src{k} ?? ""
+    RETURN local
+ENDFUNC
+
+FUNC ReadKeyOr$(src AS MAP, k AS STRING, def AS STRING)
+    DIM local$ AS STRING = "before"
+    local$ = src{k} ?? def
+    RETURN local$
+ENDFUNC
+
+FUNC VariantOr$(v AS VARIANT)
+    DIM local AS STRING = v ?? "x"
+    RETURN local
+ENDFUNC
+
+DIM m AS MAP = {"name": "Ada", "empty": ""}
+
+' --- absent key, ?? "" ---
+DIM s AS STRING = m{"nokey"} ?? ""
+Check("DIM s AS STRING = m{nokey} ?? '' gives an empty text", s = "")
+Check("DIM s AS STRING = m{nokey} ?? '' has length 0", LEN(s) = 0)
+Check("DIM s AS STRING = m{nokey} ?? '' is TYPEOF STRING", TYPEOF(s) = "STRING")
+
+s = "filled"
+s = m{"nokey"} ?? ""
+Check("s = m{nokey} ?? '' assigned later gives an empty text", s = "")
+Check("s = m{nokey} ?? '' assigned later has length 0", LEN(s) = 0)
+Check("s = m{nokey} ?? '' assigned later is TYPEOF STRING", TYPEOF(s) = "STRING")
+
+DIM t$ AS STRING = m{"nokey"} ?? ""
+Check("DIM t$ = m{nokey} ?? '' gives an empty text", t$ = "")
+Check("DIM t$ = m{nokey} ?? '' has length 0", LEN(t$) = 0)
+Check("DIM t$ = m{nokey} ?? '' is TYPEOF STRING", TYPEOF(t$) = "STRING")
+
+t$ = "filled"
+t$ = m{"nokey"} ?? ""
+Check("t$ = m{nokey} ?? '' assigned later gives an empty text", t$ = "")
+Check("t$ = m{nokey} ?? '' assigned later has length 0", LEN(t$) = 0)
+Check("t$ = m{nokey} ?? '' assigned later is TYPEOF STRING", TYPEOF(t$) = "STRING")
+
+' --- present key gives its text ---
+DIM p AS STRING = m{"name"} ?? ""
+Check("a present key gives its text through ?? ''", p = "Ada")
+Check("a present key through ?? is TYPEOF STRING", TYPEOF(p) = "STRING")
+Check("a present key through ?? has the length of its text", LEN(p) = 3)
+
+DIM p$ AS STRING = ""
+p$ = m{"name"} ?? "other"
+Check("a present key gives its text, not the fallback", p$ = "Ada")
+
+DIM kept AS STRING = m{"empty"} ?? "gone"
+Check("a present key holding '' stays '' (a value, not an absence)", kept = "")
+Check("a present key holding '' has length 0", LEN(kept) = 0)
+Check("a present key holding '' is TYPEOF STRING", TYPEOF(kept) = "STRING")
+
+' --- the key in more than one form ---
+DIM keyAbsent AS STRING = "nokey"
+DIM keyName AS STRING = "name"
+DIM k1 AS STRING = m{keyAbsent} ?? ""
+Check("absent key named by a variable gives an empty text", k1 = "" AND LEN(k1) = 0)
+Check("absent key named by a variable is TYPEOF STRING", TYPEOF(k1) = "STRING")
+DIM k2 AS STRING = m{keyName} ?? ""
+Check("present key named by a variable gives its text", k2 = "Ada")
+DIM k3 AS STRING = m{"no" + "key"} ?? ""
+Check("absent key named by an expression gives an empty text", k3 = "" AND LEN(k3) = 0)
+DIM k4 AS STRING = m{"na" + "me"} ?? ""
+Check("present key named by an expression gives its text", k4 = "Ada")
+
+' --- the text on the right in more than one form ---
+DIM defVar AS STRING = "fromvar"
+DIM defs AS MAP = {"d": "fromfield"}
+DIM cells[2] AS STRING
+cells[0] = "fromcell0"
+cells[1] = "fromcell1"
+
+DIM r AS STRING = ""
+r = m{"nokey"} ?? "lit"
+Check("absent key ?? a literal gives the literal", r = "lit")
+Check("absent key ?? a literal is TYPEOF STRING", TYPEOF(r) = "STRING")
+r = m{"nokey"} ?? defVar
+Check("absent key ?? a variable gives the variable's text", r = "fromvar")
+r = m{"nokey"} ?? "a" + "b"
+Check("absent key ?? an expression gives the expression's text", r = "ab")
+Check("absent key ?? an expression has the length of the text", LEN(r) = 2)
+r = m{"nokey"} ?? Fallback$()
+Check("absent key ?? the answer of a FUNC gives that answer", r = "fromfunc")
+r = m{"nokey"} ?? cells[1]
+Check("absent key ?? a cell of an array gives the cell's text", r = "fromcell1")
+r = m{"nokey"} ?? cells[0]
+Check("absent key ?? the first cell of an array gives its text", r = "fromcell0")
+r = m{"nokey"} ?? defs{"d"}
+Check("absent key ?? a field of a map gives the field's text", r = "fromfield")
+Check("absent key ?? a field of a map is TYPEOF STRING", TYPEOF(r) = "STRING")
+
+DIM r$ AS STRING = m{"name"} ?? defVar
+Check("present key ?? a variable gives the key's text", r$ = "Ada")
+r$ = m{"name"} ?? Fallback$()
+Check("present key ?? the answer of a FUNC gives the key's text", r$ = "Ada")
+
+' --- chain ---
+DIM c AS STRING = m{"x"} ?? m{"y"} ?? "last"
+Check("m{x} ?? m{y} ?? 'last' gives last when both keys are absent", c = "last")
+c = m{"x"} ?? m{"name"} ?? "last"
+Check("m{x} ?? m{name} ?? 'last' gives the text of the present key", c = "Ada")
+c = m{"x"} ?? m{"y"} ?? ""
+Check("m{x} ?? m{y} ?? '' gives an empty text of length 0", c = "" AND LEN(c) = 0)
+Check("m{x} ?? m{y} ?? '' is TYPEOF STRING", TYPEOF(c) = "STRING")
+
+' --- a VARIANT holding NONE ---
+DIM v AS VARIANT = NONE
+DIM vs AS STRING = v ?? "x"
+Check("a VARIANT holding NONE goes through ?? 'x' and gives x", vs = "x")
+Check("a VARIANT holding NONE through ?? 'x' has length 1", LEN(vs) = 1)
+Check("a VARIANT holding NONE through ?? 'x' is TYPEOF STRING", TYPEOF(vs) = "STRING")
+
+DIM vs$ AS STRING = "before"
+vs$ = v ?? "x"
+Check("a VARIANT holding NONE assigned later through ?? 'x' gives x", vs$ = "x")
+Check("a VARIANT holding NONE assigned later is TYPEOF STRING", TYPEOF(vs$) = "STRING")
+
+vs = v ?? ""
+Check("a VARIANT holding NONE through ?? '' gives an empty text of length 0", vs = "" AND LEN(vs) = 0)
+Check("a VARIANT holding NONE through ?? '' is TYPEOF STRING", TYPEOF(vs) = "STRING")
+
+DIM v2 AS VARIANT = m{"nokey"}
+vs = v2 ?? "x"
+Check("a VARIANT holding the NONE of an absent key gives x through ?? 'x'", vs = "x")
+
+DIM v3 AS VARIANT = "held"
+vs = v3 ?? "x"
+Check("a VARIANT holding a text gives its text through ?? 'x'", vs = "held")
+Check("a VARIANT holding a text through ?? is TYPEOF STRING", TYPEOF(vs) = "STRING")
+
+v3 = NONE
+vs = v3 ?? "x"
+Check("a VARIANT set to NONE after a text gives x through ?? 'x'", vs = "x")
+
+' --- inside a FUNC ---
+DIM f1 AS STRING = ReadKey$(m, "nokey")
+Check("inside a FUNC: absent key ?? '' gives an empty text", f1 = "")
+Check("inside a FUNC: absent key ?? '' has length 0", LEN(f1) = 0)
+Check("inside a FUNC: absent key ?? '' is TYPEOF STRING", TYPEOF(f1) = "STRING")
+Check("inside a FUNC: a present key gives its text", ReadKey$(m, "name") = "Ada")
+Check("inside a FUNC: absent key ?? a parameter gives the parameter's text", ReadKeyOr$(m, "nokey", "dflt") = "dflt")
+Check("inside a FUNC: absent key ?? an empty parameter has length 0", LEN(ReadKeyOr$(m, "nokey", "")) = 0)
+Check("inside a FUNC: present key ?? a parameter gives the key's text", ReadKeyOr$(m, "name", "dflt") = "Ada")
+Check("inside a FUNC: a VARIANT parameter holding NONE gives x through ?? 'x'", VariantOr$(v) = "x")
+Check("inside a FUNC: a VARIANT parameter holding NONE is TYPEOF STRING after ??", TYPEOF(VariantOr$(v)) = "STRING")
+Check("inside a FUNC: a VARIANT parameter holding a text gives its text", VariantOr$("held") = "held")
+
+' --- an empty map, and a map inside a map ---
+DIM em AS MAP = {}
+DIM es AS STRING = em{"any"} ?? ""
+Check("a key of an empty map ?? '' gives an empty text of length 0", es = "" AND LEN(es) = 0)
+Check("a key of an empty map ?? '' is TYPEOF STRING", TYPEOF(es) = "STRING")
+
+DIM outer AS MAP = {"in": {"name": "Bob"}}
+DIM os AS STRING = outer{"in"}{"nokey"} ?? ""
+Check("an absent key of an inner map ?? '' gives an empty text of length 0", os = "" AND LEN(os) = 0)
+Check("an absent key of an inner map ?? '' is TYPEOF STRING", TYPEOF(os) = "STRING")
+os = outer{"in"}{"name"} ?? ""
+Check("a present key of an inner map gives its text", os = "Bob")
+
+' --- the text is usable as a text afterwards ---
+DIM joined AS STRING = "[" + s + "]"
+Check("the empty text from ?? '' joins as nothing", joined = "[]")
+joined = "[" + (m{"nokey"} ?? "") + "]"
+Check("(m{nokey} ?? '') inside a concatenation joins as nothing", joined = "[]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN
+    END 1
+ENDIF

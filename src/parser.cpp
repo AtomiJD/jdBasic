@@ -1380,6 +1380,18 @@ StmtPtr Parser::parse_dim_clause(int ln) {
             }
         } else if (vt == VarType::ARRAY && val) {
             et = type_after_as;
+            // The cells of an array of texts start as the empty text, those of
+            // an array of truth values as FALSE.
+            if ((et == VarType::STRING || et == VarType::BOOLEAN) && udt_name.empty() &&
+                val->kind == ExprKind::CALL && val->func_name == "ZEROS" && val->args.size() == 1) {
+                auto start = std::make_unique<Expr>();
+                start->kind = ExprKind::ARRAY_LITERAL;
+                start->line = ln;
+                start->args.push_back(et == VarType::STRING ? make_string_lit("", ln)
+                                                            : make_bool_lit(false, ln));
+                val->func_name = "RESHAPE";
+                val->args.insert(val->args.begin(), std::move(start));
+            }
             if (et == VarType::OBJECT && !udt_name.empty()) {
                 if (val->kind == ExprKind::CALL && val->func_name == "ZEROS") {
                     val->func_name = "__MAKE_UDT_ARRAY__";
@@ -2778,7 +2790,8 @@ ExprPtr Parser::parse_unary() {
                 return make_int_lit(INT64_MIN, ln);
             }
         }
-        auto operand = parse_unary();
+        // ^ binds tighter than the minus in front of it: -2 ^ 2 is -(2 ^ 2).
+        auto operand = parse_power();
         return make_unary(TokenType::MINUS, std::move(operand), ln);
     }
     if (check(TokenType::BNOT)) {

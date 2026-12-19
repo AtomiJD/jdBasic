@@ -130,7 +130,7 @@ error at 1: undeclared variable 'PRICES'
 error at 2: undeclared variable 'QTY'
 error at 3: undeclared variable 'TOTAL'
 error at 8: undeclared variable 'CENTS'
-error at 5: STRICT: cannot assign DOUBLE to INTEGER 'TOTAL'; wrap with CINT() to assign explicitly
+error at 5: STRICT: cannot assign DOUBLE to INTEGER 'TOTAL'; wrap with CLNG() to assign explicitly (CINT() cuts to 32 bits)
 5 error(s). Compilation aborted.
 ```
 
@@ -171,7 +171,7 @@ run under `-c`.
 | Message | Fix |
 |---|---|
 | `undeclared variable 'X'` | add `DIM x = ...` or `DIM x AS type` before the first use |
-| `cannot assign DOUBLE to INTEGER 'X'; wrap with CINT()` | declare `x` `AS DOUBLE` (or start it at `0.0`), or convert with `CINT(...)` if you want the integer part |
+| `cannot assign DOUBLE to INTEGER 'X'; wrap with CLNG()` | declare `x` `AS DOUBLE` (or start it at `0.0`), or convert with `CLNG(...)` if you want the whole part (`CINT(...)` cuts it to 32 bits) |
 | `cannot assign STRING to INTEGER 'X'; wrap with VAL() to parse the string` | parse with `VAL(s$)` |
 | `Type Mismatch in DIM 'X': expected INTEGER, got STRING` | the same: `VAL(s$)`, or declare the variable as a string |
 

@@ -1135,6 +1135,7 @@ private:
     // other paths), for the caller to free after the call.
     LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag,
                                     bool refuse_scalars = false);
+    void emit_refuse_map_arg(const TypedValue& v, const char* message, int line);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
                                  LLVMValueRef* fresh_str = nullptr);
     // A VM value read where only a scalar fits becomes the native value it
