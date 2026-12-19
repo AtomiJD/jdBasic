@@ -14,6 +14,9 @@ struct CompilerScope {
     // silently alias a parameter (BASIC is case-insensitive, so `DIM v` inside
     // FUNC F(V) overwrites the param - caught the user twice in 4d benches).
     std::unordered_set<std::string> params;
+    // The parameters that may hold a function reference: declared AS VARIANT
+    // or without a type.
+    std::unordered_set<std::string> ref_params;
     // STATIC DIM <name> registers the name here with its persistent slot
     // index (separate namespace from `locals`). Subsequent reads/writes of
     // the name inside this function emit LOAD_STATIC / STORE_STATIC.

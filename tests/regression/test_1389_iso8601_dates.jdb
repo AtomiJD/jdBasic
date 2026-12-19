@@ -417,5 +417,11 @@ Check "CVDATE of the space form with tz_hours 2 is 12:00 UTC", s3 = DATE.UTC(202
 DIM s4 AS DATE = CVDATE("2024-01-15")
 Check "CVDATE of a date without a time is local midnight", (HOUR(s4) = 0) AND (MINUTE(s4) = 0) AND (DAY(s4) = 15)
 
+' the hour the clocks go back in zones with summer time: two instants, one wall clock
+Check("2024-10-27T00:30:00Z is that instant", CVDATE("2024-10-27T00:30:00Z") = DATE.UTC(2024, 10, 27, 0, 30, 0))
+Check("2024-10-27T01:30:00Z is that instant", CVDATE("2024-10-27T01:30:00Z") = DATE.UTC(2024, 10, 27, 1, 30, 0))
+Check("the two are 60 minutes apart", DATEDIFF("N", CVDATE("2024-10-27T00:30:00Z"), CVDATE("2024-10-27T01:30:00Z")) = 60)
+Check("2024-03-31T01:30:00Z is that instant", CVDATE("2024-03-31T01:30:00Z") = DATE.UTC(2024, 3, 31, 1, 30, 0))
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

@@ -304,5 +304,14 @@ Check(mapped[0] = 2 ANDALSO mapped[2] = 6 ANDALSO LEN(mapped) = 3, "Dbl@ outside
 DIM after AS VARIANT = Dbl@
 Check(after(5) = 10, "a variable taking Dbl@ outside calls the FUNC: 10")
 
+FUNC TextNamed(dbl AS STRING) AS INTEGER
+    RETURN Dbl(5)
+ENDFUNC
+FUNC BuiltinNamed(len AS VARIANT) AS INTEGER
+    RETURN LEN("abcd")
+ENDFUNC
+Check(TextNamed("NEG") = 10, "a parameter AS STRING holding the name of a function leaves Dbl(5) to the FUNC: 10")
+Check(BuiltinNamed("Dbl") = 4, "a parameter with the name of a builtin leaves LEN to the builtin: 4")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

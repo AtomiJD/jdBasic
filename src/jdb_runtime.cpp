@@ -8548,6 +8548,9 @@ static char rt_date_unit(const char* part, const char* allowed, const char* fn, 
 // form answers "" after raising it.
 double jdb_cvdate_to_num(const char* datestr) {
     jdb_cal::Civil c;
+    jdb_cal::TextZone zone;
+    if (jdb_cal::parse_text_zone(datestr ? datestr : "", c, zone) && zone.given)
+        return jdb_cal::utc_to_epoch(c) - (double)zone.east_sec;
     if (!rt_parse_cdate_text(datestr, c)) return 0.0;
     return jdb_cal::local_to_epoch(c);
 }

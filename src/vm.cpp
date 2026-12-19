@@ -1944,13 +1944,14 @@ void VM::run() {
             std::string func_name = cf.chunk->constants[name_idx].as_string()->data;
 
             // A marked call names a parameter of the running function. When the
-            // parameter holds a function reference, that is what is called;
+            // parameter holds a function reference and no builtin has the name, that is
+            // what is called;
             // holding anything else, it leaves the name to the functions.
             bool param_call = !func_name.empty() && func_name[0] == kParamCallMark;
             if (param_call) {
                 func_name.erase(0, 1);
                 bool called = false;
-                if (frames.size() > 1) {
+                if (frames.size() > 1 && !native_find(func_name)) {
                     size_t base = frame().stack_base;
                     for (size_t vi = 0; vi < frame().chunk->name_count() && !called; vi++) {
                         if (frame().chunk->name_at(vi) != func_name) continue;

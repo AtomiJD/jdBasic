@@ -1789,6 +1789,8 @@ void Compiler::compile_sub(const Stmt& stmt) {
     for (auto& p : stmt.params()) {
         resolve_local(p.name);
         current_scope().params.insert(p.name);
+        if (p.as_variant || (p.type == VarType::NONE && !p.as_date))
+            current_scope().ref_params.insert(p.name);
     }
     // A module SUB's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
@@ -1854,6 +1856,8 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& p : stmt.params()) {
         resolve_local(p.name);
         current_scope().params.insert(p.name);
+        if (p.as_variant || (p.type == VarType::NONE && !p.as_date))
+            current_scope().ref_params.insert(p.name);
     }
     // A module FUNC's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
@@ -2210,11 +2214,12 @@ void Compiler::compile_call(const Expr& expr) {
         compile_expr(*arg);
     }
 
-    // A call that names a parameter of the function it stands in is marked:
+    // A call that names a parameter declared AS VARIANT or without a type, of
+    // the function the call stands in, is marked:
     // the VM calls the function reference the parameter holds before it
     // looks for a function of that name.
     std::string call_name = expr.func_name;
-    if (scopes.size() > 1 && current_scope().params.count(call_name))
+    if (scopes.size() > 1 && current_scope().ref_params.count(call_name))
         call_name.insert(call_name.begin(), kParamCallMark);
     uint16_t func_idx = current_chunk().add_constant(Value::make_string(call_name));
     current_chunk().emit(OpCode::CALL, expr.line);
