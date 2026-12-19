@@ -1,0 +1,171 @@
+' SUM of a map is an error on both backends, one that TRY ... CATCH catches:
+' a map variable, a map literal, the answer of a FUNC AS MAP, a map held in
+' a map field or an array cell, a MAP parameter, an empty map and a map of
+' one key. SUM of an array and SUM(MAP.VALUES(m)) answer as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Stock() AS MAP
+    DIM m AS MAP = {"A": 14, "B": 3, "C": 1}
+    RETURN m
+ENDFUNC
+
+FUNC Numbers() AS ARRAY
+    RETURN [14, 3, 1]
+ENDFUNC
+
+FUNC TotalOf(cells AS ARRAY) AS INTEGER
+    RETURN SUM(cells)
+ENDFUNC
+
+FUNC TotalOfValues(m AS MAP) AS INTEGER
+    RETURN SUM(MAP.VALUES(m))
+ENDFUNC
+
+' TRUE when SUM of the MAP parameter raised an error the FUNC caught.
+FUNC SumOfMapRaises(m AS MAP) AS BOOLEAN
+    DIM got AS VARIANT = 0
+    TRY
+        got = SUM(m)
+    CATCH
+        RETURN TRUE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+' ---- SUM of an array answers as before --------------------------------
+DIM nums AS ARRAY = [14, 3, 1]
+DIM one_cell AS ARRAY = [7]
+DIM nested AS ARRAY = [[1, 2], [3, 4]]
+DIM rows AS ARRAY = [[14, 3, 1], [5, 6]]
+DIM holder AS MAP = {"a": [14, 3, 1], "n": 5}
+
+Check(SUM([14, 3, 1]) = 18, "SUM of an array literal is 18, got " + STR$(SUM([14, 3, 1])))
+Check(SUM(nums) = 18, "SUM of an array variable is 18, got " + STR$(SUM(nums)))
+Check(SUM(nums + 1) = 21, "SUM of an array expression is 21, got " + STR$(SUM(nums + 1)))
+Check(SUM(Numbers()) = 18, "SUM of the answer of a FUNC AS ARRAY is 18")
+Check(SUM(rows[0]) = 18, "SUM of an array held in an array cell is 18")
+Check(SUM(rows[1]) = 11, "SUM of the last array cell is 11")
+Check(SUM(holder{"a"}) = 18, "SUM of an array held in a map field is 18")
+Check(TotalOf(nums) = 18, "SUM of an ARRAY parameter inside a FUNC is 18")
+Check(SUM(one_cell) = 7, "SUM of an array of one cell is 7")
+Check(SUM(nested) = 10, "SUM of a nested array takes every cell of every depth: 10")
+Check(SUM(IOTA(4)) = 10, "SUM of IOTA(4) is 10")
+
+' ---- SUM(MAP.VALUES(m)) answers as before ------------------------------
+DIM s AS MAP = {"A": 14, "B": 3, "C": 1}
+DIM lone AS MAP = {"only": 9}
+DIM outer AS MAP = {"inner": {"x": 2, "y": 5}, "n": 1}
+DIM shelf AS ARRAY = [{"p": 4, "q": 6}, 1]
+DIM vals AS ARRAY = MAP.VALUES(s)
+
+Check(SUM(MAP.VALUES(s)) = 18, "SUM(MAP.VALUES(m)) of a map variable is 18, got " + STR$(SUM(MAP.VALUES(s))))
+Check(SUM(vals) = 18, "SUM of MAP.VALUES kept in an array variable is 18")
+Check(SUM(MAP.VALUES({"A": 14, "B": 3, "C": 1})) = 18, "SUM(MAP.VALUES(...)) of a map literal is 18")
+Check(SUM(MAP.VALUES(Stock())) = 18, "SUM(MAP.VALUES(...)) of the answer of a FUNC AS MAP is 18")
+Check(SUM(MAP.VALUES(outer{"inner"})) = 7, "SUM(MAP.VALUES(...)) of a map held in a map field is 7")
+Check(SUM(MAP.VALUES(shelf[0])) = 10, "SUM(MAP.VALUES(...)) of a map held in an array cell is 10")
+Check(SUM(MAP.VALUES(lone)) = 9, "SUM(MAP.VALUES(m)) of a map of one key is 9")
+Check(TotalOfValues(s) = 18, "SUM(MAP.VALUES(m)) of a MAP parameter inside a FUNC is 18")
+Check(SUM(MAP.VALUES(s) + 1) = 21, "SUM of MAP.VALUES(m) + 1 is 21")
+
+PRINT "before SUM of a map: "; passed; " passed, "; failed; " failed"
+
+' ---- SUM of a map is an error ------------------------------------------
+DIM got AS VARIANT = 0
+DIM raised AS BOOLEAN = FALSE
+DIM ran_on AS BOOLEAN = FALSE
+DIM empty_map AS MAP = {}
+
+' A MAP parameter, caught inside the FUNC
+Check(SumOfMapRaises(s), "SUM of a MAP parameter raises an error the FUNC catches")
+Check(SUM(nums) = 18, "SUM of an array is 18 after the error was caught in the FUNC")
+
+' The answer of a FUNC AS MAP
+raised = FALSE
+TRY
+    got = SUM(Stock())
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of the answer of a FUNC AS MAP raises a catchable error")
+
+' A map literal
+raised = FALSE
+TRY
+    got = SUM({"A": 14, "B": 3, "C": 1})
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of a map literal raises a catchable error")
+
+' A map held in a map field
+raised = FALSE
+TRY
+    got = SUM(outer{"inner"})
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of a map held in a map field raises a catchable error")
+Check(SUM(holder{"a"}) = 18, "SUM of an array held in a map field is still 18")
+
+' A map held in an array cell
+raised = FALSE
+TRY
+    got = SUM(shelf[0])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of a map held in an array cell raises a catchable error")
+Check(SUM(rows[0]) = 18, "SUM of an array held in an array cell is still 18")
+
+' An empty map
+raised = FALSE
+TRY
+    got = SUM(empty_map)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of an empty map raises a catchable error")
+
+' A map of one key
+raised = FALSE
+TRY
+    got = SUM(lone)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of a map of one key raises a catchable error")
+
+' A map variable: the statement after SUM does not run, the target keeps
+' its value, the map is unchanged and the program goes on
+got = -1
+raised = FALSE
+ran_on = FALSE
+TRY
+    got = SUM(s)
+    ran_on = TRUE
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "SUM of a map variable raises a catchable error")
+Check(NOT ran_on, "the statement after SUM of a map inside the TRY does not run")
+Check(got = -1, "the variable keeps its value when SUM of a map raises")
+Check(MAP.SIZE(s) = 3, "the map still has 3 keys after SUM of it raised")
+Check(s{"A"} = 14 AND s{"B"} = 3 AND s{"C"} = 1, "the map still holds its values after SUM of it raised")
+Check(SUM(MAP.VALUES(s)) = 18, "SUM(MAP.VALUES(m)) is 18 after SUM(m) raised")
+Check(SUM(nums) = 18, "SUM of an array is 18 after SUM of a map raised")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -4,6 +4,10 @@
 #include <cstdint>
 #include "value.h"
 
+// First byte of the name of a CALL that names a parameter of the function
+// the call stands in.
+constexpr char kParamCallMark = '\x01';
+
 enum class OpCode : uint8_t {
     // Constants & variables
     LOAD_CONST,         // u16 index into constant pool

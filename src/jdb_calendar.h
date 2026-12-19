@@ -238,34 +238,93 @@ inline double date_diff(char u, double epoch1, double epoch2) {
 // followed by one space and a time HH:MM[:SS] (an ISO date also accepts a T
 // before the time). False when the text is no date, has other characters
 // after the date or the time, or the month, day or time is out of range.
-inline bool parse_text(const char* s, Civil& c) {
+// The zone an ISO text names after its time: Z, +HH:MM, -HH:MM, +HHMM or
+// -HHMM. east_sec is how far the wall clock of the text is ahead of UTC.
+struct TextZone {
+    bool given = false;
+    int64_t east_sec = 0;
+};
+
+// Up to max_digits digits at s[i] as a number; false when there is none.
+inline bool scan_digits(const char* s, int& i, int max_digits, int64_t& out) {
+    int n = 0;
+    out = 0;
+    while (n < max_digits && s[i] >= '0' && s[i] <= '9') {
+        out = out * 10 + (s[i] - '0');
+        i++;
+        n++;
+    }
+    return n > 0;
+}
+
+// The same text with the zone it names. After a T the time is HH:MM[:SS]
+// with an optional fraction of the second, which is dropped, and an optional
+// zone; a T is only read after YYYY-MM-DD.
+inline bool parse_text_zone(const char* s, Civil& c, TextZone& zone) {
     if (!s) return false;
-    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
-    int p3 = -1, p5 = -1, p6 = -1;
-    int n = std::sscanf(s, "%d-%d-%d%n %d:%d%n:%d%n", &y, &mo, &d, &p3, &h, &mi, &p5, &se, &p6);
-    if (n == 3) {
-        int ty, tmo, td, th = 0, tmi = 0, tse = 0;
-        if (std::sscanf(s, "%d-%d-%dT%d:%d:%d", &ty, &tmo, &td, &th, &tmi, &tse) > 3) {
-            h = th; mi = tmi; se = tse;
-            p3 = -1;
-        } else if (s[p3] == 'T') {
-            p3 = -1;
+    zone = TextZone{};
+    int i = 0;
+    while (s[i] == ' ') i++;
+    int64_t a = 0, b = 0, e = 0, h = 0, mi = 0, se = 0;
+    if (!scan_digits(s, i, 9, a)) return false;
+    char sep = s[i];
+    if (sep != '-' && sep != '.') return false;
+    i++;
+    if (!scan_digits(s, i, 2, b) || s[i] != sep) return false;
+    i++;
+    if (!scan_digits(s, i, 9, e)) return false;
+    bool iso = sep == '-';
+    int64_t y = iso ? a : e, mo = b, d = iso ? e : a;
+    if (!iso && y < 100) return false;
+    if (s[i] == ' ' || (iso && s[i] == 'T')) {
+        bool after_t = s[i] == 'T';
+        i++;
+        if (!scan_digits(s, i, 2, h) || s[i] != ':') return false;
+        i++;
+        if (!scan_digits(s, i, 2, mi)) return false;
+        if (s[i] == ':') {
+            i++;
+            if (!scan_digits(s, i, 2, se)) return false;
+            if (after_t && s[i] == '.') {
+                int64_t fraction = 0;
+                i++;
+                if (!scan_digits(s, i, 9, fraction)) return false;
+            }
+        }
+        if (after_t && s[i] == 'Z') {
+            zone.given = true;
+            i++;
+        } else if (after_t && (s[i] == '+' || s[i] == '-')) {
+            int64_t sign = s[i] == '-' ? -1 : 1, zh = 0, zm = 0;
+            i++;
+            int at = i;
+            if (!scan_digits(s, i, 2, zh) || i - at != 2) return false;
+            if (s[i] == ':') i++;
+            at = i;
+            if (!scan_digits(s, i, 2, zm) || i - at != 2) return false;
+            if (zh > 23 || zm > 59) return false;
+            zone.given = true;
+            zone.east_sec = sign * (zh * 3600 + zm * 60);
         }
     }
-    if (n < 3) {
-        p3 = p5 = p6 = -1;
-        n = std::sscanf(s, "%d.%d.%d%n %d:%d%n:%d%n", &d, &mo, &y, &p3, &h, &mi, &p5, &se, &p6);
-        if (n >= 3 && y < 100) return false;
-        if (n == 3 && s[p3] == 'T') p3 = -1;
-    }
-    if (n < 3 || n == 4) return false;
-    int end = n == 3 ? p3 : n == 5 ? p5 : p6;
-    if (end >= 0 && s[end] != '\0') return false;
-    if (n > 3 && s[p3] != ' ') return false;
+    if (s[i] != '\0') return false;
     if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= days_in_month(y, mo) &&
-          h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && se >= 0 && se <= 60)) return false;
+          h <= 23 && mi <= 59 && se <= 60)) return false;
     c.y = y; c.mo = mo; c.d = d; c.h = h; c.mi = mi; c.se = se;
     c.wd = ((days_from_civil(y, mo, d) + 4) % 7 + 7) % 7;
+    return true;
+}
+
+// The text as the wall clock it names; a text with a zone as the wall clock
+// of that instant in the machine's zone.
+inline bool parse_text(const char* s, Civil& c) {
+    TextZone zone;
+    if (!parse_text_zone(s, c, zone)) return false;
+    if (zone.given) {
+        int64_t days = days_from_civil(c.y, c.mo, c.d);
+        double utc = (double)(days * 86400 + c.h * 3600 + c.mi * 60 + c.se - zone.east_sec);
+        c = civil_local(utc);
+    }
     return true;
 }
 

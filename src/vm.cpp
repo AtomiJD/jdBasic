@@ -1943,6 +1943,34 @@ void VM::run() {
         call_slow_path:
             std::string func_name = cf.chunk->constants[name_idx].as_string()->data;
 
+            // A marked call names a parameter of the running function. When the
+            // parameter holds a function reference, that is what is called;
+            // holding anything else, it leaves the name to the functions.
+            bool param_call = !func_name.empty() && func_name[0] == kParamCallMark;
+            if (param_call) {
+                func_name.erase(0, 1);
+                bool called = false;
+                if (frames.size() > 1) {
+                    size_t base = frame().stack_base;
+                    for (size_t vi = 0; vi < frame().chunk->name_count() && !called; vi++) {
+                        if (frame().chunk->name_at(vi) != func_name) continue;
+                        Value held = stack[base + vi];
+                        bool names_func = held.type == ValueType::STRING &&
+                            (func_map.count(held.as_string()->data) ||
+                             native_find(held.as_string()->data));
+                        bool lambda = held.type == ValueType::ARRAY &&
+                            !held.as_array()->elements.empty() &&
+                            held.as_array()->elements[0].type == ValueType::STRING;
+                        if (!names_func && !lambda) break;
+                        std::vector<Value> call_args(argc);
+                        for (int i = argc - 1; i >= 0; i--) call_args[i] = pop();
+                        push(call_funcref(held, call_args));
+                        called = true;
+                    }
+                }
+                if (called) break;
+            }
+
             // Check native functions first
             const NativeEntry* native_it = native_find(func_name);
             if (native_it) {
@@ -2175,7 +2203,7 @@ void VM::run() {
 
             // Populate the inline cache so subsequent calls at this site hit
             // the fast path. Only cache non-async functions.
-            if (!proto.is_async) {
+            if (!proto.is_async && !param_call) {
                 auto& cache = frame().chunk->call_cache;
                 if (name_idx >= cache.size()) cache.resize(name_idx + 1, 0);
                 cache[name_idx] =

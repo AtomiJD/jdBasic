@@ -1,0 +1,308 @@
+' A parameter that holds a function reference wins over a FUNC of the same
+' name inside that SUB or FUNC. Outside of it the name is the FUNC, and a
+' parameter whose name no FUNC has is called as before.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Dbl(v AS DOUBLE) AS DOUBLE
+    RETURN v * 2
+ENDFUNC
+
+FUNC Neg(v AS DOUBLE) AS DOUBLE
+    RETURN -v
+ENDFUNC
+
+FUNC Triple(v AS DOUBLE) AS DOUBLE
+    RETURN v * 3
+ENDFUNC
+
+FUNC Inc(v AS DOUBLE) AS DOUBLE
+    RETURN v + 1
+ENDFUNC
+
+FUNC Loud(s AS STRING) AS STRING
+    RETURN UCASE$(s)
+ENDFUNC
+
+FUNC Quiet(s AS STRING) AS STRING
+    RETURN LCASE$(s)
+ENDFUNC
+
+FUNC PickNeg() AS VARIANT
+    RETURN Neg@
+ENDFUNC
+
+FUNC MakeAdder(base_value AS DOUBLE) AS VARIANT
+    RETURN LAMBDA USE(base_value) x -> x + base_value
+ENDFUNC
+
+DIM got AS DOUBLE = 0
+
+' --- the parameter has the name of a FUNC --------------------------------
+
+SUB SubLower(dbl AS VARIANT)
+    got = dbl(5)
+ENDSUB
+
+SUB SubSameCase(Dbl AS VARIANT)
+    got = Dbl(5)
+ENDSUB
+
+SUB SubUpper(DBL AS VARIANT)
+    got = DBL(5)
+ENDSUB
+
+SUB SubMixedSpelling(dbl AS VARIANT)
+    got = DBL(5) + Dbl(100) + dBL(1000)
+ENDSUB
+
+FUNC FuncLower(dbl AS VARIANT) AS DOUBLE
+    RETURN dbl(5)
+ENDFUNC
+
+FUNC FuncSameCase(Dbl AS VARIANT) AS DOUBLE
+    RETURN Dbl(5)
+ENDFUNC
+
+FUNC FuncUpper(DBL AS VARIANT) AS DOUBLE
+    RETURN DBL(5)
+ENDFUNC
+
+FUNC FuncSecondParam(v AS DOUBLE, dbl AS VARIANT) AS DOUBLE
+    RETURN dbl(v)
+ENDFUNC
+
+' the argument of the call in every form
+FUNC ArgForms(dbl AS VARIANT, which AS INTEGER) AS DOUBLE
+    DIM n AS DOUBLE = 7
+    DIM cells AS ARRAY = [4, 9, 2]
+    DIM m AS MAP
+    m{"k"} = 3
+    DIM r AS DOUBLE = 0
+    SWITCH which
+        CASE 1
+            r = dbl(5)
+        CASE 2
+            r = dbl(n)
+        CASE 3
+            r = dbl(n + 1)
+        CASE 4
+            r = dbl(cells[1])
+        CASE 5
+            r = dbl(m{"k"})
+        CASE 6
+            r = dbl(Triple(2))
+        CASE 7
+            r = dbl(dbl(5))
+        CASE 8
+            r = 1 + dbl(5) * 10
+    ENDSWITCH
+    RETURN r
+ENDFUNC
+
+' other FUNCs stay FUNCs beside the parameter
+FUNC BesideOthers(dbl AS VARIANT) AS DOUBLE
+    RETURN Triple(2) + dbl(5)
+ENDFUNC
+
+FUNC TwoParams(dbl AS VARIANT, inc AS VARIANT) AS DOUBLE
+    RETURN dbl(inc(3))
+ENDFUNC
+
+' the parameter has the name of the FUNC it belongs to
+FUNC Twice(twice AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN twice(v)
+ENDFUNC
+
+FUNC Speak(loud AS VARIANT, s AS STRING) AS STRING
+    RETURN loud(s)
+ENDFUNC
+
+FUNC PipeInto(dbl AS VARIANT) AS DOUBLE
+    RETURN 5 |> dbl
+ENDFUNC
+
+FUNC InLoop(dbl AS VARIANT) AS DOUBLE
+    DIM i AS INTEGER
+    DIM total AS DOUBLE = 0
+    FOR i = 1 TO 3
+        total = total + dbl(i)
+    NEXT i
+    RETURN total
+ENDFUNC
+
+FUNC InCondition(dbl AS VARIANT) AS STRING
+    IF dbl(5) < 0 THEN RETURN "parameter"
+    RETURN "func"
+ENDFUNC
+
+' --- what stays ----------------------------------------------------------
+
+' no parameter of that name: the FUNC
+SUB NoSuchParam(other AS VARIANT)
+    got = Dbl(5)
+ENDSUB
+
+FUNC InnerUsesFunc() AS DOUBLE
+    RETURN Dbl(5)
+ENDFUNC
+
+' the parameter wins only inside the SUB or FUNC that declares it
+FUNC OuterHasParam(dbl AS VARIANT) AS DOUBLE
+    RETURN InnerUsesFunc() + dbl(1)
+ENDFUNC
+
+' a parameter whose name no FUNC has
+SUB PlainSub(fn AS VARIANT)
+    got = fn(5)
+ENDSUB
+
+FUNC PlainFunc(fn AS VARIANT) AS DOUBLE
+    RETURN fn(5)
+ENDFUNC
+
+FUNC PlainSpeak(fn AS VARIANT, s AS STRING) AS STRING
+    RETURN fn(s)
+ENDFUNC
+
+FUNC PlainPipe(fn AS VARIANT) AS DOUBLE
+    RETURN 5 |> fn
+ENDFUNC
+
+' =========================================================================
+
+' outside every SUB the name is the FUNC
+Check(Dbl(5) = 10, "outside a SUB Dbl(5) is the FUNC: 10")
+Check(DBL(5) = 10, "outside a SUB DBL(5) is the FUNC: 10")
+Check(Neg(5) = -5, "outside a SUB Neg(5) is the FUNC: -5")
+
+' a parameter whose name no FUNC has works as before
+got = 0
+PlainSub Neg@
+Check(got = -5, "SUB, parameter fn (no FUNC of that name), Neg@ passed: -5, got " + STR$(got))
+got = 0
+PlainSub Dbl@
+Check(got = 10, "SUB, parameter fn, Dbl@ passed: 10, got " + STR$(got))
+Check(PlainFunc(Neg@) = -5, "FUNC, parameter fn, Neg@ passed: -5")
+Check(PlainFunc(Triple@) = 15, "FUNC, parameter fn, Triple@ passed: 15")
+Check(PlainFunc(LAMBDA x -> x + 100) = 105, "FUNC, parameter fn, a LAMBDA passed: 105")
+Check(PlainSpeak(Quiet@, "MiXed") = "mixed", "FUNC, parameter fn, Quiet@ passed: mixed")
+Check(PlainPipe(Neg@) = -5, "FUNC, parameter fn, 5 |> fn with Neg@ passed: -5")
+
+' the ticket's case: SUB, the parameter differs from the FUNC only in case
+got = 0
+SubLower Neg@
+Check(got = -5, "SUB, parameter dbl beside FUNC Dbl, Neg@ passed: the parameter wins, -5, got " + STR$(got))
+got = 0
+SubLower Triple@
+Check(got = 15, "SUB, parameter dbl beside FUNC Dbl, Triple@ passed: 15, got " + STR$(got))
+got = 0
+SubLower Dbl@
+Check(got = 10, "SUB, parameter dbl, Dbl@ itself passed: 10, got " + STR$(got))
+
+got = 0
+SubSameCase Neg@
+Check(got = -5, "SUB, parameter Dbl spelled as the FUNC, Neg@ passed: -5, got " + STR$(got))
+got = 0
+SubUpper Neg@
+Check(got = -5, "SUB, parameter DBL beside FUNC Dbl, Neg@ passed: -5, got " + STR$(got))
+got = 0
+SubMixedSpelling Neg@
+Check(got = -1105, "SUB, parameter dbl called as DBL, Dbl and dBL, Neg@ passed: -5 - 100 - 1000 = -1105, got " + STR$(got))
+
+' the same in a FUNC
+Check(FuncLower(Neg@) = -5, "FUNC, parameter dbl beside FUNC Dbl, Neg@ passed: -5, got " + STR$(FuncLower(Neg@)))
+Check(FuncSameCase(Neg@) = -5, "FUNC, parameter Dbl spelled as the FUNC, Neg@ passed: -5, got " + STR$(FuncSameCase(Neg@)))
+Check(FuncUpper(Neg@) = -5, "FUNC, parameter DBL beside FUNC Dbl, Neg@ passed: -5, got " + STR$(FuncUpper(Neg@)))
+Check(FuncLower(Dbl@) = 10, "FUNC, parameter dbl, Dbl@ itself passed: 10")
+Check(FuncSecondParam(4, Neg@) = -4, "FUNC, dbl as the second parameter, Neg@ passed: -4, got " + STR$(FuncSecondParam(4, Neg@)))
+
+' a LAMBDA passed in
+got = 0
+SubLower(LAMBDA x -> x + 100)
+Check(got = 105, "SUB, parameter dbl, LAMBDA x -> x + 100 passed: 105, got " + STR$(got))
+Check(FuncLower(LAMBDA x -> x + 100) = 105, "FUNC, parameter dbl, LAMBDA x -> x + 100 passed: 105, got " + STR$(FuncLower(LAMBDA x -> x + 100)))
+Check(FuncSameCase(LAMBDA x -> x - 1) = 4, "FUNC, parameter Dbl, LAMBDA x -> x - 1 passed: 4, got " + STR$(FuncSameCase(LAMBDA x -> x - 1)))
+
+' the reference in every form a value takes
+DIM held AS VARIANT = Neg@
+DIM lam AS VARIANT = LAMBDA x -> x + 100
+DIM refs AS ARRAY = [Triple@, Neg@]
+DIM holder AS MAP
+holder{"f"} = Neg@
+DIM add7 AS VARIANT = MakeAdder(7)
+
+Check(PlainFunc(held) = -5, "parameter fn, reference from a variable: -5")
+Check(PlainFunc(lam) = 105, "parameter fn, LAMBDA from a variable: 105")
+Check(PlainFunc(PickNeg()) = -5, "parameter fn, reference answered by a FUNC: -5")
+Check(PlainFunc(refs[1]) = -5, "parameter fn, reference from an array cell: -5")
+Check(PlainFunc(holder{"f"}) = -5, "parameter fn, reference from a map field: -5")
+Check(PlainFunc(add7) = 12, "parameter fn, LAMBDA USE(...) answered by a FUNC: 12")
+
+Check(FuncLower(held) = -5, "parameter dbl, reference from a variable: -5, got " + STR$(FuncLower(held)))
+Check(FuncLower(lam) = 105, "parameter dbl, LAMBDA from a variable: 105, got " + STR$(FuncLower(lam)))
+Check(FuncLower(PickNeg()) = -5, "parameter dbl, reference answered by a FUNC: -5, got " + STR$(FuncLower(PickNeg())))
+Check(FuncLower(refs[1]) = -5, "parameter dbl, reference from an array cell: -5, got " + STR$(FuncLower(refs[1])))
+Check(FuncLower(refs[0]) = 15, "parameter dbl, the first array cell (Triple@): 15, got " + STR$(FuncLower(refs[0])))
+Check(FuncLower(holder{"f"}) = -5, "parameter dbl, reference from a map field: -5, got " + STR$(FuncLower(holder{"f"})))
+Check(FuncLower(add7) = 12, "parameter dbl, LAMBDA USE(...) answered by a FUNC: 12, got " + STR$(FuncLower(add7)))
+Check(FuncLower(MakeAdder(1)) = 6, "parameter dbl, MakeAdder(1) written in the call: 6, got " + STR$(FuncLower(MakeAdder(1))))
+got = 0
+SubLower held
+Check(got = -5, "SUB, parameter dbl, reference from a variable: -5, got " + STR$(got))
+
+' the argument of the call through the parameter in every form
+Check(ArgForms(Neg@, 1) = -5, "dbl(5) with a literal: -5, got " + STR$(ArgForms(Neg@, 1)))
+Check(ArgForms(Neg@, 2) = -7, "dbl(n) with a variable: -7, got " + STR$(ArgForms(Neg@, 2)))
+Check(ArgForms(Neg@, 3) = -8, "dbl(n + 1) with an expression: -8, got " + STR$(ArgForms(Neg@, 3)))
+Check(ArgForms(Neg@, 4) = -9, "dbl(cells[1]) with an array cell: -9, got " + STR$(ArgForms(Neg@, 4)))
+Check(ArgForms(Neg@, 5) = -3, "dbl(m{k}) with a map field: -3, got " + STR$(ArgForms(Neg@, 5)))
+Check(ArgForms(Neg@, 6) = -6, "dbl(Triple(2)) with a FUNC answer: -6, got " + STR$(ArgForms(Neg@, 6)))
+Check(ArgForms(Neg@, 7) = 5, "dbl(dbl(5)) calls the parameter twice: 5, got " + STR$(ArgForms(Neg@, 7)))
+Check(ArgForms(Neg@, 8) = -49, "1 + dbl(5) * 10 inside an expression: -49, got " + STR$(ArgForms(Neg@, 8)))
+Check(ArgForms(Dbl@, 7) = 20, "dbl(dbl(5)) with Dbl@ itself passed: 20")
+
+' other names inside that FUNC
+Check(BesideOthers(Neg@) = 1, "Triple(2) stays the FUNC beside parameter dbl: 6 - 5 = 1, got " + STR$(BesideOthers(Neg@)))
+Check(TwoParams(Inc@, Dbl@) = 7, "two parameters dbl and inc hold Inc@ and Dbl@: Inc(Dbl(3)) = 7, got " + STR$(TwoParams(Inc@, Dbl@)))
+Check(TwoParams(Dbl@, Inc@) = 8, "two parameters dbl and inc hold Dbl@ and Inc@: 8")
+DIM own_name AS DOUBLE = 0
+DIM own_error AS STRING = ""
+TRY
+    own_name = Twice(Neg@, 4)
+CATCH
+    own_error = ERRMSG$
+ENDTRY
+Check(own_name = -4 ANDALSO own_error = "", "FUNC Twice with a parameter twice, Neg@ passed: -4 and no error, got " + STR$(own_name) + " " + own_error)
+Check(Speak(Quiet@, "MiXed") = "mixed", "parameter loud beside FUNC Loud, Quiet@ passed: mixed, got " + Speak(Quiet@, "MiXed"))
+Check(Speak(Loud@, "MiXed") = "MIXED", "parameter loud, Loud@ itself passed: MIXED")
+Check(InLoop(Neg@) = -6, "dbl(i) in a loop of 1 to 3, Neg@ passed: -6, got " + STR$(InLoop(Neg@)))
+Check(InCondition(Neg@) = "parameter", "dbl(5) in an IF condition is the parameter, got " + InCondition(Neg@))
+
+' only inside that SUB or FUNC
+got = 0
+NoSuchParam Neg@
+Check(got = 10, "a SUB without a parameter dbl calls the FUNC Dbl: 10, got " + STR$(got))
+Check(OuterHasParam(Neg@) = 9, "a FUNC called from the one with parameter dbl still calls the FUNC: 10 - 1 = 9, got " + STR$(OuterHasParam(Neg@)))
+
+' after all those calls the FUNC is still the FUNC outside
+Check(Dbl(5) = 10, "after the calls Dbl(5) outside is still the FUNC: 10")
+Check(dbl(6) = 12, "after the calls dbl(6) outside is still the FUNC: 12")
+DIM mapped AS ARRAY = SELECT(Dbl@, [1, 2, 3])
+Check(mapped[0] = 2 ANDALSO mapped[2] = 6 ANDALSO LEN(mapped) = 3, "Dbl@ outside still names the FUNC: [2, 4, 6]")
+DIM after AS VARIANT = Dbl@
+Check(after(5) = 10, "a variable taking Dbl@ outside calls the FUNC: 10")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

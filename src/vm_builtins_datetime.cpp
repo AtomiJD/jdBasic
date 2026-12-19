@@ -61,7 +61,9 @@ static double value_to_epoch(const Value& v) {
 // as written; any other value through value_to_epoch as its local wall clock.
 static Civil wall_parts(const Value& v) {
     Civil c;
-    if (v.type == ValueType::STRING && jdb_cal::parse_text(v.as_string()->data.c_str(), c)) return c;
+    jdb_cal::TextZone zone;
+    if (v.type == ValueType::STRING &&
+        jdb_cal::parse_text_zone(v.as_string()->data.c_str(), c, zone)) return c;
     return jdb_cal::civil_local(value_to_epoch(v));
 }
 
@@ -122,9 +124,13 @@ void VM::register_datetime_builtins() {
             }
             const std::string& s = v.as_string()->data;
             Civil c;
-            if (!jdb_cal::parse_text(s.c_str(), c))
+            jdb_cal::TextZone zone;
+            if (!jdb_cal::parse_text_zone(s.c_str(), c, zone))
                 throw std::runtime_error("CDATE: \"" + s +
                     "\" is not a date; write YYYY-MM-DD or DD.MM.YYYY, with HH:MM:SS after a space if needed");
+            // A zone in the text says where its wall clock stands; tz_hours
+            // only places a text that names none.
+            if (zone.given) return Value::make_date(jdb_cal::utc_to_epoch(c) - (double)zone.east_sec);
             if (have_tz) return Value::make_date(jdb_cal::utc_to_epoch(c) - tz_sec);
             return Value::make_date(jdb_cal::local_to_epoch(c));
         };

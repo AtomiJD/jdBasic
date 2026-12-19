@@ -562,7 +562,7 @@ Description: Cumulative sum along the last axis.
 
 [CVDATE]
 Syntax: CVDATE(date_string$ [, tz_hours])
-Description: Parses a string ("YYYY-MM-DD" or "DD.MM.YYYY", optionally with a time) into a DateTime value; any other text is an error. With tz_hours, the string is interpreted as wall-clock time in that UTC offset (e.g. CVDATE("2024-01-15 14:00:00", 2) yields the same instant as CVDATE("2024-01-15 12:00:00", 0)).
+Description: Parses a string ("YYYY-MM-DD" or "DD.MM.YYYY", optionally with a time) into a DateTime value; any other text is an error. With tz_hours, the string is interpreted as wall-clock time in that UTC offset (e.g. CVDATE("2024-01-15 14:00:00", 2) yields the same instant as CVDATE("2024-01-15 12:00:00", 0)). After YYYY-MM-DD the time may follow a T (ISO 8601), with Z or an offset such as +05:00 after it; a zone in the text wins over tz_hours.
 
 [CDBL]
 Syntax: CDBL(x)

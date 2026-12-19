@@ -554,6 +554,9 @@ void VM::register_array_builtins() {
 
     // ── Reductions: SUM, PRODUCT, MIN, MAX, ANY, ALL ─────────
     register_native("SUM", 1, 2, [](const std::vector<Value>& args) -> Value {
+        if (args[0].type == ValueType::OBJECT)
+            throw std::runtime_error("SUM takes an array, not a map; "
+                "SUM(MAP.VALUES(m)) adds the values of a map");
         if (reduce_form(args) == ReduceForm::BAD_SCALAR)
             throw std::runtime_error("SUM takes one array; the second argument "
                 "is the axis of a matrix, not a second value");

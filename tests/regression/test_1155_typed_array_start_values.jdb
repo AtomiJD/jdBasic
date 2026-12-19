@@ -1,0 +1,362 @@
+' The cells of a typed array before they are assigned: those of
+' DIM s[n] AS STRING start as the empty text, those of AS BOOLEAN as FALSE,
+' those of AS INTEGER and AS DOUBLE as 0. Global and local arrays, one and
+' two dimensions. Ticket 1155.
+
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(label AS STRING, actual AS STRING, wanted AS STRING)
+    IF actual = wanted THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " - got ["; actual; "], wanted ["; wanted; "]"
+    ENDIF
+ENDSUB
+
+FUNC Bracket(part AS STRING) AS STRING
+    RETURN "[" + part + "]"
+ENDFUNC
+
+FUNC IsFalse(flag AS BOOLEAN) AS BOOLEAN
+    RETURN flag = FALSE
+ENDFUNC
+
+DIM idx AS INTEGER = 0
+DIM two AS INTEGER = 2
+DIM size_n AS INTEGER = 4
+DIM kind AS STRING = ""
+DIM text_len AS INTEGER = -1
+DIM joined AS STRING = ""
+DIM hits AS INTEGER = 0
+DIM raised AS BOOLEAN = FALSE
+
+' ---------------------------------------------------------------
+' global AS STRING, one dimension
+' ---------------------------------------------------------------
+DIM s_glob[3] AS STRING
+
+CheckText("text + a cell of a global AS STRING array + text is []", "[" + s_glob[2] + "]", "[]")
+CheckText("TYPEOF of a cell of a global AS STRING array is STRING", TYPEOF(s_glob[2]), "STRING")
+Check("a cell of a global AS STRING array equals the empty text", s_glob[2] = "")
+Check("a cell of a global AS STRING array is not the text 0", ("" + s_glob[2]) <> "0")
+Check("ISSTR of a cell of a global AS STRING array", ISSTR(s_glob[2]))
+
+raised = FALSE
+text_len = -1
+TRY
+    text_len = LEN(s_glob[2])
+CATCH
+    raised = TRUE
+ENDTRY
+Check("LEN of a cell of a global AS STRING array does not raise", NOT raised)
+Check("LEN of a cell of a global AS STRING array is 0", text_len = 0)
+
+CheckText("the first cell of a global AS STRING array is the empty text", "<" + s_glob[0] + ">", "<>")
+CheckText("the last cell of a global AS STRING array is the empty text", "<" + s_glob[LEN(s_glob) - 1] + ">", "<>")
+idx = 1
+CheckText("a cell read with a variable index is the empty text", "<" + s_glob[idx] + ">", "<>")
+CheckText("a cell read with an expression index is the empty text", "<" + s_glob[idx + 1] + ">", "<>")
+kind = TYPEOF(s_glob[idx])
+CheckText("TYPEOF of a cell read with a variable index is STRING", kind, "STRING")
+
+hits = 0
+FOR idx = 0 TO 2
+    IF TYPEOF(s_glob[idx]) = "STRING" ANDALSO ("<" + s_glob[idx] + ">") = "<>" THEN hits = hits + 1
+NEXT
+Check("all 3 cells of DIM s[3] AS STRING are the empty text", hits = 3)
+
+joined = "a" + s_glob[0] + s_glob[1] + s_glob[2] + "z"
+CheckText("text + three unassigned cells + text is az", joined, "az")
+
+DIM from_cell AS STRING = "x"
+from_cell = s_glob[1]
+CheckText("a STRING variable assigned from an unassigned cell is the empty text", "<" + from_cell + ">", "<>")
+Check("LEN of a STRING variable assigned from an unassigned cell is 0", LEN(from_cell) = 0)
+
+raised = FALSE
+joined = "?"
+TRY
+    joined = Bracket(s_glob[1])
+CATCH
+    raised = TRUE
+ENDTRY
+Check("an unassigned cell passed to a FUNC as STRING does not raise", NOT raised)
+CheckText("an unassigned cell passed to a FUNC as STRING is the empty text", joined, "[]")
+
+DIM holder AS MAP = {}
+holder{"v"} = s_glob[1]
+CheckText("TYPEOF of a map field set from an unassigned AS STRING cell is STRING", TYPEOF(holder{"v"}), "STRING")
+
+' a cell that was assigned keeps its value, its neighbours stay empty
+s_glob[1] = "mid"
+CheckText("an assigned cell of an AS STRING array keeps its value", s_glob[1], "mid")
+Check("LEN of an assigned cell is the length of its text", LEN(s_glob[1]) = 3)
+CheckText("the cell before an assigned cell is still the empty text", "<" + s_glob[0] + ">", "<>")
+CheckText("the cell after an assigned cell is still the empty text", "<" + s_glob[2] + ">", "<>")
+CheckText("TYPEOF of the cell after an assigned cell is still STRING", TYPEOF(s_glob[2]), "STRING")
+
+s_glob[0] = s_glob[0] + "x"
+CheckText("an unassigned cell extended by x is x", s_glob[0], "x")
+s_glob[2] = s_glob[2] + s_glob[1]
+CheckText("an unassigned cell extended by an assigned cell is that cell's text", s_glob[2], "mid")
+
+' ---------------------------------------------------------------
+' AS STRING with one cell, and with a size from a variable
+' ---------------------------------------------------------------
+DIM s_one[1] AS STRING
+CheckText("the only cell of DIM s[1] AS STRING is the empty text", "<" + s_one[0] + ">", "<>")
+CheckText("TYPEOF of the only cell of DIM s[1] AS STRING is STRING", TYPEOF(s_one[0]), "STRING")
+
+DIM s_var[size_n] AS STRING
+CheckText("a cell of DIM s[n] AS STRING, n a variable, is the empty text", "<" + s_var[size_n - 1] + ">", "<>")
+CheckText("TYPEOF of a cell of DIM s[n] AS STRING, n a variable, is STRING", TYPEOF(s_var[0]), "STRING")
+
+DIM s_expr[two + 1] AS STRING
+CheckText("a cell of DIM s[n] AS STRING, n an expression, is the empty text", "<" + s_expr[two] + ">", "<>")
+CheckText("TYPEOF of a cell of DIM s[n] AS STRING, n an expression, is STRING", TYPEOF(s_expr[two]), "STRING")
+
+' ---------------------------------------------------------------
+' global AS BOOLEAN, one dimension
+' ---------------------------------------------------------------
+DIM b_glob[2] AS BOOLEAN
+
+Check("a cell of a global AS BOOLEAN array equals FALSE", b_glob[0] = FALSE)
+Check("a cell of a global AS BOOLEAN array does not equal TRUE", NOT (b_glob[0] = TRUE))
+CheckText("TYPEOF of a cell of a global AS BOOLEAN array is BOOLEAN", TYPEOF(b_glob[0]), "BOOLEAN")
+Check("ISBOOL of a cell of a global AS BOOLEAN array", ISBOOL(b_glob[0]))
+Check("NOT of a cell of a global AS BOOLEAN array is TRUE", NOT b_glob[0])
+CheckText("a cell of a global AS BOOLEAN array reads as text like FALSE", "" + b_glob[0], "" + FALSE)
+Check("the last cell of a global AS BOOLEAN array equals FALSE", b_glob[LEN(b_glob) - 1] = FALSE)
+CheckText("TYPEOF of the last cell of a global AS BOOLEAN array is BOOLEAN", TYPEOF(b_glob[1]), "BOOLEAN")
+
+hits = 0
+IF b_glob[0] THEN hits = hits + 1
+IF b_glob[1] THEN hits = hits + 1
+Check("IF on an unassigned AS BOOLEAN cell takes no branch", hits = 0)
+
+idx = 1
+Check("an AS BOOLEAN cell read with a variable index equals FALSE", b_glob[idx] = FALSE)
+Check("an AS BOOLEAN cell read with an expression index equals FALSE", b_glob[idx - 1] = FALSE)
+kind = TYPEOF(b_glob[idx])
+CheckText("TYPEOF of an AS BOOLEAN cell read with a variable index is BOOLEAN", kind, "BOOLEAN")
+
+Check("an unassigned AS BOOLEAN cell passed to a FUNC as BOOLEAN equals FALSE", IsFalse(b_glob[0]))
+
+holder{"b"} = b_glob[0]
+CheckText("TYPEOF of a map field set from an unassigned AS BOOLEAN cell is BOOLEAN", TYPEOF(holder{"b"}), "BOOLEAN")
+
+' the listing of the ticket: one cell assigned, the other still FALSE
+b_glob[1] = TRUE
+Check("an assigned cell of an AS BOOLEAN array keeps TRUE", b_glob[1] = TRUE)
+CheckText("TYPEOF of an assigned AS BOOLEAN cell is BOOLEAN", TYPEOF(b_glob[1]), "BOOLEAN")
+Check("the cell beside an assigned AS BOOLEAN cell still equals FALSE", b_glob[0] = FALSE)
+CheckText("TYPEOF of the cell beside an assigned AS BOOLEAN cell is still BOOLEAN", TYPEOF(b_glob[0]), "BOOLEAN")
+b_glob[1] = FALSE
+Check("a cell assigned FALSE after TRUE equals FALSE", b_glob[1] = FALSE)
+
+DIM b_one[1] AS BOOLEAN
+Check("the only cell of DIM b[1] AS BOOLEAN equals FALSE", b_one[0] = FALSE)
+CheckText("TYPEOF of the only cell of DIM b[1] AS BOOLEAN is BOOLEAN", TYPEOF(b_one[0]), "BOOLEAN")
+
+DIM b_var[size_n] AS BOOLEAN
+Check("a cell of DIM b[n] AS BOOLEAN, n a variable, equals FALSE", b_var[size_n - 1] = FALSE)
+CheckText("TYPEOF of a cell of DIM b[n] AS BOOLEAN, n a variable, is BOOLEAN", TYPEOF(b_var[size_n - 1]), "BOOLEAN")
+
+' ---------------------------------------------------------------
+' global, two dimensions
+' ---------------------------------------------------------------
+DIM s_grid[2, 3] AS STRING
+DIM b_grid[2, 3] AS BOOLEAN
+DIM r AS INTEGER = 0
+DIM c AS INTEGER = 0
+
+CheckText("text + a cell of a two-dimensional AS STRING array + text is []", "[" + s_grid[1, 2] + "]", "[]")
+CheckText("TYPEOF of a cell of a two-dimensional AS STRING array is STRING", TYPEOF(s_grid[1, 2]), "STRING")
+CheckText("the first cell of a two-dimensional AS STRING array is the empty text", "<" + s_grid[0, 0] + ">", "<>")
+raised = FALSE
+text_len = -1
+TRY
+    text_len = LEN(s_grid[0, 1])
+CATCH
+    raised = TRUE
+ENDTRY
+Check("LEN of a cell of a two-dimensional AS STRING array is 0", (NOT raised) ANDALSO text_len = 0)
+
+hits = 0
+FOR r = 0 TO 1
+    FOR c = 0 TO 2
+        IF TYPEOF(s_grid[r, c]) = "STRING" ANDALSO ("<" + s_grid[r, c] + ">") = "<>" THEN hits = hits + 1
+    NEXT
+NEXT
+Check("all 6 cells of DIM s[2, 3] AS STRING are the empty text", hits = 6)
+
+s_grid[1, 1] = "set"
+CheckText("an assigned cell of a two-dimensional AS STRING array keeps its value", s_grid[1, 1], "set")
+CheckText("a neighbour of an assigned two-dimensional cell is still the empty text", "<" + s_grid[1, 2] + ">", "<>")
+
+Check("a cell of a two-dimensional AS BOOLEAN array equals FALSE", b_grid[1, 2] = FALSE)
+CheckText("TYPEOF of a cell of a two-dimensional AS BOOLEAN array is BOOLEAN", TYPEOF(b_grid[1, 2]), "BOOLEAN")
+hits = 0
+FOR r = 0 TO 1
+    FOR c = 0 TO 2
+        IF TYPEOF(b_grid[r, c]) = "BOOLEAN" ANDALSO b_grid[r, c] = FALSE THEN hits = hits + 1
+    NEXT
+NEXT
+Check("all 6 cells of DIM b[2, 3] AS BOOLEAN are FALSE", hits = 6)
+
+b_grid[0, 1] = TRUE
+Check("an assigned cell of a two-dimensional AS BOOLEAN array keeps TRUE", b_grid[0, 1] = TRUE)
+Check("a neighbour of an assigned two-dimensional AS BOOLEAN cell still equals FALSE", b_grid[0, 2] = FALSE)
+CheckText("TYPEOF of that neighbour is still BOOLEAN", TYPEOF(b_grid[0, 2]), "BOOLEAN")
+
+' ---------------------------------------------------------------
+' what stays: AS INTEGER and AS DOUBLE cells start as 0
+' ---------------------------------------------------------------
+DIM i_glob[3] AS INTEGER
+DIM d_glob[3] AS DOUBLE
+DIM i_grid[2, 2] AS INTEGER
+DIM d_grid[2, 2] AS DOUBLE
+
+Check("a cell of a global AS INTEGER array is 0", i_glob[2] = 0)
+Check("a cell of a global AS INTEGER array is a number", ISNUM(i_glob[2]))
+Check("a cell of a global AS INTEGER array + 5 is 5", i_glob[0] + 5 = 5)
+Check("the last cell of a global AS INTEGER array is 0", i_glob[LEN(i_glob) - 1] = 0)
+Check("a cell of a global AS DOUBLE array is 0", d_glob[2] = 0)
+Check("a cell of a global AS DOUBLE array is a number", ISNUM(d_glob[2]))
+Check("a cell of a global AS DOUBLE array + 1.5 is 1.5", d_glob[0] + 1.5 = 1.5)
+Check("a cell of a two-dimensional AS INTEGER array is 0", i_grid[1, 1] = 0)
+Check("a cell of a two-dimensional AS DOUBLE array is 0", d_grid[1, 1] = 0)
+
+i_glob[1] = 42
+d_glob[1] = 2.5
+i_grid[0, 1] = 7
+Check("an assigned cell of an AS INTEGER array keeps its value", i_glob[1] = 42)
+Check("the cell beside an assigned AS INTEGER cell is still 0", i_glob[0] = 0 ANDALSO i_glob[2] = 0)
+Check("an assigned cell of an AS DOUBLE array keeps its value", d_glob[1] = 2.5)
+Check("the cell beside an assigned AS DOUBLE cell is still 0", d_glob[0] = 0 ANDALSO d_glob[2] = 0)
+Check("an assigned cell of a two-dimensional AS INTEGER array keeps its value", i_grid[0, 1] = 7)
+Check("the cell beside it is still 0", i_grid[0, 0] = 0 ANDALSO i_grid[1, 1] = 0)
+
+' ---------------------------------------------------------------
+' local arrays inside a SUB
+' ---------------------------------------------------------------
+SUB LocalChecks(cells AS INTEGER)
+    DIM s_loc[3] AS STRING
+    DIM b_loc[2] AS BOOLEAN
+    DIM s_loc2[2, 3] AS STRING
+    DIM b_loc2[2, 3] AS BOOLEAN
+    DIM i_loc[3] AS INTEGER
+    DIM d_loc[3] AS DOUBLE
+    DIM s_dyn[cells] AS STRING
+    DIM b_dyn[cells] AS BOOLEAN
+    DIM at AS INTEGER = 1
+    DIM n_len AS INTEGER = -1
+    DIM failed_len AS BOOLEAN = FALSE
+    DIM seen AS INTEGER = 0
+
+    CheckText("in a SUB: text + a cell of a local AS STRING array + text is []", "[" + s_loc[2] + "]", "[]")
+    CheckText("in a SUB: TYPEOF of a cell of a local AS STRING array is STRING", TYPEOF(s_loc[2]), "STRING")
+    Check("in a SUB: a cell of a local AS STRING array equals the empty text", s_loc[0] = "")
+    TRY
+        n_len = LEN(s_loc[2])
+    CATCH
+        failed_len = TRUE
+    ENDTRY
+    Check("in a SUB: LEN of a cell of a local AS STRING array is 0", (NOT failed_len) ANDALSO n_len = 0)
+    CheckText("in a SUB: a cell read with a variable index is the empty text", "<" + s_loc[at] + ">", "<>")
+    CheckText("in a SUB: the last cell of a local AS STRING array is the empty text", "<" + s_loc[LEN(s_loc) - 1] + ">", "<>")
+    FOR at = 0 TO 2
+        IF TYPEOF(s_loc[at]) = "STRING" ANDALSO ("<" + s_loc[at] + ">") = "<>" THEN seen = seen + 1
+    NEXT
+    Check("in a SUB: all 3 cells of a local DIM s[3] AS STRING are the empty text", seen = 3)
+
+    Check("in a SUB: a cell of a local AS BOOLEAN array equals FALSE", b_loc[0] = FALSE)
+    CheckText("in a SUB: TYPEOF of a cell of a local AS BOOLEAN array is BOOLEAN", TYPEOF(b_loc[0]), "BOOLEAN")
+    Check("in a SUB: the last cell of a local AS BOOLEAN array equals FALSE", b_loc[1] = FALSE)
+    CheckText("in a SUB: TYPEOF of the last cell of a local AS BOOLEAN array is BOOLEAN", TYPEOF(b_loc[1]), "BOOLEAN")
+    Check("in a SUB: NOT of a cell of a local AS BOOLEAN array is TRUE", NOT b_loc[1])
+
+    CheckText("in a SUB: text + a cell of a local two-dimensional AS STRING array + text is []", "[" + s_loc2[1, 2] + "]", "[]")
+    CheckText("in a SUB: TYPEOF of a cell of a local two-dimensional AS STRING array is STRING", TYPEOF(s_loc2[1, 2]), "STRING")
+    Check("in a SUB: a cell of a local two-dimensional AS BOOLEAN array equals FALSE", b_loc2[1, 2] = FALSE)
+    CheckText("in a SUB: TYPEOF of a cell of a local two-dimensional AS BOOLEAN array is BOOLEAN", TYPEOF(b_loc2[1, 2]), "BOOLEAN")
+
+    CheckText("in a SUB: a cell of DIM s[n] AS STRING, n a parameter, is the empty text", "<" + s_dyn[cells - 1] + ">", "<>")
+    CheckText("in a SUB: TYPEOF of a cell of DIM s[n] AS STRING, n a parameter, is STRING", TYPEOF(s_dyn[cells - 1]), "STRING")
+    Check("in a SUB: a cell of DIM b[n] AS BOOLEAN, n a parameter, equals FALSE", b_dyn[cells - 1] = FALSE)
+    CheckText("in a SUB: TYPEOF of a cell of DIM b[n] AS BOOLEAN, n a parameter, is BOOLEAN", TYPEOF(b_dyn[cells - 1]), "BOOLEAN")
+
+    Check("in a SUB: a cell of a local AS INTEGER array is 0", i_loc[2] = 0 ANDALSO ISNUM(i_loc[2]))
+    Check("in a SUB: a cell of a local AS DOUBLE array is 0", d_loc[2] = 0 ANDALSO ISNUM(d_loc[2]))
+
+    s_loc[1] = "loc"
+    b_loc[1] = TRUE
+    i_loc[1] = 9
+    d_loc[1] = 0.25
+    s_loc2[0, 1] = "two"
+    CheckText("in a SUB: an assigned cell of a local AS STRING array keeps its value", s_loc[1], "loc")
+    CheckText("in a SUB: the cell beside it is still the empty text", "<" + s_loc[0] + s_loc[2] + ">", "<>")
+    Check("in a SUB: an assigned cell of a local AS BOOLEAN array keeps TRUE", b_loc[1] = TRUE)
+    Check("in a SUB: the cell beside it still equals FALSE", b_loc[0] = FALSE)
+    CheckText("in a SUB: TYPEOF of the cell beside it is still BOOLEAN", TYPEOF(b_loc[0]), "BOOLEAN")
+    Check("in a SUB: an assigned cell of a local AS INTEGER array keeps its value", i_loc[1] = 9 ANDALSO i_loc[0] = 0)
+    Check("in a SUB: an assigned cell of a local AS DOUBLE array keeps its value", d_loc[1] = 0.25 ANDALSO d_loc[0] = 0)
+    CheckText("in a SUB: an assigned cell of a local two-dimensional AS STRING array keeps its value", s_loc2[0, 1], "two")
+    CheckText("in a SUB: its neighbour is still the empty text", "<" + s_loc2[0, 2] + ">", "<>")
+ENDSUB
+
+LocalChecks(3)
+
+' ---------------------------------------------------------------
+' a FUNC answers a cell of its local array; every call starts again
+' ---------------------------------------------------------------
+FUNC FreshText(mark AS BOOLEAN) AS STRING
+    DIM s_fn[2] AS STRING
+    DIM before AS STRING = "<" + s_fn[1] + ">"
+    IF mark THEN s_fn[1] = "marked"
+    RETURN before + TYPEOF(s_fn[0])
+ENDFUNC
+
+FUNC FreshFlag(mark AS BOOLEAN) AS STRING
+    DIM b_fn[2] AS BOOLEAN
+    DIM before AS STRING = "other"
+    IF b_fn[1] = FALSE THEN before = "false"
+    IF mark THEN b_fn[1] = TRUE
+    RETURN before + ":" + TYPEOF(b_fn[0])
+ENDFUNC
+
+FUNC LocalCell() AS STRING
+    DIM s_ret[2] AS STRING
+    RETURN s_ret[1]
+ENDFUNC
+
+FUNC LocalFlag() AS BOOLEAN
+    DIM b_ret[2] AS BOOLEAN
+    RETURN b_ret[1]
+ENDFUNC
+
+CheckText("in a FUNC: a cell of a local AS STRING array is the empty text and a STRING", FreshText(TRUE), "<>STRING")
+CheckText("in a FUNC: the second call starts with the empty text again", FreshText(FALSE), "<>STRING")
+CheckText("in a FUNC: a cell of a local AS BOOLEAN array equals FALSE and is a BOOLEAN", FreshFlag(TRUE), "false:BOOLEAN")
+CheckText("in a FUNC: the second call starts with FALSE again", FreshFlag(FALSE), "false:BOOLEAN")
+CheckText("a FUNC that answers an unassigned AS STRING cell answers the empty text", "[" + LocalCell() + "]", "[]")
+Check("LEN of the answer of that FUNC is 0", LEN(LocalCell()) = 0)
+Check("a FUNC that answers an unassigned AS BOOLEAN cell answers FALSE", LocalFlag() = FALSE)
+CheckText("TYPEOF of the answer of that FUNC is BOOLEAN", TYPEOF(LocalFlag()), "BOOLEAN")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

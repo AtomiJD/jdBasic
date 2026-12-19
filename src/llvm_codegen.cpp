@@ -41,6 +41,8 @@ constexpr int kValKindNumber = 2;
 constexpr int kValKindString = 3;
 constexpr int kValKindArray  = 4;
 constexpr int kValKindMap    = 5;
+constexpr const char* kSumOfMap =
+    "SUM takes an array, not a map; SUM(MAP.VALUES(m)) adds the values of a map";
 } // namespace
 
 
@@ -10505,6 +10507,16 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
 void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     if (!stmt.expr) return;
     if (stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
+        stmt.var_name.find('.') == std::string::npos) {
+        VarInfo* target = lookup_var(stmt.var_name);
+        bool text_dim = stmt.kind == StmtKind::DIM && stmt.var_type == VarType::STRING &&
+                        names_no_type(stmt) && !stmt.declares_variant;
+        bool text_slot = stmt.kind == StmtKind::ASSIGN && target && target->tag == JD_TAG_STR;
+        if (text_dim || text_slot)
+            report_error(stmt.source_file(), stmt.line,
+                "NONE cannot be kept in a text variable; write ?? \"\" after a value that may be NONE, or declare the variable AS VARIANT");
+    }
+    if (stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
         stmt.var_name.find('.') == std::string::npos &&
         declared_container_kind(stmt.var_name) == JD_TAG_NATIVE_MAP) {
         report_error(stmt.source_file(), stmt.line,
@@ -10965,6 +10977,9 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (u == "CSVREADER" || u == "ZIP" || u == "TRANSPOSE" || u == "OUTER" || u == "AGG" ||
             u == "TILED.OBJECTS" || u == "SQL.QUERY" || u == "SQLITE.QUERY")
             array_array_vars.insert(stmt.var_name);
+        // An array declared with a cell type of text reads its cells per kind.
+        if (u == "RESHAPE" && stmt.elem_type == VarType::STRING)
+            mixed_array_vars.insert(stmt.var_name);
         // RESHAPE to a literal shape of two or more axes answers rows.
         if (u == "RESHAPE" && stmt.expr->args.size() >= 2 && stmt.expr->args[1] &&
             stmt.expr->args[1]->kind == ExprKind::ARRAY_LITERAL &&
@@ -11568,7 +11583,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (vi->tag == JD_TAG_I64 && rhs.tag == JD_TAG_BOOL)
                 hint = "; declare it AS BOOLEAN, or wrap with CINT() to store 0/1";
             else if (vi->tag == JD_TAG_I64 && jd_is_f64_tag(rhs.tag))
-                hint = "; wrap with CINT() to assign explicitly";
+                hint = "; wrap with CLNG() to assign explicitly (CINT() cuts to 32 bits)";
             else if (jd_is_f64_tag(vi->tag) && rhs.tag == JD_TAG_I64)
                 hint = "; wrap with CDBL() to assign explicitly";
             else if (rhs.tag == JD_TAG_STR)
@@ -12059,6 +12074,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         stmt.var_type == VarType::OBJECT && names_no_type(stmt) && !stmt.declares_variant) {
         report_error(stmt.source_file(), stmt.line,
             "NONE cannot be kept in a variable declared AS MAP; declare it AS VARIANT");
+    }
+    if (stmt.expr && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
+        stmt.var_type == VarType::STRING && names_no_type(stmt) && !stmt.declares_variant) {
+        report_error(stmt.source_file(), stmt.line,
+            "NONE cannot be kept in a text variable; write ?? \"\" after a value that may be NONE, or declare the variable AS VARIANT");
     }
     if (stmt.var_type != VarType::NONE && stmt.var_type != VarType::ANY && !stmt.var_name.empty())
         declared_type_vars.insert(stmt.var_name);
@@ -12620,6 +12640,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         if (u == "CSVREADER" || u == "ZIP" || u == "TRANSPOSE" || u == "OUTER" || u == "AGG" ||
             u == "TILED.OBJECTS" || u == "SQL.QUERY" || u == "SQLITE.QUERY")
             array_array_vars.insert(stmt.var_name);
+        // An array declared with a cell type of text reads its cells per kind.
+        if (u == "RESHAPE" && stmt.elem_type == VarType::STRING)
+            mixed_array_vars.insert(stmt.var_name);
         // RESHAPE to a literal shape of two or more axes answers rows.
         if (u == "RESHAPE" && stmt.expr->args.size() >= 2 && stmt.expr->args[1] &&
             stmt.expr->args[1]->kind == ExprKind::ARRAY_LITERAL &&
@@ -23087,8 +23110,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     // call to a builtin is a call to the builtin even when a variable of that
     // name exists - without it the call went through the variable's slot,
     // which is a null function pointer.
-    if (!user_functions.count(name) && !runtime_funcs.count(name) &&
-        !known_natives.count(name_uc) && !builtin_sig(name_uc)) {
+    // A parameter of the running function that may hold a function reference
+    // is called before a FUNC of its name.
+    bool param_ref = false;
+    if (user_functions.count(name) && current_param_names.count(name)) {
+        VarInfo* pv = lookup_var(name);
+        param_ref = pv && (pv->tag == JD_TAG_FUNCREF || pv->tag == JD_TAG_RUNTIME);
+    }
+    if (param_ref || (!user_functions.count(name) && !runtime_funcs.count(name) &&
+        !known_natives.count(name_uc) && !builtin_sig(name_uc))) {
         VarInfo* vi_fn = lookup_var(name);
         auto indirect_call = [&]() -> TypedValue {
 
@@ -24514,6 +24544,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMBuildBr(builder, bb_end);
 
                 LLVMPositionBuilderAtEnd(builder, bb_arr);
+                if (upper == "SUM") emit_refuse_map_arg(v, kSumOfMap, expr.line);
                 LLVMValueRef fa = nullptr, fs = nullptr;
                 LLVMValueRef p = runtime_ptr_arg(v, &fa, &fs);
                 LLVMValueRef ca[] = { p };
@@ -27563,6 +27594,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
             }
         }
+        if (upper == "SUM" && !arg_cache.empty())
+            emit_refuse_map_arg(arg_cache[0], kSumOfMap, expr.line);
         std::vector<LLVMValueRef> converted_arrs;
         std::vector<LLVMValueRef> converted_strs;
         for (size_t i = 0; i < expr.args.size() && i < param_count; i++) {
@@ -31918,6 +31951,60 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_scalar_as_native(const TypedValue& tv) {
 // native string or array rides on the bits as coerce_to reads them; a VM
 // value is a key into the bridge's store, so a VM array becomes a native
 // array and any other VM value its text.
+// Raises when the value is a map: a native map by its tag, a VM value by
+// the kind the bridge answers for its handle.
+void LLVMCodegen::emit_refuse_map_arg(const TypedValue& v, const char* message, int line) {
+    auto raise = [&]() {
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = {
+            LLVMBuildGlobalStringPtr(builder, message, ".map_arg"),
+            LLVMConstInt(i64_type, 15, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        emit_err_line(line);
+        emit_raise_exit();
+    };
+    auto* vk = get_runtime_func("__jdrt_val_kind");
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    auto handle_is_map = [&]() -> LLVMValueRef {
+        LLVMValueRef ka[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"), v.val };
+        LLVMValueRef kind = LLVMBuildCall2(builder, vk->fn_type, vk->fn, ka, 2, "arg_kind");
+        return LLVMBuildICmp(builder, LLVMIntEQ, kind,
+                             LLVMConstInt(i32_type, kValKindMap, 0), "arg_is_map");
+    };
+    if (v.tag == JD_TAG_NATIVE_MAP) {
+        raise();
+        LLVMPositionBuilderAtEnd(builder,
+            LLVMAppendBasicBlockInContext(ctx, current_fn, "map_arg.unreached"));
+        return;
+    }
+    LLVMBasicBlockRef bb_err = LLVMAppendBasicBlockInContext(ctx, current_fn, "map_arg.err");
+    LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "map_arg.ok");
+    if (v.tag == JD_TAG_VM_HANDLE && vk && hg) {
+        LLVMBuildCondBr(builder, handle_is_map(), bb_err, bb_ok);
+    } else if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
+        LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "arg_native_map");
+        if (vk && hg) {
+            LLVMBasicBlockRef bb_more = LLVMAppendBasicBlockInContext(ctx, current_fn, "map_arg.more");
+            LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "map_arg.vm");
+            LLVMBuildCondBr(builder, is_native, bb_err, bb_more);
+            LLVMPositionBuilderAtEnd(builder, bb_more);
+            LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "arg_vmh");
+            LLVMBuildCondBr(builder, is_vmh, bb_vm, bb_ok);
+            LLVMPositionBuilderAtEnd(builder, bb_vm);
+            LLVMBuildCondBr(builder, handle_is_map(), bb_err, bb_ok);
+        } else {
+            LLVMBuildCondBr(builder, is_native, bb_err, bb_ok);
+        }
+    } else {
+        LLVMBuildBr(builder, bb_ok);
+    }
+    LLVMPositionBuilderAtEnd(builder, bb_err);
+    raise();
+    LLVMPositionBuilderAtEnd(builder, bb_ok);
+}
+
 LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str) {
     auto* conv = get_runtime_func("__jdrt_handle_to_hof_array");
     auto* vts = get_runtime_func("__jdrt_val_to_str");

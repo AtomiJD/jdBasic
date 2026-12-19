@@ -80,7 +80,7 @@ inline int format_int(char* out, int cap, int64_t v, const Punct& p) {
 
 // A number as PRINT and STR$ write it: fixed with six decimals, the
 // trailing zeros and a bare decimal mark dropped, so 1e8 is 100000000, 1.5
-// is 1.5 and 1e-10 is 0; grouped and marked by the punctuation. Whatever
+// is 1.5 and 1e-10 is 1e-10; grouped and marked by the punctuation. Whatever
 // decimal mark the C library writes under the process locale is read as
 // the mark, so the text comes out the same under any setlocale.
 inline int format_double(char* out, int cap, double v, const Punct& p) {
@@ -96,6 +96,21 @@ inline int format_double(char* out, int cap, double v, const Punct& p) {
     if (mark < n) {
         while (end > mark + 1 && raw[end - 1] == '0') end--;
         if (end == mark + 1) end = mark;
+    }
+    // A value other than 0 whose six decimals are all 0 is written with an
+    // exponent, six significant digits at most: 1e-07, -2.5e-10.
+    if (v != 0.0 && end == mark && mark == start + 1 && raw[start] == '0') {
+        char sci[64];
+        int m = std::snprintf(sci, sizeof(sci), "%.6g", v);
+        if (m > 0 && m < (int)sizeof(sci) && m < cap) {
+            for (int i = 0; i < m; i++) {
+                char c = sci[i];
+                bool kept = (c >= '0' && c <= '9') || c == 'e' || c == '-' || c == '+';
+                out[i] = kept ? c : p.decimal;
+            }
+            out[m] = '\0';
+            return m;
+        }
     }
     int o = 0;
     if (start && o < cap - 1) out[o++] = '-';

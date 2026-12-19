@@ -102,3 +102,21 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   through a key of the call, a map or array cell that holds it or a
   VARIANT, and with nested rows. It was the whole array written as one
   text, which it still is where the program asks for a text (#1644).
+- **Changes what a program answers:** `^` binds tighter than a minus in
+  front of it, as in VB and mathematics: `-2 ^ 2` is `-4` and `-x ^ 2` is
+  `-(x ^ 2)`; it was `4`. Write `(-2) ^ 2` for the old answer (#1497).
+- **Changes what a program prints:** `PRINT` and `STR$` write a value other
+  than 0 whose six decimals are all 0 with an exponent (`1e-07`); it was
+  `0` (#1501).
+- `SUM` of a map is an error on both backends, where the interpreter
+  answered 0 and a compiled program crashed; `SUM(MAP.VALUES(m))` adds the
+  values (#1677).
+- The cells of `DIM s[n] AS STRING` start as the empty text and those of
+  `DIM b[n] AS BOOLEAN` as `FALSE`; they were the number 0 (#1155).
+- A parameter that holds a function reference is called before a FUNC of
+  the same name inside that SUB or FUNC (#1253).
+- `CVDATE` and `CDATE` read ISO 8601: a time after `T`, a fraction of the
+  second, `Z` and offsets such as `+05:00`; anything else after the time is
+  the error the reference promises (#1389).
+- **Compiled:** the literal `NONE` into a text variable is refused
+  (#1394); the hint for a DOUBLE into an INTEGER names `CLNG` (#1371).

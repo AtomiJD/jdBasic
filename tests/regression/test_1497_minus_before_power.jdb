@@ -1,0 +1,257 @@
+' ^ binds tighter than unary minus: -2 ^ 2 is -(2 ^ 2) = -4. Operands as
+' literals, INTEGER and DOUBLE variables, call results, array cells, map
+' fields and whole arrays, at top level, inside a FUNC and inside a LAMBDA.
+' Parentheses, negative exponents, NOT and the other operators keep their
+' answers.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB Eq(got AS DOUBLE, want AS DOUBLE, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got "; got; ")"
+    ENDIF
+ENDSUB
+
+SUB EqCells(got AS ARRAY, want AS ARRAY, label AS STRING)
+    DIM same AS BOOLEAN = LEN(got) = LEN(want)
+    DIM k AS INTEGER
+    DIM shown AS STRING = ""
+    FOR k = 0 TO LEN(got) - 1
+        IF k > 0 THEN shown = shown + ", "
+        shown = shown + STR$(got[k])
+        IF same ANDALSO got[k] <> want[k] THEN same = FALSE
+    NEXT k
+    IF same THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got ["; shown; "])"
+    ENDIF
+ENDSUB
+
+FUNC Three() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC Half() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC Twice(n AS DOUBLE) AS DOUBLE
+    RETURN n * 2
+ENDFUNC
+
+FUNC NegSquareInt(n AS INTEGER) AS DOUBLE
+    RETURN -n ^ 2
+ENDFUNC
+
+FUNC NegSquareDbl(n AS DOUBLE) AS DOUBLE
+    RETURN -n ^ 2
+ENDFUNC
+
+FUNC NegPowLocal() AS DOUBLE
+    DIM loc AS INTEGER = 4
+    DIM r AS DOUBLE = -loc ^ 2
+    RETURN r
+ENDFUNC
+
+FUNC NegSquareCells(a AS ARRAY) AS ARRAY
+    RETURN -a ^ 2
+ENDFUNC
+
+DIM got AS DOUBLE
+
+' --- literals ---
+Eq(-2 ^ 2, -4, "-2 ^ 2 is -4")
+got = -2 ^ 2
+Eq(got, -4, "-2 ^ 2 assigned to a DOUBLE is -4")
+Check(-2 ^ 2 = -4, "-2 ^ 2 = -4 is true")
+Eq(-3 ^ 2, -9, "-3 ^ 2 is -9")
+Eq(-2 ^ 4, -16, "-2 ^ 4 is -16")
+Eq(-2.0 ^ 2, -4, "-2.0 ^ 2 is -4")
+Eq(-0.5 ^ 2, -0.25, "-0.5 ^ 2 is -0.25")
+Eq(-2 ^ 2.0, -4, "-2 ^ 2.0 is -4")
+Check(-4 ^ 0.5 = -2, "-4 ^ 0.5 is -(4 ^ 0.5) = -2")
+Eq(-5 ^ 0, -1, "-5 ^ 0 is -(5 ^ 0) = -1")
+Eq(-5 ^ 1, -5, "-5 ^ 1 is -5")
+Eq(-2 ^ 3, -8, "-2 ^ 3 is -8")
+Eq(-0 ^ 2, 0, "-0 ^ 2 is 0")
+Eq(-1 ^ 2, -1, "-1 ^ 2 is -1")
+IF -2 ^ 2 < 0 THEN
+    Check(TRUE, "-2 ^ 2 is below zero in an IF")
+ELSE
+    Check(FALSE, "-2 ^ 2 is below zero in an IF")
+ENDIF
+
+' --- INTEGER variable ---
+DIM xi AS INTEGER = 2
+Eq(-xi ^ 2, -4, "-x ^ 2 with INTEGER x = 2 is -4")
+got = -xi ^ 2
+Eq(got, -4, "-x ^ 2 with INTEGER x = 2 assigned is -4")
+Check(-xi ^ 2 = -4, "-x ^ 2 = -4 with INTEGER x = 2 is true")
+DIM xneg AS INTEGER = -3
+Eq(-xneg ^ 2, -9, "-x ^ 2 with INTEGER x = -3 is -((-3) ^ 2) = -9")
+DIM ei AS INTEGER = 2
+Eq(-2 ^ ei, -4, "-2 ^ e with INTEGER e = 2 is -4")
+Eq(-xi ^ ei, -4, "-x ^ e with INTEGER x = 2, e = 2 is -4")
+DIM zi AS INTEGER = 0
+Eq(-zi ^ 2, 0, "-x ^ 2 with INTEGER x = 0 is 0")
+DIM self AS DOUBLE = 3
+self = -self ^ 2
+Eq(self, -9, "x = -x ^ 2 with x = 3 leaves -9")
+
+' --- DOUBLE variable ---
+DIM xd AS DOUBLE = 1.5
+Eq(-xd ^ 2, -2.25, "-x ^ 2 with DOUBLE x = 1.5 is -2.25")
+got = -xd ^ 2
+Eq(got, -2.25, "-x ^ 2 with DOUBLE x = 1.5 assigned is -2.25")
+DIM ed AS DOUBLE = 2.0
+Eq(-xd ^ ed, -2.25, "-x ^ e with DOUBLE x = 1.5, e = 2.0 is -2.25")
+DIM xdneg AS DOUBLE = -1.5
+Eq(-xdneg ^ 2, -2.25, "-x ^ 2 with DOUBLE x = -1.5 is -2.25")
+DIM nine AS DOUBLE = 9.0
+Check(-nine ^ 0.5 = -3, "-x ^ 0.5 with DOUBLE x = 9 is -3")
+
+' --- an expression as the operand ---
+Eq(-(xi + 1) ^ 2, -9, "-(x + 1) ^ 2 with x = 2 is -9")
+Eq(-(1 + 1) ^ (1 + 1), -4, "-(1 + 1) ^ (1 + 1) is -4")
+
+' --- a call result ---
+Eq(-Three() ^ 2, -9, "-Three() ^ 2 is -9")
+Eq(-Half() ^ 2, -0.25, "-Half() ^ 2 is -0.25")
+Eq(-2 ^ Three(), -8, "-2 ^ Three() is -8")
+Eq(-ABS(-3) ^ 2, -9, "-ABS(-3) ^ 2 is -9")
+Eq(-LEN("abc") ^ 2, -9, "-LEN(text of 3) ^ 2 is -9")
+Eq(Twice(-2 ^ 2), -8, "Twice(-2 ^ 2) is -8")
+Eq(Twice(-xi ^ 2), -8, "Twice(-x ^ 2) with x = 2 is -8")
+
+' --- inside a FUNC ---
+Eq(NegSquareInt(2), -4, "FUNC: -n ^ 2 with INTEGER parameter 2 is -4")
+Eq(NegSquareInt(-3), -9, "FUNC: -n ^ 2 with INTEGER parameter -3 is -9")
+Eq(NegSquareDbl(1.5), -2.25, "FUNC: -n ^ 2 with DOUBLE parameter 1.5 is -2.25")
+Eq(NegPowLocal(), -16, "FUNC: -loc ^ 2 with local 4 is -16")
+
+' --- an array cell ---
+DIM cells AS ARRAY = [2, 3, 1.5]
+Eq(-cells[0] ^ 2, -4, "-a[0] ^ 2 with cell 2 is -4")
+Eq(-cells[1] ^ 2, -9, "-a[1] ^ 2 with cell 3 is -9")
+Eq(-cells[2] ^ 2, -2.25, "-a[last] ^ 2 with cell 1.5 is -2.25")
+Eq(-2 ^ cells[0], -4, "-2 ^ a[0] with cell 2 is -4")
+DIM idx AS INTEGER = 1
+Eq(-cells[idx] ^ cells[0], -9, "-a[i] ^ a[0] with cells 3 and 2 is -9")
+DIM pickme AS ARRAY = [10, 20, 30]
+Eq(pickme[-1 ^ 2 + 1], 10, "a[-1 ^ 2 + 1] reads cell 0 of [10, 20, 30]")
+
+' --- a map field ---
+DIM m AS MAP = {"v": 2, "d": 1.5, "arr": [1, 2, 3]}
+Eq(-m{"v"} ^ 2, -4, "-m{v} ^ 2 with field 2 is -4")
+Eq(-m{"d"} ^ 2, -2.25, "-m{d} ^ 2 with field 1.5 is -2.25")
+Eq(-2 ^ m{"v"}, -4, "-2 ^ m{v} with field 2 is -4")
+
+' --- a whole array ---
+DIM v AS ARRAY = [1, 2, 3]
+DIM nv AS ARRAY = -v ^ 2
+EqCells(nv, [-1, -4, -9], "-[1, 2, 3] ^ 2 from a variable is [-1, -4, -9]")
+DIM vneg AS ARRAY = [-1, -2, 0]
+DIM nvn AS ARRAY = -vneg ^ 2
+EqCells(nvn, [-1, -4, 0], "-[-1, -2, 0] ^ 2 is [-1, -4, 0]")
+DIM one AS ARRAY = [3]
+DIM none1 AS ARRAY = -one ^ 2
+EqCells(none1, [-9], "-[3] ^ 2 is [-9]")
+DIM lit AS ARRAY = -[1, 2, 3] ^ 2
+EqCells(lit, [-1, -4, -9], "an array literal: -[1, 2, 3] ^ 2 is [-1, -4, -9]")
+DIM vd AS ARRAY = [0.5, 1.5]
+DIM nvd AS ARRAY = -vd ^ 2
+EqCells(nvd, [-0.25, -2.25], "-[0.5, 1.5] ^ 2 is [-0.25, -2.25]")
+EqCells(-v ^ 2, [-1, -4, -9], "-v ^ 2 written as an argument is [-1, -4, -9]")
+EqCells(NegSquareCells(v), [-1, -4, -9], "FUNC: -a ^ 2 with ARRAY parameter [1, 2, 3] is [-1, -4, -9]")
+DIM fromfield AS ARRAY = -m{"arr"} ^ 2
+EqCells(fromfield, [-1, -4, -9], "-m{arr} ^ 2 with field [1, 2, 3] is [-1, -4, -9]")
+DIM vpar AS ARRAY = (-v) ^ 2
+EqCells(vpar, [1, 4, 9], "(-v) ^ 2 stays [1, 4, 9]")
+DIM viaLambda AS ARRAY = SELECT(LAMBDA c -> -c ^ 2, v)
+EqCells(viaLambda, [-1, -4, -9], "LAMBDA c -> -c ^ 2 over [1, 2, 3] is [-1, -4, -9]")
+
+' --- parentheses ---
+Eq((-2) ^ 2, 4, "(-2) ^ 2 stays 4")
+Eq((-xi) ^ 2, 4, "(-x) ^ 2 with x = 2 stays 4")
+Eq((-xd) ^ 2, 2.25, "(-x) ^ 2 with DOUBLE x = 1.5 stays 2.25")
+Eq(-(2 ^ 2), -4, "-(2 ^ 2) stays -4")
+Eq(-(2) ^ 2, -4, "-(2) ^ 2 is -4")
+Eq(-(-2) ^ 2, -4, "-(-2) ^ 2 is -((-2) ^ 2) = -4")
+Eq((-Three()) ^ 2, 9, "(-Three()) ^ 2 stays 9")
+Eq((-cells[0]) ^ 2, 4, "(-a[0]) ^ 2 stays 4")
+
+' --- a negative exponent ---
+Eq(2 ^ -1, 0.5, "2 ^ -1 stays 0.5")
+Eq(2 ^ -2, 0.25, "2 ^ -2 stays 0.25")
+Eq(4 ^ -0.5, 0.5, "4 ^ -0.5 stays 0.5")
+DIM en AS INTEGER = 1
+Eq(2 ^ -en, 0.5, "2 ^ -e with e = 1 stays 0.5")
+Eq(xi ^ -en, 0.5, "x ^ -e with x = 2, e = 1 stays 0.5")
+Eq(2 ^ -Three(), 0.125, "2 ^ -Three() stays 0.125")
+Eq(2 ^ (-1), 0.5, "2 ^ (-1) stays 0.5")
+Eq(-2 ^ -2, -0.25, "-2 ^ -2 is -(2 ^ -2) = -0.25")
+Eq(-xi ^ -en, -0.5, "-x ^ -e with x = 2, e = 1 is -0.5")
+
+' --- unary minus after another operator ---
+Eq(3 * -2 ^ 2, -12, "3 * -2 ^ 2 is -12")
+Eq(10 - -2 ^ 2, 14, "10 - -2 ^ 2 is 14")
+Eq(10 + -2 ^ 2, 6, "10 + -2 ^ 2 is 6")
+Eq(8 / -2 ^ 2, -2, "8 / -2 ^ 2 is -2")
+Eq(3 * -xi ^ 2, -12, "3 * -x ^ 2 with x = 2 is -12")
+Eq(10 - -xi ^ 2, 14, "10 - -x ^ 2 with x = 2 is 14")
+Eq(-2 ^ 2 * 3, -12, "-2 ^ 2 * 3 is -12")
+Eq(-2 ^ 2 + 1, -3, "-2 ^ 2 + 1 is -3")
+Eq(-xi ^ 2 + 1, -3, "-x ^ 2 + 1 with x = 2 is -3")
+Eq(-2 ^ 2 - 1, -5, "-2 ^ 2 - 1 is -5")
+Check(-2 ^ 2 = 0 - 4, "-2 ^ 2 equals 0 - 4 in a comparison")
+Check(1 > -2 ^ 2, "1 > -2 ^ 2 is true")
+
+' --- NOT ---
+Check(NOT FALSE, "NOT FALSE stays TRUE")
+Check((NOT TRUE) = FALSE, "NOT TRUE stays FALSE")
+Check(NOT (1 > 2), "NOT (1 > 2) stays TRUE")
+DIM flag AS BOOLEAN = FALSE
+Check(NOT flag, "NOT of a FALSE variable stays TRUE")
+Check(NOT (2 ^ 2 = 5), "NOT (2 ^ 2 = 5) stays TRUE")
+Check(NOT (-2 ^ 2 = 4), "NOT (-2 ^ 2 = 4) is TRUE")
+
+' --- what stays ---
+Eq(-2 * 3, -6, "-2 * 3 stays -6")
+Eq(2 * -3, -6, "2 * -3 stays -6")
+DIM five AS INTEGER = 5
+Eq(-five + 1, -4, "-x + 1 with x = 5 stays -4")
+Eq(-five * 2, -10, "-x * 2 with x = 5 stays -10")
+Eq(-five - 1, -6, "-x - 1 with x = 5 stays -6")
+Eq(-6 / 3, -2, "-6 / 3 stays -2")
+Eq(-xd + 1, -0.5, "-x + 1 with DOUBLE x = 1.5 stays -0.5")
+Eq(2 ^ 2, 4, "2 ^ 2 stays 4")
+Eq(2 * 3 ^ 2, 18, "2 * 3 ^ 2 stays 18")
+Eq(5 - 2 ^ 2, 1, "5 - 2 ^ 2 stays 1")
+Eq(0 - 2 ^ 2, -4, "0 - 2 ^ 2 stays -4")
+Eq(-2, 0 - 2, "-2 stays -2")
+Eq(- -2, 2, "- -2 stays 2")
+Check(LEN(-"abc") = 3, "-text stays the array of its characters")
+DIM plain AS ARRAY = -v
+EqCells(plain, [-1, -2, -3], "-v stays [-1, -2, -3]")
+' Pinned as the ticket states it for both backends: ^ groups from the right
+Eq(2 ^ 3 ^ 2, 512, "2 ^ 3 ^ 2 stays 512")
+Eq(-2 ^ 2 ^ 3, -256, "-2 ^ 2 ^ 3 is -(2 ^ 2 ^ 3) = -256, with 2 ^ 2 ^ 3 = 256")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

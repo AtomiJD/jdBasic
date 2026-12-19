@@ -2210,7 +2210,13 @@ void Compiler::compile_call(const Expr& expr) {
         compile_expr(*arg);
     }
 
-    uint16_t func_idx = current_chunk().add_constant(Value::make_string(expr.func_name));
+    // A call that names a parameter of the function it stands in is marked:
+    // the VM calls the function reference the parameter holds before it
+    // looks for a function of that name.
+    std::string call_name = expr.func_name;
+    if (scopes.size() > 1 && current_scope().params.count(call_name))
+        call_name.insert(call_name.begin(), kParamCallMark);
+    uint16_t func_idx = current_chunk().add_constant(Value::make_string(call_name));
     current_chunk().emit(OpCode::CALL, expr.line);
     current_chunk().emit_u16(func_idx, expr.line);
     current_chunk().emit_u8(operand_argc(expr.args.size(), expr.line), expr.line);

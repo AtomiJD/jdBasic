@@ -1,0 +1,421 @@
+' CVDATE and CDATE read ISO 8601: YYYY-MM-DDTHH:MM[:SS[.fff]] without a zone is
+' local time like the space form, Z is UTC, +HH:MM, -HH:MM and +HHMM are that
+' offset. Anything else after the time, a T without HH:MM and a T after
+' DD.MM.YYYY are catchable errors. Ticket 1389.
+'
+' Instants are compared in UTC (DATE.UTC, FORMAT_DATE$ and DATE.PARTS with
+' tz_hours 0); the form without a zone is compared with the space form of the
+' same text, so no check depends on the time zone of the machine.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM stamp$ AS STRING = "%Y-%m-%d %H:%M:%S"
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Expect(label$, got$, want$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (want "; want$; ", got "; got$; ")"
+    ENDIF
+ENDSUB
+
+FUNC Echo$(t$) AS STRING
+    RETURN t$
+ENDFUNC
+
+' fnSel 0 = CVDATE, 1 = CDATE.
+' form 0 = variable, 1 = array cell, 2 = map field, 3 = call result,
+' 4 = expression.
+' Answers the instant as UTC text, or "raised: ..." when the conversion raised.
+FUNC Utc$(fnSel AS INTEGER, form AS INTEGER, t$) AS STRING
+    DIM cells AS ARRAY = ["x", t$, "y"]
+    DIM fields AS MAP
+    fields{"k"} = t$
+    DIM head$ AS STRING = LEFT$(t$, 4)
+    DIM tail$ AS STRING = MID$(t$, 4)
+    DIM shown$ AS STRING = ""
+    DIM d AS DATE
+    TRY
+        IF fnSel = 0 THEN
+            IF form = 0 THEN
+                d = CVDATE(t$)
+            ELSEIF form = 1 THEN
+                d = CVDATE(cells[1])
+            ELSEIF form = 2 THEN
+                d = CVDATE(fields{"k"})
+            ELSEIF form = 3 THEN
+                d = CVDATE(Echo$(t$))
+            ELSE
+                d = CVDATE(head$ + tail$)
+            ENDIF
+        ELSE
+            IF form = 0 THEN
+                d = CDATE(t$)
+            ELSEIF form = 1 THEN
+                d = CDATE(cells[1])
+            ELSEIF form = 2 THEN
+                d = CDATE(fields{"k"})
+            ELSEIF form = 3 THEN
+                d = CDATE(Echo$(t$))
+            ELSE
+                d = CDATE(head$ + tail$)
+            ENDIF
+        ENDIF
+        shown$ = FORMAT_DATE$(d, stamp$, 0)
+    CATCH
+        shown$ = "raised: " + ERRMSG$
+    ENDTRY
+    RETURN shown$
+ENDFUNC
+
+FUNC Raises(fnSel AS INTEGER, form AS INTEGER, t$) AS BOOLEAN
+    RETURN LEFT$(Utc$(fnSel, form, t$), 7) = "raised:"
+ENDFUNC
+
+DIM formNames AS ARRAY = ["variable", "array cell", "map field", "call result", "expression"]
+DIM fnNames AS ARRAY = ["CVDATE", "CDATE"]
+
+' Every function and value form answers the instant wantUtc$ for text$.
+SUB CheckInstant(text$, wantUtc$, what$)
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    FOR f = 0 TO 1
+        FOR g = 0 TO 4
+            Expect "" + fnNames[f] + " of " + formNames[g] + " """ + text$ + """: " + what$, Utc$(f, g, text$), wantUtc$
+        NEXT
+    NEXT
+ENDSUB
+
+' Every function and value form reads the T form as it reads the space form.
+SUB CheckLikeSpace(tText$, spaceText$)
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    DIM want$ AS STRING = ""
+    FOR f = 0 TO 1
+        want$ = Utc$(f, 0, spaceText$)
+        Check "" + fnNames[f] + " reads the space form """ + spaceText$ + """", LEFT$(want$, 7) <> "raised:"
+        FOR g = 0 TO 4
+            Expect "" + fnNames[f] + " of " + formNames[g] + " """ + tText$ + """ without a zone is local time like the space form", Utc$(f, g, tText$), want$
+        NEXT
+    NEXT
+ENDSUB
+
+SUB CheckRejected(text$, why$)
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    FOR f = 0 TO 1
+        FOR g = 0 TO 4
+            Check "" + fnNames[f] + " of " + formNames[g] + " """ + text$ + """ raises: " + why$, Raises(f, g, text$)
+        NEXT
+    NEXT
+ENDSUB
+
+' ---- 1. T form without a zone = local time, like the space form ----
+CheckLikeSpace "2024-01-15T10:30", "2024-01-15 10:30"
+CheckLikeSpace "2024-01-15T10:30:45", "2024-01-15 10:30:45"
+CheckLikeSpace "2024-07-15T22:05:09", "2024-07-15 22:05:09"
+CheckLikeSpace "2024-01-15T00:00", "2024-01-15 00:00"
+CheckLikeSpace "2024-12-31T23:59:59", "2024-12-31 23:59:59"
+' the fraction is accepted; the whole second is that of the text
+CheckLikeSpace "2024-01-15T10:30:45.250", "2024-01-15 10:30:45"
+CheckLikeSpace "2024-01-15T10:30:45.000", "2024-01-15 10:30:45"
+
+' the wall clock of the zone-less form is the local one
+DIM loc AS DATE
+DIM locOk AS BOOLEAN = FALSE
+TRY
+    loc = CVDATE("2024-01-15T10:30:45")
+    locOk = (YEAR(loc) = 2024) AND (MONTH(loc) = 1) AND (DAY(loc) = 15) AND (HOUR(loc) = 10) AND (MINUTE(loc) = 30) AND (SECOND(loc) = 45)
+CATCH
+    locOk = FALSE
+ENDTRY
+Check "CVDATE literal 2024-01-15T10:30:45 without a zone has the local wall clock 10:30:45 on that day", locOk
+
+DIM locFrac AS DATE
+DIM locFracOk AS BOOLEAN = FALSE
+TRY
+    locFrac = CDATE("2024-01-15T10:30:45.250")
+    locFracOk = (DAY(locFrac) = 15) AND (HOUR(locFrac) = 10) AND (MINUTE(locFrac) = 30) AND (SECOND(locFrac) = 45)
+CATCH
+    locFracOk = FALSE
+ENDTRY
+Check "CDATE literal 2024-01-15T10:30:45.250 without a zone has the local wall clock 10:30:45", locFracOk
+
+' like the space form, the zone-less T form follows a tz_hours argument
+DIM viaTz AS DATE
+DIM viaTzOk AS BOOLEAN = FALSE
+TRY
+    viaTz = CVDATE("2024-01-15T14:00:00", 2)
+    viaTzOk = (viaTz = DATE.UTC(2024, 1, 15, 12, 0, 0))
+CATCH
+    viaTzOk = FALSE
+ENDTRY
+Check "CVDATE of a zone-less T form with tz_hours 2 is the instant of the space form with tz_hours 2 (12:00 UTC)", viaTzOk
+
+DIM tzText$ AS STRING = "2024-01-15T10:30"
+DIM viaTzZero AS DATE
+DIM viaTzZeroOk AS BOOLEAN = FALSE
+TRY
+    viaTzZero = CVDATE(tzText$, 0)
+    viaTzZeroOk = (viaTzZero = CVDATE("2024-01-15 10:30", 0)) AND (viaTzZero = DATE.UTC(2024, 1, 15, 10, 30))
+CATCH
+    viaTzZeroOk = FALSE
+ENDTRY
+Check "CVDATE of a zone-less T form in a variable with tz_hours 0 equals the space form with tz_hours 0", viaTzZeroOk
+
+DIM hourOk AS BOOLEAN = FALSE
+TRY
+    hourOk = (HOUR(tzText$) = 10) AND (MINUTE(tzText$) = 30)
+CATCH
+    hourOk = FALSE
+ENDTRY
+Check "HOUR and MINUTE of the zone-less T text read it as CVDATE does", hourOk
+
+' ---- 2. Z = UTC ----
+CheckInstant "2024-01-01T12:30:15Z", "2024-01-01 12:30:15", "Z is UTC"
+CheckInstant "2024-01-01T12:30Z", "2024-01-01 12:30:00", "Z is UTC, without seconds"
+CheckInstant "2024-07-01T00:00:00Z", "2024-07-01 00:00:00", "Z is UTC, in summer"
+CheckInstant "2024-02-29T23:59:59Z", "2024-02-29 23:59:59", "Z is UTC, last second of a leap day"
+CheckInstant "2024-01-01T12:30:15.250Z", "2024-01-01 12:30:15", "Z after a fraction is UTC"
+
+' ---- 3. +HH:MM, -HH:MM and +HHMM = that offset ----
+CheckInstant "2024-01-01T12:30:15+05:00", "2024-01-01 07:30:15", "+05:00 is five hours ahead of UTC"
+CheckInstant "2024-01-01T12:30:15-05:00", "2024-01-01 17:30:15", "-05:00 is five hours behind UTC"
+CheckInstant "2024-01-01T12:30:15+0530", "2024-01-01 07:00:15", "+0530 is five and a half hours ahead of UTC"
+CheckInstant "2024-01-01T12:30:15+05:30", "2024-01-01 07:00:15", "+05:30 is five and a half hours ahead of UTC"
+CheckInstant "2024-01-01T12:30:15+00:00", "2024-01-01 12:30:15", "+00:00 is UTC"
+CheckInstant "2024-01-01T12:30:15+0000", "2024-01-01 12:30:15", "+0000 is UTC"
+CheckInstant "2024-01-01T12:30+02:00", "2024-01-01 10:30:00", "+02:00 without seconds"
+CheckInstant "2024-01-01T12:30-03:30", "2024-01-01 16:00:00", "-03:30 without seconds"
+CheckInstant "2024-01-01T12:30:15.250+05:00", "2024-01-01 07:30:15", "+05:00 after a fraction"
+CheckInstant "2024-01-01T12:30:15.250-05:00", "2024-01-01 17:30:15", "-05:00 after a fraction"
+' the offset carries over a day, a month and a year
+CheckInstant "2024-01-15T20:00:00-08:00", "2024-01-16 04:00:00", "-08:00 in the evening is the next day in UTC"
+CheckInstant "2024-03-01T01:00:00+02:00", "2024-02-29 23:00:00", "+02:00 after midnight is the day before in UTC"
+CheckInstant "2024-01-01T00:30:00+01:00", "2023-12-31 23:30:00", "+01:00 after midnight on new year is the year before in UTC"
+CheckInstant "2024-12-31T23:30:00-01:00", "2025-01-01 00:30:00", "-01:00 before midnight on the last day is the year after in UTC"
+
+' ---- 4. literals, compared with DATE.UTC ----
+DIM lit AS DATE
+DIM l1 AS BOOLEAN = FALSE
+DIM l2 AS BOOLEAN = FALSE
+DIM l3 AS BOOLEAN = FALSE
+DIM l4 AS BOOLEAN = FALSE
+DIM l5 AS BOOLEAN = FALSE
+DIM l6 AS BOOLEAN = FALSE
+DIM l7 AS BOOLEAN = FALSE
+DIM l8 AS BOOLEAN = FALSE
+TRY
+    lit = CVDATE("2024-01-01T12:30:15Z")
+    l1 = (lit = DATE.UTC(2024, 1, 1, 12, 30, 15))
+CATCH
+    l1 = FALSE
+ENDTRY
+TRY
+    lit = CVDATE("2024-01-01T12:30:15+05:00")
+    l2 = (lit = DATE.UTC(2024, 1, 1, 7, 30, 15))
+CATCH
+    l2 = FALSE
+ENDTRY
+TRY
+    lit = CVDATE("2024-01-01T12:30:15-05:00")
+    l3 = (lit = DATE.UTC(2024, 1, 1, 17, 30, 15))
+CATCH
+    l3 = FALSE
+ENDTRY
+TRY
+    lit = CVDATE("2024-01-01T12:30:15+0530")
+    l4 = (lit = DATE.UTC(2024, 1, 1, 7, 0, 15))
+CATCH
+    l4 = FALSE
+ENDTRY
+TRY
+    lit = CDATE("2024-01-01T12:30Z")
+    l5 = (lit = DATE.UTC(2024, 1, 1, 12, 30))
+CATCH
+    l5 = FALSE
+ENDTRY
+TRY
+    lit = CDATE("2024-01-01T12:30:15-05:00")
+    l6 = (lit = DATE.UTC(2024, 1, 1, 17, 30, 15))
+CATCH
+    l6 = FALSE
+ENDTRY
+TRY
+    lit = CDATE("2024-01-01T12:30:15+0530")
+    l7 = (lit = DATE.UTC(2024, 1, 1, 7, 0, 15))
+CATCH
+    l7 = FALSE
+ENDTRY
+TRY
+    l8 = (CVDATE("2024-01-01T12:30:15Z") = CVDATE("2024-01-01T13:30:15+01:00")) AND (CVDATE("2024-01-01T12:30:15Z") = CDATE("2024-01-01T07:30:15-05:00"))
+CATCH
+    l8 = FALSE
+ENDTRY
+Check "CVDATE literal ...T12:30:15Z equals DATE.UTC(2024, 1, 1, 12, 30, 15)", l1
+Check "CVDATE literal ...T12:30:15+05:00 equals DATE.UTC(2024, 1, 1, 7, 30, 15)", l2
+Check "CVDATE literal ...T12:30:15-05:00 equals DATE.UTC(2024, 1, 1, 17, 30, 15)", l3
+Check "CVDATE literal ...T12:30:15+0530 equals DATE.UTC(2024, 1, 1, 7, 0, 15)", l4
+Check "CDATE literal ...T12:30Z equals DATE.UTC(2024, 1, 1, 12, 30)", l5
+Check "CDATE literal ...T12:30:15-05:00 equals DATE.UTC(2024, 1, 1, 17, 30, 15)", l6
+Check "CDATE literal ...T12:30:15+0530 equals DATE.UTC(2024, 1, 1, 7, 0, 15)", l7
+Check "the same instant written with Z, +01:00 and -05:00 compares equal", l8
+
+' ---- 5. the instant through DATE.PARTS, a typed DATE and TYPEOF ----
+DIM parts AS MAP
+DIM partsOk AS BOOLEAN = FALSE
+DIM kindOk AS BOOLEAN = FALSE
+TRY
+    lit = CVDATE("2024-01-15T20:00:00-08:00")
+    kindOk = (TYPEOF(lit) = "DATE")
+    parts = DATE.PARTS(lit, 0)
+    partsOk = (parts{"year"} = 2024) AND (parts{"month"} = 1) AND (parts{"day"} = 16) AND (parts{"hour"} = 4) AND (parts{"minute"} = 0) AND (parts{"second"} = 0)
+CATCH
+    partsOk = FALSE
+ENDTRY
+Check "CVDATE of a text with an offset answers a DATE", kindOk
+Check "DATE.PARTS with tz_hours 0 of ...15T20:00:00-08:00 is 2024-01-16 04:00:00", partsOk
+
+DIM shownAt$ AS STRING = ""
+TRY
+    lit = CVDATE("2024-01-01T12:30:15Z")
+    shownAt$ = FORMAT_DATE$(lit, "%H:%M", 5.5)
+CATCH
+    shownAt$ = "raised: " + ERRMSG$
+ENDTRY
+Expect "FORMAT_DATE$ with tz_hours 5.5 of ...T12:30:15Z shows 18:00", shownAt$, "18:00"
+
+FUNC InstantInFunc(t$) AS DATE
+    RETURN CVDATE(t$)
+ENDFUNC
+DIM inFuncOk AS BOOLEAN = FALSE
+TRY
+    lit = InstantInFunc("2024-01-01T12:30:15+05:00")
+    inFuncOk = (lit = DATE.UTC(2024, 1, 1, 7, 30, 15))
+CATCH
+    inFuncOk = FALSE
+ENDTRY
+Check "CVDATE of a text with an offset inside a FUNC AS DATE answers that instant", inFuncOk
+
+DIM stamps AS ARRAY = ["2024-01-01T12:30:15Z", "2024-01-01T12:30:15+05:00", "2024-01-01T12:30:15-05:00"]
+DIM hoursUtc AS ARRAY = [12, 7, 17]
+DIM k AS INTEGER
+DIM loopOk AS BOOLEAN = FALSE
+FOR k = 0 TO 2
+    loopOk = FALSE
+    TRY
+        lit = CVDATE(stamps[k])
+        loopOk = (lit = DATE.UTC(2024, 1, 1, hoursUtc[k], 30, 15))
+    CATCH
+        loopOk = FALSE
+    ENDTRY
+    Check "CVDATE of array cell """ + stamps[k] + """ in a loop equals DATE.UTC at hour " + STR$(hoursUtc[k]), loopOk
+NEXT
+
+' ---- 6. anything else after the time is an error ----
+CheckRejected "2024-01-01T12:30xyz", "text after the time"
+CheckRejected "2024-01-01T12:30:15xyz", "text after the seconds"
+CheckRejected "2024-01-01T12:30:15.250xyz", "text after the fraction"
+CheckRejected "2024-01-01T12:30:15Zjunk", "text after Z"
+CheckRejected "2024-01-01T12:30:15ZZ", "a second Z"
+CheckRejected "2024-01-01T12:30:15+05:00x", "text after the offset"
+CheckRejected "2024-01-01T12:30:15+0530x", "text after the offset without a colon"
+CheckRejected "2024-01-01T12:30:15+", "a sign without an offset"
+CheckRejected "2024-01-01T12:30:15-", "a sign without an offset"
+CheckRejected "2024-01-01T12:30:15+ab:cd", "an offset that is not digits"
+CheckRejected "2024-01-01T12:30:15 PM", "text after the time"
+CheckRejected "2024-01-01T12:30:15UTC", "a zone name"
+
+' ---- 7. a T without HH:MM is an error ----
+CheckRejected "2024-01-01T", "a T without a time"
+CheckRejected "2024-01-01T12", "a T with an hour only"
+CheckRejected "2024-01-01T12:", "a T with an hour and a colon only"
+CheckRejected "2024-01-01TZ", "a T with a zone and no time"
+CheckRejected "2024-01-01T+05:00", "a T with an offset and no time"
+CheckRejected "2024-01-01Tjunk", "a T with text and no time"
+
+' ---- 8. a T after DD.MM.YYYY is an error ----
+CheckRejected "01.01.2024Tjunk", "a T after DD.MM.YYYY"
+CheckRejected "01.01.2024T", "a T after DD.MM.YYYY"
+CheckRejected "01.01.2024T12:30", "a T after DD.MM.YYYY, with a time"
+CheckRejected "01.01.2024T12:30:15", "a T after DD.MM.YYYY, with a time"
+CheckRejected "01.01.2024T12:30:15Z", "a T after DD.MM.YYYY, with a time and Z"
+CheckRejected "01.01.2024T12:30:15+05:00", "a T after DD.MM.YYYY, with a time and an offset"
+
+' ---- 9. error literals ----
+DIM e1 AS BOOLEAN = FALSE
+DIM e2 AS BOOLEAN = FALSE
+DIM e3 AS BOOLEAN = FALSE
+DIM e4 AS BOOLEAN = FALSE
+DIM e5 AS BOOLEAN = FALSE
+DIM e6 AS BOOLEAN = FALSE
+TRY
+    lit = CVDATE("2024-01-01T12:30xyz")
+CATCH
+    e1 = TRUE
+ENDTRY
+TRY
+    lit = CVDATE("2024-01-01T12")
+CATCH
+    e2 = TRUE
+ENDTRY
+TRY
+    lit = CVDATE("01.01.2024Tjunk")
+CATCH
+    e3 = TRUE
+ENDTRY
+TRY
+    lit = CDATE("2024-01-01T12:30:15Zjunk")
+CATCH
+    e4 = TRUE
+ENDTRY
+TRY
+    lit = CDATE("2024-01-01T")
+CATCH
+    e5 = TRUE
+ENDTRY
+TRY
+    lit = CDATE("01.01.2024T12:30")
+CATCH
+    e6 = TRUE
+ENDTRY
+Check "CVDATE literal 2024-01-01T12:30xyz raises an error TRY catches", e1
+Check "CVDATE literal 2024-01-01T12 raises an error TRY catches", e2
+Check "CVDATE literal 01.01.2024Tjunk raises an error TRY catches", e3
+Check "CDATE literal 2024-01-01T12:30:15Zjunk raises an error TRY catches", e4
+Check "CDATE literal 2024-01-01T raises an error TRY catches", e5
+Check "CDATE literal 01.01.2024T12:30 raises an error TRY catches", e6
+
+' the program goes on after a caught error and reads the next text
+DIM afterOk AS BOOLEAN = FALSE
+TRY
+    lit = CVDATE("2024-01-01T12:30:15Z")
+    afterOk = (lit = DATE.UTC(2024, 1, 1, 12, 30, 15))
+CATCH
+    afterOk = FALSE
+ENDTRY
+Check "after caught errors CVDATE still reads ...T12:30:15Z as UTC", afterOk
+
+' ---- 10. the space and dotted forms stay as they are ----
+DIM s1 AS DATE = CVDATE("2024-01-15 10:30:45")
+Check "CVDATE of the space form keeps the local wall clock", (HOUR(s1) = 10) AND (MINUTE(s1) = 30) AND (SECOND(s1) = 45) AND (DAY(s1) = 15)
+DIM s2 AS DATE = CDATE("15.01.2024 22:05:09")
+Check "CDATE of DD.MM.YYYY HH:MM:SS keeps the local wall clock", (HOUR(s2) = 22) AND (MINUTE(s2) = 5) AND (SECOND(s2) = 9) AND (DAY(s2) = 15)
+DIM s3 AS DATE = CVDATE("2024-01-15 14:00:00", 2)
+Check "CVDATE of the space form with tz_hours 2 is 12:00 UTC", s3 = DATE.UTC(2024, 1, 15, 12, 0, 0)
+DIM s4 AS DATE = CVDATE("2024-01-15")
+Check "CVDATE of a date without a time is local midnight", (HOUR(s4) = 0) AND (MINUTE(s4) = 0) AND (DAY(s4) = 15)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

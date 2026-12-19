@@ -1,0 +1,9 @@
+' Expected not to compile: -c refuses NONE into a variable declared
+' AS STRING without a conversion. The compile error is expected to name
+' the ?? conversion, as in  s = m{"key"} ?? "".
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+DIM s AS STRING = NONE
+s = NONE
+PRINT s
