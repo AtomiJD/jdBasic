@@ -8243,6 +8243,21 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), held_flag);
             }
 
+            size_t entry = nest.size();
+            {
+                NestEntry ne;
+                ne.kind = NestEntry::TRY_BODY;
+                ne.has_finally = stmt.has_finally();
+                ne.passes_on = passes_on;
+                ne.try_depth = try_stack.size();
+                ne.holds = foreach_holds.size();
+                ne.held_flag = held_flag;
+                ne.held_msg = held_msg;
+                ne.held_code = held_code;
+                ne.held_line = held_line;
+                nest.push_back(std::move(ne));
+            }
+
             LLVMBuildBr(builder, try_bb);
             LLVMPositionBuilderAtEnd(builder, try_bb);
             try_stack.push_back(catch_bb);
@@ -8253,6 +8268,7 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMBuildBr(builder, after_bb);
 
             LLVMPositionBuilderAtEnd(builder, catch_bb);
+            nest[entry].kind = NestEntry::TRY_CATCH;
             // Soft-clear: drop err_code only, so per-stmt checks inside
             // the catch body don't re-trip, but ERRMSG$ can still see the
             // caught message. Rewind the recursion counter in the same
@@ -8283,9 +8299,25 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             }
 
             LLVMPositionBuilderAtEnd(builder, after_bb);
+            // An exit out of the body or the CATCH sets the selector to its
+            // number and jumps to the FINALLY block; finishing either sets it to 0.
+            if (nest[entry].finally_bb) {
+                LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), nest[entry].selector);
+                LLVMBuildBr(builder, nest[entry].finally_bb);
+                LLVMPositionBuilderAtEnd(builder, nest[entry].finally_bb);
+            }
             // FINALLY runs on the way out, which is where both paths meet:
             // the body finishing and the catch body finishing.
+            nest[entry].kind = NestEntry::TRY_FINALLY;
+            // An error raised in FINALLY while a RETURN waits here lets go of
+            // its answer first and then goes on to the handler around the TRY.
+            LLVMBasicBlockRef unwind_bb = nullptr;
+            if (nest[entry].ret_live) {
+                unwind_bb = LLVMAppendBasicBlock(current_fn, "finally_unwind");
+                try_stack.push_back(unwind_bb);
+            }
             for (auto& s : stmt.finally_body()) { if (s) codegen_stmt(*s); }
+            if (unwind_bb) try_stack.pop_back();
             if (passes_on && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
                 LLVMValueRef held = LLVMBuildLoad2(builder, i64_type, held_flag, "held");
                 LLVMValueRef is_held = LLVMBuildICmp(builder, LLVMIntNE, held,
@@ -8302,6 +8334,57 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                     LLVMBuildLoad2(builder, i64_type, held_line, "hline") };
                 LLVMBuildCall2(builder, ep.fn_type, ep.fn, pa, 3, "");
                 emit_raise_exit();
+                LLVMPositionBuilderAtEnd(builder, done_bb);
+            }
+
+            LLVMValueRef selector = nest[entry].selector;
+            LLVMValueRef ret_live = nest[entry].ret_live;
+            LLVMValueRef ret_err_flag = nest[entry].ret_err_flag;
+            LLVMValueRef ret_err_msg = nest[entry].ret_err_msg;
+            LLVMValueRef ret_err_code = nest[entry].ret_err_code;
+            LLVMValueRef ret_err_line = nest[entry].ret_err_line;
+            std::vector<ExitTarget> pending = std::move(nest[entry].pending);
+            if (unwind_bb) {
+                LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, unwind_bb);
+                emit_drop_waiting_answer(nest[entry]);
+                emit_raise_exit();
+                LLVMPositionBuilderAtEnd(builder, cur);
+            }
+            nest.pop_back();
+
+            // After FINALLY each pending exit goes on outwards; a RETURN takes
+            // its answer along.
+            if (!pending.empty() && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
+                LLVMBasicBlockRef done_bb = LLVMAppendBasicBlock(current_fn, "finally_end");
+                LLVMValueRef k = LLVMBuildLoad2(builder, i64_type, selector, "finally_k");
+                LLVMValueRef sw = LLVMBuildSwitch(builder, k, done_bb, (unsigned)pending.size());
+                for (size_t i = 0; i < pending.size(); ++i) {
+                    LLVMBasicBlockRef go_bb = LLVMAppendBasicBlock(current_fn, "finally_go_on");
+                    LLVMAddCase(sw, LLVMConstInt(i64_type, i + 1, 0), go_bb);
+                    LLVMPositionBuilderAtEnd(builder, go_bb);
+                    LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), selector);
+                    if (ret_live && pending[i].returns)
+                        LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), ret_live);
+                    if (ret_err_flag && pending[i].returns) {
+                        LLVMValueRef was = LLVMBuildLoad2(builder, i64_type, ret_err_flag, "ret_err_was");
+                        LLVMBasicBlockRef set_bb = LLVMAppendBasicBlock(current_fn, "answer_err_set");
+                        LLVMBasicBlockRef on_bb = LLVMAppendBasicBlock(current_fn, "answer_err_on");
+                        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, was,
+                                        LLVMConstInt(i64_type, 0, 0), "ret_err_is"), set_bb, on_bb);
+                        LLVMPositionBuilderAtEnd(builder, set_bb);
+                        LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), ret_err_flag);
+                        auto& ep = runtime_funcs["__err_pass_on"];
+                        LLVMValueRef pa[] = {
+                            ret_err_msg,
+                            LLVMBuildLoad2(builder, i64_type, ret_err_code, "rcode"),
+                            LLVMBuildLoad2(builder, i64_type, ret_err_line, "rline") };
+                        LLVMBuildCall2(builder, ep.fn_type, ep.fn, pa, 3, "");
+                        LLVMBuildBr(builder, on_bb);
+                        LLVMPositionBuilderAtEnd(builder, on_bb);
+                    }
+                    emit_exit(pending[i]);
+                }
                 LLVMPositionBuilderAtEnd(builder, done_bb);
             }
             break;
@@ -8529,24 +8612,38 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                     rv = LLVMConstReal(f64_type, nan_bits.d);
                 }
                 // Every FOR EACH this leaves lets go of its walk.
-                for (size_t i = foreach_holds.size(); i-- > 0; )
-                    emit_foreach_release(foreach_holds[i]);
-                emit_fn_return(rv);
+                emit_return_through(rv);
                 LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_exitfunc");
                 LLVMPositionBuilderAtEnd(builder, dead);
             } else if (!loop_stack.empty()) {
-                LLVMBuildBr(builder, leave_to_loop(stmt).break_bb);
+                LoopCtx target = loop_target(stmt);
+                ExitTarget ex;
+                ex.bb = target.break_bb;
+                ex.holds = target.holds;
+                ex.nest_depth = target.nest_depth;
+                emit_exit(ex);
             }
             break;
         case StmtKind::CONTINUE_LOOP:
-            if (!loop_stack.empty())
-                LLVMBuildBr(builder, leave_to_loop(stmt).continue_bb);
+            if (!loop_stack.empty()) {
+                LoopCtx target = loop_target(stmt);
+                ExitTarget ex;
+                ex.bb = target.continue_bb;
+                ex.holds = target.holds;
+                ex.nest_depth = target.nest_depth;
+                emit_exit(ex);
+            }
             break;
         case StmtKind::EXIT_SWITCH:
-            if (switch_exits.empty())
+            if (switch_exits.empty()) {
                 report_error(stmt.source_file(), stmt.line, "EXITSWITCH outside a SWITCH");
-            else
-                LLVMBuildBr(builder, switch_exits.back());
+            } else {
+                ExitTarget ex;
+                ex.bb = switch_exits.back();
+                ex.release_walks = false;
+                ex.nest_depth = switch_nest_depths.back();
+                emit_exit(ex);
+            }
             break;
         case StmtKind::OPTION_STMT: {
             // Source directive: OPTION "NAME". The runtime VM handles colors
@@ -9220,6 +9317,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_fn_body = &stmt.body;
     auto saved_foreach_holds = std::move(foreach_holds);
     foreach_holds.clear();
+    auto saved_nest = std::move(nest);
+    nest.clear();
     dispose_locals.clear();
     auto saved_udt_free = std::move(udt_free_locals);
     udt_free_locals = udt_free_candidates({ &stmt.body });
@@ -9272,6 +9371,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
     bool saved_copy_param_returns = copy_param_returns;
     copy_param_returns = fresh_string_funcs.count(stmt.func_name) > 0;
+    bool saved_copy_all = copy_all_text_returns;
+    copy_all_text_returns = copy_all_text_funcs.count(stmt.func_name) > 0;
     // The element-kind sets are keyed by name; what this body registers
     // for its locals must not describe a same-named local elsewhere.
     auto saved_array_array = array_array_vars;
@@ -9664,6 +9765,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     udt_borrow_flags = std::move(saved_borrow_flags);
     current_fn_body = saved_fn_body;
     foreach_holds = std::move(saved_foreach_holds);
+    nest = std::move(saved_nest);
     udt_free_locals = std::move(saved_udt_free);
     label_blocks = std::move(saved_labels);
     owned_str_locals = std::move(saved_owned_locals);
@@ -9680,6 +9782,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_udt_locals = std::move(saved_udt_locals);
     orphan_loop_slots = std::move(saved_orphan_loop_slots);
     copy_param_returns = saved_copy_param_returns;
+    copy_all_text_returns = saved_copy_all;
     array_array_vars = std::move(saved_array_array);
     field_array_vars = std::move(saved_field_array);
     string_array_vars = std::move(saved_string_array);
@@ -9699,14 +9802,10 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
 void LLVMCodegen::codegen_return(const Stmt& stmt) {
     // Every FOR EACH this RETURN leaves lets go of its walk, as its NEXT
     // would have; the value to return is computed first, below, from what
-    // the walk still holds, so the release comes right before the jump.
-    struct ReleaseWalks {
-        LLVMCodegen* g;
-        void now() {
-            for (size_t i = g->foreach_holds.size(); i-- > 0; )
-                g->emit_foreach_release(g->foreach_holds[i]);
-        }
-    } walks{ this };
+    // the walk still holds, and emit_return_through lets go of each walk
+    // as the way out, through any FINALLY, leaves its loop.
+    hand_back_after_finally.clear();
+    return_text_fresh = stmt.expr && expr_yields_fresh_string(*stmt.expr);
     LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
     // An instance of a TYPE is not a map: a FUNC declared AS MAP cannot answer one.
     if (stmt.expr && map_answer_funcs.count(current_fn_name)) {
@@ -9746,16 +9845,29 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         bool drop_text = text_to_number && (rv.owned || expr_yields_fresh_string(*stmt.expr));
         if (!text_to_number) collect_passthrough_names(*stmt.expr, handed_back);
         bool kept_local = false;
+        // With a FINALLY on the way out the local stays the frame's while
+        // FINALLY runs, so a bare text local answers a copy of its text.
+        bool finally_ahead = exit_meets_finally(0);
         for (const auto& nm : handed_back) {
             if (!owns_local_string(nm) && !owned_rt_locals.count(nm)) continue;
             auto sh = owned_local_shadow.find(nm);
             if (sh == owned_local_shadow.end()) continue;
+            bool bare_text = stmt.expr->kind == ExprKind::VARIABLE && stmt.expr->str_val == nm &&
+                rv.tag == JD_TAG_STR && ret_ty == i8_ptr_type &&
+                LLVMGetTypeKind(LLVMTypeOf(rv.val)) == LLVMPointerTypeKind;
+            // A FUNC that copies every text answer keeps its local and copies it.
+            if (copy_all_text_returns && !bare_text) continue;
+            if (finally_ahead && bare_text) {
+                auto& own = runtime_funcs["__str_own"];
+                rv.val = LLVMBuildCall2(builder, own.fn_type, own.fn, &rv.val, 1, "ret_copy");
+                return_text_fresh = true;
+                kept_local = true;
+                continue;
+            }
             // A bare text local answers its own buffer only when the shadow
             // holds it; a slot never given one (a DIM without a value holds
             // a constant) answers a copy, so the caller may free what it gets.
-            if (stmt.expr->kind == ExprKind::VARIABLE && stmt.expr->str_val == nm &&
-                rv.tag == JD_TAG_STR && ret_ty == i8_ptr_type &&
-                LLVMGetTypeKind(LLVMTypeOf(rv.val)) == LLVMPointerTypeKind) {
+            if (bare_text) {
                 LLVMValueRef held = LLVMBuildLoad2(builder, i8_ptr_type, sh->second, "own_held");
                 LLVMValueRef mine = LLVMBuildICmp(builder, LLVMIntEQ,
                     LLVMBuildPtrToInt(builder, held, i64_type, "own_h"),
@@ -9775,17 +9887,22 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMBasicBlockRef from[] = { bb_from, bb_copy_end };
                 LLVMAddIncoming(phi, vals, from, 2);
                 rv.val = phi;
+                return_text_fresh = true;
             }
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), sh->second);
             kept_local = true;
         }
         // A user-type local handed back belongs to the caller now: its slot
-        // is emptied so the exit block neither disposes nor frees it.
+        // is emptied so the exit block neither disposes nor frees it. With a
+        // FINALLY on the way out the slot is emptied once FINALLY has run,
+        // so FINALLY works on the instance the caller gets.
         for (auto& d : dispose_locals) {
             if (!handed_back.count(d.var_name)) continue;
             VarInfo* dv = lookup_var(d.var_name);
-            if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val))
-                LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
+            if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val)) {
+                if (finally_ahead) hand_back_after_finally.push_back(dv->alloca_val);
+                else LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
+            }
         }
         if (!kept_local && copy_param_returns && ret_ty == i8_ptr_type && rv.tag == JD_TAG_STR &&
                  (stmt.expr->kind == ExprKind::LITERAL_STRING ||
@@ -9793,6 +9910,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                    current_param_names.count(stmt.expr->str_val)))) {
             auto& own = runtime_funcs["__str_own"];
             rv.val = LLVMBuildCall2(builder, own.fn_type, own.fn, &rv.val, 1, "ret_own");
+            return_text_fresh = true;
         }
         // An i64-returning function hands objects back as VM handles. A
         // native map built locally has none yet: box it, so the caller's
@@ -9823,7 +9941,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         if (!passes_on) rc_lend_texts(rv, lend);
         if (ret_ty == dyn_ret_ty()) {
-            { LLVMValueRef ret_out = pack_dyn_ret(rv); walks.now(); emit_fn_return(ret_out); }
+            { LLVMValueRef ret_out = pack_dyn_ret(rv); emit_return_through(ret_out); }
             return;
         }
         // A text a runtime-tagged slot holds may belong to something the
@@ -9889,7 +10007,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         if (container_fn && (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_STR ||
                              jd_is_f64_tag(rv.tag))) {
             LLVMValueRef out = refuse_container(fn_ret_tag == JD_TAG_NATIVE_MAP);
-            walks.now(); emit_fn_return(out);
+            emit_return_through(out);
             return;
         }
         // A STRING function answers a text; an array or a map is not one.
@@ -9905,7 +10023,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // the interpreter; the caller owns that new buffer.
         if (ret_ty == i8_ptr_type &&
             (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_F64)) {
-            { LLVMValueRef ret_out = to_string_ptr(rv); walks.now(); emit_fn_return(ret_out); }
+            { LLVMValueRef ret_out = to_string_ptr(rv); return_text_fresh = true; emit_return_through(ret_out); }
             return;
         }
         // An ARRAY function answering a VM array (REGEX.MATCH, FORM.GET):
@@ -9923,7 +10041,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef out = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "ret_vmarr");
                 out = rc_tree_born(out, JD_TAG_ARR);
                 rc_lend_texts({ out, JD_TAG_ARR }, 4);
-                walks.now(); emit_fn_return(out);
+                emit_return_through(out);
                 return;
             }
             if (arr_fn && conv && rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
@@ -9975,7 +10093,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef vals[] = { from_vm, as_ptr, empty, refused };
                 LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_pass, bb_none_end, bb_bad_end };
                 LLVMAddIncoming(phi, vals, bbs, 4);
-                walks.now(); emit_fn_return(phi);
+                emit_return_through(phi);
                 return;
             }
             // A MAP function answering a map it read out of a VM object (a
@@ -9989,7 +10107,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
                 LLVMValueRef a[] = { rt, rv.val };
                 LLVMValueRef out = LLVMBuildCall2(builder, to_map->fn_type, to_map->fn, a, 2, "ret_vmmap");
-                walks.now(); emit_fn_return(out);
+                emit_return_through(out);
                 return;
             }
             if (map_fn && to_map && rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
@@ -10037,7 +10155,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef vals[] = { from_vm, as_map, as_ptr, refused };
                 LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_map_end, bb_other_end, bb_bad_end };
                 LLVMAddIncoming(phi, vals, bbs, 4);
-                walks.now(); emit_fn_return(phi);
+                emit_return_through(phi);
                 return;
             }
         }
@@ -10054,7 +10172,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                     : rv.tag == JD_TAG_ARR ? LLVMConstReal(f64_type, 0.0) : coerce_to(rv, f64_type);
                 LLVMValueRef out = LLVMBuildFPToSI(builder, f, i64_type, "ret_f2i");
                 if (drop_text) { auto& sd = runtime_funcs["__str_drop"]; LLVMBuildCall2(builder, sd.fn_type, sd.fn, &rv.val, 1, ""); }
-                walks.now(); emit_fn_return(out);
+                emit_return_through(out);
                 return;
             }
             if (int_fn && rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
@@ -10084,7 +10202,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef vals[] = { from_f, as_i };
                 LLVMBasicBlockRef bbs[] = { bb_num_end, bb_int_end };
                 LLVMAddIncoming(phi, vals, bbs, 2);
-                walks.now(); emit_fn_return(phi);
+                emit_return_through(phi);
                 return;
             }
         }
@@ -10094,13 +10212,13 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             if (auto* vfn = get_runtime_func("VAL")) {
                 LLVMValueRef f = LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, &rv.val, 1, "ret_s2f");
                 if (drop_text) { auto& sd = runtime_funcs["__str_drop"]; LLVMBuildCall2(builder, sd.fn_type, sd.fn, &rv.val, 1, ""); }
-                walks.now(); emit_fn_return(f);
+                emit_return_through(f);
                 return;
             }
         }
-        { LLVMValueRef ret_out = coerce_to(rv, ret_ty); walks.now(); emit_fn_return(ret_out); }
+        { LLVMValueRef ret_out = coerce_to(rv, ret_ty); emit_return_through(ret_out); }
     } else {
-        { LLVMValueRef ret_out = nullptr; walks.now(); emit_fn_return(ret_out); }
+        { LLVMValueRef ret_out = nullptr; emit_return_through(ret_out); }
     }
 }
 
@@ -14792,7 +14910,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
         exit_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "for.exit");
     }
 
-    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size(), nest.size() });
 
     LLVMBuildBr(builder, cond_bb);
 
@@ -15133,7 +15251,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
     LLVMBasicBlockRef cont_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cont");
     if (stmt.cond_at_top && stmt.loop_cond) {
         LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "do.cond");
-        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size(), nest.size() });
 
         LLVMBuildBr(builder, cond_bb);
 
@@ -15164,7 +15282,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
 
         loop_stack.pop();
     } else {
-        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size() });
+        loop_stack.push({ end_bb, cont_bb, false, foreach_holds.size(), nest.size() });
 
         LLVMBuildBr(builder, body_bb);
 
@@ -15259,6 +15377,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     if (m_raise_pending) emit_read_err_check();
     LLVMBasicBlockRef merge_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "sw.end");
     switch_exits.push_back(merge_bb);
+    switch_nest_depths.push_back(nest.size());
 
     // 0=eq, 1=ge, 2=le. Returns an i1 (or sign-equivalent) comparison
     // result. String labels compare by equality or, for ranges, by __str_cmp.
@@ -15367,6 +15486,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
             LLVMPositionBuilderAtEnd(builder, next_bb);
     }
     switch_exits.pop_back();
+    switch_nest_depths.pop_back();
     LLVMPositionBuilderAtEnd(builder, merge_bb);
 }
 
@@ -15562,7 +15682,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), passes);
     }
 
-    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size() });
+    loop_stack.push({ end_bb, inc_bb, true, foreach_holds.size(), nest.size() });
     LLVMBuildBr(builder, cond_bb);
 
     // Condition: idx < len. A direct array is measured on every pass: the
@@ -15765,7 +15885,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     emit_foreach_release(hold);
 }
 
-LLVMCodegen::LoopCtx LLVMCodegen::leave_to_loop(const Stmt& stmt) {
+LLVMCodegen::LoopCtx LLVMCodegen::loop_target(const Stmt& stmt) {
     LoopCtx target = loop_stack.top();
     if (stmt.loop_kind) {
         bool want_for = stmt.loop_kind == 'F';
@@ -15773,9 +15893,320 @@ LLVMCodegen::LoopCtx LLVMCodegen::leave_to_loop(const Stmt& stmt) {
         while (!open.empty() && open.top().is_for != want_for) open.pop();
         if (!open.empty()) target = open.top();
     }
-    for (size_t i = foreach_holds.size(); i-- > target.holds; )
-        emit_foreach_release(foreach_holds[i]);
     return target;
+}
+
+void LLVMCodegen::emit_release_walks(size_t down_to) {
+    for (size_t i = foreach_holds.size(); i-- > down_to; )
+        emit_foreach_release(foreach_holds[i]);
+}
+
+LLVMValueRef LLVMCodegen::zeroed_slot(const char* name) {
+    LLVMValueRef slot = scratch_alloca(i64_type, name);
+    LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+    LLVMValueRef after_alloca = LLVMGetNextInstruction(slot);
+    if (after_alloca) LLVMPositionBuilderBefore(builder, after_alloca);
+    else LLVMPositionBuilderAtEnd(builder, LLVMGetEntryBasicBlock(current_fn));
+    LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), slot);
+    LLVMPositionBuilderAtEnd(builder, cur);
+    return slot;
+}
+
+bool LLVMCodegen::exit_meets_finally(size_t to) const {
+    for (size_t i = nest.size(); i-- > to; ) {
+        const NestEntry& e = nest[i];
+        if ((e.kind == NestEntry::TRY_BODY || e.kind == NestEntry::TRY_CATCH) && e.has_finally)
+            return true;
+        if (e.kind == NestEntry::TRY_FINALLY && (e.passes_on || e.ret_live)) return true;
+    }
+    return false;
+}
+
+bool LLVMCodegen::exit_stops_at_finally() const {
+    for (const NestEntry& e : nest)
+        if ((e.kind == NestEntry::TRY_BODY || e.kind == NestEntry::TRY_CATCH) && e.has_finally)
+            return true;
+    return false;
+}
+
+void LLVMCodegen::emit_answer_count(LLVMValueRef answer, RetOwn owns, bool retain) {
+    LLVMValueRef bits;
+    if (owns == RetOwn::CONTAINER) {
+        bits = LLVMBuildPtrToInt(builder, answer, i64_type, "answer_bits");
+    } else if (owns == RetOwn::DYN) {
+        // Only an array or a map in the answer is counted; its tag says so.
+        LLVMValueRef tag = LLVMBuildExtractValue(builder, answer, 1, "answer_tag");
+        LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+            LLVMConstInt(i32_type, JD_TAG_ARR, 0), "answer_arr");
+        LLVMValueRef is_map = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+            LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "answer_map");
+        bits = LLVMBuildSelect(builder, LLVMBuildOr(builder, is_arr, is_map, "answer_counted"),
+            LLVMBuildExtractValue(builder, answer, 0, "answer_raw"),
+            LLVMConstInt(i64_type, 0, 0), "answer_bits");
+    } else {
+        return;
+    }
+    if (retain) {
+        auto& rt = runtime_funcs["__rc_retain"];
+        LLVMBuildCall2(builder, rt.fn_type, rt.fn, &bits, 1, "");
+    } else {
+        auto& rel = runtime_funcs["__rc_release"];
+        LLVMValueRef ra[] = { bits, LLVMConstInt(i32_type, 0, 0) };
+        LLVMBuildCall2(builder, rel.fn_type, rel.fn, ra, 2, "");
+    }
+}
+
+void LLVMCodegen::emit_drop_dyn_text(LLVMValueRef answer) {
+    LLVMValueRef tag = LLVMBuildExtractValue(builder, answer, 1, "answer_tag");
+    LLVMBasicBlockRef drop_bb = LLVMAppendBasicBlock(current_fn, "answer_text_drop");
+    LLVMBasicBlockRef on_bb = LLVMAppendBasicBlock(current_fn, "answer_text_dropped");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "answer_is_text"), drop_bb, on_bb);
+    LLVMPositionBuilderAtEnd(builder, drop_bb);
+    LLVMValueRef p = LLVMBuildIntToPtr(builder,
+        LLVMBuildExtractValue(builder, answer, 0, "answer_bits"), i8_ptr_type, "answer_text");
+    auto& sd = runtime_funcs["__str_drop"];
+    LLVMBuildCall2(builder, sd.fn_type, sd.fn, &p, 1, "");
+    LLVMBuildBr(builder, on_bb);
+    LLVMPositionBuilderAtEnd(builder, on_bb);
+}
+
+void LLVMCodegen::emit_drop_waiting_answer(const NestEntry& e) {
+    if (!e.ret_live || e.ret_owns == RetOwn::NOTHING) return;
+    LLVMValueRef live = LLVMBuildLoad2(builder, i64_type, e.ret_live, "ret_live");
+    LLVMBasicBlockRef drop_bb = LLVMAppendBasicBlock(current_fn, "answer_drop");
+    LLVMBasicBlockRef on_bb = LLVMAppendBasicBlock(current_fn, "answer_dropped");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, live,
+                    LLVMConstInt(i64_type, 0, 0), "is_live"), drop_bb, on_bb);
+    LLVMPositionBuilderAtEnd(builder, drop_bb);
+    LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), e.ret_live);
+    LLVMValueRef v = LLVMBuildLoad2(builder, LLVMGetAllocatedType(e.ret_slot), e.ret_slot, "answer");
+    if (e.ret_owns == RetOwn::TEXT) {
+        auto& sd = runtime_funcs["__str_drop"];
+        LLVMBuildCall2(builder, sd.fn_type, sd.fn, &v, 1, "");
+    } else {
+        emit_answer_count(v, e.ret_owns, false);
+        if (e.ret_owns == RetOwn::DYN && e.ret_text_owned) emit_drop_dyn_text(v);
+    }
+    LLVMBuildBr(builder, on_bb);
+    LLVMPositionBuilderAtEnd(builder, on_bb);
+}
+
+void LLVMCodegen::emit_release_answer(const ExitTarget& ex) {
+    if (!ex.returns || ex.owns == RetOwn::NOTHING) return;
+    LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    LLVMValueRef answer = ex.ret_slot ? LLVMBuildLoad2(builder, ret_ty, ex.ret_slot, "answer")
+                                      : ex.ret_val;
+    if (!answer) return;
+    if (ex.owns == RetOwn::TEXT) {
+        auto& sd = runtime_funcs["__str_drop"];
+        LLVMBuildCall2(builder, sd.fn_type, sd.fn, &answer, 1, "");
+    } else if (ex.retained) {
+        emit_answer_count(answer, ex.owns, false);
+    }
+    if (ex.owns == RetOwn::DYN && ex.text_owned) emit_drop_dyn_text(answer);
+}
+
+void LLVMCodegen::emit_exit(const ExitTarget& ex) {
+    for (size_t i = nest.size(); i-- > ex.nest_depth; ) {
+        NestEntry& e = nest[i];
+        if ((e.kind == NestEntry::TRY_BODY || e.kind == NestEntry::TRY_CATCH) && e.has_finally) {
+            // The walks of the FOR EACH loops inside the TRY end here; the
+            // ones around it end once FINALLY has run.
+            emit_release_walks(e.holds);
+            if (ex.returns) {
+                // An error the RETURN raised itself waits with the answer while
+                // FINALLY runs and is set again when the RETURN goes on.
+                if (!e.ret_err_flag) {
+                    e.ret_err_flag = zeroed_slot("fin_answer_err");
+                    e.ret_err_code = scratch_alloca(i64_type, "fin_answer_err_code");
+                    e.ret_err_line = scratch_alloca(i64_type, "fin_answer_err_line");
+                    e.ret_err_msg = scratch_alloca(LLVMArrayType(LLVMInt8TypeInContext(ctx), 512),
+                                                   "fin_answer_err_msg");
+                }
+                auto& rc = runtime_funcs["__err_rc"];
+                LLVMValueRef code = LLVMBuildCall2(builder, rc.fn_type, rc.fn, nullptr, 0, "ret_err");
+                LLVMValueRef raised = LLVMBuildICmp(builder, LLVMIntNE, code,
+                                                    LLVMConstInt(i64_type, 0, 0), "ret_raised");
+                LLVMBuildStore(builder, LLVMBuildZExt(builder, raised, i64_type, "ret_err_flag"),
+                               e.ret_err_flag);
+                LLVMBasicBlockRef hold_bb = LLVMAppendBasicBlock(current_fn, "answer_err_hold");
+                LLVMBasicBlockRef on_bb = LLVMAppendBasicBlock(current_fn, "answer_err_held");
+                LLVMBuildCondBr(builder, raised, hold_bb, on_bb);
+                LLVMPositionBuilderAtEnd(builder, hold_bb);
+                auto& eh = runtime_funcs["__err_hold"];
+                LLVMValueRef ha[] = { e.ret_err_msg, e.ret_err_code, e.ret_err_line };
+                LLVMBuildCall2(builder, eh.fn_type, eh.fn, ha, 3, "");
+                auto& ec = runtime_funcs["__err_clear"];
+                LLVMBuildCall2(builder, ec.fn_type, ec.fn, nullptr, 0, "");
+                LLVMBuildBr(builder, on_bb);
+                LLVMPositionBuilderAtEnd(builder, on_bb);
+            }
+            if (e.kind == NestEntry::TRY_CATCH) {
+                auto& ec = runtime_funcs["__err_clear"];
+                LLVMBuildCall2(builder, ec.fn_type, ec.fn, nullptr, 0, "");
+            }
+            if (!e.selector) e.selector = zeroed_slot("finally_sel");
+            if (!e.finally_bb) e.finally_bb = LLVMAppendBasicBlock(current_fn, "finally");
+            ExitTarget waiting = ex;
+            LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+            if (ex.returns && ret_ty != void_type) {
+                // The answer waits in this TRY's slot, so a RETURN inside its
+                // FINALLY cannot overwrite the answer of one around it.
+                if (!e.ret_slot) e.ret_slot = scratch_alloca(ret_ty, "fin_answer");
+                LLVMValueRef v = ex.ret_slot
+                    ? LLVMBuildLoad2(builder, ret_ty, ex.ret_slot, "answer")
+                    : ex.ret_val;
+                LLVMBuildStore(builder, v, e.ret_slot);
+                if (ex.owns != RetOwn::NOTHING) {
+                    if (!ex.retained) emit_answer_count(v, ex.owns, true);
+                    if (!e.ret_live) e.ret_live = zeroed_slot("fin_answer_live");
+                    e.ret_owns = ex.owns;
+                    e.ret_text_owned = ex.text_owned;
+                    LLVMBuildStore(builder, LLVMConstInt(i64_type, 1, 0), e.ret_live);
+                    waiting.retained = true;
+                }
+                waiting.ret_val = nullptr;
+                waiting.ret_slot = e.ret_slot;
+            }
+            e.pending.push_back(waiting);
+            LLVMBuildStore(builder, LLVMConstInt(i64_type, e.pending.size(), 0), e.selector);
+            LLVMBuildBr(builder, e.finally_bb);
+            return;
+        }
+        if (e.kind == NestEntry::TRY_FINALLY) {
+            // Leaving FINALLY another way cancels the RETURN waiting there.
+            emit_drop_waiting_answer(e);
+        }
+        if (e.kind == NestEntry::TRY_FINALLY && e.passes_on) {
+            // The error this FINALLY holds goes on to the handler around the TRY.
+            LLVMValueRef held = LLVMBuildLoad2(builder, i64_type, e.held_flag, "held");
+            LLVMValueRef is_held = LLVMBuildICmp(builder, LLVMIntNE, held,
+                                                 LLVMConstInt(i64_type, 0, 0), "is_held");
+            LLVMBasicBlockRef pass_bb = LLVMAppendBasicBlock(current_fn, "exit_pass_on");
+            LLVMBasicBlockRef go_bb = LLVMAppendBasicBlock(current_fn, "exit_go_on");
+            LLVMBuildCondBr(builder, is_held, pass_bb, go_bb);
+            LLVMPositionBuilderAtEnd(builder, pass_bb);
+            LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), e.held_flag);
+            emit_release_answer(ex);
+            auto& ep = runtime_funcs["__err_pass_on"];
+            LLVMValueRef pa[] = {
+                e.held_msg,
+                LLVMBuildLoad2(builder, i64_type, e.held_code, "hcode"),
+                LLVMBuildLoad2(builder, i64_type, e.held_line, "hline") };
+            LLVMBuildCall2(builder, ep.fn_type, ep.fn, pa, 3, "");
+            std::vector<LLVMBasicBlockRef> inner_trys(try_stack.begin() + e.try_depth, try_stack.end());
+            try_stack.resize(e.try_depth);
+            emit_raise_exit();
+            try_stack.insert(try_stack.end(), inner_trys.begin(), inner_trys.end());
+            LLVMPositionBuilderAtEnd(builder, go_bb);
+        }
+    }
+    if (!ex.returns) {
+        if (ex.release_walks) emit_release_walks(ex.holds);
+        LLVMBuildBr(builder, ex.bb);
+        return;
+    }
+    LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    LLVMValueRef answer = ex.ret_val;
+    if (ex.ret_slot) answer = LLVMBuildLoad2(builder, ret_ty, ex.ret_slot, "fin_ret");
+    // The TYPE local the caller gets leaves the frame without DISPOSE; an
+    // instance FINALLY put into the variable instead is the frame's.
+    for (LLVMValueRef slot : ex.hand_back) {
+        if (answer && ret_ty == i8_ptr_type) {
+            LLVMValueRef now = LLVMBuildLoad2(builder, i8_ptr_type, slot, "hb_now");
+            LLVMValueRef same = LLVMBuildICmp(builder, LLVMIntEQ,
+                LLVMBuildPtrToInt(builder, now, i64_type, "hb_now_i"),
+                LLVMBuildPtrToInt(builder, answer, i64_type, "hb_ans_i"), "hb_same");
+            LLVMBuildStore(builder, LLVMBuildSelect(builder, same, LLVMConstNull(i8_ptr_type),
+                                                    now, "hb_keep"), slot);
+        } else {
+            LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), slot);
+        }
+    }
+    // The count a waiting array or map held goes with the answer to the caller.
+    if (ex.retained && answer) emit_answer_count(answer, ex.owns, false);
+    emit_release_walks(0);
+    emit_fn_return(answer);
+}
+
+void LLVMCodegen::emit_return_through(LLVMValueRef val) {
+    std::vector<LLVMValueRef> hand_back = std::move(hand_back_after_finally);
+    hand_back_after_finally.clear();
+    bool text_fresh = return_text_fresh;
+    return_text_fresh = false;
+    if (val && copy_all_text_returns && !text_fresh &&
+        LLVMGetReturnType(LLVMGlobalGetValueType(current_fn)) == i8_ptr_type) {
+        auto uf = user_functions.find(current_fn_name);
+        if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR) {
+            auto& own = runtime_funcs["__str_own"];
+            val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val, 1, "answer_copy");
+            text_fresh = true;
+        }
+    }
+    if (!exit_meets_finally(0)) {
+        emit_release_walks(0);
+        emit_fn_return(val);
+        return;
+    }
+    ExitTarget ex;
+    ex.returns = true;
+    ex.hand_back = std::move(hand_back);
+    LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    if (ret_ty != void_type) {
+        LLVMValueRef v = val ? val : LLVMConstNull(ret_ty);
+        if (!val && ret_ty == dyn_ret_ty()) {
+            LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
+                                       LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
+            v = LLVMConstStructInContext(ctx, members, 2, 0);
+        }
+        ex.ret_val = v;
+        // A text that waits for FINALLY and is not the answer's own is copied:
+        // FINALLY may change or free the variable, member or cell it is read
+        // from. A FUNC with such a RETURN copies every answer it does not make,
+        // so its caller owns each one (scan_fresh_string_funcs).
+        bool stops = exit_stops_at_finally();
+        auto& own = runtime_funcs["__str_own"];
+        if (val && ret_ty == i8_ptr_type) {
+            auto uf = user_functions.find(current_fn_name);
+            int tag = uf != user_functions.end() ? uf->second.return_tag : -1;
+            bool copy_text = stops && !copy_param_returns;
+            if (tag == JD_TAG_STR && copy_text && !text_fresh) {
+                ex.ret_val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val, 1, "wait_copy");
+                text_fresh = true;
+            }
+            if (tag == JD_TAG_STR && (copy_param_returns || text_fresh)) ex.owns = RetOwn::TEXT;
+            else if (tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP) ex.owns = RetOwn::CONTAINER;
+        } else if (val && ret_ty == dyn_ret_ty()) {
+            ex.owns = RetOwn::DYN;
+            if (stops && !text_fresh) {
+                LLVMValueRef tag = LLVMBuildExtractValue(builder, val, 1, "wait_tag");
+                LLVMValueRef is_text = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "wait_is_text");
+                LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(builder);
+                LLVMBasicBlockRef copy_bb = LLVMAppendBasicBlock(current_fn, "wait_text_copy");
+                LLVMBasicBlockRef join_bb = LLVMAppendBasicBlock(current_fn, "wait_text_join");
+                LLVMBuildCondBr(builder, is_text, copy_bb, join_bb);
+                LLVMPositionBuilderAtEnd(builder, copy_bb);
+                LLVMValueRef p = LLVMBuildIntToPtr(builder,
+                    LLVMBuildExtractValue(builder, val, 0, "wait_bits"), i8_ptr_type, "wait_text");
+                LLVMValueRef c = LLVMBuildCall2(builder, own.fn_type, own.fn, &p, 1, "wait_copy");
+                LLVMValueRef copied = LLVMBuildInsertValue(builder, val,
+                    LLVMBuildPtrToInt(builder, c, i64_type, "wait_copy_bits"), 0, "wait_copied");
+                LLVMBasicBlockRef copy_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, join_bb);
+                LLVMPositionBuilderAtEnd(builder, join_bb);
+                LLVMValueRef phi = LLVMBuildPhi(builder, ret_ty, "wait_answer");
+                LLVMValueRef vals[] = { val, copied };
+                LLVMBasicBlockRef bbs[] = { from_bb, copy_end };
+                LLVMAddIncoming(phi, vals, bbs, 2);
+                ex.ret_val = phi;
+                text_fresh = true;
+            }
+            ex.text_owned = text_fresh;
+        }
+    }
+    emit_exit(ex);
 }
 
 void LLVMCodegen::emit_foreach_release(const ForEachHold& h) {
@@ -30462,17 +30893,30 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
 
             bool ok = !fn->body.empty() && fn->body.back() &&
                       fn->body.back()->kind == StmtKind::RETURN;
-            std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+            bool all_copied = false, saw_wait = false;
+            std::function<void(const Stmt&, bool)> walk = [&](const Stmt& s, bool waits) {
                 if (!ok) return;
                 if (s.kind == StmtKind::EXIT_LOOP && s.is_while) ok = false;
-                if (s.kind == StmtKind::RETURN && (!s.expr || !fresh_expr(*fn, *s.expr, *owned))) ok = false;
-                for (auto& b : s.body)           if (b) walk(*b);
-                for (auto& c : s.catch_body())   if (c) walk(*c);
-                for (auto& f : s.finally_body()) if (f) walk(*f);
+                if (s.kind == StmtKind::RETURN && waits) saw_wait = true;
+                if (s.kind == StmtKind::RETURN &&
+                    (!s.expr || (!all_copied && !fresh_expr(*fn, *s.expr, *owned)))) ok = false;
+                bool body_waits = waits || (s.kind == StmtKind::TRY_CATCH && s.has_finally());
+                for (auto& b : s.body)           if (b) walk(*b, body_waits);
+                for (auto& c : s.catch_body())   if (c) walk(*c, body_waits);
+                for (auto& f : s.finally_body()) if (f) walk(*f, waits);
                 for (auto& br : s.branches)
-                    for (auto& b : br.body) if (b) walk(*b);
+                    for (auto& b : br.body) if (b) walk(*b, waits);
             };
-            for (auto& b : fn->body) if (b) walk(*b);
+            for (auto& b : fn->body) if (b) walk(*b, false);
+            if (!ok && fn->body.back()->kind == StmtKind::RETURN) {
+                // Every answer copied: a RETURN that waits for a FINALLY must not
+                // hand back a text FINALLY can free, and the caller frees each copy.
+                ok = true;
+                all_copied = true;
+                for (auto& b : fn->body) if (b) walk(*b, false);
+                ok = ok && saw_wait;
+                if (ok) copy_all_text_funcs.insert(fn->func_name);
+            }
             if (ok) { fresh_string_funcs.insert(fn->func_name); changed = true; }
         }
     }

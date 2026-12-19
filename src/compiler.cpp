@@ -15,6 +15,25 @@
 static int16_t jump_offset(long long d);
 static uint16_t operand_u16(size_t n, const char* what);
 
+// Whether the statements hold a RETURN, EXIT or CONTINUE at any depth.
+static bool has_exit_stmt(const std::vector<StmtPtr>& stmts) {
+    for (auto& s : stmts) {
+        if (!s) continue;
+        switch (s->kind) {
+            case StmtKind::RETURN: case StmtKind::EXIT_LOOP:
+            case StmtKind::CONTINUE_LOOP: case StmtKind::EXIT_SWITCH:
+                return true;
+            default: break;
+        }
+        if (has_exit_stmt(s->body) || has_exit_stmt(s->catch_body()) ||
+            has_exit_stmt(s->finally_body()))
+            return true;
+        for (auto& br : s->branches)
+            if (has_exit_stmt(br.body)) return true;
+    }
+    return false;
+}
+
 // Process-global native-slot registry (defined in vm.cpp).
 int jdb_native_slot(const std::string& name);
 
@@ -705,14 +724,12 @@ void Compiler::compile_stmt(const Stmt& stmt) {
         case StmtKind::EXIT_LOOP: {
             if (stmt.is_while) {
                 // EXITFUNC → RETURN NONE
-                current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
+                ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
+                emit_exit(ex, stmt.line);
             } else if (!loop_stack.empty()) {
-                LoopCtx& target = loop_target(stmt);
-                emit_leave_trys(target.try_depth, stmt.line);
-                emit_leave_switches(target.switch_depth, stmt.line);
-                emit_leave_held(target.held_depth, stmt.line);
-                size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
-                target.break_patches.push_back(jmp);
+                ExitTarget ex; ex.kind = ExitTarget::BREAK;
+                ex.index = (size_t)(&loop_target(stmt) - loop_stack.data());
+                emit_exit(ex, stmt.line);
             }
             break;
         }
@@ -720,29 +737,16 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             if (switch_stack.empty())
                 throw std::runtime_error("Line " + std::to_string(stmt.line) +
                                          ": EXITSWITCH outside a SWITCH");
-            emit_leave_trys(switch_stack.back().try_depth, stmt.line);
-            emit_leave_held(switch_stack.back().held_depth, stmt.line);
-            size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
-            switch_stack.back().exit_patches.push_back(jmp);
+            ExitTarget ex; ex.kind = ExitTarget::LEAVE_SWITCH;
+            ex.index = switch_stack.size() - 1;
+            emit_exit(ex, stmt.line);
             break;
         }
         case StmtKind::CONTINUE_LOOP: {
             if (!loop_stack.empty()) {
-                LoopCtx& target = loop_target(stmt);
-                emit_leave_trys(target.try_depth, stmt.line);
-                emit_leave_switches(target.switch_depth, stmt.line);
-                emit_leave_held(target.held_depth, stmt.line);
-                if (target.is_for) {
-                    // FOR loops: continue_addr not yet known, use patch
-                    size_t jmp = emit_jump(OpCode::JUMP, stmt.line);
-                    target.continue_patches.push_back(jmp);
-                } else {
-                    // DO loops: continue_addr = loop_start (already known)
-                    current_chunk().emit(OpCode::JUMP, stmt.line);
-                    size_t addr = current_chunk().code.size();
-                    int16_t offset = jump_offset((long long)target.continue_addr - addr - 2);
-                    current_chunk().emit_i16(offset, stmt.line);
-                }
+                ExitTarget ex; ex.kind = ExitTarget::CONTINUE;
+                ex.index = (size_t)(&loop_target(stmt) - loop_stack.data());
+                emit_exit(ex, stmt.line);
             }
             break;
         }
@@ -775,7 +779,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             emit_constant(Value::make_i64(pair ? 1 : 0), stmt.line);
             emit_store_temp(state_slot);
 
-            { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
+            { LoopCtx lc; lc.is_for = true; lc.nest_depth = nest.size(); loop_stack.push_back(std::move(lc)); }
             size_t loop_start = current_chunk().code.size();
 
             // Push iter, state; opcode pops both. On exit it jumps to
@@ -828,6 +832,14 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             // FINALLY runs and is raised again after it; NONE waits there
             // when the body finished.
             bool passes_on = stmt.finally_passes_error();
+            size_t entry = nest.size();
+            {
+                NestEntry ne;
+                ne.kind = NestEntry::TRY_BODY;
+                ne.has_finally = stmt.has_finally();
+                ne.passes_on = passes_on;
+                nest.push_back(std::move(ne));
+            }
 
             // SETUP_TRY catch_offset
             current_chunk().emit(OpCode::SETUP_TRY, stmt.line);
@@ -835,12 +847,18 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             current_chunk().emit_u16(0, stmt.line); // placeholder
 
             // TRY body
-            try_depth++;
             for (auto& s : stmt.body) compile_stmt(*s);
-            try_depth--;
+
+            // A TRY with FINALLY that an exit may leave keeps the number of
+            // that exit (0 for none) on the stack while FINALLY runs, below
+            // the error a TRY without CATCH holds.
+            if (stmt.has_finally() && (!nest[entry].pending.empty() || has_exit_stmt(stmt.catch_body())))
+                nest[entry].has_selector = true;
+            bool has_selector = nest[entry].has_selector;
 
             // POP_TRY (no error occurred)
             current_chunk().emit(OpCode::POP_TRY, stmt.line);
+            if (has_selector) emit_constant(Value::make_i64(0), stmt.line);
             if (passes_on) emit_constant(Value(), stmt.line);
 
             // Jump over CATCH to FINALLY
@@ -852,25 +870,50 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 operand_u16(catch_target - catch_addr - 2, "a TRY block"));
 
             // CATCH body
+            nest[entry].kind = NestEntry::TRY_CATCH;
             for (auto& s : stmt.catch_body()) compile_stmt(*s);
+            if (has_selector) emit_constant(Value::make_i64(0), stmt.line);
             if (passes_on) current_chunk().emit(OpCode::ERR_HOLD, stmt.line);
 
-            // FINALLY label (reached from both paths)
+            // FINALLY label (reached from both paths and from every exit)
             patch_jump(jump_to_finally);
+            for (size_t j : nest[entry].finally_jumps) patch_jump(j);
 
             // FINALLY body
-            if (passes_on) held_depth++;
+            nest[entry].kind = NestEntry::TRY_FINALLY;
             for (auto& s : stmt.finally_body()) compile_stmt(*s);
-            if (passes_on) {
-                held_depth--;
-                current_chunk().emit(OpCode::ERR_PASS_ON, stmt.line);
+            if (passes_on) current_chunk().emit(OpCode::ERR_PASS_ON, stmt.line);
+
+            std::vector<ExitTarget> pending = std::move(nest[entry].pending);
+            nest.pop_back();
+
+            // After FINALLY each pending exit goes on outwards.
+            if (has_selector) {
+                std::vector<size_t> to_exit;
+                for (size_t k = 0; k < pending.size(); ++k) {
+                    current_chunk().emit(OpCode::DUP, stmt.line);
+                    emit_constant(Value::make_i64((long long)k + 1), stmt.line);
+                    current_chunk().emit(OpCode::CMP_EQ, stmt.line);
+                    to_exit.push_back(emit_jump(OpCode::JUMP_IF_TRUE, stmt.line));
+                }
+                current_chunk().emit(OpCode::POP, stmt.line);
+                if (!pending.empty()) {
+                    size_t done = emit_jump(OpCode::JUMP, stmt.line);
+                    for (size_t k = 0; k < pending.size(); ++k) {
+                        patch_jump(to_exit[k]);
+                        current_chunk().emit(OpCode::POP, stmt.line);
+                        emit_exit(pending[k], stmt.line);
+                    }
+                    patch_jump(done);
+                }
             }
             break;
         }
         case StmtKind::SWITCH_STMT: {
             // Evaluate switch expression once, keep on stack
             compile_expr(*stmt.expr);
-            { SwitchCtx sc; sc.try_depth = try_depth; sc.held_depth = held_depth; switch_stack.push_back(std::move(sc)); }
+            { NestEntry ne; ne.kind = NestEntry::SWITCH_VALUE; nest.push_back(std::move(ne)); }
+            { SwitchCtx sc; sc.nest_depth = nest.size(); switch_stack.push_back(std::move(sc)); }
 
             std::vector<size_t> end_jumps;
 
@@ -936,6 +979,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             for (size_t addr : end_jumps) patch_jump(addr);
             for (size_t addr : switch_stack.back().exit_patches) patch_jump(addr);
             switch_stack.pop_back();
+            nest.pop_back();
 
             // Pop the switch value
             current_chunk().emit(OpCode::POP, stmt.line);
@@ -1411,7 +1455,7 @@ Compiler::LoopCtx& Compiler::loop_target(const Stmt& stmt) {
 
 void Compiler::compile_do_loop(const Stmt& stmt) {
     size_t loop_start = current_chunk().code.size();
-    { LoopCtx lc; lc.is_for = false; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
+    { LoopCtx lc; lc.is_for = false; lc.nest_depth = nest.size(); loop_stack.push_back(std::move(lc)); }
     loop_stack.back().continue_addr = loop_start;
 
     if (stmt.cond_at_top && stmt.loop_cond) {
@@ -1508,7 +1552,7 @@ void Compiler::compile_for(const Stmt& stmt) {
     size_t exit_jump = emit_jump(OpCode::JUMP_IF_FALSE, stmt.line);
 
     // 3. Body (with loop context for EXITFOR/CONTINUEFOR)
-    { LoopCtx lc; lc.is_for = true; lc.try_depth = try_depth; lc.switch_depth = switch_stack.size(); lc.held_depth = held_depth; loop_stack.push_back(std::move(lc)); }
+    { LoopCtx lc; lc.is_for = true; lc.nest_depth = nest.size(); loop_stack.push_back(std::move(lc)); }
     for (auto& s : stmt.body) compile_stmt(*s);
 
     // 4. Continue point + Increment: var = var + step
@@ -1537,23 +1581,132 @@ void Compiler::compile_for(const Stmt& stmt) {
     loop_stack.pop_back();
 }
 
-// A jump out of TRY bodies drops their handlers, as their POP_TRY would.
-void Compiler::emit_leave_trys(size_t to_depth, int line) {
-    for (size_t d = try_depth; d > to_depth; --d)
-        current_chunk().emit(OpCode::POP_TRY, line);
+void Compiler::emit_hidden_store(const std::string& name, int line) {
+    uint16_t slot = resolve_var(name);
+    current_chunk().emit(should_use_global(name) ? OpCode::STORE_GLOBAL : OpCode::STORE_VAR, line);
+    current_chunk().emit_u16(slot, line);
 }
 
-void Compiler::emit_leave_switches(size_t to_depth, int line) {
-    for (size_t d = switch_stack.size(); d > to_depth; --d)
-        current_chunk().emit(OpCode::POP, line);
+void Compiler::emit_hidden_load(const std::string& name, int line) {
+    uint16_t slot = resolve_var(name);
+    current_chunk().emit(should_use_global(name) ? OpCode::LOAD_GLOBAL : OpCode::LOAD_VAR, line);
+    current_chunk().emit_u16(slot, line);
 }
 
-void Compiler::emit_leave_held(size_t to_depth, int line) {
-    for (size_t d = held_depth; d > to_depth; --d)
-        current_chunk().emit(OpCode::POP, line);
+size_t Compiler::exit_depth(const ExitTarget& ex) const {
+    switch (ex.kind) {
+        case ExitTarget::BREAK:
+        case ExitTarget::CONTINUE:     return loop_stack[ex.index].nest_depth;
+        case ExitTarget::LEAVE_SWITCH: return switch_stack[ex.index].nest_depth;
+        default:                       return 0;
+    }
+}
+
+bool Compiler::exit_meets_finally(size_t to) const {
+    for (size_t i = nest.size(); i-- > to; ) {
+        const NestEntry& e = nest[i];
+        if ((e.kind == NestEntry::TRY_BODY || e.kind == NestEntry::TRY_CATCH) && e.has_finally)
+            return true;
+        if (e.kind == NestEntry::TRY_FINALLY && e.passes_on) return true;
+    }
+    return false;
+}
+
+void Compiler::emit_exit(const ExitTarget& ex, int line) {
+    size_t to = exit_depth(ex);
+    for (size_t i = nest.size(); i-- > to; ) {
+        NestEntry& e = nest[i];
+        switch (e.kind) {
+            case NestEntry::SWITCH_VALUE:
+                current_chunk().emit(OpCode::POP, line);
+                break;
+            case NestEntry::TRY_BODY:
+            case NestEntry::TRY_CATCH:
+                if (e.kind == NestEntry::TRY_BODY)
+                    current_chunk().emit(OpCode::POP_TRY, line);
+                if (e.has_finally) {
+                    ExitTarget waiting = ex;
+                    if (ex.kind == ExitTarget::RETURN_VALUE) {
+                        waiting.value_slot = "__FINALLY_RET_" + std::to_string(i);
+                        emit_hidden_load(ex.value_slot, line);
+                        emit_hidden_store(waiting.value_slot, line);
+                    }
+                    e.pending.push_back(waiting);
+                    emit_constant(Value::make_i64((long long)e.pending.size()), line);
+                    // FINALLY of a TRY without CATCH finds NONE where an
+                    // error would wait.
+                    if (e.passes_on) emit_constant(Value(), line);
+                    e.finally_jumps.push_back(emit_jump(OpCode::JUMP, line));
+                    return;
+                }
+                break;
+            case NestEntry::TRY_FINALLY:
+                // The error this FINALLY holds goes on; NONE is dropped.
+                if (e.passes_on) current_chunk().emit(OpCode::ERR_PASS_ON, line);
+                if (e.has_selector) current_chunk().emit(OpCode::POP, line);
+                break;
+        }
+    }
+    switch (ex.kind) {
+        case ExitTarget::BREAK:
+            loop_stack[ex.index].break_patches.push_back(emit_jump(OpCode::JUMP, line));
+            break;
+        case ExitTarget::CONTINUE: {
+            LoopCtx& target = loop_stack[ex.index];
+            if (target.is_for) {
+                // FOR loops: continue_addr not yet known, use patch
+                target.continue_patches.push_back(emit_jump(OpCode::JUMP, line));
+            } else {
+                // DO loops: continue_addr = loop_start (already known)
+                current_chunk().emit(OpCode::JUMP, line);
+                size_t addr = current_chunk().code.size();
+                int16_t offset = jump_offset((long long)target.continue_addr - addr - 2);
+                current_chunk().emit_i16(offset, line);
+            }
+            break;
+        }
+        case ExitTarget::LEAVE_SWITCH:
+            switch_stack[ex.index].exit_patches.push_back(emit_jump(OpCode::JUMP, line));
+            break;
+        case ExitTarget::RETURN_VALUE:
+            emit_hidden_load(ex.value_slot, line);
+            current_chunk().emit(OpCode::RETURN_VAL, line);
+            break;
+        case ExitTarget::RETURN_NONE:
+            current_chunk().emit(OpCode::RETURN_VOID, line);
+            break;
+    }
 }
 
 void Compiler::compile_return(const Stmt& stmt) {
+    if (stmt.expr && exit_meets_finally(0)) {
+        // The value is computed before FINALLY runs and waits for it in a
+        // variable of the frame.
+        compile_expr(*stmt.expr);
+        if (type_trace && !trace_scope.empty()) {
+            current_chunk().emit(OpCode::DUP, stmt.line);
+            emit_type_trace("return", trace_scope, trace_scope, stmt.line);
+        }
+        switch (current_scope().return_type) {
+            case VarType::BOOLEAN: case VarType::BYTE:
+            case VarType::INT16: case VarType::INT32: case VarType::INT64:
+                current_chunk().emit(OpCode::CAST, stmt.line);
+                current_chunk().emit_u8(static_cast<uint8_t>(vartype_to_valuetype_byte(current_scope().return_type) |
+                                        CAST_SCALAR_ONLY), stmt.line);
+                break;
+            default: break;
+        }
+        emit_hidden_store("__FINALLY_RET", stmt.line);
+        ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
+        ex.value_slot = "__FINALLY_RET";
+        emit_exit(ex, stmt.line);
+        return;
+    }
+    if (!stmt.expr && exit_meets_finally(0)) {
+        ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
+        emit_exit(ex, stmt.line);
+        return;
+    }
     if (stmt.expr) {
         compile_expr(*stmt.expr);
         if (type_trace && !trace_scope.empty()) {
@@ -1622,6 +1775,9 @@ void Compiler::compile_sub(const Stmt& stmt) {
     // Push a new scope for the function body
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    // The blocks open around the definition are not the function's own.
+    std::vector<NestEntry> outer_nest;
+    outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
@@ -1658,6 +1814,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
 
     proto.chunk = std::move(current_chunk());
     scopes.pop_back();
+    nest.swap(outer_nest);
 
     funcs.push_back(std::move(proto));
 }
@@ -1682,6 +1839,9 @@ void Compiler::compile_function(const Stmt& stmt) {
 
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    // The blocks open around the definition are not the function's own.
+    std::vector<NestEntry> outer_nest;
+    outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
@@ -1722,6 +1882,7 @@ void Compiler::compile_function(const Stmt& stmt) {
 
     proto.chunk = std::move(current_chunk());
     scopes.pop_back();
+    nest.swap(outer_nest);
 
     funcs.push_back(std::move(proto));
 }

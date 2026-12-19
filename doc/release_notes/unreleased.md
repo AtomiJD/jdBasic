@@ -41,6 +41,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   such a loop still counts with the global, and `-c` now warns about each
   one with its file, line, variable and FUNC. `DIM` the variable in the FUNC
   for the same result on both backends.
+- **FINALLY on every way out:** `RETURN`, `EXITFUNC`, `EXITSUB`, `EXITFOR`,
+  `EXITDO`, `CONTINUEFOR`, `CONTINUEDO` and `EXITSWITCH` out of a TRY or
+  CATCH block run its FINALLY, nested ones innermost first, on both
+  backends; a `RETURN` value is computed before FINALLY runs. An exit out of
+  a FINALLY that passes an error on no longer drops that error (#1743).
 - **Node Bus, lan scope:** the key proof of the handshake now covers its
   direction and the ids of both nodes besides both nonces, so a node can no
   longer be made to accept its own answer, or the answer of another node

@@ -425,6 +425,7 @@ struct Stmt {
     const std::vector<StmtPtr>& finally_body() const { return x ? x->finally_body : StmtExtra::none().finally_body; }
     // TRY ... FINALLY without CATCH: the error goes on once FINALLY has run
     bool finally_passes_error() const { return x && x->has_finally && !x->has_catch; }
+    bool has_finally() const { return x && x->has_finally; }
     const std::string& return_udt() const { return x ? x->return_udt : StmtExtra::none().return_udt; }
     const std::vector<std::string>& implicit_locals() const { return x ? x->implicit_locals : StmtExtra::none().implicit_locals; }
 

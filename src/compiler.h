@@ -126,29 +126,50 @@ private:
         std::vector<size_t> break_patches; // addresses to patch for EXIT
         std::vector<size_t> continue_patches; // addresses to patch for CONTINUE
         bool is_for;                      // FOR vs DO
-        size_t try_depth = 0;             // TRY blocks open when the loop began
-        size_t switch_depth = 0;          // SWITCH values on the stack when the loop began
-        size_t held_depth = 0;            // held errors on the stack when the loop began
+        size_t nest_depth = 0;            // entries of `nest` open when the loop began
     };
     std::vector<LoopCtx> loop_stack;
     // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
     // the kind it names, or the innermost loop when none of that kind is open.
     LoopCtx& loop_target(const Stmt& stmt);
-    // Each open SWITCH keeps its value on the stack until ENDSWITCH, so a
-    // jump out of one pops the values of the SWITCHes it leaves.
     struct SwitchCtx {
         std::vector<size_t> exit_patches; // EXITSWITCH jumps to the ENDSWITCH
-        size_t try_depth = 0;
-        size_t held_depth = 0;
+        size_t nest_depth = 0;            // entries of `nest` open inside the SWITCH
     };
     std::vector<SwitchCtx> switch_stack;
-    size_t try_depth = 0;                 // TRY bodies being compiled
-    void emit_leave_trys(size_t to_depth, int line);
-    void emit_leave_switches(size_t to_depth, int line);
-    // Each FINALLY of a TRY without CATCH being compiled keeps the error it
-    // passes on (or NONE) on the stack, so a jump out of one pops it.
-    size_t held_depth = 0;
-    void emit_leave_held(size_t to_depth, int line);
+
+    // Where a jump out of blocks goes: the loop or SWITCH it leaves (an index
+    // into loop_stack or switch_stack) or out of the function.
+    struct ExitTarget {
+        enum Kind { BREAK, CONTINUE, LEAVE_SWITCH, RETURN_VALUE, RETURN_NONE } kind = BREAK;
+        size_t index = 0;
+        std::string value_slot;           // RETURN_VALUE: the hidden variable its answer waits in
+    };
+    // The blocks open in the function being compiled, outermost first. An
+    // exit leaves them innermost first: a SWITCH pops its value, a TRY body
+    // drops its handler, a FINALLY of a TRY without CATCH passes its held
+    // error on, and a TRY body or CATCH with a FINALLY stops the exit there:
+    // the exit pushes its number and jumps to FINALLY, and after FINALLY that
+    // number picks the code that goes on with the exit.
+    struct NestEntry {
+        enum Kind { SWITCH_VALUE, TRY_BODY, TRY_CATCH, TRY_FINALLY } kind = SWITCH_VALUE;
+        bool has_finally = false;
+        bool passes_on = false;           // TRY ... FINALLY without CATCH
+        bool has_selector = false;        // the exit number waits on the stack during FINALLY
+        std::vector<ExitTarget> pending;  // exit k + 1 is pending[k]
+        std::vector<size_t> finally_jumps;
+    };
+    std::vector<NestEntry> nest;
+    size_t exit_depth(const ExitTarget& ex) const;
+    // Whether leaving the entries above `to` runs or passes on through a FINALLY.
+    bool exit_meets_finally(size_t to) const;
+    // Leaves the open blocks down to the target and jumps there or returns.
+    // A RETURN_VALUE that waits at a TRY moves its answer into a hidden
+    // variable of that TRY level, so a RETURN inside its FINALLY cannot
+    // overwrite it.
+    void emit_exit(const ExitTarget& ex, int line);
+    void emit_hidden_store(const std::string& name, int line);
+    void emit_hidden_load(const std::string& name, int line);
 
     CompilerScope& current_scope();
     Chunk& current_chunk();

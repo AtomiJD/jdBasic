@@ -300,13 +300,85 @@ private:
         LLVMBasicBlockRef continue_bb;
         bool is_for = false;   // FOR and FOR EACH; DO and WHILE are not
         size_t holds = 0;      // FOR EACH walks open when the body begins
+        size_t nest_depth = 0; // entries of `nest` open when the loop began
     };
     std::stack<LoopCtx> loop_stack;
     // The loop an EXIT or CONTINUE statement acts on: the innermost loop of
     // the kind it names, or the innermost loop when none of that kind is
-    // open. Lets go of the walk of every FOR EACH the jump leaves.
-    LoopCtx leave_to_loop(const Stmt& stmt);
+    // open.
+    LoopCtx loop_target(const Stmt& stmt);
     std::vector<LLVMBasicBlockRef> switch_exits;  // EXITSWITCH targets, innermost last
+    std::vector<size_t> switch_nest_depths;       // entries of `nest` open at each SWITCH
+
+    // What the pending answer of a RETURN holds a share of while FINALLY
+    // runs: a text made for the RETURN or one the caller is to own (a FUNC
+    // whose answers are always fresh), a counted array or map, or, in a
+    // VARIANT answer, an array or a map its tag names.
+    enum class RetOwn { NOTHING, TEXT, CONTAINER, DYN };
+    // Where a jump out of blocks goes: a block of this function (a loop's
+    // end or next pass, a SWITCH's end) or out of the function.
+    struct ExitTarget {
+        bool returns = false;
+        LLVMBasicBlockRef bb = nullptr;
+        bool release_walks = true;   // lets go of the FOR EACH walks it leaves
+        size_t holds = 0;            // FOR EACH walks still open at bb
+        size_t nest_depth = 0;       // entries of `nest` still open at bb
+        LLVMValueRef ret_val = nullptr;  // the answer, until a FINALLY stops the RETURN
+        LLVMValueRef ret_slot = nullptr; // the answer, in the slot of the TRY it waited at
+        RetOwn owns = RetOwn::NOTHING;
+        bool retained = false;       // a CONTAINER answer was counted when it first waited
+        bool text_owned = false;     // a text in a VARIANT answer is the answer's own
+        std::vector<LLVMValueRef> hand_back; // TYPE locals the caller gets, emptied after FINALLY
+    };
+    // The TRY blocks open in the function under codegen, outermost first. An
+    // exit leaves them innermost first: a FINALLY of a TRY without CATCH
+    // raises the error it holds, and a TRY body or CATCH with a FINALLY stops
+    // the exit there: the exit stores its number in the selector and jumps to
+    // FINALLY, and after FINALLY the selector picks the code that goes on with it.
+    // A RETURN that waits there keeps its answer in the TRY's own slot; while
+    // ret_live is set that answer is the TRY's to let go of if FINALLY leaves
+    // another way.
+    struct NestEntry {
+        enum Kind { TRY_BODY, TRY_CATCH, TRY_FINALLY } kind = TRY_BODY;
+        bool has_finally = false;
+        bool passes_on = false;      // TRY ... FINALLY without CATCH
+        size_t try_depth = 0;        // try_stack outside the TRY
+        size_t holds = 0;            // FOR EACH walks open at the TRY
+        LLVMValueRef selector = nullptr;
+        LLVMBasicBlockRef finally_bb = nullptr;
+        LLVMValueRef held_flag = nullptr, held_msg = nullptr,
+                     held_code = nullptr, held_line = nullptr;
+        LLVMValueRef ret_slot = nullptr;
+        LLVMValueRef ret_live = nullptr;
+        RetOwn ret_owns = RetOwn::NOTHING;
+        bool ret_text_owned = false;
+        // An error the waiting RETURN raised itself, set again when it goes on.
+        LLVMValueRef ret_err_flag = nullptr, ret_err_msg = nullptr,
+                     ret_err_code = nullptr, ret_err_line = nullptr;
+        std::vector<ExitTarget> pending; // exit k + 1 is pending[k]
+    };
+    std::vector<NestEntry> nest;
+    bool exit_meets_finally(size_t to) const;
+    // Whether a RETURN here waits for a FINALLY before it leaves.
+    bool exit_stops_at_finally() const;
+    void emit_exit(const ExitTarget& ex);
+    void emit_release_walks(size_t down_to);
+    // Lets go of the answer a cancelled RETURN left waiting at the TRY.
+    void emit_drop_waiting_answer(const NestEntry& e);
+    // Counts the array or map of an answer once more, or once less.
+    void emit_answer_count(LLVMValueRef answer, RetOwn owns, bool retain);
+    // Lets go of the answer of a RETURN an error stops on its way out.
+    void emit_release_answer(const ExitTarget& ex);
+    // Frees the text of a VARIANT answer when its tag names one.
+    void emit_drop_dyn_text(LLVMValueRef answer);
+    // RETURN and EXITFUNC: the value is stored before any FINALLY runs.
+    void emit_return_through(LLVMValueRef val);
+    // TYPE locals a RETURN hands back while a FINALLY still has to run.
+    std::vector<LLVMValueRef> hand_back_after_finally;
+    // The text the RETURN under codegen answers was made for it.
+    bool return_text_fresh = false;
+    // An i64 slot set to 0 in the entry block.
+    LLVMValueRef zeroed_slot(const char* name);
 
     // TRY/CATCH: stack of catch-block labels. THROW and guarded div-by-zero
     // branch to try_stack.back() when non-empty, else call jdb_throw_uncaught.
@@ -701,9 +773,13 @@ private:
     // User FUNCs whose every RETURN hands back a buffer allocated for the
     // caller, so the result is dropped or taken over like a builtin's.
     std::unordered_set<std::string> fresh_string_funcs;
+    // Fresh because each text answer they do not make is copied: they hold
+    // a RETURN that waits for a FINALLY.
+    std::unordered_set<std::string> copy_all_text_funcs;
     // Inside such a FUNC a string parameter handed back is copied, so the
     // caller's argument still dies after the call.
     bool copy_param_returns = false;
+    bool copy_all_text_returns = false;
     const Stmt* escape_scan_fn = nullptr;
     static bool string_param(const Stmt& fn, const std::string& name);
     // JDB_TYPE_REPORT=<file>: every DIM, parameter and FUNC answer without

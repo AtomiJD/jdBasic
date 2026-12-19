@@ -59,13 +59,14 @@ FOR k = 0 TO 2
         looped$ = looped$ + "f"
     ENDTRY
 NEXT k
-IF looped$ <> "tf" THEN
+IF looped$ <> "tff" THEN
     bad = bad + 1
     PRINT "leaving a loop: "; looped$
 ENDIF
 
-' A RETURN from inside the TRY does not pass through it - the same on both
-' backends, so it is recorded here rather than asserted as a wish
+' A RETURN from inside the TRY passes through it: the value is computed
+' first, then FINALLY runs
+DIM early_fin$ = ""
 FUNC Early() AS STRING
     DIM seen$ = ""
     TRY
@@ -73,12 +74,13 @@ FUNC Early() AS STRING
         RETURN seen$ + "-ret"
     FINALLY
         seen$ = seen$ + "f"
+        early_fin$ = early_fin$ + "f"
     ENDTRY
     RETURN seen$ + "-end"
 ENDFUNC
-IF Early() <> "t-ret" THEN
+IF Early() <> "t-ret" ORELSE early_fin$ <> "f" THEN
     bad = bad + 1
-    PRINT "returning out: "; Early()
+    PRINT "returning out: "; early_fin$
 ENDIF
 
 IF bad = 0 THEN PRINT "RESULTS: 1 passed, 0 failed" ELSE PRINT "RESULTS: 0 passed, 1 failed"

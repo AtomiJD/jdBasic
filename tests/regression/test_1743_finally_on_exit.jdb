@@ -1,0 +1,1086 @@
+' FINALLY runs on every way out of the TRY block and out of its CATCH block:
+' RETURN, EXITFUNC, EXITSUB, EXITFOR, EXITDO, CONTINUEFOR, CONTINUEDO and
+' EXITSWITCH. Nested TRY blocks run their FINALLY innermost first, each once.
+' A RETURN value is computed before FINALLY runs and returned after it. An
+' exit out of a FINALLY that holds an error passes that error on.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM trail AS STRING = ""
+
+' ---- a TYPE instance RETURN hands back is the one FINALLY works on ----
+
+TYPE Tracked
+    x AS DOUBLE
+    SUB INIT()
+        made_count = made_count + 1
+    ENDSUB
+    SUB DISPOSE()
+        gone_count = gone_count + 1
+    ENDSUB
+ENDTYPE
+
+TYPE Plainbox
+    x AS DOUBLE
+ENDTYPE
+
+DIM made_count AS INTEGER = 0
+DIM gone_count AS INTEGER = 0
+DIM finally_saw AS DOUBLE = 0
+
+FUNC TrackedLocal(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p.x = p.x + 1000
+        finally_saw = p.x
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC PlainLocal(v AS INTEGER) AS Plainbox
+    DIM p AS Plainbox
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p.x = p.x + 1000
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+DIM shared_box AS Plainbox
+FUNC FromShared() AS Plainbox
+    TRY
+        RETURN shared_box
+    FINALLY
+        shared_box.x = 33
+    ENDTRY
+    RETURN shared_box
+ENDFUNC
+
+FUNC FromParam(q AS Plainbox) AS Plainbox
+    TRY
+        RETURN q
+    FINALLY
+        q.x = 44
+    ENDTRY
+    RETURN q
+ENDFUNC
+
+DIM tracked_sum AS DOUBLE = 0
+SUB TakeTracked(v AS INTEGER)
+    DIM t AS Tracked = TrackedLocal(v)
+    tracked_sum = tracked_sum + t.x
+ENDSUB
+
+' ---- what a RETURN waiting for FINALLY holds ----
+
+FUNC ArrayKept() AS ARRAY
+    DIM a AS ARRAY = [1, 2, 3]
+    DIM i AS INTEGER
+    TRY
+        RETURN a
+    FINALLY
+        FOR i = 1 TO 2
+            a = [i]
+        NEXT i
+    ENDTRY
+    RETURN a
+ENDFUNC
+
+FUNC MapKept() AS MAP
+    DIM m AS MAP = {"k": 7}
+    DIM i AS INTEGER
+    TRY
+        RETURN m
+    FINALLY
+        FOR i = 1 TO 2
+            m = {"k": i}
+        NEXT i
+    ENDTRY
+    RETURN m
+ENDFUNC
+
+FUNC ArrayDropped() AS ARRAY
+    DIM i AS INTEGER
+    FOR i = 1 TO 1
+        TRY
+            RETURN [1, 2] + 0
+        FINALLY
+            EXITFOR
+        ENDTRY
+    NEXT i
+    RETURN [9]
+ENDFUNC
+
+FUNC ArrayThrown() AS ARRAY
+    TRY
+        RETURN [1, 2, 3] + 0
+    FINALLY
+        THROW "thrown in FINALLY"
+    ENDTRY
+    RETURN [9]
+ENDFUNC
+
+FUNC TextOverridden(s AS STRING) AS STRING
+    TRY
+        RETURN s + REPEAT$("x", 200)
+    FINALLY
+        RETURN "other"
+    ENDTRY
+    RETURN "end"
+ENDFUNC
+
+FUNC TextOverriddenAtEnd(s AS STRING) AS STRING
+    TRY
+        RETURN s + REPEAT$("y", 200)
+    FINALLY
+        RETURN "other"
+    ENDTRY
+ENDFUNC
+
+FUNC TextOverriddenWithCatch(s AS STRING) AS STRING
+    TRY
+        RETURN s + REPEAT$("z", 200)
+    CATCH
+        RETURN "caught"
+    FINALLY
+        RETURN "other"
+    ENDTRY
+    RETURN "end"
+ENDFUNC
+
+FUNC ArrayOverriddenWithCatch() AS ARRAY
+    TRY
+        RETURN IOTA(40) + 0
+    CATCH
+        RETURN [0]
+    FINALLY
+        RETURN [9]
+    ENDTRY
+    RETURN [8]
+ENDFUNC
+
+FUNC VariantKept() AS VARIANT
+    DIM a AS ARRAY = [1, 2, 3]
+    DIM i AS INTEGER
+    TRY
+        RETURN a
+    FINALLY
+        FOR i = 1 TO 2
+            a = [i]
+        NEXT i
+    ENDTRY
+    RETURN a
+ENDFUNC
+
+FUNC Countdown(n AS INTEGER) AS INTEGER
+    DIM inner AS INTEGER
+    TRY
+        RETURN n
+    FINALLY
+        IF n > 0 THEN inner = Countdown(n - 1)
+    ENDTRY
+    RETURN -1
+ENDFUNC
+
+DIM refused_fin AS STRING = ""
+FUNC RefusedInCatch() AS ARRAY
+    TRY
+        THROW "caught here"
+    CATCH
+        RETURN 5
+    FINALLY
+        refused_fin = refused_fin + "f"
+    ENDTRY
+    RETURN [1]
+ENDFUNC
+
+FUNC TextPastHeldError(s AS STRING) AS STRING
+    TRY
+        THROW "held"
+    FINALLY
+        RETURN s + REPEAT$("q", 200)
+    ENDTRY
+ENDFUNC
+
+FUNC ArrayPastHeldError() AS ARRAY
+    TRY
+        THROW "held"
+    FINALLY
+        TRY
+            RETURN IOTA(40) + 0
+        FINALLY
+            refused_fin = refused_fin + ""
+        ENDTRY
+    ENDTRY
+    RETURN [1]
+ENDFUNC
+
+' ---- a text RETURN reads from what FINALLY changes ----
+
+TYPE Named
+    label AS STRING
+ENDTYPE
+
+DIM lent_global AS STRING = ""
+DIM lent_cells AS ARRAY = ["", ""]
+DIM lent_bag AS MAP
+
+FUNC LabelOf(p AS Named) AS STRING
+    RETURN p.label
+ENDFUNC
+
+FUNC LentMember(p AS Named) AS STRING
+    TRY
+        RETURN p.label
+    FINALLY
+        p.label = ""
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentMemberOrDirect(p AS Named, k AS INTEGER) AS STRING
+    IF k < 0 THEN RETURN p.label
+    TRY
+        RETURN p.label
+    FINALLY
+        p.label = ""
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentGlobal() AS STRING
+    TRY
+        RETURN lent_global
+    FINALLY
+        lent_global = "changed" + "!"
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentCell() AS STRING
+    TRY
+        RETURN lent_cells[0]
+    FINALLY
+        lent_cells[0] = "changed" + "!"
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentMapValue() AS STRING
+    TRY
+        RETURN lent_bag{"k"}
+    FINALLY
+        lent_bag{"k"} = "changed" + "!"
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentParam(s AS STRING) AS STRING
+    TRY
+        RETURN s
+    FINALLY
+        s = "changed" + "!"
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentCall(p AS Named) AS STRING
+    TRY
+        RETURN LabelOf(p)
+    FINALLY
+        p.label = ""
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC LentVariant(p AS Named) AS VARIANT
+    TRY
+        RETURN p.label
+    FINALLY
+        p.label = ""
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC VariantTextThrown(s AS STRING) AS VARIANT
+    TRY
+        RETURN s + REPEAT$("v", 200)
+    FINALLY
+        THROW "thrown in FINALLY"
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC VariantTextOverridden(s AS STRING) AS VARIANT
+    TRY
+        RETURN s + REPEAT$("w", 200)
+    FINALLY
+        RETURN 1
+    ENDTRY
+ENDFUNC
+
+FUNC VariantTextLeft(s AS STRING) AS VARIANT
+    DIM i AS INTEGER
+    FOR i = 1 TO 1
+        TRY
+            RETURN s + REPEAT$("u", 200)
+        FINALLY
+            EXITFOR
+        ENDTRY
+    NEXT i
+    RETURN 2
+ENDFUNC
+
+FUNC TextLocalKept() AS STRING
+    DIM r AS STRING = "lo" + "cal"
+    TRY
+        RETURN r
+    FINALLY
+        r = "changed" + "!"
+    ENDTRY
+    RETURN r
+ENDFUNC
+
+FUNC MakeTracked(v AS INTEGER) AS Tracked
+    DIM q AS Tracked
+    q.x = v
+    RETURN q
+ENDFUNC
+
+FUNC SwappedInFinally(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p = MakeTracked(v + 1)
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+DIM swapped_x AS DOUBLE = 0
+SUB TakeSwapped(v AS INTEGER)
+    DIM t AS Tracked = SwappedInFinally(v)
+    swapped_x = t.x
+ENDSUB
+
+FUNC NestedCancelled() AS INTEGER
+    DIM i AS INTEGER
+    TRY
+        RETURN 1
+    FINALLY
+        FOR i = 1 TO 1
+            TRY
+                RETURN 2
+            FINALLY
+                EXITFOR
+            ENDTRY
+        NEXT i
+    ENDTRY
+    RETURN 3
+ENDFUNC
+
+FUNC NestedCancelledText() AS STRING
+    DIM i AS INTEGER
+    TRY
+        RETURN "one" + ""
+    FINALLY
+        FOR i = 1 TO 1
+            TRY
+                RETURN "two" + ""
+            FINALLY
+                EXITFOR
+            ENDTRY
+        NEXT i
+    ENDTRY
+    RETURN "three"
+ENDFUNC
+
+' ---- RETURN, EXITFUNC, EXITSUB ----
+
+FUNC Early() AS INTEGER
+    TRY
+        RETURN 1
+    FINALLY
+        trail = trail + "cleanup"
+    ENDTRY
+    RETURN 2
+ENDFUNC
+
+FUNC KeepText() AS STRING
+    DIM s AS STRING = "before"
+    TRY
+        RETURN s
+    FINALLY
+        s = "after"
+        trail = trail + s
+    ENDTRY
+    RETURN "end"
+ENDFUNC
+
+FUNC KeepNumber() AS DOUBLE
+    DIM n AS DOUBLE = 1.5
+    TRY
+        RETURN n * 2
+    FINALLY
+        n = 100
+        trail = trail + "n"
+    ENDTRY
+    RETURN n
+ENDFUNC
+
+FUNC KeepArray() AS ARRAY
+    DIM a AS ARRAY = [1, 2, 3]
+    TRY
+        RETURN a
+    FINALLY
+        a = [9]
+        trail = trail + "a"
+    ENDTRY
+    RETURN [0]
+ENDFUNC
+
+FUNC KeepMap() AS MAP
+    DIM m AS MAP = {"k": "v"}
+    TRY
+        RETURN m
+    FINALLY
+        m = {"k": "other"}
+        trail = trail + "m"
+    ENDTRY
+    RETURN {}
+ENDFUNC
+
+FUNC FinallyReturns() AS INTEGER
+    TRY
+        RETURN 1
+    FINALLY
+        trail = trail + "f"
+        RETURN 3
+    ENDTRY
+    RETURN 2
+ENDFUNC
+
+FUNC LeaveFunc() AS INTEGER
+    TRY
+        trail = trail + "t"
+        EXITFUNC
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "x"
+    RETURN 7
+ENDFUNC
+
+SUB LeaveSub()
+    TRY
+        trail = trail + "t"
+        EXITSUB
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "x"
+ENDSUB
+
+SUB ReturnSub()
+    TRY
+        trail = trail + "t"
+        RETURN
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    trail = trail + "x"
+ENDSUB
+
+FUNC FromCatch() AS STRING
+    TRY
+        THROW "c"
+    CATCH
+        RETURN "caught " + ERRMSG$
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    RETURN "end"
+ENDFUNC
+
+trail = ""
+Check(Early() = 1, "RETURN out of TRY answers its value")
+Check(trail = "cleanup", "RETURN out of TRY runs FINALLY: " + trail)
+
+trail = ""
+Check(KeepText() = "before", "a text RETURN value is taken before FINALLY changes the variable")
+Check(trail = "after", "FINALLY ran for the text RETURN: " + trail)
+
+trail = ""
+Check(KeepNumber() = 3, "a number RETURN value is taken before FINALLY")
+Check(trail = "n", "FINALLY ran for the number RETURN: " + trail)
+
+trail = ""
+DIM got_arr AS ARRAY = KeepArray()
+Check(LEN(got_arr) = 3 ANDALSO got_arr[2] = 3, "an ARRAY RETURN value is taken before FINALLY")
+Check(trail = "a", "FINALLY ran for the ARRAY RETURN: " + trail)
+
+trail = ""
+DIM got_map AS MAP = KeepMap()
+Check(got_map{"k"} = "v", "a MAP RETURN value is taken before FINALLY")
+Check(trail = "m", "FINALLY ran for the MAP RETURN: " + trail)
+
+trail = ""
+Check(FinallyReturns() = 3, "a RETURN inside FINALLY replaces the pending value")
+Check(trail = "f", "FINALLY ran once: " + trail)
+
+trail = ""
+LeaveFunc()
+Check(trail = "tf", "EXITFUNC out of TRY runs FINALLY: " + trail)
+
+trail = ""
+LeaveSub
+Check(trail = "tf", "EXITSUB out of TRY runs FINALLY: " + trail)
+
+trail = ""
+ReturnSub
+Check(trail = "tf", "RETURN out of a SUB's TRY runs FINALLY: " + trail)
+
+trail = ""
+Check(FromCatch() = "caught c", "RETURN out of CATCH answers its value")
+Check(trail = "f", "RETURN out of CATCH runs FINALLY: " + trail)
+
+' ---- loops and SWITCH ----
+
+DIM i AS INTEGER
+DIM n AS INTEGER
+
+trail = ""
+FOR i = 1 TO 3
+    TRY
+        IF i = 2 THEN EXITFOR
+        trail = trail + "t"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+NEXT i
+Check(trail = "tff", "EXITFOR out of TRY runs FINALLY: " + trail)
+Check(i = 2, "EXITFOR left the loop at 2: " + STR$(i))
+
+trail = ""
+n = 0
+DO
+    n = n + 1
+    TRY
+        IF n = 2 THEN EXITDO
+        trail = trail + "t"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+LOOP
+Check(trail = "tff", "EXITDO out of TRY runs FINALLY: " + trail)
+
+DIM bodies AS INTEGER = 0
+DIM fins AS INTEGER = 0
+DIM laps AS INTEGER = 0
+FOR i = 1 TO 6
+    laps = laps + 1
+    TRY
+        IF i MOD 2 = 0 THEN CONTINUEFOR
+        bodies = bodies + 1
+    FINALLY
+        fins = fins + 1
+    ENDTRY
+NEXT i
+Check(laps = 6, "CONTINUEFOR through FINALLY keeps the pass count: " + STR$(laps))
+Check(fins = 6, "CONTINUEFOR runs FINALLY on every pass: " + STR$(fins))
+Check(bodies = 3, "CONTINUEFOR skipped the rest of the body: " + STR$(bodies))
+
+bodies = 0
+fins = 0
+n = 0
+DO WHILE n < 4
+    n = n + 1
+    TRY
+        IF n <= 2 THEN CONTINUEDO
+        bodies = bodies + 1
+    FINALLY
+        fins = fins + 1
+    ENDTRY
+LOOP
+Check(n = 4 ANDALSO fins = 4 ANDALSO bodies = 2, "CONTINUEDO runs FINALLY on every pass: " + STR$(fins) + " " + STR$(bodies))
+
+trail = ""
+FOR i = 1 TO 2
+    SWITCH i
+        CASE 1
+            TRY
+                trail = trail + "t"
+                EXITSWITCH
+            FINALLY
+                trail = trail + "f"
+            ENDTRY
+            trail = trail + "x"
+        DEFAULT
+            trail = trail + "d"
+    ENDSWITCH
+NEXT i
+Check(trail = "tfd", "EXITSWITCH out of TRY runs FINALLY: " + trail)
+
+trail = ""
+FOR i = 1 TO 3
+    TRY
+        THROW "e" + STR$(i)
+    CATCH
+        IF i = 2 THEN EXITFOR
+        trail = trail + "c"
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+NEXT i
+Check(trail = "cff", "EXITFOR out of CATCH runs FINALLY: " + trail)
+
+' a FOR EACH around the TRY: FINALLY still sees the loop variable
+DIM word AS STRING
+trail = ""
+FOR EACH word IN ["ab", "cd", "ef"]
+    TRY
+        IF word = "cd" THEN EXITFOR
+    FINALLY
+        trail = trail + word
+    ENDTRY
+NEXT
+Check(trail = "abcd", "EXITFOR out of a FOR EACH runs FINALLY with the loop variable: " + trail)
+
+' ---- nested TRY ----
+
+FUNC Nested() AS INTEGER
+    TRY
+        TRY
+            TRY
+                RETURN 5
+            FINALLY
+                trail = trail + "1"
+            ENDTRY
+        CATCH
+            trail = trail + "c"
+        ENDTRY
+    FINALLY
+        trail = trail + "2"
+    ENDTRY
+    RETURN 0
+ENDFUNC
+
+trail = ""
+Check(Nested() = 5, "RETURN through three TRY blocks answers its value")
+Check(trail = "12", "each FINALLY ran once, innermost first: " + trail)
+
+trail = ""
+FOR i = 1 TO 3
+    TRY
+        TRY
+            IF i = 2 THEN EXITFOR
+        FINALLY
+            trail = trail + "a"
+        ENDTRY
+    FINALLY
+        trail = trail + "b"
+    ENDTRY
+NEXT i
+Check(trail = "abab", "EXITFOR through two FINALLY blocks: " + trail)
+
+' a FINALLY reached by an exit runs again when its TRY is entered next time
+FUNC InLoop(stop_at AS INTEGER) AS INTEGER
+    DIM k AS INTEGER
+    DIM found AS INTEGER = 0
+    FOR k = 1 TO 10
+        TRY
+            IF k MOD 3 = 0 THEN CONTINUEFOR
+            IF k = stop_at THEN RETURN k * 10
+            found = found + 1
+        FINALLY
+            trail = trail + "."
+        ENDTRY
+    NEXT k
+    RETURN found
+ENDFUNC
+
+trail = ""
+Check(InLoop(5) = 50, "RETURN from a loop inside a FUNC answers its value")
+Check(trail = ".....", "FINALLY ran on each of the five passes: " + trail)
+trail = ""
+Check(InLoop(99) = 7, "a FUNC whose loop runs out: " + STR$(InLoop(99)))
+Check(LEN(trail) = 20, "FINALLY ran on all ten passes of both calls: " + STR$(LEN(trail)))
+
+' an error inside a FINALLY reached by an exit goes to the TRY around it
+DIM seen AS STRING = ""
+trail = ""
+TRY
+    FOR i = 1 TO 3
+        TRY
+            IF i = 2 THEN EXITFOR
+        FINALLY
+            IF i = 2 THEN THROW "from finally"
+            trail = trail + "f"
+        ENDTRY
+    NEXT i
+    trail = trail + "x"
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "from finally" ANDALSO trail = "f", "an error in FINALLY replaces the exit: " + seen + " " + trail)
+
+' ---- a pending error survives an exit out of FINALLY ----
+
+seen = ""
+trail = ""
+TRY
+    FOR i = 1 TO 3
+        TRY
+            trail = trail + "t"
+        FINALLY
+            trail = trail + "f"
+            EXITFOR
+        ENDTRY
+    NEXT i
+    trail = trail + "x"
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(trail = "tfx" ANDALSO seen = "", "EXITFOR out of FINALLY leaves the loop when nothing is pending: " + trail)
+
+' an error held by FINALLY goes on instead of the EXITFOR
+seen = ""
+trail = ""
+TRY
+    FOR i = 1 TO 3
+        TRY
+            THROW "kept by exitfor"
+        FINALLY
+            trail = trail + "f"
+            EXITFOR
+        ENDTRY
+    NEXT i
+    trail = trail + "x"
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "kept by exitfor", "the error survives EXITFOR out of FINALLY: " + seen)
+Check(trail = "f", "nothing after the loop ran: " + trail)
+
+seen = ""
+trail = ""
+TRY
+    FOR i = 1 TO 3
+        TRY
+            THROW "kept by continuefor"
+        FINALLY
+            trail = trail + "f"
+            CONTINUEFOR
+        ENDTRY
+    NEXT i
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "kept by continuefor" ANDALSO trail = "f", "the error survives CONTINUEFOR out of FINALLY: " + seen + " " + trail)
+
+FUNC ReturnFromFinally() AS INTEGER
+    TRY
+        THROW "kept by return"
+    FINALLY
+        trail = trail + "f"
+        RETURN 4
+    ENDTRY
+    RETURN 0
+ENDFUNC
+
+seen = ""
+trail = ""
+DIM answer AS INTEGER = -1
+TRY
+    answer = ReturnFromFinally()
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "kept by return", "the error survives RETURN out of FINALLY: " + seen)
+Check(trail = "f" ANDALSO answer = -1, "FINALLY ran and nothing was assigned: " + trail + " " + STR$(answer))
+
+' the pending error passes an outer FINALLY on its way to the CATCH
+seen = ""
+trail = ""
+TRY
+    FOR i = 1 TO 3
+        TRY
+            TRY
+                THROW "two levels"
+            FINALLY
+                trail = trail + "1"
+                EXITFOR
+            ENDTRY
+        FINALLY
+            trail = trail + "2"
+        ENDTRY
+    NEXT i
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "two levels" ANDALSO trail = "12", "the error passes the outer FINALLY: " + seen + " " + trail)
+
+' a SWITCH open inside FINALLY: RETURN and EXITFUNC out of it pass the error on
+FUNC ReturnFromSwitch(k AS INTEGER) AS INTEGER
+    TRY
+        THROW "kept by switch return"
+    FINALLY
+        SWITCH k
+            CASE 1
+                RETURN 4
+        ENDSWITCH
+    ENDTRY
+    RETURN 0
+ENDFUNC
+
+FUNC ExitFromSwitch(k AS INTEGER) AS INTEGER
+    TRY
+        THROW "kept by switch exitfunc"
+    FINALLY
+        SWITCH k
+            CASE 1
+                EXITFUNC
+        ENDSWITCH
+    ENDTRY
+    RETURN 0
+ENDFUNC
+
+seen = ""
+TRY
+    answer = ReturnFromSwitch(1)
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "kept by switch return", "the error survives RETURN out of a SWITCH in FINALLY: " + seen)
+
+seen = ""
+TRY
+    answer = ExitFromSwitch(1)
+CATCH
+    seen = ERRMSG$
+ENDTRY
+Check(seen = "kept by switch exitfunc", "the error survives EXITFUNC out of a SWITCH in FINALLY: " + seen)
+
+' RETURN out of a SWITCH inside the TRY body, and a FINALLY that turns the
+' pending RETURN into an EXITFOR
+FUNC SwitchInBody(k AS INTEGER) AS STRING
+    TRY
+        SWITCH k
+            CASE 1
+                RETURN "one"
+        ENDSWITCH
+    FINALLY
+        trail = trail + "f"
+    ENDTRY
+    RETURN "other"
+ENDFUNC
+
+FUNC ReturnTurnedIntoExit() AS INTEGER
+    DIM k AS INTEGER
+    DIM passes AS INTEGER = 0
+    FOR k = 1 TO 3
+        passes = passes + 1
+        TRY
+            SWITCH k
+                CASE 2
+                    RETURN 99
+            ENDSWITCH
+        FINALLY
+            IF k = 2 THEN EXITFOR
+        ENDTRY
+    NEXT k
+    RETURN passes
+ENDFUNC
+
+trail = ""
+Check(SwitchInBody(1) = "one" ANDALSO trail = "f", "RETURN out of a SWITCH in the TRY body: " + trail)
+Check(ReturnTurnedIntoExit() = 2, "EXITFOR in FINALLY replaces a pending RETURN")
+
+' a FINALLY reached by an exit runs code with TRY blocks and exits of its own
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM inner_code AS STRING = "FOR j = 1 TO 2" + CHR$(10) + "TRY" + CHR$(10) + "IF j = 1 THEN CONTINUEFOR" + CHR$(10) + "FINALLY" + CHR$(10) + "ENDTRY" + CHR$(10) + "NEXT j"
+    DIM after_exec AS INTEGER = 0
+    FOR i = 1 TO 3
+        TRY
+            IF i = 1 THEN EXITFOR
+        FINALLY
+            EXECUTE inner_code
+        ENDTRY
+        after_exec = after_exec + 1
+    NEXT i
+    Check(i = 1 ANDALSO after_exec = 0, "the exit survives an EXECUTE inside FINALLY: " + STR$(i) + " " + STR$(after_exec))
+ENDIF
+
+TakeTracked(5)
+Check(tracked_sum = 1005 ANDALSO finally_saw = 1005, "a local TYPE with INIT and DISPOSE: FINALLY changes the returned instance: " + STR$(tracked_sum) + " " + STR$(finally_saw))
+Check(made_count = 1 ANDALSO gone_count = 1, "one INIT and one DISPOSE for the returned instance: " + STR$(made_count) + " " + STR$(gone_count))
+made_count = 0
+gone_count = 0
+tracked_sum = 0
+FOR i = 1 TO 1000
+    TakeTracked(i)
+NEXT i
+Check(made_count = 1000 ANDALSO gone_count = 1000 ANDALSO tracked_sum = 1500500, "1000 calls: one INIT and one DISPOSE each: " + STR$(made_count) + " " + STR$(gone_count) + " " + STR$(tracked_sum))
+
+DIM plain_got AS Plainbox = PlainLocal(5)
+Check(plain_got.x = 1005, "a local TYPE without INIT or DISPOSE: FINALLY changes the returned instance: " + STR$(plain_got.x))
+
+shared_box.x = 3
+DIM shared_got AS Plainbox = FromShared()
+Check(shared_got.x = 33 ANDALSO shared_box.x = 33, "a global instance: FINALLY changes the one RETURN hands back: " + STR$(shared_got.x))
+
+DIM arg_box AS Plainbox
+arg_box.x = 4
+DIM arg_got AS Plainbox = FromParam(arg_box)
+arg_got.x = 7
+Check(arg_box.x = 7, "a parameter: RETURN hands back the caller's instance, changed by FINALLY")
+
+DIM kept_ok AS BOOLEAN = TRUE
+DIM kept_arr AS ARRAY
+DIM kept_map AS MAP
+FOR i = 1 TO 200
+    kept_arr = ArrayKept()
+    kept_map = MapKept()
+    IF JOIN(kept_arr, ",") <> "1,2,3" ORELSE kept_map{"k"} <> 7 THEN kept_ok = FALSE
+NEXT i
+Check(kept_ok, "an array or map RETURN waits with stays whole when FINALLY gives the variable new ones in a loop")
+
+DIM dropped_ok AS BOOLEAN = TRUE
+DIM thrown_seen AS INTEGER = 0
+FOR i = 1 TO 200
+    IF JOIN(ArrayDropped(), ",") <> "9" THEN dropped_ok = FALSE
+    TRY
+        kept_arr = ArrayThrown()
+    CATCH
+        IF ERRMSG$ = "thrown in FINALLY" THEN thrown_seen = thrown_seen + 1
+    ENDTRY
+NEXT i
+Check(dropped_ok ANDALSO thrown_seen = 200, "a RETURN cancelled by EXITFOR or THROW in FINALLY: " + STR$(thrown_seen))
+
+DIM heap_marks AS ARRAY = []
+DIM over_text AS STRING = ""
+DIM round_no AS INTEGER
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        over_text = TextOverridden("a")
+        over_text = TextOverriddenAtEnd("b") + TextOverriddenWithCatch("c")
+        kept_arr = ArrayOverriddenWithCatch()
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+' Under JDB_RC_POISON what the counts free stays allocated, so the heap
+' grows there by design.
+DIM heap_grew AS DOUBLE = heap_marks[2] - heap_marks[0]
+IF GETENV$("JDB_RC_POISON") <> "" THEN heap_grew = 0
+Check(over_text = "otherother" ANDALSO JOIN(kept_arr, ",") = "9" ANDALSO heap_grew < 1000000, "a RETURN overridden in FINALLY lets go of its text or array, with or without CATCH: " + over_text + " " + STR$(heap_grew))
+Check(TextLocalKept() = "local", "a text local returned is the text it held at the RETURN")
+
+made_count = 0
+gone_count = 0
+TakeSwapped(10)
+Check(swapped_x = 10 ANDALSO made_count = 2 ANDALSO gone_count = 2, "FINALLY gives the returned variable another instance: the caller gets the returned one, both are disposed: " + STR$(swapped_x) + " " + STR$(made_count) + " " + STR$(gone_count))
+
+Check(NestedCancelled() = 1, "a RETURN cancelled in an inner FINALLY leaves the outer answer: " + STR$(NestedCancelled()))
+Check(NestedCancelledText() = "one", "the same with a text: " + NestedCancelledText())
+
+' Compiled, a FUNC AS ARRAY refuses a number with an error the caller
+' gets; the interpreter answers an empty array.
+DIM refused_got AS STRING = ""
+TRY
+    kept_arr = RefusedInCatch()
+    refused_got = "no error"
+CATCH
+    refused_got = ERRMSG$
+ENDTRY
+Check(refused_fin = "f" ANDALSO (OS.FEATURE("INTERPRETER") ORELSE STARTSWITH(refused_got, "Type mismatch")), "an error the RETURN in CATCH raises itself reaches the caller after FINALLY: " + refused_got + " " + refused_fin)
+
+DIM held_seen AS INTEGER = 0
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        TRY
+            over_text = TextPastHeldError("a")
+        CATCH
+            held_seen = held_seen + 1
+        ENDTRY
+        TRY
+            kept_arr = ArrayPastHeldError()
+        CATCH
+            held_seen = held_seen + 1
+        ENDTRY
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+heap_grew = heap_marks[2] - heap_marks[0]
+IF GETENV$("JDB_RC_POISON") <> "" THEN heap_grew = 0
+Check(held_seen = 120000 ANDALSO heap_grew < 1000000, "a RETURN in FINALLY that the held error stops lets go of its answer: " + STR$(held_seen) + " " + STR$(heap_grew))
+
+DIM lent_trail AS STRING = ""
+DIM lent_who AS Named
+DIM lent_v AS VARIANT
+FOR i = 1 TO 2
+    lent_who.label = "member" + STR$(i)
+    lent_trail = lent_trail + LentMember(lent_who) + " "
+    lent_who.label = "direct" + STR$(i)
+    lent_trail = lent_trail + LentMemberOrDirect(lent_who, i) + " "
+    lent_global = "global" + STR$(i)
+    lent_trail = lent_trail + LentGlobal() + " "
+    lent_cells[0] = "cell" + STR$(i)
+    lent_trail = lent_trail + LentCell() + " "
+    lent_bag{"k"} = "map" + STR$(i)
+    lent_trail = lent_trail + LentMapValue() + " "
+    lent_trail = lent_trail + LentParam("param" + STR$(i)) + " "
+    lent_who.label = "call" + STR$(i)
+    lent_trail = lent_trail + LentCall(lent_who) + " "
+    lent_who.label = "variant" + STR$(i)
+    lent_v = LentVariant(lent_who)
+    lent_trail = lent_trail + lent_v + " "
+NEXT i
+Check(lent_trail = "member1 direct1 global1 cell1 map1 param1 call1 variant1 member2 direct2 global2 cell2 map2 param2 call2 variant2 ", "a text RETURN keeps what it read when FINALLY changes the member, global, cell, map value, parameter or call it came from: " + lent_trail)
+
+held_seen = 0
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        TRY
+            lent_v = VariantTextThrown("a")
+        CATCH
+            held_seen = held_seen + 1
+        ENDTRY
+        lent_v = VariantTextOverridden("b")
+        IF ISNUM(lent_v) THEN held_seen = held_seen + lent_v
+        lent_v = VariantTextLeft("c")
+        IF ISNUM(lent_v) THEN held_seen = held_seen + lent_v
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+heap_grew = heap_marks[2] - heap_marks[0]
+IF GETENV$("JDB_RC_POISON") <> "" THEN heap_grew = 0
+Check(held_seen = 240000 ANDALSO heap_grew < 1000000, "a VARIANT text answer FINALLY cancels is let go of: " + STR$(held_seen) + " " + STR$(heap_grew))
+
+DIM variant_ok AS BOOLEAN = TRUE
+FOR i = 1 TO 200
+    IF JOIN(VariantKept(), ",") <> "1,2,3" THEN variant_ok = FALSE
+NEXT i
+Check(variant_ok, "an array in a VARIANT answer stays whole while FINALLY gives the variable new ones")
+Check(Countdown(3) = 3, "a FUNC called again inside its own FINALLY keeps the answer of each call: " + STR$(Countdown(3)))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

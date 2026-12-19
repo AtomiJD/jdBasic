@@ -1191,7 +1191,7 @@ Description: Creates a new 1D array containing only the elements for which the p
 
 [FINALLY]
 Syntax: TRY ... CATCH ... FINALLY
-Description: A block of code that always executes after a TRY or CATCH block, regardless of errors. Without a CATCH the error is not handled: FINALLY runs, then the error goes on to the enclosing TRY ... CATCH (or stops the program) with its own ERR, ERL and ERRMSG$. A CATCH, even an empty one, handles it. An error raised inside FINALLY replaces the one going on.
+Description: A block of code that always executes after a TRY or CATCH block, regardless of errors. Without a CATCH the error is not handled: FINALLY runs, then the error goes on to the enclosing TRY ... CATCH (or stops the program) with its own ERR, ERL and ERRMSG$. A CATCH, even an empty one, handles it. An error raised inside FINALLY replaces the one going on. FINALLY also runs when RETURN, EXITFUNC, EXITSUB, EXITFOR, EXITDO, CONTINUEFOR, CONTINUEDO or EXITSWITCH leaves the TRY or CATCH block, innermost first; a RETURN value is computed before it runs. An exit out of FINALLY does not drop the error it passes on.
 
 [FIND_IN_ARRAY]
 Syntax: FIND_IN_ARRAY(array, value)
