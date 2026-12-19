@@ -153,6 +153,12 @@ ELSE
         TESTKIT.EQ(win, FORM.GET(frm, "HWND"), "and answers its handle")
         TESTKIT.EQ(DESK.WINDOW("no window has this title 7391", 60), 0, "a window that is not there answers 0 after the wait")
         TESTKIT.ISTRUE(INSTR(DESK.WINDOWS$(), quote$ + title$ + quote$) >= 0, "WINDOWS$ lists it")
+        TESTKIT.EQ(DESK.PROCESS(win), OS.PID(), "PROCESS answers the id of the process the window belongs to")
+        TESTKIT.EQ(DESK.PROCESS(0), 0, "and 0 for a handle that is no window")
+        TESTKIT.EQ(DESK.WINDOW(title$, 0, "", OS.PID()), win, "WINDOW with a process id finds a window of that process")
+        TESTKIT.EQ(DESK.WINDOW(title$, 60, "", OS.PID() + 1), 0, "and none of another process")
+        TESTKIT.ISTRUE(INSTR(DESK.WINDOWS$(OS.PID()), quote$ + title$ + quote$) >= 0, "WINDOWS$ with a process id lists it")
+        TESTKIT.EQ(DESK.WINDOWS$(OS.PID() + 1), "", "and nothing for a process without windows")
 
         DIM seen$ = DESK.SNAPSHOT$(win)
         DIM rows AS ARRAY = SPLIT(seen$, CHR$(10))

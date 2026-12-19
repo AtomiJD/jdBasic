@@ -63,8 +63,9 @@ its name: the same program may be open with someone's work in it.
 
 | Need | Call |
 |---|---|
-| a window by a part of its title | `WINDOW(title_part$, [timeout_ms], [class$])` |
-| which windows are open | `WINDOWS$()` |
+| a window by a part of its title | `WINDOW(title_part$, [timeout_ms], [class$], [pid])` |
+| which windows are open | `WINDOWS$([pid])` |
+| the process of a window, to stay inside the program the test started | `PROCESS(win)`, then `pid` in `WINDOW` and `WINDOWS$` |
 | the window as lines | `SNAPSHOT$(win, [limit])` |
 | a rectangle of the screen, with boxes | `AREA$(win, x, y, w, h)` |
 | the control and pixel color at a point | `AT$(x, y)` |
@@ -119,6 +120,15 @@ file. Work on an instance the test started itself and on a scratch file.
   then refuses every COM call. `DESK.KEY(win, "Escape")` ends the edit.
 - Read results back through COM where a value has to be exact; the window
   shows the formatted text.
+- **A VBA form (UserForm)** reads with its text boxes, labels and buttons.
+  `FILL` sets a text box. `CLICK`, and `KEY` or `TYPE_TEXT` with a role,
+  raise on it: a press or a focus through UI Automation makes Office fail in
+  its forms library. Press `DESK.KEY(form, "Enter")` or `"Escape"` without a
+  role. A modal form blocks the COM call that opened it, so a second process
+  has to answer it.
+- **After `xl.Quit()` call `RELEASEALL`.** Excel stays in memory as long as
+  the program holds one of its objects. Keep `DESK.PROCESS(xl.Hwnd)` from the
+  start and find dialogs with it: `DESK.WINDOW(title$, 5000, "#32770", pid)`.
 
 ## Exploring live through the MCP
 

@@ -33,6 +33,7 @@ DECLARE FUNC DeskGetRect LIB "user32.dll" ALIAS "GetWindowRect" (hwnd AS INTEGER
 DECLARE FUNC DeskSendTimeout LIB "user32.dll" ALIAS "SendMessageTimeoutW" (hwnd AS INTEGER, msg AS INTEGER, wp AS INTEGER, lp AS INTEGER, flags AS INTEGER, wait_ms AS INTEGER, res AS INTEGER) AS INTEGER
 DECLARE FUNC DeskPost LIB "user32.dll" ALIAS "PostMessageW" (hwnd AS INTEGER, msg AS INTEGER, wp AS INTEGER, lp AS INTEGER) AS INTEGER
 DECLARE FUNC DeskThreadOf LIB "user32.dll" ALIAS "GetWindowThreadProcessId" (hwnd AS INTEGER, pid_out AS INTEGER) AS INTEGER
+DECLARE FUNC DeskProcessOf LIB "user32.dll" ALIAS "GetWindowThreadProcessId" (hwnd AS INTEGER, pid_out AS ARRAY) AS ARRAY
 DECLARE FUNC DeskThreadInfo LIB "user32.dll" ALIAS "GetGUIThreadInfo" (thread_id AS INTEGER, info AS ARRAY) AS ARRAY
 DECLARE FUNC DeskIsChild LIB "user32.dll" ALIAS "IsChild" (parent AS INTEGER, hwnd AS INTEGER) AS INTEGER
 DECLARE FUNC DeskThisThread LIB "kernel32.dll" ALIAS "GetCurrentThreadId" () AS INTEGER
@@ -373,14 +374,24 @@ ENDFUNC
 
 ' -- finding ----------------------------------------------------------
 
+' The id of the process a window belongs to, 0 when the window is gone.
+EXPORT FUNC PROCESS(win AS INTEGER) AS INTEGER
+    NeedWindows()
+    IF DeskIsWindow(win) = 0 THEN RETURN 0
+    DIM got AS ARRAY = DeskProcessOf(win, [0])
+    DIM cells AS ARRAY = got[1]
+    RETURN UNPACK("i", PACK$("d", cells[0]))[0]
+ENDFUNC
+
 ' The visible windows of the desktop, one line each: handle, class, title.
-EXPORT FUNC WINDOWS$()
+' With a process id only the windows of that process.
+EXPORT FUNC WINDOWS$(pid AS INTEGER = 0)
     NeedWindows()
     DIM rows AS ARRAY = []
     DIM hwnd AS INTEGER = DeskGetWindow(DeskGetDesktopWindow(), 5)
     DIM title$ = ""
     DO WHILE hwnd <> 0
-        IF DeskIsVisible(hwnd) <> 0 THEN
+        IF DeskIsVisible(hwnd) <> 0 ANDALSO (pid = 0 ORELSE PROCESS(hwnd) = pid) THEN
             title$ = ""
             TRY
                 title$ = OneLine$(RawText$(hwnd))
@@ -394,12 +405,12 @@ EXPORT FUNC WINDOWS$()
     RETURN JOIN(rows, CHR$(10))
 ENDFUNC
 
-FUNC TopWindow(title_part$, class_name$) AS INTEGER
+FUNC TopWindow(title_part$, class_name$, pid AS INTEGER) AS INTEGER
     DIM hwnd AS INTEGER = DeskGetWindow(DeskGetDesktopWindow(), 5)
     DIM title$ = ""
     DIM wanted_class$ = LCASE$(class_name$)
     DO WHILE hwnd <> 0
-        IF DeskIsVisible(hwnd) <> 0 THEN
+        IF DeskIsVisible(hwnd) <> 0 ANDALSO (pid = 0 ORELSE PROCESS(hwnd) = pid) THEN
             IF LEN(wanted_class$) = 0 ORELSE ClassOf$(hwnd) = wanted_class$ THEN
                 title$ = ""
                 TRY
@@ -417,13 +428,14 @@ ENDFUNC
 
 ' The handle of the first visible window whose title holds title_part$,
 ' waited for up to timeout_ms; 0 when none appears. class_name$ narrows
-' it to one window class, "#32770" for a dialog or a message box.
-EXPORT FUNC WINDOW(title_part$, timeout_ms AS DOUBLE = 0, class_name$ = "") AS INTEGER
+' it to one window class, "#32770" for a dialog or a message box, pid to
+' the windows of one process.
+EXPORT FUNC WINDOW(title_part$, timeout_ms AS DOUBLE = 0, class_name$ = "", pid AS INTEGER = 0) AS INTEGER
     NeedWindows()
     DIM started AS DOUBLE = TICK()
     DIM hwnd AS INTEGER = 0
     DO
-        hwnd = TopWindow(title_part$, class_name$)
+        hwnd = TopWindow(title_part$, class_name$, pid)
         IF hwnd <> 0 THEN RETURN hwnd
         IF TICK() - started >= timeout_ms THEN RETURN 0
         SLEEP 25
@@ -475,6 +487,13 @@ FUNC UiaTarget(win AS INTEGER, role_name$, label$, nth AS INTEGER, caller$) AS I
     RETURN element
 ENDFUNC
 
+' Raises for a form of VBA (MSForms): Office fails in its forms library
+' when UI Automation presses or focuses a control of such a form.
+SUB RefuseVbaForm(win AS INTEGER, caller$)
+    DIM form_class$ = ClassOf$(win)
+    IF form_class$ = "thunderdframe" ORELSE form_class$ = "thunderxframe" THEN THROW caller$ + ": a control of a VBA form is not pressed or focused through UI Automation; fill a field with FILL, press a key with DESK.KEY(win, key$) without a role"
+ENDSUB
+
 ' Where the controls are read from. "messages": the Win32 controls of the
 ' window. "uia": Windows UI Automation, on a build with the UIA flag.
 ' "auto" (the start value): messages, and UI Automation for a window that
@@ -523,6 +542,7 @@ ENDFUNC
 EXPORT SUB CLICK(win AS INTEGER, role_name$, label$ = "", nth AS INTEGER = 1)
     DIM element AS INTEGER = UiaTarget(win, role_name$, label$, nth, "DESK.CLICK")
     IF element > 0 THEN
+        RefuseVbaForm(win, "DESK.CLICK")
         DIM action$ = "invoke"
         IF role_name$ = "checkbox" THEN action$ = "toggle"
         IF role_name$ = "item" ORELSE role_name$ = "tabitem" ORELSE role_name$ = "radio" ORELSE role_name$ = "treeitem" ORELSE role_name$ = "cell" THEN action$ = "select"
@@ -654,6 +674,7 @@ FUNC KeyTarget(win AS INTEGER, role_name$, label$, nth AS INTEGER, caller$) AS I
     IF LEN(role_name$) > 0 THEN
         DIM element AS INTEGER = UiaTarget(win, role_name$, label$, nth, caller$)
         IF element > 0 THEN
+            RefuseVbaForm(win, caller$)
             DIM focused AS INTEGER = UIA.ACT(element, "focus")
             SLEEP 150
         ELSE

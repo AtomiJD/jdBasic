@@ -54,8 +54,9 @@ window "Task List"
 
 | Call | What it answers |
 |------|-----------------|
-| `WINDOW(title_part$, [timeout_ms], [class$])` | The handle of the first visible window whose title holds the text, waited for up to `timeout_ms`; `0` when none appears. `class$` narrows it to a window class, `"#32770"` for a dialog or a message box. |
-| `WINDOWS$()` | The visible windows of the desktop, one line each: handle, class, title. |
+| `WINDOW(title_part$, [timeout_ms], [class$], [pid])` | The handle of the first visible window whose title holds the text, waited for up to `timeout_ms`; `0` when none appears. `class$` narrows it to one window class, `"#32770"` for a dialog or a message box; `pid` to the windows of one process. |
+| `WINDOWS$([pid])` | The visible windows of the desktop, one line each: handle, class, title. With `pid` only those of that process. |
+| `PROCESS(win)` | The id of the process the window belongs to, `0` when the window is gone. With it a test stays inside the program it started: `DESK.WINDOW("Save", 5000, "#32770", DESK.PROCESS(win))`. |
 | `FIND(win, role$, [name$], [nth])` | The handle of the control with this role and name, `0` when there is none; for an element read through UI Automation its id of that read. An empty name takes any control of the role, `nth` the nth match. |
 | `SOURCE(mode$)` | Where the controls are read from: `"messages"`, `"uia"` or `"auto"` (the start value). See UI Automation below. |
 
@@ -144,6 +145,14 @@ that is gone, a window that does not answer within three seconds.
   it through UI Automation answers done and changes nothing, and
   `UIA.ACT(id, "invoke")` on a cell starts editing it, after which
   Excel refuses COM calls until the edit ends; `KEY(win, "Escape")` ends it.
+  A form of VBA (a UserForm) reads through UI Automation with its text
+  boxes, labels and buttons, and `FILL` sets a text box. Pressing or
+  focusing one of its controls through UI Automation makes Office fail
+  in its forms library, so `CLICK`, and `KEY` or `TYPE_TEXT` with a
+  role, raise on such a form: press `KEY(form, "Enter")` or
+  `KEY(form, "Escape")` without a role. A program that started Excel
+  through COM calls `RELEASEALL` after `Quit`; Excel stays in memory as
+  long as the program holds one of its objects.
 - **Keys and typed text are posted** as messages, so the real keyboard
   is not used and the window needs no focus on the desktop. A key that
   makes a character (Backspace, Space, Enter, a letter) does so one step
