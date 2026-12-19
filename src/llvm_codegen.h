@@ -790,6 +790,9 @@ private:
     void collect_dim_globals(const std::vector<StmtPtr>& program);
     // Whether a loop variable inside the FUNC being compiled is the global.
     bool loop_var_is_global(const std::string& name) const;
+    // Warns on stderr that a FOR / FOR EACH in a FUNC writes the global `name`.
+    void warn_loop_writes_global(const Stmt& stmt, const char* loop_kind, const std::string& name);
+    std::unordered_set<std::string> loop_global_warned;
     int each_global_counter = 0;
     int destruct_src_counter = 0;
     bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);

@@ -1,0 +1,14 @@
+' Compiled by test_1640_for_counter_local.jdb: -c warns that the FOR in
+' AddUp writes the global loopcount.
+DIM loopcount AS INTEGER = 0
+
+FUNC AddUp() AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR loopcount = 1 TO 3
+        total = total + loopcount
+    NEXT
+    RETURN total
+ENDFUNC
+
+DIM result AS INTEGER = AddUp()
+PRINT "probe "; result

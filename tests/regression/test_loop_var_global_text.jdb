@@ -1,7 +1,9 @@
-' A FOR EACH inside a SUB or FUNC that walks with a DIMmed global leaves the
-' global at the last element whatever its kind: a text from a collection the
-' walk frees, a number, an array, a map. Compiled, this takes JDB_VARIANT;
-' without it -c refuses a loop in a FUNC that writes such a global (#1213).
+' Compiled, a FOR EACH inside a SUB or FUNC that walks with a DIMmed global
+' leaves the global at the last element whatever its kind: a text from a
+' collection the walk frees, a number, an array, a map. This takes
+' JDB_VARIANT; without it -c refuses a loop in a FUNC that writes such a
+' global (#1213). Interpreted the loop variable is the FUNC's own and the
+' global keeps its value (#1640).
 
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
@@ -44,18 +46,35 @@ FUNC Relabel() AS STRING
     RETURN label + "!"
 ENDFUNC
 
+DIM interp AS BOOLEAN = OS.FEATURE("INTERPRETER")
 DIM i AS INTEGER = 0
 FOR i = 1 TO 200
     WalkTexts()
 NEXT i
-Check(word = "gamma", "a text from a freed collection stays readable")
-Check(TYPEOF(word) = "STRING", "the global takes the text kind")
-Check(WordNow() = "gamma", "a FUNC reads the global's text")
+IF interp THEN
+    ' Interpreted the loop variables are the SUB's own (#1640).
+    Check(word = 0, "the global keeps its value")
+    Check(TYPEOF(word) <> "STRING", "the global keeps its kind")
+    Check(TYPEOF(kept) <> "ARRAY", "WalkMixed has not run yet")
+ELSE
+    Check(word = "gamma", "a text from a freed collection stays readable")
+    Check(TYPEOF(word) = "STRING", "the global takes the text kind")
+    Check(WordNow() = "gamma", "a FUNC reads the global's text")
+ENDIF
 WalkMixed(6)
-Check(TYPEOF(kept) = "ARRAY" ANDALSO LEN(kept) = 3 ANDALSO kept[2] = 6, "an array as the last element")
+IF interp THEN
+    Check(kept = 0, "an array walk leaves the global")
+ELSE
+    Check(TYPEOF(kept) = "ARRAY" ANDALSO LEN(kept) = 3 ANDALSO kept[2] = 6, "an array as the last element")
+ENDIF
 WalkMap(7)
-Check(ISMAP(kept) ANDALSO kept{"a"} = 7, "a map as the last element")
-Check(Relabel() = "y2!" ANDALSO label = "y2", "a global that held a text before")
+IF interp THEN
+    Check(kept = 0, "a map walk leaves the global")
+    Check(Relabel() = "y2!" ANDALSO label = "start", "a FUNC walks its own variable and leaves the text global")
+ELSE
+    Check(ISMAP(kept) ANDALSO kept{"a"} = 7, "a map as the last element")
+    Check(Relabel() = "y2!" ANDALSO label = "y2", "a global that held a text before")
+ENDIF
 word = "a" + STR$(1)
 Check(word = "a1", "the global takes a new text after the walk")
 

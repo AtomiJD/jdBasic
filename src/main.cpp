@@ -1661,7 +1661,7 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
                 sort_in(unforeseeable, u, "a kind read as a number");
 
             // Loops in a FUNC or SUB that count with a global the top level
-            // DIMs: legal, and the way two loops come to share one counter.
+            // DIMs when compiled; interpreted such a counter is the FUNC's own.
             std::vector<std::string> loop_globals;
             {
                 std::unordered_set<std::string> dimmed;
@@ -1768,7 +1768,7 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
             }
             if (!loop_globals.empty()) {
                 warnings += (int)loop_globals.size();
-                vm.emit("  Loops in a FUNC that count with a global: " +
+                vm.emit("  Loops in a FUNC that count with a global when compiled (-c): " +
                         std::to_string(loop_globals.size()) + "\n");
                 int shown = 0;
                 for (auto& l : loop_globals) {

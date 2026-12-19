@@ -1020,7 +1020,7 @@ Description: Displays debugging information about the program's state.
 
 [EACH]
 Syntax: FOR EACH variable IN collection / FOR EACH index_or_key, variable IN collection
-Description: Keyword used to begin a loop over the elements of an array, the UTF-8 characters of a string, the keys of a map, or the values of a channel (interpreter only). With two variables the first takes the 0-based position (array, string) or the key (map) and the second the element or value. The loop walks what the collection held when it started.
+Description: Keyword used to begin a loop over the elements of an array, the UTF-8 characters of a string, the keys of a map, or the values of a channel (interpreter only). With two variables the first takes the 0-based position (array, string) or the key (map) and the second the element or value. The loop walks what the collection held when it started. Inside a FUNC or SUB a loop variable the FUNC does not declare (DIM or parameter) is its local when interpreted; compiled (-c) it writes the global of that name the top level DIMs, and -c warns about it.
 
 [EDIT]
 Syntax: EDIT [name]
@@ -1203,7 +1203,7 @@ Description: Rounds a number down to the nearest integer.
 
 [FOR]
 Syntax: FOR counter = start TO end [STEP value] ... NEXT
-Description: Begins a loop that repeats a specific number of times.
+Description: Begins a loop that repeats a specific number of times. Inside a FUNC or SUB a counter the FUNC does not declare (DIM or parameter) is its local when interpreted; compiled (-c) it counts with the global of that name the top level DIMs, and -c warns about it.
 
 [FORMAT$]
 Syntax: FORMAT$(format_string$, arg1, ...)

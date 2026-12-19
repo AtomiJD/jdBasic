@@ -1,0 +1,193 @@
+' A FOR or FOR EACH counter inside a FUNC or SUB that the FUNC declares
+' neither with DIM nor as a parameter. Interpreted it is a local of the
+' FUNC: the loop never writes a global of that name, in the main file or,
+' from a module, in the importing program. Compiled (-c) a FOR counts with
+' the global of that name and -c warns about it; a FOR EACH in a module FUNC
+' writes a global of the importing program only AS VARIANT. Ticket 1640.
+
+IMPORT TEST_1640_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM interp AS BOOLEAN = OS.FEATURE("INTERPRETER")
+
+SUB Check(label$, actual AS INTEGER, interpreted AS INTEGER, compiled AS INTEGER)
+    DIM wanted AS INTEGER = IIF(interp, interpreted, compiled)
+    IF actual = wanted THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " - got "; actual; ", wanted "; wanted
+    ENDIF
+ENDSUB
+
+' --- a FUNC in the main file ---
+DIM k1 AS INTEGER = 90
+FUNC SumTo(limit AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR k1 = 1 TO limit
+        total = total + k1
+    NEXT
+    RETURN total
+ENDFUNC
+Check("a FUNC loop counts", SumTo(3), 6, 6)
+Check("a FUNC loop leaves the global of its name", k1, 90, 4)
+
+' --- a SUB ---
+DIM s_idx AS INTEGER = 7
+DIM s_sum AS INTEGER = 0
+SUB Fill()
+    FOR s_idx = 1 TO 3
+        s_sum = s_sum + s_idx
+    NEXT
+ENDSUB
+Fill()
+Check("a SUB loop counts", s_sum, 6, 6)
+Check("a SUB loop leaves the global of its name", s_idx, 7, 4)
+
+' --- FOR EACH, one variable and two ---
+DIM e_item AS INTEGER = 5
+DIM p_pos AS INTEGER = 50
+DIM p_val AS INTEGER = 60
+FUNC SumEach() AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH e_item IN [1, 2, 3]
+        total = total + e_item
+    NEXT
+    RETURN total
+ENDFUNC
+FUNC SumPairs() AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH p_pos, p_val IN [10, 20]
+        total = total + p_pos + p_val
+    NEXT
+    RETURN total
+ENDFUNC
+Check("FOR EACH in a FUNC walks", SumEach(), 6, 6)
+Check("FOR EACH leaves the global of its name", e_item, 5, 3)
+Check("FOR EACH with two variables walks", SumPairs(), 31, 31)
+Check("FOR EACH leaves the global position", p_pos, 50, 1)
+Check("FOR EACH leaves the global element", p_val, 60, 20)
+
+' --- a module FUNC and the importing program's globals ---
+DIM k AS INTEGER = 90
+DIM n AS INTEGER = 70
+Check("a module FUNC loop counts", TEST_1640_MOD.COUNTUP(), 15, 15)
+Check("a module FUNC loop leaves the importer's global", k, 90, 6)
+Check("a module FOR EACH walks", TEST_1640_MOD.SUMEACH(), 60, 60)
+Check("a module FOR EACH leaves the importer's global", n, 70, 70)
+
+' --- nested loops ---
+DIM row AS INTEGER = 100
+DIM col AS INTEGER = 200
+FUNC Cells() AS INTEGER
+    DIM n_cells AS INTEGER = 0
+    FOR row = 1 TO 3
+        FOR col = 1 TO 4
+            n_cells = n_cells + 1
+        NEXT
+    NEXT
+    RETURN n_cells
+ENDFUNC
+Check("nested loops count", Cells(), 12, 12)
+Check("the outer loop leaves its global", row, 100, 4)
+Check("the inner loop leaves its global", col, 200, 5)
+
+' --- a FUNC that declares its counter keeps it its own on both backends ---
+DIM own AS INTEGER = 50
+FUNC OwnCounter() AS INTEGER
+    DIM own AS INTEGER = 0
+    FOR own = 1 TO 3
+    NEXT
+    RETURN own
+ENDFUNC
+Check("a declared counter ends past the bound", OwnCounter(), 4, 4)
+Check("a declared counter leaves the global", own, 50, 50)
+
+' --- an assignment before the loop goes to the same local ---
+DIM h_i AS INTEGER = 33
+FUNC SetThenLoop() AS INTEGER
+    h_i = 1000
+    FOR h_i = 1 TO 2
+    NEXT
+    RETURN h_i
+ENDFUNC
+Check("the FUNC reads its counter", SetThenLoop(), 3, 3)
+Check("an assignment before the loop leaves the global", h_i, 33, 3)
+
+' --- recursion: every call counts with its own counter ---
+DIM r_i AS INTEGER = 0
+FUNC TreeSum(depth AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR r_i = 1 TO 2
+        IF depth > 0 THEN
+            total = total + TreeSum(depth - 1)
+        ELSE
+            total = total + r_i
+        ENDIF
+    NEXT
+    RETURN total
+ENDFUNC
+Check("recursive calls keep their own counters", TreeSum(2), 12, 3)
+
+' --- a loop at the top level still counts with the global ---
+DIM t_i AS INTEGER = 0
+FOR t_i = 1 TO 3
+NEXT
+Check("a top-level loop writes its global", t_i, 4, 4)
+
+' --- a STATIC counter keeps its value between calls, not the global ---
+DIM st_i AS INTEGER = 9
+FUNC StaticRuns() AS INTEGER
+    STATIC DIM st_i AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR st_i = 1 TO 2
+        total = total + st_i
+    NEXT
+    RETURN total + st_i
+ENDFUNC
+DIM st_runs AS INTEGER = 0
+DIM st_rounds AS INTEGER = 0
+FOR st_rounds = 1 TO 3
+    st_runs = st_runs + StaticRuns()
+NEXT
+Check("a STATIC counter counts", st_runs, 18, 18)
+Check("a STATIC counter leaves the global of its name", st_i, 9, 9)
+
+' --- -c warns about a FUNC loop that writes a global ---
+IF interp THEN
+    DIM probe$ AS STRING = ""
+    DIM candidates AS ARRAY = ["tests/regression/test_1640_probe.jdb", "test_1640_probe.jdb"]
+    DIM ci AS INTEGER = 0
+    FOR ci = 0 TO LEN(candidates) - 1
+        IF probe$ = "" ANDALSO FILE.EXISTS("" + candidates[ci]) THEN probe$ = "" + candidates[ci]
+    NEXT
+    DIM warned AS INTEGER = 0
+    DIM ran AS INTEGER = 0
+    IF probe$ <> "" THEN
+        DIM work$ AS STRING = MKTEMP$("t1640")
+        MKDIR work$
+        DIM exe$ AS STRING = work$ + "/probe.exe"
+        DIM made AS MAP = OS.EXEC(OS.SELF$(), ["-c", "-o", exe$, probe$])
+        DIM said$ AS STRING = "" + made{"output"}
+        IF INSTR(said$, "warning at ") >= 0 ANDALSO INSTR(said$, "test_1640_probe.jdb:7: FOR LOOPCOUNT in ADDUP writes the global LOOPCOUNT") >= 0 THEN warned = 1
+        IF warned = 0 THEN PRINT "  compiler said: "; said$
+        IF FILE.EXISTS(exe$) THEN
+            DIM probe_run AS MAP = OS.EXEC(exe$, [])
+            IF INSTR("" + probe_run{"output"}, "probe 6") >= 0 THEN ran = 1
+        ENDIF
+        DIM leftover$ AS STRING = ""
+        FOR EACH leftover$ IN FILE.LIST(work$ + "/*")
+            KILL work$ + "/" + leftover$
+        NEXT
+        RMDIR work$
+    ENDIF
+    Check("-c warns that the loop writes the global", warned, 1, 1)
+    Check("the warned program still compiles and runs", ran, 1, 1)
+ELSE
+    Check("-c warns that the loop writes the global", 1, 1, 1)
+    Check("the warned program still compiles and runs", 1, 1, 1)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

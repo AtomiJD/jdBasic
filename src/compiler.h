@@ -90,12 +90,12 @@ private:
 
     // Known global variable names (collected before function compilation)
     std::unordered_set<std::string> known_globals;
-    // The subset declared with DIM at the top level. Only these are the
-    // globals a FOR or FOR EACH inside a FUNC loops over; any other loop
-    // variable there is the FUNC's own.
+    // The subset declared with DIM at the top level.
     std::unordered_set<std::string> dim_globals;
-    // Whether a loop inside the FUNC being compiled uses the global name.
-    bool loop_var_is_global(const std::string& name) const;
+    // Makes every FOR / FOR EACH counter in a FUNC or SUB body a local of
+    // the function from its first statement on, unless the body declares it
+    // STATIC or the name is dotted (a module variable named in full).
+    void register_loop_locals(const std::vector<StmtPtr>& body);
     // Names declared AS STRING without the sigil, so INPUT keeps text in them.
     std::unordered_set<std::string> string_typed_vars;
     // Names last declared AS STRING (not AS DATE): a date stored in them becomes text.

@@ -1,10 +1,13 @@
-' A FOR or FOR EACH inside a FUNC or SUB loops over the global of its name
-' when the top level declares that name with DIM and the FUNC does not; a
-' name that is global only because a top-level loop or assignment made it
-' stays the FUNC's own. Both backends alike.
+' A FOR or FOR EACH inside a FUNC or SUB whose variable the FUNC declares
+' neither with DIM nor as a parameter: interpreted the variable is the
+' FUNC's own and the global of its name keeps its value (#1640); compiled
+' the loop counts with the global when the top level declares that name
+' with DIM. A name that is global only because a top-level loop or
+' assignment made it stays the FUNC's own on both backends.
 
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
+DIM interp AS BOOLEAN = OS.FEATURE("INTERPRETER")
 
 SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
@@ -70,25 +73,25 @@ FUNC SeenDuring() AS DOUBLE
 ENDFUNC
 
 EachNum()
-Check(num_item = 4, "FOR EACH in a SUB leaves the DIMmed global at its last element")
+Check(num_item = IIF(interp, 0, 4), "FOR EACH in a SUB: the DIMmed global (compiled: at its last element)")
 CountN()
-Check(n = 3, "FOR in a SUB counts with the DIMmed global, which ends past the bound")
+Check(n = IIF(interp, 100, 3), "FOR in a SUB: the DIMmed global (compiled: past the bound)")
 CountTyped()
-Check(count_to = 8, "a typed whole-number global")
+Check(count_to = IIF(interp, 0, 8), "a typed whole-number global")
 EachPair()
-Check(pos = 1 ANDALSO val_at = 20, "both variables of a FOR EACH pair")
+Check(pos = IIF(interp, 0, 1) ANDALSO val_at = IIF(interp, 0, 20), "both variables of a FOR EACH pair")
 Check(OwnItem() = "q" ANDALSO item = "main", "a FUNC that DIMs the name keeps the loop its own")
 Check(ParamItem("x") = "s" ANDALSO item = "main", "a parameter of the name keeps the loop its own")
-Check(SeenDuring() = 56, "a FUNC called from the body sees each element in the global")
+Check(SeenDuring() = IIF(interp, 0, 56), "a FUNC called from the body reads the global (compiled: each element)")
 
-' Text globals run through the VM on both backends: compiled, a FOR EACH in
-' a FUNC may not write a text global yet (#1213).
+' Text globals run through the VM on both backends, so the loops are the
+' FUNC's own there.
 EXECUTE("DIM lv_item = ""main""" + nl$ + "DIM lv_label$ AS STRING = ""main""")
 EXECUTE("SUB LvEachItem()" + nl$ + "    FOR EACH lv_item IN [""a"", ""b""]" + nl$ + "    NEXT" + nl$ + "ENDSUB")
 EXECUTE("SUB LvEachLabel()" + nl$ + "    FOR EACH lv_label$ IN [""x"", ""y"", ""z""]" + nl$ + "    NEXT" + nl$ + "ENDSUB")
 EXECUTE("LvEachItem()" + nl$ + "LvEachLabel()")
-Check(EVAL("lv_item") = "b", "FOR EACH in a SUB writes a DIMmed text global (the #1251 case)")
-Check(EVAL("lv_label$") = "z", "a typed text global")
+Check(EVAL("lv_item") = "main", "FOR EACH in a SUB leaves a DIMmed text global")
+Check(EVAL("lv_label$") = "main", "a typed text global")
 
 ' A counter of a top-level loop without DIM is no declared global: a FUNC
 ' called from inside that loop counts with its own.

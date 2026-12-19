@@ -31,6 +31,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   `ERROR: ...` and a compiled program `0`. A function that returns a text
   starting with `ERROR:` answers that text as before. Compiled, `THROW` of a
   number (`THROW 42`) raises the error `42` instead of crashing.
+- **Loop variables inside a FUNC or SUB** (#1640): interpreted, the
+  variable of a `FOR` or `FOR EACH` in a FUNC or SUB that declares it
+  neither with `DIM` nor as a parameter is now always a local of the FUNC.
+  Before, the loop wrote a global of that name that the main file declared
+  with `DIM`, and a module FUNC wrote the importing program's global
+  (`FOR k = 1 TO 5` in a module left the program's `k` at 6). This reverses
+  the interpreter half of #1251; top-level loops are unchanged. Compiled,
+  such a loop still counts with the global, and `-c` now warns about each
+  one with its file, line, variable and FUNC. `DIM` the variable in the FUNC
+  for the same result on both backends.
 - **Node Bus, lan scope:** the key proof of the handshake now covers its
   direction and the ids of both nodes besides both nonces, so a node can no
   longer be made to accept its own answer, or the answer of another node

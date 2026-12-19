@@ -78,10 +78,26 @@ uint16_t Compiler::resolve_var(const std::string& name) {
     return slot;
 }
 
-bool Compiler::loop_var_is_global(const std::string& name) const {
-    if (scopes.size() <= 1) return true;
-    if (scopes.back().locals.count(name) > 0) return false;
-    return dim_globals.count(name) > 0;
+void Compiler::register_loop_locals(const std::vector<StmtPtr>& body) {
+    std::vector<std::string> counters;
+    std::unordered_set<std::string> statics;
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+            s.kind == StmtKind::TYPE_DECL) return;
+        if (s.kind == StmtKind::DIM && s.is_static) statics.insert(s.var_name);
+        if (s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH) {
+            counters.push_back(s.var_name);
+            if (s.kind == StmtKind::FOR_EACH) counters.push_back(s.label);
+        }
+        for (auto& b : s.body) if (b) walk(*b);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& c : s.catch_body()) if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& b : body) if (b) walk(*b);
+    for (auto& n : counters)
+        if (!n.empty() && n.find('.') == std::string::npos && !statics.count(n))
+            resolve_local(n);
 }
 
 bool Compiler::should_use_global(const std::string& name) const {
@@ -772,14 +788,8 @@ void Compiler::compile_stmt(const Stmt& stmt) {
 
             // Stack now: [..., new_state, index or key, value]. Pop the values
             // into the loop variables (one variable drops the index), then
-            // new_state back to the temp slot. Inside a function a loop
-            // variable is the global only for a name the top level DIMs.
-            if (scopes.size() > 1) {
-                if (!loop_var_is_global(stmt.var_name) && current_scope().locals.count(stmt.var_name) == 0)
-                    resolve_local(stmt.var_name);
-                if (pair && !loop_var_is_global(stmt.label) && current_scope().locals.count(stmt.label) == 0)
-                    resolve_local(stmt.label);
-            }
+            // new_state back to the temp slot. Inside a function the loop
+            // variables are its locals (register_loop_locals).
             emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
             if (pair) emit_var_store(stmt.label, stmt.line, /*prefer_local=*/false);
             else current_chunk().emit(OpCode::POP, stmt.line);
@@ -1458,23 +1468,21 @@ void Compiler::compile_for(const Stmt& stmt) {
 
     // 1. Initialize: var = start
     compile_expr(*stmt.expr);
-    // Inside a function the loop variable is the global only when the top
-    // level declared that name with DIM; otherwise it is the function's own,
-    // so a FUNC does not count with the counter of a top-level loop.
-    if (scopes.size() > 1 && !loop_var_is_global(stmt.var_name) &&
-        scopes.back().locals.count(stmt.var_name) == 0) {
-        resolve_local(stmt.var_name);
-    }
-    bool is_global = should_use_global(stmt.var_name);
-    uint16_t slot = resolve_var(stmt.var_name);
-    current_chunk().emit(is_global ? OpCode::STORE_GLOBAL : OpCode::STORE_VAR, stmt.line);
+    // Inside a function the counter is its local (register_loop_locals) or
+    // the STATIC it declares.
+    bool is_static = is_static_name(stmt.var_name);
+    bool is_global = !is_static && should_use_global(stmt.var_name);
+    OpCode load_op = is_static ? OpCode::LOAD_STATIC : is_global ? OpCode::LOAD_GLOBAL : OpCode::LOAD_VAR;
+    OpCode store_op = is_static ? OpCode::STORE_STATIC : is_global ? OpCode::STORE_GLOBAL : OpCode::STORE_VAR;
+    uint16_t slot = is_static ? lookup_static_slot(scopes, stmt.var_name) : resolve_var(stmt.var_name);
+    current_chunk().emit(store_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
 
     // 2. Loop start: check condition
     size_t loop_start = current_chunk().code.size();
 
     // Load var
-    current_chunk().emit(is_global ? OpCode::LOAD_GLOBAL : OpCode::LOAD_VAR, stmt.line);
+    current_chunk().emit(load_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
     // Load end
     compile_expr(*stmt.end_expr);
@@ -1506,7 +1514,7 @@ void Compiler::compile_for(const Stmt& stmt) {
     // 4. Continue point + Increment: var = var + step
     // Patch all CONTINUEFOR jumps to here
     for (size_t cp : loop_stack.back().continue_patches) patch_jump(cp);
-    current_chunk().emit(is_global ? OpCode::LOAD_GLOBAL : OpCode::LOAD_VAR, stmt.line);
+    current_chunk().emit(load_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
     if (stmt.step_expr) {
         compile_expr(*stmt.step_expr);
@@ -1514,7 +1522,7 @@ void Compiler::compile_for(const Stmt& stmt) {
         emit_constant(Value::make_i64(1), stmt.line);
     }
     current_chunk().emit(OpCode::ADD, stmt.line);
-    current_chunk().emit(is_global ? OpCode::STORE_GLOBAL : OpCode::STORE_VAR, stmt.line);
+    current_chunk().emit(store_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
 
     // 5. Jump back to condition check
@@ -1628,6 +1636,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
     }
     // A module SUB's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
+    register_loop_locals(stmt.body);
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {
@@ -1688,6 +1697,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     }
     // A module FUNC's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
+    register_loop_locals(stmt.body);
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {

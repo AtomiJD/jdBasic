@@ -14739,6 +14739,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
                 ", which does not hold a number; DIM a counter of its own in the FUNC");
             vi = nullptr;
         }
+        if (vi && !local) warn_loop_writes_global(stmt, "FOR", stmt.var_name);
     }
     LLVMValueRef var_alloca;
     bool use_f64 = false;
@@ -15510,6 +15511,13 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
                 "variable of its own in the FUNC");
             return name;
         }
+        // assign_global below writes a VARIANT global from any file, any
+        // other global only from a FUNC of the file that declares it (the
+        // cross-module rule of codegen_let_or_assign).
+        auto gs = global_source_file.find(name);
+        bool variant_slot = variant_mode && gt == JD_TAG_RUNTIME && gv->runtime_tag_alloca;
+        if (variant_slot || (gs != global_source_file.end() && gs->second == current_fn_source_file))
+            warn_loop_writes_global(stmt, "FOR EACH", name);
         std::string hidden = "__each" + std::to_string(each_global_counter++) + "_" + name;
         return hidden;
     };
@@ -28826,6 +28834,26 @@ bool LLVMCodegen::loop_var_is_global(const std::string& name) const {
     for (size_t si = 1; si < scopes.size(); si++)
         if (scopes[si].vars.count(name)) return false;
     return dim_globals.count(name) > 0;
+}
+
+// The interpreter gives such a counter a local of the FUNC; compiled, the
+// loop writes the global, so -c says so once per loop.
+void LLVMCodegen::warn_loop_writes_global(const Stmt& stmt, const char* loop_kind,
+                                          const std::string& name) {
+    const std::string file = stmt.source_file().empty() ? type_report_main : stmt.source_file();
+    std::string key = file + ":" + std::to_string(stmt.line) + ":" + name;
+    if (!loop_global_warned.insert(key).second) return;
+    // A module's own variable is named __MODULE__NAME here; the source says NAME.
+    std::string shown = name;
+    if (shown.rfind("__", 0) == 0) {
+        size_t end = shown.find("__", 2);
+        if (end != std::string::npos && end + 2 < shown.size()) shown = shown.substr(end + 2);
+    }
+    std::cerr << "warning at " << file << ":" << stmt.line << ": " << loop_kind << " " << shown
+              << " in " << current_fn_name << " writes the global " << shown
+              << ": compiled, a loop counter that a FUNC or SUB does not declare is the global"
+              << " of its name (interpreted it is a local of the FUNC). DIM " << shown << " in "
+              << current_fn_name << " to give the loop its own counter." << std::endl;
 }
 
 // The variables whose own buffer an expression can evaluate to, rather than

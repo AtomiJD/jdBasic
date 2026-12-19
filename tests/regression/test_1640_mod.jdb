@@ -1,0 +1,19 @@
+' IMPORT helper of test_1640_for_counter_local.jdb: module FUNCs whose loop
+' counters have no declaration of their own.
+EXPORT MODULE TEST_1640_MOD
+
+EXPORT FUNC COUNTUP() AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR k = 1 TO 5
+        total = total + k
+    NEXT
+    RETURN total
+ENDFUNC
+
+EXPORT FUNC SUMEACH() AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH n IN [10, 20, 30]
+        total = total + n
+    NEXT
+    RETURN total
+ENDFUNC
