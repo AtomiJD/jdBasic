@@ -1653,8 +1653,8 @@ File and directory names are UTF-8 like every other string. On Windows a program
 * **`PATH.EXT$(path$) -> string$`**: Returns the file extension including the dot (e.g., `".txt"`).
 * **`PATH.DIRNAME$(path$) -> string$`**: Returns the directory part of a path (e.g., `"a/b"` from `"a/b/c.txt"`). Returns `""` for a bare filename and `"/"` for a root-level path like `"/x"`.
 * **`PATH.NORMALIZE$(path$) -> string$`**: Normalizes a path by resolving `.` and `..` segments and converting to the OS-native separator. Preserves drive prefixes on Windows (e.g., `"C:\"`).
-* **`PATH.ABS$(path$) -> string$`**: The same place named from the root. A relative path is read against the current directory; `.` and `..` are resolved either way, and the file does not have to exist. `PATH.ABS$(".")` answers the current directory as a string.
-* **`PATH.ISABS(path$) -> boolean`**: Whether a path names a place on its own, without a current directory to read it against. On Windows that is a drive (`"D:\x"`), a UNC share (`"\\host\share"`) or a path rooted on the current drive (`"\x"`); elsewhere a leading `/`. An empty string is not absolute.
+* **`PATH.ABS$(path$) -> string$`**: The same place named from the root. A relative path is read against the current directory; `.` and `..` are resolved either way, and the file does not have to exist. `PATH.ABS$(".")` answers the current directory as a string. On Windows: an empty string answers the current directory; `/` in the argument becomes `\`; a path without a drive gains the current one; a drive without a root (`"D:x"`, `"D:"`) is read against the current directory; `..` stops at the root of a drive or a share; the case of the argument and a closing separator are kept, and at a drive root the answer ends in the separator (`"D:\"`).
+* **`PATH.ISABS(path$) -> boolean`**: Whether a path names a place on its own, without a current directory to read it against. On Windows that is a drive (`"D:\x"`), a UNC share (`"\\host\share"`) or a path rooted on the current drive (`"\x"`); elsewhere a leading `/`. An empty string is not absolute. On Windows `/` counts as `\`, so `"/x"` and `"D:/x"` are absolute, and a drive without a root (`"D:x"`, `"D:"`) is not.
 
 #### File Inspection Functions
 
@@ -1735,7 +1735,7 @@ File and directory names are UTF-8 like every other string. On Windows a program
 * **`OS.IP$() -> STRING`**: Returns the primary local IPv4 address of the machine.
 * **`OS.LOAD() -> Number`**: The CPU load of the whole machine in percent (0 to 100), measured between this call and the previous one; the first call of a program measures over a tenth of a second. A loop that asks every two seconds gets the load of those two seconds. Windows, Linux and macOS.
 * **`SYS.MEMORY() -> map`**: The physical memory of the machine in bytes: `"total"`, and `"free"` for what programs can still have without the system swapping (on Linux `MemAvailable`, on macOS free, inactive and purgeable pages). Windows, Linux and macOS.
-* **`OS.FEATURE(name$) -> BOOLEAN`**: Returns `TRUE` when the running binary advertises the named build feature, `FALSE` otherwise. Useful to gate code paths the current backend cannot run, for example programs that should skip reactive variables or `EXECUTE`/`EVAL` blocks when running from a natively compiled `.exe`. Recognised feature names: `"NATIVEC"` (running from `--compile` output), `"INTERPRETER"` (running in the VM), `"COM"`, `"HTTP"`, `"NET"`, `"SERIAL"`, `"GFX"`, `"IMGUI"`, `"FORMS"`, `"OPENGL"`, `"MESHOPT"` (glTF meshopt compression, see Compressed glTF), `"MINIAUDIO"`, `"FX"`, `"MIDI"`, `"LLM"`, `"ONNX"`, `"SQLITE"`, `"PYTHON"`, `"UIA"` (Windows UI Automation, see UI Automation), `"MCPSERVER"` (`--mcp` over stdio), `"LLVMC"` (compiler available). Unknown names return `FALSE`.
+* **`OS.FEATURE(name$) -> BOOLEAN`**: Returns `TRUE` when the running binary advertises the named build feature, `FALSE` otherwise. Useful to gate code paths the current backend cannot run, for example programs that should skip reactive variables or `EXECUTE`/`EVAL` blocks when running from a natively compiled `.exe`. Recognised feature names: `"NATIVEC"` (running from `--compile` output), `"INTERPRETER"` (running in the VM), `"COM"`, `"HTTP"`, `"NET"`, `"SERIAL"`, `"GFX"`, `"IMGUI"`, `"FORMS"`, `"OPENGL"`, `"JOLT"` (the physics engine behind `PHYSICS.*`), `"MESHOPT"` (glTF meshopt compression, see Compressed glTF), `"MINIAUDIO"`, `"FX"`, `"MIDI"`, `"LLM"`, `"ONNX"`, `"SQLITE"`, `"PYTHON"`, `"UIA"` (Windows UI Automation, see UI Automation), `"MCPSERVER"` (`--mcp` over stdio), `"LLVMC"` (compiler available). Unknown names return `FALSE`.
 
     ```basic
     IF NOT OS.FEATURE("NATIVEC") THEN
@@ -2553,7 +2553,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
   * If the pattern contains capture groups, it returns a 2D array where each row contains the groups for a single match.
 * **`REGEX.REPLACE$(pattern$, text$, replacement$) -> String`**: Replaces all occurrences of `pattern$` in `text$` with `replacement$`. The replacement string can use backreferences like `$1`, `$2` to insert captured group content.
 
-* **`REGEX_MATCH(pattern$, text$)`**, **`REGEX_REPLACE$(text$, pattern$, replacement$)`**: The underscore forms, accepted for backwards compatibility. `REGEX_MATCH` is `REGEX.MATCH`; `REGEX_REPLACE$` is `REGEX.REPLACE$` with the text first and the pattern second.
+* **`REGEX_MATCH(text$, pattern$)`**, **`REGEX_REPLACE$(text$, pattern$, replacement$)`**: The underscore forms, accepted for backwards compatibility, both with the text first and the pattern second. `REGEX_MATCH` answers the parts of the text the pattern matches as an array, empty when there is none: `REGEX_MATCH("ab12cd", "[0-9]+")` is `["12"]`. `REGEX_REPLACE$` is `REGEX.REPLACE$` with its first two arguments swapped.
 * A pattern that does not compile (an unclosed `(` or `[`, for example) is an error that names the pattern, in `REGEX.MATCH`, `REGEX.FINDALL` and `REGEX.REPLACE$` and in the underscore forms: `REGEX.MATCH("(", "x")` raises an error whose `ERRMSG$` holds `REGEX: "(" is not a valid regular expression`. A pattern that compiles and finds nothing is no error: `REGEX.MATCH` answers `FALSE`, `REGEX.FINDALL` an empty array, `REGEX.REPLACE$` the text.
 * The regex functions read the pattern, the text and the replacement over their full byte length: a NUL byte (`CHR$(0)`) is a byte like any other, a NUL in the pattern matches a NUL in the text, and matches, groups and results keep it. Both backends answer alike.
 
@@ -2613,7 +2613,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`QR(matrix) -> map`**: Householder QR decomposition. Returns `{ "q", "r" }` (Eigen).
 * **`EIG(square matrix) -> map`**: Eigen-decomposition. Returns `{ "eigenvalues", "eigenvectors" }`; eigenvalues are an `[n][2]` array of `[real, imag]` pairs and eigenvectors an `[n][n][2]` complex array (Eigen EigenSolver).
 * **`FFT(signal) -> array`** / **`IFFT(spectrum) -> array`**: Fast Fourier transform and its inverse. Input is a 1-D array of reals (or `[real, imag]` pairs); the result is an `[N][2]` array of complex `[real, imag]` pairs. Any length N (Eigen unsupported/FFT, kissfft backend).
-* **`NORMALIZE(array) -> array`**: Scales the elements of a numeric array to the range [0.0, 1.0].
+* **`NORMALIZE(array) -> array`**: Scales the elements of a numeric array to the range [0.0, 1.0]. For the length of a vector write `SQR(SUM(v * v))`, for the unit vector `v / SQR(SUM(v * v))`.
 * **`UNIQUE(array) -> array`**: Returns a new array containing only the unique elements from the source.
 * **`SHUFFLE(array) -> array`**: Returns a new array with the elements of the source array randomly shuffled.
 * **`FIND_IN_ARRAY(array, value) -> number`**: Finds the first 0-based index of a value in an array. Returns -1 if not found.
@@ -4173,7 +4173,7 @@ The `AUDIO.*` family provides file-based playback for sound effects (WAV) and mu
 
 ##### Music
 
-* **`AUDIO.LOADMUS(path$) -> music_id`**: Loads a music file (MP3, OGG, FLAC, etc.) as a streaming music track.
+* **`AUDIO.LOADMUS(path$) -> music_id`**: Loads a music file (MP3, OGG, FLAC, etc.) as a streaming music track. A Standard MIDI file (`.mid`) is not taken: play a score through `MIDI.*` (build flag MIDI) or on the built-in synth with `SOUND.MIDIIN`.
 * **`AUDIO.PLAYMUS(music_id, [loops=-1])`**: Starts playing the music. `-1` (default) loops forever, `0` plays once.
 * **`AUDIO.STOPMUS`**: Halts the current music track.
 * **`AUDIO.PAUSEMUS`** / **`AUDIO.RESUMEMUS`**: Pauses/resumes the music track.

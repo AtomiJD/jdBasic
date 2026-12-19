@@ -103,7 +103,7 @@ count from 0. A builtin that is nowhere in this file does not exist.
 
 ## Regular Expression Functions
 
-`REGEX.MATCH(pattern$, text$) -> Boolean or Array` · `REGEX.FINDALL(pattern$, text$) -> Array` · `REGEX.REPLACE$(pattern$, text$, replacement$) -> String` · `REGEX_MATCH(pattern$, text$)` · `REGEX_REPLACE$(text$, pattern$, replacement$)`
+`REGEX.MATCH(pattern$, text$) -> Boolean or Array` · `REGEX.FINDALL(pattern$, text$) -> Array` · `REGEX.REPLACE$(pattern$, text$, replacement$) -> String` · `REGEX_MATCH(text$, pattern$)` · `REGEX_REPLACE$(text$, pattern$, replacement$)`
 
 ## Array & Matrix Functions
 

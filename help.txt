@@ -332,7 +332,7 @@ Description: Initialises the audio subsystem (mixer opens at 44.1 kHz, stereo). 
 
 [AUDIO.LOADMUS]
 Syntax: AUDIO.LOADMUS(path$) -> music_id
-Description: Loads a streaming music file (MP3, OGG, FLAC, etc.).
+Description: Loads a streaming music file (MP3, OGG, FLAC, etc.). No Standard MIDI file: use MIDI.* or SOUND.MIDIIN.
 
 [AUDIO.LOADWAV]
 Syntax: AUDIO.LOADWAV(path$) -> sfx_id
@@ -1702,8 +1702,8 @@ Syntax: REACT_BIND(var_name$, formula$)
 Description: Binds a global variable to a formula string at runtime, equivalent to writing var -> formula in source.
 
 [REGEX_MATCH]
-Syntax: REGEX_MATCH(pattern$, text$) -> boolean or array
-Description: Back-compatible form of REGEX.MATCH. Returns TRUE/FALSE, or the captured groups if the pattern has any.
+Syntax: REGEX_MATCH(text$, pattern$) -> array
+Description: Back-compatible form with the text first. Answers the parts of the text the pattern matches as an array, empty when there is none.
 
 [REGEX_REPLACE$]
 Syntax: REGEX_REPLACE$(text$, pattern$, replacement$) -> string$
