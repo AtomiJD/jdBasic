@@ -3246,6 +3246,9 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
 // Parameters of the module SUB or FUNC being renamed that may hold a
 // function reference.
 static thread_local std::unordered_set<std::string> t_module_ref_params;
+// Those of them the SUB or FUNC calls through, and the names they take.
+static thread_local std::unordered_set<std::string> t_module_called_params;
+static thread_local std::unordered_set<std::string> t_module_param_renames;
 
 void Parser::module_rename_expr(Expr& expr,
     const std::unordered_map<std::string, std::string>& func_map,
@@ -3293,6 +3296,8 @@ void Parser::module_rename_expr(Expr& expr,
                 // entry - every dispatch dies with "Undefined function".
                 auto vit = var_map.find(expr.func_name);
                 if (vit != var_map.end()) expr.func_name = vit->second;
+                else if (t_module_ref_params.count(expr.func_name))
+                    t_module_called_params.insert(expr.func_name);
             }
             // Recurse into args
             for (auto& a : expr.args) module_rename_expr(*a, func_map, var_map);
@@ -3322,8 +3327,31 @@ void Parser::module_rename_expr(Expr& expr,
         case ExprKind::LAMBDA_EXPR: {
             auto outer_refs = t_module_ref_params;
             for (auto& p : expr.lambda_params) t_module_ref_params.erase(p);
-            if (expr.left) module_rename_expr(*expr.left, func_map, var_map);
-            if (expr.right) module_rename_expr(*expr.right, func_map, var_map);
+            // The right side of a pipe that is a bare name is called.
+            if (expr.kind == ExprKind::PIPE_EXPR && expr.right &&
+                expr.right->kind == ExprKind::VARIABLE && !var_map.count(expr.right->str_val) &&
+                t_module_ref_params.count(expr.right->str_val))
+                t_module_called_params.insert(expr.right->str_val);
+            // A parameter of the lambda hides a renamed parameter of the
+            // SUB or FUNC around it; a captured one takes its new name.
+            const auto* inner = &var_map;
+            std::unordered_map<std::string, std::string> narrowed;
+            if (!t_module_param_renames.empty()) {
+                bool hides = false;
+                for (auto& p : expr.lambda_params) hides = hides || t_module_param_renames.count(p);
+                if (hides) {
+                    narrowed = var_map;
+                    for (auto& p : expr.lambda_params)
+                        if (t_module_param_renames.count(p)) narrowed.erase(p);
+                    inner = &narrowed;
+                }
+                for (auto& c : expr.lambda_captures) {
+                    auto cit = t_module_param_renames.count(c) ? var_map.find(c) : var_map.end();
+                    if (cit != var_map.end()) c = cit->second;
+                }
+            }
+            if (expr.left) module_rename_expr(*expr.left, func_map, *inner);
+            if (expr.right) module_rename_expr(*expr.right, func_map, *inner);
             t_module_ref_params = std::move(outer_refs);
             break;
         }
@@ -3351,6 +3379,7 @@ void Parser::module_rename_stmt(Stmt& stmt,
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) stmt.func_name = it->second;
         t_module_ref_params.clear();
+        t_module_called_params.clear();
         for (auto& p : stmt.params())
             if (p.as_variant || (p.type == VarType::NONE && p.type_name.empty() && p.name.back() != '$'))
                 t_module_ref_params.insert(p.name);
@@ -3451,7 +3480,26 @@ void Parser::module_rename_stmt(Stmt& stmt,
     for (auto& s : stmt.body) module_rename_stmt(*s, func_map, var_map);
     for (auto& s : stmt.catch_body()) module_rename_stmt(*s, func_map, var_map);
     for (auto& s : stmt.finally_body()) module_rename_stmt(*s, func_map, var_map);
-    if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) t_module_ref_params.clear();
+    if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) {
+        t_module_ref_params.clear();
+        // A parameter the body calls through takes a name no FUNC or SUB
+        // of the importing program can have, so the call means the
+        // parameter on both backends.
+        if (!t_module_called_params.empty() && t_module_param_renames.empty() && stmt.x) {
+            std::unordered_map<std::string, std::string> renames;
+            for (auto& p : stmt.x->params)
+                if (t_module_called_params.count(p.name)) {
+                    renames[p.name] = "__arg__" + p.name;
+                    t_module_param_renames.insert(p.name);
+                    p.name = renames[p.name];
+                }
+            t_module_called_params.clear();
+            static const std::unordered_map<std::string, std::string> no_funcs;
+            for (auto& s : stmt.body) module_rename_stmt(*s, no_funcs, renames);
+            t_module_param_renames.clear();
+        }
+        t_module_called_params.clear();
+    }
 }
 
 // ── Postfix parsing ─────────────────────────────────────────────

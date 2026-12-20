@@ -1163,9 +1163,13 @@ it. A parameter of another declared type (`dbl AS DOUBLE`) is no reference,
 and `Dbl(5)` beside it calls the FUNC; a parameter that shares the name and
 is only read, passed on or tested with `TYPEOF` is fine too. `-c` refuses a
 parameter without a type before it comes to this rule.
-A FUNC of the program and a parameter of an imported module do not meet
-under this rule: a module names the parameters it calls so that no program
-FUNC is likely to share the name (`guess_fn`).
+A FUNC or SUB of the program and a parameter of an imported module do not
+meet: inside a module, a call through a parameter that may hold a function
+reference always calls what the parameter holds, whatever FUNC or SUB the
+importing program has under that name. With `SUB Run(handler AS VARIANT, v)`
+in a module and `FUNC Handler(v)` in the program, `Run(Other@, 5)` calls
+`Other`, and `handler(v)`, `v |> handler` and a lambda in `Run` that calls
+`handler` all go through the parameter, on both backends.
 
 **Lambda Function Closures with USE()**
 
