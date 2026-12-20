@@ -6075,6 +6075,19 @@ int64_t jdb_map_count(JdbMap* m) {
     return m ? m->count : 0;
 }
 
+// The keys of a map as a new array of texts, in the order they were set.
+JdbArray* jdb_map_keys(JdbMap* m) {
+    auto* arr = jdb_array_new(m ? m->count : 0);
+    // A failed allocation answers an empty array and has set the error.
+    for (int64_t i = 0; i < arr->length; i++) {
+        intptr_t ptr = (intptr_t)_strdup(m->keys[i] ? m->keys[i] : "");
+        if (!ptr) jdb_fatal_oom();
+        memcpy(&arr->data[i], &ptr, sizeof(double));
+    }
+    arr->flags |= 3;
+    return arr;
+}
+
 // Used by the codegen for nested-map / array-typed fields. The caller is
 // responsible for knowing the real type - the map itself doesn't expose
 // per-field tags through this entry point.

@@ -1,0 +1,689 @@
+' MAP.SIZE and MAP.KEYS in a program that declares AS VARIANT: a map
+' variable, a parameter, a local, a map read out of another map, a map in a
+' VARIANT and in an array cell, a map from JSON.PARSE / MAP.FROM, the order
+' of the keys, the independence of the answered array, shared references,
+' the heap over 20000 passes and the time of 2000 calls on a map that holds
+' a large array.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM anyHeld AS VARIANT = 0
+
+FUNC SizeOfV(holderV AS VARIANT) AS INTEGER
+    RETURN MAP.SIZE(holderV)
+ENDFUNC
+
+FUNC KeyTextV(holderV AS VARIANT) AS STRING
+    RETURN JOIN(MAP.KEYS(holderV), ",")
+ENDFUNC
+
+FUNC SizeOfM(shelf AS MAP) AS INTEGER
+    RETURN MAP.SIZE(shelf)
+ENDFUNC
+
+FUNC KeyTextM(shelf AS MAP) AS STRING
+    RETURN JOIN(MAP.KEYS(shelf), ",")
+ENDFUNC
+
+FUNC KeyListOf(shelf AS MAP) AS ARRAY
+    RETURN MAP.KEYS(shelf)
+ENDFUNC
+
+FUNC MakeTriple() AS MAP
+    DIM built AS MAP = {"r": 1, "g": 2, "b": 3}
+    RETURN built
+ENDFUNC
+
+' 1. AS MAP at top level, as a parameter of a SUB and a FUNC, a local in a SUB
+DIM topMap AS MAP = {"alpha": 1, "beta": "two", "gamma": 3.5}
+Check(MAP.SIZE(topMap) = 3, "AS MAP at top level: MAP.SIZE is the number of keys, 3")
+Check(LEN(MAP.KEYS(topMap)) = 3, "AS MAP at top level: MAP.KEYS holds one element per key, 3")
+Check(JOIN(MAP.KEYS(topMap), ",") = "alpha,beta,gamma", "AS MAP at top level: MAP.KEYS answers the keys in the order they were first set")
+Check(MAP.KEYS(topMap)[0] = "alpha", "AS MAP at top level: the first key is alpha")
+Check(MAP.KEYS(topMap)[2] = "gamma", "AS MAP at top level: the last key is gamma")
+Check(TYPEOF(MAP.KEYS(topMap)[1]) = "STRING", "AS MAP at top level: a key is a text")
+Check(SizeOfM(topMap) = 3, "AS MAP parameter of a FUNC: MAP.SIZE is 3")
+Check(KeyTextM(topMap) = "alpha,beta,gamma", "AS MAP parameter of a FUNC: MAP.KEYS answers the keys in order")
+
+SUB ParamChecks(shelf AS MAP)
+    Check(MAP.SIZE(shelf) = 3, "AS MAP parameter of a SUB: MAP.SIZE is 3")
+    Check(LEN(MAP.KEYS(shelf)) = 3, "AS MAP parameter of a SUB: MAP.KEYS holds 3 elements")
+    Check(JOIN(MAP.KEYS(shelf), ",") = "alpha,beta,gamma", "AS MAP parameter of a SUB: MAP.KEYS answers the keys in order")
+ENDSUB
+ParamChecks(topMap)
+
+SUB LocalChecks()
+    DIM localMap AS MAP = {"one": 1, "two": 2}
+    Check(MAP.SIZE(localMap) = 2, "a local map in a SUB: MAP.SIZE is 2")
+    Check(JOIN(MAP.KEYS(localMap), ",") = "one,two", "a local map in a SUB: MAP.KEYS answers the keys in order")
+    localMap{"three"} = 3
+    Check(MAP.SIZE(localMap) = 3, "a local map in a SUB: MAP.SIZE is 3 after a third key is set")
+    Check(JOIN(MAP.KEYS(localMap), ",") = "one,two,three", "a local map in a SUB: the new key is the last of MAP.KEYS")
+    DIM localEmpty AS MAP = {}
+    Check(MAP.SIZE(localEmpty) = 0, "a local empty map in a SUB: MAP.SIZE is 0")
+    Check(LEN(MAP.KEYS(localEmpty)) = 0, "a local empty map in a SUB: MAP.KEYS holds no element")
+ENDSUB
+LocalChecks()
+
+Check(MAP.SIZE(MakeTriple()) = 3, "the map a FUNC answers: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(MakeTriple()), ",") = "r,g,b", "the map a FUNC answers: MAP.KEYS answers the keys in order")
+Check(MAP.SIZE({"p": 1, "s": 2}) = 2, "a map literal written in place: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS({"p": 1, "s": 2}), ",") = "p,s", "a map literal written in place: MAP.KEYS answers the keys in order")
+
+' 2. a map read out of another map into a local
+DIM leafMap AS MAP = {"leafkey": 10, "second": 20}
+DIM midMap AS MAP = {"y": leafMap, "midkey": 1, "midtwo": 2}
+DIM rootMap AS MAP = {"x": midMap, "rootkey": 1, "r2": 2, "r3": 3}
+DIM topHolder AS MAP = {"r": rootMap}
+
+DIM innerTop AS MAP = rootMap{"x"}
+Check(MAP.SIZE(innerTop) = 3, "a map read out of a map at top level: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(innerTop), ",") = "y,midkey,midtwo", "a map read out of a map at top level: MAP.KEYS answers its own keys in order")
+Check(MAP.SIZE(rootMap{"x"}) = 3, "a field of a map written in place: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(rootMap{"x"}), ",") = "y,midkey,midtwo", "a field of a map written in place: MAP.KEYS answers its keys in order")
+
+SUB NestedChecks(holder AS MAP)
+    DIM level1 AS MAP = holder{"r"}
+    Check(MAP.SIZE(level1) = 4, "one level deep in a SUB: MAP.SIZE is 4")
+    Check(JOIN(MAP.KEYS(level1), ",") = "x,rootkey,r2,r3", "one level deep in a SUB: MAP.KEYS answers the keys in order")
+    DIM level2 AS MAP = holder{"r"}{"x"}
+    Check(MAP.SIZE(level2) = 3, "two levels deep in a SUB: MAP.SIZE is 3")
+    Check(JOIN(MAP.KEYS(level2), ",") = "y,midkey,midtwo", "two levels deep in a SUB: MAP.KEYS answers the keys in order")
+    DIM level3 AS MAP = holder{"r"}{"x"}{"y"}
+    Check(MAP.SIZE(level3) = 2, "three levels deep in a SUB: MAP.SIZE is 2")
+    Check(JOIN(MAP.KEYS(level3), ",") = "leafkey,second", "three levels deep in a SUB: MAP.KEYS answers the keys in order")
+    Check(MAP.KEYS(level3)[1] = "second", "three levels deep in a SUB: the last key is second")
+    DIM stepA AS MAP = level1{"x"}
+    DIM stepB AS MAP = stepA{"y"}
+    Check(MAP.SIZE(stepB) = 2, "three levels, one local per level: MAP.SIZE is 2")
+    Check(JOIN(MAP.KEYS(stepB), ",") = "leafkey,second", "three levels, one local per level: MAP.KEYS answers the keys in order")
+ENDSUB
+NestedChecks(topHolder)
+
+DIM partNames AS ARRAY = ["wheel", "frame", "bell"]
+DIM partStock AS MAP = {}
+partStock{"wheel"} = {"qty": 2, "spokes": 36, "rim": {"width": 2, "alloy": 1, "holes": 36}}
+partStock{"frame"} = {"qty": 1}
+partStock{"bell"} = {}
+
+FUNC FieldTotal(stock AS MAP, labels AS ARRAY) AS INTEGER
+    DIM fields AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(labels) - 1
+        DIM onePart AS MAP = stock{labels[k]}
+        fields = fields + MAP.SIZE(onePart)
+    NEXT k
+    RETURN fields
+ENDFUNC
+
+FUNC FieldNames(stock AS MAP, labels AS ARRAY) AS STRING
+    DIM gathered AS STRING = ""
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(labels) - 1
+        DIM onePart AS MAP = stock{labels[k]}
+        gathered = gathered + "[" + JOIN(MAP.KEYS(onePart), ",") + "]"
+    NEXT k
+    RETURN gathered
+ENDFUNC
+
+Check(FieldTotal(partStock, partNames) = 4, "outer key from an array cell: the three inner maps have 3 + 1 + 0 = 4 keys")
+Check(FieldNames(partStock, partNames) = "[qty,spokes,rim][qty][]", "outer key from an array cell: MAP.KEYS of each inner map in order")
+DIM cellPart AS MAP = partStock{partNames[0]}
+Check(MAP.SIZE(cellPart) = 3, "outer key from the first array cell at top level: MAP.SIZE is 3")
+DIM lastPart AS MAP = partStock{partNames[2]}
+Check(MAP.SIZE(lastPart) = 0, "outer key from the last array cell: an empty inner map answers 0")
+Check(LEN(MAP.KEYS(lastPart)) = 0, "outer key from the last array cell: MAP.KEYS of an empty inner map holds no element")
+DIM rimPart AS MAP = partStock{partNames[0]}{"rim"}
+Check(MAP.SIZE(rimPart) = 3, "outer key from an array cell, two levels deep: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(rimPart), ",") = "width,alloy,holes", "outer key from an array cell, two levels deep: MAP.KEYS answers the keys in order")
+
+' 3. a map held in a VARIANT, and in an array cell
+anyHeld = topMap
+Check(MAP.SIZE(anyHeld) = 3, "a map held in a VARIANT: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(anyHeld), ",") = "alpha,beta,gamma", "a map held in a VARIANT: MAP.KEYS answers the keys in order")
+Check(SizeOfV(anyHeld) = 3, "a map held in a VARIANT parameter: MAP.SIZE is 3")
+Check(KeyTextV(anyHeld) = "alpha,beta,gamma", "a map held in a VARIANT parameter: MAP.KEYS answers the keys in order")
+Check(SizeOfV(topMap) = 3, "an AS MAP variable given to a VARIANT parameter: MAP.SIZE is 3")
+Check(KeyTextV(topMap) = "alpha,beta,gamma", "an AS MAP variable given to a VARIANT parameter: MAP.KEYS answers the keys in order")
+DIM literalHeld AS VARIANT = {"p": 1, "r": 2}
+Check(MAP.SIZE(literalHeld) = 2, "a VARIANT set from a map literal: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS(literalHeld), ",") = "p,r", "a VARIANT set from a map literal: MAP.KEYS answers the keys in order")
+DIM nestedHeld AS VARIANT = rootMap{"x"}
+Check(MAP.SIZE(nestedHeld) = 3, "a VARIANT set from a map read out of a map: MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(nestedHeld), ",") = "y,midkey,midtwo", "a VARIANT set from a map read out of a map: MAP.KEYS answers the keys in order")
+DIM emptyHeld AS VARIANT = {}
+Check(MAP.SIZE(emptyHeld) = 0, "a VARIANT set from an empty map: MAP.SIZE is 0")
+Check(LEN(MAP.KEYS(emptyHeld)) = 0, "a VARIANT set from an empty map: MAP.KEYS holds no element")
+Check(SizeOfV(emptyHeld) = 0, "an empty map through a VARIANT parameter: MAP.SIZE is 0")
+
+DIM mapCells AS ARRAY = [{"a": 1}, {"b": 2, "c": 3}, {}]
+Check(MAP.SIZE(mapCells[0]) = 1, "a map in the first array cell: MAP.SIZE is 1")
+Check(MAP.SIZE(mapCells[1]) = 2, "a map in an array cell: MAP.SIZE is 2")
+Check(MAP.SIZE(mapCells[2]) = 0, "an empty map in the last array cell: MAP.SIZE is 0")
+Check(JOIN(MAP.KEYS(mapCells[1]), ",") = "b,c", "a map in an array cell: MAP.KEYS answers the keys in order")
+Check(LEN(MAP.KEYS(mapCells[2])) = 0, "an empty map in the last array cell: MAP.KEYS holds no element")
+DIM cellIndex AS INTEGER = 1
+Check(MAP.SIZE(mapCells[cellIndex]) = 2, "a map in an array cell picked by a variable: MAP.SIZE is 2")
+Check(MAP.KEYS(mapCells[cellIndex - 1])[0] = "a", "a map in an array cell picked by an expression: the first key is a")
+DIM fromCell AS MAP = mapCells[1]
+Check(MAP.SIZE(fromCell) = 2, "a map read out of an array cell into a local: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS(fromCell), ",") = "b,c", "a map read out of an array cell into a local: MAP.KEYS answers the keys in order")
+Check(SizeOfV(mapCells[1]) = 2, "a map in an array cell given to a VARIANT parameter: MAP.SIZE is 2")
+
+' 4. a map from JSON.PARSE / MAP.FROM, and a map of the program stored inside one
+DIM jsonText AS STRING = "{" + q + "name" + q + ": " + q + "bolt" + q + ", " + q + "dims" + q + ": {" + q + "w" + q + ": 2, " + q + "h" + q + ": 3}, " + q + "tags" + q + ": [1, 2]}"
+DIM parsedMap AS MAP = JSON.PARSE(jsonText)
+Check(MAP.SIZE(parsedMap) = 3, "a map from JSON.PARSE: MAP.SIZE is 3")
+Check(LEN(MAP.KEYS(parsedMap)) = 3, "a map from JSON.PARSE: MAP.KEYS holds 3 elements")
+Check(JOIN(SORT(MAP.KEYS(parsedMap)), ",") = "dims,name,tags", "a map from JSON.PARSE: MAP.KEYS holds each key exactly once")
+Check(TYPEOF(MAP.KEYS(parsedMap)[0]) = "STRING", "a map from JSON.PARSE: a key is a text")
+DIM parsedInner AS MAP = parsedMap{"dims"}
+Check(MAP.SIZE(parsedInner) = 2, "a nested object from JSON.PARSE read into a local: MAP.SIZE is 2")
+Check(JOIN(SORT(MAP.KEYS(parsedInner)), ",") = "h,w", "a nested object from JSON.PARSE read into a local: MAP.KEYS holds each key exactly once")
+DIM parsedHeld AS VARIANT = JSON.PARSE(jsonText)
+Check(MAP.SIZE(parsedHeld) = 3, "JSON.PARSE held in a VARIANT: MAP.SIZE is 3")
+Check(JOIN(SORT(MAP.KEYS(parsedHeld)), ",") = "dims,name,tags", "JSON.PARSE held in a VARIANT: MAP.KEYS holds each key exactly once")
+Check(MAP.SIZE(JSON.PARSE(jsonText)) = 3, "JSON.PARSE written in place: MAP.SIZE is 3")
+Check(LEN(MAP.KEYS(JSON.PARSE(jsonText))) = 3, "JSON.PARSE written in place: MAP.KEYS holds 3 elements")
+Check(MAP.SIZE(JSON.PARSE("{}")) = 0, "JSON.PARSE of an empty object: MAP.SIZE is 0")
+
+DIM fromMap AS MAP = MAP.FROM(jsonText)
+Check(MAP.SIZE(fromMap) = 3, "a map from MAP.FROM: MAP.SIZE is 3")
+Check(JOIN(SORT(MAP.KEYS(fromMap)), ",") = "dims,name,tags", "a map from MAP.FROM: MAP.KEYS holds each key exactly once")
+DIM fromInner AS MAP = fromMap{"dims"}
+Check(MAP.SIZE(fromInner) = 2, "a nested object from MAP.FROM read into a local: MAP.SIZE is 2")
+Check(JOIN(SORT(MAP.KEYS(fromInner)), ",") = "h,w", "a nested object from MAP.FROM read into a local: MAP.KEYS holds each key exactly once")
+Check(MAP.SIZE(MAP.FROM("{}")) = 0, "MAP.FROM of an empty object: MAP.SIZE is 0")
+Check(LEN(MAP.KEYS(MAP.FROM("{}"))) = 0, "MAP.FROM of an empty object: MAP.KEYS holds no element")
+
+DIM nativeIn AS MAP = {"made": "here", "n": 5}
+parsedMap{"extra"} = nativeIn
+fromMap{"extra"} = nativeIn
+Check(MAP.SIZE(parsedMap) = 4, "a JSON.PARSE map has 4 keys after a map of the program was stored in it")
+Check(MAP.KEYS(parsedMap)[3] = "extra", "a key set on a JSON.PARSE map afterwards is the last of MAP.KEYS")
+Check(MAP.SIZE(fromMap) = 4, "a MAP.FROM map has 4 keys after a map of the program was stored in it")
+Check(MAP.KEYS(fromMap)[LEN(MAP.KEYS(fromMap)) - 1] = "extra", "a key set on a MAP.FROM map afterwards is the last of MAP.KEYS")
+DIM backOut AS MAP = parsedMap{"extra"}
+Check(MAP.SIZE(backOut) = 2, "a map of the program stored in a JSON.PARSE map and read back: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS(backOut), ",") = "made,n", "a map of the program stored in a JSON.PARSE map and read back: MAP.KEYS in order")
+DIM backOut2 AS MAP = fromMap{"extra"}
+Check(MAP.SIZE(backOut2) = 2, "a map of the program stored in a MAP.FROM map and read back: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS(backOut2), ",") = "made,n", "a map of the program stored in a MAP.FROM map and read back: MAP.KEYS in order")
+
+SUB ParsedChecks(src AS MAP)
+    DIM kept AS MAP = src{"extra"}
+    Check(MAP.SIZE(kept) = 2, "in a SUB, a map of the program out of a parsed map: MAP.SIZE is 2")
+    Check(JOIN(MAP.KEYS(kept), ",") = "made,n", "in a SUB, a map of the program out of a parsed map: MAP.KEYS in order")
+    DIM dims AS MAP = src{"dims"}
+    Check(MAP.SIZE(dims) = 2, "in a SUB, a parsed object out of a parsed map: MAP.SIZE is 2")
+    Check(JOIN(SORT(MAP.KEYS(dims)), ",") = "h,w", "in a SUB, a parsed object out of a parsed map: MAP.KEYS holds each key exactly once")
+    Check(MAP.SIZE(src) = 4, "in a SUB, a parsed map as a parameter: MAP.SIZE is 4")
+ENDSUB
+ParsedChecks(parsedMap)
+ParsedChecks(fromMap)
+
+' 5. empty, one key, 20 keys, 100 keys
+DIM emptyMap AS MAP = {}
+Check(MAP.SIZE(emptyMap) = 0, "an empty map answers 0")
+Check(LEN(MAP.KEYS(emptyMap)) = 0, "MAP.KEYS of an empty map holds no element")
+Check(SizeOfM(emptyMap) = 0, "an empty map as a parameter answers 0")
+Check(LEN(KeyListOf(emptyMap)) = 0, "MAP.KEYS of an empty map as a parameter holds no element")
+DIM unsetMap AS MAP
+Check(MAP.SIZE(unsetMap) = 0, "a map declared without a value answers 0")
+DIM emptyVisits AS INTEGER = 0
+FOR EACH emptyKey IN MAP.KEYS(emptyMap)
+    emptyVisits = emptyVisits + 1
+NEXT
+Check(emptyVisits = 0, "FOR EACH over MAP.KEYS of an empty map visits nothing")
+
+DIM oneMap AS MAP = {"only": 1}
+Check(MAP.SIZE(oneMap) = 1, "a map of one key: MAP.SIZE is 1")
+Check(LEN(MAP.KEYS(oneMap)) = 1, "a map of one key: MAP.KEYS holds 1 element")
+Check(MAP.KEYS(oneMap)[0] = "only", "a map of one key: the element is that key")
+Check(JOIN(MAP.KEYS(oneMap), ",") = "only", "a map of one key: JOIN of MAP.KEYS is that key")
+
+DIM twentyMap AS MAP = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8, "i": 9, "j": 10, "k": 11, "l": 12, "m": 13, "n": 14, "o": 15, "p": 16, "q": 17, "r": 18, "s": 19, "t": 20}
+Check(MAP.SIZE(twentyMap) = 20, "a map of 20 keys: MAP.SIZE is 20")
+Check(LEN(MAP.KEYS(twentyMap)) = 20, "a map of 20 keys: MAP.KEYS holds 20 elements")
+Check(JOIN(MAP.KEYS(twentyMap), ",") = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t", "a map of 20 keys: MAP.KEYS answers them in the order they were first set")
+Check(MAP.KEYS(twentyMap)[19] = "t", "a map of 20 keys: the last key is t")
+
+DIM backMap AS MAP = {}
+DIM backText AS STRING = ""
+DIM backStep AS INTEGER
+FOR backStep = 20 TO 1 STEP -1
+    backMap{"z" + STR$(backStep)} = backStep
+    IF backText <> "" THEN backText = backText + ","
+    backText = backText + "z" + STR$(backStep)
+NEXT backStep
+Check(MAP.SIZE(backMap) = 20, "20 keys set from the highest down: MAP.SIZE is 20")
+Check(JOIN(MAP.KEYS(backMap), ",") = backText, "20 keys set from the highest down: MAP.KEYS answers them in the order they were set")
+
+DIM hundredMap AS MAP = {}
+DIM hundredText AS STRING = ""
+DIM fill AS INTEGER
+FOR fill = 1 TO 100
+    hundredMap{"key" + STR$(fill)} = fill * 2
+    IF fill > 1 THEN hundredText = hundredText + ","
+    hundredText = hundredText + "key" + STR$(fill)
+NEXT fill
+Check(MAP.SIZE(hundredMap) = 100, "100 keys built in a loop: MAP.SIZE is 100")
+Check(LEN(MAP.KEYS(hundredMap)) = 100, "100 keys built in a loop: MAP.KEYS holds 100 elements")
+Check(JOIN(MAP.KEYS(hundredMap), ",") = hundredText, "100 keys built in a loop: MAP.KEYS answers them in the order they were set")
+Check(MAP.KEYS(hundredMap)[0] = "key" + STR$(1), "100 keys built in a loop: the first key is the first one set")
+Check(MAP.KEYS(hundredMap)[99] = "key" + STR$(100), "100 keys built in a loop: the last key is the last one set")
+Check(LEN(UNIQUE(MAP.KEYS(hundredMap))) = 100, "100 keys built in a loop: each key is in MAP.KEYS exactly once")
+DIM hundredSum AS INTEGER = 0
+FOR EACH hundredKey IN MAP.KEYS(hundredMap)
+    hundredSum = hundredSum + hundredMap{hundredKey}
+NEXT
+Check(hundredSum = 10100, "100 keys built in a loop: the values read by the keys of MAP.KEYS add up to 10100")
+
+' the order of the keys
+DIM orderMap AS MAP = {}
+orderMap{"b"} = 1
+orderMap{"a"} = 2
+orderMap{"c"} = 3
+Check(JOIN(MAP.KEYS(orderMap), ",") = "b,a,c", "MAP.KEYS visits the keys in the order they were first set")
+DIM walkText AS STRING = ""
+FOR EACH walkKey IN orderMap
+    walkText = walkText + walkKey + ";"
+NEXT
+Check(walkText = "b;a;c;", "FOR EACH over a map visits the keys in the order they were first set")
+orderMap{"b"} = 9
+Check(JOIN(MAP.KEYS(orderMap), ",") = "b,a,c", "a key set again keeps its place in MAP.KEYS")
+Check(MAP.SIZE(orderMap) = 3, "a key set again does not change MAP.SIZE")
+walkText = ""
+FOR EACH walkKey2 IN orderMap
+    walkText = walkText + walkKey2 + ";"
+NEXT
+Check(walkText = "b;a;c;", "a key set again keeps its place in FOR EACH over the map")
+MAP.DELETE orderMap, "b"
+orderMap{"b"} = 5
+Check(JOIN(MAP.KEYS(orderMap), ",") = "a,c,b", "a key deleted and set again goes to the end of MAP.KEYS")
+Check(MAP.SIZE(orderMap) = 3, "a key deleted and set again: MAP.SIZE is 3 again")
+walkText = ""
+FOR EACH walkKey3 IN orderMap
+    walkText = walkText + walkKey3 + ";"
+NEXT
+Check(walkText = "a;c;b;", "a key deleted and set again goes to the end of FOR EACH over the map")
+walkText = ""
+FOR EACH walkKey4 IN MAP.KEYS(orderMap)
+    walkText = walkText + walkKey4 + ";"
+NEXT
+Check(walkText = "a;c;b;", "FOR EACH over MAP.KEYS visits the keys in the same order as FOR EACH over the map")
+
+' a number or a truth value used as a key is stored as its STR$ text
+DIM numMap AS MAP = {}
+DIM intKey AS INTEGER = 42
+DIM numCells AS ARRAY = [7, 8]
+DIM yesFlag AS BOOLEAN = TRUE
+numMap{1} = "a"
+numMap{1200.0} = "b"
+numMap{1.5} = "c"
+numMap{TRUE} = "d"
+numMap{intKey} = "e"
+numMap{intKey + 1} = "f"
+numMap{numCells[0]} = "g"
+Check(MAP.SIZE(numMap) = 7, "seven number and truth value keys: MAP.SIZE is 7")
+Check(JOIN(MAP.KEYS(numMap), ",") = "1,1200,1.5,TRUE,42,43,7", "number and truth value keys are answered as their STR$ texts")
+DIM textKinds AS INTEGER = 0
+FOR EACH numKey IN MAP.KEYS(numMap)
+    IF TYPEOF(numKey) = "STRING" THEN textKinds = textKinds + 1
+NEXT
+Check(textKinds = 7, "TYPEOF of each element of MAP.KEYS is STRING for number and truth value keys")
+Check(TYPEOF(MAP.KEYS(numMap)[0]) = "STRING", "TYPEOF of the first element of MAP.KEYS is STRING for the key 1")
+Check(TYPEOF(MAP.KEYS(numMap)[3]) = "STRING", "TYPEOF of the element of MAP.KEYS is STRING for the key TRUE")
+numMap{yesFlag} = "again"
+numMap{"1"} = "again"
+Check(MAP.SIZE(numMap) = 7, "a key set again as a BOOLEAN variable or as its text adds no key")
+Check(MAP.KEYS(numMap)[0] = "1", "the key written as 1 is answered as the text 1")
+
+' 6. MAP.SIZE in arithmetic and conditions, stored AS INTEGER and AS DOUBLE
+Check(MAP.SIZE(topMap) + 1 = 4, "MAP.SIZE(m) + 1 is 4 for a map of 3 keys")
+Check(MAP.SIZE(topMap) * 2 - 1 = 5, "MAP.SIZE(m) * 2 - 1 is 5 for a map of 3 keys")
+Check(MAP.SIZE(topMap) + MAP.SIZE(twentyMap) = 23, "the sizes of two maps add up to 23")
+Check(MAP.SIZE(twentyMap) > MAP.SIZE(topMap), "MAP.SIZE of the larger map is greater")
+Check(MAP.SIZE(topMap) = LEN(MAP.KEYS(topMap)), "MAP.SIZE equals the length of MAP.KEYS")
+DIM branchTaken AS STRING = ""
+IF MAP.SIZE(emptyMap) = 0 THEN branchTaken = "empty" ELSE branchTaken = "filled"
+Check(branchTaken = "empty", "IF MAP.SIZE(m) = 0 takes the THEN branch for an empty map")
+IF MAP.SIZE(topMap) = 0 THEN
+    branchTaken = "empty"
+ELSE
+    branchTaken = "filled"
+ENDIF
+Check(branchTaken = "filled", "IF MAP.SIZE(m) = 0 takes the ELSE branch for a map of 3 keys")
+Check((MAP.SIZE(emptyMap) = 0) ANDALSO (MAP.SIZE(oneMap) = 1), "MAP.SIZE in a condition joined with ANDALSO")
+
+DIM sizeInt AS INTEGER = MAP.SIZE(topMap)
+DIM sizeDbl AS DOUBLE = MAP.SIZE(topMap)
+Check(sizeInt = 3, "MAP.SIZE stored in a variable AS INTEGER is 3")
+Check(sizeDbl = 3, "MAP.SIZE stored in a variable AS DOUBLE is 3")
+Check(sizeDbl / 2 = 1.5, "MAP.SIZE stored AS DOUBLE divided by 2 is 1.5")
+Check(sizeInt + sizeDbl = 6, "the INTEGER and the DOUBLE size add up to 6")
+sizeInt = MAP.SIZE(emptyMap)
+sizeDbl = MAP.SIZE(emptyMap)
+Check(sizeInt = 0 ANDALSO sizeDbl = 0, "MAP.SIZE of an empty map stored AS INTEGER and AS DOUBLE is 0")
+DIM sizeHeld AS VARIANT = MAP.SIZE(twentyMap)
+Check(sizeHeld = 20, "MAP.SIZE stored in a VARIANT is 20")
+DIM sizeCells AS ARRAY = [MAP.SIZE(emptyMap), MAP.SIZE(oneMap), MAP.SIZE(topMap)]
+Check(sizeCells[0] = 0 ANDALSO sizeCells[1] = 1 ANDALSO sizeCells[2] = 3, "MAP.SIZE as the cells of an array literal: 0, 1, 3")
+DIM sizeFields AS MAP = {"n": MAP.SIZE(twentyMap)}
+Check(sizeFields{"n"} = 20, "MAP.SIZE as a field of a map literal is 20")
+
+DIM boundText AS STRING = ""
+DIM bound AS INTEGER
+FOR bound = 0 TO MAP.SIZE(topMap) - 1
+    boundText = boundText + MAP.KEYS(topMap)[bound] + "/"
+NEXT bound
+Check(boundText = "alpha/beta/gamma/", "FOR i = 0 TO MAP.SIZE(m) - 1 visits every key by its position")
+DIM boundPasses AS INTEGER = 0
+FOR bound = 0 TO MAP.SIZE(emptyMap) - 1
+    boundPasses = boundPasses + 1
+NEXT bound
+Check(boundPasses = 0, "FOR i = 0 TO MAP.SIZE(m) - 1 makes no pass for an empty map")
+boundPasses = 0
+FOR bound = 0 TO MAP.SIZE(oneMap) - 1
+    boundPasses = boundPasses + 1
+NEXT bound
+Check(boundPasses = 1, "FOR i = 0 TO MAP.SIZE(m) - 1 makes one pass for a map of one key")
+
+FUNC CountByBound(shelf AS MAP) AS INTEGER
+    DIM passes AS INTEGER = 0
+    DIM b AS INTEGER
+    FOR b = 0 TO MAP.SIZE(shelf) - 1
+        passes = passes + 1
+    NEXT b
+    RETURN passes
+ENDFUNC
+Check(CountByBound(twentyMap) = 20, "MAP.SIZE as a loop bound in a FUNC: 20 passes for 20 keys")
+Check(CountByBound(emptyMap) = 0, "MAP.SIZE as a loop bound in a FUNC: no pass for an empty map")
+
+' 7. MAP.KEYS used directly
+DIM priceMap AS MAP = {"pear": 3, "apple": 5, "fig": 7}
+Check(LEN(MAP.KEYS(priceMap)) = 3, "LEN(MAP.KEYS(m)) is 3")
+Check(MAP.KEYS(priceMap)[0] = "pear", "MAP.KEYS(m)[0] is the first key set")
+Check(MAP.KEYS(priceMap)[LEN(MAP.KEYS(priceMap)) - 1] = "fig", "MAP.KEYS(m)[last] is the last key set")
+Check(JOIN(MAP.KEYS(priceMap), ",") = "pear,apple,fig", "JOIN(MAP.KEYS(m), ...) lists the keys in the order they were first set")
+Check(JOIN(MAP.KEYS(priceMap), "") = "pearapplefig", "JOIN(MAP.KEYS(m), ...) with an empty delimiter")
+
+DIM priceSum AS INTEGER = 0
+DIM priceText AS STRING = ""
+FOR EACH priceKey IN MAP.KEYS(priceMap)
+    priceSum = priceSum + priceMap{priceKey}
+    priceText = priceText + priceKey + "=" + STR$(priceMap{priceKey}) + ";"
+NEXT
+Check(priceSum = 15, "FOR EACH k IN MAP.KEYS(m): the values m{k} add up to 15")
+Check(priceText = "pear=3;apple=5;fig=7;", "FOR EACH k IN MAP.KEYS(m): each key with its value m{k}, in order")
+
+FUNC SumByKeys(shelf AS MAP) AS INTEGER
+    DIM acc AS INTEGER = 0
+    FOR EACH sumKey IN MAP.KEYS(shelf)
+        acc = acc + shelf{sumKey}
+    NEXT
+    RETURN acc
+ENDFUNC
+Check(SumByKeys(priceMap) = 15, "FOR EACH k IN MAP.KEYS(m) in a FUNC: the values m{k} add up to 15")
+Check(SumByKeys(twentyMap) = 210, "FOR EACH k IN MAP.KEYS(m) in a FUNC: the 20 values add up to 210")
+Check(SumByKeys(emptyMap) = 0, "FOR EACH k IN MAP.KEYS(m) in a FUNC: an empty map adds up to 0")
+
+Check(JOIN(SORT(MAP.KEYS(priceMap)), ",") = "apple,fig,pear", "SORT(MAP.KEYS(m)) answers the keys in ascending order")
+Check(JOIN(MAP.KEYS(priceMap), ",") = "pear,apple,fig", "after SORT(MAP.KEYS(m)) the map still answers the order they were first set")
+DIM sortedKeys AS ARRAY = SORT(MAP.KEYS(priceMap))
+Check(sortedKeys[0] = "apple" ANDALSO sortedKeys[2] = "pear", "SORT(MAP.KEYS(m)) stored in an array: apple first, pear last")
+
+DIM seenLen AS INTEGER = -1
+DIM seenText AS STRING = ""
+SUB TakesList(items AS ARRAY)
+    seenLen = LEN(items)
+    seenText = JOIN(items, "+")
+ENDSUB
+TakesList(MAP.KEYS(priceMap))
+Check(seenLen = 3, "MAP.KEYS passed to a SUB that takes AS ARRAY: 3 elements arrive")
+Check(seenText = "pear+apple+fig", "MAP.KEYS passed to a SUB that takes AS ARRAY: the keys arrive in order")
+TakesList(MAP.KEYS(emptyMap))
+Check(seenLen = 0, "MAP.KEYS of an empty map passed to a SUB that takes AS ARRAY: no element arrives")
+TakesList(MAP.KEYS(anyHeld))
+Check(seenText = "alpha+beta+gamma", "MAP.KEYS of a map in a VARIANT passed to a SUB that takes AS ARRAY")
+
+DIM listBack AS ARRAY = KeyListOf(priceMap)
+Check(LEN(listBack) = 3, "MAP.KEYS returned from a FUNC AS ARRAY: 3 elements")
+Check(JOIN(listBack, ",") = "pear,apple,fig", "MAP.KEYS returned from a FUNC AS ARRAY: the keys in order")
+Check(KeyListOf(priceMap)[1] = "apple", "MAP.KEYS returned from a FUNC AS ARRAY and indexed in place: the second key")
+Check(JOIN(KeyListOf(twentyMap), "") = "abcdefghijklmnopqrst", "MAP.KEYS of 20 keys returned from a FUNC AS ARRAY")
+
+DIM keysStored AS ARRAY = MAP.KEYS(priceMap)
+Check(LEN(keysStored) = 3 ANDALSO keysStored[1] = "apple", "MAP.KEYS stored in a variable AS ARRAY: 3 elements, the second is apple")
+DIM keysHeld AS VARIANT = MAP.KEYS(priceMap)
+Check(LEN(keysHeld) = 3, "MAP.KEYS stored in a VARIANT: 3 elements")
+Check(JOIN(keysHeld, ",") = "pear,apple,fig", "MAP.KEYS stored in a VARIANT: the keys in order")
+DIM keysField AS MAP = {"list": MAP.KEYS(priceMap)}
+Check(LEN(keysField{"list"}) = 3 ANDALSO keysField{"list"}[2] = "fig", "MAP.KEYS stored as a field of a map: 3 elements, the last is fig")
+
+' 8. after MAP.DELETE, MAP.CLEAR and MAP.MERGE the answers follow
+DIM workMap AS MAP = {"a": 1, "b": 2, "c": 3, "d": 4}
+MAP.DELETE workMap, "b"
+Check(MAP.SIZE(workMap) = 3, "after MAP.DELETE of one of 4 keys MAP.SIZE is 3")
+Check(JOIN(MAP.KEYS(workMap), ",") = "a,c,d", "after MAP.DELETE the key is gone from MAP.KEYS and the others keep their order")
+MAP.DELETE workMap, "nokey"
+Check(MAP.SIZE(workMap) = 3, "MAP.DELETE of an absent key leaves MAP.SIZE at 3")
+MAP.DELETE workMap, "d"
+Check(JOIN(MAP.KEYS(workMap), ",") = "a,c", "after MAP.DELETE of the last key MAP.KEYS ends at the key before it")
+MAP.DELETE workMap, "a"
+Check(MAP.SIZE(workMap) = 1 ANDALSO MAP.KEYS(workMap)[0] = "c", "after MAP.DELETE of the first key the one key left is c")
+MAP.DELETE workMap, "c"
+Check(MAP.SIZE(workMap) = 0, "after MAP.DELETE of every key MAP.SIZE is 0")
+Check(LEN(MAP.KEYS(workMap)) = 0, "after MAP.DELETE of every key MAP.KEYS holds no element")
+
+DIM clearMap AS MAP = {"a": 1, "b": 2, "c": 3}
+MAP.CLEAR clearMap
+Check(MAP.SIZE(clearMap) = 0, "after MAP.CLEAR MAP.SIZE is 0")
+Check(LEN(MAP.KEYS(clearMap)) = 0, "after MAP.CLEAR MAP.KEYS holds no element")
+clearMap{"z"} = 1
+clearMap{"a"} = 2
+Check(MAP.SIZE(clearMap) = 2, "two keys set after MAP.CLEAR: MAP.SIZE is 2")
+Check(JOIN(MAP.KEYS(clearMap), ",") = "z,a", "two keys set after MAP.CLEAR: MAP.KEYS answers them in the new order")
+
+DIM mergeDst AS MAP = {"n": 1, "v": 1}
+DIM mergeSrc AS MAP = {"a": 2, "v": 3, "w": 4}
+MAP.MERGE mergeDst, mergeSrc
+Check(MAP.SIZE(mergeDst) = 4, "after MAP.MERGE of 3 keys, one of them shared, into 2 keys MAP.SIZE is 4")
+Check(JOIN(MAP.KEYS(mergeDst), ",") = "n,v,a,w", "after MAP.MERGE a shared key keeps its position and new keys follow in the order of the source")
+Check(MAP.SIZE(mergeSrc) = 3 ANDALSO JOIN(MAP.KEYS(mergeSrc), ",") = "a,v,w", "after MAP.MERGE the source has its 3 keys in its order")
+DIM mergeEmpty AS MAP = {}
+MAP.MERGE mergeEmpty, mergeSrc
+Check(MAP.SIZE(mergeEmpty) = 3, "after MAP.MERGE into an empty map MAP.SIZE is that of the source")
+Check(JOIN(MAP.KEYS(mergeEmpty), ",") = "a,v,w", "after MAP.MERGE into an empty map MAP.KEYS answers the order of the source")
+MAP.MERGE mergeEmpty, emptyMap
+Check(MAP.SIZE(mergeEmpty) = 3, "MAP.MERGE of an empty source leaves MAP.SIZE at 3")
+
+SUB ChangeInside(target AS MAP)
+    MAP.DELETE target, "n"
+    target{"late"} = 1
+    Check(MAP.SIZE(target) = 4, "in a SUB, after one key deleted and one set on 4 keys MAP.SIZE is 4")
+    Check(JOIN(MAP.KEYS(target), ",") = "v,a,w,late", "in a SUB, after one key deleted and one set MAP.KEYS follows")
+ENDSUB
+ChangeInside(mergeDst)
+Check(JOIN(MAP.KEYS(mergeDst), ",") = "v,a,w,late", "a change made through a SUB parameter shows in MAP.KEYS at top level")
+
+' 9. the answered array is a new one on every call
+DIM indepMap AS MAP = {"x": 1, "y": 2, "z": 3}
+DIM keysOne AS ARRAY = MAP.KEYS(indepMap)
+DIM keysTwo AS ARRAY = MAP.KEYS(indepMap)
+PUSH keysOne, "extra"
+keysOne[0] = "changed"
+Check(LEN(keysOne) = 4 ANDALSO keysOne[0] = "changed" ANDALSO keysOne[3] = "extra", "the answered array takes a PUSH and a cell assignment")
+Check(MAP.SIZE(indepMap) = 3, "PUSH on the answered array does not change MAP.SIZE")
+Check(MAP.EXISTS(indepMap, "extra") = FALSE, "PUSH on the answered array adds no key to the map")
+Check(MAP.EXISTS(indepMap, "changed") = FALSE, "a cell assignment on the answered array adds no key to the map")
+Check(MAP.EXISTS(indepMap, "x"), "a cell assignment on the answered array removes no key from the map")
+Check(LEN(keysTwo) = 3, "PUSH on one answered array does not change a second MAP.KEYS answer")
+Check(JOIN(keysTwo, ",") = "x,y,z", "a cell assignment on one answered array does not change a second MAP.KEYS answer")
+Check(JOIN(MAP.KEYS(indepMap), ",") = "x,y,z", "a MAP.KEYS call after the changes answers the keys of the map")
+indepMap{"late"} = 4
+Check(LEN(keysTwo) = 3, "a key added to the map afterwards is not in an array taken before")
+Check(JOIN(keysTwo, ",") = "x,y,z", "an array taken before a key was added holds the keys of that time")
+Check(LEN(keysOne) = 4 ANDALSO keysOne[3] = "extra", "the changed array is the same after a key was added to the map")
+Check(JOIN(MAP.KEYS(indepMap), ",") = "x,y,z,late", "a MAP.KEYS call after a key was added holds the new key at the end")
+MAP.DELETE indepMap, "x"
+Check(JOIN(keysTwo, ",") = "x,y,z", "an array taken before a key was deleted still holds that key")
+
+SUB IndependentInside(shelf AS MAP)
+    DIM mineA AS ARRAY = MAP.KEYS(shelf)
+    DIM mineB AS ARRAY = MAP.KEYS(shelf)
+    mineA[1] = "swapped"
+    PUSH mineA, "more"
+    Check(MAP.SIZE(shelf) = 3, "in a SUB, changing the answered array does not change MAP.SIZE")
+    Check(JOIN(mineB, ",") = "y,z,late", "in a SUB, changing one answered array does not change a second one")
+    Check(JOIN(MAP.KEYS(shelf), ",") = "y,z,late", "in a SUB, a MAP.KEYS call after the changes answers the keys of the map")
+ENDSUB
+IndependentInside(indepMap)
+
+DIM listFromFunc AS ARRAY = KeyListOf(indepMap)
+listFromFunc[0] = "other"
+Check(JOIN(KeyListOf(indepMap), ",") = "y,z,late", "changing an array a FUNC returned from MAP.KEYS does not change the next answer")
+
+' maps are shared by reference
+DIM sharedInner AS MAP = {"keep": 1, "drop": 2}
+DIM sharedOuter AS MAP = {"x": sharedInner}
+DIM viewA AS MAP = sharedOuter{"x"}
+DIM viewB AS MAP = sharedOuter{"x"}
+Check(MAP.SIZE(viewA) = 2 ANDALSO MAP.SIZE(viewB) = 2, "two names of one map both answer MAP.SIZE 2")
+viewA{"added"} = 3
+Check(MAP.SIZE(viewB) = 3, "a key added through one name shows in MAP.SIZE through the other name")
+Check(JOIN(MAP.KEYS(viewB), ",") = "keep,drop,added", "a key added through one name shows in MAP.KEYS through the other name")
+Check(MAP.SIZE(sharedInner) = 3, "a key added through one name shows in MAP.SIZE through the first name of the map")
+Check(JOIN(MAP.KEYS(sharedInner), ",") = "keep,drop,added", "a key added through one name shows in MAP.KEYS through the first name of the map")
+DIM viewC AS MAP = sharedOuter{"x"}
+Check(MAP.SIZE(viewC) = 3, "a key added through one name shows in MAP.SIZE through a name read afterwards")
+MAP.DELETE viewB, "drop"
+Check(MAP.SIZE(viewA) = 2, "a key deleted through one name shows in MAP.SIZE through the other name")
+Check(JOIN(MAP.KEYS(viewA), ",") = "keep,added", "a key deleted through one name is gone from MAP.KEYS through the other name")
+Check(JOIN(MAP.KEYS(sharedInner), ",") = "keep,added", "a key deleted through one name is gone from MAP.KEYS through the first name")
+Check(MAP.SIZE(viewC) = 2, "a key deleted through one name shows in MAP.SIZE through a third name")
+
+DIM sharedHeld AS VARIANT = sharedInner
+sharedInner{"viaMap"} = 1
+Check(MAP.SIZE(sharedHeld) = 3, "a key added through the AS MAP name shows in MAP.SIZE through the VARIANT")
+Check(JOIN(MAP.KEYS(sharedHeld), ",") = "keep,added,viaMap", "a key added through the AS MAP name shows in MAP.KEYS through the VARIANT")
+MAP.DELETE sharedInner, "keep"
+Check(MAP.SIZE(sharedHeld) = 2, "a key deleted through the AS MAP name shows in MAP.SIZE through the VARIANT")
+Check(SizeOfV(sharedHeld) = 2, "a key deleted through the AS MAP name shows in MAP.SIZE through a VARIANT parameter")
+Check(KeyTextV(sharedHeld) = "added,viaMap", "a key deleted through the AS MAP name is gone from MAP.KEYS through a VARIANT parameter")
+
+DIM sharedCells AS ARRAY = [sharedInner]
+sharedInner{"viaCell"} = 1
+Check(MAP.SIZE(sharedCells[0]) = 3, "a key added through the AS MAP name shows in MAP.SIZE through the array cell")
+MAP.DELETE sharedInner, "viaMap"
+Check(JOIN(MAP.KEYS(sharedCells[0]), ",") = "added,viaCell", "a key deleted through the AS MAP name is gone from MAP.KEYS through the array cell")
+
+SUB AddAndDrop(target AS MAP)
+    target{"fromSub"} = 1
+    MAP.DELETE target, "added"
+ENDSUB
+AddAndDrop(viewA)
+Check(MAP.SIZE(sharedInner) = 2, "one key added and one deleted through a SUB parameter: MAP.SIZE through the caller's name is 2")
+Check(JOIN(MAP.KEYS(viewB), ",") = "viaCell,fromSub", "one key added and one deleted through a SUB parameter show in MAP.KEYS through another name")
+Check(KeyTextV(sharedHeld) = "viaCell,fromSub", "one key added and one deleted through a SUB parameter show in MAP.KEYS through the VARIANT")
+
+SUB SeenInside(holder AS MAP)
+    DIM firstView AS MAP = holder{"x"}
+    DIM secondView AS MAP = holder{"x"}
+    firstView{"inside"} = 1
+    Check(MAP.SIZE(secondView) = 3, "in a SUB, a key added through one local shows in MAP.SIZE through the other")
+    Check(MAP.KEYS(secondView)[2] = "inside", "in a SUB, a key added through one local is the last of MAP.KEYS through the other")
+    MAP.DELETE secondView, "inside"
+    Check(MAP.SIZE(firstView) = 2, "in a SUB, a key deleted through one local shows in MAP.SIZE through the other")
+    firstView{"stays"} = 1
+ENDSUB
+SeenInside(sharedOuter)
+Check(MAP.SIZE(sharedInner) = 3, "a key added through a local of a SUB shows in MAP.SIZE at top level afterwards")
+Check(JOIN(MAP.KEYS(sharedInner), ",") = "viaCell,fromSub,stays", "a key added through a local of a SUB shows in MAP.KEYS at top level afterwards")
+
+' both only read
+DIM stillMap AS MAP = {"one": 1, "two": "zwei", "three": [1, 2, 3], "four": {"deep": 4}}
+DIM stillOuter AS MAP = {"x": stillMap}
+DIM stillView AS MAP = stillOuter{"x"}
+DIM sizeBefore AS INTEGER = MAP.SIZE(stillMap)
+DIM lap AS INTEGER
+DIM sizeTotal AS INTEGER = 0
+DIM keysTotal AS INTEGER = 0
+FOR lap = 1 TO 50
+    sizeTotal = sizeTotal + MAP.SIZE(stillView) + MAP.SIZE(stillMap)
+    keysTotal = keysTotal + LEN(MAP.KEYS(stillView)) + LEN(MAP.KEYS(stillMap))
+NEXT lap
+Check(sizeTotal = 400, "100 calls of MAP.SIZE on a map of 4 keys add up to 400")
+Check(keysTotal = 400, "100 calls of MAP.KEYS on a map of 4 keys hold 400 elements together")
+Check(sizeBefore = 4 ANDALSO MAP.SIZE(stillMap) = 4, "MAP.SIZE is 4 before and after the calls")
+Check(JOIN(MAP.KEYS(stillMap), ",") = "one,two,three,four", "MAP.KEYS answers the same keys in the same order after the calls")
+Check(stillMap{"one"} = 1, "the number value is the same after the calls")
+Check(stillMap{"two"} = "zwei", "the text value is the same after the calls")
+Check(LEN(stillMap{"three"}) = 3 ANDALSO stillMap{"three"}[2] = 3, "the array value is the same after the calls")
+Check(stillMap{"four"}{"deep"} = 4, "the map value is the same after the calls")
+Check(stillView{"one"} = 1 ANDALSO stillView{"two"} = "zwei", "the values through the other name are the same after the calls")
+DIM stillDeep AS MAP = stillMap{"four"}
+Check(MAP.SIZE(stillDeep) = 1 ANDALSO MAP.KEYS(stillDeep)[0] = "deep", "the map held as a value has its one key after the calls")
+
+' 10. 20000 passes on a map of 5 keys: the heap does not grow by more than 64 MB
+DIM heapMap AS MAP = {"k1": 1, "k2": "two", "k3": 3.5, "k4": [1, 2], "k5": TRUE}
+DIM heapSizes AS INTEGER = 0
+DIM heapKeyLens AS INTEGER = 0
+DIM heapGrown AS DOUBLE = 0
+
+SUB HeapLoop(shelf AS MAP)
+    DIM n AS INTEGER
+    DIM heapStart AS DOUBLE = SYS.HEAP()
+    FOR n = 1 TO 20000
+        heapSizes = heapSizes + MAP.SIZE(shelf)
+        heapKeyLens = heapKeyLens + LEN(MAP.KEYS(shelf))
+    NEXT n
+    heapGrown = SYS.HEAP() - heapStart
+ENDSUB
+HeapLoop(heapMap)
+Check(heapSizes = 100000, "20000 calls of MAP.SIZE on a map of 5 keys add up to 100000")
+Check(heapKeyLens = 100000, "20000 calls of MAP.KEYS on a map of 5 keys hold 100000 elements together")
+Check(heapGrown <= 64 * 1024 * 1024, "SYS.HEAP() grows by no more than 64 MB over 20000 passes of MAP.SIZE and MAP.KEYS: " + STR$(heapGrown))
+Check(MAP.SIZE(heapMap) = 5 ANDALSO JOIN(MAP.KEYS(heapMap), ",") = "k1,k2,k3,k4,k5", "the map of 5 keys is the same after the 20000 passes")
+
+' 11. 2000 calls on a map that holds an array of 300000 numbers
+DIM bigInner AS MAP = {}
+bigInner{"data"} = ZEROS([300000])
+bigInner{"tag"} = "big"
+bigInner{"rank"} = 7
+DIM bigOuter AS MAP = {"x": bigInner}
+DIM bigSizes AS INTEGER = 0
+DIM bigKeyLens AS INTEGER = 0
+DIM bigMs AS DOUBLE = 0
+
+SUB TimeBig(holder AS MAP)
+    DIM heavy AS MAP = holder{"x"}
+    DIM n AS INTEGER
+    DIM startMs AS DOUBLE = TICK()
+    FOR n = 1 TO 1000
+        bigSizes = bigSizes + MAP.SIZE(heavy)
+        bigKeyLens = bigKeyLens + LEN(MAP.KEYS(heavy))
+    NEXT n
+    bigMs = TICK() - startMs
+ENDSUB
+TimeBig(bigOuter)
+Check(bigSizes = 3000, "1000 calls of MAP.SIZE on the large map of 3 keys add up to 3000")
+Check(bigKeyLens = 3000, "1000 calls of MAP.KEYS on the large map of 3 keys hold 3000 elements together")
+Check(bigMs < 1000, "1000 calls of MAP.SIZE plus 1000 of MAP.KEYS on a map holding 300000 numbers take under 1000 ms: " + STR$(bigMs))
+Check(MAP.SIZE(bigInner) = 3 ANDALSO LEN(bigInner{"data"}) = 300000, "the large map has its 3 keys and its 300000 numbers afterwards")
+Check(JOIN(MAP.KEYS(bigInner), ",") = "data,tag,rank", "the large map answers its keys in the order they were first set")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
