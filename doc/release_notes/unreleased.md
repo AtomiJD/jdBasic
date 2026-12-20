@@ -121,3 +121,6 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - A call through a parameter `AS VARIANT` that has the name of a FUNC of
   the program is refused before the program runs; it called the FUNC and
   ignored the reference passed in (#1253).
+- **Compiled:** in a program with a declaration `AS VARIANT`, `MAP.EXISTS`
+  on a map of the program asks the map itself. It copied the whole map
+  for every call, 3 ms for a map holding 300000 numbers (#1778).
