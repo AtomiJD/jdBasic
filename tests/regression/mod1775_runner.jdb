@@ -1,0 +1,72 @@
+' Helper module of test_1775_module_param_call.jdb: every function calls
+' through a parameter that may hold a function reference.
+EXPORT MODULE MOD1775_RUNNER
+
+DIM calls AS INTEGER = 0
+
+FUNC Local3(v AS DOUBLE) AS DOUBLE
+    RETURN v + 3
+ENDFUNC
+
+EXPORT FUNC Run(handler AS VARIANT, v AS DOUBLE) AS DOUBLE
+    calls = calls + 1
+    RETURN handler(v)
+ENDFUNC
+
+EXPORT FUNC Piped(handler AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN v |> handler
+ENDFUNC
+
+EXPORT FUNC Twice(handler AS VARIANT, v AS DOUBLE) AS DOUBLE
+    DIM inner AS VARIANT = LAMBDA USE(handler) n -> handler(handler(n))
+    RETURN inner(v)
+ENDFUNC
+
+EXPORT FUNC Hidden(handler AS VARIANT, v AS DOUBLE) AS DOUBLE
+    DIM inner AS VARIANT = LAMBDA handler -> handler + 1000
+    RETURN inner(v) + handler(v)
+ENDFUNC
+
+EXPORT FUNC Over(handler AS VARIANT, items AS ARRAY) AS ARRAY
+    RETURN SELECT(handler, items)
+ENDFUNC
+
+EXPORT FUNC Pair(handler AS VARIANT, format AS VARIANT, v AS DOUBLE) AS STRING
+    RETURN format(handler(v))
+ENDFUNC
+
+EXPORT FUNC Swapped(handler AS VARIANT, v AS DOUBLE) AS DOUBLE
+    DIM first AS DOUBLE = handler(v)
+    handler = Local3@
+    RETURN first + handler(v)
+ENDFUNC
+
+EXPORT FUNC Nested(handler AS VARIANT, v AS DOUBLE, depth AS INTEGER) AS DOUBLE
+    IF depth <= 0 THEN RETURN handler(v)
+    RETURN Nested(handler, handler(v), depth - 1)
+ENDFUNC
+
+EXPORT FUNC Looped(handler AS VARIANT, n AS INTEGER) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO n
+        IF i MOD 2 = 0 THEN
+            total = total + handler(i)
+        ELSE
+            TRY
+                total = total + handler(i)
+            CATCH
+                total = -999
+            ENDTRY
+        ENDIF
+    NEXT i
+    RETURN total
+ENDFUNC
+
+EXPORT FUNC Kind$(handler AS VARIANT) AS STRING
+    RETURN TYPEOF(handler)
+ENDFUNC
+
+EXPORT FUNC Calls() AS INTEGER
+    RETURN calls
+ENDFUNC

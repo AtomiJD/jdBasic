@@ -1,0 +1,342 @@
+' A call through a parameter inside an imported module calls what the
+' parameter holds. The module's parameters are named handler and format;
+' this program has a FUNC Handler and a FUNC Format of its own, which the
+' module must only reach when their reference is what was passed.
+OPTION "EXPLICIT"
+IMPORT MOD1775_RUNNER
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM trapHits AS INTEGER = 0
+DIM formatHits AS INTEGER = 0
+DIM seenHits AS INTEGER = 0
+DIM weighed AS DOUBLE = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Handler(v AS DOUBLE) AS DOUBLE
+    trapHits = trapHits + 1
+    RETURN -1
+ENDFUNC
+
+FUNC Format(v AS DOUBLE) AS STRING
+    formatHits = formatHits + 1
+    RETURN "prog"
+ENDFUNC
+
+FUNC AddTen(v AS DOUBLE) AS DOUBLE
+    RETURN v + 10
+ENDFUNC
+
+FUNC Triple(v AS DOUBLE) AS DOUBLE
+    RETURN v * 3
+ENDFUNC
+
+FUNC Seen(v AS DOUBLE) AS DOUBLE
+    seenHits = seenHits + 1
+    RETURN v + 100
+ENDFUNC
+
+FUNC SizeWord(v AS DOUBLE) AS STRING
+    IF v > 7 THEN RETURN "big"
+    RETURN "small"
+ENDFUNC
+
+FUNC PickRef() AS VARIANT
+    RETURN Triple@
+ENDFUNC
+
+FUNC MakeScaler(factor AS DOUBLE) AS VARIANT
+    RETURN LAMBDA USE(factor) n -> n * factor
+ENDFUNC
+
+FUNC Relay(passedOn AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN MOD1775_RUNNER.Run(passedOn, v)
+ENDFUNC
+
+FUNC InFunc(v AS DOUBLE) AS DOUBLE
+    RETURN MOD1775_RUNNER.Run(Triple@, v) + MOD1775_RUNNER.Piped(AddTen@, v)
+ENDFUNC
+
+FUNC ViaLocal(offsetBy AS DOUBLE, v AS DOUBLE) AS DOUBLE
+    RETURN MOD1775_RUNNER.Run(LAMBDA USE(offsetBy) n -> n - offsetBy, v)
+ENDFUNC
+
+FUNC DirectInFunc(v AS DOUBLE) AS DOUBLE
+    RETURN Handler(v) + MOD1775_RUNNER.Run(AddTen@, v)
+ENDFUNC
+
+' a parameter named handler that is a number and is only read
+SUB Weigh(handler AS DOUBLE, v AS DOUBLE)
+    weighed = handler * v + MOD1775_RUNNER.Run(AddTen@, handler)
+ENDSUB
+
+FUNC HalfOf(handler AS DOUBLE) AS DOUBLE
+    RETURN handler / 2
+ENDFUNC
+
+DIM trapBefore AS INTEGER = 0
+DIM formatBefore AS INTEGER = 0
+DIM callsBefore AS INTEGER = 0
+
+' 1. the program's own direct calls, before any module call
+Check(MOD1775_RUNNER.Calls() = 0, "Calls() is 0 before the first call of Run")
+Check(Handler(5) = -1, "before module calls: the program's direct Handler(5) calls the program's Handler")
+Check(Format(5) = "prog", "before module calls: the program's direct Format(5) calls the program's Format")
+Check(trapHits = 1, "before module calls: the program's Handler ran once")
+Check(formatHits = 1, "before module calls: the program's Format ran once")
+
+' 2. a named FUNC reference, through each module function
+trapBefore = trapHits
+formatBefore = formatHits
+Check(MOD1775_RUNNER.Run(AddTen@, 5) = 15, "Run(AddTen@, 5) calls AddTen: 15")
+Check(MOD1775_RUNNER.Run(Triple@, 5) = 15, "Run(Triple@, 5) calls Triple: 15")
+Check(MOD1775_RUNNER.Run(Triple@, 0) = 0, "Run(Triple@, 0) calls Triple: 0")
+Check(MOD1775_RUNNER.Piped(AddTen@, 5) = 15, "Piped(AddTen@, 5): v |> handler goes through the parameter: 15")
+Check(MOD1775_RUNNER.Piped(Triple@, 4) = 12, "Piped(Triple@, 4): v |> handler goes through the parameter: 12")
+Check(MOD1775_RUNNER.Twice(AddTen@, 5) = 25, "Twice(AddTen@, 5): a lambda in the module that calls handler goes through the parameter: 25")
+Check(MOD1775_RUNNER.Twice(Triple@, 2) = 18, "Twice(Triple@, 2): a lambda in the module that calls handler goes through the parameter: 18")
+Check(MOD1775_RUNNER.Hidden(AddTen@, 5) = 1020, "Hidden(AddTen@, 5): handler(v) beside a lambda with its own handler: 1005 + 15")
+Check(MOD1775_RUNNER.Hidden(Triple@, 2) = 1008, "Hidden(Triple@, 2): handler(v) beside a lambda with its own handler: 1002 + 6")
+Check(MOD1775_RUNNER.Swapped(AddTen@, 5) = 23, "Swapped(AddTen@, 5): the passed reference, then the one the module assigned: 15 + 8")
+Check(MOD1775_RUNNER.Swapped(Triple@, 4) = 19, "Swapped(Triple@, 4): the passed reference, then the one the module assigned: 12 + 7")
+Check(MOD1775_RUNNER.Nested(AddTen@, 1, 0) = 11, "Nested(AddTen@, 1, 0) calls AddTen once: 11")
+Check(MOD1775_RUNNER.Nested(AddTen@, 1, 1) = 21, "Nested(AddTen@, 1, 1) calls AddTen twice: 21")
+Check(MOD1775_RUNNER.Nested(AddTen@, 1, 3) = 41, "Nested(AddTen@, 1, 3) calls AddTen four times: 41")
+Check(MOD1775_RUNNER.Nested(Triple@, 2, 2) = 54, "Nested(Triple@, 2, 2) calls Triple three times: 54")
+Check(MOD1775_RUNNER.Looped(AddTen@, 0) = 0, "Looped(AddTen@, 0) calls nothing: 0")
+Check(MOD1775_RUNNER.Looped(AddTen@, 1) = 11, "Looped(AddTen@, 1) calls AddTen inside the module's TRY: 11")
+Check(MOD1775_RUNNER.Looped(AddTen@, 3) = 36, "Looped(AddTen@, 3) calls AddTen for 1, 2, 3: 36")
+Check(MOD1775_RUNNER.Looped(AddTen@, 4) = 50, "Looped(AddTen@, 4) calls AddTen for 1 to 4: 50")
+Check(MOD1775_RUNNER.Looped(Triple@, 5) = 45, "Looped(Triple@, 5) calls Triple for 1 to 5: 45")
+Check(trapHits = trapBefore, "a named FUNC reference: the program's Handler did not run")
+Check(formatHits = formatBefore, "a named FUNC reference: the program's Format did not run")
+
+DIM overMany AS ARRAY = MOD1775_RUNNER.Over(Triple@, [1, 2, 3])
+Check(LEN(overMany) = 3, "Over(Triple@, [1, 2, 3]) answers 3 cells")
+Check(overMany[0] = 3 ANDALSO overMany[1] = 6 ANDALSO overMany[2] = 9, "Over(Triple@, [1, 2, 3]) answers 3, 6, 9")
+DIM overOne AS ARRAY = MOD1775_RUNNER.Over(AddTen@, [7])
+Check(LEN(overOne) = 1 ANDALSO overOne[0] = 17, "Over(AddTen@, [7]) answers one cell 17")
+DIM overNone AS ARRAY = MOD1775_RUNNER.Over(AddTen@, [])
+Check(LEN(overNone) = 0, "Over(AddTen@, []) answers an empty array")
+Check(trapHits = trapBefore, "Over with a named FUNC reference: the program's Handler did not run")
+
+' 3. two parameters, handler and format
+Check(MOD1775_RUNNER.Pair(AddTen@, SizeWord@, 5) = "big", "Pair(AddTen@, SizeWord@, 5): SizeWord(AddTen(5)) is big")
+Check(MOD1775_RUNNER.Pair(AddTen@, SizeWord@, -8) = "small", "Pair(AddTen@, SizeWord@, -8): SizeWord(AddTen(-8)) is small")
+Check(MOD1775_RUNNER.Pair(Triple@, SizeWord@, 2) = "small", "Pair(Triple@, SizeWord@, 2): SizeWord(Triple(2)) is small")
+Check(MOD1775_RUNNER.Pair(Triple@, SizeWord@, 3) = "big", "Pair(Triple@, SizeWord@, 3): SizeWord(Triple(3)) is big")
+Check(MOD1775_RUNNER.Pair(AddTen@, LAMBDA n -> "lam", 5) = "lam", "Pair with a lambda as format calls the lambda")
+Check(MOD1775_RUNNER.Pair(LAMBDA n -> n * 2, SizeWord@, 4) = "big", "Pair with a lambda as handler: SizeWord(8) is big")
+Check(MOD1775_RUNNER.Pair(LAMBDA n -> n * 2, SizeWord@, 3) = "small", "Pair with a lambda as handler: SizeWord(6) is small")
+Check(trapHits = trapBefore, "Pair with other references: the program's Handler did not run")
+Check(formatHits = formatBefore, "Pair with other references: the program's Format did not run")
+
+' 4. a lambda, and a lambda with a capture
+DIM k AS DOUBLE = 7
+DIM doubler AS VARIANT = LAMBDA n -> n * 2
+DIM addK AS VARIANT = LAMBDA USE(k) n -> n + k
+Check(MOD1775_RUNNER.Run(LAMBDA n -> n * 2, 5) = 10, "Run with a lambda written in place calls the lambda: 10")
+Check(MOD1775_RUNNER.Run(doubler, 5) = 10, "Run with a lambda held in a variable calls the lambda: 10")
+Check(MOD1775_RUNNER.Piped(LAMBDA n -> n * 2, 6) = 12, "Piped with a lambda calls the lambda: 12")
+Check(MOD1775_RUNNER.Twice(LAMBDA n -> n * 2, 5) = 20, "Twice with a lambda calls the lambda twice: 20")
+Check(MOD1775_RUNNER.Hidden(doubler, 3) = 1009, "Hidden with a lambda: 1003 + 6")
+Check(MOD1775_RUNNER.Swapped(doubler, 5) = 18, "Swapped with a lambda: 10 + 8")
+Check(MOD1775_RUNNER.Nested(doubler, 1, 3) = 16, "Nested with a lambda calls the lambda four times: 16")
+Check(MOD1775_RUNNER.Looped(LAMBDA n -> n * 2, 4) = 20, "Looped with a lambda: 2 + 4 + 6 + 8")
+Check(MOD1775_RUNNER.Run(LAMBDA USE(k) n -> n + k, 5) = 12, "Run with a capturing lambda written in place: 5 + 7")
+Check(MOD1775_RUNNER.Run(addK, 5) = 12, "Run with a capturing lambda held in a variable: 5 + 7")
+Check(MOD1775_RUNNER.Twice(addK, 1) = 15, "Twice with a capturing lambda: 1 + 7 + 7")
+Check(MOD1775_RUNNER.Hidden(addK, 2) = 1011, "Hidden with a capturing lambda: 1002 + 9")
+Check(MOD1775_RUNNER.Nested(addK, 0, 2) = 21, "Nested with a capturing lambda calls it three times: 21")
+Check(MOD1775_RUNNER.Looped(addK, 3) = 27, "Looped with a capturing lambda: 8 + 9 + 10")
+Check(MOD1775_RUNNER.Run(MakeScaler(4), 5) = 20, "Run with a capturing lambda a FUNC answered: 5 * 4")
+Check(MOD1775_RUNNER.Twice(MakeScaler(3), 2) = 18, "Twice with a capturing lambda a FUNC answered: 2 * 3 * 3")
+DIM overLambda AS ARRAY = MOD1775_RUNNER.Over(addK, [1, 2])
+Check(LEN(overLambda) = 2 ANDALSO overLambda[0] = 8 ANDALSO overLambda[1] = 9, "Over with a capturing lambda answers 8, 9")
+Check(trapHits = trapBefore, "lambdas: the program's Handler did not run")
+
+' 5. a reference held in a VARIANT, in a map field, in an array cell
+DIM heldRef AS VARIANT = AddTen@
+DIM refFields AS MAP = {"plus": AddTen@, "times": Triple@, "lam": LAMBDA n -> n - 1, "word": SizeWord@}
+DIM refCells AS ARRAY = [AddTen@, LAMBDA n -> n - 1, Triple@]
+Check(MOD1775_RUNNER.Run(heldRef, 5) = 15, "Run with a reference in an AS VARIANT variable: 15")
+Check(MOD1775_RUNNER.Piped(heldRef, 5) = 15, "Piped with a reference in an AS VARIANT variable: 15")
+Check(MOD1775_RUNNER.Twice(heldRef, 5) = 25, "Twice with a reference in an AS VARIANT variable: 25")
+Check(MOD1775_RUNNER.Looped(heldRef, 2) = 23, "Looped with a reference in an AS VARIANT variable: 11 + 12")
+heldRef = Triple@
+Check(MOD1775_RUNNER.Run(heldRef, 5) = 15, "Run with the VARIANT assigned another reference calls that one: 15")
+Check(MOD1775_RUNNER.Nested(heldRef, 1, 1) = 9, "Nested with the VARIANT assigned another reference: 9")
+Check(MOD1775_RUNNER.Run(refFields{"plus"}, 5) = 15, "Run with a reference in a map field: 15")
+Check(MOD1775_RUNNER.Run(refFields{"times"}, 4) = 12, "Run with a reference in another map field: 12")
+Check(MOD1775_RUNNER.Run(refFields{"lam"}, 4) = 3, "Run with a lambda in a map field: 3")
+Check(MOD1775_RUNNER.Piped(refFields{"times"}, 5) = 15, "Piped with a reference in a map field: 15")
+Check(MOD1775_RUNNER.Twice(refFields{"plus"}, 0) = 20, "Twice with a reference in a map field: 20")
+Check(MOD1775_RUNNER.Pair(refFields{"times"}, refFields{"word"}, 3) = "big", "Pair with both references from map fields: SizeWord(9) is big")
+Check(MOD1775_RUNNER.Run(refCells[0], 5) = 15, "Run with a reference in the first array cell: 15")
+Check(MOD1775_RUNNER.Run(refCells[1], 5) = 4, "Run with a lambda in an array cell: 4")
+Check(MOD1775_RUNNER.Run(refCells[LEN(refCells) - 1], 5) = 15, "Run with a reference in the last array cell: 15")
+DIM cellAt AS INTEGER = 2
+Check(MOD1775_RUNNER.Piped(refCells[cellAt], 2) = 6, "Piped with a reference in an array cell picked by a variable: 6")
+Check(MOD1775_RUNNER.Twice(refCells[cellAt - 2], 1) = 21, "Twice with a reference in an array cell picked by an expression: 21")
+Check(MOD1775_RUNNER.Hidden(refCells[0], 1) = 1012, "Hidden with a reference in an array cell: 1001 + 11")
+Check(MOD1775_RUNNER.Run(PickRef(), 5) = 15, "Run with a reference a FUNC answered: 15")
+Check(MOD1775_RUNNER.Piped(PickRef(), 3) = 9, "Piped with a reference a FUNC answered: 9")
+Check(Relay(AddTen@, 5) = 15, "a reference handed on through a parameter of a program FUNC: 15")
+Check(Relay(refFields{"lam"}, 5) = 4, "a lambda from a map field handed on through a program FUNC: 4")
+Check(trapHits = trapBefore, "references in a variable, a map field and an array cell: the program's Handler did not run")
+Check(formatHits = formatBefore, "references in a variable, a map field and an array cell: the program's Format did not run")
+
+' 6. the forms of the value
+DIM plainValue AS DOUBLE = 6
+DIM valueCells AS ARRAY = [2, 4, 8]
+DIM valueFields AS MAP = {"v": 9}
+Check(MOD1775_RUNNER.Run(Triple@, plainValue) = 18, "value as a variable: 18")
+Check(MOD1775_RUNNER.Run(Triple@, plainValue + 1) = 21, "value as an expression: 21")
+Check(MOD1775_RUNNER.Run(Triple@, AddTen(1)) = 33, "value as the answer of a FUNC: 33")
+Check(MOD1775_RUNNER.Run(Triple@, valueCells[2]) = 24, "value as the last array cell: 24")
+Check(MOD1775_RUNNER.Run(Triple@, valueFields{"v"}) = 27, "value as a field of a map: 27")
+Check(MOD1775_RUNNER.Run(Triple@, MOD1775_RUNNER.Run(AddTen@, 1)) = 33, "value as the answer of another Run: 33")
+Check(MOD1775_RUNNER.Run(Triple@, -2) = -6, "value as a negative number: -6")
+
+' 7. the passed function really runs, the given number of times
+seenHits = 0
+Check(MOD1775_RUNNER.Run(Seen@, 1) = 101, "Run(Seen@, 1) answers what Seen answers: 101")
+Check(seenHits = 1, "Run(Seen@, 1) ran Seen once")
+Check(MOD1775_RUNNER.Twice(Seen@, 1) = 201, "Twice(Seen@, 1) answers 201")
+Check(seenHits = 3, "Twice(Seen@, 1) ran Seen twice")
+Check(MOD1775_RUNNER.Looped(Seen@, 4) = 410, "Looped(Seen@, 4) answers 101 + 102 + 103 + 104")
+Check(seenHits = 7, "Looped(Seen@, 4) ran Seen four times")
+Check(MOD1775_RUNNER.Nested(Seen@, 0, 2) = 300, "Nested(Seen@, 0, 2) answers 300")
+Check(seenHits = 10, "Nested(Seen@, 0, 2) ran Seen three times")
+Check(trapHits = trapBefore, "a counting FUNC reference: the program's Handler did not run")
+
+' 8. Handler@ and Format@ passed: then the parameter holds the program's FUNC
+trapBefore = trapHits
+Check(MOD1775_RUNNER.Run(Handler@, 5) = -1, "Run(Handler@, 5) calls the program's Handler: -1")
+Check(trapHits = trapBefore + 1, "Run(Handler@, 5) ran the program's Handler once")
+Check(MOD1775_RUNNER.Piped(Handler@, 5) = -1, "Piped(Handler@, 5) calls the program's Handler: -1")
+Check(trapHits = trapBefore + 2, "Piped(Handler@, 5) ran the program's Handler once")
+Check(MOD1775_RUNNER.Twice(Handler@, 5) = -1, "Twice(Handler@, 5) calls the program's Handler: -1")
+Check(trapHits = trapBefore + 4, "Twice(Handler@, 5) ran the program's Handler twice")
+Check(MOD1775_RUNNER.Hidden(Handler@, 5) = 1004, "Hidden(Handler@, 5): 1005 - 1")
+Check(MOD1775_RUNNER.Swapped(Handler@, 5) = 7, "Swapped(Handler@, 5): -1, then the module's own 5 + 3")
+Check(MOD1775_RUNNER.Looped(Handler@, 4) = -4, "Looped(Handler@, 4): four times -1")
+Check(trapHits = trapBefore + 10, "Hidden, Swapped and Looped with Handler@ ran the program's Handler six times")
+DIM heldTrap AS VARIANT = Handler@
+Check(MOD1775_RUNNER.Run(heldTrap, 5) = -1, "Run with Handler@ held in a VARIANT calls the program's Handler: -1")
+Check(trapHits = trapBefore + 11, "Run with Handler@ held in a VARIANT ran the program's Handler once")
+formatBefore = formatHits
+trapBefore = trapHits
+Check(MOD1775_RUNNER.Pair(AddTen@, Format@, 5) = "prog", "Pair(AddTen@, Format@, 5) calls the program's Format: prog")
+Check(formatHits = formatBefore + 1, "Pair(AddTen@, Format@, 5) ran the program's Format once")
+Check(trapHits = trapBefore, "Pair(AddTen@, Format@, 5) did not run the program's Handler")
+Check(MOD1775_RUNNER.Pair(Handler@, SizeWord@, 50) = "small", "Pair(Handler@, SizeWord@, 50): SizeWord(-1) is small")
+Check(trapHits = trapBefore + 1, "Pair(Handler@, SizeWord@, 50) ran the program's Handler once")
+Check(formatHits = formatBefore + 1, "Pair(Handler@, SizeWord@, 50) did not run the program's Format")
+Check(MOD1775_RUNNER.Pair(Handler@, Format@, 5) = "prog", "Pair(Handler@, Format@, 5) calls both FUNCs of the program: prog")
+Check(trapHits = trapBefore + 2 ANDALSO formatHits = formatBefore + 2, "Pair(Handler@, Format@, 5) ran Handler and Format once each")
+
+' 9. from inside a SUB, a FUNC, a FOR loop and a lambda of the program
+SUB InSub()
+    DIM localRef AS VARIANT = Triple@
+    DIM localHits AS INTEGER = trapHits
+    Check(MOD1775_RUNNER.Run(AddTen@, 5) = 15, "in a SUB: Run(AddTen@, 5) calls AddTen: 15")
+    Check(MOD1775_RUNNER.Run(localRef, 5) = 15, "in a SUB: Run with a reference in a local VARIANT: 15")
+    Check(MOD1775_RUNNER.Piped(LAMBDA n -> n * 2, 5) = 10, "in a SUB: Piped with a lambda: 10")
+    Check(MOD1775_RUNNER.Twice(localRef, 1) = 9, "in a SUB: Twice with a reference in a local VARIANT: 9")
+    Check(MOD1775_RUNNER.Pair(localRef, SizeWord@, 1) = "small", "in a SUB: Pair with a local reference: SizeWord(3) is small")
+    Check(trapHits = localHits, "in a SUB: the program's Handler did not run")
+    Check(Handler(5) = -1, "in a SUB: the program's direct Handler(5) calls the program's Handler")
+    Check(Format(5) = "prog", "in a SUB: the program's direct Format(5) calls the program's Format")
+    Check(MOD1775_RUNNER.Run(Handler@, 5) = -1, "in a SUB: Run(Handler@, 5) calls the program's Handler")
+ENDSUB
+InSub()
+
+trapBefore = trapHits
+Check(InFunc(2) = 18, "in a FUNC: Run(Triple@, 2) + Piped(AddTen@, 2) is 6 + 12")
+Check(ViaLocal(4, 10) = 6, "in a FUNC: Run with a lambda that captures a local: 10 - 4")
+Check(trapHits = trapBefore, "in a FUNC: the program's Handler did not run")
+Check(DirectInFunc(5) = 14, "in a FUNC: the direct Handler(5) beside Run(AddTen@, 5) is -1 + 15")
+Check(trapHits = trapBefore + 1, "in a FUNC: the direct Handler(5) ran the program's Handler once")
+
+trapBefore = trapHits
+DIM loopAcc AS DOUBLE = 0
+DIM pipedAcc AS DOUBLE = 0
+DIM i AS INTEGER = 0
+callsBefore = MOD1775_RUNNER.Calls()
+FOR i = 1 TO 5
+    loopAcc = loopAcc + MOD1775_RUNNER.Run(Triple@, i)
+    pipedAcc = pipedAcc + MOD1775_RUNNER.Piped(refCells[i MOD 3], i)
+NEXT i
+Check(loopAcc = 45, "in a FOR loop: Run(Triple@, i) for 1 to 5 sums to 45")
+' cells: 1 -> n - 1 = 0, 2 -> Triple = 6, 3 -> AddTen = 13, 4 -> n - 1 = 3, 5 -> Triple = 15
+Check(pipedAcc = 37, "in a FOR loop: Piped with the array cell i MOD 3 sums to 37")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 5, "Calls() counts the 5 calls of Run in a FOR loop")
+Check(trapHits = trapBefore, "in a FOR loop: the program's Handler did not run")
+
+DIM viaLambda AS VARIANT = LAMBDA n -> MOD1775_RUNNER.Run(AddTen@, n)
+DIM viaLambdaHeld AS VARIANT = LAMBDA USE(heldRef) n -> MOD1775_RUNNER.Twice(heldRef, n)
+DIM directLambda AS VARIANT = LAMBDA n -> Handler(n) + n
+callsBefore = MOD1775_RUNNER.Calls()
+Check(viaLambda(1) = 11, "in a lambda of the program: Run(AddTen@, 1) calls AddTen: 11")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 1, "Calls() counts the call of Run made in a lambda of the program")
+Check(viaLambdaHeld(2) = 18, "in a lambda of the program: Twice with a captured reference to Triple: 18")
+DIM lambdaOver AS ARRAY = SELECT(viaLambda, [1, 2, 3])
+Check(LEN(lambdaOver) = 3 ANDALSO lambdaOver[0] = 11 ANDALSO lambdaOver[1] = 12 ANDALSO lambdaOver[2] = 13, "SELECT of a program lambda that calls Run(AddTen@, n) answers 11, 12, 13")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 4, "Calls() counts the 3 calls of Run made through SELECT")
+Check(trapHits = trapBefore, "in a lambda of the program: the program's Handler did not run")
+Check(directLambda(5) = 4, "in a lambda of the program: the direct Handler(5) calls the program's Handler: -1 + 5")
+Check(trapHits = trapBefore + 1, "in a lambda of the program: the direct Handler(5) ran the program's Handler once")
+Check(MOD1775_RUNNER.Run(viaLambda, 2) = 12, "Run with a program lambda that itself calls Run(AddTen@, n): 12")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 6, "Calls() counts the outer and the inner call of Run")
+
+' 10. a program SUB with its own number parameter named handler
+trapBefore = trapHits
+Weigh(3, 4)
+Check(weighed = 25, "a SUB with handler AS DOUBLE reads the number: 3 * 4 + Run(AddTen@, 3)")
+Weigh(0, 9)
+Check(weighed = 10, "a SUB with handler AS DOUBLE given 0: 0 + Run(AddTen@, 0)")
+Check(HalfOf(9) = 4.5, "a FUNC with handler AS DOUBLE reads the number: 4.5")
+Check(HalfOf(plainValue) = 3, "a FUNC with handler AS DOUBLE given a variable: 3")
+Check(trapHits = trapBefore, "handler AS DOUBLE in the program: the program's Handler did not run")
+Check(MOD1775_RUNNER.Run(AddTen@, HalfOf(4)) = 12, "Run beside a FUNC with handler AS DOUBLE: 2 + 10")
+
+' 11. Calls() counts the calls of Run and of nothing else
+callsBefore = MOD1775_RUNNER.Calls()
+Check(MOD1775_RUNNER.Calls() = callsBefore, "Calls() asked twice in a row answers the same")
+Check(MOD1775_RUNNER.Run(AddTen@, 1) = 11, "one more Run(AddTen@, 1): 11")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 1, "Calls() is one more after one Run")
+Check(MOD1775_RUNNER.Run(Handler@, 1) = -1, "one more Run(Handler@, 1): -1")
+Check(MOD1775_RUNNER.Run(LAMBDA n -> n, 1) = 1, "one more Run with a lambda that answers its argument: 1")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 3, "Calls() is three more after three calls of Run")
+Check(MOD1775_RUNNER.Piped(AddTen@, 1) = 11, "Piped beside the count: 11")
+Check(MOD1775_RUNNER.Twice(AddTen@, 1) = 21, "Twice beside the count: 21")
+Check(MOD1775_RUNNER.Nested(AddTen@, 1, 2) = 31, "Nested beside the count: 31")
+Check(MOD1775_RUNNER.Looped(AddTen@, 2) = 23, "Looped beside the count: 23")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 3, "Calls() does not count Piped, Twice, Nested and Looped")
+Check(Relay(Triple@, 1) = 3, "Run through a program FUNC: 3")
+Check(MOD1775_RUNNER.Calls() = callsBefore + 4, "Calls() counts a Run made through a program FUNC")
+
+' 12. the program's own direct calls, after the module calls
+trapBefore = trapHits
+formatBefore = formatHits
+Check(Handler(5) = -1, "after module calls: the program's direct Handler(5) calls the program's Handler")
+Check(Format(5) = "prog", "after module calls: the program's direct Format(5) calls the program's Format")
+Check(Handler(plainValue) = -1, "after module calls: Handler of a variable calls the program's Handler")
+Check(Format(valueCells[0]) = "prog", "after module calls: Format of an array cell calls the program's Format")
+Check(trapHits = trapBefore + 2, "after module calls: the program's Handler ran twice")
+Check(formatHits = formatBefore + 2, "after module calls: the program's Format ran twice")
+Check(MOD1775_RUNNER.Run(AddTen@, Handler(5)) = 9, "Run(AddTen@, Handler(5)): the direct call gives -1, the module calls AddTen: 9")
+Check(Handler(MOD1775_RUNNER.Run(AddTen@, 5)) = -1, "Handler(Run(AddTen@, 5)): the outer direct call is the program's Handler: -1")
+Check(SizeWord(MOD1775_RUNNER.Run(AddTen@, 5)) = "big", "SizeWord(Run(AddTen@, 5)): 15 is big")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

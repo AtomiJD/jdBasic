@@ -128,3 +128,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   map itself and no longer copy it for every call (#1782).
 - **Compiled:** `MAP.EXISTS` with a variable declared as a number or as a
   text as its first argument is refused; it crashed the program (#1780).
+- **Modules:** a call through a parameter of a module function calls what
+  the parameter holds, also when the importing program has a FUNC or SUB of
+  that name. It called the program's FUNC, compiled always and interpreted
+  for a direct call (#1775).

@@ -2158,7 +2158,15 @@ void VM::run() {
                 }
                 {
                     int eline = frame().chunk->line_at(trace_ip);
-                    throw jdError(ErrCode::UNDEFINED_FUNCTION, "Undefined function: " + func_name, eline);
+                    // A module parameter that is called carries a prefix
+                    // (Parser::module_rename_stmt); the message names it as written.
+                    static const std::string arg_prefix = "__arg__";
+                    std::string shown = func_name;
+                    if (shown.size() > arg_prefix.size() &&
+                        std::equal(arg_prefix.begin(), arg_prefix.end(), shown.begin(),
+                                   [](char a, char b) { return a == (char)tolower((unsigned char)b); }))
+                        shown = shown.substr(arg_prefix.size());
+                    throw jdError(ErrCode::UNDEFINED_FUNCTION, "Undefined function: " + shown, eline);
                 }
             call_done: break;
             }
