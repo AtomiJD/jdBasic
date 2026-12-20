@@ -22376,6 +22376,65 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, co
         LLVMConstInt(i32_type, nargs > 0 ? nargs : 1, 0), "vv_tags");
     LLVMPositionBuilderAtEnd(builder, cur_bb);
     auto* boxer = get_runtime_func("__jdrt_map_to_handle");
+    // MAP.EXISTS on a map of the program asks the map itself: the copy for
+    // the VM would walk every value the map holds.
+    if (upper == "MAP.EXISTS" && nargs == 2) {
+        TypedValue mv, kv;
+        {
+            ScopedLeafTag _lt(this, JD_TAG_RUNTIME);
+            mv = codegen_expr(*expr.args[0]);
+            kv = codegen_expr(*expr.args[1]);
+        }
+        auto [mbits, mtag] = to_tagged_bits(mv);
+        auto [kbits, ktag] = to_tagged_bits(kv);
+        LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, mtag,
+            LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "vx_isnative");
+        LLVMBasicBlockRef bb_nat = LLVMAppendBasicBlock(current_fn, "vx.native");
+        LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "vx.vm");
+        LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "vx.end");
+        LLVMBuildCondBr(builder, is_native, bb_nat, bb_vm);
+
+        LLVMPositionBuilderAtEnd(builder, bb_nat);
+        LLVMValueRef kmade = nullptr;
+        LLVMValueRef kptr = map_key_text(TypedValue{ kbits, JD_TAG_RUNTIME, ktag }, kmade);
+        auto& has = runtime_funcs["__map_has"];
+        LLVMValueRef hargs[] = { LLVMBuildIntToPtr(builder, mbits, i8_ptr_type, "vx_mptr"), kptr };
+        LLVMValueRef found = LLVMBuildCall2(builder, has.fn_type, has.fn, hargs, 2, "vx_has");
+        drop_map_key_text(kptr, kmade);
+        LLVMBuildBr(builder, bb_end);
+        LLVMBasicBlockRef bb_nat_end = LLVMGetInsertBlock(builder);
+
+        LLVMPositionBuilderAtEnd(builder, bb_vm);
+        LLVMValueRef i0[] = { LLVMConstInt(i32_type, 0, 0) };
+        LLVMValueRef i1[] = { LLVMConstInt(i32_type, 1, 0) };
+        LLVMBuildStore(builder, mbits, LLVMBuildGEP2(builder, i64_type, args_ptr, i0, 1, "vx_a0"));
+        LLVMBuildStore(builder, mtag, LLVMBuildGEP2(builder, i32_type, tags_ptr, i0, 1, "vx_t0"));
+        LLVMBuildStore(builder, kbits, LLVMBuildGEP2(builder, i64_type, args_ptr, i1, 1, "vx_a1"));
+        LLVMBuildStore(builder, ktag, LLVMBuildGEP2(builder, i32_type, tags_ptr, i1, 1, "vx_t1"));
+        LLVMValueRef vm_slot = scratch_alloca(i32_type, "vx_rtag");
+        LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), vm_slot);
+        LLVMValueRef vargs[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"),
+                                 LLVMBuildGlobalStringPtr(builder, upper.c_str(), ".vvfn"),
+                                 args_ptr, tags_ptr, LLVMConstInt(i32_type, 2, 0), vm_slot };
+        LLVMValueRef vm_bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, vargs, 6, "vx_vm");
+        LLVMValueRef vm_tag = LLVMBuildLoad2(builder, i32_type, vm_slot, "vx_vt");
+        LLVMBuildBr(builder, bb_end);
+        LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
+
+        LLVMPositionBuilderAtEnd(builder, bb_end);
+        LLVMBasicBlockRef from[] = { bb_nat_end, bb_vm_end };
+        LLVMValueRef out_bits = LLVMBuildPhi(builder, i64_type, "vx_bits");
+        LLVMValueRef bits_in[] = { found, vm_bits };
+        LLVMAddIncoming(out_bits, bits_in, from, 2);
+        LLVMValueRef out_tag = LLVMBuildPhi(builder, i32_type, "vx_tag");
+        LLVMValueRef tags_in[] = { LLVMConstInt(i32_type, JD_TAG_BOOL, 0), vm_tag };
+        LLVMAddIncoming(out_tag, tags_in, from, 2);
+        drop_fresh_temp(*expr.args[0], mv);
+        drop_read_temp(mv);
+        drop_fresh_temp(*expr.args[1], kv);
+        drop_read_temp(kv);
+        return variant_vm_answer(out_bits, out_tag);
+    }
     for (int i = 0; i < nargs; i++) {
         TypedValue av;
         {
@@ -28330,7 +28389,7 @@ LLVMValueRef LLVMCodegen::map_key_text(const TypedValue& k, LLVMValueRef& made) 
         return runtime_to_text(bits, tag);
     }
     if (k.tag != JD_TAG_RUNTIME || !k.runtime_tag) {
-        made = LLVMConstInt(i32_type, 0, 0);
+        made = LLVMConstInt(i32_type, k.tag == JD_TAG_VM_HANDLE ? 2 : 0, 0);
         return coerce_to(k, i8_ptr_type);
     }
     // Text is the key itself; any other kind names the text it renders to.

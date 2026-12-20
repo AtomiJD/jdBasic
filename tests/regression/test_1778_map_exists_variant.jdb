@@ -1,0 +1,435 @@
+' MAP.EXISTS in a program that declares AS VARIANT: a map variable, a
+' parameter, a map read out of another map, a map in a VARIANT and in an
+' array cell, a map from JSON.PARSE / MAP.FROM, every form of the key, a
+' first argument that is not a map, shared references, and the time of
+' 1000 calls on a map that holds a large array.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM anyHeld AS VARIANT = 0
+DIM textKey AS VARIANT = "alpha"
+DIM missKey AS VARIANT = "nowhere"
+
+FUNC HasKeyV(holder AS VARIANT, wanted AS VARIANT) AS BOOLEAN
+    RETURN MAP.EXISTS(holder, wanted)
+ENDFUNC
+
+FUNC HasKeyM(shelf AS MAP, wanted$ AS STRING) AS BOOLEAN
+    RETURN MAP.EXISTS(shelf, wanted$)
+ENDFUNC
+
+FUNC KeyName(tail AS STRING) AS STRING
+    RETURN "al" + tail
+ENDFUNC
+
+' 1. a map variable AS MAP at top level, and a parameter
+DIM topMap AS MAP = {"alpha": 1, "beta": "two", "gamma": 3.5}
+Check(MAP.EXISTS(topMap, "alpha"), "AS MAP at top level: a present key is TRUE")
+Check(MAP.EXISTS(topMap, "gamma"), "AS MAP at top level: the last key is TRUE")
+Check(MAP.EXISTS(topMap, "delta") = FALSE, "AS MAP at top level: an absent key is FALSE")
+Check(MAP.EXISTS(topMap, "") = FALSE, "AS MAP at top level: the empty text is FALSE when no such key")
+Check(MAP.EXISTS(topMap, "Alpha") = FALSE, "AS MAP at top level: a key in other letter case is FALSE")
+Check(HasKeyM(topMap, "beta"), "AS MAP parameter of a FUNC: a present key is TRUE")
+Check(HasKeyM(topMap, "delta") = FALSE, "AS MAP parameter of a FUNC: an absent key is FALSE")
+
+DIM emptyMap AS MAP = {}
+Check(MAP.EXISTS(emptyMap, "alpha") = FALSE, "an empty map: every key is FALSE")
+Check(HasKeyM(emptyMap, "alpha") = FALSE, "an empty map as a parameter: every key is FALSE")
+DIM oneMap AS MAP = {"only": 1}
+Check(MAP.EXISTS(oneMap, "only"), "a map of one key: that key is TRUE")
+Check(MAP.EXISTS(oneMap, "other") = FALSE, "a map of one key: another key is FALSE")
+
+SUB ParamChecks(shelf AS MAP)
+    Check(MAP.EXISTS(shelf, "alpha"), "AS MAP parameter of a SUB: a present key is TRUE")
+    Check(MAP.EXISTS(shelf, "delta") = FALSE, "AS MAP parameter of a SUB: an absent key is FALSE")
+ENDSUB
+ParamChecks(topMap)
+
+' 2. a map read out of another map into a local
+DIM leafMap AS MAP = {"leafkey": 10, "second": 20}
+DIM midMap AS MAP = {"y": leafMap, "midkey": 1}
+DIM rootMap AS MAP = {"x": midMap, "rootkey": 1}
+DIM topHolder AS MAP = {"r": rootMap}
+
+DIM innerTop AS MAP = rootMap{"x"}
+Check(MAP.EXISTS(innerTop, "midkey"), "a map read out of a map at top level: a present key is TRUE")
+Check(MAP.EXISTS(innerTop, "y"), "a map read out of a map at top level: a key that holds a map is TRUE")
+Check(MAP.EXISTS(innerTop, "rootkey") = FALSE, "a map read out of a map at top level: a key of the outer map is FALSE")
+
+SUB NestedChecks(holder AS MAP)
+    DIM level1 AS MAP = holder{"r"}
+    Check(MAP.EXISTS(level1, "rootkey"), "one level deep in a SUB: a present key is TRUE")
+    Check(MAP.EXISTS(level1, "midkey") = FALSE, "one level deep in a SUB: an absent key is FALSE")
+    DIM level2 AS MAP = holder{"r"}{"x"}
+    Check(MAP.EXISTS(level2, "midkey"), "two levels deep in a SUB: a present key is TRUE")
+    Check(MAP.EXISTS(level2, "leafkey") = FALSE, "two levels deep in a SUB: an absent key is FALSE")
+    DIM level3 AS MAP = holder{"r"}{"x"}{"y"}
+    Check(MAP.EXISTS(level3, "leafkey"), "three levels deep in a SUB: a present key is TRUE")
+    Check(MAP.EXISTS(level3, "second"), "three levels deep in a SUB: the last key is TRUE")
+    Check(MAP.EXISTS(level3, "midkey") = FALSE, "three levels deep in a SUB: an absent key is FALSE")
+    DIM stepA AS MAP = level1{"x"}
+    DIM stepB AS MAP = stepA{"y"}
+    Check(MAP.EXISTS(stepB, "leafkey"), "three levels, one local per level: a present key is TRUE")
+    Check(MAP.EXISTS(stepB, "rootkey") = FALSE, "three levels, one local per level: an absent key is FALSE")
+ENDSUB
+NestedChecks(topHolder)
+
+DIM partNames AS ARRAY = ["wheel", "frame", "bell"]
+DIM partStock AS MAP = {}
+partStock{"wheel"} = {"count2": 2, "spokes": 36}
+partStock{"frame"} = {"count2": 1}
+partStock{"bell"} = {}
+
+FUNC SpokedParts(stock AS MAP, labels AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(labels) - 1
+        DIM onePart AS MAP = stock{labels[k]}
+        IF MAP.EXISTS(onePart, "spokes") THEN hits = hits + 1
+    NEXT k
+    RETURN hits
+ENDFUNC
+
+FUNC CountedParts(stock AS MAP, labels AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(labels) - 1
+        DIM onePart AS MAP = stock{labels[k]}
+        IF MAP.EXISTS(onePart, "count2") THEN hits = hits + 1
+    NEXT k
+    RETURN hits
+ENDFUNC
+
+Check(SpokedParts(partStock, partNames) = 1, "outer key from an array cell: one of three parts has the key spokes")
+Check(CountedParts(partStock, partNames) = 2, "outer key from an array cell: two of three parts have the key count2")
+DIM cellPart AS MAP = partStock{partNames[0]}
+Check(MAP.EXISTS(cellPart, "spokes"), "outer key from an array cell at top level: a present key is TRUE")
+DIM lastPart AS MAP = partStock{partNames[2]}
+Check(MAP.EXISTS(lastPart, "spokes") = FALSE, "outer key from the last array cell: an empty inner map answers FALSE")
+
+' 3. a map held in a VARIANT, and in an array cell
+anyHeld = topMap
+Check(MAP.EXISTS(anyHeld, "alpha"), "a map held in a VARIANT: a present key is TRUE")
+Check(MAP.EXISTS(anyHeld, "delta") = FALSE, "a map held in a VARIANT: an absent key is FALSE")
+Check(HasKeyV(anyHeld, "beta"), "a map held in a VARIANT parameter: a present key is TRUE")
+Check(HasKeyV(anyHeld, "delta") = FALSE, "a map held in a VARIANT parameter: an absent key is FALSE")
+Check(HasKeyV(topMap, "gamma"), "an AS MAP variable given to a VARIANT parameter: a present key is TRUE")
+DIM literalHeld AS VARIANT = {"p": 1, "r": 2}
+Check(MAP.EXISTS(literalHeld, "r"), "a VARIANT set from a map literal: a present key is TRUE")
+Check(MAP.EXISTS(literalHeld, "s") = FALSE, "a VARIANT set from a map literal: an absent key is FALSE")
+DIM nestedHeld AS VARIANT = rootMap{"x"}
+Check(MAP.EXISTS(nestedHeld, "midkey"), "a VARIANT set from a map read out of a map: a present key is TRUE")
+Check(MAP.EXISTS(nestedHeld, "rootkey") = FALSE, "a VARIANT set from a map read out of a map: an absent key is FALSE")
+
+DIM mapCells AS ARRAY = [{"a": 1}, {"b": 2, "c": 3}, {}]
+Check(MAP.EXISTS(mapCells[0], "a"), "a map in the first array cell: a present key is TRUE")
+Check(MAP.EXISTS(mapCells[0], "b") = FALSE, "a map in the first array cell: an absent key is FALSE")
+Check(MAP.EXISTS(mapCells[1], "c"), "a map in an array cell: the last key is TRUE")
+Check(MAP.EXISTS(mapCells[2], "a") = FALSE, "an empty map in the last array cell: FALSE")
+DIM cellIndex AS INTEGER = 1
+Check(MAP.EXISTS(mapCells[cellIndex], "b"), "a map in an array cell picked by a variable: a present key is TRUE")
+Check(MAP.EXISTS(mapCells[cellIndex - 1], "b") = FALSE, "a map in an array cell picked by an expression: an absent key is FALSE")
+DIM fromCell AS MAP = mapCells[1]
+Check(MAP.EXISTS(fromCell, "b"), "a map read out of an array cell into a local: a present key is TRUE")
+Check(MAP.EXISTS(fromCell, "a") = FALSE, "a map read out of an array cell into a local: an absent key is FALSE")
+
+' 4. a map from JSON.PARSE / MAP.FROM, and a native map stored inside one
+DIM jsonText AS STRING = "{" + q + "name" + q + ": " + q + "bolt" + q + ", " + q + "dims" + q + ": {" + q + "w" + q + ": 2, " + q + "h" + q + ": 3}, " + q + "tags" + q + ": [1, 2]}"
+DIM parsedMap AS MAP = JSON.PARSE(jsonText)
+Check(MAP.EXISTS(parsedMap, "name"), "a map from JSON.PARSE: a present key is TRUE")
+Check(MAP.EXISTS(parsedMap, "tags"), "a map from JSON.PARSE: a key that holds an array is TRUE")
+Check(MAP.EXISTS(parsedMap, "w") = FALSE, "a map from JSON.PARSE: a key of a nested object is FALSE on the outer map")
+DIM parsedInner AS MAP = parsedMap{"dims"}
+Check(MAP.EXISTS(parsedInner, "h"), "a nested object from JSON.PARSE read into a local: a present key is TRUE")
+Check(MAP.EXISTS(parsedInner, "name") = FALSE, "a nested object from JSON.PARSE read into a local: an absent key is FALSE")
+DIM parsedHeld AS VARIANT = JSON.PARSE(jsonText)
+Check(MAP.EXISTS(parsedHeld, "dims"), "JSON.PARSE held in a VARIANT: a present key is TRUE")
+Check(MAP.EXISTS(parsedHeld, "depth") = FALSE, "JSON.PARSE held in a VARIANT: an absent key is FALSE")
+Check(MAP.EXISTS(JSON.PARSE(jsonText), "name"), "JSON.PARSE written in place: a present key is TRUE")
+Check(MAP.EXISTS(JSON.PARSE(jsonText), "depth") = FALSE, "JSON.PARSE written in place: an absent key is FALSE")
+
+DIM fromMap AS MAP = MAP.FROM(jsonText)
+Check(MAP.EXISTS(fromMap, "dims"), "a map from MAP.FROM: a present key is TRUE")
+Check(MAP.EXISTS(fromMap, "depth") = FALSE, "a map from MAP.FROM: an absent key is FALSE")
+DIM fromInner AS MAP = fromMap{"dims"}
+Check(MAP.EXISTS(fromInner, "w"), "a nested object from MAP.FROM read into a local: a present key is TRUE")
+Check(MAP.EXISTS(fromInner, "tags") = FALSE, "a nested object from MAP.FROM read into a local: an absent key is FALSE")
+Check(MAP.EXISTS(MAP.FROM("{}"), "a") = FALSE, "MAP.FROM of an empty object: FALSE")
+
+DIM nativeIn AS MAP = {"made": "here", "n": 5}
+parsedMap{"extra"} = nativeIn
+fromMap{"extra"} = nativeIn
+Check(MAP.EXISTS(parsedMap, "extra"), "a JSON.PARSE map sees the key a native map was stored under")
+DIM backOut AS MAP = parsedMap{"extra"}
+Check(MAP.EXISTS(backOut, "made"), "a native map stored in a JSON.PARSE map and read back: a present key is TRUE")
+Check(MAP.EXISTS(backOut, "name") = FALSE, "a native map stored in a JSON.PARSE map and read back: an absent key is FALSE")
+DIM backOut2 AS MAP = fromMap{"extra"}
+Check(MAP.EXISTS(backOut2, "n"), "a native map stored in a MAP.FROM map and read back: a present key is TRUE")
+Check(MAP.EXISTS(backOut2, "dims") = FALSE, "a native map stored in a MAP.FROM map and read back: an absent key is FALSE")
+
+SUB ParsedChecks(src AS MAP)
+    DIM kept AS MAP = src{"extra"}
+    Check(MAP.EXISTS(kept, "made"), "in a SUB, a native map out of a parsed map: a present key is TRUE")
+    Check(MAP.EXISTS(kept, "tags") = FALSE, "in a SUB, a native map out of a parsed map: an absent key is FALSE")
+    DIM dims AS MAP = src{"dims"}
+    Check(MAP.EXISTS(dims, "w"), "in a SUB, a parsed object out of a parsed map: a present key is TRUE")
+    Check(MAP.EXISTS(dims, "made") = FALSE, "in a SUB, a parsed object out of a parsed map: an absent key is FALSE")
+ENDSUB
+ParsedChecks(parsedMap)
+ParsedChecks(fromMap)
+
+' 5. the forms of the key
+DIM strKey$ AS STRING = "beta"
+DIM strMiss$ AS STRING = "zeta"
+Check(MAP.EXISTS(topMap, strKey$), "key as a $ string variable: present is TRUE")
+Check(MAP.EXISTS(topMap, strMiss$) = FALSE, "key as a $ string variable: absent is FALSE")
+Check(MAP.EXISTS(topMap, textKey), "key as a VARIANT holding a text: present is TRUE")
+Check(MAP.EXISTS(topMap, missKey) = FALSE, "key as a VARIANT holding a text: absent is FALSE")
+Check(MAP.EXISTS(topMap, "al" + "pha"), "key as an expression: present is TRUE")
+Check(MAP.EXISTS(topMap, strKey$ + "x") = FALSE, "key as an expression: absent is FALSE")
+Check(MAP.EXISTS(topMap, KeyName("pha")), "key as the answer of a FUNC: present is TRUE")
+Check(MAP.EXISTS(topMap, KeyName("ien")) = FALSE, "key as the answer of a FUNC: absent is FALSE")
+DIM keyCells AS ARRAY = ["gamma", "omega", "alpha"]
+Check(MAP.EXISTS(topMap, keyCells[0]), "key as an array cell: present is TRUE")
+Check(MAP.EXISTS(topMap, keyCells[1]) = FALSE, "key as an array cell: absent is FALSE")
+Check(MAP.EXISTS(topMap, keyCells[LEN(keyCells) - 1]), "key as the last array cell: present is TRUE")
+DIM keyFields AS MAP = {"good": "beta", "bad": "omega"}
+Check(MAP.EXISTS(topMap, keyFields{"good"}), "key as a field of a map: present is TRUE")
+Check(MAP.EXISTS(topMap, keyFields{"bad"}) = FALSE, "key as a field of a map: absent is FALSE")
+Check(HasKeyV(topMap, textKey), "map and key both through VARIANT parameters: present is TRUE")
+Check(HasKeyV(topMap, missKey) = FALSE, "map and key both through VARIANT parameters: absent is FALSE")
+
+' topMap has alpha, beta, gamma; partial has beta, gamma, omega
+DIM partial AS MAP = {"beta": 1, "gamma": 2, "omega": 3}
+DIM selfHits AS INTEGER = 0
+DIM crossHits AS INTEGER = 0
+DIM crossMiss AS INTEGER = 0
+FOR EACH eachKey IN MAP.KEYS(topMap)
+    IF MAP.EXISTS(topMap, eachKey) THEN selfHits = selfHits + 1
+    IF MAP.EXISTS(partial, eachKey) THEN
+        crossHits = crossHits + 1
+    ELSE
+        crossMiss = crossMiss + 1
+    ENDIF
+NEXT
+Check(selfHits = 3, "FOR EACH over MAP.KEYS(m): every one of the 3 keys exists in m")
+Check(crossHits = 2, "FOR EACH over MAP.KEYS(m): 2 of the keys exist in the other map")
+Check(crossMiss = 1, "FOR EACH over MAP.KEYS(m): 1 of the keys is absent in the other map")
+
+FUNC SharedKeys(src AS MAP, other AS MAP) AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR EACH loopKey IN MAP.KEYS(src)
+        IF MAP.EXISTS(other, loopKey) THEN hits = hits + 1
+    NEXT
+    RETURN hits
+ENDFUNC
+Check(SharedKeys(topMap, partial) = 2, "FOR EACH over MAP.KEYS in a FUNC: 2 shared keys")
+Check(SharedKeys(partial, topMap) = 2, "FOR EACH over MAP.KEYS in a FUNC, maps swapped: 2 shared keys")
+Check(SharedKeys(topMap, emptyMap) = 0, "FOR EACH over MAP.KEYS in a FUNC: no key exists in an empty map")
+Check(SharedKeys(emptyMap, topMap) = 0, "FOR EACH over the keys of an empty map walks nothing")
+
+' a number or a truth value stands for its STR$ text
+DIM numMap AS MAP = {}
+numMap{1} = "a"
+numMap{"42"} = "b"
+numMap{"1200"} = "c"
+numMap{"1.5"} = "d"
+numMap{TRUE} = "e"
+Check(MAP.EXISTS(numMap, 1), "MAP.EXISTS(m, 1) finds the entry written as m{1}")
+Check(MAP.EXISTS(numMap, "1"), "the entry written as m{1} is found under the text 1")
+Check(MAP.EXISTS(numMap, 99) = FALSE, "a number that is no key is FALSE")
+DIM intKey AS INTEGER = 42
+DIM intMiss AS INTEGER = 43
+Check(MAP.EXISTS(numMap, intKey), "an INTEGER variable 42 finds the key 42")
+Check(MAP.EXISTS(numMap, intMiss) = FALSE, "an INTEGER variable 43 is FALSE")
+Check(MAP.EXISTS(numMap, intKey + 0), "a number expression 42 + 0 finds the key 42")
+Check(MAP.EXISTS(numMap, intKey + 1) = FALSE, "a number expression 42 + 1 is FALSE")
+Check(MAP.EXISTS(numMap, 1200.0), "1200.0 names the key 1200")
+Check(MAP.EXISTS(numMap, "1200.0") = FALSE, "the text 1200.0 is not the key 1200")
+Check(MAP.EXISTS(numMap, 1.5), "1.5 names the key 1.5")
+Check(MAP.EXISTS(numMap, 2.5) = FALSE, "2.5 is no key")
+DIM numCells AS ARRAY = [42, 7]
+Check(MAP.EXISTS(numMap, numCells[0]), "a number in an array cell finds the key 42")
+Check(MAP.EXISTS(numMap, numCells[1]) = FALSE, "a number in an array cell that is no key is FALSE")
+DIM numHeld AS VARIANT = 42
+DIM numHeldMiss AS VARIANT = 8
+Check(MAP.EXISTS(numMap, numHeld), "a VARIANT holding 42 finds the key 42")
+Check(MAP.EXISTS(numMap, numHeldMiss) = FALSE, "a VARIANT holding 8 is FALSE")
+Check(HasKeyV(numMap, 1), "a number through a VARIANT parameter finds the key 1")
+Check(HasKeyV(numMap, 2) = FALSE, "a number through a VARIANT parameter that is no key is FALSE")
+Check(MAP.EXISTS(numMap, TRUE), "TRUE names the key TRUE written as m{TRUE}")
+Check(MAP.EXISTS(numMap, "TRUE"), "the entry written as m{TRUE} is found under the text TRUE")
+Check(MAP.EXISTS(numMap, FALSE) = FALSE, "FALSE is no key of the map")
+DIM yesFlag AS BOOLEAN = TRUE
+DIM noFlag AS BOOLEAN = FALSE
+Check(MAP.EXISTS(numMap, yesFlag), "a BOOLEAN variable TRUE finds the key TRUE")
+Check(MAP.EXISTS(numMap, noFlag) = FALSE, "a BOOLEAN variable FALSE is no key of the map")
+
+' 6. a first argument that is not a map
+DIM noneHeld AS VARIANT = NONE
+DIM fiveHeld AS VARIANT = 5
+Check(MAP.EXISTS(5, "alpha") = FALSE, "a first argument 5 answers FALSE")
+Check(MAP.EXISTS(fiveHeld, "alpha") = FALSE, "a first argument that is a VARIANT holding 5 answers FALSE")
+Check(MAP.EXISTS(noneHeld, "alpha") = FALSE, "a first argument that is NONE in a VARIANT answers FALSE")
+Check(HasKeyV(noneHeld, "alpha") = FALSE, "NONE through a VARIANT parameter answers FALSE")
+Check(HasKeyV(5, "alpha") = FALSE, "5 through a VARIANT parameter answers FALSE")
+Check(HasKeyV(fiveHeld, 5) = FALSE, "a number as first argument and a number as key answers FALSE")
+
+' 7. maps are shared by reference
+DIM sharedInner AS MAP = {"keep": 1, "drop": 2}
+DIM sharedOuter AS MAP = {"x": sharedInner}
+DIM viewA AS MAP = sharedOuter{"x"}
+DIM viewB AS MAP = sharedOuter{"x"}
+Check(MAP.EXISTS(viewA, "drop") ANDALSO MAP.EXISTS(viewB, "drop"), "two names of one map both see a present key")
+viewA{"added"} = 3
+Check(MAP.EXISTS(viewB, "added"), "a key added through one name is seen through the other name")
+Check(MAP.EXISTS(sharedInner, "added"), "a key added through one name is seen through the first name of the map")
+DIM viewC AS MAP = sharedOuter{"x"}
+Check(MAP.EXISTS(viewC, "added"), "a key added through one name is seen through a name read afterwards")
+MAP.DELETE viewB, "drop"
+Check(MAP.EXISTS(viewA, "drop") = FALSE, "a key deleted through one name is gone through the other name")
+Check(MAP.EXISTS(sharedInner, "drop") = FALSE, "a key deleted through one name is gone through the first name of the map")
+Check(MAP.EXISTS(viewC, "drop") = FALSE, "a key deleted through one name is gone through a third name")
+Check(MAP.EXISTS(viewA, "keep"), "a key that was not deleted is still seen")
+Check(MAP.SIZE(sharedInner) = 2, "after one key added and one deleted the map of 2 keys has 2 keys")
+
+DIM sharedHeld AS VARIANT = sharedInner
+sharedInner{"viaMap"} = 1
+Check(MAP.EXISTS(sharedHeld, "viaMap"), "a key added through the AS MAP name is seen through the VARIANT")
+MAP.DELETE sharedInner, "keep"
+Check(MAP.EXISTS(sharedHeld, "keep") = FALSE, "a key deleted through the AS MAP name is gone through the VARIANT")
+Check(HasKeyV(sharedHeld, "keep") = FALSE, "a key deleted through the AS MAP name is gone through a VARIANT parameter")
+
+DIM sharedCells AS ARRAY = [sharedInner]
+sharedInner{"viaCell"} = 1
+Check(MAP.EXISTS(sharedCells[0], "viaCell"), "a key added through the AS MAP name is seen through the array cell")
+MAP.DELETE sharedInner, "viaMap"
+Check(MAP.EXISTS(sharedCells[0], "viaMap") = FALSE, "a key deleted through the AS MAP name is gone through the array cell")
+
+SUB AddAndDrop(target AS MAP)
+    target{"fromSub"} = 1
+    MAP.DELETE target, "added"
+ENDSUB
+AddAndDrop(viewA)
+Check(MAP.EXISTS(sharedInner, "fromSub"), "a key added through a SUB parameter is seen through the caller's name")
+Check(MAP.EXISTS(viewB, "added") = FALSE, "a key deleted through a SUB parameter is gone through another name")
+Check(MAP.EXISTS(sharedHeld, "fromSub"), "a key added through a SUB parameter is seen through the VARIANT")
+
+SUB SeenInside(holder AS MAP)
+    DIM first1 AS MAP = holder{"x"}
+    DIM second1 AS MAP = holder{"x"}
+    first1{"inside"} = 1
+    Check(MAP.EXISTS(second1, "inside"), "in a SUB, a key added through one local is seen through the other")
+    MAP.DELETE second1, "inside"
+    Check(MAP.EXISTS(first1, "inside") = FALSE, "in a SUB, a key deleted through one local is gone through the other")
+    first1{"stays"} = 1
+ENDSUB
+SeenInside(sharedOuter)
+Check(MAP.EXISTS(sharedInner, "stays"), "a key added through a local of a SUB is seen at top level afterwards")
+Check(MAP.EXISTS(sharedInner, "inside") = FALSE, "a key added and deleted in a SUB is absent at top level afterwards")
+
+' MAP.EXISTS changes nothing
+DIM stillMap AS MAP = {"one": 1, "two": "zwei", "three": [1, 2, 3]}
+DIM stillOuter AS MAP = {"x": stillMap}
+DIM stillView AS MAP = stillOuter{"x"}
+DIM sizeBefore AS INTEGER = MAP.SIZE(stillMap)
+DIM pass1 AS INTEGER
+DIM seenTrue AS INTEGER = 0
+DIM seenFalse AS INTEGER = 0
+FOR pass1 = 1 TO 50
+    IF MAP.EXISTS(stillView, "one") THEN seenTrue = seenTrue + 1
+    IF MAP.EXISTS(stillView, "four") THEN seenFalse = seenFalse + 1
+    IF MAP.EXISTS(stillMap, 4) THEN seenFalse = seenFalse + 1
+NEXT pass1
+Check(seenTrue = 50, "50 calls on a present key answer TRUE 50 times")
+Check(seenFalse = 0, "100 calls on absent keys never answer TRUE")
+Check(sizeBefore = 3 ANDALSO MAP.SIZE(stillMap) = 3, "MAP.SIZE is 3 before and after the calls")
+Check(MAP.SIZE(stillView) = 3, "MAP.SIZE through the other name is 3 after the calls")
+Check(MAP.EXISTS(stillMap, "four") = FALSE, "asking for an absent key did not create it")
+Check(LEN(MAP.KEYS(stillMap)) = 3, "MAP.KEYS has 3 entries after the calls")
+Check(stillMap{"one"} = 1, "the number value is the same after the calls")
+Check(stillMap{"two"} = "zwei", "the text value is the same after the calls")
+Check(LEN(stillMap{"three"}) = 3 ANDALSO stillMap{"three"}[2] = 3, "the array value is the same after the calls")
+Check(stillView{"one"} = 1 ANDALSO stillView{"two"} = "zwei", "the values through the other name are the same after the calls")
+
+' 8. the use in a condition, inside a SUB in a loop
+SUB CopyShared(src AS MAP, wantedKeys AS MAP, dst AS MAP)
+    DIM allKeys AS ARRAY = MAP.KEYS(wantedKeys)
+    DIM k AS INTEGER
+    DIM oneKey AS STRING
+    FOR k = 0 TO LEN(allKeys) - 1
+        oneKey = allKeys[k]
+        IF MAP.EXISTS(src, oneKey) THEN dst{oneKey} = src{oneKey}
+    NEXT k
+ENDSUB
+
+DIM copySrc AS MAP = {"a": 1, "b": 2, "c": 3, "d": 4}
+DIM copyWanted AS MAP = {"b": 0, "d": 0, "e": 0, "f": 0}
+DIM copyDst AS MAP = {}
+CopyShared(copySrc, copyWanted, copyDst)
+Check(MAP.SIZE(copyDst) = 2, "the copy holds the 2 keys both maps have")
+Check(MAP.EXISTS(copyDst, "b") ANDALSO MAP.EXISTS(copyDst, "d"), "the copy has the keys b and d")
+Check(copyDst{"b"} = 2 ANDALSO copyDst{"d"} = 4, "the copy has the values of the source")
+Check(MAP.EXISTS(copyDst, "e") = FALSE, "a key only the wanted map has is not copied")
+Check(MAP.EXISTS(copyDst, "a") = FALSE, "a key only the source has is not copied")
+Check(MAP.SIZE(copySrc) = 4 ANDALSO MAP.SIZE(copyWanted) = 4, "source and wanted map keep their 4 keys")
+
+SUB CopyEach(src AS MAP, wantedKeys AS MAP, dst AS MAP)
+    FOR EACH copyKey IN MAP.KEYS(wantedKeys)
+        IF MAP.EXISTS(src, copyKey) THEN dst{copyKey} = src{copyKey}
+    NEXT
+ENDSUB
+DIM copyDst2 AS MAP = {}
+CopyEach(copySrc, copyWanted, copyDst2)
+Check(MAP.SIZE(copyDst2) = 2, "FOR EACH copy: holds the 2 keys both maps have")
+Check(copyDst2{"b"} = 2 ANDALSO copyDst2{"d"} = 4, "FOR EACH copy: has the values of the source")
+Check(MAP.EXISTS(copyDst2, "f") = FALSE, "FOR EACH copy: a key only the wanted map has is not copied")
+
+DIM copyDst3 AS MAP = {}
+CopyShared(copySrc, emptyMap, copyDst3)
+Check(MAP.SIZE(copyDst3) = 0, "nothing is copied when the wanted map is empty")
+CopyShared(emptyMap, copyWanted, copyDst3)
+Check(MAP.SIZE(copyDst3) = 0, "nothing is copied when the source map is empty")
+DIM copyDst4 AS MAP = {}
+CopyShared(parsedMap, {"name": 0, "tags": 0, "none": 0}, copyDst4)
+Check(MAP.SIZE(copyDst4) = 2 ANDALSO copyDst4{"name"} = "bolt", "copy out of a JSON.PARSE map: 2 keys, name is bolt")
+
+' 9. 1000 calls on a map that holds an array of 300000 numbers
+DIM bigInner AS MAP = {}
+bigInner{"data"} = ZEROS([300000])
+bigInner{"tag"} = "big"
+DIM bigOuter AS MAP = {"x": bigInner}
+DIM bigHits AS INTEGER = 0
+DIM bigMisses AS INTEGER = 0
+DIM bigMs AS DOUBLE = 0
+
+SUB TimeBig(holder AS MAP)
+    DIM heavy AS MAP = holder{"x"}
+    DIM n AS INTEGER
+    DIM startMs AS DOUBLE = TICK()
+    FOR n = 1 TO 500
+        IF MAP.EXISTS(heavy, "data") THEN bigHits = bigHits + 1
+        IF MAP.EXISTS(heavy, "nodata") = FALSE THEN bigMisses = bigMisses + 1
+    NEXT n
+    bigMs = TICK() - startMs
+ENDSUB
+TimeBig(bigOuter)
+Check(bigHits = 500, "500 calls on the present key of the large map answer TRUE")
+Check(bigMisses = 500, "500 calls on an absent key of the large map answer FALSE")
+Check(bigMs < 500, "1000 calls of MAP.EXISTS on a map holding 300000 numbers take under 500 ms: " + STR$(bigMs))
+Check(MAP.SIZE(bigInner) = 2 ANDALSO LEN(bigInner{"data"}) = 300000, "the large map has its 2 keys and its 300000 numbers afterwards")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
