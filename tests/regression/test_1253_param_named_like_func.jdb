@@ -1,0 +1,464 @@
+' A parameter declared AS VARIANT, or without a type, may hold a function
+' reference. A call through the name of such a parameter is refused when the
+' program also has a FUNC or SUB of that name. This file holds the forms that
+' are not refused:
+'   1. a parameter of another declared type beside a call of the FUNC or SUB
+'      of its name: the call reaches the FUNC or SUB
+'   2. a parameter that shares the name and is only read, passed on or tested
+'      with TYPEOF
+'   3. a parameter with a name no FUNC or SUB has, called with a reference,
+'      as fn(5) and as 5 |> fn
+' The refused form is tests/strict/test_1253_param_call_bad.jdb.
+' Every parameter carries AS: -c takes no parameter without a type.
+'
+'   jdbasic tests/regression/test_1253_param_named_like_func.jdb
+'   jdbasic -c tests/regression/test_1253_param_named_like_func.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM sink AS DOUBLE = 0
+DIM bumped AS DOUBLE = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, want$, label$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got '"; got$; "', want '"; want$; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label$)
+    IF ABS(got - want) < 0.000001 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+' --- the FUNCs and the SUB whose names the parameters below share
+
+FUNC Dbl(v AS DOUBLE) AS DOUBLE
+    RETURN v * 2
+ENDFUNC
+
+FUNC Neg(v AS DOUBLE) AS DOUBLE
+    RETURN 0 - v
+ENDFUNC
+
+FUNC Triple(v AS DOUBLE) AS DOUBLE
+    RETURN v * 3
+ENDFUNC
+
+SUB Bump(amount AS DOUBLE)
+    bumped = bumped + amount
+ENDSUB
+
+FUNC SevenOf() AS DOUBLE
+    RETURN 7
+ENDFUNC
+
+' --- 1. a parameter of another declared type, the FUNC or SUB called beside it
+
+FUNC DblBesideDouble(dbl AS DOUBLE) AS DOUBLE
+    RETURN Dbl(5) + dbl
+ENDFUNC
+
+FUNC DblOfDouble(dbl AS DOUBLE) AS DOUBLE
+    RETURN Dbl(dbl)
+ENDFUNC
+
+FUNC DblPipedBesideDouble(dbl AS DOUBLE) AS DOUBLE
+    DIM r AS DOUBLE = 5 |> Dbl
+    RETURN r + dbl
+ENDFUNC
+
+FUNC DblBesideInteger(dbl AS INTEGER) AS DOUBLE
+    RETURN Dbl(5) + dbl
+ENDFUNC
+
+FUNC NegBesideText(neg AS STRING) AS DOUBLE
+    RETURN Neg(4) + LEN(neg)
+ENDFUNC
+
+FUNC TripleBesideArray(triple AS ARRAY) AS DOUBLE
+    RETURN Triple(2) + LEN(triple)
+ENDFUNC
+
+FUNC DblBesideMap(dbl AS MAP) AS DOUBLE
+    DIM inner AS DOUBLE = dbl{"n"}
+    RETURN Dbl(5) + inner
+ENDFUNC
+
+FUNC DblBesideBoolean(dbl AS BOOLEAN) AS DOUBLE
+    IF dbl THEN
+        RETURN Dbl(5)
+    ENDIF
+    RETURN Dbl(0)
+ENDFUNC
+
+SUB DblBesideDoubleSub(dbl AS DOUBLE)
+    sink = Dbl(5) + dbl
+ENDSUB
+
+FUNC BumpBesideDouble(bump AS DOUBLE) AS DOUBLE
+    Bump(3)
+    RETURN bump + 1
+ENDFUNC
+
+SUB BumpBesideDoubleSub(bump AS DOUBLE)
+    Bump(4)
+    sink = bump + 2
+ENDSUB
+
+' --- 2. a parameter that shares the name and is only read
+
+FUNC ReadDbl(dbl AS VARIANT) AS DOUBLE
+    RETURN dbl + 1
+ENDFUNC
+
+FUNC ReadNeg(neg AS VARIANT) AS DOUBLE
+    RETURN neg * 2
+ENDFUNC
+
+FUNC ReadBump(bump AS VARIANT) AS DOUBLE
+    RETURN bump + 1
+ENDFUNC
+
+FUNC ReadDblText$(dbl AS VARIANT)
+    DIM t$ = dbl
+    RETURN t$ + "!"
+ENDFUNC
+
+SUB ReadDblSub(dbl AS VARIANT)
+    sink = dbl + 1
+ENDSUB
+
+SUB ReadTripleSub(triple AS VARIANT)
+    sink = triple - 1
+ENDSUB
+
+' --- 2. a parameter that shares the name and is only passed on
+
+FUNC CallWith(fn AS VARIANT, x AS DOUBLE) AS DOUBLE
+    RETURN fn(x)
+ENDFUNC
+
+FUNC PassDbl(dbl AS VARIANT) AS DOUBLE
+    RETURN CallWith(dbl, 5)
+ENDFUNC
+
+FUNC PassNeg(neg AS VARIANT) AS DOUBLE
+    RETURN CallWith(neg, 5)
+ENDFUNC
+
+FUNC PassBump(bump AS VARIANT) AS DOUBLE
+    RETURN CallWith(bump, 6)
+ENDFUNC
+
+SUB PassDblSub(dbl AS VARIANT)
+    sink = CallWith(dbl, 6)
+ENDSUB
+
+FUNC PassNumberOn(dbl AS VARIANT) AS DOUBLE
+    RETURN Triple(dbl)
+ENDFUNC
+
+FUNC ReadBesideCalled(dbl AS VARIANT, fn AS VARIANT) AS DOUBLE
+    RETURN fn(dbl)
+ENDFUNC
+
+' --- 2. a parameter that shares the name and is only tested with TYPEOF
+
+FUNC KindOfText$(dbl AS VARIANT)
+    RETURN TYPEOF(dbl)
+ENDFUNC
+
+FUNC KindOfList$(neg AS VARIANT)
+    RETURN TYPEOF(neg)
+ENDFUNC
+
+FUNC KindOfMap$(triple AS VARIANT)
+    RETURN TYPEOF(triple)
+ENDFUNC
+
+FUNC KindOfBump$(bump AS VARIANT)
+    RETURN TYPEOF(bump)
+ENDFUNC
+
+FUNC KindOfRef$(dbl AS VARIANT)
+    RETURN TYPEOF(dbl)
+ENDFUNC
+
+FUNC IsText(neg AS VARIANT) AS BOOLEAN
+    IF TYPEOF(neg) = "STRING" THEN
+        RETURN TRUE
+    ENDIF
+    RETURN FALSE
+ENDFUNC
+
+SUB KindSub(dbl AS VARIANT)
+    IF TYPEOF(dbl) = "ARRAY" THEN
+        sink = 1
+    ELSE
+        sink = 0
+    ENDIF
+ENDSUB
+
+' --- 3. a parameter with a name no FUNC or SUB has, called with a reference
+
+FUNC ApplyFn(fn AS VARIANT) AS DOUBLE
+    RETURN fn(5)
+ENDFUNC
+
+FUNC PipeFn(fn AS VARIANT) AS DOUBLE
+    RETURN 5 |> fn
+ENDFUNC
+
+FUNC ApplyCallee(callee AS VARIANT) AS DOUBLE
+    RETURN callee(5)
+ENDFUNC
+
+FUNC PipeCallee(callee AS VARIANT) AS DOUBLE
+    RETURN 5 |> callee
+ENDFUNC
+
+FUNC PipeWith(fn AS VARIANT, x AS DOUBLE) AS DOUBLE
+    RETURN x |> fn
+ENDFUNC
+
+SUB ApplySub(fn AS VARIANT)
+    sink = fn(5)
+ENDSUB
+
+SUB PipeSub(fn AS VARIANT)
+    sink = 5 |> fn
+ENDSUB
+
+SUB ApplyCalleeSub(callee AS VARIANT)
+    sink = callee(5)
+ENDSUB
+
+FUNC ApplyVariable(fn AS VARIANT) AS DOUBLE
+    DIM x AS DOUBLE = 7
+    RETURN fn(x)
+ENDFUNC
+
+FUNC ApplyExpression(fn AS VARIANT) AS DOUBLE
+    DIM x AS DOUBLE = 7
+    RETURN fn(x + 1)
+ENDFUNC
+
+FUNC ApplyAnswer(fn AS VARIANT) AS DOUBLE
+    RETURN fn(SevenOf())
+ENDFUNC
+
+FUNC ApplyCell(fn AS VARIANT) AS DOUBLE
+    DIM cells AS ARRAY = [5, 7, 9]
+    RETURN fn(cells[1])
+ENDFUNC
+
+FUNC ApplyLastCell(fn AS VARIANT) AS DOUBLE
+    DIM cells AS ARRAY = [5, 7, 9]
+    RETURN fn(cells[LEN(cells) - 1])
+ENDFUNC
+
+FUNC ApplyField(fn AS VARIANT) AS DOUBLE
+    DIM m AS MAP = {"n": 7}
+    RETURN fn(m{"n"})
+ENDFUNC
+
+FUNC ApplyZero(fn AS VARIANT) AS DOUBLE
+    RETURN fn(0)
+ENDFUNC
+
+FUNC PipeVariable(fn AS VARIANT) AS DOUBLE
+    DIM x AS DOUBLE = 7
+    RETURN x |> fn
+ENDFUNC
+
+FUNC PipeExpression(fn AS VARIANT) AS DOUBLE
+    DIM x AS DOUBLE = 7
+    RETURN (x + 1) |> fn
+ENDFUNC
+
+FUNC PipeAnswer(fn AS VARIANT) AS DOUBLE
+    RETURN SevenOf() |> fn
+ENDFUNC
+
+FUNC PipeCell(fn AS VARIANT) AS DOUBLE
+    DIM cells AS ARRAY = [5, 7, 9]
+    RETURN cells[1] |> fn
+ENDFUNC
+
+FUNC PipeField(fn AS VARIANT) AS DOUBLE
+    DIM m AS MAP = {"n": 7}
+    RETURN m{"n"} |> fn
+ENDFUNC
+
+FUNC PipeZero(fn AS VARIANT) AS DOUBLE
+    RETURN 0 |> fn
+ENDFUNC
+
+FUNC ApplyTwice(fn AS VARIANT) AS DOUBLE
+    RETURN fn(fn(5))
+ENDFUNC
+
+DIM n AS DOUBLE = 7
+DIM nums AS ARRAY = [5, 7, 9]
+DIM box AS MAP = {"n": 7, "name": "ada"}
+DIM negRef AS VARIANT = Neg@
+DIM dblRef AS VARIANT = Dbl@
+
+' --- 1. another declared type: Dbl(5) beside it calls the FUNC
+CheckNum(DblBesideDouble(1), 11, "dbl AS DOUBLE: Dbl(5) beside it calls the FUNC, Dbl(5) + dbl with 1 gives 11")
+CheckNum(DblBesideDouble(n), 17, "dbl AS DOUBLE given a variable 7: Dbl(5) + dbl gives 17")
+CheckNum(DblBesideDouble(n + 1), 18, "dbl AS DOUBLE given an expression 8: Dbl(5) + dbl gives 18")
+CheckNum(DblBesideDouble(SevenOf()), 17, "dbl AS DOUBLE given a function answer 7: Dbl(5) + dbl gives 17")
+CheckNum(DblBesideDouble(nums[1]), 17, "dbl AS DOUBLE given an array cell 7: Dbl(5) + dbl gives 17")
+CheckNum(DblBesideDouble(nums[LEN(nums) - 1]), 19, "dbl AS DOUBLE given the last array cell 9: Dbl(5) + dbl gives 19")
+CheckNum(DblBesideDouble(box{"n"}), 17, "dbl AS DOUBLE given a map field 7: Dbl(5) + dbl gives 17")
+CheckNum(DblBesideDouble(0), 10, "dbl AS DOUBLE given 0: Dbl(5) + dbl gives 10")
+CheckNum(DblOfDouble(4), 8, "dbl AS DOUBLE: Dbl(dbl) calls the FUNC with the parameter, 4 gives 8")
+CheckNum(DblOfDouble(0), 0, "dbl AS DOUBLE: Dbl(dbl) with 0 gives 0")
+CheckNum(DblPipedBesideDouble(1), 11, "dbl AS DOUBLE is no reference: 5 |> Dbl beside it calls the FUNC, plus dbl = 1 gives 11")
+CheckNum(DblPipedBesideDouble(nums[1]), 17, "dbl AS DOUBLE given an array cell 7: 5 |> Dbl beside it gives 10 + 7 = 17")
+CheckNum(DblBesideInteger(3), 13, "dbl AS INTEGER: Dbl(5) beside it calls the FUNC, with 3 gives 13")
+CheckNum(NegBesideText("abc"), -1, "neg AS STRING: Neg(4) beside it calls the FUNC, plus LEN of abc gives -1")
+CheckNum(NegBesideText(""), -4, "neg AS STRING given an empty text: Neg(4) + 0 gives -4")
+CheckNum(TripleBesideArray([1, 2]), 8, "triple AS ARRAY: Triple(2) beside it calls the FUNC, plus LEN 2 gives 8")
+CheckNum(TripleBesideArray([]), 6, "triple AS ARRAY given an empty array: Triple(2) + 0 gives 6")
+CheckNum(DblBesideMap(box), 17, "dbl AS MAP: Dbl(5) beside it calls the FUNC, plus field n = 7 gives 17")
+CheckNum(DblBesideBoolean(TRUE), 10, "dbl AS BOOLEAN TRUE: Dbl(5) beside it calls the FUNC and gives 10")
+CheckNum(DblBesideBoolean(FALSE), 0, "dbl AS BOOLEAN FALSE: Dbl(0) beside it calls the FUNC and gives 0")
+sink = 0
+DblBesideDoubleSub(2)
+CheckNum(sink, 12, "in a SUB, dbl AS DOUBLE: Dbl(5) + dbl with 2 gives 12")
+bumped = 0
+CheckNum(BumpBesideDouble(1), 2, "bump AS DOUBLE beside a call of SUB Bump: the FUNC answers bump + 1 = 2")
+CheckNum(bumped, 3, "bump AS DOUBLE: Bump(3) beside it calls the SUB, the counter holds 3")
+sink = 0
+BumpBesideDoubleSub(5)
+CheckNum(sink, 7, "in a SUB, bump AS DOUBLE is read beside Bump(4): bump + 2 gives 7")
+CheckNum(bumped, 7, "in a SUB, bump AS DOUBLE: Bump(4) beside it calls the SUB, the counter holds 3 + 4 = 7")
+
+' --- 2. shares the name, only read
+CheckNum(ReadDbl(7), 8, "dbl AS VARIANT only read: dbl + 1 with a literal 7 gives 8")
+CheckNum(ReadDbl(n), 8, "dbl AS VARIANT only read: a variable 7 gives 8")
+CheckNum(ReadDbl(n * 2), 15, "dbl AS VARIANT only read: an expression 14 gives 15")
+CheckNum(ReadDbl(SevenOf()), 8, "dbl AS VARIANT only read: a function answer 7 gives 8")
+CheckNum(ReadDbl(nums[0]), 6, "dbl AS VARIANT only read: the first array cell 5 gives 6")
+CheckNum(ReadDbl(nums[LEN(nums) - 1]), 10, "dbl AS VARIANT only read: the last array cell 9 gives 10")
+CheckNum(ReadDbl(box{"n"}), 8, "dbl AS VARIANT only read: a map field 7 gives 8")
+CheckNum(ReadDbl(0), 1, "dbl AS VARIANT only read: 0 gives 1")
+CheckNum(ReadNeg(7), 14, "neg AS VARIANT only read: neg * 2 with 7 gives 14")
+CheckNum(ReadNeg(n + 1), 16, "neg AS VARIANT only read: an expression 8 gives 16")
+CheckNum(ReadBump(4), 5, "bump AS VARIANT, the name of a SUB, only read: bump + 1 with 4 gives 5")
+CheckText(ReadDblText$("ada"), "ada!", "dbl AS VARIANT holding a text, only read: gives ada!")
+sink = 0
+ReadDblSub(7)
+CheckNum(sink, 8, "in a SUB, dbl AS VARIANT only read: dbl + 1 with 7 gives 8")
+sink = 0
+ReadTripleSub(7)
+CheckNum(sink, 6, "in a SUB, triple AS VARIANT only read: triple - 1 with 7 gives 6")
+
+' --- 2. shares the name, only passed on
+CheckNum(PassDbl(Dbl@), 10, "dbl AS VARIANT only passed on: holding Dbl@, the callee calls it with 5 and gives 10")
+CheckNum(PassDbl(Neg@), -5, "dbl AS VARIANT only passed on: holding Neg@, the callee calls it with 5 and gives -5")
+CheckNum(PassDbl(dblRef), 10, "dbl AS VARIANT only passed on: given a variable holding Dbl@ gives 10")
+CheckNum(PassNeg(Neg@), -5, "neg AS VARIANT only passed on: holding Neg@ gives -5")
+CheckNum(PassNeg(negRef), -5, "neg AS VARIANT only passed on: given a variable holding Neg@ gives -5")
+CheckNum(PassBump(Triple@), 18, "bump AS VARIANT, the name of a SUB, only passed on: holding Triple@, called with 6 gives 18")
+sink = 0
+PassDblSub(Dbl@)
+CheckNum(sink, 12, "in a SUB, dbl AS VARIANT only passed on: holding Dbl@, called with 6 gives 12")
+CheckNum(PassNumberOn(4), 12, "dbl AS VARIANT holding 4, only passed on to Triple, gives 12")
+CheckNum(PassNumberOn(n), 21, "dbl AS VARIANT holding a variable 7, only passed on to Triple, gives 21")
+CheckNum(ReadBesideCalled(4, Neg@), -4, "dbl AS VARIANT only read as the argument of fn(dbl), fn holding Neg@: gives -4")
+CheckNum(ReadBesideCalled(nums[1], Dbl@), 14, "dbl AS VARIANT given an array cell 7, read as the argument of fn(dbl), fn holding Dbl@: gives 14")
+
+' --- 2. shares the name, only tested with TYPEOF
+CheckText(KindOfText$("ada"), "STRING", "dbl AS VARIANT only tested with TYPEOF: a text gives STRING")
+CheckText(KindOfText$(box{"name"}), "STRING", "dbl AS VARIANT only tested with TYPEOF: a map field holding a text gives STRING")
+CheckText(KindOfList$(nums), "ARRAY", "neg AS VARIANT only tested with TYPEOF: an array gives ARRAY")
+CheckText(KindOfList$([]), "ARRAY", "neg AS VARIANT only tested with TYPEOF: an empty array gives ARRAY")
+CheckText(KindOfMap$(box), "OBJECT", "triple AS VARIANT only tested with TYPEOF: a map gives OBJECT")
+CheckText(KindOfBump$("ada"), "STRING", "bump AS VARIANT, the name of a SUB, only tested with TYPEOF: a text gives STRING")
+IF OS.FEATURE("INTERPRETER") THEN
+    CheckText(KindOfRef$(Dbl@), "STRING", "dbl AS VARIANT only tested with TYPEOF: a function reference gives STRING in the interpreter")
+ELSE
+    CheckText(KindOfRef$(Dbl@), "FUNCREF", "dbl AS VARIANT only tested with TYPEOF: a function reference gives FUNCREF compiled")
+ENDIF
+Check(IsText("ada") = TRUE, "neg AS VARIANT only tested with TYPEOF in an IF: a text answers TRUE")
+Check(IsText("") = TRUE, "neg AS VARIANT only tested with TYPEOF in an IF: an empty text answers TRUE")
+sink = 0
+KindSub(nums)
+CheckNum(sink, 1, "in a SUB, dbl AS VARIANT only tested with TYPEOF: an array is seen as ARRAY")
+
+' --- 3. a name no FUNC has, called with a reference
+CheckNum(ApplyFn(Neg@), -5, "fn(5) with F(Neg@) gives -5")
+CheckNum(ApplyFn(Dbl@), 10, "fn(5) with F(Dbl@) gives 10")
+CheckNum(ApplyFn(negRef), -5, "fn(5) with F given a variable holding Neg@ gives -5")
+CheckNum(PipeFn(Neg@), -5, "5 |> fn with F(Neg@) gives -5")
+CheckNum(PipeFn(Dbl@), 10, "5 |> fn with F(Dbl@) gives 10")
+CheckNum(PipeFn(dblRef), 10, "5 |> fn with F given a variable holding Dbl@ gives 10")
+CheckNum(ApplyCallee(Neg@), -5, "another free name: callee(5) with F(Neg@) gives -5")
+CheckNum(ApplyCallee(negRef), -5, "another free name: callee(5) given a variable holding Neg@ gives -5")
+CheckNum(PipeCallee(Neg@), -5, "another free name: 5 |> callee with F(Neg@) gives -5")
+CheckNum(PipeCallee(Triple@), 15, "another free name: 5 |> callee with F(Triple@) gives 15")
+sink = 0
+ApplySub(Neg@)
+CheckNum(sink, -5, "in a SUB, fn(5) with S(Neg@) gives -5")
+sink = 0
+PipeSub(Neg@)
+CheckNum(sink, -5, "in a SUB, 5 |> fn with S(Neg@) gives -5")
+sink = 0
+ApplyCalleeSub(Dbl@)
+CheckNum(sink, 10, "in a SUB, another free name: callee(5) with S(Dbl@) gives 10")
+
+' --- 3. the value the reference is called with, in each form
+CheckNum(CallWith(Neg@, 5), -5, "fn(x) with x a literal 5 and Neg@ gives -5")
+CheckNum(CallWith(Neg@, n), -7, "fn(x) with x a variable 7 and Neg@ gives -7")
+CheckNum(CallWith(Neg@, n + 1), -8, "fn(x) with x an expression 8 and Neg@ gives -8")
+CheckNum(CallWith(Neg@, SevenOf()), -7, "fn(x) with x a function answer 7 and Neg@ gives -7")
+CheckNum(CallWith(Neg@, nums[1]), -7, "fn(x) with x an array cell 7 and Neg@ gives -7")
+CheckNum(CallWith(Neg@, nums[LEN(nums) - 1]), -9, "fn(x) with x the last array cell 9 and Neg@ gives -9")
+CheckNum(CallWith(Neg@, box{"n"}), -7, "fn(x) with x a map field 7 and Neg@ gives -7")
+CheckNum(CallWith(Neg@, 0), 0, "fn(x) with x = 0 and Neg@ gives 0")
+CheckNum(PipeWith(Neg@, 5), -5, "x |> fn with x a literal 5 and Neg@ gives -5")
+CheckNum(PipeWith(Neg@, n), -7, "x |> fn with x a variable 7 and Neg@ gives -7")
+CheckNum(PipeWith(Neg@, n + 1), -8, "x |> fn with x an expression 8 and Neg@ gives -8")
+CheckNum(PipeWith(Neg@, SevenOf()), -7, "x |> fn with x a function answer 7 and Neg@ gives -7")
+CheckNum(PipeWith(Neg@, nums[1]), -7, "x |> fn with x an array cell 7 and Neg@ gives -7")
+CheckNum(PipeWith(Neg@, box{"n"}), -7, "x |> fn with x a map field 7 and Neg@ gives -7")
+CheckNum(PipeWith(Neg@, 0), 0, "x |> fn with x = 0 and Neg@ gives 0")
+CheckNum(ApplyVariable(Neg@), -7, "fn(x) with a local variable 7 inside the FUNC gives -7")
+CheckNum(ApplyExpression(Neg@), -8, "fn(x + 1) with a local 7 inside the FUNC gives -8")
+CheckNum(ApplyAnswer(Neg@), -7, "fn(SevenOf()) inside the FUNC gives -7")
+CheckNum(ApplyCell(Neg@), -7, "fn(cells[1]) inside the FUNC gives -7")
+CheckNum(ApplyLastCell(Neg@), -9, "fn of the last cell 9 inside the FUNC gives -9")
+CheckNum(ApplyField(Neg@), -7, "fn(m{""n""}) inside the FUNC gives -7")
+CheckNum(ApplyZero(Neg@), 0, "fn(0) inside the FUNC gives 0")
+CheckNum(PipeVariable(Neg@), -7, "x |> fn with a local variable 7 inside the FUNC gives -7")
+CheckNum(PipeExpression(Neg@), -8, "(x + 1) |> fn with a local 7 inside the FUNC gives -8")
+CheckNum(PipeAnswer(Neg@), -7, "SevenOf() |> fn inside the FUNC gives -7")
+CheckNum(PipeCell(Neg@), -7, "cells[1] |> fn inside the FUNC gives -7")
+CheckNum(PipeField(Neg@), -7, "m{""n""} |> fn inside the FUNC gives -7")
+CheckNum(PipeZero(Neg@), 0, "0 |> fn inside the FUNC gives 0")
+CheckNum(ApplyTwice(Dbl@), 20, "fn(fn(5)) with F(Dbl@) gives 20")
+CheckNum(ApplyTwice(Neg@), 5, "fn(fn(5)) with F(Neg@) gives 5")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

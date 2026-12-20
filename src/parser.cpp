@@ -3243,6 +3243,10 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
 
 // ── AST rewriting helpers ───────────────────────────────────────
 
+// Parameters of the module SUB or FUNC being renamed that may hold a
+// function reference.
+static thread_local std::unordered_set<std::string> t_module_ref_params;
+
 void Parser::module_rename_expr(Expr& expr,
     const std::unordered_map<std::string, std::string>& func_map,
     const std::unordered_map<std::string, std::string>& var_map) {
@@ -3274,6 +3278,11 @@ void Parser::module_rename_expr(Expr& expr,
             // Rename function calls to module-defined functions
             auto it = func_map.find(expr.func_name);
             if (it != func_map.end()) {
+                if (t_module_ref_params.count(expr.func_name)) {
+                    t_module_ref_params.clear();
+                    throw std::runtime_error("Line " + std::to_string(expr.line) + ": " + expr.func_name +
+                        " is a parameter here and a FUNC or SUB of the program: the call is refused, rename the parameter");
+                }
                 expr.func_name = it->second;
             } else {
                 // Funcref stored in a module-level variable: rewrite the
@@ -3310,10 +3319,14 @@ void Parser::module_rename_expr(Expr& expr,
             if (expr.left) module_rename_expr(*expr.left, func_map, var_map);
             break;
         case ExprKind::PIPE_EXPR:
-        case ExprKind::LAMBDA_EXPR:
+        case ExprKind::LAMBDA_EXPR: {
+            auto outer_refs = t_module_ref_params;
+            for (auto& p : expr.lambda_params) t_module_ref_params.erase(p);
             if (expr.left) module_rename_expr(*expr.left, func_map, var_map);
             if (expr.right) module_rename_expr(*expr.right, func_map, var_map);
+            t_module_ref_params = std::move(outer_refs);
             break;
+        }
         default: break;
     }
 }
@@ -3337,6 +3350,10 @@ void Parser::module_rename_stmt(Stmt& stmt,
     if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) {
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) stmt.func_name = it->second;
+        t_module_ref_params.clear();
+        for (auto& p : stmt.params())
+            if (p.as_variant || (p.type == VarType::NONE && p.type_name.empty() && p.name.back() != '$'))
+                t_module_ref_params.insert(p.name);
         for (auto& p : stmt.ext().params) {
             auto tit = func_map.find(p.type_name);
             if (!p.type_name.empty() && tit != func_map.end()) p.type_name = tit->second;
@@ -3434,6 +3451,7 @@ void Parser::module_rename_stmt(Stmt& stmt,
     for (auto& s : stmt.body) module_rename_stmt(*s, func_map, var_map);
     for (auto& s : stmt.catch_body()) module_rename_stmt(*s, func_map, var_map);
     for (auto& s : stmt.finally_body()) module_rename_stmt(*s, func_map, var_map);
+    if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) t_module_ref_params.clear();
 }
 
 // ── Postfix parsing ─────────────────────────────────────────────

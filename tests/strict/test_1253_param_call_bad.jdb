@@ -1,0 +1,19 @@
+' Expected to be refused before it runs, on both backends: the parameter
+' dbl is declared AS VARIANT and may hold a function reference, the program
+' also has FUNC Dbl, and dbl(5) inside the SUB could mean either. The
+' message is expected to name the parameter dbl and to say to rename it.
+' The interpreter prints no "started" line; -c answers a compile error.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+PRINT "started"
+
+FUNC Dbl(v AS DOUBLE) AS DOUBLE
+    RETURN v * 2
+ENDFUNC
+
+SUB Apply(dbl AS VARIANT)
+    PRINT dbl(5)
+ENDSUB
+
+PRINT "finished"

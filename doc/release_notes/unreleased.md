@@ -118,3 +118,6 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   the error the reference promises (#1389).
 - **Compiled:** the literal `NONE` into a text variable is refused
   (#1394); the hint for a DOUBLE into an INTEGER names `CLNG` (#1371).
+- A call through a parameter `AS VARIANT` that has the name of a FUNC of
+  the program is refused before the program runs; it called the FUNC and
+  ignored the reference passed in (#1253).

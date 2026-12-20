@@ -1136,6 +1136,10 @@ private:
     LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag,
                                     bool refuse_scalars = false);
     void emit_refuse_map_arg(const TypedValue& v, const char* message, int line);
+    std::unordered_set<const Expr*> refused_param_calls;
+    std::unordered_map<std::string, std::string> user_function_file;
+    std::string m_fn_source_file;
+    bool calls_through_param(const std::string& name);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
                                  LLVMValueRef* fresh_str = nullptr);
     // A VM value read where only a scalar fits becomes the native value it

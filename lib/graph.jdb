@@ -629,7 +629,7 @@ ENDFUNC
 
 ' Dijkstra, or A star when a guess is given. Stops as soon as the
 ' target is settled.
-FUNC Routes(g AS MAP, from$, target$, guess AS VARIANT, guided AS BOOLEAN) AS MAP
+FUNC Routes(g AS MAP, from$, target$, guess_fn AS VARIANT, guided AS BOOLEAN) AS MAP
     DIM cost AS MAP
     DIM prev AS MAP
     DIM settled AS MAP
@@ -649,7 +649,7 @@ FUNC Routes(g AS MAP, from$, target$, guess AS VARIANT, guided AS BOOLEAN) AS MA
             DIM k$ = keys[i]
             IF NOT MAP.EXISTS(settled, k$) THEN
                 DIM rank AS DOUBLE = cost{k$}
-                IF guided THEN rank = rank + guess(k$, target$)
+                IF guided THEN rank = rank + guess_fn(k$, target$)
                 IF NOT got ORELSE rank < lowest THEN
                     pick$ = k$
                     lowest = rank
