@@ -1,0 +1,8 @@
+' Expected to be refused by -c with the line of the call: the first argument
+' of MAP.EXISTS is a variable declared AS STRING, not a map. The interpreter
+' answers FALSE.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+DIM label$ AS STRING = "alpha"
+PRINT MAP.EXISTS(label$, "alpha")

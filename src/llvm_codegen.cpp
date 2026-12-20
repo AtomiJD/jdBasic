@@ -845,6 +845,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_array_lit_append_tagged", "__arr_lit_append_tagged",
         i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_map_count",  "__map_count",  i64_type,    {i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_map_keys",   "__map_keys",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_map_get_obj","__map_get_obj",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
     // The same step inside an assignment chain, where a missing entry is an
     // error rather than a NONE to carry on with.
@@ -22376,14 +22377,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, co
         LLVMConstInt(i32_type, nargs > 0 ? nargs : 1, 0), "vv_tags");
     LLVMPositionBuilderAtEnd(builder, cur_bb);
     auto* boxer = get_runtime_func("__jdrt_map_to_handle");
-    // MAP.EXISTS on a map of the program asks the map itself: the copy for
-    // the VM would walk every value the map holds.
-    if (upper == "MAP.EXISTS" && nargs == 2) {
-        TypedValue mv, kv;
+    // MAP.EXISTS, MAP.SIZE and MAP.KEYS on a map of the program ask the map
+    // itself: the copy for the VM would walk every value the map holds.
+    const bool asks_key = upper == "MAP.EXISTS" && nargs == 2;
+    const bool asks_map = (upper == "MAP.SIZE" || upper == "MAP.KEYS") && nargs == 1;
+    const bool answers_keys = asks_map && upper == "MAP.KEYS";
+    if (asks_key || asks_map) {
+        TypedValue mv, kv{ LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
         {
             ScopedLeafTag _lt(this, JD_TAG_RUNTIME);
             mv = codegen_expr(*expr.args[0]);
-            kv = codegen_expr(*expr.args[1]);
+            if (asks_key) kv = codegen_expr(*expr.args[1]);
         }
         auto [mbits, mtag] = to_tagged_bits(mv);
         auto [kbits, ktag] = to_tagged_bits(kv);
@@ -22395,12 +22399,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, co
         LLVMBuildCondBr(builder, is_native, bb_nat, bb_vm);
 
         LLVMPositionBuilderAtEnd(builder, bb_nat);
-        LLVMValueRef kmade = nullptr;
-        LLVMValueRef kptr = map_key_text(TypedValue{ kbits, JD_TAG_RUNTIME, ktag }, kmade);
-        auto& has = runtime_funcs["__map_has"];
-        LLVMValueRef hargs[] = { LLVMBuildIntToPtr(builder, mbits, i8_ptr_type, "vx_mptr"), kptr };
-        LLVMValueRef found = LLVMBuildCall2(builder, has.fn_type, has.fn, hargs, 2, "vx_has");
-        drop_map_key_text(kptr, kmade);
+        LLVMValueRef mptr = LLVMBuildIntToPtr(builder, mbits, i8_ptr_type, "vx_mptr");
+        LLVMValueRef found = nullptr;
+        int found_tag = JD_TAG_BOOL;
+        if (asks_key) {
+            LLVMValueRef kmade = nullptr;
+            LLVMValueRef kptr = map_key_text(TypedValue{ kbits, JD_TAG_RUNTIME, ktag }, kmade);
+            auto& has = runtime_funcs["__map_has"];
+            LLVMValueRef hargs[] = { mptr, kptr };
+            found = LLVMBuildCall2(builder, has.fn_type, has.fn, hargs, 2, "vx_has");
+            drop_map_key_text(kptr, kmade);
+        } else if (upper == "MAP.SIZE") {
+            auto& cnt = runtime_funcs["__map_count"];
+            found = LLVMBuildCall2(builder, cnt.fn_type, cnt.fn, &mptr, 1, "vx_size");
+            found_tag = JD_TAG_I64;
+        } else {
+            auto& keys = runtime_funcs["__map_keys"];
+            found = LLVMBuildPtrToInt(builder,
+                LLVMBuildCall2(builder, keys.fn_type, keys.fn, &mptr, 1, "vx_keys"), i64_type, "vx_kbits");
+            found_tag = JD_TAG_ARR;
+        }
         LLVMBuildBr(builder, bb_end);
         LLVMBasicBlockRef bb_nat_end = LLVMGetInsertBlock(builder);
 
@@ -22409,15 +22427,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, co
         LLVMValueRef i1[] = { LLVMConstInt(i32_type, 1, 0) };
         LLVMBuildStore(builder, mbits, LLVMBuildGEP2(builder, i64_type, args_ptr, i0, 1, "vx_a0"));
         LLVMBuildStore(builder, mtag, LLVMBuildGEP2(builder, i32_type, tags_ptr, i0, 1, "vx_t0"));
-        LLVMBuildStore(builder, kbits, LLVMBuildGEP2(builder, i64_type, args_ptr, i1, 1, "vx_a1"));
-        LLVMBuildStore(builder, ktag, LLVMBuildGEP2(builder, i32_type, tags_ptr, i1, 1, "vx_t1"));
+        if (asks_key) {
+            LLVMBuildStore(builder, kbits, LLVMBuildGEP2(builder, i64_type, args_ptr, i1, 1, "vx_a1"));
+            LLVMBuildStore(builder, ktag, LLVMBuildGEP2(builder, i32_type, tags_ptr, i1, 1, "vx_t1"));
+        }
         LLVMValueRef vm_slot = scratch_alloca(i32_type, "vx_rtag");
         LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), vm_slot);
         LLVMValueRef vargs[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"),
                                  LLVMBuildGlobalStringPtr(builder, upper.c_str(), ".vvfn"),
-                                 args_ptr, tags_ptr, LLVMConstInt(i32_type, 2, 0), vm_slot };
-        LLVMValueRef vm_bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, vargs, 6, "vx_vm");
-        LLVMValueRef vm_tag = LLVMBuildLoad2(builder, i32_type, vm_slot, "vx_vt");
+                                 args_ptr, tags_ptr, LLVMConstInt(i32_type, nargs, 0), vm_slot };
+        LLVMValueRef vm_bits = nullptr;
+        LLVMValueRef vm_tag = LLVMConstInt(i32_type, JD_TAG_ARR, 0);
+        if (answers_keys) {
+            // The bridge answers an array of the program.
+            auto& arr_fn = runtime_funcs["__jdrt_call_typed_arr"];
+            vm_bits = LLVMBuildPtrToInt(builder,
+                LLVMBuildCall2(builder, arr_fn.fn_type, arr_fn.fn, vargs, 5, "vx_vmarr"), i64_type, "vx_vmbits");
+        } else {
+            vm_bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, vargs, 6, "vx_vm");
+            vm_tag = LLVMBuildLoad2(builder, i32_type, vm_slot, "vx_vt");
+        }
         LLVMBuildBr(builder, bb_end);
         LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
 
@@ -22427,12 +22456,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, co
         LLVMValueRef bits_in[] = { found, vm_bits };
         LLVMAddIncoming(out_bits, bits_in, from, 2);
         LLVMValueRef out_tag = LLVMBuildPhi(builder, i32_type, "vx_tag");
-        LLVMValueRef tags_in[] = { LLVMConstInt(i32_type, JD_TAG_BOOL, 0), vm_tag };
+        LLVMValueRef tags_in[] = { LLVMConstInt(i32_type, found_tag, 0), vm_tag };
         LLVMAddIncoming(out_tag, tags_in, from, 2);
         drop_fresh_temp(*expr.args[0], mv);
         drop_read_temp(mv);
-        drop_fresh_temp(*expr.args[1], kv);
-        drop_read_temp(kv);
+        if (asks_key) {
+            drop_fresh_temp(*expr.args[1], kv);
+            drop_read_temp(kv);
+        }
+        if (answers_keys) {
+            // A new array on either arm: counted and given its texts as
+            // any builtin's fresh array is.
+            emit_err_check();
+            TypedValue keys{ LLVMBuildIntToPtr(builder, out_bits, i8_ptr_type, "vx_karr"), JD_TAG_ARR };
+            keys.fresh_container = true;
+            return keys;
+        }
         return variant_vm_answer(out_bits, out_tag);
     }
     for (int i = 0; i < nargs; i++) {
@@ -22647,6 +22686,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     } _in_args{ m_call_args_fn, m_call_args_fn };
     m_call_args_fn = current_fn;
 
+    // MAP.SIZE and MAP.KEYS of a map whose kind is known only at run time
+    // decide by its tag: a map of the program is read directly.
+    if (!user_functions.count(name) && expr.args.size() == 1 &&
+        LLVMGetNamedGlobal(module, "__jdrt_handle")) {
+        std::string up = name;
+        for (auto& c : up) c = (char)toupper((unsigned char)c);
+        if (up == "MAP.SIZE" || up == "MAP.KEYS") {
+            const Expr* root = expr.args[0].get();
+            while (root && root->kind == ExprKind::INDEX) root = root->left.get();
+            if (root && root->kind == ExprKind::VARIABLE)
+                if (VarInfo* v = lookup_var(root->str_val))
+                    if (v->tag == JD_TAG_RUNTIME) return codegen_builtin_via_vm(expr, up);
+        }
+    }
     if (variant_mode && !user_functions.count(name) && LLVMGetNamedGlobal(module, "__jdrt_handle")) {
         std::string up = name;
         for (auto& c : up) c = (char)toupper((unsigned char)c);
@@ -27498,9 +27551,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     // and every lookup returns false. That breaks `IF MAP.EXISTS(m, k) THEN
     // m2{k}=m{k}` (classic JSON-to-map forwarding) - exactly the pattern
     // rpg_engine.jdb uses to build per-NPC data from Tiled properties.
+    // MAP.SIZE and MAP.KEYS of a map of the program read the map itself.
+    if ((upper == "MAP.SIZE" || upper == "MAP.KEYS") && expr.args.size() == 1 &&
+        arg_cache[0].tag == JD_TAG_NATIVE_MAP) {
+        LLVMValueRef mptr = coerce_to(arg_cache[0], i8_ptr_type);
+        if (upper == "MAP.SIZE") {
+            auto& fn = runtime_funcs["__map_count"];
+            return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, &mptr, 1, "msize"), JD_TAG_I64 };
+        }
+        auto& fn = runtime_funcs["__map_keys"];
+        LLVMValueRef keys = LLVMBuildCall2(builder, fn.fn_type, fn.fn, &mptr, 1, "mkeys");
+        TypedValue out{ keys, JD_TAG_ARR };
+        out.fresh_container = true;
+        return out;
+    }
     if (upper == "MAP.EXISTS" && expr.args.size() == 2) {
         TypedValue mtv = arg_cache[0];
         bool is_var = (expr.args[0]->kind == ExprKind::VARIABLE);
+        if (is_var && (mtv.tag == JD_TAG_STR || declared_number_expr(*expr.args[0])))
+            report_error(m_current_stmt_file, expr.line,
+                "MAP.EXISTS: " + expr.args[0]->str_val + " is declared as a " +
+                (mtv.tag == JD_TAG_STR ? "text" : "number") + ", not as a map");
         if (mtv.tag == JD_TAG_NATIVE_MAP || (is_var && jd_is_f64_tag(mtv.tag)) || (is_var && mtv.tag == JD_TAG_I64)) {
             TypedValue ktv = arg_cache[1];
             LLVMValueRef kmade = nullptr;

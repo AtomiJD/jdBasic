@@ -124,3 +124,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Compiled:** in a program with a declaration `AS VARIANT`, `MAP.EXISTS`
   on a map of the program asks the map itself. It copied the whole map
   for every call, 3 ms for a map holding 300000 numbers (#1778).
+- **Compiled:** `MAP.SIZE` and `MAP.KEYS` on a map of the program read the
+  map itself and no longer copy it for every call (#1782).
+- **Compiled:** `MAP.EXISTS` with a variable declared as a number or as a
+  text as its first argument is refused; it crashed the program (#1780).

@@ -2243,7 +2243,7 @@ Checks if a given key exists within a map.
 
 * **`map`**: The Map variable to check.
 * **`key$`**: The key to look for. A number or a truth value stands for its `STR$` text, as in `m{k}`.
-* **Returns**: `TRUE` if the key is found, otherwise `FALSE`.
+* **Returns**: `TRUE` if the key is found, otherwise `FALSE`. A first argument that is not a map (a number, `NONE`) answers `FALSE`; `-c` refuses a variable declared as a number or as a text in that place, with its line.
 
 ```basic
 DIM MyMap AS MAP = {"Name": "Atomi", "Version": 1.2}
@@ -2260,7 +2260,7 @@ PRINT MAP.EXISTS(MyMap, "Author")  ' Output: FALSE
 Retrieves all of the keys from a map and returns them as a 1D array of strings.
 
 * **`map`**: The Map variable from which to extract keys.
-* **Returns**: A 1D array containing all the keys from the map. The order is not guaranteed.
+* **Returns**: A new 1D array of texts holding all the keys from the map, in the order they were first set, as `FOR EACH` over the map visits them. Changing the array does not change the map.
 
 ```basic
 DIM MyMap AS MAP = {"Name": "Atomi", "Version": 1.2, "Active": TRUE}
@@ -2272,11 +2272,11 @@ PRINT "Keys in the map:"
 FOR EACH Key IN KeysArray
     PRINT "- " + Key
 NEXT
-' Possible Output:
+' Output:
 ' Keys in the map:
-' - Active
 ' - Name
 ' - Version
+' - Active
 ```
 
 -----
