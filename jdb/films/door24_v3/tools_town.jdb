@@ -1,0 +1,200 @@
+' tools_town.jdb - makes the pictures the module TOWN lays on its surfaces
+' and writes them as PNG files into assets/:
+'   town_brick.png   bricks of one bay (5 bricks wide, 30 courses high), light grey, tinted per house
+'   town_spill.png   the same bricks times the light a lit window throws on the wall around it
+'   town_window.png  a sash window with curtains
+'   town_shop.png    a shop window with shelves and goods
+'   town_cap_*.png   the printed sleeves of the capacitors
+'   town_chip.png    the print on a DIP chip
+' The first four are pixel math, the prints are flat scenes drawn by
+' SCENE.SNAPSHOT without a window.
+'
+' Run from the repository root: jdBasic.exe jdb/films/door24_v3/tools_town.jdb
+
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM OUT_DIR$ AS STRING = "jdb/films/door24_v3/assets/"
+MKDIR OUT_DIR$
+
+' A number from 0 to 1 for each element of v that looks random.
+FUNC Hash(v AS ARRAY) AS ARRAY
+    DIM s AS ARRAY = SIN(v * 12.9898 + 78.233) * 43758.5453
+    RETURN s - FLOOR(s)
+ENDFUNC
+
+' The smaller of two arrays, element by element.
+FUNC Least(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN IIF(a < b, a, b)
+ENDFUNC
+
+FUNC Rgb(r AS ARRAY, g AS ARRAY, b AS ARRAY, wide AS INTEGER, high AS INTEGER) AS MAP
+    RETURN IMG.FROMPIXELS(wide, high, 3, FLATTEN(TRANSPOSE(STACK(0, CLAMP(r, 0, 255), CLAMP(g, 0, 255), CLAMP(b, 0, 255)))))
+ENDFUNC
+
+SUB Bricks()
+    DIM wide AS INTEGER = 512
+    DIM high AS INTEGER = 1024
+    DIM idx AS ARRAY = IOTA(wide * high, 0)
+    DIM y AS ARRAY = FLOOR(idx / wide)
+    DIM x AS ARRAY = idx - y * wide
+    DIM cf AS ARRAY = y / high * 30
+    DIM course AS ARRAY = FLOOR(cf)
+    DIM fy AS ARRAY = cf - course
+    DIM bf AS ARRAY = x / wide * 5 + 0.5 * (course - 2 * FLOOR(course / 2))
+    DIM bi AS ARRAY = FLOOR(bf)
+    DIM fx AS ARRAY = bf - bi
+    DIM brick_no AS ARRAY = course * 5 + (bi - 5 * FLOOR(bi / 5))
+    DIM tone AS ARRAY = 0.74 + 0.26 * Hash(brick_no)
+    DIM warm AS ARRAY = Hash(brick_no * 1.7 + 3)
+    DIM edge AS ARRAY = Least(Least(fx, 1 - fx) * 102.4, Least(fy, 1 - fy) * 34.1)
+    DIM body AS ARRAY = CLAMP((edge - 2.0) / 1.6, 0, 1)
+    DIM lit AS ARRAY = 1 + 0.16 * CLAMP(1 - (fy * 34.1 - 2) / 5, 0, 1) - 0.2 * CLAMP(1 - ((1 - fy) * 34.1 - 2) / 5, 0, 1)
+    DIM grain AS ARRAY = 0.93 + 0.14 * Hash(idx * 0.731 + y * 17.13)
+    DIM v AS ARRAY = (238 * (1 - body) + 205 * tone * lit * body) * grain
+    DIM r AS ARRAY = v
+    DIM g AS ARRAY = v * (0.93 + 0.07 * warm)
+    DIM b AS ARRAY = v * (0.86 + 0.14 * warm)
+    PRINT "town_brick.png "; IMG.WRITEPNG(Rgb(r, g, b, wide, high), OUT_DIR$ + "town_brick.png")
+    ' The hole of a bay spans u 0.25 to 0.75 and v 0.27 to 0.75; the light
+    ' falls off with the distance from it, counted in metres of a bay 1 x 2.
+    DIM u AS ARRAY = (x + 0.5) / wide
+    DIM vv AS ARRAY = 1 - (y + 0.5) / high
+    DIM dx AS ARRAY = CLAMP(ABS(u - 0.5) - 0.25, 0, 1)
+    DIM dy AS ARRAY = CLAMP(ABS(vv - 0.51) - 0.24, 0, 1) * 2
+    DIM rim AS ARRAY = CLAMP(Least(u, 1 - u) / 0.2, 0, 1) * CLAMP(Least(vv, 1 - vv) / 0.16, 0, 1)
+    DIM fall AS ARRAY = 0.07 + 0.93 * EXP(SQR(dx * dx + dy * dy) * -3.4) * rim * rim * (3 - 2 * rim)
+    PRINT "town_spill.png "; IMG.WRITEPNG(Rgb(r * fall, g * fall, b * fall, wide, high), OUT_DIR$ + "town_spill.png")
+ENDSUB
+
+SUB Sash()
+    DIM wide AS INTEGER = 256
+    DIM high AS INTEGER = 512
+    DIM idx AS ARRAY = IOTA(wide * high, 0)
+    DIM y AS ARRAY = FLOOR(idx / wide)
+    DIM u AS ARRAY = (idx - y * wide + 0.5) / wide
+    DIM v AS ARRAY = 1 - (y + 0.5) / high
+    DIM off AS ARRAY = ABS(u - 0.5)
+    ' The curtains hang from the top and are tied back to the sides.
+    DIM open AS ARRAY = 0.05 + 0.33 * (1 - v * v * v)
+    DIM cloth AS ARRAY = CLAMP((off - open) * 40, 0, 1)
+    DIM fold AS ARRAY = 0.78 + 0.22 * SIN(u * 120 + SIN(v * 9) * 1.5)
+    DIM room AS ARRAY = 0.82 + 0.18 * EXP(((u - 0.42) * (u - 0.42) + (v - 0.38) * (v - 0.38) * 0.5) * -14)
+    DIM valance AS ARRAY = CLAMP((v - 0.9) * 60, 0, 1)
+    cloth = CLAMP(cloth + valance, 0, 1)
+    DIM r AS ARRAY = 255 * room * (1 - cloth) + 236 * fold * cloth
+    DIM g AS ARRAY = 232 * room * (1 - cloth) + 178 * fold * cloth
+    DIM b AS ARRAY = 176 * room * (1 - cloth) + 122 * fold * cloth
+    ' Bars: a rail across the middle, a bar down the middle and the frame.
+    DIM bar AS ARRAY = CLAMP((0.016 - Least(Least(ABS(v - 0.5), off), Least(Least(u, 1 - u) * 0.6, Least(v, 1 - v) * 0.6))) * 300, 0, 1)
+    r = r * (1 - bar) + 58 * bar
+    g = g * (1 - bar) + 40 * bar
+    b = b * (1 - bar) + 28 * bar
+    PRINT "town_window.png "; IMG.WRITEPNG(Rgb(r, g, b, wide, high), OUT_DIR$ + "town_window.png")
+ENDSUB
+
+SUB Shop()
+    DIM wide AS INTEGER = 512
+    DIM high AS INTEGER = 256
+    DIM idx AS ARRAY = IOTA(wide * high, 0)
+    DIM y AS ARRAY = FLOOR(idx / wide)
+    DIM u AS ARRAY = (idx - y * wide + 0.5) / wide
+    DIM v AS ARRAY = 1 - (y + 0.5) / high
+    DIM cu AS ARRAY = FLOOR(u * 13)
+    DIM cv AS ARRAY = FLOOR(v * 0.86 * 3.5)
+    DIM fu AS ARRAY = u * 13 - cu
+    DIM fv AS ARRAY = v * 0.86 * 3.5 - cv
+    DIM h AS ARRAY = Hash(cu * 3.1 + cv * 17.7)
+    DIM h2 AS ARRAY = Hash(cu * 9.7 + cv * 5.3 + 1)
+    DIM thing AS ARRAY = CLAMP((0.3 + 0.12 * h2 - ABS(fu - 0.5)) * 30, 0, 1) * CLAMP((0.3 + 0.55 * h - fv) * 30, 0, 1) * CLAMP((fv - 0.07) * 40, 0, 1) * (v < 0.86)
+    DIM shelf AS ARRAY = CLAMP((0.07 - fv) * 40, 0, 1) * (v < 0.86)
+    DIM room AS ARRAY = (0.6 + 0.3 * v) * (0.7 + 0.3 * (1 - (2 * u - 1) * (2 * u - 1) * (2 * u - 1) * (2 * u - 1)))
+    DIM tr AS ARRAY = 135 + 110 * COS(h * 6.2832)
+    DIM tg AS ARRAY = 120 + 100 * COS(h * 6.2832 + 2.1)
+    DIM tb AS ARRAY = 100 + 90 * COS(h * 6.2832 + 4.2)
+    DIM r AS ARRAY = (255 * room) * (1 - thing) + tr * thing
+    DIM g AS ARRAY = (226 * room) * (1 - thing) + tg * thing
+    DIM b AS ARRAY = (160 * room) * (1 - thing) + tb * thing
+    DIM bar AS ARRAY = CLAMP(shelf + CLAMP((0.012 - ABS(v - 0.86)) * 300, 0, 1) + CLAMP((0.012 - Least(Least(u, 1 - u) * 0.5, Least(v, 1 - v))) * 300, 0, 1) + CLAMP((0.006 - ABS(u * 6 - FLOOR(u * 6 + 0.5)) / 6) * 500, 0, 1) * (v > 0.86), 0, 1)
+    r = r * (1 - bar) + 70 * bar
+    g = g * (1 - bar) + 46 * bar
+    b = b * (1 - bar) + 30 * bar
+    PRINT "town_shop.png "; IMG.WRITEPNG(Rgb(r, g, b, wide, high), OUT_DIR$ + "town_shop.png")
+ENDSUB
+
+DIM sheet AS INTEGER = 0
+DIM flat_geo AS INTEGER = 0
+
+SUB Patch(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, turn AS DOUBLE, tint AS ARRAY, depth AS DOUBLE)
+    SCENE.ADD(sheet, SCENE.CREATE("mesh", {"geometry": flat_geo, "material": SCENE.CREATE("basic", {"color": tint}), "position": [x, y, depth], "rotation": [0, 0, turn], "scale": [w, h, 1]}))
+ENDSUB
+
+' Text that reads upward along the sleeve.
+SUB Upward(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, size AS DOUBLE, tint AS ARRAY)
+    SCENE.ADD(sheet, SCENE.CREATE("label", {"text": text$, "size": size, "color": tint, "align": "left", "resolution": 128, "position": [x, y, 0.2], "rotation": [0, 0, 90]}))
+ENDSUB
+
+' The sleeve of a capacitor of the given circumference and height: a pale
+' stripe with minus signs and arrows, the rating and the maker three times
+' around.
+SUB Sleeve(file$ AS STRING, around AS DOUBLE, tall AS DOUBLE, tint AS ARRAY, rating$ AS STRING, maker$ AS STRING, extra$ AS STRING)
+    sheet = SCENE.CREATE("scene", {"background": tint})
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"left": 0, "right": around, "bottom": 0, "top": tall, "near": 0.1, "far": 20, "position": [0, 0, 10]})
+    DIM unit AS DOUBLE = around / 12.6
+    DIM pale AS ARRAY = [214, 218, 226]
+    DIM ink AS ARRAY = [tint[0] * 0.5, tint[1] * 0.5, tint[2] * 0.5]
+    DIM stripe AS DOUBLE = 2.0 * unit
+    Patch(1.6 * unit, tall / 2, stripe, tall, 0, pale, 0)
+    Patch(1.6 * unit - stripe * 0.5 - 0.07 * unit, tall / 2, 0.05 * unit, tall, 0, pale, 0)
+    Patch(1.6 * unit + stripe * 0.5 + 0.07 * unit, tall / 2, 0.05 * unit, tall, 0, pale, 0)
+    DIM at AS DOUBLE = 0.8 * unit
+    DIM k AS INTEGER = 0
+    DO WHILE at < tall - 0.6 * unit
+        IF k MOD 2 = 0 THEN
+            Patch(1.6 * unit, at, 0.95 * unit, 1.5 * unit, 0, ink, 0.05)
+            Patch(1.6 * unit, at, 0.62 * unit, 1.18 * unit, 0, pale, 0.1)
+            Patch(1.6 * unit, at, 0.2 * unit, 0.62 * unit, 0, ink, 0.15)
+        ELSE
+            Patch(1.6 * unit - 0.3 * unit, at, 0.2 * unit, 0.95 * unit, -40, ink, 0.05)
+            Patch(1.6 * unit + 0.3 * unit, at, 0.2 * unit, 0.95 * unit, 40, ink, 0.05)
+        ENDIF
+        at = at + 1.55 * unit
+        k = k + 1
+    LOOP
+    DIM white AS ARRAY = [236, 238, 244]
+    DIM third AS INTEGER = 0
+    FOR third = 0 TO 2
+        DIM x AS DOUBLE = (3.9 + third * 3.1) * unit
+        DIM up AS DOUBLE = 0.5 * unit + third * 0.9 * unit
+        DO WHILE up < tall - 2 * unit
+            Upward(rating$, x + 0.42 * unit, up, 0.56 * unit, white)
+            Upward(maker$, x + 1.05 * unit, up + 0.4 * unit, 0.4 * unit, white)
+            Upward(extra$, x + 1.5 * unit, up + 0.4 * unit, 0.3 * unit, white)
+            up = up + 4.6 * unit
+        LOOP
+    NEXT third
+    DIM wide AS INTEGER = 1024
+    SCENE.SNAPSHOT(sheet, eye, OUT_DIR$ + file$, wide, CINT(CLAMP(wide * tall / around, 64, 2048)))
+    PRINT file$; " warnings "; SCENE.STATS(){"warning_count"}
+ENDSUB
+
+SUB Chip()
+    sheet = SCENE.CREATE("scene", {"background": [34, 34, 40]})
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"left": 0, "right": 4, "bottom": 0, "top": 1, "near": 0.1, "far": 20, "position": [0, 0, 10]})
+    SCENE.ADD(sheet, SCENE.CREATE("label", {"text": "JD74HC24N", "size": 0.36, "color": [188, 190, 198], "position": [0.62, 0.52, 0.2], "resolution": 128}))
+    SCENE.ADD(sheet, SCENE.CREATE("label", {"text": "2412  XMAS  NORTH POLE", "size": 0.2, "color": [150, 152, 162], "position": [0.62, 0.2, 0.2], "resolution": 128}))
+    SCENE.ADD(sheet, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radialsegments": 40}), "material": SCENE.CREATE("basic", {"color": [18, 18, 22]}), "position": [0, 0.5, 0], "rotation": [90, 0, 0], "scale": [0.2, 0.1, 0.2]}))
+    SCENE.ADD(sheet, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radialsegments": 40}), "material": SCENE.CREATE("basic", {"color": [70, 70, 80]}), "position": [0.4, 0.18, 0], "rotation": [90, 0, 0], "scale": [0.08, 0.1, 0.08]}))
+    SCENE.SNAPSHOT(sheet, eye, OUT_DIR$ + "town_chip.png", 1024, 256)
+    PRINT "town_chip.png warnings "; SCENE.STATS(){"warning_count"}
+ENDSUB
+
+flat_geo = SCENE.CREATE("plane")
+Bricks()
+Sash()
+Shop()
+Sleeve("town_cap_blue.png", 12.57, 10.0, [34, 52, 150], "35V 4700uF", "FROSTCAP", "105C  FC-24")
+Sleeve("town_cap_red.png", 11.31, 9.0, [112, 26, 40], "20V 6800uF", "ZIMTSTERN", "105C  ZS-12")
+Sleeve("town_cap_dark.png", 5.65, 3.4, [58, 30, 40], "16V 1000uF", "TANNE", "85C  TN-6")
+Sleeve("town_cap_sky.png", 8.8, 7.5, [64, 128, 204], "25V 2200uF", "FROSTCAP", "105C  FC-12")
+Chip()

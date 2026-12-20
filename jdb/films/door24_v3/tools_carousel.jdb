@@ -1,0 +1,68 @@
+' tools_carousel.jdb - draws the picture of the surroundings that the metal
+' of the carousel mirrors and writes it to assets/carousel_env.png, and the
+' soft dot of the golden dust to assets/carousel_dot.png.
+'
+' The picture shows all directions at once (1024 x 512): a night that is
+' black above, a warm band of light around the horizon as a lit street gives
+' it, a soft warm floor below, and rows of small bright lamps at several
+' heights, some of them red and green. Polished copper and gold show the
+' band as a long gleam and the lamps as sparks.
+'
+' Run from the repository root:
+'   jdBasic jdb/films/door24_v3/tools_carousel.jdb
+
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM WIDE AS INTEGER = 1024
+DIM HIGH AS INTEGER = 512
+DIM OUT_DIR$ AS STRING = "jdb/films/door24_v3/assets/"
+MKDIR OUT_DIR$
+
+DIM cell AS ARRAY = IOTA(WIDE * HIGH, 0)
+DIM u AS ARRAY = (cell MOD WIDE) / WIDE
+DIM v AS ARRAY = INT(cell / WIDE) / HIGH
+
+' height above the horizon from -1 (straight down) to 1 (straight up)
+DIM up AS ARRAY = 1 - 2 * v
+DIM horizon AS ARRAY = EXP(0 - (up - 0.06) * (up - 0.06) / 0.012)
+DIM glow AS ARRAY = EXP(0 - (up - 0.3) * (up - 0.3) / 0.12)
+DIM floor_part AS ARRAY = CLAMP(0 - up, 0, 1)
+DIM red AS ARRAY = 6 + 170 * horizon + 46 * glow + 60 * floor_part
+DIM green AS ARRAY = 5 + 112 * horizon + 30 * glow + 40 * floor_part
+DIM blue AS ARRAY = 8 + 50 * horizon + 16 * glow + 20 * floor_part
+
+' rows of lamps: the height of the row, how many, its size and its colour
+DIM ROWS AS ARRAY = [ _
+    [0.16, 46, 0.006, 255, 214, 150], _
+    [0.30, 38, 0.007, 255, 226, 170], _
+    [0.44, 30, 0.008, 255, 200, 120], _
+    [0.60, 22, 0.010, 255, 232, 190], _
+    [0.24, 9, 0.006, 255, 40, 30], _
+    [0.38, 7, 0.006, 60, 255, 90], _
+    [-0.2, 16, 0.012, 255, 170, 90]]
+DIM r AS INTEGER = 0
+FOR r = 0 TO LEN(ROWS) - 1
+    DIM row AS ARRAY = ROWS[r]
+    ' the distance to the nearest lamp of the row, around and up
+    DIM around AS ARRAY = u * row[1] + 0.37 * r
+    DIM du AS ARRAY = (around - INT(around) - 0.5) / row[1]
+    DIM dv AS ARRAY = (up - row[0] - 0.03 * SIN(u * 6.2832 * 3 + r)) * 0.5
+    DIM lamp AS ARRAY = EXP(0 - (du * du + dv * dv) / (row[2] * row[2]))
+    red = red + row[3] * lamp
+    green = green + row[4] * lamp
+    blue = blue + row[5] * lamp
+NEXT r
+
+DIM px AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, CLAMP(INT(red), 0, 255), CLAMP(INT(green), 0, 255), CLAMP(INT(blue), 0, 255))))
+PRINT OUT_DIR$ + "carousel_env.png  "; IMG.WRITEPNG(IMG.FROMPIXELS(WIDE, HIGH, 3, px), OUT_DIR$ + "carousel_env.png"); " bytes"
+
+' a round soft dot for the golden dust: bright in the middle, black at the edge
+DIM DOT_SIDE AS INTEGER = 32
+DIM spot AS ARRAY = IOTA(DOT_SIDE * DOT_SIDE, 0)
+DIM sx AS ARRAY = ((spot MOD DOT_SIDE) + 0.5) / DOT_SIDE * 2 - 1
+DIM sy AS ARRAY = (INT(spot / DOT_SIDE) + 0.5) / DOT_SIDE * 2 - 1
+DIM far AS ARRAY = CLAMP(1 - SQR(sx * sx + sy * sy), 0, 1)
+DIM shine AS ARRAY = CLAMP(INT(255 * far * far), 0, 255)
+DIM dot_px AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, shine, shine, shine)))
+PRINT OUT_DIR$ + "carousel_dot.png  "; IMG.WRITEPNG(IMG.FROMPIXELS(DOT_SIDE, DOT_SIDE, 3, dot_px), OUT_DIR$ + "carousel_dot.png"); " bytes"

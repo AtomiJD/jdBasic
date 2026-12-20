@@ -484,6 +484,7 @@ EXPORT FUNC BUILD(params AS MAP) AS MAP
     looks{"frown"} = {"mouth_bend": -0.8}
     looks{"open"} = {"mouth_open": 1}
     looks{"oh"} = {"mouth_open": 0.8, "mouth_wide": 0.5, "mouth_bend": 0}
+    looks{"oo"} = {"mouth_open": 0.5, "mouth_wide": 0.34, "mouth_bend": 0}
     looks{"cat"} = {"mouth_cat": 1}
     looks{"brow_up_l"} = {"brow_l": 1}
     looks{"brow_up_r"} = {"brow_r": 1}

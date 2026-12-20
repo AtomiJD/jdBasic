@@ -1,0 +1,1526 @@
+' town.jdb - the houses and the capacitor towers of the film "Door 24",
+' third version: a miniature town of brick houses on a circuit board, with
+' computer parts standing in the rows as buildings.
+'
+'   DIM town AS MAP = TOWN.BUILD(parent)     everything below one group node
+'   TOWN.FRAME(town, seconds)                the picture at a second of the song
+'   TOWN.FLASH(town, slot, seconds)          switches one window on at that second
+'   TOWN.WINDOW_COUNT(town)                  how many windows there are
+'
+' Controls in the rig: "lit" 0..1 switches the windows on one by one, the far
+' end of the street first; "level" 0..1 lets the small lights twinkle.
+'
+' The left row stands with its fronts at x = -6 from z = 14 to -34, the right
+' row at x = 6 from z = -6 to -34, the closing row at z = -38. A front is a
+' row of bays: one brick panel with a real opening for each window, so the
+' same number that lights a pane lights the bricks around it. Everything of
+' one kind is one instanced mesh; BUILD collects the instances of all kinds
+' in one pool and hands each kind to its mesh at the end. Boxes and blank
+' walls are cut into six zones along z, each with a material of its own, so
+' their glow follows the windows down the street.
+'
+' The pictures in assets/ are made by tools_town.jdb.
+
+OPTION "EXPLICIT"
+EXPORT MODULE TOWN
+
+DIM ASSETS$ AS STRING = "jdb/films/door24_v3/assets/"
+DIM CAP AS INTEGER = 90000
+DIM WIN_CAP AS INTEGER = 1200
+DIM ZONES AS INTEGER = 6
+DIM GROUND_H AS DOUBLE = 2.44
+DIM WALL_T AS DOUBLE = 0.16
+DIM PANE_FULL AS DOUBLE = 98.0
+DIM MARKS AS INTEGER = 64
+DIM STEPS AS INTEGER = 200
+
+' red brick, brown, ochre, blue-grey, dark green, plaster
+DIM BRICKS AS ARRAY = [182, 74, 56, 134, 88, 62, 204, 156, 88, 108, 128, 158, 56, 100, 82, 218, 204, 176]
+' cream stone, white, grey stone
+DIM STONES AS ARRAY = [200, 188, 164, 216, 212, 202, 152, 152, 156]
+' shop paint: bottle green, burgundy, navy, cream, walnut, teal
+DIM PAINTS AS ARRAY = [34, 84, 60, 122, 30, 40, 36, 52, 104, 226, 210, 170, 110, 70, 44, 30, 96, 104]
+' slate, brown tile, green-grey, red tile
+DIM ROOFS AS ARRAY = [62, 68, 84, 96, 62, 48, 58, 76, 70, 132, 60, 46]
+' the colour code of resistors, 0 to 9
+DIM CODES AS ARRAY = [26, 24, 26, 120, 70, 30, 200, 40, 40, 235, 130, 30, 240, 210, 50, 50, 150, 70, 50, 80, 200, 150, 70, 190, 130, 130, 130, 245, 245, 245]
+
+' The pool: one row for each instance of any kind.
+DIM p_x AS ARRAY = []
+DIM p_y AS ARRAY = []
+DIM p_z AS ARRAY = []
+DIM p_rx AS ARRAY = []
+DIM p_ry AS ARRAY = []
+DIM p_rz AS ARRAY = []
+DIM p_sx AS ARRAY = []
+DIM p_sy AS ARRAY = []
+DIM p_sz AS ARRAY = []
+DIM p_r AS ARRAY = []
+DIM p_g AS ARRAY = []
+DIM p_b AS ARRAY = []
+DIM p_e AS ARRAY = []
+DIM p_kind AS ARRAY = []
+DIM p_th AS ARRAY = []
+DIM pool_n AS INTEGER = 0
+
+DIM kind_geo AS ARRAY = ZEROS([200])
+DIM kind_mat AS ARRAY = ZEROS([200])
+DIM kind_mesh AS ARRAY = ZEROS([200])
+DIM kind_tinted AS ARRAY = ZEROS([200])
+DIM kind_zoned AS ARRAY = ZEROS([200])
+DIM kind_n AS INTEGER = 0
+
+DIM K_BOX AS INTEGER = 0
+DIM K_WALL AS INTEGER = 0
+DIM K_BOXM AS INTEGER = 0
+DIM K_CYL AS INTEGER = 0
+DIM K_CYLM AS INTEGER = 0
+DIM K_BALL AS INTEGER = 0
+DIM K_FRA AS INTEGER = 0
+DIM K_FRS AS INTEGER = 0
+DIM K_ROOF AS INTEGER = 0
+DIM K_AWN AS INTEGER = 0
+DIM K_TINSEL AS INTEGER = 0
+DIM K_FIR AS INTEGER = 0
+DIM K_WREATH AS INTEGER = 0
+DIM K_BOW AS INTEGER = 0
+DIM K_TORUS AS INTEGER = 0
+DIM K_BULB AS INTEGER = 0
+DIM K_RES AS INTEGER = 0
+DIM K_PRINT AS INTEGER = 0
+DIM K_SEG AS INTEGER = 0
+DIM K_CAP_BLUE AS INTEGER = 0
+DIM K_CAP_RED AS INTEGER = 0
+DIM K_CAP_DARK AS INTEGER = 0
+DIM K_CAP_SKY AS INTEGER = 0
+
+' The windows, in the order they were made; BUILD sorts them by group.
+DIM w_group AS ARRAY = []
+DIM w_x AS ARRAY = []
+DIM w_y AS ARRAY = []
+DIM w_z AS ARRAY = []
+DIM w_ry AS ARRAY = []
+DIM w_w AS ARRAY = []
+DIM w_h AS ARRAY = []
+DIM w_bx AS ARRAY = []
+DIM w_by AS ARRAY = []
+DIM w_bz AS ARRAY = []
+DIM w_bw AS ARRAY = []
+DIM w_bh AS ARRAY = []
+DIM w_th AS ARRAY = []
+DIM w_r AS ARRAY = []
+DIM w_g AS ARRAY = []
+DIM w_b AS ARRAY = []
+DIM w_tr AS ARRAY = []
+DIM w_tg AS ARRAY = []
+DIM w_tb AS ARRAY = []
+DIM win_n AS INTEGER = 0
+
+' What FRAME works with.
+DIM win_th3 AS ARRAY = []
+DIM pane_base3 AS ARRAY = []
+DIM spill_base3 AS ARRAY = []
+DIM curtain_n AS INTEGER = 0
+DIM arch_n AS INTEGER = 0
+DIM bay_n AS INTEGER = 0
+DIM curtain_mesh AS INTEGER = 0
+DIM shop_mesh AS INTEGER = 0
+DIM arch_mesh AS INTEGER = 0
+DIM square_mesh AS INTEGER = 0
+DIM zone_mid AS ARRAY = ZEROS([6])
+DIM mat_h AS ARRAY = ZEROS([80])
+DIM mat_zone AS ARRAY = ZEROS([80])
+DIM mat_full AS ARRAY = ZEROS([80])
+DIM mat_sway AS ARRAY = ZEROS([80])
+DIM mat_n AS INTEGER = 0
+DIM zone_glow AS ARRAY = ZEROS([7])
+DIM bulb_mats AS ARRAY = ZEROS([3])
+DIM bulb_meshes AS ARRAY = ZEROS([3])
+DIM bulb_rows AS MAP = {}
+DIM bulb_tints AS MAP = {}
+DIM bulb_steps AS MAP = {}
+DIM bulb_shown AS ARRAY = [-1, -1, -1]
+DIM seg_mat AS INTEGER = 0
+DIM last_lit AS DOUBLE = -1
+DIM last_tone AS DOUBLE = -1
+DIM last_applied AS DOUBLE = -1
+DIM last_busy AS BOOLEAN = FALSE
+
+' The state of the builder.
+DIM roll_n AS INTEGER = 0
+DIM dye_r AS DOUBLE = 255
+DIM dye_g AS DOUBLE = 255
+DIM dye_b AS DOUBLE = 255
+DIM shine AS DOUBLE = 0.5
+DIM zone AS INTEGER = 0
+DIM th_base AS DOUBLE = 0
+DIM bulb_turn AS INTEGER = 0
+DIM f_ox AS DOUBLE = 0
+DIM f_oz AS DOUBLE = 0
+DIM f_ux AS DOUBLE = 1
+DIM f_uz AS DOUBLE = 0
+DIM f_nx AS DOUBLE = 0
+DIM f_nz AS DOUBLE = 1
+DIM f_ry AS DOUBLE = 0
+DIM gb AS ARRAY = []
+DIM gc AS ARRAY = []
+DIM gn AS INTEGER = 0
+
+' ---------------------------------------------------------------- the pool
+
+FUNC Roll() AS DOUBLE
+    roll_n = roll_n + 1
+    DIM v AS DOUBLE = SIN(roll_n * 12.9898 + 4.1) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' TRUE when the sum bits holds the part bit, a power of two.
+FUNC Has(bits AS INTEGER, bit AS INTEGER) AS BOOLEAN
+    RETURN INT(bits / bit) MOD 2 = 1
+ENDFUNC
+
+FUNC Between(low AS DOUBLE, high AS DOUBLE) AS DOUBLE
+    RETURN low + (high - low) * Roll()
+ENDFUNC
+
+SUB Dye(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE)
+    dye_r = r
+    dye_g = g
+    dye_b = b
+ENDSUB
+
+' The colour number no of a table of colours, times a factor.
+SUB DyeOf(table AS ARRAY, no AS INTEGER, factor AS DOUBLE)
+    dye_r = CLAMP(table[no * 3] * factor, 0, 255)
+    dye_g = CLAMP(table[no * 3 + 1] * factor, 0, 255)
+    dye_b = CLAMP(table[no * 3 + 2] * factor, 0, 255)
+ENDSUB
+
+FUNC Kind(geo AS INTEGER, mat AS INTEGER, tinted AS INTEGER) AS INTEGER
+    kind_geo[kind_n] = geo
+    kind_mat[kind_n] = mat
+    kind_tinted[kind_n] = tinted
+    kind_n = kind_n + 1
+    RETURN kind_n - 1
+ENDFUNC
+
+SUB Put(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    DIM k AS INTEGER = kind
+    IF kind_zoned[kind] > 0 THEN k = kind + zone
+    IF kind = K_BULB THEN
+        k = kind + bulb_turn
+        bulb_turn = (bulb_turn + 1) MOD 3
+    ENDIF
+    p_x[pool_n] = x
+    p_y[pool_n] = y
+    p_z[pool_n] = z
+    p_rx[pool_n] = rx
+    p_ry[pool_n] = ry
+    p_rz[pool_n] = rz
+    p_sx[pool_n] = sx
+    p_sy[pool_n] = sy
+    p_sz[pool_n] = sz
+    p_r[pool_n] = dye_r
+    p_g[pool_n] = dye_g
+    p_b[pool_n] = dye_b
+    p_e[pool_n] = shine * IIF(k >= K_BULB ANDALSO k < K_BULB + 3, 1.0, CLAMP(1.14 - 0.06 * y, 0.6, 1.1))
+    p_kind[pool_n] = k
+    p_th[pool_n] = th_base
+    pool_n = pool_n + 1
+ENDSUB
+
+' The zone and the moment of switching on of what stands at the depth z.
+SUB Stand(z AS DOUBLE)
+    zone = CINT(CLAMP(INT((14 - z) / 52 * ZONES), 0, ZONES - 1))
+    th_base = 0.05 + 0.78 * CLAMP((z + 38) / 52, 0, 1)
+ENDSUB
+
+' ---------------------------------------------------------------- a front
+' A front has its own frame: a runs along it to the right as seen from the
+' street, d out of it toward the street.
+
+SUB SetFrame(ox AS DOUBLE, oz AS DOUBLE, ry AS DOUBLE)
+    f_ox = ox
+    f_oz = oz
+    f_ry = ry
+    f_ux = COS(RADIANS(ry))
+    f_uz = -SIN(RADIANS(ry))
+    f_nx = SIN(RADIANS(ry))
+    f_nz = COS(RADIANS(ry))
+ENDSUB
+
+FUNC Wx(a AS DOUBLE, d AS DOUBLE) AS DOUBLE
+    RETURN f_ox + f_ux * a + f_nx * d
+ENDFUNC
+
+FUNC Wz(a AS DOUBLE, d AS DOUBLE) AS DOUBLE
+    RETURN f_oz + f_uz * a + f_nz * d
+ENDFUNC
+
+' A box between two places along the front, two heights and two depths.
+SUB FBlock(a0 AS DOUBLE, a1 AS DOUBLE, y0 AS DOUBLE, y1 AS DOUBLE, d0 AS DOUBLE, d1 AS DOUBLE)
+    Put(K_BOX, Wx((a0 + a1) / 2, (d0 + d1) / 2), (y0 + y1) / 2, Wz((a0 + a1) / 2, (d0 + d1) / 2), 0.0, f_ry, 0.0, ABS(a1 - a0), ABS(y1 - y0), ABS(d1 - d0))
+ENDSUB
+
+SUB FMetal(a0 AS DOUBLE, a1 AS DOUBLE, y0 AS DOUBLE, y1 AS DOUBLE, d0 AS DOUBLE, d1 AS DOUBLE)
+    Put(K_BOXM, Wx((a0 + a1) / 2, (d0 + d1) / 2), (y0 + y1) / 2, Wz((a0 + a1) / 2, (d0 + d1) / 2), 0.0, f_ry, 0.0, ABS(a1 - a0), ABS(y1 - y0), ABS(d1 - d0))
+ENDSUB
+
+' Any kind on the front, turned by rz in the plane of the front.
+SUB FPut(kind AS INTEGER, a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    Put(kind, Wx(a, d), y, Wz(a, d), 0.0, f_ry, rz, sx, sy, sz)
+ENDSUB
+
+' Any kind whose own y axis points out of the front.
+SUB FOut(kind AS INTEGER, a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    DIM cb AS DOUBLE = COS(RADIANS(f_ry))
+    DIM sb AS DOUBLE = SIN(RADIANS(f_ry))
+    Put(kind, Wx(a, d), y, Wz(a, d), 90.0, 0.0, DEGREES(ATAN2(-sb, cb)), sx, sy, sz)
+ENDSUB
+
+' A small light: tint 0 warm white, 1 red, 2 green, 3 gold, 4 blue.
+SUB Bulb(a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, size AS DOUBLE, tint AS INTEGER)
+    DIM keep AS DOUBLE = shine
+    shine = 1.0
+    Dye(255, 196, 118)
+    IF tint = 1 THEN Dye(255, 50, 40)
+    IF tint = 2 THEN Dye(60, 255, 90)
+    IF tint = 3 THEN Dye(255, 180, 60)
+    IF tint = 4 THEN Dye(80, 140, 255)
+    Put(K_BULB, Wx(a, d), y, Wz(a, d), 0.0, 0.0, 0.0, size, size, size)
+    shine = keep
+ENDSUB
+
+' The tint of the next light of a string: mostly warm white, now and then red or green.
+FUNC StringTint() AS INTEGER
+    DIM v AS DOUBLE = Roll()
+    IF v < 0.12 THEN RETURN 1
+    IF v < 0.22 THEN RETURN 2
+    RETURN 0
+ENDFUNC
+
+' A window: group 0 sits in an arched bay, 1 in a square bay, 2 has no bay,
+' 3 is a shop window. The pane is w x h around a, y at the depth d.
+SUB Window(group AS INTEGER, a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    w_group[win_n] = group
+    w_x[win_n] = Wx(a, d)
+    w_y[win_n] = y
+    w_z[win_n] = Wz(a, d)
+    w_ry[win_n] = f_ry
+    w_w[win_n] = w
+    w_h[win_n] = h
+    w_th[win_n] = th_base + 0.12 * Roll()
+    DIM v AS DOUBLE = Roll()
+    DIM tint AS ARRAY = [255, 200, 124]
+    IF v > 0.66 THEN tint = [255, 176, 92]
+    IF v > 0.84 THEN tint = [255, 226, 172]
+    IF v > 0.95 THEN tint = [255, 150, 130]
+    IF group = 3 THEN tint = [255, 214, 140]
+    w_r[win_n] = tint[0]
+    w_g[win_n] = tint[1]
+    w_b[win_n] = tint[2]
+    win_n = win_n + 1
+ENDSUB
+
+' A bay of a front: the brick panel with its opening, the pane behind it,
+' the stone around it, the sill and the stone above. kind 0 is arched.
+SUB Bay(kind AS INTEGER, a AS DOUBLE, y0 AS DOUBLE, bw AS DOUBLE, tall AS DOUBLE, brick AS INTEGER, stone AS INTEGER)
+    DIM sy AS DOUBLE = tall / 2
+    DIM foot AS DOUBLE = y0 + IIF(kind = 0, 0.55, 0.5) * sy
+    DIM head AS DOUBLE = y0 + 1.5 * sy
+    DIM half AS DOUBLE = IIF(kind = 0, 0.25, 0.27) * bw
+    Window(kind, a, (foot + head) / 2, -0.11, half * 2 + 0.04, head - foot + 0.04)
+    DIM at AS INTEGER = win_n - 1
+    w_bx[at] = Wx(a, -WALL_T)
+    w_by[at] = y0
+    w_bz[at] = Wz(a, -WALL_T)
+    w_bw[at] = bw
+    w_bh[at] = sy
+    w_tr[at] = BRICKS[brick * 3]
+    w_tg[at] = BRICKS[brick * 3 + 1]
+    w_tb[at] = BRICKS[brick * 3 + 2]
+    DyeOf(STONES, stone, 1.0)
+    FPut(IIF(kind = 0, K_FRA, K_FRS), a, y0, -0.13, 0.0, bw, sy, 0.2)
+    FBlock(a - half - 0.09 * bw, a + half + 0.09 * bw, foot - 0.075, foot + 0.01, -0.1, 0.14)
+    FBlock(a - half - 0.04 * bw, a - half + 0.03 * bw, foot - 0.17, foot - 0.075, -0.05, 0.09)
+    FBlock(a + half - 0.03 * bw, a + half + 0.04 * bw, foot - 0.17, foot - 0.075, -0.05, 0.09)
+    IF kind = 0 THEN
+        FBlock(a - 0.05 * bw, a + 0.05 * bw, head - 0.03, head + 0.16 * sy, -0.05, 0.11)
+    ELSE
+        FBlock(a - half - 0.1 * bw, a + half + 0.1 * bw, head + 0.09 * sy, head + 0.16 * sy, -0.05, 0.12)
+    ENDIF
+ENDSUB
+
+' Blank brick between two places of a front, in tiles of about 1 x 2.
+SUB Bricks(a0 AS DOUBLE, a1 AS DOUBLE, y0 AS DOUBLE, y1 AS DOUBLE, d AS DOUBLE, brick AS INTEGER, turn AS DOUBLE)
+    DIM across AS INTEGER = CINT(CLAMP(INT(ABS(a1 - a0) + 0.5), 1, 99))
+    DIM up AS INTEGER = CINT(CLAMP(INT((y1 - y0) / 2 + 0.5), 1, 99))
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DyeOf(BRICKS, brick, 1.0)
+    FOR i = 0 TO across - 1
+        FOR j = 0 TO up - 1
+            DIM a AS DOUBLE = a0 + (a1 - a0) * (i + 0.5) / across
+            IF turn = 0 THEN
+                Put(K_WALL, Wx(a, d), y0 + (y1 - y0) * (j + 0.5) / up, Wz(a, d), 0.0, f_ry, 0.0, ABS(a1 - a0) / across, (y1 - y0) / up, 1.0)
+            ELSE
+                Put(K_WALL, Wx(d, -a), y0 + (y1 - y0) * (j + 0.5) / up, Wz(d, -a), 0.0, f_ry + turn, 0.0, ABS(a1 - a0) / across, (y1 - y0) / up, 1.0)
+            ENDIF
+        NEXT j
+    NEXT i
+ENDSUB
+
+' ---------------------------------------------------------------- decoration
+
+' Tinsel or fir between two places of a front, hanging in swags.
+SUB Garland(kind AS INTEGER, a0 AS DOUBLE, y0 AS DOUBLE, a1 AS DOUBLE, y1 AS DOUBLE, d AS DOUBLE, thick AS DOUBLE, sag AS DOUBLE, lights AS BOOLEAN)
+    DIM length AS DOUBLE = SQR((a1 - a0) * (a1 - a0) + (y1 - y0) * (y1 - y0))
+    DIM pieces AS INTEGER = CINT(CLAMP(INT(length / 0.3 + 0.5), 1, 400))
+    DIM swags AS DOUBLE = CLAMP(INT(length / 1.5 + 0.5), 1, 50)
+    DIM k AS INTEGER = 0
+    DIM keep AS DOUBLE = shine
+    FOR k = 0 TO pieces - 1
+        DIM u0 AS DOUBLE = k / pieces
+        DIM u1 AS DOUBLE = (k + 1) / pieces
+        DIM ya AS DOUBLE = y0 + (y1 - y0) * u0 - sag * ABS(SIN(u0 * swags * MATH.PI))
+        DIM yb AS DOUBLE = y0 + (y1 - y0) * u1 - sag * ABS(SIN(u1 * swags * MATH.PI))
+        DIM run AS DOUBLE = (a1 - a0) / pieces
+        IF kind = K_TINSEL THEN
+            Dye(255, Between(170, 215), Between(50, 110))
+            shine = Between(0.5, 1.0)
+        ELSE
+            Dye(Between(150, 255), 255, Between(150, 255))
+            shine = 0.3
+        ENDIF
+        FPut(kind, a0 + (a1 - a0) * (u0 + u1) / 2, (ya + yb) / 2, d, DEGREES(ATAN2(yb - ya, run)), SQR(run * run + (yb - ya) * (yb - ya)) * 1.25, thick, thick)
+        IF kind = K_FIR THEN
+            Dye(22, 64, 36)
+            FPut(K_CYL, a0 + (a1 - a0) * (u0 + u1) / 2, (ya + yb) / 2, d, DEGREES(ATAN2(yb - ya, run)) - 90, thick * 0.34, SQR(run * run + (yb - ya) * (yb - ya)), thick * 0.34)
+        ENDIF
+        IF lights ANDALSO k MOD 2 = 0 THEN Bulb(a0 + (a1 - a0) * u0, ya + thick * Between(-0.5, 0.5), d + thick * 0.8, IIF(kind = K_TINSEL, 0.028, 0.032), IIF(kind = K_TINSEL, 3, StringTint() + IIF(Roll() < 0.3, 3, 0)))
+    NEXT k
+    shine = keep
+ENDSUB
+
+' A string of small lights between two places of a front.
+SUB Lights(a0 AS DOUBLE, a1 AS DOUBLE, y AS DOUBLE, d AS DOUBLE, sag AS DOUBLE, apart AS DOUBLE)
+    DIM n AS INTEGER = CINT(CLAMP(INT(ABS(a1 - a0) / apart), 2, 400))
+    DIM swags AS DOUBLE = CLAMP(INT(ABS(a1 - a0) / 1.2 + 0.5), 1, 50)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n
+        Bulb(a0 + (a1 - a0) * k / n, y - sag * ABS(SIN(k / n * swags * MATH.PI)), d, 0.042, StringTint())
+    NEXT k
+ENDSUB
+
+' A wreath with a red bow, baubles and lights.
+SUB Wreath(a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, size AS DOUBLE)
+    DIM keep AS DOUBLE = shine
+    shine = 0.3
+    Dye(255, 255, 255)
+    FPut(K_WREATH, a, y, d + 0.05 * size, Roll() * 360, size, size, size * 0.8)
+    Dye(24, 70, 40)
+    FPut(K_TORUS, a, y, d + 0.05 * size, 0.0, size, size, size * 0.7)
+    shine = 0.55
+    Dye(214, 24, 30)
+    FPut(K_BOW, a, y + 0.4 * size, d + 0.13 * size, 0.0, size * 0.62, size * 0.62, size * 0.16)
+    FPut(K_BOX, a - 0.09 * size, y + 0.22 * size, d + 0.17 * size, -18.0, size * 0.1, size * 0.32, size * 0.03)
+    FPut(K_BOX, a + 0.09 * size, y + 0.22 * size, d + 0.17 * size, 18.0, size * 0.1, size * 0.32, size * 0.03)
+    Dye(236, 40, 44)
+    FPut(K_BALL, a, y + 0.4 * size, d + 0.24 * size, 0.0, size * 0.07, size * 0.07, size * 0.06)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 6
+        DIM at AS DOUBLE = RADIANS(k * 51.4 + 200)
+        IF k MOD 2 = 0 THEN
+            Dye(230, 30, 36)
+            IF k MOD 4 = 0 THEN Dye(255, 196, 60)
+            FPut(K_BALL, a + COS(at) * 0.42 * size, y + SIN(at) * 0.42 * size, d + 0.2 * size, 0.0, size * 0.065, size * 0.065, size * 0.065)
+        ELSE
+            Bulb(a + COS(at) * 0.42 * size, y + SIN(at) * 0.42 * size, d + 0.22 * size, 0.03, StringTint())
+        ENDIF
+    NEXT k
+    shine = keep
+ENDSUB
+
+' A striped awning over a shop window; ribbon makes it a flat cable, grey
+' with one red wire.
+SUB Awning(a0 AS DOUBLE, a1 AS DOUBLE, y AS DOUBLE, paint AS INTEGER, ribbon AS BOOLEAN)
+    DIM n AS INTEGER = CINT(CLAMP(INT((a1 - a0) / IIF(ribbon, 0.11, 0.2) + 0.5), 2, 80))
+    DIM k AS INTEGER = 0
+    DIM keep AS DOUBLE = shine
+    shine = 0.75
+    FOR k = 0 TO n - 1
+        Dye(244, 238, 226)
+        IF k MOD 2 = 0 THEN DyeOf(PAINTS, paint, 1.5)
+        IF ribbon THEN
+            Dye(168, 172, 180)
+            IF k MOD 2 = 0 THEN Dye(140, 144, 152)
+            IF k = 0 THEN Dye(214, 40, 40)
+        ENDIF
+        FPut(K_AWN, a0 + (a1 - a0) * (k + 0.5) / n, y, 0.08, 0.0, (a1 - a0) / n, 0.44, 0.86)
+    NEXT k
+    Dye(60, 50, 46)
+    FBlock(a0 - 0.02, a1 + 0.02, y - 0.02, y + 0.04, 0.02, 0.1)
+    shine = keep
+ENDSUB
+
+' The number 24 as a display of seven segments each.
+SUB Sign24(a AS DOUBLE, y AS DOUBLE, d AS DOUBLE, size AS DOUBLE)
+    DIM keep AS DOUBLE = shine
+    shine = 0.2
+    Dye(24, 22, 24)
+    FBlock(a - 0.72 * size, a + 0.72 * size, y - 0.66 * size, y + 0.66 * size, d - 0.05, d)
+    shine = 1.0
+    Dye(255, 46, 30)
+    DIM digits AS ARRAY = ["1101101", "0110011"]
+    DIM n AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    ' segment a to g: place across, place up, lies flat
+    DIM seg AS ARRAY = [0, 1, 1, 0.5, 0.5, 0, 0.5, -0.5, 0, 0, -1, 1, -0.5, -0.5, 0, -0.5, 0.5, 0, 0, 0, 1]
+    FOR n = 0 TO 1
+        FOR s = 0 TO 6
+            IF MID$(digits[n], s, 1) = "1" THEN
+                DIM flat AS BOOLEAN = seg[s * 3 + 2] > 0
+                Put(K_SEG, Wx(a + (n - 0.5) * 0.7 * size + seg[s * 3] * 0.42 * size, d + 0.01), y + seg[s * 3 + 1] * 0.42 * size, Wz(a + (n - 0.5) * 0.7 * size + seg[s * 3] * 0.42 * size, d + 0.01), 0.0, f_ry, 0.0, IIF(flat, 0.3, 0.085) * size, IIF(flat, 0.085, 0.36) * size, 0.02)
+            ENDIF
+        NEXT s
+    NEXT n
+    shine = keep
+ENDSUB
+
+' A balcony that is a pin header: a black bar with gold pins as its railing.
+SUB Balcony(a AS DOUBLE, y AS DOUBLE, w AS DOUBLE)
+    DIM keep AS DOUBLE = shine
+    shine = 0.25
+    Dye(30, 30, 34)
+    FBlock(a - w / 2, a + w / 2, y - 0.1, y, 0.0, 0.34)
+    shine = 0.5
+    Dye(240, 196, 80)
+    DIM n AS INTEGER = CINT(INT(w / 0.12))
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n
+        FMetal(a - w / 2 + 0.02 + (w - 0.07) * k / n, a - w / 2 + 0.05 + (w - 0.07) * k / n, y, y + 0.36, 0.28, 0.31)
+    NEXT k
+    FMetal(a - w / 2, a + w / 2, y + 0.3, y + 0.325, 0.275, 0.315)
+    shine = keep
+ENDSUB
+
+' An axial resistor hanging on a hook; first is the colour of its body.
+SUB Resistor(a AS DOUBLE, top AS DOUBLE, d AS DOUBLE, length AS DOUBLE, green AS BOOLEAN)
+    DIM keep AS DOUBLE = shine
+    shine = 0.35
+    Dye(206, 208, 216)
+    FOut(K_CYLM, a, top, d * 0.5, 0.018, d, 0.018)
+    FPut(K_CYLM, a, top - 0.13, d, 0.0, 0.016, 0.26, 0.016)
+    FPut(K_CYLM, a, top - 0.3 - length - 0.1, d, 0.0, 0.016, 0.2, 0.016)
+    shine = 0.5
+    Dye(216, 186, 140)
+    IF green THEN Dye(120, 176, 132)
+    FPut(K_RES, a, top - 0.26 - length / 2, d, 0.0, 1.0, length, 1.0)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        DyeOf(CODES, CINT(INT(Roll() * 9.99)), 1.0)
+        IF k = 3 THEN Dye(196, 160, 60)
+        FPut(K_CYL, a, top - 0.26 - length * (0.36 + k * 0.085 + IIF(k = 3, 0.06, 0.0)), d, 0.0, 0.128, length * 0.05, 0.128)
+    NEXT k
+    shine = keep
+ENDSUB
+
+' ---------------------------------------------------------------- houses
+
+' A door with its frame, step, glass and knob between a0 and a1.
+SUB Door(a0 AS DOUBLE, a1 AS DOUBLE, paint AS INTEGER, stone AS INTEGER, deco AS INTEGER)
+    DIM centre AS DOUBLE = (a0 + a1) / 2
+    DyeOf(STONES, stone, 0.95)
+    FBlock(a0 - 0.06, a1 + 0.06, 0.0, 0.1, -0.05, 0.34)
+    FBlock(a0, a0 + 0.07, 0.1, 1.98, -0.1, 0.05)
+    FBlock(a1 - 0.07, a1, 0.1, 1.98, -0.1, 0.05)
+    FBlock(a0, a1, 1.9, 2.0, -0.1, 0.06)
+    DyeOf(PAINTS, paint, 1.25)
+    FBlock(a0 + 0.07, a1 - 0.07, 0.1, 1.9, -0.1, -0.05)
+    DyeOf(PAINTS, paint, 0.85)
+    FBlock(a0 + 0.16, a1 - 0.16, 0.24, 0.92, -0.05, -0.035)
+    FBlock(a0 + 0.13, a1 - 0.13, 1.06, 1.78, -0.05, -0.03)
+    Window(2, centre, 1.42, -0.025, a1 - a0 - 0.36, 0.56)
+    Dye(250, 200, 80)
+    FPut(K_BALL, a1 - 0.17, 0.98, -0.02, 0.0, 0.035, 0.035, 0.035)
+    Bulb(a0 - 0.1, 2.12, 0.12, 0.06, 0)
+    IF Has(deco, 2) THEN Wreath(centre, 1.5, -0.03, 0.42)
+    IF Has(deco, 4) THEN
+        Garland(K_FIR, a0 - 0.02, 0.15, a0 - 0.02, 2.02, 0.07, 0.1, 0.0, TRUE)
+        Garland(K_FIR, a1 + 0.02, 0.15, a1 + 0.02, 2.02, 0.07, 0.1, 0.0, TRUE)
+        Garland(K_FIR, a0 - 0.05, 2.06, a1 + 0.05, 2.06, 0.08, 0.11, 0.0, TRUE)
+        DIM keep AS DOUBLE = shine
+        shine = 0.55
+        Dye(214, 24, 30)
+        FPut(K_BOW, centre, 2.08, 0.19, 0.0, 0.3, 0.3, 0.07)
+        shine = keep
+    ENDIF
+ENDSUB
+
+' What a shop shows behind its window: a case half a metre deep with a
+' glass shelf, and on both levels presents, small capacitors and LEDs.
+SUB Display(s0 AS DOUBLE, s1 AS DOUBLE)
+    DIM keep AS DOUBLE = shine
+    shine = 0.95
+    Dye(236, 214, 170)
+    FBlock(s0, s1, 0.56, 0.66, -0.52, -0.1)
+    FBlock(s0 - 0.04, s0, 0.6, 2.0, -0.52, -0.1)
+    FBlock(s1, s1 + 0.04, 0.6, 2.0, -0.52, -0.1)
+    FBlock(s0, s1, 1.98, 2.04, -0.52, -0.1)
+    Dye(200, 226, 230)
+    FBlock(s0, s1, 1.27, 1.29, -0.46, -0.24)
+    DIM gifts AS ARRAY = [214, 30, 36, 30, 140, 70, 244, 190, 50, 240, 240, 236, 40, 90, 200, 160, 50, 150]
+    DIM n AS INTEGER = CINT(INT((s1 - s0) / 0.2))
+    DIM k AS INTEGER = 0
+    DIM shelf AS INTEGER = 0
+    FOR shelf = 0 TO 1
+        DIM base AS DOUBLE = 0.66 + shelf * 0.63
+        FOR k = 0 TO n - 1
+            DIM a AS DOUBLE = s0 + (s1 - s0) * (k + 0.5 + Between(-0.2, 0.2)) / n
+            DIM d AS DOUBLE = -Between(0.27, 0.42) + shelf * 0.02
+            DIM pick AS DOUBLE = Roll()
+            IF pick < 0.5 THEN
+                DIM w AS DOUBLE = Between(0.1, 0.16)
+                DIM h AS DOUBLE = Between(0.09, 0.2 + 0.14 * (1 - shelf))
+                DIM tint AS INTEGER = CINT(INT(Roll() * 5.99))
+                DyeOf(gifts, tint, 1.0)
+                FBlock(a - w / 2, a + w / 2, base, base + h, d - w / 2, d + w / 2)
+                DyeOf(gifts, (tint + 2) MOD 6, 1.0)
+                FBlock(a - 0.014, a + 0.014, base, base + h + 0.004, d - w / 2 - 0.003, d + w / 2 + 0.003)
+                FBlock(a - w / 2 - 0.003, a + w / 2 + 0.003, base, base + h + 0.004, d - 0.014, d + 0.014)
+            ELSEIF pick < 0.75 THEN
+                DIM r AS DOUBLE = Between(0.04, 0.065)
+                DIM tall AS DOUBLE = r * Between(2.4, 3.6)
+                DyeOf(gifts, CINT(INT(Roll() * 5.99)), 0.8)
+                FPut(K_CYL, a, base + tall / 2, d, 0.0, r, tall, r)
+                Dye(206, 210, 220)
+                FPut(K_CYLM, a, base + tall, d, 0.0, r * 0.9, 0.008, r * 0.9)
+            ELSE
+                Dye(190, 194, 204)
+                FPut(K_CYLM, a - 0.012, base + 0.05, d, 0.0, 0.004, 0.1, 0.004)
+                FPut(K_CYLM, a + 0.012, base + 0.05, d, 0.0, 0.004, 0.1, 0.004)
+                Bulb(a, base + 0.13, d, 0.04, 1 + CINT(INT(Roll() * 3.99)))
+            ENDIF
+        NEXT k
+    NEXT shelf
+    shine = keep
+ENDSUB
+
+' The ground floor as a shop: door, shop window, fascia and awning.
+' ground 0 red and white awning, 1 green awning, 2 no awning, 3 ribbon cable.
+SUB ShopFront(a0 AS DOUBLE, a1 AS DOUBLE, ground AS INTEGER, paint AS INTEGER, stone AS INTEGER, deco AS INTEGER)
+    DIM door_left AS BOOLEAN = Roll() < 0.5
+    DIM d0 AS DOUBLE = IIF(door_left, a0 + 0.22, a1 - 1.14)
+    DIM s0 AS DOUBLE = IIF(door_left, a0 + 1.3, a0 + 0.22)
+    DIM s1 AS DOUBLE = IIF(door_left, a1 - 0.22, a1 - 1.3)
+    DyeOf(PAINTS, paint, 0.7)
+    FBlock(a0, s0 - 0.04, 0.0, GROUND_H, -0.16, -0.1)
+    FBlock(s1 + 0.04, a1, 0.0, GROUND_H, -0.16, -0.1)
+    FBlock(s0 - 0.04, s1 + 0.04, 2.0, GROUND_H, -0.16, -0.1)
+    FBlock(s0 - 0.04, s1 + 0.04, 0.0, 0.6, -0.16, -0.1)
+    Display(s0, s1)
+    Door(d0, d0 + 0.92, (paint + 1) MOD 6, stone, deco)
+    DyeOf(STONES, stone, 1.0)
+    FBlock(a0, a0 + 0.2, 0.0, 2.04, -0.1, 0.07)
+    FBlock(a1 - 0.2, a1, 0.0, 2.04, -0.1, 0.07)
+    FBlock(a0 - 0.02, a0 + 0.22, 1.9, 2.04, -0.1, 0.1)
+    FBlock(a1 - 0.22, a1 + 0.02, 1.9, 2.04, -0.1, 0.1)
+    FBlock(a0 - 0.02, a0 + 0.22, 0.0, 0.3, -0.1, 0.1)
+    FBlock(a1 - 0.22, a1 + 0.02, 0.0, 0.3, -0.1, 0.1)
+    FBlock(s0 - 0.04, s1 + 0.04, 0.0, 0.26, -0.1, 0.05)
+    DyeOf(PAINTS, paint, 1.2)
+    FBlock(s0 - 0.04, s1 + 0.04, 0.26, 0.6, -0.1, 0.02)
+    FBlock(s0 - 0.06, s1 + 0.06, 0.58, 0.66, -0.1, 0.08)
+    FBlock(s0 - 0.04, s0 + 0.03, 0.6, 2.02, -0.1, 0.03)
+    FBlock(s1 - 0.03, s1 + 0.04, 0.6, 2.02, -0.1, 0.03)
+    FBlock(s0 - 0.04, s1 + 0.04, 1.96, 2.04, -0.1, 0.03)
+    DIM panes AS INTEGER = CINT(CLAMP(INT((s1 - s0) / 0.85 + 0.5), 1, 9))
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO panes - 1
+        FBlock(s0 + (s1 - s0) * k / panes - 0.02, s0 + (s1 - s0) * k / panes + 0.02, 0.64, 1.98, -0.08, 0.02)
+    NEXT k
+    DyeOf(PAINTS, paint, 0.8)
+    FOR k = 0 TO panes - 1
+        FBlock(s0 + (s1 - s0) * (k + 0.12) / panes, s0 + (s1 - s0) * (k + 0.88) / panes, 0.32, 0.54, 0.02, 0.035)
+    NEXT k
+    Window(3, (s0 + s1) / 2, 1.31, -0.5, s1 - s0, 1.4)
+    DyeOf(PAINTS, paint, 1.3)
+    FBlock(a0, a1, 2.04, 2.36, -0.1, 0.09)
+    Dye(238, 214, 150)
+    FBlock(a0 + 0.3, a1 - 0.3, 2.1, 2.3, 0.09, 0.105)
+    DyeOf(PAINTS, paint, 0.9)
+    FOR k = 0 TO 4
+        FBlock(a0 + 0.5 + (a1 - a0 - 1.0) * (k + 0.1) / 5, a0 + 0.5 + (a1 - a0 - 1.0) * (k + 0.8) / 5, 2.16, 2.25, 0.105, 0.112)
+    NEXT k
+    DyeOf(STONES, stone, 1.0)
+    FBlock(a0 - 0.04, a1 + 0.04, 2.36, GROUND_H, -0.1, 0.16)
+    IF ground = 0 THEN Awning(s0 - 0.05, s1 + 0.05, 2.03, 1, FALSE)
+    IF ground = 1 THEN Awning(s0 - 0.05, s1 + 0.05, 2.03, 0, FALSE)
+    IF ground = 3 THEN Awning(s0 - 0.05, s1 + 0.05, 2.03, 0, TRUE)
+    IF Has(deco, 32) THEN Sign24((s0 + s1) / 2, 2.74, 0.2, 0.34)
+ENDSUB
+
+' The cornice under the roof, with what hangs on it.
+SUB Cornice(a0 AS DOUBLE, a1 AS DOUBLE, y AS DOUBLE, stone AS INTEGER, deco AS INTEGER, bays AS INTEGER)
+    DyeOf(STONES, stone, 0.95)
+    FBlock(a0, a1, y - 0.32, y - 0.09, -0.02, 0.06)
+    FBlock(a0 - 0.05, a1 + 0.05, y - 0.09, y + 0.02, -0.02, 0.24)
+    DyeOf(STONES, stone, 1.05)
+    FBlock(a0 - 0.07, a1 + 0.07, y + 0.02, y + 0.09, -0.02, 0.29)
+    DIM n AS INTEGER = CINT(INT((a1 - a0) / 0.2))
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        FBlock(a0 + (a1 - a0) * (k + 0.25) / n, a0 + (a1 - a0) * (k + 0.75) / n, y - 0.18, y - 0.09, 0.06, 0.15)
+    NEXT k
+    FOR k = 0 TO bays
+        DIM at AS DOUBLE = CLAMP(a0 + (a1 - a0) * k / bays, a0 + 0.07, a1 - 0.07)
+        FBlock(at - 0.06, at + 0.06, y - 0.36, y - 0.09, 0.06, 0.2)
+        FBlock(at - 0.05, at + 0.05, y - 0.44, y - 0.36, 0.06, 0.12)
+    NEXT k
+    IF Has(deco, 1) THEN Garland(K_TINSEL, a0, y - 0.1, a1, y - 0.1, 0.3, 0.13, 0.18, TRUE)
+    IF Has(deco, 8) THEN
+        Dye(40, 44, 40)
+        FBlock(a0, a1, y - 0.405, y - 0.395, 0.21, 0.22)
+        Lights(a0 + 0.05, a1 - 0.05, y - 0.43, 0.22, IIF(Has(deco, 1), 0.0, 0.1), 0.19)
+    ENDIF
+ENDSUB
+
+' What stands on a roof: small parts of a board.
+SUB Clutter(a0 AS DOUBLE, a1 AS DOUBLE, y AS DOUBLE, deep AS DOUBLE)
+    DIM keep AS DOUBLE = shine
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM a AS DOUBLE = Between(a0 + 0.5, a1 - 0.5)
+        DIM d AS DOUBLE = -Between(0.7, deep - 0.6)
+        DIM pick AS DOUBLE = Roll()
+        shine = 0.35
+        IF pick < 0.3 THEN
+            ' an electrolytic can as a chimney
+            Dye(255, 255, 255)
+            DIM r AS DOUBLE = Between(0.22, 0.34)
+            FPut(K_CAP_DARK, a, y, d, Roll() * 360, r, r * Between(2.6, 3.6), r)
+        ELSEIF pick < 0.55 THEN
+            ' a crystal can as a water tank
+            Dye(200, 204, 212)
+            FMetal(a - 0.42, a + 0.42, y, y + 0.36, d - 0.17, d + 0.17)
+            FPut(K_CYLM, a - 0.42, y + 0.18, d, 0.0, 0.17, 0.36, 0.17)
+            FPut(K_CYLM, a + 0.42, y + 0.18, d, 0.0, 0.17, 0.36, 0.17)
+        ELSEIF pick < 0.8 THEN
+            ' a trimmer: a blue box with a brass screw
+            Dye(40, 90, 190)
+            FBlock(a - 0.26, a + 0.26, y, y + 0.44, d - 0.24, d + 0.24)
+            Dye(226, 180, 80)
+            FPut(K_CYLM, a, y + 0.47, d, 0.0, 0.13, 0.07, 0.13)
+            Dye(60, 50, 30)
+            FBlock(a - 0.11, a + 0.11, y + 0.5, y + 0.512, d - 0.02, d + 0.02)
+        ELSE
+            ' a brick chimney with two pots
+            DyeOf(BRICKS, 0, 0.8)
+            FBlock(a - 0.28, a + 0.28, y, y + 1.0, d - 0.2, d + 0.2)
+            DyeOf(STONES, 2, 1.0)
+            FBlock(a - 0.32, a + 0.32, y + 1.0, y + 1.07, d - 0.24, d + 0.24)
+            Dye(150, 80, 56)
+            FPut(K_CYL, a - 0.13, y + 1.2, d, 0.0, 0.07, 0.26, 0.07)
+            FPut(K_CYL, a + 0.13, y + 1.2, d, 0.0, 0.07, 0.26, 0.07)
+        ENDIF
+    NEXT k
+    shine = keep
+ENDSUB
+
+' The roof. 0 a gable, 1 flat with a parapet, 2 a gable with dormers,
+' 3 a heat sink of black fins.
+SUB RoofOf(a0 AS DOUBLE, a1 AS DOUBLE, deep AS DOUBLE, eave AS DOUBLE, roof AS INTEGER, tint AS INTEGER, brick AS INTEGER, stone AS INTEGER)
+    DIM centre AS DOUBLE = (a0 + a1) / 2
+    DIM keep AS DOUBLE = shine
+    IF roof = 0 ORELSE roof = 2 THEN
+        DIM rise AS DOUBLE = Between(1.3, 1.9)
+        shine = 0.3
+        DyeOf(ROOFS, tint, 1.0)
+        FPut(K_ROOF, centre, eave + 0.09, -deep / 2, 0.0, a1 - a0 + 0.2, rise, deep + 0.36)
+        DyeOf(STONES, stone, 0.9)
+        FBlock(a0 - 0.1, a1 + 0.1, eave + 0.09 + rise - 0.03, eave + 0.09 + rise + 0.05, -deep / 2 - 0.06, -deep / 2 + 0.06)
+        IF roof = 2 THEN
+            DIM n AS INTEGER = CINT(CLAMP(INT((a1 - a0) / 2.2), 1, 3))
+            DIM k AS INTEGER = 0
+            FOR k = 0 TO n - 1
+                DIM at AS DOUBLE = a0 + (a1 - a0) * (k + 0.5) / n
+                DIM base AS DOUBLE = eave + 0.3
+                shine = 0.5
+                DyeOf(BRICKS, brick, 0.9)
+                FBlock(at - 0.38, at + 0.38, base, base + 0.8, -1.0, -0.42)
+                DyeOf(STONES, stone, 1.0)
+                FBlock(at - 0.42, at + 0.42, base + 0.72, base + 0.8, -1.0, -0.38)
+                FBlock(at - 0.3, at + 0.3, base + 0.12, base + 0.17, -0.5, -0.36)
+                Window(2, at, base + 0.44, -0.41, 0.42, 0.5)
+                shine = 0.3
+                DyeOf(ROOFS, tint, 1.0)
+                Put(K_ROOF, Wx(at, -0.78), base + 0.8, Wz(at, -0.78), 0.0, f_ry + 90, 0.0, 0.9, 0.42, 0.92)
+            NEXT k
+        ENDIF
+        Dye(255, 255, 255)
+        FPut(K_CAP_DARK, a0 + Between(0.5, 0.9), eave + rise * 0.35, -deep * 0.72, Roll() * 360, 0.2, 1.5, 0.2)
+        Dye(200, 204, 212)
+        FPut(K_CYLM, a0 + 0.7, eave + rise * 0.35 + 1.5, -deep * 0.72, 0.0, 0.19, 0.02, 0.19)
+    ELSEIF roof = 1 THEN
+        shine = 0.5
+        DyeOf(BRICKS, brick, 0.95)
+        FBlock(a0, a1, eave + 0.09, eave + 0.5, -0.22, -0.02)
+        DyeOf(STONES, stone, 1.0)
+        FBlock(a0 - 0.03, a1 + 0.03, eave + 0.5, eave + 0.57, -0.26, 0.02)
+        shine = 0.25
+        Dye(54, 54, 60)
+        FBlock(a0, a1, eave, eave + 0.12, -deep, -0.2)
+        Clutter(a0, a1, eave + 0.12, deep)
+    ELSE
+        shine = 0.2
+        Dye(34, 34, 40)
+        FBlock(a0 - 0.05, a1 + 0.05, eave + 0.09, eave + 0.3, -deep, 0.05)
+        DIM f AS INTEGER = 0
+        FOR f = 0 TO 11
+            FBlock(a0 - 0.05, a1 + 0.05, eave + 0.3, eave + 1.25, -deep + 0.1 + f * (deep - 0.1) / 12, -deep + 0.22 + f * (deep - 0.1) / 12)
+        NEXT f
+    ENDIF
+    shine = keep
+ENDSUB
+
+' A house of a row. a0 is where it begins along its row; wk says which
+' storeys have arched windows (0 all, 1 none, 2 all but the top, 3 only the
+' top); ground 0 to 3 is a shop (see ShopFront), 4 a dwelling; deco adds up
+' 1 tinsel on the cornice, 2 wreaths, 4 a garland around the door, 8 lights
+' under the eaves, 16 pin header balconies, 32 the sign 24, 64 corner
+' stones, 128 a board of resistors over the first three bays.
+SUB House(a0 AS DOUBLE, wide AS DOUBLE, deep AS DOUBLE, storeys AS INTEGER, bays AS INTEGER, eave AS DOUBLE, wk AS INTEGER, brick AS INTEGER, stone AS INTEGER, paint AS INTEGER, ground AS INTEGER, roof AS INTEGER, rooftint AS INTEGER, deco AS INTEGER)
+    DIM a1 AS DOUBLE = a0 + wide
+    Stand(Wz(a0 + wide / 2, 0.0))
+    DIM tall AS DOUBLE = (eave - 0.34 - GROUND_H) / storeys
+    DIM bw AS DOUBLE = wide / bays
+    DIM s AS INTEGER = 0
+    DIM b AS INTEGER = 0
+    shine = 0.2
+    DyeOf(BRICKS, brick, 0.4)
+    FBlock(a0 + 0.02, a1 - 0.02, IIF(ground < 4, GROUND_H, 0.0), eave, -deep, -0.15)
+    FBlock(a0 + 0.02, a1 - 0.02, 0.0, GROUND_H + 0.01, -deep, -0.53)
+    shine = 0.5
+    IF ground < 4 THEN
+        ShopFront(a0, a1, ground, paint, stone, deco)
+    ELSE
+        DIM door_bay AS INTEGER = CINT(INT(Roll() * bays))
+        FOR b = 0 TO bays - 1
+            IF b = door_bay THEN
+                Bricks(a0 + b * bw, a0 + (b + 1) * bw, 0.0, GROUND_H, -0.06, brick, 0.0)
+                Door(a0 + (b + 0.5) * bw - 0.46, a0 + (b + 0.5) * bw + 0.46, paint, stone, deco)
+            ELSE
+                Bay(1, a0 + (b + 0.5) * bw, 0.3, bw, GROUND_H - 0.3, brick, stone)
+            ENDIF
+        NEXT b
+        DyeOf(STONES, stone, 0.9)
+        FBlock(a0, a1, 0.0, 0.3, -0.1, 0.04)
+        FBlock(a0, a1, GROUND_H - 0.06, GROUND_H + 0.04, -0.02, 0.06)
+    ENDIF
+    FOR s = 0 TO storeys - 1
+        DIM y0 AS DOUBLE = GROUND_H + s * tall
+        DIM arched AS BOOLEAN = (wk = 0) ORELSE (wk = 2 ANDALSO s < storeys - 1) ORELSE (wk = 3 ANDALSO s = storeys - 1)
+        FOR b = 0 TO bays - 1
+            IF Has(deco, 128) ANDALSO b < 3 THEN
+                Bricks(a0 + b * bw, a0 + (b + 1) * bw, y0, y0 + tall, 0.0, brick, 0.0)
+            ELSE
+                Bay(IIF(arched, 0, 1), a0 + (b + 0.5) * bw, y0, bw, tall, brick, stone)
+                IF Has(deco, 16) ANDALSO s = 0 ANDALSO b MOD 2 = 0 THEN Balcony(a0 + (b + 0.5) * bw, y0 + 0.22 * tall, bw * 0.8)
+            ENDIF
+        NEXT b
+        IF s > 0 THEN
+            DyeOf(STONES, stone, 0.95)
+            FBlock(a0, a1, y0 - 0.05, y0 + 0.04, -0.02, 0.05)
+        ENDIF
+    NEXT s
+    Bricks(a0, a1, eave - 0.34, eave, 0.0, brick, 0.0)
+    IF Has(deco, 64) THEN
+        DIM q AS INTEGER = 0
+        DyeOf(STONES, stone, 1.0)
+        DO WHILE GROUND_H + 0.1 + q * 0.3 < eave - 0.6
+            DIM reach AS DOUBLE = IIF(q MOD 2 = 0, 0.3, 0.19)
+            FBlock(a0 - 0.01, a0 + reach, GROUND_H + 0.1 + q * 0.3, GROUND_H + 0.36 + q * 0.3, -0.02, 0.035)
+            FBlock(a1 - reach, a1 + 0.01, GROUND_H + 0.1 + q * 0.3, GROUND_H + 0.36 + q * 0.3, -0.02, 0.035)
+            q = q + 1
+        LOOP
+    ENDIF
+    IF Has(deco, 128) THEN
+        DIM keep AS DOUBLE = shine
+        shine = 0.6
+        Dye(196, 150, 96)
+        FBlock(a0 + 0.14, a0 + 3 * bw - 0.1, GROUND_H + 0.16, eave - 0.6, 0.0, 0.05)
+        Dye(150, 108, 66)
+        FBlock(a0 + 0.1, a0 + 3 * bw - 0.06, GROUND_H + 0.1, GROUND_H + 0.18, 0.0, 0.08)
+        FBlock(a0 + 0.1, a0 + 3 * bw - 0.06, eave - 0.62, eave - 0.54, 0.0, 0.08)
+        DIM row AS INTEGER = 0
+        DIM col AS INTEGER = 0
+        ' the hole grid of a prototype board: a solder pad around each hole,
+        ' and a few tracks that join pads of one row
+        DIM pads_a AS INTEGER = CINT(INT((3 * bw - 0.4) / 0.14))
+        DIM pads_y AS INTEGER = CINT(INT((eave - 0.9 - GROUND_H) / 0.14))
+        FOR row = 0 TO pads_y - 1
+            DIM pad_y AS DOUBLE = GROUND_H + 0.3 + row * 0.14
+            FOR col = 0 TO pads_a - 1
+                DIM pad_a AS DOUBLE = a0 + 0.26 + col * 0.14
+                Dye(214, 160, 70)
+                FPut(K_BOXM, pad_a, pad_y, 0.052, 45.0, 0.06, 0.06, 0.006)
+                Dye(40, 28, 18)
+                FPut(K_BOX, pad_a, pad_y, 0.056, 0.0, 0.024, 0.024, 0.003)
+            NEXT col
+            IF Roll() < 0.4 THEN
+                DIM from_col AS INTEGER = CINT(INT(Roll() * (pads_a - 4)))
+                DIM reach_cols AS INTEGER = 2 + CINT(INT(Roll() * 2.99))
+                Dye(206, 150, 62)
+                FBlock(a0 + 0.26 + from_col * 0.14, a0 + 0.26 + (from_col + reach_cols) * 0.14, pad_y - 0.012, pad_y + 0.012, 0.05, 0.054)
+            ENDIF
+        NEXT row
+        DIM span AS DOUBLE = (eave - 0.6 - GROUND_H - 0.16) / 2
+        FOR row = 0 TO 1
+            FOR col = 0 TO 3
+                Resistor(a0 + 0.14 + (3 * bw - 0.24) * (col + 0.5) / 4, eave - 0.72 - row * span, 0.2, span - 0.62, row = 1 ANDALSO col > 0 ANDALSO col < 3)
+            NEXT col
+        NEXT row
+        shine = keep
+    ENDIF
+    Cornice(a0, a1, eave, stone, deco, bays)
+    IF Has(deco, 2) ANDALSO storeys > 1 THEN
+        FOR b = 1 TO bays - 1 STEP 2
+            IF NOT Has(deco, 128) ORELSE b > 3 THEN Wreath(a0 + b * bw, GROUND_H + tall * 1.0, 0.03, 0.62)
+        NEXT b
+    ENDIF
+    RoofOf(a0, a1, deep, eave, roof, rooftint, brick, stone)
+    shine = 0.42
+    Bricks(0.0, deep, 0.0, eave, a0, brick, -90.0)
+    Bricks(0.0, deep, 0.0, eave, a1, brick, 90.0)
+    shine = 0.5
+ENDSUB
+
+' ---------------------------------------------------------------- parts
+
+' A ring of tinsel with glints around a tower.
+SUB Ring(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, y AS DOUBLE, thick AS DOUBLE)
+    DIM n AS INTEGER = CINT(INT(2 * MATH.PI * r / 0.3))
+    DIM k AS INTEGER = 0
+    DIM keep AS DOUBLE = shine
+    FOR k = 0 TO n - 1
+        DIM at AS DOUBLE = k * 360 / n
+        SetFrame(x + r * COS(RADIANS(at)), z - r * SIN(RADIANS(at)), at + 90)
+        Dye(255, Between(170, 215), Between(50, 110))
+        shine = Between(0.5, 1.0)
+        FPut(K_TINSEL, 0.0, y + Between(-0.03, 0.03), 0.0, Between(-8, 8), 0.42, thick, thick)
+        Bulb(0.0, y + Between(-0.08, 0.08), thick * 0.8, 0.032, 3)
+        IF k MOD 3 = 0 THEN Bulb(0.15, y - thick * 0.9, thick * 0.3, 0.05, StringTint())
+    NEXT k
+    shine = keep
+ENDSUB
+
+' An arched window on the round wall of a tower, at the angle deg around it.
+SUB TowerWindow(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, deg AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    SetFrame(x + r * COS(RADIANS(deg)), z - r * SIN(RADIANS(deg)), deg + 90)
+    Window(2, 0.0, y, 0.012, w, h)
+    DIM sy AS DOUBLE = h / 0.95
+    Dye(226, 220, 204)
+    FPut(K_FRA, 0.0, y - 1.025 * sy, -0.11, 0.0, w / 0.5, sy, 0.19)
+    FBlock(-w * 0.72, w * 0.72, y - h / 2 - 0.07, y - h / 2 + 0.01, -0.1, 0.15)
+    FBlock(-0.05, 0.05, y + h / 2 - 0.02, y + h / 2 + 0.13, -0.05, 0.11)
+ENDSUB
+
+' An electrolytic capacitor as a tower: printed sleeve, silver top with its
+' vent, tinsel around the rim and lower down, windows in columns at the
+' angles given, and a door at the angle door (below 0 for none).
+SUB Tower(kind AS INTEGER, x AS DOUBLE, y0 AS DOUBLE, z AS DOUBLE, r AS DOUBLE, h AS DOUBLE, turn AS DOUBLE, columns AS ARRAY, rows AS INTEGER, door AS DOUBLE)
+    Stand(z)
+    shine = 0.5
+    Dye(255, 255, 255)
+    Put(kind, x, y0, z, 0.0, turn, 0.0, r, h, r)
+    Dye(206, 210, 220)
+    shine = 0.3
+    Put(K_CYLM, x, y0 + h * 0.985, z, 0.0, 0.0, 0.0, r * 0.955, h * 0.012, r * 0.955)
+    Dye(120, 124, 134)
+    Put(K_BOXM, x, y0 + h * 0.992, z, 0.0, 30.0, 0.0, r * 1.3, 0.012, r * 0.03)
+    Put(K_BOXM, x, y0 + h * 0.992, z, 0.0, 120.0, 0.0, r * 1.3, 0.012, r * 0.03)
+    IF rows > 0 ORELSE door >= 0 THEN
+        Ring(x, z, r + 0.05, y0 + h - 0.22, 0.14)
+        Ring(x, z, r + 0.05, y0 + h * 0.57, 0.12)
+    ELSE
+        Ring(x, z, r + 0.03, y0 + h - 0.15, 0.07)
+    ENDIF
+    DIM c AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    shine = 0.5
+    FOR c = 0 TO LEN(columns) - 1
+        FOR j = 0 TO rows - 1
+            DIM y AS DOUBLE = y0 + 2.9 + j * (h - 4.4) / CLAMP(rows - 1, 1, 99)
+            IF ABS(y - y0 - h * 0.57) > 0.6 THEN TowerWindow(x, z, r, columns[c] + IIF(j MOD 2 = 1, 6, 0), y, 0.5, 0.92)
+        NEXT j
+    NEXT c
+    IF door >= 0 THEN
+        SetFrame(x + r * COS(RADIANS(door)), z - r * SIN(RADIANS(door)), door + 90)
+        Dye(226, 220, 204)
+        FPut(K_FRA, 0.0, -1.04, -0.14, 0.0, 2.0, 1.9, 0.26)
+        Dye(150, 30, 36)
+        FBlock(-0.46, 0.46, 0.0, 1.8, -0.02, 0.03)
+        Dye(110, 22, 28)
+        FBlock(-0.3, 0.3, 0.2, 0.9, 0.03, 0.045)
+        Window(2, 0.0, 1.3, 0.05, 0.5, 0.5)
+        Dye(250, 200, 80)
+        FPut(K_BALL, 0.3, 0.95, 0.06, 0.0, 0.04, 0.04, 0.04)
+        Garland(K_FIR, -0.66, 0.1, -0.66, 1.5, 0.16, 0.11, 0.0, TRUE)
+        Garland(K_FIR, 0.66, 0.1, 0.66, 1.5, 0.16, 0.11, 0.0, TRUE)
+        Garland(K_FIR, -0.66, 1.5, 0.0, 2.2, 0.16, 0.11, 0.0, TRUE)
+        Garland(K_FIR, 0.0, 2.2, 0.66, 1.5, 0.16, 0.11, 0.0, TRUE)
+        Wreath(0.0, 2.75, 0.1, 0.6)
+        DyeOf(STONES, 0, 0.95)
+        FBlock(-0.7, 0.7, 0.0, 0.1, 0.0, 0.5)
+    ENDIF
+ENDSUB
+
+' A DIP chip as a low building along a front: body on legs, its print on
+' top and on the side that faces the street, a row of small lit windows.
+SUB Chip(a0 AS DOUBLE, a1 AS DOUBLE, deep AS DOUBLE, tall AS DOUBLE)
+    Stand(Wz((a0 + a1) / 2, 0.0))
+    DIM centre AS DOUBLE = (a0 + a1) / 2
+    shine = 0.3
+    Dye(40, 40, 46)
+    FBlock(a0, a1, 0.3, 0.3 + tall, -0.5 - deep, -0.5)
+    Dye(30, 30, 34)
+    FBlock(a0 - 0.01, a1 + 0.01, 0.3 + tall * 0.42, 0.3 + tall * 0.5, -0.52 - deep, -0.48)
+    DIM n AS INTEGER = CINT(INT((a1 - a0) / 0.34))
+    DIM k AS INTEGER = 0
+    Dye(204, 208, 218)
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = a0 + (a1 - a0) * (k + 0.5) / n
+        FMetal(a - 0.07, a + 0.07, 0.3 + tall * 0.4, 0.3 + tall * 0.47, -0.5, -0.3)
+        FMetal(a - 0.07, a + 0.07, 0.12, 0.3 + tall * 0.47, -0.33, -0.3)
+        FMetal(a - 0.035, a + 0.035, 0.0, 0.12, -0.33, -0.3)
+        FMetal(a - 0.07, a + 0.07, 0.3 + tall * 0.4, 0.3 + tall * 0.47, -0.7 - deep, -0.5 - deep)
+        FMetal(a - 0.07, a + 0.07, 0.0, 0.3 + tall * 0.47, -0.7 - deep, -0.67 - deep)
+        IF k MOD 2 = 1 THEN Window(2, a, 0.3 + tall * 0.74, -0.495, 0.16, 0.2)
+    NEXT k
+    Dye(255, 255, 255)
+    shine = 0.5
+    Put(K_PRINT, Wx(centre, -0.5 - deep / 2), 0.3 + tall + 0.004, Wz(centre, -0.5 - deep / 2), -90.0, 0.0, f_ry, (a1 - a0) * 0.96, deep * 0.9, 1.0)
+    FPut(K_PRINT, centre, 0.3 + tall * 0.22, -0.495, 0.0, (a1 - a0) * 0.9, tall * 0.34, 1.0)
+ENDSUB
+
+' ---------------------------------------------------------------- shapes
+
+SUB Tri(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE)
+    gb[gn] = ax
+    gb[gn + 1] = ay
+    gb[gn + 2] = az
+    gb[gn + 3] = bx
+    gb[gn + 4] = by
+    gb[gn + 5] = bz
+    gb[gn + 6] = cx
+    gb[gn + 7] = cy
+    gb[gn + 8] = cz
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        gc[gn + k * 3] = dye_r
+        gc[gn + k * 3 + 1] = dye_g
+        gc[gn + k * 3 + 2] = dye_b
+    NEXT k
+    gn = gn + 9
+ENDSUB
+
+SUB Quad(ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, bx AS DOUBLE, by AS DOUBLE, bz AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, dx AS DOUBLE, dy AS DOUBLE, dz AS DOUBLE)
+    Tri(ax, ay, az, bx, by, bz, cx, cy, cz)
+    Tri(ax, ay, az, cx, cy, cz, dx, dy, dz)
+ENDSUB
+
+FUNC Shape() AS INTEGER
+    DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": TAKE(gn, gb), "colors": TAKE(gn, gc)})
+    gn = 0
+    RETURN geo
+ENDFUNC
+
+' The outline of an opening with a round top.
+FUNC ArchLine(half AS DOUBLE, foot AS DOUBLE, spring AS DOUBLE, arcs AS INTEGER) AS ARRAY
+    DIM pts AS ARRAY = ZEROS([(arcs + 3) * 2])
+    pts[0] = -half
+    pts[1] = foot
+    pts[2] = half
+    pts[3] = foot
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO arcs
+        pts[4 + k * 2] = half * COS(RADIANS(k * 180 / arcs))
+        pts[5 + k * 2] = spring + half * SIN(RADIANS(k * 180 / arcs))
+    NEXT k
+    RETURN pts
+ENDFUNC
+
+' A gable roof 1 x 1 x 1 with its ridge along x, in courses that overlap.
+FUNC RoofShape() AS INTEGER
+    DIM courses AS INTEGER = 8
+    DIM k AS INTEGER = 0
+    DIM side AS INTEGER = 0
+    Dye(255, 255, 255)
+    FOR side = -1 TO 1 STEP 2
+        FOR k = 0 TO courses - 1
+            DIM z0 AS DOUBLE = side * 0.5 * (1 - k / courses)
+            DIM z1 AS DOUBLE = side * 0.5 * (1 - (k + 1) / courses)
+            DIM y0 AS DOUBLE = k / courses
+            DIM y1 AS DOUBLE = (k + 1) / courses
+            DIM lip AS DOUBLE = 0.035
+            DIM shade AS DOUBLE = 215 + 40 * (k MOD 2)
+            Dye(shade, shade, shade)
+            IF side > 0 THEN
+                Quad(-0.5, y0 + lip, z0, 0.5, y0 + lip, z0, 0.5, y1 + lip * 0.2, z1, -0.5, y1 + lip * 0.2, z1)
+                Quad(-0.5, y0 - lip * 0.8, z0, 0.5, y0 - lip * 0.8, z0, 0.5, y0 + lip, z0, -0.5, y0 + lip, z0)
+            ELSE
+                Quad(0.5, y0 + lip, z0, -0.5, y0 + lip, z0, -0.5, y1 + lip * 0.2, z1, 0.5, y1 + lip * 0.2, z1)
+                Quad(0.5, y0 - lip * 0.8, z0, -0.5, y0 - lip * 0.8, z0, -0.5, y0 + lip, z0, 0.5, y0 + lip, z0)
+            ENDIF
+        NEXT k
+    NEXT side
+    Dye(190, 190, 190)
+    Tri(0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 1.0, 0.0)
+    Tri(-0.5, 0.0, -0.5, -0.5, 0.0, 0.5, -0.5, 1.0, 0.0)
+    RETURN Shape()
+ENDFUNC
+
+' A brush of thin spikes around the x axis, 1 long and 1 in radius: tinsel
+' when gold is TRUE, fir otherwise.
+FUNC BrushShape(spikes AS INTEGER, gold AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO spikes - 1
+        DIM x0 AS DOUBLE = Roll() - 0.5
+        DIM at AS DOUBLE = Roll() * 2 * MATH.PI
+        DIM far AS DOUBLE = Between(0.55, 1.0)
+        DIM lean AS DOUBLE = Between(-0.22, 0.22)
+        DIM v AS DOUBLE = Between(0.45, 1.0)
+        IF gold THEN
+            Dye(255 * v, 255 * v, 255 * v)
+        ELSE
+            Dye(16 + 44 * v, 66 + 100 * v, 30 + 44 * v)
+        ENDIF
+        Tri(x0 - 0.05, 0.0, 0.0, x0 + 0.05, 0.0, 0.0, x0 + lean, COS(at) * far, SIN(at) * far)
+    NEXT k
+    RETURN Shape()
+ENDFUNC
+
+' A ring of fir in the x-y plane, 0.42 in radius.
+FUNC WreathShape() AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 259
+        DIM around AS DOUBLE = Roll() * 2 * MATH.PI
+        DIM off AS DOUBLE = Roll() * 2 * MATH.PI
+        DIM far AS DOUBLE = Between(0.12, 0.24)
+        DIM lean AS DOUBLE = Between(-0.12, 0.12)
+        DIM cx AS DOUBLE = COS(around) * 0.42
+        DIM cy AS DOUBLE = SIN(around) * 0.42
+        DIM v AS DOUBLE = Between(0.3, 1.0)
+        Dye(16 + 44 * v, 66 + 100 * v, 30 + 44 * v)
+        Tri(cx + SIN(around) * 0.03, cy - COS(around) * 0.03, 0.0, cx - SIN(around) * 0.03, cy + COS(around) * 0.03, 0.0, cx + COS(around) * COS(off) * far - SIN(around) * lean, cy + SIN(around) * COS(off) * far + COS(around) * lean, ABS(SIN(off)) * far * 0.9)
+    NEXT k
+    RETURN Shape()
+ENDFUNC
+
+' One stripe of an awning: it hangs from y = 0 at z = 0 down to y = -1 at
+' z = 1 and ends in a pointed flap.
+FUNC AwningShape() AS INTEGER
+    Dye(255, 255, 255)
+    Quad(-0.5, -1.0, 1.0, 0.5, -1.0, 1.0, 0.5, 0.0, 0.0, -0.5, 0.0, 0.0)
+    Dye(225, 225, 225)
+    Quad(-0.5, -1.3, 1.0, 0.5, -1.3, 1.0, 0.5, -1.0, 1.0, -0.5, -1.0, 1.0)
+    Tri(-0.5, -1.3, 1.0, 0.0, -1.5, 1.0, 0.5, -1.3, 1.0)
+    RETURN Shape()
+ENDFUNC
+
+FUNC Picture(file$ AS STRING) AS INTEGER
+    RETURN SCENE.CREATE("texture", {"file": ASSETS$ + file$})
+ENDFUNC
+
+' A lit material whose glow and colour FRAME sets: zone 0 to 5 follows the
+' windows of that part of the street, -1 the town as a whole. finish 0 is
+' matt, 1 matt and seen from both sides, 2 shiny; full is its glow when
+' everything is on, sway how much of it follows "level".
+FUNC Lit(zone_no AS INTEGER, finish AS INTEGER, full AS DOUBLE, sway AS DOUBLE, extra AS MAP) AS INTEGER
+    DIM mat AS INTEGER = 0
+    IF finish = 2 THEN
+        mat = SCENE.CREATE("phong", {"color": [255, 255, 255], "specular": [230, 230, 230], "shininess": 50, "emissive": [255, 216, 172], "emissiveintensity": 0})
+    ELSE
+        mat = SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 216, 172], "emissiveintensity": 0})
+    ENDIF
+    IF finish = 1 THEN SCENE.SET(mat, "side", "both")
+    DIM names AS ARRAY = MAP.KEYS(extra)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(names) - 1
+        SCENE.SET(mat, names[k], extra{names[k]})
+    NEXT k
+    mat_h[mat_n] = mat
+    mat_zone[mat_n] = IIF(zone_no < 0, ZONES, zone_no)
+    mat_full[mat_n] = full
+    mat_sway[mat_n] = sway
+    mat_n = mat_n + 1
+    RETURN mat
+ENDFUNC
+
+' Six kinds in a row, one for each zone, that share a geometry.
+FUNC Zoned(geo AS INTEGER, mats AS ARRAY) AS INTEGER
+    DIM z AS INTEGER = 0
+    DIM first AS INTEGER = kind_n
+    FOR z = 0 TO ZONES - 1
+        DIM k AS INTEGER = Kind(geo, CINT(mats[z]), 1)
+        kind_zoned[k] = 1
+    NEXT z
+    RETURN first
+ENDFUNC
+
+SUB MakeKinds()
+    DIM box AS INTEGER = SCENE.CREATE("box")
+    DIM flat AS INTEGER = SCENE.CREATE("plane")
+    DIM tube AS INTEGER = SCENE.CREATE("cylinder", {"radialsegments": 20})
+    DIM brick AS INTEGER = Picture("town_brick.png")
+    DIM dark AS INTEGER = Picture("town_cap_dark.png")
+    DIM matt AS ARRAY = ZEROS([6])
+    DIM both AS ARRAY = ZEROS([6])
+    DIM shiny AS ARRAY = ZEROS([6])
+    DIM gold AS ARRAY = ZEROS([6])
+    DIM wall AS ARRAY = ZEROS([6])
+    DIM cans AS ARRAY = ZEROS([6])
+    DIM z AS INTEGER = 0
+    FOR z = 0 TO ZONES - 1
+        matt[z] = Lit(z, 0, 0.46, 0.0, {})
+        both[z] = Lit(z, 1, 0.46, 0.0, {})
+        shiny[z] = Lit(z, 2, 0.4, 0.0, {})
+        gold[z] = Lit(z, 2, 1.25, 0.6, {"specular": [255, 236, 170], "shininess": 18, "side": "both", "emissive": [255, 255, 255]})
+        wall[z] = Lit(z, 0, 0.24, 0.0, {"map": brick, "emissivemap": brick})
+        cans[z] = Lit(z, 0, 0.5, 0.0, {"map": dark, "emissivemap": dark, "emissive": [255, 255, 255]})
+    NEXT z
+    K_BOX = Zoned(box, matt)
+    K_WALL = Zoned(flat, wall)
+    K_BOXM = Zoned(box, shiny)
+    K_CYL = Zoned(tube, matt)
+    K_CYLM = Zoned(tube, shiny)
+    K_BALL = Kind(SCENE.CREATE("sphere", {"widthsegments": 14, "heightsegments": 10}), Lit(-1, 2, 0.4, 0.0, {}), 1)
+    K_FRA = Zoned(SCENE.MODEL("extrude", {"shape": ArchLine(0.33, 0.49, 1.25, 12), "holes": [ArchLine(0.228, 0.56, 1.25, 12)], "depth": 1}), matt)
+    K_FRS = Zoned(SCENE.MODEL("extrude", {"shape": [-0.34, 0.45, 0.34, 0.45, 0.34, 1.6, -0.34, 1.6], "holes": [[-0.248, 0.52, 0.248, 0.52, 0.248, 1.48, -0.248, 1.48]], "depth": 1}), matt)
+    K_ROOF = Zoned(RoofShape(), matt)
+    K_AWN = Zoned(AwningShape(), both)
+    K_TINSEL = Zoned(BrushShape(280, TRUE), gold)
+    K_FIR = Zoned(BrushShape(300, FALSE), both)
+    K_WREATH = Kind(WreathShape(), Lit(-1, 1, 0.46, 0.0, {}), 1)
+    DIM plain AS INTEGER = Lit(-1, 0, 0.46, 0.0, {})
+    K_TORUS = Kind(SCENE.CREATE("torus", {"radius": 0.42, "tube": 0.085, "radialsegments": 8, "tubularsegments": 28}), plain, 1)
+    K_BOW = Kind(SCENE.MODEL("extrude", {"shape": [0.06, -0.06, 0.5, -0.24, 0.56, 0.0, 0.5, 0.24, 0.06, 0.06, -0.06, 0.06, -0.5, 0.24, -0.56, 0.0, -0.5, -0.24, -0.06, -0.06], "depth": 1}), plain, 1)
+    DIM can AS INTEGER = SCENE.MODEL("lathe", {"points": [0.93, 0, 0.985, 0.012, 1, 0.03, 1, 0.05, 0.94, 0.058, 0.94, 0.072, 1, 0.08, 1, 0.975, 0.985, 0.992, 0.95, 1.0, 0.9, 0.985], "segments": 56})
+    K_CAP_DARK = Zoned(can, cans)
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"widthsegments": 6, "heightsegments": 4})
+    FOR z = 0 TO 2
+        bulb_mats[z] = SCENE.CREATE("lambert", {"color": [40, 40, 40], "emissive": [255, 255, 255], "emissiveintensity": 0})
+        DIM k3 AS INTEGER = Kind(ball, CINT(bulb_mats[z]), 0)
+        IF z = 0 THEN K_BULB = k3
+    NEXT z
+    K_RES = Kind(SCENE.MODEL("lathe", {"points": [0, -0.5, 0.1, -0.5, 0.16, -0.47, 0.17, -0.38, 0.16, -0.3, 0.125, -0.24, 0.125, 0.24, 0.16, 0.3, 0.17, 0.38, 0.16, 0.47, 0.1, 0.5, 0, 0.5], "segments": 18}), Lit(0, 2, 0.5, 0.0, {"specular": [120, 120, 120]}), 1)
+    DIM chip AS INTEGER = Picture("town_chip.png")
+    K_PRINT = Kind(flat, Lit(4, 0, 0.9, 0.0, {"map": chip, "emissivemap": chip, "emissive": [255, 255, 255]}), 1)
+    seg_mat = SCENE.CREATE("lambert", {"color": [60, 14, 10], "emissive": [255, 255, 255], "emissiveintensity": 0})
+    K_SEG = Kind(box, seg_mat, 0)
+    DIM blue AS INTEGER = Picture("town_cap_blue.png")
+    DIM red AS INTEGER = Picture("town_cap_red.png")
+    DIM sky AS INTEGER = Picture("town_cap_sky.png")
+    K_CAP_BLUE = Kind(can, Lit(2, 0, 0.55, 0.0, {"map": blue, "emissivemap": blue, "emissive": [255, 255, 255]}), 1)
+    K_CAP_RED = Kind(can, Lit(1, 0, 0.55, 0.0, {"map": red, "emissivemap": red, "emissive": [255, 255, 255]}), 1)
+    K_CAP_SKY = Kind(can, Lit(3, 0, 0.55, 0.0, {"map": sky, "emissivemap": sky, "emissive": [255, 255, 255]}), 1)
+ENDSUB
+
+' ---------------------------------------------------------------- the town
+
+SUB Rows()
+    ' the left row, from the camera to the far end
+    SetFrame(-6.0, 14.0, 90.0)
+    House(0.0, 4.6, 4.2, 3, 4, 7.9, 0, 0, 0, 0, 2, 2, 0, 1 + 2 + 4 + 8 + 64)
+    House(4.6, 5.0, 4.0, 2, 5, 6.3, 1, 2, 1, 4, 0, 1, 0, 1 + 8 + 128)
+    House(9.6, 3.6, 4.2, 3, 3, 7.3, 2, 1, 0, 1, 1, 0, 1, 2 + 8 + 16)
+    House(13.2, 4.5, 4.0, 2, 4, 5.9, 0, 0, 1, 2, 1, 1, 0, 1 + 4 + 8 + 32)
+    House(22.3, 4.1, 4.2, 3, 4, 7.0, 1, 3, 1, 5, 3, 2, 0, 1 + 2 + 8 + 64)
+    House(26.4, 3.4, 4.0, 2, 3, 5.6, 0, 4, 0, 3, 0, 0, 3, 2 + 4 + 8)
+    House(33.2, 4.0, 4.2, 3, 4, 6.5, 2, 0, 0, 2, 1, 3, 0, 1 + 8 + 16)
+    House(40.0, 4.2, 4.0, 2, 4, 6.0, 1, 2, 0, 0, 4, 2, 1, 2 + 8)
+    House(44.2, 3.8, 4.0, 2, 3, 5.4, 0, 1, 1, 1, 0, 0, 2, 1 + 4 + 8)
+    Chip(37.4, 39.8, 1.3, 0.85)
+    ' the right row, from the far end toward the camera
+    SetFrame(6.0, -34.0, -90.0)
+    House(0.0, 3.8, 4.0, 2, 3, 5.2, 1, 3, 1, 4, 1, 0, 0, 2 + 8)
+    House(3.8, 4.4, 4.2, 2, 4, 6.0, 0, 0, 0, 0, 0, 2, 0, 1 + 4 + 8)
+    Chip(8.4, 10.6, 1.3, 0.85)
+    House(10.8, 4.4, 4.2, 3, 4, 6.5, 2, 4, 0, 3, 4, 1, 0, 1 + 2 + 8 + 64)
+    House(15.2, 3.8, 4.0, 2, 3, 5.7, 1, 2, 1, 5, 3, 0, 1, 8 + 16)
+    House(19.0, 4.6, 4.2, 3, 4, 7.0, 0, 0, 0, 1, 1, 2, 0, 1 + 2 + 4 + 8 + 64)
+    House(23.6, 4.4, 4.0, 2, 4, 6.4, 2, 1, 1, 2, 0, 1, 0, 1 + 8 + 32)
+    ' the closing row across the end of the street
+    SetFrame(-10.5, -38.0, 0.0)
+    House(0.0, 4.0, 3.6, 2, 3, 5.5, 1, 1, 0, 3, 1, 0, 1, 8)
+    House(4.0, 3.6, 3.6, 3, 3, 6.6, 0, 0, 1, 0, 0, 2, 0, 1 + 2 + 8)
+    House(7.6, 2.6, 3.6, 1, 2, 4.4, 1, 4, 0, 5, 2, 1, 0, 4 + 8)
+    House(10.2, 3.4, 3.6, 2, 3, 6.2, 2, 0, 0, 2, 1, 0, 3, 1 + 2 + 8)
+    House(13.6, 3.8, 3.6, 2, 3, 5.8, 1, 3, 1, 4, 3, 2, 0, 8 + 16)
+    House(17.4, 3.6, 3.6, 2, 3, 5.2, 0, 2, 0, 1, 0, 0, 2, 2 + 8)
+    ' the capacitors
+    Tower(K_CAP_BLUE, -8.6, 0.0, -6.0, 2.0, 10.0, 198.0, [-64.0, -34.0, 20.0], 4, 352.0)
+    Tower(K_CAP_RED, 8.8, 0.0, -3.0, 1.8, 9.0, 108.0, [], 0, 200.0)
+    Tower(K_CAP_SKY, -7.5, 0.0, -17.5, 1.4, 7.5, 193.0, [-70.0, -38.0, -6.0], 5, -1.0)
+    Tower(K_CAP_DARK, -9.0, 6.4, 7.9, 0.85, 3.3, 150.0, [], 0, -1.0)
+    Tower(K_CAP_DARK, -8.7, 6.4, 5.9, 0.85, 3.3, 260.0, [], 0, -1.0)
+ENDSUB
+
+' Hands each kind its instances and the windows their panes and bays.
+SUB Flush(root AS INTEGER)
+    DIM n AS INTEGER = pool_n
+    DIM kinds AS ARRAY = TAKE(n, p_kind)
+    DIM order AS ARRAY = GRADE(kinds * 10 + TAKE(n, p_th))
+    DIM x AS ARRAY = TAKE(n, p_x)
+    DIM y AS ARRAY = TAKE(n, p_y)
+    DIM z AS ARRAY = TAKE(n, p_z)
+    DIM rx AS ARRAY = TAKE(n, p_rx)
+    DIM ry AS ARRAY = TAKE(n, p_ry)
+    DIM rz AS ARRAY = TAKE(n, p_rz)
+    DIM sx AS ARRAY = TAKE(n, p_sx)
+    DIM sy AS ARRAY = TAKE(n, p_sy)
+    DIM sz AS ARRAY = TAKE(n, p_sz)
+    DIM r AS ARRAY = TAKE(n, p_r)
+    DIM g AS ARRAY = TAKE(n, p_g)
+    DIM b AS ARRAY = TAKE(n, p_b)
+    DIM gl AS ARRAY = TAKE(n, p_e)
+    DIM th AS ARRAY = TAKE(n, p_th)
+    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, x[order], y[order], z[order], rx[order], ry[order], rz[order], sx[order], sy[order], sz[order])))
+    r = r[order]
+    g = g[order]
+    b = b[order]
+    gl = gl[order]
+    th = th[order]
+    kinds = kinds[order]
+    DIM tints AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, r, g, b)))
+    DIM glows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, CLAMP(r * gl, 0, 255), CLAMP(g * gl, 0, 255), CLAMP(b * gl, 0, 255))))
+    DIM from AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO kind_n - 1
+        DIM cnt AS INTEGER = CINT(SUM(kinds = k))
+        IF cnt > 0 THEN
+            DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": CINT(kind_geo[k]), "material": CINT(kind_mat[k])})
+            DIM part AS ARRAY = TAKE(cnt * 9, DROP(from * 9, rows))
+            SCENE.SET(mesh, "instances", part)
+            IF kind_tinted[k] > 0 THEN SCENE.SET(mesh, "instancecolors", TAKE(cnt * 3, DROP(from * 3, tints)))
+            SCENE.SET(mesh, "instanceemissive", TAKE(cnt * 3, DROP(from * 3, glows)))
+            SCENE.ADD(root, mesh)
+            kind_mesh[k] = mesh
+            IF k >= K_BULB ANDALSO k < K_BULB + 3 THEN
+                DIM c AS INTEGER = k - K_BULB
+                bulb_meshes[c] = mesh
+                bulb_rows{STR$(c)} = part
+                bulb_tints{STR$(c)} = TAKE(cnt * 3, DROP(from * 3, glows))
+                DIM mine AS ARRAY = TAKE(cnt, DROP(from, th)) + 0.07
+                DIM table AS ARRAY = ZEROS([STEPS + 1])
+                DIM q AS INTEGER = 0
+                FOR q = 0 TO STEPS
+                    table[q] = SUM(mine < q / STEPS)
+                NEXT q
+                bulb_steps{STR$(c)} = table
+            ENDIF
+        ENDIF
+        from = from + cnt
+    NEXT k
+
+    ' the windows: arched bays, square bays, panes without a bay, shop windows
+    n = win_n
+    DIM idx AS ARRAY = GRADE(TAKE(n, w_group))
+    DIM groups AS ARRAY = TAKE(n, w_group)
+    groups = groups[idx]
+    arch_n = CINT(SUM(groups = 0))
+    bay_n = arch_n + CINT(SUM(groups = 1))
+    curtain_n = bay_n + CINT(SUM(groups = 2))
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM wx AS ARRAY = TAKE(n, w_x)
+    DIM wy AS ARRAY = TAKE(n, w_y)
+    DIM wz AS ARRAY = TAKE(n, w_z)
+    DIM wr AS ARRAY = TAKE(n, w_ry)
+    DIM ww AS ARRAY = TAKE(n, w_w)
+    DIM wh AS ARRAY = TAKE(n, w_h)
+    DIM panes AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, wx[idx], wy[idx], wz[idx], nought, wr[idx], nought, ww[idx], wh[idx], nought + 1)))
+    DIM sash AS INTEGER = Picture("town_window.png")
+    DIM shelf AS INTEGER = Picture("town_shop.png")
+    curtain_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane"), "material": SCENE.CREATE("lambert", {"color": [70, 78, 104], "map": sash, "emissive": [255, 255, 255], "emissivemap": sash, "emissiveintensity": 3.6})})
+    shop_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane"), "material": SCENE.CREATE("lambert", {"color": [70, 78, 104], "map": shelf, "emissive": [255, 255, 255], "emissivemap": shelf, "emissiveintensity": 3.2})})
+    SCENE.SET(curtain_mesh, "instances", TAKE(curtain_n * 9, panes))
+    SCENE.SET(shop_mesh, "instances", DROP(curtain_n * 9, panes))
+    SCENE.ADD(root, curtain_mesh)
+    SCENE.ADD(root, shop_mesh)
+    DIM wth AS ARRAY = TAKE(n, w_th)
+    wth = wth[idx]
+    win_th3 = FLATTEN(TRANSPOSE(STACK(0, wth, wth, wth)))
+    DIM lr AS ARRAY = TAKE(n, w_r)
+    DIM lg AS ARRAY = TAKE(n, w_g)
+    DIM lb AS ARRAY = TAKE(n, w_b)
+    pane_base3 = FLATTEN(TRANSPOSE(STACK(0, lr[idx], lg[idx], lb[idx]))) * (PANE_FULL / 255)
+    DIM bx AS ARRAY = TAKE(n, w_bx)
+    DIM by AS ARRAY = TAKE(n, w_by)
+    DIM bz AS ARRAY = TAKE(n, w_bz)
+    DIM bw AS ARRAY = TAKE(n, w_bw)
+    DIM bh AS ARRAY = TAKE(n, w_bh)
+    DIM bays AS ARRAY = TAKE(bay_n * 9, FLATTEN(TRANSPOSE(STACK(0, bx[idx], by[idx], bz[idx], nought, wr[idx], nought, bw[idx], bh[idx], nought + WALL_T))))
+    DIM tr AS ARRAY = TAKE(n, w_tr)
+    DIM tg AS ARRAY = TAKE(n, w_tg)
+    DIM tb AS ARRAY = TAKE(n, w_tb)
+    DIM walls AS ARRAY = TAKE(bay_n * 3, FLATTEN(TRANSPOSE(STACK(0, tr[idx], tg[idx], tb[idx]))))
+    spill_base3 = walls * (PANE_FULL / 255)
+    DIM brick AS INTEGER = Picture("town_brick.png")
+    DIM bay_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255], "map": brick, "emissive": [255, 255, 255], "emissivemap": Picture("town_spill.png"), "emissiveintensity": 2.1})
+    arch_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [-0.5, 0, 0.5, 0, 0.5, 2, -0.5, 2], "holes": [ArchLine(0.25, 0.55, 1.25, 12)], "depth": 1}), "material": bay_mat})
+    square_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [-0.5, 0, 0.5, 0, 0.5, 2, -0.5, 2], "holes": [[-0.27, 0.5, 0.27, 0.5, 0.27, 1.5, -0.27, 1.5]], "depth": 1}), "material": bay_mat})
+    SCENE.SET(arch_mesh, "instances", TAKE(arch_n * 9, bays))
+    SCENE.SET(arch_mesh, "instancecolors", TAKE(arch_n * 3, walls))
+    SCENE.SET(square_mesh, "instances", DROP(arch_n * 9, bays))
+    SCENE.SET(square_mesh, "instancecolors", DROP(arch_n * 3, walls))
+    SCENE.ADD(root, arch_mesh)
+    SCENE.ADD(root, square_mesh)
+ENDSUB
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    p_x = ZEROS([CAP])
+    p_y = ZEROS([CAP])
+    p_z = ZEROS([CAP])
+    p_rx = ZEROS([CAP])
+    p_ry = ZEROS([CAP])
+    p_rz = ZEROS([CAP])
+    p_sx = ZEROS([CAP])
+    p_sy = ZEROS([CAP])
+    p_sz = ZEROS([CAP])
+    p_r = ZEROS([CAP])
+    p_g = ZEROS([CAP])
+    p_b = ZEROS([CAP])
+    p_e = ZEROS([CAP])
+    p_kind = ZEROS([CAP])
+    p_th = ZEROS([CAP])
+    w_group = ZEROS([WIN_CAP])
+    w_x = ZEROS([WIN_CAP])
+    w_y = ZEROS([WIN_CAP])
+    w_z = ZEROS([WIN_CAP])
+    w_ry = ZEROS([WIN_CAP])
+    w_w = ZEROS([WIN_CAP])
+    w_h = ZEROS([WIN_CAP])
+    w_bx = ZEROS([WIN_CAP])
+    w_by = ZEROS([WIN_CAP])
+    w_bz = ZEROS([WIN_CAP])
+    w_bw = ZEROS([WIN_CAP]) + 1
+    w_bh = ZEROS([WIN_CAP]) + 1
+    w_th = ZEROS([WIN_CAP])
+    w_r = ZEROS([WIN_CAP])
+    w_g = ZEROS([WIN_CAP])
+    w_b = ZEROS([WIN_CAP])
+    w_tr = ZEROS([WIN_CAP])
+    w_tg = ZEROS([WIN_CAP])
+    w_tb = ZEROS([WIN_CAP])
+    gb = ZEROS([30000])
+    gc = ZEROS([30000])
+    pool_n = 0
+    win_n = 0
+    kind_n = 0
+    mat_n = 0
+    roll_n = 0
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "town"})
+    SCENE.ADD(parent, root)
+    MakeKinds()
+    Rows()
+    Flush(root)
+    DIM z AS INTEGER = 0
+    FOR z = 0 TO ZONES - 1
+        zone_mid[z] = 0.05 + 0.78 * (1 - (z + 0.5) / ZONES)
+    NEXT z
+    bulb_shown = [-1, -1, -1]
+    last_lit = -1
+    last_tone = -1
+    last_applied = -1
+    last_busy = FALSE
+    DIM rig AS MAP = {"root": root, "lit": 1.0, "level": 0.0, "windows": win_n, "instances": pool_n, "flash_slot": ZEROS([MARKS]), "flash_time": ZEROS([MARKS]), "flash_n": 0}
+    RETURN rig
+ENDFUNC
+
+EXPORT FUNC WINDOW_COUNT(rig AS MAP) AS INTEGER
+    RETURN CINT(rig{"windows"})
+ENDFUNC
+
+' Marks the window slot MOD count as switched on at that second: it shines
+' extra bright for 0.4 s and stays on whatever "lit" says. The rig keeps
+' the last 64 marks.
+EXPORT SUB FLASH(rig AS MAP, slot AS INTEGER, seconds AS DOUBLE)
+    DIM at AS INTEGER = CINT(rig{"flash_n"}) MOD MARKS
+    DIM which AS INTEGER = slot MOD CINT(rig{"windows"})
+    IF which < 0 THEN which = which + CINT(rig{"windows"})
+    rig{"flash_slot"}[at] = which
+    rig{"flash_time"}[at] = seconds
+    rig{"flash_n"} = CINT(rig{"flash_n"}) + 1
+ENDSUB
+
+FUNC Ease(v AS DOUBLE) AS DOUBLE
+    DIM u AS DOUBLE = CLAMP(v, 0, 1)
+    RETURN u * u * (3 - 2 * u)
+ENDFUNC
+
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM lit AS DOUBLE = CLAMP(rig{"lit"}, 0, 1)
+    DIM level AS DOUBLE = CLAMP(rig{"level"}, 0, 1)
+    DIM k AS INTEGER = 0
+    ' the glow of every material follows the windows of its zone; while
+    ' they are dark the surfaces are darker and colder too
+    FOR k = 0 TO ZONES - 1
+        zone_glow[k] = Ease((lit - zone_mid[k] + 0.07) / 0.17)
+    NEXT k
+    DIM whole AS DOUBLE = Ease(lit * 1.15)
+    zone_glow[ZONES] = whole
+    DIM changed AS BOOLEAN = lit <> last_tone
+    last_tone = lit
+    FOR k = 0 TO mat_n - 1
+        DIM glow AS DOUBLE = zone_glow[CINT(mat_zone[k])]
+        SCENE.SET(CINT(mat_h[k]), "emissiveintensity", mat_full[k] * glow * (1 + mat_sway[k] * (level - 0.3 + 0.12 * SIN(seconds * 9.0 + k))))
+        IF changed THEN SCENE.SET(CINT(mat_h[k]), "color", [74 + 181 * glow, 82 + 173 * glow, 110 + 145 * glow])
+    NEXT k
+    SCENE.SET(seg_mat, "emissiveintensity", Ease((lit - 0.5) * 6) * (3.2 + 2.2 * level))
+    ' the small lights: three sets that twinkle apart, each as far on as "lit" says
+    DIM q AS INTEGER = CINT(INT(lit * STEPS + 0.5))
+    FOR k = 0 TO 2
+        DIM shown AS INTEGER = CINT(bulb_steps{STR$(k)}[q])
+        IF shown <> bulb_shown[k] THEN
+            bulb_shown[k] = shown
+            SCENE.SET(CINT(bulb_meshes[k]), "visible", shown > 0)
+            IF shown > 0 THEN
+                SCENE.SET(CINT(bulb_meshes[k]), "instances", TAKE(shown * 9, bulb_rows{STR$(k)}))
+                SCENE.SET(CINT(bulb_meshes[k]), "instanceemissive", TAKE(shown * 3, bulb_tints{STR$(k)}))
+            ENDIF
+        ENDIF
+        SCENE.SET(CINT(bulb_mats[k]), "emissiveintensity", (1.9 + 0.8 * SIN(seconds * (2.1 + k * 0.83) + k * 2.1)) * (0.75 + 0.6 * level))
+    NEXT k
+    ' the windows: each comes on at its own moment of "lit"; a mark keeps
+    ' its window on from its second and lets it shine brighter at first
+    DIM marks AS INTEGER = CINT(CLAMP(rig{"flash_n"}, 0, MARKS))
+    DIM applied AS DOUBLE = 0
+    DIM busy AS BOOLEAN = FALSE
+    FOR k = 0 TO marks - 1
+        DIM since AS DOUBLE = seconds - rig{"flash_time"}[k]
+        IF since >= 0 THEN applied = applied + (k + 1.37) * (rig{"flash_time"}[k] + 1.0) + rig{"flash_slot"}[k]
+        IF since >= 0 ANDALSO since < 0.45 THEN busy = TRUE
+    NEXT k
+    IF lit = last_lit ANDALSO applied = last_applied ANDALSO NOT busy ANDALSO NOT last_busy THEN RETURN
+    last_lit = lit
+    last_applied = applied
+    last_busy = busy
+    DIM glowing AS ARRAY = CLAMP((lit - win_th3) * 25, 0, 1)
+    FOR k = 0 TO marks - 1
+        DIM age AS DOUBLE = seconds - rig{"flash_time"}[k]
+        IF age >= 0 THEN
+            DIM at AS INTEGER = CINT(rig{"flash_slot"}[k]) * 3
+            DIM much AS DOUBLE = 1 + 1.6 * CLAMP(1 - age / 0.4, 0, 1)
+            IF much < glowing[at] THEN much = glowing[at]
+            glowing[at] = much
+            glowing[at + 1] = much
+            glowing[at + 2] = much
+        ENDIF
+    NEXT k
+    DIM panes AS ARRAY = pane_base3 * glowing
+    SCENE.SET(curtain_mesh, "instanceemissive", TAKE(curtain_n * 3, panes))
+    SCENE.SET(shop_mesh, "instanceemissive", DROP(curtain_n * 3, panes))
+    DIM spill AS ARRAY = spill_base3 * TAKE(bay_n * 3, glowing)
+    SCENE.SET(arch_mesh, "instanceemissive", TAKE(arch_n * 3, spill))
+    SCENE.SET(square_mesh, "instanceemissive", DROP(arch_n * 3, spill))
+ENDSUB

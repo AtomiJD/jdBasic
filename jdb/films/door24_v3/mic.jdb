@@ -1,0 +1,31 @@
+' A hand microphone for a figure: a dark handle, a silver grille with its
+' band, and a small ring that glows.
+
+OPTION "EXPLICIT"
+EXPORT MODULE MIC
+
+' The microphone in the frame of a hand joint whose forearm hangs along -y:
+' the handle runs through the fist, the grille stands beyond the hand.
+EXPORT FUNC BUILD(hand AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM root AS INTEGER = SCENE.CREATE("group", {"position": [0.0, -0.022, 0.012], "rotation": [25.0, 0.0, 0.0]})
+    SCENE.ADD(hand, root)
+    DIM handle_mat AS INTEGER = SCENE.CREATE("toon", {"color": [52, 50, 62], "shadecolor": [24, 22, 34], "steps": 2, "edge": 0.03, "highlight": 0.5, "highlightcolor": [150, 150, 180], "highlightsize": 0.2})
+    DIM grille_mat AS INTEGER = SCENE.CREATE("toon", {"color": [214, 218, 230], "shadecolor": [120, 124, 150], "steps": 3, "edge": 0.03, "highlight": 0.8, "highlightcolor": [255, 255, 255], "highlightsize": 0.25})
+    DIM band_mat AS INTEGER = SCENE.CREATE("toon", {"color": [150, 154, 170], "shadecolor": [80, 82, 104], "steps": 2, "edge": 0.03})
+    DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": [90, 255, 140], "emissiveintensity": 2.2})
+    DIM handle AS INTEGER = SCENE.MODEL("lathe", {"points": [0.0, 0.055, 0.0105, 0.055, 0.0115, 0.05, 0.0125, 0.0, 0.0145, -0.06, 0.0165, -0.078, 0.0, -0.078], "segments": 20})
+    DIM handle_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": handle, "material": handle_mat, "outline": 1.4, "outlinecolor": [30, 20, 44]})
+    SCENE.ADD(root, handle_mesh)
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 24, "heightsegments": 16})
+    DIM grille AS INTEGER = SCENE.CREATE("mesh", {"geometry": ball, "material": grille_mat, "position": [0.0, -0.101, 0.0], "scale": [0.03, 0.031, 0.03], "outline": 1.4, "outlinecolor": [30, 20, 44]})
+    SCENE.ADD(root, grille)
+    DIM hoop AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.1, "radialsegments": 8, "tubularsegments": 28})
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": hoop, "material": band_mat, "position": [0.0, -0.1, 0.0], "rotation": [90.0, 0.0, 0.0], "scale": [0.0305, 0.0305, 0.045]}))
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": hoop, "material": band_mat, "position": [0.0, -0.079, 0.0], "rotation": [90.0, 0.0, 0.0], "scale": [0.018, 0.018, 0.05]}))
+    DIM ring AS INTEGER = SCENE.CREATE("mesh", {"geometry": hoop, "material": glow_mat, "position": [0.0, 0.05, 0.0], "rotation": [90.0, 0.0, 0.0], "scale": [0.0118, 0.0118, 0.03]})
+    SCENE.ADD(root, ring)
+    rig{"root"} = root
+    rig{"glow"} = glow_mat
+    RETURN rig
+ENDFUNC

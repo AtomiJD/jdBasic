@@ -1,0 +1,96 @@
+' The sky over the street: stars that are set in lines, as text is typed,
+' and a moon that is the coin cell of the board.
+
+OPTION "EXPLICIT"
+EXPORT MODULE SKY
+
+DIM STAR_ROWS AS INTEGER = 26
+DIM STARS_PER_ROW AS INTEGER = 96
+DIM FAR AS DOUBLE = 150
+
+DIM star_row AS ARRAY = []
+DIM star_along AS ARRAY = []
+DIM star_tint AS ARRAY = []
+DIM star_phase AS ARRAY = []
+DIM star_rate AS ARRAY = []
+
+' The stars stand in rows from the top of the sky down, each row cut into
+' words by gaps, like the lines of a program.
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM root AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(parent, root)
+    DIM n AS INTEGER = STAR_ROWS * STARS_PER_ROW
+    DIM seeds AS INTEGER = RNG.NEW(2412)
+    DIM id AS ARRAY = IOTA(n, 0)
+    star_row = INT(id / STARS_PER_ROW)
+    DIM column AS ARRAY = id - star_row * STARS_PER_ROW
+    DIM jitter AS ARRAY = RNG.FILL(seeds, n)
+    DIM lift AS ARRAY = RNG.FILL(seeds, n)
+    ' A row begins after an indent and is as long as its line of text.
+    DIM indent AS ARRAY = INT(RNG.FILL(seeds, STAR_ROWS) * 4) * 0.06
+    DIM reach AS ARRAY = 0.35 + RNG.FILL(seeds, STAR_ROWS) * 0.6
+    star_along = (column + jitter * 0.7) / STARS_PER_ROW
+    DIM in_line AS ARRAY = (star_along >= indent[star_row]) * (star_along <= indent[star_row] + reach[star_row])
+    DIM word_gap AS ARRAY = (SIN(column * 0.83 + star_row * 2.1) > -0.72)
+    DIM kept AS ARRAY = in_line * word_gap
+    DIM turn AS ARRAY = RADIANS(-118 + star_along * 236)
+    DIM high AS ARRAY = RADIANS(74 - (star_row + lift * 0.55) * 2.5)
+    DIM px AS ARRAY = SIN(turn) * COS(high) * FAR
+    DIM py AS ARRAY = SIN(high) * FAR
+    DIM pz AS ARRAY = (0 - COS(turn)) * COS(high) * FAR
+    DIM warm AS ARRAY = RNG.FILL(seeds, n)
+    DIM bright AS ARRAY = (0.35 + RNG.FILL(seeds, n) ^ 3 * 0.65) * kept
+    star_tint = TRANSPOSE(STACK(0, (200 + 55 * warm) * bright, (215 + 30 * warm) * bright, (255 - 60 * warm) * bright))
+    star_phase = RNG.FILL(seeds, n) * 6.283
+    star_rate = 0.6 + RNG.FILL(seeds, n) * 2.4
+    DIM stars AS INTEGER = SCENE.CREATE("points", {"positions": FLATTEN(TRANSPOSE(STACK(0, px, py, pz))), "size": 3.2, "soft": 0.6, "intensity": 3.0, "blending": "additive", "frustumculled": FALSE})
+    SCENE.SET(stars, "sizes", 0.5 + RNG.FILL(seeds, n) ^ 4 * 2.2)
+    SCENE.SET(stars, "colors", FLATTEN(star_tint) * 0)
+    SCENE.ADD(root, stars)
+    RNG.FREE(seeds)
+
+    ' The moon: a coin cell seen on its flat side, with its stamped ring and
+    ' its print, and a soft light around it.
+    DIM moon AS INTEGER = SCENE.CREATE("group", {"position": [-34.0, -30.0, -120.0]})
+    SCENE.ADD(root, moon)
+    DIM steel AS INTEGER = SCENE.CREATE("lambert", {"color": [60, 64, 76], "emissive": [214, 222, 240], "emissiveintensity": 1.5})
+    DIM groove AS INTEGER = SCENE.CREATE("lambert", {"color": [40, 44, 56], "emissive": [150, 160, 186], "emissiveintensity": 1.2})
+    SCENE.ADD(moon, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 7.0, "radiusbottom": 7.0, "height": 1.0, "radialsegments": 96}), "material": steel, "rotation": [90.0, 0.0, 0.0]}))
+    SCENE.ADD(moon, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus", {"radius": 6.2, "tube": 0.14, "radialsegments": 8, "tubularsegments": 96}), "material": groove, "position": [0.0, 0.0, 0.5]}))
+    SCENE.ADD(moon, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus", {"radius": 6.95, "tube": 0.22, "radialsegments": 8, "tubularsegments": 96}), "material": groove, "position": [0.0, 0.0, 0.42]}))
+    SCENE.ADD(moon, SCENE.CREATE("label", {"text": "+", "size": 3.2, "color": [120, 128, 150], "align": "center", "position": [0.0, 1.4, 0.56], "resolution": 96}))
+    SCENE.ADD(moon, SCENE.CREATE("label", {"text": "CR2032", "size": 1.5, "color": [120, 128, 150], "align": "center", "position": [0.0, -1.3, 0.56], "resolution": 96}))
+    SCENE.ADD(moon, SCENE.CREATE("label", {"text": "3V", "size": 1.1, "color": [120, 128, 150], "align": "center", "position": [0.0, -2.9, 0.56], "resolution": 96}))
+    DIM halo AS INTEGER = SCENE.CREATE("points", {"positions": [0.0, 0.0, -0.6], "size": 44.0, "worldsize": TRUE, "soft": 1.0, "color": [120, 150, 255], "intensity": 0.5, "blending": "additive", "frustumculled": FALSE})
+    SCENE.ADD(moon, halo)
+
+    rig{"root"} = root
+    rig{"stars"} = stars
+    rig{"moon"} = moon
+    rig{"halo"} = halo
+    rig{"written"} = 0.0
+    rig{"rise"} = 0.0
+    rig{"moon_x"} = -34.0
+    rig{"level"} = 0.0
+    RETURN rig
+ENDFUNC
+
+' The sky at a time. rig{"written"} 0..1: how many of the lines of stars are
+' written, the first line at the top, each from left to right.
+' rig{"rise"} 0..1 lifts the moon over the roofs, rig{"moon_x"} is where it
+' stands. rig{"level"} lets the stars shine with the music.
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM caret AS DOUBLE = rig{"written"} * (STAR_ROWS + 1)
+    DIM age AS ARRAY = caret - star_row - star_along
+    DIM shown AS ARRAY = CLAMP(age * 14, 0, 1)
+    ' A star flares as it is set, then twinkles.
+    DIM flare AS ARRAY = 1 + 2.5 * CLAMP(1 - age * 2.2, 0, 1) * (age > 0)
+    DIM twinkle AS ARRAY = 0.72 + 0.28 * SIN(seconds * star_rate + star_phase)
+    DIM share AS ARRAY = CLAMP(shown * flare * twinkle * (0.85 + 0.4 * rig{"level"}), 0, 3) / 3
+    SCENE.SET(rig{"stars"}, "colors", FLATTEN(star_tint * TRANSPOSE(STACK(0, share, share, share))))
+    DIM up AS DOUBLE = rig{"rise"}
+    DIM eased AS DOUBLE = up * up * (3 - 2 * up)
+    SCENE.SET(rig{"moon"}, "position", [rig{"moon_x"}, -30 + 84 * eased, -120.0])
+    SCENE.SET(rig{"moon"}, "visible", up > 0.001)
+ENDSUB

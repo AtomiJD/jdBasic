@@ -1,0 +1,54 @@
+' tools_glow.jdb - draws the particle pictures of the module GLOW and writes
+' them as PNG files into assets/:
+'   glow_soft.png    a soft round flake that fades from its middle
+'   glow_crystal.png a snow crystal of six arms with a soft middle
+'   glow_glint.png   a glint of four long and four short rays
+' All are white on full transparency; the emitter gives the colour.
+'
+' Run from the repository root:
+'   jdBasic jdb/films/door24_v3/tools_glow.jdb
+
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM OUT_DIR$ AS STRING = "jdb/films/door24_v3/assets/"
+MKDIR OUT_DIR$
+
+' Writes a white picture of edge x edge pixels with the given alpha (0..1,
+' one number for each pixel, row by row).
+SUB WriteAlpha(file$ AS STRING, edge AS INTEGER, alpha AS ARRAY)
+    DIM white AS ARRAY = ZEROS([edge * edge]) + 255
+    DIM px AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, white, white, white, FLOOR(CLAMP(alpha, 0, 1) * 255 + 0.5))))
+    PRINT OUT_DIR$ + file$; "  "; IMG.WRITEPNG(IMG.FROMPIXELS(edge, edge, 4, px), OUT_DIR$ + file$); " bytes"
+ENDSUB
+
+DIM EDGE AS INTEGER = 128
+DIM idx AS ARRAY = IOTA(EDGE * EDGE, 0)
+DIM row AS ARRAY = FLOOR(idx / EDGE)
+' x and y from -1 to 1 across the picture, r the distance from its middle
+DIM x AS ARRAY = (idx - row * EDGE + 0.5) / EDGE * 2 - 1
+DIM y AS ARRAY = (row + 0.5) / EDGE * 2 - 1
+DIM r AS ARRAY = SQR(x * x + y * y)
+DIM rim AS ARRAY = CLAMP((1 - r) * 6, 0, 1)
+
+' the soft flake: a bright middle in a wide faint skirt
+WriteAlpha("glow_soft.png", EDGE, (0.75 * EXP(r * r * -9) + 0.25 * EXP(r * r * -2.2)) * rim)
+
+' the crystal: six arms, each with two pairs of side twigs
+DIM turn AS ARRAY = ATAN2(y, x)
+DIM sixth AS DOUBLE = MATH.PI / 3
+DIM fold AS ARRAY = ABS(turn - FLOOR(turn / sixth + 0.5) * sixth)
+DIM along AS ARRAY = r * COS(fold)
+DIM across AS ARRAY = r * SIN(fold)
+DIM arm AS ARRAY = EXP(across * across * -900) * CLAMP((0.92 - along) * 12, 0, 1)
+DIM twig_a AS ARRAY = EXP(((across - (along - 0.42) * 1.2) ^ 2) * -1400) * CLAMP((along - 0.42) * 40, 0, 1) * CLAMP((0.62 - along) * 20, 0, 1)
+DIM twig_b AS ARRAY = EXP(((across - (along - 0.64) * 1.2) ^ 2) * -1400) * CLAMP((along - 0.64) * 40, 0, 1) * CLAMP((0.8 - along) * 20, 0, 1)
+WriteAlpha("glow_crystal.png", EDGE, CLAMP(arm + twig_a + twig_b + 0.8 * EXP(r * r * -40) + 0.16 * EXP(r * r * -5), 0, 1) * rim)
+
+' the glint: rays along the axes, shorter ones along the diagonals
+DIM ax AS ARRAY = ABS(x)
+DIM ay AS ARRAY = ABS(y)
+DIM dx AS ARRAY = ABS(x + y) * 0.7071
+DIM dy AS ARRAY = ABS(x - y) * 0.7071
+DIM rays AS ARRAY = EXP(ay * -60) * EXP(ax * -3.2) + EXP(ax * -60) * EXP(ay * -3.2) + 0.5 * (EXP(dy * -70) * EXP(dx * -7) + EXP(dx * -70) * EXP(dy * -7))
+WriteAlpha("glow_glint.png", EDGE, CLAMP(rays * 0.8 + EXP(r * r * -50), 0, 1) * rim)

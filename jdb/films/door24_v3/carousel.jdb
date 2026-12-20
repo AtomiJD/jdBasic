@@ -1,0 +1,1121 @@
+' carousel.jdb - the fairground carousel of the film "Door 24 v3".
+'
+'   DIM rig AS MAP = CAROUSEL.BUILD(world)
+'   rig{"lit"} = 1 : rig{"level"} = 0.4
+'   CAROUSEL.FRAME(rig, seconds)
+'
+' It stands where the cooler of a graphics card would be, centre (10, 0, 4):
+' a finned aluminium heatsink with polished copper heat pipes that curl up
+' like the runners of a sleigh, a glowing glass ring, the platform with a red
+' and gold rim, a waisted drum, twisted golden poles, twelve white horses in
+' two rings, a cornice with shields and mirrors, a striped tent roof and a
+' golden ball. Every bulb is one instance of one mesh.
+'
+' Controls the film writes into the rig before FRAME (defaults from BUILD):
+'   "lit"        0..1  switches the carousel on in five stages:
+'                0.00-0.18 the glass ring, 0.18-0.42 the bulbs of the rim, one
+'                after another once around, 0.42-0.64 the cornice, its shields
+'                and the lamps under the canopy, 0.64-0.82 the roof from the
+'                eaves to the ball, 0.82-1.00 the drum and the full glow.
+'   "level"      0..1  how loud the music is: depth and pace of the running lights.
+'   "speed"      turns a second (0.06).
+'   "turn_base"  turns added to the angle (0).
+'   "spin_start" the second the turning begins (0).
+'   "spin_ramp"  seconds it takes to reach full speed, a smooth start (0).
+'   "own_angle"  TRUE: the angle is turn_base + speed * SPIN_TIME(rig, seconds).
+'                FALSE: the film gives the angle in turns as "angle".
+'   "bob"        how far the horses rise and fall from their middle (0.3).
+'   "dust"       0..1, how much golden dust drifts down from the canopy (1);
+'                0 draws none.
+'
+' SPIN_TIME is seconds - spin_start once the ramp is over (less half the
+' ramp), so with the defaults the angle is turn_base + speed * seconds. A film
+' that changes "speed" from s1 to s2 at the second t keeps the angle without
+' a jump by adding (s1 - s2) * SPIN_TIME(rig, t) to "turn_base".
+' The horses rise and fall with the angle, not with the clock, so they stand
+' when the carousel stands.
+'
+' Golden dust drifts down from the canopy; it is told by the scene clock, so
+' the film sets SCENE.TIME to the seconds of the song before it draws.
+'
+' The rig also holds "root" (everything), "spin" (what turns) and
+' "environment": the path of the picture the copper and the gold mirror. The
+' module does not set it; the scene's "environment" belongs to the film.
+
+EXPORT MODULE CAROUSEL
+OPTION "EXPLICIT"
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM D2R AS DOUBLE = MATH.PI / 180
+DIM ENV_FILE$ AS STRING = "jdb/films/door24_v3/assets/carousel_env.png"
+DIM DOT_FILE$ AS STRING = "jdb/films/door24_v3/assets/carousel_dot.png"
+
+DIM CENTRE AS ARRAY = [10, 0, 4]
+
+' heights above the ground
+DIM BLOCK_TOP AS DOUBLE = 1.56
+DIM DECK_LOW AS DOUBLE = 2.25
+DIM DECK_TOP AS DOUBLE = 2.6
+DIM DRUM_TOP AS DOUBLE = 6.75
+DIM EAVES AS DOUBLE = 6.7
+DIM CORNICE_TOP AS DOUBLE = 7.95
+DIM CROWN_Y AS DOUBLE = 9.0
+DIM DECK_RADIUS AS DOUBLE = 4.2
+DIM CANOPY_RADIUS AS DOUBLE = 4.6
+
+' horses
+DIM HORSES AS INTEGER = 10
+DIM HORSE_SIZE AS DOUBLE = 0.95
+DIM HORSE_Y AS DOUBLE = 3.97
+DIM OUTER_RING AS DOUBLE = 3.35
+DIM INNER_RING AS DOUBLE = 2.3
+DIM BOBS_A_TURN AS DOUBLE = 3
+
+' the steps of "lit": where a stage begins and how long it takes
+DIM STAGE_AT AS ARRAY = [0.0, 0.18, 0.42, 0.64, 0.82]
+DIM STAGE_SPAN AS ARRAY = [0.18, 0.24, 0.22, 0.18, 0.18]
+
+' colours
+DIM COPPER AS ARRAY = [240, 128, 78]
+DIM GOLD AS ARRAY = [255, 196, 88]
+DIM ALU AS ARRAY = [196, 202, 212]
+DIM RED AS ARRAY = [196, 26, 22]
+DIM DEEP_RED AS ARRAY = [120, 14, 16]
+DIM CREAM AS ARRAY = [245, 232, 205]
+DIM WOOD AS ARRAY = [150, 104, 62]
+DIM HORSE_WHITE AS ARRAY = [250, 247, 240]
+DIM MANE AS ARRAY = [222, 160, 60]
+DIM HOOF AS ARRAY = [110, 78, 36]
+DIM BULB_WARM AS ARRAY = [255, 196, 110]
+
+' layers: what is baked into which mesh
+DIM L_METAL AS INTEGER = 1
+DIM L_RED AS INTEGER = 2
+DIM L_CREAM AS INTEGER = 3
+DIM L_GOLD AS INTEGER = 4
+DIM L_MIRROR AS INTEGER = 5
+DIM L_HORSE AS INTEGER = 6
+DIM L_TACK AS INTEGER = 7
+DIM L_GLASS AS INTEGER = 8
+DIM L_CORE AS INTEGER = 9
+
+' the mesh under construction
+DIM bake_p AS ARRAY = []
+DIM bake_n AS ARRAY = []
+DIM bake_c AS ARRAY = []
+DIM bake_i AS ARRAY = []
+DIM bake_v AS INTEGER = 0
+DIM build_layer AS INTEGER = 0
+DIM cur_layer AS INTEGER = 0
+
+' the bulbs under construction: place, size, stage, order within the stage,
+' place along the running light and how many waves run along it
+DIM bulb_x AS ARRAY = []
+DIM bulb_y AS ARRAY = []
+DIM bulb_z AS ARRAY = []
+DIM bulb_s AS ARRAY = []
+DIM bulb_stage AS ARRAY = []
+DIM bulb_order AS ARRAY = []
+DIM bulb_run AS ARRAY = []
+DIM bulb_waves AS ARRAY = []
+
+FUNC At(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    RETURN [x, y, z, 0, 0, 0, 1, 1, 1]
+ENDFUNC
+
+' A pose is a place, three turns in degrees and three sizes. A baked part is
+' sized first, then turned about z, about x and last about y.
+FUNC Pose(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE) AS ARRAY
+    RETURN [x, y, z, rx, ry, rz, sx, sy, sz]
+ENDFUNC
+
+' The pose of a part that faces +z, set at the radius and height on the
+' azimuth az (degrees) so that it faces away from the axis.
+FUNC Facing(radius AS DOUBLE, y AS DOUBLE, az AS DOUBLE, tilt AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE) AS ARRAY
+    RETURN [radius * COS(az * D2R), y, 0 - radius * SIN(az * D2R), tilt, az + 90, 0, sx, sy, sz]
+ENDFUNC
+
+FUNC Smooth01(x AS DOUBLE) AS DOUBLE
+    DIM c AS DOUBLE = CLAMP(x, 0, 1)
+    RETURN c * c * (3 - 2 * c)
+ENDFUNC
+
+SUB BakeBegin(layer AS INTEGER)
+    bake_p = []
+    bake_n = []
+    bake_c = []
+    bake_i = []
+    bake_v = 0
+    build_layer = layer
+    cur_layer = layer
+ENDSUB
+
+FUNC BakeEnd() AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": bake_p, "normals": bake_n, "colors": bake_c, "indices": bake_i})
+ENDFUNC
+
+SUB Layer(layer AS INTEGER)
+    cur_layer = layer
+ENDSUB
+
+FUNC Wanted(layer AS INTEGER) AS BOOLEAN
+    RETURN layer = build_layer
+ENDFUNC
+
+' Adds vertices with their normals and triangles to the mesh, in the pose
+' given and in one colour; shade, when it is not empty, is a factor for the
+' colour of each vertex.
+SUB BakeRaw(px AS ARRAY, py AS ARRAY, pz AS ARRAY, nx AS ARRAY, ny AS ARRAY, nz AS ARRAY, idx AS ARRAY, tint AS ARRAY, shade AS ARRAY, at_pose AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM n AS INTEGER = LEN(px)
+    DIM x AS ARRAY = px * at_pose[6]
+    DIM y AS ARRAY = py * at_pose[7]
+    DIM z AS ARRAY = pz * at_pose[8]
+    DIM a AS ARRAY = nx / at_pose[6]
+    DIM b AS ARRAY = ny / at_pose[7]
+    DIM c AS ARRAY = nz / at_pose[8]
+    DIM co AS DOUBLE = COS(at_pose[5] * D2R)
+    DIM si AS DOUBLE = SIN(at_pose[5] * D2R)
+    DIM t AS ARRAY = x * co - y * si
+    y = x * si + y * co
+    x = t
+    t = a * co - b * si
+    b = a * si + b * co
+    a = t
+    co = COS(at_pose[3] * D2R)
+    si = SIN(at_pose[3] * D2R)
+    t = y * co - z * si
+    z = y * si + z * co
+    y = t
+    t = b * co - c * si
+    c = b * si + c * co
+    b = t
+    co = COS(at_pose[4] * D2R)
+    si = SIN(at_pose[4] * D2R)
+    t = x * co + z * si
+    z = z * co - x * si
+    x = t
+    t = a * co + c * si
+    c = c * co - a * si
+    a = t
+    DIM size AS ARRAY = SQR(a * a + b * b + c * c) + 0.000000001
+    DIM lightness AS ARRAY = ZEROS([n]) + 1
+    IF LEN(shade) = n THEN lightness = shade
+    bake_p = APPEND(bake_p, FLATTEN(TRANSPOSE(STACK(0, x + at_pose[0], y + at_pose[1], z + at_pose[2]))))
+    bake_n = APPEND(bake_n, FLATTEN(TRANSPOSE(STACK(0, a / size, b / size, c / size))))
+    bake_c = APPEND(bake_c, FLATTEN(TRANSPOSE(STACK(0, lightness * tint[0], lightness * tint[1], lightness * tint[2]))))
+    bake_i = APPEND(bake_i, idx + bake_v)
+    bake_v = bake_v + n
+ENDSUB
+
+' Adds a geometry of SCENE.MODEL in the pose and colour given and frees it.
+SUB BakeGeo(geo AS INTEGER, tint AS ARRAY, at_pose AS ARRAY)
+    IF cur_layer = build_layer THEN
+        DIM p AS ARRAY = SCENE.GET(geo, "positions")
+        DIM q AS ARRAY = SCENE.GET(geo, "normals")
+        DIM pick AS ARRAY = IOTA(LEN(p) / 3, 0) * 3
+        BakeRaw(p[pick], p[pick + 1], p[pick + 2], q[pick], q[pick + 1], q[pick + 2], SCENE.GET(geo, "indices"), tint, [], at_pose)
+    ENDIF
+    SCENE.FREE(geo)
+ENDSUB
+
+' Adds a sheet of nu x nv points (the point i, j is at i + nu * j). Its
+' front is the side the cross product of the steps along i and along j
+' points to; flip turns it over. wrap says that the last column lies on the
+' first, so the normals run smoothly across the seam.
+SUB BakeGrid(px AS ARRAY, py AS ARRAY, pz AS ARRAY, nu AS INTEGER, nv AS INTEGER, wrap AS BOOLEAN, flip AS BOOLEAN, tint AS ARRAY, shade AS ARRAY, at_pose AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM q AS ARRAY = IOTA(nu * nv, 0)
+    DIM i AS ARRAY = q MOD nu
+    DIM j AS ARRAY = INT(q / nu)
+    DIM im AS ARRAY = CLAMP(i - 1, 0, nu - 1)
+    DIM ip AS ARRAY = CLAMP(i + 1, 0, nu - 1)
+    IF wrap THEN
+        im = (i - 1 + (nu - 1)) MOD (nu - 1)
+        ip = (i + 1) MOD (nu - 1)
+    ENDIF
+    DIM a1 AS ARRAY = ip + j * nu
+    DIM a0 AS ARRAY = im + j * nu
+    DIM b1 AS ARRAY = i + CLAMP(j + 1, 0, nv - 1) * nu
+    DIM b0 AS ARRAY = i + CLAMP(j - 1, 0, nv - 1) * nu
+    DIM ux AS ARRAY = px[a1] - px[a0]
+    DIM uy AS ARRAY = py[a1] - py[a0]
+    DIM uz AS ARRAY = pz[a1] - pz[a0]
+    DIM vx AS ARRAY = px[b1] - px[b0]
+    DIM vy AS ARRAY = py[b1] - py[b0]
+    DIM vz AS ARRAY = pz[b1] - pz[b0]
+    DIM nx AS ARRAY = uy * vz - uz * vy
+    DIM ny AS ARRAY = uz * vx - ux * vz
+    DIM nz AS ARRAY = ux * vy - uy * vx
+    DIM c AS ARRAY = IOTA((nu - 1) * (nv - 1), 0)
+    DIM a AS ARRAY = (c MOD (nu - 1)) + INT(c / (nu - 1)) * nu
+    DIM idx AS ARRAY = []
+    IF flip THEN
+        nx = 0 - nx
+        ny = 0 - ny
+        nz = 0 - nz
+        idx = FLATTEN(TRANSPOSE(STACK(0, a, a + 1 + nu, a + 1, a, a + nu, a + 1 + nu)))
+    ELSE
+        idx = FLATTEN(TRANSPOSE(STACK(0, a, a + 1, a + 1 + nu, a, a + 1 + nu, a + nu)))
+    ENDIF
+    BakeRaw(px, py, pz, nx, ny, nz, idx, tint, shade, at_pose)
+ENDSUB
+
+' One round of corner cutting: a list of n values becomes 2 n values that
+' keep both ends.
+FUNC Cut(vals AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(vals)
+    DIM k AS ARRAY = IOTA(n - 1, 0)
+    DIM lo AS ARRAY = vals[k] * 0.75 + vals[k + 1] * 0.25
+    DIM hi AS ARRAY = vals[k] * 0.25 + vals[k + 1] * 0.75
+    RETURN APPEND(APPEND([vals[0]], FLATTEN(TRANSPOSE(STACK(0, lo, hi)))), [vals[n - 1]])
+ENDFUNC
+
+' Adds a tube around the points of a path, with a radius for each point.
+' The rings stand across the path and begin in the direction path x ref;
+' flat squashes them along ref. rounds is the number of corner cuttings that
+' smooth the path beforehand.
+SUB BakeTube(xs AS ARRAY, ys AS ARRAY, zs AS ARRAY, radii AS ARRAY, sides AS INTEGER, rounds AS INTEGER, ref AS ARRAY, flat AS DOUBLE, closed AS BOOLEAN, tint AS ARRAY, at_pose AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM x AS ARRAY = xs + 0
+    DIM y AS ARRAY = ys + 0
+    DIM z AS ARRAY = zs + 0
+    DIM r AS ARRAY = radii + 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO rounds
+        x = Cut(x)
+        y = Cut(y)
+        z = Cut(z)
+        r = Cut(r)
+    NEXT k
+    DIM m AS INTEGER = LEN(x)
+    DIM s AS ARRAY = IOTA(m, 0)
+    DIM sm AS ARRAY = CLAMP(s - 1, 0, m - 1)
+    DIM sp AS ARRAY = CLAMP(s + 1, 0, m - 1)
+    IF closed THEN
+        sm = (s - 1 + (m - 1)) MOD (m - 1)
+        sp = (s + 1) MOD (m - 1)
+    ENDIF
+    DIM tx AS ARRAY = x[sp] - x[sm]
+    DIM ty AS ARRAY = y[sp] - y[sm]
+    DIM tz AS ARRAY = z[sp] - z[sm]
+    DIM size AS ARRAY = SQR(tx * tx + ty * ty + tz * tz) + 0.000000001
+    tx = tx / size
+    ty = ty / size
+    tz = tz / size
+    DIM ux AS ARRAY = ty * ref[2] - tz * ref[1]
+    DIM uy AS ARRAY = tz * ref[0] - tx * ref[2]
+    DIM uz AS ARRAY = tx * ref[1] - ty * ref[0]
+    size = SQR(ux * ux + uy * uy + uz * uz) + 0.000000001
+    ux = ux / size
+    uy = uy / size
+    uz = uz / size
+    DIM wx AS ARRAY = (ty * uz - tz * uy) * flat
+    DIM wy AS ARRAY = (tz * ux - tx * uz) * flat
+    DIM wz AS ARRAY = (tx * uy - ty * ux) * flat
+    DIM nu AS INTEGER = sides + 1
+    DIM q AS ARRAY = IOTA(nu * m, 0)
+    DIM j AS ARRAY = INT(q / nu)
+    DIM turn AS ARRAY = (q MOD nu) * (TWO_PI / sides)
+    DIM ca AS ARRAY = COS(turn) * r[j]
+    DIM sa AS ARRAY = SIN(turn) * r[j]
+    BakeGrid(x[j] + ca * ux[j] + sa * wx[j], y[j] + ca * uy[j] + sa * wy[j], z[j] + ca * uz[j] + sa * wz[j], nu, m, TRUE, FALSE, tint, [], at_pose)
+ENDSUB
+
+' Adds a surface around the y axis from a radius, a height and an azimuth
+' (radians) for each point of a grid of nu x nv; the front faces away from
+' the axis where the profile rises along j.
+SUB BakePolar(rho AS ARRAY, yy AS ARRAY, az AS ARRAY, nu AS INTEGER, nv AS INTEGER, wrap AS BOOLEAN, flip AS BOOLEAN, tint AS ARRAY, shade AS ARRAY, at_pose AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    BakeGrid(rho * COS(az), yy, 0 - rho * SIN(az), nu, nv, wrap, flip, tint, shade, at_pose)
+ENDSUB
+
+' A band around the axis between two rings.
+SUB BakeBand(r0 AS DOUBLE, y0 AS DOUBLE, r1 AS DOUBLE, y1 AS DOUBLE, segs AS INTEGER, tint AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM nu AS INTEGER = segs + 1
+    DIM q AS ARRAY = IOTA(nu * 2, 0)
+    DIM j AS ARRAY = INT(q / nu)
+    BakePolar(r0 + (r1 - r0) * j, y0 + (y1 - y0) * j, (q MOD nu) * (TWO_PI / segs), nu, 2, TRUE, FALSE, tint, [], At(0, 0, 0))
+ENDSUB
+
+FUNC Lathe(points AS ARRAY, segs AS INTEGER) AS INTEGER
+    RETURN SCENE.MODEL("lathe", {"points": points, "segments": segs})
+ENDFUNC
+
+' A ball of radius 1 around the origin.
+FUNC Ball(segs AS INTEGER) AS INTEGER
+    DIM rows AS INTEGER = INT(segs / 2)
+    DIM k AS ARRAY = IOTA(rows + 1, 0) * (MATH.PI / rows) - MATH.PI / 2
+    DIM rr AS ARRAY = CLAMP(COS(k), 0, 1)
+    rr[0] = 0
+    rr[rows] = 0
+    RETURN SCENE.MODEL("lathe", {"points": FLATTEN(TRANSPOSE(STACK(0, rr, SIN(k)))), "segments": segs})
+ENDFUNC
+
+' A ring of radius 1 with a tube of the radius given, lying around the y axis.
+FUNC Hoop(tube AS DOUBLE, segs AS INTEGER, tube_segs AS INTEGER) AS INTEGER
+    DIM k AS ARRAY = IOTA(tube_segs + 1, 0) * (TWO_PI / tube_segs)
+    RETURN SCENE.MODEL("lathe", {"points": FLATTEN(TRANSPOSE(STACK(0, 1 - tube * COS(k), 0 - tube * SIN(k)))), "segments": segs})
+ENDFUNC
+
+' A block centred on its origin.
+FUNC Block(wide AS DOUBLE, high AS DOUBLE, deep AS DOUBLE) AS INTEGER
+    RETURN SCENE.MODEL("extrude", {"shape": [0 - wide / 2, 0 - high / 2, wide / 2, 0 - high / 2, wide / 2, high / 2, 0 - wide / 2, high / 2], "depth": deep})
+ENDFUNC
+
+' A soft shape of balls that melt into each other; balls holds x, y, z and
+' three radii for each.
+FUNC Blob(balls AS ARRAY, cell AS DOUBLE, sharp AS DOUBLE) AS INTEGER
+    DIM count_balls AS INTEGER = LEN(balls) / 6
+    DIM pick AS ARRAY = IOTA(count_balls, 0) * 6
+    DIM lo AS ARRAY = [0, 0, 0]
+    DIM hi AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        lo[k] = MIN(balls[pick + k] - balls[pick + k + 3] * 1.5)
+        hi[k] = MAX(balls[pick + k] + balls[pick + k + 3] * 1.5)
+    NEXT k
+    DIM nx AS INTEGER = INT((hi[0] - lo[0]) / cell) + 2
+    DIM ny AS INTEGER = INT((hi[1] - lo[1]) / cell) + 2
+    DIM nz AS INTEGER = INT((hi[2] - lo[2]) / cell) + 2
+    DIM idx AS ARRAY = IOTA(nx * ny * nz, 0)
+    DIM gx AS ARRAY = (idx MOD nx) * cell + lo[0]
+    DIM gy AS ARRAY = (INT(idx / nx) MOD ny) * cell + lo[1]
+    DIM gz AS ARRAY = INT(idx / (nx * ny)) * cell + lo[2]
+    DIM total AS ARRAY = ZEROS([nx * ny * nz])
+    DIM b AS INTEGER = 0
+    FOR b = 0 TO count_balls - 1
+        DIM dx AS ARRAY = (gx - balls[b * 6]) / balls[b * 6 + 3]
+        DIM dy AS ARRAY = (gy - balls[b * 6 + 1]) / balls[b * 6 + 4]
+        DIM dz AS ARRAY = (gz - balls[b * 6 + 2]) / balls[b * 6 + 5]
+        total = total + EXP((1 - (dx * dx + dy * dy + dz * dz)) * sharp)
+    NEXT b
+    RETURN SCENE.MODEL("field", {"size": [nx, ny, nz], "values": 0 - LOG(total + 0.000000000001) / sharp, "spacing": cell, "origin": lo})
+ENDFUNC
+
+' ---------------------------------------------------------------- the horse
+
+' A leg, a tail or a strand of hair in the horse's own space: x, y, z and a
+' radius for each point, as one flat list.
+SUB Limb(path AS ARRAY, sides AS INTEGER, tint AS ARRAY)
+    DIM pick AS ARRAY = IOTA(LEN(path) / 4, 0) * 4
+    BakeTube(path[pick], path[pick + 1], path[pick + 2], path[pick + 3], sides, 2, [0, 0, 1], 1, FALSE, tint, At(0, 0, 0))
+ENDSUB
+
+' A patch that lies on the horse's back: along x from x0 to x1 and around
+' the barrel up to `reach` degrees to each side of the top, lifted off the
+' barrel by `lift`; `bumps` raises a pommel and a cantle.
+SUB BackPatch(x0 AS DOUBLE, x1 AS DOUBLE, reach AS DOUBLE, lift AS DOUBLE, bumps AS DOUBLE, tint AS ARRAY, lightness AS DOUBLE)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM nu AS INTEGER = 17
+    DIM nv AS INTEGER = 9
+    DIM q AS ARRAY = IOTA(nu * nv, 0)
+    DIM turn AS ARRAY = ((q MOD nu) / (nu - 1) * 2 - 1) * reach * D2R
+    DIM along AS ARRAY = INT(q / nu) / (nv - 1)
+    DIM x AS ARRAY = x0 + (x1 - x0) * along
+    ' the barrel is higher at the withers and at the croup than in the middle
+    DIM high AS ARRAY = 0.292 + 0.05 * (x - 0.02) * (x - 0.02) / 0.09 + lift
+    DIM wide AS ARRAY = 0.238 + lift
+    DIM fore AS ARRAY = EXP(0 - (x - x1) * (x - x1) / 0.004)
+    DIM hind AS ARRAY = EXP(0 - (x - x0) * (x - x0) / 0.006)
+    DIM top AS ARRAY = CLAMP(COS(turn * 1.6), 0, 1)
+    high = high + bumps * (0.045 * fore + 0.07 * hind) * top
+    ' the edge of the patch lies on the barrel, so no gap shows under it
+    DIM rim AS ARRAY = 1 - 0.012 * (ABS(along * 2 - 1) > 0.9)
+    BakeGrid(x, 0.01 + high * COS(turn) * rim, wide * SIN(turn) * rim, nu, nv, FALSE, FALSE, tint, ZEROS([nu * nv]) + lightness, At(0, 0, 0))
+ENDSUB
+
+' A strap as a closed ring: centre, the two half axes ax (in the x-y plane,
+' given as its x and y part) and az (along z), and the radius of the strap.
+SUB Strap(cx AS DOUBLE, cy AS DOUBLE, ax AS DOUBLE, ay AS DOUBLE, az AS DOUBLE, thick AS DOUBLE, tint AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM k AS ARRAY = IOTA(25, 0) * (TWO_PI / 24)
+    DIM ref AS ARRAY = [ay, 0 - ax, 0]
+    BakeTube(cx + ax * COS(k), cy + ay * COS(k), az * SIN(k), ZEROS([25]) + thick, 5, 0, ref, 1, TRUE, tint, At(0, 0, 0))
+ENDSUB
+
+' The horse in mid gallop: nose toward +x, y up, the pole through the
+' origin. Layer L_HORSE holds body, legs, hair, hooves and eyes; layer
+' L_TACK holds what takes the colour of each horse: blanket, saddle, straps
+' and bridle.
+SUB HorseParts()
+    DIM side AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM zs AS DOUBLE = 0
+
+    Layer(L_HORSE)
+    IF Wanted(L_HORSE) THEN
+        DIM body AS ARRAY = [ _
+            0.34, 0.0, 0, 0.30, 0.30, 0.21, _
+            0.02, -0.02, 0, 0.36, 0.275, 0.215, _
+            -0.34, 0.04, 0, 0.31, 0.29, 0.21, _
+            -0.54, 0.10, 0, 0.19, 0.20, 0.165, _
+            0.30, 0.17, 0, 0.19, 0.16, 0.10, _
+            0.50, -0.03, 0, 0.16, 0.21, 0.165, _
+            0.42, -0.06, 0.10, 0.16, 0.23, 0.10, _
+            0.42, -0.06, -0.10, 0.16, 0.23, 0.10, _
+            -0.42, -0.05, 0.11, 0.21, 0.26, 0.11, _
+            -0.42, -0.05, -0.11, 0.21, 0.26, 0.11, _
+            0.50, 0.20, 0, 0.19, 0.19, 0.125, _
+            0.585, 0.345, 0, 0.16, 0.17, 0.108, _
+            0.665, 0.475, 0, 0.14, 0.15, 0.095, _
+            0.745, 0.60, 0, 0.122, 0.132, 0.086, _
+            0.82, 0.695, 0, 0.125, 0.12, 0.098, _
+            0.90, 0.635, 0, 0.112, 0.108, 0.09, _
+            0.98, 0.555, 0, 0.094, 0.09, 0.078, _
+            1.05, 0.48, 0, 0.082, 0.078, 0.07, _
+            1.105, 0.42, 0, 0.076, 0.07, 0.068, _
+            0.89, 0.565, 0, 0.085, 0.09, 0.066]
+        BakeGeo(Blob(body, 0.052, 4.5), HORSE_WHITE, At(0, 0, 0))
+    ENDIF
+
+    ' legs: near side tucked under, far side reaching, hind legs pushing off
+    DIM legs AS ARRAY = [ _
+        [0.40, 0.12, 0.07, 0.02,  0.42, -0.02, 0.10, 0.10,  0.50, -0.27, 0.115, 0.09,  0.60, -0.40, 0.115, 0.066,  0.76, -0.44, 0.115, 0.056,  0.80, -0.56, 0.115, 0.04,  0.765, -0.70, 0.115, 0.036,  0.77, -0.76, 0.115, 0.046], _
+        [0.42, 0.12, -0.07, 0.02,  0.44, -0.02, -0.10, 0.10,  0.56, -0.23, -0.115, 0.09,  0.72, -0.31, -0.115, 0.066,  0.90, -0.31, -0.115, 0.056,  0.98, -0.44, -0.115, 0.04,  1.035, -0.58, -0.115, 0.036,  1.06, -0.64, -0.115, 0.046], _
+        [-0.42, 0.14, 0.07, 0.02,  -0.42, -0.02, 0.10, 0.125,  -0.40, -0.27, 0.12, 0.118,  -0.46, -0.42, 0.12, 0.082,  -0.66, -0.52, 0.12, 0.058,  -0.76, -0.66, 0.12, 0.042,  -0.855, -0.80, 0.12, 0.038,  -0.89, -0.855, 0.12, 0.048], _
+        [-0.40, 0.14, -0.07, 0.02,  -0.40, -0.02, -0.10, 0.125,  -0.34, -0.29, -0.12, 0.118,  -0.36, -0.46, -0.12, 0.082,  -0.52, -0.60, -0.12, 0.058,  -0.56, -0.76, -0.12, 0.042,  -0.60, -0.90, -0.12, 0.038,  -0.615, -0.955, -0.12, 0.048]]
+    ' where each leg ends and which way its hoof points
+    DIM hooves AS ARRAY = [0.77, -0.76, 0.115, 0.05, -0.085,  1.06, -0.64, -0.115, 0.07, -0.07,  -0.89, -0.855, 0.12, -0.075, -0.06,  -0.615, -0.955, -0.12, -0.05, -0.085]
+    FOR k = 0 TO 3
+        Layer(L_HORSE)
+        Limb(legs[k], 10, HORSE_WHITE)
+        DIM hx AS DOUBLE = hooves[k * 5]
+        DIM hy AS DOUBLE = hooves[k * 5 + 1]
+        DIM hz AS DOUBLE = hooves[k * 5 + 2]
+        DIM ox AS DOUBLE = hooves[k * 5 + 3]
+        DIM oy AS DOUBLE = hooves[k * 5 + 4]
+        BakeTube([hx - ox * 0.1, hx, hx + ox * 0.5, hx + ox, hx + ox * 1.02], [hy - oy * 0.1, hy, hy + oy * 0.5, hy + oy, hy + oy * 1.02], [hz, hz, hz, hz, hz], _
+            [0.03, 0.05, 0.057, 0.064, 0.004], 12, 0, [0, 0, 1], 1, FALSE, HOOF, At(0, 0, 0))
+    NEXT k
+
+    Layer(L_HORSE)
+    ' tail: three strands that flow out behind
+    Limb([-0.68, 0.20, 0, 0.05,  -0.84, 0.33, 0, 0.085,  -1.00, 0.30, 0, 0.105,  -1.10, 0.12, 0, 0.10,  -1.12, -0.10, 0, 0.08,  -1.20, -0.30, 0, 0.045,  -1.31, -0.40, 0, 0.006], 10, MANE)
+    Limb([-0.70, 0.18, 0.03, 0.04,  -0.82, 0.26, 0.06, 0.06,  -0.96, 0.20, 0.085, 0.07,  -1.03, 0.02, 0.08, 0.06,  -1.03, -0.18, 0.06, 0.04,  -1.10, -0.32, 0.07, 0.006], 6, MANE)
+    Limb([-0.70, 0.18, -0.03, 0.04,  -0.84, 0.27, -0.06, 0.06,  -0.99, 0.18, -0.08, 0.07,  -1.07, -0.02, -0.085, 0.06,  -1.10, -0.22, -0.06, 0.04,  -1.21, -0.31, -0.05, 0.006], 6, MANE)
+    ' mane: a ridge along the crest and tresses that fall to both sides
+    Limb([0.86, 0.80, 0, 0.03,  0.80, 0.835, 0, 0.05,  0.70, 0.74, 0, 0.055,  0.60, 0.61, 0, 0.06,  0.49, 0.50, 0, 0.06,  0.38, 0.42, 0, 0.05,  0.30, 0.37, 0, 0.01], 8, MANE)
+    FOR k = 0 TO 8
+        DIM along AS DOUBLE = k / 8
+        DIM cx AS DOUBLE = 0.79 - 0.44 * along
+        DIM cy AS DOUBLE = 0.82 - 0.40 * along
+        zs = 1
+        IF k MOD 2 = 1 THEN zs = -1
+        DIM out_z AS DOUBLE = (0.085 + 0.045 * along) * zs
+        DIM reach AS DOUBLE = 0.8 + 0.4 * SIN(k * 1.9)
+        Limb([cx, cy, 0.02 * zs, 0.035,  cx - 0.035, cy - 0.03, out_z * 0.8, 0.048,  cx - 0.075 * reach, cy - 0.13 * reach, out_z * 1.12, 0.044,  cx - 0.10 * reach, cy - 0.25 * reach, out_z * 1.2, 0.03,  cx - 0.14 * reach, cy - 0.33 * reach, out_z * 1.15, 0.005], 6, MANE)
+    NEXT k
+    ' forelock
+    Limb([0.82, 0.82, 0, 0.035,  0.88, 0.80, 0, 0.042,  0.935, 0.75, 0, 0.036,  0.965, 0.68, 0, 0.022,  0.975, 0.63, 0, 0.004], 8, MANE)
+    ' ears, eyes, nostrils
+    FOR side = -1 TO 1 STEP 2
+        BakeGeo(Lathe([0, 0, 0.034, 0.025, 0.03, 0.08, 0.012, 0.135, 0, 0.155], 10), HORSE_WHITE, Pose(0.80, 0.775, 0.058 * side, 14 * side, 0, -12, 1, 1, 0.62))
+        BakeGeo(Ball(12), [18, 12, 10], Pose(0.892, 0.672, 0.084 * side, 0, 0, 0, 0.026, 0.026, 0.016))
+        BakeGeo(Ball(8), [60, 30, 30], Pose(1.15, 0.41, 0.036 * side, 0, 0, 0, 0.014, 0.018, 0.012))
+    NEXT side
+    ' the golden border of the blanket
+    BackPatch(-0.385, 0.285, 86, 0.004, 0, MANE, 1)
+
+    Layer(L_TACK)
+    BackPatch(-0.35, 0.25, 80, 0.012, 0, [255, 255, 255], 1)
+    BackPatch(-0.21, 0.17, 52, 0.03, 1, [255, 255, 255], 0.5)
+    ' girth, noseband, headstall
+    Strap(0.10, 0.03, 0, 0.268, 0.226, 0.018, [150, 150, 150])
+    Strap(1.04, 0.49, 0.068, 0.064, 0.08, 0.011, [255, 255, 255])
+    Strap(0.855, 0.675, 0.092, 0.086, 0.104, 0.011, [255, 255, 255])
+    FOR side = -1 TO 1 STEP 2
+        ' cheek strap and rein
+        BakeTube([1.04, 0.95, 0.86], [0.49, 0.585, 0.675], [0.082 * side, 0.094 * side, 0.106 * side], [0.01, 0.01, 0.01], 5, 0, [0, 0, 1], 1, FALSE, [255, 255, 255], At(0, 0, 0))
+        BakeTube([1.06, 0.86, 0.62, 0.40, 0.21], [0.455, 0.33, 0.31, 0.36, 0.335], [0.078 * side, 0.15 * side, 0.165 * side, 0.15 * side, 0.09 * side], [0.009, 0.009, 0.009, 0.009, 0.009], 5, 2, [0, 1, 0], 1, FALSE, [200, 200, 200], At(0, 0, 0))
+    NEXT side
+ENDSUB
+
+FUNC HorseGeometry(layer AS INTEGER) AS INTEGER
+    BakeBegin(layer)
+    HorseParts()
+    RETURN BakeEnd()
+ENDFUNC
+
+' A horse alone on a neutral pose, for stills of the model.
+EXPORT FUNC HORSE_ALONE() AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(node, SCENE.CREATE("mesh", {"geometry": HorseGeometry(L_HORSE), "material": SCENE.CREATE("standard", {"roughness": 0.35})}))
+    SCENE.ADD(node, SCENE.CREATE("mesh", {"geometry": HorseGeometry(L_TACK), "material": SCENE.CREATE("standard", {"color": [30, 150, 160], "roughness": 0.5})}))
+    RETURN node
+ENDFUNC
+
+' ---------------------------------------------------------------- the bulbs
+
+' Adds bulbs: places, one size, the stage of "lit" that switches them on,
+' the order within that stage (0 first, 1 last), the place of each along its
+' running light (0..1) and the number of waves that run along it.
+SUB Bulbs(xs AS ARRAY, ys AS ARRAY, zs AS ARRAY, size AS DOUBLE, stage AS INTEGER, order AS ARRAY, run AS ARRAY, waves AS DOUBLE)
+    DIM n AS INTEGER = LEN(xs)
+    bulb_x = APPEND(bulb_x, xs)
+    bulb_y = APPEND(bulb_y, ys)
+    bulb_z = APPEND(bulb_z, zs)
+    bulb_s = APPEND(bulb_s, ZEROS([n]) + size)
+    bulb_stage = APPEND(bulb_stage, ZEROS([n]) + stage)
+    bulb_order = APPEND(bulb_order, order)
+    bulb_run = APPEND(bulb_run, run)
+    bulb_waves = APPEND(bulb_waves, ZEROS([n]) + waves)
+ENDSUB
+
+' A ring of n bulbs around the axis; the running light goes around with
+' `waves` crests, backward when waves is below 0.
+SUB RingBulbs(radius AS DOUBLE, y AS DOUBLE, n AS INTEGER, az0 AS DOUBLE, size AS DOUBLE, stage AS INTEGER, order0 AS DOUBLE, order1 AS DOUBLE, waves AS DOUBLE)
+    DIM part AS ARRAY = IOTA(n, 0) / n
+    DIM az AS ARRAY = part * TWO_PI + az0 * D2R
+    Bulbs(radius * COS(az), ZEROS([n]) + y, 0 - radius * SIN(az), size, stage, order0 + (order1 - order0) * part, part, waves)
+ENDSUB
+
+' ---------------------------------------------------------------- what stands
+
+' A heat pipe that leaves the block at (ax, az) in the direction (dx, dz),
+' dips, and curls up into a scroll of one and a quarter turns.
+SUB Scroll(ax AS DOUBLE, az AS DOUBLE, dx AS DOUBLE, dz AS DOUBLE, grow AS DOUBLE)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM psi AS ARRAY = (IOTA(26, 0) * 18 - 90) * D2R
+    DIM shrink AS ARRAY = EXP(0.85 * LOG(IOTA(26, 0) / 25 + 0.000001))
+    DIM rho AS ARRAY = (0.86 - 0.5 * shrink) * grow
+    DIM cy AS DOUBLE = 0.56 + 0.86 * grow
+    DIM a AS ARRAY = APPEND([-1.5, -0.8, -0.38, -0.1], 0.28 + rho * COS(psi))
+    DIM b AS ARRAY = APPEND([1.5, 1.42, 1.02, 0.68], cy + rho * SIN(psi))
+    DIM path AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, ax + dx * a, b, az + dz * a)))
+    BakeGeo(SCENE.MODEL("sweep", {"path": path, "radius": 0.125 * grow, "radialsegments": 10, "smooth": 2}), COPPER, At(0, 0, 0))
+    DIM tip AS INTEGER = LEN(a) - 1
+    BakeGeo(Ball(12), COPPER, Pose(ax + dx * a[tip], b[tip], az + dz * a[tip], 0, 0, 0, 0.21 * grow, 0.21 * grow, 0.21 * grow))
+ENDSUB
+
+SUB StaticParts()
+    DIM k AS INTEGER = 0
+    DIM side AS INTEGER = 0
+
+    Layer(L_METAL)
+    ' the plate the fins stand on and the copper plate that carries the ring
+    BakeGeo(Block(9.2, 0.2, 7.2), ALU, At(0, 0.1, -3.6))
+    BakeGeo(Lathe([0, BLOCK_TOP - 0.02, 3.72, BLOCK_TOP - 0.02, 3.8, BLOCK_TOP + 0.04, 3.72, BLOCK_TOP + 0.12, 0, BLOCK_TOP + 0.12], 72), COPPER, At(0, 0, 0))
+    ' heat pipes through the fins: their round ends show in front and behind
+    FOR k = 0 TO 5
+        BakeGeo(Lathe([0, -0.07, 0.09, -0.05, 0.13, 0, 0.13, 7.24, 0.09, 7.29, 0, 7.31], 14), COPPER, Pose(-3.6 + k * 1.44, 0.52 + 0.46 * (k MOD 2), -3.62, 90, 0, 0, 1, 1, 1))
+    NEXT k
+    ' three ribs along the outermost fin in front and behind
+    FOR k = 0 TO 2
+        BakeGeo(Block(9.0, 0.07, 0.05), ALU, At(0, 0.4 + k * 0.4, 3.435))
+        BakeGeo(Block(9.0, 0.07, 0.05), ALU, At(0, 0.4 + k * 0.4, -3.485))
+    NEXT k
+    ' posts with golden caps at the corners
+    FOR k = 0 TO 3
+        DIM px AS DOUBLE = 4.3 * (1 - 2 * (k MOD 2))
+        DIM pz AS DOUBLE = 3.3 * (1 - 2 * INT(k / 2))
+        BakeGeo(Lathe([0, 0.2, 0.16, 0.2, 0.16, 1.66, 0.1, 1.72, 0, 1.72], 6), ALU, At(px, 0, pz))
+        BakeGeo(Ball(10), GOLD, Pose(px, 1.74, pz, 0, 0, 0, 0.12, 0.08, 0.12))
+    NEXT k
+    ' the scrolls: pairs toward the street and toward the camera, single
+    ' ones behind and on the far side
+    FOR k = 0 TO 2
+        Scroll(-4.5, -2.5 + k * 2.6, -1, 0, 1)
+        Scroll(-4.5, -2.5 + k * 2.6 + 0.38, -1, 0, 0.72)
+    NEXT k
+    FOR side = -1 TO 1 STEP 2
+        Scroll(3.4 * side, 3.5, 0, 1, 1)
+        Scroll(3.4 * side - 0.38 * side, 3.5, 0, 1, 0.72)
+        Scroll(2.6 * side, -3.5, 0, -1, 1)
+        Scroll(4.5, 1.6 * side, 1, 0, 1)
+    NEXT side
+
+    ' the glass ring: two discs with a gap between them
+    Layer(L_GLASS)
+    BakeGeo(Lathe([0, 1.70, 3.9, 1.70, 4.0, 1.76, 4.0, 1.88, 3.9, 1.94, 0, 1.94], 72), [255, 255, 255], At(0, 0, 0))
+    BakeGeo(Lathe([0, 2.0, 3.72, 2.0, 3.82, 2.06, 3.82, 2.17, 3.72, 2.23, 0, 2.23], 72), [255, 255, 255], At(0, 0, 0))
+
+    ' what glows inside it: a hub, a ring of lamps, and beads around the gap
+    Layer(L_CORE)
+    BakeGeo(Lathe([0, 1.69, 1.7, 1.69, 1.7, 2.24, 0, 2.24], 48), [255, 255, 255], At(0, 0, 0))
+    FOR k = 0 TO 17
+        BakeGeo(Ball(10), [255, 255, 255], Pose(3.2 * COS(k * 20 * D2R), 1.97, 3.2 * SIN(k * 20 * D2R), 0, 0, 0, 0.2, 0.13, 0.2))
+    NEXT k
+    FOR k = 0 TO 47
+        BakeGeo(Ball(6), [255, 255, 255], Pose(3.88 * COS(k * 7.5 * D2R), 1.97, 3.88 * SIN(k * 7.5 * D2R), 0, 0, 0, 0.05, 0.04, 0.05))
+    NEXT k
+ENDSUB
+
+' ---------------------------------------------------------------- what turns
+
+' The radius of an edge of the drum at the share t of its height: wide at
+' the foot, a waist, and a flare under the canopy.
+FUNC DrumRadius(t AS ARRAY) AS ARRAY
+    DIM below AS ARRAY = 0.95 + 0.62 * EXP(1.8 * LOG(ABS(t - 0.38) / 0.38 + 0.000001))
+    DIM above AS ARRAY = 0.95 + 1.05 * EXP(1.7 * LOG(ABS(t - 0.38) / 0.62 + 0.000001))
+    RETURN below * (t < 0.38) + above * (t >= 0.38)
+ENDFUNC
+
+' A hanging edge of round lobes below a ring: red cloth outside and inside,
+' a golden hem, and a bulb at each lobe and between two lobes.
+SUB Valance(radius AS DOUBLE, top AS DOUBLE, lobes AS INTEGER, depth_of_lobe AS DOUBLE, stage AS INTEGER, order AS DOUBLE)
+    DIM segs AS INTEGER = lobes * 8
+    DIM nu AS INTEGER = segs + 1
+    DIM q AS ARRAY = IOTA(nu * 2, 0)
+    DIM i AS ARRAY = q MOD nu
+    DIM j AS ARRAY = INT(q / nu)
+    DIM az AS ARRAY = i * (TWO_PI / segs)
+    DIM f AS ARRAY = (i MOD 8) / 8 * 2 - 1
+    DIM hang AS ARRAY = depth_of_lobe * (0.25 + 0.75 * SQR(CLAMP(1 - f * f, 0, 1)))
+    DIM dark AS ARRAY = 1 - 0.38 * (INT(i / 8) MOD 2)
+    Layer(L_RED)
+    BakePolar(radius + 0.03 * (1 - j), top - hang * (1 - j), az, nu, 2, TRUE, FALSE, RED, dark, At(0, 0, 0))
+    BakePolar(radius - 0.03 + 0.03 * (1 - j), top - hang * (1 - j), az, nu, 2, TRUE, TRUE, DEEP_RED, [], At(0, 0, 0))
+    Layer(L_GOLD)
+    BakePolar(radius + 0.045 - 0.01 * j, top - hang + 0.07 * j, az, nu, 2, TRUE, FALSE, GOLD, [], At(0, 0, 0))
+    IF Wanted(L_RED) THEN
+        DIM n AS INTEGER = lobes * 2
+        DIM part AS ARRAY = IOTA(n, 0) / n
+        DIM low AS ARRAY = depth_of_lobe * (0.25 + 0.75 * (IOTA(n, 0) MOD 2))
+        Bulbs((radius + 0.07) * COS(part * TWO_PI), top - low - 0.03, 0 - (radius + 0.07) * SIN(part * TWO_PI), 0.055, stage, ZEROS([n]) + order, part, 4)
+    ENDIF
+ENDSUB
+
+' One gore of a tent roof between two ribs: from the radius r0 at the height
+' y0 up to r1 at y1, hanging a little between the ribs and between its ends.
+SUB Gore(az0 AS DOUBLE, az1 AS DOUBLE, r0 AS DOUBLE, y0 AS DOUBLE, r1 AS DOUBLE, y1 AS DOUBLE, sag AS DOUBLE, tint AS ARRAY)
+    IF cur_layer <> build_layer THEN RETURN
+    DIM nu AS INTEGER = 9
+    DIM nv AS INTEGER = 15
+    DIM q AS ARRAY = IOTA(nu * nv, 0)
+    DIM across AS ARRAY = (q MOD nu) / (nu - 1)
+    DIM up AS ARRAY = INT(q / nu) / (nv - 1)
+    DIM rho AS ARRAY = (r0 + (r1 - r0) * up) * (1 - 0.035 * SIN(across * MATH.PI))
+    DIM lift AS ARRAY = EXP(sag * LOG(up + 0.000001))
+    BakePolar(rho, y0 + (y1 - y0) * lift, (az0 + (az1 - az0) * across) * D2R, nu, nv, FALSE, FALSE, tint, 0.82 + 0.18 * SIN(across * MATH.PI), At(0, 0, 0))
+ENDSUB
+
+SUB SpinParts()
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM az AS DOUBLE = 0
+    DIM mid_y AS DOUBLE = (EAVES + CORNICE_TOP) / 2
+    DIM rows AS ARRAY = IOTA(25, 0) / 24
+    DIM edge AS ARRAY = DrumRadius(rows)
+    DIM drum_y AS ARRAY = DECK_TOP + (DRUM_TOP - DECK_TOP) * rows
+
+    ' ---- the platform
+    Layer(L_CREAM)
+    BakeGeo(Lathe([0, DECK_LOW, 4.05, DECK_LOW, 4.05, DECK_TOP, 0, DECK_TOP], 72), WOOD, At(0, 0, 0))
+    BakeBand(3.98, DECK_TOP + 0.006, 3.62, DECK_TOP + 0.006, 72, CREAM)
+    BakeBand(2.0, DECK_TOP + 0.006, 1.74, DECK_TOP + 0.006, 72, CREAM)
+    Layer(L_RED)
+    BakeGeo(Lathe([3.9, 2.2, 4.2, 2.2, 4.27, 2.27, 4.27, 2.56, 4.2, 2.64, 4.0, 2.64], 96), RED, At(0, 0, 0))
+    BakeBand(3.3, DECK_TOP + 0.006, 2.3, DECK_TOP + 0.006, 72, DEEP_RED)
+    Layer(L_GOLD)
+    BakeGeo(Hoop(0.008, 96, 6), GOLD, Pose(0, 2.575, 0, 0, 0, 0, 4.28, 4.28, 4.28))
+    BakeGeo(Hoop(0.008, 96, 6), GOLD, Pose(0, 2.255, 0, 0, 0, 0, 4.28, 4.28, 4.28))
+    FOR k = 0 TO 23
+        BakeGeo(Ball(8), GOLD, Facing(4.275, 2.415, k * 15, 0, 0.085, 0.05, 0.022))
+    NEXT k
+    IF Wanted(L_RED) THEN RingBulbs(4.31, 2.415, 48, 3.75, 0.062, 1, 0, 1, 6)
+
+    ' ---- the drum: eight panels, a rib with bulbs on every edge
+    FOR k = 0 TO 7
+        DIM a0 AS DOUBLE = (k * 45 - 22.5) * D2R
+        DIM a1 AS DOUBLE = (k * 45 + 22.5) * D2R
+        DIM q AS ARRAY = IOTA(50, 0)
+        DIM col AS ARRAY = q MOD 2
+        DIM row AS ARRAY = INT(q / 2)
+        Layer(L_RED)
+        BakePolar(edge[row], drum_y[row], a0 + (a1 - a0) * col, 2, 25, FALSE, FALSE, RED, 0.7 + 0.3 * ABS(rows[row] - 0.38) / 0.62, At(0, 0, 0))
+        Layer(L_GOLD)
+        BakeTube((edge + 0.01) * COS(a1), drum_y, 0 - (edge + 0.01) * SIN(a1), ZEROS([25]) + 0.05, 6, 0, [0 - SIN(a1), 0, 0 - COS(a1)], 1, FALSE, GOLD, At(0, 0, 0))
+        IF Wanted(L_RED) THEN
+            DIM pick AS ARRAY = IOTA(11, 0) * 2 + 2
+            Bulbs((edge[pick] + 0.085) * COS(a1), drum_y[pick], 0 - (edge[pick] + 0.085) * SIN(a1), 0.058, 4, rows[pick], rows[pick] + k * 0.125, 1.5)
+        ENDIF
+        ' a golden frame on the upper and on the lower part of the panel,
+        ' laid on the flat between the two edges
+        FOR j = 0 TO 1
+            DIM t0 AS DOUBLE = 0.50 - 0.44 * j
+            DIM t1 AS DOUBLE = 0.93 - 0.63 * j
+            DIM turn AS ARRAY = IOTA(41, 0) / 40 * TWO_PI
+            DIM cs AS ARRAY = COS(turn)
+            DIM sn AS ARRAY = SIN(turn)
+            ' a rounded rectangle in the panel's own s (across) and t (up)
+            DIM across AS ARRAY = 0.5 + 0.34 * CLAMP(cs * 1.5, -1, 1)
+            DIM up AS ARRAY = (t0 + t1) / 2 + (t1 - t0) / 2 * CLAMP(sn * 1.5, -1, 1)
+            DIM er AS ARRAY = DrumRadius(up) + 0.012
+            DIM fx AS ARRAY = er * COS(a0) * (1 - across) + er * COS(a1) * across
+            DIM fz AS ARRAY = 0 - er * SIN(a0) * (1 - across) - er * SIN(a1) * across
+            BakeTube(fx, DECK_TOP + (DRUM_TOP - DECK_TOP) * up, fz, ZEROS([41]) + 0.024, 5, 0, [COS(k * 45 * D2R), 0.3, 0 - SIN(k * 45 * D2R)], 1, TRUE, GOLD, At(0, 0, 0))
+        NEXT j
+        ' an oval mirror in a golden ring in the upper frame, a boss in the lower
+        DIM flat_r AS DOUBLE = (0.95 + 1.05 * EXP(1.7 * LOG(0.532))) * COS(22.5 * D2R)
+        Layer(L_MIRROR)
+        BakeGeo(Ball(16), [255, 255, 255], Facing(flat_r + 0.012, DECK_TOP + (DRUM_TOP - DECK_TOP) * 0.71, k * 45, 24, 0.17, 0.3, 0.02))
+        Layer(L_GOLD)
+        BakeGeo(Hoop(0.1, 32, 6), GOLD, Facing(flat_r + 0.02, DECK_TOP + (DRUM_TOP - DECK_TOP) * 0.71, k * 45, 24 + 90, 0.2, 0.25, 0.33))
+        flat_r = (0.95 + 0.62 * EXP(1.8 * LOG(0.5))) * COS(22.5 * D2R)
+        BakeGeo(Ball(8), GOLD, Facing(flat_r + 0.012, DECK_TOP + (DRUM_TOP - DECK_TOP) * 0.19, k * 45, -22, 0.12, 0.2, 0.03))
+    NEXT k
+    Layer(L_GOLD)
+    BakeGeo(Lathe([1.5, DECK_TOP, 1.76, DECK_TOP, 1.76, DECK_TOP + 0.1, 1.64, DECK_TOP + 0.2, 1.5, DECK_TOP + 0.2], 8), GOLD, Pose(0, 0, 0, 0, 22.5, 0, 1, 1, 1))
+    BakeGeo(Lathe([0.9, 4.1, 1.04, 4.1, 1.07, 4.17, 1.04, 4.24, 0.9, 4.24], 8), GOLD, Pose(0, 0, 0, 0, 22.5, 0, 1, 1, 1))
+
+    ' ---- the canopy: ceiling, spokes with lamps, cornice, shields, mirrors
+    Layer(L_CREAM)
+    IF Wanted(L_CREAM) THEN
+        DIM cq AS ARRAY = IOTA(73 * 2, 0)
+        DIM cj AS ARRAY = INT(cq / 73)
+        BakePolar(1.9 + 2.65 * cj, DRUM_TOP - 0.03 * cj, (cq MOD 73) * (TWO_PI / 72), 73, 2, TRUE, FALSE, CREAM, [], At(0, 0, 0))
+    ENDIF
+    FOR k = 0 TO 11
+        az = k * 30 * D2R
+        Layer(L_GOLD)
+        BakeTube([2.0 * COS(az), 4.5 * COS(az)], [DRUM_TOP - 0.02, EAVES + 0.0], [-2.0 * SIN(az), -4.5 * SIN(az)], [0.045, 0.045], 6, 0, [0, 1, 0], 1, FALSE, GOLD, At(0, 0, 0))
+        IF Wanted(L_RED) THEN
+            DIM reach AS ARRAY = 2.35 + IOTA(5, 0) * 0.46
+            Bulbs(reach * COS(az), ZEROS([5]) + EAVES - 0.06, 0 - reach * SIN(az), 0.06, 2, ZEROS([5]) + k / 12, IOTA(5, 0) / 5 + k * 0.5, 1)
+        ENDIF
+    NEXT k
+    Layer(L_RED)
+    BakeGeo(Lathe([4.4, EAVES, 4.62, EAVES, 4.74, EAVES + 0.3, 4.74, CORNICE_TOP - 0.25, 4.62, CORNICE_TOP, 4.4, CORNICE_TOP], 96), RED, At(0, 0, 0))
+    Layer(L_GOLD)
+    BakeGeo(Hoop(0.011, 96, 6), GOLD, Pose(0, EAVES + 0.02, 0, 0, 0, 0, 4.66, 4.66, 4.66))
+    BakeGeo(Hoop(0.011, 96, 6), GOLD, Pose(0, CORNICE_TOP - 0.01, 0, 0, 0, 0, 4.66, 4.66, 4.66))
+    FOR k = 0 TO 11
+        ' a shield: golden oval ring, a crest above it, bulbs around it
+        Layer(L_GOLD)
+        BakeGeo(Hoop(0.085, 40, 6), GOLD, Facing(4.76, mid_y, k * 30, 90, 0.66, 0.8, 0.44))
+        BakeGeo(Ball(10), GOLD, Facing(4.78, mid_y + 0.52, k * 30, 0, 0.11, 0.12, 0.06))
+        BakeGeo(Ball(8), GOLD, Facing(4.78, mid_y + 0.47, k * 30 + 1.6, 0, 0.07, 0.06, 0.04))
+        BakeGeo(Ball(8), GOLD, Facing(4.78, mid_y + 0.47, k * 30 - 1.6, 0, 0.07, 0.06, 0.04))
+        IF k MOD 3 = 0 THEN
+            BakeGeo(SCENE.MODEL("text", {"text": "GPU", "size": 0.4, "depth": 0.05, "align": "center"}), [150, 96, 30], Facing(4.80, mid_y - 0.14, k * 30, 0, 1, 1, 1))
+        ELSE
+            BakeGeo(Ball(10), GOLD, Facing(4.82, mid_y, k * 30, 0, 0.16, 0.16, 0.035))
+            BakeGeo(Hoop(0.12, 24, 5), GOLD, Facing(4.81, mid_y, k * 30, 90, 0.3, 0.3, 0.3))
+        ENDIF
+        IF Wanted(L_RED) THEN
+            DIM around AS ARRAY = IOTA(14, 0) / 14 * TWO_PI
+            DIM along_x AS ARRAY = 0.74 * COS(around)
+            az = k * 30 * D2R
+            Bulbs(4.8 * COS(az) - along_x * SIN(az), mid_y + 0.515 * SIN(around), 0 - 4.8 * SIN(az) - along_x * COS(az), 0.052, 2, ZEROS([14]) + k / 12, around / TWO_PI, 2)
+        ENDIF
+        ' between two shields a tall mirror in a golden ring, a lamp above and below
+        Layer(L_MIRROR)
+        BakeGeo(Ball(16), [255, 255, 255], Facing(4.745, mid_y, k * 30 + 15, 0, 0.15, 0.36, 0.02))
+        Layer(L_GOLD)
+        BakeGeo(Hoop(0.14, 32, 6), GOLD, Facing(4.75, mid_y, k * 30 + 15, 90, 0.17, 0.3, 0.38))
+        IF Wanted(L_RED) THEN
+            az = (k * 30 + 15) * D2R
+            Bulbs([4.79 * COS(az), 4.79 * COS(az)], [mid_y + 0.47, mid_y - 0.47], [-4.79 * SIN(az), -4.79 * SIN(az)], 0.06, 2, [(k + 0.5) / 12, (k + 0.5) / 12], [0, 0.5], 1)
+        ENDIF
+    NEXT k
+    IF Wanted(L_RED) THEN
+        RingBulbs(4.71, EAVES + 0.12, 72, 0, 0.058, 2, 0, 1, 6)
+        RingBulbs(4.69, CORNICE_TOP - 0.1, 72, 2.5, 0.058, 2, 0, 1, -6)
+    ENDIF
+    Valance(4.6, EAVES, 24, 0.42, 2, 0.5)
+    ' a golden cresting of low arches on top of the cornice
+    Layer(L_GOLD)
+    IF Wanted(L_GOLD) THEN
+        DIM kq AS ARRAY = IOTA(193 * 2, 0)
+        DIM kj AS ARRAY = INT(kq / 193)
+        DIM kaz AS ARRAY = (kq MOD 193) * (TWO_PI / 192)
+        BakePolar(4.64 - 0.03 * kj, CORNICE_TOP + kj * (0.05 + 0.17 * ABS(SIN(kaz * 12))), kaz, 193, 2, TRUE, FALSE, GOLD, [], At(0, 0, 0))
+    ENDIF
+
+    ' ---- the roof: twelve gores, ribs with bulbs, a crown, a second small
+    ' roof and the ball
+    FOR k = 0 TO 11
+        DIM low_tint AS ARRAY = RED
+        DIM high_tint AS ARRAY = CREAM
+        DIM low_layer AS INTEGER = L_RED
+        DIM high_layer AS INTEGER = L_CREAM
+        IF k MOD 2 = 1 THEN
+            low_tint = CREAM
+            high_tint = RED
+            low_layer = L_CREAM
+            high_layer = L_RED
+        ENDIF
+        Layer(low_layer)
+        Gore(k * 30, k * 30 + 30, 4.62, CORNICE_TOP, 1.55, CROWN_Y, 1.35, low_tint)
+        Layer(high_layer)
+        Gore(k * 30, k * 30 + 30, 1.5, CROWN_Y + 0.16, 0.13, 9.62, 1.15, high_tint)
+        az = k * 30 * D2R
+        DIM part AS ARRAY = IOTA(15, 0) / 14
+        DIM rib_r AS ARRAY = 4.63 + (1.56 - 4.63) * part
+        DIM rib_y AS ARRAY = CORNICE_TOP + 0.02 + (CROWN_Y - CORNICE_TOP) * EXP(1.35 * LOG(part + 0.000001))
+        Layer(L_GOLD)
+        BakeTube(rib_r * COS(az), rib_y, 0 - rib_r * SIN(az), ZEROS([15]) + 0.04, 6, 0, [0 - SIN(az), 0, 0 - COS(az)], 1, FALSE, GOLD, At(0, 0, 0))
+        IF Wanted(L_RED) THEN
+            DIM beads AS ARRAY = IOTA(7, 0) * 2 + 1
+            Bulbs((rib_r[beads] + 0.03) * COS(az), rib_y[beads] + 0.05, 0 - (rib_r[beads] + 0.03) * SIN(az), 0.058, 3, part[beads] * 0.75, part[beads] + (k MOD 2) * 0.5, 1.5)
+        ENDIF
+    NEXT k
+    Layer(L_GOLD)
+    BakeGeo(Lathe([1.45, CROWN_Y - 0.06, 1.68, CROWN_Y - 0.06, 1.74, CROWN_Y + 0.02, 1.68, CROWN_Y + 0.17, 1.45, CROWN_Y + 0.17], 48), GOLD, At(0, 0, 0))
+    BakeGeo(Lathe([0, 9.58, 0.17, 9.58, 0.2, 9.63, 0.08, 9.69, 0.06, 9.75, 0, 9.75], 16), GOLD, At(0, 0, 0))
+    BakeGeo(Ball(20), GOLD, Pose(0, 9.88, 0, 0, 0, 0, 0.17, 0.17, 0.17))
+    Valance(1.7, CROWN_Y - 0.05, 12, 0.22, 3, 0.8)
+    IF Wanted(L_RED) THEN
+        RingBulbs(1.78, CROWN_Y + 0.07, 24, 0, 0.055, 3, 0.8, 0.9, 3)
+        RingBulbs(0.27, 9.6, 8, 0, 0.05, 3, 1, 1, 1)
+    ENDIF
+ENDSUB
+
+' A twisted golden pole from the platform to the canopy, with a knob at
+' each end, standing on the origin.
+FUNC PoleGeometry() AS INTEGER
+    BakeBegin(L_GOLD)
+    DIM high AS DOUBLE = EAVES + 0.04 - DECK_TOP
+    DIM nu AS INTEGER = 13
+    DIM nv AS INTEGER = 43
+    DIM q AS ARRAY = IOTA(nu * nv, 0)
+    DIM az AS ARRAY = (q MOD nu) * (TWO_PI / (nu - 1))
+    DIM y AS ARRAY = INT(q / nu) / (nv - 1) * high
+    BakePolar(0.04 * (1 + 0.3 * COS(3 * (az - y * 9))), y, az, nu, nv, TRUE, FALSE, GOLD, [], At(0, 0, 0))
+    BakeGeo(Ball(10), GOLD, Pose(0, 0.05, 0, 0, 0, 0, 0.09, 0.07, 0.09))
+    BakeGeo(Ball(10), GOLD, Pose(0, high - 0.06, 0, 0, 0, 0, 0.09, 0.07, 0.09))
+    RETURN BakeEnd()
+ENDFUNC
+
+FUNC Baked(layer AS INTEGER, turning AS BOOLEAN) AS INTEGER
+    BakeBegin(layer)
+    IF turning THEN
+        SpinParts()
+    ELSE
+        StaticParts()
+    ENDIF
+    RETURN BakeEnd()
+ENDFUNC
+
+' A number from 0 to 1 for each of n things that looks drawn by chance.
+FUNC Scatter(n AS INTEGER, salt AS DOUBLE) AS ARRAY
+    DIM v AS ARRAY = ABS(SIN(IOTA(n) * 12.9898 + salt) * 43758.5453)
+    RETURN v - INT(v)
+ENDFUNC
+
+' ---------------------------------------------------------------- BUILD
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM k AS INTEGER = 0
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "carousel", "position": CENTRE})
+    DIM spin AS INTEGER = SCENE.CREATE("group", {"name": "spin"})
+    SCENE.ADD(parent, root)
+    SCENE.ADD(root, spin)
+
+    DIM metal AS INTEGER = SCENE.CREATE("standard", {"metalness": 1, "roughness": 0.2})
+    DIM alu AS INTEGER = SCENE.CREATE("standard", {"color": [176, 182, 194], "metalness": 0.7, "roughness": 0.4})
+    DIM gold AS INTEGER = SCENE.CREATE("standard", {"metalness": 1, "roughness": 0.24, "emissive": [255, 160, 50], "emissiveintensity": 0})
+    DIM mirror AS INTEGER = SCENE.CREATE("standard", {"color": [235, 240, 255], "metalness": 1, "roughness": 0.04, "emissive": [150, 176, 210], "emissiveintensity": 0})
+    DIM red AS INTEGER = SCENE.CREATE("standard", {"roughness": 0.42, "emissive": [255, 36, 26], "emissiveintensity": 0})
+    DIM cream AS INTEGER = SCENE.CREATE("standard", {"roughness": 0.5, "emissive": [255, 222, 176], "emissiveintensity": 0})
+    DIM coat AS INTEGER = SCENE.CREATE("standard", {"roughness": 0.3, "emissive": [255, 236, 212], "emissiveintensity": 0})
+    DIM tack AS INTEGER = SCENE.CREATE("standard", {"roughness": 0.45})
+    DIM glass AS INTEGER = SCENE.CREATE("standard", {"color": [255, 236, 210], "roughness": 0.08, "transparent": TRUE, "opacity": 0.22, "emissive": [255, 176, 90], "emissiveintensity": 0})
+    DIM core AS INTEGER = SCENE.CREATE("lambert", {"color": [120, 100, 80], "emissive": [255, 160, 70], "emissiveintensity": 0})
+    DIM bulb AS INTEGER = SCENE.CREATE("lambert", {"color": [96, 82, 66], "emissive": [255, 255, 255], "emissiveintensity": 5.5})
+    DIM panel AS INTEGER = SCENE.CREATE("lambert", {"color": [110, 80, 64], "emissive": [255, 255, 255], "emissiveintensity": 2.0})
+
+    ' what stands
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"name": "copper", "geometry": Baked(L_METAL, FALSE), "material": metal}))
+    DIM fins AS INTEGER = 45
+    DIM fin_z AS ARRAY = -3.41 + IOTA(fins, 0) * 0.155
+    DIM fin_zero AS ARRAY = ZEROS([fins])
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"name": "fins", "material": alu, _
+        "geometry": SCENE.CREATE("box", {"width": 9.0, "height": BLOCK_TOP - 0.2, "depth": 0.05}), _
+        "instances": TRANSPOSE(STACK(0, fin_zero, fin_zero + (BLOCK_TOP + 0.2) / 2, fin_z, fin_zero, fin_zero, fin_zero, fin_zero + 1, fin_zero + 1, fin_zero + 1))}))
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"name": "core", "geometry": Baked(L_CORE, FALSE), "material": core}))
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"name": "glass", "geometry": Baked(L_GLASS, FALSE), "material": glass}))
+
+    ' what turns; the red layer also collects the bulbs
+    bulb_x = []
+    bulb_y = []
+    bulb_z = []
+    bulb_s = []
+    bulb_stage = []
+    bulb_order = []
+    bulb_run = []
+    bulb_waves = []
+    SCENE.ADD(spin, SCENE.CREATE("mesh", {"name": "red", "geometry": Baked(L_RED, TRUE), "material": red}))
+    SCENE.ADD(spin, SCENE.CREATE("mesh", {"name": "cream", "geometry": Baked(L_CREAM, TRUE), "material": cream}))
+    SCENE.ADD(spin, SCENE.CREATE("mesh", {"name": "gold", "geometry": Baked(L_GOLD, TRUE), "material": gold}))
+    SCENE.ADD(spin, SCENE.CREATE("mesh", {"name": "mirrors", "geometry": Baked(L_MIRROR, TRUE), "material": mirror}))
+
+    ' horses: six on the outer ring, the others between them on the inner
+    ' ring; each heads the way the platform turns
+    DIM n_outer AS INTEGER = 6
+    DIM n_inner AS INTEGER = HORSES - n_outer
+    DIM h AS ARRAY = IOTA(HORSES, 0)
+    DIM is_inner AS ARRAY = h >= n_outer
+    DIM h_az AS ARRAY = (h * (360 / n_outer)) * (1 - is_inner) + ((h - n_outer) * (360 / n_inner) + 45) * is_inner
+    DIM h_r AS ARRAY = OUTER_RING * (1 - is_inner) + INNER_RING * is_inner
+    DIM blank AS ARRAY = ZEROS([HORSES])
+    rig{"horse_x"} = h_r * COS(h_az * D2R)
+    rig{"horse_z"} = 0 - h_r * SIN(h_az * D2R)
+    rig{"horse_yaw"} = h_az + 90
+    rig{"horse_phase"} = (h MOD 2) * 0.5 + is_inner * 0.25
+    rig{"horse_none"} = blank
+    DIM SADDLES AS ARRAY = [24, 150, 160,  200, 30, 40,  40, 80, 190,  230, 130, 20,  30, 140, 70,  150, 50, 170,  220, 60, 120,  20, 110, 200,  190, 160, 30,  120, 30, 50]
+    DIM horses_mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "horses", "geometry": HorseGeometry(L_HORSE), "material": coat})
+    DIM tack_mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "tack", "geometry": HorseGeometry(L_TACK), "material": tack})
+    DIM rest AS ARRAY = TRANSPOSE(STACK(0, rig{"horse_x"}, blank + HORSE_Y, rig{"horse_z"}, blank, rig{"horse_yaw"}, blank, blank + HORSE_SIZE, blank + HORSE_SIZE, blank + HORSE_SIZE))
+    SCENE.SET(horses_mesh, "instances", rest)
+    SCENE.SET(tack_mesh, "instances", rest)
+    SCENE.SET(tack_mesh, "instancecolors", TAKE(HORSES * 3, SADDLES))
+    SCENE.ADD(spin, horses_mesh)
+    SCENE.ADD(spin, tack_mesh)
+    ' the pole of a horse goes through its saddle
+    SCENE.ADD(spin, SCENE.CREATE("mesh", {"name": "poles", "geometry": PoleGeometry(), "material": gold, _
+        "instances": TRANSPOSE(STACK(0, rig{"horse_x"}, blank + DECK_TOP, rig{"horse_z"}, blank, h_az * 7, blank, blank + 1, blank + 1, blank + 1))}))
+
+    ' bulbs
+    DIM n AS INTEGER = LEN(bulb_x)
+    DIM zero AS ARRAY = ZEROS([n])
+    DIM stage AS ARRAY = bulb_stage
+    DIM stage_at AS ARRAY = (stage = 1) * STAGE_AT[1] + (stage = 2) * STAGE_AT[2] + (stage = 3) * STAGE_AT[3] + (stage = 4) * STAGE_AT[4]
+    DIM stage_span AS ARRAY = (stage = 1) * STAGE_SPAN[1] + (stage = 2) * STAGE_SPAN[2] + (stage = 3) * STAGE_SPAN[3] + (stage = 4) * STAGE_SPAN[4]
+    ' a bulb begins to glow when "lit" passes bulb_on_at and is fully on
+    ' 1 / bulb_on_rate later; the last bulb of a stage is on when the stage ends
+    rig{"bulb_on_at"} = stage_at + bulb_order * stage_span / 1.15
+    rig{"bulb_on_rate"} = 1.15 / (0.15 * stage_span)
+    rig{"bulb_phase"} = bulb_run * bulb_waves * TWO_PI
+    rig{"bulb_rep"} = INT(IOTA(n * 3, 0) / 3)
+    ' most bulbs are warm white; on the rim every third one is red
+    DIM pale AS ARRAY = Scatter(n, 4.1)
+    DIM rim_third AS ARRAY = (stage = 1) * ((IOTA(n, 0) MOD 3) = 1)
+    rig{"bulb_tint"} = FLATTEN(TRANSPOSE(STACK(0, zero + 255, (160 + 36 * pale) * (1 - rim_third) + 46 * rim_third, (64 + 50 * pale) * (1 - rim_third) + 24 * rim_third)))
+    DIM bulbs_mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "bulbs", "material": bulb, _
+        "geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 10, "heightsegments": 5}), _
+        "instances": TRANSPOSE(STACK(0, bulb_x, bulb_y, bulb_z, zero, zero, zero, bulb_s, bulb_s, bulb_s)), _
+        "instanceemissive": ZEROS([n * 3])})
+    SCENE.ADD(spin, bulbs_mesh)
+
+    ' the lit ovals of the shields: every third one is pale and carries the
+    ' letters, the others glow red
+    DIM p AS ARRAY = IOTA(12, 0)
+    DIM lettered AS ARRAY = (p MOD 3) = 0
+    DIM p_none AS ARRAY = ZEROS([12])
+    DIM mid_y AS DOUBLE = (EAVES + CORNICE_TOP) / 2
+    rig{"panel_order"} = p / 12
+    rig{"panel_r"} = p_none + 255
+    rig{"panel_g"} = 232 * lettered + 60 * (1 - lettered)
+    rig{"panel_b"} = 190 * lettered + 36 * (1 - lettered)
+    rig{"panel_gain"} = 1 * lettered + 0.5 * (1 - lettered)
+    DIM panels_mesh AS INTEGER = SCENE.CREATE("mesh", {"name": "panels", "material": panel, _
+        "geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 16, "heightsegments": 8}), _
+        "instances": TRANSPOSE(STACK(0, 4.745 * COS(p * 30 * D2R), p_none + mid_y, -4.745 * SIN(p * 30 * D2R), p_none, p * 30 + 90, p_none, p_none + 0.6, p_none + 0.39, p_none + 0.05)), _
+        "instanceemissive": ZEROS([36])})
+    SCENE.ADD(spin, panels_mesh)
+
+    ' two lamps stand in for the light of all the bulbs: one under the
+    ' canopy, one on the side of the street
+    DIM lamp_in AS INTEGER = SCENE.CREATE("point", {"color": [255, 200, 130], "intensity": 0, "position": [0, 6.3, 0], "distance": 9, "decay": 2})
+    DIM lamp_out AS INTEGER = SCENE.CREATE("point", {"color": [255, 196, 124], "intensity": 0, "position": [-5.0, 5.2, 6.5], "distance": 17, "decay": 2})
+    SCENE.ADD(root, lamp_in)
+    SCENE.ADD(root, lamp_out)
+
+    ' golden dust that drifts down from the canopy; it follows the scene clock
+    DIM glitter AS INTEGER = SCENE.CREATE("emitter", {"position": [0, 7.4, 0], "scale": [1, 0.32, 1], "radius": 5.3, "rate": 130, "life": 3.6, "lifespread": 0.4, _
+        "velocity": [0, -0.12, 0], "spread": 60, "gravity": [0, -0.22, 0], "drag": 1.2, "wander": 0.45, "wanderspeed": 0.35, _
+        "size": 0.11, "sizeend": 0.05, "map": DOT_FILE$, "color": [255, 214, 130], "colorend": [255, 150, 60], "intensity": 3, "opacity": 0, "opacityend": 0, "blending": "additive", "seed": 24})
+    SCENE.ADD(root, glitter)
+
+    rig{"root"} = root
+    rig{"spin"} = spin
+    rig{"horses"} = horses_mesh
+    rig{"tack"} = tack_mesh
+    rig{"bulbs"} = bulbs_mesh
+    rig{"panels"} = panels_mesh
+    rig{"glass_mat"} = glass
+    rig{"core_mat"} = core
+    rig{"red_mat"} = red
+    rig{"cream_mat"} = cream
+    rig{"gold_mat"} = gold
+    rig{"coat_mat"} = coat
+    rig{"mirror_mat"} = mirror
+    rig{"lamp_in"} = lamp_in
+    rig{"lamp_out"} = lamp_out
+    rig{"glitter"} = glitter
+    rig{"bulb_count"} = n
+    rig{"environment"} = ENV_FILE$
+
+    rig{"lit"} = 1.0
+    rig{"level"} = 0.0
+    rig{"speed"} = 0.06
+    rig{"turn_base"} = 0.0
+    rig{"spin_start"} = 0.0
+    rig{"spin_ramp"} = 0.0
+    rig{"own_angle"} = TRUE
+    rig{"angle"} = 0.0
+    rig{"bob"} = 0.3
+    rig{"dust"} = 1.0
+    RETURN rig
+ENDFUNC
+
+' ---------------------------------------------------------------- FRAME
+
+' The seconds the carousel has turned at full speed by the second given:
+' nothing before "spin_start", a smooth start over "spin_ramp" seconds (the
+' integral of a smooth step), then one for one.
+EXPORT FUNC SPIN_TIME(rig AS MAP, seconds AS DOUBLE) AS DOUBLE
+    DIM since AS DOUBLE = seconds - rig{"spin_start"}
+    DIM ramp AS DOUBLE = rig{"spin_ramp"}
+    IF since <= 0 THEN RETURN 0
+    IF ramp <= 0 THEN RETURN since
+    IF since >= ramp THEN RETURN since - ramp / 2
+    DIM u AS DOUBLE = since / ramp
+    RETURN ramp * (u * u * u - u * u * u * u / 2)
+ENDFUNC
+
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM lit AS DOUBLE = CLAMP(rig{"lit"}, 0, 1)
+    DIM loud AS DOUBLE = CLAMP(rig{"level"}, 0, 1)
+    DIM turns AS DOUBLE = rig{"angle"}
+    IF rig{"own_angle"} THEN turns = rig{"turn_base"} + rig{"speed"} * SPIN_TIME(rig, seconds)
+    SCENE.SET(rig{"spin"}, "rotation", [0, (turns - FLOOR(turns)) * 360, 0])
+
+    ' the horses rise and fall on their poles as the platform turns, each
+    ' with a small nod, neighbours in alternation
+    DIM swing AS ARRAY = (turns * BOBS_A_TURN + rig{"horse_phase"}) * TWO_PI
+    DIM blank AS ARRAY = rig{"horse_none"}
+    DIM rows AS ARRAY = TRANSPOSE(STACK(0, rig{"horse_x"}, HORSE_Y + SIN(swing) * rig{"bob"}, rig{"horse_z"}, blank, rig{"horse_yaw"}, COS(swing) * 5, blank + HORSE_SIZE, blank + HORSE_SIZE, blank + HORSE_SIZE))
+    SCENE.SET(rig{"horses"}, "instances", rows)
+    SCENE.SET(rig{"tack"}, "instances", rows)
+
+    ' how far each stage of "lit" has come
+    DIM s0 AS DOUBLE = Smooth01((lit - STAGE_AT[0]) / STAGE_SPAN[0])
+    DIM s1 AS DOUBLE = Smooth01((lit - STAGE_AT[1]) / STAGE_SPAN[1])
+    DIM s2 AS DOUBLE = Smooth01((lit - STAGE_AT[2]) / STAGE_SPAN[2])
+    DIM s3 AS DOUBLE = Smooth01((lit - STAGE_AT[3]) / STAGE_SPAN[3])
+    DIM s4 AS DOUBLE = Smooth01((lit - STAGE_AT[4]) / STAGE_SPAN[4])
+    DIM overall AS DOUBLE = 0.1 * s1 + 0.35 * s2 + 0.15 * s3 + 0.4 * s4
+
+    ' bulbs: each comes on in its turn, then takes part in the running
+    ' light. With r = (1 + crest) / 2 the light of a bulb is
+    ' gain * (0.46 + 0.14 r + level * 0.3 r r), written out in crest.
+    DIM crest AS ARRAY = COS(rig{"bulb_phase"} - seconds * 0.55 * TWO_PI)
+    DIM gain AS DOUBLE = 0.72 + 0.28 * s4
+    DIM bright AS ARRAY = gain * (0.53 + 0.075 * loud) + crest * (gain * (0.07 + 0.15 * loud) + gain * 0.075 * loud * crest)
+    IF lit < 1 THEN bright = bright * CLAMP((lit - rig{"bulb_on_at"}) * rig{"bulb_on_rate"}, 0, 1)
+    DIM thrice AS ARRAY = rig{"bulb_rep"}
+    SCENE.SET(rig{"bulbs"}, "instanceemissive", bright[thrice] * rig{"bulb_tint"})
+
+    DIM oval AS ARRAY = CLAMP((CLAMP((lit - STAGE_AT[2]) / STAGE_SPAN[2], 0, 1) * 1.15 - rig{"panel_order"}) / 0.15, 0, 1) * rig{"panel_gain"} * (0.78 + 0.22 * loud)
+    SCENE.SET(rig{"panels"}, "instanceemissive", TRANSPOSE(STACK(0, rig{"panel_r"} * oval, rig{"panel_g"} * oval, rig{"panel_b"} * oval)))
+
+    ' the glass ring, the glow the bulbs throw on paint and gold, the lamps
+    SCENE.SET(rig{"glass_mat"}, "emissiveintensity", s0 * (0.3 + 0.1 * loud))
+    SCENE.SET(rig{"core_mat"}, "emissiveintensity", s0 * (1.7 + 0.6 * loud))
+    SCENE.SET(rig{"red_mat"}, "emissiveintensity", 0.24 * overall)
+    SCENE.SET(rig{"cream_mat"}, "emissiveintensity", 0.2 * overall)
+    SCENE.SET(rig{"gold_mat"}, "emissiveintensity", 0.16 * overall)
+    SCENE.SET(rig{"coat_mat"}, "emissiveintensity", 0.2 * overall)
+    SCENE.SET(rig{"mirror_mat"}, "emissiveintensity", 0.3 * overall)
+    SCENE.SET(rig{"lamp_in"}, "intensity", 9 * (0.75 * s2 + 0.25 * s4))
+    SCENE.SET(rig{"lamp_out"}, "intensity", 44 * overall + 6 * s0)
+    DIM dust AS DOUBLE = rig{"dust"} * (0.4 * s2 + 0.6 * s4)
+    SCENE.SET(rig{"glitter"}, "visible", dust > 0)
+    SCENE.SET(rig{"glitter"}, "opacity", 0.9 * dust)
+ENDSUB

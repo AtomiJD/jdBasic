@@ -1,0 +1,878 @@
+' Door 24, the song - a girl who lives in a town on a circuit board, behind
+' the glass of a monitor, sings to the one who wrote her world. The SCENE
+' engine plays it live on the clock of a recorded song; her mouth follows
+' the sung words.
+'
+' Start it with run.bat or run.sh: they run it from the root of the
+' repository, where its pictures are looked up, and name the folders of the
+' figure and of the parts of the set in JDBASIC_PATH.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film with its song
+'   STILLS   no window and no sound: writes pictures of chosen seconds to stills/
+'   EXPORT   no window and no sound: writes every sixtieth of a second as a
+'            picture, for a video (FILM_FRAMES first,last; FILM_OUT the folder)
+' Other variables: FILM_AT (STILLS: seconds, comma separated), FILM_SIZE
+' (window or still as WxH), FILM_MUTE=1 (no sound, the clock of the machine
+' runs the film), FILM_FROM (the second a muted show starts at), FILM_SONG
+' (the sound file), FILM_FULL=1 (the window fills the screen; F11 switches),
+' FILM_TAIL=1 (the song plays to its own end and nothing sounds under the
+' credits), FILM_STATS=1 (the show reads the numbers of the renderer every two
+' seconds, which costs a late frame each time), FILM_SYNC (milliseconds the picture waits for the sound,
+' default 60), FILM_BLUR (1 blurs what lies behind her in the close shots; it
+' costs about 30 ms a frame at 1920x1080, so it is for EXPORT).
+'
+' Keys: every letter and digit switches a window of the town on, SPACE
+' throws a handful of snow, L shows or hides the window of the lyrics, ESCAPE ends.
+' Needs a build with GFX OPENGL SOUND.
+
+OPTION "EXPLICIT"
+IMPORT ATOMIA
+IMPORT MIC
+IMPORT BOARD
+IMPORT TOWN
+IMPORT GLOW
+IMPORT CAROUSEL
+IMPORT SKY
+IMPORT GLASS
+
+DIM film_title$ AS STRING = "Door 24 - You Wrote The Snow"
+DIM FOLDER$ AS STRING = "jdb/films/door24_v3/"
+DIM SONG_SECONDS AS DOUBLE = 178.0
+' The credits run after the song.
+DIM FILM_SECONDS AS DOUBLE = 188.0
+DIM REPRISE_AT AS DOUBLE = 178.4
+DIM default_at$ AS STRING = "4,9.4,12.3,16,20.5,24.5,30,35.5,38.6,41,46,49.6,51.5,55,60,66,71,75,79,81.2,84.5,89,93,97.5,102,107,109.5,114,121.5,126.5,131,133.5,138,144,152.8,157,160,163,165.5,169,173.3,176.2,177.4"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM blur_scale AS DOUBLE = 0.0
+IF GETENV$("FILM_BLUR") <> "" THEN blur_scale = VAL(GETENV$("FILM_BLUR"))
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+' 0 before a, 1 after b, a smooth step between.
+FUNC Fade(at AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM share AS DOUBLE = CLAMP((at - a) / (b - a), 0, 1)
+    RETURN share * share * (3 - 2 * share)
+ENDFUNC
+
+' The value at a time on a line through marks: straight between two marks,
+' the first value before the first mark and the last after the last.
+FUNC Along(marks AS ARRAY, values AS ARRAY, at AS DOUBLE) AS DOUBLE
+    DIM last AS INTEGER = LEN(marks) - 1
+    IF at <= marks[0] THEN RETURN values[0]
+    IF at >= marks[last] THEN RETURN values[last]
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO last
+        IF at < marks[k] THEN RETURN values[k - 1] + (values[k] - values[k - 1]) * (at - marks[k - 1]) / (marks[k] - marks[k - 1])
+    NEXT k
+    RETURN values[last]
+ENDFUNC
+
+' ---------------------------------------------------------------- the song
+
+' The track of her mouth, sixty rows a second, a column each.
+DIM lip_open AS ARRAY = []
+DIM lip_oh AS ARRAY = []
+DIM lip_oo AS ARRAY = []
+DIM lip_smile AS ARRAY = []
+DIM lip_sings AS ARRAY = []
+DIM lip_voice AS ARRAY = []
+DIM song_level AS ARRAY = []
+DIM song_kick AS ARRAY = []
+DIM lip_rows AS INTEGER = 0
+
+' The lines she sings: their text, when each begins and ends, and when each
+' of their letters is reached.
+DIM line_text AS ARRAY = []
+DIM line_from AS ARRAY = []
+DIM line_till AS ARRAY = []
+DIM line_marks AS ARRAY = []
+DIM line_chars AS ARRAY = []
+
+SUB LoadSong()
+    DIM track AS ARRAY = CSVREADER(FOLDER$ + "assets/lips.csv", ",", TRUE)
+    lip_open = SLICE(track, 1, 0)
+    lip_oh = SLICE(track, 1, 1)
+    lip_oo = SLICE(track, 1, 2)
+    lip_smile = SLICE(track, 1, 3)
+    lip_sings = SLICE(track, 1, 4)
+    lip_voice = SLICE(track, 1, 5)
+    song_level = SLICE(track, 1, 6)
+    song_kick = SLICE(track, 1, 7)
+    lip_rows = LEN(lip_open)
+
+    DIM words AS ARRAY = JSON.PARSE(TXTREADER$(FOLDER$ + "assets/sung.json"))
+    DIM lines AS ARRAY = SPLIT(REPLACE$(TXTREADER$(FOLDER$ + "assets/sung.txt"), CHR$(13), ""), CHR$(10))
+    ' Two lines typed before she sings.
+    line_text = ["LOAD " + CHR$(34) + "you_wrote_the_snow" + CHR$(34), "RUN"]
+    line_from = [1.4, 4.6]
+    line_till = [3.4, 5.2]
+    line_marks = [[1.4, 1.9], [4.6]]
+    line_chars = [[5, 25], [3]]
+    DIM w AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR k = 0 TO LEN(lines) - 1
+        DIM parts AS ARRAY = SPLIT(TRIM$(lines[k]), " ")
+        IF TRIM$(lines[k]) = "" THEN CONTINUEFOR
+        DIM marks AS ARRAY = ZEROS([LEN(parts)])
+        DIM chars AS ARRAY = ZEROS([LEN(parts)])
+        DIM typed AS INTEGER = 0
+        FOR j = 0 TO LEN(parts) - 1
+            marks[j] = words[w + j][1]
+            typed = typed + LEN(parts[j]) + 1
+            chars[j] = typed
+        NEXT j
+        line_text = APPEND(line_text, TRIM$(lines[k]))
+        line_from = APPEND(line_from, words[w][1])
+        line_till = APPEND(line_till, words[w + LEN(parts) - 1][2])
+        line_marks = APPEND(line_marks, [marks])
+        line_chars = APPEND(line_chars, [chars])
+        w = w + LEN(parts)
+    NEXT k
+ENDSUB
+
+' A column of the track at a time, between its two rows.
+FUNC Track(column AS ARRAY, seconds AS DOUBLE) AS DOUBLE
+    DIM at AS DOUBLE = CLAMP(seconds * 60, 0, lip_rows - 2)
+    DIM row AS INTEGER = INT(at)
+    RETURN column[row] + (column[row + 1] - column[row]) * (at - row)
+ENDFUNC
+
+
+' ---------------------------------------------------------------- world
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM sky_light AS INTEGER = 0
+DIM moon_light AS INTEGER = 0
+DIM ground AS MAP = {}
+DIM houses AS MAP = {}
+DIM lamps AS MAP = {}
+DIM ride AS MAP = {}
+DIM heaven AS MAP = {}
+DIM pane AS MAP = {}
+DIM her AS MAP = {}
+DIM her_place AS INTEGER = 0
+DIM her_light AS INTEGER = 0
+DIM mike AS MAP = {}
+DIM exporting AS BOOLEAN = FALSE
+DIM frame_ms AS DOUBLE = 16.7
+DIM show_line AS BOOLEAN = TRUE
+DIM presses AS INTEGER = 0
+DIM MOUTH_GAIN AS DOUBLE = 1.8
+IF GETENV$("FILM_MOUTH") <> "" THEN MOUTH_GAIN = VAL(GETENV$("FILM_MOUTH"))
+
+' Everything the film shows is made here, before the first second.
+SUB BuildWorld()
+    LoadSong()
+    world = SCENE.CREATE("scene", {"background": [0, 0, 0], "fog": "linear", "fogcolor": [0, 0, 0], "fognear": 60, "fogfar": 300})
+    eye = SCENE.CREATE("perspective", {"fov": 32, "near": 0.1, "far": 8000, "tonemap": "aces", "antialias": "msaa", "bloom": 0.6, "bloomradius": 0.35, "vignette": 0.35})
+    sky_light = SCENE.CREATE("hemisphere", {"color": [120, 130, 170], "groundcolor": [60, 45, 30], "intensity": 0.25})
+    SCENE.ADD(world, sky_light)
+    moon_light = SCENE.CREATE("directional", {"color": [255, 235, 210], "intensity": 0.35, "position": [4, 10, 8]})
+    SCENE.ADD(world, moon_light)
+    SCENE.ADD(world, eye)
+
+    BuildHud()
+    BuildCredits()
+    ground = BOARD.BUILD(world)
+    houses = TOWN.BUILD(world)
+    lamps = GLOW.BUILD(world)
+    ' The streaks of the lamps on the wet street are those of the board.
+    lamps{"wet"} = 0.0
+    lamps{"light"} = 0.15
+    ground{"fill"} = 0.15
+    ground{"glare"} = 0.7
+    ride = CAROUSEL.BUILD(world)
+    SCENE.SET(world, "environment", ride{"environment"})
+    ride{"spin_start"} = 38.6
+    ride{"spin_ramp"} = 5.0
+    heaven = SKY.BUILD(world)
+    pane = GLASS.BUILD(world)
+
+    ' She stands in a group of her own that the film moves along the street,
+    ' with a soft shade under her and a warm light that goes with her.
+    her_place = SCENE.CREATE("group", {})
+    SCENE.ADD(world, her_place)
+    her = ATOMIA.BUILD_AS(her_place, {"hair": [206, 34, 52], "hair_shade": [140, 18, 66], "hair_light": [255, 170, 160], "tips": [255, 226, 214], "brows": [150, 24, 44], "glow": [255, 196, 70], "top": [214, 30, 44], "skirt": [30, 132, 70], "collar": [250, 250, 255], "collar_shade": [196, 196, 226], "trim": [250, 250, 255], "trim_shade": [196, 196, 226], "dark": [26, 84, 56], "belt": [250, 250, 255], "belt_shade": [196, 196, 226], "sock_r": [30, 132, 70], "rings": [214, 30, 44], "fur": TRUE, "holly": TRUE, "mouth": 0.19, "fine": TRUE})
+    her{"blend"} = 0.45
+    DIM arms AS ARRAY = her{"arms"}
+    mike = MIC.BUILD(arms[0][2])
+    SCENE.ADD(her_place, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.32, "radiusbottom": 0.32, "height": 0.004, "radialsegments": 32}), "material": SCENE.CREATE("basic", {"color": [8, 6, 4], "transparent": TRUE, "opacity": 0.45}), "position": [0, 0.04, 0], "scale": [1, 1, 0.7]}))
+    her_light = SCENE.CREATE("point", {"color": [255, 232, 214], "intensity": 1.4, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]})
+    SCENE.ADD(her_place, her_light)
+ENDSUB
+
+' ---------------------------------------------------------------- her
+
+' Where she stands along the street; the cuts of the film hide her jumps.
+DIM WALK_AT AS ARRAY = [0.0, 26.5, 39.0, 82.5, 90.0, 111.0, 121.0, 135.3, 135.4, 178.0]
+DIM WALK_Z AS ARRAY = [-14.0, -14.0, 2.0, 2.0, 8.0, 8.0, 22.56, 22.56, 8.0, 8.0]
+
+FUNC HerZ(seconds AS DOUBLE) AS DOUBLE
+    RETURN Along(WALK_AT, WALK_Z, seconds)
+ENDFUNC
+
+' What she does at a time.
+FUNC HerMood$(seconds AS DOUBLE) AS STRING
+    IF seconds >= 26.5 ANDALSO seconds < 39.0 THEN RETURN "stroll"
+    IF seconds >= 82.5 ANDALSO seconds < 90.0 THEN RETURN "stroll"
+    IF seconds >= 111.0 ANDALSO seconds < 121.0 THEN RETURN "stroll"
+    IF seconds >= 121.0 ANDALSO seconds < 132.1 THEN RETURN "reach"
+    IF seconds >= 132.1 ANDALSO seconds < 135.3 THEN RETURN "hug"
+    RETURN "sing"
+ENDFUNC
+
+' How far her free arm opens to the listener.
+DIM GIVE_AT AS ARRAY = [0.0, 53.0, 55.2, 57.4, 62.2, 64.4, 68.4, 69.8, 70.6, 73.3, 86.8, 88.2, 91.0, 99.9, 101.0, 104.6, 132.1, 132.5, 133.4, 135.3, 135.4, 137.0, 148.5, 150.0, 158.0, 166.0, 178.0]
+DIM GIVE_TO AS ARRAY = [0.0, 0.0, 1.0, 0.2, 0.2, 1.0, 0.3, 0.3, 1.0, 0.4, 0.2, 1.0, 0.3, 0.3, 1.0, 0.3, 0.0, 0.0, 1.0, 1.0, 0.4, 1.0, 0.6, 1.0, 1.0, 0.0, 0.0]
+
+' The beat of the song and how much she gives to it: little in the
+' verses and at the glass, most in the choruses.
+DIM SONG_BPM AS DOUBLE = 110.24
+DIM FIRST_BEAT AS DOUBLE = 0.16
+DIM ENERGY_AT AS ARRAY = [0.0, 13.4, 26.0, 39.0, 48.5, 68.5, 69.8, 73.5, 77.5, 80.3, 82.5, 91.0, 104.6, 111.0, 135.4, 137.0, 158.0, 166.0, 178.0]
+DIM ENERGY_TO AS ARRAY = [0.15, 0.3, 0.3, 0.45, 0.85, 0.85, 0.4, 1.0, 0.5, 0.1, 0.5, 0.9, 0.9, 0.15, 0.3, 1.0, 1.0, 0.2, 0.1]
+
+SUB Her(seconds AS DOUBLE)
+    DIM mood$ AS STRING = HerMood$(seconds)
+    DIM energy AS DOUBLE = Along(ENERGY_AT, ENERGY_TO, seconds)
+    SCENE.SET(her_place, "position", [0.0, 0.0, HerZ(seconds)])
+    ' She walks a step to the beat.
+    her{"step_time"} = 60 / SONG_BPM
+    her{"stride"} = IIF(seconds < 60, 0.7, IIF(seconds < 100, 0.44, 0.79))
+    her{"gesture"} = Along(GIVE_AT, GIVE_TO, seconds)
+    her{"beat"} = (seconds - FIRST_BEAT) * SONG_BPM / 60
+    her{"energy"} = energy
+    ATOMIA.POSE(her, mood$, seconds)
+    DIM arms AS ARRAY = her{"arms"}
+    ' While she walks her right hand keeps the microphone up.
+    IF mood$ = "stroll" THEN
+        SCENE.SET(arms[0][0], "rotation", [-52.0 + 2 * SIN(seconds * 3.4), 0.0, -22.0])
+        SCENE.SET(arms[0][1], "rotation", [-104.0, 0.0, 14.0])
+    ENDIF
+
+    ' Her face: the mouth from the track of the song, the rest from the story.
+    DIM sings AS DOUBLE = Track(lip_sings, seconds)
+    DIM voice AS DOUBLE = Track(lip_voice, seconds)
+    ' Her chest rises as she breathes, more while she sings.
+    DIM breath AS DOUBLE = (0.5 + 0.5 * SIN(seconds * 1.9)) * (0.5 + 0.5 * sings)
+    SCENE.SET(her{"chest"}, "scale", [1 + 0.012 * breath, 1 + 0.01 * breath, 1 + 0.04 * breath])
+    DIM looks AS MAP = {}
+    DIM mouth AS DOUBLE = CLAMP(Track(lip_open, seconds) * MOUTH_GAIN, 0, 1)
+    looks{"open"} = mouth
+    looks{"oh"} = CLAMP(Track(lip_oh, seconds) * 1.2, 0, 1)
+    looks{"oo"} = CLAMP(Track(lip_oo, seconds) * 1.2, 0, 1)
+    looks{"smile"} = Track(lip_smile, seconds) * sings + (0.5 + 0.3 * energy) * (1 - sings)
+    DIM since AS DOUBLE = seconds - INT(seconds / 3.7) * 3.7
+    DIM lid AS DOUBLE = CLAMP(1 - ABS(since - 0.12) / 0.1, 0, 1)
+    ' Her brows rise with her voice; a long open note in a chorus narrows
+    ' her eyes with joy.
+    DIM joy AS DOUBLE = 0.3 * energy * Fade(mouth, 0.75, 1.0)
+    DIM up_l AS DOUBLE = (0.2 + 0.4 * energy) * voice
+    DIM up_r AS DOUBLE = up_l
+    DIM sad AS DOUBLE = 0.0
+    DIM wide AS DOUBLE = 0.0
+    DIM look_up AS DOUBLE = 0.0
+    ' Between the lines her eyes wander off and come back.
+    DIM look_left AS DOUBLE = 0.03 * SIN(seconds * 0.7) + 0.09 * (1 - sings) * SIN(seconds * 0.9 + 1)
+    ' "Hey... are you still awake?"
+    IF seconds < 13.4 THEN
+        up_l = 0.9 * Fade(seconds, 9.0, 9.3)
+        up_r = up_l + 0.3 * Fade(seconds, 11.4, 11.8)
+        wide = 0.6 * Fade(seconds, 11.4, 11.8)
+    ENDIF
+    ' The lights come on, the first snow falls.
+    wide = wide + Fade(seconds, 37.3, 37.8) * (1 - Fade(seconds, 39.6, 40.6)) + 0.8 * Fade(seconds, 49.3, 49.7) * (1 - Fade(seconds, 50.6, 51.4))
+    look_up = 0.1 * Fade(seconds, 37.3, 37.8) * (1 - Fade(seconds, 39.6, 40.6))
+    ' "close your eyes"
+    lid = MAX([lid, Fade(seconds, 54.4, 54.7) * (1 - Fade(seconds, 55.3, 55.6)), Fade(seconds, 97.1, 97.4) * (1 - Fade(seconds, 97.95, 98.2))])
+    ' She looks up at the stars and into the snow.
+    look_up = look_up + 0.12 * Fade(seconds, 43.6, 44.2) * (1 - Fade(seconds, 48.0, 48.6)) + 0.12 * Fade(seconds, 87.2, 87.8) * (1 - Fade(seconds, 90.6, 91.2))
+    ' A wink at "you think I never see at night".
+    DIM wink AS DOUBLE = Fade(seconds, 76.3, 76.45) * (1 - Fade(seconds, 76.9, 77.1)) + Fade(seconds, 176.7, 176.85) * (1 - Fade(seconds, 177.15, 177.3))
+    ' Her world falls down: a fright. The bridge: she wonders.
+    DIM fright AS DOUBLE = Fade(seconds, 80.3, 80.6) * (1 - Fade(seconds, 82.0, 82.6))
+    wide = wide + 0.7 * fright
+    sad = 0.7 * fright + 0.8 * Fade(seconds, 111.0, 113.0) * (1 - Fade(seconds, 131.9, 133.0))
+    ' The end: good night, and a giggle.
+    joy = MAX([joy, Fade(seconds, 173.1, 173.3) * (1 - Fade(seconds, 173.75, 173.95)) + Fade(seconds, 177.2, 177.4) + 0.9 * Fade(seconds, 133.3, 133.8) * (1 - Fade(seconds, 135.0, 135.3))])
+    joy = CLAMP(joy * (1 - fright), 0, 1)
+    IF joy > 0.05 THEN looks{"smile"} = MAX([looks{"smile"}, joy])
+    IF seconds > 177.0 THEN looks{"open"} = MAX([looks{"open"}, 0.5 * Fade(seconds, 177.0, 177.2) * (1 - Fade(seconds, 178.0, 178.4)) * (0.7 + 0.3 * SIN(seconds * 38))])
+    looks{"blink_l"} = MAX([lid, wink]) * (1 - joy)
+    looks{"blink_r"} = lid * (1 - joy)
+    looks{"joy_l"} = joy
+    looks{"joy_r"} = joy
+    looks{"brow_up_l"} = up_l
+    looks{"brow_up_r"} = MAX([up_r, wink])
+    looks{"brow_sad"} = sad
+    looks{"wide"} = CLAMP(wide, 0, 1) * (1 - lid)
+    ATOMIA.FACE(her, looks)
+    ATOMIA.GAZE(her, look_left, look_up)
+ENDSUB
+
+' ---------------------------------------------------------------- camera
+
+' The shots: when each begins, where the camera stands and what it looks at
+' as the shot begins and as it ends, the field of view at both, and whether
+' the places are counted from where she stands (1) or from the street (0).
+DIM SHOTS AS ARRAY = []
+SUB Shot(from AS DOUBLE, a AS ARRAY, b AS ARRAY, with_her AS DOUBLE)
+    SHOTS = APPEND(SHOTS, [[from, a[0], a[1], a[2], a[3], a[4], a[5], a[6], b[0], b[1], b[2], b[3], b[4], b[5], b[6], with_her]])
+ENDSUB
+Shot(0.0, [-5.0, 2.2, 50.0, 0.0, 4.4, 23.0, 34.0], [-1.5, 4.2, 40.0, 0.0, 4.3, 12.0, 34.0], 0)
+Shot(9.0, [0.38, 1.36, 1.5, 0.0, 1.3, 0.0, 26.0], [0.26, 1.36, 1.25, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(13.4, [-1.6, 1.5, 3.6, 0.0, 1.15, 0.0, 30.0], [-0.4, 1.4, 3.2, 0.0, 1.15, 0.0, 30.0], 1)
+Shot(18.6, [7.5, -0.6, 40.0, 0.0, 2.6, 23.0, 34.0], [5.0, 0.2, 38.0, 0.0, 3.0, 23.0, 34.0], 0)
+Shot(23.3, [0.5, 1.38, 1.6, 0.0, 1.3, 0.0, 26.0], [0.3, 1.36, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(26.5, [0.9, 0.5, 5.0, 0.0, 1.0, 0.0, 34.0], [-0.6, 1.2, 3.4, 0.0, 1.15, 0.0, 34.0], 1)
+Shot(34.4, [0.42, 1.38, 1.5, 0.0, 1.3, 0.0, 26.0], [0.3, 1.36, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(37.3, [0.0, 2.6, 22.4, 0.8, 3.4, -10.0, 36.0], [0.0, 3.0, 21.0, 0.8, 6.4, -10.0, 36.0], 0)
+Shot(43.6, [0.5, 0.45, 2.4, 0.0, 2.6, -1.0, 44.0], [0.2, 0.5, 2.2, 0.0, 3.4, -2.0, 44.0], 1)
+Shot(48.5, [0.2, 1.36, 1.45, 0.0, 1.3, 0.0, 26.0], [0.5, 1.36, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(53.0, [1.5, 1.3, 3.2, 0.0, 1.2, 0.0, 32.0], [0.6, 1.5, 2.6, 0.0, 1.25, 0.0, 32.0], 1)
+Shot(57.4, [-3.5, 0.8, 8.5, 3.0, 2.6, 2.0, 40.0], [-2.0, 1.0, 9.5, 3.0, 2.8, 2.0, 40.0], 0)
+Shot(62.2, [0.0, 2.0, 9.0, 0.0, 1.5, 0.0, 36.0], [0.0, 9.0, 22.0, 0.0, 3.0, -6.0, 36.0], 0)
+Shot(69.6, [-0.9, 1.35, 2.6, 0.0, 1.2, 0.0, 30.0], [-0.5, 1.35, 2.2, 0.0, 1.2, 0.0, 30.0], 1)
+Shot(73.4, [1.2, 1.0, 4.2, 0.0, 0.85, 0.0, 32.0], [0.6, 1.0, 3.8, 0.0, 0.85, 0.0, 32.0], 1)
+Shot(77.8, [0.5, 1.38, 1.4, 0.0, 1.3, 0.0, 26.0], [0.35, 1.36, 1.25, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(82.5, [1.2, 0.7, 4.5, -0.6, 2.4, -2.0, 40.0], [0.9, 0.8, 4.0, -0.6, 2.5, -2.0, 40.0], 1)
+Shot(87.0, [0.5, 1.5, 1.5, 0.0, 1.32, 0.0, 28.0], [0.3, 1.55, 1.35, 0.0, 1.32, 0.0, 28.0], 1)
+Shot(91.0, [-1.4, 0.9, 3.0, 0.0, 1.4, 0.0, 36.0], [0.2, 1.0, 2.8, 0.0, 1.4, 0.0, 36.0], 1)
+Shot(95.6, [0.5, 1.36, 1.4, 0.0, 1.3, 0.0, 26.0], [0.25, 1.36, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(99.9, [-4.0, 1.6, 5.0, 1.0, 1.6, -2.0, 40.0], [-1.0, 1.4, 6.0, 1.0, 1.6, -2.0, 40.0], 1)
+Shot(104.6, [0.0, 2.2, 14.0, 0.0, 1.6, 8.0, 34.0], [0.0, 4.6, 43.0, 0.0, 4.4, 23.0, 34.0], 0)
+Shot(111.0, [-9.0, 1.6, 41.0, 0.0, 3.4, 23.0, 34.0], [-6.0, 2.4, 37.0, 0.0, 3.4, 23.0, 34.0], 0)
+Shot(117.2, [1.2, 1.7, 25.8, 0.0, 1.25, 22.6, 30.0], [0.6, 1.5, 24.7, 0.0, 1.25, 22.6, 30.0], 0)
+Shot(124.2, [0.6, 1.46, 24.3, 0.0, 1.3, 22.55, 26.0], [0.45, 1.43, 24.0, 0.0, 1.3, 22.55, 26.0], 0)
+Shot(129.9, [0.9, 1.7, 20.6, 0.0, 1.3, 24.0, 40.0], [0.6, 1.6, 20.9, 0.0, 1.3, 24.0, 40.0], 0)
+Shot(132.0, [0.0, 1.45, 25.2, 0.0, 1.25, 22.5, 30.0], [0.0, 1.42, 24.6, 0.0, 1.25, 22.5, 30.0], 0)
+Shot(135.4, [-1.0, 0.6, 2.8, 0.0, 1.5, 0.0, 40.0], [1.0, 0.8, 2.6, 0.0, 1.5, 0.0, 40.0], 1)
+Shot(141.2, [0.5, 1.36, 1.5, 0.0, 1.3, 0.0, 26.0], [0.2, 1.38, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(148.5, [3.0, 2.2, 5.0, 0.0, 1.2, 0.0, 38.0], [-3.0, 3.0, 6.0, 0.0, 1.2, 0.0, 38.0], 1)
+Shot(155.8, [0.5, 1.36, 1.4, 0.0, 1.3, 0.0, 26.0], [0.25, 1.36, 1.3, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(158.5, [0.0, 3.4, 27.0, 0.0, 4.5, 23.0, 34.0], [0.0, 30.0, 1100.0, 0.0, 4.5, 23.0, 34.0], 0)
+Shot(166.6, [0.3, 1.36, 1.45, 0.0, 1.3, 0.0, 26.0], [0.2, 1.36, 1.2, 0.0, 1.3, 0.0, 26.0], 1)
+Shot(173.7, [0.5, 1.42, 1.0, 0.0, 1.31, 0.0, 26.0], [0.44, 1.41, 0.88, 0.0, 1.31, 0.0, 26.0], 1)
+Shot(SONG_SECONDS, [2.0, 4.4, 47.0, 6.0, 4.2, 23.0, 34.0], [3.0, 4.9, 56.0, 7.6, 4.2, 23.0, 34.0], 0)
+Shot(FILM_SECONDS + 1, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0], 0)
+
+DIM eye_at AS ARRAY = [0.0, 2.2, 16.0]
+' The lyrics run through a small terminal window in the lower left: the
+' line she sings is typed at the bottom, the lines before it move up. The
+' window hangs in the street behind her. Every state of every line is a
+' label of its own, made before the film, so no text is set while it plays.
+DIM HUD_ROWS AS INTEGER = 5
+DIM HUD_WRAP AS INTEGER = 34
+DIM HUD_X0 AS DOUBLE = -1.71
+DIM HUD_Y0 AS DOUBLE = -0.93
+DIM HUD_W AS DOUBLE = 1.5
+DIM HUD_H AS DOUBLE = 0.55
+DIM HUD_PITCH AS DOUBLE = 0.086
+DIM hud_root AS INTEGER = 0
+DIM hud_letter AS DOUBLE = 0.06
+DIM hud_from AS ARRAY = []
+DIM hud_marks AS ARRAY = []
+DIM hud_ids AS ARRAY = []
+DIM hud_lit AS ARRAY = [0, 0, 0, 0, 0]
+
+SUB HudBar(mat AS INTEGER, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, z AS DOUBLE)
+    SCENE.ADD(hud_root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": w, "height": h}), "material": mat, "position": [x + w / 2, y + h / 2, z]}))
+ENDSUB
+
+' One row of the window: a label for the row after each of its words.
+SUB HudLine(words AS ARRAY, marks AS ARRAY)
+    DIM ids AS ARRAY = ZEROS([LEN(words)])
+    DIM text$ AS STRING = ">"
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(words) - 1
+        text$ = text$ + " " + words[k]
+        ids[k] = SCENE.CREATE("label", {"text": text$, "size": hud_letter, "color": [120, 900, 280], "opacity": 1, "resolution": 96, "visible": FALSE})
+        SCENE.ADD(hud_root, ids[k])
+    NEXT k
+    hud_from = APPEND(hud_from, marks[0])
+    hud_marks = APPEND(hud_marks, [marks])
+    hud_ids = APPEND(hud_ids, [ids])
+ENDSUB
+
+SUB BuildHud()
+    hud_root = SCENE.CREATE("group", {})
+    SCENE.ADD(eye, hud_root)
+    hud_letter = (HUD_W - 0.1) / (0.6 * (HUD_WRAP + 2))
+    DIM glass_mat AS INTEGER = SCENE.CREATE("basic", {"color": [2, 14, 7], "transparent": TRUE, "opacity": 0.5})
+    DIM edge_mat AS INTEGER = SCENE.CREATE("basic", {"color": [40, 420, 140]})
+    DIM bar_mat AS INTEGER = SCENE.CREATE("basic", {"color": [8, 70, 28], "transparent": TRUE, "opacity": 0.75})
+    HudBar(glass_mat, HUD_X0, HUD_Y0, HUD_W, HUD_H, 0.0)
+    HudBar(bar_mat, HUD_X0, HUD_Y0 + HUD_H - 0.07, HUD_W, 0.07, 0.001)
+    HudBar(edge_mat, HUD_X0, HUD_Y0, HUD_W, 0.006, 0.002)
+    HudBar(edge_mat, HUD_X0, HUD_Y0 + HUD_H - 0.006, HUD_W, 0.006, 0.002)
+    HudBar(edge_mat, HUD_X0, HUD_Y0, 0.006, HUD_H, 0.002)
+    HudBar(edge_mat, HUD_X0 + HUD_W - 0.006, HUD_Y0, 0.006, HUD_H, 0.002)
+    SCENE.ADD(hud_root, SCENE.CREATE("label", {"text": "atomia@door24: you_wrote_the_snow", "size": 0.04, "color": [110, 520, 190], "resolution": 96, "position": [HUD_X0 + 0.04, HUD_Y0 + HUD_H - 0.05, 0.003]}))
+    ' A line longer than the window is wide is cut in two at the blank
+    ' nearest to its middle.
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR k = 0 TO LEN(line_text) - 1
+        DIM words AS ARRAY = SPLIT(line_text[k], " ")
+        DIM marks AS ARRAY = line_marks[k]
+        DIM chars AS ARRAY = line_chars[k]
+        IF LEN(line_text[k]) > HUD_WRAP ANDALSO LEN(words) > 1 THEN
+            DIM cut AS INTEGER = 1
+            FOR j = 1 TO LEN(words) - 1
+                IF ABS(chars[j - 1] - LEN(line_text[k]) / 2) < ABS(chars[cut - 1] - LEN(line_text[k]) / 2) THEN cut = j
+            NEXT j
+            HudLine(TAKE(cut, words), TAKE(cut, marks))
+            HudLine(DROP(cut, words), DROP(cut, marks))
+        ELSE
+            HudLine(words, marks)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The credits roll in over the room once the song is over, and stay.
+DIM CREDIT_LINES AS ARRAY = ["You Wrote The Snow", "door 24", "sung by Atomia", "town, light and camera", "written in jdBasic", "drawn live, sixty pictures a second", "Merry Christmas", "READY."]
+DIM CREDIT_SIZE AS ARRAY = [0.125, 0.06, 0.075, 0.06, 0.06, 0.06, 0.1, 0.06]
+DIM CREDIT_Y AS ARRAY = [0.68, 0.53, 0.28, 0.1, 0.0, -0.1, -0.33, -0.5]
+DIM CREDIT_X AS DOUBLE = 1.08
+DIM credit_root AS INTEGER = 0
+DIM credit_ids AS ARRAY = ZEROS([8])
+
+SUB BuildCredits()
+    credit_root = SCENE.CREATE("group", {"visible": FALSE})
+    SCENE.ADD(eye, credit_root)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(CREDIT_LINES) - 1
+        DIM ink AS ARRAY = [110, 560, 200]
+        IF k = 0 ORELSE k = 7 THEN ink = [120, 900, 280]
+        IF k = 6 THEN ink = [900, 520, 200]
+        credit_ids[k] = SCENE.CREATE("label", {"text": CREDIT_LINES[k], "size": CREDIT_SIZE[k], "color": ink, "opacity": 0, "align": "center", "resolution": 96})
+        SCENE.ADD(credit_root, credit_ids[k])
+    NEXT k
+ENDSUB
+
+SUB Credits(seconds AS DOUBLE, half AS DOUBLE)
+    SCENE.SET(credit_root, "visible", seconds >= SONG_SECONDS)
+    IF seconds < SONG_SECONDS THEN EXITSUB
+    SCENE.SET(credit_root, "position", [0.0, 0.0, -1.0])
+    SCENE.SET(credit_root, "scale", [half, half, half])
+    DIM share AS DOUBLE = CLAMP((seconds - SONG_SECONDS - 0.6) / 5.4, 0, 1)
+    DIM below AS DOUBLE = 2.0 * (1 - share) * (1 - share)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(CREDIT_LINES) - 1
+        DIM y AS DOUBLE = CREDIT_Y[k] - below
+        DIM shows AS DOUBLE = CLAMP((y + 1.02) / 0.2, 0, 1)
+        IF k = 7 THEN shows = IIF(seconds > SONG_SECONDS + 6.6 ANDALSO INT(seconds * 2) MOD 2 = 0, 1.0, IIF(seconds > SONG_SECONDS + 6.6, 0.45, 0.0))
+        SCENE.SET(credit_ids[k], "position", [CREDIT_X, y, 0.0])
+        SCENE.SET(credit_ids[k], "opacity", shows)
+    NEXT k
+ENDSUB
+
+' The window at a time, half the height of the picture at distance 1 and
+' the distance from the camera it hangs at.
+SUB Hud(seconds AS DOUBLE, half AS DOUBLE, away AS DOUBLE)
+    SCENE.SET(hud_root, "visible", show_line ANDALSO seconds < SONG_SECONDS)
+    IF NOT show_line ORELSE seconds >= SONG_SECONDS THEN EXITSUB
+    SCENE.SET(hud_root, "position", [0.0, 0.0, 0 - away])
+    SCENE.SET(hud_root, "scale", [half * away, half * away, half * away])
+    DIM newest AS INTEGER = -1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(hud_from) - 1
+        IF seconds >= hud_from[k] - 0.15 THEN newest = k
+    NEXT k
+    DIM slide AS DOUBLE = 0.0
+    IF newest >= 0 THEN slide = 1 - Fade(seconds, hud_from[newest] - 0.15, hud_from[newest] + 0.2)
+    DIM wanted AS ARRAY = [0, 0, 0, 0, 0]
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO HUD_ROWS - 1
+        IF newest - j < 0 THEN CONTINUEFOR
+        DIM ids AS ARRAY = hud_ids[newest - j]
+        DIM typed AS INTEGER = LEN(ids) - 1
+        IF j = 0 THEN
+            DIM marks AS ARRAY = hud_marks[newest]
+            typed = 0
+            FOR k = 0 TO LEN(marks) - 1
+                IF seconds >= marks[k] - 0.1 THEN typed = k
+            NEXT k
+        ENDIF
+        wanted[j] = ids[typed]
+        DIM row AS DOUBLE = j - slide
+        DIM fade_share AS DOUBLE = IIF(j = 0, 1.0, IIF(j = 1, 0.5 + 0.5 * slide, 0.5))
+        SCENE.SET(wanted[j], "position", [HUD_X0 + 0.05, HUD_Y0 + 0.05 + row * HUD_PITCH, 0.003])
+        SCENE.SET(wanted[j], "opacity", CLAMP(1 + 2.5 * row, 0, 1) * CLAMP(HUD_ROWS - 1 - row, 0, 1) * fade_share)
+    NEXT j
+    FOR j = 0 TO HUD_ROWS - 1
+        IF hud_lit[j] <> 0 ANDALSO FIND_IN_ARRAY(wanted, hud_lit[j]) < 0 THEN SCENE.SET(hud_lit[j], "visible", FALSE)
+    NEXT j
+    FOR j = 0 TO HUD_ROWS - 1
+        IF wanted[j] <> 0 THEN SCENE.SET(wanted[j], "visible", TRUE)
+    NEXT j
+    hud_lit = wanted
+ENDSUB
+
+
+SUB Camera(seconds AS DOUBLE)
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = 0
+    FOR k = 0 TO LEN(SHOTS) - 2
+        IF seconds >= SHOTS[k][0] THEN n = k
+    NEXT k
+    DIM shot AS ARRAY = SHOTS[n]
+    DIM share AS DOUBLE = CLAMP((seconds - shot[0]) / (SHOTS[n + 1][0] - shot[0]), 0, 1)
+    DIM glide AS DOUBLE = share * share * (3 - 2 * share) * 0.5 + share * 0.5
+    ' The way out to the other screens grows with the distance.
+    IF shot[10] > 500 THEN glide = (120 ^ share - 1) / 119
+    DIM pose AS ARRAY = ZEROS([7])
+    FOR k = 0 TO 6
+        pose[k] = shot[1 + k] + (shot[8 + k] - shot[1 + k]) * glide
+    NEXT k
+    DIM hz AS DOUBLE = IIF(shot[15] > 0, HerZ(seconds), 0.0)
+    DIM far AS DOUBLE = SQR((pose[0] - pose[3]) ^ 2 + (pose[1] - pose[4]) ^ 2 + (pose[2] - pose[5]) ^ 2)
+    DIM half AS DOUBLE = TAN(RADIANS(pose[6] / 2))
+    ' In her shots she stands right of the middle, clear of the lyrics.
+    DIM aside AS DOUBLE = 0.0
+    IF shot[15] > 0 ANDALSO show_line THEN aside = -0.32 * far * half * view_w / view_h
+    ' The glitch of "my world fell down" shakes the picture.
+    DIM quake AS DOUBLE = Fade(seconds, 80.3, 80.7) * (1 - Fade(seconds, 81.9, 82.4)) * 0.03
+    eye_at = [pose[0] + aside + quake * SIN(seconds * 61), pose[1] + quake * SIN(seconds * 47), pose[2] + hz]
+    SCENE.SET(eye, "position", eye_at)
+    SCENE.SET(eye, "lookat", [pose[3] + aside, pose[4], pose[5] + hz])
+    SCENE.SET(eye, "fov", pose[6])
+    DIM near_shot AS BOOLEAN = shot[15] > 0 ANDALSO far < 2.2
+    SCENE.SET(eye, "aperture", IIF(near_shot, 0.9, 0.0) * blur_scale)
+    SCENE.SET(eye, "focus", MAX([far, 0.2]))
+    ' The window of the lyrics hangs half a step behind her where she is
+    ' near, and above the ground.
+    DIM her_far AS DOUBLE = SQR(eye_at[0] ^ 2 + (eye_at[1] - 1.2) ^ 2 + (eye_at[2] - HerZ(seconds)) ^ 2)
+    DIM away AS DOUBLE = 1.0
+    IF her_far < 7 THEN
+        away = her_far + 0.5
+        DIM ahead_y AS DOUBLE = (pose[4] - pose[1]) / MAX([far, 0.01])
+        DIM slope AS DOUBLE = ahead_y - 0.96 * half * SQR(MAX([1 - ahead_y * ahead_y, 0.0]))
+        IF slope < 0 THEN away = MIN([away, (eye_at[1] - 0.08) / (0 - slope)])
+        away = MAX([away, 0.3])
+    ENDIF
+    Hud(seconds, half, away)
+    Credits(seconds, half)
+ENDSUB
+
+' ---------------------------------------------------------------- the film
+
+DIM LIT_AT AS ARRAY = [0.0, 5.0, 8.5, 13.0, 26.0, 34.0, 37.4, 39.8, 80.3, 80.8, 81.6, 82.4, 111.0, 114.0, 135.0, 136.6, 168.5, 170.6, 176.5, 177.4, 178.0, 180.0]
+DIM LIT_TO AS ARRAY = [0.0, 0.0, 0.04, 0.1, 0.14, 0.3, 0.34, 1.0, 1.0, 0.3, 0.2, 1.0, 1.0, 0.72, 0.72, 1.0, 1.0, 0.16, 0.16, 0.62, 0.62, 1.0]
+DIM SNOW_AT AS ARRAY = [0.0, 49.4, 53.0, 80.3, 81.0, 87.0, 90.5, 165.0, 178.0]
+DIM SNOW_TO AS ARRAY = [0.0, 0.0, 0.55, 0.55, 0.4, 0.5, 1.0, 1.0, 0.8]
+
+SUB FilmFrame(seconds AS DOUBLE)
+    SCENE.TIME(seconds)
+    Her(seconds)
+    Camera(seconds)
+    DIM lit AS DOUBLE = Along(LIT_AT, LIT_TO, seconds)
+    DIM level AS DOUBLE = Track(song_level, seconds)
+    DIM green AS DOUBLE = Fade(seconds, 176.6, 177.5)
+    DIM outside AS DOUBLE = IIF(eye_at[2] > GLASS.PANE_Z - 0.4, 1.0, 0.0)
+    ' She is seen through the glass from her side too.
+    IF seconds >= 129.9 ANDALSO seconds < 132.0 THEN outside = 1.0
+
+    ground{"lit"} = lit
+    ground{"level"} = level
+    ground{"green"} = green
+    ground{"eye"} = eye_at
+    BOARD.FRAME(ground, seconds)
+    houses{"lit"} = lit
+    houses{"level"} = level
+    TOWN.FRAME(houses, seconds)
+    lamps{"eye"} = eye_at
+    lamps{"lit"} = lit
+    lamps{"level"} = level
+    lamps{"green"} = green
+    lamps{"snow"} = Along(SNOW_AT, SNOW_TO, seconds)
+    GLOW.FRAME(lamps, seconds)
+    ride{"lit"} = MIN([Fade(seconds, 37.4, 43.0), lit])
+    ride{"level"} = level
+    CAROUSEL.FRAME(ride, seconds)
+    heaven{"written"} = (seconds - 43.8) / 4.5
+    heaven{"written"} = CLAMP(heaven{"written"}, 0, 1)
+    heaven{"rise"} = Fade(seconds, 82.4, 86.0)
+    heaven{"level"} = level
+    SKY.FRAME(heaven, seconds)
+    pane{"outside"} = outside
+    pane{"lit"} = lit
+    pane{"many"} = Fade(seconds, 158.5, 161.0) * (1 - Fade(seconds, 166.3, 166.6))
+    pane{"typing"} = IIF(seconds < 9 ORELSE (seconds >= 18.6 ANDALSO seconds < 23.3), 5.5, 0.0)
+    pane{"touch_at"} = [0.12, 1.17]
+    pane{"touch_time"} = IIF(seconds < 131.9, 121.9, -100.0)
+    GLASS.FRAME(pane, seconds)
+
+    ' The sky turns from black to the blue of midnight; outside the glass
+    ' the room stays black and nothing hazes.
+    DIM blue AS DOUBLE = Fade(seconds, 39.6, 43.5) * (1 - outside)
+    SCENE.SET(world, "background", [3 * blue, 6 * blue, 24 * blue])
+    SCENE.SET(world, "fogcolor", [2 * blue, 4 * blue, 16 * blue])
+    SCENE.SET(world, "fognear", IIF(outside > 0, 3000.0, 60.0))
+    SCENE.SET(world, "fogfar", IIF(outside > 0, 6000.0, 300.0))
+    SCENE.SET(sky_light, "intensity", 0.07 + 0.11 * lit)
+    SCENE.SET(world, "environmentintensity", 0.12 + 0.88 * lit)
+    SCENE.SET(moon_light, "intensity", 0.08 + 0.14 * lit + 0.06 * heaven{"rise"})
+    SCENE.SET(her_light, "intensity", 0.55 - 0.3 * lit)
+    SCENE.SET(eye, "exposure", Fade(seconds, 0.0, 2.5) * (1 - Fade(seconds, 177.7, 178.0) * (1 - Fade(seconds, 178.2, 179.4))) * (1 - Fade(seconds, FILM_SECONDS - 1.2, FILM_SECONDS - 0.1)) * (1 - 0.2 * lit))
+ENDSUB
+
+' A key of the viewer: a window of the town goes on, a key of the keyboard
+' in front of the glass goes down; SPACE throws snow.
+SUB FilmKey(key_name$ AS STRING, seconds AS DOUBLE)
+    IF key_name$ = "L" THEN show_line = NOT show_line
+    presses = presses + 1
+    DIM pick AS INTEGER = CINT(ABS(SIN(presses * 12.9898 + LEN(key_name$)) * 43758.5453)) MOD 100000
+    TOWN.FLASH(houses, pick, seconds)
+    GLASS.PRESS(pane, pick, seconds)
+    IF key_name$ = "SPACE" THEN GLOW.BURST(lamps, [0.0, 2.6, HerZ(seconds) + 0.6], seconds)
+ENDSUB
+
+' ---------------------------------------------------------------- player
+
+
+' The window fills the display in a display mode of its own size: the film
+' is drawn at view_w x view_h and the display scales it up.
+DECLARE FUNC SdlWindow LIB "SDL3" ALIAS "SDL_GL_GetCurrentWindow" () AS INTEGER
+DECLARE FUNC SdlDisplay LIB "SDL3" ALIAS "SDL_GetDisplayForWindow" (win AS INTEGER) AS INTEGER
+DECLARE FUNC SdlClosestMode LIB "SDL3" ALIAS "SDL_GetClosestFullscreenDisplayMode" (display AS INTEGER, w AS INTEGER, h AS INTEGER, refresh AS DOUBLE, dense AS INTEGER, mode AS ARRAY) AS ARRAY
+DECLARE FUNC SdlSetMode LIB "SDL3" ALIAS "SDL_SetWindowFullscreenMode" (win AS INTEGER, mode AS ARRAY) AS ARRAY
+DECLARE FUNC SdlFullscreen LIB "SDL3" ALIAS "SDL_SetWindowFullscreen" (win AS INTEGER, flag AS INTEGER) AS INTEGER
+DECLARE FUNC SdlSync LIB "SDL3" ALIAS "SDL_SyncWindow" (win AS INTEGER) AS INTEGER
+DIM full_now AS BOOLEAN = FALSE
+SUB FillDisplay(flag AS BOOLEAN)
+    DIM win AS INTEGER = SdlWindow()
+    IF flag THEN
+        DIM found AS ARRAY = SdlClosestMode(SdlDisplay(win), view_w, view_h, 0.0, 0, ZEROS([8]))
+        IF found[0] <> 0 THEN SdlSetMode(win, found[1])
+    ENDIF
+    SdlFullscreen(win, IIF(flag, 1, 0))
+    SdlSync(win)
+    full_now = flag
+ENDSUB
+DIM running AS BOOLEAN = TRUE
+DIM now_seconds AS DOUBLE = 0
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "F11" THEN
+        FillDisplay(NOT full_now)
+    ELSEIF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$, now_seconds)
+    ENDIF
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+IF run_mode$ = "EXPORT" THEN
+    BuildWorld()
+    PRINT "world built after "; TICK() - load_started; " ms"
+    DIM frames_dir$ AS STRING = "tmp/door24_v3/frames"
+    IF GETENV$("FILM_OUT") <> "" THEN frames_dir$ = GETENV$("FILM_OUT")
+    MKDIR frames_dir$
+    DIM frame_first AS INTEGER = 0
+    DIM frame_last AS INTEGER = INT(FILM_SECONDS * 60) - 1
+    IF GETENV$("FILM_FRAMES") <> "" THEN
+        DIM frame_span AS ARRAY = SPLIT(GETENV$("FILM_FRAMES"), ",")
+        frame_first = CINT(frame_span[0])
+        frame_last = CINT(frame_span[1])
+    ENDIF
+    exporting = TRUE
+    DIM frame_k AS INTEGER = 0
+    ' The frames before the first, so her moods have begun.
+    FOR frame_k = MAX([frame_first - 90, 0]) TO frame_first - 1
+        FilmFrame(frame_k / 60)
+    NEXT frame_k
+    DIM export_began AS DOUBLE = TICK()
+    DIM written AS INTEGER = 0
+    FOR frame_k = frame_first TO frame_last
+        FilmFrame(frame_k / 60)
+        SCENE.SNAPSHOT(world, eye, frames_dir$ + "/f" + FORMAT$("{:05d}", frame_k) + ".png", view_w, view_h)
+        written = written + 1
+        IF written MOD 10 = 0 THEN NoteStats()
+        IF written MOD 300 = 0 THEN PRINT "frame "; frame_k; " of "; frame_last; ", "; (TICK() - export_began) / written; " ms each"
+    NEXT frame_k
+    PrintStats()
+    PRINT "frames written: "; written; ", "; (TICK() - export_began) / MAX([written, 1]); " ms each"
+    END
+ENDIF
+
+IF run_mode$ = "STILLS" THEN
+    BuildWorld()
+    PRINT "world built after "; TICK() - load_started; " ms"
+    MKDIR FOLDER$ + "stills"
+    DIM wanted$ AS STRING = default_at$
+    IF GETENV$("FILM_AT") <> "" THEN wanted$ = GETENV$("FILM_AT")
+    DIM still_at AS ARRAY = SPLIT(wanted$, ",")
+    ' FILM_KEYS: keys pressed before the stills, as second:KEY, comma separated.
+    IF GETENV$("FILM_KEYS") <> "" THEN
+        DIM typed_keys AS ARRAY = SPLIT(GETENV$("FILM_KEYS"), ",")
+        DIM key_k AS INTEGER = 0
+        FOR key_k = 0 TO LEN(typed_keys) - 1
+            DIM key_parts AS ARRAY = SPLIT(typed_keys[key_k], ":")
+            FilmKey(key_parts[1], VAL(key_parts[0]))
+        NEXT key_k
+    ENDIF
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    DIM still_k AS INTEGER = 0
+    FOR still_k = 0 TO LEN(still_at) - 1
+        DIM still_s AS DOUBLE = VAL(still_at[still_k])
+        ' A second before it and the frame before it, so a mood has begun.
+        FilmFrame(MAX([still_s - 1, 0]))
+        FilmFrame(MAX([still_s - 1 / 60, 0]))
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(still_s)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        SCENE.SNAPSHOT(world, eye, FOLDER$ + "stills/s" + FORMAT$("{:06.2f}", still_s) + ".png", view_w, view_h)
+        NoteStats()
+        DIM seen AS MAP = SCENE.STATS()
+        PRINT "second "; still_s; ": draw_calls "; seen{"draw_calls"}; ", triangles "; seen{"triangles"}; ", gpu_ms "; seen{"gpu_ms"}; ", script "; took; " ms"
+    NEXT still_k
+    PrintStats()
+    PRINT "stills: "; LEN(still_at); ", script time per frame "; spent / MAX([LEN(still_at), 1]); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+IF GETENV$("FILM_FULL") = "1" THEN
+    TRY
+        FillDisplay(TRUE)
+    CATCH
+        PRINT "no fullscreen: "; ERRMSG$
+    ENDTRY
+ENDIF
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+FilmFrame(0)
+SCENE.PRELOAD(world, eye, {"lens": ["aperture"]})
+PRINT "show starts after "; TICK() - load_started; " ms"
+
+DIM first_second AS DOUBLE = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_second = VAL(GETENV$("FILM_FROM"))
+DIM keep_tail AS BOOLEAN = GETENV$("FILM_TAIL") = "1"
+' How loud the music is at a time, 0 to 128. The song goes silent after
+' its last sung line; its opening bars come back softly under the credits.
+FUNC MusicLevel(seconds AS DOUBLE) AS INTEGER
+    IF keep_tail THEN RETURN 128
+    IF seconds < REPRISE_AT THEN RETURN INT(128 * (1 - Fade(seconds, 176.98, 177.12)))
+    RETURN INT(70 * Fade(seconds, REPRISE_AT, REPRISE_AT + 0.8) * (1 - Fade(seconds, FILM_SECONDS - 3.2, FILM_SECONDS - 0.6)))
+ENDFUNC
+
+DIM with_sound AS BOOLEAN = GETENV$("FILM_MUTE") <> "1" ANDALSO first_second = 0
+DIM song_file$ AS STRING = FOLDER$ + "assets/you_wrote_the_snow.mp3"
+IF GETENV$("FILM_SONG") <> "" THEN song_file$ = GETENV$("FILM_SONG")
+DIM sync_ms AS DOUBLE = 60
+IF GETENV$("FILM_SYNC") <> "" THEN sync_ms = VAL(GETENV$("FILM_SYNC"))
+DIM music AS INTEGER = 0
+IF with_sound ANDALSO NOT FILE.EXISTS(song_file$) THEN
+    PRINT "no song at "; song_file$; ": the film runs silent"
+    with_sound = FALSE
+ENDIF
+IF with_sound THEN
+    AUDIO.INIT
+    music = AUDIO.LOADMUS(song_file$)
+    AUDIO.PLAYMUS(music, 0)
+ENDIF
+DIM reprise_on AS BOOLEAN = FALSE
+DIM loud AS INTEGER = 128
+DIM live_stats AS BOOLEAN = GETENV$("FILM_STATS") = "1"
+DIM show_started AS DOUBLE = TICK() + IIF(with_sound, sync_ms, 0)
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_at AS DOUBLE = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DO WHILE running
+    now_seconds = MAX([first_second + (TICK() - show_started) / 1000, 0])
+    IF now_seconds >= FILM_SECONDS THEN EXITDO
+    IF with_sound THEN
+        IF now_seconds >= REPRISE_AT ANDALSO NOT reprise_on ANDALSO NOT keep_tail THEN
+            AUDIO.VOLUMEMUS(0)
+            AUDIO.PLAYMUS(music, 0)
+            reprise_on = TRUE
+            loud = 0
+        ENDIF
+        IF MusicLevel(now_seconds) <> loud THEN
+            loud = MusicLevel(now_seconds)
+            AUDIO.VOLUMEMUS(loud)
+        ENDIF
+    ENDIF
+    DIM frame_began AS DOUBLE = TICK()
+    FilmFrame(now_seconds)
+    DIM frame_took AS DOUBLE = TICK() - frame_began
+    script_ms = script_ms + frame_took
+    IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    DIM flipped AS DOUBLE = TICK()
+    IF shown > 2 THEN
+        IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+        IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+        IF flipped - last_flip > slowest THEN
+            slowest = flipped - last_flip
+            slowest_at = now_seconds
+        ENDIF
+    ENDIF
+    frame_ms = frame_ms + (flipped - last_flip - frame_ms) * 0.1
+    last_flip = flipped
+    shown = shown + 1
+    IF live_stats ANDALSO shown MOD 120 = 60 THEN NoteStats()
+LOOP
+DIM played AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; played; " s ("; shown / MAX([played, 0.001]); " per second), up to second "; now_seconds
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at second "; slowest_at
+PRINT "script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF with_sound THEN AUDIO.STOPMUS
+GL.CLOSE()

@@ -1,0 +1,1818 @@
+' board.jdb - the ground of the film "Door 24 v3": a wet circuit board, gold
+' on dark, that a street of computer parts stands on.
+'
+'   DIM rig AS MAP = BOARD.BUILD(parent)
+'   BOARD.FRAME(rig, seconds)
+'
+' The board reaches from x = -24 to 24 and from z = 22 to -44. The street is
+' the strip x = -3..3: copper traces in bundles with 45 degree bends, vias,
+' pads, flat parts, and a BGA footprint around (0, 5.5). Beside it the board
+' goes on, darker and greener, under the houses. Loose parts lie in the near
+' strips: resistors, DIP chips, standing capacitors and a toroid coil.
+'
+' All flat copper is one geometry of quads with vertex colours, all flat
+' print another; everything with a body is an instanced mesh. BUILD routes
+' the traces zone by zone: a sweep along a zone keeps bundles of parallel
+' lanes alive, lets them jog sideways by 45 degrees where the lanes beside
+' them are free, and ends them in rows of vias in front of anything that
+' was placed before.
+'
+' The wet look: the materials are smooth, one warm lamp low at the far end
+' of the street draws a span_u glare along it, and the mirror images of the
+' lamps and windows are painted: for each light a streak on the ground
+' between its foot and the camera, where its mirror image lies.
+'
+' The rig map, written by the film before FRAME:
+'   "lit"    0..1  lamp k of a side is mirrored when lit > (16 - k) / 17 * 0.6,
+'                  the windows follow from the far end toward the camera
+'   "level"  0..1  loudness, a faint pulse of the mirror images
+'   "green"  0..1  at 1 every lamp streak is green
+'   "eye"    [x, y, z] of the camera; the mirror images lie toward it
+'   "glare"  0..1  share of the lamp at the far end of the street
+'   "fill"   0..1  share of the warm lamp over the near field
+'   "far"    1 draws the copper of the far street as shapes, 0 leaves it to
+'            the picture on the sheet, -1 (the start) decides by the camera
+
+OPTION "EXPLICIT"
+EXPORT MODULE BOARD
+
+DIM SEG_MAX AS INTEGER = 90000
+DIM RECT_MAX AS INTEGER = 60000
+DIM DISC_MAX AS INTEGER = 30000
+DIM POOL_ROWS AS INTEGER = 40000
+DIM SLOT_MAX AS INTEGER = 96
+DIM POINT_MAX AS INTEGER = 40
+DIM KO_MAX AS INTEGER = 3000
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM ASSETS$ AS STRING = "jdb/films/door24_v3/assets/"
+DIM WET_TILE AS DOUBLE = 6.0
+' The street strip, and the z beyond which its flat copper is drawn from
+' the picture alone while the camera is far away.
+DIM STREET_X0 AS DOUBLE = -3.0
+DIM STREET_X1 AS DOUBLE = 3.0
+DIM STREET_Z0 AS DOUBLE = -36.0
+DIM STREET_Z1 AS DOUBLE = 20.0
+DIM FAR_CUT AS DOUBLE = -22.05
+DIM baking AS BOOLEAN = FALSE
+
+DIM LAMP_TINTS AS ARRAY = [255, 150, 30, 255, 225, 50, 255, 45, 35, 60, 255, 90]
+DIM GREEN_TINT AS ARRAY = [60, 255, 90]
+' The colours of resistor bands 0 to 9, and gold.
+DIM BAND_TINTS AS ARRAY = [22, 22, 22, 112, 62, 30, 204, 40, 36, 236, 122, 30, 240, 206, 50, 50, 150, 70, 50, 80, 200, 150, 70, 190, 130, 130, 130, 240, 240, 236, 206, 164, 62]
+DIM GOLD_TINTS AS ARRAY = [250, 192, 84, 236, 176, 70, 196, 142, 56, 150, 100, 46, 255, 214, 120]
+DIM SIDE_TINTS AS ARRAY = [186, 178, 84, 140, 150, 72, 104, 122, 62, 236, 184, 80, 76, 100, 54]
+
+' ---------------------------------------------------------------- flat pools
+
+' Straight pieces of trace: both ends, width, height of the top, colour,
+' whether the edges are bevelled, and the layer (0 copper, 1 print).
+DIM sg_x0 AS ARRAY = []
+DIM sg_z0 AS ARRAY = []
+DIM sg_x1 AS ARRAY = []
+DIM sg_z1 AS ARRAY = []
+DIM sg_w AS ARRAY = []
+DIM sg_y AS ARRAY = []
+DIM sg_r AS ARRAY = []
+DIM sg_g AS ARRAY = []
+DIM sg_b AS ARRAY = []
+DIM sg_bev AS ARRAY = []
+DIM sg_layer AS ARRAY = []
+DIM sg_n AS INTEGER = 0
+
+' Flat rectangles: centre, half sizes, turn in degrees, height, colour, layer.
+DIM rc_x AS ARRAY = []
+DIM rc_z AS ARRAY = []
+DIM rc_hx AS ARRAY = []
+DIM rc_hz AS ARRAY = []
+DIM rc_turn AS ARRAY = []
+DIM rc_y AS ARRAY = []
+DIM rc_r AS ARRAY = []
+DIM rc_g AS ARRAY = []
+DIM rc_b AS ARRAY = []
+DIM rc_layer AS ARRAY = []
+DIM rc_n AS INTEGER = 0
+
+' Flat octagons: centre, radius, height, colour, layer.
+DIM dc_x AS ARRAY = []
+DIM dc_z AS ARRAY = []
+DIM dc_rad AS ARRAY = []
+DIM dc_y AS ARRAY = []
+DIM dc_r AS ARRAY = []
+DIM dc_g AS ARRAY = []
+DIM dc_b AS ARRAY = []
+DIM dc_layer AS ARRAY = []
+DIM dc_n AS INTEGER = 0
+
+DIM ink_r AS DOUBLE = 255
+DIM ink_g AS DOUBLE = 255
+DIM ink_b AS DOUBLE = 255
+DIM roll_n AS INTEGER = 0
+
+' ---------------------------------------------------------------- instance pool
+
+DIM pool AS ARRAY = []
+DIM pool_tint AS ARRAY = []
+DIM pool_kind AS ARRAY = []
+DIM pool_n AS INTEGER = 0
+DIM kind_geo AS ARRAY = ZEROS([64])
+DIM kind_mat AS ARRAY = ZEROS([64])
+DIM kind_plain AS ARRAY = ZEROS([64])
+DIM kind_count AS ARRAY = ZEROS([64])
+DIM kind_n AS INTEGER = 0
+
+DIM K_BUMP AS INTEGER = 0
+DIM K_SLAB AS INTEGER = 0
+DIM K_TIN AS INTEGER = 0
+DIM K_SHADE AS INTEGER = 0
+DIM K_SOLDER AS INTEGER = 0
+DIM K_RBODY AS INTEGER = 0
+DIM K_RBAND AS INTEGER = 0
+DIM K_LEG AS INTEGER = 0
+DIM K_LEGFREE AS INTEGER = 0
+DIM K_DIP AS INTEGER = 0
+DIM K_DIPLEG AS INTEGER = 0
+DIM K_PRINT_A AS INTEGER = 0
+DIM K_PRINT_B AS INTEGER = 0
+DIM K_DOT AS INTEGER = 0
+DIM K_CAP AS INTEGER = 0
+DIM K_CAPTOP AS INTEGER = 0
+DIM K_CAPBAND AS INTEGER = 0
+DIM K_CAN AS INTEGER = 0
+
+' ---------------------------------------------------------------- routing state
+
+' Rectangles in the world that no trace may cross.
+DIM ko_x0 AS ARRAY = []
+DIM ko_x1 AS ARRAY = []
+DIM ko_z0 AS ARRAY = []
+DIM ko_z1 AS ARRAY = []
+DIM ko_n AS INTEGER = 0
+
+' The frame of the zone being routed: origin and the unit vectors of u
+' (along the sweep) and v (across it) in the world.
+DIM fr_ox AS DOUBLE = 0
+DIM fr_oz AS DOUBLE = 0
+DIM fr_ux AS DOUBLE = 0
+DIM fr_uz AS DOUBLE = 0
+DIM fr_vx AS DOUBLE = 0
+DIM fr_vz AS DOUBLE = 0
+
+' How a zone is drawn: trace width, heights, bevel, via holes, colours.
+DIM zn_pitch AS DOUBLE = 0.07
+DIM zn_w AS DOUBLE = 0.032
+DIM zn_y AS DOUBLE = 0.006
+DIM zn_bev AS DOUBLE = 1
+DIM zn_holes AS DOUBLE = 1
+DIM zn_tints AS ARRAY = []
+DIM zn_tint_n AS INTEGER = 5
+
+' The bundles a sweep keeps alive.
+DIM act_on AS ARRAY = []
+DIM act_lo AS ARRAY = []
+DIM act_lanes AS ARRAY = []
+DIM act_left AS ARRAY = []
+DIM act_slope AS ARRAY = []
+DIM act_jog AS ARRAY = []
+DIM act_dir AS ARRAY = []
+DIM act_wait AS ARRAY = []
+DIM act_np AS ARRAY = []
+DIM act_tint AS ARRAY = []
+DIM act_cap AS ARRAY = []
+DIM act_pts AS ARRAY = []
+
+' ---------------------------------------------------------------- what FRAME moves
+
+DIM board_root AS INTEGER = 0
+DIM gold_mat AS INTEGER = 0
+DIM base_mat AS INTEGER = 0
+DIM street_mat AS INTEGER = 0
+DIM far_group AS INTEGER = 0
+DIM glare_lamp AS INTEGER = 0
+DIM fill_lamp AS INTEGER = 0
+DIM streak_mesh AS INTEGER = 0
+DIM pool_mesh AS INTEGER = 0
+DIM led_mat AS INTEGER = 0
+DIM glint_node AS INTEGER = 0
+DIM glint_phase AS ARRAY = []
+DIM glint_rate AS ARRAY = []
+DIM glint_from AS ARRAY = []
+DIM glint_n AS INTEGER = 0
+
+' The lights that mirror in the board: place, height, colour, strength,
+' the value of "lit" they come on at and the span they fade in over,
+' whether they are street lamps, and the width of their mirror image.
+DIM src_x AS ARRAY = []
+DIM src_y AS ARRAY = []
+DIM src_z AS ARRAY = []
+DIM src_r AS ARRAY = []
+DIM src_g AS ARRAY = []
+DIM src_b AS ARRAY = []
+DIM src_gain AS ARRAY = []
+DIM src_from AS ARRAY = []
+DIM src_span AS ARRAY = []
+DIM src_lamp AS ARRAY = []
+DIM src_wide AS ARRAY = []
+DIM src_phase AS ARRAY = []
+DIM src_n AS INTEGER = 0
+DIM src_nought AS ARRAY = []
+' What turns a street lamp green: the way from its colour to the green.
+DIM src_dr AS ARRAY = []
+DIM src_dg AS ARRAY = []
+DIM src_db AS ARRAY = []
+DIM lamp_rows AS ARRAY = []
+
+' ---------------------------------------------------------------- helpers
+
+FUNC Roll() AS DOUBLE
+    roll_n = roll_n + 1
+    DIM v AS DOUBLE = SIN(roll_n * 12.9898 + 4.1) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+FUNC Between(low AS DOUBLE, high AS DOUBLE) AS DOUBLE
+    RETURN low + (high - low) * Roll()
+ENDFUNC
+
+FUNC Pick(n AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = INT(Roll() * n)
+    IF k >= n THEN k = n - 1
+    RETURN k
+ENDFUNC
+
+SUB Ink(r AS DOUBLE, g AS DOUBLE, b AS DOUBLE)
+    ink_r = r
+    ink_g = g
+    ink_b = b
+ENDSUB
+
+SUB InkOf(table AS ARRAY, no AS INTEGER, factor AS DOUBLE)
+    ink_r = CLAMP(table[no * 3] * factor, 0, 255)
+    ink_g = CLAMP(table[no * 3 + 1] * factor, 0, 255)
+    ink_b = CLAMP(table[no * 3 + 2] * factor, 0, 255)
+ENDSUB
+
+SUB Seg(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE, w AS DOUBLE, y AS DOUBLE, bev AS DOUBLE, layer AS INTEGER)
+    IF sg_n >= SEG_MAX THEN RETURN
+    IF ABS(x1 - x0) + ABS(z1 - z0) < 0.0005 THEN RETURN
+    sg_x0[sg_n] = x0
+    sg_z0[sg_n] = z0
+    sg_x1[sg_n] = x1
+    sg_z1[sg_n] = z1
+    sg_w[sg_n] = w
+    sg_y[sg_n] = y
+    sg_r[sg_n] = ink_r
+    sg_g[sg_n] = ink_g
+    sg_b[sg_n] = ink_b
+    sg_bev[sg_n] = bev
+    sg_layer[sg_n] = layer
+    sg_n = sg_n + 1
+ENDSUB
+
+SUB Tile(x AS DOUBLE, z AS DOUBLE, hx AS DOUBLE, hz AS DOUBLE, turn AS DOUBLE, y AS DOUBLE, layer AS INTEGER)
+    IF rc_n >= RECT_MAX THEN RETURN
+    rc_x[rc_n] = x
+    rc_z[rc_n] = z
+    rc_hx[rc_n] = hx
+    rc_hz[rc_n] = hz
+    rc_turn[rc_n] = turn
+    rc_y[rc_n] = y
+    rc_r[rc_n] = ink_r
+    rc_g[rc_n] = ink_g
+    rc_b[rc_n] = ink_b
+    rc_layer[rc_n] = layer
+    rc_n = rc_n + 1
+ENDSUB
+
+SUB Disc(x AS DOUBLE, z AS DOUBLE, rad AS DOUBLE, y AS DOUBLE, layer AS INTEGER)
+    IF dc_n >= DISC_MAX THEN RETURN
+    dc_x[dc_n] = x
+    dc_z[dc_n] = z
+    dc_rad[dc_n] = rad
+    dc_y[dc_n] = y
+    dc_r[dc_n] = ink_r
+    dc_g[dc_n] = ink_g
+    dc_b[dc_n] = ink_b
+    dc_layer[dc_n] = layer
+    dc_n = dc_n + 1
+ENDSUB
+
+' A via: a ring of copper and, in the near field, its dark hole.
+SUB Via(x AS DOUBLE, z AS DOUBLE, rad AS DOUBLE, y AS DOUBLE, hole AS DOUBLE)
+    Disc(x, z, rad, y, 0)
+    IF hole > 0 THEN
+        DIM r AS DOUBLE = ink_r
+        DIM g AS DOUBLE = ink_g
+        DIM b AS DOUBLE = ink_b
+        Ink(10, 8, 6)
+        Tile(x, z, rad * 0.4, rad * 0.4, 45.0, y + 0.0015, 1)
+        Ink(r, g, b)
+    ENDIF
+ENDSUB
+
+' A thin frame of print around a rectangle.
+SUB Outline(x AS DOUBLE, z AS DOUBLE, hx AS DOUBLE, hz AS DOUBLE, thick AS DOUBLE, y AS DOUBLE)
+    Tile(x, z - hz, hx + thick / 2, thick / 2, 0.0, y, 1)
+    Tile(x, z + hz, hx + thick / 2, thick / 2, 0.0, y, 1)
+    Tile(x - hx, z, thick / 2, hz - thick / 2, 0.0, y, 1)
+    Tile(x + hx, z, thick / 2, hz - thick / 2, 0.0, y, 1)
+ENDSUB
+
+SUB KeepOut(x0 AS DOUBLE, x1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE)
+    IF ko_n >= KO_MAX THEN RETURN
+    ko_x0[ko_n] = MIN([x0, x1])
+    ko_x1[ko_n] = MAX([x0, x1])
+    ko_z0[ko_n] = MIN([z0, z1])
+    ko_z1[ko_n] = MAX([z0, z1])
+    ko_n = ko_n + 1
+ENDSUB
+
+' Whether a rectangle is clear of everything placed so far.
+FUNC IsFree(x0 AS DOUBLE, x1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE) AS BOOLEAN
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO ko_n - 1
+        IF x0 < ko_x1[k] ANDALSO x1 > ko_x0[k] ANDALSO z0 < ko_z1[k] ANDALSO z1 > ko_z0[k] THEN RETURN FALSE
+    NEXT k
+    RETURN TRUE
+ENDFUNC
+
+FUNC Kind(geo AS INTEGER, mat AS INTEGER, plain AS INTEGER) AS INTEGER
+    kind_geo[kind_n] = geo
+    kind_mat[kind_n] = mat
+    kind_plain[kind_n] = plain
+    kind_n = kind_n + 1
+    RETURN kind_n - 1
+ENDFUNC
+
+SUB Put(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE)
+    IF pool_n >= POOL_ROWS THEN RETURN
+    DIM at AS INTEGER = pool_n * 9
+    pool[at] = x
+    pool[at + 1] = y
+    pool[at + 2] = z
+    pool[at + 3] = rx
+    pool[at + 4] = ry
+    pool[at + 5] = rz
+    pool[at + 6] = sx
+    pool[at + 7] = sy
+    pool[at + 8] = sz
+    DIM c AS INTEGER = pool_n * 3
+    pool_tint[c] = ink_r
+    pool_tint[c + 1] = ink_g
+    pool_tint[c + 2] = ink_b
+    pool_kind[pool_n] = kind
+    kind_count[kind] = kind_count[kind] + 1
+    pool_n = pool_n + 1
+ENDSUB
+
+' ---------------------------------------------------------------- bundles
+
+SUB SetFrame(ox AS DOUBLE, oz AS DOUBLE, ux AS DOUBLE, uz AS DOUBLE, vx AS DOUBLE, vz AS DOUBLE)
+    fr_ox = ox
+    fr_oz = oz
+    fr_ux = ux
+    fr_uz = uz
+    fr_vx = vx
+    fr_vz = vz
+ENDSUB
+
+' How the traces of the next bundles look. tier 0 is the near field with
+' bevelled edges and drilled vias, tier 1 the far street, tier 2 the board
+' under the houses.
+SUB Style(pitch AS DOUBLE, w AS DOUBLE, tier AS INTEGER, tints AS ARRAY)
+    zn_pitch = pitch
+    zn_w = w
+    zn_tints = tints
+    zn_tint_n = LEN(tints) / 3
+    IF tier = 0 THEN
+        zn_y = 0.006
+        zn_bev = 1
+        zn_holes = 1
+    ELSE
+        zn_y = 0.011
+        zn_bev = 0
+        zn_holes = 0
+    ENDIF
+ENDSUB
+
+' A bundle of n parallel traces along a centre line of straight and 45
+' degree pieces, given in u and v of the frame. Each trace keeps its
+' distance through a bend; its ends are set back in steps so that the vias
+' or pads at the ends stand in rows. cap: 0 vias in three rows, 1 pads,
+' 2 larger test points in two rows, 3 nothing.
+SUB Bundle(pts AS ARRAY, np AS INTEGER, n AS INTEGER, tint AS INTEGER, cap0 AS INTEGER, cap1 AS INTEGER)
+    DIM p AS DOUBLE = zn_pitch
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    ' unit directions of the pieces and the mitre vector at each point
+    DIM du AS ARRAY = ZEROS([np])
+    DIM dv AS ARRAY = ZEROS([np])
+    DIM mu AS ARRAY = ZEROS([np])
+    DIM mv AS ARRAY = ZEROS([np])
+    DIM total AS DOUBLE = 0
+    FOR k = 0 TO np - 2
+        DIM lu AS DOUBLE = pts[k * 2 + 2] - pts[k * 2]
+        DIM lv AS DOUBLE = pts[k * 2 + 3] - pts[k * 2 + 1]
+        DIM ll AS DOUBLE = SQR(lu * lu + lv * lv)
+        IF ll < 0.000001 THEN ll = 0.000001
+        du[k] = lu / ll
+        dv[k] = lv / ll
+        total = total + ll
+    NEXT k
+    du[np - 1] = du[np - 2]
+    dv[np - 1] = dv[np - 2]
+    mu[0] = -dv[0]
+    mv[0] = du[0]
+    FOR k = 1 TO np - 1
+        DIM dotted AS DOUBLE = 1 + dv[k - 1] * dv[k] + du[k - 1] * du[k]
+        IF dotted < 0.2 THEN dotted = 0.2
+        mu[k] = (-dv[k - 1] - dv[k]) / dotted
+        mv[k] = (du[k - 1] + du[k]) / dotted
+    NEXT k
+    DIM shrink AS DOUBLE = CLAMP(total / (7 * p), 0.15, 1)
+    DIM last AS INTEGER = np - 1
+    FOR j = 0 TO n - 1
+        DIM q AS DOUBLE = (j - (n - 1) / 2) * p
+        DIM back0 AS DOUBLE = 0.3 * p
+        DIM back1 AS DOUBLE = 0.3 * p
+        IF cap0 = 0 THEN back0 = ((j MOD 3) * 1.1 + 0.3) * p * shrink
+        IF cap0 = 2 THEN back0 = ((j MOD 2) * 1.5 + 0.3) * p * shrink
+        IF cap1 = 0 THEN back1 = (((j + 1) MOD 3) * 1.1 + 0.3) * p * shrink
+        IF cap1 = 2 THEN back1 = (((j + 1) MOD 2) * 1.5 + 0.3) * p * shrink
+        InkOf(zn_tints, tint, 1.0)
+        DIM pu AS DOUBLE = 0
+        DIM pv AS DOUBLE = 0
+        DIM wx0 AS DOUBLE = 0
+        DIM wz0 AS DOUBLE = 0
+        FOR k = 0 TO last
+            pu = pts[k * 2] + q * mu[k]
+            pv = pts[k * 2 + 1] + q * mv[k]
+            IF k = 0 THEN
+                pu = pu + du[0] * back0
+                pv = pv + dv[0] * back0
+            ENDIF
+            IF k = last THEN
+                pu = pu - du[last] * back1
+                pv = pv - dv[last] * back1
+            ENDIF
+            DIM wx AS DOUBLE = fr_ox + pu * fr_ux + pv * fr_vx
+            DIM wz AS DOUBLE = fr_oz + pu * fr_uz + pv * fr_vz
+            IF k > 0 THEN Seg(wx0, wz0, wx, wz, zn_w, zn_y, zn_bev, 0)
+            IF k = 0 ORELSE k = last THEN
+                DIM cap AS INTEGER = cap0
+                IF k = last THEN cap = cap1
+                InkOf(zn_tints, tint, 1.08)
+                IF cap = 0 THEN
+                    Via(wx, wz, CLAMP(zn_w * 0.95, 0.02, p * 0.47), zn_y + 0.002, zn_holes)
+                ELSEIF cap = 1 THEN
+                    DIM along AS DOUBLE = ABS(du[k] * fr_ux + dv[k] * fr_vx)
+                    InkOf(GOLD_TINTS, 4, 1.0)
+                    IF along > 0.5 THEN
+                        Tile(wx, wz, p * 0.75, p * 0.32, 0.0, zn_y + 0.0015, 0)
+                    ELSE
+                        Tile(wx, wz, p * 0.32, p * 0.75, 0.0, zn_y + 0.0015, 0)
+                    ENDIF
+                ELSEIF cap = 2 THEN
+                    InkOf(GOLD_TINTS, 4, 1.0)
+                    Via(wx, wz, p * 0.62, zn_y + 0.002, 0.0)
+                ENDIF
+                InkOf(zn_tints, tint, 1.0)
+            ENDIF
+            wx0 = wx
+            wz0 = wz
+        NEXT k
+    NEXT j
+ENDSUB
+
+' Ends the bundle in slot s at step i of the sweep and draws it.
+SUB Finish(s AS INTEGER, i AS INTEGER)
+    DIM np AS INTEGER = act_np[s]
+    DIM base AS INTEGER = s * POINT_MAX * 2
+    DIM centre AS DOUBLE = act_lo[s] + (act_lanes[s] - 1) / 2 + 0.5
+    act_pts[base + np * 2] = (i + 0.5) * zn_pitch
+    act_pts[base + np * 2 + 1] = centre * zn_pitch
+    np = np + 1
+    Bundle(TAKE(np * 2, DROP(base, act_pts)), np, CINT(act_lanes[s]), CINT(act_tint[s]), CINT(act_cap[s]) MOD 4, INT(act_cap[s] / 4))
+    act_on[s] = 0
+ENDSUB
+
+' Routes one zone of the board: a rectangle of the world, swept along u.
+' heading 0 sweeps toward -z, 1 toward +x, 2 toward +z, 3 toward -x.
+' spawn is the chance a step that a free run_by of lanes starts a bundle,
+' widest the widest bundle in lanes, reach the longest one in steps.
+SUB Sweep(x0 AS DOUBLE, x1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE, heading AS INTEGER, spawn AS DOUBLE, widest AS INTEGER, reach AS DOUBLE)
+    DIM xa AS DOUBLE = MIN([x0, x1])
+    DIM xb AS DOUBLE = MAX([x0, x1])
+    DIM za AS DOUBLE = MIN([z0, z1])
+    DIM zb AS DOUBLE = MAX([z0, z1])
+    DIM span_u AS DOUBLE = zb - za
+    DIM across AS DOUBLE = xb - xa
+    IF heading = 0 THEN
+        SetFrame(xa, zb, 0.0, -1.0, 1.0, 0.0)
+    ELSEIF heading = 2 THEN
+        SetFrame(xa, za, 0.0, 1.0, 1.0, 0.0)
+    ELSEIF heading = 1 THEN
+        SetFrame(xa, zb, 1.0, 0.0, 0.0, -1.0)
+        span_u = xb - xa
+        across = zb - za
+    ELSE
+        SetFrame(xb, zb, -1.0, 0.0, 0.0, -1.0)
+        span_u = xb - xa
+        across = zb - za
+    ENDIF
+    DIM p AS DOUBLE = zn_pitch
+    DIM steps AS INTEGER = INT(span_u / p)
+    DIM lanes AS INTEGER = INT(across / p)
+    IF steps < 12 ORELSE lanes < 2 THEN RETURN
+    ' centre the lanes in the zone
+    DIM slack_u AS DOUBLE = (span_u - steps * p) / 2
+    DIM slack_v AS DOUBLE = (across - lanes * p) / 2
+    fr_ox = fr_ox + slack_u * fr_ux + slack_v * fr_vx
+    fr_oz = fr_oz + slack_u * fr_uz + slack_v * fr_vz
+
+    ' what was placed before, as blocked cells
+    DIM blk AS ARRAY = ZEROS([(steps + 32) * lanes])
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR k = 0 TO ko_n - 1
+        IF ko_x0[k] < xb ANDALSO ko_x1[k] > xa ANDALSO ko_z0[k] < zb ANDALSO ko_z1[k] > za THEN
+            DIM ua AS DOUBLE = (ko_x0[k] - fr_ox) * fr_ux + (ko_z0[k] - fr_oz) * fr_uz
+            DIM ub AS DOUBLE = (ko_x1[k] - fr_ox) * fr_ux + (ko_z1[k] - fr_oz) * fr_uz
+            DIM va AS DOUBLE = (ko_x0[k] - fr_ox) * fr_vx + (ko_z0[k] - fr_oz) * fr_vz
+            DIM vb AS DOUBLE = (ko_x1[k] - fr_ox) * fr_vx + (ko_z1[k] - fr_oz) * fr_vz
+            DIM i0 AS INTEGER = CLAMP(FLOOR(MIN([ua, ub]) / p), 0, steps - 1)
+            DIM i1 AS INTEGER = CLAMP(FLOOR(MAX([ua, ub]) / p), 0, steps - 1)
+            DIM j0 AS INTEGER = CLAMP(FLOOR(MIN([va, vb]) / p), 0, lanes - 1)
+            DIM j1 AS INTEGER = CLAMP(FLOOR(MAX([va, vb]) / p), 0, lanes - 1)
+            FOR i = i0 TO i1
+                FOR j = j0 TO j1
+                    blk[i * lanes + j] = 1
+                NEXT j
+            NEXT i
+        ENDIF
+    NEXT k
+
+    DIM own AS ARRAY = ZEROS([lanes])
+    DIM held AS ARRAY = ZEROS([lanes])
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO SLOT_MAX - 1
+        act_on[s] = 0
+    NEXT s
+    DIM ahead AS INTEGER = 8
+    FOR i = 0 TO steps - 1
+        DIM cur AS ARRAY = ZEROS([lanes])
+        FOR s = 0 TO SLOT_MAX - 1
+            IF act_on[s] > 0 THEN
+                DIM lo AS INTEGER = act_lo[s]
+                DIM n AS INTEGER = act_lanes[s]
+                ' a block ahead or the end of the zone ends the bundle soon
+                DIM hit AS INTEGER = 0
+                FOR j = lo TO lo + n - 1
+                    hit = hit + blk[(i + ahead) * lanes + j]
+                NEXT j
+                ' a block farther ahead is walked around where the lanes beside are free
+                IF hit = 0 ANDALSO act_jog[s] <= 0 ANDALSO act_left[s] > 30 THEN
+                    DIM lowest AS INTEGER = -1
+                    DIM highest AS INTEGER = -1
+                    FOR j = lo TO lo + n - 1
+                        IF blk[(i + 24) * lanes + j] > 0 THEN
+                            IF lowest < 0 THEN lowest = j
+                            highest = j
+                        ENDIF
+                    NEXT j
+                    IF lowest >= 0 THEN
+                        IF lowest - lo > lo + n - 1 - highest THEN
+                            act_dir[s] = -1
+                            act_jog[s] = lo + n + 1 - lowest
+                        ELSE
+                            act_dir[s] = 1
+                            act_jog[s] = highest - lo + 2
+                        ENDIF
+                        IF act_jog[s] > 13 THEN act_jog[s] = 0
+                    ENDIF
+                ENDIF
+                IF hit > 0 ORELSE i + ahead >= steps - 1 THEN
+                    IF act_left[s] > 4 THEN act_left[s] = 4
+                    act_wait[s] = 9999
+                    act_jog[s] = 0
+                ENDIF
+                act_left[s] = act_left[s] - 1
+                IF act_left[s] <= 0 THEN
+                    Finish(s, i)
+                    FOR j = lo TO lo + n - 1
+                        held[j] = i + 3
+                        cur[j] = -1
+                    NEXT j
+                ELSE
+                    ' the slope of this step: 0 straight on, 1 or -1 one lane over
+                    DIM slope AS INTEGER = 0
+                    act_wait[s] = act_wait[s] - 1
+                    IF act_jog[s] <= 0 ANDALSO act_wait[s] <= 0 ANDALSO act_left[s] > 26 ANDALSO Roll() < 0.11 THEN
+                        act_jog[s] = 2 + Pick(9)
+                        act_dir[s] = IIF(Roll() < 0.5, -1, 1)
+                    ENDIF
+                    IF act_jog[s] > 0 THEN
+                        DIM d AS INTEGER = act_dir[s]
+                        DIM t AS INTEGER = IIF(d > 0, lo + n, lo - 1)
+                        DIM t2 AS INTEGER = t + d
+                        DIM ok AS BOOLEAN = (t >= 0 ANDALSO t < lanes)
+                        IF ok THEN
+                            IF own[t] <> 0 ORELSE cur[t] <> 0 ORELSE held[t] > i THEN ok = FALSE
+                        ENDIF
+                        IF ok ANDALSO t2 >= 0 ANDALSO t2 < lanes THEN
+                            IF own[t2] <> 0 ORELSE cur[t2] <> 0 THEN ok = FALSE
+                        ENDIF
+                        IF ok THEN
+                            FOR k = 0 TO ahead + 2
+                                IF blk[(i + k) * lanes + t] > 0 THEN ok = FALSE
+                            NEXT k
+                        ENDIF
+                        IF ok THEN
+                            slope = d
+                            act_jog[s] = act_jog[s] - 1
+                        ELSE
+                            act_jog[s] = 0
+                        ENDIF
+                        IF act_jog[s] <= 0 THEN act_wait[s] = 7 + Pick(30)
+                    ENDIF
+                    IF slope <> act_slope[s] THEN
+                        DIM np AS INTEGER = act_np[s]
+                        IF np < POINT_MAX - 2 THEN
+                            DIM base AS INTEGER = s * POINT_MAX * 2
+                            act_pts[base + np * 2] = (i + 0.5) * p
+                            act_pts[base + np * 2 + 1] = (lo + (n - 1) / 2 + 0.5) * p
+                            act_np[s] = np + 1
+                            act_slope[s] = slope
+                        ELSE
+                            slope = act_slope[s]
+                            IF slope <> 0 THEN act_left[s] = 1
+                        ENDIF
+                    ENDIF
+                    IF slope <> 0 THEN
+                        ' while it moves over, a bundle holds the lane it leaves
+                        cur[IIF(slope > 0, lo, lo + n - 1)] = s + 1
+                        lo = lo + slope
+                        act_lo[s] = lo
+                    ENDIF
+                    FOR j = lo TO lo + n - 1
+                        cur[j] = s + 1
+                    NEXT j
+                ENDIF
+            ENDIF
+        NEXT s
+
+        ' free runs of lanes start new bundles
+        IF i + ahead + 6 < steps THEN
+            j = 0
+            DO WHILE j < lanes
+                DIM open AS BOOLEAN = (cur[j] = 0 ANDALSO held[j] <= i ANDALSO blk[i * lanes + j] = 0)
+                IF NOT open THEN
+                    j = j + 1
+                ELSE
+                    DIM first AS INTEGER = j
+                    DO WHILE j < lanes
+                        IF cur[j] <> 0 ORELSE held[j] > i ORELSE blk[i * lanes + j] > 0 THEN EXITDO
+                        j = j + 1
+                    LOOP
+                    ' keep one lane clear of a neighbour on each side
+                    DIM a AS INTEGER = first
+                    DIM b AS INTEGER = j - 1
+                    IF a > 0 THEN a = a + 1
+                    IF b < lanes - 1 THEN b = b - 1
+                    DO WHILE b - a + 1 >= 1
+                        IF Roll() >= spawn THEN EXITDO
+                        DIM want AS INTEGER = 2 + INT(Roll() * widest)
+                        IF Roll() < 0.15 THEN want = 1
+                        IF want > b - a + 1 THEN want = b - a + 1
+                        IF b - a + 1 < 3 ANDALSO Roll() < 0.7 THEN EXITDO
+                        DIM at AS INTEGER = a
+                        ' the lanes must stay clear for a while
+                        DIM clear AS BOOLEAN = TRUE
+                        FOR k = 1 TO ahead + 5
+                            IF blk[(i + k) * lanes + at] > 0 ORELSE blk[(i + k) * lanes + at + want - 1] > 0 ORELSE blk[(i + k) * lanes + at + INT(want / 2)] > 0 THEN clear = FALSE
+                        NEXT k
+                        IF clear THEN
+                            DIM slot AS INTEGER = -1
+                            FOR s = 0 TO SLOT_MAX - 1
+                                IF act_on[s] = 0 ANDALSO slot < 0 THEN slot = s
+                            NEXT s
+                            IF slot >= 0 THEN
+                                act_on[slot] = 1
+                                act_lo[slot] = at
+                                act_lanes[slot] = want
+                                act_left[slot] = 24 + Roll() ^ 1.4 * reach * 1.6
+                                act_slope[slot] = 0
+                                act_jog[slot] = 0
+                                act_wait[slot] = 6 + Pick(20)
+                                act_np[slot] = 1
+                                act_tint[slot] = Pick(zn_tint_n)
+                                DIM caps AS INTEGER = 0
+                                DIM dice AS DOUBLE = Roll()
+                                IF dice > 0.62 THEN caps = 1
+                                IF dice > 0.8 THEN caps = 2
+                                dice = Roll()
+                                IF dice > 0.62 THEN caps = caps + 4
+                                IF dice > 0.8 THEN caps = caps + 4
+                                act_cap[slot] = caps
+                                act_pts[slot * POINT_MAX * 2] = (i + 0.5) * p
+                                act_pts[slot * POINT_MAX * 2 + 1] = (at + (want - 1) / 2 + 0.5) * p
+                                FOR k = at TO at + want - 1
+                                    cur[k] = slot + 1
+                                NEXT k
+                            ENDIF
+                        ENDIF
+                        a = at + want + 1
+                    LOOP
+                ENDIF
+            LOOP
+        ENDIF
+        own = cur
+    NEXT i
+    FOR s = 0 TO SLOT_MAX - 1
+        IF act_on[s] > 0 THEN Finish(s, steps - 2)
+    NEXT s
+ENDSUB
+
+' ---------------------------------------------------------------- flat parts
+
+' A two-pad part lying flat: pads, a low body and its two metal ends.
+' turn 0 lies along x, 90 along z. high is the height of the body.
+SUB Smd(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, size AS DOUBLE, high AS DOUBLE, sort_of AS INTEGER)
+    DIM hl AS DOUBLE = size / 2
+    DIM hw AS DOUBLE = size * 0.28
+    DIM ax AS DOUBLE = IIF(turn = 0, 1, 0)
+    DIM az AS DOUBLE = 1 - ax
+    InkOf(GOLD_TINTS, 4, 1.0)
+    Tile(x - ax * hl * 0.8, z - az * hl * 0.8, hl * 0.42 * ax + hw * 1.15 * az, hl * 0.42 * az + hw * 1.15 * ax, 0.0, 0.0075, 0)
+    Tile(x + ax * hl * 0.8, z + az * hl * 0.8, hl * 0.42 * ax + hw * 1.15 * az, hl * 0.42 * az + hw * 1.15 * ax, 0.0, 0.0075, 0)
+    IF sort_of = 0 THEN
+        Ink(26, 26, 30)
+    ELSEIF sort_of = 1 THEN
+        Ink(150, 108, 66)
+    ELSE
+        Ink(196, 176, 138)
+    ENDIF
+    Put(K_SLAB, x, 0.008 + high / 2, z, 0.0, turn, 0.0, size * 0.62, high, hw * 2)
+    Ink(214, 216, 222)
+    Put(K_TIN, x - ax * hl * 0.78, 0.008 + high / 2, z - az * hl * 0.78, 0.0, turn, 0.0, size * 0.2, high * 1.04, hw * 2.04)
+    Put(K_TIN, x + ax * hl * 0.78, 0.008 + high / 2, z + az * hl * 0.78, 0.0, turn, 0.0, size * 0.2, high * 1.04, hw * 2.04)
+ENDSUB
+
+' A row of flat two-pad parts with a frame of print, where there is room.
+FUNC SmdGroup(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, size AS DOUBLE, high AS DOUBLE, many AS INTEGER) AS BOOLEAN
+    DIM step_by AS DOUBLE = size * 0.86
+    DIM hx AS DOUBLE = size * 0.72
+    DIM hz AS DOUBLE = step_by * many / 2 + size * 0.1
+    IF turn <> 0 THEN
+        hx = hz
+        hz = size * 0.72
+    ENDIF
+    IF NOT IsFree(x - hx - 0.06, x + hx + 0.06, z - hz - 0.06, z + hz + 0.06) THEN RETURN FALSE
+    DIM sort_of AS INTEGER = Pick(3)
+    DIM m AS INTEGER = 0
+    FOR m = 0 TO many - 1
+        DIM off AS DOUBLE = (m - (many - 1) / 2) * step_by
+        IF turn = 0 THEN
+            Smd(x, z + off, turn, size, high, sort_of)
+        ELSE
+            Smd(x + off, z, turn, size, high, sort_of)
+        ENDIF
+    NEXT m
+    Ink(206, 204, 190)
+    Outline(x, z, hx + 0.012, hz + 0.012, 0.012, 0.0035)
+    KeepOut(x - hx - 0.03, x + hx + 0.03, z - hz - 0.03, z + hz + 0.03)
+    RETURN TRUE
+ENDFUNC
+
+' A field of vias in a grid, as around a ground plane.
+FUNC ViaField(x AS DOUBLE, z AS DOUBLE, cols AS INTEGER, rows AS INTEGER, gap AS DOUBLE, y AS DOUBLE, hole AS DOUBLE) AS BOOLEAN
+    DIM hx AS DOUBLE = cols * gap / 2
+    DIM hz AS DOUBLE = rows * gap / 2
+    IF NOT IsFree(x - hx - 0.04, x + hx + 0.04, z - hz - 0.04, z + hz + 0.04) THEN RETURN FALSE
+    DIM c AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    InkOf(GOLD_TINTS, Pick(3), 1.0)
+    Tile(x, z, hx, hz, 0.0, y - 0.0015, 0)
+    InkOf(GOLD_TINTS, 4, 1.0)
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            Via(x - hx + (c + 0.5) * gap, z - hz + (r + 0.5) * gap, gap * 0.3, y + 0.001, hole)
+        NEXT c
+    NEXT r
+    KeepOut(x - hx, x + hx, z - hz, z + hz)
+    RETURN TRUE
+ENDFUNC
+
+' A flat chip with a row of pads on two sides.
+FUNC FlatChip(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, pins AS INTEGER, gap AS DOUBLE, high AS DOUBLE) AS BOOLEAN
+    DIM hl AS DOUBLE = pins * gap / 2 + gap * 0.4
+    DIM hw AS DOUBLE = gap * 2.6
+    DIM hx AS DOUBLE = IIF(turn = 0, hl, hw + gap * 1.6)
+    DIM hz AS DOUBLE = IIF(turn = 0, hw + gap * 1.6, hl)
+    IF NOT IsFree(x - hx - 0.05, x + hx + 0.05, z - hz - 0.05, z + hz + 0.05) THEN RETURN FALSE
+    DIM m AS INTEGER = 0
+    FOR m = 0 TO pins - 1
+        DIM off AS DOUBLE = (m - (pins - 1) / 2) * gap
+        InkOf(GOLD_TINTS, 4, 1.0)
+        IF turn = 0 THEN
+            Tile(x + off, z - hw - gap * 0.7, gap * 0.3, gap * 0.8, 0.0, 0.0075, 0)
+            Tile(x + off, z + hw + gap * 0.7, gap * 0.3, gap * 0.8, 0.0, 0.0075, 0)
+        ELSE
+            Tile(x - hw - gap * 0.7, z + off, gap * 0.8, gap * 0.3, 0.0, 0.0075, 0)
+            Tile(x + hw + gap * 0.7, z + off, gap * 0.8, gap * 0.3, 0.0, 0.0075, 0)
+        ENDIF
+        Ink(200, 202, 210)
+        IF turn = 0 THEN
+            Put(K_TIN, x + off, 0.008 + high * 0.3, z - hw - gap * 0.4, 0.0, 0.0, 0.0, gap * 0.4, high * 0.6, gap * 1.1)
+            Put(K_TIN, x + off, 0.008 + high * 0.3, z + hw + gap * 0.4, 0.0, 0.0, 0.0, gap * 0.4, high * 0.6, gap * 1.1)
+        ELSE
+            Put(K_TIN, x - hw - gap * 0.4, 0.008 + high * 0.3, z + off, 0.0, 0.0, 0.0, gap * 1.1, high * 0.6, gap * 0.4)
+            Put(K_TIN, x + hw + gap * 0.4, 0.008 + high * 0.3, z + off, 0.0, 0.0, 0.0, gap * 1.1, high * 0.6, gap * 0.4)
+        ENDIF
+    NEXT m
+    Ink(22, 22, 26)
+    IF turn = 0 THEN
+        Put(K_SLAB, x, 0.008 + high / 2, z, 0.0, 0.0, 0.0, hl * 2, high, hw * 2)
+    ELSE
+        Put(K_SLAB, x, 0.008 + high / 2, z, 0.0, 0.0, 0.0, hw * 2, high, hl * 2)
+    ENDIF
+    KeepOut(x - hx, x + hx, z - hz, z + hz)
+    RETURN TRUE
+ENDFUNC
+
+' The BGA footprint in the near street: a grid of solder bumps on gold
+' pads inside a frame, and the traces that leave it on all four sides.
+SUB Bga(cx AS DOUBLE, cz AS DOUBLE)
+    DIM cells AS INTEGER = 15
+    DIM gap AS DOUBLE = 0.16
+    DIM half AS DOUBLE = cells * gap / 2
+    DIM c AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM side AS INTEGER = 0
+    ' the plate under the pads and its frame
+    Ink(120, 84, 40)
+    Tile(cx, cz, half + 0.1, half + 0.1, 0.0, 0.0035, 0)
+    InkOf(GOLD_TINTS, 0, 1.0)
+    Seg(cx - half - 0.1, cz - half - 0.1, cx + half + 0.1, cz - half - 0.1, 0.035, 0.0075, 1.0, 0)
+    Seg(cx - half - 0.1, cz + half + 0.1, cx + half + 0.1, cz + half + 0.1, 0.035, 0.0075, 1.0, 0)
+    Seg(cx - half - 0.1, cz - half - 0.1, cx - half - 0.1, cz + half + 0.1, 0.035, 0.0075, 1.0, 0)
+    Seg(cx + half + 0.1, cz - half - 0.1, cx + half + 0.1, cz + half + 0.1, 0.035, 0.0075, 1.0, 0)
+    FOR r = 0 TO cells - 1
+        FOR c = 0 TO cells - 1
+            DIM px AS DOUBLE = cx - half + (c + 0.5) * gap
+            DIM pz AS DOUBLE = cz - half + (r + 0.5) * gap
+            InkOf(GOLD_TINTS, 4, 1.0)
+            Disc(px, pz, 0.056, 0.0065, 0)
+            Ink(255, 226, 150)
+            Put(K_BUMP, px, 0.007, pz, 0.0, 0.0, 0.0, 0.05, 0.012, 0.05)
+        NEXT c
+    NEXT r
+    ' corner marks in print
+    Ink(214, 212, 196)
+    Outline(cx, cz, half + 0.2, half + 0.2, 0.014, 0.0035)
+    Tile(cx - half - 0.2, cz + half + 0.2, 0.05, 0.05, 45.0, 0.0036, 1)
+    ' the escape: on each side two fans of traces that part in the middle
+    DIM pts AS ARRAY = ZEROS([8])
+    DIM out_by AS ARRAY = [1.5, 1.8, 1.5, 1.8]
+    Style(gap / 2, 0.03, 0, GOLD_TINTS)
+    FOR side = 0 TO 3
+        IF side = 0 THEN SetFrame(cx, cz - half - 0.1, 0.0, -1.0, 1.0, 0.0)
+        IF side = 1 THEN SetFrame(cx + half + 0.1, cz, 1.0, 0.0, 0.0, 1.0)
+        IF side = 2 THEN SetFrame(cx, cz + half + 0.1, 0.0, 1.0, -1.0, 0.0)
+        IF side = 3 THEN SetFrame(cx - half - 0.1, cz, -1.0, 0.0, 0.0, -1.0)
+        DIM wing AS INTEGER = 0
+        FOR wing = 0 TO 1
+            DIM way AS DOUBLE = IIF(wing = 0, -1, 1)
+            DIM lanes AS INTEGER = 14
+            DIM middle AS DOUBLE = way * (lanes * gap / 4 + gap / 8)
+            DIM run_by AS DOUBLE = out_by[side]
+            DIM skew AS DOUBLE = Between(0.25, 0.6)
+            pts[0] = 0.0
+            pts[1] = middle
+            pts[2] = 0.22 + Between(0.0, 0.2)
+            pts[3] = middle
+            pts[4] = pts[2] + skew
+            pts[5] = middle + way * skew
+            pts[6] = run_by
+            pts[7] = middle + way * skew
+            Bundle(pts, 4, lanes, Pick(3), 3, IIF(Roll() < 0.5, 0, 2))
+        NEXT wing
+    NEXT side
+ENDSUB
+
+' ---------------------------------------------------------------- loose parts
+
+' The soft dark patch a part leaves on the board under it.
+SUB Shade(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, sx AS DOUBLE, sz AS DOUBLE)
+    DIM a AS DOUBLE = RADIANS(turn)
+    Put(K_SHADE, x - 0.5 * sz * SIN(a), 0.0135, z - 0.5 * sz * COS(a), 0.0, turn, 0.0, sx, 1.0, sz)
+ENDSUB
+
+' A ringed hole with a cone of solder, where a wire enters the board.
+SUB Joint(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE)
+    InkOf(GOLD_TINTS, 4, 1.0)
+    Via(x, z, 0.075 * size, 0.009, 0.0)
+    Ink(226, 228, 236)
+    Put(K_SOLDER, x, 0.009, z, 0.0, 0.0, 0.0, 0.055 * size, 0.05 * size, 0.055 * size)
+    KeepOut(x - 0.1 * size, x + 0.1 * size, z - 0.1 * size, z + 0.1 * size)
+ENDSUB
+
+' An axial resistor lying on the board along the direction turn (degrees
+' about y), with its colour bands. mounted: its wires bend down into the
+' board; otherwise it lies loose with crooked wires.
+SUB Resistor(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, size AS DOUBLE, body AS INTEGER, code AS ARRAY, mounted AS BOOLEAN)
+    DIM a AS DOUBLE = RADIANS(turn)
+    DIM ax AS DOUBLE = COS(a)
+    DIM az AS DOUBLE = -SIN(a)
+    DIM high AS DOUBLE = 0.172 * size
+    DIM bodies AS ARRAY = [216, 188, 142, 150, 196, 164, 128, 176, 206, 226, 204, 160]
+    InkOf(bodies, body, 1.0)
+    Put(K_RBODY, x, high, z, 0.0, turn, 90.0, size, size, size)
+    ' five bands; the lathe axis points against the direction of the part
+    DIM where AS ARRAY = [-0.315, -0.13, -0.03, 0.07, 0.315]
+    DIM girth AS ARRAY = [0.1625, 0.1375, 0.1375, 0.1375, 0.1625]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        InkOf(BAND_TINTS, code[k], 1.0)
+        Put(K_RBAND, x - where[k] * size * ax, high, z - where[k] * size * az, 0.0, turn, 90.0, girth[k] * size, 0.055 * size, girth[k] * size)
+    NEXT k
+    Ink(214, 216, 224)
+    DIM leg AS INTEGER = IIF(mounted, K_LEG, K_LEGFREE)
+    Put(leg, x, 0.012 * size, z, 0.0, turn, 0.0, size, size, size)
+    Put(leg, x, 0.012 * size, z, 0.0, turn + 180, 0.0, size, size, size)
+    IF mounted THEN
+        Joint(x + 0.8 * size * ax, z + 0.8 * size * az, size)
+        Joint(x - 0.8 * size * ax, z - 0.8 * size * az, size)
+        Ink(206, 204, 190)
+        Seg(x + 0.5 * size * ax - 0.2 * size * az, z + 0.5 * size * az + 0.2 * size * ax, x - 0.5 * size * ax - 0.2 * size * az, z - 0.5 * size * az + 0.2 * size * ax, 0.012, 0.0035, 0.0, 1)
+        Seg(x + 0.5 * size * ax + 0.2 * size * az, z + 0.5 * size * az - 0.2 * size * ax, x - 0.5 * size * ax + 0.2 * size * az, z - 0.5 * size * az - 0.2 * size * ax, 0.012, 0.0035, 0.0, 1)
+    ENDIF
+    Shade(x, z, turn, 1.5 * size, 0.66 * size)
+    DIM reach AS DOUBLE = IIF(mounted, 0.5, 0.62) * size
+    KeepOut(x - ABS(ax) * reach - 0.2 * size, x + ABS(ax) * reach + 0.2 * size, z - ABS(az) * reach - 0.2 * size, z + ABS(az) * reach + 0.2 * size)
+ENDSUB
+
+' A black chip in a DIP case with pins legs on each side, its print on
+' top, standing in the board along the direction turn.
+SUB Dip(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, pins AS INTEGER, print_kind AS INTEGER)
+    DIM a AS DOUBLE = RADIANS(turn)
+    DIM ax AS DOUBLE = COS(a)
+    DIM az AS DOUBLE = -SIN(a)
+    DIM sx AS DOUBLE = SIN(a)
+    DIM sz AS DOUBLE = COS(a)
+    DIM gap AS DOUBLE = 0.24
+    DIM length AS DOUBLE = pins * gap + 0.1
+    Ink(30, 30, 34)
+    Put(K_DIP, x, 0.24, z, 0.0, turn, 0.0, length, 0.28, 0.62)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO pins - 1
+        DIM lx AS DOUBLE = (k - (pins - 1) / 2) * gap
+        Ink(206, 208, 216)
+        Put(K_DIPLEG, x + ax * (lx + 0.05) + sx * 0.3, 0.0, z + az * (lx + 0.05) + sz * 0.3, 0.0, turn - 90, 0.0, 1.0, 1.0, 1.0)
+        Put(K_DIPLEG, x + ax * (lx - 0.05) - sx * 0.3, 0.0, z + az * (lx - 0.05) - sz * 0.3, 0.0, turn + 90, 0.0, 1.0, 1.0, 1.0)
+        Joint(x + ax * lx + sx * 0.41, z + az * lx + sz * 0.41, 0.7)
+        Joint(x + ax * lx - sx * 0.41, z + az * lx - sz * 0.41, 0.7)
+    NEXT k
+    ' the print, and the dot and the notch that mark pin 1
+    Ink(190, 190, 180)
+    Put(print_kind, x - 0.035 * sx, 0.3805, z - 0.035 * sz, -90.0, 0.0, turn, 1.0, 1.0, 1.0)
+    Put(K_DOT, x - ax * (length / 2 - 0.13) + sx * 0.2, 0.3805, z - az * (length / 2 - 0.13) + sz * 0.2, 0.0, 0.0, 0.0, 0.045, 0.002, 0.045)
+    Ink(12, 12, 14)
+    Put(K_DOT, x - ax * (length / 2 - 0.01), 0.3806, z - az * (length / 2 - 0.01), 0.0, 0.0, 0.0, 0.07, 0.002, 0.07)
+    Ink(206, 204, 190)
+    Shade(x, z, turn, length + 0.5, 1.5)
+    DIM hx AS DOUBLE = ABS(ax) * length / 2 + ABS(sx) * 0.5
+    DIM hz AS DOUBLE = ABS(az) * length / 2 + ABS(sz) * 0.5
+    KeepOut(x - hx - 0.06, x + hx + 0.06, z - hz - 0.06, z + hz + 0.06)
+ENDSUB
+
+' A standing electrolytic capacitor: sleeve, silver top with its cross
+' notch, and the pale stripe with the minus signs. face is the direction
+' the stripe looks in.
+SUB Capacitor(x AS DOUBLE, z AS DOUBLE, size AS DOUBLE, face AS DOUBLE, sleeve AS INTEGER)
+    DIM sleeves AS ARRAY = [74, 40, 96, 30, 50, 136, 52, 30, 44, 24, 60, 80]
+    InkOf(sleeves, sleeve, 1.0)
+    Put(K_CAP, x, 0.008, z, 0.0, face, 0.0, size, size, size)
+    Ink(224, 226, 232)
+    Put(K_CAPTOP, x, 0.008, z, 0.0, face, 0.0, size, size, size)
+    Ink(70, 72, 78)
+    Put(K_SLAB, x, 0.008 + 0.994 * size, z, 0.0, face + 20, 0.0, 0.46 * size, 0.004, 0.02 * size)
+    Put(K_SLAB, x, 0.008 + 0.994 * size, z, 0.0, face + 110, 0.0, 0.46 * size, 0.004, 0.02 * size)
+    InkOf(sleeves, sleeve, 2.6)
+    Put(K_CAPBAND, x, 0.008, z, 0.0, face - 26, 0.0, size, size, size)
+    DIM a AS DOUBLE = RADIANS(face)
+    DIM k AS INTEGER = 0
+    InkOf(sleeves, sleeve, 0.7)
+    FOR k = 0 TO 2
+        Put(K_SLAB, x + 0.3045 * size * COS(a), 0.008 + (0.34 + k * 0.2) * size, z - 0.3045 * size * SIN(a), 0.0, face + 90, 0.0, 0.1 * size, 0.028 * size, 0.004)
+    NEXT k
+    Shade(x, z, 0.0, 1.1 * size, 1.1 * size)
+    KeepOut(x - 0.34 * size, x + 0.34 * size, z - 0.34 * size, z + 0.34 * size)
+ENDSUB
+
+' A quartz in its metal can, lying, with two joints.
+SUB Quartz(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE)
+    DIM a AS DOUBLE = RADIANS(turn)
+    Ink(214, 216, 224)
+    Put(K_CAN, x, 0.008 + 0.11, z, 0.0, turn, 0.0, 0.66, 0.22, 0.28)
+    Put(K_SLAB, x, 0.008 + 0.012, z, 0.0, turn, 0.0, 0.7, 0.024, 0.32)
+    Joint(x + 0.44 * COS(a), z - 0.44 * SIN(a), 0.8)
+    Joint(x - 0.44 * COS(a), z + 0.44 * SIN(a), 0.8)
+    Shade(x, z, turn, 0.95, 0.6)
+    KeepOut(x - 0.4, x + 0.4, z - 0.4, z + 0.4)
+ENDSUB
+
+' A row of gold pins in a black strip.
+SUB Header(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE, pins AS INTEGER, lines AS INTEGER)
+    DIM a AS DOUBLE = RADIANS(turn)
+    DIM ax AS DOUBLE = COS(a)
+    DIM az AS DOUBLE = -SIN(a)
+    DIM k AS INTEGER = 0
+    DIM l AS INTEGER = 0
+    Ink(26, 26, 30)
+    Put(K_SLAB, x, 0.008 + 0.05, z, 0.0, turn, 0.0, pins * 0.2, 0.1, lines * 0.2)
+    Ink(244, 204, 112)
+    FOR l = 0 TO lines - 1
+        FOR k = 0 TO pins - 1
+            DIM lx AS DOUBLE = (k - (pins - 1) / 2) * 0.2
+            DIM lz AS DOUBLE = (l - (lines - 1) / 2) * 0.2
+            Put(K_TIN, x + lx * ax + lz * SIN(a), 0.22, z + lx * az + lz * COS(a), 0.0, turn, 0.0, 0.04, 0.44, 0.04)
+        NEXT k
+    NEXT l
+    Shade(x, z, turn, pins * 0.2 + 0.3, lines * 0.2 + 0.3)
+    DIM reach AS DOUBLE = pins * 0.1 + 0.08
+    DIM deep AS DOUBLE = lines * 0.1 + 0.08
+    KeepOut(x - ABS(ax) * reach - ABS(az) * deep, x + ABS(ax) * reach + ABS(az) * deep, z - ABS(az) * reach - ABS(ax) * deep, z + ABS(az) * reach + ABS(ax) * deep)
+ENDSUB
+
+' The toroid coil at the near right: a ferrite ring standing on its edge,
+' wound with copper wire whose two ends go down into the board.
+SUB Coil(x AS DOUBLE, z AS DOUBLE, turn AS DOUBLE)
+    DIM ring AS DOUBLE = 0.6
+    DIM tube AS DOUBLE = 0.23
+    DIM wire AS DOUBLE = 0.026
+    DIM wind AS DOUBLE = tube + wire * 0.9
+    DIM loops AS INTEGER = 52
+    DIM per_loop AS INTEGER = 16
+    DIM n AS INTEGER = loops * per_loop + 1
+    DIM top AS DOUBLE = ring + wind + wire
+    DIM t AS ARRAY = IOTA(n, 0) / (n - 1)
+    DIM u AS ARRAY = RADIANS(-58 + 296 * t)
+    DIM v AS ARRAY = t * loops * TWO_PI
+    DIM far AS ARRAY = ring + wind * COS(v)
+    DIM path AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, far * COS(u), far * SIN(u), wind * SIN(v))))
+    ' the two ends run down to the board
+    DIM x0 AS DOUBLE = path[0]
+    DIM x1 AS DOUBLE = path[(n - 1) * 3]
+    path = APPEND(APPEND([x0 + 0.02, -top, 0.0, x0 + 0.01, -top + 0.12, 0.0], path), [x1 - 0.01, -top + 0.12, 0.0, x1 - 0.02, -top, 0.0])
+    DIM copper AS INTEGER = SCENE.CREATE("standard", {"color": [226, 112, 48], "metalness": 0.8, "roughness": 0.3})
+    DIM group AS INTEGER = SCENE.CREATE("group", {"position": [x, top + 0.008, z], "rotation": [0, turn, 0]})
+    SCENE.ADD(group, SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("sweep", {"path": path, "radius": wire, "radialsegments": 6}), "material": copper}))
+    SCENE.ADD(group, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus", {"radius": ring, "tube": tube, "radialsegments": 10, "tubularsegments": 40}), "material": SCENE.CREATE("standard", {"color": [38, 52, 44], "metalness": 0.2, "roughness": 0.6})}))
+    SCENE.ADD(board_root, group)
+    DIM a AS DOUBLE = RADIANS(turn)
+    Joint(x + (x0 + 0.02) * COS(a), z - (x0 + 0.02) * SIN(a), 1.1)
+    Joint(x + (x1 - 0.02) * COS(a), z - (x1 - 0.02) * SIN(a), 1.1)
+    Shade(x, z, turn, 2.1, 0.9)
+    KeepOut(x - ABS(COS(a)) * 0.95 - ABS(SIN(a)) * 0.3, x + ABS(COS(a)) * 0.95 + ABS(SIN(a)) * 0.3, z - ABS(SIN(a)) * 0.95 - ABS(COS(a)) * 0.3, z + ABS(SIN(a)) * 0.95 + ABS(COS(a)) * 0.3)
+ENDSUB
+
+' Everything that lies and stands in the two near strips beside the street.
+SUB LooseParts()
+    ' left strip: x -5.6..-3.2, z 4..18; lamp feet at (-3.7, 10), (-3.7, 7.6), (-3.7, 5.2)
+    Dip(-4.55, 16.7, -6.0, 8, K_PRINT_A)
+    Capacitor(-5.3, 17.75, 0.82, 250.0, 1)
+    Capacitor(-5.25, 15.3, 1.1, 290.0, 0)
+    Resistor(-4.1, 15.25, 14.0, 1.0, 0, [1, 0, 2, 9, 10], FALSE)
+    Resistor(-4.3, 14.55, -4.0, 1.0, 0, [4, 7, 1, 9, 10], FALSE)
+    Resistor(-4.75, 13.6, 24.0, 1.0, 1, [2, 2, 3, 9, 10], FALSE)
+    Quartz(-3.75, 13.1, 80.0)
+    Resistor(-4.6, 12.5, 0.0, 0.9, 0, [3, 3, 2, 9, 10], TRUE)
+    Resistor(-4.6, 12.05, 0.0, 0.9, 3, [1, 0, 4, 9, 10], TRUE)
+    Resistor(-4.6, 11.6, 0.0, 0.9, 0, [6, 8, 1, 9, 10], TRUE)
+    Capacitor(-5.35, 10.9, 0.7, 300.0, 0)
+    Capacitor(-3.45, 11.3, 0.56, 200.0, 3)
+    Header(-5.3, 9.6, 90.0, 6, 1)
+    Dip(-4.55, 8.7, 90.0, 4, K_PRINT_B)
+    Capacitor(-5.2, 7.2, 0.9, 280.0, 1)
+    Resistor(-4.5, 6.6, 62.0, 0.95, 2, [5, 6, 0, 9, 10], FALSE)
+    Resistor(-4.9, 5.7, -15.0, 0.9, 0, [1, 5, 3, 9, 10], TRUE)
+    Capacitor(-5.3, 4.6, 0.62, 270.0, 2)
+    Quartz(-4.2, 4.6, 10.0)
+    ' right strip: x 3.2..7, z 9..18; a lamp foot at (3.7, 10)
+    Coil(6.2, 15.5, 38.0)
+    Dip(4.9, 13.85, 8.0, 8, K_PRINT_A)
+    Capacitor(4.55, 12.5, 1.15, 230.0, 0)
+    Capacitor(5.75, 17.1, 0.84, 250.0, 2)
+    Capacitor(4.95, 17.55, 0.8, 265.0, 2)
+    Resistor(4.1, 16.2, 28.0, 1.0, 0, [2, 7, 2, 9, 10], FALSE)
+    Resistor(4.1, 15.3, -12.0, 0.95, 1, [4, 7, 3, 9, 10], FALSE)
+    Resistor(5.9, 12.0, -8.0, 0.9, 0, [1, 0, 1, 9, 10], TRUE)
+    Resistor(5.9, 11.55, -8.0, 0.9, 2, [3, 9, 2, 9, 10], TRUE)
+    Resistor(6.45, 13.2, 55.0, 0.9, 0, [8, 2, 0, 9, 10], FALSE)
+    Dip(5.0, 10.4, 0.0, 4, K_PRINT_B)
+    Quartz(6.45, 10.2, 90.0)
+    Header(6.5, 17.9, 0.0, 5, 2)
+    Capacitor(3.5, 12.2, 0.5, 180.0, 3)
+    Capacitor(6.6, 14.2, 0.6, 240.0, 1)
+    ' the pilot lamp at the near right
+    led_mat = SCENE.CREATE("standard", {"color": [40, 150, 60], "roughness": 0.2, "emissive": [70, 255, 100], "emissiveintensity": 0.0})
+    SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("lathe", {"points": [0.0, 0.0, 0.15, 0.0, 0.15, 0.04, 0.122, 0.04, 0.122, 0.25, 0.112, 0.31, 0.085, 0.36, 0.045, 0.39, 0.0, 0.4], "segments": 20}), "material": led_mat, "position": [5.45, 0.008, 18.4]}))
+    Joint(5.38, 18.4, 0.6)
+    Shade(5.45, 18.4, 0.0, 0.6, 0.6)
+    KeepOut(5.2, 5.7, 18.15, 18.65)
+ENDSUB
+
+' ---------------------------------------------------------------- from the pools to meshes
+
+' The numbers of the rows of a pool that have a 1 in hit.
+FUNC Rows(hit AS ARRAY, n AS INTEGER) AS ARRAY
+    RETURN TAKE(SUM(hit), GRADE((1 - hit) * 10000000 + IOTA(n, 0)))
+ENDFUNC
+
+' Twelve columns of corner coordinates and three of colour, as the flat
+' position and colour arrays of that many quads.
+FUNC QuadPositions(c AS ARRAY) AS ARRAY
+    RETURN FLATTEN(TRANSPOSE(STACK(0, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11])))
+ENDFUNC
+
+FUNC QuadColours(r AS ARRAY, g AS ARRAY, b AS ARRAY, shade AS DOUBLE) AS ARRAY
+    DIM rr AS ARRAY = CLAMP(r * shade, 0, 255)
+    DIM gg AS ARRAY = CLAMP(g * shade, 0, 255)
+    DIM bb AS ARRAY = CLAMP(b * shade, 0, 255)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, rr, gg, bb, rr, gg, bb, rr, gg, bb, rr, gg, bb)))
+ENDFUNC
+
+' All flat things of one layer as one geometry of quads.
+FUNC LayerGeometry(layer AS INTEGER) AS INTEGER
+    DIM pos AS ARRAY = []
+    DIM col AS ARRAY = []
+    ' traces: the top of each piece, drawn out a little at both ends so
+    ' that two pieces close a 45 degree bend
+    DIM sel AS ARRAY = Rows(IIF(TAKE(sg_n, sg_layer) = layer, 1, 0), sg_n)
+    IF LEN(sel) > 0 THEN
+        DIM x0 AS ARRAY = sg_x0[sel]
+        DIM z0 AS ARRAY = sg_z0[sel]
+        DIM x1 AS ARRAY = sg_x1[sel]
+        DIM z1 AS ARRAY = sg_z1[sel]
+        DIM w AS ARRAY = sg_w[sel]
+        DIM y AS ARRAY = sg_y[sel]
+        DIM bev AS ARRAY = sg_bev[sel] * 0.0055
+        DIM ln AS ARRAY = SQR((x1 - x0) ^ 2 + (z1 - z0) ^ 2)
+        DIM tx AS ARRAY = (x1 - x0) / ln
+        DIM tz AS ARRAY = (z1 - z0) / ln
+        x0 = x0 - tx * w * 0.207
+        z0 = z0 - tz * w * 0.207
+        x1 = x1 + tx * w * 0.207
+        z1 = z1 + tz * w * 0.207
+        DIM nx AS ARRAY = tz * -1
+        DIM nz AS ARRAY = tx
+        DIM ht AS ARRAY = w / 2 - bev
+        DIM hw AS ARRAY = w / 2
+        pos = QuadPositions([x0 - nx * ht, y, z0 - nz * ht, x0 + nx * ht, y, z0 + nz * ht, x1 + nx * ht, y, z1 + nz * ht, x1 - nx * ht, y, z1 - nz * ht])
+        col = QuadColours(sg_r[sel], sg_g[sel], sg_b[sel], 1.0)
+        ' the two sloped edges of the bevelled pieces
+        DIM edged AS ARRAY = Rows(IIF(bev > 0, 1, 0), LEN(sel))
+        IF LEN(edged) > 0 THEN
+            DIM ex0 AS ARRAY = x0[edged]
+            DIM ez0 AS ARRAY = z0[edged]
+            DIM ex1 AS ARRAY = x1[edged]
+            DIM ez1 AS ARRAY = z1[edged]
+            DIM enx AS ARRAY = nx[edged]
+            DIM enz AS ARRAY = nz[edged]
+            DIM eht AS ARRAY = ht[edged]
+            DIM ehw AS ARRAY = hw[edged]
+            DIM ey AS ARRAY = y[edged]
+            DIM low AS ARRAY = ey - 0.0052
+            DIM part AS ARRAY = sel[edged]
+            pos = APPEND(pos, QuadPositions([ex0 + enx * eht, ey, ez0 + enz * eht, ex0 + enx * ehw, low, ez0 + enz * ehw, ex1 + enx * ehw, low, ez1 + enz * ehw, ex1 + enx * eht, ey, ez1 + enz * eht]))
+            col = APPEND(col, QuadColours(sg_r[part], sg_g[part], sg_b[part], 0.86))
+            pos = APPEND(pos, QuadPositions([ex0 - enx * ehw, low, ez0 - enz * ehw, ex0 - enx * eht, ey, ez0 - enz * eht, ex1 - enx * eht, ey, ez1 - enz * eht, ex1 - enx * ehw, low, ez1 - enz * ehw]))
+            col = APPEND(col, QuadColours(sg_r[part], sg_g[part], sg_b[part], 0.86))
+        ENDIF
+    ENDIF
+    ' rectangles
+    sel = Rows(IIF(TAKE(rc_n, rc_layer) = layer, 1, 0), rc_n)
+    IF LEN(sel) > 0 THEN
+        DIM cx AS ARRAY = rc_x[sel]
+        DIM cz AS ARRAY = rc_z[sel]
+        DIM hx AS ARRAY = rc_hx[sel]
+        DIM hz AS ARRAY = rc_hz[sel]
+        DIM ry AS ARRAY = rc_y[sel]
+        DIM co AS ARRAY = COS(RADIANS(rc_turn[sel]))
+        DIM si AS ARRAY = SIN(RADIANS(rc_turn[sel]))
+        ' a corner (a, b) of the rectangle turned about y
+        DIM axx AS ARRAY = hx * co
+        DIM axz AS ARRAY = hx * si * -1
+        DIM azx AS ARRAY = hz * si
+        DIM azz AS ARRAY = hz * co
+        pos = APPEND(pos, QuadPositions([cx - axx - azx, ry, cz - axz - azz, cx - axx + azx, ry, cz - axz + azz, cx + axx + azx, ry, cz + axz + azz, cx + axx - azx, ry, cz + axz - azz]))
+        col = APPEND(col, QuadColours(rc_r[sel], rc_g[sel], rc_b[sel], 1.0))
+    ENDIF
+    ' octagons, three quads each
+    sel = Rows(IIF(TAKE(dc_n, dc_layer) = layer, 1, 0), dc_n)
+    IF LEN(sel) > 0 THEN
+        DIM ox AS ARRAY = dc_x[sel]
+        DIM oz AS ARRAY = dc_z[sel]
+        DIM rad AS ARRAY = dc_rad[sel]
+        DIM oy AS ARRAY = dc_y[sel]
+        DIM corners AS ARRAY = [0, 1, 2, 3, 0, 3, 4, 7, 4, 5, 6, 7]
+        DIM q AS INTEGER = 0
+        FOR q = 0 TO 2
+            DIM cols AS ARRAY = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            DIM cn AS INTEGER = 0
+            FOR cn = 0 TO 3
+                DIM deg AS DOUBLE = RADIANS(-(corners[q * 4 + cn] * 45 + 22.5))
+                cols[cn * 3] = ox + rad * COS(deg)
+                cols[cn * 3 + 1] = oy
+                cols[cn * 3 + 2] = oz + rad * SIN(deg)
+            NEXT cn
+            pos = APPEND(pos, QuadPositions(cols))
+            col = APPEND(col, QuadColours(dc_r[sel], dc_g[sel], dc_b[sel], 1.0))
+        NEXT q
+    ENDIF
+    IF LEN(pos) = 0 THEN RETURN SCENE.CREATE("geometry")
+    DIM quads AS INTEGER = LEN(pos) / 12
+    DIM base AS ARRAY = IOTA(quads, 0) * 4
+    DIM idx AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, base, base + 1, base + 2, base, base + 2, base + 3)))
+    DIM grid AS ARRAY = RESHAPE(pos, [quads * 4, 3])
+    DIM uvs AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, SLICE(grid, 1, 0) / WET_TILE, SLICE(grid, 1, 2) / WET_TILE)))
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "colors": col, "uvs": uvs, "indices": idx})
+ENDFUNC
+
+' Hands every kind of the instance pool to a mesh of its own.
+SUB Flush()
+    DIM n AS INTEGER = pool_n
+    IF n = 0 THEN RETURN
+    DIM order AS ARRAY = GRADE(TAKE(n, pool_kind) * 1000000 + IOTA(n, 0))
+    DIM rows AS ARRAY = RESHAPE(TAKE(n * 9, pool), [n, 9])
+    DIM flat_rows AS ARRAY = FLATTEN(rows[order])
+    DIM tints AS ARRAY = RESHAPE(TAKE(n * 3, pool_tint), [n, 3])
+    DIM flat_tints AS ARRAY = FLATTEN(tints[order])
+    DIM row_at AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO kind_n - 1
+        DIM cnt AS INTEGER = kind_count[k]
+        IF cnt > 0 THEN
+            DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": CINT(kind_geo[k]), "material": CINT(kind_mat[k])})
+            SCENE.SET(mesh, "instances", TAKE(cnt * 9, DROP(row_at * 9, flat_rows)))
+            IF kind_plain[k] = 0 THEN SCENE.SET(mesh, "instancecolors", TAKE(cnt * 3, DROP(row_at * 3, flat_tints)))
+            SCENE.ADD(board_root, mesh)
+        ENDIF
+        row_at = row_at + cnt
+    NEXT k
+ENDSUB
+
+' ---------------------------------------------------------------- the board
+
+' Flat rectangles of the dark sheet as one geometry: for each x0, x1, z0,
+' z1 and a colour. The texture coordinates are the place in the world.
+FUNC SheetGeometry(quads AS ARRAY) AS INTEGER
+    DIM many AS INTEGER = LEN(quads) / 7
+    DIM pos AS ARRAY = ZEROS([many * 12])
+    DIM col AS ARRAY = ZEROS([many * 12])
+    DIM uvs AS ARRAY = ZEROS([many * 8])
+    DIM idx AS ARRAY = ZEROS([many * 6])
+    DIM q AS INTEGER = 0
+    DIM cn AS INTEGER = 0
+    FOR q = 0 TO many - 1
+        DIM xs AS ARRAY = [quads[q * 7], quads[q * 7], quads[q * 7 + 1], quads[q * 7 + 1]]
+        DIM zs AS ARRAY = [quads[q * 7 + 2], quads[q * 7 + 3], quads[q * 7 + 3], quads[q * 7 + 2]]
+        FOR cn = 0 TO 3
+            pos[q * 12 + cn * 3] = xs[cn]
+            pos[q * 12 + cn * 3 + 2] = zs[cn]
+            col[q * 12 + cn * 3] = quads[q * 7 + 4]
+            col[q * 12 + cn * 3 + 1] = quads[q * 7 + 5]
+            col[q * 12 + cn * 3 + 2] = quads[q * 7 + 6]
+            uvs[q * 8 + cn * 2] = xs[cn] / WET_TILE
+            uvs[q * 8 + cn * 2 + 1] = zs[cn] / WET_TILE
+        NEXT cn
+        idx[q * 6] = q * 4
+        idx[q * 6 + 1] = q * 4 + 1
+        idx[q * 6 + 2] = q * 4 + 2
+        idx[q * 6 + 3] = q * 4
+        idx[q * 6 + 4] = q * 4 + 2
+        idx[q * 6 + 5] = q * 4 + 3
+    NEXT q
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "colors": col, "uvs": uvs, "indices": idx})
+ENDFUNC
+
+' The dark sheet under everything: the street warm, the rest green-black.
+' The street carries the picture of its own copper, taken from above by
+' the tool script, so that the far end stays calm where the traces are
+' thinner than a pixel.
+SUB Sheet()
+    DIM wet AS MAP = {"metalness": 0.45, "roughness": 0.56, "roughnessmap": ASSETS$ + "board_wet_rough.png", "normalmap": ASSETS$ + "board_wet_normal.png", "normalscale": 1.0}
+    IF baking THEN
+        base_mat = SCENE.CREATE("basic", {"color": [255, 255, 255]})
+        street_mat = base_mat
+        SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": SheetGeometry([STREET_X0, STREET_X1, STREET_Z0, STREET_Z1, 30, 22, 12]), "material": base_mat}))
+        RETURN
+    ENDIF
+    base_mat = SCENE.CREATE("standard", wet)
+    street_mat = SCENE.CREATE("standard", wet)
+    ' the picture lies over x = -3..3 and z = 20..-36, its top row at the far end
+    DIM deep AS DOUBLE = STREET_Z1 - STREET_Z0
+    DIM wide AS DOUBLE = STREET_X1 - STREET_X0
+    DIM copper AS INTEGER = SCENE.CREATE("texture", {"file": ASSETS$ + "board_street.png", "wraps": "clamp", "wrapt": "clamp", "repeat": [WET_TILE / wide, -WET_TILE / deep], "offset": [-STREET_X0 / wide, STREET_Z1 / deep]})
+    SCENE.SET(street_mat, "map", copper)
+    SCENE.SET(street_mat, "emissivemap", copper)
+    SCENE.SET(street_mat, "emissive", [255, 190, 110])
+    SCENE.SET(street_mat, "emissiveintensity", 0.0)
+    SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": SheetGeometry([STREET_X0, STREET_X1, STREET_Z0, STREET_Z1, 255, 255, 255]), "material": street_mat}))
+    SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": SheetGeometry([ _
+        -24.0, STREET_X0, -44.0, 22.0, 9, 19, 14, _
+        STREET_X1, 24.0, -44.0, 22.0, 9, 19, 14, _
+        STREET_X0, STREET_X1, -44.0, STREET_Z0, 9, 19, 14, _
+        STREET_X0, STREET_X1, STREET_Z1, 22.0, 30, 22, 12]), "material": base_mat}))
+ENDSUB
+
+' Flat parts, via fields and chips strewn over a rectangle before it is routed.
+SUB Strew(x0 AS DOUBLE, x1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE, many AS INTEGER, high AS DOUBLE, near AS DOUBLE)
+    DIM m AS INTEGER = 0
+    DIM done AS BOOLEAN = FALSE
+    FOR m = 1 TO many
+        DIM x AS DOUBLE = Between(x0 + 0.3, x1 - 0.3)
+        DIM z AS DOUBLE = Between(z0 + 0.3, z1 - 0.3)
+        DIM dice AS DOUBLE = Roll()
+        DIM tall AS DOUBLE = high
+        IF high > 0.02 THEN tall = high * Between(0.6, 1.4)
+        IF dice < 0.5 THEN
+            done = SmdGroup(x, z, IIF(Roll() < 0.5, 0.0, 90.0), Between(0.16, 0.26), tall, 1 + Pick(4))
+        ELSEIF dice < 0.72 THEN
+            done = ViaField(x, z, 2 + Pick(3), 2 + Pick(4), Between(0.09, 0.13), 0.0075, near)
+        ELSEIF dice < 0.9 THEN
+            done = FlatChip(x, z, IIF(Roll() < 0.5, 0.0, 90.0), 4 + Pick(4), 0.075, tall)
+        ELSE
+            IF IsFree(x - 0.14, x + 0.14, z - 0.14, z + 0.14) THEN
+                InkOf(GOLD_TINTS, 4, 1.0)
+                Via(x, z, 0.085, 0.0075, near)
+                Ink(206, 204, 190)
+                Outline(x, z, 0.12, 0.12, 0.01, 0.0035)
+                KeepOut(x - 0.13, x + 0.13, z - 0.13, z + 0.13)
+            ENDIF
+        ENDIF
+    NEXT m
+ENDSUB
+
+' The street strip, from the camera toward the far end.
+SUB Street()
+    DIM k AS INTEGER = 0
+    ' the edges of the strip: a rail of gold and a line of print
+    InkOf(GOLD_TINTS, 1, 1.0)
+    Seg(-2.93, 21.9, -2.93, -36.5, 0.06, 0.0075, 1.0, 0)
+    Seg(2.93, 21.9, 2.93, -36.5, 0.06, 0.0075, 1.0, 0)
+    KeepOut(-3.0, -2.86, -36.6, 22.0)
+    KeepOut(2.86, 3.0, -36.6, 22.0)
+
+    Bga(0.0, 5.5)
+    KeepOut(-2.86, 2.86, 3.6, 7.4)
+    ' small parts in the corners the escape leaves open
+    FOR k = 0 TO 3
+        DIM sx AS DOUBLE = IIF(k MOD 2 = 0, -1.0, 1.0)
+        DIM sz AS DOUBLE = IIF(k < 2, -1.0, 1.0)
+        Smd(sx * 2.3, 5.5 + sz * 1.62, 0.0, 0.2, 0.011, 1)
+        Smd(sx * 2.3, 5.5 + sz * 1.8, 0.0, 0.2, 0.011, 1)
+        Smd(sx * 2.62, 5.5 + sz * 1.7, 90.0, 0.2, 0.011, 2)
+    NEXT k
+
+    ' the near field: fine and deep
+    Strew(-2.8, 2.8, 7.4, 21.8, 24, 0.011, 1.0)
+    Strew(-2.8, 2.8, -10.0, 3.6, 22, 0.011, 1.0)
+    Style(0.06, 0.028, 0, GOLD_TINTS)
+    Sweep(-2.84, 2.84, 16.2, 21.9, 0, 0.8, 14, 100.0)
+    Sweep(-2.84, 2.84, 14.9, 16.1, 1, 0.8, 9, 70.0)
+    Sweep(-2.84, 2.84, 7.5, 14.8, 0, 0.8, 14, 120.0)
+    Sweep(-2.84, 2.84, -2.0, 3.5, 2, 0.8, 14, 90.0)
+    Sweep(-2.84, 2.84, -3.3, -2.1, 3, 0.8, 9, 70.0)
+    Sweep(-2.84, 2.84, -10.0, -3.4, 0, 0.8, 14, 110.0)
+    ' the middle of the street
+    Strew(-2.8, 2.8, -22.0, -10.1, 18, 0.011, 1.0)
+    Style(0.07, 0.034, 0, GOLD_TINTS)
+    Sweep(-2.84, 2.84, -16.0, -10.1, 2, 0.8, 12, 90.0)
+    Sweep(-2.84, 2.84, -17.3, -16.1, 1, 0.8, 8, 60.0)
+    Sweep(-2.84, 2.84, -22.0, -17.4, 0, 0.8, 12, 90.0)
+    ' the far street: wider traces, flat
+    Strew(-2.8, 2.8, -36.4, -22.1, 20, 0.011, 0.0)
+    Style(0.09, 0.046, 1, GOLD_TINTS)
+    Sweep(-2.84, 2.84, -28.4, -22.1, 2, 0.8, 10, 80.0)
+    Sweep(-2.84, 2.84, -29.8, -28.5, 3, 0.8, 7, 50.0)
+    Sweep(-2.84, 2.84, -36.5, -29.9, 0, 0.8, 10, 80.0)
+ENDSUB
+
+' The board beside the street and under the houses.
+SUB Sides()
+    DIM k AS INTEGER = 0
+    DIM side AS INTEGER = 0
+    ' the feet of the street lamps: two ringed holes each
+    FOR side = 0 TO 1
+        DIM lx AS DOUBLE = IIF(side = 0, -3.7, 3.7)
+        FOR k = 0 TO 16
+            DIM lz AS DOUBLE = 10 - 2.4 * k
+            InkOf(GOLD_TINTS, 4, 1.0)
+            Via(lx - 0.07, lz, 0.055, 0.009, 1.0)
+            Via(lx + 0.07, lz, 0.055, 0.009, 1.0)
+            Ink(206, 204, 190)
+            Outline(lx, lz, 0.17, 0.1, 0.01, 0.0035)
+            KeepOut(lx - 0.2, lx + 0.2, lz - 0.13, lz + 0.13)
+        NEXT k
+    NEXT side
+    ' the pavements along the street
+    FOR side = 0 TO 1
+        DIM xa AS DOUBLE = IIF(side = 0, -5.96, 3.06)
+        DIM xb AS DOUBLE = IIF(side = 0, -3.06, 5.96)
+        Strew(xa, xb, -10.0, 21.8, 44, 0.05, 1.0)
+        Style(0.06, 0.028, 0, SIDE_TINTS)
+        Sweep(xa, xb, 8.0, 21.9, 0, 0.6, 9, 90.0)
+        Sweep(xa, xb, -10.0, 7.9, 2, 0.6, 9, 90.0)
+        Strew(xa, xb, -36.4, -10.1, 22, 0.05, 0.0)
+        Style(0.1, 0.052, 1, SIDE_TINTS)
+        Sweep(xa, xb, -36.5, -10.1, 0, 0.6, 8, 90.0)
+    NEXT side
+    ' the near right field and the near left corner
+    Strew(6.1, 14.0, 8.2, 21.8, 70, 0.06, 1.0)
+    Style(0.08, 0.038, 0, SIDE_TINTS)
+    Sweep(6.04, 14.0, 8.1, 21.9, 1, 0.6, 10, 90.0)
+    Strew(-14.0, -6.1, 14.2, 21.8, 50, 0.06, 1.0)
+    Sweep(-14.0, -6.04, 14.1, 21.9, 3, 0.6, 10, 90.0)
+    ' the square in front of the closing row
+    Style(0.1, 0.052, 1, SIDE_TINTS)
+    Sweep(-5.9, 5.9, -37.9, -36.7, 1, 0.4, 7, 60.0)
+    ' under the houses and beyond: coarse
+    Style(0.3, 0.14, 2, SIDE_TINTS)
+    Sweep(-23.8, -6.1, -43.8, 14.0, 0, 0.3, 6, 60.0)
+    Sweep(6.1, 23.8, -43.8, 8.0, 2, 0.3, 6, 60.0)
+    Sweep(14.1, 23.8, 8.1, 21.9, 0, 0.3, 6, 40.0)
+    Sweep(-23.8, -14.1, 14.1, 21.9, 0, 0.3, 6, 40.0)
+    Sweep(-6.0, 6.0, -43.8, -38.1, 1, 0.3, 6, 40.0)
+ENDSUB
+
+' ---------------------------------------------------------------- mirror images
+
+SUB Source(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, tint AS ARRAY, gain AS DOUBLE, from AS DOUBLE, span AS DOUBLE, lamp AS DOUBLE, wide AS DOUBLE)
+    src_x[src_n] = x
+    src_y[src_n] = y
+    src_z[src_n] = z
+    src_r[src_n] = tint[0]
+    src_g[src_n] = tint[1]
+    src_b[src_n] = tint[2]
+    src_gain[src_n] = gain
+    src_from[src_n] = from
+    src_span[src_n] = span
+    src_lamp[src_n] = lamp
+    src_wide[src_n] = wide
+    src_phase[src_n] = Roll() * 6.2832
+    src_n = src_n + 1
+ENDSUB
+
+' A sheet that is bright in its middle and fades to nothing at its rim:
+' cells_x by cells_z fields over x = -0.5..0.5 and z = 0..1. peak is the
+' place along z that is brightest.
+FUNC SoftSheet(cells_x AS INTEGER, cells_z AS INTEGER, peak AS DOUBLE, taper AS DOUBLE, dark AS DOUBLE) AS INTEGER
+    DIM nx AS INTEGER = cells_x + 1
+    DIM nz AS INTEGER = cells_z + 1
+    DIM pos AS ARRAY = ZEROS([nx * nz * 3])
+    DIM col AS ARRAY = ZEROS([nx * nz * 3])
+    DIM idx AS ARRAY = ZEROS([cells_x * cells_z * 6])
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM bend AS DOUBLE = LOG(0.5) / LOG(peak)
+    FOR j = 0 TO nz - 1
+        FOR i = 0 TO nx - 1
+            DIM u AS DOUBLE = i / cells_x - 0.5
+            DIM t AS DOUBLE = j / cells_z
+            DIM at AS INTEGER = (j * nx + i) * 3
+            pos[at] = u * (1 - taper * t)
+            pos[at + 2] = t
+            DIM glow AS DOUBLE = 255 * COS(u * MATH.PI) ^ 2 * SIN(MATH.PI * t ^ bend) ^ 2
+            IF dark > 0 THEN glow = 255 - dark * glow
+            col[at] = glow
+            col[at + 1] = glow
+            col[at + 2] = glow
+        NEXT i
+    NEXT j
+    DIM q AS INTEGER = 0
+    FOR j = 0 TO cells_z - 1
+        FOR i = 0 TO cells_x - 1
+            DIM a AS INTEGER = j * nx + i
+            idx[q] = a
+            idx[q + 1] = a + nx
+            idx[q + 2] = a + 1
+            idx[q + 3] = a + 1
+            idx[q + 4] = a + nx
+            idx[q + 5] = a + nx + 1
+            q = q + 6
+        NEXT i
+    NEXT j
+    RETURN SCENE.CREATE("geometry", {"positions": pos, "colors": col, "indices": idx})
+ENDFUNC
+
+SUB MakeMirror()
+    DIM k AS INTEGER = 0
+    DIM side AS INTEGER = 0
+    DIM warm AS ARRAY = [255, 176, 88]
+    DIM pale AS ARRAY = [255, 214, 150]
+    src_n = 0
+    ' the street lamps, the far end first in the order of "lit"
+    FOR side = 0 TO 1
+        FOR k = 0 TO 16
+            DIM c AS INTEGER = (k + side * 2) MOD 4
+            Source(IIF(side = 0, -3.7, 3.7), 1.9, 10 - 2.4 * k, [LAMP_TINTS[c * 3], LAMP_TINTS[c * 3 + 1], LAMP_TINTS[c * 3 + 2]], 1.0, (16 - k) / 17 * 0.6, 0.025, 1.0, 1.0)
+        NEXT k
+    NEXT side
+    ' the windows of the left row, the right row and the closing row
+    DIM z AS DOUBLE = 13.2
+    DO WHILE z > -34
+        Source(-6.0, 1.5, z, warm, 0.2, 0.12 + 0.6 * (z + 38) / 52 + Roll() * 0.06, 0.08, 0.0, 1.1)
+        Source(-6.0, 4.3, z - 0.7, warm, 0.16, 0.16 + 0.6 * (z + 38) / 52 + Roll() * 0.06, 0.08, 0.0, 1.1)
+        IF z < -6.2 THEN
+            Source(6.0, 1.5, z + 0.3, warm, 0.2, 0.12 + 0.6 * (z + 38) / 52 + Roll() * 0.06, 0.08, 0.0, 1.1)
+            Source(6.0, 4.3, z - 0.4, warm, 0.16, 0.16 + 0.6 * (z + 38) / 52 + Roll() * 0.06, 0.08, 0.0, 1.1)
+        ENDIF
+        z = z - 1.45
+    LOOP
+    FOR k = 0 TO 8
+        Source(-5.2 + k * 1.3, 1.6 + (k MOD 2) * 2.2, -38.0, warm, 0.5, 0.1 + Roll() * 0.08, 0.08, 0.0, 1.1)
+    NEXT k
+    ' the carousel
+    FOR k = 0 TO 7
+        Source(10 + 4.0 * COS(2.2 + k * 0.42), 2.4 + (k MOD 3) * 2.4, 4 + 4.0 * SIN(2.2 + k * 0.42), pale, 0.45, 0.5 + k * 0.03, 0.08, 0.0, 1.0)
+    NEXT k
+    ' the strings of lights across the street
+    DIM ends AS ARRAY = [-6.7, 9.8, -6.0, 7.1, 8.8, -3.0, -6.0, 7.0, -12.0, 6.0, 7.0, -12.0, -6.0, 6.5, -20.0, 6.0, 6.5, -20.0, -6.0, 6.0, -28.0, 6.0, 6.0, -28.0]
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO 3
+        FOR k = 1 TO 9
+            DIM f AS DOUBLE = k / 10
+            DIM sag AS DOUBLE = 1.6 * 4 * f * (1 - f)
+            Source(ends[s * 6] + (ends[s * 6 + 3] - ends[s * 6]) * f, ends[s * 6 + 1] + (ends[s * 6 + 4] - ends[s * 6 + 1]) * f - sag, ends[s * 6 + 2] + (ends[s * 6 + 5] - ends[s * 6 + 2]) * f, IIF(k MOD 4 = 1, [255, 70, 50], IIF(k MOD 4 = 3, [90, 255, 110], pale)), 0.45, 0.62 + s * 0.06 + k * 0.012, 0.04, 0.0, 0.7)
+        NEXT k
+    NEXT s
+    src_x = TAKE(src_n, src_x)
+    src_y = TAKE(src_n, src_y)
+    src_z = TAKE(src_n, src_z)
+    src_r = TAKE(src_n, src_r)
+    src_g = TAKE(src_n, src_g)
+    src_b = TAKE(src_n, src_b)
+    src_gain = TAKE(src_n, src_gain)
+    src_from = TAKE(src_n, src_from)
+    src_span = TAKE(src_n, src_span)
+    src_lamp = TAKE(src_n, src_lamp)
+    src_wide = TAKE(src_n, src_wide)
+    src_phase = TAKE(src_n, src_phase)
+    src_nought = ZEROS([src_n])
+    src_dr = (GREEN_TINT[0] - src_r) * src_lamp
+    src_dg = (GREEN_TINT[1] - src_g) * src_lamp
+    src_db = (GREEN_TINT[2] - src_b) * src_lamp
+
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": [125, 125, 125], "blending": "additive"})
+    streak_mesh = SCENE.CREATE("mesh", {"geometry": SoftSheet(4, 14, 0.3, 0.6, 0.0), "material": glow, "frustumculled": FALSE})
+    SCENE.ADD(board_root, streak_mesh)
+    ' the light a lamp throws on the ground around its foot
+    DIM lamps AS ARRAY = ZEROS([34])
+    pool_mesh = SCENE.CREATE("mesh", {"geometry": SoftSheet(8, 8, 0.5, 0.0, 0.0), "material": SCENE.CREATE("basic", {"color": [42, 42, 42], "blending": "additive"})})
+    lamp_rows = FLATTEN(TRANSPOSE(STACK(0, TAKE(34, src_x), lamps + 0.0195, TAKE(34, src_z) - 1.3, lamps, lamps, lamps, lamps + 2.6, lamps + 1, lamps + 2.6)))
+    SCENE.SET(pool_mesh, "instances", lamp_rows)
+    SCENE.ADD(board_root, pool_mesh)
+    ' glints: every ninth via of the street outside the BGA footprint can flash
+    DIM off_bga AS ARRAY = 1 - IIF(ABS(TAKE(dc_n, dc_x)) < 1.5, 1, 0) * IIF(ABS(TAKE(dc_n, dc_z) - 5.5) < 1.5, 1, 0)
+    DIM cand AS ARRAY = Rows(IIF(ABS(TAKE(dc_n, dc_x)) < 3.0, 1, 0) * IIF(IOTA(dc_n, 0) MOD 9 = 0, 1, 0) * off_bga, dc_n)
+    glint_n = LEN(cand)
+    DIM gx AS ARRAY = dc_x[cand]
+    DIM gz AS ARRAY = dc_z[cand]
+    DIM dice AS ARRAY = SIN(IOTA(glint_n, 0) * 12.9898 + 2.3) * 43758.5453
+    dice = dice - FLOOR(dice)
+    glint_phase = dice * TWO_PI
+    glint_rate = 1.3 + 3.1 * (dice * 7.31 - FLOOR(dice * 7.31))
+    glint_from = CLAMP((gz + 36) / 56, 0, 1) * 0.55 + 0.05
+    glint_node = SCENE.CREATE("points", {"positions": FLATTEN(TRANSPOSE(STACK(0, gx, ZEROS([glint_n]) + 0.012, gz))), "size": 0.016, "worldsize": TRUE, "soft": 1.0, "blending": "additive", "intensity": 4.0})
+    SCENE.ADD(board_root, glint_node)
+ENDSUB
+
+' The shapes of the loose parts, each a kind of the instance pool.
+SUB MakeKinds(tinted AS INTEGER, tin AS INTEGER)
+    DIM gloss AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.0, "roughness": 0.26})
+    DIM print_mat AS INTEGER = SCENE.CREATE("basic", {"color": [176, 176, 166]})
+    K_SHADE = Kind(SoftSheet(8, 8, 0.5, 0.0, 0.82), SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "multiply"}), 1)
+    K_SOLDER = Kind(SCENE.MODEL("lathe", {"points": [1.0, 0.0, 0.74, 0.2, 0.42, 0.58, 0.24, 1.0, 0.0, 1.0], "segments": 10}), tin, 0)
+    K_RBODY = Kind(SCENE.MODEL("lathe", {"points": [0.0, -0.45, 0.1, -0.45, 0.145, -0.425, 0.16, -0.37, 0.16, -0.27, 0.148, -0.225, 0.135, -0.19, 0.135, 0.19, 0.148, 0.225, 0.16, 0.27, 0.16, 0.37, 0.145, 0.425, 0.1, 0.45, 0.0, 0.45], "segments": 20}), gloss, 0)
+    K_RBAND = Kind(SCENE.MODEL("lathe", {"points": [1.0, -0.5, 1.0, 0.5], "segments": 20}), gloss, 0)
+    K_LEG = Kind(SCENE.MODEL("sweep", {"path": [0.43, 0.16, 0.0, 0.64, 0.16, 0.0, 0.75, 0.145, 0.0, 0.8, 0.08, 0.0, 0.8, -0.01, 0.0], "radius": 0.017, "radialsegments": 6, "smooth": 3}), tin, 0)
+    K_LEGFREE = Kind(SCENE.MODEL("sweep", {"path": [0.43, 0.16, 0.0, 0.72, 0.16, 0.0, 0.92, 0.15, 0.03, 1.1, 0.1, 0.1], "radius": 0.017, "radialsegments": 6, "smooth": 3}), tin, 0)
+    K_DIP = Kind(SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box"), "width": 0.05, "segments": 2}), tinted, 0)
+    K_DIPLEG = Kind(SCENE.MODEL("extrude", {"shape": [0.0, 0.25, 0.0, 0.225, 0.09, 0.225, 0.09, 0.0, 0.11, 0.0, 0.11, 0.24, 0.1, 0.25], "depth": 0.1}), tin, 0)
+    K_PRINT_A = Kind(SCENE.MODEL("text", {"text": "JD24C512" + CHR$(10) + "XMAS 2412", "size": 0.16, "depth": 0.003, "align": "center", "segments": 2}), print_mat, 1)
+    K_PRINT_B = Kind(SCENE.MODEL("text", {"text": "NE555" + CHR$(10) + "DOOR 24", "size": 0.12, "depth": 0.003, "align": "center", "segments": 2}), print_mat, 1)
+    K_DOT = Kind(SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 12}), tinted, 0)
+    K_CAP = Kind(SCENE.MODEL("lathe", {"points": [0.0, 0.0, 0.27, 0.0, 0.3, 0.025, 0.3, 0.1, 0.278, 0.125, 0.278, 0.145, 0.3, 0.17, 0.3, 0.975, 0.288, 0.993], "segments": 28}), gloss, 0)
+    K_CAPTOP = Kind(SCENE.MODEL("lathe", {"points": [0.288, 0.993, 0.262, 0.993, 0.25, 0.985, 0.0, 0.985], "segments": 28}), tin, 0)
+    K_CAPBAND = Kind(SCENE.MODEL("lathe", {"points": [0.302, 0.2, 0.302, 0.93], "segments": 6, "angle": 52}), gloss, 0)
+    K_CAN = Kind(SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box"), "width": 0.3, "segments": 3}), tin, 0)
+ENDSUB
+
+' ---------------------------------------------------------------- the module
+
+' With TRUE the next BUILD makes only what the tool script photographs from
+' above: the flat board in plain colours, without lights and mirror images.
+EXPORT SUB BAKING(flag AS BOOLEAN)
+    baking = flag
+ENDSUB
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    roll_n = 0
+    sg_x0 = ZEROS([SEG_MAX])
+    sg_z0 = ZEROS([SEG_MAX])
+    sg_x1 = ZEROS([SEG_MAX])
+    sg_z1 = ZEROS([SEG_MAX])
+    sg_w = ZEROS([SEG_MAX])
+    sg_y = ZEROS([SEG_MAX])
+    sg_r = ZEROS([SEG_MAX])
+    sg_g = ZEROS([SEG_MAX])
+    sg_b = ZEROS([SEG_MAX])
+    sg_bev = ZEROS([SEG_MAX])
+    sg_layer = ZEROS([SEG_MAX])
+    sg_n = 0
+    rc_x = ZEROS([RECT_MAX])
+    rc_z = ZEROS([RECT_MAX])
+    rc_hx = ZEROS([RECT_MAX])
+    rc_hz = ZEROS([RECT_MAX])
+    rc_turn = ZEROS([RECT_MAX])
+    rc_y = ZEROS([RECT_MAX])
+    rc_r = ZEROS([RECT_MAX])
+    rc_g = ZEROS([RECT_MAX])
+    rc_b = ZEROS([RECT_MAX])
+    rc_layer = ZEROS([RECT_MAX])
+    rc_n = 0
+    dc_x = ZEROS([DISC_MAX])
+    dc_z = ZEROS([DISC_MAX])
+    dc_rad = ZEROS([DISC_MAX])
+    dc_y = ZEROS([DISC_MAX])
+    dc_r = ZEROS([DISC_MAX])
+    dc_g = ZEROS([DISC_MAX])
+    dc_b = ZEROS([DISC_MAX])
+    dc_layer = ZEROS([DISC_MAX])
+    dc_n = 0
+    pool = ZEROS([POOL_ROWS * 9])
+    pool_tint = ZEROS([POOL_ROWS * 3])
+    pool_kind = ZEROS([POOL_ROWS])
+    pool_n = 0
+    kind_n = 0
+    kind_count = ZEROS([64])
+    ko_x0 = ZEROS([KO_MAX])
+    ko_x1 = ZEROS([KO_MAX])
+    ko_z0 = ZEROS([KO_MAX])
+    ko_z1 = ZEROS([KO_MAX])
+    ko_n = 0
+    act_on = ZEROS([SLOT_MAX])
+    act_lo = ZEROS([SLOT_MAX])
+    act_lanes = ZEROS([SLOT_MAX])
+    act_left = ZEROS([SLOT_MAX])
+    act_slope = ZEROS([SLOT_MAX])
+    act_jog = ZEROS([SLOT_MAX])
+    act_dir = ZEROS([SLOT_MAX])
+    act_wait = ZEROS([SLOT_MAX])
+    act_np = ZEROS([SLOT_MAX])
+    act_tint = ZEROS([SLOT_MAX])
+    act_cap = ZEROS([SLOT_MAX])
+    act_pts = ZEROS([SLOT_MAX * POINT_MAX * 2])
+    src_x = ZEROS([400])
+    src_y = ZEROS([400])
+    src_z = ZEROS([400])
+    src_r = ZEROS([400])
+    src_g = ZEROS([400])
+    src_b = ZEROS([400])
+    src_gain = ZEROS([400])
+    src_from = ZEROS([400])
+    src_span = ZEROS([400])
+    src_lamp = ZEROS([400])
+    src_wide = ZEROS([400])
+    src_phase = ZEROS([400])
+
+    board_root = SCENE.CREATE("group", {"name": "board"})
+    SCENE.ADD(parent, board_root)
+
+    DIM tinted AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.0, "roughness": 0.45})
+    DIM tin AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.5, "roughness": 0.26})
+    K_BUMP = Kind(SCENE.MODEL("lathe", {"points": [1.16, 0.0, 1.16, 0.07, 1.0, 0.1, 0.9, 0.52, 0.58, 0.88, 0.0, 1.0], "segments": 12}), tin, 0)
+    K_SLAB = Kind(SCENE.CREATE("box"), tinted, 0)
+    K_TIN = Kind(SCENE.CREATE("box"), tin, 0)
+
+    MakeKinds(tinted, tin)
+    LooseParts()
+    Sheet()
+    Street()
+    Sides()
+
+    ' the flat things of the far street go into meshes of their own
+    sg_layer = sg_layer + 2 * IIF((sg_z0 + sg_z1) / 2 < FAR_CUT, 1, 0) * IIF(ABS(sg_x0 + sg_x1) / 2 < 2.9, 1, 0)
+    rc_layer = rc_layer + 2 * IIF(rc_z < FAR_CUT, 1, 0) * IIF(ABS(rc_x) < 2.9, 1, 0)
+    dc_layer = dc_layer + 2 * IIF(dc_z < FAR_CUT, 1, 0) * IIF(ABS(dc_x) < 2.9, 1, 0)
+    DIM print_mat AS INTEGER = 0
+    IF baking THEN
+        gold_mat = SCENE.CREATE("basic", {"color": [255, 255, 255]})
+        print_mat = gold_mat
+    ELSE
+        gold_mat = SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.75, "roughness": 0.5, "roughnessmap": ASSETS$ + "board_wet_rough.png", "normalmap": ASSETS$ + "board_wet_normal.png", "normalscale": 0.6, "emissive": [255, 170, 70], "emissiveintensity": 0.0})
+        print_mat = SCENE.CREATE("lambert", {"color": [255, 255, 255]})
+    ENDIF
+    SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": LayerGeometry(0), "material": gold_mat}))
+    SCENE.ADD(board_root, SCENE.CREATE("mesh", {"geometry": LayerGeometry(1), "material": print_mat}))
+    far_group = SCENE.CREATE("group", {"name": "far_street"})
+    SCENE.ADD(far_group, SCENE.CREATE("mesh", {"geometry": LayerGeometry(2), "material": gold_mat}))
+    SCENE.ADD(far_group, SCENE.CREATE("mesh", {"geometry": LayerGeometry(3), "material": print_mat}))
+    SCENE.ADD(board_root, far_group)
+    Flush()
+    IF baking THEN RETURN {"root": board_root}
+    MakeMirror()
+
+    glare_lamp = SCENE.CREATE("point", {"color": [255, 190, 120], "intensity": 0.0, "position": [0, 4.0, -40.0], "decay": 0})
+    SCENE.ADD(board_root, glare_lamp)
+    fill_lamp = SCENE.CREATE("point", {"color": [255, 200, 140], "intensity": 0.0, "position": [1.0, 5.5, 12.0], "distance": 22, "decay": 1})
+    SCENE.ADD(board_root, fill_lamp)
+
+    DIM counts AS MAP = {"segments": sg_n, "rects": rc_n, "discs": dc_n, "instances": pool_n, "sources": src_n, "keepouts": ko_n}
+    sg_x0 = []
+    sg_z0 = []
+    sg_x1 = []
+    sg_z1 = []
+    sg_w = []
+    sg_y = []
+    sg_r = []
+    sg_g = []
+    sg_b = []
+    sg_bev = []
+    sg_layer = []
+    rc_x = []
+    rc_z = []
+    rc_hx = []
+    rc_hz = []
+    rc_turn = []
+    rc_y = []
+    rc_r = []
+    rc_g = []
+    rc_b = []
+    rc_layer = []
+    dc_x = []
+    dc_z = []
+    dc_rad = []
+    dc_y = []
+    dc_r = []
+    dc_g = []
+    dc_b = []
+    dc_layer = []
+    pool = []
+    pool_tint = []
+    pool_kind = []
+    act_pts = []
+
+    DIM rig AS MAP = {"root": board_root, "lit": 1.0, "level": 0.0, "green": 0.0, "eye": [0.0, 2.2, 16.0], "glare": 1.0, "fill": 1.0, "far": -1.0, "counts": counts}
+    FRAME(rig, 0.0)
+    RETURN rig
+ENDFUNC
+
+' The whole state of the board at a second of the song.
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM lit AS DOUBLE = CLAMP(rig{"lit"}, 0, 1)
+    DIM level AS DOUBLE = CLAMP(rig{"level"}, 0, 1)
+    DIM green AS DOUBLE = CLAMP(rig{"green"}, 0, 1)
+    DIM eye AS ARRAY = rig{"eye"}
+    DIM ex AS DOUBLE = eye[0]
+    DIM ey AS DOUBLE = MAX([eye[1], 0.2])
+    DIM ez AS DOUBLE = eye[2]
+
+    ' how far each light is on, and its colour
+    DIM shown AS ARRAY = CLAMP((lit - src_from) / src_span, 0, 1)
+    DIM beat AS ARRAY = 1 + level * (0.14 + 0.08 * SIN(seconds * 5.0 + src_phase))
+    DIM gain AS ARRAY = shown * src_gain * beat
+    DIM red AS ARRAY = CLAMP((src_r + src_dr * green) * gain, 0, 255)
+    DIM grn AS ARRAY = CLAMP((src_g + src_dg * green) * gain, 0, 255)
+    DIM blu AS ARRAY = CLAMP((src_b + src_db * green) * gain, 0, 255)
+
+    ' the mirror image of a light at height h lies on the line from its
+    ' foot to the foot of the camera, at the share h / (h + eye height);
+    ' the wet ground draws it out along that line
+    DIM dx AS ARRAY = ex - src_x
+    DIM dz AS ARRAY = ez - src_z
+    DIM far AS ARRAY = SQR(dx * dx + dz * dz) + 0.001
+    DIM f_near AS ARRAY = src_y * 0.3 / (src_y * 0.3 + ey)
+    DIM f_far AS ARRAY = src_y * 2.4 / (src_y * 2.4 + ey)
+    DIM width AS ARRAY = (0.26 + 0.006 * far) * (1 - f_near) * src_wide
+    SCENE.SET(streak_mesh, "instances", TRANSPOSE(STACK(0, src_x + dx * f_near, src_nought + 0.0185, src_z + dz * f_near, src_nought, DEGREES(ATAN2(dx, dz)), src_nought, width, src_nought + 1, far * (f_far - f_near))))
+    SCENE.SET(streak_mesh, "instancecolors", TRANSPOSE(STACK(0, red, grn, blu)))
+    SCENE.SET(pool_mesh, "instancecolors", TRANSPOSE(STACK(0, TAKE(34, red), TAKE(34, grn), TAKE(34, blu))))
+
+    SCENE.SET(gold_mat, "emissiveintensity", 0.09 * lit * (1 + 0.2 * level))
+    SCENE.SET(led_mat, "emissiveintensity", 2.2 * CLAMP(lit * 6, 0, 1) * (0.85 + 0.15 * level))
+
+    ' glints flash one by one, each at its own pace, more of them when it is loud
+    DIM flash AS ARRAY = CLAMP(SIN(seconds * glint_rate + glint_phase) - 0.72 + 0.2 * level, 0, 1) * 3.2
+    flash = CLAMP(flash * flash * CLAMP((lit - glint_from) * 8, 0, 1), 0, 1)
+    SCENE.SET(glint_node, "colors", TRANSPOSE(STACK(0, flash * 255, flash * 226, flash * 150)))
+    SCENE.SET(glare_lamp, "intensity", 0.075 * lit * CLAMP(rig{"glare"}, 0, 1) * (1 + 0.1 * level))
+    SCENE.SET(fill_lamp, "intensity", 0.9 * lit * CLAMP(rig{"fill"}, 0, 1))
+    SCENE.SET(street_mat, "emissiveintensity", 0.22 * lit * (1 + 0.2 * level))
+    ' the copper of the far street is drawn as shapes only for a camera that is near it or high above
+    DIM detail AS DOUBLE = rig{"far"}
+    IF detail < 0 THEN detail = IIF(ez < 5.0 ORELSE ey > 6.0, 1, 0)
+    SCENE.SET(far_group, "visible", detail > 0.5)
+ENDSUB

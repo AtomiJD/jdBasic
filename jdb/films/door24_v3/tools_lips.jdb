@@ -1,0 +1,164 @@
+' Makes assets/lips.csv, the track the film moves the mouth of the singer by:
+' sixty rows a second with the weights of the mouth shapes and the loudness
+' of the voice and of the music.
+'
+' It reads assets/sung.json, the sung words with the time of every letter
+' (forced alignment of the text against the voice), the voice alone and the
+' whole song as WAV files at 15360 Hz (256 samples for each row):
+'   LIPS_VOICE  the voice, mono   (default tmp/snowsong/vocals15k.wav)
+'   LIPS_MIX    the song, stereo  (default tmp/snowsong/song15k.wav)
+' Run from the root of the repository.
+'
+' A letter stands for a mouth shape: A an open mouth, E a wide one, O a round
+' one, U a small round one, M shut lips, F the lip under the teeth, C a
+' consonant that leaves the mouth a little open. Words whose spelling says
+' something else than their sound are listed with their shapes.
+
+OPTION "EXPLICIT"
+
+DIM RATE AS DOUBLE = 60
+DIM LEAD AS INTEGER = 2
+
+DIM SAID AS MAP = {"you": "CUU", "your": "COOC", "you've": "CUU-FC", "says": "CEEC", "another": "ACACCEC", "line": "CACC", "try": "CCA", "of": "AF", "i": "A", "like": "CACC", "tiny": "CACE", "footsteps": "FUUCCCEMC", "night": "CACCC", "time": "CAMC", "button": "MACCCC", "my": "MA", "turns": "CECCC", "lights": "CACCCC", "light": "CACCC", "sky": "CCA", "midnight": "MECCACCC", "blue": "MCUU", "up": "AM", "there": "CCECC", "by": "MA", "too": "CUU", "eyes": "AAEC", "i'll": "A-CC", "somewhere": "CAMCUEECC", "mine": "MACC", "one": "UAC", "look": "CUUC", "upon": "AMOC", "something": "CAMCCCECC", "finally": "FACACCE", "runs": "CACC", "just": "CACC", "right": "CACCC", "do": "CU", "funny": "FACCE", "i've": "A-FC", "heard": "CEECC", "shouldn't": "CCUUCC-CC", "but": "MAC", "down": "CAUC", "taught": "COOCCC", "moon": "MUUC", "to": "CU", "sometimes": "CAMCCAMCC", "wonder": "UACCEC", "snowflake": "CCOUFCACC", "other": "ACCEC", "side": "CACC", "i'm": "A-M", "could": "CUUCC", "come": "CAMC", "true": "CCUU", "i'd": "A-C", "hug": "CAC", "heart": "CAACC", "dawn": "COOC", "small": "CMOCC", "who": "CUU", "build": "MEECC", "nothing": "CACCECC", "all": "OCC", "us": "AC", "we": "UE", "shine": "CCACC", "tonight": "CUCACCC", "goodnight": "CUUCCACCC", "turn": "CECC", "out": "AUC", "oh": "OO", "it's": "EC-C", "coffee's": "COFFEE-C", "what": "UCAC", "hear": "CEEC", "was": "UAC"}
+
+' The shapes of a word, one for each letter.
+FUNC Shapes$(word$ AS STRING) AS STRING
+    IF MAP.EXISTS(SAID, word$) THEN RETURN SAID{word$}
+    DIM letters AS ARRAY = -word$
+    DIM n AS INTEGER = LEN(letters)
+    DIM made$ AS STRING = ""
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM c$ AS STRING = letters[k]
+        DIM code$ AS STRING = "C"
+        IF c$ = "a" THEN code$ = "A"
+        IF c$ = "e" ORELSE c$ = "i" ORELSE c$ = "y" THEN code$ = "E"
+        IF c$ = "o" THEN code$ = "O"
+        IF c$ = "u" ORELSE c$ = "w" THEN code$ = "U"
+        IF c$ = "m" ORELSE c$ = "b" ORELSE c$ = "p" THEN code$ = "M"
+        IF c$ = "f" ORELSE c$ = "v" THEN code$ = "F"
+        IF c$ = "'" THEN code$ = "-"
+        ' An e that ends a longer word after a consonant is not spoken.
+        IF c$ = "e" ANDALSO k = n - 1 ANDALSO n > 3 ANDALSO INSTR("aeiou", letters[k - 1]) < 0 THEN code$ = "C"
+        made$ = made$ + code$
+    NEXT k
+    RETURN made$
+ENDFUNC
+
+' The level of a signal for each row: the root of the mean square of its 256 samples.
+FUNC Loud(samples AS ARRAY, n AS INTEGER) AS ARRAY
+    RETURN SQR(MEAN(RESHAPE(TAKE(n * 256, samples) ^ 2, [n, 256]), 1))
+ENDFUNC
+
+' The largest value within reach rows before and after each row.
+FUNC Crest(values AS ARRAY, reach AS INTEGER) AS ARRAY
+    DIM top AS ARRAY = values + 0
+    DIM k AS INTEGER = 0
+    DIM span AS INTEGER = 1
+    ' Doubling the span reaches any distance in a few passes.
+    DO WHILE span <= reach
+        top = MAX(STACK(0, top, SHIFT(top, span, 0), SHIFT(top, 0 - span, 0)), 0)
+        span = span * 2
+    LOOP
+    RETURN top
+ENDFUNC
+
+FUNC Soft(values AS ARRAY, kernel AS ARRAY) AS ARRAY
+    RETURN CONVOLVE(values, kernel / SUM(kernel))
+ENDFUNC
+
+DIM voice_path$ AS STRING = "tmp/snowsong/vocals15k.wav"
+IF GETENV$("LIPS_VOICE") <> "" THEN voice_path$ = GETENV$("LIPS_VOICE")
+DIM mix_path$ AS STRING = "tmp/snowsong/song15k.wav"
+IF GETENV$("LIPS_MIX") <> "" THEN mix_path$ = GETENV$("LIPS_MIX")
+DIM voice_wav AS MAP = WAV.READ(voice_path$)
+DIM mix_wav AS MAP = WAV.READ(mix_path$)
+DIM n AS INTEGER = INT(voice_wav{"frames"} / 256)
+DIM voice AS ARRAY = Loud(voice_wav{"samples"}, n)
+DIM both AS ARRAY = RESHAPE(TAKE(n * 512, mix_wav{"samples"}), [n * 256, 2])
+DIM mono AS ARRAY = (SLICE(both, 1, 0) + SLICE(both, 1, 1)) * 0.5
+DIM music AS ARRAY = Loud(mono, n)
+DIM low_chain AS INTEGER = FX.NEW()
+DIM added AS BOOLEAN = FX.ADD(low_chain, "lowpass", {"cutoff": 140})
+DIM low AS ARRAY = Loud(FX.PROCESS(low_chain, mono, 15360, 1), n)
+PRINT "rows "; n; ", "; n / RATE; " s"
+
+' The shape of every row: 0 silent, then A E O U M F C as 1 to 7.
+DIM SHAPE_LETTERS$ AS STRING = "AEOUMFC"
+DIM shape AS ARRAY = ZEROS([n])
+DIM words AS ARRAY = JSON.PARSE(TXTREADER$("jdb/films/door24_v3/assets/sung.json"))
+DIM voice_top AS ARRAY = Crest(voice, 90)
+DIM voice_sorted AS ARRAY = SORT(voice)
+DIM floor_level AS DOUBLE = voice_sorted[INT(n * 0.9)] * 0.1
+DIM quiet AS ARRAY = voice < MAX(STACK(0, voice_top * 0.22, ZEROS([n]) + floor_level), 0)
+DIM w AS INTEGER = 0
+DIM k AS INTEGER = 0
+DIM f AS INTEGER = 0
+DIM held AS INTEGER = 0
+FOR w = 0 TO LEN(words) - 1
+    DIM word$ AS STRING = LCASE$(words[w][0])
+    DIM spans AS ARRAY = words[w][4]
+    DIM codes$ AS STRING = Shapes$(word$)
+    IF LEN(codes$) <> LEN(spans) THEN PRINT "letters and times differ: "; word$; " "; codes$; " "; LEN(spans)
+    DIM word_end AS INTEGER = n - 1
+    IF w < LEN(words) - 1 THEN word_end = CINT(words[w + 1][1] * RATE) - 1
+    DIM vowel AS INTEGER = 7
+    FOR k = 0 TO LEN(spans) - 1
+        DIM code AS INTEGER = INSTR(SHAPE_LETTERS$, MID$(codes$, k, 1)) + 1
+        IF code = 0 ORELSE k >= LEN(codes$) THEN CONTINUEFOR
+        IF code <= 4 THEN vowel = code
+        DIM from AS INTEGER = CINT(spans[k][0] * RATE)
+        DIM till AS INTEGER = CINT(spans[k][1] * RATE)
+        IF k < LEN(spans) - 1 THEN till = CINT(spans[k + 1][0] * RATE) - 1
+        FOR f = from TO MIN([till, n - 1])
+            shape[f] = code
+        NEXT f
+        held = till + 1
+    NEXT k
+    ' A sung note outlasts its letters: the last vowel stays while the voice sounds.
+    DIM last_code AS INTEGER = INSTR(SHAPE_LETTERS$, RIGHT$(codes$, 1)) + 1
+    DIM tail AS INTEGER = IIF(last_code <= 4, vowel, 0)
+    IF last_code = 7 THEN tail = vowel
+    FOR f = held TO MIN([word_end, n - 1])
+        IF quiet[f] THEN EXITFOR
+        shape[f] = tail
+        IF tail = 0 THEN EXITFOR
+    NEXT f
+NEXT w
+
+' The weights of each shape: open, oh, oo, smile.
+DIM OPEN_OF AS ARRAY = [0.0, 0.9, 0.42, 0.0, 0.0, 0.0, 0.07, 0.22]
+DIM OH_OF AS ARRAY = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+DIM OO_OF AS ARRAY = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+DIM SMILE_OF AS ARRAY = [0.0, 0.25, 0.85, 0.0, 0.0, 0.1, 0.2, 0.2]
+DIM loud_share AS ARRAY = CLAMP(voice / MAX(STACK(0, voice_top, ZEROS([n]) + floor_level), 0), 0, 1)
+DIM strength AS ARRAY = 0.55 + 0.45 * loud_share ^ 0.6
+DIM blur AS ARRAY = [1.0, 2.0, 3.0, 2.0, 1.0]
+DIM shut AS ARRAY = Soft((shape = 5) * 1.0, [1.0, 2.0, 1.0])
+DIM jaw AS ARRAY = Soft(OPEN_OF[shape] * strength, blur) * (1 - shut)
+DIM oh AS ARRAY = Soft(OH_OF[shape] * strength, blur) * (1 - shut)
+DIM oo AS ARRAY = Soft(OO_OF[shape] * (0.7 + 0.3 * loud_share), blur) * (1 - shut)
+DIM smile AS ARRAY = Soft(SMILE_OF[shape], blur)
+DIM sings AS ARRAY = CLAMP(Soft((shape > 0) * 1.0, ZEROS([25]) + 1) * 2.5, 0, 1)
+
+' The mouth moves a little before the sound is heard.
+jaw = SHIFT(jaw, 0 - LEAD, 0)
+oh = SHIFT(oh, 0 - LEAD, 0)
+oo = SHIFT(oo, 0 - LEAD, 0)
+smile = SHIFT(smile, 0 - LEAD, 0)
+
+DIM sorted AS ARRAY = SORT(music)
+DIM level AS ARRAY = CLAMP(Soft(music, ZEROS([9]) + 1) / sorted[INT(n * 0.97)], 0, 1)
+DIM rise AS ARRAY = CLAMP(low - SHIFT(low, 1, 0), 0, 1)
+DIM rise_sorted AS ARRAY = SORT(rise)
+DIM kick AS ARRAY = CLAMP(Soft(rise, [3.0, 2.0, 1.0]) / rise_sorted[INT(n * 0.985)], 0, 1)
+DIM voice_level AS ARRAY = CLAMP(Soft(voice, ZEROS([7]) + 1) / MAX(voice) * 2.2, 0, 1)
+
+CSVWRITER "jdb/films/door24_v3/assets/lips.csv", TRANSPOSE(STACK(0, jaw, oh, oo, smile, sings, voice_level, level, kick)), ",", ["open", "oh", "oo", "smile", "sings", "voice", "level", "kick"], 3
+PRINT "voice floor "; floor_level; ", median "; voice_sorted[INT(n * 0.5)]; ", top "; MAX(voice)
+PRINT "rows with a shape: "; SUM(shape > 0); ", shut: "; SUM(shape = 5)
+DIM strip$ AS STRING = ""
+FOR f = CINT(48.5 * RATE) TO CINT(53 * RATE)
+    strip$ = strip$ + MID$(".AEOUMFC", shape[f], 1)
+NEXT f
+PRINT strip$

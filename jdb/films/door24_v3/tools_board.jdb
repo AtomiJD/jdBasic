@@ -1,0 +1,73 @@
+' tools_board.jdb - makes the two pictures of the wet film on the board of
+' "Door 24 v3" and writes them into assets/:
+'   board_wet_normal.png  ripples and the rims of puddles as a normal map
+'   board_wet_rough.png   green: roughness, low in the puddles; blue: metalness
+' Both repeat without a seam: every wave has a whole number of periods.
+'
+' Run from the repository root:
+'   jdBasic.exe jdb/films/door24_v3/tools_board.jdb
+
+OPTION "EXPLICIT"
+IMPORT IMG
+
+DIM SIDE AS INTEGER = 512
+DIM OUT_DIR$ AS STRING = "jdb/films/door24_v3/assets/"
+MKDIR OUT_DIR$
+
+DIM roll_n AS INTEGER = 0
+FUNC Roll() AS DOUBLE
+    roll_n = roll_n + 1
+    DIM v AS DOUBLE = SIN(roll_n * 12.9898 + 1.7) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+DIM cells AS ARRAY = IOTA(SIDE * SIDE, 0)
+DIM u AS ARRAY = (cells MOD SIDE) / SIDE * 2 * MATH.PI
+DIM v AS ARRAY = INT(cells / SIDE) / SIDE * 2 * MATH.PI
+
+' The puddles: a slow field of a few long waves; the ripples: many short ones.
+DIM slow AS ARRAY = ZEROS([SIDE * SIDE])
+DIM slope_u AS ARRAY = ZEROS([SIDE * SIDE])
+DIM slope_v AS ARRAY = ZEROS([SIDE * SIDE])
+DIM k AS INTEGER = 0
+FOR k = 1 TO 9
+    DIM ku AS INTEGER = INT(Roll() * 9) - 4
+    DIM kv AS INTEGER = INT(Roll() * 9) - 4
+    IF ku = 0 ANDALSO kv = 0 THEN ku = 2
+    slow = slow + SIN(u * ku + v * kv + Roll() * 6.2832) / SQR(ku * ku + kv * kv)
+NEXT k
+FOR k = 1 TO 26
+    DIM fu AS INTEGER = INT(Roll() * 49) - 24
+    DIM fv AS INTEGER = INT(Roll() * 49) - 24
+    IF ABS(fu) + ABS(fv) < 6 THEN fu = fu + 9
+    DIM phase AS DOUBLE = Roll() * 6.2832
+    DIM high AS DOUBLE = 0.5 / SQR(fu * fu + fv * fv)
+    slope_u = slope_u + COS(u * fu + v * fv + phase) * fu * high
+    slope_v = slope_v + COS(u * fu + v * fv + phase) * fv * high
+NEXT k
+
+' Inside a puddle the film is smooth and still; outside it is rougher and rippled.
+DIM puddle AS ARRAY = CLAMP(0.5 + slow * 0.9, 0, 1)
+DIM calm AS ARRAY = 1 - 0.75 * puddle
+slope_u = slope_u * calm * 0.22
+slope_v = slope_v * calm * 0.22
+DIM length AS ARRAY = SQR(slope_u * slope_u + slope_v * slope_v + 1)
+DIM full AS ARRAY = ZEROS([SIDE * SIDE]) + 255
+DIM normal_px AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, INT(CLAMP(127.5 - slope_u / length * 127.5, 0, 255)), INT(CLAMP(127.5 - slope_v / length * 127.5, 0, 255)), INT(CLAMP(127.5 + 127.5 / length, 0, 255)), full)))
+PRINT OUT_DIR$ + "board_wet_normal.png  "; IMG.WRITEPNG(IMG.FROMPIXELS(SIDE, SIDE, 4, normal_px), OUT_DIR$ + "board_wet_normal.png"); " bytes"
+DIM rough AS ARRAY = INT(CLAMP(255 * (1 - 0.68 * puddle), 0, 255))
+DIM rough_px AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, full * 0, rough, full, full)))
+PRINT OUT_DIR$ + "board_wet_rough.png  "; IMG.WRITEPNG(IMG.FROMPIXELS(SIDE, SIDE, 4, rough_px), OUT_DIR$ + "board_wet_rough.png"); " bytes"
+
+' The street from above, as the picture its sheet carries: the flat copper
+' and print of the board module itself in plain colours, x = -3..3 across
+' and z = 20 (bottom row) to -36 (top row).
+IMPORT BOARD
+BOARD.BAKING(TRUE)
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [30, 22, 12]})
+SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 1.0}))
+DIM built AS MAP = BOARD.BUILD(world)
+DIM above AS INTEGER = SCENE.CREATE("orthographic", {"left": -3.0, "right": 3.0, "bottom": -28.0, "top": 28.0, "near": 0.1, "far": 50, "antialias": "msaa", "position": [0, 20, -8], "rotation": [-90, 0, 0]})
+SCENE.SNAPSHOT(world, above, OUT_DIR$ + "board_street.png", 768, 7168)
+PRINT OUT_DIR$ + "board_street.png  warnings "; SCENE.STATS(){"warning_count"}
+BOARD.BAKING(FALSE)

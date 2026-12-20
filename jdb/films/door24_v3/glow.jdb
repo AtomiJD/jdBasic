@@ -1,0 +1,950 @@
+' glow.jdb - everything small that shines in the air of the film "Door 24 v3".
+'
+'   DIM rig AS MAP = GLOW.BUILD(world)
+'   rig{"lit"} = 1 : rig{"level"} = 0.4 : rig{"green"} = 0 : rig{"snow"} = 1
+'   SCENE.TIME(seconds)            ' the particles are functions of the scene clock
+'   GLOW.FRAME(rig, seconds)
+'   GLOW.BURST(rig, [x, y, z], seconds)   ' glitter at a point, born now
+'
+' What it makes:
+' - 34 LED street lamps on two wire legs along both sides of the street,
+' - strings of lights that hang across the street between the towers and
+'   the eaves, with a glint and a soft glow on every bulb,
+' - snow over the whole street, sparkle on the ground of the side strips,
+' - golden motes of dust, a warm haze, a burst of glitter on demand,
+' - two lights: a warm one high over the street and one between the
+'   nearest lamps.
+'
+' Controls the film writes into the rig before FRAME (defaults in BUILD):
+'   "lit"   0..1  lamps come on from the far end toward the camera up to
+'                 0.6, then the strings, string by string and bulb by bulb
+'   "level" 0..1  how loud the music is: a faint pulse of all lights
+'   "green" 0..1  the lamps turn green one after another, far end first
+'   "snow"  0..1  how thick the snow falls; above 0.5 the ground sparkles
+'   "wet"   0..1  how strongly the lights mirror in the street
+'   "eye"   [x, y, z]  where the camera stands; the mirrored streaks and the
+'                 order of the see-through domes are laid out for it, so
+'                 the film writes it before every FRAME
+'
+' Nodes the film may hide: "lamps", "strings", "wet_group", "snowfall",
+' "motes", "burst".
+
+OPTION "EXPLICIT"
+EXPORT MODULE GLOW
+
+DIM TWO_PI AS DOUBLE = 2 * MATH.PI
+DIM ASSETS$ AS STRING = "jdb/films/door24_v3/assets/"
+DIM NEVER AS DOUBLE = 1000000
+
+' ------------------------------------------------------------ lamps
+DIM LAMPS_A_SIDE AS INTEGER = 17
+DIM LAMP_X AS DOUBLE = 3.7
+DIM LAMP_FIRST_Z AS DOUBLE = 10
+DIM LAMP_GAP AS DOUBLE = 2.4
+DIM HEAD_Y AS DOUBLE = 2.52
+' amber, yellow, red, green
+DIM LAMP_PALETTE AS ARRAY = [255, 100, 6, 255, 200, 18, 255, 20, 10, 22, 255, 52]
+DIM LAMP_GREEN AS ARRAY = [22, 255, 52]
+' the share of lit in which the lamps come on, and how much of it one
+' lamp flickers before it burns
+DIM LAMP_SHARE AS DOUBLE = 0.6
+DIM CATCH_SPAN AS DOUBLE = 0.02
+DIM DOME_GLOW AS DOUBLE = 0.92
+DIM CORE_GLOW AS DOUBLE = 7.0
+DIM HALO_GLOW AS DOUBLE = 0.26
+DIM INNER_GLOW AS DOUBLE = 1.1
+DIM POOL_GLOW AS DOUBLE = 0.5
+
+' ------------------------------------------------------------ strings
+DIM BULB_GAP AS DOUBLE = 0.35
+DIM BULB_GLOW AS DOUBLE = 2.1
+' the sway is a loop of SWAY_FRAMES pictures, SWAY_RATE of them a second
+DIM SWAY_RATE AS DOUBLE = 60
+DIM SWAY_FRAMES AS INTEGER = 720
+DIM TWINKLE_FRAMES AS INTEGER = 240
+' the steps of lit between LAMP_SHARE and 1 the strings know
+DIM ON_STEPS AS INTEGER = 240
+DIM ON_RAMP AS DOUBLE = 0.012
+DIM ON_FLOOR AS DOUBLE = 0.03
+' each string: from x, y, z to x, y, z, and how far it hangs; the farthest first
+DIM STRING_LIST AS ARRAY = [ _
+    -6, 5.7, -33, 6, 5.7, -33, 0.7, _
+    -6, 6, -28, 6, 6, -28, 0.8, _
+    -6, 6, -28, 6, 6, -28, 1.45, _
+    6, 6, -28, -6, 6.25, -24, 1.05, _
+    -6, 6.25, -24, 6, 6.25, -24, 0.85, _
+    -6, 6.5, -20, 6, 6.5, -20, 0.9, _
+    -6, 6.5, -20, 6, 6.5, -20, 1.65, _
+    -6, 6.5, -20, 6, 6.75, -16, 1.15, _
+    -6, 6.75, -16, 6, 6.75, -16, 0.95, _
+    -6, 7, -12, 6, 7, -12, 1.0, _
+    -6, 7, -12, 6, 7, -12, 1.85, _
+    -6.7, 9.8, -6, 6, 7, -12, 2.1, _
+    -6.7, 9.8, -6, 7.1, 8.8, -3, 3.5, _
+    -6.7, 9.8, -6, 7.1, 8.8, -3, 2.5, _
+    -6.7, 9.8, -6, 7.1, 8.8, -3, 1.5]
+DIM WARM_WHITE AS ARRAY = [255, 186, 104]
+DIM BULB_RED AS ARRAY = [255, 36, 26]
+DIM BULB_GREEN AS ARRAY = [40, 255, 70]
+
+' ------------------------------------------------------------ snow
+DIM SNOW_LAYERS AS INTEGER = 6
+DIM SNOW_TOP AS DOUBLE = 14.2
+DIM FLAKE_TINT AS ARRAY = [226, 236, 255]
+
+' The mesh under construction: flat arrays filled by index.
+DIM mesh_p AS ARRAY = []
+DIM mesh_c AS ARRAY = []
+DIM mesh_i AS ARRAY = []
+DIM mesh_v AS INTEGER = 0
+DIM mesh_n AS INTEGER = 0
+
+SUB MeshBegin(max_vertices AS INTEGER, max_triangles AS INTEGER)
+    mesh_p = ZEROS([max_vertices * 3])
+    mesh_c = ZEROS([max_vertices * 3])
+    mesh_i = ZEROS([max_triangles * 3])
+    mesh_v = 0
+    mesh_n = 0
+ENDSUB
+
+FUNC MeshEnd() AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": TAKE(mesh_v * 3, mesh_p), "colors": TAKE(mesh_v * 3, mesh_c), "indices": TAKE(mesh_n, mesh_i)})
+ENDFUNC
+
+SUB Vertex(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, tint AS ARRAY, t0 AS INTEGER)
+    DIM o AS INTEGER = mesh_v * 3
+    mesh_p[o] = x
+    mesh_p[o + 1] = y
+    mesh_p[o + 2] = z
+    mesh_c[o] = tint[t0]
+    mesh_c[o + 1] = tint[t0 + 1]
+    mesh_c[o + 2] = tint[t0 + 2]
+    mesh_v = mesh_v + 1
+ENDSUB
+
+SUB Triangle(a AS INTEGER, b AS INTEGER, c AS INTEGER)
+    mesh_i[mesh_n] = a
+    mesh_i[mesh_n + 1] = b
+    mesh_i[mesh_n + 2] = c
+    mesh_n = mesh_n + 3
+ENDSUB
+
+' A body of revolution around the upright line through (cx, cz): one ring
+' of `sides` vertices at each height of `heights` with the radius of that
+' ring; tints holds one colour for all rings or one for each. A radius
+' near 0 closes an end.
+SUB Spindle(cx AS DOUBLE, cz AS DOUBLE, heights AS ARRAY, radii AS ARRAY, tints AS ARRAY, sides AS INTEGER)
+    DIM m AS INTEGER = LEN(radii)
+    DIM first AS INTEGER = mesh_v
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM j1 AS INTEGER = 0
+    DIM c0 AS INTEGER = 0
+    DIM turn AS DOUBLE = 0
+    FOR k = 0 TO m - 1
+        IF LEN(tints) > 3 THEN c0 = k * 3
+        FOR j = 0 TO sides - 1
+            turn = TWO_PI * j / sides
+            Vertex(cx - COS(turn) * radii[k], heights[k], cz + SIN(turn) * radii[k], tints, c0)
+        NEXT j
+    NEXT k
+    FOR k = 0 TO m - 2
+        FOR j = 0 TO sides - 1
+            j1 = (j + 1) MOD sides
+            Triangle(first + k * sides + j, first + k * sides + j1, first + (k + 1) * sides + j1)
+            Triangle(first + k * sides + j, first + (k + 1) * sides + j1, first + (k + 1) * sides + j)
+        NEXT j
+    NEXT k
+ENDSUB
+
+' One flat face of four corners given counter-clockwise as seen from outside.
+SUB Quad(corners AS ARRAY, tint AS ARRAY)
+    DIM first AS INTEGER = mesh_v
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        Vertex(corners[k * 3], corners[k * 3 + 1], corners[k * 3 + 2], tint, 0)
+    NEXT k
+    Triangle(first, first + 1, first + 2)
+    Triangle(first, first + 2, first + 3)
+ENDSUB
+
+' A box between two corners, each face with its own flat shading.
+SUB Block(x0 AS DOUBLE, y0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, z1 AS DOUBLE, tint AS ARRAY)
+    Quad([x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1], tint)
+    Quad([x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0], tint)
+    Quad([x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1], tint)
+    Quad([x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0], tint)
+    Quad([x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0], tint)
+    Quad([x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1], tint)
+ENDSUB
+
+' Nine columns of instance rows from nine arrays of one length.
+FUNC Rows9(px AS ARRAY, py AS ARRAY, pz AS ARRAY, rx AS ARRAY, ry AS ARRAY, rz AS ARRAY, sx AS ARRAY, sy AS ARRAY, sz AS ARRAY) AS ARRAY
+    RETURN TRANSPOSE(STACK(0, px, py, pz, rx, ry, rz, sx, sy, sz))
+ENDFUNC
+
+' Numbers from 0 up to 1 that are the same in every run, one for each of n.
+FUNC Scatter(n AS INTEGER, salt AS DOUBLE) AS ARRAY
+    DIM v AS ARRAY = SIN(IOTA(n, 0) * 12.9898 + salt * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' A matrix of `rows` equal rows, each the vector v.
+FUNC Repeated(rows AS INTEGER, v AS ARRAY) AS ARRAY
+    RETURN OUTER(ZEROS([rows]) + 1, v, "*")
+ENDFUNC
+
+' ------------------------------------------------------------ lamp shapes
+
+' The epoxy body of an LED standing on the ground at the origin: the flat
+' rim at its base with bevelled edges, the straight body and the dome.
+FUNC DomeGeometry() AS INTEGER
+    DIM arc AS INTEGER = 12
+    DIM profile AS ARRAY = ZEROS([(10 + arc) * 2])
+    DIM fixed AS ARRAY = [0, 2.22, 0.205, 2.22, 0.215, 2.23, 0.215, 2.266, 0.207, 2.276, 0.186, 2.276, 0.18, 2.284, 0.18, 2.4, 0.18, 2.5, 0.18, 2.56]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 19
+        profile[k] = fixed[k]
+    NEXT k
+    FOR k = 1 TO arc
+        profile[18 + k * 2] = 0.18 * COS(MATH.PI / 2 * k / arc)
+        profile[19 + k * 2] = 2.56 + 0.18 * SIN(MATH.PI / 2 * k / arc)
+    NEXT k
+    profile[18 + arc * 2] = 0
+    RETURN SCENE.MODEL("lathe", {"points": profile, "segments": 44})
+ENDFUNC
+
+' The light itself inside the dome: a drop that sits in the cup.
+FUNC CoreGeometry() AS INTEGER
+    DIM n AS INTEGER = 9
+    DIM profile AS ARRAY = ZEROS([(n + 1) * 2])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n
+        profile[k * 2] = 0.05 * SIN(MATH.PI * k / n)
+        profile[k * 2 + 1] = 2.578 - 0.055 * COS(MATH.PI * k / n)
+    NEXT k
+    profile[0] = 0
+    profile[n * 2] = 0
+    RETURN SCENE.MODEL("lathe", {"points": profile, "segments": 18})
+ENDFUNC
+
+' The metal of one lamp: two wire legs with their stops, the short leg on
+' a brass pillar and the long one soldered to the ground, each on a gilded
+' pad; inside the dome the anvil with its cup and the post.
+FUNC MetalGeometry() AS INTEGER
+    MeshBegin(700, 1100)
+    DIM silver AS ARRAY = [212, 216, 224]
+    DIM tin AS ARRAY = [236, 238, 242]
+    DIM gold AS ARRAY = [232, 182, 70]
+    DIM plate AS ARRAY = [176, 182, 194]
+    ' the short leg and its pillar
+    Spindle(-0.055, 0, [0.15, 0.15, 1.84, 1.87, 1.95, 1.98, 2.25], [0.0004, 0.013, 0.013, 0.025, 0.025, 0.013, 0.013], silver, 10)
+    Spindle(-0.055, 0, [0.006, 0.006, 0.1, 0.106, 0.112, 0.14, 0.19], [0.0004, 0.042, 0.042, 0.05, 0.05, 0.026, 0.013], _
+        [214, 168, 72, 214, 168, 72, 214, 168, 72, 214, 168, 72, 236, 238, 242, 236, 238, 242, 236, 238, 242], 14)
+    ' the long leg and its solder cone
+    Spindle(0.055, 0, [0.02, 0.02, 1.84, 1.87, 1.95, 1.98, 2.25], [0.0004, 0.013, 0.013, 0.025, 0.025, 0.013, 0.013], silver, 10)
+    Spindle(0.055, 0, [0.008, 0.008, 0.03, 0.075, 0.13], [0.0004, 0.068, 0.05, 0.024, 0.013], tin, 14)
+    ' the pads
+    Spindle(-0.055, 0, [0.004, 0.006, 0.006], [0.1, 0.1, 0.0004], gold, 18)
+    Spindle(0.055, 0, [0.004, 0.006, 0.006], [0.1, 0.1, 0.0004], gold, 18)
+    ' anvil, cup and post
+    Block(-0.075, 2.24, -0.012, -0.035, 2.43, 0.012, plate)
+    Block(-0.13, 2.41, -0.014, 0.045, 2.495, 0.014, plate)
+    Spindle(0, 0, [2.495, 2.495, 2.535, 2.535, 2.515], [0.0004, 0.04, 0.066, 0.058, 0.034], silver, 14)
+    Block(0.035, 2.24, -0.012, 0.075, 2.46, 0.012, plate)
+    Block(0.07, 2.44, -0.014, 0.128, 2.505, 0.014, plate)
+    RETURN MeshEnd()
+ENDFUNC
+
+' The light a lamp throws on the ground around its feet: a disc that
+' fades from its middle to its rim, to be added to the picture.
+FUNC PoolGeometry() AS INTEGER
+    MeshBegin(140, 240)
+    DIM share AS ARRAY = [64, 44, 22, 8, 0]
+    DIM tints AS ARRAY = ZEROS([15])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        tints[k * 3] = share[k]
+        tints[k * 3 + 1] = share[k]
+        tints[k * 3 + 2] = share[k]
+    NEXT k
+    Spindle(0, 0, [0.02, 0.02, 0.02, 0.02, 0.02], [0.0004, 0.3, 0.6, 0.95, 1.35], tints, 24)
+    RETURN MeshEnd()
+ENDFUNC
+
+SUB BuildLamps(rig AS MAP, root AS INTEGER)
+    DIM n AS INTEGER = LAMPS_A_SIDE * 2
+    DIM j AS ARRAY = IOTA(n, 0)
+    ' the farthest pair first, so a dome nearer to the camera is laid over
+    ' the ones behind it; within a pair left, then right
+    DIM side AS ARRAY = j - FLOOR(j / 2) * 2
+    DIM along AS ARRAY = LAMPS_A_SIDE - 1 - FLOOR(j / 2)
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM one AS ARRAY = nought + 1
+    DIM lamp_x AS ARRAY = (side * 2 - 1) * LAMP_X
+    DIM lamp_z AS ARRAY = LAMP_FIRST_Z - LAMP_GAP * along
+    ' no lamp stands quite straight
+    DIM lean_x AS ARRAY = (Scatter(n, 1) - 0.5) * 3.2
+    DIM lean_z AS ARRAY = (Scatter(n, 2) - 0.5) * 3.2
+    DIM yaw AS ARRAY = (Scatter(n, 3) - 0.5) * 50
+    DIM size AS ARRAY = 0.96 + 0.08 * Scatter(n, 4)
+    DIM rows AS ARRAY = Rows9(lamp_x, nought, lamp_z, lean_x, yaw, lean_z, size, size, size)
+
+    DIM which AS ARRAY = along + side * 2
+    which = (which - FLOOR(which / 4) * 4) * 3
+    DIM base_r AS ARRAY = LAMP_PALETTE[which]
+    DIM base_g AS ARRAY = LAMP_PALETTE[which + 1]
+    DIM base_b AS ARRAY = LAMP_PALETTE[which + 2]
+
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "lamps"})
+    DIM metal AS INTEGER = SCENE.CREATE("mesh", {"geometry": MetalGeometry(), _
+        "material": SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.6, "roughness": 0.3, "emissive": [255, 255, 255], "emissiveintensity": 0.05})})
+    SCENE.SET(metal, "instances", rows)
+    DIM cores AS INTEGER = SCENE.CREATE("mesh", {"geometry": CoreGeometry(), _
+        "material": SCENE.CREATE("standard", {"color": [40, 40, 40], "roughness": 0.6, "emissive": [255, 255, 255], "emissiveintensity": CORE_GLOW})})
+    SCENE.SET(cores, "instances", rows)
+    DIM dome_paint AS INTEGER = SCENE.CREATE("standard", {"color": [255, 255, 255], "roughness": 0.16, "metalness": 0, "transparent": TRUE, "opacity": 0.62, _
+        "emissive": [255, 255, 255], "emissiveintensity": DOME_GLOW})
+    DIM domes AS INTEGER = SCENE.CREATE("mesh", {"geometry": DomeGeometry(), "material": dome_paint})
+    ' FRAME lays the domes out, the farthest from the camera first
+    rig{"lamp_x"} = lamp_x
+    rig{"lamp_z"} = lamp_z
+    rig{"lamp_lean_x"} = lean_x
+    rig{"lamp_lean_z"} = lean_z
+    rig{"lamp_yaw"} = yaw
+    rig{"lamp_size"} = size
+    rig{"dome_r"} = base_r * 0.6 + 12
+    rig{"dome_g"} = base_g * 0.6 + 12
+    rig{"dome_b"} = base_b * 0.6 + 12
+    rig{"dome_ranks"} = j
+    rig{"dome_eye"} = [0, -1000, 0]
+
+    ' where the head of each leaning lamp is: the turn about z, then y, then x
+    DIM high AS ARRAY = HEAD_Y * size
+    DIM a AS ARRAY = lean_z * (MATH.PI / 180)
+    DIM hx AS ARRAY = 0 - high * SIN(a)
+    DIM hy AS ARRAY = high * COS(a)
+    a = yaw * (MATH.PI / 180)
+    DIM hz AS ARRAY = 0 - hx * SIN(a)
+    hx = hx * COS(a)
+    a = lean_x * (MATH.PI / 180)
+    DIM head_y AS ARRAY = hy * COS(a) - hz * SIN(a)
+    hz = hy * SIN(a) + hz * COS(a)
+    DIM halos AS INTEGER = SCENE.CREATE("points", {"positions": TRANSPOSE(STACK(0, lamp_x + hx, head_y, lamp_z + hz)), _
+        "worldsize": TRUE, "size": 1.25, "soft": 1, "blending": "additive", "intensity": HALO_GLOW})
+    DIM inner AS INTEGER = SCENE.CREATE("points", {"positions": TRANSPOSE(STACK(0, lamp_x + hx, head_y, lamp_z + hz)), _
+        "worldsize": TRUE, "size": 0.6, "soft": 1, "blending": "additive", "intensity": INNER_GLOW})
+    DIM pools AS INTEGER = SCENE.CREATE("mesh", {"geometry": PoolGeometry(), _
+        "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "additive", "side": "both"})})
+    SCENE.SET(pools, "instances", Rows9(lamp_x, nought, lamp_z, nought, nought, nought, one, one, one))
+
+    SCENE.ADD(group, metal)
+    SCENE.ADD(group, cores)
+    SCENE.ADD(group, pools)
+    SCENE.ADD(group, domes)
+    SCENE.ADD(group, halos)
+    SCENE.ADD(group, inner)
+    SCENE.ADD(root, group)
+    rig{"lamps"} = group
+    rig{"lamp_domes"} = domes
+    rig{"lamp_dome_paint"} = dome_paint
+    rig{"lamp_cores"} = cores
+    rig{"lamp_halos"} = halos
+    rig{"lamp_inner"} = inner
+    rig{"lamp_pools"} = pools
+    rig{"lamp_r"} = base_r
+    rig{"lamp_g"} = base_g
+    rig{"lamp_b"} = base_b
+    ' the place of a lamp in the order of switching: 0 at the far end
+    rig{"lamp_turn"} = (LAMPS_A_SIDE - 1 - along) / LAMPS_A_SIDE
+    rig{"lamp_salt"} = j * 17.3
+    rig{"lamp_head_x"} = lamp_x + hx
+    rig{"lamp_head_y"} = head_y
+    rig{"lamp_head_z"} = lamp_z + hz
+ENDSUB
+
+' ------------------------------------------------------------ string shapes
+
+' One bulb hanging from the wire at the origin: a cap and a drop of glass
+' that takes the colour of the instance.
+FUNC BulbGeometry() AS INTEGER
+    MeshBegin(100, 170)
+    Spindle(0, 0, [0.004, 0.004, -0.05, -0.05, -0.085, -0.12, -0.155, -0.178], _
+        [0.0004, 0.024, 0.024, 0.033, 0.052, 0.057, 0.04, 0.0004], _
+        [22, 18, 14, 26, 22, 16, 26, 22, 16, 170, 170, 170, 225, 225, 225, 255, 255, 255, 245, 245, 245, 225, 225, 225], 10)
+    RETURN MeshEnd()
+ENDFUNC
+
+' The glint of a bulb: four long and four short rays in the plane that
+' faces +z, bright in the middle of the glass and fading to their tips.
+FUNC GlintGeometry() AS INTEGER
+    MeshBegin(40, 20)
+    DIM lengths AS ARRAY = [0.21, 0.21, 0.1, 0.1]
+    DIM white AS ARRAY = [255, 255, 255]
+    DIM black AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    DIM ux AS DOUBLE = 0
+    DIM uy AS DOUBLE = 0
+    DIM wide AS DOUBLE = 0
+    DIM first AS INTEGER = 0
+    FOR k = 0 TO 3
+        ux = COS(MATH.PI * (k MOD 2) / 2 + MATH.PI / 4 * INT(k / 2))
+        uy = SIN(MATH.PI * (k MOD 2) / 2 + MATH.PI / 4 * INT(k / 2))
+        wide = 0.011 - 0.004 * INT(k / 2)
+        first = mesh_v
+        Vertex(0 - ux * lengths[k], -0.11 - uy * lengths[k], 0.06, black, 0)
+        Vertex(ux * lengths[k], -0.11 + uy * lengths[k], 0.06, black, 0)
+        Vertex(0 - uy * wide, -0.11 + ux * wide, 0.06, white, 0)
+        Vertex(uy * wide, -0.11 - ux * wide, 0.06, white, 0)
+        Triangle(first, first + 3, first + 2)
+        Triangle(first + 1, first + 2, first + 3)
+    NEXT k
+    RETURN MeshEnd()
+ENDFUNC
+
+' How far a string hangs below the line between its ends at the share u of
+' the way, as a part of its deepest point.
+FUNC Hang(u AS DOUBLE) AS DOUBLE
+    RETURN (COSH(1.3) - COSH(1.3 * (2 * u - 1))) / (COSH(1.3) - 1)
+ENDFUNC
+
+SUB BuildStrings(rig AS MAP, root AS INTEGER)
+    DIM strings AS INTEGER = LEN(STRING_LIST) / 7
+    DIM room AS INTEGER = 1400
+    ' one entry for each vertex of the wires: the two ends of a string and
+    ' the bulbs between them
+    DIM cx AS ARRAY = ZEROS([room])
+    DIM cy AS ARRAY = ZEROS([room])
+    DIM cz AS ARRAY = ZEROS([room])
+    DIM deep AS ARRAY = ZEROS([room])
+    DIM nx AS ARRAY = ZEROS([room])
+    DIM nz AS ARRAY = ZEROS([room])
+    DIM share AS ARRAY = ZEROS([room])
+    DIM phase AS ARRAY = ZEROS([room])
+    DIM swing AS ARRAY = ZEROS([room])
+    DIM is_bulb AS ARRAY = ZEROS([room])
+    DIM due AS ARRAY = ZEROS([room])
+    DIM tint_r AS ARRAY = ZEROS([room])
+    DIM tint_g AS ARRAY = ZEROS([room])
+    DIM tint_b AS ARRAY = ZEROS([room])
+    DIM per_string AS ARRAY = ZEROS([strings])
+    DIM m AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM o AS INTEGER = 0
+    DIM samples AS INTEGER = 160
+    DIM reached AS ARRAY = ZEROS([samples + 1])
+    DIM ax AS DOUBLE = 0
+    DIM ay AS DOUBLE = 0
+    DIM az AS DOUBLE = 0
+    DIM bx AS DOUBLE = 0
+    DIM by AS DOUBLE = 0
+    DIM bz AS DOUBLE = 0
+    DIM sag AS DOUBLE = 0
+    DIM u AS DOUBLE = 0
+    DIM px AS DOUBLE = 0
+    DIM py AS DOUBLE = 0
+    DIM pz AS DOUBLE = 0
+    DIM qx AS DOUBLE = 0
+    DIM qy AS DOUBLE = 0
+    DIM qz AS DOUBLE = 0
+    DIM flat AS DOUBLE = 0
+    DIM bulbs AS INTEGER = 0
+    DIM want AS DOUBLE = 0
+    DIM seg AS INTEGER = 0
+    DIM string_phase AS DOUBLE = 0
+    DIM shade AS ARRAY = []
+    DIM order AS DOUBLE = 0
+    FOR s = 0 TO strings - 1
+        o = s * 7
+        ax = STRING_LIST[o]
+        ay = STRING_LIST[o + 1]
+        az = STRING_LIST[o + 2]
+        bx = STRING_LIST[o + 3]
+        by = STRING_LIST[o + 4]
+        bz = STRING_LIST[o + 5]
+        sag = STRING_LIST[o + 6]
+        ' the length of the hanging curve up to each sample
+        qx = ax
+        qy = ay
+        qz = az
+        FOR k = 1 TO samples
+            u = k / samples
+            px = ax + (bx - ax) * u
+            py = ay + (by - ay) * u - sag * Hang(u)
+            pz = az + (bz - az) * u
+            reached[k] = reached[k - 1] + SQR((px - qx) ^ 2 + (py - qy) ^ 2 + (pz - qz) ^ 2)
+            qx = px
+            qy = py
+            qz = pz
+        NEXT k
+        bulbs = INT(reached[samples] / BULB_GAP)
+        flat = SQR((bx - ax) ^ 2 + (bz - az) ^ 2)
+        string_phase = s * 2.399
+        seg = 1
+        FOR i = 0 TO bulbs + 1
+            ' entry 0 and the last are the ends, the others bulbs at even
+            ' distances along the curve
+            IF i = 0 THEN
+                u = 0
+            ELSEIF i = bulbs + 1 THEN
+                u = 1
+            ELSE
+                want = reached[samples] * (i - 0.5) / bulbs
+                WHILE reached[seg] < want
+                    seg = seg + 1
+                WEND
+                u = (seg - 1 + (want - reached[seg - 1]) / (reached[seg] - reached[seg - 1])) / samples
+                is_bulb[m] = 1
+            ENDIF
+            cx[m] = ax + (bx - ax) * u
+            cy[m] = ay + (by - ay) * u
+            cz[m] = az + (bz - az) * u
+            deep[m] = sag * Hang(u)
+            ' level and across the string: the way it swings
+            nx[m] = (az - bz) / flat
+            nz[m] = (bx - ax) / flat
+            share[m] = u
+            phase[m] = string_phase
+            ' a string that hangs deeper swings a little less far in degrees
+            swing[m] = 0.085 - 0.012 * sag
+            ' every fifth bulb red or green, the others warm white
+            shade = WARM_WHITE
+            IF i MOD 5 = 3 THEN
+                shade = BULB_RED
+                IF (INT(i / 5) + s) MOD 2 = 1 THEN shade = BULB_GREEN
+            ENDIF
+            IF is_bulb[m] > 0 THEN
+                tint_r[m] = shade[0]
+                tint_g[m] = shade[1]
+                tint_b[m] = shade[2]
+            ENDIF
+            ' the string s comes on in its own share of lit, from one end
+            ' to the other, every second string from the right
+            order = (i - 1) / bulbs
+            IF s MOD 2 = 1 THEN order = 1 - order
+            due[m] = LAMP_SHARE + 0.385 * (s + 0.95 * order) / strings
+            m = m + 1
+        NEXT i
+        per_string[s] = bulbs + 2
+    NEXT s
+
+    cx = TAKE(m, cx)
+    cy = TAKE(m, cy)
+    cz = TAKE(m, cz)
+    deep = TAKE(m, deep)
+    nx = TAKE(m, nx)
+    nz = TAKE(m, nz)
+    share = TAKE(m, share)
+    phase = TAKE(m, phase)
+    swing = TAKE(m, swing)
+    is_bulb = TAKE(m, is_bulb)
+    due = TAKE(m, due)
+    tint_r = TAKE(m, tint_r)
+    tint_g = TAKE(m, tint_g)
+    tint_b = TAKE(m, tint_b)
+
+    ' the sway: every string swings about the line between its ends, each
+    ' at its own moment, with a ripple that runs along it. One row of the
+    ' books for each picture of the loop.
+    DIM clock AS ARRAY = IOTA(SWAY_FRAMES, 0) / SWAY_FRAMES * TWO_PI
+    DIM angle AS ARRAY = 0.55 * SIN(OUTER(clock, phase, "+")) + 0.4 * SIN(OUTER(clock * 2, phase * 1.7, "+")) + 0.22 * SIN(OUTER(clock * 5, phase * 2.9 - share * 5, "+"))
+    angle = angle * Repeated(SWAY_FRAMES, swing)
+    DIM reach AS ARRAY = Repeated(SWAY_FRAMES, deep)
+    DIM aside AS ARRAY = reach * SIN(angle)
+    DIM fx AS ARRAY = FLATTEN(Repeated(SWAY_FRAMES, cx) + Repeated(SWAY_FRAMES, nx) * aside)
+    DIM fy AS ARRAY = FLATTEN(Repeated(SWAY_FRAMES, cy) - reach * COS(angle))
+    DIM fz AS ARRAY = FLATTEN(Repeated(SWAY_FRAMES, cz) + Repeated(SWAY_FRAMES, nz) * aside)
+    DIM total AS INTEGER = SWAY_FRAMES * m
+    DIM nought AS ARRAY = ZEROS([total])
+    ' an end of a string is an instance too small to see
+    DIM size AS ARRAY = FLATTEN(Repeated(SWAY_FRAMES, is_bulb * 0.999 + 0.001))
+    rig{"sway_rows"} = RESHAPE(TRANSPOSE(STACK(0, fx, fy, fz, nought, nought, nought, size, size, size)), [SWAY_FRAMES, m * 9])
+    rig{"sway_places"} = RESHAPE(TRANSPOSE(STACK(0, fx, fy, fz)), [SWAY_FRAMES, m * 3])
+
+    ' the twinkle: a loop of four seconds in which each bulb breathes at
+    ' its own pace and flashes once
+    DIM pace AS ARRAY = FLOOR(Scatter(m, 11) * 3) + 1
+    DIM spark AS ARRAY = Scatter(m, 12) * TWO_PI
+    clock = IOTA(TWINKLE_FRAMES, 0) / TWINKLE_FRAMES * TWO_PI
+    DIM bright AS ARRAY = 0.66 + 0.16 * SIN(OUTER(clock, pace, "*") + Repeated(TWINKLE_FRAMES, spark)) _
+        + 0.18 * (0.5 + 0.5 * SIN(OUTER(clock, spark * 3.1, "+"))) ^ 24
+    DIM flat_bright AS ARRAY = FLATTEN(bright)
+    rig{"twinkle"} = RESHAPE(TRANSPOSE(STACK(0, flat_bright * FLATTEN(Repeated(TWINKLE_FRAMES, tint_r)), flat_bright * FLATTEN(Repeated(TWINKLE_FRAMES, tint_g)), _
+        flat_bright * FLATTEN(Repeated(TWINKLE_FRAMES, tint_b)))), [TWINKLE_FRAMES, m * 3])
+
+    ' how far each bulb is on at each step of lit
+    DIM steps AS ARRAY = LAMP_SHARE + (1 - LAMP_SHARE) * IOTA(ON_STEPS + 1, 0) / ON_STEPS
+    DIM burning AS ARRAY = FLATTEN(ON_FLOOR + (1 - ON_FLOOR) * CLAMP(OUTER(steps, 0 - due, "+") / ON_RAMP, 0, 1))
+    rig{"burning"} = RESHAPE(TRANSPOSE(STACK(0, burning, burning, burning)), [ON_STEPS + 1, m * 3])
+    rig{"unlit"} = FLATTEN(TRANSPOSE(STACK(0, tint_r, tint_g, tint_b))) * ON_FLOOR * 0.7
+
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "strings"})
+    DIM wire AS INTEGER = SCENE.CREATE("lines", {"positions": rig{"sway_places"}[0], "strips": per_string, "worldwidth": TRUE, "width": 0.022, "cap": "butt", "color": [30, 26, 21]})
+    DIM bulb_paint AS INTEGER = SCENE.CREATE("basic", {"color": [255 * BULB_GLOW, 255 * BULB_GLOW, 255 * BULB_GLOW]})
+    DIM bulb_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": BulbGeometry(), "material": bulb_paint})
+    DIM glints AS INTEGER = SCENE.CREATE("mesh", {"geometry": GlintGeometry(), _
+        "material": SCENE.CREATE("basic", {"color": [510, 510, 510], "blending": "additive", "side": "both"})})
+    DIM halos AS INTEGER = SCENE.CREATE("points", {"positions": rig{"sway_places"}[0], "position": [0, -0.11, 0], _
+        "worldsize": TRUE, "size": 0.44, "soft": 1, "blending": "additive", "intensity": 0.4})
+    SCENE.ADD(group, wire)
+    SCENE.ADD(group, bulb_mesh)
+    SCENE.ADD(group, glints)
+    SCENE.ADD(group, halos)
+    SCENE.ADD(root, group)
+    rig{"strings"} = group
+    rig{"string_wire"} = wire
+    rig{"string_bulbs"} = bulb_mesh
+    rig{"string_bulb_paint"} = bulb_paint
+    rig{"string_glints"} = glints
+    rig{"string_halos"} = halos
+    rig{"string_vertices"} = m
+ENDSUB
+
+' ------------------------------------------------------------ particles
+
+' One layer of falling snow: flakes born in a flat round slab of air at
+' SNOW_TOP that fall at `fall`, drift, land and lie for a while.
+FUNC Snowfall(middle_z AS DOUBLE, half_x AS DOUBLE, half_z AS DOUBLE, fall AS DOUBLE, rate AS DOUBLE, size AS DOUBLE, picture$ AS STRING, seed AS INTEGER) AS INTEGER
+    DIM lie AS DOUBLE = 3.5
+    DIM life AS DOUBLE = (SNOW_TOP + 0.5) / fall + 1.2 + lie
+    RETURN SCENE.CREATE("emitter", {"position": [0, SNOW_TOP, middle_z], "scale": [half_x, 0.5, half_z], "radius": 1, "rate": rate, "start": -90, _
+        "life": life, "lifespread": 0.1, "velocity": [0, 0, 0], "gravity": [0.16 * fall, -2 * fall, 0.05 * fall], "drag": 2, _
+        "wander": 0.55, "wanderspeed": 0.12, "spin": 35, "spinspread": 1, "landing": TRUE, "floor": 0.03, _
+        "size": size, "sizeend": size * 0.8, "color": FLAKE_TINT, "colorend": FLAKE_TINT, "opacity": 0, "opacityend": 0, "intensity": 1, _
+        "map": ASSETS$ + picture$, "seed": seed})
+ENDFUNC
+
+' ------------------------------------------------------------ wet street
+
+' The streak a light leaves on a wet street: a flat sheet on the ground,
+' one unit wide and long, bright in its middle and fading to all its
+' edges, to be added to the picture.
+FUNC StreakGeometry() AS INTEGER
+    DIM across AS INTEGER = 5
+    DIM along AS INTEGER = 7
+    MeshBegin(across * along, (across - 1) * (along - 1) * 2)
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM x AS DOUBLE = 0
+    DIM z AS DOUBLE = 0
+    DIM share AS DOUBLE = 0
+    FOR k = 0 TO along - 1
+        FOR i = 0 TO across - 1
+            x = i / (across - 1) - 0.5
+            z = k / (along - 1) - 0.5
+            share = 255 * (1 - 4 * x * x) ^ 2 * (1 - 4 * z * z) ^ 2
+            Vertex(x, 0, z, [share, share, share], 0)
+        NEXT i
+    NEXT k
+    FOR k = 0 TO along - 2
+        FOR i = 0 TO across - 2
+            Triangle(k * across + i, (k + 1) * across + i, (k + 1) * across + i + 1)
+            Triangle(k * across + i, (k + 1) * across + i + 1, k * across + i + 1)
+        NEXT i
+    NEXT k
+    RETURN MeshEnd()
+ENDFUNC
+
+' Where the lights at (lx, ly, lz) mirror in the ground for a camera at
+' `from`, as instance rows of streaks: each lies at the point of the ground
+' where the camera sees the light mirrored, points along the line of sight
+' and is long enough to stand upright in the picture, whatever its distance.
+' `wide` is the width of the light itself, `tall` the height of the streak
+' in the picture as an angle. A streak beside the street strip shrinks to
+' nothing.
+FUNC StreakRows(lx AS ARRAY, ly AS ARRAY, lz AS ARRAY, from AS ARRAY, wide AS DOUBLE, tall AS DOUBLE) AS ARRAY
+    DIM high AS DOUBLE = MAX([from[1], 0.3])
+    DIM part AS ARRAY = high / (high + ly)
+    DIM dx AS ARRAY = (lx - from[0]) * part
+    DIM dz AS ARRAY = (lz - from[2]) * part
+    DIM gx AS ARRAY = from[0] + dx
+    DIM far AS ARRAY = SQR(dx * dx + dz * dz) + 0.001
+    DIM shown AS ARRAY = CLAMP((3.25 - ABS(gx)) * 2.5, 0, 1) * 0.999 + 0.001
+    DIM nought AS ARRAY = lx * 0
+    RETURN TRANSPOSE(STACK(0, gx, nought + 0.03, from[2] + dz, nought, DEGREES(ATAN2(dx, dz)), nought, _
+        wide * part * shown, nought + 1, CLAMP(tall * far * far / high, 0.4, 34)))
+ENDFUNC
+
+SUB BuildStreaks(rig AS MAP, root AS INTEGER)
+    ' six places along each string stand for its bulbs
+    DIM strings AS INTEGER = LEN(STRING_LIST) / 7
+    DIM n AS INTEGER = strings * 6
+    DIM sx AS ARRAY = ZEROS([n])
+    DIM sy AS ARRAY = ZEROS([n])
+    DIM sz AS ARRAY = ZEROS([n])
+    DIM due AS ARRAY = ZEROS([n])
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM o AS INTEGER = 0
+    DIM u AS DOUBLE = 0
+    FOR s = 0 TO strings - 1
+        o = s * 7
+        FOR k = 0 TO 5
+            u = (k + 0.5) / 6
+            sx[s * 6 + k] = STRING_LIST[o] + (STRING_LIST[o + 3] - STRING_LIST[o]) * u
+            sy[s * 6 + k] = STRING_LIST[o + 1] + (STRING_LIST[o + 4] - STRING_LIST[o + 1]) * u - STRING_LIST[o + 6] * Hang(u)
+            sz[s * 6 + k] = STRING_LIST[o + 2] + (STRING_LIST[o + 5] - STRING_LIST[o + 2]) * u
+            due[s * 6 + k] = LAMP_SHARE + 0.385 * (s + 0.5) / strings
+        NEXT k
+    NEXT s
+    DIM geometry AS INTEGER = StreakGeometry()
+    DIM lamp_paint AS INTEGER = SCENE.CREATE("basic", {"color": [0, 0, 0], "blending": "additive", "side": "both"})
+    DIM string_paint AS INTEGER = SCENE.CREATE("basic", {"color": [0, 0, 0], "blending": "additive", "side": "both"})
+    DIM group AS INTEGER = SCENE.CREATE("group", {"name": "wet"})
+    DIM lamp_streaks AS INTEGER = SCENE.CREATE("mesh", {"geometry": geometry, "material": lamp_paint})
+    DIM string_streaks AS INTEGER = SCENE.CREATE("mesh", {"geometry": geometry, "material": string_paint})
+    SCENE.ADD(group, lamp_streaks)
+    SCENE.ADD(group, string_streaks)
+    SCENE.ADD(root, group)
+    rig{"wet_group"} = group
+    rig{"lamp_streaks"} = lamp_streaks
+    rig{"string_streaks"} = string_streaks
+    rig{"lamp_streak_paint"} = lamp_paint
+    rig{"string_streak_paint"} = string_paint
+    rig{"streak_x"} = sx
+    rig{"streak_y"} = sy
+    rig{"streak_z"} = sz
+    rig{"streak_due"} = due
+    rig{"eye_shown"} = [0, -1000, 0]
+    rig{"streak_lit"} = -1.0
+ENDSUB
+
+SUB BuildParticles(rig AS MAP, root AS INTEGER)
+    DIM snowfall AS INTEGER = SCENE.CREATE("group", {"name": "snowfall"})
+    DIM layers AS ARRAY = ZEROS([SNOW_LAYERS + 2])
+    DIM shares AS ARRAY = ZEROS([SNOW_LAYERS + 2])
+    DIM falls AS ARRAY = [0.62, 0.78, 0.7, 0.9, 0.66, 0.84]
+    DIM sizes AS ARRAY = [0.05, 0.042, 0.075, 0.046, 0.055, 0.08]
+    DIM k AS INTEGER = 0
+    DIM picture$ AS STRING = ""
+    FOR k = 0 TO SNOW_LAYERS - 1
+        ' the layers lie over the near and the far half of the street in
+        ' turn; every third one is of crystals
+        picture$ = "glow_soft.png"
+        IF k MOD 3 = 2 THEN picture$ = "glow_crystal.png"
+        layers[k] = Snowfall(5 - 27 * (k MOD 2), 17, 21, falls[k], 138, sizes[k], picture$, 301 + k)
+        shares[k] = 0.92
+        SCENE.ADD(snowfall, layers[k])
+    NEXT k
+    ' a few big soft flakes over the middle of the street, where the camera is
+    layers[SNOW_LAYERS] = Snowfall(-4, 5.5, 25, 0.55, 13, 0.15, "glow_soft.png", 311)
+    layers[SNOW_LAYERS + 1] = Snowfall(-4, 5.5, 25, 0.6, 9, 0.19, "glow_crystal.png", 312)
+    shares[SNOW_LAYERS] = 0.5
+    shares[SNOW_LAYERS + 1] = 0.62
+    SCENE.ADD(snowfall, layers[SNOW_LAYERS])
+    SCENE.ADD(snowfall, layers[SNOW_LAYERS + 1])
+    ' settled flakes that catch the light on the two side strips
+    DIM sparkle AS ARRAY = [0, 0]
+    FOR k = 0 TO 1
+        sparkle[k] = SCENE.CREATE("emitter", {"position": [k * 9 - 4.5, 0.05, -9], "scale": [1.45, 0.01, 27], "radius": 1, "rate": 300, "start": -5, _
+            "life": 0.75, "lifespread": 0.5, "velocity": [0, 0, 0], "gravity": [0, 0, 0], "size": 0.13, "sizeend": 0.0, _
+            "color": [215, 232, 255], "colorend": [255, 236, 190], "intensity": 3, "opacity": 0, "opacityend": 0, _
+            "blending": "additive", "map": ASSETS$ + "glow_glint.png", "seed": 321 + k})
+        SCENE.ADD(snowfall, sparkle[k])
+    NEXT k
+    SCENE.ADD(root, snowfall)
+    rig{"snowfall"} = snowfall
+    rig{"snow_layers"} = layers
+    rig{"snow_shares"} = shares
+    rig{"snow_sparkle"} = sparkle
+
+    ' motes of golden dust that drift through the light of the street
+    DIM dust AS INTEGER = SCENE.CREATE("emitter", {"name": "dust", "position": [0, 3.25, -9], "scale": [3.4, 2.75, 27], "radius": 1, "rate": 40, "start": -30, _
+        "life": 13, "lifespread": 0.3, "velocity": [0, 0, 0], "gravity": [0.012, 0.01, 0.02], "wander": 0.9, "wanderspeed": 0.07, _
+        "size": 0.0, "sizeend": 0.05, "color": [255, 214, 120], "colorend": [255, 170, 60], "intensity": 3, "opacity": 0, "opacityend": 0, _
+        "blending": "additive", "map": ASSETS$ + "glow_soft.png", "seed": 331})
+    DIM motes AS INTEGER = SCENE.CREATE("group", {"name": "motes"})
+    SCENE.ADD(motes, dust)
+    SCENE.ADD(root, motes)
+    rig{"motes"} = motes
+    rig{"dust"} = dust
+
+    ' the burst the viewer asks for
+    DIM burst_node AS INTEGER = SCENE.CREATE("emitter", {"name": "burst_flakes", "rate": 0, "burst": 170, "start": NEVER, "life": 1.9, "lifespread": 0.45, "radius": 0.05, _
+        "velocity": [0, 2.3, 0], "spread": 180, "speedspread": 0.75, "gravity": [0, -1.5, 0], "drag": 2.2, "wander": 0.22, "wanderspeed": 0.9, _
+        "spin": 240, "spinspread": 1, "flutter": 520, "size": 0.11, "sizeend": 0.03, "color": [255, 255, 255], "colorend": [255, 200, 90], _
+        "intensity": 4, "opacity": 1, "opacityend": 0, "blending": "additive", "map": ASSETS$ + "glow_glint.png", "seed": 341})
+    SCENE.ADD(root, burst_node)
+    rig{"burst"} = burst_node
+ENDSUB
+
+' ------------------------------------------------------------ the module
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "glow"})
+    DIM rig AS MAP = {"root": root, "lit": 1.0, "level": 0.0, "green": 0.0, "snow": 0.0, "wet": 1.0, "eye": [0, 2.2, 16]}
+    BuildLamps(rig, root)
+    BuildStrings(rig, root)
+    BuildStreaks(rig, root)
+    BuildParticles(rig, root)
+    ' a soft warm light in the air where the strings hang
+    DIM haze AS INTEGER = SCENE.CREATE("points", {"name": "haze", "positions": [0, 7.6, -5, -2.5, 6.2, -13, 2.5, 5.8, -21, 0, 5.2, -29, 0, 3, -8, 0, 2.6, -22], _
+        "sizes": [1.2, 1, 0.9, 0.8, 1.1, 0.9], "worldsize": TRUE, "size": 17, "soft": 1, "blending": "additive", "color": [255, 170, 90], "intensity": 0})
+    SCENE.ADD(root, haze)
+    rig{"haze"} = haze
+    DIM high_light AS INTEGER = SCENE.CREATE("point", {"position": [0, 8.5, -7], "color": [255, 196, 128], "intensity": 0, "distance": 60, "decay": 1.6})
+    DIM near_light AS INTEGER = SCENE.CREATE("point", {"position": [0, 3.6, 7.5], "color": [255, 170, 90], "intensity": 0, "distance": 16, "decay": 1.5})
+    SCENE.ADD(root, high_light)
+    SCENE.ADD(root, near_light)
+    rig{"high_light"} = high_light
+    rig{"near_light"} = near_light
+    rig{"light"} = 1.0
+    rig{"snow_shown"} = -1.0
+    rig{"snow_lit"} = -1.0
+    SCENE.ADD(parent, root)
+    FRAME(rig, 0)
+    RETURN rig
+ENDFUNC
+
+' A small burst of glittering flakes at the point `at`, born at `seconds`.
+EXPORT SUB BURST(rig AS MAP, at AS ARRAY, seconds AS DOUBLE)
+    DIM node AS INTEGER = rig{"burst"}
+    SCENE.SET(node, "position", at)
+    SCENE.SET(node, "seed", 341 + INT(seconds * 10) MOD 1000)
+    SCENE.SET(node, "start", seconds)
+ENDSUB
+
+' The picture at `seconds` of the song. The scene clock must stand there
+' too: the snow, the dust and the burst follow it.
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM lit AS DOUBLE = CLAMP(rig{"lit"}, 0, 1)
+    DIM level AS DOUBLE = CLAMP(rig{"level"}, 0, 1)
+    DIM green AS DOUBLE = CLAMP(rig{"green"}, 0, 1)
+    DIM snow AS DOUBLE = CLAMP(rig{"snow"}, 0, 1)
+    DIM k AS INTEGER = 0
+
+    ' lamps: each catches with a flicker when lit passes its turn
+    DIM turn AS ARRAY = rig{"lamp_turn"}
+    DIM catching AS ARRAY = CLAMP((lit - turn * LAMP_SHARE) / CATCH_SPAN, 0, 1)
+    DIM burns AS ARRAY = FLOOR(catching)
+    DIM noise AS ARRAY = SIN((FLOOR(seconds * 24) + rig{"lamp_salt"}) * 12.9898) * 43758.5453
+    noise = FLOOR(noise - FLOOR(noise) + 0.55)
+    DIM shine AS ARRAY = (burns + (1 - burns) * CLAMP(catching * 100000, 0, 1) * (0.1 + 0.9 * noise * catching)) * (0.84 + 0.16 * level)
+    ' and turns green when its turn comes
+    DIM to_green AS ARRAY = CLAMP((green * 1.12 - turn) * 10, 0, 1)
+    DIM lamp_r AS ARRAY = rig{"lamp_r"}
+    DIM lamp_g AS ARRAY = rig{"lamp_g"}
+    DIM lamp_b AS ARRAY = rig{"lamp_b"}
+    lamp_r = (lamp_r + (LAMP_GREEN[0] - lamp_r) * to_green) * shine
+    lamp_g = (lamp_g + (LAMP_GREEN[1] - lamp_g) * to_green) * shine
+    lamp_b = (lamp_b + (LAMP_GREEN[2] - lamp_b) * to_green) * shine
+    DIM lamp_tints AS ARRAY = TRANSPOSE(STACK(0, lamp_r, lamp_g, lamp_b))
+    ' the domes are see-through and drawn in the order of their instances:
+    ' when the camera has moved they are put in order anew, the farthest first
+    DIM from AS ARRAY = rig{"eye"}
+    DIM held AS ARRAY = rig{"dome_eye"}
+    DIM ranks AS ARRAY = rig{"dome_ranks"}
+    IF from[0] <> held[0] ORELSE from[1] <> held[1] ORELSE from[2] <> held[2] THEN
+        DIM lamp_x AS ARRAY = rig{"lamp_x"}
+        DIM lamp_z AS ARRAY = rig{"lamp_z"}
+        DIM lamp_size AS ARRAY = rig{"lamp_size"}
+        ranks = GRADE(0 - ((lamp_x - from[0]) ^ 2 + (lamp_z - from[2]) ^ 2))
+        lamp_size = lamp_size[ranks]
+        SCENE.SET(rig{"lamp_domes"}, "instances", Rows9(lamp_x[ranks], lamp_x * 0, lamp_z[ranks], rig{"lamp_lean_x"}[ranks], rig{"lamp_yaw"}[ranks], rig{"lamp_lean_z"}[ranks], lamp_size, lamp_size, lamp_size))
+        SCENE.SET(rig{"lamp_domes"}, "instancecolors", TRANSPOSE(STACK(0, rig{"dome_r"}[ranks], rig{"dome_g"}[ranks], rig{"dome_b"}[ranks])))
+        rig{"dome_ranks"} = ranks
+        rig{"dome_eye"} = [from[0], from[1], from[2]]
+    ENDIF
+    SCENE.SET(rig{"lamp_domes"}, "instanceemissive", TRANSPOSE(STACK(0, lamp_r[ranks], lamp_g[ranks], lamp_b[ranks])))
+    SCENE.SET(rig{"lamp_halos"}, "colors", lamp_tints)
+    SCENE.SET(rig{"lamp_inner"}, "colors", lamp_tints)
+    SCENE.SET(rig{"lamp_pools"}, "instancecolors", lamp_tints)
+    ' the core burns nearly white
+    SCENE.SET(rig{"lamp_cores"}, "instanceemissive", TRANSPOSE(STACK(0, lamp_r * 0.6 + shine * 100, lamp_g * 0.6 + shine * 100, lamp_b * 0.6 + shine * 100)))
+
+    ' strings: the sway and the twinkle are rows of the books
+    DIM picture AS DOUBLE = FLOOR(seconds * SWAY_RATE)
+    DIM sway_row AS INTEGER = picture - FLOOR(picture / SWAY_FRAMES) * SWAY_FRAMES
+    DIM twinkle_row AS INTEGER = picture - FLOOR(picture / TWINKLE_FRAMES) * TWINKLE_FRAMES
+    SCENE.SET(rig{"string_bulbs"}, "instances", rig{"sway_rows"}[sway_row])
+    SCENE.SET(rig{"string_glints"}, "instances", rig{"sway_rows"}[sway_row])
+    SCENE.SET(rig{"string_wire"}, "positions", rig{"sway_places"}[sway_row])
+    SCENE.SET(rig{"string_halos"}, "positions", rig{"sway_places"}[sway_row])
+    DIM on_row AS INTEGER = INT(CLAMP((lit - LAMP_SHARE) / (1 - LAMP_SHARE), 0, 1) * ON_STEPS + 0.5)
+    DIM pulse AS DOUBLE = 0.86 + 0.28 * level
+    IF on_row <= 0 THEN
+        SCENE.SET(rig{"string_bulbs"}, "instancecolors", rig{"unlit"})
+        SCENE.SET(rig{"string_glints"}, "visible", FALSE)
+        SCENE.SET(rig{"string_halos"}, "visible", FALSE)
+    ELSE
+        DIM bulb_tints AS ARRAY = rig{"twinkle"}[twinkle_row]
+        IF on_row < ON_STEPS THEN bulb_tints = bulb_tints * rig{"burning"}[on_row]
+        SCENE.SET(rig{"string_bulbs"}, "instancecolors", bulb_tints)
+        SCENE.SET(rig{"string_glints"}, "instancecolors", bulb_tints)
+        SCENE.SET(rig{"string_halos"}, "colors", bulb_tints)
+        SCENE.SET(rig{"string_glints"}, "visible", TRUE)
+        SCENE.SET(rig{"string_halos"}, "visible", TRUE)
+    ENDIF
+    SCENE.SET(rig{"string_bulb_paint"}, "color", [255 * BULB_GLOW * pulse, 255 * BULB_GLOW * pulse, 255 * BULB_GLOW * pulse])
+    SCENE.SET(rig{"string_halos"}, "intensity", 0.4 * pulse)
+    DIM wire_shade AS DOUBLE = 0.3 + 0.7 * lit
+    SCENE.SET(rig{"string_wire"}, "color", [30 * wire_shade, 26 * wire_shade, 21 * wire_shade])
+
+    ' the lights and the haze follow lit; the near light takes the colour
+    ' of the lamps beside it
+    DIM strings_on AS DOUBLE = CLAMP((lit - LAMP_SHARE) / (1 - LAMP_SHARE), 0, 1)
+    DIM near_on AS DOUBLE = CLAMP((lit - LAMP_SHARE * 0.8) / (LAMP_SHARE * 0.2), 0, 1)
+    DIM near_green AS DOUBLE = CLAMP((green * 1.12 - 0.85) * 10, 0, 1)
+    SCENE.SET(rig{"high_light"}, "intensity", (2 + 9 * strings_on) * lit * (0.92 + 0.16 * level) * rig{"light"})
+    SCENE.SET(rig{"near_light"}, "intensity", 3 * near_on * (0.9 + 0.2 * level) * rig{"light"})
+    SCENE.SET(rig{"near_light"}, "color", [255 - 110 * near_green, 170 + 60 * near_green, 90 + 10 * near_green])
+    SCENE.SET(rig{"haze"}, "intensity", 0.05 * strings_on * (0.85 + 0.3 * level))
+
+    ' snow: the layers come in one after another, and the flakes take the
+    ' light of the street
+    IF snow <> rig{"snow_shown"} ORELSE lit <> rig{"snow_lit"} THEN
+        DIM layers AS ARRAY = rig{"snow_layers"}
+        DIM shares AS ARRAY = rig{"snow_shares"}
+        DIM sparkle AS ARRAY = rig{"snow_sparkle"}
+        DIM layer_no AS INTEGER = LEN(layers)
+        DIM share AS DOUBLE = 0
+        DIM shade AS DOUBLE = 0.3 + 0.7 * lit
+        DIM flake AS ARRAY = [FLAKE_TINT[0] * shade, FLAKE_TINT[1] * shade, FLAKE_TINT[2] * shade]
+        FOR k = 0 TO layer_no - 1
+            share = CLAMP(snow * layer_no - (layer_no - 1 - k), 0, 1) * shares[k]
+            IF k >= SNOW_LAYERS THEN share = CLAMP(snow * 2 - 0.6, 0, 1) * shares[k]
+            SCENE.SET(layers[k], "visible", share > 0)
+            SCENE.SET(layers[k], "opacity", share)
+            SCENE.SET(layers[k], "opacityend", share * 0.75)
+            SCENE.SET(layers[k], "color", flake)
+            SCENE.SET(layers[k], "colorend", flake)
+        NEXT k
+        share = CLAMP((snow - 0.5) * 4, 0, 1)
+        FOR k = 0 TO 1
+            SCENE.SET(sparkle[k], "visible", share > 0)
+            SCENE.SET(sparkle[k], "opacity", share)
+            SCENE.SET(sparkle[k], "opacityend", share)
+            SCENE.SET(sparkle[k], "intensity", 1 + 2.4 * lit)
+        NEXT k
+        rig{"snow_shown"} = snow
+        rig{"snow_lit"} = lit
+    ENDIF
+
+    ' the wet street: the streaks move only when the camera does
+    DIM wet AS DOUBLE = CLAMP(rig{"wet"}, 0, 1)
+    SCENE.SET(rig{"lamp_streaks"}, "visible", wet > 0)
+    SCENE.SET(rig{"string_streaks"}, "visible", wet > 0)
+    IF wet > 0 THEN
+        held = rig{"eye_shown"}
+        IF from[0] <> held[0] ORELSE from[1] <> held[1] ORELSE from[2] <> held[2] THEN
+            SCENE.SET(rig{"lamp_streaks"}, "instances", StreakRows(rig{"lamp_head_x"}, rig{"lamp_head_y"}, rig{"lamp_head_z"}, from, 0.5, 0.15))
+            SCENE.SET(rig{"string_streaks"}, "instances", StreakRows(rig{"streak_x"}, rig{"streak_y"}, rig{"streak_z"}, from, 3.0, 0.05))
+            rig{"eye_shown"} = [from[0], from[1], from[2]]
+        ENDIF
+        SCENE.SET(rig{"lamp_streaks"}, "instancecolors", lamp_tints)
+        SCENE.SET(rig{"lamp_streak_paint"}, "color", [110 * wet, 110 * wet, 110 * wet])
+        IF lit <> rig{"streak_lit"} THEN
+            DIM glows AS ARRAY = CLAMP((lit - rig{"streak_due"}) * 40, 0, 1)
+            SCENE.SET(rig{"string_streaks"}, "instancecolors", TRANSPOSE(STACK(0, glows * WARM_WHITE[0], glows * WARM_WHITE[1], glows * WARM_WHITE[2])))
+            rig{"streak_lit"} = lit
+        ENDIF
+        SCENE.SET(rig{"string_streak_paint"}, "color", [26 * wet * pulse, 26 * wet * pulse, 26 * wet * pulse])
+    ENDIF
+
+    ' dust shows only where the street is lit
+    DIM dusty AS DOUBLE = CLAMP((lit - 0.3) / 0.25, 0, 1)
+    SCENE.SET(rig{"dust"}, "visible", dusty > 0)
+    SCENE.SET(rig{"dust"}, "opacity", dusty)
+ENDSUB

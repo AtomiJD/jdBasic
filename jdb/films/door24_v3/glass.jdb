@@ -1,0 +1,233 @@
+' The pane the world of the film lies behind: the glass of a monitor with
+' its frame, the desk it stands on with a keyboard, a mug and a small
+' clock, the rings a touch leaves on the glass, and the other screens far
+' around it.
+
+OPTION "EXPLICIT"
+EXPORT MODULE GLASS
+
+EXPORT DIM PANE_Z AS DOUBLE = 23.0
+EXPORT DIM PANE_W AS DOUBLE = 16.0
+EXPORT DIM PANE_H AS DOUBLE = 9.0
+EXPORT DIM PANE_Y AS DOUBLE = 4.5
+
+DIM KEY_ROWS AS INTEGER = 5
+DIM KEY_COLS AS INTEGER = 15
+DIM KEY_STEP AS DOUBLE = 0.76
+DIM DESK_Y AS DOUBLE = -2.4
+DIM PRESS_MARKS AS INTEGER = 24
+
+DIM key_rest AS ARRAY = []
+DIM key_x AS ARRAY = []
+DIM key_z AS ARRAY = []
+
+FUNC Block(parent AS INTEGER, mat AS INTEGER, at AS ARRAY, size AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": size[0], "height": size[1], "depth": size[2]}), "material": mat, "position": at})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM root AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(parent, root)
+    DIM room AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(root, room)
+    DIM shell AS INTEGER = SCENE.CREATE("phong", {"color": [26, 27, 34], "specular": [70, 70, 90], "shininess": 40})
+    DIM half_w AS DOUBLE = PANE_W / 2
+    DIM half_h AS DOUBLE = PANE_H / 2
+    DIM rim AS DOUBLE = 0.6
+
+    ' The frame of the monitor, its chin with a green lamp, foot and desk.
+    Block(room, shell, [0.0, PANE_Y + half_h + rim / 2, PANE_Z + 0.2], [PANE_W + 2 * rim, rim, 1.0])
+    Block(room, shell, [0.0, PANE_Y - half_h - rim * 0.8, PANE_Z + 0.2], [PANE_W + 2 * rim, rim * 1.6, 1.0])
+    Block(room, shell, [0 - half_w - rim / 2, PANE_Y, PANE_Z + 0.2], [rim, PANE_H, 1.0])
+    Block(room, shell, [half_w + rim / 2, PANE_Y, PANE_Z + 0.2], [rim, PANE_H, 1.0])
+    DIM lamp_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [10, 30, 14], "emissive": [70, 255, 120], "emissiveintensity": 2.4})
+    SCENE.ADD(room, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.07, "widthsegments": 12, "heightsegments": 8}), "material": lamp_mat, "position": [half_w - 0.7, PANE_Y - half_h - rim * 0.8, PANE_Z + 0.72]}))
+    Block(room, shell, [0.0, (PANE_Y - half_h + DESK_Y) / 2 - 0.6, PANE_Z - 0.4], [1.8, PANE_Y - half_h - DESK_Y - 0.6, 0.6])
+    Block(room, shell, [0.0, DESK_Y + 0.2, PANE_Z + 0.4], [6.4, 0.3, 3.8])
+    DIM wood AS INTEGER = SCENE.CREATE("phong", {"color": [58, 40, 28], "specular": [60, 50, 40], "shininess": 24})
+    Block(room, wood, [0.0, DESK_Y - 0.5, PANE_Z + 11], [52.0, 1.0, 26.0])
+
+    ' The keyboard: a base and its keys as one instanced mesh, a wide key
+    ' in the front row.
+    DIM board_at AS ARRAY = [0.0, DESK_Y + 0.2, PANE_Z + 8.0]
+    Block(room, shell, board_at, [KEY_COLS * KEY_STEP + 0.6, 0.4, KEY_ROWS * KEY_STEP + 0.6])
+    DIM n AS INTEGER = KEY_ROWS * KEY_COLS
+    DIM id AS ARRAY = IOTA(n, 0)
+    DIM row AS ARRAY = INT(id / KEY_COLS)
+    DIM col AS ARRAY = id - row * KEY_COLS
+    key_x = (col - (KEY_COLS - 1) / 2 + row * 0.18 - 0.36) * KEY_STEP
+    key_z = board_at[2] + (row - (KEY_ROWS - 1) / 2) * KEY_STEP
+    DIM wide AS ARRAY = 1 + 4.6 * (row = KEY_ROWS - 1) * (col = 7)
+    DIM gone AS ARRAY = (row = KEY_ROWS - 1) * (col > 4) * (col < 10) * (col <> 7)
+    DIM size AS ARRAY = 1 - 0.999 * gone
+    key_rest = TRANSPOSE(STACK(0, key_x, ZEROS([n]) + DESK_Y + 0.55, key_z, ZEROS([n]), ZEROS([n]), ZEROS([n]), size * wide, size, size))
+    DIM cap_mat AS INTEGER = SCENE.CREATE("phong", {"color": [52, 54, 66], "specular": [120, 120, 150], "shininess": 50, "emissive": [255, 190, 120], "emissiveintensity": 0.05})
+    DIM caps AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": KEY_STEP * 0.84, "height": 0.34, "depth": KEY_STEP * 0.84}), "material": cap_mat})
+    SCENE.SET(caps, "instances", FLATTEN(key_rest))
+    SCENE.ADD(room, caps)
+
+    ' A mug of coffee gone cold, and the clock.
+    DIM mug_mat AS INTEGER = SCENE.CREATE("phong", {"color": [196, 44, 50], "specular": [200, 200, 200], "shininess": 60})
+    DIM mug AS INTEGER = SCENE.CREATE("group", {"position": [-10.5, DESK_Y, PANE_Z + 5.0], "scale": [0.55, 0.55, 0.55]})
+    SCENE.ADD(room, mug)
+    SCENE.ADD(mug, SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("lathe", {"points": [0.0, 0.0, 1.9, 0.0, 2.05, 0.2, 2.1, 5.0, 1.95, 5.1, 1.85, 5.0, 1.8, 0.5, 0.0, 0.45], "segments": 40}), "material": mug_mat}))
+    SCENE.ADD(mug, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("torus", {"radius": 1.3, "tube": 0.3, "radialsegments": 10, "tubularsegments": 32}), "material": mug_mat, "position": [2.4, 2.7, 0.0]}))
+    SCENE.ADD(mug, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 1.84, "radiusbottom": 1.84, "height": 0.05, "radialsegments": 40}), "material": SCENE.CREATE("phong", {"color": [38, 22, 14], "specular": [160, 150, 140], "shininess": 90}), "position": [0.0, 4.1, 0.0]}))
+    DIM clock AS INTEGER = SCENE.CREATE("group", {"position": [10.5, DESK_Y, PANE_Z + 4.0], "rotation": [0.0, -24.0, 0.0], "scale": [0.5, 0.5, 0.5]})
+    SCENE.ADD(room, clock)
+    Block(clock, shell, [0.0, 1.6, 0.0], [7.4, 3.2, 2.2])
+    SCENE.ADD(clock, SCENE.CREATE("label", {"text": "03:30", "size": 2.3, "color": [640, 80, 50], "align": "center", "position": [0.0, 0.7, 1.12], "resolution": 96}))
+
+    ' What the screen throws into the room.
+    DIM shine AS INTEGER = SCENE.CREATE("point", {"color": [255, 214, 170], "intensity": 0.0, "distance": 90, "decay": 1, "position": [0.0, PANE_Y, PANE_Z + 5.0]})
+    SCENE.ADD(room, shine)
+
+    ' Two streaks of light on the glass.
+    DIM sheen_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 200, 255], "transparent": TRUE, "opacity": 0.035, "blending": "additive", "side": "both"})
+    DIM sheen AS INTEGER = SCENE.CREATE("group", {"position": [0.0, PANE_Y, PANE_Z + 0.05], "scale": [0.53, 0.53, 1.0]})
+    SCENE.ADD(root, sheen)
+    SCENE.ADD(sheen, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 3.6, "height": 30.0}), "material": sheen_mat, "position": [-7.0, 0.0, 0.0], "rotation": [0.0, 0.0, -32.0]}))
+    SCENE.ADD(sheen, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.2, "height": 30.0}), "material": sheen_mat, "position": [-2.6, 0.0, 0.0], "rotation": [0.0, 0.0, -32.0]}))
+
+    ' The rings of a touch.
+    DIM rings AS ARRAY = [0, 0, 0]
+    DIM ring_mats AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    DIM hoop AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.02, "radialsegments": 6, "tubularsegments": 72})
+    FOR k = 0 TO 2
+        ring_mats[k] = SCENE.CREATE("basic", {"color": [300, 520, 640], "transparent": TRUE, "opacity": 0.0, "blending": "additive"})
+        rings[k] = SCENE.CREATE("mesh", {"geometry": hoop, "material": ring_mats[k], "visible": FALSE})
+        SCENE.ADD(root, rings[k])
+    NEXT k
+    DIM palm_mat AS INTEGER = SCENE.CREATE("basic", {"color": [200, 420, 560], "transparent": TRUE, "opacity": 0.0, "blending": "additive"})
+    DIM palm AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 0.01, "radialsegments": 40}), "material": palm_mat, "rotation": [90.0, 0.0, 0.0], "visible": FALSE})
+    SCENE.ADD(root, palm)
+
+    ' The other screens: a wall of them around this one.
+    DIM far_cols AS INTEGER = 101
+    DIM far_rows AS INTEGER = 95
+    DIM n_far AS INTEGER = far_cols * far_rows
+    DIM sid AS ARRAY = IOTA(n_far, 0)
+    DIM cy AS ARRAY = INT(sid / far_cols)
+    DIM cx AS ARRAY = sid - cy * far_cols
+    DIM seeds AS INTEGER = RNG.NEW(77)
+    DIM sx AS ARRAY = (cx - 50) * 25.0
+    DIM sy AS ARRAY = PANE_Y + (cy - 47) * 15.0
+    DIM sz AS ARRAY = ZEROS([n_far]) + PANE_Z + 0.3
+    DIM own AS ARRAY = (cx = 50) * (cy = 47)
+    DIM dark AS ARRAY = RNG.FILL(seeds, n_far) < 0.16
+    DIM s_size AS ARRAY = 1 - 0.9999 * ((own + dark) > 0)
+    DIM heat AS ARRAY = RNG.FILL(seeds, n_far)
+    DIM shine_share AS ARRAY = 0.45 + RNG.FILL(seeds, n_far) * 0.55
+    RNG.FREE(seeds)
+    DIM far_mat AS INTEGER = SCENE.CREATE("basic", {"color": [330, 300, 280]})
+    DIM far_screens AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": PANE_W, "height": PANE_H}), "material": far_mat, "visible": FALSE, "frustumculled": FALSE})
+    SCENE.SET(far_screens, "instances", FLATTEN(TRANSPOSE(STACK(0, sx, sy, sz, ZEROS([n_far]), ZEROS([n_far]), ZEROS([n_far]), s_size, s_size, s_size))))
+    SCENE.SET(far_screens, "instancecolors", FLATTEN(TRANSPOSE(STACK(0, (255 - 110 * heat) * shine_share, (170 + 40 * heat) * shine_share, (90 + 165 * heat) * shine_share))))
+    SCENE.ADD(root, far_screens)
+
+    ' A black wall around the frame: nothing of the world behind the glass
+    ' is seen beside it.
+    DIM night AS INTEGER = SCENE.CREATE("basic", {"color": [0, 0, 0]})
+    DIM edge_w AS DOUBLE = half_w + rim * 0.5
+    DIM edge_h AS DOUBLE = half_h + rim * 0.5
+    Block(room, night, [0 - edge_w - 4000, PANE_Y, PANE_Z - 0.3], [8000.0, 16000.0, 0.2])
+    Block(room, night, [edge_w + 4000, PANE_Y, PANE_Z - 0.3], [8000.0, 16000.0, 0.2])
+    Block(room, night, [0.0, PANE_Y + edge_h + 4000, PANE_Z - 0.3], [2 * edge_w, 8000.0, 0.2])
+    Block(room, night, [0.0, PANE_Y - edge_h - 4000, PANE_Z - 0.3], [2 * edge_w, 8000.0, 0.2])
+
+    rig{"root"} = root
+    rig{"room"} = room
+    rig{"caps"} = caps
+    rig{"shine"} = shine
+    rig{"sheen"} = sheen
+    rig{"rings"} = rings
+    rig{"ring_mats"} = ring_mats
+    rig{"palm"} = palm
+    rig{"palm_mat"} = palm_mat
+    rig{"far"} = far_screens
+    rig{"far_mat"} = far_mat
+    rig{"outside"} = 0.0
+    rig{"lit"} = 1.0
+    rig{"many"} = 0.0
+    rig{"touch_at"} = [0.0, 6.0]
+    rig{"touch_time"} = -100.0
+    rig{"press_slot"} = ZEROS([PRESS_MARKS])
+    rig{"press_time"} = ZEROS([PRESS_MARKS]) - 100
+    rig{"press_n"} = 0
+    RETURN rig
+ENDFUNC
+
+' A key goes down at a second: slot picks the key.
+EXPORT SUB PRESS(rig AS MAP, slot AS INTEGER, seconds AS DOUBLE)
+    DIM slots AS ARRAY = rig{"press_slot"}
+    DIM times AS ARRAY = rig{"press_time"}
+    DIM at AS INTEGER = rig{"press_n"} MOD PRESS_MARKS
+    slots[at] = slot MOD (KEY_ROWS * KEY_COLS)
+    times[at] = seconds
+    rig{"press_slot"} = slots
+    rig{"press_time"} = times
+    rig{"press_n"} = rig{"press_n"} + 1
+ENDSUB
+
+' The glass and the room at a time. rig{"outside"} 0..1 shows the room and
+' the streaks (the camera stands in front of the glass), rig{"lit"} is how
+' bright the screen shines into the room, rig{"many"} 0..1 shows the other
+' screens, rig{"touch_at"} and rig{"touch_time"} place the rings of a touch
+' on the glass and say when it began. rig{"typing"} above 0 lets keys go
+' down by themselves that many times a second.
+EXPORT SUB FRAME(rig AS MAP, seconds AS DOUBLE)
+    DIM out AS DOUBLE = rig{"outside"}
+    SCENE.SET(rig{"room"}, "visible", out > 0.001)
+    SCENE.SET(rig{"sheen"}, "visible", out > 0.001)
+    SCENE.SET(rig{"far"}, "visible", rig{"many"} > 0.001)
+    IF rig{"many"} > 0.001 THEN SCENE.SET(rig{"far_mat"}, "color", [330 * rig{"many"}, 300 * rig{"many"}, 280 * rig{"many"}])
+    IF out > 0.001 THEN
+        SCENE.SET(rig{"shine"}, "intensity", (0.5 + 1.1 * rig{"lit"}) * out)
+        DIM n AS INTEGER = KEY_ROWS * KEY_COLS
+        DIM down AS ARRAY = ZEROS([n])
+        DIM slots AS ARRAY = rig{"press_slot"}
+        DIM times AS ARRAY = rig{"press_time"}
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO PRESS_MARKS - 1
+            DIM since AS DOUBLE = seconds - times[k]
+            IF since >= 0 ANDALSO since < 0.22 THEN down[slots[k]] = SIN(since / 0.22 * MATH.PI)
+        NEXT k
+        IF MAP.EXISTS(rig, "typing") ANDALSO rig{"typing"} > 0 THEN
+            DIM beat AS DOUBLE = seconds * rig{"typing"}
+            DIM which AS INTEGER = CINT(ABS(SIN(INT(beat) * 12.9898) * 43758.5453)) MOD n
+            down[which] = MAX([down[which], SIN((beat - INT(beat)) * MATH.PI) ^ 2])
+        ENDIF
+        DIM placed AS ARRAY = FLATTEN(key_rest) + 0
+        placed[IOTA(n, 0) * 9 + 1] = DESK_Y + 0.55 - 0.16 * down
+        SCENE.SET(rig{"caps"}, "instances", placed)
+    ENDIF
+
+    DIM touched AS DOUBLE = seconds - rig{"touch_time"}
+    DIM rings AS ARRAY = rig{"rings"}
+    DIM ring_mats AS ARRAY = rig{"ring_mats"}
+    DIM at AS ARRAY = rig{"touch_at"}
+    DIM r AS INTEGER = 0
+    FOR r = 0 TO 2
+        DIM wave AS DOUBLE = touched * 0.55 - r * 0.33
+        wave = wave - INT(wave)
+        DIM alive AS BOOLEAN = touched >= 0 ANDALSO touched < 6 ANDALSO touched * 0.55 - r * 0.33 >= 0
+        SCENE.SET(rings[r], "visible", alive)
+        IF alive THEN
+            DIM wide AS DOUBLE = 0.04 + 0.24 * wave
+            SCENE.SET(rings[r], "position", [at[0], at[1], PANE_Z - 0.04])
+            SCENE.SET(rings[r], "scale", [wide, wide, 1.0])
+            SCENE.SET(ring_mats[r], "opacity", 0.7 * (1 - wave) ^ 2 * CLAMP(6 - touched, 0, 1))
+        ENDIF
+    NEXT r
+    DIM pressed AS BOOLEAN = touched >= 0 ANDALSO touched < 6
+    SCENE.SET(rig{"palm"}, "visible", pressed)
+    IF pressed THEN
+        SCENE.SET(rig{"palm"}, "position", [at[0], at[1], PANE_Z - 0.03])
+        SCENE.SET(rig{"palm"}, "scale", [0.05, 0.1, 0.05])
+        SCENE.SET(rig{"palm_mat"}, "opacity", 0.5 * CLAMP(touched * 4, 0, 1) * CLAMP(6 - touched, 0, 1) * (0.8 + 0.2 * SIN(seconds * 5)))
+    ENDIF
+ENDSUB
