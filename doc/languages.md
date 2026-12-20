@@ -209,7 +209,7 @@ PRINT MultiLine$
 | `/`                                   | any                        | DOUBLE  | Floating division; division by zero is an error, also for any zero cell of an array divisor.    |
 | `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
 | `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |
-| `^`                                   | numeric                    | DOUBLE  | Power. Binds tighter than a minus in front of it: `-2 ^ 2` is `-4` and `(-2) ^ 2` is `4`.                                                                                          |
+| `^`                                   | numeric                    | DOUBLE  | Power. Binds tighter than a minus in front of it: `-2 ^ 2` is `-4` and `(-2) ^ 2` is `4`. A chain groups from the right: `2 ^ 3 ^ 2` is `2 ^ (3 ^ 2)`, 512.                                                                                          |
 | `BAND` `BOR` `BXOR` `BNOT` `SHL` `SHR` | numeric                    | INTEGER | Operands coerced to 64-bit integer (trunc toward 0 first). `BNOT` is unary prefix. A shift count past 63 shifts every bit out: `SHL` answers `0`, `SHR` answers `0` for a value that is not negative and `-1` for a negative one. A negative shift count answers `0`. |
 
 **Arrays:** `+ - * / \ MOD`, the comparisons, the bitwise ops and `AND`, `OR`, `XOR` apply **element-wise**. `MOD` keeps the fraction of a cell on both backends (`[370.5, -10.5] MOD 360` is `[10.5, -10.5]`), the sign following the dividend. Two arrays of equal length meet cell by cell (rows of a matrix row by row); a flat array of `k` cells meets every row of a matrix with `k` columns (`[N,k] op [k]`); an array of one cell, among them a column `[N,1]` against `[N,k]`, gives its cell to every cell it meets; any other pair of lengths is a type mismatch, `shapes differ: 3 and 2`. A scalar meets every cell. An array without any cell has nothing to divide: `[] / 0`, `[] \ 0` and `[] MOD 0` raise nothing and answer `[]`, and rows without cells keep their shape (`[[], []] MOD 0` is `[[], []]`). The answer is an array on both backends, and `-c` knows it: `sa + "!"`, `na > 1`, `(na > 1) AND (na < 3)`, `NOT (na > 1)` and `-"abc"` may be assigned to a variable declared `AS ARRAY` and are refused for one declared `AS STRING` or `AS BOOLEAN`. A text joined by `+` onto a value whose kind `-c` cannot tell (`Same(sa) + "!"` with an untyped FUNC) is let through, and a text read from a map field joins onto every cell compiled as well (`sa + cfg{"mark"}`). A text or a number with no array beside it (`r = "x" + k`, `r = LEN(sa)`) is still refused for an `AS ARRAY` variable. An array read from a map field, or a variable that took one, meets `^`, `MOD`, `\` and the bitwise ops element-wise compiled as well, on either side (`m{"v"} MOD 5`, `100 \ m{"v"}`, `2 ^ m{"w"}`, `m{"v"} BXOR m{"w"}`). `BNOT m{"v"}`, `NOT m{"ok"}`, `(NOT m{"ok"}) AND m{"ok"}` answer an array too, a matrix keeping its shape, and `LENV` of such a value answers its shape; a field holding a scalar still answers a scalar. Unary minus of an array is `0 - cell` for every cell, so a 0 cell stays `0` (`-[0, 5]` is `[0, -5]`), also a cell holding `0.0`, on both backends, a matrix keeping its shape; a scalar follows the unary `-` row of the table above. `*` on an array answers `0` for a zero product of two whole factors, never `-0` (`[0, 5] * -1` is `[0, -5]`, `[-5, 3] * 0` is `[0, 0]`), also a cell or factor holding a whole `0.0` or `-1.0`, on both backends; a factor with a fraction keeps the sign (`[0, 5] * -1.5` is `[-0, -7.5]`).
@@ -1151,6 +1151,21 @@ piped in; the pipe answers the expression. `[10, 20, 30] |> MAX(?) - MIN(?)`
 answers 20 and `7 |> ? * 2` answers 14, in a PRINT, a `RETURN`, a `DIM` and
 an assignment alike. A right side `-c` cannot compile (a name that is no
 FUNC and no function reference) is refused at that line.
+
+A parameter declared `AS VARIANT`, or without a type, may hold a function
+reference. When the same file (the program, or one module) also has a FUNC
+or SUB of that parameter's name, a call through the name inside that SUB or
+FUNC, or inside a lambda written there, could mean either,
+and the program is refused before it runs, on both backends: with
+`FUNC Dbl(v)` in the program, `SUB Apply(dbl AS VARIANT)` may not contain
+`dbl(5)` or `5 |> dbl`. The message names the parameter and says to rename
+it. A parameter of another declared type (`dbl AS DOUBLE`) is no reference,
+and `Dbl(5)` beside it calls the FUNC; a parameter that shares the name and
+is only read, passed on or tested with `TYPEOF` is fine too. `-c` refuses a
+parameter without a type before it comes to this rule.
+A FUNC of the program and a parameter of an imported module do not meet
+under this rule: a module names the parameters it calls so that no program
+FUNC is likely to share the name (`guess_fn`).
 
 **Lambda Function Closures with USE()**
 

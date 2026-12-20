@@ -435,6 +435,10 @@ void Compiler::compile(const std::vector<StmtPtr>& program, const std::string& m
         }
     }
 
+    for (auto& stmt : program)
+        if (stmt->kind == StmtKind::SUB || stmt->kind == StmtKind::FUNCTION)
+            program_funcs[stmt->func_name] = stmt->source_file();
+
     // Pass 1: extract SUB/FUNCTION declarations
     for (auto& stmt : program) {
         if (stmt->kind == StmtKind::SUB || stmt->kind == StmtKind::FUNCTION) {
@@ -1786,9 +1790,12 @@ void Compiler::compile_sub(const Stmt& stmt) {
         ? stmt.source_file() : scopes[0].chunk.source_file;
 
     // Register parameters as local variables (always local, even if name matches a global)
+    fn_source = stmt.source_file();
     for (auto& p : stmt.params()) {
         resolve_local(p.name);
         current_scope().params.insert(p.name);
+        if (p.as_variant || (p.type == VarType::NONE && p.type_name.empty() && p.name.back() != '$'))
+            current_scope().ref_params.insert(p.name);
     }
     // A module SUB's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
@@ -1851,9 +1858,12 @@ void Compiler::compile_function(const Stmt& stmt) {
         ? stmt.source_file() : scopes[0].chunk.source_file;
 
     // Register parameters as local variables (always local, even if name matches a global)
+    fn_source = stmt.source_file();
     for (auto& p : stmt.params()) {
         resolve_local(p.name);
         current_scope().params.insert(p.name);
+        if (p.as_variant || (p.type == VarType::NONE && p.type_name.empty() && p.name.back() != '$'))
+            current_scope().ref_params.insert(p.name);
     }
     // A module FUNC's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
@@ -2037,6 +2047,9 @@ void Compiler::compile_expr(const Expr& expr) {
                 // to ordinary VARIABLE compile when the name doesn't match.
                 if (expr.right->kind == ExprKind::VARIABLE) {
                     const std::string& vn = expr.right->str_val;
+                    if (calls_through_param(vn))
+                        throw std::runtime_error("Line " + std::to_string(expr.line) + ": " + vn +
+                            " is a parameter here and a FUNC or SUB of the program: the call is refused, rename the parameter");
                     bool is_func = false;
                     for (auto& fp : funcs) if (fp.name == vn) { is_func = true; break; }
                     if (is_func) emit_constant(Value::make_string(vn), expr.line);
@@ -2086,8 +2099,11 @@ void Compiler::compile_expr(const Expr& expr) {
             proto.min_arity = proto.arity;
 
             // Compile body into the function's chunk
+            auto outer_refs = current_scope().ref_params;
+            for (auto& name : expr.lambda_params) outer_refs.erase(name);
             scopes.push_back(CompilerScope{});
             current_scope().is_function = true;
+            current_scope().ref_params = std::move(outer_refs);
             for (auto& name : proto.param_names) resolve_local(name);
 
             compile_expr(*expr.right); // body expression
@@ -2190,6 +2206,12 @@ void Compiler::compile_unary(const Expr& expr) {
     }
 }
 
+bool Compiler::calls_through_param(const std::string& name) {
+    if (!current_scope().ref_params.count(name)) return false;
+    auto it = program_funcs.find(name);
+    return it != program_funcs.end() && it->second == fn_source;
+}
+
 void Compiler::compile_call(const Expr& expr) {
     // Method call on expression result: obj.method(args)
     if (expr.func_name == "__METHOD__" && expr.left) {
@@ -2204,6 +2226,10 @@ void Compiler::compile_call(const Expr& expr) {
         current_chunk().emit_u8(operand_argc(expr.args.size(), expr.line), expr.line);
         return;
     }
+
+    if (calls_through_param(expr.func_name))
+        throw std::runtime_error("Line " + std::to_string(expr.line) + ": " + expr.func_name +
+            " is a parameter here and a FUNC or SUB of the program: the call is refused, rename the parameter");
 
     // Regular function call
     for (auto& arg : expr.args) {

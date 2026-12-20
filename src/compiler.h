@@ -14,6 +14,8 @@ struct CompilerScope {
     // silently alias a parameter (BASIC is case-insensitive, so `DIM v` inside
     // FUNC F(V) overwrites the param - caught the user twice in 4d benches).
     std::unordered_set<std::string> params;
+    // Parameters that may hold a function reference: AS VARIANT or no type.
+    std::unordered_set<std::string> ref_params;
     // STATIC DIM <name> registers the name here with its persistent slot
     // index (separate namespace from `locals`). Subsequent reads/writes of
     // the name inside this function emit LOAD_STATIC / STORE_STATIC.
@@ -76,6 +78,11 @@ private:
 
     // Known user-defined type names (for DIM AS TypeName)
     std::unordered_set<std::string> user_types;
+    // Every SUB and FUNC of the program being compiled, with the file it
+    // stands in, and the file of the SUB or FUNC being compiled.
+    std::unordered_map<std::string, std::string> program_funcs;
+    std::string fn_source;
+    bool calls_through_param(const std::string& name);
 
     // Type method registries (qualified "TypeName.INIT" / "TypeName.DISPOSE").
     // Used to decide whether DIM emits an INIT call and whether the runtime

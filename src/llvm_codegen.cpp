@@ -5938,6 +5938,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (decl.stmt)
             for (auto& p : decl.stmt->params()) defaults.push_back(p.default_value.get());
         user_functions[name] = { fn, decl.return_tag, decl.tags, defaults, decl.is_async };
+        if (decl.stmt) user_function_file[name] = decl.stmt->source_file();
         if (decl.stmt) {
             for (auto& p : decl.stmt->params())
                 user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
@@ -9372,6 +9373,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
     auto saved_runtime_later = std::move(runtime_later_locals);
     runtime_later_locals.clear();
+    m_fn_source_file = stmt.source_file();
     auto saved_param_names = std::move(current_param_names);
     auto saved_untyped_params = std::move(current_untyped_params);
     auto saved_date_params = std::move(current_date_params);
@@ -17687,6 +17689,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
 
         case ExprKind::PIPE_EXPR: {
             // value |> func  or  value |> expr(?)
+            if (expr.right->kind == ExprKind::VARIABLE && calls_through_param(expr.right->str_val) &&
+                !refused_param_calls.count(&expr)) {
+                {
+                    refused_param_calls.insert(&expr);
+                    report_error(m_current_stmt_file, expr.line, expr.right->str_val +
+                        " is a parameter here and a FUNC or SUB of the program: the call is refused, rename the parameter");
+                }
+            }
             TypedValue left_val = codegen_expr(*expr.left);
 
             // An array piped into a lambda or a one-parameter FUNC: the
@@ -17924,6 +17934,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             static int lambda_counter = 0;
             std::string lambda_name = "__lambda_" + std::to_string(lambda_counter++);
             int arity = (int)expr.lambda_params.size();
+            struct OuterParams {
+                std::unordered_set<std::string>& live;
+                std::unordered_set<std::string> kept;
+                ~OuterParams() { live = std::move(kept); }
+            } outer_params{ lambda_own_params, lambda_own_params };
+            for (auto& p : expr.lambda_params) lambda_own_params.insert(p);
 
             std::vector<LLVMTypeRef> param_types(arity, f64_type);
             LLVMTypeRef fn_type = LLVMFunctionType(f64_type,
@@ -22534,8 +22550,24 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     return out;
 }
 
+bool LLVMCodegen::calls_through_param(const std::string& name) {
+    if (!current_untyped_params.count(name) || !user_functions.count(name)) return false;
+    if (lambda_own_params.count(name)) return false;
+    auto it = user_function_file.find(name);
+    if (it == user_function_file.end() || it->second != m_fn_source_file) return false;
+    VarInfo* pv = lookup_var(name);
+    return pv && (pv->tag == JD_TAG_RUNTIME || pv->tag == JD_TAG_FUNCREF);
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     std::string name = expr.func_name;
+    if (calls_through_param(name) && !refused_param_calls.count(&expr)) {
+        {
+            refused_param_calls.insert(&expr);
+            report_error(m_current_stmt_file, expr.line, name +
+                " is a parameter here and a FUNC or SUB of the program: the call is refused, rename the parameter");
+        }
+    }
     // A preset lives only while this call is generated: whichever path
     // returns, what the general path did not take is gone with it.
     struct PresetScope {
