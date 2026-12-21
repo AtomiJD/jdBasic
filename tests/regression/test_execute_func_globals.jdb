@@ -55,8 +55,8 @@ CheckEq(STR$(EVAL("XgParam(100)")), "101", "a parameter of the same name hides t
 
 EXECUTE("DIM xg_i = 100")
 EXECUTE(Src$(["FUNC XgLoop()", "    DIM s = 0", "    FOR xg_i = 1 TO 3", "        s = s + xg_i", "    NEXT xg_i", "    RETURN s", "ENDFUNC"]))
-CheckEq(STR$(EVAL("XgLoop()")), "6", "a FOR over a global an earlier chunk DIMmed counts in the FUNC")
-CheckEq(STR$(EVAL("xg_i")), "4", "with that global, which ends past the bound")
+CheckEq(STR$(EVAL("XgLoop()")), "6", "a FOR in a FUNC over the name of a global an earlier chunk DIMmed counts")
+CheckEq(STR$(EVAL("xg_i")), "100", "with a counter of its own: the global keeps its value")
 
 EXECUTE("DIM xg_double = LAMBDA v -> v * xg_rate")
 CheckEq(STR$(EVAL("xg_double(2)")), "10", "a LAMBDA from a later EXECUTE reads the global")

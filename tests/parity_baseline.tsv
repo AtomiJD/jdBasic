@@ -373,7 +373,7 @@ tests/regression/test_env_neg.jdb	OK	OK	OK
 tests/regression/test_error_globals.jdb	PASS	PASS	OK
 tests/regression/test_errors.jdb	PASS	PASS	OK
 tests/regression/test_exec_oem_output.jdb	PASS	PASS	OK
-tests/regression/test_execute_func_globals.jdb	FAIL	FAIL	BOTH_RED
+tests/regression/test_execute_func_globals.jdb	PASS	PASS	OK
 tests/regression/test_exit_switch_sub.jdb	OK	OK	OK
 tests/regression/test_file_mtime_disk.jdb	PASS	PASS	OK
 tests/regression/test_fileio.jdb	PASS	PASS	OK
