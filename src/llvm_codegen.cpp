@@ -8210,7 +8210,22 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMValueRef on[] = { LLVMConstInt(i32_type, 1, 0) };
                 LLVMBuildCall2(builder, park->second.fn_type, park->second.fn, on, 1, "");
             }
-            if (stmt.expr) codegen_expr(*stmt.expr);
+            if (stmt.expr) {
+                TypedValue unused = codegen_expr(*stmt.expr);
+                // A text the call handed over and nobody takes goes here.
+                if (!std::getenv("JDB_NO_STROWN")) {
+                    if (unused.tag == JD_TAG_STR && unused.owned &&
+                        LLVMGetTypeKind(LLVMTypeOf(unused.val)) == LLVMPointerTypeKind) {
+                        auto& sd = runtime_funcs["__str_drop"];
+                        LLVMBuildCall2(builder, sd.fn_type, sd.fn, &unused.val, 1, "");
+                    } else if (unused.tag == JD_TAG_RUNTIME && unused.fresh_native &&
+                               LLVMTypeOf(unused.val) == i64_type) {
+                        TypedValue handed = unused;
+                        handed.fresh_ptr = nullptr;
+                        drop_read_temp(handed, false);
+                    }
+                }
+            }
             if (parks && park != runtime_funcs.end()) {
                 LLVMValueRef off[] = { LLVMConstInt(i32_type, 0, 0) };
                 LLVMBuildCall2(builder, park->second.fn_type, park->second.fn, off, 1, "");
@@ -9759,6 +9774,12 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
                                            LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
                 fallthrough = LLVMConstStructInContext(ctx, members, 2, 0);
             }
+            // A FUNC that copies every text answer answers an owned empty text.
+            if (ret_ty == i8_ptr_type && copy_all_text_funcs.count(stmt.func_name) &&
+                fit->second.return_tag == JD_TAG_STR) {
+                auto& own = runtime_funcs["__str_own"];
+                fallthrough = LLVMBuildCall2(builder, own.fn_type, own.fn, &fallthrough, 1, "answer_empty");
+            }
             LLVMBuildStore(builder, fallthrough, current_retval_alloca);
         }
         LLVMBuildBr(builder, current_exit_bb);
@@ -9860,6 +9881,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         // A read that raised in the bridge leaves before the answer does.
         if (m_raise_pending) emit_read_err_check();
+        if (rv.tag == JD_TAG_STR && rv.owned) return_text_fresh = true;
         if (type_report)
             type_note_key("R\t" + upper_name(current_fn_name), rv, stmt.expr.get());
         // An owned local the result may be (a bare read, either side of ??,
@@ -9882,7 +9904,16 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // With a FINALLY on the way out the local stays the frame's while
         // FINALLY runs, so a bare text local answers a copy of its text.
         bool finally_ahead = exit_meets_finally(0);
+        // A VARIANT FUNC that hands its texts over answers a copy of a text local (own_dyn_text_answer),
+        // so the local stays with the frame.
+        bool dyn_answer = false;
+        {
+            auto uf = user_functions.find(current_fn_name);
+            dyn_answer = ret_ty == dyn_ret_ty() && !std::getenv("JDB_NO_STROWN") &&
+                         uf != user_functions.end() && uf->second.hands_text;
+        }
         for (const auto& nm : handed_back) {
+            if (dyn_answer) break;
             if (!owns_local_string(nm) && !owned_rt_locals.count(nm)) continue;
             auto sh = owned_local_shadow.find(nm);
             if (sh == owned_local_shadow.end()) continue;
@@ -9975,6 +10006,12 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         if (!passes_on) rc_lend_texts(rv, lend);
         if (ret_ty == dyn_ret_ty()) {
+            // The text answer goes to the caller as its own. An ASYNC FUNC
+            // answers the task bridge, which copies the text, and keeps it.
+            if (dyn_answer) {
+                rv = own_dyn_text_answer(rv, *stmt.expr);
+                return_text_fresh = true;
+            }
             { LLVMValueRef ret_out = pack_dyn_ret(rv); emit_return_through(ret_out); }
             return;
         }
@@ -9997,7 +10034,11 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             bool fresh = return_text_fresh;
             std::vector<LLVMValueRef> hand_back = hand_back_after_finally;
             LLVMValueRef empty = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
-            if (fresh) {
+            // The callers of a FUNC that always answers its own text let go
+            // of the answer, so the empty text is one of its own too.
+            const bool callers_free = !copy_all_text_returns &&
+                                      fresh_string_funcs.count(current_fn_name) > 0;
+            if (fresh || callers_free) {
                 auto& own = runtime_funcs["__str_own"];
                 empty = LLVMBuildCall2(builder, own.fn_type, own.fn, &empty, 1, "ret_empty_own");
             }
@@ -10009,11 +10050,21 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // Only a read of a variable lends its text; a call or an expression
         // hands over a text of its own.
         bool reads_slot = stmt.expr->kind == ExprKind::VARIABLE;
-        if (!kept_local && str_fn && reads_slot && ret_ty == i8_ptr_type &&
+        // A text a called FUNC handed over is the caller's own already. Only
+        // a FUNC whose callers let go of its answer makes the other texts
+        // its own as well; any other lends them as before.
+        bool handed = !reads_slot && rv.tag == JD_TAG_RUNTIME && rv.fresh_native &&
+                      (copy_all_text_returns || fresh_string_funcs.count(current_fn_name));
+        if (!kept_local && str_fn && (reads_slot || handed) && ret_ty == i8_ptr_type &&
             rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
             LLVMValueRef s = coerce_to(rv, i8_ptr_type);
-            LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
-                LLVMConstInt(i32_type, JD_TAG_STR, 0), "ret_rt_isstr");
+            // A text, NONE's constant and a VM value's rendering are kept by
+            // their holders: those are copied, every other kind was rendered
+            // for this read, so the answer is always the caller's own.
+            LLVMValueRef is_str = LLVMBuildNot(builder, runtime_text_is_made(rv.runtime_tag),
+                                               "ret_rt_kept");
+            if (handed) is_str = LLVMBuildAnd(builder, is_str,
+                LLVMBuildNot(builder, rv.fresh_native, "ret_rt_lent"), "ret_rt_copy");
             LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(builder);
             LLVMBasicBlockRef own_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.rt_own");
             LLVMBasicBlockRef join_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.rt_join");
@@ -10029,8 +10080,9 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             LLVMAddIncoming(phi, vals, bbs, 2);
             // A text the read had copied for this use goes back once the
             // copy is made, the way runtime_into_str_slot does it.
-            drop_read_temp(rv);
+            if (!handed) drop_read_temp(rv);
             rv = { phi, JD_TAG_STR };
+            if (!std::getenv("JDB_NO_STROWN")) return_text_fresh = true;
         }
         // An ARRAY or MAP function answering a value of another kind answers
         // an empty container, and the caller raises the Type mismatch.
@@ -15542,6 +15594,20 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     // case_labels empty.
     TypedValue switch_val = codegen_expr(*stmt.expr);
     if (m_raise_pending) emit_read_err_check();
+    // A text the expression handed over is compared against every CASE and
+    // then let go of at the next drain, which comes after the comparisons.
+    if (!std::getenv("JDB_NO_STROWN") && switch_val.tag == JD_TAG_RUNTIME &&
+        switch_val.fresh_native && LLVMTypeOf(switch_val.val) == i64_type) {
+        LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(current_fn, "sw.text_later");
+        LLVMBasicBlockRef bb_n = LLVMAppendBasicBlock(current_fn, "sw.text_kept");
+        LLVMBuildCondBr(builder, switch_val.fresh_native, bb_d, bb_n);
+        LLVMPositionBuilderAtEnd(builder, bb_d);
+        auto& dl = runtime_funcs["__str_drop_later"];
+        LLVMValueRef sp = LLVMBuildIntToPtr(builder, switch_val.val, i8_ptr_type, "sw_text");
+        LLVMBuildCall2(builder, dl.fn_type, dl.fn, &sp, 1, "");
+        LLVMBuildBr(builder, bb_n);
+        LLVMPositionBuilderAtEnd(builder, bb_n);
+    }
     LLVMBasicBlockRef merge_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "sw.end");
     switch_exits.push_back(merge_bb);
     switch_nest_depths.push_back(nest.size());
@@ -16308,12 +16374,15 @@ void LLVMCodegen::emit_return_through(LLVMValueRef val) {
     hand_back_after_finally.clear();
     bool text_fresh = return_text_fresh;
     return_text_fresh = false;
-    if (val && copy_all_text_returns && !text_fresh &&
+    // A FUNC that copies every text answer answers an owned empty text for
+    // EXITFUNC and a RETURN without a value.
+    if (copy_all_text_returns && !text_fresh &&
         LLVMGetReturnType(LLVMGlobalGetValueType(current_fn)) == i8_ptr_type) {
         auto uf = user_functions.find(current_fn_name);
         if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR) {
             auto& own = runtime_funcs["__str_own"];
-            val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val, 1, "answer_copy");
+            LLVMValueRef src = val ? val : LLVMConstNull(i8_ptr_type);
+            val = LLVMBuildCall2(builder, own.fn_type, own.fn, &src, 1, "answer_copy");
             text_fresh = true;
         }
     }
@@ -17913,7 +17982,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                             return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
                         }
                         LLVMValueRef tres = LLVMBuildCall2(builder, fn_type, fi.fn, targs, 2, "pipe");
-                        if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(tres);
+                        if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(tres, fi.hands_text);
                         return { tres, fi.return_tag };
                     }
                     if (LLVMCountParamTypes(fn_type) != 1) {
@@ -17932,7 +18001,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
                     }
                     LLVMValueRef result = LLVMBuildCall2(builder, fn_type, fi.fn, args, 1, "pipe");
-                    if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
+                    if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fi.hands_text);
                     return { result, fi.return_tag };
                 }
                 if (pipe_ref_var) {
@@ -18218,6 +18287,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef a[] = { body.val, body.runtime_tag };
                     ret_val = LLVMBuildCall2(builder, rt->fn_type, rt->fn, a, 2, "lret_t");
                     body.tag = JD_TAG_F64;
+                    // A text the body's call handed over is the caller's to keep.
+                    hof_report_fresh_if(body.fresh_native);
                 } else {
                     // A number reports too: a closure the body called may
                     // have left its own kind in the record.
@@ -18357,6 +18428,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     (body.owned || expr_yields_fresh_string(*expr.right)))
                     if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
                         LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
+                if (ret_wire_dyn) hof_report_fresh_if(body.fresh_native);
             }
             LLVMBuildRet(builder, ret_val);
 
@@ -19522,6 +19594,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         TypedValue rhs = codegen_expr(*expr.right);
         LLVMValueRef rv, rt;
         to_bits_tag(rhs, rv, rt);
+        // A text either side handed over stays the reader's to let go of.
+        LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+        LLVMValueRef rhs_owned = nullptr;
+        if (rhs.tag == JD_TAG_RUNTIME && rhs.fresh_native) rhs_owned = rhs.fresh_native;
+        else if (rhs.tag == JD_TAG_STR && rhs.owned) rhs_owned = LLVMConstInt(i1, 1, 0);
         LLVMBasicBlockRef bb_rhs_end = LLVMGetInsertBlock(builder);
         LLVMBuildBr(builder, bb_join);
 
@@ -19533,7 +19610,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         LLVMBasicBlockRef bbs[] = { bb_lhs, bb_rhs_end };
         LLVMAddIncoming(pv, vals, bbs, 2);
         LLVMAddIncoming(pt, tags, bbs, 2);
-        return { pv, JD_TAG_RUNTIME, pt };
+        TypedValue out{ pv, JD_TAG_RUNTIME, pt };
+        if (lhs.fresh_native || rhs_owned) {
+            LLVMValueRef po = LLVMBuildPhi(builder, i1, "coal_owned");
+            LLVMValueRef owned[] = { lhs.fresh_native ? lhs.fresh_native : LLVMConstInt(i1, 0, 0),
+                                     rhs_owned ? rhs_owned : LLVMConstInt(i1, 0, 0) };
+            LLVMAddIncoming(po, owned, bbs, 2);
+            out.fresh_native = po;
+        }
+        return out;
     }
 
     // Handle AND/OR with short-circuit semantics (scalar only)
@@ -21635,9 +21720,22 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
             rt = LLVMConstInt(i32_type, JD_TAG_NONE, 0);
             break;
         case JD_TAG_RUNTIME: {
-            TypedValue r = unpack_dyn_ret(call);
+            TypedValue r = unpack_dyn_ret(call, fi.hands_text);
             rb = r.val;
             rt = r.runtime_tag;
+            // The bridge copies the answer into a value of its own; a text
+            // the FUNC handed over goes at the next drain of the program.
+            if (r.fresh_native && !fi.is_async) {
+                LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(w, "cfn.text_later");
+                LLVMBasicBlockRef bb_n = LLVMAppendBasicBlock(w, "cfn.text_kept");
+                LLVMBuildCondBr(builder, r.fresh_native, bb_d, bb_n);
+                LLVMPositionBuilderAtEnd(builder, bb_d);
+                auto& dl = runtime_funcs["__str_drop_later"];
+                LLVMValueRef sp = LLVMBuildIntToPtr(builder, rb, i8_ptr_type, "cfn_text");
+                LLVMBuildCall2(builder, dl.fn_type, dl.fn, &sp, 1, "");
+                LLVMBuildBr(builder, bb_n);
+                LLVMPositionBuilderAtEnd(builder, bb_n);
+            }
             break;
         }
         case JD_TAG_STR: case JD_TAG_ARR: case JD_TAG_NATIVE_MAP:
@@ -22306,6 +22404,8 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     // The kind goes into SELECT's record as well, a number as F64, so
     // what a closure the FUNC called left there does not stand.
     LLVMValueRef hof_kind = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    // i1: the answer is a text the FUNC made the caller's own.
+    LLVMValueRef dyn_text_owned = nullptr;
     if (fi.return_tag == -1) {
         ret_val = LLVMConstReal(f64_type, 0.0);
         LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_F64, 0), funcref_ret_channel());
@@ -22335,8 +22435,11 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), funcref_ret_channel());
         hof_kind = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
     } else if (fi.return_tag == JD_TAG_RUNTIME) {
-        TypedValue r = unpack_dyn_ret(call);
-        if (!fresh_string_funcs.count(fn_name) &&
+        TypedValue r = unpack_dyn_ret(call, fi.hands_text);
+        // A text answer of a FUNC that hands its texts over is already the caller's own
+        // (own_dyn_text_answer); one of an ASYNC FUNC is lent.
+        if (!fi.is_async && r.fresh_native) dyn_text_owned = r.fresh_native;
+        if (!fresh_string_funcs.count(fn_name) && !dyn_text_owned &&
             LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMIntegerTypeKind) {
             // As above: a text answer is copied for a compiled caller.
             LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
@@ -22367,6 +22470,16 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(fn_name))
         if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
             LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
+    if (dyn_text_owned)
+        if (auto* set_fresh = get_runtime_func("__hof_set_fresh")) {
+            LLVMBasicBlockRef bb_f = LLVMAppendBasicBlock(wrap_fn, "w.fresh");
+            LLVMBasicBlockRef bb_r = LLVMAppendBasicBlock(wrap_fn, "w.ret");
+            LLVMBuildCondBr(builder, dyn_text_owned, bb_f, bb_r);
+            LLVMPositionBuilderAtEnd(builder, bb_f);
+            LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
+            LLVMBuildBr(builder, bb_r);
+            LLVMPositionBuilderAtEnd(builder, bb_r);
+        }
     LLVMBuildRet(builder, ret_val);
 
     current_fn = saved_fn;
@@ -23199,7 +23312,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 } else {
                     LLVMValueRef result = LLVMBuildCall2(builder, fn_type, fi.fn,
                                                           args.data(), (unsigned)args.size(), "mcall");
-                    if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
+                    if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fi.hands_text);
                     return { result, fi.return_tag };
                 }
             }
@@ -23283,7 +23396,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         } else {
                             LLVMValueRef result = LLVMBuildCall2(builder, fn_type, fit->second.fn,
                                                                   args.data(), (unsigned)args.size(), "mcall");
-                            if (fit->second.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
+                            if (fit->second.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fit->second.hands_text);
                             return { result, fit->second.return_tag };
                         }
                     }
@@ -23892,7 +24005,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // A FUNC that raised an error returns a placeholder; the value must
             // not reach the rest of the expression, such as an outer call.
             emit_err_code_branch();
-            if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
+            if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fi.hands_text);
             TypedValue out{ result, fi.return_tag };
             // A FUNC that always allocates its result hands it over.
             if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(name))
@@ -29650,7 +29763,9 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
     LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "mth.none");
     LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "mth.join");
     LLVMValueRef sw = LLVMBuildSwitch(builder, which, bb_none, (unsigned)cands.size());
-    std::vector<LLVMValueRef> rvals, rtags;
+    // rowned: the answer is a text the method made its caller's own.
+    std::vector<LLVMValueRef> rvals, rtags, rowned;
+    LLVMValueRef no_text = LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
     std::vector<LLVMBasicBlockRef> from;
     for (size_t c = 0; c < cands.size(); c++) {
         LLVMBasicBlockRef bb = LLVMAppendBasicBlock(current_fn, "mth.type");
@@ -29666,6 +29781,7 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
             emit_err_check();
             rvals.push_back(LLVMConstInt(i64_type, 0, 0));
             rtags.push_back(LLVMConstInt(i32_type, JD_TAG_NONE, 0));
+            rowned.push_back(no_text);
             from.push_back(LLVMGetInsertBlock(builder));
             LLVMBuildBr(builder, bb_join);
             continue;
@@ -29684,18 +29800,22 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         } else {
             LLVMValueRef res = LLVMBuildCall2(builder, fn_type, fi.fn, args.data(),
                                               (unsigned)args.size(), "mcall");
-            r = fi.return_tag == JD_TAG_RUNTIME ? unpack_dyn_ret(res) : TypedValue{ res, fi.return_tag };
+            r = fi.return_tag == JD_TAG_RUNTIME ? unpack_dyn_ret(res, fi.hands_text) : TypedValue{ res, fi.return_tag };
         }
         LLVMValueRef b = nullptr, t = nullptr;
         to_bits_tag(r, b, t);
         rvals.push_back(b);
         rtags.push_back(t);
+        LLVMValueRef owned = no_text;
+        if (fi.return_tag == JD_TAG_RUNTIME && r.fresh_native) owned = r.fresh_native;
+        rowned.push_back(owned);
         from.push_back(LLVMGetInsertBlock(builder));
         LLVMBuildBr(builder, bb_join);
     }
     LLVMPositionBuilderAtEnd(builder, bb_none);
     rvals.push_back(LLVMConstInt(i64_type, 0, 0));
     rtags.push_back(LLVMConstInt(i32_type, JD_TAG_NONE, 0));
+    rowned.push_back(no_text);
     from.push_back(bb_none);
     LLVMBuildBr(builder, bb_join);
     LLVMPositionBuilderAtEnd(builder, bb_join);
@@ -29703,7 +29823,11 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
     LLVMAddIncoming(pv, rvals.data(), from.data(), (unsigned)from.size());
     LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "mth_tag");
     LLVMAddIncoming(pt, rtags.data(), from.data(), (unsigned)from.size());
-    return { pv, JD_TAG_RUNTIME, pt };
+    LLVMValueRef po = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "mth_text_owned");
+    LLVMAddIncoming(po, rowned.data(), from.data(), (unsigned)from.size());
+    TypedValue out{ pv, JD_TAG_RUNTIME, pt };
+    out.fresh_native = po;
+    return out;
 }
 
 bool LLVMCodegen::is_udt_string_field(const std::string& var_name, const std::string& field_name) {
@@ -31389,6 +31513,24 @@ bool LLVMCodegen::string_param(const Stmt& fn, const std::string& name) {
     return false;
 }
 
+// Whether a RETURN with a value of this FUNC waits for a FINALLY, which
+// runs before the caller reads the answer and may change or free its source.
+bool LLVMCodegen::returns_through_finally(const Stmt& fn) {
+    bool waiting = false;
+    std::function<void(const Stmt&, bool)> seek = [&](const Stmt& s, bool waits) {
+        if (waiting) return;
+        if (s.kind == StmtKind::RETURN && waits && s.expr) { waiting = true; return; }
+        bool body_waits = waits || (s.kind == StmtKind::TRY_CATCH && s.has_finally());
+        for (auto& b : s.body)           if (b) seek(*b, body_waits);
+        for (auto& c : s.catch_body())   if (c) seek(*c, body_waits);
+        for (auto& f : s.finally_body()) if (f) seek(*f, waits);
+        for (auto& br : s.branches)
+            for (auto& b : br.body) if (b) seek(*b, waits);
+    };
+    for (auto& b : fn.body) if (b) seek(*b, false);
+    return waiting;
+}
+
 void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
     if (std::getenv("JDB_NO_STROWN")) return;
     std::vector<const Stmt*> fns;
@@ -31410,9 +31552,25 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
         if (e.kind == ExprKind::LITERAL_STRING) return true;
         if (e.kind == ExprKind::VARIABLE)
             return owned.count(e.str_val) > 0 || string_param(fn, e.str_val);
-        if (e.kind == ExprKind::CALL) return expr_yields_fresh_string(e);
+        if (e.kind == ExprKind::CALL) {
+            if (expr_yields_fresh_string(e)) return true;
+            // A FUNC that hands its text answer over (own_dyn_text_answer).
+            auto cit = user_functions.find(e.func_name);
+            if (cit == user_functions.end()) cit = user_functions.find(upper_name(e.func_name));
+            return cit != user_functions.end() && cit->second.return_tag == JD_TAG_RUNTIME &&
+                   cit->second.hands_text;
+        }
         return false;
     };
+
+    // A FUNC AS VARIANT hands its text answers over when one of its RETURNs
+    // with a value waits for a FINALLY, which may change or free the source.
+    for (const Stmt* fn : fns) {
+        auto uit = user_functions.find(fn->func_name);
+        if (uit == user_functions.end() || uit->second.return_tag != JD_TAG_RUNTIME) continue;
+        if (fn->is_async_func || uit->second.is_async) continue;
+        uit->second.hands_text = returns_through_finally(*fn);
+    }
 
     bool changed = true;
     int guard = 0;
@@ -31434,10 +31592,12 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
             bool all_copied = false, saw_wait = false;
             std::function<void(const Stmt&, bool)> walk = [&](const Stmt& s, bool waits) {
                 if (!ok) return;
-                if (s.kind == StmtKind::EXIT_LOOP && s.is_while) ok = false;
-                if (s.kind == StmtKind::RETURN && waits) saw_wait = true;
-                if (s.kind == StmtKind::RETURN &&
-                    (!s.expr || (!all_copied && !fresh_expr(*fn, *s.expr, *owned)))) ok = false;
+                // EXITFUNC (is_while) and a RETURN without a value answer an
+                // owned empty text in a FUNC that copies every answer.
+                if (s.kind == StmtKind::EXIT_LOOP && s.is_while && !all_copied) ok = false;
+                if (s.kind == StmtKind::RETURN && waits && s.expr) saw_wait = true;
+                if (s.kind == StmtKind::RETURN && !all_copied &&
+                    (!s.expr || !fresh_expr(*fn, *s.expr, *owned))) ok = false;
                 bool body_waits = waits || (s.kind == StmtKind::TRY_CATCH && s.has_finally());
                 for (auto& b : s.body)           if (b) walk(*b, body_waits);
                 for (auto& c : s.catch_body())   if (c) walk(*c, body_waits);
@@ -31446,9 +31606,10 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
                     for (auto& b : br.body) if (b) walk(*b, waits);
             };
             for (auto& b : fn->body) if (b) walk(*b, false);
-            if (!ok && ends_in_return) {
+            if (!ok && !fn->body.empty()) {
                 // Every answer copied: a RETURN that waits for a FINALLY must not
-                // hand back a text FINALLY can free, and the caller frees each copy.
+                // hand back a text FINALLY can free, and the caller frees each
+                // copy. Every other way out answers an owned empty text.
                 ok = true;
                 all_copied = true;
                 for (auto& b : fn->body) if (b) walk(*b, false);
@@ -32400,10 +32561,88 @@ LLVMValueRef LLVMCodegen::pack_dyn_ret(TypedValue tv) {
     return pair;
 }
 
-LLVMCodegen::TypedValue LLVMCodegen::unpack_dyn_ret(LLVMValueRef pair) {
+// A FUNC AS VARIANT with a RETURN that waits for a FINALLY (hands_text)
+// hands every text answer to its caller: a text in this program's heap that
+// nobody else holds (own_dyn_text_answer), so the answer of the call is a
+// text the caller lets go of. Every other FUNC AS VARIANT lends its text.
+LLVMCodegen::TypedValue LLVMCodegen::unpack_dyn_ret(LLVMValueRef pair, bool hands_text) {
     LLVMValueRef bits = LLVMBuildExtractValue(builder, pair, 0, "dyn_bits");
     LLVMValueRef tag = LLVMBuildExtractValue(builder, pair, 1, "dyn_tag");
-    return { bits, JD_TAG_RUNTIME, tag };
+    TypedValue out{ bits, JD_TAG_RUNTIME, tag };
+    if (hands_text && !std::getenv("JDB_NO_STROWN"))
+        out.fresh_native = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+            LLVMConstInt(i32_type, JD_TAG_STR, 0), "dyn_text_owned");
+    return out;
+}
+
+// The text a RETURN of a FUNC that hands its texts over answers, as the caller's own: a
+// text the expression made for this RETURN goes as it is, any other (a
+// local, a parameter, a global, a member, a cell, a literal, a text the
+// bridge lent) is copied into this program's heap.
+LLVMCodegen::TypedValue LLVMCodegen::own_dyn_text_answer(TypedValue rv, const Expr& e) {
+    if (std::getenv("JDB_NO_STROWN")) return rv;
+    auto& own = runtime_funcs["__str_own"];
+    if (rv.tag == JD_TAG_STR) {
+        if (rv.owned || expr_yields_fresh_string(e)) return rv;
+        LLVMValueRef p = rv.val;
+        if (LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind)
+            p = LLVMBuildIntToPtr(builder, p, i8_ptr_type, "dyn_text_p");
+        TypedValue out{ LLVMBuildCall2(builder, own.fn_type, own.fn, &p, 1, "dyn_text_copy"), JD_TAG_STR };
+        out.owned = true;
+        return out;
+    }
+    if (rv.tag != JD_TAG_RUNTIME || !rv.runtime_tag) return rv;
+    LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+    LLVMValueRef bits = rv.val;
+    if (LLVMGetTypeKind(LLVMTypeOf(bits)) == LLVMPointerTypeKind)
+        bits = LLVMBuildPtrToInt(builder, bits, i64_type, "dyn_text_bits");
+    else if (LLVMTypeOf(bits) != i64_type)
+        return rv;
+    LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_STR, 0), "dyn_is_text");
+    LLVMValueRef mine = rv.fresh_native ? rv.fresh_native : LLVMConstInt(i1, 0, 0);
+    LLVMValueRef copy_it = LLVMBuildAnd(builder, is_str, LLVMBuildNot(builder, mine, "dyn_lent"),
+                                        "dyn_copy_it");
+    LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef copy_bb = LLVMAppendBasicBlock(current_fn, "dyn_text_copy");
+    LLVMBasicBlockRef join_bb = LLVMAppendBasicBlock(current_fn, "dyn_text_join");
+    LLVMBuildCondBr(builder, copy_it, copy_bb, join_bb);
+    LLVMPositionBuilderAtEnd(builder, copy_bb);
+    LLVMValueRef p = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "dyn_text_p");
+    LLVMValueRef c = LLVMBuildPtrToInt(builder,
+        LLVMBuildCall2(builder, own.fn_type, own.fn, &p, 1, "dyn_text_copy"), i64_type, "dyn_copy_bits");
+    // A text the bridge allocated for this read goes back to it once copied.
+    if (rv.fresh_ptr) {
+        TypedValue lent = rv;
+        lent.fresh_native = nullptr;
+        drop_read_temp(lent, false);
+    }
+    LLVMBasicBlockRef copy_end = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, join_bb);
+    LLVMPositionBuilderAtEnd(builder, join_bb);
+    LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "dyn_text_answer");
+    LLVMValueRef vals[] = { bits, c };
+    LLVMBasicBlockRef bbs[] = { from_bb, copy_end };
+    LLVMAddIncoming(phi, vals, bbs, 2);
+    TypedValue out{ phi, JD_TAG_RUNTIME, rv.runtime_tag };
+    out.fresh_native = is_str;
+    return out;
+}
+
+// Tells the loop that called this lambda or wrapper that the text it
+// answers is the loop's to keep, when is_fresh (an i1 of the function being
+// built) holds at run time. Called after the answer's kind was reported.
+void LLVMCodegen::hof_report_fresh_if(LLVMValueRef is_fresh) {
+    if (!is_fresh) return;
+    auto* set_fresh = get_runtime_func("__hof_set_fresh");
+    if (!set_fresh) return;
+    LLVMBasicBlockRef bb_f = LLVMAppendBasicBlock(current_fn, "hof.fresh");
+    LLVMBasicBlockRef bb_r = LLVMAppendBasicBlock(current_fn, "hof.fresh.done");
+    LLVMBuildCondBr(builder, is_fresh, bb_f, bb_r);
+    LLVMPositionBuilderAtEnd(builder, bb_f);
+    LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
+    LLVMBuildBr(builder, bb_r);
+    LLVMPositionBuilderAtEnd(builder, bb_r);
 }
 
 LLVMCodegen::TypedValue LLVMCodegen::coerce_to_tag(TypedValue tv, int target_tag) {

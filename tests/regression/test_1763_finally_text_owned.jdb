@@ -1,0 +1,518 @@
+' A text a FUNC answers reaches its caller whole and is let go of once the
+' caller is done with it: the text of a FUNC AS VARIANT, with or without
+' FINALLY, made by the RETURN or read from a global, a parameter, a member,
+' a local or a literal; the text of a FUNC AS STRING whose RETURN waits for
+' FINALLY, also when the FUNC ends with the TRY, leaves by EXITFUNC or by a
+' RETURN without a value; and the text of a VARIANT local a STRING FUNC
+' answers through FINALLY. The caller stores the answer in a STRING, a
+' VARIANT or a map, passes it to a builtin, compares it, joins it to a text
+' or calls the FUNC as a statement. Each shape runs 3 x 20000 times and the
+' heap stays flat (not checked under JDB_RC_POISON, which keeps what it frees).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_finally AS INTEGER = 0
+
+TYPE Person
+    name AS STRING
+    FUNC Label() AS VARIANT
+        RETURN "p:" + THIS.name
+    ENDFUNC
+    FUNC Name() AS VARIANT
+        RETURN THIS.name
+    ENDFUNC
+ENDTYPE
+
+DIM g_text AS STRING = "global"
+
+' ---- FUNC AS VARIANT, every kind of text answer through FINALLY ----
+
+FUNC VarMade(a AS STRING) AS VARIANT
+    TRY
+        RETURN a + "-made"
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarGlobal() AS VARIANT
+    TRY
+        RETURN g_text
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarParam(a AS STRING) AS VARIANT
+    TRY
+        RETURN a
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarLiteral() AS VARIANT
+    TRY
+        RETURN "literal"
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarLocal(a AS STRING) AS VARIANT
+    DIM s AS STRING = a + "-local"
+    TRY
+        RETURN s
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarEmptyLocal() AS VARIANT
+    DIM s AS STRING
+    TRY
+        RETURN s
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarVariantLocal(a AS STRING) AS VARIANT
+    DIM rtv AS VARIANT = a + "-v"
+    TRY
+        RETURN rtv
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarPassOn(a AS STRING) AS VARIANT
+    TRY
+        RETURN VarMade(a)
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarMember(p AS Person) AS VARIANT
+    TRY
+        RETURN p.name
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarNumber(n AS INTEGER) AS VARIANT
+    TRY
+        RETURN n * 2
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarCell(arr AS ARRAY, i AS INTEGER) AS VARIANT
+    TRY
+        RETURN arr[i]
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC VarMapValue(m AS MAP) AS VARIANT
+    TRY
+        RETURN m{"k"}
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+' ---- case 1: FUNC AS VARIANT, a member through FINALLY ----
+
+FUNC VarMemberFinally(p AS Person) AS VARIANT
+    TRY
+        RETURN p.name
+    FINALLY
+        p.name = p.name + ""
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+' ---- case 2: FUNC AS VARIANT, an owned text local through FINALLY ----
+
+FUNC VarLocalFinally(a AS STRING) AS VARIANT
+    DIM s AS STRING = a + "-fin"
+    TRY
+        RETURN s
+    FINALLY
+        s = "changed"
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+' ---- case 3: FUNC AS STRING whose waiting RETURN is not its last statement ----
+
+FUNC StrParamFinally(p AS STRING) AS STRING
+    TRY
+        RETURN p
+    FINALLY
+        p = ""
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC StrExitFunc(p AS STRING, leave AS BOOLEAN) AS STRING
+    IF leave THEN EXITFUNC
+    TRY
+        RETURN p
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC StrBareReturn(p AS STRING, leave AS BOOLEAN) AS STRING
+    IF leave THEN RETURN
+    TRY
+        RETURN g_text
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC StrFallsOff(p AS STRING, leave AS BOOLEAN) AS STRING
+    IF NOT leave THEN
+        TRY
+            RETURN p + "!"
+        FINALLY
+            g_finally = g_finally + 1
+        ENDTRY
+    ENDIF
+ENDFUNC
+
+' ---- case 4: FUNC AS STRING, a VARIANT local holding a text through FINALLY ----
+
+FUNC StrVariantFinally(a AS STRING) AS STRING
+    DIM rtv AS VARIANT = a + "-rt"
+    TRY
+        RETURN rtv
+    FINALLY
+        rtv = 0
+        g_finally = g_finally + 1
+    ENDTRY
+    RETURN "never"
+ENDFUNC
+
+FUNC StrVariantNone() AS STRING
+    DIM rtv AS VARIANT
+    TRY
+        RETURN rtv
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+    RETURN "never"
+ENDFUNC
+
+FUNC StrVariantNumber(n AS INTEGER) AS STRING
+    DIM rtv AS VARIANT = n
+    TRY
+        RETURN rtv
+    FINALLY
+        rtv = ""
+        g_finally = g_finally + 1
+    ENDTRY
+    RETURN "never"
+ENDFUNC
+
+FUNC StrOfVariant() AS STRING
+    RETURN VarGlobal()
+ENDFUNC
+
+' ---- the answers read right ----
+
+DIM who AS Person
+who.name = "ann"
+DIM cells AS ARRAY = ["c0", "c1"]
+DIM bag AS MAP = {"k": "mapped"}
+
+Check(VarMade("a") = "a-made", "VARIANT made: " + VarMade("a"))
+Check(VarGlobal() = "global", "VARIANT global")
+Check(VarParam("pa") = "pa", "VARIANT parameter")
+Check(VarLiteral() = "literal", "VARIANT literal")
+Check(VarLocal("b") = "b-local", "VARIANT local")
+Check(VarEmptyLocal() = "", "VARIANT local without a value")
+Check(VarVariantLocal("c") = "c-v", "VARIANT VARIANT local")
+Check(VarPassOn("d") = "d-made", "VARIANT answer of a VARIANT FUNC")
+Check(VarMember(who) = "ann", "VARIANT member")
+Check(VarNumber(21) = 42, "VARIANT number")
+Check(VarCell(cells, 1) = "c1", "VARIANT array cell")
+Check(VarMapValue(bag) = "mapped", "VARIANT map value")
+Check(who.Label() = "p:ann", "VARIANT method made")
+Check(who.Name() = "ann", "VARIANT method member")
+g_finally = 0
+Check(VarMemberFinally(who) = "ann", "case 1: member through FINALLY")
+Check(who.name = "ann", "case 1: FINALLY kept the member")
+Check(VarLocalFinally("e") = "e-fin", "case 2: local through FINALLY")
+Check(StrParamFinally("f") = "f", "case 3: parameter through FINALLY")
+Check(StrExitFunc("g", FALSE) = "g", "case 3: EXITFUNC FUNC, RETURN through FINALLY")
+DIM left_answer AS STRING = StrExitFunc("g", TRUE)
+Check(TYPEOF(left_answer) = "NONE" ORELSE left_answer = "" ORELSE left_answer = "NONE", "case 3: EXITFUNC answers no text: " + left_answer)
+Check(StrBareReturn("h", FALSE) = "global", "case 3: RETURN without value FUNC, global through FINALLY")
+left_answer = StrBareReturn("h", TRUE)
+Check(TYPEOF(left_answer) = "NONE" ORELSE left_answer = "" ORELSE left_answer = "NONE", "case 3: RETURN without a value answers no text: " + left_answer)
+Check(StrFallsOff("i", FALSE) = "i!", "case 3: FUNC that ends with the TRY")
+left_answer = StrFallsOff("i", TRUE)
+Check(TYPEOF(left_answer) = "NONE" ORELSE left_answer = "" ORELSE left_answer = "NONE", "case 3: falling off the end answers no text: " + left_answer)
+Check(StrVariantFinally("j") = "j-rt", "case 4: VARIANT local through FINALLY")
+DIM none_answer AS STRING = StrVariantNone()
+Check(none_answer = "", "case 4: an empty VARIANT local through FINALLY answers the empty text: " + none_answer)
+Check("" + StrVariantNumber(7) = "7", "case 4: a number in a VARIANT local through FINALLY")
+Check(g_finally = 9, "every FINALLY ran: " + STR$(g_finally))
+
+' ---- the caller's uses of a VARIANT text answer ----
+
+DIM as_text AS STRING = VarMade("k")
+DIM as_variant AS VARIANT = VarLocal("l")
+DIM kept AS MAP = {}
+kept{"a"} = VarGlobal()
+kept{"b"} = VarMemberFinally(who)
+Check(as_text = "k-made", "into a STRING")
+Check(as_variant = "l-local", "into a VARIANT")
+Check(kept{"a"} = "global" ANDALSO kept{"b"} = "ann", "into a map")
+Check(LEN(VarLocalFinally("m")) = 5, "into a builtin")
+Check(UCASE$(VarParam("n")) = "N", "into a text builtin")
+Check("<" + VarGlobal() + ">" = "<global>", "joined to a text")
+Check(VarMade("o") + VarLiteral() = "o-madeliteral", "joined to another answer")
+VarMade("p")
+VarLocalFinally("q")
+Check(TRUE, "called as a statement")
+Check(StrOfVariant() = "global", "handed on by a STRING FUNC")
+Check((VarGlobal() ?? "none") = "global", "through ??")
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM heap_grew AS INTEGER = 0
+DIM round_no AS INTEGER = 0
+DIM i AS INTEGER = 0
+DIM seen AS INTEGER = 0
+DIM t AS STRING = ""
+DIM v AS VARIANT = 0
+DIM m AS MAP = {}
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    heap_grew = heap_marks[2] - heap_marks[0]
+    IF poison THEN heap_grew = 0
+    Check(heap_grew < 20000, label + ": heap grew " + STR$(heap_grew))
+ENDSUB
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        t = VarMade("a")
+        t = VarGlobal()
+        t = VarParam("b")
+        t = VarLiteral()
+        t = VarLocal("c")
+        t = VarVariantLocal("d")
+        t = VarPassOn("e")
+        t = VarMember(who)
+        t = VarCell(cells, 0)
+        t = VarMapValue(bag)
+        IF t = "mapped" THEN seen = seen + 1
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000, "VARIANT answers into a STRING read right")
+HeapCheck("VARIANT answers into a STRING")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        v = VarMade("a")
+        v = VarGlobal()
+        v = VarLocal("c")
+        v = VarMemberFinally(who)
+        v = VarLocalFinally("f")
+        v = who.Name()
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(v = "ann", "VARIANT answers into a VARIANT read right")
+HeapCheck("VARIANT answers into a VARIANT")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        m{"x"} = VarMade("a")
+        m{"y"} = VarGlobal()
+        m{"z"} = VarLocalFinally("g")
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(m{"x"} = "a-made" ANDALSO m{"y"} = "global" ANDALSO m{"z"} = "g-fin", "VARIANT answers into a map read right")
+HeapCheck("VARIANT answers into a map")
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        seen = seen + LEN(VarMade("a")) + LEN(VarGlobal()) + LEN(VarMemberFinally(who))
+        IF VarLocal("x") = "x-local" THEN seen = seen + 1
+        IF VarLiteral() <> "literal" THEN seen = seen - 1000
+        t = "<" + VarParam("y") + ">"
+        t = VarMade("z") + "!"
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000 * 16 ANDALSO t = "z-made!", "VARIANT answers passed on, compared and joined read right: " + STR$(seen))
+HeapCheck("VARIANT answers passed on, compared and joined")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        VarMade("a")
+        VarGlobal()
+        VarLocalFinally("b")
+        VarMemberFinally(who)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("VARIANT answers of calls made as statements")
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        t = StrParamFinally("a")
+        t = StrExitFunc("b", FALSE)
+        t = StrExitFunc("b", TRUE)
+        t = StrBareReturn("c", FALSE)
+        t = StrBareReturn("c", TRUE)
+        t = StrFallsOff("d", FALSE)
+        IF t = "d!" THEN seen = seen + 1
+        t = StrFallsOff("d", TRUE)
+        t = StrVariantFinally("e")
+        IF t = "e-rt" THEN seen = seen + 1
+        t = StrVariantNumber(3)
+        t = StrOfVariant()
+        t = VarGlobal() ?? "none"
+        SWITCH VarGlobal()
+            CASE "global"
+                seen = seen + 0
+        ENDSWITCH
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 120000, "STRING answers through FINALLY read right")
+HeapCheck("STRING answers through FINALLY")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        StrParamFinally("a")
+        StrFallsOff("d", FALSE)
+        seen = seen + LEN(StrVariantFinally("e")) + LEN(StrBareReturn("c", FALSE))
+        t = StrParamFinally("f") + StrExitFunc("g", FALSE)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(t = "fg", "STRING answers joined read right")
+HeapCheck("STRING answers through FINALLY, discarded, passed on and joined")
+
+' ---- VARIANT text answers through a function reference ----
+
+FUNC Tagged(x AS VARIANT) AS VARIANT
+    TRY
+        RETURN "t" + STR$(x)
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC Lent(x AS VARIANT) AS VARIANT
+    TRY
+        RETURN g_text
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC Marked(x AS VARIANT) AS VARIANT
+    IF x > 2 THEN RETURN "yes"
+    TRY
+        RETURN g_text
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+DIM nums AS ARRAY = [1, 2, 3, 4]
+DIM picked AS ARRAY = []
+DIM by_ref AS VARIANT = Tagged@
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 5000
+        picked = SELECT(Tagged@, nums)
+        picked = SELECT(Lent@, nums)
+        picked = FILTER(Marked@, nums)
+        t = by_ref(7)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(JOIN(SELECT(Tagged@, nums), ",") = "t1,t2,t3,t4" ANDALSO t = "t7", "VARIANT answers through SELECT and a reference read right")
+HeapCheck("VARIANT answers through SELECT, FILTER and a reference")
+
+' ---- a STRING FUNC hands on a VARIANT answer that may be NONE ----
+
+FUNC TextOrNone(k AS INTEGER) AS VARIANT
+    TRY
+        IF k > 0 THEN RETURN "text" + STR$(k)
+        RETURN NONE
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC HandsOn$(k AS INTEGER)
+    RETURN TextOrNone(k)
+ENDFUNC
+
+FOR i = 1 TO 2000
+    t = HandsOn$(0)
+    t = HandsOn$(i)
+NEXT i
+Check(HandsOn$(0) = "" ANDALSO t = "text2000", "NONE handed on by a STRING FUNC is the empty text")
+Check(LEN(HandsOn$(0) + HandsOn$(3)) = 5, "the empty text and a text handed on join")
+
+' ---- FUNC AS VARIANT without FINALLY keeps lending its text ----
+
+FUNC PlainMade(a AS STRING) AS VARIANT
+    RETURN a + "-plain"
+ENDFUNC
+
+FUNC PlainGlobal() AS VARIANT
+    RETURN g_text
+ENDFUNC
+
+t = PlainMade("z")
+Check(t = "z-plain", "a text made by a VARIANT FUNC without FINALLY")
+t = PlainGlobal()
+Check(t = g_text ANDALSO PlainGlobal() = g_text, "a global answered by a VARIANT FUNC without FINALLY, read twice")
+v = PlainGlobal()
+Check(v = g_text ANDALSO LEN(PlainGlobal() + "!") = LEN(g_text) + 1, "the same into a VARIANT and joined")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

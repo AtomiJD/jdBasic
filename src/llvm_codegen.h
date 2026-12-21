@@ -267,6 +267,9 @@ private:
         // parameter tag happens once, here as everywhere.
         std::vector<const Expr*> param_defaults;
         bool is_async = false;      // ASYNC FUNC: call site spawns a thread
+        // A FUNC AS VARIANT with a RETURN that waits for a FINALLY: every
+        // text it answers is a text of its own that the caller lets go of.
+        bool hands_text = false;
         // The type each parameter was declared with (NONE for none or AS
         // VARIANT): a text handed to a number parameter is converted, one
         // handed to a container parameter is refused.
@@ -1167,7 +1170,10 @@ private:
     // of value bits and JdTag, the shape a tagged map read has.
     LLVMTypeRef dyn_ret_ty();
     LLVMValueRef pack_dyn_ret(TypedValue tv);
-    TypedValue unpack_dyn_ret(LLVMValueRef pair);
+    TypedValue unpack_dyn_ret(LLVMValueRef pair, bool hands_text);
+    TypedValue own_dyn_text_answer(TypedValue rv, const Expr& e);
+    void hof_report_fresh_if(LLVMValueRef is_fresh);
+    bool returns_through_finally(const Stmt& fn);
 
     // Variable-to-UDT-type mapping: var_name → UDT type name
     std::unordered_map<std::string, std::string> var_udt_type;

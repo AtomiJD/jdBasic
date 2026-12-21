@@ -9783,6 +9783,20 @@ static double hof_own_text(double slot) {
     return u.d;
 }
 
+// A predicate's answer as a truth value (any nonzero bits); a text the call
+// handed to the loop (jdb_hof_set_fresh) is let go of once tested.
+static bool hof_truth(JdbMapFn fn, double arg) {
+    g_hof_ret_tag = -1;
+    g_hof_ret_fresh = false;
+    const double answer = call_compiled(fn, arg);
+    if (hof_answer_tag() == JD_TAG_STR && g_hof_ret_fresh) {
+        union { double d; int64_t i; } u; u.d = answer;
+        jdb_str_drop((char*)(intptr_t)u.i);
+    }
+    g_hof_ret_fresh = false;
+    return answer != 0.0;
+}
+
 // Gives r one tag per cell from tags, and the array-wide flags they imply.
 static void hof_tag_cells(JdbArray* r, const std::vector<int8_t>& tags) {
     if (r->length == 0) return;
@@ -10016,7 +10030,7 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
         HofDepth hof_depth_scope;
         for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
             hof_publish(arr, i);
-            if (call_compiled(fn, cell_num(arr, i)) != 0.0) keep.push_back(i);
+            if (hof_truth(fn, cell_num(arr, i))) keep.push_back(i);
         }
         return hof_pick(arr, keep);
     }, [] { return jdb_array_new(0); });
@@ -10107,7 +10121,7 @@ JdbArray* jdb_take_while_fn(JdbMapFn pred, JdbArray* arr) {
         HofDepth hof_depth_scope;
         for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
             hof_publish(arr, i);
-            if (call_compiled(pred, cell_num(arr, i)) == 0.0) break;
+            if (!hof_truth(pred, cell_num(arr, i))) break;
             keep.push_back(i);
         }
         return hof_pick(arr, keep);
@@ -10123,7 +10137,7 @@ JdbArray* jdb_drop_while_fn(JdbMapFn pred, JdbArray* arr) {
         const int64_t n = arr->length;
         while (start < n && start < arr->length) {
             hof_publish(arr, start);
-            if (call_compiled(pred, cell_num(arr, start)) == 0.0) break;
+            if (!hof_truth(pred, cell_num(arr, start))) break;
             start++;
         }
         std::vector<int64_t> keep;
