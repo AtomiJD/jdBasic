@@ -1,0 +1,24 @@
+' Expected to be refused before it runs, on both backends: Ring1 holds a
+' Ring2, Ring2 a Ring3 and Ring3 a Ring1 again. A member of the type's own
+' kind (Ring3.same) is no part of the chain. The interpreter prints no
+' "started" line; -c answers a compile error.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+PRINT "started"
+
+TYPE Ring1
+    second AS Ring2
+ENDTYPE
+
+TYPE Ring2
+    third AS Ring3
+ENDTYPE
+
+TYPE Ring3
+    same AS Ring3
+    first AS Ring1
+ENDTYPE
+
+DIM start AS Ring1
+PRINT "made"

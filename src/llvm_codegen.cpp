@@ -2,6 +2,7 @@
 #include <limits>
 #include <optional>
 #include "llvm_codegen.h"
+#include "udt_cycle.h"
 #include "jdb_aliases.h"
 #include "jdb_tags.h"
 #include "jdb_number.h"
@@ -6847,6 +6848,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     scan_child_owners(program);
     // Pre-scan: declare all global variables used in top-level code
     // so that FUNC/SUB bodies can reference them
+    if (UdtMemberCycle cycle = find_udt_member_cycle(program); cycle.line)
+        report_error(cycle.type_decl->source_file(), cycle.line, cycle.message);
+
     // Pre-scan TYPE_DECL names so we can recognize DIM x AS TypeName
     std::unordered_set<std::string> type_names;
     for (auto& stmt : program) {
@@ -7543,6 +7547,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         if (stmt && stmt->kind == StmtKind::TYPE_DECL)
             codegen_type_methods(*stmt);
     }
+    emit_member_inits();
 
     // Phase 5: the 16-iteration fixpoint pre-pass that propagated vm_array /
     // vm_handle flow across FUNC boundaries was retired here. It was made
@@ -16571,6 +16576,26 @@ LLVMValueRef LLVMCodegen::runtime_to_int(const TypedValue& tv) {
     return LLVMBuildSelect(builder, is_int, tv.val, via_f, "rt_int");
 }
 
+// A member AS another type runs that type's INIT without parameters right
+// after its instance is made in the owner's constructor, so members come in
+// declaration order and a member's own members before it. The INIT
+// functions exist only once the methods are compiled, so the calls are put
+// in then.
+void LLVMCodegen::emit_member_inits() {
+    LLVMBasicBlockRef resume_bb = LLVMGetInsertBlock(builder);
+    for (auto& mi : m_member_inits) {
+        auto init_it = user_functions.find(mi.type_name + ".INIT");
+        if (init_it == user_functions.end() || init_it->second.param_tags.size() != 1) continue;
+        LLVMValueRef after = LLVMGetNextInstruction(mi.instance);
+        if (!after) continue;
+        LLVMPositionBuilderBefore(builder, after);
+        LLVMValueRef a[] = { mi.instance };
+        LLVMBuildCall2(builder, LLVMGlobalGetValueType(init_it->second.fn), init_it->second.fn, a, 1, "");
+    }
+    m_member_inits.clear();
+    if (resume_bb) LLVMPositionBuilderAtEnd(builder, resume_bb);
+}
+
 void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
     register_udt_fields(stmt);
 
@@ -16636,6 +16661,7 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             LLVMValueRef nested_fn = LLVMGetNamedFunction(module, mem.type_name.c_str());
             if (!nested_fn) nested_fn = LLVMAddFunction(module, mem.type_name.c_str(), ctor_ft);
             LLVMValueRef inner = LLVMBuildCall2(builder, ctor_ft, nested_fn, nullptr, 0, "inner");
+            m_member_inits.push_back({ ctor_fn, inner, mem.type_name });
             auto& set_fn = runtime_funcs["__udt_set_obj"];
             LLVMValueRef args[] = { obj, field_str, inner };
             LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
@@ -16775,7 +16801,10 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
         }
     }
 
-    if (!m_defer_type_methods) codegen_type_methods(stmt);
+    if (!m_defer_type_methods) {
+        codegen_type_methods(stmt);
+        emit_member_inits();
+    }
 }
 
 // Every method is declared before any body is compiled, so a method can

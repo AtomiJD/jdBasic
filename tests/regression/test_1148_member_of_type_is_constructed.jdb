@@ -1,0 +1,977 @@
+' A member declared AS another TYPE is constructed with its owner: its
+' parameterless INIT has run before the owner's INIT, in declaration order
+' and inner members first; this holds for a bare DIM, array elements, a
+' local a FUNC hands back and an instance a write through a chain makes.
+' A member whose INIT takes parameters is an instance with defaults, a
+' member of the type's own kind starts empty, and the interpreter runs the
+' member's DISPOSE after the owner's.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM initTrail AS STRING = ""
+DIM ptRuns AS INTEGER = 0
+DIM boxRuns AS INTEGER = 0
+DIM crateRuns AS INTEGER = 0
+DIM slotRuns AS INTEGER = 0
+DIM dispTrail AS STRING = ""
+DIM lampDisp AS INTEGER = 0
+DIM wickDisp AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckNum(actual AS INTEGER, expected AS INTEGER, label AS STRING)
+    IF actual = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (expected "; expected; ", got "; actual; ")"
+    ENDIF
+ENDSUB
+
+SUB CheckText(actual AS STRING, expected AS STRING, label AS STRING)
+    IF actual = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (expected ["; expected; "], got ["; actual; "])"
+    ENDIF
+ENDSUB
+
+SUB Raised(label AS STRING, msg AS STRING)
+    failed = failed + 1
+    PRINT "FAIL: "; label; " (raised: "; msg; ")"
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+    tag AS STRING
+    SUB INIT()
+        THIS.x = 7
+        THIS.tag = "made"
+        ptRuns = ptRuns + 1
+        initTrail = initTrail + "Pt;"
+    ENDSUB
+    FUNC Twice() AS INTEGER
+        RETURN THIS.x * 2
+    ENDFUNC
+    FUNC Plus(n AS INTEGER) AS INTEGER
+        RETURN THIS.x + n
+    ENDFUNC
+    SUB Bump()
+        THIS.x = THIS.x + 1
+    ENDSUB
+ENDTYPE
+
+' The owner's INIT reads what the member's INIT set
+TYPE Box
+    p AS Pt
+    seen AS INTEGER
+    seenTag AS STRING
+    SUB INIT()
+        THIS.seen = THIS.p.x
+        THIS.seenTag = THIS.p.tag
+        boxRuns = boxRuns + 1
+        initTrail = initTrail + "Box;"
+    ENDSUB
+ENDTYPE
+
+' An owner without an INIT of its own
+TYPE Tray
+    p AS Pt
+    rows AS INTEGER
+ENDTYPE
+
+' Three levels, the outer INIT takes a parameter
+TYPE Crate
+    b AS Box
+    weight AS INTEGER
+    seen AS INTEGER
+    SUB INIT(n AS INTEGER)
+        THIS.weight = n
+        THIS.seen = THIS.b.p.x
+        crateRuns = crateRuns + 1
+        initTrail = initTrail + "Crate;"
+    ENDSUB
+ENDTYPE
+
+' Three levels, every INIT without parameters
+TYPE Pallet
+    b AS Box
+    seen AS INTEGER
+    deep AS INTEGER
+    SUB INIT()
+        THIS.seen = THIS.b.seen
+        THIS.deep = THIS.b.p.x
+        initTrail = initTrail + "Pallet;"
+    ENDSUB
+ENDTYPE
+
+' Three levels, the outer type has no INIT
+TYPE Tier
+    b AS Box
+    level AS INTEGER
+ENDTYPE
+
+TYPE Nib
+    n AS INTEGER
+    SUB INIT()
+        THIS.n = 4
+        initTrail = initTrail + "Nib;"
+    ENDSUB
+ENDTYPE
+
+TYPE Duo
+    lft AS Pt
+    rgt AS Nib
+    SUB INIT()
+        initTrail = initTrail + "Duo;"
+    ENDSUB
+ENDTYPE
+
+TYPE DuoSwapped
+    lft AS Nib
+    rgt AS Pt
+    SUB INIT()
+        initTrail = initTrail + "DuoSwapped;"
+    ENDSUB
+ENDTYPE
+
+' A plain member between typed ones, one typed member with a member of its own
+TYPE Wide
+    lead AS Nib
+    gap AS INTEGER
+    b AS Box
+    trail AS Nib
+ENDTYPE
+
+' A member type whose INIT takes a parameter
+TYPE Slot
+    v AS INTEGER
+    title AS STRING
+    ratio AS DOUBLE
+    flag AS BOOLEAN
+    SUB INIT(n AS INTEGER)
+        THIS.v = n
+        THIS.title = "set"
+        slotRuns = slotRuns + 1
+    ENDSUB
+    FUNC Doubled() AS INTEGER
+        RETURN THIS.v * 2
+    ENDFUNC
+ENDTYPE
+
+TYPE Rack
+    s AS Slot
+ENDTYPE
+
+TYPE RackInit
+    s AS Slot
+    SUB INIT()
+        THIS.s.INIT(3)
+    ENDSUB
+ENDTYPE
+
+TYPE RackArg
+    s AS Slot
+    SUB INIT(n AS INTEGER)
+        THIS.s.INIT(n)
+    ENDSUB
+ENDTYPE
+
+TYPE Pair
+    a AS Pt
+    b AS Pt
+ENDTYPE
+
+TYPE Leaf
+    w AS INTEGER
+    title AS STRING
+ENDTYPE
+
+TYPE Link
+    nxt AS Link
+    b AS Leaf
+    num AS INTEGER
+ENDTYPE
+
+TYPE Wick
+    id AS INTEGER
+    SUB DISPOSE()
+        wickDisp = wickDisp + 1
+        dispTrail = dispTrail + "Wick;"
+    ENDSUB
+ENDTYPE
+
+TYPE Lamp
+    w AS Wick
+    SUB DISPOSE()
+        lampDisp = lampDisp + 1
+        dispTrail = dispTrail + "Lamp;"
+    ENDSUB
+ENDTYPE
+
+' An owner without a DISPOSE of its own
+TYPE Stand
+    w AS Wick
+    height AS INTEGER
+ENDTYPE
+
+TYPE Chandelier
+    lm AS Lamp
+    SUB DISPOSE()
+        dispTrail = dispTrail + "Chandelier;"
+    ENDSUB
+ENDTYPE
+
+FUNC Five() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC MakeBox() AS Box
+    DIM fresh AS Box
+    RETURN fresh
+ENDFUNC
+
+FUNC MakeChangedBox(n AS INTEGER) AS Box
+    DIM fresh AS Box
+    fresh.p.x = n
+    RETURN fresh
+ENDFUNC
+
+FUNC MakeTray() AS Tray
+    DIM fresh AS Tray
+    RETURN fresh
+ENDFUNC
+
+FUNC MemberXInFunc() AS INTEGER
+    DIM inside AS Box
+    RETURN inside.p.x
+ENDFUNC
+
+FUNC MemberTwiceInFunc() AS INTEGER
+    DIM inside AS Box
+    RETURN inside.p.Twice()
+ENDFUNC
+
+FUNC XOfParam(bx AS Box) AS INTEGER
+    RETURN bx.p.x
+ENDFUNC
+
+FUNC TwiceOfParam(bx AS Box) AS INTEGER
+    RETURN bx.p.Twice()
+ENDFUNC
+
+SUB WriteThroughParam(bx AS Box, n AS INTEGER)
+    bx.p.x = n
+ENDSUB
+
+SUB BumpThroughParam(bx AS Box)
+    bx.p.Bump()
+ENDSUB
+
+' ---- 1. the member's INIT has run when the owner is made ----
+SUB TestInitRan()
+    TRY
+        DIM before AS INTEGER = ptRuns
+        DIM b AS Box
+        CheckNum(b.p.x, 7, "DIM b AS Box: the member's INIT has run, b.p.x is 7")
+        CheckText(b.p.tag, "made", "DIM b AS Box: the member's INIT has run, b.p.tag is made")
+        CheckNum(ptRuns - before, 1, "DIM b AS Box runs the member's INIT once")
+        CheckText(TYPEOF(b.p), "OBJECT", "the constructed member is an instance: TYPEOF answers OBJECT")
+        Check(ISNONE(b.p) = FALSE, "the constructed member is not NONE")
+        DIM got AS INTEGER = b.p.x
+        CheckNum(got, 7, "b.p.x read into a variable is 7")
+        CheckNum(b.p.x + 1, 8, "b.p.x in an expression: b.p.x + 1 is 8")
+        CheckNum(XOfParam(b), 7, "b.p.x read through a parameter AS Box is 7")
+    CATCH
+        Raised("1. DIM b AS Box, read b.p.x", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM t AS Tray
+        CheckNum(t.p.x, 7, "an owner without an INIT of its own: the member's INIT has run, t.p.x is 7")
+        CheckText(t.p.tag, "made", "an owner without an INIT of its own: t.p.tag is made")
+        CheckNum(t.rows, 0, "a plain member beside the constructed one keeps its default 0")
+    CATCH
+        Raised("1. an owner without an INIT of its own", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB TestMethod()
+    TRY
+        DIM b AS Box
+        CheckNum(b.p.Twice(), 14, "b.p.Twice() answers 14 on the constructed member")
+        DIM t AS INTEGER = b.p.Twice()
+        CheckNum(t, 14, "b.p.Twice() read into a variable is 14")
+        CheckNum(b.p.Twice() + 1, 15, "b.p.Twice() in an expression: + 1 is 15")
+        CheckNum(b.p.Plus(3), 10, "b.p.Plus(3) answers 10: a method with an argument")
+        b.p.Bump()
+        CheckNum(b.p.x, 8, "b.p.Bump() changes the member: b.p.x is 8")
+        CheckNum(b.p.Twice(), 16, "b.p.Twice() after Bump answers 16")
+        DIM q AS Pt = b.p
+        CheckNum(q.Twice(), 16, "a variable that took the member answers its method: 16")
+    CATCH
+        Raised("1. call b.p.Twice()", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB TestWrite()
+    TRY
+        DIM b AS Box
+        b.p.x = 3
+        CheckNum(b.p.x, 3, "b.p.x = 3 is read back as 3")
+        CheckNum(b.p.Twice(), 6, "the method sees the written field: b.p.Twice() is 6")
+        CheckText(b.p.tag, "made", "a write of x leaves the tag the member's INIT set")
+        DIM n AS INTEGER = 20
+        b.p.x = n + 1
+        CheckNum(b.p.x, 21, "b.p.x = n + 1 with n = 20 is read back as 21")
+        b.p.x = Five()
+        CheckNum(b.p.x, 5, "b.p.x written from a FUNC answer is read back as 5")
+        b.p.tag = "changed"
+        CheckText(b.p.tag, "changed", "b.p.tag written is read back")
+        DIM q AS Pt = b.p
+        q.x = 30
+        CheckNum(b.p.x, 30, "a variable that took the member names the same instance")
+    CATCH
+        Raised("1. write through b.p", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 2. order of the INITs ----
+SUB TestOrder()
+    TRY
+        initTrail = ""
+        DIM b AS Box
+        CheckText(initTrail, "Pt;Box;", "DIM b AS Box: the member's INIT has run before the owner's INIT starts")
+        CheckNum(b.seen, 7, "the owner's INIT reads what the member's INIT set: THIS.p.x is 7 there")
+        CheckText(b.seenTag, "made", "the owner's INIT reads what the member's INIT set: THIS.p.tag is made there")
+    CATCH
+        Raised("2. member INIT before owner INIT", ERRMSG$)
+    ENDTRY
+    TRY
+        initTrail = ""
+        DIM bp AS Box()
+        CheckText(initTrail, "Pt;Box;", "DIM bp AS Box(): the member's INIT, then the owner's")
+        CheckNum(bp.seen, 7, "DIM bp AS Box(): the owner's INIT reads 7 from the member")
+    CATCH
+        Raised("2. member INIT before owner INIT, DIM with parentheses", ERRMSG$)
+    ENDTRY
+    TRY
+        initTrail = ""
+        DIM du AS Duo
+        CheckText(initTrail, "Pt;Nib;Duo;", "members are constructed in declaration order: Pt, Nib, then the owner")
+        CheckNum(du.lft.x, 7, "the first member of two is constructed: x is 7")
+        CheckNum(du.rgt.n, 4, "the last member of two is constructed: n is 4")
+        initTrail = ""
+        DIM ds AS DuoSwapped
+        CheckText(initTrail, "Nib;Pt;DuoSwapped;", "the declarations swapped: Nib, Pt, then the owner")
+        CheckNum(ds.lft.n, 4, "the declarations swapped: the first member's n is 4")
+        CheckNum(ds.rgt.x, 7, "the declarations swapped: the last member's x is 7")
+    CATCH
+        Raised("2. members in declaration order", ERRMSG$)
+    ENDTRY
+    TRY
+        initTrail = ""
+        DIM pl AS Pallet
+        CheckText(initTrail, "Pt;Box;Pallet;", "three levels: Pt.INIT, then Box.INIT, then the outer INIT")
+        CheckNum(pl.seen, 7, "three levels: the outer INIT reads what Box.INIT set")
+        CheckNum(pl.deep, 7, "three levels: the outer INIT reads what Pt.INIT set (THIS.b.p.x)")
+        CheckNum(pl.b.p.x, 7, "three levels: pl.b.p.x is 7")
+        CheckNum(pl.b.seen, 7, "three levels: pl.b.seen is 7")
+        DIM inner AS Pt = pl.b.p
+        pl.b.p.x = 9
+        CheckNum(pl.b.p.x, 9, "three levels: pl.b.p.x = 9 is read back")
+        CheckNum(inner.x, 9, "three levels: the variable that took the inner instance sees the write")
+        CheckNum(inner.Twice(), 18, "three levels: the inner instance read into a variable answers Twice() with 18")
+    CATCH
+        Raised("2. three levels deep", ERRMSG$)
+    ENDTRY
+    TRY
+        initTrail = ""
+        DIM wd AS Wide
+        CheckText(initTrail, "Nib;Pt;Box;Nib;", "a member's own members before it, members in declaration order: Nib, Pt, Box, Nib")
+        CheckNum(wd.lead.n, 4, "the first of three typed members is constructed")
+        CheckNum(wd.b.seen, 7, "the middle of three typed members is constructed with its own member")
+        CheckNum(wd.trail.n, 4, "the last of three typed members is constructed")
+        CheckNum(wd.gap, 0, "a plain member between typed members keeps its default 0")
+    CATCH
+        Raised("2. declaration order with a member that has a member", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 3. an owner whose INIT takes parameters ----
+SUB TestBareCrate()
+    TRY
+        initTrail = ""
+        DIM ptBefore AS INTEGER = ptRuns
+        DIM boxBefore AS INTEGER = boxRuns
+        DIM crateBefore AS INTEGER = crateRuns
+        DIM c AS Crate
+        CheckNum(crateRuns - crateBefore, 0, "a bare DIM c AS Crate whose INIT takes parameters: that INIT does not run")
+        CheckNum(c.weight, 0, "a bare DIM c AS Crate: the owner is default-initialised, weight is 0")
+        CheckNum(c.seen, 0, "a bare DIM c AS Crate: the owner is default-initialised, seen is 0")
+        CheckNum(ptRuns - ptBefore, 1, "a bare DIM c AS Crate: the INIT of the inner member has run once")
+        CheckNum(boxRuns - boxBefore, 1, "a bare DIM c AS Crate: the INIT of the member has run once")
+        CheckText(initTrail, "Pt;Box;", "a bare DIM c AS Crate: Pt.INIT, then Box.INIT, no Crate.INIT")
+        CheckNum(c.b.p.x, 7, "a bare DIM c AS Crate has its members constructed: c.b.p.x is 7")
+        CheckText(c.b.p.tag, "made", "a bare DIM c AS Crate has its members constructed: c.b.p.tag is made")
+        CheckNum(c.b.seen, 7, "a bare DIM c AS Crate: Box.INIT read 7 from its member")
+        c.b.p.x = 9
+        c.INIT(4)
+        CheckNum(c.weight, 4, "c.INIT(4) called by hand sets weight to 4")
+        CheckNum(c.seen, 9, "c.INIT(4) called by hand reads the member as it is now: 9")
+        CheckNum(ptRuns - ptBefore, 1, "c.INIT(4) called by hand constructs no member again")
+    CATCH
+        Raised("3. a bare DIM c AS Crate", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB TestCrateWithArgs()
+    TRY
+        initTrail = ""
+        DIM ptBefore AS INTEGER = ptRuns
+        DIM d AS Crate(5)
+        CheckText(initTrail, "Pt;Box;Crate;", "DIM d AS Crate(5): Pt.INIT, then Box.INIT, then Crate.INIT")
+        CheckNum(d.weight, 5, "DIM d AS Crate(5): the owner's INIT got 5")
+        CheckNum(d.seen, 7, "DIM d AS Crate(5): the owner's INIT reads THIS.b.p.x as 7")
+        CheckNum(d.b.p.x, 7, "DIM d AS Crate(5): d.b.p.x is 7")
+        CheckNum(d.b.seen, 7, "DIM d AS Crate(5): d.b.seen is 7")
+        CheckNum(ptRuns - ptBefore, 1, "DIM d AS Crate(5) runs Pt.INIT once")
+        DIM inner AS Pt = d.b.p
+        CheckNum(inner.Twice(), 14, "DIM d AS Crate(5): the inner instance in a variable answers Twice() with 14")
+    CATCH
+        Raised("3. DIM d AS Crate(5)", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM n AS INTEGER = 6
+        DIM nums AS ARRAY = [10, 11, 12]
+        DIM cfg AS MAP = {"n": 13}
+        DIM d1 AS Crate(n)
+        CheckNum(d1.weight * 100 + d1.seen, 607, "Crate(n) with a variable: weight 6, the member read as 7")
+        DIM d2 AS Crate(n + 2)
+        CheckNum(d2.weight * 100 + d2.seen, 807, "Crate(n + 2) with an expression: weight 8, the member read as 7")
+        DIM d3 AS Crate(Five())
+        CheckNum(d3.weight * 100 + d3.seen, 507, "Crate(Five()) with a FUNC answer: weight 5, the member read as 7")
+        DIM d4 AS Crate(nums[2])
+        CheckNum(d4.weight * 100 + d4.seen, 1207, "Crate(nums[2]) with the last array cell: weight 12, the member read as 7")
+        DIM d5 AS Crate(cfg{"n"})
+        CheckNum(d5.weight * 100 + d5.seen, 1307, "Crate(cfg{n}) with a field of a map: weight 13, the member read as 7")
+        DIM d6 AS Crate(0)
+        CheckNum(d6.weight * 100 + d6.seen, 7, "Crate(0): weight 0, the member read as 7")
+        d1.b.p.x = 1
+        CheckNum(d2.b.p.x, 7, "two Crates have separate inner members")
+    CATCH
+        Raised("3. DIM AS Crate(arg) in other forms of the argument", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 4. every element of an array has its own constructed member ----
+SUB TestArray()
+    TRY
+        DIM before AS INTEGER = ptRuns
+        DIM boxes[3] AS Box
+        CheckNum(ptRuns - before, 3, "DIM boxes[3] AS Box runs the member's INIT 3 times")
+        CheckNum(boxes[0].p.x, 7, "the first element has a constructed member: boxes[0].p.x is 7")
+        CheckNum(boxes[1].p.x, 7, "the middle element has a constructed member: boxes[1].p.x is 7")
+        CheckNum(boxes[2].p.x, 7, "the last element has a constructed member: boxes[2].p.x is 7")
+        CheckText(boxes[0].p.tag, "made", "the first element: the member's tag is made")
+        boxes[0].p.x = 4
+        CheckNum(boxes[0].p.x, 4, "boxes[0].p.x = 4 is read back")
+        CheckNum(boxes[1].p.x, 7, "changing the member of one element does not change the next")
+        CheckNum(boxes[2].p.x, 7, "changing the member of one element does not change the last")
+        boxes[2].p.tag = "tail"
+        CheckText(boxes[1].p.tag, "made", "changing the tag of the last element's member leaves the others")
+        CheckNum(boxes[0].p.Twice(), 8, "a method of the member of an element: boxes[0].p.Twice() is 8")
+        DIM k AS INTEGER = 1
+        CheckNum(boxes[k].p.x, 7, "an element picked by a variable: its member's x is 7")
+        CheckNum(boxes[k + 1].p.Twice(), 14, "an element picked by an expression: its member's Twice() is 14")
+        DIM cell AS Box = boxes[1]
+        CheckNum(cell.p.x, 7, "an element read into a variable: its member's x is 7")
+        CheckNum(XOfParam(boxes[0]), 4, "an element passed as a parameter: its member's x is 4")
+    CATCH
+        Raised("4. DIM boxes[3] AS Box", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM before1 AS INTEGER = ptRuns
+        DIM solo[1] AS Box
+        CheckNum(ptRuns - before1, 1, "DIM solo[1] AS Box runs the member's INIT once")
+        CheckNum(solo[0].p.x, 7, "an array of one element: its member's x is 7")
+    CATCH
+        Raised("4. an array of one element", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM howMany AS INTEGER = 4
+        DIM beforeN AS INTEGER = ptRuns
+        DIM many[howMany] AS Box
+        CheckNum(ptRuns - beforeN, 4, "DIM many[n] AS Box with n = 4 in a variable runs the member's INIT 4 times")
+        DIM total AS INTEGER = 0
+        DIM i AS INTEGER
+        FOR i = 0 TO howMany - 1
+            total = total + many[i].p.x
+        NEXT i
+        CheckNum(total, 28, "the members of all 4 elements hold 7: the total is 28")
+        many[howMany - 1].p.x = 100
+        CheckNum(many[0].p.x + many[1].p.x + many[2].p.x, 21, "a write to the last element's member leaves the 3 before it at 7")
+    CATCH
+        Raised("4. an array sized by a variable", ERRMSG$)
+    ENDTRY
+    TRY
+        initTrail = ""
+        DIM tiers[2] AS Tier
+        CheckText(initTrail, "Pt;Box;Pt;Box;", "each of 2 elements three levels deep: Pt.INIT, then Box.INIT")
+        CheckNum(tiers[1].b.seen, 7, "the last of 2 elements three levels deep: Box.INIT read 7 from its member")
+        tiers[0].b.p.x = 2
+        CheckNum(tiers[1].b.p.x, 7, "elements three levels deep have separate inner members")
+    CATCH
+        Raised("4. an array of an owner three levels deep", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM crates[2] AS Crate
+        CheckNum(crates[0].b.p.x, 7, "elements of a bare array AS Crate have constructed members: the first")
+        CheckNum(crates[1].b.p.x, 7, "elements of a bare array AS Crate have constructed members: the last")
+        CheckNum(crates[1].weight, 0, "elements of a bare array AS Crate: the INIT with a parameter did not run")
+    CATCH
+        Raised("4. a bare array of an owner whose INIT takes parameters", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 5. a local a FUNC hands back, a parameter, an assignment ----
+SUB TestForms()
+    TRY
+        CheckNum(MemberXInFunc(), 7, "DIM AS Box inside a FUNC: the member's x is 7")
+        CheckNum(MemberTwiceInFunc(), 14, "DIM AS Box inside a FUNC: the member's Twice() is 14")
+    CATCH
+        Raised("5. a Box made inside a FUNC", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM before AS INTEGER = ptRuns
+        DIM handed AS Box = MakeBox()
+        CheckNum(ptRuns - before, 1, "DIM AS Box = MakeBox() makes no second instance: the member's INIT ran once")
+        CheckNum(handed.p.x, 7, "a local a FUNC hands back: its member's x is 7")
+        CheckText(handed.p.tag, "made", "a local a FUNC hands back: its member's tag is made")
+        CheckNum(handed.seen, 7, "a local a FUNC hands back: its INIT read 7 from the member")
+        CheckNum(handed.p.Twice(), 14, "a local a FUNC hands back: its member's Twice() is 14")
+        handed.p.x = 2
+        CheckNum(handed.p.x, 2, "a local a FUNC hands back: a write through its member is read back")
+        DIM handed2 AS Box = MakeBox()
+        CheckNum(handed2.p.x, 7, "a second call of the FUNC hands back a Box with its own member")
+    CATCH
+        Raised("5. DIM AS Box = MakeBox()", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM f AS Box = MakeChangedBox(12)
+        CheckNum(f.p.x, 12, "a FUNC that wrote through the member of its local hands back that value")
+        CheckNum(f.p.Twice(), 24, "a FUNC that wrote through the member: Twice() is 24")
+        DIM g AS Box
+        g = MakeBox()
+        CheckNum(g.p.x, 7, "g = MakeBox() after DIM g AS Box: the member's x is 7")
+        DIM tr AS Tray = MakeTray()
+        CheckNum(tr.p.x, 7, "a FUNC hands back an owner without INIT: the member's x is 7")
+        CheckNum(XOfParam(MakeBox()), 7, "a FUNC answer passed on as a parameter: the member's x is 7")
+    CATCH
+        Raised("5. other FUNCs that hand back an owner", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM h AS Box
+        DIM before2 AS INTEGER = ptRuns
+        CheckNum(XOfParam(h), 7, "a FUNC that takes a Box parameter reads the member's x as 7")
+        CheckNum(TwiceOfParam(h), 14, "a FUNC that takes a Box parameter calls the member's Twice(): 14")
+        WriteThroughParam(h, 40)
+        CheckNum(h.p.x, 40, "a SUB that takes a Box parameter writes through the member: the caller reads 40")
+        BumpThroughParam(h)
+        CheckNum(h.p.x, 41, "a SUB that takes a Box parameter calls a method of the member: the caller reads 41")
+        CheckNum(ptRuns - before2, 0, "passing a Box as a parameter runs no INIT of the member")
+    CATCH
+        Raised("5. a SUB that takes a Box parameter", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM src AS Box
+        DIM before3 AS INTEGER = ptRuns
+        DIM sameBox AS Box = src
+        CheckNum(ptRuns - before3, 0, "DIM AS Box = src makes no new instance: no INIT of the member runs")
+        CheckNum(sameBox.p.x, 7, "a Box stored in a variable by assignment: the member's x is 7")
+        sameBox.p.x = 60
+        CheckNum(src.p.x, 60, "a Box stored in a variable by assignment names the same instance")
+    CATCH
+        Raised("5. a Box stored in a variable by assignment", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM shelfMap AS MAP = {}
+        DIM inMap AS Box
+        shelfMap{"box"} = inMap
+        DIM back AS Box = shelfMap{"box"}
+        CheckNum(back.p.x, 7, "a Box read back from a field of a map: its member's x is 7")
+    CATCH
+        Raised("5. a Box in a field of a map", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 5. an instance made by a write through a chain of an own-kind member ----
+SUB TestChain()
+    TRY
+        DIM a AS Link
+        CheckText(TYPEOF(a.b), "OBJECT", "DIM a AS Link: the member of another type is an instance")
+        CheckNum(a.b.w, 0, "DIM a AS Link: the member of another type has its default 0")
+        CheckText(a.b.title, "", "DIM a AS Link: the member of another type has its default empty text")
+        a.nxt.b.w = 8
+        CheckNum(a.nxt.b.w, 8, "a.nxt.b.w = 8 is read back as 8")
+        CheckText(a.nxt.b.title, "", "the member behind the instance the chain made has its default empty text")
+        Check(ISNONE(a.nxt) = FALSE, "the write through the chain made a.nxt")
+        Check(ISNONE(a.nxt.nxt), "the own-kind member of the instance the chain made is empty")
+        CheckNum(a.b.w, 0, "the write through a.nxt.b leaves a.b at 0")
+        a.b.w = 1
+        CheckNum(a.nxt.b.w, 8, "a write to a.b leaves a.nxt.b at 8: two instances")
+    CATCH
+        Raised("5. a.nxt.b.w = 8", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM a2 AS Link
+        a2.nxt.num = 5
+        CheckNum(a2.nxt.num, 5, "a2.nxt.num = 5 is read back")
+        CheckText(TYPEOF(a2.nxt.b), "OBJECT", "an instance a write through a chain makes holds an instance of the member's type")
+        CheckNum(a2.nxt.b.w, 0, "the member of the instance the chain made has its default 0")
+        CheckText(a2.nxt.b.title, "", "the member of the instance the chain made has its default empty text")
+        a2.nxt.b.w = 2
+        CheckNum(a2.nxt.b.w, 2, "a later write through that member is read back")
+        DIM held AS Leaf = a2.nxt.b
+        held.title = "kept"
+        CheckText(a2.nxt.b.title, "kept", "a variable that took that member names the same instance")
+    CATCH
+        Raised("5. the member of an instance a chain made by writing a plain field", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM a3 AS Link
+        a3.nxt.nxt.num = 1
+        CheckText(TYPEOF(a3.nxt.b), "OBJECT", "two instances made by one chain: the first holds its member")
+        CheckText(TYPEOF(a3.nxt.nxt.b), "OBJECT", "two instances made by one chain: the second holds its member")
+        CheckNum(a3.nxt.nxt.b.w, 0, "two instances made by one chain: the second member's default is 0")
+        Check(ISNONE(a3.nxt.nxt.nxt), "two instances made by one chain: the third stays empty")
+        a3.nxt.nxt.b.w = 6
+        CheckNum(a3.nxt.b.w, 0, "a write to the second member leaves the first at 0")
+    CATCH
+        Raised("5. a chain two instances long", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM cells[2] AS Link
+        CheckText(TYPEOF(cells[0].b), "OBJECT", "an element of an array AS Link holds its member of another type")
+        cells[1].nxt.b.w = 8
+        CheckNum(cells[1].nxt.b.w, 8, "cells[1].nxt.b.w = 8 is read back as 8")
+        Check(ISNONE(cells[0].nxt), "the write through cells[1] makes nothing in cells[0]")
+        CheckNum(cells[1].b.w, 0, "the write through cells[1].nxt.b leaves cells[1].b at 0")
+    CATCH
+        Raised("5. a chain from an array cell", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' The member is an instance before anything is written through its owner:
+' a variable that took it and the owner name the same instance
+SUB TestInstanceBeforeWrite()
+    TRY
+        DIM r AS Rack
+        DIM heldSlot AS Slot = r.s
+        heldSlot.v = 21
+        CheckNum(r.s.v, 21, "a member with a parameter INIT taken into a variable first: a write through the variable is read through the owner")
+    CATCH
+        Raised("6. a variable that took the member with a parameter INIT before any write", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM a AS Link
+        DIM heldLeaf AS Leaf = a.b
+        heldLeaf.w = 22
+        CheckNum(a.b.w, 22, "the other-type member of a fresh Link taken into a variable first: a write through the variable is read through the owner")
+    CATCH
+        Raised("5. a variable that took a.b before any write", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM a2 AS Link
+        a2.nxt.num = 5
+        DIM heldLeaf2 AS Leaf = a2.nxt.b
+        heldLeaf2.w = 23
+        CheckNum(a2.nxt.b.w, 23, "the member of an instance a chain made taken into a variable first: a write through the variable is read through the chain")
+    CATCH
+        Raised("5. a variable that took the member of a chain-made instance before any write", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM racks[2] AS Rack
+        DIM heldSlot2 AS Slot = racks[1].s
+        heldSlot2.v = 24
+        CheckNum(racks[1].s.v, 24, "the member of the last array element taken into a variable first: a write through the variable is read through the element")
+        CheckNum(racks[0].s.v, 0, "that write leaves the member of the first element at 0")
+    CATCH
+        Raised("6. a variable that took the member of an array element before any write", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 6. a member whose type has an INIT with parameters ----
+SUB TestParamInitMember()
+    TRY
+        DIM before AS INTEGER = slotRuns
+        DIM r AS Rack
+        CheckNum(slotRuns - before, 0, "a member whose type has an INIT with parameters runs no INIT")
+        CheckText(TYPEOF(r.s), "OBJECT", "a member whose type has an INIT with parameters is an instance")
+        Check(ISNONE(r.s) = FALSE, "a member whose type has an INIT with parameters is not NONE")
+        CheckNum(r.s.v, 0, "that member has its members' defaults: the whole number is 0")
+        CheckText(r.s.title, "", "that member has its members' defaults: the text is empty")
+        Check(r.s.ratio = 0, "that member has its members' defaults: the DOUBLE is 0")
+        Check(r.s.flag = FALSE, "that member has its members' defaults: the BOOLEAN is FALSE")
+        CheckNum(r.s.Doubled(), 0, "a method answers on that member: Doubled() is 0")
+        r.s.v = 4
+        CheckNum(r.s.v, 4, "a write through that member is read back")
+        CheckNum(r.s.Doubled(), 8, "a method sees the written field: Doubled() is 8")
+        DIM r2 AS Rack
+        CheckNum(r2.s.v, 0, "a second owner has its own such member: v is 0")
+    CATCH
+        Raised("6. a member whose type has an INIT with parameters", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM before2 AS INTEGER = slotRuns
+        DIM ri AS RackInit
+        CheckNum(slotRuns - before2, 1, "the owner's INIT calling THIS.s.INIT(3) runs the member's INIT once")
+        CheckNum(ri.s.v, 3, "the owner's INIT calling THIS.s.INIT(3): the member's v is 3")
+        CheckText(ri.s.title, "set", "the owner's INIT calling THIS.s.INIT(3): the member's title is set")
+        CheckNum(ri.s.Doubled(), 6, "the owner's INIT calling THIS.s.INIT(3): Doubled() is 6")
+    CATCH
+        Raised("6. the owner's INIT calls THIS.s.INIT(3)", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM n AS INTEGER = 9
+        DIM before3 AS INTEGER = slotRuns
+        DIM ra AS RackArg(n)
+        CheckNum(ra.s.v, 9, "the owner's INIT hands its own parameter on: THIS.s.INIT(n) with n = 9")
+        DIM rb AS RackArg(n * 2)
+        CheckNum(rb.s.v, 18, "the owner's INIT hands on an expression: v is 18")
+        CheckNum(slotRuns - before3, 2, "two owners that call THIS.s.INIT run it twice")
+        DIM rc AS RackArg
+        CheckNum(rc.s.v, 0, "a bare DIM of that owner: its INIT does not run, the member has its default 0")
+        CheckText(TYPEOF(rc.s), "OBJECT", "a bare DIM of that owner: the member is an instance all the same")
+        CheckNum(slotRuns - before3, 2, "a bare DIM of that owner runs no INIT of the member")
+    CATCH
+        Raised("6. the owner's INIT hands a parameter on to THIS.s.INIT", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM racks[2] AS Rack
+        CheckText(TYPEOF(racks[1].s), "OBJECT", "the last element of an array AS Rack holds an instance of the member's type")
+        racks[0].s.v = 5
+        CheckNum(racks[1].s.v, 0, "elements of an array AS Rack have separate members")
+    CATCH
+        Raised("6. an array of owners of such a member", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 7. two members of the same type are two instances ----
+SUB TestPair()
+    TRY
+        DIM before AS INTEGER = ptRuns
+        initTrail = ""
+        DIM pr AS Pair
+        CheckNum(ptRuns - before, 2, "two members AS Pt in one owner: the INIT ran twice")
+        CheckText(initTrail, "Pt;Pt;", "two members AS Pt in one owner: two INIT runs recorded")
+        CheckNum(pr.a.x, 7, "two members AS Pt: the first holds 7")
+        CheckNum(pr.b.x, 7, "two members AS Pt: the last holds 7")
+        pr.a.x = 1
+        CheckNum(pr.b.x, 7, "a write to pr.a.x leaves pr.b.x at 7")
+        pr.b.tag = "other"
+        CheckText(pr.a.tag, "made", "a write to pr.b.tag leaves pr.a.tag at made")
+        pr.b.Bump()
+        CheckNum(pr.a.x * 10 + pr.b.x, 18, "pr.b.Bump() changes only pr.b: 1 and 8")
+        CheckNum(pr.a.Twice() + pr.b.Twice(), 18, "each member answers its own Twice(): 2 and 16")
+    CATCH
+        Raised("7. two members of the same type in one owner", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM b1 AS Box
+        DIM b2 AS Box
+        b1.p.x = 100
+        CheckNum(b2.p.x, 7, "two owners have separate members: a write to b1.p.x leaves b2.p.x at 7")
+        CheckNum(b1.p.Twice() - b2.p.Twice(), 186, "b1.p.Twice() is 200 and b2.p.Twice() is 14")
+    CATCH
+        Raised("7. two owners have separate members", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 8. a member of the type's own kind starts empty ----
+SUB TestOwnKind()
+    TRY
+        DIM a AS Link
+        Check(ISNONE(a.nxt), "DIM a AS Link makes no instance for a.nxt: ISNONE is TRUE")
+        Check(ISNONE(a.nxt.nxt), "a member behind a member that was never written answers NONE")
+        Check(ISNONE(a.nxt), "reading a.nxt.nxt made nothing: a.nxt is still NONE")
+        Check(ISNONE(a.b) = FALSE, "the member of another type beside it is constructed")
+        CheckNum(a.num, 0, "the plain member beside it has its default 0")
+        a.b.w = 3
+        Check(ISNONE(a.nxt), "a write through the member of another type makes no a.nxt")
+    CATCH
+        Raised("8. a member of the type's own kind starts empty", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM links[2] AS Link
+        Check(ISNONE(links[0].nxt), "the first element of an array AS Link: nxt is NONE")
+        Check(ISNONE(links[1].nxt), "the last element of an array AS Link: nxt is NONE")
+    CATCH
+        Raised("8. own-kind members of array elements start empty", ERRMSG$)
+    ENDTRY
+    TRY
+        DIM head AS Link
+        head.num = 1
+        head.nxt.num = 2
+        head.nxt.nxt.num = 3
+        DIM cur AS Link = head
+        DIM steps AS INTEGER = 0
+        DIM total AS INTEGER = 0
+        WHILE NOT ISNONE(cur) ANDALSO steps < 10
+            total = total + cur.num
+            steps = steps + 1
+            cur = cur.nxt
+        WEND
+        CheckNum(steps, 3, "ISNONE(cur) ends a walk over a list of 3 after 3 steps")
+        CheckNum(total, 6, "the walk over the list read 1, 2 and 3")
+    CATCH
+        Raised("8. a walk over a list ends at the empty member", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+' ---- 9. DISPOSE of a constructed member, interpreter only ----
+SUB UseLamp()
+    DIM lm AS Lamp
+    lm.w.id = 4
+    CheckText(dispTrail, "", "inside the SUB that made the owner nothing is disposed yet")
+ENDSUB
+
+SUB UseStand()
+    DIM st AS Stand
+    st.height = 2
+ENDSUB
+
+SUB UseChandelier()
+    DIM ch AS Chandelier
+ENDSUB
+
+SUB UseLampArray()
+    DIM lamps[2] AS Lamp
+ENDSUB
+
+SUB TestDispose()
+    TRY
+        dispTrail = ""
+        lampDisp = 0
+        wickDisp = 0
+        UseLamp()
+        CheckText(dispTrail, "Lamp;Wick;", "after the SUB returns: the owner's DISPOSE first, then the member's")
+        CheckNum(lampDisp, 1, "the owner's DISPOSE ran once")
+        CheckNum(wickDisp, 1, "the member's DISPOSE ran once")
+        dispTrail = ""
+        UseLamp()
+        CheckText(dispTrail, "Lamp;Wick;", "a second call: again the owner's DISPOSE first, then the member's")
+        CheckNum(lampDisp, 2, "a second call: the owner's DISPOSE ran twice in all")
+        CheckNum(wickDisp, 2, "a second call: the member's DISPOSE ran twice in all")
+    CATCH
+        Raised("9. DISPOSE of the member after the owner's", ERRMSG$)
+    ENDTRY
+    TRY
+        dispTrail = ""
+        wickDisp = 0
+        UseStand()
+        CheckText(dispTrail, "Wick;", "an owner without a DISPOSE of its own: the member's DISPOSE runs when the owner is released")
+        CheckNum(wickDisp, 1, "an owner without a DISPOSE of its own: the member's DISPOSE ran once")
+    CATCH
+        Raised("9. DISPOSE of the member of an owner without DISPOSE", ERRMSG$)
+    ENDTRY
+    TRY
+        dispTrail = ""
+        lampDisp = 0
+        wickDisp = 0
+        UseChandelier()
+        CheckText(dispTrail, "Chandelier;Lamp;Wick;", "three levels: each DISPOSE after its owner's")
+        CheckNum(lampDisp * 10 + wickDisp, 11, "three levels: the member's and the inner member's DISPOSE ran once each")
+    CATCH
+        Raised("9. DISPOSE three levels deep", ERRMSG$)
+    ENDTRY
+    TRY
+        dispTrail = ""
+        lampDisp = 0
+        wickDisp = 0
+        UseLampArray()
+        CheckNum(lampDisp, 2, "an array of 2 owners released: the owner's DISPOSE ran twice")
+        CheckNum(wickDisp, 2, "an array of 2 owners released: the member's DISPOSE ran twice")
+        Check(INSTR(dispTrail, "Lamp;") >= 0 ANDALSO INSTR(dispTrail, "Lamp;") < INSTR(dispTrail, "Wick;"), "an array of 2 owners released: an owner's DISPOSE comes before the first member's")
+    CATCH
+        Raised("9. DISPOSE of the members of array elements", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+TestInitRan()
+TestMethod()
+TestWrite()
+TestOrder()
+TestBareCrate()
+TestCrateWithArgs()
+TestArray()
+TestForms()
+TestChain()
+TestInstanceBeforeWrite()
+TestParamInitMember()
+TestPair()
+TestOwnKind()
+
+IF OS.FEATURE("INTERPRETER") THEN
+    TestDispose()
+ELSE
+    PRINT "interpreter-only: DISPOSE of a constructed member after its owner's"
+ENDIF
+
+' The same at the top level of the program, outside any SUB
+TRY
+    initTrail = ""
+    DIM topBox AS Box
+    CheckText(initTrail, "Pt;Box;", "top level DIM AS Box: the member's INIT, then the owner's")
+    CheckNum(topBox.p.x, 7, "top level DIM AS Box: topBox.p.x is 7")
+    CheckNum(topBox.seen, 7, "top level DIM AS Box: the owner's INIT read 7")
+    CheckNum(topBox.p.Twice(), 14, "top level DIM AS Box: topBox.p.Twice() is 14")
+    topBox.p.x = 12
+    CheckNum(topBox.p.Twice(), 24, "top level: topBox.p.x = 12 is read back by the method as 24")
+CATCH
+    Raised("top level DIM AS Box", ERRMSG$)
+ENDTRY
+
+TRY
+    initTrail = ""
+    DIM topCrate AS Crate
+    CheckText(initTrail, "Pt;Box;", "top level bare DIM AS Crate: Pt.INIT, then Box.INIT, no Crate.INIT")
+    CheckNum(topCrate.b.p.x, 7, "top level bare DIM AS Crate: topCrate.b.p.x is 7")
+    initTrail = ""
+    DIM topCrate5 AS Crate(5)
+    CheckText(initTrail, "Pt;Box;Crate;", "top level DIM AS Crate(5): Pt.INIT, Box.INIT, Crate.INIT")
+    CheckNum(topCrate5.weight * 100 + topCrate5.seen, 507, "top level DIM AS Crate(5): weight 5, the member read as 7")
+CATCH
+    Raised("top level DIM AS Crate", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM topBoxes[2] AS Box
+    topBoxes[1].p.x = 3
+    CheckNum(topBoxes[0].p.x * 10 + topBoxes[1].p.x, 73, "top level array AS Box: separate members, 7 and 3")
+    DIM topMade AS Box = MakeBox()
+    CheckNum(topMade.p.x, 7, "top level DIM AS Box = MakeBox(): the member's x is 7")
+    DIM topLink AS Link
+    Check(ISNONE(topLink.nxt), "top level DIM AS Link: nxt starts empty")
+    topLink.nxt.b.w = 8
+    CheckNum(topLink.nxt.b.w, 8, "top level: topLink.nxt.b.w = 8 is read back as 8")
+    DIM topRack AS Rack
+    CheckNum(topRack.s.v, 0, "top level DIM AS Rack: the member with a parameter INIT has its default 0")
+    DIM topPair AS Pair
+    topPair.a.x = 2
+    CheckNum(topPair.b.x, 7, "top level DIM AS Pair: two instances")
+CATCH
+    Raised("top level array, FUNC answer, chain, parameter INIT member, pair", ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
