@@ -657,7 +657,7 @@ tests/regression/test_squad_compiled_recv_map_into_array_cell_is_0.jdb	PASS	PASS
 tests/regression/test_squad_compiled_self_typed_member_write.jdb	PASS	PASS	OK
 tests/regression/test_squad_compiled_txtwriter_encoding_cuts_at_nul.jdb	PASS	PASS	OK
 tests/regression/test_squad_compiled_unknown_encoding_name_accepted.jdb	PASS	PASS	OK
-tests/regression/test_squad_compiled_unknown_module_name_read_as_zero.jdb	FAIL	TIMEOUT	BOTH_RED
+tests/regression/test_squad_compiled_unknown_module_name_read_as_zero.jdb	PASS	PASS	NONDET
 tests/regression/test_squad_compiled_zeros_ones_shape_value.jdb	PASS	PASS	OK
 tests/regression/test_squad_count_text_value_native.jdb	PASS	PASS	OK
 tests/regression/test_squad_csvreader_drops_cr_in_quoted_field.jdb	PASS	PASS	OK
@@ -893,7 +893,7 @@ tests/variant/repro/t1170.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1171.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1172.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1186.jdb	OK	-	INTERP_ONLY
-tests/variant/repro/t1189.jdb	FAIL:1	-	INTERP_RED
+tests/variant/repro/t1189.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1191.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1220.jdb	OK	-	INTERP_ONLY
 tests/variant/repro/t1235.jdb	OK	-	INTERP_ONLY

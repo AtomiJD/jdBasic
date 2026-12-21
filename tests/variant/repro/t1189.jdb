@@ -1,7 +1,7 @@
 OPTION "EXPLICIT"
-FUNC Nothing()
+FUNC NoneAnswer()
     RETURN NONE
 ENDFUNC
-PRINT TYPEOF(Nothing())
-DIM r = Nothing()
+PRINT TYPEOF(NoneAnswer())
+DIM r = NoneAnswer()
 PRINT TYPEOF(r); " "; ISNONE(r); " "; r
