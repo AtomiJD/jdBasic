@@ -1,0 +1,28 @@
+' IMPORT helper of test_1789_empty_func_body.jdb: module FUNCs and a SUB
+' without a statement.
+EXPORT MODULE TEST_1789_MOD
+
+FUNC HiddenBlank$() AS STRING
+ENDFUNC
+
+EXPORT FUNC ModBlank() AS STRING
+ENDFUNC
+
+EXPORT FUNC ModBlankD$()
+ENDFUNC
+
+EXPORT FUNC ModBlankOf(s AS STRING) AS STRING
+ENDFUNC
+
+EXPORT SUB ModQuiet()
+ENDSUB
+
+EXPORT FUNC ModVia() AS STRING
+    RETURN HiddenBlank$() + "v"
+ENDFUNC
+
+EXPORT FUNC ModSwitch(k AS INTEGER) AS STRING
+    SWITCH k
+    ENDSWITCH
+    RETURN "m" + STR$(k)
+ENDFUNC

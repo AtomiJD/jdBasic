@@ -1,0 +1,395 @@
+' A FUNC, SUB or TYPE method without a statement compiles and runs. A FUNC
+' that answers text and ends without RETURN answers the empty text; one
+' declared AS VARIANT answers NONE. A block without a statement (IF arm,
+' loop body, CASE, TRY, CATCH, FINALLY) and a SWITCH without a CASE do
+' nothing.
+OPTION "EXPLICIT"
+IMPORT TEST_1789_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM initRuns AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+ENDTYPE
+
+TYPE Bx
+    x AS INTEGER
+    nm AS STRING
+    SUB INIT()
+    ENDSUB
+    SUB DISPOSE()
+    ENDSUB
+    SUB Quiet()
+    ENDSUB
+    FUNC Txt() AS STRING
+    ENDFUNC
+    FUNC TxtD$()
+    ENDFUNC
+    FUNC TxtOf(s AS STRING) AS STRING
+    ENDFUNC
+ENDTYPE
+
+FUNC BlankD$() AS STRING
+ENDFUNC
+
+FUNC BlankS() AS STRING
+ENDFUNC
+
+FUNC BlankBare$()
+ENDFUNC
+
+FUNC BlankOf(s AS STRING) AS STRING
+ENDFUNC
+
+FUNC BlankOfNum(n AS INTEGER) AS STRING
+ENDFUNC
+
+FUNC EmptyInt() AS INTEGER
+ENDFUNC
+
+FUNC EmptyDbl() AS DOUBLE
+ENDFUNC
+
+FUNC EmptyBool() AS BOOLEAN
+ENDFUNC
+
+FUNC EmptyVar() AS VARIANT
+ENDFUNC
+
+' Declared only: these compile.
+FUNC EmptyArr() AS ARRAY
+ENDFUNC
+
+FUNC EmptyMap() AS MAP
+ENDFUNC
+
+FUNC EmptyDate() AS DATE
+ENDFUNC
+
+FUNC EmptyPt() AS Pt
+ENDFUNC
+
+SUB Quiet()
+ENDSUB
+
+SUB QuietOf(n AS INTEGER, s AS STRING)
+ENDSUB
+
+ASYNC FUNC AsyncBlank() AS STRING
+ENDFUNC
+
+FUNC OnlyComment() AS STRING
+    ' no statement
+ENDFUNC
+
+FUNC OnlyRem() AS STRING
+    REM no statement
+ENDFUNC
+
+FUNC OnlyTry() AS STRING
+    TRY
+    ENDTRY
+ENDFUNC
+
+FUNC OnlyTryCatch() AS STRING
+    TRY
+    CATCH
+    ENDTRY
+ENDFUNC
+
+FUNC OnlyTryFinally() AS STRING
+    TRY
+    FINALLY
+    ENDTRY
+ENDFUNC
+
+FUNC OnlyTryAll() AS STRING
+    TRY
+    CATCH
+    FINALLY
+    ENDTRY
+ENDFUNC
+
+FUNC NestedEmpty() AS STRING
+    IF TRUE THEN
+        TRY
+        FINALLY
+        ENDTRY
+    ENDIF
+ENDFUNC
+
+FUNC OneOrNothing(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "one"
+ENDFUNC
+
+FUNC TryOrNothing(k AS INTEGER) AS STRING
+    TRY
+        IF k = 1 THEN RETURN "t" + STR$(k)
+    FINALLY
+    ENDTRY
+ENDFUNC
+
+FUNC Wrap(s AS STRING) AS STRING
+    RETURN "<" + s + ">"
+ENDFUNC
+
+FUNC Apply(f AS VARIANT, s AS STRING) AS STRING
+    RETURN "<" + f(s) + ">"
+ENDFUNC
+
+FUNC Inner() AS STRING
+    DIM loc AS STRING = BlankD$()
+    RETURN "a" + BlankD$() + loc + BlankOf(loc) + "b"
+ENDFUNC
+
+FUNC EmptySwitch(k AS INTEGER) AS STRING
+    SWITCH k
+    ENDSWITCH
+    RETURN "after" + STR$(k)
+ENDFUNC
+
+SUB SwitchLast(s AS STRING)
+    initRuns = initRuns + 1
+    SWITCH s + "a"
+    ENDSWITCH
+ENDSUB
+
+FUNC EmptyBlocks(k AS INTEGER) AS STRING
+    DIM j AS INTEGER
+    DIM it AS VARIANT
+    IF k = 3 THEN
+    ELSEIF k = 4 THEN
+    ELSE
+    ENDIF
+    FOR j = 1 TO 2
+    NEXT j
+    FOR EACH it IN [1, 2]
+    NEXT it
+    WHILE k < 0
+    WEND
+    DO WHILE k < 0
+    LOOP
+    DO
+    LOOP UNTIL k > 0
+    SWITCH k
+    CASE 1
+    CASE 3
+    DEFAULT
+    ENDSWITCH
+    TRY
+        THROW "x"
+    CATCH
+    FINALLY
+    ENDTRY
+    RETURN "blocks" + STR$(j)
+ENDFUNC
+
+SUB InSub(given AS STRING)
+    DIM s AS STRING = BlankD$() + "q"
+    Check(s = "q", "an empty text FUNC joined in a SUB local")
+    Check(LEN(BlankS()) = 0, "LEN of an empty text FUNC inside a SUB is 0")
+    Check(given = "", "the answer of an empty text FUNC passed as a parameter is the empty text")
+    Check(TYPEOF(given) = "STRING", "the answer of an empty text FUNC passed as a parameter is a string")
+    DIM b AS Bx
+    b.Quiet()
+    DIM t AS STRING = b.Txt()
+    Check(t = "", "an empty text method answers the empty text")
+    Check(TYPEOF(b.Txt()) = "STRING", "an empty text method answers a string")
+    Check(b.TxtD$() = "", "an empty method named with $ answers the empty text")
+    Check("a" + b.TxtOf("zz") + "b" = "ab", "an empty text method with a parameter joins as the empty text")
+ENDSUB
+
+' every text form answers the empty text
+DIM a AS STRING = BlankD$()
+Check(LEN(a) = 0, "FUNC name$ AS STRING without a statement: LEN is 0")
+Check(a = "", "FUNC name$ AS STRING without a statement answers the empty text")
+Check(TYPEOF(BlankD$()) = "STRING", "FUNC name$ AS STRING without a statement answers a string")
+Check(TYPEOF(BlankS()) = "STRING", "FUNC AS STRING without a statement answers a string")
+Check(BlankS() = "", "FUNC AS STRING without a statement answers the empty text")
+Check(TYPEOF(BlankBare$()) = "STRING", "FUNC name$ without a statement answers a string")
+Check(LEN(BlankBare$()) = 0, "FUNC name$ without a statement: LEN is 0")
+Check(BlankOf("zz") = "", "an empty text FUNC with a text parameter answers the empty text")
+Check(BlankOfNum(5) = "", "an empty text FUNC with a number parameter answers the empty text")
+
+' the other kinds, kept in a variable of their kind
+DIM ei AS INTEGER = EmptyInt()
+Check(ei = 0, "an empty FUNC AS INTEGER kept in an INTEGER is 0")
+DIM ed AS DOUBLE = EmptyDbl()
+Check(ed = 0, "an empty FUNC AS DOUBLE kept in a DOUBLE is 0")
+DIM eb AS BOOLEAN = EmptyBool()
+Check(NOT eb, "an empty FUNC AS BOOLEAN kept in a BOOLEAN is FALSE")
+DIM ev AS VARIANT = EmptyVar()
+Check(TYPEOF(ev) = "NONE", "an empty FUNC AS VARIANT kept in a VARIANT is NONE")
+Check(TYPEOF(EmptyVar()) = "NONE", "an empty FUNC AS VARIANT answers NONE")
+
+' in expressions, cells, map values and as an argument
+Check("x" + BlankD$() + "y" = "xy", "an empty text FUNC inside a concatenation")
+Check(Wrap(BlankD$()) = "<>", "an empty text FUNC as an argument")
+Check(Wrap(BlankOf("zz")) = "<>", "an empty text FUNC with a parameter as an argument")
+Check(Inner() = "ab", "an empty text FUNC called inside a FUNC")
+DIM m AS MAP = {"k": BlankD$()}
+Check(TYPEOF(m{"k"}) = "STRING", "an empty text FUNC as a map value is a string")
+Check(m{"k"} = "", "an empty text FUNC as a map value is the empty text")
+DIM lst AS ARRAY = [BlankD$(), "x"]
+Check(LEN(lst[0]) = 0, "an empty text FUNC as an array cell: LEN is 0")
+Check(lst[0] + lst[1] = "x", "an empty text FUNC as an array cell joins")
+IF BlankD$() = "" THEN
+    Check(TRUE, "an empty text FUNC compared in an IF")
+ELSE
+    Check(FALSE, "an empty text FUNC compared in an IF")
+ENDIF
+InSub(BlankD$())
+
+' as a function reference
+DIM picked AS ARRAY = SELECT(BlankOf@, ["a", "b", "c"])
+Check(LEN(picked) = 3, "SELECT with an empty text FUNC answers 3 cells")
+Check(TYPEOF(picked[0]) = "STRING", "a cell of SELECT with an empty text FUNC is a string")
+Check(JOIN(picked, "|") = "||", "the cells of SELECT with an empty text FUNC are empty texts")
+DIM fromNums AS ARRAY = SELECT(BlankOfNum@, [1, 2])
+Check(JOIN(fromNums, "|") = "|", "SELECT of an empty text FUNC over numbers answers empty texts")
+Check(Apply(BlankOf@, "x") = "<>", "an empty text FUNC called through a parameter")
+DIM held AS VARIANT = BlankOf@
+Check("[" + held("y") + "]" = "[]", "an empty text FUNC called through a variable")
+Check("p" + ("q" |> BlankOf) + "r" = "pr", "an empty text FUNC in a pipe")
+
+' SUBs and TYPE methods
+Quiet()
+QuietOf(1, "x")
+DIM g AS Bx
+g.Quiet()
+Check(LEN(g.Txt() + "a") = 1, "an empty text method of a global joins")
+Check(g.x = 0, "a TYPE with an empty INIT has its member at 0")
+
+' ASYNC
+DIM task AS VARIANT = AsyncBlank()
+DIM got AS VARIANT = AWAIT task
+Check(TYPEOF(got) = "STRING", "AWAIT of an empty ASYNC text FUNC is a string")
+Check(got = "", "AWAIT of an empty ASYNC text FUNC is the empty text")
+
+' module
+DIM ma AS STRING = TEST_1789_MOD.ModBlank()
+Check(ma = "", "an empty text FUNC of a module answers the empty text")
+Check(TYPEOF(TEST_1789_MOD.ModBlank()) = "STRING", "an empty text FUNC of a module answers a string")
+Check(LEN(TEST_1789_MOD.ModBlankD$()) = 0, "an empty FUNC name$ of a module: LEN is 0")
+Check("a" + TEST_1789_MOD.ModBlankOf("zz") + "b" = "ab", "an empty text FUNC of a module with a parameter joins")
+TEST_1789_MOD.ModQuiet()
+Check(TEST_1789_MOD.ModVia() = "v", "a module FUNC joins an empty text FUNC of the module")
+Check(TEST_1789_MOD.ModSwitch(2) = "m2", "a module FUNC goes on after a SWITCH without a CASE")
+DIM modCells AS ARRAY = SELECT(TEST_1789_MOD.ModBlankOf@, ["a", "b"])
+Check(JOIN(modCells, "|") = "|", "SELECT with an empty text FUNC of a module answers empty texts")
+
+' a body of a comment or of empty blocks only
+Check(OnlyComment() = "", "a text FUNC of one comment answers the empty text")
+Check(OnlyRem() = "", "a text FUNC of one REM answers the empty text")
+Check(OnlyTry() = "", "a text FUNC of an empty TRY answers the empty text")
+Check(OnlyTryCatch() = "", "a text FUNC of an empty TRY CATCH answers the empty text")
+Check(OnlyTryFinally() = "", "a text FUNC of an empty TRY FINALLY answers the empty text")
+Check(OnlyTryAll() = "", "a text FUNC of an empty TRY CATCH FINALLY answers the empty text")
+Check(NestedEmpty() = "", "a text FUNC of nested empty blocks answers the empty text")
+Check(OneOrNothing(1) = "one", "a text FUNC with a RETURN in an IF answers it")
+Check(OneOrNothing(2) = "", "a text FUNC that passes its only RETURN answers the empty text")
+Check(TryOrNothing(1) = "t1", "a text FUNC with a RETURN in a TRY answers it")
+Check(TryOrNothing(2) = "", "a text FUNC that passes its RETURN in a TRY answers the empty text")
+
+' blocks without a statement
+DIM n AS INTEGER = 3
+DIM i AS INTEGER
+DIM c AS INTEGER = 0
+DIM cell AS VARIANT
+IF n = 3 THEN
+ENDIF
+IF n = 4 THEN
+ELSE
+ENDIF
+IF n = 4 THEN
+ELSEIF n = 3 THEN
+ELSE
+ENDIF
+FOR i = 1 TO 3
+NEXT i
+Check(i = 4, "a FOR without a statement counts to its end")
+WHILE c > 0
+WEND
+DO WHILE c > 0
+LOOP
+DO
+LOOP UNTIL c = 0
+DO UNTIL c = 0
+LOOP
+FOR EACH cell IN [1, 2]
+NEXT cell
+SWITCH n
+CASE 1
+CASE 3
+DEFAULT
+ENDSWITCH
+TRY
+ENDTRY
+TRY
+CATCH
+ENDTRY
+TRY
+FINALLY
+ENDTRY
+TRY
+CATCH
+FINALLY
+ENDTRY
+DIM caught AS INTEGER = 0
+TRY
+    THROW "x"
+CATCH
+ENDTRY
+caught = caught + 1
+TRY
+    TRY
+        THROW "y"
+    FINALLY
+    ENDTRY
+CATCH
+    caught = caught + 1
+ENDTRY
+Check(caught = 2, "an empty CATCH handles and an empty FINALLY passes the error on")
+Check(EmptyBlocks(3) = "blocks3", "a FUNC of blocks without a statement reaches its RETURN")
+
+' SWITCH without a CASE
+SWITCH n
+ENDSWITCH
+FOR i = 1 TO 3
+    SWITCH i
+    ENDSWITCH
+    c = c + i
+NEXT i
+Check(c = 6, "a SWITCH without a CASE inside a loop goes on")
+IF n = 3 THEN
+    SWITCH EmptySwitch(1)
+    ENDSWITCH
+    c = c + 1
+ENDIF
+Check(c = 7, "a SWITCH without a CASE inside an IF goes on")
+Check(EmptySwitch(2) = "after2", "a FUNC goes on after a SWITCH without a CASE")
+SwitchLast("q")
+Check(initRuns = 1, "a SUB that ends in a SWITCH without a CASE returns")
+
+' many calls: the heap of a compiled program stays whole
+DIM acc AS STRING = ""
+FOR i = 1 TO 2000
+    acc = BlankD$()
+    acc = acc + BlankOf("p") + OnlyTryAll() + g.Txt()
+    acc = acc + TEST_1789_MOD.ModBlank()
+NEXT i
+Check(acc = "", "2000 rounds of empty text FUNCs leave the empty text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

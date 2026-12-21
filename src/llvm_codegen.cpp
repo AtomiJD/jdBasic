@@ -15652,6 +15652,9 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
         if (next_bb != merge_bb)
             LLVMPositionBuilderAtEnd(builder, next_bb);
     }
+    // A SWITCH without any CASE or DEFAULT goes straight on.
+    if (stmt.branches.empty() && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+        LLVMBuildBr(builder, merge_bb);
     switch_exits.pop_back();
     switch_nest_depths.pop_back();
     LLVMPositionBuilderAtEnd(builder, merge_bb);
@@ -31360,8 +31363,9 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
             static const std::unordered_set<std::string> none;
             owned = oit == owned_locals_by_fn.end() ? &none : &oit->second;
 
-            bool ok = !fn->body.empty() && fn->body.back() &&
-                      fn->body.back()->kind == StmtKind::RETURN;
+            bool ends_in_return = !fn->body.empty() && fn->body.back() &&
+                                  fn->body.back()->kind == StmtKind::RETURN;
+            bool ok = ends_in_return;
             bool all_copied = false, saw_wait = false;
             std::function<void(const Stmt&, bool)> walk = [&](const Stmt& s, bool waits) {
                 if (!ok) return;
@@ -31377,7 +31381,7 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
                     for (auto& b : br.body) if (b) walk(*b, waits);
             };
             for (auto& b : fn->body) if (b) walk(*b, false);
-            if (!ok && fn->body.back()->kind == StmtKind::RETURN) {
+            if (!ok && ends_in_return) {
                 // Every answer copied: a RETURN that waits for a FINALLY must not
                 // hand back a text FINALLY can free, and the caller frees each copy.
                 ok = true;
