@@ -143,6 +143,14 @@ std::atomic<int> g_async_next_id{1};
 // ctor/dtor lets nested VMs (REPL, EXECUTE) work correctly.
 thread_local VM* g_active_vm = nullptr;
 
+// A member its TYPE declares as text: the compiler leaves a function named
+// TYPE.MEMBER.__TEXT__ for each.
+bool VM::is_text_member(ObjectObj* obj, const std::string& member) const {
+    Value* tv = obj->get("__TYPE__");
+    if (!tv || tv->type != ValueType::STRING) return false;
+    return function_exists(tv->as_string()->data + "." + member + ".__TEXT__");
+}
+
 static void vm_heap_dispose_hook(HeapObject* o) {
     if (!o || !g_active_vm) return;
     auto* obj = dynamic_cast<ObjectObj*>(o);
@@ -1426,6 +1434,8 @@ void VM::run() {
                     if (cur.as_com())
                         throw std::runtime_error("COM: Unknown member '" + field + "'");
 #endif
+                    if (new_val.type == ValueType::NONE && is_text_member(cur.as_object(), field))
+                        new_val = Value::make_string("");
                     Value* old_val = cur.as_object()->get(field);
                     bool changed = !old_val || !values_equal(*old_val, new_val);
                     cur.as_object()->set(field, std::move(new_val));
@@ -2706,7 +2716,12 @@ void VM::run() {
                 if (com_try_set_field(container, idx.to_string(), val)) { /* COM set */ }
                 else
 #endif
-                container.as_object()->set(idx.to_string(), std::move(val));
+                {
+                    std::string key = idx.to_string();
+                    if (val.type == ValueType::NONE && is_text_member(container.as_object(), key))
+                        val = Value::make_string("");
+                    container.as_object()->set(key, std::move(val));
+                }
             } else {
                 throw std::runtime_error("Cannot index-assign into this type");
             }
@@ -2745,6 +2760,8 @@ void VM::run() {
 #ifdef COM
                 if (com_try_set_field(obj_val, field, val)) { break; }
 #endif
+                if (val.type == ValueType::NONE && is_text_member(obj_val.as_object(), field))
+                    val = Value::make_string("");
                 obj_val.as_object()->set(field, std::move(val));
             } else {
                 throw std::runtime_error("Cannot set field on non-object");
@@ -2806,6 +2823,17 @@ void VM::run() {
             if (frame().ip > 0)
                 err_line = frame().chunk->line_at(frame().ip - 1);
             throw std::runtime_error(msg.to_string());
+        }
+
+        case OpCode::NONE_TO_TEXT:
+            if (peek().type == ValueType::NONE) { pop(); push(Value::make_string("")); }
+            break;
+
+        case OpCode::VAR_NONE_TO_TEXT: {
+            size_t abs_slot = frame().stack_base + read_u16();
+            if (abs_slot < sp && stack[abs_slot].type == ValueType::NONE)
+                stack[abs_slot] = Value::make_string("");
+            break;
         }
 
         case OpCode::ERR_HOLD: {

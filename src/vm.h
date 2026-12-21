@@ -300,6 +300,7 @@ public:
     // storage below.
     const NativeEntry* native_find(const std::string& name) const;
     bool is_native(const std::string& name) const { return native_find(name) != nullptr; }
+    bool is_text_member(ObjectObj* obj, const std::string& member) const;
     bool function_exists(const std::string& name) const {
         return native_find(name) != nullptr || func_map.count(name) > 0;
     }

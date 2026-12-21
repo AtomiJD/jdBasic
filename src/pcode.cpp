@@ -85,7 +85,7 @@ bool get_str(std::istream& i, std::string& s, uint32_t cap) {
 // The opcode set the file was built against. Adding an opcode changes
 // the count and an older file is refused; reordering the existing ones
 // does not, which is what the format revision beside it is for.
-uint32_t opcode_count() { return (uint32_t)OpCode::ERR_PASS_ON + 1u; }
+uint32_t opcode_count() { return (uint32_t)OpCode::VAR_NONE_TO_TEXT + 1u; }
 
 bool write_value(std::ostream& o, const Value& v, std::string& err) {
     put_u8(o, (uint8_t)v.type);
@@ -357,6 +357,7 @@ bool verify_chunk(const Chunk& c, const std::vector<uint32_t>& natives, std::str
             case OpCode::LOAD_CONST:
                 ok = constant(u16(ip + 1), ip); break;
             case OpCode::LOAD_VAR: case OpCode::STORE_VAR: case OpCode::LOAD_VAR_RETURN:
+            case OpCode::VAR_NONE_TO_TEXT:
             case OpCode::LOAD_GLOBAL: case OpCode::STORE_GLOBAL:
             case OpCode::MARK_CONST: case OpCode::INPUT_VAR:
                 ok = name(u16(ip + 1), ip); break;

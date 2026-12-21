@@ -1300,7 +1300,6 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_typeof_tag", "__typeof_tag", i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_typeof_f64", "__typeof_f64", i8_ptr_type, {f64_type}, JD_TAG_STR);
     reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_mark_none", "__str_mark_none", void_type, {i8_ptr_type}, -1);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
     reg("jdb_val_is_udt", "__val_is_udt", i64_type, {i64_type, i64_type}, JD_TAG_I64);
     reg("jdb_val_is_array", "__val_is_array", i32_type, {i64_type, i32_type}, JD_TAG_I64);
@@ -9274,7 +9273,8 @@ void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_n
 // After emit_dispose_cleanup, which has run DISPOSE already.
 void LLVMCodegen::udt_set_text(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
                                const Expr& src) {
-    LLVMValueRef text = to_string_ptr(val);
+    LLVMValueRef text = val.tag == JD_TAG_RUNTIME && val.runtime_tag
+        ? runtime_slot_text(val) : to_string_ptr(val);
     auto& set_fn = runtime_funcs["__udt_set_str"];
     LLVMValueRef args[] = { obj, field, text };
     LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
@@ -9285,16 +9285,8 @@ void LLVMCodegen::udt_set_text(LLVMValueRef obj, LLVMValueRef field, const Typed
         LLVMValueRef d[] = { text };
         LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
     } else if (val.tag == JD_TAG_RUNTIME && val.runtime_tag && !std::getenv("JDB_NO_STROWN")) {
-        // coerce_to renders every kind but a text, an array, a map and a VM
-        // value into a new buffer, which the member has copied.
-        auto tag_is = [&](int t) {
-            return LLVMBuildICmp(builder, LLVMIntEQ, val.runtime_tag, LLVMConstInt(i32_type, t, 0), "mem_tag_is");
-        };
-        LLVMValueRef kept = LLVMBuildOr(builder,
-            LLVMBuildOr(builder, tag_is(JD_TAG_STR), tag_is(JD_TAG_ARR), "mem_kept"),
-            LLVMBuildOr(builder, tag_is(JD_TAG_NATIVE_MAP), tag_is(JD_TAG_VM_HANDLE), "mem_kept"),
-            "mem_kept");
-        drop_made_text(text, LLVMBuildNot(builder, kept, "mem_made"));
+        // A buffer rendered for this store has been copied by the member.
+        drop_made_text(text, slot_text_is_made(val.runtime_tag));
         drop_read_temp(val, false);
     }
 }
@@ -9754,10 +9746,14 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
 
     // If no terminator yet, branch to the unified exit block. The implicit
-    // return is zero for numeric funcs and nullptr for ptr funcs.
+    // return is zero for numeric funcs, the empty text for text funcs and
+    // nullptr for the other ptr funcs.
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
         if (current_retval_alloca) {
             LLVMValueRef fallthrough = LLVMConstNull(ret_ty);
+            auto uf = user_functions.find(current_fn_name);
+            if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
+                fallthrough = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
             if (ret_ty == dyn_ret_ty()) {
                 LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
                                            LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
@@ -9990,6 +9986,25 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         {
             auto uf = user_functions.find(current_fn_name);
             str_fn = uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR;
+        }
+        // A text FUNC never answers NONE: it answers the empty text.
+        if (str_fn && ret_ty == i8_ptr_type && rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
+            LLVMBasicBlockRef bb_none = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.none");
+            LLVMBasicBlockRef bb_rest = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.value");
+            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "ret_isnone"), bb_none, bb_rest);
+            LLVMPositionBuilderAtEnd(builder, bb_none);
+            bool fresh = return_text_fresh;
+            std::vector<LLVMValueRef> hand_back = hand_back_after_finally;
+            LLVMValueRef empty = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
+            if (fresh) {
+                auto& own = runtime_funcs["__str_own"];
+                empty = LLVMBuildCall2(builder, own.fn_type, own.fn, &empty, 1, "ret_empty_own");
+            }
+            emit_return_through(empty);
+            return_text_fresh = fresh;
+            hand_back_after_finally = hand_back;
+            LLVMPositionBuilderAtEnd(builder, bb_rest);
         }
         // Only a read of a variable lends its text; a call or an expression
         // hands over a text of its own.
@@ -10256,7 +10271,12 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         { LLVMValueRef ret_out = coerce_to(rv, ret_ty); emit_return_through(ret_out); }
     } else {
-        { LLVMValueRef ret_out = nullptr; emit_return_through(ret_out); }
+        // A bare RETURN in a text FUNC answers the empty text.
+        LLVMValueRef ret_out = nullptr;
+        auto uf = user_functions.find(current_fn_name);
+        if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
+            ret_out = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
+        emit_return_through(ret_out);
     }
 }
 
@@ -11160,6 +11180,10 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // RAII auto-restores the outer caller's hint on scope exit, so an
         // assignment buried inside an expression context can never clobber
         // an outer frame's pending hint.
+        // A cell read into a text slot answers with the cell's own tag: the
+        // store below makes the empty text of NONE.
+        if (rhs_leaf_hint == JD_TAG_STR && stmt.expr && stmt.expr->kind == ExprKind::INDEX)
+            rhs_leaf_hint = JD_TAG_RUNTIME;
         ScopedLeafTag _lt(this, rhs_leaf_hint);
         if (stmt.expr->kind == ExprKind::LITERAL_STRING) {
             // A text variable holds the text even when it names a FUNC.
@@ -11232,17 +11256,6 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             return false;
         };
         if (can_raise(*stmt.expr)) emit_err_check();
-    }
-
-    // A plain assignment of a map read to a text variable keeps an absent
-    // key as NONE, which TYPEOF reports; the declaration's own text stays text.
-    if (stmt.kind != StmtKind::DIM && stmt.expr && stmt.expr->kind == ExprKind::INDEX &&
-        rhs.tag == JD_TAG_STR && rhs.owned) {
-        VarInfo* mv = lookup_var(stmt.var_name);
-        if (mv && mv->tag == JD_TAG_STR) {
-            auto& mark = runtime_funcs["__str_mark_none"];
-            LLVMBuildCall2(builder, mark.fn_type, mark.fn, &rhs.val, 1, "");
-        }
     }
 
     // The referenced function is an LLVM constant right here; once it has been
@@ -12993,6 +13006,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     TypedValue rhs{ nullptr, JD_TAG_F64 };
     int fr_ret_tag = -1;
     {
+        if (dim_leaf_hint == JD_TAG_STR && stmt.expr && stmt.expr->kind == ExprKind::INDEX)
+            dim_leaf_hint = JD_TAG_RUNTIME;
         ScopedLeafTag _lt(this, dim_leaf_hint);
         // `DIM f = Name@` binds the uniform wrapper of the referenced FUNC or
         // builtin, so a call through the variable has a function to reach.
@@ -15736,10 +15751,13 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     LLVMBuildStore(builder, LLVMConstInt(i64_type, 0, 0), idx_vi.alloca_val);
 
     // Loop variables - fresh locals in the current scope: a number slot on
-    // the direct loop, a string slot for a name ending in $, otherwise a
-    // runtime-tagged slot that carries each element's own kind.
+    // the direct loop, a string slot for a name ending in $ or declared
+    // AS STRING, otherwise a runtime-tagged slot that carries each element's
+    // own kind.
     auto make_loop_var = [&](const std::string& name, int number_tag) -> VarInfo* {
-        bool sigil_str = !name.empty() && name.back() == '$';
+        VarInfo* declared = name.empty() ? nullptr : lookup_var(name);
+        bool sigil_str = (!name.empty() && name.back() == '$') ||
+                         (declared && declared->tag == JD_TAG_STR);
         int tag = numeric ? number_tag : (sigil_str ? JD_TAG_STR : JD_TAG_RUNTIME);
         VarInfo* v = &create_var(name, tag);
         if (tag == JD_TAG_RUNTIME) {
@@ -15891,7 +15909,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
             LLVMValueRef ktag = LLVMBuildCall2(builder, gk.fn_type, gk.fn, kargs, 5, "fe_ktag");
             LLVMValueRef kbits = LLVMBuildLoad2(builder, i64_type, kout, "fe_kbits");
             if (key_vi->tag == JD_TAG_STR) {
-                LLVMBuildStore(builder, runtime_to_str(kbits, ktag), key_vi->alloca_val);
+                LLVMBuildStore(builder, runtime_to_str(kbits, ktag, ""), key_vi->alloca_val);
             } else {
                 LLVMBuildStore(builder, kbits, key_vi->alloca_val);
                 LLVMBuildStore(builder, ktag, key_vi->runtime_tag_alloca);
@@ -15903,7 +15921,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         LLVMValueRef ebits = LLVMBuildLoad2(builder, i64_type, out, "fe_ebits");
         emit_cell_out(ebits, etag);
         if (iter_tag == JD_TAG_STR) {
-            LLVMBuildStore(builder, runtime_to_str(ebits, etag), var_vi->alloca_val);
+            LLVMBuildStore(builder, runtime_to_str(ebits, etag, ""), var_vi->alloca_val);
         } else {
             // The loop variable counts an array or a map it holds: the walk
             // frees a temporary collection when it ends, and a write in the
@@ -23627,6 +23645,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         }
         std::vector<LLVMValueRef> user_drops;
         std::vector<TypedValue> user_read_drops;
+        // A text rendered for a text parameter, with whether it was newly made.
+        std::vector<std::pair<LLVMValueRef, LLVMValueRef>> user_made_drops;
         // A string this call allocated for a parameter that does not
         // outlive the call dies with it.
         auto drop_user_args = [&]() {
@@ -23636,6 +23656,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
             }
             for (auto& tv : user_read_drops) drop_read_temp(tv);
+            for (auto& md : user_made_drops) drop_made_text(md.first, md.second);
         };
         // An array read out of bounds in a later argument drops these too.
         m_arg_cleanups.push_back({ current_fn, drop_user_args });
@@ -23690,7 +23711,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // An element read handed to a RUNTIME-typed param asks for the
             // cell's own tag, so a string cell of an untyped array arrives
             // as a string rather than as its bits.
-            int arg_leaf_hint = (expected_tag == JD_TAG_STR) ? JD_TAG_STR :
+            // A cell read handed to a text parameter keeps its own tag, so NONE
+            // arrives as the empty text.
+            bool cell_for_text = expected_tag == JD_TAG_STR && call_args[i] &&
+                call_args[i]->kind == ExprKind::INDEX &&
+                !(i < fi.date_params.size() && fi.date_params[i]);
+            int arg_leaf_hint = cell_for_text ? JD_TAG_RUNTIME : (expected_tag == JD_TAG_STR) ? JD_TAG_STR :
                 (expected_tag == JD_TAG_RUNTIME && call_args[i] &&
                  call_args[i]->kind == ExprKind::INDEX) ? JD_TAG_RUNTIME : -1;
             {
@@ -23835,26 +23861,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             }
             else if (expected_tag == JD_TAG_STR && av.tag == JD_TAG_RUNTIME && av.runtime_tag &&
                      !(i < fi.date_params.size() && fi.date_params[i])) {
-                // NONE has no bits to render: a string parameter holds the
-                // word, as a string variable does.
-                LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "sa.none");
-                LLVMBasicBlockRef bb_val = LLVMAppendBasicBlock(current_fn, "sa.value");
-                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "sa.join");
-                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_NONE, 0), "sa_isnone"), bb_none, bb_val);
-                LLVMPositionBuilderAtEnd(builder, bb_none);
-                LLVMValueRef word = LLVMBuildGlobalStringPtr(builder, "NONE", ".sa_none");
-                LLVMBuildBr(builder, bb_join);
-                LLVMPositionBuilderAtEnd(builder, bb_val);
-                LLVMValueRef text = coerce_to(av, pt);
-                LLVMBasicBlockRef bb_val_end = LLVMGetInsertBlock(builder);
-                LLVMBuildBr(builder, bb_join);
-                LLVMPositionBuilderAtEnd(builder, bb_join);
-                LLVMValueRef phi = LLVMBuildPhi(builder, pt, "sa_text");
-                LLVMValueRef vals[] = { word, text };
-                LLVMBasicBlockRef from[] = { bb_none, bb_val_end };
-                LLVMAddIncoming(phi, vals, from, 2);
+                // NONE has no bits to render: a text parameter holds the empty
+                // text, as a text variable does.
+                LLVMValueRef phi = runtime_slot_text(av);
                 args.push_back(phi);
+                if (!std::getenv("JDB_NO_STROWN") && !param_escapes_at(name, i))
+                    user_made_drops.push_back({ phi, slot_text_is_made(av.runtime_tag) });
             }
             else
                 args.push_back(coerce_to(av, pt));
@@ -31397,7 +31409,8 @@ void LLVMCodegen::drop_fresh_temp(const Expr& e, const TypedValue& tv) {
 }
 
 LLVMCodegen::TypedValue LLVMCodegen::runtime_into_str_slot(const TypedValue& rhs) {
-    TypedValue out{ runtime_to_str(rhs.val, rhs.runtime_tag), JD_TAG_STR };
+    // A text slot never holds NONE: it gets the empty text.
+    TypedValue out{ runtime_to_str(rhs.val, rhs.runtime_tag, ""), JD_TAG_STR };
     if (std::getenv("JDB_NO_STROWN")) return out;
     LLVMValueRef made = runtime_text_is_made(rhs.runtime_tag);
     if (!rhs.fresh_ptr && !rhs.fresh_native) {
@@ -31413,6 +31426,16 @@ LLVMCodegen::TypedValue LLVMCodegen::runtime_into_str_slot(const TypedValue& rhs
     out.val = copy;
     out.owned = true;
     return out;
+}
+
+// The text of a run-time-tagged value for a text slot: the empty text for
+// NONE, the rendered text of an array or a map, the text of every other kind.
+LLVMValueRef LLVMCodegen::runtime_slot_text(const TypedValue& v) {
+    return runtime_to_str(v.val, v.runtime_tag, "");
+}
+
+LLVMValueRef LLVMCodegen::slot_text_is_made(LLVMValueRef rtag) {
+    return runtime_text_is_made(rtag);
 }
 
 LLVMValueRef LLVMCodegen::runtime_text_is_made(LLVMValueRef rtag) {

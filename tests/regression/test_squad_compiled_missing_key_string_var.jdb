@@ -1,5 +1,5 @@
-' A missing map key read into a variable declared AS STRING holds NONE
-' (prints NONE, LEN 4, not equal to ""), the same compiled and interpreted.
+' A missing map key read into a variable declared AS STRING is stored as the
+' empty text (LEN 0, TYPEOF STRING), the same compiled and interpreted.
 
 OPTION "EXPLICIT"
 
@@ -45,55 +45,55 @@ FUNC GetMap() AS MAP
 ENDFUNC
 
 DIM s1 AS STRING = gm{"k"}
-Check(s1 = "NONE", "DIM s AS STRING = m{k} of an absent key prints NONE")
-Check(LEN(s1) = 4, "DIM s AS STRING = m{k} of an absent key has LEN 4")
-Check(s1 <> "", "DIM s AS STRING = m{k} of an absent key is not equal to the empty text")
-Check(("[" + s1 + "]") = "[NONE]", "absent key in a STRING variable concatenates as NONE")
+Check(s1 = "", "DIM s AS STRING = m{k} of an absent key is the empty text")
+Check(LEN(s1) = 0, "DIM s AS STRING = m{k} of an absent key has LEN 0")
+Check(s1 = "", "DIM s AS STRING = m{k} of an absent key is equal to the empty text")
+Check(("[" + s1 + "]") = "[]", "absent key in a STRING variable adds nothing when concatenated")
 
 DIM s2 AS STRING
 s2 = gm{"k"}
-Check(TYPEOF(s2) = "NONE", "s = m{k} of an absent key prints NONE")
-Check(s2 <> "", "s = m{k} of an absent key is not equal to the empty text")
+Check(TYPEOF(s2) = "STRING", "s = m{k} of an absent key is the empty text")
+Check(s2 = "", "s = m{k} of an absent key is equal to the empty text")
 
 DIM s2b AS STRING = "old"
 s2b = gm{"k"}
-Check(TYPEOF(s2b) = "NONE", "assigning an absent key over an existing text gives NONE")
+Check(TYPEOF(s2b) = "STRING", "assigning an absent key over an existing text gives the empty text")
 
 DIM key AS STRING = "missing"
 DIM s3 AS STRING = gm{key}
-Check(s3 = "NONE" AND LEN(s3) = 4, "absent key given by a variable gives NONE")
+Check(s3 = "" AND LEN(s3) = 0, "absent key given by a variable gives the empty text")
 
 DIM s3b AS STRING = gm{"mis" + "sing"}
-Check(s3b = "NONE" AND LEN(s3b) = 4, "absent key given by an expression gives NONE")
+Check(s3b = "" AND LEN(s3b) = 0, "absent key given by an expression gives the empty text")
 
 DIM s4 AS STRING = GetMap(){"k"}
-Check(s4 = "NONE" AND LEN(s4) = 4, "absent key of a map answered by a function call gives NONE")
+Check(s4 = "" AND LEN(s4) = 0, "absent key of a map answered by a function call gives the empty text")
 
 DIM maps[2] AS MAP
 maps[0] = {"a": 1}
 maps[1] = {"b": 2}
 DIM s5 AS STRING = maps[1]{"k"}
-Check(s5 = "NONE" AND LEN(s5) = 4, "absent key of a map in an array cell gives NONE")
+Check(s5 = "" AND LEN(s5) = 0, "absent key of a map in an array cell gives the empty text")
 
 DIM h AS Holder
 h.data = {"a": 1}
 DIM s6 AS STRING = h.data{"k"}
-Check(s6 = "NONE" AND LEN(s6) = 4, "absent key of a map field gives NONE")
+Check(s6 = "" AND LEN(s6) = 0, "absent key of a map field gives the empty text")
 DIM s6b AS STRING
 s6b = h.data{"k"}
-Check(TYPEOF(s6b) = "NONE", "assigning an absent key of a map field gives NONE")
+Check(TYPEOF(s6b) = "STRING", "assigning an absent key of a map field gives the empty text")
 
-Check(InFunc() = "NONE", "in a FUNC, DIM s AS STRING = m{k} of an absent key gives NONE")
-Check(LEN(InFunc()) = 4, "in a FUNC the absent key text has LEN 4")
-Check(TYPEOF(InFuncAssign()) = "NONE", "in a FUNC, s = m{k} of an absent key gives NONE")
-Check(Param(gm) = "NONE", "map handed to a FUNC as a parameter gives NONE for an absent key")
+Check(InFunc() = "", "in a FUNC, DIM s AS STRING = m{k} of an absent key gives the empty text")
+Check(LEN(InFunc()) = 0, "in a FUNC the absent key text has LEN 0")
+Check(TYPEOF(InFuncAssign()) = "STRING", "in a FUNC, s = m{k} of an absent key gives the empty text")
+Check(Param(gm) = "", "map handed to a FUNC as a parameter gives the empty text for an absent key")
 
 DIM empty AS MAP = {}
 DIM s7 AS STRING = empty{"k"}
-Check(s7 = "NONE" AND LEN(s7) = 4, "absent key of an empty map gives NONE")
+Check(s7 = "" AND LEN(s7) = 0, "absent key of an empty map gives the empty text")
 
 DIM s8 AS STRING = gm{"K"}
-Check(s8 = "NONE", "key lookup is case-sensitive: gm{K} is absent")
+Check(s8 = "", "key lookup is case-sensitive: gm{K} is absent")
 
 REM Present keys are unchanged
 DIM p1 AS STRING = gm{"bo"}

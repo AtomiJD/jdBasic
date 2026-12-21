@@ -380,9 +380,21 @@ Both backends answer the same. A compiled map carries a tag per value
 and one of them means absent, so `TYPEOF` on a missing key is `NONE`
 whether the program was interpreted or compiled.
 
-A missing key read into a variable declared `AS STRING` is `NONE` on both
-backends too: `DIM s AS STRING = m{"k"}` holds the text `NONE`, and a later
-`s = m{"k"}` leaves `TYPEOF(s)` at `NONE`. The literal `NONE` written into a text variable (`DIM s AS STRING = NONE`, `s = NONE`) is refused by `-c`; `m{"k"} ?? ""` gives the empty text for a missing key, and a variable declared `AS VARIANT` keeps `NONE`.
+A text variable never holds `NONE`. A text variable is a name ending in `$` or declared `AS STRING`: a variable, a parameter, a member of a `TYPE`, and the answer of a `FUNC` whose name ends in `$` or that is declared `AS STRING`. When `NONE` is stored into one, it holds the empty text. That is so for an assignment, the initialiser of its `DIM`, an argument handed to the parameter, a `RETURN` and a `FOR EACH` variable, and on both backends:
+
+```basic
+DIM m AS MAP = {"name": "Ada"}
+DIM s$ AS STRING = "set"
+s$ = m{"email"}      ' a missing key reads as NONE
+PRINT s$ = ""         ' TRUE
+PRINT LEN(s$)          ' 0
+PRINT TYPEOF(s$)       ' STRING
+PRINT ISNONE(s$)       ' FALSE
+```
+
+A text `FUNC` that ends without a `RETURN`, or with a bare `RETURN`, answers the empty text as well. To tell a missing key from an empty text, test the read itself (`m{"k"} = NONE`, `MAP.EXISTS`, `??`) or keep it in a variable declared `AS VARIANT`, which holds `NONE` as it is. A cell of an array and a value of a map are not variables: `NONE` stays `NONE` in them. A name ending in `$` that is declared with another type (`DIM v$ AS VARIANT`) is not a text variable.
+
+The literal `NONE` written into a text variable (`DIM s AS STRING = NONE`, `s = NONE`) is refused by `-c`; the interpreter stores the empty text.
 
 A text key on an array, a text or a tensor names nothing there and reads
 as `NONE` the same way, so `x{"email"}` on a JSON element that turned

@@ -205,6 +205,7 @@ void Compiler::emit_type_trace(const std::string& kind, const std::string& scope
 }
 
 void Compiler::emit_var_store(const std::string& name, int line, bool prefer_local) {
+    emit_none_to_text(name, line);
     if (type_trace && !is_static_name(name)) {
         bool global = !prefer_local && should_use_global(name);
         current_chunk().emit(OpCode::DUP, line);
@@ -330,6 +331,9 @@ void Compiler::collect_globals_stmt(const Stmt& stmt) {
                 std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::toupper);
                 if (lbl != "DATE") text_typed_globals.insert(stmt.var_name);
             }
+            if ((stmt.var_type != VarType::NONE || stmt.declares_variant) &&
+                !(stmt.var_type == VarType::STRING && text_typed_globals.count(stmt.var_name)))
+                other_typed_globals.insert(stmt.var_name);
             if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
                 map_typed_globals.insert(stmt.var_name);
             break;
@@ -667,6 +671,19 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             // instance a write through that member makes when it is empty
             // (VM::udt_member_for_write), built by the member type's own
             // constructor.
+            // TYPENAME.MEMBER.__TEXT__ for each text member, by which a store
+            // into the member knows it (VM::is_text_member).
+            for (auto& mem : stmt.type_members()) {
+                bool text = mem.type == VarType::STRING ||
+                    (mem.type == VarType::NONE && !mem.name.empty() && mem.name.back() == '$');
+                if (!text) continue;
+                FuncProto mark;
+                mark.name = stmt.func_name + "." + mem.name + ".__TEXT__";
+                mark.arity = 0;
+                mark.is_sub = true;
+                mark.chunk.emit(OpCode::RETURN_VOID, 0);
+                funcs.push_back(std::move(mark));
+            }
             for (auto& mem : stmt.type_members()) {
                 if (mem.type != VarType::OBJECT || mem.type_name.empty()) continue;
                 FuncProto mk;
@@ -1027,6 +1044,10 @@ void Compiler::compile_stmt(const Stmt& stmt) {
 
 void Compiler::compile_let(const Stmt& stmt) {
     compile_expr(*stmt.expr);
+    if (stmt.var_type == VarType::STRING ||
+        (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
+         !stmt.var_name.empty() && stmt.var_name.back() == '$'))
+        current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
     if (stmt.var_type != VarType::NONE) {
         current_chunk().emit(OpCode::CAST, stmt.line);
         current_chunk().emit_u8(vartype_to_valuetype_byte(stmt.var_type), stmt.line);
@@ -1137,6 +1158,13 @@ void Compiler::compile_dim(const Stmt& stmt) {
         }
         if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
         else map_typed_vars.erase(stmt.var_name);
+        bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
+            (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
+             !stmt.var_name.empty() && stmt.var_name.back() == '$');
+        if (stmt.expr && text_dim) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
+        if (!text_dim && (stmt.var_type != VarType::NONE || stmt.declares_variant))
+            other_typed_vars.insert(stmt.var_name);
+        else other_typed_vars.erase(stmt.var_name);
         if (stmt.expr) {
             uint8_t refuse = 0;
             if (stmt.var_type == VarType::STRING && !date_typed) refuse = CAST_REFUSE_MARKER;
@@ -1228,6 +1256,13 @@ void Compiler::compile_dim(const Stmt& stmt) {
     }
     if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
     else map_typed_vars.erase(stmt.var_name);
+    bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
+        (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
+         !stmt.var_name.empty() && stmt.var_name.back() == '$');
+    if (stmt.expr && text_dim) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
+    if (!text_dim && (stmt.var_type != VarType::NONE || stmt.declares_variant))
+        other_typed_vars.insert(stmt.var_name);
+    else other_typed_vars.erase(stmt.var_name);
     if (stmt.expr) {
         uint8_t refuse = 0;
         if (stmt.var_type == VarType::STRING && !date_typed) refuse = CAST_REFUSE_MARKER;
@@ -1268,6 +1303,37 @@ void Compiler::compile_dim(const Stmt& stmt) {
         uint16_t slot = resolve_var(stmt.var_name);
         current_chunk().emit(OpCode::STORE_GLOBAL, stmt.line);
         current_chunk().emit_u16(slot, stmt.line);
+    }
+}
+
+bool Compiler::is_text_name(const std::string& name) const {
+    if (name.empty()) return false;
+    if (scopes.size() > 1 && should_use_global(name)) {
+        if (other_typed_globals.count(name)) return false;
+        return text_typed_globals.count(name) || name.back() == '$';
+    }
+    if (other_typed_vars.count(name)) return false;
+    return text_typed_vars.count(name) || text_param_vars.count(name) || name.back() == '$';
+}
+
+void Compiler::emit_none_to_text(const std::string& name, int line) {
+    if (is_text_name(name)) current_chunk().emit(OpCode::NONE_TO_TEXT, line);
+}
+
+// At the start of a FUNC or SUB: a text parameter that was handed NONE
+// holds the empty text.
+void Compiler::emit_text_params(const std::vector<Param>& params, int line) {
+    for (auto& p : params) {
+        bool text = (p.type == VarType::STRING && !p.as_date) ||
+            (p.type == VarType::NONE && !p.as_variant && p.type_name.empty() &&
+             !p.name.empty() && p.name.back() == '$');
+        if (text) {
+            text_param_vars.insert(p.name);
+            current_chunk().emit(OpCode::VAR_NONE_TO_TEXT, line);
+            current_chunk().emit_u16(resolve_local(p.name), line);
+        } else if (p.type != VarType::NONE || p.as_variant || !p.type_name.empty()) {
+            other_typed_vars.insert(p.name);
+        }
     }
 }
 
@@ -1709,6 +1775,7 @@ void Compiler::compile_return(const Stmt& stmt) {
         // The value is computed before FINALLY runs and waits for it in a
         // variable of the frame.
         compile_expr(*stmt.expr);
+        if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
         if (type_trace && !trace_scope.empty()) {
             current_chunk().emit(OpCode::DUP, stmt.line);
             emit_type_trace("return", trace_scope, trace_scope, stmt.line);
@@ -1728,6 +1795,14 @@ void Compiler::compile_return(const Stmt& stmt) {
         emit_exit(ex, stmt.line);
         return;
     }
+    if (!stmt.expr && current_scope().returns_text && exit_meets_finally(0)) {
+        emit_constant(Value::make_string(""), stmt.line);
+        emit_hidden_store("__FINALLY_RET", stmt.line);
+        ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
+        ex.value_slot = "__FINALLY_RET";
+        emit_exit(ex, stmt.line);
+        return;
+    }
     if (!stmt.expr && exit_meets_finally(0)) {
         ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
         emit_exit(ex, stmt.line);
@@ -1735,6 +1810,7 @@ void Compiler::compile_return(const Stmt& stmt) {
     }
     if (stmt.expr) {
         compile_expr(*stmt.expr);
+        if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
         if (type_trace && !trace_scope.empty()) {
             current_chunk().emit(OpCode::DUP, stmt.line);
             emit_type_trace("return", trace_scope, trace_scope, stmt.line);
@@ -1748,6 +1824,9 @@ void Compiler::compile_return(const Stmt& stmt) {
                 break;
             default: break;
         }
+        current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
+    } else if (current_scope().returns_text) {
+        emit_constant(Value::make_string(""), stmt.line);
         current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
     } else {
         current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
@@ -1801,6 +1880,8 @@ void Compiler::compile_sub(const Stmt& stmt) {
     // Push a new scope for the function body
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    OwnTextNames own_text_params(text_param_vars);
+    OwnTextNames own_other_names(other_typed_vars);
     // The blocks open around the definition are not the function's own.
     std::vector<NestEntry> outer_nest;
     outer_nest.swap(nest);
@@ -1822,6 +1903,8 @@ void Compiler::compile_sub(const Stmt& stmt) {
     // A module SUB's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
     register_loop_locals(stmt.body);
+
+    emit_text_params(stmt.params(), stmt.line);
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {
@@ -1868,6 +1951,8 @@ void Compiler::compile_function(const Stmt& stmt) {
 
     OwnLabels own_labels(label_positions, unresolved_gotos);
     OwnTextNames own_text_names(text_typed_vars);
+    OwnTextNames own_text_params(text_param_vars);
+    OwnTextNames own_other_names(other_typed_vars);
     // The blocks open around the definition are not the function's own.
     std::vector<NestEntry> outer_nest;
     outer_nest.swap(nest);
@@ -1875,6 +1960,9 @@ void Compiler::compile_function(const Stmt& stmt) {
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;
+    current_scope().returns_text = (stmt.return_type == VarType::STRING && !stmt.returns_date) ||
+        (stmt.return_type == VarType::NONE && !stmt.declares_variant &&
+         !stmt.func_name.empty() && stmt.func_name.back() == '$');
     // Propagate source file for debugger (module file, or inherit from main chunk)
     current_chunk().source_file = !stmt.source_file().empty()
         ? stmt.source_file() : scopes[0].chunk.source_file;
@@ -1891,6 +1979,8 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
     register_loop_locals(stmt.body);
 
+    emit_text_params(stmt.params(), stmt.line);
+
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {
         trace_scope = stmt.func_name;
@@ -1905,8 +1995,8 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& s : stmt.body) compile_stmt(*s);
     trace_scope = saved_trace_scope;
 
-    // Implicit return NONE if no explicit return
-    emit_constant(Value::make_none(), stmt.line);
+    // Without an explicit RETURN the answer is NONE, the empty text for a text FUNC.
+    emit_constant(current_scope().returns_text ? Value::make_string("") : Value::make_none(), stmt.line);
     current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
 
     // Resolve GOTO labels for THIS chunk before moving it out

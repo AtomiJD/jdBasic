@@ -1,0 +1,748 @@
+' A text variable never holds NONE: a name ending in $ or declared AS STRING
+' (variable, parameter, TYPE member, FUNC answer) holds the empty text when
+' NONE is stored into it. Array cells, map values and AS VARIANT variables
+' keep NONE.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM noneHeld AS VARIANT = NONE
+DIM srcMap AS MAP = {"name": "oak", "t": "oak", "n": 1, "empty": "", "inner": {"a": 1}}
+DIM jsonText AS STRING = "{" + q + "a" + q + ": null, " + q + "t" + q + ": " + q + "x" + q + "}"
+DIM parsedJson AS MAP = JSON.PARSE(jsonText)
+
+FUNC LookupAny(src AS MAP, wanted AS STRING) AS VARIANT
+    RETURN src{wanted}
+ENDFUNC
+
+FUNC KeyName(tail AS STRING) AS STRING
+    RETURN "em" + tail
+ENDFUNC
+
+' 7. what stays as it is: the read itself, VARIANT, cells and map values
+Check(TYPEOF(srcMap{"missing"}) = "NONE", "TYPEOF of a missing key is NONE")
+Check(ISNONE(srcMap{"missing"}) = TRUE, "ISNONE of a missing key is TRUE")
+Check((srcMap{"missing"} = NONE) = TRUE, "a missing key = NONE is TRUE")
+Check((srcMap{"missing"} ?? "dflt") = "dflt", "a missing key ?? dflt is dflt")
+Check(("x" + srcMap{"missing"}) = "x", "x + a missing key is x")
+Check((srcMap{"empty"} ?? "gone") = "", "a present empty text ?? gone is the empty text")
+Check((srcMap{"t"} = NONE) = FALSE, "a present key = NONE is FALSE")
+
+DIM keepAny AS VARIANT = "set"
+keepAny = srcMap{"missing"}
+Check(TYPEOF(keepAny) = "NONE", "a variable AS VARIANT that got a missing key: TYPEOF is NONE")
+Check(ISNONE(keepAny) = TRUE, "a variable AS VARIANT that got a missing key: ISNONE is TRUE")
+Check(TYPEOF(noneHeld) = "NONE", "a variable AS VARIANT holding NONE: TYPEOF is NONE")
+Check(ISNONE(noneHeld) = TRUE, "a variable AS VARIANT holding NONE: ISNONE is TRUE")
+DIM keepInit AS VARIANT = srcMap{"missing"}
+Check(TYPEOF(keepInit) = "NONE", "a DIM AS VARIANT initialised with a missing key: TYPEOF is NONE")
+Check(TYPEOF(LookupAny(srcMap, "missing")) = "NONE", "a FUNC AS VARIANT that returns a missing key answers NONE")
+
+DIM keepCells AS ARRAY = ["a", "b", "c"]
+keepCells[1] = noneHeld
+Check(TYPEOF(keepCells[1]) = "NONE", "an array cell that got a VARIANT NONE: TYPEOF is NONE")
+Check(ISNONE(keepCells[1]) = TRUE, "an array cell that got a VARIANT NONE: ISNONE is TRUE")
+Check(keepCells[0] = "a" ANDALSO keepCells[2] = "c", "the cells beside the NONE cell keep their texts")
+DIM keepMap AS MAP = {"v": "set"}
+keepMap{"v"} = noneHeld
+Check(TYPEOF(keepMap{"v"}) = "NONE", "a map value that got a VARIANT NONE: TYPEOF is NONE")
+Check(ISNONE(keepMap{"v"}) = TRUE, "a map value that got a VARIANT NONE: ISNONE is TRUE")
+
+DIM present$ AS STRING = "set"
+present$ = srcMap{"t"}
+Check(present$ = "oak", "a present text read into a text variable is the text")
+Check(TYPEOF(present$) = "STRING", "a present text read into a text variable: TYPEOF is STRING")
+Check(LEN(present$) = 3, "a present text of 3 letters read into a text variable: LEN is 3")
+DIM presentNum$ AS STRING = "set"
+presentNum$ = srcMap{"n"}
+Check(("" + presentNum$) = "1", "a present number 1 read into a text variable: the empty text + it is 1")
+present$ = srcMap{"empty"}
+Check(present$ = "", "a present empty text read into a text variable is the empty text")
+Check(TYPEOF(present$) = "STRING", "a present empty text read into a text variable: TYPEOF is STRING")
+present$ = parsedJson{"t"}
+Check(present$ = "x", "a present text of a parsed JSON object read into a text variable is the text")
+
+DIM fourLetters$ AS STRING = "NO" + "NE"
+Check(TYPEOF(fourLetters$) = "STRING", "a text variable holding the four letters NONE: TYPEOF is STRING")
+Check(LEN(fourLetters$) = 4, "a text variable holding the four letters NONE: LEN is 4")
+Check((fourLetters$ = "") = FALSE, "a text variable holding the four letters NONE is not equal to the empty text")
+Check(ISNONE(fourLetters$) = FALSE, "a text variable holding the four letters NONE: ISNONE is FALSE")
+Check(fourLetters$ = "NONE", "a text variable holding the four letters NONE equals the text NONE")
+
+' 1. where NONE comes from, each stored into a text variable by assignment
+DIM got$ AS STRING = "set"
+
+got$ = "set"
+got$ = srcMap{"email"}
+Check(got$ = "", "a missing key stored into a text variable: it equals the empty text")
+Check(LEN(got$) = 0, "a missing key stored into a text variable: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key stored into a text variable: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key stored into a text variable: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key stored into a text variable: a text stored afterwards is kept")
+
+DIM keyVar AS STRING = "email"
+got$ = "set"
+got$ = srcMap{keyVar}
+Check(got$ = "", "a missing key named by a variable: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key named by a variable: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key named by a variable: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key named by a variable: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key named by a variable: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = srcMap{"em" + "ail"}
+Check(got$ = "", "a missing key named by an expression: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key named by an expression: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key named by an expression: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key named by an expression: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key named by an expression: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = srcMap{KeyName("ail")}
+Check(got$ = "", "a missing key named by the answer of a FUNC: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key named by the answer of a FUNC: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key named by the answer of a FUNC: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key named by the answer of a FUNC: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key named by the answer of a FUNC: a text stored afterwards is kept")
+
+DIM keyCells AS ARRAY = ["name", "email"]
+got$ = "set"
+got$ = srcMap{keyCells[1]}
+Check(got$ = "", "a missing key named by an array cell: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key named by an array cell: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key named by an array cell: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key named by an array cell: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key named by an array cell: a text stored afterwards is kept")
+
+DIM keyFields AS MAP = {"good": "name", "bad": "email"}
+got$ = "set"
+got$ = srcMap{keyFields{"bad"}}
+Check(got$ = "", "a missing key named by a field of a map: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key named by a field of a map: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key named by a field of a map: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key named by a field of a map: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key named by a field of a map: a text stored afterwards is kept")
+
+DIM emptyMap AS MAP = {}
+got$ = "set"
+got$ = emptyMap{"email"}
+Check(got$ = "", "a key of an empty map: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a key of an empty map: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a key of an empty map: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a key of an empty map: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a key of an empty map: a text stored afterwards is kept")
+
+srcMap{"gone"} = noneHeld
+got$ = "set"
+got$ = srcMap{"gone"}
+Check(got$ = "", "a key whose value is NONE: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a key whose value is NONE: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a key whose value is NONE: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a key whose value is NONE: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a key whose value is NONE: a text stored afterwards is kept")
+Check(TYPEOF(srcMap{"gone"}) = "NONE", "the map value is still NONE after it was read into a text variable")
+
+got$ = "set"
+got$ = srcMap{"inner"}{"missing"}
+Check(got$ = "", "a missing key two levels deep: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key two levels deep: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key two levels deep: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key two levels deep: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key two levels deep: a text stored afterwards is kept")
+
+DIM cells AS ARRAY = ["a", "b", "c"]
+cells[1] = noneHeld
+got$ = "set"
+got$ = cells[1]
+Check(got$ = "", "an array cell that holds NONE: the text variable equals the empty text")
+Check(LEN(got$) = 0, "an array cell that holds NONE: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "an array cell that holds NONE: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "an array cell that holds NONE: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "an array cell that holds NONE: a text stored afterwards is kept")
+Check(TYPEOF(cells[1]) = "NONE", "the array cell is still NONE after it was read into a text variable")
+
+cells[LEN(cells) - 1] = noneHeld
+got$ = "set"
+got$ = cells[LEN(cells) - 1]
+Check(got$ = "", "the last array cell holding NONE: the text variable equals the empty text")
+Check(LEN(got$) = 0, "the last array cell holding NONE: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "the last array cell holding NONE: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "the last array cell holding NONE: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "the last array cell holding NONE: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = noneHeld
+Check(got$ = "", "a variable AS VARIANT that holds NONE: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a variable AS VARIANT that holds NONE: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a variable AS VARIANT that holds NONE: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a variable AS VARIANT that holds NONE: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a variable AS VARIANT that holds NONE: a text stored afterwards is kept")
+Check(TYPEOF(noneHeld) = "NONE", "the VARIANT is still NONE after it was stored into a text variable")
+
+got$ = "set"
+got$ = LookupAny(srcMap, "email")
+Check(got$ = "", "a FUNC AS VARIANT that returns a missing key: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a FUNC AS VARIANT that returns a missing key: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a FUNC AS VARIANT that returns a missing key: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a FUNC AS VARIANT that returns a missing key: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a FUNC AS VARIANT that returns a missing key: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = parsedJson{"a"}
+Check(got$ = "", "a JSON null: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a JSON null: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a JSON null: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a JSON null: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a JSON null: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = parsedJson{"email"}
+Check(got$ = "", "a missing key of a parsed JSON object: the text variable equals the empty text")
+Check(LEN(got$) = 0, "a missing key of a parsed JSON object: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "a missing key of a parsed JSON object: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "a missing key of a parsed JSON object: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "a missing key of a parsed JSON object: a text stored afterwards is kept")
+
+DIM emptyCells AS ARRAY = []
+got$ = "set"
+TRY
+    got$ = POP(emptyCells)
+    Check(got$ = "", "POP of an empty array: the text variable equals the empty text")
+    Check(LEN(got$) = 0, "POP of an empty array: LEN is 0")
+    Check(TYPEOF(got$) = "STRING", "POP of an empty array: TYPEOF is STRING")
+    Check(ISNONE(got$) = FALSE, "POP of an empty array: ISNONE is FALSE")
+    got$ = "kept"
+    Check(got$ = "kept", "POP of an empty array: a text stored afterwards is kept")
+CATCH
+    Check(FALSE, "POP of an empty array stored into a text variable raises no error")
+ENDTRY
+
+got$ = "set"
+got$ = srcMap?{"x"}?{"y"}
+Check(got$ = "", "an optional chain that stops: the text variable equals the empty text")
+Check(LEN(got$) = 0, "an optional chain that stops: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "an optional chain that stops: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "an optional chain that stops: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "an optional chain that stops: a text stored afterwards is kept")
+
+got$ = "set"
+got$ = srcMap?{"inner"}?{"missing"}
+Check(got$ = "", "an optional chain absent at the end: the text variable equals the empty text")
+Check(LEN(got$) = 0, "an optional chain absent at the end: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "an optional chain absent at the end: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "an optional chain absent at the end: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "an optional chain absent at the end: a text stored afterwards is kept")
+
+DIM pickFlag AS BOOLEAN = TRUE
+got$ = "set"
+got$ = IIF(pickFlag, srcMap{"missing"}, "x")
+Check(got$ = "", "IIF that picks a missing key: the text variable equals the empty text")
+Check(LEN(got$) = 0, "IIF that picks a missing key: LEN is 0")
+Check(TYPEOF(got$) = "STRING", "IIF that picks a missing key: TYPEOF is STRING")
+Check(ISNONE(got$) = FALSE, "IIF that picks a missing key: ISNONE is FALSE")
+got$ = "kept"
+Check(got$ = "kept", "IIF that picks a missing key: a text stored afterwards is kept")
+pickFlag = FALSE
+got$ = "set"
+got$ = IIF(pickFlag, srcMap{"missing"}, "x")
+Check(got$ = "x", "IIF that picks the text x beside a missing key: the text variable is x")
+Check(TYPEOF(got$) = "STRING", "IIF that picks the text x beside a missing key: TYPEOF is STRING")
+
+' 2. the kinds of text variable
+DIM plainTop AS STRING = "set"
+plainTop = srcMap{"email"}
+Check(plainTop = "", "a global AS STRING without $ that got a missing key equals the empty text")
+Check(LEN(plainTop) = 0, "a global AS STRING without $ that got a missing key: LEN is 0")
+Check(TYPEOF(plainTop) = "STRING", "a global AS STRING without $ that got a missing key: TYPEOF is STRING")
+Check(ISNONE(plainTop) = FALSE, "a global AS STRING without $ that got a missing key: ISNONE is FALSE")
+plainTop = "kept"
+Check(plainTop = "kept", "a global AS STRING without $ that got a missing key: a text stored afterwards is kept")
+plainTop = "set"
+plainTop = noneHeld
+Check(plainTop = "", "a global AS STRING without $ that got a VARIANT NONE equals the empty text")
+Check(LEN(plainTop) = 0, "a global AS STRING without $ that got a VARIANT NONE: LEN is 0")
+Check(TYPEOF(plainTop) = "STRING", "a global AS STRING without $ that got a VARIANT NONE: TYPEOF is STRING")
+Check(ISNONE(plainTop) = FALSE, "a global AS STRING without $ that got a VARIANT NONE: ISNONE is FALSE")
+plainTop = "kept"
+Check(plainTop = "kept", "a global AS STRING without $ that got a VARIANT NONE: a text stored afterwards is kept")
+plainTop = "set"
+plainTop = parsedJson{"a"}
+Check(plainTop = "", "a global AS STRING without $ that got a JSON null equals the empty text")
+Check(LEN(plainTop) = 0, "a global AS STRING without $ that got a JSON null: LEN is 0")
+Check(TYPEOF(plainTop) = "STRING", "a global AS STRING without $ that got a JSON null: TYPEOF is STRING")
+Check(ISNONE(plainTop) = FALSE, "a global AS STRING without $ that got a JSON null: ISNONE is FALSE")
+plainTop = "kept"
+Check(plainTop = "kept", "a global AS STRING without $ that got a JSON null: a text stored afterwards is kept")
+
+SUB LocalKinds(src AS MAP, parsed AS MAP)
+    DIM localNone AS VARIANT = NONE
+    DIM loc$ AS STRING = "set"
+    loc$ = src{"email"}
+    Check(loc$ = "", "a local s$ AS STRING that got a missing key equals the empty text")
+    Check(LEN(loc$) = 0, "a local s$ AS STRING that got a missing key: LEN is 0")
+    Check(TYPEOF(loc$) = "STRING", "a local s$ AS STRING that got a missing key: TYPEOF is STRING")
+    Check(ISNONE(loc$) = FALSE, "a local s$ AS STRING that got a missing key: ISNONE is FALSE")
+    loc$ = "kept"
+    Check(loc$ = "kept", "a local s$ AS STRING that got a missing key: a text stored afterwards is kept")
+    loc$ = "set"
+    loc$ = localNone
+    Check(loc$ = "", "a local s$ AS STRING that got a VARIANT NONE equals the empty text")
+    Check(LEN(loc$) = 0, "a local s$ AS STRING that got a VARIANT NONE: LEN is 0")
+    Check(TYPEOF(loc$) = "STRING", "a local s$ AS STRING that got a VARIANT NONE: TYPEOF is STRING")
+    Check(ISNONE(loc$) = FALSE, "a local s$ AS STRING that got a VARIANT NONE: ISNONE is FALSE")
+    loc$ = "kept"
+    Check(loc$ = "kept", "a local s$ AS STRING that got a VARIANT NONE: a text stored afterwards is kept")
+    loc$ = "set"
+    loc$ = parsed{"a"}
+    Check(loc$ = "", "a local s$ AS STRING that got a JSON null equals the empty text")
+    Check(LEN(loc$) = 0, "a local s$ AS STRING that got a JSON null: LEN is 0")
+    Check(TYPEOF(loc$) = "STRING", "a local s$ AS STRING that got a JSON null: TYPEOF is STRING")
+    Check(ISNONE(loc$) = FALSE, "a local s$ AS STRING that got a JSON null: ISNONE is FALSE")
+    loc$ = "kept"
+    Check(loc$ = "kept", "a local s$ AS STRING that got a JSON null: a text stored afterwards is kept")
+
+    DIM plainLoc AS STRING = "set"
+    plainLoc = src{"email"}
+    Check(plainLoc = "", "a local AS STRING without $ that got a missing key equals the empty text")
+    Check(LEN(plainLoc) = 0, "a local AS STRING without $ that got a missing key: LEN is 0")
+    Check(TYPEOF(plainLoc) = "STRING", "a local AS STRING without $ that got a missing key: TYPEOF is STRING")
+    Check(ISNONE(plainLoc) = FALSE, "a local AS STRING without $ that got a missing key: ISNONE is FALSE")
+    plainLoc = "kept"
+    Check(plainLoc = "kept", "a local AS STRING without $ that got a missing key: a text stored afterwards is kept")
+    plainLoc = "set"
+    plainLoc = localNone
+    Check(plainLoc = "", "a local AS STRING without $ that got a VARIANT NONE equals the empty text")
+    Check(LEN(plainLoc) = 0, "a local AS STRING without $ that got a VARIANT NONE: LEN is 0")
+    Check(TYPEOF(plainLoc) = "STRING", "a local AS STRING without $ that got a VARIANT NONE: TYPEOF is STRING")
+    Check(ISNONE(plainLoc) = FALSE, "a local AS STRING without $ that got a VARIANT NONE: ISNONE is FALSE")
+    plainLoc = "kept"
+    Check(plainLoc = "kept", "a local AS STRING without $ that got a VARIANT NONE: a text stored afterwards is kept")
+    plainLoc = "set"
+    plainLoc = parsed{"a"}
+    Check(plainLoc = "", "a local AS STRING without $ that got a JSON null equals the empty text")
+    Check(LEN(plainLoc) = 0, "a local AS STRING without $ that got a JSON null: LEN is 0")
+    Check(TYPEOF(plainLoc) = "STRING", "a local AS STRING without $ that got a JSON null: TYPEOF is STRING")
+    Check(ISNONE(plainLoc) = FALSE, "a local AS STRING without $ that got a JSON null: ISNONE is FALSE")
+    plainLoc = "kept"
+    Check(plainLoc = "kept", "a local AS STRING without $ that got a JSON null: a text stored afterwards is kept")
+
+    DIM locInit$ AS STRING = src{"email"}
+    Check(locInit$ = "", "a local DIM s$ AS STRING = a missing key equals the empty text")
+    Check(LEN(locInit$) = 0, "a local DIM s$ AS STRING = a missing key: LEN is 0")
+    Check(TYPEOF(locInit$) = "STRING", "a local DIM s$ AS STRING = a missing key: TYPEOF is STRING")
+    Check(ISNONE(locInit$) = FALSE, "a local DIM s$ AS STRING = a missing key: ISNONE is FALSE")
+    locInit$ = "kept"
+    Check(locInit$ = "kept", "a local DIM s$ AS STRING = a missing key: a text stored afterwards is kept")
+    DIM locInitPlain AS STRING = localNone
+    Check(locInitPlain = "", "a local DIM AS STRING without $ = a VARIANT NONE equals the empty text")
+    Check(LEN(locInitPlain) = 0, "a local DIM AS STRING without $ = a VARIANT NONE: LEN is 0")
+    Check(TYPEOF(locInitPlain) = "STRING", "a local DIM AS STRING without $ = a VARIANT NONE: TYPEOF is STRING")
+    Check(ISNONE(locInitPlain) = FALSE, "a local DIM AS STRING without $ = a VARIANT NONE: ISNONE is FALSE")
+    locInitPlain = "kept"
+    Check(locInitPlain = "kept", "a local DIM AS STRING without $ = a VARIANT NONE: a text stored afterwards is kept")
+    DIM locInitJson AS STRING = parsed{"a"}
+    Check(locInitJson = "", "a local DIM AS STRING = a JSON null equals the empty text")
+    Check(LEN(locInitJson) = 0, "a local DIM AS STRING = a JSON null: LEN is 0")
+    Check(TYPEOF(locInitJson) = "STRING", "a local DIM AS STRING = a JSON null: TYPEOF is STRING")
+    Check(ISNONE(locInitJson) = FALSE, "a local DIM AS STRING = a JSON null: ISNONE is FALSE")
+    locInitJson = "kept"
+    Check(locInitJson = "kept", "a local DIM AS STRING = a JSON null: a text stored afterwards is kept")
+ENDSUB
+LocalKinds(srcMap, parsedJson)
+
+DIM sharedText$ AS STRING = "set"
+DIM sharedPlain AS STRING = "set"
+DIM sharedJson$ AS STRING = "set"
+
+SUB WriteGlobals(src AS MAP)
+    sharedText$ = src{"email"}
+    sharedPlain = noneHeld
+    sharedJson$ = parsedJson{"a"}
+    Check(sharedText$ = "", "inside the SUB, a global s$ that got a missing key there equals the empty text")
+    Check(TYPEOF(sharedPlain) = "STRING", "inside the SUB, a global AS STRING that got a VARIANT NONE there: TYPEOF is STRING")
+ENDSUB
+WriteGlobals(srcMap)
+Check(sharedText$ = "", "a global s$ written from inside a SUB with a missing key equals the empty text")
+Check(LEN(sharedText$) = 0, "a global s$ written from inside a SUB with a missing key: LEN is 0")
+Check(TYPEOF(sharedText$) = "STRING", "a global s$ written from inside a SUB with a missing key: TYPEOF is STRING")
+Check(ISNONE(sharedText$) = FALSE, "a global s$ written from inside a SUB with a missing key: ISNONE is FALSE")
+sharedText$ = "kept"
+Check(sharedText$ = "kept", "a global s$ written from inside a SUB with a missing key: a text stored afterwards is kept")
+Check(sharedPlain = "", "a global AS STRING written from inside a SUB with a VARIANT NONE equals the empty text")
+Check(LEN(sharedPlain) = 0, "a global AS STRING written from inside a SUB with a VARIANT NONE: LEN is 0")
+Check(TYPEOF(sharedPlain) = "STRING", "a global AS STRING written from inside a SUB with a VARIANT NONE: TYPEOF is STRING")
+Check(ISNONE(sharedPlain) = FALSE, "a global AS STRING written from inside a SUB with a VARIANT NONE: ISNONE is FALSE")
+sharedPlain = "kept"
+Check(sharedPlain = "kept", "a global AS STRING written from inside a SUB with a VARIANT NONE: a text stored afterwards is kept")
+Check(sharedJson$ = "", "a global s$ written from inside a SUB with a JSON null equals the empty text")
+Check(LEN(sharedJson$) = 0, "a global s$ written from inside a SUB with a JSON null: LEN is 0")
+Check(TYPEOF(sharedJson$) = "STRING", "a global s$ written from inside a SUB with a JSON null: TYPEOF is STRING")
+Check(ISNONE(sharedJson$) = FALSE, "a global s$ written from inside a SUB with a JSON null: ISNONE is FALSE")
+sharedJson$ = "kept"
+Check(sharedJson$ = "kept", "a global s$ written from inside a SUB with a JSON null: a text stored afterwards is kept")
+
+DIM topInit$ AS STRING = srcMap{"email"}
+Check(topInit$ = "", "DIM s$ AS STRING = a missing key at top level equals the empty text")
+Check(LEN(topInit$) = 0, "DIM s$ AS STRING = a missing key at top level: LEN is 0")
+Check(TYPEOF(topInit$) = "STRING", "DIM s$ AS STRING = a missing key at top level: TYPEOF is STRING")
+Check(ISNONE(topInit$) = FALSE, "DIM s$ AS STRING = a missing key at top level: ISNONE is FALSE")
+topInit$ = "kept"
+Check(topInit$ = "kept", "DIM s$ AS STRING = a missing key at top level: a text stored afterwards is kept")
+DIM topInitPlain AS STRING = noneHeld
+Check(topInitPlain = "", "DIM AS STRING without $ = a VARIANT NONE at top level equals the empty text")
+Check(LEN(topInitPlain) = 0, "DIM AS STRING without $ = a VARIANT NONE at top level: LEN is 0")
+Check(TYPEOF(topInitPlain) = "STRING", "DIM AS STRING without $ = a VARIANT NONE at top level: TYPEOF is STRING")
+Check(ISNONE(topInitPlain) = FALSE, "DIM AS STRING without $ = a VARIANT NONE at top level: ISNONE is FALSE")
+topInitPlain = "kept"
+Check(topInitPlain = "kept", "DIM AS STRING without $ = a VARIANT NONE at top level: a text stored afterwards is kept")
+DIM topInitJson$ AS STRING = parsedJson{"a"}
+Check(topInitJson$ = "", "DIM s$ AS STRING = a JSON null at top level equals the empty text")
+Check(LEN(topInitJson$) = 0, "DIM s$ AS STRING = a JSON null at top level: LEN is 0")
+Check(TYPEOF(topInitJson$) = "STRING", "DIM s$ AS STRING = a JSON null at top level: TYPEOF is STRING")
+Check(ISNONE(topInitJson$) = FALSE, "DIM s$ AS STRING = a JSON null at top level: ISNONE is FALSE")
+topInitJson$ = "kept"
+Check(topInitJson$ = "kept", "DIM s$ AS STRING = a JSON null at top level: a text stored afterwards is kept")
+DIM topInitCall AS STRING = LookupAny(srcMap, "email")
+Check(topInitCall = "", "DIM AS STRING = a FUNC AS VARIANT answering a missing key equals the empty text")
+Check(TYPEOF(topInitCall) = "STRING", "DIM AS STRING = a FUNC AS VARIANT answering a missing key: TYPEOF is STRING")
+
+' 3. parameters
+FUNC ParamDollar(p$ AS STRING, label AS STRING) AS INTEGER
+    Check(p$ = "", label + ": the parameter p$ AS STRING equals the empty text")
+    Check(LEN(p$) = 0, label + ": LEN of the parameter p$ AS STRING is 0")
+    Check(TYPEOF(p$) = "STRING", label + ": TYPEOF of the parameter p$ AS STRING is STRING")
+    Check(ISNONE(p$) = FALSE, label + ": ISNONE of the parameter p$ AS STRING is FALSE")
+    DIM lengthSeen AS INTEGER = LEN(p$)
+    p$ = "kept"
+    Check(p$ = "kept", label + ": a text stored afterwards into the parameter p$ is kept")
+    RETURN lengthSeen
+ENDFUNC
+
+FUNC ParamPlain(given AS STRING, label AS STRING) AS INTEGER
+    Check(given = "", label + ": the parameter AS STRING without $ equals the empty text")
+    Check(LEN(given) = 0, label + ": LEN of the parameter AS STRING without $ is 0")
+    Check(TYPEOF(given) = "STRING", label + ": TYPEOF of the parameter AS STRING without $ is STRING")
+    Check(ISNONE(given) = FALSE, label + ": ISNONE of the parameter AS STRING without $ is FALSE")
+    DIM lengthSeen AS INTEGER = LEN(given)
+    given = "kept"
+    Check(given = "kept", label + ": a text stored afterwards into the parameter without $ is kept")
+    RETURN lengthSeen
+ENDFUNC
+
+SUB ParamPair(first$ AS STRING, middle AS INTEGER, lastOne AS STRING, label AS STRING)
+    Check(first$ = "" ANDALSO TYPEOF(first$) = "STRING", label + ": the first parameter is the empty text")
+    Check(middle = 7, label + ": the number parameter between them is 7")
+    Check(lastOne = "" ANDALSO TYPEOF(lastOne) = "STRING", label + ": the last text parameter is the empty text")
+ENDSUB
+
+Check(ParamDollar(srcMap{"email"}, "a missing key handed over") = 0, "a missing key handed to p$ AS STRING: the FUNC saw LEN 0")
+Check(ParamDollar(noneHeld, "a VARIANT holding NONE handed over") = 0, "a VARIANT holding NONE handed to p$ AS STRING: the FUNC saw LEN 0")
+Check(ParamDollar(parsedJson{"a"}, "a JSON null handed over") = 0, "a JSON null handed to p$ AS STRING: the FUNC saw LEN 0")
+Check(ParamPlain(srcMap{"email"}, "a missing key handed over") = 0, "a missing key handed to a parameter AS STRING: the FUNC saw LEN 0")
+Check(ParamPlain(noneHeld, "a VARIANT holding NONE handed over") = 0, "a VARIANT holding NONE handed to a parameter AS STRING: the FUNC saw LEN 0")
+Check(ParamPlain(parsedJson{"a"}, "a JSON null handed over") = 0, "a JSON null handed to a parameter AS STRING: the FUNC saw LEN 0")
+Check(ParamDollar(LookupAny(srcMap, "email"), "the answer of a FUNC AS VARIANT handed over") = 0, "a FUNC AS VARIANT answering a missing key handed to p$: the FUNC saw LEN 0")
+Check(ParamPlain(cells[1], "an array cell holding NONE handed over") = 0, "an array cell holding NONE handed to a parameter AS STRING: the FUNC saw LEN 0")
+ParamPair(srcMap{"email"}, 7, noneHeld, "a missing key and a VARIANT NONE handed to two text parameters")
+ParamPair(parsedJson{"a"}, 7, srcMap{"inner"}{"missing"}, "a JSON null and a key missing two levels deep handed to two text parameters")
+Check(TYPEOF(noneHeld) = "NONE", "the VARIANT is still NONE after it was handed to a text parameter")
+Check(ParamDollar("", "an empty text handed over") = 0, "an empty text handed to p$ AS STRING: the FUNC saw LEN 0")
+
+SUB CallFromInside(src AS MAP)
+    DIM innerNone AS VARIANT = NONE
+    Check(ParamDollar(src{"email"}, "from inside a SUB, a missing key handed over") = 0, "from inside a SUB, a missing key handed to p$: the FUNC saw LEN 0")
+    Check(ParamPlain(innerNone, "from inside a SUB, a local VARIANT NONE handed over") = 0, "from inside a SUB, a local VARIANT NONE handed to a parameter AS STRING: the FUNC saw LEN 0")
+ENDSUB
+CallFromInside(srcMap)
+
+' 4. FUNC answers
+FUNC TextMissing(src AS MAP) AS STRING
+    RETURN src{"email"}
+ENDFUNC
+
+FUNC TextNone() AS STRING
+    RETURN noneHeld
+ENDFUNC
+
+FUNC TextNoReturn(n AS INTEGER) AS STRING
+    DIM twice AS INTEGER = n * 2
+ENDFUNC
+
+FUNC TextBare(n AS INTEGER) AS STRING
+    DIM twice AS INTEGER = n * 2
+    RETURN
+ENDFUNC
+
+FUNC TextMaybe(full AS BOOLEAN) AS STRING
+    IF full THEN RETURN "full"
+ENDFUNC
+
+FUNC Missing$(src AS MAP) AS STRING
+    RETURN src{"email"}
+ENDFUNC
+
+FUNC HeldNone$() AS STRING
+    RETURN noneHeld
+ENDFUNC
+
+FUNC NoReturn$(n AS INTEGER) AS STRING
+    DIM twice AS INTEGER = n * 2
+ENDFUNC
+
+FUNC Bare$(n AS INTEGER) AS STRING
+    DIM twice AS INTEGER = n * 2
+    RETURN
+ENDFUNC
+
+FUNC JsonNull$(parsed AS MAP) AS STRING
+    RETURN parsed{"a"}
+ENDFUNC
+
+Check(TYPEOF(TextMissing(srcMap)) = "STRING", "a FUNC AS STRING that returns a missing key: TYPEOF of the call is STRING")
+Check(LEN(TextMissing(srcMap)) = 0, "a FUNC AS STRING that returns a missing key: LEN of the call is 0")
+Check(TextMissing(srcMap) = "", "a FUNC AS STRING that returns a missing key answers the empty text")
+Check(ISNONE(TextMissing(srcMap)) = FALSE, "a FUNC AS STRING that returns a missing key: ISNONE of the call is FALSE")
+
+Check(TYPEOF(TextNone()) = "STRING", "a FUNC AS STRING that returns a VARIANT holding NONE: TYPEOF of the call is STRING")
+Check(LEN(TextNone()) = 0, "a FUNC AS STRING that returns a VARIANT holding NONE: LEN of the call is 0")
+Check(TextNone() = "", "a FUNC AS STRING that returns a VARIANT holding NONE answers the empty text")
+Check(ISNONE(TextNone()) = FALSE, "a FUNC AS STRING that returns a VARIANT holding NONE: ISNONE of the call is FALSE")
+
+Check(TYPEOF(TextNoReturn(3)) = "STRING", "a FUNC AS STRING that ends without a RETURN: TYPEOF of the call is STRING")
+Check(LEN(TextNoReturn(3)) = 0, "a FUNC AS STRING that ends without a RETURN: LEN of the call is 0")
+Check(TextNoReturn(3) = "", "a FUNC AS STRING that ends without a RETURN answers the empty text")
+Check(ISNONE(TextNoReturn(3)) = FALSE, "a FUNC AS STRING that ends without a RETURN: ISNONE of the call is FALSE")
+
+Check(TYPEOF(TextBare(3)) = "STRING", "a FUNC AS STRING with a bare RETURN: TYPEOF of the call is STRING")
+Check(LEN(TextBare(3)) = 0, "a FUNC AS STRING with a bare RETURN: LEN of the call is 0")
+Check(TextBare(3) = "", "a FUNC AS STRING with a bare RETURN answers the empty text")
+Check(ISNONE(TextBare(3)) = FALSE, "a FUNC AS STRING with a bare RETURN: ISNONE of the call is FALSE")
+
+Check(TextMaybe(TRUE) = "full", "a FUNC AS STRING that returns a text on one path answers that text")
+Check(TYPEOF(TextMaybe(FALSE)) = "STRING", "a FUNC AS STRING that ends without a RETURN on one path: TYPEOF of the call is STRING")
+Check(LEN(TextMaybe(FALSE)) = 0, "a FUNC AS STRING that ends without a RETURN on one path: LEN of the call is 0")
+
+Check(TYPEOF(Missing$(srcMap)) = "STRING", "a FUNC named with $ that returns a missing key: TYPEOF of the call is STRING")
+Check(LEN(Missing$(srcMap)) = 0, "a FUNC named with $ that returns a missing key: LEN of the call is 0")
+Check(Missing$(srcMap) = "", "a FUNC named with $ that returns a missing key answers the empty text")
+Check(ISNONE(Missing$(srcMap)) = FALSE, "a FUNC named with $ that returns a missing key: ISNONE of the call is FALSE")
+
+Check(TYPEOF(HeldNone$()) = "STRING", "a FUNC named with $ that returns a VARIANT holding NONE: TYPEOF of the call is STRING")
+Check(LEN(HeldNone$()) = 0, "a FUNC named with $ that returns a VARIANT holding NONE: LEN of the call is 0")
+Check(HeldNone$() = "", "a FUNC named with $ that returns a VARIANT holding NONE answers the empty text")
+Check(ISNONE(HeldNone$()) = FALSE, "a FUNC named with $ that returns a VARIANT holding NONE: ISNONE of the call is FALSE")
+
+Check(TYPEOF(NoReturn$(3)) = "STRING", "a FUNC named with $ that ends without a RETURN: TYPEOF of the call is STRING")
+Check(LEN(NoReturn$(3)) = 0, "a FUNC named with $ that ends without a RETURN: LEN of the call is 0")
+Check(NoReturn$(3) = "", "a FUNC named with $ that ends without a RETURN answers the empty text")
+Check(ISNONE(NoReturn$(3)) = FALSE, "a FUNC named with $ that ends without a RETURN: ISNONE of the call is FALSE")
+
+Check(TYPEOF(Bare$(3)) = "STRING", "a FUNC named with $ with a bare RETURN: TYPEOF of the call is STRING")
+Check(LEN(Bare$(3)) = 0, "a FUNC named with $ with a bare RETURN: LEN of the call is 0")
+Check(Bare$(3) = "", "a FUNC named with $ with a bare RETURN answers the empty text")
+Check(ISNONE(Bare$(3)) = FALSE, "a FUNC named with $ with a bare RETURN: ISNONE of the call is FALSE")
+
+Check(TYPEOF(JsonNull$(parsedJson)) = "STRING", "a FUNC named with $ that returns a JSON null: TYPEOF of the call is STRING")
+Check(LEN(JsonNull$(parsedJson)) = 0, "a FUNC named with $ that returns a JSON null: LEN of the call is 0")
+
+' the answer of a text FUNC kept in a VARIANT and in an array cell is a text
+DIM answerAny AS VARIANT = TextMissing(srcMap)
+Check(TYPEOF(answerAny) = "STRING", "the answer of a FUNC AS STRING that returns a missing key, kept in a VARIANT: TYPEOF is STRING")
+DIM answerCells AS ARRAY = ["a", "b"]
+answerCells[0] = Missing$(srcMap)
+Check(TYPEOF(answerCells[0]) = "STRING", "the answer of a FUNC named with $ that returns a missing key, kept in an array cell: TYPEOF is STRING")
+Check(("x" + TextNone() + "y") = "xy", "x + a FUNC AS STRING that returns a VARIANT NONE + y is xy")
+
+' 5. members of a TYPE
+TYPE Card
+    title AS STRING
+    note$ AS STRING
+    SUB TakeFrom(src AS MAP)
+        THIS.title = src{"missing"}
+        THIS.note$ = src{"missing"}
+    ENDSUB
+    FUNC TitleKind() AS STRING
+        RETURN TYPEOF(THIS.title)
+    ENDFUNC
+    FUNC NoteKind() AS STRING
+        RETURN TYPEOF(THIS.note$)
+    ENDFUNC
+    FUNC TitleLength() AS INTEGER
+        RETURN LEN(THIS.title)
+    ENDFUNC
+ENDTYPE
+
+DIM oneCard AS Card
+oneCard.title = "set"
+oneCard.title = srcMap{"email"}
+Check(oneCard.title = "", "a member AS STRING that got a missing key from outside equals the empty text")
+Check(LEN(oneCard.title) = 0, "a member AS STRING that got a missing key from outside: LEN is 0")
+Check(TYPEOF(oneCard.title) = "STRING", "a member AS STRING that got a missing key from outside: TYPEOF is STRING")
+Check(ISNONE(oneCard.title) = FALSE, "a member AS STRING that got a missing key from outside: ISNONE is FALSE")
+Check(oneCard.TitleKind() = "STRING", "a member AS STRING that got a missing key from outside: TYPEOF inside a method is STRING")
+oneCard.title = "kept"
+Check(oneCard.title = "kept", "a member AS STRING that got a missing key from outside: a text stored afterwards is kept")
+
+oneCard.title = "set"
+oneCard.title = noneHeld
+Check(oneCard.title = "", "a member AS STRING that got a VARIANT holding NONE from outside equals the empty text")
+Check(LEN(oneCard.title) = 0, "a member AS STRING that got a VARIANT holding NONE from outside: LEN is 0")
+Check(TYPEOF(oneCard.title) = "STRING", "a member AS STRING that got a VARIANT holding NONE from outside: TYPEOF is STRING")
+Check(ISNONE(oneCard.title) = FALSE, "a member AS STRING that got a VARIANT holding NONE from outside: ISNONE is FALSE")
+Check(oneCard.TitleLength() = 0, "a member AS STRING that got a VARIANT holding NONE from outside: LEN inside a method is 0")
+oneCard.title = "kept"
+Check(oneCard.title = "kept", "a member AS STRING that got a VARIANT holding NONE from outside: a text stored afterwards is kept")
+
+oneCard.note$ = "set"
+oneCard.note$ = srcMap{"email"}
+Check(oneCard.note$ = "", "a member named with $ that got a missing key from outside equals the empty text")
+Check(LEN(oneCard.note$) = 0, "a member named with $ that got a missing key from outside: LEN is 0")
+Check(TYPEOF(oneCard.note$) = "STRING", "a member named with $ that got a missing key from outside: TYPEOF is STRING")
+Check(ISNONE(oneCard.note$) = FALSE, "a member named with $ that got a missing key from outside: ISNONE is FALSE")
+Check(oneCard.NoteKind() = "STRING", "a member named with $ that got a missing key from outside: TYPEOF inside a method is STRING")
+oneCard.note$ = "kept"
+Check(oneCard.note$ = "kept", "a member named with $ that got a missing key from outside: a text stored afterwards is kept")
+
+oneCard.note$ = "set"
+oneCard.note$ = noneHeld
+Check(oneCard.note$ = "", "a member named with $ that got a VARIANT holding NONE from outside equals the empty text")
+Check(LEN(oneCard.note$) = 0, "a member named with $ that got a VARIANT holding NONE from outside: LEN is 0")
+Check(TYPEOF(oneCard.note$) = "STRING", "a member named with $ that got a VARIANT holding NONE from outside: TYPEOF is STRING")
+Check(ISNONE(oneCard.note$) = FALSE, "a member named with $ that got a VARIANT holding NONE from outside: ISNONE is FALSE")
+oneCard.note$ = "kept"
+Check(oneCard.note$ = "kept", "a member named with $ that got a VARIANT holding NONE from outside: a text stored afterwards is kept")
+
+DIM otherCard AS Card
+otherCard.title = "set"
+otherCard.note$ = "set"
+otherCard.TakeFrom(srcMap)
+Check(otherCard.title = "", "a member AS STRING that got a missing key from a method equals the empty text")
+Check(LEN(otherCard.title) = 0, "a member AS STRING that got a missing key from a method: LEN is 0")
+Check(TYPEOF(otherCard.title) = "STRING", "a member AS STRING that got a missing key from a method: TYPEOF is STRING")
+Check(ISNONE(otherCard.title) = FALSE, "a member AS STRING that got a missing key from a method: ISNONE is FALSE")
+Check(otherCard.TitleKind() = "STRING", "a member AS STRING that got a missing key from a method: TYPEOF inside a method is STRING")
+otherCard.title = "kept"
+Check(otherCard.title = "kept", "a member AS STRING that got a missing key from a method: a text stored afterwards is kept")
+Check(otherCard.note$ = "", "a member named with $ that got a missing key from a method equals the empty text")
+Check(LEN(otherCard.note$) = 0, "a member named with $ that got a missing key from a method: LEN is 0")
+Check(TYPEOF(otherCard.note$) = "STRING", "a member named with $ that got a missing key from a method: TYPEOF is STRING")
+Check(ISNONE(otherCard.note$) = FALSE, "a member named with $ that got a missing key from a method: ISNONE is FALSE")
+Check(otherCard.NoteKind() = "STRING", "a member named with $ that got a missing key from a method: TYPEOF inside a method is STRING")
+otherCard.note$ = "kept"
+Check(otherCard.note$ = "kept", "a member named with $ that got a missing key from a method: a text stored afterwards is kept")
+
+otherCard.title = "set"
+otherCard.TakeFrom(parsedJson)
+Check(otherCard.title = "" ANDALSO TYPEOF(otherCard.title) = "STRING", "a member AS STRING that got a missing key of a parsed JSON object from a method is the empty text")
+
+' 6. FOR EACH with a loop variable declared AS STRING
+DIM mixedCells AS ARRAY = ["a", "b", "c"]
+mixedCells[1] = noneHeld
+DIM item$ AS STRING = "set"
+DIM roundNo AS INTEGER = 0
+DIM roundsSeen AS INTEGER = 0
+FOR EACH item$ IN mixedCells
+    IF roundNo = 0 THEN Check(item$ = "a", "FOR EACH with s$ AS STRING: the round before the NONE cell has its text")
+    IF roundNo = 1 THEN
+        roundsSeen = roundsSeen + 1
+        Check(item$ = "", "FOR EACH with s$ AS STRING: the variable equals the empty text in the round of the NONE cell")
+        Check(LEN(item$) = 0, "FOR EACH with s$ AS STRING: LEN is 0 in the round of the NONE cell")
+        Check(TYPEOF(item$) = "STRING", "FOR EACH with s$ AS STRING: TYPEOF is STRING in the round of the NONE cell")
+        Check(ISNONE(item$) = FALSE, "FOR EACH with s$ AS STRING: ISNONE is FALSE in the round of the NONE cell")
+    ENDIF
+    IF roundNo = 2 THEN Check(item$ = "c", "FOR EACH with s$ AS STRING: the round after the NONE cell has its text")
+    roundNo = roundNo + 1
+NEXT
+Check(roundNo = 3 ANDALSO roundsSeen = 1, "FOR EACH with s$ AS STRING walks all 3 cells, the NONE cell once")
+Check(TYPEOF(mixedCells[1]) = "NONE", "the array cell is still NONE after FOR EACH read it into a text variable")
+
+SUB EachInside(walked AS ARRAY)
+    DIM word AS STRING = "set"
+    DIM turn AS INTEGER = 0
+    DIM emptyTurns AS INTEGER = 0
+    FOR EACH word IN walked
+        IF turn = 1 THEN
+            Check(word = "", "FOR EACH in a SUB with a local AS STRING without $: the variable equals the empty text in the round of the NONE cell")
+            Check(LEN(word) = 0, "FOR EACH in a SUB with a local AS STRING without $: LEN is 0 in the round of the NONE cell")
+            Check(TYPEOF(word) = "STRING", "FOR EACH in a SUB with a local AS STRING without $: TYPEOF is STRING in the round of the NONE cell")
+            Check(ISNONE(word) = FALSE, "FOR EACH in a SUB with a local AS STRING without $: ISNONE is FALSE in the round of the NONE cell")
+        ENDIF
+        IF word = "" THEN emptyTurns = emptyTurns + 1
+        turn = turn + 1
+    NEXT
+    Check(turn = 3, "FOR EACH in a SUB walks all 3 cells")
+    Check(emptyTurns = 1, "FOR EACH in a SUB: the variable is the empty text in 1 of 3 rounds")
+ENDSUB
+EachInside(mixedCells)
+
+DIM lastNone AS ARRAY = ["a"]
+lastNone[0] = noneHeld
+DIM single$ AS STRING = "set"
+DIM singleRounds AS INTEGER = 0
+FOR EACH single$ IN lastNone
+    singleRounds = singleRounds + 1
+    Check(single$ = "", "FOR EACH over an array of one NONE cell: the variable equals the empty text")
+    Check(TYPEOF(single$) = "STRING", "FOR EACH over an array of one NONE cell: TYPEOF is STRING")
+NEXT
+Check(singleRounds = 1, "FOR EACH over an array of one NONE cell runs one round")
+Check(single$ = "" ANDALSO TYPEOF(single$) = "STRING", "after a FOR EACH that ended on a NONE cell the variable is the empty text")
+single$ = "kept"
+Check(single$ = "kept", "after a FOR EACH that ended on a NONE cell a text stored afterwards is kept")
+
+' 8. a map that gets a text variable which was stored NONE
+DIM outMap AS MAP = {}
+DIM carried$ AS STRING = "set"
+carried$ = srcMap{"email"}
+outMap{"k"} = carried$
+DIM shown AS STRING = JSON.STRINGIFY$(outMap)
+Check(INSTR(shown, q + "k" + q + ":" + q + q) >= 0, "a map given a text variable that was stored a missing key: JSON.STRINGIFY$ shows an empty text for the key")
+Check(TYPEOF(outMap{"k"}) = "STRING", "a map given a text variable that was stored a missing key: TYPEOF of the value is STRING")
+Check(MAP.EXISTS(outMap, "k"), "a map given a text variable that was stored a missing key has the key")
+
+carried$ = "set"
+carried$ = noneHeld
+outMap{"v"} = carried$
+shown = JSON.STRINGIFY$(outMap)
+Check(INSTR(shown, q + "v" + q + ":" + q + q) >= 0, "a map given a text variable that was stored a VARIANT NONE: JSON.STRINGIFY$ shows an empty text for the key")
+Check(TYPEOF(outMap{"v"}) = "STRING", "a map given a text variable that was stored a VARIANT NONE: TYPEOF of the value is STRING")
+
+DIM carriedPlain AS STRING = parsedJson{"a"}
+outMap{"j"} = carriedPlain
+shown = JSON.STRINGIFY$(outMap)
+Check(INSTR(shown, q + "j" + q + ":" + q + q) >= 0, "a map given a text variable initialised with a JSON null: JSON.STRINGIFY$ shows an empty text for the key")
+Check(INSTR(shown, "null") < 0, "JSON.STRINGIFY$ of the map of three such keys shows no null")
+
+outMap{"f"} = TextMissing(srcMap)
+shown = JSON.STRINGIFY$(outMap)
+Check(INSTR(shown, q + "f" + q + ":" + q + q) >= 0, "a map given the answer of a FUNC AS STRING that returns a missing key: JSON.STRINGIFY$ shows an empty text for the key")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
