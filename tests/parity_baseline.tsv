@@ -100,7 +100,7 @@ tests/gate/native_test.jdb	PASS	CFAIL	LOOSE
 tests/gate/native_test.strict.jdb	PASS	PASS	OK
 tests/gate/node_local_test.jdb	PASS	PASS	OK
 tests/gate/node_pack_test.jdb	PASS	PASS	DIVERGE
-tests/gate/node_proc_test.jdb	PASS	PASS	DIVERGE
+tests/gate/node_proc_test.jdb	PASS	PASS	OK
 tests/gate/nul_mkdir_test.jdb	PASS	PASS	OK
 tests/gate/os_spawn_test.jdb	PASS	PASS	OK
 tests/gate/pack_unpack_test.jdb	PASS	PASS	OK

@@ -102,7 +102,7 @@ DIM pid1 AS INTEGER = START_CHILD(child$)
 Ok("the child node appears", NODE.FIND(child$, 20000))
 DIM peers AS ARRAY = NODE.PEERS(child$)
 Ok("PEERS lists it", LEN(peers) = 1)
-Ok("with the pid SPAWN returned", LEN(peers) = 1 ANDALSO peers[0]{"PID"} = pid1)
+Ok("with the pid SPAWN returned", LEN(peers) = 1 ANDALSO peers[0]{"pid"} = pid1)
 DIM joined AS MAP = WAIT_EVENT(events, "JOIN", child$, 5000)
 Ok("EVENTS reports the join", TYPEOF(joined) = "OBJECT")
 
