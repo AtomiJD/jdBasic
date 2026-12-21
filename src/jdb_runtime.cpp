@@ -3260,6 +3260,74 @@ double jdb_array_variance(JdbArray* arr) {
     }, [] { return 0.0; });
 }
 
+double jdb_stdev(JdbArray* arr);
+double jdb_array_product(JdbArray* arr);
+int64_t jdb_array_any(JdbArray* arr);
+int64_t jdb_array_all(JdbArray* arr);
+
+// A reducer of one value that comes with its kind. An array is reduced. Any
+// other value is the one leaf the interpreter folds: a number counts as
+// itself, and a text, a map, NONE or a function as 0; ANY and ALL ask
+// whether the value is true, which a number that is not 0 and a text that
+// is not empty are. SUM of a map raises. Truth is answered as 1 or 0.
+//   op: 0 sum  1 product  2 mean  3 median  4 variance  5 stdev  6 any  7 all
+double jdb_reduce_tagged(int64_t bits, int32_t tag, int32_t op) {
+    auto of_array = [op](JdbArray* a) -> double {
+        switch (op) {
+            case 0: return jdb_array_sum(a);
+            case 1: return jdb_array_product(a);
+            case 2: return jdb_mean(a);
+            case 3: return jdb_array_median(a);
+            case 4: return jdb_array_variance(a);
+            case 5: return jdb_stdev(a);
+            case 6: return jdb_array_any(a) ? 1.0 : 0.0;
+            default: return jdb_array_all(a) ? 1.0 : 0.0;
+        }
+    };
+    auto of_leaf = [op](double x, bool truth) -> double {
+        if (op >= 6) return truth ? 1.0 : 0.0;
+        if (op >= 4) return 0.0;
+        return x;
+    };
+    auto of_map = [&]() -> double {
+        if (op == 0)
+            jdb_err_set("SUM takes an array, not a map; SUM(MAP.VALUES(m)) adds the values of a map", 15);
+        return 0.0;
+    };
+    union { int64_t i; double d; } u; u.i = bits;
+    switch (tag) {
+        case JD_TAG_ARR:
+            return of_array((JdbArray*)(intptr_t)bits);
+        case JD_TAG_I64:
+        case JD_TAG_BOOL:
+            return of_leaf((double)bits, bits != 0);
+        case JD_TAG_F64:
+        case JD_TAG_DATE:
+            return of_leaf(u.d, u.d != 0.0);
+        case JD_TAG_STR: {
+            const char* s = (const char*)(intptr_t)bits;
+            return of_leaf(0.0, s && *s);
+        }
+        case JD_TAG_NATIVE_MAP:
+            return of_map();
+        case JD_TAG_VM_HANDLE: {
+            if (!g_jdrt_handle) return of_leaf(0.0, false);
+            int32_t kind = jdrt_val_kind(g_jdrt_handle, bits);
+            if (kind == 4) {
+                void* a = jdrt_handle_to_hof_array(g_jdrt_handle, bits);
+                double r = of_array((JdbArray*)a);
+                if (a) jdrt_free_hof_array(g_jdrt_handle, a);
+                return r;
+            }
+            if (kind == 5) return of_map();
+            return of_leaf(jdrt_val_to_f64(g_jdrt_handle, bits),
+                           jdrt_val_truth(g_jdrt_handle, bits) != 0);
+        }
+        default:
+            return of_leaf(0.0, false);
+    }
+}
+
 JdbArray* jdb_linspace(double start, double stop, int64_t n) {
     return jdb_guard([&]() -> JdbArray* {
         if (n <= 0) return jdb_array_new(0);
@@ -6560,20 +6628,19 @@ static void kind_leaves(JdbArray* a, const std::vector<int8_t>& kinds, size_t& i
 JdbArray* jdb_reshape(JdbArray* src, JdbArray* shape) {
     if (!src || !shape) return jdb_array_new(0);
     try {
+        // An allocation that fails in here throws, so no builder writes the
+        // cells it asked for into an array that did not get them.
+        GuardDepth open;
         std::vector<int64_t> dims;
-        // Every dimension a count, and all of them together a number of
-        // cells memory can hold.
-        double cells = 1.0;
         for (int64_t i = 0; i < shape->length; i++) {
             double d = shape->data[i];
             if (!cell_is_num(shape, i) || d != d || d < 0 || d > 9.0e15) {
                 jdb_err_set("RESHAPE: every dimension of the shape is a count", 11);
                 return jdb_array_new(0);
             }
-            cells *= d;
             dims.push_back((int64_t)d);
         }
-        if (cells > 4.0e9) {
+        if (jdb_shape::too_many_cells(dims)) {
             jdb_err_set("Out of memory", 99);
             return jdb_array_new(0);
         }

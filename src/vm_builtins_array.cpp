@@ -323,12 +323,9 @@ void VM::register_array_builtins() {
             shape.push_back(args[1].to_int());
         }
         if (shape.empty()) return Value::make_array();
-        double cells = 1.0;
-        for (int64_t d : shape) {
+        for (int64_t d : shape)
             if (d < 0) throw jdError(ErrCode::TYPE_MISMATCH, "RESHAPE: every dimension of the shape is a count");
-            cells *= (double)d;
-        }
-        if (cells > 4.0e9) throw jdError(ErrCode::RUNTIME_ERROR, "Out of memory");
+        if (jdb_shape::too_many_cells(shape)) throw jdError(ErrCode::RUNTIME_ERROR, "Out of memory");
         size_t idx = 0;
         return jdb_shape::build<VmShape>(shape, 0, flat, idx);
     });

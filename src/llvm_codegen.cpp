@@ -44,6 +44,15 @@ constexpr int kValKindArray  = 4;
 constexpr int kValKindMap    = 5;
 constexpr const char* kSumOfMap =
     "SUM takes an array, not a map; SUM(MAP.VALUES(m)) adds the values of a map";
+// The op code jdb_reduce_tagged takes for a reducer of one value, -1 for any
+// other name.
+int reducer_op(const std::string& upper) {
+    static const char* const names[] = { "SUM", "PRODUCT", "MEAN", "MEDIAN",
+                                         "VARIANCE", "STDEV", "ANY", "ALL" };
+    for (int i = 0; i < 8; i++)
+        if (upper == names[i]) return i;
+    return -1;
+}
 } // namespace
 
 
@@ -699,6 +708,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_array_variance","VARIANCE",  f64_type, {i8_ptr_type}, JD_TAG_F64);
     reg("jdb_array_sum",  "SUM",          f64_type, {i8_ptr_type}, JD_TAG_F64);
     reg("jdb_array_product","PRODUCT",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_reduce_tagged","__reduce_tagged", f64_type, {i64_type, i32_type, i32_type}, JD_TAG_F64);
     reg("jdb_array_reduce_axis", "__arr_reduce_axis", i8_ptr_type,
         {i8_ptr_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_array_min",  "__arr_min",    f64_type, {i8_ptr_type}, JD_TAG_F64);
@@ -17014,6 +17024,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 elems.reserve(expr.args.size());
                 bool saw_ptr_elem = false, saw_plain_elem = false;
                 bool saw_date_elem = false, saw_non_date_elem = false;
+                bool saw_str_elem = false, saw_arr_elem = false;
                 for (size_t i = 0; i < expr.args.size(); i++) {
                     // An element read asks the cell for its own kind, so a
                     // string taken out of an array whose element type is
@@ -17046,6 +17057,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         saw_ptr_elem = true;
                     else
                         saw_plain_elem = true;
+                    if (e.tag == JD_TAG_STR) saw_str_elem = true;
+                    if (e.tag == JD_TAG_ARR) saw_arr_elem = true;
                     if (e.tag == JD_TAG_DATE) saw_date_elem = true;
                     else saw_non_date_elem = true;
                     elems.push_back(e);
@@ -17060,6 +17073,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // only for an array whose every cell is one, so the kind has
                 // to ride in the cell.
                 if (saw_date_elem && saw_non_date_elem) any_runtime = true;
+                // A text beside an array: the array-wide bits say one kind for
+                // every cell, so each cell has to carry its own.
+                if (saw_str_elem && saw_arr_elem) any_runtime = true;
                 // A string the literal did not build itself goes into an
                 // owner's array as a copy; a cell whose kind is only known at
                 // run time keeps the array from owning any.
@@ -24802,7 +24818,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             scalar = av && (av->tag == JD_TAG_I64 || jd_is_f64_tag(av->tag) || av->tag == JD_TAG_BOOL);
         }
         // A runtime-typed variable decides when it runs: a number answers as
-        // above, anything else goes to the array reducer.
+        // above, anything else is reduced by the kind it carries.
         VarInfo* rv = a.kind == ExprKind::VARIABLE ? lookup_var(a.str_val) : nullptr;
         auto rit = runtime_funcs.find(upper);
         if (!scalar && rv && rv->tag == JD_TAG_RUNTIME && rv->runtime_tag_alloca &&
@@ -24839,21 +24855,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
 
                 LLVMPositionBuilderAtEnd(builder, bb_arr);
                 if (upper == "SUM") emit_refuse_map_arg(v, kSumOfMap, expr.line);
-                LLVMValueRef fa = nullptr, fs = nullptr;
-                LLVMValueRef p = runtime_ptr_arg(v, &fa, &fs);
-                LLVMValueRef ca[] = { p };
-                LLVMValueRef arr_out = LLVMBuildCall2(builder, rit->second.fn_type, rit->second.fn, ca, 1, "red");
-                LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-                if (fa && hg) {
-                    auto& afree = runtime_funcs["__jdrt_free_hof_array"];
-                    LLVMValueRef d2[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"), fa };
-                    LLVMBuildCall2(builder, afree.fn_type, afree.fn, d2, 2, "");
-                }
-                if (fs) {
-                    auto& sfree = runtime_funcs["__jdrt_str_free"];
-                    LLVMValueRef d3[] = { fs };
-                    LLVMBuildCall2(builder, sfree.fn_type, sfree.fn, d3, 1, "");
-                }
+                LLVMValueRef arr_out = emit_reduce_by_kind(upper, v);
                 LLVMBasicBlockRef bb_arr_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_end);
 
@@ -27974,9 +27976,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         }
         if (upper == "SUM" && !arg_cache.empty())
             emit_refuse_map_arg(arg_cache[0], kSumOfMap, expr.line);
+        // A reducer of one value that is a text, a map or of a kind only the
+        // running program knows: the runtime reduces it by that kind, and
+        // the array reducer never reads it as an array.
+        const bool reduce_by_kind = reducer_op(upper) >= 0 && expr.args.size() == 1 &&
+            arg_cache.size() == 1 &&
+            (arg_cache[0].tag == JD_TAG_STR || arg_cache[0].tag == JD_TAG_NATIVE_MAP ||
+             (arg_cache[0].tag == JD_TAG_RUNTIME && arg_cache[0].runtime_tag));
         std::vector<LLVMValueRef> converted_arrs;
         std::vector<LLVMValueRef> converted_strs;
-        for (size_t i = 0; i < expr.args.size() && i < param_count; i++) {
+        for (size_t i = 0; i < expr.args.size() && i < param_count && !reduce_by_kind; i++) {
             // Propagate the parameter's expected LLVM type as an INDEX-leaf
             // hint so `SCREEN SW, SH, game{"title"}` asks the runtime for
             // f64 / f64 / str instead of all-strings.
@@ -28026,7 +28035,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // COUNT reads the text it looks for and keeps nothing of it, and
         // REPEAT$ answers a new text from the one it reads.
         auto reads_text = [&](size_t i) {
-            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1) ||
+            return builtin_reads_args(upper) || reduce_by_kind || (upper == "COUNT" && i == 1) ||
                    (upper == "REPEAT$" && i == 0);
         };
         std::vector<LLVMValueRef> native_drops;
@@ -28121,7 +28130,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMValueRef vals[] = { rs, rn };
                 LLVMBasicBlockRef bbs[] = { s_end, n_end };
                 LLVMAddIncoming(result, vals, bbs, 2);
-            } else
+            } else if (reduce_by_kind)
+                result = emit_reduce_by_kind(upper, arg_cache[0]);
+            else
                 result = LLVMBuildCall2(builder, rf.fn_type, rf.fn,
                                         args.empty() ? nullptr : args.data(),
                                         (unsigned)args.size(), "call");
@@ -32441,6 +32452,17 @@ void LLVMCodegen::emit_refuse_map_arg(const TypedValue& v, const char* message, 
     LLVMPositionBuilderAtEnd(builder, bb_err);
     raise();
     LLVMPositionBuilderAtEnd(builder, bb_ok);
+}
+
+LLVMValueRef LLVMCodegen::emit_reduce_by_kind(const std::string& upper, const TypedValue& v) {
+    auto [bits, tag] = to_tagged_bits(v);
+    auto& fn = runtime_funcs["__reduce_tagged"];
+    LLVMValueRef args[] = { bits, tag, LLVMConstInt(i32_type, reducer_op(upper), 0) };
+    LLVMValueRef r = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "red_kind");
+    if (upper != "ANY" && upper != "ALL") return r;
+    return LLVMBuildZExt(builder,
+        LLVMBuildFCmp(builder, LLVMRealUNE, r, LLVMConstReal(f64_type, 0.0), "red_truth"),
+        i64_type, "red_truth64");
 }
 
 LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str) {

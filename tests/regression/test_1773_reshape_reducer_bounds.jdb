@@ -1,0 +1,222 @@
+' RESHAPE refuses a shape whose leading dimensions ask for more cells than
+' an array may be built with, also when a later dimension is 0. SUM,
+' PRODUCT, MEAN, MEDIAN, VARIANCE, STDEV, ANY and ALL of a value that is no
+' array answer for the one value: a number counts as itself, a text, a map
+' or NONE as 0, ANY and ALL ask whether the value is true. SUM of a map
+' raises.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' The message RESHAPE raises for the shape, or "len n" when it answers.
+FUNC ReshapeSays(src AS ARRAY, shape AS ARRAY) AS STRING
+    DIM said AS STRING = ""
+    TRY
+        DIM built AS ARRAY = RESHAPE(src, shape)
+        said = "len " + STR$(LEN(built))
+    CATCH
+        said = ERRMSG$
+    ENDTRY
+    RETURN said
+ENDFUNC
+
+FUNC Refused(said AS STRING) AS BOOLEAN
+    RETURN INSTR(LCASE$(said), "out of memory") >= 0
+ENDFUNC
+
+DIM sub_said AS STRING = ""
+SUB ReshapeInSub()
+    TRY
+        DIM built AS ARRAY = RESHAPE(IOTA(4), [9e15, 0])
+        sub_said = "len " + STR$(LEN(built))
+    CATCH
+        sub_said = ERRMSG$
+    ENDTRY
+ENDSUB
+
+' The eight answers for every item, one after the other.
+FUNC Folded(items AS ARRAY) AS STRING
+    DIM out AS STRING = ""
+    FOR EACH item IN items
+        out = out + STR$(SUM(item)) + " " + STR$(PRODUCT(item)) + " " + STR$(MEAN(item))
+        out = out + " " + STR$(MEDIAN(item)) + " " + STR$(VARIANCE(item)) + " " + STR$(STDEV(item))
+        IF ANY(item) THEN out = out + " any"
+        IF ALL(item) THEN out = out + " all"
+        out = out + ";"
+    NEXT
+    RETURN out
+ENDFUNC
+
+' The same without SUM, which a map refuses.
+FUNC FoldedNoSum(items AS ARRAY) AS STRING
+    DIM out AS STRING = ""
+    FOR EACH item IN items
+        out = out + STR$(PRODUCT(item)) + " " + STR$(MEAN(item))
+        out = out + " " + STR$(MEDIAN(item)) + " " + STR$(VARIANCE(item)) + " " + STR$(STDEV(item))
+        IF ANY(item) THEN out = out + " any"
+        IF ALL(item) THEN out = out + " all"
+        out = out + ";"
+    NEXT
+    RETURN out
+ENDFUNC
+
+FUNC SumSays(items AS ARRAY) AS STRING
+    DIM said AS STRING = ""
+    FOR EACH item IN items
+        TRY
+            said = said + STR$(SUM(item)) + ";"
+        CATCH
+            said = said + "raised;"
+        ENDTRY
+    NEXT
+    RETURN said
+ENDFUNC
+
+DIM sub_folded AS STRING = ""
+SUB FoldInSub(items AS ARRAY)
+    FOR EACH item IN items
+        sub_folded = sub_folded + STR$(MEAN(item))
+        IF ALL(item) THEN sub_folded = sub_folded + " all"
+        sub_folded = sub_folded + ";"
+    NEXT
+ENDSUB
+
+FUNC TextMean(t AS STRING) AS DOUBLE
+    RETURN MEAN(t) + MEDIAN(t) + SUM(t) + PRODUCT(t) + VARIANCE(t) + STDEV(t)
+ENDFUNC
+
+FUNC TextTrue(t AS STRING) AS BOOLEAN
+    RETURN ANY(t) ANDALSO ALL(t)
+ENDFUNC
+
+FUNC MapFolded(m AS MAP) AS STRING
+    DIM out AS STRING = STR$(PRODUCT(m) + MEAN(m) + MEDIAN(m) + VARIANCE(m) + STDEV(m))
+    IF ANY(m) ORELSE ALL(m) THEN out = out + " true"
+    RETURN out
+ENDFUNC
+
+FUNC MapSumSays(m AS MAP) AS STRING
+    DIM said AS STRING = ""
+    TRY
+        said = STR$(SUM(m))
+    CATCH
+        said = ERRMSG$
+    ENDTRY
+    RETURN said
+ENDFUNC
+
+' --- RESHAPE ---
+Check(Refused(ReshapeSays(IOTA(4), [9e15, 0])), "a huge dimension before a 0 is refused")
+Check(Refused(ReshapeSays(IOTA(4), [9e15, 0, 3])), "a huge dimension before a 0 and a count is refused")
+Check(Refused(ReshapeSays(IOTA(4), [0, 9e15])), "a huge dimension after a 0 is refused")
+Check(Refused(ReshapeSays(["a", "b"], [9e15, 0])), "a huge dimension before a 0, cells of text")
+Check(Refused(ReshapeSays(RESHAPE(IOTA(4), [2, 2]), [9e15, 0])), "a huge dimension before a 0, cells of a matrix")
+Check(Refused(ReshapeSays(IOTA(4), [100000, 100000])), "two dimensions whose product is too large")
+Check(Refused(ReshapeSays(IOTA(4), [70000, 70000, 0])), "a product too large before a 0")
+Check(Refused(ReshapeSays(IOTA(4), [5e9])), "one dimension too large")
+Check(Refused(ReshapeSays([1.5, "a"], [5e9, 0])), "a dimension too large, cells of mixed kinds")
+
+DIM main_said AS STRING = ""
+TRY
+    DIM main_built AS ARRAY = RESHAPE(IOTA(4), [9e15, 0])
+    main_said = "len " + STR$(LEN(main_built))
+CATCH
+    main_said = ERRMSG$
+ENDTRY
+Check(Refused(main_said), "a huge dimension before a 0, written in the main program")
+
+DIM expr_said AS STRING = ""
+TRY
+    expr_said = "len " + STR$(LEN(RESHAPE(IOTA(4), [9e15, 0])) + 1)
+CATCH
+    expr_said = ERRMSG$
+ENDTRY
+Check(Refused(expr_said), "a huge dimension before a 0, inside an expression")
+
+ReshapeInSub
+Check(Refused(sub_said), "a huge dimension before a 0, inside a SUB")
+
+Check(ReshapeSays(IOTA(6), [2, 3]) = "len 2", "a shape of two rows still answers two rows")
+Check(ReshapeSays(IOTA(4), [0, 5]) = "len 0", "a shape of no rows answers no rows")
+Check(ReshapeSays(IOTA(4), [3, 0]) = "len 3", "a shape of three empty rows answers three rows")
+Check(SUM(RESHAPE(IOTA(4), [3, 4])) = 30, "the cells repeat from the start")
+
+' --- Reducers of one value whose kind only the running program knows ---
+DIM long_text AS STRING = "hello world, a text longer than an array header"
+Check(Folded([[2, 4]]) = "6 8 3 3 1 1 any all;", "an array out of a mixed walk is reduced")
+Check(Folded([[2, 4], "a text written beside the array, longer than its header"]) = "6 8 3 3 1 1 any all;0 0 0 0 0 0 any all;", "a text beside an array counts as 0 and is true")
+Check(Folded([5, long_text, ""]) = "5 5 5 5 0 0 any all;0 0 0 0 0 0 any all;0 0 0 0 0 0;", "a number, a text and an empty text")
+Check(Folded([TRUE, FALSE, 2.5]) = "1 1 1 1 0 0 any all;0 0 0 0 0 0;2.5 2.5 2.5 2.5 0 0 any all;", "truth values and a fraction")
+Check(Folded(["12", [0, 0]]) = "0 0 0 0 0 0 any all;0 0 0 0 0 0;", "a text of digits counts as 0, an array of zeros is not true")
+
+DIM held AS MAP = {"a": 1, "b": 2}
+Check(FoldedNoSum([held, long_text]) = "0 0 0 0 0;0 0 0 0 0 any all;", "a map counts as 0 and is not true")
+Check(SumSays([held, [1, 2], long_text, 7]) = "raised;3;0;7;", "SUM of a map raises, the walk goes on")
+
+FoldInSub([[1, 3], long_text, 4, ""])
+Check(sub_folded = "2 all;0 all;4 all;0;", "MEAN and ALL inside a SUB")
+
+DIM main_folded AS STRING = ""
+FOR EACH main_item IN [long_text, [3, 5], held]
+    main_folded = main_folded + STR$(MEAN(main_item) + MEDIAN(main_item) + STDEV(main_item))
+    IF ANY(main_item) THEN main_folded = main_folded + " any"
+    main_folded = main_folded + ";"
+NEXT
+Check(main_folded = "0 any;9 any;0;", "the walk written in the main program")
+
+' --- Reducers of a text and of a map ---
+Check(MEAN(long_text) = 0 ANDALSO SUM(long_text) = 0 ANDALSO MEDIAN(long_text) = 0, "SUM, MEAN, MEDIAN of a text variable")
+Check(PRODUCT(long_text) = 0 ANDALSO VARIANCE(long_text) = 0 ANDALSO STDEV(long_text) = 0, "PRODUCT, VARIANCE, STDEV of a text variable")
+Check(ANY(long_text) ANDALSO ALL(long_text), "ANY and ALL of a text variable")
+Check(MEAN("a text written where it is reduced") = 0, "MEAN of a text literal")
+Check(ANY("a text written where it is reduced"), "ANY of a text literal")
+Check(NOT ANY("") ANDALSO NOT ALL(""), "ANY and ALL of the empty text")
+Check(SUM(long_text + "!") = 0 ANDALSO ALL(long_text + "!"), "SUM and ALL of a text expression")
+Check(TextMean(long_text) = 0, "the number reducers of a text parameter")
+Check(TextTrue(long_text) ANDALSO NOT TextTrue(""), "ANY and ALL of a text parameter")
+
+Check(MapFolded(held) = "0", "the reducers of a map parameter")
+Check(MEAN(held) = 0 ANDALSO NOT ANY(held) ANDALSO NOT ALL(held), "MEAN, ANY, ALL of a map variable")
+Check(INSTR(MapSumSays(held), "SUM takes an array, not a map") >= 0, "SUM of a map parameter raises")
+
+' --- Reducers of a value read from a map ---
+DIM cells AS MAP = {}
+cells{"n"} = 4
+cells{"t"} = long_text
+cells{"a"} = [2, 4]
+Check(SUM(cells{"n"}) = 4 ANDALSO MEAN(cells{"n"}) = 4 ANDALSO ALL(cells{"n"}), "a number read from a map")
+Check(SUM(cells{"t"}) = 0 ANDALSO MEDIAN(cells{"t"}) = 0 ANDALSO ANY(cells{"t"}), "a text read from a map")
+Check(SUM(cells{"a"}) = 6 ANDALSO MEAN(cells{"a"}) = 3 ANDALSO ALL(cells{"a"}), "an array read from a map")
+Check(SUM(cells{"none"}) = 0 ANDALSO NOT ANY(cells{"none"}), "a key that is not there")
+
+' --- A row taken out of a matrix is still reduced as an array ---
+DIM names AS ARRAY = [["", ""], ["a", ""]]
+DIM flat_words AS ARRAY = ["x", "", "y"]
+Check(NOT ANY(names[0]) ANDALSO ANY(names[1]) ANDALSO NOT ALL(names[1]), "ANY and ALL of a row of texts")
+Check(ANY(flat_words[0]) ANDALSO NOT ANY(flat_words[1]), "ANY of one text out of an array of texts")
+DIM when AS DATE = CVDATE("2026-01-02")
+DIM date_seen AS STRING = ""
+FOR EACH date_item IN [when, "t"]
+    IF ANY(date_item) ANDALSO SUM(date_item) > 0 THEN date_seen = date_seen + TYPEOF(date_item) + ";"
+NEXT
+Check(date_seen = "DATE;", "a date counts as its number")
+
+' --- A text variable beside an array in a literal: each cell keeps its kind ---
+DIM pair AS ARRAY = [[2, 4], long_text]
+DIM pair_back AS ARRAY = [long_text, [2, 4]]
+Check(TYPEOF(pair[0]) = "ARRAY" ANDALSO TYPEOF(pair[1]) = "STRING", "the kinds of an array and a text variable in a literal")
+Check(SUM(pair[0]) = 6 ANDALSO SUM(pair[1]) = 0 ANDALSO SUM(pair_back[1]) = 6, "SUM of each cell of such a literal")
+Check(Folded([[2, 4], long_text]) = "6 8 3 3 1 1 any all;0 0 0 0 0 0 any all;", "the walk over such a literal")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

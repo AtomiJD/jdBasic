@@ -1144,6 +1144,10 @@ private:
     LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag,
                                     bool refuse_scalars = false);
     void emit_refuse_map_arg(const TypedValue& v, const char* message, int line);
+    // SUM, PRODUCT, MEAN, MEDIAN, VARIANCE, STDEV, ANY or ALL of one value,
+    // reduced in the runtime by the kind the value carries; the answer has
+    // the type of the builtin's direct binding (f64, or i64 for ANY and ALL).
+    LLVMValueRef emit_reduce_by_kind(const std::string& upper, const TypedValue& v);
     std::unordered_set<const Expr*> refused_param_calls;
     std::unordered_map<std::string, std::string> user_function_file;
     std::string m_fn_source_file;

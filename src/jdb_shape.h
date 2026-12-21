@@ -428,6 +428,20 @@ void flatten(typename A::Arr a, std::vector<typename A::Val>& out) {
     }
 }
 
+// Whether a shape asks for more cells than one array may be built with: a
+// dimension alone, or the product of the dimensions up to any one of them.
+// A 0 further along does not take back what the dimensions before it ask
+// for, since every level is built before the next one is looked at.
+inline bool too_many_cells(const std::vector<int64_t>& shape) {
+    const double limit = 4.0e9;
+    double cells = 1.0;
+    for (int64_t d : shape) {
+        cells *= (double)d;
+        if ((double)d > limit || cells > limit) return true;
+    }
+    return false;
+}
+
 // An array of the shape's dimensions from dim on, its cells taken from
 // flat in order and again from the start when flat runs out.
 template <class A>
