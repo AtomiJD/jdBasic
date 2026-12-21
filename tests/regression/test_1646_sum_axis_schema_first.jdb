@@ -1,0 +1,44 @@
+' The reducers along an axis in a program that imports SCHEMA before the
+' code that calls them: a matrix read from a map cell, in a FUNC and at top
+' level.
+OPTION "EXPLICIT"
+
+IMPORT SCHEMA
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Held(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN SUM(sg, 0)
+ENDFUNC
+
+FUNC Peaks(s AS MAP) AS ARRAY
+    RETURN MAX(s{"seg"}, 1)
+ENDFUNC
+
+DIM doc AS MAP = {"seg": [[1, 2], [3, 4]]}
+DIM cols AS ARRAY = Held(doc)
+Check(LEN(cols) = 2, "SUM along axis 0 has 2 cells")
+Check(cols[0] = 4 AND cols[1] = 6, "SUM along axis 0 is 4, 6")
+DIM tops AS ARRAY = Peaks(doc)
+Check(tops[0] = 2 AND tops[1] = 4, "MAX along axis 1 of the map cell is 2, 4")
+DIM sg AS ARRAY = doc{"seg"}
+DIM means AS ARRAY = MEAN(sg, 0)
+Check(means[0] = 2 AND means[1] = 3, "MEAN along axis 0 at top level is 2, 3")
+Check(SUM(sg) = 10, "SUM without an axis is 10")
+DIM checked AS MAP = SCHEMA.CHECK(SCHEMA.NEW({"seg": "array!"}), doc)
+Check(checked{"ok"}, "the map passes its schema")
+
+PRINT Held(doc)
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

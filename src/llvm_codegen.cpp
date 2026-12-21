@@ -26752,6 +26752,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // An IIF arm answers whatever it holds: a cell read keeps its kind.
             if (upper == "IIF" && i > 0 && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX)
                 hint = JD_TAG_RUNTIME;
+            // The matrix of a reduction along an axis may be a cell: the
+            // cell tells whether it holds an array.
+            if (i == 0 && expr.args.size() == 2 && builtin_reduces_axis(upper) &&
+                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX)
+                hint = JD_TAG_RUNTIME;
             // The value COUNT looks for may be a text or a number.
             if (upper == "COUNT" && i == 1)
                 hint = expr.args[i] && expr.args[i]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1;
@@ -27413,7 +27418,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     };
     auto rop = reduce_ops.find(upper);
     if (rop != reduce_ops.end() && expr.args.size() == 2) {
-        if (arg_cache[0].tag != JD_TAG_ARR) {
+        // A value whose kind is known only when the program runs (a map
+        // field, a cell of an array of any kinds, a VM value) carries its
+        // tag: the call asks the tag, reduces an array and raises for
+        // anything else.
+        TypedValue red_arg = arg_cache[0];
+        if (red_arg.tag == JD_TAG_VM_HANDLE) {
+            LLVMValueRef bits = red_arg.val;
+            if (LLVMTypeOf(bits) == f64_type)
+                bits = LLVMBuildBitCast(builder, bits, i64_type, "redax_bits");
+            red_arg = { bits, JD_TAG_RUNTIME, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0) };
+        }
+        const bool kind_at_run_time = red_arg.tag == JD_TAG_RUNTIME && red_arg.runtime_tag &&
+            LLVMGetTypeKind(LLVMTypeOf(red_arg.val)) == LLVMIntegerTypeKind &&
+            get_runtime_func("__jdrt_val_kind") && LLVMGetNamedGlobal(module, "__jdrt_handle");
+        if (red_arg.tag != JD_TAG_ARR && !kind_at_run_time) {
             report_error(m_current_stmt_file, expr.line,
                 upper + " takes one array; the second argument is the axis of a "
                 "matrix, not a second value - use " + upper + "([a, b])");
@@ -27422,8 +27441,54 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         auto* ax = get_runtime_func("__arr_reduce_axis");
         if (ax) {
             int op = rop->second;
+            LLVMValueRef arr_ptr = nullptr;
+            if (kind_at_run_time) {
+                if (upper == "SUM") emit_refuse_map_arg(red_arg, kSumOfMap, expr.line);
+                LLVMValueRef is_arr = holds_array(red_arg);
+                LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "redax.bad");
+                LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlockInContext(ctx, current_fn, "redax.arr");
+                LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "redax.vm");
+                LLVMBasicBlockRef bb_own = LLVMAppendBasicBlockInContext(ctx, current_fn, "redax.own");
+                LLVMBasicBlockRef bb_go = LLVMAppendBasicBlockInContext(ctx, current_fn, "redax.go");
+                LLVMBuildCondBr(builder, is_arr, bb_arr, bb_bad);
+
+                LLVMPositionBuilderAtEnd(builder, bb_bad);
+                std::string msg = upper + ": " + upper + " takes one array; the second argument "
+                    "is the axis of a matrix, not a second value";
+                if (upper == "MIN" || upper == "MAX") msg += " - use " + upper + "([a, b])";
+                auto& es = runtime_funcs["__err_set"];
+                LLVMValueRef eargs[] = {
+                    LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".redax_arg"),
+                    LLVMConstInt(i64_type, 15, 0) };
+                LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                emit_err_line(expr.line);
+                emit_raise_exit();
+
+                // An array of the program is reduced as it is; an array the
+                // VM holds becomes native arrays all the way down first.
+                LLVMPositionBuilderAtEnd(builder, bb_arr);
+                LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, red_arg.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "redax_isvmh");
+                LLVMBuildCondBr(builder, is_vmh, bb_vm, bb_own);
+                LLVMPositionBuilderAtEnd(builder, bb_vm);
+                TypedValue held{ red_arg.val, JD_TAG_VM_HANDLE };
+                LLVMValueRef from_vm =
+                    vm_handle_into_container(held, false, expr.args[0].get(), false).val;
+                LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_go);
+                LLVMPositionBuilderAtEnd(builder, bb_own);
+                LLVMValueRef own = LLVMBuildIntToPtr(builder, red_arg.val, i8_ptr_type, "redax_own");
+                LLVMBuildBr(builder, bb_go);
+                LLVMPositionBuilderAtEnd(builder, bb_go);
+                arr_ptr = LLVMBuildPhi(builder, i8_ptr_type, "redax_arr");
+                LLVMValueRef vals[] = { from_vm, own };
+                LLVMBasicBlockRef bbs[] = { bb_vm_end, bb_own };
+                LLVMAddIncoming(arr_ptr, vals, bbs, 2);
+            } else {
+                arr_ptr = coerce_to(red_arg, i8_ptr_type);
+            }
             LLVMValueRef args[] = {
-                coerce_to(arg_cache[0], i8_ptr_type),
+                arr_ptr,
                 coerce_to(arg_cache[1], i64_type),
                 LLVMConstInt(i32_type, op, 0)
             };

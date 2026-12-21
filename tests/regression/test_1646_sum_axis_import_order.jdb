@@ -1,0 +1,526 @@
+' A reducer given an array and an axis answers an array, whatever the program
+' holds the matrix in: a variable filled from a map cell, the map cell itself,
+' a row of an array of matrices, a parameter, a call. Checked for SUM, PRODUCT,
+' MIN, MAX, MEAN, MEDIAN, VARIANCE, STDEV, ANY and ALL, in a FUNC, a SUB, at
+' top level and in a module. Without an axis the answer stays one value.
+OPTION "EXPLICIT"
+
+IMPORT TEST_1646_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB Same(got AS ARRAY, want AS ARRAY, label AS STRING)
+    IF LEN(got) <> LEN(want) THEN
+        Check(FALSE, label + " (length " + STR$(LEN(got)) + ")")
+        RETURN
+    ENDIF
+    Check(ALL(ABS(got - want) < 0.0001), label)
+ENDSUB
+
+' SUM
+FUNC HeldSUM(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN SUM(sg, 0)
+ENDFUNC
+
+FUNC LanesSUM(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN SUM(p, axis)
+ENDFUNC
+
+SUB FormsSUM(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = SUM(sg, 0)
+    Same(r, [6, 8, 10], "SUM: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = SUM(sg, 1)
+    Same(r, [6, 18], "SUM: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(SUM(sg, 0)) = 3, "SUM: LEN of the answer along axis 0 is 3")
+    Check(LEN(SUM(sg, 1)) = 2, "SUM: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(SUM(sg, 0)) = "ARRAY", "SUM: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(SUM(sg, axis), [6, 18], "SUM: the axis in a variable")
+    Same(SUM(s{"seg"}, 0), [6, 8, 10], "SUM: the map cell written in the call")
+    Same(SUM(p, 0), [6, 8, 10], "SUM: a parameter AS ARRAY, axis 0")
+    Same(SUM(p, axis), [6, 18], "SUM: a parameter AS ARRAY, the axis in a variable")
+    Same(SUM(RESHAPE(IOTA(6), [2, 3]), 0), [5, 7, 9], "SUM: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(SUM(layers[1], 1), [6, 18], "SUM: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(SUM(row, 0), [6, 8, 10], "SUM: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(SUM(sg)) <> "ARRAY", "SUM: without an axis the answer is one value")
+ENDSUB
+
+DIM mSUM AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gSUM AS ARRAY = mSUM{"seg"}
+Same(SUM(gSUM, 0), [6, 8, 10], "SUM: top level, a variable filled from a map cell")
+Same(SUM(mSUM{"seg"}, 1), [6, 18], "SUM: top level, the map cell written in the call")
+DIM tSUM AS ARRAY = SUM(gSUM, 1)
+Same(tSUM, [6, 18], "SUM: top level, DIM AS ARRAY")
+Same(HeldSUM(mSUM), [6, 8, 10], "SUM: RETURN from a FUNC AS ARRAY")
+Same(LanesSUM(gSUM, 1), [6, 18], "SUM: RETURN from a FUNC with the axis as a parameter")
+FormsSUM(mSUM, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_SUM(mSUM), [6, 8, 10], "SUM: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_SUM(gSUM, 1), [6, 18], "SUM: in a module, the axis as a parameter")
+
+' PRODUCT
+FUNC HeldPRODUCT(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN PRODUCT(sg, 0)
+ENDFUNC
+
+FUNC LanesPRODUCT(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN PRODUCT(p, axis)
+ENDFUNC
+
+SUB FormsPRODUCT(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = PRODUCT(sg, 0)
+    Same(r, [5, 12, 21], "PRODUCT: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = PRODUCT(sg, 1)
+    Same(r, [6, 210], "PRODUCT: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(PRODUCT(sg, 0)) = 3, "PRODUCT: LEN of the answer along axis 0 is 3")
+    Check(LEN(PRODUCT(sg, 1)) = 2, "PRODUCT: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(PRODUCT(sg, 0)) = "ARRAY", "PRODUCT: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(PRODUCT(sg, axis), [6, 210], "PRODUCT: the axis in a variable")
+    Same(PRODUCT(s{"seg"}, 0), [5, 12, 21], "PRODUCT: the map cell written in the call")
+    Same(PRODUCT(p, 0), [5, 12, 21], "PRODUCT: a parameter AS ARRAY, axis 0")
+    Same(PRODUCT(p, axis), [6, 210], "PRODUCT: a parameter AS ARRAY, the axis in a variable")
+    Same(PRODUCT(RESHAPE(IOTA(6), [2, 3]), 0), [4, 10, 18], "PRODUCT: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(PRODUCT(layers[1], 1), [6, 210], "PRODUCT: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(PRODUCT(row, 0), [5, 12, 21], "PRODUCT: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(PRODUCT(sg)) <> "ARRAY", "PRODUCT: without an axis the answer is one value")
+ENDSUB
+
+DIM mPRODUCT AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gPRODUCT AS ARRAY = mPRODUCT{"seg"}
+Same(PRODUCT(gPRODUCT, 0), [5, 12, 21], "PRODUCT: top level, a variable filled from a map cell")
+Same(PRODUCT(mPRODUCT{"seg"}, 1), [6, 210], "PRODUCT: top level, the map cell written in the call")
+DIM tPRODUCT AS ARRAY = PRODUCT(gPRODUCT, 1)
+Same(tPRODUCT, [6, 210], "PRODUCT: top level, DIM AS ARRAY")
+Same(HeldPRODUCT(mPRODUCT), [5, 12, 21], "PRODUCT: RETURN from a FUNC AS ARRAY")
+Same(LanesPRODUCT(gPRODUCT, 1), [6, 210], "PRODUCT: RETURN from a FUNC with the axis as a parameter")
+FormsPRODUCT(mPRODUCT, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_PRODUCT(mPRODUCT), [5, 12, 21], "PRODUCT: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_PRODUCT(gPRODUCT, 1), [6, 210], "PRODUCT: in a module, the axis as a parameter")
+
+' MIN
+FUNC HeldMIN(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN MIN(sg, 0)
+ENDFUNC
+
+FUNC LanesMIN(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN MIN(p, axis)
+ENDFUNC
+
+SUB FormsMIN(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = MIN(sg, 0)
+    Same(r, [1, 2, 3], "MIN: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = MIN(sg, 1)
+    Same(r, [1, 5], "MIN: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(MIN(sg, 0)) = 3, "MIN: LEN of the answer along axis 0 is 3")
+    Check(LEN(MIN(sg, 1)) = 2, "MIN: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(MIN(sg, 0)) = "ARRAY", "MIN: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(MIN(sg, axis), [1, 5], "MIN: the axis in a variable")
+    Same(MIN(s{"seg"}, 0), [1, 2, 3], "MIN: the map cell written in the call")
+    Same(MIN(p, 0), [1, 2, 3], "MIN: a parameter AS ARRAY, axis 0")
+    Same(MIN(p, axis), [1, 5], "MIN: a parameter AS ARRAY, the axis in a variable")
+    Same(MIN(RESHAPE(IOTA(6), [2, 3]), 0), [1, 2, 3], "MIN: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(MIN(layers[1], 1), [1, 5], "MIN: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(MIN(row, 0), [1, 2, 3], "MIN: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(MIN(sg)) <> "ARRAY", "MIN: without an axis the answer is one value")
+ENDSUB
+
+DIM mMIN AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gMIN AS ARRAY = mMIN{"seg"}
+Same(MIN(gMIN, 0), [1, 2, 3], "MIN: top level, a variable filled from a map cell")
+Same(MIN(mMIN{"seg"}, 1), [1, 5], "MIN: top level, the map cell written in the call")
+DIM tMIN AS ARRAY = MIN(gMIN, 1)
+Same(tMIN, [1, 5], "MIN: top level, DIM AS ARRAY")
+Same(HeldMIN(mMIN), [1, 2, 3], "MIN: RETURN from a FUNC AS ARRAY")
+Same(LanesMIN(gMIN, 1), [1, 5], "MIN: RETURN from a FUNC with the axis as a parameter")
+FormsMIN(mMIN, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_MIN(mMIN), [1, 2, 3], "MIN: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_MIN(gMIN, 1), [1, 5], "MIN: in a module, the axis as a parameter")
+
+' MAX
+FUNC HeldMAX(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN MAX(sg, 0)
+ENDFUNC
+
+FUNC LanesMAX(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN MAX(p, axis)
+ENDFUNC
+
+SUB FormsMAX(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = MAX(sg, 0)
+    Same(r, [5, 6, 7], "MAX: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = MAX(sg, 1)
+    Same(r, [3, 7], "MAX: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(MAX(sg, 0)) = 3, "MAX: LEN of the answer along axis 0 is 3")
+    Check(LEN(MAX(sg, 1)) = 2, "MAX: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(MAX(sg, 0)) = "ARRAY", "MAX: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(MAX(sg, axis), [3, 7], "MAX: the axis in a variable")
+    Same(MAX(s{"seg"}, 0), [5, 6, 7], "MAX: the map cell written in the call")
+    Same(MAX(p, 0), [5, 6, 7], "MAX: a parameter AS ARRAY, axis 0")
+    Same(MAX(p, axis), [3, 7], "MAX: a parameter AS ARRAY, the axis in a variable")
+    Same(MAX(RESHAPE(IOTA(6), [2, 3]), 0), [4, 5, 6], "MAX: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(MAX(layers[1], 1), [3, 7], "MAX: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(MAX(row, 0), [5, 6, 7], "MAX: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(MAX(sg)) <> "ARRAY", "MAX: without an axis the answer is one value")
+ENDSUB
+
+DIM mMAX AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gMAX AS ARRAY = mMAX{"seg"}
+Same(MAX(gMAX, 0), [5, 6, 7], "MAX: top level, a variable filled from a map cell")
+Same(MAX(mMAX{"seg"}, 1), [3, 7], "MAX: top level, the map cell written in the call")
+DIM tMAX AS ARRAY = MAX(gMAX, 1)
+Same(tMAX, [3, 7], "MAX: top level, DIM AS ARRAY")
+Same(HeldMAX(mMAX), [5, 6, 7], "MAX: RETURN from a FUNC AS ARRAY")
+Same(LanesMAX(gMAX, 1), [3, 7], "MAX: RETURN from a FUNC with the axis as a parameter")
+FormsMAX(mMAX, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_MAX(mMAX), [5, 6, 7], "MAX: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_MAX(gMAX, 1), [3, 7], "MAX: in a module, the axis as a parameter")
+
+' MEAN
+FUNC HeldMEAN(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN MEAN(sg, 0)
+ENDFUNC
+
+FUNC LanesMEAN(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN MEAN(p, axis)
+ENDFUNC
+
+SUB FormsMEAN(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = MEAN(sg, 0)
+    Same(r, [3, 4, 5], "MEAN: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = MEAN(sg, 1)
+    Same(r, [2, 6], "MEAN: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(MEAN(sg, 0)) = 3, "MEAN: LEN of the answer along axis 0 is 3")
+    Check(LEN(MEAN(sg, 1)) = 2, "MEAN: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(MEAN(sg, 0)) = "ARRAY", "MEAN: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(MEAN(sg, axis), [2, 6], "MEAN: the axis in a variable")
+    Same(MEAN(s{"seg"}, 0), [3, 4, 5], "MEAN: the map cell written in the call")
+    Same(MEAN(p, 0), [3, 4, 5], "MEAN: a parameter AS ARRAY, axis 0")
+    Same(MEAN(p, axis), [2, 6], "MEAN: a parameter AS ARRAY, the axis in a variable")
+    Same(MEAN(RESHAPE(IOTA(6), [2, 3]), 0), [2.5, 3.5, 4.5], "MEAN: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(MEAN(layers[1], 1), [2, 6], "MEAN: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(MEAN(row, 0), [3, 4, 5], "MEAN: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(MEAN(sg)) <> "ARRAY", "MEAN: without an axis the answer is one value")
+ENDSUB
+
+DIM mMEAN AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gMEAN AS ARRAY = mMEAN{"seg"}
+Same(MEAN(gMEAN, 0), [3, 4, 5], "MEAN: top level, a variable filled from a map cell")
+Same(MEAN(mMEAN{"seg"}, 1), [2, 6], "MEAN: top level, the map cell written in the call")
+DIM tMEAN AS ARRAY = MEAN(gMEAN, 1)
+Same(tMEAN, [2, 6], "MEAN: top level, DIM AS ARRAY")
+Same(HeldMEAN(mMEAN), [3, 4, 5], "MEAN: RETURN from a FUNC AS ARRAY")
+Same(LanesMEAN(gMEAN, 1), [2, 6], "MEAN: RETURN from a FUNC with the axis as a parameter")
+FormsMEAN(mMEAN, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_MEAN(mMEAN), [3, 4, 5], "MEAN: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_MEAN(gMEAN, 1), [2, 6], "MEAN: in a module, the axis as a parameter")
+
+' MEDIAN
+FUNC HeldMEDIAN(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN MEDIAN(sg, 0)
+ENDFUNC
+
+FUNC LanesMEDIAN(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN MEDIAN(p, axis)
+ENDFUNC
+
+SUB FormsMEDIAN(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = MEDIAN(sg, 0)
+    Same(r, [3, 4, 5], "MEDIAN: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = MEDIAN(sg, 1)
+    Same(r, [2, 6], "MEDIAN: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(MEDIAN(sg, 0)) = 3, "MEDIAN: LEN of the answer along axis 0 is 3")
+    Check(LEN(MEDIAN(sg, 1)) = 2, "MEDIAN: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(MEDIAN(sg, 0)) = "ARRAY", "MEDIAN: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(MEDIAN(sg, axis), [2, 6], "MEDIAN: the axis in a variable")
+    Same(MEDIAN(s{"seg"}, 0), [3, 4, 5], "MEDIAN: the map cell written in the call")
+    Same(MEDIAN(p, 0), [3, 4, 5], "MEDIAN: a parameter AS ARRAY, axis 0")
+    Same(MEDIAN(p, axis), [2, 6], "MEDIAN: a parameter AS ARRAY, the axis in a variable")
+    Same(MEDIAN(RESHAPE(IOTA(6), [2, 3]), 0), [2.5, 3.5, 4.5], "MEDIAN: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(MEDIAN(layers[1], 1), [2, 6], "MEDIAN: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(MEDIAN(row, 0), [3, 4, 5], "MEDIAN: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(MEDIAN(sg)) <> "ARRAY", "MEDIAN: without an axis the answer is one value")
+ENDSUB
+
+DIM mMEDIAN AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gMEDIAN AS ARRAY = mMEDIAN{"seg"}
+Same(MEDIAN(gMEDIAN, 0), [3, 4, 5], "MEDIAN: top level, a variable filled from a map cell")
+Same(MEDIAN(mMEDIAN{"seg"}, 1), [2, 6], "MEDIAN: top level, the map cell written in the call")
+DIM tMEDIAN AS ARRAY = MEDIAN(gMEDIAN, 1)
+Same(tMEDIAN, [2, 6], "MEDIAN: top level, DIM AS ARRAY")
+Same(HeldMEDIAN(mMEDIAN), [3, 4, 5], "MEDIAN: RETURN from a FUNC AS ARRAY")
+Same(LanesMEDIAN(gMEDIAN, 1), [2, 6], "MEDIAN: RETURN from a FUNC with the axis as a parameter")
+FormsMEDIAN(mMEDIAN, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_MEDIAN(mMEDIAN), [3, 4, 5], "MEDIAN: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_MEDIAN(gMEDIAN, 1), [2, 6], "MEDIAN: in a module, the axis as a parameter")
+
+' VARIANCE
+FUNC HeldVARIANCE(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN VARIANCE(sg, 0)
+ENDFUNC
+
+FUNC LanesVARIANCE(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN VARIANCE(p, axis)
+ENDFUNC
+
+SUB FormsVARIANCE(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = VARIANCE(sg, 0)
+    Same(r, [4, 4, 4], "VARIANCE: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = VARIANCE(sg, 1)
+    Same(r, [0.666667, 0.666667], "VARIANCE: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(VARIANCE(sg, 0)) = 3, "VARIANCE: LEN of the answer along axis 0 is 3")
+    Check(LEN(VARIANCE(sg, 1)) = 2, "VARIANCE: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(VARIANCE(sg, 0)) = "ARRAY", "VARIANCE: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(VARIANCE(sg, axis), [0.666667, 0.666667], "VARIANCE: the axis in a variable")
+    Same(VARIANCE(s{"seg"}, 0), [4, 4, 4], "VARIANCE: the map cell written in the call")
+    Same(VARIANCE(p, 0), [4, 4, 4], "VARIANCE: a parameter AS ARRAY, axis 0")
+    Same(VARIANCE(p, axis), [0.666667, 0.666667], "VARIANCE: a parameter AS ARRAY, the axis in a variable")
+    Same(VARIANCE(RESHAPE(IOTA(6), [2, 3]), 0), [2.25, 2.25, 2.25], "VARIANCE: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(VARIANCE(layers[1], 1), [0.666667, 0.666667], "VARIANCE: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(VARIANCE(row, 0), [4, 4, 4], "VARIANCE: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(VARIANCE(sg)) <> "ARRAY", "VARIANCE: without an axis the answer is one value")
+ENDSUB
+
+DIM mVARIANCE AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gVARIANCE AS ARRAY = mVARIANCE{"seg"}
+Same(VARIANCE(gVARIANCE, 0), [4, 4, 4], "VARIANCE: top level, a variable filled from a map cell")
+Same(VARIANCE(mVARIANCE{"seg"}, 1), [0.666667, 0.666667], "VARIANCE: top level, the map cell written in the call")
+DIM tVARIANCE AS ARRAY = VARIANCE(gVARIANCE, 1)
+Same(tVARIANCE, [0.666667, 0.666667], "VARIANCE: top level, DIM AS ARRAY")
+Same(HeldVARIANCE(mVARIANCE), [4, 4, 4], "VARIANCE: RETURN from a FUNC AS ARRAY")
+Same(LanesVARIANCE(gVARIANCE, 1), [0.666667, 0.666667], "VARIANCE: RETURN from a FUNC with the axis as a parameter")
+FormsVARIANCE(mVARIANCE, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_VARIANCE(mVARIANCE), [4, 4, 4], "VARIANCE: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_VARIANCE(gVARIANCE, 1), [0.666667, 0.666667], "VARIANCE: in a module, the axis as a parameter")
+
+' STDEV
+FUNC HeldSTDEV(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN STDEV(sg, 0)
+ENDFUNC
+
+FUNC LanesSTDEV(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN STDEV(p, axis)
+ENDFUNC
+
+SUB FormsSTDEV(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = STDEV(sg, 0)
+    Same(r, [2, 2, 2], "STDEV: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = STDEV(sg, 1)
+    Same(r, [0.816497, 0.816497], "STDEV: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(STDEV(sg, 0)) = 3, "STDEV: LEN of the answer along axis 0 is 3")
+    Check(LEN(STDEV(sg, 1)) = 2, "STDEV: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(STDEV(sg, 0)) = "ARRAY", "STDEV: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(STDEV(sg, axis), [0.816497, 0.816497], "STDEV: the axis in a variable")
+    Same(STDEV(s{"seg"}, 0), [2, 2, 2], "STDEV: the map cell written in the call")
+    Same(STDEV(p, 0), [2, 2, 2], "STDEV: a parameter AS ARRAY, axis 0")
+    Same(STDEV(p, axis), [0.816497, 0.816497], "STDEV: a parameter AS ARRAY, the axis in a variable")
+    Same(STDEV(RESHAPE(IOTA(6), [2, 3]), 0), [1.5, 1.5, 1.5], "STDEV: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(STDEV(layers[1], 1), [0.816497, 0.816497], "STDEV: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(STDEV(row, 0), [2, 2, 2], "STDEV: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(STDEV(sg)) <> "ARRAY", "STDEV: without an axis the answer is one value")
+ENDSUB
+
+DIM mSTDEV AS MAP = {"seg": [[1, 2, 3], [5, 6, 7]]}
+DIM gSTDEV AS ARRAY = mSTDEV{"seg"}
+Same(STDEV(gSTDEV, 0), [2, 2, 2], "STDEV: top level, a variable filled from a map cell")
+Same(STDEV(mSTDEV{"seg"}, 1), [0.816497, 0.816497], "STDEV: top level, the map cell written in the call")
+DIM tSTDEV AS ARRAY = STDEV(gSTDEV, 1)
+Same(tSTDEV, [0.816497, 0.816497], "STDEV: top level, DIM AS ARRAY")
+Same(HeldSTDEV(mSTDEV), [2, 2, 2], "STDEV: RETURN from a FUNC AS ARRAY")
+Same(LanesSTDEV(gSTDEV, 1), [0.816497, 0.816497], "STDEV: RETURN from a FUNC with the axis as a parameter")
+FormsSTDEV(mSTDEV, [[1, 2, 3], [5, 6, 7]])
+Same(TEST_1646_MOD.HELD_STDEV(mSTDEV), [2, 2, 2], "STDEV: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_STDEV(gSTDEV, 1), [0.816497, 0.816497], "STDEV: in a module, the axis as a parameter")
+
+' ANY
+FUNC HeldANY(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN ANY(sg, 0)
+ENDFUNC
+
+FUNC LanesANY(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN ANY(p, axis)
+ENDFUNC
+
+SUB FormsANY(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = ANY(sg, 0)
+    Same(r, [0, 1, 1], "ANY: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = ANY(sg, 1)
+    Same(r, [1, 1], "ANY: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(ANY(sg, 0)) = 3, "ANY: LEN of the answer along axis 0 is 3")
+    Check(LEN(ANY(sg, 1)) = 2, "ANY: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(ANY(sg, 0)) = "ARRAY", "ANY: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(ANY(sg, axis), [1, 1], "ANY: the axis in a variable")
+    Same(ANY(s{"seg"}, 0), [0, 1, 1], "ANY: the map cell written in the call")
+    Same(ANY(p, 0), [0, 1, 1], "ANY: a parameter AS ARRAY, axis 0")
+    Same(ANY(p, axis), [1, 1], "ANY: a parameter AS ARRAY, the axis in a variable")
+    Same(ANY(RESHAPE(IOTA(6), [2, 3]), 0), [1, 1, 1], "ANY: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(ANY(layers[1], 1), [1, 1], "ANY: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(ANY(row, 0), [0, 1, 1], "ANY: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(ANY(sg)) <> "ARRAY", "ANY: without an axis the answer is one value")
+ENDSUB
+
+DIM mANY AS MAP = {"seg": [[0, 1, 0], [0, 1, 1]]}
+DIM gANY AS ARRAY = mANY{"seg"}
+Same(ANY(gANY, 0), [0, 1, 1], "ANY: top level, a variable filled from a map cell")
+Same(ANY(mANY{"seg"}, 1), [1, 1], "ANY: top level, the map cell written in the call")
+DIM tANY AS ARRAY = ANY(gANY, 1)
+Same(tANY, [1, 1], "ANY: top level, DIM AS ARRAY")
+Same(HeldANY(mANY), [0, 1, 1], "ANY: RETURN from a FUNC AS ARRAY")
+Same(LanesANY(gANY, 1), [1, 1], "ANY: RETURN from a FUNC with the axis as a parameter")
+FormsANY(mANY, [[0, 1, 0], [0, 1, 1]])
+Same(TEST_1646_MOD.HELD_ANY(mANY), [0, 1, 1], "ANY: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_ANY(gANY, 1), [1, 1], "ANY: in a module, the axis as a parameter")
+
+' ALL
+FUNC HeldALL(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN ALL(sg, 0)
+ENDFUNC
+
+FUNC LanesALL(p AS ARRAY, axis AS INTEGER) AS ARRAY
+    RETURN ALL(p, axis)
+ENDFUNC
+
+SUB FormsALL(s AS MAP, p AS ARRAY)
+    DIM sg AS ARRAY = s{"seg"}
+    DIM r AS ARRAY = ALL(sg, 0)
+    Same(r, [0, 1, 0], "ALL: DIM AS ARRAY from a variable filled from a map cell, axis 0")
+    r = ALL(sg, 1)
+    Same(r, [0, 0], "ALL: assigned to a variable AS ARRAY, axis 1")
+    Check(LEN(ALL(sg, 0)) = 3, "ALL: LEN of the answer along axis 0 is 3")
+    Check(LEN(ALL(sg, 1)) = 2, "ALL: LEN of the answer along axis 1 is 2")
+    Check(TYPEOF(ALL(sg, 0)) = "ARRAY", "ALL: the answer along an axis is an array")
+    DIM axis AS INTEGER = 1
+    Same(ALL(sg, axis), [0, 0], "ALL: the axis in a variable")
+    Same(ALL(s{"seg"}, 0), [0, 1, 0], "ALL: the map cell written in the call")
+    Same(ALL(p, 0), [0, 1, 0], "ALL: a parameter AS ARRAY, axis 0")
+    Same(ALL(p, axis), [0, 0], "ALL: a parameter AS ARRAY, the axis in a variable")
+    Same(ALL(RESHAPE(IOTA(6), [2, 3]), 0), [1, 1, 1], "ALL: RESHAPE written in the call")
+    DIM layers AS ARRAY = [p, p]
+    Same(ALL(layers[1], 1), [0, 0], "ALL: a row of an array of matrices")
+    DIM row AS ARRAY = layers[0]
+    Same(ALL(row, 0), [0, 1, 0], "ALL: a variable filled from a row of an array of matrices")
+    Check(TYPEOF(ALL(sg)) <> "ARRAY", "ALL: without an axis the answer is one value")
+ENDSUB
+
+DIM mALL AS MAP = {"seg": [[0, 1, 0], [0, 1, 1]]}
+DIM gALL AS ARRAY = mALL{"seg"}
+Same(ALL(gALL, 0), [0, 1, 0], "ALL: top level, a variable filled from a map cell")
+Same(ALL(mALL{"seg"}, 1), [0, 0], "ALL: top level, the map cell written in the call")
+DIM tALL AS ARRAY = ALL(gALL, 1)
+Same(tALL, [0, 0], "ALL: top level, DIM AS ARRAY")
+Same(HeldALL(mALL), [0, 1, 0], "ALL: RETURN from a FUNC AS ARRAY")
+Same(LanesALL(gALL, 1), [0, 0], "ALL: RETURN from a FUNC with the axis as a parameter")
+FormsALL(mALL, [[0, 1, 0], [0, 1, 1]])
+Same(TEST_1646_MOD.HELD_ALL(mALL), [0, 1, 0], "ALL: in a module, the matrix from a map cell")
+Same(TEST_1646_MOD.LANES_ALL(gALL, 1), [0, 0], "ALL: in a module, the axis as a parameter")
+
+' a 3-D array held in a map cell
+DIM deep AS MAP = {"cube": RESHAPE(IOTA(8), [2, 2, 2])}
+DIM cube AS ARRAY = deep{"cube"}
+DIM front AS ARRAY = SUM(cube, 0)
+Same(front[0], [6, 8], "SUM of a 3-D array along axis 0, first row")
+Same(front[1], [10, 12], "SUM of a 3-D array along axis 0, second row")
+DIM side AS ARRAY = MAX(deep{"cube"}, 2)
+Same(side[1], [6, 8], "MAX of a 3-D array along axis 2, second row")
+
+' the answer computes on as an array
+DIM doubled AS ARRAY = SUM(mSUM{"seg"}, 0) * 2
+Same(doubled, [12, 16, 20], "the answer along an axis times 2")
+Check(SUM(mSUM{"seg"}, 1)[1] = 18, "a cell of the answer read where the call stands")
+Check(SUM(SUM(gSUM, 0)) = 24, "SUM of the answer along an axis is one number")
+
+' a matrix from a parsed text
+DIM parsed AS MAP = JSON.PARSE("{" + CHR$(34) + "seg" + CHR$(34) + ": [[1, 2], [3, 4]]}")
+DIM pg AS ARRAY = parsed{"seg"}
+Same(SUM(pg, 0), [4, 6], "a matrix of a parsed map in a variable")
+Same(MEAN(parsed{"seg"}, 1), [1.5, 3.5], "a matrix of a parsed map written in the call")
+Same(SUM(JSON.PARSE("[[1, 2], [3, 4]]"), 1), [3, 7], "a parsed matrix written in the call")
+
+' a cell that holds no array raises as the reducer does for a number
+DIM odd AS MAP = {"n": 5, "t": "abc", "m": {"a": 1}}
+DIM said AS STRING = ""
+TRY
+    DIM bad AS ARRAY = SUM(odd{"n"}, 0)
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(INSTR(said, "SUM takes one array") >= 0, "SUM of a number cell with an axis raises")
+said = ""
+TRY
+    DIM bad2 AS ARRAY = MAX(odd{"t"}, 0)
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(INSTR(said, "MAX takes one array") >= 0, "MAX of a text cell with an axis raises")
+said = ""
+TRY
+    DIM bad3 AS ARRAY = SUM(odd{"m"}, 0)
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(INSTR(said, "SUM takes an array, not a map") >= 0, "SUM of a map cell with an axis raises")
+said = ""
+TRY
+    DIM bad4 AS ARRAY = MEAN(mMEAN{"seg"}, 2)
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(INSTR(said, "axis 2 is outside a 2-D array") >= 0, "an axis the matrix of a map cell does not have raises")
+
+PRINT "column sums: "; HeldSUM(mSUM)
+PRINT "row maxima: "; MAX(mMAX{"seg"}, 1)
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
