@@ -74,6 +74,13 @@ TIMEOUT=20
 # would be reported as a regression. Only these tests pay the longer wait, and
 # only when Office really is cold.
 COM_TIMEOUT=180
+# A test that runs jdBasic or -c as a child program runs a chain of them one
+# after another: alone 15 s for 13 compiled cases, past 20 s once the
+# machine is loaded. A test that starts OS.SELF$() keeps the ordinary
+# timeout: compiled without a guard it starts itself again without end.
+CHILD_TIMEOUT=90
+# 16 jobs measured 5% faster than 8 on tests/regression (408 s against
+# 431 s) and turned up a capture that read back empty under load.
 JOBS=8
 OUT=""
 PATTERN=""
@@ -235,8 +242,11 @@ run_one() {
 
     # Read from the source rather than a list of file names, which would go
     # stale the next time a COM test is added.
-    local tmo="$TIMEOUT"
-    if grep -qiI 'CREATEOBJECT' "$abs" 2>/dev/null; then tmo="$COM_TIMEOUT"; fi
+    local tmo="$TIMEOUT" started=$SECONDS
+    case "$(test_class "$abs")" in
+        com)   tmo="$COM_TIMEOUT" ;;
+        child) tmo="$CHILD_TIMEOUT" ;;
+    esac
 
     # Run from the repo root, the way the gate does - tests reference their
     # fixtures repo-relative ("tests/foo.json"), so a per-test cwd breaks
@@ -248,6 +258,7 @@ run_one() {
     if ! native_listed "$rel"; then
         if green "$istat"; then verdict="INTERP_ONLY"; else verdict="INTERP_RED"; fi
         printf '%s\t%s\t%s\t%s\n' "$rel" "$istat" "-" "$verdict"
+        printf '%d\t%s\n' $((SECONDS - started)) "$rel" >> "$WORK/times.tsv"
         return
     fi
 
@@ -293,6 +304,17 @@ run_one() {
     fi
 
     printf '%s\t%s\t%s\t%s\n' "$rel" "$istat" "$nstat" "$verdict"
+    printf '%d\t%s\n' $((SECONDS - started)) "$rel" >> "$WORK/times.tsv"
+}
+
+# The class of a test, read from its source rather than a list of names that
+# would go stale: com drives an Office application, child starts jdBasic
+# itself, plain is everything else.
+test_class() {
+    if grep -qiI 'CREATEOBJECT' "$1" 2>/dev/null; then echo com; return; fi
+    if grep -qiE 'OS\.(EXEC|SPAWN)' "$1" 2>/dev/null &&
+       grep -qiE '"-c"|jdbasic' "$1" 2>/dev/null; then echo child; return; fi
+    echo plain
 }
 
 # The globs of tools/native_sources.txt, one per line.
@@ -308,8 +330,8 @@ native_listed() {
     return 1
 }
 
-export -f run_one run_capped classify green same_output design_verdict native_listed
-export REPO JDB WORK TIMEOUT COM_TIMEOUT NATIVE_GLOBS
+export -f run_one run_capped classify green same_output design_verdict native_listed test_class
+export REPO JDB WORK TIMEOUT COM_TIMEOUT CHILD_TIMEOUT NATIVE_GLOBS
 
 cd "$REPO" || exit 1
 # tests/_scratch holds retired files that run in neither backend (see the
@@ -358,7 +380,8 @@ fi
 [ -n "$PATTERN" ] && LIST=$(printf '%s\n' "$LIST" | grep -- "$PATTERN")
 
 TOTAL=$(printf '%s\n' "$LIST" | grep -c .)
-echo "parity: $TOTAL tests, timeout ${TIMEOUT}s (COM ${COM_TIMEOUT}s), jobs $JOBS, work $WORK" >&2
+
+echo "parity: $TOTAL tests, timeout ${TIMEOUT}s (COM ${COM_TIMEOUT}s, child ${CHILD_TIMEOUT}s), jobs $JOBS, work $WORK" >&2
 
 RESULTS="$WORK/results.tsv"
 if [ "$JOBS" -gt 1 ]; then
@@ -403,6 +426,9 @@ echo "      interpreter output changes from run to run is NONDET; they sit in th
 echo "      summary above. What is listed here needs a look: GAP (native red) or"
 echo "      DIVERGE (both green, different output)."
 awk -F'\t' '$4=="GAP" || $4=="DIVERGE" {printf "%-52s interp=%-6s native=%-6s %s\n", $1, $2, $3, $4}' "$RESULTS"
+echo
+echo "=== SLOWEST (seconds per test: interpreter, compile and compiled run together) ==="
+sort -rn "$WORK/times.tsv" 2>/dev/null | head -8 | awk -F'\t' '{printf "%4d  %s\n", $1, $2}'
 echo
 
 # Compare against the recorded baseline. A summary count alone hides the case
