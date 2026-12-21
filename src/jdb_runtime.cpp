@@ -719,23 +719,8 @@ char* jdb_str_own(const char* s) {
     return jdb_str_dup_binary(s);
 }
 
-static std::unordered_set<const void*>& none_texts() {
-    static std::unordered_set<const void*> set;
-    return set;
-}
-static std::mutex& none_texts_mx() {
-    static std::mutex mx;
-    return mx;
-}
-// The text most recently handed out for an absent map key.
-static thread_local const char* g_last_absent_text = nullptr;
-
 void jdb_str_drop(char* s) {
     if (!s) return;
-    if (strcmp(s, "NONE") == 0) {
-        std::lock_guard<std::mutex> lk(none_texts_mx());
-        none_texts().erase(s);
-    }
     jdrt_forget_binary(s);
     free(s);
 }
@@ -4731,8 +4716,7 @@ int32_t jdb_map_get_whole(JdbMap* m, const char* key, int64_t* out) {
 char* jdb_map_get_str(JdbMap* m, const char* key) {
     int64_t idx = map_find(m, key);
     // An absent key reads as NONE, which prints as its name.
-    if (idx < 0) { char* t = _strdup("NONE"); g_last_absent_text = t; return t; }
-    g_last_absent_text = nullptr;
+    if (idx < 0) return _strdup("NONE");
     if (m->tags[idx] == JD_TAG_STR) {
         union { double d; int64_t i; } u; u.d = m->values[idx];
         const char* s = (const char*)(intptr_t)u.i;
@@ -4749,27 +4733,11 @@ char* jdb_map_get_str(JdbMap* m, const char* key) {
     return _strdup(buf);
 }
 
-// A plain assignment of an absent key leaves the variable holding NONE rather
-// than a text: the text just read is remembered as that NONE.
-void jdb_str_mark_none(const char* s) {
-    if (s && s == g_last_absent_text) {
-        std::lock_guard<std::mutex> lk(none_texts_mx());
-        // jdb_str_drop removes the mark; a text in a slot that never frees
-        // keeps it, so a NONE stays NONE however many others were marked.
-        none_texts().insert(s);
-    }
-    g_last_absent_text = nullptr;
-}
-
 static char* interned_word(const char* w);
 
-char* jdb_typeof_str(const char* s) {
-    bool none = false;
-    if (s && strcmp(s, "NONE") == 0) {
-        std::lock_guard<std::mutex> lk(none_texts_mx());
-        none = none_texts().count(s) != 0;
-    }
-    return interned_word(none ? "NONE" : "STRING");
+// A text slot never holds NONE, so the kind of a text is STRING.
+char* jdb_typeof_str(const char*) {
+    return interned_word("STRING");
 }
 
 char* jdb_bool_to_str(int64_t v) {

@@ -178,6 +178,12 @@ as decision 4 asks for a VARIANT into a typed slot, or a `$` variable
 becomes able to hold NONE. The first matches decision 4 and removes
 `none_texts`.
 
+Decided 2026-12-20 (#1394), replacing both: a text variable never holds
+NONE. The store of NONE into a text slot makes the empty text, in the
+interpreter and in compiled code, decided by the value's tag at the
+store. `none_texts` and `jdb_str_mark_none` are gone; `-c` still refuses
+the literal `NONE` into a text variable.
+
 ### 5. TYPE instances
 
 `g_udt_live` tells a TYPE instance from an array with the same tag.

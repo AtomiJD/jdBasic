@@ -1323,6 +1323,8 @@ private:
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
+    LLVMValueRef runtime_slot_text(const TypedValue& v);
+    LLVMValueRef slot_text_is_made(LLVMValueRef rtag);
     // A value of any kind as the bits and the tag of a runtime-tagged slot.
     std::pair<LLVMValueRef, LLVMValueRef> to_tagged_bits(const TypedValue& v);
     // The key a value names in a map: a number, a truth value or a date

@@ -136,3 +136,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   when its owner is made, before the owner's `INIT`, on both backends.
   Types that hold each other as members are refused before the program
   runs. In the interpreter a member's `DISPOSE` runs after its owner's (#1148).
+- **Text variables never hold NONE (changed behaviour):** a store of `NONE`
+  into a name ending in `$` or declared `AS STRING` (variable, parameter,
+  TYPE member, answer of a text FUNC) makes the empty text, on both
+  backends. Before, `s$ = m{"missing"}` left NONE interpreted and the text
+  `NONE` or `0` compiled. A program that tested `ISNONE(s$)` or
+  `TYPEOF(s$) = "NONE"` tests the read itself now (`m{"k"} = NONE`,
+  `MAP.EXISTS`) or keeps it `AS VARIANT`. Stored bytecode (`.jdpb`) has to
+  be written again with this build (#1394).

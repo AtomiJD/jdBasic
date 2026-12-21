@@ -22,6 +22,8 @@ struct CompilerScope {
     std::unordered_map<std::string, uint16_t> statics;
     bool is_function = false;
     VarType return_type = VarType::NONE;
+    // A FUNC whose name ends in $ or that is declared AS STRING.
+    bool returns_text = false;
 };
 
 class Compiler {
@@ -109,6 +111,17 @@ private:
     std::unordered_set<std::string> text_typed_vars;
     // Globals declared AS STRING, known before FUNC bodies compile.
     std::unordered_set<std::string> text_typed_globals;
+    // Names ending in $ that were declared with a type that is not text
+    // (AS VARIANT, AS MAP, a number, a date): in this scope, and the globals.
+    std::unordered_set<std::string> other_typed_vars;
+    // Parameters of the FUNC or SUB being compiled that are text.
+    std::unordered_set<std::string> text_param_vars;
+    void emit_text_params(const std::vector<Param>& params, int line);
+    std::unordered_set<std::string> other_typed_globals;
+    // A text variable: a name ending in $ or declared AS STRING.
+    bool is_text_name(const std::string& name) const;
+    // NONE stored into a text variable becomes the empty text.
+    void emit_none_to_text(const std::string& name, int line);
     // A date stored into a text variable (a $ name or one in text_typed_vars) becomes text.
     void emit_date_to_text(const std::string& name, int line);
     // Names last declared AS MAP, and the globals among them.

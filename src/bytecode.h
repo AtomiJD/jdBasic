@@ -144,6 +144,12 @@ enum class OpCode : uint8_t {
     // that error again unchanged.
     ERR_HOLD,
     ERR_PASS_ON,
+
+    // A text variable never holds NONE. NONE_TO_TEXT turns NONE on top of
+    // the stack into the empty text and leaves any other value;
+    // VAR_NONE_TO_TEXT does the same to the local in a slot.
+    NONE_TO_TEXT,
+    VAR_NONE_TO_TEXT,            // u16 slot
 };
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.
@@ -403,6 +409,7 @@ struct Chunk {
 inline int opcode_width(OpCode op) {
     switch (op) {
         // u16 operand
+        case OpCode::VAR_NONE_TO_TEXT:
         case OpCode::LOAD_CONST:
         case OpCode::LOAD_VAR:
         case OpCode::STORE_VAR:

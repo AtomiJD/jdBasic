@@ -616,7 +616,7 @@ FUNC STORE_LINE(n AS INTEGER, words$, phons$, slots$, chorus AS INTEGER) AS INTE
     DIM elems$ AS STRING = ""
     FOR i = 0 TO last
         DIM el$ = ELEM{LCASE$(ws$[i])}
-        IF TYPEOF(el$) <> "NONE" ANDALSO INSTR("," + elems$ + ",", "," + el$ + ",") < 0 THEN
+        IF el$ <> "" ANDALSO INSTR("," + elems$ + ",", "," + el$ + ",") < 0 THEN
             IF elems$ = "" THEN
                 elems$ = el$
             ELSE

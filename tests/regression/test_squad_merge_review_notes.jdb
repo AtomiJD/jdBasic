@@ -155,11 +155,11 @@ ENDSUB
 
 DIM missing$ = ""
 missing$ = lookup{"absent"}
-Check(TYPEOF(missing$) = "NONE", "an absent key stored into a $ variable is NONE")
+Check(missing$ = "" AND TYPEOF(missing$) = "STRING", "an absent key stored into a $ variable is the empty text")
 FOR k = 1 TO 5000
     StoreAbsent
 NEXT
-Check(TYPEOF(missing$) = "NONE", "it is still NONE after 5000 absent keys stored into other variables")
+Check(missing$ = "" AND TYPEOF(missing$) = "STRING", "it is still the empty text after 5000 absent keys stored into other variables")
 DIM spelled$ = ""
 spelled$ = "NO" + LEFT$("NEXX", 2)
 Check(TYPEOF(spelled$) = "STRING", "the text NONE built from two texts is a STRING")
