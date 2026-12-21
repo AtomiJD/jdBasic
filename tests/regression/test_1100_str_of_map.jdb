@@ -1,0 +1,89 @@
+' STR$ of a map answers one text, the text PRINT writes for that map, in
+' every form the map can arrive in. STR, CSTR and TOSTR answer the same.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC MakeMap() AS MAP
+    DIM r AS MAP
+    r{"a"} = 1
+    r{"b"} = "x"
+    RETURN r
+ENDFUNC
+
+FUNC ShowAny$(v AS VARIANT)
+    RETURN STR$(v)
+ENDFUNC
+
+FUNC ShowMap$(v AS MAP)
+    RETURN STR$(v)
+ENDFUNC
+
+SUB CheckInSub(v AS MAP, want AS STRING)
+    DIM got AS STRING = STR$(v)
+    Check(got = want, "STR$ of a map parameter inside a SUB")
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM want AS STRING = "{" + q + "a" + q + ": 1, " + q + "b" + q + ": " + q + "x" + q + "}"
+
+DIM m AS MAP
+m{"a"} = 1
+m{"b"} = "x"
+DIM e AS MAP
+DIM lit AS MAP = {"p": 1, "q": [1, 2]}
+DIM outer AS MAP
+outer{"in"} = m
+DIM arr AS ARRAY = [m, m]
+
+Check(STR$(m) = want, "a map filled key by key")
+Check(STR$(e) = "{}", "an empty map")
+Check(STR$(lit) = "{" + q + "p" + q + ": 1, " + q + "q" + q + ": [1, 2]}", "a map from a literal with an array value")
+Check(STR$({"z": 1}) = "{" + q + "z" + q + ": 1}", "a map literal written into the call")
+Check(STR$(MakeMap()) = want, "the answer of a FUNC AS MAP")
+Check(ShowAny$(m) = want, "through a VARIANT parameter")
+Check(ShowMap$(m) = want, "through a parameter AS MAP")
+CheckInSub m, want
+Check(STR$(outer) = "{" + q + "in" + q + ": " + want + "}", "a map that holds a map")
+Check(STR$(outer{"in"}) = want, "a map read out of a map")
+Check(STR$(arr[0]) = want, "a map read out of an array cell")
+Check(STR$(arr[1]) = want, "a second map read out of an array cell")
+Check(STR$(outer{"in"}) = want, "a map read out of a map, again after the array cells")
+
+DIM s AS STRING = STR$(m)
+Check(s = want, "assigned to a variable AS STRING")
+Check(TYPEOF(STR$(m)) = "STRING", "the answer is a string")
+Check(LEN(STR$(m)) = 18, "its length is the length of the text")
+Check("[" + STR$(m) + "]" = "[" + want + "]", "it joins other texts")
+
+Check(STR(m) = want, "STR answers what STR$ answers")
+Check(CSTR(m) = want, "CSTR answers what STR$ answers")
+Check(TOSTR(m) = want, "TOSTR answers what STR$ answers")
+
+DIM cells AS ARRAY = STR$([m, m])
+Check(LEN(cells) = 2, "STR$ of an array of maps answers one text per cell")
+Check(cells[0] = want ANDALSO cells[1] = want, "each cell is the text of its map")
+
+Check(STR$(m{"a"}) = "1", "a number cell of a map stays the number's text")
+Check(STR$(m{"b"}) = "x", "a text cell of a map stays the text")
+Check(m{"a"} = 1 ANDALSO m{"b"} = "x" ANDALSO MAP.SIZE(m) = 2, "the map is unchanged after the calls")
+
+DIM i AS INTEGER
+DIM total AS INTEGER = 0
+FOR i = 1 TO 2000
+    total = total + LEN(STR$(m)) + LEN(STR$(outer{"in"})) + LEN(STR$(arr[0]))
+NEXT
+Check(total = 2000 * 54, "2000 rounds over a map, a map from a map and a map from a cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
