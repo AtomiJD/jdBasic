@@ -700,6 +700,14 @@ You can create your own complex data structures, similar to a `struct` in C or a
 
 A TYPE instance is shared by reference, like an array or a map. Assigning one to a variable, storing it in a member or an array cell and passing it to a `SUB` or `FUNC` hand on the same instance, not a copy. After `DIM c AS Seg = segs[1]`, `c.A.X = -1` changes `segs[1].A.X` as well; after `segs[0].B = p`, `p.X = 8` is what `segs[0].B.X` reads; and a `SUB` that writes a member of its parameter changes the caller's instance.
 
+A member declared `AS` another `TYPE` is constructed with its owner, on both backends:
+
+* Every new instance holds a new instance of the member's type: a `DIM b AS Box`, each element of `DIM boxes[n] AS Box`, a local a `FUNC` hands back, and an instance a write through a chain makes. This does not depend on the owner's own `INIT`: a bare `DIM c AS Crate` whose `INIT` takes parameters, and so does not run, has its members constructed all the same.
+* When the member's type has a `SUB INIT()` without parameters, it has run before the owner's `INIT` starts, so the owner's `INIT` reads what the member's `INIT` set (`THIS.p.x`). Members are constructed in declaration order, and a member's own members before it (`Crate` holds `b AS Box`, `Box` holds `p AS Pt`: `Pt.INIT`, then `Box.INIT`, then `Crate.INIT`).
+* A member whose type has an `INIT` with parameters is an instance with its members' defaults and runs no `INIT`; the owner calls `THIS.s.INIT(...)` itself.
+* Types that hold each other as members (`TYPE A` with `b AS B` and `TYPE B` with `a AS A`, also over more types) would construct without end. Such a program is refused before it runs, on both backends, with the chain of members in the message. A member of the type's own kind is no part of such a chain (see below).
+* In the interpreter, the `DISPOSE` of a constructed member runs when its owner is released, after the owner's `DISPOSE`. `-c` runs no `DISPOSE` for a member: a compiled member does not record whether its instance was made by the constructor or assigned later.
+
 A member of the type's own kind (`nxt AS Link` in `TYPE Link`) starts empty, on both backends:
 
 * `DIM a AS Link` makes no instance for `a.nxt`. Reading a member that was never written answers `NONE` and makes nothing, also a member behind it (`a.nxt.nxt`, `cells[0].nxt.nxt`, `MakeLink().nxt.nxt`), so `ISNONE(cur)` ends a walk over a list (`cur = cur.nxt`).

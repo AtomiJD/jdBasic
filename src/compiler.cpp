@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "udt_cycle.h"
 #include "builtin_sigs.h"
 #include "undeclared_check.h"
 #include "errors.h"
@@ -435,6 +436,9 @@ void Compiler::compile(const std::vector<StmtPtr>& program, const std::string& m
         }
     }
 
+    if (UdtMemberCycle cycle = find_udt_member_cycle(program); cycle.line)
+        throw std::runtime_error("Line " + std::to_string(cycle.line) + ": " + cycle.message);
+
     for (auto& stmt : program)
         if (stmt->kind == StmtKind::SUB || stmt->kind == StmtKind::FUNCTION)
             program_funcs[stmt->func_name] = stmt->source_file();
@@ -608,6 +612,24 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                     // (TYPE.MEMBER.__NEW__ below).
                     uint16_t none_idx = cc.add_constant(Value::make_none());
                     cc.emit(OpCode::LOAD_CONST, 0); cc.emit_u16(none_idx, 0);
+                } else if (mem.type == VarType::OBJECT && user_types.count(mem.type_name) &&
+                           !(type_inits.count(mem.type_name + ".INIT") &&
+                             !type_init_zero_arg.count(mem.type_name + ".INIT") &&
+                             type_disposes.count(mem.type_name + ".DISPOSE"))) {
+                    // A member AS another type is a new instance of it, and
+                    // its INIT without parameters has run when the outer
+                    // instance is handed out. A type whose INIT takes
+                    // parameters is left to the outer INIT; with a DISPOSE
+                    // as well it takes the untyped form below, so no
+                    // DISPOSE runs on an instance that ran no INIT.
+                    uint16_t mt_new = cc.add_constant(Value::make_string(mem.type_name + ".__NEW__"));
+                    cc.emit(OpCode::CALL, 0); cc.emit_u16(mt_new, 0); cc.emit_u8(0, 0);
+                    if (type_init_zero_arg.count(mem.type_name + ".INIT")) {
+                        uint16_t mt_init = cc.add_constant(Value::make_string(mem.type_name + ".INIT"));
+                        cc.emit(OpCode::DUP, 0);
+                        cc.emit(OpCode::CALL, 0); cc.emit_u16(mt_init, 0); cc.emit_u8(1, 0);
+                        cc.emit(OpCode::POP, 0);
+                    }
                 } else if (mem.type == VarType::OBJECT) {
                     cc.emit(OpCode::MAKE_MAP, 0); cc.emit_u16(0, 0);
                     // A member AS a user type carries its type, so its

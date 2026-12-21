@@ -1057,6 +1057,11 @@ private:
                      // Declared AS ARRAY: the array's bits sit in the number slot.
                      bool is_array = false; };
     std::unordered_map<std::string, std::vector<UDTField>> udt_types;
+    // The instances the constructors made for members of other types, each
+    // waiting for its type's INIT to be called at the end of its constructor.
+    struct MemberInit { LLVMValueRef ctor; LLVMValueRef instance; std::string type_name; };
+    std::vector<MemberInit> m_member_inits;
+    void emit_member_inits();
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
     // A member declared as a whole number, read from its double slot.

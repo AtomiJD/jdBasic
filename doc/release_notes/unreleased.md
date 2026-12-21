@@ -132,3 +132,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   the parameter holds, also when the importing program has a FUNC or SUB of
   that name. It called the program's FUNC, compiled always and interpreted
   for a direct call (#1775).
+- **TYPE:** a member declared AS another TYPE runs that type's `SUB INIT()`
+  when its owner is made, before the owner's `INIT`, on both backends.
+  Types that hold each other as members are refused before the program
+  runs. In the interpreter a member's `DISPOSE` runs after its owner's (#1148).

@@ -1,0 +1,22 @@
+' Expected to be refused before it runs, on both backends: Left holds a
+' member AS Right and Right one AS Left, so a new instance of either would
+' construct the other without end. The message is expected to name the
+' chain of members. The interpreter prints no "started" line; -c answers a
+' compile error.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+PRINT "started"
+
+TYPE Left
+    other AS Right
+    n AS INTEGER
+ENDTYPE
+
+TYPE Right
+    back AS Left
+    n AS INTEGER
+ENDTYPE
+
+DIM first AS Left
+PRINT first.n
