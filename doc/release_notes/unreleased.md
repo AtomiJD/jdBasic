@@ -31,6 +31,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **NET and SQL handles shared by a task and the program** (#1826): a call
+  keeps its socket or connection alive while it runs, so `NET.CLOSE` in
+  the other thread ends a wait with "<NAME>: socket N was closed while the
+  call waited" and `SQL.CLOSE` lets a query in flight finish, where they
+  freed it under the call. `HTTP.SERVER.ON_NOTFOUND` raises while the
+  server runs, like `ON_GET`. Interpreted, `CLS`, `INKEY$` and `WAITKEY$`
+  refuse in an `ASYNC FUNC`.
+
 - **ERR is 1 in a CATCH on both backends** (#1821): a compiled program
   answers `ERR = 1` for every caught error, as the interpreter does, where
   it showed 99 after a failed `AWAIT` and 5, 11, 12, 13 or 24 for some

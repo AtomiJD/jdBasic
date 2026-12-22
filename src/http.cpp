@@ -743,6 +743,8 @@ void register_http_builtins(VM& vm) {
     // and only fires for 404 (other error statuses keep their handler output).
     vm.register_native("HTTP.SERVER.ON_NOTFOUND", [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_NOTFOUND: the server is running; register handlers before HTTP.SERVER.START");
         g_notfound_handler = handler_name(args[0]);
         return Value::make_none();
     });
@@ -861,12 +863,12 @@ void register_http_builtins(VM& vm) {
 
         // Custom 404: render unmatched routes through the jdBasic handler.
         if (!g_notfound_handler.empty()) {
-            g_server->set_error_handler([](const httplib::Request& req, httplib::Response& res) {
+            g_server->set_error_handler([notfound = g_notfound_handler](const httplib::Request& req, httplib::Response& res) {
                 if (res.status != 404) return;  // only customize not-found
                 try {
                     ExecHold vm_lock(g_server_vm->exec_lock);
                     Value req_map = request_to_map(req);
-                    Value result = g_server_vm->call_function(g_notfound_handler, {req_map});
+                    Value result = g_server_vm->call_function(notfound, {req_map});
                     if (!apply_rich_response(result, res)) {
                         res.set_content(result.to_string(), "text/html");
                         res.status = 404;

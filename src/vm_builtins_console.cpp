@@ -36,6 +36,9 @@ static std::string read_console_char() {
 void VM::register_console_builtins() {
     // ── Console I/O ──────────────────────────────────────────
 
+    // CLS clears the window when one is open, which belongs to the program's
+    // thread; an ASYNC FUNC refuses it.
+    ++thread_bound_depth;
     register_native("CLS", 0, 3, [this](const std::vector<Value>& args) -> Value {
         uint8_t r = 0, g = 0, b = 0;
         bool has_color = (args.size() >= 3);
@@ -63,6 +66,7 @@ void VM::register_console_builtins() {
         emit("\033[2J\033[H");
         return Value::make_none();
     });
+    --thread_bound_depth;
 
     register_native("LOCATE", 2, 2, [this](const std::vector<Value>& args) -> Value {
         int row = (int)args[0].to_int();
@@ -239,6 +243,10 @@ void VM::register_console_builtins() {
         return Value::make_string(line);
     });
 
+    // The keyboard of the window or the console belongs to the program's
+    // thread: SDL events are pumped there, and a key a task took would be
+    // lost to the program. An ASYNC FUNC refuses INKEY$ and WAITKEY$.
+    ++thread_bound_depth;
     register_native("INKEY$", 0, -1, [](const std::vector<Value>& args) -> Value {
         (void)args;
 #ifdef GFX
@@ -312,6 +320,7 @@ void VM::register_console_builtins() {
         return Value::make_string("");
 #endif
     });
+    --thread_bound_depth;
 
 #ifndef JDB_LEAN
     // CLIPBOARD.SET text$, [rtf$], [html$]: the richer formats go first, as a
