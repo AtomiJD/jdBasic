@@ -1,5 +1,6 @@
 ' The tile map editor's functions, called without its main loop: painting,
-' fill, resize, undo, and a saved map whose layers go into TILEMAP.CREATE.
+' terrains, stamps, mixes, solid tiles, animations, objects, layers, the
+' selection, the makers, undo, and files of today's and of the older form.
 '   jdBasic tests/wasm/web_tools_tiles.jdb       (from the repository root)
 ' A small window opens for a moment, as TILEMAP needs one. Interpreter only:
 ' the editor's source runs through EXECUTE and is called with EVAL.
@@ -23,33 +24,248 @@ IF cut_at < 0 THEN THROW "the start line of the editor is missing"
 EXECUTE LEFT$(source$, cut_at)
 DIM nl$ AS STRING = CHR$(10)
 
-EXECUTE "StartDoc(NewDoc(5, 4, """", 16, 16), """")" + nl$ + "tile = 3"
-EXECUTE "StrokeStart(0, 0)" + nl$ + "StrokeMove(3, 3)" + nl$ + "StrokeEnd(3, 3)"
+' Runs lines of the editor, separated by |.
+SUB Run(lines$)
+    EXECUTE REPLACE$(lines$, "|", nl$)
+ENDSUB
+
+' The notes of a ready tile set, as if it had been chosen.
+SUB UseSet(name$)
+    Run("kit = KitFrom(JSON.PARSE(TXTREADER$(""wasm/programs/tools/" + name$ + ".json"")))|tiles_w = 256|tiles_h = " + STR$(IMAGE.SIZE("wasm/programs/tools/" + name$ + ".png")[1]) + "|MakeTables(TileCount())")
+ENDSUB
+
+' ---- pen, rectangle, fill, eraser, undo, size ----
+Run("tiles_w = 256|tiles_h = 16|StartDoc(NewDoc(5, 4, """", 16, 16), """")|tile = 3")
+Run("StrokeStart(0, 0)|StrokeMove(3, 3)|StrokeEnd(3, 3)")
 Check("the pen joins its cells", EVAL("LayerData()"), [[3,0,0,0,0], [0,3,0,0,0], [0,0,3,0,0], [0,0,0,3,0]])
-EXECUTE "tool = 2" + nl$ + "tile = 7" + nl$ + "StrokeStart(4, 0)"
+Run("tool = 2|tile = 7|StrokeStart(4, 0)")
 Check("fill stays on its side", EVAL("LayerData()"), [[3,7,7,7,7], [0,3,7,7,7], [0,0,3,7,7], [0,0,0,3,7]])
-EXECUTE "tool = 1" + nl$ + "tile = 2" + nl$ + "StrokeStart(2, 2)" + nl$ + "StrokeMove(0, 0)" + nl$ + "StrokeEnd(1, 9)"
+Run("tool = 1|tile = 2|StrokeStart(2, 2)|StrokeMove(0, 0)|StrokeEnd(1, 9)")
 Check("a rectangle, cut at the edge", EVAL("LayerData()"), [[3,7,7,7,7], [0,3,7,7,7], [0,2,2,7,7], [0,2,2,3,7]])
-EXECUTE "Undo"
+Run("Undo")
 Check("undo", EVAL("LayerData()[3]"), [0,0,0,3,7])
-EXECUTE "Redo"
+Run("Redo")
 Check("redo", EVAL("LayerData()[3]"), [0,2,2,3,7])
-EXECUTE "tool = 3" + nl$ + "StrokeStart(4, 0)" + nl$ + "StrokeEnd(4, 0)"
+Run("tool = 3|StrokeStart(4, 0)|StrokeEnd(4, 0)")
 Check("the eraser", EVAL("LayerData()[0]"), [3,7,7,7,0])
 Check("the other layer is untouched", EVAL("SUM(FLATTEN(doc{""layers""}[1]{""data""}))"), 0)
-EXECUTE "ResizeMap(7, 2)"
+Run("ResizeMap(7, 2)")
 Check("a new size", EVAL("LayerData()"), [[3,7,7,7,0,0,0], [0,3,7,7,7,0,0]])
 Check("for every layer", EVAL("[LEN(doc{""layers""}[1]{""data""}), LEN(doc{""layers""}[1]{""data""}[0])]"), [2, 7])
-EXECUTE "Undo"
+Run("Undo")
 Check("undo of the size", EVAL("[doc{""cols""}, doc{""rows""}, LEN(LayerData())]"), [5, 4, 4])
-EXECUTE "AddLayer" + nl$ + "layer_no = 1" + nl$ + "PaintBox(LayerData(), 4, 3, 4, 3, 5)"
+Run("tool = 0|pen_size = 2|tile = 1|StrokeStart(0, 0)|StrokeEnd(0, 0)|pen_size = 1")
+Check("a wide pen", EVAL("[LayerData()[0], LayerData()[1]]"), [[1,1,7,7,0], [1,1,7,7,7]])
 
-' ---- the file and TILEMAP ----
-DIM saved$ AS STRING = EVAL("JSON.STRINGIFY$(doc)")
-DIM data AS VARIANT = JSON.PARSE(saved$)
+' ---- terrains ----
+UseSet("outdoor")
+Run("StartDoc(NewDoc(9, 7, """", 16, 16), """")|kit{""last""} = 0|MapReplaced")
+Check("47 pieces, from alone to surrounded", EVAL("[LEN(terrain_masks), terrain_masks[0], terrain_masks[46]]"), [47, 0, 255])
+Run("brush$ = ""terrain""|terrain_no = 0|DIM w0 = kit{""terrains""}[0]{""first""}|DIM w9 = kit{""terrains""}[0]{""outside""}")
+Run("tool = 2|StrokeStart(0, 0)")
+Check("a filled map is water all over", EVAL("[MIN(FLATTEN(LayerData())), MAX(FLATTEN(LayerData()))] - w0"), [46, 46])
+Run("Undo|tool = 1|StrokeStart(2, 2)|StrokeEnd(4, 4)")
+' Bits of the piece: 1 above, 2 right, 4 below, 8 left, then the corners.
+FUNC PieceAt(c, r) AS INTEGER
+    DIM no = EVAL("LayerData()[" + STR$(r) + "][" + STR$(c) + "] - w0")
+    IF no < 0 ORELSE no > 46 THEN RETURN -1
+    RETURN EVAL("terrain_masks[" + STR$(no) + "]")
+ENDFUNC
+FUNC SidesOf(c, r) AS INTEGER
+    DIM m AS INTEGER = PieceAt(c, r)
+    RETURN IIF(m < 0, -1, EVAL("CleanMask(" + STR$(m) + ")"))
+ENDFUNC
+Check("the middle of a pond is surrounded", PieceAt(3, 3), 255)
+DIM corner AS INTEGER = PieceAt(2, 2)
+Check("its corners differ", LEN(UNIQUE([corner, PieceAt(4, 2), PieceAt(2, 4), PieceAt(4, 4)])), 4)
+Run("tool = 0|StrokeStart(5, 3)|StrokeEnd(5, 3)")
+Check("a painted cell changes its neighbours", EVAL("LayerData()[3][4] - w0") <> 46 ANDALSO SidesOf(4, 3) <> SidesOf(4, 2), TRUE)
+Check("and only them", PieceAt(2, 2), corner)
+Run("tool = 3|StrokeStart(5, 3)|StrokeEnd(5, 3)")
+Check("the eraser repairs the rest", [PieceAt(2, 2), PieceAt(3, 3)], [corner, 255])
+Run("brush$ = ""tile""|tool = 0|tile = w9|StrokeStart(3, 3)|StrokeEnd(3, 3)")
+Check("a tile from outside repairs it too", [PieceAt(3, 3), PieceAt(3, 2) = 255, EVAL("LayerData()[3][3] = w9")], [-1, FALSE, TRUE])
+corner = PieceAt(2, 2)
+Run("fit_edges = FALSE|tool = 3|StrokeStart(2, 3)|StrokeEnd(2, 3)|fit_edges = TRUE")
+Check("without edges the neighbours stay", PieceAt(2, 2), corner)
+
+' ---- stamps ----
+Run("StartDoc(NewDoc(12, 10, """", 16, 16), """")|kit{""last""} = 0|MapReplaced|tool = 0|brush$ = ""stamp""|stamp_no = 0|layer_no = 1|split_stamps = TRUE")
+DIM stamp AS VARIANT = EVAL("AllStamps()[0]")
+Run("StrokeStart(5, 5)|StrokeEnd(5, 5)")
+DIM upper AS INTEGER = EVAL("UpperRows(AllStamps()[0])")
+DIM low AS INTEGER = EVAL("SUM(FLATTEN(doc{""layers""}[1]{""data""}))")
+DIM high AS INTEGER = EVAL("SUM(FLATTEN(doc{""layers""}[3]{""data""}))")
+Check("the first stamp has an upper part", upper > 0, TRUE)
+Check("a stamp on two layers", [low + high, low > 0, high > 0, EVAL("doc{""layers""}[3]{""above""}")], [SUM(stamp{"tiles"}), TRUE, TRUE, TRUE])
+Run("Undo")
+Check("is one step", EVAL("SUM(FLATTEN(doc{""layers""}[1]{""data""})) + SUM(FLATTEN(doc{""layers""}[3]{""data""}))"), 0)
+Run("split_stamps = FALSE|StrokeStart(5, 5)|StrokeEnd(5, 5)")
+Check("a stamp on one layer", EVAL("SUM(FLATTEN(doc{""layers""}[1]{""data""}))"), SUM(stamp{"tiles"}))
+Run("StrokeStart(0, 0)|StrokeEnd(0, 0)")
+Check("a stamp is cut at the edge of the map", EVAL("LEN(doc{""layers""}[1]{""data""}[0])"), 12)
+Run("fit_edges = FALSE|brush$ = ""tile""|marked = [2, 0, 3, 1]|layer_no = 0|StrokeStart(4, 4)|StrokeMove(5, 4)|StrokeMove(6, 4)|StrokeEnd(6, 4)|fit_edges = TRUE")
+Check("marked tiles go down as a pattern, copies side by side", EVAL("[TAKE(5, DROP(3, LayerData()[4])), TAKE(5, DROP(3, LayerData()[5]))]"), [[0,3,4,3,4], [0,19,20,19,20]])
+
+' ---- mixes ----
+Run("brush$ = ""mix""|mix_no = 0|tool = 2|layer_no = 0|Undo|StrokeStart(0, 0)")
+DIM tiles AS ARRAY = EVAL("AllMixes()[0]{""tiles""}")
+DIM laid AS ARRAY = EVAL("UNIQUE(FLATTEN(LayerData()))")
+Check("a mix lays its tiles", LEN(FILTER(LAMBDA t -> FIND_IN_ARRAY(tiles, t) < 0, laid)), 0)
+Check("more than one of them", LEN(laid) > 1, TRUE)
+Run("marked = [0, 0, 1, 0]|brush$ = ""tile""|NewMix|doc{""mixes""}[0]{""weights""}[0] = 0|tool = 1|StrokeStart(0, 0)|StrokeEnd(11, 9)")
+Check("a tile of weight 0 never comes", EVAL("UNIQUE(FLATTEN(LayerData()))"), [2])
+Check("an own mix is in the file", EVAL("doc{""mixes""}[0]{""tiles""}"), [1, 2])
+
+' ---- moving tiles ----
+Run("doc{""anims""} = []|SetAnimation([5, 6, 7], 4)")
+Check("a moving tile", [EVAL("Animate(0)"), EVAL("now_tile[5]"), EVAL("Animate(260)"), EVAL("now_tile[5]"), EVAL("Animate(300)"), EVAL("Animate(510)"), EVAL("now_tile[5]")], [FALSE, 5, TRUE, 6, FALSE, TRUE, 7])
+Check("the map keeps its first tile", EVAL("doc{""anims""}[0]{""tiles""}"), [5, 6, 7])
+Run("SetAnimation([5], 0)")
+Check("held still again", [EVAL("LEN(doc{""anims""})"), EVAL("now_tile[5]")], [0, 5])
+
+' ---- the small map ----
+Run("StartDoc(NewDoc(100, 60, """", 16, 16), """")|mini_size = 2|zoom = 2|LookFromMini(MiniX() + 100, MINI_Y + 60)")
+Check("a press on the small map puts that place in the middle", EVAL("[cam_x + VIEW_W / 4, cam_y + VIEW_H / 4]"), [800, 480])
+Run("LookFromMini(MiniX() + 199, MINI_Y + 119)")
+Check("but not past the edge of the map", EVAL("[cam_x + VIEW_W / 2, cam_y + VIEW_H / 2]"), [1600, 960])
+Run("StartDoc(NewDoc(12, 10, """", 16, 16), """")")
+
+' ---- objects ----
+Run("AddObject(""start"", 1, 1, 1, 1)|AddObject(""coin"", 2, 1, 2, 1)|AddObject(""coin"", 3, 1, 3, 1)|AddObject(""door"", 5, 5, 6, 7)|AddObject(""start"", 4, 1, 4, 1)")
+Check("a map has one start", EVAL("LEN(FILTER(LAMBDA o -> o{""kind""} = ""start"", doc{""objects""}))"), 1)
+Check("names are free ones", EVAL("SELECT(LAMBDA o -> o{""name""}, doc{""objects""})"), ["coin1", "coin2", "door1", "start"])
+Check("a point is the middle of its cell", EVAL("[doc{""objects""}[0]{""x""}, doc{""objects""}[0]{""y""}, doc{""objects""}[0]{""w""}]"), [40, 24, 0])
+Check("an area has a size", EVAL("[doc{""objects""}[2]{""x""}, doc{""objects""}[2]{""w""}, doc{""objects""}[2]{""h""}]"), [80, 32, 48])
+Check("found by its cell", EVAL("[ObjectAt(6, 7), ObjectAt(2, 1), ObjectAt(9, 9)]"), [2, 0, -1])
+Run("object_no = 0|MoveObject(1, 2)")
+Check("moved", EVAL("ObjectBox(doc{""objects""}[0])"), [3, 3, 3, 3])
+Run("DeleteObject")
+Check("deleted", EVAL("LEN(doc{""objects""})"), 3)
+Run("Undo|Undo")
+Check("both undone", EVAL("[LEN(doc{""objects""}), doc{""objects""}[0]{""x""}]"), [4, 40])
+
+' ---- solid tiles and the walk ----
+Run("StartDoc(NewDoc(6, 4, """", 16, 16), """")|kit{""last""} = 0|MapReplaced|Remember([])|SetSolid([9, 4], TRUE)")
+Check("solid tiles are in the file", EVAL("doc{""solid""}"), [4, 9])
+Run("doc{""layers""}[0]{""data""}[1][2] = 9|doc{""layers""}[2]{""data""}[1][3] = 1|doc{""layers""}[3]{""data""}[1][4] = 9")
+Check("what stops a figure: solid tiles, the layer solid, nothing above", EVAL("SELECT(LAMBDA v -> IIF(v > 0, 1, 0), WallGrid(doc)[1])"), [0, 0, 1, 1, 0, 0])
+Run("AddObject(""start"", 0, 1, 0, 1)|AddObject(""coin"", 1, 1, 1, 1)|AddObject(""door"", 1, 3, 1, 3)|doc{""objects""}[2]{""props""}{""to""} = ""start""")
+DIM before$ AS STRING = EVAL("JSON.STRINGIFY$(doc)")
+Run("StartWalk|DIM turn = 0|FOR turn = 1 TO 40|StepBy(1, 0)|MeetThings(1)|NEXT turn")
+Check("the figure stops before the wall", EVAL("feet[0] < 32 ANDALSO feet[0] > 24"), TRUE)
+Check("and has the coin", EVAL("[coins, all_coins]"), [1, 1])
+Run("FOR turn = 1 TO 32|StepBy(0, 1)|MeetThings(1)|NEXT turn")
+Check("a door leads to its goal", EVAL("INT(feet[0] / 16)"), 0)
+Run("StopWalk")
+Check("the walk leaves the map as it was", EVAL("JSON.STRINGIFY$(doc)") = before$, TRUE)
+Run("Undo|Undo|Undo|Undo")
+Check("undo of solid tiles", EVAL("[LEN(doc{""solid""}), solid_of[9]]"), [0, 0])
+
+' ---- layers ----
+Run("StartDoc(NewDoc(4, 3, """", 16, 16), """")|kit{""last""} = 0|MapReplaced|layer_no = 1|PaintBox(LayerData(), 0, 0, 1, 1, TileInk(5))|doc{""layers""}[1]{""alpha""} = 128|MoveLayer(1)")
+Check("a layer moved up", EVAL("[doc{""layers""}[2]{""name""}, layer_no, SUM(FLATTEN(LayerData()))]"), ["things", 2, 20])
+Run("CopyLayer")
+Check("a copy has cells of its own", EVAL("[doc{""layers""}[4]{""name""}, doc{""layers""}[4]{""alpha""}]"), ["things copy", 128])
+Run("LayerData()[0][0] = 7")
+Check("the first one stays", EVAL("doc{""layers""}[2]{""data""}[0][0]"), 5)
+Run("DeleteLayer|AddLayer|AddLayer|AddLayer|AddLayer|AddLayer|AddLayer")
+Check("up to eight layers", EVAL("[LEN(doc{""layers""}), LEN(shown_layers), LEN(UNIQUE(SELECT(LAMBDA l -> l{""name""}, doc{""layers""})))]"), [8, 8, 8])
+Check("a name is taken once", EVAL("FreeLayerName$(doc, ""solid"", -1) <> ""solid"""), TRUE)
+
+' ---- the selection ----
+Run("StartDoc(NewDoc(6, 4, """", 16, 16), """")|kit{""last""} = 0|MapReplaced|doc{""layers""}[0]{""data""}[0] = [1,2,3,0,0,0]|doc{""layers""}[1]{""data""}[0] = [4,0,5,0,0,0]")
+Run("chosen_cells = [0, 0, 2, 0]|every_layer = TRUE|CopyCells|PasteAt(3, 2)")
+Check("copy and paste on all layers", EVAL("[doc{""layers""}[0]{""data""}[2], doc{""layers""}[1]{""data""}[2]]"), [[0,0,0,1,2,3], [0,0,0,4,0,5]])
+Run("MirrorCells(TRUE)")
+Check("mirrored", EVAL("[doc{""layers""}[0]{""data""}[2], doc{""layers""}[1]{""data""}[2]]"), [[0,0,0,3,2,1], [0,0,0,5,0,4]])
+Run("MoveCells(-3, 1)")
+Check("moved", EVAL("[doc{""layers""}[0]{""data""}[2], doc{""layers""}[0]{""data""}[3], chosen_cells]"), [[0,0,0,0,0,0], [3,2,1,0,0,0], [0,3,2,3]])
+Run("every_layer = FALSE|layer_no = 0|chosen_cells = [0, 0, 1, 0]|CutCells")
+Check("cut from one layer", EVAL("[doc{""layers""}[0]{""data""}[0], doc{""layers""}[1]{""data""}[0]]"), [[0,0,3,0,0,0], [4,0,5,0,0,0]])
+Run("tile = 8|brush$ = ""tile""|marked = [0,0,0,0]|tool = 6|chosen_cells = [4, 0, 5, 1]|FillCells")
+Check("filled", EVAL("LayerData()[0]"), [0,0,3,0,8,8])
+Run("KeepAsStamp")
+Check("kept as a stamp", EVAL("[doc{""stamps""}[0]{""cols""}, doc{""stamps""}[0]{""tiles""}, brush$]"), [2, [8,8,8,8], "stamp"])
+Run("Undo|Undo|Undo|Undo|Undo|Undo")
+Check("every one of them is a step", EVAL("doc{""layers""}[0]{""data""}"), [[1,2,3,0,0,0], [0,0,0,0,0,0], [0,0,0,0,0,0], [0,0,0,0,0,0]])
+' A pond mirrored equals the pond painted the other way round.
+Run("brush$ = ""terrain""|terrain_no = 0|fit_edges = TRUE|ResizeMap(9, 9)|layer_no = 0|tool = 1|ClearLayer")
+Run("StrokeStart(1, 1)|StrokeEnd(3, 2)|StrokeStart(1, 3)|StrokeEnd(1, 5)|DIM pond = PartOf(LayerData(), [0, 0, 4, 6])")
+Run("StrokeStart(8, 0)|StrokeEnd(8, 0)|Undo|chosen_cells = [0, 0, 4, 6]|MirrorCells(TRUE)|DIM turned_pond = PartOf(LayerData(), [0, 0, 4, 6])|ClearCells")
+Run("StrokeStart(1, 1)|StrokeEnd(3, 2)|StrokeStart(3, 3)|StrokeEnd(3, 5)")
+Check("mirrored terrain has the mirrored pieces", EVAL("turned_pond") , EVAL("PartOf(LayerData(), [0, 0, 4, 6])"))
+Check("which are other tiles", EVAL("JSON.STRINGIFY$({""v"": pond})") <> EVAL("JSON.STRINGIFY$({""v"": turned_pond})"), TRUE)
+
+' ---- the ready tile sets and the makers ----
+DIM name$ AS STRING
+DIM m AS INTEGER
+DIM seed AS INTEGER
+FOR EACH name$ IN ["outdoor", "indoor"]
+    UseSet(name$)
+    DIM notes AS MAP = JSON.PARSE(TXTREADER$("wasm/programs/tools/" + name$ + ".json"))
+    DIM n AS INTEGER = IMAGE.SIZE("wasm/programs/tools/" + name$ + ".png")[1]
+    Check(name$ + ": the picture is 16 tiles wide, the tiles 16 x 16", [IMAGE.SIZE("wasm/programs/tools/" + name$ + ".png")[0], notes{"tile_w"}, notes{"tile_h"}], [256, 16, 16])
+    DIM worst AS INTEGER = MAX(SELECT(LAMBDA t -> t{"first"} + 46, notes{"terrains"}))
+    worst = MAX([worst, MAX(SELECT(LAMBDA s -> MAX(s{"tiles"}), notes{"stamps"})), MAX(SELECT(LAMBDA s -> MAX(s{"tiles"}), notes{"random"})), MAX(SELECT(LAMBDA s -> MAX(s{"tiles"}), notes{"anims"})), MAX(notes{"solid"})])
+    Check(name$ + ": no number is past the last tile", worst <= n, TRUE)
+    Check(name$ + ": every stamp has its tiles", LEN(FILTER(LAMBDA s -> LEN(s{"tiles"}) <> s{"cols"} * s{"rows"}, notes{"stamps"})), 0)
+    Check(name$ + ": all are taken over", EVAL("[LEN(kit{""terrains""}), LEN(kit{""stamps""}), LEN(kit{""random""}), LEN(kit{""anims""})]"), [LEN(notes{"terrains"}), LEN(notes{"stamps"}), LEN(notes{"random"}), LEN(notes{"anims"})])
+    FOR m = 0 TO 4
+        DIM bad AS ARRAY = []
+        FOR seed = 1 TO 6
+            DIM size$ AS STRING = ["40, 30", "64, 48", "24, 20", "31, 27", "12, 10", "50, 36"][seed - 1]
+            Run("DIM made = MadeMap(" + STR$(m) + ", " + STR$(seed) + ", " + size$ + ", ""x.png"", 16, 16)|made{""solid""} = kit{""solid""}")
+            IF EVAL("MAX(FLATTEN(Regions(WallGrid(made))))") - 1 <> 1 THEN PUSH(bad, seed)
+        NEXT seed
+        Check(name$ + ": " + EVAL("maker_names[" + STR$(m) + "]") + ", all floor is connected", bad, [])
+    NEXT m
+NEXT name$
+Run("DIM once$ = JSON.STRINGIFY$(MadeMap(3, 7, 40, 30, ""x.png"", 16, 16))")
+Check("the same seed, the same map", EVAL("JSON.STRINGIFY$(MadeMap(3, 7, 40, 30, ""x.png"", 16, 16)) = once$"), TRUE)
+Check("another seed, another map", EVAL("JSON.STRINGIFY$(MadeMap(3, 8, 40, 30, ""x.png"", 16, 16)) = once$"), FALSE)
+Run("StartDoc(NewDoc(20, 20, """", 16, 16), """")|TakeMade(4, 3, 40, 30)")
+Check("a made map takes the place of the old one", EVAL("[doc{""cols""}, LEN(LayerData()), LEN(doc{""objects""}) > 0]"), [40, 30, TRUE])
+Run("Undo")
+Check("undo brings that back", EVAL("[doc{""cols""}, LEN(LayerData()), LEN(doc{""objects""})]"), [20, 20, 0])
+
+' ---- files ----
+Run("Redo|DIM text$ = JSON.STRINGIFY$(doc)")
+' The values of a map in one order.
+Run("FUNC InOrder(d)|RETURN [d{""tileset""}, d{""tile_w""}, d{""tile_h""}, d{""cols""}, d{""rows""}, d{""objects""}, d{""solid""}, d{""anims""}, d{""mixes""}, d{""stamps""}, SELECT(LAMBDA l -> [l{""name""}, l{""alpha""}, l{""above""}, l{""data""}], d{""layers""})]|ENDFUNC")
+Check("a saved map opens as it was", EVAL("InOrder(DocFromData(JSON.PARSE(text$)))"), EVAL("InOrder(doc)"))
+' A file as the first form of the editor wrote it.
+DIM old$ AS STRING = "{""format"": ""jdbasic-tilemap"", ""version"": 1, ""tileset"": ""tiles.png"", ""tile_w"": 16, ""tile_h"": 16, ""cols"": 3, ""rows"": 2, ""layers"": [{""name"": ""ground"", ""data"": [[1,1,1],[1,2,1]]}, {""name"": ""solid"", ""data"": [[5,0,0],[0,0,0]]}]}"
+Run("DIM old = DocFromData(JSON.PARSE(" + CHR$(34) + REPLACE$(old$, CHR$(34), CHR$(34) + CHR$(34)) + CHR$(34) + "))")
+Check("a map of the older form opens", EVAL("[old{""cols""}, old{""layers""}[0]{""data""}, old{""layers""}[1]{""name""}]"), [3, [[1,1,1], [1,2,1]], "solid"])
+Check("with full strength and nothing above", EVAL("[old{""layers""}[0]{""alpha""}, old{""layers""}[1]{""above""}, LEN(old{""objects""}), LEN(old{""solid""}), LEN(old{""anims""})]"), [255, FALSE, 0, 0, 0])
+Check("its layer solid still stops a figure", EVAL("WallGrid(old)[0][0] > 0"), TRUE)
+TRY
+    Run("DIM bad = DocFromData(JSON.PARSE(""{}""))")
+    Check("another file is refused", "opened", "refused")
+CATCH
+    Check("another file is refused", INSTR(ERRMSG$, "not a tile map") >= 0, TRUE)
+ENDTRY
+Check("a file name", EVAL("CleanName$(""../my map!.json"", "".json"")"), "mymap.json")
+
+' ---- the exported program ----
+Check("a row in short", EVAL("RowText$([1,1,1,2,3,3])"), "3x1,2,2x3")
+DIM example$ AS STRING = REPLACE$(TXTREADER$("wasm/programs/examples/map.jdb"), CHR$(13), "")
+example$ = MID$(example$, INSTR(example$, "' ---- the walk ----"))
+Check("the export walks like the example map.jdb", TRIM$(EVAL("EngineText$()")) = TRIM$(example$), TRUE)
+Run("DIM program$ = ProgramText$(""walk"")")
+DIM program$ AS STRING = EVAL("program$")
+EXECUTE LEFT$(program$, INSTR(program$, "SCREEN 800"))
+Check("the program holds every layer", EVAL("SELECT(LAMBDA l -> l{""data""}, map_data{""layers""})"), EVAL("SELECT(LAMBDA l -> l{""data""}, doc{""layers""})"))
+Check("and the objects", EVAL("map_data{""objects""}"), EVAL("doc{""objects""}"))
+Check("and has no errors", JDB.CHECK$(program$), "")
+
+' ---- TILEMAP reads the layers ----
+Run("StartDoc(NewDoc(5, 4, ""tiles.png"", 16, 16), """")|kit = FirstKit()|doc{""layers""}[0]{""data""}[0] = [3,7,7,7,7]|doc{""layers""}[2]{""data""}[3][4] = 5")
+DIM data AS VARIANT = JSON.PARSE(EVAL("JSON.STRINGIFY$(doc)"))
 SCREEN 128, 128
 DIM made$ AS STRING = MKTEMP$("tiles") + ".png"
-EXECUTE "WriteFirstTiles(""" + REPLACE$(made$, "\", "/") + """)"
+Run("WriteFirstTiles(""" + REPLACE$(made$, "\", "/") + """)")
 Check("the first tiles", IMAGE.SIZE(made$), [128, 16])
 DIM picture AS INTEGER = GFX.LOADIMAGE(made$)
 KILL made$
@@ -64,13 +280,6 @@ SPRITE.POS(body, 68, 52)
 Check("a sprite on the solid tile", TILEMAP.COLLIDES(body, "solid"), TRUE)
 SPRITE.POS(body, 4, 4)
 Check("and beside it", TILEMAP.COLLIDES(body, "solid"), FALSE)
-Check("a saved map opens as it was", EVAL("DocFromData(JSON.PARSE(JSON.STRINGIFY$(doc)))"), EVAL("doc"))
-TRY
-    EXECUTE "DIM bad = DocFromData(JSON.PARSE(""{}""))"
-    Check("another file is refused", "opened", "refused")
-CATCH
-    Check("another file is refused", INSTR(ERRMSG$, "not a tile map") >= 0, TRUE)
-ENDTRY
 GFX.CLOSE
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

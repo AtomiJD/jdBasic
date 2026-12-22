@@ -1,110 +1,432 @@
 ' Tile map editor. Paints maps in layers with the tiles of a PNG and saves
 ' them as JSON; the "data" of a layer goes straight into TILEMAP.CREATE.
 '
-' Keys: P pen, R rectangle, F fill, E eraser, I pick a tile, H hand,
-'       arrows or the right mouse button scroll, + and - zoom, 1 to 4 choose
-'       the layer, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Esc closes.
+' Tools: pen, rectangle, fill, eraser, pick, hand, select, objects. They paint
+' with what is chosen on the right: tiles, a terrain whose edges follow, a
+' stamp of several tiles, or a mix that takes tiles at random.
+' Keys: P R F E I H S O choose the tool, G the grid, W walks, arrows or the
+'       right mouse button scroll, + and - zoom, 1 to 8 choose the layer,
+'       Ctrl+Z undo, Ctrl+Y redo, Ctrl+C, Ctrl+X, Ctrl+V copy, cut and paste,
+'       Ctrl+S save, Esc closes.
 '
-' Tiles count from 1, left to right and top to bottom; 0 is empty. The layer
-' "solid" is meant for walls: TILEMAP.COLLIDES tells when a sprite touches it.
+' Tiles count from 1, left to right and top to bottom; 0 is empty. A figure is
+' stopped by the tiles listed in "solid" and by everything on a layer named
+' "solid". A tile set may have a JSON file beside it that names its terrains,
+' stamps, mixes and animations (the form is in wasm/CONTRACT.md).
 OPTION "EXPLICIT"
 
 CONST WIN_W = 960
 CONST WIN_H = 560
-CONST VIEW_X = 200            ' the map
+CONST VIEW_X = 142            ' the map
 CONST VIEW_Y = 36
-CONST VIEW_W = 512
-CONST VIEW_H = 512
-CONST PICK_X = 724            ' the tiles to choose from
-CONST PICK_Y = 36
-CONST PICK_CELL = 38
-CONST PICK_COLS = 6
-CONST PICK_ROWS = 11
+CONST VIEW_W = 540
+CONST VIEW_H = 480
+CONST SIDE_X = 686            ' the panel on the right
+CONST SIDE_W = 256
+CONST PICK_Y = 98             ' the tiles to choose from
+CONST PICK_H = 256
+CONST LIST_Y = 68             ' the lists of terrains, stamps and mixes
+CONST LIST_ROWS = 7
+CONST LIST_H = 40
+CONST MINI_Y = 412            ' the small map
+CONST MINI_H = 140
 CONST MAX_SIDE = 128          ' tiles along one side of a map
-CONST MAX_LAYERS = 4
+CONST MAX_LAYERS = 8
 CONST MAX_UNDO = 60
 
 DIM on_web = OS.GETOS$() = "WEB"
 DIM home$ = IIF(on_web, "/home/user/", "")
-DIM tool_names = ["Pen", "Rectangle", "Fill", "Eraser", "Pick", "Hand"]
-DIM tool_keys = ["P", "R", "F", "E", "I", "H"]
+DIM tool_names = ["Pen", "Rect", "Fill", "Eraser", "Pick", "Hand", "Select", "Objects"]
+DIM tool_keys = ["P", "R", "F", "E", "I", "H", "S", "O"]
+DIM object_kinds = ["start", "coin", "enemy", "door", "text", "own"]
+DIM object_colors = {"start": [90, 220, 110], "coin": [255, 206, 60], "enemy": [220, 90, 220], "door": [110, 170, 255], "text": [240, 240, 240], "own": [255, 140, 60]}
 
 ' ---- maps: functions without a window ----
 
 FUNC EmptyGrid(cols, rows)
-    DIM out = []
-    DIM r = 0
-    FOR r = 0 TO rows - 1
-        PUSH(out, ZEROS(cols))
-    NEXT r
-    RETURN out
+    RETURN ZEROS([rows, cols])
+ENDFUNC
+
+FUNC NewLayer(name$, data, above)
+    RETURN {"name": name$, "data": data, "alpha": 255, "above": above}
 ENDFUNC
 
 FUNC NewDoc(cols, rows, tileset$, tile_w, tile_h)
     RETURN {"format": "jdbasic-tilemap", "tileset": tileset$, "tile_w": tile_w, "tile_h": tile_h, "cols": cols, "rows": rows, _
-            "layers": [{"name": "ground", "data": EmptyGrid(cols, rows)}, {"name": "solid", "data": EmptyGrid(cols, rows)}]}
+            "layers": [NewLayer("ground", EmptyGrid(cols, rows), FALSE), NewLayer("things", EmptyGrid(cols, rows), FALSE), _
+                       NewLayer("solid", EmptyGrid(cols, rows), FALSE), NewLayer("above", EmptyGrid(cols, rows), TRUE)], _
+            "objects": [], "solid": [], "anims": [], "mixes": [], "stamps": []}
 ENDFUNC
 
-' Paints the rectangle between two cells; what lies outside is cut.
-SUB PaintBox(data, x0, y0, x1, y1, tile)
+FUNC Wrapped(v, n)
+    RETURN ((v MOD n) + n) MOD n
+ENDFUNC
+
+' What a tool paints with. "tiles" is a pattern of cols x rows; with cols 0
+' it is a pool from which every cell takes one at random. "keep" is a tile
+' that keeps its shape when the edges around it are fitted.
+FUNC NewInk(cols, rows, tiles, keep)
+    RETURN {"cols": cols, "rows": rows, "tiles": tiles, "keep": keep}
+ENDFUNC
+
+FUNC TileInk(tile)
+    RETURN NewInk(1, 1, [tile], tile)
+ENDFUNC
+
+' A pool in which every tile stands as often as its weight says.
+FUNC MixInk(mix)
+    DIM pool = []
+    DIM k = 0
+    DIM n = 0
+    FOR k = 0 TO LEN(mix{"tiles"}) - 1
+        FOR n = 1 TO CLAMP(INT(mix{"weights"}[k]), 0, 100)
+            PUSH(pool, mix{"tiles"}[k])
+        NEXT n
+    NEXT k
+    IF LEN(pool) = 0 THEN pool = [mix{"tiles"}[0]]
+    RETURN NewInk(0, 0, pool, -1)
+ENDFUNC
+
+' The tile of an ink dc, dr cells away from where the stroke began.
+FUNC InkAt(ink, dc, dr)
+    IF ink{"cols"} = 0 THEN RETURN ink{"tiles"}[INT(RND() * LEN(ink{"tiles"})) MOD LEN(ink{"tiles"})]
+    IF ink{"cols"} = 1 ANDALSO ink{"rows"} = 1 THEN RETURN ink{"tiles"}[0]
+    RETURN ink{"tiles"}[Wrapped(dr, ink{"rows"}) * ink{"cols"} + Wrapped(dc, ink{"cols"})]
+ENDFUNC
+
+' Paints the rectangle between two cells; what lies outside is cut. The
+' empty cells of a pattern leave the map as it is.
+SUB PaintBox(data, x0, y0, x1, y1, ink)
     DIM c = 0
     DIM r = 0
-    FOR r = MAX([MIN([y0, y1]), 0]) TO MIN([MAX([y0, y1]), LEN(data) - 1])
-        FOR c = MAX([MIN([x0, x1]), 0]) TO MIN([MAX([x0, x1]), LEN(data[0]) - 1])
-            data[r][c] = tile
+    DIM left_c = MIN([x0, x1])
+    DIM top_r = MIN([y0, y1])
+    DIM one_tile = ink{"cols"} = 1 ANDALSO ink{"rows"} = 1
+    DIM tile = ink{"tiles"}[0]
+    FOR r = MAX([top_r, 0]) TO MIN([MAX([y0, y1]), LEN(data) - 1])
+        FOR c = MAX([left_c, 0]) TO MIN([MAX([x0, x1]), LEN(data[0]) - 1])
+            IF NOT one_tile THEN tile = InkAt(ink, c - left_c, r - top_r)
+            IF tile > 0 ORELSE one_tile THEN data[r][c] = tile
         NEXT c
     NEXT r
 ENDSUB
 
-SUB PaintLine(data, x0, y0, x1, y1, tile)
+SUB PaintLine(data, x0, y0, x1, y1, ink)
     DIM n = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
     DIM k = 0
     FOR k = 0 TO n
         DIM c = INT(x0 + (x1 - x0) * k / n + 0.5)
         DIM r = INT(y0 + (y1 - y0) * k / n + 0.5)
-        PaintBox(data, c, r, c, r, tile)
+        PaintBox(data, c, r, c, r, ink)
     NEXT k
 ENDSUB
 
-' Paints the area of equal tiles around a cell. A cell is painted when it
-' goes on the stack, so none goes there twice.
-SUB PaintFill(data, c, r, tile)
-    DIM old = data[r][c]
-    IF old = tile THEN EXITSUB
+' Puts the tiles of a stamp down with its corner at a cell; its empty cells
+' leave the map as it is. Only the rows from row0 to row1 are put.
+SUB PutStamp(data, c0, r0, stamp, row0, row1)
+    DIM c = 0
+    DIM r = 0
+    FOR r = row0 TO row1
+        FOR c = 0 TO stamp{"cols"} - 1
+            DIM tile = stamp{"tiles"}[r * stamp{"cols"} + c]
+            IF tile > 0 ANDALSO r0 + r >= 0 ANDALSO r0 + r < LEN(data) ANDALSO c0 + c >= 0 ANDALSO c0 + c < LEN(data[0]) THEN data[r0 + r][c0 + c] = tile
+        NEXT c
+    NEXT r
+ENDSUB
+
+' How many rows of a stamp stand above the figure: those over its first
+' solid row, or all but the last when nothing in it is solid.
+FUNC UpperRows(stamp)
+    DIM k = FIND_IN_ARRAY(stamp{"solid"}, 1)
+    IF k < 0 THEN RETURN stamp{"rows"} - 1
+    RETURN INT(k / stamp{"cols"})
+ENDFUNC
+
+' Paints the area of cells of one class around a cell and answers its bounds
+' [c0, r0, c1, r1]. class_of gives the class of each tile number. Whole runs
+' of a row are taken at once; a cell is marked when its run is painted.
+FUNC PaintFill(data, c, r, ink, class_of)
     DIM cols = LEN(data[0])
     DIM rows = LEN(data)
+    DIM same = IIF(class_of[data] = class_of[data[r][c]], 1, 0)
+    DIM bounds = [c, r, c, r]
+    DIM one_tile = ink{"cols"} = 1 ANDALSO ink{"rows"} = 1
+    DIM tile = ink{"tiles"}[0]
     DIM todo = [r * cols + c]
-    data[r][c] = tile
+    DIM side = 0
     DIM k = 0
     DO WHILE LEN(todo) > 0
         DIM at = POP(todo)
-        FOR k = 0 TO 3
-            DIM nc = at MOD cols + [1, -1, 0, 0][k]
-            DIM nr = INT(at / cols) + [0, 0, 1, -1][k]
-            IF nc >= 0 ANDALSO nc < cols ANDALSO nr >= 0 ANDALSO nr < rows THEN
-                IF data[nr][nc] = old THEN
-                    data[nr][nc] = tile
-                    PUSH(todo, nr * cols + nc)
+        DIM y = INT(at / cols)
+        DIM x0 = at MOD cols
+        DIM open = same[y]
+        IF open[x0] THEN
+            DIM x1 = x0
+            DO WHILE x0 > 0 ANDALSO open[x0 - 1]
+                x0 = x0 - 1
+            LOOP
+            DO WHILE x1 < cols - 1 ANDALSO open[x1 + 1]
+                x1 = x1 + 1
+            LOOP
+            DIM cells = data[y]
+            FOR k = x0 TO x1
+                open[k] = 0
+                IF NOT one_tile THEN tile = InkAt(ink, k - c, y - r)
+                IF tile > 0 ORELSE one_tile THEN cells[k] = tile
+            NEXT k
+            FOR side = y - 1 TO y + 1 STEP 2
+                IF side >= 0 ANDALSO side < rows THEN
+                    DIM near = same[side]
+                    DIM was = 0
+                    FOR k = x0 TO x1
+                        IF near[k] ANDALSO NOT was THEN PUSH(todo, side * cols + k)
+                        was = near[k]
+                    NEXT k
                 ENDIF
-            ENDIF
-        NEXT k
+            NEXT side
+            bounds = [MIN([bounds[0], x0]), MIN([bounds[1], y]), MAX([bounds[2], x1]), MAX([bounds[3], y])]
+        ENDIF
     LOOP
-ENDSUB
+    RETURN bounds
+ENDFUNC
 
 ' A map of another size, held at the top left.
 FUNC ResizedGrid(data, cols, rows)
-    DIM out = EmptyGrid(cols, rows)
-    DIM c = 0
-    DIM r = 0
-    FOR r = 0 TO MIN([rows, LEN(data)]) - 1
-        FOR c = 0 TO MIN([cols, LEN(data[0])]) - 1
-            out[r][c] = data[r][c]
-        NEXT c
-    NEXT r
+    RETURN PLACE(ZEROS([rows, cols]), data, [0, 0])
+ENDFUNC
+
+FUNC PartOf(data, box)
+    RETURN SLICE(SLICE(data, 0, box[1], box[3] - box[1] + 1), 1, box[0], box[2] - box[0] + 1)
+ENDFUNC
+
+FUNC BoxOf(c0, r0, c1, r1, cols, rows)
+    RETURN [CLAMP(MIN([c0, c1]), 0, cols - 1), CLAMP(MIN([r0, r1]), 0, rows - 1), CLAMP(MAX([c0, c1]), 0, cols - 1), CLAMP(MAX([r0, r1]), 0, rows - 1)]
+ENDFUNC
+
+' ---- terrains ----
+' A terrain is 47 tiles, one for each set of like neighbours: N 1, NE 2, E 4,
+' SE 8, S 16, SW 32, W 64, NW 128; a corner counts only between two like sides.
+
+DIM terrain_masks = []        ' the 47 sets in ascending order
+DIM mask_no = []              ' for every sum of the 8 bits the number of its tile
+
+FUNC CleanMask(m)
+    IF (m BAND 5) <> 5 THEN m = m BAND 253
+    IF (m BAND 20) <> 20 THEN m = m BAND 247
+    IF (m BAND 80) <> 80 THEN m = m BAND 223
+    IF (m BAND 65) <> 65 THEN m = m BAND 127
+    RETURN m
+ENDFUNC
+
+SUB MakeMasks()
+    DIM m = 0
+    FOR m = 0 TO 255
+        IF CleanMask(m) = m THEN PUSH(terrain_masks, m)
+    NEXT m
+    FOR m = 0 TO 255
+        PUSH(mask_no, FIND_IN_ARRAY(terrain_masks, CleanMask(m)))
+    NEXT m
+ENDSUB
+MakeMasks
+
+' The number of the tile of a terrain that is number n seen in a mirror.
+FUNC MirroredNo(n, sideways)
+    DIM m = terrain_masks[n]
+    DIM bits = IIF(sideways, [1, 128, 64, 32, 16, 8, 4, 2], [16, 8, 4, 2, 1, 128, 64, 32])
+    DIM out = 0
+    DIM k = 0
+    FOR k = 0 TO 7
+        IF (m BAND (2 ^ k)) <> 0 THEN out = out + bits[k]
+    NEXT k
+    RETURN mask_no[out]
+ENDFUNC
+
+' ---- the notes of a tile set ----
+' kit holds what the JSON beside the PNG says, and tables with an entry for
+' every tile number, so that a whole map goes through them at once.
+
+DIM kit = KitFrom({})
+
+' The maps of a list that have an entry need$.
+FUNC Checked(rows, need$)
+    DIM out = []
+    DIM m = NONE
+    IF TYPEOF(rows) <> "ARRAY" THEN RETURN out
+    FOR EACH m IN rows
+        IF NOT ISNONE(m{need$}) THEN PUSH(out, m)
+    NEXT m
     RETURN out
 ENDFUNC
 
-' Checks what a file holds and makes every layer cols x rows.
+FUNC CheckedStamps(rows)
+    DIM out = []
+    DIM s = NONE
+    FOR EACH s IN Checked(rows, "tiles")
+        IF s{"cols"} * s{"rows"} = LEN(s{"tiles"}) THEN
+            PUSH(out, {"name": "" + (s{"name"} ?? "stamp"), "cols": s{"cols"}, "rows": s{"rows"}, "tiles": s{"tiles"}, "solid": s{"solid"} ?? ZEROS(LEN(s{"tiles"}))})
+        ENDIF
+    NEXT s
+    RETURN out
+ENDFUNC
+
+FUNC CheckedMixes(rows)
+    DIM out = []
+    DIM m = NONE
+    FOR EACH m IN Checked(rows, "tiles")
+        IF LEN(m{"tiles"}) > 0 THEN PUSH(out, {"name": "" + (m{"name"} ?? "mix"), "tiles": m{"tiles"}, "weights": RESHAPE(m{"weights"} ?? [1], [LEN(m{"tiles"})])})
+    NEXT m
+    RETURN out
+ENDFUNC
+
+FUNC CheckedAnims(rows)
+    DIM out = []
+    DIM a = NONE
+    FOR EACH a IN Checked(rows, "tiles")
+        IF LEN(a{"tiles"}) > 0 THEN PUSH(out, {"tiles": a{"tiles"}, "fps": CLAMP(a{"fps"} ?? 4, 0.1, 60)})
+    NEXT a
+    RETURN out
+ENDFUNC
+
+' The groups of a set, the pieces of the terrains last: those are chosen in
+' the list of terrains.
+FUNC OrderedGroups(rows)
+    RETURN APPEND(FILTER(LAMBDA g -> g{"name"} <> "Terrain pieces", rows), FILTER(LAMBDA g -> g{"name"} = "Terrain pieces", rows))
+ENDFUNC
+
+' Reads the notes of a tile set; {} gives a set without any.
+FUNC KitFrom(notes)
+    RETURN {"groups": OrderedGroups(Checked(notes{"groups"}, "first")), "terrains": Checked(notes{"terrains"}, "first"), "random": CheckedMixes(notes{"random"}), _
+            "stamps": CheckedStamps(notes{"stamps"}), "anims": CheckedAnims(notes{"anims"}), "solid": notes{"solid"} ?? []}
+ENDFUNC
+
+' The notes of the eight tiles the editor draws itself.
+FUNC FirstKit()
+    RETURN KitFrom({"groups": [{"name": "Ground", "first": 1, "count": 4}, {"name": "Things", "first": 5, "count": 4}], _
+        "random": [{"name": "Meadow", "tiles": [1, 2], "weights": [6, 1]}, {"name": "Path", "tiles": [3]}, {"name": "Water", "tiles": [4]}, {"name": "Wall", "tiles": [5]}], _
+        "stamps": [{"name": "Tree", "cols": 1, "rows": 1, "tiles": [6], "solid": [1]}, {"name": "Crate", "cols": 1, "rows": 1, "tiles": [7], "solid": [1]}, {"name": "Rock", "cols": 1, "rows": 1, "tiles": [8], "solid": [1]}], _
+        "solid": [4, 5, 6, 7, 8]})
+ENDFUNC
+
+' Fills the tables for tile numbers up to last.
+SUB MakeTables(last)
+    DIM k = 0
+    DIM n = 0
+    DIM t = NONE
+    DIM terrain_of = ZEROS(last + 1) - 1
+    DIM class_of = IOTA(last + 1, 0)
+    DIM across = IOTA(last + 1, 0)
+    DIM down = IOTA(last + 1, 0)
+    DIM mix = NONE
+    FOR EACH mix IN kit{"random"}
+        k = k + 1
+        FOR EACH t IN mix{"tiles"}
+            IF t > 0 ANDALSO t <= last ANDALSO class_of[t] = t THEN class_of[t] = last + k
+        NEXT t
+    NEXT mix
+    FOR k = 0 TO LEN(kit{"terrains"}) - 1
+        DIM first = kit{"terrains"}[k]{"first"}
+        FOR n = 0 TO 46
+            IF first + n <= last THEN
+                terrain_of[first + n] = k
+                class_of[first + n] = -1 - k
+                across[first + n] = first + MirroredNo(n, TRUE)
+                down[first + n] = first + MirroredNo(n, FALSE)
+            ENDIF
+        NEXT n
+    NEXT k
+    kit{"last"} = last
+    kit{"terrain_of"} = terrain_of
+    kit{"class_of"} = class_of
+    kit{"across"} = across
+    kit{"down"} = down
+ENDSUB
+
+FUNC TerrainInk(k)
+    RETURN NewInk(1, 1, [kit{"terrains"}[k]{"first"} + 46], -1)
+ENDFUNC
+
+' Gives every terrain cell in a box the tile that fits its neighbours. Beyond
+' the edge of the map counts as like. Cells that hold the tile keep stay.
+SUB FitTerrains(data, box, keep)
+    DIM cols = LEN(data[0])
+    DIM rows = LEN(data)
+    DIM wide = BoxOf(box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1, cols, rows)
+    DIM part = PartOf(data, wide)
+    DIM kinds = kit{"terrain_of"}[part]
+    DIM fitted = part
+    DIM changed = FALSE
+    DIM k = 0
+    DIM b = 0
+    DIM r = 0
+    DIM shifts = [[1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1], [1, 1]]
+    FOR EACH k IN UNIQUE(FLATTEN(kinds))
+        IF k >= 0 THEN
+            DIM like = IIF(kinds = k, 1, 0)
+            DIM sums = ZEROS([LEN(part), LEN(part[0])])
+            FOR b = 0 TO 7
+                sums = sums + SHIFT(like, shifts[b], 1) * (2 ^ b)
+            NEXT b
+            fitted = IIF(like = 1, mask_no[sums] + kit{"terrains"}[k]{"first"}, fitted)
+            changed = TRUE
+        ENDIF
+    NEXT k
+    IF NOT changed THEN EXITSUB
+    IF keep > 0 THEN fitted = IIF(part = keep, part, fitted)
+    box = BoxOf(box[0], box[1], box[2], box[3], cols, rows)
+    fitted = PartOf(fitted, [box[0] - wide[0], box[1] - wide[1], box[2] - wide[0], box[3] - wide[1]])
+    FOR r = 0 TO LEN(fitted) - 1
+        data[box[1] + r] = PLACE(data[box[1] + r], fitted[r], [box[0]])
+    NEXT r
+ENDSUB
+
+FUNC Mirrored(data, sideways)
+    DIM turned = NONE
+    IF sideways THEN
+        turned = SELECT(LAMBDA row -> REVERSE(row), data, TRUE)
+        RETURN kit{"across"}[turned]
+    ENDIF
+    turned = REVERSE(data)
+    RETURN kit{"down"}[turned]
+ENDFUNC
+
+' ---- the file ----
+
+FUNC WholeNumber(v, low, high, otherwise)
+    TRY
+        RETURN CLAMP(INT(v ?? otherwise), low, high)
+    CATCH
+        RETURN otherwise
+    ENDTRY
+ENDFUNC
+
+FUNC CheckedObjects(rows)
+    DIM out = []
+    DIM o = NONE
+    FOR EACH o IN Checked(rows, "kind")
+        PUSH(out, {"kind": "" + o{"kind"}, "name": "" + (o{"name"} ?? ""), "x": o{"x"} ?? 0, "y": o{"y"} ?? 0, "w": o{"w"} ?? 0, "h": o{"h"} ?? 0, "props": o{"props"} ?? {}})
+    NEXT o
+    RETURN out
+ENDFUNC
+
+' A name no layer but number except has. Programs find a layer by its name.
+FUNC FreeLayerName$(d, wish$, except)
+    DIM out$ = wish$
+    DIM n = 2
+    DIM k = 0
+    DIM taken = TRUE
+    DO WHILE taken
+        taken = FALSE
+        FOR k = 0 TO LEN(d{"layers"}) - 1
+            IF k <> except ANDALSO d{"layers"}[k]{"name"} = out$ THEN taken = TRUE
+        NEXT k
+        IF taken THEN out$ = wish$ + " " + STR$(n)
+        n = n + 1
+    LOOP
+    RETURN out$
+ENDFUNC
+
+' Checks what a file holds, makes every layer cols x rows and fills in what
+' a file of an earlier form does not have.
 FUNC DocFromData(data)
     IF (data{"format"} ?? "") <> "jdbasic-tilemap" THEN THROW "This file is not a tile map"
     DIM cols = CLAMP(data{"cols"}, 1, MAX_SIDE)
@@ -113,9 +435,16 @@ FUNC DocFromData(data)
     d{"layers"} = []
     DIM layer = NONE
     FOR EACH layer IN TAKE(MAX_LAYERS, data{"layers"})
-        PUSH(d{"layers"}, {"name": layer{"name"}, "data": ResizedGrid(layer{"data"}, cols, rows)})
+        DIM made = NewLayer(FreeLayerName$(d, "" + layer{"name"}, -1), ResizedGrid(layer{"data"}, cols, rows), layer{"above"} ?? FALSE)
+        made{"alpha"} = WholeNumber(layer{"alpha"}, 0, 255, 255)
+        PUSH(d{"layers"}, made)
     NEXT layer
     IF LEN(d{"layers"}) = 0 THEN THROW "The map has no layers"
+    d{"objects"} = CheckedObjects(data{"objects"})
+    d{"solid"} = data{"solid"} ?? []
+    d{"anims"} = CheckedAnims(data{"anims"})
+    d{"mixes"} = CheckedMixes(data{"mixes"})
+    d{"stamps"} = CheckedStamps(data{"stamps"})
     RETURN d
 ENDFUNC
 
@@ -129,6 +458,883 @@ FUNC CleanName$(typed$, ext$)
     NEXT ch$
     IF out$ = "" THEN out$ = "untitled"
     RETURN out$ + ext$
+ENDFUNC
+
+' ---- maps made by themselves ----
+' Every maker fills the four layers of a new map and works on gen: "walls" is
+' 1 where the figure cannot go, "used" 1 where something stands, "clear" 1
+' where nothing solid may be put. The same seed gives the same map everywhere.
+
+DIM maker_names = ["Island", "Forest", "Cave", "Dungeon", "House"]
+DIM dice_state = 1
+DIM gen = {}
+
+' A whole number from 0 to n - 1.
+FUNC Dice(n)
+    dice_state = (dice_state * 1103515245 + 12345) MOD 2147483648
+    RETURN INT(dice_state / 65536) MOD n
+ENDFUNC
+
+FUNC OneOf(entries)
+    RETURN entries[Dice(LEN(entries))]
+ENDFUNC
+
+' The number of the entry whose name is one of the words, the first word
+' first; then of one that has a word in its name; -1 when there is none.
+FUNC FindNamed(rows, words)
+    DIM w$ = ""
+    DIM k = 0
+    FOR EACH w$ IN words
+        FOR k = 0 TO LEN(rows) - 1
+            IF LCASE$(rows[k]{"name"}) = w$ THEN RETURN k
+        NEXT k
+    NEXT w$
+    FOR EACH w$ IN words
+        FOR k = 0 TO LEN(rows) - 1
+            IF INSTR(LCASE$(rows[k]{"name"}), w$) >= 0 THEN RETURN k
+        NEXT k
+    NEXT w$
+    RETURN -1
+ENDFUNC
+
+' All stamps with exactly these names, or else those that have a word in it.
+FUNC StampsNamed(words)
+    DIM out = []
+    DIM s = NONE
+    DIM w$ = ""
+    FOR EACH s IN kit{"stamps"}
+        IF FIND_IN_ARRAY(words, LCASE$(s{"name"})) >= 0 THEN PUSH(out, s)
+    NEXT s
+    IF LEN(out) > 0 THEN RETURN out
+    FOR EACH s IN kit{"stamps"}
+        FOR EACH w$ IN words
+            IF INSTR(LCASE$(s{"name"}), w$) >= 0 THEN
+                PUSH(out, s)
+                EXITFOR
+            ENDIF
+        NEXT w$
+    NEXT s
+    RETURN out
+ENDFUNC
+
+' What paints a thing with one of these names: {"ink", "terrain"}, terrain
+' being its number or -1. Without one it is a single tile.
+FUNC StuffFor(words, otherwise)
+    DIM k = FindNamed(kit{"terrains"}, words)
+    IF k >= 0 THEN RETURN {"ink": TerrainInk(k), "terrain": k, "solid": kit{"terrains"}[k]{"solid"} ?? FALSE}
+    k = FindNamed(kit{"random"}, words)
+    IF k >= 0 THEN RETURN {"ink": MixInk(kit{"random"}[k]), "terrain": -1, "solid": FALSE}
+    RETURN {"ink": TileInk(otherwise), "terrain": -1, "solid": FALSE}
+ENDFUNC
+
+FUNC GroundStuff(words)
+    DIM k = FindNamed(kit{"random"}, words)
+    IF k < 0 ANDALSO LEN(kit{"random"}) > 0 THEN k = 0
+    IF k < 0 THEN RETURN TileInk(1)
+    RETURN MixInk(kit{"random"}[k])
+ENDFUNC
+
+FUNC GridOf(v)
+    RETURN ZEROS([gen{"rows"}, gen{"cols"}]) + v
+ENDFUNC
+
+FUNC InGen(c, r)
+    RETURN c >= 0 ANDALSO r >= 0 ANDALSO c < gen{"cols"} ANDALSO r < gen{"rows"}
+ENDFUNC
+
+' Paints an ink where a grid is not 0.
+SUB PaintWhere(layer, where, ink)
+    DIM data = gen{"layers"}[layer]{"data"}
+    DIM pool = ink{"tiles"}
+    DIM r = 0
+    DIM c = 0
+    FOR r = 0 TO gen{"rows"} - 1
+        IF LEN(pool) = 1 THEN
+            data[r] = IIF(where[r] <> 0, pool[0], data[r])
+        ELSE
+            DIM cells = data[r]
+            DIM asked = where[r]
+            FOR c = 0 TO gen{"cols"} - 1
+                IF asked[c] <> 0 THEN cells[c] = pool[Dice(LEN(pool))]
+            NEXT c
+        ENDIF
+    NEXT r
+ENDSUB
+
+' Paints what blocks the way: on the ground when its tiles show the ground
+' at their edges, otherwise on the layer "solid".
+SUB PaintBarrier(where, stuff)
+    DIM on_ground = FALSE
+    IF stuff{"terrain"} >= 0 THEN on_ground = (kit{"terrains"}[stuff{"terrain"}]{"outside"} ?? 0) > 0
+    PaintWhere(IIF(on_ground, 0, 2), where, stuff{"ink"})
+ENDSUB
+
+' Soft hills between 0 and 1.
+FUNC Hills(size)
+    DIM across = INT(gen{"cols"} / size) + 2
+    DIM lattice = []
+    DIM k = 0
+    FOR k = 1 TO across * (INT(gen{"rows"} / size) + 2)
+        PUSH(lattice, Dice(1000))
+    NEXT k
+    DIM spots = OUTER(INT(IOTA(gen{"rows"}, 0) / size) * across, INT(IOTA(gen{"cols"}, 0) / size), "+")
+    DIM h = lattice[spots]
+    DIM box = ONES([5, 5])
+    DIM weight = CONVOLVE(GridOf(1), box)
+    FOR k = 1 TO 3
+        h = CONVOLVE(h, box) / weight
+    NEXT k
+    DIM low = MIN(FLATTEN(h))
+    RETURN (h - low) / MAX([MAX(FLATTEN(h)) - low, 1])
+ENDFUNC
+
+' 1 on the cells within n steps of the edge of the map.
+FUNC EdgeGrid(n)
+    DIM out = GridOf(1)
+    DIM inner_c = gen{"cols"} - 2 * n
+    DIM inner_r = gen{"rows"} - 2 * n
+    IF inner_c < 1 ORELSE inner_r < 1 THEN RETURN out
+    RETURN PLACE(out, ZEROS([inner_r, inner_c]), [n, n])
+ENDFUNC
+
+FUNC Grown(grid)
+    RETURN IIF(CONVOLVE(grid, ONES([3, 3])) > 0, 1, 0)
+ENDFUNC
+
+' Numbers the areas that hang together: 1 is wall, the areas count from 2.
+FUNC Regions(walls)
+    DIM out = IIF(walls <> 0, 1, 0)
+    DIM found = 1
+    DIM r = 0
+    DIM c = 0
+    DIM same_no = IOTA(LEN(out) * LEN(out[0]) + 3, 0)
+    FOR r = 0 TO LEN(out) - 1
+        c = FIND_IN_ARRAY(out[r], 0)
+        DO WHILE c >= 0
+            found = found + 1
+            DIM done = PaintFill(out, c, r, TileInk(found), same_no)
+            c = FIND_IN_ARRAY(out[r], 0)
+        LOOP
+    NEXT r
+    RETURN out
+ENDFUNC
+
+' Opens a way between two cells, first across, then down.
+SUB Carve(walls, c0, r0, c1, r1, wide)
+    DIM k = 0
+    PaintBox(walls, c0, r0, c1, r0 + wide - 1, TileInk(0))
+    PaintBox(walls, c1, r0, c1 + wide - 1, r1, TileInk(0))
+ENDSUB
+
+' Leaves one area: small ones become wall, the others get a way to the largest.
+SUB JoinRegions(walls, smallest)
+    DIM areas = Regions(walls)
+    DIM sizes = TALLY(FLATTEN(areas))
+    DIM row = NONE
+    DIM main_no = 0
+    DIM most = 0
+    DIM r = 0
+    FOR EACH row IN sizes
+        IF row[0] > 1 ANDALSO row[1] > most THEN
+            most = row[1]
+            main_no = row[0]
+        ENDIF
+    NEXT row
+    IF main_no = 0 THEN EXITSUB
+    DIM goal = CellOf(areas, main_no)
+    FOR EACH row IN sizes
+        IF row[0] > 1 ANDALSO row[0] <> main_no THEN
+            IF row[1] < smallest THEN
+                FOR r = 0 TO LEN(walls) - 1
+                    walls[r] = IIF(areas[r] = row[0], 1, walls[r])
+                NEXT r
+            ELSE
+                DIM from_cell = CellOf(areas, row[0])
+                Carve(walls, from_cell[0], from_cell[1], goal[0], goal[1], 1)
+            ENDIF
+        ENDIF
+    NEXT row
+ENDSUB
+
+' A cell in the middle of an area.
+FUNC CellOf(areas, no)
+    DIM cells = []
+    DIM r = 0
+    FOR r = 0 TO LEN(areas) - 1
+        DIM c = FIND_IN_ARRAY(areas[r], no)
+        IF c >= 0 THEN PUSH(cells, [c, r])
+    NEXT r
+    RETURN cells[INT(LEN(cells) / 2)]
+ENDFUNC
+
+' ---- things on the map ----
+
+' The free stretches on the way around a box of cells. With one stretch the
+' box can be closed without cutting anything off; 0 means nothing is free.
+FUNC FreeRuns(c0, r0, c1, r1)
+    DIM ring = []
+    DIM k = 0
+    FOR k = c0 - 1 TO c1 + 1
+        PUSH(ring, [k, r0 - 1])
+    NEXT k
+    FOR k = r0 TO r1
+        PUSH(ring, [c1 + 1, k])
+    NEXT k
+    FOR k = c1 + 1 TO c0 - 1 STEP -1
+        PUSH(ring, [k, r1 + 1])
+    NEXT k
+    FOR k = r1 TO r0 STEP -1
+        PUSH(ring, [c0 - 1, k])
+    NEXT k
+    DIM runs = 0
+    DIM free = 0
+    DIM was = OpenAt(ring[LEN(ring) - 1])
+    DIM cell = NONE
+    FOR EACH cell IN ring
+        DIM now_open = OpenAt(cell)
+        IF now_open THEN free = free + 1
+        IF now_open ANDALSO NOT was THEN runs = runs + 1
+        was = now_open
+    NEXT cell
+    IF free = LEN(ring) THEN RETURN 1
+    RETURN runs
+ENDFUNC
+
+FUNC OpenAt(cell)
+    IF NOT InGen(cell[0], cell[1]) THEN RETURN FALSE
+    RETURN gen{"walls"}[cell[1]][cell[0]] = 0
+ENDFUNC
+
+' Can this stamp stand with its corner at c0, r0? free_around asks for free
+' ground on all sides, otherwise it may lean on a wall. A part above the
+' figure may hang over a wall only when it leans.
+FUNC StampFits(stamp, c0, r0, free_around)
+    DIM box = [999, 999, -1, -1]
+    DIM r = 0
+    DIM c = 0
+    IF NOT InGen(c0, r0) ORELSE NOT InGen(c0 + stamp{"cols"} - 1, r0 + stamp{"rows"} - 1) THEN RETURN FALSE
+    DIM upper = UpperRows(stamp)
+    FOR r = 0 TO stamp{"rows"} - 1
+        FOR c = 0 TO stamp{"cols"} - 1
+            IF stamp{"tiles"}[r * stamp{"cols"} + c] > 0 THEN
+                IF gen{"used"}[r0 + r][c0 + c] THEN RETURN FALSE
+                IF (free_around ORELSE r >= upper) ANDALSO gen{"walls"}[r0 + r][c0 + c] THEN RETURN FALSE
+                IF stamp{"solid"}[r * stamp{"cols"} + c] THEN
+                    IF gen{"clear"}[r0 + r][c0 + c] THEN RETURN FALSE
+                    box = [MIN([box[0], c0 + c]), MIN([box[1], r0 + r]), MAX([box[2], c0 + c]), MAX([box[3], r0 + r])]
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+    IF box[2] < 0 THEN RETURN TRUE
+    IF NOT free_around THEN RETURN FreeRuns(box[0], box[1], box[2], box[3]) = 1
+    FOR r = box[1] - 1 TO box[3] + 1
+        FOR c = box[0] - 1 TO box[2] + 1
+            IF NOT OpenAt([c, r]) THEN RETURN FALSE
+        NEXT c
+    NEXT r
+    RETURN TRUE
+ENDFUNC
+
+' Puts a stamp down: its upper part above the figure, solid cells on the
+' layer "solid", the others on "things".
+SUB SetStamp(stamp, c0, r0)
+    DIM k = 0
+    DIM upper = UpperRows(stamp)
+    FOR k = 0 TO LEN(stamp{"tiles"}) - 1
+        DIM c = c0 + k MOD stamp{"cols"}
+        DIM r = r0 + INT(k / stamp{"cols"})
+        IF stamp{"tiles"}[k] > 0 ANDALSO InGen(c, r) THEN
+            DIM layer = 1
+            IF stamp{"solid"}[k] THEN layer = 2
+            IF r - r0 < upper THEN layer = 3
+            gen{"layers"}[layer]{"data"}[r][c] = stamp{"tiles"}[k]
+            gen{"used"}[r][c] = 1
+            IF layer = 2 THEN gen{"walls"}[r][c] = 1
+        ENDIF
+    NEXT k
+ENDSUB
+
+FUNC TryStamp(stamp, c0, r0, free_around)
+    IF NOT StampFits(stamp, c0, r0, free_around) THEN RETURN FALSE
+    SetStamp(stamp, c0, r0)
+    RETURN TRUE
+ENDFUNC
+
+' Tries to put one of the stamps somewhere, up to tries times.
+FUNC Scatter(stamps, tries)
+    DIM k = 0
+    IF LEN(stamps) = 0 THEN RETURN []
+    FOR k = 1 TO tries
+        DIM s = OneOf(stamps)
+        DIM c = Dice(gen{"cols"})
+        DIM r = Dice(gen{"rows"})
+        IF TryStamp(s, c, r, TRUE) THEN RETURN [c, r, s]
+    NEXT k
+    RETURN []
+ENDFUNC
+
+' Groups of trees: many tries where the hills are high.
+SUB PlantTrees(stamps, hills, level, tries)
+    DIM k = 0
+    IF LEN(stamps) = 0 THEN EXITSUB
+    FOR k = 1 TO tries
+        DIM c = Dice(gen{"cols"})
+        DIM r = Dice(gen{"rows"})
+        IF hills[r][c] > level ORELSE Dice(12) = 0 THEN
+            DIM s = stamps[(INT(hills[r][c] * 20) + Dice(2)) MOD LEN(stamps)]
+            DIM done = TryStamp(s, c, r, TRUE)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' A shortest way between two cells over open ground, as a list of cells.
+FUNC Route(from_cell, to_cell)
+    DIM cols = gen{"cols"}
+    DIM rows = gen{"rows"}
+    DIM came = FLATTEN(GridOf(-1))
+    DIM blocked = FLATTEN(gen{"walls"})
+    DIM goal = to_cell[1] * cols + to_cell[0]
+    DIM first = from_cell[1] * cols + from_cell[0]
+    DIM ring = [first]
+    DIM at = 0
+    DIM k = 0
+    came[first] = first
+    DO WHILE LEN(ring) > 0 ANDALSO came[goal] < 0
+        DIM next_ring = []
+        FOR EACH at IN ring
+            FOR k = 0 TO 3
+                DIM c = at MOD cols + [1, -1, 0, 0][k]
+                IF c >= 0 ANDALSO c < cols THEN
+                    DIM n = at + [1, -1, cols, -cols][k]
+                    IF n >= 0 ANDALSO n < cols * rows THEN
+                        IF came[n] < 0 ANDALSO blocked[n] = 0 THEN
+                            came[n] = at
+                            PUSH(next_ring, n)
+                        ENDIF
+                    ENDIF
+                ENDIF
+            NEXT k
+        NEXT at
+        ring = next_ring
+    LOOP
+    IF came[goal] < 0 THEN RETURN []
+    DIM out = [[to_cell[0], to_cell[1]]]
+    at = goal
+    DO WHILE at <> first
+        at = came[at]
+        PUSH(out, [at MOD cols, INT(at / cols)])
+    LOOP
+    RETURN out
+ENDFUNC
+
+' Marks a way two cells wide where the ground is open.
+SUB LayPath(path, cells)
+    DIM cell = NONE
+    DIM k = 0
+    FOR EACH cell IN cells
+        FOR k = 0 TO 3
+            DIM c = cell[0] + k MOD 2
+            DIM r = cell[1] + INT(k / 2)
+            IF OpenAt([c, r]) ANDALSO gen{"used"}[r][c] = 0 THEN
+                path[r][c] = 1
+                gen{"clear"}[r][c] = 1
+            ENDIF
+        NEXT k
+    NEXT cell
+ENDSUB
+
+FUNC OpenCell(tries)
+    DIM k = 0
+    FOR k = 1 TO tries
+        DIM cell = [1 + Dice(MAX([1, gen{"cols"} - 2])), 1 + Dice(MAX([1, gen{"rows"} - 2]))]
+        IF OpenAt(cell) ANDALSO gen{"used"}[cell[1]][cell[0]] = 0 THEN RETURN cell
+    NEXT k
+    DIM r = 0
+    FOR r = 0 TO gen{"rows"} - 1
+        DIM c = FIND_IN_ARRAY(gen{"walls"}[r], 0)
+        IF c >= 0 THEN RETURN [c, r]
+    NEXT r
+    RETURN [0, 0]
+ENDFUNC
+
+SUB AddThing(kind$, name$, cell)
+    PUSH(gen{"objects"}, {"kind": kind$, "name": name$, "x": (cell[0] + 0.5) * gen{"tile_w"}, "y": (cell[1] + 0.5) * gen{"tile_h"}, "w": 0, "h": 0, "props": {}})
+ENDSUB
+
+' A start, and coins in other places.
+SUB AddPlayThings(start_cell)
+    DIM k = 0
+    AddThing("start", "start", start_cell)
+    FOR k = 1 TO CLAMP(INT(gen{"cols"} * gen{"rows"} / 120), 3, 20)
+        AddThing("coin", "coin" + STR$(k), OpenCell(40))
+    NEXT k
+ENDSUB
+
+' ---- the five makers ----
+
+FUNC TreeStamps()
+    RETURN StampsNamed(["oak", "apple tree", "autumn tree", "cherry tree", "pine", "tree", "palm"])
+ENDFUNC
+
+FUNC SmallPlants()
+    RETURN StampsNamed(["bush", "berry bush", "rock", "stump", "boulder", "mushroom"])
+ENDFUNC
+
+' Houses with their doors joined by a path; answers the cells of the doors.
+FUNC BuildHouses(wanted, path)
+    DIM houses = StampsNamed(["house", "blue house", "stone house", "log cabin"])
+    DIM doors = []
+    DIM k = 0
+    FOR k = 1 TO wanted
+        DIM spot = Scatter(houses, 60)
+        IF LEN(spot) > 0 THEN
+            DIM s = spot[2]
+            DIM last_row = (s{"rows"} - 1) * s{"cols"}
+            DIM gap = FIND_IN_ARRAY(DROP(last_row, s{"solid"}), 0)
+            PUSH(doors, [spot[0] + MAX([gap, 0]), spot[1] + s{"rows"}])
+        ENDIF
+    NEXT k
+    FOR k = 1 TO LEN(doors) - 1
+        LayPath(path, Route(doors[k - 1], doors[k]))
+    NEXT k
+    RETURN doors
+ENDFUNC
+
+SUB MakeIsland()
+    DIM cx = (gen{"cols"} - 1) / 2
+    DIM cy = (gen{"rows"} - 1) / 2
+    DIM far = OUTER(((IOTA(gen{"rows"}, 0) - cy) / (cy + 1)) ^ 2, ((IOTA(gen{"cols"}, 0) - cx) / (cx + 1)) ^ 2, "+")
+    DIM height_of = Hills(5) * 0.7 + (1 - far) * 0.8
+    DIM sea = IIF(height_of < 0.42, 1, 0)
+    sea = IIF(sea + EdgeGrid(2) > 0, 1, 0)
+    JoinRegions(sea, 30)
+    DIM sand_no = FindNamed(kit{"terrains"}, ["sand", "beach"])
+    DIM water = StuffFor(IIF(sand_no >= 0, ["sea", "water", "lake", "canal"], ["water", "lake", "sea", "canal"]), 4)
+    DIM shore = Grown(Grown(sea))
+    PaintWhere(0, GridOf(1), GroundStuff(["meadow", "grass"]))
+    IF sand_no >= 0 THEN
+        PaintWhere(0, IIF(shore + (height_of < 0.55) > 0, 1, 0), TerrainInk(sand_no))
+        PaintWhere(1, sea, water{"ink"})
+    ELSE
+        PaintBarrier(sea, water)
+    ENDIF
+    gen{"walls"} = sea
+    gen{"clear"} = shore + 0
+    DIM path = GridOf(0)
+    DIM doors = BuildHouses(CLAMP(INT(gen{"cols"} * gen{"rows"} / 500), 1, 6), path)
+    PaintWhere(0, path, StuffFor(["path", "road"], 1){"ink"})
+    PlantTrees(TreeStamps(), Hills(4), 0.5, INT(gen{"cols"} * gen{"rows"} / 6))
+    ScatterMany(SmallPlants(), INT(gen{"cols"} * gen{"rows"} / 90))
+    IF LEN(doors) = 0 THEN doors = [OpenCell(60)]
+    AddPlayThings(doors[0])
+ENDSUB
+
+SUB ScatterMany(stamps, n)
+    DIM k = 0
+    DIM spot = NONE
+    FOR k = 1 TO n
+        spot = Scatter(stamps, 6)
+    NEXT k
+ENDSUB
+
+SUB MakeForest()
+    DIM hills = Hills(6)
+    DIM wet = Hills(6)
+    DIM pond = IIF((wet > 0.84) * (EdgeGrid(3) = 0) <> 0, 1, 0)
+    pond = Grown(IIF(CONVOLVE(pond, ONES([3, 3])) >= 9, 1, 0))
+    PaintWhere(0, GridOf(1), GroundStuff(["meadow", "grass"]))
+    DIM bloom = FindNamed(kit{"random"}, ["flowers"])
+    IF bloom >= 0 THEN PaintWhere(0, IIF(Hills(4) > 0.75, 1, 0), MixInk(kit{"random"}[bloom]))
+    DIM grass_no = FindNamed(kit{"terrains"}, ["tall grass"])
+    gen{"walls"} = pond
+    JoinRegions(gen{"walls"}, 8)
+    pond = gen{"walls"} + 0
+    DIM path = GridOf(0)
+    DIM doors = BuildHouses(1, path)
+    DIM west = NearestOpen(0, INT(gen{"rows"} / 2))
+    DIM east = NearestOpen(gen{"cols"} - 1, INT(gen{"rows"} / 3))
+    DIM middle = OpenCell(40)
+    IF LEN(doors) > 0 THEN middle = doors[0]
+    LayPath(path, Route(west, middle))
+    LayPath(path, Route(middle, east))
+    IF grass_no >= 0 THEN PaintWhere(0, IIF((wet < 0.25) * (path = 0) * (Grown(pond) = 0) <> 0, 1, 0), TerrainInk(grass_no))
+    PaintBarrier(pond, StuffFor(["water", "lake", "canal", "sea"], 4))
+    PaintWhere(0, path, StuffFor(["path", "road"], 1){"ink"})
+    PlantTrees(TreeStamps(), hills, 0.35, INT(gen{"cols"} * gen{"rows"} / 2.5))
+    ScatterMany(SmallPlants(), INT(gen{"cols"} * gen{"rows"} / 60))
+    AddPlayThings(west)
+ENDSUB
+
+' The open cell nearest to a place.
+FUNC NearestOpen(c0, r0)
+    DIM r = 0
+    DIM c = 0
+    DIM best = [c0, r0]
+    DIM least = 99999
+    FOR r = 0 TO gen{"rows"} - 1
+        DIM cells = gen{"walls"}[r]
+        FOR c = 0 TO gen{"cols"} - 1
+            IF cells[c] = 0 THEN
+                IF ABS(c - c0) + ABS(r - r0) < least THEN
+                    least = ABS(c - c0) + ABS(r - r0)
+                    best = [c, r]
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+    RETURN best
+ENDFUNC
+
+' The rock and floor of caves and dungeons.
+FUNC RockStuff()
+    RETURN StuffFor(["dungeon wall", "cliff", "stone wall", "wall", "hedge", "water"], 5)
+ENDFUNC
+
+FUNC FloorInk()
+    RETURN GroundStuff(["dungeon floor", "stone floor", "meadow"])
+ENDFUNC
+
+' Things on the front of a wall: over every n-th free floor cell below one.
+SUB HangOnWalls(stamps, n)
+    DIM r = 0
+    DIM c = 0
+    IF LEN(stamps) = 0 THEN EXITSUB
+    FOR r = 1 TO gen{"rows"} - 1
+        FOR c = 1 TO gen{"cols"} - 2
+            IF gen{"walls"}[r][c] = 0 THEN
+                IF gen{"walls"}[r - 1][c - 1] ANDALSO gen{"walls"}[r - 1][c] ANDALSO gen{"walls"}[r - 1][c + 1] ANDALSO gen{"used"}[r - 1][c] = 0 ANDALSO Dice(n) = 0 THEN HangStamp(OneOf(stamps), c, r - 1)
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB HangStamp(stamp, c, r)
+    gen{"layers"}[3]{"data"}[r][c] = stamp{"tiles"}[0]
+    gen{"used"}[r][c] = 1
+ENDSUB
+
+SUB MakeCave()
+    DIM r = 0
+    DIM c = 0
+    DIM k = 0
+    DIM walls = GridOf(0)
+    FOR r = 0 TO gen{"rows"} - 1
+        FOR c = 0 TO gen{"cols"} - 1
+            IF Dice(100) < 44 THEN walls[r][c] = 1
+        NEXT c
+    NEXT r
+    DIM edge = EdgeGrid(1)
+    FOR k = 1 TO 5
+        walls = IIF(edge + (CONVOLVE(walls, ONES([3, 3])) >= 5) > 0, 1, 0)
+    NEXT k
+    IF MIN(FLATTEN(walls)) = 1 THEN PaintBox(walls, INT(gen{"cols"} / 2) - 1, INT(gen{"rows"} / 2) - 1, INT(gen{"cols"} / 2) + 1, INT(gen{"rows"} / 2) + 1, TileInk(0))
+    JoinRegions(walls, 12)
+    PaintWhere(0, GridOf(1), FloorInk())
+    PaintBarrier(walls, RockStuff())
+    gen{"walls"} = walls
+    AddPools(INT(gen{"cols"} * gen{"rows"} / 250))
+    HangOnWalls(StampsNamed(["torch"]), 9)
+    ScatterMany(StampsNamed(["rock", "boulder", "barrel", "crate", "pot", "chest", "mushroom", "gem"]), INT(gen{"cols"} * gen{"rows"} / 70))
+    AddPlayThings(OpenCell(200))
+ENDSUB
+
+' Water, lava or a pit in the open, with a way around it.
+SUB AddPools(tries)
+    DIM names = [["canal"], ["lava"], ["pit"]]
+    DIM k = 0
+    IF FindNamed(kit{"terrains"}, ["canal", "lava", "pit"]) < 0 THEN EXITSUB
+    FOR k = 1 TO tries * 6
+        PoolAt(1 + Dice(gen{"cols"}), 1 + Dice(gen{"rows"}), 2 + Dice(4), 2 + Dice(3), StuffFor(OneOf(names), 1))
+    NEXT k
+ENDSUB
+
+SUB PoolAt(c0, r0, wide, high, stuff)
+    DIM r = 0
+    DIM c = 0
+    IF NOT InGen(c0 + wide, r0 + high) THEN EXITSUB
+    FOR r = r0 - 1 TO r0 + high
+        FOR c = c0 - 1 TO c0 + wide
+            IF gen{"walls"}[r][c] ORELSE gen{"used"}[r][c] ORELSE gen{"clear"}[r][c] THEN EXITSUB
+        NEXT c
+    NEXT r
+    DIM spot = GridOf(0)
+    PaintBox(spot, c0, r0, c0 + wide - 1, r0 + high - 1, TileInk(1))
+    PaintBox(gen{"walls"}, c0, r0, c0 + wide - 1, r0 + high - 1, TileInk(1))
+    PaintBox(gen{"used"}, c0 - 1, r0 - 1, c0 + wide, r0 + high, TileInk(1))
+    PaintBarrier(spot, stuff)
+ENDSUB
+
+SUB MakeDungeon()
+    DIM walls = GridOf(1)
+    DIM rooms = []
+    DIM k = 0
+    DIM other = NONE
+    DIM wanted = CLAMP(INT(gen{"cols"} * gen{"rows"} / 170), 2, 40)
+    FOR k = 1 TO wanted * 12
+        DIM w = MIN([4 + Dice(7), gen{"cols"} - 3])
+        DIM h = MIN([4 + Dice(4), gen{"rows"} - 4])
+        DIM x = 1 + Dice(MAX([1, gen{"cols"} - w - 1]))
+        DIM y = 2 + Dice(MAX([1, gen{"rows"} - h - 2]))
+        DIM fits = LEN(rooms) < wanted ANDALSO w > 1 ANDALSO h > 1
+        FOR EACH other IN rooms
+            IF x <= other[2] + 2 ANDALSO x + w + 1 >= other[0] ANDALSO y <= other[3] + 3 ANDALSO y + h + 2 >= other[1] THEN fits = FALSE
+        NEXT other
+        IF fits THEN
+            PUSH(rooms, [x, y, x + w - 1, y + h - 1])
+            PaintBox(walls, x, y, x + w - 1, y + h - 1, TileInk(0))
+        ENDIF
+    NEXT k
+    IF LEN(rooms) = 0 THEN
+        rooms = [[1, 1, MAX([1, gen{"cols"} - 2]), MAX([1, gen{"rows"} - 2])]]
+        PaintBox(walls, rooms[0][0], rooms[0][1], rooms[0][2], rooms[0][3], TileInk(0))
+    ENDIF
+    DIM clear = GridOf(1)
+    DIM room = NONE
+    FOR k = 1 TO LEN(rooms) - 1
+        DIM a = NearestRoom(rooms, k)
+        DIM b = rooms[k]
+        Carve(walls, INT((a[0] + a[2]) / 2), INT((a[1] + a[3]) / 2), INT((b[0] + b[2]) / 2), INT((b[1] + b[3]) / 2), 2)
+    NEXT k
+    walls = IIF(walls + EdgeGrid(1) > 0, 1, 0)
+    FOR EACH room IN rooms
+        PaintBox(clear, room[0], room[1], room[2], room[3], TileInk(0))
+    NEXT room
+    PaintWhere(0, GridOf(1), FloorInk())
+    PaintBarrier(walls, RockStuff())
+    gen{"walls"} = walls
+    gen{"clear"} = clear
+    FOR k = 0 TO LEN(rooms) - 1
+        FurnishRoom(rooms[k], IIF(k = 0, "stairs up", IIF(k = LEN(rooms) - 1, "stairs down", OneOf(["pool", "store", "hall", "guard"]))))
+    NEXT k
+    HangOnWalls(StampsNamed(["torch"]), 5)
+    AddPlayThings(NearestOpen(INT((rooms[0][0] + rooms[0][2]) / 2), INT((rooms[0][1] + rooms[0][3]) / 2)))
+ENDSUB
+
+' The room before number k in the list that is nearest to it.
+FUNC NearestRoom(rooms, k)
+    DIM best = rooms[k - 1]
+    DIM least = 99999
+    DIM j = 0
+    FOR j = 0 TO k - 1
+        DIM far = ABS(rooms[j][0] + rooms[j][2] - rooms[k][0] - rooms[k][2]) + ABS(rooms[j][1] + rooms[j][3] - rooms[k][1] - rooms[k][3])
+        IF far < least THEN
+            least = far
+            best = rooms[j]
+        ENDIF
+    NEXT j
+    RETURN best
+ENDFUNC
+
+' Puts stamps along the upper wall of a room, from left to right.
+SUB LineUp(room, names, gap)
+    DIM name$ = ""
+    DIM c = room[0] + Dice(2)
+    FOR EACH name$ IN names
+        DIM found = StampsNamed([name$])
+        IF LEN(found) > 0 THEN
+            DIM s = found[0]
+            DO WHILE c + s{"cols"} - 1 <= room[2]
+                c = c + 1
+                IF TryStamp(s, c - 1, room[1] - UpperRows(s), FALSE) THEN
+                    c = c - 1 + s{"cols"} + gap
+                    EXITDO
+                ENDIF
+            LOOP
+        ENDIF
+    NEXT name$
+ENDSUB
+
+' Puts the first stamp of a name in the middle of a room, moved by dc, dr.
+FUNC InMiddle(room, name$, dc, dr)
+    DIM found = StampsNamed([name$])
+    IF LEN(found) = 0 THEN RETURN FALSE
+    DIM s = found[0]
+    RETURN TryStamp(s, INT((room[0] + room[2] + 1 - s{"cols"}) / 2) + dc, INT((room[1] + room[3] + 2 - s{"rows"}) / 2) + dr, FALSE)
+ENDFUNC
+
+' A carpet or another floor in a box, on the layer "things".
+SUB LayFloor(c0, r0, c1, r1, names)
+    DIM k = FindNamed(kit{"terrains"}, names)
+    IF k < 0 ORELSE c1 < c0 ORELSE r1 < r0 THEN EXITSUB
+    PaintBox(gen{"layers"}[1]{"data"}, c0, r0, c1, r1, TerrainInk(k))
+ENDSUB
+
+SUB FurnishRoom(room, use$)
+    DIM c0 = room[0]
+    DIM r0 = room[1]
+    DIM c1 = room[2]
+    DIM r1 = room[3]
+    DIM done = FALSE
+    SWITCH use$
+        CASE "bedroom"
+            LineUp(room, ["double bed", "bookshelf", "bed", "potted plant"], 0)
+            done = InMiddle(room, "rug", 0, 1)
+            HangInRoom(room, ["window", "clock", "portrait"])
+        CASE "living"
+            IF c1 - c0 >= 5 ANDALSO r1 - r0 >= 5 THEN LayFloor(c0 + 1, r1 - 3, c1 - 1, r1 - 1, ["blue carpet", "red carpet"])
+            LineUp(room, ["palm plant", "fireplace", "bookshelf", "potted plant"], 1)
+            done = TryStampNamed("sofa", INT((c0 + c1) / 2) - 1, r1 - 2)
+            HangInRoom(room, ["window", "landscape", "window"])
+        CASE "kitchen"
+            LayFloor(c0, r0 + 1, c1, r1, ["marble"])
+            LineUp(room, ["stove", "counter", "sink", "fruit bowl", "barrel"], 0)
+            done = InMiddle(room, "table", 0, 1)
+            HangInRoom(room, ["window"])
+        CASE "dining"
+            LineUp(room, ["potted plant", "potion shelf", "palm plant"], 1)
+            IF InMiddle(room, "long table", 0, 0) THEN
+                done = InMiddle(room, "chair, front", 0, -2)
+                done = InMiddle(room, "chair, back", 0, 1)
+            ENDIF
+            HangInRoom(room, ["window", "landscape", "portrait"])
+        CASE "study"
+            LineUp(room, ["bookshelf", "potion shelf", "bookshelf"], 0)
+            done = InMiddle(room, "desk", 0, 1)
+            HangInRoom(room, ["clock", "window"])
+        CASE "store"
+            LineUp(room, ["barrel", "barrel", "crate", "chest", "pot", "crate"], 0)
+            done = TryStampNamed("crate", c0, r1)
+            done = TryStampNamed("barrel", c1, r1)
+        CASE "hall"
+            LayFloor(INT((c0 + c1) / 2), r0, INT((c0 + c1) / 2) + 1, r1 - 1, ["red carpet"])
+            done = TryStampNamed("throne", INT((c0 + c1) / 2), r0 - 1)
+            done = TryStampNamed("stone pillar", c0 + 1, r1 - 3)
+            done = TryStampNamed("stone pillar", c1 - 1, r1 - 3)
+        CASE "guard"
+            done = TryStampNamed("statue", c0, r0 - 1)
+            done = TryStampNamed("statue", c1, r0 - 1)
+            done = TryStampNamed("candle stand", INT((c0 + c1) / 2), r0 + 1)
+            done = TryStampNamed("chest", INT((c0 + c1) / 2) + 1, r0 + 1)
+        CASE "pool"
+            PoolAt(c0 + 2, r0 + 1, c1 - c0 - 3, r1 - r0 - 1, StuffFor(OneOf([["lava"], ["canal"], ["pit"]]), 4))
+        DEFAULT
+            done = TryStampNamed(use$, c0, r0)
+            done = TryStampNamed("barrel", c1, r0)
+    ENDSWITCH
+ENDSUB
+
+FUNC TryStampNamed(name$, c, r)
+    DIM k = FindNamed(kit{"stamps"}, [name$])
+    IF k < 0 THEN RETURN FALSE
+    RETURN TryStamp(kit{"stamps"}[k], c, r, FALSE)
+ENDFUNC
+
+' Pictures and windows on the upper wall of a room, where nothing stands.
+SUB HangInRoom(room, names)
+    DIM name$ = ""
+    DIM k = 0
+    FOR EACH name$ IN names
+        DIM no = FindNamed(kit{"stamps"}, [name$])
+        IF no >= 0 ANDALSO room[1] > 0 THEN
+            FOR k = 1 TO 8
+                DIM c = room[0] + Dice(room[2] - room[0] + 1)
+                IF gen{"walls"}[room[1] - 1][c] ANDALSO gen{"used"}[room[1] - 1][c] = 0 THEN
+                    HangStamp(kit{"stamps"}[no], c, room[1] - 1)
+                    EXITFOR
+                ENDIF
+            NEXT k
+        ENDIF
+    NEXT name$
+ENDSUB
+
+' Walls stand on even rows and columns and doors on odd ones, so no wall
+' ever ends at a door.
+SUB MakeHouse()
+    DIM walls = EdgeGrid(1)
+    DIM todo = [[1, 1, gen{"cols"} - 2, gen{"rows"} - 2]]
+    DIM rooms = []
+    DIM doors = []
+    DIM k = 0
+    DO WHILE LEN(todo) > 0
+        DIM b = POP(todo)
+        DIM w = b[2] - b[0] + 1
+        DIM h = b[3] - b[1] + 1
+        DIM split_c = w >= 13 ANDALSO (w >= h ORELSE h < 11)
+        DIM split_r = h >= 11 ANDALSO NOT split_c
+        IF split_c THEN
+            DIM c = 2 * INT((b[0] + 5 + Dice(w - 10)) / 2)
+            DIM door_r = 2 * INT((b[1] + Dice(h - 1)) / 2) + 1
+            PaintBox(walls, c, b[1], c, b[3], TileInk(1))
+            walls[door_r][c] = 0
+            PUSH(doors, [c, door_r, 0])
+            PUSH(todo, [b[0], b[1], c - 1, b[3]])
+            PUSH(todo, [c + 1, b[1], b[2], b[3]])
+        ELSEIF split_r THEN
+            DIM r = 2 * INT((b[1] + 5 + Dice(h - 9)) / 2)
+            DIM door_c = 2 * INT((b[0] + Dice(w - 1)) / 2) + 1
+            PaintBox(walls, b[0], r, b[2], r, TileInk(1))
+            walls[r][door_c] = 0
+            PUSH(doors, [door_c, r, 1])
+            PUSH(todo, [b[0], b[1], b[2], r - 1])
+            PUSH(todo, [b[0], r + 1, b[2], b[3]])
+        ELSE
+            PUSH(rooms, b)
+        ENDIF
+    LOOP
+    DIM clear = GridOf(0)
+    DIM d = NONE
+    FOR EACH d IN doors
+        PaintBox(clear, d[0] - 1 + d[2], d[1] - d[2], d[0] + 1 - d[2], d[1] + d[2], TileInk(1))
+    NEXT d
+    PaintWhere(0, GridOf(1), GroundStuff(["wooden floor", "floor", "meadow"]))
+    PaintBarrier(walls, StuffFor(["house wall", "wall", "town wall", "hedge"], 5))
+    gen{"walls"} = walls
+    gen{"clear"} = clear
+    FOR EACH d IN doors
+        IF d[2] = 1 THEN k = IIF(TryStampNamed("open door", d[0], d[1] - 1), 1, 0)
+    NEXT d
+    DIM uses = ["living", "kitchen", "bedroom", "dining", "study", "store"]
+    DIM turn = Dice(6)
+    FOR k = 0 TO LEN(rooms) - 1
+        FurnishRoom(rooms[k], uses[(k + turn) MOD 6])
+    NEXT k
+    DIM room = rooms[0]
+    AddPlayThings(NearestOpen(INT((room[0] + room[2]) / 2), room[3]))
+ENDSUB
+
+' A new map of cols x rows by one of the makers.
+FUNC MadeMap(maker, seed, cols, rows, tileset$, tile_w, tile_h)
+    DIM d = NewDoc(cols, rows, tileset$, tile_w, tile_h)
+    DIM layer = NONE
+    dice_state = ABS(INT(seed)) MOD 1000000 * 7919 + 17
+    gen = {"cols": cols, "rows": rows, "tile_w": tile_w, "tile_h": tile_h, "layers": d{"layers"}, "objects": d{"objects"}, _
+           "walls": ZEROS([rows, cols]), "used": ZEROS([rows, cols]), "clear": ZEROS([rows, cols])}
+    SWITCH maker_names[maker]
+        CASE "Island"
+            MakeIsland
+        CASE "Forest"
+            MakeForest
+        CASE "Cave"
+            MakeCave
+        CASE "Dungeon"
+            MakeDungeon
+        CASE "House"
+            MakeHouse
+    ENDSWITCH
+    FOR EACH layer IN d{"layers"}
+        FitTerrains(layer{"data"}, [0, 0, cols - 1, rows - 1], -1)
+    NEXT layer
+    RETURN d
+ENDFUNC
+
+' 1 or more where the figure cannot go, for the solid tiles of a map.
+FUNC WallGrid(d)
+    DIM blocks = ZEROS(kit{"last"} + 1)
+    DIM out = ZEROS([d{"rows"}, d{"cols"}])
+    DIM n = 0
+    DIM layer = NONE
+    FOR EACH n IN d{"solid"}
+        IF n >= 0 ANDALSO n <= kit{"last"} THEN blocks[n] = 1
+    NEXT n
+    FOR EACH layer IN d{"layers"}
+        IF layer{"name"} = "solid" THEN
+            out = out + IIF(layer{"data"} > 0, 1, 0)
+        ELSEIF NOT layer{"above"} THEN
+            out = out + blocks[layer{"data"}]
+        ENDIF
+    NEXT layer
+    RETURN out
 ENDFUNC
 
 ' ---- a tile set to start with ----
@@ -183,176 +1389,1228 @@ ENDSUB
 DIM doc = NewDoc(40, 30, "", 16, 16)
 DIM layer_no = 0
 DIM shown_layers = [TRUE, TRUE, TRUE, TRUE]
-DIM tile = 1
 DIM tool = 0
+DIM brush$ = "tile"           ' what the tools paint with: tile, terrain, stamp or mix
+DIM tile = 1
+DIM marked = [0, 0, 0, 0]     ' the tiles chosen in the picture of the set: column, row, column, row
+DIM terrain_no = 0
+DIM stamp_no = 0
+DIM mix_no = 0
+DIM pen_size = 1
+DIM fit_edges = TRUE
+DIM split_stamps = TRUE
 DIM cam_x = 0                 ' the map pixel at the top left of the view
 DIM cam_y = 0
 DIM zoom = 2
 DIM undo_list = []
 DIM redo_list = []
+DIM touched = FALSE           ' the open dialog has made its undo step
 DIM dirty = FALSE
 DIM file$ = ""
 DIM note$ = "A new map"
+DIM chosen_cells = []         ' the selection [c0, r0, c1, r1] or []
+DIM clip = {}                 ' what was copied: {"no", "cols", "rows", "all", "layers"}
+DIM copies = 0                ' copies made so far, the number of the newest
+DIM every_layer = FALSE       ' the selection works on all layers
+DIM pasting = FALSE           ' the next press puts the copy down
+DIM object_no = -1
+DIM object_kind = 0
+DIM solid_of = [0, 0]         ' 1 for every tile that stops a figure
+DIM now_tile = [0, 1]         ' the tile each number shows at this moment
+DIM tiles_w = 0               ' the size of the picture of the set
+DIM tiles_h = 0
+DIM mini_box = [0, 0, 0, 0]   ' the cells the small map has to draw again
+DIM stale = TRUE              ' the view has to be drawn again
 
 FUNC LayerData()
     RETURN doc{"layers"}[layer_no]{"data"}
 ENDFUNC
 
-' Call before a change. A step is the whole map as text.
-SUB Remember()
-    dirty = TRUE
-    PUSH(undo_list, JSON.STRINGIFY$(doc))
-    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
-    redo_list = []
+FUNC AllCells()
+    RETURN [0, 0, doc{"cols"} - 1, doc{"rows"} - 1]
+ENDFUNC
+
+FUNC LayerCount()
+    RETURN LEN(doc{"layers"})
+ENDFUNC
+
+FUNC TileCols()
+    RETURN MAX([1, INT(tiles_w / doc{"tile_w"})])
+ENDFUNC
+
+FUNC TileRows()
+    RETURN MAX([1, INT(tiles_h / doc{"tile_h"})])
+ENDFUNC
+
+FUNC TileCount()
+    RETURN TileCols() * TileRows()
+ENDFUNC
+
+FUNC AllStamps()
+    RETURN APPEND(kit{"stamps"} ?? [], doc{"stamps"})
+ENDFUNC
+
+FUNC AllMixes()
+    RETURN APPEND(kit{"random"} ?? [], doc{"mixes"})
+ENDFUNC
+
+' Notes cells whose picture changed.
+SUB Changed(box)
+    stale = TRUE
+    IF LEN(mini_box) = 0 THEN
+        mini_box = box
+    ELSE
+        mini_box = [MIN([mini_box[0], box[0]]), MIN([mini_box[1], box[1]]), MAX([mini_box[2], box[2]]), MAX([mini_box[3], box[3]])]
+    ENDIF
 ENDSUB
 
-SUB TakeBack(text$)
-    DIM was$ = doc{"tileset"} + STR$(doc{"tile_w"}) + "x" + STR$(doc{"tile_h"})
-    doc = JSON.PARSE(text$)
-    layer_no = MIN([layer_no, LEN(doc{"layers"}) - 1])
+' ---- undo ----
+' A step is the map without its cells as text, and the cells of each layer.
+' Remember gives the layers that are about to change a copy of their cells,
+' so the cells in a step never change and layers left alone cost nothing.
+
+FUNC Snapshot()
+    DIM bare = {}
+    DIM key$ = ""
+    DIM layer = NONE
+    DIM grids = []
+    DIM heads = []
+    FOR EACH key$ IN MAP.KEYS(doc)
+        IF key$ <> "layers" THEN bare{key$} = doc{key$}
+    NEXT key$
+    FOR EACH layer IN doc{"layers"}
+        PUSH(grids, layer{"data"})
+        PUSH(heads, {"name": layer{"name"}, "alpha": layer{"alpha"}, "above": layer{"above"}})
+    NEXT layer
+    bare{"layers"} = heads
+    RETURN {"text": JSON.STRINGIFY$(bare), "grids": grids, "shown": shown_layers, "layer": layer_no}
+ENDFUNC
+
+SUB Remember(numbers)
+    DIM k = 0
     dirty = TRUE
-    IF was$ <> doc{"tileset"} + STR$(doc{"tile_w"}) + "x" + STR$(doc{"tile_h"}) THEN LoadTiles
-    RefreshMaps
+    touched = FALSE
+    PUSH(undo_list, Snapshot())
+    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
+    redo_list = []
+    FOR EACH k IN numbers
+        doc{"layers"}[k]{"data"} = doc{"layers"}[k]{"data"} + 0
+    NEXT k
+ENDSUB
+
+FUNC AllLayerNumbers()
+    RETURN IOTA(LayerCount(), 0)
+ENDFUNC
+
+FUNC SetSign$()
+    RETURN doc{"tileset"} + STR$(doc{"tile_w"}) + "x" + STR$(doc{"tile_h"})
+ENDFUNC
+
+SUB TakeBack(past)
+    DIM was$ = SetSign$()
+    DIM k = 0
+    doc = JSON.PARSE(past{"text"})
+    FOR k = 0 TO LEN(past{"grids"}) - 1
+        doc{"layers"}[k]{"data"} = past{"grids"}[k]
+    NEXT k
+    shown_layers = past{"shown"}
+    layer_no = past{"layer"}
+    object_no = -1
+    chosen_cells = []
+    dirty = TRUE
+    IF was$ <> SetSign$() THEN LoadTiles
+    TakeSolids
+    MapReplaced
 ENDSUB
 
 SUB Undo()
     IF LEN(undo_list) = 0 THEN EXITSUB
-    PUSH(redo_list, JSON.STRINGIFY$(doc))
+    PUSH(redo_list, Snapshot())
     TakeBack(POP(undo_list))
 ENDSUB
 
 SUB Redo()
     IF LEN(redo_list) = 0 THEN EXITSUB
-    PUSH(undo_list, JSON.STRINGIFY$(doc))
+    PUSH(undo_list, Snapshot())
     TakeBack(POP(redo_list))
 ENDSUB
 
-SUB ResizeMap(cols, rows)
-    Remember
-    DIM layer = NONE
-    FOR EACH layer IN doc{"layers"}
-        layer{"data"} = ResizedGrid(layer{"data"}, cols, rows)
-    NEXT layer
-    doc{"cols"} = cols
-    doc{"rows"} = rows
-    RefreshMaps
+' Reads the solid tiles of the map into a table with an entry per number.
+SUB TakeSolids()
+    DIM last = kit{"last"} ?? 1
+    DIM n = 0
+    solid_of = ZEROS(last + 1)
+    FOR EACH n IN doc{"solid"}
+        IF n > 0 ANDALSO n <= last THEN solid_of[n] = 1
+    NEXT n
+    now_tile = IOTA(last + 1, 0)
+    stale = TRUE
 ENDSUB
 
-SUB AddLayer()
-    IF LEN(doc{"layers"}) >= MAX_LAYERS THEN EXITSUB
-    Remember
-    PUSH(doc{"layers"}, {"name": "layer " + STR$(LEN(doc{"layers"}) + 1), "data": EmptyGrid(doc{"cols"}, doc{"rows"})})
-    layer_no = LEN(doc{"layers"}) - 1
-    RefreshMaps
+' After a change of size, of the set or of the whole map. The tables must
+' reach every tile number that the map holds.
+SUB MapReplaced()
+    DIM last = MAX([TileCount(), 1])
+    DIM layer = NONE
+    DIM a = NONE
+    FOR EACH layer IN doc{"layers"}
+        last = MAX([last, MAX(FLATTEN(layer{"data"}))])
+    NEXT layer
+    FOR EACH a IN doc{"anims"}
+        last = MAX([last, MAX(a{"tiles"})])
+    NEXT a
+    IF last <> (kit{"last"} ?? 0) THEN
+        MakeTables(last)
+        TakeSolids
+    ENDIF
+    mini_box = AllCells()
+    stale = TRUE
 ENDSUB
 
 SUB StartDoc(d, name$)
     doc = d
     layer_no = 0
+    shown_layers = SELECT(LAMBDA k -> TRUE, IOTA(LayerCount()))
     cam_x = 0
     cam_y = 0
     undo_list = []
     redo_list = []
     dirty = FALSE
     file$ = name$
+    object_no = -1
+    chosen_cells = []
+    pasting = FALSE
     LoadTiles
-    RefreshMaps
+    TakeSolids
+    MapReplaced
 ENDSUB
 
-' ---- strokes ----
+SUB ResizeMap(cols, rows)
+    Remember([])
+    DIM layer = NONE
+    FOR EACH layer IN doc{"layers"}
+        layer{"data"} = ResizedGrid(layer{"data"}, cols, rows)
+    NEXT layer
+    doc{"cols"} = cols
+    doc{"rows"} = rows
+    chosen_cells = []
+    MapReplaced
+ENDSUB
 
+' Puts a generated map in the place of the one on the table.
+' The ready set a maker is meant for, "" when it works with either.
+FUNC SetForMaker$(maker)
+    IF INDEXOF(["Island", "Forest"], maker_names[maker]) >= 0 THEN RETURN "outdoor.png"
+    IF INDEXOF(["Dungeon", "House"], maker_names[maker]) >= 0 THEN RETURN "indoor.png"
+    RETURN ""
+ENDFUNC
+
+' Puts a made map on the table. A ready set gives way to the one the maker is
+' meant for; a set of the visitor's own stays.
+SUB TakeMade(maker, seed, cols, rows)
+    DIM fit$ = SetForMaker$(maker)
+    Remember([])
+    IF fit$ <> "" ANDALSO doc{"tileset"} <> fit$ ANDALSO INDEXOF(["outdoor.png", "indoor.png", "tiles.png"], doc{"tileset"}) >= 0 ANDALSO FindFile$(fit$) <> "" THEN
+        doc{"tileset"} = fit$
+        doc{"tile_w"} = 16
+        doc{"tile_h"} = 16
+        doc{"solid"} = []
+        doc{"anims"} = []
+        doc{"mixes"} = []
+        doc{"stamps"} = []
+        LoadTiles
+        TakeFromSet
+    ENDIF
+    DIM solid = doc{"solid"}
+    DIM made = MadeMap(maker, seed, cols, rows, doc{"tileset"}, doc{"tile_w"}, doc{"tile_h"})
+    made{"solid"} = UNIQUE(APPEND(solid, kit{"solid"}))
+    IF LEN(made{"solid"}) = 0 THEN made{"solid"} = []
+    made{"anims"} = doc{"anims"}
+    made{"mixes"} = doc{"mixes"}
+    made{"stamps"} = doc{"stamps"}
+    doc = made
+    layer_no = 0
+    shown_layers = [TRUE, TRUE, TRUE, TRUE]
+    chosen_cells = []
+    object_no = -1
+    TakeSolids
+    MapReplaced
+ENDSUB
+
+' ---- layers ----
+
+SUB AddLayer()
+    IF LayerCount() >= MAX_LAYERS THEN EXITSUB
+    Remember([])
+    PUSH(doc{"layers"}, NewLayer(FreeLayerName$(doc, "layer " + STR$(LayerCount() + 1), -1), EmptyGrid(doc{"cols"}, doc{"rows"}), FALSE))
+    shown_layers = APPEND(shown_layers, TRUE)
+    layer_no = LayerCount() - 1
+    stale = TRUE
+ENDSUB
+
+FUNC WithCell(row, at, v)
+    RETURN APPEND(APPEND(TAKE(at, row), v), DROP(at, row))
+ENDFUNC
+
+FUNC WithoutCell(row, at)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO LEN(row) - 1
+        IF k <> at THEN PUSH(out, row[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Moves the layer one place up (1) or down (-1) in the order of drawing.
+SUB MoveLayer(way)
+    DIM k = layer_no + way
+    IF k < 0 ORELSE k >= LayerCount() THEN EXITSUB
+    Remember([])
+    DIM held = doc{"layers"}[layer_no]
+    doc{"layers"}[layer_no] = doc{"layers"}[k]
+    doc{"layers"}[k] = held
+    shown_layers = SELECT(LAMBDA v -> v, shown_layers)
+    DIM seen = shown_layers[layer_no]
+    shown_layers[layer_no] = shown_layers[k]
+    shown_layers[k] = seen
+    layer_no = k
+    Changed(AllCells())
+ENDSUB
+
+SUB CopyLayer()
+    IF LayerCount() >= MAX_LAYERS THEN EXITSUB
+    Remember([])
+    DIM from_layer = doc{"layers"}[layer_no]
+    DIM made = NewLayer(FreeLayerName$(doc, from_layer{"name"} + " copy", -1), from_layer{"data"} + 0, from_layer{"above"})
+    made{"alpha"} = from_layer{"alpha"}
+    PUSH(doc{"layers"}, made)
+    shown_layers = APPEND(shown_layers, TRUE)
+    layer_no = LayerCount() - 1
+    Changed(AllCells())
+ENDSUB
+
+SUB DeleteLayer()
+    IF LayerCount() < 2 THEN EXITSUB
+    Remember([])
+    doc{"layers"} = WithoutCell(doc{"layers"}, layer_no)
+    shown_layers = WithoutCell(shown_layers, layer_no)
+    layer_no = MIN([layer_no, LayerCount() - 1])
+    Changed(AllCells())
+ENDSUB
+
+SUB ClearLayer()
+    Remember([])
+    doc{"layers"}[layer_no]{"data"} = EmptyGrid(doc{"cols"}, doc{"rows"})
+    Changed(AllCells())
+ENDSUB
+
+' The layer for the upper part of a stamp: the first above the figure that
+' lies over the current one. A new one is made when there is none.
+FUNC LayerAbove()
+    DIM k = 0
+    FOR k = layer_no + 1 TO LayerCount() - 1
+        IF doc{"layers"}[k]{"above"} THEN RETURN k
+    NEXT k
+    IF LayerCount() >= MAX_LAYERS THEN RETURN layer_no
+    PUSH(doc{"layers"}, NewLayer(FreeLayerName$(doc, "above", -1), EmptyGrid(doc{"cols"}, doc{"rows"}), TRUE))
+    shown_layers = APPEND(shown_layers, TRUE)
+    RETURN LayerCount() - 1
+ENDFUNC
+
+' Things with transparent edges would leave holes in the ground.
+SUB LeaveGround()
+    DIM k = 0
+    IF layer_no > 0 ORELSE LayerCount() < 2 THEN EXITSUB
+    layer_no = 1
+    FOR k = 1 TO LayerCount() - 1
+        IF doc{"layers"}[k]{"name"} = "things" THEN layer_no = k
+    NEXT k
+    note$ = "Now on the layer " + doc{"layers"}[layer_no]{"name"}
+ENDSUB
+
+' ---- painting ----
+
+' The tiles marked in the picture of the set, as a stamp.
+FUNC MarkedStamp()
+    DIM c = 0
+    DIM r = 0
+    DIM tiles = []
+    FOR r = marked[1] TO marked[3]
+        FOR c = marked[0] TO marked[2]
+            PUSH(tiles, r * TileCols() + c + 1)
+        NEXT c
+    NEXT r
+    RETURN {"name": "marked", "cols": marked[2] - marked[0] + 1, "rows": marked[3] - marked[1] + 1, "tiles": tiles, "solid": SELECT(LAMBDA t -> solid_of[MIN([t, LEN(solid_of) - 1])], tiles)}
+ENDFUNC
+
+FUNC MarkedMany()
+    RETURN marked[2] > marked[0] ORELSE marked[3] > marked[1]
+ENDFUNC
+
+' The stamp the pen puts down, or {} when it paints cell by cell.
+FUNC StampNow()
+    IF brush$ = "stamp" ANDALSO stamp_no < LEN(AllStamps()) THEN RETURN AllStamps()[stamp_no]
+    IF brush$ = "tile" ANDALSO MarkedMany() THEN RETURN MarkedStamp()
+    RETURN {}
+ENDFUNC
+
+FUNC InkNow()
+    IF tool = 3 THEN RETURN TileInk(0)
+    IF brush$ = "terrain" ANDALSO terrain_no < LEN(kit{"terrains"}) THEN RETURN TerrainInk(terrain_no)
+    IF brush$ = "mix" ANDALSO mix_no < LEN(AllMixes()) THEN RETURN MixInk(AllMixes()[mix_no])
+    DIM s = StampNow()
+    IF NOT ISNONE(s{"tiles"}) THEN RETURN NewInk(s{"cols"}, s{"rows"}, s{"tiles"}, -1)
+    RETURN TileInk(tile)
+ENDFUNC
+
+' Fits the terrain edges after cells were painted. The cells of a pattern
+' stay as they are, only those around them follow.
+SUB FitAfter(data, box, ink)
+    IF fit_edges THEN
+        IF ink{"cols"} * ink{"rows"} > 1 THEN
+            FitTerrains(data, [box[0] - 1, box[1] - 1, box[2] + 1, box[1] - 1], -1)
+            FitTerrains(data, [box[0] - 1, box[3] + 1, box[2] + 1, box[3] + 1], -1)
+            FitTerrains(data, [box[0] - 1, box[1], box[0] - 1, box[3]], -1)
+            FitTerrains(data, [box[2] + 1, box[1], box[2] + 1, box[3]], -1)
+        ELSE
+            FitTerrains(data, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1], ink{"keep"})
+        ENDIF
+    ENDIF
+    Changed(BoxOf(box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1, doc{"cols"}, doc{"rows"}))
+ENDSUB
+
+DIM stroke_ink = {}
 DIM drawing = FALSE
-DIM panning = FALSE
 DIM from_c = 0
 DIM from_r = 0
-DIM last_x = 0
-DIM last_y = 0
+DIM last_c = 0
+DIM last_r = 0
+
+' Where the corner of a stamp goes for a pointer at a cell.
+FUNC StampCorner(s, c, r)
+    RETURN [c - INT((s{"cols"} - 1) / 2), r - INT((s{"rows"} - 1) / 2)]
+ENDFUNC
+
+' Puts the stamp down with its corner at a cell, its upper part on the layer
+' above the figure when that is wanted.
+SUB StampAt(s, c0, r0)
+    DIM upper = IIF(split_stamps ANDALSO brush$ = "stamp" ANDALSO NOT doc{"layers"}[layer_no]{"above"}, UpperRows(s), 0)
+    DIM box = [c0, r0, c0 + s{"cols"} - 1, r0 + s{"rows"} - 1]
+    IF upper > 0 THEN PutStamp(doc{"layers"}[LayerAbove()]{"data"}, c0, r0, s, 0, upper - 1)
+    PutStamp(LayerData(), c0, r0, s, upper, s{"rows"} - 1)
+    FitAfter(LayerData(), [c0, r0 + upper, box[2], box[3]], NewInk(2, 2, [0], -1))
+    Changed(BoxOf(box[0], box[1], box[2], box[3], doc{"cols"}, doc{"rows"}))
+ENDSUB
+
+' The topmost tile seen at a cell and its layer, [0, layer] when it is empty.
+FUNC TopTile(c, r)
+    DIM k = 0
+    IF LayerData()[r][c] > 0 THEN RETURN [LayerData()[r][c], layer_no]
+    FOR k = LayerCount() - 1 TO 0 STEP -1
+        IF shown_layers[k] ANDALSO doc{"layers"}[k]{"data"}[r][c] > 0 THEN RETURN [doc{"layers"}[k]{"data"}[r][c], k]
+    NEXT k
+    RETURN [0, layer_no]
+ENDFUNC
+
+SUB ChooseTile(t)
+    tile = CLAMP(t, 1, TileCount())
+    brush$ = "tile"
+    marked = [(tile - 1) MOD TileCols(), INT((tile - 1) / TileCols()), (tile - 1) MOD TileCols(), INT((tile - 1) / TileCols())]
+ENDSUB
+
+SUB PickAt(c, r)
+    DIM found = TopTile(c, r)
+    IF found[0] = 0 THEN EXITSUB
+    layer_no = found[1]
+    ChooseTile(found[0])
+    IF kit{"terrain_of"}[found[0]] >= 0 THEN
+        brush$ = "terrain"
+        terrain_no = kit{"terrain_of"}[found[0]]
+    ENDIF
+    tool = 0
+ENDSUB
+
+FUNC InCells(c, r)
+    RETURN c >= 0 ANDALSO r >= 0 ANDALSO c < doc{"cols"} ANDALSO r < doc{"rows"}
+ENDFUNC
 
 SUB StrokeStart(c, r)
-    DIM data = LayerData()
     IF tool = 4 THEN
-        IF data[r][c] > 0 THEN tile = data[r][c]
+        PickAt(c, r)
         EXITSUB
     ENDIF
-    Remember
+    stroke_ink = InkNow()
+    from_c = c
+    from_r = r
+    last_c = c
+    last_r = r
+    DIM s = StampNow()
+    IF tool = 0 ANDALSO NOT ISNONE(s{"tiles"}) THEN
+        Remember(AllLayerNumbers())
+        DIM corner = StampCorner(s, c, r)
+        StampAt(s, corner[0], corner[1])
+        drawing = TRUE
+        EXITSUB
+    ENDIF
+    Remember([layer_no])
     IF tool = 2 THEN
-        PaintFill(data, c, r, tile)
-        RefreshMaps
+        DIM box = PaintFill(LayerData(), c, r, stroke_ink, kit{"class_of"})
+        FitAfter(LayerData(), box, stroke_ink)
         EXITSUB
     ENDIF
     drawing = TRUE
-    from_c = c
-    from_r = r
-    StrokeMove(c, r)
+    IF tool = 0 ORELSE tool = 3 THEN PenTo(c, r)
+ENDSUB
+
+' Draws from the last cell to this one with a pen of pen_size cells.
+SUB PenTo(c, r)
+    DIM dc = 0
+    DIM dr = 0
+    FOR dr = 0 TO pen_size - 1
+        FOR dc = 0 TO pen_size - 1
+            PaintLine(LayerData(), last_c + dc, last_r + dr, c + dc, r + dr, stroke_ink)
+        NEXT dc
+    NEXT dr
+    FitAfter(LayerData(), [MIN([last_c, c]), MIN([last_r, r]), MAX([last_c, c]) + pen_size - 1, MAX([last_r, r]) + pen_size - 1], stroke_ink)
+    last_c = c
+    last_r = r
 ENDSUB
 
 SUB StrokeMove(c, r)
-    IF NOT drawing ORELSE tool = 1 THEN EXITSUB
-    PaintLine(LayerData(), from_c, from_r, c, r, IIF(tool = 3, 0, tile))
-    from_c = c
-    from_r = r
-    RefreshMaps
+    IF NOT drawing ORELSE tool = 1 ORELSE (c = last_c ANDALSO r = last_r) THEN EXITSUB
+    DIM s = StampNow()
+    IF tool = 0 ANDALSO NOT ISNONE(s{"tiles"}) THEN
+        ' The next copy goes where it touches the ones before.
+        DIM dc = INT((c - from_c) / s{"cols"}) * s{"cols"}
+        DIM dr = INT((r - from_r) / s{"rows"}) * s{"rows"}
+        IF from_c + dc = last_c ANDALSO from_r + dr = last_r THEN EXITSUB
+        last_c = from_c + dc
+        last_r = from_r + dr
+        DIM corner = StampCorner(s, last_c, last_r)
+        StampAt(s, corner[0], corner[1])
+        EXITSUB
+    ENDIF
+    PenTo(c, r)
 ENDSUB
 
 SUB StrokeEnd(c, r)
     IF drawing ANDALSO tool = 1 THEN
-        PaintBox(LayerData(), from_c, from_r, c, r, tile)
-        RefreshMaps
+        PaintBox(LayerData(), from_c, from_r, c, r, stroke_ink)
+        FitAfter(LayerData(), BoxOf(from_c, from_r, c, r, doc{"cols"}, doc{"rows"}), stroke_ink)
     ENDIF
     drawing = FALSE
 ENDSUB
 
+' ---- the selection ----
+
+' The layers it works on.
+FUNC ChosenLayers()
+    IF every_layer THEN RETURN AllLayerNumbers()
+    RETURN [layer_no]
+ENDFUNC
+
+SUB CopyCells()
+    DIM k = 0
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    DIM parts = []
+    FOR EACH k IN ChosenLayers()
+        PUSH(parts, {"name": doc{"layers"}[k]{"name"}, "data": PartOf(doc{"layers"}[k]{"data"}, chosen_cells)})
+    NEXT k
+    copies = copies + 1
+    clip = {"no": copies, "cols": chosen_cells[2] - chosen_cells[0] + 1, "rows": chosen_cells[3] - chosen_cells[1] + 1, "all": every_layer, "layers": parts}
+    note$ = "Copied " + STR$(clip{"cols"}) + " x " + STR$(clip{"rows"}) + " cells"
+ENDSUB
+
+' Empties the selected cells without a step of its own.
+SUB WipeCells()
+    DIM k = 0
+    FOR EACH k IN ChosenLayers()
+        PaintBox(doc{"layers"}[k]{"data"}, chosen_cells[0], chosen_cells[1], chosen_cells[2], chosen_cells[3], TileInk(0))
+        FitAfter(doc{"layers"}[k]{"data"}, chosen_cells, TileInk(0))
+    NEXT k
+ENDSUB
+
+SUB ClearCells()
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    Remember(ChosenLayers())
+    WipeCells
+ENDSUB
+
+SUB CutCells()
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    CopyCells
+    ClearCells
+ENDSUB
+
+' Puts the copy down with its corner at a cell, without a step of its own.
+' A copy of all layers finds each layer by its name.
+SUB LayClip(c0, r0)
+    DIM part = NONE
+    DIM k = 0
+    FOR EACH part IN clip{"layers"}
+        DIM goal = layer_no
+        IF clip{"all"} THEN
+            FOR k = 0 TO LayerCount() - 1
+                IF doc{"layers"}[k]{"name"} = part{"name"} THEN goal = k
+            NEXT k
+        ENDIF
+        DIM s = {"cols": clip{"cols"}, "rows": clip{"rows"}, "tiles": FLATTEN(part{"data"})}
+        PutStamp(doc{"layers"}[goal]{"data"}, c0, r0, s, 0, s{"rows"} - 1)
+        FitAfter(doc{"layers"}[goal]{"data"}, [c0, r0, c0 + s{"cols"} - 1, r0 + s{"rows"} - 1], TileInk(0))
+    NEXT part
+    chosen_cells = BoxOf(c0, r0, c0 + clip{"cols"} - 1, r0 + clip{"rows"} - 1, doc{"cols"}, doc{"rows"})
+ENDSUB
+
+SUB PasteAt(c0, r0)
+    IF ISNONE(clip{"cols"}) THEN EXITSUB
+    Remember(IIF(clip{"all"}, AllLayerNumbers(), [layer_no]))
+    LayClip(c0, r0)
+ENDSUB
+
+' Moves the selected cells by dc, dr as one step.
+SUB MoveCells(dc, dr)
+    IF LEN(chosen_cells) = 0 ORELSE (dc = 0 ANDALSO dr = 0) THEN EXITSUB
+    DIM held = clip
+    DIM corner = [chosen_cells[0] + dc, chosen_cells[1] + dr]
+    DIM said$ = note$
+    CopyCells
+    note$ = said$
+    Remember(ChosenLayers())
+    WipeCells
+    LayClip(corner[0], corner[1])
+    clip = held
+ENDSUB
+
+SUB MirrorCells(sideways)
+    DIM k = 0
+    DIM r = 0
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    Remember(ChosenLayers())
+    FOR EACH k IN ChosenLayers()
+        DIM data = doc{"layers"}[k]{"data"}
+        DIM turned = Mirrored(PartOf(data, chosen_cells), sideways)
+        FOR r = 0 TO LEN(turned) - 1
+            data[chosen_cells[1] + r] = PLACE(data[chosen_cells[1] + r], turned[r], [chosen_cells[0]])
+        NEXT r
+        FitAfter(data, chosen_cells, TileInk(0))
+    NEXT k
+ENDSUB
+
+SUB FillCells()
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    DIM k = 0
+    DIM ink = InkNow()
+    Remember(ChosenLayers())
+    FOR EACH k IN ChosenLayers()
+        PaintBox(doc{"layers"}[k]{"data"}, chosen_cells[0], chosen_cells[1], chosen_cells[2], chosen_cells[3], ink)
+        FitAfter(doc{"layers"}[k]{"data"}, chosen_cells, ink)
+    NEXT k
+ENDSUB
+
+' Keeps the selected cells of the layer as a stamp of this map.
+SUB KeepAsStamp()
+    IF LEN(chosen_cells) = 0 THEN EXITSUB
+    DIM tiles = FLATTEN(PartOf(LayerData(), chosen_cells))
+    IF MAX(tiles) = 0 THEN
+        note$ = "The selected cells of this layer are empty"
+        EXITSUB
+    ENDIF
+    Remember([])
+    PUSH(doc{"stamps"}, {"name": "Own " + STR$(LEN(doc{"stamps"}) + 1), "cols": chosen_cells[2] - chosen_cells[0] + 1, "rows": chosen_cells[3] - chosen_cells[1] + 1, "tiles": tiles, "solid": SELECT(LAMBDA t -> solid_of[t], tiles)})
+    stamp_no = LEN(AllStamps()) - 1
+    brush$ = "stamp"
+    tool = 0
+    note$ = "Kept as stamp Own " + STR$(LEN(doc{"stamps"}))
+ENDSUB
+
+' ---- mixes, solid tiles, animations ----
+
+SUB NewMix()
+    DIM tiles = MarkedStamp(){"tiles"}
+    Remember([])
+    PUSH(doc{"mixes"}, {"name": "Own " + STR$(LEN(doc{"mixes"}) + 1), "tiles": tiles, "weights": ONES(LEN(tiles)) + 0})
+    mix_no = LEN(AllMixes()) - 1
+    brush$ = "mix"
+ENDSUB
+
+' Marks tiles as solid or takes the mark away.
+SUB SetSolid(tiles, solid)
+    DIM t = 0
+    FOR EACH t IN tiles
+        IF t < LEN(solid_of) THEN solid_of[t] = IIF(solid, 1, 0)
+    NEXT t
+    DIM out = []
+    FOR t = 1 TO LEN(solid_of) - 1
+        IF solid_of[t] THEN PUSH(out, t)
+    NEXT t
+    doc{"solid"} = out
+    stale = TRUE
+ENDSUB
+
+' Lets the first of the tiles show all of them in turn; one tile alone or
+' fps 0 ends that.
+SUB SetAnimation(tiles, fps)
+    DIM out = []
+    DIM a = NONE
+    Remember([])
+    FOR EACH a IN doc{"anims"}
+        IF a{"tiles"}[0] <> tiles[0] THEN PUSH(out, a)
+    NEXT a
+    IF fps > 0 ANDALSO LEN(tiles) > 1 THEN PUSH(out, {"tiles": tiles, "fps": fps})
+    doc{"anims"} = out
+    now_tile = IOTA(LEN(now_tile), 0)
+    stale = TRUE
+ENDSUB
+
+' Sets now_tile for a time in ms; TRUE when a picture changed.
+FUNC Animate(ms)
+    DIM a = NONE
+    DIM moved = FALSE
+    FOR EACH a IN doc{"anims"}
+        DIM frames = a{"tiles"}
+        DIM shows = frames[INT(ms * a{"fps"} / 1000) MOD LEN(frames)]
+        IF now_tile[frames[0]] <> shows THEN
+            now_tile[frames[0]] = shows
+            moved = TRUE
+        ENDIF
+    NEXT a
+    RETURN moved
+ENDFUNC
+
+' ---- objects ----
+' Places in pixels of the map: a point is the middle of a cell with w and h
+' 0, an area has its corner at x, y.
+
+FUNC FreeObjectName$(kind$)
+    DIM n = 1
+    DIM o = NONE
+    DIM taken = TRUE
+    DIM out$ = kind$
+    IF kind$ = "start" THEN RETURN kind$
+    DO WHILE taken
+        out$ = kind$ + STR$(n)
+        taken = FALSE
+        FOR EACH o IN doc{"objects"}
+            IF o{"name"} = out$ THEN taken = TRUE
+        NEXT o
+        n = n + 1
+    LOOP
+    RETURN out$
+ENDFUNC
+
+FUNC FirstProps(kind$)
+    IF kind$ = "coin" THEN RETURN {"value": 1}
+    IF kind$ = "door" THEN RETURN {"to": "start"}
+    IF kind$ = "text" THEN RETURN {"text": "Hello!"}
+    RETURN {}
+ENDFUNC
+
+' Adds an object over the cells of a box. A map has one start.
+SUB AddObject(kind$, c0, r0, c1, r1)
+    DIM k = 0
+    DIM tw = doc{"tile_w"}
+    DIM th = doc{"tile_h"}
+    Remember([])
+    IF kind$ = "start" THEN
+        DIM others = []
+        FOR k = 0 TO LEN(doc{"objects"}) - 1
+            IF doc{"objects"}[k]{"kind"} <> "start" THEN PUSH(others, doc{"objects"}[k])
+        NEXT k
+        doc{"objects"} = others
+    ENDIF
+    DIM made = {"kind": kind$, "name": FreeObjectName$(kind$), "x": (c0 + 0.5) * tw, "y": (r0 + 0.5) * th, "w": 0, "h": 0, "props": FirstProps(kind$)}
+    IF c0 <> c1 ORELSE r0 <> r1 THEN
+        made{"x"} = MIN([c0, c1]) * tw
+        made{"y"} = MIN([r0, r1]) * th
+        made{"w"} = (ABS(c1 - c0) + 1) * tw
+        made{"h"} = (ABS(r1 - r0) + 1) * th
+    ENDIF
+    PUSH(doc{"objects"}, made)
+    object_no = LEN(doc{"objects"}) - 1
+ENDSUB
+
+' The cells of an object as [c0, r0, c1, r1].
+FUNC ObjectBox(o)
+    DIM tw = doc{"tile_w"}
+    DIM th = doc{"tile_h"}
+    RETURN [FLOOR(o{"x"} / tw), FLOOR(o{"y"} / th), FLOOR((o{"x"} + MAX([o{"w"} - 1, 0])) / tw), FLOOR((o{"y"} + MAX([o{"h"} - 1, 0])) / th)]
+ENDFUNC
+
+' The object at a cell, points before areas; -1 when there is none.
+FUNC ObjectAt(c, r)
+    DIM k = 0
+    DIM best = -1
+    DIM least = 1E9
+    FOR k = LEN(doc{"objects"}) - 1 TO 0 STEP -1
+        DIM b = ObjectBox(doc{"objects"}[k])
+        IF c >= b[0] ANDALSO r >= b[1] ANDALSO c <= b[2] ANDALSO r <= b[3] THEN
+            DIM size = (b[2] - b[0] + 1) * (b[3] - b[1] + 1)
+            IF size < least THEN
+                least = size
+                best = k
+            ENDIF
+        ENDIF
+    NEXT k
+    RETURN best
+ENDFUNC
+
+SUB MoveObject(dc, dr)
+    IF object_no < 0 ORELSE (dc = 0 ANDALSO dr = 0) THEN EXITSUB
+    Remember([])
+    DIM o = doc{"objects"}[object_no]
+    o{"x"} = CLAMP(o{"x"} + dc * doc{"tile_w"}, 0, doc{"cols"} * doc{"tile_w"} - 1)
+    o{"y"} = CLAMP(o{"y"} + dr * doc{"tile_h"}, 0, doc{"rows"} * doc{"tile_h"} - 1)
+ENDSUB
+
+SUB DeleteObject()
+    IF object_no < 0 THEN EXITSUB
+    Remember([])
+    doc{"objects"} = WithoutCell(doc{"objects"}, object_no)
+    object_no = -1
+ENDSUB
+
+' ---- the program ----
+
+' A row of tile numbers in short: 12x5 stands for twelve times 5.
+FUNC RowText$(row)
+    DIM out = []
+    DIM n = 0
+    DIM was = row[0]
+    DIM t = 0
+    IF MIN(row) = MAX(row) THEN RETURN STR$(LEN(row)) + "x" + STR$(was)
+    FOR EACH t IN row
+        IF t = was THEN
+            n = n + 1
+        ELSE
+            PUSH(out, IIF(n > 1, STR$(n) + "x", "") + STR$(was))
+            was = t
+            n = 1
+        ENDIF
+    NEXT t
+    PUSH(out, IIF(n > 1, STR$(n) + "x", "") + STR$(was))
+    RETURN JOIN(out, ",")
+ENDFUNC
+
+FUNC Quoted$(text$)
+    DIM q$ = CHR$(34)
+    RETURN q$ + REPLACE$(text$, q$, q$ + q$) + q$
+ENDFUNC
+
+' A program that shows the map with a figure to walk. It needs the PNG of the
+' tile set in its folder and nothing else.
+FUNC ProgramText$(name$)
+    DIM lines = []
+    DIM past = Snapshot()
+    DIM head = JSON.PARSE(past{"text"})
+    DIM k = 0
+    DIM row = NONE
+    DIM key$ = ""
+    FOR EACH key$ IN ["mixes", "stamps", "format"]
+        MAP.DELETE(head, key$)
+    NEXT key$
+    head{"solid"} = UsedOnly(head{"solid"})
+    head{"anims"} = FILTER(AnimUsed@, head{"anims"})
+    PUSH(lines, "' " + name$ + ": a map to walk through, made with the tile map editor.")
+    PUSH(lines, "' Keep it in one folder with " + doc{"tileset"} + ". The arrow keys walk, Esc ends.")
+    PUSH(lines, "OPTION " + Quoted$("EXPLICIT"))
+    PUSH(lines, "DIM map_data = JSON.PARSE(" + Quoted$(JSON.STRINGIFY$(head)) + ")")
+    PUSH(lines, "")
+    PUSH(lines, "' Adds a row of tiles to a layer; 12x5 stands for twelve times tile 5.")
+    PUSH(lines, "SUB AddRow(no, text$)")
+    PUSH(lines, "    DIM row = []")
+    PUSH(lines, "    DIM part$ = " + Quoted$(""))
+    PUSH(lines, "    FOR EACH part$ IN SPLIT(text$, " + Quoted$(",") + ")")
+    PUSH(lines, "        DIM pair = SPLIT(part$, " + Quoted$("x") + ")")
+    PUSH(lines, "        IF LEN(pair) = 1 THEN pair = [" + Quoted$("1") + ", part$]")
+    PUSH(lines, "        row = APPEND(row, RESHAPE([INT(VAL(pair[1]))], [INT(VAL(pair[0]))]))")
+    PUSH(lines, "    NEXT part$")
+    PUSH(lines, "    IF ISNONE(map_data{" + Quoted$("layers") + "}[no]{" + Quoted$("data") + "}) THEN map_data{" + Quoted$("layers") + "}[no]{" + Quoted$("data") + "} = []")
+    PUSH(lines, "    PUSH(map_data{" + Quoted$("layers") + "}[no]{" + Quoted$("data") + "}, row)")
+    PUSH(lines, "ENDSUB")
+    FOR k = 0 TO LayerCount() - 1
+        PUSH(lines, "' the layer " + doc{"layers"}[k]{"name"})
+        FOR EACH row IN doc{"layers"}[k]{"data"}
+            PUSH(lines, "AddRow " + STR$(k) + ", " + Quoted$(RowText$(row)))
+        NEXT row
+    NEXT k
+    PUSH(lines, "")
+    PUSH(lines, "SCREEN 800, 480, " + Quoted$(name$))
+    PUSH(lines, "DIM tiles = GFX.LOADIMAGE(" + Quoted$(doc{"tileset"}) + ")")
+    PUSH(lines, "")
+    PUSH(lines, EngineText$())
+    RETURN JOIN(lines, CHR$(10))
+ENDFUNC
+
+DIM used_tiles = []           ' 1 for every tile number on the map, for the export
+
+FUNC AnimUsed(a)
+    RETURN used_tiles[a{"tiles"}[0]] = 1
+ENDFUNC
+
+' The tiles of a list that stand on the map.
+FUNC UsedOnly(tiles)
+    DIM layer = NONE
+    DIM t = 0
+    DIM out = []
+    used_tiles = ZEROS(LEN(solid_of))
+    FOR EACH layer IN doc{"layers"}
+        FOR EACH t IN UNIQUE(FLATTEN(layer{"data"}))
+            used_tiles[t] = 1
+        NEXT t
+    NEXT layer
+    FOR EACH t IN tiles
+        IF t < LEN(used_tiles) ANDALSO used_tiles[t] THEN PUSH(out, t)
+    NEXT t
+    RETURN out
+ENDFUNC
+
+' The part of the program that walks through the map. The program map.jdb
+' among the examples has the same lines.
+FUNC EngineText$()
+    DIM t = []
+    PUSH(t, "' ---- the walk ----")
+    PUSH(t, "DIM tw = map_data{""tile_w""}")
+    PUSH(t, "DIM th = map_data{""tile_h""}")
+    PUSH(t, "DIM cols = map_data{""cols""}")
+    PUSH(t, "DIM rows = map_data{""rows""}")
+    PUSH(t, "DIM layers = map_data{""layers""}")
+    PUSH(t, "DIM things = map_data{""objects""} ?? []")
+    PUSH(t, "DIM anims = map_data{""anims""} ?? []")
+    PUSH(t, "DIM zoom = CLAMP(INT(64 / th), 1, 4)        ' screen pixels for one of the map")
+    PUSH(t, "DIM view_w = INT(800 / zoom)")
+    PUSH(t, "DIM view_h = INT(480 / zoom)")
+    PUSH(t, "DIM body_w = tw * 0.6                       ' the part of the figure that touches walls")
+    PUSH(t, "DIM body_h = th * 0.4")
+    PUSH(t, "")
+    PUSH(t, "' One entry for each tile number: what it shows now, and whether it is solid.")
+    PUSH(t, "DIM last_tile = 1")
+    PUSH(t, "DIM t = NONE")
+    PUSH(t, "FOR EACH t IN layers")
+    PUSH(t, "    last_tile = MAX([last_tile, MAX(FLATTEN(t{""data""}))])")
+    PUSH(t, "NEXT t")
+    PUSH(t, "FOR EACH t IN anims")
+    PUSH(t, "    last_tile = MAX([last_tile, MAX(t{""tiles""})])")
+    PUSH(t, "NEXT t")
+    PUSH(t, "DIM shown = IOTA(last_tile + 1, 0)")
+    PUSH(t, "DIM is_solid = ZEROS(last_tile + 1)")
+    PUSH(t, "FOR EACH t IN map_data{""solid""} ?? []")
+    PUSH(t, "    IF t <= last_tile THEN is_solid[t] = 1")
+    PUSH(t, "NEXT t")
+    PUSH(t, "")
+    PUSH(t, "' 1 or more where the figure cannot go. Layers above the figure do not block.")
+    PUSH(t, "FUNC WallGrid()")
+    PUSH(t, "    DIM out = ZEROS([rows, cols])")
+    PUSH(t, "    DIM l = NONE")
+    PUSH(t, "    FOR EACH l IN layers")
+    PUSH(t, "        IF l{""name""} = ""solid"" THEN")
+    PUSH(t, "            out = out + IIF(l{""data""} > 0, 1, 0)")
+    PUSH(t, "        ELSEIF NOT (l{""above""} ?? FALSE) THEN")
+    PUSH(t, "            out = out + is_solid[l{""data""}]")
+    PUSH(t, "        ENDIF")
+    PUSH(t, "    NEXT l")
+    PUSH(t, "    RETURN out")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "DIM walls = WallGrid()")
+    PUSH(t, "")
+    PUSH(t, "FUNC WallAt(px, py)")
+    PUSH(t, "    IF px < 0 ORELSE py < 0 ORELSE px >= cols * tw ORELSE py >= rows * th THEN RETURN TRUE")
+    PUSH(t, "    RETURN walls[INT(py / th)][INT(px / tw)] > 0")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "")
+    PUSH(t, "' Does a body with its feet at x, y stand in a wall?")
+    PUSH(t, "FUNC Stuck(x, y)")
+    PUSH(t, "    DIM x1 = x - body_w / 2")
+    PUSH(t, "    DIM x2 = x + body_w / 2 - 0.01")
+    PUSH(t, "    RETURN WallAt(x1, y - body_h) ORELSE WallAt(x2, y - body_h) ORELSE WallAt(x1, y - 0.01) ORELSE WallAt(x2, y - 0.01)")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "")
+    PUSH(t, "' The free cell nearest to a point, as the place for the feet.")
+    PUSH(t, "FUNC FreePlace(px, py)")
+    PUSH(t, "    DIM best = [px, py]")
+    PUSH(t, "    DIM least = 1E9")
+    PUSH(t, "    DIM c = 0")
+    PUSH(t, "    DIM r = 0")
+    PUSH(t, "    FOR r = 0 TO rows - 1")
+    PUSH(t, "        FOR c = 0 TO cols - 1")
+    PUSH(t, "            DIM far = ABS((c + 0.5) * tw - px) + ABS((r + 0.8) * th - py)")
+    PUSH(t, "            IF walls[r][c] = 0 ANDALSO far < least THEN")
+    PUSH(t, "                least = far")
+    PUSH(t, "                best = [(c + 0.5) * tw, (r + 0.8) * th]")
+    PUSH(t, "            ENDIF")
+    PUSH(t, "        NEXT c")
+    PUSH(t, "    NEXT r")
+    PUSH(t, "    RETURN best")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "")
+    PUSH(t, "' Is the figure at an object? A point counts as half a tile around it.")
+    PUSH(t, "FUNC Touches(o, x, y)")
+    PUSH(t, "    DIM half_w = IIF((o{""w""} ?? 0) > 0, 0, tw / 2)")
+    PUSH(t, "    DIM half_h = IIF((o{""h""} ?? 0) > 0, 0, th / 2)")
+    PUSH(t, "    RETURN x > o{""x""} - half_w ANDALSO x < o{""x""} + (o{""w""} ?? 0) + half_w ANDALSO y > o{""y""} - half_h ANDALSO y - body_h < o{""y""} + (o{""h""} ?? 0) + half_h")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "")
+    PUSH(t, "' The place for the feet in the middle of an object.")
+    PUSH(t, "FUNC FeetAt(o)")
+    PUSH(t, "    RETURN [o{""x""} + (o{""w""} ?? 0) / 2, o{""y""} + (o{""h""} ?? 0) / 2 + th * 0.3]")
+    PUSH(t, "ENDFUNC")
+    PUSH(t, "")
+    PUSH(t, "DIM feet = [tw * 1.5, th * 1.8]")
+    PUSH(t, "DIM look = 1")
+    PUSH(t, "DIM steps = 0")
+    PUSH(t, "DIM coins = 0")
+    PUSH(t, "DIM all_coins = 0")
+    PUSH(t, "DIM says$ = """"")
+    PUSH(t, "DIM at_door = FALSE")
+    PUSH(t, "FOR EACH t IN things")
+    PUSH(t, "    t{""home""} = t{""x""}")
+    PUSH(t, "    t{""way""} = 1")
+    PUSH(t, "    t{""taken""} = FALSE")
+    PUSH(t, "    IF t{""kind""} = ""coin"" THEN all_coins = all_coins + 1")
+    PUSH(t, "    IF t{""kind""} = ""start"" THEN feet = FeetAt(t)")
+    PUSH(t, "NEXT t")
+    PUSH(t, "IF Stuck(feet[0], feet[1]) THEN feet = FreePlace(feet[0], feet[1])")
+    PUSH(t, "DIM start_feet = feet")
+    PUSH(t, "")
+    PUSH(t, "SUB StepBy(dx, dy)")
+    PUSH(t, "    DIM x = feet[0]")
+    PUSH(t, "    DIM y = feet[1]")
+    PUSH(t, "    IF NOT Stuck(x + dx, y) THEN x = x + dx")
+    PUSH(t, "    IF NOT Stuck(x, y + dy) THEN y = y + dy")
+    PUSH(t, "    feet = [x, y]")
+    PUSH(t, "ENDSUB")
+    PUSH(t, "")
+    PUSH(t, "' Coins are taken, doors lead to the object named in ""to"", texts speak,")
+    PUSH(t, "' an enemy sends the figure back to the start.")
+    PUSH(t, "SUB MeetThings(pace)")
+    PUSH(t, "    DIM o = NONE")
+    PUSH(t, "    DIM goal = NONE")
+    PUSH(t, "    DIM door_here = FALSE")
+    PUSH(t, "    says$ = """"")
+    PUSH(t, "    FOR EACH o IN things")
+    PUSH(t, "        IF o{""kind""} = ""enemy"" THEN")
+    PUSH(t, "            DIM next_x = o{""x""} + o{""way""} * pace * 0.4")
+    PUSH(t, "            IF Stuck(next_x + o{""way""} * tw / 8, o{""y""} + th * 0.3) ORELSE ABS(next_x - o{""home""}) > tw * 4 THEN")
+    PUSH(t, "                o{""way""} = -o{""way""}")
+    PUSH(t, "            ELSE")
+    PUSH(t, "                o{""x""} = next_x")
+    PUSH(t, "            ENDIF")
+    PUSH(t, "        ENDIF")
+    PUSH(t, "        IF NOT o{""taken""} ANDALSO Touches(o, feet[0], feet[1]) THEN")
+    PUSH(t, "            DIM props = o{""props""} ?? {}")
+    PUSH(t, "            SWITCH o{""kind""}")
+    PUSH(t, "                CASE ""coin""")
+    PUSH(t, "                    o{""taken""} = TRUE")
+    PUSH(t, "                    coins = coins + 1")
+    PUSH(t, "                CASE ""text""")
+    PUSH(t, "                    says$ = """" + (props{""text""} ?? o{""name""})")
+    PUSH(t, "                CASE ""enemy""")
+    PUSH(t, "                    feet = start_feet")
+    PUSH(t, "                CASE ""door""")
+    PUSH(t, "                    door_here = TRUE")
+    PUSH(t, "                    IF NOT at_door THEN")
+    PUSH(t, "                        FOR EACH goal IN things")
+    PUSH(t, "                            IF goal{""name""} = (props{""to""} ?? """") THEN")
+    PUSH(t, "                                at_door = TRUE")
+    PUSH(t, "                                feet = FeetAt(goal)")
+    PUSH(t, "                                IF Stuck(feet[0], feet[1]) THEN feet = FreePlace(feet[0], feet[1])")
+    PUSH(t, "                            ENDIF")
+    PUSH(t, "                        NEXT goal")
+    PUSH(t, "                    ENDIF")
+    PUSH(t, "            ENDSWITCH")
+    PUSH(t, "        ENDIF")
+    PUSH(t, "    NEXT o")
+    PUSH(t, "    at_door = door_here")
+    PUSH(t, "ENDSUB")
+    PUSH(t, "")
+    PUSH(t, "' The part of a layer that the view shows, with the pictures of this moment.")
+    PUSH(t, "SUB DrawLayer(l, cam_x, cam_y)")
+    PUSH(t, "    DIM c0 = INT(cam_x / tw)")
+    PUSH(t, "    DIM r0 = INT(cam_y / th)")
+    PUSH(t, "    DIM part = SLICE(SLICE(l{""data""}, 0, r0, INT(view_h / th) + 2), 1, c0, INT(view_w / tw) + 2)")
+    PUSH(t, "    TILEMAP.CREATE ""part"", tiles, shown[part], tw, th")
+    PUSH(t, "    IF (l{""alpha""} ?? 255) >= 255 THEN")
+    PUSH(t, "        TILEMAP.DRAW ""part"", cam_x - c0 * tw, cam_y - r0 * th")
+    PUSH(t, "    ELSE")
+    PUSH(t, "        GFX.TARGET glass, TRUE")
+    PUSH(t, "        TILEMAP.DRAW ""part"", cam_x - c0 * tw, cam_y - r0 * th")
+    PUSH(t, "        GFX.TARGET view")
+    PUSH(t, "        GFX.DRAWQUAD glass, [0, view_w, view_w, 0], [0, 0, view_h, view_h], l{""alpha""}, ""BLEND"", 1")
+    PUSH(t, "    ENDIF")
+    PUSH(t, "ENDSUB")
+    PUSH(t, "")
+    PUSH(t, "SUB DrawThing(o, cam_x, cam_y)")
+    PUSH(t, "    DIM x = INT(o{""x""} - cam_x)")
+    PUSH(t, "    DIM y = INT(o{""y""} - cam_y)")
+    PUSH(t, "    DIM u = th / 16")
+    PUSH(t, "    IF o{""kind""} = ""coin"" ANDALSO NOT o{""taken""} THEN")
+    PUSH(t, "        DIM wide = 1 + INT(ABS(SIN(TICK() / 300)) * 3.9)")
+    PUSH(t, "        RECT x - wide * u, y - 4 * u, wide * 2 * u, 8 * u, TRUE, 150, 96, 20")
+    PUSH(t, "        RECT x - (wide - 0.5) * u, y - 3 * u, (wide * 2 - 1) * u, 6 * u, TRUE, 255, 214, 70")
+    PUSH(t, "    ENDIF")
+    PUSH(t, "    IF o{""kind""} = ""enemy"" THEN")
+    PUSH(t, "        RECT x - 5 * u, y - 4 * u, 10 * u, 9 * u, TRUE, 128, 44, 140")
+    PUSH(t, "        RECT x - 4 * u, y - 5 * u, 8 * u, 1 * u, TRUE, 128, 44, 140")
+    PUSH(t, "        RECT x + (o{""way""} * 2 - 3) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255")
+    PUSH(t, "        RECT x + (o{""way""} * 2 + 1) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255")
+    PUSH(t, "    ENDIF")
+    PUSH(t, "ENDSUB")
+    PUSH(t, "")
+    PUSH(t, "' The figure in sixteenths of a tile, its feet at x, y.")
+    PUSH(t, "SUB DrawFigure(x, y)")
+    PUSH(t, "    DIM u = th / 16")
+    PUSH(t, "    DIM leg = INT(steps / tw * 3) MOD 2")
+    PUSH(t, "    RECT x - 5 * u, y - 16 * u, 10 * u, 8 * u, TRUE, 40, 26, 24")
+    PUSH(t, "    RECT x - 6 * u, y - 9 * u, 12 * u, 7 * u, TRUE, 40, 26, 24")
+    PUSH(t, "    RECT x - 4 * u, y - 3 * u, 3 * u, (3 - leg) * u, TRUE, 50, 50, 90")
+    PUSH(t, "    RECT x + 1 * u, y - 3 * u, 3 * u, (2 + leg) * u, TRUE, 50, 50, 90")
+    PUSH(t, "    RECT x - 5 * u, y - 8 * u, 10 * u, 5 * u, TRUE, 214, 66, 60")
+    PUSH(t, "    RECT x - 4 * u, y - 15 * u, 8 * u, 6 * u, TRUE, 244, 200, 160")
+    PUSH(t, "    RECT x - 4 * u, y - 15 * u, 8 * u, 2 * u, TRUE, 110, 66, 40")
+    PUSH(t, "    RECT x + (look * 2 - 1) * u, y - 12 * u, 2 * u, 2 * u, TRUE, 30, 30, 40")
+    PUSH(t, "ENDSUB")
+    PUSH(t, "")
+    PUSH(t, "DIM view = GFX.NEWTARGET(view_w, view_h, FALSE)")
+    PUSH(t, "DIM glass = GFX.NEWTARGET(view_w, view_h, FALSE)")
+    PUSH(t, "DIM began = TICK()")
+    PUSH(t, "DIM last_ms = TICK()")
+    PUSH(t, "DO")
+    PUSH(t, "    DIM pace = MIN([TICK() - last_ms, 50]) * tw / 200")
+    PUSH(t, "    last_ms = TICK()")
+    PUSH(t, "    DIM go_x = IIF(GFX.KEYSTATE(""Right""), 1, 0) - IIF(GFX.KEYSTATE(""Left""), 1, 0)")
+    PUSH(t, "    DIM go_y = IIF(GFX.KEYSTATE(""Down""), 1, 0) - IIF(GFX.KEYSTATE(""Up""), 1, 0)")
+    PUSH(t, "    IF go_x <> 0 THEN look = go_x")
+    PUSH(t, "    IF go_x <> 0 ORELSE go_y <> 0 THEN steps = steps + pace")
+    PUSH(t, "    StepBy(go_x * pace, go_y * pace)")
+    PUSH(t, "    MeetThings(pace)")
+    PUSH(t, "    DIM cam_x = INT(CLAMP(feet[0] - view_w / 2, 0, MAX([0, cols * tw - view_w])))")
+    PUSH(t, "    DIM cam_y = INT(CLAMP(feet[1] - view_h / 2, 0, MAX([0, rows * th - view_h])))")
+    PUSH(t, "    FOR EACH t IN anims")
+    PUSH(t, "        shown[t{""tiles""}[0]] = t{""tiles""}[INT((TICK() - began) * (t{""fps""} ?? 4) / 1000) MOD LEN(t{""tiles""})]")
+    PUSH(t, "    NEXT t")
+    PUSH(t, "")
+    PUSH(t, "    GFX.TARGET view")
+    PUSH(t, "    CLS 24, 25, 32")
+    PUSH(t, "    FOR EACH t IN layers")
+    PUSH(t, "        IF NOT (t{""above""} ?? FALSE) THEN DrawLayer(t, cam_x, cam_y)")
+    PUSH(t, "    NEXT t")
+    PUSH(t, "    FOR EACH t IN things")
+    PUSH(t, "        DrawThing(t, cam_x, cam_y)")
+    PUSH(t, "    NEXT t")
+    PUSH(t, "    DrawFigure(INT(feet[0] - cam_x), INT(feet[1] - cam_y))")
+    PUSH(t, "    FOR EACH t IN layers")
+    PUSH(t, "        IF t{""above""} ?? FALSE THEN DrawLayer(t, cam_x, cam_y)")
+    PUSH(t, "    NEXT t")
+    PUSH(t, "    GFX.TARGET")
+    PUSH(t, "    CLS 24, 25, 32")
+    PUSH(t, "    GFX.DRAWIMAGE(view, 0, 0, view_w * zoom, view_h * zoom)")
+    PUSH(t, "    IF all_coins > 0 THEN TEXT 10, 8, ""Coins "" + STR$(coins) + "" of "" + STR$(all_coins), 255, 230, 120")
+    PUSH(t, "    TEXT 10, 450, IIF(says$ = """", ""Arrow keys walk, Esc ends"", says$), 255, 255, 255")
+    PUSH(t, "    SCREENFLIP")
+    PUSH(t, "    SLEEP 10")
+    PUSH(t, "LOOP UNTIL GFX.KEYSTATE(""Escape"")")
+    PUSH(t, "GFX.CLOSE")
+    PUSH(t, "")
+    RETURN JOIN(t, CHR$(10))
+ENDFUNC
+
 ' ---- images ----
 
 DIM has_window = FALSE
-DIM tiles_img = -1            ' the tile set, scaled without smoothing
-DIM tiles_w = 0
-DIM tiles_h = 0
+DIM sheet_img = -1            ' the tile set, scaled without smoothing
 DIM view_img = -1             ' the visible part of the map at its own size
+DIM glass_img = -1            ' one layer of it, for layers that are not opaque
 DIM view_zoom = 0
-DIM stale = TRUE              ' the view has to be drawn again
+DIM hatch_img = -1            ' laid over solid tiles
+DIM ghost_img = -1            ' the stamp under the pointer
+DIM mini_tiles = -1           ' the tile set at the size of the small map
+DIM mini_img = -1
+DIM mini_size = 1             ' pixels of a cell on the small map
+DIM mini_sign$ = ""
+DIM list_img = -1             ' the pictures of the list on the right
+DIM list_sign$ = ""
+DIM set_path$ = ""            ' where the PNG of the set lies
+DIM set_folders = IIF(on_web, ["/home/user/", "/tools/"], ["", "wasm/programs/tools/"])
 
-' Loads the tile set of the map; without one the first tiles are written and used.
+' The first folder that has this file, with the file's name behind it.
+FUNC FindFile$(name$)
+    DIM folder$ = ""
+    IF name$ = "" THEN RETURN ""
+    FOR EACH folder$ IN set_folders
+        IF FILE.EXISTS(folder$ + name$) THEN RETURN folder$ + name$
+    NEXT folder$
+    RETURN ""
+ENDFUNC
+
+FUNC NotesPath$(png$)
+    RETURN LEFT$(png$, LEN(png$) - LEN(PATH.EXT$(png$))) + ".json"
+ENDFUNC
+
+' What the JSON beside a PNG says, {} when there is none of the right form.
+FUNC NotesOf(png$)
+    TRY
+        IF FILE.EXISTS(NotesPath$(png$)) THEN
+            DIM notes = JSON.PARSE(TXTREADER$(NotesPath$(png$)))
+            IF (notes{"format"} ?? "") = "jdbasic-tileset" THEN RETURN notes
+        ENDIF
+    CATCH
+        note$ = "The notes of the tile set cannot be read"
+    ENDTRY
+    RETURN {}
+ENDFUNC
+
+' Loads the tile set of the map. When it is missing the first tiles are
+' written and used.
 SUB LoadTiles()
     IF NOT has_window THEN EXITSUB
-    IF doc{"tileset"} = "" ORELSE NOT FILE.EXISTS(home$ + doc{"tileset"}) THEN
-        IF doc{"tileset"} <> "" THEN note$ = doc{"tileset"} + " is missing, these are other tiles"
+    DIM path$ = FindFile$(doc{"tileset"})
+    DIM notes = {}
+    IF path$ = "" THEN
+        IF doc{"tileset"} <> "" ANDALSO doc{"tileset"} <> "tiles.png" THEN note$ = doc{"tileset"} + " is missing, these are other tiles"
         IF doc{"tileset"} = "" THEN doc{"tileset"} = "tiles.png"
         IF NOT FILE.EXISTS(home$ + "tiles.png") THEN WriteFirstTiles(home$ + "tiles.png")
-        TakeTiles(home$ + "tiles.png")
+        path$ = home$ + "tiles.png"
     ELSE
-        TakeTiles(home$ + doc{"tileset"})
+        notes = NotesOf(path$)
     ENDIF
+    TakeTiles(path$)
+    IF doc{"tileset"} = "tiles.png" ANDALSO MAP.SIZE(notes) = 0 ANDALSO TileCount() = 8 THEN
+        kit = FirstKit()
+    ELSE
+        kit = KitFrom(notes)
+    ENDIF
+    terrain_no = 0
+    stamp_no = 0
+    mix_no = 0
+    group_no = IIF(LEN(kit{"groups"}) > 0 ANDALSO TileRows() > 8, 1, 0)
+    pick_row = 0
+    pick_col = 0
+    list_row = 0
+    list_sign$ = ""
+    mini_sign$ = ""
+    ChooseTile(MIN([tile, TileCount()]))
+    MakeTables(TileCount())
 ENDSUB
 
 SUB TakeTiles(path$)
     DIM probe = SPRITE.LOAD(path$)
+    set_path$ = path$
     tiles_w = SPRITE.WIDTH(probe)
     tiles_h = SPRITE.HEIGHT(probe)
-    IF tiles_img >= 0 THEN GFX.FREEIMAGE(tiles_img)
-    tiles_img = GFX.NEWTARGET(MAX([tiles_w, doc{"tile_w"}]), MAX([tiles_h, doc{"tile_h"}]), FALSE)
-    GFX.TARGET tiles_img, TRUE
+    IF sheet_img >= 0 THEN GFX.FREEIMAGE(sheet_img)
+    sheet_img = GFX.NEWTARGET(MAX([tiles_w, doc{"tile_w"}]), MAX([tiles_h, doc{"tile_h"}]), FALSE)
+    GFX.TARGET sheet_img, TRUE
     SPRITE.DRAW(probe)
+    IF hatch_img >= 0 THEN GFX.FREEIMAGE(hatch_img)
+    hatch_img = GFX.NEWTARGET(doc{"tile_w"}, doc{"tile_h"}, FALSE)
+    GFX.TARGET hatch_img, TRUE
+    DRAWCOLOR 235, 50, 50, 110
+    RECT 0, 0, doc{"tile_w"}, doc{"tile_h"}, TRUE
+    DRAWCOLOR 255, 120, 120, 220
+    LINE 0, 0, doc{"tile_w"} - 1, doc{"tile_h"} - 1
+    LINE 0, doc{"tile_h"} - 1, doc{"tile_w"} - 1, 0
+    DRAWCOLOR 255, 255, 255, 255
     GFX.TARGET
     SPRITE.DELETE(probe)
-    tile = CLAMP(tile, 1, TileCount())
-ENDSUB
-
-FUNC TileCols()
-    RETURN MAX([1, INT(tiles_w / doc{"tile_w"})])
-ENDFUNC
-
-FUNC TileCount()
-    RETURN TileCols() * MAX([1, INT(tiles_h / doc{"tile_h"})])
-ENDFUNC
-
-SUB RefreshMaps()
-    IF NOT has_window THEN EXITSUB
-    DIM k = 0
-    FOR k = 0 TO LEN(doc{"layers"}) - 1
-        TILEMAP.CREATE "layer" + STR$(k), tiles_img, doc{"layers"}[k]{"data"}, doc{"tile_w"}, doc{"tile_h"}
-    NEXT k
-    stale = TRUE
 ENDSUB
 
 SUB Scroll(dx, dy)
@@ -361,36 +2619,350 @@ SUB Scroll(dx, dy)
     stale = TRUE
 ENDSUB
 
+SUB LookAt(x, y)
+    cam_x = INT(x - VIEW_W / zoom / 2)
+    cam_y = INT(y - VIEW_H / zoom / 2)
+    Scroll(0, 0)
+ENDSUB
+
 ' Zooms and keeps the middle of the view where it is.
 SUB SetZoom(z)
     IF z < 1 ORELSE z > 6 THEN EXITSUB
     DIM mid_x = cam_x + VIEW_W / zoom / 2
     DIM mid_y = cam_y + VIEW_H / zoom / 2
     zoom = z
-    cam_x = INT(mid_x - VIEW_W / z / 2)
-    cam_y = INT(mid_y - VIEW_H / z / 2)
-    Scroll(0, 0)
+    LookAt(mid_x, mid_y)
+ENDSUB
+
+' Draws the visible part of layer k into the view. cells answers what each
+' cell shows, img the picture it is taken from.
+SUB DrawPart(name$, cells, img)
+    TILEMAP.CREATE name$, img, cells, doc{"tile_w"}, doc{"tile_h"}
+    TILEMAP.DRAW name$, cam_x MOD doc{"tile_w"}, cam_y MOD doc{"tile_h"}
+ENDSUB
+
+FUNC VisibleCells()
+    DIM c0 = INT(cam_x / doc{"tile_w"})
+    DIM r0 = INT(cam_y / doc{"tile_h"})
+    RETURN BoxOf(c0, r0, c0 + INT(VIEW_W / zoom / doc{"tile_w"}) + 1, r0 + INT(VIEW_H / zoom / doc{"tile_h"}) + 1, doc{"cols"}, doc{"rows"})
+ENDFUNC
+
+SUB DrawLayer(k, box)
+    DIM layer = doc{"layers"}[k]
+    DIM part = PartOf(layer{"data"}, box)
+    DIM w = INT(VIEW_W / zoom)
+    DIM h = INT(VIEW_H / zoom)
+    IF layer{"alpha"} >= 255 THEN
+        DrawPart("view", now_tile[part], sheet_img)
+    ELSE
+        GFX.TARGET glass_img, TRUE
+        DrawPart("view", now_tile[part], sheet_img)
+        GFX.TARGET view_img
+        GFX.DRAWQUAD(glass_img, [0, w, w, 0], [0, 0, h, h], layer{"alpha"}, "BLEND", 1)
+    ENDIF
+ENDSUB
+
+SUB DrawSolids(box)
+    DIM k = 0
+    DIM layer = NONE
+    DIM marks = ZEROS([box[3] - box[1] + 1, box[2] - box[0] + 1])
+    FOR k = 0 TO LayerCount() - 1
+        layer = doc{"layers"}[k]
+        IF layer{"name"} = "solid" THEN
+            marks = marks + IIF(PartOf(layer{"data"}, box) > 0, 1, 0)
+        ELSEIF NOT layer{"above"} THEN
+            marks = marks + solid_of[PartOf(layer{"data"}, box)]
+        ENDIF
+    NEXT k
+    DrawPart("marks", IIF(marks > 0, 1, 0), hatch_img)
 ENDSUB
 
 SUB DrawView()
     DIM k = 0
     IF view_zoom <> zoom THEN
-        IF view_img >= 0 THEN GFX.FREEIMAGE(view_img)
+        IF view_img >= 0 THEN
+            GFX.FREEIMAGE(view_img)
+            GFX.FREEIMAGE(glass_img)
+        ENDIF
         view_img = GFX.NEWTARGET(INT(VIEW_W / zoom), INT(VIEW_H / zoom), FALSE)
+        glass_img = GFX.NEWTARGET(INT(VIEW_W / zoom), INT(VIEW_H / zoom), FALSE)
         view_zoom = zoom
         stale = TRUE
     ENDIF
-    IF stale THEN
+    IF stale ORELSE walking THEN
+        DIM box = VisibleCells()
         GFX.TARGET view_img
         CLS 24, 25, 32
         RECT 0, 0, doc{"cols"} * doc{"tile_w"} - cam_x, doc{"rows"} * doc{"tile_h"} - cam_y, TRUE, 50, 52, 62
-        FOR k = 0 TO LEN(doc{"layers"}) - 1
-            IF shown_layers[k] THEN TILEMAP.DRAW "layer" + STR$(k), cam_x, cam_y
+        FOR k = 0 TO LayerCount() - 1
+            IF (shown_layers[k] ORELSE walking) ANDALSO NOT doc{"layers"}[k]{"above"} THEN DrawLayer(k, box)
         NEXT k
+        IF walking THEN DrawWalk
+        FOR k = 0 TO LayerCount() - 1
+            IF (shown_layers[k] ORELSE walking) ANDALSO doc{"layers"}[k]{"above"} THEN DrawLayer(k, box)
+        NEXT k
+        IF show_solids ANDALSO NOT walking THEN DrawSolids(box)
         GFX.TARGET
         stale = FALSE
     ENDIF
-    GFX.DRAWIMAGE(view_img, VIEW_X, VIEW_Y, INT(VIEW_W / zoom) * zoom, INT(VIEW_H / zoom) * zoom)
+    GFX.DRAWIMAGE(view_img, VIEW_X, VIEW_Y, VIEW_W, VIEW_H)
+ENDSUB
+
+' ---- the small map ----
+
+' Makes the tile set size pixels a tile, halving it again and again so that
+' every pixel of a tile has its part in the result.
+FUNC SmallTiles(size)
+    DIM at_w = doc{"tile_w"}
+    DIM at_h = doc{"tile_h"}
+    DIM img = GFX.NEWTARGET(TileCols() * at_w, TileRows() * at_h, TRUE)
+    DIM next_img = 0
+    GFX.TARGET img, TRUE
+    GFX.DRAWIMAGE(sheet_img, 0, 0)
+    DO WHILE at_w > size ORELSE at_h > size
+        at_w = MAX([size, INT((at_w + 1) / 2)])
+        at_h = MAX([size, INT((at_h + 1) / 2)])
+        next_img = GFX.NEWTARGET(TileCols() * at_w, TileRows() * at_h, TRUE)
+        GFX.TARGET next_img, TRUE
+        GFX.DRAWIMAGE(img, 0, 0, TileCols() * at_w, TileRows() * at_h)
+        GFX.TARGET
+        GFX.FREEIMAGE(img)
+        img = next_img
+    LOOP
+    GFX.TARGET
+    RETURN img
+ENDFUNC
+
+SUB DrawMini()
+    DIM k = 0
+    DIM sign$ = SetSign$() + STR$(doc{"cols"}) + "x" + STR$(doc{"rows"})
+    IF sign$ <> mini_sign$ THEN
+        IF mini_img >= 0 THEN
+            GFX.FREEIMAGE(mini_img)
+            GFX.FREEIMAGE(mini_tiles)
+        ENDIF
+        mini_size = MAX([1, INT(MIN([SIDE_W / doc{"cols"}, MINI_H / doc{"rows"}, doc{"tile_w"}, doc{"tile_h"}]))])
+        mini_tiles = SmallTiles(mini_size)
+        mini_img = GFX.NEWTARGET(doc{"cols"} * mini_size, doc{"rows"} * mini_size, FALSE)
+        mini_sign$ = sign$
+        mini_box = AllCells()
+    ENDIF
+    IF LEN(mini_box) > 0 THEN
+        GFX.TARGET mini_img
+        RECT mini_box[0] * mini_size, mini_box[1] * mini_size, (mini_box[2] - mini_box[0] + 1) * mini_size, (mini_box[3] - mini_box[1] + 1) * mini_size, TRUE, 50, 52, 62
+        FOR k = 0 TO LayerCount() - 1
+            IF shown_layers[k] THEN
+                TILEMAP.CREATE "mini", mini_tiles, PartOf(doc{"layers"}[k]{"data"}, mini_box), mini_size, mini_size
+                TILEMAP.DRAW "mini", -mini_box[0] * mini_size, -mini_box[1] * mini_size
+            ENDIF
+        NEXT k
+        GFX.TARGET
+        mini_box = []
+    ENDIF
+    DIM x = MiniX()
+    DIM w = doc{"cols"} * mini_size
+    DIM h = doc{"rows"} * mini_size
+    RECT x - 1, MINI_Y - 1, w + 2, h + 2, FALSE, 90, 94, 110
+    GFX.DRAWIMAGE(mini_img, x, MINI_Y)
+    DIM fx = mini_size / doc{"tile_w"}
+    DIM fy = mini_size / doc{"tile_h"}
+    DIM o = NONE
+    FOR EACH o IN doc{"objects"}
+        DIM rgb = object_colors{o{"kind"}} ?? object_colors{"own"}
+        RECT x + INT(o{"x"} * fx) - 1, MINI_Y + INT(o{"y"} * fy) - 1, 3, 3, TRUE, rgb[0], rgb[1], rgb[2]
+    NEXT o
+    RECT x + INT(cam_x * fx), MINI_Y + INT(cam_y * fy), MIN([w, INT(VIEW_W / zoom * fx)]), MIN([h, INT(VIEW_H / zoom * fy)]), FALSE, 255, 255, 255
+ENDSUB
+
+FUNC MiniX()
+    RETURN SIDE_X + INT((SIDE_W - doc{"cols"} * mini_size) / 2)
+ENDFUNC
+
+' ---- the walk test ----
+' It walks through a copy of the objects, so the map stays as it is.
+
+DIM walking = FALSE
+DIM walls = []
+DIM things = []
+DIM feet = [0, 0]
+DIM start_feet = [0, 0]
+DIM look = 1
+DIM walked = 0
+DIM coins = 0
+DIM all_coins = 0
+DIM says$ = ""
+DIM at_door = FALSE
+DIM pad_way = [0, 0]          ' where the pad on the screen pushes
+DIM last_ms = 0
+DIM cam_before = [0, 0]
+
+FUNC WallAt(px, py)
+    IF px < 0 ORELSE py < 0 ORELSE px >= doc{"cols"} * doc{"tile_w"} ORELSE py >= doc{"rows"} * doc{"tile_h"} THEN RETURN TRUE
+    RETURN walls[INT(py / doc{"tile_h"})][INT(px / doc{"tile_w"})] > 0
+ENDFUNC
+
+FUNC Stuck(x, y)
+    DIM half = doc{"tile_w"} * 0.3
+    DIM high = doc{"tile_h"} * 0.4
+    RETURN WallAt(x - half, y - high) ORELSE WallAt(x + half - 0.01, y - high) ORELSE WallAt(x - half, y - 0.01) ORELSE WallAt(x + half - 0.01, y - 0.01)
+ENDFUNC
+
+FUNC FreePlace(px, py)
+    DIM c = 0
+    DIM r = 0
+    DIM best = [px, py]
+    DIM least = 1E9
+    FOR r = 0 TO doc{"rows"} - 1
+        FOR c = 0 TO doc{"cols"} - 1
+            IF walls[r][c] = 0 THEN
+                DIM far = ABS((c + 0.5) * doc{"tile_w"} - px) + ABS((r + 0.8) * doc{"tile_h"} - py)
+                IF far < least THEN
+                    least = far
+                    best = [(c + 0.5) * doc{"tile_w"}, (r + 0.8) * doc{"tile_h"}]
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+    RETURN best
+ENDFUNC
+
+FUNC FeetAt(o)
+    DIM at = [o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} / 2 + doc{"tile_h"} * 0.3]
+    IF Stuck(at[0], at[1]) THEN RETURN FreePlace(at[0], at[1])
+    RETURN at
+ENDFUNC
+
+SUB StartWalk()
+    DIM o = NONE
+    walls = WallGrid(doc)
+    things = JSON.PARSE(JSON.STRINGIFY$({"list": doc{"objects"}})){"list"}
+    coins = 0
+    all_coins = 0
+    walked = 0
+    says$ = ""
+    at_door = FALSE
+    pad_way = [0, 0]
+    cam_before = [cam_x, cam_y]
+    feet = FeetAt({"x": cam_x + VIEW_W / zoom / 2, "y": cam_y + VIEW_H / zoom / 2, "w": 0, "h": 0})
+    FOR EACH o IN things
+        o{"home"} = o{"x"}
+        o{"way"} = 1
+        o{"taken"} = FALSE
+        IF o{"kind"} = "coin" THEN all_coins = all_coins + 1
+        IF o{"kind"} = "start" THEN feet = FeetAt(o)
+    NEXT o
+    start_feet = feet
+    walking = TRUE
+    last_ms = TICK()
+    note$ = "Walk with the pad or the arrow keys"
+ENDSUB
+
+SUB StopWalk()
+    walking = FALSE
+    held$ = ""
+    cam_x = cam_before[0]
+    cam_y = cam_before[1]
+    note$ = "The walk is over, the map is as before"
+    Scroll(0, 0)
+ENDSUB
+
+SUB StepBy(dx, dy)
+    DIM x = feet[0]
+    DIM y = feet[1]
+    IF NOT Stuck(x + dx, y) THEN x = x + dx
+    IF NOT Stuck(x, y + dy) THEN y = y + dy
+    feet = [x, y]
+ENDSUB
+
+FUNC Touches(o)
+    DIM half_w = IIF(o{"w"} > 0, 0, doc{"tile_w"} / 2)
+    DIM half_h = IIF(o{"h"} > 0, 0, doc{"tile_h"} / 2)
+    RETURN feet[0] > o{"x"} - half_w ANDALSO feet[0] < o{"x"} + o{"w"} + half_w ANDALSO feet[1] > o{"y"} - half_h ANDALSO feet[1] - doc{"tile_h"} * 0.4 < o{"y"} + o{"h"} + half_h
+ENDFUNC
+
+SUB MeetThings(pace)
+    DIM o = NONE
+    DIM goal = NONE
+    DIM door_here = FALSE
+    DIM tw = doc{"tile_w"}
+    says$ = ""
+    FOR EACH o IN things
+        IF o{"kind"} = "enemy" THEN
+            DIM next_x = o{"x"} + o{"way"} * pace * 0.4
+            IF Stuck(next_x + o{"way"} * tw / 8, o{"y"} + doc{"tile_h"} * 0.3) ORELSE ABS(next_x - o{"home"}) > tw * 4 THEN
+                o{"way"} = -o{"way"}
+            ELSE
+                o{"x"} = next_x
+            ENDIF
+        ENDIF
+        IF NOT o{"taken"} ANDALSO Touches(o) THEN
+            SWITCH o{"kind"}
+                CASE "coin"
+                    o{"taken"} = TRUE
+                    coins = coins + 1
+                CASE "text"
+                    says$ = "" + (o{"props"}{"text"} ?? o{"name"})
+                CASE "enemy"
+                    feet = start_feet
+                CASE "door"
+                    door_here = TRUE
+                    IF NOT at_door THEN
+                        FOR EACH goal IN things
+                            IF goal{"name"} = (o{"props"}{"to"} ?? "") THEN
+                                at_door = TRUE
+                                feet = FeetAt(goal)
+                            ENDIF
+                        NEXT goal
+                    ENDIF
+            ENDSWITCH
+        ENDIF
+    NEXT o
+    at_door = door_here
+ENDSUB
+
+SUB WalkOn()
+    DIM pace = MIN([TICK() - last_ms, 50]) * doc{"tile_w"} / 200
+    last_ms = TICK()
+    DIM go_x = CLAMP(pad_way[0] + IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0), -1, 1)
+    DIM go_y = CLAMP(pad_way[1] + IIF(GFX.KEYSTATE("Down"), 1, 0) - IIF(GFX.KEYSTATE("Up"), 1, 0), -1, 1)
+    IF go_x <> 0 THEN look = go_x
+    IF go_x <> 0 ORELSE go_y <> 0 THEN walked = walked + pace
+    StepBy(go_x * pace, go_y * pace)
+    MeetThings(pace)
+    LookAt(feet[0], feet[1])
+ENDSUB
+
+' Objects and figure, drawn into the view in the size of the map.
+SUB DrawWalk()
+    DIM o = NONE
+    DIM u = doc{"tile_h"} / 16
+    DIM x = 0
+    DIM y = 0
+    FOR EACH o IN things
+        x = INT(o{"x"} - cam_x)
+        y = INT(o{"y"} - cam_y)
+        IF o{"kind"} = "coin" ANDALSO NOT o{"taken"} THEN
+            DIM wide = 1 + INT(ABS(SIN(TICK() / 300)) * 3.9)
+            RECT x - wide * u, y - 4 * u, wide * 2 * u, 8 * u, TRUE, 150, 96, 20
+            RECT x - (wide - 0.5) * u, y - 3 * u, (wide * 2 - 1) * u, 6 * u, TRUE, 255, 214, 70
+        ENDIF
+        IF o{"kind"} = "enemy" THEN
+            RECT x - 5 * u, y - 5 * u, 10 * u, 10 * u, TRUE, 128, 44, 140
+            RECT x + (o{"way"} * 2 - 3) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255
+            RECT x + (o{"way"} * 2 + 1) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255
+        ENDIF
+    NEXT o
+    DIM leg = INT(walked / doc{"tile_w"} * 3) MOD 2
+    x = INT(feet[0] - cam_x)
+    y = INT(feet[1] - cam_y)
+    RECT x - 5 * u, y - 16 * u, 10 * u, 8 * u, TRUE, 40, 26, 24
+    RECT x - 6 * u, y - 9 * u, 12 * u, 7 * u, TRUE, 40, 26, 24
+    RECT x - 4 * u, y - 3 * u, 3 * u, (3 - leg) * u, TRUE, 50, 50, 90
+    RECT x + 1 * u, y - 3 * u, 3 * u, (2 + leg) * u, TRUE, 50, 50, 90
+    RECT x - 5 * u, y - 8 * u, 10 * u, 5 * u, TRUE, 214, 66, 60
+    RECT x - 4 * u, y - 15 * u, 8 * u, 6 * u, TRUE, 244, 200, 160
+    RECT x - 4 * u, y - 15 * u, 8 * u, 2 * u, TRUE, 110, 66, 40
+    RECT x + (look * 2 - 1) * u, y - 12 * u, 2 * u, 2 * u, TRUE, 30, 30, 40
 ENDSUB
 
 ' ---- input ----
@@ -403,13 +2975,13 @@ DIM slot = 0
 DIM running = TRUE
 
 SUB OnDown(info)
-    PUSH(inbox[slot], ["down", GFX.MOUSEX(), GFX.MOUSEY(), info[0]{"button"}])
+    PUSH(inbox[slot], ["down", info[0]{"x"}, info[0]{"y"}, info[0]{"button"}])
 ENDSUB
 SUB OnMove(info)
-    PUSH(inbox[slot], ["move", GFX.MOUSEX(), GFX.MOUSEY()])
+    PUSH(inbox[slot], ["move", info[0]{"x"}, info[0]{"y"}])
 ENDSUB
 SUB OnUp(info)
-    PUSH(inbox[slot], ["up", GFX.MOUSEX(), GFX.MOUSEY()])
+    PUSH(inbox[slot], ["up", info[0]{"x"}, info[0]{"y"}])
 ENDSUB
 SUB OnKey(info)
     PUSH(inbox[slot], ["key", info[0]{"key"}, GFX.KEYSTATE("Left Ctrl") ORELSE GFX.KEYSTATE("Right Ctrl")])
@@ -418,10 +2990,28 @@ SUB OnQuit(info)
     running = FALSE
 ENDSUB
 
-DIM dialog$ = ""              ' "new", "size", "tiles", "open", "save", "close" or none
+' What is open lies over the map: while a menu or a dialog is there, no press
+' reaches what is below. held$ says what the pressed button moves until it
+' is let go: paint, pan, pan_side, mini, pick, solid, bar_v, bar_h, bar_list, pad,
+' frame, move, object, area, or nothing.
+DIM dialog$ = ""
+DIM menu$ = ""
+DIM menu_box = [0, 0, 0, 0]
+DIM held$ = ""
+DIM last_x = 0
+DIM last_y = 0
 DIM after_save$ = ""          ' what waits until the file is saved
-DIM show_grid = TRUE
-DIM pick_row = 0              ' the first row of tiles shown on the right
+DIM show_grid = FALSE
+DIM show_solids = FALSE
+DIM show_objects = TRUE
+DIM tab$ = "Tiles"            ' Tiles, Terrain, Stamps or Mix
+DIM group_no = 0              ' 0 shows the whole set
+DIM pick_row = 0              ' the first row and column of the set in sight
+DIM pick_col = 0
+DIM pick_large = FALSE
+DIM solid_mode = FALSE        ' a press on a tile marks it as solid
+DIM solid_way = TRUE
+DIM list_row = 0
 
 FUNC CellX(x)
     RETURN FLOOR((cam_x + (x - VIEW_X) / zoom) / doc{"tile_w"})
@@ -431,33 +3021,313 @@ FUNC CellY(y)
     RETURN FLOOR((cam_y + (y - VIEW_Y) / zoom) / doc{"tile_h"})
 ENDFUNC
 
-FUNC InMap(x, y)
-    IF x < VIEW_X ORELSE y < VIEW_Y ORELSE x >= VIEW_X + VIEW_W ORELSE y >= VIEW_Y + VIEW_H THEN RETURN FALSE
-    RETURN CellX(x) < doc{"cols"} ANDALSO CellY(y) < doc{"rows"}
+FUNC InBox(x, y, box)
+    RETURN x >= box[0] ANDALSO y >= box[1] ANDALSO x < box[2] ANDALSO y < box[3]
 ENDFUNC
 
+FUNC InView(x, y)
+    RETURN InBox(x, y, [VIEW_X, VIEW_Y, VIEW_X + VIEW_W, VIEW_Y + VIEW_H])
+ENDFUNC
+
+FUNC InMap(x, y)
+    RETURN InView(x, y) ANDALSO CellX(x) < doc{"cols"} ANDALSO CellY(y) < doc{"rows"}
+ENDFUNC
+
+' ---- the picture of the set on the right ----
+
+' Pixels of a tile there: 32 when the set is narrow or shown large.
+FUNC PickCell()
+    IF pick_large ORELSE TileCols() <= 8 THEN RETURN 32
+    RETURN 16
+ENDFUNC
+
+FUNC PickCols()
+    RETURN MIN([TileCols(), INT(SIDE_W / PickCell())])
+ENDFUNC
+
+' The rows of the chosen group as [first row, how many].
+FUNC GroupRows()
+    IF group_no = 0 ORELSE group_no > LEN(kit{"groups"}) THEN RETURN [0, TileRows()]
+    DIM g = kit{"groups"}[group_no - 1]
+    DIM r0 = INT((g{"first"} - 1) / TileCols())
+    RETURN [r0, INT((g{"first"} + g{"count"} - 2) / TileCols()) - r0 + 1]
+ENDFUNC
+
+FUNC PickRows()
+    RETURN INT(PICK_H / PickCell())
+ENDFUNC
+
+SUB ClampPick()
+    pick_row = CLAMP(pick_row, 0, MAX([0, GroupRows()[1] - PickRows()]))
+    pick_col = CLAMP(pick_col, 0, MAX([0, TileCols() - PickCols()]))
+ENDSUB
+
+SUB ChooseGroup(n)
+    group_no = Wrapped(n, LEN(kit{"groups"}) + 1)
+    pick_row = 0
+    pick_col = 0
+ENDSUB
+
+' The column and row of the set under a point, kept inside what is in sight.
+FUNC PickAtPoint(x, y)
+    DIM c = CLAMP(INT((x - SIDE_X) / PickCell()), 0, PickCols() - 1) + pick_col
+    DIM r = CLAMP(INT((y - PICK_Y) / PickCell()), 0, MIN([PickRows(), GroupRows()[1]]) - 1) + pick_row + GroupRows()[0]
+    RETURN [c, MIN([r, TileRows() - 1])]
+ENDFUNC
+
+FUNC PickedTile(x, y)
+    DIM at = PickAtPoint(x, y)
+    RETURN at[1] * TileCols() + at[0] + 1
+ENDFUNC
+
+' ---- lists on the right ----
+
+FUNC ListItems()
+    IF tab$ = "Terrain" THEN RETURN kit{"terrains"}
+    IF tab$ = "Stamps" THEN RETURN AllStamps()
+    RETURN AllMixes()
+ENDFUNC
+
+FUNC ListRows()
+    RETURN CEIL(LEN(ListItems()) / 2)
+ENDFUNC
+
+SUB ChooseItem(k)
+    IF k < 0 ORELSE k >= LEN(ListItems()) THEN EXITSUB
+    SWITCH tab$
+        CASE "Terrain"
+            brush$ = "terrain"
+            terrain_no = k
+            IF (kit{"terrains"}[k]{"outside"} ?? 0) = 0 THEN LeaveGround
+        CASE "Stamps"
+            brush$ = "stamp"
+            stamp_no = k
+            tool = 0
+            LeaveGround
+        CASE "Mix"
+            brush$ = "mix"
+            mix_no = k
+    ENDSWITCH
+    IF tool > 2 THEN tool = 0
+ENDSUB
+
+' ---- presses ----
+
+FUNC PadCentre()
+    RETURN [VIEW_X + VIEW_W - 74, VIEW_Y + VIEW_H - 74]
+ENDFUNC
+
+SUB PushPad(x, y)
+    DIM c = PadCentre()
+    DIM dx = x - c[0]
+    DIM dy = y - c[1]
+    pad_way = [IIF(ABS(dx) > 12 ANDALSO ABS(dx) * 2 > ABS(dy), SGN(dx), 0), IIF(ABS(dy) > 12 ANDALSO ABS(dy) * 2 > ABS(dx), SGN(dy), 0)]
+ENDSUB
+
 SUB Press(x, y, button)
-    IF InMap(x, y) THEN
-        IF button <> 1 ORELSE tool = 5 THEN
-            panning = TRUE
-            last_x = x
-            last_y = y
-        ELSE
-            StrokeStart(CellX(x), CellY(y))
+    held$ = ""
+    last_x = x
+    last_y = y
+    IF walking THEN
+        DIM pad = PadCentre()
+        IF InBox(x, y, [pad[0] - 66, pad[1] - 66, pad[0] + 66, pad[1] + 66]) THEN
+            held$ = "pad"
+            PushPad(x, y)
         ENDIF
         EXITSUB
     ENDIF
-    IF x >= PICK_X ANDALSO x < PICK_X + PICK_COLS * PICK_CELL ANDALSO y >= PICK_Y ANDALSO y < PICK_Y + PICK_ROWS * PICK_CELL THEN
-        DIM hit = (INT((y - PICK_Y) / PICK_CELL) + pick_row) * PICK_COLS + INT((x - PICK_X) / PICK_CELL) + 1
-        IF hit > TileCount() THEN EXITSUB
-        tile = hit
-        IF tool > 2 THEN tool = 0
+    IF InView(x, y) THEN
+        IF button <> 1 ORELSE tool = 5 THEN
+            held$ = "pan"
+        ELSEIF InMap(x, y) THEN
+            PressMap(CellX(x), CellY(y))
+        ENDIF
+        EXITSUB
     ENDIF
+    IF InBox(x, y, [MiniX(), MINI_Y, MiniX() + doc{"cols"} * mini_size, MINI_Y + doc{"rows"} * mini_size]) THEN
+        held$ = "mini"
+        LookFromMini(x, y)
+        EXITSUB
+    ENDIF
+    IF tab$ = "Tiles" THEN
+        IF InBox(x, y, [SIDE_X, PICK_Y, SIDE_X + PickCols() * PickCell(), PICK_Y + MIN([PickRows(), GroupRows()[1]]) * PickCell()]) THEN
+            PressPicker(x, y)
+        ELSEIF InBox(x, y, [SIDE_X + SIDE_W, PICK_Y, WIN_W, PICK_Y + PICK_H]) THEN
+            held$ = "bar_v"
+            DragBar(x, y)
+        ELSEIF PickCols() < TileCols() ANDALSO InBox(x, y, [SIDE_X, PICK_Y + PICK_H, SIDE_X + SIDE_W, PICK_Y + PICK_H + 16]) THEN
+            held$ = "bar_h"
+            DragBar(x, y)
+        ENDIF
+    ELSE
+        IF InBox(x, y, [SIDE_X, LIST_Y, SIDE_X + SIDE_W, LIST_Y + LIST_ROWS * LIST_H]) THEN
+            IF tool = 5 THEN
+                held$ = "pan_side"
+                EXITSUB
+            ENDIF
+            ChooseItem((INT((y - LIST_Y) / LIST_H) + list_row) * 2 + INT((x - SIDE_X) / (SIDE_W / 2)))
+        ELSEIF InBox(x, y, [SIDE_X + SIDE_W, LIST_Y, WIN_W, LIST_Y + LIST_ROWS * LIST_H]) THEN
+            held$ = "bar_list"
+            DragBar(x, y)
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB PressPicker(x, y)
+    IF tool = 5 ANDALSO NOT solid_mode THEN
+        held$ = "pan_side"
+        EXITSUB
+    ENDIF
+    DIM at = PickAtPoint(x, y)
+    IF solid_mode THEN
+        solid_way = solid_of[PickedTile(x, y)] = 0
+        Remember([])
+        held$ = "solid"
+        SetSolid([PickedTile(x, y)], solid_way)
+        EXITSUB
+    ENDIF
+    held$ = "pick"
+    ChooseTile(PickedTile(x, y))
+    IF tool > 2 THEN tool = 0
+ENDSUB
+
+SUB PressMap(c, r)
+    from_c = c
+    from_r = r
+    last_c = c
+    last_r = r
+    IF tool = 6 THEN
+        IF pasting THEN
+            PasteAt(c, r)
+        ELSEIF LEN(chosen_cells) > 0 ANDALSO InBox(c, r, [chosen_cells[0], chosen_cells[1], chosen_cells[2] + 1, chosen_cells[3] + 1]) THEN
+            held$ = "move"
+        ELSE
+            held$ = "frame"
+            chosen_cells = [c, r, c, r]
+        ENDIF
+        EXITSUB
+    ENDIF
+    IF tool = 7 THEN
+        DIM hit = ObjectAt(c, r)
+        IF hit >= 0 THEN
+            object_no = hit
+            held$ = "object"
+        ELSE
+            object_no = -1
+            held$ = "area"
+        ENDIF
+        EXITSUB
+    ENDIF
+    held$ = "paint"
+    IF NOT shown_layers[layer_no] ANDALSO tool <> 4 THEN note$ = "The layer " + doc{"layers"}[layer_no]{"name"} + " is hidden"
+    StrokeStart(c, r)
+ENDSUB
+
+SUB LookFromMini(x, y)
+    LookAt((x - MiniX()) / mini_size * doc{"tile_w"}, (y - MINI_Y) / mini_size * doc{"tile_h"})
+ENDSUB
+
+' Puts the middle of the grip of a scroll bar under the pointer.
+SUB DragBar(x, y)
+    SWITCH held$
+        CASE "bar_v"
+            pick_row = INT((y - PICK_Y) / PICK_H * GroupRows()[1] - PickRows() / 2 + 0.5)
+        CASE "bar_h"
+            pick_col = INT((x - SIDE_X) / SIDE_W * TileCols() - PickCols() / 2 + 0.5)
+        CASE "bar_list"
+            list_row = CLAMP(INT((y - LIST_Y) / (LIST_ROWS * LIST_H) * ListRows() - LIST_ROWS / 2 + 0.5), 0, MAX([0, ListRows() - LIST_ROWS]))
+    ENDSWITCH
+    ClampPick
+ENDSUB
+
+SUB Drag(x, y)
+    DIM c = CLAMP(CellX(x), 0, doc{"cols"} - 1)
+    DIM r = CLAMP(CellY(y), 0, doc{"rows"} - 1)
+    SWITCH held$
+        CASE "paint"
+            StrokeMove(CellX(x), CellY(y))
+        CASE "pan"
+            DIM dx = INT((last_x - x) / zoom)
+            DIM dy = INT((last_y - y) / zoom)
+            Scroll(dx, dy)
+            last_x = last_x - dx * zoom
+            last_y = last_y - dy * zoom
+        CASE "pan_side"
+            DIM size = IIF(tab$ = "Tiles", PickCell(), LIST_H)
+            DIM by_c = INT((last_x - x) / size)
+            DIM by_r = INT((last_y - y) / size)
+            last_x = last_x - by_c * size
+            last_y = last_y - by_r * size
+            IF tab$ = "Tiles" THEN
+                pick_col = pick_col + by_c
+                pick_row = pick_row + by_r
+                ClampPick
+            ELSE
+                list_row = CLAMP(list_row + by_r, 0, MAX([0, ListRows() - LIST_ROWS]))
+            ENDIF
+        CASE "mini"
+            LookFromMini(x, y)
+        CASE "pick"
+            DIM at = PickAtPoint(x, y)
+            DIM first = [(tile - 1) MOD TileCols(), INT((tile - 1) / TileCols())]
+            marked = [MIN([first[0], at[0]]), MIN([first[1], at[1]]), MAX([first[0], at[0]]), MAX([first[1], at[1]])]
+        CASE "solid"
+            SetSolid([PickedTile(x, y)], solid_way)
+        CASE "bar_v", "bar_h", "bar_list"
+            DragBar(x, y)
+        CASE "pad"
+            PushPad(x, y)
+        CASE "frame"
+            chosen_cells = BoxOf(from_c, from_r, c, r, doc{"cols"}, doc{"rows"})
+        CASE "move", "object", "area"
+            last_c = c
+            last_r = r
+    ENDSWITCH
+ENDSUB
+
+SUB LetGo(x, y)
+    SWITCH held$
+        CASE "paint"
+            StrokeEnd(CellX(x), CellY(y))
+        CASE "move"
+            MoveCells(last_c - from_c, last_r - from_r)
+        CASE "object"
+            MoveObject(last_c - from_c, last_r - from_r)
+        CASE "area"
+            AddObject(object_kinds[object_kind], from_c, from_r, last_c, last_r)
+        CASE "pad"
+            pad_way = [0, 0]
+    ENDSWITCH
+    held$ = ""
+ENDSUB
+
+SUB ChooseTool(k)
+    tool = k
+    pasting = FALSE
+    IF k = 7 THEN show_objects = TRUE
+ENDSUB
+
+SUB StartPaste()
+    IF ISNONE(clip{"cols"}) THEN
+        note$ = "Nothing is copied yet"
+        EXITSUB
+    ENDIF
+    tool = 6
+    pasting = TRUE
+    note$ = "Press where the copy goes"
 ENDSUB
 
 SUB KeyPress(key$, ctrl)
     IF dialog$ <> "" THEN
-        IF key$ = "Escape" THEN dialog$ = ""
+        IF key$ = "Escape" THEN CloseDialog
+        EXITSUB
+    ENDIF
+    IF menu$ <> "" THEN
+        IF key$ = "Escape" THEN menu$ = ""
+        EXITSUB
+    ENDIF
+    IF walking THEN
+        IF key$ = "Escape" ORELSE key$ = "W" THEN StopWalk
         EXITSUB
     ENDIF
     IF ctrl THEN
@@ -468,11 +3338,17 @@ SUB KeyPress(key$, ctrl)
                 Redo
             CASE "S"
                 AskSave
+            CASE "C"
+                CopyCells
+            CASE "X"
+                CutCells
+            CASE "V"
+                StartPaste
         ENDSWITCH
         EXITSUB
     ENDIF
     DIM picked = FIND_IN_ARRAY(tool_keys, key$)
-    IF picked >= 0 THEN tool = picked
+    IF picked >= 0 THEN ChooseTool(picked)
     SWITCH key$
         CASE "Escape"
             AskClose
@@ -480,8 +3356,15 @@ SUB KeyPress(key$, ctrl)
             SetZoom(zoom + 1)
         CASE "-", "Keypad -"
             SetZoom(zoom - 1)
-        CASE "1", "2", "3", "4"
-            IF VAL(key$) <= LEN(doc{"layers"}) THEN layer_no = VAL(key$) - 1
+        CASE "G"
+            show_grid = NOT show_grid
+        CASE "W"
+            StartWalk
+        CASE "Delete"
+            IF tool = 7 THEN DeleteObject
+            IF tool = 6 THEN ClearCells
+        CASE "1", "2", "3", "4", "5", "6", "7", "8"
+            IF VAL(key$) <= LayerCount() THEN layer_no = VAL(key$) - 1
     ENDSWITCH
 ENDSUB
 
@@ -492,31 +3375,34 @@ SUB ReadInput()
     FOR EACH e IN taken
         SWITCH e[0]
             CASE "down"
-                IF dialog$ = "" ANDALSO NOT drawing THEN Press(e[1], e[2], e[3])
-            CASE "move"
-                IF drawing THEN StrokeMove(CellX(e[1]), CellY(e[2]))
-                IF panning THEN
-                    DIM dx = INT((last_x - e[1]) / zoom)
-                    DIM dy = INT((last_y - e[2]) / zoom)
-                    Scroll(dx, dy)
-                    last_x = last_x - dx * zoom
-                    last_y = last_y - dy * zoom
+                IF held$ = "" ANDALSO dialog$ = "" THEN
+                    IF menu$ = "" THEN
+                        Press(e[1], e[2], e[3])
+                    ELSEIF NOT InBox(e[1], e[2], menu_box) ANDALSO NOT OnMenuButton(e[1], e[2]) THEN
+                        menu$ = ""
+                    ENDIF
                 ENDIF
+            CASE "move"
+                Drag(e[1], e[2])
             CASE "up"
-                StrokeEnd(CellX(e[1]), CellY(e[2]))
-                panning = FALSE
+                LetGo(e[1], e[2])
             CASE "key"
-                IF NOT drawing THEN KeyPress(e[1], e[2])
+                IF held$ = "" ORELSE walking THEN KeyPress(e[1], e[2])
         ENDSWITCH
     NEXT e
     inbox[1 - slot] = []
-    IF dialog$ <> "" THEN EXITSUB
+    IF dialog$ <> "" ORELSE walking THEN EXITSUB
     DIM across = IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0)
     DIM down = IIF(GFX.KEYSTATE("Down"), 1, 0) - IIF(GFX.KEYSTATE("Up"), 1, 0)
     IF across <> 0 ORELSE down <> 0 THEN Scroll(across * 6, down * 6)
 ENDSUB
 
-' ---- files and dialogs ----
+' The buttons that open a menu close it themselves.
+FUNC OnMenuButton(x, y)
+    RETURN (y < 34 ANDALSO x < 276) ORELSE (menu$ = "Groups" ANDALSO InBox(x, y, [SIDE_X, 66, WIN_W, 96]))
+ENDFUNC
+
+' ---- files ----
 
 DIM ui = 1                    ' window pixels per drawing unit, for GUI sizes
 DIM typed$ = ""
@@ -524,26 +3410,49 @@ DIM names = []
 DIM pick_file = 0
 DIM ask_w = 40
 DIM ask_h = 30
+DIM ask_set$ = ""
+
+SUB OpenDialog(name$)
+    menu$ = ""
+    typed$ = ""
+    touched = FALSE
+    dialog$ = name$
+ENDSUB
+
+SUB CloseDialog()
+    dialog$ = ""
+    after_save$ = ""
+ENDSUB
 
 SUB AskSave()
     IF file$ <> "" THEN
         SaveNow(file$)
     ELSE
+        OpenDialog("save")
         typed$ = "map"
-        dialog$ = "save"
     ENDIF
 ENDSUB
 
 SUB AskClose()
     IF dirty THEN
-        dialog$ = "close"
+        OpenDialog("close")
     ELSE
         running = FALSE
     ENDIF
 ENDSUB
 
+' Puts the tile set and its notes beside the map when they lie elsewhere.
+SUB BringSet()
+    DIM goal$ = home$ + PATH.BASENAME$(set_path$)
+    IF set_path$ = "" ORELSE set_path$ = goal$ THEN EXITSUB
+    IF NOT FILE.EXISTS(goal$) THEN FILE.COPY(set_path$, goal$)
+    IF FILE.EXISTS(NotesPath$(set_path$)) ANDALSO NOT FILE.EXISTS(NotesPath$(goal$)) THEN FILE.COPY(NotesPath$(set_path$), NotesPath$(goal$))
+    set_path$ = goal$
+ENDSUB
+
 SUB SaveNow(name$)
     TRY
+        BringSet
         TXTWRITER home$ + name$, JSON.STRINGIFY$(doc)
         file$ = name$
         dirty = FALSE
@@ -555,6 +3464,51 @@ SUB SaveNow(name$)
     after_save$ = ""
 ENDSUB
 
+SUB ExportProgram(name$)
+    TRY
+        BringSet
+        TXTWRITER home$ + name$, ProgramText$(LEFT$(name$, LEN(name$) - 4))
+        note$ = "Program " + home$ + name$
+    CATCH
+        note$ = "Not written: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+' Draws the shown layers of the whole map into one picture and saves it.
+SUB ExportPicture(name$)
+    DIM k = 0
+    DIM w = doc{"cols"} * doc{"tile_w"}
+    DIM h = doc{"rows"} * doc{"tile_h"}
+    DIM img = -1
+    DIM sheet = -1
+    TRY
+        img = GFX.NEWTARGET(w, h, FALSE)
+        FOR k = 0 TO LayerCount() - 1
+            IF shown_layers[k] THEN
+                TILEMAP.CREATE "all", sheet_img, doc{"layers"}[k]{"data"}, doc{"tile_w"}, doc{"tile_h"}
+                IF doc{"layers"}[k]{"alpha"} >= 255 THEN
+                    GFX.TARGET img
+                    TILEMAP.DRAW "all", 0, 0
+                ELSE
+                    IF sheet < 0 THEN sheet = GFX.NEWTARGET(w, h, FALSE)
+                    GFX.TARGET sheet, TRUE
+                    TILEMAP.DRAW "all", 0, 0
+                    GFX.TARGET img
+                    GFX.DRAWQUAD(sheet, [0, w, w, 0], [0, 0, h, h], doc{"layers"}[k]{"alpha"}, "BLEND", 1)
+                ENDIF
+            ENDIF
+        NEXT k
+        GFX.TARGET
+        GFX.SAVE_IMAGE(img, home$ + name$)
+        note$ = "Picture " + home$ + name$
+    CATCH
+        note$ = "No picture: " + ERRMSG$
+    ENDTRY
+    GFX.TARGET
+    IF img >= 0 THEN GFX.FREEIMAGE(img)
+    IF sheet >= 0 THEN GFX.FREEIMAGE(sheet)
+ENDSUB
+
 FUNC IsMapFile(path$)
     TRY
         RETURN (JSON.PARSE(TXTREADER$(path$)){"format"} ?? "") = "jdbasic-tilemap"
@@ -563,18 +3517,35 @@ FUNC IsMapFile(path$)
     ENDTRY
 ENDFUNC
 
-SUB ListFiles(pattern$, maps_only)
-    DIM found = FILE.LIST(home$ + pattern$)
+SUB ListMaps()
     DIM f$ = ""
     names = []
-    FOR EACH f$ IN found
-        IF NOT maps_only ORELSE IsMapFile(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
+    FOR EACH f$ IN FILE.LIST(home$ + "*.json")
+        IF IsMapFile(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
     NEXT f$
+    IF LEN(names) > 1 THEN names = SORT(names)
     pick_file = 0
 ENDSUB
 
+' All pictures that can be a tile set, the ready sets first.
+SUB ListSets()
+    DIM folder$ = ""
+    DIM f$ = ""
+    names = []
+    FOR EACH f$ IN ["outdoor.png", "indoor.png"]
+        IF FindFile$(f$) <> "" THEN PUSH(names, f$)
+    NEXT f$
+    FOR EACH folder$ IN set_folders
+        FOR EACH f$ IN FILE.LIST(folder$ + "*.png")
+            IF FIND_IN_ARRAY(names, PATH.BASENAME$(f$)) < 0 THEN PUSH(names, PATH.BASENAME$(f$))
+        NEXT f$
+    NEXT folder$
+    IF FIND_IN_ARRAY(names, "tiles.png") < 0 THEN PUSH(names, "tiles.png")
+    pick_file = MAX([0, FIND_IN_ARRAY(names, doc{"tileset"})])
+ENDSUB
+
 SUB OpenNow()
-    dialog$ = ""
+    CloseDialog
     TRY
         DIM d = DocFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file])))
         note$ = "Opened " + names[pick_file]
@@ -584,245 +3555,1117 @@ SUB OpenNow()
     ENDTRY
 ENDSUB
 
-' The size of a tile from the notes the sprite editor writes beside a sheet.
+' The size of a tile from the notes beside a picture: those of a tile set or
+' those the sprite editor writes.
 SUB LookUpTileSize()
-    DIM notes_file$ = home$ + LEFT$(names[pick_file], LEN(names[pick_file]) - 4) + ".json"
+    DIM notes_file$ = FindFile$(NotesPath$(names[pick_file]))
     ask_w = 16
     ask_h = 16
-    IF NOT FILE.EXISTS(notes_file$) THEN EXITSUB
+    IF notes_file$ = "" THEN EXITSUB
     TRY
         DIM notes = JSON.PARSE(TXTREADER$(notes_file$))
-        ask_w = CLAMP(notes{"frame_w"} ?? 16, 1, 64)
-        ask_h = CLAMP(notes{"frame_h"} ?? 16, 1, 64)
+        ask_w = CLAMP(notes{"tile_w"} ?? notes{"frame_w"} ?? 16, 1, 64)
+        ask_h = CLAMP(notes{"tile_h"} ?? notes{"frame_h"} ?? 16, 1, 64)
     CATCH
     ENDTRY
 ENDSUB
 
+' A map takes over which tiles of its set are solid and which move.
+SUB TakeFromSet()
+    doc{"solid"} = kit{"solid"} ?? []
+    doc{"anims"} = kit{"anims"} ?? []
+    TakeSolids
+    MapReplaced
+ENDSUB
+
 SUB UseTiles()
-    dialog$ = ""
-    Remember
+    CloseDialog
+    Remember([])
     doc{"tileset"} = names[pick_file]
     doc{"tile_w"} = ask_w
     doc{"tile_h"} = ask_h
-    pick_row = 0
     TRY
         LoadTiles
+        TakeFromSet
         note$ = STR$(TileCount()) + " tiles from " + names[pick_file]
     CATCH
         note$ = "Not loaded: " + ERRMSG$
         Undo
     ENDTRY
-    RefreshMaps
     Scroll(0, 0)
 ENDSUB
 
-SUB DrawDialog()
-    DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS")
-    DIM titles = {"new": "New map", "size": "Size of the map", "tiles": "Tile set from a PNG", "open": "Open a map", "save": "Save the map", "close": "Unsaved work"}
-    DIM shown$ = dialog$
-    IF GUI.BEGIN(titles{shown$} + "##" + shown$, 300 * ui, 130 * ui, 320 * ui, 300 * ui, flags) THEN
-        SWITCH shown$
-            CASE "new", "size"
-                ask_w = CLAMP(GUI.INPUT_INT("Columns", ask_w), 1, MAX_SIDE)
-                ask_h = CLAMP(GUI.INPUT_INT("Rows", ask_h), 1, MAX_SIDE)
-                IF shown$ = "new" ANDALSO dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
-                IF shown$ = "size" THEN GUI.TEXT_WRAPPED("A smaller size cuts the map at the right and at the bottom.")
-                IF GUI.BUTTON("OK", 90 * ui, 26 * ui) THEN
-                    dialog$ = ""
-                    IF shown$ = "new" THEN
-                        note$ = "A new map"
-                        StartDoc(NewDoc(ask_w, ask_h, doc{"tileset"}, doc{"tile_w"}, doc{"tile_h"}), "")
-                    ELSE
-                        ResizeMap(ask_w, ask_h)
-                    ENDIF
-                    Scroll(0, 0)
-                ENDIF
-                GUI.SAME_LINE
-            CASE "open", "tiles"
-                IF LEN(names) = 0 THEN
-                    GUI.TEXT_WRAPPED(IIF(shown$ = "open", "There is no saved map yet.", "There is no PNG yet. Make one with the sprite editor."))
-                ELSE
-                    DIM was = pick_file
-                    GUI.SET_NEXT_ITEM_WIDTH(300 * ui)
-                    pick_file = GUI.LISTBOX("##files", pick_file, names, 6)
-                    IF shown$ = "tiles" THEN
-                        IF was <> pick_file THEN LookUpTileSize
-                        ask_w = CLAMP(GUI.INPUT_INT("Tile width", ask_w), 1, 64)
-                        ask_h = CLAMP(GUI.INPUT_INT("Tile height", ask_h), 1, 64)
-                        IF GUI.BUTTON("Use it", 90 * ui, 26 * ui) THEN UseTiles
-                    ELSE
-                        IF dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
-                        IF GUI.BUTTON("Open", 90 * ui, 26 * ui) THEN OpenNow
-                    ENDIF
-                    GUI.SAME_LINE
-                ENDIF
-            CASE "save"
-                typed$ = GUI.INPUT$("Name", typed$)
-                DIM name$ = CleanName$(typed$, ".json")
-                GUI.TEXT_WRAPPED("File: " + home$ + name$)
-                IF FILE.EXISTS(home$ + name$) THEN GUI.TEXT_WRAPPED("It exists already and will be replaced.")
-                IF GUI.BUTTON("Save", 90 * ui, 26 * ui) THEN
-                    dialog$ = ""
-                    SaveNow(name$)
-                ENDIF
-                GUI.SAME_LINE
-            CASE "close"
-                GUI.TEXT_WRAPPED("The map has changes that are not saved.")
-                IF GUI.BUTTON("Save", 90 * ui, 26 * ui) THEN
-                    after_save$ = "close"
-                    dialog$ = ""
-                    AskSave
-                ENDIF
-                GUI.SAME_LINE
-                IF GUI.BUTTON("Do not save", 100 * ui, 26 * ui) THEN running = FALSE
-                GUI.SAME_LINE
-        ENDSWITCH
-        IF GUI.BUTTON("Cancel", 80 * ui, 26 * ui) THEN
-            dialog$ = ""
-            after_save$ = ""
-        ENDIF
-    ENDIF
-    GUI.END
+' An empty map with a tile set of 16 x 16; the ground is covered when the set
+' has a mix for it.
+SUB NewMap(cols, rows, tileset$)
+    DIM same = tileset$ = doc{"tileset"}
+    StartDoc(NewDoc(cols, rows, tileset$, IIF(same, doc{"tile_w"}, 16), IIF(same, doc{"tile_h"}, 16)), "")
+    TakeFromSet
+    IF LEN(kit{"random"}) > 0 THEN PaintBox(doc{"layers"}[0]{"data"}, 0, 0, cols - 1, rows - 1, MixInk(kit{"random"}[0]))
+    MapReplaced
+    note$ = "A new map"
 ENDSUB
 
 ' ---- the window ----
 
 FUNC PanelFlags()
-    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOBRINGTOFRONTONFOCUS") + GUI.FLAG("NONAV")
+    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NONAV") + GUI.FLAG("NOSCROLLBAR")
 ENDFUNC
 
-' A button of the left panel, two in a row; lit when it is the one in use.
-FUNC PanelButton(label$, beside, lit, tip$)
-    IF beside THEN GUI.SAME_LINE
+' A button at a place of the window; lit when it is the one in use.
+FUNC PlainBtn(label$, x, y, w, h, lit, tip$)
+    GUI.SET_CURSOR_SCREEN_POS(x * ui, y * ui)
     IF lit THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
-    DIM hit = GUI.BUTTON(label$, 84 * ui, 23 * ui)
+    DIM hit = GUI.BUTTON(label$, w * ui, h * ui)
     IF lit THEN GUI.POP_STYLE_COLOR(1)
-    IF tip$ <> "" THEN GUI.TOOLTIP(tip$)
-    RETURN hit ANDALSO dialog$ = ""
+    IF tip$ <> "" ANDALSO menu$ = "" ANDALSO dialog$ = "" THEN GUI.TOOLTIP(tip$)
+    RETURN hit
 ENDFUNC
 
-SUB ToolPanel()
+' The same for the buttons that rest while a dialog, a menu or the walk is on.
+FUNC Btn(label$, x, y, w, h, lit, tip$)
+    DIM hit = PlainBtn(label$, x, y, w, h, lit, tip$)
+    RETURN hit ANDALSO dialog$ = "" ANDALSO menu$ = "" ANDALSO NOT walking
+ENDFUNC
+
+SUB Label(x, y, text$)
+    GUI.SET_CURSOR_SCREEN_POS(x * ui, y * ui)
+    GUI.TEXT(text$)
+ENDSUB
+
+FUNC Short$(text$, n)
+    IF LEN(text$) <= n THEN RETURN text$
+    RETURN LEFT$(text$, n - 2) + ".."
+ENDFUNC
+
+DIM menus = {"File": [["New map ...", "new"], ["Open ...", "open"], ["Save", "save", "Ctrl+S"], ["Save as ...", "save_as"], ["Export program ...", "program"], ["Export picture ...", "picture"], ["Close", "close", "Esc"]], _
+    "Edit": [["Undo", "undo", "Ctrl+Z"], ["Redo", "redo", "Ctrl+Y"], ["Copy", "copy", "Ctrl+C"], ["Cut", "cut", "Ctrl+X"], ["Paste", "paste", "Ctrl+V"], ["Select all", "all"], ["Select nothing", "nothing"], ["Selection to stamp", "stamp"]], _
+    "Map": [["Size ...", "size"], ["Tile set ...", "tiles"], ["Layer ...", "layer"], ["Empty this layer", "clear_layer"], ["Moving tile ...", "anim"], ["Walk through it", "walk", "W"]], _
+    "Make": [["Island ...", "make0"], ["Forest ...", "make1"], ["Cave ...", "make2"], ["Dungeon ...", "make3"], ["House ...", "make4"]], _
+    "View": [["Grid", "grid", "G"], ["Solid tiles", "solids"], ["Objects", "objects"], ["Zoom in", "zoom_in", "+"], ["Zoom out", "zoom_out", "-"], ["Go to the start", "to_start"]]}
+DIM menu_order = ["File", "Edit", "Map", "Make", "View"]
+
+SUB ToggleMenu(name$, x, y, w, n)
+    IF menu$ = name$ THEN
+        menu$ = ""
+    ELSE
+        menu$ = name$
+        menu_box = [x, y, x + w, y + n * 30 + 12]
+    ENDIF
+ENDSUB
+
+SUB TopBar()
     DIM k = 0
-    IF GUI.BEGIN("##tools", 0, 0, 192 * ui, WIN_H * ui, PanelFlags()) THEN
-        GUI.SEPARATOR_TEXT("Tool")
-        FOR k = 0 TO LEN(tool_names) - 1
-            IF PanelButton(tool_names[k], k MOD 2 = 1, tool = k, "Key " + tool_keys[k]) THEN tool = k
-        NEXT k
-        IF PanelButton("Undo", FALSE, FALSE, "Ctrl+Z") THEN Undo
-        IF PanelButton("Redo", TRUE, FALSE, "Ctrl+Y") THEN Redo
-        GUI.SEPARATOR_TEXT("Layer")
-        FOR k = 0 TO LEN(doc{"layers"}) - 1
-            GUI.PUSH_ID(k)
-            IF PanelButton(doc{"layers"}[k]{"name"}, FALSE, k = layer_no, "Key " + STR$(k + 1)) THEN layer_no = k
-            GUI.SAME_LINE
-            DIM seen = GUI.CHECKBOX("show", shown_layers[k])
-            IF seen <> shown_layers[k] THEN
-                shown_layers[k] = seen
-                stale = TRUE
-            ENDIF
-            GUI.POP_ID
-        NEXT k
-        IF LEN(doc{"layers"}) < MAX_LAYERS THEN
-            IF PanelButton("Add layer", FALSE, FALSE, "") THEN AddLayer
+    FOR k = 0 TO LEN(menu_order) - 1
+        IF PlainBtn(menu_order[k] + "##menu", 4 + k * 54, 3, 51, 27, menu$ = menu_order[k], "") ANDALSO dialog$ = "" ANDALSO NOT walking THEN
+            ToggleMenu(menu_order[k], 4 + k * 54, 32, 210, LEN(menus{menu_order[k]}))
         ENDIF
-        GUI.SEPARATOR_TEXT("View")
-        IF PanelButton("Zoom -", FALSE, FALSE, "Key -") THEN SetZoom(zoom - 1)
-        IF PanelButton("Zoom +", TRUE, FALSE, "Key +") THEN SetZoom(zoom + 1)
-        show_grid = GUI.CHECKBOX("Grid", show_grid)
-        GUI.SEPARATOR_TEXT("File")
-        IF PanelButton("New", FALSE, FALSE, "") THEN
+    NEXT k
+    IF Btn("Undo", 286, 3, 50, 27, FALSE, "Ctrl+Z") THEN Undo
+    IF Btn("Redo", 339, 3, 50, 27, FALSE, "Ctrl+Y") THEN Redo
+    IF PlainBtn(IIF(walking, "Stop", "Walk"), 400, 3, 56, 27, walking, IIF(walking, "", "Walk through the map, key W")) ANDALSO dialog$ = "" ANDALSO menu$ = "" THEN
+        IF walking THEN
+            StopWalk
+        ELSE
+            StartWalk
+        ENDIF
+    ENDIF
+    Label(466, 9, Short$(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", ""), 18) + "  " + STR$(doc{"cols"}) + " x " + STR$(doc{"rows"}))
+    Label(SIDE_X, 9, Short$(note$, 38))
+ENDSUB
+
+SUB MenuDo(what$)
+    menu$ = ""
+    IF LEFT$(what$, 4) = "make" THEN
+        maker = VAL(MID$(what$, 4, 1))
+        ask_w = doc{"cols"}
+        ask_h = doc{"rows"}
+        OpenDialog("make")
+        EXITSUB
+    ENDIF
+    SWITCH what$
+        CASE "new"
             ask_w = doc{"cols"}
             ask_h = doc{"rows"}
-            dialog$ = "new"
-        ENDIF
-        IF PanelButton("Open", TRUE, FALSE, "") THEN
-            ListFiles("*.json", TRUE)
-            dialog$ = "open"
-        ENDIF
-        IF PanelButton("Save", FALSE, FALSE, "Ctrl+S") THEN AskSave
-        IF PanelButton("Save as", TRUE, FALSE, "") THEN
+            ask_set$ = doc{"tileset"}
+            ListSets
+            OpenDialog("new")
+        CASE "open"
+            ListMaps
+            OpenDialog("open")
+        CASE "save"
+            AskSave
+        CASE "save_as"
+            OpenDialog("save")
             typed$ = IIF(file$ = "", "map", file$)
-            dialog$ = "save"
-        ENDIF
-        IF PanelButton("Size", FALSE, FALSE, "") THEN
+        CASE "program", "picture"
+            OpenDialog(what$)
+            typed$ = IIF(file$ = "", "map", LEFT$(file$, LEN(file$) - 5)) + IIF(what$ = "program", "_walk", "_picture")
+        CASE "close"
+            AskClose
+        CASE "undo"
+            Undo
+        CASE "redo"
+            Redo
+        CASE "copy"
+            CopyCells
+        CASE "cut"
+            CutCells
+        CASE "paste"
+            StartPaste
+        CASE "all"
+            ChooseTool(6)
+            chosen_cells = AllCells()
+        CASE "nothing"
+            chosen_cells = []
+        CASE "stamp"
+            KeepAsStamp
+        CASE "size"
             ask_w = doc{"cols"}
             ask_h = doc{"rows"}
-            dialog$ = "size"
+            OpenDialog("size")
+        CASE "tiles"
+            ListSets
+            LookUpTileSize
+            OpenDialog("tiles")
+        CASE "layer"
+            OpenDialog("layer")
+        CASE "clear_layer"
+            ClearLayer
+        CASE "anim"
+            StartAnimDialog
+        CASE "walk"
+            StartWalk
+        CASE "grid"
+            show_grid = NOT show_grid
+        CASE "solids"
+            show_solids = NOT show_solids
+            stale = TRUE
+        CASE "objects"
+            show_objects = NOT show_objects
+        CASE "zoom_in"
+            SetZoom(zoom + 1)
+        CASE "zoom_out"
+            SetZoom(zoom - 1)
+        CASE "to_start"
+            GoToStart
+    ENDSWITCH
+ENDSUB
+
+SUB GoToStart()
+    DIM o = NONE
+    FOR EACH o IN doc{"objects"}
+        IF o{"kind"} = "start" THEN
+            LookAt(o{"x"}, o{"y"})
+            EXITSUB
         ENDIF
-        IF PanelButton("Close", TRUE, FALSE, "Esc") THEN AskClose
-        GUI.TEXT_WRAPPED(note$)
+    NEXT o
+    note$ = "The map has no start"
+ENDSUB
+
+FUNC MenuLit(what$)
+    IF what$ = "grid" THEN RETURN show_grid
+    IF what$ = "solids" THEN RETURN show_solids
+    IF what$ = "objects" THEN RETURN show_objects
+    RETURN FALSE
+ENDFUNC
+
+SUB DrawMenu()
+    DIM item = NONE
+    DIM k = 0
+    DIM shown$ = menu$
+    GUI.PUSH_STYLE_COLOR(GUI.COL("WINDOWBG"), [24, 26, 34, 255])
+    IF GUI.BEGIN("##menu_" + shown$ + STR$(menu_box[3]), menu_box[0] * ui, menu_box[1] * ui, (menu_box[2] - menu_box[0]) * ui, (menu_box[3] - menu_box[1]) * ui, PanelFlags()) THEN
+        IF shown$ = "Groups" THEN
+            FOR k = 0 TO LEN(kit{"groups"})
+                IF PlainBtn(GroupName$(k) + "##g" + STR$(k), menu_box[0] + 6, menu_box[1] + 6 + k * 30, menu_box[2] - menu_box[0] - 12, 27, k = group_no, "") THEN
+                    ChooseGroup(k)
+                    menu$ = ""
+                ENDIF
+            NEXT k
+        ELSE
+            FOR EACH item IN menus{shown$}
+                GUI.SET_CURSOR_SCREEN_POS((menu_box[0] + 10) * ui, (menu_box[1] + 10 + k * 30) * ui)
+                IF GUI.SELECTABLE(IIF(MenuLit(item[1]), "* ", "  ") + item[0], FALSE, 0, 190 * ui, 22 * ui) THEN MenuDo(item[1])
+                IF LEN(item) > 2 THEN Label(menu_box[0] + 158, menu_box[1] + 10 + k * 30, item[2])
+                k = k + 1
+            NEXT item
+        ENDIF
     ENDIF
     GUI.END
+    GUI.POP_STYLE_COLOR(1)
+ENDSUB
+
+FUNC GroupName$(k)
+    IF k = 0 ORELSE k > LEN(kit{"groups"}) THEN RETURN "All tiles"
+    RETURN kit{"groups"}[k - 1]{"name"}
+ENDFUNC
+
+FUNC BrushName$()
+    SWITCH brush$
+        CASE "terrain"
+            IF terrain_no < LEN(kit{"terrains"}) THEN RETURN kit{"terrains"}[terrain_no]{"name"}
+        CASE "stamp"
+            IF stamp_no < LEN(AllStamps()) THEN RETURN AllStamps()[stamp_no]{"name"}
+        CASE "mix"
+            IF mix_no < LEN(AllMixes()) THEN RETURN AllMixes()[mix_no]{"name"}
+    ENDSWITCH
+    IF MarkedMany() THEN RETURN STR$(marked[2] - marked[0] + 1) + " x " + STR$(marked[3] - marked[1] + 1)
+    RETURN "Tile " + STR$(tile)
+ENDFUNC
+
+SUB LeftPanel()
+    DIM k = 0
+    DIM row = 0
+    FOR k = 0 TO 7
+        IF Btn(tool_names[k], 4 + (k MOD 2) * 67, 36 + INT(k / 2) * 30, 64, 27, tool = k, "Key " + tool_keys[k]) THEN ChooseTool(k)
+    NEXT k
+    Label(52, 162, Short$(BrushName$(), 12))
+    Label(52, 180, IIF(tool = 3, "eraser", IIF(brush$ = "tile" ANDALSO MarkedMany(), "tiles", brush$)))
+    IF Btn("Layer ...", 4, 210, 82, 25, FALSE, "Name, order, strength, copy, delete") THEN OpenDialog("layer")
+    IF Btn("Add", 89, 210, 42, 25, FALSE, "A new layer") THEN AddLayer
+    FOR k = LayerCount() - 1 TO 0 STEP -1
+        IF Btn(IIF(shown_layers[k], "o", "-") + "##see" + STR$(k), 4, 240 + row * 26, 22, 24, FALSE, "Show or hide") THEN
+            shown_layers = SELECT(LAMBDA v -> v, shown_layers)
+            shown_layers[k] = NOT shown_layers[k]
+            Changed(AllCells())
+        ENDIF
+        IF Btn(Short$(doc{"layers"}[k]{"name"}, 13) + "##layer" + STR$(k), 29, 240 + row * 26, 102, 24, k = layer_no, "Key " + STR$(k + 1)) THEN layer_no = k
+        row = row + 1
+    NEXT k
+    IF Btn("-", 4, 456, 30, 27, FALSE, "Zoom out") THEN SetZoom(zoom - 1)
+    Label(46, 463, "Zoom " + STR$(zoom))
+    IF Btn("+", 101, 456, 30, 27, FALSE, "Zoom in") THEN SetZoom(zoom + 1)
+    IF Btn("Grid", 4, 487, 62, 27, show_grid, "Key G") THEN show_grid = NOT show_grid
+    IF Btn("Solid", 69, 487, 62, 27, show_solids, "Show where a figure is stopped") THEN
+        show_solids = NOT show_solids
+        stale = TRUE
+    ENDIF
+    IF Btn("Save", 4, 522, 127, 28, FALSE, "Ctrl+S") THEN AskSave
+ENDSUB
+
+SUB OptionBar()
+    DIM k = 0
+    DIM x = VIEW_X
+    IF walking THEN
+        IF PlainBtn("Stop walking", VIEW_X, 522, 110, 28, TRUE, "Esc") THEN StopWalk
+        IF all_coins > 0 THEN Label(VIEW_X + 124, 530, "Coins " + STR$(coins) + " of " + STR$(all_coins))
+        IF says$ <> "" THEN Label(VIEW_X + 230, 530, Short$(says$, 42))
+        EXITSUB
+    ENDIF
+    SWITCH tool
+        CASE 6
+            IF pasting THEN
+                IF Btn("Done", x, 522, 70, 28, TRUE, "") THEN pasting = FALSE
+                Label(x + 84, 530, "Press where the copy goes, also more than once.")
+            ELSE
+                IF Btn("All layers", x, 522, 78, 28, every_layer, "Work on every layer") THEN every_layer = NOT every_layer
+                IF Btn("Copy", x + 82, 522, 46, 28, FALSE, "Ctrl+C") THEN CopyCells
+                IF Btn("Cut", x + 131, 522, 40, 28, FALSE, "Ctrl+X") THEN CutCells
+                IF Btn("Paste", x + 174, 522, 50, 28, FALSE, "Ctrl+V") THEN StartPaste
+                IF Btn("Fill", x + 227, 522, 42, 28, FALSE, "Fill with what is chosen") THEN FillCells
+                IF Btn("Empty", x + 272, 522, 50, 28, FALSE, "") THEN ClearCells
+                IF Btn("Mirror", x + 325, 522, 56, 28, FALSE, "Left and right change places") THEN MirrorCells(TRUE)
+                IF Btn("Flip", x + 384, 522, 42, 28, FALSE, "Top and bottom change places") THEN MirrorCells(FALSE)
+                IF Btn("Stamp", x + 429, 522, 50, 28, FALSE, "Keep the cells as a stamp") THEN KeepAsStamp
+                IF Btn("None", x + 482, 522, 46, 28, FALSE, "Select nothing") THEN chosen_cells = []
+            ENDIF
+        CASE 7
+            FOR k = 0 TO LEN(object_kinds) - 1
+                IF Btn(object_kinds[k], x + k * 53, 522, 50, 28, object_kind = k, "New objects are of this kind") THEN object_kind = k
+            NEXT k
+            IF Btn("<", x + 324, 522, 26, 28, FALSE, "The object before") THEN NextObject(-1)
+            IF Btn(">", x + 353, 522, 26, 28, FALSE, "The next object") THEN NextObject(1)
+            IF object_no >= 0 THEN
+                IF Btn("Edit ...", x + 390, 522, 66, 28, FALSE, "Name and properties") THEN StartObjectDialog
+                IF Btn("Delete", x + 460, 522, 62, 28, FALSE, "") THEN DeleteObject
+            ENDIF
+        CASE 5
+            Label(x, 530, "Drag the map, or the tiles and lists on the right to scroll them.")
+        CASE 4
+            Label(x, 530, "Press a cell to take its tile, terrain and layer.")
+        DEFAULT
+            IF Btn("Edges follow", x, 522, 96, 28, fit_edges, "Terrains next to the painted cells take the fitting tile") THEN fit_edges = NOT fit_edges
+            IF tool = 0 ORELSE tool = 3 THEN
+                Label(x + 112, 530, "Size")
+                FOR k = 1 TO 4
+                    IF Btn(STR$(k) + "##pen", x + 114 + k * 31, 522, 28, 28, pen_size = k, "Cells across") THEN pen_size = k
+                NEXT k
+            ENDIF
+            IF tool = 0 ANDALSO brush$ = "stamp" THEN
+                IF Btn("Top above figure", x + 286, 522, 128, 28, split_stamps, "The upper part goes on a layer above the figure") THEN split_stamps = NOT split_stamps
+            ENDIF
+    ENDSWITCH
+    DIM mx = GFX.MOUSEX()
+    DIM my = GFX.MOUSEY()
+    IF InMap(mx, my) ANDALSO tool < 6 THEN Label(VIEW_X + VIEW_W - 60, 530, STR$(CellX(mx)) + ", " + STR$(CellY(my)))
+ENDSUB
+
+SUB NextObject(way)
+    IF LEN(doc{"objects"}) = 0 THEN
+        note$ = "The map has no objects yet"
+        EXITSUB
+    ENDIF
+    object_no = Wrapped(object_no + way, LEN(doc{"objects"}))
+    LookAt(doc{"objects"}[object_no]{"x"}, doc{"objects"}[object_no]{"y"})
 ENDSUB
 
 SUB SidePanel()
-    DIM all_rows = CEIL(TileCount() / PICK_COLS)
-    IF GUI.BEGIN("##side", (PICK_X - 8) * ui, 466 * ui, (WIN_W - PICK_X + 8) * ui, (WIN_H - 466) * ui, PanelFlags()) THEN
-        IF PanelButton("Tile set", FALSE, FALSE, "Choose another PNG") THEN
-            ListFiles("*.png", FALSE)
-            IF LEN(names) > 0 THEN LookUpTileSize
-            dialog$ = "tiles"
+    DIM k = 0
+    DIM name$ = ""
+    DIM tabs = ["Tiles", "Terrain", "Stamps", "Mix"]
+    FOR k = 0 TO 3
+        IF Btn(tabs[k] + "##tab", SIDE_X + k * 65, 36, 62, 27, tab$ = tabs[k], "") THEN
+            tab$ = tabs[k]
+            list_row = 0
         ENDIF
-        GUI.SAME_LINE
-        GUI.TEXT("Tile " + STR$(tile) + " of " + STR$(TileCount()))
-        IF all_rows > PICK_ROWS THEN pick_row = INT(GUI.SLIDER("Row", pick_row, 0, all_rows - PICK_ROWS) + 0.5)
-        pick_row = CLAMP(pick_row, 0, MAX([0, all_rows - PICK_ROWS]))
+    NEXT k
+    IF tab$ = "Tiles" THEN
+        IF Btn("<##group", SIDE_X, 67, 28, 27, FALSE, "The group before") THEN ChooseGroup(group_no - 1)
+        IF PlainBtn(GroupName$(group_no) + "##groups", SIDE_X + 31, 67, 194, 27, menu$ = "Groups", "Choose a group") ANDALSO dialog$ = "" ANDALSO NOT walking THEN ToggleMenu("Groups", SIDE_X + 31, 96, 194, LEN(kit{"groups"}) + 1)
+        IF Btn(">##group", SIDE_X + 228, 67, 28, 27, FALSE, "The next group") THEN ChooseGroup(group_no + 1)
+        IF TileCols() > 8 THEN
+            IF Btn(IIF(pick_large, "Small", "Large"), SIDE_X, 374, 56, 27, FALSE, "Size of the tiles here") THEN
+                pick_large = NOT pick_large
+                pick_row = INT((marked[1] - GroupRows()[0]) - PickRows() / 2)
+                pick_col = marked[0] - 3
+                ClampPick
+            ENDIF
+        ENDIF
+        IF Btn("Mark solid", SIDE_X + 59, 374, 84, 27, solid_mode, "Press tiles that stop a figure") THEN
+            solid_mode = NOT solid_mode
+            note$ = IIF(solid_mode, "Press the tiles that stop a figure", "")
+        ENDIF
+        IF Btn("Moving ...", SIDE_X + 146, 374, 110, 27, FALSE, "The marked tiles show one after the other") THEN StartAnimDialog
+    ELSE
+        DIM items = ListItems()
+        FOR k = list_row * 2 TO MIN([LEN(items), (list_row + LIST_ROWS) * 2]) - 1
+            DIM x = SIDE_X + (k MOD 2) * 128 + 42
+            DIM y = LIST_Y + (INT(k / 2) - list_row) * LIST_H
+            name$ = items[k]{"name"}
+            DIM gap = IIF(LEN(name$) > 11, INSTR(name$, " "), -1)
+            IF gap > 0 THEN
+                Label(x, y + 5, LEFT$(name$, gap))
+                Label(x, y + 19, Short$(MID$(name$, gap + 1), 12))
+            ELSE
+                Label(x, y + 12, Short$(name$, 12))
+            ENDIF
+        NEXT k
+        IF LEN(items) = 0 THEN
+            GUI.SET_CURSOR_SCREEN_POS((SIDE_X + 4) * ui, (LIST_Y + 6) * ui)
+            GUI.TEXT_WRAPPED(IIF(tab$ = "Terrain", "This tile set has no notes about terrains. The ready sets outdoor.png and indoor.png have them.", IIF(tab$ = "Stamps", "Select cells of the map and keep them as a stamp.", "Mark tiles on the tab Tiles and press New mix.")))
+        ENDIF
+        SWITCH tab$
+            CASE "Stamps"
+                IF Btn("From selection", SIDE_X, 374, 126, 27, FALSE, "Keep the selected cells as a stamp") THEN
+                    IF LEN(chosen_cells) = 0 THEN note$ = "Select cells of the map first"
+                    KeepAsStamp
+                ENDIF
+                IF brush$ = "stamp" ANDALSO stamp_no >= LEN(kit{"stamps"}) THEN
+                    IF Btn("Delete", SIDE_X + 130, 374, 126, 27, FALSE, "Only your own stamps") THEN DeleteStamp
+                ENDIF
+            CASE "Mix"
+                IF Btn("New mix", SIDE_X, 374, 84, 27, FALSE, "From the tiles marked on the tab Tiles") THEN
+                    NewMix
+                    OpenDialog("mix")
+                ENDIF
+                IF brush$ = "mix" ANDALSO mix_no >= LEN(kit{"random"}) THEN
+                    IF Btn("Weights ...", SIDE_X + 87, 374, 84, 27, FALSE, "") THEN OpenDialog("mix")
+                    IF Btn("Delete", SIDE_X + 174, 374, 82, 27, FALSE, "Only your own mixes") THEN DeleteMix
+                ENDIF
+        ENDSWITCH
     ENDIF
-    GUI.END
 ENDSUB
 
-SUB DrawTable()
+SUB DeleteStamp()
+    Remember([])
+    doc{"stamps"} = WithoutCell(doc{"stamps"}, stamp_no - LEN(kit{"stamps"}))
+    stamp_no = 0
+    brush$ = "tile"
+ENDSUB
+
+SUB DeleteMix()
+    Remember([])
+    doc{"mixes"} = WithoutCell(doc{"mixes"}, mix_no - LEN(kit{"random"}))
+    mix_no = 0
+    brush$ = "tile"
+ENDSUB
+
+' ---- drawing beside the GUI ----
+
+' A tile of the set in a square of size pixels.
+SUB DrawTile(t, x, y, w, h)
+    IF t < 1 ORELSE t > TileCount() THEN EXITSUB
+    GFX.DRAWIMAGE_REGION(sheet_img, ((t - 1) MOD TileCols()) * doc{"tile_w"}, INT((t - 1) / TileCols()) * doc{"tile_h"}, doc{"tile_w"}, doc{"tile_h"}, x, y, w, h)
+ENDSUB
+
+' A pattern of tiles as large as fits into a square.
+SUB DrawPattern(s, x, y, size)
     DIM k = 0
-    DIM tw = doc{"tile_w"} * zoom
-    DIM th = doc{"tile_h"} * zoom
-    CLS 30, 32, 40
-    TEXT VIEW_X, 10, IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + STR$(doc{"cols"}) + " x " + STR$(doc{"rows"}) + "   zoom " + STR$(zoom), 210, 214, 226
-    DrawView
-    IF show_grid ANDALSO tw >= 12 ANDALSO th >= 12 THEN
-        DIM right_x = MIN([VIEW_X + VIEW_W, VIEW_X + doc{"cols"} * tw - cam_x * zoom])
-        DIM bottom_y = MIN([VIEW_Y + VIEW_H, VIEW_Y + doc{"rows"} * th - cam_y * zoom])
-        DIM lines = []
-        FOR k = VIEW_X + tw - (cam_x * zoom) MOD tw TO right_x STEP tw
-            PUSH(lines, [k, VIEW_Y, k, bottom_y])
-        NEXT k
-        FOR k = VIEW_Y + th - (cam_y * zoom) MOD th TO bottom_y STEP th
-            PUSH(lines, [VIEW_X, k, right_x, k])
-        NEXT k
+    DIM f = MIN([size / (s{"cols"} * doc{"tile_w"}), size / (s{"rows"} * doc{"tile_h"})])
+    DIM w = doc{"tile_w"} * f
+    DIM h = doc{"tile_h"} * f
+    DIM x0 = x + (size - s{"cols"} * w) / 2
+    DIM y0 = y + (size - s{"rows"} * h) / 2
+    FOR k = 0 TO LEN(s{"tiles"}) - 1
+        DrawTile(s{"tiles"}[k], x0 + (k MOD s{"cols"}) * w, y0 + INT(k / s{"cols"}) * h, w, h)
+    NEXT k
+ENDSUB
+
+FUNC MixPicture(m)
+    DIM order = REVERSE(GRADE(m{"weights"}))
+    DIM shown = SELECT(LAMBDA k -> k, TAKE(4, order))
+    DIM tiles = SELECT(LAMBDA k -> 0, IOTA(4))
+    DIM k = 0
+    FOR k = 0 TO 3
+        tiles[k] = m{"tiles"}[order[k MOD LEN(order)]]
+    NEXT k
+    RETURN {"cols": 2, "rows": 2, "tiles": tiles}
+ENDFUNC
+
+FUNC BrushPicture()
+    SWITCH brush$
+        CASE "terrain"
+            IF terrain_no < LEN(kit{"terrains"}) THEN RETURN {"cols": 1, "rows": 1, "tiles": [now_tile[kit{"terrains"}[terrain_no]{"first"}]]}
+        CASE "mix"
+            IF mix_no < LEN(AllMixes()) THEN RETURN MixPicture(AllMixes()[mix_no])
+        CASE "stamp"
+            IF stamp_no < LEN(AllStamps()) THEN RETURN AllStamps()[stamp_no]
+    ENDSWITCH
+    IF MarkedMany() THEN RETURN MarkedStamp()
+    RETURN {"cols": 1, "rows": 1, "tiles": [now_tile[MIN([tile, LEN(now_tile) - 1])]]}
+ENDFUNC
+
+SUB DrawBar(x, y, w, h, total, seen, at)
+    RECT x, y, w, h, TRUE, 44, 47, 58
+    IF total <= seen THEN EXITSUB
+    IF h > w THEN
+        RECT x + 2, y + INT(h * at / total), w - 4, MAX([14, INT(h * seen / total)]), TRUE, 122, 130, 152
+    ELSE
+        RECT x + INT(w * at / total), y + 2, MAX([14, INT(w * seen / total)]), h - 4, TRUE, 122, 130, 152
+    ENDIF
+ENDSUB
+
+SUB DrawPicker()
+    DIM size = PickCell()
+    DIM rows = GroupRows()
+    ClampPick
+    DIM r0 = rows[0] + pick_row
+    DIM n = MIN([PickRows(), rows[1] - pick_row])
+    DIM w = PickCols() * size
+    DIM k = 0
+    DIM r = 0
+    DIM c = 0
+    RECT SIDE_X, PICK_Y, SIDE_W, PICK_H, TRUE, 40, 42, 52
+    RECT SIDE_X, PICK_Y, w, n * size, TRUE, 74, 78, 92
+    GFX.DRAWIMAGE_REGION(sheet_img, pick_col * doc{"tile_w"}, r0 * doc{"tile_h"}, PickCols() * doc{"tile_w"}, n * doc{"tile_h"}, SIDE_X, PICK_Y, w, n * size)
+    IF group_no > 0 ANDALSO group_no <= LEN(kit{"groups"}) THEN
+        ' Darkens the tiles of the first and last row that are not of the group.
+        DIM g = kit{"groups"}[group_no - 1]
+        DIM over = (g{"first"} + g{"count"} - 1) MOD TileCols()
+        DIM last_r = rows[0] + rows[1] - 1 - r0
         GFX.BLEND "BLEND"
-        DRAWCOLOR 0, 0, 0, 70
-        IF LEN(lines) > 0 THEN LINE lines
+        DRAWCOLOR 20, 21, 27, 190
+        IF pick_row = 0 THEN
+            DIM before = CLAMP((g{"first"} - 1) MOD TileCols() - pick_col, 0, PickCols())
+            IF before > 0 THEN RECT SIDE_X, PICK_Y, before * size, size, TRUE
+        ENDIF
+        IF over > 0 ANDALSO last_r < n THEN
+            DIM from_col = CLAMP(over - pick_col, 0, PickCols())
+            RECT SIDE_X + from_col * size, PICK_Y + last_r * size, (PickCols() - from_col) * size, size, TRUE
+        ENDIF
         DRAWCOLOR 255, 255, 255, 255
         GFX.BLEND "NONE"
     ENDIF
-    DIM mx = GFX.MOUSEX()
-    DIM my = GFX.MOUSEY()
-    IF InMap(mx, my) ANDALSO dialog$ = "" THEN
-        DIM c0 = CellX(mx)
-        DIM r0 = CellY(my)
-        TEXT VIEW_X + 440, 10, STR$(c0) + ", " + STR$(r0), 150, 156, 174
-        DIM c1 = c0
-        DIM r1 = r0
-        IF drawing ANDALSO tool = 1 THEN
-            c1 = from_c
-            r1 = from_r
-        ENDIF
-        RECT VIEW_X + MIN([c0, c1]) * tw - cam_x * zoom, VIEW_Y + MIN([r0, r1]) * th - cam_y * zoom, (ABS(c1 - c0) + 1) * tw, (ABS(r1 - r0) + 1) * th, FALSE, 255, 255, 255
+    IF solid_mode ORELSE show_solids THEN
+        FOR r = 0 TO n - 1
+            FOR c = 0 TO PickCols() - 1
+                k = (r0 + r) * TileCols() + pick_col + c + 1
+                IF k < LEN(solid_of) ANDALSO solid_of[k] THEN GFX.DRAWIMAGE(hatch_img, SIDE_X + c * size, PICK_Y + r * size, size, size)
+            NEXT c
+        NEXT r
     ENDIF
+    IF brush$ = "tile" THEN
+        DIM a = MAX([marked[0] - pick_col, 0])
+        DIM b = MAX([marked[1] - r0, 0])
+        DIM a2 = MIN([marked[2] - pick_col + 1, PickCols()])
+        DIM b2 = MIN([marked[3] - r0 + 1, n])
+        IF a2 > a ANDALSO b2 > b THEN
+            RECT SIDE_X + a * size, PICK_Y + b * size, (a2 - a) * size, (b2 - b) * size, FALSE, 0, 0, 0
+            RECT SIDE_X + a * size - 1, PICK_Y + b * size - 1, (a2 - a) * size + 2, (b2 - b) * size + 2, FALSE, 255, 176, 60
+            RECT SIDE_X + a * size - 2, PICK_Y + b * size - 2, (a2 - a) * size + 4, (b2 - b) * size + 4, FALSE, 255, 176, 60
+        ENDIF
+    ENDIF
+    DrawBar(SIDE_X + SIDE_W + 1, PICK_Y, 16, PICK_H, rows[1], PickRows(), pick_row)
+    IF PickCols() < TileCols() THEN DrawBar(SIDE_X, PICK_Y + PICK_H + 1, SIDE_W, 14, TileCols(), PickCols(), pick_col)
+ENDSUB
 
-    TEXT PICK_X, 10, "Tiles", 210, 214, 226
-    DIM size = PICK_CELL - 6
-    DIM s = size / MAX([doc{"tile_w"}, doc{"tile_h"}])
-    FOR k = pick_row * PICK_COLS TO MIN([TileCount(), (pick_row + PICK_ROWS) * PICK_COLS]) - 1
-        DIM px = PICK_X + 2 + (k MOD PICK_COLS) * PICK_CELL
-        DIM py = PICK_Y + 2 + (INT(k / PICK_COLS) - pick_row) * PICK_CELL
-        RECT px, py, size, size, TRUE, 58, 60, 70
-        GFX.DRAWIMAGE_REGION(tiles_img, (k MOD TileCols()) * doc{"tile_w"}, INT(k / TileCols()) * doc{"tile_h"}, doc{"tile_w"}, doc{"tile_h"}, px, py, doc{"tile_w"} * s, doc{"tile_h"} * s)
-        IF k = tile - 1 THEN
-            RECT px - 2, py - 2, size + 4, size + 4, FALSE, 255, 176, 60
-            RECT px - 1, py - 1, size + 2, size + 2, FALSE, 255, 176, 60
+' The number of the chosen entry of the list in sight, -1 for none.
+FUNC ChosenItem()
+    IF tab$ = "Terrain" ANDALSO brush$ = "terrain" THEN RETURN terrain_no
+    IF tab$ = "Stamps" ANDALSO brush$ = "stamp" THEN RETURN stamp_no
+    IF tab$ = "Mix" ANDALSO brush$ = "mix" THEN RETURN mix_no
+    RETURN -1
+ENDFUNC
+
+' The list is drawn into a picture of its own, which stays until it changes.
+SUB DrawList()
+    DIM items = ListItems()
+    DIM k = 0
+    DIM sign$ = tab$ + "/" + STR$(list_row) + "/" + STR$(LEN(items)) + "/" + STR$(ChosenItem()) + "/" + SetSign$()
+    IF list_img < 0 THEN list_img = GFX.NEWTARGET(SIDE_W, LIST_ROWS * LIST_H, FALSE)
+    IF sign$ <> list_sign$ THEN
+        list_sign$ = sign$
+        GFX.TARGET list_img
+        CLS 30, 32, 40
+        FOR k = list_row * 2 TO MIN([LEN(items), (list_row + LIST_ROWS) * 2]) - 1
+            DIM x = (k MOD 2) * 128
+            DIM y = (INT(k / 2) - list_row) * LIST_H
+            IF k = ChosenItem() THEN
+                RECT x, y, 126, LIST_H - 2, TRUE, 150, 84, 22
+            ELSE
+                RECT x, y, 126, LIST_H - 2, TRUE, 46, 50, 63
+            ENDIF
+            RECT x + 2, y + 1, 36, 36, TRUE, 82, 128, 74
+            SWITCH tab$
+                CASE "Terrain"
+                    DrawTile(items[k]{"first"}, x + 4, y + 3, 32, 32)
+                CASE "Stamps"
+                    DrawPattern(items[k], x + 3, y + 2, 34)
+                CASE "Mix"
+                    DrawPattern(MixPicture(items[k]), x + 4, y + 3, 32)
+            ENDSWITCH
+        NEXT k
+        GFX.TARGET
+    ENDIF
+    GFX.DRAWIMAGE(list_img, SIDE_X, LIST_Y)
+    IF ListRows() > LIST_ROWS THEN DrawBar(SIDE_X + SIDE_W + 1, LIST_Y, 16, LIST_ROWS * LIST_H, ListRows(), LIST_ROWS, list_row)
+ENDSUB
+
+' A frame around cells, cut at the edge of the view.
+SUB CellFrame(box, r, g, b)
+    DIM tw = doc{"tile_w"} * zoom
+    DIM th = doc{"tile_h"} * zoom
+    DIM x0 = MAX([VIEW_X + box[0] * tw - cam_x * zoom, VIEW_X])
+    DIM y0 = MAX([VIEW_Y + box[1] * th - cam_y * zoom, VIEW_Y])
+    DIM x1 = MIN([VIEW_X + (box[2] + 1) * tw - cam_x * zoom, VIEW_X + VIEW_W])
+    DIM y1 = MIN([VIEW_Y + (box[3] + 1) * th - cam_y * zoom, VIEW_Y + VIEW_H])
+    IF x1 <= x0 ORELSE y1 <= y0 THEN EXITSUB
+    RECT x0, y0, x1 - x0, y1 - y0, FALSE, 0, 0, 0
+    RECT x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2, FALSE, r, g, b
+ENDSUB
+
+SUB DrawGrid()
+    DIM tw = doc{"tile_w"} * zoom
+    DIM th = doc{"tile_h"} * zoom
+    DIM k = 0
+    IF tw < 12 ORELSE th < 12 THEN EXITSUB
+    DIM right_x = MIN([VIEW_X + VIEW_W, VIEW_X + doc{"cols"} * tw - cam_x * zoom])
+    DIM bottom_y = MIN([VIEW_Y + VIEW_H, VIEW_Y + doc{"rows"} * th - cam_y * zoom])
+    DIM lines = []
+    FOR k = VIEW_X + tw - (cam_x * zoom) MOD tw TO right_x STEP tw
+        PUSH(lines, [k, VIEW_Y, k, bottom_y])
+    NEXT k
+    FOR k = VIEW_Y + th - (cam_y * zoom) MOD th TO bottom_y STEP th
+        PUSH(lines, [VIEW_X, k, right_x, k])
+    NEXT k
+    GFX.BLEND "BLEND"
+    DRAWCOLOR 0, 0, 0, 80
+    IF LEN(lines) > 0 THEN LINE lines
+    DRAWCOLOR 255, 255, 255, 255
+    GFX.BLEND "NONE"
+ENDSUB
+
+SUB DrawObjects()
+    DIM k = 0
+    DIM dc = 0
+    DIM dr = 0
+    FOR k = 0 TO LEN(doc{"objects"}) - 1
+        DIM o = doc{"objects"}[k]
+        DIM rgb = object_colors{o{"kind"}} ?? object_colors{"own"}
+        DIM b = ObjectBox(o)
+        IF k = object_no ANDALSO held$ = "object" THEN b = [b[0] + last_c - from_c, b[1] + last_r - from_r, b[2] + last_c - from_c, b[3] + last_r - from_r]
+        DIM x = VIEW_X + (b[0] * doc{"tile_w"} - cam_x) * zoom
+        DIM y = VIEW_Y + (b[1] * doc{"tile_h"} - cam_y) * zoom
+        CellFrame(b, rgb[0], rgb[1], rgb[2])
+        IF InView(x, y) ANDALSO InView(x + 14, y + 17) THEN
+            RECT x, y, 13, 17, TRUE, rgb[0], rgb[1], rgb[2]
+            GUI.PUSH_STYLE_COLOR(GUI.COL("TEXT"), [20, 22, 28, 255])
+            Label(x + 3, y + 2, UCASE$(LEFT$(o{"kind"}, 1)))
+            GUI.POP_STYLE_COLOR(1)
+        ENDIF
+        IF k = object_no THEN
+            CellFrame([b[0] - 0.1, b[1] - 0.1, b[2] + 0.1, b[3] + 0.1], 255, 255, 255)
+            RECT VIEW_X, VIEW_Y + VIEW_H - 24, VIEW_W, 24, TRUE, 24, 26, 34
+            Label(VIEW_X + 6, VIEW_Y + VIEW_H - 18, o{"kind"} + ": " + o{"name"} + "  " + Short$(PropsText$(o{"props"}), 50))
         ENDIF
     NEXT k
 ENDSUB
+
+FUNC PropsText$(props)
+    DIM out = []
+    DIM key$ = ""
+    FOR EACH key$ IN MAP.KEYS(props)
+        PUSH(out, key$ + "=" + STR$(props{key$}))
+    NEXT key$
+    RETURN JOIN(out, ", ")
+ENDFUNC
+
+DIM ghost_sign$ = ""        ' what the picture under the pointer shows
+
+' Shows a pattern of tiles where it would go, half transparent. Its picture
+' stays until sign$ changes.
+SUB DrawGhost(cols, rows, layers, sign$, c0, r0)
+    DIM w = cols * doc{"tile_w"}
+    DIM h = rows * doc{"tile_h"}
+    DIM k = 0
+    DIM layer = NONE
+    IF MAX([w, h]) > 4096 THEN EXITSUB
+    sign$ = sign$ + "/" + SetSign$()
+    IF sign$ <> ghost_sign$ THEN
+        IF ghost_img >= 0 THEN GFX.FREEIMAGE(ghost_img)
+        ghost_sign$ = sign$
+        ghost_img = GFX.NEWTARGET(w, h, FALSE)
+        GFX.TARGET ghost_img
+        FOR EACH layer IN layers
+            TILEMAP.CREATE "ghost", sheet_img, layer, doc{"tile_w"}, doc{"tile_h"}
+            TILEMAP.DRAW "ghost", 0, 0
+        NEXT layer
+        GFX.TARGET
+    ENDIF
+    DIM x = VIEW_X + (c0 * doc{"tile_w"} - cam_x) * zoom
+    DIM y = VIEW_Y + (r0 * doc{"tile_h"} - cam_y) * zoom
+    ' The part of the picture that lies in the view.
+    DIM sx = MAX([0, (VIEW_X - x) / zoom])
+    DIM sy = MAX([0, (VIEW_Y - y) / zoom])
+    DIM sw = MIN([w, (VIEW_X + VIEW_W - x) / zoom]) - sx
+    DIM sh = MIN([h, (VIEW_Y + VIEW_H - y) / zoom]) - sy
+    IF sw > 0 ANDALSO sh > 0 THEN
+        DIM cut_img = GFX.NEWTARGET(CEIL(sw), CEIL(sh), FALSE)
+        GFX.TARGET cut_img
+        GFX.DRAWIMAGE(ghost_img, -sx, -sy)
+        GFX.TARGET
+        DIM x0 = x + sx * zoom
+        DIM y0 = y + sy * zoom
+        DIM x1 = x0 + CEIL(sw) * zoom
+        DIM y1 = y0 + CEIL(sh) * zoom
+        GFX.DRAWQUAD(cut_img, [x0, x1, x1, x0], [y0, y0, y1, y1], 190, "BLEND", 1)
+        GFX.FREEIMAGE(cut_img)
+    ENDIF
+ENDSUB
+
+SUB DrawPointer()
+    DIM mx = GFX.MOUSEX()
+    DIM my = GFX.MOUSEY()
+    IF NOT InMap(mx, my) ORELSE dialog$ <> "" ORELSE menu$ <> "" THEN EXITSUB
+    DIM c = CellX(mx)
+    DIM r = CellY(my)
+    IF tool = 6 ANDALSO pasting THEN
+        DrawGhost(clip{"cols"}, clip{"rows"}, SELECT(LAMBDA p -> p{"data"}, clip{"layers"}), "copy" + STR$(clip{"no"}), c, r)
+        CellFrame([c, r, c + clip{"cols"} - 1, r + clip{"rows"} - 1], 255, 255, 255)
+        EXITSUB
+    ENDIF
+    DIM s = StampNow()
+    IF tool = 0 ANDALSO NOT ISNONE(s{"tiles"}) THEN
+        DIM corner = StampCorner(s, c, r)
+        IF NOT drawing THEN DrawGhost(s{"cols"}, s{"rows"}, [RESHAPE(s{"tiles"}, [s{"rows"}, s{"cols"}])], STR$(s{"cols"}) + ":" + JOIN(s{"tiles"}, ","), corner[0], corner[1])
+        CellFrame([corner[0], corner[1], corner[0] + s{"cols"} - 1, corner[1] + s{"rows"} - 1], 255, 255, 255)
+        EXITSUB
+    ENDIF
+    DIM box = [c, r, c, r]
+    IF tool = 0 ORELSE tool = 3 THEN box = [c, r, c + pen_size - 1, r + pen_size - 1]
+    IF drawing ANDALSO tool = 1 THEN box = BoxOf(from_c, from_r, c, r, doc{"cols"}, doc{"rows"})
+    IF held$ = "area" THEN box = BoxOf(from_c, from_r, last_c, last_r, doc{"cols"}, doc{"rows"})
+    CellFrame(box, 255, 255, 255)
+ENDSUB
+
+DIM pad_img = -1              ' the dark ground of the pad
+
+SUB DrawPad()
+    DIM c = PadCentre()
+    IF pad_img < 0 THEN
+        pad_img = GFX.NEWTARGET(126, 126, FALSE)
+        GFX.TARGET pad_img, TRUE
+        CIRCLE 63, 63, 62, TRUE, 10, 12, 18
+        GFX.TARGET
+    ENDIF
+    GFX.DRAWQUAD(pad_img, [c[0] - 63, c[0] + 63, c[0] + 63, c[0] - 63], [c[1] - 63, c[1] - 63, c[1] + 63, c[1] + 63], 140, "BLEND", 1)
+    DRAWCOLOR 255, 255, 255, 255
+    GFX.STROKE c[0] - 48, c[1], c[0] - 34, c[1] - 12, 4
+    GFX.STROKE c[0] - 48, c[1], c[0] - 34, c[1] + 12, 4
+    GFX.STROKE c[0] + 48, c[1], c[0] + 34, c[1] - 12, 4
+    GFX.STROKE c[0] + 48, c[1], c[0] + 34, c[1] + 12, 4
+    GFX.STROKE c[0], c[1] - 48, c[0] - 12, c[1] - 34, 4
+    GFX.STROKE c[0], c[1] - 48, c[0] + 12, c[1] - 34, 4
+    GFX.STROKE c[0], c[1] + 48, c[0] - 12, c[1] + 34, 4
+    GFX.STROKE c[0], c[1] + 48, c[0] + 12, c[1] + 34, 4
+    CIRCLE c[0] + pad_way[0] * 22, c[1] + pad_way[1] * 22, 15, TRUE
+ENDSUB
+
+SUB DrawTable()
+    CLS 30, 32, 40
+    DrawView
+    IF walking THEN
+        DrawPad
+    ELSE
+        IF show_grid THEN DrawGrid
+        IF show_objects THEN DrawObjects
+        IF LEN(chosen_cells) > 0 ANDALSO tool = 6 THEN
+            DIM moved = [0, 0]
+            IF held$ = "move" THEN moved = [last_c - from_c, last_r - from_r]
+            CellFrame([chosen_cells[0] + moved[0], chosen_cells[1] + moved[1], chosen_cells[2] + moved[0], chosen_cells[3] + moved[1]], 255, 210, 60)
+        ENDIF
+        DrawPointer
+    ENDIF
+    RECT 6, 162, 40, 40, TRUE, 82, 128, 74
+    DrawPattern(BrushPicture(), 6, 162, 40)
+    RECT 5, 161, 42, 42, FALSE, 120, 126, 146
+    IF tab$ = "Tiles" THEN
+        DrawPicker
+    ELSE
+        DrawList
+    ENDIF
+    DrawMini
+ENDSUB
+
+' ---- dialogs ----
+
+DIM maker = 0
+DIM seed = 1
+DIM prop_rows = []
+DIM anim_tiles = []
+DIM anim_fps = 4
+
+' The first change in a dialog makes one step for undo, the others join it.
+SUB TouchOnce()
+    IF NOT touched THEN Remember([])
+    touched = TRUE
+ENDSUB
+
+SUB StartObjectDialog()
+    DIM key$ = ""
+    prop_rows = []
+    FOR EACH key$ IN MAP.KEYS(doc{"objects"}[object_no]{"props"})
+        PUSH(prop_rows, [key$, STR$(doc{"objects"}[object_no]{"props"}{key$})])
+    NEXT key$
+    OpenDialog("object")
+ENDSUB
+
+' Texts that read as a number become one.
+SUB TakeProps()
+    DIM row = NONE
+    DIM props = {}
+    FOR EACH row IN prop_rows
+        IF row[0] <> "" THEN props{row[0]} = IIF(STR$(VAL(row[1])) = row[1], VAL(row[1]), row[1])
+    NEXT row
+    doc{"objects"}[object_no]{"props"} = props
+ENDSUB
+
+SUB StartAnimDialog()
+    DIM a = NONE
+    anim_tiles = MarkedStamp(){"tiles"}
+    anim_fps = 4
+    FOR EACH a IN doc{"anims"}
+        IF a{"tiles"}[0] = tile THEN
+            IF NOT MarkedMany() THEN anim_tiles = a{"tiles"}
+            anim_fps = a{"fps"}
+        ENDIF
+    NEXT a
+    OpenDialog("anim")
+ENDSUB
+
+DIM dialog_boxes = {"new": [300, 90, 360, 310], "size": [330, 150, 300, 150], "tiles": [310, 90, 340, 300], "open": [310, 90, 340, 250], "save": [320, 150, 320, 130], "program": [320, 150, 320, 165], _
+    "picture": [320, 150, 320, 130], "close": [320, 170, 320, 96], "layer": [150, 90, 300, 235], "make": [684, 100, 272, 270], "object": [300, 70, 380, 370], "mix": [310, 80, 330, 390], "anim": [320, 140, 330, 130]}
+DIM dialog_titles = {"new": "New map", "size": "Size of the map", "tiles": "Tile set from a PNG", "open": "Open a map", "save": "Save the map", "program": "Export a program", "picture": "Export a picture", _
+    "close": "Unsaved work", "layer": "Layer", "make": "Make a map", "object": "Object", "mix": "Weights of the mix", "anim": "Moving tile"}
+
+FUNC OkButton(label$)
+    DIM hit = GUI.BUTTON(label$, 100 * ui, 28 * ui)
+    GUI.SAME_LINE
+    RETURN hit
+ENDFUNC
+
+FUNC SmallButton(label$, w)
+    RETURN GUI.BUTTON(label$, w * ui, 26 * ui)
+ENDFUNC
+
+SUB AskSize()
+    ask_w = CLAMP(GUI.INPUT_INT("Columns", ask_w), 1, MAX_SIDE)
+    ask_h = CLAMP(GUI.INPUT_INT("Rows", ask_h), 1, MAX_SIDE)
+ENDSUB
+
+SUB LayerDialog()
+    DIM k = 0
+    DIM layer = doc{"layers"}[layer_no]
+    GUI.SET_NEXT_ITEM_WIDTH(200 * ui)
+    DIM named$ = GUI.INPUT$("Name", layer{"name"})
+    IF named$ <> layer{"name"} ANDALSO named$ <> "" THEN
+        TouchOnce
+        layer{"name"} = FreeLayerName$(doc, named$, layer_no)
+        stale = TRUE
+    ENDIF
+    GUI.SET_NEXT_ITEM_WIDTH(200 * ui)
+    DIM strength = INT(GUI.SLIDER("Strength", INT(layer{"alpha"} / 2.55 + 0.5), 0, 100) + 0.5)
+    IF strength <> INT(layer{"alpha"} / 2.55 + 0.5) THEN
+        TouchOnce
+        layer{"alpha"} = INT(strength * 2.55 + 0.5)
+        stale = TRUE
+    ENDIF
+    DIM above = GUI.CHECKBOX("Above the figure", layer{"above"})
+    IF above <> layer{"above"} THEN
+        TouchOnce
+        layer{"above"} = above
+        stale = TRUE
+    ENDIF
+    GUI.TEXT_WRAPPED("Everything on a layer named solid stops a figure.")
+    IF SmallButton("Move up", 86) THEN MoveLayer(1)
+    GUI.SAME_LINE
+    IF SmallButton("Move down", 86) THEN MoveLayer(-1)
+    IF SmallButton("Copy", 86) THEN CopyLayer
+    GUI.SAME_LINE
+    IF SmallButton("Delete", 86) THEN DeleteLayer
+    GUI.SAME_LINE
+    IF SmallButton("Empty", 86) THEN ClearLayer
+    GUI.SEPARATOR
+ENDSUB
+
+SUB MakeDialog()
+    DIM k = 0
+    FOR k = 0 TO LEN(maker_names) - 1
+        maker = GUI.RADIO(maker_names[k], maker, k)
+        IF k MOD 3 < 2 ANDALSO k < LEN(maker_names) - 1 THEN GUI.SAME_LINE
+    NEXT k
+    GUI.SET_NEXT_ITEM_WIDTH(150 * ui)
+    ask_w = CLAMP(GUI.INPUT_INT("Columns", ask_w), 12, MAX_SIDE)
+    GUI.SET_NEXT_ITEM_WIDTH(150 * ui)
+    ask_h = CLAMP(GUI.INPUT_INT("Rows", ask_h), 10, MAX_SIDE)
+    GUI.SET_NEXT_ITEM_WIDTH(150 * ui)
+    seed = CLAMP(GUI.INPUT_INT("Seed", seed), 0, 999999)
+    GUI.TEXT_WRAPPED("The same seed gives the same map. It takes the place of the map on the table; Undo brings that back.")
+    IF maker = 0 ORELSE maker = 1 THEN
+        IF LEN(TreeStamps()) = 0 THEN GUI.TEXT_WRAPPED("This tile set has no trees; outdoor.png has them.")
+    ELSE
+        IF FindNamed(kit{"terrains"}, ["wall"]) < 0 THEN GUI.TEXT_WRAPPED("This tile set has no walls that follow; indoor.png has them.")
+    ENDIF
+    IF GUI.BUTTON("Make", 120 * ui, 30 * ui) THEN MakeNow
+    GUI.SAME_LINE
+    IF GUI.BUTTON("Another one", 120 * ui, 30 * ui) THEN
+        seed = INT(RND() * 9999) + 1
+        MakeNow
+    ENDIF
+ENDSUB
+
+SUB MakeNow()
+    TRY
+        TakeMade(maker, seed, ask_w, ask_h)
+        note$ = maker_names[maker] + " " + STR$(seed)
+        GoToStart
+    CATCH
+        note$ = "Not made: " + ERRMSG$
+        GFX.TARGET
+    ENDTRY
+ENDSUB
+
+SUB ObjectDialog()
+    DIM k = 0
+    IF object_no < 0 THEN
+        CloseDialog
+        EXITSUB
+    ENDIF
+    DIM o = doc{"objects"}[object_no]
+    GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+    DIM named$ = GUI.INPUT$("Name", o{"name"})
+    IF named$ <> o{"name"} THEN
+        TouchOnce
+        o{"name"} = named$
+    ENDIF
+    GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+    DIM kind$ = GUI.INPUT$("Kind", o{"kind"})
+    IF kind$ <> o{"kind"} ANDALSO kind$ <> "" THEN
+        TouchOnce
+        o{"kind"} = kind$
+    ENDIF
+    GUI.SEPARATOR_TEXT("Properties")
+    DIM gone = -1
+    FOR k = 0 TO LEN(prop_rows) - 1
+        GUI.SET_NEXT_ITEM_WIDTH(110 * ui)
+        DIM key$ = GUI.INPUT$("##key" + STR$(k), prop_rows[k][0])
+        GUI.SAME_LINE
+        GUI.SET_NEXT_ITEM_WIDTH(190 * ui)
+        DIM text$ = GUI.INPUT$("##value" + STR$(k), prop_rows[k][1])
+        GUI.SAME_LINE
+        IF GUI.BUTTON("x##prop" + STR$(k), 24 * ui, 22 * ui) THEN gone = k
+        IF key$ <> prop_rows[k][0] ORELSE text$ <> prop_rows[k][1] THEN
+            TouchOnce
+            prop_rows[k] = [key$, text$]
+            TakeProps
+        ENDIF
+    NEXT k
+    IF gone >= 0 THEN
+        TouchOnce
+        prop_rows = WithoutCell(prop_rows, gone)
+        TakeProps
+    ENDIF
+    IF LEN(prop_rows) < 8 THEN
+        IF SmallButton("Add a property", 130) THEN PUSH(prop_rows, ["property" + STR$(LEN(prop_rows) + 1), ""])
+    ENDIF
+    SWITCH o{"kind"}
+        CASE "door"
+            GUI.TEXT_WRAPPED("A door leads to the object named in " + CHR$(34) + "to" + CHR$(34) + ".")
+        CASE "text"
+            GUI.TEXT_WRAPPED("The text shows while the figure stands there.")
+        CASE "enemy"
+            GUI.TEXT_WRAPPED("An enemy walks to and fro and sends the figure back to the start.")
+    ENDSWITCH
+ENDSUB
+
+SUB MixDialog()
+    DIM k = 0
+    DIM no = mix_no - LEN(kit{"random"})
+    IF no < 0 ORELSE no >= LEN(doc{"mixes"}) THEN
+        CloseDialog
+        EXITSUB
+    ENDIF
+    DIM m = doc{"mixes"}[no]
+    GUI.SET_NEXT_ITEM_WIDTH(200 * ui)
+    DIM named$ = GUI.INPUT$("Name", m{"name"})
+    IF named$ <> m{"name"} THEN
+        TouchOnce
+        m{"name"} = named$
+    ENDIF
+    GUI.TEXT_WRAPPED("The higher the number, the more often the tile comes.")
+    IF GUI.BEGIN_CHILD("##weights", 0, 250 * ui, TRUE) THEN
+        FOR k = 0 TO LEN(m{"tiles"}) - 1
+            GUI.SET_NEXT_ITEM_WIDTH(130 * ui)
+            DIM w = CLAMP(GUI.INPUT_INT("Tile " + STR$(m{"tiles"}[k]) + "##w" + STR$(k), INT(m{"weights"}[k])), 0, 100)
+            IF w <> INT(m{"weights"}[k]) THEN
+                TouchOnce
+                m{"weights"}[k] = w
+                list_sign$ = ""
+            ENDIF
+        NEXT k
+    ENDIF
+    GUI.END_CHILD
+ENDSUB
+
+SUB FileNameDialog(ext$)
+    GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+    typed$ = GUI.INPUT$("Name", typed$)
+    DIM name$ = CleanName$(typed$, ext$)
+    GUI.TEXT_WRAPPED("File: " + home$ + name$)
+    IF FILE.EXISTS(home$ + name$) THEN GUI.TEXT_WRAPPED("It exists already and will be replaced.")
+    IF ext$ = ".jdb" THEN GUI.TEXT_WRAPPED("It shows the map with a figure to walk and needs only " + doc{"tileset"} + " beside it.")
+    IF OkButton(IIF(ext$ = ".json", "Save", "Export")) THEN
+        DIM wait_for$ = after_save$
+        CloseDialog
+        after_save$ = wait_for$
+        SWITCH ext$
+            CASE ".json"
+                SaveNow(name$)
+            CASE ".jdb"
+                ExportProgram(name$)
+            CASE ".png"
+                ExportPicture(name$)
+        ENDSWITCH
+    ENDIF
+ENDSUB
+
+SUB DrawDialog()
+    DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOSAVEDSETTINGS")
+    DIM shown$ = dialog$
+    DIM b = dialog_boxes{shown$}
+    GUI.PUSH_STYLE_COLOR(GUI.COL("WINDOWBG"), [24, 26, 34, 255])
+    IF GUI.BEGIN(dialog_titles{shown$} + "##" + shown$, b[0] * ui, b[1] * ui, b[2] * ui, b[3] * ui, flags) THEN
+        SWITCH shown$
+            CASE "new"
+                AskSize
+                GUI.TEXT("Tile set")
+                pick_file = GUI.LISTBOX("##sets", pick_file, names, 8)
+                IF dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
+                IF OkButton("New map") THEN
+                    CloseDialog
+                    NewMap(ask_w, ask_h, names[pick_file])
+                ENDIF
+            CASE "size"
+                AskSize
+                GUI.TEXT_WRAPPED("A smaller size cuts the map at the right and at the bottom.")
+                IF OkButton("OK") THEN
+                    CloseDialog
+                    ResizeMap(ask_w, ask_h)
+                    Scroll(0, 0)
+                ENDIF
+            CASE "tiles"
+                DIM was = pick_file
+                pick_file = GUI.LISTBOX("##files", pick_file, names, 8)
+                IF was <> pick_file THEN LookUpTileSize
+                ask_w = CLAMP(GUI.INPUT_INT("Tile width", ask_w), 1, 64)
+                ask_h = CLAMP(GUI.INPUT_INT("Tile height", ask_h), 1, 64)
+                GUI.TEXT_WRAPPED("The map keeps its tile numbers; they show the tiles of the new set.")
+                IF OkButton("Use it") THEN UseTiles
+            CASE "open"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no saved map yet.")
+                ELSE
+                    pick_file = GUI.LISTBOX("##maps", pick_file, names, 8)
+                    IF dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
+                    IF OkButton("Open") THEN OpenNow
+                ENDIF
+            CASE "save"
+                FileNameDialog(".json")
+            CASE "program"
+                FileNameDialog(".jdb")
+            CASE "picture"
+                FileNameDialog(".png")
+            CASE "close"
+                GUI.TEXT_WRAPPED("The map has changes that are not saved.")
+                IF GUI.BUTTON("Save", 80 * ui, 28 * ui) THEN
+                    CloseDialog
+                    after_save$ = "close"
+                    IF file$ <> "" THEN
+                        SaveNow(file$)
+                    ELSE
+                        dialog$ = "save"
+                        typed$ = "map"
+                    ENDIF
+                ENDIF
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Do not save", 110 * ui, 28 * ui) THEN running = FALSE
+                GUI.SAME_LINE
+            CASE "layer"
+                LayerDialog
+            CASE "make"
+                MakeDialog
+            CASE "object"
+                ObjectDialog
+            CASE "mix"
+                MixDialog
+            CASE "anim"
+                GUI.TEXT_WRAPPED(IIF(LEN(anim_tiles) > 1, "Tile " + STR$(anim_tiles[0]) + " shows in turn: " + Short$(JOIN(anim_tiles, ", "), 60), "Mark the tiles that follow each other on the tab Tiles first. Everywhere on the map the first of them shows all in turn."))
+                IF LEN(anim_tiles) > 1 THEN
+                    anim_fps = CLAMP(GUI.INPUT_INT("a second", INT(anim_fps)), 1, 30)
+                    IF GUI.BUTTON("Let it move", 100 * ui, 28 * ui) THEN
+                        SetAnimation(anim_tiles, anim_fps)
+                        CloseDialog
+                    ENDIF
+                    GUI.SAME_LINE
+                    IF GUI.BUTTON("Hold it still", 100 * ui, 28 * ui) THEN
+                        SetAnimation([anim_tiles[0]], 0)
+                        CloseDialog
+                    ENDIF
+                    GUI.SAME_LINE
+                ENDIF
+        ENDSWITCH
+        IF FIND_IN_ARRAY(["layer", "make", "object", "mix"], shown$) >= 0 THEN
+            IF GUI.BUTTON("Close", 90 * ui, 28 * ui) THEN CloseDialog
+        ELSE
+            IF GUI.BUTTON("Cancel", 80 * ui, 28 * ui) THEN CloseDialog
+        ENDIF
+    ENDIF
+    GUI.END
+    GUI.POP_STYLE_COLOR(1)
+ENDSUB
+
+' ---- the frame ----
 
 ' The largest whole factor at which the window fits the display (2 on 4K).
 FUNC UiScale()
@@ -845,16 +4688,24 @@ SUB OpenWindow()
     ON "MOUSEUP" CALL OnUp@
     ON "KEYDOWN" CALL OnKey@
     ON "QUIT" CALL OnQuit@
-    LoadTiles
-    RefreshMaps
+    NewMap(40, 30, IIF(FindFile$("outdoor.png") <> "", "outdoor.png", "tiles.png"))
 ENDSUB
 
 SUB ShowFrame()
     ReadInput
     IF NOT running THEN EXITSUB
-    DrawTable
-    ToolPanel
-    SidePanel
+    IF walking THEN WalkOn
+    IF Animate(TICK()) THEN stale = TRUE
+    ' The buttons lie on one window without a background over the whole screen.
+    IF GUI.BEGIN("##main", 0, 0, WIN_W * ui, WIN_H * ui, PanelFlags() + GUI.FLAG("NOBACKGROUND") + GUI.FLAG("NOBRINGTOFRONTONFOCUS")) THEN
+        DrawTable
+        TopBar
+        LeftPanel
+        OptionBar
+        SidePanel
+    ENDIF
+    GUI.END
+    IF menu$ <> "" THEN DrawMenu
     IF dialog$ <> "" THEN DrawDialog
     SCREENFLIP
 ENDSUB
