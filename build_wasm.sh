@@ -111,7 +111,7 @@ if [ -d wasm/programs ]; then
     for d in wasm/programs/*.jdb; do
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$d")"
     done
-    for d in wasm/programs/*/*.jdb; do
+    for d in wasm/programs/*/*.jdb wasm/programs/*/*.png wasm/programs/*/*.json; do
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$(dirname "$d")")/$(basename "$d")"
     done
 fi

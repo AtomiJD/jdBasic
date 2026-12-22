@@ -48,6 +48,32 @@ wraps itself in a function and adds at most one name to `window`.
 never sent to a server. A file in `f` that is no UTF-8 text stands there as `{"b": base64}`. `?prog=<address>` loads a program from elsewhere.
 A shared program waits on the start card until the visitor presses Play.
 
+## Tile sets
+
+A tile set is a PNG and, beside it under the same name, a JSON file (optional;
+a PNG alone works as before). The ready ones are `/tools/outdoor.png` and
+`/tools/indoor.png`, 16 x 16 pixels a tile, 16 tiles in a row. Tiles count from 1.
+
+```json
+{"format": "jdbasic-tileset", "tile_w": 16, "tile_h": 16,
+ "groups":   [{"name": "Ground", "first": 1, "count": 16}],
+ "terrains": [{"name": "Water", "first": 49, "outside": 1, "solid": true}],
+ "random":   [{"name": "Meadow", "tiles": [1, 2, 3], "weights": [8, 1, 1]}],
+ "stamps":   [{"name": "Oak", "cols": 2, "rows": 3, "tiles": [0, 5, 21, 22, 37, 38], "solid": [0, 0, 0, 0, 1, 1]}],
+ "anims":    [{"tiles": [200, 201, 202], "fps": 4}],
+ "solid":    [65, 66]}
+```
+
+- A terrain is 47 tiles in a row from `first`, one for each set of like
+  neighbours. The neighbours give the bits N 1, NE 2, E 4, SE 8, S 16, SW 32,
+  W 64, NW 128; a corner counts only when both sides beside it are set. The 47
+  masks this leaves, in ascending order, are the tiles (mask 0 first, 255 last).
+  Beyond the edge of the map counts as like. `outside` is the tile the terrain
+  borders on, 0 when its edges are transparent and it belongs on an upper layer.
+- `anims`: a map cell holding the first tile of a list shows the others in turn.
+  A terrain animates by a list for each of its tiles.
+- `solid`: every tile a figure cannot walk through, those of terrains included.
+
 ## The help data (`wasm/help/`, made by `tools/gen_web_help.jdb`)
 
 `help/index.json`: `{"sections": [{"id", "title", "level", "parent"}],

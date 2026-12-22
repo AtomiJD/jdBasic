@@ -1,0 +1,44 @@
+' Checks the tile sets of the map editor against "Tile sets" in
+' wasm/CONTRACT.md, and that the files are what tools/gen_tilesets.jdb draws.
+'   jdBasic tests/wasm/web_tilesets.jdb          (from the repository root)
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+SUB Check(what$, okay AS BOOLEAN)
+    IF okay THEN passed = passed + 1 ELSE failed = failed + 1
+    IF NOT okay THEN PRINT "FAIL "; what$
+ENDSUB
+
+DIM fresh$ AS STRING = MKTEMP$("tiles")
+IF NOT FILE.EXISTS(fresh$ + "_d") THEN MKDIR fresh$ + "_d"
+DIM ran AS MAP = OS.EXEC(OS.SELF$(), ["tools/gen_tilesets.jdb", fresh$ + "_d"])
+DIM name$
+DIM one AS MAP
+DIM n AS INTEGER
+FOR EACH name$ IN ["outdoor", "indoor"]
+    DIM base$ AS STRING = "wasm/programs/tools/" + name$
+    Check(name$ + ".png is up to date", BINREADER$(base$ + ".png") = BINREADER$(fresh$ + "_d/" + name$ + ".png"))
+    Check(name$ + ".json is up to date", TXTREADER$(base$ + ".json") = TXTREADER$(fresh$ + "_d/" + name$ + ".json"))
+    DIM info AS MAP = JSON.PARSE(TXTREADER$(base$ + ".json"))
+    DIM size AS ARRAY = UNPACK(">2i", MID$(BINREADER$(base$ + ".png"), 16, 8))
+    DIM all AS INTEGER = size[0] * size[1] / 256
+    Check(name$ + ": 16 tiles in a row", size[0] = 256 ANDALSO size[1] MOD 16 = 0)
+    Check(name$ + ": groups cover every tile", SUM(SELECT(LAMBDA g -> g{"count"}, info{"groups"})) = all)
+    DIM hard AS ARRAY = info{"solid"}
+    FOR EACH one IN info{"terrains"}
+        Check(name$ + ": " + one{"name"} + " has its 47 tiles", one{"first"} + 46 <= all)
+        DIM n_hard AS INTEGER = LEN(FILTER(LAMBDA USE(one) t -> t >= one{"first"} ANDALSO t < one{"first"} + 47, hard))
+        Check(name$ + ": " + one{"name"} + " is solid or not as a whole", n_hard = IIF(one{"solid"}, 47, 0))
+    NEXT
+    FOR EACH one IN info{"stamps"}
+        Check(name$ + ": " + one{"name"} + " is complete", LEN(one{"tiles"}) = one{"cols"} * one{"rows"} ANDALSO LEN(one{"solid"}) = LEN(one{"tiles"}) ANDALSO MAX(one{"tiles"}) > 0 ANDALSO MAX(one{"tiles"}) <= all)
+        FOR n = 0 TO LEN(one{"tiles"}) - 1
+            IF one{"solid"}[n] = 1 ANDALSO INDEXOF(hard, one{"tiles"}[n]) < 0 THEN Check(name$ + ": " + one{"name"} + " names its solid tiles", FALSE)
+        NEXT n
+    NEXT
+    Check(name$ + ": animations stay on the sheet", MAX(FLATTEN(SELECT(LAMBDA a -> MAX(a{"tiles"}), info{"anims"}))) <= all)
+    Check(name$ + ": random lists have weights", LEN(FILTER(LAMBDA r -> LEN(r{"tiles"}) <> LEN(r{"weights"}), info{"random"})) = 0)
+NEXT
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
