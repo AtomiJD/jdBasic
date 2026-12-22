@@ -1,0 +1,5 @@
+<h3 id="the-repl-without-a-terminal">The REPL without a terminal</h3>
+<p><code>jdbasic --repl-script &lt;file&gt;</code> feeds the lines of a file to the REPL and exits; <code>-</code> in place of the file reads them from standard input. Each line is trimmed, echoed behind the prompt <code>WS1&gt; </code> and executed as if typed, so <code>LOAD</code>, <code>RUN</code>, <code>CD</code>, <code>? expr</code> and statements behave as they do at the prompt, and variables live on from line to line. Empty lines are passed over; <code>EXIT</code> or <code>QUIT</code> ends the run. There is one workspace, no history and no <code>RECUR</code>. The exit code is 0, or 1 when the file cannot be read. A test or a tool reproduces a REPL session this way:</p>
+<pre><code>jdbasic --repl-script session.txt
+echo &quot;? 6 * 7&quot; | jdbasic --repl-script -
+</code></pre>

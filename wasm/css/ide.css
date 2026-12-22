@@ -21,22 +21,30 @@
   button.run{background:var(--mag);color:#1a0410;border-color:var(--mag);
     box-shadow:0 0 12px rgba(255,46,151,.45);}
   button.cyan{background:var(--cyan);color:#021014;border-color:var(--cyan);}
+  .fs-only{display:none !important;}
+  body.fs .fs-only{display:revert !important;}
+  body.fs .desk-only, body.fs .pane-title, body.fs .pane-note{display:none;}
   /* content-box: the fit addon takes this element's computed height as the
      space for rows, so that height must not include the padding. */
   #term{flex:1;min-height:0;padding:6px 4px 4px 8px;box-sizing:content-box;}
 
-  /* EDIT editor overlay (opened by the EDIT command) */
-  #editor-overlay{position:fixed;inset:0;display:none;flex-direction:column;
+  /* ?fs=1: the page of a game link. The parts of the workspace take no place
+     of their own: the terminal fills the page, the editor (EDIT) and the
+     graphics lie over it. */
+  body.fs #workspace, body.fs #right{display:contents;}
+  body.fs .divider, body.fs #files-slot, body.fs #help-slot, body.fs #welcome,
+  body.fs .term-bar, body.fs #phone-tabs, body.fs #error-bar{display:none;}
+  body.fs #editor-overlay{position:fixed;inset:0;display:none;flex-direction:column;
     background:var(--bg);z-index:50;}
-  #editor-overlay.open{display:flex;}
+  body.fs #editor-overlay.open{display:flex;}
   .ebar{display:flex;align-items:center;gap:6px;padding:8px 14px;
     background:var(--panel);border-bottom:1px solid var(--bd);}
   .ebar .t{color:var(--green);font-weight:700;margin-right:8px;}
   .ebar .hint{color:var(--mut);font-size:12px;}
   #editor{flex:1;min-height:0;}
 
-  #gfx-overlay{position:fixed;inset:0;display:none;flex-direction:column;background:#000;z-index:40;}
-  #gfx-overlay.open{display:flex;height:100dvh;}
+  body.fs #gfx-overlay{position:fixed;inset:0;display:none;flex-direction:column;background:#000;z-index:40;}
+  body.fs #gfx-overlay.open{display:flex;height:100dvh;}
   /* ?fs=1 - chromeless mode for shared game links: no menubar, no gfx header */
   body.fs .menubar{display:none;}
   body.fs #gfx-overlay .ebar{display:none;}
@@ -78,3 +86,90 @@
   #sharebox button.second{background:#2f6b45;}
   #sharebox button.cancel{background:#445;}
   #sharebox .note{color:#9cd;font-size:14px;min-height:1em;}
+
+  /* ---- the workspace: panels side by side ---- */
+  button:focus-visible, input:focus-visible, a:focus-visible, .divider:focus-visible,
+  [tabindex]:focus-visible{outline:2px solid var(--cyan);outline-offset:1px;}
+  #canvas:focus-visible{outline:none;}
+  button:disabled{opacity:.45;cursor:default;box-shadow:none;}
+  button:disabled:hover{border-color:var(--bd2);}
+  [hidden]{display:none !important;}
+  body:not(.fs) *{scrollbar-color:var(--bd2) transparent;}
+  .menubar{flex-wrap:nowrap;}
+  #toolbar-slot{display:flex;align-items:center;gap:6px;min-width:0;}
+  #toolbar-slot:empty{display:none;}
+  .status{white-space:nowrap;}
+  .views{display:flex;margin-left:8px;}
+  .views button{border-radius:0;margin-left:-1px;color:var(--mut);background:transparent;font-weight:500;}
+  .views button:first-child{border-radius:4px 0 0 4px;}
+  .views button:last-child{border-radius:0 4px 4px 0;}
+  .views button[aria-pressed=true]{background:#123a1c;color:var(--ink);}
+  button.stop:not(:disabled){color:#ff8a8a;border-color:#8a2f2f;}
+
+  #workspace{flex:1;min-height:0;display:flex;
+    --w-files:210px;--w-right:46%;--w-help:400px;--h-gfx:62%;}
+  body:not(.fs) #files-slot{flex:0 1 var(--w-files);min-width:120px;overflow:auto;background:var(--panel);}
+  body:not(.fs) #files-slot:empty, #files-slot:empty + .divider{display:none;}
+  body:not(.fs) #editor-overlay{flex:1 1 0;min-width:260px;display:flex;flex-direction:column;background:var(--bg);}
+  body:not(.fs) #right{flex:0 1 var(--w-right);min-width:220px;display:flex;flex-direction:column;}
+  body:not(.fs) #help-slot{display:flex;flex-direction:column;flex:0 1 var(--w-help);min-width:240px;min-height:0;background:var(--panel);}
+  body:not(.fs) #editor{overflow:hidden;}
+  body:not(.fs) #term{overflow:hidden;background:#050805;}
+  body.no-files:not(.fs) #files-slot, body.no-files #files-slot + .divider,
+  body.no-code:not(.fs) #editor-overlay, body.no-code #editor-overlay + .divider,
+  body.no-out:not(.fs) #right, body.no-out #editor-overlay + .divider,
+  body.no-help:not(.fs) #help-slot, body.no-help #right + .divider{display:none;}
+  body.no-code:not(.fs) #right{flex:1 1 0;}
+  body.no-code.no-out:not(.fs) #help-slot{flex:1 1 0;}
+
+  .divider{flex:0 0 7px;cursor:col-resize;background:var(--panel);touch-action:none;
+    border:solid var(--bd);border-width:0 1px;}
+  .divider.flat{cursor:row-resize;border-width:1px 0;}
+  .divider:hover, .divider.drag{background:var(--bd2);}
+  /* While a divider moves, the panels under the pointer stay quiet. */
+  body.dragging iframe, body.dragging #canvas, body.dragging #editor, body.dragging #term{pointer-events:none;}
+  body.dragging{user-select:none;}
+
+  body:not(.fs) .ebar{padding:4px 8px 4px 12px;min-height:34px;}
+  body:not(.fs) .ebar .brand, body:not(.fs) .ebar .t{display:none;}
+  body:not(.fs) .ebar button{padding:3px 9px;font-size:12px;}
+  .pane-title{margin:0;font-size:13px;font-weight:600;color:var(--green);white-space:nowrap;}
+  .pane-note, body:not(.fs) .ebar .hint{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+
+  body:not(.fs) #gfx-overlay{display:none;flex-direction:column;background:#000;flex:0 0 var(--h-gfx);min-height:0;position:relative;}
+  body:not(.fs) #gfx-overlay.open{display:flex;}
+  body:not(.fs) #gfx-overlay:not(.open) ~ .divider{display:none;}
+  /* The box of the canvas is the scaled picture itself, computed in layout.js. */
+  body:not(.fs) #canvas{width:var(--pic-w,auto) !important;height:var(--pic-h,auto) !important;
+    max-width:none;max-height:none;flex:none;}
+  body:not(.fs) #gfx-overlay:fullscreen{width:100%;height:100%;}
+  #gfx-overlay:fullscreen .ebar{display:none;}
+
+  body:not(.fs) .ebar button, .menubar button, #error-bar button{white-space:nowrap;}
+  #error-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;background:#3a0f14;color:#ffd6d6;
+    border-bottom:1px solid #8a2f2f;font-size:13px;}
+  #error-bar span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere;}
+  #error-bar button{color:#ffd6d6;border-color:#b04a4a;padding:3px 9px;font-size:12px;}
+  .err-line{background:rgba(255,65,65,.20);}
+  .err-gutter{background:#ff4141;width:4px !important;margin-left:3px;}
+
+  #welcome{position:relative;padding:18px 20px 20px;background:linear-gradient(180deg,#0f2115,#0a130d);
+    border-bottom:1px solid var(--bd2);overflow:auto;flex:0 1 auto;}
+  #welcome h1{margin:0 0 4px;font-size:20px;color:var(--green);}
+  #welcome p{margin:0 0 14px;color:var(--ink);font-size:14px;}
+  #welcome .close{position:absolute;right:10px;top:10px;padding:3px 9px;}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;}
+  .steps button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:12px;background:#0c1a11;font-weight:400;}
+  .steps b{color:var(--green);font-size:14px;}
+  .steps span{color:var(--ink);font-size:12.5px;line-height:1.45;}
+
+  dialog.ask{background:var(--panel);color:var(--ink);border:1px solid var(--bd2);border-radius:8px;
+    padding:20px;max-width:min(440px,calc(100vw - 32px));font-size:14px;line-height:1.5;}
+  dialog::backdrop{background:rgba(0,0,0,.6);}
+  dialog.ask h2{margin:0 0 8px;font-size:16px;color:var(--green);}
+  dialog.ask .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap;}
+
+  #phone-tabs{display:none;}
+  @media (max-width:1100px){
+    .menubar .status{display:none;}
+  }

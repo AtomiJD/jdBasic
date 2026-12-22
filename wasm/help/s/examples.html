@@ -1,0 +1,25 @@
+<h3 id="examples">Examples</h3>
+<pre><code class="language-basic">' Basic arithmetic
+PRINT 5 / 2          ' 2.5   (DOUBLE)
+PRINT 5 \ 2          ' 2     (INTEGER, trunc toward 0)
+PRINT -5 \ 2         ' -2
+PRINT 5 MOD 2        ' 1
+
+' Mixed numeric types
+PRINT 2 * 3          ' 6     (INTEGER)
+PRINT 2 * 3.0        ' 6     (DOUBLE)
+PRINT TYPEOF(2 * 3), TYPEOF(2 * 3.0)  ' INT64, FLOAT64
+
+' Bitwise are integer-only
+PRINT 5 BAND 3       ' 1
+PRINT TYPEOF(5 BAND 3)  ' INT64
+PRINT SHL(1, 65)     ' 0     (a count past 63 shifts every bit out)
+
+' Arrays (element-wise; scalar broadcast)
+PRINT [1,2,3] \ 2           ' [0 1 1]
+PRINT 10 \ [3,4]            ' [3 2]
+PRINT [5,6,7,8] MOD [2,3,2,3]  ' [1 0 1 2]
+</code></pre>
+<blockquote>
+<p><strong>Notes for users coming from other BASICs:</strong> <code>/</code> always returns a floating result; use <code>\</code> for integer division. Bitwise operators return <strong>INTEGER</strong> results and truncate floating operands to integers before operating.</p>
+</blockquote>

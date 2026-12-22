@@ -1,0 +1,36 @@
+<h3 id="onnx-runtime-classical-ml">ONNX Runtime (Classical ML)</h3>
+<p>Load any ONNX model (e.g. exported from PyTorch, TensorFlow, scikit-learn)
+and run inference on it. Models are referenced by an integer id.</p>
+<ul>
+<li><strong><code id="n-AI.LOAD">AI.LOAD(path$) -&gt; id</code></strong>
+Loads an <code>.onnx</code> file and returns a model id.</li>
+<li><strong><code id="n-AI.INFO">AI.INFO(id) -&gt; object</code></strong>
+Returns <code>{inputs, outputs}</code> where each entry contains <code>name</code>, <code>shape</code> and
+<code>type</code>, which shows what a model expects.</li>
+<li><strong><code id="n-AI.RUN">AI.RUN(id, input[, input2, ...]) -&gt; result</code></strong>
+Runs inference. For single-input models, just pass the input array/tensor;
+for multi-input models, pass one arg per input or a single array of inputs.
+The return type matches the model output shape: a scalar for a 0-D output,
+a flat array for a 1-D output, nested arrays for higher ranks.</li>
+<li><strong><code id="n-AI.FREE">AI.FREE(id)</code></strong>: releases the model.</li>
+<li><strong><code id="n-AI.LIST">AI.LIST() -&gt; array</code></strong>: returns the ids of all currently loaded ONNX models.</li>
+</ul>
+<h4 id="tensor-helpers">Tensor helpers</h4>
+<ul>
+<li><strong><code id="n-AI.TENSOR">AI.TENSOR(data, [shape])</code></strong>: creates a tensor value from nested arrays,
+optionally reshaping.</li>
+<li><strong><code id="n-AI.SOFTMAX">AI.SOFTMAX(vec) -&gt; vec</code></strong>: applies softmax to a probability vector.</li>
+<li><strong><code id="n-AI.ARGMAX">AI.ARGMAX(vec) -&gt; index</code></strong>: returns the index of the largest element.</li>
+<li><strong><code id="n-AI.TOPK">AI.TOPK(vec, k) -&gt; array</code></strong>: returns the top-k <code>{index, score}</code> pairs.</li>
+</ul>
+<h5 id="example-mnist-digit-classification">Example: MNIST digit classification</h5>
+<pre><code class="language-basic">DIM m = AI.LOAD(&quot;models/mnist.onnx&quot;)
+PRINT AI.INFO(m){&quot;inputs&quot;}          ' e.g. [{name:&quot;Input3&quot;, shape:&quot;1x1x28x28&quot;, type:&quot;FLOAT&quot;}]
+
+' Prepare a 28x28 pixel image as a flat float array (0..1)
+DIM pixels = ...                    ' length 784
+DIM logits = AI.RUN(m, pixels)
+DIM probs  = AI.SOFTMAX(logits)
+PRINT &quot;Predicted digit: &quot;; AI.ARGMAX(probs)
+AI.FREE m
+</code></pre>

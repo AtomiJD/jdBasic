@@ -1,0 +1,18 @@
+<h2 id="bare-metal-the-kernel-target">Bare metal: the kernel target</h2>
+<p>A compiler built with the <code>KERNEL</code> flag turns a program into a freestanding
+x86-64 ELF object: <code>jdBasic --target=kernel -o program.o program.jdb</code>. Linked
+into a boot image, it runs without an operating system; jdBasic OS in
+<code>embedded/kernel/</code> is built this way, and its README has the link and boot
+steps. The kernel target adds the <code>SYS.*</code> primitives below. They run in ring 0,
+so a wrong address or port can hang the machine; the interpreter and a normal
+<code>-c</code> build do not have them.</p>
+<ul>
+<li><strong><code id="n-SYS.PEEKB">SYS.PEEKB(addr) -&gt; int</code></strong>, <strong><code id="n-SYS.PEEKW">SYS.PEEKW(addr) -&gt; int</code></strong>, <strong><code id="n-SYS.PEEK">SYS.PEEK(addr) -&gt; int</code></strong>: Read 8, 16 or 32 bits from physical memory at <code>addr</code>.</li>
+<li><strong><code id="n-SYS.POKEB">SYS.POKEB(addr, value)</code></strong>, <strong><code id="n-SYS.POKEW">SYS.POKEW(addr, value)</code></strong>, <strong><code id="n-SYS.POKE">SYS.POKE(addr, value)</code></strong>: Write 8, 16 or 32 bits to physical memory at <code>addr</code>.</li>
+<li><strong><code id="n-SYS.INB">SYS.INB(port) -&gt; int</code></strong>: Reads a byte from an I/O port.</li>
+<li><strong><code id="n-SYS.OUTB">SYS.OUTB(port, value)</code></strong>: Writes a byte to an I/O port.</li>
+<li><strong><code id="n-SYS.CALL">SYS.CALL(addr) -&gt; int</code></strong>: Calls machine code the program wrote into memory at <code>addr</code>. The code takes no arguments, follows the System V calling convention and returns its result in <code>rax</code>. The image is identity-mapped without NX, so any data page can hold the code.</li>
+</ul>
+<pre><code class="language-basic">' Write &quot;A&quot; in white on blue to the top-left cell of the VGA text screen
+SYS.POKEW($B8000, $1F41)
+</code></pre>

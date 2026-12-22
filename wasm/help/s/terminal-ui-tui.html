@@ -1,0 +1,106 @@
+<h3 id="terminal-ui-tui">Terminal UI (TUI.*)</h3>
+<p>The <code>TUI.*</code> namespace mirrors <code>GUI.*</code> against the <strong>FTXUI</strong> library, rendering jdBasic apps into the terminal. The control flow matches ImGui: rebuild the frame every loop, call <code>TUI.RENDER</code>, repeat. Available only in builds compiled with the <code>TUI</code> flag (which implies <code>FTXUI</code>). See the suites under <code>tests/tui/</code> (<code>test_tui_phase_a.jdb</code> and friends) for runnable references.</p>
+<p>The script-facing surface is value-in / value-out (no byref): widgets receive the current state, return the (possibly mutated) state, and the script reassigns:</p>
+<pre><code class="language-basic">DIM volume AS DOUBLE = 0.5
+DO
+    TUI.BEGIN &quot;App&quot;
+    TUI.TEXT &quot;Hello&quot;
+    IF TUI.BUTTON(&quot;OK&quot;) THEN TUI.EXIT
+    volume = TUI.SLIDER(&quot;Volume&quot;, volume, 0.0, 1.0)
+    TUI.END
+    TUI.RENDER
+    SLEEP 16
+LOOP UNTIL TUI.QUIT()
+</code></pre>
+<h4 id="core-loop">Core loop</h4>
+<ul>
+<li><strong><code id="n-TUI.BEGIN">TUI.BEGIN([title$])</code></strong>: Open a frame. <code>title$</code> becomes the outer window caption (tinted by the active theme).</li>
+<li><strong><code id="n-TUI.END">TUI.END</code></strong>: Seal the frame. Auto-closes layout frames the script left open.</li>
+<li><strong><code id="n-TUI.RENDER">TUI.RENDER</code></strong>: Paint to the alt-screen buffer; drain pending input.</li>
+<li><strong><code id="n-TUI.RENDER_HEADLESS$">TUI.RENDER_HEADLESS$([width], [height]) -&gt; string</code></strong>: Renders the current frame into an off-screen buffer of <code>width</code> by <code>height</code> cells (default 120 by 40) and returns it as plain text, one line per row, without ANSI codes. A test or an AI agent can read the layout this way without a terminal.</li>
+<li><strong><code id="n-TUI.WAIT_EVENT$">TUI.WAIT_EVENT$</code></strong>: Block until a key, return the key name.</li>
+<li><strong><code id="n-TUI.QUIT">TUI.QUIT() -&gt; bool</code></strong>: TRUE once Ctrl+Q was pressed or <code id="n-TUI.EXIT">TUI.EXIT</code> ran.</li>
+<li><strong><code>TUI.EXIT</code></strong>: Set the QUIT flag from the script.</li>
+</ul>
+<h4 id="layout-1">Layout</h4>
+<ul>
+<li><strong><code id="n-TUI.HBOX_BEGIN">TUI.HBOX_BEGIN</code></strong> / <strong><code id="n-TUI.HBOX_END">TUI.HBOX_END</code></strong>, <strong><code id="n-TUI.VBOX_BEGIN">TUI.VBOX_BEGIN</code></strong> / <strong><code id="n-TUI.VBOX_END">TUI.VBOX_END</code></strong>: Horizontal / vertical collectors.</li>
+<li><strong><code id="n-TUI.GRID_BEGIN">TUI.GRID_BEGIN(cols)</code></strong> / <strong><code id="n-TUI.GRID_END">TUI.GRID_END</code></strong>: N-column grid; trailing row padded with empty cells.</li>
+<li><strong><code id="n-TUI.BORDER_BEGIN">TUI.BORDER_BEGIN([title$])</code></strong> / <strong><code id="n-TUI.BORDER_END">TUI.BORDER_END</code></strong>: Rounded border (or titled window).</li>
+<li><strong><code id="n-TUI.SEPARATOR">TUI.SEPARATOR</code></strong>, <strong><code id="n-TUI.SEPARATOR_TEXT">TUI.SEPARATOR_TEXT(label$)</code></strong>: Direction-aware separator line, with optional inline label.</li>
+<li><strong><code id="n-TUI.SPACER">TUI.SPACER</code></strong>: <code>filler()</code>, stretches to consume free space.</li>
+<li><strong><code id="n-TUI.SIZE">TUI.SIZE(w, h)</code></strong>: Retroactively constrain the previous element (-1 = skip).</li>
+<li><strong><code id="n-TUI.SAME_LINE">TUI.SAME_LINE</code></strong>: Join next emit with previous in an hbox.</li>
+</ul>
+<h4 id="text--links">Text &amp; links</h4>
+<ul>
+<li><strong><code id="n-TUI.TEXT">TUI.TEXT(text$)</code></strong>: One-line text element.</li>
+<li><strong><code id="n-TUI.PARAGRAPH">TUI.PARAGRAPH(text$)</code></strong>: Auto-wrapped paragraph.</li>
+<li><strong><code id="n-TUI.HEADING">TUI.HEADING(text$, [level])</code></strong>: Level 1 = bold+underlined, 2 = bold, 3+ = dim.</li>
+<li><strong><code id="n-TUI.LINK">TUI.LINK(label$, url$)</code></strong>: Underlined OSC-8 hyperlink (clickable in Windows Terminal).</li>
+</ul>
+<h4 id="input-widgets-1">Input widgets</h4>
+<p>Focus advances via <strong>Tab / Shift+Tab</strong>. The focused widget inverts; Enter / arrow keys drive its action.</p>
+<ul>
+<li><strong><code id="n-TUI.BUTTON">TUI.BUTTON(label$) -&gt; bool</code></strong>: TRUE the frame Enter fires on a focused button.</li>
+<li><strong><code id="n-TUI.CHECKBOX">TUI.CHECKBOX(label$, checked) -&gt; int</code></strong>: Returns new state (0/1).</li>
+<li><strong><code id="n-TUI.RADIO">TUI.RADIO(label$, options[], sel) -&gt; int</code></strong>: Up/Down cycles when focused. Long lists scroll inside a vertical frame, keeping the selection in view.</li>
+<li><strong><code id="n-TUI.INPUT$">TUI.INPUT$(label$, text$) -&gt; string</code></strong>: Type / Backspace edit the buffer.</li>
+<li><strong><code id="n-TUI.INPUT_INT">TUI.INPUT_INT(label$, value) -&gt; int</code></strong>: Digit append, Backspace delete, Up/Down ±1.</li>
+<li><strong><code id="n-TUI.INPUT_DOUBLE">TUI.INPUT_DOUBLE(label$, value) -&gt; double</code></strong>: Up/Down ±1, Left/Right ±0.1.</li>
+<li><strong><code id="n-TUI.SLIDER">TUI.SLIDER(label$, value, min, max, [step]) -&gt; double</code></strong>: Left/Right by step.</li>
+<li><strong><code id="n-TUI.MENU">TUI.MENU(label$, options[], sel) -&gt; int</code></strong>: Vertical menu list. Long lists scroll inside a vertical frame (with a scroll indicator), keeping the selection in view.</li>
+<li><strong><code id="n-TUI.DROPDOWN">TUI.DROPDOWN(label$, options[], sel) -&gt; int</code></strong>: Compact picker; Left/Right cycles.</li>
+<li><strong><code id="n-TUI.SELECTABLE">TUI.SELECTABLE(label$, selected) -&gt; bool</code></strong>: Row-style clickable.</li>
+</ul>
+<h4 id="display">Display</h4>
+<ul>
+<li><strong><code id="n-TUI.PROGRESS">TUI.PROGRESS(frac, [label$])</code></strong>: Horizontal gauge with optional inline label.</li>
+<li><strong><code id="n-TUI.GAUGE">TUI.GAUGE(frac, [label$])</code></strong>: Same bar wrapped in a window/border.</li>
+<li><strong><code id="n-TUI.SPINNER">TUI.SPINNER(frame, [variant])</code></strong>: 22 styles (<code>variant</code> 0-21); <code>frame</code> advances the animation.</li>
+</ul>
+<h4 id="braille-canvas">Braille canvas</h4>
+<ul>
+<li><strong><code id="n-TUI.CANVAS_BEGIN">TUI.CANVAS_BEGIN(w, h)</code></strong> and <strong><code id="n-TUI.CANVAS_END">TUI.CANVAS_END</code></strong>: Draws into a 2×4-sub-cell canvas.</li>
+<li><strong><code id="n-TUI.LINE">TUI.LINE(x1, y1, x2, y2, color)</code></strong>: Line on the active canvas; <code>color</code> is a Palette16 index (0-15).</li>
+<li><strong><code id="n-TUI.PIXEL">TUI.PIXEL(x, y, color)</code></strong>: Single point.</li>
+</ul>
+<h4 id="tables-1">Tables</h4>
+<ul>
+<li><strong><code id="n-TUI.TABLE_BEGIN">TUI.TABLE_BEGIN(headers[])</code></strong> and <strong><code id="n-TUI.TABLE_ROW">TUI.TABLE_ROW(cells[])</code></strong> and <strong><code id="n-TUI.TABLE_END">TUI.TABLE_END</code></strong>: LIGHT outer border with DOUBLE-bordered header; short rows are padded.</li>
+</ul>
+<h4 id="modal">Modal</h4>
+<ul>
+<li><strong><code id="n-TUI.MODAL_OPEN">TUI.MODAL_OPEN(id$)</code></strong>: Mark a modal active. Next frame's <code>MODAL_BEGIN(id$)</code> returns TRUE.</li>
+<li><strong><code id="n-TUI.MODAL_BEGIN">TUI.MODAL_BEGIN(id$, [title$]) -&gt; bool</code></strong>: Begin overlay body. Frame is only pushed when active; pair with <code>IF</code> and <code>MODAL_END</code> inside.</li>
+<li><strong><code id="n-TUI.MODAL_END">TUI.MODAL_END</code></strong>: Seal overlay. Rendered centred over the main doc.</li>
+<li><strong><code id="n-TUI.MODAL_CLOSE">TUI.MODAL_CLOSE</code></strong>: Dismiss (Esc also does this).</li>
+</ul>
+<h4 id="menubar">Menubar</h4>
+<p>F-keys (F1, F2, ...) open submenus by index. Arrows navigate items, Enter fires, Esc closes.</p>
+<ul>
+<li><strong><code id="n-TUI.MENUBAR_BEGIN">TUI.MENUBAR_BEGIN</code></strong> and <strong><code id="n-TUI.MENUBAR_END">TUI.MENUBAR_END</code></strong>: Top-row menu strip + popup body.</li>
+<li><strong><code id="n-TUI.SUBMENU_BEGIN">TUI.SUBMENU_BEGIN(label$) -&gt; bool</code></strong> and <strong><code id="n-TUI.SUBMENU_END">TUI.SUBMENU_END</code></strong>: TRUE only when this submenu is the open one. Items inside the <code>IF</code> block render in the popup.</li>
+<li><strong><code id="n-TUI.MENUITEM">TUI.MENUITEM(label$, [hint$]) -&gt; bool</code></strong>: TRUE the frame Enter fires on a focused item; selecting also closes the menu.</li>
+</ul>
+<h4 id="tabs-1">Tabs</h4>
+<ul>
+<li><strong><code id="n-TUI.TAB_BAR_BEGIN">TUI.TAB_BAR_BEGIN(labels[], active_idx)</code></strong> and <strong><code id="n-TUI.TAB_BAR_END">TUI.TAB_BAR_END</code></strong>: Paints the strip and sets the active index.</li>
+<li><strong><code id="n-TUI.TAB_BEGIN">TUI.TAB_BEGIN(label$) -&gt; bool</code></strong> and <strong><code id="n-TUI.TAB_END">TUI.TAB_END</code></strong>: Body only renders for the active tab; pair with <code>IF</code>.</li>
+</ul>
+<h4 id="colour--style--theme">Colour + style + theme</h4>
+<p>The colour and style stacks decorate every subsequent emit until popped.</p>
+<ul>
+<li><strong><code id="n-TUI.COLOR">TUI.COLOR(r, g, b)</code></strong>, <strong><code id="n-TUI.BG_COLOR">TUI.BG_COLOR(r, g, b)</code></strong>, <strong><code id="n-TUI.POP_COLOR">TUI.POP_COLOR</code></strong>.</li>
+<li><strong><code id="n-TUI.STYLE_PUSH">TUI.STYLE_PUSH(name$)</code></strong> with <code>&quot;bold&quot;</code>, <code>&quot;dim&quot;</code>, <code>&quot;italic&quot;</code>, <code>&quot;underlined&quot;</code>, <code>&quot;inverted&quot;</code>; <strong><code>TUI.STYLE_POP</code></strong>.</li>
+<li><strong><code id="n-TUI.THEME">TUI.THEME(name$)</code></strong>: <code>&quot;cool&quot;</code> (default), <code>&quot;warm&quot;</code>, <code>&quot;neon&quot;</code>, <code>&quot;cyber&quot;</code>, <code>&quot;gold&quot;</code>. Tints the title bar.</li>
+</ul>
+<h4 id="events--diagnostics">Events + diagnostics</h4>
+<ul>
+<li><strong><code id="n-TUI.KEY$">TUI.KEY$</code></strong>: Last drained key name (e.g. <code>&quot;Enter&quot;</code>, <code>&quot;Up&quot;</code>, <code>&quot;F1&quot;</code>, <code>&quot;C-t&quot;</code>, <code>&quot; &quot;</code>, <code>&quot;a&quot;</code>).</li>
+<li><strong><code id="n-TUI.MOUSE_X">TUI.MOUSE_X</code></strong> / <strong><code id="n-TUI.MOUSE_Y">TUI.MOUSE_Y</code></strong> / <strong><code id="n-TUI.MOUSE_BTN">TUI.MOUSE_BTN</code></strong> / <strong><code id="n-TUI.MOUSE_WHEEL">TUI.MOUSE_WHEEL</code></strong>: Mouse position (cell coords, 0-based), button mask (bit 0 = left, 1 = right, 2 = middle) and an accumulating wheel delta. Polled from <code>MOUSE_EVENT</code> records via <code>ReadConsoleInputW</code>; the Windows-Terminal QuickEdit flag is auto-disabled while the script runs so clicks fire as events instead of dragging a selection.</li>
+<li><strong><code id="n-TUI.ON">TUI.ON(event$, handler$)</code></strong>: Recording-only stub today; dispatch arrives alongside the mouse driver.</li>
+<li><strong><code id="n-TUI.WIDTH">TUI.WIDTH</code></strong> / <strong><code id="n-TUI.HEIGHT">TUI.HEIGHT</code></strong>: Live terminal dimensions in cells.</li>
+<li><strong><code id="n-TUI.LAST_RENDER_MS">TUI.LAST_RENDER_MS</code></strong>: Wall-clock ms for the previous <code>TUI.RENDER</code>.</li>
+<li><strong><code id="n-TUI.VERSION$">TUI.VERSION$</code></strong>: Namespace version string.</li>
+</ul>

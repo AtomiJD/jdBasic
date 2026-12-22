@@ -1,0 +1,50 @@
+/* The phone view, the pad and the row of special keys. */
+#pad{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;flex:0 0 auto;padding:8px 16px;
+  background:#070c09;border-top:1px solid var(--bd);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+#pad .cross{position:relative;width:148px;height:148px;flex:none;border-radius:50%;background:rgba(20,61,32,.55);border:1px solid var(--bd2);touch-action:none;}
+#pad .dir{position:absolute;width:46px;height:46px;line-height:46px;text-align:center;color:var(--green);font-size:20px;border-radius:10px;pointer-events:none;}
+#pad .Up{left:50px;top:2px;} #pad .Down{left:50px;bottom:2px;} #pad .Left{left:2px;top:50px;} #pad .Right{right:2px;top:50px;}
+#pad .key{display:flex;align-items:center;justify-content:center;touch-action:none;color:var(--ink);background:rgba(20,61,32,.75);border:1px solid var(--bd2);font-size:13px;font-weight:600;}
+#pad .big{display:flex;gap:12px;} #pad .big .key{width:66px;height:66px;border-radius:50%;}
+#pad .big .key:first-child{margin-top:34px;}
+#pad .small{display:flex;gap:6px;justify-content:center;align-self:flex-end;}
+#pad.many .small{flex:1 0 100%;order:-1;} #pad .small .key{min-width:42px;height:36px;border-radius:8px;padding:0 6px;font-size:12px;}
+#pad .on{background:var(--green);color:#031006;}
+
+#key-row{display:flex;gap:5px;overflow-x:auto;padding:5px 6px;background:var(--panel);border-top:1px solid var(--bd);flex:none;scrollbar-width:none;}
+#key-row button{flex:0 0 auto;min-width:38px;height:38px;padding:0 9px;font-size:16px;color:var(--ink);background:#0f2416;}
+
+.narrow-only{display:none;}
+/* One panel at a time. The same condition stands in js/layout.js. */
+@media (max-width:760px), (max-height:480px) and (pointer:coarse){
+  body:not(.fs){height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:var(--panel);}
+  body:not(.fs) .menubar{padding:6px 8px;overflow-x:auto;scrollbar-width:none;}
+  body:not(.fs) .menubar > *{flex-shrink:0;}
+  body:not(.fs) .views, body:not(.fs) .menubar .brand, body:not(.fs) .menubar .status, body:not(.fs) .divider{display:none !important;}
+  body:not(.fs) #files-slot, body:not(.fs) #editor-overlay, body:not(.fs) #right, body:not(.fs) #help-slot{flex:1 1 100%;min-width:0;max-width:none;}
+  body:not(.fs) button{min-height:38px;}
+  body:not(.fs) #help-body button.to, body:not(.fs) #help-body .twist{min-height:34px;}
+  body:not(.fs) #help-body .twist{flex-basis:32px;width:32px;font-size:16px;}
+  body:not(.fs) #help-body.v-index ul ul{padding-left:14px;}
+  body:not(.fs) #help-find{font-size:16px;}
+  body:not(.fs) #phone-tabs{display:flex;flex:none;background:var(--panel);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom);}
+  #phone-tabs button{flex:1;border:0;border-radius:0;height:46px;color:var(--mut);box-shadow:none;border-top:2px solid transparent;}
+  #phone-tabs button[aria-current=true]{color:var(--green);border-top-color:var(--green);background:#0f2416;}
+  body.keyboard #phone-tabs{display:none !important;}
+  body:not(.fs) #gfx-overlay{flex:1 1 0;}
+  /* The picture takes the place of the terminal. */
+  body.gfx:not(.fs) .term-bar, body.gfx:not(.fs) #term{display:none;}
+  body:not(.fs) .ebar .hint{display:none;}
+  .term-bar .pane-note, .keys-note{display:none;}
+  body.pad #key-row{display:none;}
+}
+/* A phone held sideways: the picture keeps the height, the pad lies over its sides. */
+@media (max-height:480px) and (pointer:coarse){
+  body.gfx:not(.fs) .menubar, body.gfx:not(.fs) #phone-tabs{display:none !important;}
+  body:not(.fs) #right{position:relative;}
+  .narrow-only{display:inline-block;}
+  body.gfx #pad{position:absolute;left:0;right:0;bottom:0;background:none;border:0;pointer-events:none;align-items:flex-end;flex-wrap:nowrap;}
+  body.gfx #pad.many .small, body.gfx #pad .small{flex:0 1 auto;order:0;}
+  body.gfx #pad .cross, body.gfx #pad .key{pointer-events:auto;opacity:.72;}
+  body.gfx:not(.fs) #gfx-overlay{padding-bottom:env(safe-area-inset-bottom);}
+}

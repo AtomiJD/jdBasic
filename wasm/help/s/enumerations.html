@@ -1,0 +1,27 @@
+<h2 id="enumerations">Enumerations</h2>
+<p>To improve code clarity, you can define named integer constants using <code>ENUM</code>.</p>
+<ul>
+<li><strong><code id="n-ENUM">ENUM name ... ENDENUM</code></strong>: Defines a new enumeration. Members are assigned incrementing integer values starting from 0 by default. You can also assign explicit integer values.</li>
+</ul>
+<pre><code class="language-basic">' Using automatic values (Car = 0, Truck = 1, Boat = 2)
+ENUM VehicleType
+    Car
+    Truck
+    Boat
+ENDENUM
+
+' Using explicit values
+ENUM WebStatus
+    OK = 200
+    NotFound = 404
+    Error = 500
+ENDENUM
+
+PRINT &quot;Vehicle: &quot;, VehicleType.Car  ' Prints 0
+PRINT &quot;Status: &quot;, WebStatus.NotFound ' Prints 404
+
+CurrentVehicle = VehicleType.Truck
+IF CurrentVehicle = VehicleType.Truck THEN
+    PRINT &quot;It's a truck!&quot;
+ENDIF
+</code></pre>

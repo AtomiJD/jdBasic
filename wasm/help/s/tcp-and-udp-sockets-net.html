@@ -1,0 +1,48 @@
+<h3 id="tcp-and-udp-sockets-net">TCP and UDP Sockets (NET)</h3>
+<p>Raw sockets for protocols that are not HTTP: line protocols, game servers, device control, broadcasts. Available when built with the <code>NET</code> flag; <code>OS.FEATURE(&quot;NET&quot;)</code> checks it. The unit needs no external library.</p>
+<p>A socket is an integer handle, <code>0</code> means the call failed and <code>NET.ERROR$()</code> says why. Every call that waits takes <code>timeout_ms</code>; <code>-1</code> waits until something happens. Strings carry bytes, so <code>CHR$(0)</code> and binary payloads pass unchanged. IPv4 and IPv6 host names both resolve.</p>
+<p>A port that another program holds makes <code>NET.LISTEN</code> and <code>NET.UDP</code> return <code>0</code>. A socket they open keeps every other program off its address and port, and one on <code>&quot;0.0.0.0&quot;</code> also off a single address such as <code>&quot;127.0.0.1&quot;</code> of that port. A host name with several addresses, such as <code>&quot;localhost&quot;</code> (<code>::1</code> and <code>127.0.0.1</code>), binds the first one and fails when any of them is taken on the port. <code>HTTP.SERVER.START</code> follows the same rules and answers <code>FALSE</code>.</p>
+<p>A port is a whole number from <code>0</code> to <code>65535</code>. With any other port <code>NET.CONNECT</code>, <code>NET.LISTEN</code> and <code>NET.UDP</code> return <code>0</code>, <code>NET.SENDTO</code> returns <code>-1</code> and <code>HTTP.SERVER.START</code> answers <code>FALSE</code>; nothing is opened or sent, and <code>NET.ERROR$()</code> names the call and the range.</p>
+<ul>
+<li><strong><code id="n-NET.CONNECT">NET.CONNECT(host$, port, [timeout_ms]) -&gt; handle</code></strong>: Opens a TCP connection. <code>timeout_ms</code> defaults to <code>5000</code>. Returns <code>0</code> when the host does not answer or refuses, or when <code>port</code> is outside <code>0..65535</code>.</li>
+<li><strong><code id="n-NET.LISTEN">NET.LISTEN(port, [bind$]) -&gt; handle</code></strong>: Opens a listening TCP socket. <code>bind$</code> defaults to <code>&quot;0.0.0.0&quot;</code> (every interface); <code>&quot;127.0.0.1&quot;</code> keeps it local. Port <code>0</code> lets the system pick one, <code>NET.PORT</code> reads it back. Returns <code>0</code> when <code>port</code> is outside <code>0..65535</code>.</li>
+<li><strong><code id="n-NET.ACCEPT">NET.ACCEPT(listener, [timeout_ms]) -&gt; handle</code></strong>: Takes the next waiting connection. Returns <code>0</code> on timeout. <code>timeout_ms</code> defaults to <code>-1</code>.</li>
+<li><strong><code id="n-NET.SEND">NET.SEND(handle, data$) -&gt; bytes</code></strong>: Sends all of <code>data$</code> on a TCP connection. Returns the bytes sent, <code>-1</code> when the send fails on an open socket. A handle that is not open, because the program closed it or it never was one, is an error: <code>NET.SEND</code>, <code>NET.RECV$</code>, <code>NET.RECVLINE$</code> and <code>NET.PEER$</code> raise <code>no open socket N</code> under their own name (<code>NET.SEND: no open socket 3</code>), which <code>TRY</code> catches, while <code>NET.ALIVE</code> and <code>NET.CLOSE</code> answer <code>FALSE</code> for it.</li>
+<li><strong><code id="n-NET.RECV$">NET.RECV$(handle, [max_bytes], [timeout_ms]) -&gt; string$</code></strong>: Returns what has arrived, at most <code>max_bytes</code> (default <code>65536</code>). Returns <code>&quot;&quot;</code> on timeout or once the peer has closed and everything is read.</li>
+<li><strong><code id="n-NET.RECVLINE$">NET.RECVLINE$(handle, [timeout_ms], [max_bytes]) -&gt; string$</code></strong>: Returns the next line without its <code>LF</code> or <code>CR LF</code>. Returns <code>&quot;&quot;</code> on timeout; after the peer closes, the rest of an unfinished line. The timeout counts from the start of the call, so a peer that keeps sending without a line end does not hold the call past it; the bytes of the unfinished line stay buffered for the next call. A line longer than <code>max_bytes</code> (default <code>1048576</code>, 1 MiB, not counting its line end) raises <code>NET.RECVLINE$: line longer than N bytes</code>, which <code>TRY</code> catches; its bytes stay buffered, at most one receive block (8 KiB) beyond the limit, so <code>NET.RECV$</code> can read them or <code>NET.CLOSE</code> drops them, and a further <code>NET.RECVLINE$</code> raises again.</li>
+<li><strong><code id="n-NET.UDP">NET.UDP([port], [bind$]) -&gt; handle</code></strong>: Opens a UDP socket. <code>port</code> defaults to <code>0</code>, <code>bind$</code> to <code>&quot;0.0.0.0&quot;</code>. The socket may send to broadcast addresses such as <code>&quot;255.255.255.255&quot;</code>. Returns <code>0</code> when <code>port</code> is outside <code>0..65535</code>.</li>
+<li><strong><code id="n-NET.SENDTO">NET.SENDTO(handle, host$, port, data$) -&gt; bytes</code></strong>: Sends one datagram. Returns <code>-1</code> on error, also when <code>port</code> is outside <code>0..65535</code>.</li>
+<li><strong><code id="n-NET.RECVFROM">NET.RECVFROM(handle, [timeout_ms]) -&gt; map</code></strong>: Returns the next datagram as <code>{&quot;data&quot;, &quot;host&quot;, &quot;port&quot;}</code>, or <code>NONE</code> on timeout. Test with <code>TYPEOF(msg) = &quot;NONE&quot;</code>. Keep the answer in a variable without <code>AS</code> or one declared <code>AS VARIANT</code>: <code>NONE</code> stored into a variable declared <code>AS MAP</code> raises an error that <code>TRY</code> catches, as any <code>NONE</code> does there.</li>
+<li><strong><code id="n-NET.CLOSE">NET.CLOSE(handle) -&gt; bool</code></strong>: Closes the socket. <code>FALSE</code> when the handle was not open.</li>
+<li><strong><code id="n-NET.ALIVE">NET.ALIVE(handle) -&gt; bool</code></strong>: <code>TRUE</code> while the socket is open and, for TCP, the peer has not closed or unread data is left.</li>
+<li><strong><code id="n-NET.PEER$">NET.PEER$(handle) -&gt; string$</code></strong>: <code>&quot;host:port&quot;</code> of the other end of a TCP connection.</li>
+<li><strong><code id="n-NET.PORT">NET.PORT(handle) -&gt; number</code></strong>: The local port of any socket.</li>
+<li><strong><code id="n-NET.ERROR$">NET.ERROR$() -&gt; string$</code></strong>: The message of the last failed call.</li>
+</ul>
+<p>Open sockets close when the program ends. With a timeout of <code>0</code>, <code>NET.RECV$</code>, <code>NET.RECVLINE$</code>, <code>NET.ACCEPT</code> and <code>NET.RECVFROM</code> answer at once with what is already there, which lets one loop serve many connections.</p>
+<p>Demos in <code>jdb/demos/net/</code>: <code>chat.jdb</code> (a chat room, server and client in one file), <code>raw_http.jdb</code> (an HTTP request written by hand), <code>udp_discovery.jdb</code> (finding machines by broadcast) and <code>port_check.jdb</code> (which ports answer).</p>
+<pre><code class="language-basic">' Line echo server
+DIM listener = NET.LISTEN(7000, &quot;127.0.0.1&quot;)
+DIM conn = 0
+DIM text$ = &quot;&quot;
+DIM sent = 0
+DIM closed = FALSE
+DO
+    conn = NET.ACCEPT(listener)
+    DO WHILE NET.ALIVE(conn)
+        text$ = NET.RECVLINE$(conn)
+        IF LEN(text$) &gt; 0 THEN sent = NET.SEND(conn, &quot;echo: &quot; + text$ + CHR$(10))
+    LOOP
+    closed = NET.CLOSE(conn)
+LOOP
+</code></pre>
+<pre><code class="language-basic">' UDP request and answer with a timeout
+DIM sock = NET.UDP()
+DIM sent = NET.SENDTO(sock, &quot;192.168.0.50&quot;, 4210, &quot;status&quot;)
+DIM reply = NET.RECVFROM(sock, 1000)
+IF TYPEOF(reply) = &quot;NONE&quot; THEN
+    PRINT &quot;no answer&quot;
+ELSE
+    PRINT reply{&quot;host&quot;}; &quot;:&quot;; reply{&quot;port&quot;}; &quot; says &quot;; reply{&quot;data&quot;}
+ENDIF
+</code></pre>

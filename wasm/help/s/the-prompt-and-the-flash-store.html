@@ -1,0 +1,68 @@
+<h3 id="the-prompt-and-the-flash-store">The prompt and the flash store</h3>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DIR</code>, <code>TYPE</code>, <code>DEL</code>, <code>COPY</code>, <code>REN</code>, <code>MD</code>, <code>RD</code></td>
+<td>files in the flash store; <code>DIR</code> prints name and size only</td>
+</tr>
+<tr>
+<td><code>CD</code></td>
+<td>changes the working directory where there is one (not on the ESP32-S3)</td>
+</tr>
+<tr>
+<td><code>LIST</code>, <code>NEW</code>, <code>SAVE</code>, <code>LOAD</code>, <code>RUN</code>, <code>EDIT</code></td>
+<td>the program in memory</td>
+</tr>
+<tr>
+<td><code>RECV name</code></td>
+<td>takes a file off the serial line without parsing or echo, much faster than typing into the editor</td>
+</tr>
+<tr>
+<td><code>RECV name bytes</code></td>
+<td>takes exactly that many raw bytes, for binary files such as p-code</td>
+</tr>
+<tr>
+<td><code>AUTORUN name</code></td>
+<td>starts a program at power-on, with a window at boot to cancel it</td>
+</tr>
+<tr>
+<td><code>HELP</code>, <code>HELP topic</code>, <code>HELP MORE</code></td>
+<td>the topics; one topic, written for forty columns and paged; the families not spelled out</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Names</strong>: a name without an extension may mean the <code>.jdb</code> of that name
+(<code>RUN hello</code> finds <code>hello.jdb</code>); a file that exists under the exact name
+wins. A name may carry a folder (<code>RUN lessons/hello1</code>), and <code>IMPORT</code> looks in
+the program's own folder first.</li>
+<li><strong>ESP32-S3</strong>: ESP-IDF has no working directory, so <code>&quot;.&quot;</code> never resolves,
+<code>FILE.LIST</code> lists from the root, and there is no <code>CD</code>.</li>
+<li><strong>Ctrl-C</strong> on the console ends a running program in any state (a loop,
+<code>SLEEP</code>, <code>HTTP.SERVER.WAIT</code>) with <code>Break at line N</code>. A program never
+receives it: <code>KEY.GET</code> waits for a key and answers its code, <code>KEY.NOW</code>
+answers -1 when nothing waits.</li>
+<li><strong><code>CURSOR 0</code></strong> hides the text cursor, <strong><code>CURSOR 1</code></strong> shows it.</li>
+<li><strong>Editor</strong>: the same on every board. F1 lists the keys: Ctrl-S saves, Ctrl-Q
+leaves, Ctrl-R saves, runs and returns; Ctrl-F finds, Ctrl-G finds the next,
+Ctrl-T replaces; Ctrl-Z undoes; Ctrl-L goes to a line; Shift with an arrow
+selects; Ctrl-C, Ctrl-X, Ctrl-V copy, cut, paste; Ctrl-D duplicates a line,
+Ctrl-K deletes one; Tab and Shift-Tab indent a selection; Ctrl with an arrow
+moves by a word, Ctrl-Home and Ctrl-End to either end. A line longer than
+the screen scrolls sideways.</li>
+<li><strong>Lessons</strong>: the Train jdBasic lessons are in a <code>lessons</code> folder on every
+board. <code>TYPE lessons/readme.txt</code> lists them, <code>RUN lessons/hello1</code> starts one.
+They are <code>jdb/tutorials/tv/</code> with a board edition of the graphics, HTTP and
+native-compile lessons; <code>embedded/lessons/</code> holds the pack.</li>
+<li><strong><code id="n-FS.ATRANS">FS.ATRANS</code></strong> (RP2350) reports the four flash address-translation
+registers, which a uf2 booted through translation reads its flash through.</li>
+<li><strong><code id="n-FS.NUKEPT">FS.NUKEPT</code></strong> (RP2350) erases the partition table at the physical start of
+flash and drops to BOOTSEL, so the next uf2 lands at zero and boots without
+translation. It cannot be undone.</li>
+</ul>

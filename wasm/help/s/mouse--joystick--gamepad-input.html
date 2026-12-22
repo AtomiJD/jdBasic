@@ -1,0 +1,40 @@
+<h3 id="mouse--joystick--gamepad-input">Mouse / Joystick / Gamepad Input</h3>
+<ul>
+<li><strong><code id="n-MOUSEX">MOUSEX() -&gt; number</code></strong>: Returns the current X coordinate of the mouse in the graphics window.</li>
+<li><strong><code id="n-MOUSEY">MOUSEY() -&gt; number</code></strong>: Returns the current Y coordinate of the mouse in the graphics window.</li>
+<li><strong><code id="n-MOUSEB">MOUSEB(button_index)-&gt; number</code></strong>: Returns TRUE if the specified mouse button (1=L, 2=M, 3=R) is pressed.</li>
+<li><strong><code id="n-JOY.COUNT">JOY.COUNT() -&gt; number</code></strong>: Returns the number of connected joysticks/gamepads.</li>
+<li><strong><code id="n-JOY.NAME$">JOY.NAME$(id) -&gt; string$</code></strong>: Returns the name of the joystick at index <code>id</code> (0-based).</li>
+<li><strong><code id="n-JOY.BUTTON">JOY.BUTTON(id, button_index) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if the specified button is pressed. Common mapping: 0=A, 1=B, 2=X, 3=Y (mappings vary by controller).</li>
+<li><strong><code id="n-JOY.AXIS">JOY.AXIS(id, axis_index) -&gt; number</code></strong>: Returns the axis position value normalized between <code>-1.0</code> and <code>1.0</code>.</li>
+<li><code>0</code>: Left Stick X</li>
+<li><code>1</code>: Left Stick Y</li>
+<li><code>2</code>: Right Stick X</li>
+<li><code>3</code>: Right Stick Y</li>
+<li><em>Note: Mappings may vary slightly depending on the OS and controller driver.</em></li>
+<li><strong><code id="n-JOY.HAT">JOY.HAT(id, hat_index) -&gt; number</code></strong>: Returns the hat (D-Pad) state as a bitmask.</li>
+<li><code>1</code>: Up</li>
+<li><code>2</code>: Right</li>
+<li><code>4</code>: Down</li>
+<li><code>8</code>: Left</li>
+<li><em>Example: <code>3</code> means Up-Right.</em></li>
+</ul>
+<pre><code class="language-basic">' Simple Gamepad Loop
+PRINT &quot;Connect a gamepad...&quot;
+DO
+    IF JOY.COUNT() &gt; 0 THEN
+        ' Read Left Stick (Axis 0 and 1)
+        X = JOY.AXIS(0, 0) 
+        Y = JOY.AXIS(0, 1)
+        
+        ' Read Button A (usually index 0)
+        IF JOY.BUTTON(0, 0) THEN PRINT &quot;Fire!&quot;
+        
+        ' Check D-Pad Up (Bitmask 1)
+        IF (JOY.HAT(0, 0) BAND 1) &lt;&gt; 0 THEN PRINT &quot;Going Up!&quot;
+
+        PRINT &quot;Stick: &quot;; X; &quot;, &quot;; Y
+    ENDIF
+    SLEEP 16
+LOOP
+</code></pre>

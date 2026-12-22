@@ -1,0 +1,45 @@
+<h3 id="parameters">Parameters</h3>
+<p>A parameter is typed by a sigil or by <code>AS</code>:</p>
+<pre><code class="language-basic">FUNC Label$(n$, count)                      ' n$ is a string, count a number
+FUNC Area(w AS DOUBLE, h AS DOUBLE) AS DOUBLE
+FUNC Total(rows AS ARRAY) AS DOUBLE
+</code></pre>
+<p>The declared types are <code>INTEGER</code>, <code>DOUBLE</code>, <code>STRING</code>, <code>ARRAY</code>, <code>MAP</code>, <code>BOOLEAN</code>
+and a <code>TYPE</code> name. A return type is declared the same way, after the parameter
+list. Under <code>-c</code> the declaration is what the compiler generates against, so a
+parameter that receives a string needs <code>s$</code> or <code>AS STRING</code>: an untyped
+parameter is generated as a number where the call goes through generated code,
+which is the case for a mapper handed to <code>SELECT</code>/<code>FILTER</code> or a reducer handed
+to <code>AGG</code>.</p>
+<p>A number handed to a text parameter (<code>s$</code> or <code>AS STRING</code>): the interpreter
+passes the number on with its kind. <code>jdBasic -c</code> refuses the call at compile
+time where the declarations say the argument is a number or a truth value (a
+literal, a variable or parameter declared so, a <code>FUNC</code> declared to answer one,
+arithmetic and math on those): <code>cannot pass INTEGER to parameter 1 of SHOW,
+which is a $ parameter; wrap it with STR$</code>. A <code>VARIANT</code>, a map field or an
+array cell that holds a number arrives as the text <code>STR$</code> gives it.</p>
+<p>A parameter of a <code>TYPE</code> method declared <code>AS BOOLEAN</code> shows as <code>TRUE</code> or <code>FALSE</code>
+in the body. Compiled, a number handed to it is <code>TRUE</code> when it is not 0, and a
+text literal or text cell passed directly is read as <code>VAL</code> reads it; the
+interpreter keeps the argument as it is.</p>
+<p>In a direct call, an untyped parameter that holds a <code>TYPE</code> instance reads and
+writes the instance's fields as <code>q.field</code> and calls its methods as
+<code>q.Method(args)</code>, in both backends, and a write is visible to the caller. The
+call runs the method of the instance's own <code>TYPE</code>; a method it does not have
+raises <code>Undefined function: ITEM.NOPE</code>. The same holds for a local that took
+the parameter (<code>DIM z = q</code>).</p>
+<p>Parameters with a default are described under <em>Optional parameters</em>.</p>
+<p>Scalars are passed by value. An <strong>array or a map reaches the body as the
+caller's own</strong>, so writing into one is visible after the call - the same in
+both backends:</p>
+<pre><code class="language-basic">SUB Clear(a AS ARRAY)
+    a[0] = 0.0
+ENDSUB
+
+DIM nums AS ARRAY = [7.0, 8.0]
+Clear(nums)
+PRINT nums[0]          ' 0, not 7
+</code></pre>
+<p>Pass a copy when the body should not touch the caller's: <code>a + 0</code> for an
+array of numbers, <code>TAKE(LEN(a), a)</code> for one of strings - <code>+ 0</code> would append
+&quot;0&quot; to every element there. There is no <code>BYREF</code>.</p>

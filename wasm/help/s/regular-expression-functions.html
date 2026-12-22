@@ -1,0 +1,18 @@
+<h3 id="regular-expression-functions">Regular Expression Functions</h3>
+<ul>
+<li><strong><code id="n-REGEX.MATCH">REGEX.MATCH(pattern$, text$) -&gt; Boolean or Array</code></strong>: Checks if the entire <code>text$</code> string matches the <code>pattern$</code>.
+<ul>
+<li>Returns <code>TRUE</code> or <code>FALSE</code> if the pattern has no capture groups.</li>
+<li>If the pattern contains capture groups <code>(...)</code>, it returns a 1D array of the captured substrings upon a successful match, otherwise <code>FALSE</code>.</li>
+<li>In <code>IF</code> an array is true when it has cells and every cell is true, so <code>IF REGEX.MATCH(...)</code> takes the match unless a group captured an empty text; write the group as <code>(?:...)</code> when only the yes or no matters. Both backends read it the same way.</li>
+</ul></li>
+<li><strong><code id="n-REGEX.FINDALL">REGEX.FINDALL(pattern$, text$) -&gt; Array</code></strong>: Finds all non-overlapping occurrences of <code>pattern$</code> in <code>text$</code>.
+<ul>
+<li>Returns a 1D array of all matches found.</li>
+<li>If the pattern contains capture groups, it returns a 2D array where each row contains the groups for a single match.</li>
+</ul></li>
+<li><strong><code id="n-REGEX.REPLACE$">REGEX.REPLACE$(pattern$, text$, replacement$) -&gt; String</code></strong>: Replaces all occurrences of <code>pattern$</code> in <code>text$</code> with <code>replacement$</code>. The replacement string can use backreferences like <code>$1</code>, <code>$2</code> to insert captured group content.</li>
+<li><strong><code id="n-REGEX_MATCH">REGEX_MATCH(text$, pattern$)</code></strong>, <strong><code id="n-REGEX_REPLACE$">REGEX_REPLACE$(text$, pattern$, replacement$)</code></strong>: The underscore forms, accepted for backwards compatibility, both with the text first and the pattern second. <code>REGEX_MATCH</code> answers the parts of the text the pattern matches as an array, empty when there is none: <code>REGEX_MATCH(&quot;ab12cd&quot;, &quot;[0-9]+&quot;)</code> is <code>[&quot;12&quot;]</code>. <code>REGEX_REPLACE$</code> is <code>REGEX.REPLACE$</code> with its first two arguments swapped.</li>
+<li>A pattern that does not compile (an unclosed <code>(</code> or <code>[</code>, for example) is an error that names the pattern, in <code>REGEX.MATCH</code>, <code>REGEX.FINDALL</code> and <code>REGEX.REPLACE$</code> and in the underscore forms: <code>REGEX.MATCH(&quot;(&quot;, &quot;x&quot;)</code> raises an error whose <code>ERRMSG$</code> holds <code>REGEX: &quot;(&quot; is not a valid regular expression</code>. A pattern that compiles and finds nothing is no error: <code>REGEX.MATCH</code> answers <code>FALSE</code>, <code>REGEX.FINDALL</code> an empty array, <code>REGEX.REPLACE$</code> the text.</li>
+<li>The regex functions read the pattern, the text and the replacement over their full byte length: a NUL byte (<code>CHR$(0)</code>) is a byte like any other, a NUL in the pattern matches a NUL in the text, and matches, groups and results keep it. Both backends answer alike.</li>
+</ul>

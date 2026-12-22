@@ -1,0 +1,8 @@
+<h3 id="neural-networks-in-plain-jdbasic">Neural networks in plain jdBasic</h3>
+<p>The runtime carries no autodiff engine and no layer/optimizer API. What it
+does have is fast whole-array arithmetic, which is enough to write a network
+by hand: the <code>nl_*.jdb</code> series under <code>jdb/demos/tensor/</code> walks from a single
+neuron to a trainable XOR network using nothing but the array operations
+documented above. For working with an existing model rather than training
+one, use the <code>AI.*</code> inference calls (<code>AI.LOAD_LLM</code>, <code>AI.CHAT$</code>, <code>AI.EMBED</code>,
+the <code>AI.RAG_*</code> set).</p>

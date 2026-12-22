@@ -1,0 +1,217 @@
+' Opens the web page in a browser without a window and checks the panels, the
+' help, the marks in the editor, the examples and the phone view.
+'   jdBasic tests/wasm/web_page.jdb [address] [folder for screenshots]
+' Start tools/web_serve.jdb first. Run from the repository root.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM q$ AS STRING = CHR$(34)
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' A check that waits up to four seconds for a JavaScript expression.
+SUB Expect(p AS MAP, what$, expr$)
+    Check(what$, CDP.WAIT_JS(p, expr$, 4000))
+ENDSUB
+
+SUB Shot(p AS MAP, name$)
+    IF shots$ <> "" THEN CDP.SHOT(p, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+SUB Viewport(p AS MAP, w AS INTEGER, h AS INTEGER, phone AS BOOLEAN)
+    CDP.CMD(p, "Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": phone})
+    CDP.CMD(p, "Emulation.setTouchEmulationEnabled", {"enabled": phone})
+ENDSUB
+
+SUB OpenPage(p AS MAP, query$)
+    CDP.NAVIGATE(p, base$ + query$)
+    Check("page " + query$ + " starts", CDP.WAIT_JS(p, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor", 30000))
+ENDSUB
+
+' A key as the browser gets it from a keyboard.
+SUB Press(p AS MAP, key$, code AS INTEGER)
+    CDP.CMD(p, "Input.dispatchKeyEvent", {"type": "keyDown", "key": key$, "code": key$, "windowsVirtualKeyCode": code})
+    CDP.CMD(p, "Input.dispatchKeyEvent", {"type": "keyUp", "key": key$, "code": key$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+SUB TypeText(p AS MAP, text$)
+    CDP.CMD(p, "Input.insertText", {"text": text$})
+ENDSUB
+
+SUB SetProgram(p AS MAP, code$)
+    CDP.JS(p, "ide.setProgram(" + JSON.STRINGIFY$(code$) + ")")
+ENDSUB
+
+DIM nl$ AS STRING = CHR$(10)
+DIM keys_program$ AS STRING = "SCREEN 400, 300, " + q$ + "keys" + q$ + nl$ + "SUB K(d)" + nl$ + "PRINT " + q$ + "key" + q$ + "; d[0]{" + q$ + "scancode" + q$ + "}" + nl$ + "ENDSUB" + nl$ + "ON " + q$ + "KEYDOWN" + q$ + " CALL K@" + nl$ + "DO" + nl$ + "CLS 20, 40, 90" + nl$ + "CIRCLE 200, 150, 60, TRUE, 255, 200, 0" + nl$ + "SCREENFLIP" + nl$ + "SLEEP 16" + nl$ + "LOOP UNTIL GFX.KEYSTATE(" + q$ + "Escape" + q$ + ")"
+DIM screen_js$ AS STRING = "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('|')"
+
+DIM page AS MAP = CDP.LAUNCH("about:blank", {"width": 1280, "height": 800})
+TRY
+    ' --- panels ---
+    Viewport(page, 1280, 800, FALSE)
+    OpenPage(page, "")
+    Expect(page, "a new visitor sees the welcome", "document.getElementById('welcome').offsetHeight>100 && document.querySelectorAll('#welcome [data-do]').length===3")
+    Expect(page, "editor and terminal stand side by side", "(e=>t=>e.right<=t.left&&e.height>400&&t.height>200)(document.getElementById('editor').getBoundingClientRect())(document.getElementById('term').getBoundingClientRect())")
+    Shot(page, "p1280_welcome")
+    CDP.CLICK_CSS(page, "#btn-run")
+    Expect(page, "Run runs the program in the editor", screen_js$ + ".includes('squared is')")
+    Expect(page, "the welcome is gone after it", "document.getElementById('welcome').hidden")
+    CDP.JS(page, "ide.editor.executeEdits('t',[{range:new monaco.Range(1,1,1,1),text:'PRINT 1234+1\n'}]);void ide.repl('EDIT')")
+    SLEEP 200
+    CDP.JS(page, "ide.term.focus();ide.term.input('RUN\r')")
+    Expect(page, "EDIT and RUN at the prompt keep what is typed in the editor", screen_js$ + ".includes('1235')")
+    CDP.JS(page, "document.querySelector('[data-size=right]').focus()")
+    DIM before AS DOUBLE = CDP.JS(page, "document.getElementById('right').offsetWidth")
+    Press(page, "ArrowLeft", 37)
+    Press(page, "ArrowLeft", 37)
+    Expect(page, "a divider moves by key and keeps the focus", "document.getElementById('right').offsetWidth>" + STR$(before + 30) + "&&document.activeElement.dataset.size==='right'")
+    Expect(page, "its place is remembered", "JSON.parse(localStorage.getItem('jdb_layout')).size.right>0.4")
+    Expect(page, "the terminal fits its panel", "(document.querySelector('.xterm-screen').offsetWidth<=document.getElementById('term').clientWidth)&&ide.term.cols>40")
+
+    ' --- graphics ---
+    SetProgram(page, keys_program$)
+    CDP.CLICK_CSS(page, "#btn-run")
+    Expect(page, "the graphics open above the terminal", "(g=>t=>g.height>200&&g.bottom<=t.top+1)(document.getElementById('gfx-overlay').getBoundingClientRect())(document.getElementById('term').getBoundingClientRect())")
+    Expect(page, "the box of the canvas is the picture", "(r=>r.width>300&&Math.abs(r.width/r.height-4/3)<0.01)(document.getElementById('canvas').getBoundingClientRect())")
+    SLEEP 200
+    Press(page, "ArrowLeft", 37)
+    Expect(page, "keys reach the program", screen_js$ + ".includes('key')")
+    CDP.JS(page, "window.n0=(" + screen_js$ + ").split('key').length;ide.editor.focus();ide.editor.setPosition({lineNumber:1,column:1})")
+    Press(page, "ArrowDown", 40)
+    TypeText(page, "' x ")
+    SLEEP 200
+    Check("typing in the editor stays out of the running program", CDP.JS(page, "ide.editor.getValue().includes(" + q$ + "' x " + q$ + ")&&(" + screen_js$ + ").split('key').length===window.n0"))
+    Shot(page, "p1280_gfx")
+    CDP.JS(page, "document.getElementById('canvas').focus()")
+    CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+    SLEEP 120
+    CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+    Expect(page, "the program ends with its key and the graphics close", "!ide.running&&!document.getElementById('gfx-overlay').classList.contains('open')")
+
+    SetProgram(page, "SCREEN 400, 300, " + q$ + "mouse" + q$ + nl$ + "SUB M(d)" + nl$ + "PRINT " + q$ + "at " + q$ + "; INT(d[0]{" + q$ + "x" + q$ + "} / 10); " + q$ + "," + q$ + "; INT(d[0]{" + q$ + "y" + q$ + "} / 10)" + nl$ + "done = TRUE" + nl$ + "ENDSUB" + nl$ + "ON " + q$ + "MOUSEDOWN" + q$ + " CALL M@" + nl$ + "done = FALSE" + nl$ + "DO" + nl$ + "CLS 9, 9, 9" + nl$ + "SCREENFLIP" + nl$ + "SLEEP 16" + nl$ + "LOOP UNTIL done")
+    CDP.CLICK_CSS(page, "#btn-run")
+    CDP.WAIT_JS(page, "document.getElementById('canvas').getBoundingClientRect().width>300", 4000)
+    SLEEP 300
+    DIM spot = CDP.JS(page, "(r=>[r.left+r.width*0.7625,r.top+r.height*0.25])(document.getElementById('canvas').getBoundingClientRect())")
+    CDP.CLICK_AT(page, spot[0], spot[1])
+    Expect(page, "a click lands on the point of the picture under it", screen_js$ + ".includes('at 30,7')")
+    Expect(page, "and the program ends", "!ide.running")
+
+    ' --- help ---
+    SetProgram(page, "a$ = MID$(" + q$ + "hello" + q$ + ", 1, 2)")
+    CDP.JS(page, "ide.editor.focus();ide.editor.setPosition({lineNumber:1,column:8})")
+    Press(page, "F1", 112)
+    Expect(page, "F1 opens the entry of the word", "document.querySelector('#help-body .hit')?.textContent.includes('MID$')")
+    Expect(page, "and scrolls to it", "(h=>b=>h.top>=b.top-1&&h.top<b.bottom)(document.querySelector('#help-body .hit').getBoundingClientRect())(document.getElementById('help-body').getBoundingClientRect())")
+    CDP.JS(page, "document.getElementById('help-find').focus();document.getElementById('help-find').value=''")
+    TypeText(page, "sprite cr")
+    Expect(page, "the search shows names first, marked", "(r=>r&&r.textContent.startsWith('SPRITE.CREATE(')&&!!r.querySelector('mark')&&r.getAttribute('aria-selected')==='true')(document.querySelector('#help-hits .hit-row'))")
+    Expect(page, "and the full text", "document.getElementById('help-hits').textContent.includes('In the text')")
+    Shot(page, "p1280_search")
+    Press(page, "ArrowDown", 40)
+    Expect(page, "arrow keys move the choice", "document.querySelectorAll('#help-hits .hit-row')[1].getAttribute('aria-selected')==='true'")
+    Press(page, "ArrowUp", 38)
+    Press(page, "Enter", 13)
+    Expect(page, "Enter opens it", "document.querySelector('#help-body #hp-sprites')&&document.querySelector('#help-body .hit').textContent.includes('SPRITE.CREATE')")
+    Shot(page, "p1280_help")
+    CDP.CLICK_CSS(page, "#help-slot .ebar [title=Back]")
+    Expect(page, "Back shows the section before", "!!document.querySelector('#help-body #hp-string-functions')")
+    CDP.CLICK_CSS(page, "#help-slot .ebar [title=Forward]")
+    Expect(page, "Forward the one after", "!!document.querySelector('#help-body #hp-sprites')")
+    CDP.JS(page, "help.openId('com-automation-functions')")
+    Expect(page, "a section that does not apply says so", "document.querySelector('#help-body .off-note')?.textContent.includes('Windows')")
+    DIM broken = CDP.JS(page, "(async()=>{const d=await help.load(),ids=new Set(d.sections.map(s=>s.id)),bad=[];for(const s of d.sections.filter(s=>!s.page)){const r=await fetch('help/s/'+encodeURIComponent(s.id)+'.html');if(!r.ok){bad.push(s.id);continue}const h=new DOMParser().parseFromString(await r.text(),'text/html');for(const a of h.querySelectorAll('a[href^=" + q$ + "#" + q$ + "]'))if(!ids.has(a.getAttribute('href').slice(1))&&a.getAttribute('href')!=='#index-a-z')bad.push(s.id+a.getAttribute('href'));for(const [n,e] of Object.entries(d.names))if(e.id===s.id&&!h.getElementById('n-'+n))bad.push(n)}return bad.join(' ')})()")
+    Check("every section loads, every link and builtin has its place " + broken, broken = "")
+    CDP.JS(page, "ide.editor.executeEdits('t',[{range:new monaco.Range(1,1,1,1),text:'x = 1\n'}]);help.openId('constants')")
+    CDP.WAIT_JS(page, "!!document.querySelector('#help-body .try')", 4000)
+    CDP.CLICK_CSS(page, "#help-body .try")
+    Expect(page, "Try asks before typed text goes", "!!document.querySelector('dialog.ask[open]')")
+    CDP.JS(page, "document.querySelector('dialog.ask .row button').click()")
+    Expect(page, "and keeps it on Cancel", "ide.program.startsWith('x = 1')&&!document.querySelector('dialog')")
+    CDP.CLICK_CSS(page, "#help-body .try")
+    CDP.WAIT_JS(page, "!!document.querySelector('dialog.ask[open]')", 2000)
+    CDP.JS(page, "document.querySelector('dialog.ask .run').click()")
+    Expect(page, "else the sample is in the editor", "ide.program.includes('CONST')&&document.activeElement.closest('#editor')")
+
+    ' --- completion and errors ---
+    SetProgram(page, "")
+    CDP.JS(page, "ide.editor.focus();ide.editor.trigger('t','type',{text:'SPRITE.CRE'});ide.editor.trigger('t','editor.action.triggerSuggest',{})")
+    Expect(page, "completion knows the builtins", "document.querySelector('.suggest-widget.visible .monaco-list-row.focused')?.textContent.includes('SPRITE.CREATE')")
+    Press(page, "Escape", 27)
+    Expect(page, "Escape closes the list and stays in the editor", "!document.querySelector('.suggest-widget.visible')&&!!document.activeElement.closest('#editor')")
+    CDP.JS(page, "ide.setProgram('x = 1\ny = 2\nz = 3');ide.emit('run-start',{code:ide.program,dir:'/'});ide.emit('run-error',{message:'something is wrong',line:2});ide.emit('run-end',{})")
+    Expect(page, "an error marks its line", "monaco.editor.getModelMarkers({owner:'run'})[0]?.startLineNumber===2&&!!document.querySelector('.err-line')&&document.getElementById('error-bar').textContent.includes('Line 2: something')")
+    Shot(page, "p1280_error")
+    CDP.CLICK_CSS(page, "#error-bar button")
+    Expect(page, "and offers to go there", "ide.editor.getPosition().lineNumber===2")
+
+    ' --- examples ---
+    SetProgram(page, "")
+    CDP.CLICK_CSS(page, "#btn-examples")
+    Expect(page, "the examples show cards with pictures", "document.querySelectorAll('#gallery .card').length>25&&[...document.querySelectorAll('#gallery .pic img')].slice(0,4).every(i=>i.complete&&i.naturalWidth>100)")
+    Shot(page, "p1280_gallery")
+    CDP.JS(page, "document.querySelector('#gallery input').focus()")
+    TypeText(page, "higher")
+    Expect(page, "the filter finds a lesson", "document.querySelectorAll('#gallery .card').length===1&&document.querySelector('#gallery h3').textContent.includes('Lesson 12')")
+    CDP.JS(page, "document.querySelector('#gallery .parts button').click()")
+    Expect(page, "and opens it in the editor", "!document.querySelector('#gallery').open&&ide.program.includes('lesson 12')")
+    CDP.CLICK_CSS(page, "#btn-examples")
+    CDP.JS(page, "(i=>{i.value='database';i.dispatchEvent(new Event('input'))})(document.querySelector('#gallery input'))")
+    CDP.CLICK_CSS(page, "#gallery .run")
+    Expect(page, "Run starts an example", screen_js$ + ".includes('database closed')")
+
+    ' --- phone ---
+    Viewport(page, 390, 800, TRUE)
+    CDP.JS(page, "localStorage.clear();sessionStorage.clear()")
+    OpenPage(page, "?phone")
+    Expect(page, "one panel at a time, with tabs", "document.getElementById('phone-tabs').offsetHeight>30&&document.getElementById('right').offsetWidth===390&&!document.getElementById('editor').offsetWidth")
+    Check("nothing is wider than the phone", CDP.JS(page, "document.documentElement.scrollWidth<=390"))
+    Shot(page, "p390_welcome")
+    CDP.CLICK_CSS(page, "[data-tab=code]")
+    Expect(page, "the Code tab shows the editor", "document.getElementById('editor').offsetWidth===390&&!document.getElementById('right').offsetWidth")
+    SetProgram(page, "")
+    CDP.JS(page, "ide.editor.focus()")
+    Expect(page, "the special keys show in the editor", "document.getElementById('key-row').offsetHeight>30")
+    CDP.JS(page, "[...document.querySelectorAll('#key-row button')].filter(b=>b.textContent==='$')[0].click()")
+    Expect(page, "and type", "ide.program==='$'&&!!document.activeElement.closest('#editor')")
+    Shot(page, "p390_code")
+    CDP.CLICK_CSS(page, "[data-tab=help]")
+    Expect(page, "the Help tab shows the contents", "document.querySelectorAll('#help-body button.to').length>20")
+    Shot(page, "p390_help")
+    SetProgram(page, keys_program$)
+    CDP.CLICK_CSS(page, "#btn-run")
+    Expect(page, "Run shows the picture and the pad under it", "(c=>k=>c.width>300&&k.height>100&&c.bottom<=k.top+1)(document.getElementById('canvas').getBoundingClientRect())(document.getElementById('pad').getBoundingClientRect())")
+    Shot(page, "p390_gfx")
+    ' Two fingers: the cross to the left, and the first button.
+    DIM spots = CDP.JS(page, "(c=>b=>[c.left+20,c.top+c.height/2,b.left+20,b.top+20])(document.querySelector('#pad .cross').getBoundingClientRect())(document.querySelector('#pad .big .key').getBoundingClientRect())")
+    CDP.CMD(page, "Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": spots[0], "y": spots[1], "id": 1}, {"x": spots[2], "y": spots[3], "id": 2}]})
+    SLEEP 150
+    Check("the pad holds two keys at once", CDP.JS(page, "document.querySelectorAll('#pad .on').length") = 2)
+    Expect(page, "the program gets the arrow and the space key", screen_js$ + ".includes('key80')&&" + screen_js$ + ".includes('key44')")
+    CDP.CMD(page, "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    Expect(page, "and both are let go", "document.querySelectorAll('#pad .on').length===0")
+    CDP.CLICK_CSS(page, "#btn-pad")
+    Expect(page, "the pad can be switched off", "!document.getElementById('pad').offsetHeight")
+    Viewport(page, 800, 390, TRUE)
+    CDP.CLICK_CSS(page, "#btn-pad")
+    SLEEP 300
+    Expect(page, "held sideways the picture keeps the height", "document.getElementById('canvas').getBoundingClientRect().height>300")
+    Shot(page, "p800_gfx")
+CATCH
+    Check("no error in the test: " + ERRMSG$ + " (line " + STR$(ERL) + ")", FALSE)
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

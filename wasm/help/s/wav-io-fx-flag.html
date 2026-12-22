@@ -1,0 +1,30 @@
+<h3 id="wav-io-fx-flag">WAV I/O (<code>FX</code> flag)</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-WAV.WRITE">WAV.WRITE(path$, samples[], [rate=44100], [channels=1])</code> -&gt; bool</td>
+<td>Write interleaved floats in [-1,1] as a 16-bit PCM WAV.</td>
+</tr>
+<tr>
+<td><code id="n-WAV.READ">WAV.READ(path$)</code> -&gt; <code>{ samples, rate, channels, frames }</code> or NONE</td>
+<td>Read a WAV into interleaved floats in [-1,1].</td>
+</tr>
+<tr>
+<td><code id="n-WAV.INFO">WAV.INFO(path$)</code> -&gt; <code>{ rate, channels, bits, frames }</code> or NONE</td>
+<td>Read the header without loading the audio.</td>
+</tr>
+</tbody>
+</table>
+<p><code>WAV.READ</code> accepts PCM 8/16/24/32-bit, IEEE float 32/64 and <code>WAVE_FORMAT_EXTENSIBLE</code>
+(what WASAPI recorders and ffmpeg write by default), and skips over metadata chunks
+that sit before <code>fmt </code>. The samples come back <strong>interleaved</strong>: frame <code>f</code> channel <code>c</code>
+is <code>samples[f * channels + c]</code>, so a two-microphone recording de-interleaves with a
+stride of 2. Unsupported encodings (ADPCM, mu-law) return NONE rather than noise.</p>
+<p><code>SOUND.RENDER(frames)</code> returns interleaved-stereo floats that drop straight into
+<code>WAV.WRITE</code> (take the left channel for the mono FX chain).</p>

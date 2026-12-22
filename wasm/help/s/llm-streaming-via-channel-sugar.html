@@ -1,0 +1,21 @@
+<h3 id="llm-streaming-via-channel-sugar">LLM Streaming via Channel (sugar)</h3>
+<p><strong><code id="n-AI.CHAT_TOKENS">AI.CHAT_TOKENS(llm_id, prompt$, [capacity])</code></strong> is a channel-flavoured
+companion to the callback-based <code>AI.CHAT_STREAM$</code>. It opens a fresh
+channel, spawns a generation thread that pushes each token into it, and
+closes the channel when generation completes. Returns the channel
+handle immediately; the caller drains it with the standard
+<code>DO/RECV/IS_EOF</code> idiom. <code>SEND</code> blocks the LLM thread when the buffer
+fills, so consumer slowness applies natural backpressure to token
+generation. Closing the channel from outside cancels the run.</p>
+<pre><code class="language-basic">DIM ch = AI.CHAT_TOKENS(my_llm, &quot;Erkläre Channels in 3 Sätzen.&quot;, 64)
+DO
+    DIM tok$ = CHAN.RECV(ch)
+    IF CHAN.IS_EOF(tok$) THEN EXITDO
+    PRINT tok$;                  ' stream live to console / GUI
+LOOP
+PRINT
+</code></pre>
+<p><code>AI.CHAT_TOKENS</code> works in <strong>both interp and native compile</strong>. The
+generation thread is spawned inside the native handler itself (not via
+an <code>ASYNC FUNC</code>), so the native-compile gap around <code>ASYNC FUNC</code> doesn't
+apply.</p>

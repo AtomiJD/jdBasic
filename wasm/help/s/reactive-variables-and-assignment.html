@@ -1,0 +1,23 @@
+<h2 id="reactive-variables-and-assignment">Reactive Variables and Assignment</h2>
+<p>Reactive variables need to be created explicitly with <code>DIM</code>.</p>
+<p><strong><code>DIM var AS REACT type]</code></strong>
+Declares a reactive variable. The <code>AS REACT</code> clause is used for specific types.</p>
+<p><strong><code>DIM array[size1, size2, ...] AS REACT INTEGER</code></strong>
+Declares an N-dimensional array with given sizes as reactive integer variable.</p>
+<pre><code class="language-basic">DIM A AS REACT INTEGER
+DIM B AS REACT INTEGER
+
+B = 2
+A -&gt; B * 2 'A is reactive and depends on B ' The -&gt; Operator mark this term as reactive
+
+PRINT A 'Prints 4
+
+B = 4
+
+PRINT A 'Prints 8, A is automatically recalculated when B changes
+</code></pre>
+<p>For dynamic programmatic use, the following functions let you register/unregister reactive bindings without using the <code>-&gt;</code> operator:</p>
+<ul>
+<li><strong><code id="n-REACT_BIND">REACT_BIND(var_name$, formula$)</code></strong>: Programmatically binds a global variable to a formula string. Equivalent to writing <code>var -&gt; formula</code> in source.</li>
+<li><strong><code id="n-UNREACT">UNREACT(var_name$)</code></strong>: Removes a previously established reactive binding.</li>
+</ul>

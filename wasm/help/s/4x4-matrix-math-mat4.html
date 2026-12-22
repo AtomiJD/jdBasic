@@ -1,0 +1,12 @@
+<h4 id="4x4-matrix-math-mat4">4x4 Matrix Math (<code>MAT4.*</code>)</h4>
+<p>The <code>MAT4.*</code> helpers build 4x4 transforms for OpenGL. Every function returns a 16-element flat numeric tensor in <strong>column-major</strong> (OpenGL) order; any <code>m</code> / <code>mat4</code> argument accepts such a tensor. Feed results to <code>GL.UNIFORM.MAT4</code>. Note the angle-unit trap: <code>MAT4.PERSPECTIVE</code> takes degrees, <code>MAT4.ROTATE</code> takes radians.</p>
+<ul>
+<li><strong><code id="n-MAT4.IDENTITY">MAT4.IDENTITY() -&gt; mat4</code></strong>: The identity matrix.</li>
+<li><strong><code id="n-MAT4.PERSPECTIVE">MAT4.PERSPECTIVE(fov_deg, aspect, near, far) -&gt; mat4</code></strong>: Perspective projection; <code>fov_deg</code> in <strong>degrees</strong>.</li>
+<li><strong><code id="n-MAT4.LOOKAT">MAT4.LOOKAT(ex, ey, ez, tx, ty, tz, ux, uy, uz) -&gt; mat4</code></strong>: View matrix from eye, target and up vectors (9 scalars).</li>
+<li><strong><code id="n-MAT4.MUL">MAT4.MUL(a, b) -&gt; mat4</code></strong>: Matrix product <code>a * b</code>.</li>
+<li><strong><code id="n-MAT4.TRANSLATE">MAT4.TRANSLATE(m, x, y, z) -&gt; mat4</code></strong>: <code>m * Translation(x, y, z)</code>.</li>
+<li><strong><code id="n-MAT4.ROTATE">MAT4.ROTATE(m, angle_deg, ax, ay, az) -&gt; mat4</code></strong>: <code>m * Rotation(angle about axis)</code>; the angle is in <strong>degrees</strong>, like every graphics angle.</li>
+<li><strong><code id="n-MAT4.ROTATE_RAD">MAT4.ROTATE_RAD(m, angle_rad, ax, ay, az) -&gt; mat4</code></strong>: The same with the angle in radians. Before the 1.2 refresh of October 2026 <code>MAT4.ROTATE</code> took radians; code written for that calls this one.</li>
+<li><strong><code id="n-MAT4.SCALE">MAT4.SCALE(m, sx, sy, sz) -&gt; mat4</code></strong>: <code>m * Scale(sx, sy, sz)</code>.</li>
+</ul>

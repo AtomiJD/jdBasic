@@ -1,0 +1,50 @@
+<h3 id="capture-miniaudio-flag">Capture (<code>MINIAUDIO</code> flag)</h3>
+<p><code>MON.REC*</code> taps the monitor's <strong>wet output</strong>. <code>WAV.RECORD</code> is the other side: a
+capture device of its own, raw input, any channel count, independent of the
+monitor. It returns the same map <code>WAV.READ</code> does, so a recording feeds <code>WAV.WRITE</code>
+and <code>FFT</code> without conversion.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-WAV.RECORD">WAV.RECORD(seconds, [opts{}])</code> -&gt; <code>{ samples, rate, channels, frames }</code> or NONE</td>
+<td>Record, blocking until the buffer is full.</td>
+</tr>
+<tr>
+<td><code id="n-WAV.RECSTART">WAV.RECSTART([opts{}])</code> -&gt; bool</td>
+<td>Start recording without blocking.</td>
+</tr>
+<tr>
+<td><code id="n-WAV.RECLEN">WAV.RECLEN()</code> -&gt; seconds</td>
+<td>How much has been captured so far.</td>
+</tr>
+<tr>
+<td><code id="n-WAV.RECSTOP">WAV.RECSTOP()</code> -&gt; <code>{ samples, rate, channels, frames }</code> or NONE</td>
+<td>Stop and hand back the recording.</td>
+</tr>
+</tbody>
+</table>
+<p><code>opts</code> keys, all optional: <code>channels</code> (default 1), <code>rate</code> (48000), <code>device</code> (index
+into <code>MON.DEVICES().capture</code>, default the system device), <code>seconds</code> (buffer cap for
+<code>WAV.RECSTART</code>, default 60), <code>play</code> (samples to output while capturing),
+<code>playchannels</code>, <code>playdevice</code>.</p>
+<p>A <code>play</code> array switches the device to duplex, so playback and capture run off one
+clock and stay in step. That is what a measurement needs: send a sweep, record the
+answer, and the offset between them is the hardware round trip alone: constant, and
+measurable once with a loopback cable.</p>
+<pre><code class="language-basic">' send a sweep through amp and speaker, record what the microphone hears
+DIM cap = WAV.RECORD(3.0, { &quot;rate&quot;: 48000, &quot;play&quot;: sweep, &quot;channels&quot;: 2 })
+WAV.WRITE &quot;response.wav&quot;, cap{&quot;samples&quot;}, cap{&quot;rate&quot;}, cap{&quot;channels&quot;}
+</code></pre>
+<p>The impulse response follows from dividing the recorded spectrum by the sweep's,
+which is a complex division and has to be written out per bin: <code>FFT</code> returns
+<code>[N][2]</code> pairs, so an elementwise <code>/</code> would divide the real and imaginary parts
+separately and give something that is not a quotient.</p>
+<p>The device may hand back a different rate or channel count than asked for; the
+returned map reports what was actually captured, so read <code>rate</code> and <code>channels</code>
+from it rather than assuming.</p>

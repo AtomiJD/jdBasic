@@ -1,0 +1,30 @@
+<h3 id="console-io-functions">Console I/O Functions</h3>
+<ul>
+<li><strong><code id="n-INPUT">INPUT [Prompt], variable</code></strong>: Prompts the user for a line input. Value is returned in variable. A <code>$</code> variable, or one declared <code>AS STRING</code>, receives the line as text; any other variable receives a number when the line reads as one, and the text otherwise.</li>
+<li><strong><code id="n-INPUT_HIDDEN$">INPUT_HIDDEN$([prompt$]) -&gt; string</code></strong>: One line the terminal does not show, for a password or a token. Backspace and a paste work as they do for <code>INPUT</code>; only the echo is off, and nothing is printed in its place. Details below.</li>
+<li><strong><code id="n-PRINT">PRINT [Vairable,String,function,...] [;|,] ...</code></strong>: Prints the given arguments on screen &quot;,&quot; places a tab between arguments &quot;;&quot; for direct concating or at the end of PRINT supresses the Newline</li>
+</ul>
+<h4 id="locate-row-col"><code id="n-LOCATE">LOCATE row, col</code></h4>
+<p>Moves the text cursor to a specific position on the console screen. The top-left corner is position 1, 1. This is a procedure.</p>
+<ul>
+<li><strong><code>row</code></strong>: The row number (1-based).</li>
+<li><strong><code>col</code></strong>: The column number (1-based).</li>
+</ul>
+<pre><code class="language-basic">CLS
+LOCATE 5, 10
+PRINT &quot;This text starts at row 5, column 10.&quot;
+LOCATE 20, 1
+</code></pre>
+<hr />
+<h4 id="getx---number-and-gety---number"><code id="n-GETX">GETX() -&gt; Number</code> and <code id="n-GETY">GETY() -&gt; Number</code></h4>
+<p>These functions return the current horizontal (<code>GETX</code>) or vertical (<code>GETY</code>) position of the text cursor.</p>
+<ul>
+<li><strong>Returns</strong>: An integer representing the current column (<code>GETX</code>) or row (<code>GETY</code>).</li>
+</ul>
+<pre><code class="language-basic">CLS
+LOCATE 8, 12
+PRINT &quot;Cursor is at: &quot; + GETY() + &quot;, &quot; + GETX()
+' Output: Cursor is at: 8, 28
+' (The position is after the text has been printed)
+</code></pre>
+<hr />

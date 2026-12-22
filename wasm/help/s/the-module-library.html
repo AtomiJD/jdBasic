@@ -1,0 +1,266 @@
+<h2 id="the-module-library">The module library</h2>
+<p>The modules under <code>lib/</code> are written in jdBasic and reached with <code>IMPORT</code>.
+Each one is a single file that starts with <code>EXPORT MODULE NAME</code>; its public
+functions are called as <code>NAME.FUNCTION(...)</code>. The page for each module, with
+its API and notes, is linked from <a href="https://github.com/AtomiJD/jdBasic/blob/main/lib/README.md"><code>lib/README.md</code></a>.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TESTKIT</code></td>
+<td>assertions, suites, TAP and JUnit reports, non-zero exit on failure</td>
+</tr>
+<tr>
+<td><code>CLI</code></td>
+<td>flags, options, positionals, subcommands and generated help from the argument vector</td>
+</tr>
+<tr>
+<td><code>REQ</code></td>
+<td>HTTP sessions: base URL, headers, auth, cookies, query strings, JSON and form bodies, uploads, retries</td>
+</tr>
+<tr>
+<td><code>SCHEMA</code></td>
+<td>validation of maps from one declaration, and the JSON Schema for structured LLM answers</td>
+</tr>
+<tr>
+<td><code>LLMAPI</code></td>
+<td>one chat client for OpenAI, Anthropic, OpenAI-compatible servers and the local <code>AI.*</code> model</td>
+</tr>
+<tr>
+<td><code>LOGGER</code></td>
+<td>levels, console, file and JSON lines sinks, rotation</td>
+</tr>
+<tr>
+<td><code>CONF</code></td>
+<td>dotenv, INI and a TOML subset into one map shape</td>
+</tr>
+<tr>
+<td><code>JWT</code></td>
+<td>HS256 tokens: sign, decode, verify</td>
+</tr>
+<tr>
+<td><code>XLSX</code></td>
+<td>Excel workbooks written and read without Excel</td>
+</tr>
+<tr>
+<td><code>CONSOLE</code></td>
+<td>tables, styled text, rules, panels, progress bars and spinners on stdout</td>
+</tr>
+<tr>
+<td><code>DT</code></td>
+<td>dates as epoch numbers: parsing, fixed offsets, calendar arithmetic, ranges, relative text</td>
+</tr>
+<tr>
+<td><code>MD</code></td>
+<td>Markdown to HTML</td>
+</tr>
+<tr>
+<td><code>DF</code></td>
+<td>data frames: CSV in and out, computed columns, filters, group by, joins, pivots</td>
+</tr>
+<tr>
+<td><code>YAML</code></td>
+<td>the block subset of YAML: read a pipeline or a compose file, change it, write it back</td>
+</tr>
+<tr>
+<td><code>HTMLDOM</code></td>
+<td>HTML into a tree with CSS selectors: scraping, link audits, tables out of pages</td>
+</tr>
+<tr>
+<td><code>CDP</code></td>
+<td>a web page in Chrome or Edge read and driven as text: controls by role and name, clicks, typing, waits, colors, for GUI tests without pictures</td>
+</tr>
+<tr>
+<td><code>DESK</code></td>
+<td>a native Windows window read and driven as text: Win32 controls by role and name, clicks, typing, list picks, waits, for GUI tests without pictures</td>
+</tr>
+<tr>
+<td><code>STATS</code></td>
+<td>description, correlation and regression, significance tests, the three distributions</td>
+</tr>
+<tr>
+<td><code>CACHE</code></td>
+<td>a computed read answered once: a size limit, a lifetime per entry, keys from parts, counters, a file on disk</td>
+</tr>
+<tr>
+<td><code>RETRY</code></td>
+<td>a call made again with a growing wait: a random share, a ceiling on the run, a predicate and a callback</td>
+</tr>
+<tr>
+<td><code>GRAPH</code></td>
+<td>nodes and links: traversal, components, cycles, topological order, Dijkstra and A star, Graphviz output</td>
+</tr>
+<tr>
+<td><code>FAKE</code></td>
+<td>made up names, addresses, companies, IBANs, dates and text, seeded so every machine gets the same rows</td>
+</tr>
+<tr>
+<td><code>MAIL</code></td>
+<td>e-mail: MIME messages with attachments built, sent through curl over SMTP, .eml files read back</td>
+</tr>
+<tr>
+<td><code>NUMFMT</code></td>
+<td>numbers, money and percentages per locale, read back, in words; IBAN, VAT id, German tax numbers</td>
+</tr>
+<tr>
+<td><code>PDFGEN</code></td>
+<td>PDF files: standard fonts, text and paragraphs, lines, boxes, JPEG images, tables across pages, footers</td>
+</tr>
+<tr>
+<td><code>TMPL</code></td>
+<td>HTML templates: holes, conditions, loops, includes, layouts, filters; the view layer of jdweb</td>
+</tr>
+<tr>
+<td><code>URL</code></td>
+<td>URLs split and built, encoded, query strings as maps, parameters changed, links resolved by RFC 3986, a canonical form</td>
+</tr>
+<tr>
+<td><code>XML</code></td>
+<td>XML into a tree: namespaces, XPath paths, a map view, building and writing; reads XRechnung in UBL and CII</td>
+</tr>
+<tr>
+<td><code>FUZZY</code></td>
+<td>near matches: edit distances, similarity ratios, best matches from a list, Koelner Phonetik and Soundex</td>
+</tr>
+<tr>
+<td><code>TEXTX</code></td>
+<td>text helpers: wrap, shorten, dedent, character cuts, slugs, ASCII transliteration, sizes, numbers and durations in words</td>
+</tr>
+<tr>
+<td><code>TEXTDIFF</code></td>
+<td>differences: difflib's opcodes and ratio, unified diffs written and applied, inline word diffs, snapshots</td>
+</tr>
+<tr>
+<td><code>JDWEB</code></td>
+<td>web apps: routes with parameters, middleware, sessions with expiry, rotation and a SQLite store, CSRF, flash messages, cookies, static files, JSON, a test client, themed pages and cookie login</td>
+</tr>
+<tr>
+<td><code>DOCX</code></td>
+<td>Word files: written with headings, lists, tables, header and footer; templates filled; paragraphs and tables read</td>
+</tr>
+<tr>
+<td><code>PPTX</code></td>
+<td>PowerPoint files: title slides, bullet points on two levels, pictures, tables and speaker notes; slides read back</td>
+</tr>
+<tr>
+<td><code>APPREG</code></td>
+<td>an app registered with Windows for some file types: Open with, Default apps, and removed again</td>
+</tr>
+<tr>
+<td><code>CELLS</code></td>
+<td>a sheet of cells without a window: Excel-notation formulas in jdBasic, recalculation of what depends on a change, spills, names, #ERR, #REF, #CYCLE and #SPILL per cell</td>
+</tr>
+<tr>
+<td><code>ML</code></td>
+<td>scikit-learn essentials: split, scaling, one-hot; linear, ridge, logistic, knn, k-means, decision tree; metrics; models as JSON</td>
+</tr>
+<tr>
+<td><code>PARSEC</code></td>
+<td>parsers: combinators and PEG grammars, trees with line and column, actions, errors naming what was expected</td>
+</tr>
+<tr>
+<td><code>SVG</code></td>
+<td>drawings and charts as SVG without a window: shapes, gradients, transforms; line, bar, stacked, scatter, pie, area, histogram and box charts from DF frames; log scales, reference lines, notes, fitted curves; sparklines</td>
+</tr>
+<tr>
+<td><code>ICAL</code></td>
+<td>calendars: .ics read and written, recurrence rules expanded into occurrences, named zones with summer time</td>
+</tr>
+<tr>
+<td><code>OAUTH</code></td>
+<td>OAuth 2 clients: client credentials, code flow with PKCE, device code, refresh; REQ sessions that refresh; Google and Microsoft</td>
+</tr>
+<tr>
+<td><code>DB</code></td>
+<td>SQLite through a query builder with bound values: rows as maps, insert, upsert, update, delete from maps, tables from rows, migrations</td>
+</tr>
+<tr>
+<td><code>SCHED</code></td>
+<td>cron expressions and intervals: next and previous run times; a job loop with retries, logging, a lock file and missed-run policies</td>
+</tr>
+<tr>
+<td><code>PROPTEST</code></td>
+<td>property based tests: generators and combinators, seeded runs, shrinking to a minimal failing input, FORALL on TESTKIT</td>
+</tr>
+<tr>
+<td><code>PKG</code></td>
+<td>modules installed from an index, git or ZIP into <code>~/.jdbasic/lib</code> with their requirements by semver range; list, remove, update, lock files</td>
+</tr>
+<tr>
+<td><code>MONEY</code></td>
+<td>exact money as whole minor units with an ISO 4217 code: parsing, rates, division, conversion, seven rounding modes, allocation and installments that add up, locale formatting</td>
+</tr>
+<tr>
+<td><code>VALID</code></td>
+<td>identifiers checked: IBAN against the SWIFT registry, BIC, EU VAT ids, EAN, UPC, GTIN, ISBN, Luhn, MOD 97-10; ISO 4217 currencies with minor units, ISO 3166-1 countries; formats for SCHEMA</td>
+</tr>
+<tr>
+<td><code>SECRET</code></td>
+<td>password hashes with PBKDF2 and rehash decisions, constant-time comparison, random tokens, API keys kept as hashes</td>
+</tr>
+<tr>
+<td><code>FIT</code></td>
+<td>least squares and the pseudo-inverse, polynomial and Levenberg-Marquardt curve fits with parameter errors, interpolation and cubic splines, roots, a bounded minimum</td>
+</tr>
+<tr>
+<td><code>QR</code></td>
+<td>QR codes: numeric, alphanumeric and byte mode, levels L to H, versions 1 to 40, mask scoring; EPC payment codes (GiroCode); terminal text, SVG and PDF output</td>
+</tr>
+<tr>
+<td><code>METRICS</code></td>
+<td>Prometheus metrics: counters, gauges, histograms with labels, the text exposition format, JDWEB request metrics and a /metrics page</td>
+</tr>
+<tr>
+<td><code>SEARCH</code></td>
+<td>full-text search: inverted index, BM25 as rank_bm25 computes it, field weights, phrases, typo-tolerant lookup and suggestions, index files, reciprocal rank fusion</td>
+</tr>
+<tr>
+<td><code>I18N</code></td>
+<td>text catalogs with locale fallback and placeholders, CLDR plural rules, Accept-Language negotiation, a current locale for NUMFMT, DT and TMPL filters</td>
+</tr>
+<tr>
+<td><code>ARCHIVE</code></td>
+<td>tar (ustar, GNU, pax) and gzip read and written, folders to .tar.gz, safe extraction</td>
+</tr>
+<tr>
+<td><code>ASSETLIB</code></td>
+<td>a folder of 3D models with a manifest (tags, bounding box, contact sheet, origin, licence), search by name and tag, store and load through SCENE</td>
+</tr>
+<tr>
+<td><code>PLAYTEST</code></td>
+<td>bots and checks for a program that takes its input through TAPE: plans of keys per frame, values watched in every frame, budgets on SCENE.STATS</td>
+</tr>
+<tr>
+<td><code>RAND</code></td>
+<td>random distributions, weighted choice (alias method), sampling, shuffles and reservoirs on seeded RNG generators</td>
+</tr>
+<tr>
+<td><code>STRUCT</code></td>
+<td>binary layouts on <code>PACK$</code>/<code>UNPACK</code>: file headers, network packets and bit fields read into maps and written back</td>
+</tr>
+<tr>
+<td><code>IMG</code></td>
+<td>images as pixel arrays without GFX: PNG read (all depths, palettes, interlace) and write (filters, palette), crop, resize, turns, flips, grayscale, kernels, quantize, paste, alpha compositing, data URIs</td>
+</tr>
+<tr>
+<td><code>POOL</code></td>
+<td>worker pools: ordered fan-out with per-item errors, timeouts and cancellation, WAITALL/WAITANY, a token-bucket limiter and a fan-in</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-basic">IMPORT CONF, LOGGER, XLSX
+DIM cfg = CONF.TOML(&quot;service.toml&quot;)
+DIM lg = LOGGER.NEW(&quot;report&quot;)
+LOGGER.TO_FILE(lg, CONF.GET(cfg, &quot;log.path&quot;, &quot;report.log&quot;))
+</code></pre>
+<p>The modules are found through the <code>IMPORT</code> search path (see <code>IMPORT</code> above).
+An installation finds them in the <code>lib/</code> folder next to <code>jdBasic.exe</code>. In a
+source checkout the interpreter is <code>build/jdBasic.exe</code>, so that folder is
+<code>build/lib/</code>, not the repository's <code>lib/</code>; set <code>JDBASIC_PATH</code> to the
+repository's <code>lib/</code> directory, or copy the module next to the script. A
+compiled program bakes the modules it imports into the executable.</p>

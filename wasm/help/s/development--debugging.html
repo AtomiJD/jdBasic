@@ -1,0 +1,31 @@
+<h3 id="development--debugging">Development &amp; Debugging</h3>
+<ul>
+<li><strong><code id="n-COMPILE">COMPILE</code></strong>: Compiles the source code currently in memory into p-code.</li>
+<li><strong><code id="n-PRETTY">PRETTY [PREVIEW] [STYLE UPPER|VB] [WIDTH n]</code></strong>:  Formats loaded source code in-place (unless PREVIEW).</li>
+<li><strong><code id="n-LINT">LINT</code></strong>: Check the loaded source code for extra LINT conditions like Unclosed block, unused parameter and unused variable.</li>
+<li><strong><code id="n-DUMP">DUMP [arg]</code></strong>: Dumps the p-code of the main program. &quot;GLOBAL&quot; -&gt; Dumps global vars, &quot;LOCAL&quot; -&gt; Dumps local vars, &quot;STACK&quot; -&gt; Dumps the call stack, &quot;REACT&quot;, &quot;VARNAME&quot; -&gt; Dumps the react graph., &quot;MODULE [NAME]&quot; -&gt;  Dumps the p-code of a loaded module</li>
+<li><strong><code id="n-EDIT">EDIT</code></strong>: Opens the integrated text editor with the current source code.</li>
+<li><strong><code id="n-LIST">LIST</code></strong>: Lists the current source code in memory to the console.</li>
+<li><strong><code id="n-LOAD">LOAD &quot;filename&quot;</code></strong>: Loads a source file from disk into memory.</li>
+<li><strong><code id="n-SAVE">SAVE &quot;filename&quot;</code></strong>: Saves the source code in memory to a file on disk.</li>
+<li><strong><code id="n-RUN">RUN</code></strong>: Compiles and runs the program currently in memory.</li>
+<li><strong><code id="n-TRON">TRON</code> / <code id="n-TROFF">TROFF</code></strong>: Turns instruction tracing on or off.</li>
+<li><strong><code>? expression</code></strong>: REPL shorthand for <code>PRINT</code>: a line that starts with <code>?</code> runs as <code>PRINT</code> with the rest of the line (<code>? x * 2</code>, <code>?&quot;hi&quot;</code>). Only typed commands take it; in program code <code>?</code> is a syntax error.</li>
+<li><strong><code id="n-LOADWS">LOADWS &quot;workspacename&quot;</code></strong>: Loads a source file and all variables of a saved workspace from disk into memory.</li>
+<li><strong><code id="n-SAVEWS">SAVEWS &quot;workspacename&quot;</code></strong>: Saves the source code and variable (Workspace) in memory to a file on disk.</li>
+<li><strong><code id="n-CLEARWS">CLEARWS</code></strong>: Empties source code, p-code, and all global variables</li>
+<li><strong><code id="n-NEW">NEW</code></strong>: Empties the source code, compiled p-code, and user-defined function tables.</li>
+<li><strong><code>UNREACT(name$)</code></strong>: Remove reactive variable. name$ can be a plain var (e.g., &quot;A&quot;), a dotted member (e.g., &quot;PLAYER.X&quot;) or special &quot;ALL&quot;/&quot;*&quot; to clear the entire reactive graph.</li>
+</ul>
+<h4 id="diagnostics-debugprint-and-debugassert">Diagnostics: <code id="n-DEBUG.PRINT">DEBUG.PRINT</code> and <code id="n-DEBUG.ASSERT">DEBUG.ASSERT</code></h4>
+<p>Both write to the diagnostic channel, never to stdout: while a debugger is attached the line appears in the VS Code debug console, otherwise on stderr. A program whose output is redirected therefore keeps its tracing visible, and the redirected file stays clean.</p>
+<ul>
+<li><strong><code>DEBUG.PRINT v, [v2, ...]</code></strong>: Stringifies each argument and joins them with a single space. An array argument prints as one value (<code>[1, 2, 3]</code>), it is not mapped over.</li>
+<li><strong><code>DEBUG.ASSERT cond, [message$]</code></strong>: A no-op while <code>cond</code> is true. Otherwise it raises a catchable runtime error reading <code>assertion failed: &lt;message&gt;</code>, so <code>TRY ... CATCH</code> sees it in <code>ERRMSG$</code> and an uncaught one ends the program with exit code 1.</li>
+</ul>
+<pre><code class="language-basic">DIM total = SUM(prices)
+DEBUG.PRINT &quot;total after discount&quot;, total
+DEBUG.ASSERT total &gt;= 0, &quot;a total can never be negative&quot;
+</code></pre>
+<p>Both work in the interpreter and under <code>-c</code>. The interpreter prefixes the raised message with the builtin name and the source line; the native runtime reports the bare message, as it does for every uncaught error.</p>
+<p>The names are dotted on purpose. A bare <code>ASSERT</code> would collide with the many scripts that define their own <code>SUB ASSERT</code> helper, and a user routine carrying a builtin's name is rejected at load.</p>

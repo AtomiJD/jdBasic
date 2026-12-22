@@ -13,43 +13,96 @@
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="stylesheet" href="vendor/fonts/fira-code.css">
 <link rel="stylesheet" href="css/ide.css">
+<link rel="stylesheet" href="css/files.css">
+<link rel="stylesheet" href="css/share.css">
+<link rel="stylesheet" href="css/help.css">
+<link rel="stylesheet" href="css/gallery.css">
+<link rel="stylesheet" href="css/touch.css">
 </head>
 <body>
-  <div class="menubar">
+  <header class="menubar">
     <span class="brand">jdBasic <span>web</span></span>
-    <button class="run" onclick="ide.runProgram()">&#9654; Run</button>
-    <button onclick="ide.openEditor()">Edit</button>
-    <button onclick="ide.clearTerm()">Clear</button>
+    <button class="run" id="btn-run" title="Run the program in the editor (F5)">&#9654; Run</button>
+    <button class="stop" id="btn-stop" title="End the running program" disabled>&#9632; Stop</button>
+    <button id="btn-examples" title="Programs to run and to change">Examples</button>
     <span id="toolbar-slot"></span>
     <span class="spacer"></span>
-    <span class="status" id="status">loading runtime...</span>
-  </div>
-  <div id="files-slot"></div>
-  <div id="term"></div>
-  <div id="help-slot"></div>
+    <span class="status" id="status" role="status">loading runtime...</span>
+    <span class="views" role="group" aria-label="Panels">
+      <button id="view-files" data-view="files" aria-pressed="true" title="Show or hide the files">Files</button>
+      <button id="view-code" data-view="code" aria-pressed="true" title="Show or hide the editor">Code</button>
+      <button id="view-out" data-view="out" aria-pressed="true" title="Show or hide output and graphics">Output</button>
+      <button id="view-help" data-view="help" aria-pressed="false" title="Show or hide the help (F1)">Help</button>
+    </span>
+  </header>
+
+  <main id="workspace">
+    <div id="files-slot" aria-label="Files"></div>
+    <div class="divider" data-size="files" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabindex="0"></div>
+
+    <section id="editor-overlay" aria-label="Code">
+      <div class="ebar">
+        <span class="brand">jdBasic</span><span class="t">EDIT</span>
+        <h2 class="pane-title">Code</h2>
+        <span class="pane-note" id="code-name"></span>
+        <button class="run fs-only" onclick="ide.runFromEditor()">&#9654; Run (F5)</button>
+        <span class="spacer desk-only"></span>
+        <span class="pane-note keys-note">F1 help, F6 next panel</span>
+        <button class="fs-only" id="btn-openfile" onclick="ide.openFile()" title="Open a program from this device">Open</button>
+        <button class="fs-only" id="btn-savefile" onclick="ide.saveFile()" title="Save the program to this device">Save</button>
+        <button class="cyan fs-only" onclick="ide.closeEditor()">Close (Esc)</button>
+        <span class="spacer fs-only"></span>
+        <span class="hint fs-only">Edit your program, then Run or Close back to the REPL</span>
+      </div>
+      <div id="error-bar" role="alert" hidden></div>
+      <div id="editor"></div>
+    </section>
+    <div class="divider" data-size="right" role="separator" aria-orientation="vertical" aria-label="Width of the output" tabindex="0"></div>
+
+    <div id="right">
+      <div id="gfx-overlay">
+        <div class="ebar">
+          <span class="brand">jdBasic</span><span class="t">GRAPHICS</span>
+          <h2 class="pane-title">Graphics</h2>
+          <span class="hint">running... use the program's quit key (often Esc) to return to the REPL</span>
+          <span class="spacer desk-only"></span>
+          <button class="desk-only" id="btn-pad" aria-pressed="false" title="Show or hide the touch pad">Pad</button>
+          <button class="desk-only" id="btn-full" title="Give the picture the whole screen">Full screen</button>
+        </div>
+        <div class="gfxwrap"><canvas id="canvas" tabindex="0"></canvas></div>
+        <div id="turn"><div class="ph"></div><div id="turntext">Bitte das Geraet hochkant halten</div></div>
+      </div>
+      <section id="welcome" aria-label="Welcome" hidden>
+        <button class="close" id="welcome-close" aria-label="Close the welcome">&#10005;</button>
+        <h1>Welcome to jdBasic</h1>
+        <p>A modern BASIC that runs in this page. Nothing to install.</p>
+        <div class="steps">
+          <button data-do="run"><b>&#9654; Run a program</b><span>One is in the editor. Change a line and run it again.</span></button>
+          <button data-do="examples"><b>See the examples</b><span>Games, graphics, 3D, music and short lessons.</span></button>
+          <button data-do="help"><b>Read the help</b><span>Every command, with samples you can try.</span></button>
+        </div>
+      </section>
+      <div class="divider flat" data-size="gfx" role="separator" aria-orientation="horizontal" aria-label="Height of the graphics" tabindex="0"></div>
+      <div class="ebar term-bar">
+        <h2 class="pane-title">Output</h2>
+        <span class="pane-note">Type a line of jdBasic and press Enter</span>
+        <span class="spacer"></span>
+        <button onclick="ide.clearTerm()" title="Clear the output">Clear</button>
+      </div>
+      <div id="term"></div>
+    </div>
+    <div class="divider" data-size="help" role="separator" aria-orientation="vertical" aria-label="Width of the help" tabindex="0"></div>
+
+    <section id="help-slot" aria-label="Help"></section>
+  </main>
+  <nav id="phone-tabs" aria-label="Panels">
+    <button data-tab="files">Files</button>
+    <button data-tab="code">Code</button>
+    <button data-tab="out">Output</button>
+    <button data-tab="help">Help</button>
+  </nav>
   <div id="card-slot"></div>
 
-  <div id="editor-overlay">
-    <div class="ebar">
-      <span class="brand">jdBasic</span><span class="t">EDIT</span>
-      <button class="run" onclick="ide.runFromEditor()">&#9654; Run (F5)</button>
-      <button onclick="ide.openFile()">Open</button>
-      <button onclick="ide.saveFile()">Save</button>
-      <button class="cyan" onclick="ide.closeEditor()">Close (Esc)</button>
-      <span class="spacer"></span>
-      <span class="hint">Edit your program, then Run or Close back to the REPL</span>
-    </div>
-    <div id="editor"></div>
-  </div>
-
-  <div id="gfx-overlay">
-    <div class="ebar">
-      <span class="brand">jdBasic</span><span class="t">GRAPHICS</span>
-      <span class="hint">running... use the program's quit key (often Esc) to return to the REPL</span>
-    </div>
-    <div class="gfxwrap"><canvas id="canvas" tabindex="0"></canvas></div>
-    <div id="turn"><div class="ph"></div><div id="turntext">Bitte das Geraet hochkant halten</div></div>
-  </div>
   <form id="askbox" autocomplete="off">
     <label id="asklabel" for="askinput"></label>
     <input id="askinput" type="text" enterkeyhint="done">
@@ -71,5 +124,13 @@
   <script src="vendor/monaco/vs/loader.js"></script>
   <script src="jdbasic.js?v=b133"></script>
   <script src="js/ide.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/files.js"></script>
+  <script src="js/share.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/help.js"></script>
+  <script src="js/complete.js"></script>
+  <script src="js/gallery.js"></script>
+  <script src="js/touch.js"></script>
 </body>
 </html>

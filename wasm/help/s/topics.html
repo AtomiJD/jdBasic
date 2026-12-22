@@ -1,0 +1,24 @@
+<h3 id="topics">Topics</h3>
+<p>A topic is a named stream such as <code>&quot;song/clock&quot;</code>. <code>TOPIC.OPEN</code> returns a channel, and <code>CHAN.SEND</code> on it publishes. <code>TOPIC.SUBSCRIBE</code> takes a pattern and returns a channel that receives from every node publishing a matching topic, now or later, and it finds a publisher again that left and came back. The link from a subscriber to a publisher takes a moment to come up: a value published right after <code>TOPIC.SUBSCRIBE</code> returns can be lost for that subscriber, and a <code>CHAN.RECV</code> without a timeout then waits for the next one. A topic nobody subscribes to costs only the call.</p>
+<p>Each subscription chooses a <strong>policy</strong>:</p>
+<ul>
+<li><code>&quot;queue:N&quot;</code> (default <code>&quot;queue:256&quot;</code>): once the link is up, nothing is lost while both sides run. The publisher may be N values ahead of the reader, and every value the reader takes gives room back. A topic opened with <code>&quot;drop&quot;</code> drops values for a reader that is N behind and counts them; one opened with <code>&quot;block&quot;</code> waits.</li>
+<li><code>&quot;latest&quot;</code>: only the newest value, so every read gets the most recent state. For clocks, meters, frames.</li>
+<li><code>&quot;ring:N&quot;</code>: the newest N values.</li>
+</ul>
+<p>N is a whole number from 1, written in digits; any other N (<code>&quot;queue:0&quot;</code>, <code>&quot;queue:&quot;</code>, <code>&quot;ring:-1&quot;</code>, <code>&quot;queue:abc&quot;</code>) raises the policy error.</p>
+<ul>
+<li><strong><code id="n-TOPIC.OPEN">TOPIC.OPEN(name$, [mode$], [node]) -&gt; channel</code></strong>: Publishes <code>name$</code> (no <code>*</code>, <code>?</code>, quote or backslash). <code>mode$</code> is <code>&quot;drop&quot;</code> (default) or <code>&quot;block&quot;</code>: what <code>CHAN.SEND</code> does when a queue reader is full. <code>CHAN.CLOSE</code> on the channel ends the topic.</li>
+<li><strong><code id="n-TOPIC.SUBSCRIBE">TOPIC.SUBSCRIBE(pattern$, [policy$], [envelope], [node]) -&gt; channel</code></strong>: Subscribes to every topic matching <code>pattern$</code> (<code>*</code>, <code>?</code>). With <code>envelope</code> <code>TRUE</code> each value arrives as <code>{&quot;data&quot;, &quot;from&quot;, &quot;topic&quot;, &quot;seq&quot;, &quot;t&quot;}</code>: the value, the publishing node, the topic, its sequence number and the <code>NODE.TIME</code> it was sent at.</li>
+<li><strong><code id="n-TOPIC.SHARE">TOPIC.SHARE(name$, [capacity], [node]) -&gt; channel</code></strong>: A work queue: each value of the topic goes to exactly one of the channels sharing it, the next one with room. <code>capacity</code> (default 64) is how far a worker may fall behind.</li>
+<li><strong><code id="n-TOPIC.UNSUBSCRIBE">TOPIC.UNSUBSCRIBE ch</code></strong>: Ends a subscription, the same as <code>CHAN.CLOSE ch</code>.</li>
+<li><strong><code id="n-TOPIC.RETAIN">TOPIC.RETAIN pub, flag</code></strong>: The topic keeps its last value and hands it to every new subscriber first, so a program that starts late still gets the current state.</li>
+<li><strong><code id="n-TOPIC.LIST">TOPIC.LIST([pattern$]) -&gt; array</code></strong>: <code>{&quot;topic&quot;, &quot;addr&quot;}</code> for every topic on this machine that matches.</li>
+<li><strong><code id="n-TOPIC.STATS">TOPIC.STATS(ch) -&gt; map</code></strong>: For a publisher <code>&quot;topic&quot;</code>, <code>&quot;sent&quot;</code>, <code>&quot;dropped&quot;</code>, <code>&quot;bytes&quot;</code>, <code>&quot;subscribers&quot;</code>; for a subscription <code>&quot;pattern&quot;</code>, <code>&quot;received&quot;</code>, <code>&quot;dropped&quot;</code>, <code>&quot;bytes&quot;</code>, <code>&quot;publishers&quot;</code>.</li>
+</ul>
+<pre><code class="language-basic">' Jobs go to one worker each; the scope only to whoever wants the newest frame
+DIM jobs = TOPIC.OPEN(&quot;farm/jobs&quot;, &quot;block&quot;)
+DIM worker = TOPIC.SHARE(&quot;farm/jobs&quot;)
+DIM scope = TOPIC.SUBSCRIBE(&quot;song/scope&quot;, &quot;latest&quot;)
+DIM all_song = TOPIC.SUBSCRIBE(&quot;song/*&quot;, &quot;ring:32&quot;, TRUE)
+</code></pre>

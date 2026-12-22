@@ -1,0 +1,44 @@
+<h3 id="switchcaseendswitch">SWITCH...CASE...ENDSWITCH</h3>
+<p>Provides a clear way to execute one of several blocks of code based on the value of a single expression. It is a more readable alternative to a long series of <code>IF...ELSEIF</code> statements.</p>
+<ul>
+<li><strong><code id="n-SWITCH">SWITCH expression</code></strong>: Evaluates the <code>expression</code> once at the beginning.</li>
+<li><strong><code id="n-CASE">CASE value_expression[, value_expression]...</code></strong>: Compares each value to the main switch expression. If any match, the body runs. Each value can also be a range <code>lo TO hi</code> (inclusive both ends), and you may mix singletons and ranges in one <code>CASE</code>: <code>CASE 1, 5 TO 9, 12</code>.</li>
+<li><strong><code id="n-DEFAULT">DEFAULT</code></strong>: An optional block that executes if no preceding <code>CASE</code> statement matches.</li>
+<li><strong><code id="n-ENDSWITCH">ENDSWITCH</code></strong>: Marks the end of the <code>SWITCH</code> block.</li>
+<li><strong><code>EXITSWITCH</code></strong>: Leaves the innermost <code>SWITCH</code> at once, from anywhere inside a <code>CASE</code> or <code>DEFAULT</code> body, also from a loop nested in it. Outside a <code>SWITCH</code> it is a compile error.</li>
+</ul>
+<p><strong>Note</strong>: The interpreter does not &quot;fall through&quot; cases. Once a <code>CASE</code> or <code>DEFAULT</code> block is executed, control jumps immediately to the statement following <code>ENDSWITCH</code>.</p>
+<p><strong>Multi-case examples:</strong></p>
+<pre><code class="language-basic">SWITCH n
+    CASE 1, 3, 5, 7, 9
+        PRINT &quot;odd single-digit&quot;
+    CASE 10 TO 19
+        PRINT &quot;teen&quot;
+    CASE 20 TO 29, 40 TO 49
+        PRINT &quot;20s or 40s&quot;
+    DEFAULT
+        PRINT &quot;other&quot;
+ENDSWITCH
+</code></pre>
+<p>String values work identically: <code>CASE &quot;red&quot;, &quot;orange&quot;, &quot;yellow&quot;</code>. <code>lo TO hi</code> ranges are intended for numeric values only.</p>
+<p><strong>Example:</strong></p>
+<pre><code class="language-basic">INPUT &quot;Enter a command (start, stop, pause): &quot;, command$
+
+SWITCH UCASE$(command$)
+    CASE &quot;START&quot;
+        PRINT &quot;Starting process...&quot;
+        ' ... code to start ...
+
+    CASE &quot;STOP&quot;
+        PRINT &quot;Stopping process...&quot;
+        ' ... code to stop ...
+
+    CASE &quot;PAUSE&quot;
+        PRINT &quot;Pausing process.&quot;
+
+    DEFAULT
+        PRINT &quot;Unknown command: &quot; + command$
+ENDSWITCH
+
+PRINT &quot;Switch block finished.&quot;
+</code></pre>

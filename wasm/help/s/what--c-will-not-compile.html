@@ -1,0 +1,74 @@
+<h3 id="what--c-will-not-compile">What <code>-c</code> will not compile</h3>
+<p>The native compiler covers the language, not the whole REPL. Everything below
+is rejected at <strong>compile time</strong> with a message naming the reason, so nothing
+fails silently at runtime. The interpreter runs all of it.</p>
+<table>
+<thead>
+<tr>
+<th>Construct</th>
+<th>Why</th>
+<th>What to do instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PYTHON$</code>, <code>PY.*</code></td>
+<td>the embedded CPython runtime is not linked into a standalone binary</td>
+<td>run it in the interpreter (the MCP workshop VM)</td>
+</tr>
+<tr>
+<td><code>SQL.QUERY</code></td>
+<td>returns an array of row MAPs, which cannot cross the native bridge</td>
+<td><code>SQL.TABLE</code> + <code>SQL.COLUMNS</code> compile fine</td>
+</tr>
+<tr>
+<td><code>GROUPBY(fn@, ...)</code>, <code>INTEGRATE(fn@, ...)</code></td>
+<td>a compiled program cannot resolve a funcref by name at runtime</td>
+<td>run in the interpreter</td>
+</tr>
+<tr>
+<td><code>HELP</code>, <code>HELP$</code></td>
+<td>the help text ships with the REPL, not with your <code>.exe</code></td>
+<td>run in the interpreter</td>
+</tr>
+<tr>
+<td><code>JSON.STRINGIFY$(&lt;UDT&gt;)</code></td>
+<td>a UDT instance does not marshal across the bridge</td>
+<td>pass a MAP or ARRAY, or build the JSON from the fields</td>
+</tr>
+<tr>
+<td><code>NODE.PACK$(&lt;UDT&gt;)</code></td>
+<td>a UDT instance does not marshal across the bridge</td>
+<td>pass a MAP or ARRAY built from the fields</td>
+</tr>
+<tr>
+<td><code>name@</code> that resolves to nothing</td>
+<td>there is no FUNC of that name and no builtin with a matching scalar signature</td>
+<td>check the name and arity</td>
+</tr>
+<tr>
+<td>a number into a slot a string DIMmed (<code>DIM c = &quot;&quot;</code> then <code>c = 2.5</code>)</td>
+<td>the slot stays a string, so the number is stringified and <code>c + 1</code> concatenates</td>
+<td><code>c = STR$(2.5)</code>, or DIM the slot as a number</td>
+</tr>
+<tr>
+<td>a <code>LAMBDA</code> inside a <code>FUNC</code> that reads one of its locals without naming it</td>
+<td>the lambda is its own function, so the local is in another frame</td>
+<td>name it: <code>LAMBDA USE(n) x -&gt; x + n</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>-c</code> is also STRICT + EXPLICIT, always.</strong> Every variable must be declared and
+every type must line up; there is no flag to turn that off for the main file
+(an IMPORTed module stays loose about undeclared names unless it opts in).
+Every <code>DIM</code>, every parameter and every <code>FUNC</code> answer names its type with <code>AS</code>,
+in the main file and in every IMPORTed module alike, with an initializer or
+without: <code>-c</code> does not guess a kind from the first value. A value whose kind is
+known only when the program runs (a map read, <code>JSON.PARSE</code>, <code>EVAL</code>) is
+<code>AS VARIANT</code>; a name ending in <code>$</code> is a <code>STRING</code> and needs no <code>AS</code>. A
+declaration without a type is refused with <code>DIM x has no type; -c needs AS
+&lt;type&gt;, or AS VARIANT when the kind is not known</code> (and the same for a parameter
+or a <code>FUNC</code> answer). The interpreter is
+deliberately permissive, so loose code that runs interpreted and is rejected by
+<code>-c</code> is the two backends working as designed, not a bug. <code>tests/gate/native_test.jdb</code>
+and its strict twin <code>native_test.strict.jdb</code> are the same suite either way.</p>

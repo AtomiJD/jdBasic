@@ -1,0 +1,444 @@
+' Writes the help of the web page from doc/languages.md:
+'   wasm/help/index.json   headings, builtins and keywords
+'   wasm/help/s/<id>.html  one file per section, loaded when it is shown
+'   wasm/help/text.json    the plain text under every heading, loaded by the
+'                          first full text search
+' With --check it writes nothing, reports whether the files are current and
+' exits 1 if not. A link to a heading that does not exist ends the run with
+' exit code 1. Run from the repository root.
+'
+'   jdbasic tools/gen_web_help.jdb [--check]
+
+IMPORT MD
+
+DIM doc_path$ = "doc/languages.md"
+DIM table_path$ = "src/builtin_sigs.h"
+DIM keyword_path$ = "src/token.h"
+DIM out_dir$ = "wasm/help"
+DIM repo$ = "https://github.com/AtomiJD/jdBasic/blob/main/"
+DIM nl$ = CHR$(10)
+DIM q$ = CHR$(34)
+
+' A third-level section longer than this many lines gets a file for each of
+' its fourth-level headings.
+DIM SPLIT_LINES = 200
+DIM TEXT_CHARS = 170
+
+' Sections that describe what the browser cannot do, and why. The headings
+' under a section inherit its note; an empty note ends that.
+DIM OFF_WEB = { _
+    "interop-com": "COM needs Windows.", _
+    "com-automation-functions": "COM needs Windows.", _
+    "setting-exe-file-properties-jdbprops-sidecar": "The browser runs programs in the interpreter and makes no EXE files.", _
+    "memory-in-a-compiled-program": "The browser runs programs in the interpreter, never compiled.", _
+    "what--c-will-not-compile": "The browser runs programs in the interpreter, never compiled.", _
+    "foreign-function-interface-declare-func": "A web page cannot load native libraries.", _
+    "python-integration-build-flag-python": "The web build holds no Python.", _
+    "ui-automation-build-flag-uia": "UI Automation needs Windows.", _
+    "tcp-and-udp-sockets-net": "A web page cannot open sockets. HTTP.GET$ and HTTP.POST$ work.", _
+    "building-a-web-server--api": "A web page cannot be a server.", _
+    "serial-communication-com": "The web build has no serial ports.", _
+    "native-windows-forms-form": "Native forms need Windows. GUI.* works in the browser.", _
+    "terminal-ui-tui": "TUI.* is not part of the web build. GUI.* works in the browser.", _
+    "midi-midi-flag": "The web build has no MIDI ports.", _
+    "live-monitor-miniaudio-flag": "The web build cannot open sound inputs.", _
+    "capture-miniaudio-flag": "The web build cannot open sound inputs.", _
+    "ai--machine-learning": "Models do not run in the web build.", _
+    "background-tasks--timers": "RECUR is not part of the web build.", _
+    "llm-streaming-via-channel-sugar": "Models do not run in the web build.", _
+    "the-node-bus-programs-that-know-each-other": "The node bus needs sockets, which a web page cannot open.", _
+    "on-a-board-rp2350-and-esp32-s3": "This part is about jdBasic on a microcontroller.", _
+    "bare-metal-the-kernel-target": "This part is about jdBasic without an operating system.", _
+    "the-integrated-editor": "This part is about the editor of the desktop version. The browser has its own.", _
+    "neural-networks-in-plain-jdbasic": "" _
+}
+
+' Builtins the web build does not have, in sections that apply otherwise.
+DIM OFF_NAMES = { _
+    "^PHYSICS\.": "The web build has no physics engine.", _
+    "^HTTP\.(?!GET\$|POST\$)": "The web build has HTTP.GET$ and HTTP.POST$ only.", _
+    "^OS\.(ALIVE|KILL|PID|SELF\$|SPAWN|WAIT)$": "A web page cannot start programs." _
+}
+
+DIM check_only = FALSE
+FOR EACH arg IN OS.ARGS()
+    IF arg = "--check" THEN check_only = TRUE
+NEXT
+
+' The heading anchor tools/gen_doc_index.jdb writes into the links.
+FUNC Slug$(title$)
+    DIM out$ = ""
+    FOR EACH ch IN -LCASE$(title$)
+        IF (ch >= "a" AND ch <= "z") OR (ch >= "0" AND ch <= "9") OR ch = "-" OR ch = "_" THEN
+            out$ = out$ + ch
+        ELSEIF ch = " " THEN
+            out$ = out$ + "-"
+        ENDIF
+    NEXT
+    RETURN out$
+ENDFUNC
+
+FUNC SigName$(sig$)
+    DIM name$ = ""
+    FOR EACH ch IN -sig$
+        IF ch = "(" OR ch = " " OR ch = "[" OR ch = "," THEN EXITFOR
+        name$ = name$ + ch
+    NEXT
+    RETURN name$
+ENDFUNC
+
+' Whether a signature opens with the name of a builtin: upper case, at least
+' two characters.
+FUNC NamesBuiltin(sig$)
+    RETURN REGEX.MATCH("^[A-Z][A-Z0-9_.$]+$", SigName$(sig$))
+ENDFUNC
+
+' The signatures a bullet or a bold paragraph opens with, and the text
+' behind them: [[signature, ...], text]. The mark is taken off already.
+FUNC OpeningSignatures(row$)
+    DIM found = []
+    DIM rest$ = row$
+    DIM joints = [", ", " / ", " and ", " + ", " or "]
+    DO WHILE STARTSWITH(rest$, "**`")
+        DIM close_at = INSTR(3, rest$, "**")
+        IF close_at < 4 THEN EXITDO
+        DIM bold$ = MID$(rest$, 2, close_at - 2)
+        DIM parts = SPLIT(bold$, "`")
+        DIM k = 1
+        DIM fresh = []
+        DO WHILE k < LEN(parts)
+            IF NamesBuiltin(parts[k]) THEN fresh = APPEND(fresh, parts[k])
+            k = k + 2
+        LOOP
+        IF LEN(fresh) = 0 THEN EXITDO
+        found = APPEND(found, fresh)
+        rest$ = MID$(rest$, close_at + 2, LEN(rest$))
+        FOR EACH joint$ IN joints
+            IF STARTSWITH(rest$, joint$ + "**`") THEN
+                rest$ = MID$(rest$, LEN(joint$), LEN(rest$))
+                EXITFOR
+            ENDIF
+        NEXT
+    LOOP
+    RETURN [found, rest$]
+ENDFUNC
+
+FUNC Unescape$(html$)
+    DIM t$ = REGEX.REPLACE$("<[^>]+>", html$, "")
+    t$ = REPLACE$(REPLACE$(REPLACE$(t$, "&lt;", "<"), "&gt;", ">"), "&quot;", q$)
+    RETURN REPLACE$(t$, "&amp;", "&")
+ENDFUNC
+
+' The first sentence of a Markdown text, without marks, cut at a word when
+' it is too long for a list.
+FUNC FirstSentence$(text$)
+    DIM t$ = TRIM$(Unescape$(MD.INLINE$(text$)))
+    IF STARTSWITH(t$, ":") THEN t$ = LTRIM$(MID$(t$, 1, LEN(t$)))
+    DIM dot = INSTR(t$, ". ")
+    DO WHILE dot >= 2 ANDALSO (MID$(t$, dot - 2, 3) = "e.g" ORELSE MID$(t$, dot - 2, 3) = "i.e" ORELSE MID$(t$, dot - 1, 2) = "..")
+        dot = INSTR(dot + 1, t$, ". ")
+    LOOP
+    IF dot >= 0 THEN t$ = LEFT$(t$, dot + 1)
+    IF LEN(t$) > TEXT_CHARS THEN
+        DIM cut = TEXT_CHARS
+        DO WHILE cut > 0 ANDALSO MID$(t$, cut, 1) <> " "
+            cut = cut - 1
+        LOOP
+        t$ = LEFT$(t$, cut) + " ..."
+    ENDIF
+    RETURN t$
+ENDFUNC
+
+FUNC J$(text$)
+    RETURN JSON.STRINGIFY$(text$)
+ENDFUNC
+
+FUNC ReadText$(path$)
+    IF NOT FILE.EXISTS(path$) THEN RETURN ""
+    RETURN REPLACE$(TXTREADER$(path$), CHR$(13), "")
+ENDFUNC
+
+' ── the reference as headings with the lines under them ────────
+DIM heads = []
+DIM head_rows = []
+DIM seen = {}
+DIM in_fence = FALSE
+DIM in_block = FALSE
+DIM current = []
+FOR EACH row$ IN SPLIT(ReadText$(doc_path$), nl$)
+    IF STARTSWITH(row$, "<!-- TOC:BEGIN") OR STARTSWITH(row$, "<!-- INDEX:BEGIN") THEN in_block = TRUE
+    IF in_block THEN
+        IF row$ = "<!-- TOC:END -->" OR row$ = "<!-- INDEX:END -->" THEN in_block = FALSE
+        CONTINUEFOR
+    ENDIF
+    IF STARTSWITH(LTRIM$(row$), "```") THEN in_fence = NOT in_fence
+    DIM level = 0
+    IF NOT in_fence THEN
+        DIM marks = REGEX.FINDALL("^(#{1,5}) +(.*)$", row$)
+        IF LEN(marks) > 0 THEN level = LEN(marks[0][0])
+    ENDIF
+    IF level = 0 THEN
+        PUSH(current, row$)
+    ELSE
+        IF LEN(heads) > 0 THEN PUSH(head_rows, current)
+        current = []
+        DIM title$ = TRIM$(marks[0][1])
+        PUSH(heads, {"level": level, "title": title$, "id": ""})
+    ENDIF
+NEXT
+PUSH(head_rows, current)
+DIM n_heads = LEN(heads)
+
+' The ids of the second and third level are given first, the way the links
+' count them; a deeper heading takes what is still free.
+FOR pass = 1 TO 2
+    FOR h = 0 TO n_heads - 1
+        DIM deep = heads[h]{"level"} > 3
+        IF deep = (pass = 1) THEN CONTINUEFOR
+        DIM id$ = Slug$(heads[h]{"title"})
+        DIM plain$ = id$
+        DIM extra = 0
+        DO WHILE TYPEOF(seen{id$}) <> "NONE"
+            extra = extra + 1
+            id$ = plain$ + "-" + STR$(extra)
+        LOOP
+        seen{id$} = h
+        heads[h]{"id"} = id$
+    NEXT h
+NEXT pass
+
+' ── which file holds which heading ─────────────────────────────
+DIM page_of = []
+DIM parent_of = []
+DIM trail = ["", "", "", "", "", "", ""]
+DIM page$ = ""
+DIM split_here = FALSE
+FOR h = 0 TO n_heads - 1
+    DIM lv = heads[h]{"level"}
+    IF lv = 3 OR lv <= 2 THEN
+        DIM size = LEN(head_rows[h])
+        DIM m = h + 1
+        DO WHILE m < n_heads ANDALSO heads[m]{"level"} > lv
+            size = size + LEN(head_rows[m]) + 1
+            m = m + 1
+        LOOP
+        split_here = size > SPLIT_LINES
+        page$ = heads[h]{"id"}
+    ELSEIF lv = 4 AND split_here THEN
+        page$ = heads[h]{"id"}
+    ENDIF
+    PUSH(page_of, page$)
+    DIM up$ = ""
+    IF lv > 2 THEN
+        FOR u = lv - 1 TO 2 STEP -1
+            IF trail[u] <> "" THEN
+                up$ = trail[u]
+                EXITFOR
+            ENDIF
+        NEXT u
+    ENDIF
+    PUSH(parent_of, up$)
+    trail[lv] = heads[h]{"id"}
+    FOR u = lv + 1 TO 6
+        trail[u] = ""
+    NEXT u
+NEXT h
+
+' ── the builtins ───────────────────────────────────────────────
+DIM in_table = {}
+DIM old_names = JDB.ALIASES()
+FOR EACH found_row IN REGEX.FINDALL("\{" + q$ + "([A-Z][A-Z0-9_.$]+)" + q$, ReadText$(table_path$))
+    DIM known$ = found_row[0]
+    IF TYPEOF(old_names{known$}) = "NONE" THEN in_table{known$} = TRUE
+NEXT
+
+DIM names = {}
+DIM name_list = []
+
+SUB Keep(sigs, id$, text$)
+    DIM about$ = ""
+    FOR EACH sig$ IN sigs
+        DIM name$ = SigName$(sig$)
+        IF TYPEOF(names{name$}) = "NONE" THEN
+            IF about$ = "" THEN about$ = FirstSentence$(text$)
+            names{name$} = {"id": id$, "sig": sig$, "text": about$}
+            PUSH(name_list, name$)
+        ENDIF
+    NEXT
+ENDSUB
+
+' The paragraph a run of lines opens with.
+FUNC FirstParagraph$(rows)
+    DIM text$ = ""
+    FOR EACH para_row$ IN rows
+        IF TRIM$(para_row$) = "" THEN
+            IF text$ <> "" THEN EXITFOR
+            CONTINUEFOR
+        ENDIF
+        IF STARTSWITH(para_row$, "```") THEN EXITFOR
+        text$ = text$ + " " + TRIM$(para_row$)
+    NEXT
+    RETURN text$
+ENDFUNC
+
+DIM NOT_DEFINING = ["what--c-will-not-compile", "the-module-library", "old-names"]
+FOR h = 0 TO n_heads - 1
+    DIM hid$ = heads[h]{"id"}
+    DIM spans = SPLIT(heads[h]{"title"}, "`")
+    IF heads[h]{"level"} >= 4 THEN
+        DIM head_sigs = []
+        FOR k = 1 TO LEN(spans) - 1 STEP 2
+            IF NamesBuiltin(spans[k]) ANDALSO (LEN(spans) = 3 ORELSE TYPEOF(in_table{SigName$(spans[k])}) <> "NONE") THEN head_sigs = APPEND(head_sigs, spans[k])
+        NEXT k
+        IF LEN(head_sigs) > 0 THEN Keep(head_sigs, hid$, FirstParagraph$(head_rows[h]))
+    ENDIF
+    DIM fenced = FALSE
+    FOR EACH row$ IN head_rows[h]
+        IF STARTSWITH(LTRIM$(row$), "```") THEN fenced = NOT fenced
+        IF fenced THEN CONTINUEFOR
+        IF STARTSWITH(row$, "* **`") OR STARTSWITH(row$, "- **`") THEN
+            DIM opened = OpeningSignatures(MID$(row$, 2, LEN(row$)))
+            Keep(opened[0], hid$, opened[1])
+        ELSEIF STARTSWITH(row$, "**`") THEN
+            DIM bold_open = OpeningSignatures(row$)
+            DIM bold_sigs = []
+            FOR EACH s$ IN bold_open[0]
+                IF TYPEOF(in_table{SigName$(s$)}) <> "NONE" THEN bold_sigs = APPEND(bold_sigs, s$)
+            NEXT
+            Keep(bold_sigs, hid$, bold_open[1])
+        ELSEIF STARTSWITH(row$, "| `") ANDALSO FIND_IN_ARRAY(NOT_DEFINING, hid$) < 0 THEN
+            DIM cells = SPLIT(REPLACE$(row$, "\|", CHR$(1)), "|")
+            DIM cell_sigs = []
+            DIM in_cell = SPLIT(cells[1], "`")
+            FOR k = 1 TO LEN(in_cell) - 1 STEP 2
+                IF TYPEOF(in_table{SigName$(in_cell[k])}) <> "NONE" THEN cell_sigs = APPEND(cell_sigs, REPLACE$(in_cell[k], CHR$(1), "|"))
+            NEXT k
+            IF LEN(cells) > 2 THEN Keep(cell_sigs, hid$, REPLACE$(cells[LEN(cells) - 2], CHR$(1), "|"))
+        ENDIF
+    NEXT
+NEXT h
+
+' ── the files ──────────────────────────────────────────────────
+DIM bad_links = []
+
+' Links out of the reference lead to the repository; a link to a heading is
+' checked.
+FUNC FixLinks$(html$)
+    DIM out$ = html$
+    DIM targets = {}
+    FOR EACH hit IN REGEX.FINDALL("<a href=" + q$ + "([^" + q$ + "]+)" + q$, html$)
+        targets{hit[0]} = TRUE
+    NEXT
+    FOR EACH target$ IN MAP.KEYS(targets)
+        IF STARTSWITH(target$, "#") THEN
+            DIM to$ = MID$(target$, 1, LEN(target$))
+            IF to$ <> "index-a-z" ANDALSO TYPEOF(seen{to$}) = "NONE" THEN PUSH(bad_links, target$)
+        ELSEIF INSTR(target$, "://") < 0 ANDALSO NOT STARTSWITH(target$, "mailto:") THEN
+            DIM full$ = repo$ + "doc/" + target$
+            IF STARTSWITH(target$, "../") THEN full$ = repo$ + MID$(target$, 3, LEN(target$))
+            out$ = REPLACE$(out$, "<a href=" + q$ + target$ + q$, "<a href=" + q$ + full$ + q$)
+        ENDIF
+    NEXT
+    RETURN out$
+ENDFUNC
+
+DIM pages = {}
+DIM page_ids = []
+DIM texts = ["{"]
+FOR h = 0 TO n_heads - 1
+    DIM hid$ = heads[h]{"id"}
+    DIM tag$ = "h" + STR$(heads[h]{"level"})
+    DIM body$ = FixLinks$(MD.RENDER$(JOIN(head_rows[h], nl$)))
+    IF REGEX.MATCH("[\s\S]*<h[1-6]>[\s\S]*", body$) THEN PRINT "a heading was not seen under "; hid$
+    DIM html$ = "<" + tag$ + " id=" + q$ + hid$ + q$ + ">" + MD.INLINE$(heads[h]{"title"}) + "</" + tag$ + ">" + nl$ + body$ + nl$
+    DIM text$ = TRIM$(REGEX.REPLACE$("\s+", Unescape$(body$), " "))
+    IF text$ <> "" THEN PUSH(texts, J$(hid$) + ":" + J$(text$) + ",")
+    DIM pid$ = page_of[h]
+    IF TYPEOF(pages{pid$}) = "NONE" THEN
+        pages{pid$} = ""
+        PUSH(page_ids, pid$)
+    ENDIF
+    pages{pid$} = pages{pid$} + html$
+NEXT h
+PUSH(texts, q$ + q$ + ":" + q$ + q$ + "}")
+
+' Every builtin gets an anchor where its signature stands first.
+DIM unplaced = 0
+FOR EACH name$ IN name_list
+    DIM entry = names{name$}
+    DIM on_page$ = page_of[seen{entry{"id"}}]
+    DIM mark$ = "<code>" + MD.ESCAPE$(entry{"sig"}) + "</code>"
+    DIM html$ = pages{on_page$}
+    DIM from = INSTR(html$, " id=" + q$ + entry{"id"} + q$)
+    DIM at = INSTR(from, html$, mark$)
+    IF at < 0 THEN
+        unplaced = unplaced + 1
+    ELSE
+        pages{on_page$} = LEFT$(html$, at) + "<code id=" + q$ + "n-" + name$ + q$ + MID$(html$, at + 5, LEN(html$))
+    ENDIF
+NEXT
+
+' ── the index ──────────────────────────────────────────────────
+DIM idx = ["{" + q$ + "sections" + q$ + ":["]
+FOR h = 0 TO n_heads - 1
+    DIM hid$ = heads[h]{"id"}
+    DIM entry$ = "{" + q$ + "id" + q$ + ":" + J$(hid$) + "," + q$ + "title" + q$ + ":" + J$(Unescape$(MD.INLINE$(heads[h]{"title"}))) + "," + q$ + "level" + q$ + ":" + STR$(heads[h]{"level"}) + "," + q$ + "parent" + q$ + ":" + J$(parent_of[h])
+    IF page_of[h] <> hid$ THEN entry$ = entry$ + "," + q$ + "page" + q$ + ":" + J$(page_of[h])
+    IF TYPEOF(OFF_WEB{hid$}) <> "NONE" THEN entry$ = entry$ + "," + q$ + "off" + q$ + ":" + J$(OFF_WEB{hid$})
+    PUSH(idx, entry$ + "}" + IIF(h < n_heads - 1, ",", ""))
+NEXT h
+PUSH(idx, "]," + q$ + "names" + q$ + ":{")
+DIM sorted_names = SORT(name_list)
+FOR i = 0 TO LEN(sorted_names) - 1
+    DIM entry = names{sorted_names[i]}
+    DIM note$ = ""
+    FOR EACH pattern$ IN MAP.KEYS(OFF_NAMES)
+        IF REGEX.MATCH(pattern$ + ".*", sorted_names[i]) THEN note$ = "," + q$ + "off" + q$ + ":" + J$(OFF_NAMES{pattern$})
+    NEXT
+    PUSH(idx, J$(sorted_names[i]) + ":{" + q$ + "id" + q$ + ":" + J$(entry{"id"}) + "," + q$ + "sig" + q$ + ":" + J$(entry{"sig"}) + "," + q$ + "text" + q$ + ":" + J$(entry{"text"}) + note$ + "}" + IIF(i < LEN(sorted_names) - 1, ",", ""))
+NEXT i
+DIM words = []
+FOR EACH hit IN REGEX.FINDALL("\{" + q$ + "([A-Z][A-Z0-9_]*)" + q$ + ", +TokenType", ReadText$(keyword_path$))
+    PUSH(words, J$(hit[0]))
+NEXT
+PUSH(idx, "}," + q$ + "keywords" + q$ + ":[" + JOIN(words, ",") + "]}")
+
+DIM files = {}
+files{"index.json"} = JOIN(idx, nl$) + nl$
+files{"text.json"} = JOIN(texts, nl$) + nl$
+FOR EACH pid$ IN page_ids
+    files{"s/" + pid$ + ".html"} = pages{pid$}
+NEXT
+
+FOR EACH off_id$ IN MAP.KEYS(OFF_WEB)
+    IF TYPEOF(seen{off_id$}) = "NONE" THEN PUSH(bad_links, "OFF_WEB " + off_id$)
+NEXT
+
+' ── written or compared ────────────────────────────────────────
+DIM stale = []
+IF NOT check_only THEN
+    IF NOT FILE.ISDIR(out_dir$) THEN MKDIR out_dir$
+    IF NOT FILE.ISDIR(out_dir$ + "/s") THEN MKDIR out_dir$ + "/s"
+ENDIF
+FOR EACH name$ IN MAP.KEYS(files)
+    DIM path$ = out_dir$ + "/" + name$
+    IF ReadText$(path$) <> files{name$} THEN
+        IF check_only THEN
+            PUSH(stale, path$)
+        ELSE
+            TXTWRITER path$, files{name$}
+        ENDIF
+    ENDIF
+NEXT
+DIM leftover = []
+IF FILE.ISDIR(out_dir$ + "/s") THEN
+    FOR EACH name$ IN FILE.LIST(out_dir$ + "/s/*.html")
+        IF TYPEOF(files{"s/" + PATH.BASENAME$(name$)}) = "NONE" THEN PUSH(leftover, name$)
+    NEXT
+ENDIF
+IF LEN(leftover) > 0 THEN PRINT "no longer part of the help: "; JOIN(leftover, ", ")
+IF LEN(bad_links) > 0 THEN PRINT "links without a heading in "; doc_path$; ": "; JOIN(UNIQUE(bad_links), ", ")
+IF unplaced > 0 THEN PRINT unplaced; " builtins have no place of their own in their section"
+IF LEN(stale) > 0 THEN PRINT "out of date - run jdbasic tools/gen_web_help.jdb: "; JOIN(TAKE(MIN([5, LEN(stale)]), stale), ", ")
+PRINT "web help"; IIF(check_only, "", " written"); ": "; n_heads; " headings in "; LEN(page_ids); " files, "; LEN(name_list); " builtins, "; LEN(words); " keywords"
+IF LEN(bad_links) + LEN(stale) + LEN(leftover) > 0 THEN END 1

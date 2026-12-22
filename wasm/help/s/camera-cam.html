@@ -1,0 +1,9 @@
+<h4 id="camera-cam">Camera (<code>CAM.*</code>)</h4>
+<p>A 2D camera offset applied by <code>SPRITE.DRAW_ALL</code>, <code>TILED.DRAW</code> and <code>TILEMAP.DRAW</code> when no explicit offset is passed.</p>
+<ul>
+<li><strong><code id="n-CAM.SET">CAM.SET(x, y)</code></strong>: Sets the camera position manually (disables following).</li>
+<li><strong><code id="n-CAM.FOLLOW">CAM.FOLLOW(sprite_id, [smooth])</code></strong>: Makes the camera track a sprite, with an optional smoothing factor for lerped movement.</li>
+<li><strong><code id="n-CAM.BOUNDS">CAM.BOUNDS(x, y, w, h)</code></strong>: Clamps the camera to a rectangular world boundary during <code>SPRITE.UPDATE</code>.</li>
+<li><strong><code id="n-CAM.SHAKE">CAM.SHAKE(intensity, duration)</code></strong>: Starts a camera shake of the given intensity for <code>duration</code> seconds.</li>
+<li><strong><code id="n-CAM.X">CAM.X() -&gt; number</code></strong> / <strong><code id="n-CAM.Y">CAM.Y() -&gt; number</code></strong>: Returns the current camera position including any shake offset.</li>
+</ul>

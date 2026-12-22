@@ -1,0 +1,78 @@
+<h3 id="matharithmeticround-functions">Math/Arithmetic/Round Functions</h3>
+<p>All numeric functions are vectorized: they also accept arrays and apply element-wise. An array read from a map field, or a variable that took one, is met element-wise compiled as well by <code>INT</code>, <code>SGN</code>/<code>SIGN</code>, <code>CLAMP</code> (its first argument) and <code>LERP</code> (any of its three), as in <code>INT(m{&quot;f&quot;})</code>, <code>CLAMP(p{&quot;v&quot;}, 0, 1)</code> on an <code>AS MAP</code> parameter or <code>LERP(0, j{&quot;b&quot;}, 0.5)</code> on a <code>JSON.PARSE</code> map; a map field holding a number answers a number.</p>
+<h4 id="trigonometry">Trigonometry</h4>
+<ul>
+<li><strong><code id="n-SIN">SIN(x)</code></strong>, <strong><code id="n-COS">COS(x)</code></strong>, <strong><code id="n-TAN">TAN(x)</code></strong>: Standard trig functions (radians).</li>
+<li><strong><code id="n-RADIANS">RADIANS(degrees)</code></strong>, <strong><code id="n-DEGREES">DEGREES(radians)</code></strong>: Convert an angle; both work element-wise on arrays. The rule for angles: math builtins (<code>SIN</code>, <code>COS</code>, <code>TAN</code>, <code>ASIN</code>, <code>ACOS</code>, <code>ATAN</code>, <code>ATAN2</code>) take and answer radians, graphics builtins (<code>SPRITE.ROTATE</code>, <code>GFX.DRAWIMAGE_EX</code>, <code>CIRCLE_SECTOR</code>, <code>TURTLE.*</code>, <code>MAT4.ROTATE</code>, <code>MAT4.PERSPECTIVE</code>, the hue of <code>HSV</code>) take degrees. <code>SPRITE.ROTATE(id, DEGREES(ATAN2(dy, dx)))</code> turns a sprite toward a point.</li>
+<li><strong><code id="n-ASIN">ASIN(x)</code></strong>, <strong><code id="n-ACOS">ACOS(x)</code></strong>, <strong><code id="n-ATAN">ATAN(x)</code></strong>: Inverse trig functions.</li>
+<li><strong><code id="n-ATAN2">ATAN2(y, x)</code></strong>: Two-argument arctangent returning the correct quadrant.</li>
+<li><strong><code id="n-SINH">SINH(x)</code></strong>, <strong><code id="n-COSH">COSH(x)</code></strong>, <strong><code id="n-TANH">TANH(x)</code></strong>: Hyperbolic functions.</li>
+</ul>
+<h4 id="exponentials--logs">Exponentials &amp; Logs</h4>
+<ul>
+<li><strong><code id="n-SQR">SQR(x)</code></strong>: Square root.</li>
+<li><strong><code id="n-EXP">EXP(x)</code></strong>: Natural exponential e^x.</li>
+<li><strong><code id="n-LOG">LOG(x)</code></strong>: Natural logarithm.</li>
+<li><strong><code id="n-LOG10">LOG10(x)</code></strong>: Base-10 logarithm.</li>
+<li><strong><code id="n-POW">POW(base, exp)</code></strong>: Power function. Answers what <code>base ^ exp</code> answers: a DOUBLE for two numbers, and cell by cell an array of the same shape when either argument is an array.</li>
+<li><strong><code id="n-FAC">FAC(n)</code></strong>: Factorial.</li>
+<li><strong><code id="n-GCD">GCD(a, b, ...)</code></strong>: Greatest common divisor of two or more integers. Any-zero input yields the non-zero operand's magnitude.</li>
+<li><strong><code id="n-LCM">LCM(a, b, ...)</code></strong>: Least common multiple of two or more integers.</li>
+<li><strong><code id="n-ROTL">ROTL(x, n [, bits])</code></strong> / <strong><code id="n-ROTR">ROTR(x, n [, bits])</code></strong>: Bit rotation of integer <code>x</code> by <code>n</code> positions. Optional <code>bits</code> argument sets the width (defaults to 64). <code>ROTL(1,1) = 2</code>, <code>ROTR(16,4) = 1</code>.</li>
+</ul>
+<h4 id="rounding--sign">Rounding &amp; Sign</h4>
+<ul>
+<li><strong><code id="n-INT">INT(x)</code></strong>: Traditional BASIC integer function (floor for positives).</li>
+<li><strong><code id="n-FLOOR">FLOOR(x)</code></strong>: Rounds down toward <code>-∞</code>.</li>
+<li><strong><code id="n-CEIL">CEIL(x)</code></strong>: Rounds up toward <code>+∞</code>.</li>
+<li><strong><code id="n-ROUND">ROUND(n, [decimals])</code></strong>: Rounds to the specified number of decimal places (default 0). It multiplies <code>n</code> by ten to the power of <code>decimals</code>, rounds that to the nearest whole number with a half going away from zero, and divides again: <code>ROUND(2.5)</code> is 3, <code>ROUND(-2.5)</code> is -3 and <code>ROUND(2.675, 2)</code> is 2.68. <code>FORMAT$</code> rounds the binary value the number is stored as, which for 2.675 lies just below it, so <code>FORMAT$(&quot;{:.2f}&quot;, 2.675)</code> is <code>2.67</code>.</li>
+<li><strong><code id="n-TRUNC">TRUNC(x)</code></strong>: Truncates toward zero.</li>
+<li><strong><code id="n-ABS">ABS(x)</code></strong>: Absolute value.</li>
+<li><strong><code id="n-SGN">SGN(x)</code></strong>, <strong><code id="n-SIGN">SIGN(x)</code></strong>: Returns -1, 0, or +1 depending on the sign of <code>x</code>; an array is answered element by element. <code>SIGN</code> is the same function under a second name.</li>
+<li><strong><code id="n-CLAMP">CLAMP(value_or_array, min, max) -&gt; number or array</code></strong>: Clamps the value in the given range.</li>
+</ul>
+<h4 id="random-numbers">Random Numbers</h4>
+<ul>
+<li><strong><code id="n-RND">RND()</code></strong>: Returns a pseudo-random double in <code>[0, 1]</code>, <strong>both ends inclusive</strong>; exactly 1.0 is rare (about 1 in 32768 draws) but real. Arguments are accepted and silently ignored. For a random integer in <code>[1, n]</code> use <code>INT(RND() * n) MOD n + 1</code> (the <code>MOD</code> clamps the 1.0 case).</li>
+<li><strong><code id="n-RANDOM">RANDOM([lo], [hi])</code></strong>: Uniform double in <code>[lo, hi]</code> (hi inclusive). <code>RANDOM()</code> is <code>[0, 1]</code>, <code>RANDOM(hi)</code> is <code>[0, hi]</code>. All three arities work in both the interpreter and native <code>-c</code>.</li>
+<li><strong><code id="n-RANDOMSEED">RANDOMSEED(seed)</code></strong>: Seeds the PRNG that <code>RND</code> and <code>RANDOM</code> draw from. The same seed twice produces the same sequence, which is what makes a test reproducible. Without a call the sequence is the same on every run, so <code>RANDOMSEED(NOW_EPOCH())</code> is how a program picks a different one each time.</li>
+</ul>
+<p><code>RND</code> and <code>RANDOM</code> share one process-wide generator from the C library, so its sequence differs between platforms and between runs that interleave other draws. The <code>RNG.*</code> generators are separate objects with a documented algorithm, xoshiro256** seeded through splitmix64: a seed gives the same sequence in the interpreter, in native <code>-c</code>, on every platform, and in any other implementation of the pair. They are not suited to secrets; use <code>CODEC.RANDOMBYTES$</code> there.</p>
+<ul>
+<li><strong><code id="n-RNG.NEW">RNG.NEW(seed) -&gt; handle</code></strong>: A new generator. Handles are numbers and can be passed to <code>ASYNC</code> tasks; access is serialised.</li>
+<li><strong><code id="n-RNG.NEXT">RNG.NEXT(handle) -&gt; number</code></strong>: The next double in <code>[0, 1)</code>, 1 excluded, from the top 53 bits of the next output.</li>
+<li><strong><code id="n-RNG.INT">RNG.INT(handle, lo, hi) -&gt; number</code></strong>: An integer in <code>lo..hi</code>, both ends included, drawn by rejection so every value is equally likely. <code>lo &gt; hi</code> is an error.</li>
+<li><strong><code id="n-RNG.FILL">RNG.FILL(handle, n) -&gt; array</code></strong>: The next <code>n</code> doubles in <code>[0, 1)</code> as an array, the values <code>n</code> calls of <code>RNG.NEXT</code> give.</li>
+<li><strong><code id="n-RNG.FREE">RNG.FREE(handle)</code></strong>: Releases the generator; the handle is invalid afterwards.</li>
+</ul>
+<pre><code class="language-basic">DIM dice = RNG.NEW(42)
+FOR i = 1 TO 5
+    PRINT RNG.INT(dice, 1, 6);
+NEXT i
+DIM noise = RNG.FILL(dice, 1000)
+RNG.FREE(dice)
+</code></pre>
+<h4 id="conversion">Conversion</h4>
+<p>Classic BASIC cast family. Each takes a number, a date or a numeric string
+(<code>CINT(&quot;7&quot;)</code> is <code>7</code>, surrounding spaces are allowed); any other text, also an
+empty string, is a type error, as in VB. <code>CINT</code>, <code>CLNG</code>, <code>CSNG</code> and <code>CDBL</code> turn
+an array element by element.</p>
+<ul>
+<li><strong><code id="n-CINT">CINT(x)</code></strong>: Cast to 32-bit integer (truncates toward zero). Overflow wraps like C <code>int32_t</code>.</li>
+<li><strong><code id="n-CLNG">CLNG(x)</code></strong>: Cast to 64-bit integer (truncates toward zero).</li>
+<li><strong><code id="n-CSNG">CSNG(x)</code></strong>: Roundtrip through 32-bit float, to force single-precision loss on doubles.</li>
+<li><strong><code id="n-CDBL">CDBL(x)</code></strong>: Cast to double-precision float.</li>
+<li><strong><code id="n-CBOOL">CBOOL(x)</code></strong>: Returns <code>0</code> for zero, <code>1</code> for any non-zero value.</li>
+<li><strong><code>STR$(x) -&gt; string$</code></strong>: Converts any value to its string form. Of an array it answers an array with one text per cell, a matrix keeping its rows, on both backends: <code>STR$([1, 2.5, 3])</code> is <code>[&quot;1&quot;, &quot;2.5&quot;, &quot;3&quot;]</code>, <code>TYPEOF</code> of it says <code>ARRAY</code>, and <code>&quot;t&quot; + STR$(arr)</code> is <code>[t1, t2.5, t3]</code>; <code>JOIN(STR$(arr), &quot;,&quot;)</code> or <code>FORMAT$(&quot;{}&quot;, arr)</code> gives one text. This holds for an array in a variable, a parameter or a VARIANT, an array literal, the answer of a FUNC and an array expression. Compiled, an array read out of a cell where the call stands (a matrix row <code>STR$(m[0])</code>, a map field <code>STR$(rec{&quot;list&quot;})</code>) answers the one text <code>PRINT</code> shows, <code>[1, 2]</code>. <code>PRINT STR$(x)</code> shows what <code>PRINT x</code> shows, also when <code>x</code> is an array that sits in a cell (a row of a matrix, a cell of an <code>AS ARRAY</code> parameter, a map field): <code>[10, 100]</code>, <code>[a, b]</code>, <code>[TRUE, FALSE]</code>. A cell that holds <code>NONE</code> (a missing map key, the literal <code>NONE</code>) renders as <code>NONE</code> in <code>PRINT</code> and <code>STR$</code> on both backends: <code>[5, NONE, x]</code>, while a <code>0</code> cell stays <code>0</code>. A map value that holds <code>NONE</code> renders as <code>NONE</code> too: <code>{&quot;k&quot;: NONE}</code>, while a <code>0</code> value stays <code>0</code>. A map value that is a map or an array from <code>JSON.PARSE</code> renders as the same shape built natively, on both backends: <code>{&quot;rec&quot;: {&quot;n&quot;: 1, &quot;s&quot;: &quot;x&quot;}, &quot;list&quot;: [3, y], &quot;e&quot;: {}}</code>. A cell that holds a map renders as <code>PRINT</code> shows it, also in an array that <code>JSON.PARSE</code> gave, and so does a date cell of an array the program built: <code>[{&quot;n&quot;: 1}, 2024-01-15 00:00:00]</code>. The array is not changed by the call. A map or array that holds itself, directly or further down (a child map with a <code>&quot;parent&quot;</code> link back), is written as <code>{...}</code> or <code>[...]</code> where it comes round again, by <code>PRINT</code> and by <code>STR$</code> of a map, on both backends; one that only occurs twice is written in full both times. A VARIANT that took a whole number from <code>AWAIT</code> (<code>DIM v AS VARIANT = AWAIT t</code>) renders with all its digits on both backends.</li>
+<li><strong><code id="n-CDATE">CDATE(str$)</code></strong> / <strong><code id="n-CVDATE">CVDATE(str$)</code></strong>: Parses <code>&quot;YYYY-MM-DD&quot;</code> or <code>&quot;DD.MM.YYYY&quot;</code>, each optionally with a time, into a <code>DateTime</code>. Any other text, such as <code>&quot;10/05/2026&quot;</code>, is an error that names it.</li>
+<li><strong><code id="n-TONUM">TONUM(str$) -&gt; number</code></strong> / <strong><code>VAL(str$) -&gt; number</code></strong>: Parses a string as a number.</li>
+</ul>
+<p>Integer-to-string formatting helpers live under <strong><a href="#string-functions">String Functions</a></strong>: <code>HEX$</code>, <code>BIN$</code>, <code>OCT$</code>, <code>FORMAT$</code>, <code>FORMAT_DATE$</code>.</p>
+<h4 id="utility">Utility</h4>
+<ul>
+<li><strong><code id="n-IIF">IIF(condition, value_if_true, value_if_false) -&gt; value or array</code></strong>: A vectorized ternary operator. Evaluates a condition (scalar or array) and returns the corresponding true/false value element-wise.
+<ul>
+<li>A scalar condition answers the value it chooses. Two whole-number arms answer a whole number with all 64 bits (<code>best = IIF(stock &gt; best, stock, best)</code>), two <code>BOOLEAN</code> arms a <code>BOOLEAN</code>, on both backends; under STRICT the answer can be assigned to a variable declared <code>AS INTEGER</code> or <code>AS BOOLEAN</code>.</li>
+<li>An array condition answers an array of its own shape (nested rows included, an empty condition an empty array); cell <code>i</code> is the true value where <code>condition[i]</code> is not zero, else the false value. This holds wherever the condition comes from: a variable, a comparison, a map field, a cell, a FUNC result or an untyped parameter. A value that is an array as long as the condition gives its own cell <code>i</code>. Each cell keeps the kind of the value it came from, so <code>IIF([TRUE, FALSE], &quot;pos&quot;, 0)</code> is <code>[pos, 0]</code>.</li>
+</ul></li>
+</ul>

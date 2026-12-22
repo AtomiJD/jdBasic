@@ -1,0 +1,81 @@
+<h3 id="file-streaming-handle-based-reads">File streaming (handle-based reads)</h3>
+<p>Alongside the slurp-style <code>TXTREADER$</code> / <code>BINREADER$</code>, jdBasic exposes a
+small handle-based API for line-by-line reads and <code>tail -f</code> style
+follow. Lives in a process-global registry, so a handle opened in one
+ASYNC FUNC is usable from any other.</p>
+<table>
+<thead>
+<tr>
+<th>Native</th>
+<th>Signature</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-FILE.OPEN_LINES">FILE.OPEN_LINES(path$)</code></td>
+<td><code>STRING → handle</code></td>
+<td>Open for line-by-line reading. Throws if the file cannot be opened; a directory throws <code>Cannot open file: &lt;path&gt; is a directory</code>.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.OPEN_TAIL">FILE.OPEN_TAIL(path$)</code></td>
+<td><code>STRING → handle</code></td>
+<td>Same as <code>OPEN_LINES</code> but <code>READLINE$</code> blocks polling for newly-appended data instead of returning EOF. A directory throws as in <code>OPEN_LINES</code>.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.READLINE$">FILE.READLINE$(handle)</code></td>
+<td><code>handle → STRING</code></td>
+<td>Returns the next line (CRLF and LF stripped). Tail-mode: blocks until data arrives or the handle is closed.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.AT_EOF">FILE.AT_EOF(handle)</code></td>
+<td><code>handle → BOOLEAN</code></td>
+<td>Non-tail: true after the last line. Tail: only true once <code>FILE.CLOSE</code> has been called.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.CLOSE">FILE.CLOSE(handle)</code></td>
+<td><code>handle</code></td>
+<td>Idempotent. Wakes any tail reader within ~50ms.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.STREAM_LINES">FILE.STREAM_LINES(path$, ch [, cap])</code></td>
+<td><code>STRING, channel handle</code></td>
+<td>Spawns a producer thread that reads <code>path$</code> line by line and pushes each line into <code>ch</code> by the channel's policy, as <code>CHAN.SEND</code> does: <code>&quot;block&quot;</code> waits for room, <code>&quot;latest&quot;</code> and <code>&quot;ring&quot;</code> drop the oldest line without waiting and count it in <code>CHAN.DROPPED</code>. Closes <code>ch</code> when the file is exhausted (or when the consumer closes it from outside). Returns the channel handle for chaining. Throws if the file cannot be opened, as <code>OPEN_LINES</code> does (<code>FILE.STREAM_LINES: cannot open '&lt;path&gt;'</code>, a directory <code>Cannot open file: &lt;path&gt; is a directory</code>); <code>ch</code> then stays open and empty.</td>
+</tr>
+<tr>
+<td><code id="n-FILE.STREAM_TAIL">FILE.STREAM_TAIL(path$, ch [, cap])</code></td>
+<td><code>STRING, channel handle</code></td>
+<td>Like <code>STREAM_LINES</code> but follows growth. Stops when the consumer closes the channel. Throws as <code>STREAM_LINES</code> does for a file that cannot be opened: the file has to exist before it is followed.</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-basic">' Slurp replaced with streaming - constant memory regardless of file size.
+DIM h = FILE.OPEN_LINES(&quot;huge.log&quot;)
+DIM hits = 0
+DO WHILE NOT FILE.AT_EOF(h)
+    DIM entry$ = FILE.READLINE$(h)
+    IF INSTR(entry$, &quot;ERROR&quot;) &gt;= 0 THEN hits = hits + 1
+LOOP
+FILE.CLOSE h
+PRINT &quot;ERROR lines: &quot;; hits
+</code></pre>
+<pre><code class="language-basic">' Tail-and-grep with channels. Line producer + matcher run in parallel,
+' constant memory, capacity 256 buffers a small spike.
+DIM ch = CHAN.OPEN(256)
+FILE.STREAM_TAIL &quot;app.log&quot;, ch
+ASYNC FUNC matcher(ch)
+    DO
+        DIM line$ = CHAN.RECV(ch)
+        IF CHAN.IS_EOF(line$) THEN EXITDO
+        IF INSTR(line$, &quot;FATAL&quot;) &gt;= 0 THEN PRINT line$
+    LOOP
+ENDFUNC
+DIM m = matcher(ch)
+SLEEP 60000                        ' watch for 60 seconds
+CHAN.CLOSE ch                      ' producer + matcher both exit
+DIM r = AWAIT m
+</code></pre>
+<p>Native compile supports the full FILE streaming API (line reader, tail
+mode, STREAM_* sugars) with concurrent ASYNC FUNC writers/readers. The
+underlying ASYNC FUNC dispatch became native in the same pass that made
+channels concurrent.</p>

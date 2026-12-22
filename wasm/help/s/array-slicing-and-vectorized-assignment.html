@@ -1,0 +1,16 @@
+<h2 id="array-slicing-and-vectorized-assignment">Array Slicing and Vectorized Assignment</h2>
+<p>jdBasic supports slicing and vectorized assignments for arrays and matrices, allowing you to manipulate sub-sections or broadcast scalars across dimensions.</p>
+<pre><code class="language-basic">DIM A = RESHAPE(IOTA(8), [2,2,2])
+
+' 1. Deep Slicing
+PRINT A[1]       ' Extracts a 2D slice
+PRINT A[1][0]    ' Extracts a 1D slice (vector)
+
+' 2. Scalar Broadcasting
+A[0] = 99        ' Replaces all elements in the first 2D slice with 99
+
+' 3. Cyclic Vectorized Assignment
+A[1] = [42, 84]  ' Assigns the vector [42, 84] cyclically across the target slice
+</code></pre>
+<p>An array written over a cell replaces the cell, whatever the lengths of the old and the new value: an array of arrays is a list of rows, and its rows may differ in length. <code>b = [[9], [8, 8], [7]]</code> followed by <code>b[1] = [1, 2, 3]</code> gives <code>[[9], [1, 2, 3], [7]]</code>, <code>b[1] = []</code> gives <code>[[9], [], [7]]</code>, and <code>m[1] = [9]</code> on a 2 by 2 matrix gives <code>[[1, 2], [9]]</code>. A row read before the write (<code>r = b[1]</code>) keeps its values. Only a flat, non-empty vector written over a cell that itself holds rows is cycled over that cell's numbers, as <code>A[1] = [42, 84]</code> above shows; a number written over a row fills the row. Both backends behave the same.</p>
+<p>An array whose rows differ in length (a ragged array, at any depth) is no matrix, and every builtin that needs one refuses it with an error that <code>TRY</code> catches and that names the builtin and the first two lengths that differ: <code>TRANSPOSE([[1, 2, 3], [4, 5]])</code> raises <code>TRANSPOSE: rows differ in length (3 and 2)</code>. An array where some cells hold rows and others do not raises <code>&lt;name&gt;: some cells hold rows and some do not</code>. The builtins that refuse a ragged array are <code>TRANSPOSE</code>, <code>MATMUL</code>, <code>MATMUL_T</code>, <code>BMM</code>, <code>DET</code>, <code>INVERT</code>, <code>SOLVE</code>, <code>SVD</code>, <code>QR</code>, <code>EIG</code>, <code>CONVOLVE</code> with a matrix, <code>MVLET</code>, <code>MVINS</code>, <code>LENV</code>, <code>STACK</code> (vectors of different lengths), the axis form of <code>SUM</code>, <code>PRODUCT</code>, <code>MIN</code>, <code>MAX</code>, <code>MEAN</code>, <code>MEDIAN</code>, <code>VARIANCE</code>, <code>STDEV</code>, <code>ANY</code> and <code>ALL</code>, and <code>SHIFT</code> when it moves an axis whose cells are rows. <code>SLICE</code> of a column and <code>XSORT</code> by a column raise <code>SLICE: row 1 has no column 2</code> (<code>XSORT: ...</code>) for a row that is too short. Everything that has an answer for rows of any length keeps working on a ragged array: <code>LEN</code>, <code>FLATTEN</code>, <code>RESHAPE</code>, <code>SUM</code> and the other reducers without an axis, <code>ROTATE</code>, <code>SHIFT</code> along the last axis, <code>SLICE</code> of a row or a band, <code>PLACE</code>, <code>CUMSUM</code>, <code>SCAN</code>, <code>REVERSE</code>, <code>FILLV</code>, <code>COPYV</code>, <code>SELECT</code> row by row, <code>XSORT</code> by a column every row has, and an element-wise operator between two arrays of the same ragged shape or with a number.</p>

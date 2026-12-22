@@ -1,0 +1,54 @@
+<h3 id="example">Example</h3>
+<p>Here is a complete example defining a <code>Character</code> type, creating instances of it, and using its members and methods.</p>
+<pre><code class="language-basic">' --- 1. Define the custom data type ---
+TYPE Character
+    Name AS STRING
+    Health AS INTEGER
+    Position AS MAP ' UDTs can contain other complex types like Maps
+
+    ' A method to display the character's info
+    SUB PrintInfo()
+        PRINT &quot;Name: &quot; + THIS.Name
+        PRINT &quot;Health: &quot; + THIS.Health
+        PRINT &quot;Position: (&quot; + THIS.Position{&quot;x&quot;} + &quot;, &quot; + THIS.Position{&quot;y&quot;} + &quot;)&quot;
+    ENDSUB
+
+    ' A method to deal damage
+    SUB TakeDamage(damage_amount)
+        THIS.Health = THIS.Health - damage_amount
+        IF THIS.Health &lt; 0 THEN THIS.Health = 0
+    ENDSUB
+ENDTYPE
+
+' --- 2. Create instances of the new type ---
+DIM Player1 AS Character
+DIM Enemy AS Character
+
+' --- 3. Assign values to the members ---
+Player1.Name = &quot;Hero&quot;
+Player1.Health = 100
+Player1.Position = {&quot;x&quot;: 10, &quot;y&quot;: 20}
+
+Enemy.Name = &quot;Goblin&quot;
+Enemy.Health = 30
+Enemy.Position = {&quot;x&quot;: 50, &quot;y&quot;: 60}
+
+' --- 4. Call methods on the instances ---
+Player1.PrintInfo()
+PRINT &quot;&quot;
+Enemy.PrintInfo()
+
+PRINT &quot;&quot;
+PRINT Enemy.Name + &quot; takes 12 damage!&quot;
+Enemy.TakeDamage(12)
+Enemy.PrintInfo()
+
+' You can also create arrays of your custom types
+DIM NPCs[2] AS Character
+NPCs[0].Name = &quot;Villager&quot;
+NPCs[0].Health = 10
+NPCs[1].Name = &quot;Guard&quot;
+NPCs[1].Health = 80
+PRINT &quot;&quot;
+PRINT &quot;First NPC is: &quot; + NPCs[0].Name
+</code></pre>

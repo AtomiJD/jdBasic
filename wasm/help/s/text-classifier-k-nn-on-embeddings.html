@@ -1,0 +1,63 @@
+<h3 id="text-classifier-k-nn-on-embeddings">Text Classifier (k-NN on Embeddings)</h3>
+<p>A nearest-neighbor text classifier, a <strong>training-free</strong>
+alternative to fine-tuning BERT for sentence classification. Works with any
+<code>AI.LOAD_EMBEDDINGS</code> model; bge-m3 gives good results on multilingual
+text.</p>
+<p>Predictions are majority votes weighted by similarity over the top-k
+neighbors, so the classifier returns both a <strong>label</strong> and a <strong>confidence</strong>.
+It supports batch import, HNSW acceleration, and persistence in the same
+way as the RAG store.</p>
+<h4 id="api">API</h4>
+<ul>
+<li><strong><code id="n-AI.CLASSIFIER_CREATE">AI.CLASSIFIER_CREATE(embed_llm_id) -&gt; cls_id</code></strong>
+Creates an empty classifier bound to an embedding model.</li>
+<li><strong><code id="n-AI.CLASSIFIER_ADD">AI.CLASSIFIER_ADD(cls_id, text$, label$) -&gt; count</code></strong>
+Adds a single training sample (embeds it immediately).</li>
+<li><strong><code id="n-AI.CLASSIFIER_ADD_BATCH">AI.CLASSIFIER_ADD_BATCH(cls_id, texts_arr, labels_arr) -&gt; count</code></strong>
+Batch-imports two arrays of equal length. Prints progress every ~5%.</li>
+<li><strong><code id="n-AI.CLASSIFIER_PREDICT">AI.CLASSIFIER_PREDICT(cls_id, text$, [k=5]) -&gt; object</code></strong>
+Returns:
+<pre><code>{
+  label       : best-scoring class,
+  confidence  : share of the winning class's weight (0..1),
+  neighbors   : [{score, label, text, index}, ...],
+  votes       : [{label, count}, ...]  (sorted by count desc)
+}
+</code></pre></li>
+<li><strong><code id="n-AI.CLASSIFIER_BUILD_INDEX">AI.CLASSIFIER_BUILD_INDEX(cls_id, [M=16], [ef_construction=200])</code></strong>
+Builds an HNSW index over the training samples for fast prediction on
+large datasets (10k+ samples).</li>
+<li><strong><code id="n-AI.CLASSIFIER_INFO">AI.CLASSIFIER_INFO(cls_id) -&gt; object</code></strong>
+Returns <code>{samples, embed_dim, num_labels, labels, index}</code> where <code>labels</code>
+is a list of <code>{label, count}</code> entries.</li>
+<li><strong><code id="n-AI.CLASSIFIER_SAVE">AI.CLASSIFIER_SAVE(cls_id, path$)</code></strong>: serializes to a binary file
+(magic <code>JCLF</code>, includes the optional HNSW graph).</li>
+<li><strong><code id="n-AI.CLASSIFIER_LOAD">AI.CLASSIFIER_LOAD(path$, embed_llm_id) -&gt; cls_id</code></strong>
+Loads a previously saved classifier. Must use the same embedding model.</li>
+<li><strong><code id="n-AI.CLASSIFIER_FREE">AI.CLASSIFIER_FREE(cls_id)</code></strong>: releases the classifier.</li>
+</ul>
+<h5 id="example-ticket-categorization">Example: ticket categorization</h5>
+<pre><code class="language-basic">emb = AI.LOAD_EMBEDDINGS(&quot;models/bge-m3-Q4_K_M.gguf&quot;, 2048, 99)
+clf = AI.CLASSIFIER_CREATE(emb)
+
+' Train from a CSV: label in column 0, text in column 1
+DIM rows = CSVREADER(&quot;tickets.csv&quot;, &quot;;&quot;, 0)
+DIM texts AS ARRAY
+DIM labels AS ARRAY
+FOR i = 0 TO LEN(rows) - 1
+  PUSH labels, rows[i][0]
+  PUSH texts,  rows[i][1]
+NEXT i
+AI.CLASSIFIER_ADD_BATCH clf, texts, labels
+
+' Fast index
+AI.CLASSIFIER_BUILD_INDEX clf
+
+' Predict a new ticket
+DIM p = AI.CLASSIFIER_PREDICT(clf, &quot;My printer is showing a red blinking light.&quot;, 7)
+PRINT p{&quot;label&quot;}        ' e.g. &quot;Hardware | Printer | LED&quot;
+PRINT p{&quot;confidence&quot;}   ' 0.71
+
+' Persist for later
+AI.CLASSIFIER_SAVE clf, &quot;tickets.clf&quot;
+</code></pre>

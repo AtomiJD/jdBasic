@@ -1,0 +1,37 @@
+<h3 id="encoding--hashing-codec">Encoding &amp; Hashing (CODEC)</h3>
+<ul>
+<li><strong><code id="n-CODEC.BASE64_ENCODE$">CODEC.BASE64_ENCODE$(string$) -&gt; string$</code></strong>: Encodes a string into Base64 format. Useful for API authentication headers.</li>
+<li><strong><code id="n-CODEC.BASE64_DECODE$">CODEC.BASE64_DECODE$(string$) -&gt; string$</code></strong>: Decodes a Base64 encoded string back to its original format. A text that is not Base64 raises an error <code>TRY</code> catches, on both backends: a character outside the alphabet, anything but <code>=</code> after the first <code>=</code>, padding that does not fill the last group of four, or a single character left over. White space (line breaks, spaces, tabs) is passed over, and the padding may be left out altogether.</li>
+<li><strong><code id="n-CODEC.SHA256$">CODEC.SHA256$(string$) -&gt; string$</code></strong>: Calculates the SHA256 hash of a string and returns it as a 64-character hex string.</li>
+<li><strong><code id="n-CODEC.CRC32$">CODEC.CRC32$(string$) -&gt; string$</code></strong>: CRC-32 checksum as an 8-character hex string, the variant ZIP and PNG use. <code>CODEC.CRC32$(&quot;123456789&quot;)</code> is <code>&quot;cbf43926&quot;</code>, the check value every implementation agrees on.</li>
+<li><strong><code id="n-CODEC.CRC32">CODEC.CRC32(data$, [running_crc]) -&gt; number</code></strong>: The same checksum as a number from 0 to 4294967295 (<code>3421780262</code> for <code>&quot;123456789&quot;</code>). Pass the previous result to continue over the next piece, as with Python's <code>zlib.crc32(data, value)</code>: <code>CODEC.CRC32(b$, CODEC.CRC32(a$))</code> equals <code>CODEC.CRC32(a$ + b$)</code>, so a large file can be checked chunk by chunk.</li>
+<li><strong><code id="n-CODEC.DEFLATE$">CODEC.DEFLATE$(data$, [level], [format$]) -&gt; string$</code></strong>: Compresses with DEFLATE (RFC 1951). <code>level</code> runs from 0 (stored blocks, no compression) to 9 (smallest, slowest), default 6. <code>format$</code> is <code>&quot;zlib&quot;</code> (the default, RFC 1950 with an Adler-32 trailer), <code>&quot;gzip&quot;</code> (RFC 1952, the <code>.gz</code> file format, with a CRC-32 trailer) or <code>&quot;raw&quot;</code> (no wrapper, what ZIP entries and PNG-internal streams build on). A format may stand in for the level: <code>CODEC.DEFLATE$(d$, &quot;gzip&quot;)</code>. The result is binary.</li>
+<li><strong><code id="n-CODEC.INFLATE$">CODEC.INFLATE$(data$, [format$]) -&gt; string$</code></strong>: The reverse, for streams from any compressor. Without <code>format$</code> the gzip magic bytes or a valid zlib header select the wrapper and anything else is read as raw deflate. The zlib and gzip checksums are verified; damaged or truncated input raises an error. A gzip file with several members is decoded member after member into one result; zero bytes after the last member are skipped as padding, any other trailing data raises an error.</li>
+</ul>
+<pre><code class="language-basic">DIM body$ = CODEC.DEFLATE$(json$, 9, &quot;gzip&quot;)      ' what Content-Encoding: gzip expects
+DIM back$ = CODEC.INFLATE$(body$)
+DIM png_idat$ = CODEC.INFLATE$(chunk$, &quot;zlib&quot;)
+</code></pre>
+<ul>
+<li><strong><code id="n-CODEC.HMAC$">CODEC.HMAC$(key$, message$, [algo$]) -&gt; string$</code></strong>: Keyed hash (RFC 2104) of <code>message$</code> under <code>key$</code>, as a 64-character hex string. <code>algo$</code> defaults to <code>&quot;SHA256&quot;</code>, which is the only algorithm; anything else raises an error. A key longer than the 64-byte block is hashed first, a shorter one is zero padded, exactly as the standard prescribes, so the RFC 4231 vectors match. Both arguments are byte strings: an embedded <code>CHR$(0)</code> is data, not a terminator, which is what webhook signatures over binary payloads need.</li>
+</ul>
+<pre><code class="language-basic">' Signing a webhook payload the way GitHub and Stripe do
+DIM signature$ = &quot;sha256=&quot; + CODEC.HMAC$(secret$, request{&quot;body&quot;})
+</code></pre>
+<ul>
+<li><strong><code id="n-CODEC.PBKDF2$">CODEC.PBKDF2$(password$, salt$, iterations, bytes) -&gt; string$</code></strong>: Derives a key from a password with PBKDF2-HMAC-SHA256 (RFC 8018) and returns <code>bytes</code> bytes (1 to 65536) as hex. Password and salt are byte strings, so an embedded <code>CHR$(0)</code> is data. The results equal Python's <code>hashlib.pbkdf2_hmac(&quot;sha256&quot;, ...)</code>. For stored passwords take a random salt of 16 bytes or more and a high iteration count (OWASP recommends 600000 for SHA-256); the time per call grows linearly with it.</li>
+<li><strong><code id="n-CODEC.RANDOMBYTES$">CODEC.RANDOMBYTES$(n) -&gt; string$</code></strong>: <code>n</code> raw bytes (0 to 1048576) from the operating system's secure random source: BCryptGenRandom on Windows, getrandom on Linux, getentropy on macOS. Use it for salts, session ids and tokens; <code>RND</code> is a statistical generator and predictable. The result is binary and may hold <code>CHR$(0)</code>; hex- or Base64-encode it before it goes into text. Not available on boards.</li>
+</ul>
+<pre><code class="language-basic">DIM salt$ = CODEC.RANDOMBYTES$(16)
+DIM stored$ = CODEC.PBKDF2$(password$, salt$, 600000, 32)
+DIM token$ = CODEC.BASE64_ENCODE$(CODEC.RANDOMBYTES$(32))
+</code></pre>
+<ul>
+<li><strong><code id="n-CODEC.UUID$">CODEC.UUID$() -&gt; string$</code></strong>: A random Version 4 UUID (e.g., <code>&quot;550e8400-e29b-41d4-a716-446655440000&quot;</code>) built from <code>CODEC.RANDOMBYTES$</code>.</li>
+<li><strong><code id="n-NODE.PACK$">NODE.PACK$(value) -&gt; string$</code></strong>: The binary JDV1 encoding of any value: numbers keep their kind, strings their bytes, maps their key order, dates their date kind, and an array of one numeric kind is stored as a single block of raw numbers (8 bytes per <code>DOUBLE</code>, one per <code>BOOLEAN</code>). Nested arrays and maps may go 64 levels deep; deeper raises, and so does a map that refers back to itself. A UDT instance becomes a map that names its type in <code>&quot;__TYPE__&quot;</code> (interpreter; <code>-c</code> refuses a UDT argument). The format starts with <code>&quot;JDV&quot;</code> and a version byte and is what the Node Bus sends between programs; it also suits caches and files. A COM object cannot be packed.</li>
+<li><strong><code id="n-NODE.UNPACK">NODE.UNPACK(s$) -&gt; value</code></strong>: The value <code>NODE.PACK$</code> encoded. Anything else raises, naming the byte where it went wrong: a missing magic, a cut-off or corrupted message, trailing bytes, or counts larger than the data. Compiled, integers and dates come back as <code>DOUBLE</code>.</li>
+</ul>
+<pre><code class="language-basic">DIM blob$ = NODE.PACK$({&quot;title&quot;: &quot;Neon&quot;, &quot;levels&quot;: [0.5, 0.25, 0.75]})
+DIM song = NODE.UNPACK(blob$)
+PRINT song{&quot;levels&quot;}[2]      ' 0.75
+</code></pre>

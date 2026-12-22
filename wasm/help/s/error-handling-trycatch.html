@@ -1,0 +1,53 @@
+<h3 id="error-handling-trycatch">Error Handling (TRY...CATCH)</h3>
+<p>jdBasic uses a modern, structured error handling system. The old ON ERROR system is no longer supported.</p>
+<ul>
+<li><strong><code>TRY</code></strong>: Begins a block of code that is protected.</li>
+<li><strong><code id="n-CATCH">CATCH</code></strong>: If an error occurs inside the TRY block, execution jumps to the CATCH block. When a call that is an argument of another call raises, the outer call does not run and the rest of the statement takes no effect.</li>
+<li><strong><code id="n-FINALLY">FINALLY</code></strong>: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files. Without a <code>CATCH</code> (<code>TRY ... FINALLY ... ENDTRY</code>) the error is not handled: FINALLY runs, then the error goes on to the enclosing <code>TRY ... CATCH</code>, also one in a calling <code>SUB</code> or <code>FUNC</code>, with its own <code id="n-ERR">ERR</code>, <code id="n-ERL">ERL</code> and <code id="n-ERRMSG$">ERRMSG$</code>; with no enclosing handler the program stops with it as with any uncaught error. A <code>CATCH</code>, even an empty one, handles the error, and nothing goes on after FINALLY unless the CATCH block raises. An error raised inside FINALLY replaces the one that was going on.</li>
+<li><strong><code id="n-ENDTRY">ENDTRY</code></strong>: Ends the error handling block.</li>
+</ul>
+<p>FINALLY runs on every way out of the TRY block and out of its CATCH block: also on <code>RETURN</code>, <code>EXITFUNC</code>, <code>EXITSUB</code>, <code>EXITFOR</code>, <code>EXITDO</code>, <code>CONTINUEFOR</code>, <code>CONTINUEDO</code> and <code>EXITSWITCH</code>. Leaving several nested TRY blocks at once runs their FINALLY blocks innermost first, each once, before the jump or the return completes. A <code>RETURN</code> value is computed before FINALLY runs and returned after it; FINALLY changes it only with a <code>RETURN</code> of its own. A returned TYPE instance, like an array or a map, is the same instance FINALLY works on, so a change FINALLY makes to it is part of what the caller gets. An exit out of FINALLY itself (<code>RETURN</code>, <code>EXITFOR</code>, <code>CONTINUEFOR</code>, ...) does not drop an error that a <code>TRY ... FINALLY</code> without CATCH passes on: the error goes on as when FINALLY ends normally.</p>
+<p>Inside a CATCH block, you can use the following built-in variables. A <code>TRY</code> inside the CATCH block, also one in a <code>SUB</code> or <code>FUNC</code> called from it, that catches an error of its own does not empty them: they still describe a caught error.</p>
+<ul>
+<li><strong><code>ERR</code></strong>: The numeric error code.</li>
+<li><strong><code>ERL</code></strong>: The line number where the error occurred.</li>
+<li><strong><code>ERRMSG$</code></strong>: The descriptive error message string. <code>ERR$</code> is not one of these names - <code>err$</code> is an ordinary variable, and a <code>CATCH</code> leaves it alone.</li>
+<li><strong><code id="n-STACK$">STACK$</code></strong>: Where the error happened, innermost call first, down to the code that holds the <code>TRY</code>: each step names its line, the module file when it is not the main program, and the function, e.g. <code>line 4 of BADM.jdb in BADM.POKE &lt; line 12 in UPDATE &lt; line 80</code>. A compiled program answers the failing line only (<code>line 4</code>).</li>
+</ul>
+<pre><code class="language-basic">TRY
+    PRINT &quot;Opening file...&quot;
+    ' Code that might fail, e.g., file operations
+    A = 10 / 0
+CATCH
+    PRINT &quot;An error occurred!&quot;
+    PRINT &quot;Code: &quot;; ERR; &quot;, Line: &quot;; ERL; &quot;, Message: &quot;; ERRMSG$
+FINALLY
+    PRINT &quot;Closing file (this always runs).&quot;
+ENDTRY
+</code></pre>
+<h4 id="throw-error_message"><code id="n-THROW">THROW [error_message]</code></h4>
+<p>Manually triggers a runtime error that can be caught by a <code>TRY...CATCH</code> block. This is useful for creating custom error conditions in your own functions.</p>
+<ul>
+<li><strong><code>error_message</code></strong> (Optional): A string or number that will become the value of <code>ERRMSG$</code> in the <code>CATCH</code> block. If omitted, a default message is used.</li>
+</ul>
+<pre><code class="language-basic">SUB SetAge(age)
+    IF age &lt; 0 THEN
+        THROW &quot;Age cannot be negative.&quot;
+    ENDIF
+    ' ... set the age ...
+ENDSUB
+
+TRY
+    SetAge(-5)
+CATCH
+    PRINT &quot;Error caught!&quot;
+    PRINT &quot;Message: &quot; + ERRMSG$
+    PRINT &quot;At line: &quot; + ERL
+ENDTRY
+
+' Output:
+' Error caught!
+' Message: Age cannot be negative.
+' At line: 3
+</code></pre>
+<hr />

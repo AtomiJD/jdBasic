@@ -1,0 +1,20 @@
+<h3 id="serial-communication-com">Serial Communication (COM)</h3>
+<p>Available when compiled with <code>USE_COM</code>.</p>
+<ul>
+<li><strong><code id="n-SERIAL.OPEN">SERIAL.OPEN(port$, baud_rate) -&gt; Handle</code></strong>: Opens a serial port (e.g., &quot;COM3&quot; on Windows, &quot;/dev/ttyUSB0&quot; on Linux) and returns a handle.</li>
+<li><strong><code id="n-SERIAL.CLOSE">SERIAL.CLOSE(handle)</code></strong>: Closes an open serial port.</li>
+<li><strong><code id="n-SERIAL.WRITE">SERIAL.WRITE(handle, data$)</code></strong>: Writes a string (or binary bytes) to the serial port.</li>
+<li><strong><code id="n-SERIAL.READ$">SERIAL.READ$(handle, max_bytes) -&gt; string$</code></strong>: Reads up to <code>max_bytes</code> from the port. Returns an empty string if no data is available (non-blocking).</li>
+<li><strong><code id="n-SERIAL.AVAILABLE">SERIAL.AVAILABLE(handle) -&gt; number</code></strong>: Returns the number of bytes currently waiting in the input buffer.</li>
+<li><strong><code id="n-SERIAL.FLUSH">SERIAL.FLUSH(handle)</code></strong>: Clears the input and output buffers.</li>
+</ul>
+<pre><code class="language-basic">' Arduino Communication Example
+hCom = SERIAL.OPEN(&quot;COM3&quot;, 9600)
+IF TypeOf(hCom) &lt;&gt; &quot;SERIAL_PORT&quot; THEN
+    SERIAL.WRITE hCom, &quot;LED_ON&quot; + CHR$(10)
+    SLEEP 100
+    Response$ = SERIAL.READ$(hCom, 256)
+    PRINT &quot;Arduino said: &quot; + Response$
+    SERIAL.CLOSE hCom
+ENDIF
+</code></pre>

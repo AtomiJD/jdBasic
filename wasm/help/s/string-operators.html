@@ -1,0 +1,19 @@
+<h3 id="string-operators">String Operators</h3>
+<p>Standard arithmetic operators are overloaded for string manipulation.</p>
+<p><strong><code>+</code></strong>: (Concatenation): Joins two strings.</p>
+<pre><code class="language-basic">&quot;Hello &quot; + &quot;World!&quot; -&gt; &quot;Hello World!&quot;
+</code></pre>
+<p><strong><code>-</code></strong>: (Replacement): Removes all occurrences of the right string from the left string.</p>
+<pre><code class="language-basic">&quot;abababac&quot; - &quot;ab&quot; -&gt; &quot;ac&quot;
+</code></pre>
+<p><strong><code>*</code></strong>: (Repetition): Repeats a string a specified number of times.</p>
+<pre><code class="language-basic">&quot;-&quot; * 10 -&gt; &quot;----------&quot;
+</code></pre>
+<p><strong><code>/</code></strong>: (Slicing): Extracts a substring from the left or right.</p>
+<pre><code class="language-basic">5 / &quot;Welcome&quot; -&gt; &quot;Welco&quot; (Left part)
+&quot;Welcome&quot; / 4 -&gt; &quot;come&quot; (Right part)
+</code></pre>
+<p>A text divided by a text is an error on both backends, which <code>TRY</code>/<code>CATCH</code> catches: <code>/: a text cannot be divided by a text; SPLIT cuts a text at a delimiter</code>. <code>jdBasic -c</code> refuses the division at compile time where the declarations name both sides as texts (<code>s$ / CHR$(10)</code>).</p>
+<p><strong><code>-</code></strong>: (Unary Split): Splits a string into an array of its characters.</p>
+<pre><code class="language-basic">-&quot;ABC&quot; -&gt; [&quot;A&quot;, &quot;B&quot;, &quot;C&quot;]
+</code></pre>

@@ -1,0 +1,23 @@
+<h3 id="the-radio-on-the-esp32-s3">The radio on the ESP32-S3</h3>
+<pre><code class="language-basic">IF WIFI.AP(&quot;jdbasic&quot;, &quot;plotter123&quot;) = 0 THEN
+    PRINT &quot;open http://&quot;; WIFI.IP$()
+    HTTP.SERVER.ON_GET(&quot;/&quot;, HOME@)
+    HTTP.SERVER.START(80)
+    HTTP.SERVER.WAIT(0)
+ENDIF
+WIFI.OFF()
+</code></pre>
+<ul>
+<li><strong>Cost</strong>: a started radio takes about 113 KB of internal RAM (free internal
+RAM goes from 165 KB to 52 KB), most of what the interpreter has, so turn it
+on for the job and off again. <code>WIFI.OFF</code> returns about 44 KB of it; the rest
+belongs to the TCP/IP stack, which is set up once and stays.</li>
+<li><strong>Bluetooth</strong> is Low Energy only (no classic BR/EDR); its stack and the WiFi
+stack do not comfortably fit together in 512 KB.</li>
+<li><strong><code id="n-WIFI.CLIENTS">WIFI.CLIENTS</code></strong> counts the stations connected to the board's own network.</li>
+<li><strong><code id="n-WIFI.DNS$">WIFI.DNS$</code></strong>, <strong><code id="n-WIFI.DNS">WIFI.DNS</code></strong> (RP2350 W boards): the DNS server in use; set
+one by address, for a network whose DHCP hands out one that does not answer.</li>
+<li><strong><code>HTTP.GET$</code></strong>, <strong><code>HTTP.POST$</code></strong> fetch over http and https, <strong><code>HTTP.STATUS</code></strong>
+holds the last code, <strong><code>NTP.SYNC</code></strong> sets the clock for <code>DATE$</code>, <code>TIME$</code> and
+<code>NOW</code>. The same verbs on every board with a radio.</li>
+</ul>

@@ -1,0 +1,324 @@
+<h4 id="soundseq-layer_id-pattern-waveform"><code id="n-SOUND.SEQ">SOUND.SEQ layer_id, pattern$, waveform$</code></h4>
+<p>Programs a rhythmic musical pattern into the live-coding sequencer for a
+specific layer.</p>
+<ul>
+<li><strong><code>layer_id</code></strong> (Integer): The index of the sequencer layer (corresponds to Track ID).</li>
+<li><strong><code>pattern$</code></strong> (String): A rhythm string using &quot;mini-notation&quot;.</li>
+<li><strong><code>waveform$</code></strong> (String): Defines the sound source.</li>
+<li><strong>&quot;VOICE&quot;</strong>: Uses the track's existing design (ADSR, Filter, Sample, etc.).</li>
+<li><strong>&quot;SINE&quot;, &quot;SQUARE&quot;, etc.</strong>: Overrides the track's sound with a raw waveform.</li>
+</ul>
+<h5 id="pattern-syntax">Pattern Syntax</h5>
+<p>The sequencer divides time into &quot;cycles&quot;; one cycle is one bar of four
+beats at <code>SOUND.BPM</code>. Events are arranged within a cycle as
+space-separated steps, in the mini-notation of TidalCycles and Strudel.</p>
+<ul>
+<li><strong>Notes</strong>: Plays a musical note.</li>
+<li><strong>Frequency</strong>: <code>&quot;c3&quot;</code>, <code>&quot;f#4&quot;</code></li>
+<li><strong>Scale Degree</strong>: <code>&quot;0&quot;</code>, <code>&quot;1&quot;</code>, <code>&quot;-1&quot;</code> (Requires <code>SOUND.SCALE</code> to be set).</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Syntax</th>
+<th>Meaning</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a b c</code></td>
+<td>Steps, each an equal slice of the cycle</td>
+<td><code>&quot;c3 e3 g3&quot;</code></td>
+</tr>
+<tr>
+<td><code>~</code> or <code>.</code></td>
+<td>Rest</td>
+<td><code>&quot;c2 ~ c2 ~&quot;</code></td>
+</tr>
+<tr>
+<td><code>[a b]</code></td>
+<td>Group: the steps share one step's time (tuplets)</td>
+<td><code>&quot;c4 [c4 c4 c4]&quot;</code></td>
+</tr>
+<tr>
+<td><code>a, b</code></td>
+<td>Stack: play together (chords, layers)</td>
+<td><code>&quot;[c3,e3,g3] ~&quot;</code>, <code>&quot;[c2*4, ~ c4]&quot;</code></td>
+</tr>
+<tr>
+<td><code>&lt;a b c&gt;</code></td>
+<td>One per cycle, in turn</td>
+<td><code>&quot;&lt;c3 a2 f2 g2&gt;&quot;</code></td>
+</tr>
+<tr>
+<td><code>a | b</code></td>
+<td>Random choice, one per cycle</td>
+<td><code>&quot;[c4 e4 | g4 b4]&quot;</code></td>
+</tr>
+<tr>
+<td><code>a*n</code></td>
+<td>n times as fast</td>
+<td><code>&quot;c4*4&quot;</code>, <code>&quot;&lt;c3 e3&gt;*2&quot;</code></td>
+</tr>
+<tr>
+<td><code>a/n</code></td>
+<td>n times as slow, spread over n cycles</td>
+<td><code>&quot;[c3 e3 g3 b3]/2&quot;</code></td>
+</tr>
+<tr>
+<td><code>a!n</code>, <code>!</code></td>
+<td>Repeat as separate steps</td>
+<td><code>&quot;c4!3 e4&quot;</code>, <code>&quot;c4 ! e4&quot;</code></td>
+</tr>
+<tr>
+<td><code>a@n</code></td>
+<td>Step weight: n slices long</td>
+<td><code>&quot;c3@3 e3&quot;</code></td>
+</tr>
+<tr>
+<td><code>_</code></td>
+<td>Hold: lengthens the previous step by one slice</td>
+<td><code>&quot;c3 _ _ e3&quot;</code></td>
+</tr>
+<tr>
+<td><code>a?</code>, <code>a?p</code></td>
+<td>Plays with probability p (default 0.5)</td>
+<td><code>&quot;c4*8?&quot;</code></td>
+</tr>
+<tr>
+<td><code>a(k,n[,r])</code></td>
+<td>Euclidean rhythm: k hits over n steps, rotated by r</td>
+<td><code>&quot;c2(3,8)&quot;</code>, <code>&quot;c4(5,8,2)&quot;</code></td>
+</tr>
+</tbody>
+</table>
+<p>Modifiers combine and nest: <code>&quot;&lt;[c3 e3]*2 g3(3,8)&gt;&quot;</code>.</p>
+<h5 id="chord-symbols">Chord Symbols</h5>
+<p>A step that starts with an upper-case root is a chord: it plays its tones
+together, like a stack. Notes are written in lower case (<code>c4</code>), so <code>C4</code>
+stays a note while <code>C</code>, <code>Am</code> or <code>G7</code> are chords.</p>
+<table>
+<thead>
+<tr>
+<th>Chord</th>
+<th>Tones</th>
+<th>Chord</th>
+<th>Tones</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>C</code></td>
+<td>major</td>
+<td><code>Cm</code>, <code>Cmin</code>, <code>C-</code></td>
+<td>minor</td>
+</tr>
+<tr>
+<td><code>C7</code></td>
+<td>dominant seventh</td>
+<td><code>Cmaj7</code>, <code>CM7</code></td>
+<td>major seventh</td>
+</tr>
+<tr>
+<td><code>Cm7</code>, <code>Cmin7</code></td>
+<td>minor seventh</td>
+<td><code>CmM7</code>, <code>Cmmaj7</code></td>
+<td>minor major seventh</td>
+</tr>
+<tr>
+<td><code>Cdim</code>, <code>Co</code></td>
+<td>diminished</td>
+<td><code>Cdim7</code>, <code>Co7</code></td>
+<td>diminished seventh</td>
+</tr>
+<tr>
+<td><code>Cm7b5</code></td>
+<td>half-diminished</td>
+<td><code>Caug</code>, <code>C+</code></td>
+<td>augmented</td>
+</tr>
+<tr>
+<td><code>Csus2</code>, <code>Csus4</code>, <code>Csus</code></td>
+<td>suspended</td>
+<td><code>C7sus4</code></td>
+<td>seventh, suspended fourth</td>
+</tr>
+<tr>
+<td><code>C5</code></td>
+<td>power chord</td>
+<td><code>C6</code>, <code>Cm6</code></td>
+<td>sixth</td>
+</tr>
+<tr>
+<td><code>C9</code>, <code>Cmaj9</code>, <code>Cm9</code></td>
+<td>ninth</td>
+<td><code>Cadd9</code>, <code>Cmadd9</code></td>
+<td>added ninth</td>
+</tr>
+<tr>
+<td><code>Cm11</code></td>
+<td>minor eleventh</td>
+<td><code>Am/E</code></td>
+<td>slash chord: E in the bass</td>
+</tr>
+</tbody>
+</table>
+<p>The root takes <code>#</code> or <code>b</code>: <code>F#m</code>, <code>Bb</code>, <code>Ebmaj7</code>.</p>
+<p>Roman numerals build the chord on the track's scale (<code>SOUND.SCALE</code>) from
+its own tones: <code>I</code> to <code>VII</code> in either case, then nothing, <code>7</code>, <code>9</code>, <code>sus2</code>
+or <code>sus4</code>. <code>&quot;&lt;i VI III VII&gt;&quot;</code> on A minor plays Am F C G. They become
+scale degrees, so the same line follows a new <code>SOUND.SCALE</code>.</p>
+<p>Chords are voice-led in the order they are written: each one takes the
+inversion that lies closest to the chord before it, the first one sits
+around b3. <code>&quot;&lt;Am F C G&gt;&quot;</code> plays a3 c4 e4, a3 c4 f4, g3 c4 e4, g3 b3 d4.
+Numerals lead the same way within a seven-tone scale. <code>add(12, ...)</code> moves
+a voicing up an octave, <code>arp(up, ...)</code> breaks it into an arpeggio.</p>
+<h5 id="pattern-transforms">Pattern Transforms</h5>
+<p>A transform wraps a pattern like a function call, the pattern always last:
+<code>&quot;every(4, rev, c3 e3 g3 b3)&quot;</code>. Transforms nest, sit anywhere a step can
+(<code>&quot;[bd*4, rev(hh sd hh)]&quot;</code>) and take modifiers afterwards (<code>&quot;rev(a b)*2&quot;</code>).
+Names are not case-sensitive.</p>
+<table>
+<thead>
+<tr>
+<th>Transform</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rev(p)</code></td>
+<td>Each cycle backwards</td>
+</tr>
+<tr>
+<td><code>palindrome(p)</code></td>
+<td>Every other cycle backwards</td>
+</tr>
+<tr>
+<td><code>fast(n, p)</code>, <code>slow(n, p)</code></td>
+<td>n times as fast or slow, like <code>[p]*n</code> and <code>[p]/n</code></td>
+</tr>
+<tr>
+<td><code>ply(n, p)</code></td>
+<td>Each event repeated n times in its own time</td>
+</tr>
+<tr>
+<td><code>iter(n, p)</code></td>
+<td>Starts each cycle 1/n later into the pattern, wrapping around</td>
+</tr>
+<tr>
+<td><code>add(n, p)</code></td>
+<td>Notes n semitones higher (negative: lower); scale degrees n degrees higher; drum names unchanged</td>
+</tr>
+<tr>
+<td><code>arp(mode, p)</code></td>
+<td>Plays each chord as a run: <code>up</code>, <code>down</code>, <code>updown</code>, <code>downup</code></td>
+</tr>
+<tr>
+<td><code>degrade(p)</code>, <code>degradeBy(x, p)</code></td>
+<td>Drops half the events, or the share x</td>
+</tr>
+<tr>
+<td><code>every(n, F, p)</code></td>
+<td>Applies F on every n-th cycle, starting with cycle 0</td>
+</tr>
+<tr>
+<td><code>off(t, F, p)</code></td>
+<td>Adds a copy with F applied, t cycles later</td>
+</tr>
+<tr>
+<td><code>jux(F, p)</code>, <code>juxBy(w, F, p)</code></td>
+<td>Plays p on the left and p with F on the right; <code>juxBy</code> spreads them by w (0-1)</td>
+</tr>
+<tr>
+<td><code>sometimes(F, p)</code></td>
+<td>Applies F to half the events; <code>often</code> 3/4, <code>rarely</code> 1/4, <code>almostNever</code>, <code>almostAlways</code>, <code>sometimesBy(x, F, p)</code></td>
+</tr>
+<tr>
+<td><code>gain(v, p)</code></td>
+<td>Event level times v; <code>velocity</code> is the same</td>
+</tr>
+<tr>
+<td><code>legato(v, p)</code></td>
+<td>Holds each note for v times its step (default 0.8, above 1 notes overlap); <code>clip</code> is the same. On a kit track it cuts each hit after v steps</td>
+</tr>
+<tr>
+<td><code>pan(v, p)</code></td>
+<td>Places each event in the stereo field, 0 left to 1 right</td>
+</tr>
+<tr>
+<td><code>swing(n, p)</code>, <code>swingBy(x, n, p)</code></td>
+<td>Splits the cycle into n slices and plays the second half of each x slices late (<code>swing</code>: 1/3, a triplet shuffle)</td>
+</tr>
+</tbody>
+</table>
+<p>The value <code>v</code> of <code>gain</code>, <code>legato</code> and <code>pan</code> is a number or a pattern of
+numbers, read at each event's onset: <code>&quot;gain([1 0.5]*4, hh*8)&quot;</code> accents
+every other hat, <code>&quot;pan(&lt;0 1&gt;, ...)&quot;</code> swaps sides each bar.</p>
+<p><code>F</code> is a transform written without its pattern: <code>rev</code>, <code>add(12)</code>, <code>fast(2)</code>,
+<code>every(2, add(7))</code>. The random choices of <code>degrade</code> and <code>sometimes</code> depend
+on the event's time, so a pattern plays the same way every time.</p>
+<pre><code class="language-basic">SOUND.SEQ 0, &quot;jux(rev, off(0.125, add(7), arp(updown, &lt;[a3,c4,e4] [f3,a3,c4]&gt;)))&quot;, &quot;VOICE&quot;
+SOUND.SEQ 1, &quot;every(4, fast(2), bd*4), sometimes(ply(2), hh*8)&quot;, &quot;VOICE&quot;
+</code></pre>
+<p><strong>Live editor.</strong> <code>jdb/demos/sound/live.jdb</code> is a small editor for this: it
+opens a session file (default <code>live_session.jdb</code>), Ctrl+Enter runs the
+buffer with <code>EXECUTE</code> and the tracks switch at the next bar (tracks the
+code no longer mentions stop), Ctrl+. stops every track, Ctrl+S saves. A
+bar/beat display and a scope of the output sit below the code.</p>
+<p>A layer that is already playing switches to a new pattern at the start of
+the next cycle, so re-sending a pattern while live coding never breaks
+the bar. A layer without a pattern starts at once, in step with the
+others, and the first pattern of a silent sequencer starts a new cycle.
+<code>SOUND.SEQ layer, &quot;&quot;, &quot;VOICE&quot;</code> stops the layer at the end of the cycle. A
+switch queued with <code>SOUND.AT</code> applies on the frame of its target, also
+inside a cycle, so a score can stop a track for the last beat of a bar.</p>
+<ul>
+<li><strong><code id="n-SOUND.EVENTS$">SOUND.EVENTS$(pattern$, [cycles], [first]) -&gt; string</code></strong>: The events a pattern plays, one line each, without playing them.</li>
+</ul>
+<p>Lists the events a pattern plays over <code>cycles</code> cycles (default 1) from
+cycle <code>first</code> (default 0), one line each: <code>start duration note</code>, with
+times in cycles, <code>?p</code> after the note when it plays with a probability and
+<code>pan=x</code>, <code>gain=x</code> and <code>legato=x</code> when a transform sets them.
+It needs no <code>SOUND.INIT</code>, so it shows what a pattern does before it is
+heard. A malformed pattern raises an error naming the position, here and
+in <code>SOUND.SEQ</code>.</p>
+<pre><code class="language-basic">PRINT SOUND.EVENTS$(&quot;&lt;c3 e3&gt;*2 g3&quot;, 1)
+' 0 0.25 c3
+' 0.25 0.25 e3
+' 0.5 0.5 g3
+</code></pre>
+<ul>
+<li><strong><code id="n-SOUND.KIT">SOUND.KIT track, [kit]</code></strong>: Makes a track a drum kit whose pattern atoms name sounds.</li>
+</ul>
+<p>Turns a track into a drum kit: its pattern atoms name sounds instead of notes, as in <code>&quot;bd [~ bd] sd hh&quot;</code>. <code>name:n</code> picks the n-th sample of a sound (counting from 0, wrapping around), so <code>&quot;hh hh:1&quot;</code> alternates two hats. Each hit plays its whole sample, whatever the step length. Names are not case-sensitive; an unknown name plays nothing.</p>
+<p><code>kit</code> is <code>&quot;SYNTH&quot;</code>, the path of a kit file, or a MAP. <code>&quot;SYNTH&quot;</code> is the built-in kit: analog-style drums computed at load time, no files needed, with the sounds <code>bd sd hh oh cr cp lt mt ht rim cb cl sh</code> (<code>bd:1</code> is a long boom kick). A kit file has one sound per line: the name, its WAV files (relative to the kit file), an optional <code>gain=</code> level and an optional <code>choke=</code> group; <code>#</code> starts a comment. A hit cuts the sounds of its choke group still ringing on the track, so a closed hat stops the open hat; both built-in hats are in group 1. In a MAP each key is a sound name and each value a WAV path, a sample id from <code>SFX.LOAD</code>, or an array of them. <code>SOUND.KIT track</code> alone removes the kit.</p>
+<p>SOUND.KIT sets the track's envelope to an instant attack at full level. A <code>SOUND.VOICE track, &quot;SAMPLE&quot;, ...</code> afterwards reshapes it. Filters, sends and <code>SOUND.MOD</code> work as on any track.</p>
+<p>The repository ships the FreePats synthesizer percussion set (public domain, CC0) with a kit file. Its sounds are <code>bd sd hh oh cr cy lt mt ht cp sh shl cl</code>.</p>
+<pre><code class="language-basic">SOUND.KIT 0, &quot;SYNTH&quot;
+SOUND.SEQ 0, &quot;bd*4, [~ cp]*2, [hh hh oh hh]*2&quot;, &quot;VOICE&quot;
+
+SOUND.KIT 1, &quot;jdb/demos/sound/SynthesizerPercussion-SFZ-20220718/kit.txt&quot;
+SOUND.SEQ 1, &quot;~ sd:1 ~ sd, hh*8&quot;, &quot;VOICE&quot;
+
+SFX.LOAD 1, &quot;kick.wav&quot;
+SOUND.KIT 1, {&quot;bd&quot;: 1, &quot;fx&quot;: [&quot;zap1.wav&quot;, &quot;zap2.wav&quot;]}
+</code></pre>
+<h5 id="sequencer-examples">Sequencer Examples</h5>
+<pre><code class="language-basic">
+' 1. Basic 4-step techno kick (Square wave)
+SOUND.SEQ 0, &quot;c2 ~ c2 ~&quot;, &quot;SQUARE&quot;
+
+' 2. Fast hi-hats using subdivision (White Noise)
+'    &quot;[c4 c4]&quot; fits two hits into one step
+SOUND.SEQ 1, &quot;[c4 c4] [c4 c4] [c4 c4] [c4 c4]&quot;, &quot;NOISE&quot;
+
+' 3. Melodic pattern using custom Voice design
+'    First, design the sound:
+SOUND.VOICE 2, &quot;SAW&quot;, 0.01, 0.2, 0.0, 0.2
+SOUND.FILTER 2, 800
+'    Then sequence it using &quot;VOICE&quot; to keep the filter/envelope settings:
+SOUND.SEQ 2, &quot;c3 [e3 g3] ~ b3&quot;, &quot;VOICE&quot;
+
+</code></pre>

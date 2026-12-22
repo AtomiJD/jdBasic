@@ -1,0 +1,14 @@
+<h3 id="function-as-operators">Function as operators</h3>
+<pre><code class="language-basic">'AtomiJD Divider
+FUNC JD(x,y)
+    IF Y = 0 THEN
+        RETURN &quot;Infinity&quot;
+    ELSE
+        RETURN x/y
+    ENDIF
+ENDFUNC
+
+PRINT 10 JD@ 5, 10 JD@ 0, IOTA(10) jd@ 2, IOTA(10) jd@ IOTA(10)*2, 2 jd@ [1,2,4]
+'Should return:
+'2       Infinity        [0.5 1 1.5 2 2.5 3 3.5 4 4.5 5] [2 2 2 2 2 2 2 2 2 2]   [2 1 0.5]
+</code></pre>

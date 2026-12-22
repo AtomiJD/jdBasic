@@ -1,0 +1,21 @@
+<h3 id="calls">Calls</h3>
+<ul>
+<li><strong><code id="n-NODE.CALL">NODE.CALL(addr$, method$, arg, [timeout_ms], [node]) -&gt; value</code></strong>: Asks another node and waits for its answer, at most <code>timeout_ms</code> (default 5000); after that it returns the timeout marker (<code>CHAN.IS_TIMEOUT</code>). A negative <code>timeout_ms</code> raises an error and sends nothing. An answer given with <code>NODE.FAIL</code>, or a handler that raised, raises here as <code>remote &lt;addr&gt;: &lt;message&gt;</code>. A node that does not exist raises.</li>
+<li><strong><code id="n-NODE.CALL_ASYNC">NODE.CALL_ASYNC(addr$, method$, arg, [node]) -&gt; channel</code></strong>: The same without waiting: the answer arrives on the returned channel, which then closes. A failure arrives as a map <code>NODE.IS_FAIL</code> recognises, with the message in <code>&quot;error&quot;</code>.</li>
+<li><strong><code id="n-NODE.IS_CALL">NODE.IS_CALL(value) -&gt; boolean</code></strong>: Whether an inbox value is a call: a map with <code>&quot;method&quot;</code>, <code>&quot;arg&quot;</code>, <code>&quot;from&quot;</code> (the caller's name) and <code>&quot;__call__&quot;</code>, the number by which <code>NODE.REPLY</code> and <code>NODE.FAIL</code> find the call to answer. <code>PRINT</code>, <code>MAP.KEYS</code> and <code>JSON.STRINGIFY$</code> show <code>&quot;__call__&quot;</code> like any other key. A map without it is not a call, and <code>NODE.REPLY</code> on one raises <code>NODE.REPLY: expects a call taken from the inbox</code>.</li>
+<li><strong><code id="n-NODE.REPLY">NODE.REPLY(call, value) -&gt; boolean</code></strong> / <strong><code id="n-NODE.FAIL">NODE.FAIL(call, message$) -&gt; boolean</code></strong>: Answer a call taken from the inbox. <code>FALSE</code> when it was answered already or the caller has gone.</li>
+<li><strong><code id="n-NODE.IS_FAIL">NODE.IS_FAIL(value) -&gt; boolean</code></strong>: Whether a <code>CALL_ASYNC</code> answer is a failure.</li>
+<li><strong><code id="n-NODE.SERVE">NODE.SERVE method$, func$, [node]</code></strong>: Calls of <code>method$</code> (case does not matter) go to <code>func$</code> (a FUNC name as text, case does not matter, or <code>Name@</code>) instead of the inbox: a <code>FUNC</code> that takes the call map and returns the answer. An empty <code>func$</code> removes it. Handlers run inside <code>NODE.POLL</code>, on the thread that calls it, so they see the program's globals.</li>
+<li><strong><code id="n-NODE.POLL">NODE.POLL([timeout_ms], [node]) -&gt; number</code></strong>: Runs the served calls that are waiting and returns how many ran. With a timeout it waits that long for the first one; 0 (the default) only takes what is there, which suits a frame loop.</li>
+</ul>
+<pre><code class="language-basic">FUNC ADD_HANDLER(c)
+    RETURN c{&quot;arg&quot;}[0] + c{&quot;arg&quot;}[1]
+ENDFUNC
+
+NODE.JOIN &quot;calc&quot;
+NODE.SERVE &quot;ADD&quot;, ADD_HANDLER@
+DO
+    DIM ran = NODE.POLL(100)
+LOOP
+' from another program: PRINT NODE.CALL(&quot;calc&quot;, &quot;ADD&quot;, [2, 3])    ' 5
+</code></pre>

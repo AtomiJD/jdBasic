@@ -1,0 +1,8 @@
+<h3 id="comparisons">Comparisons</h3>
+<ul>
+<li><code>INTEGER</code> vs <code>INTEGER</code> → integer comparison, all 64 bits, also when a side is a map field or a VARIANT holding a whole number</li>
+<li><code>DOUBLE</code> vs <code>DOUBLE</code> → double comparison</li>
+<li>Mixed → promote to <strong>DOUBLE</strong> for comparison</li>
+<li>A text compared with a number is misuse and no answer is promised for it. <code>jdBasic -c</code> refuses the comparison where the declarations name a text and a number (<code>DIM s AS STRING</code>, <code>DIM n AS INTEGER</code>, <code>s = n</code>; a <code>DOUBLE</code> or a fraction likewise): <code>cannot compare a text with an INTEGER; compare texts with STR$ of the number, or numbers with VAL of the text</code>, or <code>... with a DOUBLE; ...</code>.</li>
+<li><strong>NONE</strong> equals only NONE: <code>x = NONE</code> is <code>TRUE</code> exactly when <code>x</code> is <code>NONE</code>, and <code>x &lt;&gt; NONE</code> is its negation, so <code>0 = NONE</code>, <code>&quot;&quot; = NONE</code> and <code>&quot;x&quot; = NONE</code> are <code>FALSE</code> and <code>m{&quot;k&quot;} = NONE</code> tests whether the key is missing, also for a key that holds <code>0</code> or <code>&quot;&quot;</code>. In arithmetic, joining and ordering <code>NONE</code> counts as VB6's Empty: <code>NONE + 1</code> is <code>1</code>, <code>&quot;a&quot; + NONE</code> is <code>&quot;a&quot;</code>, and <code>NONE &lt; 1</code> orders it as <code>0</code>. A variable declared without a value starts as <code>0</code>, not <code>NONE</code>. Interpreter and <code>-c</code> alike.</li>
+</ul>

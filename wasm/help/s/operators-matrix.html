@@ -1,0 +1,63 @@
+<h3 id="operators-matrix">Operators matrix</h3>
+<table>
+<thead>
+<tr>
+<th>Operator</th>
+<th>Operands</th>
+<th>Result</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>+</code> <code>-</code> <code>*</code></td>
+<td><code>INTEGER, INTEGER</code></td>
+<td>INTEGER</td>
+<td>Integer arithmetic (overflow policy applies).</td>
+</tr>
+<tr>
+<td><code>+</code> <code>-</code> <code>*</code></td>
+<td>otherwise</td>
+<td>DOUBLE</td>
+<td>If any side is DOUBLE, result is DOUBLE.</td>
+</tr>
+<tr>
+<td><code>-</code> (unary)</td>
+<td><code>INTEGER</code></td>
+<td>INTEGER</td>
+<td><code>0 - x</code>, so <code>-0</code> is <code>0</code>. Also for a whole number held by a map field, a <code>JSON.PARSE</code> field, a parameter without <code>AS</code> or a VARIANT, on both backends.</td>
+</tr>
+<tr>
+<td><code>/</code></td>
+<td>any</td>
+<td>DOUBLE</td>
+<td>Floating division; division by zero is an error, also for any zero cell of an array divisor.</td>
+</tr>
+<tr>
+<td><code>\</code></td>
+<td>numeric (integer division)</td>
+<td>INTEGER</td>
+<td><strong>Truncates toward zero</strong>; division by zero is an error, also for any zero cell of an array divisor.</td>
+</tr>
+<tr>
+<td><code>MOD</code></td>
+<td>numeric remainder</td>
+<td>INTEGER</td>
+<td><code>a - trunc(a/b) * b</code>; division by zero is an error, also for any zero cell of an array divisor.</td>
+</tr>
+<tr>
+<td><code>^</code></td>
+<td>numeric</td>
+<td>DOUBLE</td>
+<td>Power. Binds tighter than a minus in front of it: <code>-2 ^ 2</code> is <code>-4</code> and <code>(-2) ^ 2</code> is <code>4</code>. A chain groups from the right: <code>2 ^ 3 ^ 2</code> is <code>2 ^ (3 ^ 2)</code>, 512.</td>
+</tr>
+<tr>
+<td><code>BAND</code> <code>BOR</code> <code>BXOR</code> <code>BNOT</code> <code id="n-SHL">SHL</code> <code id="n-SHR">SHR</code></td>
+<td>numeric</td>
+<td>INTEGER</td>
+<td>Operands coerced to 64-bit integer (trunc toward 0 first). <code>BNOT</code> is unary prefix. A shift count past 63 shifts every bit out: <code>SHL</code> answers <code>0</code>, <code>SHR</code> answers <code>0</code> for a value that is not negative and <code>-1</code> for a negative one. A negative shift count answers <code>0</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Arrays:</strong> <code>+ - * / \ MOD</code>, the comparisons, the bitwise ops and <code>AND</code>, <code>OR</code>, <code>XOR</code> apply <strong>element-wise</strong>. <code>MOD</code> keeps the fraction of a cell on both backends (<code>[370.5, -10.5] MOD 360</code> is <code>[10.5, -10.5]</code>), the sign following the dividend. Two arrays of equal length meet cell by cell (rows of a matrix row by row); a flat array of <code>k</code> cells meets every row of a matrix with <code>k</code> columns (<code>[N,k] op [k]</code>); an array of one cell, among them a column <code>[N,1]</code> against <code>[N,k]</code>, gives its cell to every cell it meets; any other pair of lengths is a type mismatch, <code>shapes differ: 3 and 2</code>. A scalar meets every cell. An array without any cell has nothing to divide: <code>[] / 0</code>, <code>[] \ 0</code> and <code>[] MOD 0</code> raise nothing and answer <code>[]</code>, and rows without cells keep their shape (<code>[[], []] MOD 0</code> is <code>[[], []]</code>). The answer is an array on both backends, and <code>-c</code> knows it: <code>sa + &quot;!&quot;</code>, <code>na &gt; 1</code>, <code>(na &gt; 1) AND (na &lt; 3)</code>, <code>NOT (na &gt; 1)</code> and <code>-&quot;abc&quot;</code> may be assigned to a variable declared <code>AS ARRAY</code> and are refused for one declared <code>AS STRING</code> or <code>AS BOOLEAN</code>. A text joined by <code>+</code> onto a value whose kind <code>-c</code> cannot tell (<code>Same(sa) + &quot;!&quot;</code> with an untyped FUNC) is let through, and a text read from a map field joins onto every cell compiled as well (<code>sa + cfg{&quot;mark&quot;}</code>). A text or a number with no array beside it (<code>r = &quot;x&quot; + k</code>, <code>r = LEN(sa)</code>) is still refused for an <code>AS ARRAY</code> variable. An array read from a map field, or a variable that took one, meets <code>^</code>, <code>MOD</code>, <code>\</code> and the bitwise ops element-wise compiled as well, on either side (<code>m{&quot;v&quot;} MOD 5</code>, <code>100 \ m{&quot;v&quot;}</code>, <code>2 ^ m{&quot;w&quot;}</code>, <code>m{&quot;v&quot;} BXOR m{&quot;w&quot;}</code>). <code>BNOT m{&quot;v&quot;}</code>, <code>NOT m{&quot;ok&quot;}</code>, <code>(NOT m{&quot;ok&quot;}) AND m{&quot;ok&quot;}</code> answer an array too, a matrix keeping its shape, and <code>LENV</code> of such a value answers its shape; a field holding a scalar still answers a scalar. Unary minus of an array is <code>0 - cell</code> for every cell, so a 0 cell stays <code>0</code> (<code>-[0, 5]</code> is <code>[0, -5]</code>), also a cell holding <code>0.0</code>, on both backends, a matrix keeping its shape; a scalar follows the unary <code>-</code> row of the table above. <code>*</code> on an array answers <code>0</code> for a zero product of two whole factors, never <code>-0</code> (<code>[0, 5] * -1</code> is <code>[0, -5]</code>, <code>[-5, 3] * 0</code> is <code>[0, 0]</code>), also a cell or factor holding a whole <code>0.0</code> or <code>-1.0</code>, on both backends; a factor with a fraction keeps the sign (<code>[0, 5] * -1.5</code> is <code>[-0, -7.5]</code>).
+<strong>Tensors:</strong> <code>/</code> is supported; <code>\</code> (integer division) and <code>MOD</code> are <strong>not supported</strong> for tensors.</p>

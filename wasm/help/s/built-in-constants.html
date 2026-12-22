@@ -1,0 +1,17 @@
+<h3 id="built-in-constants">Built-in Constants</h3>
+<p>These are special keywords that hold predefined, constant values.</p>
+<ul>
+<li><strong><code id="n-MATH.PI">MATH.PI</code></strong>: A high-precision value of Pi (approx. 3.141592653589793). <code>MATH.PI()</code> reads it too.</li>
+<li><strong><code id="n-MATH.E">MATH.E</code></strong>: Euler's number (approx. 2.718281828459045). <code>MATH.E()</code> reads it too.</li>
+<li><strong><code id="n-VBNEWLINE">VBNEWLINE</code></strong>: A string representing the carriage return and line feed characters (<code>CHR$(13) + CHR$(10)</code>), commonly used for creating multi-line strings for Windows systems.</li>
+<li><strong><code id="n-VBCRLF">VBCRLF</code></strong>: The VB6-style spelling of <code>VBNEWLINE</code>, the same CRLF string.</li>
+<li><strong><code id="n-VBTAB">VBTAB</code></strong>: The tab character, <code>CHR$(9)</code>.</li>
+<li><strong><code id="n-NONE">NONE</code></strong>, <strong><code id="n-NULL">NULL</code></strong>, <strong><code id="n-NOTHING">NOTHING</code></strong>: The absent value, in three spellings.</li>
+</ul>
+<p>None of these names can be declared by a program: <code>DIM none</code>, <code>CONST NULL = 0</code>, a parameter, a loop variable, a <code>FUNC</code> or <code>SUB</code> named <code>VBTAB</code>, and an assignment <code>none = 1</code> are refused when the program is parsed (in the interpreter, under <code>-c</code> and by <code>--lint</code>), the way a keyword is. A <code>$</code> name such as <code>none$</code> is a different name and stays free.</p>
+<pre><code class="language-basic">PRINT &quot;The value of Pi is: &quot; + MATH.PI
+PRINT &quot;Area of a circle with radius 5: &quot; + (MATH.PI * 5^2)
+
+MultiLine$ = &quot;First line.&quot; + VBNEWLINE + &quot;Second line.&quot;
+PRINT MultiLine$
+</code></pre>

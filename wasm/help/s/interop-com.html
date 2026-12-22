@@ -1,0 +1,13 @@
+<h3 id="interop-com">Interop (COM)</h3>
+<ul>
+<li><code>VT_I8</code> maps to jdBasic <strong>INTEGER</strong></li>
+<li><code>VT_UI8</code> maps to <strong>INTEGER</strong> when ≤ <code>2^63-1</code>, otherwise to <strong>DOUBLE</strong></li>
+<li>Other COM numeric types map to <strong>DOUBLE</strong></li>
+<li><code>CREATEOBJECT(progID$)</code> answers the object; properties are read and written and methods called with dots, also in chains: <code>xl.Visible = FALSE</code>, <code>DIM wb = xl.Workbooks.Add()</code>, <code>PRINT sh.Cells(1, 1).Value</code>.</li>
+<li>Compiled with <code>-c</code>, the same code runs natively when both <code>build.bat</code> and <code>build_rt.bat</code> were built with <code>COM</code>: a dotted name whose first part is a variable holding an object is resolved at run time through the runtime DLL. A variable that takes such a member is runtime-typed, so <code>OPTION &quot;STRICT&quot;</code> accepts <code>DIM wb = xl.Workbooks.Add()</code>.</li>
+<li>An array a COM method answers (a SAFEARRAY, such as <code>Scripting.Dictionary.Keys()</code> or an Excel range) arrives as an array: one dimension a list, two a list of rows.</li>
+<li>A call the server rejects because it is busy (Excel loading a workbook's VBA project) is tried again for up to 30 seconds, as VBA and .NET clients do.</li>
+<li>An object assigned to a property goes by reference, as VBA's <code>Set x.Prop = obj</code>: <code>vbe.ActiveVBProject = wb.VBProject</code>.</li>
+<li><strong><code id="n-COM.MISSING">COM.MISSING()</code></strong>: Leaves an optional argument out: VBA's <code>FindControl(, 2578, , False, True)</code> is <code>bars.FindControl(COM.MISSING(), 2578, COM.MISSING(), FALSE, TRUE)</code>.</li>
+<li>A failed COM call raises an error that carries the server's description and the HRESULT, such as <code>COM: Failed to call 'GETFILE' (0x800A0035)</code>. An unknown member is the error <code>COM: Unknown member 'NAME'</code>.</li>
+</ul>

@@ -1,0 +1,8 @@
+<h4 id="particles-particle">Particles (<code>PARTICLE.*</code>)</h4>
+<p>A lightweight fire-and-forget particle system for effects (explosions, sparks, dust).</p>
+<ul>
+<li><strong><code id="n-PARTICLE.EMIT">PARTICLE.EMIT(x, y, count, r, g, b, [speed], [life], [gravity], [size])</code></strong>: Emits a burst of <code>count</code> colored particles with optional speed, lifetime, gravity and size.</li>
+<li><strong><code id="n-PARTICLE.DRAW">PARTICLE.DRAW([cam_x], [cam_y])</code></strong>: Draws all active particles with life-based fade; uses the global camera offset when none is given.</li>
+<li><strong><code id="n-PARTICLE.COUNT">PARTICLE.COUNT() -&gt; number</code></strong>: Returns the number of currently active particles.</li>
+<li><strong><code id="n-PARTICLE.CLEAR">PARTICLE.CLEAR()</code></strong>: Removes all active particles.</li>
+</ul>

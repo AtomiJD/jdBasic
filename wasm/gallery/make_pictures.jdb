@@ -1,0 +1,72 @@
+' Takes the pictures of the examples from the running page.
+'   jdBasic wasm/gallery/make_pictures.jdb [address] [name ...]
+' Start tools/web_serve.jdb first. Run from the repository root. Without names
+' it takes those that have no picture yet.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+IF LEN(cli) > 1 THEN base$ = cli[1]
+DIM wanted = DROP(MIN([2, LEN(cli)]), cli)
+DIM MAX_BYTES AS INTEGER = 40000
+
+' Seconds to wait before the picture; 3 when a program is not named.
+DIM after_s = {"fern": 1.5, "snake_game": 0.6, "turtle_tree": 5, "turtle_fib": 14, "space_shooter": 10, "tetris_game": 4, "synthwave_highway": 16, "disco_glitter": 16, "house_rooftop": 16, "acid_copper": 16, "trance_live": 16, "dnb_nightbus": 16, "oneliners": 2, "sqlite_demo": 1}
+' Keys pressed while waiting.
+DIM keys = {"space_shooter": "Space", "tetris_game": "ArrowLeft", "minesweeper": "Space", "graph_v2": "Space"}
+
+DIM page AS MAP = CDP.LAUNCH(base$, {"width": 1280, "height": 900})
+TRY
+    CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready'&&!!ide.editor", 30000)
+    CDP.JS(page, "document.getElementById('welcome-close').click()")
+    FOR EACH path$ IN CDP.JS(page, "gallery.CARDS.map(c=>c[0])")
+        DIM name$ AS STRING = REPLACE$(PATH.BASENAME$(path$), ".jdb", "")
+        DIM file$ AS STRING = "wasm/gallery/" + name$ + ".png"
+        IF LEN(wanted) > 0 ANDALSO FIND_IN_ARRAY(wanted, name$) < 0 THEN CONTINUEFOR
+        IF LEN(wanted) = 0 ANDALSO FILE.EXISTS(file$) THEN CONTINUEFOR
+        CDP.NAVIGATE(page, base$)
+        CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready'&&!!ide.editor", 30000)
+        ' A program newer than the build is taken from the source folder.
+        DIM source$ AS STRING = "wasm/programs" + path$
+        IF FILE.EXISTS(source$) THEN CDP.JS(page, "(()=>{const p=" + JSON.STRINGIFY$(path$) + ",d=p.slice(0,p.lastIndexOf('/'));try{if(d)ide.fs.mkdir(d)}catch(e){}ide.fs.writeFile(p," + JSON.STRINGIFY$(TXTREADER$(source$)) + ")})()")
+        CDP.JS(page, "ide.term.clear();ide.setProgram(ide.fs.readFile(" + JSON.STRINGIFY$(path$) + ",{encoding:'utf8'})," + JSON.STRINGIFY$(path$) + ");void layout.run()")
+        SLEEP 800
+        IF MAP.EXISTS(keys, name$) THEN
+            DIM code$ AS STRING = keys{name$}
+            CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyDown", "key": IIF(code$ = "Space", " ", code$), "code": code$, "text": IIF(code$ = "Space", " ", ""), "windowsVirtualKeyCode": IIF(code$ = "Space", 32, 37)})
+            SLEEP 80
+            CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": IIF(code$ = "Space", " ", code$), "code": code$, "windowsVirtualKeyCode": IIF(code$ = "Space", 32, 37)})
+        ENDIF
+        SLEEP 1000 * (after_s{name$} ?? 3)
+        DIM box = CDP.JS(page, "(r=>[r.left,r.top,r.width,r.height])((layout.gfxOpen()?document.getElementById('canvas'):document.querySelector('.xterm-screen')).getBoundingClientRect())")
+        ' The part of 16 to 10 of the picture; of the terminal the top left.
+        DIM w AS DOUBLE = box[2]
+        DIM h AS DOUBLE = box[3]
+        DIM x AS DOUBLE = box[0]
+        DIM y AS DOUBLE = box[1]
+        IF CDP.JS(page, "layout.gfxOpen()") THEN
+            IF w / h > 1.6 THEN
+                x = x + (w - h * 1.6) / 2
+                w = h * 1.6
+            ELSE
+                y = y + (h - w / 1.6) / 2
+                h = w / 1.6
+            ENDIF
+        ELSE
+            h = MIN([h, w / 1.6])
+        ENDIF
+        DIM wide AS DOUBLE = 320
+        DIM bytes$ AS STRING = ""
+        DO
+            DIM answer = CDP.CMD(page, "Page.captureScreenshot", {"format": "png", "clip": {"x": x, "y": y, "width": w, "height": h, "scale": wide / w}})
+            bytes$ = CODEC.BASE64_DECODE$(answer{"data"})
+            wide = wide * 0.85
+        LOOP UNTIL LEN(bytes$) < MAX_BYTES ORELSE wide < 100
+        BINWRITER file$, bytes$
+        PRINT name$; " "; LEN(bytes$); " bytes, width "; INT(wide / 0.85)
+    NEXT
+CATCH
+    PRINT "error: "; ERRMSG$; " in line "; ERL
+ENDTRY
+CDP.QUIT(page)

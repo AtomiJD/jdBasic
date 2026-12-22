@@ -1,0 +1,10 @@
+<h3 id="repl-keyboard-shortcuts">REPL Keyboard Shortcuts</h3>
+<p>The interactive REPL hosts up to four parallel workspaces, each with its own VM.</p>
+<ul>
+<li><strong><code id="n-F1">F1</code> to <code id="n-F4">F4</code></strong>: Switch to workspace 1-4. Works at the prompt and while a console-mode program is running (the keys are intercepted before reaching <code>INKEY$</code>).</li>
+<li><strong><code>Ctrl+F1</code> to <code>Ctrl+F4</code></strong>: Same as <code>F1</code> to <code>F4</code>, but also works while a graphics program is running. The chord is consumed before ImGui or <code>ON KEYDOWN</code> handlers see it, so the running program is free to bind plain <code>F1</code> to <code>F4</code> for its own use (help screens, save slots, etc.).</li>
+<li><strong><code id="n-F5">F5</code></strong>: Run the current source buffer.</li>
+<li><strong><code id="n-F7">F7</code></strong>: Show command history.</li>
+<li><strong><code id="n-F8">F8</code></strong>: Search command history (incremental, by prefix of current line).</li>
+</ul>
+<p>The Ctrl+F1 to F4 hook is only active when jdBasic was launched as the REPL. Standalone runs (<code>jdbasic foo.jdb</code>) install no hook, so the chord has zero overhead and <code>F1</code> to <code>F4</code> reach the program normally.</p>

@@ -1,0 +1,39 @@
+<h2 id="chained-access-syntax">Chained Access Syntax</h2>
+<p>jdBasic supports a modern, chained syntax for accessing elements within nested data structures, which is especially useful for JSON, COM objects, and Tensors.</p>
+<p><strong>JSON and Map/Array Chaining</strong>
+You can chain <code>{&quot;key&quot;}</code> and <code>[index]</code> accessors to navigate complex objects returned by <code>JSON.PARSE</code>.</p>
+<pre><code class="language-basic">RESPONSE_JSON = JSON.PARSE(RESPONSE$)
+
+' Access nested data in a single line
+AI_MESSAGE$ = RESPONSE_JSON{&quot;choices&quot;}[0]{&quot;message&quot;}{&quot;content&quot;}
+</code></pre>
+<p>A chain is assigned to the same way, <code>m{&quot;u&quot;}{keys[0]} = v</code>: a <code>{key}</code> may be any text, such as an array cell, a map field or a <code>FOR EACH</code> variable, and an <code>[index]</code> that is a number is a position in an array, whether the map was built by the program or came from <code>JSON.PARSE</code>.</p>
+<p>A key of a member declared <code>AS MAP</code> is written in place the same way: <code>obj.member{&quot;k&quot;} = v</code>, inside a method <code>THIS.member{&quot;k&quot;} = v</code>, and further down as in <code>obj.member{&quot;a&quot;}{&quot;b&quot;} = v</code>, <code>obj.child.tags{&quot;k&quot;} = v</code> and <code>list[0].member{&quot;k&quot;} = v</code>, on both backends.</p>
+<p>A text in square brackets names the same key as in braces: <code>m[&quot;k&quot;]</code> reads what <code>m{&quot;k&quot;}</code> reads, and <code>m[&quot;k&quot;] = v</code> writes it, also for a member declared <code>AS MAP</code> (<code>obj.member[&quot;k&quot;] = v</code>, <code>THIS.member[&quot;k&quot;] = v</code>, <code>obj.member[&quot;a&quot;][&quot;b&quot;] = v</code>), on both backends.</p>
+<p>A key is text. A number, a truth value or a date given as a key stands for its <code>STR$</code> text, in <code>{}</code> and in <code>MAP.EXISTS</code> and <code>MAP.DELETE</code> alike, on both backends: <code>m{1} = &quot;a&quot;</code> stores under <code>&quot;1&quot;</code>, and <code>m{&quot;1&quot;}</code>, <code>m{1}</code>, <code>MAP.EXISTS(m, 1)</code> and <code>MAP.DELETE(m, 1)</code> all find that entry; <code>1200.0</code> names <code>&quot;1200&quot;</code>, <code>1.5</code> names <code>&quot;1.5&quot;</code> and <code>TRUE</code> names <code>&quot;TRUE&quot;</code>. <code>MAP.KEYS</code> answers the texts.</p>
+<p>A chain may also start at a call when it is assigned to: <code>F(x){&quot;k&quot;} = v</code>, <code>F(x)[i] = v</code> and <code>F(x){&quot;a&quot;}{&quot;b&quot;} = v</code> write into the map or array the call returned, since maps and arrays are references; <code>F(x).field = v</code> is a compile error. Read, <code>F(x).field</code> answers the member of the instance the call returned, as <code>e = F(x) : e.field</code> does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (<code>MkBox().p.x</code>); on a map the call returned it is NONE, since a map has keys, not members.</p>
+<p>A chain may end on a member of a TYPE instance held in a map: <code>mp{&quot;pt&quot;}.x</code>,
+<code>mp{k}.tag</code>, <code>outer{&quot;in&quot;}{&quot;pt&quot;}.Sum()</code> and <code>cells[0]{&quot;pt&quot;}.x</code> read, call
+and (<code>mp{&quot;pt&quot;}.x = 7</code>, <code>mp{&quot;pt&quot;}.Move(5)</code>) change the instance itself, in
+the interpreter and compiled alike. The member and the method are the ones
+the instance's own TYPE declares, whatever other TYPEs have of that name.
+When the key is not there, or a number or a text is under it, a read raises
+<code>Cannot access field on non-object</code> (<code>mp{&quot;nope&quot;}?.x</code> answers NONE instead),
+a write raises <code>Cannot index-assign into this type</code> and a call raises
+<code>Cannot call method 'SUM' on value</code>. A map under the key, or a member the
+instance does not have, reads as NONE; a method its TYPE does not have
+raises <code>Undefined function: PT.FOO</code>. A write with a map under the key
+(<code>mp{&quot;m&quot;}.x = 5</code>) stores the key <code>x</code> in that map, read back as
+<code>mp{&quot;m&quot;}{&quot;x&quot;}</code>. A chain may go on past the member:
+<code>mp{&quot;pt&quot;}.props{&quot;k&quot;} = 5</code> and <code>mp{&quot;pt&quot;}.cells[0] = 5</code> write into the map
+or array the member holds.</p>
+<p><strong>COM Chaining</strong>
+You can chain property accesses and method calls for COM objects.</p>
+<pre><code class="language-basic">objXL = CREATEOBJECT(&quot;Excel.Application&quot;)
+objXL.Visible = TRUE
+wb = objXL.Workbooks.Add()
+objXL.ActiveSheet.Cells(1, 1).Value = &quot;Hello from a jdBasic!&quot;
+</code></pre>
+<p>The same forms work inside a <code>SUB</code> or <code>FUNC</code>, whether the object arrives
+as a parameter or is a global, and an assignment may run through a chain
+of any length (<code>wb.Worksheets(1).Name = &quot;Data&quot;</code>, <code>doc.documentElement.firstChild.text = &quot;x&quot;</code>).</p>

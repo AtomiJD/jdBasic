@@ -1,0 +1,79 @@
+<h2 id="functional-syntax">Functional Syntax</h2>
+<p><strong>Function chaining (The Pipe Operator **<code>|&gt;</code></strong>)**</p>
+<pre><code class="language-basic">PRINT &quot;--- Processing the Pipe Way (with Pipe Operator) ---&quot;
+final_result$ = FILTER_GT_150(SALES_DATA) |&gt; SUM_ARRAY(?) |&gt; FORMAT_RESULT$(?)
+PRINT final_result$
+</code></pre>
+<p><strong>Lambda Function chaining (The Pipe Operator **<code>|&gt;</code></strong>)**</p>
+<pre><code class="language-basic">PRINT &quot;--- Processing the Pipe / Lambda Way (with Pipe Operator) ---&quot;
+PRINT SELECT(lambda i -&gt; i + 1, IOTA(10))
+PRINT SELECT(lambda i -&gt; i + 1, IOTA(10)) |&gt; FILTER(lambda val -&gt; val &gt; 5, ?) |&gt; SELECT(lambda v -&gt; v * 10, ?)
+</code></pre>
+<p>An array piped into a lambda or a function name (not into a call with <code>?</code>)
+goes in value by value: the function runs on every value that is not itself
+an array, and the answer keeps the nesting. To hand the whole array to the
+function, write the call with <code>?</code>.</p>
+<pre><code class="language-basic">PRINT [1, 2, 3] |&gt; (LAMBDA x -&gt; x * 10)         ' [10, 20, 30]
+PRINT [[1, 2], [3, 4]] |&gt; (LAMBDA x -&gt; x + 1)   ' [[2, 3], [4, 5]]
+PRINT [1, 2, 3] |&gt; SUM(?)                       ' 6
+</code></pre>
+<p><code>|&gt;</code> binds looser than every other operator. Everything on its left is the
+value piped in, and the whole expression on its right, up to the next <code>|&gt;</code>,
+is its right side: <code>1 + 7 |&gt; ? * 2</code> answers 16 and
+<code>[10, 20, 30] |&gt; SUM(?) * 2</code> answers 120. A chain runs from left to right:
+<code>[10, 20, 30] |&gt; SUM(?) + 1 |&gt; ? * 2</code> answers 122.</p>
+<p>A variable that holds a function reference is called like a function name:
+after <code>DIM f AS VARIANT = Dbl@</code>, <code>5 |&gt; f</code> answers <code>Dbl(5)</code>. Any other right
+side is an expression in which every <code>?</code>, at any depth, reads the value
+piped in; the pipe answers the expression. <code>[10, 20, 30] |&gt; MAX(?) - MIN(?)</code>
+answers 20 and <code>7 |&gt; ? * 2</code> answers 14, in a PRINT, a <code>RETURN</code>, a <code>DIM</code> and
+an assignment alike. A right side <code>-c</code> cannot compile (a name that is no
+FUNC and no function reference) is refused at that line.</p>
+<p>A parameter declared <code>AS VARIANT</code>, or without a type, may hold a function
+reference. When the same file (the program, or one module) also has a FUNC
+or SUB of that parameter's name, a call through the name inside that SUB or
+FUNC, or inside a lambda written there, could mean either,
+and the program is refused before it runs, on both backends: with
+<code>FUNC Dbl(v)</code> in the program, <code>SUB Apply(dbl AS VARIANT)</code> may not contain
+<code>dbl(5)</code> or <code>5 |&gt; dbl</code>. The message names the parameter and says to rename
+it. A parameter of another declared type (<code>dbl AS DOUBLE</code>) is no reference,
+and <code>Dbl(5)</code> beside it calls the FUNC; a parameter that shares the name and
+is only read, passed on or tested with <code>TYPEOF</code> is fine too. <code>-c</code> refuses a
+parameter without a type before it comes to this rule.
+A FUNC or SUB of the program and a parameter of an imported module do not
+meet: inside a module, a call through a parameter that may hold a function
+reference always calls what the parameter holds, whatever FUNC or SUB the
+importing program has under that name. With <code>SUB Run(handler AS VARIANT, v)</code>
+in a module and <code>FUNC Handler(v)</code> in the program, <code>Run(Other@, 5)</code> calls
+<code>Other</code>, and <code>handler(v)</code>, <code>v |&gt; handler</code> and a lambda in <code>Run</code> that calls
+<code>handler</code> all go through the parameter, on both backends.</p>
+<p><strong>Lambda Function Closures with USE()</strong></p>
+<pre><code class="language-basic">FUNC MakeAdder(base_value)
+    ' The returned Lambda captures 'base_value' in its backpack.
+    ' Even after MakeAdder finishes, the lambda remembers it.
+    RETURN LAMBDA USE(base_value) x -&gt; x + base_value
+ENDFUNC
+
+Add5 = MakeAdder(5)
+Add100 = MakeAdder(100)
+
+PRINT &quot;5 + 10 = &quot;; Add5(10)      ' Output: 15
+PRINT &quot;100 + 10 = &quot;; Add100(10)  ' Output: 110
+PRINT
+</code></pre>
+<p><strong>Lambda parameters under <code>-c</code></strong></p>
+<p>The interpreter gives a lambda parameter whatever value arrives. The native compiler has to fix a kind for each parameter, and decides it like this:</p>
+<ul>
+<li>A parameter whose name ends in <code>$</code> is a string, everywhere.</li>
+<li>A <code>LAMBDA</code> written in place as the function argument of <code>SELECT</code>, <code>FILTER</code>, <code>TAKE_WHILE</code>, <code>DROP_WHILE</code> or <code>REDUCE</code> takes the element kind of the array it walks. The element is a number when the array is visibly numeric (a literal of numbers, <code>IOTA</code>, <code>ZEROS</code>, <code>ONES</code>, <code>LINSPACE</code>, <code>RANGE</code>, <code>CUMSUM</code>, <code>GRADE</code> or arithmetic on arrays), a string when it is a literal of strings, <code>SPLIT</code> or a variable known to hold strings, and otherwise runtime-typed: each call receives the element with its own kind, so numbers, strings, maps and the rows of <code>CSVREADER</code> or <code>JSON.PARSE</code> all arrive intact.</li>
+<li>The accumulator of <code>REDUCE</code> is a string when the start value is a string literal, a <code>$</code> variable or a <code>$</code> function call, an array when it is an array literal such as <code>[]</code>, a map when it is a map literal such as <code>{}</code>, an array also when it is a call of a builtin that answers an array (<code>ZEROS</code>, <code>ONES</code>, <code>IOTA</code>, <code>RESHAPE</code>, ...), of a <code>FUNC ... AS ARRAY</code> or an expression on arrays such as <code>base * 2</code>, and otherwise the kind the start value's own variable carries, or a number. <code>REDUCE</code> then answers a string or an array. When the start value is a date (an <code>AS DATE</code> variable or parameter, or a call that answers a date), the accumulator is runtime-typed and <code>REDUCE</code> answers whatever the last call answered, with its kind.</li>
+<li>A capture-free <code>LAMBDA</code> stored in a variable and handed to one of those five later is treated the same way: the compiler emits a second instance for the array it walks, and uses it while the variable still holds that lambda. Re-point the variable at another lambda and the call follows the variable.</li>
+<li>Every other lambda parameter is runtime-typed: a lambda in a variable that is called directly (<code>same(start)</code>) receives each argument with its own kind, a date, text or truth value included. A named <code>FUNC</code> behind a funcref (<code>SELECT(Up@, words)</code>) keeps the kinds of its own declaration, so give it a typed or <code>$</code>-suffixed parameter when it receives strings.</li>
+</ul>
+<p>What a lambda answers keeps its kind as well: <code>SELECT(LAMBDA r -&gt; r{&quot;name&quot;}, rows)</code> gives an array of strings, and <code>FILTER</code> returns the elements it keeps unchanged.</p>
+<pre><code class="language-basic">DIM rows = [{&quot;n&quot;: &quot;a&quot;, &quot;h&quot;: 2}, {&quot;n&quot;: &quot;b&quot;, &quot;h&quot;: 5}]
+PRINT SELECT(LAMBDA r -&gt; r{&quot;n&quot;}, rows)                 ' [a, b]
+PRINT FILTER(LAMBDA w -&gt; LEN(w) = 3, [&quot;pdf&quot;, &quot;docx&quot;])  ' [pdf]
+PRINT REDUCE(LAMBDA acc$, r -&gt; acc$ + r{&quot;n&quot;}, rows, &quot;&quot;)  ' ab
+</code></pre>
+<p>Inside a <code>FUNC</code>, a lambda reads the function's locals through <code>USE(...)</code>, as in the interpreter: <code>FILTER(LAMBDA USE(lim) x -&gt; x &gt; lim, nums)</code>. <code>USE(...)</code> takes the value each named variable holds when the <code>LAMBDA</code> expression is evaluated, for a variable of the main program as for a local: a later assignment to the variable does not change what the lambda answers, while a write into the same array, map or instance is seen. Each closure keeps its own captures, wherever the <code>LAMBDA</code> stands: a number or a string is the value the variable had, an array or a map is captured by reference, the same array or map the variable named and not a copy of it. So under <code>-c</code> the <code>MakeAdder</code> example above compiles and <code>Add5</code> and <code>Add100</code> answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a <code>FUNC</code> returns is a function reference like any other: it can be handed to <code>SELECT</code>, <code>FILTER</code> or <code>REDUCE</code>, passed to a <code>FUNC</code> that calls it, and what it answers keeps its kind, a truth value included (<code>PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), &quot;,&quot;)</code> prints <code>6,7</code>).</p>

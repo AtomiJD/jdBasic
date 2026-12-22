@@ -1,0 +1,20 @@
+<h3 id="bitwise-operators--operations">Bitwise Operators / Operations</h3>
+<p>These operators perform bit-level calculations on numeric values, which are treated as 64-bit integers.</p>
+<p>A text operand of <code>BAND</code>, <code>BOR</code>, <code>BXOR</code>, <code>BNOT</code>, <code>SHL</code> or <code>SHR</code> (also of <code>XOR</code>, which is the same operator as <code>BXOR</code>, and of the function forms <code>SHL(a, b)</code> and <code>SHR(a, b)</code>) is an error on both backends, which <code>TRY</code>/<code>CATCH</code> catches: <code>BAND: an operand is a text; the bitwise operators take numbers, VAL reads a text as a number</code>. <code>jdBasic -c</code> refuses the operator at compile time where the operand is declared as a text (<code>s$ BAND 255</code>). An array operand goes cell by cell as before.</p>
+<p><strong><code>BAND</code></strong>: (Bitwise AND): 5 BAND 3 -&gt; 1 (%0101 &amp; %0011 = %0001)</p>
+<p><strong><code>BOR</code></strong>: (Bitwise OR): 5 BOR 3 -&gt; 7 (%0101 | %0011 = %0111)</p>
+<p><strong><code>BXOR</code></strong>: (Bitwise XOR): 5 BXOR 3 -&gt; 6 (%0101 ^ %0011 = %0110)</p>
+<p><strong><code>BNOT</code></strong>: (Bitwise NOT, unary prefix): <code>BNOT 0</code> -&gt; -1, <code>BNOT 5</code> -&gt; -6, <code>(BNOT $AA) BAND $FF</code> -&gt; $55. Vectorises element-wise over arrays.</p>
+<p><strong><code>SHL</code></strong>: Bitwise shift left. Both <strong>infix</strong> and <strong>function</strong> form work:</p>
+<ul>
+<li><code>1 SHL 8</code> -&gt; 256</li>
+<li><code>SHL(1, 8)</code> -&gt; 256 (also vectorises over arrays as the function form)</li>
+</ul>
+<p><strong><code>SHR</code></strong>: Bitwise shift right (arithmetic, sign-preserving):</p>
+<ul>
+<li><code>256 SHR 4</code> -&gt; 16</li>
+<li><code>-8 SHR 1</code> -&gt; -4</li>
+<li><code>SHR(value, n)</code>: the function form also accepts arrays</li>
+</ul>
+<p>The function form answers what the infix form answers for every count, cell by cell for arrays: <code>SHL(2, 64)</code> is 0 like <code>2 SHL 64</code>, and <code>SHR(-256, 64)</code> is -1 like <code>-256 SHR 64</code>.</p>
+<p>Shift precedence is <strong>looser than addition</strong>, <strong>tighter than comparison and BAND/BOR/BXOR</strong>. So <code>1 SHL 2 + 1</code> parses as <code>1 SHL (2 + 1)</code> = 8, and <code>5 BAND 3 SHL 1</code> is <code>5 BAND (3 SHL 1)</code> = 4. Use parentheses if in doubt.</p>

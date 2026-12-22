@@ -1,0 +1,152 @@
+<h3 id="imgui-functions">ImGui Functions</h3>
+<p>This suite of functions provides immediate-mode GUI capabilities using the Dear ImGui library. These functions allow you to create windows, inputs, plots, and complex layouts directly from your code.</p>
+<h4 id="windows--containers">Windows &amp; Containers</h4>
+<ul>
+<li><strong><code id="n-GUI.BEGIN">GUI.BEGIN(title$, [x, y, w, h], [p_open], [flags]) -&gt; boolean</code></strong>: Starts a new window. Returns <code>TRUE</code> if the window is visible (not collapsed). If a <code>p_open</code> variable is passed, it returns the new state of that variable (handling the close 'X' button).</li>
+<li><strong><code id="n-GUI.END">GUI.END</code></strong>: Ends the current window. Must be called for every <code>GUI.BEGIN</code>.</li>
+<li><strong><code id="n-GUI.BEGIN_CHILD">GUI.BEGIN_CHILD(id$, [width, height], [border], [flags])</code></strong>: Starts a scrolling child region.</li>
+<li><strong><code id="n-GUI.END_CHILD">GUI.END_CHILD</code></strong>: Ends a child region.</li>
+<li><strong><code id="n-GUI.COLLAPSING_HEADER">GUI.COLLAPSING_HEADER(label$, [visible_bool]) -&gt; boolean</code></strong>: Displays a collapsible header. Returns <code>TRUE</code> if the header is currently open.</li>
+<li><strong><code id="n-GUI.TREE_NODE">GUI.TREE_NODE(label$) -&gt; boolean</code></strong>: Displays a tree node. Returns <code>TRUE</code> if the node is open. If open, you must call <code id="n-GUI.TREE_POP">GUI.TREE_POP</code> after rendering children.</li>
+<li><strong><code>GUI.TREE_POP</code></strong>: Ends a tree node.</li>
+</ul>
+<h4 id="layout">Layout</h4>
+<ul>
+<li><strong><code id="n-GUI.SAME_LINE">GUI.SAME_LINE</code></strong>: Places the next widget on the same horizontal line as the previous one.</li>
+<li><strong><code id="n-GUI.SEPARATOR">GUI.SEPARATOR</code></strong>: Draws a horizontal line separator.</li>
+<li><strong><code id="n-GUI.SEPARATOR_TEXT">GUI.SEPARATOR_TEXT(text$)</code></strong>: Draws a separator with centered text.</li>
+<li><strong><code id="n-GUI.DUMMY">GUI.DUMMY(width, height)</code></strong>: Adds an invisible spacer of the specified size.</li>
+</ul>
+<h4 id="basic-widgets">Basic Widgets</h4>
+<ul>
+<li><strong><code id="n-GUI.TEXT">GUI.TEXT(text$, [wrap_bool])</code></strong>: Displays text in the UI. If <code>wrap_bool</code> is <code>TRUE</code>, long lines are wrapped at the right edge of the current window/child region.</li>
+<li><strong><code id="n-GUI.TEXT_WRAPPED">GUI.TEXT_WRAPPED(text$)</code></strong>: Convenience form that always wraps long lines at the right edge.</li>
+<li><strong><code id="n-GUI.BUTTON">GUI.BUTTON(label$, [width, height]) -&gt; boolean</code></strong>: Displays a button. Returns <code>TRUE</code> if clicked.</li>
+<li><strong><code id="n-GUI.CHECKBOX">GUI.CHECKBOX(label$, checked_bool) -&gt; boolean</code></strong>: Displays a checkbox. Returns the new boolean state.</li>
+<li><strong><code id="n-GUI.RADIO">GUI.RADIO(label$, current_value, button_value) -&gt; value</code></strong>: Displays a radio button. Returns <code>button_value</code> if selected, otherwise returns <code>current_value</code>.</li>
+<li><strong><code id="n-GUI.SLIDER">GUI.SLIDER(label$, value, min, max) -&gt; number</code></strong>: Displays a slider. Returns the new value.</li>
+<li><strong><code id="n-GUI.PROGRESS">GUI.PROGRESS(fraction, [overlay_text$])</code></strong>: Displays a progress bar (0.0 to 1.0).</li>
+<li><strong><code id="n-GUI.IMAGE">GUI.IMAGE(sprite_id, [width, height]) -&gt; boolean</code></strong>: Draws a <code>SPRITE.LOAD</code>'d texture inside the current ImGui window (e.g. a downloaded flag/logo PNG). Defaults to the texture's native pixel size; pass <code>width</code>/<code>height</code> to scale. Returns <code>FALSE</code> for an unknown sprite id. The image scrolls and clips with the surrounding ImGui layout (tables, child regions), unlike <code>SPRITE.DRAW</code> which paints on the raw canvas.</li>
+<li><strong><code id="n-GUI.COLOR">GUI.COLOR(label$, color_array) -&gt; boolean</code></strong>: Displays a color picker. Updates the array (<code>[r, g, b, a]</code>) in place. Returns <code>TRUE</code> if the color changed.</li>
+<li><strong><code id="n-GUI.HELPMARKER">GUI.HELPMARKER(text$)</code></strong>: Displays a <code>(?)</code> icon that shows a tooltip when hovered.</li>
+<li><strong><code id="n-GUI.TOOLTIP">GUI.TOOLTIP(text$)</code></strong>: Sets a tooltip for the item immediately preceding this call.</li>
+</ul>
+<h4 id="input-widgets">Input Widgets</h4>
+<ul>
+<li><strong><code id="n-GUI.INPUT$">GUI.INPUT$(label$, current_value$) -&gt; string$</code></strong>: Displays a text input field. Returns the new string value.</li>
+<li><strong><code id="n-GUI.INPUT_MULTILINE$">GUI.INPUT_MULTILINE$(label$, text$, [width], [height]) -&gt; string$</code></strong>: A multi-line text area (up to 64 KB). Width or height 0 or left out fills the space left in the window. Tab types a tab, and Ctrl+Enter leaves the focus in the field, so a program can read it as a hotkey with <code>GFX.KEYSTATE</code>.</li>
+<li><strong><code id="n-GUI.INPUT_INT">GUI.INPUT_INT(label$, value) -&gt; number</code></strong>: Displays an integer input field. Returns the new value.</li>
+<li><strong><code id="n-GUI.INPUT_DOUBLE">GUI.INPUT_DOUBLE(label$, value) -&gt; number</code></strong>: Displays a double-precision input field. Returns the new value.</li>
+<li><strong><code id="n-GUI.COMBO">GUI.COMBO(label$, current_index, items_array) -&gt; number</code></strong>: Displays a combo box (dropdown). Returns the new selected index.</li>
+<li><strong><code id="n-GUI.LISTBOX">GUI.LISTBOX(label$, current_index, items_array, [height]) -&gt; number</code></strong>: Displays a selectable list box. Returns the new selected index.</li>
+<li><strong><code id="n-GUI.SELECTABLE">GUI.SELECTABLE(label$, [selected], [flags], [w], [h]) -&gt; boolean</code></strong>: Displays a selectable item (row), useful for custom lists. Returns <code>TRUE</code> if clicked.</li>
+</ul>
+<h4 id="menus">Menus</h4>
+<ul>
+<li><strong><code id="n-GUI.BEGIN_MAIN_MENU_BAR">GUI.BEGIN_MAIN_MENU_BAR() -&gt; boolean</code></strong>: Creates a full-screen menu bar at the top of the viewport.</li>
+<li><strong><code id="n-GUI.END_MAIN_MENU_BAR">GUI.END_MAIN_MENU_BAR</code></strong>: Ends the main menu bar.</li>
+<li><strong><code id="n-GUI.BEGIN_MENU_BAR">GUI.BEGIN_MENU_BAR() -&gt; boolean</code></strong>: Creates a menu bar attached to the current window.</li>
+<li><strong><code id="n-GUI.END_MENU_BAR">GUI.END_MENU_BAR</code></strong>: Ends the window menu bar.</li>
+<li><strong><code id="n-GUI.BEGIN_MENU">GUI.BEGIN_MENU(label$, [enabled]) -&gt; boolean</code></strong>: Creates a sub-menu (e.g., &quot;File&quot;). Returns <code>TRUE</code> if open.</li>
+<li><strong><code id="n-GUI.END_MENU">GUI.END_MENU</code></strong>: Ends a menu.</li>
+<li><strong><code id="n-GUI.MENU_ITEM">GUI.MENU_ITEM(label$, [shortcut], [selected], [enabled]) -&gt; boolean</code></strong>: Creates a menu item. Returns <code>TRUE</code> if activated.</li>
+</ul>
+<h4 id="popups--modals">Popups &amp; Modals</h4>
+<ul>
+<li><strong><code id="n-GUI.OPEN_POPUP">GUI.OPEN_POPUP(str_id$)</code></strong>: Marks a popup identifier as open.</li>
+<li><strong><code id="n-GUI.BEGIN_POPUP">GUI.BEGIN_POPUP(str_id$) -&gt; boolean</code></strong>: Starts a popup window. Returns <code>TRUE</code> if open.</li>
+<li><strong><code id="n-GUI.BEGIN_POPUP_MODAL">GUI.BEGIN_POPUP_MODAL(name$, [p_open]) -&gt; boolean</code></strong>: Starts a modal popup that blocks interaction behind it.</li>
+<li><strong><code id="n-GUI.END_POPUP">GUI.END_POPUP</code></strong>: Ends a popup.</li>
+<li><strong><code id="n-GUI.CLOSE_CURRENT_POPUP">GUI.CLOSE_CURRENT_POPUP</code></strong>: Manually closes the currently active popup.</li>
+</ul>
+<h4 id="tabs">Tabs</h4>
+<ul>
+<li><strong><code id="n-GUI.BEGIN_TAB_BAR">GUI.BEGIN_TAB_BAR(str_id$, [flags]) -&gt; boolean</code></strong>: Starts a tab bar container. Returns <code>TRUE</code> if successful.</li>
+<li><strong><code id="n-GUI.END_TAB_BAR">GUI.END_TAB_BAR</code></strong>: Ends a tab bar.</li>
+<li><strong><code id="n-GUI.BEGIN_TAB_ITEM">GUI.BEGIN_TAB_ITEM(label$, [p_open], [flags]) -&gt; boolean</code></strong>: Starts a tab item. Returns <code>TRUE</code> if the tab is currently selected/active.</li>
+<li><strong><code id="n-GUI.END_TAB_ITEM">GUI.END_TAB_ITEM</code></strong>: Ends a tab item.</li>
+</ul>
+<h4 id="plots--data-visualization">Plots &amp; Data Visualization</h4>
+<ul>
+<li><strong><code id="n-GUI.PLOT_LINES">GUI.PLOT_LINES(label$, values_array, [overlay], [min], [max])</code></strong>: Draws a simple line chart from an array of numbers.</li>
+<li><strong><code id="n-GUI.PLOT_HISTOGRAM">GUI.PLOT_HISTOGRAM(label$, values_array, [overlay], [min], [max])</code></strong>: Draws a histogram chart from an array of numbers.</li>
+</ul>
+<h4 id="tables">Tables</h4>
+<ul>
+<li><strong><code id="n-GUI.BEGIN_TABLE">GUI.BEGIN_TABLE(id$, columns, [flags], [outer_w], [outer_h]) -&gt; bool</code></strong>: Starts an ImGui table. Returns <code>TRUE</code> if the table is visible and should be populated.</li>
+<li><strong><code id="n-GUI.END_TABLE">GUI.END_TABLE</code></strong>: Ends a table started with <code>GUI.BEGIN_TABLE</code>.</li>
+<li><strong><code id="n-GUI.TABLE_SETUP_COLUMN">GUI.TABLE_SETUP_COLUMN(label$, [flags], [init_width_or_weight])</code></strong>: Declares a table column. Call once per column before <code id="n-GUI.TABLE_HEADERS_ROW">GUI.TABLE_HEADERS_ROW</code>.</li>
+<li><strong><code>GUI.TABLE_HEADERS_ROW</code></strong>: Submits a header row based on the columns configured with <code>GUI.TABLE_SETUP_COLUMN</code>.</li>
+<li><strong><code id="n-GUI.TABLE_NEXT_ROW">GUI.TABLE_NEXT_ROW([row_flags], [min_row_height])</code></strong>: Advances to the next row in the current table.</li>
+<li><strong><code id="n-GUI.TABLE_SET_COLUMN_INDEX">GUI.TABLE_SET_COLUMN_INDEX(index) -&gt; bool</code></strong>: Switches the current table column. Returns <code>TRUE</code> if the column is visible.</li>
+<li><strong><code id="n-GUI.TABLE_NEXT_COLUMN">GUI.TABLE_NEXT_COLUMN() -&gt; bool</code></strong>: Switches to the next column in the current table. Returns <code>TRUE</code> if the column is visible.</li>
+</ul>
+<h4 id="utilities--styling">Utilities &amp; Styling</h4>
+<ul>
+<li><strong><code id="n-GUI.THEME">GUI.THEME(theme_name$)</code></strong>: Sets the global UI theme. Options: <code>&quot;DARK&quot;</code>, <code>&quot;LIGHT&quot;</code>, <code>&quot;CLASSIC&quot;</code>.</li>
+<li><strong><code id="n-GUI.FLAG">GUI.FLAG(flag_name$) -&gt; number</code></strong>: Returns the integer value of an ImGui configuration flag.
+<ul>
+<li>Options: <code>&quot;MENUBAR&quot;</code>, <code>&quot;NO_RESIZE&quot;</code>, <code>&quot;NO_TITLEBAR&quot;</code>, <code>&quot;NO_MOVE&quot;</code>, <code>&quot;NO_SCROLLBAR&quot;</code>, <code>&quot;NO_COLLAPSE&quot;</code>, <code>&quot;ALWAYS_AUTO_RESIZE&quot;</code>, <code>&quot;NO_SAVED_SETTINGS&quot;</code>.</li>
+</ul></li>
+<li><strong><code id="n-GUI.COL">GUI.COL(color_name$) -&gt; number</code></strong>: Returns the integer index for a specific ImGui interface color (ImGuiCol_ enum). This is used with style pushing functions to customize specific UI elements.
+<ul>
+<li>Options: <code>&quot;TEXT&quot;</code>, <code>&quot;WINDOWBG&quot;</code>, <code>&quot;BUTTON&quot;</code>, <code>&quot;BUTTONHOVERED&quot;</code>, <code>&quot;BUTTONACTIVE&quot;</code>, <code>&quot;HEADER&quot;</code>, <code>&quot;HEADERHOVERED&quot;</code>, <code>&quot;HEADERACTIVE&quot;</code>, <code>&quot;FRAMEBG&quot;</code>, <code>&quot;FRAMEBGHOVERED&quot;</code>, <code>&quot;FRAMEBGACTIVE&quot;</code>, <code>&quot;TITLEBG&quot;</code>, <code>&quot;TITLEBGACTIVE&quot;</code>, <code>&quot;CHECKMARK&quot;</code>, <code>&quot;SLIDERGRAB&quot;</code>, <code>&quot;SLIDERGRABACTIVE&quot;</code>.</li>
+</ul></li>
+<li><strong><code id="n-GUI.PUSH_STYLE_COLOR">GUI.PUSH_STYLE_COLOR(col_idx, [r, g, b, a])</code></strong>: Overrides one ImGui style colour until it is popped. <code>col_idx</code> comes from <code>GUI.COL</code>, the colour is a four-element <code>[r, g, b, a]</code> array in 0-255.</li>
+<li><strong><code id="n-GUI.POP_STYLE_COLOR">GUI.POP_STYLE_COLOR([count])</code></strong>: Pops the last <code>count</code> pushed style colours (default <code>1</code>). Every push needs its pop, or the style stack leaks into the next frame.</li>
+<li><strong><code id="n-GUI.PUSH_ID">GUI.PUSH_ID(id)</code></strong>: Pushes an integer or string ID to the stack to prevent ID collisions in loops.</li>
+<li><strong><code id="n-GUI.POP_ID">GUI.POP_ID</code></strong>: Pops the last ID from the stack.</li>
+<li><strong><code id="n-GUI.SHOW_FONT_ATLAS">GUI.SHOW_FONT_ATLAS</code></strong>: Opens the built-in ImGui font visualizer for debugging.</li>
+<li><strong><code id="n-GUI.ITEM_RECT">GUI.ITEM_RECT() -&gt; array</code></strong>: Returns the rectangle of the last submitted GUI item as <code>[minx, miny, maxx, maxy]</code> in <strong>screen coordinates</strong>.</li>
+<li><strong><code id="n-GUI.SET_CURSOR_SCREEN_POS">GUI.SET_CURSOR_SCREEN_POS(x, y)</code></strong>: Sets the cursor position in screen coordinates for the next widget (useful for overlay editors).</li>
+<li><strong><code id="n-GUI.SET_NEXT_ITEM_WIDTH">GUI.SET_NEXT_ITEM_WIDTH(width)</code></strong>: Sets the width of the next input widget.</li>
+<li><strong><code id="n-GUI.SET_KEYBOARD_FOCUS">GUI.SET_KEYBOARD_FOCUS</code></strong>: Gives keyboard focus to the next input widget that is created.</li>
+<li><strong><code id="n-GUI.ITEM_DEACTIVATED_AFTER_EDIT">GUI.ITEM_DEACTIVATED_AFTER_EDIT() -&gt; bool</code></strong>: Returns <code>TRUE</code> if the last item became inactive after an edit (e.g., user pressed Enter/Esc or focus moved away).</li>
+</ul>
+<h4 id="layout-queries-for-responsive-layouts">Layout Queries (for responsive layouts)</h4>
+<ul>
+<li><strong><code id="n-GUI.AVAIL_WIDTH">GUI.AVAIL_WIDTH() -&gt; number</code></strong>: Returns the width still available in the current window/child region, after accounting for widgets already submitted this frame. Use together with <code>GUI.SET_NEXT_ITEM_WIDTH</code> to build layouts that resize with the window.</li>
+<li><strong><code id="n-GUI.AVAIL_HEIGHT">GUI.AVAIL_HEIGHT() -&gt; number</code></strong>: Same as above but for vertical space.</li>
+<li><strong><code id="n-GUI.WINDOW_WIDTH">GUI.WINDOW_WIDTH() -&gt; number</code></strong>: Returns the full width of the current window (including padding, title bar etc.).</li>
+<li><strong><code id="n-GUI.WINDOW_HEIGHT">GUI.WINDOW_HEIGHT() -&gt; number</code></strong>: Returns the full height of the current window.</li>
+<li><strong><code id="n-GUI.DISPLAY_WIDTH">GUI.DISPLAY_WIDTH() -&gt; number</code></strong> / <strong><code id="n-GUI.DISPLAY_HEIGHT">GUI.DISPLAY_HEIGHT() -&gt; number</code></strong>: Returns the actual drawable size in physical pixels (<code>io.DisplaySize</code>), the real output area regardless of the <code>SCREEN</code> scale factor or the desktop resolution (<code>SCREEN</code> clamps an over-large window to the display). Size a full-screen panel to these (<code>GUI.BEGIN &quot;app&quot;, 0, 0, GUI.DISPLAY_WIDTH(), GUI.DISPLAY_HEIGHT()</code>) so it fills any screen instead of a fixed guess.</li>
+</ul>
+<pre><code class="language-basic">' Responsive input that grows with the window
+IF GUI.BEGIN(&quot;Panel&quot;, 10, 35, 400, 600) THEN
+  DIM w = GUI.AVAIL_WIDTH() - 10
+  GUI.SET_NEXT_ITEM_WIDTH w
+  query = GUI.INPUT$(&quot;##q&quot;, query)
+ENDIF
+GUI.END
+</code></pre>
+<h4 id="sound">Sound</h4>
+<ul>
+<li><strong><code id="n-SOUND.INIT">SOUND.INIT [mode$], [frames]</code></strong>: Initializes the audio system. Must be called before other sound functions. <code>mode$</code> <code>&quot;PULL&quot;</code> opens no audio device: <code>SOUND.RENDER</code> (or <code>MON.SYNTH</code>) is then the only clock, so the same program renders the same samples on every run (tests, offline rendering). The default is <code>&quot;DEVICE&quot;</code>. <code>frames</code> asks the device for buffers of that many sample frames (16-8192); Windows shared mode keeps its 10 ms period anyway, <code>MON.SYNTH</code> with <code>exclusive</code> goes lower.</li>
+<li><strong><code id="n-SOUND.VOICE">SOUND.VOICE track, waveform$, attack, decay, sustain, release</code></strong>: Configures the ADSR envelope and waveform for a sound track. <code>waveform$</code> is <code>SINE</code>, <code>SAW</code>, <code>SQUARE</code>, <code>TRIANGLE</code>, <code>NOISE</code> or <code>WAVETABLE</code>.</li>
+<li><strong><code id="n-SOUND.WAVETABLE">SOUND.WAVETABLE(track, [frames], [frame_len]) -&gt; frames</code></strong>: Gives the track a wavetable oscillator and makes <code>WAVETABLE</code> its waveform. <code>frames</code> is a built-in table (<code>&quot;BASIC&quot;</code> sine, triangle, saw, square; <code>&quot;PWM&quot;</code> eight pulse widths; <code>&quot;HARMONIC&quot;</code> 1 to 16 harmonics; <code>&quot;VOCAL&quot;</code> five vowel spectra), an array of single-cycle waves of any length (up to 256 frames), or one flat array cut every <code>frame_len</code> samples. Each frame is resampled to 2048 samples with its DC removed, the table is scaled to a peak of 1, and every frame is kept in band-limited copies so high notes do not alias. The <code>WTPOS</code> parameter (0..1) scans through the frames and blends neighbours; it takes <code>SOUND.PARAM</code>, a <code>SOUND.CCMAP</code> knob, <code>SOUND.MATRIX</code> and <code>SOUND.MOD</code> like any other. Without <code>frames</code> the table is removed and the track plays a sine. <code>SOUND.OSC2</code> can use <code>WAVETABLE</code> too; <code>SOUND.RESET</code> removes the table.
+<ul>
+<li><em>Example</em>: <code>DIM n = SOUND.WAVETABLE(1, &quot;BASIC&quot;)</code>, then <code>SOUND.CCMAP 22, 1, &quot;WTPOS&quot;, 0, 1</code>: knob 1 sweeps the lead from sine to square.</li>
+<li><strong>Waveforms</strong>: <code>&quot;SINE&quot;</code>, <code>&quot;SQUARE&quot;</code>, <code>&quot;SAW&quot;</code>, <code>&quot;TRIANGLE&quot;</code>, <code>&quot;NOISE&quot;</code>, <code>&quot;SAMPLE&quot;</code>.</li>
+</ul></li>
+<li><strong><code id="n-SOUND.SAMPLE">SOUND.SAMPLE(track, source, [base], [loop], [rate]) -&gt; seconds</code></strong>: Makes a sample the track's sound, played chromatically from <code>base</code>, the note it was recorded at: a name (<code>&quot;C3&quot;</code>) or a MIDI number, fractional for a root measured with <code>SOUND.PITCHOF</code>. <code>source</code> is an <code>SFX</code> id, a WAV path, or an array of mono samples at <code>rate</code> (default 44100). The sample is read between frames by linear interpolation; <code>loop</code> repeats it while the key is held. Answers the length in seconds.</li>
+<li><strong><code id="n-SOUND.SAMPLELOOP">SOUND.SAMPLELOOP track, start_s, end_s, [xfade_s]</code></strong>: A held note loops between <code>start_s</code> and <code>end_s</code>, fading over <code>xfade_s</code> (default 0.01) before the end into the frames before the start, so a sustained guitar or voice sample does not click at the seam. <code>end_s</code> 0 removes the region and the loop.</li>
+<li><strong><code id="n-SOUND.GRAIN">SOUND.GRAIN track, size_ms, [density], [spray]</code></strong>: Granular playback of the track's sample: Hann-windowed grains of <code>size_ms</code> (5-2000), <code>density</code> a second (default 30), read around the <code>GRAINPOS</code> parameter (0..1 of the sample) and scattered by <code>spray</code> (default 0.05). The key sets the pitch, <code>GRAINPOS</code> the place in time, so a knob or LFO on <code>GRAINPOS</code> freezes, scrubs or stretches the recording. <code>size_ms</code> 0 returns to plain playback.</li>
+<li><strong><code id="n-SOUND.INPUT">SOUND.INPUT([samples], [rate]) -&gt; map</code></strong>: The live input that <code>SOUND.VOCODER track, &quot;INPUT&quot;</code> listens to. <code>MON.SYNTHIN</code> feeds it from an audio device; <code>SOUND.INPUT</code> feeds it an array of mono samples at <code>rate</code> (44100). The synth waits for a cushion of the largest piece fed, starts again after the input runs dry, and skips ahead when a source runs faster than the synth, so the input stays a piece behind. Answers <code>ms</code> (what waits now), <code>frames</code> (all fed), <code>underruns</code>, <code>skipped</code>, <code>overflowed</code>. <code>SOUND.INPUT()</code> only answers, <code>SOUND.INPUT(&quot;&quot;)</code> empties it.</li>
+<li><strong><code id="n-SOUND.VOCODER">SOUND.VOCODER(track, [source], [options]) -&gt; seconds</code></strong>: A channel vocoder: every note of the track says what a recording says, at the note's pitch. The recording (usually speech) passes 4-32 band-passes log-spaced from 120 Hz to 8 kHz; each band of the note's own oscillator follows the level of the same band in the recording, with a little noise so s, f and t come through. Each note starts the recording from its beginning. <code>source</code> is an array of mono samples, a WAV path, <code>&quot;INPUT&quot;</code> for the live input (<code>MON.SYNTHIN</code> or <code>SOUND.INPUT</code>, one analysis shared by every note of the track, so a key pressed mid-word says the rest of it), or <code>&quot;&quot;</code> (or nothing) to switch it off. <code>options</code>: <code>rate</code> of the array (44100), <code>bands</code> (16), <code>noise</code> 0-1 (0.15), <code>mix</code> 0-1 (1 = the vocoder alone), <code>loop</code> (FALSE). Answers the length in seconds (0 for <code>&quot;INPUT&quot;</code>). A saw or supersaw carrier gives the classic sound, a <code>chord</code> zone a choir.</li>
+<li><strong><code id="n-SOUND.PITCHOF">SOUND.PITCHOF(samples, [rate]) -&gt; Hz</code></strong>: The fundamental of a mono recording (40-2000 Hz), 0 when it has no clear pitch: YIN over the loud, sustained part. <code>69 + 12 * LOG(hz / 440) / LOG(2)</code> is the MIDI note for <code>SOUND.SAMPLE</code>.
+<ul>
+<li><code>base_note$</code>: The root pitch of the original sample (e.g., &quot;C3&quot;).</li>
+<li><code>loop_bool</code>: If <code>TRUE</code>, the sample loops continuously while the key is held.</li>
+</ul></li>
+<li><strong><code id="n-SOUND.PLAY">SOUND.PLAY track, frequency</code></strong>: Plays a note at a specific frequency (or note name like &quot;C4&quot;) on the given track.</li>
+<li><strong><code id="n-SOUND.RELEASE">SOUND.RELEASE track</code></strong>: Starts the release phase of the note on the given track.</li>
+<li><strong><code id="n-SOUND.STOP">SOUND.STOP track</code></strong>: Immediately stops the note on the given track.</li>
+<li><strong><code id="n-SOUND.PLAYBUFFER">SOUND.PLAYBUFFER samples, [sample_rate], [channels]</code></strong>: Pushes a 1D float array (-1..1) directly onto a separate PCM stream that mixes alongside the synth tracks. Use this for hand-rolled waveforms, emulator audio (Apple II speaker), or anything that doesn't fit the ADSR/voice model. <code>sample_rate</code> defaults to 44100, <code>channels</code> to 1; if either changes between calls the underlying SDL stream is reopened so the resampler does the conversion. Calls are non-blocking; SDL queues until the device drains.</li>
+<li><strong><code id="n-SOUND.QUEUED">SOUND.QUEUED() -&gt; integer</code></strong>: Returns the number of bytes still waiting in the PLAYBUFFER queue. Useful for keeping the buffer between min/max watermarks without overflowing or underrunning. Returns 0 if <code>SOUND.INIT</code> hasn't run.</li>
+<li><strong><code id="n-SOUND.NOTE">SOUND.NOTE pattern$, [loop], [debug]</code></strong>: Programs a note pattern into the live-coding sequencer, in the same mini-notation <code>SOUND.SEQ</code> uses, including the parallel form <code>&lt; melody , bass &gt;</code>. <code>loop</code> repeats the pattern (default <code>FALSE</code>); <code>debug</code> dumps the parsed events per track to stderr.</li>
+<li><strong><code id="n-SOUND.STATS$">SOUND.STATS$() -&gt; string</code></strong>: Returns <code>&quot;triggers=N alloc_fail=M&quot;</code> since the last call and resets both counters. <code>alloc_fail</code> counting up means the mixer ran out of voices.</li>
+<li><strong><code id="n-SFX.LOAD">SFX.LOAD id, &quot;filepath.wav&quot;</code></strong>: Loads a WAV file into memory slot <code>id</code>. A file whose sample rate lies outside 1000 to 768000 Hz is refused with an error TRY catches, as by every builtin that reads a WAV file.</li>
+<li><strong><code id="n-SFX.PLAY">SFX.PLAY id</code></strong>: Plays a loaded WAV file once (fire-and-forget).</li>
+<li><strong><code id="n-MUSIC.PLAY">MUSIC.PLAY id, [loop_bool]</code></strong>: Plays a loaded WAV file as background music. Defaults to looping.</li>
+<li><strong><code id="n-MUSIC.STOP">MUSIC.STOP</code></strong>: Immediately stops the background music.</li>
+</ul>

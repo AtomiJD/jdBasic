@@ -1,0 +1,106 @@
+<h3 id="foreign-function-interface-declare-func">Foreign Function Interface (DECLARE FUNC)</h3>
+<p><code>DECLARE FUNC</code> / <code>DECLARE SUB</code> lets jdBasic call any C-style function exported
+from a shared library: Win32 APIs, your own bridge DLLs (e.g. for SQLite,
+ZeroMQ, OpenSSL), or third-party libraries. There is no preprocessor and no
+header file: each function is declared inline.</p>
+<p><strong>Syntax</strong></p>
+<pre><code class="language-basic">DECLARE FUNC name LIB &quot;library&quot; ALIAS &quot;export_name&quot; (p1 AS type, ...) AS ret_type
+DECLARE SUB  name LIB &quot;library&quot; ALIAS &quot;export_name&quot; (p1 AS type, ...)
+</code></pre>
+<ul>
+<li><strong><code>name</code></strong>: the identifier you call from jdBasic. Does not have to match the export.</li>
+<li><strong><code id="n-LIB">LIB &quot;library&quot;</code></strong>: base library name. The runtime appends the platform extension automatically:
+<ul>
+<li>Windows: <code>name.dll</code></li>
+<li>Linux:   <code>libname.so</code></li>
+<li>macOS:   <code>libname.dylib</code></li>
+<li>If the string already contains a path separator or one of these extensions, it is used verbatim.</li>
+</ul></li>
+<li><strong><code id="n-ALIAS">ALIAS &quot;export_name&quot;</code></strong>: symbol exported by the library (case-sensitive). Default is <code>name</code>.</li>
+<li><strong>Parameter types</strong>: <code>INTEGER</code>, <code>DOUBLE</code>, <code>STRING</code>, <code>RETURN</code>, <code>ARRAY</code>. Up to 8 parameters, 6 when a <code>DOUBLE</code> is among them or answered.</li>
+<li><strong>Return types</strong>: <code>INTEGER</code> (default for FUNC), <code>DOUBLE</code>, <code>STRING</code>, <code>ARRAY</code>, <code>VOID</code> (SUB).</li>
+</ul>
+<p><strong>Parameter types in detail</strong></p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>C-side</th>
+<th>jdBasic-side</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>INTEGER</code></td>
+<td><code>intptr_t</code> (any int / pointer)</td>
+<td>Numeric value</td>
+</tr>
+<tr>
+<td><code>DOUBLE</code></td>
+<td><code>double</code></td>
+<td>Numeric value</td>
+</tr>
+<tr>
+<td><code>STRING</code></td>
+<td><code>const char*</code> (NUL-terminated)</td>
+<td>jdBasic string is copied into a temp buffer</td>
+</tr>
+<tr>
+<td><code>RETURN</code></td>
+<td><code>char*</code> writable output buffer</td>
+<td>The integer passed by the caller is the <strong>buffer size in bytes</strong> (0 = default 64 KB; clamped at 64 MB)</td>
+</tr>
+<tr>
+<td><code>ARRAY</code></td>
+<td><code>double*</code> buffer the function reads and may write</td>
+<td>A flat array of numbers, copied into the buffer; the buffer comes back in the answer array</td>
+</tr>
+</tbody>
+</table>
+<p>When a function uses one or more <code>RETURN</code> or <code>ARRAY</code> parameters, <strong>or</strong>
+declares <code>AS ARRAY</code>, the call returns an array: <code>[function_return,
+return_buf_1, ..., array_1, ...]</code>, the <code>RETURN</code> slots first, each decoded as
+a NUL-terminated string, then the <code>ARRAY</code> buffers as arrays of numbers.
+Declare such a function <code>AS ARRAY</code> so a compiled program reads the answer
+as one. Use array destructuring to unpack:</p>
+<pre><code class="language-basic">[bytes_written, json$] = sqlb_query_json(db, &quot;SELECT * FROM users&quot;, 1024*1024, 1024*1024)
+</code></pre>
+<p>The first <code>1024*1024</code> here both <em>requests</em> a 1 MB output buffer <strong>and</strong> is
+the integer the C function receives as its size argument. A single value
+serves both ends, which is the typical Win32 / POSIX pattern.</p>
+<p><strong>Calling convention</strong>: x86-64 only, Win64 ABI on Windows and System V on
+Linux/macOS. Integers and pointers travel in the integer registers, a
+<code>DOUBLE</code> in the floating-point registers, so the call is made with the exact
+signature of the declaration; a <code>float</code> parameter is not a <code>DOUBLE</code> and has
+no type here. There is no <code>STDCALL</code> / <code>CDECL</code> distinction on x86-64.</p>
+<p><strong>Example: the C runtime's maths</strong></p>
+<pre><code class="language-basic">DECLARE FUNC cpow LIB &quot;ucrtbase&quot; ALIAS &quot;pow&quot; (x AS DOUBLE, y AS DOUBLE) AS DOUBLE
+DECLARE FUNC cldexp LIB &quot;ucrtbase&quot; ALIAS &quot;ldexp&quot; (x AS DOUBLE, e AS INTEGER) AS DOUBLE
+DECLARE FUNC cmemcpy LIB &quot;ucrtbase&quot; ALIAS &quot;memcpy&quot; (dst AS ARRAY, src AS ARRAY, bytes AS INTEGER) AS ARRAY
+
+PRINT cpow(2, 10)              ' 1024
+PRINT cldexp(1.5, 3)           ' 12
+[p, dst, src] = cmemcpy(ZEROS([3]), [1, 2, 3], 24)
+PRINT dst                      ' [1, 2, 3]
+</code></pre>
+<p><strong>Example: Win32 API</strong></p>
+<pre><code class="language-basic">DECLARE FUNC MessageBox LIB &quot;user32.dll&quot; ALIAS &quot;MessageBoxA&quot; _
+    (hwnd AS INTEGER, text AS STRING, title AS STRING, type AS INTEGER) AS INTEGER
+
+result = MessageBox(0, &quot;Hello from jdBasic!&quot;, &quot;FFI demo&quot;, 0)
+</code></pre>
+<p><strong>Example: your own bridge DLL</strong> (<code>bridges/sqlitebridge/sqlitebridge.c</code>):</p>
+<pre><code class="language-basic">DECLARE FUNC sqlb_open LIB &quot;sqlitebridge&quot; ALIAS &quot;sqlb_open&quot; (path AS STRING) AS INTEGER
+DECLARE FUNC sqlb_exec LIB &quot;sqlitebridge&quot; ALIAS &quot;sqlb_exec&quot; (h AS INTEGER, sql AS STRING) AS INTEGER
+
+db = sqlb_open(&quot;test.db&quot;)
+n  = sqlb_exec(db, &quot;CREATE TABLE t(id INTEGER, name TEXT)&quot;)
+</code></pre>
+<p>Wrap your bridge in an <code>EXPORT MODULE</code> file so callers see a clean namespace:
+see <code>jdb/demos/bridges/sqlite.jdb</code> and <code>jdb/demos/bridges/sqlite_demo.jdb</code> for the full pattern.</p>
+<p><strong>Platform notes</strong></p>
+<ul>
+<li><strong>Windows</strong>: production-tested. Loads via <code>LoadLibraryA</code> / <code>GetProcAddress</code>.</li>
+<li><strong>Linux/macOS</strong>: <code>dlopen</code> / <code>dlsym</code> path is in place; build &amp; validation
+pending (see <code>src/ffi.cpp</code>).</li>
+</ul>
