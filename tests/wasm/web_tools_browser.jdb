@@ -1,5 +1,5 @@
-' Opens the editors of wasm/programs/tools in a browser without a window,
-' works in each with the mouse, saves, and reads the saved files back.
+' Runs the example programs of the page with their own data in a browser without
+' a window. The editors have tests of their own, web_tools_*_browser.jdb.
 '   jdBasic tests/wasm/web_tools_browser.jdb [address] [folder for pictures]
 ' Start tools/web_serve.jdb first. Run from the repository root with
 ' JDBASIC_PATH naming lib.
@@ -95,89 +95,13 @@ FUNC Ended() AS BOOLEAN
     RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
 ENDFUNC
 
-SUB TestSprite()
-    Check("sprite editor opens", OpenTool("programs/tools/sprite.jdb", 960))
-    Drag(230, 60, 470, 300)
-    Click(50, 370)
-    Click(352, 228)
-    SLEEP 300
-    Check("the sheet is saved", FileSize("/home/user/sprite.png") > 60)
-    Check("its notes name the frame", JSON.PARSE(FileText$("/home/user/sprite.json")){"frame_w"} = 16)
-    Click(50, 343)
-    Click(352, 235)
-    Shot("sprite_new")
-    Click(141, 343)
-    Shot("sprite_open")
-    Click(352, 351)
-    Shot("sprite_opened")
-    DIM before AS STRING = Bytes$("/home/user/sprite.png")
-    CDP.JS(page, "ide.fs.unlink('/home/user/sprite.png'), 1")
-    Click(50, 370)
-    SLEEP 300
-    Check("the opened sheet is saved with the same bytes", before <> "" ANDALSO Bytes$("/home/user/sprite.png") = before)
-    Drag(300, 400, 600, 400)
-    CDP.KEY(page, "Escape")
-    SLEEP 200
-    Check("Esc asks while work is not saved", CDP.JS(page, "ide.running"))
-    Click(462, 206)
-    Check("the sprite editor ends", Ended())
-ENDSUB
-
-SUB TestMusic()
-    Check("music editor opens", OpenTool("programs/tools/music.jdb", 960))
-    Click(50, 18)
-    SLEEP 300
-    Click(364, 163)
-    Click(20, 163)
-    Click(20, 215)
-    Drag(400, 340, 500, 340)
-    Shot("music")
-    Click(684, 18)
-    Click(372, 220)
-    SLEEP 200
-    DIM saved AS VARIANT = JSON.PARSE(FileText$("/home/user/song.json"))
-    Check("the drum step is in the file", LEFT$(saved{"tracks"}[3]{"patterns"}[0], 4) = "cp ~")
-    Check("the drawn note is in the file", INSTR(saved{"tracks"}[5]{"patterns"}[0], " _ _ ") > 0)
-    Click(815, 18)
-    Shot("music_export")
-    Click(372, 246)
-    SLEEP 200
-    Check("the program is exported", INSTR(FileText$("/home/user/song.jdb"), "SOUND.SEQ 3, Track$") > 0)
-    CDP.KEY(page, "Escape")
-    Check("the music editor ends", Ended())
-    CDP.JS(page, "void ide.runCode(ide.fs.readFile('/home/user/song.jdb',{encoding:'utf8'}), '/home/user')")
-    SLEEP 1500
-    Check("the exported program plays", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Playing song") >= 0)
-ENDSUB
-
-SUB TestTiles()
-    Check("tile editor opens", OpenTool("programs/tools/tiles.jdb", 960))
-    Click(50, 72)
-    Click(400, 300)
-    Click(50, 202)
-    Click(890, 54)
-    Click(141, 45)
-    Drag(210, 50, 700, 60)
-    Shot("tiles")
-    Click(50, 385)
-    Click(352, 218)
-    SLEEP 300
-    Shot("tiles_saved")
-    DIM saved AS VARIANT = JSON.PARSE(FileText$("/home/user/map.json"))
-    Check("the ground is filled", MIN(FLATTEN(saved{"layers"}[0]{"data"})) = 1)
-    Check("the wall is in the other layer", saved{"layers"}[1]{"data"}[0][3] = 5)
-    CDP.KEY(page, "Escape")
-    Check("the tile editor ends", Ended())
-ENDSUB
-
-' First with their own data, after the tools with the files saved there.
-SUB TestExamples(round$)
+SUB TestExamples()
     DIM name$ = ""
     FOR EACH name$ IN ["walk", "map", "song"]
-        Check(name$ + " runs, " + round$, OpenTool("programs/examples/" + name$ + ".jdb", 800))
+        Check(name$ + " runs", OpenTool("programs/examples/" + name$ + ".jdb", 800))
         IF name$ <> "song" THEN Hold("ArrowRight", 39, 800)
         IF name$ = "map" THEN Hold("ArrowDown", 40, 1200)
-        Shot(name$ + "_" + LEFT$(round$, 3))
+        Shot(name$)
         Check(name$ + " shows no error", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Error") < 0)
         Hold("Escape", 27, 120)
         Check(name$ + " ends with Esc", Ended())
@@ -186,11 +110,7 @@ ENDSUB
 
 page = CDP.LAUNCH(base$, {"width": 1000, "height": 700})
 TRY
-    TestExamples("alone")
-    TestSprite
-    TestMusic
-    TestTiles
-    TestExamples("with saved files")
+    TestExamples
 CATCH
     Check("no error in the test: " + ERRMSG$, FALSE)
     PRINT Screen$()
