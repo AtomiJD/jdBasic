@@ -1,0 +1,11 @@
+' IMPORT helper of test_1797_reducer_of_number_and_text.jdb: module FUNCs
+' that reduce a number expression and a text.
+EXPORT MODULE TEST_1797_MOD
+
+EXPORT FUNC SUMNEXT(v AS DOUBLE) AS DOUBLE
+    RETURN SUM(v + 1)
+ENDFUNC
+
+EXPORT FUNC TEXTEXTREMES(t AS STRING) AS DOUBLE
+    RETURN MIN(t) + MAX(t + "y")
+ENDFUNC

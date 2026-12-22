@@ -3282,6 +3282,7 @@ int64_t jdb_array_all(JdbArray* arr);
 // whether the value is true, which a number that is not 0 and a text that
 // is not empty are. SUM of a map raises. Truth is answered as 1 or 0.
 //   op: 0 sum  1 product  2 mean  3 median  4 variance  5 stdev  6 any  7 all
+//       8 min  9 max
 double jdb_reduce_tagged(int64_t bits, int32_t tag, int32_t op) {
     auto of_array = [op](JdbArray* a) -> double {
         switch (op) {
@@ -3292,12 +3293,14 @@ double jdb_reduce_tagged(int64_t bits, int32_t tag, int32_t op) {
             case 4: return jdb_array_variance(a);
             case 5: return jdb_stdev(a);
             case 6: return jdb_array_any(a) ? 1.0 : 0.0;
+            case 8: return jdb_array_min(a);
+            case 9: return jdb_array_max(a);
             default: return jdb_array_all(a) ? 1.0 : 0.0;
         }
     };
     auto of_leaf = [op](double x, bool truth) -> double {
-        if (op >= 6) return truth ? 1.0 : 0.0;
-        if (op >= 4) return 0.0;
+        if (op == 6 || op == 7) return truth ? 1.0 : 0.0;
+        if (op == 4 || op == 5) return 0.0;
         return x;
     };
     auto of_map = [&]() -> double {

@@ -48,8 +48,9 @@ constexpr const char* kSumOfMap =
 // other name.
 int reducer_op(const std::string& upper) {
     static const char* const names[] = { "SUM", "PRODUCT", "MEAN", "MEDIAN",
-                                         "VARIANCE", "STDEV", "ANY", "ALL" };
-    for (int i = 0; i < 8; i++)
+                                         "VARIANCE", "STDEV", "ANY", "ALL",
+                                         "MIN", "MAX" };
+    for (int i = 0; i < 10; i++)
         if (upper == names[i]) return i;
     return -1;
 }
@@ -26872,6 +26873,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             if (i == 0 && expr.args.size() == 2 && builtin_reduces_axis(upper) &&
                 expr.args[i] && expr.args[i]->kind == ExprKind::INDEX)
                 hint = JD_TAG_RUNTIME;
+            // The one value of a reducer may be a cell: the cell tells
+            // whether it holds an array, a text or a number.
+            if (i == 0 && expr.args.size() == 1 && reducer_op(upper) >= 0 &&
+                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX)
+                hint = JD_TAG_RUNTIME;
             // The value COUNT looks for may be a text or a number.
             if (upper == "COUNT" && i == 1)
                 hint = expr.args[i] && expr.args[i]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1;
@@ -27632,32 +27638,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 return { coerce_to(av, f64_type), JD_TAG_F64 };
             if (jd_is_f64_tag(av.tag))
                 return { av.val, JD_TAG_F64 };
-            if (av.tag == JD_TAG_RUNTIME) {
-                // The run-time tag says whether the value is an array.
-                LLVMValueRef is_arr = av.runtime_tag
-                    ? LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
-                                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), "mm_isarr")
-                    : LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
-                LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.arr");
-                LLVMBasicBlockRef bb_num = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.num");
-                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.join");
-                LLVMBuildCondBr(builder, is_arr, bb_arr, bb_num);
-                LLVMPositionBuilderAtEnd(builder, bb_arr);
-                LLVMValueRef args[] = { LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "mm_arr") };
-                LLVMValueRef from_arr = LLVMBuildCall2(builder, red.fn_type, red.fn, args, 1, "call");
-                LLVMBasicBlockRef bb_arr_end = LLVMGetInsertBlock(builder);
-                LLVMBuildBr(builder, bb_join);
-                LLVMPositionBuilderAtEnd(builder, bb_num);
-                LLVMValueRef as_num = coerce_to(av, f64_type);
-                LLVMBasicBlockRef bb_num_end = LLVMGetInsertBlock(builder);
-                LLVMBuildBr(builder, bb_join);
-                LLVMPositionBuilderAtEnd(builder, bb_join);
-                LLVMValueRef phi = LLVMBuildPhi(builder, f64_type, "mm");
-                LLVMValueRef vals[] = { from_arr, as_num };
-                LLVMBasicBlockRef bbs[] = { bb_arr_end, bb_num_end };
-                LLVMAddIncoming(phi, vals, bbs, 2);
-                return { phi, JD_TAG_F64 };
+            // A text, a map or a value whose kind the running program
+            // knows is reduced by that kind: an array by its cells, a
+            // number as itself, a text or a map as 0.
+            if (av.tag == JD_TAG_STR || av.tag == JD_TAG_NATIVE_MAP ||
+                (av.tag == JD_TAG_RUNTIME && av.runtime_tag)) {
+                LLVMValueRef r = emit_reduce_by_kind(upper, av);
+                if (expr.args[0]) drop_fresh_temp(*expr.args[0], av);
+                drop_read_temp(av, false);
+                return { r, JD_TAG_F64 };
             }
+            if (av.tag == JD_TAG_RUNTIME)
+                return { coerce_to(av, f64_type), JD_TAG_F64 };
             LLVMValueRef args[] = { av.val };
             LLVMValueRef result = LLVMBuildCall2(builder, red.fn_type, red.fn, args, 1, "call");
             return { result, red.return_tag };
@@ -27976,13 +27968,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         }
         if (upper == "SUM" && !arg_cache.empty())
             emit_refuse_map_arg(arg_cache[0], kSumOfMap, expr.line);
-        // A reducer of one value that is a text, a map or of a kind only the
-        // running program knows: the runtime reduces it by that kind, and
-        // the array reducer never reads it as an array.
+        // A reducer of one value that is a number, a text, a map or of a
+        // kind only the running program knows: the runtime reduces it by
+        // that kind, and the array reducer never reads it as an array. A
+        // cell argument was read with its own tag above, so a number tag
+        // here is the kind of the value.
+        const int red_tag = arg_cache.size() == 1 ? arg_cache[0].tag : -1;
         const bool reduce_by_kind = reducer_op(upper) >= 0 && expr.args.size() == 1 &&
             arg_cache.size() == 1 &&
-            (arg_cache[0].tag == JD_TAG_STR || arg_cache[0].tag == JD_TAG_NATIVE_MAP ||
-             (arg_cache[0].tag == JD_TAG_RUNTIME && arg_cache[0].runtime_tag));
+            (red_tag == JD_TAG_STR || red_tag == JD_TAG_NATIVE_MAP ||
+             red_tag == JD_TAG_I64 || red_tag == JD_TAG_BOOL || jd_is_f64_tag(red_tag) ||
+             (red_tag == JD_TAG_RUNTIME && arg_cache[0].runtime_tag));
         std::vector<LLVMValueRef> converted_arrs;
         std::vector<LLVMValueRef> converted_strs;
         for (size_t i = 0; i < expr.args.size() && i < param_count && !reduce_by_kind; i++) {

@@ -1,0 +1,137 @@
+' A reducer of one value answers by the kind of that value: a number
+' expression counts as itself, a text or a map as 0, an array by its cells.
+' MIN and MAX follow the same rule. A row of a matrix read by one index stays
+' an array.
+OPTION "EXPLICIT"
+IMPORT TEST_1797_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM x AS DOUBLE = 4
+DIM i AS INTEGER = 2
+DIM s AS STRING = "abc"
+DIM e AS STRING = ""
+DIM mp AS MAP = {"a": [5, 1, 7], "n": 3, "t": "zz"}
+DIM m AS ARRAY = [[1, 2], [3, 4]]
+DIM tm AS ARRAY = [["p", "q"], ["r", "s"]]
+DIM sub_min AS DOUBLE = -1
+DIM sub_max AS DOUBLE = -1
+DIM sub_sum AS DOUBLE = -1
+
+FUNC Pairs() AS ARRAY
+    RETURN [[9, 9], [1, 1]]
+ENDFUNC
+
+FUNC ReduceNumber(v AS DOUBLE) AS DOUBLE
+    RETURN SUM(v + 1) + MAX(v * 2)
+ENDFUNC
+
+FUNC ReduceText(t AS STRING) AS DOUBLE
+    RETURN MIN(t) + MAX(t + "!") + SUM(t + "?")
+ENDFUNC
+
+FUNC RowSum(a AS ARRAY, k AS INTEGER) AS DOUBLE
+    RETURN SUM(a[k]) + MAX(a[k]) + SUM(a[k][0] + 1)
+ENDFUNC
+
+SUB ReduceInSub(v AS DOUBLE, t AS STRING)
+    sub_sum = SUM(v - 1)
+    sub_min = MIN(t)
+    sub_max = MAX(v + 10)
+ENDSUB
+
+' a number expression
+Check(SUM(x + 1) = 5, "SUM of a number expression is the number")
+Check(SUM(i + 1) = 3, "SUM of an integer expression is the number")
+Check(SUM(-x) = -4, "SUM of a negated number")
+Check(SUM(ABS(-x)) = 4, "SUM of a builtin answering a number")
+Check(MEAN(x * 2) = 8, "MEAN of a number expression")
+Check(PRODUCT(x + 1) = 5, "PRODUCT of a number expression")
+Check(MEDIAN(x - 1) = 3, "MEDIAN of a number expression")
+Check(VARIANCE(x + 1) = 0, "VARIANCE of a number expression is 0")
+Check(STDEV(x * 3) = 0, "STDEV of a number expression is 0")
+Check(NOT ANY(x - 4), "ANY of a number expression that is 0")
+Check(ALL(x + 1), "ALL of a number expression that is not 0")
+Check(MIN(x + 1) = 5, "MIN of a number expression")
+Check(MAX(x * 2) = 8, "MAX of a number expression")
+Check(SUM(x + 1) * 2 + MIN(s) = 10, "reducers inside an expression")
+
+' a text and a map
+Check(MIN(s) = 0, "MIN of a text is 0")
+Check(MAX(s) = 0, "MAX of a text is 0")
+Check(MIN(e) = 0, "MIN of an empty text is 0")
+Check(MAX(s + "x") = 0, "MAX of a text expression is 0")
+Check(MIN("7") = 0, "MIN of a text literal is 0")
+Check(MIN(mp) = 0, "MIN of a map is 0")
+Check(MAX(mp) = 0, "MAX of a map is 0")
+Check(MIN(mp{"a"}) = 1, "MIN of an array read from a map")
+Check(MAX(mp{"a"}) = 7, "MAX of an array read from a map")
+Check(MAX(mp{"n"}) = 3, "MAX of a number read from a map")
+Check(MIN(mp{"t"}) = 0, "MIN of a text read from a map is 0")
+
+' rows of a matrix stay arrays
+Check(SUM(RESHAPE(IOTA(4), [2, 2])[1]) = 7, "SUM of a row of a computed matrix")
+Check(MIN(RESHAPE(IOTA(4), [2, 2])[1]) = 3, "MIN of a row of a computed matrix")
+Check(MAX(RESHAPE(IOTA(4), [2, 2])[1]) = 4, "MAX of a row of a computed matrix")
+Check(MEAN(Pairs()[0]) = 9, "MEAN of a row of a FUNC answer")
+Check(SUM(m[1]) = 7, "SUM of a row of a matrix variable")
+Check(MIN(m[1]) = 3, "MIN of a row of a matrix variable")
+Check(SUM(m[0][1] + 1) = 3, "SUM of a cell plus one")
+Check(MAX(tm[0]) = 0, "MAX of a row of texts is 0")
+Check(MIN(STR$(m)[0]) = 0, "MIN of a row of STR$ of a matrix is 0")
+DIM row AS ARRAY
+DIM walked AS DOUBLE = 0
+FOR EACH row IN m
+    walked = walked + SUM(row) + MAX(row) + SUM(row[1] + 1)
+NEXT row
+Check(walked = 3 + 2 + 3 + 7 + 4 + 5, "reducers of rows and cells in a FOR EACH")
+
+' cells of other builders and array-valued operators
+DIM fa AS ARRAY = [1, 2, 3, 4]
+DIM ga AS ARRAY = [1, 5, 3, 0]
+Check(ANY((fa > 2) AND (fa < 4)), "ANY of an AND of two comparisons")
+Check(SUM(fa > 1 AND fa < 4) = 2, "SUM of an AND of two comparisons")
+Check(ANY(fa = ga), "ANY of a comparison of two arrays")
+Check(SUM(fa > ga) = 1, "SUM of a comparison of two arrays")
+DIM tr AS ARRAY = TRANSPOSE(m)
+Check(SUM(tr[0]) = 4 AND MIN(tr[1]) = 2, "rows of a TRANSPOSE held in a variable")
+DIM flat AS ARRAY = []
+DIM j AS INTEGER
+FOR j = 1 TO 3
+    flat = APPEND(flat, [j, j * 10])
+NEXT j
+Check(SUM(flat[2]) = 2 AND MIN(flat[1]) = 10, "cells of an array built by APPEND")
+DIM bm AS ARRAY = [[0, 0], [0, 0]]
+bm[1] = [7, 3]
+Check(SUM(bm[1]) = 10 AND MAX(bm[1]) = 7, "a row stored at run time")
+Check(MAX(MATMUL(m, m)[1]) = 22, "MAX of a row of MATMUL")
+Check(SUM(REVERSE(m)[0]) = 7, "SUM of a row of REVERSE")
+Check(SUM(OUTER(fa, fa, "*")[1]) = 20, "SUM of a row of OUTER")
+Check(SUM(m[0][1]) = 2, "SUM of a number cell")
+Check(ANY(m[0][0]), "ANY of a number cell")
+Check(NOT ALL(m[1][0] - 3), "ALL of a number cell minus itself")
+Check(MIN(m[1][1]) = 4, "MIN of a number cell")
+
+' FUNC, SUB, parameter, module
+Check(ReduceNumber(4) = 13, "a FUNC reduces a number expression of its parameter")
+Check(ReduceText("abc") = 0, "a FUNC reduces a text parameter to 0")
+Check(RowSum(m, 1) = 7 + 4 + 4, "a FUNC reduces a row and a cell of an array parameter")
+ReduceInSub(6, "zz")
+Check(sub_sum = 5, "SUM of a number expression in a SUB")
+Check(sub_min = 0, "MIN of a text parameter in a SUB")
+Check(sub_max = 16, "MAX of a number expression in a SUB")
+Check(TEST_1797_MOD.SUMNEXT(x) = 5, "a module FUNC reduces a number expression")
+Check(TEST_1797_MOD.TEXTEXTREMES(s) = 0, "a module FUNC reduces a text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

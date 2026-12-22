@@ -31,6 +31,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled SUM, MIN and MAX of an expression or a text** (#1797): a
+  reducer of an expression that answers a number (`SUM(x + 1)`), and `MIN`
+  or `MAX` of a text, answer what the interpreter answers, where the
+  compiled program ended with exit 139.
+
 - **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
   raises "Cannot delete <path>: <why>" (no such file, the file is open in
   another program, the file is read-only) on both backends; the compiled
