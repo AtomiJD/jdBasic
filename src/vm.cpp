@@ -2,6 +2,7 @@
 #include "jdb_aliases.h"
 
 #ifdef __EMSCRIPTEN__
+#include "wasm_host.h"
 #include <emscripten.h>
 #include <cstdlib>
 // Read one line from the page terminal. Asyncify suspends the call here until
@@ -367,6 +368,10 @@ void VM::run_code(Chunk& chunk, std::vector<FuncProto>& new_funcs) {
     // Without this reset, run() bails at its top-of-loop guard and the
     // sub-chunk silently never executes - wedges every MCP eval after END.
     is_halted = false;
+#ifdef __EMSCRIPTEN__
+    // After a stop from the page an EXECUTE or EVAL runs nothing either.
+    is_halted = g_wasm_break;
+#endif
     // Clear any pre-fired external stop signal: a sub-run inherits a clean
     // slate, so e.g. an MCP eval doesn't fire-and-forget-stop a tiny snippet
     // because someone sent jdb_stop while the VM was idle.
@@ -721,6 +726,9 @@ bool jdb_no_vectorize(const std::string& name) {
 struct QuitDispatch {
     int& counter;
     ~QuitDispatch() {
+#ifdef __EMSCRIPTEN__
+        if (g_wasm_break) counter = 199;
+#endif
 #ifdef GFX
         extern bool g_gfx_closed_by_quit;
         if (g_gfx_closed_by_quit) {
@@ -839,6 +847,14 @@ Value VM::call_function_idx(int32_t idx, const std::vector<Value>& args) {
     }
     try_handlers = std::move(saved_try_handlers);
     min_frame_depth = saved_min;
+#ifdef __EMSCRIPTEN__
+    // A builtin such as SELECT goes on calling after a stop; the frames that
+    // did not run to their end are dropped here.
+    if (is_halted) {
+        if (frames.size() > saved_frames) frames.resize(saved_frames);
+        sp = new_base;
+    }
+#endif
     // If the called function (or anything it triggered) ran END, the
     // VM has no return value to pop - bail out cleanly. The is_halted
     // flag stays set so further nested unwinds also short-circuit.
@@ -942,6 +958,26 @@ uint16_t VM::ensure_global(uint16_t name_idx) {
     return slot;
 }
 
+#ifdef __EMSCRIPTEN__
+// Ends the program after a stop from the page, the way END does, and says
+// where it was. ip is the opcode the line is taken from.
+void VM::break_program(size_t ip) {
+    if (is_halted || frames.empty()) return;
+    // A running OUTPUT capture must not swallow what comes from here on.
+    on_output = nullptr;
+    output_capture_prev.clear();
+    output_capture_buffers.clear();
+    const CallFrame& f = frames.back();
+    std::string text = "Break at line " + std::to_string(f.chunk->line_at(ip));
+    const std::string& file = f.chunk->file_at(ip);
+    if (!file.empty() && file != frames.front().chunk->source_file)
+        text += " of " + file.substr(file.find_last_of("/\\") + 1);
+    extern void wasm_print_break(const std::string& text);
+    wasm_print_break(text);
+    is_halted = true;
+}
+#endif
+
 // ── Main execution loop ──────────────────────────────────────
 
 void VM::run() {
@@ -993,6 +1029,12 @@ void VM::run() {
                 return;
             }
             if (is_halted) return;
+#ifdef __EMSCRIPTEN__
+            if (wasm_tick(tick_counter)) {
+                break_program(frames.back().ip);
+                return;
+            }
+#endif
         }
 
         // Cache the current frame once per iteration - frames.back() requires
@@ -2412,6 +2454,11 @@ void VM::run() {
 #ifdef __EMSCRIPTEN__
             { char* line = jdb_read_line_js();
               if (line) { input = line; std::free(line); } }
+            if (g_wasm_break) {
+                is_waiting_input = false;
+                break_program(frames.back().ip - 1);
+                return;
+            }
 #elif defined(JDB_MCU)
             // The board's stdio does not echo: read by character, show
             // what arrives, honour backspace, stop at return. A Ctrl-C
@@ -3268,6 +3315,11 @@ void VM::run() {
             }
             // If it's already a jdError, preserve code and add line if missing
             if (auto* je = dynamic_cast<const jdError*>(&e)) {
+#ifdef __EMSCRIPTEN__
+                // An opcode that raises with its own line leaves the file out.
+                if (je->line > 0 && je->line == err_line && je->file.empty())
+                    throw jdError(je->code, je->what(), je->line, err_file);
+#endif
                 if (je->line > 0) throw jdError(je->code, je->what(), je->line, je->file);
                 throw jdError(je->code, je->what(), err_line, err_file);
             }

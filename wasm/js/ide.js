@@ -24,15 +24,20 @@ const ide = (function(){
   // statements resolve against it.
   let cwd = '/';
   function dirOf(p){ const i = p.lastIndexOf('/'); return i > 0 ? p.substring(0, i) : '/'; }
-  function resolvePath(p){
+  function resolvePath(p, from = cwd){
     const out = [];
-    for (const s of (p.startsWith('/') ? p : cwd + '/' + p).split('/')){
+    for (const s of (p.startsWith('/') ? p : from + '/' + p).split('/')){
       if (!s || s === '.') continue;
       if (s === '..') out.pop(); else out.push(s);
     }
     return '/' + out.join('/');
   }
   function isFolder(p){ try { return Mod.FS.isDir(Mod.FS.stat(p).mode); } catch(e){ return false; } }
+  // A folder named at the prompt: below the current one, else below the root,
+  // where the lessons and the songs are. '' when there is none.
+  const findFolder = p=> [resolvePath(p), resolvePath(p, '/')].find(isFolder) || '';
+  // A program from a link runs here, so it gets less than the visitor's own.
+  const inGuestMode = ()=> typeof store !== 'undefined' && !!store.guest;
 
   // jdBasic keywords - shared by the Monaco highlighter and the LIST colorizer.
   const KEYWORDS = ['PRINT','FOR','TO','STEP','NEXT','IF','THEN','ELSE','ELSEIF','ENDIF','END',
@@ -64,7 +69,7 @@ const ide = (function(){
   // DIR lists the programs and folders of the current folder, DIR folder another one
   function listFiles(cmd){
     const arg = fnameOf(cmd || '').replace(/\/+$/, '');
-    const dir = arg ? resolvePath(arg) : cwd;
+    const dir = arg ? findFolder(arg) || resolvePath(arg) : cwd;
     const pre = arg ? arg + '/' : '';
     try {
       const all = Mod.FS.readdir(dir).filter(f=> f !== '.' && f !== '..');
@@ -83,8 +88,8 @@ const ide = (function(){
   function changeDir(cmd){
     const arg = fnameOf(cmd);
     if (arg){
-      const d = resolvePath(arg);
-      if (!isFolder(d)){ term.write('\r\n\x1b[31mno folder ' + arg + '\x1b[0m'); prompt(); return; }
+      const d = findFolder(arg);
+      if (!d){ term.write('\r\n\x1b[31mno folder ' + arg + '\x1b[0m'); prompt(); return; }
       cwd = d;
     }
     term.write('\r\n' + cwd); prompt();
@@ -92,24 +97,33 @@ const ide = (function(){
   function readMaybe(p){ try{ return Mod.FS.readFile(p,{encoding:'utf8'}); }catch(e){ return null; } }
   function loadProgram(cmd){
     let n = fnameOf(cmd); if(!n){ term.write('\r\nusage: LOAD name'); prompt(); return; }
-    let base = resolvePath(n);
-    let data = readMaybe(base);
-    if(data===null && !/\.\w+$/.test(base)){ const d2=readMaybe(base+'.jdb'); if(d2!==null){ data=d2; base+='.jdb'; } }
+    // Below the current folder first, then below the root.
+    let base = '', data = null;
+    for (const p of [resolvePath(n), resolvePath(n, '/')]){
+      for (const q of /\.\w+$/.test(p) ? [p] : [p, p + '.jdb']){
+        data = readMaybe(q); if (data !== null){ base = q; break; }
+      }
+      if (data !== null) break;
+    }
     if(data===null){ term.write('\r\n\x1b[31mcannot load '+n+'\x1b[0m'); prompt(); return; }
     program = data; if(editor) editor.setValue(program);
     progDir = dirOf(base);
+    emit("program", {src:program, path:base});
     term.write('\r\n\x1b[32mloaded '+base+' ('+program.split('\n').length+' lines). RUN or EDIT.\x1b[0m');
     prompt();
   }
-  function newProgram(){ program=''; progDir=cwd; if(editor) editor.setValue('');
+  function newProgram(){ program=''; progDir=cwd; if(editor) editor.setValue(''); emit("program", {src:'', path:''});
     term.write('\r\n\x1b[32mnew program\x1b[0m'); prompt(); }
   function saveProgram(cmd){
     let n = fnameOf(cmd); if(!n){ term.write('\r\nusage: SAVE "name.jdb"'); prompt(); return; }
     if(!/\.\w+$/.test(n)) n += '.jdb';
     n = resolvePath(n);
-    const src = editor ? editor.getValue() : program; program = src;
-    try { Mod.FS.writeFile(n, src); term.write('\r\n\x1b[32msaved '+n+'\x1b[0m'); }
-    catch(e){ term.write('\r\n\x1b[31mcannot save '+n+'\x1b[0m'); }
+    const src = program;
+    try {
+      Mod.FS.writeFile(n, src); progDir = dirOf(n);
+      term.write('\r\n\x1b[32msaved '+n+'\x1b[0m');
+      emit("program", {src, path:n});
+    } catch(e){ term.write('\r\n\x1b[31mcannot save '+n+'\x1b[0m'); }
     prompt();
   }
 
@@ -145,14 +159,14 @@ const ide = (function(){
   const gfxOpen = ()=> document.getElementById('gfx-overlay').classList.contains('open');
   function focusTerm(){ if(!editorOpen && !running && !gfxOpen()){ try{ term.focus(); }catch(e){} } }
   document.addEventListener('focusin', (e)=>{
-    if (gfxOpen() && e.target && e.target.closest && e.target.closest('#term'))
+    // While the program waits for INPUT the terminal takes the keys.
+    if (gfxOpen() && !inputResolver && e.target && e.target.closest && e.target.closest('#term'))
       setTimeout(()=>{ try{ document.getElementById('canvas').focus(); }catch(e){} }, 0);
   }, true);
   [0,60,300,900].forEach(ms=> setTimeout(focusTerm, ms));
-  // Safety net: typing anywhere outside the overlays focuses the terminal.
+  // Safety net: a key that belongs to no part of the page focuses the terminal.
   document.addEventListener('keydown', (e)=>{
-    if(editorOpen||running||gfxOpen()) return;
-    if(e.target && e.target.closest && e.target.closest('#editor-overlay,#gfx-overlay,button,input')) return;
+    if (editorOpen || running || gfxOpen() || e.target !== document.body) return;
     focusTerm();
   }, true);
   // The prompt is "> ", so a REPL line starts in column 2.
@@ -173,7 +187,8 @@ const ide = (function(){
     if (history[history.length-1] !== t) history.push(t);
     hpos = history.length;
     const up = t.toUpperCase();
-    if (up === 'EDIT'){ openEditor(); return; }
+    // The overlay gives the prompt back when it closes.
+    if (up === 'EDIT'){ if (!chromeless()) prompt(); api.openEditor(); return; }
     if (up === 'RUN'){ api.runProgram(); return; }
     if (up === 'LIST'){ term.write('\r\n');
       if (Mod && program) Mod.ccall('jdb_list','void',['string'],[program]);
@@ -187,29 +202,72 @@ const ide = (function(){
     if (up === 'CD' || /^CD\s+("[^"]*"|[\w.\/-]+)$/i.test(t)){ changeDir(t); return; }
     if (up.indexOf('LOAD') === 0){ loadProgram(t); return; }
     if (up.indexOf('SAVE') === 0){ saveProgram(t); return; }
-    await runCode(t, cwd);
+    if (running){ term.write("\r\na program is running"); return; }
+    await runCode(t, cwd, true);
     try { cwd = Mod.FS.cwd(); } catch(e){}
     prompt();
   }
   // {async:true} returns a promise that resolves when jdb_run FULLY returns -
   // including after the Asyncify suspends of a SLEEP/graphics loop. running
   // gates terminal input while a program (e.g. a game) owns the canvas.
-  async function runCode(code, dir = progDir){
+  // keep: the code sees the variables, functions and TYPEs of the run before,
+  // as a line typed at the prompt does. Without it the code starts clean, and
+  // an error in it is told as run-error.
+  let runDone = null;   // resolves when the running program has ended
+  async function runCode(code, dir = progDir, keep = false){
     code = normalizeInput(code);
     if (!ready){ term.write('\r\nruntime not ready'); return; }
     if (running){ term.write("\r\na program is running"); return; }
     keyQueue.length = 0;   // drop keys left over from the previous run
     try { Mod.FS.chdir(dir); } catch(e){ Mod.FS.chdir('/'); }
-    running = true; emit("run-start", {code, dir});
-    try { await Mod.ccall('jdb_run','void',['string'],[code],{async:true}); }
-    catch(e){ term.write('\x1b[31m'+e+'\x1b[0m'); }
-    running = false; emit("run-end", {});
+    running = true; tellErrors = !keep;
+    let ended; runDone = new Promise(res=>{ ended = res; });
+    emit("run-start", {code, dir});
+    try { await Mod.ccall('jdb_run','void',['string','number'],[code, keep ? 0 : 1],{async:true}); }
+    catch(e){
+      const text = 'The runtime failed: ' + (e && e.message || e);
+      console.error(e);
+      try { Mod._jdb_abandon(); } catch(x){}
+      term.write('\x1b[31m' + text + '\x1b[0m\r\n'); runError(text, 0, '');
+    }
+    flushText();
+    running = false; emit("run-end", {}); ended();
+  }
+  let tellErrors = false;
+  function runError(message, line, file){ if (tellErrors) emit("run-error", {message, line, file}); }
+
+  // Ends the running program; it says "Break at line N". Resolves when the
+  // program has ended, at once when none runs.
+  function stop(){
+    if (!running || !Mod) return Promise.resolve();
+    Mod._jdb_break();
+    if (Mod.jdbAbort) Mod.jdbAbort();       // a request the program waits for
+    if (inputResolver){ const r = inputResolver; inputResolver = null; edReset(); r(''); }
+    return runDone;
+  }
+
+  // Reads and compiles src without running it. Answers [{message, line, file}],
+  // empty when it is fine; the runtime stops at the first error, so there is
+  // one at most. line is 0 when it is not known, file names the imported
+  // module the error is in. Answers [] while a program runs.
+  function check(src, dir = progDir){
+    if (!ready || !Mod || running) return [];
+    const back = Mod.FS.cwd();
+    try { Mod.FS.chdir(dir); } catch(e){}
+    let text = '';
+    try { text = Mod.ccall('jdb_check','string',['string'],[normalizeInput(src)]); }
+    finally { try { Mod.FS.chdir(back); } catch(e){} }
+    if (!text) return [];
+    const [line, file, ...rest] = text.split('\n');
+    return [{message: rest.join('\n'), line: +line, file}];
   }
 
   // When the runtime asks for INPUT, the terminal collects one line and the
   // jdbReadLine promise resolves it (Asyncify resumes the program).
   function inputData(d){
-    edFeed(d, line=>{ const r=inputResolver; inputResolver=null; r(line); });
+    edFeed(d, line=>{ const r=inputResolver; inputResolver=null;
+      if (gfxOpen()) document.getElementById('canvas').focus();
+      r(line); });
   }
 
   // One input line with a cursor, shared by the REPL prompt and INPUT. x0 is
@@ -340,6 +398,7 @@ const ide = (function(){
   });
   term.onData(d=>{
     if (editorOpen) return;
+    if (d === '\x03' && running){ stop(); return; }
     if (inputResolver){ inputData(d); return; }
     if (running){ pushKeys(d); return; }
     if (d === '\x1b[A' || d === '\x1bOA'){ // up
@@ -387,23 +446,71 @@ const ide = (function(){
       fontFamily:"'Fira Code', monospace", fontSize:14, minimap:{enabled:false},
       scrollBeyondLastLine:false, automaticLayout:true, tabSize:4
     });
+    // The program is what the editor shows, for LIST and Run as well.
+    editor.onDidChangeModelContent(()=>{ program = editor.getValue({ lineEnding:'\n' }); });
     emit("editor-ready", {editor, monaco});
     editor.addCommand(monaco.KeyCode.F5, ()=>api.runFromEditor());
-    editor.addCommand(monaco.KeyCode.Escape, ()=>api.closeEditor());
+    if (chromeless()) editor.addCommand(monaco.KeyCode.Escape, ()=>api.closeEditor());
     focusTerm();   // Monaco grabs focus on create; hand it back to the REPL
   });
 
+  // A page opened with ?fs=1 has no panels: there the editor is an overlay.
+  // Otherwise it always shows and only takes the keys.
+  const chromeless = ()=> document.body.classList.contains('fs');
   function openEditor(){
-    if (editor) editor.setValue(program);
+    if (!chromeless()){ if (editor) editor.focus(); return; }
     document.getElementById('editor-overlay').classList.add('open');
     editorOpen = true;
     if (editor) setTimeout(()=>editor.focus(), 30);
   }
 
-  // jdBasic CHR$ is byte-oriented (CHR$(200) -> byte 0xC8), i.e. extended-ASCII
-  // / Latin-1, not UTF-8. Decode the runtime's raw output bytes as Latin-1 so
-  // CHR$ tables render as the classic glyphs (byte value = code point).
-  function latin1(u8){ let s=''; for(let i=0;i<u8.length;i++) s+=String.fromCharCode(u8[i]); return s; }
+  // The runtime writes bytes. Text in a program is UTF-8, while CHR$(200) is
+  // the single byte 0xC8 and stands for the Latin-1 glyph of that number. So a
+  // valid UTF-8 sequence becomes its character and any other byte the glyph
+  // of its value.
+  let tail = [];   // the start of a sequence whose rest has not come yet
+  let tailTimer = 0;
+  // How many bytes a sequence that starts with b has; 0: b starts none.
+  const seqLen = b=> b < 0x80 ? 1 : b < 0xC2 ? 0 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : b < 0xF5 ? 4 : 0;
+  function goesOn(first, n, b){   // b may stand at place n of the sequence
+    if (n === 1){
+      if (first === 0xE0) return b >= 0xA0 && b < 0xC0;
+      if (first === 0xED) return b >= 0x80 && b < 0xA0;
+      if (first === 0xF0) return b >= 0x90 && b < 0xC0;
+      if (first === 0xF4) return b >= 0x80 && b < 0x90;
+    }
+    return b >= 0x80 && b < 0xC0;
+  }
+  function decodeText(bytes){
+    let u8 = bytes;
+    if (tail.length){ u8 = new Uint8Array(tail.length + bytes.length); u8.set(tail); u8.set(bytes, tail.length); tail = []; }
+    let s = '';
+    for (let i = 0; i < u8.length; ){
+      const n = seqLen(u8[i]);
+      let k = 1;
+      while (k < n && i + k < u8.length && goesOn(u8[i], k, u8[i + k])) k++;
+      if (n > 1 && k < n && i + k === u8.length){ tail = Array.from(u8.subarray(i)); break; }
+      if (n > 1 && k === n){
+        let c = u8[i] & (0x7F >> n);
+        for (let j = 1; j < n; j++) c = c << 6 | (u8[i + j] & 0x3F);
+        s += String.fromCodePoint(c); i += n;
+      } else { s += String.fromCharCode(u8[i]); i++; }
+    }
+    return s;
+  }
+  function flushText(){
+    clearTimeout(tailTimer);
+    if (!tail.length) return;
+    const s = String.fromCharCode(...tail); tail = []; term.write(s);
+  }
+  function writeBytes(bytes){
+    if (!tail.length && bytes.every(b=> b < 0x80)){ term.write(bytes); return; }
+    const s = decodeText(bytes);
+    if (s) term.write(s);
+    // A byte that may start a sequence is shown when nothing follows it soon.
+    clearTimeout(tailTimer);
+    if (tail.length) tailTimer = setTimeout(flushText, 100);
+  }
 
   // ---- graphics canvas (revealed when the program calls SCREEN) ----
   // A shared game link should fill the phone, but CSS alone cannot: max-width
@@ -509,7 +616,9 @@ const ide = (function(){
     return out;
   }
   async function fetchAssets(list){
-    if (!list || !/^[\w.\/-]+$/.test(list) || list.includes('..')) return;
+    // Relative names only: //host/x would be another site.
+    const allowed = p=> /^[\w.-][\w.\/-]*$/.test(p) && !p.includes('..');
+    if (!list || !allowed(list)) return;
     let names = [];
     try { const r = await fetch(list, {cache:'no-store'}); if (r.ok) names = (await r.text()).split(/\r?\n/); } catch(e){}
     let n = 0;
@@ -521,7 +630,7 @@ const ide = (function(){
       const fields = raw.trim().split(/\s+/);
       const name = fields[0];
       const size = fields[1] ? /^(\d{1,4})x(\d{1,4})$/.exec(fields[1]) : null;
-      if (!name || name.startsWith('#') || !/^[\w.\/-]+$/.test(name) || name.includes('..')) continue;
+      if (!allowed(name)) continue;
       try {
         const r = await fetch(name, {cache:'no-cache'});
         if (!r.ok) continue;
@@ -571,10 +680,26 @@ const ide = (function(){
     await fetchAssets(qp.get('assets'));
     program = src; if(editor) editor.setValue(program);
     term.write('\r\n\x1b[32mloaded '+prog+' ('+src.split('\n').length+' lines)\x1b[0m');
-    if (mode === 'run') { term.write('\r\n\x1b[90m--- run ---\x1b[0m\r\n'); await runCode(program); }
+    if (mode === 'run') {
+      // The page lays out what the program needs before it draws.
+      emit("before-run", {code: program});
+      await new Promise(r=> setTimeout(r, 80));
+      term.write('\r\n\x1b[90m--- run ---\x1b[0m\r\n'); await runCode(program);
+    }
     prompt();
   }
   function maybeAutoStart(){ if(ready && Mod && !autoDone){ autoDone=true; autoStart(); } }
+
+  // A program from a link asks the visitor before it changes the clipboard.
+  // While a message stands on the page a further request is dropped, so the
+  // text cannot change under the visitor's finger.
+  function askClipboard(text){
+    const open = document.getElementById('store-note');
+    if (open && !open.hidden) return;
+    const shown = text.replace(/[^\x20-\x7e\u00a1-\u02ff\u0370-\u052f]+/g, ' ').slice(0, 80);
+    store.note('This program wants to put ' + text.length + ' characters on your clipboard: "' + shown + (text.length > 80 ? ' ...' : '') + '"',
+      {label:'Allow', run:()=> copyText(text)});
+  }
 
   // ---- text input for graphics programs ----
   // A program writes /input_request.json ({"prompt","max","value"}); the
@@ -601,7 +726,10 @@ const ide = (function(){
       if (!Mod) return;
       // A program puts text on the clipboard by writing /clipboard_set.txt.
       const clip = readMaybe('/clipboard_set.txt');
-      if (clip !== null) { try { Mod.FS.unlink('/clipboard_set.txt'); } catch(e){} copyText(clip); }
+      if (clip !== null) {
+        try { Mod.FS.unlink('/clipboard_set.txt'); } catch(e){}
+        if (inGuestMode()) askClipboard(clip); else copyText(clip);
+      }
       if (asking) return;
       const raw = readMaybe('/input_request.json');
       if (raw === null) return;
@@ -666,13 +794,44 @@ const ide = (function(){
   }
 
   // ---- wasm runtime ----
-  createJdBasic({
-    locateFile: (file) => file + '?v=b133',
+  // jdbasic.wasm carries the version index.html gives jdbasic.js, so a browser
+  // never pairs one build's script with another build's code.
+  const buildTag = ((document.querySelector('script[src^="jdbasic.js"]') || {}).src || '').split('?')[1] || '';
+  // tools/web_pack.jdb names the runtime packed with gzip in a meta tag. It is
+  // unpacked here, so it needs nothing from the web server. Without the tag, or
+  // when anything goes wrong, the runtime loads jdbasic.wasm by itself.
+  async function packedWasm(){
+    const tag = document.querySelector('meta[name="jdb-wasm"]');
+    if (!tag || typeof DecompressionStream === 'undefined') return undefined;
+    try {
+      const r = await fetch(tag.content);
+      if (!r.ok) return undefined;
+      const size = +tag.dataset.size || 0, reader = r.body.getReader(), parts = [];
+      let n = 0, shown = -1;
+      for (;;){
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); n += value.length;
+        const pct = size ? Math.min(100, Math.floor(n * 100 / size)) : 0;
+        if (pct >= shown + 5){ shown = pct; setStatus('loading ' + pct + '%');
+          term.write('\r\x1b[2mloading jdBasic ' + pct + '%\x1b[0m\x1b[K'); }
+      }
+      term.write('\r\x1b[K');
+      const blob = new Blob(parts), head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+      // A server that names the packing in its header has the browser unpack it.
+      if (head[0] !== 0x1f || head[1] !== 0x8b) return await blob.arrayBuffer();
+      return await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    } catch(e){ return undefined; }
+  }
+  packedWasm().then(wasmBinary => createJdBasic({
+    wasmBinary,
+    locateFile: (file) => file + (buildTag ? '?' + buildTag : ''),
     canvas: document.getElementById('canvas'),
-    jdbTermWrite: (bytes)=> term.write(latin1(bytes)),
+    jdbTermWrite: writeBytes,
+    jdbOnError: (message, line, file)=> runError(message, line, file),
     // INPUT's line starts where the program's prompt ended; the write
     // callback runs once xterm has parsed everything written before it.
-    jdbReadLine: ()=> new Promise(res=>{ inputResolver=res; edReset();
+    jdbReadLine: ()=> new Promise(res=>{ flushText(); inputResolver=res; edReset();
       term.write('', ()=>{ if (ed.x0 < 0) ed.x0 = Math.min(term.buffer.active.cursorX, term.cols - 1); });
       if(!editorOpen) term.focus(); }),
     jdbPollKey: ()=> keyQueue.length ? keyQueue.shift() : -1,
@@ -682,7 +841,7 @@ const ide = (function(){
       term.write('\r\n\x1b[2mDIR [folder] . CD folder . LOAD name . RUN . NEW . EDIT . SAVE name . LIST . CLS\x1b[0m');
       term.write('\r\n\x1b[2mlessons/ = the Train jdBasic samples . music/ = When Kaiku Dreams Techno (LOAD "music/trance_live")\x1b[0m');
       prompt(); focusTerm(); maybeAutoStart(); }
-  }).then(M=>{ Mod=M; emit("ready", {}); maybeAutoStart(); }).catch(e=>{ setStatus('runtime failed','var(--red)'); term.write('\r\nload error: '+e); });
+  })).then(M=>{ Mod=M; emit("ready", {}); maybeAutoStart(); }).catch(e=>{ setStatus('runtime failed','var(--red)'); term.write('\r\nload error: '+e); });
 
   const api = {
     on, emit, beforeStart,
@@ -691,22 +850,24 @@ const ide = (function(){
     get term(){ return term; },
     get editor(){ return editor; },
     get running(){ return running; },
-    get program(){ return editor && editorOpen ? editor.getValue() : program; },
+    get cwd(){ return cwd; }, set cwd(p){ cwd = p; },
+    get program(){ return program; },
     setProgram(src, path){ program = src; if (path) progDir = dirOf(path);
       if (editor) editor.setValue(src); emit("program", {src, path}); },
-    runCode,
+    runCode, stop, check,
     openEditor,
     repl(line){ term.write(line + '\r\n'); processLine(line); },
-    closeEditor(){ if(editor) program=editor.getValue();
+    closeEditor(){ if (!editorOpen) return;
       document.getElementById('editor-overlay').classList.remove('open');
       editorOpen=false; term.focus(); term.write('\r\n\x1b[2m[editor closed]\x1b[0m'); prompt(); },
-    async runFromEditor(){ if(editor) program=editor.getValue();
+    async runFromEditor(){ if (running){ term.write("\r\na program is running"); return; }
       document.getElementById('editor-overlay').classList.remove('open'); editorOpen=false;
       term.focus(); term.write('\r\n\x1b[90m--- run ---\x1b[0m\r\n'); await runCode(program); prompt(); },
-    async runProgram(){ term.write('\r\n\x1b[90m--- run ---\x1b[0m\r\n'); await runCode(program); prompt(); },
+    async runProgram(){ if (running){ term.write("\r\na program is running"); return; }
+      term.write('\r\n\x1b[90m--- run ---\x1b[0m\r\n'); await runCode(program); prompt(); },
     clearTerm(){ term.clear(); prompt(); },
     openFile(){ document.getElementById('fileopen').click(); },
-    saveFile(){ const code = editor?editor.getValue():program;
+    saveFile(){ const code = program;
       const blob = new Blob([code], {type:'text/plain'});
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
       a.download='program.jdb'; a.click(); URL.revokeObjectURL(a.href); }
@@ -714,7 +875,7 @@ const ide = (function(){
   document.getElementById('fileopen').addEventListener('change', function(ev){
     const f=ev.target.files[0]; if(!f) return;
     const r=new FileReader();
-    r.onload=()=>{ program=r.result; if(editor) editor.setValue(program); };
+    r.onload=()=>{ program=r.result; if(editor) editor.setValue(program); emit("program", {src:program, path:''}); };
     r.readAsText(f); ev.target.value='';
   });
   return api;

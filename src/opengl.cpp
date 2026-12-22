@@ -7,6 +7,7 @@
 #include <SDL3_image/SDL_image.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "wasm_host.h"
 #endif
 
 #define NOMINMAX
@@ -230,6 +231,14 @@ static void destroy_gl_window() {
     }
     g_gl_funcs_loaded = false;
 }
+
+#ifdef __EMSCRIPTEN__
+// Closes the window a program left open. The canvas belongs to the page, and
+// the next SCREEN could not use it while this context holds it.
+void gl_shutdown() {
+    if (g_gl_window) destroy_gl_window();
+}
+#endif
 
 static void require_window(const char* fn) {
     if (!g_gl_window || !g_gl_context)
@@ -481,6 +490,11 @@ void register_opengl_builtins(VM& vm) {
             gfx_push_event(ev);
         }
         SDL_GL_SwapWindow(g_gl_window);
+#ifdef __EMSCRIPTEN__
+        // The frame is complete here, so a loop that never sleeps gives the
+        // page its turn between two frames.
+        wasm_turn_after(30);
+#endif
         return Value::make_none();
     });
 

@@ -67,6 +67,15 @@ sqlite3_stmt* prepare_or_throw(int64_t h, const std::string& sql) {
 
 }  // namespace
 
+#ifdef __EMSCRIPTEN__
+// Closes what the last program left open; a handle number stays unused then.
+void sql_close_all() {
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (auto& entry : g_dbs) sqlite3_close_v2(entry.second);
+    g_dbs.clear();
+}
+#endif
+
 void register_sql_builtins(VM& vm) {
     vm.register_native("SQL.OPEN", 1, 1, [](const std::vector<Value>& args) -> Value {
         std::string path = args[0].to_string();

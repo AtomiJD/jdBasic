@@ -39,12 +39,21 @@ EM_ASYNC_JS(char*, jdb_fetch_run,
             opts.body = UTF8ToString(body);
             opts.headers = { 'Content-Type': UTF8ToString(ctype) };
         }
-        if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout)
-            opts.signal = AbortSignal.timeout(15000);
-        const resp = await fetch(UTF8ToString(url), opts);
+        // The page calls Module.jdbAbort when the visitor stops the program.
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort('no answer within 15 seconds'), 15000);
+        Module.jdbAbort = () => ctl.abort('stopped');
+        opts.signal = ctl.signal;
+        let resp, text;
+        try {
+            resp = await fetch(UTF8ToString(url), opts);
+            text = await resp.text();
+        } finally {
+            clearTimeout(timer);
+            Module.jdbAbort = null;
+        }
         Module.jdbHttpStatus = resp.status;
         Module.jdbHttpError = '';
-        const text = await resp.text();
         const n = lengthBytesUTF8(text) + 1;
         const p = _malloc(n);
         stringToUTF8(text, p, n);

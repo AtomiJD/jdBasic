@@ -14,6 +14,7 @@
 #include <SDL_mixer.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "wasm_host.h"
 #endif
 #include <cmath>
 #include <map>
@@ -996,7 +997,7 @@ void register_graphics_builtins(VM& vm) {
         // Hand a turn to the browser so it composites the freshly presented
         // frame to the canvas. A tight draw/SCREENFLIP loop with no SLEEP would
         // otherwise never let the page paint or deliver input.
-        emscripten_sleep(0);
+        wasm_sleep(0);
 #endif
 #ifdef IMGUI
         gui_new_frame();
@@ -1819,8 +1820,8 @@ void register_graphics_builtins(VM& vm) {
     vm.register_native("GFX.DELAY", 1, 1, [](const std::vector<Value>& args) -> Value {
 #ifdef __EMSCRIPTEN__
         // SDL_Delay busy-waits without handing control back to the browser;
-        // emscripten_sleep yields so the page composites and stays responsive.
-        emscripten_sleep((unsigned)args[0].to_int());
+        // wasm_wait yields so the page composites and stays responsive.
+        wasm_wait((int)args[0].to_int());
 #else
         SDL_Delay((Uint32)args[0].to_int());
 #endif
@@ -1913,6 +1914,15 @@ void register_graphics_builtins(VM& vm) {
 
         float tex_w, tex_h;
         SDL_GetTextureSize(ts_it->second, &tex_w, &tex_h);
+
+        // TILEMAP.DRAW divides by the number of tiles in a row of the image.
+        if (tw < 1 || th < 1)
+            throw jdError(ErrCode::RUNTIME_ERROR, "TILEMAP.CREATE: a tile is at least 1 x 1 pixels, not " +
+                std::to_string(tw) + " x " + std::to_string(th));
+        if (tex_w < (float)tw || tex_h < (float)th)
+            throw jdError(ErrCode::RUNTIME_ERROR, "TILEMAP.CREATE: the tileset image (" +
+                std::to_string((int)tex_w) + " x " + std::to_string((int)tex_h) + ") is smaller than one tile (" +
+                std::to_string(tw) + " x " + std::to_string(th) + ")");
 
         Tilemap tm;
         tm.tileset_id = ts_id;

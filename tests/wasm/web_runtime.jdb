@@ -1,0 +1,236 @@
+' Checks what the runtime of the web page promises: Stop, a clean Run, the
+' decoding of text, the position of an error.
+'   jdBasic tests/wasm/web_runtime.jdb [address]
+' Start tools/web_serve.jdb first. Run from the repository root.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+IF LEN(cli) > 1 THEN base$ = cli[1]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM q$ AS STRING = CHR$(34)
+DIM blanks$ AS STRING = CHR$(32)
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+FUNC Screen$(p AS MAP)
+    RETURN "" + CDP.JS(p, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n')")
+ENDFUNC
+
+FUNC Shows(p AS MAP, txt$) AS BOOLEAN
+    RETURN INSTR(Screen$(p), txt$) >= 0
+ENDFUNC
+
+' How often a text stands on the terminal.
+FUNC Times(p AS MAP, txt$) AS INTEGER
+    RETURN LEN(SPLIT(Screen$(p), txt$)) - 1
+ENDFUNC
+
+SUB Repl(p AS MAP, code$)
+    CDP.JS(p, "void ide.repl(" + JSON.STRINGIFY$(code$) + ")")
+    SLEEP 60
+    CDP.WAIT_JS(p, "!ide.running", 5000)
+    SLEEP 60
+ENDSUB
+
+' Starts a program from a timer, so that the call comes back at once.
+SUB Launch(p AS MAP, code$)
+    CDP.JS(p, "ide.term.reset(); window.errs=[]; window.begun=false; ide.setProgram(" + JSON.STRINGIFY$(code$) + ", '/check.jdb'); setTimeout(()=>ide.runProgram(),0); 0")
+    CDP.WAIT_JS(p, "begun", 3000)
+ENDSUB
+
+SUB RunIt(p AS MAP, code$)
+    Launch(p, code$)
+    CDP.WAIT_JS(p, "!ide.running", 8000)
+    SLEEP 60
+ENDSUB
+
+' Runs a program that never ends, stops it, and checks that it says so once,
+' reports no error, and leaves a prompt and a Run that work.
+SUB StopCheck(p AS MAP, what$, code$, break_line AS INTEGER, how$ = "void ide.stop()")
+    Launch(p, code$)
+    SLEEP 250
+    DIM ran AS BOOLEAN = CDP.JS(p, "ide.running")
+    DIM began AS DOUBLE = TICK()
+    CDP.JS(p, how$)
+    DIM ended AS BOOLEAN = CDP.WAIT_JS(p, "!ide.running", 4000)
+    DIM took AS DOUBLE = TICK() - began
+    SLEEP 60
+    DIM said AS INTEGER = Times(p, "Break at line ")
+    DIM right_line AS BOOLEAN = break_line = 0 ORELSE Shows(p, "Break at line " + break_line)
+    DIM clean AS BOOLEAN = NOT Shows(p, "Error") ANDALSO NOT Shows(p, "CAUGHT") ANDALSO CDP.JS(p, "errs.length") = 0
+    Check(what$ + " stops (" + INT(took) + " ms)", ran ANDALSO ended ANDALSO took < 1500)
+    Check(what$ + " says where, once, without an error", said = 1 ANDALSO right_line ANDALSO clean)
+    IF said <> 1 ORELSE NOT right_line ORELSE NOT clean THEN PRINT TRIM$(Screen$(p))
+    Repl(p, "PRINT 6*7")
+    DIM line_ok AS BOOLEAN = Shows(p, nl$ + "42")
+    RunIt(p, "PRINT " + q$ + "again" + q$)
+    Check(what$ + ": prompt and Run work after it", line_ok ANDALSO Shows(p, nl$ + "again"))
+ENDSUB
+
+FUNC Lines$(parts AS ARRAY)
+    RETURN JOIN(parts, nl$)
+ENDFUNC
+
+DIM page AS MAP = CDP.LAUNCH(base$, {"width": 1280, "height": 800})
+TRY
+    Check("runtime starts", CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready'", 30000))
+    CDP.WAIT_JS(page, "!!ide.editor", 15000)
+    CDP.JS(page, "window.errs=[]; ide.on('run-error', e=>errs.push(e)); ide.on('run-start', ()=>{ window.begun=true; }); 0")
+
+    ' ---- Stop ----
+    StopCheck(page, "tight loop", Lines$(["X=0", "DO", "X=1", "LOOP"]), 0)
+    StopCheck(page, "one-line loop", "DO:X=1:LOOP", 1)
+    StopCheck(page, "SLEEP", Lines$(["PRINT 1", "SLEEP 60000"]), 2)
+    StopCheck(page, "INPUT", Lines$(["PRINT 1", "INPUT " + q$ + "name? " + q$ + "; a$", "PRINT a$"]), 2)
+    StopCheck(page, "WAITKEY$", Lines$(["k$ = WAITKEY$()", "PRINT k$"]), 1)
+    StopCheck(page, "SCREENFLIP loop", Lines$(["SCREEN 320, 200", "DO", "CLS 0,0,0", "SCREENFLIP", "LOOP"]), 0)
+    StopCheck(page, "WAITKEY$ with a SCREEN", Lines$(["SCREEN 320, 200", "SCREENFLIP", "k$ = WAITKEY$()"]), 3)
+    StopCheck(page, "GFX.DELAY", Lines$(["SCREEN 320, 200", "GFX.DELAY 60000"]), 0)
+    StopCheck(page, "SELECT with a function", Lines$(["FUNC Slow(n)", "s = 0", "FOR i = 1 TO 3000", "s = s + i", "NEXT i", "RETURN s", "ENDFUNC", "r = SELECT(Slow@, IOTA(100000))"]), 0)
+    StopCheck(page, "callback in a TRY", Lines$(["FUNC Slow(n)", "DO", "n = n + 1", "LOOP", "RETURN n", "ENDFUNC", "TRY", "r = SELECT(Slow@, IOTA(2000))", "CATCH", "PRINT " + q$ + "CAUGHT" + q$, "ENDTRY", "PRINT " + q$ + "CAUGHT" + q$]), 0)
+    StopCheck(page, "EXECUTE", Lines$(["DO", "EXECUTE " + q$ + "FOR i = 1 TO 1000: x = i: NEXT i" + q$, "LOOP"]), 0)
+    StopCheck(page, "event handler", Lines$(["SUB Hear(e)", "DO", "x = 1", "LOOP", "ENDSUB", "ON " + q$ + "GO" + q$ + " CALL Hear", "RAISEEVENT " + q$ + "GO" + q$ + ", 1"]), 0)
+    StopCheck(page, "output capture", Lines$(["OUTPUT.CAPTURE_BEGIN", "DO", "x = 1", "LOOP"]), 0)
+    StopCheck(page, "Ctrl+C", Lines$(["DO", "x = 1", "LOOP"]), 0, "ide.term.input(String.fromCharCode(3)); 0")
+    StopCheck(page, "Ctrl+C in INPUT", "INPUT a$", 1, "ide.term.input(String.fromCharCode(3)); 0")
+    Check("stop without a program does nothing", CDP.JS(page, "ide.stop(); ide.running") = FALSE)
+
+    ' ---- a yield in a nested run does not disturb the result ----
+    RunIt(page, Lines$(["FUNC Adder(n)", "s = 0", "FOR i = 1 TO 60000", "s = s + n", "NEXT i", "RETURN s", "ENDFUNC", "r = SELECT(Adder@, IOTA(20))", "PRINT " + q$ + "sum " + q$ + "; SUM(r)"]))
+    Check("a long callback gives the right result", Shows(page, "sum 12600000"))
+    RunIt(page, Lines$(["FUNC Deep(n)", "IF n = 0 THEN", "FOR i = 1 TO 300000: x = i: NEXT i", "RETURN 1", "ENDIF", "r = SELECT(LAMBDA k -> Deep(k), [n - 1])", "RETURN r[0] + 1", "ENDFUNC", "PRINT " + q$ + "deep " + q$ + "; Deep(100)"]))
+    Check("100 callbacks deep", Shows(page, "deep 101"))
+
+    ' ---- a tile set smaller than a tile ----
+    RunIt(page, Lines$(["SCREEN 64, 64", "img = GFX.NEWTARGET(8, 8, FALSE)", "TRY", "TILEMAP.CREATE " + q$ + "m" + q$ + ", img, [[1, 2]], 16, 16", "PRINT " + q$ + "made" + q$, "CATCH", "PRINT " + q$ + "told: " + q$ + "; ERRMSG$", "ENDTRY", "TRY", "TILEMAP.CREATE " + q$ + "m" + q$ + ", img, [[1, 2]], 0, 8", "CATCH", "PRINT " + q$ + "zero: " + q$ + "; ERRMSG$", "ENDTRY", "TILEMAP.CREATE " + q$ + "m" + q$ + ", img, [[1, 1]], 8, 8", "TILEMAP.DRAW " + q$ + "m" + q$, "PRINT " + q$ + "drawn" + q$]))
+    Check("TILEMAP.CREATE refuses an image smaller than a tile", Shows(page, "told: TILEMAP.CREATE") ANDALSO Shows(page, "zero: TILEMAP.CREATE") ANDALSO Shows(page, "drawn") ANDALSO NOT Shows(page, "made"))
+
+    ' ---- LOAD, DIR, CD, SAVE, NEW at the prompt ----
+    CDP.JS(page, "window.progs=[]; ide.on('program', p=>progs.push(p.path)); try{ide.fs.mkdir('/tmp/desk');}catch(e){} ide.cwd='/tmp/desk'; ide.term.reset(); 0")
+    Repl(page, "LOAD " + q$ + "music/trance_live" + q$)
+    Check("LOAD finds a song from another folder", CDP.JS(page, "progs.join()==='/music/trance_live.jdb'"))
+    Repl(page, "DIR music")
+    Check("DIR finds the folder", Shows(page, "house_rooftop.jdb"))
+    Repl(page, "SAVE " + q$ + "mine" + q$)
+    Check("SAVE writes into the current folder", CDP.JS(page, "progs[1]==='/tmp/desk/mine.jdb' && ide.fs.readFile('/tmp/desk/mine.jdb').length>0"))
+    Repl(page, "NEW")
+    Check("NEW tells the page", CDP.JS(page, "progs.length===3 && progs[2]==='' && ide.program===''"))
+    Repl(page, "CD lessons")
+    Check("CD finds the folder", CDP.JS(page, "ide.cwd==='/lessons'"))
+    CDP.JS(page, "ide.cwd='/'; 0")
+
+    ' ---- the editor and the prompt ----
+    CDP.WAIT_JS(page, "!!ide.editor", 15000)
+    CDP.JS(page, "ide.term.reset(); ide.setProgram('PRINT 1'); ide.editor.setValue('PRINT 1234'); 0")
+    Repl(page, "LIST")
+    Check("LIST shows the text of the editor", Shows(page, "PRINT 1234"))
+    Repl(page, "EDIT")
+    Check("EDIT goes to the editor", CDP.JS(page, "ide.editor.hasTextFocus()") ANDALSO NOT Shows(page, "[editor closed]"))
+    Launch(page, Lines$(["SCREEN 200, 100", "SCREENFLIP", "INPUT " + q$ + "who? " + q$ + "; w$", "PRINT " + q$ + "it is " + q$ + "; w$"]))
+    CDP.WAIT_JS(page, "document.activeElement.closest('#term')!==null", 3000)
+    SLEEP 200
+    CDP.CMD(page, "Input.insertText", {"text": "Kim"})
+    CDP.KEY(page, "Enter")
+    CDP.WAIT_JS(page, "!ide.running", 3000)
+    SLEEP 60
+    Check("INPUT with a SCREEN takes the keys", Shows(page, "it is Kim"))
+    CDP.JS(page, "void ide.stop()")
+    CDP.WAIT_JS(page, "!ide.running", 3000)
+
+    RunIt(page, Lines$(["SCREEN 200, 100", "SCREENFLIP", "GUI.BEGIN " + q$ + "w" + q$, "GUI.END", "SCREENFLIP"]))
+    Check("ImGui leaves no file", CDP.JS(page, "!ide.fs.analyzePath(ide.fs.cwd()+'/imgui.ini').exists && !ide.fs.analyzePath('/imgui.ini').exists"))
+
+    ' ---- clean Run ----
+    RunIt(page, Lines$(["TYPE Pt", "x AS INTEGER", "ENDTYPE", "FUNC Old()", "RETURN 5", "ENDFUNC", "kept = 99", "PRINT kept"]))
+    Repl(page, "PRINT " + q$ + "kept=" + q$ + "; kept; Old()")
+    Check("the prompt sees the last run", Shows(page, "kept=995"))
+    Repl(page, "mine = 7")
+    Repl(page, "PRINT " + q$ + "mine=" + q$ + "; mine")
+    Check("the prompt keeps its own state", Shows(page, "mine=7"))
+    RunIt(page, "PRINT " + q$ + "[" + q$ + "; TYPEOF(kept); " + q$ + "]" + q$)
+    Check("a Run starts without the old variables", NOT Shows(page, "[INTEGER]"))
+    RunIt(page, "PRINT Old()")
+    Check("a Run starts without the old functions", Shows(page, "Error"))
+    DIM db$ AS STRING = Lines$(["h = SQL.OPEN(" + q$ + "/tmp/w.db" + q$ + ")", "SQL.EXEC(h, " + q$ + "CREATE TABLE IF NOT EXISTS t(a)" + q$ + ")", "SQL.EXEC(h, " + q$ + "INSERT INTO t VALUES(1)" + q$ + ")", "PRINT " + q$ + "rows " + q$ + "; LEN(SQL.QUERY(h, " + q$ + "SELECT * FROM t" + q$ + "))"])
+    RunIt(page, db$)
+    RunIt(page, db$)
+    Check("a database left open", Shows(page, "rows 2"))
+    DIM snd$ AS STRING = Lines$(["SOUND.INIT", "SOUND.VOICE 0, " + q$ + "SINE" + q$ + ", 0.01, 0.1, 0.5, 0.2", "SOUND.PLAY 0, 440", "SCREEN 200, 100", "SCREENFLIP", "PRINT " + q$ + "played" + q$])
+    RunIt(page, snd$)
+    RunIt(page, snd$)
+    Check("a sound left playing", Shows(page, nl$ + "played"))
+    CDP.JS(page, "ide.term.reset(); (async()=>{await ide.runCode('zz=5'); await ide.runCode('PRINT " + q$ + "zz=" + q$ + ";zz','/',true); await ide.runCode('PRINT " + q$ + "yy=" + q$ + ";zz');})(); 0")
+    SLEEP 400
+    Check("runCode keeps the state only when asked", Shows(page, "zz=5") ANDALSO NOT Shows(page, "yy=5"))
+
+    ' ---- text ----
+    DIM word$ AS STRING = "Gr" + CHR$(195) + CHR$(188) + CHR$(195) + CHR$(159) + "e " + CHR$(226) + CHR$(130) + CHR$(172) + " " + CHR$(240) + CHR$(159) + CHR$(152) + CHR$(128)
+    RunIt(page, "PRINT " + q$ + "<" + word$ + ">" + q$)
+    Check("UTF-8 text", Shows(page, "<" + word$ + ">"))
+    RunIt(page, Lines$(["PRINT " + q$ + "<" + q$ + "; CHR$(195); CHR$(164); " + q$ + ">" + q$, "PRINT CHR$(200); CHR$(201); " + q$ + "|" + q$ + "; CHR$(226); " + q$ + "x" + q$]))
+    Check("a sequence split over two writes", Shows(page, "<" + CHR$(195) + CHR$(164) + ">"))
+    Check("single bytes are glyphs", Shows(page, CHR$(195) + CHR$(136) + CHR$(195) + CHR$(137) + "|" + CHR$(195) + CHR$(162) + "x"))
+    Launch(page, Lines$(["PRINT CHR$(200);", "SLEEP 2000"]))
+    SLEEP 400
+    Check("a last single byte does not wait for the next one", Shows(page, CHR$(195) + CHR$(136)) ANDALSO CDP.JS(page, "ide.running"))
+    CDP.JS(page, "void ide.stop()")
+    CDP.WAIT_JS(page, "!ide.running", 3000)
+    Launch(page, Lines$(["INPUT a$", "PRINT " + q$ + "<" + q$ + "; a$; " + q$ + ">" + q$ + "; LENW(a$)"]))
+    SLEEP 200
+    CDP.JS(page, "ide.term.input(" + JSON.STRINGIFY$(word$) + "+String.fromCharCode(13)); 0")
+    CDP.WAIT_JS(page, "!ide.running", 3000)
+    SLEEP 60
+    Check("INPUT with umlauts", Shows(page, "<" + word$ + ">9"))
+
+    ' ---- errors ----
+    RunIt(page, Lines$(["PRINT 1", "PRINT 2", "x = [1,2]", "PRINT x[9]"]))
+    Check("a runtime error has its line", CDP.JS(page, "errs.length===1 && errs[0].line===4 && errs[0].file==='' && errs[0].message.length>5"))
+    RunIt(page, Lines$(["PRINT 1", "FOR = 3"]))
+    Check("a syntax error has its line", CDP.JS(page, "errs.length===1 && errs[0].line===2"))
+    CDP.JS(page, "ide.fs.writeFile('/badmod.jdb','EXPORT MODULE BADMOD\nEXPORT FUNC F(n)\nx=[1]\nRETURN x[n]\nENDFUNC\n'); 0")
+    RunIt(page, Lines$(["IMPORT BADMOD", "PRINT BADMOD.F(5)"]))
+    Check("an error in a module names the file", CDP.JS(page, "errs.length===1 && errs[0].line===4 && /badmod/i.test(errs[0].file)"))
+    CDP.JS(page, "ide.fs.writeFile('/badtext.jdb','EXPORT MODULE BADTEXT\n\nEXPORT FUNC F(n)\nx=[1\nENDFUNC\n'); 0")
+    RunIt(page, Lines$(["IMPORT BADTEXT", "PRINT 1"]))
+    Check("a syntax error in a module names the file", CDP.JS(page, "errs.length===1 && errs[0].line===4 && /badtext/i.test(errs[0].file)"))
+    Check("check names the file as well", CDP.JS(page, "(r=>r.length===1 && r[0].line===4 && /badtext/i.test(r[0].file))(ide.check('IMPORT BADTEXT'))"))
+    Repl(page, "FOR = 3")
+    Check("a line at the prompt marks nothing", CDP.JS(page, "errs.length===1"))
+    CDP.JS(page, "ide.term.reset(); 0")
+    Check("check finds the line", CDP.JS(page, "(r=>r.length===1 && r[0].line===3 && r[0].message.length>5)(ide.check('PRINT 1\nPRINT 2\nIF THEN\n'))"))
+    Check("check accepts a good program", CDP.JS(page, "ide.check('IMPORT BADMOD\nPRINT BADMOD.F(0)').length===0"))
+    Check("check prints nothing", CDP.JS(page, "ide.term.buffer.active.getLine(0).translateToString(true)===''"))
+    CDP.JS(page, "void ide.check('kept = 1234')")
+    Repl(page, "PRINT " + q$ + "k:" + q$ + "; kept")
+    Check("check runs nothing", NOT Shows(page, "k:1234"))
+
+    ' ---- a failure of the runtime itself leaves a page that works ----
+    CDP.JS(page, "window.keepTurn=ide.module.jdbPollKey; ide.module.jdbPollKey=()=>{ throw new Error('made up'); }; 0")
+    RunIt(page, "k$ = WAITKEY$()")
+    CDP.JS(page, "ide.module.jdbPollKey=keepTurn; 0")
+    Check("a failure of the runtime is told", Shows(page, "made up") ANDALSO CDP.JS(page, "errs.length===1"))
+    RunIt(page, "PRINT " + q$ + "alive" + q$)
+    Check("the next Run works", Shows(page, nl$ + "alive"))
+
+    ' ---- a program from a link asks before it takes the clipboard ----
+    CDP.NAVIGATE(page, base$ + "?prog=http://127.0.0.1:9/x.jdb")
+    CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.fs", 30000)
+    CDP.JS(page, "window.copied=0; document.execCommand=()=>{copied++;return true}; if(navigator.clipboard) navigator.clipboard.writeText=()=>{copied++;return Promise.resolve()}; ide.fs.writeFile('/clipboard_set.txt','secret text'); 0")
+    Check("the visitor is asked", CDP.WAIT_JS(page, "(n=>!!n && !n.hidden && n.textContent.includes('secret text'))(document.getElementById('store-note'))", 3000))
+    Check("nothing is copied before the answer", CDP.JS(page, "copied===0"))
+    CDP.JS(page, "[...document.querySelectorAll('#store-note button')].find(b=>b.textContent==='Allow').click(); 0")
+    Check("Allow copies", CDP.WAIT_JS(page, "copied===1", 2000))
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
