@@ -13,9 +13,11 @@ wraps itself in a function and adds at most one name to `window`.
 | `ide.fs` | the runtime's file system (Emscripten `FS`), `null` before `ready` |
 | `ide.module`, `ide.term`, `ide.editor` | runtime, xterm, Monaco editor |
 | `ide.program`, `ide.setProgram(src, path)` | the program that Run starts; `path` sets the folder it runs in |
-| `ide.runCode(code, dir)` | runs code, resolves at its end; refused while one runs |
+| `ide.runCode(code, dir, keep = false)` | runs code, resolves at its end; refused while one runs. Starts clean; with `keep` the variables of the last run stay, as at the prompt |
+| `ide.cwd` | the folder of the prompt |
+| `ide.check(src, dir)` | `[{message, line, file}]` without running anything, one error at most; `[]` while a program runs |
 | `ide.running` | a program runs |
-| `ide.stop()` | ends the running program (lane A) |
+| `ide.stop()` | ends the running program; the promise resolves when it has ended |
 
 | Event | Data |
 |---|---|

@@ -1,12 +1,14 @@
-' Serves the folder wasm/ for work on the web page.
-'   jdBasic tools/web_serve.jdb [port]     (8190 when left out)
+' Serves the web page for work on it, or dist/live as the server will show it.
+'   jdBasic tools/web_serve.jdb [port] [folder]     (8190 and wasm when left out)
 ' Run from the repository root, then open http://127.0.0.1:8190/
 OPTION "EXPLICIT"
 
 DIM cli = OS.ARGS()
 DIM port AS INTEGER = 8190
 IF LEN(cli) > 1 THEN port = VAL(cli[1])
-DIM root$ AS STRING = PATH.ABS$("wasm")
+DIM root$ AS STRING = "wasm"
+IF LEN(cli) > 2 THEN root$ = cli[2]
+root$ = PATH.ABS$(root$)
 DIM kinds = {".html": "text/html; charset=utf-8", ".js": "application/javascript", ".wasm": "application/wasm", ".css": "text/css", ".jdb": "text/plain; charset=utf-8", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf", ".png": "image/png"}
 
 FUNC Reply(status AS INTEGER, body$ AS STRING, kind$ AS STRING)

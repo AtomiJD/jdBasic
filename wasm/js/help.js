@@ -25,14 +25,14 @@ const help = (function(){
   const byId = new Map();
   // A failed load is tried again by the next call.
   function load(){
-    return loading = loading || fetch('help/index.json').then(r=>{ if (!r.ok) throw new Error(r.status); return r.json(); }).then(d=>{
+    return loading = loading || fetch('help/index.json', {cache:'no-cache'}).then(r=>{ if (!r.ok) throw new Error(r.status); return r.json(); }).then(d=>{
       for (const s of d.sections){ s.kids = []; byId.set(s.id, s); }
       for (const s of d.sections) if (byId.has(s.parent)) byId.get(s.parent).kids.push(s);
       return index = d;
     }).catch(e=>{ loading = null; throw e; });
   }
   function loadTexts(){
-    return textLoading = textLoading || fetch('help/text.json').then(r=>{ if (!r.ok) throw new Error(r.status); return r.json(); }).then(d=>{
+    return textLoading = textLoading || fetch('help/text.json', {cache:'no-cache'}).then(r=>{ if (!r.ok) throw new Error(r.status); return r.json(); }).then(d=>{
       delete d['']; return texts = Object.entries(d).map(([id, t])=> ({ id, t, low:t.toLowerCase() }));
     }).catch(e=>{ textLoading = null; throw e; });
   }
@@ -70,7 +70,7 @@ const help = (function(){
     try {
       await load();
       if (p.view === 'page'){
-        const r = await fetch('help/s/' + encodeURIComponent(byId.get(p.id).page || p.id) + '.html');
+        const r = await fetch('help/s/' + encodeURIComponent(byId.get(p.id).page || p.id) + '.html', {cache:'no-cache'});
         if (!r.ok) throw new Error(r.status);
         html = await r.text();
       }

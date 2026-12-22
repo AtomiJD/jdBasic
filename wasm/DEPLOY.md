@@ -1,9 +1,19 @@
-# jdBasic Web IDE: deploy bundle
+# jdBasic Web IDE: from the build to the web server
 
-`wasm/` is a self-contained static site. Upload its contents to any web host
-(or `python3 -m http.server`) and open `index.html`. It needs no build step, no CDN
-and no server-side code; the files are all static. The host only needs to send the
-correct MIME type for `.wasm` (`application/wasm`); most do.
+The page is static: no build step on the server, no CDN, no server-side code.
+
+## Putting it online
+
+1. `jdBasic tools/web_pack.jdb` from the repository root fills `dist/live` and
+   lists what is new or changed since the last upload.
+2. Rename the present folder on the server, so there is a way back.
+3. Copy the content of `dist/live` there, `index.html` last.
+4. `jdBasic tools/web_pack.jdb --uploaded` notes the state for the next list.
+
+`jdbasic.wasm.pack` is the runtime packed with gzip; the page unpacks it, so the
+server needs no setting. `jdbasic.wasm` stays beside it for browsers that cannot.
+To look at the result first: `jdBasic tools/web_serve.jdb 8190 dist/live`.
+The tests are `tests/wasm/web_*.jdb`, each takes the address.
 
 ## Files
 
@@ -27,10 +37,8 @@ Generated / vendored, NOT in git (see `.gitignore`); assemble these before deplo
 
        OPENGL=1 ./build_wasm.sh   # emits build_wasm/jdbasic.{js,wasm}; OPENGL=1 adds SCENE
 
-   Copy `jdbasic.js` and `jdbasic.wasm` into `wasm/`, and set the build number
-   as the mark in `index.html` (`jdbasic.js?v=b133` and the `locateFile` line
-   in `createJdBasic`), so a browser that has the old page cached loads the new
-   `.js` and `.wasm` together.
+   Copy `jdbasic.js` and `jdbasic.wasm` into `wasm/`. The marks after `?v=` in
+   `index.html` are set by `tools/web_pack.jdb`.
 
 2. Vendor the front-end libs:
 
