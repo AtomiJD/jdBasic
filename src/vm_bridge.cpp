@@ -413,8 +413,8 @@ JDRT_API void jdrt_exec_yield_end(int depth) {
 // handler they close after the graphics driver has gone.
 JDRT_API void jdrt_close_devices(void) {
 #ifdef OPENGL
-    scene::close_hidden_context();
     opengl_shutdown();
+    scene::close_hidden_context();
 #endif
 #ifdef GFX
     sound_shutdown();

@@ -1,7 +1,7 @@
-' A compiled program that draws with SCENE.SNAPSHOT and opens no window ends
-' with the exit code it asks for: 0 at its end, the number of END, 1 for an
-' error nobody catches. The test compiles the three programs and reads the
-' exit code of each; it needs a build with OPENGL.
+' A compiled program that draws with SCENE.SNAPSHOT before it has a window ends
+' with the exit code it asks for: 0 at its end, also with a GL window opened
+' after the picture, the number of END, 1 for an error nobody catches. The test
+' compiles the programs and reads the exit code of each; it needs OPENGL.
 
 OPTION "EXPLICIT"
 
@@ -28,9 +28,8 @@ SUB CheckExit(work$ AS STRING, name$ AS STRING, last$ AS STRING, want AS INTEGER
     DIM nl$ AS STRING = CHR$(10)
     DIM q$ AS STRING = CHR$(34)
     DIM source_path$ AS STRING = work$ + "/" + name$ + ".jdb"
-    DIM exe_path$ AS STRING = work$ + "/" + name$
+    DIM exe_path$ AS STRING = work$ + "/" + name$ + ".exe"
     DIM shot_path$ AS STRING = work$ + "/" + name$ + ".png"
-    IF OS.GETOS$() = "WINDOWS" THEN exe_path$ = exe_path$ + ".exe"
     DIM body$ AS STRING = "DIM world AS INTEGER = SCENE.CREATE(" + q$ + "scene" + q$ + ")" + nl$
     body$ = body$ + "DIM eye AS INTEGER = SCENE.CREATE(" + q$ + "perspective" + q$ + ")" + nl$
     body$ = body$ + "SCENE.SNAPSHOT(world, eye, " + q$ + REPLACE$(shot_path$, "\", "/") + q$ + ", 64, 48)" + nl$
@@ -57,6 +56,7 @@ ELSE
     CheckExit(work$, "to_its_end", "PRINT 1", 0, "a program that runs to its end")
     CheckExit(work$, "with_end", "END 7", 7, "a program that says END 7")
     CheckExit(work$, "with_throw", "THROW " + CHR$(34) + "stop" + CHR$(34), 1, "a program that ends by an error")
+    CheckExit(work$, "then_window", "GL.WINDOW(64, 48)", 0, "a program that opens a GL window after the picture")
 ENDIF
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
