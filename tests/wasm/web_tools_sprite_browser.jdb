@@ -1,0 +1,507 @@
+' Opens the sprite editor in a browser without a window, works in it with the
+' mouse, saves, and reads the saved files back; then the walking example.
+'   jdBasic tests/wasm/web_tools_sprite_browser.jdb [address] [folder for pictures] [part]
+' part is draw, motion, files or small; without it all of them run, one after
+' the other. The programs are taken from wasm/programs, not from the build.
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+DIM part$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+IF LEN(cli) > 3 THEN part$ = cli[3]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+CONST SIDE_X = 692
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' What the terminal shows, its rows joined.
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+' Puts a program of this checkout over the one of the build and starts it.
+FUNC StartSource(path$, web_path$, folder$, screen_w AS INTEGER) AS BOOLEAN
+    CDP.JS(page, "ide.fs.writeFile('" + web_path$ + "', " + JSON.STRINGIFY$(TXTREADER$(path$)) + "), 1")
+    RETURN StartFile(web_path$, folder$, screen_w)
+ENDFUNC
+
+FUNC StartFile(web_path$, folder$, screen_w AS INTEGER) AS BOOLEAN
+    CDP.JS(page, "void ide.runCode(ide.fs.readFile('" + web_path$ + "',{encoding:'utf8'}), '" + folder$ + "')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 15000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 700
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / screen_w]
+    RETURN TRUE
+ENDFUNC
+
+FUNC OpenEditor() AS BOOLEAN
+    RETURN StartSource("wasm/programs/tools/sprite.jdb", "/tools/sprite.jdb", "/tools", 960)
+ENDFUNC
+
+' Mouse at a point of the program's screen; kind$ is Moved, Pressed or Released.
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 45
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 60
+ENDSUB
+
+SUB Drag(x0, y0, x1, y1)
+    DIM k AS INTEGER
+    Mouse("Moved", x0, y0, FALSE)
+    Mouse("Pressed", x0, y0, TRUE)
+    FOR k = 1 TO 4
+        Mouse("Moved", x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4, TRUE)
+    NEXT k
+    Mouse("Released", x1, y1, TRUE)
+    SLEEP 60
+ENDSUB
+
+SUB Hold(name$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileBytes$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "').join()}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileSize(path$) AS INTEGER
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size}catch(e){return -1}})()")
+ENDFUNC
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
+ENDFUNC
+
+' ---- where things are in the editor ----
+
+DIM tool_at = {"Pen": 0, "Eraser": 1, "Line": 2, "Fill": 3, "Rectangle": 4, "Ellipse": 5, "Dither": 6, "Spray": 7, "Lighter": 8, "Darker": 9, "Pick": 10, "Select": 11, "Hand": 12}
+DIM menu_at = {"File": 39, "Edit": 113, "Picture": 187, "Colours": 261, "View": 335}
+DIM tab_at = {"Colour": 723, "Layers": 777, "Frames": 832, "Clips": 881}
+
+SUB Tool(name$)
+    Click(52 + (tool_at{name$} MOD 2) * 96, 50 + INT(tool_at{name$} / 2) * 29)
+ENDSUB
+
+SUB OpenMenu(name$)
+    Click(menu_at{name$}, 15)
+    SLEEP 80
+ENDSUB
+
+' line_no counts from 0.
+SUB Menu(name$, line_no AS INTEGER)
+    OpenMenu(name$)
+    Click(menu_at{name$} + 40, 51 + line_no * 31)
+    SLEEP 120
+ENDSUB
+
+SUB Tab(name$)
+    Click(tab_at{name$}, 315)
+ENDSUB
+
+' The middle of pixel (x, y) of a picture n pixels wide.
+FUNC AtX(x, n)
+    RETURN 206 + (x + 0.5) * 480 / n
+ENDFUNC
+FUNC AtY(y, n)
+    RETURN 32 + (y + 0.5) * 480 / n
+ENDFUNC
+
+' Paints a picture in the page and stores it as a file, a PNG or a JPG: the
+' left half red, the right half blue, with a photo's size.
+SUB MakePicture(path$, kind$, w AS INTEGER, h AS INTEGER)
+    CDP.JS(page, "(async()=>{const c=new OffscreenCanvas(" + STR$(w) + "," + STR$(h) + ");const g=c.getContext('2d');g.fillStyle='#ac3232';g.fillRect(0,0,c.width,c.height);g.fillStyle='#5b6ee1';g.fillRect(c.width/2,0,c.width/2,c.height);const b=await c.convertToBlob({type:'" + kind$ + "',quality:0.95});ide.fs.writeFile('" + path$ + "',new Uint8Array(await b.arrayBuffer()));return 1})()")
+ENDSUB
+
+' ---- reading the results with the browser's own decoders ----
+
+' A PNG as {"w", "h", "px"}: px holds "rrggbb" of each pixel, "" for a
+' transparent one.
+FUNC Decoded(path$) AS VARIANT
+    RETURN JSON.PARSE("" + CDP.JS(page, "(async()=>{try{const m=await createImageBitmap(new Blob([ide.fs.readFile('" + path$ + "')]));const c=new OffscreenCanvas(m.width,m.height);const g=c.getContext('2d');g.drawImage(m,0,0);const d=g.getImageData(0,0,m.width,m.height).data;const px=[];for(let i=0;i<d.length;i+=4)px.push(d[i+3]?[d[i],d[i+1],d[i+2]].map(v=>v.toString(16).padStart(2,'0')).join(''):'');return JSON.stringify({w:m.width,h:m.height,px})}catch(e){return JSON.stringify({w:0,h:0,px:[],error:String(e)})}})()"))
+ENDFUNC
+
+' An animated GIF through ImageDecoder: size, repeats, milliseconds of each
+' frame and its pixel at (x, y).
+FUNC DecodedGif(path$, x AS INTEGER, y AS INTEGER) AS VARIANT
+    RETURN JSON.PARSE("" + CDP.JS(page, "(async()=>{try{const d=new ImageDecoder({data:ide.fs.readFile('" + path$ + "'),type:'image/gif'});await d.tracks.ready;await d.completed;const t=d.tracks.selectedTrack;const out={frames:t.frameCount,loop:t.repetitionCount===Infinity,ms:[],px:[]};for(let i=0;i<t.frameCount;i++){const f=(await d.decode({frameIndex:i})).image;out.w=f.displayWidth;out.h=f.displayHeight;out.ms.push(f.duration/1000);const c=new OffscreenCanvas(out.w,out.h);const g=c.getContext('2d');g.drawImage(f,0,0);const p=g.getImageData(" + STR$(x) + "," + STR$(y) + ",1,1).data;out.px.push(p[3]?[p[0],p[1],p[2]].map(v=>v.toString(16).padStart(2,'0')).join(''):'')}return JSON.stringify(out)}catch(e){return JSON.stringify({frames:0,error:String(e)})}})()"))
+ENDFUNC
+
+FUNC Notes(path$) AS VARIANT
+    DIM txt$ = FileText$(path$)
+    RETURN IIF(txt$ = "", {}, JSON.PARSE(IIF(txt$ = "", "{}", txt$)))
+ENDFUNC
+
+' Presses a point of a dialog w wide and h high.
+SUB InDialog(w AS INTEGER, h AS INTEGER, x, y)
+    Click(INT(446 - w / 2) + x, INT(280 - h / 2) + y)
+    SLEEP 120
+ENDSUB
+
+' Takes sprite.png and its notes away, so that Saved can wait for new ones.
+SUB ForgetSaved()
+    CDP.JS(page, "['png','json'].forEach(e=>{try{ide.fs.unlink('/home/user/sprite.'+e)}catch(x){}}), 1")
+ENDSUB
+
+SUB Saved()
+    IF NOT CDP.WAIT_JS(page, "['png','json'].every(e=>{try{return ide.fs.stat('/home/user/sprite.'+e).size>0}catch(x){return false}})", 5000) THEN THROW "the picture was not saved"
+    SLEEP 150
+ENDSUB
+
+' File, Save as with the name that is offered.
+SUB SaveFirst()
+    ForgetSaved
+    Menu("File", 3)
+    InDialog(380, 145, 58, 74)
+    Saved
+ENDSUB
+
+SUB SaveAgain()
+    ForgetSaved
+    Click(554, 15)
+    Saved
+ENDSUB
+
+SUB TestDraw()
+    Check("the sprite editor opens", OpenEditor())
+    Drag(AtX(0, 16), AtY(0, 16), AtX(8, 16), AtY(8, 16))
+    ' A press that closes a menu, and one on its last line, paint nothing.
+    OpenMenu("Picture")
+    Shot("menu_picture")
+    Click(AtX(12, 16), AtY(12, 16))
+    Menu("View", 0)
+    SaveFirst
+    DIM pic AS VARIANT = Decoded("/home/user/sprite.png")
+    Check("the sheet is saved, 16 x 16", pic{"w"} = 16 ANDALSO pic{"h"} = 16)
+    Check("the pen drew a line of nine", LEN(FILTER(LAMBDA c -> c <> "", pic{"px"})) = 9 ANDALSO pic{"px"}[8 * 16 + 8] = "ac3232")
+    Check("its notes name the frame", Notes("/home/user/sprite.json"){"frame_w"} = 16)
+
+    ' Second colour, filled ellipse, symmetry.
+    Tool("Ellipse")
+    Click(18, 278)
+    Click(SIDE_X + 35, 155)
+    Drag(AtX(10, 16), AtY(1, 16), AtX(14, 16), AtY(5, 16))
+    Click(18, 278)
+    Tool("Pen")
+    Click(52, 298)
+    Click(AtX(1, 16), AtY(14, 16))
+    Click(52, 298)
+    Click(67, 253)
+    Click(67, 253)
+    Click(AtX(4, 16), AtY(11, 16))
+    Click(26, 253)
+    Click(26, 253)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("a filled ellipse in the picked colour", pic{"px"}[3 * 16 + 12] = "000000" ANDALSO pic{"px"}[1 * 16 + 12] = "000000" ANDALSO pic{"px"}[1 * 16 + 10] = "")
+    Check("symmetry paints on both sides", pic{"px"}[14 * 16 + 1] = "000000" ANDALSO pic{"px"}[14 * 16 + 14] = "000000")
+    Check("a brush of three", pic{"px"}[10 * 16 + 3] = "000000" ANDALSO pic{"px"}[12 * 16 + 5] = "000000" ANDALSO pic{"px"}[13 * 16 + 4] = "")
+
+    ' Select the diagonal's start, copy, paste, move.
+    Tool("Select")
+    Drag(AtX(0, 16), AtY(0, 16), AtX(3, 16), AtY(3, 16))
+    Click(52, 253)
+    Click(52, 282)
+    Drag(AtX(1, 16), AtY(1, 16), AtX(1, 16), AtY(6, 16))
+    Shot("select")
+    Click(148, 340)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("copied, pasted and moved", pic{"px"}[0] = "ac3232" ANDALSO pic{"px"}[5 * 16] = "ac3232" ANDALSO pic{"px"}[8 * 16 + 3] = "ac3232")
+    Click(490 - 64, 15)
+    Click(490 - 64, 15)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("undo takes the move and the paste back", pic{"px"}[5 * 16] = "" ANDALSO pic{"px"}[0] = "ac3232")
+
+    ' Zoom in and out again: the middle of the canvas stays the middle.
+    Tool("Pen")
+    Click(171, 331)
+    Drag(446, 272, 446, 272)
+    Shot("zoom")
+    Tool("Hand")
+    Drag(446, 272, 646, 472)
+    Shot("pan")
+    Tool("Pen")
+    Click(100, 331)
+    Click(150, 360)
+    Shot("tiles")
+    Click(150, 360)
+
+    ' Another palette.
+    Menu("Colours", 0)
+    InDialog(380, 385, 100, 34 + 17 * 9)
+    SLEEP 100
+    Shot("palettes")
+    InDialog(380, 385, 58, 296)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("the Game Boy has four colours", LEN(FILTER(LAMBDA c -> c <> "" ANDALSO INSTR("0f380f 306230 8bac0f 9bbc0f", c) < 0, pic{"px"})) = 0 ANDALSO LEN(Notes("/home/user/sprite.json"){"palette"}) = 5)
+    Drag(300, 400, 600, 400)
+    CDP.KEY(page, "Escape")
+    SLEEP 200
+    Shot("close")
+    Check("Esc asks while work is not saved", CDP.JS(page, "ide.running"))
+    InDialog(340, 95, 166, 58)
+    Check("the editor ends", Ended())
+ENDSUB
+
+
+SUB TestMotion()
+    Check("the sprite editor opens", OpenEditor())
+    ' Frame 1 red, frame 2 a copy with a second layer, frame 3 empty.
+    Drag(AtX(2, 16), AtY(2, 16), AtX(13, 16), AtY(2, 16))
+    Tab("Frames")
+    Click(787, 332)
+    Tab("Layers")
+    Click(733, 374)
+    Click(SIDE_X + 35, 155)
+    Drag(AtX(4, 16), AtY(2, 16), AtX(6, 16), AtY(2, 16))
+    Shot("layers")
+    Tab("Frames")
+    Click(723, 332)
+    Click(AtX(8, 16), AtY(8, 16))
+    ' The third frame three times as long.
+    Click(754, 360)
+    Click(754, 360)
+    Click(884, 427)
+    InDialog(380, 185, 66, 34)
+    InDialog(380, 185, 66, 34)
+    Shot("ghosts_dialog")
+    InDialog(380, 185, 58, 144)
+    Shot("ghosts")
+    ' A clip "walk" of all three frames, there and back.
+    Tab("Clips")
+    Click(733, 428)
+    InDialog(440, 380, 100, 59)
+    InDialog(440, 380, 248, 197)
+    Shot("clip_dialog")
+    InDialog(440, 380, 58, 226)
+    Shot("clips")
+    ' And one "jump" of the second frame alone.
+    Click(733, 428)
+    InDialog(440, 380, 165, 59)
+    InDialog(440, 380, 150, 147)
+    InDialog(440, 380, 82, 103)
+    InDialog(440, 380, 58, 226)
+    SaveFirst
+    DIM notes_now AS VARIANT = Notes("/home/user/sprite.json")
+    Check("three frames in the file", notes_now{"frames"} = 3 ANDALSO Decoded("/home/user/sprite.png"){"w"} = 48)
+    Check("the third stays three times as long", JSON.STRINGIFY$({"t": notes_now{"times"}}) = "{""t"":[1,1,3]}")
+    Check("the clip walk plays there and back", notes_now{"clips"}[0]{"name"} = "walk" ANDALSO JOIN(notes_now{"clips"}[0]{"steps"}, " ") = "0 1 2 2 2 1")
+    Check("the clip jump has the second frame", notes_now{"clips"}[1]{"name"} = "jump" ANDALSO JOIN(notes_now{"clips"}[1]{"steps"}, " ") = "1")
+    Check("two layers are kept", LEN(notes_now{"layers"}) = 2)
+    DIM pic AS VARIANT = Decoded("/home/user/sprite.png")
+    Check("the picture shows the upper layer over the lower", pic{"px"}[2 * 48 + 16 + 5] = "000000" ANDALSO pic{"px"}[2 * 48 + 16 + 8] = "ac3232")
+
+    ' GIF of the clip walk, four times as large.
+    Tab("Clips")
+    Click(780, 347)
+    Menu("File", 5)
+    Shot("gif_dialog")
+    InDialog(400, 215, 58, 143)
+    Check("the GIF is written", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/sprite.gif').size>100}catch(e){return false}})()", 15000))
+    DIM movie AS VARIANT = DecodedGif("/home/user/sprite.gif", 5 * 4 + 2, 2 * 4 + 1)
+    Check("GIF: four pictures of 64 x 64, for ever", movie{"frames"} = 4 ANDALSO movie{"w"} = 64 ANDALSO movie{"loop"})
+    Check("GIF: their times", JOIN(movie{"ms"}, " ") = "170 160 500 170")
+    Check("GIF: their pixels, transparent ones too", JOIN(movie{"px"}, "/") = "ac3232/000000//000000")
+
+    ' The program with the picture in it.
+    Menu("File", 6)
+    InDialog(400, 175, 58, 104)
+    SLEEP 300
+    Check("the program is written", INSTR(FileText$("/home/user/sprite.jdb"), "FUNC MakeSprite()") > 0)
+    DIM before AS STRING = FileBytes$("/home/user/sprite.png")
+
+    ' Open the file again and save it: the same bytes.
+    Menu("File", 1)
+    Shot("open")
+    InDialog(380, 280, 58, 215)
+    SLEEP 400
+    SaveAgain
+    Check("opened and saved with the same bytes", before <> "" ANDALSO FileBytes$("/home/user/sprite.png") = before)
+    Check("layers and clips are still there", JSON.STRINGIFY$(Notes("/home/user/sprite.json")) = JSON.STRINGIFY$(notes_now))
+    CDP.KEY(page, "Escape")
+    Check("the editor ends", Ended())
+
+    Check("the program runs by itself", StartFile("/home/user/sprite.jdb", "/home/user", 480))
+    Shot("program")
+    Check("without an error", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Error") < 0)
+    Hold("Escape", 27, 150)
+    Check("and ends with Esc", Ended())
+
+    Check("walk runs with the saved sprite", StartSource("wasm/programs/examples/walk.jdb", "/examples/walk.jdb", "/examples", 800))
+    Hold("ArrowRight", 39, 800)
+    Shot("walk")
+    Hold("ArrowUp", 38, 150)
+    Shot("walk_jump")
+    Mouse("Moved", 700, 300, FALSE)
+    Mouse("Pressed", 700, 300, TRUE)
+    SLEEP 400
+    Mouse("Released", 700, 300, TRUE)
+    Check("walk shows no error", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Error") < 0)
+    Hold("Escape", 27, 150)
+    Check("walk ends with Esc", Ended())
+ENDSUB
+
+SUB TestFiles()
+    Check("walk runs with its own figure", StartSource("wasm/programs/examples/walk.jdb", "/examples/walk.jdb", "/examples", 800))
+    Hold("ArrowRight", 39, 500)
+    Shot("walk_own")
+    Hold("Escape", 27, 150)
+    Check("and ends", Ended())
+    Check("the sprite editor opens after it", OpenEditor())
+    CDP.KEY(page, "Escape")
+    Check("and has taken none of its keys as work", Ended())
+
+    ' A PNG of 160 x 160 whose left half is transparent.
+    CDP.JS(page, "(async()=>{const c=new OffscreenCanvas(160,160);const g=c.getContext('2d');g.fillStyle='#ac3232';g.fillRect(80,0,80,160);const b=await c.convertToBlob({type:'image/png'});ide.fs.writeFile('/home/user/half.png',new Uint8Array(await b.arrayBuffer()));return 1})()")
+    Check("the sprite editor opens", OpenEditor())
+    Menu("File", 4)
+    InDialog(400, 290, 58, 242)
+    SLEEP 1000
+    SaveFirst
+    DIM half AS VARIANT = Decoded("/home/user/sprite.png")
+    Check("an imported PNG keeps its transparent part", half{"px"}[8 * 16 + 3] = "" ANDALSO half{"px"}[8 * 16 + 12] = "ac3232" ANDALSO half{"px"}[12] = "ac3232")
+    CDP.KEY(page, "Escape")
+    Check("the editor ends", Ended())
+    CDP.JS(page, "ide.fs.unlink('/home/user/half.png'), 1")
+    ForgetSaved
+
+    MakePicture("/home/user/photo.jpg", "image/jpeg", 1200, 800)
+    CDP.JS(page, "ide.fs.writeFile('/home/user/two.gpl','GIMP Palette\nName: x\n#\n255 0 0 Red\n  0 0 255\tBlue\n'), 1")
+    Check("the sprite editor opens", OpenEditor())
+    Menu("File", 4)
+    Shot("import")
+    InDialog(400, 290, 58, 242)
+    SLEEP 1500
+    SaveFirst
+    DIM pic AS VARIANT = Decoded("/home/user/sprite.png")
+    Check("a photo becomes 16 x 11 pixels in the middle", pic{"px"}[8 * 16 + 1] = "ac3232" ANDALSO pic{"px"}[8 * 16 + 14] = "5b6ee1" ANDALSO pic{"px"}[0] = "")
+
+    Menu("Colours", 1)
+    InDialog(380, 240, 58, 194)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("a GIMP palette is loaded, the picture takes its colours", pic{"px"}[8 * 16 + 1] = "ff0000" ANDALSO pic{"px"}[8 * 16 + 14] = "0000ff")
+    Menu("Colours", 2)
+    Shot("save_palette")
+    InDialog(380, 175, 58, 103)
+    Check("and saved as .hex", REPLACE$(FileText$("/home/user/sprite.hex"), CHR$(10), " ") = "ff0000 0000ff ")
+
+    Menu("Colours", 3)
+    InDialog(400, 160, 58, 116)
+    SaveAgain
+    Shot("ramp")
+    Check("a ramp from A to B adds four colours", LEN(Notes("/home/user/sprite.json"){"palette"}) = 7)
+    Menu("Picture", 5)
+    Shot("outline")
+    InDialog(340, 165, 58, 128)
+    Menu("Picture", 6)
+    InDialog(340, 180, 58, 135)
+    Menu("Picture", 3)
+    SLEEP 100
+    Menu("Picture", 7)
+    SLEEP 900
+    Shot("random")
+    InDialog(548, 390, 48 + 90, 163)
+    SaveAgain
+    pic = Decoded("/home/user/sprite.png")
+    Check("a random figure stands in the frame", LEN(FILTER(LAMBDA c -> c <> "", pic{"px"})) > 40)
+    CDP.KEY(page, "Escape")
+    Check("the editor ends", Ended())
+ENDSUB
+
+' A phone held sideways, with fingers instead of a mouse.
+SUB Tap(x, y)
+    DIM at = {"x": box[0] + x * box[2], "y": box[1] + y * box[2]}
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [at]})
+    SLEEP 60
+    done = CDP.CMD(page, "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    SLEEP 80
+ENDSUB
+
+SUB TestSmall()
+    DIM done AS MAP = CDP.CMD(page, "Emulation.setDeviceMetricsOverride", {"width": 800, "height": 360, "deviceScaleFactor": 1, "mobile": TRUE})
+    done = CDP.CMD(page, "Emulation.setTouchEmulationEnabled", {"enabled": TRUE})
+    Check("the editor opens on a phone", OpenEditor())
+    Tap(AtX(3, 16), AtY(3, 16))
+    Tap(148, 50 + 29)
+    Tap(AtX(3, 16), AtY(9, 16))
+    Shot("small")
+    Tap(39, 15)
+    SLEEP 100
+    Shot("small_menu")
+    Tap(80, 51 + 3 * 31)
+    SLEEP 150
+    Shot("small_save")
+    Tap(446 - 190 + 58, 207 + 74)
+    SLEEP 300
+    DIM pic AS VARIANT = Decoded("/home/user/sprite.png")
+    Check("fingers draw, fill and save", pic{"w"} = 16 ANDALSO pic{"px"}[0] = "ac3232" ANDALSO MIN(SELECT(LAMBDA c -> LEN(c), pic{"px"})) = 6)
+    CDP.KEY(page, "Escape")
+    Check("the editor ends", Ended())
+ENDSUB
+
+FUNC Wanted(name$) AS BOOLEAN
+    RETURN part$ = "" ORELSE part$ = name$
+ENDFUNC
+
+DIM one$ = ""
+FOR EACH one$ IN ["draw", "motion", "files", "small"]
+    IF Wanted(one$) THEN
+        page = CDP.LAUNCH(base$ + "?fs=1", {"width": 1000, "height": 700})
+        TRY
+            IF NOT CDP.WAIT_JS(page, "typeof ide !== 'undefined' && !!ide.fs", 30000) THEN THROW "the page did not start"
+            SLEEP 800
+            SWITCH one$
+                CASE "draw"
+                    TestDraw
+                CASE "motion"
+                    TestMotion
+                CASE "files"
+                    TestFiles
+                CASE "small"
+                    TestSmall
+            ENDSWITCH
+        CATCH
+            Check("no error in the test: " + ERRMSG$, FALSE)
+            Shot("failed_" + one$)
+            PRINT Screen$()
+        ENDTRY
+        CDP.QUIT(page)
+    ENDIF
+NEXT one$
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
