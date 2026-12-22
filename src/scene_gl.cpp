@@ -6978,7 +6978,7 @@ const char* kLensReachWide =
 // The samples lie on a spiral. One that spreads less far than it lies away
 // leaves the average as it is, so the spiral ends where no surface around can
 // reach the pixel: a nearer one by its own blur, a farther one by at most
-// twice the blur of the pixel. The 0.004 is more than uReach loses in 8 bits.
+// twice the blur of the pixel. The 0.008 is twice what uReach loses in 8 bits.
 const char* kLensBlur =
     "in vec2 vUv;\n"
     "uniform sampler2D uColor;\n"
@@ -6994,7 +6994,7 @@ const char* kLensBlur =
     "    float own = spread(here);\n"
     "    vec2 around = texelFetch(uReach, ivec2(gl_FragCoord.xy) / int(uTile.x), 0).rg * 2.0 - 1.0;\n"
     "    float reach = max(-around.x * most, max(own, min(own * 2.0, around.y * most)));\n"
-    "    float end = min(most, reach + 0.004 * most + 0.5);\n"
+    "    float end = min(most, reach + 0.008 * most + 0.5);\n"
     "    vec3 sum = textureLod(uColor, vUv, 0.0).rgb;\n"
     "    float count = 1.0;\n"
     "    float grow = max(most * most / 280.0, 0.25);\n"
