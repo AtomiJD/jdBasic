@@ -31,6 +31,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **AWAIT raises a failed HTTP request** (#1760): a task of
+  `HTTP.GET_ASYNC`, `HTTP.POST_ASYNC` or `HTTP.PUT_ASYNC` whose request got
+  no response raises its error at `AWAIT`, on both backends, where it
+  answered the text `ERROR: ...`.
+
 - **Compiled SUM, MIN and MAX of an expression or a text** (#1797): a
   reducer of an expression that answers a number (`SUM(x + 1)`), and `MIN`
   or `MAX` of a text, answer what the interpreter answers, where the

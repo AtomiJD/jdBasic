@@ -130,17 +130,27 @@ ENDTRY
 Check(raised, "REQUEST POST to a closed port raises")
 Check(HTTP.STATUSCODE() = 0, "status is 0 after REQUEST POST was refused, not " + STR$(HTTP.STATUSCODE()))
 
-' the async calls answer their error as text
+' AWAIT of a refused async call raises the request's error
 Leave404()
 task = HTTP.GET_ASYNC(dead)
-got = AWAIT task
-Check(INSTR(got, "ERROR") = 0, "GET_ASYNC to a closed port answers an error text [" + got + "]")
+raised = FALSE
+TRY
+    got = AWAIT task
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "AWAIT of GET_ASYNC to a closed port raises")
 Check(HTTP.STATUSCODE() = 0, "status is 0 after GET_ASYNC was refused, not " + STR$(HTTP.STATUSCODE()))
 
 Leave404()
 task = HTTP.POST_ASYNC(dead, "body", "text/plain")
-got = AWAIT task
-Check(INSTR(got, "ERROR") = 0, "POST_ASYNC to a closed port answers an error text [" + got + "]")
+raised = FALSE
+TRY
+    got = AWAIT task
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "AWAIT of POST_ASYNC to a closed port raises")
 Check(HTTP.STATUSCODE() = 0, "status is 0 after POST_ASYNC was refused, not " + STR$(HTTP.STATUSCODE()))
 
 ' statuses of answered requests are kept as they are

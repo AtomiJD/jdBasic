@@ -622,8 +622,12 @@ void register_http_builtins(VM& vm) {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
         task->thread = std::thread([task, work]() {
+            // A failed request fails the task, so AWAIT and THREAD.GETRESULT
+            // raise its error instead of answering a text.
             try { task->result = work(); }
-            catch (const std::exception& e) { task->result = Value::make_string("ERROR: " + std::string(e.what())); }
+            catch (const jdError& e) { task->fail(e.what(), (int)e.code); }
+            catch (const std::exception& e) { task->fail(e.what(), (int)ErrCode::RUNTIME_ERROR); }
+            catch (...) { task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR); }
             task->done = true;
         });
         task->thread.detach();
