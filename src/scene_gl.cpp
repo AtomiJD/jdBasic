@@ -430,6 +430,10 @@ struct LensTarget {
     GLuint shade = 0, shade_blur = 0, shade_apply = 0;
     LensStep amounts, amounts_wide, shaded;
     bool shaded_floats = false;
+    // Depth of field: how far the surfaces of each tile spread, and the same
+    // with the neighbours of the tile, which bounds the search of the blur.
+    GLuint reach_program = 0, reach_wide_program = 0;
+    LensStep reach, reach_wide;
 };
 
 // The records of an emitter's particles: the burst first, then the stream,
@@ -6920,41 +6924,91 @@ const char* kLensVertex =
 
 // uLens: aperture / 100, focus, the largest radius as a part of the height, the height in pixels.
 // uProj: the two numbers of the projection that turn a depth into a distance, 1 for orthographic, far.
-const char* kLensBlur =
-    "in vec2 vUv;\n"
-    "uniform sampler2D uColor;\n"
+const char* kLensSpread =
     "uniform sampler2D uDepth;\n"
     "uniform vec4 uLens;\n"
     "uniform vec4 uProj;\n"
-    "uniform vec4 uTexel;\n"
-    "out vec4 fragColor;\n"
-    "float distanceAt(vec2 uv) {\n"
-    "    float z = texture(uDepth, uv).r;\n"
+    "float distanceOf(float z) {\n"
     "    if (z >= 1.0) return uProj.w;\n"
     "    float ndc = z * 2.0 - 1.0;\n"
     "    return uProj.z > 0.5 ? (uProj.y - ndc) / uProj.x : uProj.y / (ndc + uProj.x);\n"
     "}\n"
-    "float spread(float d) {\n"
-    "    return min(uLens.x * abs(1.0 - uLens.y / max(d, 1e-6)), uLens.z) * uLens.w;\n"
-    "}\n"
+    "float blurOf(float d) { return uLens.x * (1.0 - uLens.y / max(d, 1e-6)); }\n";
+
+// The blur of the nearest and of the farthest surface in a tile of uTile.x
+// pixels a side, each as a part of the largest radius, below 0 nearer than
+// the focus, moved from -1..1 to 0..1.
+const char* kLensReach =
+    "uniform vec4 uTile;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    int side = int(uTile.x);\n"
+    "    ivec2 from = ivec2(gl_FragCoord.xy) * side;\n"
+    "    ivec2 to = min(from + ivec2(side), textureSize(uDepth, 0));\n"
+    "    float low = 1.0;\n"
+    "    float high = 0.0;\n"
+    "    for (int y = from.y; y < to.y; y++) {\n"
+    "        for (int x = from.x; x < to.x; x++) {\n"
+    "            float z = texelFetch(uDepth, ivec2(x, y), 0).r;\n"
+    "            low = min(low, z);\n"
+    "            high = max(high, z);\n"
+    "        }\n"
+    "    }\n"
+    "    vec2 blur = vec2(blurOf(distanceOf(low)), blurOf(distanceOf(high)));\n"
+    "    fragColor = vec4(clamp(blur / uLens.z, -1.0, 1.0) * 0.5 + 0.5, 0.0, 1.0);\n"
+    "}\n";
+
+// The same over a tile and its eight neighbours.
+const char* kLensReachWide =
+    "uniform sampler2D uColor;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    ivec2 last = textureSize(uColor, 0) - ivec2(1);\n"
+    "    vec2 both = texelFetch(uColor, p, 0).rg;\n"
+    "    for (int y = -1; y <= 1; y++) {\n"
+    "        for (int x = -1; x <= 1; x++) {\n"
+    "            vec2 tile = texelFetch(uColor, clamp(p + ivec2(x, y), ivec2(0), last), 0).rg;\n"
+    "            both = vec2(min(both.x, tile.x), max(both.y, tile.y));\n"
+    "        }\n"
+    "    }\n"
+    "    fragColor = vec4(both, 0.0, 1.0);\n"
+    "}\n";
+
+// The samples lie on a spiral. One that spreads less far than it lies away
+// leaves the average as it is, so the spiral ends where no surface around can
+// reach the pixel: a nearer one by its own blur, a farther one by at most
+// twice the blur of the pixel. The 0.004 is more than uReach loses in 8 bits.
+const char* kLensBlur =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uReach;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uTile;\n"
+    "out vec4 fragColor;\n"
+    "float distanceAt(vec2 uv) { return distanceOf(textureLod(uDepth, uv, 0.0).r); }\n"
+    "float spread(float d) { return min(abs(blurOf(d)), uLens.z) * uLens.w; }\n"
     "void main() {\n"
     "    float most = uLens.z * uLens.w;\n"
     "    float here = distanceAt(vUv);\n"
     "    float own = spread(here);\n"
-    "    vec3 sum = texture(uColor, vUv).rgb;\n"
+    "    vec2 around = texelFetch(uReach, ivec2(gl_FragCoord.xy) / int(uTile.x), 0).rg * 2.0 - 1.0;\n"
+    "    float reach = max(-around.x * most, max(own, min(own * 2.0, around.y * most)));\n"
+    "    float end = min(most, reach + 0.004 * most + 0.5);\n"
+    "    vec3 sum = textureLod(uColor, vUv, 0.0).rgb;\n"
     "    float count = 1.0;\n"
     "    float grow = max(most * most / 280.0, 0.25);\n"
     "    float radius = max(grow, 0.5);\n"
     "    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
     "    for (int i = 0; i < 160; i++) {\n"
-    "        if (radius >= most) break;\n"
+    "        if (radius >= end) break;\n"
     "        vec2 at = vUv + vec2(cos(turn), sin(turn)) * uTexel.xy * radius;\n"
     "        at = (floor(at / uTexel.xy) + 0.5) * uTexel.xy;\n"
     "        float there = distanceAt(at);\n"
     "        float wide = spread(there);\n"
     "        if (there > here) wide = clamp(wide, 0.0, own * 2.0);\n"
     "        float share = smoothstep(radius - 0.5, radius + 0.5, wide);\n"
-    "        sum += mix(sum / count, texture(uColor, at).rgb, share);\n"
+    "        sum += mix(sum / count, textureLod(uColor, at, 0.0).rgb, share);\n"
     "        count += 1.0;\n"
     "        radius += grow / radius;\n"
     "        turn += 2.39996323;\n"
@@ -7347,6 +7401,8 @@ void release_lens() {
     drop(t.amounts);
     drop(t.amounts_wide);
     drop(t.shaded);
+    drop(t.reach);
+    drop(t.reach_wide);
     for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
     if (t.depth) glDeleteTextures(1, &t.depth);
     t.depth = 0;
@@ -7401,7 +7457,6 @@ bool lens_pictures(int w, int h, bool floats) {
 void lens_programs(const char* fn) {
     LensTarget& t = g_context.lens;
     if (t.last) return;
-    t.blur = link_program(kLensVertex, kLensBlur, fn);
     t.smaller = link_program(kLensVertex, kLensDown, fn);
     t.wider = link_program(kLensVertex, kLensUp, fn);
     t.last = link_program(kLensVertex, kLensLast, fn);
@@ -7445,6 +7500,31 @@ void shade_pictures(int w, int h, GLint outer, const char* fn) {
     t.shaded_floats = t.floats;
     if (made) return;
     t.shaded.width = t.shaded.height = 0;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+}
+
+// The largest radius of the depth of field, as a part of the picture's height.
+constexpr double kMostBlur = 0.02;
+
+// The side of a tile in pixels: a sample lies in the pixel's own tile or in a neighbour.
+int blur_tile(int h) { return (int)std::ceil(kMostBlur * h) + 1; }
+
+// The programs and tiles of the depth of field, made when a drawing first asks for them.
+void blur_pictures(int w, int h, GLint outer, const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (!t.reach_program)
+        t.reach_program = link_program(kLensVertex, std::string(kLensSpread) + kLensReach, fn);
+    if (!t.reach_wide_program) t.reach_wide_program = link_program(kLensVertex, kLensReachWide, fn);
+    if (!t.blur) t.blur = link_program(kLensVertex, std::string(kLensSpread) + kLensBlur, fn);
+    const int side = blur_tile(h);
+    const int across = (w + side - 1) / side, down = (h + side - 1) / side;
+    if (t.reach_wide.width == across && t.reach_wide.height == down && t.reach_wide.framebuffer) return;
+    gl.ActiveTexture(GL_TEXTURE0);
+    const bool made = lens_step(t.reach, across, down, t.floats) && lens_step(t.reach_wide, across, down, t.floats);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (made) return;
+    t.reach_wide.width = t.reach_wide.height = 0;
     gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
     fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
 }
@@ -7567,6 +7647,7 @@ struct LensPass {
         look_programs(lens, fn);
         if (lens.look) lens_bytes(antialias == 1 ? t.smoothed : t.shown, w, h, outer, fn);
         if (lens.occlusion > 0) shade_pictures(w, h, outer, fn);
+        if (lens.aperture > 0) blur_pictures(w, h, outer, fn);
         gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
@@ -7629,11 +7710,28 @@ struct LensPass {
             shown = t.shaded.texture;
         }
         if (lens.aperture > 0) {
+            const int side = blur_tile(height);
+            for (GLuint program : {t.reach_program, t.blur}) {
+                gl.UseProgram(program);
+                lens_set(program, "uLens", lens.aperture / 100.0, lens.focus, kMostBlur, height);
+                lens_set(program, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
+                lens_set(program, "uTile", side, 0, 0, 0);
+            }
+            gl.UseProgram(t.reach_program);
+            lens_draw(t.reach_program, t.reach.framebuffer, t.reach.width, t.reach.height, 0, t.depth);
+            gl.UseProgram(t.reach_wide_program);
+            lens_draw(t.reach_wide_program, t.reach_wide.framebuffer, t.reach_wide.width, t.reach_wide.height,
+                      t.reach.texture, 0);
             gl.UseProgram(t.blur);
-            lens_set(t.blur, "uLens", lens.aperture / 100.0, lens.focus, 0.02, height);
-            lens_set(t.blur, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
             lens_set(t.blur, "uTexel", 1.0 / width, 1.0 / height, 0, 0);
+            gl.Uniform1i(gl.GetUniformLocation(t.blur, "uReach"), 2);
+            gl.BindSampler(2, 0);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, t.reach_wide.texture);
             lens_draw(t.blur, t.sharp.framebuffer, width, height, shown, t.depth);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, 0);
+            gl.ActiveTexture(GL_TEXTURE0);
             shown = t.sharp.texture;
         }
         GLuint glow = 0;

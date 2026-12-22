@@ -31,6 +31,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **SCENE: a weak depth of field costs less** (#1777): the blur looks only as
+  far around a pixel as a surface nearby can spread, so its cost follows the
+  strength of the blur. With an `"aperture"` of 0.9 a close shot at 1920x1080
+  takes 9 ms of the graphics card where it took 35 (its clock at rest). The
+  widest blur costs what it did; a channel can differ by 1 of 255.
+
 - **Compiled, Windows: a program that calls SCENE.SNAPSHOT without a window
   keeps its exit code** (#1750): it ended with 122 whatever it asked for when
   it ran on the full pack's runtime. The GL contexts now close before the
