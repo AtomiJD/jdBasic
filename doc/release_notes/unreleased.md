@@ -31,6 +31,9 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **SCENE.STATS warns about a picture that cannot be opened while its mesh is
+  outside the view** (#1403): the warning came only once the mesh was drawn.
+
 - **SCENE: a weak depth of field costs less** (#1777): the blur looks only as
   far around a pixel as a surface nearby can spread, so its cost follows the
   strength of the blur. With an `"aperture"` of 0.9 a close shot at 1920x1080

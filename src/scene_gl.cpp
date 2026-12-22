@@ -527,6 +527,8 @@ struct Context {
     std::string tint_why_not;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    // Why a picture file that is not in `textures` cannot be loaded, "" for one that looks sound.
+    std::unordered_map<std::string, std::string> looked_at;
     std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
     BackdropProgram backdrop;
     std::unordered_map<int, GLuint> samplers;
@@ -1230,12 +1232,11 @@ bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
     return false;
 }
 
-// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
-// size is read from the header and checked before the picture is decoded.
-SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+// Opens a PNG or JPG file and reads its size from the header, or answers
+// nullptr with the reason in `why`.
+SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std::string& why) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) { why = SDL_GetError(); return nullptr; }
-    int64_t w = 0, h = 0;
     if (!header_size(io, w, h)) {
         SDL_CloseIO(io);
         why = "it is not a PNG or JPG picture";
@@ -1247,6 +1248,15 @@ SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_
               std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
         return nullptr;
     }
+    return io;
+}
+
+// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
+// size is checked before the picture is decoded.
+SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+    int64_t w = 0, h = 0;
+    SDL_IOStream* io = open_picture(path, w, h, why);
+    if (!io) return nullptr;
     if (has_room && !has_room(w * h * 4)) {
         SDL_CloseIO(io);
         why.clear();
@@ -1436,6 +1446,7 @@ GpuTexture& gpu_texture(const Lookup& look) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
         g_context.textures.erase(found);
     }
+    g_context.looked_at.erase(path);
     {
         std::vector<unsigned char> file;
         scene::Ktx2 k;
@@ -3740,13 +3751,66 @@ void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Obje
     slots.on = true;
 }
 
+// Whether a drawing of the materials reads the picture in this slot.
+bool reads_slot(const Object& material, int slot) {
+    if (material.kind == Kind::Normal) return false;
+    if (slot != ColorMap && !is_lit(material.kind)) return false;
+    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard;
+}
+
+void warn_no_picture(int64_t material, int slot, const std::string& file, const std::string& why) {
+    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
+    warn(label_of(material) + ": cannot load the " + slot_names[slot] + " " + file + " (" + why +
+         (slot == ColorMap ? "), drawn as a checker" : "), left out"));
+}
+
+// Why the picture file cannot be loaded, as far as its first bytes tell, or
+// "". A file is looked at once; nothing is decoded or sent to the GL context.
+const std::string& why_no_picture(const std::string& path) {
+    static const std::string sound;
+    const auto loaded = g_context.textures.find(path);
+    if (loaded != g_context.textures.end())
+        return loaded->second.id || loaded->second.no_room ? sound : loaded->second.why_not;
+    const auto known = g_context.looked_at.find(path);
+    if (known != g_context.looked_at.end()) return known->second;
+    std::string why;
+    int64_t w = 0, h = 0;
+    if (SDL_IOStream* io = open_picture(path, w, h, why)) {
+        SDL_CloseIO(io);
+    } else if (SDL_IOStream* other = SDL_IOFromFile(path.c_str(), "rb")) {
+        unsigned char head[12];
+        if (SDL_ReadIO(other, head, 12) == 12 && scene::is_ktx2(head, 12)) why.clear();
+        SDL_CloseIO(other);
+    }
+    return g_context.looked_at[path] = why;
+}
+
+// Warns about the pictures of a material whose mesh is not drawn.
+void check_pictures(int64_t handle) {
+    const Object* material = find(handle);
+    if (!material) return;
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        const MapSlot& m = material->maps[slot];
+        if ((m.texture == 0 && m.path.empty()) || !reads_slot(*material, slot)) continue;
+        const Object* texture = m.texture != 0 ? find(m.texture) : nullptr;
+        const std::string& file = texture ? texture->file : m.path;
+        if (file.empty()) continue;
+        const std::string& why = why_no_picture(file);
+        if (!why.empty()) warn_no_picture(handle, slot, file, why);
+    }
+}
+
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
     const Object* material = find(mesh.material);
-    if (!geometry || !material) return;
+    auto not_drawn = [&]() {
+        if (mode == View::Materials) check_pictures(mesh.material);
+    };
+    if (!geometry || !material) return not_drawn();
     for (int i = 0; i < 16; i++) {
         if (std::isfinite(world[i])) continue;
+        not_drawn();
         g_stats.skipped++;
         if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
         warn(label_of(handle) + ": the transform is not finite, not drawn");
@@ -3755,11 +3819,11 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     double model_view[16], mvp[16], inverse[16];
     mat4_multiply(model_view, view, world);
-    if (!mat4_invert(inverse, model_view)) return;
+    if (!mat4_invert(inverse, model_view)) return not_drawn();
     mat4_multiply(mvp, projection, model_view);
 
     double world_inverse[16];
-    if (!mat4_invert(world_inverse, world)) return;
+    if (!mat4_invert(world_inverse, world)) return not_drawn();
     GLfloat mvp_f[16], normal_f[9], world_normal_f[9];
     for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
     for (int col = 0; col < 3; col++)
@@ -3787,12 +3851,10 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
                         (GLfloat)(material->color[2] / 255.0)};
-    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
     GLuint bound[kMapSlots] = {0, 0, 0, 0, 0};
     GLfloat uv[kMapSlots][4];
     for (int slot = 0; slot < kMapSlots; slot++) {
-        if (!as_material || (slot != ColorMap && !lit_kind)) continue;
-        if ((slot == RoughnessMap || slot == MetalnessMap) && material->kind != Kind::Standard) continue;
+        if (!as_material || !reads_slot(*material, slot)) continue;
         const Lookup look = lookup_of(*material, slot);
         if (look.file.empty()) continue;
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
@@ -3803,12 +3865,8 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         } else if (slot == ColorMap) {
             bound[slot] = checker_texture();
             color[0] = color[1] = color[2] = 1.0f;
-            warn(label_of(mesh.material) + ": cannot load the map " + look.file + " (" + texture.why_not +
-                 "), drawn as a checker");
-        } else {
-            warn(label_of(mesh.material) + ": cannot load the " + slot_names[slot] + " " + look.file + " (" +
-                 texture.why_not + "), left out");
         }
+        if (!texture.id) warn_no_picture(mesh.material, slot, look.file, texture.why_not);
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
         gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
@@ -6497,6 +6555,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             if (node->kind == Kind::Mesh) {
                 if (outside_view(at.handle, *node, at.world, planes)) {
                     g_stats.culled++;
+                    if (mode == View::Materials) check_pictures(node->material);
                 } else {
                     Item item;
                     item.handle = at.handle;
