@@ -3,14 +3,35 @@
 OPTION "EXPLICIT"
 DIM home$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "")
 
-' Every track has one text per pattern; "order" lists the pattern of each bar.
-DIM song = {"bpm": 104, "order": [0, 1, 0, 2], "tracks": [ _
-    {"kit": "SYNTH", "volume": 0.9, "patterns": ["bd ~ hh ~ sd ~ hh ~", "bd ~ hh bd sd ~ hh hh", "bd bd hh ~ sd sd oh ~"]}, _
-    {"wave": "SAW", "adsr": [0.003, 0.15, 0.5, 0.06], "filter": [700, 0.3], "volume": 0.7, _
-     "patterns": ["a1 ~ a1 ~ ~ a1 ~ e2", "f1 ~ f1 ~ ~ f1 ~ c2", "g1 ~ g1 ~ ~ g1 b1 ~"]}, _
-    {"wave": "TRIANGLE", "adsr": [0.02, 0.1, 0.7, 0.2], "filter": [6000, 0], "volume": 0.6, _
-     "patterns": ["a4 _ c5 _ e5 _ _ c5", "f4 _ a4 _ c5 _ _ a4", "g4 _ b4 _ d5 _ b4 g4"]}]}
+' Every track has one text per bar; "order" lists which bar comes when. A word
+' is one sixteenth here: a note, "[c4,e4,g4]" a chord, "_" holds, "~" rests.
+' "gain" sets how loud each step is, "swingBy" delays every second one. A song
+' of the editor also has "play", the text of the whole song.
+DIM song = {"bpm": 92, "order": [0, 1, 2, 3, 0, 1, 2, 4], _
+    "mix": {"reverb": [0.8, 0.4, 1, 0.4], "delay": ["1/8.", 0.35, 0.4, TRUE], "master": 0.4}, "tracks": [ _
+    {"instrument": "Drums", "kit": "SYNTH", "volume": 0.85, "fx": {"reverb": 0.08}, "patterns": [ _
+        "swingBy(0.25, 8, gain(1.1 0.4 0.7 0.4, [bd,hh] hh hh hh [sd,hh] hh [bd,hh] hh hh hh [bd,hh] hh [sd,hh] hh hh hh))", _
+        "swingBy(0.25, 8, gain(1.1 0.4 0.7 0.4, [bd,hh] hh hh bd [sd,hh] hh hh hh [bd,hh] hh [bd,hh] hh [sd,hh] hh oh ~))", _
+        "swingBy(0.25, 8, gain(1.1 0.4 0.7 0.4, [bd,hh] hh hh hh [sd,hh] hh [bd,hh] hh hh hh [bd,hh] hh [sd,hh] hh hh hh))", _
+        "swingBy(0.25, 8, gain(1.1 0.4 0.7 0.4, [bd,hh] hh hh bd [sd,hh] hh hh hh [bd,hh] hh [bd,hh] hh [sd,hh] hh sd sd))", _
+        "[bd,cr] ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~"]}, _
+    {"instrument": "Bass", "wave": "TRIANGLE", "adsr": [0.004, 0.3, 0.6, 0.08], "filter": [700, 0.1], "volume": 0.8, _
+        "sound": {"sweep": [1.5, 0.12], "osc2": ["SAW", 0, 0.3, 4]}, "patterns": [ _
+        "a1 _ _ ~ ~ ~ a1 _ e2 _ ~ ~ g2 _ e2 _", "f1 _ _ ~ ~ ~ f1 _ c2 _ ~ ~ e2 _ c2 _", _
+        "c2 _ _ ~ ~ ~ c2 _ g1 _ ~ ~ b1 _ c2 _", "g1 _ _ ~ ~ ~ g1 _ d2 _ ~ ~ b1 _ g1 _", "a1 _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"]}, _
+    {"instrument": "Electric piano", "wave": "SINE", "adsr": [0.003, 1.1, 0.2, 0.3], "filter": [5000, 0], "volume": 0.5, _
+        "sound": {"fm": [0.9, 1]}, "fx": {"pan": 0.4, "reverb": 0.25, "chorus": 0.4}, "patterns": [ _
+        "~ ~ [c4,e4,g4] _ _ ~ ~ ~ ~ ~ [c4,e4,g4] _ _ _ ~ ~", "~ ~ [a3,c4,e4] _ _ ~ ~ ~ ~ ~ [a3,c4,e4] _ _ _ ~ ~", _
+        "~ ~ [b3,e4,g4] _ _ ~ ~ ~ ~ ~ [b3,e4,g4] _ _ _ ~ ~", "~ ~ [b3,d4,g4] _ _ ~ ~ ~ ~ ~ [b3,d4,f4] _ _ _ ~ ~", _
+        "[c4,e4,g4] _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"]}, _
+    {"instrument": "Lead", "wave": "TRIANGLE", "adsr": [0.02, 0.2, 0.7, 0.15], "filter": [3200, 0], "volume": 0.5, _
+        "sound": {"vibrato": [5.4, 3], "glide": 35}, "fx": {"pan": 0.6, "reverb": 0.3, "delay": 0.35}, "patterns": [ _
+        "e5 _ _ _ ~ ~ d5 _ c5 _ _ d5 _ _ e5 _", "c5 _ _ _ _ _ ~ ~ a4 _ c5 _ d5 _ c5 _", _
+        "g4 _ _ _ ~ ~ c5 _ e5 _ _ d5 _ _ c5 _", "d5 _ _ _ _ _ _ _ ~ ~ b4 _ c5 _ d5 _", "c5 _ _ _ a4 _ _ _ _ _ _ _ ~ ~ ~ ~"]}]}
 IF FILE.EXISTS(home$ + "song.json") THEN song = JSON.PARSE(TXTREADER$(home$ + "song.json"))
+
+DIM bars = song{"bars"} ?? LEN(song{"order"})
+DIM mix = song{"mix"} ?? {"reverb": [0.8, 0.4, 1, 0.4], "delay": ["1/8.", 0.35, 0.5, TRUE], "master": 0.5}
 
 ' "<[bar one] [bar two]>" plays one bar after the other.
 FUNC Bars$(patterns)
@@ -22,34 +43,73 @@ FUNC Bars$(patterns)
     RETURN "<" + text$ + ">"
 ENDFUNC
 
-SCREEN 800, 300, "Song"
-SOUND.INIT
-SOUND.MASTER "FIXED", 0.5
-SOUND.BPM song{"bpm"}
-SOUND.SEEK 0
-DIM t = 0
-FOR t = 0 TO LEN(song{"tracks"}) - 1
-    DIM track = song{"tracks"}[t]
+FUNC Uses(bus$)
+    DIM track = NONE
+    FOR EACH track IN song{"tracks"}
+        IF ((track{"fx"} ?? {}){bus$} ?? 0) > 0 THEN RETURN TRUE
+    NEXT track
+    RETURN FALSE
+ENDFUNC
+
+' The sound of a track. A file without a field leaves that part off.
+SUB SetTrack(t, track)
+    DIM fx = track{"fx"} ?? {}
+    DIM snd = track{"sound"} ?? {}
+    DIM level = track{"volume"} * (snd{"level"} ?? 1)
     IF MAP.EXISTS(track, "kit") THEN
         SOUND.KIT t, track{"kit"}
     ELSE
-        DIM e = track{"adsr"}
-        SOUND.VOICE t, track{"wave"}, e[0], e[1], e[2], e[3]
-        SOUND.FILTER t, track{"filter"}[0], track{"filter"}[1]
+        DIM a = track{"adsr"}
+        SOUND.VOICE t, track{"wave"}, a[0], a[1], a[2], a[3]
+        SOUND.FILTER t, track{"filter"}[0], track{"filter"}[1], snd{"mode"} ?? "LP"
+        IF MAP.EXISTS(snd, "sweep") THEN SOUND.FENV t, snd{"sweep"}[0], 0.003, snd{"sweep"}[1]
+        IF MAP.EXISTS(snd, "osc2") THEN SOUND.OSC2 t, snd{"osc2"}[0], snd{"osc2"}[1], snd{"osc2"}[2], snd{"osc2"}[3]
+        IF MAP.EXISTS(snd, "unison") THEN SOUND.UNISON t, snd{"unison"}[0], snd{"unison"}[1], snd{"unison"}[2]
+        IF MAP.EXISTS(snd, "fm") THEN SOUND.FM t, snd{"fm"}[0], snd{"fm"}[1]
+        IF MAP.EXISTS(snd, "vibrato") THEN SOUND.LFO t, snd{"vibrato"}[0], snd{"vibrato"}[1]
+        SOUND.GLIDE t, snd{"glide"} ?? 0
     ENDIF
-    SOUND.GAIN t, track{"volume"}
+    SOUND.GAIN t, level
+    SOUND.PAN t, fx{"pan"} ?? 0.5
+    SOUND.REVERBSEND t, fx{"reverb"} ?? 0
+    SOUND.DELAYSEND t, fx{"delay"} ?? 0
+    SOUND.CHORUS t, fx{"chorus"} ?? 0
+    SOUND.BITCRUSH t, fx{"bits"} ?? 16, fx{"rate"} ?? 1
+    IF (fx{"pump"} ?? 0) > 0 THEN SOUND.MOD t, "GAIN", "SAW", level * (1 - fx{"pump"}), level, 0.25
     SOUND.MUTE t, track{"mute"} ?? FALSE
-    SOUND.SEQ t, Bars$(track{"patterns"}), "VOICE"
+    SOUND.SEQ t, IIF(MAP.EXISTS(track, "play"), track{"play"} ?? "", Bars$(track{"patterns"})), "VOICE"
+ENDSUB
+
+SCREEN 800, 300, "Song"
+SOUND.INIT
+SOUND.MASTER "FIXED", mix{"master"}
+SOUND.BPM song{"bpm"}
+IF Uses("reverb") THEN SOUND.REVERB mix{"reverb"}[0], mix{"reverb"}[1], mix{"reverb"}[2], mix{"reverb"}[3]
+IF Uses("delay") THEN SOUND.DELAY TRUE, mix{"delay"}[0], mix{"delay"}[1], mix{"delay"}[2], 0, mix{"delay"}[3]
+
+' From SOUND.AT 0 on the commands wait for beat 0, so all tracks start together.
+SOUND.SEEK 0
+SOUND.AT 0
+DIM t = 0
+FOR t = 0 TO LEN(song{"tracks"}) - 1
+    SetTrack(t, song{"tracks"}[t])
 NEXT t
 SOUND.AT
 
+DIM levels = ZEROS(16)
 DO
     CLS 16, 18, 28
     DIM wave = SOUND.GET_WAVE()
     DRAWCOLOR 90, 220, 160
-    GFX.LINES IOTA(LEN(wave), 0) * 800 / LEN(wave), 160 + wave * 110, 2
-    DIM bar = SOUND.CYCLE()
-    TEXT 12, 10, "Bar " + STR$(INT(bar) MOD LEN(song{"order"}) + 1) + " of " + STR$(LEN(song{"order"})) + "   Esc ends", 230, 232, 240
+    GFX.LINES IOTA(LEN(wave), 0) * 800 / LEN(wave), 130 + wave * 90, 2
+    DIM played = SOUND.CYCLE()
+    TEXT 12, 10, "Bar " + STR$(INT(played) MOD CEIL(bars) + 1) + " of " + STR$(CEIL(bars)) + "   Esc ends", 230, 232, 240
+    DIM fresh = SOUND.LEVELS()
+    FOR t = 0 TO LEN(song{"tracks"}) - 1
+        levels[t] = MAX([MIN([fresh[t], 1]), levels[t] * 0.9])
+        RECT 12 + t * 98, 270 - SQR(levels[t]) * 40, 88, SQR(levels[t]) * 40, TRUE, 70, 130, 210
+        TEXT 12 + t * 98, 276, LEFT$(song{"tracks"}[t]{"instrument"} ?? "Track " + STR$(t + 1), 8), 150, 158, 180
+    NEXT t
     SCREENFLIP
     SLEEP 10
 LOOP UNTIL GFX.KEYSTATE("Escape")

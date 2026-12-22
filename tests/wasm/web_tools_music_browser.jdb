@@ -1,0 +1,318 @@
+' Works in the music editor in a browser without a window, with real clicks
+' and keys: notes, chords, accents, grooves, own sounds, the generator,
+' recording, examples, saving, the WAV file and the exported program.
+'   jdBasic tests/wasm/web_tools_music_browser.jdb [address] [folder for pictures]
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib. The editor comes from the source tree, not from the
+' packed files; the browser is muted.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' CDP.LAUNCH has no switch for silence, so the browser is started here in the
+' same way with --mute-audio; CDP.QUIT ends it and clears its folder.
+FUNC OpenMuted(w AS INTEGER, h AS INTEGER) AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=" + STR$(w) + "," + STR$(h), "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), CHR$(10))[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+SUB Resize(w AS INTEGER, h AS INTEGER)
+    DIM r = CDP.CMD(page, "Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": FALSE})
+    SLEEP 300
+    Measure
+ENDSUB
+
+SUB Measure()
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / 960]
+ENDSUB
+
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+' Loads the page, notes every audio clock it makes, starts the editor.
+FUNC OpenEditor() AS BOOLEAN
+    CDP.NAVIGATE(page, base$ + "?fs=1", 30000)
+    DIM r = CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs", 30000)
+    r = CDP.JS(page, "(()=>{window.clocks=[];const A=window.AudioContext;window.AudioContext=class extends A{constructor(...a){super(...a);clocks.push(this)}};return 1})()")
+    SLEEP 300
+    r = CDP.JS(page, "ide.fs.writeFile('/tools/music.jdb'," + JSON.STRINGIFY$(TXTREADER$("wasm/programs/tools/music.jdb")) + "),1")
+    r = CDP.JS(page, "void ide.runCode(ide.fs.readFile('/tools/music.jdb',{encoding:'utf8'}),'/tools')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 800
+    Measure
+    RETURN TRUE
+ENDFUNC
+
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 45
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 90
+ENDSUB
+
+SUB Drag(x0, y0, x1, y1)
+    DIM k AS INTEGER
+    Mouse("Moved", x0, y0, FALSE)
+    Mouse("Pressed", x0, y0, TRUE)
+    FOR k = 1 TO 4
+        Mouse("Moved", x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4, TRUE)
+    NEXT k
+    Mouse("Released", x1, y1, TRUE)
+    SLEEP 90
+ENDSUB
+
+SUB Hold(name$, code$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": code$, "windowsVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": code$, "windowsVirtualKeyCode": code})
+    SLEEP 60
+ENDSUB
+
+SUB Escape()
+    Hold("Escape", "Escape", 27, 60)
+    SLEEP 100
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/music_" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileSize(path$) AS INTEGER
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size}catch(e){return -1}})()")
+ENDFUNC
+
+' The song as the button Save writes it.
+FUNC Saved()
+    Click(817, 38)
+    SLEEP 250
+    RETURN JSON.PARSE(FileText$("/home/user/song.json"))
+ENDFUNC
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
+ENDFUNC
+
+DIM tabs AS MAP = {"Notes": 43, "Accents": 115, "Change": 187, "Sound": 259, "Effects": 331, "Piano": 403}
+SUB OpenTab(name$)
+    Click(tabs{name$}, 303)
+ENDSUB
+
+' The x of the middle of a step when 16 are in sight.
+FUNC StepX(at)
+    RETURN 320 + at * 39 + 18
+ENDFUNC
+
+SUB TestEditing()
+    DIM data AS VARIANT = NONE
+    Check("the editor opens", OpenEditor())
+    Shot("notes")
+    Click(StepX(0), 170)
+    Click(19, 246)
+    Click(StepX(2), 380)
+    Drag(StepX(4), 420, StepX(7), 420)
+    Click(817, 38)
+    SLEEP 200
+    Shot("save")
+    Click(354, 329)
+    SLEEP 300
+    data = JSON.PARSE(FileText$("/home/user/song.json"))
+    Check("the drum step is in the file", LEFT$(data{"tracks"}[3]{"patterns"}[0], 4) = "cp ~")
+    Check("the drawn note is in the file", INSTR(data{"tracks"}[6]{"patterns"}[0], " _ _ _ ~") > 0)
+
+    ' The menu lies over the tracks: its click must not reach them.
+    Click(27, 11)
+    SLEEP 150
+    Shot("menu_file")
+    Click(40, 88)
+    SLEEP 200
+    Click(437, 329)
+    Click(410, 66)
+    SLEEP 150
+    Click(440, 160)
+    data = Saved()
+    Check("a click in a list paints nothing below it", data{"edit"}{"steps"}[0][2] = "~ ~ hh ~ ~ ~ hh ~ ~ ~ hh ~ ~ ~ hh hh" ANDALSO data{"edit"}{"lengths"}[0] = 16)
+
+    ' Chords: the third entry of the list is minor.
+    Click(740, 303)
+    SLEEP 150
+    Shot("list_chords")
+    Click(880, 323)
+    Click(StepX(10), 420)
+    data = Saved()
+    Check("a minor chord", INSTR(data{"edit"}{"steps"}[0][6], "[") > 0 ANDALSO LEN(SPLIT(SPLIT(data{"edit"}{"steps"}[0][6], "[")[1], ",")) = 3)
+    Click(740, 303)
+    SLEEP 150
+    Click(600, 323)
+
+    OpenTab("Accents")
+    Drag(StepX(0), 480, StepX(15), 480)
+    data = Saved()
+    Check("accents", MAX(SELECT(LAMBDA q -> VAL(q), SPLIT(data{"edit"}{"loud"}[0][6], " "))) <= 30)
+    Shot("accents")
+    Click(707, 38)
+    data = Saved()
+    Check("one undo takes the whole stroke back", data{"edit"}{"loud"}[0][6] = "")
+
+    Click(640, 66)
+    SLEEP 150
+    Shot("list_grooves")
+    Escape
+    OpenTab("Change")
+    Click(500, 368)
+    Click(445, 415)
+    SLEEP 300
+    Shot("change")
+    data = Saved()
+    Check("a bass line from the generator plays at once", INSTR(data{"edit"}{"steps"}[0][6], "[") < 0 ANDALSO CDP.JS(page, "clocks.some(c=>c.state==='running')"))
+    Click(228, 38)
+
+    OpenTab("Sound")
+    Drag(300, 366, 430, 366)
+    Shot("sound")
+    data = Saved()
+    Check("an own sound is in the song", LEN(data{"edit"}{"sounds"}) = 1 ANDALSO data{"tracks"}[6]{"instrument"} = "My Lead" ANDALSO data{"tracks"}[6]{"sound"}{"filter"}[0] > 2600)
+    Click(97, 246)
+    SLEEP 200
+    Shot("sounds")
+    Escape
+
+    OpenTab("Effects")
+    Drag(20, 392, 120, 392)
+    Click(262, 121)
+    data = Saved()
+    Check("reverb of the track, and a muted track", ABS(data{"tracks"}[6]{"fx"}{"reverb"} - 0.48) < 0.05 ANDALSO data{"tracks"}[1]{"mute"})
+    Shot("effects")
+ENDSUB
+
+SUB TestRecording()
+    DIM data AS VARIANT = NONE
+    Click(77 + 27 * 2, 66)
+    Click(285, 38)
+    SLEEP 500
+    Hold("a", "KeyA", 65, 200)
+    Hold("e", "KeyE", 69, 200)
+    Mouse("Moved", 400, 480, FALSE)
+    Mouse("Pressed", 400, 480, TRUE)
+    SLEEP 250
+    Shot("piano")
+    Mouse("Released", 400, 480, TRUE)
+    Click(228, 38)
+    data = Saved()
+    DIM row$ AS STRING = "" + data{"edit"}{"steps"}[3][6]
+    PRINT "recorded: "; row$
+    Check("keys and piano are recorded", INSTR(row$, "c3") >= 0 ANDALSO INSTR(row$, "d#3") >= 0 ANDALSO INSTR(row$, "d4") >= 0)
+ENDSUB
+
+SUB TestFiles()
+    DIM data AS VARIANT = NONE
+    Click(27, 11)
+    SLEEP 150
+    Click(40, 122)
+    SLEEP 300
+    Shot("export_wav")
+    Click(354, 329)
+    Check("the WAV file is written", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/song.wav').size>1500000}catch(e){return false}})()", 15000))
+    SLEEP 1500
+    PRINT "size of song.wav: "; FileSize("/home/user/song.wav")
+
+    Click(27, 11)
+    SLEEP 150
+    Click(40, 105)
+    SLEEP 200
+    Shot("export")
+    Click(354, 329)
+    SLEEP 300
+    DIM program$ AS STRING = FileText$("/home/user/song.jdb")
+    Check("the program is exported", INSTR(program$, "SOUND.SEQ 3, Track$") > 0 ANDALSO INSTR(program$, "SOUND.REVERBSEND 6") > 0)
+
+    ' An example takes the place of the song and plays.
+    Click(720, 66)
+    SLEEP 200
+    Click(780, 169)
+    SLEEP 1200
+    Shot("example")
+    data = Saved()
+    IF data{"bpm"} <> 96 THEN
+        Click(354, 329)
+        SLEEP 300
+        data = JSON.PARSE(FileText$("/home/user/song.json"))
+    ENDIF
+    Check("the waltz is open, 24 steps", data{"edit"}{"lengths"}[1] = 24)
+    Resize(800, 360)
+    Shot("phone")
+    Resize(1000, 700)
+    Escape
+    Check("the editor ends", Ended())
+    Check("it says no error", INSTR(Screen$(), "rror") < 0)
+
+    CDP.JS(page, "void ide.runCode(" + JSON.STRINGIFY$(REPLACE$(program$, "    SLEEP 20", "    SLEEP 100" + CHR$(10) + "    PRINT ""L"" + STR$(INT(MAX(SOUND.LEVELS()) * 100))")) + ", '/home/user')")
+    SLEEP 2000
+    DIM heard$ AS STRING = Screen$()
+    Check("the exported program plays", CDP.JS(page, "ide.running") ANDALSO INSTR(heard$, "Playing song") >= 0)
+    DIM levels AS ARRAY = SELECT(LAMBDA q -> VAL(MID$(q, 1)), FILTER(LAMBDA q -> LEFT$(q, 1) = "L", SPLIT(heard$, CHR$(10))))
+    Check("and its level moves", LEN(levels) > 5 ANDALSO MAX(levels) > 5 ANDALSO MIN(levels) < MAX(levels))
+    DIM t0 AS DOUBLE = CDP.JS(page, "Math.max(...clocks.map(c=>c.currentTime))")
+    SLEEP 500
+    Check("the audio clock runs", CDP.JS(page, "Math.max(...clocks.map(c=>c.currentTime))") > t0 + 0.3)
+ENDSUB
+
+page = OpenMuted(1000, 700)
+TRY
+    Resize(1000, 700)
+CATCH
+    box = [0, 0, 1]
+ENDTRY
+TRY
+    TestEditing
+    TestRecording
+    TestFiles
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+    PRINT Screen$()
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
