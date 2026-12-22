@@ -4492,7 +4492,7 @@ int load_jdform(const std::string& path, int mdi_parent) {
 // ── Registration ────────────────────────────────────────────────
 
 void register_forms_builtins(VM& vm) {
-    g_vm = &vm;
+    if (!vm.runs_task) g_vm = &vm;
 
     // FORM.CREATE(title$, width, height, [name$]) -> handle
     vm.register_native("FORM.CREATE", 3, 4, [](const std::vector<Value>& args) -> Value {
@@ -5250,6 +5250,17 @@ void register_forms_builtins(VM& vm) {
         std::string deflt  = args.size() > 2 ? value_text(args[2]) : "";
         return Value::make_string(run_inputbox(prompt, title, deflt));
     });
+
+    // A form belongs to the program's thread and sends its events to the
+    // program's VM, so the VM of an ASYNC FUNC refuses every FORM.* call.
+    if (vm.runs_task) {
+        for (const auto& name : vm.native_names()) {
+            if (name.rfind("FORM.", 0) != 0) continue;
+            vm.register_native(name, [name](const std::vector<Value>&) -> Value {
+                throw std::runtime_error(name + ": cannot be called in an ASYNC FUNC, as a form belongs to the program's thread");
+            });
+        }
+    }
 }
 
 #else // !FORMS || !_WIN32

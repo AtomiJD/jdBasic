@@ -522,6 +522,8 @@ std::string recompile_on_vm(VM& vm, const std::string& source) {
 }
 
 static void setup_dynamic_code(VM& vm) {
+    vm.setup_builtins = setup_dynamic_code;
+
     // EXECUTE: compile and run a string of code
     vm.on_execute = [](VM& v, const std::string& code) {
         run_on_vm(v, code + "\n");
@@ -697,17 +699,29 @@ static void setup_dynamic_code(VM& vm) {
     });
 }
 
+static void register_os_args(VM& vm, const std::vector<std::string>& words) {
+    Value args_arr = Value::make_array();
+    for (const auto& w : words)
+        args_arr.as_array()->elements.push_back(Value::make_string(w));
+    vm.register_native("OS.ARGS", [args_arr](const std::vector<Value>& a) -> Value {
+        (void)a; return args_arr;
+    });
+}
+
 static void set_os_args(VM& vm, int argc, char* argv[]) {
     // OS.ARGS exposes everything after the exe name. The exe path itself
     // is dropped - scripts only care about flags + filename + their own
     // args. This matches old jdBasic and lets cowsay.jdb's `Args[0] =
     // "--verbose"` check work as expected.
-    Value args_arr = Value::make_array();
-    for (int i = 1; i < argc; i++)
-        args_arr.as_array()->elements.push_back(Value::make_string(argv[i]));
-    vm.register_native("OS.ARGS", [args_arr](const std::vector<Value>& a) -> Value {
-        (void)a; return args_arr;
-    });
+    std::vector<std::string> words;
+    for (int i = 1; i < argc; i++) words.push_back(argv[i]);
+    register_os_args(vm, words);
+    // An ASYNC FUNC sees the same OS.ARGS, in an array of its own.
+    auto base = vm.setup_builtins;
+    vm.setup_builtins = [base, words](VM& task_vm) {
+        if (base) base(task_vm);
+        register_os_args(task_vm, words);
+    };
 }
 
 // ── Workspace save/load ──────────────────────────────────────

@@ -1,0 +1,9 @@
+' Module for test_1755_async_builtins.jdb: functions an ASYNC FUNC of the
+' test calls, each with a builtin that is not part of the core VM.
+EXPORT MODULE ASYNC_BUILTINS_MOD
+EXPORT FUNC DET_OF(m AS ARRAY) AS DOUBLE
+    RETURN DET(m)
+ENDFUNC
+EXPORT FUNC LOOPBACK_UDP() AS INTEGER
+    RETURN NET.UDP(0, "127.0.0.1")
+ENDFUNC

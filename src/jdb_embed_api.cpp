@@ -392,6 +392,34 @@ std::string recompile_source(VM& vm, const std::string& source) {
     return "added=" + std::to_string(added) + " updated=" + std::to_string(updated);
 }
 
+// Optional module-natives. Same conditional registration the standalone
+// bridge does in vm_bridge.cpp - embed hosts that built with LLM/HTTP/
+// GFX flags get those surfaces too. Functions live at global scope so
+// we use ::-qualified names to escape the anonymous namespace. An ASYNC
+// FUNC of the embedded script gets them through VM::setup_builtins.
+void register_module_natives(VM& vm) {
+    vm.setup_builtins = register_module_natives;
+    ::register_ai_builtins(vm);
+    ::register_numerics_builtins(vm);
+    ::register_llm_builtins(vm);
+#ifdef SQLITE
+    ::register_sql_builtins(vm);
+#endif
+#if defined(GFX) || defined(SOUND_DSP)
+    // SOUND.* sequencer (pull-mode under SOUND_DSP: no device, host renders).
+    ::register_sound_builtins(vm);
+#endif
+#ifdef HTTP
+    // HTTP.* client + server (links OpenSSL). Lets a Godot-embedded script
+    // fetch/serve over the network.
+    ::register_http_builtins(vm);
+#endif
+#ifdef NET
+    // NET.* raw TCP and UDP sockets.
+    ::register_net_builtins(vm);
+#endif
+}
+
 void setup(JdbEmbedImpl* e) {
     e->vm.on_output = [e](const std::string& s) {
         e->output_buf += s;
@@ -415,29 +443,7 @@ void setup(JdbEmbedImpl* e) {
         }
     };
 
-    // Optional module-natives. Same conditional registration the standalone
-    // bridge does in vm_bridge.cpp - embed hosts that built with LLM/HTTP/
-    // GFX flags get those surfaces too. Functions live at global scope so
-    // we use ::-qualified names to escape the anonymous namespace.
-    ::register_ai_builtins(e->vm);
-    ::register_numerics_builtins(e->vm);
-    ::register_llm_builtins(e->vm);
-#ifdef SQLITE
-    ::register_sql_builtins(e->vm);
-#endif
-#if defined(GFX) || defined(SOUND_DSP)
-    // SOUND.* sequencer (pull-mode under SOUND_DSP: no device, host renders).
-    ::register_sound_builtins(e->vm);
-#endif
-#ifdef HTTP
-    // HTTP.* client + server (links OpenSSL). Lets a Godot-embedded script
-    // fetch/serve over the network.
-    ::register_http_builtins(e->vm);
-#endif
-#ifdef NET
-    // NET.* raw TCP and UDP sockets.
-    ::register_net_builtins(e->vm);
-#endif
+    register_module_natives(e->vm);
 }
 
 char* dup_cstr(const std::string& s) {

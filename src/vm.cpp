@@ -2219,18 +2219,19 @@ void VM::run() {
                 auto gnames_copy = std::make_shared<std::unordered_map<std::string, uint16_t>>(global_names);
                 auto fmap_copy = std::make_shared<std::unordered_map<std::string, size_t>>(func_map);
                 std::string fn = func_name;
+                auto setup = setup_builtins;
 
-                task->thread = std::thread([task, funcs_copy, globals_copy, gnames_copy, fn, async_args]() {
+                task->thread = std::thread([task, funcs_copy, globals_copy, gnames_copy, fn, async_args, setup]() {
                     install_seh_translator_for_this_thread();
                     try {
                         VM async_vm;
-                        // Module natives (AI/LLM/HTTP/etc.) aren't auto-carried
-                        // from the parent VM - re-register them on the worker
-                        // so ASYNC FUNCs can call AI.SET / AI.CHAT / etc.
-                        extern void register_ai_builtins(VM&);
-                        extern void register_llm_builtins(VM&);
-                        register_ai_builtins(async_vm);
-                        register_llm_builtins(async_vm);
+                        // The task gets the builtins of the VM that started
+                        // it, through the same setup the host ran on that VM.
+                        async_vm.runs_task = true;
+                        if (setup) {
+                            setup(async_vm);
+                            async_vm.setup_builtins = setup;
+                        }
                         // The task starts from a copy of the globals as they
                         // are at the call, module constants and variables
                         // among them, and writes to its own copy only.

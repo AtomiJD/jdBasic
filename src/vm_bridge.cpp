@@ -147,6 +147,7 @@ static void run_on_vm(VM& vm, const std::string& source) {
 
 // Internal: set up all builtins on a VM (mirrors main.cpp setup_dynamic_code)
 static void setup_all_builtins(VM& vm) {
+    vm.setup_builtins = setup_all_builtins;
     vm.on_execute = [](VM& v, const std::string& code) {
         run_on_vm(v, code + "\n");
     };

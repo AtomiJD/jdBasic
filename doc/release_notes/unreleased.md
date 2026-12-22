@@ -31,6 +31,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Interpreted ASYNC FUNC has every builtin** (#1755, #1764): a task gets
+  the builtins of the program that starts it, so `DET` and the other
+  numerics, `NET.*`, `SQL.*` (with `SQLITE`), `UIA.*` (with `UIA`) and
+  `OS.ARGS` work inside an interpreted `ASYNC FUNC` as they did compiled.
+  `HTTP.SERVER.START` and `FORM.*` refuse to run in a task with an error
+  `TRY` catches. Starting many tasks at once costs about 0.6 ms more per
+  task.
+
 - **JSON.PARSE raises on malformed JSON** (#1642): `JSON.PARSE`,
   `JSON.PARSE$` and `MAP.FROM` raise "JSON.PARSE: <what> at offset N (line
   L, column C)" for a text that is not one complete JSON value, an empty

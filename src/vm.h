@@ -142,6 +142,13 @@ public:
     // contaminating the persistent VM.
     ParseCheckFunc on_check;
 
+    // The host's builtin setup. The VM of an ASYNC FUNC runs it before the
+    // task starts, so a task has the builtins of the VM that started it.
+    std::function<void(VM&)> setup_builtins;
+    // TRUE on the VM an ASYNC FUNC runs on: it lives only as long as the
+    // task, so a builtin that keeps the VM past the call refuses it.
+    bool runs_task = false;
+
     // Output callback - if set, all VM output goes here instead of std::cout.
     // The host (Console) sets this to route output to the workspace buffer.
     std::function<void(const std::string&)> on_output;

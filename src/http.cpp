@@ -370,7 +370,6 @@ static std::string bind_address(const std::string& host, int port) {
 }
 
 void register_http_builtins(VM& vm) {
-    g_server_vm = &vm;
     if (!g_http_exit_hook) {
         g_http_exit_hook = true;
         std::atexit([]() {
@@ -751,6 +750,8 @@ void register_http_builtins(VM& vm) {
     vm.register_native("HTTP.SERVER.START", [&vm](const std::vector<Value>& args) -> Value {
         if (args.empty())
             throw std::runtime_error("HTTP.SERVER.START: port required");
+        if (vm.runs_task)
+            throw std::runtime_error("HTTP.SERVER.START: cannot run in an ASYNC FUNC, as the server outlives the task; start it in the program");
         // A port outside 0..65535 answers FALSE; NET.ERROR$ names the range
         // in a build with sockets.
         double port_number = args[0].to_double();
@@ -774,13 +775,9 @@ void register_http_builtins(VM& vm) {
         std::lock_guard<std::mutex> lock(g_server_mutex);
         if (g_server) throw std::runtime_error("Server already running");
 
-        // Pin g_server_vm to the VM that actually started the server.
-        // register_http_builtins() runs once per workspace VM and clobbers
-        // g_server_vm each time, so by the time the user calls START from
-        // (say) WS1, the global still points at WS4 - and POST handlers
-        // would look up the user's FUNC on the wrong VM ("Undefined
-        // function: MCP_POST"). Re-binding here makes ON_POST/ON_GET
-        // resolve against the workspace that owns the handler functions.
+        // The handlers run on the VM that started the server, the one that
+        // holds their FUNCs, also when several workspace VMs or task VMs
+        // carry the HTTP builtins.
         g_server_vm = &vm;
 
         g_server = std::make_unique<httplib::Server>();
