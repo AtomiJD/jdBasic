@@ -1644,7 +1644,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                     int64_t code = ((int64_t(*)(char*, int64_t))take_err)(msg, (int64_t)sizeof msg);
                     if (code != 0) {
                         task->fail(msg, (int)code);
-                        task->done = true;
+                        task->finish();
                         return;
                     }
                 }
@@ -1704,7 +1704,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
             } catch (...) {
                 task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR);
             }
-            task->done = true;
+            task->finish();
         });
         task->thread.detach();
 

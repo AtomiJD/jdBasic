@@ -31,6 +31,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **AWAIT wakes when the task ends** (#1819): `AWAIT` and
+  `THREAD.GETRESULT` wait for the task to finish instead of looking every
+  millisecond, which on Windows is a 15.6 ms timer step: a short task
+  spawned and awaited one after another went from 64 to about 900 tasks/s
+  interpreted and about 9000 tasks/s compiled.
+
 - **Compiled OS.WAIT into a typed variable; a pipe into a capturing
   lambda** (#1756, #1784): `-c` accepts `OS.WAIT` into a variable declared
   `AS INTEGER` or `AS DOUBLE` (the exit code, or `NONE` after a timeout).

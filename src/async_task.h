@@ -3,6 +3,7 @@
 #include "errors.h"
 #include <thread>
 #include <atomic>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -18,12 +19,28 @@ struct AsyncTask {
     std::string error_msg;
     int error_code = 0;
     std::atomic<bool> done{false};
+    std::mutex done_mtx;
+    std::condition_variable done_cv;
 
     void fail(const std::string& msg, int code) {
         failed = true;
         error_msg = msg;
         error_code = code;
         result = Value::make_none();
+    }
+
+    // Marks the task finished, after its result or failure is stored, and
+    // wakes every thread that waits for it.
+    void finish() {
+        { std::lock_guard<std::mutex> lock(done_mtx);
+          done = true; }
+        done_cv.notify_all();
+    }
+
+    // Blocks until finish() has run.
+    void wait() {
+        std::unique_lock<std::mutex> lock(done_mtx);
+        done_cv.wait(lock, [this] { return done.load(); });
     }
 };
 

@@ -2256,7 +2256,7 @@ void VM::run() {
                     } catch (...) {
                         task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR);
                     }
-                    task->done = true;
+                    task->finish();
                 });
                 task->thread.detach();
 

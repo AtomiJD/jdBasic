@@ -1,0 +1,139 @@
+' AWAIT and THREAD.GETRESULT wake as soon as the task finishes: a short task
+' spawned and awaited one after another takes about a millisecond, not the
+' step of the system timer. The answer is the task's result, a task whose
+' function raised raises that error at AWAIT, an HTTP request to a closed
+' local port raises at AWAIT, and many tasks started at once are all awaited.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+ASYNC FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+ASYNC FUNC Refuse(n AS INTEGER) AS INTEGER
+    IF n > 0 THEN THROW "refused " + STR$(n)
+    RETURN n
+ENDFUNC
+
+' Waits on a channel, so the task is still running when it is awaited.
+ASYNC FUNC Waiter(ch AS DOUBLE) AS INTEGER
+    DIM got AS INTEGER = CHAN.RECV(ch)
+    RETURN got + 1
+ENDFUNC
+
+FUNC AwaitedIn(t AS INTEGER) AS INTEGER
+    RETURN AWAIT t
+ENDFUNC
+
+DIM sub_sum AS INTEGER = 0
+SUB AwaitMany(count AS INTEGER)
+    DIM i AS INTEGER
+    DIM t AS INTEGER
+    sub_sum = 0
+    FOR i = 1 TO count
+        t = Twice(i)
+        sub_sum = sub_sum + AWAIT t
+    NEXT i
+ENDSUB
+
+' results: in an expression, through a FUNC parameter, inside a SUB
+DIM tid AS INTEGER = Twice(21)
+Check(AWAIT tid = 42, "AWAIT in an expression answers the result")
+Check(AwaitedIn(Twice(5)) = 10, "AWAIT of a task handed to a FUNC")
+AwaitMany(50)
+Check(sub_sum = 2550, "AWAIT in a SUB loop, sum " + STR$(sub_sum))
+tid = Twice(8)
+Check(THREAD.GETRESULT(tid) = 16, "THREAD.GETRESULT answers the result")
+
+' a task that is still running when it is awaited
+DIM ch AS DOUBLE = CHAN.OPEN(1)
+tid = Waiter(ch)
+Check(NOT THREAD.ISDONE(tid), "a task waiting on a channel is not done")
+CHAN.SEND ch, 99
+Check(AWAIT tid = 100, "AWAIT wakes when the waiting task finishes")
+tid = Waiter(ch)
+CHAN.SEND ch, 6
+Check(THREAD.GETRESULT(tid) = 7, "THREAD.GETRESULT wakes when the waiting task finishes")
+
+' a failed task raises at AWAIT and at THREAD.GETRESULT
+DIM raised AS BOOLEAN = FALSE
+DIM msg AS STRING = ""
+DIM got AS INTEGER = -1
+DIM gotv AS VARIANT
+tid = Refuse(3)
+TRY
+    got = AWAIT tid
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "AWAIT of a failed task raises")
+Check(INSTR(msg, "refused 3") >= 0, "with the task's message [" + msg + "]")
+Check(got = -1, "and assigns nothing")
+raised = FALSE
+tid = Refuse(4)
+TRY
+    gotv = THREAD.GETRESULT(tid)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "THREAD.GETRESULT of a failed task raises")
+Check(INSTR(msg, "refused 4") >= 0, "with the task's message [" + msg + "]")
+
+' an HTTP request to a closed local port raises at AWAIT
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+DIM dead_port AS INTEGER = NET.PORT(probe)
+NET.CLOSE(probe)
+HTTP.SETTIMEOUT(1)
+DIM body AS STRING = "untouched"
+raised = FALSE
+tid = HTTP.GET_ASYNC("http://127.0.0.1:" + STR$(dead_port) + "/x")
+TRY
+    body = AWAIT tid
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+HTTP.SETTIMEOUT(10)
+Check(raised, "AWAIT of a refused HTTP.GET_ASYNC raises")
+Check(body = "untouched", "and assigns nothing [" + body + "]")
+Check(INSTR(msg, "HTTP GET failed") >= 0, "ERRMSG$ names the failed GET [" + msg + "]")
+
+' many tasks started at once, then awaited
+DIM ids AS ARRAY = []
+DIM i AS INTEGER
+FOR i = 1 TO 300
+    ids = APPEND(ids, [Twice(i)])
+NEXT i
+DIM total AS INTEGER = 0
+FOR i = 0 TO 299
+    total = total + AWAIT ids[i]
+NEXT i
+Check(total = 90300, "300 tasks started at once sum to 90300, " + STR$(total))
+
+' 200 tasks spawned and awaited one after another stay far below the
+' 15.6 ms timer step each
+DIM t0 AS DOUBLE = TICK()
+total = 0
+FOR i = 1 TO 200
+    tid = Twice(i)
+    total = total + AWAIT tid
+NEXT i
+DIM took AS DOUBLE = TICK() - t0
+Check(total = 40200, "200 sequential tasks sum to 40200, " + STR$(total))
+Check(took < 2000, "200 sequential awaits take under 2 s, " + STR$(INT(took)) + " ms")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

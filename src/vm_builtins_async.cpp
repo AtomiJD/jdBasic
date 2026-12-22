@@ -72,13 +72,11 @@ void VM::register_async_builtins() {
           auto it = g_async_tasks.find(task_id);
           if (it == g_async_tasks.end()) throw std::runtime_error("Invalid async task ID: " + std::to_string(task_id));
           task = it->second; }
-        // Busy-wait with small sleep to stay responsive; an HTTP handler may
-        // run on this VM meanwhile.
+        // The wait lets go of the VM, as an HTTP handler may run on it
+        // meanwhile, and ends when the task finishes.
         {
             ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
-            while (!task->done) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            task->wait();
         }
         return collect_task(task_id, task);
     });
@@ -101,7 +99,7 @@ void VM::register_async_builtins() {
           auto it = g_async_tasks.find(task_id);
           if (it == g_async_tasks.end()) throw std::runtime_error("Invalid task ID");
           task = it->second; }
-        while (!task->done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        task->wait();
         return collect_task(task_id, task);
     });
 #endif

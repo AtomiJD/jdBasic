@@ -627,7 +627,7 @@ void register_http_builtins(VM& vm) {
             catch (const jdError& e) { task->fail(e.what(), (int)e.code); }
             catch (const std::exception& e) { task->fail(e.what(), (int)ErrCode::RUNTIME_ERROR); }
             catch (...) { task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR); }
-            task->done = true;
+            task->finish();
         });
         task->thread.detach();
         { std::lock_guard<std::mutex> lock(g_async_mutex);
