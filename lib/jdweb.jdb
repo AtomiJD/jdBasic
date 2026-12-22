@@ -837,7 +837,12 @@ FUNC HeldOrLoaded(sid$) AS BOOLEAN
     DIM data$ = rows[0, 0]
     DIM created AS DOUBLE = rows[0, 1]
     DIM seen AS DOUBLE = rows[0, 2]
-    DIM loaded AS VARIANT = JSON.PARSE(data$)
+    DIM loaded AS VARIANT = NONE
+    TRY
+        loaded = JSON.PARSE(data$)
+    CATCH
+        RETURN FALSE
+    ENDTRY
     IF TYPEOF(loaded) <> "OBJECT" THEN RETURN FALSE
     gSessions{sid$} = loaded
     gSessionCreated{sid$} = created

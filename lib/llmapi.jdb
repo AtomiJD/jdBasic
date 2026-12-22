@@ -132,7 +132,12 @@ EXPORT FUNC JSON(c AS MAP, messages AS VARIANT, shape AS MAP) AS MAP
         reply = LocalChat(c, turns, js)
     ENDIF
     IF TYPEOF(reply{"json"}) = "OBJECT" THEN RETURN reply{"json"}
-    DIM parsed AS VARIANT = JSON.PARSE(reply{"text"})
+    DIM parsed AS VARIANT = NONE
+    TRY
+        parsed = JSON.PARSE(reply{"text"})
+    CATCH
+        THROW "LLMAPI: the model did not answer with JSON (" + ERRMSG$ + "): " + LEFT$(reply{"text"}, 200)
+    ENDTRY
     IF TYPEOF(parsed) = "NONE" THEN THROW "LLMAPI: the model did not answer with JSON: " + LEFT$(reply{"text"}, 200)
     RETURN parsed
 ENDFUNC
@@ -203,7 +208,13 @@ FUNC OpenAiChat(c AS MAP, turns AS ARRAY, js AS VARIANT) AS MAP
             DIM tc AS MAP = msg{"tool_calls"}[k]
             DIM args_text$ AS STRING = "" + tc{"function"}{"arguments"}
             DIM args AS VARIANT = {}
-            IF LEN(TRIM$(args_text$)) > 0 THEN args = JSON.PARSE(args_text$)
+            IF LEN(TRIM$(args_text$)) > 0 THEN
+                TRY
+                    args = JSON.PARSE(args_text$)
+                CATCH
+                    THROW "LLMAPI: the arguments of tool call " + ("" + tc{"function"}{"name"}) + " are not JSON (" + ERRMSG$ + "): " + LEFT$(args_text$, 200)
+                ENDTRY
+            ENDIF
             IF TYPEOF(args) = "NONE" THEN args = {}
             PUSH(calls, {"id": tc{"id"}, "name": tc{"function"}{"name"}, "arguments": args})
         NEXT k

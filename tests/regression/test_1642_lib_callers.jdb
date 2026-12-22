@@ -1,0 +1,47 @@
+' Library modules that parse JSON from outside keep their own message when
+' the text is not JSON: JWT.DECODE of a token whose header or claims are
+' broken or cut short raises "JWT: header or claims are not JSON".
+
+OPTION "EXPLICIT"
+IMPORT JWT
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC DecodeError$(token$) AS STRING
+    DIM said$ AS STRING = ""
+    TRY
+        DIM got AS MAP = JWT.DECODE(token$)
+    CATCH
+        said$ = ERRMSG$
+    ENDTRY
+    RETURN said$
+ENDFUNC
+
+DIM q$ AS STRING = CHR$(34)
+DIM good_head$ AS STRING = JWT.B64URL$("{" + q$ + "alg" + q$ + ":" + q$ + "HS256" + q$ + "}")
+DIM good_claims$ AS STRING = JWT.B64URL$("{" + q$ + "sub" + q$ + ":" + q$ + "ann" + q$ + "}")
+DIM cut_claims$ AS STRING = JWT.B64URL$("{" + q$ + "sub" + q$ + ":" + q$ + "an")
+DIM bad_head$ AS STRING = JWT.B64URL$("{bad")
+DIM said$ AS STRING = ""
+
+said$ = DecodeError$(good_head$ + "." + good_claims$ + ".sig")
+Check(said$ = "", "a token with JSON parts decodes: [" + said$ + "]")
+said$ = DecodeError$(good_head$ + "." + cut_claims$ + ".sig")
+Check(said$ = "JWT: header or claims are not JSON", "cut claims raise the JWT message: [" + said$ + "]")
+said$ = DecodeError$(bad_head$ + "." + good_claims$ + ".sig")
+Check(said$ = "JWT: header or claims are not JSON", "a broken header raises the JWT message: [" + said$ + "]")
+said$ = DecodeError$(good_head$ + "." + JWT.B64URL$("") + ".sig")
+Check(said$ = "JWT: header or claims are not JSON", "empty claims raise the JWT message: [" + said$ + "]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
