@@ -1,0 +1,132 @@
+' A pattern that is not a valid regular expression raises, and the error
+' message names the builtin the program called, once, followed by the
+' REGEX text: REGEX.MATCH, REGEX.FINDALL, REGEX.REPLACE$ (also spelled
+' REGEX.REPLACE) and the legacy REGEX_REPLACE$, in an expression, in a FUNC
+' and a SUB, and with the pattern handed in as a parameter.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM bad AS STRING = "("
+DIM tail AS STRING = "REGEX: " + q + bad + q + " is not a valid regular expression"
+DIM msg AS STRING
+DIM n AS INTEGER
+DIM s AS STRING
+DIM found AS ARRAY
+
+msg = ""
+TRY
+    n = REGEX.MATCH(bad, "x")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX.MATCH: " + tail, "REGEX.MATCH names itself [" + msg + "]")
+
+msg = ""
+TRY
+    found = REGEX.FINDALL(bad, "x")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX.FINDALL: " + tail, "REGEX.FINDALL names itself [" + msg + "]")
+
+msg = ""
+TRY
+    s = REGEX.REPLACE$(bad, "x", "y")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX.REPLACE$: " + tail, "REGEX.REPLACE$ names itself [" + msg + "]")
+
+msg = ""
+TRY
+    s = REGEX.REPLACE(bad, "x", "y")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX.REPLACE$: " + tail, "REGEX.REPLACE answers as REGEX.REPLACE$ [" + msg + "]")
+
+msg = ""
+TRY
+    s = REGEX_REPLACE$("x", bad, "y")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX_REPLACE$: " + tail, "REGEX_REPLACE$ names itself [" + msg + "]")
+
+' inside an expression: the rest of the statement takes no effect
+s = "kept"
+msg = ""
+TRY
+    s = "n=" + STR$(LEN(REGEX.FINDALL(bad, "x"))) + REGEX.REPLACE$(bad, "x", "y")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX.FINDALL: " + tail, "the first failing call in an expression names itself [" + msg + "]")
+Check(s = "kept", "and the assignment does not happen [" + s + "]")
+
+' in a FUNC, the pattern a parameter
+FUNC ReplaceIn(pattern AS STRING, subject AS STRING) AS STRING
+    TRY
+        RETURN REGEX.REPLACE$(pattern, subject, "-")
+    CATCH
+        RETURN "caught " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+Check(ReplaceIn(bad, "abc") = "caught REGEX.REPLACE$: " + tail, "REGEX.REPLACE$ in a FUNC [" + ReplaceIn(bad, "abc") + "]")
+Check(ReplaceIn("b", "abc") = "a-c", "the same FUNC replaces with a valid pattern")
+
+FUNC AllOf(pattern AS STRING, subject AS STRING) AS STRING
+    TRY
+        DIM rows AS ARRAY = REGEX.FINDALL(pattern, subject)
+        RETURN "rows " + STR$(LEN(rows))
+    CATCH
+        RETURN "caught " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+Check(AllOf("[", "abc") = "caught REGEX.FINDALL: REGEX: " + q + "[" + q + " is not a valid regular expression", "REGEX.FINDALL in a FUNC [" + AllOf("[", "abc") + "]")
+Check(AllOf("\w", "abc") = "rows 3", "the same FUNC finds with a valid pattern")
+
+' in a SUB, uncaught there: the caller's CATCH sees the message
+DIM sub_seen AS STRING = "untouched"
+SUB OldReplace(pattern AS STRING)
+    sub_seen = REGEX_REPLACE$("text", pattern, "_")
+ENDSUB
+
+msg = ""
+TRY
+    OldReplace(bad)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "REGEX_REPLACE$: " + tail, "REGEX_REPLACE$ in a SUB reaches the caller [" + msg + "]")
+Check(sub_seen = "untouched", "and the SUB stored nothing [" + sub_seen + "]")
+OldReplace("x")
+Check(sub_seen = "te_t", "the SUB replaces with a valid pattern [" + sub_seen + "]")
+
+SUB MatchIn(pattern AS STRING)
+    TRY
+        sub_seen = STR$(REGEX.MATCH(pattern, "x"))
+    CATCH
+        sub_seen = ERRMSG$
+    ENDTRY
+ENDSUB
+
+MatchIn(bad)
+Check(sub_seen = "REGEX.MATCH: " + tail, "REGEX.MATCH in a SUB [" + sub_seen + "]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

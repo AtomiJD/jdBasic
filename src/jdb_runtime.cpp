@@ -8762,25 +8762,45 @@ static JdbArray* regex_findall_impl(const char* pattern, const char* text) {
     return arr;
 }
 
+// A regex error names the builtin the program called, once, as the
+// interpreter's dispatch names any builtin's error.
+template <class F, class G>
+static auto regex_guard(const char* name, F&& body, G&& fail) -> decltype(body()) {
+    try {
+        GuardDepth open;
+        return body();
+    } catch (const std::bad_alloc&) {
+        jdb_report_exception();
+    } catch (const std::exception& e) {
+        std::string msg = e.what();
+        std::string prefix = std::string(name) + ": ";
+        if (msg.compare(0, prefix.size(), prefix) != 0) msg = prefix + msg;
+        jdb_err_set(msg.c_str(), 1);
+    } catch (...) {
+        jdb_report_exception();
+    }
+    return fail();
+}
+
 extern "C" {
 int64_t jdb_regex_match(const char* pattern, const char* text) {
-    return jdb_guard([&]() -> int64_t {
+    return regex_guard("REGEX.MATCH", [&]() -> int64_t {
         return jdb_regex::search(text_in(pattern).str(), text_in(text).str()) ? 1 : 0;
     }, [] { return 0; });
 }
 char* jdb_regex_replace(const char* pattern, const char* text, const char* replacement) {
-    return jdb_guard([&]() -> char* {
+    return regex_guard("REGEX.REPLACE$", [&]() -> char* {
         return text_out(jdb_regex::replace(text_in(pattern).str(), text_in(text).str(), text_in(replacement).str()));
     }, [] { return _strdup(""); });
 }
 // The legacy REGEX_REPLACE$ takes the text first.
 char* jdb_regex_replace_text_first(const char* text, const char* pattern, const char* replacement) {
-    return jdb_guard([&]() -> char* {
-        return jdb_regex_replace(pattern, text, replacement);
+    return regex_guard("REGEX_REPLACE$", [&]() -> char* {
+        return text_out(jdb_regex::replace(text_in(pattern).str(), text_in(text).str(), text_in(replacement).str()));
     }, [] { return _strdup(""); });
 }
 JdbArray* jdb_regex_findall(const char* pattern, const char* text) {
-    return jdb_guard([&] { return regex_findall_impl(pattern, text); }, [] { return jdb_array_new(0); });
+    return regex_guard("REGEX.FINDALL", [&] { return regex_findall_impl(pattern, text); }, [] { return jdb_array_new(0); });
 }
 
 // ── SHA-256 ─────────────────────────────────────────────────

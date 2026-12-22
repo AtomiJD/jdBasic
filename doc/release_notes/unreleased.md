@@ -31,6 +31,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled REGEX errors name the builtin** (#1738): an invalid pattern
+  in `REGEX.FINDALL`, `REGEX.REPLACE$` and `REGEX_REPLACE$` raises with the
+  builtin's name in front, as the interpreter does
+  (`REGEX.FINDALL: REGEX: "(" is not a valid regular expression`).
+
 - **AWAIT wakes when the task ends** (#1819): `AWAIT` and
   `THREAD.GETRESULT` wait for the task to finish instead of looking every
   millisecond, which on Windows is a 15.6 ms timer step: a short task

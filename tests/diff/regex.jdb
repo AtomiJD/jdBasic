@@ -17,21 +17,21 @@ PRINT "old replace: "; REGEX_REPLACE$(t$, "\s+", "_")
 TRY
     PRINT REGEX.MATCH("(", "x")
 CATCH
-    PRINT "bad pattern match: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+    PRINT "bad pattern match: "; ERRMSG$
 ENDTRY
 TRY
     PRINT REGEX.FINDALL("(", "x")
 CATCH
-    PRINT "bad pattern findall: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+    PRINT "bad pattern findall: "; ERRMSG$
 ENDTRY
 TRY
     PRINT REGEX.REPLACE$("(", "x", "y")
 CATCH
-    PRINT "bad pattern replace: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+    PRINT "bad pattern replace: "; ERRMSG$
 ENDTRY
 TRY
     PRINT REGEX_REPLACE$("x", "(", "y")
 CATCH
-    PRINT "bad pattern old replace: "; INSTR(ERRMSG$, "is not a valid regular expression") >= 0
+    PRINT "bad pattern old replace: "; ERRMSG$
 ENDTRY
 PRINT "empty: "; REGEX.MATCH("", ""); " "; REGEX.FINDALL("a*", "b"); " "; REGEX.REPLACE$("", "ab", "-")
