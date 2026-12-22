@@ -31,6 +31,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **ERR is 1 in a CATCH on both backends** (#1821): a compiled program
+  answers `ERR = 1` for every caught error, as the interpreter does, where
+  it showed 99 after a failed `AWAIT` and 5, 11, 12, 13 or 24 for some
+  runtime builtins (`CODEC.*`, `DOT`, an index out of bounds). The error's
+  own number stays in the report of an error no `CATCH` handles.
+
 - **Compiled REGEX errors name the builtin** (#1738): an invalid pattern
   in `REGEX.FINDALL`, `REGEX.REPLACE$` and `REGEX_REPLACE$` raises with the
   builtin's name in front, as the interpreter does

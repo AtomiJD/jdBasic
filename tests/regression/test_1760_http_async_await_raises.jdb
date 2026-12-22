@@ -17,15 +17,6 @@ SUB Check(ok AS BOOLEAN, label AS STRING)
     ENDIF
 ENDSUB
 
-' A check that only the interpreter runs counts a failure only, so both
-' backends print the same RESULTS line.
-SUB CheckInterpreted(ok AS BOOLEAN, label AS STRING)
-    IF NOT ok THEN
-        failed = failed + 1
-        PRINT "FAIL: "; label
-    ENDIF
-ENDSUB
-
 FUNC Fine(req AS MAP) AS STRING
     RETURN "fine"
 ENDFUNC
@@ -76,7 +67,7 @@ Check(INSTR(msg, "HTTP GET failed") >= 0, "ERRMSG$ names the failed GET [" + msg
 Check(code > 0, "AWAIT raises with a code, " + STR$(code))
 ' Interpreted, a builtin's error and the failed request's share one code;
 ' a compiled program gives a builtin's error from the bridge its own code.
-IF OS.FEATURE("INTERPRETER") THEN CheckInterpreted(code = sync_code, "ERR is the code of GET$, " + STR$(code) + " vs " + STR$(sync_code))
+Check(code = sync_code, "ERR is the code of GET$, " + STR$(code) + " vs " + STR$(sync_code))
 Check(HTTP.STATUSCODE() = 0, "status is 0 after GET_ASYNC was refused")
 
 ' POST_ASYNC: AWAIT inside an expression

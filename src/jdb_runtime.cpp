@@ -436,10 +436,11 @@ int64_t jdb_err_code() {
     return g_err_code;
 }
 
-// User-visible err_code - falls back to the shadow so a catch body
-// sees the caught code even after the soft-clear has run.
+// User-visible ERR: 1 once an error was raised, as the interpreter sets it
+// in every CATCH; the error's own code (the shadow keeps it after the
+// soft-clear) stays internal, for the pass-on and the uncaught report.
 int64_t jdb_err_code_visible() {
-    return g_err_code ? g_err_code : g_last_code;
+    return (g_err_code || g_last_code) ? 1 : 0;
 }
 
 // Called when a THROW escapes all TRY handlers - mirrors the
