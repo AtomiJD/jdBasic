@@ -1,0 +1,200 @@
+' Checks the visitor's files, the draft, share links and the start card of
+' the web page.   jdBasic tests/wasm/web_files.jdb [address]
+' Start tools/web_serve.jdb first. Run from the repository root.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+IF LEN(cli) > 1 THEN base$ = cli[1]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+SUB Eq(what$, got, want)
+    Check(what$ + IIF("" + got = "" + want, "", ": got '" + got + "', expected '" + want + "'"), "" + got = "" + want)
+ENDSUB
+
+' Loads the scripts a page without tags for them lacks, before the runtime
+' is up, in the page and in its frames.
+FUNC Inject$()
+    RETURN "document.addEventListener('DOMContentLoaded',()=>{ if (typeof ide==='undefined') return;" + _
+           "for (const f of ['store','share','files']){ if (document.querySelector('script[src^=\x22js/'+f+'.js\x22]')) continue;" + _
+           "const x=new XMLHttpRequest(); x.open('GET','js/'+f+'.js',false); x.send();" + _
+           "const s=document.createElement('script'); s.textContent=x.responseText; document.body.append(s); } });"
+ENDFUNC
+
+' Opens an address as a new page, also when only the part behind # differs.
+SUB OpenPage(p AS MAP, address$, wait_ready AS BOOLEAN)
+    CDP.NAVIGATE(p, "about:blank")
+    CDP.NAVIGATE(p, address$)
+    IF wait_ready THEN Started(p)
+ENDSUB
+SUB Started(p AS MAP)
+    IF NOT CDP.WAIT_JS(p, "typeof files==='object' && !!window.up", 30000) THEN THROW "the page does not start"
+    IF NOT CDP.WAIT_JS(p, "!!ide.editor", 15000) THEN THROW "the editor does not load"
+ENDSUB
+SUB Reload(p AS MAP)
+    CDP.JS(p, "window.old=1; setTimeout(()=>location.reload(),0)")
+    CDP.WAIT_JS(p, "!window.old && document.readyState==='complete'", 20000)
+    Started(p)
+ENDSUB
+
+DIM page AS MAP = CDP.LAUNCH("about:blank", {"width": 1280, "height": 800})
+DIM link$ AS STRING = ""
+DIM bad$ AS STRING = ""
+TRY
+    CDP.CMD(page, "Page.enable", {})
+    CDP.CMD(page, "Page.addScriptToEvaluateOnNewDocument", {"source": "if (location.search==='?nodb') IDBFactory.prototype.open=()=>{ throw new DOMException('no','SecurityError') };" + Inject$() + "document.addEventListener('DOMContentLoaded',()=>{ if (typeof store!=='undefined') store.ready.then(()=>{window.up=1}); });"})
+
+    ' ---- full storage ----
+    ' The browser takes a new limit only before it has counted what a page uses.
+    OpenPage(page, base$, TRUE)
+    CDP.CMD(page, "Storage.overrideQuotaForOrigin", {"origin": LEFT$(base$, LEN(base$) - 1), "quotaSize": 2000000})
+    CDP.JS(page, "(()=>{ const b=new Uint8Array(6e6); for(let i=0;i<b.length;i+=65536) crypto.getRandomValues(b.subarray(i,i+65536)); store.write('/home/user/big.bin',b); return store.sync(); })()")
+    Check("full storage is said", CDP.WAIT_TEXT(page, "is full", 5000))
+    CDP.JS(page, "(()=>{ store.remove('/home/user/big.bin'); return store.sync(); })()")
+
+    ' ---- files ----
+    CDP.JS(page, "ide.setProgram('PRINT 1+1')")
+    CDP.JS(page, "void ide.repl('SAVE first')")
+    CDP.JS(page, "(()=>{ const b=new Uint8Array(70000); for(let i=0;i<b.length;i++) b[i]=(i*7+(i>>8))&255; store.write('/home/user/art/pic.bin', b); })()")
+    CDP.JS(page, "void ide.runCode('TXTWRITER \x22made.txt\x22, CHR$(200) + CHR$(0) + CHR$(255)', '/home/user')")
+    CDP.WAIT_JS(page, "!ide.running", 5000)
+    CDP.JS(page, "store.sync()")
+    Reload(page)
+    Eq("SAVE with a bare name lands in the visitor's files and is there after a reload", CDP.JS(page, "store.readText('/home/user/first.jdb')"), "PRINT 1+1")
+    Eq("a binary file keeps every byte", CDP.JS(page, "(()=>{ const b=store.read('/home/user/art/pic.bin'); let n=0; for(let i=0;i<b.length;i++) if(b[i]!==((i*7+(i>>8))&255)) n++; return b.length+' '+n; })()"), "70000 0")
+    Eq("a file a program wrote is there", CDP.JS(page, "[...store.read('/home/user/made.txt')].join()"), "200,0,255")
+
+    CDP.JS(page, "void ide.runCode('TXTWRITER \x22live.txt\x22, \x22L\x22' + String.fromCharCode(10) + 'SLEEP 6000', '/home/user')")
+    Check("a file is kept while its program still runs", CDP.WAIT_JS(page, "ide.running && new Promise(ok=>{ const q=indexedDB.open('jdbasic-files'); q.onsuccess=()=>{ const g=q.result.transaction('data').objectStore('data').get('/home/user/live.txt'); g.onsuccess=()=>{ q.result.close(); ok(!!g.result && ide.running); }; }; })", 5000))
+    Reload(page)
+
+    ' ---- draft ----
+    CDP.JS(page, "void files.open('/home/user/first.jdb')")
+    CDP.WAIT_JS(page, "store.path==='/home/user/first.jdb'", 3000)
+    CDP.JS(page, "ide.editor.trigger('keyboard','type',{text:'PRINT 5\n\n  '}), ide.editor.setPosition({lineNumber:2,column:1}), ide.editor.trigger('keyboard','type',{text:'X'})")
+    SLEEP 600
+    Reload(page)
+    Check("typed text comes back", INSTR("" + CDP.JS(page, "store.source"), "PRINT 5" + CHR$(10) + "X") = 0)
+    Eq("with its name", CDP.JS(page, "store.path + ' ' + store.edited"), "/home/user/first.jdb true")
+    SLEEP 200
+    Eq("and its cursor", CDP.JS(page, "ide.editor.getPosition().lineNumber+':'+ide.editor.getPosition().column"), "2:2")
+    Eq("the file itself is unchanged", CDP.JS(page, "store.readText('/home/user/first.jdb')"), "PRINT 1+1")
+
+    ' ---- the panel ----
+    CDP.JS(page, "void files.save()")
+    CDP.WAIT_JS(page, "!store.edited", 3000)
+    CDP.CLICK(page, "button", "New project")
+    CDP.FILL(page, "textbox", "Name", "../x")
+    CDP.CLICK(page, "button", "Make it")
+    Check("a name with a slash is refused", CDP.WAIT_TEXT(page, "A name cannot contain", 2000))
+    CDP.FILL(page, "textbox", "Name", "Spiel")
+    CDP.CLICK(page, "button", "Make it")
+    Check("a new project opens its program", CDP.WAIT_JS(page, "store.path==='/home/user/Spiel/main.jdb'", 3000))
+    CDP.JS(page, "[...document.querySelectorAll('[role=treeitem]')].find(b=>b.dataset.path==='/home/user/Spiel').focus()")
+    CDP.KEY(page, "ArrowLeft")
+    Eq("the tree follows the arrow keys", CDP.JS(page, "document.activeElement.getAttribute('aria-expanded') + document.activeElement.dataset.path"), "false/home/user/Spiel")
+    CDP.JS(page, "void files.rename('/home/user/Spiel')")
+    CDP.FILL(page, "textbox", "New name", "Game")
+    CDP.CLICK_CSS(page, "dialog[open] button[type=submit]")
+    Check("a renamed project takes the open program along", CDP.WAIT_JS(page, "store.path==='/home/user/Game/main.jdb' && !store.exists('/home/user/Spiel')", 3000))
+    CDP.JS(page, "void files.remove('/home/user/first.jdb')")
+    Check("deleting asks first", CDP.WAIT_TEXT(page, "It cannot be brought back", 2000) ANDALSO CDP.JS(page, "store.exists('/home/user/first.jdb')"))
+    CDP.CLICK_CSS(page, "dialog[open] button.danger")
+    Check("and then deletes", CDP.WAIT_JS(page, "!store.exists('/home/user/first.jdb')", 3000))
+
+    CDP.JS(page, "(()=>{ const t=new DataTransfer(); t.items.add(new File([new Uint8Array([1,0,254])],'drop.bin')); document.getElementById('files-slot').dispatchEvent(new DragEvent('drop',{dataTransfer:t,bubbles:true,cancelable:true})); })()")
+    Check("a dropped file is added", CDP.WAIT_JS(page, "store.walk('/home/user').some(s=>s.path.endsWith('/drop.bin') && [...store.read(s.path)].join()==='1,0,254')", 3000))
+
+    ' ---- a second tab: the same page in a frame ----
+    CDP.JS(page, "store.sync()")
+    CDP.JS(page, "(()=>{ const f=document.createElement('iframe'); f.id='tab2'; f.style='position:fixed;width:600px;height:400px;left:0;top:0'; f.src=location.pathname; document.body.append(f); window.two=x=>f.contentWindow.eval(x); })()")
+    Check("a second tab starts", CDP.WAIT_JS(page, "two('typeof files')==='object'", 15000) ANDALSO CDP.JS(page, "two('store.ready').then(()=>true)"))
+    Check("and does not hold a deleted file", CDP.JS(page, "!two(`store.exists('/home/user/first.jdb')`)"))
+    CDP.JS(page, "two(`store.write('/home/user/from2.txt','two')`)")
+    CDP.JS(page, "store.write('/home/user/from1.txt','one')")
+    Check("each tab gets the file of the other", CDP.WAIT_JS(page, "store.readText('/home/user/from2.txt')==='two' && two(`store.readText('/home/user/from1.txt')`)==='one'", 6000))
+    CDP.JS(page, "(async()=>{ store.write('/home/user/both.txt','old'); await store.sync(); await new Promise(r=>setTimeout(r,300)); store.write('/home/user/both.txt','older!'); await new Promise(r=>setTimeout(r,30)); two(`store.write('/home/user/both.txt','newest')`); await store.sync(); })()")
+    Check("the newer write of a file wins in both", CDP.WAIT_JS(page, "store.readText('/home/user/both.txt')==='newest' && two(`store.readText('/home/user/both.txt')`)==='newest'", 6000))
+    CDP.JS(page, "store.remove('/home/user/from2.txt')")
+    Check("a deleted file goes in both", CDP.WAIT_JS(page, "!two(`store.exists('/home/user/from2.txt')`)", 6000))
+    CDP.JS(page, "document.getElementById('tab2').remove()")
+
+    ' ---- a share link with umlauts, a module and a picture ----
+    CDP.JS(page, "(()=>{ const d='/home/user/Game/'; store.write(d+'helper.jdb','EXPORT MODULE HELPER\nEXPORT FUNC Twice(n)\nRETURN n*2\nENDFUNC\n'); store.write(d+'pic.bin',new Uint8Array([0,200,255,10])); store.write(d+'notes.txt','private'); ide.setProgram('IMPORT HELPER\nPRINT \x22 Grüße äöü €\x22\nPRINT \x22R=\x22; HELPER.TWICE(21)\nPRINT LEN(BINREADER$(\x22pic.bin\x22))\nPRINT \x22SEEN=\x22; FILE.EXISTS(\x22/home/user/both.txt\x22)\n', d+'main.jdb'); return store.save(); })()")
+    CDP.JS(page, "void share.open()")
+    CDP.WAIT_JS(page, "document.querySelector('.jd-share .jd-link').value.includes('#p=1.')", 5000)
+    Eq("only the files the program needs are ticked", CDP.JS(page, "[...document.querySelectorAll('.jd-files li')].filter(l=>l.querySelector('input').checked).map(l=>l.querySelector('.jd-name').textContent).join()"), "main.jdb,helper.jdb,pic.bin")
+    CDP.FILL(page, "textbox", "Title", "Zähler <b>x</b>")
+    SLEEP 500
+    link$ = CDP.JS(page, "document.querySelector('.jd-share .jd-link').value")
+    Eq("GitHub page to raw address", CDP.JS(page, "share.rawAddress('https://github.com/o/r/blob/main/a/b.jdb').url"), "https://raw.githubusercontent.com/o/r/main/a/b.jdb")
+    Eq("gist to raw address", CDP.JS(page, "share.rawAddress('https://gist.github.com/o/abc123').url"), "https://gist.githubusercontent.com/o/abc123/raw")
+    CDP.JS(page, "sessionStorage.setItem('jdb_params','{\x22pin\x22:\x224711\x22}')")
+
+    ' ---- the card and guest mode ----
+    OpenPage(page, link$, TRUE)
+    CDP.WAIT_JS(page, "!document.querySelector('.jd-card button.run').disabled", 5000)
+    Eq("the card shows the title as text", CDP.JS(page, "document.querySelector('.jd-card h2').textContent + document.querySelectorAll('.jd-card b').length"), "Zähler <b>x</b>0")
+    Check("nothing runs before Play", CDP.JS(page, "!ide.running && !store.exists('/guest/main.jdb')"))
+    CDP.CLICK_CSS(page, ".jd-card button.run")
+    SLEEP 800
+    DIM shown$ AS STRING = CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n')")
+    Check("the module of the link works", INSTR(shown$, "R=42") >= 0)
+    Eq("the text arrives unchanged", CDP.JS(page, "store.source.split('\n')[1]"), "PRINT " + CHR$(34) + " Grüße äöü €" + CHR$(34))
+    Eq("the binary file too", CDP.JS(page, "[...store.read('/guest/pic.bin')].join()"), "0,200,255,10")
+    Check("a guest sees no file of the visitor", CDP.JS(page, "!store.exists('/home/user')") ANDALSO INSTR(shown$, "SEEN=") >= 0 ANDALSO INSTR(UCASE$(shown$), "SEEN=TRUE") < 0 ANDALSO INSTR(shown$, "SEEN=1") < 0)
+    Check("nor what the site keeps for its games", INSTR("" + CDP.JS(page, "store.readText('/url_params.json')"), "4711") < 0)
+    CDP.JS(page, "store.write('/guest/left.txt','x'), ide.editor.trigger('keyboard','type',{text:'G'}), store.sync()")
+    SLEEP 500
+    CDP.JS(page, "window.old=1; [...document.querySelectorAll('.jd-strip button')][0].click()")
+    CDP.WAIT_JS(page, "!window.old && document.readyState==='complete'", 20000)
+    Started(page)
+    Eq("Remix opens the copy in normal mode", CDP.JS(page, "store.guest + location.hash + ' ' + store.path"), "false /home/user/Zähler b x b/main.jdb")
+    Check("with its files, beside the visitor's own", CDP.JS(page, "store.exists(store.parent(store.path)+'/helper.jdb') && store.readText('/home/user/both.txt')==='newest'"))
+
+    ' ---- a refused storage ----
+    OpenPage(page, base$ + "?nodb", TRUE)
+    Check("refused storage is said, and the page works", CDP.WAIT_TEXT(page, "does not let the page keep files", 5000))
+    CDP.JS(page, "store.write('/home/user/a.jdb','PRINT 1')")
+    Eq("files last as long as the page", CDP.JS(page, "store.readText('/home/user/a.jdb')"), "PRINT 1")
+
+    ' ---- links that are refused ----
+    bad$ = CDP.JS(page, "share.pack({title:'',author:'',main:'../../x.jdb',files:new Map([['../../x.jdb',new Uint8Array(3)]])})")
+    DIM slash$ AS STRING = CDP.JS(page, "share.pack({title:'',author:'',main:'/x.jdb',files:new Map([['/x.jdb',new Uint8Array(3)]])})")
+    DIM bomb$ AS STRING = CDP.JS(page, "(async()=>{ const z=new Uint8Array(await new Response(new Blob([new Uint8Array(30e6)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); let s=''; for(const b of z) s+=String.fromCharCode(b); return '1.'+btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); })()")
+    OpenPage(page, base$ + "#p=" + bad$, FALSE)
+    Check("a name with .. is refused", CDP.WAIT_TEXT(page, "a file name that is not allowed", 5000) ANDALSO CDP.JS(page, "!document.querySelector('.jd-card button.run')"))
+    CDP.JS(page, "window.old=1; location.hash='#p=" + slash$ + "'")
+    CDP.WAIT_JS(page, "!window.old", 5000)
+    Check("a name with a leading slash too, in a link put into the open page", CDP.WAIT_TEXT(page, "a file name that is not allowed", 5000))
+    OpenPage(page, base$ + "#p=" + bomb$, FALSE)
+    Check("a link that unpacks to 30 MB is refused", CDP.WAIT_TEXT(page, "too large when unpacked", 5000))
+    CDP.JS(page, "void share.unpack('1.'+'A'.repeat(100001)).catch(e=>{window.err=e.message})")
+    Check("a link that is too long is refused", CDP.WAIT_JS(page, "/too long/.test(window.err)", 3000))
+    CDP.JS(page, "void share.unpack('1.abc').catch(e=>{window.err=e.message})")
+    Check("a damaged link is refused", CDP.WAIT_JS(page, "/damaged/.test(window.err)", 3000))
+
+    ' ---- ?prog= ----
+    OpenPage(page, base$ + "?prog=" + base$ + "programs/lessons/01a_hello.jdb", TRUE)
+    Check("a full address waits on the card", CDP.WAIT_JS(page, "!document.querySelector('.jd-card button.run').disabled", 5000) ANDALSO CDP.JS(page, "store.guest"))
+    OpenPage(page, base$ + "?fs=1&prog=//localhost:1/x.jdb", FALSE)
+    Check("an address without https: counts as foreign", CDP.WAIT_TEXT(page, "This link cannot be opened", 8000) ANDALSO CDP.JS(page, "store.guest"))
+    CDP.JS(page, "sessionStorage.setItem('jdb_params','{\x22pin\x22:\x224711\x22}')")
+    OpenPage(page, base$ + "?prog=lessons/01a_hello&fs=1", TRUE)
+    Check("and runs", CDP.WAIT_JS(page, "!ide.running && [...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join(' ').split('--- run ---')[1].trim().length>5", 5000))
+    Check("with the page's parameters", INSTR("" + CDP.JS(page, "store.readText('/url_params.json')"), "4711") >= 0)
+    Check("a program of the page starts without a card", CDP.JS(page, "!store.guest && !document.querySelector('.jd-card') && ide.program.length>20"))
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

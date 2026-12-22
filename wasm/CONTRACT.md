@@ -25,6 +25,9 @@ wraps itself in a function and adds at most one name to `window`.
 | `run-start`, `run-end` | `{code, dir}`, `{}` |
 | `run-error` | `{message, line, file}`; `line` counts from 1 (lane A) |
 | `gfx-open`, `gfx-close` | the canvas shows or goes |
+| `document` | `{path, edited}`: which file the editor shows and whether it has changes that are not saved |
+| `before-run` | `{code}`: a program of the address starts in a moment (lane A) |
+| `layout`, `gallery` | the panels moved; the gallery opened or closed |
 | `files` | `{path}`: a user file was written, renamed or removed (lane B) |
 
 ## Folders in the runtime's file system
@@ -39,7 +42,7 @@ wraps itself in a function and adds at most one name to `window`.
 
 `#p=1.<data>` carries a program: raw deflate, then base64url, of the JSON
 `{"t": title, "a": author, "m": main file, "f": {name: text}}`. The fragment is
-never sent to a server. `?prog=<address>` loads a program from elsewhere.
+never sent to a server. A file in `f` that is no UTF-8 text stands there as `{"b": base64}`. `?prog=<address>` loads a program from elsewhere.
 A shared program waits on the start card until the visitor presses Play.
 
 ## The help data (`wasm/help/`, made by `tools/gen_web_help.jdb`)
@@ -47,7 +50,9 @@ A shared program waits on the start card until the visitor presses Play.
 `help/index.json`: `{"sections": [{"id", "title", "level", "parent"}],
 "names": {"SPRITE.CREATE": {"id": section, "sig": text, "text": first
 sentence}}, "keywords": [...]}`. `help/s/<id>.html`: one section, with the
-heading ids the index of `doc/languages.md` links to.
+heading ids the index of `doc/languages.md` links to. A section may also have `page` (the file that holds the
+heading) and `off` (why it does not apply in the browser), a name may have
+`off`. `help/text.json` is the full text, loaded by the first search.
 
 ## Who owns which file
 
@@ -59,5 +64,9 @@ heading ids the index of `doc/languages.md` links to.
 | D tools | `programs/tools/*.jdb`, `programs/examples/*.jdb` |
 
 A change in a file of another lane goes to that lane as a request.
+Scripts add these names to the page: `store`, `files`, `share`, `layout`,
+`help`, `gallery`, `touch`. `js/store.js` comes first of all scripts that add to
+`ide.beforeStart`, since it answers `false` in guest mode.
+
 `index.html` offers these places: `#files-slot`, `#toolbar-slot`, `#help-slot`,
 `#card-slot`.

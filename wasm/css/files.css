@@ -1,0 +1,29 @@
+/* The Files panel and the messages of js/store.js and js/files.js. */
+.files-panel{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--panel);}
+.files-bar{display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px;border-bottom:1px solid var(--bd);}
+.files-bar button{font-size:12px;padding:4px 8px;}
+.files-bar button:disabled{opacity:.4;cursor:default;box-shadow:none;border-color:var(--bd2);}
+.files-tree{overflow:auto;padding:4px 0;min-height:0;}
+.files-tree:empty{display:none;}
+.files-item{display:flex;align-items:center;gap:6px;width:100%;border:0;border-radius:0;
+  padding:5px 12px 5px calc(8px + (var(--level) - 1) * 16px);
+  text-align:left;font-weight:400;color:var(--ink);}
+.files-item:hover{background:var(--bd);box-shadow:none;}
+.files-item:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+.files-item[aria-selected=true]{background:var(--bd);}
+.files-item.folder{color:var(--green);}
+.files-item[aria-current=true] .files-name{color:var(--cyan);font-weight:700;}
+.files-mark{width:12px;flex:none;color:var(--mut);}
+.files-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.files-size{flex:none;color:var(--mut);font-size:12px;}
+.files-changed{flex:none;color:var(--amber);}
+.files-empty{margin:0;padding:8px 14px;color:var(--mut);font-size:13px;}
+body.dropping::after{content:"Drop the files to add them";position:fixed;inset:8px;z-index:70;display:flex;
+  align-items:center;justify-content:center;border:2px dashed var(--green);border-radius:8px;
+  background:rgba(5,8,5,.8);color:var(--green);font-size:18px;pointer-events:none;}
+
+#store-note{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 24px);
+  padding:10px 14px;background:var(--panel);color:var(--ink);border:1px solid var(--amber);border-radius:6px;font-size:13px;}
+#store-note[hidden]{display:none;}
+#store-note span{flex:1 1 200px;overflow-wrap:anywhere;}
