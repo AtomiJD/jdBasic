@@ -1,0 +1,82 @@
+' The music editor's functions, called without its main loop: notes, steps,
+' undo, the saved file, and the exported program, which is run here without
+' a sound device.
+'   jdBasic tests/wasm/web_tools_music.jdb       (from the repository root)
+' Opens no window. Interpreter only: the editor's source runs through EXECUTE
+' and is called with EVAL.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
+    IF JSON.STRINGIFY$({"v": got}) = JSON.STRINGIFY$({"v": want}) THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+IF cut_at < 0 THEN THROW "the start line of the editor is missing"
+EXECUTE LEFT$(source$, cut_at)
+
+' ---- notes and steps ----
+Check("note names", EVAL("[NoteName$(60), NoteName$(45), NoteName$(66)]"), ["c4", "a2", "f#4"])
+DIM n AS INTEGER
+DIM wrong AS INTEGER = 0
+FOR n = 12 TO 119
+    IF EVAL("NoteNumber(NoteName$(" + STR$(n) + "))") <> n THEN wrong = wrong + 1
+NEXT n
+Check("every note name reads back", wrong, 0)
+Check("other words are no notes", EVAL("[NoteNumber(""bd""), NoteNumber(""x1""), NoteNumber("""")]"), [0, 0, 0])
+Check("steps of a drum", EVAL("StepsText$([1, 0, -1, 60], {""instrument"": ""Snare""})"), "sd ~ ~ sd")
+Check("a held note", EVAL("StepsText$([-1, 60, -1, 0, -1], {""instrument"": ""Lead""})"), "~ c4 _ ~ ~")
+Check("steps read back", EVAL("ParseSteps(""c4 _ ~ sd"")"), [60, -1, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+
+' ---- editing ----
+EXECUTE "StartSong(NewSong(), """")" + CHR$(10) + "ToggleStep(0, 4)" + CHR$(10) + "ToggleStep(0, 8)" + CHR$(10) + "ToggleStep(0, 8)"
+Check("a step set, one set and cleared", EVAL("song{""patterns""}[0][0]"), [0,0,0,0, 60,0,0,0, 0,0,0,0, 0,0,0,0])
+EXECUTE "trk = 6" + CHR$(10) + "DIM isnew = SetNote(2, 64)" + CHR$(10) + "HoldNote(2, 5)" + CHR$(10) + "HoldNote(2, 4)"
+Check("a note drawn longer and shorter", EVAL("LayerText$(song, 6, 0)"), "~ ~ e4 _ _ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~")
+EXECUTE "isnew = SetNote(2, 64)"
+Check("the same note again clears it with its hold", EVAL("SUM(ABS(song{""patterns""}[0][6]))"), 0)
+EXECUTE "Undo"
+Check("undo", EVAL("song{""patterns""}[0][6][2]"), 64)
+EXECUTE "Undo" + CHR$(10) + "Redo"
+Check("redo", EVAL("song{""patterns""}[0][6][4]"), -1)
+
+' ---- the file ----
+EXECUTE "DIM first = FirstSong()" + CHR$(10) + "DIM text$ = JSON.STRINGIFY$(SongData(first))"
+Check("a saved song opens as it was", EVAL("SongFromData(JSON.PARSE(text$)){""order""}"), [0, 0, 1, 1])
+EXECUTE "DIM again = SongFromData(JSON.PARSE(text$))"
+FOR n = 0 TO 7
+    Check("track " + STR$(n) + " plays the same", EVAL("LayerText$(again, " + STR$(n) + ", -1)"), EVAL("LayerText$(first, " + STR$(n) + ", -1)"))
+NEXT n
+Check("volumes", EVAL("SELECT(LAMBDA t -> t{""volume""}, again{""tracks""})"), [1, 0.8, 0.5, 0.7, 0.7, 0.6, 0.4, 0.4])
+TRY
+    EXECUTE "again = SongFromData(JSON.PARSE(""{}""))"
+    Check("another file is refused", "opened", "refused")
+CATCH
+    Check("another file is refused", INSTR(ERRMSG$, "not a song") >= 0, TRUE)
+ENDTRY
+
+' ---- the exported program, rendered instead of played ----
+EXECUTE "first{""tracks""}[1]{""mute""} = TRUE"
+DIM program$ AS STRING = EVAL("ProgramText$(first, ""tune"")")
+Check("a muted track is left out", INSTR(program$, "sd") < 0, TRUE)
+Check("a used track is there", INSTR(program$, "SOUND.SEQ 4, Track$([" + CHR$(34) + "a1 ~ ~ a1") >= 0, TRUE)
+program$ = REPLACE$(program$, "SOUND.INIT", "SOUND.INIT ""PULL""")
+program$ = REPLACE$(program$, "    SLEEP 20", "    peaks = APPEND(peaks, MAX(SOUND.RENDER(8820)))")
+program$ = REPLACE$(program$, "SOUND.RESET", "ended = SOUND.CYCLE()")
+DIM peaks AS ARRAY = []
+DIM ended AS DOUBLE = 0
+EXECUTE program$
+Check("it plays four bars and a tail", ended >= 4.9 ANDALSO ended < 5.1, TRUE)
+Check("every bar sounds", MIN(TAKE(40, peaks)) > 0.05, TRUE)
+Check("it does not start over", MAX(TAKE(-2, peaks)) < 0.02, TRUE)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

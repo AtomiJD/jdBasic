@@ -1,0 +1,101 @@
+' The sprite editor's functions, called without its main loop: fill, line,
+' box, mirror, rotate, undo and redo, frames, and a sheet written, read by
+' SPRITE.LOAD and opened again.
+'   jdBasic tests/wasm/web_tools_sprite.jdb      (from the repository root)
+' A small window opens for a moment, as SPRITE.SAVE needs one. Interpreter
+' only: the editor's source runs through EXECUTE and is called with EVAL.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
+    IF JSON.STRINGIFY$({"v": got}) = JSON.STRINGIFY$({"v": want}) THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/sprite.jdb")
+DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+IF cut_at < 0 THEN THROW "the start line of the editor is missing"
+EXECUTE LEFT$(source$, cut_at)
+
+' ---- drawing ----
+Check("a line along the diagonal", EVAL("WithLine(Blank(3, 3), 3, 3, 0, 0, 2, 2, 5)"), [5,0,0, 0,5,0, 0,0,5])
+Check("a line is cut at the edge", EVAL("WithLine(Blank(3, 1), 3, 1, 1, 0, 9, 0, 2)"), [0,2,2])
+Check("a rectangle", EVAL("WithBox(Blank(4, 3), 4, 3, 3, 2, 0, 0, 1, FALSE)"), [1,1,1,1, 1,0,0,1, 1,1,1,1])
+Check("a filled rectangle", EVAL("WithBox(Blank(3, 3), 3, 3, 1, 1, 7, 7, 1, TRUE)"), [0,0,0, 0,1,1, 0,1,1])
+EXECUTE "DIM ring = WithBox(Blank(4, 4), 4, 4, 0, 0, 3, 3, 1, FALSE)"
+Check("fill stays inside the ring", EVAL("WithFill(ring, 4, 4, 1, 1, 7)"), [1,1,1,1, 1,7,7,1, 1,7,7,1, 1,1,1,1])
+Check("fill of the ring", EVAL("WithFill(ring, 4, 4, 0, 0, 7)"), [7,7,7,7, 7,0,0,7, 7,0,0,7, 7,7,7,7])
+Check("fill with the same colour", EVAL("WithFill(ring, 4, 4, 0, 0, 1)"), EVAL("ring"))
+Check("fill does not wrap at the side", EVAL("WithFill([0,0,1, 1,0,0, 1,1,1], 3, 3, 0, 0, 5)"), [5,5,1, 1,5,5, 1,1,1])
+Check("fill of a whole large frame", EVAL("SUM(WithFill(Blank(64, 64), 64, 64, 31, 31, 1))"), 4096)
+Check("mirror", EVAL("Mirrored([1,2,3, 4,5,6], 3, 2, TRUE)"), [3,2,1, 6,5,4])
+Check("flip", EVAL("Mirrored([1,2,3, 4,5,6], 3, 2, FALSE)"), [4,5,6, 1,2,3])
+Check("rotate", EVAL("Turned([1,2,3, 4,5,6], 3, 2)"), [4,1, 5,2, 6,3])
+Check("move wraps around", EVAL("Moved([1,2,3, 4,5,6], 3, 2, 1, -1)"), [6,4,5, 3,1,2])
+Check("a larger size", EVAL("Resized([1,2, 3,4], 2, 2, 3, 3)"), [1,2,0, 3,4,0, 0,0,0])
+Check("file name", EVAL("CleanName$(""../my hero!.png"", "".png"")"), "myhero.png")
+Check("empty file name", EVAL("CleanName$(""?"", "".png"")"), "untitled.png")
+
+' ---- strokes, undo and redo ----
+EXECUTE "StartDoc(NewDoc(8, 8), """")" + CHR$(10) + "ink = 3" + CHR$(10) + "tool = 0"
+EXECUTE "StrokeStart(0, 0)" + CHR$(10) + "StrokeMove(3, 0)" + CHR$(10) + "StrokeMove(3, 2)" + CHR$(10) + "drawing = FALSE"
+Check("the pen joins its points", EVAL("SUM(doc{""frames""}[0]) / 3"), 6)
+Check("one stroke is one step", EVAL("LEN(undo_list)"), 1)
+EXECUTE "tool = 4" + CHR$(10) + "StrokeStart(7, 7)" + CHR$(10) + "StrokeMove(0, 0)" + CHR$(10) + "StrokeMove(5, 5)" + CHR$(10) + "drawing = FALSE"
+Check("a rectangle follows the pointer", EVAL("SUM(doc{""frames""}[0]) / 3"), 6 + 8)
+EXECUTE "Undo"
+Check("undo", EVAL("SUM(doc{""frames""}[0]) / 3"), 6)
+EXECUTE "Undo" + CHR$(10) + "Undo"
+Check("undo to the start", EVAL("SUM(doc{""frames""}[0])"), 0)
+EXECUTE "Redo" + CHR$(10) + "Redo" + CHR$(10) + "Redo"
+Check("redo", EVAL("SUM(doc{""frames""}[0]) / 3"), 14)
+EXECUTE "Remember(""red"")" + CHR$(10) + "doc{""pal""}[3][0] = 9" + CHR$(10) + "Remember(""red"")" + CHR$(10) + "doc{""pal""}[3][0] = 11" + CHR$(10) + "Undo"
+Check("a slider is one step", EVAL("doc{""pal""}[3][0]"), $45)
+EXECUTE "AddFrame(doc{""frames""}[0])" + CHR$(10) + "SetFrame(Blank(8, 8))"
+Check("a copied frame is its own", EVAL("SUM(doc{""frames""}[0]) / 3"), 14)
+EXECUTE "ShiftFrame(-1)"
+Check("frames change places", EVAL("[SUM(doc{""frames""}[0]), SUM(doc{""frames""}[1]) / 3, cur]"), [0, 14, 0])
+EXECUTE "DropFrame"
+Check("a frame deleted", EVAL("[LEN(doc{""frames""}), SUM(doc{""frames""}[0]) / 3]"), [1, 14])
+EXECUTE "Undo"
+Check("and back", EVAL("LEN(doc{""frames""})"), 2)
+
+' ---- the sheet ----
+SCREEN 64, 64
+DIM made$ AS STRING = MKTEMP$("sprite") + ".png"
+DIM notes$ AS STRING = LEFT$(made$, LEN(made$) - 4) + ".json"
+EXECUTE "StartDoc(NewDoc(8, 12), """")" + CHR$(10) + "doc{""frames""}[0][0] = 5" + CHR$(10) + "AddFrame(Blank(8, 12))" + CHR$(10) + "doc{""frames""}[1][8 * 12 - 1] = 9" + CHR$(10) + "PUSH(doc{""pal""}, [10, 20, 30, 128])" + CHR$(10) + "doc{""frames""}[1][3] = 33" + CHR$(10) + "doc{""fps""} = 9"
+DIM before AS VARIANT = EVAL("doc")
+EXECUTE "SaveSheet(doc, """ + REPLACE$(made$, "\", "/") + """)"
+DIM loaded AS INTEGER = SPRITE.LOAD(made$, 8, 12)
+Check("SPRITE.LOAD reads the frames", [SPRITE.WIDTH(loaded), SPRITE.HEIGHT(loaded)], [8, 12])
+Check("the sheet is as wide as its frames", IMAGE.SIZE(made$), [16, 12])
+EXECUTE "DIM again = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 12)"
+Check("the sheet opens as it was", EVAL("again"), before)
+KILL notes$
+EXECUTE "again = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 12)"
+Check("without its notes the colours come from the picture", EVAL("[again{""frames""}[1][3], again{""pal""}[33]]"), [33, [10, 20, 30, 128]])
+KILL made$
+
+' PNGs of other programs: every filter, and kinds with a palette or gray.
+DIM folder$ AS STRING = "tests/jdlibs/fixtures/img_png/"
+FOR EACH name$ IN ["rgba8", "rgb8", "p4", "p8", "g8", "rgba8", "rgb8i"]
+    EXECUTE "again = LoadSheet(""" + folder$ + name$ + ".png"", 11, 9)"
+    Check("opens " + name$, EVAL("LEN(again{""frames""}[0])"), 99)
+NEXT name$
+TRY
+    EXECUTE "again = LoadSheet(""tests/wasm/web_tools_sprite.jdb"", 8, 8)"
+    Check("a text file is refused", "opened", "refused")
+CATCH
+    Check("a text file is refused", INSTR(ERRMSG$, "not a PNG") >= 0, TRUE)
+ENDTRY
+GFX.CLOSE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

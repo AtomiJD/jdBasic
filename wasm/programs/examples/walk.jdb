@@ -1,0 +1,68 @@
+' A walking figure. Arrows left and right walk, Esc ends.
+' It shows "sprite.png" from the sprite editor when you have saved one,
+' otherwise the figure below.
+OPTION "EXPLICIT"
+DIM home$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "")
+DIM file$ = home$ + "sprite.png"
+DIM notes = {"frame_w": 8, "frame_h": 8, "frames": 2, "fps": 6}
+
+SCREEN 800, 480, "Walk"
+
+IF FILE.EXISTS(file$) ANDALSO FILE.EXISTS(home$ + "sprite.json") THEN
+    notes = JSON.PARSE(TXTREADER$(home$ + "sprite.json"))
+ELSE
+    file$ = MakeFigure$()
+ENDIF
+
+' Two frames of 8 x 8 pixels, side by side; a letter is a colour.
+FUNC MakeFigure$()
+    DIM rows = ["..hhh.....hhh...", ".hhsss...hhsss..", "..sks.....sks...", "..rrr.....rrr...", _
+                ".srrrs...srrrs..", "..bbb.....bbb...", "..b.b.....bbb...", ".kk.kk....kk...."]
+    DIM colors = {"h": [90, 50, 30], "s": [240, 190, 150], "k": [30, 30, 40], "r": [220, 60, 60], "b": [60, 90, 200]}
+    DIM sheet = SPRITE.CREATE(16, 8)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO 7
+        FOR x = 0 TO 15
+            DIM c = colors{MID$(rows[y], x, 1)}
+            IF NOT ISNONE(c) THEN SPRITE.SETPIXEL(sheet, x, y, c[0], c[1], c[2], 255)
+        NEXT x
+    NEXT y
+    DIM path$ = MKTEMP$("walk") + ".png"
+    SPRITE.SAVE(sheet, path$)
+    SPRITE.DELETE(sheet)
+    RETURN path$
+ENDFUNC
+
+DIM hero = SPRITE.LOAD(file$, notes{"frame_w"}, notes{"frame_h"})
+SPRITE.ANIM(hero, "walk", IOTA(notes{"frames"}, 0), notes{"fps"})
+DIM x = 60
+DIM last_ms = TICK()
+
+' Everything is drawn on a small picture that is shown five times as large.
+DIM small = GFX.NEWTARGET(160, 96, FALSE)
+
+DO
+    DIM way = IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0)
+    IF way <> 0 THEN
+        SPRITE.FLIP(hero, way < 0)
+        IF NOT SPRITE.PLAYING(hero) THEN SPRITE.PLAY(hero, "walk")
+    ELSE
+        SPRITE.FRAME(hero, 0)
+    ENDIF
+    x = CLAMP(x + way * (TICK() - last_ms) * 0.04, 0, 160 - notes{"frame_w"})
+    last_ms = TICK()
+    SPRITE.UPDATE()
+    SPRITE.POS(hero, INT(x), 76 - notes{"frame_h"})
+
+    GFX.TARGET small
+    CLS 120, 190, 235
+    RECT 0, 76, 160, 20, TRUE, 90, 160, 70
+    SPRITE.DRAW(hero)
+    GFX.TARGET
+    GFX.DRAWIMAGE(small, 0, 0, 800, 480)
+    TEXT 10, 8, "Arrow keys walk, Esc ends", 20, 40, 60
+    SCREENFLIP
+    SLEEP 10
+LOOP UNTIL GFX.KEYSTATE("Escape")
+GFX.CLOSE

@@ -1,0 +1,77 @@
+' The tile map editor's functions, called without its main loop: painting,
+' fill, resize, undo, and a saved map whose layers go into TILEMAP.CREATE.
+'   jdBasic tests/wasm/web_tools_tiles.jdb       (from the repository root)
+' A small window opens for a moment, as TILEMAP needs one. Interpreter only:
+' the editor's source runs through EXECUTE and is called with EVAL.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
+    IF JSON.STRINGIFY$({"v": got}) = JSON.STRINGIFY$({"v": want}) THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/tiles.jdb")
+DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+IF cut_at < 0 THEN THROW "the start line of the editor is missing"
+EXECUTE LEFT$(source$, cut_at)
+DIM nl$ AS STRING = CHR$(10)
+
+EXECUTE "StartDoc(NewDoc(5, 4, """", 16, 16), """")" + nl$ + "tile = 3"
+EXECUTE "StrokeStart(0, 0)" + nl$ + "StrokeMove(3, 3)" + nl$ + "StrokeEnd(3, 3)"
+Check("the pen joins its cells", EVAL("LayerData()"), [[3,0,0,0,0], [0,3,0,0,0], [0,0,3,0,0], [0,0,0,3,0]])
+EXECUTE "tool = 2" + nl$ + "tile = 7" + nl$ + "StrokeStart(4, 0)"
+Check("fill stays on its side", EVAL("LayerData()"), [[3,7,7,7,7], [0,3,7,7,7], [0,0,3,7,7], [0,0,0,3,7]])
+EXECUTE "tool = 1" + nl$ + "tile = 2" + nl$ + "StrokeStart(2, 2)" + nl$ + "StrokeMove(0, 0)" + nl$ + "StrokeEnd(1, 9)"
+Check("a rectangle, cut at the edge", EVAL("LayerData()"), [[3,7,7,7,7], [0,3,7,7,7], [0,2,2,7,7], [0,2,2,3,7]])
+EXECUTE "Undo"
+Check("undo", EVAL("LayerData()[3]"), [0,0,0,3,7])
+EXECUTE "Redo"
+Check("redo", EVAL("LayerData()[3]"), [0,2,2,3,7])
+EXECUTE "tool = 3" + nl$ + "StrokeStart(4, 0)" + nl$ + "StrokeEnd(4, 0)"
+Check("the eraser", EVAL("LayerData()[0]"), [3,7,7,7,0])
+Check("the other layer is untouched", EVAL("SUM(FLATTEN(doc{""layers""}[1]{""data""}))"), 0)
+EXECUTE "ResizeMap(7, 2)"
+Check("a new size", EVAL("LayerData()"), [[3,7,7,7,0,0,0], [0,3,7,7,7,0,0]])
+Check("for every layer", EVAL("[LEN(doc{""layers""}[1]{""data""}), LEN(doc{""layers""}[1]{""data""}[0])]"), [2, 7])
+EXECUTE "Undo"
+Check("undo of the size", EVAL("[doc{""cols""}, doc{""rows""}, LEN(LayerData())]"), [5, 4, 4])
+EXECUTE "AddLayer" + nl$ + "layer_no = 1" + nl$ + "PaintBox(LayerData(), 4, 3, 4, 3, 5)"
+
+' ---- the file and TILEMAP ----
+DIM saved$ AS STRING = EVAL("JSON.STRINGIFY$(doc)")
+DIM data AS VARIANT = JSON.PARSE(saved$)
+SCREEN 128, 128
+DIM made$ AS STRING = MKTEMP$("tiles") + ".png"
+EXECUTE "WriteFirstTiles(""" + REPLACE$(made$, "\", "/") + """)"
+Check("the first tiles", IMAGE.SIZE(made$), [128, 16])
+DIM picture AS INTEGER = GFX.LOADIMAGE(made$)
+KILL made$
+DIM layer AS VARIANT
+FOR EACH layer IN data{"layers"}
+    TILEMAP.CREATE layer{"name"}, picture, layer{"data"}, data{"tile_w"}, data{"tile_h"}
+NEXT layer
+Check("the size in TILEMAP", TILEMAP.SIZE("ground"), [5, 4])
+Check("a tile in TILEMAP", [TILEMAP.GET("ground", 1, 0), TILEMAP.GET("solid", 4, 3), TILEMAP.GET("solid", 0, 0)], [7, 5, 0])
+DIM body AS INTEGER = SPRITE.CREATE(8, 8)
+SPRITE.POS(body, 68, 52)
+Check("a sprite on the solid tile", TILEMAP.COLLIDES(body, "solid"), TRUE)
+SPRITE.POS(body, 4, 4)
+Check("and beside it", TILEMAP.COLLIDES(body, "solid"), FALSE)
+Check("a saved map opens as it was", EVAL("DocFromData(JSON.PARSE(JSON.STRINGIFY$(doc)))"), EVAL("doc"))
+TRY
+    EXECUTE "DIM bad = DocFromData(JSON.PARSE(""{}""))"
+    Check("another file is refused", "opened", "refused")
+CATCH
+    Check("another file is refused", INSTR(ERRMSG$, "not a tile map") >= 0, TRUE)
+ENDTRY
+GFX.CLOSE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

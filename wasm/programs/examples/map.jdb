@@ -1,0 +1,90 @@
+' A map that scrolls, with walls. The arrow keys walk, Esc ends.
+' It shows "map.json" from the tile editor when you have saved one,
+' otherwise the map below. Its layer "solid" holds the walls.
+OPTION "EXPLICIT"
+DIM home$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "")
+
+SCREEN 800, 480, "Map"
+DIM map_data = {}
+DIM tiles = 0
+IF FILE.EXISTS(home$ + "map.json") THEN map_data = JSON.PARSE(TXTREADER$(home$ + "map.json"))
+IF FILE.EXISTS(home$ + ("" + (map_data{"tileset"} ?? "none"))) THEN
+    tiles = GFX.LOADIMAGE(home$ + map_data{"tileset"})
+ELSE
+    map_data = OwnMap()
+    tiles = OwnTiles()
+ENDIF
+
+' . grass, # wall, ~ water: water and walls stand in the layer "solid".
+FUNC OwnMap()
+    DIM rows = ["########################", "#......#...............#", "#......#....~~~~.......#", _
+                "#..##..#...~~~~~~..##..#", "#..##......~~~~~~..##..#", "#......#....~~~~.......#", _
+                "####.###...............#", "#..........####.####...#", "#..........#......#....#", _
+                "#...~~.....#......#....#", "#...~~............#....#", "#..........#......#....#", _
+                "#..........########....#", "########################"]
+    DIM ground = SELECT(LAMBDA row$ -> SELECT(LAMBDA c$ -> 1, -row$), rows)
+    DIM solid = SELECT(LAMBDA row$ -> SELECT(LAMBDA c$ -> INSTR(".#~", c$) + IIF(c$ = ".", 0, 1), -row$), rows)
+    RETURN {"tile_w": 16, "tile_h": 16, "cols": 24, "rows": 14, "layers": [{"name": "ground", "data": ground}, {"name": "solid", "data": solid}]}
+ENDFUNC
+
+' Three tiles side by side: grass, wall, water.
+FUNC OwnTiles()
+    DIM pic = GFX.NEWTARGET(48, 16, FALSE)
+    DIM k = 0
+    GFX.TARGET pic
+    RECT 0, 0, 16, 16, TRUE, 92, 160, 70
+    RECT 16, 0, 16, 16, TRUE, 90, 56, 44
+    RECT 32, 0, 16, 16, TRUE, 62, 118, 200
+    FOR k = 0 TO 3
+        RECT 2 + k * 4, (k * 7) MOD 13, 1, 3, TRUE, 70, 132, 54
+        RECT 16 + (k MOD 2) * 4, k * 4, 7, 3, TRUE, 150, 96, 74
+        RECT 16 + (k MOD 2) * 4 + 8, k * 4, 8 - (k MOD 2) * 4, 3, TRUE, 150, 96, 74
+        RECT 33 + (k * 5) MOD 10, 2 + k * 4, 5, 1, TRUE, 130, 176, 232
+    NEXT k
+    GFX.TARGET
+    RETURN pic
+ENDFUNC
+
+DIM layer = NONE
+FOR EACH layer IN map_data{"layers"}
+    TILEMAP.CREATE layer{"name"}, tiles, layer{"data"}, map_data{"tile_w"}, map_data{"tile_h"}
+NEXT layer
+
+DIM hero = SPRITE.CREATE(10, 10)
+SPRITE.SETBUFFER(hero, FLATTEN(SELECT(LAMBDA k -> [240, 90, 60, 255], IOTA(100))))
+SPRITE.POS(hero, 20, 20)
+
+' Moves the figure and takes the step back when it ends in a wall. A figure
+' that starts in a wall may walk out.
+SUB StepBy(dx, dy)
+    DIM x = SPRITE.GET_X(hero)
+    DIM y = SPRITE.GET_Y(hero)
+    DIM inside = TILEMAP.COLLIDES(hero, "solid")
+    SPRITE.POS(hero, x + dx, y + dy)
+    IF NOT inside ANDALSO TILEMAP.COLLIDES(hero, "solid") THEN SPRITE.POS(hero, x, y)
+ENDSUB
+
+' The view is 200 x 120 pixels, shown four times as large.
+DIM view = GFX.NEWTARGET(200, 120, FALSE)
+DIM last_ms = TICK()
+DO
+    DIM pace = MIN([TICK() - last_ms, 50]) * 0.08
+    last_ms = TICK()
+    StepBy((IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0)) * pace, 0)
+    StepBy(0, (IIF(GFX.KEYSTATE("Down"), 1, 0) - IIF(GFX.KEYSTATE("Up"), 1, 0)) * pace)
+    DIM cam_x = INT(CLAMP(SPRITE.GET_X(hero) - 95, 0, MAX([0, map_data{"cols"} * map_data{"tile_w"} - 200])))
+    DIM cam_y = INT(CLAMP(SPRITE.GET_Y(hero) - 55, 0, MAX([0, map_data{"rows"} * map_data{"tile_h"} - 120])))
+
+    GFX.TARGET view
+    CLS 24, 25, 32
+    FOR EACH layer IN map_data{"layers"}
+        TILEMAP.DRAW layer{"name"}, cam_x, cam_y
+    NEXT layer
+    SPRITE.DRAW_ALL(cam_x, cam_y)
+    GFX.TARGET
+    GFX.DRAWIMAGE(view, 0, 0, 800, 480)
+    TEXT 10, 452, "Arrow keys walk, Esc ends", 255, 255, 255
+    SCREENFLIP
+    SLEEP 10
+LOOP UNTIL GFX.KEYSTATE("Escape")
+GFX.CLOSE

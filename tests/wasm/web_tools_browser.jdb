@@ -1,0 +1,200 @@
+' Opens the editors of wasm/programs/tools in a browser without a window,
+' works in each with the mouse, saves, and reads the saved files back.
+'   jdBasic tests/wasm/web_tools_browser.jdb [address] [folder for pictures]
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' What the terminal shows, its rows joined.
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+' Opens a program and notes where its canvas lies; screen_w is its width.
+FUNC OpenTool(prog$, screen_w AS INTEGER) AS BOOLEAN
+    CDP.NAVIGATE(page, base$ + "?fs=1&prog=" + prog$, 30000)
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 700
+    Measure(screen_w)
+    RETURN TRUE
+ENDFUNC
+
+SUB Measure(screen_w AS INTEGER)
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / screen_w]
+ENDSUB
+
+' Mouse at a point of the program's screen; kind$ is Moved, Pressed or Released.
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 50
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 60
+ENDSUB
+
+SUB Drag(x0, y0, x1, y1)
+    DIM k AS INTEGER
+    Mouse("Moved", x0, y0, FALSE)
+    Mouse("Pressed", x0, y0, TRUE)
+    FOR k = 1 TO 4
+        Mouse("Moved", x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4, TRUE)
+    NEXT k
+    Mouse("Released", x1, y1, TRUE)
+    SLEEP 60
+ENDSUB
+
+' Holds a key down for some milliseconds.
+SUB Hold(name$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC Bytes$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "').join()}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileSize(path$) AS INTEGER
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size}catch(e){return -1}})()")
+ENDFUNC
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
+ENDFUNC
+
+SUB TestSprite()
+    Check("sprite editor opens", OpenTool("programs/tools/sprite.jdb", 960))
+    Drag(230, 60, 470, 300)
+    Click(50, 370)
+    Click(352, 228)
+    SLEEP 300
+    Check("the sheet is saved", FileSize("/home/user/sprite.png") > 60)
+    Check("its notes name the frame", JSON.PARSE(FileText$("/home/user/sprite.json")){"frame_w"} = 16)
+    Click(50, 343)
+    Click(352, 235)
+    Shot("sprite_new")
+    Click(141, 343)
+    Shot("sprite_open")
+    Click(352, 351)
+    Shot("sprite_opened")
+    DIM before AS STRING = Bytes$("/home/user/sprite.png")
+    CDP.JS(page, "ide.fs.unlink('/home/user/sprite.png'), 1")
+    Click(50, 370)
+    SLEEP 300
+    Check("the opened sheet is saved with the same bytes", before <> "" ANDALSO Bytes$("/home/user/sprite.png") = before)
+    Drag(300, 400, 600, 400)
+    CDP.KEY(page, "Escape")
+    SLEEP 200
+    Check("Esc asks while work is not saved", CDP.JS(page, "ide.running"))
+    Click(462, 206)
+    Check("the sprite editor ends", Ended())
+ENDSUB
+
+SUB TestMusic()
+    Check("music editor opens", OpenTool("programs/tools/music.jdb", 960))
+    Click(50, 18)
+    SLEEP 300
+    Click(364, 163)
+    Click(20, 163)
+    Click(20, 215)
+    Drag(400, 340, 500, 340)
+    Shot("music")
+    Click(684, 18)
+    Click(372, 220)
+    SLEEP 200
+    DIM saved AS VARIANT = JSON.PARSE(FileText$("/home/user/song.json"))
+    Check("the drum step is in the file", LEFT$(saved{"tracks"}[3]{"patterns"}[0], 4) = "cp ~")
+    Check("the drawn note is in the file", INSTR(saved{"tracks"}[5]{"patterns"}[0], " _ _ ") > 0)
+    Click(815, 18)
+    Shot("music_export")
+    Click(372, 246)
+    SLEEP 200
+    Check("the program is exported", INSTR(FileText$("/home/user/song.jdb"), "SOUND.SEQ 3, Track$") > 0)
+    CDP.KEY(page, "Escape")
+    Check("the music editor ends", Ended())
+    CDP.JS(page, "void ide.runCode(ide.fs.readFile('/home/user/song.jdb',{encoding:'utf8'}), '/home/user')")
+    SLEEP 1500
+    Check("the exported program plays", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Playing song") >= 0)
+ENDSUB
+
+SUB TestTiles()
+    Check("tile editor opens", OpenTool("programs/tools/tiles.jdb", 960))
+    Click(50, 72)
+    Click(400, 300)
+    Click(50, 202)
+    Click(890, 54)
+    Click(141, 45)
+    Drag(210, 50, 700, 60)
+    Shot("tiles")
+    Click(50, 385)
+    Click(352, 218)
+    SLEEP 300
+    Shot("tiles_saved")
+    DIM saved AS VARIANT = JSON.PARSE(FileText$("/home/user/map.json"))
+    Check("the ground is filled", MIN(FLATTEN(saved{"layers"}[0]{"data"})) = 1)
+    Check("the wall is in the other layer", saved{"layers"}[1]{"data"}[0][3] = 5)
+    CDP.KEY(page, "Escape")
+    Check("the tile editor ends", Ended())
+ENDSUB
+
+' First with their own data, after the tools with the files saved there.
+SUB TestExamples(round$)
+    DIM name$ = ""
+    FOR EACH name$ IN ["walk", "map", "song"]
+        Check(name$ + " runs, " + round$, OpenTool("programs/examples/" + name$ + ".jdb", 800))
+        IF name$ <> "song" THEN Hold("ArrowRight", 39, 800)
+        IF name$ = "map" THEN Hold("ArrowDown", 40, 1200)
+        Shot(name$ + "_" + LEFT$(round$, 3))
+        Check(name$ + " shows no error", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Error") < 0)
+        Hold("Escape", 27, 120)
+        Check(name$ + " ends with Esc", Ended())
+    NEXT name$
+ENDSUB
+
+page = CDP.LAUNCH(base$, {"width": 1000, "height": 700})
+TRY
+    TestExamples("alone")
+    TestSprite
+    TestMusic
+    TestTiles
+    TestExamples("with saved files")
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+    PRINT Screen$()
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

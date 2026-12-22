@@ -1,0 +1,1038 @@
+' Music editor: patterns of 16 steps for eight tracks of drums and notes, put
+' together to a song. It plays while you change it.
+'
+' Click a step to set or clear it. A track with notes opens below: click to
+' set a note, drag to the right to hold it.
+'
+' Keys: Space plays and stops the pattern, Enter the song, 1 to 8 choose the
+'       pattern, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Esc closes.
+'
+' "Save" writes the song as JSON, "Export" a jdBasic program that plays it
+' without this editor.
+OPTION "EXPLICIT"
+
+CONST WIN_W = 960
+CONST WIN_H = 560
+CONST N_TRACKS = 8
+CONST N_STEPS = 16
+CONST N_PATTERNS = 8
+CONST MAX_BARS = 32
+CONST GRID_X = 344            ' the steps of all tracks
+CONST GRID_Y = 72
+CONST CELL_W = 38
+CONST CELL_H = 26
+CONST ROLL_Y = 296            ' the notes of the chosen track
+CONST ROLL_ROWS = 18
+CONST ROW_H = 11
+CONST HOLD = -1               ' a step that holds the note before it
+CONST MAX_UNDO = 100
+
+DIM on_web = OS.GETOS$() = "WEB"
+DIM home$ = IIF(on_web, "/home/user/", "")
+
+' ---- instruments ----
+
+' A drum names a sound of the built-in kit; the others give the wave, attack,
+' decay, sustain, release and the filter's cutoff and resonance.
+FUNC InstrumentTable()
+    RETURN [{"name": "Kick", "sound": "bd"}, {"name": "Snare", "sound": "sd"}, {"name": "Clap", "sound": "cp"}, _
+            {"name": "Hat", "sound": "hh"}, {"name": "Open hat", "sound": "oh"}, {"name": "Rim", "sound": "rim"}, _
+            {"name": "Cowbell", "sound": "cb"}, {"name": "Low tom", "sound": "lt"}, {"name": "High tom", "sound": "ht"}, _
+            {"name": "Crash", "sound": "cr"}, _
+            {"name": "Bass", "wave": "SAW", "adsr": [0.003, 0.15, 0.5, 0.06], "filter": [700, 0.3]}, _
+            {"name": "Sub bass", "wave": "SINE", "adsr": [0.005, 0.1, 0.9, 0.08], "filter": [20000, 0]}, _
+            {"name": "Lead", "wave": "SQUARE", "adsr": [0.005, 0.1, 0.6, 0.1], "filter": [2600, 0.1]}, _
+            {"name": "Pluck", "wave": "SAW", "adsr": [0.002, 0.18, 0, 0.12], "filter": [2800, 0.2]}, _
+            {"name": "Bell", "wave": "SINE", "adsr": [0.002, 0.6, 0, 0.5], "filter": [20000, 0]}, _
+            {"name": "Pad", "wave": "SAW", "adsr": [0.12, 0.3, 0.8, 0.4], "filter": [1400, 0]}, _
+            {"name": "Flute", "wave": "TRIANGLE", "adsr": [0.03, 0.1, 0.8, 0.1], "filter": [20000, 0]}, _
+            {"name": "Chip", "wave": "SQUARE", "adsr": [0.001, 0.05, 0.4, 0.02], "filter": [20000, 0]}]
+ENDFUNC
+
+DIM instruments = InstrumentTable()
+DIM instrument_names = SELECT(LAMBDA i -> i{"name"}, instruments)
+
+FUNC InstrumentNo(name$)
+    RETURN MAX([0, FIND_IN_ARRAY(instrument_names, name$)])
+ENDFUNC
+
+FUNC IsDrum(track)
+    RETURN MAP.EXISTS(instruments[InstrumentNo(track{"instrument"})], "sound")
+ENDFUNC
+
+' ---- the song: functions without a window ----
+
+' A step is 0 for silence, HOLD, or the number of a note (60 is c4). On a drum
+' track every number above 0 is a hit.
+FUNC NewSong()
+    DIM names = ["Kick", "Snare", "Hat", "Clap", "Bass", "Pluck", "Lead", "Pad"]
+    DIM levels = [1, 0.8, 0.5, 0.7, 0.7, 0.6, 0.4, 0.4]
+    DIM tracks = []
+    DIM patterns = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        PUSH(tracks, {"instrument": names[t], "volume": levels[t], "mute": FALSE})
+    NEXT t
+    FOR t = 0 TO N_PATTERNS - 1
+        PUSH(patterns, NewPattern())
+    NEXT t
+    RETURN {"bpm": 120, "tracks": tracks, "patterns": patterns, "order": [0]}
+ENDFUNC
+
+FUNC NewPattern()
+    DIM out = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        PUSH(out, ZEROS(N_STEPS))
+    NEXT t
+    RETURN out
+ENDFUNC
+
+FUNC CopyPattern(p)
+    DIM out = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        PUSH(out, p[t] + 0)
+    NEXT t
+    RETURN out
+ENDFUNC
+
+' The song the editor starts with.
+FUNC FirstSong()
+    DIM s = NewSong()
+    s{"bpm"} = 118
+    s{"patterns"}[0] = [ParseSteps("bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~"), _
+                        ParseSteps("~ ~ ~ ~ sd ~ ~ ~ ~ ~ ~ ~ sd ~ ~ ~"), _
+                        ParseSteps("~ ~ hh ~ ~ ~ hh ~ ~ ~ hh ~ ~ ~ hh hh"), _
+                        ZEROS(N_STEPS), _
+                        ParseSteps("a1 ~ ~ a1 ~ ~ a1 ~ f1 ~ ~ f1 ~ ~ g1 ~"), _
+                        ParseSteps("a3 ~ c4 ~ e4 ~ c4 ~ f3 ~ a3 ~ c4 ~ b3 ~"), _
+                        ZEROS(N_STEPS), ZEROS(N_STEPS)]
+    s{"patterns"}[1] = CopyPattern(s{"patterns"}[0])
+    s{"patterns"}[1][3] = ParseSteps("~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ cp ~ cp ~")
+    s{"patterns"}[1][4] = ParseSteps("c2 ~ ~ c2 ~ ~ c2 ~ g1 ~ ~ g1 ~ ~ g1 ~")
+    s{"patterns"}[1][5] = ParseSteps("c4 ~ e4 ~ g4 ~ e4 ~ g3 ~ b3 ~ d4 ~ b3 ~")
+    s{"patterns"}[1][6] = ParseSteps("e4 _ _ _ g4 _ _ _ d4 _ _ _ b3 _ _ _")
+    s{"order"} = [0, 0, 1, 1]
+    RETURN s
+ENDFUNC
+
+FUNC NoteName$(n)
+    DIM names = ["c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"]
+    RETURN names[n MOD 12] + STR$(INT(n / 12) - 1)
+ENDFUNC
+
+' The number of a note name such as "f#3"; 0 for anything else.
+FUNC NoteNumber(name$)
+    DIM base = INSTR("c d ef g a b", LEFT$(name$, 1))
+    IF name$ = "" ORELSE base < 0 ORELSE LEFT$(name$, 1) = " " THEN RETURN 0
+    DIM rest$ = MID$(name$, 1, 9)
+    IF LEFT$(rest$, 1) = "#" THEN
+        base = base + 1
+        rest$ = MID$(rest$, 1, 9)
+    ENDIF
+    IF rest$ = "" ORELSE INSTR("0123456789", rest$) < 0 THEN RETURN 0
+    RETURN (VAL(rest$) + 1) * 12 + base
+ENDFUNC
+
+' The steps of a track as the sequencer reads them: "c4 _ ~ ~ ..."
+FUNC StepsText$(cells, track)
+    DIM words = []
+    DIM sounding = FALSE
+    DIM drum = IsDrum(track)
+    DIM k = 0
+    FOR k = 0 TO LEN(cells) - 1
+        IF drum THEN
+            PUSH(words, IIF(cells[k] > 0, instruments[InstrumentNo(track{"instrument"})]{"sound"} ?? "", "~"))
+        ELSEIF cells[k] > 0 THEN
+            PUSH(words, NoteName$(cells[k]))
+            sounding = TRUE
+        ELSEIF cells[k] = HOLD ANDALSO sounding THEN
+            PUSH(words, "_")
+        ELSE
+            PUSH(words, "~")
+            sounding = FALSE
+        ENDIF
+    NEXT k
+    RETURN JOIN(words, " ")
+ENDFUNC
+
+' The way back: any other word than a note, _ or ~ is a drum hit.
+FUNC ParseSteps(text$)
+    DIM out = ZEROS(N_STEPS)
+    DIM words = SPLIT(text$, " ")
+    DIM k = 0
+    FOR k = 0 TO MIN([LEN(words), N_STEPS]) - 1
+        SWITCH words[k]
+            CASE "~", ""
+                out[k] = 0
+            CASE "_"
+                out[k] = HOLD
+            DEFAULT
+                out[k] = NoteNumber(words[k])
+                IF out[k] = 0 THEN out[k] = 60
+        ENDSWITCH
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' What a track plays: one pattern over and over (only >= 0) or the song.
+FUNC LayerText$(s, t, only)
+    IF only >= 0 THEN RETURN StepsText$(s{"patterns"}[only][t], s{"tracks"}[t])
+    DIM bars = []
+    DIM p = 0
+    FOR EACH p IN s{"order"}
+        PUSH(bars, "[" + StepsText$(s{"patterns"}[p][t], s{"tracks"}[t]) + "]")
+    NEXT p
+    RETURN "<" + JOIN(bars, " ") + ">"
+ENDFUNC
+
+' The song as it is saved: every track with its instrument and one text per
+' pattern, ready for SOUND.SEQ.
+FUNC SongData(s)
+    DIM tracks = []
+    DIM t = 0
+    DIM p = 0
+    FOR t = 0 TO N_TRACKS - 1
+        DIM track = s{"tracks"}[t]
+        DIM texts = []
+        FOR p = 0 TO N_PATTERNS - 1
+            PUSH(texts, StepsText$(s{"patterns"}[p][t], track))
+        NEXT p
+        DIM out = {"instrument": track{"instrument"}, "volume": track{"volume"}, "mute": track{"mute"}, "patterns": texts}
+        DIM inst = instruments[InstrumentNo(track{"instrument"})]
+        IF MAP.EXISTS(inst, "sound") THEN
+            out{"kit"} = "SYNTH"
+        ELSE
+            out{"wave"} = inst{"wave"}
+            out{"adsr"} = inst{"adsr"}
+            out{"filter"} = inst{"filter"}
+        ENDIF
+        PUSH(tracks, out)
+    NEXT t
+    RETURN {"format": "jdbasic-song", "bpm": s{"bpm"}, "order": s{"order"}, "tracks": tracks}
+ENDFUNC
+
+FUNC SongFromData(data)
+    IF (data{"format"} ?? "") <> "jdbasic-song" THEN THROW "This file is not a song"
+    DIM s = NewSong()
+    DIM t = 0
+    DIM p = 0
+    s{"bpm"} = CLAMP(data{"bpm"}, 40, 240)
+    FOR t = 0 TO MIN([LEN(data{"tracks"}), N_TRACKS]) - 1
+        DIM track = data{"tracks"}[t]
+        s{"tracks"}[t] = {"instrument": instrument_names[InstrumentNo(track{"instrument"})], "volume": CLAMP(track{"volume"}, 0, 1.5), "mute": track{"mute"}}
+        FOR p = 0 TO MIN([LEN(track{"patterns"}), N_PATTERNS]) - 1
+            s{"patterns"}[p][t] = ParseSteps(track{"patterns"}[p])
+        NEXT p
+    NEXT t
+    DIM order = []
+    FOR EACH p IN data{"order"}
+        IF p >= 0 ANDALSO p < N_PATTERNS ANDALSO LEN(order) < MAX_BARS THEN PUSH(order, p)
+    NEXT p
+    s{"order"} = IIF(LEN(order) > 0, order, [0])
+    RETURN s
+ENDFUNC
+
+' A number as jdBasic source, with a point also where the system writes a comma.
+FUNC Num$(v)
+    RETURN JSON.STRINGIFY$(ROUND(v * 1000) / 1000)
+ENDFUNC
+
+FUNC Quoted$(text$)
+    RETURN CHR$(34) + text$ + CHR$(34)
+ENDFUNC
+
+FUNC HasSteps(s, t)
+    DIM p = 0
+    FOR EACH p IN s{"order"}
+        IF MAX(s{"patterns"}[p][t]) > 0 THEN RETURN TRUE
+    NEXT p
+    RETURN FALSE
+ENDFUNC
+
+' A program that plays the song once and ends.
+FUNC ProgramText$(s, title$)
+    DIM lines = []
+    DIM t = 0
+    DIM p = 0
+    PUSH(lines, "' " + title$ + ", made with the music editor. Plays once; a key ends it.")
+    PUSH(lines, "SOUND.INIT")
+    PUSH(lines, "SOUND.MASTER ""FIXED"", 0.5")
+    PUSH(lines, "SOUND.BPM " + Num$(s{"bpm"}))
+    PUSH(lines, "")
+    PUSH(lines, "' The order of the patterns, one bar each")
+    PUSH(lines, "DIM order = " + JSON.STRINGIFY$(s{"order"}))
+    PUSH(lines, "")
+    PUSH(lines, "' One track: its patterns in the order of the song, a silent bar at the end")
+    PUSH(lines, "FUNC Track$(patterns)")
+    PUSH(lines, "    DIM text$ = ""<""")
+    PUSH(lines, "    DIM p = 0")
+    PUSH(lines, "    FOR EACH p IN order")
+    PUSH(lines, "        text$ = text$ + ""["" + patterns[p] + ""] """)
+    PUSH(lines, "    NEXT p")
+    PUSH(lines, "    RETURN text$ + ""~>""")
+    PUSH(lines, "ENDFUNC")
+    PUSH(lines, "")
+    PUSH(lines, "' The tracks wait for SOUND.AT, so all start on the same beat")
+    PUSH(lines, "SOUND.SEEK 0")
+    FOR t = 0 TO N_TRACKS - 1
+        DIM track = s{"tracks"}[t]
+        IF HasSteps(s, t) ANDALSO NOT track{"mute"} THEN
+            DIM inst = instruments[InstrumentNo(track{"instrument"})]
+            DIM no$ = STR$(t)
+            PUSH(lines, "")
+            PUSH(lines, "' " + track{"instrument"})
+            IF MAP.EXISTS(inst, "sound") THEN
+                PUSH(lines, "SOUND.KIT " + no$ + ", ""SYNTH""")
+            ELSE
+                PUSH(lines, "SOUND.VOICE " + no$ + ", " + Quoted$(inst{"wave"}) + ", " + JOIN(SELECT(LAMBDA v -> Num$(v), inst{"adsr"}), ", "))
+                PUSH(lines, "SOUND.FILTER " + no$ + ", " + JOIN(SELECT(LAMBDA v -> Num$(v), inst{"filter"}), ", "))
+            ENDIF
+            PUSH(lines, "SOUND.GAIN " + no$ + ", " + Num$(track{"volume"}))
+            DIM used = MAX(s{"order"})
+            DIM texts = []
+            FOR p = 0 TO used
+                PUSH(texts, Quoted$(StepsText$(s{"patterns"}[p][t], track)))
+            NEXT p
+            PUSH(lines, "SOUND.SEQ " + no$ + ", Track$([" + JOIN(texts, ", _" + CHR$(10) + "    ") + "]), ""VOICE""")
+        ENDIF
+    NEXT t
+    PUSH(lines, "SOUND.AT")
+    PUSH(lines, "")
+    PUSH(lines, "PRINT ""Playing " + title$ + """")
+    PUSH(lines, "DO WHILE SOUND.CYCLE() < LEN(order) + 0.9 ANDALSO INKEY$() = """"")
+    PUSH(lines, "    SLEEP 20")
+    PUSH(lines, "LOOP")
+    PUSH(lines, "SOUND.RESET")
+    RETURN JOIN(lines, CHR$(10)) + CHR$(10)
+ENDFUNC
+
+' A name with letters, digits, - and _ only, ending in ext$.
+FUNC CleanName$(typed$, ext$)
+    DIM out$ = ""
+    DIM ch$ = ""
+    IF LCASE$(RIGHT$(typed$, LEN(ext$))) = ext$ THEN typed$ = LEFT$(typed$, LEN(typed$) - LEN(ext$))
+    FOR EACH ch$ IN -typed$
+        IF INSTR("abcdefghijklmnopqrstuvwxyz0123456789-_", LCASE$(ch$)) >= 0 THEN out$ = out$ + ch$
+    NEXT ch$
+    IF out$ = "" THEN out$ = "untitled"
+    RETURN out$ + ext$
+ENDFUNC
+
+' ---- the song on the table ----
+
+DIM song = FirstSong()
+DIM pat = 0                   ' the pattern shown
+DIM trk = 5                   ' the track whose notes are open
+DIM bar_at = 0                ' the chosen place in the song
+DIM low_note = 53             ' the lowest row of the notes
+DIM clip = NONE               ' a copied pattern
+DIM undo_list = []
+DIM redo_list = []
+DIM last_label$ = ""
+DIM dirty = FALSE
+DIM file$ = ""
+DIM note$ = "Press Space to play"
+
+' Call before a change. Changes with the same label (a slider that moves)
+' make one undo step together. A step is the whole song as text.
+SUB Remember(label$)
+    dirty = TRUE
+    IF label$ <> "" ANDALSO label$ = last_label$ THEN EXITSUB
+    last_label$ = label$
+    PUSH(undo_list, JSON.STRINGIFY$(song))
+    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
+    redo_list = []
+ENDSUB
+
+SUB TakeBack(text$)
+    song = JSON.PARSE(text$)
+    last_label$ = ""
+    dirty = TRUE
+    bar_at = MIN([bar_at, LEN(song{"order"}) - 1])
+    SetupSound
+ENDSUB
+
+SUB Undo()
+    IF LEN(undo_list) = 0 THEN EXITSUB
+    PUSH(redo_list, JSON.STRINGIFY$(song))
+    TakeBack(POP(undo_list))
+ENDSUB
+
+SUB Redo()
+    IF LEN(redo_list) = 0 THEN EXITSUB
+    PUSH(undo_list, JSON.STRINGIFY$(song))
+    TakeBack(POP(redo_list))
+ENDSUB
+
+SUB StartSong(s, name$)
+    song = s
+    pat = 0
+    bar_at = 0
+    undo_list = []
+    redo_list = []
+    last_label$ = ""
+    dirty = FALSE
+    file$ = name$
+    SetupSound
+ENDSUB
+
+' The note a track gets with a click on its row: the last one before it, else the highest, else c4.
+FUNC NearNote(cells, at)
+    DIM k = 0
+    FOR k = at TO 0 STEP -1
+        IF cells[k] > 0 THEN RETURN cells[k]
+    NEXT k
+    RETURN IIF(MAX(cells) > 0, MAX(cells), 60)
+ENDFUNC
+
+' Clears a step together with the steps that hold its note.
+SUB ClearStep(t, at)
+    DIM cells = song{"patterns"}[pat][t]
+    cells[at] = 0
+    DIM k = at + 1
+    DO WHILE k < N_STEPS ANDALSO cells[k] = HOLD
+        cells[k] = 0
+        k = k + 1
+    LOOP
+ENDSUB
+
+' Opens a track below, with its lowest note in sight.
+SUB OpenTrack(t)
+    trk = t
+    DIM cells = FILTER(LAMBDA v -> v > 0, song{"patterns"}[pat][t])
+    IF LEN(cells) = 0 THEN EXITSUB
+    IF MIN(cells) < low_note ORELSE MIN(cells) >= low_note + ROLL_ROWS THEN low_note = CLAMP(INT((MIN(cells) - 5) / 12) * 12 + 5, 17, 89)
+ENDSUB
+
+SUB ToggleStep(t, at)
+    Remember("")
+    DIM cells = song{"patterns"}[pat][t]
+    OpenTrack(t)
+    IF cells[at] <> 0 THEN
+        ClearStep(t, at)
+    ELSE
+        cells[at] = NearNote(cells, at)
+        Preview(t, cells[at])
+    ENDIF
+    SendTracks
+ENDSUB
+
+' Sets note n at a step of the open track; the same note again clears it.
+FUNC SetNote(at, n)
+    Remember("")
+    DIM cells = song{"patterns"}[pat][trk]
+    DIM was = cells[at]
+    IF was = n THEN
+        ClearStep(trk, at)
+    ELSE
+        cells[at] = n
+        Preview(trk, n)
+    ENDIF
+    SendTracks
+    RETURN was <> n
+ENDFUNC
+
+' The note that starts at a step sounds up to and with step last_at.
+SUB HoldNote(at, last_at)
+    DIM cells = song{"patterns"}[pat][trk]
+    DIM k = 0
+    ClearHold(cells, at)
+    FOR k = at + 1 TO MIN([last_at, N_STEPS - 1])
+        cells[k] = HOLD
+    NEXT k
+    SendTracks
+ENDSUB
+
+SUB ClearHold(cells, at)
+    DIM k = 0
+    FOR k = at + 1 TO N_STEPS - 1
+        IF cells[k] <> HOLD THEN EXITSUB
+        cells[k] = 0
+    NEXT k
+ENDSUB
+
+' ---- sound ----
+
+DIM has_sound = FALSE
+DIM mode$ = ""                ' "", "pattern" or "song"
+DIM sent = []                 ' what each track plays, to send only changes
+DIM preview_t = -1
+
+FUNC Playing()
+    RETURN mode$ <> ""
+ENDFUNC
+
+' Sends the tracks whose text changed; a playing track changes at the next bar.
+SUB SendTracks()
+    IF NOT has_sound ORELSE mode$ = "" THEN EXITSUB
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        DIM text$ = LayerText$(song, t, IIF(mode$ = "song", -1, pat))
+        IF text$ <> sent[t] THEN
+            SOUND.SEQ t, text$, "VOICE"
+            sent[t] = text$
+        ENDIF
+    NEXT t
+ENDSUB
+
+' Builds all instruments anew and goes on playing at the same place.
+SUB SetupSound()
+    IF NOT has_sound THEN EXITSUB
+    DIM at = IIF(mode$ = "", 0, SOUND.CYCLE())
+    DIM t = 0
+    SOUND.RESET
+    SOUND.MASTER "FIXED", 0.5
+    SOUND.BPM song{"bpm"}
+    FOR t = 0 TO N_TRACKS - 1
+        DIM track = song{"tracks"}[t]
+        DIM inst = instruments[InstrumentNo(track{"instrument"})]
+        IF MAP.EXISTS(inst, "sound") THEN
+            SOUND.KIT t, "SYNTH"
+        ELSE
+            SOUND.VOICE t, inst{"wave"}, inst{"adsr"}[0], inst{"adsr"}[1], inst{"adsr"}[2], inst{"adsr"}[3]
+            SOUND.FILTER t, inst{"filter"}[0], inst{"filter"}[1]
+        ENDIF
+        SOUND.GAIN t, track{"volume"}
+        SOUND.MUTE t, track{"mute"}
+    NEXT t
+    sent = SELECT(LAMBDA t -> "", IOTA(N_TRACKS))
+    preview_t = -1
+    SOUND.SEEK at
+    SendTracks
+    SOUND.AT
+ENDSUB
+
+SUB PlayAs(new_mode$)
+    mode$ = ""
+    SetupSound
+    mode$ = new_mode$
+    IF has_sound ANDALSO mode$ <> "" THEN
+        SOUND.SEEK 0
+        SendTracks
+        SOUND.AT
+    ENDIF
+ENDSUB
+
+' One hit or note of a track while nothing plays.
+SUB Preview(t, n)
+    IF NOT has_sound ORELSE mode$ <> "" THEN EXITSUB
+    SOUND.SEEK 0
+    SOUND.SEQ t, StepsText$([n, HOLD, 0, 0, 0, 0, 0, 0], song{"tracks"}[t]), "VOICE"
+    SOUND.AT
+    preview_t = t
+ENDSUB
+
+SUB EndPreview()
+    IF preview_t < 0 ORELSE mode$ <> "" THEN EXITSUB
+    IF SOUND.CYCLE() < 0.4 THEN EXITSUB
+    SOUND.SEQ preview_t, "", "VOICE"
+    preview_t = -1
+ENDSUB
+
+' ---- input ----
+' The handlers only note what happened, the main loop works it off. They
+' write into one of two boxes; the loop switches to the other one before it
+' reads, so nothing gets lost in between.
+
+DIM inbox = [[], []]
+DIM slot = 0
+DIM running = TRUE
+
+SUB OnDown(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["down", GFX.MOUSEX(), GFX.MOUSEY()])
+ENDSUB
+SUB OnMove(info)
+    PUSH(inbox[slot], ["move", GFX.MOUSEX(), GFX.MOUSEY()])
+ENDSUB
+SUB OnUp(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["up", GFX.MOUSEX(), GFX.MOUSEY()])
+ENDSUB
+SUB OnKey(info)
+    PUSH(inbox[slot], ["key", info[0]{"key"}, GFX.KEYSTATE("Left Ctrl") ORELSE GFX.KEYSTATE("Right Ctrl")])
+ENDSUB
+SUB OnQuit(info)
+    running = FALSE
+ENDSUB
+
+DIM dialog$ = ""              ' "new", "open", "save", "export", "close" or none
+DIM after_save$ = ""          ' what waits until the file is saved
+DIM drag_at = -1              ' the step whose note is being drawn longer
+DIM drag_to = -1
+
+SUB ChoosePattern(p)
+    pat = p
+    SendTracks
+ENDSUB
+
+SUB Press(x, y)
+    DIM at = INT((x - GRID_X) / CELL_W)
+    IF x < GRID_X ORELSE at >= N_STEPS THEN EXITSUB
+    IF y >= GRID_Y ANDALSO y < GRID_Y + N_TRACKS * CELL_H THEN ToggleStep(INT((y - GRID_Y) / CELL_H), at)
+    IF y >= ROLL_Y ANDALSO y < ROLL_Y + ROLL_ROWS * ROW_H ANDALSO NOT IsDrum(song{"tracks"}[trk]) THEN
+        IF SetNote(at, low_note + ROLL_ROWS - 1 - INT((y - ROLL_Y) / ROW_H)) THEN
+            drag_at = at
+            drag_to = at
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB KeyPress(key$, ctrl)
+    IF dialog$ <> "" THEN
+        IF key$ = "Escape" THEN dialog$ = ""
+        EXITSUB
+    ENDIF
+    IF ctrl THEN
+        SWITCH key$
+            CASE "Z"
+                Undo
+            CASE "Y"
+                Redo
+            CASE "S"
+                AskSave
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    SWITCH key$
+        CASE "Escape"
+            AskClose
+        CASE "Space"
+            PlayAs(IIF(mode$ = "", "pattern", ""))
+        CASE "Return"
+            PlayAs(IIF(mode$ = "", "song", ""))
+        CASE "1", "2", "3", "4", "5", "6", "7", "8"
+            ChoosePattern(VAL(key$) - 1)
+    ENDSWITCH
+ENDSUB
+
+SUB ReadInput()
+    DIM taken = inbox[slot]
+    slot = 1 - slot
+    DIM e = NONE
+    FOR EACH e IN taken
+        SWITCH e[0]
+            CASE "down"
+                IF dialog$ = "" THEN Press(e[1], e[2])
+            CASE "move"
+                IF drag_at >= 0 THEN
+                    DIM reach = CLAMP(INT((e[1] - GRID_X) / CELL_W), drag_at, N_STEPS - 1)
+                    IF reach <> drag_to THEN
+                        drag_to = reach
+                        HoldNote(drag_at, reach)
+                    ENDIF
+                ENDIF
+            CASE "up"
+                drag_at = -1
+            CASE "key"
+                KeyPress(e[1], e[2])
+        ENDSWITCH
+    NEXT e
+    inbox[1 - slot] = []
+ENDSUB
+
+' ---- files and dialogs ----
+
+DIM ui = 1                    ' window pixels per drawing unit, for GUI sizes
+DIM typed$ = ""
+DIM names = []
+DIM pick_file = 0
+
+SUB AskSave()
+    IF file$ <> "" THEN
+        SaveNow(file$)
+    ELSE
+        typed$ = "song"
+        dialog$ = "save"
+    ENDIF
+ENDSUB
+
+SUB AskClose()
+    IF dirty THEN
+        dialog$ = "close"
+    ELSE
+        running = FALSE
+    ENDIF
+ENDSUB
+
+SUB SaveNow(name$)
+    TRY
+        TXTWRITER home$ + name$, JSON.STRINGIFY$(SongData(song))
+        file$ = name$
+        dirty = FALSE
+        note$ = "Saved " + home$ + name$
+        IF after_save$ = "close" THEN running = FALSE
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    after_save$ = ""
+ENDSUB
+
+SUB ExportNow(name$)
+    TRY
+        TXTWRITER home$ + name$, ProgramText$(song, LEFT$(name$, LEN(name$) - 4))
+        note$ = "Exported " + home$ + name$
+    CATCH
+        note$ = "Not exported: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+FUNC IsSong(path$)
+    TRY
+        RETURN (JSON.PARSE(TXTREADER$(path$)){"format"} ?? "") = "jdbasic-song"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+ENDFUNC
+
+SUB AskOpen()
+    DIM found = FILE.LIST(home$ + "*.json")
+    names = []
+    DIM f$ = ""
+    FOR EACH f$ IN found
+        IF IsSong(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
+    NEXT f$
+    pick_file = 0
+    dialog$ = "open"
+ENDSUB
+
+SUB OpenNow()
+    dialog$ = ""
+    TRY
+        StartSong(SongFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file]))), names[pick_file])
+        note$ = "Opened " + names[pick_file]
+    CATCH
+        note$ = "Not opened: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB DrawDialog()
+    DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS")
+    DIM titles = {"new": "New song", "open": "Open a song", "save": "Save the song", "export": "Export a program", "close": "Unsaved work"}
+    DIM shown$ = dialog$
+    IF GUI.BEGIN(titles{shown$} + "##" + shown$, 320 * ui, 140 * ui, 320 * ui, 260 * ui, flags) THEN
+        SWITCH shown$
+            CASE "new"
+                GUI.TEXT_WRAPPED("Start an empty song?" + IIF(dirty, " The one on the table is not saved and goes away.", ""))
+                IF GUI.BUTTON("New song", 90 * ui, 26 * ui) THEN
+                    dialog$ = ""
+                    StartSong(NewSong(), "")
+                    note$ = "An empty song"
+                ENDIF
+                GUI.SAME_LINE
+            CASE "open"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no saved song yet.")
+                ELSE
+                    GUI.SET_NEXT_ITEM_WIDTH(300 * ui)
+                    pick_file = GUI.LISTBOX("##files", pick_file, names, 6)
+                    IF dirty THEN GUI.TEXT_WRAPPED("The song on the table is not saved and goes away.")
+                    IF GUI.BUTTON("Open", 90 * ui, 26 * ui) THEN OpenNow
+                    GUI.SAME_LINE
+                ENDIF
+            CASE "save", "export"
+                DIM ext$ = IIF(shown$ = "save", ".json", ".jdb")
+                typed$ = GUI.INPUT$("Name", typed$)
+                DIM name$ = CleanName$(typed$, ext$)
+                GUI.TEXT_WRAPPED("File: " + home$ + name$)
+                IF FILE.EXISTS(home$ + name$) THEN GUI.TEXT_WRAPPED("It exists already and will be replaced.")
+                IF shown$ = "export" THEN GUI.TEXT_WRAPPED("The program plays the song by itself. Muted tracks are left out.")
+                IF GUI.BUTTON(IIF(shown$ = "save", "Save", "Export"), 90 * ui, 26 * ui) THEN
+                    dialog$ = ""
+                    IF shown$ = "save" THEN
+                        SaveNow(name$)
+                    ELSE
+                        ExportNow(name$)
+                    ENDIF
+                ENDIF
+                GUI.SAME_LINE
+            CASE "close"
+                GUI.TEXT_WRAPPED("The song has changes that are not saved.")
+                IF GUI.BUTTON("Save", 90 * ui, 26 * ui) THEN
+                    after_save$ = "close"
+                    dialog$ = ""
+                    AskSave
+                ENDIF
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Do not save", 100 * ui, 26 * ui) THEN running = FALSE
+                GUI.SAME_LINE
+        ENDSWITCH
+        IF GUI.BUTTON("Cancel", 80 * ui, 26 * ui) THEN
+            dialog$ = ""
+            after_save$ = ""
+        ENDIF
+    ENDIF
+    GUI.END
+ENDSUB
+
+' ---- the window ----
+
+FUNC PanelFlags()
+    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOBRINGTOFRONTONFOCUS") + GUI.FLAG("NONAV") + GUI.FLAG("NOSCROLLBAR")
+ENDFUNC
+
+' A button, lit when what it stands for is on. The next one follows on the line.
+FUNC BarButton(label$, wide, lit)
+    IF lit THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
+    DIM hit = GUI.BUTTON(label$, wide * ui, 23 * ui)
+    IF lit THEN GUI.POP_STYLE_COLOR(1)
+    GUI.SAME_LINE
+    RETURN hit ANDALSO dialog$ = ""
+ENDFUNC
+
+FUNC Letter$(p)
+    RETURN CHR$(65 + p)
+ENDFUNC
+
+SUB TopPanel()
+    DIM p = 0
+    IF GUI.BEGIN("##top", 0, 0, WIN_W * ui, 66 * ui, PanelFlags()) THEN
+        IF BarButton("Play pattern", 96, mode$ = "pattern") THEN PlayAs("pattern")
+        IF BarButton("Play song", 78, mode$ = "song") THEN PlayAs("song")
+        IF BarButton("Stop", 50, FALSE) THEN PlayAs("")
+        GUI.SET_NEXT_ITEM_WIDTH(130 * ui)
+        DIM bpm = INT(GUI.SLIDER("Tempo", song{"bpm"}, 40, 240) + 0.5)
+        IF bpm <> song{"bpm"} THEN
+            Remember("bpm")
+            song{"bpm"} = bpm
+            IF has_sound THEN SOUND.BPM bpm
+        ENDIF
+        GUI.SAME_LINE
+        IF BarButton("Undo", 50, FALSE) THEN Undo
+        IF BarButton("Redo", 50, FALSE) THEN Redo
+        IF BarButton("New", 44, FALSE) THEN dialog$ = "new"
+        IF BarButton("Open", 50, FALSE) THEN AskOpen
+        IF BarButton("Save", 50, FALSE) THEN AskSave
+        IF BarButton("Save as", 62, FALSE) THEN
+            typed$ = IIF(file$ = "", "song", file$)
+            dialog$ = "save"
+        ENDIF
+        IF BarButton("Export", 56, FALSE) THEN
+            typed$ = IIF(file$ = "", "song", LEFT$(file$, LEN(file$) - 5))
+            dialog$ = "export"
+        ENDIF
+        IF BarButton("Close", 50, FALSE) THEN AskClose
+        GUI.TEXT("")
+
+        GUI.TEXT("Pattern")
+        GUI.SAME_LINE
+        FOR p = 0 TO N_PATTERNS - 1
+            IF BarButton(Letter$(p) + "##pattern", 26, p = pat) THEN ChoosePattern(p)
+        NEXT p
+        IF BarButton("Copy", 50, FALSE) THEN
+            clip = CopyPattern(song{"patterns"}[pat])
+            note$ = "Pattern " + Letter$(pat) + " copied"
+        ENDIF
+        IF BarButton("Paste", 50, FALSE) ANDALSO TYPEOF(clip) = "ARRAY" THEN
+            Remember("")
+            song{"patterns"}[pat] = CopyPattern(clip)
+            SendTracks
+        ENDIF
+        IF BarButton("Clear", 50, FALSE) THEN
+            Remember("")
+            song{"patterns"}[pat] = NewPattern()
+            SendTracks
+        ENDIF
+        GUI.TEXT(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + note$)
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB TrackPanel()
+    DIM t = 0
+    IF GUI.BEGIN("##tracks", 0, (GRID_Y - 6) * ui, (GRID_X - 6) * ui, (ROLL_Y - GRID_Y) * ui, PanelFlags()) THEN
+        FOR t = 0 TO N_TRACKS - 1
+            DIM track = song{"tracks"}[t]
+            GUI.SET_CURSOR_SCREEN_POS(8 * ui, (GRID_Y + t * CELL_H + 2) * ui)
+            GUI.PUSH_ID(t)
+            IF BarButton(STR$(t + 1), 24, t = trk) THEN OpenTrack(t)
+            GUI.SET_NEXT_ITEM_WIDTH(112 * ui)
+            DIM was = InstrumentNo(track{"instrument"})
+            DIM inst = GUI.COMBO("##instrument", was, instrument_names)
+            IF inst <> was THEN
+                Remember("")
+                track{"instrument"} = instrument_names[inst]
+                trk = t
+                SetupSound
+            ENDIF
+            GUI.SAME_LINE
+            GUI.SET_NEXT_ITEM_WIDTH(92 * ui)
+            DIM level = INT(GUI.SLIDER("##volume", track{"volume"} * 100, 0, 150) + 0.5) / 100
+            IF ABS(level - track{"volume"}) > 0.004 THEN
+                Remember("volume" + STR$(t))
+                track{"volume"} = level
+                IF has_sound THEN SOUND.GAIN t, level
+            ENDIF
+            GUI.SAME_LINE
+            DIM muted = GUI.CHECKBOX("mute", track{"mute"})
+            IF muted <> track{"mute"} THEN
+                Remember("")
+                track{"mute"} = muted
+                IF has_sound THEN SOUND.MUTE t, muted
+            ENDIF
+            GUI.POP_ID
+        NEXT t
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB SongPanel()
+    DIM k = 0
+    DIM bars = LEN(song{"order"})
+    DIM now_bar = IIF(mode$ = "song", INT(SOUND.CYCLE()) MOD bars, -1)
+    IF GUI.BEGIN("##song", 0, 498 * ui, WIN_W * ui, (WIN_H - 498) * ui, PanelFlags()) THEN
+        FOR k = 0 TO bars - 1
+            IF k = bar_at THEN GUI.PUSH_STYLE_COLOR(GUI.COL("TEXT"), [255, 210, 90, 255])
+            IF BarButton(Letter$(song{"order"}[k]) + "##bar" + STR$(k), 21, k = now_bar) THEN
+                bar_at = k
+                ChoosePattern(song{"order"}[k])
+            ENDIF
+            IF k = bar_at THEN GUI.POP_STYLE_COLOR(1)
+        NEXT k
+        GUI.TEXT("")
+        GUI.TEXT("Song, bar " + STR$(bar_at + 1) + " of " + STR$(bars))
+        GUI.SAME_LINE
+        IF BarButton("Add pattern " + Letter$(pat) + " behind it", 200, FALSE) ANDALSO bars < MAX_BARS THEN
+            Remember("")
+            DIM longer = []
+            FOR k = 0 TO bars - 1
+                PUSH(longer, song{"order"}[k])
+                IF k = bar_at THEN PUSH(longer, pat)
+            NEXT k
+            song{"order"} = longer
+            bar_at = bar_at + 1
+            SendTracks
+        ENDIF
+        IF BarButton("Remove this bar", 124, FALSE) ANDALSO bars > 1 THEN
+            Remember("")
+            DIM shorter = []
+            FOR k = 0 TO bars - 1
+                IF k <> bar_at THEN PUSH(shorter, song{"order"}[k])
+            NEXT k
+            song{"order"} = shorter
+            bar_at = MIN([bar_at, bars - 2])
+            SendTracks
+        ENDIF
+        IF BarButton("Lower notes", 96, FALSE) THEN low_note = MAX([low_note - 12, 17])
+        IF BarButton("Higher notes", 100, FALSE) THEN low_note = MIN([low_note + 12, 89])
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB DrawTable()
+    DIM t = 0
+    DIM k = 0
+    DIM now_step = -1
+    DIM shown = song{"patterns"}[pat]
+    IF mode$ = "pattern" ORELSE (mode$ = "song" ANDALSO song{"order"}[INT(SOUND.CYCLE()) MOD LEN(song{"order"})] = pat) THEN now_step = INT(SOUND.CYCLE() * N_STEPS) MOD N_STEPS
+    CLS 30, 32, 40
+    FOR t = 0 TO N_TRACKS - 1
+        DIM drum = IsDrum(song{"tracks"}[t])
+        FOR k = 0 TO N_STEPS - 1
+            DIM v = shown[t][k]
+            DIM x = GRID_X + k * CELL_W
+            DIM y = GRID_Y + t * CELL_H
+            DIM tone = IIF(INT(k / 4) MOD 2 = 0, 62, 50) + IIF(k = now_step, 34, 0)
+            IF v > 0 THEN
+                RECT x, y, CELL_W - 2, CELL_H - 2, TRUE, IIF(drum, 224, 80), IIF(drum, 130, 180), IIF(drum, 50, 230)
+                IF NOT drum THEN TEXT x + 3, y + 3, NoteName$(v), 10, 20, 34
+            ELSEIF v = HOLD ANDALSO NOT drum THEN
+                RECT x - 2, y, CELL_W, CELL_H - 2, TRUE, 50, 110, 150
+            ELSE
+                RECT x, y, CELL_W - 2, CELL_H - 2, TRUE, tone, tone + 3, tone + 14
+            ENDIF
+            IF k = now_step THEN RECT x, y, CELL_W - 2, CELL_H - 2, FALSE, 255, 255, 255
+        NEXT k
+        IF t = trk THEN RECT GRID_X - 3, GRID_Y + t * CELL_H - 2, N_STEPS * CELL_W + 3, CELL_H + 1, FALSE, 255, 176, 60
+    NEXT t
+
+    IF IsDrum(song{"tracks"}[trk]) THEN
+        TEXT GRID_X, ROLL_Y + 20, "Track " + STR$(trk + 1) + " is a drum: click its steps above.", 150, 156, 174
+        TEXT GRID_X, ROLL_Y + 44, "Choose another instrument to write notes.", 150, 156, 174
+        EXITSUB
+    ENDIF
+    TEXT 12, ROLL_Y, "Notes of track " + STR$(trk + 1), 210, 214, 226
+    TEXT 12, ROLL_Y + 24, "Click sets or clears", 150, 156, 174
+    TEXT 12, ROLL_Y + 42, "a note, drag to the", 150, 156, 174
+    TEXT 12, ROLL_Y + 60, "right to hold it.", 150, 156, 174
+    FOR t = 0 TO ROLL_ROWS - 1
+        DIM n = low_note + ROLL_ROWS - 1 - t
+        DIM dark = INSTR(NoteName$(n), "#") >= 0
+        DIM ry = ROLL_Y + t * ROW_H
+        RECT GRID_X - 46, ry, 42, ROW_H - 1, TRUE, IIF(dark, 40, 214), IIF(dark, 42, 216), IIF(dark, 52, 222)
+        FOR k = 0 TO N_STEPS - 1
+            DIM shade = IIF(dark, 42, 56) + IIF(INT(k / 4) MOD 2 = 0, 6, 0) + IIF(k = now_step, 24, 0)
+            RECT GRID_X + k * CELL_W, ry, CELL_W - 1, ROW_H - 1, TRUE, shade, shade + 3, shade + 14
+        NEXT k
+        IF n MOD 12 = 0 THEN TEXT GRID_X - 84, ry - 5, NoteName$(n), 150, 156, 174
+    NEXT t
+    DIM lane = -1
+    FOR k = 0 TO N_STEPS - 1
+        DIM cell = shown[trk][k]
+        IF cell > 0 THEN lane = low_note + ROLL_ROWS - 1 - cell
+        IF cell = 0 THEN lane = -1
+        IF lane >= 0 ANDALSO lane < ROLL_ROWS THEN
+            RECT GRID_X + k * CELL_W - IIF(cell = HOLD, 1, 0), ROLL_Y + lane * ROW_H, CELL_W - 1 + IIF(cell = HOLD, 1, 0), ROW_H - 1, TRUE, 80, 180, 230
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The largest whole factor at which the window fits the display (2 on 4K).
+FUNC UiScale()
+    IF on_web THEN RETURN 1
+    DIM shown = NONE
+    FOR EACH shown IN GFX.DISPLAYS()
+        IF shown{"primary"} THEN RETURN MAX([1, INT(MIN([shown{"w"} / WIN_W, (shown{"h"} - 80) / WIN_H]))])
+    NEXT shown
+    RETURN 1
+ENDFUNC
+
+SUB OpenWindow()
+    ui = UiScale()
+    SCREEN WIN_W, WIN_H, "jdBasic Music Editor", ui
+    IF on_web THEN MKDIR "/home/user"
+    SETFONT FontPath$(), 14
+    GUI.THEME "DARK"
+    ON "MOUSEDOWN" CALL OnDown@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "MOUSEUP" CALL OnUp@
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    TRY
+        SOUND.INIT
+        has_sound = TRUE
+        SetupSound
+    CATCH
+        note$ = "No sound here: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+FUNC FontPath$()
+    IF on_web THEN RETURN "/jdbasic_default.ttf"
+    RETURN PATH.DIRNAME$(OS.SELF$()) + "/jdbasic_default.ttf"
+ENDFUNC
+
+SUB ShowFrame()
+    ReadInput
+    IF NOT running THEN EXITSUB
+    IF has_sound THEN EndPreview
+    DrawTable
+    TopPanel
+    TrackPanel
+    SongPanel
+    IF dialog$ <> "" THEN DrawDialog
+    SCREENFLIP
+ENDSUB
+
+SUB RunEditor()
+    OpenWindow
+    DO WHILE running
+        ShowFrame
+        SLEEP 5
+    LOOP
+    IF has_sound THEN SOUND.RESET
+    GFX.CLOSE
+ENDSUB
+
+' ---- start ----
+RunEditor

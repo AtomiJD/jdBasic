@@ -1,0 +1,872 @@
+' Tile map editor. Paints maps in layers with the tiles of a PNG and saves
+' them as JSON; the "data" of a layer goes straight into TILEMAP.CREATE.
+'
+' Keys: P pen, R rectangle, F fill, E eraser, I pick a tile, H hand,
+'       arrows or the right mouse button scroll, + and - zoom, 1 to 4 choose
+'       the layer, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Esc closes.
+'
+' Tiles count from 1, left to right and top to bottom; 0 is empty. The layer
+' "solid" is meant for walls: TILEMAP.COLLIDES tells when a sprite touches it.
+OPTION "EXPLICIT"
+
+CONST WIN_W = 960
+CONST WIN_H = 560
+CONST VIEW_X = 200            ' the map
+CONST VIEW_Y = 36
+CONST VIEW_W = 512
+CONST VIEW_H = 512
+CONST PICK_X = 724            ' the tiles to choose from
+CONST PICK_Y = 36
+CONST PICK_CELL = 38
+CONST PICK_COLS = 6
+CONST PICK_ROWS = 11
+CONST MAX_SIDE = 128          ' tiles along one side of a map
+CONST MAX_LAYERS = 4
+CONST MAX_UNDO = 60
+
+DIM on_web = OS.GETOS$() = "WEB"
+DIM home$ = IIF(on_web, "/home/user/", "")
+DIM tool_names = ["Pen", "Rectangle", "Fill", "Eraser", "Pick", "Hand"]
+DIM tool_keys = ["P", "R", "F", "E", "I", "H"]
+
+' ---- maps: functions without a window ----
+
+FUNC EmptyGrid(cols, rows)
+    DIM out = []
+    DIM r = 0
+    FOR r = 0 TO rows - 1
+        PUSH(out, ZEROS(cols))
+    NEXT r
+    RETURN out
+ENDFUNC
+
+FUNC NewDoc(cols, rows, tileset$, tile_w, tile_h)
+    RETURN {"format": "jdbasic-tilemap", "tileset": tileset$, "tile_w": tile_w, "tile_h": tile_h, "cols": cols, "rows": rows, _
+            "layers": [{"name": "ground", "data": EmptyGrid(cols, rows)}, {"name": "solid", "data": EmptyGrid(cols, rows)}]}
+ENDFUNC
+
+' Paints the rectangle between two cells; what lies outside is cut.
+SUB PaintBox(data, x0, y0, x1, y1, tile)
+    DIM c = 0
+    DIM r = 0
+    FOR r = MAX([MIN([y0, y1]), 0]) TO MIN([MAX([y0, y1]), LEN(data) - 1])
+        FOR c = MAX([MIN([x0, x1]), 0]) TO MIN([MAX([x0, x1]), LEN(data[0]) - 1])
+            data[r][c] = tile
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB PaintLine(data, x0, y0, x1, y1, tile)
+    DIM n = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    DIM k = 0
+    FOR k = 0 TO n
+        DIM c = INT(x0 + (x1 - x0) * k / n + 0.5)
+        DIM r = INT(y0 + (y1 - y0) * k / n + 0.5)
+        PaintBox(data, c, r, c, r, tile)
+    NEXT k
+ENDSUB
+
+' Paints the area of equal tiles around a cell. A cell is painted when it
+' goes on the stack, so none goes there twice.
+SUB PaintFill(data, c, r, tile)
+    DIM old = data[r][c]
+    IF old = tile THEN EXITSUB
+    DIM cols = LEN(data[0])
+    DIM rows = LEN(data)
+    DIM todo = [r * cols + c]
+    data[r][c] = tile
+    DIM k = 0
+    DO WHILE LEN(todo) > 0
+        DIM at = POP(todo)
+        FOR k = 0 TO 3
+            DIM nc = at MOD cols + [1, -1, 0, 0][k]
+            DIM nr = INT(at / cols) + [0, 0, 1, -1][k]
+            IF nc >= 0 ANDALSO nc < cols ANDALSO nr >= 0 ANDALSO nr < rows THEN
+                IF data[nr][nc] = old THEN
+                    data[nr][nc] = tile
+                    PUSH(todo, nr * cols + nc)
+                ENDIF
+            ENDIF
+        NEXT k
+    LOOP
+ENDSUB
+
+' A map of another size, held at the top left.
+FUNC ResizedGrid(data, cols, rows)
+    DIM out = EmptyGrid(cols, rows)
+    DIM c = 0
+    DIM r = 0
+    FOR r = 0 TO MIN([rows, LEN(data)]) - 1
+        FOR c = 0 TO MIN([cols, LEN(data[0])]) - 1
+            out[r][c] = data[r][c]
+        NEXT c
+    NEXT r
+    RETURN out
+ENDFUNC
+
+' Checks what a file holds and makes every layer cols x rows.
+FUNC DocFromData(data)
+    IF (data{"format"} ?? "") <> "jdbasic-tilemap" THEN THROW "This file is not a tile map"
+    DIM cols = CLAMP(data{"cols"}, 1, MAX_SIDE)
+    DIM rows = CLAMP(data{"rows"}, 1, MAX_SIDE)
+    DIM d = NewDoc(cols, rows, data{"tileset"}, CLAMP(data{"tile_w"}, 1, 64), CLAMP(data{"tile_h"}, 1, 64))
+    d{"layers"} = []
+    DIM layer = NONE
+    FOR EACH layer IN TAKE(MAX_LAYERS, data{"layers"})
+        PUSH(d{"layers"}, {"name": layer{"name"}, "data": ResizedGrid(layer{"data"}, cols, rows)})
+    NEXT layer
+    IF LEN(d{"layers"}) = 0 THEN THROW "The map has no layers"
+    RETURN d
+ENDFUNC
+
+' A name with letters, digits, - and _ only, ending in ext$.
+FUNC CleanName$(typed$, ext$)
+    DIM out$ = ""
+    DIM ch$ = ""
+    IF LCASE$(RIGHT$(typed$, LEN(ext$))) = ext$ THEN typed$ = LEFT$(typed$, LEN(typed$) - LEN(ext$))
+    FOR EACH ch$ IN -typed$
+        IF INSTR("abcdefghijklmnopqrstuvwxyz0123456789-_", LCASE$(ch$)) >= 0 THEN out$ = out$ + ch$
+    NEXT ch$
+    IF out$ = "" THEN out$ = "untitled"
+    RETURN out$ + ext$
+ENDFUNC
+
+' ---- a tile set to start with ----
+
+' Eight tiles of 16 x 16 side by side: grass, flowers, path, water, wall,
+' tree, box and stone. The last three have transparent corners.
+FUNC FirstTiles()
+    DIM base = [[92, 160, 70], [92, 160, 70], [196, 164, 108], [62, 118, 200], [136, 84, 66], [44, 112, 58], [180, 124, 60], [130, 134, 146]]
+    DIM out = ZEROS(8 * 16 * 16 * 4)
+    DIM t = 0
+    DIM x = 0
+    DIM y = 0
+    DIM k = 0
+    FOR y = 0 TO 15
+        FOR t = 0 TO 7
+            FOR x = 0 TO 15
+                DIM far = SQR((x - 7.5) ^ 2 + (y - 7.5) ^ 2)
+                DIM light = ((x * 7 + y * 13 + x * y * 3) MOD 5) * 5 - 10
+                DIM alpha = 255
+                IF t = 3 THEN light = IIF((x + INT(y / 4) * 5) MOD 9 < 3 ANDALSO y MOD 4 = 1, 40, 0)
+                IF t = 4 THEN light = IIF(y MOD 5 = 4 ORELSE (x + INT(y / 5) * 4) MOD 8 = 7, -50, light)
+                IF t = 5 ORELSE t = 7 THEN
+                    light = light + (7 - x - y) * 2
+                    IF far > 7.6 THEN alpha = 0
+                ENDIF
+                IF t = 6 THEN light = IIF(x < 2 ORELSE y < 2 ORELSE x > 13 ORELSE y > 13 ORELSE x = y, -40, light)
+                DIM at = ((y * 8 + t) * 16 + x) * 4
+                FOR k = 0 TO 2
+                    IF alpha > 0 THEN out[at + k] = CLAMP(base[t][k] + light, 0, 255)
+                NEXT k
+                out[at + 3] = alpha
+                IF t = 1 ANDALSO (x MOD 8 = 3 ORELSE x MOD 8 = 4) ANDALSO y MOD 8 >= 3 ANDALSO y MOD 8 <= 4 THEN
+                    out[at] = 250
+                    out[at + 1] = IIF(x < 8, 220, 130)
+                    out[at + 2] = IIF(x < 8, 80, 170)
+                ENDIF
+            NEXT x
+        NEXT t
+    NEXT y
+    RETURN out
+ENDFUNC
+
+SUB WriteFirstTiles(path$)
+    DIM made = SPRITE.CREATE(128, 16)
+    SPRITE.SETBUFFER(made, FirstTiles())
+    SPRITE.SAVE(made, path$)
+    SPRITE.DELETE(made)
+ENDSUB
+
+' ---- the map on the table ----
+
+DIM doc = NewDoc(40, 30, "", 16, 16)
+DIM layer_no = 0
+DIM shown_layers = [TRUE, TRUE, TRUE, TRUE]
+DIM tile = 1
+DIM tool = 0
+DIM cam_x = 0                 ' the map pixel at the top left of the view
+DIM cam_y = 0
+DIM zoom = 2
+DIM undo_list = []
+DIM redo_list = []
+DIM dirty = FALSE
+DIM file$ = ""
+DIM note$ = "A new map"
+
+FUNC LayerData()
+    RETURN doc{"layers"}[layer_no]{"data"}
+ENDFUNC
+
+' Call before a change. A step is the whole map as text.
+SUB Remember()
+    dirty = TRUE
+    PUSH(undo_list, JSON.STRINGIFY$(doc))
+    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
+    redo_list = []
+ENDSUB
+
+SUB TakeBack(text$)
+    DIM was$ = doc{"tileset"} + STR$(doc{"tile_w"}) + "x" + STR$(doc{"tile_h"})
+    doc = JSON.PARSE(text$)
+    layer_no = MIN([layer_no, LEN(doc{"layers"}) - 1])
+    dirty = TRUE
+    IF was$ <> doc{"tileset"} + STR$(doc{"tile_w"}) + "x" + STR$(doc{"tile_h"}) THEN LoadTiles
+    RefreshMaps
+ENDSUB
+
+SUB Undo()
+    IF LEN(undo_list) = 0 THEN EXITSUB
+    PUSH(redo_list, JSON.STRINGIFY$(doc))
+    TakeBack(POP(undo_list))
+ENDSUB
+
+SUB Redo()
+    IF LEN(redo_list) = 0 THEN EXITSUB
+    PUSH(undo_list, JSON.STRINGIFY$(doc))
+    TakeBack(POP(redo_list))
+ENDSUB
+
+SUB ResizeMap(cols, rows)
+    Remember
+    DIM layer = NONE
+    FOR EACH layer IN doc{"layers"}
+        layer{"data"} = ResizedGrid(layer{"data"}, cols, rows)
+    NEXT layer
+    doc{"cols"} = cols
+    doc{"rows"} = rows
+    RefreshMaps
+ENDSUB
+
+SUB AddLayer()
+    IF LEN(doc{"layers"}) >= MAX_LAYERS THEN EXITSUB
+    Remember
+    PUSH(doc{"layers"}, {"name": "layer " + STR$(LEN(doc{"layers"}) + 1), "data": EmptyGrid(doc{"cols"}, doc{"rows"})})
+    layer_no = LEN(doc{"layers"}) - 1
+    RefreshMaps
+ENDSUB
+
+SUB StartDoc(d, name$)
+    doc = d
+    layer_no = 0
+    cam_x = 0
+    cam_y = 0
+    undo_list = []
+    redo_list = []
+    dirty = FALSE
+    file$ = name$
+    LoadTiles
+    RefreshMaps
+ENDSUB
+
+' ---- strokes ----
+
+DIM drawing = FALSE
+DIM panning = FALSE
+DIM from_c = 0
+DIM from_r = 0
+DIM last_x = 0
+DIM last_y = 0
+
+SUB StrokeStart(c, r)
+    DIM data = LayerData()
+    IF tool = 4 THEN
+        IF data[r][c] > 0 THEN tile = data[r][c]
+        EXITSUB
+    ENDIF
+    Remember
+    IF tool = 2 THEN
+        PaintFill(data, c, r, tile)
+        RefreshMaps
+        EXITSUB
+    ENDIF
+    drawing = TRUE
+    from_c = c
+    from_r = r
+    StrokeMove(c, r)
+ENDSUB
+
+SUB StrokeMove(c, r)
+    IF NOT drawing ORELSE tool = 1 THEN EXITSUB
+    PaintLine(LayerData(), from_c, from_r, c, r, IIF(tool = 3, 0, tile))
+    from_c = c
+    from_r = r
+    RefreshMaps
+ENDSUB
+
+SUB StrokeEnd(c, r)
+    IF drawing ANDALSO tool = 1 THEN
+        PaintBox(LayerData(), from_c, from_r, c, r, tile)
+        RefreshMaps
+    ENDIF
+    drawing = FALSE
+ENDSUB
+
+' ---- images ----
+
+DIM has_window = FALSE
+DIM tiles_img = -1            ' the tile set, scaled without smoothing
+DIM tiles_w = 0
+DIM tiles_h = 0
+DIM view_img = -1             ' the visible part of the map at its own size
+DIM view_zoom = 0
+DIM stale = TRUE              ' the view has to be drawn again
+
+' Loads the tile set of the map; without one the first tiles are written and used.
+SUB LoadTiles()
+    IF NOT has_window THEN EXITSUB
+    IF doc{"tileset"} = "" ORELSE NOT FILE.EXISTS(home$ + doc{"tileset"}) THEN
+        IF doc{"tileset"} <> "" THEN note$ = doc{"tileset"} + " is missing, these are other tiles"
+        IF doc{"tileset"} = "" THEN doc{"tileset"} = "tiles.png"
+        IF NOT FILE.EXISTS(home$ + "tiles.png") THEN WriteFirstTiles(home$ + "tiles.png")
+        TakeTiles(home$ + "tiles.png")
+    ELSE
+        TakeTiles(home$ + doc{"tileset"})
+    ENDIF
+ENDSUB
+
+SUB TakeTiles(path$)
+    DIM probe = SPRITE.LOAD(path$)
+    tiles_w = SPRITE.WIDTH(probe)
+    tiles_h = SPRITE.HEIGHT(probe)
+    IF tiles_img >= 0 THEN GFX.FREEIMAGE(tiles_img)
+    tiles_img = GFX.NEWTARGET(MAX([tiles_w, doc{"tile_w"}]), MAX([tiles_h, doc{"tile_h"}]), FALSE)
+    GFX.TARGET tiles_img, TRUE
+    SPRITE.DRAW(probe)
+    GFX.TARGET
+    SPRITE.DELETE(probe)
+    tile = CLAMP(tile, 1, TileCount())
+ENDSUB
+
+FUNC TileCols()
+    RETURN MAX([1, INT(tiles_w / doc{"tile_w"})])
+ENDFUNC
+
+FUNC TileCount()
+    RETURN TileCols() * MAX([1, INT(tiles_h / doc{"tile_h"})])
+ENDFUNC
+
+SUB RefreshMaps()
+    IF NOT has_window THEN EXITSUB
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"layers"}) - 1
+        TILEMAP.CREATE "layer" + STR$(k), tiles_img, doc{"layers"}[k]{"data"}, doc{"tile_w"}, doc{"tile_h"}
+    NEXT k
+    stale = TRUE
+ENDSUB
+
+SUB Scroll(dx, dy)
+    cam_x = CLAMP(cam_x + dx, 0, MAX([0, doc{"cols"} * doc{"tile_w"} - INT(VIEW_W / zoom)]))
+    cam_y = CLAMP(cam_y + dy, 0, MAX([0, doc{"rows"} * doc{"tile_h"} - INT(VIEW_H / zoom)]))
+    stale = TRUE
+ENDSUB
+
+' Zooms and keeps the middle of the view where it is.
+SUB SetZoom(z)
+    IF z < 1 ORELSE z > 6 THEN EXITSUB
+    DIM mid_x = cam_x + VIEW_W / zoom / 2
+    DIM mid_y = cam_y + VIEW_H / zoom / 2
+    zoom = z
+    cam_x = INT(mid_x - VIEW_W / z / 2)
+    cam_y = INT(mid_y - VIEW_H / z / 2)
+    Scroll(0, 0)
+ENDSUB
+
+SUB DrawView()
+    DIM k = 0
+    IF view_zoom <> zoom THEN
+        IF view_img >= 0 THEN GFX.FREEIMAGE(view_img)
+        view_img = GFX.NEWTARGET(INT(VIEW_W / zoom), INT(VIEW_H / zoom), FALSE)
+        view_zoom = zoom
+        stale = TRUE
+    ENDIF
+    IF stale THEN
+        GFX.TARGET view_img
+        CLS 24, 25, 32
+        RECT 0, 0, doc{"cols"} * doc{"tile_w"} - cam_x, doc{"rows"} * doc{"tile_h"} - cam_y, TRUE, 50, 52, 62
+        FOR k = 0 TO LEN(doc{"layers"}) - 1
+            IF shown_layers[k] THEN TILEMAP.DRAW "layer" + STR$(k), cam_x, cam_y
+        NEXT k
+        GFX.TARGET
+        stale = FALSE
+    ENDIF
+    GFX.DRAWIMAGE(view_img, VIEW_X, VIEW_Y, INT(VIEW_W / zoom) * zoom, INT(VIEW_H / zoom) * zoom)
+ENDSUB
+
+' ---- input ----
+' The handlers only note what happened, the main loop works it off. They
+' write into one of two boxes; the loop switches to the other one before it
+' reads, so nothing gets lost in between.
+
+DIM inbox = [[], []]
+DIM slot = 0
+DIM running = TRUE
+
+SUB OnDown(info)
+    PUSH(inbox[slot], ["down", GFX.MOUSEX(), GFX.MOUSEY(), info[0]{"button"}])
+ENDSUB
+SUB OnMove(info)
+    PUSH(inbox[slot], ["move", GFX.MOUSEX(), GFX.MOUSEY()])
+ENDSUB
+SUB OnUp(info)
+    PUSH(inbox[slot], ["up", GFX.MOUSEX(), GFX.MOUSEY()])
+ENDSUB
+SUB OnKey(info)
+    PUSH(inbox[slot], ["key", info[0]{"key"}, GFX.KEYSTATE("Left Ctrl") ORELSE GFX.KEYSTATE("Right Ctrl")])
+ENDSUB
+SUB OnQuit(info)
+    running = FALSE
+ENDSUB
+
+DIM dialog$ = ""              ' "new", "size", "tiles", "open", "save", "close" or none
+DIM after_save$ = ""          ' what waits until the file is saved
+DIM show_grid = TRUE
+DIM pick_row = 0              ' the first row of tiles shown on the right
+
+FUNC CellX(x)
+    RETURN FLOOR((cam_x + (x - VIEW_X) / zoom) / doc{"tile_w"})
+ENDFUNC
+
+FUNC CellY(y)
+    RETURN FLOOR((cam_y + (y - VIEW_Y) / zoom) / doc{"tile_h"})
+ENDFUNC
+
+FUNC InMap(x, y)
+    IF x < VIEW_X ORELSE y < VIEW_Y ORELSE x >= VIEW_X + VIEW_W ORELSE y >= VIEW_Y + VIEW_H THEN RETURN FALSE
+    RETURN CellX(x) < doc{"cols"} ANDALSO CellY(y) < doc{"rows"}
+ENDFUNC
+
+SUB Press(x, y, button)
+    IF InMap(x, y) THEN
+        IF button <> 1 ORELSE tool = 5 THEN
+            panning = TRUE
+            last_x = x
+            last_y = y
+        ELSE
+            StrokeStart(CellX(x), CellY(y))
+        ENDIF
+        EXITSUB
+    ENDIF
+    IF x >= PICK_X ANDALSO x < PICK_X + PICK_COLS * PICK_CELL ANDALSO y >= PICK_Y ANDALSO y < PICK_Y + PICK_ROWS * PICK_CELL THEN
+        DIM hit = (INT((y - PICK_Y) / PICK_CELL) + pick_row) * PICK_COLS + INT((x - PICK_X) / PICK_CELL) + 1
+        IF hit > TileCount() THEN EXITSUB
+        tile = hit
+        IF tool > 2 THEN tool = 0
+    ENDIF
+ENDSUB
+
+SUB KeyPress(key$, ctrl)
+    IF dialog$ <> "" THEN
+        IF key$ = "Escape" THEN dialog$ = ""
+        EXITSUB
+    ENDIF
+    IF ctrl THEN
+        SWITCH key$
+            CASE "Z"
+                Undo
+            CASE "Y"
+                Redo
+            CASE "S"
+                AskSave
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    DIM picked = FIND_IN_ARRAY(tool_keys, key$)
+    IF picked >= 0 THEN tool = picked
+    SWITCH key$
+        CASE "Escape"
+            AskClose
+        CASE "+", "=", "Keypad +"
+            SetZoom(zoom + 1)
+        CASE "-", "Keypad -"
+            SetZoom(zoom - 1)
+        CASE "1", "2", "3", "4"
+            IF VAL(key$) <= LEN(doc{"layers"}) THEN layer_no = VAL(key$) - 1
+    ENDSWITCH
+ENDSUB
+
+SUB ReadInput()
+    DIM taken = inbox[slot]
+    slot = 1 - slot
+    DIM e = NONE
+    FOR EACH e IN taken
+        SWITCH e[0]
+            CASE "down"
+                IF dialog$ = "" ANDALSO NOT drawing THEN Press(e[1], e[2], e[3])
+            CASE "move"
+                IF drawing THEN StrokeMove(CellX(e[1]), CellY(e[2]))
+                IF panning THEN
+                    DIM dx = INT((last_x - e[1]) / zoom)
+                    DIM dy = INT((last_y - e[2]) / zoom)
+                    Scroll(dx, dy)
+                    last_x = last_x - dx * zoom
+                    last_y = last_y - dy * zoom
+                ENDIF
+            CASE "up"
+                StrokeEnd(CellX(e[1]), CellY(e[2]))
+                panning = FALSE
+            CASE "key"
+                IF NOT drawing THEN KeyPress(e[1], e[2])
+        ENDSWITCH
+    NEXT e
+    inbox[1 - slot] = []
+    IF dialog$ <> "" THEN EXITSUB
+    DIM across = IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0)
+    DIM down = IIF(GFX.KEYSTATE("Down"), 1, 0) - IIF(GFX.KEYSTATE("Up"), 1, 0)
+    IF across <> 0 ORELSE down <> 0 THEN Scroll(across * 6, down * 6)
+ENDSUB
+
+' ---- files and dialogs ----
+
+DIM ui = 1                    ' window pixels per drawing unit, for GUI sizes
+DIM typed$ = ""
+DIM names = []
+DIM pick_file = 0
+DIM ask_w = 40
+DIM ask_h = 30
+
+SUB AskSave()
+    IF file$ <> "" THEN
+        SaveNow(file$)
+    ELSE
+        typed$ = "map"
+        dialog$ = "save"
+    ENDIF
+ENDSUB
+
+SUB AskClose()
+    IF dirty THEN
+        dialog$ = "close"
+    ELSE
+        running = FALSE
+    ENDIF
+ENDSUB
+
+SUB SaveNow(name$)
+    TRY
+        TXTWRITER home$ + name$, JSON.STRINGIFY$(doc)
+        file$ = name$
+        dirty = FALSE
+        note$ = "Saved " + home$ + name$
+        IF after_save$ = "close" THEN running = FALSE
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    after_save$ = ""
+ENDSUB
+
+FUNC IsMapFile(path$)
+    TRY
+        RETURN (JSON.PARSE(TXTREADER$(path$)){"format"} ?? "") = "jdbasic-tilemap"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+ENDFUNC
+
+SUB ListFiles(pattern$, maps_only)
+    DIM found = FILE.LIST(home$ + pattern$)
+    DIM f$ = ""
+    names = []
+    FOR EACH f$ IN found
+        IF NOT maps_only ORELSE IsMapFile(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
+    NEXT f$
+    pick_file = 0
+ENDSUB
+
+SUB OpenNow()
+    dialog$ = ""
+    TRY
+        DIM d = DocFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file])))
+        note$ = "Opened " + names[pick_file]
+        StartDoc(d, names[pick_file])
+    CATCH
+        note$ = "Not opened: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+' The size of a tile from the notes the sprite editor writes beside a sheet.
+SUB LookUpTileSize()
+    DIM notes_file$ = home$ + LEFT$(names[pick_file], LEN(names[pick_file]) - 4) + ".json"
+    ask_w = 16
+    ask_h = 16
+    IF NOT FILE.EXISTS(notes_file$) THEN EXITSUB
+    TRY
+        DIM notes = JSON.PARSE(TXTREADER$(notes_file$))
+        ask_w = CLAMP(notes{"frame_w"} ?? 16, 1, 64)
+        ask_h = CLAMP(notes{"frame_h"} ?? 16, 1, 64)
+    CATCH
+    ENDTRY
+ENDSUB
+
+SUB UseTiles()
+    dialog$ = ""
+    Remember
+    doc{"tileset"} = names[pick_file]
+    doc{"tile_w"} = ask_w
+    doc{"tile_h"} = ask_h
+    pick_row = 0
+    TRY
+        LoadTiles
+        note$ = STR$(TileCount()) + " tiles from " + names[pick_file]
+    CATCH
+        note$ = "Not loaded: " + ERRMSG$
+        Undo
+    ENDTRY
+    RefreshMaps
+    Scroll(0, 0)
+ENDSUB
+
+SUB DrawDialog()
+    DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS")
+    DIM titles = {"new": "New map", "size": "Size of the map", "tiles": "Tile set from a PNG", "open": "Open a map", "save": "Save the map", "close": "Unsaved work"}
+    DIM shown$ = dialog$
+    IF GUI.BEGIN(titles{shown$} + "##" + shown$, 300 * ui, 130 * ui, 320 * ui, 300 * ui, flags) THEN
+        SWITCH shown$
+            CASE "new", "size"
+                ask_w = CLAMP(GUI.INPUT_INT("Columns", ask_w), 1, MAX_SIDE)
+                ask_h = CLAMP(GUI.INPUT_INT("Rows", ask_h), 1, MAX_SIDE)
+                IF shown$ = "new" ANDALSO dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
+                IF shown$ = "size" THEN GUI.TEXT_WRAPPED("A smaller size cuts the map at the right and at the bottom.")
+                IF GUI.BUTTON("OK", 90 * ui, 26 * ui) THEN
+                    dialog$ = ""
+                    IF shown$ = "new" THEN
+                        note$ = "A new map"
+                        StartDoc(NewDoc(ask_w, ask_h, doc{"tileset"}, doc{"tile_w"}, doc{"tile_h"}), "")
+                    ELSE
+                        ResizeMap(ask_w, ask_h)
+                    ENDIF
+                    Scroll(0, 0)
+                ENDIF
+                GUI.SAME_LINE
+            CASE "open", "tiles"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED(IIF(shown$ = "open", "There is no saved map yet.", "There is no PNG yet. Make one with the sprite editor."))
+                ELSE
+                    DIM was = pick_file
+                    GUI.SET_NEXT_ITEM_WIDTH(300 * ui)
+                    pick_file = GUI.LISTBOX("##files", pick_file, names, 6)
+                    IF shown$ = "tiles" THEN
+                        IF was <> pick_file THEN LookUpTileSize
+                        ask_w = CLAMP(GUI.INPUT_INT("Tile width", ask_w), 1, 64)
+                        ask_h = CLAMP(GUI.INPUT_INT("Tile height", ask_h), 1, 64)
+                        IF GUI.BUTTON("Use it", 90 * ui, 26 * ui) THEN UseTiles
+                    ELSE
+                        IF dirty THEN GUI.TEXT_WRAPPED("The map on the table is not saved and goes away.")
+                        IF GUI.BUTTON("Open", 90 * ui, 26 * ui) THEN OpenNow
+                    ENDIF
+                    GUI.SAME_LINE
+                ENDIF
+            CASE "save"
+                typed$ = GUI.INPUT$("Name", typed$)
+                DIM name$ = CleanName$(typed$, ".json")
+                GUI.TEXT_WRAPPED("File: " + home$ + name$)
+                IF FILE.EXISTS(home$ + name$) THEN GUI.TEXT_WRAPPED("It exists already and will be replaced.")
+                IF GUI.BUTTON("Save", 90 * ui, 26 * ui) THEN
+                    dialog$ = ""
+                    SaveNow(name$)
+                ENDIF
+                GUI.SAME_LINE
+            CASE "close"
+                GUI.TEXT_WRAPPED("The map has changes that are not saved.")
+                IF GUI.BUTTON("Save", 90 * ui, 26 * ui) THEN
+                    after_save$ = "close"
+                    dialog$ = ""
+                    AskSave
+                ENDIF
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Do not save", 100 * ui, 26 * ui) THEN running = FALSE
+                GUI.SAME_LINE
+        ENDSWITCH
+        IF GUI.BUTTON("Cancel", 80 * ui, 26 * ui) THEN
+            dialog$ = ""
+            after_save$ = ""
+        ENDIF
+    ENDIF
+    GUI.END
+ENDSUB
+
+' ---- the window ----
+
+FUNC PanelFlags()
+    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOBRINGTOFRONTONFOCUS") + GUI.FLAG("NONAV")
+ENDFUNC
+
+' A button of the left panel, two in a row; lit when it is the one in use.
+FUNC PanelButton(label$, beside, lit, tip$)
+    IF beside THEN GUI.SAME_LINE
+    IF lit THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
+    DIM hit = GUI.BUTTON(label$, 84 * ui, 23 * ui)
+    IF lit THEN GUI.POP_STYLE_COLOR(1)
+    IF tip$ <> "" THEN GUI.TOOLTIP(tip$)
+    RETURN hit ANDALSO dialog$ = ""
+ENDFUNC
+
+SUB ToolPanel()
+    DIM k = 0
+    IF GUI.BEGIN("##tools", 0, 0, 192 * ui, WIN_H * ui, PanelFlags()) THEN
+        GUI.SEPARATOR_TEXT("Tool")
+        FOR k = 0 TO LEN(tool_names) - 1
+            IF PanelButton(tool_names[k], k MOD 2 = 1, tool = k, "Key " + tool_keys[k]) THEN tool = k
+        NEXT k
+        IF PanelButton("Undo", FALSE, FALSE, "Ctrl+Z") THEN Undo
+        IF PanelButton("Redo", TRUE, FALSE, "Ctrl+Y") THEN Redo
+        GUI.SEPARATOR_TEXT("Layer")
+        FOR k = 0 TO LEN(doc{"layers"}) - 1
+            GUI.PUSH_ID(k)
+            IF PanelButton(doc{"layers"}[k]{"name"}, FALSE, k = layer_no, "Key " + STR$(k + 1)) THEN layer_no = k
+            GUI.SAME_LINE
+            DIM seen = GUI.CHECKBOX("show", shown_layers[k])
+            IF seen <> shown_layers[k] THEN
+                shown_layers[k] = seen
+                stale = TRUE
+            ENDIF
+            GUI.POP_ID
+        NEXT k
+        IF LEN(doc{"layers"}) < MAX_LAYERS THEN
+            IF PanelButton("Add layer", FALSE, FALSE, "") THEN AddLayer
+        ENDIF
+        GUI.SEPARATOR_TEXT("View")
+        IF PanelButton("Zoom -", FALSE, FALSE, "Key -") THEN SetZoom(zoom - 1)
+        IF PanelButton("Zoom +", TRUE, FALSE, "Key +") THEN SetZoom(zoom + 1)
+        show_grid = GUI.CHECKBOX("Grid", show_grid)
+        GUI.SEPARATOR_TEXT("File")
+        IF PanelButton("New", FALSE, FALSE, "") THEN
+            ask_w = doc{"cols"}
+            ask_h = doc{"rows"}
+            dialog$ = "new"
+        ENDIF
+        IF PanelButton("Open", TRUE, FALSE, "") THEN
+            ListFiles("*.json", TRUE)
+            dialog$ = "open"
+        ENDIF
+        IF PanelButton("Save", FALSE, FALSE, "Ctrl+S") THEN AskSave
+        IF PanelButton("Save as", TRUE, FALSE, "") THEN
+            typed$ = IIF(file$ = "", "map", file$)
+            dialog$ = "save"
+        ENDIF
+        IF PanelButton("Size", FALSE, FALSE, "") THEN
+            ask_w = doc{"cols"}
+            ask_h = doc{"rows"}
+            dialog$ = "size"
+        ENDIF
+        IF PanelButton("Close", TRUE, FALSE, "Esc") THEN AskClose
+        GUI.TEXT_WRAPPED(note$)
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB SidePanel()
+    DIM all_rows = CEIL(TileCount() / PICK_COLS)
+    IF GUI.BEGIN("##side", (PICK_X - 8) * ui, 466 * ui, (WIN_W - PICK_X + 8) * ui, (WIN_H - 466) * ui, PanelFlags()) THEN
+        IF PanelButton("Tile set", FALSE, FALSE, "Choose another PNG") THEN
+            ListFiles("*.png", FALSE)
+            IF LEN(names) > 0 THEN LookUpTileSize
+            dialog$ = "tiles"
+        ENDIF
+        GUI.SAME_LINE
+        GUI.TEXT("Tile " + STR$(tile) + " of " + STR$(TileCount()))
+        IF all_rows > PICK_ROWS THEN pick_row = INT(GUI.SLIDER("Row", pick_row, 0, all_rows - PICK_ROWS) + 0.5)
+        pick_row = CLAMP(pick_row, 0, MAX([0, all_rows - PICK_ROWS]))
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB DrawTable()
+    DIM k = 0
+    DIM tw = doc{"tile_w"} * zoom
+    DIM th = doc{"tile_h"} * zoom
+    CLS 30, 32, 40
+    TEXT VIEW_X, 10, IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + STR$(doc{"cols"}) + " x " + STR$(doc{"rows"}) + "   zoom " + STR$(zoom), 210, 214, 226
+    DrawView
+    IF show_grid ANDALSO tw >= 12 ANDALSO th >= 12 THEN
+        DIM right_x = MIN([VIEW_X + VIEW_W, VIEW_X + doc{"cols"} * tw - cam_x * zoom])
+        DIM bottom_y = MIN([VIEW_Y + VIEW_H, VIEW_Y + doc{"rows"} * th - cam_y * zoom])
+        DIM lines = []
+        FOR k = VIEW_X + tw - (cam_x * zoom) MOD tw TO right_x STEP tw
+            PUSH(lines, [k, VIEW_Y, k, bottom_y])
+        NEXT k
+        FOR k = VIEW_Y + th - (cam_y * zoom) MOD th TO bottom_y STEP th
+            PUSH(lines, [VIEW_X, k, right_x, k])
+        NEXT k
+        GFX.BLEND "BLEND"
+        DRAWCOLOR 0, 0, 0, 70
+        IF LEN(lines) > 0 THEN LINE lines
+        DRAWCOLOR 255, 255, 255, 255
+        GFX.BLEND "NONE"
+    ENDIF
+    DIM mx = GFX.MOUSEX()
+    DIM my = GFX.MOUSEY()
+    IF InMap(mx, my) ANDALSO dialog$ = "" THEN
+        DIM c0 = CellX(mx)
+        DIM r0 = CellY(my)
+        TEXT VIEW_X + 440, 10, STR$(c0) + ", " + STR$(r0), 150, 156, 174
+        DIM c1 = c0
+        DIM r1 = r0
+        IF drawing ANDALSO tool = 1 THEN
+            c1 = from_c
+            r1 = from_r
+        ENDIF
+        RECT VIEW_X + MIN([c0, c1]) * tw - cam_x * zoom, VIEW_Y + MIN([r0, r1]) * th - cam_y * zoom, (ABS(c1 - c0) + 1) * tw, (ABS(r1 - r0) + 1) * th, FALSE, 255, 255, 255
+    ENDIF
+
+    TEXT PICK_X, 10, "Tiles", 210, 214, 226
+    DIM size = PICK_CELL - 6
+    DIM s = size / MAX([doc{"tile_w"}, doc{"tile_h"}])
+    FOR k = pick_row * PICK_COLS TO MIN([TileCount(), (pick_row + PICK_ROWS) * PICK_COLS]) - 1
+        DIM px = PICK_X + 2 + (k MOD PICK_COLS) * PICK_CELL
+        DIM py = PICK_Y + 2 + (INT(k / PICK_COLS) - pick_row) * PICK_CELL
+        RECT px, py, size, size, TRUE, 58, 60, 70
+        GFX.DRAWIMAGE_REGION(tiles_img, (k MOD TileCols()) * doc{"tile_w"}, INT(k / TileCols()) * doc{"tile_h"}, doc{"tile_w"}, doc{"tile_h"}, px, py, doc{"tile_w"} * s, doc{"tile_h"} * s)
+        IF k = tile - 1 THEN
+            RECT px - 2, py - 2, size + 4, size + 4, FALSE, 255, 176, 60
+            RECT px - 1, py - 1, size + 2, size + 2, FALSE, 255, 176, 60
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The largest whole factor at which the window fits the display (2 on 4K).
+FUNC UiScale()
+    IF on_web THEN RETURN 1
+    DIM shown = NONE
+    FOR EACH shown IN GFX.DISPLAYS()
+        IF shown{"primary"} THEN RETURN MAX([1, INT(MIN([shown{"w"} / WIN_W, (shown{"h"} - 80) / WIN_H]))])
+    NEXT shown
+    RETURN 1
+ENDFUNC
+
+SUB OpenWindow()
+    ui = UiScale()
+    SCREEN WIN_W, WIN_H, "jdBasic Tile Map Editor", ui
+    IF on_web THEN MKDIR "/home/user"
+    GUI.THEME "DARK"
+    has_window = TRUE
+    ON "MOUSEDOWN" CALL OnDown@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "MOUSEUP" CALL OnUp@
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    LoadTiles
+    RefreshMaps
+ENDSUB
+
+SUB ShowFrame()
+    ReadInput
+    IF NOT running THEN EXITSUB
+    DrawTable
+    ToolPanel
+    SidePanel
+    IF dialog$ <> "" THEN DrawDialog
+    SCREENFLIP
+ENDSUB
+
+SUB RunEditor()
+    OpenWindow
+    DO WHILE running
+        ShowFrame
+        SLEEP 5
+    LOOP
+    GFX.CLOSE
+ENDSUB
+
+' ---- start ----
+RunEditor

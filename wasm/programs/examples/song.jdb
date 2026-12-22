@@ -1,0 +1,57 @@
+' Plays a song of the music editor: "song.json" when you have saved one,
+' otherwise the one below. Esc ends.
+OPTION "EXPLICIT"
+DIM home$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "")
+
+' Every track has one text per pattern; "order" lists the pattern of each bar.
+DIM song = {"bpm": 104, "order": [0, 1, 0, 2], "tracks": [ _
+    {"kit": "SYNTH", "volume": 0.9, "patterns": ["bd ~ hh ~ sd ~ hh ~", "bd ~ hh bd sd ~ hh hh", "bd bd hh ~ sd sd oh ~"]}, _
+    {"wave": "SAW", "adsr": [0.003, 0.15, 0.5, 0.06], "filter": [700, 0.3], "volume": 0.7, _
+     "patterns": ["a1 ~ a1 ~ ~ a1 ~ e2", "f1 ~ f1 ~ ~ f1 ~ c2", "g1 ~ g1 ~ ~ g1 b1 ~"]}, _
+    {"wave": "TRIANGLE", "adsr": [0.02, 0.1, 0.7, 0.2], "filter": [6000, 0], "volume": 0.6, _
+     "patterns": ["a4 _ c5 _ e5 _ _ c5", "f4 _ a4 _ c5 _ _ a4", "g4 _ b4 _ d5 _ b4 g4"]}]}
+IF FILE.EXISTS(home$ + "song.json") THEN song = JSON.PARSE(TXTREADER$(home$ + "song.json"))
+
+' "<[bar one] [bar two]>" plays one bar after the other.
+FUNC Bars$(patterns)
+    DIM text$ = ""
+    DIM p = 0
+    FOR EACH p IN song{"order"}
+        text$ = text$ + "[" + patterns[p] + "] "
+    NEXT p
+    RETURN "<" + text$ + ">"
+ENDFUNC
+
+SCREEN 800, 300, "Song"
+SOUND.INIT
+SOUND.MASTER "FIXED", 0.5
+SOUND.BPM song{"bpm"}
+SOUND.SEEK 0
+DIM t = 0
+FOR t = 0 TO LEN(song{"tracks"}) - 1
+    DIM track = song{"tracks"}[t]
+    IF MAP.EXISTS(track, "kit") THEN
+        SOUND.KIT t, track{"kit"}
+    ELSE
+        DIM e = track{"adsr"}
+        SOUND.VOICE t, track{"wave"}, e[0], e[1], e[2], e[3]
+        SOUND.FILTER t, track{"filter"}[0], track{"filter"}[1]
+    ENDIF
+    SOUND.GAIN t, track{"volume"}
+    SOUND.MUTE t, track{"mute"} ?? FALSE
+    SOUND.SEQ t, Bars$(track{"patterns"}), "VOICE"
+NEXT t
+SOUND.AT
+
+DO
+    CLS 16, 18, 28
+    DIM wave = SOUND.GET_WAVE()
+    DRAWCOLOR 90, 220, 160
+    GFX.LINES IOTA(LEN(wave), 0) * 800 / LEN(wave), 160 + wave * 110, 2
+    DIM bar = SOUND.CYCLE()
+    TEXT 12, 10, "Bar " + STR$(INT(bar) MOD LEN(song{"order"}) + 1) + " of " + STR$(LEN(song{"order"})) + "   Esc ends", 230, 232, 240
+    SCREENFLIP
+    SLEEP 10
+LOOP UNTIL GFX.KEYSTATE("Escape")
+SOUND.RESET
+GFX.CLOSE
