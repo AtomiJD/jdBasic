@@ -29,12 +29,23 @@ FUNC Slug$(title$)
     RETURN out$
 ENDFUNC
 
-' The builtin name a reference bullet documents, or "" for a bullet that
-' describes something else (a parameter, a field).
-FUNC BulletName$(row$)
-    DIM rest$ = MID$(row$, 5, LEN(row$) - 5)
+' The code spans a reference bullet starts with, up to its first word of text.
+FUNC BulletSpans(row$)
+    DIM spans = []
+    DIM parts = SPLIT(row$, "`")
+    FOR i = 1 TO LEN(parts) - 1 STEP 2
+        DIM between$ = REPLACE$(REPLACE$(REPLACE$(parts[i - 1], "*", ""), ",", ""), "/", "")
+        IF LEN(TRIM$(between$)) > 0 THEN EXITFOR
+        spans = APPEND(spans, parts[i])
+    NEXT
+    RETURN spans
+ENDFUNC
+
+' The builtin name a code span documents, or "" for a span that describes
+' something else (a parameter, a field).
+FUNC SpanName$(span$)
     DIM name$ = ""
-    FOR EACH ch IN -rest$
+    FOR EACH ch IN -span$
         IF ch = "(" OR ch = "`" OR ch = " " OR ch = "[" OR ch = "," THEN EXITFOR
         name$ = name$ + ch
     NEXT
@@ -54,6 +65,7 @@ DIM body = []
 DIM toc = []
 DIM seen = {}
 DIM entry_anchor = {}
+DIM entry_leads = {}
 DIM entry_names = []
 DIM in_fence = FALSE
 DIM in_block = FALSE
@@ -96,11 +108,19 @@ FOR EACH row$ IN rows
             toc = APPEND(toc, "  - [" + shown$ + "](#" + anchor$ + ")")
         ENDIF
     ELSEIF STARTSWITH(row$, "* **`") THEN
-        DIM fn$ = BulletName$(row$)
-        IF LEN(fn$) > 0 ANDALSO TYPEOF(entry_anchor{fn$}) = "NONE" THEN
-            entry_anchor{fn$} = section$
-            entry_names = APPEND(entry_names, fn$)
-        ENDIF
+        ' A bullet that starts with the name goes before one that names it further on
+        FOR EACH pos, span$ IN BulletSpans(row$)
+            DIM fn$ = SpanName$(span$)
+            IF LEN(fn$) = 0 THEN CONTINUEFOR
+            IF TYPEOF(entry_anchor{fn$}) = "NONE" THEN
+                entry_names = APPEND(entry_names, fn$)
+                entry_anchor{fn$} = section$
+                entry_leads{fn$} = (pos = 0)
+            ELSEIF pos = 0 ANDALSO NOT entry_leads{fn$} THEN
+                entry_anchor{fn$} = section$
+                entry_leads{fn$} = TRUE
+            ENDIF
+        NEXT
     ENDIF
 NEXT
 toc = APPEND(toc, "- [Index A-Z](#" + Slug$("Index A-Z") + ")")
