@@ -1369,6 +1369,10 @@ Description: Returns the number of milliseconds since the graphics system starte
 Syntax: GL.ATTRIB(index, components, stride_bytes, offset_bytes)
 Description: Defines and enables a float vertex attribute on the bound VAO/VBO. Type is GL_FLOAT, not normalized; stride and offset are in bytes.
 
+[GL.BLENDFUNC]
+Syntax: GL.BLENDFUNC(mode$) or GL.BLENDFUNC(source$, target$)
+Description: Sets how a colour is laid over the one that is there while "BLEND" is enabled. mode$ is "ALPHA", "ADD", "PREMULTIPLIED" or "REPLACE"; or two factors by their GL names without GL_, such as "SRC_ALPHA".
+
 [GL.BUFFER.DELETE]
 Syntax: GL.BUFFER.DELETE(buffer)
 Description: Deletes a buffer object (works for a VBO or EBO id).
@@ -1408,6 +1412,10 @@ Description: Enables a GL capability. flag$ is one of "DEPTH_TEST", "BLEND", "CU
 [GL.FLIP]
 Syntax: GL.FLIP()
 Description: Pumps SDL events into the gfx queue and swaps the double buffer (presents the frame).
+
+[GL.FULLSCREEN]
+Syntax: GL.FULLSCREEN(on, [width, height])
+Description: Lays the GL window over the whole display (TRUE) or makes it a window again (FALSE). With width and height everything is drawn in that size and GL.FLIP scales it to the window.
 
 [GL.SAVE_SCREENSHOT]
 Syntax: GL.SAVE_SCREENSHOT(path$)

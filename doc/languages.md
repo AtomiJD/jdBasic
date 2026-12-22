@@ -3301,9 +3301,19 @@ Window and frame:
 * **`GL.CLOSE()`**: Destroys the GL window and context.
 * **`GL.CLEAR(r, g, b, [a=255])`**: Clears the color and depth buffers. Components are `0..255`.
 * **`GL.FLIP()`**: Pumps SDL events into the gfx queue and swaps the double buffer (presents the frame).
+* **`GL.FULLSCREEN(on, [width, height])`**: Lays the GL window over the whole display (`TRUE`) or makes it a window again (`FALSE`), and sets the size everything is drawn in; see *Fullscreen and render size* below.
 * **`GL.VIEWPORT(x, y, width, height)`**: Sets the GL viewport rectangle.
 * **`GL.ENABLE(flag$)`** / **`GL.DISABLE(flag$)`**: Enables/disables a capability; `flag$` is `"DEPTH_TEST"`, `"BLEND"` or `"CULL_FACE"`.
+* **`GL.BLENDFUNC(mode$)`** or **`GL.BLENDFUNC(source$, target$)`**: How a new colour is laid over the one that is there while `"BLEND"` is enabled. `"ALPHA"` mixes by the alpha of the new colour, `"ADD"` adds the new colour times its alpha, `"PREMULTIPLIED"` is `"ALPHA"` for a colour that is already multiplied by its alpha, and `"REPLACE"` overwrites, which is what a new window does even with `"BLEND"` enabled. With two texts they are the factors of the new colour and of the one that is there: `"ZERO"`, `"ONE"`, `"SRC_COLOR"`, `"DST_COLOR"`, `"SRC_ALPHA"`, `"DST_ALPHA"`, and each of the last four with `ONE_MINUS_` before it. `"ALPHA"` is `"SRC_ALPHA"`, `"ONE_MINUS_SRC_ALPHA"`. Another text is an error. `SCENE.RENDER` leaves the setting as it was.
 * **`GL.STATE() -> map`**: What the GL context of the window is set to, read from the context itself; it needs a GL window. `"depth_test"`, `"cull_face"`, `"blend"` and `"depth_mask"` are `TRUE` or `FALSE`; `"front_face"` is `"ccw"` or `"cw"`, `"cull_mode"` is `"back"`, `"front"` or `"both"`; `"blend_src"` and `"blend_dst"` are the numbers GL has for the two factors of the colour (1 and 0 in a new window); `"clear_color"` is `[r, g, b, a]` in whole numbers from 0 to 255, as `GL.CLEAR` takes them; `"viewport"` is `[x, y, width, height]`; `"program"`, `"vao"`, `"array_buffer"`, `"framebuffer"` and `"renderbuffer"` are what is bound, as the numbers `GL.SHADER`, `GL.VAO` and `GL.VBO` answered, and 0 for none; `"active_texture"` is the slot that is active, `"texture"` the texture bound in it; `"pack_alignment"` and `"unpack_alignment"` are 1, 2, 4 or 8. Two maps read one after the other without a GL call between them are equal.
+
+Fullscreen and render size. `GL.FULLSCREEN(TRUE)` lays the window over the display it is on, in the mode the display has, and `GL.FULLSCREEN(FALSE)` gives it its former size back. The drawing then has as many pixels as the window. With `width` and `height` everything is drawn into a picture of that size instead, and `GL.FLIP` scales the picture to the window, as large as fits, in the middle and on black: `GL.FULLSCREEN(TRUE, 1920, 1080)` fills a 4K display with a drawing of 1920 x 1080 without changing the display's mode. `GL.FULLSCREEN(FALSE, width, height)` does the same in a window. A call without a size ends the render size. Each call sets the viewport to the whole of what is drawn into. While a render size is set:
+
+* `GL.SAVE_SCREENSHOT` saves the picture in that size, and `SCENE.RENDER` draws in it and takes its aspect ratio.
+* `MOUSEX`, `MOUSEY`, the mouse events and `SCENE.PICK` without a size count in its pixels; beside the picture the numbers lie below 0 or beyond its size.
+* `"framebuffer"` of `GL.STATE` is the number of the picture's framebuffer.
+
+The width and the height are at least 1 and at most what the GL context can draw (16384 or more on most desktops); anything else is an error and changes nothing.
 
 Shaders and uniforms (uniform setters act on the currently `GL.USE`'d program; an unknown uniform name silently no-ops):
 

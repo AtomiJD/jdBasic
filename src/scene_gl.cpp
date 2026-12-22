@@ -43,6 +43,8 @@
 
 // Defined in opengl.cpp.
 extern bool gl_is_active();
+extern bool gl_drawing_size(int& width, int& height);
+extern bool gl_mouse_size(int& width, int& height);
 extern uint64_t gl_context_generation();
 
 #ifndef GL_VERTEX_SHADER
@@ -2303,19 +2305,15 @@ struct Drawing {
 };
 
 double current_aspect() {
-    if (!gl_is_active()) return 0;
-    SDL_Window* window = SDL_GL_GetCurrentWindow();
     int w = 0, h = 0;
-    if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return 0;
+    if (!gl_drawing_size(w, h)) return 0;
     return (double)w / (double)h;
 }
 
 // The window's size in the coordinates its mouse events carry.
 bool current_size(double& width, double& height) {
-    if (!gl_is_active()) return false;
-    SDL_Window* window = SDL_GL_GetCurrentWindow();
     int w = 0, h = 0;
-    if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
+    if (!gl_mouse_size(w, h)) return false;
     width = w;
     height = h;
     return true;
@@ -7898,7 +7896,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     KeptState kept;
 
     int width = 0, height = 0;
-    SDL_GetWindowSizeInPixels(window, &width, &height);
+    gl_drawing_size(width, height);
     glViewport(0, 0, width, height);
 
     double projection[16], view[16], root_world[16];
@@ -7988,8 +7986,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
     picture_context(fn);
     int width = options.width, height = options.height;
     if (width == 0 || height == 0) {
-        SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
-        if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width < 1 || height < 1)
+        if (!gl_drawing_size(width, height))
             fail(fn, "without a GL window the options need \"width\" and \"height\"");
     }
 

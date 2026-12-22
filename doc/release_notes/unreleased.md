@@ -7,6 +7,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **GL.FULLSCREEN and a render size for GL windows** (#1779):
+  `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
+  without changing the display's mode; with a size everything is drawn in it
+  and `GL.FLIP` scales it to the window, so a 4K display can show a 1080p
+  drawing. The mouse then counts in the pixels of the drawing.
+- **GL.BLENDFUNC** (#1752): sets how a colour is laid over the one that is
+  there, by a mode (`"ALPHA"`, `"ADD"`, `"PREMULTIPLIED"`, `"REPLACE"`) or
+  by two factors; `GL.ENABLE("BLEND")` alone overwrites.
+- **PHYSICS.PLACES** (#1749): reads position, rotation and scale of many
+  bodies in one call, in the form `"instances"` of a mesh takes.
 - **GUI tests as text** (#1761): the library module `CDP` reads and drives
   a web page in Chrome, Chromium or Edge over the DevTools Protocol, and
   `DESK` a native Windows window through window messages, both as one line

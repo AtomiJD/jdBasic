@@ -70,6 +70,37 @@ extern std::string resolve_asset_path(const std::string& p);
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE         0x812F
 #endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER           0x8D40
+#endif
+#ifndef GL_READ_FRAMEBUFFER
+#define GL_READ_FRAMEBUFFER      0x8CA8
+#define GL_DRAW_FRAMEBUFFER      0x8CA9
+#endif
+#ifndef GL_RENDERBUFFER
+#define GL_RENDERBUFFER          0x8D41
+#endif
+#ifndef GL_RENDERBUFFER_BINDING
+#define GL_RENDERBUFFER_BINDING  0x8CA7
+#endif
+#ifndef GL_MAX_RENDERBUFFER_SIZE
+#define GL_MAX_RENDERBUFFER_SIZE 0x84E8
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0     0x8CE0
+#endif
+#ifndef GL_DEPTH_ATTACHMENT
+#define GL_DEPTH_ATTACHMENT      0x8D00
+#endif
+#ifndef GL_FRAMEBUFFER_COMPLETE
+#define GL_FRAMEBUFFER_COMPLETE  0x8CD5
+#endif
+#ifndef GL_DEPTH_COMPONENT24
+#define GL_DEPTH_COMPONENT24     0x81A6
+#endif
+#ifndef GL_RGBA8
+#define GL_RGBA8                 0x8058
+#endif
 
 typedef char       GLchar;
 typedef ptrdiff_t  GLsizeiptr;
@@ -105,6 +136,16 @@ typedef void   (APIENTRY *PFN_glUniform3f)(GLint, GLfloat, GLfloat, GLfloat);
 typedef void   (APIENTRY *PFN_glUniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
 typedef void   (APIENTRY *PFN_glUniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
 typedef void   (APIENTRY *PFN_glActiveTexture)(GLenum);
+typedef void   (APIENTRY *PFN_glGenFramebuffers)(GLsizei, GLuint*);
+typedef void   (APIENTRY *PFN_glDeleteFramebuffers)(GLsizei, const GLuint*);
+typedef void   (APIENTRY *PFN_glBindFramebuffer)(GLenum, GLuint);
+typedef GLenum (APIENTRY *PFN_glCheckFramebufferStatus)(GLenum);
+typedef void   (APIENTRY *PFN_glFramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
+typedef void   (APIENTRY *PFN_glBlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+typedef void   (APIENTRY *PFN_glGenRenderbuffers)(GLsizei, GLuint*);
+typedef void   (APIENTRY *PFN_glDeleteRenderbuffers)(GLsizei, const GLuint*);
+typedef void   (APIENTRY *PFN_glBindRenderbuffer)(GLenum, GLuint);
+typedef void   (APIENTRY *PFN_glRenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
 
 static PFN_glCreateShader            p_glCreateShader            = nullptr;
 static PFN_glShaderSource            p_glShaderSource            = nullptr;
@@ -136,6 +177,16 @@ static PFN_glUniform3f               p_glUniform3f               = nullptr;
 static PFN_glUniform4f               p_glUniform4f               = nullptr;
 static PFN_glUniformMatrix4fv        p_glUniformMatrix4fv        = nullptr;
 static PFN_glActiveTexture           p_glActiveTexture           = nullptr;
+static PFN_glGenFramebuffers         p_glGenFramebuffers         = nullptr;
+static PFN_glDeleteFramebuffers      p_glDeleteFramebuffers      = nullptr;
+static PFN_glBindFramebuffer         p_glBindFramebuffer         = nullptr;
+static PFN_glCheckFramebufferStatus  p_glCheckFramebufferStatus  = nullptr;
+static PFN_glFramebufferRenderbuffer p_glFramebufferRenderbuffer = nullptr;
+static PFN_glBlitFramebuffer         p_glBlitFramebuffer         = nullptr;
+static PFN_glGenRenderbuffers        p_glGenRenderbuffers        = nullptr;
+static PFN_glDeleteRenderbuffers     p_glDeleteRenderbuffers     = nullptr;
+static PFN_glBindRenderbuffer        p_glBindRenderbuffer        = nullptr;
+static PFN_glRenderbufferStorage     p_glRenderbufferStorage     = nullptr;
 
 static bool g_gl_funcs_loaded = false;
 
@@ -175,6 +226,16 @@ static void load_gl_funcs() {
     LOAD(glUniform4f);
     LOAD(glUniformMatrix4fv);
     LOAD(glActiveTexture);
+    LOAD(glGenFramebuffers);
+    LOAD(glDeleteFramebuffers);
+    LOAD(glBindFramebuffer);
+    LOAD(glCheckFramebufferStatus);
+    LOAD(glFramebufferRenderbuffer);
+    LOAD(glBlitFramebuffer);
+    LOAD(glGenRenderbuffers);
+    LOAD(glDeleteRenderbuffers);
+    LOAD(glBindRenderbuffer);
+    LOAD(glRenderbufferStorage);
     #undef LOAD
     g_gl_funcs_loaded = true;
 }
@@ -210,13 +271,85 @@ static void load_gl_funcs() {
 #define glUniform4f               p_glUniform4f
 #define glUniformMatrix4fv        p_glUniformMatrix4fv
 #define glActiveTexture           p_glActiveTexture
+#define glGenFramebuffers         p_glGenFramebuffers
+#define glDeleteFramebuffers      p_glDeleteFramebuffers
+#define glBindFramebuffer         p_glBindFramebuffer
+#define glCheckFramebufferStatus  p_glCheckFramebufferStatus
+#define glFramebufferRenderbuffer p_glFramebufferRenderbuffer
+#define glBlitFramebuffer         p_glBlitFramebuffer
+#define glGenRenderbuffers        p_glGenRenderbuffers
+#define glDeleteRenderbuffers     p_glDeleteRenderbuffers
+#define glBindRenderbuffer        p_glBindRenderbuffer
+#define glRenderbufferStorage     p_glRenderbufferStorage
 
 // ── Window/context state (Phase 1) ─────────────────────────────────────
 
 static SDL_Window*   g_gl_window  = nullptr;
 static SDL_GLContext g_gl_context = nullptr;
 
+// The picture everything is drawn into while a render size is set;
+// GL.FLIP scales it to the window. A width of 0 is no render size.
+struct RenderPicture {
+    GLuint framebuffer = 0, color = 0, depth = 0;
+    int width = 0, height = 0;
+};
+static RenderPicture g_picture;
+
+// Where the picture lies in the window, in pixels: as large as fits, in the middle.
+struct PictureBox { int x = 0, y = 0, w = 0, h = 0; };
+
+static PictureBox picture_box(int window_w, int window_h) {
+    PictureBox box;
+    const double scale = std::min((double)window_w / g_picture.width, (double)window_h / g_picture.height);
+    box.w = std::max(1, (int)std::lround(g_picture.width * scale));
+    box.h = std::max(1, (int)std::lround(g_picture.height * scale));
+    box.x = (window_w - box.w) / 2;
+    box.y = (window_h - box.h) / 2;
+    return box;
+}
+
+static void drop_picture() {
+    if (g_picture.framebuffer) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &g_picture.framebuffer);
+        glDeleteRenderbuffers(1, &g_picture.color);
+        glDeleteRenderbuffers(1, &g_picture.depth);
+    }
+    g_picture = RenderPicture();
+}
+
+// The size in pixels of what the GL calls draw into: the render size, or the window's.
+bool gl_drawing_size(int& width, int& height) {
+    if (!g_gl_window || !g_gl_context) return false;
+    if (g_picture.width > 0) {
+        width = g_picture.width;
+        height = g_picture.height;
+        return true;
+    }
+    return SDL_GetWindowSizeInPixels(g_gl_window, &width, &height) && width > 0 && height > 0;
+}
+
+// The size in the units the mouse has: pixels of the picture while a render
+// size is set, else the window's own units.
+bool gl_mouse_size(int& width, int& height) {
+    if (g_picture.width > 0) return gl_drawing_size(width, height);
+    if (!g_gl_window || !g_gl_context) return false;
+    return SDL_GetWindowSize(g_gl_window, &width, &height) && width > 0 && height > 0;
+}
+
+// Turns a place in the window into one in the picture; without a render size
+// it stays as it is. Beside the picture the place lies outside its size.
+void gl_window_to_picture(float& x, float& y) {
+    if (!g_gl_window || g_picture.width <= 0) return;
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSize(g_gl_window, &w, &h) || w < 1 || h < 1) return;
+    const PictureBox box = picture_box(w, h);
+    x = (x - box.x) * g_picture.width / box.w;
+    y = (y - box.y) * g_picture.height / box.h;
+}
+
 static void destroy_gl_window() {
+    g_picture = RenderPicture();
     if (g_gl_context) {
         SDL_GL_DestroyContext(g_gl_context);
         g_gl_context = nullptr;
@@ -232,6 +365,47 @@ static void destroy_gl_window() {
 }
 
 void opengl_shutdown() { destroy_gl_window(); }
+
+static void make_picture(const char* fn, int w, int h) {
+    GLint bound = 0;
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+    glGenFramebuffers(1, &g_picture.framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_picture.framebuffer);
+    glGenRenderbuffers(1, &g_picture.color);
+    glBindRenderbuffer(GL_RENDERBUFFER, g_picture.color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_picture.color);
+    glGenRenderbuffers(1, &g_picture.depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, g_picture.depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_picture.depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)bound);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        drop_picture();
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the GL context cannot draw a picture of " +
+            std::to_string(w) + " x " + std::to_string(h));
+    }
+    g_picture.width = w;
+    g_picture.height = h;
+}
+
+// Copies the picture into the window, scaled to fit, on black. The window's
+// framebuffer stays bound.
+static void show_picture() {
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSizeInPixels(g_gl_window, &w, &h) || w < 1 || h < 1) return;
+    const PictureBox box = picture_box(w, h);
+    GLfloat clear[4] = {0, 0, 0, 0};
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(clear[0], clear[1], clear[2], clear[3]);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_picture.framebuffer);
+    glBlitFramebuffer(0, 0, g_picture.width, g_picture.height, box.x, box.y, box.x + box.w, box.y + box.h,
+                      GL_COLOR_BUFFER_BIT, box.w == g_picture.width ? GL_NEAREST : GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
 
 static void require_window(const char* fn) {
     if (!g_gl_window || !g_gl_context)
@@ -260,6 +434,29 @@ static GLenum lookup_flag(const char* fn, const std::string& name) {
         throw jdError(ErrCode::RUNTIME_ERROR,
             std::string(fn) + ": unknown GL flag '" + name +
             "' (known: DEPTH_TEST, BLEND, CULL_FACE)");
+    return it->second;
+}
+
+static const std::unordered_map<std::string, GLenum> kBlendFactors = {
+    { "ZERO", GL_ZERO },
+    { "ONE", GL_ONE },
+    { "SRC_COLOR", GL_SRC_COLOR },
+    { "ONE_MINUS_SRC_COLOR", GL_ONE_MINUS_SRC_COLOR },
+    { "DST_COLOR", GL_DST_COLOR },
+    { "ONE_MINUS_DST_COLOR", GL_ONE_MINUS_DST_COLOR },
+    { "SRC_ALPHA", GL_SRC_ALPHA },
+    { "ONE_MINUS_SRC_ALPHA", GL_ONE_MINUS_SRC_ALPHA },
+    { "DST_ALPHA", GL_DST_ALPHA },
+    { "ONE_MINUS_DST_ALPHA", GL_ONE_MINUS_DST_ALPHA },
+};
+
+static GLenum lookup_factor(const char* fn, const std::string& name) {
+    auto it = kBlendFactors.find(name);
+    if (it == kBlendFactors.end())
+        throw jdError(ErrCode::RUNTIME_ERROR,
+            std::string(fn) + ": unknown factor '" + name + "' (known: ZERO, ONE, SRC_COLOR, "
+            "ONE_MINUS_SRC_COLOR, DST_COLOR, ONE_MINUS_DST_COLOR, SRC_ALPHA, ONE_MINUS_SRC_ALPHA, "
+            "DST_ALPHA, ONE_MINUS_DST_ALPHA)");
     return it->second;
 }
 
@@ -480,9 +677,56 @@ void register_opengl_builtins(VM& vm) {
         // POLLEVENT - its ImGui filter swallows keys before they reach us.
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+                float from_x = ev.motion.x - ev.motion.xrel, from_y = ev.motion.y - ev.motion.yrel;
+                gl_window_to_picture(from_x, from_y);
+                gl_window_to_picture(ev.motion.x, ev.motion.y);
+                ev.motion.xrel = ev.motion.x - from_x;
+                ev.motion.yrel = ev.motion.y - from_y;
+            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                gl_window_to_picture(ev.button.x, ev.button.y);
+            } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+                gl_window_to_picture(ev.wheel.mouse_x, ev.wheel.mouse_y);
+            }
             gfx_push_event(ev);
         }
+        if (g_picture.width > 0) show_picture();
         SDL_GL_SwapWindow(g_gl_window);
+        if (g_picture.width > 0) glBindFramebuffer(GL_FRAMEBUFFER, g_picture.framebuffer);
+        return Value::make_none();
+    });
+
+    // GL.FULLSCREEN(on, [width, height]) - the window over the whole display
+    // at the display's own mode, or back; with a size everything is drawn in
+    // that size and scaled by GL.FLIP.
+    vm.register_native("GL.FULLSCREEN", 1, 3, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "GL.FULLSCREEN";
+        require_window(fn);
+        if (args.size() == 2)
+            throw jdError(ErrCode::RUNTIME_ERROR, "GL.FULLSCREEN: a render size needs a width and a height");
+        const bool on = args[0].to_bool();
+        int64_t w = 0, h = 0;
+        if (args.size() == 3) {
+            w = args[1].to_int();
+            h = args[2].to_int();
+            GLint limit = 0;
+            glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+            if (w < 1 || h < 1 || w > limit || h > limit)
+                throw jdError(ErrCode::RUNTIME_ERROR, "GL.FULLSCREEN: the render size is 1 to " +
+                    std::to_string(limit) + " pixels a side, not " + std::to_string(w) + " x " + std::to_string(h));
+        }
+        const bool was_on = (SDL_GetWindowFlags(g_gl_window) & SDL_WINDOW_FULLSCREEN) != 0;
+        if (on != was_on) {
+            if (!SDL_SetWindowFullscreen(g_gl_window, on))
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string("GL.FULLSCREEN: ") + SDL_GetError());
+            SDL_SyncWindow(g_gl_window);
+        }
+        if (w != g_picture.width || h != g_picture.height) {
+            drop_picture();
+            if (w > 0) make_picture(fn, (int)w, (int)h);
+        }
+        int width = 0, height = 0;
+        if (gl_drawing_size(width, height)) glViewport(0, 0, width, height);
         return Value::make_none();
     });
 
@@ -493,8 +737,7 @@ void register_opengl_builtins(VM& vm) {
         require_window("GL.SAVE_SCREENSHOT");
         std::string path = args[0].as_string()->data;
         int w = 0, h = 0;
-        SDL_GetWindowSizeInPixels(g_gl_window, &w, &h);
-        if (w <= 0 || h <= 0)
+        if (!gl_drawing_size(w, h))
             throw jdError(ErrCode::RUNTIME_ERROR, "GL.SAVE_SCREENSHOT: bad drawable size");
         std::vector<unsigned char> px((size_t)w * (size_t)h * 4u);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -526,6 +769,32 @@ void register_opengl_builtins(VM& vm) {
     vm.register_native("GL.ENABLE", 1, 1, [](const std::vector<Value>& args) -> Value {
         require_window("GL.ENABLE");
         glEnable(lookup_flag("GL.ENABLE", args[0].as_string()->data));
+        return Value::make_none();
+    });
+
+    // GL.BLENDFUNC(mode$) or GL.BLENDFUNC(source$, target$) - how a colour is
+    // laid over the one that is there while "BLEND" is enabled.
+    vm.register_native("GL.BLENDFUNC", 1, 2, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "GL.BLENDFUNC";
+        require_window(fn);
+        for (const Value& a : args)
+            if (a.type != ValueType::STRING)
+                throw jdError(ErrCode::TYPE_MISMATCH, "GL.BLENDFUNC: takes a mode or two factors, as texts");
+        const std::string& first = args[0].as_string()->data;
+        if (args.size() == 2) {
+            glBlendFunc(lookup_factor(fn, first), lookup_factor(fn, args[1].as_string()->data));
+        } else if (first == "ALPHA") {
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        } else if (first == "ADD") {
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        } else if (first == "PREMULTIPLIED") {
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        } else if (first == "REPLACE") {
+            glBlendFunc(GL_ONE, GL_ZERO);
+        } else {
+            throw jdError(ErrCode::RUNTIME_ERROR, "GL.BLENDFUNC: unknown mode '" + first +
+                "' (known: ALPHA, ADD, PREMULTIPLIED, REPLACE)");
+        }
         return Value::make_none();
     });
 
