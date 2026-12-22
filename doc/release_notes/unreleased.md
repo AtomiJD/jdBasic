@@ -31,6 +31,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled, Windows: OUTPUT.CAPTURE while other programs capture**
+  (#1802): the capture file gets a name no other process holds, so a capture
+  no longer comes back empty, and `OUTPUT.CAPTURE_BEGIN` no longer fails to
+  start, when several compiled programs capture at the same time.
+
 - **AWAIT raises the error of a failed ASYNC FUNC** (#1627): an error the
   function raised and did not catch is raised again by `AWAIT` and
   `THREAD.GETRESULT`, with the function's message in `ERRMSG$` and its

@@ -290,23 +290,34 @@ static char* capture_text(FILE* f) {
     return out;
 }
 
+// A capture that cannot start raises, so a later END$ never takes the text
+// of an outer capture.
+static void capture_failed() {
+    jdb_err_set("OUTPUT.CAPTURE_BEGIN: the capture file cannot be created", 1);
+}
+
 void jdb_output_capture_begin() {
     jdb_guard_void([&] {
         fflush(stdout);
         JdbCapture c;
     #ifdef _WIN32
-        char* tmp = _tempnam(nullptr, "jdbcap");
-        c.path = tmp ? tmp : "jdbcap.tmp";
-        free(tmp);
         g_captures.reserve(g_captures.size() + 1);
+        // GetTempFileNameA creates the file under a name no other process
+        // holds, so two programs capturing at once never share a file.
+        char dir[MAX_PATH + 1];
+        char name[MAX_PATH + 1];
+        DWORD dir_len = GetTempPathA(sizeof(dir), dir);
+        if (dir_len == 0 || dir_len > sizeof(dir) - 1) { capture_failed(); return; }
+        if (GetTempFileNameA(dir, "jdc", 0, name) == 0) { capture_failed(); return; }
+        c.path = name;
         c.file = fopen(c.path.c_str(), "w+b");
-        if (!c.file) return;
+        if (!c.file) { remove(name); capture_failed(); return; }
         c.saved_fd = _dup(_fileno(stdout));
         _dup2(_fileno(c.file), _fileno(stdout));
     #else
         g_captures.reserve(g_captures.size() + 1);
         c.file = tmpfile();
-        if (!c.file) return;
+        if (!c.file) { capture_failed(); return; }
         c.saved_fd = dup(fileno(stdout));
         dup2(fileno(c.file), fileno(stdout));
     #endif

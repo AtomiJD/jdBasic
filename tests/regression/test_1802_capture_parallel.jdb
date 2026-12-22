@@ -1,0 +1,79 @@
+' OUTPUT.CAPTURE in a compiled program keeps what it captured while other
+' compiled programs capture at the same time. The test compiles a program
+' that captures one PRINT 3000 times and counts the captures that came back
+' other than printed, starts 16 copies at once and reads each count.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM compiler$ AS STRING = ""
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    DIM work$ AS STRING = MKTEMP$("cap1802")
+    MKDIR work$
+    DIM nl$ AS STRING = CHR$(10)
+    DIM q$ AS STRING = CHR$(34)
+    DIM body$ AS STRING = "DIM lost AS INTEGER = 0" + nl$
+    body$ = body$ + "DIM i AS INTEGER = 0" + nl$
+    body$ = body$ + "DIM got$ AS STRING = " + q$ + q$ + nl$
+    body$ = body$ + "FOR i = 1 TO 3000" + nl$
+    body$ = body$ + "    OUTPUT.CAPTURE_BEGIN" + nl$
+    body$ = body$ + "    PRINT " + q$ + "x" + q$ + nl$
+    body$ = body$ + "    got$ = OUTPUT.CAPTURE_END$()" + nl$
+    body$ = body$ + "    IF TRIM$(got$) <> " + q$ + "x" + q$ + " THEN lost = lost + 1" + nl$
+    body$ = body$ + "NEXT i" + nl$
+    body$ = body$ + "PRINT " + q$ + "LOST " + q$ + "; lost" + nl$
+    DIM source_path$ AS STRING = work$ + "/capper.jdb"
+    DIM exe_path$ AS STRING = work$ + "/capper"
+    IF OS.GETOS$() = "WINDOWS" THEN exe_path$ = exe_path$ + ".exe"
+    TXTWRITER source_path$, body$
+    DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
+    Check(FILE.EXISTS(exe_path$), "-c compiles the capturing program")
+
+    IF FILE.EXISTS(exe_path$) THEN
+        DIM copies AS INTEGER = 16
+        DIM pids AS ARRAY = []
+        DIM k AS INTEGER = 0
+        FOR k = 1 TO copies
+            pids = APPEND(pids, OS.SPAWN(exe_path$, [], {"output": work$ + "/out" + STR$(k) + ".txt", "hidden": TRUE}))
+        NEXT k
+        DIM ended AS INTEGER = 0
+        FOR k = 0 TO copies - 1
+            IF OS.WAIT(pids[k], 60000) = 0 THEN ended = ended + 1
+        NEXT k
+        Check(ended = copies, "all 16 copies end with 0")
+        DIM clean AS INTEGER = 0
+        DIM said$ AS STRING = ""
+        FOR k = 1 TO copies
+            said$ = TRIM$(REPLACE$(TXTREADER$(work$ + "/out" + STR$(k) + ".txt"), CHR$(13), ""))
+            IF said$ = "LOST 0" THEN
+                clean = clean + 1
+            ELSE
+                PRINT "  copy "; k; " said: "; said$
+            ENDIF
+        NEXT k
+        Check(clean = copies, "no copy loses a capture while the others capture")
+    ENDIF
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
