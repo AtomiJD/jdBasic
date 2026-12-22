@@ -162,8 +162,12 @@ static void setup_all_builtins(VM& vm) {
         return Value::make_none();
     };
 
+    // Builtins registered between ++ and -- of thread_bound_depth belong to
+    // the program's thread; an ASYNC FUNC refuses them (see main.cpp).
 #ifdef COM
+    ++vm.thread_bound_depth;
     register_com_builtins(vm);
+    --vm.thread_bound_depth;
 #endif
 #ifdef HTTP
     register_http_builtins(vm);
@@ -174,6 +178,7 @@ static void setup_all_builtins(VM& vm) {
 #ifdef USE_SERIAL
     register_serial_builtins(vm);
 #endif
+    ++vm.thread_bound_depth;
 #ifdef GFX
     register_graphics_builtins(vm);
 #endif
@@ -201,6 +206,7 @@ static void setup_all_builtins(VM& vm) {
     register_midi_builtins(vm);
     register_python_builtins(vm);
     register_audioio_builtins(vm);
+    --vm.thread_bound_depth;
     register_ffi_builtins(vm);
     register_ai_builtins(vm);
     register_numerics_builtins(vm);

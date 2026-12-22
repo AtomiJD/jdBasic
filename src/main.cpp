@@ -7,6 +7,7 @@
 #include <set>
 #include <unordered_set>
 #include <functional>
+#include <mutex>
 #include <filesystem>
 #include "lexer.h"
 #include "parser.h"
@@ -388,6 +389,13 @@ static char** g_argv = nullptr;
 static std::unordered_map<std::string, std::string> g_help_topics;
 static void load_help_file();
 
+// The help file is read once, by the first HELP call on any thread: an
+// ASYNC FUNC and the program may ask at the same time.
+static void ensure_help_loaded() {
+    static std::once_flag once;
+    std::call_once(once, load_help_file);
+}
+
 // Run source with a fresh VM (for file execution)
 static int run_source(const std::string& source, bool show_timing) {
     auto t0 = std::chrono::high_resolution_clock::now();
@@ -610,8 +618,13 @@ static void setup_dynamic_code(VM& vm) {
             return globals[it->second];
         return Value::make_none();
     };
+    // A builtin registered between ++ and -- of thread_bound_depth belongs to
+    // the program's thread (a window, the console screen, a device, a COM
+    // apartment, the Python interpreter); an ASYNC FUNC refuses it.
 #ifdef COM
+    ++vm.thread_bound_depth;
     register_com_builtins(vm);
+    --vm.thread_bound_depth;
 #endif
 #ifdef HTTP
     register_http_builtins(vm);
@@ -624,6 +637,7 @@ static void setup_dynamic_code(VM& vm) {
 #ifdef USE_SERIAL
     register_serial_builtins(vm);
 #endif
+    ++vm.thread_bound_depth;
 #ifdef GFX
     register_graphics_builtins(vm);
 #endif
@@ -648,6 +662,7 @@ static void setup_dynamic_code(VM& vm) {
     register_audiofx_builtins(vm);
     register_midi_builtins(vm);
     register_audioio_builtins(vm);
+    --vm.thread_bound_depth;
     register_ffi_builtins(vm);
     register_ai_builtins(vm);
     register_numerics_builtins(vm);
@@ -657,12 +672,14 @@ static void setup_dynamic_code(VM& vm) {
 #ifdef JDB_USE_UIA
     register_uia_builtins(vm);
 #endif
+    ++vm.thread_bound_depth;
     register_python_builtins(vm);
+    --vm.thread_bound_depth;
     register_llm_builtins(vm);
 
     // HELP (available in both file and console mode)
     vm.register_native("HELP", [&vm](const std::vector<Value>& args) -> Value {
-        if (g_help_topics.empty()) load_help_file();
+        ensure_help_loaded();
         if (args.empty() || args[0].type == ValueType::NONE ||
             (args[0].type == ValueType::STRING && args[0].as_string()->data.empty())) {
             std::vector<std::string> sorted;
@@ -691,7 +708,7 @@ static void setup_dynamic_code(VM& vm) {
     });
     vm.register_native("HELP$", [](const std::vector<Value>& args) -> Value {
         (void)args;
-        if (g_help_topics.empty()) load_help_file();
+        ensure_help_loaded();
         Value r = Value::make_array();
         for (auto& [k, v] : g_help_topics)
             r.as_array()->elements.push_back(Value::make_string(k));
@@ -2095,7 +2112,7 @@ int main(int argc, char* argv[]) {
         if (a == "--dump-help") {
             // Per-symbol help for editor hover + signature help. One line each:
             // NAME<TAB>SYNTAX<TAB>DESCRIPTION, parsed from help.txt's topics.
-            if (g_help_topics.empty()) load_help_file();
+            ensure_help_loaded();
             auto trim = [](std::string s) {
                 size_t a2 = s.find_first_not_of(" \t\r\n");
                 size_t b2 = s.find_last_not_of(" \t\r\n");

@@ -2232,6 +2232,11 @@ void VM::run() {
                             setup(async_vm);
                             async_vm.setup_builtins = setup;
                         }
+                        for (const std::string& name : async_vm.thread_bound_names) {
+                            async_vm.register_native(name, [name](const std::vector<Value>&) -> Value {
+                                throw std::runtime_error(name + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread");
+                            });
+                        }
                         // The task starts from a copy of the globals as they
                         // are at the call, module constants and variables
                         // among them, and writes to its own copy only.
@@ -3699,7 +3704,7 @@ size_t VM::native_registry_bytes() const {
 }
 
 void VM::install_native(int slot, const char* name, NativeFunc fn) {
-    (void)name;
+    if (thread_bound_depth > 0) thread_bound_names.emplace_back(name);
     if ((size_t)slot >= native_table.size()) {
         native_table.resize(slot + 1);
         native_novec.resize(slot + 1, -1);

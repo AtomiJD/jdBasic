@@ -148,6 +148,12 @@ public:
     // TRUE on the VM an ASYNC FUNC runs on: it lives only as long as the
     // task, so a builtin that keeps the VM past the call refuses it.
     bool runs_task = false;
+    // While thread_bound_depth > 0, every builtin registered is also listed
+    // in thread_bound_names: those own a window, the console screen, a
+    // device, a COM apartment or other state of the program's thread, and
+    // the VM of an ASYNC FUNC replaces each with an error.
+    int thread_bound_depth = 0;
+    std::vector<std::string> thread_bound_names;
 
     // Output callback - if set, all VM output goes here instead of std::cout.
     // The host (Console) sets this to route output to the workspace buffer.

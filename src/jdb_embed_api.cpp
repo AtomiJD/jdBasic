@@ -407,7 +407,9 @@ void register_module_natives(VM& vm) {
 #endif
 #if defined(GFX) || defined(SOUND_DSP)
     // SOUND.* sequencer (pull-mode under SOUND_DSP: no device, host renders).
+    ++vm.thread_bound_depth;
     ::register_sound_builtins(vm);
+    --vm.thread_bound_depth;
 #endif
 #ifdef HTTP
     // HTTP.* client + server (links OpenSSL). Lets a Godot-embedded script

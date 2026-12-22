@@ -2,7 +2,9 @@
 ' NET.* on both backends, OS.ARGS too, called directly, through a FUNC,
 ' through a module function and from a task that another task starts. A
 ' socket a task opens stays open for the program after AWAIT. Interpreted,
-' HTTP.SERVER.START refuses to run in an ASYNC FUNC.
+' HTTP.SERVER.START and the builtins of a window, such as MOUSEX, refuse to
+' run in an ASYNC FUNC. Checks that only one backend runs count a failure
+' only, so both backends print the same RESULTS line.
 OPTION "EXPLICIT"
 
 IMPORT ASYNC_BUILTINS_MOD
@@ -14,6 +16,13 @@ SUB Check(ok AS BOOLEAN, label AS STRING)
     IF ok THEN
         passed = passed + 1
     ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckInterpreted(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
         failed = failed + 1
         PRINT "FAIL: "; label
     ENDIF
@@ -69,6 +78,15 @@ ASYNC FUNC StartServer() AS STRING
     TRY
         DIM started AS BOOLEAN = HTTP.SERVER.START(0, "127.0.0.1")
         RETURN "started"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ReadMouse() AS STRING
+    TRY
+        DIM x AS DOUBLE = MOUSEX()
+        RETURN "ran"
     CATCH
         RETURN ERRMSG$
     ENDTRY
@@ -147,7 +165,15 @@ Check(task_args = LEN(OS.ARGS()), "OS.ARGS in an ASYNC FUNC has as many words as
 IF OS.FEATURE("INTERPRETER") ANDALSO OS.FEATURE("HTTP") THEN
     DIM h1 AS VARIANT = StartServer()
     DIM said$ AS STRING = AWAIT h1
-    Check(INSTR(said$, "HTTP.SERVER.START: cannot run in an ASYNC FUNC") >= 0, "HTTP.SERVER.START in an ASYNC FUNC refuses, got " + said$)
+    CheckInterpreted(INSTR(said$, "HTTP.SERVER.START: cannot run in an ASYNC FUNC") >= 0, "HTTP.SERVER.START in an ASYNC FUNC refuses, got " + said$)
+ENDIF
+
+' A window belongs to the program's thread: a builtin of GFX refuses in a
+' task, before it touches the window.
+IF OS.FEATURE("INTERPRETER") ANDALSO OS.FEATURE("GFX") THEN
+    DIM m1 AS VARIANT = ReadMouse()
+    DIM mouse_said$ AS STRING = AWAIT m1
+    CheckInterpreted(INSTR(mouse_said$, "MOUSEX: cannot be called in an ASYNC FUNC") >= 0, "MOUSEX in an ASYNC FUNC refuses, got " + mouse_said$)
 ENDIF
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
