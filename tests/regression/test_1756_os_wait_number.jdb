@@ -1,0 +1,64 @@
+' OS.WAIT answers the exit code as a number, so it goes into a slot declared
+' AS INTEGER or AS DOUBLE, in an assignment, a DIM, an expression, a FUNC and
+' a SUB. After the timeout with the child still running it answers NONE. The
+' children are shell lines, so neither backend starts itself.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM lastCode AS INTEGER = -1
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC WaitCode(pid AS INTEGER) AS INTEGER
+    DIM c AS INTEGER = 0
+    c = OS.WAIT(pid, 10000)
+    RETURN c
+ENDFUNC
+
+FUNC WaitTwice(pid AS INTEGER) AS DOUBLE
+    RETURN OS.WAIT(pid) * 2
+ENDFUNC
+
+SUB KeepCode(pid AS INTEGER)
+    lastCode = OS.WAIT(pid, 10000)
+ENDSUB
+
+FUNC LongChild() AS INTEGER
+    IF OS.GETOS$() = "WINDOWS" THEN RETURN OS.SPAWN("ping -n 4 127.0.0.1 >NUL")
+    RETURN OS.SPAWN("sleep 3")
+ENDFUNC
+
+DIM p AS INTEGER = OS.SPAWN("exit 3")
+DIM x AS INTEGER = 0
+x = OS.WAIT(p, 10000)
+Check(x = 3, "OS.WAIT assigned to an INTEGER answers the exit code")
+DIM y AS INTEGER = OS.WAIT(p)
+Check(y = 3, "OS.WAIT in a DIM AS INTEGER answers the same code again")
+DIM d AS DOUBLE = 0
+d = OS.WAIT(p, 10000)
+Check(d = 3, "OS.WAIT assigned to a DOUBLE answers the exit code")
+Check(OS.WAIT(p) + 1 = 4, "OS.WAIT in an expression is a number")
+Check(TYPEOF(OS.WAIT(p)) = "INT64", "OS.WAIT of an ended child is an integer")
+
+DIM q AS INTEGER = OS.SPAWN("exit 5")
+Check(WaitCode(q) = 5, "OS.WAIT into a FUNC's INTEGER local")
+Check(WaitTwice(q) = 10, "OS.WAIT in a FUNC's RETURN expression")
+DIM z AS INTEGER = OS.SPAWN("exit 0")
+KeepCode(z)
+Check(lastCode = 0, "OS.WAIT assigned to a global INTEGER in a SUB")
+
+DIM slow AS INTEGER = LongChild()
+Check(TYPEOF(OS.WAIT(slow, 10)) = "NONE", "OS.WAIT of a child still running after the timeout answers NONE")
+Check(OS.KILL(slow), "the running child is ended")
+Check(TYPEOF(OS.WAIT(slow, 10000)) = "INT64", "OS.WAIT of the ended child is an integer")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

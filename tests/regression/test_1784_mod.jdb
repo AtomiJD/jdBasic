@@ -1,0 +1,11 @@
+' IMPORT helper of test_1784_pipe_capturing_lambda.jdb: a module FUNC that
+' pipes a value into the function its parameter holds.
+EXPORT MODULE TEST_1784_MOD
+
+EXPORT FUNC PipeVia(fn AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN v |> fn
+ENDFUNC
+
+EXPORT FUNC PipeRows(fn AS VARIANT, a AS ARRAY) AS ARRAY
+    RETURN a |> fn
+ENDFUNC

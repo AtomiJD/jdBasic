@@ -31,6 +31,13 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled OS.WAIT into a typed variable; a pipe into a capturing
+  lambda** (#1756, #1784): `-c` accepts `OS.WAIT` into a variable declared
+  `AS INTEGER` or `AS DOUBLE` (the exit code, or `NONE` after a timeout).
+  `v |> fn` with `fn` holding a `LAMBDA USE(...)` calls the lambda in the
+  interpreter too, where it raised "Invalid function reference"; an array on
+  the left still goes in value by value.
+
 - **Interpreted ASYNC FUNC has the program's builtins** (#1755, #1764): a
   task gets the builtins of the program that starts it, so `DET` and the
   other numerics, `NET.*`, `SQL.*` (with `SQLITE`), `UIA.*` (with `UIA`)

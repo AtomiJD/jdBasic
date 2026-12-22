@@ -674,7 +674,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"OS.SCREENSHOT", BuiltinRet::I64, BF_NO_VEC},
     {"OS.SELF$", BuiltinRet::Unknown, BF_NO_VEC},
     {"OS.SPAWN", BuiltinRet::I64, BF_NO_VEC},
-    {"OS.WAIT", BuiltinRet::Handle, BF_NO_VEC},
+    {"OS.WAIT", BuiltinRet::Any, BF_NO_VEC},
     {"OUTER", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
     {"OUTPUT.CAPTURE_BEGIN", BuiltinRet::None, BF_NO_VEC},
     {"PACK$", BuiltinRet::Unknown, BF_NO_VEC},
