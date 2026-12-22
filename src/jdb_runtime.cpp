@@ -8250,7 +8250,11 @@ void jdb_mkdir_native(const char* path) {
 }
 
 void jdb_kill(const char* path) {
-    remove(path);
+    std::string why = jdb_path::remove_file(path ? path : "");
+    if (!why.empty()) {
+        std::string msg = std::string("KILL: Cannot delete ") + (path ? path : "") + ": " + why;
+        jdb_err_set(msg.c_str(), 1);
+    }
 }
 
 // ── Date/Time ───────────────────────────────────────────────

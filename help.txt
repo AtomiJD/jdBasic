@@ -2472,7 +2472,8 @@ Description: Lists the devices the USB host has enumerated with their
 
 [KILL]
 Syntax: KILL "filename"
-Description: Deletes a file from the disk.
+Description: Deletes a file from the disk, hidden or not. A file it
+             cannot delete raises an error that says why.
 
 [LAMBDA]
 Syntax: LAMBDA params -> expression

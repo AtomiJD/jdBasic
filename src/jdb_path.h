@@ -1,8 +1,8 @@
 // jdb_path.h - path text and file metadata both runtimes share.
 //
 // The text functions read either separator and write the platform's own;
-// they never touch the file system. The three readers at the end do, and
-// answer what FILE.EXISTS, FILE.SIZE and FILE.ISDIR say.
+// they never touch the file system. The readers at the end do, and answer
+// what FILE.EXISTS, FILE.SIZE and FILE.ISDIR say; remove_file deletes for KILL.
 #pragma once
 
 #include <cctype>
@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -161,6 +162,34 @@ inline int64_t size(const std::string& p) {
     struct stat st;
     if (stat(p.c_str(), &st) != 0 || S_ISDIR(st.st_mode)) return -1;
     return (int64_t)st.st_size;
+#endif
+}
+
+
+// Deletes a file. Empty on success, else why it was not deleted.
+inline std::string remove_file(const std::string& p) {
+#ifdef _WIN32
+    if (DeleteFileA(p.c_str())) return "";
+    switch (GetLastError()) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:     return "no such file";
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_LOCK_VIOLATION:     return "the file is open in another program";
+        case ERROR_ACCESS_DENIED: {
+            DWORD attr = GetFileAttributesA(p.c_str());
+            if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+                return "it is a directory";
+            if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY))
+                return "the file is read-only";
+            return "access denied";
+        }
+        default:                       return "error " + std::to_string(GetLastError());
+    }
+#else
+    struct stat st;
+    if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return "it is a directory";
+    if (unlink(p.c_str()) == 0) return "";
+    return errno == ENOENT ? "no such file" : (errno == EACCES || errno == EPERM) ? "access denied" : "error " + std::to_string(errno);
 #endif
 }
 

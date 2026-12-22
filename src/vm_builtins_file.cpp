@@ -913,14 +913,15 @@ void VM::register_file_builtins() {
     });
 
     register_native("KILL", [](const std::vector<Value>& args) -> Value {
+        auto kill_one = [](const std::string& path) {
+            std::string why = jdb_path::remove_file(path);
+            if (!why.empty())
+                throw std::runtime_error("Cannot delete " + path + ": " + why);
+        };
         if (args[0].type == ValueType::ARRAY) {
-            for (auto& f : args[0].as_array()->elements) {
-                if (std::remove(f.to_string().c_str()) != 0)
-                    throw std::runtime_error("Cannot delete: " + f.to_string());
-            }
+            for (auto& f : args[0].as_array()->elements) kill_one(f.to_string());
         } else {
-            if (std::remove(args[0].as_string()->data.c_str()) != 0)
-                throw std::runtime_error("Cannot delete: " + args[0].as_string()->data);
+            kill_one(args[0].as_string()->data);
         }
         return Value::make_none();
     });

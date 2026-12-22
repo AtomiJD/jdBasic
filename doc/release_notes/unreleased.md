@@ -31,6 +31,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
+  raises "Cannot delete <path>: <why>" (no such file, the file is open in
+  another program, the file is read-only) on both backends; the compiled
+  `KILL` raised nothing before and left the file in place. A hidden file,
+  such as Excel's `~$` owner file, is deleted like any other.
+
 - **Compiled, Windows: OUTPUT.CAPTURE while other programs capture**
   (#1802): the capture file gets a name no other process holds, so a capture
   no longer comes back empty, and `OUTPUT.CAPTURE_BEGIN` no longer fails to

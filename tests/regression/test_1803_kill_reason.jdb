@@ -1,0 +1,68 @@
+' KILL deletes a hidden file, and a file it cannot delete raises an error
+' that says why, on both backends: a missing file, a file another handle
+' holds open (as Excel holds its ~$ owner file while a workbook is open), a
+' read-only file. FILE.EXISTS sees the hidden file throughout.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC KillError$(path$) AS STRING
+    DIM said$ AS STRING = ""
+    TRY
+        KILL path$
+    CATCH
+        said$ = ERRMSG$
+    ENDTRY
+    RETURN said$
+ENDFUNC
+
+DIM on_windows AS BOOLEAN = INSTR(UCASE$(OS.GETOS$()), "WIN") >= 0
+DIM work$ AS STRING = MKTEMP$("kill1803")
+MKDIR work$
+DIM owner$ AS STRING = PATH.JOIN$(work$, "~$Book.xlsm")
+DIM said$ AS STRING = ""
+
+said$ = KillError$(owner$)
+Check(INSTR(said$, "no such file") >= 0, "KILL of a missing file says no such file: " + said$)
+
+TXTWRITER owner$, "owner"
+IF on_windows THEN
+    DIM r AS MAP = OS.EXEC("attrib", ["+H", "+I", owner$])
+ENDIF
+Check(FILE.EXISTS(owner$), "FILE.EXISTS sees the hidden owner file")
+Check(LEN(FILE.LIST(PATH.JOIN$(work$, "~$*.xls*"))) = 1, "FILE.LIST lists the hidden owner file")
+
+IF on_windows THEN
+    DIM held AS VARIANT = FILE.OPEN_LINES(owner$)
+    said$ = KillError$(owner$)
+    Check(INSTR(said$, "open in another program") >= 0, "KILL of a file held open says it is open: " + said$)
+    Check(FILE.EXISTS(owner$), "the file held open is still there")
+    FILE.CLOSE(held)
+
+    DIM ro$ AS STRING = PATH.JOIN$(work$, "readonly.txt")
+    TXTWRITER ro$, "keep"
+    DIM r2 AS MAP = OS.EXEC("attrib", ["+R", ro$])
+    said$ = KillError$(ro$)
+    Check(INSTR(said$, "read-only") >= 0, "KILL of a read-only file says read-only: " + said$)
+    DIM r3 AS MAP = OS.EXEC("attrib", ["-R", ro$])
+    KILL ro$
+    Check(NOT FILE.EXISTS(ro$), "KILL deletes the file once it is writable")
+ENDIF
+
+said$ = KillError$(owner$)
+Check(said$ = "", "KILL deletes the hidden owner file: " + said$)
+Check(NOT FILE.EXISTS(owner$), "the hidden owner file is gone")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
