@@ -1,0 +1,46 @@
+' Opens the web page in a browser without a window and checks what every
+' visitor needs.   jdBasic tests/wasm/web_smoke.jdb [address]
+' Start tools/web_serve.jdb first. Run from the repository root.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+IF LEN(cli) > 1 THEN base$ = cli[1]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' What the terminal shows, its rows joined.
+FUNC Screen$(p AS MAP)
+    RETURN "" + CDP.JS(p, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n')")
+ENDFUNC
+
+SUB Repl(p AS MAP, code$)
+    CDP.JS(p, "void ide.repl(" + JSON.STRINGIFY$(code$) + ")")
+    SLEEP 400
+ENDSUB
+
+DIM page AS MAP = CDP.LAUNCH(base$, {"width": 1280, "height": 800})
+TRY
+    Check("runtime starts", CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready'", 30000))
+    Check("editor loads", CDP.WAIT_JS(page, "!!ide.editor", 15000))
+    Repl(page, "PRINT 6*7")
+    Check("a line runs", INSTR(Screen$(page), CHR$(10) + "42") >= 0)
+    Repl(page, "PRINT CHR$(200)")
+    Check("CHR$(200) shows a glyph", INSTR(Screen$(page), CHR$(195) + CHR$(136)) >= 0)
+    CDP.JS(page, "ide.setProgram('FOR i=1 TO 3' + String.fromCharCode(10) + 'PRINT " + CHR$(34) + "row" + CHR$(34) + "; i' + String.fromCharCode(10) + 'NEXT i'); void ide.runProgram()")
+    SLEEP 500
+    Check("a program runs", INSTR(Screen$(page), "row3") >= 0)
+    Check("run ends", CDP.WAIT_JS(page, "!ide.running", 3000))
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

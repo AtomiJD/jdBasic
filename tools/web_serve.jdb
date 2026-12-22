@@ -1,0 +1,32 @@
+' Serves the folder wasm/ for work on the web page.
+'   jdBasic tools/web_serve.jdb [port]     (8190 when left out)
+' Run from the repository root, then open http://127.0.0.1:8190/
+OPTION "EXPLICIT"
+
+DIM cli = OS.ARGS()
+DIM port AS INTEGER = 8190
+IF LEN(cli) > 1 THEN port = VAL(cli[1])
+DIM root$ AS STRING = PATH.ABS$("wasm")
+DIM kinds = {".html": "text/html; charset=utf-8", ".js": "application/javascript", ".wasm": "application/wasm", ".css": "text/css", ".jdb": "text/plain; charset=utf-8", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf", ".png": "image/png"}
+
+FUNC Reply(status AS INTEGER, body$ AS STRING, kind$ AS STRING)
+    RETURN {"__http_status": status, "__http_body": body$, "__http_content_type": kind$, "__http_headers": {"Cache-Control": "no-store"}}
+ENDFUNC
+
+FUNC HandleFile(request)
+    DIM path$ AS STRING = request{"path"}
+    IF INSTR(path$, "..") >= 0 THEN RETURN Reply(404, "not here", "text/plain")
+    IF path$ = "/" THEN path$ = "/index.html"
+    DIM file$ AS STRING = root$ + path$
+    IF NOT FILE.EXISTS(file$) ORELSE FILE.ISDIR(file$) THEN RETURN Reply(404, "not here", "text/plain")
+    RETURN Reply(200, BINREADER$(file$), kinds{LCASE$(PATH.EXT$(file$))} ?? "application/octet-stream")
+ENDFUNC
+
+HTTP.SERVER.LOG(FALSE)
+HTTP.SERVER.ON_NOTFOUND HandleFile@
+IF NOT HTTP.SERVER.START(port, "127.0.0.1") THEN
+    PRINT "port "; port; " is taken"
+    END 1
+ENDIF
+PRINT "http://127.0.0.1:"; port; "/"
+HTTP.SERVER.WAIT

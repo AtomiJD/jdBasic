@@ -1,0 +1,80 @@
+  :root{
+    --bg:#0a0e0c; --panel:#0c1410; --bd:#16321d; --bd2:#2a5c35;
+    --ink:#d6ffe2; --mut:#5fae6f; --green:#00FF41; --blue:#adc7ff;
+    --mag:#ff2e97; --cyan:#00e5ff; --amber:#ffb000; --red:#ff4141;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{display:flex;flex-direction:column;background:#050805;color:var(--ink);
+       font-family:'Fira Code','Cascadia Code',Consolas,monospace;overflow:hidden;}
+  .menubar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+    padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--bd);}
+  .brand{font-weight:700;color:var(--green);text-shadow:0 0 8px rgba(0,255,65,.5);
+    margin-right:10px;font-size:16px;}
+  .brand span{color:var(--mut);font-weight:400;font-size:12px;text-shadow:none;}
+  .spacer{flex:1;}
+  .status{color:var(--mut);font-size:12px;}
+  button{cursor:pointer;border-radius:4px;padding:5px 11px;font-size:13px;
+    font-weight:600;font-family:inherit;background:transparent;border:1px solid var(--bd2);
+    color:var(--green);}
+  button:hover{border-color:var(--green);box-shadow:0 0 8px rgba(0,255,65,.2);}
+  button.run{background:var(--mag);color:#1a0410;border-color:var(--mag);
+    box-shadow:0 0 12px rgba(255,46,151,.45);}
+  button.cyan{background:var(--cyan);color:#021014;border-color:var(--cyan);}
+  /* content-box: the fit addon takes this element's computed height as the
+     space for rows, so that height must not include the padding. */
+  #term{flex:1;min-height:0;padding:6px 4px 4px 8px;box-sizing:content-box;}
+
+  /* EDIT editor overlay (opened by the EDIT command) */
+  #editor-overlay{position:fixed;inset:0;display:none;flex-direction:column;
+    background:var(--bg);z-index:50;}
+  #editor-overlay.open{display:flex;}
+  .ebar{display:flex;align-items:center;gap:6px;padding:8px 14px;
+    background:var(--panel);border-bottom:1px solid var(--bd);}
+  .ebar .t{color:var(--green);font-weight:700;margin-right:8px;}
+  .ebar .hint{color:var(--mut);font-size:12px;}
+  #editor{flex:1;min-height:0;}
+
+  #gfx-overlay{position:fixed;inset:0;display:none;flex-direction:column;background:#000;z-index:40;}
+  #gfx-overlay.open{display:flex;height:100dvh;}
+  /* ?fs=1 - chromeless mode for shared game links: no menubar, no gfx header */
+  body.fs .menubar{display:none;}
+  body.fs #gfx-overlay .ebar{display:none;}
+  .gfxwrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+  /* Started from the home screen there is no browser chrome keeping the game
+     off the notch and the home indicator, so it keeps itself off them. In a
+     browser tab the toolbars already do that and the game keeps the pixels. */
+  @media (display-mode: standalone){
+    body.fs .gfxwrap{padding:env(safe-area-inset-top) env(safe-area-inset-right)
+                             env(safe-area-inset-bottom) env(safe-area-inset-left);}
+  }
+  #canvas{background:#000;max-width:100%;max-height:100%;outline:none;image-rendering:pixelated;touch-action:none;}
+  /* A portrait program in a landscape viewport can only pillarbox - it keeps
+     a quarter of the screen and loses the rest to black. Say so instead. */
+  #turn{position:fixed;inset:0;z-index:45;display:none;flex-direction:column;
+        align-items:center;justify-content:center;gap:14px;background:#000;
+        color:#9fe8ff;font-size:15px;letter-spacing:.08em;text-align:center;padding:24px;}
+  #turn.show{display:flex;}
+  #turn .ph{width:54px;height:88px;border:3px solid #38e0ff;border-radius:10px;
+            transform:rotate(90deg);transition:transform .8s ease-in-out;}
+  #turn.show .ph{transform:rotate(0deg);}
+  /* A text field over the graphics, for programs that ask through
+     /input_request.json: a phone only opens its keyboard for a real input. */
+  #askbox{position:fixed;left:0;right:0;top:0;z-index:50;display:none;flex-direction:column;gap:10px;
+          padding:16px;background:rgba(10,14,24,.94);color:#eef;font:16px system-ui,sans-serif;}
+  #askbox.open{display:flex;}
+  #askbox input{font-size:18px;padding:10px;border-radius:8px;border:1px solid #567;background:#fff;color:#111;}
+  #askbox .row{display:flex;gap:10px;align-items:center;}
+  #askbox .count{flex:1;color:#9ab;font-size:13px;}
+  #askbox button{font-size:16px;padding:8px 18px;border-radius:8px;border:0;background:#c8202c;color:#fff;}
+  #askbox button.cancel{background:#445;}
+  /* A share sheet for programs that ask through /share_request.json: the
+     system share dialog only opens from a real tap on a page button. */
+  #sharebox{position:fixed;left:0;right:0;bottom:0;z-index:50;display:none;flex-direction:column;gap:12px;
+          padding:18px 16px 24px;background:rgba(10,14,24,.95);color:#eef;font:17px system-ui,sans-serif;text-align:center;}
+  #sharebox.open{display:flex;}
+  #sharebox > *{width:100%;max-width:520px;margin:0 auto;}
+  #sharebox button{font-size:18px;padding:12px 18px;border-radius:10px;border:0;background:#c8202c;color:#fff;}
+  #sharebox button.second{background:#2f6b45;}
+  #sharebox button.cancel{background:#445;}
+  #sharebox .note{color:#9cd;font-size:14px;min-height:1em;}
