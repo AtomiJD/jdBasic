@@ -271,6 +271,8 @@ PRINT [5,6,7,8] MOD [2,3,2,3]  ' [1 0 1 2]
 
 Variables are created on their first use or explicitly with `DIM`.
 
+A statement is one line. A line that ends in ` _` (a space and an underscore) goes on in the next line, also inside a map or array literal and an argument list: `DIM m AS MAP = {"a": 1, _` with `"b": 2}` on the next line is one statement. Without the ` _` the line break ends the statement, and an open `{` or `[` is a parse error.
+
 **`DIM var [AS type] [=Initializer]`**
 Declares a variable. The `AS` clause is used for specific types.
 
@@ -3168,10 +3170,10 @@ ENDFUNC
 ' Handler for a JSON API endpoint at "/api/info"
 FUNC HandleApi(request)
     ' Create a response map
-    response_map = {
-        "server_time": NOW(),
-        "status": "ok",
-        "request_path": request{"path"}
+    response_map = { _
+        "server_time": NOW(), _
+        "status": "ok", _
+        "request_path": request{"path"} _
     }
     
     ' Return the map. The server will convert it to a JSON string.
