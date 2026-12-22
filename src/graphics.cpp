@@ -227,6 +227,26 @@ void gfx_push_event(const SDL_Event& ev) {
     }
     g_pending_sdl_events.push_back(copy);
 }
+#ifdef __EMSCRIPTEN__
+// Drops keys, text and mouse events a program left unread; the next program
+// in the page would get them as its own.
+void gfx_drop_events() {
+    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
+    std::lock_guard<std::mutex> guard(g_event_lock);
+    g_pending_sdl_events.clear();
+    g_pending_text.clear();
+}
+
+// A picture without an alpha channel, such as a JPG, as RGBA. WebGL has no
+// texture format for it, and what SDL picks in its place comes out transparent.
+SDL_Surface* gfx_with_alpha(SDL_Surface* surface) {
+    if (SDL_ISPIXELFORMAT_ALPHA(surface->format) || SDL_ISPIXELFORMAT_INDEXED(surface->format)) return surface;
+    SDL_Surface* rgba = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+    if (!rgba) return surface;
+    SDL_DestroySurface(surface);
+    return rgba;
+}
+#endif
 // Puts an event of a tape frame into the queue of the handlers and makes it
 // part of what the state readers answer.
 void gfx_tape_hand_out(const SDL_Event& ev) {
@@ -1849,6 +1869,9 @@ void register_graphics_builtins(VM& vm) {
         if (!surface)
             throw jdError(ErrCode::RUNTIME_ERROR,
                 std::string("IMG_Load failed: ") + SDL_GetError());
+#ifdef __EMSCRIPTEN__
+        surface = gfx_with_alpha(surface);
+#endif
 
         SDL_Texture* tex = SDL_CreateTextureFromSurface(g_renderer, surface);
         SDL_DestroySurface(surface);

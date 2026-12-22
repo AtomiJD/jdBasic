@@ -2933,6 +2933,8 @@ static void wasm_init_vm() {
         // What the program left open or playing outlives the VM otherwise.
 #ifdef GFX
         sound_shutdown();
+        extern void gfx_drop_events();
+        gfx_drop_events();
 #endif
 #ifdef SQLITE
         extern void sql_close_all();

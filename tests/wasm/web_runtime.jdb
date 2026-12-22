@@ -212,6 +212,19 @@ TRY
     Repl(page, "PRINT " + q$ + "k:" + q$ + "; kept")
     Check("check runs nothing", NOT Shows(page, "k:1234"))
 
+    ' ---- keys a program left unread, and pictures without transparency ----
+    Launch(page, Lines$(["SCREEN 64, 64", "FOR I = 1 TO 90", "SCREENFLIP", "SLEEP 10", "NEXT I", "GFX.CLOSE"]))
+    SLEEP 400
+    CDP.KEY(page, "ArrowLeft")
+    CDP.KEY(page, "ArrowUp")
+    CDP.WAIT_JS(page, "!ide.running", 4000)
+    RunIt(page, Lines$(["GOT = 0", "SUB OnOldKey(info)", "GOT = GOT + 1", "ENDSUB", "SCREEN 64, 64", "ON " + q$ + "KEYDOWN" + q$ + " CALL OnOldKey", "SLEEP 200", "GFX.CLOSE", "PRINT " + q$ + "old keys " + q$ + "; GOT"]))
+    Check("the next program gets no key of the last one", Shows(page, "old keys 0"))
+    RunIt(page, Lines$(["SCREEN 64, 64", "RECT 0, 0, 64, 64, TRUE, 200, 40, 40", "GFX.SAVE_SCREENSHOT(" + q$ + "/t.jpg" + q$ + ")", "T = GFX.NEWTARGET(64, 64, FALSE)", "GFX.TARGET T", "GFX.DRAWIMAGE(GFX.LOADIMAGE(" + q$ + "/t.jpg" + q$ + "), 0, 0)", "GFX.TARGET", "GFX.SAVE_IMAGE(T, " + q$ + "/t.png" + q$ + ")", "GFX.CLOSE"]))
+    CDP.JS(page, "window.seen=null; createImageBitmap(new Blob([ide.fs.readFile('/t.png')])).then(b=>{ const c=new OffscreenCanvas(64,64).getContext('2d'); c.drawImage(b,0,0); seen=[...c.getImageData(32,32,1,1).data]; }, e=>{ seen=[0,0,0,0]; }); 0")
+    CDP.WAIT_JS(page, "!!window.seen", 3000)
+    Check("a JPG is drawn solid", CDP.JS(page, "seen[3]===255 && seen[0]>180 && seen[1]<70"))
+
     ' ---- a failure of the runtime itself leaves a page that works ----
     CDP.JS(page, "window.keepTurn=ide.module.jdbPollKey; ide.module.jdbPollKey=()=>{ throw new Error('made up'); }; 0")
     RunIt(page, "k$ = WAITKEY$()")

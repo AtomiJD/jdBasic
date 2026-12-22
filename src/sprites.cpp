@@ -125,12 +125,18 @@ static void backend_draw(const Sprite& sp) { draw_one_sprite(sp); }
 
 static uint64_t backend_ticks_ms() { return (uint64_t)SDL_GetTicks(); }
 
+#ifdef __EMSCRIPTEN__
+SDL_Surface* gfx_with_alpha(SDL_Surface* surface);
+#endif
 static bool backend_image_load(const std::string& path, int* image_id,
                                float* w, float* h) {
     SDL_Surface* surface = IMG_Load(path.c_str());
     if (!surface)
         throw jdError(ErrCode::RUNTIME_ERROR,
             std::string("SPRITE.LOAD: ") + SDL_GetError());
+#ifdef __EMSCRIPTEN__
+    surface = gfx_with_alpha(surface);
+#endif
     *w = (float)surface->w;
     *h = (float)surface->h;
     SDL_Texture* tex = SDL_CreateTextureFromSurface(g_renderer, surface);
