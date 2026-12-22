@@ -29,6 +29,13 @@ FUNC Inject$()
            "const s=document.createElement('script'); s.textContent=x.responseText; document.body.append(s); } });"
 ENDFUNC
 
+' What the browser is told about cookies when a program calls the network.
+FUNC CookieRule$(p AS MAP)
+    CDP.JS(p, "(()=>{ window.rule=''; const real=window.fetch; window.fetch=(u,o)=>{ window.rule=(o&&o.credentials)||'default'; window.fetch=real; return real(u,o); }; void ide.runCode('N = LEN(HTTP.GET$('+String.fromCharCode(34)+'index.html'+String.fromCharCode(34)+'))', '/'); })()")
+    CDP.WAIT_JS(p, "window.rule!=='' && !ide.running", 5000)
+    RETURN CDP.JS(p, "window.rule")
+ENDFUNC
+
 ' Opens an address as a new page, also when only the part behind # differs.
 SUB OpenPage(p AS MAP, address$, wait_ready AS BOOLEAN)
     CDP.NAVIGATE(p, "about:blank")
@@ -152,6 +159,7 @@ TRY
     Eq("the binary file too", CDP.JS(page, "[...store.read('/guest/pic.bin')].join()"), "0,200,255,10")
     Check("a guest sees no file of the visitor", CDP.JS(page, "!store.exists('/home/user')") ANDALSO INSTR(shown$, "SEEN=") >= 0 ANDALSO INSTR(UCASE$(shown$), "SEEN=TRUE") < 0 ANDALSO INSTR(shown$, "SEEN=1") < 0)
     Check("nor what the site keeps for its games", INSTR("" + CDP.JS(page, "store.readText('/url_params.json')"), "4711") < 0)
+    Eq("a program from a link calls the network without cookies", CookieRule$(page), "omit")
     CDP.JS(page, "store.write('/guest/left.txt','x'), ide.editor.trigger('keyboard','type',{text:'G'}), store.sync()")
     SLEEP 500
     CDP.JS(page, "window.old=1; [...document.querySelectorAll('.jd-strip button')][0].click()")
@@ -192,6 +200,7 @@ TRY
     Check("and runs", CDP.WAIT_JS(page, "!ide.running && [...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join(' ').split('--- run ---')[1].trim().length>5", 5000))
     Check("with the page's parameters", INSTR("" + CDP.JS(page, "store.readText('/url_params.json')"), "4711") >= 0)
     Check("a program of the page starts without a card", CDP.JS(page, "!store.guest && !document.querySelector('.jd-card') && ide.program.length>20"))
+    Eq("a program of the visitor calls it as the page does", CookieRule$(page), "default")
 CATCH
     Check("no error in the test: " + ERRMSG$, FALSE)
 ENDTRY

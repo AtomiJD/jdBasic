@@ -834,6 +834,7 @@ const ide = (function(){
     jdbReadLine: ()=> new Promise(res=>{ flushText(); inputResolver=res; edReset();
       term.write('', ()=>{ if (ed.x0 < 0) ed.x0 = Math.min(term.buffer.active.cursorX, term.cols - 1); });
       if(!editorOpen) term.focus(); }),
+    jdbGuest: inGuestMode,
     jdbPollKey: ()=> keyQueue.length ? keyQueue.shift() : -1,
     onScreenOpen: (w,h)=>{ showGfx(); },
     onScreenClose: ()=>{ hideGfx(); },

@@ -35,6 +35,9 @@ EM_ASYNC_JS(char*, jdb_fetch_run,
                 throw new Error('blocked private address ' + h);
         }
         const opts = { method: UTF8ToString(method) };
+        // A program from a link runs with the rights of its author, not with
+        // those of the visitor: no cookies go out and none are kept.
+        if (Module.jdbGuest && Module.jdbGuest()) opts.credentials = 'omit';
         if (opts.method !== 'GET') {
             opts.body = UTF8ToString(body);
             opts.headers = { 'Content-Type': UTF8ToString(ctype) };

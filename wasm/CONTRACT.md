@@ -38,6 +38,7 @@ wraps itself in a function and adds at most one name to `window`.
 - `/lessons`, `/music`, `/tools` and the programs at `/`: part of the build.
 - `/guest`: a program from a link runs here. In guest mode the visitor's files
   are never loaded, so no shared program can read, change or send them.
+  Its network calls carry no cookies (`jdbGuest` tells the runtime).
   Guest mode is decided before any file of the visitor is read.
 
 ## Links
