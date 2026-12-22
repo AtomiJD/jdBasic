@@ -73,6 +73,8 @@ CheckRefused("", "the text ends where a value is expected at offset 0 (line 1, c
 CheckRefused("  " + nl, "the text ends where a value is expected at offset 3 (line 2, column 1)", "white space only")
 CheckRefused("tru", "a value expected at offset 0 (line 1, column 1)", "a cut true")
 CheckRefused("[nul]", "a value expected at offset 1 (line 1, column 2)", "a cut null")
+DIM high_byte AS STRING = Raised("-" + CHR$(195) + CHR$(169))
+Check(LEFT$(high_byte, 11) = "JSON.PARSE:", "a byte above 127 where a number goes raises: got [" + high_byte + "]")
 CheckRefused("nope", "a value expected at offset 0 (line 1, column 1)", "a bare word")
 CheckRefused("01", "bad number '01' at offset 0 (line 1, column 1)", "a number with a leading zero")
 CheckRefused("[1.]", "bad number '1.' at offset 1 (line 1, column 2)", "a number without fraction digits")

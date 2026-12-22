@@ -371,7 +371,7 @@ void VM::register_data_builtins() {
             // Number
             size_t start = p; bool is_f = false;
             if (p < s.size() && s[p] == '-') p++;
-            while (p < s.size() && (std::isdigit(s[p]) || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) {
+            while (p < s.size() && (std::isdigit((unsigned char)s[p]) || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) {
                 if (s[p] == '.' || s[p] == 'e' || s[p] == 'E') is_f = true;
                 p++;
             }
