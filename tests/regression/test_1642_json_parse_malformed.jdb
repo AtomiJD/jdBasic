@@ -1,0 +1,177 @@
+' JSON.PARSE reads one complete JSON value with white space around it and
+' nothing else. Text that is not such a value raises an error TRY catches,
+' and ERRMSG$ names the place as offset, line and column: a broken object,
+' a missing comma, a cut document, a bad literal or number, text after the
+' value, an empty text. Valid JSON of every kind still parses.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM q AS STRING = CHR$(34)
+DIM bs AS STRING = CHR$(92)
+DIM nl AS STRING = CHR$(10)
+DIM cr AS STRING = CHR$(13)
+DIM bom AS STRING = CHR$(239) + CHR$(187) + CHR$(191)
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' The error JSON.PARSE raises for a text, or "" when it parses.
+FUNC Raised(source AS STRING) AS STRING
+    DIM said AS STRING = ""
+    TRY
+        DIM v AS VARIANT = JSON.PARSE(source)
+    CATCH
+        said = ERRMSG$
+    ENDTRY
+    RETURN said
+ENDFUNC
+
+' The compact JSON of what a text parses to, or the error it raises.
+FUNC Parsed(source AS STRING) AS STRING
+    DIM answer AS STRING = ""
+    TRY
+        DIM v AS VARIANT = JSON.PARSE(source)
+        answer = JSON.STRINGIFY$(v)
+    CATCH
+        answer = "raised: " + ERRMSG$
+    ENDTRY
+    RETURN answer
+ENDFUNC
+
+SUB CheckRefused(source AS STRING, want AS STRING, label AS STRING)
+    DIM got AS STRING = Raised(source)
+    Check(got = "JSON.PARSE: " + want, label + ": got [" + got + "]")
+ENDSUB
+
+SUB CheckRead(source AS STRING, want AS STRING, label AS STRING)
+    DIM got AS STRING = Parsed(source)
+    Check(got = want, label + ": got [" + got + "] want [" + want + "]")
+ENDSUB
+
+' --- malformed text raises, with offset, line and column
+CheckRefused("{bad", "a key in quotes expected at offset 1 (line 1, column 2)", "an object with a bare word")
+CheckRefused("{" + q + "a" + q + ":1 " + q + "b" + q + ":2}", "',' or '}' expected at offset 7 (line 1, column 8)", "a missing comma between members")
+CheckRefused("[1 2]", "',' or ']' expected at offset 3 (line 1, column 4)", "a missing comma between elements")
+CheckRefused("{" + q + "a" + q + ":[1,2", "',' or ']' expected at offset 9 (line 1, column 10)", "a cut document")
+CheckRefused("{" + q + "a" + q + ":", "the text ends where a value is expected at offset 5 (line 1, column 6)", "a document cut after the colon")
+CheckRefused("{" + q + "a" + q + " 1}", "':' expected after the key at offset 5 (line 1, column 6)", "a missing colon")
+CheckRefused("{" + q + "a" + q + ":1,}", "a key in quotes expected at offset 7 (line 1, column 8)", "a comma before the closing brace")
+CheckRefused("[1,]", "unexpected character ']' at offset 3 (line 1, column 4)", "a comma before the closing bracket")
+CheckRefused(q + "abc", "a string without its closing quote at offset 4 (line 1, column 5)", "a string that is not closed")
+CheckRefused("{} x", "text after the value at offset 3 (line 1, column 4)", "a word after the object")
+CheckRefused("{}{}", "text after the value at offset 2 (line 1, column 3)", "two objects")
+CheckRefused("[]]", "text after the value at offset 2 (line 1, column 3)", "one closing bracket too many")
+CheckRefused("1 2", "text after the value at offset 2 (line 1, column 3)", "two numbers")
+CheckRefused("", "the text ends where a value is expected at offset 0 (line 1, column 1)", "an empty text")
+CheckRefused("  " + nl, "the text ends where a value is expected at offset 3 (line 2, column 1)", "white space only")
+CheckRefused("tru", "a value expected at offset 0 (line 1, column 1)", "a cut true")
+CheckRefused("[nul]", "a value expected at offset 1 (line 1, column 2)", "a cut null")
+CheckRefused("nope", "a value expected at offset 0 (line 1, column 1)", "a bare word")
+CheckRefused("01", "bad number '01' at offset 0 (line 1, column 1)", "a number with a leading zero")
+CheckRefused("[1.]", "bad number '1.' at offset 1 (line 1, column 2)", "a number without fraction digits")
+CheckRefused("[1.2.3]", "bad number '1.2.3' at offset 1 (line 1, column 2)", "a number with two dots")
+CheckRefused("[1e]", "bad number '1e' at offset 1 (line 1, column 2)", "an exponent without digits")
+CheckRefused("[1e400]", "bad number '1e400' at offset 1 (line 1, column 2)", "a number beyond a double")
+CheckRefused("-", "unexpected character '-' at offset 0 (line 1, column 1)", "a minus alone")
+CheckRefused("[@]", "unexpected character '@' at offset 1 (line 1, column 2)", "a character that starts no value")
+
+' --- line and column on a document of several lines
+DIM doc AS STRING = "{" + nl + "  " + q + "a" + q + ": 1" + nl + "  " + q + "b" + q + ": 2" + nl + "}"
+CheckRefused(doc, "',' or '}' expected at offset 13 (line 3, column 3)", "a missing comma on line 3")
+DIM crlf AS STRING = REPLACE$(doc, nl, cr + nl)
+CheckRefused(crlf, "',' or '}' expected at offset 15 (line 3, column 3)", "a missing comma on line 3 of a CRLF document")
+CheckRefused("[" + q + "é" + q + " x]", "',' or ']' expected at offset 6 (line 1, column 6)", "the column counts characters, not bytes")
+CheckRefused(bom + "{x", "a key in quotes expected at offset 4 (line 1, column 2)", "the column does not count a byte order mark")
+
+' --- every text cut short of a whole document raises
+DIM whole AS STRING = "{" + nl + "  " + q + "name" + q + ": " + q + "jd" + q + "," + nl + "  " + q + "list" + q + ": [1, 2.5, true, null]," + nl + "  " + q + "m" + q + ": {" + q + "k" + q + ": false}" + nl + "}"
+Check(LEFT$(Parsed(whole), 1) = "{", "the whole document parses")
+DIM cuts AS INTEGER = 0
+DIM n AS INTEGER = 0
+FOR n = 0 TO LEN(whole) - 1
+    IF LEFT$(Raised(LEFT$(whole, n)), 12) = "JSON.PARSE: " THEN cuts = cuts + 1
+NEXT n
+Check(cuts = LEN(whole), "each of the " + STR$(LEN(whole)) + " cut texts raises, " + STR$(cuts) + " did")
+
+' --- valid JSON still parses
+CheckRead("{}", "{}", "an empty object")
+CheckRead("[]", "[]", "an empty array")
+CheckRead("{" + q + "a" + q + ":{" + q + "b" + q + ":[1,[2,{}],[]]}}", "{" + q + "a" + q + ":{" + q + "b" + q + ":[1,[2,{}],[]]}}", "nested containers")
+CheckRead("[true,false,null]", "[true,false,null]", "the three literals")
+CheckRead("[0,-0.5,12,1e3,2.5E-2,-7]", "[0,-0.5,12,1000,0.025,-7]", "numbers")
+CheckRead("42", "42", "a number alone")
+CheckRead(q + "s" + q, q + "s" + q, "a string alone")
+CheckRead("null", "null", "null alone")
+CheckRead(" " + CHR$(9) + nl + "[1, 2]" + cr + nl + "  ", "[1,2]", "white space around and inside")
+CheckRead(bom + "{" + q + "a" + q + ":1}", "{" + q + "a" + q + ":1}", "a leading byte order mark")
+CheckRead("{" + q + "a" + q + ":1}" + nl, "{" + q + "a" + q + ":1}", "a trailing line feed")
+DIM esc AS VARIANT = JSON.PARSE("[" + q + bs + "u00e9" + bs + "ud83d" + bs + "ude00" + bs + "n" + bs + q + bs + bs + bs + "/" + q + "]")
+Check(esc[0] = "é" + CHR$(240) + CHR$(159) + CHR$(152) + CHR$(128) + nl + q + bs + "/", "escapes: a \u character, a surrogate pair, a line feed, a quote, a backslash, a slash")
+
+' --- the error in real forms
+' in an expression
+DIM said AS STRING = ""
+TRY
+    DIM total AS INTEGER = 1 + LEN(JSON.PARSE("[1 2]"))
+CATCH
+    said = ERRMSG$
+ENDTRY
+Check(said = "JSON.PARSE: ',' or ']' expected at offset 3 (line 1, column 4)", "inside an expression: got [" + said + "]")
+Check(1 + LEN(JSON.PARSE("[1, 2]")) = 3, "a valid array inside an expression")
+
+' inside a SUB, through a parameter
+DIM fromSub AS STRING = ""
+SUB LoadInto(source AS STRING)
+    TRY
+        DIM v AS VARIANT = JSON.PARSE(source)
+        fromSub = "ok"
+    CATCH
+        fromSub = ERRMSG$
+    ENDTRY
+ENDSUB
+LoadInto("{" + q + "k" + q + ": tru}")
+Check(fromSub = "JSON.PARSE: a value expected at offset 6 (line 1, column 7)", "inside a SUB: got [" + fromSub + "]")
+LoadInto("{" + q + "k" + q + ": true}")
+Check(fromSub = "ok", "inside a SUB, a valid object")
+
+' raised inside a FUNC and caught by the caller
+FUNC Field(source AS STRING) AS VARIANT
+    DIM m AS VARIANT = JSON.PARSE(source)
+    RETURN m{"k"}
+ENDFUNC
+DIM fromFunc AS STRING = ""
+TRY
+    DIM k AS VARIANT = Field("{" + q + "k" + q + ": 1} trailing")
+CATCH
+    fromFunc = ERRMSG$
+ENDTRY
+Check(fromFunc = "JSON.PARSE: text after the value at offset 9 (line 1, column 10)", "raised in a FUNC: got [" + fromFunc + "]")
+Check(Field("{" + q + "k" + q + ": 7}") = 7, "a FUNC reads a valid object")
+
+' JSON.PARSE$ is the same function
+DIM dollar AS STRING = ""
+TRY
+    DIM d AS VARIANT = JSON.PARSE$("{bad")
+CATCH
+    dollar = ERRMSG$
+ENDTRY
+Check(dollar = "JSON.PARSE: a key in quotes expected at offset 1 (line 1, column 2)", "JSON.PARSE$ raises the same: got [" + dollar + "]")
+
+' MAP.FROM reads with the same parser and keeps its own message
+DIM mapSaid AS STRING = ""
+TRY
+    DIM mm AS MAP = MAP.FROM("{" + q + "a" + q + ":1 " + q + "b" + q + ":2}")
+CATCH
+    mapSaid = ERRMSG$
+ENDTRY
+Check(mapSaid = "MAP.FROM: " + q + "{" + q + "a" + q + ":1 " + q + "b" + q + ":2}" + q + " is not a JSON object: ',' or '}' expected at offset 7", "MAP.FROM keeps its message: got [" + mapSaid + "]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -898,7 +898,13 @@ void load_workspace(VM& vm, std::string& program_buffer, const std::string& name
         in.close();
         std::string json_str = buf.str();
 
-        Value parsed = vm.call_function("JSON.PARSE$", { Value::make_string(json_str) });
+        Value parsed;
+        try {
+            parsed = vm.call_function("JSON.PARSE$", { Value::make_string(json_str) });
+        } catch (const std::exception& e) {
+            std::cerr << "Error: invalid workspace JSON in " << filename << ": " << e.what() << std::endl;
+            return;
+        }
         if (parsed.type != ValueType::OBJECT || !parsed.as_object()) {
             std::cerr << "Error: invalid workspace JSON in " << filename << std::endl;
             return;

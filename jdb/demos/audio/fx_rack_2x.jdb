@@ -144,7 +144,12 @@ ENDFUNC
 
 ' pull the model's text out of a provider response
 FUNC AI_EXTRACT$(resp$, kind$)
-    DIM j = JSON.PARSE(resp$)
+    DIM j = NONE
+    TRY
+        j = JSON.PARSE(resp$)
+    CATCH
+        RETURN ""
+    ENDTRY
     IF TYPEOF(j) = "NONE" THEN RETURN ""
     IF kind$ = "claude" THEN
         IF TYPEOF(j{"content"}) = "NONE" THEN RETURN ""

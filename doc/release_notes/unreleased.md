@@ -31,6 +31,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **JSON.PARSE raises on malformed JSON** (#1642): `JSON.PARSE`,
+  `JSON.PARSE$` and `MAP.FROM` raise "JSON.PARSE: <what> at offset N (line
+  L, column C)" for a text that is not one complete JSON value, an empty
+  text included, on both backends, where a broken document gave `{}`, a
+  partial map or `NONE`. `LOADWS` of a broken workspace file prints that
+  message and returns. `LLMAPI` treats an empty tool-call `arguments` as
+  `{}`.
+
 - **AWAIT raises a failed HTTP request** (#1760): a task of
   `HTTP.GET_ASYNC`, `HTTP.POST_ASYNC` or `HTTP.PUT_ASYNC` whose request got
   no response raises its error at `AWAIT`, on both backends, where it

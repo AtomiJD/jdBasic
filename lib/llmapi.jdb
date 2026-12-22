@@ -201,7 +201,9 @@ FUNC OpenAiChat(c AS MAP, turns AS ARRAY, js AS VARIANT) AS MAP
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(msg{"tool_calls"}) - 1
             DIM tc AS MAP = msg{"tool_calls"}[k]
-            DIM args AS VARIANT = JSON.PARSE(tc{"function"}{"arguments"})
+            DIM args_text$ AS STRING = "" + tc{"function"}{"arguments"}
+            DIM args AS VARIANT = {}
+            IF LEN(TRIM$(args_text$)) > 0 THEN args = JSON.PARSE(args_text$)
             IF TYPEOF(args) = "NONE" THEN args = {}
             PUSH(calls, {"id": tc{"id"}, "name": tc{"function"}{"name"}, "arguments": args})
         NEXT k
