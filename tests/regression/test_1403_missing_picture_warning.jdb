@@ -1,0 +1,202 @@
+' A picture that cannot be loaded is a warning in SCENE.STATS in every drawing
+' its visible mesh belongs to, whether or not the mesh is drawn. Pictures are
+' drawn with SCENE.SNAPSHOT into tmp/; the files are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM shotPath$ AS STRING = "tmp/missing_picture_shot.png"
+DIM latePath$ AS STRING = "tmp/missing_picture_late.png"
+DIM textPath$ AS STRING = "tmp/missing_picture_text.png"
+
+DIM farAway AS ARRAY = [100, 0, 0]
+DIM inView AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+SUB StatCheck(keyName$, want AS DOUBLE, label$)
+    DIM got AS DOUBLE = StatNum(keyName$)
+    IF got <> want THEN PRINT "  "; keyName$; " got: "; got; " want: "; want; " warnings: "; Warnings$()
+    Check(got = want, label$)
+ENDSUB
+
+SUB Names(part$, label$)
+    DIM told$ AS STRING = Warnings$()
+    DIM found AS BOOLEAN = INSTR(told$, part$) >= 0
+    IF NOT found THEN PRINT "  warnings: "; told$
+    Check(found, label$)
+ENDSUB
+
+FUNC NewEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.SET(viewer, "position", [0, 0, 4])
+    RETURN viewer
+ENDFUNC
+
+FUNC AddBox(world AS INTEGER, paint AS INTEGER, spot AS ARRAY) AS INTEGER
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": paint, "position": spot})
+    SCENE.ADD(world, body)
+    RETURN body
+ENDFUNC
+
+SUB Shot(world AS INTEGER, viewer AS INTEGER)
+    SCENE.SNAPSHOT(world, viewer, shotPath$, 32, 32)
+ENDSUB
+
+FUNC CanDraw() AS BOOLEAN
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        Shot(SCENE.CREATE("scene"), NewEye())
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", "the first snapshot raises nothing")
+    RETURN msg$ = "(no error)"
+ENDFUNC
+
+SUB OutsideThenInside()
+    DIM viewer AS INTEGER = NewEye()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM body AS INTEGER = AddBox(world, SCENE.CREATE("basic", {"map": "tmp/not_there_a.png"}), farAway)
+    Shot(world, viewer)
+    StatCheck("culled", 1, "the box lies outside the view")
+    StatCheck("warning_count", 1, "the first drawing warns about the missing map of a mesh outside the view")
+    Names("tmp/not_there_a.png", "the warning names the file")
+    Shot(world, viewer)
+    StatCheck("warning_count", 1, "the second drawing warns as well")
+    SCENE.SET(body, "position", inView)
+    Shot(world, viewer)
+    StatCheck("culled", 0, "the box is in the view")
+    StatCheck("warning_count", 1, "in the view the same map gives one warning")
+    SCENE.SET(body, "position", farAway)
+    Shot(world, viewer)
+    StatCheck("warning_count", 1, "outside again it still gives one")
+ENDSUB
+
+SUB OneMaterialTwice()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"map": "tmp/not_there_b.png"})
+    DIM near1 AS INTEGER = AddBox(world, paint, inView)
+    DIM far1 AS INTEGER = AddBox(world, paint, farAway)
+    Shot(world, NewEye())
+    StatCheck("culled", 1, "one of the two boxes is outside the view")
+    StatCheck("warning_count", 1, "a material on a mesh in the view and on one outside gives one warning")
+ENDSUB
+
+SUB EveryPicture()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM paint AS INTEGER = SCENE.CREATE("standard", {"map": "tmp/not_there_c.png", "normalmap": "tmp/not_there_d.png", "roughnessmap": "tmp/not_there_e.png", "metalnessmap": "tmp/not_there_f.png"})
+    SCENE.SET(paint, "emissivemap", SCENE.CREATE("texture", {"file": "tmp/not_there_g.png"}))
+    DIM body AS INTEGER = AddBox(world, paint, farAway)
+    Shot(world, NewEye())
+    StatCheck("warning_count", 5, "each of the five pictures of a standard material is a warning")
+    Names("emissivemap tmp/not_there_g.png", "a picture named by a texture is one of them")
+    SCENE.SET(world, "view", "normals")
+    Shot(world, NewEye())
+    StatCheck("warning_count", 0, "a debug view reads no pictures and gives no warning")
+ENDSUB
+
+SUB NotDrawnInTheView()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM body AS INTEGER = AddBox(world, SCENE.CREATE("basic", {"map": "tmp/not_there_h.png"}), inView)
+    SCENE.SET(body, "scale", [0, 0, 0])
+    Shot(world, NewEye())
+    StatCheck("draw_calls", 0, "a mesh with the scale 0 is not drawn")
+    StatCheck("warning_count", 1, "and its missing map is a warning")
+ENDSUB
+
+SUB HiddenMesh()
+    DIM viewer AS INTEGER = NewEye()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM body AS INTEGER = AddBox(world, SCENE.CREATE("basic", {"map": "tmp/not_there_i.png"}), farAway)
+    SCENE.SET(body, "visible", FALSE)
+    Shot(world, viewer)
+    StatCheck("warning_count", 0, "a mesh that is not visible gives no warning in a drawing")
+    SCENE.PRELOAD(world, viewer, {"width": 32, "height": 32})
+    StatCheck("warning_count", 1, "SCENE.PRELOAD warns about its map")
+ENDSUB
+
+SUB FilesThatAreThere()
+    DIM viewer AS INTEGER = NewEye()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"map": latePath$})
+    DIM body AS INTEGER = AddBox(world, paint, farAway)
+    Shot(world, viewer)
+    StatCheck("warning_count", 1, "the file is not there yet")
+    DIM png$ AS STRING = BINREADER$(shotPath$)
+    BINWRITER latePath$, png$
+    Shot(world, viewer)
+    StatCheck("warning_count", 1, "a file that appears later is not looked at again while its mesh is outside the view")
+    SCENE.SET(body, "position", inView)
+    Shot(world, viewer)
+    StatCheck("warning_count", 0, "in the view it is loaded")
+    SCENE.SET(body, "position", farAway)
+    Shot(world, viewer)
+    StatCheck("warning_count", 0, "and outside again it gives no warning")
+
+    BINWRITER textPath$, "this is no picture"
+    SCENE.SET(paint, "map", textPath$)
+    Shot(world, viewer)
+    StatCheck("warning_count", 1, "a file that is no picture is a warning outside the view too")
+ENDSUB
+
+SUB RemoveFiles()
+    DIM onePath$ AS STRING
+    FOR EACH onePath$ IN [shotPath$, latePath$, textPath$]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT
+ENDSUB
+
+SUB RunAll()
+    IF NOT CanDraw() THEN RETURN
+    OutsideThenInside()
+    OneMaterialTwice()
+    EveryPicture()
+    NotDrawnInTheView()
+    HiddenMesh()
+    FilesThatAreThere()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    TRY
+        RunAll()
+    CATCH
+        PRINT "  got: "; ERRMSG$
+        Check(FALSE, "the test runs to its end without an uncaught error")
+    ENDTRY
+    RemoveFiles()
+ELSE
+    PRINT "the scene needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

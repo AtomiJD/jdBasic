@@ -450,6 +450,26 @@ Pose world_pose(int64_t node) {
     return pose_of_matrix(m);
 }
 
+// A turn as the "rotation" of a node: degrees, applied as Rx * Ry * Rz.
+void degrees_of(const double q[4], double deg[3]) {
+    const double x = q[0], y = q[1], z = q[2], w = q[3];
+    const double sine = std::max(-1.0, std::min(1.0, 2 * (x * z + y * w)));
+    double turn[3];
+    turn[1] = std::asin(sine);
+    if (std::fabs(sine) < 0.9999999) {
+        turn[0] = std::atan2(-2 * (y * z - x * w), 1 - 2 * (x * x + y * y));
+        turn[2] = std::atan2(-2 * (x * y - z * w), 1 - 2 * (y * y + z * z));
+    } else {
+        turn[0] = std::atan2(2 * (y * z + x * w), 1 - 2 * (x * x + z * z));
+        turn[2] = 0;
+    }
+    for (int k = 0; k < 3; k++) {
+        deg[k] = turn[k] * 180 / kPi;
+        if (deg[k] <= -180 + 1e-9) deg[k] = 180;
+        if (std::fabs(deg[k]) < 1e-12) deg[k] = 0;
+    }
+}
+
 // A place Jolt can hold in its floats.
 Pose place_of(int64_t node, const char* fn) {
     const Pose pose = world_pose(node);
@@ -1753,6 +1773,37 @@ void register_physics_builtins(VM& vm) {
         Value arr = Value::make_array();
         for (int64_t other : others) arr.as_array()->elements.push_back(Value::make_i64(other));
         return arr;
+    });
+
+    // One row for each body, as "instances" of a mesh takes it.
+    vm.register_native("PHYSICS.PLACES", 1, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "PHYSICS.PLACES";
+        settled();
+        const Value& list = args[0];
+        const bool numeric = list.type == ValueType::TENSOR && list.as_tensor();
+        if (!numeric && list.type != ValueType::ARRAY) fail(fn, "\"bodies\" must be an array of body handles");
+        const size_t count = numeric ? list.as_tensor()->data.size() : list.as_array()->elements.size();
+        Value rows = Value::make_array();
+        rows.as_array()->elements.reserve(count);
+        std::string at = std::string(fn) + ": bodies[";
+        const size_t stem = at.size();
+        for (size_t i = 0; i < count; i++) {
+            at.resize(stem);
+            at += std::to_string(i);
+            at += ']';
+            const BodyRecord& b = numeric ? body_at(Value::make_f64(list.as_tensor()->data[i]), at.c_str())
+                                          : body_at(list.as_array()->elements[i], at.c_str());
+            if (!scene::find(b.node)) fail(at.c_str(), "the node of the body was freed");
+            const Pose pose = world_pose(b.node);
+            double row[9];
+            for (int k = 0; k < 3; k++) {
+                row[k] = pose.position[k];
+                row[6 + k] = pose.scale[k];
+            }
+            degrees_of(pose.q, row + 3);
+            rows.as_array()->elements.push_back(numbers(row, 9));
+        }
+        return rows;
     });
 
     vm.register_native("PHYSICS.GET", 2, 2, [](const std::vector<Value>& args) -> Value {

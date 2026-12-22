@@ -7,6 +7,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **GL.FULLSCREEN and a render size for GL windows** (#1779):
+  `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
+  without changing the display's mode; with a size everything is drawn in it
+  and `GL.FLIP` scales it to the window, so a 4K display can show a 1080p
+  drawing. The mouse then counts in the pixels of the drawing.
+- **GL.BLENDFUNC** (#1752): sets how a colour is laid over the one that is
+  there, by a mode (`"ALPHA"`, `"ADD"`, `"PREMULTIPLIED"`, `"REPLACE"`) or
+  by two factors; `GL.ENABLE("BLEND")` alone overwrites.
+- **PHYSICS.PLACES** (#1749): reads position, rotation and scale of many
+  bodies in one call, in the form `"instances"` of a mesh takes.
 - **GUI tests as text** (#1761): the library module `CDP` reads and drives
   a web page in Chrome, Chromium or Edge over the DevTools Protocol, and
   `DESK` a native Windows window through window messages, both as one line
@@ -90,6 +100,20 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   reducer of an expression that answers a number (`SUM(x + 1)`), and `MIN`
   or `MAX` of a text, answer what the interpreter answers, where the
   compiled program ended with exit 139.
+
+- **SCENE.STATS warns about a picture that cannot be opened while its mesh is
+  outside the view** (#1403): the warning came only once the mesh was drawn.
+
+- **SCENE: a weak depth of field costs less** (#1777): the blur looks only as
+  far around a pixel as a surface nearby can spread, so its cost follows the
+  strength of the blur. With an `"aperture"` of 0.9 a close shot at 1920x1080
+  took 8 to 9 ms of the graphics card in a frame export where it took 31 to
+  38. The widest blur is not faster; a channel can differ by 1 of 255.
+
+- **Compiled, Windows: a program that calls SCENE.SNAPSHOT without a window
+  keeps its exit code** (#1750): it ended with 122 whatever it asked for when
+  it ran on the full pack's runtime. The GL contexts now close before the
+  process ends, as the window and the audio device do.
 
 - **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
   raises "Cannot delete <path>: <why>" (no such file, the file is open in

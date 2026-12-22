@@ -11,6 +11,9 @@ namespace scene {
 // Hooks the backend into the core (the window's aspect ratio).
 void install_backend();
 
+// Closes the context that SCENE draws in without a GL window, if there is one.
+void close_hidden_context();
+
 // What the last drawing did. Reading it waits for the graphics card's time.
 const Stats& stats();
 

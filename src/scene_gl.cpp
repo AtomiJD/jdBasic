@@ -43,6 +43,8 @@
 
 // Defined in opengl.cpp.
 extern bool gl_is_active();
+extern bool gl_drawing_size(int& width, int& height);
+extern bool gl_mouse_size(int& width, int& height);
 extern uint64_t gl_context_generation();
 
 #ifndef GL_VERTEX_SHADER
@@ -430,6 +432,10 @@ struct LensTarget {
     GLuint shade = 0, shade_blur = 0, shade_apply = 0;
     LensStep amounts, amounts_wide, shaded;
     bool shaded_floats = false;
+    // Depth of field: how far the surfaces of each tile spread, and the same
+    // with the neighbours of the tile, which bounds the search of the blur.
+    GLuint reach_program = 0, reach_wide_program = 0;
+    LensStep reach, reach_wide;
 };
 
 // The records of an emitter's particles: the burst first, then the stream,
@@ -523,6 +529,8 @@ struct Context {
     std::string tint_why_not;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    // Why a picture file that is not in `textures` cannot be loaded, "" for one that looks sound.
+    std::unordered_map<std::string, std::string> looked_at;
     std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
     BackdropProgram backdrop;
     std::unordered_map<int, GLuint> samplers;
@@ -1226,12 +1234,11 @@ bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
     return false;
 }
 
-// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
-// size is read from the header and checked before the picture is decoded.
-SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+// Opens a PNG or JPG file and reads its size from the header, or answers
+// nullptr with the reason in `why`.
+SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std::string& why) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) { why = SDL_GetError(); return nullptr; }
-    int64_t w = 0, h = 0;
     if (!header_size(io, w, h)) {
         SDL_CloseIO(io);
         why = "it is not a PNG or JPG picture";
@@ -1243,6 +1250,15 @@ SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_
               std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
         return nullptr;
     }
+    return io;
+}
+
+// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
+// size is checked before the picture is decoded.
+SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+    int64_t w = 0, h = 0;
+    SDL_IOStream* io = open_picture(path, w, h, why);
+    if (!io) return nullptr;
     if (has_room && !has_room(w * h * 4)) {
         SDL_CloseIO(io);
         why.clear();
@@ -1432,6 +1448,7 @@ GpuTexture& gpu_texture(const Lookup& look) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
         g_context.textures.erase(found);
     }
+    g_context.looked_at.erase(path);
     {
         std::vector<unsigned char> file;
         scene::Ktx2 k;
@@ -2288,19 +2305,15 @@ struct Drawing {
 };
 
 double current_aspect() {
-    if (!gl_is_active()) return 0;
-    SDL_Window* window = SDL_GL_GetCurrentWindow();
     int w = 0, h = 0;
-    if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return 0;
+    if (!gl_drawing_size(w, h)) return 0;
     return (double)w / (double)h;
 }
 
 // The window's size in the coordinates its mouse events carry.
 bool current_size(double& width, double& height) {
-    if (!gl_is_active()) return false;
-    SDL_Window* window = SDL_GL_GetCurrentWindow();
     int w = 0, h = 0;
-    if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
+    if (!gl_mouse_size(w, h)) return false;
     width = w;
     height = h;
     return true;
@@ -3736,13 +3749,66 @@ void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Obje
     slots.on = true;
 }
 
+// Whether a drawing of the materials reads the picture in this slot.
+bool reads_slot(const Object& material, int slot) {
+    if (material.kind == Kind::Normal) return false;
+    if (slot != ColorMap && !is_lit(material.kind)) return false;
+    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard;
+}
+
+void warn_no_picture(int64_t material, int slot, const std::string& file, const std::string& why) {
+    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
+    warn(label_of(material) + ": cannot load the " + slot_names[slot] + " " + file + " (" + why +
+         (slot == ColorMap ? "), drawn as a checker" : "), left out"));
+}
+
+// Why the picture file cannot be loaded, as far as its first bytes tell, or
+// "". A file is looked at once; nothing is decoded or sent to the GL context.
+const std::string& why_no_picture(const std::string& path) {
+    static const std::string sound;
+    const auto loaded = g_context.textures.find(path);
+    if (loaded != g_context.textures.end())
+        return loaded->second.id || loaded->second.no_room ? sound : loaded->second.why_not;
+    const auto known = g_context.looked_at.find(path);
+    if (known != g_context.looked_at.end()) return known->second;
+    std::string why;
+    int64_t w = 0, h = 0;
+    if (SDL_IOStream* io = open_picture(path, w, h, why)) {
+        SDL_CloseIO(io);
+    } else if (SDL_IOStream* other = SDL_IOFromFile(path.c_str(), "rb")) {
+        unsigned char head[12];
+        if (SDL_ReadIO(other, head, 12) == 12 && scene::is_ktx2(head, 12)) why.clear();
+        SDL_CloseIO(other);
+    }
+    return g_context.looked_at[path] = why;
+}
+
+// Warns about the pictures of a material whose mesh is not drawn.
+void check_pictures(int64_t handle) {
+    const Object* material = find(handle);
+    if (!material) return;
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        const MapSlot& m = material->maps[slot];
+        if ((m.texture == 0 && m.path.empty()) || !reads_slot(*material, slot)) continue;
+        const Object* texture = m.texture != 0 ? find(m.texture) : nullptr;
+        const std::string& file = texture ? texture->file : m.path;
+        if (file.empty()) continue;
+        const std::string& why = why_no_picture(file);
+        if (!why.empty()) warn_no_picture(handle, slot, file, why);
+    }
+}
+
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
     const Object* material = find(mesh.material);
-    if (!geometry || !material) return;
+    auto not_drawn = [&]() {
+        if (mode == View::Materials) check_pictures(mesh.material);
+    };
+    if (!geometry || !material) return not_drawn();
     for (int i = 0; i < 16; i++) {
         if (std::isfinite(world[i])) continue;
+        not_drawn();
         g_stats.skipped++;
         if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
         warn(label_of(handle) + ": the transform is not finite, not drawn");
@@ -3751,11 +3817,11 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     double model_view[16], mvp[16], inverse[16];
     mat4_multiply(model_view, view, world);
-    if (!mat4_invert(inverse, model_view)) return;
+    if (!mat4_invert(inverse, model_view)) return not_drawn();
     mat4_multiply(mvp, projection, model_view);
 
     double world_inverse[16];
-    if (!mat4_invert(world_inverse, world)) return;
+    if (!mat4_invert(world_inverse, world)) return not_drawn();
     GLfloat mvp_f[16], normal_f[9], world_normal_f[9];
     for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
     for (int col = 0; col < 3; col++)
@@ -3783,12 +3849,10 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
                         (GLfloat)(material->color[2] / 255.0)};
-    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
     GLuint bound[kMapSlots] = {0, 0, 0, 0, 0};
     GLfloat uv[kMapSlots][4];
     for (int slot = 0; slot < kMapSlots; slot++) {
-        if (!as_material || (slot != ColorMap && !lit_kind)) continue;
-        if ((slot == RoughnessMap || slot == MetalnessMap) && material->kind != Kind::Standard) continue;
+        if (!as_material || !reads_slot(*material, slot)) continue;
         const Lookup look = lookup_of(*material, slot);
         if (look.file.empty()) continue;
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
@@ -3799,12 +3863,8 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         } else if (slot == ColorMap) {
             bound[slot] = checker_texture();
             color[0] = color[1] = color[2] = 1.0f;
-            warn(label_of(mesh.material) + ": cannot load the map " + look.file + " (" + texture.why_not +
-                 "), drawn as a checker");
-        } else {
-            warn(label_of(mesh.material) + ": cannot load the " + slot_names[slot] + " " + look.file + " (" +
-                 texture.why_not + "), left out");
         }
+        if (!texture.id) warn_no_picture(mesh.material, slot, look.file, texture.why_not);
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
         gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
@@ -6493,6 +6553,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             if (node->kind == Kind::Mesh) {
                 if (outside_view(at.handle, *node, at.world, planes)) {
                     g_stats.culled++;
+                    if (mode == View::Materials) check_pictures(node->material);
                 } else {
                     Item item;
                     item.handle = at.handle;
@@ -6920,41 +6981,91 @@ const char* kLensVertex =
 
 // uLens: aperture / 100, focus, the largest radius as a part of the height, the height in pixels.
 // uProj: the two numbers of the projection that turn a depth into a distance, 1 for orthographic, far.
-const char* kLensBlur =
-    "in vec2 vUv;\n"
-    "uniform sampler2D uColor;\n"
+const char* kLensSpread =
     "uniform sampler2D uDepth;\n"
     "uniform vec4 uLens;\n"
     "uniform vec4 uProj;\n"
-    "uniform vec4 uTexel;\n"
-    "out vec4 fragColor;\n"
-    "float distanceAt(vec2 uv) {\n"
-    "    float z = texture(uDepth, uv).r;\n"
+    "float distanceOf(float z) {\n"
     "    if (z >= 1.0) return uProj.w;\n"
     "    float ndc = z * 2.0 - 1.0;\n"
     "    return uProj.z > 0.5 ? (uProj.y - ndc) / uProj.x : uProj.y / (ndc + uProj.x);\n"
     "}\n"
-    "float spread(float d) {\n"
-    "    return min(uLens.x * abs(1.0 - uLens.y / max(d, 1e-6)), uLens.z) * uLens.w;\n"
-    "}\n"
+    "float blurOf(float d) { return uLens.x * (1.0 - uLens.y / max(d, 1e-6)); }\n";
+
+// The blur of the nearest and of the farthest surface in a tile of uTile.x
+// pixels a side, each as a part of the largest radius, below 0 nearer than
+// the focus, moved from -1..1 to 0..1.
+const char* kLensReach =
+    "uniform vec4 uTile;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    int side = int(uTile.x);\n"
+    "    ivec2 from = ivec2(gl_FragCoord.xy) * side;\n"
+    "    ivec2 to = min(from + ivec2(side), textureSize(uDepth, 0));\n"
+    "    float low = 1.0;\n"
+    "    float high = 0.0;\n"
+    "    for (int y = from.y; y < to.y; y++) {\n"
+    "        for (int x = from.x; x < to.x; x++) {\n"
+    "            float z = texelFetch(uDepth, ivec2(x, y), 0).r;\n"
+    "            low = min(low, z);\n"
+    "            high = max(high, z);\n"
+    "        }\n"
+    "    }\n"
+    "    vec2 blur = vec2(blurOf(distanceOf(low)), blurOf(distanceOf(high)));\n"
+    "    fragColor = vec4(clamp(blur / uLens.z, -1.0, 1.0) * 0.5 + 0.5, 0.0, 1.0);\n"
+    "}\n";
+
+// The same over a tile and its eight neighbours.
+const char* kLensReachWide =
+    "uniform sampler2D uColor;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    ivec2 last = textureSize(uColor, 0) - ivec2(1);\n"
+    "    vec2 both = texelFetch(uColor, p, 0).rg;\n"
+    "    for (int y = -1; y <= 1; y++) {\n"
+    "        for (int x = -1; x <= 1; x++) {\n"
+    "            vec2 tile = texelFetch(uColor, clamp(p + ivec2(x, y), ivec2(0), last), 0).rg;\n"
+    "            both = vec2(min(both.x, tile.x), max(both.y, tile.y));\n"
+    "        }\n"
+    "    }\n"
+    "    fragColor = vec4(both, 0.0, 1.0);\n"
+    "}\n";
+
+// The samples lie on a spiral. One that spreads less far than it lies away
+// leaves the average as it is, so the spiral ends where no surface around can
+// reach the pixel: a nearer one by its own blur, a farther one by at most
+// twice the blur of the pixel. The 0.008 is twice what uReach loses in 8 bits.
+const char* kLensBlur =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uReach;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uTile;\n"
+    "out vec4 fragColor;\n"
+    "float distanceAt(vec2 uv) { return distanceOf(textureLod(uDepth, uv, 0.0).r); }\n"
+    "float spread(float d) { return min(abs(blurOf(d)), uLens.z) * uLens.w; }\n"
     "void main() {\n"
     "    float most = uLens.z * uLens.w;\n"
     "    float here = distanceAt(vUv);\n"
     "    float own = spread(here);\n"
-    "    vec3 sum = texture(uColor, vUv).rgb;\n"
+    "    vec2 around = texelFetch(uReach, ivec2(gl_FragCoord.xy) / int(uTile.x), 0).rg * 2.0 - 1.0;\n"
+    "    float reach = max(-around.x * most, max(own, min(own * 2.0, around.y * most)));\n"
+    "    float end = min(most, reach + 0.008 * most + 0.5);\n"
+    "    vec3 sum = textureLod(uColor, vUv, 0.0).rgb;\n"
     "    float count = 1.0;\n"
     "    float grow = max(most * most / 280.0, 0.25);\n"
     "    float radius = max(grow, 0.5);\n"
     "    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
     "    for (int i = 0; i < 160; i++) {\n"
-    "        if (radius >= most) break;\n"
+    "        if (radius >= end) break;\n"
     "        vec2 at = vUv + vec2(cos(turn), sin(turn)) * uTexel.xy * radius;\n"
     "        at = (floor(at / uTexel.xy) + 0.5) * uTexel.xy;\n"
     "        float there = distanceAt(at);\n"
     "        float wide = spread(there);\n"
     "        if (there > here) wide = clamp(wide, 0.0, own * 2.0);\n"
     "        float share = smoothstep(radius - 0.5, radius + 0.5, wide);\n"
-    "        sum += mix(sum / count, texture(uColor, at).rgb, share);\n"
+    "        sum += mix(sum / count, textureLod(uColor, at, 0.0).rgb, share);\n"
     "        count += 1.0;\n"
     "        radius += grow / radius;\n"
     "        turn += 2.39996323;\n"
@@ -7347,6 +7458,8 @@ void release_lens() {
     drop(t.amounts);
     drop(t.amounts_wide);
     drop(t.shaded);
+    drop(t.reach);
+    drop(t.reach_wide);
     for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
     if (t.depth) glDeleteTextures(1, &t.depth);
     t.depth = 0;
@@ -7401,7 +7514,6 @@ bool lens_pictures(int w, int h, bool floats) {
 void lens_programs(const char* fn) {
     LensTarget& t = g_context.lens;
     if (t.last) return;
-    t.blur = link_program(kLensVertex, kLensBlur, fn);
     t.smaller = link_program(kLensVertex, kLensDown, fn);
     t.wider = link_program(kLensVertex, kLensUp, fn);
     t.last = link_program(kLensVertex, kLensLast, fn);
@@ -7445,6 +7557,31 @@ void shade_pictures(int w, int h, GLint outer, const char* fn) {
     t.shaded_floats = t.floats;
     if (made) return;
     t.shaded.width = t.shaded.height = 0;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+}
+
+// The largest radius of the depth of field, as a part of the picture's height.
+constexpr double kMostBlur = 0.02;
+
+// The side of a tile in pixels: a sample lies in the pixel's own tile or in a neighbour.
+int blur_tile(int h) { return (int)std::ceil(kMostBlur * h) + 1; }
+
+// The programs and tiles of the depth of field, made when a drawing first asks for them.
+void blur_pictures(int w, int h, GLint outer, const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (!t.reach_program)
+        t.reach_program = link_program(kLensVertex, std::string(kLensSpread) + kLensReach, fn);
+    if (!t.reach_wide_program) t.reach_wide_program = link_program(kLensVertex, kLensReachWide, fn);
+    if (!t.blur) t.blur = link_program(kLensVertex, std::string(kLensSpread) + kLensBlur, fn);
+    const int side = blur_tile(h);
+    const int across = (w + side - 1) / side, down = (h + side - 1) / side;
+    if (t.reach_wide.width == across && t.reach_wide.height == down && t.reach_wide.framebuffer) return;
+    gl.ActiveTexture(GL_TEXTURE0);
+    const bool made = lens_step(t.reach, across, down, t.floats) && lens_step(t.reach_wide, across, down, t.floats);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (made) return;
+    t.reach_wide.width = t.reach_wide.height = 0;
     gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
     fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
 }
@@ -7567,6 +7704,7 @@ struct LensPass {
         look_programs(lens, fn);
         if (lens.look) lens_bytes(antialias == 1 ? t.smoothed : t.shown, w, h, outer, fn);
         if (lens.occlusion > 0) shade_pictures(w, h, outer, fn);
+        if (lens.aperture > 0) blur_pictures(w, h, outer, fn);
         gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
@@ -7629,11 +7767,28 @@ struct LensPass {
             shown = t.shaded.texture;
         }
         if (lens.aperture > 0) {
+            const int side = blur_tile(height);
+            for (GLuint program : {t.reach_program, t.blur}) {
+                gl.UseProgram(program);
+                lens_set(program, "uLens", lens.aperture / 100.0, lens.focus, kMostBlur, height);
+                lens_set(program, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
+                lens_set(program, "uTile", side, 0, 0, 0);
+            }
+            gl.UseProgram(t.reach_program);
+            lens_draw(t.reach_program, t.reach.framebuffer, t.reach.width, t.reach.height, 0, t.depth);
+            gl.UseProgram(t.reach_wide_program);
+            lens_draw(t.reach_wide_program, t.reach_wide.framebuffer, t.reach_wide.width, t.reach_wide.height,
+                      t.reach.texture, 0);
             gl.UseProgram(t.blur);
-            lens_set(t.blur, "uLens", lens.aperture / 100.0, lens.focus, 0.02, height);
-            lens_set(t.blur, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
             lens_set(t.blur, "uTexel", 1.0 / width, 1.0 / height, 0, 0);
+            gl.Uniform1i(gl.GetUniformLocation(t.blur, "uReach"), 2);
+            gl.BindSampler(2, 0);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, t.reach_wide.texture);
             lens_draw(t.blur, t.sharp.framebuffer, width, height, shown, t.depth);
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 2));
+            glBindTexture(GL_TEXTURE_2D, 0);
+            gl.ActiveTexture(GL_TEXTURE0);
             shown = t.sharp.texture;
         }
         GLuint glow = 0;
@@ -7708,6 +7863,8 @@ struct LensPass {
 
 }  // namespace
 
+void close_hidden_context() { drop_hidden_context(); }
+
 void install_backend() {
     viewport_aspect = current_aspect;
     viewport_size = current_size;
@@ -7739,7 +7896,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     KeptState kept;
 
     int width = 0, height = 0;
-    SDL_GetWindowSizeInPixels(window, &width, &height);
+    gl_drawing_size(width, height);
     glViewport(0, 0, width, height);
 
     double projection[16], view[16], root_world[16];
@@ -7829,8 +7986,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
     picture_context(fn);
     int width = options.width, height = options.height;
     if (width == 0 || height == 0) {
-        SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
-        if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width < 1 || height < 1)
+        if (!gl_drawing_size(width, height))
             fail(fn, "without a GL window the options need \"width\" and \"height\"");
     }
 

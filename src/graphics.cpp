@@ -825,6 +825,15 @@ static void cleanup_graphics() {
     if (g_sdl_init) { SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS); g_sdl_init = false; }
 }
 
+// The mouse in a GL window with a render size (GL.FULLSCREEN) counts in the
+// pixels of the picture drawn, as SCREEN's does in its own.
+#ifdef OPENGL
+extern void gl_window_to_picture(float& x, float& y);
+static void mouse_in_gl_picture(float& x, float& y) { gl_window_to_picture(x, y); }
+#else
+static void mouse_in_gl_picture(float&, float&) {}
+#endif
+
 // ── Register all graphics/audio builtins ────────────────────────
 
 void register_graphics_builtins(VM& vm) {
@@ -1792,6 +1801,7 @@ void register_graphics_builtins(VM& vm) {
             SDL_RenderCoordinatesFromWindow(g_renderer, x, y, &lx, &ly);
             return Value::make_i64((int64_t)lx);
         }
+        mouse_in_gl_picture(x, y);
         return Value::make_i64((int64_t)x);
     });
 
@@ -1805,6 +1815,7 @@ void register_graphics_builtins(VM& vm) {
             SDL_RenderCoordinatesFromWindow(g_renderer, x, y, &lx, &ly);
             return Value::make_i64((int64_t)ly);
         }
+        mouse_in_gl_picture(x, y);
         return Value::make_i64((int64_t)y);
     });
 
@@ -3028,6 +3039,7 @@ void register_graphics_builtins(VM& vm) {
             SDL_RenderCoordinatesFromWindow(g_renderer, wx, wy, &rx, &ry);
             return Value::make_i64((int64_t)rx);
         }
+        mouse_in_gl_picture(wx, wy);
         return Value::make_i64((int64_t)wx);
     });
     vm.register_native("MOUSEY", 0, 0, [](const std::vector<Value>& args) -> Value {
@@ -3040,6 +3052,7 @@ void register_graphics_builtins(VM& vm) {
             SDL_RenderCoordinatesFromWindow(g_renderer, wx, wy, &rx, &ry);
             return Value::make_i64((int64_t)ry);
         }
+        mouse_in_gl_picture(wx, wy);
         return Value::make_i64((int64_t)wy);
     });
     vm.register_native("MOUSEB", 1, 1, [](const std::vector<Value>& args) -> Value {
