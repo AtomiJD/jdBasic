@@ -3055,6 +3055,10 @@ Description: Ties two bodies together, or body a to the world with b = 0 (or PHY
 Syntax: PHYSICS.OF(node) -> body
 Description: The body of a node, or 0 when it has none.
 
+[PHYSICS.PLACES]
+Syntax: PHYSICS.PLACES(bodies) -> array
+Description: Reads the places of many bodies in one call. bodies is an array of body handles; the answer has a row of 9 numbers for each, in the order of the list: position, rotation in degrees and scale of the body's node in the world. SCENE.SET(mesh, "instances", PHYSICS.PLACES(bodies)) takes it as it is, for a mesh at the origin without a parent.
+
 [PHYSICS.PUSH]
 Syntax: PHYSICS.PUSH(body, impulse, [point])
 Description: Changes the velocity of a dynamic body at once by impulse / mass ([x, y, z] in kilogram metres per second). With a point in the world the push is given there and turns the body as well.

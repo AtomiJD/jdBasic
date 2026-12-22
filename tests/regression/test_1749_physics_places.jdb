@@ -1,0 +1,182 @@
+' PHYSICS.PLACES: position, rotation and scale of many bodies in the world,
+' one row of 9 numbers for each, as "instances" of a mesh takes them.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Near(got AS DOUBLE, want AS DOUBLE, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= slack
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+' Numbers first to first + 2 of body i are the three numbers of want.
+SUB Three(spots AS ARRAY, i AS INTEGER, first AS INTEGER, want AS ARRAY, slack AS DOUBLE, label$)
+    DIM k AS INTEGER
+    FOR k = 0 TO 2
+        Near(CDBL(spots[i * 9 + first + k]), CDBL(want[k]), slack, label$ + ", number " + STR$(k))
+    NEXT k
+ENDSUB
+
+FUNC BoxNode(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [x, y, z]})
+ENDFUNC
+
+FUNC NArr(node AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(node, prop$)
+    RETURN got
+ENDFUNC
+
+' The answer given to "instances" of a mesh as it is, and read back flat.
+FUNC Places(list AS ARRAY) AS ARRAY
+    DIM crowd AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(crowd, "instances", PHYSICS.PLACES(list))
+    DIM flat AS ARRAY = SCENE.GET(crowd, "instances")
+    SCENE.FREE(crowd)
+    RETURN flat
+ENDFUNC
+
+FUNC PlacesError$(given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = PHYSICS.PLACES(given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB Says(msg$, want$, label$)
+    IF msg$ <> want$ THEN PRINT "  got: "; msg$; " want: "; want$
+    Check(msg$ = want$, label$)
+ENDSUB
+
+' A node set to the numbers of body i shows as the node of the body does.
+SUB SameShow(spots AS ARRAY, i AS INTEGER, node AS INTEGER, label$)
+    DIM twin AS INTEGER = SCENE.CREATE("group")
+    SCENE.SET(twin, "position", [CDBL(spots[i * 9 + 0]), CDBL(spots[i * 9 + 1]), CDBL(spots[i * 9 + 2])])
+    SCENE.SET(twin, "rotation", [CDBL(spots[i * 9 + 3]), CDBL(spots[i * 9 + 4]), CDBL(spots[i * 9 + 5])])
+    SCENE.SET(twin, "scale", [CDBL(spots[i * 9 + 6]), CDBL(spots[i * 9 + 7]), CDBL(spots[i * 9 + 8])])
+    DIM a AS ARRAY = NArr(twin, "worldmatrix")
+    DIM b AS ARRAY = NArr(node, "worldmatrix")
+    DIM widest AS DOUBLE = 0
+    DIM apart AS DOUBLE = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO 15
+        apart = ABS(CDBL(a[k]) - CDBL(b[k]))
+        IF apart > widest THEN widest = apart
+    NEXT k
+    Near(widest, 0, 0.00001, label$)
+ENDSUB
+
+SUB RunPlaces()
+    SCENE.TIME(0)
+    PHYSICS.CLEAR()
+
+    DIM crate AS INTEGER = BoxNode(1, 20, 3)
+    SCENE.SET(crate, "rotation", [20, 30, 40])
+    SCENE.SET(crate, "scale", [1, 2, 0.5])
+    DIM crateBody AS INTEGER = PHYSICS.BODY(crate, {"spin": [40, 20, 10]})
+
+    DIM cart AS INTEGER = SCENE.CREATE("group", {"position": [50, 1, 0], "rotation": [0, 30, 0], "scale": [2, 2, 2]})
+    DIM shelf AS INTEGER = BoxNode(1, 0, 0)
+    SCENE.SET(shelf, "scale", [1, 2, 1])
+    SCENE.ADD(cart, shelf)
+    DIM shelfBody AS INTEGER = PHYSICS.BODY(shelf, {"motion": "static"})
+
+    DIM rider AS INTEGER = BoxNode(0, 30, 0)
+    SCENE.SET(rider, "rotation", [10, 0, 25])
+    SCENE.ADD(cart, rider)
+    DIM riderBody AS INTEGER = PHYSICS.BODY(rider, {"spin": [0, 0, 30]})
+
+    DIM gateNode AS INTEGER = SCENE.CREATE("group", {"position": [-40, 2, 0]})
+    DIM gateBody AS INTEGER = PHYSICS.BODY(gateNode, {"size": [1, 1, 1], "sensor": TRUE})
+
+    DIM hero AS INTEGER = SCENE.CREATE("group", {"position": [0, 5, 60], "rotation": [0, 45, 0]})
+    DIM heroBody AS INTEGER = PHYSICS.FIGURE(hero)
+
+    PHYSICS.STEP(20)
+
+    DIM bodies AS ARRAY = [riderBody, crateBody, shelfBody, gateBody, heroBody]
+    DIM nodes AS ARRAY = [rider, crate, shelf, gateNode, hero]
+    DIM spots AS ARRAY = Places(bodies)
+    DIM i AS INTEGER
+
+    Check(LEN(spots) = 45, "9 numbers for each body")
+
+    Three(spots, 1, 0, NArr(crate, "position"), 0.000001, "position of a body without a parent")
+    Three(spots, 1, 3, NArr(crate, "rotation"), 0.0001, "rotation of a body without a parent")
+    Three(spots, 1, 6, [1, 2, 0.5], 0.00001, "scale of a body without a parent")
+    Check(CDBL(spots[10]) < 19.9, "the crate has fallen")
+
+    ' [1, 0, 0] scaled by 2 and turned by 30 about y, from [50, 1, 0].
+    Three(spots, 2, 0, [51.7320508, 1, -1], 0.000001, "position of a static body below a parent")
+    Three(spots, 2, 3, [0, 30, 0], 0.000001, "rotation of a static body below a parent")
+    Three(spots, 2, 6, [2, 4, 2], 0.000001, "scale of a static body below a parent")
+
+    DIM world AS ARRAY = PHYSICS.GET(riderBody, "position")
+    Three(spots, 0, 0, world, 0.0001, "position of a dynamic body below a parent")
+    Three(spots, 3, 0, [-40, 2, 0], 0.000001, "position of a zone")
+    Three(spots, 4, 0, NArr(hero, "position"), 0.000001, "position of a figure")
+    Three(spots, 4, 3, [0, 45, 0], 0.000001, "rotation of the node of a figure")
+
+    FOR i = 0 TO LEN(nodes) - 1
+        SameShow(spots, i, CINT(nodes[i]), "row " + STR$(i) + " shows where the node of its body does")
+    NEXT i
+
+    DIM turned AS ARRAY = Places([crateBody, riderBody, crateBody])
+    Check(LEN(turned) = 27, "a body may be named twice")
+    DIM rows AS ARRAY = PHYSICS.PLACES([crateBody, shelfBody])
+    DIM low AS ARRAY = rows[1]
+    Check(LEN(rows) = 2 ANDALSO LEN(low) = 9 ANDALSO rows[1][1] = low[1], "the answer is a matrix: a row of 9 cells for each body")
+    Near(CDBL(turned[0]), CDBL(spots[9]), 0, "the rows are in the order of the list, first")
+    Near(CDBL(turned[9]), CDBL(spots[0]), 0, "the rows are in the order of the list, second")
+    Near(CDBL(turned[19]), CDBL(spots[10]), 0, "the rows are in the order of the list, third")
+
+    ' ---- a node that was moved ----
+    SCENE.SET(gateNode, "position", [-41, 3, 1])
+    spots = Places([gateBody])
+    Three(spots, 0, 0, [-41, 3, 1], 0.000001, "a node that was moved is read where it is now")
+
+    ' ---- the empty list and the errors ----
+    DIM nobody AS ARRAY = []
+    Check(LEN(Places(nobody)) = 0, "an empty list gives no numbers")
+
+    DIM pin AS INTEGER = PHYSICS.JOINT(crateBody, 0)
+    Says(PlacesError$([crateBody, pin]), "PHYSICS.PLACES: bodies[1]: " + STR$(pin) + " is a joint, not a body", "a joint")
+    Says(PlacesError$([crateBody, shelfBody, 999999]), "PHYSICS.PLACES: bodies[2]: 999999 is not a body", "a handle that is nothing")
+    PHYSICS.FREE(shelfBody)
+    Says(PlacesError$([shelfBody, crateBody]), "PHYSICS.PLACES: bodies[0]: " + STR$(shelfBody) + " is not a body", "a body that was freed")
+    Says(PlacesError$([crateBody, 1.5]), "PHYSICS.PLACES: bodies[1]: a body handle is a whole number", "a number that is not whole")
+    Says(PlacesError$([crateBody, "x"]), "PHYSICS.PLACES: bodies[1]: a body handle is a number", "a text in the list")
+    Says(PlacesError$(crateBody), "PHYSICS.PLACES: " + CHR$(34) + "bodies" + CHR$(34) + " must be an array of body handles", "a handle without a list")
+    SCENE.FREE(gateNode)
+    Says(PlacesError$([crateBody, gateBody]), "PHYSICS.PLACES: bodies[1]: the node of the body was freed", "a body whose node was freed")
+    PHYSICS.CLEAR()
+ENDSUB
+
+IF OS.FEATURE("JOLT") THEN
+    TRY
+        RunPlaces()
+    CATCH
+        PRINT "  got: "; ERRMSG$
+        Check(FALSE, "the test runs to its end without an uncaught error")
+    ENDTRY
+ELSE
+    PRINT "PHYSICS.* needs the JOLT build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

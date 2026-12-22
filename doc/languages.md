@@ -3409,6 +3409,7 @@ GL.CLOSE()
 * **`PHYSICS.RAY(from, to, [skip]) -> map`**: The first body on the straight line between two places in the world.
 * **`PHYSICS.SYNC(body)`**: Puts a body where its node is now.
 * **`PHYSICS.TOUCHING(zone) -> array`**: The bodies inside a zone, a body made with `"sensor"`.
+* **`PHYSICS.PLACES(bodies) -> array`**: Position, rotation and scale of many bodies in the world, a row of 9 numbers for each, as `"instances"` of a mesh takes them.
 * **`PHYSICS.OF(node) -> body`**: The body of a node, or `0`.
 * **`PHYSICS.FIGURE(node, [options]) -> figure`**: An upright capsule that walks over the world, steered by its `"walk"`.
 * **`PHYSICS.JOINT(a, b, [options]) -> joint`**: Ties two bodies, or a body and the world, together: a hinge, a rope, a spring and more.
@@ -3986,6 +3987,19 @@ In one step a body that touches nothing gains the gravity times the step as velo
 | `"motion"`, `"shape"`, `"node"`, `"sensor"` | read only |
 
 `PHYSICS.PUSH(body, impulse, [point])` changes the velocity of a dynamic body at once by `impulse` (`[x, y, z]` in kilogram metres per second) divided by its mass. With a `point` in the world the push is given there and turns the body as well. A push wakes a body that sleeps. A push on a static or kinematic body is an error.
+
+`PHYSICS.PLACES(bodies)` reads the places of many bodies in one call. `bodies` is an array of body handles; the answer is a matrix with a row of 9 numbers for each of them, in the order of the list: the position, the rotation in degrees (as `"rotation"` of a node) and the scale that the node of the body has in the world. `SCENE.SET(mesh, "instances", ...)` takes the answer as it is, so one mesh at the origin without a parent draws all the bodies. Dynamic, static and kinematic bodies, zones and figures may be in the list, and a body may be in it twice. A node that was moved is read where it is now, also before the next `PHYSICS.STEP`. The scale is above 0 also for a node that is mirrored, and what an uneven scale above a turned node skews is left out. An empty list gives an empty answer, with which a mesh draws its geometry once. A handle that is not a body, a joint and a body whose node was freed are errors that name the place in the list, counted from 0.
+
+```basic
+DIM stones AS ARRAY = []
+DIM i AS INTEGER
+FOR i = 0 TO 99
+    stones = APPEND(stones, PHYSICS.BODY(SCENE.CREATE("group", {"position": [i * 0.5, 1, 0]}), {"size": [0.1, 1, 0.5]}))
+NEXT i
+DIM row_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.1, "height": 1, "depth": 0.5}), "material": SCENE.CREATE("lambert")})
+PHYSICS.STEP(1)
+SCENE.SET(row_mesh, "instances", PHYSICS.PLACES(stones))
+```
 
 Zones. A body made with `"sensor": TRUE` (a boolean; anything else is an error) is a zone: it stops nothing and nothing pushes it (`PHYSICS.PUSH` on it is an error), but it notices the bodies that are inside it. It takes any shape and follows its node: its `"motion"` is `"static"` (the default for a zone) or `"kinematic"`, which are the same thing for it; `"dynamic"` is an error. It notices dynamic and kinematic bodies, also sleeping ones; static bodies and other zones it does not notice, and a ray goes through it. `PHYSICS.TOUCHING(zone)` answers the handles of the bodies that are inside now (their shapes overlap the zone's), in rising order, as of the last step; for a body that is not a zone it is an error. `PHYSICS.GET(body, "sensor")` reads whether a body is a zone; it cannot be written.
 
