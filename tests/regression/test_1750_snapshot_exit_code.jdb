@@ -1,0 +1,63 @@
+' A compiled program that draws with SCENE.SNAPSHOT and opens no window ends
+' with the exit code it asks for: 0 at its end, the number of END, 1 for an
+' error nobody catches. The test compiles the three programs and reads the
+' exit code of each; it needs a build with OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+DIM compiler$ AS STRING = ""
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+SUB CheckExit(work$ AS STRING, name$ AS STRING, last$ AS STRING, want AS INTEGER, label$ AS STRING)
+    DIM nl$ AS STRING = CHR$(10)
+    DIM q$ AS STRING = CHR$(34)
+    DIM source_path$ AS STRING = work$ + "/" + name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + name$
+    DIM shot_path$ AS STRING = work$ + "/" + name$ + ".png"
+    IF OS.GETOS$() = "WINDOWS" THEN exe_path$ = exe_path$ + ".exe"
+    DIM body$ AS STRING = "DIM world AS INTEGER = SCENE.CREATE(" + q$ + "scene" + q$ + ")" + nl$
+    body$ = body$ + "DIM eye AS INTEGER = SCENE.CREATE(" + q$ + "perspective" + q$ + ")" + nl$
+    body$ = body$ + "SCENE.SNAPSHOT(world, eye, " + q$ + REPLACE$(shot_path$, "\", "/") + q$ + ", 64, 48)" + nl$
+    body$ = body$ + last$ + nl$
+    TXTWRITER source_path$, body$
+    DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
+    Check(FILE.EXISTS(exe_path$), label$ + ": -c compiles it")
+    IF FILE.EXISTS(exe_path$) THEN
+        DIM pid AS INTEGER = OS.SPAWN(exe_path$, [], {"output": work$ + "/" + name$ + ".txt", "hidden": TRUE})
+        DIM code AS INTEGER = OS.WAIT(pid, 30000)
+        IF code <> want THEN PRINT "  exit code "; code; ", wanted "; want
+        Check(code = want, label$ + ": exit code " + STR$(want))
+        Check(FILE.EXISTS(shot_path$), label$ + ": the picture is written")
+    ENDIF
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "SKIP: this build has no OPENGL"
+ELSEIF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    DIM work$ AS STRING = MKTEMP$("snap1750")
+    MKDIR work$
+    CheckExit(work$, "to_its_end", "PRINT 1", 0, "a program that runs to its end")
+    CheckExit(work$, "with_end", "END 7", 7, "a program that says END 7")
+    CheckExit(work$, "with_throw", "THROW " + CHR$(34) + "stop" + CHR$(34), 1, "a program that ends by an error")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

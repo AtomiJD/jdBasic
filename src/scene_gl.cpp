@@ -7708,6 +7708,8 @@ struct LensPass {
 
 }  // namespace
 
+void close_hidden_context() { drop_hidden_context(); }
+
 void install_backend() {
     viewport_aspect = current_aspect;
     viewport_size = current_size;

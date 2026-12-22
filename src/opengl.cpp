@@ -231,6 +231,8 @@ static void destroy_gl_window() {
     g_gl_funcs_loaded = false;
 }
 
+void opengl_shutdown() { destroy_gl_window(); }
+
 static void require_window(const char* fn) {
     if (!g_gl_window || !g_gl_context)
         throw jdError(ErrCode::RUNTIME_ERROR,

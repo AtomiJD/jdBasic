@@ -12,6 +12,10 @@
 #include "async_task.h"
 #include "jdb_module_path.h"
 #include "channels.h"
+#include "opengl.h"
+#ifdef OPENGL
+#include "scene_gl.h"
+#endif
 #include <cstring>
 #include <deque>
 #include <cstdlib>
@@ -404,10 +408,14 @@ JDRT_API void jdrt_exec_yield_end(int depth) {
     if (g_primary_rt) g_primary_rt->vm.exec_lock.yield_end(depth);
 }
 
-// The program's end, as in the interpreter: the window and the audio
-// device close while the process is whole. Left to the DLL's atexit
+// The program's end, as in the interpreter: the windows, the GL contexts and
+// the audio device close while the process is whole. Left to the DLL's atexit
 // handler they close after the graphics driver has gone.
 JDRT_API void jdrt_close_devices(void) {
+#ifdef OPENGL
+    scene::close_hidden_context();
+    opengl_shutdown();
+#endif
 #ifdef GFX
     sound_shutdown();
     gfx_shutdown();

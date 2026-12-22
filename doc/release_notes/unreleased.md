@@ -31,6 +31,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled, Windows: a program that calls SCENE.SNAPSHOT without a window
+  keeps its exit code** (#1750): it ended with 122 whatever it asked for when
+  it ran on the full pack's runtime. The GL contexts now close before the
+  process ends, as the window and the audio device do.
+
 - **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
   raises "Cannot delete <path>: <why>" (no such file, the file is open in
   another program, the file is read-only) on both backends; the compiled
