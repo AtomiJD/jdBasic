@@ -299,12 +299,12 @@ REM Compile resources (icon, manifest, version info)
 set "RC=%SDK%\bin\%SDKV%\x64\rc.exe"
 "%RC%" /fo build\version.res resources\version.rc >nul 2>&1
 
-REM /MP32 -> cl spawns up to 32 worker processes for the compile phase
+REM /MP16 -> cl spawns up to 16 worker processes for the compile phase
 REM (machine has 32 logical threads + 64 GB RAM, so memory headroom is fine).
-REM /MP without a number uses min(NUMBER_OF_PROCESSORS, 8); explicit 32 wins.
+REM /MP without a number uses min(NUMBER_OF_PROCESSORS, 8); explicit 16 wins.
 REM /MD: link the DLL CRT. ftxui.lib (and OpenSSL's MD libs) expect this;
 REM mismatched runtimes show up as unresolved __imp__* symbols.
-"%CC%" /std:c++17 /O2 /EHa /MP32 /MD %DEFS% ^
+"%CC%" /std:c++17 /O2 /EHa /MP16 /MD %DEFS% ^
   /I"%MSVC%\include" ^
   /I"%SDK%\Include\%SDKV%\ucrt" ^
   /I"%SDK%\Include\%SDKV%\um" ^
