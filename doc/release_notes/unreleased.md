@@ -50,6 +50,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   `LEN` is the end value no longer changes how often the loop runs.
 - **FOR with a STEP that is not a literal counts in the direction of its sign**:
   `FOR i = 3 TO 1 STEP s` with `s = -1` ran no pass on both backends.
+- **Compiled, TRUE and FALSE go into a variable declared as a number only at
+  its DIM** (#1645): `DIM x AS INTEGER = TRUE` holds the number 1, as
+  interpreted, and a later `x = TRUE` is refused by -c; a flag is declared
+  `AS BOOLEAN`. The 45 programs of the repository that kept flags in
+  `AS INTEGER` variables declare them `AS BOOLEAN`.
 - **GUI.FLAG names** (#1056): the reference lists the 23 window flags as the
   code spells them, without underscores (`NOTITLEBAR`, `NORESIZE`, ...); six
   demos that used `NO_TITLEBAR`-style names and got no flag use the right ones.

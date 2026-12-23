@@ -10699,8 +10699,24 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         std::transform(up_name.begin(), up_name.end(), up_name.begin(), ::toupper);
         // Track BOOLEAN-typed vars so TYPEOF reports "BOOLEAN" (storage is i64).
         if (stmt.var_type == VarType::BOOLEAN) note_bool_name(stmt.var_name, false);
-        else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL)
-            note_bool_name(stmt.var_name, false);
+        else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL) {
+            // Under STRICT, TRUE or FALSE assigned to a variable declared as a
+            // number does not make it a truth value: the type check below
+            // refuses the store.
+            auto declared_plain_number = [&]() -> bool {
+                for (size_t i = scopes.size(); i-- > 1;) {
+                    if (!scopes[i].vars.count(stmt.var_name)) continue;
+                    return scopes[i].declared_numbers.count(stmt.var_name) != 0 &&
+                           !is_bool_name(stmt.var_name);
+                }
+                const StaticType* g = global_type(stmt.var_name);
+                return g && (g->kind == StaticType::Kind::INTEGER ||
+                             g->kind == StaticType::Kind::NUMBER);
+            };
+            if (!(stmt.kind == StmtKind::ASSIGN && is_strict_here(stmt.source_file()) &&
+                  declared_plain_number()))
+                note_bool_name(stmt.var_name, false);
+        }
         // Track date-producing initializers so TYPEOF reports "DATE".
         if (stmt.expr && stmt.expr->kind == ExprKind::CALL) {
             std::string fn_up = stmt.expr->func_name;
@@ -12296,7 +12312,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
         note_bool_name(stmt.var_name, true);
-    } else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL) {
+    } else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL &&
+               stmt.var_type == VarType::NONE) {
+        // Only a declaration without AS takes its kind from the literal; a
+        // declared number holds the truth value as 1 or 0.
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
         note_bool_name(stmt.var_name, true);
@@ -13219,6 +13238,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         }
         if (rhs.tag == JD_TAG_F64) {
             rhs.val = LLVMBuildFPToSI(builder, rhs.val, i64_type, "dim_as_int");
+            rhs.tag = JD_TAG_I64;
+        }
+        // A truth value is the whole number 1 or 0.
+        if (rhs.tag == JD_TAG_BOOL) {
+            rhs.val = coerce_to(rhs, i64_type);
             rhs.tag = JD_TAG_I64;
         }
     }
