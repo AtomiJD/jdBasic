@@ -43,8 +43,7 @@ ELSE
     body$ = body$ + "NEXT i" + nl$
     body$ = body$ + "PRINT " + q$ + "LOST " + q$ + "; lost" + nl$
     DIM source_path$ AS STRING = work$ + "/capper.jdb"
-    DIM exe_path$ AS STRING = work$ + "/capper"
-    IF OS.GETOS$() = "WINDOWS" THEN exe_path$ = exe_path$ + ".exe"
+    DIM exe_path$ AS STRING = work$ + "/capper.exe"
     TXTWRITER source_path$, body$
     DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
     Check(FILE.EXISTS(exe_path$), "-c compiles the capturing program")
