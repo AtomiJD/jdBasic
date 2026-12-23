@@ -7,6 +7,9 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **PHYSICS in the browser** (#1865): `OPENGL=1 JOLT=1 ./build_wasm.sh` builds
+  the browser runtime with Jolt, `tools/get_jolt.sh web` makes the library for
+  it. Without `JOLT=1` the runtime is as before.
 - **SCENE: sprites and a fly camera** (#1864): the node `"sprite"` shows a
   picture that always faces the camera, sized in units of the world or in
   pixels, with an anchor point. `SCENE.FLY` turns a camera on its place and

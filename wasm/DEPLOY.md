@@ -37,6 +37,9 @@ Generated / vendored, NOT in git (see `.gitignore`); assemble these before deplo
 
        OPENGL=1 ./build_wasm.sh   # emits build_wasm/jdbasic.{js,wasm}; OPENGL=1 adds SCENE
 
+   `JOLT=1` beside it adds PHYSICS (0.57 MB more when packed with gzip); run
+   `tools/get_jolt.sh web` once before it.
+
    Copy `jdbasic.js` and `jdbasic.wasm` into `wasm/`. The marks after `?v=` in
    `index.html` are set by `tools/web_pack.jdb`.
 
