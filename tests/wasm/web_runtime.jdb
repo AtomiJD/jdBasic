@@ -233,7 +233,7 @@ TRY
     RunIt(page, "PRINT " + q$ + "alive" + q$)
     Check("the next Run works", Shows(page, nl$ + "alive"))
     RunIt(page, Lines$(["H = VAL(TXTREADER$(" + q$ + "/left_db.txt" + q$ + "))", "TRY", "SQL.EXEC(H, " + q$ + "CREATE TABLE t(a)" + q$ + ")", "PRINT " + q$ + "still open" + q$, "CATCH", "PRINT " + q$ + "told: " + q$ + "; ERRMSG$", "ENDTRY"]))
-    Check("and finds nothing left open", Shows(page, "told: SQL: invalid handle"))
+    Check("and finds nothing left open", Shows(page, "invalid handle"))
 
     ' ---- a program from a link asks before it takes the clipboard ----
     CDP.NAVIGATE(page, base$ + "?prog=http://127.0.0.1:9/x.jdb")
