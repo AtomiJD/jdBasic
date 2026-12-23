@@ -30632,12 +30632,20 @@ void LLVMCodegen::instrument_text_slots() {
     if (!text_rc_compile) return;
     size_t mixed = 0;
     for (auto& [slot, kind] : text_slot_kind) {
-        if (kind == TEXT_SLOT_MIXED) { mixed++; continue; }
+        if (kind == TEXT_SLOT_MIXED) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (two kinds): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
         if (kind == TEXT_SLOT_STR && text_slots.insert(slot).second) text_slot_list.push_back(slot);
         if (kind != TEXT_SLOT_TAGGED) continue;
         LLVMValueRef tag = tag_slot_of[slot];
         auto tk = text_slot_kind.find(tag);
-        if (tk == text_slot_kind.end() || tk->second != TEXT_SLOT_TAG) { mixed++; continue; }
+        if (tk == text_slot_kind.end() || tk->second != TEXT_SLOT_TAG) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (tag slot): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
         std::pair<LLVMValueRef, LLVMValueRef> p{ slot, tag };
         tagged_text_pairs[slot] = p;
         tagged_text_pairs[tag] = p;
@@ -30667,6 +30675,26 @@ void LLVMCodegen::instrument_text_slots() {
             default: return nullptr;
         }
     };
+    // A counted slot moves to the start of its entry block, ahead of every
+    // store, so its old value can be read before each one and it can start
+    // out empty.
+    {
+        std::vector<LLVMValueRef> late;
+        for (LLVMValueRef fn = LLVMGetFirstFunction(module); fn; fn = LLVMGetNextFunction(fn)) {
+            LLVMBasicBlockRef entry = LLVMGetFirstBasicBlock(fn);
+            if (!entry) continue;
+            for (LLVMBasicBlockRef bb = entry; bb; bb = LLVMGetNextBasicBlock(bb))
+                for (LLVMValueRef in = LLVMGetFirstInstruction(bb); in; in = LLVMGetNextInstruction(in))
+                    if (LLVMIsAAllocaInst(in) && (text_slots.count(in) || tagged_text_pairs.count(in)))
+                        late.push_back(in);
+        }
+        for (LLVMValueRef a : late) {
+            LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(LLVMGetBasicBlockParent(LLVMGetInstructionParent(a)));
+            LLVMInstructionRemoveFromParent(a);
+            LLVMPositionBuilderBefore(builder, LLVMGetFirstInstruction(entry));
+            LLVMInsertIntoBuilder(builder, a);
+        }
+    }
     std::vector<LLVMValueRef> stores;
     std::unordered_map<LLVMValueRef, std::vector<LLVMValueRef>> locals_of;
     std::vector<LLVMValueRef> rets;
@@ -30714,7 +30742,11 @@ void LLVMCodegen::instrument_text_slots() {
     };
     size_t unreached = 0;
     for (auto& t : tagged) {
-        if (!reaches(t.pair.first, t.first) || !reaches(t.pair.second, t.first)) { unreached++; continue; }
+        if (!reaches(t.pair.first, t.first) || !reaches(t.pair.second, t.first)) {
+            unreached++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  out of reach: %s\n", LLVMGetValueName(t.pair.first));
+            continue;
+        }
         LLVMPositionBuilderBefore(builder, t.first);
         LLVMValueRef ov = LLVMBuildLoad2(builder, i64_type, t.pair.first, "tst_oldv");
         LLVMValueRef ot = LLVMBuildLoad2(builder, i32_type, t.pair.second, "tst_oldt");

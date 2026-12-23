@@ -5422,6 +5422,19 @@ static bool trc_release(const char* s) {
     return true;
 }
 
+// The text cells of an array the bridge built: each is a copy made for its
+// cell alone and is entered with a count of one. A text the table knows
+// already is left as it is.
+static void trc_enter_cells(JdbArray* a) {
+    for (int64_t i = 0; i < a->length; i++) {
+        bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
+        if (!str) continue;
+        union { double d; int64_t i; } u; u.d = a->data[i];
+        char* s = (char*)(intptr_t)u.i;
+        if (s && !trc_find((uintptr_t)s)) trc_enter(s);
+    }
+}
+
 // Every text cell of an array that is entered here counts once more.
 static void trc_retain_cells(JdbArray* a) {
     if (!g_trc.live || !a || !a->data) return;
@@ -5910,6 +5923,7 @@ extern "C" void* jdb_rc_new_tree(void* p, int32_t kind) {
             continue;
         }
         JdbArray* a = (JdbArray*)c;
+        if (a->data && trc_on()) trc_enter_cells(a);
         if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) continue;
         for (int64_t i = 0; i < a->length; i++) {
             int ck = cell_kind(a, i);
