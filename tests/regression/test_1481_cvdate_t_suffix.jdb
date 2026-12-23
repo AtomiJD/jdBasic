@@ -1,0 +1,159 @@
+' CVDATE and CDATE read a T after an ISO date only as the start of a time
+' HH:MM[:SS[.fraction]] with an optional zone; any other text after the T,
+' or after that time or zone, raises an error, on both backends.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Echo$(t$) AS STRING
+    RETURN t$
+ENDFUNC
+
+' fnSel 0 = CVDATE, 1 = CDATE.
+' formSel 0 = parameter, 1 = array cell, 2 = map field, 3 = call result,
+' 4 = expression.
+FUNC Raises(fnSel AS INTEGER, formSel AS INTEGER, t$) AS BOOLEAN
+    DIM cells AS ARRAY = ["x", t$, "y"]
+    DIM fields AS MAP
+    fields{"k"} = t$
+    DIM got AS BOOLEAN = FALSE
+    DIM d AS DATE
+    TRY
+        IF fnSel = 0 THEN
+            IF formSel = 0 THEN
+                d = CVDATE(t$)
+            ELSEIF formSel = 1 THEN
+                d = CVDATE(cells[1])
+            ELSEIF formSel = 2 THEN
+                d = CVDATE(fields{"k"})
+            ELSEIF formSel = 3 THEN
+                d = CVDATE(Echo$(t$))
+            ELSE
+                d = CVDATE(LEFT$(t$, 10) + RIGHT$(t$, LEN(t$) - 10))
+            ENDIF
+        ELSE
+            IF formSel = 0 THEN
+                d = CDATE(t$)
+            ELSEIF formSel = 1 THEN
+                d = CDATE(cells[1])
+            ELSEIF formSel = 2 THEN
+                d = CDATE(fields{"k"})
+            ELSEIF formSel = 3 THEN
+                d = CDATE(Echo$(t$))
+            ELSE
+                d = CDATE(LEFT$(t$, 10) + RIGHT$(t$, LEN(t$) - 10))
+            ENDIF
+        ENDIF
+    CATCH
+        got = TRUE
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+SUB CheckRejected(probe$)
+    DIM names AS ARRAY = ["parameter", "array cell", "map field", "call result", "expression"]
+    DIM fnNames AS ARRAY = ["CVDATE", "CDATE"]
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    FOR f = 0 TO 1
+        FOR g = 0 TO 4
+            Check(Raises(f, g, probe$), fnNames[f] + " of " + names[g] + " " + CHR$(34) + probe$ + CHR$(34) + " raises an error")
+        NEXT
+    NEXT
+ENDSUB
+
+SUB CheckAccepted(probe$, want AS DATE)
+    DIM names AS ARRAY = ["parameter", "array cell", "map field", "call result", "expression"]
+    DIM g AS INTEGER
+    FOR g = 0 TO 4
+        Check(NOT Raises(0, g, probe$), "CVDATE of " + names[g] + " " + CHR$(34) + probe$ + CHR$(34) + " is a date")
+    NEXT
+    DIM got AS DATE = CVDATE(probe$)
+    Check(got = want, "CVDATE " + CHR$(34) + probe$ + CHR$(34) + " is the instant of its space form")
+ENDSUB
+
+' ---- 1. text right after the T ----
+CheckRejected "2024-01-15T"
+CheckRejected "2024-01-15Tjunk"
+CheckRejected "2024-01-15T 10:30"
+' ---- 2. text after the time behind a T ----
+CheckRejected "2024-01-15T10:30junk"
+CheckRejected "2024-01-15T10:30:45junk"
+CheckRejected "2024-01-15T10:30:45.123xyz"
+CheckRejected "2024-01-15T10:"
+' ---- 3. text after the zone ----
+CheckRejected "2024-01-15T10:30:45Zjunk"
+CheckRejected "2024-01-15T10:30+01:00x"
+CheckRejected "2024-01-15T10:30+1"
+' ---- 4. a T only follows an ISO date ----
+CheckRejected "15.01.2024T10:30"
+
+' ---- 5. the T forms stay dates ----
+CheckAccepted "2024-01-15T10:30", CVDATE("2024-01-15 10:30")
+CheckAccepted "2024-01-15T10:30:45", CVDATE("2024-01-15 10:30:45")
+CheckAccepted "2024-01-15T10:30:45.250", CVDATE("2024-01-15 10:30:45")
+
+DIM zoned AS DATE = CVDATE("2024-01-15T10:30:00Z")
+Check(zoned = DATE.UTC(2024, 1, 15, 10, 30, 0), "CVDATE of a T form with Z is that UTC instant")
+DIM east AS DATE = CVDATE("2024-01-15T10:30:00+02:00")
+Check(east = DATE.UTC(2024, 1, 15, 8, 30, 0), "CVDATE of a T form with +02:00 is two hours before that UTC wall clock")
+
+' ---- 6. literals and the tz_hours form ----
+DIM dl AS DATE
+DIM r1 AS BOOLEAN = FALSE
+DIM r2 AS BOOLEAN = FALSE
+DIM r3 AS BOOLEAN = FALSE
+DIM r4 AS BOOLEAN = FALSE
+DIM r5 AS BOOLEAN = FALSE
+DIM tzOk AS BOOLEAN = FALSE
+TRY
+    dl = CVDATE("2024-01-15Tjunk")
+CATCH
+    r1 = TRUE
+ENDTRY
+TRY
+    dl = CDATE("2024-01-15T10:30junk")
+CATCH
+    r2 = TRUE
+ENDTRY
+TRY
+    dl = CVDATE("2024-01-15T10:30:45Zjunk")
+CATCH
+    r3 = TRUE
+ENDTRY
+TRY
+    dl = CVDATE("2024-01-15Tjunk", 2)
+CATCH
+    r4 = TRUE
+ENDTRY
+DIM tzProbe$ AS STRING = "2024-01-15T10:30junk"
+TRY
+    dl = CDATE(tzProbe$, 0)
+CATCH
+    r5 = TRUE
+ENDTRY
+Check(r1, "CVDATE of the literal 2024-01-15Tjunk raises an error")
+Check(r2, "CDATE of the literal 2024-01-15T10:30junk raises an error")
+Check(r3, "CVDATE of the literal 2024-01-15T10:30:45Zjunk raises an error")
+Check(r4, "CVDATE of 2024-01-15Tjunk with tz_hours 2 raises an error")
+Check(r5, "CDATE of a variable 2024-01-15T10:30junk with tz_hours 0 raises an error")
+TRY
+    dl = CVDATE("2024-01-15T10:30", 2)
+    tzOk = (dl = DATE.UTC(2024, 1, 15, 8, 30, 0))
+CATCH
+    tzOk = FALSE
+ENDTRY
+Check(tzOk, "CVDATE of 2024-01-15T10:30 with tz_hours 2 is 08:30 UTC")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
