@@ -1,0 +1,168 @@
+' A url whose port is not a number from 1 to 65535 makes every client call
+' raise "HTTP: invalid host or port in url", blocking and through AWAIT or
+' THREAD.GETRESULT of the async calls, so TRY ... CATCH catches it. The
+' error text names the host and port, never the query. No request leaves
+' the program: none of the urls can be connected to.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM wanted AS STRING = "HTTP: invalid host or port in url"
+
+SUB ExpectInvalid(msg AS STRING, hostPort AS STRING, label AS STRING)
+    Check(INSTR(msg, wanted) >= 0, label + " raises the invalid url error [" + msg + "]")
+    Check(INSTR(msg, hostPort) >= 0, label + " names the host and port [" + msg + "]")
+    Check(INSTR(msg, "s3cret") < 0, label + " leaves the query out [" + msg + "]")
+    Check(HTTP.STATUSCODE() = 0, label + " leaves no status")
+ENDSUB
+
+DIM letters AS STRING = "http://127.0.0.1:abc/x?key=s3cret"
+DIM tooBig AS STRING = "http://127.0.0.1:99999/x?key=s3cret"
+DIM msg AS STRING
+
+' blocking calls
+msg = ""
+TRY
+    DIM body_a AS STRING = HTTP.GET$("http://127.0.0.1:abc/")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "GET$ of a literal")
+
+msg = ""
+TRY
+    DIM body_b AS STRING = HTTP.GET$(tooBig)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:99999", "GET$ with a port over 65535")
+
+msg = ""
+TRY
+    DIM body_c AS STRING = HTTP.POST$(letters, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "POST$")
+
+msg = ""
+TRY
+    DIM body_d AS STRING = HTTP.PUT$(letters, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "PUT$")
+
+msg = ""
+TRY
+    DIM body_e AS STRING = HTTP.DELETE$(letters)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "DELETE$")
+
+msg = ""
+TRY
+    DIM body_r AS MAP = HTTP.REQUEST("GET", letters)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "REQUEST GET")
+
+msg = ""
+TRY
+    DIM body_s AS MAP = HTTP.REQUEST("PATCH", tooBig, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:99999", "REQUEST PATCH")
+
+DIM code AS INTEGER = -1
+TRY
+    DIM body_t AS STRING = HTTP.GET$(letters)
+CATCH
+    code = ERR
+ENDTRY
+Check(code > 0, "the error has a code [" + STR$(code) + "]")
+
+' async calls, the error raised again at AWAIT or THREAD.GETRESULT
+DIM task AS INTEGER
+msg = ""
+task = HTTP.GET_ASYNC(letters)
+TRY
+    DIM body_f AS STRING = AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "AWAIT of GET_ASYNC")
+
+msg = ""
+task = HTTP.POST_ASYNC(tooBig, "body", "text/plain")
+TRY
+    DIM body_g AS STRING = "answer: " + AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:99999", "AWAIT of POST_ASYNC in an expression")
+
+msg = ""
+task = HTTP.PUT_ASYNC(letters, "body", "text/plain")
+TRY
+    DIM body_h AS STRING = THREAD.GETRESULT(task)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:abc", "THREAD.GETRESULT of PUT_ASYNC")
+
+' the url built in a FUNC from parameters, in an expression
+FUNC Fetched$(host AS STRING, port AS STRING) AS STRING
+    TRY
+        RETURN "ok " + HTTP.GET$("http://" + host + ":" + port + "/x")
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ExpectInvalid(Fetched$("127.0.0.1", "0"), "127.0.0.1:0", "GET$ in a FUNC")
+
+' an async call awaited in a FUNC
+FUNC Awaited$(url AS STRING) AS STRING
+    DIM t AS INTEGER = HTTP.GET_ASYNC(url)
+    TRY
+        DIM body AS STRING = AWAIT t
+        RETURN "ok " + body
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ExpectInvalid(Awaited$(tooBig), "127.0.0.1:99999", "AWAIT in a FUNC")
+
+' the blocking call in a SUB, the url passed as a parameter
+DIM subMsg AS STRING = ""
+SUB DeleteIn(url AS STRING)
+    TRY
+        DIM gone AS STRING = HTTP.DELETE$(url)
+    CATCH
+        subMsg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+DeleteIn(letters)
+ExpectInvalid(subMsg, "127.0.0.1:abc", "DELETE$ in a SUB")
+
+' the program goes on after the errors
+Check(LEN(wanted) > 0, "the program runs on")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

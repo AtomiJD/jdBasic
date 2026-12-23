@@ -175,8 +175,17 @@ static void parse_url(const std::string& url, bool& use_ssl,
     if (path[0] == '?') path.insert(0, "/");
 }
 
+// httplib::Client parses host:port itself and holds no connection when the
+// port is not a number from 1 to 65535; every call on it would then
+// dereference nothing.
 template <typename ClientT>
-static void configure_client(ClientT& cli, const HttpSnapshot& s) {
+static void configure_client(ClientT& cli, const HttpSnapshot& s, const std::string& host) {
+    if constexpr (std::is_same_v<ClientT, httplib::Client>) {
+        if (!cli.is_valid()) {
+            clear_last_status();
+            throw std::runtime_error("HTTP: invalid host or port in url: " + host);
+        }
+    }
     cli.set_follow_location(s.follow);
     cli.set_connection_timeout(s.timeout_sec, 0);
     cli.set_read_timeout(s.timeout_sec, 0);
@@ -405,7 +414,7 @@ void register_http_builtins(VM& vm) {
         path = apply_query_params(path, s.params);
 
         auto run = [&](auto& cli) -> Value {
-            configure_client(cli, s);
+            configure_client(cli, s, host);
             const auto hdrs = s.headers;   // read before the lock is let go
             auto res = [&] { ExecYield net_wait(waiting_exec_lock()); return cli.Get(path, hdrs); }();
             if (res) {
@@ -437,7 +446,7 @@ void register_http_builtins(VM& vm) {
         }
 
         auto run = [&](auto& cli) -> Value {
-            configure_client(cli, s);
+            configure_client(cli, s, host);
             const auto hdrs = s.headers;   // read before the lock is let go
             auto res = [&] { ExecYield net_wait(waiting_exec_lock()); return cli.Post(path, hdrs, data, content_type); }();
             if (res) {
@@ -462,7 +471,7 @@ void register_http_builtins(VM& vm) {
         path = apply_query_params(path, s.params);
 
         auto run = [&](auto& cli) -> Value {
-            configure_client(cli, s);
+            configure_client(cli, s, host);
             const auto hdrs = s.headers;   // read before the lock is let go
             auto res = [&] { ExecYield net_wait(waiting_exec_lock()); return cli.Put(path, hdrs, data, content_type); }();
             if (res) {
@@ -580,7 +589,7 @@ void register_http_builtins(VM& vm) {
         }
 
         auto run = [&](auto& cli) -> Value {
-            configure_client(cli, s);
+            configure_client(cli, s, host);
             httplib::Result res(nullptr, httplib::Error::Unknown);
             const auto hdrs = s.headers;   // read before the lock is let go
             if (method != "GET" && method != "DELETE" && method != "HEAD" &&
@@ -614,7 +623,7 @@ void register_http_builtins(VM& vm) {
         path = apply_query_params(path, s.params);
 
         auto run = [&](auto& cli) -> Value {
-            configure_client(cli, s);
+            configure_client(cli, s, host);
             const auto hdrs = s.headers;   // read before the lock is let go
             auto res = [&] { ExecYield net_wait(waiting_exec_lock()); return cli.Delete(path, hdrs); }();
             if (res) {
@@ -660,7 +669,7 @@ void register_http_builtins(VM& vm) {
             parse_url(url, use_ssl, host, path);
             std::string full_path = apply_query_params(path, s.params);
             auto run = [&](auto& cli) -> Value {
-                configure_client(cli, s);
+                configure_client(cli, s, host);
                 auto res = cli.Get(full_path, s.headers);
                 if (res) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
@@ -689,7 +698,7 @@ void register_http_builtins(VM& vm) {
             parse_url(url, use_ssl, host, path);
             std::string full_path = apply_query_params(path, s.params);
             auto run = [&](auto& cli) -> Value {
-                configure_client(cli, s);
+                configure_client(cli, s, host);
                 auto res = cli.Post(full_path, s.headers, data, ct);
                 if (res) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
@@ -713,7 +722,7 @@ void register_http_builtins(VM& vm) {
             parse_url(url, use_ssl, host, path);
             std::string full_path = apply_query_params(path, s.params);
             auto run = [&](auto& cli) -> Value {
-                configure_client(cli, s);
+                configure_client(cli, s, host);
                 auto res = cli.Put(full_path, s.headers, data, ct);
                 if (res) {
                     { std::lock_guard<std::mutex> lock(g_http_mutex); g_http_last_status = res->status; }
