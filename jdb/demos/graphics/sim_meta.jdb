@@ -166,7 +166,7 @@ DO
     CLS
     
     ' --- 1. SIDEBAR (LOGICAL COORDS) ---
-    GUI.BEGIN "Control Panel", 0, 0, ToolBarW, WinH_Log, TRUE, GUI.FLAG("NO_MOVE") + GUI.FLAG("NO_RESIZE") + GUI.FLAG("ALLWAYS_SCROLLBAR")
+    GUI.BEGIN "Control Panel", 0, 0, ToolBarW, WinH_Log, TRUE, GUI.FLAG("NOMOVE") + GUI.FLAG("NORESIZE") + GUI.FLAG("ALWAYSVERTICALSCROLLBAR")
         
         GUI.TEXT "Stats"
         GUI.TEXT "Red: " + STR$(StatRed) + " | Blue: " + STR$(StatBlue)

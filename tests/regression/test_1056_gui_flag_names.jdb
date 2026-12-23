@@ -1,0 +1,50 @@
+' GUI.FLAG answers the ImGui window flag of every name the reference lists,
+' written without underscores and in any case; NONE and any other name
+' answer 0. Needs no window. Builds without IMGUI have no GUI.FLAG.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC FlagOf(flagName$) AS INTEGER
+    RETURN GUI.FLAG(flagName$)
+ENDFUNC
+
+FUNC FixedWindow() AS INTEGER
+    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE")
+ENDFUNC
+
+SUB CheckListed(flagNames AS ARRAY)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(flagNames) - 1
+        DIM v AS INTEGER = FlagOf(flagNames[k])
+        Check(v > 0, "GUI.FLAG(" + CHR$(34) + flagNames[k] + CHR$(34) + ") is a flag")
+        Check(GUI.FLAG(LCASE$(flagNames[k])) = v, "GUI.FLAG of the lower-case " + flagNames[k] + " is the same flag")
+    NEXT
+ENDSUB
+
+IF OS.FEATURE("IMGUI") THEN
+    DIM listed AS ARRAY = ["NOTITLEBAR", "NORESIZE", "NOMOVE", "NOSCROLLBAR", "NOSCROLLWITHMOUSE", "NOCOLLAPSE", "ALWAYSAUTORESIZE", "NOBACKGROUND", "NOSAVEDSETTINGS", "NOMOUSEINPUTS", "MENUBAR", "HORIZONTALSCROLLBAR", "NOFOCUSONAPPEARING", "NOBRINGTOFRONTONFOCUS", "ALWAYSVERTICALSCROLLBAR", "ALWAYSHORIZONTALSCROLLBAR", "NONAVINPUTS", "NONAVFOCUS", "UNSAVEDDOCUMENT", "NONAV", "NODECORATION", "NOINPUTS"]
+    CheckListed(listed)
+    Check(GUI.FLAG("NONE") = 0, "GUI.FLAG(NONE) is 0")
+    Check(GUI.FLAG("NO_TITLEBAR") = 0, "the underscore spelling is no flag")
+
+    DIM fixed AS INTEGER = FixedWindow()
+    Check(fixed = FlagOf("NOTITLEBAR") + FlagOf("NORESIZE") + FlagOf("NOMOVE"), "flags add up in a FUNC as at the top level")
+    Check(fixed > FlagOf("NOTITLEBAR") AND fixed > FlagOf("NOMOVE"), "a sum of three flags is more than one of them")
+    Check(FlagOf("NODECORATION") = FlagOf("NOTITLEBAR") + FlagOf("NORESIZE") + FlagOf("NOSCROLLBAR") + FlagOf("NOCOLLAPSE"), "NODECORATION is NOTITLEBAR + NORESIZE + NOSCROLLBAR + NOCOLLAPSE")
+ELSE
+    PRINT "SKIP: no IMGUI in this build"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

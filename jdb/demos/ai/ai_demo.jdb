@@ -210,7 +210,7 @@ DO WHILE running
   ENDIF
 
   ' ── Status Bar ─────────────────────────────────────────────
-  DIM sf = GUI.FLAG("NO_TITLEBAR") + GUI.FLAG("NO_RESIZE") + GUI.FLAG("NO_MOVE") + GUI.FLAG("NO_SCROLLBAR")
+  DIM sf = GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOSCROLLBAR")
   IF GUI.BEGIN("##status", 0, 695, 1280, 25, TRUE, sf) THEN
     GUI.TEXT status_text + "  |  Frame: " + STR$(frame)
   ENDIF

@@ -204,7 +204,7 @@ DO WHILE running
   GUI.END
 
   ' Status bar
-  DIM sbf = GUI.FLAG("NO_TITLEBAR") + GUI.FLAG("NO_RESIZE") + GUI.FLAG("NO_MOVE") + GUI.FLAG("NO_SCROLLBAR")
+  DIM sbf = GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOSCROLLBAR")
   IF GUI.BEGIN("##sb", 0, 875, 1500, 25, TRUE, sbf) THEN
     GUI.TEXT status_msg + "  |  Frame: " + STR$(frame)
   ENDIF

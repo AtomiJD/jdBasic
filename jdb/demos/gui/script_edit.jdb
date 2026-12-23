@@ -264,7 +264,7 @@ DO
     GUI.PUSH_STYLE_COLOR 2, [0, 0, 0, 0]
 
     ' Start Main Window
-    GUI.BEGIN "Sprite Editor", 0, 0, SCREEN_W, SCREEN_H, FALSE, GUI.FLAG("MENUBAR") + GUI.FLAG("NO_TITLEBAR") + GUI.FLAG("NO_RESIZE") + GUI.FLAG("NO_MOVE")
+    GUI.BEGIN "Sprite Editor", 0, 0, SCREEN_W, SCREEN_H, FALSE, GUI.FLAG("MENUBAR") + GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE")
     
     ' Pop the WindowBg style immediately so it doesn't affect child windows by default
     GUI.POP_STYLE_COLOR 1

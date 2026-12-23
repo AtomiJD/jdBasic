@@ -4467,7 +4467,7 @@ This suite of functions provides immediate-mode GUI capabilities using the Dear 
 
 * **`GUI.THEME(theme_name$)`**: Sets the global UI theme. Options: `"DARK"`, `"LIGHT"`, `"CLASSIC"`.
 * **`GUI.FLAG(flag_name$) -> number`**: Returns the integer value of an ImGui configuration flag.
-  * Options: `"MENUBAR"`, `"NO_RESIZE"`, `"NO_TITLEBAR"`, `"NO_MOVE"`, `"NO_SCROLLBAR"`, `"NO_COLLAPSE"`, `"ALWAYS_AUTO_RESIZE"`, `"NO_SAVED_SETTINGS"`.
+  * Options, case-insensitive and written without underscores, added together for several: `"NONE"`, `"NOTITLEBAR"`, `"NORESIZE"`, `"NOMOVE"`, `"NOSCROLLBAR"`, `"NOSCROLLWITHMOUSE"`, `"NOCOLLAPSE"`, `"ALWAYSAUTORESIZE"`, `"NOBACKGROUND"`, `"NOSAVEDSETTINGS"`, `"NOMOUSEINPUTS"`, `"MENUBAR"`, `"HORIZONTALSCROLLBAR"`, `"NOFOCUSONAPPEARING"`, `"NOBRINGTOFRONTONFOCUS"`, `"ALWAYSVERTICALSCROLLBAR"`, `"ALWAYSHORIZONTALSCROLLBAR"`, `"NONAVINPUTS"`, `"NONAVFOCUS"`, `"UNSAVEDDOCUMENT"`, `"NONAV"`, `"NODECORATION"`, `"NOINPUTS"`. Any other name answers `0`, no flag.
 * **`GUI.COL(color_name$) -> number`**: Returns the integer index for a specific ImGui interface color (ImGuiCol_ enum). This is used with style pushing functions to customize specific UI elements.
   * Options: `"TEXT"`, `"WINDOWBG"`, `"BUTTON"`, `"BUTTONHOVERED"`, `"BUTTONACTIVE"`, `"HEADER"`, `"HEADERHOVERED"`, `"HEADERACTIVE"`, `"FRAMEBG"`, `"FRAMEBGHOVERED"`, `"FRAMEBGACTIVE"`, `"TITLEBG"`, `"TITLEBGACTIVE"`, `"CHECKMARK"`, `"SLIDERGRAB"`, `"SLIDERGRABACTIVE"`.
 * **`GUI.PUSH_STYLE_COLOR(col_idx, [r, g, b, a])`**: Overrides one ImGui style colour until it is popped. `col_idx` comes from `GUI.COL`, the colour is a four-element `[r, g, b, a]` array in 0-255.

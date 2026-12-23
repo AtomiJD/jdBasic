@@ -95,7 +95,7 @@ DO WHILE running
   ' ── Chat Window ────────────────────────────────────────────
   DIM chat_w = 900
   IF show_settings THEN chat_w = 900 ELSE chat_w = 1050
-  DIM sf_no = GUI.FLAG("NO_SCROLLBAR")
+  DIM sf_no = GUI.FLAG("NOSCROLLBAR")
 
   IF GUI.BEGIN("Chat", 10, 35, chat_w, 720) THEN
     ' Messages area
@@ -257,7 +257,7 @@ DO WHILE running
   ENDIF
 
   ' ── Status Bar ─────────────────────────────────────────────
-  DIM sbf = GUI.FLAG("NO_TITLEBAR") + GUI.FLAG("NO_RESIZE") + GUI.FLAG("NO_MOVE") + GUI.FLAG("NO_SCROLLBAR")
+  DIM sbf = GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOSCROLLBAR")
   IF GUI.BEGIN("##sb", 0, 775, 1400, 25, TRUE, sbf) THEN
     GUI.TEXT llm_status + "  |  GPU: CUDA  |  Frame: " + STR$(frame)
   ENDIF
