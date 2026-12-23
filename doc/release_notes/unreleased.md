@@ -44,7 +44,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **A typed FUNC that ends without RETURN answers the zero of its kind**
   (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
   empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
-  without RETURN no longer ends the program with `CDATE: "" is not a date`.
+  without RETURN no longer ends the program with `CDATE: "" is not a date`. A bare `RETURN` and `EXITFUNC` answer the same zero.
 - **A .jdpb is checked for the depth of the value stack** (#1751) before it
   runs: an instruction that could take more values than the stack holds on
   some path is refused with `invalid p-code`, where a crafted file used to
