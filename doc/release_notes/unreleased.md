@@ -7,6 +7,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **GL.FULLSCREEN and a render size for GL windows** (#1779):
+  `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
+  without changing the display's mode; with a size everything is drawn in it
+  and `GL.FLIP` scales it to the window, so a 4K display can show a 1080p
+  drawing. The mouse then counts in the pixels of the drawing.
+- **GL.BLENDFUNC** (#1752): sets how a colour is laid over the one that is
+  there, by a mode (`"ALPHA"`, `"ADD"`, `"PREMULTIPLIED"`, `"REPLACE"`) or
+  by two factors; `GL.ENABLE("BLEND")` alone overwrites.
+- **PHYSICS.PLACES** (#1749): reads position, rotation and scale of many
+  bodies in one call, in the form `"instances"` of a mesh takes.
 - **GUI tests as text** (#1761): the library module `CDP` reads and drives
   a web page in Chrome, Chromium or Edge over the DevTools Protocol, and
   `DESK` a native Windows window through window messages, both as one line
@@ -30,6 +40,123 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   KTX2 pictures and the uncompressed fallback of a compressed glTF.
 
 ## Fixed
+
+- **Compiled: handed texts no longer leak at six more places** (#1792): a
+  text a FUNC made for its caller is let go when it is handed to `IIF`, to a
+  TYPE method, to a call through a function variable, to `??` in the RETURN
+  of a STRING FUNC, to an array literal with a VARIANT cell, or to `APPEND`
+  into an array that owns its texts (130-260 bytes per call before).
+  `a = APPEND(a, f())` on an array that does not own its texts still keeps
+  the text; that needs texts that carry their owner (#1511).
+
+- **A compiled ASYNC FUNC refuses the program's thread builtins** (#1820):
+  windows and screen, `CLS`, `INKEY$`, `WAITKEY$`, GFX, SCENE, TAPE, GUI,
+  forms and dialogs, sound and MIDI, COM, Python and `HTTP.SERVER.START`
+  raise the interpreter's message in a compiled task too, also in a FUNC it
+  calls through a reference. Compiled `SCENE.*` and `TAPE.*` no longer let a
+  task own a scene or a tape: they belong to the program's thread on both
+  backends.
+
+- **A url with user:password@ is refused; a closed stream lets go of its
+  file** (#1834, #1825): every HTTP client call refuses a url with a
+  `user:password@` (or a `token@`) before the host, with an error that shows
+  neither, blocking and async on both backends; before, a password made the
+  call crash and a token went out in the name lookup. Send credentials with
+  `HTTP.SETHEADER("Authorization", ...)`. Closing the channel that
+  `FILE.STREAM_TAIL` or `FILE.STREAM_LINES` writes into closes the file
+  before `CHAN.CLOSE` returns, so a `KILL` right after it works on Windows.
+
+- **CHAN.SELECT wakes at once; THREAD.GETRESULT lets the server run**
+  (#1828, #1829): `CHAN.SELECT` wakes as soon as one of its channels gets a
+  value or is closed, where it looked every millisecond and woke up to
+  15.6 ms late on Windows (200 round trips: 2.4 s before, 2 ms now).
+  `THREAD.GETRESULT` and `CHAN.SELECT` let an `HTTP.SERVER` handler run
+  while they wait, as `AWAIT` and `CHAN.RECV` do. Both backends.
+
+- **RANDOMSEED spreads, RND has 53 bits** (#1836): `RND`, `RANDOM` and
+  `SHUFFLE` draw from xoshiro256** (the generator of `RNG.NEW`), which
+  `RANDOMSEED` fills through splitmix64, the same code on both backends.
+  The first number after `RANDOMSEED(NOW_EPOCH())` changes from second to
+  second (before, ten neighbouring seeds gave first values within 0.001 of
+  each other and `RANDOM(1, 101)` gave 21 ten times), a value has 53 random
+  bits instead of 15, and a seed gives the same numbers on every platform.
+  A program that seeds gets a different sequence than with 1.4 once.
+  `RND` and `RANDOM` never answer their upper end; the reference said they
+  could.
+
+- **NET and SQL handles shared by a task and the program** (#1826): a call
+  keeps its socket or connection alive while it runs, so `NET.CLOSE` in
+  the other thread ends a wait with "<NAME>: socket N was closed while the
+  call waited" and `SQL.CLOSE` lets a query in flight finish, where they
+  freed it under the call. `HTTP.SERVER.ON_NOTFOUND` raises while the
+  server runs, like `ON_GET`. Interpreted, `CLS`, `INKEY$` and `WAITKEY$`
+  refuse in an `ASYNC FUNC`.
+
+- **ERR is 1 in a CATCH on both backends** (#1821): a compiled program
+  answers `ERR = 1` for every caught error, as the interpreter does, where
+  it showed 99 after a failed `AWAIT` and 5, 11, 12, 13 or 24 for some
+  runtime builtins (`CODEC.*`, `DOT`, an index out of bounds). The error's
+  own number stays in the report of an error no `CATCH` handles.
+
+- **Compiled REGEX errors name the builtin** (#1738): an invalid pattern
+  in `REGEX.FINDALL`, `REGEX.REPLACE$` and `REGEX_REPLACE$` raises with the
+  builtin's name in front, as the interpreter does
+  (`REGEX.FINDALL: REGEX: "(" is not a valid regular expression`).
+
+- **AWAIT wakes when the task ends** (#1819): `AWAIT` and
+  `THREAD.GETRESULT` wait for the task to finish instead of looking every
+  millisecond, which on Windows is a 15.6 ms timer step: a short task
+  spawned and awaited one after another went from 64 to about 900 tasks/s
+  interpreted and about 9000 tasks/s compiled.
+
+- **Compiled OS.WAIT into a typed variable; a pipe into a capturing
+  lambda** (#1756, #1784): `-c` accepts `OS.WAIT` into a variable declared
+  `AS INTEGER` or `AS DOUBLE` (the exit code, or `NONE` after a timeout).
+  `v |> fn` with `fn` holding a `LAMBDA USE(...)` calls the lambda in the
+  interpreter too, where it raised "Invalid function reference"; an array on
+  the left still goes in value by value.
+
+- **Interpreted ASYNC FUNC has the program's builtins** (#1755, #1764): a
+  task gets the builtins of the program that starts it, so `DET` and the
+  other numerics, `NET.*`, `SQL.*` (with `SQLITE`), `UIA.*` (with `UIA`)
+  and `OS.ARGS` work inside an interpreted `ASYNC FUNC` as they did
+  compiled. The builtins that belong to the program's thread (windows and
+  the screen, forms and dialogs, sound and MIDI, COM, Python) and
+  `HTTP.SERVER.START` refuse to run in a task with an error `TRY` catches;
+  the reference lists them. Starting many tasks at once costs about 0.6 ms
+  more per task.
+
+- **JSON.PARSE raises on malformed JSON** (#1642): `JSON.PARSE`,
+  `JSON.PARSE$` and `MAP.FROM` raise "JSON.PARSE: <what> at offset N (line
+  L, column C)" for a text that is not one complete JSON value, an empty
+  text included, on both backends, where a broken document gave `{}`, a
+  partial map or `NONE`. `LOADWS` of a broken workspace file prints that
+  message and returns. `LLMAPI` treats an empty tool-call `arguments` as
+  `{}`.
+
+- **AWAIT raises a failed HTTP request** (#1760): a task of
+  `HTTP.GET_ASYNC`, `HTTP.POST_ASYNC` or `HTTP.PUT_ASYNC` whose request got
+  no response raises its error at `AWAIT`, on both backends, where it
+  answered the text `ERROR: ...`.
+
+- **Compiled SUM, MIN and MAX of an expression or a text** (#1797): a
+  reducer of an expression that answers a number (`SUM(x + 1)`), and `MIN`
+  or `MAX` of a text, answer what the interpreter answers, where the
+  compiled program ended with exit 139.
+
+- **SCENE.STATS warns about a picture that cannot be opened while its mesh is
+  outside the view** (#1403): the warning came only once the mesh was drawn.
+
+- **SCENE: a weak depth of field costs less** (#1777): the blur looks only as
+  far around a pixel as a surface nearby can spread, so its cost follows the
+  strength of the blur. With an `"aperture"` of 0.9 a close shot at 1920x1080
+  took 8 to 9 ms of the graphics card in a frame export where it took 31 to
+  38. The widest blur is not faster; a channel can differ by 1 of 255.
+
+- **Compiled, Windows: a program that calls SCENE.SNAPSHOT without a window
+  keeps its exit code** (#1750): it ended with 122 whatever it asked for when
+  it ran on the full pack's runtime. The GL contexts now close before the
+  process ends, as the window and the audio device do.
 
 - **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
   raises "Cannot delete <path>: <why>" (no such file, the file is open in

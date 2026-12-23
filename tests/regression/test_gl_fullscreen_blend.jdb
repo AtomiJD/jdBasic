@@ -1,0 +1,169 @@
+' GL.BLENDFUNC: the colour that each mode and a pair of factors leaves, and
+' the errors. GL.FULLSCREEN with a render size: viewport, screenshot and
+' SCENE.RENDER have the render size, SCENE.PICK counts in it, and all go back.
+' The window stays a window here: fullscreen itself is not switched on.
+' Opens a GL window of 160 x 120 for a moment; the pictures lie in a folder
+' of the system's temp directory.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC FlatSource$() AS STRING
+    RETURN "#version 330 core" + CHR$(10) + "uniform vec4 paint; out vec4 shown; void main() { shown = paint; }"
+ENDFUNC
+
+FUNC CornerSource$() AS STRING
+    RETURN "#version 330 core" + CHR$(10) + "layout(location = 0) in vec2 place; void main() { gl_Position = vec4(place, 0.0, 1.0); }"
+ENDFUNC
+
+' The three corners cover the whole window: half see-through [200, 100, 0] is
+' laid on [0, 0, 100] and compared with a window cleared to the colour wanted.
+SUB Blended(want AS ARRAY, label$)
+    GL.CLEAR(0, 0, 100, 255)
+    GL.DRAW.TRIS(0, 3)
+    GL.SAVE_SCREENSHOT(work$ + "/got.png")
+    GL.CLEAR(CINT(want[0]), CINT(want[1]), CINT(want[2]), CINT(want[3]))
+    GL.SAVE_SCREENSHOT(work$ + "/want.png")
+    DIM r AS MAP = SCENE.COMPARE(work$ + "/got.png", work$ + "/want.png", 1)
+    IF NOT r{"same"} THEN PRINT "  "; JSON.STRINGIFY$(r)
+    Check(r{"same"}, label$)
+ENDSUB
+
+FUNC BlendError$(mode$ AS STRING) AS STRING
+    TRY
+        GL.BLENDFUNC(mode$)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+FUNC SizeError$(w AS INTEGER, h AS INTEGER) AS STRING
+    TRY
+        GL.FULLSCREEN(FALSE, w, h)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "(no error)"
+ENDFUNC
+
+FUNC Viewport$() AS STRING
+    DIM st AS MAP = GL.STATE()
+    RETURN JSON.STRINGIFY$(st{"viewport"})
+ENDFUNC
+
+FUNC ShotSize$(name$ AS STRING) AS STRING
+    GL.SAVE_SCREENSHOT(work$ + "/" + name$)
+    RETURN JSON.STRINGIFY$(IMAGE.SIZE(work$ + "/" + name$))
+ENDFUNC
+
+SUB Blending()
+    DIM flat AS INTEGER = GL.SHADER(CornerSource$(), FlatSource$())
+    DIM corners AS INTEGER = GL.VAO()
+    DIM points AS INTEGER = GL.VBO([-1.0, -1.0, 3.0, -1.0, -1.0, 3.0])
+    GL.ATTRIB(0, 2, 8, 0)
+    GL.USE(flat)
+    GL.UNIFORM.F4("paint", 200 / 255, 100 / 255, 0, 0.5)
+    GL.ENABLE("BLEND")
+    Blended([200, 100, 0, 128], "a new window replaces the colour although BLEND is enabled")
+    GL.BLENDFUNC("ALPHA")
+    Blended([100, 50, 50, 191], "ALPHA: half of the new colour and half of the old")
+    GL.BLENDFUNC("ADD")
+    Blended([100, 50, 100, 255], "ADD: half of the new colour on top of the old")
+    GL.BLENDFUNC("PREMULTIPLIED")
+    Blended([200, 100, 50, 255], "PREMULTIPLIED: the whole new colour and half of the old")
+    GL.BLENDFUNC("ZERO", "ONE")
+    Blended([0, 0, 100, 255], "ZERO, ONE: the old colour stays")
+    GL.BLENDFUNC("REPLACE")
+    Blended([200, 100, 0, 128], "REPLACE: as in a new window")
+    GL.BLENDFUNC("ALPHA")
+    GL.DISABLE("BLEND")
+    Blended([200, 100, 0, 128], "without BLEND the mode does nothing")
+    Check(INSTR(BlendError$("GLOW"), "unknown mode 'GLOW'") >= 0, "an unknown mode is an error that names it")
+    DIM said$ AS STRING = "(no error)"
+    TRY
+        GL.BLENDFUNC("ONE", "HALF")
+    CATCH
+        said$ = ERRMSG$
+    ENDTRY
+    Check(INSTR(said$, "unknown factor 'HALF'") >= 0, "an unknown factor is an error that names it")
+    GL.VAO.DELETE(corners)
+    GL.BUFFER.DELETE(points)
+    GL.SHADER.DELETE(flat)
+ENDSUB
+
+SUB RenderSize()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"color": [250, 120, 40]})
+    DIM box AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": paint, "rotation": [20, 30, 0], "position": [0.8, 0, 0]})
+    SCENE.ADD(world, box)
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+    DIM plain$ AS STRING = Viewport$()
+    DIM shot$ AS STRING = ShotSize$("window.png")
+
+    GL.FULLSCREEN(FALSE, 300, 100)
+    Check(Viewport$() = "[0,0,300,100]", "a render size sets the viewport to it")
+    SCENE.RENDER(world, eye)
+    Check(ShotSize$("render.png") = "[300,100]", "a screenshot has the render size")
+    SCENE.SNAPSHOT(world, eye, work$ + "/snap.png", 300, 100)
+    DIM r AS MAP = SCENE.COMPARE(work$ + "/render.png", work$ + "/snap.png", 1)
+    IF NOT r{"same"} THEN PRINT "  "; JSON.STRINGIFY$(r)
+    Check(r{"same"}, "SCENE.RENDER draws in the render size what SCENE.SNAPSHOT draws in that size")
+    GL.CLEAR(200, 0, 0, 255)
+    GL.SAVE_SCREENSHOT(work$ + "/red.png")
+    SCENE.SNAPSHOT(world, eye, work$ + "/snap.png", 300, 100)
+    GL.SAVE_SCREENSHOT(work$ + "/after.png")
+    DIM kept AS MAP = SCENE.COMPARE(work$ + "/red.png", work$ + "/after.png", 0)
+    Check(kept{"same"}, "after SCENE.SNAPSHOT the picture in the render size is still the one drawn into")
+    GL.FLIP()
+    SCENE.RENDER(world, eye)
+    GL.SAVE_SCREENSHOT(work$ + "/second.png")
+    r = SCENE.COMPARE(work$ + "/second.png", work$ + "/snap.png", 1)
+    Check(r{"same"}, "after GL.FLIP the next frame is drawn into the render size again")
+
+    SCENE.SET(eye, "exposure", 0.5)
+    SCENE.RENDER(world, eye)
+    GL.SAVE_SCREENSHOT(work$ + "/lens.png")
+    SCENE.SNAPSHOT(world, eye, work$ + "/lens_snap.png", 300, 100)
+    r = SCENE.COMPARE(work$ + "/lens.png", work$ + "/lens_snap.png", 1)
+    Check(r{"same"}, "a camera with a lens draws into the render size as well")
+    SCENE.SET(eye, "exposure", 1)
+
+    DIM own AS MAP = SCENE.PICK(world, eye, 176, 50)
+    DIM told AS MAP = SCENE.PICK(world, eye, 176, 50, 300, 100)
+    Check(told{"node"} = box ANDALSO JSON.STRINGIFY$(own) = JSON.STRINGIFY$(told), "SCENE.PICK without a size counts in the render size")
+
+    GL.FULLSCREEN(FALSE, 80, 60)
+    Check(ShotSize$("small.png") = "[80,60]", "another render size takes the place of the first")
+    Check(INSTR(SizeError$(0, 100), "render size is 1 to") >= 0, "a width of 0 is an error")
+    Check(Viewport$() = "[0,0,80,60]", "the render size stays after the error")
+    GL.FULLSCREEN(FALSE)
+    Check(Viewport$() = plain$, "without a size the viewport is the window's again")
+    Check(ShotSize$("back.png") = shot$, "and a screenshot has the window's size")
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "SKIP: this build has no OPENGL"
+ELSE
+    work$ = REPLACE$(MKTEMP$("glfull"), "\", "/")
+    MKDIR work$
+    GL.WINDOW(160, 120, "GL.FULLSCREEN test")
+    Blending()
+    RenderSize()
+    GL.CLOSE()
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

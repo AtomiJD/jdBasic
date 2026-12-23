@@ -37,8 +37,14 @@ ENDFUNC
 EXPORT FUNC DECODE(token$) AS MAP
     DIM parts AS ARRAY = SPLIT(token$, ".")
     IF LEN(parts) <> 3 THEN THROW "JWT: a token has three parts"
-    DIM header AS VARIANT = JSON.PARSE(UNB64URL$(parts[0]))
-    DIM claims AS VARIANT = JSON.PARSE(UNB64URL$(parts[1]))
+    DIM header AS VARIANT = NONE
+    DIM claims AS VARIANT = NONE
+    TRY
+        header = JSON.PARSE(UNB64URL$(parts[0]))
+        claims = JSON.PARSE(UNB64URL$(parts[1]))
+    CATCH
+        THROW "JWT: header or claims are not JSON"
+    ENDTRY
     IF TYPEOF(header) <> "OBJECT" ORELSE TYPEOF(claims) <> "OBJECT" THEN THROW "JWT: header or claims are not JSON"
     RETURN {"header": header, "claims": claims, "signature": parts[2]}
 ENDFUNC

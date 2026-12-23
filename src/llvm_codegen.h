@@ -298,6 +298,12 @@ private:
     LLVMValueRef build_funcref_wrapper(const std::string& fn_name, int arity, bool to_bridge = false);
     LLVMValueRef funcref_arg_channel();
     LLVMValueRef funcref_ret_channel();
+    // Thread-local: a bit per argument an indirect call hands its callee as
+    // a text of its own, and the function the bits are for. A FUNC's
+    // wrapper takes them when it is that function and lets go of each such
+    // text its FUNC does not keep.
+    LLVMValueRef funcref_handed_mask();
+    LLVMValueRef funcref_handed_to();
     LLVMValueRef funcref_arg_slot(unsigned idx);
     LLVMValueRef funcref_tag_setter(unsigned n);
     void funcref_put_arg_tag(unsigned idx, LLVMValueRef tag);
@@ -658,6 +664,9 @@ private:
     // through to the general call: the general path takes it from here
     // instead of evaluating it a second time.
     std::unordered_map<const Expr*, TypedValue> call_arg_preset;
+    // An APPEND whose new cell holds a text made for it: the text and an i1
+    // saying it was. The answer's owner lets go of it once it took copies.
+    std::unordered_map<const Expr*, std::pair<LLVMValueRef, LLVMValueRef>> append_handed;
     // The branch of the call being generated that took an array in a text
     // argument to the VM; codegen_call joins it with the one-value branch.
     struct CellsArm {
@@ -691,6 +700,25 @@ private:
     void drop_fresh_temp(const Expr& e, const TypedValue& tv);
     // arrays_too = false where the consumer keeps an array it is handed.
     void drop_read_temp(const TypedValue& tv, bool arrays_too = true);
+    // i1 saying that tv, the value of e, is a text handed to its consumer
+    // (a STRING made for it, or a run-time text whose fresh_native says
+    // so); null when it never is.
+    LLVMValueRef handed_text(const Expr& e, const TypedValue& tv);
+    LLVMValueRef handed_text(const TypedValue& tv);
+    // Sets owned on a STRING that e made for its consumer, so the value
+    // carries that on to a consumer that no longer sees e.
+    void mark_handed(const Expr& e, TypedValue& tv);
+    // After a call of the method compiled as fn_name: the texts handed to
+    // parameters it does not keep go.
+    void drop_method_args(const std::string& fn_name, const std::vector<TypedValue>& vals);
+    // Lets go of a text handed_text answered for, where `handed` (and
+    // `when`, if given) hold.
+    void drop_handed_text(const TypedValue& tv, LLVMValueRef handed, LLVMValueRef when = nullptr);
+    // IIF answering one of two arms of any kind: the arm not chosen lets go
+    // of a text handed to it; the answer is i1, the chosen arm's text is
+    // the reader's own (null when neither arm is ever handed).
+    LLVMValueRef iif_hand_on(LLVMValueRef cond_i1, const Expr& e1, const TypedValue& v1,
+                             const Expr& e2, const TypedValue& v2);
     void mark_native_read(TypedValue& tv);
     // A runtime-tagged value bound for a string slot, as an owned string
     // when it is a field read's fresh buffer.

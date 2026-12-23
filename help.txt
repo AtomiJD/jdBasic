@@ -1369,6 +1369,10 @@ Description: Returns the number of milliseconds since the graphics system starte
 Syntax: GL.ATTRIB(index, components, stride_bytes, offset_bytes)
 Description: Defines and enables a float vertex attribute on the bound VAO/VBO. Type is GL_FLOAT, not normalized; stride and offset are in bytes.
 
+[GL.BLENDFUNC]
+Syntax: GL.BLENDFUNC(mode$) or GL.BLENDFUNC(source$, target$)
+Description: Sets how a colour is laid over the one that is there while "BLEND" is enabled. mode$ is "ALPHA", "ADD", "PREMULTIPLIED" or "REPLACE"; or two factors by their GL names without GL_, such as "SRC_ALPHA".
+
 [GL.BUFFER.DELETE]
 Syntax: GL.BUFFER.DELETE(buffer)
 Description: Deletes a buffer object (works for a VBO or EBO id).
@@ -1408,6 +1412,10 @@ Description: Enables a GL capability. flag$ is one of "DEPTH_TEST", "BLEND", "CU
 [GL.FLIP]
 Syntax: GL.FLIP()
 Description: Pumps SDL events into the gfx queue and swaps the double buffer (presents the frame).
+
+[GL.FULLSCREEN]
+Syntax: GL.FULLSCREEN(on, [width, height])
+Description: Lays the GL window over the whole display (TRUE) or makes it a window again (FALSE). With width and height everything is drawn in that size and GL.FLIP scales it to the window.
 
 [GL.SAVE_SCREENSHOT]
 Syntax: GL.SAVE_SCREENSHOT(path$)
@@ -3055,6 +3063,10 @@ Description: Ties two bodies together, or body a to the world with b = 0 (or PHY
 Syntax: PHYSICS.OF(node) -> body
 Description: The body of a node, or 0 when it has none.
 
+[PHYSICS.PLACES]
+Syntax: PHYSICS.PLACES(bodies) -> array
+Description: Reads the places of many bodies in one call. bodies is an array of body handles; the answer has a row of 9 numbers for each, in the order of the list: position, rotation in degrees and scale of the body's node in the world. SCENE.SET(mesh, "instances", PHYSICS.PLACES(bodies)) takes it as it is, for a mesh at the origin without a parent.
+
 [PHYSICS.PUSH]
 Syntax: PHYSICS.PUSH(body, impulse, [point])
 Description: Changes the velocity of a dynamic body at once by impulse / mass ([x, y, z] in kilogram metres per second). With a point in the world the push is given there and turns the body as well.
@@ -3121,11 +3133,11 @@ Description: Triggers a custom event that can be handled by an ON...CALL stateme
 
 [RANDOM]
 Syntax: RANDOM([lo], [hi])
-Description: Uniform random double in [lo, hi], hi inclusive. RANDOM() gives [0, 1], RANDOM(hi) gives [0, hi]. All arities work in interpreter and native -c.
+Description: Uniform random double in [lo, hi): lo can come up, hi never does. RANDOM() gives [0, 1), RANDOM(hi) gives [0, hi). All arities work in interpreter and native -c.
 
 [RANDOMSEED]
 Syntax: RANDOMSEED(seed)
-Description: Seeds the PRNG that RND and RANDOM draw from. The same seed reproduces the same sequence, and without a call the sequence is the same on every run - RANDOMSEED(NOW_EPOCH()) picks a different one each time.
+Description: Seeds the generator that RND, RANDOM and SHUFFLE draw from (xoshiro256**, as RNG.NEW). The same seed reproduces the same sequence on both backends and every platform; neighbouring seeds give unrelated sequences, so RANDOMSEED(NOW_EPOCH()) picks a different first number every second. Without a call the sequence is the same on every run.
 
 [REACT]
 Syntax: DIM variable AS REACT type
@@ -3209,7 +3221,7 @@ Description: Removes an empty directory.
 
 [RND]
 Syntax: RND()
-Description: Returns a random double in [0, 1], both ends inclusive. Arguments are ignored. For an integer in [1, n] use INT(RND() * n) MOD n + 1. Unseeded the sequence is the same on every run, which is what makes a test repeatable; call RANDOMSEED to pick a different one, for instance RANDOMSEED(NOW_EPOCH()).
+Description: Returns a random double in [0, 1) with 53 random bits; 1 never comes up. Arguments are ignored. For an integer in [1, n] use INT(RND() * n) + 1. Unseeded the sequence is the same on every run, which is what makes a test repeatable; call RANDOMSEED to pick a different one, for instance RANDOMSEED(NOW_EPOCH()).
 
 [RNG.NEW]
 Syntax: RNG.NEW(seed) -> handle

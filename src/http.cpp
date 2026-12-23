@@ -109,11 +109,22 @@ static HttpSnapshot snapshot_client_state() {
     return s;
 }
 
-// The url or path an error message names: everything from '?' on is left
-// out, since a query may carry keys.
+// The url or path an error message names: a user:password@ before the host
+// of a url and everything from '?' on are left out, since both may carry
+// keys.
 static std::string shown_url(const std::string& u) {
-    size_t q = u.find('?');
-    return q == std::string::npos ? u : u.substr(0, q) + "?...";
+    std::string s = u;
+    size_t scheme = s.find("://");
+    if (scheme != std::string::npos) {
+        size_t host_start = scheme + 3;
+        size_t host_end = s.find_first_of("/?#", host_start);
+        if (host_end == std::string::npos) host_end = s.size();
+        size_t at = s.find_last_of('@', host_end);
+        if (at != std::string::npos && at >= host_start && at < host_end)
+            s.erase(host_start, at + 1 - host_start);
+    }
+    size_t q = s.find('?');
+    return q == std::string::npos ? s : s.substr(0, q) + "?...";
 }
 
 // Append g_http_params as a query string to path (combining with any existing ?).
@@ -151,10 +162,16 @@ static void parse_url(const std::string& url, bool& use_ssl,
     if (path_start == std::string::npos) {
         host = host_part;
         path = "/";
-        return;
+    } else {
+        host = host_part.substr(0, path_start);
+        path = host_part.substr(path_start);
     }
-    host = host_part.substr(0, path_start);
-    path = host_part.substr(path_start);
+    // Credentials go in a header, never in the url: the message leaves the
+    // url out, so the secret does not reach an error text or a log.
+    if (host.find('@') != std::string::npos)
+        throw std::runtime_error("HTTP: a url with user:password@ before the host is not supported; "
+                                 "send the credentials with HTTP.SETHEADER(\"Authorization\", ...)");
+    if (path_start == std::string::npos) return;
     if (path[0] == '?') path.insert(0, "/");
 }
 
@@ -370,7 +387,6 @@ static std::string bind_address(const std::string& host, int port) {
 }
 
 void register_http_builtins(VM& vm) {
-    g_server_vm = &vm;
     if (!g_http_exit_hook) {
         g_http_exit_hook = true;
         std::atexit([]() {
@@ -622,9 +638,13 @@ void register_http_builtins(VM& vm) {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
         task->thread = std::thread([task, work]() {
+            // A failed request fails the task, so AWAIT and THREAD.GETRESULT
+            // raise its error instead of answering a text.
             try { task->result = work(); }
-            catch (const std::exception& e) { task->result = Value::make_string("ERROR: " + std::string(e.what())); }
-            task->done = true;
+            catch (const jdError& e) { task->fail(e.what(), (int)e.code); }
+            catch (const std::exception& e) { task->fail(e.what(), (int)ErrCode::RUNTIME_ERROR); }
+            catch (...) { task->fail("Internal error in the runtime", (int)ErrCode::RUNTIME_ERROR); }
+            task->finish();
         });
         task->thread.detach();
         { std::lock_guard<std::mutex> lock(g_async_mutex);
@@ -740,6 +760,8 @@ void register_http_builtins(VM& vm) {
     // and only fires for 404 (other error statuses keep their handler output).
     vm.register_native("HTTP.SERVER.ON_NOTFOUND", [handler_name](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::mutex> lock(g_server_mutex);
+        if (g_server)
+            throw std::runtime_error("HTTP.SERVER.ON_NOTFOUND: the server is running; register handlers before HTTP.SERVER.START");
         g_notfound_handler = handler_name(args[0]);
         return Value::make_none();
     });
@@ -747,6 +769,8 @@ void register_http_builtins(VM& vm) {
     vm.register_native("HTTP.SERVER.START", [&vm](const std::vector<Value>& args) -> Value {
         if (args.empty())
             throw std::runtime_error("HTTP.SERVER.START: port required");
+        if (vm.runs_task)
+            throw std::runtime_error("HTTP.SERVER.START: cannot run in an ASYNC FUNC, as the server outlives the task; start it in the program");
         // A port outside 0..65535 answers FALSE; NET.ERROR$ names the range
         // in a build with sockets.
         double port_number = args[0].to_double();
@@ -770,13 +794,9 @@ void register_http_builtins(VM& vm) {
         std::lock_guard<std::mutex> lock(g_server_mutex);
         if (g_server) throw std::runtime_error("Server already running");
 
-        // Pin g_server_vm to the VM that actually started the server.
-        // register_http_builtins() runs once per workspace VM and clobbers
-        // g_server_vm each time, so by the time the user calls START from
-        // (say) WS1, the global still points at WS4 - and POST handlers
-        // would look up the user's FUNC on the wrong VM ("Undefined
-        // function: MCP_POST"). Re-binding here makes ON_POST/ON_GET
-        // resolve against the workspace that owns the handler functions.
+        // The handlers run on the VM that started the server, the one that
+        // holds their FUNCs, also when several workspace VMs or task VMs
+        // carry the HTTP builtins.
         g_server_vm = &vm;
 
         g_server = std::make_unique<httplib::Server>();
@@ -860,12 +880,12 @@ void register_http_builtins(VM& vm) {
 
         // Custom 404: render unmatched routes through the jdBasic handler.
         if (!g_notfound_handler.empty()) {
-            g_server->set_error_handler([](const httplib::Request& req, httplib::Response& res) {
+            g_server->set_error_handler([notfound = g_notfound_handler](const httplib::Request& req, httplib::Response& res) {
                 if (res.status != 404) return;  // only customize not-found
                 try {
                     ExecHold vm_lock(g_server_vm->exec_lock);
                     Value req_map = request_to_map(req);
-                    Value result = g_server_vm->call_function(g_notfound_handler, {req_map});
+                    Value result = g_server_vm->call_function(notfound, {req_map});
                     if (!apply_rich_response(result, res)) {
                         res.set_content(result.to_string(), "text/html");
                         res.status = 404;

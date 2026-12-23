@@ -1,0 +1,290 @@
+' A NET or SQL handle the program and an ASYNC FUNC share stays valid for
+' the call that uses it: a close in the other thread ends a waiting NET
+' call with an error naming the handle, and an SQL call in flight finishes
+' before the database closes, after which the handle is invalid. While the
+' HTTP server runs, HTTP.SERVER.ON_NOTFOUND raises as ON_GET does, in the
+' program and in a task. Interpreted, CLS, INKEY$ and WAITKEY$ refuse in a
+' task. Checks that only one backend runs count a failure only, so both
+' backends print the same RESULTS line.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckInterpreted(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC ClosedWhileWaiting(said AS STRING, fn AS STRING, sock AS INTEGER) AS BOOLEAN
+    RETURN INSTR(said, fn + ": socket " + STR$(sock) + " was closed while the call waited") >= 0
+ENDFUNC
+
+ASYNC FUNC WaitDatagram(sock AS INTEGER, wait_ms AS INTEGER) AS STRING
+    TRY
+        DIM got AS VARIANT = NET.RECVFROM(sock, wait_ms)
+        IF TYPEOF(got) = "NONE" THEN RETURN "timeout"
+        RETURN "data:" + got{"data"}
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC WaitBytes(sock AS INTEGER, wait_ms AS INTEGER) AS STRING
+    TRY
+        RETURN "data:" + NET.RECV$(sock, 100, wait_ms)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC WaitAccept(sock AS INTEGER, wait_ms AS INTEGER) AS STRING
+    TRY
+        RETURN "accepted:" + STR$(NET.ACCEPT(sock, wait_ms))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC CloseSocketLater(sock AS INTEGER, after_ms AS INTEGER) AS BOOLEAN
+    SLEEP after_ms
+    RETURN NET.CLOSE(sock)
+ENDFUNC
+
+' The program waits for a line on sock; the error text when it raises.
+FUNC WaitLine(sock AS INTEGER, wait_ms AS INTEGER) AS STRING
+    TRY
+        RETURN "line:" + NET.RECVLINE$(sock, wait_ms)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+SUB CheckProgramWaitEndsOnTaskClose(sock AS INTEGER)
+    DIM closer AS VARIANT = CloseSocketLater(sock, 300)
+    DIM started AS DOUBLE = TICK()
+    DIM said$ AS STRING = WaitLine(sock, 10000)
+    DIM took AS DOUBLE = TICK() - started
+    DIM closed AS BOOLEAN = AWAIT closer
+    Check(closed, "a task closes the socket the program waits on")
+    Check(ClosedWhileWaiting(said$, "NET.RECVLINE$", sock), "NET.RECVLINE$ in a FUNC ends with an error when a task closes the socket, got " + said$)
+    Check(took < 5000, "NET.RECVLINE$ ends soon after the close, took " + STR$(took) + " ms")
+ENDSUB
+
+' A task that queries until the handle goes away; the error text then.
+ASYNC FUNC QueryUntilClosed(db AS INTEGER) AS STRING
+    DIM rounds AS INTEGER = 0
+    DO WHILE rounds < 100000
+        TRY
+            DIM rows AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM t a, t b")
+            IF rows[0][0] <> 10000 THEN RETURN "wrong count " + STR$(rows[0][0])
+        CATCH
+            RETURN ERRMSG$
+        ENDTRY
+        rounds = rounds + 1
+    LOOP
+    RETURN "never closed"
+ENDFUNC
+
+ASYNC FUNC CloseDbLater(db AS INTEGER, after_ms AS INTEGER) AS BOOLEAN
+    SLEEP after_ms
+    RETURN SQL.CLOSE(db)
+ENDFUNC
+
+FUNC OpenFilledDb() AS INTEGER
+    DIM db AS INTEGER = SQL.OPEN(":memory:")
+    DIM made AS INTEGER = SQL.EXEC(db, "CREATE TABLE t(n INTEGER)")
+    DIM filled AS INTEGER = SQL.EXEC(db, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100) INSERT INTO t SELECT x FROM c")
+    RETURN db
+ENDFUNC
+
+FUNC Missing(req AS MAP) AS STRING
+    RETURN "missing"
+ENDFUNC
+
+FUNC Other(req AS MAP) AS STRING
+    RETURN "other"
+ENDFUNC
+
+FUNC NotFoundError() AS STRING
+    TRY
+        HTTP.SERVER.ON_NOTFOUND(Other@)
+        RETURN ""
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC NotFoundErrorInTask() AS STRING
+    RETURN NotFoundError()
+ENDFUNC
+
+ASYNC FUNC ClearInTask() AS STRING
+    TRY
+        CLS
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC KeyInTask() AS STRING
+    TRY
+        DIM k$ AS STRING = INKEY$()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC WaitKeyInTask() AS STRING
+    TRY
+        DIM k$ AS STRING = WAITKEY$()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM said$ AS STRING
+DIM started AS DOUBLE
+DIM took AS DOUBLE
+
+' NET: a task waits on a handle the program closes
+IF OS.FEATURE("NET") THEN
+    DIM udp AS INTEGER = NET.UDP(0, "127.0.0.1")
+    Check(udp > 0, "the program opens a loopback UDP socket")
+    DIM w1 AS VARIANT = WaitDatagram(udp, 10000)
+    SLEEP 300
+    started = TICK()
+    Check(NET.CLOSE(udp), "the program closes the socket a task waits on")
+    said$ = AWAIT w1
+    took = TICK() - started
+    Check(ClosedWhileWaiting(said$, "NET.RECVFROM", udp), "NET.RECVFROM in a task ends with an error when the program closes the socket, got " + said$)
+    Check(took < 5000, "the task ends soon after the close, took " + STR$(took) + " ms")
+    Check(NOT NET.ALIVE(udp), "the closed UDP handle is not alive")
+    Check(NOT NET.CLOSE(udp), "closing the handle again answers FALSE")
+
+    DIM listener AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+    Check(listener > 0, "the program listens on loopback")
+    DIM port AS INTEGER = NET.PORT(listener)
+    DIM client AS INTEGER = NET.CONNECT("127.0.0.1", port, 2000)
+    Check(client > 0, "the program connects to its listener")
+    DIM server_side AS INTEGER = NET.ACCEPT(listener, 2000)
+    Check(server_side > 0, "the listener accepts the connection")
+
+    DIM w2 AS VARIANT = WaitBytes(server_side, 10000)
+    SLEEP 300
+    ' a second receive on the handle keeps its own timeout while the task waits
+    started = TICK()
+    said$ = NET.RECV$(server_side, 100, 200)
+    took = TICK() - started
+    Check(said$ = "", "NET.RECV$ in the program while a task receives answers empty text on timeout, got " + said$)
+    Check(took < 3000, "the program's NET.RECV$ keeps its 200 ms timeout, took " + STR$(took) + " ms")
+    Check(NET.CLOSE(server_side), "the program closes the connection a task reads")
+    said$ = AWAIT w2
+    Check(ClosedWhileWaiting(said$, "NET.RECV$", server_side), "NET.RECV$ in a task ends with an error when the program closes the socket, got " + said$)
+
+    Check(NET.CLOSE(client), "the program closes the other end")
+
+    ' the program waits on a handle a task closes, while its peer stays open
+    DIM client2 AS INTEGER = NET.CONNECT("127.0.0.1", port, 2000)
+    DIM server_side2 AS INTEGER = NET.ACCEPT(listener, 2000)
+    Check(client2 > 0 ANDALSO server_side2 > 0, "a second connection is open")
+    CheckProgramWaitEndsOnTaskClose(client2)
+    Check(NOT NET.ALIVE(client2), "the handle a task closed is not alive for the program")
+    Check(NET.CLOSE(server_side2), "the program closes the second connection's other end")
+
+    DIM w3 AS VARIANT = WaitAccept(listener, 10000)
+    SLEEP 300
+    Check(NET.CLOSE(listener), "the program closes the listener a task accepts on")
+    said$ = AWAIT w3
+    Check(ClosedWhileWaiting(said$, "NET.ACCEPT", listener), "NET.ACCEPT in a task ends with an error when the program closes the listener, got " + said$)
+
+    ' a wait that nobody closes still times out as before
+    DIM quiet AS INTEGER = NET.UDP(0, "127.0.0.1")
+    DIM w4 AS VARIANT = WaitDatagram(quiet, 120)
+    said$ = AWAIT w4
+    Check(said$ = "timeout", "NET.RECVFROM in a task times out without a close, got " + said$)
+    Check(NET.CLOSE(quiet), "the program closes the quiet socket")
+ENDIF
+
+' SQL: the program closes a database a task queries, and the other way round
+IF OS.FEATURE("SQLITE") THEN
+    DIM db1 AS INTEGER = OpenFilledDb()
+    Check(db1 > 0, "the program opens a database in memory")
+    DIM q1 AS VARIANT = QueryUntilClosed(db1)
+    SLEEP 100
+    Check(SQL.CLOSE(db1), "the program closes the database a task queries")
+    said$ = AWAIT q1
+    Check(INSTR(said$, "SQL: invalid handle") >= 0, "the task's next query after the close raises invalid handle, got " + said$)
+    Check(NOT SQL.CLOSE(db1), "closing the database again answers FALSE")
+
+    DIM db2 AS INTEGER = OpenFilledDb()
+    DIM c2 AS VARIANT = CloseDbLater(db2, 100)
+    DIM program_said$ AS STRING = "never closed"
+    DIM rounds AS INTEGER = 0
+    DO WHILE rounds < 100000 ANDALSO program_said$ = "never closed"
+        TRY
+            DIM rows AS ARRAY = SQL.TABLE(db2, "SELECT COUNT(*) FROM t a, t b")
+            IF rows[0][0] <> 10000 THEN program_said$ = "wrong count " + STR$(rows[0][0])
+        CATCH
+            program_said$ = ERRMSG$
+        ENDTRY
+        rounds = rounds + 1
+    LOOP
+    DIM closed2 AS BOOLEAN = AWAIT c2
+    Check(closed2, "a task closes the database the program queries")
+    Check(INSTR(program_said$, "SQL: invalid handle") >= 0, "the program's next query after the close raises invalid handle, got " + program_said$)
+
+    DIM bad AS INTEGER = SQL.OPEN("no_such_dir_1826/inner/x.db")
+    Check(bad = 0, "opening a database in a folder that does not exist answers 0")
+    Check(LEN(SQL.ERRMSG$(0)) > 0, "SQL.ERRMSG$(0) explains the failed open, got " + SQL.ERRMSG$(0))
+ENDIF
+
+' HTTP: ON_NOTFOUND raises while the server runs, in the program and in a task
+IF OS.FEATURE("HTTP") THEN
+    HTTP.SERVER.ON_GET("/here", Other@)
+    HTTP.SERVER.ON_NOTFOUND(Missing@)
+    DIM up AS BOOLEAN = HTTP.SERVER.START(18826, "127.0.0.1")
+    Check(up, "the server starts on loopback")
+    IF up THEN
+        said$ = NotFoundError()
+        Check(INSTR(said$, "HTTP.SERVER.ON_NOTFOUND") >= 0 ANDALSO INSTR(said$, "running") >= 0, "ON_NOTFOUND in a FUNC raises while the server runs, got " + said$)
+        DIM n1 AS VARIANT = NotFoundErrorInTask()
+        said$ = AWAIT n1
+        Check(INSTR(said$, "HTTP.SERVER.ON_NOTFOUND") >= 0 ANDALSO INSTR(said$, "running") >= 0, "ON_NOTFOUND in a task raises while the server runs, got " + said$)
+        DIM resp AS MAP = HTTP.REQUEST("GET", "http://127.0.0.1:18826/nowhere")
+        Check(resp{"status"} = 404 ANDALSO resp{"body"} = "missing", "the handler registered before START still answers 404, got " + STR$(resp{"status"}) + " " + resp{"body"})
+        HTTP.SERVER.STOP
+        said$ = NotFoundError()
+        Check(said$ = "", "ON_NOTFOUND after STOP does not raise, got " + said$)
+    ENDIF
+ENDIF
+
+' The keyboard and the screen belong to the program's thread
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM k1 AS VARIANT = ClearInTask()
+    said$ = AWAIT k1
+    CheckInterpreted(INSTR(said$, "CLS: cannot be called in an ASYNC FUNC") >= 0, "CLS in an ASYNC FUNC refuses, got " + said$)
+    DIM k2 AS VARIANT = KeyInTask()
+    said$ = AWAIT k2
+    CheckInterpreted(INSTR(said$, "INKEY$: cannot be called in an ASYNC FUNC") >= 0, "INKEY$ in an ASYNC FUNC refuses, got " + said$)
+    DIM k3 AS VARIANT = WaitKeyInTask()
+    said$ = AWAIT k3
+    CheckInterpreted(INSTR(said$, "WAITKEY$: cannot be called in an ASYNC FUNC") >= 0, "WAITKEY$ in an ASYNC FUNC refuses, got " + said$)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

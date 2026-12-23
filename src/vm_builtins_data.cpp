@@ -191,18 +191,33 @@ void VM::register_data_builtins() {
     // string" everywhere else in the language, and this one answers a map or an
     // array, so the plain name is the honest one; the $ form stays for the code
     // that already uses it.
-    // Reads objects, arrays and scalars. JSON.PARSE reads leniently: what is
-    // missing or left over in the text is passed over. With object_only the
-    // text must be one complete JSON object and nothing else, and whatever
-    // breaks that is an error that names the text and the place.
+    // Reads one complete JSON value with white space around it and nothing
+    // else; whatever breaks that is an error that names the place. JSON.PARSE
+    // reads any value and names the place as offset, line and column. With
+    // object_only (MAP.FROM) the value must be an object, and the error names
+    // the text and the offset.
     auto json_read = [](const std::string& s, bool object_only) -> Value {
         size_t p = 0;
-        auto not_an_object = [&](const std::string& what, size_t at) {
-            size_t cut = std::min<size_t>(s.size(), 40);
-            while (cut < s.size() && cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;
+        auto fail = [&](const std::string& what, size_t at) {
+            if (object_only) {
+                size_t cut = std::min<size_t>(s.size(), 40);
+                while (cut < s.size() && cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;
+                throw jdError(ErrCode::RUNTIME_ERROR,
+                    "MAP.FROM: \"" + s.substr(0, cut) + (cut < s.size() ? "..." : "") +
+                    "\" is not a JSON object: " + what + " at offset " + std::to_string(at));
+            }
+            // Lines are counted from 1 at each line feed; the column counts
+            // characters (UTF-8 sequences) from 1 at the start of the line;
+            // a leading byte order mark is not counted.
+            size_t line = 1, column = 1;
+            size_t i = s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+            for (; i < at && i < s.size(); i++) {
+                if (s[i] == '\n') { line++; column = 1; }
+                else if (((unsigned char)s[i] & 0xC0) != 0x80) column++;
+            }
             throw jdError(ErrCode::RUNTIME_ERROR,
-                "MAP.FROM: \"" + s.substr(0, cut) + (cut < s.size() ? "..." : "") +
-                "\" is not a JSON object: " + what + " at offset " + std::to_string(at));
+                "JSON.PARSE: " + what + " at offset " + std::to_string(at) +
+                " (line " + std::to_string(line) + ", column " + std::to_string(column) + ")");
         };
         // A minus, digits without a leading zero, then an optional fraction
         // and an optional exponent.
@@ -258,8 +273,7 @@ void VM::register_data_builtins() {
                             // \uXXXX to UTF-8. A high surrogate followed by a
                             // \u low surrogate joins into one code point. An
                             // escape without four hex digits stays in the text
-                            // as written and parsing goes on after the 'u':
-                            // JSON.PARSE is lenient and never throws.
+                            // as written and parsing goes on after the 'u'.
                             auto hex4 = [&](size_t at, unsigned int& out) -> bool {
                                 if (at + 4 > s.size()) return false;
                                 unsigned int v = 0;
@@ -298,7 +312,7 @@ void VM::register_data_builtins() {
                 p++;
             }
             if (p < s.size()) p++;
-            else if (object_only) not_an_object("a string without its closing quote", p);
+            else fail("a string without its closing quote", p);
             return r;
         };
 
@@ -307,10 +321,7 @@ void VM::register_data_builtins() {
                 throw jdError(ErrCode::RUNTIME_ERROR,
                               "JSON.PARSE: the document nests too deeply");
             skip_ws();
-            if (p >= s.size()) {
-                if (object_only) not_an_object("the text ends where a value is expected", p);
-                return Value::make_none();
-            }
+            if (p >= s.size()) fail("the text ends where a value is expected", p);
             char c = s[p];
             if (c == '"') return Value::make_string(parse_string());
             if (c == '{') {
@@ -319,22 +330,19 @@ void VM::register_data_builtins() {
                 auto* o = m.as_object();
                 skip_ws();
                 if (p < s.size() && s[p] == '}') { p++; return m; }
-                while (p < s.size()) {
+                while (true) {
                     skip_ws();
-                    if (s[p] != '"') {
-                        if (object_only) not_an_object("a key in quotes expected", p);
-                        break;
-                    }
+                    if (p >= s.size()) break;
+                    if (s[p] != '"') fail("a key in quotes expected", p);
                     std::string key = parse_string();
                     skip_ws();
                     if (p < s.size() && s[p] == ':') p++;
-                    else if (object_only) not_an_object("':' expected after the key", p);
+                    else fail("':' expected after the key", p);
                     o->set(key, parse_value());
                     skip_ws(); if (p < s.size() && s[p] == ',') p++; else break;
                 }
-                skip_ws();
                 if (p < s.size() && s[p] == '}') p++;
-                else if (object_only) not_an_object("',' or '}' expected", p);
+                else fail("',' or '}' expected", p);
                 return m;
             }
             if (c == '[') {
@@ -342,37 +350,41 @@ void VM::register_data_builtins() {
                 Value a = Value::make_array();
                 skip_ws();
                 if (p < s.size() && s[p] == ']') { p++; return a; }
-                while (p < s.size()) {
+                while (true) {
+                    skip_ws();
+                    if (p >= s.size()) break;
                     a.as_array()->elements.push_back(parse_value());
                     skip_ws(); if (p < s.size() && s[p] == ',') p++; else break;
                 }
-                skip_ws();
                 if (p < s.size() && s[p] == ']') p++;
-                else if (object_only) not_an_object("',' or ']' expected", p);
+                else fail("',' or ']' expected", p);
                 return a;
             }
-            if (object_only && (c == 't' || c == 'f' || c == 'n')) {
+            if (c == 't' || c == 'f' || c == 'n') {
                 const char* word = c == 't' ? "true" : c == 'f' ? "false" : "null";
-                if (s.compare(p, strlen(word), word) != 0) not_an_object("a value expected", p);
+                if (s.compare(p, strlen(word), word) != 0) fail("a value expected", p);
+                p += strlen(word);
+                if (c == 't') return Value::make_bool(true);
+                if (c == 'f') return Value::make_bool(false);
+                return Value::make_none();
             }
-            if (c == 't') { p += 4; return Value::make_bool(true); }
-            if (c == 'f') { p += 5; return Value::make_bool(false); }
-            if (c == 'n') { p += 4; return Value::make_none(); }
             // Number
             size_t start = p; bool is_f = false;
             if (p < s.size() && s[p] == '-') p++;
-            while (p < s.size() && (std::isdigit(s[p]) || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) {
+            while (p < s.size() && (std::isdigit((unsigned char)s[p]) || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) {
                 if (s[p] == '.' || s[p] == 'e' || s[p] == 'E') is_f = true;
                 p++;
             }
             std::string ns = s.substr(start, p - start);
-            if (object_only && !json_number(ns)) not_an_object("a value expected", start);
             if (ns.empty() || ns == "-") {
-                throw jdError(ErrCode::RUNTIME_ERROR,
-                    "JSON.PARSE$: unexpected character '" +
-                    std::string(1, s[start]) + "' at offset " +
-                    std::to_string(start));
+                if (object_only) fail("a value expected", start);
+                size_t len = 1;
+                unsigned char lead = (unsigned char)s[start];
+                if (lead >= 0xF0) len = 4; else if (lead >= 0xE0) len = 3; else if (lead >= 0xC0) len = 2;
+                fail("unexpected character '" + s.substr(start, len) + "'", start);
             }
+            if (!json_number(ns))
+                fail(object_only ? std::string("a value expected") : "bad number '" + ns + "'", start);
             try {
                 if (!is_f) {
                     // A whole number beyond 64 bits is read as a double.
@@ -388,20 +400,18 @@ void VM::register_data_builtins() {
                 if (end == ns.c_str() || std::isinf(d) || (d == 0.0 && nonzero))
                     throw std::out_of_range(ns);
                 return Value::make_f64(d);
-            } catch (const std::exception&) {
-                throw jdError(ErrCode::RUNTIME_ERROR,
-                    "JSON.PARSE$: bad number '" + ns + "' at offset " +
-                    std::to_string(start));
-            }
+            } catch (const std::exception&) {}
+            fail("bad number '" + ns + "'", start);
+            return Value::make_none();
         };
 
-        if (!object_only) return parse_value();
         skip_ws();
-        if (p >= s.size() || s[p] != '{') not_an_object("'{' expected", p);
-        Value object = parse_value();
+        if (object_only && (p >= s.size() || s[p] != '{')) fail("'{' expected", p);
+        Value value = parse_value();
         skip_ws();
-        if (p < s.size()) not_an_object("text after the closing '}'", p);
-        return object;
+        if (p < s.size())
+            fail(object_only ? "text after the closing '}'" : "text after the value", p);
+        return value;
     };
     auto json_parse = [json_read](const std::vector<Value>& args) -> Value {
         return json_read(args[0].as_string()->data, false);

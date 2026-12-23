@@ -947,6 +947,28 @@ SUB Depths()
     Check(LensOn() ANDALSO InBetween(60, 100) <= 2, "perspective, aperture 4: the stripe at the distance focus keeps a hard edge")
     Check(InBetween(4, 40) >= 4 ANDALSO InBetween(105, 158) >= 4, "perspective, aperture 4: the stripes at 8 and at 2 get a soft edge")
     Check(Part(8, 80, 0) <= 2 ANDALSO Part(36, 80, 0) <= 2 ANDALSO Part(111, 80, 0) <= 2 ANDALSO Part(152, 80, 0) <= 2, "perspective: 7 pixels outside the edges of the blurred stripes the picture is pure background, the disc is at most 3.2 pixels")
+
+    ' A wall at the focus and a blurred stripe before it, moved by a pixel at a
+    ' time: the blur runs onto the wall wherever the stripe's edges lie. The
+    ' lens looks for blurred surfaces in tiles of 5 pixels here.
+    world = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": SCENE.CREATE("basic", {"color": [0, 0, 100]}), "position": [0, 0, 1]}))
+    DIM slider AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": SCENE.CREATE("basic"), "position": [0, 0, 3]})
+    SCENE.ADD(world, slider)
+    SCENE.SET(eye, "focus", 4)
+    SCENE.SET(eye, "aperture", 100)
+    DIM move AS INTEGER
+    DIM spilled AS INTEGER = 0
+    FOR move = 0 TO 4
+        SCENE.SET(slider, "position", [move * 0.0125, 0, 3])
+        Shot(world, eye, 160, 160)
+        IF Part(66 + move, 80, 0) > 8 ANDALSO Part(93 + move, 80, 0) > 8 ANDALSO Part(60 + move, 80, 0) = 0 ANDALSO Part(99 + move, 80, 0) = 0 THEN
+            spilled = spilled + 1
+        ELSE
+            PRINT "  moved by "; move; ": red 2 pixels outside the edges "; Part(66 + move, 80, 0); " "; Part(93 + move, 80, 0)
+        ENDIF
+    NEXT move
+    NumCheck(spilled, 5, "a blurred stripe spreads onto a sharp wall behind it at each of 5 places a pixel apart")
 ENDSUB
 
 ' ---- depth of field and see-through meshes ----

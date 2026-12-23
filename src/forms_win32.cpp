@@ -4492,7 +4492,7 @@ int load_jdform(const std::string& path, int mdi_parent) {
 // ── Registration ────────────────────────────────────────────────
 
 void register_forms_builtins(VM& vm) {
-    g_vm = &vm;
+    if (!vm.runs_task) g_vm = &vm;
 
     // FORM.CREATE(title$, width, height, [name$]) -> handle
     vm.register_native("FORM.CREATE", 3, 4, [](const std::vector<Value>& args) -> Value {

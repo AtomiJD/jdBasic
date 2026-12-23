@@ -1,0 +1,134 @@
+' CHAN.CLOSE of a channel that FILE.STREAM_TAIL or FILE.STREAM_LINES writes
+' into closes the file before it returns, so a KILL right after it deletes
+' the file, also on Windows, where an open file cannot be deleted.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' content uses "/" for the line feed that ends each line.
+FUNC NewFile$(content AS STRING) AS STRING
+    DIM path AS STRING = MKTEMP$("stream_close") + ".lines"
+    TXTWRITER path, REPLACE$(content, "/", CHR$(10))
+    RETURN path
+ENDFUNC
+
+' The error text of KILL, "" when it deleted the file.
+FUNC KillError$(path AS STRING) AS STRING
+    TRY
+        KILL path
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+SUB ExpectKilled(path AS STRING, label AS STRING)
+    DIM why AS STRING = KillError$(path)
+    Check(why = "", label + ": KILL right after CHAN.CLOSE deletes the file [" + why + "]")
+    Check(NOT FILE.EXISTS(path), label + ": the file is gone")
+ENDSUB
+
+SUB WaitLen(ch AS INTEGER, held AS INTEGER)
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 200
+        IF CHAN.LEN(ch) >= held THEN EXITFOR
+        SLEEP 10
+    NEXT i
+ENDSUB
+
+' STREAM_TAIL that has read the whole file and polls for more
+DIM tailFile AS STRING = NewFile$("one/two/three/")
+DIM ch AS INTEGER = CHAN.OPEN(8)
+FILE.STREAM_TAIL tailFile, ch
+WaitLen(ch, 3)
+Check(CHAN.LEN(ch) = 3, "tail: three lines arrive")
+CHAN.CLOSE ch
+ExpectKilled(tailFile, "tail")
+
+' STREAM_LINES whose producer waits on a full "block" channel
+DIM linesFile AS STRING = NewFile$("a/b/c/d/e/f/g/h/")
+ch = CHAN.OPEN(1)
+FILE.STREAM_LINES linesFile, ch
+WaitLen(ch, 1)
+SLEEP 100
+Check(NOT CHAN.IS_CLOSED(ch), "lines into a full block channel: the producer waits")
+CHAN.CLOSE ch
+ExpectKilled(linesFile, "lines, producer waiting on a full channel")
+
+' STREAM_LINES into a dropping channel, closed while it still reads
+DIM ringFile AS STRING = NewFile$("1/2/3/4/5/6/")
+ch = CHAN.OPEN(2, "ring")
+FILE.STREAM_LINES ringFile, ch
+CHAN.CLOSE ch
+ExpectKilled(ringFile, "lines into a ring channel")
+
+' two streams into one channel: one close releases both files
+DIM firstFile AS STRING = NewFile$("x/")
+DIM secondFile AS STRING = NewFile$("y/")
+ch = CHAN.OPEN(8)
+FILE.STREAM_TAIL firstFile, ch
+FILE.STREAM_TAIL secondFile, ch
+WaitLen(ch, 2)
+CHAN.CLOSE ch
+ExpectKilled(firstFile, "two tails into one channel, the first")
+ExpectKilled(secondFile, "two tails into one channel, the second")
+
+' a channel closed before the stream starts leaves the file free
+DIM lateFile AS STRING = NewFile$("late/")
+ch = CHAN.OPEN(4)
+CHAN.CLOSE ch
+FILE.STREAM_TAIL lateFile, ch
+ExpectKilled(lateFile, "tail into a channel closed before")
+
+' the channel handle STREAM_TAIL answers, closed inside the expression
+DIM exprFile AS STRING = NewFile$("e1/e2/")
+CHAN.CLOSE FILE.STREAM_TAIL(exprFile, CHAN.OPEN(4))
+ExpectKilled(exprFile, "tail closed through the handle it answers")
+
+' path and channel passed to a SUB, closed and deleted there
+SUB TailAndKill(path AS STRING, own AS INTEGER)
+    FILE.STREAM_TAIL path, own
+    WaitLen(own, 1)
+    CHAN.CLOSE own
+    ExpectKilled(path, "inside a SUB")
+ENDSUB
+
+TailAndKill(NewFile$("s1/s2/"), CHAN.OPEN(4))
+
+' inside a FUNC with its own channel, the answer is the KILL error text
+FUNC LinesThenKill$(path AS STRING) AS STRING
+    DIM own AS INTEGER = CHAN.OPEN(1)
+    FILE.STREAM_LINES path, own
+    WaitLen(own, 1)
+    CHAN.CLOSE own
+    RETURN KillError$(path)
+ENDFUNC
+
+DIM funcFile AS STRING = NewFile$("f1/f2/f3/")
+DIM funcWhy AS STRING = LinesThenKill$(funcFile)
+Check(funcWhy = "", "inside a FUNC: KILL right after CHAN.CLOSE deletes the file [" + funcWhy + "]")
+Check(NOT FILE.EXISTS(funcFile), "inside a FUNC: the file is gone")
+
+' a closed stream can no longer write into its channel
+DIM quietFile AS STRING = NewFile$("q1/")
+ch = CHAN.OPEN(8)
+FILE.STREAM_TAIL quietFile, ch
+WaitLen(ch, 1)
+CHAN.CLOSE ch
+DIM firstLine AS STRING = CHAN.RECV(ch)
+Check(firstLine = "q1", "the line sent before the close is still received [" + firstLine + "]")
+Check(CHAN.IS_EOF(CHAN.RECV(ch)), "then the closed channel answers EOF")
+ExpectKilled(quietFile, "after draining")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

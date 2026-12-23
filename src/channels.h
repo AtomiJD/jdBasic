@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 // jdBasic Channel - bounded MP/MC queue.
 //
@@ -23,6 +24,14 @@
 // - chosen so we don't need a new ValueType, see CHAN.IS_EOF).
 
 enum class ChanPolicy : uint8_t { Block, Latest, Ring };
+
+// One CHAN.SELECT that waits: it is registered on each of its channels, and
+// a value put into one of them or a close sets `fired` and wakes it.
+struct ChanSelectWaiter {
+    std::mutex              mtx;
+    std::condition_variable cv;
+    bool                    fired = false;
+};
 
 struct Channel {
     std::mutex                mtx;
@@ -47,6 +56,8 @@ struct Channel {
     // but the assertion is useful in debug builds).
     int                       waiting_send = 0;
     int                       waiting_recv = 0;
+    // The CHAN.SELECTs waiting on this channel, guarded by mtx.
+    std::vector<std::shared_ptr<ChanSelectWaiter>> selectors;
 };
 
 // Registry - i64 handle → Channel. Process-global so cross-VM lookup works.
@@ -71,6 +82,10 @@ void                     chan_unregister(int64_t handle);
 
 // Close + wake every waiter. Idempotent.
 void chan_close(Channel& ch);
+
+// Wakes every CHAN.SELECT waiting on the channel. The caller holds ch.mtx
+// and calls it after a value went into the buffer.
+void chan_wake_selectors(Channel& ch);
 
 // VM teardown: close every still-registered channel so threads that are
 // parked on SEND/RECV come unstuck. Called from VM::~VM (best effort -

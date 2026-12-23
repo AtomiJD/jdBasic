@@ -3,6 +3,7 @@
 #include "vm_internal.h"
 #include "jdb_path.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -72,13 +73,11 @@ void VM::register_async_builtins() {
           auto it = g_async_tasks.find(task_id);
           if (it == g_async_tasks.end()) throw std::runtime_error("Invalid async task ID: " + std::to_string(task_id));
           task = it->second; }
-        // Busy-wait with small sleep to stay responsive; an HTTP handler may
-        // run on this VM meanwhile.
+        // The wait lets go of the VM, as an HTTP handler may run on it
+        // meanwhile, and ends when the task finishes.
         {
             ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
-            while (!task->done) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            task->wait();
         }
         return collect_task(task_id, task);
     });
@@ -101,7 +100,11 @@ void VM::register_async_builtins() {
           auto it = g_async_tasks.find(task_id);
           if (it == g_async_tasks.end()) throw std::runtime_error("Invalid task ID");
           task = it->second; }
-        while (!task->done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // Waits like AWAIT: the VM is let go, so an HTTP handler can run.
+        {
+            ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
+            task->wait();
+        }
         return collect_task(task_id, task);
     });
 #endif
@@ -169,6 +172,7 @@ void VM::register_async_builtins() {
             }
             ch->buffer.push_back(std::move(v));
             ch->cv_recv.notify_one();
+            chan_wake_selectors(*ch);
             return Value::make_none();
         }
         if (ch->capacity == 0) {
@@ -177,6 +181,7 @@ void VM::register_async_builtins() {
             ++ch->waiting_send;
             ch->buffer.push_back(std::move(v));
             ch->cv_recv.notify_one();
+            chan_wake_selectors(*ch);
             // Wait for the receiver to drain our slot or the channel to close.
             ch->cv_send.wait(lock, [&]() {
                 return ch->buffer.empty() || ch->closed.load();
@@ -202,6 +207,7 @@ void VM::register_async_builtins() {
         }
         ch->buffer.push_back(std::move(v));
         ch->cv_recv.notify_one();
+        chan_wake_selectors(*ch);
         return Value::make_none();
     });
 
@@ -303,15 +309,39 @@ void VM::register_async_builtins() {
         int64_t timeout_ms = args.size() >= 2 ? args[1].to_int() : -1;
         auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::milliseconds(timeout_ms < 0 ? 0 : timeout_ms);
+        // The select registers a waiter on every channel it looks at, under
+        // that channel's lock, so a value or a close that comes after the
+        // look wakes it; the waiter leaves every channel before the answer.
+        auto waiter = std::make_shared<ChanSelectWaiter>();
+        struct Leave {
+            std::vector<std::shared_ptr<Channel>>& chans;
+            std::shared_ptr<ChanSelectWaiter>& waiter;
+            ~Leave() {
+                for (auto& ch : chans) {
+                    std::lock_guard<std::mutex> lock(ch->mtx);
+                    auto& list = ch->selectors;
+                    list.erase(std::remove(list.begin(), list.end(), waiter), list.end());
+                }
+            }
+        } leave{chans, waiter};
+        // An HTTP handler may run on this VM while the select waits.
+        ExecYield wait(g_active_vm ? &g_active_vm->exec_lock : nullptr);
         for (;;) {
+            { std::lock_guard<std::mutex> lock(waiter->mtx);
+              waiter->fired = false; }
             for (size_t i = 0; i < chans.size(); i++) {
                 std::lock_guard<std::mutex> lock(chans[i]->mtx);
                 if (!chans[i]->buffer.empty() || chans[i]->closed.load())
                     return Value::make_i64((int64_t)i);
+                auto& list = chans[i]->selectors;
+                if (std::find(list.begin(), list.end(), waiter) == list.end())
+                    list.push_back(waiter);
             }
             if (timeout_ms >= 0 && std::chrono::steady_clock::now() >= deadline)
                 return Value::make_i64(-1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::unique_lock<std::mutex> lock(waiter->mtx);
+            if (timeout_ms < 0) waiter->cv.wait(lock, [&] { return waiter->fired; });
+            else waiter->cv.wait_until(lock, deadline, [&] { return waiter->fired; });
         }
     });
 
@@ -446,6 +476,18 @@ void VM::register_async_builtins() {
             throw std::runtime_error(std::string(who) + ": cannot open '" + path + "'");
         auto ch = chan_lookup(ch_handle);
         if (!ch) return; // gone already
+        // Closing the channel closes the file before CHAN.CLOSE returns, so
+        // the program can delete or rewrite it right after. The hook joins
+        // any close action the channel already has.
+        {
+            std::lock_guard<std::mutex> lock(ch->mtx);
+            if (ch->closed.load()) return;
+            auto before = std::move(ch->on_close);
+            ch->on_close = [before, fh]() {
+                if (before) before();
+                file_close(*fh);
+            };
+        }
         int64_t f_handle = file_register(fh);
         std::thread([ch, fh, f_handle]() {
             // We can't use file_readline() here because its poll loop
@@ -483,6 +525,7 @@ void VM::register_async_builtins() {
                         }
                         ch->buffer.push_back(Value::make_string(line));
                         ch->cv_recv.notify_one();
+                        chan_wake_selectors(*ch);
                         continue;
                     }
                     ch->cv_send.wait(lock, [&]() {
@@ -493,6 +536,7 @@ void VM::register_async_builtins() {
                     if (ch->closed.load()) break;
                     ch->buffer.push_back(Value::make_string(line));
                     ch->cv_recv.notify_one();
+                    chan_wake_selectors(*ch);
                     if (ch->capacity == 0) {
                         ch->cv_send.wait(lock, [&]() {
                             return ch->buffer.empty() || ch->closed.load();

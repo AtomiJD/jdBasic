@@ -7,6 +7,7 @@
 #include <set>
 #include <unordered_set>
 #include <functional>
+#include <mutex>
 #include <filesystem>
 #include "lexer.h"
 #include "parser.h"
@@ -388,6 +389,13 @@ static char** g_argv = nullptr;
 static std::unordered_map<std::string, std::string> g_help_topics;
 static void load_help_file();
 
+// The help file is read once, by the first HELP call on any thread: an
+// ASYNC FUNC and the program may ask at the same time.
+static void ensure_help_loaded() {
+    static std::once_flag once;
+    std::call_once(once, load_help_file);
+}
+
 // Run source with a fresh VM (for file execution)
 static int run_source(const std::string& source, bool show_timing) {
     auto t0 = std::chrono::high_resolution_clock::now();
@@ -522,6 +530,8 @@ std::string recompile_on_vm(VM& vm, const std::string& source) {
 }
 
 static void setup_dynamic_code(VM& vm) {
+    vm.setup_builtins = setup_dynamic_code;
+
     // EXECUTE: compile and run a string of code
     vm.on_execute = [](VM& v, const std::string& code) {
         run_on_vm(v, code + "\n");
@@ -608,8 +618,13 @@ static void setup_dynamic_code(VM& vm) {
             return globals[it->second];
         return Value::make_none();
     };
+    // A builtin registered between ++ and -- of thread_bound_depth belongs to
+    // the program's thread (a window, the console screen, a device, a COM
+    // apartment, the Python interpreter); an ASYNC FUNC refuses it.
 #ifdef COM
+    ++vm.thread_bound_depth;
     register_com_builtins(vm);
+    --vm.thread_bound_depth;
 #endif
 #ifdef HTTP
     register_http_builtins(vm);
@@ -622,6 +637,7 @@ static void setup_dynamic_code(VM& vm) {
 #ifdef USE_SERIAL
     register_serial_builtins(vm);
 #endif
+    ++vm.thread_bound_depth;
 #ifdef GFX
     register_graphics_builtins(vm);
 #endif
@@ -646,6 +662,7 @@ static void setup_dynamic_code(VM& vm) {
     register_audiofx_builtins(vm);
     register_midi_builtins(vm);
     register_audioio_builtins(vm);
+    --vm.thread_bound_depth;
     register_ffi_builtins(vm);
     register_ai_builtins(vm);
     register_numerics_builtins(vm);
@@ -655,12 +672,14 @@ static void setup_dynamic_code(VM& vm) {
 #ifdef JDB_USE_UIA
     register_uia_builtins(vm);
 #endif
+    ++vm.thread_bound_depth;
     register_python_builtins(vm);
+    --vm.thread_bound_depth;
     register_llm_builtins(vm);
 
     // HELP (available in both file and console mode)
     vm.register_native("HELP", [&vm](const std::vector<Value>& args) -> Value {
-        if (g_help_topics.empty()) load_help_file();
+        ensure_help_loaded();
         if (args.empty() || args[0].type == ValueType::NONE ||
             (args[0].type == ValueType::STRING && args[0].as_string()->data.empty())) {
             std::vector<std::string> sorted;
@@ -689,11 +708,20 @@ static void setup_dynamic_code(VM& vm) {
     });
     vm.register_native("HELP$", [](const std::vector<Value>& args) -> Value {
         (void)args;
-        if (g_help_topics.empty()) load_help_file();
+        ensure_help_loaded();
         Value r = Value::make_array();
         for (auto& [k, v] : g_help_topics)
             r.as_array()->elements.push_back(Value::make_string(k));
         return r;
+    });
+}
+
+static void register_os_args(VM& vm, const std::vector<std::string>& words) {
+    Value args_arr = Value::make_array();
+    for (const auto& w : words)
+        args_arr.as_array()->elements.push_back(Value::make_string(w));
+    vm.register_native("OS.ARGS", [args_arr](const std::vector<Value>& a) -> Value {
+        (void)a; return args_arr;
     });
 }
 
@@ -702,12 +730,15 @@ static void set_os_args(VM& vm, int argc, char* argv[]) {
     // is dropped - scripts only care about flags + filename + their own
     // args. This matches old jdBasic and lets cowsay.jdb's `Args[0] =
     // "--verbose"` check work as expected.
-    Value args_arr = Value::make_array();
-    for (int i = 1; i < argc; i++)
-        args_arr.as_array()->elements.push_back(Value::make_string(argv[i]));
-    vm.register_native("OS.ARGS", [args_arr](const std::vector<Value>& a) -> Value {
-        (void)a; return args_arr;
-    });
+    std::vector<std::string> words;
+    for (int i = 1; i < argc; i++) words.push_back(argv[i]);
+    register_os_args(vm, words);
+    // An ASYNC FUNC sees the same OS.ARGS, in an array of its own.
+    auto base = vm.setup_builtins;
+    vm.setup_builtins = [base, words](VM& task_vm) {
+        if (base) base(task_vm);
+        register_os_args(task_vm, words);
+    };
 }
 
 // ── Workspace save/load ──────────────────────────────────────
@@ -898,7 +929,13 @@ void load_workspace(VM& vm, std::string& program_buffer, const std::string& name
         in.close();
         std::string json_str = buf.str();
 
-        Value parsed = vm.call_function("JSON.PARSE$", { Value::make_string(json_str) });
+        Value parsed;
+        try {
+            parsed = vm.call_function("JSON.PARSE$", { Value::make_string(json_str) });
+        } catch (const std::exception& e) {
+            std::cerr << "Error: invalid workspace JSON in " << filename << ": " << e.what() << std::endl;
+            return;
+        }
         if (parsed.type != ValueType::OBJECT || !parsed.as_object()) {
             std::cerr << "Error: invalid workspace JSON in " << filename << std::endl;
             return;
@@ -2075,7 +2112,7 @@ int main(int argc, char* argv[]) {
         if (a == "--dump-help") {
             // Per-symbol help for editor hover + signature help. One line each:
             // NAME<TAB>SYNTAX<TAB>DESCRIPTION, parsed from help.txt's topics.
-            if (g_help_topics.empty()) load_help_file();
+            ensure_help_loaded();
             auto trim = [](std::string s) {
                 size_t a2 = s.find_first_not_of(" \t\r\n");
                 size_t b2 = s.find_last_not_of(" \t\r\n");
@@ -2921,10 +2958,6 @@ static int line_in_message(const std::string& msg) {
 // SQLite handle, ...) survives across run / REPL calls - like the desktop REPL.
 static VM* g_wasm_vm = nullptr;
 
-#ifdef OPENGL
-void gl_shutdown();   // opengl.cpp
-#endif
-
 // True while a run is on the stack, also while it has given the thread away.
 static bool g_wasm_running = false;
 
@@ -2993,7 +3026,7 @@ void jdb_run(const char* src, int fresh) {
     if (g_wasm_break) sound_shutdown();
 #endif
 #ifdef OPENGL
-    gl_shutdown();
+    opengl_shutdown();
 #endif
     g_wasm_break = false;
     g_wasm_running = false;

@@ -436,10 +436,11 @@ int64_t jdb_err_code() {
     return g_err_code;
 }
 
-// User-visible err_code - falls back to the shadow so a catch body
-// sees the caught code even after the soft-clear has run.
+// User-visible ERR: 1 once an error was raised, as the interpreter sets it
+// in every CATCH; the error's own code (the shadow keeps it after the
+// soft-clear) stays internal, for the pass-on and the uncaught report.
 int64_t jdb_err_code_visible() {
-    return g_err_code ? g_err_code : g_last_code;
+    return (g_err_code || g_last_code) ? 1 : 0;
 }
 
 // Called when a THROW escapes all TRY handlers - mirrors the
@@ -787,8 +788,8 @@ double jdb_ceil(double x)      { return ceil(x); }
 double jdb_pow(double x, double y) { return pow(x, y); }
 int64_t jdb_int(double x)      { return (int64_t)x; }
 double jdb_val(const char* s)   { return jdb_num::parse_prefix(s); }
-double jdb_rnd(double ignored)  { (void)ignored; return (double)rand() / ((double)RAND_MAX + 1.0); }
-double jdb_random2(double lo, double hi) { return lo + (double)rand() / ((double)RAND_MAX + 1.0) * (hi - lo); }
+double jdb_rnd(double ignored)  { (void)ignored; return jdb_random::next_unit(); }
+double jdb_random2(double lo, double hi) { return lo + jdb_random::next_unit() * (hi - lo); }
 
 // Extended math
 double jdb_sinh(double x)      { return sinh(x); }
@@ -832,7 +833,10 @@ void jdb_sleep(int64_t ms) {
     jdrt_exec_yield_end(held);
 }
 
+// The C generator follows the seed too, for the particles, sound noise and
+// camera shake that draw from it.
 void jdb_randomseed(int64_t seed) {
+    jdb_random::seed(seed);
     srand((unsigned int)seed);
 }
 
@@ -3282,6 +3286,7 @@ int64_t jdb_array_all(JdbArray* arr);
 // whether the value is true, which a number that is not 0 and a text that
 // is not empty are. SUM of a map raises. Truth is answered as 1 or 0.
 //   op: 0 sum  1 product  2 mean  3 median  4 variance  5 stdev  6 any  7 all
+//       8 min  9 max
 double jdb_reduce_tagged(int64_t bits, int32_t tag, int32_t op) {
     auto of_array = [op](JdbArray* a) -> double {
         switch (op) {
@@ -3292,12 +3297,14 @@ double jdb_reduce_tagged(int64_t bits, int32_t tag, int32_t op) {
             case 4: return jdb_array_variance(a);
             case 5: return jdb_stdev(a);
             case 6: return jdb_array_any(a) ? 1.0 : 0.0;
+            case 8: return jdb_array_min(a);
+            case 9: return jdb_array_max(a);
             default: return jdb_array_all(a) ? 1.0 : 0.0;
         }
     };
     auto of_leaf = [op](double x, bool truth) -> double {
-        if (op >= 6) return truth ? 1.0 : 0.0;
-        if (op >= 4) return 0.0;
+        if (op == 6 || op == 7) return truth ? 1.0 : 0.0;
+        if (op == 4 || op == 5) return 0.0;
         return x;
     };
     auto of_map = [&]() -> double {
@@ -5913,6 +5920,18 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
         }
     }
     e->owns_cells = 1;
+}
+
+// As jdb_rc_take_cells, for an answer one of whose cells holds `handed`, a
+// text made for the call that built it: once every text cell is the array's
+// own copy, the text goes. An array that takes no copies keeps it.
+extern "C" void jdb_rc_take_cells_handed(int64_t bits, char* handed) {
+    if (!handed) { jdb_rc_take_cells(bits); return; }
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || e->owns_cells) return;
+    jdb_rc_take_cells(bits);
+    jdb_str_drop(handed);
 }
 
 // A RETURN says how the receiver of its array may take the texts in it:
@@ -8759,25 +8778,45 @@ static JdbArray* regex_findall_impl(const char* pattern, const char* text) {
     return arr;
 }
 
+// A regex error names the builtin the program called, once, as the
+// interpreter's dispatch names any builtin's error.
+template <class F, class G>
+static auto regex_guard(const char* name, F&& body, G&& fail) -> decltype(body()) {
+    try {
+        GuardDepth open;
+        return body();
+    } catch (const std::bad_alloc&) {
+        jdb_report_exception();
+    } catch (const std::exception& e) {
+        std::string msg = e.what();
+        std::string prefix = std::string(name) + ": ";
+        if (msg.compare(0, prefix.size(), prefix) != 0) msg = prefix + msg;
+        jdb_err_set(msg.c_str(), 1);
+    } catch (...) {
+        jdb_report_exception();
+    }
+    return fail();
+}
+
 extern "C" {
 int64_t jdb_regex_match(const char* pattern, const char* text) {
-    return jdb_guard([&]() -> int64_t {
+    return regex_guard("REGEX.MATCH", [&]() -> int64_t {
         return jdb_regex::search(text_in(pattern).str(), text_in(text).str()) ? 1 : 0;
     }, [] { return 0; });
 }
 char* jdb_regex_replace(const char* pattern, const char* text, const char* replacement) {
-    return jdb_guard([&]() -> char* {
+    return regex_guard("REGEX.REPLACE$", [&]() -> char* {
         return text_out(jdb_regex::replace(text_in(pattern).str(), text_in(text).str(), text_in(replacement).str()));
     }, [] { return _strdup(""); });
 }
 // The legacy REGEX_REPLACE$ takes the text first.
 char* jdb_regex_replace_text_first(const char* text, const char* pattern, const char* replacement) {
-    return jdb_guard([&]() -> char* {
-        return jdb_regex_replace(pattern, text, replacement);
+    return regex_guard("REGEX_REPLACE$", [&]() -> char* {
+        return text_out(jdb_regex::replace(text_in(pattern).str(), text_in(text).str(), text_in(replacement).str()));
     }, [] { return _strdup(""); });
 }
 JdbArray* jdb_regex_findall(const char* pattern, const char* text) {
-    return jdb_guard([&] { return regex_findall_impl(pattern, text); }, [] { return jdb_array_new(0); });
+    return regex_guard("REGEX.FINDALL", [&] { return regex_findall_impl(pattern, text); }, [] { return jdb_array_new(0); });
 }
 
 // ── SHA-256 ─────────────────────────────────────────────────

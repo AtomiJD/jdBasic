@@ -1,0 +1,74 @@
+' ERR is 1 in a CATCH for every error, on both backends: an error a builtin
+' of the runtime raises, a division by zero, an index out of bounds, THROW,
+' and the error of a failed ASYNC FUNC that AWAIT raises again.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+ASYNC FUNC Fails() AS INTEGER
+    THROW "task failed"
+    RETURN 0
+ENDFUNC
+
+FUNC ErrOfRandomBytes() AS INTEGER
+    DIM code AS INTEGER = -1
+    TRY
+        DIM s$ AS STRING = CODEC.RANDOMBYTES$(-1)
+    CATCH
+        code = ERR
+    ENDTRY
+    RETURN code
+ENDFUNC
+
+DIM code AS INTEGER = -1
+
+Check(ErrOfRandomBytes() = 1, "CODEC.RANDOMBYTES$(-1) in a FUNC gives ERR 1")
+
+code = -1
+TRY
+    DIM zero AS INTEGER = 0
+    DIM q AS DOUBLE = 1 / zero
+CATCH
+    code = ERR
+ENDTRY
+Check(code = 1, "a division by zero gives ERR 1: " + STR$(code))
+
+code = -1
+TRY
+    DIM arr AS ARRAY = [1, 2, 3]
+    DIM v AS DOUBLE = arr[7]
+CATCH
+    code = ERR
+ENDTRY
+Check(code = 1, "an index out of bounds gives ERR 1: " + STR$(code))
+
+code = -1
+TRY
+    THROW "own"
+CATCH
+    code = ERR
+ENDTRY
+Check(code = 1, "THROW gives ERR 1: " + STR$(code))
+
+code = -1
+TRY
+    DIM t AS VARIANT = Fails()
+    DIM r AS INTEGER = AWAIT t
+CATCH
+    code = ERR
+ENDTRY
+Check(code = 1, "AWAIT of a failed task gives ERR 1: " + STR$(code))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

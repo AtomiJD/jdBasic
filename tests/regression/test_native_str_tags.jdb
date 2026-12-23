@@ -58,9 +58,9 @@ DIM good AS VARIANT = JSON.PARSE("{" + CHR$(34) + "rate" + CHR$(34) + ": 44100}"
 CHECK("a parsed map is an OBJECT", TYPEOF(good), "OBJECT")
 CHECK("  its field survives", STR$(good{"rate"}), "44100")
 
-' Input the parser cannot even start on yields NONE rather than throwing.
-DIM bad AS VARIANT = JSON.PARSE("not json at all")
-CHECK("a failed parse is NONE", TYPEOF(bad), "NONE")
+' A JSON null parses to NONE.
+DIM bad AS VARIANT = JSON.PARSE("null")
+CHECK("a parsed null is NONE", TYPEOF(bad), "NONE")
 
 DIM guard AS INTEGER = 0
 IF TYPEOF(bad) = "NONE" THEN guard = 1

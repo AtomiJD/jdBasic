@@ -1,0 +1,180 @@
+' An ASYNC FUNC has the builtins of the program that starts it: DET and
+' NET.* on both backends, OS.ARGS too, called directly, through a FUNC,
+' through a module function and from a task that another task starts. A
+' socket a task opens stays open for the program after AWAIT. Interpreted,
+' HTTP.SERVER.START and the builtins of a window, such as MOUSEX, refuse to
+' run in an ASYNC FUNC. Checks that only one backend runs count a failure
+' only, so both backends print the same RESULTS line.
+OPTION "EXPLICIT"
+
+IMPORT ASYNC_BUILTINS_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckInterpreted(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC DetPlusOne(m AS ARRAY) AS DOUBLE
+    RETURN DET(m) + 1
+ENDFUNC
+
+ASYNC FUNC DetFixed() AS DOUBLE
+    RETURN DET([[1, 2], [3, 4]])
+ENDFUNC
+
+ASYNC FUNC DetOf(m AS ARRAY) AS DOUBLE
+    RETURN DET(m)
+ENDFUNC
+
+ASYNC FUNC DetThroughFunc(m AS ARRAY) AS DOUBLE
+    RETURN DetPlusOne(m)
+ENDFUNC
+
+ASYNC FUNC DetThroughModule(m AS ARRAY) AS DOUBLE
+    RETURN ASYNC_BUILTINS_MOD.DET_OF(m)
+ENDFUNC
+
+ASYNC FUNC DetNested(m AS ARRAY) AS DOUBLE
+    DIM inner AS VARIANT = DetOf(m)
+    DIM d AS DOUBLE = AWAIT inner
+    RETURN d * 10
+ENDFUNC
+
+ASYNC FUNC OpenUdp() AS INTEGER
+    RETURN NET.UDP(0, "127.0.0.1")
+ENDFUNC
+
+ASYNC FUNC OpenUdpThroughModule() AS INTEGER
+    RETURN ASYNC_BUILTINS_MOD.LOOPBACK_UDP()
+ENDFUNC
+
+ASYNC FUNC SendDatagram(port AS INTEGER, text$ AS STRING) AS INTEGER
+    DIM sock AS INTEGER = NET.UDP(0, "127.0.0.1")
+    IF sock = 0 THEN RETURN -2
+    DIM sent AS INTEGER = NET.SENDTO(sock, "127.0.0.1", port, text$)
+    DIM closed AS BOOLEAN = NET.CLOSE(sock)
+    RETURN sent
+ENDFUNC
+
+ASYNC FUNC ArgCount() AS INTEGER
+    RETURN LEN(OS.ARGS())
+ENDFUNC
+
+ASYNC FUNC StartServer() AS STRING
+    TRY
+        DIM started AS BOOLEAN = HTTP.SERVER.START(0, "127.0.0.1")
+        RETURN "started"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ReadMouse() AS STRING
+    TRY
+        DIM x AS DOUBLE = MOUSEX()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+SUB CheckAwaitedDet(m AS ARRAY, expected AS DOUBLE, label AS STRING)
+    DIM t AS VARIANT = DetOf(m)
+    DIM d AS DOUBLE = AWAIT t
+    Check(ABS(d - expected) < 0.000001, label + ", got " + STR$(d))
+ENDSUB
+
+FUNC AwaitedDet(m AS ARRAY) AS DOUBLE
+    DIM t AS VARIANT = DetOf(m)
+    RETURN AWAIT t
+ENDFUNC
+
+' DET in an ASYNC FUNC
+DIM m2 AS ARRAY = [[1, 2], [3, 4]]
+DIM m3 AS ARRAY = [[2, 0, 0], [0, 3, 0], [0, 0, 4]]
+DIM t1 AS VARIANT = DetFixed()
+DIM d1 AS DOUBLE = AWAIT t1
+Check(ABS(d1 + 2) < 0.000001, "DET of a literal in an ASYNC FUNC is -2, got " + STR$(d1))
+DIM t2 AS VARIANT = DetOf(m3)
+Check(ABS(AWAIT t2 - 24) < 0.000001, "DET of a parameter in an ASYNC FUNC, awaited in an expression, is 24")
+DIM t3 AS VARIANT = DetThroughFunc(m2)
+DIM d3 AS DOUBLE = AWAIT t3
+Check(ABS(d3 + 1) < 0.000001, "DET in a FUNC an ASYNC FUNC calls is -2, plus 1 is -1, got " + STR$(d3))
+DIM t4 AS VARIANT = DetThroughModule(m3)
+DIM d4 AS DOUBLE = AWAIT t4
+Check(ABS(d4 - 24) < 0.000001, "DET in a module FUNC an ASYNC FUNC calls is 24, got " + STR$(d4))
+DIM t5 AS VARIANT = DetNested(m2)
+DIM d5 AS DOUBLE = AWAIT t5
+Check(ABS(d5 + 20) < 0.000001, "DET in a task another task starts is -2, times 10 is -20, got " + STR$(d5))
+CheckAwaitedDet(m3, 24, "DET in an ASYNC FUNC awaited in a SUB is 24")
+Check(ABS(AwaitedDet(m2) + 2) < 0.000001, "DET in an ASYNC FUNC awaited in a FUNC is -2")
+DIM tasks AS ARRAY = [DetOf(m2), DetOf(m3), DetOf(m2)]
+DIM total AS DOUBLE = 0
+FOR i = 0 TO LEN(tasks) - 1
+    total = total + AWAIT tasks[i]
+NEXT i
+Check(ABS(total - 20) < 0.000001, "three tasks with DET at once add up to 20, got " + STR$(total))
+
+' NET.* in an ASYNC FUNC
+IF OS.FEATURE("NET") THEN
+    DIM u1 AS VARIANT = OpenUdp()
+    DIM sock1 AS INTEGER = AWAIT u1
+    Check(sock1 > 0, "NET.UDP in an ASYNC FUNC opens a socket, got " + STR$(sock1))
+    Check(NET.PORT(sock1) > 0, "the socket a task opened has a port after AWAIT")
+    Check(NET.CLOSE(sock1), "the program closes the socket a task opened")
+    DIM u2 AS VARIANT = OpenUdpThroughModule()
+    DIM sock2 AS INTEGER = AWAIT u2
+    Check(sock2 > 0, "NET.UDP in a module FUNC an ASYNC FUNC calls opens a socket, got " + STR$(sock2))
+    Check(NET.CLOSE(sock2), "the program closes the socket a module FUNC in a task opened")
+
+    DIM rx AS INTEGER = NET.UDP(0, "127.0.0.1")
+    Check(rx > 0, "the program opens a loopback UDP socket")
+    DIM rx_port AS INTEGER = NET.PORT(rx)
+    DIM s1 AS VARIANT = SendDatagram(rx_port, "from the task")
+    DIM sent AS INTEGER = AWAIT s1
+    Check(sent = 13, "NET.SENDTO in an ASYNC FUNC sends 13 bytes, got " + STR$(sent))
+    DIM reply AS VARIANT = NET.RECVFROM(rx, 2000)
+    Check(TYPEOF(reply) <> "NONE", "the program receives the datagram the task sent")
+    IF TYPEOF(reply) <> "NONE" THEN
+        Check(reply{"data"} = "from the task", "the datagram reads from the task, got " + reply{"data"})
+    ENDIF
+    Check(NET.CLOSE(rx), "the program closes its socket")
+ENDIF
+
+' OS.ARGS in an ASYNC FUNC
+DIM a1 AS VARIANT = ArgCount()
+DIM task_args AS INTEGER = AWAIT a1
+Check(task_args = LEN(OS.ARGS()), "OS.ARGS in an ASYNC FUNC has as many words as in the program, got " + STR$(task_args))
+
+' Interpreted, the server would call its handlers on the task's VM after
+' the task ended, so START refuses before it opens a port.
+IF OS.FEATURE("INTERPRETER") ANDALSO OS.FEATURE("HTTP") THEN
+    DIM h1 AS VARIANT = StartServer()
+    DIM said$ AS STRING = AWAIT h1
+    CheckInterpreted(INSTR(said$, "HTTP.SERVER.START: cannot run in an ASYNC FUNC") >= 0, "HTTP.SERVER.START in an ASYNC FUNC refuses, got " + said$)
+ENDIF
+
+' A window belongs to the program's thread: a builtin of GFX refuses in a
+' task, before it touches the window.
+IF OS.FEATURE("INTERPRETER") ANDALSO OS.FEATURE("GFX") THEN
+    DIM m1 AS VARIANT = ReadMouse()
+    DIM mouse_said$ AS STRING = AWAIT m1
+    CheckInterpreted(INSTR(mouse_said$, "MOUSEX: cannot be called in an ASYNC FUNC") >= 0, "MOUSEX in an ASYNC FUNC refuses, got " + mouse_said$)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

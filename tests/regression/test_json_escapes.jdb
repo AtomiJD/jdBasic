@@ -1,7 +1,6 @@
 ' JSON.PARSE string escapes: a \u without four hex digits stays in the text
 ' as written (no NUL, nothing swallowed), a surrogate pair becomes one 4-byte
-' UTF-8 character, and the parser stays lenient - it never throws on broken
-' input.
+' UTF-8 character, and a document cut short raises an error with its place.
 
 DIM failed AS INTEGER = 0
 DIM q$ AS STRING = CHR$(34)
@@ -52,8 +51,13 @@ Check(got$ = "it's", "unknown escape keeps the character: [" + got$ + "]")
 got$ = Field$("tab" + bs$ + "tend")
 Check(Bytes$(MID$(got$, 3, 1)) = "9", "\t is a tab")
 
-DIM cut AS MAP = JSON.PARSE("{" + q$ + "a" + q$ + ": ")
-Check(LEN(MAP.KEYS(cut)) = 1, "a cut document still parses to one key")
+DIM cutSaid$ AS STRING = ""
+TRY
+    DIM cut AS MAP = JSON.PARSE("{" + q$ + "a" + q$ + ": ")
+CATCH
+    cutSaid$ = ERRMSG$
+ENDTRY
+Check(cutSaid$ = "JSON.PARSE: the text ends where a value is expected at offset 6 (line 1, column 7)", "a cut document raises: [" + cutSaid$ + "]")
 
 IF failed > 0 THEN END 1
 PRINT "OK"

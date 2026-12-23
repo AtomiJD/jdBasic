@@ -1,0 +1,88 @@
+' A value piped into a variable that holds a LAMBDA USE(...) calls that
+' lambda with its captures, in the program, in a FUNC and a SUB through a
+' parameter and in a module FUNC. An array on the left still goes in value
+' by value, into a plain lambda, a FUNC name and a capturing lambda alike.
+OPTION "EXPLICIT"
+IMPORT TEST_1784_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM seen AS DOUBLE = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Dbl(n AS DOUBLE) AS DOUBLE
+    RETURN n * 2
+ENDFUNC
+
+FUNC Kind$(v AS VARIANT) AS STRING
+    RETURN TYPEOF(v)
+ENDFUNC
+
+FUNC Piped(fn AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN v |> fn
+ENDFUNC
+
+FUNC PipedRows(fn AS VARIANT, a AS ARRAY) AS ARRAY
+    RETURN a |> fn
+ENDFUNC
+
+FUNC PipedLocal(v AS DOUBLE) AS DOUBLE
+    DIM lift AS DOUBLE = 100
+    DIM addStep AS VARIANT = LAMBDA USE(lift) n -> n + lift
+    RETURN v |> addStep
+ENDFUNC
+
+SUB Remember(fn AS VARIANT, v AS DOUBLE)
+    seen = v |> fn
+ENDSUB
+
+DIM k AS DOUBLE = 7
+DIM addK AS VARIANT = LAMBDA USE(k) n -> n + k
+DIM m AS DOUBLE = 3
+DIM scaled AS VARIANT = LAMBDA USE(k, m) n -> n * m + k
+DIM plain AS VARIANT = LAMBDA n -> n * 10
+DIM dblRef AS VARIANT = Dbl@
+
+Check(Piped(addK, 1) = 8, "a capturing lambda through a FUNC parameter")
+Check(Piped(scaled, 2) = 13, "a lambda with two captures through a FUNC parameter")
+Check(Piped(plain, 2) = 20, "a plain lambda through a FUNC parameter")
+Check(Piped(dblRef, 4) = 8, "a FUNC reference through a FUNC parameter")
+
+DIM direct AS DOUBLE = 5 |> addK
+Check(direct = 12, "a capturing lambda in a global")
+Check((5 |> addK) + 1 = 13, "a capturing lambda inside an expression")
+Check(PipedLocal(1) = 101, "a capturing lambda in a FUNC's local")
+
+Remember(addK, 10)
+Check(seen = 17, "a capturing lambda through a SUB parameter")
+
+Check(TEST_1784_MOD.PipeVia(addK, 2) = 9, "a capturing lambda through a module FUNC's parameter")
+Check(TEST_1784_MOD.PipeVia(plain, 3) = 30, "a plain lambda through a module FUNC's parameter")
+
+DIM r1 AS ARRAY = [1, 2, 3] |> addK
+Check(JOIN(STR$(r1), ",") = "8,9,10", "an array piped into a capturing lambda goes in value by value")
+DIM r2 AS ARRAY = [1, 2, 3] |> (LAMBDA x -> x * 10)
+Check(JOIN(STR$(r2), ",") = "10,20,30", "an array piped into a lambda goes in value by value")
+DIM r3 AS ARRAY = [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)
+Check(r3[1][0] = 4 AND r3[1][1] = 5, "a matrix piped into a lambda keeps its rows")
+DIM r4 AS ARRAY = [1, 2, 3] |> Dbl
+Check(JOIN(STR$(r4), ",") = "2,4,6", "an array piped into a FUNC name goes in value by value")
+Check(([1, 2, 3] |> SUM(?)) = 6, "an array piped into a call with ? goes in whole")
+DIM r5 AS ARRAY = PipedRows(addK, [[1, 2], [3, 4]])
+Check(r5[0][0] = 8 AND r5[0][1] = 9 AND r5[1][1] = 11, "a matrix piped into a capturing lambda through a FUNC parameter keeps its rows")
+DIM r6 AS ARRAY = TEST_1784_MOD.PipeRows(scaled, [1, 2])
+Check(JOIN(STR$(r6), ",") = "10,13", "an array piped into a capturing lambda through a module FUNC's parameter")
+
+DIM kind_of_piped AS VARIANT = addK |> Kind$
+Check(TYPEOF(kind_of_piped) = "STRING", "a capturing lambda piped as the value goes in whole, got " + TYPEOF(kind_of_piped))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

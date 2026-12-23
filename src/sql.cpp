@@ -19,6 +19,7 @@
 #include "sql.h"
 #include "sqlite3.h"
 
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -26,16 +27,41 @@
 
 namespace {
 
-std::mutex g_mx;
-std::unordered_map<int64_t, sqlite3*> g_dbs;
-int64_t g_next_handle = 1;
-std::string g_open_error;  // failures that have no live handle yet
+// A connection lives as long as a call uses it: the table and every call
+// that looked it up hold a reference, so SQL.CLOSE in one thread cannot
+// close it under a query another thread steps. It closes when the last
+// reference goes.
+struct Conn {
+    sqlite3* db = nullptr;
+    explicit Conn(sqlite3* d) : db(d) {}
+    Conn(const Conn&) = delete;
+    Conn& operator=(const Conn&) = delete;
+    ~Conn() { sqlite3_close_v2(db); }
+};
+using ConnRef = std::shared_ptr<Conn>;
 
-sqlite3* db_for(int64_t h) {
+std::mutex g_mx;
+std::unordered_map<int64_t, ConnRef> g_dbs;
+int64_t g_next_handle = 1;
+std::string g_open_error;  // failures that have no live handle yet; under g_mx
+
+ConnRef db_for(int64_t h) {
     std::lock_guard<std::mutex> lk(g_mx);
     auto it = g_dbs.find(h);
     return it == g_dbs.end() ? nullptr : it->second;
 }
+
+// Holds the connection's own mutex for one call, so a statement, its error
+// message and the change count belong to that call when two threads share
+// the handle. The amalgamation is built with its default SQLITE_THREADSAFE=1
+// (serialized), where the mutex is recursive and sqlite takes it itself too.
+struct DbLock {
+    sqlite3_mutex* mx;
+    explicit DbLock(sqlite3* db) : mx(sqlite3_db_mutex(db)) { sqlite3_mutex_enter(mx); }
+    ~DbLock() { sqlite3_mutex_leave(mx); }
+    DbLock(const DbLock&) = delete;
+    DbLock& operator=(const DbLock&) = delete;
+};
 
 Value column_value(sqlite3_stmt* st, int c) {
     switch (sqlite3_column_type(st, c)) {
@@ -54,9 +80,14 @@ Value column_value(sqlite3_stmt* st, int c) {
     }
 }
 
-sqlite3_stmt* prepare_or_throw(int64_t h, const std::string& sql) {
-    sqlite3* db = db_for(h);
-    if (!db) throw std::runtime_error("SQL: invalid handle " + std::to_string(h));
+ConnRef conn_or_throw(int64_t h) {
+    ConnRef c = db_for(h);
+    if (!c) throw std::runtime_error("SQL: invalid handle " + std::to_string(h));
+    return c;
+}
+
+// The caller holds the connection and its DbLock.
+sqlite3_stmt* prepare_or_throw(sqlite3* db, const std::string& sql) {
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) {
         std::string msg = sqlite3_errmsg(db);
@@ -71,7 +102,6 @@ sqlite3_stmt* prepare_or_throw(int64_t h, const std::string& sql) {
 // Closes what the last program left open; a handle number stays unused then.
 void sql_close_all() {
     std::lock_guard<std::mutex> lk(g_mx);
-    for (auto& entry : g_dbs) sqlite3_close_v2(entry.second);
     g_dbs.clear();
 }
 #endif
@@ -81,29 +111,39 @@ void register_sql_builtins(VM& vm) {
         std::string path = args[0].to_string();
         sqlite3* db = nullptr;
         if (sqlite3_open(path.c_str(), &db) != SQLITE_OK) {
-            g_open_error = db ? sqlite3_errmsg(db) : "cannot open database";
+            std::string msg = db ? sqlite3_errmsg(db) : "cannot open database";
             if (db) sqlite3_close(db);
+            std::lock_guard<std::mutex> lk(g_mx);
+            g_open_error = msg;
             return Value::make_i64(0);
         }
+        auto conn = std::make_shared<Conn>(db);
         std::lock_guard<std::mutex> lk(g_mx);
         int64_t h = g_next_handle++;
-        g_dbs[h] = db;
+        g_dbs[h] = std::move(conn);
         return Value::make_i64(h);
     });
 
+    // A call that uses the handle in another thread finishes; the connection
+    // closes when it lets go.
     vm.register_native("SQL.CLOSE", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t h = args[0].to_int();
-        std::lock_guard<std::mutex> lk(g_mx);
-        auto it = g_dbs.find(h);
-        if (it == g_dbs.end()) return Value::make_bool(false);
-        sqlite3_close(it->second);
-        g_dbs.erase(it);
+        ConnRef c;
+        {
+            std::lock_guard<std::mutex> lk(g_mx);
+            auto it = g_dbs.find(h);
+            if (it == g_dbs.end()) return Value::make_bool(false);
+            c = std::move(it->second);
+            g_dbs.erase(it);
+        }
         return Value::make_bool(true);
     });
 
     vm.register_native("SQL.EXEC", 2, 2, [](const std::vector<Value>& args) -> Value {
-        sqlite3* db = db_for(args[0].to_int());
-        if (!db) throw std::runtime_error("SQL: invalid handle");
+        ConnRef c = db_for(args[0].to_int());
+        if (!c) throw std::runtime_error("SQL: invalid handle");
+        sqlite3* db = c->db;
+        DbLock dl(db);
         std::string sql = args[1].to_string();
         char* err = nullptr;
         int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err);
@@ -114,16 +154,22 @@ void register_sql_builtins(VM& vm) {
 
     vm.register_native("SQL.ERRMSG$", 1, 1, [](const std::vector<Value>& args) -> Value {
         int64_t h = args[0].to_int();
-        sqlite3* db = db_for(h);
-        if (!db) return Value::make_string(g_open_error);
-        return Value::make_string(sqlite3_errmsg(db));
+        ConnRef c = db_for(h);
+        if (!c) {
+            std::lock_guard<std::mutex> lk(g_mx);
+            return Value::make_string(g_open_error);
+        }
+        DbLock dl(c->db);
+        return Value::make_string(sqlite3_errmsg(c->db));
     });
 
     // Row maps preserve column names per row - comfortable in the
     // interpreter, but maps can't cross the native bridge (codegen
     // rejects SQL.QUERY under -c; use SQL.TABLE + SQL.COLUMNS).
     vm.register_native("SQL.QUERY", 2, 2, [](const std::vector<Value>& args) -> Value {
-        sqlite3_stmt* st = prepare_or_throw(args[0].to_int(), args[1].to_string());
+        ConnRef c = conn_or_throw(args[0].to_int());
+        DbLock dl(c->db);
+        sqlite3_stmt* st = prepare_or_throw(c->db, args[1].to_string());
         Value rows = Value::make_array();
         auto* out = rows.as_array();
         int rc;
@@ -144,7 +190,9 @@ void register_sql_builtins(VM& vm) {
     });
 
     vm.register_native("SQL.TABLE", 2, 2, [](const std::vector<Value>& args) -> Value {
-        sqlite3_stmt* st = prepare_or_throw(args[0].to_int(), args[1].to_string());
+        ConnRef c = conn_or_throw(args[0].to_int());
+        DbLock dl(c->db);
+        sqlite3_stmt* st = prepare_or_throw(c->db, args[1].to_string());
         Value rows = Value::make_array();
         auto* out = rows.as_array();
         int rc;
@@ -164,7 +212,9 @@ void register_sql_builtins(VM& vm) {
     });
 
     vm.register_native("SQL.COLUMNS", 2, 2, [](const std::vector<Value>& args) -> Value {
-        sqlite3_stmt* st = prepare_or_throw(args[0].to_int(), args[1].to_string());
+        ConnRef c = conn_or_throw(args[0].to_int());
+        DbLock dl(c->db);
+        sqlite3_stmt* st = prepare_or_throw(c->db, args[1].to_string());
         Value names = Value::make_array();
         auto* out = names.as_array();
         int cols = sqlite3_column_count(st);

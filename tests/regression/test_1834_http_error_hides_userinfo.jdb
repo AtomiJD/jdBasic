@@ -1,0 +1,170 @@
+' A url with a user:password@ (or a token@) before the host is refused by
+' every client call, blocking and through AWAIT of the async calls, and the
+' error text shows neither the user nor the secret. An @ in the path is part
+' of the path. The calls go to a port on 127.0.0.1 nobody listens on.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+DIM dead_port AS INTEGER = NET.PORT(probe)
+NET.CLOSE(probe)
+DIM hostPort AS STRING = "127.0.0.1:" + STR$(dead_port)
+
+HTTP.SETTIMEOUT(1)
+
+' The call is refused and the error text holds neither secret.
+SUB ExpectRefused(msg AS STRING, label AS STRING)
+    Check(INSTR(msg, "user:password@ before the host is not supported") >= 0, label + " is refused [" + msg + "]")
+    Check(INSTR(msg, "HTTP.SETHEADER") >= 0, label + " names the way that works [" + msg + "]")
+    Check(INSTR(msg, "s3cret") < 0, label + " leaves the password out [" + msg + "]")
+    Check(INSTR(msg, "alice") < 0, label + " leaves the user out [" + msg + "]")
+ENDSUB
+
+DIM withPass AS STRING = "http://alice:s3cret@" + hostPort + "/x"
+DIM withToken AS STRING = "http://alice@" + hostPort + "/x?key=s3cret"
+DIM msg AS STRING
+
+' blocking calls
+msg = ""
+TRY
+    DIM body_a AS STRING = HTTP.GET$(withPass)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "GET$ with user:password@")
+
+msg = ""
+TRY
+    DIM body_b AS STRING = HTTP.GET$(withToken)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "GET$ with token@ and a query")
+
+msg = ""
+TRY
+    DIM body_c AS STRING = HTTP.POST$(withPass, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "POST$")
+
+msg = ""
+TRY
+    DIM body_d AS STRING = HTTP.PUT$(withPass, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "PUT$")
+
+msg = ""
+TRY
+    DIM body_e AS STRING = HTTP.DELETE$(withPass)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "DELETE$")
+
+msg = ""
+TRY
+    DIM body_r AS MAP = HTTP.REQUEST("PATCH", withPass, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "REQUEST")
+
+' async calls, the error raised again at AWAIT
+DIM task AS INTEGER
+msg = ""
+task = HTTP.GET_ASYNC(withPass)
+TRY
+    DIM body_f AS STRING = AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "AWAIT of GET_ASYNC")
+
+msg = ""
+task = HTTP.POST_ASYNC(withToken, "body", "text/plain")
+TRY
+    DIM body_g AS STRING = "answer: " + AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "AWAIT of POST_ASYNC in an expression")
+
+msg = ""
+task = HTTP.PUT_ASYNC(withPass, "body", "text/plain")
+TRY
+    DIM body_h AS STRING = THREAD.GETRESULT(task)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectRefused(msg, "THREAD.GETRESULT of PUT_ASYNC")
+
+' the URL built in a FUNC from parameters, the task awaited there
+FUNC Fetched$(user AS STRING, secret AS STRING, port AS STRING) AS STRING
+    DIM t AS INTEGER = HTTP.GET_ASYNC("http://" + user + ":" + secret + "@127.0.0.1:" + port + "/x")
+    TRY
+        DIM body AS STRING = AWAIT t
+        RETURN "ok " + body
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ExpectRefused(Fetched$("alice", "s3cret", STR$(dead_port)), "AWAIT in a FUNC")
+
+' the blocking call in a SUB, the URL passed as a parameter
+DIM subMsg AS STRING = ""
+SUB DeleteIn(url AS STRING)
+    TRY
+        DIM gone AS STRING = HTTP.DELETE$(url)
+    CATCH
+        subMsg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+DeleteIn(withToken)
+ExpectRefused(subMsg, "DELETE$ in a SUB")
+
+' an @ in the path is part of the path and stays
+msg = ""
+TRY
+    DIM body_p AS STRING = HTTP.GET$("http://" + hostPort + "/x/mail@example")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, hostPort + "/x/mail@example") >= 0, "an @ in the path stays [" + msg + "]")
+
+msg = ""
+task = HTTP.GET_ASYNC("http://" + hostPort + "/x/mail@example")
+TRY
+    DIM body_q AS STRING = AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "http://" + hostPort + "/x/mail@example") >= 0, "an @ in the path stays after AWAIT [" + msg + "]")
+
+' a URL without userinfo is shown as it is
+msg = ""
+TRY
+    DIM plain AS STRING = HTTP.GET$("http://" + hostPort + "/x")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(INSTR(msg, "HTTP GET failed: " + hostPort + "/x") >= 0, "a URL without userinfo is unchanged [" + msg + "]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

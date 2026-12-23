@@ -36,7 +36,9 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -57,15 +59,32 @@ const sock_t BAD_SOCK = -1;
 
 enum class Kind { Stream, Listener, Datagram };
 
+void close_fd(sock_t fd);
+
+// A socket lives as long as a call uses it: the table and every call that
+// looked it up hold a reference, so NET.CLOSE in one thread cannot free it
+// under a call that waits on it in another. The descriptor is closed when
+// the last reference goes; a waiting call sees closed and ends.
 struct Sock {
+    int64_t id = 0;
     sock_t fd = BAD_SOCK;
     Kind kind = Kind::Stream;
+    std::timed_mutex io;      // held by a receive call while it reads rx
     std::string rx;           // bytes received but not handed out yet
-    bool peer_closed = false;
+    std::atomic<bool> peer_closed{false};
+    std::atomic<bool> closed{false};  // NET.CLOSE took the handle away
+    Sock() = default;
+    Sock(const Sock&) = delete;
+    Sock& operator=(const Sock&) = delete;
+    ~Sock() {
+        if (fd != BAD_SOCK) close_fd(fd);
+    }
 };
 
+using SockRef = std::shared_ptr<Sock>;
+
 std::mutex g_socks_mu;
-std::unordered_map<int64_t, Sock> g_socks;
+std::unordered_map<int64_t, SockRef> g_socks;
 int64_t g_next_handle = 1;
 
 std::mutex g_error_mu;
@@ -222,19 +241,57 @@ int64_t remaining_ms(int64_t timeout_ms, steady::time_point start) {
     return std::max<int64_t>(0, timeout_ms - used);
 }
 
-int64_t add_sock(Sock s) {
+int64_t add_sock(sock_t fd, Kind kind) {
+    auto s = std::make_shared<Sock>();
+    s->fd = fd;
+    s->kind = kind;
     std::lock_guard<std::mutex> lock(g_socks_mu);
     int64_t id = g_next_handle++;
+    s->id = id;
     g_socks.emplace(id, std::move(s));
     return id;
 }
 
-Sock* get_sock(int64_t h, const char* fn) {
+SockRef get_sock(int64_t h, const char* fn) {
     std::lock_guard<std::mutex> lock(g_socks_mu);
     auto it = g_socks.find(h);
     if (it == g_socks.end())
         throw std::runtime_error(std::string(fn) + ": no open socket " + std::to_string(h));
-    return &it->second;
+    return it->second;
+}
+
+constexpr int64_t kWaitSliceMs = 50;
+
+void throw_if_closed(const Sock& s, const char* fn) {
+    if (s.closed)
+        throw std::runtime_error(std::string(fn) + ": socket " + std::to_string(s.id) +
+                                 " was closed while the call waited");
+}
+
+// wait_fd in slices, so a wait ends soon after NET.CLOSE of the handle in
+// another thread: that raises an error naming fn. 1 ready, 0 timeout, -1 error.
+int wait_open(const Sock& s, bool for_write, int64_t timeout_ms, const char* fn) {
+    auto start = steady::now();
+    for (;;) {
+        throw_if_closed(s, fn);
+        int64_t rem = remaining_ms(timeout_ms, start);
+        bool last = rem >= 0 && rem <= kWaitSliceMs;
+        int w = wait_fd(s.fd, for_write, last ? rem : kWaitSliceMs);
+        if (w != 0 || last) return w;
+    }
+}
+
+// Takes s.io for a receive call that started at start. While another
+// receive call holds it, the call keeps its own timeout and ends with the
+// close error as wait_open does. FALSE when the timeout passed first.
+bool lock_io(Sock& s, int64_t timeout_ms, steady::time_point start, const char* fn) {
+    for (;;) {
+        throw_if_closed(s, fn);
+        int64_t rem = remaining_ms(timeout_ms, start);
+        bool last = rem >= 0 && rem <= kWaitSliceMs;
+        if (s.io.try_lock_for(std::chrono::milliseconds(last ? rem : kWaitSliceMs))) return true;
+        if (last) return false;
+    }
 }
 
 void need_args(const std::vector<Value>& args, size_t n, const char* fn) {
@@ -299,9 +356,10 @@ int64_t addr_port(const sockaddr_storage& ss) {
 
 // Waits up to timeout_ms for bytes and appends what arrives to s->rx.
 // Answers false on timeout, error, or when the peer has closed.
-bool pull(Sock* s, int64_t timeout_ms) {
+// The caller holds s->io.
+bool pull(Sock* s, int64_t timeout_ms, const char* fn) {
     if (s->peer_closed) return false;
-    int w = wait_fd(s->fd, false, timeout_ms);
+    int w = wait_open(*s, false, timeout_ms, fn);
     if (w == 0) return false;
     if (w < 0) {
         s->peer_closed = true;
@@ -325,8 +383,8 @@ bool pull(Sock* s, int64_t timeout_ms) {
     return false;
 }
 
-Sock* stream_sock(const std::vector<Value>& args, const char* fn) {
-    Sock* s = get_sock(args[0].to_int(), fn);
+SockRef stream_sock(const std::vector<Value>& args, const char* fn) {
+    SockRef s = get_sock(args[0].to_int(), fn);
     if (s->kind != Kind::Stream)
         throw std::runtime_error(std::string(fn) + ": socket " + std::to_string(args[0].to_int()) +
                                  " is not a TCP connection");
@@ -418,9 +476,10 @@ sock_t bound_socket(const std::string& host, int64_t port, int socktype, const c
     return fd;
 }
 
+// A socket a call still waits on is closed when that call lets it go.
 void close_all() {
     std::lock_guard<std::mutex> lock(g_socks_mu);
-    for (auto& kv : g_socks) close_fd(kv.second.fd);
+    for (auto& kv : g_socks) kv.second->closed = true;
     g_socks.clear();
 }
 
@@ -481,10 +540,7 @@ void register_net_builtins(VM& vm) {
             }
             no_delay(fd);
             freeaddrinfo(res);
-            Sock s;
-            s.fd = fd;
-            s.kind = Kind::Stream;
-            return Value::make_i64(add_sock(std::move(s)));
+            return Value::make_i64(add_sock(fd, Kind::Stream));
         }
         freeaddrinfo(res);
         set_error("NET.CONNECT " + host + ":" + std::to_string(port) + ": " + err);
@@ -504,21 +560,18 @@ void register_net_builtins(VM& vm) {
         }
         sock_t fd = bound_socket(host, port, SOCK_STREAM, "NET.LISTEN");
         if (fd == BAD_SOCK) return Value::make_i64(0);
-        Sock s;
-        s.fd = fd;
-        s.kind = Kind::Listener;
-        return Value::make_i64(add_sock(std::move(s)));
+        return Value::make_i64(add_sock(fd, Kind::Listener));
     });
 
     // NET.ACCEPT(listener, [timeout_ms]) -> handle of the new connection, 0 on timeout.
     vm.register_native("NET.ACCEPT", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.ACCEPT");
-        Sock* l = get_sock(args[0].to_int(), "NET.ACCEPT");
+        SockRef l = get_sock(args[0].to_int(), "NET.ACCEPT");
         if (l->kind != Kind::Listener)
             throw std::runtime_error("NET.ACCEPT: socket " + std::to_string(args[0].to_int()) +
                                      " is not listening");
         int64_t timeout = args.size() > 1 ? args[1].to_int() : -1;
-        int w = wait_fd(l->fd, false, timeout);
+        int w = wait_open(*l, false, timeout, "NET.ACCEPT");
         if (w <= 0) {
             if (w < 0) set_error("NET.ACCEPT: " + code_text(last_code()));
             return Value::make_i64(0);
@@ -533,16 +586,13 @@ void register_net_builtins(VM& vm) {
         set_nonblocking(fd);
         no_sigpipe(fd);
         no_delay(fd);
-        Sock s;
-        s.fd = fd;
-        s.kind = Kind::Stream;
-        return Value::make_i64(add_sock(std::move(s)));
+        return Value::make_i64(add_sock(fd, Kind::Stream));
     });
 
     // NET.SEND(handle, data$) -> bytes sent, -1 when nothing could be sent.
     vm.register_native("NET.SEND", 2, 2, [](const std::vector<Value>& args) -> Value {
         need_args(args, 2, "NET.SEND");
-        Sock* s = stream_sock(args, "NET.SEND");
+        SockRef s = stream_sock(args, "NET.SEND");
         std::string data = text_of(args[1]);
         size_t sent = 0;
         while (sent < data.size()) {
@@ -553,7 +603,7 @@ void register_net_builtins(VM& vm) {
             }
             int code = last_code();
             if (n < 0 && would_block(code)) {
-                if (wait_fd(s->fd, true, 30000) == 1) continue;
+                if (wait_open(*s, true, 30000, "NET.SEND") == 1) continue;
                 set_error("NET.SEND: timed out");
                 break;
             }
@@ -568,13 +618,15 @@ void register_net_builtins(VM& vm) {
     // NET.RECV$(handle, [max_bytes], [timeout_ms]) -> what arrived, "" on timeout or close.
     vm.register_native("NET.RECV$", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.RECV$");
-        Sock* s = stream_sock(args, "NET.RECV$");
+        SockRef s = stream_sock(args, "NET.RECV$");
         int64_t max_bytes = args.size() > 1 ? args[1].to_int() : 65536;
         if (max_bytes <= 0) max_bytes = 65536;
         int64_t timeout = args.size() > 2 ? args[2].to_int() : -1;
         auto start = steady::now();
+        if (!lock_io(*s, timeout, start, "NET.RECV$")) return Value::make_string("");
+        std::lock_guard<std::timed_mutex> io(s->io, std::adopt_lock);
         while (s->rx.empty()) {
-            bool got = pull(s, remaining_ms(timeout, start));
+            bool got = pull(s.get(), remaining_ms(timeout, start), "NET.RECV$");
             if (!got) break;
             if (timeout >= 0 && remaining_ms(timeout, start) == 0 && s->rx.empty()) break;
         }
@@ -592,14 +644,16 @@ void register_net_builtins(VM& vm) {
     vm.register_native("NET.RECVLINE$", [](const std::vector<Value>& args) -> Value {
         constexpr int64_t kDefaultMaxLine = 1048576;
         need_args(args, 1, "NET.RECVLINE$");
-        Sock* s = stream_sock(args, "NET.RECVLINE$");
+        SockRef s = stream_sock(args, "NET.RECVLINE$");
+        auto start = steady::now();
         int64_t timeout = args.size() > 1 ? args[1].to_int() : -1;
+        if (!lock_io(*s, timeout, start, "NET.RECVLINE$")) return Value::make_string("");
+        std::lock_guard<std::timed_mutex> io(s->io, std::adopt_lock);
         int64_t max_line = args.size() > 2 ? args[2].to_int() : kDefaultMaxLine;
         if (max_line <= 0) max_line = kDefaultMaxLine;
         auto too_long = [max_line]() {
             throw std::runtime_error("NET.RECVLINE$: line longer than " + std::to_string(max_line) + " bytes");
         };
-        auto start = steady::now();
         constexpr size_t kLateBytes = 1048576;
         size_t scanned = 0;
         size_t late_bytes = 0;
@@ -625,7 +679,7 @@ void register_net_builtins(VM& vm) {
             if (late && late_bytes >= kLateBytes) return Value::make_string("");
             pulled = true;
             size_t before = s->rx.size();
-            if (pull(s, rem)) {
+            if (pull(s.get(), rem, "NET.RECVLINE$")) {
                 if (late) {
                     if (s->rx.size() == before) return Value::make_string("");
                     late_bytes += s->rx.size() - before;
@@ -664,17 +718,14 @@ void register_net_builtins(VM& vm) {
         DWORD ret = 0;
         WSAIoctl(fd, SIO_UDP_CONNRESET, &report, sizeof(report), nullptr, 0, &ret, nullptr, nullptr);
 #endif
-        Sock s;
-        s.fd = fd;
-        s.kind = Kind::Datagram;
-        return Value::make_i64(add_sock(std::move(s)));
+        return Value::make_i64(add_sock(fd, Kind::Datagram));
     });
 
     // NET.SENDTO(handle, host$, port, data$) -> bytes sent, -1 on error or
     // when the port is outside 0..65535.
     vm.register_native("NET.SENDTO", 4, 4, [](const std::vector<Value>& args) -> Value {
         need_args(args, 4, "NET.SENDTO");
-        Sock* s = get_sock(args[0].to_int(), "NET.SENDTO");
+        SockRef s = get_sock(args[0].to_int(), "NET.SENDTO");
         if (s->kind != Kind::Datagram)
             throw std::runtime_error("NET.SENDTO: socket " + std::to_string(args[0].to_int()) +
                                      " is not a UDP socket");
@@ -705,12 +756,12 @@ void register_net_builtins(VM& vm) {
     // NET.RECVFROM(handle, [timeout_ms]) -> {data, host, port}, NONE on timeout.
     vm.register_native("NET.RECVFROM", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.RECVFROM");
-        Sock* s = get_sock(args[0].to_int(), "NET.RECVFROM");
+        SockRef s = get_sock(args[0].to_int(), "NET.RECVFROM");
         if (s->kind != Kind::Datagram)
             throw std::runtime_error("NET.RECVFROM: socket " + std::to_string(args[0].to_int()) +
                                      " is not a UDP socket");
         int64_t timeout = args.size() > 1 ? args[1].to_int() : -1;
-        if (wait_fd(s->fd, false, timeout) <= 0) return Value::make_none();
+        if (wait_open(*s, false, timeout, "NET.RECVFROM") <= 0) return Value::make_none();
         std::vector<char> buf(65536);
         sockaddr_storage from{};
         addr_len_t len = sizeof(from);
@@ -727,28 +778,38 @@ void register_net_builtins(VM& vm) {
         return result;
     });
 
-    // NET.CLOSE(handle) -> TRUE when a socket was closed.
+    // NET.CLOSE(handle) -> TRUE when a socket was closed. A call that waits on
+    // the socket in another thread ends with an error, and the descriptor is
+    // closed when that call lets go of it.
     vm.register_native("NET.CLOSE", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.CLOSE");
-        std::lock_guard<std::mutex> lock(g_socks_mu);
-        auto it = g_socks.find(args[0].to_int());
-        if (it == g_socks.end()) return Value::make_bool(false);
-        close_fd(it->second.fd);
-        g_socks.erase(it);
+        SockRef s;
+        {
+            std::lock_guard<std::mutex> lock(g_socks_mu);
+            auto it = g_socks.find(args[0].to_int());
+            if (it == g_socks.end()) return Value::make_bool(false);
+            s = std::move(it->second);
+            g_socks.erase(it);
+        }
+        s->closed = true;
         return Value::make_bool(true);
     });
 
     // NET.ALIVE(handle) -> TRUE while the socket is open and the peer has not closed.
     vm.register_native("NET.ALIVE", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.ALIVE");
-        Sock* s = nullptr;
+        SockRef s;
         {
             std::lock_guard<std::mutex> lock(g_socks_mu);
             auto it = g_socks.find(args[0].to_int());
             if (it == g_socks.end()) return Value::make_bool(false);
-            s = &it->second;
+            s = it->second;
         }
         if (s->kind != Kind::Stream) return Value::make_bool(true);
+        // A receive call in another thread holds the buffer: the socket is
+        // alive as far as the peer has not closed it.
+        std::unique_lock<std::timed_mutex> io(s->io, std::try_to_lock);
+        if (!io.owns_lock()) return Value::make_bool(!s->peer_closed);
         if (s->peer_closed) return Value::make_bool(!s->rx.empty());
         if (wait_fd(s->fd, false, 0) == 1) {
             char probe;
@@ -768,7 +829,7 @@ void register_net_builtins(VM& vm) {
     // NET.PEER$(handle) -> "host:port" of the other end of a TCP connection.
     vm.register_native("NET.PEER$", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.PEER$");
-        Sock* s = get_sock(args[0].to_int(), "NET.PEER$");
+        SockRef s = get_sock(args[0].to_int(), "NET.PEER$");
         if (s->kind != Kind::Stream) return Value::make_string("");
         sockaddr_storage ss{};
         addr_len_t len = sizeof(ss);
@@ -781,7 +842,7 @@ void register_net_builtins(VM& vm) {
     // NET.PORT(handle) -> the local port, which answers what NET.LISTEN(0) picked.
     vm.register_native("NET.PORT", [](const std::vector<Value>& args) -> Value {
         need_args(args, 1, "NET.PORT");
-        Sock* s = get_sock(args[0].to_int(), "NET.PORT");
+        SockRef s = get_sock(args[0].to_int(), "NET.PORT");
         sockaddr_storage ss{};
         addr_len_t len = sizeof(ss);
         if (getsockname(s->fd, (sockaddr*)&ss, &len) != 0) return Value::make_i64(0);

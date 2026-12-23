@@ -1,0 +1,152 @@
+' A request of HTTP.GET_ASYNC, HTTP.POST_ASYNC or HTTP.PUT_ASYNC that fails
+' (here: a refused connection to a closed port on 127.0.0.1) fails its task:
+' AWAIT and THREAD.GETRESULT raise the request's error, with the ERR code a
+' CATCH around the blocking call sees, so a TRY ... CATCH around them runs.
+' A request that the server answers, also with 404, gives the body as text.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Fine(req AS MAP) AS STRING
+    RETURN "fine"
+ENDFUNC
+
+DIM base AS STRING = "http://127.0.0.1:18983"
+HTTP.SERVER.ON_GET "/fine", Fine@
+HTTP.SERVER.ON_POST "/fine", Fine@
+DIM up AS BOOLEAN = HTTP.SERVER.START(18983)
+Check(up, "server starts")
+
+' a port on 127.0.0.1 nobody listens on
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+DIM dead_port AS INTEGER = NET.PORT(probe)
+NET.CLOSE(probe)
+DIM dead AS STRING = "http://127.0.0.1:" + STR$(dead_port) + "/x"
+
+HTTP.SETTIMEOUT(1)
+
+' the code a CATCH around the blocking call sees
+DIM sync_code AS INTEGER = -1
+TRY
+    DIM sync_got AS STRING = HTTP.GET$(dead)
+CATCH
+    sync_code = ERR
+ENDTRY
+Check(sync_code > 0, "GET$ to a closed port raises with a code")
+
+DIM task AS INTEGER
+DIM got AS STRING
+DIM raised AS BOOLEAN
+DIM msg AS STRING
+DIM code AS INTEGER
+
+' GET_ASYNC: AWAIT into a variable
+task = HTTP.GET_ASYNC(dead)
+got = "untouched"
+raised = FALSE
+TRY
+    got = AWAIT task
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+    code = ERR
+ENDTRY
+Check(raised, "AWAIT of a refused GET_ASYNC raises")
+Check(got = "untouched", "and assigns nothing [" + got + "]")
+Check(INSTR(msg, "HTTP GET failed") >= 0, "ERRMSG$ names the failed GET [" + msg + "]")
+Check(code > 0, "AWAIT raises with a code, " + STR$(code))
+' Interpreted, a builtin's error and the failed request's share one code;
+' a compiled program gives a builtin's error from the bridge its own code.
+Check(code = sync_code, "ERR is the code of GET$, " + STR$(code) + " vs " + STR$(sync_code))
+Check(HTTP.STATUSCODE() = 0, "status is 0 after GET_ASYNC was refused")
+
+' POST_ASYNC: AWAIT inside an expression
+task = HTTP.POST_ASYNC(dead, "body", "text/plain")
+raised = FALSE
+msg = ""
+TRY
+    got = "answer: " + AWAIT task
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "AWAIT of a refused POST_ASYNC in an expression raises")
+Check(INSTR(msg, "HTTP POST failed") >= 0, "ERRMSG$ names the failed POST [" + msg + "]")
+
+' PUT_ASYNC: THREAD.GETRESULT
+task = HTTP.PUT_ASYNC(dead, "body", "text/plain")
+raised = FALSE
+msg = ""
+TRY
+    got = THREAD.GETRESULT(task)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "THREAD.GETRESULT of a refused PUT_ASYNC raises")
+Check(INSTR(msg, "HTTP PUT failed") >= 0, "ERRMSG$ names the failed PUT [" + msg + "]")
+
+' the task handed to a FUNC as a parameter, awaited there
+FUNC Fetched(t AS INTEGER) AS STRING
+    TRY
+        DIM body AS STRING = AWAIT t
+        RETURN "ok " + body
+    CATCH
+        RETURN "caught " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM in_func AS STRING = Fetched(HTTP.GET_ASYNC(dead))
+Check(LEFT$(in_func, 7) = "caught ", "AWAIT in a FUNC of a task parameter raises [" + in_func + "]")
+Check(Fetched(HTTP.GET_ASYNC(base + "/fine")) = "ok fine", "the same FUNC answers a served request")
+
+' started and awaited inside a SUB, the error uncaught there reaches the caller
+DIM sub_seen AS STRING = ""
+SUB PostAndWait(url AS STRING)
+    DIM t AS INTEGER = HTTP.POST_ASYNC(url, "body", "text/plain")
+    sub_seen = AWAIT t
+ENDSUB
+
+raised = FALSE
+TRY
+    PostAndWait(dead)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "an AWAIT in a SUB raises to the caller's CATCH")
+Check(sub_seen = "", "and the SUB stored nothing [" + sub_seen + "]")
+PostAndWait(base + "/fine")
+Check(sub_seen = "fine", "the SUB stores a served POST [" + sub_seen + "]")
+
+' served requests answer their body, a 404 too
+task = HTTP.GET_ASYNC(base + "/fine")
+got = AWAIT task
+Check(got = "fine", "a served GET_ASYNC answers its body [" + got + "]")
+task = HTTP.POST_ASYNC(base + "/fine", "body", "text/plain")
+got = AWAIT task
+Check(got = "fine", "a served POST_ASYNC answers its body [" + got + "]")
+raised = FALSE
+TRY
+    task = HTTP.PUT_ASYNC(base + "/nope", "body", "text/plain")
+    got = AWAIT task
+CATCH
+    raised = TRUE
+ENDTRY
+Check(NOT raised, "a PUT_ASYNC the server answers with an error status does not raise")
+Check(HTTP.STATUSCODE() <> 200 ANDALSO HTTP.STATUSCODE() <> 0, "and leaves its status, " + STR$(HTTP.STATUSCODE()))
+
+HTTP.SETTIMEOUT(10)
+HTTP.SERVER.STOP
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

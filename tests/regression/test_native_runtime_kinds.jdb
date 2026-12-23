@@ -87,7 +87,11 @@ Check(r = "hello/8", "reassigning a variable declared from a funcref call")
 ' HTTP.GET_ASYNC$ answers its task id as a number.
 DIM task AS INTEGER = HTTP.GET_ASYNC("http://127.0.0.1:1/none")
 Check(TYPEOF(task) = "INT64", "HTTP.GET_ASYNC$ answers a number")
-DIM ignored AS STRING = AWAIT(task)
+DIM ignored AS STRING
+TRY
+    ignored = AWAIT(task)
+CATCH
+ENDTRY
 
 ' VAL of a number is that number.
 DIM seven AS INTEGER = 7

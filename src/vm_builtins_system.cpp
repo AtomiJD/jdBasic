@@ -1276,8 +1276,29 @@ void VM::register_system_builtins() {
     });
 
     // ── Pipe apply (internal: calls funcref with value) ─────
+    // An array argument is walked cell by cell; the closure of a
+    // LAMBDA USE(...) is one value wherever it stands: in the function's
+    // place, as the piped value, or as a cell of either.
+    struct PipeShape : VmShape {
+        static bool is_row(const Value& a, int64_t i) {
+            const Value& c = a.as_array()->elements[(size_t)i];
+            return c.type == ValueType::ARRAY && !c.as_array()->is_closure;
+        }
+    };
+    extra_no_vectorize.insert("__PIPE_APPLY");
     register_native("__PIPE_APPLY", 2, 2, [this](const std::vector<Value>& args) -> Value {
-        return call_funcref(args[0], {args[1]});
+        auto walked = [](const Value& v) { return v.type == ValueType::ARRAY && !v.as_array()->is_closure; };
+        const Value& fn = args[0];
+        const Value& piped = args[1];
+        if (!walked(fn) && !walked(piped)) return call_funcref(fn, {piped});
+        std::vector<jdb_shape::Branch<PipeShape>> ops;
+        ops.push_back(walked(fn) ? jdb_shape::Branch<PipeShape>{ true, fn, Value() }
+                                 : jdb_shape::Branch<PipeShape>{ false, Value(), fn });
+        ops.push_back(walked(piped) ? jdb_shape::Branch<PipeShape>{ true, piped, Value() }
+                                    : jdb_shape::Branch<PipeShape>{ false, Value(), piped });
+        return jdb_shape::zip<PipeShape>(ops, [this](const std::vector<Value>& cells) {
+            return call_funcref(cells[0], {cells[1]});
+        });
     });
 
     // ── Event system ─────────────────────────────────────────
