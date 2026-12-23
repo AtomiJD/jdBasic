@@ -1,0 +1,111 @@
+' DIM s[n] AS STRING starts every cell as the empty text and DIM b[n] AS
+' BOOLEAN as FALSE, for one, two or three axes. A FUNC that declares such
+' a local array gives its texts back when it returns, so a loop over it
+' does not grow the heap. A text taken out of such an array outlives it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+
+FUNC Flat(k AS INTEGER) AS INTEGER
+    DIM fs[8] AS STRING
+    fs[1] = "x"
+    RETURN LEN(fs) + k
+ENDFUNC
+
+FUNC Table(k AS INTEGER) AS INTEGER
+    DIM s2[3, 4] AS STRING
+    RETURN LEN(s2[0]) + k
+ENDFUNC
+
+FUNC TableWrite() AS STRING
+    DIM w2[3, 4] AS STRING
+    w2[1, 2] = "yz"
+    RETURN w2[1, 2] + w2[0, 0]
+ENDFUNC
+
+FUNC Cube(k AS INTEGER) AS INTEGER
+    DIM s3[2, 2, 2] AS STRING
+    RETURN LEN(s3[1]) + k
+ENDFUNC
+
+FUNC CellOut(k AS INTEGER) AS STRING
+    DIM s[4] AS STRING
+    s[2] = "cell" + STR$(k)
+    RETURN s[2]
+ENDFUNC
+
+FUNC Reshaped(src AS ARRAY) AS ARRAY
+    DIM r AS ARRAY = RESHAPE(src, [2, 2])
+    RETURN r
+ENDFUNC
+
+SUB Fill(n AS INTEGER)
+    DIM t[n] AS STRING
+    t[n - 1] = "end"
+    Check(LEN(t) = n, "a SUB local text array has n cells")
+    Check(t[0] = "", "a SUB local text array starts empty")
+    Check(t[n - 1] = "end", "a SUB local text array takes a text")
+ENDSUB
+
+DIM i AS INTEGER
+DIM acc AS INTEGER = 0
+DIM h0 AS INTEGER
+
+DIM s[5] AS STRING
+Check(LEN(s) = 5, "a text array has 5 cells")
+Check(s[4] = "", "its cells start as the empty text")
+Check(s[0] + "!" = "!", "a cell joins a text")
+DIM g[2, 3] AS STRING
+Check(g[1, 2] = "", "a cell of a two-axis text array starts empty")
+Check(LEN(g[1]) = 3, "a row of a two-axis text array has 3 cells")
+DIM b[4] AS BOOLEAN
+Check(b[3] = FALSE, "a truth array starts FALSE")
+
+Fill(4)
+Check(Flat(0) = 8, "a FUNC local text array has 8 cells")
+Check(Table(0) = 4, "a FUNC local two-axis text array reads a row")
+Check(TableWrite() = "yz", "a FUNC local two-axis text array takes a text by two indices")
+Check(Cube(0) = 2, "a FUNC local three-axis text array reads a plane")
+DIM kept AS STRING = CellOut(7)
+Check(kept = "cell7", "a text returned out of a FUNC local text array outlives it")
+
+DIM names AS ARRAY = ["a", "b", "c", "d"]
+DIM rs AS ARRAY = Reshaped(names)
+Check(rs[1, 0] = "c", "RESHAPE of a text array returned by a FUNC")
+Check(JOIN(names, "") = "abcd", "the source of RESHAPE keeps its texts")
+rs = [0]
+Check(JOIN(names, "") = "abcd", "the source of RESHAPE keeps its texts after the answer goes")
+
+FOR i = 1 TO 2000
+    acc = acc + Flat(i) + Table(i) + Cube(i)
+NEXT i
+h0 = SYS.HEAP()
+FOR i = 1 TO 100000
+    acc = acc + Flat(i)
+NEXT i
+Check(SYS.HEAP() - h0 < 65536, "a loop over a FUNC with a local text array does not grow")
+h0 = SYS.HEAP()
+FOR i = 1 TO 100000
+    acc = acc + Table(i)
+NEXT i
+Check(SYS.HEAP() - h0 < 65536, "a loop over a FUNC with a local two-axis text array does not grow")
+h0 = SYS.HEAP()
+FOR i = 1 TO 50000
+    acc = acc + Cube(i)
+NEXT i
+Check(SYS.HEAP() - h0 < 65536, "a loop over a FUNC with a local three-axis text array does not grow")
+PRINT "sizes: "; LEN(s); " "; LEN(g[0])
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

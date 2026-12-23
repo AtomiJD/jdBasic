@@ -17828,7 +17828,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         LLVMValueRef a[] = { rc_bits(r.val), p };
                         LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
                     } else {
+                        // RESHAPE gives every text leaf a copy of its own, in
+                        // rows it built: the answer owns them all.
+                        bool reshape = upper_name(expr.func_name) == "RESHAPE" &&
+                                       !user_functions.count(expr.func_name);
                         auto& fn = runtime_funcs[iif ? "__rc_own_iif_cells"
+                                               : reshape ? "__rc_own_tree_cells"
                                                : hands_on_cells(expr) ? "__rc_take_cells"
                                                : answers_own_rows(expr) ? "__rc_own_row_cells" : "__rc_own_cells"];
                         LLVMValueRef a[] = { rc_bits(r.val) };

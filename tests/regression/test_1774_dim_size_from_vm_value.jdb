@@ -1,0 +1,62 @@
+' DIM s[n] AS STRING and DIM b[n] AS BOOLEAN take their size from a
+' variable that holds a whole number from AWAIT, as DIM a[n] AS INTEGER
+' does, on both backends: the cells start as the empty text and FALSE.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+ASYNC FUNC Size() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+ASYNC FUNC Cols() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+FUNC TextsOf(n AS VARIANT) AS INTEGER
+    DIM ts[n] AS STRING
+    ts[n - 1] = "z"
+    RETURN LEN(ts) + LEN(ts[n - 1])
+ENDFUNC
+
+SUB InSub()
+    DIM m AS VARIANT = AWAIT Size()
+    DIM us[m] AS STRING
+    Check(LEN(us) = 3, "a SUB local text array sized by AWAIT has 3 cells")
+    Check(us[1] = "", "its cells start as the empty text")
+ENDSUB
+
+DIM n AS VARIANT = AWAIT Size()
+DIM w AS VARIANT = AWAIT Cols()
+DIM a[n] AS INTEGER
+Check(LEN(a) = 3, "an integer array sized by AWAIT has 3 cells")
+DIM s[n] AS STRING
+Check(LEN(s) = 3, "a text array sized by AWAIT has 3 cells")
+Check(s[2] = "", "its cells start as the empty text")
+Check(s[0] + "!" = "!", "a cell joins a text")
+s[1] = "mid"
+Check(s[1] = "mid", "a cell takes a text")
+DIM b[n] AS BOOLEAN
+Check(LEN(b) = 3, "a truth array sized by AWAIT has 3 cells")
+Check(b[0] = FALSE, "its cells start FALSE")
+DIM g[n, w] AS STRING
+Check(LEN(g[0]) = 2, "a two-axis text array sized by two AWAIT values has rows of 2")
+Check(g[2, 1] = "", "its cells start as the empty text")
+DIM h[n, 4] AS BOOLEAN
+Check(LEN(h[1]) = 4, "a two-axis truth array sized by AWAIT and a literal has rows of 4")
+Check(TextsOf(n) = 4, "a FUNC local text array sized by a parameter that holds an AWAIT value")
+InSub()
+PRINT "sizes: "; LEN(s); " "; LEN(b); " "; LEN(g[0])
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

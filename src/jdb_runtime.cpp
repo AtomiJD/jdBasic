@@ -6684,7 +6684,16 @@ JdbArray* jdb_reshape(JdbArray* src, JdbArray* shape) {
         std::vector<int64_t> dims;
         for (int64_t i = 0; i < shape->length; i++) {
             double d = shape->data[i];
-            if (!cell_is_num(shape, i) || d != d || d < 0 || d > 9.0e15) {
+            bool num = cell_is_num(shape, i);
+            // A cell that holds a VM value counts when that value is a number.
+            if (!num && cell_kind(shape, i) == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+                union { double d; int64_t i; } c; c.d = d;
+                if (jdrt_val_kind(g_jdrt_handle, c.i) == 2) {
+                    d = jdrt_val_to_f64(g_jdrt_handle, c.i);
+                    num = true;
+                }
+            }
+            if (!num || d != d || d < 0 || d > 9.0e15) {
                 jdb_err_set("RESHAPE: every dimension of the shape is a count", 11);
                 return jdb_array_new(0);
             }
