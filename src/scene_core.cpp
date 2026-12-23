@@ -2,6 +2,7 @@
 #include "scene_core.h"
 #include "scene_font.h"
 #include "errors.h"
+#include "jdb_crypto.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2992,7 +2993,6 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
 
 std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::string& name,
                                                 const std::string& declared, const std::string& label) {
-    static uint64_t serial = 0;
     auto p = std::make_shared<HeldPicture>();
     auto begins = [&](const std::string& mark) { return bytes.compare(0, mark.size(), mark) == 0; };
     p->mime = begins("\x89PNG\r\n\x1a\n") ? "image/png"
@@ -3003,8 +3003,13 @@ std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::st
     p->bytes = std::move(bytes);
     p->name = name;
     p->label = label;
+    jdb_crypto::Sha256 sum;
+    uint8_t digest[32];
+    jdb_crypto::sha256_init(sum);
+    jdb_crypto::sha256_update(sum, (const uint8_t*)p->bytes.data(), p->bytes.size());
+    jdb_crypto::sha256_final(sum, digest);
     // No path begins with a zero byte.
-    p->key = std::string(1, '\0') + std::to_string(++serial);
+    p->key = std::string(1, '\0') + std::string((const char*)digest, sizeof digest);
     return p;
 }
 

@@ -443,10 +443,14 @@ SUB Copies()
     PixelCheck(48, 32, [255, 128, 128], "its copy is half seen through")
 ENDSUB
 
-Bevels()
-Copies()
-Discs()
-Lamps()
+IF OS.FEATURE("OPENGL") THEN
+    Bevels()
+    Copies()
+    Discs()
+    Lamps()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
 RMDIR folder$
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

@@ -322,6 +322,15 @@ SUB Loading()
     Check(Notes$() = "", "a KTX2 picture inside the file: no warning")
     PixelCheck(8, 8, red, "a KTX2 picture: red above")
     PixelCheck(8, 52, blue, "a KTX2 picture: blue below")
+    SCENE.REMOVE(world, k)
+    ' A JPG of 8 x 8, red above and blue below.
+    DIM jpg$ AS STRING = "/9j/4AAQSkZJRgABAQEAAAAAAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD42/4Wr/1C/wDyY/8AsaKKK/uH/iCXAH/Qu/8AKtf/AOWH1f8AxF/jf/oP/wDKdH/5Wf/Z"
+    WritePictureGlb(Path$("j.glb"), CODEC.BASE64_DECODE$(jpg$), "image/jpeg")
+    SCENE.ADD(world, SCENE.LOAD(Path$("j.glb")))
+    Shot(world, FlatEye(), 64)
+    Check(Notes$() = "", "a JPG inside the file: no warning")
+    PixelCheck(8, 12, red, "a JPG: red above")
+    PixelCheck(8, 52, blue, "a JPG: blue below")
 ENDSUB
 
 SUB Sharing()
@@ -344,6 +353,11 @@ SUB Sharing()
     Shot(world, FlatEye(), 16)
     st = SCENE.STATS()
     IntCheck(st{"texture_bytes"}, before, "a copy brings no second picture to the graphics card")
+    SCENE.ADD(world, SCENE.LOAD(Path$("two.glb")))
+    SCENE.ADD(world, SCENE.LOAD(Path$("two.glb")))
+    Shot(world, FlatEye(), 16)
+    st = SCENE.STATS()
+    IntCheck(st{"texture_bytes"}, before, "loading the file again brings no second picture either")
     SCENE.SAVE(two, Path$("two_out.glb"))
     DIM out$ AS STRING = BINREADER$(Path$("two_out.glb"))
     IntCheck((LEN(out$) - LEN(REPLACE$(out$, picture$, ""))) / LEN(picture$), 1, "a picture two textures share is written once")
@@ -459,18 +473,22 @@ ENDSUB
 
 SUB CleanUp()
     DIM name$ AS STRING
-    FOR EACH name$ IN ["a.glb", "b.gltf", "k.glb", "two.glb", "two_out.glb", "out.glb", "out.gltf", "out.bin", "out.json", "again.glb", "again.gltf", "again.bin", "again.json", "bare.gltf", "plain.png", "junk.glb", "cut.glb", "far.glb", "text.gltf", "raw.gltf", "none.gltf", "p1.json", "p2.json", "p3.json"]
+    FOR EACH name$ IN ["a.glb", "b.gltf", "k.glb", "j.glb", "two.glb", "two_out.glb", "out.glb", "out.gltf", "out.bin", "out.json", "again.glb", "again.gltf", "again.bin", "again.json", "bare.gltf", "plain.png", "junk.glb", "cut.glb", "far.glb", "text.gltf", "raw.gltf", "none.gltf", "p1.json", "p2.json", "p3.json"]
         IF FILE.EXISTS(Path$(name$)) THEN KILL Path$(name$)
     NEXT
     RMDIR folder$
 ENDSUB
 
-Loading()
-Sharing()
-Saving()
-Changing()
-Surroundings()
-Broken()
+IF OS.FEATURE("OPENGL") THEN
+    Loading()
+    Sharing()
+    Saving()
+    Changing()
+    Surroundings()
+    Broken()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
 CleanUp()
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

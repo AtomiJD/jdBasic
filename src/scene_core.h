@@ -117,7 +117,7 @@ struct MapSlot {
 };
 
 // The bytes of a picture file held in memory; they never change. `key` is
-// its own for as long as the program runs, `label` says where it came from.
+// the same for the same bytes, `label` says where they came from.
 struct HeldPicture {
     std::string bytes, name, mime, label, key;
 };
