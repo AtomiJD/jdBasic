@@ -571,14 +571,14 @@ FUNC Drew(word$, sampleCount AS INTEGER) AS BOOLEAN
 ENDFUNC
 
 ' What the last drawing of a camera with "msaa" and asked samples tells:
-' 1 "msaa" with the asked samples and no warning, 2 "msaa" with fewer
+' 1 "msaa" with at least the asked samples and no warning, 2 "msaa" with fewer
 ' samples, at least 2, and a warning, 3 "fxaa" with 0 samples and a warning,
 ' 0 anything else.
 FUNC MsaaKind(asked AS INTEGER) AS INTEGER
     DIM word$ AS STRING = StatText$("antialias")
     DIM drawn AS DOUBLE = StatNum("samples")
     DIM warned AS DOUBLE = StatNum("warning_count")
-    IF word$ = "msaa" ANDALSO drawn = asked ANDALSO warned = 0 THEN RETURN 1
+    IF word$ = "msaa" ANDALSO drawn >= asked ANDALSO warned = 0 THEN RETURN 1
     IF word$ = "msaa" ANDALSO drawn >= 2 ANDALSO drawn < asked ANDALSO warned >= 1 THEN
         PRINT "note: this GL context drew "; drawn; " samples where "; asked; " were asked: "; Warnings$()
         RETURN 2
@@ -1080,7 +1080,7 @@ SUB MsaaEdges()
         eye = FlatEye({"antialias": "msaa", "samples": want})
         Shot(world, eye, 64, 64)
         kindOf = MsaaKind(want)
-        Check(KindFits(kindOf), "msaa with samples " + TRIM$(STR$(want)) + ": STATS says msaa and " + TRIM$(STR$(want)) + " samples without a warning (or fewer, with a warning)")
+        Check(KindFits(kindOf), "msaa with samples " + TRIM$(STR$(want)) + ": STATS says msaa and at least " + TRIM$(STR$(want)) + " samples without a warning (or fewer, with a warning)")
         IF kindOf = 1 ORELSE kindOf = 2 THEN
             drawn = CINT(StatNum("samples"))
             bad = OffLevels(drawn, 2)

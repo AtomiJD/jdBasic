@@ -158,6 +158,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   it ran on the full pack's runtime. The GL contexts now close before the
   process ends, as the window and the audio device do.
 
+- **SCENE in the browser: bloom glows in every picture, and a window after
+  `SCENE.SNAPSHOT` shows its picture** (#1842): after a change of the picture's
+  size the lens fell back to colours up to white, and bloom added nothing. A
+  `GL.WINDOW` opened after a snapshot stayed black, and `GL.CLOSE` after it
+  ended the program with an exception. A picture drawn across a turn of the
+  page (every 50 ms, or a `SLEEP`) lost what was drawn before the turn.
+
+- **SCENE.STATS names the samples `"msaa"` draws with** (#1842): a GL context
+  that draws 4 samples where 2 were asked for was reported with 2.
+
 - **KILL says why it cannot delete** (#1803): a file `KILL` cannot delete
   raises "Cannot delete <path>: <why>" (no such file, the file is open in
   another program, the file is read-only) on both backends; the compiled

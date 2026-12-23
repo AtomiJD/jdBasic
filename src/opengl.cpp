@@ -37,6 +37,7 @@
 // ON "QUIT" handlers fire from a GL-only loop too. POLLEVENT goes through
 // an ImGui filter that eats keys; the gfx queue + VM event_poll() bypass it.
 extern void gfx_push_event(const SDL_Event& ev);
+extern void gfx_destroy_window(SDL_Window* window);
 
 // Resolves a script-relative asset path against g_base_dir (script's dir);
 // matches the asset-lookup logic SPRITE.LOAD uses so GL.TEX.LOAD finds the
@@ -349,6 +350,26 @@ void gl_window_to_picture(float& x, float& y) {
     y = (y - box.y) * g_picture.height / box.h;
 }
 
+// The GL context of a window. In the browser the interpreter gives the page a
+// turn while a picture is being drawn, and the page then empties the canvas
+// unless its context was made to keep it. A canvas has one context for good, so
+// this holds from the first one made for it.
+static SDL_GLContext create_window_context(SDL_Window* window) {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const id = UTF8ToString($0);
+        const canvas = id === "#canvas" && Module.canvas ? Module.canvas : document.querySelector(id);
+        if (!canvas || canvas.jdbKeepsPicture) return;
+        const make = canvas.getContext;
+        canvas.getContext = function(kind, wanted) {
+            return make.call(this, kind, Object.assign({}, wanted, { preserveDrawingBuffer: true }));
+        };
+        canvas.jdbKeepsPicture = true;
+    }, SDL_GetStringProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, "#canvas"));
+#endif
+    return SDL_GL_CreateContext(window);
+}
+
 static void destroy_gl_window() {
     g_picture = RenderPicture();
     if (g_gl_context) {
@@ -356,7 +377,7 @@ static void destroy_gl_window() {
         g_gl_context = nullptr;
     }
     if (g_gl_window) {
-        SDL_DestroyWindow(g_gl_window);
+        gfx_destroy_window(g_gl_window);
         g_gl_window = nullptr;
 #ifdef __EMSCRIPTEN__
         EM_ASM({ if (Module.onScreenClose) Module.onScreenClose(); });
@@ -629,7 +650,7 @@ void register_opengl_builtins(VM& vm) {
                 std::string("GL.WINDOW: SDL_CreateWindow failed: ") + err);
         }
 
-        g_gl_context = SDL_GL_CreateContext(g_gl_window);
+        g_gl_context = create_window_context(g_gl_window);
         if (!g_gl_context) {
             std::string err = SDL_GetError();
             destroy_gl_window();
