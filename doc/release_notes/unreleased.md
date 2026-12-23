@@ -58,6 +58,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Compiled, a missing key as the fallback of `??` stores the empty text**
   (#1787): `s$ = m{"a"} ?? m{"b"}` with both keys missing no longer stores
   the text `NONE`.
+- **NONE handed to a builtin as a text argument reads as the empty text**
+  (#1787), on both backends: `UCASE$(m{"missing"})` is `""`, where it was the
+  text `NONE` interpreted, and `PATH.JOIN$`, `INSERT$`, `REPLACE$`, `JOIN` and
+  the other text-taking builtins agree. `TYPEOF`, `ISNONE`, `STR$` and `PRINT`
+  still see NONE.
 - **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
   while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**
