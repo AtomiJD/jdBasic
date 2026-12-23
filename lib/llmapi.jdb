@@ -39,7 +39,8 @@
 
 IMPORT REQ
 IMPORT SCHEMA
-' version: 1.0.0
+' version: 1.0.1
+' requires: SCHEMA ^1.1
 ' demo: llm_facts.jdb, llm_tools_demo.jdb
 
 EXPORT MODULE LLMAPI
@@ -151,7 +152,7 @@ ENDFUNC
 
 FUNC AsJsonSchema(shape AS VARIANT) AS MAP
     IF TYPEOF(shape) <> "OBJECT" THEN THROW "LLMAPI: a schema must be a map"
-    IF MAP.EXISTS(shape, "kind") ANDALSO shape{"kind"} = "schema" THEN RETURN SCHEMA.JSONSCHEMA(shape)
+    IF SCHEMA.ISSCHEMA(shape) THEN RETURN SCHEMA.JSONSCHEMA(shape)
     IF MAP.EXISTS(shape, "type") ANDALSO shape{"type"} = "object" ANDALSO MAP.EXISTS(shape, "properties") THEN RETURN shape
     RETURN SCHEMA.JSONSCHEMA(SCHEMA.NEW(shape))
 ENDFUNC

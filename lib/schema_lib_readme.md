@@ -48,7 +48,10 @@ The map form takes:
 | `fields` | The field map of a nested map, or a schema from `NEW`. |
 | `description` | Carried into the JSON Schema. |
 
-A schema built with `NEW` can stand as a field or as `items` directly.
+A schema built with `NEW` can stand as a field, as `items` or as `fields`
+directly. `NEW` marks it with the key `__schema__`, whose value is a truth
+value; a field map holds only texts and maps, so a plain field map with a
+field called `kind` (or any other name) is never taken for a built schema.
 
 ## API
 
@@ -58,6 +61,7 @@ A schema built with `NEW` can stand as a field or as `items` directly.
 | `CHECK(s, payload, [opts])` | `{ok, errors, value}`. `opts` may carry `coerce` and `strict`. |
 | `VALID(s, payload)` | The boolean form of `CHECK`. |
 | `JSONSCHEMA(s)` / `JSONSCHEMA$(s)` | The JSON Schema as a map or as text. |
+| `ISSCHEMA(m)` | `TRUE` for a schema `NEW` built, `FALSE` for a field map, a declaration or anything else. |
 
 `errors` is an array of strings such as `name: required`,
 `tags[1]: expected string, got number`, `address.zip: shorter than 4`,
