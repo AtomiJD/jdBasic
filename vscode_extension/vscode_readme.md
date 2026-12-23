@@ -1,4 +1,4 @@
-# jdBasic for Visual Studio Code (v1.0.64)
+# jdBasic for Visual Studio Code (v1.0.65)
 
 The `jdbasic-debug` extension turns VS Code into a small IDE for jdBasic: a
 full debugger plus editor language features (linting, autocomplete, hover
@@ -16,7 +16,7 @@ talk to the jdBasic runtime itself, so they never drift from the real build.
 ## 2. Installation
 
 1. Extensions view (`Ctrl+Shift+X`) -> `...` menu -> **Install from VSIX...**.
-2. Pick `jdbasic-debug-1.0.64.vsix`.
+2. Pick `jdbasic-debug-1.0.65.vsix`.
 3. **Reload Window** when prompted.
 
 ## 3. Settings
@@ -55,6 +55,9 @@ These work as soon as you open a `.jdb` file.
   parameter is highlighted as you type past each comma.
 - **Go to Definition**: jump to a `FUNC`/`SUB`/`TYPE` definition or a
   `DIM`/`LET` declaration.
+- **Text blocks**: the lines between `TEXT name$` and `ENDTEXT` are coloured as a
+  string and fold; nothing in them counts as code for the outline, completion
+  or hover.
 - **Outline / symbols**: `FUNC`/`SUB`/`TYPE` appear in the Outline view,
   breadcrumbs, and the Go-to-Symbol list.
 

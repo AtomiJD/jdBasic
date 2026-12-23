@@ -45,8 +45,20 @@ const ide = (function(){
     'GOTO','GOSUB','EXIT','EXITFOR','EXITDO','EXITFUNC','EXITSUB','EXITSWITCH','CONTINUEFOR','CONTINUEDO','SELECT','CASE',
     'SWITCH','DEFAULT','IMPORT','EXPORT','MODULE','AND','OR','NOT','XOR','MOD','ANDALSO','ORELSE',
     'TRUE','FALSE','ON','CALL','STOP','RESUME','SLEEP','OPTION','TRY','CATCH','THROW','TYPE',
-    'ENDTYPE','EACH','IN','BY','REM','CONST','STATIC'];
+    'ENDTYPE','ENDTEXT','EACH','IN','BY','REM','CONST','STATIC'];
   const KW = new Set(KEYWORDS);
+  // TEXT name$ ... ENDTEXT is a string over several lines. TEXT with anything
+  // else behind it is the drawing statement.
+  const TEXT_HEAD = /^\s*TEXT\s+[A-Z_][A-Z0-9_]*\$?\s*('[^]*)?$/i, TEXT_END = /^\s*ENDTEXT\s*('[^]*)?$/i;
+  // The lines of the blocks in src, counted from 1: 'head', 'text' or 'end'.
+  function textLines(src){
+    const kinds = new Map(); let open = false;
+    src.split('\n').forEach((l, i)=>{
+      if (open){ open = !TEXT_END.test(l); kinds.set(i + 1, open ? 'text' : 'end'); }
+      else if (TEXT_HEAD.test(l)){ open = true; kinds.set(i + 1, 'head'); }
+    });
+    return kinds;
+  }
   // ANSI colors so LIST output is highlighted like the editor.
   const C = { kw:'\x1b[38;2;255;46;151m', str:'\x1b[38;2;0;229;255m',
               com:'\x1b[38;2;95;174;111m', num:'\x1b[38;2;255;176;0m', rst:'\x1b[0m' };
@@ -175,10 +187,17 @@ const ide = (function(){
   // Phone keyboards autocorrect straight quotes into smart quotes and
   // spaces into NBSP - normalize them back so typed code lexes the same
   // as desktop input.
-  function normalizeInput(s){
+  function plainInput(s){
     return s.replace(/[“”„‟«»]/g, '"')
             .replace(/[‘’‚‛]/g, "'")
             .replace(/ /g, ' ');
+  }
+  // The lines of a TEXT block stay as they stand.
+  function normalizeInput(s){
+    const plain = plainInput(s), kinds = textLines(plain);
+    if (!kinds.size) return plain;
+    const raw = s.split('\n');
+    return plain.split('\n').map((l, i)=> kinds.get(i + 1) === 'text' ? raw[i] : l).join('\n');
   }
 
   async function processLine(line){
@@ -418,11 +437,17 @@ const ide = (function(){
       ignoreCase:true, keywords:KEYWORDS,
       tokenizer:{
         root:[
+          [/^(\s*)(text)(\s+)([a-z_][a-z0-9_]*\$?)(\s*)('.*)$/, ['', 'keyword', '', { token:'identifier', next:'@text' }, '', 'comment']],
+          [/^(\s*)(text)(\s+)([a-z_][a-z0-9_]*\$?)(\s*)$/, ['', 'keyword', '', { token:'identifier', next:'@text' }, '']],
           [/'.*$/, 'comment'],
           [/"/, { token:'string', next:'@str' }],
           [/\b\d+(\.\d+)?\b/, 'number'],
           [/[A-Za-z_][A-Za-z0-9_.]*\$?/, { cases:{ '@keywords':'keyword', '@default':'identifier' } }],
           [/[-+*/\\^=<>:;,(){}\[\]]/, 'operator']
+        ],
+        text:[
+          [/^(\s*)(endtext)(?=\s*(?:'.*)?$)/, ['', { token:'keyword', next:'@pop' }]],
+          [/.+$/, 'string']
         ],
         str:[ [/[^"]+/, 'string'], [/"/, { token:'string', next:'@pop' }] ]
       }
@@ -855,7 +880,7 @@ const ide = (function(){
     get program(){ return program; },
     setProgram(src, path){ program = src; if (path) progDir = dirOf(path);
       if (editor) editor.setValue(src); emit("program", {src, path}); },
-    runCode, stop, check,
+    runCode, stop, check, textLines,
     openEditor,
     repl(line){ term.write(line + '\r\n'); processLine(line); },
     closeEditor(){ if (!editorOpen) return;

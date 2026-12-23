@@ -19,6 +19,7 @@
     }
     return quoted;
   }
+  const kindOf = (model, line)=> ide.textLines(model.getValue()).get(line);
   const range = (pos, w)=> ({ startLineNumber:pos.lineNumber, endLineNumber:pos.lineNumber, startColumn:w.from, endColumn:w.to });
 
   function setUp(editor, monaco){
@@ -31,7 +32,8 @@
     monaco.languages.registerCompletionItemProvider('jdbasic', {
       triggerCharacters:['.'],
       async provideCompletionItems(model, pos){
-        if (inText(model.getLineContent(pos.lineNumber), pos.column)) return { suggestions:[] };
+        const kinds = ide.textLines(model.getValue());
+        if (kinds.get(pos.lineNumber) === 'text' || inText(model.getLineContent(pos.lineNumber), pos.column)) return { suggestions:[] };
         let idx; try { idx = await help.load(); } catch(e){ return { suggestions:[] }; }
         const w = wordAt(model, pos);
         const typed = w && w.from < pos.column ? { from:w.from, to:pos.column } : { from:pos.column, to:pos.column };
@@ -41,10 +43,11 @@
           list.push({ label:n, kind:Kind.Function, insertText:n, range:at, detail:e.sig,
             documentation:(off ? 'Not in the browser: ' + off + '\n\n' : '') + e.text, sortText:(off ? '3' : '1') + n });
         }
-        for (const k of idx.keywords) if (!taken.has(k)){ taken.add(k); list.push({ label:k, kind:Kind.Keyword, insertText:k, range:at, sortText:'1' + k }); }
+        for (const k of [...idx.keywords, 'ENDTEXT']) if (!taken.has(k)){ taken.add(k); list.push({ label:k, kind:Kind.Keyword, insertText:k, range:at, sortText:'1' + k }); }
         // Names of the program itself, except the word being typed.
         const own = new Map(), here = w ? w.text.toUpperCase() : '';
-        for (const m of model.getValue().replace(/"[^"\n]*"|'.*/g, ' ').matchAll(WORD)) if (!own.has(m[0].toUpperCase())) own.set(m[0].toUpperCase(), m[0]);
+        const code = model.getLinesContent().filter((_, i)=> kinds.get(i + 1) !== 'text').join('\n');
+        for (const m of code.replace(/"[^"\n]*"|'.*/g, ' ').matchAll(WORD)) if (!own.has(m[0].toUpperCase())) own.set(m[0].toUpperCase(), m[0]);
         for (const [u, t] of own) if (u !== here && !taken.has(u)) list.push({ label:t, kind:Kind.Variable, insertText:t, range:at, sortText:'0' + t });
         return { suggestions:list };
       }
@@ -53,6 +56,8 @@
       async provideHover(model, pos){
         const w = wordAt(model, pos);
         if (!w || inText(model.getLineContent(pos.lineNumber), w.from)) return null;
+        const kind = kindOf(model, pos.lineNumber);
+        if (kind === 'text' || (kind === 'head' && /^text$/i.test(w.text))) return null;
         try { await help.load(); } catch(e){ return null; }
         const n = help.nameFor(w.text); if (!n) return null;
         const e = help.index.names[n], off = help.nameOff(n);

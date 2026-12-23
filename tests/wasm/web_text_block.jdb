@@ -1,0 +1,109 @@
+' Checks TEXT ... ENDTEXT in the editor of the web page: the colours, the
+' completion, F1, Enter inside a block, and that Run hands the lines over as
+' they stand. A runtime that does not know the block is enough.
+'   jdBasic tests/wasm/web_text_block.jdb [address]
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+IF LEN(cli) > 1 THEN base$ = cli[1]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+SUB Expect(p AS MAP, what$, expr$)
+    Check(what$, CDP.WAIT_JS(p, expr$, 4000))
+ENDSUB
+
+SUB Press(p AS MAP, key$, code AS INTEGER)
+    CDP.CMD(p, "Input.dispatchKeyEvent", {"type": "keyDown", "key": key$, "code": key$, "windowsVirtualKeyCode": code})
+    CDP.CMD(p, "Input.dispatchKeyEvent", {"type": "keyUp", "key": key$, "code": key$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+' t(line) lists the tokens of a line of src as "text=kind"; pick(line, column)
+' asks for the completion there.
+TEXT setup$
+    window.src = [
+      'TEXT 10, 20, "drawn"',
+      "  text shader$  ' a comment",
+      'FUNC Fake(a)',
+      '  "one quote, it\'s REM PRINT 1',
+      '',
+      '  ENDTEXT here',
+      '  TEXT inner$',
+      '  void main() {',
+      "  EndText ' done",
+      'PRINT shader$',
+      'TEXT a$ b',
+      'PRINT 1'].join('\n');
+    window.t = n => { const l = src.split('\n')[n - 1], k = monaco.editor.tokenize(src, 'jdbasic')[n - 1];
+      return k.map((x, i) => l.slice(x.offset, (k[i + 1] || { offset: l.length }).offset).trim() + '=' + x.type.replace('.jdbasic', '')).filter(x => x[0] !== '=').join(' | '); };
+    window.names = async (line, column) => { ide.editor.setPosition({ lineNumber: line, column }); ide.editor.focus();
+      ide.editor.trigger('t', 'hideSuggestWidget', {}); ide.editor.trigger('t', 'editor.action.triggerSuggest', {});
+      await new Promise(r => setTimeout(r, 900));
+      return [...document.querySelectorAll('.suggest-widget.visible .monaco-list-row')].map(r => r.getAttribute('aria-label')).join('|'); };
+    true
+    ENDTEXT
+
+SUB Tokens(p AS MAP, row AS INTEGER, want$, what$)
+    DIM got$ AS STRING = CDP.JS(p, "t(" + STR$(row) + ")")
+    Check(what$, got$ = want$)
+    IF got$ <> want$ THEN PRINT "  got: "; got$
+ENDSUB
+
+DIM page AS MAP = CDP.LAUNCH("about:blank", {"width": 1280, "height": 800})
+TRY
+    CDP.NAVIGATE(page, base$)
+    Check("the page starts", CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor", 30000))
+    CDP.JS(page, setup$)
+
+    ' --- colours ---
+    Tokens(page, 1, "TEXT=identifier | 10=number | ,=operator | 20=number | ,=operator | " + CHR$(34) + "drawn" + CHR$(34) + "=string", "TEXT that draws looks as before")
+    Tokens(page, 2, "text=keyword | shader$=identifier | ' a comment=comment", "TEXT name$ opens a block")
+    Tokens(page, 3, "FUNC Fake(a)=string", "a FUNC in the text is a string")
+    Tokens(page, 4, CHR$(34) + "one quote, it's REM PRINT 1=string", "quotes and apostrophes too")
+    Tokens(page, 6, "ENDTEXT here=string", "ENDTEXT with a word behind it is text")
+    Tokens(page, 7, "TEXT inner$=string", "a TEXT line in the text is text")
+    Tokens(page, 9, "EndText=keyword | ' done=comment", "ENDTEXT ends the block")
+    Tokens(page, 10, "PRINT=keyword | shader$=identifier", "the line behind is code")
+    Tokens(page, 12, "PRINT=keyword | 1=number", "TEXT with two words opens no block")
+    Check("the lines of the block are known", CDP.JS(page, "[...ide.textLines(src)].map(x=>x.join(' ')).join()") = "2 head,3 text,4 text,5 text,6 text,7 text,8 text,9 end")
+    Check("also with line ends of Windows", CDP.JS(page, "[...ide.textLines(src.replaceAll('\n','\r\n')).keys()].join()") = "2,3,4,5,6,7,8,9")
+
+    ' --- completion and help ---
+    CDP.JS(page, "ide.setProgram(src);help.load().then(()=>true)")
+    DIM offered$ AS STRING = CDP.JS(page, "ide.editor.executeEdits('t',[{range:new monaco.Range(12,1,12,8),text:'ENDT'}]);names(12,5)")
+    Check("completion offers ENDTEXT: " + LEFT$(offered$, 60), INSTR(offered$, "ENDTEXT") >= 0)
+    offered$ = CDP.JS(page, "ide.editor.executeEdits('t',[{range:new monaco.Range(12,1,12,5),text:'Fak'}]);names(12,4)")
+    Check("a name in the text is not offered: " + LEFT$(offered$, 60), INSTR(offered$, "Fake") < 0)
+    offered$ = CDP.JS(page, "ide.editor.executeEdits('t',[{range:new monaco.Range(12,1,12,4),text:'shad'}]);names(12,5)")
+    Check("the name of a block is: " + LEFT$(offered$, 60), INSTR(offered$, "shader$") >= 0)
+    offered$ = CDP.JS(page, "names(8,7)")
+    Check("no builtin is offered in the text: " + LEFT$(offered$, 60), INSTR(offered$, "(") < 0)
+    CDP.JS(page, "ide.editor.trigger('t','hideSuggestWidget',{});ide.editor.setPosition({lineNumber:2,column:5});ide.editor.focus()")
+    Press(page, "F1", 112)
+    Expect(page, "F1 on the TEXT of a block opens its section", "!!document.querySelector('#help-body #hp-text--endtext-a-string-over-several-lines')")
+
+    ' --- the lines stay ---
+    CDP.JS(page, "ide.setProgram('TEXT a$\n      x\n  y\n    ENDTEXT\nPRINT a$');ide.editor.focus();ide.editor.setPosition({lineNumber:3,column:4})")
+    CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": CHR$(13)})
+    CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    CDP.CMD(page, "Input.insertText", {"text": "z"})
+    Expect(page, "Enter and typing leave the other lines alone", "/^TEXT a\$\n      x\n  y\n *z\n    ENDTEXT\nPRINT a\$$/.test(ide.program)")
+    ' What Run and the check hand to the runtime.
+    CDP.JS(page, "window.sent='';ide.module.ccall0=ide.module.ccall;ide.module.ccall=function(n,r,k,a,o){if(n==='jdb_check')sent=a[0];return ide.module.ccall0(n,r,k,a,o)};ide.check('TEXT a$\n\u201cit\u2019s\u201d\u00a0x\nENDTEXT\nPRINT \u201ca\u201d');true")
+    Check("typographic quotes stay in a block and are made plain outside", CDP.JS(page, "sent==='TEXT a$\n\u201cit\u2019s\u201d\u00a0x\nENDTEXT\nPRINT " + CHR$(34) + "a" + CHR$(34) + "'"))
+CATCH
+    Check("no error in the test: " + ERRMSG$ + " (line " + STR$(ERL) + ")", FALSE)
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

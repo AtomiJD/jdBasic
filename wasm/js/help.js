@@ -318,7 +318,7 @@ const help = (function(){
     FUNC:'defining-func-and-sub', SUB:'defining-func-and-sub', ENDFUNC:'defining-func-and-sub', ENDSUB:'defining-func-and-sub', RETURN:'defining-func-and-sub', FUNCTION:'defining-func-and-sub',
     LAMBDA:'functional-syntax', AND:'logical-operators', OR:'logical-operators', NOT:'logical-operators', XOR:'logical-operators', ANDALSO:'logical-operators', ORELSE:'logical-operators',
     BAND:'bitwise-operators--operations', BOR:'bitwise-operators--operations', BXOR:'bitwise-operators--operations', BNOT:'bitwise-operators--operations', MOD:'operators',
-    INTEGER:'data-types', DOUBLE:'data-types', STRING:'data-types', BOOLEAN:'data-types', TRUE:'data-types', FALSE:'data-types', MAP:'data-types', ENDENUM:'enumerations', THIS:'user-defined-types-typeendtype' };
+    INTEGER:'data-types', DOUBLE:'data-types', STRING:'data-types', BOOLEAN:'data-types', TRUE:'data-types', FALSE:'data-types', MAP:'data-types', ENDENUM:'enumerations', ENDTEXT:'text--endtext-a-string-over-several-lines', THIS:'user-defined-types-typeendtype' };
   const ALSO = { THEN:'IF', ELSE:'IF', ELSEIF:'IF', ENDIF:'IF', NEXT:'FOR', TO:'FOR', STEP:'FOR', EACH:'FOR', IN:'FOR', LOOP:'DO', UNTIL:'DO', WEND:'WHILE',
     EXITFOR:'FOR', EXITDO:'DO', CONTINUEFOR:'FOR', CONTINUEDO:'DO' };
   const loaded = ()=> index ? null : load();
@@ -340,10 +340,14 @@ const help = (function(){
     find.value = word; find.focus(); return search();
   }
   const WORD = /[A-Za-z_][\w.]*\$?/g;
+  // The word at the cursor; none in the text of a TEXT block, and the TEXT that
+  // opens one is described with ENDTEXT.
   function wordAt(){
     const ed = ide.editor, pos = ed && ed.getPosition(); if (!pos) return '';
+    const kind = ide.textLines(ed.getValue()).get(pos.lineNumber);
+    if (kind === 'text') return '';
     for (const m of ed.getModel().getLineContent(pos.lineNumber).matchAll(WORD))
-      if (m.index <= pos.column - 1 && pos.column - 1 <= m.index + m[0].length) return m[0];
+      if (m.index <= pos.column - 1 && pos.column - 1 <= m.index + m[0].length) return kind === 'head' && /^text$/i.test(m[0]) ? 'ENDTEXT' : m[0];
     return '';
   }
   window.addEventListener('keydown', e=>{
