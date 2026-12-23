@@ -2483,7 +2483,7 @@ struct Lights {
     GLfloat ambient[3] = {0, 0, 0};
     std::vector<GLfloat> hemi_sky, hemi_ground;
     std::vector<GLfloat> dir_to_light, dir_color;
-    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay
+    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay, mindistance
     std::vector<GLfloat> spot_place, spot_along, spot_color, spot_range, spot_cone;    // cone: cos outer, cos inner
     std::vector<GLfloat> dir_shadow, spot_shadow, point_shadow;  // the depth picture of each light, -1 for none
     uint64_t serial = 0;
@@ -2795,13 +2795,13 @@ const char* kLitFragmentShader =
     "#if N_POINT > 0\n"
     "uniform vec3 uPointPlace[N_POINT];\n"
     "uniform vec3 uPointColor[N_POINT];\n"
-    "uniform vec2 uPointRange[N_POINT];\n"
+    "uniform vec3 uPointRange[N_POINT];\n"
     "#endif\n"
     "#if N_SPOT > 0\n"
     "uniform vec3 uSpotPlace[N_SPOT];\n"
     "uniform vec3 uSpotAlong[N_SPOT];\n"
     "uniform vec3 uSpotColor[N_SPOT];\n"
-    "uniform vec2 uSpotRange[N_SPOT];\n"
+    "uniform vec3 uSpotRange[N_SPOT];\n"
     "uniform vec2 uSpotCone[N_SPOT];\n"
     "#endif\n"
     "#if N_SHADOW > 0\n"
@@ -3263,8 +3263,8 @@ const char* kLitFragmentShader =
     "    gMirrored += light * (ndl * 3.14159265 * spread * seen) * fresnel;\n"
     "#endif\n"
     "}\n"
-    "float reach(float far, vec2 range) {\n"
-    "    float fade = pow(far, -range.y);\n"
+    "float reach(float far, vec3 range) {\n"
+    "    float fade = pow(max(far, range.z), -range.y);\n"
     "    if (range.x > 0.0) {\n"
     "        float part = far / range.x;\n"
     "        float window = 1.0 - part * part * part * part;\n"
@@ -3379,12 +3379,12 @@ const char* kLitFragmentShader =
     "#if HAS_CUBE\n"
     "#ifdef HAS_TINT\n"
     "        float share = arrivesAround(uPointShadow[i], -way);\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]) * shadowTint(), share);\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]) * shadowTint(), share);\n"
     "#else\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), arrivesAround(uPointShadow[i], -way));\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]), arrivesAround(uPointShadow[i], -way));\n"
     "#endif\n"
     "#else\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), 1.0);\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]), 1.0);\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3401,9 +3401,9 @@ const char* kLitFragmentShader =
     "        share = arrives(uSpotShadow[i]);\n"
     "#endif\n"
     "#ifdef HAS_TINT\n"
-    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])) * shadowTint(), share);\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])) * shadowTint(), share);\n"
     "#else\n"
-    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])), share);\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])), share);\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3448,12 +3448,12 @@ const char* kLitFragmentShader =
     "        if (far < 1e-6) continue;\n"
     "#if HAS_CUBE\n"
     "#ifdef HAS_TINT\n"
-    "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * aroundTinted(uPointShadow[i], -way)));\n"
+    "        shade(way / far, uPointColor[i] * (reach(far, uPointRange[i]) * aroundTinted(uPointShadow[i], -way)));\n"
     "#else\n"
-    "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * arrivesAround(uPointShadow[i], -way)));\n"
+    "        shade(way / far, uPointColor[i] * (reach(far, uPointRange[i]) * arrivesAround(uPointShadow[i], -way)));\n"
     "#endif\n"
     "#else\n"
-    "        shade(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]));\n"
+    "        shade(way / far, uPointColor[i] * reach(far, uPointRange[i]));\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3466,12 +3466,12 @@ const char* kLitFragmentShader =
     "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
     "                                                     : step(uSpotCone[i].x, off);\n"
     "#ifdef HAS_TINT\n"
-    "        shade(way / far, uSpotColor[i] * arrivesTinted(uSpotShadow[i]) * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "        shade(way / far, uSpotColor[i] * arrivesTinted(uSpotShadow[i]) * (cone * reach(far, uSpotRange[i])));\n"
     "#else\n"
     "#if N_SHADOW > 0\n"
     "        cone *= arrives(uSpotShadow[i]);\n"
     "#endif\n"
-    "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "        shade(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])));\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3721,9 +3721,9 @@ void light_program(LitProgram& p) {
     };
     threes(p.u_hemi_sky, l.hemi_sky); threes(p.u_hemi_ground, l.hemi_ground);
     threes(p.u_dir_to_light, l.dir_to_light); threes(p.u_dir_color, l.dir_color);
-    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); twos(p.u_point_range, l.point_range);
+    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); threes(p.u_point_range, l.point_range);
     threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
-    twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
+    threes(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
     if (g_shadows.count > 0) {
         if (!l.dir_shadow.empty()) gl.Uniform1fv(p.u_dir_shadow, (GLsizei)l.dir_shadow.size(), l.dir_shadow.data());
         if (!l.spot_shadow.empty()) gl.Uniform1fv(p.u_spot_shadow, (GLsizei)l.spot_shadow.size(), l.spot_shadow.data());
@@ -4558,7 +4558,7 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
         warn(label_of(handle) + ": more than " + std::to_string(most) + " " + what + " lights, left out");
         return true;
     };
-    const double range[2] = {o.distance, o.decay};
+    const double range[3] = {o.distance, o.decay, o.mindistance};
     switch (o.kind) {
         case Kind::Ambient:
             for (int i = 0; i < 3; i++) l.ambient[i] += (GLfloat)(o.color[i] * shine);

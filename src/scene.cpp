@@ -595,9 +595,15 @@ void register_scene_builtins(VM& vm) {
         return m;
     });
 
-    vm.register_native("SCENE.CLONE", 1, 1, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("SCENE.CLONE", 1, 2, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.CLONE";
-        return Value::make_i64(scene::clone_tree(handle_arg(args[0], fn), fn));
+        bool own_materials = false;
+        if (args.size() > 1) {
+            if (args[1].type != ValueType::BOOLEAN)
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the second argument must be TRUE or FALSE");
+            own_materials = args[1].to_bool();
+        }
+        return Value::make_i64(scene::clone_tree(handle_arg(args[0], fn), own_materials, fn));
     });
 
     vm.register_native("SCENE.SAVE", 2, 2, [](const std::vector<Value>& args) -> Value {

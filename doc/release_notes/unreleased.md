@@ -7,6 +7,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: soft edges, discs, lamps close by, copies with their own look**
+  (#1817): `SCENE.MODEL("extrude")` takes a `"bevel"` that rounds the edges of
+  any outline, with corners that turn inward and with holes. `"disc"` is a flat
+  round sheet. `"mindistance"` of a point or spot light keeps a wall beside the
+  lamp from burning out. `SCENE.CLONE(node, TRUE)` gives the copy materials of
+  its own, so one copy can fade or glow alone.
 - **PHYSICS in the browser** (#1865): `OPENGL=1 JOLT=1 ./build_wasm.sh` builds
   the browser runtime with Jolt, `tools/get_jolt.sh web` makes the library for
   it. Without `JOLT=1` the runtime is as before.

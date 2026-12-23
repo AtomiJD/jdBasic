@@ -38,6 +38,7 @@ size_t shape_vertices(const Object& o) {
         case Kind::Plane:
         case Kind::Torus:    return grid;
         case Kind::Cylinder: return grid + 2 * (2 * (size_t)o.segments_a + 1);
+        case Kind::Disc:     return (size_t)o.segments_a + 2;
         default:             return 0;
     }
 }
@@ -145,12 +146,12 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Point:
-            if (one_of(p, {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+            if (one_of(p, {"color", "intensity", "distance", "decay", "mindistance", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
                            "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
         case Kind::Spot:
-            if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+            if (one_of(p, {"color", "intensity", "distance", "decay", "mindistance", "target", "angle", "penumbra",
                            "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
@@ -182,6 +183,9 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Torus:
             if (one_of(p, {"radius", "tube", "radialsegments", "tubularsegments"})) return Access::ReadWrite;
+            break;
+        case Kind::Disc:
+            if (one_of(p, {"radius", "radialsegments"})) return Access::ReadWrite;
             break;
         case Kind::Geometry:
             if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
@@ -431,7 +435,7 @@ bool is_node(Kind k) {
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
 bool is_geometry(Kind k) {
     return k == Kind::Box || k == Kind::Sphere || k == Kind::Plane || k == Kind::Cylinder ||
-           k == Kind::Torus || k == Kind::Geometry;
+           k == Kind::Torus || k == Kind::Disc || k == Kind::Geometry;
 }
 bool is_light(Kind k) {
     return k == Kind::Ambient || k == Kind::Hemisphere || k == Kind::Directional || k == Kind::Point ||
@@ -453,6 +457,7 @@ const char* kind_name(Kind k) {
         case Kind::Plane:        return "plane";
         case Kind::Cylinder:     return "cylinder";
         case Kind::Torus:        return "torus";
+        case Kind::Disc:         return "disc";
         case Kind::Geometry:     return "geometry";
         case Kind::Texture:      return "texture";
         case Kind::Emitter:      return "emitter";
@@ -494,7 +499,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader, Kind::Sprite};
+                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader, Kind::Sprite, Kind::Disc};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -503,6 +508,7 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Sphere:   o->segments_a = 32; o->segments_b = 16; break;
                 case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
+                case Kind::Disc:     o->segments_a = 32; break;
                 case Kind::Label:    o->size = 1; break;
                 case Kind::Points:   o->size = 4; break;
                 case Kind::Sprite:   o->size = 1; o->world_units = true; o->aspect = 0; break;
@@ -810,6 +816,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "intensity") { out = {&Object::intensity, 0, none, false}; return true; }
     if (p == "distance")  { out = {&Object::distance, 0, none, false}; return true; }
     if (p == "decay")     { out = {&Object::decay, 0, none, false}; return true; }
+    if (p == "mindistance") { out = {&Object::mindistance, 0, none, true}; return true; }
     if (p == "angle")     { out = {&Object::angle, 0, 90, true}; return true; }
     if (p == "penumbra")  { out = {&Object::penumbra, 0, 1, false}; return true; }
     if (p == "shininess") { out = {&Object::shininess, 0, none, false}; return true; }
@@ -1961,7 +1968,7 @@ void free_object(int64_t handle, const char* fn) {
     note_edit();
 }
 
-int64_t clone_tree(int64_t root, const char* fn) {
+int64_t clone_tree(int64_t root, bool own_materials, const char* fn) {
     const Object& top = object_at(root, fn);
     if (!is_node(top.kind))
         fail(fn, "the argument must be a node, " + std::to_string(root) + " is a \"" + kind_name(top.kind) + "\"");
@@ -1969,6 +1976,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
     std::vector<Pair> todo{{root, 0}};
     int64_t result = 0;
     std::vector<std::pair<int64_t, int64_t>> copies;  // source and copy
+    std::unordered_map<int64_t, int64_t> paints;      // material and its copy
     for (size_t i = 0; i < todo.size(); i++) {
         const Pair now = todo[i];
         const Object* source = find(now.source);
@@ -1983,6 +1991,18 @@ int64_t clone_tree(int64_t root, const char* fn) {
         copy->skinned.reset();
         copy->skinned_base.reset();
         copy->pick_boxes.reset();
+        if (own_materials && find(copy->material)) {
+            int64_t& own = paints[copy->material];
+            if (own == 0) {
+                auto paint = std::make_unique<Object>(*find(copy->material));
+                paint->users = 0;
+                for (const MapSlot& m : paint->maps)
+                    if (Object* shared = find(m.texture)) shared->users++;
+                g_objects.push_back(std::move(paint));
+                own = (int64_t)g_objects.size();
+            }
+            copy->material = own;
+        }
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
         if (Object* shared = find(copy->environment.texture)) shared->users++;
@@ -3013,6 +3033,7 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Cylinder:     return {"radiustop", "radiusbottom", "height", "radialsegments", "heightsegments", "open",
                                          "vertices", "triangles", "bounds"};
         case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
+        case Kind::Disc:         return {"radius", "radialsegments", "vertices", "triangles", "bounds"};
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
         case Kind::Clip:         return {"name", "duration"};
         case Kind::Ambient:      return {"color", "intensity"};
@@ -3030,9 +3051,9 @@ std::vector<std::string> own_properties(Kind k) {
                                          "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
                                          "shadowfar", "cascades", "cascadesplit", "lightangle"};
-        case Kind::Point:        return {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+        case Kind::Point:        return {"color", "intensity", "distance", "decay", "mindistance", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
                                          "shadowfar", "lightsize"};
-        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "mindistance", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"};
         case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side",
                                          "translucency", "translucentcolor"};

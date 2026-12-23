@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader, Sprite };
+                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader, Sprite, Disc };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -221,6 +221,8 @@ struct Object {
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
     double cascades = 1, cascadesplit = 0.5;
     double lightsize = 0, lightangle = 0;
+    // a point or spot light: a surface nearer than this gets the light of this distance
+    double mindistance = 0.01;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
     double fogcolor[3] = {255, 255, 255};
@@ -358,7 +360,8 @@ void remove(int64_t parent, int64_t child, const char* fn);
 void free_object(int64_t handle, const char* fn);
 // A copy of a node and the nodes below it; the meshes share geometry and
 // material with their originals. Answers the copy of the top node.
-int64_t clone_tree(int64_t root, const char* fn);
+// With `own_materials` the meshes of the copy get copies of their materials: one for each material of the tree.
+int64_t clone_tree(int64_t root, bool own_materials, const char* fn);
 
 Object& object_at(int64_t handle, const char* fn);
 // nullptr for 0, an unknown or a freed handle.

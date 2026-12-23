@@ -296,6 +296,15 @@ std::vector<uint32_t> triangulate(const std::vector<P2>& pts, const std::vector<
     return out;
 }
 
+bool holds(const std::vector<P2>& ring, const P2& p) {
+    bool in = false;
+    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const P2 &a = ring[i], &b = ring[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) in = !in;
+    }
+    return in;
+}
+
 void box_of(const std::vector<P2>& o, size_t count, P2& lo, P2& span) {
     lo = o[0];
     P2 hi = o[0];
@@ -411,11 +420,106 @@ Rings rings_of(Options& o, const char* fn) {
     return r;
 }
 
+// The corners of `r` moved into the shape by `width`, square to their edges.
+std::vector<P2> inset_of(const Rings& r, double width, const char* fn) {
+    const char* wide = "\"bevel\" is too wide for the outline: a part of the shape is thinner than twice its width, or a curve is tighter than it";
+    const size_t n = r.pts.size();
+    std::vector<P2> moved(n);
+    std::vector<size_t> next(n);
+    for (size_t ring = 0; ring < r.starts.size(); ring++) {
+        const size_t from = r.starts[ring], to = ring + 1 < r.starts.size() ? r.starts[ring + 1] : n;
+        for (size_t i = from; i < to; i++) {
+            next[i] = i + 1 < to ? i + 1 : from;
+            const P2 &a = r.pts[i > from ? i - 1 : to - 1], &p = r.pts[i], &d = r.pts[next[i]];
+            const Vec n_in = unit({p.y - a.y, -(p.x - a.x), 0}), n_out = unit({d.y - p.y, -(d.x - p.x), 0});
+            const Vec mid = unit(n_in + n_out);
+            const double reach = width / dot(mid, n_out);
+            if (!std::isfinite(reach)) fail(fn, wide);
+            moved[i] = {p.x - mid.x * reach, p.y - mid.y * reach};
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        const P2 &a = r.pts[i], &c = r.pts[next[i]], &ma = moved[i], &mc = moved[next[i]];
+        if (!((c.x - a.x) * (mc.x - ma.x) + (c.y - a.y) * (mc.y - ma.y) > 0)) fail(fn, wide);
+        for (size_t k = i + 1; k < n; k++)
+            if (crosses(ma, mc, moved[k], moved[next[k]])) fail(fn, wide);
+    }
+    const std::vector<P2> outer(moved.begin(), moved.begin() + (r.starts.size() > 1 ? r.starts[1] : n));
+    for (size_t ring = 1; ring < r.starts.size(); ring++)
+        if (!holds(outer, moved[r.starts[ring]])) fail(fn, wide);
+    return moved;
+}
+
+// "extrude" whose edges at the back and at the front are quarters of a pipe of the radius `bevel`.
+int64_t extrude_rounded(const Rings& r, double depth, double bevel, int steps, const char* fn) {
+    const size_t n = r.pts.size();
+    const bool wall = bevel < depth / 2;
+    const size_t rows = 2 * (size_t)steps + (wall ? 2 : 1);
+    check_size((2.0 + 2.0 * (double)rows) * (double)n, 2.0 * (double)n * (double)(rows + 1), fn);
+    const std::vector<P2> moved = inset_of(r, bevel, fn);
+    const std::vector<uint32_t> tris = triangulate(moved, r.starts);
+
+    Built b;
+    P2 lo, span;
+    box_of(r.pts, r.starts.size() > 1 ? r.starts[1] : n, lo, span);
+    for (int side = 0; side < 2; side++) {
+        const uint32_t first = (uint32_t)(b.positions.size() / 3);
+        for (const P2& p : moved)
+            b.vertex({p.x, p.y, side ? depth : 0.0}, {0, 0, side ? 1.0 : -1.0}, (p.x - lo.x) / span.x, (p.y - lo.y) / span.y);
+        for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+            if (side) b.triangle(first + tris[t], first + tris[t + 1], first + tris[t + 2]);
+            else b.triangle(first + tris[t], first + tris[t + 2], first + tris[t + 1]);
+        }
+    }
+    const double cos_sharp = std::cos(30.0 / 360.0 * kTwoPi);
+    for (size_t ring = 0; ring < r.starts.size(); ring++) {
+        const size_t from = r.starts[ring], to = ring + 1 < r.starts.size() ? r.starts[ring + 1] : n, count = to - from;
+        std::vector<Vec> out(count);  // of the edge that begins at a corner
+        for (size_t i = 0; i < count; i++) {
+            const P2 &a = r.pts[from + i], &c = r.pts[from + (i + 1) % count];
+            out[i] = unit({c.y - a.y, -(c.x - a.x), 0});
+        }
+        // The normal at a corner as the edge `edge` beside it sees it.
+        auto normal_at = [&](size_t corner, size_t edge) {
+            const Vec &before = out[(corner + count - 1) % count], &after = out[corner];
+            return dot(before, after) > cos_sharp ? unit(before + after) : out[edge];
+        };
+        for (size_t i = 0; i < count; i++) {
+            const size_t j = (i + 1) % count;
+            const Vec na = normal_at(i, i), nc = normal_at(j, i);
+            const uint32_t first = (uint32_t)(b.positions.size() / 3);
+            for (size_t row = 0; row < rows; row++) {
+                const bool front = row > (size_t)steps || (wall && row == (size_t)steps + 1);
+                const size_t step = front ? rows - 1 - row : row;
+                const double turned = kTwoPi / 4 * (double)step / steps;
+                const double side = step == (size_t)steps ? 1 : std::sin(turned), up = step == (size_t)steps ? 0 : std::cos(turned);
+                const double low = bevel * (1 - up), z = front ? depth - low : low;
+                auto corner = [&](size_t k, const Vec& normal, double u) {
+                    const P2 &p = r.pts[from + k], &m = moved[from + k];
+                    b.vertex({m.x + (p.x - m.x) * side, m.y + (p.y - m.y) * side, z},
+                             {normal.x * side, normal.y * side, front ? up : -up}, u, z / depth);
+                };
+                corner(i, na, 0);
+                corner(j, nc, 1);
+                if (row == 0) continue;
+                const uint32_t a0 = first + 2 * (uint32_t)(row - 1), c0 = a0 + 1, a1 = a0 + 2, c1 = a0 + 3;
+                b.triangle(a0, c0, c1);
+                b.triangle(a0, c1, a1);
+            }
+        }
+    }
+    return finish(b, fn);
+}
+
 int64_t extrude(Options& o, const char* fn) {
     const Rings r = rings_of(o, fn);
     const double depth = o.number("depth", 1);
+    const double bevel = o.number("bevel", 0);
+    const int steps = o.whole("bevelsegments", 4, 1, 32);
     o.done();
     if (!(depth > 0)) fail(fn, "\"depth\" must be above 0");
+    if (!(bevel >= 0) || !(bevel <= depth / 2)) fail(fn, "\"bevel\" must be from 0 to half the depth");
+    if (bevel > 0) return extrude_rounded(r, depth, bevel, steps, fn);
     const size_t n = r.pts.size();
     check_size(6.0 * (double)n, 4.0 * (double)n, fn);
 
@@ -1731,15 +1835,6 @@ int64_t combine(Options& o, int how, const char* fn) {
 const size_t kMostCharacters = 10000;
 // The most the squares of the corners of all different letters of a text add up to.
 const double kMostTextWork = 2e9;
-
-bool holds(const std::vector<P2>& ring, const P2& p) {
-    bool in = false;
-    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
-        const P2 &a = ring[i], &b = ring[j];
-        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) in = !in;
-    }
-    return in;
-}
 
 // A part of a glyph: an outline, counter-clockwise, with its holes,
 // clockwise, and the triangles of its face.
