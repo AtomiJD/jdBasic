@@ -41,6 +41,25 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **A typed FUNC that ends without RETURN answers the zero of its kind**
+  (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
+  empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
+  without RETURN no longer ends the program with `CDATE: "" is not a date`.
+- **A .jdpb is checked for the depth of the value stack** (#1751) before it
+  runs: an instruction that could take more values than the stack holds on
+  some path is refused with `invalid p-code`, where a crafted file used to
+  end the process.
+- **HTTP.SERVER hands a handler the raw body of a multipart/form-data
+  request** (#1402) in `"body"`, as for every other content type; it was
+  empty before.
+- **SCHEMA no longer takes a field map with a field `kind` for a built
+  schema** (#1643): a schema made by `SCHEMA.NEW` carries a mark of its own,
+  and `SCHEMA.ISSCHEMA(m)` tells.
+- **Compiled, a missing key as the fallback of `??` stores the empty text**
+  (#1787): `s$ = m{"a"} ?? m{"b"}` with both keys missing no longer stores
+  the text `NONE`.
+- **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
+  while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**
   (#1844): `HTTP.GET$("http://127.0.0.1:abc/")` and the other client calls
   raise "HTTP: invalid host or port in url: host:port", which TRY catches,
