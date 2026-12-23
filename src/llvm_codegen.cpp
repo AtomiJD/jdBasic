@@ -686,6 +686,8 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type, i8_ptr_type}, -1);
     reg("jdb_array_set_tagged", "__array_set_tagged", void_type,
         {i8_ptr_type, i64_type, f64_type, i32_type}, -1);
+    reg("jdb_array_set_tagged_handed", "__array_set_tagged_handed", void_type,
+        {i8_ptr_type, i64_type, f64_type, i32_type, i32_type}, -1);
     reg("jdb_array_get",  "__array_get",  f64_type, {i8_ptr_type, i64_type}, JD_TAG_F64);
     reg("jdb_array_step_write", "__array_step_write", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
     // Unary `-"abc"` → string char-split array (UTF-8 aware).
@@ -14556,9 +14558,16 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             return nullptr;
         });
     } else if (cell_tag) {
-        auto& arr_set_t = runtime_funcs["__array_set_tagged"];
-        LLVMValueRef targs[] = { arr_ptr, idx, val, cell_tag };
-        LLVMBuildCall2(builder, arr_set_t.fn_type, arr_set_t.fn, targs, 4, "");
+        // The text is handed to the cell when it is this statement's own:
+        // a copy made above, or one the value made fresh. Any other text the
+        // runtime copies into an array that owns its texts.
+        LLVMValueRef handed = LLVMConstInt(i32_type, text_owner ? 1 : 0, 0);
+        if (!text_owner && stmt.expr)
+            if (LLVMValueRef h = handed_text(*stmt.expr, val_tv))
+                handed = LLVMBuildZExt(builder, h, i32_type, "cell_handed");
+        auto& arr_set_t = runtime_funcs["__array_set_tagged_handed"];
+        LLVMValueRef targs[] = { arr_ptr, idx, val, cell_tag, handed };
+        LLVMBuildCall2(builder, arr_set_t.fn_type, arr_set_t.fn, targs, 5, "");
         if (val_tv.tag == JD_TAG_ARR && stmt.expr && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
             auto& drop = runtime_funcs["__array_drop_unstored"];
             LLVMValueRef dargs[] = { arr_ptr, idx, val_tv.val };

@@ -1,0 +1,207 @@
+' An event handler writes a text into a cell of the array RAISEEVENT hands
+' it: the cell takes its own copy, so the text stays its holder's after the
+' event is done with its array. The text comes from a global, a local of the
+' handler, a parameter of a SUB the handler calls, a VARIANT, a cell of
+' another array, a map field, and as made texts from an expression, a
+' builtin, IIF and a FUNC AS STRING. The events are raised at the top level,
+' in a SUB and in a FUNC. A handler that keeps the array reads the copy after
+' the variable changed. Each text that has a holder or is made for the cell
+' runs 3 x 4000 times and the heap stays flat (not checked under
+' JDB_RC_POISON, which keeps what it frees). Both backends alike.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM shared$ AS STRING = big + "s"
+DIM shared_any AS VARIANT = big + "v"
+DIM other AS ARRAY = ["a", big + "c", "z"]
+DIM fields AS MAP = {"k": big + "m"}
+DIM flip AS BOOLEAN = TRUE
+DIM got AS STRING = ""
+DIM kept AS ARRAY = []
+
+FUNC Made() AS STRING
+    RETURN big + "f"
+ENDFUNC
+
+SUB PutText(cells AS ARRAY, t AS STRING)
+    cells[0] = t
+ENDSUB
+
+SUB OnGlobal(info AS ARRAY)
+    info[0] = shared$
+    got = info[0]
+ENDSUB
+
+SUB OnLocal(info AS ARRAY)
+    DIM mine AS STRING = "local " + STR$(LEN(info))
+    info[0] = mine
+    got = info[0]
+ENDSUB
+
+SUB OnParam(info AS ARRAY)
+    PutText(info, shared$)
+    got = info[0]
+ENDSUB
+
+SUB OnVariant(info AS ARRAY)
+    info[0] = shared_any
+    got = info[0]
+ENDSUB
+
+SUB OnCell(info AS ARRAY)
+    info[0] = other[1]
+    got = info[0]
+ENDSUB
+
+SUB OnField(info AS ARRAY)
+    info[0] = fields{"k"}
+    got = info[0]
+ENDSUB
+
+SUB OnExpr(info AS ARRAY)
+    info[0] = shared$ + "!"
+    got = info[0]
+ENDSUB
+
+SUB OnBuiltin(info AS ARRAY)
+    info[0] = MID$(shared$, 2, 200)
+    got = info[0]
+ENDSUB
+
+SUB OnIif(info AS ARRAY)
+    info[0] = IIF(flip, big + "1", big + "2")
+    got = info[0]
+ENDSUB
+
+SUB OnFunc(info AS ARRAY)
+    info[0] = Made()
+    got = info[0]
+ENDSUB
+
+SUB OnKeep(info AS ARRAY)
+    info[0] = shared$
+    kept = info
+ENDSUB
+
+ON "GLOBAL" CALL OnGlobal@
+ON "LOCAL" CALL OnLocal@
+ON "PARAM" CALL OnParam@
+ON "VARIANT" CALL OnVariant@
+ON "CELL" CALL OnCell@
+ON "FIELD" CALL OnField@
+ON "EXPR" CALL OnExpr@
+ON "BUILTIN" CALL OnBuiltin@
+ON "IIF" CALL OnIif@
+ON "FUNC" CALL OnFunc@
+ON "KEEP" CALL OnKeep@
+
+SUB Raise(which AS INTEGER, n AS INTEGER)
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        SWITCH which
+            CASE 0 : RAISEEVENT "GLOBAL", "x"
+            CASE 1 : RAISEEVENT "PARAM", "x"
+            CASE 2 : RAISEEVENT "VARIANT", "x"
+            CASE 3 : RAISEEVENT "CELL", "x"
+            CASE 4 : RAISEEVENT "FIELD", "x"
+            CASE 5 : RAISEEVENT "EXPR", "x"
+            CASE 6 : RAISEEVENT "BUILTIN", "x"
+            CASE 7 : RAISEEVENT "IIF", "x"
+            CASE 8 : RAISEEVENT "FUNC", "x"
+            CASE 9 : RAISEEVENT "LOCAL", "x"
+        ENDSWITCH
+    NEXT i
+ENDSUB
+
+FUNC RaiseCount(n AS INTEGER) AS INTEGER
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 1 TO n
+        RAISEEVENT "GLOBAL", i
+        IF got = shared$ THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' ---- the holder keeps its text ----
+
+DIM k AS INTEGER
+FOR k = 1 TO 200
+    RAISEEVENT "GLOBAL", "x"
+NEXT k
+Check(got = shared$ ANDALSO shared$ = big + "s", "a global text written into the event's cell at the top level")
+
+Raise(0, 200)
+Check(got = shared$ ANDALSO LEFT$(shared$, 8) = "abcdefgh", "a global text written into the event's cell, raised in a SUB")
+
+Check(RaiseCount(200) = 200, "a global text written into the event's cell, raised in a FUNC")
+Check(shared$ = big + "s", "the global text after the events raised in a FUNC")
+
+Raise(9, 200)
+Check(got = "local 1", "a local text of the handler written into the event's cell")
+
+Raise(1, 200)
+Check(got = shared$, "a text written into the event's cell through a parameter")
+
+Raise(2, 200)
+Check(got = big + "v" ANDALSO shared_any = big + "v", "a VARIANT text written into the event's cell")
+
+Raise(3, 200)
+Check(got = big + "c" ANDALSO other[1] = big + "c", "a cell of another array written into the event's cell")
+
+Raise(4, 200)
+Check(got = big + "m" ANDALSO fields{"k"} = big + "m", "a map field written into the event's cell")
+
+Raise(5, 200)
+Check(got = shared$ + "!", "an expression written into the event's cell")
+
+Raise(6, 200)
+Check(got = MID$(shared$, 2, 200), "a builtin's text written into the event's cell")
+
+Raise(7, 200)
+Check(got = big + "1", "an IIF text written into the event's cell")
+
+Raise(8, 200)
+Check(got = big + "f", "a FUNC AS STRING answer written into the event's cell")
+
+RAISEEVENT "KEEP", "x"
+shared$ = "changed"
+Check(kept[0] = big + "s", "a kept event array holds its own copy of the text")
+Check(shared$ = "changed", "the variable changes on its own")
+shared$ = big + "s"
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM names AS ARRAY = ["global", "parameter", "VARIANT", "cell", "map field", "expression", "builtin", "IIF", "FUNC AS STRING"]
+DIM which AS INTEGER
+DIM round_no AS INTEGER
+DIM grew AS INTEGER
+FOR which = 0 TO 8
+    heap_marks = []
+    FOR round_no = 1 TO 3
+        Raise(which, 4000)
+        heap_marks = APPEND(heap_marks, SYS.HEAP())
+    NEXT round_no
+    grew = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 100000, names[which] + " text into the event's cell: heap grew " + STR$(grew))
+NEXT which
+Check(got = big + "f", "the last event's text after the rounds")
+Check(shared$ = big + "s" ANDALSO other[1] = big + "c" ANDALSO fields{"k"} = big + "m", "every holder keeps its text after the rounds")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

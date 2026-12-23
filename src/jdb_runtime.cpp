@@ -2053,7 +2053,22 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
 // without per-cell tags the consumer can't tell strings from numbers.
 // Writes a cell together with the kind it holds, so an array whose
 // cells are of different kinds can be read back one cell at a time.
+// `handed` says a text is the caller's to give: the cell takes it as it is.
+// Any other text is someone else's, and an array that owns its texts takes
+// its own copy of it.
+static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, bool handed);
+static bool rc_owns_texts(uintptr_t k);
+static bool rc_on_owner();
+
 void jdb_array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag) {
+    array_set_tagged(arr, idx, val, tag, false);
+}
+
+void jdb_array_set_tagged_handed(JdbArray* arr, int64_t idx, double val, int32_t tag, int32_t handed) {
+    array_set_tagged(arr, idx, val, tag, handed != 0);
+}
+
+static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, bool handed) {
     g_kept_arr = nullptr;
     if (!arr || idx < 0 || idx >= arr->length) {
         jdb_index_out_of_bounds(idx);
@@ -2066,6 +2081,13 @@ void jdb_array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag) {
     if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP)
         arr->flags |= 1;
     if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
+    // Off the owner thread the counts are not read and no cell text is
+    // freed, so the cell keeps the pointer it is handed there.
+    if (tag == JD_TAG_STR && !handed && rc_on_owner() && rc_owns_texts((uintptr_t)arr)) {
+        union { double d; int64_t i; } u; u.d = val;
+        u.i = (int64_t)(intptr_t)jdb_str_dup_binary((const char*)(intptr_t)u.i);
+        val = u.d;
+    }
     rc_drop_cell_text(arr, idx);
     if (tag == JD_TAG_STR) arr->flags |= 2;
     if (arr->flags & JDB_ARR_OWNS_CHILDREN) rc_disown_cell(arr, arr->data[idx]);
@@ -2078,8 +2100,6 @@ void jdrt_tagged_arr_set(void* rt, int64_t val_bits, int32_t val_tag,
 void jdrt_tagged_arr_push(void* rt, int64_t h, int64_t bits, int32_t tag);
 
 static int rc_kind_of(uintptr_t k);
-static bool rc_owns_texts(uintptr_t k);
-static bool rc_on_owner();
 
 void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag);
 void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag);
