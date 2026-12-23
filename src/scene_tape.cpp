@@ -17,7 +17,6 @@
 #include <fstream>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 extern void gfx_tape_switch(bool on);
@@ -61,9 +60,6 @@ Tape g_tape;
 bool g_in_frame = false;
 // The VM whose program started the mode; its reset ends it.
 VM* g_owner = nullptr;
-// The side of the thread that started the mode, as scene::thread_side names
-// it; the frames, the fed input and the stop are its alone.
-const void* g_side = nullptr;
 std::recursive_mutex g_lock;
 
 [[noreturn]] void fail(const char* fn, const std::string& what) {
@@ -109,18 +105,11 @@ double step_in(const std::vector<Value>& args, size_t index, const char* fn) {
     return step;
 }
 
-// Raises on a thread other than the one that started the mode that is on.
-void one_thread(const char* fn) {
-    if (g_tape.mode != Mode::Off && scene::thread_side() != g_side)
-        fail(fn, "a tape is used from one thread, the one that started it");
-}
-
 void begin(Mode mode, VM* owner, const char* fn) {
     if (g_tape.mode != Mode::Off) fail(fn, std::string("a tape is on already (") + mode_name(g_tape.mode) + ")");
     g_tape = Tape();
     g_tape.mode = mode;
     g_owner = owner;
-    g_side = scene::thread_side();
     gfx_tape_switch(true);
     scene::clock_set(0);
 }
@@ -329,7 +318,6 @@ void read_file(const std::string& path, const char* fn) {
 
 void feed(const Entry& e, const char* fn) {
     if (g_tape.mode == Mode::Off) fail(fn, "no tape is on");
-    one_thread(fn);
     if (g_tape.mode == Mode::Replay) fail(fn, "a replay takes its input from the file");
     if (g_tape.fed.size() >= kMostInFrame) fail(fn, "a frame holds at most 10000 events");
     g_tape.fed.push_back(e);
@@ -348,13 +336,6 @@ void tape_reset(VM* who) {
 
 void register_tape_builtins(VM& vm) {
     VM* self = &vm;
-    // The VM of the program gets its builtins on the thread the program
-    // starts on. One that gets them on another thread belongs to a task
-    // that runs beside the program.
-    static std::once_flag once;
-    static std::thread::id first;
-    std::call_once(once, [] { first = std::this_thread::get_id(); });
-    if (std::this_thread::get_id() != first) scene::thread_runs_apart();
 
     vm.register_native("TAPE.RECORD", 1, 2, [self](const std::vector<Value>& args) -> Value {
         std::lock_guard<std::recursive_mutex> hold(g_lock);
@@ -384,7 +365,6 @@ void register_tape_builtins(VM& vm) {
         g_tape.mode = Mode::Replay;
         g_tape.path = path;
         g_owner = self;
-        g_side = scene::thread_side();
         gfx_tape_switch(true);
         scene::clock_set(0);
         return Value::make_none();
@@ -403,7 +383,6 @@ void register_tape_builtins(VM& vm) {
         std::unique_lock<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.FRAME";
         if (g_tape.mode == Mode::Off) fail(fn, "no tape is on");
-        one_thread(fn);
         if (g_in_frame) fail(fn, "a handler cannot begin a frame");
         // The flag is taken back under the lock, which the handlers run without.
         struct InFrame {
@@ -506,7 +485,6 @@ void register_tape_builtins(VM& vm) {
         std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.STOP";
         if (g_tape.mode == Mode::Off) return Value::make_i64(0);
-        one_thread(fn);
         const int64_t frames = g_tape.frame;
         const bool recorded = g_tape.mode == Mode::Record;
         gfx_tape_switch(false);
