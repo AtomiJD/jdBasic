@@ -1,0 +1,323 @@
+' Checks the guide to the editors on the web page: the Help button and F1 of
+' each editor open its chapter beside it, the pictures load, the search finds
+' the guide, and the programs of the guide run with files the editors saved.
+'   jdBasic tests/wasm/web_guide_browser.jdb [address] [folder for pictures] [pictures]
+' With "pictures" it only takes the pictures of the guide, 960 x 560 pixels.
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+DIM only_pictures AS BOOLEAN = LEN(cli) > 3
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+DIM nl$ AS STRING = CHR$(10)
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+SUB Expect(what$, expr$)
+    Check(what$, CDP.WAIT_JS(page, expr$, 5000))
+ENDSUB
+
+' A browser without a window and without sound; CDP.QUIT ends it.
+FUNC OpenMuted() AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=1500,900", "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), nl$)[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+SUB OpenPage(query$, w AS INTEGER, h AS INTEGER)
+    DIM done = CDP.CMD(page, "Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": FALSE})
+    CDP.NAVIGATE(page, base$ + query$, 30000)
+    IF NOT CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && document.getElementById('status').textContent==='runtime ready'", 30000) THEN THROW "the page did not start"
+    SLEEP 500
+ENDSUB
+
+SUB Measure()
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / 960]
+ENDSUB
+
+FUNC StartEditor(name$) AS BOOLEAN
+    CDP.JS(page, "void ide.runCode(ide.fs.readFile('/tools/" + name$ + ".jdb',{encoding:'utf8'}),'/tools')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 20000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 1200
+    Measure
+    RETURN TRUE
+ENDFUNC
+
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 60
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 200
+ENDSUB
+
+SUB Press(name$, code AS INTEGER)
+    DIM done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP 80
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP 120
+ENDSUB
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 5000)
+ENDFUNC
+
+SUB Picture(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png", IIF(only_pictures, "#canvas", ""))
+ENDSUB
+
+FUNC HasFile(name$) AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/" + name$ + "').size>100}catch(e){return false}})()", 5000)
+ENDFUNC
+
+' ---- the work of the first five minutes ----
+
+' A random figure in two frames, the second one pixel higher.
+SUB WorkSprite()
+    Click(187, 15)
+    Click(227, 51 + 7 * 31)
+    SLEEP 900
+    Click(310, 248)
+    Click(832, 315)
+    Click(787, 340)
+    Press("ArrowUp", 38)
+ENDSUB
+
+SUB SaveSprite()
+    Click(554, 15)
+    Click(314, 281)
+ENDSUB
+
+SUB WorkMap()
+    Click(30 + 3 * 54, 16)
+    Click(4 + 3 * 54 + 60, 53)
+    Click(752, 302)
+    SLEEP 900
+    Click(737, 333)
+    Click(686 + 31 + 65, 49)
+ENDSUB
+
+SUB SaveMap()
+    Click(67, 536)
+    Click(377, 231)
+ENDSUB
+
+SUB WorkSong()
+    Click(720, 66)
+    Click(780, 100)
+    SLEEP 1500
+ENDSUB
+
+SUB SaveSong()
+    Click(817, 38)
+    Click(354, 329)
+ENDSUB
+
+' ---- the programs of the guide ----
+
+DIM samples = []
+DIM in_sample AS BOOLEAN = FALSE
+DIM part$ AS STRING = ""
+DIM row$ AS STRING = ""
+FOR EACH row$ IN SPLIT(REPLACE$(TXTREADER$("doc/guides/web-tools.md"), CHR$(13), ""), nl$)
+    IF row$ = "```basic" THEN
+        in_sample = TRUE
+        part$ = ""
+    ELSEIF row$ = "```" THEN
+        IF in_sample THEN PUSH(samples, part$)
+        in_sample = FALSE
+    ELSEIF in_sample THEN
+        part$ = part$ + row$ + nl$
+    ENDIF
+NEXT row$
+
+' Runs a program the way a visitor does: in the editor, with the button.
+SUB RunSample(code$)
+    CDP.JS(page, "ide.term.clear();ide.setProgram(" + JSON.STRINGIFY$(code$) + ")")
+    SLEEP 150
+    CDP.CLICK_CSS(page, "#btn-run")
+    SLEEP 1500
+ENDSUB
+
+
+SUB TestSamples()
+    Check("the guide has four programs", LEN(samples) = 4)
+    DIM k AS INTEGER
+    FOR k = 0 TO 1
+        DIM name$ AS STRING = ["sprite", "map"][k]
+        RunSample(samples[k])
+        Check("the program for the " + name$ + " runs", CDP.JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')"))
+        CDP.JS(page, "document.getElementById('canvas').focus()")
+        Picture("sample_" + name$)
+        Press("Escape", 27)
+        Check("and ends with Esc, without an error", Ended() ANDALSO INSTR(LCASE$(Screen$()), "error") < 0)
+    NEXT k
+    RunSample(samples[2] + "DIM w = JSON.PARSE(TXTREADER$(""map.json""))" + nl$ + "DIM n = 0" + nl$ + "DIM r = 0" + nl$ + "DIM c = 0" + nl$ + _
+        "FOR r = 0 TO w{""rows""} - 1" + nl$ + "FOR c = 0 TO w{""cols""} - 1" + nl$ + "IF Blocked(w, c, r) THEN n = n + 1" + nl$ + "NEXT c" + nl$ + "NEXT r" + nl$ + _
+        "DIM o = FILTER(LAMBDA t -> t{""kind""} = ""start"", w{""objects""})[0]" + nl$ + _
+        "PRINT ""blocked: ""; n > 50; "" of the map, at the start: ""; Blocked(w, INT(o{""x""} / w{""tile_w""}), INT(o{""y""} / w{""tile_h""}))")
+    Check("Blocked knows walls and the way", CDP.WAIT_JS(page, "!ide.running", 5000) ANDALSO INSTR(UCASE$(Screen$()), "BLOCKED: TRUE OF THE MAP, AT THE START: FALSE") >= 0)
+    RunSample(REPLACE$(samples[3], "    SLEEP 20", "    SLEEP 100" + nl$ + "    PRINT ""L"" + STR$(INT(MAX(SOUND.LEVELS()) * 100))"))
+    SLEEP 1500
+    DIM heard$ AS STRING = Screen$()
+    DIM levels AS ARRAY = SELECT(LAMBDA t -> VAL(MID$(t, 1)), FILTER(LAMBDA t -> LEFT$(t, 1) = "L", SPLIT(heard$, nl$)))
+    Check("the program for the song plays", INSTR(heard$, "Playing") >= 0 ANDALSO LEN(levels) > 5 ANDALSO MAX(levels) > 5)
+    CDP.JS(page, "ide.term.focus();ide.term.input('x')")
+    Check("and ends with a key, without an error", CDP.WAIT_JS(page, "!ide.running", 4000) ANDALSO INSTR(LCASE$(Screen$()), "error") < 0)
+ENDSUB
+
+FUNC Shows$(id$)
+    RETURN "!!document.querySelector('#help-body #hp-" + id$ + "') && document.getElementById('help-slot').offsetWidth>200"
+ENDFUNC
+
+SUB TestEditors()
+    ' --- sprites ---
+    Check("the sprite editor opens", StartEditor("sprite"))
+    WorkSprite
+    Click(618, 15)
+    Expect("Help opens the chapter of the sprite editor", Shows$("web-sprite-editor"))
+    Expect("its picture is there", "(i=>i&&i.complete&&i.naturalWidth===960&&i.clientWidth>200)(document.querySelector('#help-body article img'))")
+    SLEEP 300
+    Measure
+    Check("the editor goes on beside it", CDP.JS(page, "ide.running") ANDALSO box[2] > 0.3)
+    Picture("beside_sprite")
+    SaveSprite
+    Check("and saves", HasFile("sprite.png") ANDALSO HasFile("sprite.json"))
+    CDP.JS(page, "layout.show('help', false)")
+    SLEEP 300
+    Measure
+    CDP.JS(page, "document.getElementById('canvas').focus()")
+    Press("F1", 112)
+    Expect("F1 opens it too", Shows$("web-sprite-editor"))
+    CDP.JS(page, "document.getElementById('canvas').focus()")
+    Press("Escape", 27)
+    Check("the editor ends", Ended())
+
+    ' --- maps ---
+    Check("the map editor opens", StartEditor("tiles"))
+    Click(485, 16)
+    Expect("Help opens the chapter of the map editor", Shows$("web-map-editor"))
+    SLEEP 300
+    Measure
+    WorkMap
+    SaveMap
+    Check("the map is saved beside the guide", HasFile("map.json") ANDALSO HasFile("outdoor.png"))
+    Picture("beside_map")
+    Press("Escape", 27)
+    Check("the editor ends", Ended())
+
+    ' --- music ---
+    Check("the music editor opens", StartEditor("music"))
+    Click(300, 11)
+    Picture("music_menu")
+    Click(320, 31)
+    Expect("Help opens the chapter of the music editor", Shows$("web-music-editor"))
+    SLEEP 300
+    Measure
+    WorkSong
+    SaveSong
+    Check("the song is saved beside the guide", HasFile("song.json"))
+    Picture("beside_music")
+    Press("Escape", 27)
+    Check("the editor ends", Ended())
+ENDSUB
+
+SUB TestHelp()
+    Check("every picture of the guide loads", CDP.JS(page, "(async()=>{for(const id of ['web-sprite-editor','web-map-editor','web-music-editor']){await help.openId(id);const i=document.querySelector('#help-body article img');await i.decode();if(i.naturalWidth!==960)return false}return true})()"))
+    CDP.JS(page, "help.openId('web-sprites-keys')")
+    Expect("a chapter opens at its part", "(h=>b=>h.top>=b.top-1&&h.top<b.bottom)(document.querySelector('#hp-web-sprites-keys').getBoundingClientRect())(document.getElementById('help-body').getBoundingClientRect())")
+    CDP.JS(page, "document.getElementById('help-find').value='';document.getElementById('help-find').focus()")
+    CDP.CMD(page, "Input.insertText", {"text": "ghosts"})
+    Expect("the search finds the guide", "[...document.querySelectorAll('#help-hits .hit-row')].some(r=>r.textContent.includes('Sprites: layers, frames and clips'))")
+    CDP.JS(page, "ide.fs.writeFile('/help_request.txt', 'no-such-section'), 1")
+    SLEEP 500
+    Check("a request for an unknown section changes nothing", CDP.JS(page, "!!document.getElementById('help-body') && !ide.fs.analyzePath('/help_request.txt').exists"))
+    OpenPage("?help=web-map-editor", 1500, 900)
+    Expect("an address opens a chapter", Shows$("web-map-editor"))
+    OpenPage("?fs=1", 960, 560)
+    Check("the sprite editor opens without panels", StartEditor("sprite"))
+    CDP.JS(page, "window.opened='';window.open=u=>{window.opened=u},1")
+    Click(618, 15)
+    Expect("there Help opens the guide in a tab", "window.opened==='index.html?help=web-sprite-editor'")
+ENDSUB
+
+SUB TakePictures()
+    OpenPage("?fs=1", 960, 560)
+    Check("the sprite editor opens", StartEditor("sprite"))
+    WorkSprite
+    Click(883, 438)
+    Click(322, 227)
+    Click(313, 338)
+    Mouse("Moved", 940, 270, FALSE)
+    SLEEP 200
+    Picture("web_sprite")
+    OpenPage("?fs=1", 960, 560)
+    Check("the map editor opens", StartEditor("tiles"))
+    WorkMap
+    Mouse("Moved", 680, 540, FALSE)
+    SLEEP 800
+    Picture("web_map")
+    OpenPage("?fs=1", 960, 560)
+    Check("the music editor opens", StartEditor("music"))
+    WorkSong
+    SLEEP 6000
+    Mouse("Moved", 600, 550, FALSE)
+    Picture("web_music")
+ENDSUB
+
+page = OpenMuted()
+TRY
+    IF only_pictures THEN
+        TakePictures
+    ELSE
+        OpenPage("", 1500, 900)
+        TestEditors
+        TestSamples
+        TestHelp
+    ENDIF
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+    Picture("failed")
+    PRINT Screen$()
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

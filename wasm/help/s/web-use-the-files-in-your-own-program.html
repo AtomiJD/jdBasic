@@ -1,0 +1,111 @@
+<h3 id="web-use-the-files-in-your-own-program">Use the files in your own program</h3>
+<p>The programs below load what the editors saved under the names <code>sprite</code>, <code>map</code>
+and <code>song</code>. In the browser they find the files when they run from your folder,
+which is where a new program starts.</p>
+<p>The examples <em>Walking figure</em>, <em>Scrolling map</em> and <em>Song</em> do the same with more
+detail. Their code is a good base for a game.</p>
+<h4 id="web-a-sprite">A sprite</h4>
+<pre><code class="language-basic">' Moves the figure from sprite.png with the arrow keys, Esc ends.
+DIM info = JSON.PARSE(TXTREADER$(&quot;sprite.json&quot;))
+SCREEN 640, 360, &quot;My figure&quot;
+
+DIM hero = SPRITE.LOAD(&quot;sprite.png&quot;, info{&quot;frame_w&quot;}, info{&quot;frame_h&quot;})
+SPRITE.ANIM(hero, &quot;all&quot;, info{&quot;steps&quot;} ?? IOTA(info{&quot;frames&quot;}, 0), info{&quot;fps&quot;})
+DIM clip = NONE
+FOR EACH clip IN info{&quot;clips&quot;} ?? []
+    SPRITE.ANIM(hero, clip{&quot;name&quot;}, clip{&quot;steps&quot;}, clip{&quot;fps&quot;}, clip{&quot;loop&quot;})
+NEXT clip
+SPRITE.PLAY(hero, &quot;all&quot;)
+
+DIM x = 300
+DO
+    DIM way = IIF(GFX.KEYSTATE(&quot;Right&quot;), 1, 0) - IIF(GFX.KEYSTATE(&quot;Left&quot;), 1, 0)
+    IF way &lt;&gt; 0 THEN SPRITE.FLIP(hero, way &lt; 0)
+    x = CLAMP(x + way * 3, 0, 640 - info{&quot;frame_w&quot;})
+    SPRITE.POS(hero, x, 170)
+    SPRITE.UPDATE()
+
+    CLS 40, 60, 90
+    SPRITE.DRAW(hero)
+    SCREENFLIP
+    SLEEP 16
+LOOP UNTIL GFX.KEYSTATE(&quot;Escape&quot;)
+GFX.CLOSE
+</code></pre>
+<p><code>SPRITE.PLAY(hero, &quot;walk&quot;)</code> starts a clip you made under that name. Call it when
+the animation changes, not in every frame, or it begins anew each time.</p>
+<h4 id="web-a-map">A map</h4>
+<pre><code class="language-basic">' Scrolls over the map from map.json with the arrow keys, Esc ends.
+DIM world = JSON.PARSE(TXTREADER$(&quot;map.json&quot;))
+DIM tw = world{&quot;tile_w&quot;}
+DIM th = world{&quot;tile_h&quot;}
+SCREEN 640, 360, &quot;My map&quot;
+
+DIM tiles = GFX.LOADIMAGE(world{&quot;tileset&quot;})
+DIM layer = NONE
+FOR EACH layer IN world{&quot;layers&quot;}
+    TILEMAP.CREATE layer{&quot;name&quot;}, tiles, layer{&quot;data&quot;}, tw, th
+NEXT layer
+
+DIM cam_x = 0
+DIM cam_y = 0
+DO
+    cam_x = cam_x + 4 * (IIF(GFX.KEYSTATE(&quot;Right&quot;), 1, 0) - IIF(GFX.KEYSTATE(&quot;Left&quot;), 1, 0))
+    cam_y = cam_y + 4 * (IIF(GFX.KEYSTATE(&quot;Down&quot;), 1, 0) - IIF(GFX.KEYSTATE(&quot;Up&quot;), 1, 0))
+    cam_x = CLAMP(cam_x, 0, MAX([0, world{&quot;cols&quot;} * tw - 640]))
+    cam_y = CLAMP(cam_y, 0, MAX([0, world{&quot;rows&quot;} * th - 360]))
+
+    CLS 24, 25, 32
+    FOR EACH layer IN world{&quot;layers&quot;}
+        TILEMAP.DRAW layer{&quot;name&quot;}, cam_x, cam_y
+    NEXT layer
+    SCREENFLIP
+    SLEEP 16
+LOOP UNTIL GFX.KEYSTATE(&quot;Escape&quot;)
+GFX.CLOSE
+</code></pre>
+<p>Whether a cell stops a figure:</p>
+<pre><code class="language-basic">' TRUE when the cell in column c and row r cannot be entered.
+FUNC Blocked(world, c, r)
+    DIM layer = NONE
+    FOR EACH layer IN world{&quot;layers&quot;}
+        DIM t = layer{&quot;data&quot;}[r][c]
+        IF t &gt; 0 ANDALSO layer{&quot;name&quot;} = &quot;solid&quot; THEN RETURN TRUE
+        IF t &gt; 0 ANDALSO NOT (layer{&quot;above&quot;} ?? FALSE) ANDALSO INDEXOF(world{&quot;solid&quot;}, t) &gt;= 0 THEN RETURN TRUE
+    NEXT layer
+    RETURN FALSE
+ENDFUNC
+</code></pre>
+<h4 id="web-a-song">A song</h4>
+<pre><code class="language-basic">' Plays song.json over and over, a key ends it.
+DIM song = JSON.PARSE(TXTREADER$(&quot;song.json&quot;))
+SOUND.INIT
+SOUND.MASTER &quot;FIXED&quot;, song{&quot;mix&quot;}{&quot;master&quot;}
+SOUND.BPM song{&quot;bpm&quot;}
+SOUND.SEEK 0
+SOUND.AT 0
+DIM t = 0
+FOR t = 0 TO LEN(song{&quot;tracks&quot;}) - 1
+    DIM track = song{&quot;tracks&quot;}[t]
+    IF MAP.EXISTS(track, &quot;kit&quot;) THEN
+        SOUND.KIT t, track{&quot;kit&quot;}
+    ELSE
+        DIM a = track{&quot;adsr&quot;}
+        SOUND.VOICE t, track{&quot;wave&quot;}, a[0], a[1], a[2], a[3]
+        SOUND.FILTER t, track{&quot;filter&quot;}[0], track{&quot;filter&quot;}[1]
+    ENDIF
+    SOUND.GAIN t, track{&quot;volume&quot;}
+    SOUND.MUTE t, track{&quot;mute&quot;}
+    SOUND.SEQ t, track{&quot;play&quot;}, &quot;VOICE&quot;
+NEXT t
+SOUND.AT
+PRINT &quot;Playing, press a key&quot;
+DO WHILE INKEY$() = &quot;&quot;
+    SLEEP 20
+LOOP
+SOUND.RESET
+</code></pre>
+<p>This short form plays the notes and the basic sounds. For the effects and the
+finer settings take <code>SUB SetTrack</code> from the example <em>Song</em>, which sets all of
+them. The music goes on while your program draws, so the same lines work in
+front of a game loop.</p>

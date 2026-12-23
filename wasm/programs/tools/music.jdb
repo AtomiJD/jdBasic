@@ -2242,7 +2242,20 @@ SUB ChoosePattern(p)
     SendTracks
 ENDSUB
 
+' The page shows the guide beside the editor when it finds this file.
+SUB OpenGuide()
+    IF on_web THEN
+        TXTWRITER "/help_request.txt", "web-music-editor"
+    ELSE
+        note$ = "The guide is doc/guides/web-tools.md"
+    ENDIF
+ENDSUB
+
 SUB KeyPress(key$, ctrl, code)
+    IF key$ = "F1" THEN
+        OpenGuide
+        EXITSUB
+    ENDIF
     IF dialog$ <> "" THEN
         IF key$ = "Escape" ANDALSO dialog$ <> "wav" THEN dialog$ = ""
         EXITSUB
@@ -3416,7 +3429,8 @@ SUB Menus()
         ENDIF
         IF GUI.BEGIN_MENU("Help") THEN
             open = TRUE
-            IF GUI.MENU_ITEM("How to use it") THEN dialog$ = "help"
+            IF GUI.MENU_ITEM("The guide", "F1") THEN OpenGuide
+            IF GUI.MENU_ITEM("In short") THEN dialog$ = "help"
             GUI.END_MENU
         ENDIF
         GUI.TEXT("   " + IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + note$)

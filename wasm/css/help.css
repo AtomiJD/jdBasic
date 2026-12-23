@@ -36,6 +36,7 @@
 #help-body blockquote{margin:10px 0;padding:2px 12px;border-left:3px solid var(--bd2);color:#b9dcc3;}
 #help-body hr{border:0;border-top:1px solid var(--bd);}
 #help-body .wide{overflow-x:auto;}
+#help-body article img{display:block;max-width:100%;height:auto;border:1px solid var(--bd);border-radius:5px;}
 #help-body table{border-collapse:collapse;font-size:13px;}
 #help-body th, #help-body td{border:1px solid var(--bd);padding:4px 8px;text-align:left;vertical-align:top;}
 #help-body .hit{background:#12301b;box-shadow:-8px 0 0 #12301b, inset 3px 0 0 var(--green);padding-left:8px;border-radius:2px;}

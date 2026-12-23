@@ -1,0 +1,121 @@
+<h3 id="web-what-stands-in-the-files">What stands in the files</h3>
+<p>All of them are JSON and safe to read and write from a program. An editor
+ignores fields it does not know.</p>
+<h4 id="web-spritejson">sprite.json</h4>
+<p>The PNG beside it holds the frames side by side.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frame_w</code>, <code>frame_h</code></td>
+<td>size of a frame in pixels</td>
+</tr>
+<tr>
+<td><code>frames</code></td>
+<td>how many there are</td>
+</tr>
+<tr>
+<td><code>fps</code></td>
+<td>frames a second</td>
+</tr>
+<tr>
+<td><code>palette</code></td>
+<td>the colours as red, green, blue, alpha; the first is transparent</td>
+</tr>
+<tr>
+<td><code>times</code>, <code>steps</code></td>
+<td>only when frames differ in length: the factor of each frame, and the frames as they play, longer ones several times</td>
+</tr>
+<tr>
+<td><code>clips</code></td>
+<td>the named animations, each with <code>name</code>, <code>steps</code>, <code>fps</code> and <code>loop</code></td>
+</tr>
+<tr>
+<td><code>layers</code>, <code>picture</code></td>
+<td>the drawing in layers, for the editor only</td>
+</tr>
+</tbody>
+</table>
+<h4 id="web-mapjson">map.json</h4>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cols</code>, <code>rows</code></td>
+<td>size of the map in tiles</td>
+</tr>
+<tr>
+<td><code>tile_w</code>, <code>tile_h</code></td>
+<td>size of a tile in pixels</td>
+</tr>
+<tr>
+<td><code>tileset</code></td>
+<td>the PNG, in the same folder</td>
+</tr>
+<tr>
+<td><code>layers</code></td>
+<td>from the bottom up, each with <code>name</code>, <code>data</code> (rows of tile numbers), <code>alpha</code> and <code>above</code></td>
+</tr>
+<tr>
+<td><code>solid</code></td>
+<td>tile numbers that stop a figure</td>
+</tr>
+<tr>
+<td><code>anims</code></td>
+<td>moving tiles: <code>tiles</code> shown in turn, <code>fps</code></td>
+</tr>
+<tr>
+<td><code>objects</code></td>
+<td>each with <code>kind</code>, <code>name</code>, <code>x</code>, <code>y</code>, <code>w</code>, <code>h</code> in pixels and <code>props</code></td>
+</tr>
+<tr>
+<td><code>stamps</code>, <code>mixes</code></td>
+<td>your own, for the editor</td>
+</tr>
+</tbody>
+</table>
+<p>Tiles count from 1, left to right and top to bottom in the PNG; 0 is empty. That
+is the form <code>TILEMAP.CREATE</code> takes.</p>
+<h4 id="web-songjson">song.json</h4>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bpm</code>, <code>swing</code></td>
+<td>tempo and swing</td>
+</tr>
+<tr>
+<td><code>bars</code></td>
+<td>length of the song in bars of 16 steps</td>
+</tr>
+<tr>
+<td><code>mix</code></td>
+<td><code>reverb</code>, <code>delay</code> and the level <code>master</code></td>
+</tr>
+<tr>
+<td><code>tracks</code></td>
+<td>each with <code>instrument</code>, <code>volume</code>, <code>mute</code>, <code>fx</code>, the sound (<code>kit</code>, or <code>wave</code>, <code>adsr</code>, <code>filter</code> and <code>sound</code>) and <code>play</code></td>
+</tr>
+<tr>
+<td><code>edit</code></td>
+<td>the patterns as the editor needs them</td>
+</tr>
+</tbody>
+</table>
+<p><code>play</code> is the whole track in the notation of
+<a href="#live-coding-sequencer"><code>SOUND.SEQ</code></a>.</p>

@@ -3318,6 +3318,10 @@ SUB StartPaste()
 ENDSUB
 
 SUB KeyPress(key$, ctrl)
+    IF key$ = "F1" THEN
+        OpenGuide
+        EXITSUB
+    ENDIF
     IF dialog$ <> "" THEN
         IF key$ = "Escape" THEN CloseDialog
         EXITSUB
@@ -3654,6 +3658,15 @@ SUB ToggleMenu(name$, x, y, w, n)
     ENDIF
 ENDSUB
 
+' The page shows the guide beside the editor when it finds this file.
+SUB OpenGuide()
+    IF on_web THEN
+        TXTWRITER "/help_request.txt", "web-map-editor"
+    ELSE
+        note$ = "The guide is doc/guides/web-tools.md"
+    ENDIF
+ENDSUB
+
 SUB TopBar()
     DIM k = 0
     FOR k = 0 TO LEN(menu_order) - 1
@@ -3670,7 +3683,8 @@ SUB TopBar()
             StartWalk
         ENDIF
     ENDIF
-    Label(466, 9, Short$(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", ""), 18) + "  " + STR$(doc{"cols"}) + " x " + STR$(doc{"rows"}))
+    IF PlainBtn("Help", 460, 3, 50, 27, FALSE, "The guide, key F1") THEN OpenGuide
+    Label(516, 9, Short$(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", ""), 14) + "  " + STR$(doc{"cols"}) + " x " + STR$(doc{"rows"}))
     Label(SIDE_X, 9, Short$(note$, 38))
 ENDSUB
 

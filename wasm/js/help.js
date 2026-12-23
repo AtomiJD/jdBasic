@@ -1,8 +1,19 @@
-// The language reference in the panel on the right: contents, builtins from A
-// to Z, search, and one section at a time. The data comes from
-// tools/gen_web_help.jdb.
+// The guide to the editors and the language reference in the panel on the
+// right: contents, builtins from A to Z, search, and one section at a time.
+// The data comes from tools/gen_web_help.jdb.
 const help = (function(){
-  if (layout.fs) return null;
+  // A program asks for a section by writing its id to /help_request.txt.
+  let showSection = null;
+  setInterval(()=>{
+    let id = '';
+    try { id = ide.fs.readFile('/help_request.txt', { encoding:'utf8' }).trim(); ide.fs.unlink('/help_request.txt'); } catch(e){ return; }
+    if (showSection) showSection(id);
+  }, 200);
+  // Without panels the help opens in a tab of its own.
+  if (layout.fs){
+    showSection = id => window.open('index.html?help=' + encodeURIComponent(id), '_blank', 'noopener');
+    return null;
+  }
   const box = document.getElementById('help-slot');
   const el = (tag, cls, text)=>{ const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const button = (text, title, fn, cls)=>{ const b = el('button', cls, text); b.type = 'button'; if (title){ b.title = title; b.setAttribute('aria-label', title); } b.onclick = fn; return b; };
@@ -344,7 +355,10 @@ const help = (function(){
     if (word) openWord(word); else { layout.show('help'); find.focus(); find.select(); }
   }, true);
   ide.on('layout', ({ open })=>{ if (open.includes('help') && at < 0) go({ view:'index' }); });
-  if (layout.isOpen('help')) go({ view:'index' });
+  showSection = id =>{ layout.show('help'); openId(id); };
+  const wanted = new URLSearchParams(location.search).get('help');
+  if (wanted) showSection(wanted);
+  else if (layout.isOpen('help')) go({ view:'index' });
 
   return { load, openWord, openId, openName, nameFor, offNote, nameOff, get index(){ return index; } };
 })();
