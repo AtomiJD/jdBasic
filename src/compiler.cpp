@@ -1635,29 +1635,32 @@ void Compiler::compile_for(const Stmt& stmt) {
     // 2. Loop start: check condition
     size_t loop_start = current_chunk().code.size();
 
-    // Load var
-    current_chunk().emit(load_op, stmt.line);
-    current_chunk().emit_u16(slot, stmt.line);
-    // Load end
-    if (end_tmp.empty()) compile_expr(*stmt.end_expr);
-    else emit_hidden_load(end_tmp, stmt.line);
-
-    // Compare: if step is negative use >=, otherwise <=
-    if (stmt.step_expr) {
-        // Dynamic: we don't know sign at compile time, use <=  for now
-        // For negative step the user should use STEP -1 and we check >=
-        // Simple heuristic: check if step is a negative literal
-        bool negative_step = false;
-        if (stmt.step_expr->kind == ExprKind::UNARY && stmt.step_expr->op == TokenType::MINUS) {
-            negative_step = true;
-        } else if (stmt.step_expr->kind == ExprKind::LITERAL_INT && stmt.step_expr->int_val < 0) {
-            negative_step = true;
-        } else if (stmt.step_expr->kind == ExprKind::LITERAL_FLOAT && stmt.step_expr->float_val < 0) {
-            negative_step = true;
-        }
-        current_chunk().emit(negative_step ? OpCode::CMP_GE : OpCode::CMP_LE, stmt.line);
-    } else {
+    auto load_var_and_end = [&]() {
+        current_chunk().emit(load_op, stmt.line);
+        current_chunk().emit_u16(slot, stmt.line);
+        if (end_tmp.empty()) compile_expr(*stmt.end_expr);
+        else emit_hidden_load(end_tmp, stmt.line);
+    };
+    if (!step_tmp.empty()) {
+        // A STEP that is not a literal picks the direction by its sign.
+        emit_hidden_load(step_tmp, stmt.line);
+        emit_constant(Value::make_i64(0), stmt.line);
+        current_chunk().emit(OpCode::CMP_LT, stmt.line);
+        size_t up = emit_jump(OpCode::JUMP_IF_FALSE, stmt.line);
+        load_var_and_end();
+        current_chunk().emit(OpCode::CMP_GE, stmt.line);
+        size_t joined = emit_jump(OpCode::JUMP, stmt.line);
+        patch_jump(up);
+        load_var_and_end();
         current_chunk().emit(OpCode::CMP_LE, stmt.line);
+        patch_jump(joined);
+    } else {
+        load_var_and_end();
+        bool negative_step = stmt.step_expr &&
+            ((stmt.step_expr->kind == ExprKind::UNARY && stmt.step_expr->op == TokenType::MINUS) ||
+             (stmt.step_expr->kind == ExprKind::LITERAL_INT && stmt.step_expr->int_val < 0) ||
+             (stmt.step_expr->kind == ExprKind::LITERAL_FLOAT && stmt.step_expr->float_val < 0));
+        current_chunk().emit(negative_step ? OpCode::CMP_GE : OpCode::CMP_LE, stmt.line);
     }
 
     size_t exit_jump = emit_jump(OpCode::JUMP_IF_FALSE, stmt.line);

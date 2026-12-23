@@ -15120,21 +15120,39 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     LLVMValueRef cur_val = LLVMBuildLoad2(builder, loop_type, var_alloca, "i");
     LLVMValueRef end_slot = to_loop_type(end_val, "endtoi");
 
-    // Determine comparison direction based on step sign
-    // If step is a known negative constant, use >= instead of <=
+    // A literal STEP fixes the direction; any other STEP decides it by its
+    // sign, read once before the loop.
+    auto literal_num = [](const Expr* e) {
+        return e && (e->kind == ExprKind::LITERAL_INT || e->kind == ExprKind::LITERAL_FLOAT);
+    };
+    const Expr* se = stmt.step_expr.get();
+    bool step_literal = !se || literal_num(se) ||
+        (se->kind == ExprKind::UNARY && se->op == TokenType::MINUS && literal_num(se->right.get()));
     bool negative_step = false;
-    if (stmt.step_expr && stmt.step_expr->kind == ExprKind::LITERAL_INT && stmt.step_expr->int_val < 0)
-        negative_step = true;
-    if (stmt.step_expr && stmt.step_expr->kind == ExprKind::LITERAL_FLOAT && stmt.step_expr->float_val < 0)
-        negative_step = true;
-    if (stmt.step_expr && stmt.step_expr->kind == ExprKind::UNARY && stmt.step_expr->op == TokenType::MINUS)
+    if (se && se->kind == ExprKind::LITERAL_INT && se->int_val < 0) negative_step = true;
+    if (se && se->kind == ExprKind::LITERAL_FLOAT && se->float_val < 0) negative_step = true;
+    if (se && se->kind == ExprKind::UNARY && se->op == TokenType::MINUS && literal_num(se->right.get()))
         negative_step = true;
 
-    LLVMValueRef cmp = use_f64
-        ? LLVMBuildFCmp(builder, negative_step ? LLVMRealOGE : LLVMRealOLE,
-                        cur_val, end_slot, "cmp")
-        : LLVMBuildICmp(builder, negative_step ? LLVMIntSGE : LLVMIntSLE,
-                        cur_val, end_slot, "cmp");
+    LLVMValueRef cmp;
+    if (step_literal) {
+        cmp = use_f64
+            ? LLVMBuildFCmp(builder, negative_step ? LLVMRealOGE : LLVMRealOLE,
+                            cur_val, end_slot, "cmp")
+            : LLVMBuildICmp(builder, negative_step ? LLVMIntSGE : LLVMIntSLE,
+                            cur_val, end_slot, "cmp");
+    } else {
+        LLVMValueRef down = use_f64
+            ? LLVMBuildFCmp(builder, LLVMRealOLT, step_val, LLVMConstReal(f64_type, 0.0), "step.neg")
+            : LLVMBuildICmp(builder, LLVMIntSLT, step_val, LLVMConstInt(loop_type, 0, 1), "step.neg");
+        LLVMValueRef ge = use_f64
+            ? LLVMBuildFCmp(builder, LLVMRealOGE, cur_val, end_slot, "cmp.ge")
+            : LLVMBuildICmp(builder, LLVMIntSGE, cur_val, end_slot, "cmp.ge");
+        LLVMValueRef le = use_f64
+            ? LLVMBuildFCmp(builder, LLVMRealOLE, cur_val, end_slot, "cmp.le")
+            : LLVMBuildICmp(builder, LLVMIntSLE, cur_val, end_slot, "cmp.le");
+        cmp = LLVMBuildSelect(builder, down, ge, le, "cmp");
+    }
     LLVMBuildCondBr(builder, cmp, body_bb, exit_bb);
 
     LLVMPositionBuilderAtEnd(builder, body_bb);

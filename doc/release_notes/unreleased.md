@@ -48,6 +48,8 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Interpreted FOR reads its end value and STEP once** (#1241), when the
   loop starts, as compiled programs do: a body that grows the array whose
   `LEN` is the end value no longer changes how often the loop runs.
+- **FOR with a STEP that is not a literal counts in the direction of its sign**:
+  `FOR i = 3 TO 1 STEP s` with `s = -1` ran no pass on both backends.
 - **GUI.FLAG names** (#1056): the reference lists the 23 window flags as the
   code spells them, without underscores (`NOTITLEBAR`, `NORESIZE`, ...); six
   demos that used `NO_TITLEBAR`-style names and got no flag use the right ones.
@@ -56,11 +58,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   every pattern run has a time limit (`JDB_LEAK_TIMEOUT`, 180 s) and reports
   TIMEOUT; the leak server takes a free port per worktree (`JDB_LEAK_PORT`)
   and reports PORT-TAKEN.
-- **Compiled, five more forms agree with the interpreter**:
+- **Compiled, four more forms agree with the interpreter**:
   `COPYV` and `FILLV` with a text value are refused at compile time (#1377);
   a global `DIM mask AS ARRAY = (a > n) * 1.0` holds an array (#1748); a
   whole number from a JSON cell goes into an `AS INTEGER` variable (#1517);
-  `DIM x AS INTEGER = TRUE` holds 1 (#1645); `STR$(m[0])` of a matrix row
+  `STR$(m[0])` of a matrix row
   answers an array of texts (#1831).
 - **Compiled `DIM s[n] AS STRING` in a FUNC no longer leaks** a copy of the
   empty text per cell on every call, and takes a size from `AWAIT` (#1774).
