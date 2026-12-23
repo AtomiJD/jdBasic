@@ -272,8 +272,8 @@ if defined WANT_SQLITE (
 
 echo Building jdbrt.dll ...
 
-REM /MP32: full parallel compile (32 threads, ample RAM); see build.bat.
-"%CC%" /std:c++17 /O2 /fp:fast /EHa /MP32 %CRT_FLAG% %DEFS% /LD ^
+REM /MP16: parallel compile with 16 processes; see build.bat.
+"%CC%" /std:c++17 /O2 /fp:fast /EHa /MP16 %CRT_FLAG% %DEFS% /LD ^
   /I"%MSVC%\include" ^
   /I"%SDK%\Include\%SDKV%\ucrt" ^
   /I"%SDK%\Include\%SDKV%\um" ^
