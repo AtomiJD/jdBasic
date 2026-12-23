@@ -338,14 +338,12 @@ static int map_return_tag(const Stmt& fn) {
     for (auto& p : fn.params())
         if (p.type == VarType::OBJECT && p.type_name.empty() && p.name != "THIS")
             maps.insert(p.name);
-    bool any_return = false, all_native = true, all_handle = true, bare_exit = false;
+    bool any_return = false, all_native = true, all_handle = true;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
             (s.var_type == VarType::OBJECT ||
              (s.expr && s.expr->kind == ExprKind::MAP_LITERAL)))
             maps.insert(s.var_name);
-        if ((s.kind == StmtKind::RETURN && !s.expr) || (s.kind == StmtKind::EXIT_LOOP && s.is_while))
-            bare_exit = true;
         if (s.kind == StmtKind::RETURN && s.expr) {
             any_return = true;
             const Expr& e = *s.expr;
@@ -366,9 +364,9 @@ static int map_return_tag(const Stmt& fn) {
         for (auto& f : s.finally_body()) if (f) walk(*f);
     };
     for (auto& b : fn.body) if (b) walk(*b);
-    // A FUNC AS a TYPE that only ends at its last line answers the new
-    // instance it makes there.
-    if (!any_return && !bare_exit && !fn.return_udt().empty()) return JD_TAG_NATIVE_MAP;
+    // A FUNC AS a TYPE without a value RETURN answers the new instance it
+    // makes at its end, at a bare RETURN and at EXITFUNC.
+    if (!any_return && !fn.return_udt().empty()) return JD_TAG_NATIVE_MAP;
     if (!any_return) return JD_TAG_VM_HANDLE;
     if (all_native) return JD_TAG_NATIVE_MAP;
     if (all_handle) return JD_TAG_VM_HANDLE;
@@ -8672,7 +8670,10 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         }
         case StmtKind::EXIT_LOOP:
             // Parser overloads is_while=true to mean EXITFUNC (early return).
-            if (stmt.is_while) {
+            if (stmt.is_while && emit_declared_zero_return(stmt.line)) {
+                LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_exitfunc");
+                LLVMPositionBuilderAtEnd(builder, dead);
+            } else if (stmt.is_while) {
                 LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
                 LLVMValueRef rv = nullptr;
                 if (ret_ty == f64_type) {
@@ -9350,6 +9351,73 @@ LLVMValueRef LLVMCodegen::fresh_udt_instance(const std::string& type_name) {
     return obj;
 }
 
+static bool declares_map_answer(const Stmt& fn) {
+    return fn.kind == StmtKind::FUNCTION && !fn.declares_variant && !fn.returns_date &&
+           fn.return_type == VarType::OBJECT && fn.return_udt().empty();
+}
+
+// A FUNC declared with a kind, or named with a $: it answers the zero of that
+// kind where it has no value to answer. AS VARIANT, no type and TENSOR answer NONE.
+static bool declares_zero_answer(const Stmt& fn) {
+    if (fn.kind != StmtKind::FUNCTION || fn.declares_variant) return false;
+    if (fn.returns_date) return true;
+    switch (fn.return_type) {
+        case VarType::BOOLEAN: case VarType::BYTE: case VarType::CHAR:
+        case VarType::INT16: case VarType::INT32: case VarType::INT64:
+        case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+        case VarType::STRING: case VarType::ARRAY: case VarType::ANY: case VarType::OBJECT:
+            return true;
+        case VarType::NONE:
+            return !fn.func_name.empty() && fn.func_name.back() == '$';
+        default:
+            return false;
+    }
+}
+
+LLVMValueRef LLVMCodegen::declared_zero_answer(const Stmt& fn, LLVMTypeRef ret_ty) {
+    LLVMValueRef zero = LLVMConstNull(ret_ty);
+    auto uf = user_functions.find(fn.func_name);
+    if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
+        zero = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
+    if (ret_ty == dyn_ret_ty()) {
+        LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
+                                   LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
+        zero = LLVMConstStructInContext(ctx, members, 2, 0);
+    }
+    if (fn.returns_date && ret_ty == f64_type)
+        zero = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
+    // A method answers its instance in the shape a RETURN of a local gives it.
+    const std::string& udt = fn.declares_variant ? std::string() : fn.return_udt();
+    if (!udt.empty() && (ret_ty == i8_ptr_type || ret_ty == f64_type || ret_ty == dyn_ret_ty()))
+        if (LLVMValueRef obj = fresh_udt_instance(udt))
+            zero = ret_ty == i8_ptr_type ? obj
+                 : ret_ty == f64_type ? coerce_to({ obj, JD_TAG_ARR }, f64_type)
+                 : pack_dyn_ret({ obj, JD_TAG_ARR });
+    return zero;
+}
+
+void LLVMCodegen::return_empty_map(int line) {
+    Stmt answer;
+    answer.kind = StmtKind::RETURN;
+    answer.line = line;
+    answer.expr = std::make_unique<Expr>();
+    answer.expr->kind = ExprKind::MAP_LITERAL;
+    answer.expr->line = line;
+    codegen_return(answer);
+}
+
+bool LLVMCodegen::emit_declared_zero_return(int line) {
+    if (!current_fn_stmt || !declares_zero_answer(*current_fn_stmt)) return false;
+    LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    if (ret_ty == void_type) return false;
+    if (declares_map_answer(*current_fn_stmt)) {
+        return_empty_map(line);
+        return true;
+    }
+    emit_return_through(declared_zero_answer(*current_fn_stmt, ret_ty));
+    return true;
+}
+
 void LLVMCodegen::emit_udt_free_locals() {
     for (auto& name : udt_free_locals) {
         VarInfo* vi = lookup_var(name);
@@ -9395,6 +9463,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     udt_borrow_flags.clear();
     const std::vector<StmtPtr>* saved_fn_body = current_fn_body;
     current_fn_body = &stmt.body;
+    const Stmt* saved_fn_stmt = current_fn_stmt;
+    current_fn_stmt = &stmt;
     auto saved_foreach_holds = std::move(foreach_holds);
     foreach_holds.clear();
     auto saved_nest = std::move(nest);
@@ -9808,45 +9878,19 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     // return is the zero of the declared kind: 0 or FALSE for numeric funcs,
     // the empty text for text funcs, the empty date, an empty map, a new
     // instance of a TYPE, and nullptr (the empty array) for an array.
-    const bool declared_map = !stmt.declares_variant && !stmt.returns_date &&
-        stmt.return_type == VarType::OBJECT && stmt.return_udt().empty();
-    const std::string& declared_udt = stmt.declares_variant ? std::string() : stmt.return_udt();
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)) && current_retval_alloca &&
-        declared_map) {
-        Stmt answer;
-        answer.kind = StmtKind::RETURN;
-        answer.line = stmt.line;
-        answer.expr = std::make_unique<Expr>();
-        answer.expr->kind = ExprKind::MAP_LITERAL;
-        answer.expr->line = stmt.line;
-        codegen_return(answer);
+        declares_map_answer(stmt)) {
+        return_empty_map(stmt.line);
     }
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
         if (current_retval_alloca) {
-            LLVMValueRef fallthrough = LLVMConstNull(ret_ty);
-            auto uf = user_functions.find(current_fn_name);
-            if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
-                fallthrough = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
-            if (ret_ty == dyn_ret_ty()) {
-                LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
-                                           LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
-                fallthrough = LLVMConstStructInContext(ctx, members, 2, 0);
-            }
+            LLVMValueRef fallthrough = declared_zero_answer(stmt, ret_ty);
             // A FUNC that copies every text answer answers an owned empty text.
             if (ret_ty == i8_ptr_type && copy_all_text_funcs.count(stmt.func_name) &&
                 fit->second.return_tag == JD_TAG_STR) {
                 auto& own = runtime_funcs["__str_own"];
                 fallthrough = LLVMBuildCall2(builder, own.fn_type, own.fn, &fallthrough, 1, "answer_empty");
             }
-            if (stmt.returns_date && ret_ty == f64_type)
-                fallthrough = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
-            // A method answers its instance in the shape a RETURN of a local gives it.
-            if (!declared_udt.empty() &&
-                (ret_ty == i8_ptr_type || ret_ty == f64_type || ret_ty == dyn_ret_ty()))
-                if (LLVMValueRef obj = fresh_udt_instance(declared_udt))
-                    fallthrough = ret_ty == i8_ptr_type ? obj
-                                : ret_ty == f64_type ? coerce_to({ obj, JD_TAG_ARR }, f64_type)
-                                : pack_dyn_ret({ obj, JD_TAG_ARR });
             LLVMBuildStore(builder, fallthrough, current_retval_alloca);
         }
         LLVMBuildBr(builder, current_exit_bb);
@@ -9885,6 +9929,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     dispose_locals = std::move(saved_dispose);
     udt_borrow_flags = std::move(saved_borrow_flags);
     current_fn_body = saved_fn_body;
+    current_fn_stmt = saved_fn_stmt;
     foreach_holds = std::move(saved_foreach_holds);
     nest = std::move(saved_nest);
     udt_free_locals = std::move(saved_udt_free);
@@ -10390,6 +10435,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         { LLVMValueRef ret_out = coerce_to(rv, ret_ty); emit_return_through(ret_out); }
     } else {
+        if (emit_declared_zero_return(stmt.line)) return;
         // A bare RETURN in a text FUNC answers the empty text.
         LLVMValueRef ret_out = nullptr;
         auto uf = user_functions.find(current_fn_name);

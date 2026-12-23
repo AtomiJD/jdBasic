@@ -766,9 +766,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             break;
         case StmtKind::EXIT_LOOP: {
             if (stmt.is_while) {
-                // EXITFUNC → RETURN NONE
-                ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
-                emit_exit(ex, stmt.line);
+                emit_bare_return(stmt.line);
             } else if (!loop_stack.empty()) {
                 ExitTarget ex; ex.kind = ExitTarget::BREAK;
                 ex.index = (size_t)(&loop_target(stmt) - loop_stack.data());
@@ -1819,19 +1817,6 @@ void Compiler::compile_return(const Stmt& stmt) {
         emit_exit(ex, stmt.line);
         return;
     }
-    if (!stmt.expr && current_scope().returns_text && exit_meets_finally(0)) {
-        emit_constant(Value::make_string(""), stmt.line);
-        emit_hidden_store("__FINALLY_RET", stmt.line);
-        ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
-        ex.value_slot = "__FINALLY_RET";
-        emit_exit(ex, stmt.line);
-        return;
-    }
-    if (!stmt.expr && exit_meets_finally(0)) {
-        ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
-        emit_exit(ex, stmt.line);
-        return;
-    }
     if (stmt.expr) {
         compile_expr(*stmt.expr);
         if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
@@ -1849,12 +1834,28 @@ void Compiler::compile_return(const Stmt& stmt) {
             default: break;
         }
         current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
-    } else if (current_scope().returns_text) {
-        emit_constant(Value::make_string(""), stmt.line);
-        current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
     } else {
-        current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
+        emit_bare_return(stmt.line);
     }
+}
+
+void Compiler::emit_bare_return(int line) {
+    const Stmt* fn = current_scope().func;
+    if (!fn) {
+        ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
+        emit_exit(ex, line);
+        return;
+    }
+    emit_declared_zero(*fn, line);
+    if (!exit_meets_finally(0)) {
+        current_chunk().emit(OpCode::RETURN_VAL, line);
+        return;
+    }
+    // The zero waits for FINALLY as a value RETURN does.
+    emit_hidden_store("__FINALLY_RET", line);
+    ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
+    ex.value_slot = "__FINALLY_RET";
+    emit_exit(ex, line);
 }
 
 // A default has to be a literal. Anything else would need a scope to be
@@ -1984,6 +1985,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;
+    current_scope().func = &stmt;
     current_scope().returns_text = (stmt.return_type == VarType::STRING && !stmt.returns_date) ||
         (stmt.return_type == VarType::NONE && !stmt.declares_variant &&
          !stmt.func_name.empty() && stmt.func_name.back() == '$');
@@ -2019,7 +2021,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& s : stmt.body) compile_stmt(*s);
     trace_scope = saved_trace_scope;
 
-    emit_declared_zero(stmt);
+    emit_declared_zero(stmt, stmt.line);
     current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
 
     // Resolve GOTO labels for THIS chunk before moving it out
@@ -2035,8 +2037,7 @@ void Compiler::compile_function(const Stmt& stmt) {
 // The zero of the declared kind: the empty text, the empty date, an empty
 // array or map, a new instance of a TYPE as DIM makes one, 0 or FALSE. A
 // FUNC declared AS VARIANT or without a type answers NONE.
-void Compiler::emit_declared_zero(const Stmt& fn) {
-    const int line = fn.line;
+void Compiler::emit_declared_zero(const Stmt& fn, int line) {
     if (current_scope().returns_text) { emit_constant(Value::make_string(""), line); return; }
     if (fn.declares_variant) { emit_constant(Value::make_none(), line); return; }
     if (fn.returns_date) {

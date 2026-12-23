@@ -1246,6 +1246,8 @@ private:
     // reads at its end.
     std::unordered_map<std::string, LLVMValueRef> udt_borrow_flags;
     const std::vector<StmtPtr>* current_fn_body = nullptr;
+    // The FUNC or SUB whose body is being compiled.
+    const Stmt* current_fn_stmt = nullptr;
     const std::vector<StmtPtr>* program_body = nullptr;
     LLVMValueRef udt_borrow_flag(const std::string& var, bool global);
     LLVMValueRef udt_borrow_flag_if_any(const std::string& var, bool global);
@@ -1273,6 +1275,15 @@ private:
     void emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name);
     void emit_udt_free_locals();
     LLVMValueRef fresh_udt_instance(const std::string& type_name);
+    // The zero of its declared kind a FUNC answers without a value, in the
+    // FUNC's return type: at its end, at a bare RETURN and at EXITFUNC. Not
+    // for AS MAP, whose empty map is made by a RETURN {}.
+    LLVMValueRef declared_zero_answer(const Stmt& fn, LLVMTypeRef ret_ty);
+    // A bare RETURN or EXITFUNC of a FUNC declared with a kind answers that
+    // zero; false, with nothing emitted, for any other FUNC and a SUB.
+    bool emit_declared_zero_return(int line);
+    // RETURN {} in a FUNC AS MAP.
+    void return_empty_map(int line);
     // obj.field = text: the field keeps a copy, so a temporary goes back.
     void udt_set_text(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val, const Expr& src);
 

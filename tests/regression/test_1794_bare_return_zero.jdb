@@ -1,0 +1,3846 @@
+' A bare RETURN and EXITFUNC in a FUNC declared with a kind answer the zero
+' of that kind, the same zero as running off the end: 0 for a number, FALSE
+' for BOOLEAN, the empty text, the empty date, an empty array or map, a new
+' instance of a TYPE made as DIM makes one (SUB INIT() runs). Covered: a
+' RETURN under IF, inside a FOR EACH, inside TRY ... FINALLY, EXITFUNC from
+' a FOR and from a SWITCH, in a plain FUNC, a FUNC of a module and a method.
+' A FUNC AS VARIANT keeps NONE.
+OPTION "EXPLICIT"
+IMPORT TEST_1794_BARE_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM fin_hits AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Cell
+    x AS INTEGER
+    SUB INIT()
+        THIS.x = 5
+    ENDSUB
+ENDTYPE
+
+TYPE Holder
+    id AS INTEGER
+    FUNC HIfInt(k AS INTEGER) AS INTEGER
+        IF k = 1 THEN
+            RETURN 7
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForInt(k AS INTEGER) AS INTEGER
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN 7
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN 7
+    ENDFUNC
+    FUNC HOnlyInt(k AS INTEGER) AS INTEGER
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfDbl(k AS INTEGER) AS DOUBLE
+        IF k = 1 THEN
+            RETURN 2.5
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForDbl(k AS INTEGER) AS DOUBLE
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN 2.5
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN 2.5
+    ENDFUNC
+    FUNC HOnlyDbl(k AS INTEGER) AS DOUBLE
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfFlag(k AS INTEGER) AS BOOLEAN
+        IF k = 1 THEN
+            RETURN TRUE
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForFlag(k AS INTEGER) AS BOOLEAN
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN TRUE
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN TRUE
+    ENDFUNC
+    FUNC HOnlyFlag(k AS INTEGER) AS BOOLEAN
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfTxt(k AS INTEGER) AS STRING
+        IF k = 1 THEN
+            RETURN "s"
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForTxt(k AS INTEGER) AS STRING
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN "s"
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN "s"
+    ENDFUNC
+    FUNC HOnlyTxt(k AS INTEGER) AS STRING
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfDt(k AS INTEGER) AS DATE
+        IF k = 1 THEN
+            RETURN CVDATE("2024-01-15")
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForDt(k AS INTEGER) AS DATE
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN CVDATE("2024-01-15")
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN CVDATE("2024-01-15")
+    ENDFUNC
+    FUNC HOnlyDt(k AS INTEGER) AS DATE
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfArr(k AS INTEGER) AS ARRAY
+        IF k = 1 THEN
+            RETURN [1, 2]
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForArr(k AS INTEGER) AS ARRAY
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN [1, 2]
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN [1, 2]
+    ENDFUNC
+    FUNC HOnlyArr(k AS INTEGER) AS ARRAY
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfMap(k AS INTEGER) AS MAP
+        IF k = 1 THEN
+            RETURN {"a": 1}
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForMap(k AS INTEGER) AS MAP
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN {"a": 1}
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN {"a": 1}
+    ENDFUNC
+    FUNC HOnlyMap(k AS INTEGER) AS MAP
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+    FUNC HIfObj(k AS INTEGER) AS Cell
+        DIM q AS Cell
+        q.x = 9
+        IF k = 1 THEN
+            RETURN q
+        ENDIF
+        RETURN
+    ENDFUNC
+    FUNC HXForObj(k AS INTEGER) AS Cell
+        DIM q AS Cell
+        q.x = 9
+        DIM i AS INTEGER
+        FOR i = 1 TO 3
+            IF i = k THEN
+                RETURN q
+            ENDIF
+            IF k = 2 THEN
+                EXITFUNC
+            ENDIF
+        NEXT i
+        RETURN q
+    ENDFUNC
+    FUNC HOnlyObj(k AS INTEGER) AS Cell
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+        EXITFUNC
+    ENDFUNC
+ENDTYPE
+
+FUNC IfInt(k AS INTEGER) AS INTEGER
+    IF k = 1 THEN
+        RETURN 7
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachInt(k AS INTEGER) AS INTEGER
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN 7
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN 7
+ENDFUNC
+FUNC FinInt(k AS INTEGER) AS INTEGER
+    TRY
+        IF k = 1 THEN
+            RETURN 7
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN 7
+ENDFUNC
+FUNC XForInt(k AS INTEGER) AS INTEGER
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN 7
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN 7
+ENDFUNC
+FUNC XSwInt(k AS INTEGER) AS INTEGER
+    SWITCH k
+        CASE 1
+            RETURN 7
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN 7
+ENDFUNC
+FUNC OnlyInt(k AS INTEGER) AS INTEGER
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfDbl(k AS INTEGER) AS DOUBLE
+    IF k = 1 THEN
+        RETURN 2.5
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachDbl(k AS INTEGER) AS DOUBLE
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN 2.5
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN 2.5
+ENDFUNC
+FUNC FinDbl(k AS INTEGER) AS DOUBLE
+    TRY
+        IF k = 1 THEN
+            RETURN 2.5
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN 2.5
+ENDFUNC
+FUNC XForDbl(k AS INTEGER) AS DOUBLE
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN 2.5
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN 2.5
+ENDFUNC
+FUNC XSwDbl(k AS INTEGER) AS DOUBLE
+    SWITCH k
+        CASE 1
+            RETURN 2.5
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN 2.5
+ENDFUNC
+FUNC OnlyDbl(k AS INTEGER) AS DOUBLE
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfFlag(k AS INTEGER) AS BOOLEAN
+    IF k = 1 THEN
+        RETURN TRUE
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachFlag(k AS INTEGER) AS BOOLEAN
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN TRUE
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN TRUE
+ENDFUNC
+FUNC FinFlag(k AS INTEGER) AS BOOLEAN
+    TRY
+        IF k = 1 THEN
+            RETURN TRUE
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN TRUE
+ENDFUNC
+FUNC XForFlag(k AS INTEGER) AS BOOLEAN
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN TRUE
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+FUNC XSwFlag(k AS INTEGER) AS BOOLEAN
+    SWITCH k
+        CASE 1
+            RETURN TRUE
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN TRUE
+ENDFUNC
+FUNC OnlyFlag(k AS INTEGER) AS BOOLEAN
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfTxt(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN "s"
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachTxt(k AS INTEGER) AS STRING
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN "s"
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN "s"
+ENDFUNC
+FUNC FinTxt(k AS INTEGER) AS STRING
+    TRY
+        IF k = 1 THEN
+            RETURN "s"
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN "s"
+ENDFUNC
+FUNC XForTxt(k AS INTEGER) AS STRING
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN "s"
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN "s"
+ENDFUNC
+FUNC XSwTxt(k AS INTEGER) AS STRING
+    SWITCH k
+        CASE 1
+            RETURN "s"
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN "s"
+ENDFUNC
+FUNC OnlyTxt(k AS INTEGER) AS STRING
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfDt(k AS INTEGER) AS DATE
+    IF k = 1 THEN
+        RETURN CVDATE("2024-01-15")
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachDt(k AS INTEGER) AS DATE
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN CVDATE("2024-01-15")
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN CVDATE("2024-01-15")
+ENDFUNC
+FUNC FinDt(k AS INTEGER) AS DATE
+    TRY
+        IF k = 1 THEN
+            RETURN CVDATE("2024-01-15")
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN CVDATE("2024-01-15")
+ENDFUNC
+FUNC XForDt(k AS INTEGER) AS DATE
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN CVDATE("2024-01-15")
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN CVDATE("2024-01-15")
+ENDFUNC
+FUNC XSwDt(k AS INTEGER) AS DATE
+    SWITCH k
+        CASE 1
+            RETURN CVDATE("2024-01-15")
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN CVDATE("2024-01-15")
+ENDFUNC
+FUNC OnlyDt(k AS INTEGER) AS DATE
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfArr(k AS INTEGER) AS ARRAY
+    IF k = 1 THEN
+        RETURN [1, 2]
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachArr(k AS INTEGER) AS ARRAY
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN [1, 2]
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN [1, 2]
+ENDFUNC
+FUNC FinArr(k AS INTEGER) AS ARRAY
+    TRY
+        IF k = 1 THEN
+            RETURN [1, 2]
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN [1, 2]
+ENDFUNC
+FUNC XForArr(k AS INTEGER) AS ARRAY
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN [1, 2]
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN [1, 2]
+ENDFUNC
+FUNC XSwArr(k AS INTEGER) AS ARRAY
+    SWITCH k
+        CASE 1
+            RETURN [1, 2]
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN [1, 2]
+ENDFUNC
+FUNC OnlyArr(k AS INTEGER) AS ARRAY
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfMap(k AS INTEGER) AS MAP
+    IF k = 1 THEN
+        RETURN {"a": 1}
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachMap(k AS INTEGER) AS MAP
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN {"a": 1}
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN {"a": 1}
+ENDFUNC
+FUNC FinMap(k AS INTEGER) AS MAP
+    TRY
+        IF k = 1 THEN
+            RETURN {"a": 1}
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN {"a": 1}
+ENDFUNC
+FUNC XForMap(k AS INTEGER) AS MAP
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN {"a": 1}
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN {"a": 1}
+ENDFUNC
+FUNC XSwMap(k AS INTEGER) AS MAP
+    SWITCH k
+        CASE 1
+            RETURN {"a": 1}
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN {"a": 1}
+ENDFUNC
+FUNC OnlyMap(k AS INTEGER) AS MAP
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC IfObj(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = 9
+    IF k = 1 THEN
+        RETURN q
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC EachObj(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = 9
+    DIM w AS INTEGER
+    FOR EACH w IN [1, 2, 3]
+        IF w = k THEN
+            RETURN q
+        ENDIF
+        IF k = 2 THEN
+            RETURN
+        ENDIF
+    NEXT
+    RETURN q
+ENDFUNC
+FUNC FinObj(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = 9
+    TRY
+        IF k = 1 THEN
+            RETURN q
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN q
+ENDFUNC
+FUNC XForObj(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = 9
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN q
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN q
+ENDFUNC
+FUNC XSwObj(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = 9
+    SWITCH k
+        CASE 1
+            RETURN q
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN q
+ENDFUNC
+FUNC OnlyObj(k AS INTEGER) AS Cell
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+
+FUNC IfVar(k AS INTEGER) AS VARIANT
+    IF k = 1 THEN
+        RETURN 7
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC XForVar(k AS INTEGER) AS VARIANT
+    DIM i AS INTEGER
+    FOR i = 1 TO 3
+        IF i = k THEN
+            RETURN 7
+        ENDIF
+        IF k = 2 THEN
+            EXITFUNC
+        ENDIF
+    NEXT i
+    RETURN 9
+ENDFUNC
+
+' A value RETURN whose kind is only known when it runs (a parameter, a
+' cell, a map field, a call) beside a bare RETURN or EXITFUNC.
+FUNC GivenCell(p AS Cell, k AS INTEGER) AS Cell
+    IF k = 1 THEN
+        RETURN p
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC CellInt(a AS ARRAY, k AS INTEGER) AS INTEGER
+    IF k = 1 THEN
+        RETURN a[0]
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC CellFlag(a AS ARRAY, k AS INTEGER) AS BOOLEAN
+    TRY
+        IF k = 1 THEN
+            RETURN a[1]
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN TRUE
+ENDFUNC
+FUNC FieldMap(m AS MAP, k AS INTEGER) AS MAP
+    SWITCH k
+        CASE 1
+            RETURN m{"sub"}
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN m{"sub"}
+ENDFUNC
+FUNC FieldDate(m AS MAP, k AS INTEGER) AS DATE
+    IF k = 1 THEN
+        RETURN m{"d"}
+    ENDIF
+    RETURN
+ENDFUNC
+FUNC FieldArr(m AS MAP, k AS INTEGER) AS ARRAY
+    IF k = 1 THEN
+        RETURN m{"arr"}
+    ENDIF
+    EXITFUNC
+ENDFUNC
+FUNC FieldTxt(m AS MAP, k AS INTEGER) AS STRING
+    TRY
+        IF k = 1 THEN
+            RETURN m{"t"}
+        ENDIF
+        RETURN
+    FINALLY
+        fin_hits = fin_hits + 1
+    ENDTRY
+    RETURN "x"
+ENDFUNC
+FUNC CalledCell(k AS INTEGER) AS Cell
+    IF k = 1 THEN
+        RETURN XSwObj(1)
+    ENDIF
+    EXITFUNC
+ENDFUNC
+
+FUNC RtGivenCell() AS BOOLEAN
+    TRY
+        DIM given AS Cell
+        given.x = 3
+        DIM g1 AS Cell = GivenCell(given, 1)
+        DIM g2 AS Cell = GivenCell(given, 2)
+        DIM fresh AS BOOLEAN = g1.x = 3 AND g2.x = 5
+        g2.x = 6
+        RETURN fresh AND g2.x = 6 AND given.x = 3
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtCells() AS BOOLEAN
+    TRY
+        DIM cells AS ARRAY = [3, TRUE]
+        DIM ci AS INTEGER = CellInt(cells, 2)
+        DIM cf AS BOOLEAN = CellFlag(cells, 2)
+        RETURN CellInt(cells, 1) = 3 AND CellInt(cells, 2) = 0 AND TYPEOF(CellInt(cells, 2)) = "INT64" AND ci = 0 AND CellFlag(cells, 1) AND NOT CellFlag(cells, 2) AND TYPEOF(CellFlag(cells, 2)) = "BOOLEAN" AND NOT cf
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtFieldMap() AS BOOLEAN
+    TRY
+        DIM fields AS MAP = {"sub": {"a": 1}}
+        DIM r AS MAP = FieldMap(fields, 2)
+        r{"k"} = 1
+        RETURN LEN(FieldMap(fields, 1)) = 1 AND ISMAP(FieldMap(fields, 2)) AND LEN(FieldMap(fields, 2)) = 0 AND LEN(r) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtFieldDate() AS BOOLEAN
+    TRY
+        DIM fields AS MAP = {"d": CVDATE("2024-01-15")}
+        DIM d AS DATE = FieldDate(fields, 2)
+        RETURN STR$(FieldDate(fields, 1)) <> "" AND TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtFieldArr() AS BOOLEAN
+    TRY
+        DIM fields AS MAP = {"arr": [1, 2, 3]}
+        DIM a AS ARRAY = FieldArr(fields, 2)
+        a = APPEND(a, 7)
+        RETURN LEN(FieldArr(fields, 1)) = 3 AND TYPEOF(FieldArr(fields, 2)) = "ARRAY" AND LEN(FieldArr(fields, 2)) = 0 AND LEN(a) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtFieldTxt() AS BOOLEAN
+    TRY
+        DIM fields AS MAP = {"t": "tee"}
+        DIM t AS STRING = FieldTxt(fields, 2)
+        RETURN FieldTxt(fields, 1) = "tee" AND TYPEOF(FieldTxt(fields, 2)) = "STRING" AND FieldTxt(fields, 2) = "" AND t = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RtCalledCell() AS BOOLEAN
+    TRY
+        DIM c1 AS Cell = CalledCell(1)
+        DIM c2 AS Cell = CalledCell(2)
+        DIM fresh AS BOOLEAN = c1.x = 9 AND c2.x = 5
+        c2.x = 6
+        RETURN fresh AND c2.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+' FINALLY runs on the way out of a bare RETURN
+FUNC FinallyRuns() AS BOOLEAN
+    TRY
+        DIM before AS INTEGER = fin_hits
+        DIM fi AS INTEGER = FinInt(2)
+        DIM fm AS MAP = FinMap(2)
+        DIM fc AS Cell = FinObj(2)
+        RETURN fin_hits = before + 3 AND fi = 0 AND LEN(fm) = 0 AND fc.x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+' every bare RETURN answers a container or instance of its own
+FUNC TwoMaps() AS BOOLEAN
+    TRY
+        DIM m1 AS MAP = XSwMap(2)
+        DIM m2 AS MAP = XSwMap(2)
+        m1{"z"} = 1
+        RETURN LEN(m2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC TwoInstances() AS BOOLEAN
+    TRY
+        DIM c1 AS Cell = EachObj(2)
+        DIM c2 AS Cell = EachObj(2)
+        c1.x = 40
+        RETURN c2.x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+' many calls: the heap of a compiled program stays whole
+FUNC ManyRounds() AS INTEGER
+    TRY
+        DIM total AS INTEGER = 0
+        DIM r AS INTEGER
+        FOR r = 1 TO 2000
+            DIM mm AS MAP = FinMap(2)
+            DIM cc AS Cell = XForObj(2)
+            DIM aa AS ARRAY = EachArr(2)
+            DIM tt AS STRING = FinTxt(2)
+            total = total + LEN(mm) + cc.x + LEN(aa) + LEN(tt) + IfInt(2)
+        NEXT r
+        RETURN total
+    CATCH
+        RETURN -1
+    ENDTRY
+    RETURN -1
+ENDFUNC
+
+FUNC V_IfInt() AS BOOLEAN
+    TRY
+        RETURN IfInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfInt(2)) = "INT64" AND IfInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = IfInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachInt() AS BOOLEAN
+    TRY
+        RETURN EachInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachInt(2)) = "INT64" AND EachInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = EachInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinInt() AS BOOLEAN
+    TRY
+        RETURN FinInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinInt(2)) = "INT64" AND FinInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = FinInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForInt() AS BOOLEAN
+    TRY
+        RETURN XForInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForInt(2)) = "INT64" AND XForInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = XForInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwInt() AS BOOLEAN
+    TRY
+        RETURN XSwInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwInt(2)) = "INT64" AND XSwInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = XSwInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyInt(1)) = "INT64" AND OnlyInt(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyInt(2)) = "INT64" AND OnlyInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = OnlyInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = OnlyInt(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfDbl() AS BOOLEAN
+    TRY
+        RETURN IfDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfDbl(2)) = "FLOAT64" AND IfDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = IfDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachDbl() AS BOOLEAN
+    TRY
+        RETURN EachDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachDbl(2)) = "FLOAT64" AND EachDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = EachDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinDbl() AS BOOLEAN
+    TRY
+        RETURN FinDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinDbl(2)) = "FLOAT64" AND FinDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = FinDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForDbl() AS BOOLEAN
+    TRY
+        RETURN XForDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForDbl(2)) = "FLOAT64" AND XForDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = XForDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwDbl() AS BOOLEAN
+    TRY
+        RETURN XSwDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwDbl(2)) = "FLOAT64" AND XSwDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = XSwDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyDbl(1)) = "FLOAT64" AND OnlyDbl(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyDbl(2)) = "FLOAT64" AND OnlyDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = OnlyDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = OnlyDbl(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfFlag() AS BOOLEAN
+    TRY
+        RETURN IfFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfFlag(2)) = "BOOLEAN" AND NOT IfFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = IfFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachFlag() AS BOOLEAN
+    TRY
+        RETURN EachFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachFlag(2)) = "BOOLEAN" AND NOT EachFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = EachFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinFlag() AS BOOLEAN
+    TRY
+        RETURN FinFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinFlag(2)) = "BOOLEAN" AND NOT FinFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = FinFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForFlag() AS BOOLEAN
+    TRY
+        RETURN XForFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForFlag(2)) = "BOOLEAN" AND NOT XForFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = XForFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwFlag() AS BOOLEAN
+    TRY
+        RETURN XSwFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwFlag(2)) = "BOOLEAN" AND NOT XSwFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = XSwFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyFlag(1)) = "BOOLEAN" AND NOT OnlyFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyFlag(2)) = "BOOLEAN" AND NOT OnlyFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = OnlyFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = OnlyFlag(1)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfTxt() AS BOOLEAN
+    TRY
+        RETURN IfTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfTxt(2)) = "STRING" AND IfTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = IfTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachTxt() AS BOOLEAN
+    TRY
+        RETURN EachTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachTxt(2)) = "STRING" AND EachTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = EachTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinTxt() AS BOOLEAN
+    TRY
+        RETURN FinTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinTxt(2)) = "STRING" AND FinTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = FinTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForTxt() AS BOOLEAN
+    TRY
+        RETURN XForTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForTxt(2)) = "STRING" AND XForTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = XForTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwTxt() AS BOOLEAN
+    TRY
+        RETURN XSwTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwTxt(2)) = "STRING" AND XSwTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = XSwTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyTxt(1)) = "STRING" AND OnlyTxt(1) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyTxt(2)) = "STRING" AND OnlyTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = OnlyTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = OnlyTxt(1)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfDt() AS BOOLEAN
+    TRY
+        RETURN STR$(IfDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfDt(2)) = "DATE" AND STR$(IfDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = IfDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachDt() AS BOOLEAN
+    TRY
+        RETURN STR$(EachDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachDt(2)) = "DATE" AND STR$(EachDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = EachDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinDt() AS BOOLEAN
+    TRY
+        RETURN STR$(FinDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinDt(2)) = "DATE" AND STR$(FinDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = FinDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForDt() AS BOOLEAN
+    TRY
+        RETURN STR$(XForDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForDt(2)) = "DATE" AND STR$(XForDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = XForDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwDt() AS BOOLEAN
+    TRY
+        RETURN STR$(XSwDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwDt(2)) = "DATE" AND STR$(XSwDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = XSwDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyDt(1)) = "DATE" AND STR$(OnlyDt(1)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyDt(2)) = "DATE" AND STR$(OnlyDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = OnlyDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = OnlyDt(1)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfArr() AS BOOLEAN
+    TRY
+        RETURN LEN(IfArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfArr(2)) = "ARRAY" AND LEN(IfArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = IfArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachArr() AS BOOLEAN
+    TRY
+        RETURN LEN(EachArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachArr(2)) = "ARRAY" AND LEN(EachArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = EachArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinArr() AS BOOLEAN
+    TRY
+        RETURN LEN(FinArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinArr(2)) = "ARRAY" AND LEN(FinArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = FinArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForArr() AS BOOLEAN
+    TRY
+        RETURN LEN(XForArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForArr(2)) = "ARRAY" AND LEN(XForArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = XForArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwArr() AS BOOLEAN
+    TRY
+        RETURN LEN(XSwArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwArr(2)) = "ARRAY" AND LEN(XSwArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = XSwArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyArr(1)) = "ARRAY" AND LEN(OnlyArr(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyArr(2)) = "ARRAY" AND LEN(OnlyArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = OnlyArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = OnlyArr(1)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfMap() AS BOOLEAN
+    TRY
+        RETURN LEN(IfMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(IfMap(2)) AND LEN(IfMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = IfMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachMap() AS BOOLEAN
+    TRY
+        RETURN LEN(EachMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(EachMap(2)) AND LEN(EachMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = EachMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinMap() AS BOOLEAN
+    TRY
+        RETURN LEN(FinMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(FinMap(2)) AND LEN(FinMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = FinMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForMap() AS BOOLEAN
+    TRY
+        RETURN LEN(XForMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(XForMap(2)) AND LEN(XForMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = XForMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwMap() AS BOOLEAN
+    TRY
+        RETURN LEN(XSwMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(XSwMap(2)) AND LEN(XSwMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = XSwMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(OnlyMap(1)) AND LEN(OnlyMap(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(OnlyMap(2)) AND LEN(OnlyMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = OnlyMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = OnlyMap(1)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_IfObj() AS BOOLEAN
+    TRY
+        RETURN IfObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_IfObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(IfObj(2)) = "OBJECT" AND IfObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_IfObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = IfObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_EachObj() AS BOOLEAN
+    TRY
+        RETURN EachObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_EachObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(EachObj(2)) = "OBJECT" AND EachObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_EachObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = EachObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_FinObj() AS BOOLEAN
+    TRY
+        RETURN FinObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_FinObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(FinObj(2)) = "OBJECT" AND FinObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_FinObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = FinObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XForObj() AS BOOLEAN
+    TRY
+        RETURN XForObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XForObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XForObj(2)) = "OBJECT" AND XForObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XForObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = XForObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_XSwObj() AS BOOLEAN
+    TRY
+        RETURN XSwObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_XSwObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(XSwObj(2)) = "OBJECT" AND XSwObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_XSwObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = XSwObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_OnlyObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyObj(1)) = "OBJECT" AND OnlyObj(1).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_OnlyObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(OnlyObj(2)) = "OBJECT" AND OnlyObj(2).x = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_OnlyObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = OnlyObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_OnlyObj() AS BOOLEAN
+    TRY
+        DIM v AS Cell = OnlyObj(1)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfInt() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MIfInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfInt(2)) = "INT64" AND TEST_1794_BARE_MOD.MIfInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = TEST_1794_BARE_MOD.MIfInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwInt() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MXSwInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwInt(2)) = "INT64" AND TEST_1794_BARE_MOD.MXSwInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = TEST_1794_BARE_MOD.MXSwInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyInt(1)) = "INT64" AND TEST_1794_BARE_MOD.MOnlyInt(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyInt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyInt(2)) = "INT64" AND TEST_1794_BARE_MOD.MOnlyInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = TEST_1794_BARE_MOD.MOnlyInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyInt() AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = TEST_1794_BARE_MOD.MOnlyInt(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfDbl() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MIfDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfDbl(2)) = "FLOAT64" AND TEST_1794_BARE_MOD.MIfDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = TEST_1794_BARE_MOD.MIfDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwDbl() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MXSwDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwDbl(2)) = "FLOAT64" AND TEST_1794_BARE_MOD.MXSwDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = TEST_1794_BARE_MOD.MXSwDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyDbl(1)) = "FLOAT64" AND TEST_1794_BARE_MOD.MOnlyDbl(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyDbl() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyDbl(2)) = "FLOAT64" AND TEST_1794_BARE_MOD.MOnlyDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = TEST_1794_BARE_MOD.MOnlyDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyDbl() AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = TEST_1794_BARE_MOD.MOnlyDbl(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfFlag() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MIfFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfFlag(2)) = "BOOLEAN" AND NOT TEST_1794_BARE_MOD.MIfFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = TEST_1794_BARE_MOD.MIfFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwFlag() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MXSwFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwFlag(2)) = "BOOLEAN" AND NOT TEST_1794_BARE_MOD.MXSwFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = TEST_1794_BARE_MOD.MXSwFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyFlag(1)) = "BOOLEAN" AND NOT TEST_1794_BARE_MOD.MOnlyFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyFlag() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyFlag(2)) = "BOOLEAN" AND NOT TEST_1794_BARE_MOD.MOnlyFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = TEST_1794_BARE_MOD.MOnlyFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyFlag() AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = TEST_1794_BARE_MOD.MOnlyFlag(1)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfTxt() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MIfTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfTxt(2)) = "STRING" AND TEST_1794_BARE_MOD.MIfTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = TEST_1794_BARE_MOD.MIfTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwTxt() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MXSwTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwTxt(2)) = "STRING" AND TEST_1794_BARE_MOD.MXSwTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = TEST_1794_BARE_MOD.MXSwTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyTxt(1)) = "STRING" AND TEST_1794_BARE_MOD.MOnlyTxt(1) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyTxt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyTxt(2)) = "STRING" AND TEST_1794_BARE_MOD.MOnlyTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = TEST_1794_BARE_MOD.MOnlyTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyTxt() AS BOOLEAN
+    TRY
+        DIM v AS STRING = TEST_1794_BARE_MOD.MOnlyTxt(1)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfDt() AS BOOLEAN
+    TRY
+        RETURN STR$(TEST_1794_BARE_MOD.MIfDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfDt(2)) = "DATE" AND STR$(TEST_1794_BARE_MOD.MIfDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = TEST_1794_BARE_MOD.MIfDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwDt() AS BOOLEAN
+    TRY
+        RETURN STR$(TEST_1794_BARE_MOD.MXSwDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwDt(2)) = "DATE" AND STR$(TEST_1794_BARE_MOD.MXSwDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = TEST_1794_BARE_MOD.MXSwDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyDt(1)) = "DATE" AND STR$(TEST_1794_BARE_MOD.MOnlyDt(1)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyDt() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyDt(2)) = "DATE" AND STR$(TEST_1794_BARE_MOD.MOnlyDt(2)) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = TEST_1794_BARE_MOD.MOnlyDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyDt() AS BOOLEAN
+    TRY
+        DIM v AS DATE = TEST_1794_BARE_MOD.MOnlyDt(1)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfArr() AS BOOLEAN
+    TRY
+        RETURN LEN(TEST_1794_BARE_MOD.MIfArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfArr(2)) = "ARRAY" AND LEN(TEST_1794_BARE_MOD.MIfArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = TEST_1794_BARE_MOD.MIfArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwArr() AS BOOLEAN
+    TRY
+        RETURN LEN(TEST_1794_BARE_MOD.MXSwArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwArr(2)) = "ARRAY" AND LEN(TEST_1794_BARE_MOD.MXSwArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = TEST_1794_BARE_MOD.MXSwArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyArr(1)) = "ARRAY" AND LEN(TEST_1794_BARE_MOD.MOnlyArr(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyArr() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyArr(2)) = "ARRAY" AND LEN(TEST_1794_BARE_MOD.MOnlyArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = TEST_1794_BARE_MOD.MOnlyArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyArr() AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = TEST_1794_BARE_MOD.MOnlyArr(1)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfMap() AS BOOLEAN
+    TRY
+        RETURN LEN(TEST_1794_BARE_MOD.MIfMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(TEST_1794_BARE_MOD.MIfMap(2)) AND LEN(TEST_1794_BARE_MOD.MIfMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = TEST_1794_BARE_MOD.MIfMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwMap() AS BOOLEAN
+    TRY
+        RETURN LEN(TEST_1794_BARE_MOD.MXSwMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(TEST_1794_BARE_MOD.MXSwMap(2)) AND LEN(TEST_1794_BARE_MOD.MXSwMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = TEST_1794_BARE_MOD.MXSwMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(TEST_1794_BARE_MOD.MOnlyMap(1)) AND LEN(TEST_1794_BARE_MOD.MOnlyMap(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyMap() AS BOOLEAN
+    TRY
+        RETURN ISMAP(TEST_1794_BARE_MOD.MOnlyMap(2)) AND LEN(TEST_1794_BARE_MOD.MOnlyMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = TEST_1794_BARE_MOD.MOnlyMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyMap() AS BOOLEAN
+    TRY
+        DIM v AS MAP = TEST_1794_BARE_MOD.MOnlyMap(1)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MIfObj() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MIfObj(1).n = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MIfObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MIfObj(2)) = "OBJECT" AND TEST_1794_BARE_MOD.MIfObj(2).n = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MIfObj() AS BOOLEAN
+    TRY
+        DIM v AS TEST_1794_BARE_MOD.Box = TEST_1794_BARE_MOD.MIfObj(2)
+        DIM fresh AS BOOLEAN = v.n = 5
+        v.n = 6
+        RETURN fresh AND v.n = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MXSwObj() AS BOOLEAN
+    TRY
+        RETURN TEST_1794_BARE_MOD.MXSwObj(1).n = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MXSwObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MXSwObj(2)) = "OBJECT" AND TEST_1794_BARE_MOD.MXSwObj(2).n = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MXSwObj() AS BOOLEAN
+    TRY
+        DIM v AS TEST_1794_BARE_MOD.Box = TEST_1794_BARE_MOD.MXSwObj(2)
+        DIM fresh AS BOOLEAN = v.n = 5
+        v.n = 6
+        RETURN fresh AND v.n = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_MOnlyObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyObj(1)) = "OBJECT" AND TEST_1794_BARE_MOD.MOnlyObj(1).n = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_MOnlyObj() AS BOOLEAN
+    TRY
+        RETURN TYPEOF(TEST_1794_BARE_MOD.MOnlyObj(2)) = "OBJECT" AND TEST_1794_BARE_MOD.MOnlyObj(2).n = 5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_MOnlyObj() AS BOOLEAN
+    TRY
+        DIM v AS TEST_1794_BARE_MOD.Box = TEST_1794_BARE_MOD.MOnlyObj(2)
+        DIM fresh AS BOOLEAN = v.n = 5
+        v.n = 6
+        RETURN fresh AND v.n = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_MOnlyObj() AS BOOLEAN
+    TRY
+        DIM v AS TEST_1794_BARE_MOD.Box = TEST_1794_BARE_MOD.MOnlyObj(1)
+        DIM fresh AS BOOLEAN = v.n = 5
+        v.n = 6
+        RETURN fresh AND v.n = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HIfInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HIfInt(2)) = "INT64" AND h.HIfInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfInt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = h.HIfInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HXForInt(1) = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HXForInt(2)) = "INT64" AND h.HXForInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForInt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = h.HXForInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyInt(1)) = "INT64" AND h.HOnlyInt(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyInt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyInt(2)) = "INT64" AND h.HOnlyInt(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyInt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = h.HOnlyInt(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyInt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS INTEGER = h.HOnlyInt(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HIfDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HIfDbl(2)) = "FLOAT64" AND h.HIfDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfDbl(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = h.HIfDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HXForDbl(1) = 2.5
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HXForDbl(2)) = "FLOAT64" AND h.HXForDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForDbl(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = h.HXForDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyDbl(1)) = "FLOAT64" AND h.HOnlyDbl(1) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyDbl(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyDbl(2)) = "FLOAT64" AND h.HOnlyDbl(2) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyDbl(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = h.HOnlyDbl(2)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyDbl(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DOUBLE = h.HOnlyDbl(1)
+        RETURN v = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HIfFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HIfFlag(2)) = "BOOLEAN" AND NOT h.HIfFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfFlag(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = h.HIfFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HXForFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HXForFlag(2)) = "BOOLEAN" AND NOT h.HXForFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForFlag(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = h.HXForFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyFlag(1)) = "BOOLEAN" AND NOT h.HOnlyFlag(1)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyFlag(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyFlag(2)) = "BOOLEAN" AND NOT h.HOnlyFlag(2)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyFlag(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = h.HOnlyFlag(2)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyFlag(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS BOOLEAN = h.HOnlyFlag(1)
+        RETURN NOT v
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HIfTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HIfTxt(2)) = "STRING" AND h.HIfTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfTxt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS STRING = h.HIfTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HXForTxt(1) = "s"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HXForTxt(2)) = "STRING" AND h.HXForTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForTxt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS STRING = h.HXForTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyTxt(1)) = "STRING" AND h.HOnlyTxt(1) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyTxt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyTxt(2)) = "STRING" AND h.HOnlyTxt(2) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyTxt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS STRING = h.HOnlyTxt(2)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyTxt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS STRING = h.HOnlyTxt(1)
+        RETURN v = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfDt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN STR$(h.HIfDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfDt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DATE = h.HIfDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForDt(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN STR$(h.HXForDt(1)) <> ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForDt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DATE = h.HXForDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyDt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DATE = h.HOnlyDt(2)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyDt(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS DATE = h.HOnlyDt(1)
+        RETURN TYPEOF(v) = "DATE" AND STR$(v) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN LEN(h.HIfArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HIfArr(2)) = "ARRAY" AND LEN(h.HIfArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfArr(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = h.HIfArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN LEN(h.HXForArr(1)) = 2
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HXForArr(2)) = "ARRAY" AND LEN(h.HXForArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForArr(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = h.HXForArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyArr(1)) = "ARRAY" AND LEN(h.HOnlyArr(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyArr(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN TYPEOF(h.HOnlyArr(2)) = "ARRAY" AND LEN(h.HOnlyArr(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyArr(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = h.HOnlyArr(2)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyArr(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS ARRAY = h.HOnlyArr(1)
+        v = APPEND(v, 7)
+        RETURN LEN(v) = 1 AND v[0] = 7
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN LEN(h.HIfMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HIfMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN ISMAP(h.HIfMap(2)) AND LEN(h.HIfMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfMap(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS MAP = h.HIfMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN LEN(h.HXForMap(1)) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HXForMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN ISMAP(h.HXForMap(2)) AND LEN(h.HXForMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForMap(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS MAP = h.HXForMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HOnlyMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN ISMAP(h.HOnlyMap(1)) AND LEN(h.HOnlyMap(1)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC Z_HOnlyMap(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN ISMAP(h.HOnlyMap(2)) AND LEN(h.HOnlyMap(2)) = 0
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyMap(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS MAP = h.HOnlyMap(2)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyMap(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS MAP = h.HOnlyMap(1)
+        v{"k"} = 1
+        RETURN LEN(v) = 1
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HIfObj(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HIfObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HIfObj(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS Cell = h.HIfObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC V_HXForObj(h AS Holder) AS BOOLEAN
+    TRY
+        RETURN h.HXForObj(1).x = 9
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HXForObj(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS Cell = h.HXForObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K_HOnlyObj(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS Cell = h.HOnlyObj(2)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC K1_HOnlyObj(h AS Holder) AS BOOLEAN
+    TRY
+        DIM v AS Cell = h.HOnlyObj(1)
+        DIM fresh AS BOOLEAN = v.x = 5
+        v.x = 6
+        RETURN fresh AND v.x = 6
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+DIM hold AS Holder
+Check(V_IfInt(), "plain IfInt: the value RETURN answers its value")
+Check(Z_IfInt(), "plain IfInt: answers the zero of INTEGER")
+Check(K_IfInt(), "plain IfInt: the zero kept in a variable AS INTEGER")
+Check(V_EachInt(), "plain EachInt: the value RETURN answers its value")
+Check(Z_EachInt(), "plain EachInt: answers the zero of INTEGER")
+Check(K_EachInt(), "plain EachInt: the zero kept in a variable AS INTEGER")
+Check(V_FinInt(), "plain FinInt: the value RETURN answers its value")
+Check(Z_FinInt(), "plain FinInt: answers the zero of INTEGER")
+Check(K_FinInt(), "plain FinInt: the zero kept in a variable AS INTEGER")
+Check(V_XForInt(), "plain XForInt: the value RETURN answers its value")
+Check(Z_XForInt(), "plain XForInt: answers the zero of INTEGER")
+Check(K_XForInt(), "plain XForInt: the zero kept in a variable AS INTEGER")
+Check(V_XSwInt(), "plain XSwInt: the value RETURN answers its value")
+Check(Z_XSwInt(), "plain XSwInt: answers the zero of INTEGER")
+Check(K_XSwInt(), "plain XSwInt: the zero kept in a variable AS INTEGER")
+Check(V_OnlyInt(), "plain OnlyInt: EXITFUNC without any value RETURN answers the zero of INTEGER")
+Check(Z_OnlyInt(), "plain OnlyInt: answers the zero of INTEGER")
+Check(K_OnlyInt(), "plain OnlyInt: the zero kept in a variable AS INTEGER")
+Check(K1_OnlyInt(), "plain OnlyInt: the zero of EXITFUNC kept in a variable AS INTEGER")
+Check(V_IfDbl(), "plain IfDbl: the value RETURN answers its value")
+Check(Z_IfDbl(), "plain IfDbl: answers the zero of DOUBLE")
+Check(K_IfDbl(), "plain IfDbl: the zero kept in a variable AS DOUBLE")
+Check(V_EachDbl(), "plain EachDbl: the value RETURN answers its value")
+Check(Z_EachDbl(), "plain EachDbl: answers the zero of DOUBLE")
+Check(K_EachDbl(), "plain EachDbl: the zero kept in a variable AS DOUBLE")
+Check(V_FinDbl(), "plain FinDbl: the value RETURN answers its value")
+Check(Z_FinDbl(), "plain FinDbl: answers the zero of DOUBLE")
+Check(K_FinDbl(), "plain FinDbl: the zero kept in a variable AS DOUBLE")
+Check(V_XForDbl(), "plain XForDbl: the value RETURN answers its value")
+Check(Z_XForDbl(), "plain XForDbl: answers the zero of DOUBLE")
+Check(K_XForDbl(), "plain XForDbl: the zero kept in a variable AS DOUBLE")
+Check(V_XSwDbl(), "plain XSwDbl: the value RETURN answers its value")
+Check(Z_XSwDbl(), "plain XSwDbl: answers the zero of DOUBLE")
+Check(K_XSwDbl(), "plain XSwDbl: the zero kept in a variable AS DOUBLE")
+Check(V_OnlyDbl(), "plain OnlyDbl: EXITFUNC without any value RETURN answers the zero of DOUBLE")
+Check(Z_OnlyDbl(), "plain OnlyDbl: answers the zero of DOUBLE")
+Check(K_OnlyDbl(), "plain OnlyDbl: the zero kept in a variable AS DOUBLE")
+Check(K1_OnlyDbl(), "plain OnlyDbl: the zero of EXITFUNC kept in a variable AS DOUBLE")
+Check(V_IfFlag(), "plain IfFlag: the value RETURN answers its value")
+Check(Z_IfFlag(), "plain IfFlag: answers the zero of BOOLEAN")
+Check(K_IfFlag(), "plain IfFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_EachFlag(), "plain EachFlag: the value RETURN answers its value")
+Check(Z_EachFlag(), "plain EachFlag: answers the zero of BOOLEAN")
+Check(K_EachFlag(), "plain EachFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_FinFlag(), "plain FinFlag: the value RETURN answers its value")
+Check(Z_FinFlag(), "plain FinFlag: answers the zero of BOOLEAN")
+Check(K_FinFlag(), "plain FinFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_XForFlag(), "plain XForFlag: the value RETURN answers its value")
+Check(Z_XForFlag(), "plain XForFlag: answers the zero of BOOLEAN")
+Check(K_XForFlag(), "plain XForFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_XSwFlag(), "plain XSwFlag: the value RETURN answers its value")
+Check(Z_XSwFlag(), "plain XSwFlag: answers the zero of BOOLEAN")
+Check(K_XSwFlag(), "plain XSwFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_OnlyFlag(), "plain OnlyFlag: EXITFUNC without any value RETURN answers the zero of BOOLEAN")
+Check(Z_OnlyFlag(), "plain OnlyFlag: answers the zero of BOOLEAN")
+Check(K_OnlyFlag(), "plain OnlyFlag: the zero kept in a variable AS BOOLEAN")
+Check(K1_OnlyFlag(), "plain OnlyFlag: the zero of EXITFUNC kept in a variable AS BOOLEAN")
+Check(V_IfTxt(), "plain IfTxt: the value RETURN answers its value")
+Check(Z_IfTxt(), "plain IfTxt: answers the zero of STRING")
+Check(K_IfTxt(), "plain IfTxt: the zero kept in a variable AS STRING")
+Check(V_EachTxt(), "plain EachTxt: the value RETURN answers its value")
+Check(Z_EachTxt(), "plain EachTxt: answers the zero of STRING")
+Check(K_EachTxt(), "plain EachTxt: the zero kept in a variable AS STRING")
+Check(V_FinTxt(), "plain FinTxt: the value RETURN answers its value")
+Check(Z_FinTxt(), "plain FinTxt: answers the zero of STRING")
+Check(K_FinTxt(), "plain FinTxt: the zero kept in a variable AS STRING")
+Check(V_XForTxt(), "plain XForTxt: the value RETURN answers its value")
+Check(Z_XForTxt(), "plain XForTxt: answers the zero of STRING")
+Check(K_XForTxt(), "plain XForTxt: the zero kept in a variable AS STRING")
+Check(V_XSwTxt(), "plain XSwTxt: the value RETURN answers its value")
+Check(Z_XSwTxt(), "plain XSwTxt: answers the zero of STRING")
+Check(K_XSwTxt(), "plain XSwTxt: the zero kept in a variable AS STRING")
+Check(V_OnlyTxt(), "plain OnlyTxt: EXITFUNC without any value RETURN answers the zero of STRING")
+Check(Z_OnlyTxt(), "plain OnlyTxt: answers the zero of STRING")
+Check(K_OnlyTxt(), "plain OnlyTxt: the zero kept in a variable AS STRING")
+Check(K1_OnlyTxt(), "plain OnlyTxt: the zero of EXITFUNC kept in a variable AS STRING")
+Check(V_IfDt(), "plain IfDt: the value RETURN answers its value")
+Check(Z_IfDt(), "plain IfDt: answers the zero of DATE")
+Check(K_IfDt(), "plain IfDt: the zero kept in a variable AS DATE")
+Check(V_EachDt(), "plain EachDt: the value RETURN answers its value")
+Check(Z_EachDt(), "plain EachDt: answers the zero of DATE")
+Check(K_EachDt(), "plain EachDt: the zero kept in a variable AS DATE")
+Check(V_FinDt(), "plain FinDt: the value RETURN answers its value")
+Check(Z_FinDt(), "plain FinDt: answers the zero of DATE")
+Check(K_FinDt(), "plain FinDt: the zero kept in a variable AS DATE")
+Check(V_XForDt(), "plain XForDt: the value RETURN answers its value")
+Check(Z_XForDt(), "plain XForDt: answers the zero of DATE")
+Check(K_XForDt(), "plain XForDt: the zero kept in a variable AS DATE")
+Check(V_XSwDt(), "plain XSwDt: the value RETURN answers its value")
+Check(Z_XSwDt(), "plain XSwDt: answers the zero of DATE")
+Check(K_XSwDt(), "plain XSwDt: the zero kept in a variable AS DATE")
+Check(V_OnlyDt(), "plain OnlyDt: EXITFUNC without any value RETURN answers the zero of DATE")
+Check(Z_OnlyDt(), "plain OnlyDt: answers the zero of DATE")
+Check(K_OnlyDt(), "plain OnlyDt: the zero kept in a variable AS DATE")
+Check(K1_OnlyDt(), "plain OnlyDt: the zero of EXITFUNC kept in a variable AS DATE")
+Check(V_IfArr(), "plain IfArr: the value RETURN answers its value")
+Check(Z_IfArr(), "plain IfArr: answers the zero of ARRAY")
+Check(K_IfArr(), "plain IfArr: the zero kept in a variable AS ARRAY")
+Check(V_EachArr(), "plain EachArr: the value RETURN answers its value")
+Check(Z_EachArr(), "plain EachArr: answers the zero of ARRAY")
+Check(K_EachArr(), "plain EachArr: the zero kept in a variable AS ARRAY")
+Check(V_FinArr(), "plain FinArr: the value RETURN answers its value")
+Check(Z_FinArr(), "plain FinArr: answers the zero of ARRAY")
+Check(K_FinArr(), "plain FinArr: the zero kept in a variable AS ARRAY")
+Check(V_XForArr(), "plain XForArr: the value RETURN answers its value")
+Check(Z_XForArr(), "plain XForArr: answers the zero of ARRAY")
+Check(K_XForArr(), "plain XForArr: the zero kept in a variable AS ARRAY")
+Check(V_XSwArr(), "plain XSwArr: the value RETURN answers its value")
+Check(Z_XSwArr(), "plain XSwArr: answers the zero of ARRAY")
+Check(K_XSwArr(), "plain XSwArr: the zero kept in a variable AS ARRAY")
+Check(V_OnlyArr(), "plain OnlyArr: EXITFUNC without any value RETURN answers the zero of ARRAY")
+Check(Z_OnlyArr(), "plain OnlyArr: answers the zero of ARRAY")
+Check(K_OnlyArr(), "plain OnlyArr: the zero kept in a variable AS ARRAY")
+Check(K1_OnlyArr(), "plain OnlyArr: the zero of EXITFUNC kept in a variable AS ARRAY")
+Check(V_IfMap(), "plain IfMap: the value RETURN answers its value")
+Check(Z_IfMap(), "plain IfMap: answers the zero of MAP")
+Check(K_IfMap(), "plain IfMap: the zero kept in a variable AS MAP")
+Check(V_EachMap(), "plain EachMap: the value RETURN answers its value")
+Check(Z_EachMap(), "plain EachMap: answers the zero of MAP")
+Check(K_EachMap(), "plain EachMap: the zero kept in a variable AS MAP")
+Check(V_FinMap(), "plain FinMap: the value RETURN answers its value")
+Check(Z_FinMap(), "plain FinMap: answers the zero of MAP")
+Check(K_FinMap(), "plain FinMap: the zero kept in a variable AS MAP")
+Check(V_XForMap(), "plain XForMap: the value RETURN answers its value")
+Check(Z_XForMap(), "plain XForMap: answers the zero of MAP")
+Check(K_XForMap(), "plain XForMap: the zero kept in a variable AS MAP")
+Check(V_XSwMap(), "plain XSwMap: the value RETURN answers its value")
+Check(Z_XSwMap(), "plain XSwMap: answers the zero of MAP")
+Check(K_XSwMap(), "plain XSwMap: the zero kept in a variable AS MAP")
+Check(V_OnlyMap(), "plain OnlyMap: EXITFUNC without any value RETURN answers the zero of MAP")
+Check(Z_OnlyMap(), "plain OnlyMap: answers the zero of MAP")
+Check(K_OnlyMap(), "plain OnlyMap: the zero kept in a variable AS MAP")
+Check(K1_OnlyMap(), "plain OnlyMap: the zero of EXITFUNC kept in a variable AS MAP")
+Check(V_IfObj(), "plain IfObj: the value RETURN answers its value")
+Check(Z_IfObj(), "plain IfObj: answers the zero of Cell")
+Check(K_IfObj(), "plain IfObj: the zero kept in a variable AS Cell")
+Check(V_EachObj(), "plain EachObj: the value RETURN answers its value")
+Check(Z_EachObj(), "plain EachObj: answers the zero of Cell")
+Check(K_EachObj(), "plain EachObj: the zero kept in a variable AS Cell")
+Check(V_FinObj(), "plain FinObj: the value RETURN answers its value")
+Check(Z_FinObj(), "plain FinObj: answers the zero of Cell")
+Check(K_FinObj(), "plain FinObj: the zero kept in a variable AS Cell")
+Check(V_XForObj(), "plain XForObj: the value RETURN answers its value")
+Check(Z_XForObj(), "plain XForObj: answers the zero of Cell")
+Check(K_XForObj(), "plain XForObj: the zero kept in a variable AS Cell")
+Check(V_XSwObj(), "plain XSwObj: the value RETURN answers its value")
+Check(Z_XSwObj(), "plain XSwObj: answers the zero of Cell")
+Check(K_XSwObj(), "plain XSwObj: the zero kept in a variable AS Cell")
+Check(V_OnlyObj(), "plain OnlyObj: EXITFUNC without any value RETURN answers the zero of Cell")
+Check(Z_OnlyObj(), "plain OnlyObj: answers the zero of Cell")
+Check(K_OnlyObj(), "plain OnlyObj: the zero kept in a variable AS Cell")
+Check(K1_OnlyObj(), "plain OnlyObj: the zero of EXITFUNC kept in a variable AS Cell")
+Check(V_MIfInt(), "mod MIfInt: the value RETURN answers its value")
+Check(Z_MIfInt(), "mod MIfInt: answers the zero of INTEGER")
+Check(K_MIfInt(), "mod MIfInt: the zero kept in a variable AS INTEGER")
+Check(V_MXSwInt(), "mod MXSwInt: the value RETURN answers its value")
+Check(Z_MXSwInt(), "mod MXSwInt: answers the zero of INTEGER")
+Check(K_MXSwInt(), "mod MXSwInt: the zero kept in a variable AS INTEGER")
+Check(V_MOnlyInt(), "mod MOnlyInt: EXITFUNC without any value RETURN answers the zero of INTEGER")
+Check(Z_MOnlyInt(), "mod MOnlyInt: answers the zero of INTEGER")
+Check(K_MOnlyInt(), "mod MOnlyInt: the zero kept in a variable AS INTEGER")
+Check(K1_MOnlyInt(), "mod MOnlyInt: the zero of EXITFUNC kept in a variable AS INTEGER")
+Check(V_MIfDbl(), "mod MIfDbl: the value RETURN answers its value")
+Check(Z_MIfDbl(), "mod MIfDbl: answers the zero of DOUBLE")
+Check(K_MIfDbl(), "mod MIfDbl: the zero kept in a variable AS DOUBLE")
+Check(V_MXSwDbl(), "mod MXSwDbl: the value RETURN answers its value")
+Check(Z_MXSwDbl(), "mod MXSwDbl: answers the zero of DOUBLE")
+Check(K_MXSwDbl(), "mod MXSwDbl: the zero kept in a variable AS DOUBLE")
+Check(V_MOnlyDbl(), "mod MOnlyDbl: EXITFUNC without any value RETURN answers the zero of DOUBLE")
+Check(Z_MOnlyDbl(), "mod MOnlyDbl: answers the zero of DOUBLE")
+Check(K_MOnlyDbl(), "mod MOnlyDbl: the zero kept in a variable AS DOUBLE")
+Check(K1_MOnlyDbl(), "mod MOnlyDbl: the zero of EXITFUNC kept in a variable AS DOUBLE")
+Check(V_MIfFlag(), "mod MIfFlag: the value RETURN answers its value")
+Check(Z_MIfFlag(), "mod MIfFlag: answers the zero of BOOLEAN")
+Check(K_MIfFlag(), "mod MIfFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_MXSwFlag(), "mod MXSwFlag: the value RETURN answers its value")
+Check(Z_MXSwFlag(), "mod MXSwFlag: answers the zero of BOOLEAN")
+Check(K_MXSwFlag(), "mod MXSwFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_MOnlyFlag(), "mod MOnlyFlag: EXITFUNC without any value RETURN answers the zero of BOOLEAN")
+Check(Z_MOnlyFlag(), "mod MOnlyFlag: answers the zero of BOOLEAN")
+Check(K_MOnlyFlag(), "mod MOnlyFlag: the zero kept in a variable AS BOOLEAN")
+Check(K1_MOnlyFlag(), "mod MOnlyFlag: the zero of EXITFUNC kept in a variable AS BOOLEAN")
+Check(V_MIfTxt(), "mod MIfTxt: the value RETURN answers its value")
+Check(Z_MIfTxt(), "mod MIfTxt: answers the zero of STRING")
+Check(K_MIfTxt(), "mod MIfTxt: the zero kept in a variable AS STRING")
+Check(V_MXSwTxt(), "mod MXSwTxt: the value RETURN answers its value")
+Check(Z_MXSwTxt(), "mod MXSwTxt: answers the zero of STRING")
+Check(K_MXSwTxt(), "mod MXSwTxt: the zero kept in a variable AS STRING")
+Check(V_MOnlyTxt(), "mod MOnlyTxt: EXITFUNC without any value RETURN answers the zero of STRING")
+Check(Z_MOnlyTxt(), "mod MOnlyTxt: answers the zero of STRING")
+Check(K_MOnlyTxt(), "mod MOnlyTxt: the zero kept in a variable AS STRING")
+Check(K1_MOnlyTxt(), "mod MOnlyTxt: the zero of EXITFUNC kept in a variable AS STRING")
+Check(V_MIfDt(), "mod MIfDt: the value RETURN answers its value")
+Check(Z_MIfDt(), "mod MIfDt: answers the zero of DATE")
+Check(K_MIfDt(), "mod MIfDt: the zero kept in a variable AS DATE")
+Check(V_MXSwDt(), "mod MXSwDt: the value RETURN answers its value")
+Check(Z_MXSwDt(), "mod MXSwDt: answers the zero of DATE")
+Check(K_MXSwDt(), "mod MXSwDt: the zero kept in a variable AS DATE")
+Check(V_MOnlyDt(), "mod MOnlyDt: EXITFUNC without any value RETURN answers the zero of DATE")
+Check(Z_MOnlyDt(), "mod MOnlyDt: answers the zero of DATE")
+Check(K_MOnlyDt(), "mod MOnlyDt: the zero kept in a variable AS DATE")
+Check(K1_MOnlyDt(), "mod MOnlyDt: the zero of EXITFUNC kept in a variable AS DATE")
+Check(V_MIfArr(), "mod MIfArr: the value RETURN answers its value")
+Check(Z_MIfArr(), "mod MIfArr: answers the zero of ARRAY")
+Check(K_MIfArr(), "mod MIfArr: the zero kept in a variable AS ARRAY")
+Check(V_MXSwArr(), "mod MXSwArr: the value RETURN answers its value")
+Check(Z_MXSwArr(), "mod MXSwArr: answers the zero of ARRAY")
+Check(K_MXSwArr(), "mod MXSwArr: the zero kept in a variable AS ARRAY")
+Check(V_MOnlyArr(), "mod MOnlyArr: EXITFUNC without any value RETURN answers the zero of ARRAY")
+Check(Z_MOnlyArr(), "mod MOnlyArr: answers the zero of ARRAY")
+Check(K_MOnlyArr(), "mod MOnlyArr: the zero kept in a variable AS ARRAY")
+Check(K1_MOnlyArr(), "mod MOnlyArr: the zero of EXITFUNC kept in a variable AS ARRAY")
+Check(V_MIfMap(), "mod MIfMap: the value RETURN answers its value")
+Check(Z_MIfMap(), "mod MIfMap: answers the zero of MAP")
+Check(K_MIfMap(), "mod MIfMap: the zero kept in a variable AS MAP")
+Check(V_MXSwMap(), "mod MXSwMap: the value RETURN answers its value")
+Check(Z_MXSwMap(), "mod MXSwMap: answers the zero of MAP")
+Check(K_MXSwMap(), "mod MXSwMap: the zero kept in a variable AS MAP")
+Check(V_MOnlyMap(), "mod MOnlyMap: EXITFUNC without any value RETURN answers the zero of MAP")
+Check(Z_MOnlyMap(), "mod MOnlyMap: answers the zero of MAP")
+Check(K_MOnlyMap(), "mod MOnlyMap: the zero kept in a variable AS MAP")
+Check(K1_MOnlyMap(), "mod MOnlyMap: the zero of EXITFUNC kept in a variable AS MAP")
+Check(V_MIfObj(), "mod MIfObj: the value RETURN answers its value")
+Check(Z_MIfObj(), "mod MIfObj: answers the zero of TEST_1794_BARE_MOD.Box")
+Check(K_MIfObj(), "mod MIfObj: the zero kept in a variable AS TEST_1794_BARE_MOD.Box")
+Check(V_MXSwObj(), "mod MXSwObj: the value RETURN answers its value")
+Check(Z_MXSwObj(), "mod MXSwObj: answers the zero of TEST_1794_BARE_MOD.Box")
+Check(K_MXSwObj(), "mod MXSwObj: the zero kept in a variable AS TEST_1794_BARE_MOD.Box")
+Check(V_MOnlyObj(), "mod MOnlyObj: EXITFUNC without any value RETURN answers the zero of TEST_1794_BARE_MOD.Box")
+Check(Z_MOnlyObj(), "mod MOnlyObj: answers the zero of TEST_1794_BARE_MOD.Box")
+Check(K_MOnlyObj(), "mod MOnlyObj: the zero kept in a variable AS TEST_1794_BARE_MOD.Box")
+Check(K1_MOnlyObj(), "mod MOnlyObj: the zero of EXITFUNC kept in a variable AS TEST_1794_BARE_MOD.Box")
+Check(V_HIfInt(hold), "meth HIfInt: the value RETURN answers its value")
+Check(Z_HIfInt(hold), "meth HIfInt: answers the zero of INTEGER")
+Check(K_HIfInt(hold), "meth HIfInt: the zero kept in a variable AS INTEGER")
+Check(V_HXForInt(hold), "meth HXForInt: the value RETURN answers its value")
+Check(Z_HXForInt(hold), "meth HXForInt: answers the zero of INTEGER")
+Check(K_HXForInt(hold), "meth HXForInt: the zero kept in a variable AS INTEGER")
+Check(V_HOnlyInt(hold), "meth HOnlyInt: EXITFUNC without any value RETURN answers the zero of INTEGER")
+Check(Z_HOnlyInt(hold), "meth HOnlyInt: answers the zero of INTEGER")
+Check(K_HOnlyInt(hold), "meth HOnlyInt: the zero kept in a variable AS INTEGER")
+Check(K1_HOnlyInt(hold), "meth HOnlyInt: the zero of EXITFUNC kept in a variable AS INTEGER")
+Check(V_HIfDbl(hold), "meth HIfDbl: the value RETURN answers its value")
+Check(Z_HIfDbl(hold), "meth HIfDbl: answers the zero of DOUBLE")
+Check(K_HIfDbl(hold), "meth HIfDbl: the zero kept in a variable AS DOUBLE")
+Check(V_HXForDbl(hold), "meth HXForDbl: the value RETURN answers its value")
+Check(Z_HXForDbl(hold), "meth HXForDbl: answers the zero of DOUBLE")
+Check(K_HXForDbl(hold), "meth HXForDbl: the zero kept in a variable AS DOUBLE")
+Check(V_HOnlyDbl(hold), "meth HOnlyDbl: EXITFUNC without any value RETURN answers the zero of DOUBLE")
+Check(Z_HOnlyDbl(hold), "meth HOnlyDbl: answers the zero of DOUBLE")
+Check(K_HOnlyDbl(hold), "meth HOnlyDbl: the zero kept in a variable AS DOUBLE")
+Check(K1_HOnlyDbl(hold), "meth HOnlyDbl: the zero of EXITFUNC kept in a variable AS DOUBLE")
+Check(V_HIfFlag(hold), "meth HIfFlag: the value RETURN answers its value")
+Check(Z_HIfFlag(hold), "meth HIfFlag: answers the zero of BOOLEAN")
+Check(K_HIfFlag(hold), "meth HIfFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_HXForFlag(hold), "meth HXForFlag: the value RETURN answers its value")
+Check(Z_HXForFlag(hold), "meth HXForFlag: answers the zero of BOOLEAN")
+Check(K_HXForFlag(hold), "meth HXForFlag: the zero kept in a variable AS BOOLEAN")
+Check(V_HOnlyFlag(hold), "meth HOnlyFlag: EXITFUNC without any value RETURN answers the zero of BOOLEAN")
+Check(Z_HOnlyFlag(hold), "meth HOnlyFlag: answers the zero of BOOLEAN")
+Check(K_HOnlyFlag(hold), "meth HOnlyFlag: the zero kept in a variable AS BOOLEAN")
+Check(K1_HOnlyFlag(hold), "meth HOnlyFlag: the zero of EXITFUNC kept in a variable AS BOOLEAN")
+Check(V_HIfTxt(hold), "meth HIfTxt: the value RETURN answers its value")
+Check(Z_HIfTxt(hold), "meth HIfTxt: answers the zero of STRING")
+Check(K_HIfTxt(hold), "meth HIfTxt: the zero kept in a variable AS STRING")
+Check(V_HXForTxt(hold), "meth HXForTxt: the value RETURN answers its value")
+Check(Z_HXForTxt(hold), "meth HXForTxt: answers the zero of STRING")
+Check(K_HXForTxt(hold), "meth HXForTxt: the zero kept in a variable AS STRING")
+Check(V_HOnlyTxt(hold), "meth HOnlyTxt: EXITFUNC without any value RETURN answers the zero of STRING")
+Check(Z_HOnlyTxt(hold), "meth HOnlyTxt: answers the zero of STRING")
+Check(K_HOnlyTxt(hold), "meth HOnlyTxt: the zero kept in a variable AS STRING")
+Check(K1_HOnlyTxt(hold), "meth HOnlyTxt: the zero of EXITFUNC kept in a variable AS STRING")
+Check(V_HIfDt(hold), "meth HIfDt: the value RETURN answers its value")
+Check(K_HIfDt(hold), "meth HIfDt: the zero kept in a variable AS DATE")
+Check(V_HXForDt(hold), "meth HXForDt: the value RETURN answers its value")
+Check(K_HXForDt(hold), "meth HXForDt: the zero kept in a variable AS DATE")
+Check(K_HOnlyDt(hold), "meth HOnlyDt: the zero kept in a variable AS DATE")
+Check(K1_HOnlyDt(hold), "meth HOnlyDt: the zero of EXITFUNC kept in a variable AS DATE")
+Check(V_HIfArr(hold), "meth HIfArr: the value RETURN answers its value")
+Check(Z_HIfArr(hold), "meth HIfArr: answers the zero of ARRAY")
+Check(K_HIfArr(hold), "meth HIfArr: the zero kept in a variable AS ARRAY")
+Check(V_HXForArr(hold), "meth HXForArr: the value RETURN answers its value")
+Check(Z_HXForArr(hold), "meth HXForArr: answers the zero of ARRAY")
+Check(K_HXForArr(hold), "meth HXForArr: the zero kept in a variable AS ARRAY")
+Check(V_HOnlyArr(hold), "meth HOnlyArr: EXITFUNC without any value RETURN answers the zero of ARRAY")
+Check(Z_HOnlyArr(hold), "meth HOnlyArr: answers the zero of ARRAY")
+Check(K_HOnlyArr(hold), "meth HOnlyArr: the zero kept in a variable AS ARRAY")
+Check(K1_HOnlyArr(hold), "meth HOnlyArr: the zero of EXITFUNC kept in a variable AS ARRAY")
+Check(V_HIfMap(hold), "meth HIfMap: the value RETURN answers its value")
+Check(Z_HIfMap(hold), "meth HIfMap: answers the zero of MAP")
+Check(K_HIfMap(hold), "meth HIfMap: the zero kept in a variable AS MAP")
+Check(V_HXForMap(hold), "meth HXForMap: the value RETURN answers its value")
+Check(Z_HXForMap(hold), "meth HXForMap: answers the zero of MAP")
+Check(K_HXForMap(hold), "meth HXForMap: the zero kept in a variable AS MAP")
+Check(V_HOnlyMap(hold), "meth HOnlyMap: EXITFUNC without any value RETURN answers the zero of MAP")
+Check(Z_HOnlyMap(hold), "meth HOnlyMap: answers the zero of MAP")
+Check(K_HOnlyMap(hold), "meth HOnlyMap: the zero kept in a variable AS MAP")
+Check(K1_HOnlyMap(hold), "meth HOnlyMap: the zero of EXITFUNC kept in a variable AS MAP")
+Check(V_HIfObj(hold), "meth HIfObj: the value RETURN answers its value")
+Check(K_HIfObj(hold), "meth HIfObj: the zero kept in a variable AS Cell")
+Check(V_HXForObj(hold), "meth HXForObj: the value RETURN answers its value")
+Check(K_HXForObj(hold), "meth HXForObj: the zero kept in a variable AS Cell")
+Check(K_HOnlyObj(hold), "meth HOnlyObj: the zero kept in a variable AS Cell")
+Check(K1_HOnlyObj(hold), "meth HOnlyObj: the zero of EXITFUNC kept in a variable AS Cell")
+
+' a FUNC AS VARIANT answers NONE
+Check(IfVar(1) = 7 AND TYPEOF(IfVar(2)) = "NONE", "AS VARIANT: a bare RETURN answers NONE")
+Check(TYPEOF(XForVar(2)) = "NONE", "AS VARIANT: EXITFUNC answers NONE")
+
+Check(RtGivenCell(), "RETURN of a parameter beside a bare RETURN: AS a TYPE")
+Check(RtCells(), "RETURN of a cell beside EXITFUNC and a bare RETURN in FINALLY: AS INTEGER, AS BOOLEAN")
+Check(RtFieldMap(), "RETURN of a field beside EXITFUNC in a SWITCH: AS MAP")
+Check(RtFieldDate(), "RETURN of a field beside a bare RETURN: AS DATE")
+Check(RtFieldArr(), "RETURN of a field beside EXITFUNC: AS ARRAY")
+Check(RtFieldTxt(), "RETURN of a field beside a bare RETURN in FINALLY: AS STRING")
+Check(RtCalledCell(), "RETURN of a call beside EXITFUNC: AS a TYPE")
+Check(FinallyRuns(), "FINALLY runs after a bare RETURN of each kind")
+Check(TwoMaps(), "two bare RETURNs answer two maps")
+Check(TwoInstances(), "two bare RETURNs answer two instances")
+Check(ManyRounds() = 10000, "2000 rounds of bare RETURNs")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

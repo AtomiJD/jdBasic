@@ -1006,10 +1006,13 @@ Shout("leise")
 ```
 
 `RETURN` leaves a `FUNC` with a value. A `FUNC` that reaches `ENDFUNC` without
-one answers `NONE`, which `TYPEOF` reports as `"NONE"` and `= NONE` tests
-(see the note under *Comparisons*).
+one, or leaves at a `RETURN` without a value, answers the zero of its declared
+kind (see *A typed FUNC that ends without RETURN*); declared `AS VARIANT` or
+without a type it answers `NONE`, which `TYPEOF` reports as `"NONE"` and
+`= NONE` tests (see the note under *Comparisons*).
 
-`EXITSUB` leaves a `SUB` early, `EXITFUNC` a `FUNC`; neither carries a value.
+`EXITSUB` leaves a `SUB` early, `EXITFUNC` a `FUNC`; neither carries a value,
+and a `FUNC` left by `EXITFUNC` answers what it answers at `ENDFUNC`.
 The two are the same statement, so either one works in either kind.
 
 ### Parameters
@@ -2257,7 +2260,7 @@ A **variable** of that name is accepted, by both backends, and a call to the bui
 
 **Declared return type:** `FUNC name(...) AS INTEGER` (or `BYTE`, `INT16`, `INT32`, `INT64`, `BOOLEAN`) converts what `RETURN` hands back to that type, as `DIM x AS INTEGER = value` does: `RETURN 2.7` from an `AS INTEGER` function answers `2`. A method of a `TYPE` declared so does the same: a whole number, `TYPEOF` `INT64`, all 64 bits kept, assignable under STRICT to a variable declared `AS INTEGER`. Arrays, maps, strings and `NONE` pass through unchanged in the interpreter; compiled, a function or method declared with a whole-number type answers the number a string reads as (`"8080"` gives `8080`) and `0` for an array, a map or `NONE`.
 
-**A typed FUNC that ends without RETURN:** a `FUNC` declared with a kind answers the zero of that kind when it ends without a `RETURN`, on both backends: `0` for a number (`TYPEOF` `INT64` or `FLOAT64` as declared), `FALSE` for `BOOLEAN`, the empty text for `STRING`, the empty date for `DATE` (`TYPEOF` `DATE`, read as empty text, what an `AS DATE` variable declared without a value holds), an empty array for `ARRAY`, an empty map for `MAP`, and a new instance for a `TYPE`, made as `DIM x AS T` makes one: the members' defaults, then `SUB INIT()` when it takes no parameters. Each call answers a container or instance of its own. The same holds on every path of a `FUNC` whose `RETURN` stands only on some, and for a `FUNC` of a module. A method of a `TYPE` and an `ASYNC FUNC` answer the same zero; compiled, a method `AS DATE` answers it as the empty text and a method `AS` a `TYPE` hands its instance over in a variable of that type, as they do with a `RETURN`. A `FUNC` declared `AS VARIANT` or without a type answers `NONE`. A bare `RETURN` and `EXITFUNC` are not covered by this: in the interpreter they answer `NONE` for every kind but text.
+**A typed FUNC that ends without RETURN:** a `FUNC` declared with a kind answers the zero of that kind when it ends without a `RETURN`, and at a `RETURN` without a value and at `EXITFUNC`, on both backends: `0` for a number (`TYPEOF` `INT64` or `FLOAT64` as declared), `FALSE` for `BOOLEAN`, the empty text for `STRING`, the empty date for `DATE` (`TYPEOF` `DATE`, read as empty text, what an `AS DATE` variable declared without a value holds), an empty array for `ARRAY`, an empty map for `MAP`, and a new instance for a `TYPE`, made as `DIM x AS T` makes one: the members' defaults, then `SUB INIT()` when it takes no parameters. Each call answers a container or instance of its own. The same holds on every path of a `FUNC` whose `RETURN` stands only on some, and for a `FUNC` of a module. A method of a `TYPE` and an `ASYNC FUNC` answer the same zero; compiled, a method `AS DATE` answers it as the empty text and a method `AS` a `TYPE` hands its instance over in a variable of that type, as they do with a `RETURN`. A bare `RETURN` or `EXITFUNC` inside a loop, a `SWITCH` or a `TRY` leaves them as a `RETURN` with a value does, and inside `TRY ... FINALLY` the zero is the answer after `FINALLY` has run. A `FUNC` declared `AS VARIANT` or without a type answers `NONE`, at its end, at a bare `RETURN` and at `EXITFUNC`.
 
 **Without a declared return type under `-c`:** an undeclared numeric parameter is a double, so a function built from it answers a double and `TYPEOF` says `FLOAT64` where the interpreter, which reads the value it actually holds, says `INT64`. Every value is the same either way, down to a 16-digit integer, and `\`, `MOD`, `PRINT` and `STR$` all agree. Declare the function `AS INTEGER` when a caller branches on `TYPEOF`.
 
