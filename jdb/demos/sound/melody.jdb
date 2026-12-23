@@ -154,7 +154,7 @@ ENDFUNC
 ' A named progression in a key, as chord symbols, one per bar
 EXPORT FUNC PROG$(name$, key$) AS STRING
     DIM degs = [0, 5, 2, 6]
-    DIM sevenths AS INTEGER = FALSE
+    DIM sevenths AS BOOLEAN = FALSE
     DIM n$ = LCASE$(name$)
     IF n$ = "anthem" THEN degs = [0, 6, 5, 6]
     IF n$ = "dark" THEN degs = [0, 3, 5, 4]
@@ -332,8 +332,8 @@ FUNC HOOK_BAR$(mask$, pool, pcs, next_pcs, start AS INTEGER, seed AS INTEGER, ki
     DIM out$ = ""
     DIM prev AS INTEGER = start
     DIM leapt AS INTEGER = 0
-    DIM first AS INTEGER = TRUE
-    DIM sound_on AS INTEGER = FALSE
+    DIM first AS BOOLEAN = TRUE
+    DIM sound_on AS BOOLEAN = FALSE
     FOR k = 0 TO 15
         IF kind$ = "A2" AND k = 8 THEN w = RESEED(seed + 101)
         DIM c$ = MID$(mask$, k, 1)
@@ -665,7 +665,7 @@ EXPORT FUNC BASS$(prog$, style$, seed AS INTEGER) AS STRING
         ELSEIF st$ = "acid" THEN
             DIM fifth$ = MIDI_NAME$(r + 7)
             DIM k AS INTEGER
-            DIM sounding AS INTEGER = FALSE
+            DIM sounding AS BOOLEAN = FALSE
             bar$ = "["
             FOR k = 0 TO 15
                 DIM x AS DOUBLE = RAND01()
@@ -798,7 +798,7 @@ EXPORT FUNC STABS$(prog$, rhythm$) AS STRING
     FOR b = 0 TO LEN(voicings$) - 1
         DIM chd$ = "[" + voicings$[b] + "]"
         DIM bar$ = ""
-        DIM sounding AS INTEGER = FALSE
+        DIM sounding AS BOOLEAN = FALSE
         DIM k AS INTEGER
         FOR k = 0 TO LEN(mask$) - 1
             DIM c$ = MID$(mask$, k, 1)

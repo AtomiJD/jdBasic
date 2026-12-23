@@ -152,6 +152,15 @@ static void run_on_vm(VM& vm, const std::string& source) {
 // Internal: set up all builtins on a VM (mirrors main.cpp setup_dynamic_code)
 static void setup_all_builtins(VM& vm) {
     vm.setup_builtins = setup_all_builtins;
+    // While the compiled program captures its output, PRINT of the VM goes
+    // into the program's stdout, which the capture holds; otherwise it goes
+    // to std::cout of this library's C runtime. OUTPUT.CAPTURE_BEGIN inside
+    // the VM stacks its own handler on top of this one and restores it.
+    vm.on_output = [](const std::string& s) {
+        auto write = host_output::write_hook.load();
+        if (write && host_output::capture_depth.load() > 0) write(s.data(), s.size());
+        else std::cout << s;
+    };
     vm.on_execute = [](VM& v, const std::string& code) {
         run_on_vm(v, code + "\n");
     };
@@ -2908,6 +2917,17 @@ JDRT_API void jdrt_register_compiled_fn(JdRT handle, const char* name, JdrtCompi
 
 JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void)) {
     host_output::flush_hook = flush;
+}
+
+JDRT_API void jdrt_set_output_write_hook(void (*write)(const char* text, size_t len)) {
+    host_output::write_hook = write;
+}
+
+JDRT_API void jdrt_set_host_capture(int depth) {
+    // What the VM printed before the change goes out where it was headed.
+    std::cout.flush();
+    fflush(stdout);
+    host_output::capture_depth = depth < 0 ? 0 : depth;
 }
 
 JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave) {

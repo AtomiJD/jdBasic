@@ -277,6 +277,18 @@ void jdb_err_set(const char* msg, int64_t code);
 struct JdbCapture { int saved_fd; FILE* file; std::string path; };
 static std::vector<JdbCapture> g_captures;
 
+// The VM of EXECUTE and EVAL lives in jdbrt.dll and prints through a C
+// runtime of its own; while a capture is open the bridge writes what it
+// prints into this program's stdout, so the capture holds it.
+extern "C"
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void jdrt_set_host_capture(int depth);
+static void capture_depth_changed() {
+    jdrt_set_host_capture((int)g_captures.size());
+}
+
 static char* capture_text(FILE* f) {
     fflush(f);
     fseek(f, 0, SEEK_END);
@@ -322,6 +334,7 @@ void jdb_output_capture_begin() {
         dup2(fileno(c.file), fileno(stdout));
     #endif
         g_captures.push_back(std::move(c));
+        capture_depth_changed();
     });
 }
 
@@ -334,6 +347,7 @@ char* jdb_output_capture_end() {
         }
         JdbCapture c = g_captures.back();
         g_captures.pop_back();
+        capture_depth_changed();
     #ifdef _WIN32
         _dup2(c.saved_fd, _fileno(stdout));
         _close(c.saved_fd);
@@ -463,6 +477,7 @@ static void close_devices() {
 // leaves no capture file behind.
 static void abandon_captures() {
     fflush(stdout);
+    if (!g_captures.empty()) jdrt_set_host_capture(0);
     while (!g_captures.empty()) {
         JdbCapture c = g_captures.back();
         g_captures.pop_back();
@@ -7287,9 +7302,19 @@ extern "C"
 __declspec(dllimport)
 #endif
 void jdrt_set_output_flush_hook(void (*flush)(void));
+// What the VM prints while a capture of the program is open.
+static void write_program_output(const char* text, size_t len) {
+    if (text && len) fwrite(text, 1, len, stdout);
+}
+extern "C"
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void jdrt_set_output_write_hook(void (*write)(const char* text, size_t len));
 extern "C" void jdb_runtime_set_handle(void* h) {
     g_jdrt_handle = h;
     jdrt_set_output_flush_hook(flush_program_output);
+    jdrt_set_output_write_hook(write_program_output);
 }
 
 // types[i] is 'd' for an f64 bit pun, 'i' for a whole number, 's' for a

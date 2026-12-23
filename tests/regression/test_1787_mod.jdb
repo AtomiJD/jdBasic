@@ -1,0 +1,10 @@
+' IMPORT helper of test_1787_coalesce_missing_into_text.jdb: a module FUNC
+' that stores a ?? of two missing keys into a text and answers it.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1787_MOD
+
+EXPORT FUNC Pick$(src AS MAP)
+    DIM t$ AS STRING = "set"
+    t$ = src{"missing"} ?? src{"missing2"}
+    RETURN t$
+ENDFUNC

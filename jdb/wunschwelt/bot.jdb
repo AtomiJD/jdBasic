@@ -27,7 +27,7 @@ DIM at_y AS INTEGER = 0
 DIM version AS INTEGER = 0
 DIM started AS DOUBLE = TICK()
 DIM k AS INTEGER = 0
-DIM once_done AS INTEGER = FALSE
+DIM once_done AS BOOLEAN = FALSE
 
 DO WHILE TICK() - started < seconds * 1000
     DIM act$ AS STRING = "."

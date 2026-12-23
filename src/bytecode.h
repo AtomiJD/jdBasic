@@ -150,6 +150,11 @@ enum class OpCode : uint8_t {
     // VAR_NONE_TO_TEXT does the same to the local in a slot.
     NONE_TO_TEXT,
     VAR_NONE_TO_TEXT,            // u16 slot
+
+    // Not an opcode: the number of opcodes above it. A new opcode goes
+    // before this line; the p-code verifier's table of stack effects
+    // refuses to compile until the new opcode has its entry.
+    OPCODE_COUNT
 };
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.

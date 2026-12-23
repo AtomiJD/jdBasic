@@ -1,0 +1,103 @@
+' A ?? whose right side is a missing key answers NONE, and a text variable
+' holds NONE as the empty text: in an assignment, a DIM, a parameter, a
+' RETURN, a TYPE member and a module FUNC. A right side that is present
+' gives its text.
+OPTION "EXPLICIT"
+IMPORT TEST_1787_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    name AS STRING
+ENDTYPE
+
+DIM m AS MAP = {"a": "x", "b": "yes"}
+
+FUNC Fallback$(src AS MAP)
+    RETURN src{"missing"} ?? src{"missing2"}
+ENDFUNC
+
+FUNC FallbackTyped(src AS MAP) AS STRING
+    RETURN src{"missing"} ?? src{"missing2"}
+ENDFUNC
+
+FUNC LenOf(t$) AS INTEGER
+    RETURN LEN(t$)
+ENDFUNC
+
+FUNC TextOf$(t AS STRING)
+    RETURN "[" + t + "]"
+ENDFUNC
+
+SUB StoreInSub(src AS MAP)
+    DIM local$ AS STRING = "set"
+    local$ = src{"missing"} ?? src{"missing2"}
+    Check(local$ = "" AND LEN(local$) = 0, "assignment in a SUB, got [" + local$ + "]")
+ENDSUB
+
+' An assignment.
+DIM s$ AS STRING = "set"
+s$ = m{"missing"} ?? m{"missing2"}
+Check(s$ = "", "assignment, got [" + s$ + "]")
+Check(LEN(s$) = 0, "assignment, length " + STR$(LEN(s$)))
+
+' The initialiser of a DIM, with and without AS STRING.
+DIM d1 AS STRING = m{"missing"} ?? m{"missing2"}
+Check(LEN(d1) = 0, "DIM AS STRING, got [" + d1 + "]")
+DIM d2$ = m{"missing"} ?? m{"missing2"}
+Check(LEN(d2$) = 0, "DIM name$, got [" + d2$ + "]")
+
+' A chain of three that ends on a missing key.
+DIM c$ AS STRING = "set"
+c$ = m{"m1"} ?? m{"m2"} ?? m{"m3"}
+Check(LEN(c$) = 0, "a chain of three, got [" + c$ + "]")
+
+' A parameter, a RETURN and a SUB.
+Check(LenOf(m{"missing"} ?? m{"missing2"}) = 0, "a text parameter")
+Check(TextOf$(m{"missing"} ?? m{"missing2"}) = "[]", "an AS STRING parameter, got " + TextOf$(m{"missing"} ?? m{"missing2"}))
+DIM r1$ AS STRING = Fallback$(m)
+Check(LEN(r1$) = 0, "RETURN of a FUNC name$, got [" + r1$ + "]")
+DIM r2$ AS STRING = FallbackTyped(m)
+Check(LEN(r2$) = 0, "RETURN of a FUNC AS STRING, got [" + r2$ + "]")
+StoreInSub(m)
+
+' A member of a TYPE.
+DIM h AS Holder
+h.name = "set"
+h.name = m{"missing"} ?? m{"missing2"}
+Check(LEN(h.name) = 0, "a TYPE member, got [" + h.name + "]")
+
+' A module FUNC.
+DIM r3$ AS STRING = TEST_1787_MOD.Pick$(m)
+Check(LEN(r3$) = 0, "a module FUNC, got [" + r3$ + "]")
+
+' A right side that is there gives its text, also in a loop.
+DIM i AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM p$ AS STRING = ""
+FOR i = 1 TO 2000
+    p$ = m{"missing"} ?? m{"b"}
+    total = total + LEN(p$)
+NEXT i
+Check(p$ = "yes", "a present right side, got [" + p$ + "]")
+Check(total = 6000, "a present right side in a loop, total " + STR$(total))
+DIM q$ AS STRING = m{"a"} ?? m{"missing"}
+Check(q$ = "x", "a present left side, got [" + q$ + "]")
+
+' The absence itself is still seen where NONE is kept.
+DIM v AS VARIANT = m{"missing"} ?? m{"missing2"}
+Check(TYPEOF(v) = "NONE", "a VARIANT keeps NONE, got " + TYPEOF(v))
+Check(ISNONE(m{"missing"} ?? m{"missing2"}), "ISNONE of the ?? itself")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

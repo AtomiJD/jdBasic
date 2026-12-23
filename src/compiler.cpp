@@ -2019,8 +2019,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& s : stmt.body) compile_stmt(*s);
     trace_scope = saved_trace_scope;
 
-    // Without an explicit RETURN the answer is NONE, the empty text for a text FUNC.
-    emit_constant(current_scope().returns_text ? Value::make_string("") : Value::make_none(), stmt.line);
+    emit_declared_zero(stmt);
     current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
 
     // Resolve GOTO labels for THIS chunk before moving it out
@@ -2031,6 +2030,57 @@ void Compiler::compile_function(const Stmt& stmt) {
     nest.swap(outer_nest);
 
     funcs.push_back(std::move(proto));
+}
+
+// The zero of the declared kind: the empty text, the empty date, an empty
+// array or map, a new instance of a TYPE as DIM makes one, 0 or FALSE. A
+// FUNC declared AS VARIANT or without a type answers NONE.
+void Compiler::emit_declared_zero(const Stmt& fn) {
+    const int line = fn.line;
+    if (current_scope().returns_text) { emit_constant(Value::make_string(""), line); return; }
+    if (fn.declares_variant) { emit_constant(Value::make_none(), line); return; }
+    if (fn.returns_date) {
+        emit_constant(Value::make_date(std::numeric_limits<double>::quiet_NaN()), line);
+        return;
+    }
+    switch (fn.return_type) {
+        case VarType::BOOLEAN: case VarType::BYTE: case VarType::CHAR:
+        case VarType::INT16: case VarType::INT32: case VarType::INT64:
+        case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+            emit_constant(Value::make_i64(0), line);
+            current_chunk().emit(OpCode::CAST, line);
+            current_chunk().emit_u8(vartype_to_valuetype_byte(fn.return_type), line);
+            return;
+        case VarType::ARRAY: case VarType::ANY:
+            current_chunk().emit(OpCode::MAKE_ARRAY, line);
+            current_chunk().emit_u16(0, line);
+            return;
+        case VarType::OBJECT: {
+            const std::string& udt = fn.return_udt();
+            if (udt.empty()) {
+                current_chunk().emit(OpCode::MAKE_MAP, line);
+                current_chunk().emit_u16(0, line);
+                return;
+            }
+            if (!user_types.count(udt)) break;
+            current_chunk().emit(OpCode::CALL, line);
+            current_chunk().emit_u16(current_chunk().add_constant(
+                Value::make_string(udt + ".__NEW__")), line);
+            current_chunk().emit_u8(0, line);
+            std::string init_name = udt + ".INIT";
+            if (type_inits.count(init_name) && type_init_zero_arg.count(init_name)) {
+                current_chunk().emit(OpCode::DUP, line);
+                current_chunk().emit(OpCode::CALL, line);
+                current_chunk().emit_u16(current_chunk().add_constant(
+                    Value::make_string(init_name)), line);
+                current_chunk().emit_u8(1, line);
+                current_chunk().emit(OpCode::POP, line);
+            }
+            return;
+        }
+        default: break;
+    }
+    emit_constant(Value::make_none(), line);
 }
 
 void Compiler::compile_expr_stmt(const Stmt& stmt) {

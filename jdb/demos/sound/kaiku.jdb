@@ -96,7 +96,7 @@ DIM tx = [0.0]
 DIM ty = [0.0]
 DIM tpx = [0.0]
 DIM tpy = [0.0]
-DIM tails_ready AS INTEGER = FALSE
+DIM tails_ready AS BOOLEAN = FALSE
 
 ' joints of the current frame, in her units
 DIM hip_x AS DOUBLE = 0

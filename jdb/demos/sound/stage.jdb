@@ -71,7 +71,7 @@ DIM mood$ AS STRING = "groove"
 DIM sec_name$ AS STRING = ""
 DIM section_bar AS DOUBLE = 0
 
-DIM key_f_was AS INTEGER = FALSE
+DIM key_f_was AS BOOLEAN = FALSE
 DIM next_tick AS DOUBLE = 0
 DIM last_tick AS DOUBLE = 0
 DIM prev_cyc AS DOUBLE = 0
@@ -94,7 +94,7 @@ DIM intro_left AS DOUBLE = -1
 
 ' --tiktok: a portrait clip around the first drop with the girl alone,
 ' dancing a new move every two bars
-DIM tiktok AS INTEGER = FALSE
+DIM tiktok AS BOOLEAN = FALSE
 DIM MID_X AS DOUBLE = 960
 DIM DS AS DOUBLE = 1
 DIM SCOPE_W AS DOUBLE = 1440
@@ -117,13 +117,13 @@ DIM tt_cover_done AS INTEGER = -1
 
 ' --look: the show's palette, backdrop and the dancers' outfits, set by SET_LOOK
 DIM look$ AS STRING = "classic"
-DIM look_pinned AS INTEGER = FALSE
+DIM look_pinned AS BOOLEAN = FALSE
 
 ' The command line, taken by CONFIGURE
-DIM configured AS INTEGER = FALSE
-DIM windowed AS INTEGER = FALSE
+DIM configured AS BOOLEAN = FALSE
+DIM windowed AS BOOLEAN = FALSE
 DIM display_no AS INTEGER = -1
-DIM lan AS INTEGER = FALSE
+DIM lan AS BOOLEAN = FALSE
 DIM backdrop$ AS STRING = "sun"
 DIM outfit$ AS STRING = "skirt"
 DIM girl_r AS DOUBLE = 255
@@ -169,7 +169,7 @@ DIM star_ph = RND(160) * 6.283
 ' follow$ set the topics of that node. The anchor says cycle a_cycle is
 ' heard at a_t (NODE.TIME) and the song moves on at a_cps per second.
 DIM follow$ AS STRING = ""
-DIM src_gone AS INTEGER = FALSE
+DIM src_gone AS BOOLEAN = FALSE
 DIM a_cycle AS DOUBLE = 0
 DIM a_t AS DOUBLE = 0
 DIM a_cps AS DOUBLE = 0

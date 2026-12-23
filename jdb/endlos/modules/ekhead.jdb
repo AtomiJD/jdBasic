@@ -434,7 +434,7 @@ EXPORT SUB FEED_PLAYER(p AS INTEGER, act AS MAP)
     DIM action$ AS STRING
     DIM name$ AS STRING
     FOR EACH action$ IN MAP.KEYS(table)
-        DIM down AS INTEGER = FALSE
+        DIM down AS BOOLEAN = FALSE
         FOR EACH name$ IN table{action$}
             IF FIND_IN_ARRAY(names, name$) >= 0 THEN down = TRUE
         NEXT name$

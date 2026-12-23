@@ -16,8 +16,8 @@ DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_mini_end.png")
 DIM LIMIT AS INTEGER = 20000
 
 DIM held_keys AS ARRAY = []
-DIM held_left AS INTEGER = FALSE
-DIM held_right AS INTEGER = FALSE
+DIM held_left AS BOOLEAN = FALSE
+DIM held_right AS BOOLEAN = FALSE
 DIM mouse_at AS ARRAY = [0, 0]
 
 ' The bot's input for the next frame, handed to TAPE as changes.

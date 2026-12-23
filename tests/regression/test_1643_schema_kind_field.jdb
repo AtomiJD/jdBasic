@@ -1,0 +1,73 @@
+' A plain field map may declare a field called kind: SCHEMA tells a schema
+' NEW built from a field map by the mark NEW sets, not by the field names.
+OPTION "EXPLICIT"
+IMPORT SCHEMA
+IMPORT TEST_1643_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC ErrorsOf$(r AS MAP)
+    RETURN JOIN(r{"errors"}, ";")
+ENDFUNC
+
+FUNC PartSchema() AS MAP
+    RETURN SCHEMA.NEW({"part": {"type": "map", "fields": {"kind": "string!", "id": "string"}}})
+ENDFUNC
+
+SUB CheckPart(s AS MAP, label AS STRING)
+    DIM missing AS MAP = SCHEMA.CHECK(s, {"part": {"id": "a"}})
+    Check(NOT missing{"ok"}, label + ": missing kind is an error")
+    Check(ErrorsOf$(missing) = "part.kind: required", label + ": the error names part.kind, got " + ErrorsOf$(missing))
+    DIM given AS MAP = SCHEMA.CHECK(s, {"part": {"id": "a", "kind": "belt"}})
+    Check(given{"ok"}, label + ": a given kind passes")
+    Check(given{"value"}{"part"}{"kind"} = "belt", label + ": the kind is kept")
+ENDSUB
+
+' A nested field map with a field kind, written as a literal in the call.
+CheckPart(SCHEMA.NEW({"part": {"type": "map", "fields": {"kind": "string!", "id": "string"}}}), "literal")
+
+' The same built in a FUNC.
+CheckPart(PartSchema(), "func")
+
+' The same built in a module.
+CheckPart(TEST_1643_MOD.Build(), "module")
+
+' kind declared in map form, and with the value "schema" a text may hold.
+DIM s2 AS MAP = SCHEMA.NEW({"part": {"type": "map", "fields": {"kind": {"type": "string", "enum": ["schema", "belt"], "required": TRUE}}}})
+DIM r2 AS MAP = SCHEMA.CHECK(s2, {"part": {"kind": "schema"}})
+Check(r2{"ok"}, "kind = schema as data passes")
+DIM r3 AS MAP = SCHEMA.CHECK(s2, {"part": {}})
+Check(ErrorsOf$(r3) = "part.kind: required", "map form kind is required, got " + ErrorsOf$(r3))
+
+' A top-level field called kind.
+DIM s4 AS MAP = SCHEMA.NEW({"kind": "string!", "fields": "string"})
+DIM r4 AS MAP = SCHEMA.CHECK(s4, {"fields": "x"})
+Check(ErrorsOf$(r4) = "kind: required", "top-level kind is required, got " + ErrorsOf$(r4))
+DIM js$ AS STRING = SCHEMA.JSONSCHEMA$(s4)
+Check(INSTR(js$, CHR$(34) + "kind" + CHR$(34)) >= 0, "the JSON Schema lists kind")
+
+' A schema from NEW still stands as a field, as fields and as items.
+DIM inner AS MAP = SCHEMA.NEW({"kind": "string!"})
+DIM s5 AS MAP = SCHEMA.NEW({"a": inner, "b": {"type": "map", "fields": inner}, "c": {"type": "array", "items": inner}})
+DIM r5 AS MAP = SCHEMA.CHECK(s5, {"a": {}, "b": {}, "c": [{}]})
+Check(ErrorsOf$(r5) = "a.kind: required;b.kind: required;c[0].kind: required", "built schemas nest, got " + ErrorsOf$(r5))
+
+' ISSCHEMA answers by the mark only.
+Check(SCHEMA.ISSCHEMA(inner), "ISSCHEMA of a built schema")
+Check(NOT SCHEMA.ISSCHEMA({"kind": "schema", "fields": {}}), "ISSCHEMA of a field map with kind = schema")
+Check(NOT SCHEMA.ISSCHEMA({"kind": {"type": "string"}}), "ISSCHEMA of a field map with kind in map form")
+Check(NOT SCHEMA.ISSCHEMA("schema"), "ISSCHEMA of a text")
+Check(NOT SCHEMA.ISSCHEMA(42), "ISSCHEMA of a number")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

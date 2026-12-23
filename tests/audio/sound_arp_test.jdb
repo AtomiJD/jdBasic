@@ -108,7 +108,7 @@ CHECK "two octaves", got$ = "72 76 79 84 88 91 72", got$
 ARP({"arp": "random", "arp_rate": 8, "arp_gate": 0.8}, [72, 76, 79])
 got$ = STEPS$(12)
 DIM parts$ = SPLIT(got$, " ")
-DIM in_set AS INTEGER = TRUE
+DIM in_set AS BOOLEAN = TRUE
 FOR i = 0 TO LEN(parts$) - 1
     IF parts$[i] <> "72" ANDALSO parts$[i] <> "76" ANDALSO parts$[i] <> "79" THEN in_set = FALSE
 NEXT i

@@ -119,7 +119,7 @@ DIM known = APPEND(APPEND(PATCHCHECK.KERNEL_NAMES(), PATCHCHECK.KERNEL_CALLS()),
 DIM unknown$ AS STRING = ""
 ' a DIM outside a SUB or FUNC is global, however deep it stands in a loop or a TRY
 FOR EACH kernel$ IN [here$ + "server.jdb", here$ + "client.jdb"]
-    DIM inside AS INTEGER = FALSE
+    DIM inside AS BOOLEAN = FALSE
     FOR EACH row$ IN SPLIT(REPLACE$(TXTREADER$(kernel$), CHR$(13), ""), nl$)
         DIM head$ AS STRING = UCASE$(TRIM$(row$))
         IF STARTSWITH(head$, "ENDSUB") ORELSE STARTSWITH(head$, "ENDFUNC") THEN inside = FALSE

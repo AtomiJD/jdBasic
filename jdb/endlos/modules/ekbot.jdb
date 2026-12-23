@@ -107,7 +107,7 @@ DIM steps AS ARRAY = []
 DIM step_k AS INTEGER = 0
 DIM step_t AS INTEGER = 0
 DIM earned0 AS DOUBLE = 0
-DIM done AS INTEGER = FALSE
+DIM done AS BOOLEAN = FALSE
 DIM note$ AS STRING = ""
 DIM marks AS MAP = {}
 DIM view AS MAP = {}
@@ -117,7 +117,7 @@ DIM me_p AS INTEGER = 0
 DIM slots AS MAP = {}
 DIM route AS ARRAY = []
 DIM route_goal AS ARRAY = [100000.0, 100000.0]
-DIM route_belts AS INTEGER = FALSE
+DIM route_belts AS BOOLEAN = FALSE
 DIM walls AS ARRAY = []
 DIM wall_grid AS ARRAY = []
 DIM wall_cols AS INTEGER = 1
@@ -316,10 +316,10 @@ ENDFUNC
 
 ' What this frame's input will be; the plans fill it in.
 DIM out_keys AS ARRAY = []
-DIM out_left AS INTEGER = FALSE
+DIM out_left AS BOOLEAN = FALSE
 DIM want_yaw AS DOUBLE = 0
 DIM want_pitch AS DOUBLE = 0
-DIM steer AS INTEGER = FALSE
+DIM steer AS BOOLEAN = FALSE
 
 SUB Look(yaw AS DOUBLE, pitch AS DOUBLE)
     want_yaw = yaw
@@ -863,7 +863,7 @@ FUNC Route(starts AS ARRAY, goal_cells AS MAP, blocked AS MAP) AS ARRAY
                 DIM nv2 AS INTEGER = v + DIRS[r][1]
                 DIM add AS INTEGER = STEP_COST + IIF(r <> din, TURN_COST, 0)
                 IF nu2 >= 0 ANDALSO nv2 >= 0 ANDALSO nu2 < nu ANDALSO nv2 < nv THEN
-                    DIM hit AS INTEGER = FALSE
+                    DIM hit AS BOOLEAN = FALSE
                     IF to_depot THEN
                         hit = EKBUILD.DEPOT_AT(nu2, nv2) >= 0
                     ELSEIF MAP.EXISTS(goal_cells, CellKey$(nu2, nv2)) THEN
@@ -1440,7 +1440,7 @@ FUNC Factory() AS INTEGER
         IF LEN(ChainNeeds()) > 0 THEN RETURN Sweep()
     ENDIF
     Mark("unlocked")
-    DIM fresh AS INTEGER = FALSE
+    DIM fresh AS BOOLEAN = FALSE
     IF MAP.SIZE(layout) = 0 THEN
         layout = Layout()
         fresh = TRUE
@@ -1574,7 +1574,7 @@ EXPORT FUNC ACT(f AS INTEGER) AS MAP
     DIM tilt AS DOUBLE = 0
     ' the mouse stays on the screen: off its middle part the look button is
     ' let go for a frame while the mouse goes back to the middle
-    DIM look_held AS INTEGER = TRUE
+    DIM look_held AS BOOLEAN = TRUE
     IF ABS(mouse[0] - MOUSE_HOME[0]) > MOUSE_SPAN[0] ORELSE ABS(mouse[1] - MOUSE_HOME[1]) > MOUSE_SPAN[1] THEN
         mouse = MOUSE_HOME + 0
         look_held = FALSE

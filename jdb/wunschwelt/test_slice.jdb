@@ -79,7 +79,7 @@ Check("and leaves the version alone", broken{"version"} = base + 1)
 DIM probe = Post("/join", {"name": "Probe", "pin": "1234"})
 DIM seen = Post("/sync", {"token": probe{"token"}, "since": -1, "mapv": 0})
 Check("a new client gets the map", MAP.EXISTS(seen, "map") ANDALSO LEN(seen{"map"}{"tiles"}) = 1200)
-DIM has_cat AS INTEGER = FALSE
+DIM has_cat AS BOOLEAN = FALSE
 DIM i AS INTEGER
 FOR i = 0 TO LEN(seen{"npcs"}) - 1
     IF seen{"npcs"}[i][0] = "mimi" ANDALSO seen{"npcs"}[i][4] = "cat" THEN has_cat = TRUE

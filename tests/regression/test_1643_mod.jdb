@@ -1,0 +1,11 @@
+' IMPORT helper of test_1643_schema_kind_field.jdb: builds a schema whose
+' nested field map declares a field called kind.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1643_MOD
+
+IMPORT SCHEMA
+
+EXPORT FUNC Build() AS MAP
+    DIM parts AS MAP = {"kind": "string!", "id": "string"}
+    RETURN SCHEMA.NEW({"part": {"type": "map", "fields": parts}})
+ENDFUNC

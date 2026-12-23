@@ -62,6 +62,25 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **A typed FUNC that ends without RETURN answers the zero of its kind**
+  (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
+  empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
+  without RETURN no longer ends the program with `CDATE: "" is not a date`.
+- **A .jdpb is checked for the depth of the value stack** (#1751) before it
+  runs: an instruction that could take more values than the stack holds on
+  some path is refused with `invalid p-code`, where a crafted file used to
+  end the process.
+- **HTTP.SERVER hands a handler the raw body of a multipart/form-data
+  request** (#1402) in `"body"`, as for every other content type; it was
+  empty before.
+- **SCHEMA no longer takes a field map with a field `kind` for a built
+  schema** (#1643): a schema made by `SCHEMA.NEW` carries a mark of its own,
+  and `SCHEMA.ISSCHEMA(m)` tells.
+- **Compiled, a missing key as the fallback of `??` stores the empty text**
+  (#1787): `s$ = m{"a"} ?? m{"b"}` with both keys missing no longer stores
+  the text `NONE`.
+- **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
+  while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**
   (#1844): `HTTP.GET$("http://127.0.0.1:abc/")` and the other client calls
   raise "HTTP: invalid host or port in url: host:port", which TRY catches,
@@ -71,6 +90,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   `LEN` is the end value no longer changes how often the loop runs.
 - **FOR with a STEP that is not a literal counts in the direction of its sign**:
   `FOR i = 3 TO 1 STEP s` with `s = -1` ran no pass on both backends.
+- **Compiled, TRUE and FALSE go into a variable declared as a number only at
+  its DIM** (#1645): `DIM x AS INTEGER = TRUE` holds the number 1, as
+  interpreted, and a later `x = TRUE` is refused by -c; a flag is declared
+  `AS BOOLEAN`. The 45 programs of the repository that kept flags in
+  `AS INTEGER` variables declare them `AS BOOLEAN`.
 - **GUI.FLAG names** (#1056): the reference lists the 23 window flags as the
   code spells them, without underscores (`NOTITLEBAR`, `NORESIZE`, ...); six
   demos that used `NO_TITLEBAR`-style names and got no flag use the right ones.

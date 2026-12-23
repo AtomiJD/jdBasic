@@ -331,8 +331,8 @@ FUNC Fond(id$ AS STRING)
 ENDFUNC
 Check("the keeper sets an affection", Admin("fond", {"player": "Anna", "npc": frog_id$, "v": 75}){"ok"})
 ' the frog may stroll off between the last step and the pet: try again
-DIM petted AS INTEGER = FALSE
-DIM reached AS INTEGER = FALSE
+DIM petted AS BOOLEAN = FALSE
+DIM reached AS BOOLEAN = FALSE
 DIM go AS INTEGER
 FOR go = 1 TO 6
     IF NOT petted THEN
@@ -367,7 +367,7 @@ DIM here = World()
 DIM follower = Folk(here, frog_id$)[0]
 Check("the frog walks right behind Anna", steps_done >= 3 ANDALSO MAX([ABS(follower[2] - here{"x"}), ABS(follower[3] - here{"y"})]) <= 2 ANDALSO (follower[2] <> here{"x"} ORELSE follower[3] <> here{"y"}))
 ' turning back into the frog: it gives way and takes Anna's field
-DIM gave_way AS INTEGER = FALSE
+DIM gave_way AS BOOLEAN = FALSE
 IF ABS(follower[2] - here{"x"}) + ABS(follower[3] - here{"y"}) = 1 THEN
     SLEEP 200
     DIM back_step = Post("/sync", {"token": token$, "dx": follower[2] - here{"x"}, "dy": follower[3] - here{"y"}, "mapv": 1, "since": since})

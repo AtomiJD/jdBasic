@@ -30,7 +30,7 @@
 ' where a string was declared. Options: {"coerce": TRUE, "strict": TRUE};
 ' strict rejects keys the schema does not declare. A missing key is
 ' detected with TYPEOF, since comparing a value to NONE proves nothing.
-' version: 1.0.0
+' version: 1.1.0
 
 EXPORT MODULE SCHEMA
 
@@ -38,11 +38,23 @@ IMPORT VALID
 
 CONST TYPES = ["string", "number", "integer", "boolean", "array", "map", "any"]
 
+' NEW marks what it builds with a truth value under this key. A field map
+' holds only texts and maps, so no field map a program writes carries it.
+CONST BUILT_MARK$ = "__schema__"
+
 EXPORT FUNC NEW(fields AS MAP) AS MAP
     DIM s AS MAP
     s{"kind"} = "schema"
+    s{BUILT_MARK$} = TRUE
     s{"fields"} = Canon(fields)
     RETURN s
+ENDFUNC
+
+' TRUE for a schema NEW built, FALSE for a field map or a declaration.
+EXPORT FUNC ISSCHEMA(m AS VARIANT) AS BOOLEAN
+    IF TYPEOF(m) <> "OBJECT" THEN RETURN FALSE
+    IF NOT MAP.EXISTS(m, BUILT_MARK$) THEN RETURN FALSE
+    RETURN TYPEOF(m{BUILT_MARK$}) = "BOOLEAN"
 ENDFUNC
 
 ' Turns every declaration into the map form, recursively.
@@ -72,7 +84,7 @@ FUNC NormalizeOne(decl AS VARIANT, name$) AS MAP
             d{"type"} = text$
         ENDIF
     ELSEIF TYPEOF(decl) = "OBJECT" THEN
-        IF MAP.EXISTS(decl, "kind") ANDALSO decl{"kind"} = "schema" THEN
+        IF ISSCHEMA(decl) THEN
             d{"type"} = "map"
             d{"fields"} = decl{"fields"}
             d{"required"} = FALSE
@@ -86,7 +98,7 @@ FUNC NormalizeOne(decl AS VARIANT, name$) AS MAP
             IF NOT MAP.EXISTS(d, "required") THEN d{"required"} = FALSE
             IF MAP.EXISTS(d, "items") THEN d{"items"} = NormalizeOne(d{"items"}, name$ + "[]")
             IF MAP.EXISTS(d, "fields") THEN
-                IF TYPEOF(d{"fields"}) = "OBJECT" ANDALSO MAP.EXISTS(d{"fields"}, "kind") THEN
+                IF ISSCHEMA(d{"fields"}) THEN
                     d{"fields"} = d{"fields"}{"fields"}
                 ELSE
                     d{"fields"} = Canon(d{"fields"})

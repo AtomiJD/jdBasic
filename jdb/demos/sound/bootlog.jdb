@@ -38,7 +38,7 @@ DIM cur_font$ AS STRING = ""
 DIM cur_size AS INTEGER = 0
 
 DIM title$ AS STRING = ""
-DIM windowed AS INTEGER = FALSE
+DIM windowed AS BOOLEAN = FALSE
 DIM render_dir$ AS STRING = ""
 
 ' the log: what it says, in the order it boots

@@ -1,0 +1,272 @@
+' A .jdpb is refused before it runs when an instruction can find fewer
+' values on the value stack than it takes, on any path through the chunk:
+' a jump, a branch where one arm pushes and the other does not, a CATCH
+' target, the exit of FOR EACH, a loop that takes more than it leaves. The
+' count of CALL, CALL_METHOD, MAKE_ARRAY, MAKE_MAP, MAKE_CLOSURE and
+' MULTI_INDEX_SET comes from the operand. Crafted files are refused with
+' "invalid p-code" and exit code 1; files the compiler wrote, a GOTO out
+' of a SWITCH among them, still run as their source does.
+' The exe under test is this interpreter; JDB_PCODE_EXE names another one.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' A check that runs on one backend only counts a failure and nothing else,
+' so both backends print the same RESULTS line.
+SUB CheckOneSide(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Opcodes are only appended, so these numbers of a build with 83 opcodes
+' hold in later builds.
+DIM OP_LOAD_CONST AS INTEGER = 0
+DIM OP_JUMP AS INTEGER = 29
+DIM OP_JUMP_IF_FALSE AS INTEGER = 30
+DIM OP_CALL AS INTEGER = 34
+DIM OP_RETURN_VOID AS INTEGER = 36
+DIM OP_RETURN_VAL AS INTEGER = 37
+DIM OP_PRINT AS INTEGER = 38
+DIM OP_POP AS INTEGER = 42
+DIM OP_DUP AS INTEGER = 43
+DIM OP_MAKE_ARRAY AS INTEGER = 44
+DIM OP_MAKE_MAP AS INTEGER = 45
+DIM OP_SETUP_TRY AS INTEGER = 54
+DIM OP_POP_TRY AS INTEGER = 55
+DIM OP_THROW AS INTEGER = 56
+DIM OP_CALL_METHOD AS INTEGER = 57
+DIM OP_MULTI_INDEX_SET AS INTEGER = 59
+DIM OP_HALT AS INTEGER = 60
+DIM OP_END_PROGRAM AS INTEGER = 61
+DIM OP_STORE_STATIC AS INTEGER = 75
+DIM OP_FOREACH_NEXT AS INTEGER = 77
+DIM OP_MAKE_CLOSURE AS INTEGER = 78
+DIM OP_ERR_HOLD AS INTEGER = 79
+
+FUNC Bytes$(codes AS ARRAY) AS STRING
+    DIM out$ AS STRING = ""
+    DIM b AS INTEGER
+    FOR EACH b IN codes
+        out$ = out$ + PACK$("<b", b)
+    NEXT
+    RETURN out$
+ENDFUNC
+
+FUNC U32$(v AS INTEGER) AS STRING
+    RETURN PACK$("<i", v)
+ENDFUNC
+
+FUNC Sized$(s AS STRING) AS STRING
+    RETURN U32$(LEN(s)) + s
+ENDFUNC
+
+' One chunk from its code bytes: constants (already encoded), STATIC
+' count, builtin list (already encoded, with its count); no names.
+FUNC RawChunk$(code$ AS STRING, nconst AS INTEGER, consts$ AS STRING, statics AS INTEGER, natives$ AS STRING) AS STRING
+    DIM c$ AS STRING = Sized$(code$)
+    c$ = c$ + U32$(nconst) + consts$
+    c$ = c$ + Sized$("") + U32$(0)
+    c$ = c$ + U32$(0) + Sized$("crafted.jdb") + U32$(statics) + natives$
+    RETURN c$
+ENDFUNC
+
+FUNC Chunk$(code AS ARRAY, nconst AS INTEGER, consts$ AS STRING, statics AS INTEGER, natives$ AS STRING) AS STRING
+    RETURN RawChunk$(Bytes$(code), nconst, consts$, statics, natives$)
+ENDFUNC
+
+FUNC Main$(code AS ARRAY) AS STRING
+    RETURN Chunk$(code, 0, "", 0, U32$(0))
+ENDFUNC
+
+FUNC TextConst$(s AS STRING) AS STRING
+    RETURN PACK$("<b", 9) + Sized$(s)
+ENDFUNC
+
+' A function without defaults or parameter names, `arity` arguments.
+FUNC Func$(fname$ AS STRING, arity AS INTEGER, body$ AS STRING) AS STRING
+    RETURN Sized$(fname$) + U32$(arity) + U32$(arity) + PACK$("<b", 0) + U32$(0) + U32$(0) + body$
+ENDFUNC
+
+FUNC Lines$(parts AS ARRAY) AS STRING
+    RETURN JOIN(parts, CHR$(10)) + CHR$(10)
+ENDFUNC
+
+DIM exe$ AS STRING = GETENV$("JDB_PCODE_EXE")
+IF exe$ = "" ANDALSO OS.FEATURE("INTERPRETER") THEN exe$ = OS.SELF$()
+IF OS.FEATURE("INTERPRETER") THEN CheckOneSide(exe$ <> "", "the interpreter names an exe to run")
+
+DIM work$ AS STRING = ""
+DIM header$ AS STRING = ""
+DIM crashes AS INTEGER = 0
+
+' Writes header + body, runs it, and expects a refusal that names `want$`.
+SUB Refused(name$ AS STRING, body$ AS STRING, want$ AS STRING)
+    DIM path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    BINWRITER path$, header$ + body$
+    DIM r AS MAP = OS.EXEC(exe$, [path$])
+    DIM said$ AS STRING = r{"output"}
+    DIM code AS INTEGER = r{"exit_code"}
+    IF code <> 0 ANDALSO code <> 1 THEN crashes = crashes + 1
+    CheckOneSide(code = 1, name$ + ": exit code 1, got " + STR$(code) + " " + said$)
+    CheckOneSide(INSTR(said$, "invalid p-code") >= 0 ANDALSO INSTR(said$, want$) >= 0, name$ + ": refused naming '" + want$ + "': " + said$)
+ENDSUB
+
+' Writes header + body, runs it, and expects exit code 0 and `want$`.
+SUB Accepted(name$ AS STRING, body$ AS STRING, want$ AS STRING)
+    DIM path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    BINWRITER path$, header$ + body$
+    DIM r AS MAP = OS.EXEC(exe$, [path$])
+    DIM said$ AS STRING = r{"output"}
+    CheckOneSide(r{"exit_code"} = 0 ANDALSO INSTR(said$, "invalid p-code") < 0 ANDALSO INSTR(said$, want$) >= 0, name$ + ": runs and prints '" + want$ + "': " + said$)
+ENDSUB
+
+' Compiles `src$` to p-code and runs both: same output, same exit code.
+SUB SameAsSource(name$ AS STRING, src$ AS STRING, want$ AS STRING)
+    DIM src_path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdb")
+    DIM pc_path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    TXTWRITER src_path$, src$
+    DIM from_src AS MAP = OS.EXEC(exe$, [src_path$])
+    DIM made AS MAP = OS.EXEC(exe$, ["--pcode", "-o", pc_path$, src_path$])
+    CheckOneSide(made{"exit_code"} = 0 ANDALSO FILE.EXISTS(pc_path$), name$ + ": --pcode writes the file: " + made{"output"})
+    DIM from_pc AS MAP = OS.EXEC(exe$, [pc_path$])
+    CheckOneSide(INSTR(from_src{"output"}, want$) >= 0, name$ + ": the source prints '" + want$ + "': " + from_src{"output"})
+    CheckOneSide(from_pc{"exit_code"} = from_src{"exit_code"} ANDALSO from_pc{"output"} = from_src{"output"}, name$ + ": the p-code runs as the source: " + from_pc{"output"})
+ENDSUB
+
+IF exe$ <> "" THEN
+    work$ = MKTEMP$("pc1751")
+    MKDIR work$
+
+    ' The header comes from a file the exe under test wrote itself.
+    DIM probe_src$ AS STRING = PATH.JOIN$(work$, "probe.jdb")
+    TXTWRITER probe_src$, "PRINT 1" + CHR$(10)
+    DIM probe_pc$ AS STRING = PATH.JOIN$(work$, "probe.jdpb")
+    DIM probe AS MAP = OS.EXEC(exe$, ["--pcode", "-o", probe_pc$, probe_src$])
+    CheckOneSide(FILE.EXISTS(probe_pc$), "--pcode writes a .jdpb: " + probe{"output"})
+    header$ = LEFT$(BINREADER$(probe_pc$), 12)
+    DIM head AS ARRAY = UNPACK("<4aii", header$)
+    CheckOneSide(head[2] >= 83, "the opcode numbers of this test need at least 83 opcodes, the build has " + STR$(head[2]))
+
+    DIM nofuncs$ AS STRING = U32$(0)
+    DIM int_const$ AS STRING = PACK$("<b", 5) + PACK$("<l", 7)
+    DIM fn_f$ AS STRING = Func$("F", 3, Main$([OP_RETURN_VOID]))
+
+    ' The repros: each pops a stack that holds nothing.
+    Refused("jump_if_false", Main$([OP_JUMP_IF_FALSE, 0, 0, OP_HALT]) + nofuncs$, "opcode 30 at offset 0 takes 1 value from a stack that may hold 0")
+    Refused("store_static", Chunk$([OP_STORE_STATIC, 0, 0, OP_HALT], 0, "", 1, U32$(0)) + nofuncs$, "opcode 75 at offset 0 takes 1 value")
+    Refused("multi_index_set", Main$([OP_MULTI_INDEX_SET, 3, OP_HALT]) + nofuncs$, "opcode 59 at offset 0 takes 5 values")
+    Refused("call_argc", Chunk$([OP_CALL, 0, 0, 3, OP_POP, OP_HALT], 1, TextConst$("F"), 0, U32$(0)) + U32$(1) + fn_f$, "opcode 34 at offset 0 takes 3 values")
+
+    ' Fixed counts.
+    Refused("pop", Main$([OP_POP, OP_HALT]) + nofuncs$, "opcode 42 at offset 0")
+    Refused("dup", Main$([OP_DUP, OP_POP, OP_POP, OP_HALT]) + nofuncs$, "opcode 43 at offset 0")
+    Refused("print", Main$([OP_PRINT, OP_HALT]) + nofuncs$, "opcode 38 at offset 0")
+    Refused("throw", Main$([OP_THROW, OP_HALT]) + nofuncs$, "opcode 56 at offset 0")
+    Refused("end_program", Main$([OP_END_PROGRAM]) + nofuncs$, "opcode 61 at offset 0")
+
+    ' Counts from the operand, one value short each.
+    Refused("call_method_argc", Chunk$([OP_ERR_HOLD, OP_CALL_METHOD, 0, 0, 1, OP_POP, OP_HALT], 1, TextConst$("M"), 0, U32$(0)) + nofuncs$, "opcode 57 at offset 1 takes 2 values from a stack that may hold 1")
+    Refused("make_array_count", Main$([OP_ERR_HOLD, OP_MAKE_ARRAY, 2, 0, OP_POP, OP_HALT]) + nofuncs$, "opcode 44 at offset 1 takes 2 values")
+    Refused("make_map_pairs", Main$([OP_ERR_HOLD, OP_MAKE_MAP, 1, 0, OP_POP, OP_HALT]) + nofuncs$, "opcode 45 at offset 1 takes 2 values")
+    Refused("make_closure_count", Main$([OP_ERR_HOLD, OP_MAKE_CLOSURE, 2, 0, OP_POP, OP_HALT]) + nofuncs$, "opcode 78 at offset 1 takes 2 values")
+
+    ' Paths that meet: the arm that jumps pushes nothing, the POP after
+    ' the join finds at least 0 values.
+    Refused("join", Main$([OP_ERR_HOLD, OP_JUMP_IF_FALSE, 1, 0, OP_ERR_HOLD, OP_POP, OP_HALT]) + nofuncs$, "opcode 42 at offset 5 takes 1 value from a stack that may hold 0")
+    ' The CATCH target sees the stack as it was at SETUP_TRY, without what
+    ' the TRY body pushed.
+    Refused("catch_target", Main$([OP_SETUP_TRY, 5, 0, OP_ERR_HOLD, OP_POP_TRY, OP_JUMP, 1, 0, OP_POP, OP_POP, OP_HALT]) + nofuncs$, "opcode 42 at offset 8 takes 1 value from a stack that may hold 0")
+    ' The exit of FOR EACH has taken the iterable and the state and pushed
+    ' nothing.
+    Refused("foreach_exit", Main$([OP_ERR_HOLD, OP_ERR_HOLD, OP_FOREACH_NEXT, 4, 0, OP_POP, OP_POP, OP_POP, OP_HALT, OP_POP, OP_HALT]) + nofuncs$, "opcode 42 at offset 9 takes 1 value from a stack that may hold 0")
+    ' A loop that pops once more on every pass than it pushes.
+    Refused("draining_loop", Main$([OP_ERR_HOLD, OP_ERR_HOLD, OP_POP, OP_JUMP, 252, 255]) + nofuncs$, "opcode 42 at offset 2 takes 1 value from a stack that may hold 0")
+    ' A function chunk is checked as the main chunk is.
+    Refused("function_chunk", Main$([OP_HALT]) + U32$(1) + Func$("G", 0, Main$([OP_RETURN_VAL])), "function G: opcode 37 at offset 0 takes 1 value")
+    ' Depth past the cap on every path.
+    DIM deep$ AS STRING = Bytes$([OP_ERR_HOLD]) + REPEAT$(Bytes$([OP_DUP]), 1048576) + Bytes$([OP_HALT])
+    Refused("too_deep", RawChunk$(deep$, 0, "", 0, U32$(0)) + nofuncs$, "the value stack grows past 1048576 values")
+
+    CheckOneSide(crashes = 0, STR$(crashes) + " crafted files ended the process with neither 0 nor 1")
+
+    ' Hand-written files whose stack holds on every path run.
+    Accepted("both_arms", Chunk$([OP_LOAD_CONST, 0, 0, OP_JUMP_IF_FALSE, 6, 0, OP_LOAD_CONST, 1, 0, OP_JUMP, 3, 0, OP_LOAD_CONST, 2, 0, OP_PRINT, OP_HALT], 3, int_const$ + TextConst$("then arm") + TextConst$("else arm"), 0, U32$(0)) + nofuncs$, "then arm")
+    Accepted("catch_balanced", Chunk$([OP_SETUP_TRY, 8, 0, OP_LOAD_CONST, 0, 0, OP_THROW, OP_POP_TRY, OP_JUMP, 4, 0, OP_LOAD_CONST, 1, 0, OP_PRINT, OP_HALT], 2, TextConst$("boom") + TextConst$("caught"), 0, U32$(0)) + nofuncs$, "caught")
+
+    ' Files the compiler writes.
+    SameAsSource("goto_switch", Lines$([ _
+        "DIM n = 0", _
+        "again:", _
+        "n = n + 1", _
+        "SWITCH n", _
+        "    CASE 1", _
+        "        GOTO again", _
+        "    CASE 2", _
+        "        GOTO done", _
+        "ENDSWITCH", _
+        "PRINT " + CHR$(34) + "not reached" + CHR$(34), _
+        "done:", _
+        "PRINT " + CHR$(34) + "n=" + CHR$(34) + "; n"]), "n=2")
+    SameAsSource("forms", Lines$([ _
+        "TYPE Pt", _
+        "    x AS INTEGER", _
+        "    FUNC Twice() AS INTEGER", _
+        "        RETURN THIS.x * 2", _
+        "    ENDFUNC", _
+        "ENDTYPE", _
+        "FUNC Counter()", _
+        "    STATIC DIM k = 0", _
+        "    k = k + 1", _
+        "    RETURN k", _
+        "ENDFUNC", _
+        "SUB Show(a, b)", _
+        "    PRINT a; " + CHR$(34) + "/" + CHR$(34) + "; b", _
+        "ENDSUB", _
+        "DIM total = 0", _
+        "FOR EACH v IN [1, 2, 3]", _
+        "    total = total + v", _
+        "NEXT", _
+        "DIM m = {" + CHR$(34) + "a" + CHR$(34) + ": 1, " + CHR$(34) + "b" + CHR$(34) + ": 2}", _
+        "FOR EACH item, price IN m", _
+        "    total = total + price", _
+        "NEXT", _
+        "DIM grid = RESHAPE(IOTA(4), [2, 2])", _
+        "grid[1][1] = 40", _
+        "DIM p AS Pt", _
+        "p.x = 21", _
+        "DIM got$ = " + CHR$(34) + CHR$(34), _
+        "TRY", _
+        "    TRY", _
+        "        THROW " + CHR$(34) + "inner" + CHR$(34), _
+        "    FINALLY", _
+        "        got$ = " + CHR$(34) + "finally" + CHR$(34), _
+        "    ENDTRY", _
+        "CATCH", _
+        "    got$ = got$ + " + CHR$(34) + "+" + CHR$(34) + " + ERRMSG$", _
+        "ENDTRY", _
+        "DIM add = 10", _
+        "DIM f = LAMBDA USE(add) x -> x + add", _
+        "Show(total, Counter() + Counter())", _
+        "PRINT grid[1][1]; " + CHR$(34) + " " + CHR$(34) + "; p.Twice(); " + CHR$(34) + " " + CHR$(34) + "; f(5); " + CHR$(34) + " " + CHR$(34) + "; got$"]), "40 42 15 finally+inner")
+
+    DIM leftover AS STRING
+    FOR EACH leftover IN FILE.LIST(PATH.JOIN$(work$, "*"))
+        KILL PATH.JOIN$(work$, PATH.BASENAME$(leftover))
+    NEXT
+    RMDIR work$
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

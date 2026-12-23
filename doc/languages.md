@@ -2291,6 +2291,8 @@ A **variable** of that name is accepted, by both backends, and a call to the bui
 
 **Declared return type:** `FUNC name(...) AS INTEGER` (or `BYTE`, `INT16`, `INT32`, `INT64`, `BOOLEAN`) converts what `RETURN` hands back to that type, as `DIM x AS INTEGER = value` does: `RETURN 2.7` from an `AS INTEGER` function answers `2`. A method of a `TYPE` declared so does the same: a whole number, `TYPEOF` `INT64`, all 64 bits kept, assignable under STRICT to a variable declared `AS INTEGER`. Arrays, maps, strings and `NONE` pass through unchanged in the interpreter; compiled, a function or method declared with a whole-number type answers the number a string reads as (`"8080"` gives `8080`) and `0` for an array, a map or `NONE`.
 
+**A typed FUNC that ends without RETURN:** a `FUNC` declared with a kind answers the zero of that kind when it ends without a `RETURN`, on both backends: `0` for a number (`TYPEOF` `INT64` or `FLOAT64` as declared), `FALSE` for `BOOLEAN`, the empty text for `STRING`, the empty date for `DATE` (`TYPEOF` `DATE`, read as empty text, what an `AS DATE` variable declared without a value holds), an empty array for `ARRAY`, an empty map for `MAP`, and a new instance for a `TYPE`, made as `DIM x AS T` makes one: the members' defaults, then `SUB INIT()` when it takes no parameters. Each call answers a container or instance of its own. The same holds on every path of a `FUNC` whose `RETURN` stands only on some, and for a `FUNC` of a module. A method of a `TYPE` and an `ASYNC FUNC` answer the same zero; compiled, a method `AS DATE` answers it as the empty text and a method `AS` a `TYPE` hands its instance over in a variable of that type, as they do with a `RETURN`. A `FUNC` declared `AS VARIANT` or without a type answers `NONE`. A bare `RETURN` and `EXITFUNC` are not covered by this: in the interpreter they answer `NONE` for every kind but text.
+
 **Without a declared return type under `-c`:** an undeclared numeric parameter is a double, so a function built from it answers a double and `TYPEOF` says `FLOAT64` where the interpreter, which reads the value it actually holds, says `INT64`. Every value is the same either way, down to a 16-digit integer, and `\`, `MOD`, `PRINT` and `STR$` all agree. Declare the function `AS INTEGER` when a caller branches on `TYPEOF`.
 
 ### Map Functions
@@ -3115,6 +3117,8 @@ These three natives redirect `PRINT`/all script output to an in-memory string bu
 * **`OUTPUT.CAPTURE_END$() -> string$`**: Stops the most recent capture and returns the buffered text. Errors if no capture is active.
 * **`OUTPUT.CAPTURE_PEEK$() -> string$`**: Returns the current buffer contents without stopping capture.
 
+A capture holds what `EXECUTE` and `EVAL` print while it is open, in the order it was printed among the program's own `PRINT`, on both backends; in a compiled program this is the VM that runs those strings. A capture begun inside an `EXECUTE` string (`EXECUTE("OUTPUT.CAPTURE_BEGIN")`) belongs to that VM: it holds what later strings print until `EVAL("OUTPUT.CAPTURE_END$()")`, and in a compiled program not what the program's own `PRINT` writes in between.
+
 ### Encoding & Hashing (CODEC)
 
 * **`CODEC.BASE64_ENCODE$(string$) -> string$`**: Encodes a string into Base64 format. Useful for API authentication headers.
@@ -3161,6 +3165,7 @@ The built-in HTTP server allows `jdBasic` to serve websites and create simple JS
 Handler functions receive one argument: a `Map` containing details about the incoming request:
 
 * `path`, `method`, `body`, `params`: request path, method, body bytes, and parsed query parameters.
+* `body` holds the raw request body byte for byte for every content type. A `multipart/form-data` upload arrives unparsed, with its boundary lines and part headers; the boundary is in `req{"headers"}{"content-type"}`. A multipart request without a boundary, or whose body does not match its boundary, is answered with status 400 before the handler runs.
 * `headers`: a map of incoming request headers. **Keys are normalised to lowercase**, since HTTP header names are case-insensitive (RFC 7230). Look up `req{"headers"}{"content-type"}`, `req{"headers"}{"mcp-session-id"}`, etc.
 
 The `RETURN` value of the function is sent back to the client as the response.
@@ -6732,9 +6737,16 @@ These work on every board with a console.
   each function, is checked at load before any of its code runs: each opcode
   must be known and its operands inside the code, every constant, name, local
   and `STATIC` index inside its table, every jump on an instruction of the same
-  chunk, and the code must not run past its end. A file that fails is refused
-  with `invalid p-code in <chunk>: ...` and exit code 1. The check does not
-  follow the depth of the value stack.
+  chunk, and the code must not run past its end. The depth of the value stack
+  is followed along every path, jumps, branches, `CATCH` targets and the exit
+  of `FOR EACH` included: each instruction must find at least the values it
+  takes, the argument count of a call and the item count of an array or map
+  literal included, and none may leave more than 1048576 values on every path
+  through it. Where paths meet, the smaller depth counts, since a `GOTO` out
+  of a `SWITCH` leaves its value behind; a loop that leaves a value on the
+  stack on every pass is not refused, the stack grows for it as it does for
+  the source. A file that fails is refused with `invalid p-code in <chunk>:
+  ...` and exit code 1.
 * **Transfer**: `RECV prog.jdpb 12788` takes exactly that many raw bytes. The
   board answers every 256 stored bytes with `#` and the sender must wait for
   it: a flash erase stops reading for about 50 ms and the port buffers 64 bytes.

@@ -113,7 +113,7 @@ DIM echoed AS ARRAY = NODE.CALL(child$, "ECHO", payload, 10000)
 Ok("a 100000-element array goes there and back", LEN(echoed) = 100000 ANDALSO SUM(echoed) = 5000050000)
 DIM text_back AS STRING = NODE.CALL(child$, "ECHO", "a" + CHR$(0) + "b", 10000)
 Ok("a string with NUL survives", text_back = "a" + CHR$(0) + "b")
-DIM unknown_raised AS INTEGER = FALSE
+DIM unknown_raised AS BOOLEAN = FALSE
 TRY
     DIM nope AS VARIANT = NODE.CALL(child$, "NO_SUCH_METHOD", 1, 10000)
 CATCH

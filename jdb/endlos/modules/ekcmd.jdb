@@ -68,10 +68,10 @@ DIM n_players AS INTEGER = 0
 DIM poses AS ARRAY = []
 DIM ticked AS INTEGER = 0
 DIM last_frame AS INTEGER = 0
-DIM done AS INTEGER = FALSE
+DIM done AS BOOLEAN = FALSE
 DIM done_frame AS INTEGER = -1
 DIM journal AS ARRAY = []
-DIM in_init AS INTEGER = FALSE
+DIM in_init AS BOOLEAN = FALSE
 DIM prebuilt_errors AS ARRAY = []
 DIM field_seen AS INTEGER = -1
 DIM news AS ARRAY = []
@@ -99,7 +99,7 @@ ENDFUNC
 FUNC Field$(c AS MAP, key$ AS STRING, kind$ AS STRING)
     DIM v AS VARIANT = c{key$}
     IF TYPEOF(v) = "NONE" THEN RETURN "missing field: " + key$
-    DIM ok AS INTEGER = FALSE
+    DIM ok AS BOOLEAN = FALSE
     SWITCH kind$
         CASE "string"
             ok = ISSTR(v)

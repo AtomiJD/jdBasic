@@ -1,4 +1,4 @@
-DIM held AS INTEGER = FALSE
+DIM held AS BOOLEAN = FALSE
 SUB Feed(act AS MAP)
     DIM want AS INTEGER = act{"left"} ?? FALSE
     held = want

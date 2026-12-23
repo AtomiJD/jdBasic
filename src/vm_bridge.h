@@ -3,6 +3,8 @@
 // Native-compiled executables call through this bridge to access
 // all 230+ VM builtins (MAP.*, JSON.*, GFX, etc.)
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -199,6 +201,13 @@ JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave);
 // A compiled program hands over a function that flushes its own stdout and
 // stderr; the VM calls it before it starts a child process.
 JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void));
+
+// A compiled program hands over a function that writes text into its own
+// stdout, and says how many of its OUTPUT.CAPTURE_BEGIN are open: while one
+// is, what the VM prints is written through that function, so the capture
+// of the program holds it.
+JDRT_API void jdrt_set_output_write_hook(void (*write)(const char* text, size_t len));
+JDRT_API void jdrt_set_host_capture(int depth);
 
 // Get last error message (NULL if no error)
 JDRT_API const char* jdrt_last_error(JdRT rt);

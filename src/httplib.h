@@ -11320,7 +11320,10 @@ inline bool Server::read_content_core(
     }
 
     multipart_form_data_parser.set_boundary(std::move(boundary));
+    // A plain receiver gets the raw multipart bytes too: req.body holds the
+    // whole body beside the parsed req.form.
     out = [&](const char *buf, size_t n, size_t /*off*/, size_t /*len*/) {
+      if (receiver && !receiver(buf, n)) { return false; }
       return multipart_form_data_parser.parse(buf, n, multipart_header,
                                               multipart_receiver);
     };

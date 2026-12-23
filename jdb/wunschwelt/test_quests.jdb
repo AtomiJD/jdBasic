@@ -198,7 +198,7 @@ Check("a new day brings new tasks", LEN(r{"quests"}{"list"}) = 3 ANDALSO NOT r{"
 Check("seven days in a row give a bonus", r{"quests"}{"streak"} = 7 ANDALSO ToldPart("7 Tage hintereinander im Dorf! +100 Geld"))
 r = Sync({})
 Check("and the achievement of the run", r{"quests"}{"title"} = "Treu")
-DIM fresh_chests AS INTEGER = FALSE
+DIM fresh_chests AS BOOLEAN = FALSE
 DIM i AS INTEGER
 FOR i = 1 TO 40
     SLEEP 200

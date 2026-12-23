@@ -223,7 +223,7 @@ DIM HAIR$ AS STRING = CHR$(226) + CHR$(128) + CHR$(138)
 DIM adv_tab AS MAP = {}
 DIM width_cache AS MAP = {}
 DIM icon_cell AS MAP = {}
-DIM icon_ok AS INTEGER = FALSE
+DIM icon_ok AS BOOLEAN = FALSE
 DIM icon_cols AS INTEGER = 1
 DIM icon_rows AS INTEGER = 1
 DIM icon_path$ AS STRING = ""
@@ -257,10 +257,10 @@ DIM done_secs AS INTEGER = 0
 DIM end_age AS DOUBLE = 0
 ' The crosshair is drawn when cross_on and no menu covers the play; cross_drawn
 ' says whether it was this frame.
-DIM cross_on AS INTEGER = TRUE
-DIM cross_drawn AS INTEGER = FALSE
+DIM cross_on AS BOOLEAN = TRUE
+DIM cross_drawn AS BOOLEAN = FALSE
 DIM cross_at AS ARRAY = [0.0, 0.0]
-DIM cross_dim AS INTEGER = FALSE
+DIM cross_dim AS BOOLEAN = FALSE
 ' How far a crosshair beyond reach fades towards the dark outline.
 DIM CROSS_FADE AS DOUBLE = 0.55
 
@@ -296,8 +296,8 @@ DIM mat_mass AS ARRAY = []
 DIM line_hb AS DOUBLE = 1.2
 DIM inc_wait AS DOUBLE = 0
 DIM OV_ROWS AS INTEGER = 6
-DIM done_seen AS INTEGER = FALSE
-DIM veiled AS INTEGER = FALSE
+DIM done_seen AS BOOLEAN = FALSE
+DIM veiled AS BOOLEAN = FALSE
 
 ' ------------------------------------------------------------ pure logic
 
@@ -1176,7 +1176,7 @@ EXPORT SUB TOAST(title$ AS STRING, lines AS ARRAY)
     DIM merged AS ARRAY = []
     IF MAP.SIZE(t) > 0 THEN merged = t{"lines"}
     FOR k = 0 TO LEN(lines) - 1
-        DIM found AS INTEGER = FALSE
+        DIM found AS BOOLEAN = FALSE
         DIM j AS INTEGER = 0
         FOR j = 0 TO LEN(merged) - 1
             IF merged[j]{"material"} = lines[k]{"material"} THEN
@@ -1580,7 +1580,7 @@ FUNC LookedAt(state AS MAP) AS INTEGER
     DIM ray AS MAP = {}
     DIM me AS ARRAY = []
     DIM reach AS DOUBLE = EKTOOL.REACH(0)
-    DIM seeing AS INTEGER = TRUE
+    DIM seeing AS BOOLEAN = TRUE
     TRY
         ray = EKWALK.EYE_RAY()
         me = EKWALK.POSE(0){"pos"}
