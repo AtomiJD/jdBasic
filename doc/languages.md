@@ -3129,6 +3129,7 @@ The built-in HTTP server allows `jdBasic` to serve websites and create simple JS
 Handler functions receive one argument: a `Map` containing details about the incoming request:
 
 * `path`, `method`, `body`, `params`: request path, method, body bytes, and parsed query parameters.
+* `body` holds the raw request body byte for byte for every content type. A `multipart/form-data` upload arrives unparsed, with its boundary lines and part headers; the boundary is in `req{"headers"}{"content-type"}`. A multipart request without a boundary, or whose body does not match its boundary, is answered with status 400 before the handler runs.
 * `headers`: a map of incoming request headers. **Keys are normalised to lowercase**, since HTTP header names are case-insensitive (RFC 7230). Look up `req{"headers"}{"content-type"}`, `req{"headers"}{"mcp-session-id"}`, etc.
 
 The `RETURN` value of the function is sent back to the client as the response.

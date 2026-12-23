@@ -1,0 +1,66 @@
+' A multipart/form-data request reaches an HTTP.SERVER handler with its raw
+' body in "body", boundaries and part headers included, byte for byte, as
+' any other content type does.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM crlf AS STRING = CHR$(13) + CHR$(10)
+DIM q AS STRING = CHR$(34)
+DIM payload AS STRING = CHR$(0) + CHR$(1) + CHR$(255) + CHR$(128) + CHR$(13) + CHR$(10) + "z"
+
+FUNC Part(name AS STRING, filename AS STRING, content AS STRING) AS STRING
+    DIM head AS STRING = "--b1" + crlf + "Content-Disposition: form-data; name=" + q + name + q
+    IF filename <> "" THEN
+        head = head + "; filename=" + q + filename + q + crlf + "Content-Type: application/octet-stream"
+    ENDIF
+    RETURN head + crlf + crlf + content + crlf
+ENDFUNC
+
+DIM expected AS STRING = Part("a", "", "hello") + Part("f", "x.bin", payload) + "--b1--" + crlf
+
+' The handler answers "<length>:<same>:<content type>" for the body it got.
+FUNC Seen(req AS MAP) AS STRING
+    DIM body AS STRING = req{"body"}
+    DIM same AS STRING = "diff"
+    IF body = expected THEN same = "same"
+    RETURN STR$(LEN(body)) + ":" + same + ":" + req{"headers"}{"content-type"}
+ENDFUNC
+
+FUNC Missing(req AS MAP) AS STRING
+    RETURN Seen(req)
+ENDFUNC
+
+SUB SendAndCheck(url AS STRING, ctype AS STRING, wantstatus AS INTEGER, label AS STRING)
+    DIM resp AS MAP = HTTP.REQUEST("POST", url, expected, ctype)
+    DIM want AS STRING = STR$(LEN(expected)) + ":same:" + ctype
+    Check(resp{"status"} = wantstatus, label + ": status " + STR$(resp{"status"}))
+    Check(resp{"body"} = want, label + ": handler saw [" + resp{"body"} + "], want [" + want + "]")
+ENDSUB
+
+HTTP.SERVER.ON_POST("/up", Seen@)
+HTTP.SERVER.ON_NOTFOUND(Missing@)
+DIM up AS BOOLEAN = HTTP.SERVER.START(18961)
+Check(up, "server starts")
+DIM base AS STRING = "http://127.0.0.1:18961"
+
+SendAndCheck(base + "/up", "multipart/form-data; boundary=b1", 200, "multipart to ON_POST")
+SendAndCheck(base + "/up", "application/octet-stream", 200, "octet-stream to ON_POST")
+SendAndCheck(base + "/nowhere", "multipart/form-data; boundary=b1", 404, "multipart to ON_NOTFOUND")
+
+DIM answer AS STRING = HTTP.POST$(base + "/up", expected, "multipart/form-data; boundary=b1")
+Check(answer = STR$(LEN(expected)) + ":same:multipart/form-data; boundary=b1", "HTTP.POST$ multipart: [" + answer + "]")
+
+HTTP.SERVER.STOP
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
