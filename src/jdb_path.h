@@ -187,7 +187,7 @@ inline std::string remove_file(const std::string& p) {
     }
 #else
     struct stat st;
-    if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return "it is a directory";
+    if (lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return "it is a directory";
     if (unlink(p.c_str()) == 0) return "";
     return errno == ENOENT ? "no such file" : (errno == EACCES || errno == EPERM) ? "access denied" : "error " + std::to_string(errno);
 #endif
