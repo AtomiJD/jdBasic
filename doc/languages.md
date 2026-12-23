@@ -6607,9 +6607,16 @@ These work on every board with a console.
   each function, is checked at load before any of its code runs: each opcode
   must be known and its operands inside the code, every constant, name, local
   and `STATIC` index inside its table, every jump on an instruction of the same
-  chunk, and the code must not run past its end. A file that fails is refused
-  with `invalid p-code in <chunk>: ...` and exit code 1. The check does not
-  follow the depth of the value stack.
+  chunk, and the code must not run past its end. The depth of the value stack
+  is followed along every path, jumps, branches, `CATCH` targets and the exit
+  of `FOR EACH` included: each instruction must find at least the values it
+  takes, the argument count of a call and the item count of an array or map
+  literal included, and none may leave more than 1048576 values on every path
+  through it. Where paths meet, the smaller depth counts, since a `GOTO` out
+  of a `SWITCH` leaves its value behind; a loop that leaves a value on the
+  stack on every pass is not refused, the stack grows for it as it does for
+  the source. A file that fails is refused with `invalid p-code in <chunk>:
+  ...` and exit code 1.
 * **Transfer**: `RECV prog.jdpb 12788` takes exactly that many raw bytes. The
   board answers every 256 stored bytes with `#` and the sender must wait for
   it: a flash erase stops reading for about 50 ms and the port buffers 64 bytes.
