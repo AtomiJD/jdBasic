@@ -398,6 +398,8 @@ A text `FUNC` that ends without a `RETURN`, or with a bare `RETURN`, answers the
 
 The literal `NONE` written into a text variable (`DIM s AS STRING = NONE`, `s = NONE`) is refused by `-c`; the interpreter stores the empty text.
 
+The text argument of a builtin is a text slot as well. `NONE` handed to it (a missing key, a JSON `null`, a variable declared `AS VARIANT`, an array cell or a `FUNC` answer that holds `NONE`) reads as the empty text, on both backends: `UCASE$(m{"email"})` is `""`, `INSTR(m{"email"}, "N")` is `-1` and `PATH.JOIN$("a", m{"email"})` is what `PATH.JOIN$("a", "")` is. A builtin that takes any value sees `NONE` as it is: `TYPEOF`, `ISNONE`, `STR$`, `JSON.STRINGIFY$`, `PRINT` and the cells `JOIN` writes.
+
 A text key on an array, a text or a tensor names nothing there and reads
 as `NONE` the same way, so `x{"email"}` on a JSON element that turned
 out to be a string is absent rather than its first character. The same

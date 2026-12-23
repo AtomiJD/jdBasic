@@ -859,7 +859,7 @@ void VM::register_file_builtins() {
             // CD without args: just return current dir (no print in script mode)
             return Value::make_string(current_dir());
         }
-        std::string path = args[0].to_string();
+        std::string path = TextArg(args[0]).get();
         if (path.empty()) {
             throw jdError(ErrCode::RUNTIME_ERROR, "CD: empty path");
         }
@@ -977,8 +977,8 @@ void VM::register_file_builtins() {
         }
         static void run(const std::vector<Value>& args, bool move) {
             const char* what = move ? "FILE.MOVE" : "FILE.COPY";
-            std::string src = args[0].to_string();
-            std::string dst = target(src, args[1].to_string());
+            std::string src = TextArg(args[0]).get();
+            std::string dst = target(src, TextArg(args[1]).get());
             bool overwrite = args.size() >= 3 && args[2].to_bool();
             if (!exists(src)) throw std::runtime_error(std::string(what) + ": no such file: " + src);
             if (!move && is_dir(src)) throw std::runtime_error(std::string(what) + ": is a directory: " + src);
@@ -1111,7 +1111,7 @@ void VM::register_file_builtins() {
 #ifndef JDB_LEAN
     register_native("PATH.JOIN$", [](const std::vector<Value>& args) -> Value {
         std::vector<std::string> parts;
-        for (const Value& a : args) parts.push_back(a.to_string());
+        for (const Value& a : args) parts.push_back(TextArg(a).get());
         return Value::make_string(jdb_path::join(parts));
     });
 
@@ -1237,7 +1237,7 @@ void VM::register_file_builtins() {
     // Writes the modification time FILE.STAT reads back. A string is read the
     // way CDATE reads one, so local time; a number is epoch seconds.
     register_native("FILE.SET_MTIME", 2, 2, [this](const std::vector<Value>& args) -> Value {
-        std::string p = args[0].to_string();
+        std::string p = TextArg(args[0]).get();
         double epoch = 0.0;
         if (args[1].type == ValueType::STRING) {
             const NativeEntry* cd = native_find("CDATE");
@@ -1299,7 +1299,7 @@ void VM::register_file_builtins() {
     };
 
     register_native("SYS.FREEDISK", 0, 1, [](const std::vector<Value>& args) -> Value {
-        std::string p = args.empty() ? std::string() : args[0].to_string();
+        std::string p = args.empty() ? std::string() : TextArg(args[0]).get();
         uint64_t avail = 0, total = 0;
         if (!DiskSpace::read(p, avail, total))
             throw std::runtime_error("SYS.FREEDISK: cannot read the volume of \"" +
@@ -1308,7 +1308,7 @@ void VM::register_file_builtins() {
     });
 
     register_native("SYS.DF", 0, 1, [](const std::vector<Value>& args) -> Value {
-        std::string p = args.empty() ? std::string() : args[0].to_string();
+        std::string p = args.empty() ? std::string() : TextArg(args[0]).get();
         uint64_t avail = 0, total = 0;
         if (!DiskSpace::read(p, avail, total))
             throw std::runtime_error("SYS.DF: cannot read the volume of \"" +

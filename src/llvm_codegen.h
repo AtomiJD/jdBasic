@@ -1380,6 +1380,10 @@ private:
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
+    // A fresh zeroed block as large as an array header: NONE where a pointer
+    // parameter is expected reads as the empty text and as an empty array,
+    // and a caller that frees what it was handed frees heap memory.
+    LLVMValueRef none_pointer_arg();
     LLVMValueRef runtime_slot_text(const TypedValue& v);
     LLVMValueRef slot_text_is_made(LLVMValueRef rtag);
     // A value of any kind as the bits and the tag of a runtime-tagged slot.

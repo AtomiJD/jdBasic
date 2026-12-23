@@ -29225,6 +29225,16 @@ void LLVMCodegen::drop_map_key_text(LLVMValueRef key, LLVMValueRef made) {
     LLVMPositionBuilderAtEnd(builder, done_bb);
 }
 
+LLVMValueRef LLVMCodegen::none_pointer_arg() {
+    LLVMTypeRef size_ty = i64_type;
+    LLVMValueRef fn = LLVMGetNamedFunction(module, "calloc");
+    LLVMTypeRef params[] = { size_ty, size_ty };
+    LLVMTypeRef ft = LLVMFunctionType(i8_ptr_type, params, 2, 0);
+    if (!fn) fn = LLVMAddFunction(module, "calloc", ft);
+    LLVMValueRef a[] = { LLVMConstInt(size_ty, 1, 0), LLVMConstInt(size_ty, 64, 0) };
+    return LLVMBuildCall2(builder, ft, fn, a, 2, "none_ptr_arg");
+}
+
 // A runtime-tagged value carries its type at run time, so the string case is
 // a pointer already in the bits and everything else has to be rendered.
 LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text) {
@@ -32609,8 +32619,22 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             LLVMBuildBr(builder, bb_merge);
             LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
 
-            // A function reference renders as the name of its function.
+            // NONE handed to a pointer parameter is the empty value of either
+            // kind the parameter may take: zeroed bytes read as the empty text
+            // (a text slot never holds NONE) and as an array without cells.
             LLVMPositionBuilderAtEnd(builder, bb_other);
+            LLVMValueRef is_none_s = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "str_isnone");
+            LLVMBasicBlockRef bb_none_s = LLVMAppendBasicBlock(current_fn, "dyn.none");
+            LLVMBasicBlockRef bb_some_s = LLVMAppendBasicBlock(current_fn, "dyn.some");
+            LLVMBuildCondBr(builder, is_none_s, bb_none_s, bb_some_s);
+            LLVMPositionBuilderAtEnd(builder, bb_none_s);
+            LLVMValueRef none_s = none_pointer_arg();
+            LLVMBuildBr(builder, bb_merge);
+            LLVMBasicBlockRef bb_none_s_end = LLVMGetInsertBlock(builder);
+
+            // A function reference renders as the name of its function.
+            LLVMPositionBuilderAtEnd(builder, bb_some_s);
             LLVMValueRef fref_s = nullptr;
             LLVMBasicBlockRef bb_fref_end = nullptr;
             if (auto* ftext = get_runtime_func("__funcref_text")) {
@@ -32680,10 +32704,10 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
 
             LLVMPositionBuilderAtEnd(builder, bb_merge);
             LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "dyn_str");
-            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, fstr, fref_s };
-            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_other_end,
-                                        bb_fref_end };
-            LLVMAddIncoming(phi, vals, bbs, fref_s ? 5 : 4);
+            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, none_s, fstr, fref_s };
+            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_none_s_end,
+                                        bb_other_end, bb_fref_end };
+            LLVMAddIncoming(phi, vals, bbs, fref_s ? 6 : 5);
             return phi;
         }
         if (target == i64_type) {
