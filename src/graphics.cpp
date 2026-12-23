@@ -204,6 +204,28 @@ float gfx_tape_mouse(int axis) {
     return g_tape_mouse[axis ? 1 : 0];
 }
 
+// Closes a window. In the browser all windows share the folder SDL keeps for
+// files dropped on the page, and SDL removes it with each of them; when it is
+// gone already, or holds a file, the removal raises past the program. So it is
+// there and empty before SDL gets to it.
+void gfx_destroy_window(SDL_Window* window) {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const clear = (dir) => {
+            for (const name of FS.readdir(dir)) {
+                if (name === "." || name === "..") continue;
+                const path = dir + "/" + name;
+                if (FS.isDir(FS.lstat(path).mode)) { clear(path); FS.rmdir(path); }
+                else FS.unlink(path);
+            }
+        };
+        if (FS.analyzePath("/tmp/filedrop").exists) clear("/tmp/filedrop");
+        else FS.mkdirTree("/tmp/filedrop");
+    });
+#endif
+    SDL_DestroyWindow(window);
+}
+
 // Mouse coordinates are converted to the renderer's logical space here, at
 // the single queue entry, so ON MOUSEDOWN/... handlers see the same
 // coordinates on a scaled, letterboxed canvas as on a desktop window.
@@ -841,7 +863,7 @@ static void cleanup_graphics() {
 #endif
 
     if (g_renderer) { SDL_DestroyRenderer(g_renderer); g_renderer = nullptr; }
-    if (g_window) { SDL_DestroyWindow(g_window); g_window = nullptr; }
+    if (g_window) { gfx_destroy_window(g_window); g_window = nullptr; }
     // Only what SCREEN started: SOUND may still hold the audio subsystem.
     if (g_sdl_init) { SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS); g_sdl_init = false; }
 }
@@ -893,7 +915,7 @@ void register_graphics_builtins(VM& vm) {
 #endif
         clear_text_cache();
         if (g_renderer) { SDL_DestroyRenderer(g_renderer); g_renderer = nullptr; }
-        if (g_window) { SDL_DestroyWindow(g_window); g_window = nullptr; }
+        if (g_window) { gfx_destroy_window(g_window); g_window = nullptr; }
 
         if (!g_sdl_init) {
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {

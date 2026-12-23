@@ -7,6 +7,9 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define NOMINMAX
 #ifdef _WIN32
@@ -46,6 +49,7 @@ extern bool gl_is_active();
 extern bool gl_drawing_size(int& width, int& height);
 extern bool gl_mouse_size(int& width, int& height);
 extern uint64_t gl_context_generation();
+extern void gfx_destroy_window(SDL_Window* window);
 
 #ifndef GL_VERTEX_SHADER
 #define GL_VERTEX_SHADER    0x8B31
@@ -132,6 +136,9 @@ extern uint64_t gl_context_generation();
 #endif
 #ifndef GL_DEPTH_COMPONENT24
 #define GL_DEPTH_COMPONENT24 0x81A6
+#endif
+#ifndef GL_SAMPLES
+#define GL_SAMPLES 0x80A9
 #endif
 #ifndef GL_MAX_SAMPLES
 #define GL_MAX_SAMPLES 0x8D57
@@ -420,7 +427,7 @@ struct LensTarget {
     LensStep shown;
     // The picture with samples that "msaa" draws into, resolved into `scene`.
     GLuint many = 0, many_color = 0, many_depth = 0;
-    int many_width = 0, many_height = 0, many_samples = 0;
+    int many_width = 0, many_height = 0, many_samples = 0, many_drawn = 0;
     bool many_floats = false;
     // The drawn look: the last step with steps of colour, the step of dots,
     // lines and grain, and the picture after FXAA that this step reads.
@@ -959,11 +966,36 @@ void drop_hidden_context() {
     if (!video) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
     if (g_context.owner == g_hidden_context) g_context = Context();
     if (g_hidden_context) SDL_GL_DestroyContext(g_hidden_context);
-    if (g_hidden_window) SDL_DestroyWindow(g_hidden_window);
+    if (g_hidden_window) gfx_destroy_window(g_hidden_window);
     g_hidden_context = nullptr;
     g_hidden_window = nullptr;
     if (video && g_hidden_holds_video && !g_keep_video) SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
     g_hidden_holds_video = false;
+}
+
+// The window of the hidden context. In the browser it has a canvas of its own
+// outside the visible page: two windows on one canvas share its size and its
+// context, and closing one takes both from the other.
+SDL_Window* make_hidden_window() {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        if (document.getElementById("jdb-hidden-canvas")) return;
+        const canvas = document.createElement("canvas");
+        canvas.id = "jdb-hidden-canvas";
+        canvas.style.cssText = "position:fixed;left:-100px;top:0;width:16px;height:16px;pointer-events:none";
+        document.body.appendChild(canvas);
+    });
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 16);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 16);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_EMSCRIPTEN_CANVAS_ID_STRING, "#jdb-hidden-canvas");
+    SDL_Window* window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    return window;
+#else
+    return SDL_CreateWindow("", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+#endif
 }
 
 void use_hidden_context(const char* fn) {
@@ -987,7 +1019,7 @@ void use_hidden_context(const char* fn) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     g_hidden_holds_video = true;
-    g_hidden_window = SDL_CreateWindow("", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    g_hidden_window = make_hidden_window();
     if (g_hidden_window) g_hidden_context = SDL_GL_CreateContext(g_hidden_window);
     if (!g_hidden_context) {
         std::string why = SDL_GetError();
@@ -7440,7 +7472,7 @@ void release_samples() {
     if (t.many_color) gl.DeleteRenderbuffers(1, &t.many_color);
     if (t.many_depth) gl.DeleteRenderbuffers(1, &t.many_depth);
     t.many = t.many_color = t.many_depth = 0;
-    t.many_width = t.many_height = t.many_samples = 0;
+    t.many_width = t.many_height = t.many_samples = t.many_drawn = 0;
 }
 
 // Gives back the pictures of the lens; the next drawing through it makes them again.
@@ -7483,7 +7515,8 @@ bool lens_step(LensStep& s, int w, int h, bool floats) {
 bool lens_pictures(int w, int h, bool floats) {
     LensTarget& t = g_context.lens;
     gl.ActiveTexture(GL_TEXTURE0);
-    bool ok = lens_step(t.scene, w, h, floats);
+    // The depths take the new size first: they are still attached to the scene's
+    // framebuffer, and WebGL finds one with two sizes incomplete.
     if (!t.depth) glGenTextures(1, &t.depth);
     glBindTexture(GL_TEXTURE_2D, t.depth);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
@@ -7491,6 +7524,7 @@ bool lens_pictures(int w, int h, bool floats) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    bool ok = lens_step(t.scene, w, h, floats);
     gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
     ok = ok && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     ok = ok && lens_step(t.sharp, w, h, floats);
@@ -7607,7 +7641,7 @@ int lens_samples(int w, int h, int wanted, std::string& why) {
         why = "the GL context offers " + std::to_string(offered) + " samples, \"msaa\" needs at least 2";
         return 0;
     }
-    if (t.many && t.many_width == w && t.many_height == h && t.many_samples == n && t.many_floats == t.floats) return n;
+    if (t.many && t.many_width == w && t.many_height == h && t.many_samples == n && t.many_floats == t.floats) return t.many_drawn;
     release_samples();
     gl.GenFramebuffers(1, &t.many);
     gl.GenRenderbuffers(1, &t.many_color);
@@ -7627,7 +7661,11 @@ int lens_samples(int w, int h, int wanted, std::string& why) {
             t.many_height = h;
             t.many_samples = n;
             t.many_floats = t.floats;
-            return n;
+            // A context may keep more samples than asked for.
+            GLint kept = 0;
+            glGetIntegerv(GL_SAMPLES, &kept);
+            t.many_drawn = kept > n ? kept : n;
+            return t.many_drawn;
         }
     }
     release_samples();

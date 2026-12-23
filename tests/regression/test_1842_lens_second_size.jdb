@@ -1,0 +1,96 @@
+' A SCENE picture with a lens keeps colours above white when the size of the
+' picture changes: bloom shows its glow in the second and the third size as in
+' the first. In the browser a GL window also keeps its picture over a pause,
+' and closes after a picture made without a window and with a file in the folder
+' for dropped files. Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("lens")
+MKDIR folder$
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The bytes of a square picture of the scene in the given size.
+FUNC Shot$(world AS INTEGER, eye AS INTEGER, side AS INTEGER) AS STRING
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    DIM bytes$ AS STRING = BINREADER$(path$)
+    KILL path$
+    RETURN bytes$
+ENDFUNC
+
+SUB Sizes()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [20, 20, 20]})
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [250, 125, 0], "emissiveintensity": 1.5})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.5, "height": 0.5}), "material": paint}))
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -1, "right": 1, "top": 1, "bottom": -1})
+    DIM dull$ AS STRING = Shot$(world, eye, 64)
+    SCENE.SET(eye, "bloom", 1)
+    DIM first$ AS STRING = Shot$(world, eye, 64)
+    Check(LEN(first$) > 0 ANDALSO first$ <> dull$, "bloom 1 changes the picture of 64 x 64")
+    SCENE.SET(eye, "bloom", 0)
+    DIM dullSmall$ AS STRING = Shot$(world, eye, 32)
+    SCENE.SET(eye, "bloom", 1)
+    DIM small$ AS STRING = Shot$(world, eye, 32)
+    Check(LEN(small$) > 0 ANDALSO small$ <> dullSmall$, "after it bloom 1 changes the picture of 32 x 32")
+    Check(Shot$(world, eye, 64) = first$, "and the next one of 64 x 64 is the first one byte for byte")
+ENDSUB
+
+SUB Windows()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM eye AS INTEGER = SCENE.CREATE("perspective")
+    DIM bytes$ AS STRING = Shot$(world, eye, 16)
+    GL.WINDOW(320, 240, "window after a picture")
+    bytes$ = Shot$(world, eye, 16)
+    SCENE.SET(world, "background", [200, 120, 20])
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "window.png")
+    GL.CLEAR(0, 0, 0, 0)
+    GL.SAVE_SCREENSHOT(path$)
+    DIM empty$ AS STRING = BINREADER$(path$)
+    SCENE.RENDER(world, eye)
+    GL.SAVE_SCREENSHOT(path$)
+    bytes$ = BINREADER$(path$)
+    Check(bytes$ <> empty$, "a window opened after a picture without one shows what is drawn into it")
+    SCENE.RENDER(world, eye)
+    SLEEP 100
+    GL.SAVE_SCREENSHOT(path$)
+    Check(BINREADER$(path$) = bytes$, "a picture drawn into the window is still there after a pause")
+    KILL path$
+    GL.CLOSE()
+    Check(TRUE, "the window closes")
+    GL.WINDOW(320, 240, "window with a dropped file")
+    MKDIR "/tmp/filedrop/0"
+    TXTWRITER "/tmp/filedrop/0/a.txt", "x"
+    GL.CLOSE()
+    Check(NOT FILE.EXISTS("/tmp/filedrop/0/a.txt"), "the window closes with a file in the folder for dropped files")
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "the lens needs the OPENGL build flag, nothing to check"
+ELSE
+    DIM draws AS BOOLEAN = TRUE
+    TRY
+        DIM one$ AS STRING = Shot$(SCENE.CREATE("scene"), SCENE.CREATE("perspective"), 16)
+    CATCH
+        draws = FALSE
+        PRINT "this machine draws no picture: "; ERRMSG$
+    ENDTRY
+    IF draws THEN
+        Sizes()
+        IF OS.GETOS$() = "WEB" THEN Windows()
+    ENDIF
+ENDIF
+
+RMDIR folder$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
