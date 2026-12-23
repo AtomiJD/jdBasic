@@ -3083,6 +3083,8 @@ These three natives redirect `PRINT`/all script output to an in-memory string bu
 * **`OUTPUT.CAPTURE_END$() -> string$`**: Stops the most recent capture and returns the buffered text. Errors if no capture is active.
 * **`OUTPUT.CAPTURE_PEEK$() -> string$`**: Returns the current buffer contents without stopping capture.
 
+A capture holds what `EXECUTE` and `EVAL` print while it is open, in the order it was printed among the program's own `PRINT`, on both backends; in a compiled program this is the VM that runs those strings. A capture begun inside an `EXECUTE` string (`EXECUTE("OUTPUT.CAPTURE_BEGIN")`) belongs to that VM: it holds what later strings print until `EVAL("OUTPUT.CAPTURE_END$()")`, and in a compiled program not what the program's own `PRINT` writes in between.
+
 ### Encoding & Hashing (CODEC)
 
 * **`CODEC.BASE64_ENCODE$(string$) -> string$`**: Encodes a string into Base64 format. Useful for API authentication headers.

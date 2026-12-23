@@ -1,0 +1,98 @@
+' OUTPUT.CAPTURE_BEGIN in the program catches what EXECUTE prints until
+' OUTPUT.CAPTURE_END$, in the order it was printed, also nested and from a
+' FUNC, a SUB and a module. A capture started inside EXECUTE still catches
+' what later EXECUTE strings print.
+OPTION "EXPLICIT"
+IMPORT TEST_1227_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Line ends as one LF, whatever the console turned them into.
+FUNC Plain$(t AS STRING)
+    RETURN REPLACE$(t, CHR$(13), "")
+ENDFUNC
+
+FUNC Show$(t AS STRING)
+    RETURN REPLACE$(Plain$(t), CHR$(10), "|")
+ENDFUNC
+
+FUNC CapturedInFunc$()
+    OUTPUT.CAPTURE_BEGIN
+    EXECUTE("PRINT 6 * 7")
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+SUB CaptureInSub(code AS STRING, want AS STRING, label AS STRING)
+    OUTPUT.CAPTURE_BEGIN
+    EXECUTE(code)
+    DIM got$ AS STRING = OUTPUT.CAPTURE_END$()
+    Check(Show$(got$) = want, label + ", got " + Show$(got$))
+ENDSUB
+
+' The repro: EXECUTE inside a capture of the program.
+OUTPUT.CAPTURE_BEGIN
+EXECUTE("PRINT 41 + 1")
+DIM got1$ AS STRING = OUTPUT.CAPTURE_END$()
+Check(Show$(got1$) = "42|", "EXECUTE inside a capture, got " + Show$(got1$))
+
+' The program's own PRINT and the VM's in the order they ran.
+OUTPUT.CAPTURE_BEGIN
+PRINT "a"
+EXECUTE("PRINT " + CHR$(34) + "b" + CHR$(34))
+PRINT "c"
+EXECUTE("PRINT " + CHR$(34) + "d" + CHR$(34) + CHR$(10) + "PRINT " + CHR$(34) + "e" + CHR$(34))
+DIM got2$ AS STRING = OUTPUT.CAPTURE_END$()
+Check(Show$(got2$) = "a|b|c|d|e|", "interleaved, got " + Show$(got2$))
+
+' Nested captures of the program: each END$ takes what came after its BEGIN.
+OUTPUT.CAPTURE_BEGIN
+EXECUTE("PRINT 1")
+OUTPUT.CAPTURE_BEGIN
+EXECUTE("PRINT 2")
+DIM inner_text$ AS STRING = OUTPUT.CAPTURE_END$()
+EXECUTE("PRINT 3")
+DIM outer_text$ AS STRING = OUTPUT.CAPTURE_END$()
+Check(Show$(inner_text$) = "2|", "nested inner, got " + Show$(inner_text$))
+Check(Show$(outer_text$) = "1|3|", "nested outer, got " + Show$(outer_text$))
+
+' From a FUNC, a SUB and a module.
+Check(Show$(CapturedInFunc$()) = "42|", "in a FUNC, got " + Show$(CapturedInFunc$()))
+CaptureInSub("PRINT 5", "5|", "in a SUB")
+DIM got3$ AS STRING = TEST_1227_MOD.Captured$("PRINT 7")
+Check(Show$(got3$) = "7|", "in a module, got " + Show$(got3$))
+
+' A capture started inside the VM still catches the VM's PRINT.
+EXECUTE("OUTPUT.CAPTURE_BEGIN")
+EXECUTE("PRINT 8" + CHR$(10) + "PRINT 9")
+DIM vm_side$ AS STRING = EVAL("OUTPUT.CAPTURE_END$()")
+Check(Show$(vm_side$) = "8|9|", "a capture inside the VM, got " + Show$(vm_side$))
+
+' Inside a capture of the program, one of the VM's own nests.
+OUTPUT.CAPTURE_BEGIN
+EXECUTE("PRINT 10")
+EXECUTE("OUTPUT.CAPTURE_BEGIN")
+EXECUTE("PRINT 11")
+DIM vm_inner$ AS STRING = EVAL("OUTPUT.CAPTURE_END$()")
+EXECUTE("PRINT 12")
+DIM host_outer$ AS STRING = OUTPUT.CAPTURE_END$()
+Check(Show$(vm_inner$) = "11|", "the VM's capture inside the program's, got " + Show$(vm_inner$))
+Check(Show$(host_outer$) = "10|12|", "the program's capture around the VM's, got " + Show$(host_outer$))
+
+' After END$ nothing more is captured, so a new capture starts empty.
+EXECUTE("REM nothing")
+OUTPUT.CAPTURE_BEGIN
+DIM empty$ AS STRING = OUTPUT.CAPTURE_END$()
+Check(LEN(empty$) = 0, "a fresh capture is empty, got " + Show$(empty$))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

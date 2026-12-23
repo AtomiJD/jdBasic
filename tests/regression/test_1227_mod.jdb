@@ -1,0 +1,10 @@
+' IMPORT helper of test_1227_capture_execute_output.jdb: a module FUNC that
+' captures what an EXECUTE string prints.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1227_MOD
+
+EXPORT FUNC Captured$(code AS STRING)
+    OUTPUT.CAPTURE_BEGIN
+    EXECUTE(code)
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
