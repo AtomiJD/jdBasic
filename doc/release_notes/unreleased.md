@@ -41,6 +41,29 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **HTTP client calls on a url whose port does not parse raise an error**
+  (#1844): `HTTP.GET$("http://127.0.0.1:abc/")` and the other client calls
+  raise "HTTP: invalid host or port in url: host:port", which TRY catches,
+  instead of crashing.
+- **Interpreted FOR reads its end value and STEP once** (#1241), when the
+  loop starts, as compiled programs do: a body that grows the array whose
+  `LEN` is the end value no longer changes how often the loop runs.
+- **GUI.FLAG names** (#1056): the reference lists the 23 window flags as the
+  code spells them, without underscores (`NOTITLEBAR`, `NORESIZE`, ...); six
+  demos that used `NO_TITLEBAR`-style names and got no flag use the right ones.
+- **`backup_snap.jdb` doubles a single quote in the copy path** (#1481).
+- **The memory check no longer hangs and two checks run at once** (#1753):
+  every pattern run has a time limit (`JDB_LEAK_TIMEOUT`, 180 s) and reports
+  TIMEOUT; the leak server takes a free port per worktree (`JDB_LEAK_PORT`)
+  and reports PORT-TAKEN.
+- **Compiled, five more forms agree with the interpreter**:
+  `COPYV` and `FILLV` with a text value are refused at compile time (#1377);
+  a global `DIM mask AS ARRAY = (a > n) * 1.0` holds an array (#1748); a
+  whole number from a JSON cell goes into an `AS INTEGER` variable (#1517);
+  `DIM x AS INTEGER = TRUE` holds 1 (#1645); `STR$(m[0])` of a matrix row
+  answers an array of texts (#1831).
+- **Compiled `DIM s[n] AS STRING` in a FUNC no longer leaks** a copy of the
+  empty text per cell on every call, and takes a size from `AWAIT` (#1774).
 - **Compiled: a function reference from an array cell takes an ARRAY
   argument** (#1848): called with an ARRAY it crashed with an access
   violation; the FUNC now receives the array.
