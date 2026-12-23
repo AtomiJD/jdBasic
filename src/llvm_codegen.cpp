@@ -12290,7 +12290,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
         note_bool_name(stmt.var_name, true);
-    } else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL) {
+    } else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL &&
+               stmt.var_type == VarType::NONE) {
+        // Only a declaration without AS takes its kind from the literal; a
+        // declared number holds the truth value as 1 or 0.
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
         note_bool_name(stmt.var_name, true);
@@ -13213,6 +13216,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         }
         if (rhs.tag == JD_TAG_F64) {
             rhs.val = LLVMBuildFPToSI(builder, rhs.val, i64_type, "dim_as_int");
+            rhs.tag = JD_TAG_I64;
+        }
+        // A truth value is the whole number 1 or 0.
+        if (rhs.tag == JD_TAG_BOOL) {
+            rhs.val = coerce_to(rhs, i64_type);
             rhs.tag = JD_TAG_I64;
         }
     }
