@@ -7,6 +7,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: mirrors, monitors and maps** (#1862): a `"texture"` can hold a
+  picture the engine draws. `"camera"` shows what a camera sees, `"mirror"`
+  what the plane of a mesh mirrors, with `"width"`, `"height"`, `"scene"` and
+  `"live"`. The pictures are drawn before the drawing that shows them, a
+  picture that shows itself shows its last state, and `SCENE.STATS` counts
+  them as `"targets"` and `"target_calls"`. Demo:
+  `jdb/demos/gl/mirror_room.jdb`.
+
 - **GL.FULLSCREEN and a render size for GL windows** (#1779):
   `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
   without changing the display's mode; with a size everything is drawn in it

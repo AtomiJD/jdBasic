@@ -113,6 +113,10 @@ struct Lookup {
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
+    // The "texture" when its picture is drawn by a camera or a mirror; `file` is empty then.
+    int64_t drawn = 0;
+
+    bool nothing() const { return file.empty() && drawn == 0; }
 };
 
 struct Object {
@@ -218,6 +222,13 @@ struct Object {
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
     // a "texture": the six pictures of a cube map, or none
     std::vector<std::string> files;
+    // a "texture" whose picture the engine draws: what `picture_camera` sees, or
+    // what the plane of the mesh `picture_mirror` mirrors, of `picture_scene`
+    // (0: the scene being drawn). picture_edit counts the writes to them.
+    int64_t picture_camera = 0, picture_mirror = 0, picture_scene = 0;
+    int picture_width = 512, picture_height = 512;
+    bool picture_live = true;
+    uint64_t picture_edit = 0;
 
     // a "geometry": its morph targets, in the order they were made
     std::vector<Morph> morphs;
@@ -430,6 +441,7 @@ struct Stats {
     int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
     int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0, particles = 0;
+    int64_t targets = 0, target_calls = 0;  // the pictures drawn into textures
     bool lens = false;
     std::string antialias;  // "", "fxaa" or "msaa": what the drawing smoothed with
     int64_t samples = 0;

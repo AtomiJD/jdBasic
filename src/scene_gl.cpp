@@ -312,6 +312,16 @@ struct GpuTexture {
     bool no_room = false;  // refused for the limit; tried again in a later drawing
 };
 
+// The picture of a "texture" the engine draws. There are two: one is shown
+// while the other is drawn, so a surface in the picture can show the picture.
+struct GpuTarget {
+    GpuTexture shown;
+    GLuint pictures[2] = {0, 0}, framebuffer = 0, depth = 0;
+    int width = 0, height = 0;
+    bool drawn = false;
+    uint64_t edit = 0;  // the state of the texture it was drawn for
+};
+
 // The picture of the surroundings as a cube map: level 0 mirrors it sharp,
 // level `top` as the roughest surface does. `matt` holds what a matt surface
 // gets, nine numbers for each colour. One that could not be made keeps the reason.
@@ -536,6 +546,7 @@ struct Context {
     std::string tint_why_not;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    std::unordered_map<int64_t, GpuTarget> targets;  // by "texture"
     // Why a picture file that is not in `textures` cannot be loaded, "" for one that looks sound.
     std::unordered_map<std::string, std::string> looked_at;
     std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
@@ -1127,7 +1138,15 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
     return g;
 }
 
+void delete_target(GpuTarget& t);
+
 void drop_freed_geometries() {
+    for (auto it = g_context.targets.begin(); it != g_context.targets.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Texture && (o->picture_camera != 0 || o->picture_mirror != 0)) { ++it; continue; }
+        delete_target(it->second);
+        it = g_context.targets.erase(it);
+    }
     for (auto it = g_context.morphs.begin(); it != g_context.morphs.end();) {
         const Object* o = find(it->first);
         if (o && !o->morphs.empty()) { ++it; continue; }
@@ -1319,6 +1338,7 @@ bool room_for_picture(int64_t bytes) {
     int64_t held = 0;
     for (const auto& entry : g_context.textures) held += entry.second.bytes;
     for (const auto& entry : g_context.environments) held += entry.second.bytes;
+    for (const auto& entry : g_context.targets) held += entry.second.shown.bytes;
     while (held + bytes > g_texture_limit) {
         auto oldest = g_context.textures.end();
         for (auto it = g_context.textures.begin(); it != g_context.textures.end(); ++it)
@@ -1473,7 +1493,81 @@ void upload_ktx2(const scene::Ktx2& k, std::vector<unsigned char>& file, GpuText
 
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
+void delete_target(GpuTarget& t) {
+    for (GLuint& id : t.pictures) if (id) glDeleteTextures(1, &id);
+    if (t.framebuffer) gl.DeleteFramebuffers(1, &t.framebuffer);
+    if (t.depth) gl.DeleteRenderbuffers(1, &t.depth);
+    t = GpuTarget();
+}
+
+// The pictures of a "texture" the engine draws, black until the first
+// drawing. shown.id is 0, with the reason, when there is no room for them.
+GpuTarget& gpu_target(int64_t handle) {
+    const Object& o = *find(handle);
+    GpuTarget& t = g_context.targets[handle];
+    if (t.width == o.picture_width && t.height == o.picture_height &&
+        (t.shown.id || !t.shown.no_room || t.shown.last_frame == g_frame))
+        return t;
+    delete_target(t);
+    t.width = o.picture_width;
+    t.height = o.picture_height;
+    t.shown.last_frame = g_frame;
+    GLint limit = 0, side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &side);
+    limit = std::min(limit, side);
+    if (t.width > limit || t.height > limit) {
+        t.shown.why_not = "this GL context draws pictures up to " + std::to_string(limit) + " pixels a side";
+        return t;
+    }
+    const int64_t bytes = (int64_t)t.width * t.height * 8;
+    g_no_room = false;
+    if (!room_for_picture(bytes)) {
+        t.shown.no_room = true;
+        t.shown.why_not = "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                          " bytes of SCENE.LIMIT(\"texture_bytes\")";
+        return t;
+    }
+    GLint texture_before = 0, renderbuffer_before = 0, framebuffer_before = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_before);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer_before);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
+    gl.GenRenderbuffers(1, &t.depth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, t.depth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, t.width, t.height);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)renderbuffer_before);
+    gl.GenFramebuffers(1, &t.framebuffer);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
+    glGenTextures(2, t.pictures);
+    bool complete = true;
+    glClearColor(0, 0, 0, 1);
+    for (GLuint id : t.pictures) {
+        glBindTexture(GL_TEXTURE_2D, id);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+        complete = complete && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture_before);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
+    if (!complete) {
+        const int w = t.width, h = t.height;
+        delete_target(t);
+        t.width = w;
+        t.height = h;
+        t.shown.why_not = "the GL context cannot draw into a texture of " + std::to_string(w) + " x " + std::to_string(h);
+        return t;
+    }
+    t.shown.id = t.pictures[0];
+    t.shown.bytes = bytes;
+    return t;
+}
+
 GpuTexture& gpu_texture(const Lookup& look) {
+    if (look.drawn != 0) return gpu_target(look.drawn).shown;
     const std::string& path = look.file;
     auto found = g_context.textures.find(path);
     if (found != g_context.textures.end()) {
@@ -2218,6 +2312,7 @@ void close_textures() {
         g_stats.texture_bytes += it->second.bytes;
         ++it;
     }
+    for (const auto& entry : g_context.targets) g_stats.texture_bytes += entry.second.shown.bytes;
     const size_t kKeptEnvironments = 4;
     for (auto it = g_context.environments.begin(); it != g_context.environments.end();) {
         if (g_context.environments.size() > kKeptEnvironments && it->second.last_frame != g_frame) {
@@ -3830,6 +3925,12 @@ void check_pictures(int64_t handle) {
     }
 }
 
+// The mesh whose mirror picture is being drawn, or 0. Its picture has left and
+// right exchanged, which turns every triangle the other way round.
+int64_t g_mirror_mesh = 0;
+
+void front_face(bool turned) { glFrontFace(turned != (g_mirror_mesh != 0) ? GL_CW : GL_CCW); }
+
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
@@ -3866,7 +3967,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     double det = world[0] * (world[5]*world[10] - world[9]*world[6])
                - world[4] * (world[1]*world[10] - world[9]*world[2])
                + world[8] * (world[1]*world[6]  - world[5]*world[2]);
-    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    front_face(det < 0);
 
     int shader_mode = material->kind == Kind::Normal ? 1 : 0;
     switch (mode) {
@@ -3886,7 +3987,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     for (int slot = 0; slot < kMapSlots; slot++) {
         if (!as_material || !reads_slot(*material, slot)) continue;
         const Lookup look = lookup_of(*material, slot);
-        if (look.file.empty()) continue;
+        if (look.nothing()) continue;
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
         GpuTexture& texture = gpu_texture(look);
         texture.last_frame = g_frame;
@@ -3896,7 +3997,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             bound[slot] = checker_texture();
             color[0] = color[1] = color[2] = 1.0f;
         }
-        if (!texture.id) warn_no_picture(mesh.material, slot, look.file, texture.why_not);
+        if (!texture.id) warn_no_picture(mesh.material, slot, look.drawn != 0 ? label_of(look.drawn) : look.file, texture.why_not);
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
         gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
@@ -4128,7 +4229,7 @@ void draw_outline(int64_t handle, const Object& mesh, const double world[16], co
     const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
                      - world[4] * (world[1]*world[10] - world[9]*world[2])
                      + world[8] * (world[1]*world[6]  - world[5]*world[2]);
-    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    front_face(det < 0);
 
     OutlineProgram& p = outline_program(g_drawing_fn);
     use_program(p.id);
@@ -4143,7 +4244,7 @@ void draw_outline(int64_t handle, const Object& mesh, const double world[16], co
     bool cut = false;
     if (material->alphatest > 0 && material->kind != Kind::Normal) {
         const Lookup look = lookup_of(*material, ColorMap);
-        if (!look.file.empty()) {
+        if (!look.nothing()) {
             gl.ActiveTexture(GL_TEXTURE0);
             GpuTexture& texture = gpu_texture(look);
             texture.last_frame = g_frame;
@@ -4780,7 +4881,7 @@ void make_shadows(int64_t root) {
                 if (cover && cover->alphatest > 0 && cover->kind != Kind::Normal) {
                     const Lookup look = lookup_of(*cover, ColorMap);
                     GLfloat seen = 1.0f;
-                    if (!look.file.empty()) {
+                    if (!look.nothing()) {
                         gl.ActiveTexture(GL_TEXTURE0);
                         GpuTexture& texture = gpu_texture(look);
                         texture.last_frame = g_frame;
@@ -4839,7 +4940,7 @@ void make_shadows(int64_t root) {
                 const Object* paint = find(c.mesh->material);
                 bool mapped = false;
                 const Lookup look = lookup_of(*paint, ColorMap);
-                if (!look.file.empty()) {
+                if (!look.nothing()) {
                     gl.ActiveTexture(GL_TEXTURE0);
                     GpuTexture& texture = gpu_texture(look);
                     texture.last_frame = g_frame;
@@ -5970,9 +6071,9 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
     if (o.billboard) {
         sx *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
         sy *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
-        glFrontFace(GL_CCW);
+        front_face(false);
     } else {
-        glFrontFace(det < 0 ? GL_CW : GL_CCW);
+        front_face(det < 0);
     }
     glEnable(GL_CULL_FACE);
 
@@ -6582,7 +6683,9 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             pending.pop_back();
             const Object* node = find(at.handle);
             if (!node || (!node->visible && !g_preload)) continue;
-            if (node->kind == Kind::Mesh) {
+            if (node->kind == Kind::Mesh && at.handle == g_mirror_mesh) {
+                // The mirror does not see itself.
+            } else if (node->kind == Kind::Mesh) {
                 if (outside_view(at.handle, *node, at.world, planes)) {
                     g_stats.culled++;
                     if (mode == View::Materials) check_pictures(node->material);
@@ -6944,6 +7047,190 @@ void look_from(double view[16], const double eye[3], const double from[3], const
         view[row*4 + 3] = 0;
     }
     view[15] = 1;
+}
+
+// The view in the mirror that the plane of `mesh` is, for an eye with `view` and
+// `projection`: the eye is reflected and looks through the rectangle of the
+// plane, whose texture coordinates then fit the picture. The near plane is the
+// mirror. False when the eye sees only its back or there is nothing to see.
+bool mirror_matrices(const Object& mesh, const double world[16], const double view[16], const double projection[16],
+                     double out_projection[16], double out_view[16]) {
+    const Object& plane = *find(mesh.geometry);
+    double eye_world[16], right[3], up[3], normal[3];
+    if (!mat4_invert(eye_world, view)) return false;
+    double wide = 0, high = 0;
+    for (int i = 0; i < 3; i++) { wide += world[i] * world[i]; high += world[4 + i] * world[4 + i]; }
+    wide = std::sqrt(wide);
+    high = std::sqrt(high);
+    if (!(wide > 0) || !(high > 0)) return false;
+    for (int i = 0; i < 3; i++) { right[i] = world[i] / wide; up[i] = world[4 + i] / high; }
+    for (int i = 0; i < 3; i++) normal[i] = right[(i + 1) % 3] * up[(i + 2) % 3] - right[(i + 2) % 3] * up[(i + 1) % 3];
+    if (normal[0] * world[8] + normal[1] * world[9] + normal[2] * world[10] < 0) for (double& n : normal) n = -n;
+    const double half_w = plane.width * 0.5 * wide, half_h = plane.height * 0.5 * high;
+
+    // The picture's own axes: x against the plane's, as seen from behind it.
+    const double axes[3][3] = {{-right[0], -right[1], -right[2]}, {up[0], up[1], up[2]}, {-normal[0], -normal[1], -normal[2]}};
+    const bool flat = projection[15] != 0;
+    double place[3], distance = 0, far_plane = 0;
+    if (!flat) {
+        for (int i = 0; i < 3; i++) distance += (eye_world[12 + i] - world[12 + i]) * normal[i];
+        if (!(distance > 0) || !std::isfinite(distance)) return false;
+        for (int i = 0; i < 3; i++) place[i] = eye_world[12 + i] - 2 * distance * normal[i];
+        far_plane = projection[14] / (projection[10] + 1);
+    } else {
+        for (int i = 0; i < 3; i++) place[i] = world[12 + i];
+        far_plane = (projection[14] - 1) / projection[10];
+    }
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) out_view[col * 4 + row] = axes[row][col];
+        out_view[12 + row] = -(axes[row][0] * place[0] + axes[row][1] * place[1] + axes[row][2] * place[2]);
+        out_view[row * 4 + 3] = 0;
+    }
+    out_view[15] = 1;
+    for (int i = 0; i < 16; i++) out_projection[i] = 0;
+    if (!flat) {
+        double mid[2] = {out_view[12], out_view[13]};
+        for (int i = 0; i < 3; i++) { mid[0] += axes[0][i] * world[12 + i]; mid[1] += axes[1][i] * world[12 + i]; }
+        const double front = std::max(distance, 1e-5), back = front + std::fabs(far_plane);
+        out_projection[0] = -front / half_w;
+        out_projection[5] = front / half_h;
+        out_projection[8] = -mid[0] / half_w;
+        out_projection[9] = mid[1] / half_h;
+        out_projection[10] = -(back + front) / (back - front);
+        out_projection[11] = -1;
+        out_projection[14] = -2 * back * front / (back - front);
+    } else {
+        // All rays are parallel: a point goes back along them to the plane.
+        double ray[3], along[3], dot = 0;
+        for (int i = 0; i < 3; i++) { ray[i] = -eye_world[8 + i]; dot += ray[i] * normal[i]; }
+        if (!(dot < 0)) return false;
+        for (int i = 0; i < 3; i++) ray[i] -= 2 * dot * normal[i];
+        for (int row = 0; row < 3; row++) along[row] = axes[row][0] * ray[0] + axes[row][1] * ray[1] + axes[row][2] * ray[2];
+        const double back = std::max(std::fabs(far_plane), 1e-5);
+        out_projection[0] = -1 / half_w;
+        out_projection[8] = along[0] / along[2] / half_w;
+        out_projection[5] = 1 / half_h;
+        out_projection[9] = -along[1] / along[2] / half_h;
+        out_projection[10] = -2 / back;
+        out_projection[14] = -1;
+        out_projection[15] = 1;
+    }
+    for (int i = 0; i < 16; i++) if (!std::isfinite(out_projection[i]) || !std::isfinite(out_view[i])) return false;
+    return true;
+}
+
+// The textures below `root` whose pictures the engine draws, those of cameras
+// first, so that a mirror shows them as they are now.
+std::vector<int64_t> drawn_textures(int64_t root) {
+    std::vector<int64_t> found, pending = {root};
+    while (!pending.empty()) {
+        const Object* node = find(pending.back());
+        pending.pop_back();
+        if (!node || (!node->visible && !g_preload)) continue;
+        pending.insert(pending.end(), node->children.begin(), node->children.end());
+        const Object* material = node->kind == Kind::Mesh ? find(node->material) : nullptr;
+        if (!material) continue;
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            if (material->maps[slot].texture == 0 || !reads_slot(*material, slot)) continue;
+            const int64_t t = lookup_of(*material, slot).drawn;
+            if (t != 0 && std::find(found.begin(), found.end(), t) == found.end()) found.push_back(t);
+        }
+    }
+    std::stable_partition(found.begin(), found.end(), [](int64_t t) { return find(t)->picture_camera != 0; });
+    return found;
+}
+
+// Draws the pictures of the textures below `root`, each once, those a picture
+// itself shows before it. `view` and `projection` are what the mirrors are seen
+// with, or null.
+void draw_targets_below(int64_t root, const double* view, const double* projection, std::vector<int64_t>& seen) {
+    std::vector<int64_t> now;
+    for (int64_t t : drawn_textures(root))
+        if (std::find(seen.begin(), seen.end(), t) == seen.end()) { now.push_back(t); seen.push_back(t); }
+    for (int64_t handle : now) {
+        const Object& texture = *find(handle);
+        {
+            const GpuTarget& kept = gpu_target(handle);
+            if (!kept.shown.id || (kept.drawn && !texture.picture_live && kept.edit == texture.picture_edit)) continue;
+        }
+        const int64_t scene_handle = texture.picture_scene != 0 ? texture.picture_scene : root;
+        const Object* scene = find(scene_handle);
+        const Object* from = find(texture.picture_mirror != 0 ? texture.picture_mirror : texture.picture_camera);
+        if (!scene || !from) {
+            warn(label_of(handle) + ": its " + (!scene ? "scene" : texture.picture_mirror != 0 ? "mirror" : "camera") +
+                 " is freed, its picture stays as it was");
+            continue;
+        }
+        double own_projection[16], own_view[16], root_world[16];
+        if (texture.picture_mirror != 0) {
+            const Object* geometry = find(from->geometry);
+            if (!geometry || geometry->kind != Kind::Plane) {
+                warn(label_of(handle) + ": the mirror " + label_of(texture.picture_mirror) + " has no \"plane\", its picture stays as it was");
+                continue;
+            }
+            if (!view) continue;
+            double world[16], planes[6][4];
+            world_matrix(texture.picture_mirror, world);
+            view_planes(view, projection, planes);
+            if (outside_view(texture.picture_mirror, *from, world, planes) ||
+                !mirror_matrices(*from, world, view, projection, own_projection, own_view)) continue;
+        } else {
+            camera_matrices(*from, texture.picture_camera, (double)texture.picture_width / texture.picture_height,
+                            own_projection, own_view, g_drawing_fn);
+        }
+        draw_targets_below(scene_handle, own_view, own_projection, seen);
+        world_matrix(scene_handle, root_world);
+
+        GpuTarget& t = gpu_target(handle);
+        const GLuint into = t.shown.id == t.pictures[0] ? t.pictures[1] : t.pictures[0];
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, into, 0);
+        glViewport(0, 0, t.width, t.height);
+        glDepthMask(GL_TRUE);
+        clear_to(scene->background, View::Materials);
+        struct Mirrored {
+            int64_t before = g_mirror_mesh;
+            explicit Mirrored(int64_t mesh) { g_mirror_mesh = mesh; }
+            ~Mirrored() { g_mirror_mesh = before; }
+        };
+        {
+            const Mirrored mirrored(texture.picture_mirror);
+            if (scene->kind == Kind::Scene) draw_backdrop(scene_handle, *scene, View::Materials, own_view, own_projection);
+            draw_tree(scene_handle, root_world, own_view, own_projection, View::Materials);
+        }
+        // See-through surfaces leave their share in the alpha, the picture is opaque.
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        t.shown.id = into;
+        t.shown.mips = false;
+        t.drawn = true;
+        t.edit = texture.picture_edit;
+        g_stats.targets++;
+    }
+}
+
+// Draws the pictures the drawing of `root` shows, before it. They count in
+// "targets", "target_calls", the shadows and the warnings, in nothing else.
+void draw_targets(int64_t root, const double* view, const double* projection, View mode) {
+    if (mode != View::Materials) return;
+    GLint framebuffer = 0, viewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    std::vector<int64_t> seen;
+    draw_targets_below(root, view, projection, seen);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    if (g_stats.targets == 0) return;
+    Stats rest;
+    rest.targets = g_stats.targets;
+    rest.target_calls = g_stats.draw_calls;
+    rest.shadow_maps = g_stats.shadow_maps;
+    rest.shadow_calls = g_stats.shadow_calls;
+    rest.warnings = g_stats.warnings;
+    rest.warning_count = g_stats.warning_count;
+    g_stats = rest;
 }
 
 // What the camera's lens does to a finished picture.
@@ -7943,6 +8230,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
 
     {
         Drawing drawing(fn);
+        draw_targets(scene_handle, view, projection, root.view);
         LensPass lens(lens_of(camera, root.view), width, height, fn);
         clear_to(root.background, root.view);
         draw_backdrop(scene_handle, root, root.view, view, projection);
@@ -7970,6 +8258,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
         glViewport(0, 0, width, height);
         {
             Drawing drawing(fn);
+            draw_targets(scene_handle, view, projection, mode);
             LensPass lens(lens_of(camera, mode), width, height, fn);
             clear_to(root.background, mode);
             draw_backdrop(scene_handle, root, mode, view, projection);
@@ -8042,6 +8331,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
             glViewport(0, 0, width, height);
             {
                 Drawing drawing(fn);
+                draw_targets(scene_handle, view, projection, mode);
                 LensPass pass(lens, width, height, fn);
                 clear_to(root.background, mode);
                 draw_backdrop(scene_handle, root, mode, view, projection);
@@ -8116,6 +8406,7 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
         glViewport(0, 0, cell * 4, cell * 2);
         {
             Drawing drawing(fn);
+            draw_targets(node_handle, nullptr, nullptr, mode);
             clear_to(background, mode);
             for (int i = 0; i < 8; i++) {
                 double eye[3], view[16];

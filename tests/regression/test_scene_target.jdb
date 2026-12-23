@@ -1,0 +1,448 @@
+' Pictures a SCENE draws into a "texture": what a "camera" sees (a monitor, a
+' map) and what a "mirror" shows. The pictures are drawn with SCENE.SNAPSHOT
+' into a temporary directory and read back pixel by pixel. A mirror is compared
+' with a hole in its place and the same things built again behind it.
+' Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("target")
+MKDIR folder$
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM red AS ARRAY = [255, 0, 0]
+DIM green AS ARRAY = [0, 255, 0]
+DIM blue AS ARRAY = [0, 0, 255]
+DIM yellow AS ARRAY = [255, 255, 0]
+DIM white AS ARRAY = [255, 255, 255]
+DIM black AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+' Draws the scene into picPx.
+SUB Shot(world AS INTEGER, eye AS INTEGER, side AS INTEGER)
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    IF NOT DecodePng(BINREADER$(path$)) THEN Check(FALSE, "the picture reads: " + picWhy$)
+    KILL path$
+ENDSUB
+
+' Checks the colour of a pixel, row 0 at the top.
+SUB PixelCheck(x AS INTEGER, y AS INTEGER, want AS ARRAY, label$)
+    DIM first AS INTEGER = (y * picW + x) * picN
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = first + 2 < LEN(picPx)
+    FOR k = 0 TO 2
+        IF ok THEN ok = ABS(picPx[first + k] - want[k]) <= 3
+    NEXT k
+    IF NOT ok ANDALSO first + 2 < LEN(picPx) THEN
+        PRINT "  got: "; picPx[first]; " "; picPx[first + 1]; " "; picPx[first + 2]; " want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC Card(tint AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, size AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": size, "height": size}), _
+        "material": SCENE.CREATE("basic", {"color": tint}), "position": [x, y, z]})
+ENDFUNC
+
+FUNC FlatEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -1, "right": 1, "top": 1, "bottom": -1})
+ENDFUNC
+
+' A scene of four cards: red, green above, blue, yellow below.
+FUNC Quarters() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, Card(red, -0.5, 0.5, 0, 1))
+    SCENE.ADD(world, Card(green, 0.5, 0.5, 0, 1))
+    SCENE.ADD(world, Card(blue, -0.5, -0.5, 0, 1))
+    SCENE.ADD(world, Card(yellow, 0.5, -0.5, 0, 1))
+    RETURN world
+ENDFUNC
+
+' A mesh of the given size that shows a texture.
+FUNC ShowOn(texture AS INTEGER, size AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": size, "height": size}), _
+        "material": SCENE.CREATE("basic", {"map": texture})})
+ENDFUNC
+
+' TRUE when the write is refused with these words in the message.
+FUNC Refuses(handle AS INTEGER, name$, value AS VARIANT, words$) AS BOOLEAN
+    TRY
+        SCENE.SET(handle, name$, value)
+    CATCH
+        IF INSTR(ERRMSG$, words$) >= 0 THEN RETURN TRUE
+        PRINT "  message: "; ERRMSG$
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+SUB Properties()
+    DIM eye AS INTEGER = FlatEye()
+    DIM pane AS INTEGER = ShowOn(0, 1)
+    DIM t AS INTEGER = SCENE.CREATE("texture")
+    IntCheck(SCENE.GET(t, "camera"), 0, "a texture starts without a camera")
+    IntCheck(SCENE.GET(t, "mirror"), 0, "and without a mirror")
+    IntCheck(SCENE.GET(t, "scene"), 0, "its scene is the one that is drawn")
+    IntCheck(SCENE.GET(t, "width"), 512, "width starts at 512")
+    IntCheck(SCENE.GET(t, "height"), 512, "height starts at 512")
+    Check(SCENE.GET(t, "live"), "live starts TRUE")
+    SCENE.SET(t, "file", "wall.png")
+    SCENE.SET(t, "camera", eye)
+    IntCheck(SCENE.GET(t, "camera"), eye, "the camera reads back")
+    Check(SCENE.GET(t, "file") = "", "a camera takes the place of the file")
+    SCENE.SET(t, "mirror", pane)
+    IntCheck(SCENE.GET(t, "camera"), 0, "a mirror takes the place of the camera")
+    IntCheck(SCENE.GET(t, "mirror"), pane, "the mirror reads back")
+    Check(Refuses(t, "camera", pane, "camera"), "a mesh is no camera")
+    Check(Refuses(t, "mirror", eye, "mesh"), "a camera is no mirror")
+    Check(Refuses(t, "scene", eye, "scene"), "a camera is no scene")
+    Check(Refuses(t, "width", 0, "from 1 to 4096"), "width 0")
+    Check(Refuses(t, "height", 4097, "from 1 to 4096"), "height 4097")
+    Check(Refuses(t, "width", 10.5, "whole number"), "width 10.5")
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    Check(Refuses(world, "environment", t, "drawn by a camera or a mirror"), "no environment from a mirror")
+    SCENE.SET(t, "file", "wall.png")
+    IntCheck(SCENE.GET(t, "mirror"), 0, "a file takes the place of the mirror")
+    SCENE.SET(world, "environment", t)
+    Check(Refuses(t, "camera", eye, "environment"), "no camera for the texture of an environment")
+ENDSUB
+
+SUB Monitor()
+    DIM inner AS INTEGER = Quarters()
+    DIM watcher AS INTEGER = FlatEye()
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"camera": watcher, "scene": inner, "width": 32, "height": 32, "wraps": "clamp", "wrapt": "clamp"})
+    DIM room AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM pane AS INTEGER = ShowOn(t, 1)
+    SCENE.ADD(room, pane)
+    DIM eye AS INTEGER = FlatEye()
+    Shot(room, eye, 64)
+    PixelCheck(24, 24, red, "the monitor shows red at the top left")
+    PixelCheck(40, 24, green, "green at the top right")
+    PixelCheck(24, 40, blue, "blue at the bottom left")
+    PixelCheck(40, 40, yellow, "yellow at the bottom right")
+    PixelCheck(8, 8, white, "the background beside the monitor")
+    DIM st AS MAP = SCENE.STATS()
+    IntCheck(st{"targets"}, 1, "one picture was drawn")
+    IntCheck(st{"target_calls"}, 4, "with four cards")
+    IntCheck(st{"draw_calls"}, 1, "the drawing itself has one mesh")
+    IntCheck(st{"warning_count"}, 0, "no warning")
+
+    DIM kids AS ARRAY = SCENE.GET(inner, "children")
+    SCENE.SET(SCENE.GET(kids[0], "material"), "color", white)
+    Shot(room, eye, 64)
+    PixelCheck(24, 24, white, "the next drawing shows the new colour")
+
+    SCENE.SET(t, "live", FALSE)
+    Shot(room, eye, 64)
+    SCENE.SET(SCENE.GET(kids[0], "material"), "color", black)
+    Shot(room, eye, 64)
+    PixelCheck(24, 24, white, "a picture that is not live stays")
+    IntCheck(SCENE.STATS(){"targets"}, 0, "and is not drawn again")
+    SCENE.SET(t, "live", FALSE)
+    Shot(room, eye, 64)
+    PixelCheck(24, 24, black, "a write to it has it drawn once more")
+
+    SCENE.SET(pane, "visible", FALSE)
+    SCENE.SET(t, "live", TRUE)
+    Shot(room, eye, 64)
+    IntCheck(SCENE.STATS(){"targets"}, 0, "no picture for a hidden monitor")
+    SCENE.SET(pane, "visible", TRUE)
+
+    DIM refused AS BOOLEAN = FALSE
+    TRY
+        SCENE.FREE(t)
+    CATCH
+        refused = TRUE
+    ENDTRY
+    Check(refused, "a texture in use cannot be freed")
+    SCENE.FREE(watcher)
+    Shot(room, eye, 64)
+    IntCheck(SCENE.STATS(){"warning_count"}, 1, "a freed camera gives a warning")
+    PixelCheck(40, 24, green, "and the picture stays")
+
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "room.json")
+    SCENE.SAVE(room, path$)
+    DIM saved$ AS STRING = TXTREADER$(path$)
+    KILL path$
+    Check(INSTR(saved$, CHR$(34) + "live" + CHR$(34)) >= 0, "a prefab holds the size and live")
+    Check(INSTR(saved$, CHR$(34) + "camera" + CHR$(34)) < 0, "but not the camera")
+ENDSUB
+
+' A camera looks at the monitor that shows its picture.
+SUB Tunnel()
+    DIM room AS INTEGER = SCENE.CREATE("scene", {"background": red})
+    DIM eye AS INTEGER = FlatEye()
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"camera": eye, "width": 64, "height": 64, "wraps": "clamp", "wrapt": "clamp"})
+    SCENE.ADD(room, ShowOn(t, 1))
+    Shot(room, eye, 64)
+    PixelCheck(18, 32, red, "the first drawing shows the room in the monitor")
+    PixelCheck(32, 32, black, "whose own monitor is still black")
+    IntCheck(SCENE.STATS(){"warning_count"}, 0, "a picture that shows itself gives no warning")
+    Shot(room, eye, 64)
+    PixelCheck(26, 32, red, "the second drawing is one room deeper")
+    PixelCheck(32, 32, black, "black below that")
+ENDSUB
+
+' How many pixels of the last picture differ from `other`.
+FUNC Differing(other AS ARRAY) AS INTEGER
+    DIM far AS ARRAY = ABS(picPx - other) > 40
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(picPx) - picN STEP picN
+        IF far[i] ORELSE far[i + 1] ORELSE far[i + 2] THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' Things before a mirror: solids, a card that shows only its front, and marks.
+SUB Fill(parent AS INTEGER)
+    DIM solid AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": red}), _
+        "position": [-0.9, 0.3, 1.2], "rotation": [20, 30, 0]})
+    SCENE.ADD(parent, solid)
+    SCENE.ADD(parent, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.4}), "material": SCENE.CREATE("basic", {"color": green}), _
+        "position": [0.7, 0.8, 0.8]}))
+    DIM back AS INTEGER = Card(blue, 0.4, -0.7, 0.6, 0.6)
+    SCENE.SET(back, "rotation", [0, 180, 0])
+    SCENE.ADD(parent, back)
+    SCENE.ADD(parent, Card(yellow, -0.3, -0.8, 0.5, 0.5))
+    SCENE.ADD(parent, SCENE.CREATE("lines", {"positions": [-1.2, -1, 0.5, 1.2, 1.1, 0.5], "width": 0.08, "worldwidth": TRUE, "color": white}))
+ENDSUB
+
+' Compares the mirror with things built behind it, for a rig turned by `turn`.
+SUB MirrorAs(eye AS INTEGER, turn AS ARRAY, size AS ARRAY, label$)
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [40, 40, 60]})
+    DIM rig AS INTEGER = SCENE.CREATE("group", {"position": [0.2, -0.1, 0.3], "rotation": turn})
+    SCENE.ADD(world, rig)
+    DIM things AS INTEGER = SCENE.CREATE("group")
+    Fill(things)
+    SCENE.ADD(rig, things)
+    DIM ghosts AS INTEGER = SCENE.CREATE("group", {"scale": [1, 1, -1]})
+    Fill(ghosts)
+    SCENE.ADD(rig, ghosts)
+    DIM frame AS INTEGER = SCENE.CREATE("group")
+    DIM dark AS INTEGER = SCENE.CREATE("basic", {"color": [90, 60, 30]})
+    DIM k AS INTEGER
+    FOR k = -1 TO 1 STEP 2
+        SCENE.ADD(frame, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 20, "height": 20}), "material": dark, _
+            "position": [k * (10 + size[0] / 2), 0, 0]}))
+        SCENE.ADD(frame, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 40, "height": 20}), "material": dark, _
+            "position": [0, k * (10 + size[1] / 2), 0]}))
+    NEXT k
+    SCENE.ADD(rig, frame)
+    Shot(world, eye, 160)
+    DIM want AS ARRAY = picPx + 0
+
+    DIM glass AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": size[0], "height": size[1]})})
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"mirror": glass, "width": 1024, "height": 1024, "wraps": "clamp", "wrapt": "clamp"})
+    SCENE.SET(glass, "material", SCENE.CREATE("basic", {"map": t}))
+    SCENE.ADD(rig, glass)
+    SCENE.SET(ghosts, "visible", FALSE)
+    Shot(world, eye, 160)
+    IntCheck(SCENE.STATS(){"targets"}, 1, label$ + ": the mirror was drawn")
+    IntCheck(SCENE.STATS(){"warning_count"}, 0, label$ + ": no warning")
+    DIM n AS INTEGER = Differing(want)
+    IF n > 250 THEN PRINT "  differing pixels: "; n
+    Check(n <= 250, label$ + ": the mirror shows what a room behind it would")
+    SCENE.SET(glass, "visible", FALSE)
+    Shot(world, eye, 160)
+    Check(Differing(want) > 3 * n, label$ + ": the picture without the mirror is another one")
+ENDSUB
+
+SUB Mirrors()
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0.8, 0.6, 6]})
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    MirrorAs(eye, [0, 0, 0], [3, 3], "straight")
+    MirrorAs(eye, [10, 25, 15], [3.4, 2.6], "turned")
+    SCENE.SET(eye, "position", [-3.5, 1.5, 4])
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    MirrorAs(eye, [0, -10, 0], [3, 3], "from the side")
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic", {"position": [2, 1, 6], "left": -2.5, "right": 2.5, "top": 2.5, "bottom": -2.5})
+    SCENE.SET(flat, "lookat", [0, 0, 0])
+    MirrorAs(flat, [0, 10, 0], [3, 3], "parallel rays")
+
+    ' from behind the picture of the mirror is not drawn
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM glass AS INTEGER = ShowOn(0, 2)
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"mirror": glass, "width": 64, "height": 64})
+    SCENE.SET(SCENE.GET(glass, "material"), "map", t)
+    SCENE.ADD(world, glass)
+    SCENE.SET(eye, "position", [0, 0, -4])
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    Shot(world, eye, 32)
+    IntCheck(SCENE.STATS(){"targets"}, 0, "no picture for a mirror seen from behind")
+    SCENE.SET(eye, "position", [0, 0, 4])
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    SCENE.SET(glass, "geometry", SCENE.CREATE("box"))
+    Shot(world, eye, 32)
+    IntCheck(SCENE.STATS(){"warning_count"}, 1, "a mirror that is no plane gives a warning")
+ENDSUB
+
+' A window opened after a picture without one shows the monitor as well.
+SUB Window()
+    DIM inner AS INTEGER = Quarters()
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"camera": FlatEye(), "scene": inner, "width": 32, "height": 32})
+    DIM room AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    SCENE.ADD(room, ShowOn(t, 1))
+    DIM eye AS INTEGER = FlatEye()
+    Shot(room, eye, 64)
+    GL.WINDOW(160, 120, "monitor")
+    DIM before$ AS STRING = JSON.STRINGIFY$(GL.STATE())
+    SCENE.RENDER(room, eye)
+    Check(JSON.STRINGIFY$(GL.STATE()) = before$, "SCENE.RENDER with a monitor leaves the GL state")
+    IntCheck(SCENE.STATS(){"targets"}, 1, "the window draws the monitor anew")
+    GL.FLIP
+    Shot(room, eye, 64)
+    PixelCheck(24, 24, red, "a picture beside the window shows the monitor")
+    PixelCheck(40, 40, yellow, "with all its quarters")
+    GL.CLOSE
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "skipped: needs a build with OPENGL"
+ELSE
+    Properties()
+    DIM draws AS BOOLEAN = TRUE
+    TRY
+        Shot(SCENE.CREATE("scene"), FlatEye(), 8)
+    CATCH
+        draws = FALSE
+        PRINT "this machine draws no picture: "; ERRMSG$
+    ENDTRY
+    IF draws THEN
+        Monitor()
+        Tunnel()
+        Mirrors()
+        Window()
+    ENDIF
+ENDIF
+
+RMDIR folder$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

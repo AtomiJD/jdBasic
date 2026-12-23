@@ -408,6 +408,8 @@ std::vector<std::string> saved_properties(const Object& o) {
     if (o.kind == Kind::Mesh && !o.instanceemissive.empty()) out.push_back("instanceemissive");
     if (o.kind == Kind::Mesh && o.sortfaces) out.push_back("sortfaces");
     if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
+    if (o.kind == Kind::Texture && (o.picture_camera != 0 || o.picture_mirror != 0))
+        for (const char* p : {"width", "height", "live"}) out.push_back(p);
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
     if (o.kind == Kind::Geometry && !o.joints.empty()) out.push_back("joints");

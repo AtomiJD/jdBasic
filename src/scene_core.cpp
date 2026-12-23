@@ -100,7 +100,8 @@ Access access_of(Kind k, const std::string& p) {
             if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Texture:
-            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
+            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset",
+                           "camera", "mirror", "scene", "width", "height", "live"}))
                 return Access::ReadWrite;
             break;
         case Kind::Emitter:
@@ -947,15 +948,52 @@ void set_environment(Object& o, const std::string& p, const Prop& v, const char*
         return;
     }
     if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
-    use(m.texture, handle_in(v, p, is_texture, "\"texture\"", fn));
+    const int64_t texture = handle_in(v, p, is_texture, "\"texture\"", fn);
+    if (const Object* t = find(texture))
+        if (t->picture_camera != 0 || t->picture_mirror != 0)
+            fail(fn, quoted(p) + " needs a picture file, texture " + std::to_string(texture) + " is drawn by a camera or a mirror");
+    use(m.texture, texture);
     m.path.clear();
+
+}
+
+// The properties of a texture whose picture the engine draws; false for any other.
+bool set_drawn_picture(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (p == "camera" || p == "mirror") {
+        const bool mirror = p == "mirror";
+        const int64_t h = mirror ? handle_in(v, p, [](Kind k) { return k == Kind::Mesh; }, "\"mesh\" with a \"plane\"", fn)
+                                 : handle_in(v, p, is_camera, "camera", fn);
+        if (h != 0) {
+            if (o.users > 0)
+                for (const std::unique_ptr<Object>& user : g_objects)
+                    if (user && user->environment.texture != 0 && find(user->environment.texture) == &o)
+                        fail(fn, "the \"environment\" of a scene uses this texture and needs a picture file");
+            o.file.clear();
+            o.files.clear();
+            (mirror ? o.picture_camera : o.picture_mirror) = 0;
+        }
+        (mirror ? o.picture_mirror : o.picture_camera) = h;
+    } else if (p == "scene") {
+        o.picture_scene = handle_in(v, p, [](Kind k) { return k == Kind::Scene; }, "\"scene\"", fn);
+    } else if (p == "width" || p == "height") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 1 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 1 to 4096");
+        (p == "width" ? o.picture_width : o.picture_height) = (int)n;
+    } else if (p == "live") {
+        o.picture_live = bool_in(v, p, fn);
+    } else {
+        return false;
+    }
+    o.picture_edit++;
+    return true;
 }
 
 void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (set_drawn_picture(o, p, v, fn)) return;
     if (p == "file") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.file = v.text;
-        if (!o.file.empty()) o.files.clear();
+        if (!o.file.empty()) { o.files.clear(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "files") {
         const bool none = v.type == Prop::Vector && v.vector.empty();
         if (!none && (v.type != Prop::Texts || (v.texts.size() != 6 && !v.texts.empty())))
@@ -968,7 +1006,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
                         fail(fn, quoted(p) + " makes a cube map, which the material that uses this texture cannot show");
             }
         o.files = none ? std::vector<std::string>() : v.texts;
-        if (!o.files.empty()) o.file.clear();
+        if (!o.files.empty()) { o.file.clear(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "wraps" || p == "wrapt") {
         int found = -1;
         for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
@@ -992,6 +1030,13 @@ Prop get_texture(const Object& o, const std::string& p) {
     if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
     if (p == "filter")  return text_out(o.nearest ? "nearest" : "linear");
     if (p == "mipmaps") return bool_out(o.mipmaps);
+    if (p == "camera") return handle_out(o.picture_camera);
+    if (p == "mirror") return handle_out(o.picture_mirror);
+    if (p == "scene")  return handle_out(o.picture_scene);
+    if (p == "width")  return number_out(o.picture_width);
+    if (p == "height") return number_out(o.picture_height);
+    if (p == "live")   return bool_out(o.picture_live);
+
     return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
@@ -2824,6 +2869,7 @@ Lookup lookup_of(const Object& material, int slot) {
     const MapSlot& m = material.maps[slot];
     if (const Object* t = m.texture != 0 ? find(m.texture) : nullptr) {
         l.file = t->file;
+        if (t->picture_camera != 0 || t->picture_mirror != 0) l.drawn = m.texture;
         l.wraps = t->wraps; l.wrapt = t->wrapt;
         l.nearest = t->nearest; l.mipmaps = t->mipmaps;
         for (int i = 0; i < 2; i++) { l.repeat[i] = t->repeat[i]; l.offset[i] = t->offset[i]; }

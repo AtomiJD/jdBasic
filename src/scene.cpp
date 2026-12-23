@@ -305,6 +305,9 @@ Value dump_part(int64_t handle, const char* fn) {
     m.as_object()->set("handle", Value::make_i64(handle));
     m.as_object()->set("kind", Value::make_string(scene::kind_name(o->kind)));
     put_own_properties(m, handle, fn);
+    if (o->picture_camera != 0 || o->picture_mirror != 0)
+        for (const char* p : {"camera", "mirror", "scene", "width", "height", "live"})
+            m.as_object()->set(p, value_of(scene::get(handle, p, fn)));
     if (!o->morphs.empty()) m.as_object()->set("morphs", value_of(scene::get(handle, "morphs", fn)));
     if (!o->joints.empty() && !o->jointweights.empty()) m.as_object()->set("joints", Value::make_bool(true));
     return m;
@@ -725,6 +728,8 @@ void register_scene_builtins(VM& vm) {
         fields->set("texture_bytes", Value::make_i64(s.texture_bytes));
         fields->set("shadow_maps", Value::make_i64(s.shadow_maps));
         fields->set("shadow_calls", Value::make_i64(s.shadow_calls));
+        fields->set("targets", Value::make_i64(s.targets));
+        fields->set("target_calls", Value::make_i64(s.target_calls));
         fields->set("lens", Value::make_bool(s.lens));
         fields->set("antialias", Value::make_string(s.antialias));
         fields->set("samples", Value::make_i64(s.samples));

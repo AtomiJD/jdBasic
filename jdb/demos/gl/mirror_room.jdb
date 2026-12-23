@@ -1,0 +1,179 @@
+' Mirrors and monitors - a room with a tall mirror that shows a dancing
+' robot from the front while the camera sees its back, a desk monitor that
+' shows what a camera under the ceiling sees, the monitor in its own picture
+' included, and a map of the room on the wall.
+' Left and right turn the camera around the robot, SPACE halts it, ESC ends it.
+' With MIRROR_STILLS set to a folder it draws three pictures into it and
+' opens no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM robot AS INTEGER = 0
+DIM head AS INTEGER = 0
+DIM arms AS ARRAY = []
+
+FUNC Matt(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("standard", {"color": tint, "roughness": 0.8})
+ENDFUNC
+
+FUNC Block(size AS ARRAY, place AS ARRAY, paint AS INTEGER) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": size[0], "height": size[1], "depth": size[2]}), _
+        "material": paint, "position": place, "castshadow": TRUE, "receiveshadow": TRUE})
+ENDFUNC
+
+FUNC Ball(radius AS DOUBLE, place AS ARRAY, paint AS INTEGER) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": radius}), "material": paint, _
+        "position": place, "castshadow": TRUE})
+ENDFUNC
+
+SUB BuildRobot()
+    DIM coat AS INTEGER = Matt([222, 92, 58])
+    DIM steel AS INTEGER = Matt([190, 196, 204])
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": [120, 240, 255]})
+    robot = SCENE.CREATE("group", {"name": "robot"})
+    SCENE.ADD(robot, Block([0.7, 0.8, 0.45], [0, 1.05, 0], coat))
+    SCENE.ADD(robot, Block([0.2, 0.65, 0.24], [-0.2, 0.33, 0], steel))
+    SCENE.ADD(robot, Block([0.2, 0.65, 0.24], [0.2, 0.33, 0], steel))
+    SCENE.ADD(robot, Block([0.34, 0.2, 0.04], [0, 1.15, -0.24], glow))
+    head = SCENE.CREATE("group", {"position": [0, 1.5, 0]})
+    SCENE.ADD(head, Block([0.5, 0.4, 0.4], [0, 0.22, 0], steel))
+    SCENE.ADD(head, Ball(0.07, [-0.12, 0.25, -0.2], glow))
+    SCENE.ADD(head, Ball(0.07, [0.12, 0.25, -0.2], glow))
+    SCENE.ADD(head, Ball(0.06, [0, 0.52, 0], coat))
+    SCENE.ADD(robot, head)
+    DIM k AS INTEGER
+    FOR k = -1 TO 1 STEP 2
+        DIM arm AS INTEGER = SCENE.CREATE("group", {"position": [k * 0.46, 1.35, 0]})
+        SCENE.ADD(arm, Block([0.16, 0.65, 0.18], [0, -0.28, 0], coat))
+        SCENE.ADD(arm, Ball(0.12, [0, -0.66, 0], steel))
+        SCENE.ADD(robot, arm)
+        arms = APPEND(arms, arm)
+    NEXT k
+    SCENE.ADD(world, robot)
+ENDSUB
+
+SUB BuildMirror(place AS ARRAY, turn AS DOUBLE)
+    DIM stand AS INTEGER = SCENE.CREATE("group", {"position": place, "rotation": [0, turn, 0]})
+    DIM glass AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.8, "height": 2.7})})
+    DIM shine AS INTEGER = SCENE.CREATE("texture", {"mirror": glass, "width": 1024, "height": 1536, "wraps": "clamp", "wrapt": "clamp"})
+    SCENE.SET(glass, "material", SCENE.CREATE("basic", {"map": shine, "color": [232, 240, 238]}))
+    SCENE.ADD(stand, glass)
+    SCENE.ADD(stand, Block([2.04, 2.94, 0.08], [0, 0, -0.06], Matt([150, 104, 52])))
+    SCENE.ADD(world, stand)
+ENDSUB
+
+SUB BuildMonitor()
+    DIM watcher AS INTEGER = SCENE.CREATE("perspective", {"fov": 70, "position": [3.7, 3.5, 3.4]})
+    SCENE.SET(watcher, "lookat", [-0.8, 0.8, -1.2])
+    DIM picture AS INTEGER = SCENE.CREATE("texture", {"camera": watcher, "width": 640, "height": 400, "wraps": "clamp", "wrapt": "clamp"})
+    DIM desk AS INTEGER = SCENE.CREATE("group", {"position": [2.5, 0, -2.6], "rotation": [0, -28, 0]})
+    DIM wood AS INTEGER = Matt([128, 88, 54])
+    SCENE.ADD(desk, Block([2.2, 0.08, 0.9], [0, 0.85, 0], wood))
+    SCENE.ADD(desk, Block([0.08, 0.85, 0.8], [-1, 0.42, 0], wood))
+    SCENE.ADD(desk, Block([0.08, 0.85, 0.8], [1, 0.42, 0], wood))
+    SCENE.ADD(desk, Block([1.76, 1.16, 0.08], [0, 1.6, 0], Matt([28, 30, 36])))
+    SCENE.ADD(desk, Block([0.2, 0.25, 0.2], [0, 0.95, 0], Matt([28, 30, 36])))
+    SCENE.ADD(desk, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.6, "height": 1}), _
+        "material": SCENE.CREATE("basic", {"map": picture}), "position": [0, 1.6, 0.045]}))
+    SCENE.ADD(world, desk)
+ENDSUB
+
+SUB BuildMap()
+    DIM above AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 3.9, 0], "rotation": [-90, 0, 0], _
+        "left": -4.2, "right": 4.2, "top": 4.2, "bottom": -4.2})
+    DIM picture AS INTEGER = SCENE.CREATE("texture", {"camera": above, "width": 384, "height": 384, "wraps": "clamp", "wrapt": "clamp"})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.3, "height": 1.3}), _
+        "material": SCENE.CREATE("basic", {"map": picture}), "position": [0.75, 2.75, -3.88]}))
+    SCENE.ADD(world, Block([1.42, 1.42, 0.06], [0.75, 2.75, -3.93], Matt([40, 44, 52])))
+ENDSUB
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [18, 20, 28]})
+    eye = SCENE.CREATE("perspective", {"fov": 48, "tonemap": "aces", "antialias": "msaa"})
+    DIM plaster AS INTEGER = Matt([176, 188, 186])
+    SCENE.ADD(world, Block([8.4, 4.4, 0.2], [0, 2.2, -4.1], plaster))
+    SCENE.ADD(world, Block([0.2, 4.4, 8.2], [-4.1, 2.2, 0], plaster))
+    SCENE.ADD(world, Block([0.2, 4.4, 8.2], [4.1, 2.2, 0], plaster))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8.4, "height": 4.4}), "material": plaster, _
+        "position": [0, 2.2, 4.1], "rotation": [0, 180, 0]}))
+    DIM light_tile AS INTEGER = Matt([214, 206, 190])
+    DIM dark_tile AS INTEGER = Matt([104, 116, 128])
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO 7
+        FOR k = 0 TO 7
+            DIM tile AS INTEGER = light_tile
+            IF (i + k) MOD 2 = 1 THEN tile = dark_tile
+            SCENE.ADD(world, Block([1, 0.1, 1], [i - 3.5, -0.05, k - 3.5], tile))
+        NEXT k
+    NEXT i
+    SCENE.ADD(world, Block([0.7, 0.7, 0.7], [-3, 0.35, 1.4], Matt([70, 130, 180])))
+    SCENE.ADD(world, Ball(0.45, [2.6, 0.45, 1.2], Matt([240, 196, 70])))
+    BuildRobot()
+    BuildMirror([-1.5, 1.5, -3.2], 14)
+    BuildMonitor()
+    BuildMap()
+    DIM lamp AS INTEGER = SCENE.CREATE("spot", {"color": [255, 236, 208], "intensity": 9, "angle": 62, "penumbra": 0.5, "decay": 1, _
+        "castshadow": TRUE, "shadowsize": 2048, "shadowfar": 14, "position": [1.2, 5.6, 3], "target": [-0.2, 0.6, -0.8]})
+    SCENE.ADD(world, lamp)
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [210, 224, 255], "groundcolor": [120, 104, 90], "intensity": 0.6}))
+ENDSUB
+
+SUB Pose(seconds AS DOUBLE, turn AS DOUBLE)
+    DIM beat AS DOUBLE = seconds * 5
+    SCENE.SET(robot, "position", [-0.6, 0.06 * ABS(SIN(beat)), -0.6])
+    SCENE.SET(robot, "rotation", [0, 12 * SIN(seconds * 1.7), 3 * SIN(beat)])
+    SCENE.SET(head, "rotation", [6 * SIN(beat), 18 * SIN(seconds * 2.1), 0])
+    SCENE.SET(arms[0], "rotation", [40 * SIN(beat), 0, -30 - 25 * SIN(seconds * 2.5)])
+    SCENE.SET(arms[1], "rotation", [-40 * SIN(beat), 0, 70 + 50 * SIN(seconds * 2.5)])
+    SCENE.SET(eye, "position", [-0.2 + 6.2 * SIN(RADIANS(turn)), 2.1, -0.8 + 6.2 * COS(RADIANS(turn))])
+    SCENE.SET(eye, "lookat", [0.1, 1.45, -1.6])
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+DIM halted AS BOOLEAN = FALSE
+DIM turn AS DOUBLE = 12
+
+SUB OnKey(ev AS VARIANT)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN halted = NOT halted
+    IF name$ = "LEFT" THEN turn = MAX([turn - 4, -34])
+    IF name$ = "RIGHT" THEN turn = MIN([turn + 4, 34])
+ENDSUB
+
+SUB OnQuit(ev AS VARIANT)
+    running = FALSE
+ENDSUB
+
+Build()
+
+DIM stills$ AS STRING = GETENV$("MIRROR_STILLS")
+IF stills$ <> "" THEN
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        Pose(i * 0.9, -14 + i * 18)
+        SCENE.SNAPSHOT(world, eye, stills$ + "/mirror_" + TRIM$(STR$(i)) + ".png", 1280, 720)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: 3, pictures in the last: "; st{"targets"}; ", warnings: "; st{"warning_count"}
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - mirrors and monitors")
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DIM seconds AS DOUBLE = 0
+    DIM last_ms AS DOUBLE = TICK()
+    DO
+        DIM now_ms AS DOUBLE = TICK()
+        IF NOT halted THEN seconds = seconds + (now_ms - last_ms) / 1000
+        last_ms = now_ms
+        Pose(seconds, turn)
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 4
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF
