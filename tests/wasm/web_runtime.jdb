@@ -230,10 +230,10 @@ TRY
     RunIt(page, Lines$(["DB = SQL.OPEN(" + q$ + ":memory:" + q$ + ")", "TXTWRITER " + q$ + "/left_db.txt" + q$ + ", STR$(DB)", "k$ = WAITKEY$()"]))
     CDP.JS(page, "ide.module.jdbPollKey=keepTurn; 0")
     Check("a failure of the runtime is told", Shows(page, "made up") ANDALSO CDP.JS(page, "errs.length===1"))
-    RunIt(page, "PRINT " + q$ + "alive" + q$)
-    Check("the next Run works", Shows(page, nl$ + "alive"))
     RunIt(page, Lines$(["H = VAL(TXTREADER$(" + q$ + "/left_db.txt" + q$ + "))", "TRY", "SQL.EXEC(H, " + q$ + "CREATE TABLE t(a)" + q$ + ")", "PRINT " + q$ + "still open" + q$, "CATCH", "PRINT " + q$ + "told: " + q$ + "; ERRMSG$", "ENDTRY"]))
-    Check("and finds nothing left open", Shows(page, "invalid handle"))
+    Check("the next Run finds nothing left open", Shows(page, "invalid handle"))
+    RunIt(page, "PRINT " + q$ + "alive" + q$)
+    Check("a further Run works", Shows(page, nl$ + "alive"))
 
     ' ---- a program from a link asks before it takes the clipboard ----
     CDP.NAVIGATE(page, base$ + "?prog=http://127.0.0.1:9/x.jdb")
