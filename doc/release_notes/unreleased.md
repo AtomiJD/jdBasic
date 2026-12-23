@@ -73,6 +73,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   frame; an answer read only for a number member, handed to a FUNC or SUB
   that only reads it, or not taken at all goes after that use. SUB DISPOSE
   runs once on each such instance, as interpreted.
+- **Compiled, a TYPE instance lets go of its array and map members**
+  (#1880): an instance that is freed (a local at the end of its frame, an
+  answer replaced in a loop) no longer leaves the containers of its members
+  AS ARRAY or AS MAP behind, and a member written in a loop lets go of the
+  container it held. A container read out of a member outlives the instance.
 - **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
   while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**
