@@ -52,6 +52,7 @@ CONST T_HAND = 12
 
 DIM on_web = OS.GETOS$() = "WEB"
 DIM home$ = IIF(on_web, "/home/user/", "")
+DIM given$ = IIF(on_web, "/bunnies/", "wasm/programs/bunnies/")   ' files of the game that can be opened too
 DIM sizes = [8, 16, 24, 32, 48, 64]
 DIM size_names = ["8", "16", "24", "32", "48", "64"]
 DIM tool_names = ["Pen", "Eraser", "Fill", "Line", "Rectangle", "Pick", "Ellipse", "Select", "Dither", "Lighter", "Darker", "Spray", "Hand"]
@@ -1775,6 +1776,7 @@ SUB StartDoc(d, name$)
     file$ = name$
     sel = []
     play_clip = -1
+    piece = NONE
     strip_first = 0
     zoom_step = 0
     KeepInkValid
@@ -2425,6 +2427,12 @@ SUB KeyPress(key$, ctrl)
         OpenGuide
         EXITSUB
     ENDIF
+    IF NOT ISNONE(picking) THEN
+        DIM ways = {"Up": -1, "Down": 1, "PageUp": -PICK_ROWS + 1, "PageDown": PICK_ROWS - 1}
+        IF MAP.EXISTS(ways, key$) THEN ScrollPick(ways{key$})
+        IF key$ = "Escape" THEN StopPicking
+        EXITSUB
+    ENDIF
     IF key$ = "Escape" ANDALSO (dialog$ <> "" ORELSE menu$ <> "") THEN
         IF dialog$ <> "working" THEN dialog$ = ""
         menu$ = ""
@@ -2478,12 +2486,16 @@ SUB ReadInput()
             CASE "down"
                 IF menu$ <> "" THEN
                     IF e[2] >= BAR_H ANDALSO NOT InMenu(e[1], e[2]) THEN menu$ = ""
+                ELSEIF NOT ISNONE(picking) THEN
+                    PickStart(e[1], e[2])
                 ELSEIF dialog$ = "" THEN
                     Press(e[1], e[2])
                 ENDIF
             CASE "move"
+                PickTo(e[1], e[2])
                 Follow(e[1], e[2], k < LEN(taken) - 1 ANDALSO taken[MIN([k + 1, LEN(taken) - 1])][0] = "move")
             CASE "up"
+                pick_down = FALSE
                 StrokeEnd
             CASE "key"
                 IF NOT drawing THEN KeyPress(e[1], e[2])
@@ -2557,7 +2569,7 @@ ENDSUB
 FUNC MenuLines(name$)
     SWITCH name$
         CASE "File"
-            RETURN [["New...", "new", FALSE], ["Open...", "open", FALSE], ["Save", "save", FALSE], ["Save as...", "saveas", FALSE], ["Import picture...", "import", FALSE], _
+            RETURN [["New...", "new", FALSE], ["Open...", "open", FALSE], ["Tiles of a set...", "openset", FALSE], ["Save", "save", FALSE], ["Save as...", "saveas", FALSE], ["Import picture...", "import", FALSE], _
                     ["Export GIF...", "gif", FALSE], ["Export program...", "code", FALSE], ["Close", "close", FALSE]]
         CASE "Edit"
             RETURN [["Undo", "undo", FALSE], ["Redo", "redo", FALSE], ["Cut", "cut", FALSE], ["Copy", "copy", FALSE], ["Paste", "paste", FALSE], ["Delete", "clear", FALSE], _
@@ -2720,25 +2732,394 @@ DIM clip_loop = TRUE
 DIM clip_play = 0
 
 FUNC DialogSizes()
-    RETURN {"new": ["New picture", 330, 160], "size": ["Size of the picture", 330, 160], "open": ["Open a PNG", 380, 280], "save": ["Save as PNG", 380, 145], _
+    RETURN {"new": ["New picture", 330, 160], "size": ["Size of the picture", 330, 160], "open": ["Open a PNG", 380, 280], "save": ["Save as PNG", 380, 145], "openset": ["Tiles of a tile set", 380, 250], _
             "close": ["Unsaved work", 340, 95], "import": ["Import a picture", 400, 290], "gif": ["Export an animated GIF", 400, 215], "code": ["Export as a program", 400, 175], _
             "working": ["Writing the GIF", 340, 115], "palettes": ["Ready palettes", 380, 385], "palopen": ["Load a palette (.hex, .gpl)", 380, 240], "palsave": ["Save the palette", 380, 175], _
             "ramp": ["Colour ramp from A to B", 400, 160], "replace": ["Replace colour B by A", 400, 160], "outline": ["Outline in colour A", 340, 165], "shadow": ["Shadow in colour A", 340, 180], _
             "random": ["Random figures", 548, 390], "clip": ["Animation", 440, 380], "layername": ["Name of the layer", 340, 100], "ghosts": ["Ghosts: frames before and after", 380, 185]}
 ENDFUNC
 
-' Files of the user's folder with one of the endings.
+' Files with one of the endings: the user's first, then those of the game
+' without an own version.
 FUNC FilesOf(endings)
     DIM out = []
+    DIM folder$ = ""
     DIM f$ = ""
-    FOR EACH f$ IN FILE.LIST(home$ + "*")
-        IF FIND_IN_ARRAY(endings, LCASE$(PATH.EXT$(f$))) >= 0 THEN PUSH(out, PATH.BASENAME$(f$))
-    NEXT f$
+    FOR EACH folder$ IN [home$, given$]
+        FOR EACH f$ IN FILE.LIST(folder$ + "*")
+            IF FIND_IN_ARRAY(endings, LCASE$(PATH.EXT$(f$))) >= 0 ANDALSO FIND_IN_ARRAY(out, PATH.BASENAME$(f$)) < 0 THEN PUSH(out, PATH.BASENAME$(f$))
+        NEXT f$
+    NEXT folder$
     RETURN out
 ENDFUNC
 
+' Where a file of the list lies: the user's own one comes before the game's.
+FUNC PathOf$(name$)
+    RETURN IIF(FILE.EXISTS(home$ + name$), home$, given$) + name$
+ENDFUNC
+
+FUNC IsTileSheet(name$)
+    TRY
+        RETURN (JSON.PARSE(TXTREADER$(NotesName$(PathOf$(name$)))){"format"} ?? "") = "jdbasic-tileset"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+ENDFUNC
+
+' ---- tiles of a tile set ----
+
+' A few tiles of a set as a picture: they are chosen in the set, drawn here,
+' and Save puts them back in their place. Tiles that move become frames.
+DIM piece = NONE              ' {"set", "cells"}: the tile numbers of each frame, row by row
+DIM picking = NONE            ' the set from which tiles are being chosen
+DIM pick_x = 0
+DIM pick_y = 0
+DIM pick_down = FALSE
+CONST PICK_SCALE = 2
+CONST PICK_ROWS = 14          ' rows of the set in the window
+
+FUNC TileSets()
+    RETURN FILTER(LAMBDA name$ -> IsTileSheet(name$), FilesOf([".png"]))
+ENDFUNC
+
+SUB StartPicking(name$)
+    DIM notes = JSON.PARSE(TXTREADER$(NotesName$(PathOf$(name$))))
+    DIM head = PngHead(BINREADER$(PathOf$(name$)))
+    DIM marks = []
+    DIM g = NONE
+    FOR EACH g IN APPEND(notes{"groups"} ?? [], notes{"terrains"} ?? [])
+        PUSH(marks, [g{"name"}, INT((g{"first"} - 1) / INT(head{"w"} / notes{"tile_w"}))])
+    NEXT g
+    picking = {"set": name$, "img": GFX.LOADIMAGE(PathOf$(name$)), "tw": notes{"tile_w"}, "th": notes{"tile_h"}, "columns": INT(head{"w"} / notes{"tile_w"}), "rows": INT(head{"h"} / notes{"tile_h"}), _
+               "w": head{"w"}, "h": head{"h"}, "top": 0, "box": [0, 0, 1, 1], "anims": notes{"anims"} ?? [], "marks": marks, "mark": 0}
+    dialog$ = ""
+ENDSUB
+
+SUB StopPicking()
+    GFX.FREEIMAGE(picking{"img"})
+    picking = NONE
+    pick_down = FALSE
+ENDSUB
+
+' The tiles of a box, one list for each frame. A moving tile shows its next
+' picture in each frame, the others stay.
+FUNC PieceCells(columns, box, anims)
+    DIM out = []
+    DIM k = 0
+    DIM r = 0
+    DIM c = 0
+    DIM a = NONE
+    DIM n = 1
+    DIM moves = {}
+    FOR r = 0 TO box[3] - 1
+        FOR c = 0 TO box[2] - 1
+            DIM t = (box[1] + r) * columns + box[0] + c + 1
+            FOR EACH a IN anims
+                IF FIND_IN_ARRAY(a{"tiles"}, t) >= 0 THEN
+                    moves{STR$(t)} = a{"tiles"}
+                    n = MAX([n, LEN(a{"tiles"})])
+                ENDIF
+            NEXT a
+        NEXT c
+    NEXT r
+    FOR k = 0 TO MIN([n, MAX_FRAMES]) - 1
+        DIM cells = []
+        FOR r = 0 TO box[3] - 1
+            FOR c = 0 TO box[2] - 1
+                DIM one = (box[1] + r) * columns + box[0] + c + 1
+                IF MAP.EXISTS(moves, STR$(one)) THEN
+                    DIM steps = moves{STR$(one)}
+                    PUSH(cells, steps[(FIND_IN_ARRAY(steps, one) + k) MOD LEN(steps)])
+                ELSE
+                    PUSH(cells, one)
+                ENDIF
+            NEXT c
+        NEXT r
+        PUSH(out, cells)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- the bytes of a tile set ----
+
+' The parts of a PNG with this name, one behind the other.
+FUNC PngPart$(data$, name$)
+    DIM out$ = ""
+    DIM at = 8
+    DO WHILE at + 8 <= LEN(data$)
+        DIM size = BigEndian(Bytes(MID$(data$, at, 4)), 0)
+        IF MID$(data$, at + 4, 4) = name$ THEN out$ = out$ + MID$(data$, at + 8, size)
+        at = at + 12 + size
+    LOOP
+    RETURN out$
+ENDFUNC
+
+FUNC PngChunk$(name$, body$)
+    RETURN BigWord$(LEN(body$)) + name$ + body$ + BigWord$(CODEC.CRC32(name$ + body$))
+ENDFUNC
+
+FUNC BigWord$(n)
+    RETURN ByteText$([INT(n / 16777216) MOD 256, INT(n / 65536) MOD 256, INT(n / 256) MOD 256, n MOD 256])
+ENDFUNC
+
+' Turns the differences in the rows of a PNG into plain bytes, in place. Each
+' row keeps its first byte, which says so. A pixel has wide bytes.
+SUB PlainRows(raw, row, wide)
+    DIM y = 0
+    DIM x = 0
+    DIM kinds = SELECT(LAMBDA USE(raw, row) k -> raw[k * row], IOTA(INT(LEN(raw) / row), 0))
+    IF MAX(kinds) = 0 THEN EXITSUB
+    FOR y = 0 TO LEN(kinds) - 1
+        DIM at = y * row
+        DIM kind = kinds[y]
+        IF kind > 0 THEN
+            raw[at] = 0
+            FOR x = 1 TO row - 1
+                DIM beside = 0
+                DIM above = 0
+                DIM corner = 0
+                IF x > wide THEN beside = raw[at + x - wide]
+                IF y > 0 THEN above = raw[at + x - row]
+                IF x > wide ANDALSO y > 0 THEN corner = raw[at + x - row - wide]
+                DIM v = raw[at + x]
+                IF kind = 1 THEN v = v + beside
+                IF kind = 2 THEN v = v + above
+                IF kind = 3 THEN v = v + INT((beside + above) / 2)
+                IF kind = 4 THEN v = v + Paeth(beside, above, corner)
+                raw[at + x] = v MOD 256
+            NEXT x
+        ENDIF
+    NEXT y
+ENDSUB
+
+' A tile set as bytes: "raw" holds its rows, "pal" its colours, or [] when each
+' pixel has its own four bytes.
+FUNC SheetOf(path$)
+    DIM data$ = BINREADER$(path$)
+    DIM kind = Bytes(LEFT$(data$, 33))
+    DIM paled = kind[24] = 8 ANDALSO kind[25] = 3 ANDALSO kind[28] = 0
+    IF NOT paled ANDALSO NOT PngHead(data$){"simple"} THEN data$ = SimplePng$(path$)
+    DIM head = PngHead(data$)
+    DIM pal = []
+    DIM k = 0
+    IF paled THEN
+        DIM rgb = Bytes(PngPart$(data$, "PLTE"))
+        DIM alphas$ = PngPart$(data$, "tRNS")
+        DIM alphas = IIF(alphas$ = "", [], Bytes(alphas$))
+        FOR k = 0 TO INT(LEN(rgb) / 3) - 1
+            DIM a = 255
+            IF k < LEN(alphas) THEN a = alphas[k]
+            PUSH(pal, [rgb[k * 3], rgb[k * 3 + 1], rgb[k * 3 + 2], a])
+        NEXT k
+    ENDIF
+    DIM wide = IIF(paled, 1, 4)
+    DIM sheet = {"w": head{"w"}, "h": head{"h"}, "wide": wide, "row": head{"w"} * wide + 1, "pal": pal, "raw": Bytes(CODEC.INFLATE$(PngPart$(data$, "IDAT"), "zlib"))}
+    PlainRows(sheet{"raw"}, sheet{"row"}, wide)
+    RETURN sheet
+ENDFUNC
+
+SUB WriteSheet(sheet, path$)
+    DIM pal = sheet{"pal"}
+    DIM out$ = ByteText$([137, 80, 78, 71, 13, 10, 26, 10])
+    out$ = out$ + PngChunk$("IHDR", BigWord$(sheet{"w"}) + BigWord$(sheet{"h"}) + ByteText$([8, IIF(LEN(pal) > 0, 3, 6), 0, 0, 0]))
+    IF LEN(pal) > 0 THEN
+        out$ = out$ + PngChunk$("PLTE", ByteText$(FLATTEN(SELECT(LAMBDA c -> [c[0], c[1], c[2]], pal))))
+        out$ = out$ + PngChunk$("tRNS", ByteText$(SELECT(LAMBDA c -> c[3], pal)))
+    ENDIF
+    out$ = out$ + PngChunk$("IDAT", CODEC.DEFLATE$(ByteText$(sheet{"raw"}), 9, "zlib")) + PngChunk$("IEND", "")
+    BINWRITER path$, out$
+ENDSUB
+
+' The colour of a pixel of the sheet.
+FUNC SheetPixel(sheet, x, y)
+    DIM raw = sheet{"raw"}
+    DIM at = y * sheet{"row"} + 1 + x * sheet{"wide"}
+    IF sheet{"wide"} = 1 THEN
+        DIM pal = sheet{"pal"}
+        RETURN pal[raw[at]]
+    ENDIF
+    RETURN [raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]
+ENDFUNC
+
+' The place of a colour in the palette of the sheet. A new one is added, or
+' takes a place no pixel uses; in a full palette the nearest colour serves.
+FUNC SheetColor(sheet, rgba)
+    DIM pal = sheet{"pal"}
+    DIM k = 0
+    FOR k = 0 TO LEN(pal) - 1
+        IF pal[k][3] = rgba[3] ANDALSO (rgba[3] = 0 ORELSE (pal[k][0] = rgba[0] ANDALSO pal[k][1] = rgba[1] ANDALSO pal[k][2] = rgba[2])) THEN RETURN k
+    NEXT k
+    IF LEN(pal) < 256 THEN
+        PUSH(pal, CopyList(rgba))
+        RETURN LEN(pal) - 1
+    ENDIF
+    FOR k = 255 TO 0 STEP -1
+        IF SUM(sheet{"raw"} = k) = 0 THEN
+            pal[k] = CopyList(rgba)
+            RETURN k
+        ENDIF
+    NEXT k
+    RETURN Nearest(pal, rgba)
+ENDFUNC
+
+SUB OpenPiece()
+    DIM p = picking
+    DIM cells = PieceCells(p{"columns"}, p{"box"}, p{"anims"})
+    DIM bw = p{"box"}[2]
+    DIM w = bw * p{"tw"}
+    DIM h = p{"box"}[3] * p{"th"}
+    DIM n = LEN(cells)
+    DIM k = 0
+    DIM j = 0
+    DIM x = 0
+    DIM y = 0
+    DIM c = 0
+    TRY
+        DIM sheet = SheetOf(PathOf$(p{"set"}))
+        DIM rgba = ZEROS(w * n * h * 4)
+        FOR k = 0 TO n - 1
+            FOR j = 0 TO LEN(cells[k]) - 1
+                DIM t = cells[k][j] - 1
+                FOR y = 0 TO p{"th"} - 1
+                    DIM at = ((INT(j / bw) * p{"th"} + y) * w * n + k * w + (j MOD bw) * p{"tw"}) * 4
+                    FOR x = 0 TO p{"tw"} - 1
+                        DIM color_here = SheetPixel(sheet, (t MOD p{"columns"}) * p{"tw"} + x, INT(t / p{"columns"}) * p{"th"} + y)
+                        FOR c = 0 TO 3
+                            rgba[at + c] = color_here[c]
+                        NEXT c
+                        at = at + 4
+                    NEXT x
+                NEXT y
+            NEXT j
+        NEXT k
+        StartDoc(DocFromPixels(rgba, w * n, h, w, h, DefaultPalette()), p{"set"})
+        piece = {"set": p{"set"}, "cells": cells, "columns": p{"columns"}, "tw": p{"tw"}, "th": p{"th"}, "w": w, "h": h}
+        note$ = STR$(LEN(cells[0])) + " tiles of " + p{"set"} + ". Save puts them back."
+    CATCH
+        note$ = "Not opened: " + ERRMSG$
+    ENDTRY
+    StopPicking
+ENDSUB
+
+' Writes the set with the drawn tiles in their places. A tile that stands in
+' several frames is taken from the first of them.
+SUB SavePiece()
+    DIM set$ = piece{"set"}
+    DIM tw = piece{"tw"}
+    DIM th = piece{"th"}
+    DIM cells = piece{"cells"}
+    DIM columns = piece{"columns"}
+    DIM across = INT(piece{"w"} / tw)
+    IF doc{"w"} <> piece{"w"} ORELSE doc{"h"} <> piece{"h"} ORELSE LEN(doc{"frames"}) <> LEN(cells) THEN THROW "the tiles need their old size and number of frames. Use Save as for a picture of its own"
+    DIM sheet = SheetOf(PathOf$(set$))
+    DIM raw = sheet{"raw"}
+    DIM wide = sheet{"wide"}
+    DIM inks = {}
+    DIM done = {}
+    DIM k = 0
+    DIM j = 0
+    DIM x = 0
+    DIM y = 0
+    DIM b = 0
+    FOR k = 0 TO LEN(cells) - 1
+        DIM px = doc{"frames"}[k]
+        FOR j = 0 TO LEN(cells[k]) - 1
+            DIM t = cells[k][j] - 1
+            IF NOT MAP.EXISTS(done, STR$(t)) THEN
+                done{STR$(t)} = TRUE
+                FOR y = 0 TO th - 1
+                    DIM src = (INT(j / across) * th + y) * piece{"w"} + (j MOD across) * tw
+                    DIM dst = (INT(t / columns) * th + y) * sheet{"row"} + 1 + (t MOD columns) * tw * wide
+                    FOR x = 0 TO tw - 1
+                        DIM c = px[src + x]
+                        IF wide = 1 THEN
+                            IF NOT MAP.EXISTS(inks, STR$(c)) THEN inks{STR$(c)} = SheetColor(sheet, IIF(c = 0, [0, 0, 0, 0], doc{"pal"}[c]))
+                            raw[dst + x] = inks{STR$(c)}
+                        ELSE
+                            FOR b = 0 TO 3
+                                raw[dst + x * 4 + b] = IIF(c = 0, 0, doc{"pal"}[c][b])
+                            NEXT b
+                        ENDIF
+                    NEXT x
+                NEXT y
+            ENDIF
+        NEXT j
+    NEXT k
+    IF NOT FILE.EXISTS(home$ + NotesName$(set$)) THEN TXTWRITER home$ + NotesName$(set$), TXTREADER$(PathOf$(NotesName$(set$)))
+    WriteSheet(sheet, home$ + set$)
+ENDSUB
+
+SUB ScrollPick(rows)
+    picking{"top"} = CLAMP(picking{"top"} + rows, 0, MAX([0, picking{"rows"} - PICK_ROWS]))
+ENDSUB
+
+FUNC PickCell(x, y)
+    DIM c = CLAMP(INT((x - CANVAS_X) / (picking{"tw"} * PICK_SCALE)), 0, picking{"columns"} - 1)
+    DIM r = CLAMP(INT((y - CANVAS_Y) / (picking{"th"} * PICK_SCALE)) + picking{"top"}, 0, picking{"rows"} - 1)
+    RETURN [c, r]
+ENDFUNC
+
+SUB PickStart(x, y)
+    IF x < CANVAS_X ORELSE x >= CANVAS_X + picking{"w"} * PICK_SCALE ORELSE y < CANVAS_Y ORELSE y >= CANVAS_Y + PICK_ROWS * picking{"th"} * PICK_SCALE THEN EXITSUB
+    DIM cell = PickCell(x, y)
+    pick_x = cell[0]
+    pick_y = cell[1]
+    pick_down = TRUE
+    PickTo(x, y)
+ENDSUB
+
+' The box from where the pointer went down, no larger than a frame can be.
+SUB PickTo(x, y)
+    IF NOT pick_down THEN EXITSUB
+    DIM cell = PickCell(x, y)
+    DIM most_c = INT(64 / picking{"tw"}) - 1
+    DIM most_r = INT(64 / picking{"th"}) - 1
+    DIM c = CLAMP(cell[0], pick_x - most_c, pick_x + most_c)
+    DIM r = CLAMP(cell[1], pick_y - most_r, pick_y + most_r)
+    picking{"box"} = [MIN([pick_x, c]), MIN([pick_y, r]), ABS(c - pick_x) + 1, ABS(r - pick_y) + 1]
+ENDSUB
+
+SUB DrawPicking()
+    DIM p = picking
+    DIM sw = p{"tw"} * PICK_SCALE
+    DIM sh = p{"th"} * PICK_SCALE
+    DIM rows = MIN([PICK_ROWS, p{"rows"}])
+    DIM k = 0
+    DIM x = CANVAS_X + p{"columns"} * sw + 12
+    RECT CANVAS_X, CANVAS_Y, p{"columns"} * sw, rows * sh, TRUE, 58, 62, 74
+    GFX.DRAWIMAGE_REGION(p{"img"}, 0, p{"top"} * p{"th"}, p{"w"}, rows * p{"th"}, CANVAS_X, CANVAS_Y, p{"w"} * PICK_SCALE, rows * sh)
+    DIM by = CANVAS_Y + (p{"box"}[1] - p{"top"}) * sh
+    IF p{"box"}[1] >= p{"top"} ANDALSO p{"box"}[1] + p{"box"}[3] <= p{"top"} + rows THEN
+        RECT CANVAS_X + p{"box"}[0] * sw - 1, by - 1, p{"box"}[2] * sw + 2, p{"box"}[3] * sh + 2, FALSE, 0, 0, 0
+        RECT CANVAS_X + p{"box"}[0] * sw - 2, by - 2, p{"box"}[2] * sw + 4, p{"box"}[3] * sh + 4, FALSE, 255, 210, 80
+    ENDIF
+    IF GUI.BEGIN("##picking", x * ui, CANVAS_Y * ui, 210 * ui, 440 * ui, PanelFlags()) THEN
+        GUI.TEXT(p{"set"})
+        GUI.TEXT_WRAPPED("Drag over the tiles you want to draw, up to " + STR$(INT(64 / p{"tw"})) + " x " + STR$(INT(64 / p{"th"})) + ".")
+        IF WideButton("Up##pick", 90, 26, FALSE) THEN ScrollPick(-PICK_ROWS + 1)
+        GUI.SAME_LINE
+        IF WideButton("Down##pick", 90, 26, FALSE) THEN ScrollPick(PICK_ROWS - 1)
+        IF LEN(p{"marks"}) > 0 THEN
+            DIM was = p{"mark"}
+            GUI.SET_NEXT_ITEM_WIDTH(190 * ui)
+            p{"mark"} = GUI.LISTBOX("##marks", p{"mark"}, SELECT(LAMBDA q -> q[0], p{"marks"}), 9)
+            IF p{"mark"} <> was THEN p{"top"} = CLAMP(p{"marks"}[p{"mark"}][1], 0, MAX([0, p{"rows"} - PICK_ROWS]))
+        ENDIF
+        DIM cells = PieceCells(p{"columns"}, p{"box"}, p{"anims"})
+        GUI.TEXT("Tile " + STR$(cells[0][0]) + ", " + STR$(p{"box"}[2]) + " x " + STR$(p{"box"}[3]))
+        GUI.TEXT(IIF(LEN(cells) > 1, STR$(LEN(cells)) + " frames", "does not move"))
+        IF dirty THEN GUI.TEXT_WRAPPED("The picture on the table is not saved and goes away.")
+        k = IIF(WideButton("Draw these", 90, 28, TRUE), 1, 0)
+        GUI.SAME_LINE
+        IF WideButton("Cancel##pick", 90, 28, FALSE) THEN k = 2
+    ENDIF
+    GUI.END
+    IF k = 1 THEN OpenPiece
+    IF k = 2 THEN StopPicking
+ENDSUB
+
 FUNC BareName$()
-    RETURN IIF(file$ = "", "sprite", REPLACE$(file$, ".png", ""))
+    RETURN IIF(file$ = "", "sprite", REPLACE$(file$, ".png", "")) + IIF(ISNONE(piece), "", "_tiles")
 ENDFUNC
 
 SUB OpenDialog(what$)
@@ -2756,6 +3137,8 @@ SUB OpenDialog(what$)
         CASE "open"
             names = FilesOf([".png"])
             IF LEN(names) > 0 THEN LookUpCut
+        CASE "openset"
+            names = TileSets()
         CASE "import"
             names = FilesOf([".png", ".jpg", ".jpeg", ".bmp", ".gif"])
         CASE "palopen"
@@ -2790,7 +3173,12 @@ ENDSUB
 
 SUB SaveNow(name$)
     TRY
-        SaveSheet(doc, home$ + name$)
+        IF NOT ISNONE(piece) ANDALSO name$ = file$ THEN
+            SavePiece
+        ELSE
+            SaveSheet(doc, home$ + name$)
+            piece = NONE
+        ENDIF
         file$ = name$
         dirty = FALSE
         note$ = "Saved " + home$ + name$
@@ -2802,10 +3190,10 @@ SUB SaveNow(name$)
 ENDSUB
 
 SUB LookUpCut()
-    DIM notes = ReadNotes(home$ + names[pick_file])
+    DIM notes = ReadNotes(PathOf$(names[pick_file]))
     DIM wh = [16, 16]
     TRY
-        DIM head = PngHead(BINREADER$(home$ + names[pick_file]))
+        DIM head = PngHead(BINREADER$(PathOf$(names[pick_file])))
         wh = [head{"w"}, head{"h"}]
     CATCH
     ENDTRY
@@ -2815,7 +3203,7 @@ ENDSUB
 
 SUB OpenNow()
     TRY
-        StartDoc(LoadSheet(home$ + names[pick_file], cut_w, cut_h), names[pick_file])
+        StartDoc(LoadSheet(PathOf$(names[pick_file]), cut_w, cut_h), names[pick_file])
         note$ = "Opened " + names[pick_file]
     CATCH
         note$ = "Not opened: " + ERRMSG$
@@ -2825,7 +3213,7 @@ ENDSUB
 
 SUB ImportNow()
     TRY
-        SetFrame(ImportPicture(home$ + names[pick_file], doc{"w"}, doc{"h"}, fill_frame, dither, doc{"pal"}))
+        SetFrame(ImportPicture(PathOf$(names[pick_file]), doc{"w"}, doc{"h"}, fill_frame, dither, doc{"pal"}))
         note$ = "Imported " + names[pick_file] + " into this frame"
     CATCH
         GFX.TARGET
@@ -3039,7 +3427,7 @@ SUB DrawDialog()
     DIM look = DialogSizes(){shown$}
     DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOMOVE")
     DIM k = 0
-    IF LEN(names) = 0 ANDALSO (shown$ = "open" ORELSE shown$ = "import" ORELSE shown$ = "palopen") THEN look[2] = 110
+    IF LEN(names) = 0 ANDALSO (shown$ = "open" ORELSE shown$ = "openset" ORELSE shown$ = "import" ORELSE shown$ = "palopen") THEN look[2] = 110
     GUI.PUSH_STYLE_COLOR(GUI.COL("WINDOWBG"), [18, 20, 27, 255])
     IF GUI.BEGIN(look[0] + "##" + shown$, INT(446 - look[1] / 2) * ui, INT(280 - look[2] / 2) * ui, look[1] * ui, look[2] * ui, flags) THEN
         SWITCH shown$
@@ -3068,6 +3456,13 @@ SUB DrawDialog()
                     cut_h = CLAMP(GUI.INPUT_INT("Frame height", cut_h), 1, 64)
                     IF dirty THEN GUI.TEXT_WRAPPED("The picture on the table is not saved and goes away.")
                     IF OkButton("Open") THEN OpenNow
+                ENDIF
+            CASE "openset"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no tile set yet. The tile editor saves one beside its map.")
+                ELSE
+                    DIM other_set = AskFile(7)
+                    IF OkButton("Choose") THEN StartPicking(names[pick_file])
                 ENDIF
             CASE "import"
                 IF LEN(names) = 0 THEN
@@ -3728,6 +4123,11 @@ SUB ShowFrame()
     IF dialog$ = "random" ANDALSO fig_done < 12 THEN FigureStep
     CatchUp
     CLS 30, 32, 40
+    IF NOT ISNONE(picking) THEN
+        DrawPicking
+        SCREENFLIP
+        EXITSUB
+    ENDIF
     DrawCanvas
     DrawPreview
     DrawPalette

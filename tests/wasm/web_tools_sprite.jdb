@@ -326,6 +326,36 @@ Check("import: a JPG", Rows$(EVAL("ImportPicture(""" + photo$ + ".jpg"", 8, 2, T
 KILL photo$ + ".png"
 KILL photo$ + ".jpg"
 
+' ---- tiles of a tile set ----
+Check("the box of a set", EVAL("PieceCells(16, [2, 1, 2, 2], [])"), [[19, 20, 35, 36]])
+Check("a moving tile becomes frames", EVAL("PieceCells(16, [0, 0, 2, 1], [{""tiles"": [1, 5, 9]}])"), [[1, 2], [5, 2], [9, 2]])
+DIM set_folder$ AS STRING = REPLACE$(MKTEMP$("set"), "\", "/")
+IF FILE.EXISTS(set_folder$) THEN KILL set_folder$
+MKDIR set_folder$
+DIM set_png$ AS STRING = set_folder$ + "/outdoor.png"
+Check("a set to draw in", [FILE.COPY("wasm/programs/tools/outdoor.png", set_png$), FILE.COPY("wasm/programs/tools/outdoor.json", set_folder$ + "/outdoor.json")], [TRUE, TRUE])
+DIM set_was AS VARIANT = EVAL("PngPixels(SimplePng$(""" + set_png$ + """))")
+Run("DIM old_home$ = home$;home$ = """ + set_folder$ + "/""")
+Check("sets are told from other pictures", EVAL("FIND_IN_ARRAY(TileSets(), ""outdoor.png"") >= 0"), TRUE)
+' The animated tile of the set with its neighbour, two rows high.
+Run("StartPicking(""outdoor.png"");DIM first_steps = picking{""anims""}[0]{""tiles""};DIM first_anim = first_steps[0] - 1;picking{""box""} = [first_anim MOD 16, INT(first_anim / 16), 2, 2];OpenPiece")
+Check("the tiles are on the table", EVAL("[doc{""w""}, doc{""h""}, file$]"), [32, 32, "outdoor.png"])
+Check("one frame for each picture of the moving tile", EVAL("LEN(doc{""frames""}) = LEN(first_steps)") , TRUE)
+Run("SaveNow(""outdoor.png"")")
+DIM set_now AS VARIANT = EVAL("PngPixels(SimplePng$(""" + set_png$ + """))")
+Check("saved without a change the set is the same", SUM(ABS(set_now - set_was)), 0)
+Run("doc{""pal""}[1] = [1, 2, 3, 255];DIM drawn_px = doc{""frames""}[0] + 0;drawn_px[33] = 1;SetFrame(drawn_px);SaveNow(""outdoor.png"")")
+set_now = EVAL("PngPixels(SimplePng$(""" + set_png$ + """))")
+DIM set_spot AS INTEGER = EVAL("((INT(first_anim / 16) * 16 + 1) * 256 + (first_anim MOD 16) * 16 + 1) * 4")
+Check("one drawn point is in its place", TAKE(4, DROP(set_spot, set_now)), [1, 2, 3, 255])
+Run("AddFrame(TRUE);SaveNow(""outdoor.png"")")
+Check("another number of frames is refused", LEFT$(EVAL("note$"), 10), "Not saved:")
+Check("save as keeps the set", EVAL("BareName$()"), "outdoor_tiles")
+Run("home$ = old_home$;StartDoc(NewDoc(8, 8), """")")
+KILL set_png$
+KILL set_folder$ + "/outdoor.json"
+RMDIR set_folder$
+
 ' ---- the exported program ----
 DIM lf$ AS STRING = CHR$(10)
 FUNC Exported$()

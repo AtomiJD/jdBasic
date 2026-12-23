@@ -36,6 +36,7 @@ CONST MAX_UNDO = 60
 
 DIM on_web = OS.GETOS$() = "WEB"
 DIM home$ = IIF(on_web, "/home/user/", "")
+DIM given$ = IIF(on_web, "/bunnies/", "wasm/programs/bunnies/")   ' files of the game that can be opened too
 DIM tool_names = ["Pen", "Rect", "Fill", "Eraser", "Pick", "Hand", "Select", "Objects"]
 DIM tool_keys = ["P", "R", "F", "E", "I", "H", "S", "O"]
 DIM object_kinds = ["start", "coin", "enemy", "door", "text", "own"]
@@ -2529,7 +2530,7 @@ DIM mini_sign$ = ""
 DIM list_img = -1             ' the pictures of the list on the right
 DIM list_sign$ = ""
 DIM set_path$ = ""            ' where the PNG of the set lies
-DIM set_folders = IIF(on_web, ["/home/user/", "/tools/"], ["", "wasm/programs/tools/"])
+DIM set_folders = IIF(on_web, ["/home/user/", "/tools/", given$], ["", "wasm/programs/tools/", given$])
 
 ' The first folder that has this file, with the file's name behind it.
 FUNC FindFile$(name$)
@@ -3521,13 +3522,21 @@ FUNC IsMapFile(path$)
     ENDTRY
 ENDFUNC
 
+' The user's maps first, then those of the game without an own version.
 SUB ListMaps()
+    DIM folder$ = ""
     DIM f$ = ""
     names = []
-    FOR EACH f$ IN FILE.LIST(home$ + "*.json")
-        IF IsMapFile(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
-    NEXT f$
-    IF LEN(names) > 1 THEN names = SORT(names)
+    FOR EACH folder$ IN [home$, given$]
+        DIM found = []
+        FOR EACH f$ IN FILE.LIST(folder$ + "*.json")
+            IF FIND_IN_ARRAY(names, PATH.BASENAME$(f$)) < 0 ANDALSO IsMapFile(folder$ + PATH.BASENAME$(f$)) THEN PUSH(found, PATH.BASENAME$(f$))
+        NEXT f$
+        IF LEN(found) > 1 THEN found = SORT(found)
+        FOR EACH f$ IN found
+            PUSH(names, f$)
+        NEXT f$
+    NEXT folder$
     pick_file = 0
 ENDSUB
 
@@ -3551,7 +3560,7 @@ ENDSUB
 SUB OpenNow()
     CloseDialog
     TRY
-        DIM d = DocFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file])))
+        DIM d = DocFromData(JSON.PARSE(TXTREADER$(FindFile$(names[pick_file]))))
         note$ = "Opened " + names[pick_file]
         StartDoc(d, names[pick_file])
     CATCH

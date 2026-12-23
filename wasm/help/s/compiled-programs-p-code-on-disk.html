@@ -1,9 +1,16 @@
 <h3 id="compiled-programs-p-code-on-disk">Compiled programs: p-code on disk</h3>
 <ul>
-<li><strong><code>jdbasic --pcode prog.jdb</code></strong> writes <code>prog.jdpb</code> beside the source, with any
+<li><strong><code>jdbasic --pcode prog.jdb</code></strong> writes <code>prog.jdpb</code> beside the source (<code>--pcode -o file prog.jdb</code> names another), with any
 desktop build. <strong><code>RUN prog.jdpb</code></strong> on the board runs it without lexer, parser
 or compiler. A four kilobyte program on a Fruit Jam: 2.53 s from source,
 0.17 s as p-code.</li>
+<li><strong>IMPORT</strong> resolves at <code>--pcode</code> time as in a source run: the modules are
+compiled into the file, which then needs no module files where it runs. A
+module that cannot be found refuses <code>--pcode</code> with its name.</li>
+<li><strong>On the desktop</strong> <code>jdbasic prog.jdpb a b</code> gives the program its arguments
+in <code>OS.ARGS()</code> as a source run does (the first word is the <code>.jdpb</code> name), and
+<code>END n</code> ends the process with <code>n</code>. The file does not carry the program's
+<code>TYPE</code> names, so an <code>EXECUTE</code> or <code>EVAL</code> inside it does not know them.</li>
 <li><strong>Format</strong>: the file begins with <code>JDPB</code> and carries the format revision and
 the opcode count; a file from a different build is refused. The loader
 identifies the file by this header and ignores the extension.</li>
@@ -11,9 +18,16 @@ identifies the file by this header and ignores the extension.</li>
 each function, is checked at load before any of its code runs: each opcode
 must be known and its operands inside the code, every constant, name, local
 and <code>STATIC</code> index inside its table, every jump on an instruction of the same
-chunk, and the code must not run past its end. A file that fails is refused
-with <code>invalid p-code in &lt;chunk&gt;: ...</code> and exit code 1. The check does not
-follow the depth of the value stack.</li>
+chunk, and the code must not run past its end. The depth of the value stack
+is followed along every path, jumps, branches, <code>CATCH</code> targets and the exit
+of <code>FOR EACH</code> included: each instruction must find at least the values it
+takes, the argument count of a call and the item count of an array or map
+literal included, and none may leave more than 1048576 values on every path
+through it. Where paths meet, the smaller depth counts, since a <code>GOTO</code> out
+of a <code>SWITCH</code> leaves its value behind; a loop that leaves a value on the
+stack on every pass is not refused, the stack grows for it as it does for
+the source. A file that fails is refused with <code>invalid p-code in &lt;chunk&gt;:
+...</code> and exit code 1.</li>
 <li><strong>Transfer</strong>: <code>RECV prog.jdpb 12788</code> takes exactly that many raw bytes. The
 board answers every 256 stored bytes with <code>#</code> and the sender must wait for
 it: a flash erase stops reading for about 50 ms and the port buffers 64 bytes.

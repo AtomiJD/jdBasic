@@ -5,3 +5,4 @@
 <li><strong><code id="n-OUTPUT.CAPTURE_END$">OUTPUT.CAPTURE_END$() -&gt; string$</code></strong>: Stops the most recent capture and returns the buffered text. Errors if no capture is active.</li>
 <li><strong><code id="n-OUTPUT.CAPTURE_PEEK$">OUTPUT.CAPTURE_PEEK$() -&gt; string$</code></strong>: Returns the current buffer contents without stopping capture.</li>
 </ul>
+<p>A capture holds what <code>EXECUTE</code> and <code>EVAL</code> print while it is open, in the order it was printed among the program's own <code>PRINT</code>, on both backends; in a compiled program this is the VM that runs those strings. A capture begun inside an <code>EXECUTE</code> string (<code>EXECUTE(&quot;OUTPUT.CAPTURE_BEGIN&quot;)</code>) belongs to that VM: it holds what later strings print until <code>EVAL(&quot;OUTPUT.CAPTURE_END$()&quot;)</code>, and in a compiled program not what the program's own <code>PRINT</code> writes in between.</p>

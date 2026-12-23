@@ -3,6 +3,7 @@
 <p>Handler functions receive one argument: a <code>Map</code> containing details about the incoming request:</p>
 <ul>
 <li><code>path</code>, <code>method</code>, <code>body</code>, <code>params</code>: request path, method, body bytes, and parsed query parameters.</li>
+<li><code>body</code> holds the raw request body byte for byte for every content type. A <code>multipart/form-data</code> upload arrives unparsed, with its boundary lines and part headers; the boundary is in <code>req{&quot;headers&quot;}{&quot;content-type&quot;}</code>. A multipart request without a boundary, or whose body does not match its boundary, is answered with status 400 before the handler runs.</li>
 <li><code>headers</code>: a map of incoming request headers. <strong>Keys are normalised to lowercase</strong>, since HTTP header names are case-insensitive (RFC 7230). Look up <code>req{&quot;headers&quot;}{&quot;content-type&quot;}</code>, <code>req{&quot;headers&quot;}{&quot;mcp-session-id&quot;}</code>, etc.</li>
 </ul>
 <p>The <code>RETURN</code> value of the function is sent back to the client as the response.</p>
