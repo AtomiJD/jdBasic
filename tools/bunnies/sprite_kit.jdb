@@ -1,0 +1,509 @@
+' Drawing for the sprite generators of Three Bunnies. A figure is painted part
+' by part, each part a mask with its own outline and shading, onto four layers
+' as the sprite editor has them.
+'   IMPORT SPRITE_KIT
+'   SPRITE_KIT.CANVAS(48, 48)
+'   SPRITE_KIT.WIPE()
+'   DIM head = SPRITE_KIT.OVAL(23.5, 16, 11, 9)
+'   SPRITE_KIT.PAINT(0, head, "cream", 4)
+' A mask is a flat array of 0 and 1, x and y are pixel centres. Painting on a
+' layer clears the layers above it at the same place, so what is painted last
+' is seen, and lower layers stay whole below.
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT IMG
+EXPORT MODULE SPRITE_KIT
+
+DIM wide AS INTEGER = 0
+DIM high AS INTEGER = 0
+DIM gx AS ARRAY = []           ' column of each pixel, counted from the right while mirrored
+DIM gy AS ARRAY = []
+DIM plain_x AS ARRAY = []
+DIM plain_y AS ARRAY = []
+DIM turned AS BOOLEAN = FALSE
+DIM big AS DOUBLE = 1          ' how much larger masks are drawn, see SCALE
+DIM off_x AS DOUBLE = 0
+DIM off_y AS DOUBLE = 0
+' The part of the canvas a mask or a stroke of paint works on: its pixels, how
+' wide and high it is, and the columns, x and y of these pixels.
+DIM v_at AS ARRAY = []
+DIM v_wide AS INTEGER = 0
+DIM v_high AS INTEGER = 0
+DIM v_col AS ARRAY = []
+DIM vx AS ARRAY = []
+DIM vy AS ARRAY = []
+DIM sheets AS ARRAY = []       ' the four layers of the frame
+DIM shades AS ARRAY = [[0, 0, 0, 0]]
+DIM known AS MAP = {}          ' "ramp" -> number of its first tone
+
+' ---- canvas, frames, colours ----
+
+EXPORT SUB CANVAS(w, h)
+    DIM k AS INTEGER
+    wide = w
+    high = h
+    plain_x = ZEROS(w * h)
+    plain_y = ZEROS(w * h)
+    gy = ZEROS(w * h)
+    FOR k = 0 TO w * h - 1
+        plain_x[k] = k MOD w
+        gy[k] = INT(k / w)
+        plain_y[k] = gy[k]
+    NEXT k
+    turned = FALSE
+    gx = plain_x + 0
+    big = 1
+    off_x = 0
+    off_y = 0
+ENDSUB
+
+' Masks are drawn s times as large from now on: the place x, y comes to
+' s * x + ox, s * y + oy. Letters, dots and strokes stay as they are.
+EXPORT SUB SCALE(s, ox, oy)
+    DIM k AS INTEGER
+    big = s
+    off_x = ox
+    off_y = oy
+    turned = FALSE
+    gx = (plain_x - ox) / s
+    FOR k = 0 TO wide * high - 1
+        gy[k] = (INT(k / wide) - oy) / s
+    NEXT k
+ENDSUB
+
+EXPORT SUB WIPE()
+    sheets = [ZEROS(wide * high), ZEROS(wide * high), ZEROS(wide * high), ZEROS(wide * high)]
+ENDSUB
+
+' While on, everything is placed as seen in a mirror; the light stays.
+EXPORT SUB MIRROR(on_off)
+    turned = on_off
+    gx = IIF(turned, wide - 1 - plain_x, plain_x + 0)
+ENDSUB
+
+EXPORT FUNC LAYERS() AS ARRAY
+    RETURN [sheets[0] + 0, sheets[1] + 0, sheets[2] + 0, sheets[3] + 0]
+ENDFUNC
+
+EXPORT SUB NEWPALETTE()
+    shades = [[0, 0, 0, 0]]
+    known = {}
+ENDSUB
+
+EXPORT FUNC PALETTE() AS ARRAY
+    RETURN shades
+ENDFUNC
+
+' The palette number of a tone, 0 the darkest, 5 the lightest.
+EXPORT FUNC INK(ramp$, tone)
+    IF NOT MAP.EXISTS(known, ramp$) THEN
+        DIM six AS ARRAY = COLORS.RAMP(ramp$)
+        DIM k AS INTEGER
+        known{ramp$} = LEN(shades)
+        FOR k = 0 TO 5
+            PUSH(shades, six[k])
+        NEXT k
+    ENDIF
+    RETURN known{ramp$} + tone
+ENDFUNC
+
+' ---- the part that is worked on ----
+
+' Chooses the pixels from column c0 to c1 and row r0 to r1; FALSE when none of
+' them lies on the canvas.
+FUNC Choose(c0, r0, c1, r1) AS BOOLEAN
+    DIM left_c AS INTEGER = MAX([0, FLOOR(c0)])
+    DIM top_r AS INTEGER = MAX([0, FLOOR(r0)])
+    v_wide = MIN([wide - 1, CEIL(c1)]) - left_c + 1
+    v_high = MIN([high - 1, CEIL(r1)]) - top_r + 1
+    IF v_wide < 1 ORELSE v_high < 1 THEN RETURN FALSE
+    DIM n AS ARRAY = IOTA(v_wide * v_high, 0)
+    v_col = n MOD v_wide
+    v_at = (top_r + INT(n / v_wide)) * wide + left_c + v_col
+    RETURN TRUE
+ENDFUNC
+
+' The same for a box in the measures of a mask, with room at its sides.
+FUNC Around(x0, y0, x1, y1) AS BOOLEAN
+    DIM a AS DOUBLE = x0 * big + off_x
+    DIM b AS DOUBLE = x1 * big + off_x
+    IF turned THEN
+        a = wide - 1 - x1
+        b = wide - 1 - x0
+    ENDIF
+    IF NOT Choose(a - 4, y0 * big + off_y - 4, b + 4, y1 * big + off_y + 4) THEN RETURN FALSE
+    vx = gx[v_at]
+    vy = gy[v_at]
+    RETURN TRUE
+ENDFUNC
+
+' The box around the pixels of a mask, and as many pixels more at its sides.
+FUNC Hold(m AS ARRAY, more) AS BOOLEAN
+    DIM table AS ARRAY = RESHAPE(m, [high, wide])
+    DIM down AS ARRAY = SUM(table, 1)
+    DIM across AS ARRAY = SUM(table, 0)
+    IF LEN(down) <> high THEN
+        down = SUM(table, 0)
+        across = SUM(table, 1)
+    ENDIF
+    DIM c0 AS INTEGER = 0
+    DIM c1 AS INTEGER = wide - 1
+    DIM r0 AS INTEGER = 0
+    DIM r1 AS INTEGER = high - 1
+    DO WHILE r0 < high ANDALSO down[MIN([r0, high - 1])] = 0
+        r0 = r0 + 1
+    LOOP
+    IF r0 = high THEN RETURN FALSE
+    DO WHILE down[r1] = 0
+        r1 = r1 - 1
+    LOOP
+    DO WHILE across[c0] = 0
+        c0 = c0 + 1
+    LOOP
+    DO WHILE across[c1] = 0
+        c1 = c1 - 1
+    LOOP
+    RETURN Choose(c0 - more, r0 - more, c1 + more, r1 + more)
+ENDFUNC
+
+' SLID for an array of the chosen pixels.
+FUNC Near(m AS ARRAY, dx AS INTEGER, dy AS INTEGER) AS ARRAY
+    RETURN SHIFT(m, [dy * v_wide + dx], 0) * IIF(dx < 0, v_col < v_wide + dx, v_col >= dx)
+ENDFUNC
+
+' The whole canvas with the values of the chosen pixels in their place.
+FUNC Whole(part AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = ZEROS(wide * high)
+    out[v_at] = part
+    RETURN out
+ENDFUNC
+
+' ---- masks ----
+
+EXPORT FUNC OVAL(cx, cy, rx, ry) AS ARRAY
+    IF MIN([rx, ry]) <= 0 THEN RETURN ZEROS(wide * high)
+    IF NOT Around(cx - rx, cy - ry, cx + rx, cy + ry) THEN RETURN ZEROS(wide * high)
+    DIM u AS ARRAY = (vx - cx) / rx
+    DIM v AS ARRAY = (vy - cy) / ry
+    DIM out AS ARRAY = (u * u + v * v < 1) * 1
+    IF MIN([rx, ry]) * big >= 3 THEN out = Smooth(out)
+    RETURN Whole(out)
+ENDFUNC
+
+EXPORT FUNC BOX(x0, y0, x1, y1) AS ARRAY
+    DIM edge AS DOUBLE = IIF(big = 1, 0, 0.5)
+    RETURN (gx >= x0 - edge) * (gx <= x1 + edge) * (gy >= y0 - edge) * (gy <= y1 + edge)
+ENDFUNC
+
+' What lies above the line y = a + b * x.
+EXPORT FUNC ABOVE(a, b) AS ARRAY
+    RETURN (gy <= a + b * gx) * 1
+ENDFUNC
+
+' Rows of pixels from row y0 on: half[k] pixels to each side of the axis cx.
+EXPORT FUNC SPANS(cx, y0, half AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = ZEROS(wide * high)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(half) - 1
+        out = out + (gy >= y0 + k - 0.5) * (gy < y0 + k + 0.5) * (gx >= cx - half[k]) * (gx <= cx + half[k])
+    NEXT k
+    RETURN (out > 0) * 1
+ENDFUNC
+
+' Pixels in runs of one or two along a row (1, 0) or a column (0, 1).
+FUNC Bump(m AS ARRAY, dx AS INTEGER, dy AS INTEGER) AS ARRAY
+    DIM before AS ARRAY = Near(m, dx, dy)
+    DIM after AS ARRAY = Near(m, -dx, -dy)
+    DIM ends AS ARRAY = (1 - before) * (1 - Near(m, -2 * dx, -2 * dy)) + (1 - after) * (1 - Near(m, 2 * dx, 2 * dy)) + (1 - before) * (1 - after)
+    RETURN m * (ends > 0)
+ENDFUNC
+
+' The chosen part of a mask without bumps of one or two pixels at its sides.
+FUNC Smooth(m AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = m * (1 - Bump(m, 0, 1) * (1 - Near(m, 1, 0) * Near(m, -1, 0)))
+    RETURN out * (1 - Bump(out, 1, 0) * (1 - Near(out, 0, 1) * Near(out, 0, -1)))
+ENDFUNC
+
+' A bent limb along a curve through the pull of points [x, y, radius]: two
+' points make a straight one, three a curve, four an S.
+EXPORT FUNC LIMB(points AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = 28
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    DIM least AS ARRAY = points[0] + 0
+    DIM most AS ARRAY = points[0] + 0
+    DIM thick AS DOUBLE = 0
+    FOR k = 0 TO LEN(points) - 1
+        least = IIF(points[k] < least, points[k], least)
+        most = IIF(points[k] > most, points[k], most)
+        thick = MAX([thick, points[k][2]])
+    NEXT k
+    IF NOT Around(least[0] - thick, least[1] - thick, most[0] + thick, most[1] + thick) THEN RETURN ZEROS(wide * high)
+    DIM out AS ARRAY = ZEROS(LEN(vx))
+    FOR k = 0 TO n
+        DIM t AS DOUBLE = k / n
+        DIM xs AS ARRAY = []
+        FOR j = 0 TO LEN(points) - 1
+            PUSH(xs, points[j] + 0)
+        NEXT j
+        FOR r = LEN(points) - 1 TO 1 STEP -1
+            FOR j = 0 TO r - 1
+                xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+            NEXT j
+        NEXT r
+        DIM at AS ARRAY = xs[0]
+        out = out + ((vx - at[0]) * (vx - at[0]) + (vy - at[1]) * (vy - at[1]) < at[2] * at[2])
+    NEXT k
+    RETURN Whole(Smooth((out > 0) * 1))
+ENDFUNC
+
+' The inside of a closed outline of points [x, y]; round draws a smooth curve
+' through them, else the sides are straight.
+EXPORT FUNC SHAPE(points AS ARRAY, round_it AS BOOLEAN) AS ARRAY
+    DIM way AS ARRAY = []
+    DIM n AS INTEGER = LEN(points)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM b AS ARRAY = points[k]
+        PUSH(way, b)
+        IF round_it THEN
+            DIM a AS ARRAY = points[(k + n - 1) MOD n]
+            DIM c AS ARRAY = points[(k + 1) MOD n]
+            DIM d AS ARRAY = points[(k + 2) MOD n]
+            FOR j = 1 TO 5
+                DIM t AS DOUBLE = j / 6
+                PUSH(way, 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t))
+            NEXT j
+        ENDIF
+    NEXT k
+    DIM least AS ARRAY = way[0] + 0
+    DIM most AS ARRAY = way[0] + 0
+    n = LEN(way)
+    FOR k = 1 TO n - 1
+        least = IIF(way[k] < least, way[k], least)
+        most = IIF(way[k] > most, way[k], most)
+    NEXT k
+    IF NOT Around(least[0], least[1], most[0], most[1]) THEN RETURN ZEROS(wide * high)
+    DIM out AS ARRAY = ZEROS(LEN(vx))
+    FOR k = 0 TO n - 1
+        DIM p AS ARRAY = way[k]
+        DIM q AS ARRAY = way[(k + 1) MOD n]
+        IF p[1] <> q[1] THEN
+            out = out + ((vy >= MIN([p[1], q[1]])) * (vy < MAX([p[1], q[1]])) * (vx < p[0] + (vy - p[1]) * (q[0] - p[0]) / (q[1] - p[1])))
+        ENDIF
+    NEXT k
+    RETURN Whole((out MOD 2 = 1) * 1)
+ENDFUNC
+
+' Lines that run over a ball from pole to pole, n of them across the front:
+' the ribs of a knitted cap. turn moves them round.
+EXPORT FUNC RIBS(cx, cy, rx, ry, n, turn = 0) AS ARRAY
+    DIM out AS ARRAY = ZEROS(wide * high)
+    DIM strip AS ARRAY = ZEROS(wide * high) - 99
+    DIM k AS INTEGER
+    FOR k = 0 TO wide * high - 1
+        DIM v AS DOUBLE = (gy[k] - cy) / ry
+        IF v * v < 1 THEN
+            DIM u AS DOUBLE = (gx[k] - cx) / (rx * SQR(1 - v * v))
+            IF u * u < 1 THEN strip[k] = FLOOR((ATAN2(u, SQR(1 - u * u)) / 3.14159 + 0.5 + turn) * n)
+        ENDIF
+    NEXT k
+    FOR k = 1 TO wide * high - 1
+        IF strip[k] <> strip[k - 1] ANDALSO strip[k] > -99 ANDALSO strip[k - 1] > -99 THEN out[k] = 1
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Every n-th column.
+EXPORT FUNC EVERYX(n) AS ARRAY
+    RETURN (gx MOD n = 0) * 1
+ENDFUNC
+
+' Every fourth pixel along both ways, phase moves it: for seams.
+EXPORT FUNC CHECKER(phase) AS ARRAY
+    RETURN ((gx + gy + phase) MOD 4 = 0) * 1
+ENDFUNC
+
+' Every second pixel, like a chess board: things that fade.
+EXPORT FUNC DITHER(phase) AS ARRAY
+    RETURN ((gx + gy + phase) MOD 2 = 0) * 1
+ENDFUNC
+
+EXPORT FUNC BOTH(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN a * b
+ENDFUNC
+
+EXPORT FUNC EITHER(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN (a + b > 0) * 1
+ENDFUNC
+
+EXPORT FUNC WITHOUT(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN a * (1 - b)
+ENDFUNC
+
+' The mask moved over the screen; what leaves it is lost.
+EXPORT FUNC SLID(m AS ARRAY, dx, dy) AS ARRAY
+    RETURN SHIFT(m, [dy * wide + dx], 0) * IIF(dx < 0, plain_x < wide + dx, plain_x >= dx)
+ENDFUNC
+
+' The mask without its outermost pixels.
+EXPORT FUNC CORE(m AS ARRAY) AS ARRAY
+    RETURN m * SLID(m, 1, 0) * SLID(m, -1, 0) * SLID(m, 0, 1) * SLID(m, 0, -1)
+ENDFUNC
+
+' ---- painting ----
+
+' Puts one colour on the pixels of a mask.
+EXPORT SUB TINT(layer, m AS ARRAY, colour)
+    IF NOT Hold(m, 0) THEN EXITSUB
+    DIM part AS ARRAY = m[v_at]
+    PutPart(layer, part, part * colour)
+ENDSUB
+
+' Values px on the chosen pixels of a layer where part is 1; the layers above
+' are cleared there.
+SUB PutPart(layer, part AS ARRAY, px AS ARRAY)
+    DIM k AS INTEGER
+    FOR k = layer TO 3
+        DIM one AS ARRAY = sheets[k]
+        DIM kept AS ARRAY = one[v_at] * (1 - part)
+        IF k = layer THEN kept = kept + px
+        one[v_at] = kept
+        sheets[k] = one
+    NEXT k
+ENDSUB
+
+' A part with outline and light from the upper left. soft is the width of the
+' shaded side, 0 for a flat part; line the tone of the outline, -1 for none.
+' Answers the part without its outline, to clip details to.
+EXPORT FUNC PAINT(layer, whole_m AS ARRAY, ramp$, tone, soft = 2, outline = 0) AS ARRAY
+    DIM first AS INTEGER = INK(ramp$, 0)
+    IF NOT Hold(whole_m, 1) THEN RETURN whole_m
+    DIM m AS ARRAY = whole_m[v_at]
+    DIM inner AS ARRAY = m
+    IF outline >= 0 THEN inner = m * Near(m, 1, 0) * Near(m, -1, 0) * Near(m, 0, 1) * Near(m, 0, -1)
+    DIM level AS ARRAY = ZEROS(LEN(m)) + tone
+    IF soft > 0 THEN
+        level = level - (1 - Near(m, -soft, -soft))
+        IF soft > 2 THEN level = level - (1 - Near(m, -1, -2)) * (1 - Near(m, -2, -1))
+        DIM lit AS ARRAY = (1 - Near(m, 2, 2)) * Near(m, -soft - 1, -soft - 1)
+        level = level + lit
+    ENDIF
+    level = (level > 5) * 5 + (level <= 5) * level
+    level = (level < 1) + (level >= 1) * level
+    DIM px AS ARRAY = inner * (first + level)
+    IF outline >= 0 THEN px = px + (m - inner) * (first + outline)
+    PutPart(layer, m, px)
+    RETURN Whole(inner)
+ENDFUNC
+
+' One pixel or a row of them, clipped to nothing but the canvas.
+EXPORT SUB DOT(layer, x, y, colour, w = 1, h = 1)
+    DIM px AS ARRAY = IIF(turned, gx, plain_x)
+    TINT(layer, (px >= x) * (px <= x + w - 1) * (plain_y >= y) * (plain_y <= y + h - 1), colour)
+ENDSUB
+
+' A thin line between two pixels.
+EXPORT SUB STROKE(layer, x0, y0, x1, y1, colour)
+    DIM n AS INTEGER = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    DIM m AS ARRAY = ZEROS(wide * high)
+    DIM px AS ARRAY = IIF(turned, gx, plain_x)
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        m = m + (px = ROUND(x0 + (x1 - x0) * k / n)) * (plain_y = ROUND(y0 + (y1 - y0) * k / n))
+    NEXT k
+    TINT(layer, (m > 0) * 1, colour)
+ENDSUB
+
+' Rows of letters, "." is left alone. legend: letter -> palette number. With
+' plain the letters are not mirrored, only their place is.
+EXPORT SUB LETTERS(layer, x, y, rows AS ARRAY, legend AS MAP, plain = FALSE)
+    DIM r AS INTEGER
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    FOR r = 0 TO LEN(rows) - 1
+        DIM row$ AS STRING = rows[r]
+        FOR k = 0 TO LEN(row$) - 1
+            DIM letter$ AS STRING = MID$(row$, k, 1)
+            IF letter$ <> "." THEN
+                DIM px AS INTEGER = x + k
+                IF turned THEN px = IIF(plain, wide - 1 - x - LEN(row$) + 1 + k, wide - 1 - x - k)
+                IF px >= 0 ANDALSO px < wide ANDALSO y + r >= 0 ANDALSO y + r < high THEN
+                    sheets[layer][(y + r) * wide + px] = legend{letter$}
+                    FOR j = layer + 1 TO 3
+                        sheets[j][(y + r) * wide + px] = 0
+                    NEXT j
+                ENDIF
+            ENDIF
+        NEXT k
+    NEXT r
+ENDSUB
+
+' ---- pictures ----
+
+' The frame as it is seen: the upper layers cover the lower ones.
+EXPORT FUNC SEEN(four AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = four[3] + 0
+    DIM k AS INTEGER
+    FOR k = 2 TO 0 STEP -1
+        out = out + (out = 0) * four[k]
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Chunk$(kind$, body$)
+    DIM crc AS DOUBLE = CODEC.CRC32(kind$ + body$)
+    DIM upper AS DOUBLE = INT(crc / 65536)
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">ss", upper, crc - upper * 65536)
+ENDFUNC
+
+' Writes an array of rows of palette numbers as PNG, enlarged by a whole number.
+EXPORT SUB WRITEVIEW(path$, rows AS ARRAY, pal AS ARRAY, zoom)
+    DIM words AS ARRAY = []
+    DIM c AS ARRAY
+    DIM y AS INTEGER
+    FOR EACH c IN pal
+        PUSH(words, REPEAT$(JOIN(CHR$(c), ""), zoom))
+    NEXT c
+    DIM lines AS ARRAY = []
+    FOR y = 0 TO LEN(rows) - 1
+        DIM row AS ARRAY = rows[y]
+        PUSH(lines, REPEAT$(CHR$(0) + JOIN(words[row], ""), zoom))
+    NEXT y
+    DIM head$ = PACK$(">iibbbbb", LEN(rows[0]) * zoom, LEN(rows) * zoom, 8, 6, 0, 0, 0)
+    BINWRITER path$, CODEC.BASE64_DECODE$("iVBORw0KGgo=") + Chunk$("IHDR", head$) + Chunk$("IDAT", CODEC.DEFLATE$(JOIN(lines, ""), 6, "zlib")) + Chunk$("IEND", "")
+ENDSUB
+
+' The frames with a palette that holds only the colours they show.
+EXPORT FUNC TIGHT(frames AS ARRAY) AS MAP
+    DIM table AS ARRAY = ZEROS(LEN(shades))
+    DIM pal AS ARRAY = [[0, 0, 0, 0]]
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM k AS INTEGER
+    DIM c AS INTEGER
+    FOR f = 0 TO LEN(frames) - 1
+        FOR k = 0 TO LEN(frames[f]) - 1
+            FOR EACH c IN UNIQUE(frames[f][k])
+                table[c] = 1
+            NEXT c
+        NEXT k
+    NEXT f
+    FOR c = 1 TO LEN(shades) - 1
+        IF table[c] > 0 THEN
+            PUSH(pal, shades[c])
+            table[c] = LEN(pal) - 1
+        ENDIF
+    NEXT c
+    table[0] = 0
+    FOR f = 0 TO LEN(frames) - 1
+        DIM four AS ARRAY = []
+        FOR k = 0 TO LEN(frames[f]) - 1
+            PUSH(four, table[frames[f][k]])
+        NEXT k
+        PUSH(out, four)
+    NEXT f
+    RETURN {"frames": out, "palette": pal}
+ENDFUNC

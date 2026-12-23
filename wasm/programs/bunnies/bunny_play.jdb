@@ -115,6 +115,7 @@ ENDSUB
 
 FUNC FaceSheet$(who$)
     IF who$ = "" THEN RETURN ""
+    who$ = BUNNY_WORLD.LOOKOF$(who$)
     RETURN IIF(BUNNY_CORE.THERE("face_" + who$ + ".png"), "face_" + who$, "")
 ENDFUNC
 
@@ -167,6 +168,7 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
         letters = -JOIN(page, "")
         DO
             BEGINFRAME
+            BUNNY_WORLD.SPEAKER$ = IIF(shown < all_letters, who$, "")
             shown = MIN([all_letters, shown + BUNNY_CORE.SPENT * IIF(BUNNY_CORE.HELD("run"), 140, 48)])
             IF INT(shown) >= voiced + 2 ANDALSO shown < all_letters THEN
                 voiced = INT(shown)
@@ -183,6 +185,7 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
         BUNNY_SOUND.SFX("page", 0.5, 0.4)
         IF Over() THEN EXITFOR
     NEXT page
+    BUNNY_WORLD.SPEAKER$ = ""
     BUNNY_SOUND.DUCK(FALSE)
 ENDSUB
 
@@ -423,6 +426,7 @@ ENDSUB
 SUB PlayAct(a, clip$)
     DIM was$ = a{"sheet"}
     DIM sheet$ = REPLACE$(was$, "_walk", "_act")
+    IF NOT MAP.EXISTS(BUNNY_CORE.SHEET(sheet$){"clips"}, clip$) THEN EXITSUB
     IF NOT BUNNY_CORE.THERE(sheet$ + ".png") THEN sheet$ = was$
     a{"sheet"} = sheet$
     a{"clip"} = clip$

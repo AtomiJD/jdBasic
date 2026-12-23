@@ -1,4 +1,5 @@
 {"start_map":"map_rooms",
+"looks":{"mayor":[["flag.vale_saved","mayor_blue"]]},
 "maps":{
 "map_vale":{"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","weather":["petals","clouds","fireflies"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},

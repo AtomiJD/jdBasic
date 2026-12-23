@@ -1,0 +1,1195 @@
+' Draws the villagers of Three Bunnies and the portraits that belong to them.
+'   jdBasic tools/bunnies/gen_sprites_people.jdb look <ids> <view> [zoom] [per row]
+'       tmp/bunnies/spr_look.png; view is stand, face or a clip
+'   jdBasic tools/bunnies/gen_sprites_people.jdb make <id> [folder]
+' Run from the root of the worktree. One rig walks for all of them, a table
+' says what they wear, and each has a head of its own. The head is made of
+' masks only, so the portrait is the same head drawn twice as large.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 43
+CONST MID = 23.5
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+' half: the half width of the trunk in each row from row top on. foot: how far
+' the feet stand from the middle. up: how far the head lies above that of the
+' heroines, down when negative.
+DIM looks AS MAP = { _
+"mayor": {"fur": ["dirt", 4], "trunk": ["red", 2], "sleeve": ["red", 2], "leg": ["ash", 1], "shoe": ["wood", 1], "hand": ["dirt", 4], "top": 27, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 11.5, 11.5, 11.5, 10.5, 10.5], "foot": 5, "line": ["dirt", 0], "scale": 1.72, "low": 0}, _
+"mayor_blue": {"fur": ["dirt", 4], "trunk": ["red", 2], "sleeve": ["red", 2], "leg": ["ash", 1], "shoe": ["wood", 1], "hand": ["dirt", 4], "top": 27, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 11.5, 11.5, 11.5, 10.5, 10.5], "foot": 5, "line": ["dirt", 0], "scale": 1.72, "low": 0}, _
+"keeper": {"fur": ["ash", 2], "trunk": ["mustard", 3], "sleeve": ["mustard", 3], "leg": ["ash", 1], "shoe": ["wood", 2], "hand": ["ash", 1], "top": 25, "half": [6.5, 8.5, 9.5, 9.5, 10.5, 10.5, 10.5, 11.5, 11.5, 11.5, 12.5, 12.5, 12.5], "foot": 5, "line": ["ash", 0], "scale": 2, "low": 2}, _
+"baker": {"fur": ["night", 4], "trunk": ["ash", 5], "sleeve": ["ash", 5], "leg": ["blue", 2], "shoe": ["wood", 2], "hand": ["pink", 4], "top": 27, "half": [6.5, 8.5, 9.5, 10.5, 11.5, 11.5, 11.5, 11.5, 11.5, 10.5], "foot": 5, "line": ["night", 0], "scale": 1.8, "low": 0}, _
+"miller": {"fur": ["plaster", 4], "trunk": ["blue", 3], "sleeve": ["blue", 3], "leg": ["plaster", 3], "shoe": ["wood", 1], "hand": ["plaster", 4], "top": 22, "half": [4.5, 5.5, 6.5, 6.5, 6.5, 6.5, 6.5, 6.5, 7.5, 7.5, 8.5, 8.5, 9.5, 9.5, 9.5, 10.5, 10.5], "foot": 4, "line": ["plaster", 0], "scale": 2, "low": 6}, _
+"granny": {"fur": ["cream", 3], "trunk": ["violet", 3], "sleeve": ["violet", 3], "leg": ["cream", 3], "shoe": ["wood", 2], "hand": ["cream", 3], "top": 28, "half": [6.5, 8.5, 9.5, 9.5, 10.5, 10.5, 10.5, 11.5, 11.5, 11.5, 11.5], "foot": 4, "line": ["cream", 0], "scale": 1.9, "low": -4}, _
+"kid": {"fur": ["ash", 5], "trunk": ["ash", 5], "sleeve": ["ash", 5], "leg": ["blue", 3], "shoe": ["red", 3], "hand": ["ash", 5], "top": 31, "half": [5.5, 6.5, 7.5, 7.5, 7.5, 7.5, 7.5], "foot": 4, "line": ["ash", 0], "scale": 1.85, "low": -1}, _
+"farmer": {"fur": ["ash", 1], "trunk": ["red", 3], "sleeve": ["red", 3], "leg": ["teal", 2], "shoe": ["wood", 1], "hand": ["ash", 1], "top": 26, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5, 9.5], "foot": 5, "line": ["night", 0], "scale": 1.9, "low": -1}, _
+"cat_lady": {"fur": ["pumpkin", 3], "trunk": ["blossom", 2], "sleeve": ["teal", 3], "leg": ["wood", 1], "shoe": ["wood", 1], "hand": ["wood", 1], "top": 25, "half": [5.5, 6.5, 6.5, 6.5, 6.5, 7.5, 7.5, 8.5, 8.5, 9.5, 9.5, 10.5, 10.5, 10.5], "foot": 4, "line": ["pumpkin", 0], "scale": 2, "low": 2}}
+
+DIM who$ AS STRING = ""
+DIM w AS MAP = {}
+DIM p AS MAP = {}               ' the pose
+DIM large AS BOOLEAN = FALSE    ' a portrait
+DIM wheel_inks AS ARRAY = ["red", "gold", "teal", "blue"]
+DIM mood$ AS STRING = "neutral"
+DIM ox AS DOUBLE = 0
+DIM oy AS DOUBLE = 0
+DIM s AS DOUBLE = 1
+
+' A part in the ramp of ink [ramp, tone]; shading is wider in a portrait.
+SUB Part(layer, m, ink, soft = 2, less = 0)
+    SPR.ADD(layer, m, ink[0], ink[1] - less, IIF(large, soft * 2, soft))
+ENDSUB
+
+' Pixel places of the portrait for places of the figure.
+FUNC PX(x) AS INTEGER
+    RETURN ROUND(ox + s * x)
+ENDFUNC
+FUNC PY(y) AS INTEGER
+    RETURN ROUND(oy + s * y)
+ENDFUNC
+
+FUNC Rest() AS MAP
+    RETURN {"bob": 0, "head": 0, "ha": NONE, "hb": NONE, "fa": [0, 0, 0], "fb": [0, 0, 0], "eyes": "open", "mouth": "shut", "sway": 0, "work": -1, "side_a": 0, "side_b": 0}
+ENDFUNC
+
+' ---- features of the faces ----
+
+' An eye with its middle at x, y. inner is the side of the nose, 1 or -1.
+SUB Eye(x, y, inner, small = FALSE)
+    DIM dark$ AS STRING = w{"line"}[0]
+    IF NOT large THEN
+        IF p{"eyes"} = "open" THEN
+            SPR.ART(FACE, x - 1, y - 1, IIF(small, [".k.", "wkk", "kkk"], ["wkk", "kkk", "kkk", ".n."]))
+        ELSE
+            SPR.ART(FACE, x - 1, y + 1, ["k.k", ".k."])
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM X1 AS INTEGER = PX(x)
+    DIM Y1 AS INTEGER = PY(y)
+    SWITCH mood$
+        CASE "happy"
+            SPR.ART(FACE, X1 - 3, Y1 - 1, IIF(who$ = "keeper", [".zzzzz.", "zzz.zzz", "zz...zz", "z.....z"], [".kkkkk.", "kkk.kkk", "kk...kk", "k.....k"]))
+        CASE "angry"
+            SPR.ART(FACE, X1 - 2, Y1 - 2, ["kkkkk", "wwkkk", "wwkkk", "kkkkk", "knnwk", ".nnn."])
+            SPR.RAY(FACE, X1 - inner * 4, Y1 - 6, X1 + inner * 3, Y1 - 3, dark$, 0)
+            SPR.RAY(FACE, X1 - inner * 4, Y1 - 5, X1 + inner * 3, Y1 - 2, dark$, 0)
+        CASE "sad"
+            SPR.ART(FACE, X1 - 2, Y1 - 2, [".kkk.", "wwkkk", "wwkkk", "kkkww", "kwwwk", ".ccc."])
+            SPR.RAY(FACE, X1 - inner * 4, Y1 - 4, X1 + inner * 2, Y1 - 7, dark$, 0)
+            SPR.RAY(FACE, X1 - inner * 4, Y1 - 3, X1 + inner * 1, Y1 - 6, dark$, 0)
+        DEFAULT
+            SPR.ART(FACE, X1 - 2, Y1 - 3, [".kkk.", "kkkkk", "wwkkk", "wwkkk", "kkkkk", "knnwk", ".nnn."])
+            SPR.RAY(FACE, X1 - 2, Y1 - 6, X1 + 2, Y1 - 6, dark$, 1)
+    ENDSWITCH
+ENDSUB
+
+' The mouth below a nose at x, y.
+SUB Mouth(x, y, wide = 2)
+    DIM ink$ AS STRING = w{"line"}[0]
+    IF NOT large THEN
+        IF p{"mouth"} = "open" THEN
+            SPR.ART(FACE, x - 1.5, y, ["0NN0", ".rr."], ink$)
+        ELSE
+            SPR.ART(FACE, x - 1.5 - IIF(wide > 2, 1, 0), y, IIF(wide > 2, ["1....1", ".1111."], ["1..1", ".11."]), ink$)
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM X1 AS INTEGER = PX(x)
+    DIM Y1 AS INTEGER = PY(y)
+    SWITCH mood$
+        CASE "happy"
+            SPR.ART(FACE, X1 - 6, Y1, ["0.....00....0", ".0000NNNN000.", "...NwwwwwN...", "...NRRRRRN...", "....NqqqN....", ".....NNN....."], ink$)
+        CASE "angry"
+            SPR.ART(FACE, X1 - 4, Y1, ["..00000..", ".0wNwNw0.", "00NNNNN00", "0.......0"], ink$)
+        CASE "sad"
+            SPR.ART(FACE, X1 - 4, Y1 + 1, ["...000...", ".00...00.", "0.......0"], ink$)
+        DEFAULT
+            SPR.ART(FACE, X1 - 5, Y1, ["0....0....0", ".0000.0000."], ink$)
+    ENDSWITCH
+ENDSUB
+
+SUB Cheek(x, y, ramp$, tone)
+    IF NOT large THEN
+        SPR.FLAT(FACE, SPR.BX(x - 1, y, x + 1, y + 1), ramp$, tone)
+    ELSE
+        SPR.FLAT(FACE, SPR.OV(x, y + 0.5, 2, 1.3), ramp$, tone)
+        IF mood$ = "happy" THEN SPR.ART(FACE, PX(x) - 2, PY(y), ["5..5.", ".5..5"], ramp$)
+    ENDIF
+ENDSUB
+
+' ---- the eight heads; h is the offset of the head, v front, side or back ----
+
+SUB HeadMayor(v$, h, hat$)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM cx AS DOUBLE = IIF(v$ = "side", 23, MID)
+    ' long ears, one of them bent
+    DIM ears AS ARRAY = [[[cx - 6, 15 + h, 2.6], [cx - 9.5, 8 + h, 3.4], [cx - 11, 3.4 + h - p{"sway"}, 2.4]], [[cx + 6, 15 + h, 2.6], [cx + 9, 0.5 + h, 3.8], [cx + 15.5, 9 + h + p{"sway"}, 2.6]]]
+    IF v$ = "side" THEN ears = [[[23, 13 + h, 2.4], [20, 4 + h, 3.2], [23, 3 + h, 2]], [[17, 15 + h, 2.6], [8, 3 + h, 3.8], [5.5, 14 + h + p{"sway"}, 2.6]]]
+    DIM e AS ARRAY
+    DIM j AS INTEGER = 0
+    FOR EACH e IN ears
+        Part(BODY, SPR.LI(e), fur, 2, IIF(v$ = "side" AND j = 0, 1, 0))
+        IF v$ <> "back" ANDALSO (v$ = "front" ORELSE j = 1) THEN SPR.OVER(BODY, SPR.LI([[e[0][0], e[0][1], 1], [e[1][0], e[1][1] + 0.8, 1.7], [e[2][0], e[2][1], 0.8]]), "blossom", 3)
+        SPR.OVER(BODY, SPR.OV(e[2][0], e[2][1], 2.6, 2.4), "wood", 1)
+        j = j + 1
+    NEXT e
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, 18.5 + h, 10, 8.4), SPR.OV(cx, 20.5 + h, 10.9, 6.4)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(23.5, 18.5 + h, 10, 8.4), SPR.OV(30, 21 + h, 5.6, 4.6)])
+    Part(BODY, skull, fur, 2)
+    IF v$ = "front" THEN
+        Eye(18, 18 + h, 1)
+        Eye(29, 18 + h, -1)
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.OV(18, 14.6 + h, 3.4, 1.3), SPR.OV(29, 14.6 + h, 3.4, 1.3)]), "snow", 5)
+        Part(FACE, SPR.RO([[13.4, 20 + h], [16, 23 + h], [20, 22 + h], [MID, 23.4 + h], [27, 22 + h], [31, 23 + h], [33.6, 20 + h], [32.6, 27 + h], [28, 31.6 + h], [MID, 34.4 + h], [19, 31.6 + h], [14.4, 27 + h]]), ["ash", 5], 2)
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[19.6, 25 + h, 0.6], [20.4, 29 + h, 0.6]]), SPR.LI([[27.4, 25 + h, 0.6], [26.6, 30 + h, 0.6]]), SPR.LI([[MID, 28 + h, 0.6], [MID, 32 + h, 0.6]])]), "ash", 3)
+        Mouth(MID, 24.6 + h)
+        Part(FACE, SPR.ANYOF([SPR.LI([[MID, 22.8 + h, 1.7], [19, 23 + h, 1.9], [16, 25.4 + h, 0.9]]), SPR.LI([[MID, 22.8 + h, 1.7], [28, 23 + h, 1.9], [31, 25.4 + h, 0.9]])]), ["ash", 5], 1)
+        Part(FACE, SPR.OV(MID, 21 + h, 2, 1.6), ["pink", 3], 1)
+        ' the monocle with its chain
+        DIM ring AS ARRAY = SPR.OV(29, 18.6 + h, 4, 4)
+        SPR.FLAT(FACE, ring - SPRITE_KIT.CORE(ring), "gold", 3)
+        SPR.FLAT(FACE, SPR.LI([[33, 20 + h, 0.55], [35, 25 + h, 0.55], [33, 31 + h, 0.55]]), "gold", 2)
+    ELSEIF v$ = "side" THEN
+        Eye(29, 18 + h, 1)
+        SPR.FLAT(FACE, SPR.OV(29, 14.6 + h, 3, 1.3), "snow", 5)
+        Part(FACE, SPR.RO([[19, 20 + h], [24, 23 + h], [30, 22.6 + h], [35, 23.6 + h], [34, 29 + h], [29.6, 33.6 + h], [24, 30.6 + h], [20, 26 + h]]), ["ash", 5], 2)
+        Part(FACE, SPR.LI([[34.6, 23 + h, 1.7], [30, 23 + h, 1.9], [26, 25.4 + h, 0.9]]), ["ash", 5], 1)
+        Part(FACE, SPR.OV(35, 20.4 + h, 1.9, 1.6), ["pink", 3], 1)
+    ENDIF
+    ' the top hat
+    DIM hx AS DOUBLE = cx - IIF(v$ = "side", 0.5, 0)
+    Part(CLOTHES, SPR.SH([[hx - 7, 12 + h], [hx - 7.6, 2.4 + h], [hx + 7.6, 2.4 + h], [hx + 7, 12 + h]]), [hat$, 2], 3)
+    SPR.OVER(CLOTHES, SPR.BX(hx - 9, 8 + h, hx + 9, 10 + h), IIF(hat$ = "ash", "ash", "gold"), IIF(hat$ = "ash", 0, 2))
+    SPR.OVER(CLOTHES, SPR.BX(hx - 9, 8 + h, hx + 9, 8 + h), IIF(hat$ = "ash", "ash", "gold"), IIF(hat$ = "ash", 1, 4))
+    Part(CLOTHES, SPR.OV(hx, 12.6 + h, 11.6, 2.3), [hat$, 3], 1)
+    IF v$ = "front" THEN Part(CLOTHES, SPR.LI([[hx + 5.4, 9 + h, 1.2], [hx + 7.4, 4 + h, 1.5], [hx + 6, 1.8 + h, 1]]), [IIF(hat$ = "ash", "ash", "red"), 3], 1)
+ENDSUB
+
+SUB HeadKeeper(v$, h)
+    DIM cx AS DOUBLE = IIF(v$ = "side", 23, MID)
+    DIM j AS INTEGER
+    ' round ears with white rims
+    FOR j = IIF(v$ = "side", 0, -1) TO IIF(v$ = "side", 0, 1) STEP 2
+        DIM ex AS DOUBLE = IIF(v$ = "side", 16.5, MID + j * 10)
+        Part(BODY, SPR.OV(ex, 9.6 + h, 3.6, 3.6), ["ash", 5], 1)
+        SPR.OVER(BODY, SPR.OV(ex + j * -0.4, 10.4 + h, 2, 2), IIF(v$ = "back", "ash", "night"), 1)
+    NEXT j
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(MID, 15.5 + h, 11, 9.6), SPR.OV(MID, 18.6 + h, 11.8, 7)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(23, 15.5 + h, 10.4, 9.6), SPR.LI([[28, 18 + h, 6], [36, 21 + h, 3]])])
+    Part(BODY, skull, IIF(v$ = "back", ["ash", 2], ["ash", 5]), 2)
+    IF v$ = "front" THEN
+        ' the two dark stripes over the eyes
+        FOR j = -1 TO 1 STEP 2
+            DIM stripe AS ARRAY = SPR.RO([[MID + j * 4, 4 + h], [MID + j * 9.4, 7 + h], [MID + j * 10, 15 + h], [MID + j * 8.4, 21 + h], [MID + j * 5, 21.4 + h], [MID + j * 3, 15 + h]])
+            SPR.OVER(FACE, stripe, "night", 3)
+            SPR.OVER(FACE, stripe * SPRITE_KIT.BOTH(stripe, 1 - SPR.MOVED(stripe, 1, 1)), "night", 4)
+            Eye(MID + j * 6.5, 16 + h, -j, TRUE)
+            IF NOT large ANDALSO p{"eyes"} = "open" THEN SPR.ART(FACE, MID + j * 6.5 - 1, 14 + h, ["zzz", "wkz", "kkz", "kkz"])
+            Cheek(MID + j * 10, 20 + h, "pink", 4)
+        NEXT j
+        Part(FACE, SPR.OV(MID, 20 + h, 2.6, 1.9), ["night", 1], 1)
+        SPR.DOT(FACE, IIF(large, PX(22.6), 23), IIF(large, PY(19.4 + h), 19 + h), "ash", 5)
+        Mouth(MID, 22 + h, 3)
+    ELSEIF v$ = "side" THEN
+        SPR.OVER(FACE, SPR.LI([[15, 11 + h, 2.6], [26, 13 + h, 3.6], [34, 18.6 + h, 1.4]]), "night", 3)
+        SPR.ART(FACE, 28, 14 + h, IIF(p{"eyes"} = "open", ["zz.", "kwz", "kkz", ".z."], ["...", "zzz"]))
+        Part(FACE, SPR.OV(37.4, 19.6 + h, 1.9, 1.7), ["night", 1], 1)
+        SPR.ART(FACE, 32, 23 + h, ["..a", "aa."])
+    ENDIF
+    ' a bun with a pencil in it, and the green band of the hair
+    Part(BODY, SPR.OV(cx - IIF(v$ = "side", 5, 0), 5.6 + h, 5.2, 4.2), ["ash", 2], 2)
+    SPR.OVER(BODY, SPR.LI([[cx - 4, 3 + h, 0.6], [cx, 5.4 + h, 0.6], [cx + 3, 3 + h, 0.6]]), "ash", 1)
+    SPR.FLAT(GEAR, SPR.LI([[cx - 9, 6.4 + h, 0.9], [cx + 6, 1.6 + h, 0.9]]), "mustard", 3)
+    SPR.FLAT(GEAR, SPR.LI([[cx + 6, 1.7 + h, 0.9], [cx + 6.6, 1.5 + h, 0.9]]), "pink", 3)
+    SPR.FLAT(GEAR, SPR.OV(cx - 9.4, 6.5 + h, 1.1, 1.1), "wood", 0)
+    DIM ribbon AS ARRAY = SPR.OV(cx, 15.5 + h, 11, 9.8) * (1 - SPR.OV(cx, 19 + h, 14, 11.4)) * SPR.BX(0, 4 + h, 47, 12 + h)
+    Part(CLOTHES, ribbon, ["grass", 3], 1)
+    IF v$ = "front" THEN
+        ' pearls at the ears
+        FOR j = -1 TO 1 STEP 2
+            SPR.FLAT(FACE, SPR.OV(MID + j * 12.5, 21.5 + h, 1.4, 1.4), "snow", 2)
+            SPR.FLAT(FACE, SPR.OV(MID + j * 12.5 - 0.4, 21 + h, 0.8, 0.8), "snow", 5)
+        NEXT j
+    ENDIF
+ENDSUB
+
+SUB HeadBaker(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM cx AS DOUBLE = IIF(v$ = "side", 22.5, MID)
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(MID, 19 + h, 10.6, 9), SPR.OV(MID, 21 + h, 11.4, 6.6)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(22.5, 19 + h, 10.2, 9), SPR.LI([[26, 21.5 + h, 5.6], [34, 23 + h, 3.4]])])
+    Part(BODY, skull, fur, 3)
+    IF v$ = "front" THEN
+        ' small round spectacles he hardly sees through
+        FOR j = -1 TO 1 STEP 2
+            DIM lens AS ARRAY = SPR.OV(MID + j * 6, 17.6 + h, 3.6, 3.6)
+            SPR.FLAT(FACE, lens, "blue", 4)
+            SPR.FLAT(FACE, lens - SPRITE_KIT.CORE(lens), "gold", 2)
+            IF large THEN
+                Eye(MID + j * 6, 17.8 + h, -j)
+            ELSE
+                SPR.ART(FACE, MID + j * 6 - 0.5, 17 + h, IIF(p{"eyes"} = "open", ["wk", "kk"], ["..", "kk"]))
+            ENDIF
+        NEXT j
+        SPR.FLAT(FACE, SPR.BX(MID - 2, 17 + h, MID + 2, 17 + h), "gold", 2)
+        ' the muzzle and the great pink nose
+        SPR.FLAT(FACE, SPR.OV(MID, 23.4 + h, 5.6, 3.7), "night", 5)
+        SPR.FLAT(FACE, SPR.OV(MID, 24.4 + h, 5.6, 3.7) * (1 - SPR.OV(MID, 23.4 + h, 5.6, 3.7)), "night", 2)
+        Mouth(MID, 25 + h)
+        Part(FACE, SPR.OV(MID, 21.6 + h, 3.6, 2.6), ["pink", 3], 2)
+        SPR.FLAT(FACE, SPR.OV(MID - 1.2, 20.7 + h, 1, 0.7), "pink", 5)
+        ' flour on one cheek
+        SPR.FLAT(FACE, SPR.OV(MID + 9, 21.4 + h, 1.6, 1.3), "snow", 4)
+        SPR.FLAT(FACE, SPR.OV(MID - 9, 14.8 + h, 1.1, 0.9), "snow", 3)
+    ELSEIF v$ = "side" THEN
+        DIM glass AS ARRAY = SPR.OV(27, 18 + h, 3.6, 3.6)
+        SPR.FLAT(FACE, glass, "blue", 4)
+        SPR.FLAT(FACE, glass - SPRITE_KIT.CORE(glass), "gold", 2)
+        SPR.FLAT(FACE, SPR.BX(17, 17 + h, 23, 17 + h), "gold", 1)
+        SPR.ART(FACE, 27, 17 + h, ["wk", "kk"])
+        Part(FACE, SPR.OV(36.4, 21.6 + h, 2.9, 2.7), ["pink", 3], 1)
+        SPR.ART(FACE, 31, 26 + h, ["..5", "55."], "night")
+    ENDIF
+    ' the hat: a white band and a cloud above it
+    DIM lean AS DOUBLE = p{"sway"}
+    Part(CLOTHES, SPR.ANYOF([SPR.OV(cx - 6 + lean, 6 + h, 4.8, 4.4), SPR.OV(cx + 6 + lean, 6.4 + h, 4.8, 4.2), SPR.OV(cx + 0.5 + lean, 5.6 + h, 5.6, 4.2), SPR.BX(cx - 7, 5 + h, cx + 7, 10 + h)]), ["ash", 5], 2)
+    SPR.OVER(CLOTHES, SPR.LI([[cx - 3 + lean, 4 + h, 0.6], [cx - 3, 9 + h, 0.6]]), "snow", 2)
+    SPR.OVER(CLOTHES, SPR.LI([[cx + 3 + lean, 4 + h, 0.6], [cx + 3, 9 + h, 0.6]]), "snow", 2)
+    Part(CLOTHES, SPR.ANYOF([SPR.BX(cx - 8.5, 9.5 + h, cx + 8.5, 12 + h), SPR.OV(cx, 12 + h, 9, 1.8)]), ["ash", 5], 1)
+ENDSUB
+
+SUB HeadMiller(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 13 + h
+    ' horns that curve back, with rings
+    FOR j = -1 TO 1 STEP 2
+        DIM horn AS ARRAY = SPR.LI([[MID + j * 4, y - 6, 2.6], [MID + j * 6, y - 13, 2.5], [MID + j * 12, y - 10.5, 1.4]])
+        IF v$ = "side" THEN horn = SPR.LI([[24 + j, y - 6, 2.6], [20 + j * 2, y - 14.6, 2.5], [11 + j * 2, y - 8, 1.3]])
+        Part(BODY, horn, ["mustard", 4], 1, IIF(v$ = "side" AND j = 1, 1, 0))
+        SPR.OVER(BODY, SPR.ANYOF([SPR.BX(0, y - 8, 47, y - 8), SPR.BX(0, y - 10, 47, y - 10)]), "mustard", 2)
+        ' ears that hang out to the sides
+        IF v$ <> "side" THEN
+            Part(BODY, SPR.LI([[MID + j * 7, y - 1, 2], [MID + j * 12, y - 1, 3], [MID + j * 15.4, y + 3 - p{"sway"}, 1.6]]), fur, 2)
+            IF v$ = "front" THEN SPR.OVER(BODY, SPR.LI([[MID + j * 8, y, 0.8], [MID + j * 12, y, 1.4], [MID + j * 14.6, y + 2.6 - p{"sway"}, 0.7]]), "pink", 3)
+        ENDIF
+    NEXT j
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(MID, y, 9, 8), SPR.OV(MID, y + 5, 6.6, 6)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(23, y, 8.6, 8), SPR.LI([[25, y + 1, 6], [33.6, y + 5, 3.8]])])
+    IF v$ = "back" THEN skull = SPR.OV(MID, y + 1, 9, 8.6)
+    ' the beard lies behind the chin
+    IF v$ = "front" THEN Part(BODY, SPR.LI([[MID, y + 9, 2.6], [MID + 0.6, y + 14, 1.2]]), ["ash", 5], 1)
+    IF v$ = "side" THEN Part(BODY, SPR.LI([[32, y + 8, 2.2], [31, y + 13, 1]]), ["ash", 5], 1)
+    Part(BODY, skull, fur, 2)
+    IF v$ = "front" THEN
+        Eye(18, y, 1)
+        Eye(29, y, -1)
+        SPR.FLAT(FACE, SPR.OV(MID, y + 6.4, 4.4, 3.4), "plaster", 5)
+        SPR.ART(FACE, IIF(large, PX(MID) - 3, 22), IIF(large, PY(y + 4.4), y + 4), IIF(large, ["K....K", ".KppK.", "..DD.."], ["D..D", ".DD."]))
+        Mouth(MID, y + 7)
+        Cheek(MID - 7, y + 4, "pink", 4)
+        Cheek(MID + 7, y + 4, "pink", 4)
+    ELSEIF v$ = "side" THEN
+        Eye(27, y, 1)
+        SPR.ART(FACE, 35, y + 3, ["D.", ".D"])
+        SPR.ART(FACE, 32, y + 7, ["..1.", "11.."], "plaster")
+        Part(BODY, SPR.LI([[20, y - 2, 2], [14, y, 3], [12, y + 5 - p{"sway"}, 1.6]]), fur, 2)
+        SPR.OVER(BODY, SPR.LI([[19, y - 1, 0.8], [14.6, y + 1, 1.4], [13, y + 4, 0.7]]), "pink", 3)
+    ENDIF
+    ' the red kerchief between the horns, white dots on it
+    DIM cx AS DOUBLE = IIF(v$ = "side", 22.5, MID)
+    DIM cloth AS ARRAY = SPR.OV(cx, y, 9.6, 8.8) * (1 - SPR.OV(cx + IIF(v$ = "side", 4, 0), y + IIF(v$ = "back", 14, 7), 13, 11.4))
+    Part(CLOTHES, cloth, ["red", 3], 2)
+    FOR j = -2 TO 2 STEP 2
+        SPR.OVER(CLOTHES, SPR.OV(cx + j * 2, y - 6 + ABS(j) * 0.7, 0.8, 0.8), "snow", 5)
+    NEXT j
+    IF v$ = "back" THEN Part(CLOTHES, SPR.SH([[MID - 6, y + 2], [MID + 6, y + 2], [MID, y + 9]]), ["red", 3], 1)
+ENDSUB
+
+SUB HeadGranny(v$, h)
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM y AS DOUBLE = 20 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 20, MID)
+    ' spines in three rows, each a dark fan with light tips
+    FOR k = 0 TO 2
+        DIM fan AS ARRAY = []
+        DIM r1 AS DOUBLE = 17 - k * 2.6
+        FOR j = 0 TO 12
+            DIM a AS DOUBLE = 3.14159 * (0.96 + j * 1.08 / 12)
+            IF v$ = "side" THEN a = 3.14159 * (0.72 + j * 0.95 / 12)
+            PUSH(fan, [cx + COS(a) * (r1 - 3.6), y + 1 + SIN(a) * (r1 - 3.6)])
+            IF j < 12 THEN
+                a = a + 3.14159 * 0.045 - p{"sway"} * 0.02
+                PUSH(fan, [cx + COS(a) * r1, y + 1 + SIN(a) * r1])
+            ENDIF
+        NEXT j
+        IF v$ <> "side" THEN
+            PUSH(fan, [cx + 12, y + 9])
+            PUSH(fan, [cx - 12, y + 9])
+        ELSE
+            PUSH(fan, [cx + 6, y + 9])
+        ENDIF
+        Part(BODY, SPR.SH(fan), ["wood", 2 + IIF(k = 1, 0, IIF(k = 2, 1, 0))], 1)
+    NEXT k
+    IF v$ = "back" THEN
+        FOR k = 0 TO 13
+            SPR.OVER(BODY, SPR.LI([[MID - 9 + (k MOD 5) * 4.5 + INT(k / 5) * 1.2, y - 6 + INT(k / 5) * 5, 0.7], [MID - 9 + (k MOD 5) * 4.5 + INT(k / 5) * 1.2, y - 3.6 + INT(k / 5) * 5, 0.7]]), "wood", 5)
+        NEXT k
+        EXITSUB
+    ENDIF
+    IF v$ = "front" THEN
+        FOR j = -1 TO 1 STEP 2
+            Part(BODY, SPR.OV(MID + j * 9.4, y - 3.4, 2.9, 2.9), ["cream", 2], 1)
+            SPR.OVER(BODY, SPR.OV(MID + j * 9.2, y - 3, 1.4, 1.4), "pink", 3)
+        NEXT j
+        ' the face is a heart: two arches below a tip of spines
+        Part(BODY, SPR.ANYOF([SPR.OV(MID - 4.4, y - 0.4, 6, 6.4), SPR.OV(MID + 4.4, y - 0.4, 6, 6.4), SPR.OV(MID, y + 2.6, 10, 6)]), ["cream", 4], 2)
+        Eye(18, y, 1)
+        Eye(29, y, -1)
+        FOR j = -1 TO 1 STEP 2
+            DIM lens AS ARRAY = SPR.OV(MID + j * 5.5, y + 1.4, 3.6, 3.1)
+            SPR.FLAT(FACE, (lens - SPRITE_KIT.CORE(lens)) * SPR.BX(0, y + 1, 47, y + 9), "gold", 2)
+            Cheek(MID + j * 8.4, y + 4, "pink", 4)
+        NEXT j
+        SPR.FLAT(FACE, SPR.BX(MID - 2, y + 1.4, MID + 2, y + 1.4), "gold", 2)
+        Mouth(MID, y + 5.4)
+        Part(FACE, SPR.OV(MID, y + 3.4, 2.1, 1.8), ["night", 2], 1)
+        SPR.FLAT(FACE, SPR.OV(MID - 0.5, y + 2.8, 0.7, 0.6), "ash", 5)
+    ELSE
+        Part(BODY, SPR.ANYOF([SPR.OV(25.5, y, 7.4, 7.4), SPR.LI([[28, y + 3, 4.6], [35, y + 4.6, 2.2]])]), ["cream", 4], 2)
+        Part(BODY, SPR.OV(20.6, y - 3, 3, 3), ["cream", 2], 1)
+        Eye(28, y, 1)
+        SPR.ART(FACE, 26, y + 2, ["G...G", ".GGG."])
+        SPR.FLAT(FACE, SPR.BX(21, y + 2, 25, y + 2), "gold", 1)
+        Part(FACE, SPR.OV(36.4, y + 3, 1.9, 1.8), ["night", 2], 1)
+        SPR.ART(FACE, 31, y + 7, ["..1", "11."], "cream")
+        Cheek(25, y + 4, "pink", 4)
+    ENDIF
+    ' the bonnet of lace on top
+    DIM bx AS DOUBLE = IIF(v$ = "side", 23, MID)
+    Part(CLOTHES, SPR.ANYOF([SPR.OV(bx - 5, y - 7.6, 2.4, 2.2), SPR.OV(bx - 1.7, y - 8.6, 2.4, 2.2), SPR.OV(bx + 1.7, y - 8.6, 2.4, 2.2), SPR.OV(bx + 5, y - 7.6, 2.4, 2.2)]), ["ash", 5], 1)
+    SPR.FLAT(CLOTHES, SPR.OV(bx, y - 7.4, 1.6, 1.2), "violet", 4)
+ENDSUB
+
+SUB HeadKid(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM y AS DOUBLE = 23 + h
+    DIM k AS INTEGER = 0
+    DIM e AS ARRAY
+    DIM ears AS ARRAY = [[[18.5, y - 6, 2.2], [15.5, y - 13, 3.2], [15.5 - p{"sway"}, y - 19.5, 2]], [[28.5, y - 6, 2.2], [33.5, y - 22, 3.8], [37.5 + p{"sway"}, y - 9, 2.3]]]
+    IF v$ = "side" THEN ears = [[[23.5, y - 6, 2], [22.5, y - 14, 3], [25 - p{"sway"}, y - 19, 1.8]], [[20, y - 5, 2.2], [13.5, y - 20, 3.8], [10.5 - p{"sway"}, y - 7, 2.3]]]
+    FOR EACH e IN ears
+        Part(BODY, SPR.LI(e), fur, 2, IIF(v$ = "side" AND k = 0, 1, 0))
+        IF v$ <> "back" THEN SPR.OVER(BODY, SPR.LI([[e[0][0], e[0][1], 0.7], [e[1][0], e[1][1] + 1, 1.5], [e[2][0], e[2][1] + 0.4, 0.7]]), "pink", 3)
+        IF k = 1 THEN SPR.OVER(BODY, SPR.OV(e[2][0], e[2][1] + 1, 2.4, 2.6), "wood", 3)
+        k = k + 1
+    NEXT e
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(MID, y, 9.6, 8), SPR.OV(MID, y + 2, 10.4, 5.8)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(MID, y, 9.4, 8), SPR.OV(29.6, y + 2.6, 5, 4)])
+    Part(BODY, skull, fur, 2)
+    ' the dots that gave her the name
+    SPR.OVER(BODY, SPR.OV(MID + IIF(v$ = "back", -5, 6), y - 4.6, 4.2, 3.4), "wood", 4)
+    SPR.OVER(BODY, SPR.OV(MID - IIF(v$ = "back", -7, 9), y + 4.6, 2.6, 2.4), "wood", 4)
+    IF v$ = "back" THEN SPR.OVER(BODY, SPR.OV(MID + 1, y + 4, 2.4, 2), "wood", 4)
+    IF v$ = "front" THEN
+        Eye(18, y, 1)
+        Eye(29, y, -1)
+        Cheek(MID - 8, y + 4, "pink", 4)
+        Cheek(MID + 8, y + 4, "pink", 4)
+        IF NOT large ANDALSO p{"mouth"} = "shut" THEN
+            SPR.ART(FACE, 21, y + 5, ["1....1", ".1ww1.", "..11.."], "ash")
+        ELSE
+            Mouth(MID, y + 5)
+            IF large ANDALSO mood$ <> "sad" ANDALSO mood$ <> "angry" THEN SPR.ART(FACE, PX(MID) - 1, PY(y + 5) + 2, ["wNw", "wNw"])
+        ENDIF
+        SPR.ART(FACE, IIF(large, PX(MID) - 2, 22), IIF(large, PY(y + 3), y + 3), IIF(large, ["qpPPD", ".PPD.", "..D.."], ["pPPD", ".DD."]))
+    ELSEIF v$ = "side" THEN
+        Eye(28, y, 1)
+        SPR.ART(FACE, 34, y + 1, ["pP", "P."])
+        SPR.ART(FACE, 30, y + 5, ["..1", "11."], "ash")
+        Cheek(26, y + 4, "pink", 4)
+    ENDIF
+ENDSUB
+
+SUB HeadFarmer(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 17 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 22, MID)
+    ' ears below the wool
+    FOR j = -1 TO 1 STEP 2
+        IF v$ <> "side" THEN
+            Part(BODY, SPR.LI([[MID + j * 9, y - 1, 2], [MID + j * 13, y, 2.6], [MID + j * 15.4, y + 3 + p{"sway"} * 0.6, 1.5]]), fur, 1)
+            IF v$ = "front" THEN SPR.OVER(BODY, SPR.LI([[MID + j * 11, y, 0.8], [MID + j * 14, y + 2, 0.8]]), "pink", 2)
+        ENDIF
+    NEXT j
+    ' curls of wool all around
+    DIM curls AS ARRAY = []
+    FOR j = 0 TO 10
+        DIM a AS DOUBLE = 6.28318 * j / 11 + 0.2
+        PUSH(curls, SPR.OV(cx + COS(a) * 8.6, y - 0.6 + SIN(a) * 7.4, 4, 3.8))
+    NEXT j
+    PUSH(curls, SPR.OV(cx, y, 9, 8))
+    Part(BODY, SPR.ANYOF(curls), ["plaster", 5], 3)
+    FOR j = 0 TO 8
+        DIM sx AS DOUBLE = cx - 9 + (j MOD 3) * 8 + INT(j / 3) * 1.5
+        DIM sy AS DOUBLE = y - 5 + INT(j / 3) * 6
+        SPR.OVER(BODY, (SPR.OV(sx, sy, 2.4, 2.2) - SPR.OV(sx - 0.8, sy - 0.8, 2.4, 2.2) > 0) * 1, "plaster", 3)
+    NEXT j
+    IF v$ = "front" THEN
+        Part(BODY, SPR.ANYOF([SPR.OV(MID, y + 0.6, 7.6, 6.4), SPR.OV(MID, y + 5, 5.4, 4.8)]), ["ash", 1], 2)
+        IF large THEN
+            FOR j = -1 TO 1 STEP 2
+                SPR.FLAT(FACE, SPR.OV(MID + j * 4.4, y + 0.4, 2.4, 2.7), "snow", 4)
+                Eye(MID + j * 4.4, y + 0.4, -j)
+            NEXT j
+        ELSE
+            SPR.ART(FACE, 17, y - 1, IIF(p{"eyes"} = "open", [".ww......ww.", "wwkw....wwkw", "wwkw....wwkw", ".ww......ww."], ["............", "............", "zzzz....zzzz"]))
+        ENDIF
+        SPR.ART(FACE, IIF(large, PX(MID) - 3, 22), IIF(large, PY(y + 4.4), y + 5), IIF(large, ["KpppK", ".KPK.", "..K.."], ["pppp", ".PP."]))
+        IF large THEN
+            Mouth(MID, y + 7)
+        ELSE
+            SPR.ART(FACE, 21, y + 8, IIF(p{"mouth"} = "open", [".NrrN.", "..NN.."], ["2....2", ".2222."]), "ash")
+        ENDIF
+        ' a straw between the lips
+        SPR.FLAT(GEAR, SPR.LI([[MID + 2, y + 8, 0.6], [MID + 9, y + 5.4, 0.6]]), "gold", 3)
+        SPR.FLAT(GEAR, SPR.OV(MID + 9.6, y + 5, 1.2, 0.9), "gold", 4)
+    ELSEIF v$ = "side" THEN
+        Part(BODY, SPR.ANYOF([SPR.OV(28, y + 0.6, 6, 6.2), SPR.LI([[29, y + 3, 4.6], [34.4, y + 5.4, 3]])]), ["ash", 1], 2)
+        SPR.ART(FACE, 28, y - 1, IIF(p{"eyes"} = "open", [".ww.", "wwkw", "wwkw", ".ww."], ["....", "....", "zzzz"]))
+        SPR.ART(FACE, 36, y + 4, ["pp", ".P"])
+        SPR.ART(FACE, 33, y + 8, ["..2", "22."], "ash")
+        Part(BODY, SPR.LI([[18, y - 1, 2], [15, y + 1, 2.6], [14, y + 5 + p{"sway"} * 0.6, 1.5]]), fur, 1)
+        SPR.FLAT(GEAR, SPR.LI([[36, y + 8, 0.6], [42, y + 6.4, 0.6]]), "gold", 3)
+    ENDIF
+    ' the straw hat, woven, with a red band and a hole a carrot leaf looks out of
+    Part(CLOTHES, SPR.ANYOF([SPR.OV(cx, y - 11, 7.6, 5.4), SPR.BX(cx - 7.4, y - 11, cx + 7.4, y - 8)]), ["mustard", 4], 2)
+    SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(1) * 1, "mustard", 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 9, y - 10, cx + 9, y - 8.6), "red", 3)
+    Part(CLOTHES, SPR.OV(cx, y - 7, 15, 2.9), ["mustard", 4], 1)
+    SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(0) * 1, "mustard", 3)
+    IF v$ = "front" THEN Part(CLOTHES, SPR.SH([[cx + 11, y - 9], [cx + 15, y - 7], [cx + 12, y - 4.4], [cx + 9.6, y - 6]]), ["mustard", 5], 0)
+    Part(GEAR, SPR.LI([[cx + 5, y - 11, 1.1], [cx + 7, y - 16, 1.2]]), ["grass", 3], 1)
+ENDSUB
+
+SUB HeadFox(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 16 + h
+    IF v$ = "side" THEN
+        Part(BODY, SPR.SH([[22, y - 5], [23, y - 14.6], [28, y - 6]]), fur, 1, 1)
+        Part(BODY, SPR.SH([[14, y - 4], [15.6 - p{"sway"}, y - 14.6], [23, y - 6.6]]), fur, 1)
+        SPR.OVER(BODY, SPR.BX(0, 0, 47, y - 10.6), "wood", 1)
+        SPR.OVER(BODY, SPR.SH([[16.6, y - 5], [17, y - 10], [20.6, y - 6]]), "cream", 4)
+    ELSE
+        FOR j = -1 TO 1 STEP 2
+            Part(BODY, SPR.SH([[MID + j * 2.6, y - 6.4], [MID + j * (9.6 + p{"sway"} * 0.4), y - 14.8], [MID + j * 11.6, y - 2]]), fur, 1)
+            SPR.OVER(BODY, SPR.BX(0, 0, 47, y - 10.6), "wood", 1)
+            IF v$ = "front" THEN SPR.OVER(BODY, SPR.SH([[MID + j * 5.4, y - 6], [MID + j * 8.8, y - 10.4], [MID + j * 9.6, y - 4]]), "cream", 4)
+        NEXT j
+    ENDIF
+    DIM skull AS ARRAY = SPR.RO([[MID - 11.4, y + 1], [MID - 9, y - 6], [MID, y - 8.6], [MID + 9, y - 6], [MID + 11.4, y + 1], [MID + 6.4, y + 7], [MID, y + 9.8], [MID - 6.4, y + 7]])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(22.4, y, 9.8, 8.4), SPR.LI([[25, y + 2, 6], [36.4, y + 5.4, 1.9]])])
+    Part(BODY, skull, fur, 2)
+    IF v$ = "front" THEN
+        ' white cheeks that end in points
+        FOR j = -1 TO 1 STEP 2
+            SPR.OVER(BODY, SPR.RO([[MID, y + 3], [MID + j * 4, y + 2.6], [MID + j * 8, y + 2.8], [MID + j * 13, y + 1], [MID + j * 7, y + 9], [MID, y + 12]]), "cream", 5)
+            Eye(MID + j * 5.5, y, -j)
+            SPR.ART(FACE, IIF(large, PX(MID + j * 5.5) + IIF(j < 0, -4, 3), IIF(j < 0, 16, 31)), IIF(large, PY(y) - 3, y - 1), IIF(large, ["kk"], ["k"]))
+            Cheek(MID + j * 8, y + 3, "pink", 4)
+        NEXT j
+        SPR.OVER(BODY, SPR.LI([[MID, y - 4, 1.5], [MID, y + 2, 1]]), "pumpkin", 4)
+        Mouth(MID, y + 7)
+        Part(FACE, SPR.OV(MID, y + 4.4, 2.2, 1.8), ["night", 2], 1)
+        SPR.FLAT(FACE, SPR.OV(MID - 0.6, y + 3.8, 0.7, 0.6), "ash", 5)
+    ELSEIF v$ = "side" THEN
+        SPR.OVER(BODY, SPR.RO([[19, y + 4], [25, y + 3.4], [38, y + 6], [38, y + 9], [28, y + 11], [18, y + 10]]), "cream", 5)
+        Eye(28, y, 1)
+        SPR.ART(FACE, 26, y - 2, ["k"])
+        Part(FACE, SPR.OV(37.4, y + 4, 1.9, 1.7), ["night", 2], 1)
+        SPR.ART(FACE, 31, y + 7, ["..1", "11."], "cream")
+    ENDIF
+    ' a beret she knitted herself, with a pompon
+    DIM cx AS DOUBLE = IIF(v$ = "side", 20, MID)
+    Part(CLOTHES, SPR.OV(cx, y - 7.4, 7, 3.4), ["blossom", 3], 1)
+    SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3), "blossom", 2)
+    Part(CLOTHES, SPR.OV(cx + 1, y - 11.4, 2.9, 2.7), ["cream", 5], 1)
+    IF v$ = "front" THEN
+        SPR.FLAT(FACE, SPR.OV(MID - 11.4, y + 4, 1.2, 1.4), "gold", 3)
+        SPR.FLAT(FACE, SPR.OV(MID + 11.4, y + 4, 1.2, 1.4), "gold", 3)
+    ENDIF
+ENDSUB
+
+SUB Head(v$, h)
+    IF NOT large ANDALSO (who$ = "miller" ORELSE who$ = "farmer") THEN h = h + IIF(who$ = "miller", 2, 1)
+    SWITCH who$
+        CASE "mayor"
+            HeadMayor(v$, h, "ash")
+        CASE "mayor_blue"
+            HeadMayor(v$, h, "blue")
+        CASE "keeper"
+            HeadKeeper(v$, h)
+        CASE "baker"
+            HeadBaker(v$, h)
+        CASE "miller"
+            HeadMiller(v$, h)
+        CASE "granny"
+            HeadGranny(v$, h)
+        CASE "kid"
+            HeadKid(v$, h)
+        CASE "farmer"
+            HeadFarmer(v$, h)
+        CASE "cat_lady"
+            HeadFox(v$, h)
+    ENDSWITCH
+ENDSUB
+
+' ---- the rig ----
+
+SUB FrontLeg(j, foot, back AS BOOLEAN)
+    DIM hip AS DOUBLE = w{"top"} + LEN(w{"half"}) - 2 + p{"bob"}
+    DIM shade AS INTEGER = IIF(foot[1] > 1, 1, 0)
+    DIM x AS DOUBLE = MID + j * ROUND(w{"foot"} + foot[0])
+    DIM y AS DOUBLE = GROUND - 2 - foot[1]
+    Part(BODY, SPR.LI([[MID + j * (w{"foot"} - 0.5), MIN([hip, 40]), 3], [x, y - 1, 2.8]]), w{"leg"}, 0, shade)
+    IF who$ = "baker" ORELSE who$ = "keeper" THEN SPR.OVER(BODY, SPRITE_KIT.EVERYX(2), w{"leg"}[0], w{"leg"}[1] + 1 - shade)
+    IF who$ = "miller" THEN
+        ' hooves
+        Part(CLOTHES, SPR.BX(x - 2.5, y - 1.6, x + 2.5, y + 2), w{"shoe"}, 1, shade)
+        SPR.FLAT(CLOTHES, SPR.BX(x, y, x, y + 2), "wood", 0)
+    ELSE
+        Part(CLOTHES, SPR.OV(x, y, 4.1, 2.9), w{"shoe"}, 2, shade)
+    ENDIF
+    IF who$ = "kid" ANDALSO NOT back THEN SPR.OVER(CLOTHES, SPR.BX(x - 1.5, y, x + 1.5, y), "snow", 5)
+    IF who$ = "granny" ANDALSO NOT back THEN SPR.FLAT(CLOTHES, SPR.OV(x, y - 0.5, 1.4, 1.2), "snow", 4)
+    IF who$ = "mayor" ORELSE who$ = "mayor_blue" THEN SPR.OVER(CLOTHES, SPR.BX(x - 1.5, y - 1, x + 1.5, y - 1), "gold", 3)
+ENDSUB
+
+SUB Arm(j, hand, back AS BOOLEAN)
+    DIM top AS DOUBLE = w{"top"} + p{"bob"}
+    DIM half AS DOUBLE = w{"half"}[2]
+    DIM sx AS DOUBLE = MID + j * (half - 1.6)
+    DIM ex AS DOUBLE = (sx + hand[0]) / 2 + j * 2.4
+    DIM ey AS DOUBLE = (top + 3 + hand[1]) / 2 + 0.6
+    DIM thick AS DOUBLE = IIF(who$ = "kid" ORELSE who$ = "miller", 2.3, 2.8)
+    Part(CLOTHES, SPR.LI([[sx, top + 3, thick], [ex, ey, thick], [hand[0], hand[1] - 1, thick]]), w{"sleeve"})
+    IF who$ = "farmer" THEN SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3), "red", 1)
+    IF who$ = "kid" THEN SPR.OVER(CLOTHES, (SPR.BX(0, 0, 47, 47) - SPRITE_KIT.CHECKER(0) > 0) * StripeRows(2), "red", 3)
+    IF who$ = "mayor" ORELSE who$ = "mayor_blue" ORELSE who$ = "keeper" ORELSE who$ = "miller" THEN Part(CLOTHES, SPR.OV(hand[0], hand[1] - 1.4, 2.9, 1.9), ["ash", 5], 1)
+    Part(BODY, SPR.OV(hand[0], hand[1], IIF(who$ = "baker", 3.1, 2.5), IIF(who$ = "baker", 2.9, 2.4)), w{"hand"}, 1)
+ENDSUB
+
+' Every n-th row.
+FUNC StripeRows(n) AS ARRAY
+    DIM out AS ARRAY = ZEROS(48 * 48)
+    DIM k AS INTEGER
+    IF large THEN out = ZEROS(64 * 80)
+    FOR k = 0 TO 47 STEP n
+        out = out + SPR.BX(0, k, 47, k)
+    NEXT k
+    RETURN (out > 0) * 1
+ENDFUNC
+
+SUB TailBehind(v$)
+    DIM b AS DOUBLE = p{"bob"}
+    DIM q AS DOUBLE = p{"sway"}
+    DIM m AS ARRAY
+    IF who$ = "cat_lady" THEN
+        IF v$ = "front" THEN m = SPR.LI([[28, 38 + b, 2.6], [44, 40 + b, 5], [40 + q, 24 + b, 3]])
+        IF v$ = "side" THEN m = SPR.LI([[19, 36 + b, 2.6], [6, 42 + b, 5.4], [6 - q, 25 + b, 2.6]])
+        Part(BODY, m, w{"fur"})
+        SPR.OVER(BODY, SPR.BX(0, 0, 47, 29.4 + b), "cream", 5)
+        SPR.OVER(BODY, SPR.BX(0, 30 + b, 47, 30 + b) * SPRITE_KIT.EVERYX(2), "cream", 5)
+    ENDIF
+    IF v$ = "side" THEN
+        IF who$ = "keeper" THEN Part(BODY, SPR.LI([[15, 35 + b, 2.6], [10, 36 + b + q, 2.2]]), ["ash", 3], 1)
+        IF who$ = "mayor" ORELSE who$ = "mayor_blue" ORELSE who$ = "kid" THEN Part(BODY, SPR.OV(IIF(who$ = "kid", 14.5, 12.5), 35.5 + b, 2.9, 2.9), ["ash", 5], 1)
+        IF who$ = "farmer" THEN Part(BODY, SPR.OV(12.5, 34 + b, 2.9, 2.9), ["plaster", 5], 1)
+        IF who$ = "miller" THEN Part(BODY, SPR.LI([[14, 33 + b, 1.8], [10.4, 31 + b - q, 1.3]]), ["ash", 5], 1)
+        IF who$ = "baker" THEN Part(BODY, SPR.LI([[14, 35 + b, 1.5], [9, 38 + b, 1.4], [8, 33 + b + q, 1]]), ["pink", 4], 1)
+    ENDIF
+ENDSUB
+
+SUB TailBack()
+    DIM b AS DOUBLE = p{"bob"}
+    DIM q AS DOUBLE = p{"sway"}
+    IF who$ = "cat_lady" THEN
+        Part(BODY, SPR.LI([[MID, 31 + b, 2.4], [MID + 7, 42 + b, 6], [MID + 13 + q, 26 + b, 2.6]]), w{"fur"})
+        SPR.OVER(BODY, SPR.BX(0, 0, 47, 31 + b), "cream", 5)
+        SPR.OVER(BODY, SPR.BX(0, 32 + b, 47, 32 + b) * SPRITE_KIT.EVERYX(2), "cream", 5)
+    ENDIF
+    IF who$ = "keeper" THEN Part(BODY, SPR.OV(MID, 35.4 + b, 3, 3.4), ["ash", 3], 1)
+    IF who$ = "mayor" ORELSE who$ = "mayor_blue" ORELSE who$ = "kid" THEN Part(BODY, SPR.OV(MID, 35 + b, 3.2, 2.9), ["ash", 5], 1)
+    IF who$ = "farmer" THEN Part(BODY, SPR.OV(MID, 34 + b, 3.4, 3), ["plaster", 5], 1)
+    IF who$ = "miller" THEN Part(BODY, SPR.LI([[MID, 32 + b, 1.9], [MID + 2 + q, 36 + b, 1.2]]), ["ash", 5], 1)
+    IF who$ = "baker" THEN Part(BODY, SPR.LI([[MID, 35 + b, 1.5], [MID + 5, 39 + b, 1.4], [MID + 8 + q, 36 + b, 1]]), ["pink", 4], 1)
+ENDSUB
+
+' What lies over the trunk, seen from v; cx is its middle, n its narrowness.
+SUB Outfit(v$, cx, n)
+    DIM b AS DOUBLE = p{"bob"}
+    DIM t AS DOUBLE = w{"top"} + b
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM fx AS DOUBLE = cx + IIF(v$ = "side", 4, 0)
+    SWITCH who$
+        CASE "mayor", "mayor_blue"
+            IF v$ = "back" THEN
+                SPR.OVER(CLOTHES, SPR.BX(MID - 0.5, t + 3, MID + 0.5, t + 9), "red", 0)
+                SPR.OVER(CLOTHES, SPR.OV(MID - 2.5, t + 4, 1, 1), "gold", 3)
+                SPR.OVER(CLOTHES, SPR.OV(MID + 3.5, t + 4, 1, 1), "gold", 3)
+                EXITSUB
+            ENDIF
+            SPR.OVER(CLOTHES, SPR.RO([[fx - 3 * n, t], [fx + 3 * n, t], [fx + 5.4 * n, t + 6], [fx + 4 * n, t + 10], [fx - 4 * n, t + 10], [fx - 5.4 * n, t + 6]]), "mustard", 4)
+            SPR.OVER(CLOTHES, SPR.LI([[fx - 5.6 * n, t + 6, 0.6], [fx - 4 * n, t + 10, 0.6]]), "red", 0)
+            SPR.OVER(CLOTHES, SPR.LI([[fx + 5.6 * n, t + 6, 0.6], [fx + 4 * n, t + 10, 0.6]]), "red", 0)
+            FOR k = 0 TO 1
+                SPR.OVER(CLOTHES, SPR.OV(fx, t + 7.6 + k * 2, 0.7, 0.7), "wood", 1)
+            NEXT k
+            ' the chain of office
+            Links([[cx - 8 * n, t + 1.6], [fx - 5 * n, t + 6], [fx, t + 6.6]])
+            Links([[fx, t + 6.6], [fx + 5 * n, t + 6], [cx + 8 * n, t + 1.6]])
+            Part(GEAR, SPR.OV(fx, t + 7, 2.9, 2.9), ["gold", 3], 1, 0)
+            SPR.OVER(GEAR, SPR.OV(fx, t + 7, 1, 1), "blue", 3)
+        CASE "keeper"
+            IF v$ <> "back" THEN Part(CLOTHES, SPR.RO([[fx - 5 * n, t + 2], [fx + 5 * n, t + 2], [fx + 8 * n, t + 8], [fx + 9 * n, t + 11], [fx - 9 * n, t + 11], [fx - 8 * n, t + 8]]), ["grass", 3], IIF(v$ = "back", 0, 2))
+            IF v$ = "back" THEN
+                SPR.FLAT(CLOTHES, SPR.BX(MID - 9, t + 6, MID + 9, t + 7), "grass", 3)
+                SPR.FLAT(CLOTHES, SPR.BX(MID - 9, t + 7, MID + 9, t + 7), "grass", 1)
+                SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.LI([[MID - 6, t + 1, 0.8], [MID + 1, t + 6, 0.8]]), SPR.LI([[MID + 6, t + 1, 0.8], [MID - 1, t + 6, 0.8]])]), "grass", 3)
+                Part(CLOTHES, SPR.ANYOF([SPR.OV(MID - 3, t + 6, 3, 2), SPR.OV(MID + 3, t + 6, 3, 2)]), ["grass", 4], 1)
+                EXITSUB
+            ENDIF
+            SPR.OVER(CLOTHES, SPR.BX(fx - 9, t + 6, fx + 9, t + 6), "grass", 1)
+            SPR.OVER(CLOTHES, SPR.BX(fx - 3, t + 8, fx + 3, t + 8), "grass", 5)
+            Part(CLOTHES, SPR.SH([[fx - 5 * n, t], [fx, t + 1], [fx + 5 * n, t], [fx + 3 * n, t + 4], [fx, t + 2.4], [fx - 3 * n, t + 4]]), ["ash", 5], 1)
+            ' the keys of the shop at her belt
+            SPR.FLAT(GEAR, SPR.OV(cx + 8 * n, t + 7, 1.7, 1.7) - SPR.OV(cx + 8 * n, t + 7, 0.8, 0.8) > 0, "gold", 3)
+            SPR.FLAT(GEAR, SPR.ANYOF([SPR.BX(cx + 7 * n, t + 9, cx + 7 * n, t + 11), SPR.BX(cx + 9 * n, t + 9, cx + 9 * n, t + 10)]), "gold", 2)
+        CASE "baker"
+            IF v$ <> "back" THEN
+                SPR.OVER(CLOTHES, SPR.LI([[fx - 5 * n, t + 1, 0.6], [fx + 2 * n, t + 5, 0.6], [fx + 2.4 * n, t + 7, 0.6]]), "snow", 1)
+                FOR k = 0 TO 2
+                    SPR.OVER(CLOTHES, SPR.OV(fx - 2.5 * n, t + 2.6 + k * 2, 0.7, 0.7), "blue", 2)
+                    SPR.OVER(CLOTHES, SPR.OV(fx + 4 * n, t + 2.6 + k * 2, 0.7, 0.7), "blue", 2)
+                NEXT k
+            ENDIF
+            Part(CLOTHES, SPR.BX(cx - 12.5 * n, t + 7.5, cx + 12.5 * n, t + 11) * SPR.OV(cx, t + 5, 13 * n, 7.4), ["cream", 4], 1)
+            IF v$ = "back" THEN Part(CLOTHES, SPR.ANYOF([SPR.OV(MID - 2.6, t + 7.6, 2.6, 1.8), SPR.OV(MID + 2.6, t + 7.6, 2.6, 1.8)]), ["cream", 5], 1)
+            Part(CLOTHES, SPR.LI([[cx - 6 * n, t, 2], [fx, t + 2.4, 2.1], [cx + 6 * n, t, 2]]), ["red", 3], 1)
+            IF v$ <> "back" THEN Part(CLOTHES, SPR.OV(fx + 1, t + 3, 1.9, 2.1), ["red", 4], 1)
+        CASE "miller"
+            IF v$ = "back" THEN
+                SPR.OVER(CLOTHES, SPR.BX(0, t + 7, 47, t + 8), "plaster", 5)
+                Part(CLOTHES, SPR.ANYOF([SPR.OV(MID - 3, t + 8, 3, 2), SPR.OV(MID + 3, t + 8, 3, 2), SPR.BX(MID - 1.5, t + 8, MID + 1.5, t + 12)]), ["plaster", 5], 1)
+                EXITSUB
+            ENDIF
+            Part(CLOTHES, SPR.RO([[fx - 3 * n, t + 3], [fx + 3 * n, t + 3], [fx + 4 * n, t + 7], [fx + 6.4 * n, t + 15], [fx - 6.4 * n, t + 15], [fx - 4 * n, t + 7]]), ["plaster", 5], 2)
+            SPR.OVER(CLOTHES, SPR.BX(fx - 8, t + 7, fx + 8, t + 7), "blue", 2)
+            SPR.OVER(CLOTHES, SPR.BX(fx - 3 * n, t + 10, fx + 3 * n, t + 10), "plaster", 2)
+            SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(2) * SPR.BX(0, t + 13, 47, t + 13), "red", 3)
+            Part(CLOTHES, SPR.SH([[fx - 4 * n, t - 1], [fx + 4 * n, t - 1], [fx + 3 * n, t + 3], [fx, t + 1.4], [fx - 3 * n, t + 3]]), ["ash", 5], 1)
+        CASE "granny"
+            SPR.OVER(CLOTHES, SPR.BX(0, t + 8, 47, t + 8), "violet", 5)
+            IF v$ <> "back" THEN Part(CLOTHES, SPR.RO([[fx - 4 * n, t + 4], [fx + 4 * n, t + 4], [fx + 6 * n, t + 9], [fx - 6 * n, t + 9]]), ["ash", 5], 1)
+            Part(CLOTHES, SPR.RO([[cx - 9 * n, t + 1], [cx, t - 1], [cx + 9 * n, t + 1], [cx + 10 * n, t + 5], [fx, t + 8], [cx - 10 * n, t + 5]]), ["pink", 3], 2)
+            SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(0) * 1, "pink", 5)
+            IF v$ = "front" THEN
+                SPR.FLAT(CLOTHES, SPR.LI([[fx - 3, t + 1, 0.6], [fx, t + 6.6, 0.6]]), "pink", 1)
+                Part(GEAR, SPR.OV(fx, t + 3.4, 1.9, 1.9), ["gold", 3], 1)
+            ENDIF
+        CASE "kid"
+            SPR.OVER(CLOTHES, StripeRows(2), "red", 3)
+            Part(CLOTHES, SPR.ANYOF([SPR.BX(cx - 9 * n, t + 4, cx + 9 * n, t + 6), SPR.BX(fx - 3.5 * n, t + 1.5, fx + 3.5 * n, t + 5)]) * SPR.OV(cx, t + 3, 8.6 * n, 5), ["blue", 3], 1)
+            IF v$ <> "back" THEN
+                SPR.FLAT(CLOTHES, SPR.OV(fx - 2.5 * n, t + 2, 0.8, 0.8), "gold", 3)
+                SPR.FLAT(CLOTHES, SPR.OV(fx + 2.5 * n, t + 2, 0.8, 0.8), "gold", 3)
+            ENDIF
+        CASE "farmer"
+            SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3), "red", 1)
+            SPR.OVER(CLOTHES, StripeRows(3), "red", 1)
+            Part(CLOTHES, SPR.ANYOF([SPR.BX(cx - 12 * n, t + 7, cx + 12 * n, t + 11), SPR.BX(fx - 5.5 * n, t + 3, fx + 5.5 * n, t + 8)]) * SPR.OV(cx, t + 4, 11.6 * n, 7.6), ["teal", 2], 1)
+            FOR j = -1 TO 1 STEP 2
+                SPR.FLAT(CLOTHES, SPR.LI([[cx + j * 6 * n, t, 0.9], [fx + j * 4 * n, t + 4, 0.9]]), "teal", 1)
+                IF v$ <> "back" THEN SPR.FLAT(CLOTHES, SPR.OV(fx + j * 4 * n, t + 4, 0.9, 0.9), "gold", 3)
+            NEXT j
+            IF v$ <> "back" THEN
+                ' a carrot in the bib pocket
+                Part(GEAR, SPR.LI([[fx + 0.5, t + 7, 1.2], [fx + 0.5, t + 3.4, 1.7]]), ["pumpkin", 3], 1)
+                SPR.FLAT(GEAR, SPR.LI([[fx + 0.5, t + 2, 0.7], [fx + 2, t, 0.7]]), "grass", 4)
+                SPR.FLAT(CLOTHES, SPR.BX(fx - 2.5 * n, t + 6, fx + 3.5 * n, t + 6), "teal", 4)
+                SPR.FLAT(CLOTHES, SPR.BX(fx - 2.5 * n, t + 7, fx + 3.5 * n, t + 8), "teal", 2)
+            ENDIF
+        CASE "cat_lady"
+            SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(0) * SPR.BX(0, t + 11, 47, t + 11), "mustard", 4)
+            SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(2) * SPR.BX(0, t + 10, 47, t + 12), "mustard", 4)
+            Part(CLOTHES, SPR.RO([[cx - 7 * n, t], [cx, t - 1], [cx + 7 * n, t], [cx + 9 * n, t + 5], [fx, t + 9], [cx - 9 * n, t + 5]]), ["teal", 3], 2)
+            SPR.OVER(CLOTHES, SPR.ANYOF([SPR.LI([[cx - 9 * n, t + 3, 0.7], [fx, t + 6.6, 0.7]]), SPR.LI([[fx, t + 6.6, 0.7], [cx + 9 * n, t + 3, 0.7]])]), "mustard", 4)
+            FOR k = -2 TO 2
+                SPR.FLAT(CLOTHES, SPR.BX(ROUND(fx + k * 2.4), t + 8.6 - ABS(k) * 1.2, ROUND(fx + k * 2.4), t + 10 - ABS(k) * 1.2), "teal", 4)
+            NEXT k
+            Part(CLOTHES, SPR.LI([[cx - 5 * n, t, 1.9], [fx, t + 1.6, 2], [cx + 5 * n, t, 1.9]]), ["teal", 4], 1)
+    ENDSWITCH
+ENDSUB
+
+' A chain: gold with a dark gap at every second pixel.
+SUB Links(way)
+    DIM m AS ARRAY = SPR.LI([[way[0][0], way[0][1], 0.8], [way[1][0], way[1][1], 0.8], [way[2][0], way[2][1], 0.8]])
+    SPR.FLAT(GEAR, m, "gold", 3)
+    SPR.FLAT(GEAR, m * SPRITE_KIT.CHECKER(0), "gold", 0)
+    SPR.FLAT(GEAR, m * SPRITE_KIT.CHECKER(1), "gold", 4)
+ENDSUB
+
+' ---- what they hold ----
+
+' x, y is the hand.
+SUB Pinwheel(x, y, turn)
+    DIM k AS INTEGER
+    SPR.FLAT(GEAR, SPR.LI([[x, y + 3, 0.7], [x, y - 7, 0.7]]), "wood", 3)
+    FOR k = 0 TO 3
+        DIM a AS DOUBLE = 1.5708 * k + turn * 0.52
+        DIM m AS ARRAY = SPR.SH([[x, y - 8], [x + COS(a) * 5.6, y - 8 + SIN(a) * 5.6], [x + COS(a + 0.8) * 4.4, y - 8 + SIN(a + 0.8) * 4.4]])
+        SPR.FLAT(GEAR, m, wheel_inks[k], 3)
+        SPR.FLAT(GEAR, SPR.LI([[x, y - 8, 0.6], [x + COS(a) * 5.4, y - 8 + SIN(a) * 5.4, 0.6]]), wheel_inks[k], IIF(k = 1, 1, 1))
+    NEXT k
+    SPR.FLAT(GEAR, SPR.OV(x, y - 8, 1.1, 1.1), "snow", 5)
+ENDSUB
+
+SUB Basket(x, y)
+    SPR.FLAT(GEAR, SPR.OV(x, y - 1, 4.6, 5) - SPR.OV(x, y - 1, 3.4, 4) > 0, "wood", 2)
+    Part(GEAR, SPR.SP(x, y, [5.5, 5.5, 5.5, 4.5, 4.5, 3.5]), ["mustard", 3], 1)
+    SPR.OVER(GEAR, SPRITE_KIT.CHECKER(0), "mustard", 1)
+    SPR.OVER(GEAR, SPRITE_KIT.CHECKER(2), "mustard", 4)
+    SPR.FLAT(GEAR, SPR.BX(x - 3.5, y, x + 3.5, y), "gold", 4)
+ENDSUB
+
+SUB Fork(x0, y0, y1, lean)
+    DIM x AS INTEGER = INT(x0 + 0.5)
+    SPR.FLAT(GEAR, SPR.LI([[x + lean, y0 + 5, 1], [x, y1, 1]]), "wood", 3)
+    SPR.FLAT(GEAR, SPR.LI([[x + lean + 0.9, y0 + 5, 0.55], [x + 0.9, y1, 0.55]]), "wood", 1)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.BX(x + lean - 3, y0 + 4, x + lean + 3, y0 + 5), SPR.BX(x + lean - 3, y0, x + lean - 3, y0 + 4), SPR.BX(x + lean, y0 - 1, x + lean, y0 + 4), SPR.BX(x + lean + 3, y0, x + lean + 3, y0 + 4)]), "stone", 4)
+    SPR.FLAT(GEAR, SPR.BX(x + lean - 3, y0 + 5, x + lean + 3, y0 + 5), "stone", 1)
+ENDSUB
+
+SUB Needles(x, y, f, grown)
+    DIM k AS INTEGER
+    ' the scarf that grows
+    Part(GEAR, SPR.SP(x, y + 1, TAKE(grown, [3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5])), ["mustard", 4], 1)
+    FOR k = 0 TO grown - 1 STEP 3
+        SPR.OVER(GEAR, SPR.BX(0, y + 2 + k, 47, y + 2 + k), "red", 3)
+    NEXT k
+    SPR.FLAT(GEAR, SPR.LI([[x - 6, y + 2 - f, 0.6], [x + 4, y - 3 + f, 0.6]]), "stone", 5)
+    SPR.FLAT(GEAR, SPR.LI([[x + 6, y + 2 - f, 0.6], [x - 4, y - 3 + f, 0.6]]), "stone", 3)
+    SPR.FLAT(GEAR, SPR.OV(x + 4.5, y - 3 + f, 1, 1), "red", 3)
+    SPR.FLAT(GEAR, SPR.OV(x - 4.5, y - 3 + f, 1, 1), "red", 3)
+ENDSUB
+
+' The tool of each; back$ is the view, a and b are the hands.
+SUB Tool(v$, a, b)
+    DIM f AS INTEGER = p{"work"}
+    DIM on_job AS BOOLEAN = f >= 0
+    DIM k AS INTEGER
+    SWITCH who$
+        CASE "mayor", "mayor_blue"
+            IF on_job THEN
+                ' his speech, a scroll that hangs down to the ground
+                Part(GEAR, SPR.ANYOF([SPR.BX(a[0] + 1, a[1] - 4, a[0] + 9, a[1] + 8 + (f MOD 2)), SPR.OV(a[0] + 5, a[1] - 4, 5.4, 1.8)]), ["cream", 5], 1, 0)
+                FOR k = 0 TO 4
+                    SPR.OVER(GEAR, SPR.BX(a[0] + 3, a[1] - 1 + k * 2, a[0] + 7 - ((k * 3 + f) MOD 3), a[1] - 1 + k * 2), "cream", 1)
+                NEXT k
+                Part(BODY, SPR.OV(a[0], a[1], 2.5, 2.4), w{"hand"}, 1)
+            ELSEIF v$ <> "back" THEN
+                SPR.FLAT(GEAR, SPR.LI([[b[0] + 1, b[1], 0.9], [b[0] + 2, GROUND - 1, 0.9]]), "wood", 2)
+                SPR.FLAT(GEAR, SPR.LI([[b[0] + 1.8, b[1], 0.55], [b[0] + 2.8, GROUND - 1, 0.55]]), "wood", 0)
+                Part(BODY, SPR.OV(b[0], b[1], 2.5, 2.4), w{"hand"}, 1)
+                Part(GEAR, SPR.OV(b[0] + 0.5, b[1] - 3, 1.9, 1.9), ["gold", 3], 1)
+            ENDIF
+        CASE "keeper"
+            IF on_job THEN
+                ' a coin that flies up and is caught
+                DIM high AS DOUBLE = [1, 9, 13, 9, 1][f]
+                IF f = 1 ORELSE f = 3 THEN
+                    Part(GEAR, SPR.OV(b[0], b[1] - 3 - high, 1.4, 2.6), ["gold", 4], 0)
+                ELSE
+                    Part(GEAR, SPR.OV(b[0], b[1] - 3 - high, 2.6, 2.6), ["gold", 3], 1)
+                ENDIF
+                IF f = 2 THEN SPR.ART(GEAR, b[0] - 5, b[1] - 20, ["w..", ".w."])
+            ENDIF
+        CASE "baker"
+            IF on_job THEN
+                ' he stirs dough in a bowl
+                DIM sx AS DOUBLE = MID + [-3, 0, 3, 1, -2][f]
+                SPR.FLAT(GEAR, SPR.LI([[b[0] - 1, b[1] - 2, 0.9], [sx, 34, 0.9]]), "wood", 3)
+                Part(GEAR, SPR.OV(MID, 33.4, 7.6, 2), ["cream", 4], 1)
+                SPR.OVER(GEAR, SPR.OV(sx + 1, 33, 2.6, 0.8), "cream", 5)
+                Part(GEAR, SPR.SP(MID, 34, [8.5, 8.5, 7.5, 6.5, 5.5]), ["blue", 4], 1)
+                SPR.OVER(GEAR, SPR.BX(0, 35, 47, 35), "snow", 5)
+                Part(BODY, SPR.OV(a[0], a[1], 3.1, 2.9), w{"hand"}, 1)
+                Part(BODY, SPR.OV(b[0], b[1], 3.1, 2.9), w{"hand"}, 1)
+                IF f MOD 2 = 1 THEN SPR.ART(GEAR, sx - 2, 28, ["w...w", "..w.."])
+            ELSEIF v$ = "front" THEN
+                ' the rolling pin below his arm
+                Part(GEAR, SPR.LI([[b[0] - 0.5, b[1] + 6, 1.3], [b[0] + 1, b[1] - 9, 1.3]]), ["wood", 3], 0)
+                Part(GEAR, SPR.LI([[b[0] - 0.3, b[1] + 3, 2.4], [b[0] + 0.7, b[1] - 5.6, 2.4]]), ["wood", 4], 1)
+                Part(BODY, SPR.OV(b[0], b[1], 3.1, 2.9), w{"hand"}, 1)
+            ENDIF
+        CASE "miller"
+            IF on_job THEN
+                ' a cup of tea that rattles on its saucer
+                DIM r AS INTEGER = [0, 1, 0, -1, 0][f]
+                Part(GEAR, SPR.OV(MID, 32, 5.6, 1.6), ["ash", 5], 0)
+                Part(GEAR, SPR.SP(MID + r, 26, [3.5, 3.5, 3.5, 2.5, 2.5]), ["ash", 5], 1)
+                SPR.OVER(GEAR, SPR.BX(0, 28, 47, 28), "blue", 3)
+                SPR.FLAT(GEAR, SPR.BX(MID + r - 2, 26, MID + r + 2, 26), "wood", 3)
+                SPR.ART(GEAR, MID + r + 4, 27, ["11.", "..1", "11."], "snow")
+                IF f MOD 2 = 1 THEN SPR.ART(GEAR, MID - 6 + f, 22, ["u.....u", "...u...", ".u....."])
+            ENDIF
+        CASE "granny"
+            IF v$ <> "back" THEN Basket(IIF(v$ = "side", a[0] + 1, a[0]), a[1] + 1)
+            Part(BODY, SPR.OV(a[0], a[1], 2.5, 2.4), w{"hand"}, 1)
+            IF on_job THEN
+                ' grain for the chicks
+                DIM grain AS ARRAY = [[], [[3, -2], [5, 0]], [[4, 1], [7, 2], [6, 5]], [[5, 6], [8, 7], [7, 10], [4, 9]], [[3, 10], [6, 11], [8, 10]]]
+                DIM g AS ARRAY
+                FOR EACH g IN grain[f]
+                    SPR.DOT(GEAR, INT(MID + 10 + g[0]), INT(31 + g[1]), "gold", 3 + (g[0] MOD 2))
+                NEXT g
+            ENDIF
+        CASE "kid"
+            IF v$ = "side" THEN
+                SPR.FLAT(GEAR, SPR.LI([[b[0], b[1], 0.7], [b[0] + 6, b[1] - 5, 0.7]]), "wood", 3)
+                Pinwheel(b[0] + 7, b[1] + 1, p{"side_b"})
+            ELSE
+                Pinwheel(b[0] + 0.5, b[1], p{"side_b"})
+            ENDIF
+            Part(BODY, SPR.OV(b[0], b[1], 2.1, 2), w{"hand"}, 1)
+        CASE "farmer"
+            IF on_job THEN
+                Fork(MID + [2, 6, 9, 7, 4][f], [14, 10, 12, 22, 24][f], [34, 32, 30, 36, 38][f], [9, 8, 9, 10, 10][f])
+                Part(BODY, SPR.OV(a[0], a[1], 2.5, 2.4), w{"hand"}, 1)
+                Part(BODY, SPR.OV(b[0], b[1], 2.5, 2.4), w{"hand"}, 1)
+            ELSEIF v$ = "front" THEN
+                Fork(b[0] + 1, 13, GROUND, 0)
+                Part(BODY, SPR.OV(b[0], b[1], 2.5, 2.4), w{"hand"}, 1)
+            ELSEIF v$ = "side" THEN
+                Fork(b[0] + 1, b[1] - 22, b[1] + 8, 1)
+                Part(BODY, SPR.OV(b[0], b[1], 2.5, 2.4), w{"hand"}, 1)
+            ENDIF
+        CASE "cat_lady"
+            IF v$ <> "back" THEN
+                DIM nx AS DOUBLE = IIF(v$ = "side", b[0] + 1, MID)
+                Needles(nx, b[1] - 1, IIF(on_job, f MOD 2, 0), IIF(on_job, 4 + f, 5))
+                Part(BODY, SPR.OV(b[0], b[1], 2.1, 2), w{"hand"}, 1)
+                IF v$ = "front" THEN Part(BODY, SPR.OV(a[0], a[1], 2.1, 2), w{"hand"}, 1)
+                IF v$ = "front" THEN
+                    ' the ball of wool rolls at her feet
+                    DIM wx AS DOUBLE = 10.5 + IIF(on_job, [0, 1, 1, 0, -1][MAX([f, 0])], 0)
+                    Part(GEAR, SPR.OV(wx, 40.5, 3, 3), ["mustard", 4], 1)
+                    SPR.OVER(GEAR, SPR.LI([[wx - 2, 41.4, 0.6], [wx + 1, 39, 0.6]]), "mustard", 2)
+                    SPR.FLAT(GEAR, SPR.LI([[wx + 3, 42, 0.55], [18, 44, 0.55], [21, 38, 0.55]]), "mustard", 3)
+                ENDIF
+            ENDIF
+    ENDSWITCH
+ENDSUB
+
+FUNC HandOf(j) AS ARRAY
+    DIM given = p{IIF(j < 0, "ha", "hb")}
+    DIM out AS DOUBLE = w{"half"}[3] + 3.4
+    DIM y AS DOUBLE = w{"top"} + 7.5 + p{"bob"}
+    IF who$ = "miller" THEN RETURN given ?? [MID + j * 2.5, 31 + p{"bob"}]
+    IF who$ = "cat_lady" THEN RETURN given ?? [MID + j * 5, 34 + p{"bob"}]
+    IF who$ = "kid" THEN y = 36 + p{"bob"}
+    RETURN given ?? [ROUND(MID + j * out - 0.5) + 0.5, ROUND(y)]
+ENDFUNC
+
+SUB DrawFront(back AS BOOLEAN)
+    DIM v$ AS STRING = IIF(back, "back", "front")
+    DIM b AS DOUBLE = p{"bob"}
+    DIM a_hand AS ARRAY = HandOf(-1) + [p{"side_a"} * 0, 0]
+    DIM b_hand AS ARRAY = HandOf(1)
+    DIM over AS BOOLEAN = who$ = "miller" ORELSE who$ = "cat_lady" ORELSE p{"work"} >= 0
+    IF NOT back THEN TailBehind("front")
+    IF p{"fa"}[1] >= p{"fb"}[1] THEN
+        FrontLeg(-1, p{"fa"}, back)
+        FrontLeg(1, p{"fb"}, back)
+    ELSE
+        FrontLeg(1, p{"fb"}, back)
+        FrontLeg(-1, p{"fa"}, back)
+    ENDIF
+    IF back ANDALSO who$ <> "miller" ANDALSO who$ <> "cat_lady" THEN Tool(v$, a_hand, b_hand)
+    IF NOT over ORELSE back THEN
+        Arm(-1, a_hand, back)
+        Arm(1, b_hand, back)
+    ENDIF
+    Part(CLOTHES, SPR.SP(MID, w{"top"} + b, w{"half"}), w{"trunk"})
+    Outfit(v$, MID, 1)
+    IF back THEN TailBack
+    IF over ANDALSO NOT back THEN
+        Arm(-1, a_hand, back)
+        Arm(1, b_hand, back)
+    ENDIF
+    Head(v$, p{"head"})
+    IF NOT back THEN Tool(v$, a_hand, b_hand)
+ENDSUB
+
+SUB SideLeg(foot, far AS BOOLEAN)
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM x AS DOUBLE = 21.5 + foot[0] + shade
+    DIM y AS DOUBLE = GROUND - 1.9 - foot[1]
+    DIM hip AS DOUBLE = MIN([w{"top"} + LEN(w{"half"}) - 2 + p{"bob"}, 40])
+    Part(BODY, SPR.LI([[22 + shade, hip, 3.2], [x, y - 1, 2.8]]), w{"leg"}, 2, shade)
+    IF who$ = "miller" THEN
+        Part(CLOTHES, SPR.BX(ROUND(x) - 2, ROUND(y) - 1, ROUND(x) + 3, ROUND(y) + 2), w{"shoe"}, 1, shade)
+    ELSE
+        Part(CLOTHES, SPR.LI([[x - 1, y - foot[2] / 2, 2.4], [x + 2.7, y + foot[2] / 2, 2.4]]), w{"shoe"}, 2, shade)
+    ENDIF
+ENDSUB
+
+FUNC SideArm(hand, far AS BOOLEAN) AS ARRAY
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM t AS DOUBLE = w{"top"} + p{"bob"}
+    DIM hx AS DOUBLE = ROUND(22.5 + hand + shade * 2)
+    DIM hy AS DOUBLE = ROUND(MIN([t + 8.6, 36.4]) - ABS(hand) / 4)
+    IF who$ = "cat_lady" ORELSE who$ = "miller" ORELSE (who$ = "granny" ANDALSO NOT far) ORELSE (who$ = "farmer" ANDALSO NOT far) ORELSE (who$ = "kid" ANDALSO NOT far) THEN
+        hx = IIF(who$ = "farmer", 38, 30) + shade * 2 + hand * 0.25
+        hy = MIN([t + 8, 36])
+    ENDIF
+    Part(CLOTHES, SPR.LI([[21.5 + shade * 3, t + 3, 2.5], [21 + (hx - 22) / 3 + shade * 3, t + 6, 2.6], [hx, hy - 1, 2.6]]), w{"sleeve"}, 2, shade)
+    IF who$ = "kid" THEN SPR.OVER(CLOTHES, StripeRows(2), "red", 3 - shade)
+    IF who$ = "farmer" THEN SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3), "red", 1)
+    Part(BODY, SPR.OV(hx, hy, 2.5, 2.4), w{"hand"}, 1, shade)
+    RETURN [hx, hy]
+ENDFUNC
+
+SUB DrawSide(right AS BOOLEAN)
+    DIM b AS DOUBLE = p{"bob"}
+    DIM t AS DOUBLE = w{"top"} + b
+    DIM a AS ARRAY
+    SPRITE_KIT.MIRROR(NOT right)
+    TailBehind("side")
+    a = SideArm(p{"side_b"}, TRUE)
+    SideLeg(p{"fb"}, TRUE)
+    SideLeg(p{"fa"}, FALSE)
+    Part(CLOTHES, SPR.SP(22.5, t, ROUND(w{"half"} * 0.78 - 0.5) + 0.5), w{"trunk"})
+    Outfit("side", 22.5, 0.78)
+    a = SideArm(p{"side_a"}, FALSE)
+    Head("side", p{"head"})
+    Tool("side", a, a)
+    SPRITE_KIT.MIRROR(FALSE)
+ENDSUB
+
+' ---- poses ----
+
+' Frame f, 0 to 3, of a walk: a foot forward, both below the body, the other.
+FUNC Stride(f, way$) AS MAP
+    DIM q AS MAP = Rest()
+    DIM g AS INTEGER = (f + 2) MOD 4
+    q{"bob"} = [0, -1, 0, -1][f]
+    q{"head"} = [1, -1, 1, -1][f]
+    q{"sway"} = [1, -1, 1, -1][f]
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        q{"fa"} = [0, [0, 0, 1, 3][f], 0]
+        q{"fb"} = [0, [0, 0, 1, 3][g], 0]
+        DIM hand_y AS ARRAY = [-2, -1, 1, 0]
+        q{"ha"} = NONE
+        q{"lift"} = [hand_y[f], hand_y[g]]
+    ELSE
+        DIM along AS ARRAY = [5.4, -1, -5.4, 0]
+        DIM lift AS ARRAY = [0.4, 0, 1.4, 3.4]
+        DIM toe AS ARRAY = [-1.6, 0, 3, 1]
+        DIM hand AS ARRAY = [-4, 0, 4, 1]
+        q{"fa"} = [along[f], lift[f], toe[f]]
+        q{"fb"} = [along[g], lift[g], toe[g]]
+        q{"side_a"} = hand[f]
+        q{"side_b"} = hand[g]
+    ENDIF
+    RETURN q
+ENDFUNC
+
+' One frame of a clip as its four layers.
+FUNC PeopleFrame(clip$, f) AS ARRAY
+    DIM way$ AS STRING = "down"
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    p = Rest()
+    IF LEFT$(clip$, 4) = "walk" THEN
+        p = Stride(f, way$)
+        IF way$ = "down" ORELSE way$ = "up" THEN
+            DIM moved AS ARRAY = p{"lift"}
+            p{"ha"} = HandOf(-1) + [0, moved[0]]
+            p{"hb"} = HandOf(1) + [0, moved[1]]
+        ENDIF
+        IF who$ = "kid" THEN p{"side_b"} = p{"side_b"} + 0
+    ENDIF
+    IF clip$ = "idle_left" ORELSE clip$ = "idle_right" THEN
+        p{"fa"} = [-1, 0, 0]
+        p{"fb"} = [2.6, 0, 0]
+    ENDIF
+    IF clip$ = "idle_down" THEN
+        p{"head"} = [0, 1, 0, 0][f]
+        p{"sway"} = [0, 1, 0, 1][f]
+        IF f = 3 THEN p{"eyes"} = "shut"
+        IF who$ = "kid" THEN p{"side_b"} = f
+        ' the miller trembles
+        IF who$ = "miller" THEN p{"ha"} = [MID - 2.5 + [0, 1, 0, -1][f], 31]
+        IF who$ = "miller" THEN p{"hb"} = [MID + 2.5 + [0, 1, 0, -1][f], 31]
+    ENDIF
+    IF clip$ = "talk" THEN
+        p{"mouth"} = ["open", "shut", "open", "shut"][f]
+        p{"head"} = [0, 1, 0, 0][f]
+        p{"sway"} = [0, 1, 1, 0][f]
+        DIM other AS ARRAY = HandOf(-1)
+        IF who$ <> "cat_lady" ANDALSO who$ <> "miller" THEN
+            p{"ha"} = other + [IIF(who$ = "granny", 0, -1), IIF(who$ = "granny", 0, [-5, -7, -6, -3][f])]
+        ELSE
+            p{"ha"} = other + [[-6, -8, -7, -4][f], [-3, -5, -4, -2][f]]
+        ENDIF
+        IF who$ = "kid" THEN p{"side_b"} = f
+    ENDIF
+    IF clip$ = "work" THEN
+        p{"work"} = f
+        p{"sway"} = [0, 1, 0, -1, 0][f]
+        p{"head"} = [0, 0, 1, 0, 0][f]
+        SWITCH who$
+            CASE "mayor", "mayor_blue"
+                p{"ha"} = [12, 31]
+                p{"hb"} = [[37, 24], [38, 21], [37, 23], [36, 27], [37, 25]][f]
+                p{"mouth"} = IIF(f MOD 2 = 0, "open", "shut")
+            CASE "keeper"
+                p{"hb"} = [[37, 31], [37, 28], [37, 29], [37, 30], [37, 32]][f]
+            CASE "baker"
+                p{"ha"} = [15, 36]
+                p{"hb"} = [MID + 6 + [-3, 0, 3, 1, -2][f], 30 + (f MOD 2)]
+            CASE "miller"
+                p{"ha"} = [19 + [0, 1, 0, -1, 0][f], 32]
+                p{"hb"} = [28 + [0, 1, 0, -1, 0][f], 32]
+            CASE "granny"
+                p{"hb"} = [[31, 34], [35, 30], [38, 32], [36, 35], [33, 35]][f]
+            CASE "kid"
+                p{"side_b"} = f
+                p{"hb"} = [35, [34, 28, 26, 28, 33][f]]
+                p{"ha"} = [12, [36, 30, 28, 30, 35][f]]
+                p{"bob"} = [1, -1, -2, -1, 0][f]
+                p{"head"} = [2, -2, -1, -1, 0][f]
+                p{"fa"} = [0, [0, 2, 4, 2, 0][f], 0]
+                p{"fb"} = [0, [0, 2, 4, 2, 0][f], 0]
+                p{"mouth"} = "open"
+            CASE "farmer"
+                p{"ha"} = [[20, 33], [22, 31], [25, 30], [24, 33], [21, 34]][f]
+                p{"hb"} = [[31, 27], [33, 24], [36, 22], [35, 28], [32, 31]][f]
+        ENDSWITCH
+    ENDIF
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        DrawFront(way$ = "up")
+    ELSE
+        DrawSide(way$ = "right")
+    ENDIF
+    RETURN SPR.TAKEN()
+ENDFUNC
+
+' ---- the frames of a file ----
+
+FUNC Portraits() AS ARRAY
+    DIM out AS ARRAY = []
+    SPR.OPEN(64, 80)
+    s = w{"scale"}
+    ox = 31.5 - s * MID
+    oy = w{"low"}
+    SPRITE_KIT.SCALE(s, ox, oy)
+    large = TRUE
+    DIM one$ AS STRING
+    DIM broad AS ARRAY = w{"half"} + 1
+    DIM k AS INTEGER
+    FOR k = 1 TO 12
+        PUSH(broad, w{"half"}[LEN(w{"half"}) - 1] + 1)
+    NEXT k
+    FOR EACH one$ IN ["neutral", "happy", "angry", "sad"]
+        mood$ = one$
+        p = Rest()
+        p{"sway"} = IIF(who$ = "granny", 0, droop{mood$})
+        FOR k = -1 TO 1 STEP 2
+            Part(CLOTHES, SPR.LI([[MID + k * (w{"half"}[2] - 1), w{"top"} + 3.4, 3.2], [MID + k * (w{"half"}[2] + 3), w{"top"} + 6, 3.4], [MID + k * (w{"half"}[2] + 4), w{"top"} + 14, 3.6]]), w{"sleeve"})
+            IF who$ = "kid" THEN SPR.OVER(CLOTHES, StripeRows(2), "red", 3)
+            IF who$ = "farmer" THEN SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3), "red", 1)
+        NEXT k
+        Part(CLOTHES, SPR.SP(MID, w{"top"}, broad), w{"trunk"})
+        Outfit("front", MID, 1)
+        Head("front", 0)
+        PUSH(out, SELECT(LAMBDA px -> TAKE(4096, px), SPR.TAKEN()))
+    NEXT mood$
+    large = FALSE
+    RETURN out
+ENDFUNC
+
+DIM speeds AS MAP = {"idle": 3, "walk": 7, "work": 6, "talk": 6}
+DIM droop AS MAP = {"neutral": 0, "happy": -0.5, "angry": 0, "sad": 0.8}
+DIM counts AS MAP = {"idle_down": 4, "idle_up": 1, "idle_left": 1, "idle_right": 1, "walk_down": 4, "walk_up": 4, "walk_left": 4, "walk_right": 4, "work": 5, "talk": 4}
+
+FUNC Frames(what$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM f AS INTEGER
+    IF what$ = "face" THEN RETURN Portraits()
+    SPR.OPEN(48, 48)
+    FOR EACH clip$ IN IIF(what$ = "stand", ["idle_down", "idle_right", "idle_left", "idle_up"], [what$])
+        FOR f = 0 TO IIF(what$ = "stand", 1, counts{clip$}) - 1
+            PUSH(out, PeopleFrame(clip$, f))
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SUB Choose(id$)
+    who$ = id$
+    w = looks{id$}
+ENDSUB
+
+SUB Make(folder$)
+    DIM names AS ARRAY = ["body", "clothes", "face", "tool"]
+    DIM all AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    SPR.FRESH()
+    FOR EACH clip$ IN ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"]
+        FOR EACH one IN Frames(clip$)
+            PUSH(all, one)
+        NEXT one
+        PUSH(clips, SPR.CLIP(clip$, counts{clip$}, speeds{LEFT$(clip$, 4)}, TRUE))
+    NEXT clip$
+    SPR.SAVE(folder$ + "/npc_" + who$ + ".png", 48, names, all, clips)
+    SPR.FRESH()
+    all = Frames("face")
+    SPR.SAVE(folder$ + "/face_" + who$ + ".png", 64, names, all, SELECT(LAMBDA m$ -> SPR.CLIP(m$, 1, 1, TRUE), ["neutral", "happy", "angry", "sad"]))
+ENDSUB
+
+' ---- start ----
+
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM id$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    SPR.FRESH()
+    FOR EACH id$ IN SPLIT(SPR.WORD$(2, "mayor"), ",")
+        Choose(id$)
+        FOR EACH one IN Frames(SPR.WORD$(3, "stand"))
+            PUSH(shown, one)
+        NEXT one
+    NEXT id$
+    DIM side AS INTEGER = SQR(LEN(shown[0][0]))
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/spr_look.png"), shown, side, side, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "4")))
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Choose(SPR.WORD$(2, "mayor"))
+    Make(SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <ids> <view> [zoom] [per row] [picture]  or  make <id> [folder]"
+ENDIF

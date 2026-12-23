@@ -56,7 +56,7 @@ SUB TellWhere()
     DIM world$ AS STRING = REPLACE$(TXTREADER$("wasm/programs/bunnies/bunny_world.jdb"), CHR$(13), "")
     DIM head$ AS STRING = "EXPORT SUB DRAW()" + lf$
     IF LEN(SPLIT(world$, head$)) <> 2 THEN THROW "the drawing of the world has changed"
-    world$ = REPLACE$(world$, head$, "DIM told = 0" + lf$ + head$ + "    told = told + 1" + lf$ + "    IF told MOD 6 = 0 ANDALSO NOT ISNONE(PLAYER) THEN TXTWRITER ""/where.json"", JSON.STRINGIFY$({""map"": map_name$, ""x"": INT(PLAYER{""x""}), ""y"": INT(PLAYER{""y""}), ""frozen"": FROZEN, ""sheet"": PLAYER{""sheet""}, ""coins"": BUNNY_RULES.S{""coins""}})" + lf$)
+    world$ = REPLACE$(world$, head$, "DIM told = 0" + lf$ + head$ + "    told = told + 1" + lf$ + "    IF told MOD 6 = 0 ANDALSO NOT ISNONE(PLAYER) THEN TXTWRITER ""/where.json"", JSON.STRINGIFY$({""map"": map_name$, ""x"": INT(PLAYER{""x""}), ""y"": INT(PLAYER{""y""}), ""frozen"": FROZEN, ""sheet"": PLAYER{""sheet""}, ""coins"": BUNNY_RULES.S{""coins""}, ""own"": BUNNY_CORE.ISMINE(""hero_vally_walk.png"")})" + lf$)
     CDP.JS(page, "ide.fs.writeFile('/bunnies/bunny_world.jdb', " + JSON.STRINGIFY$(world$) + "), 1")
 ENDSUB
 
@@ -188,6 +188,7 @@ TRY
     PRINT at
     Check("the door leads to the vale", at{"map"} = "map_vale")
     Shot("3_vale")
+    SLEEP 3000
     Cost("vale")
     WalkTo("y", at{"y"} + 60)
     DIM later AS MAP = Where()
@@ -196,6 +197,32 @@ TRY
     SLEEP 600
     Shot("4_book")
     Check("it runs with the book open", Running())
+    Press("ArrowDown", 5)
+    Press("Enter", 2)
+    SLEEP 500
+    Check("the game is saved", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()", 5000))
+    Shot("5_saved")
+    later = Where()
+
+    ' A figure of the visitor with the name of the game's one: here the princess
+    ' as she stands in the game, kept as the pirate.
+    CDP.JS(page, "['png','json'].forEach(e=>ide.fs.writeFile('/home/user/hero_vally_walk.'+e, ide.fs.readFile('/bunnies/hero_hasi_walk.'+e))), 1")
+    SLEEP 3000
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
+    Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 2500
+    Check("the saved game is still there", CDP.JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()"))
+    CopyGame
+    Check("the game starts again", StartGame())
+    SLEEP 3000
+    Press("ArrowDown", 1)
+    Press("Enter", 2)
+    SLEEP 2500
+    at = Where()
+    PRINT at
+    Check("it goes on in the vale", at{"map"} = "map_vale" ANDALSO at{"coins"} = later{"coins"})
+    Check("the visitor's own figure is used", at{"own"} AND at{"sheet"} = "hero_vally_walk")
+    Shot("6_own_figure")
 CATCH
     PRINT "stopped: "; ERRMSG$; " at "; ERL
     failed = failed + 1

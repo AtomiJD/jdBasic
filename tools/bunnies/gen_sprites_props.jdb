@@ -1,0 +1,439 @@
+' Draws the things that move in the vale: chest, mill, scarecrow, bell, well,
+' chimney smoke, shop sign, scale and the first tile. What stands has its foot
+' 5 rows above the lower edge.
+'   jdBasic tools/bunnies/gen_sprites_props.jdb look <id> [zoom] [per row] [picture] [ramp] [tone]
+'   jdBasic tools/bunnies/gen_sprites_props.jdb make <ids|all> [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BACK = 0
+CONST MIDDLE = 1
+CONST FRONT = 2
+CONST GLOW = 3
+CONST PI2 = 6.28318
+
+DIM sides AS MAP = {"chest": 32, "millwheel": 64, "windsail": 64, "scarecrow": 64, "bell": 64, "tile_first": 32, "well_bucket": 64, "sign_shop": 32, "smoke_chimney": 64, "scale": 32}
+' Clips: name, frames, pictures a second, whether it goes round.
+DIM clips_of AS MAP = {}
+clips_of{"chest"} = [["idle", 6, 5, TRUE], ["open", 6, 10, FALSE]]
+clips_of{"millwheel"} = [["idle", 6, 8, TRUE]]
+clips_of{"windsail"} = [["idle", 12, 9, TRUE]]
+clips_of{"scarecrow"} = [["idle", 6, 4, TRUE], ["on", 8, 8, TRUE]]
+clips_of{"bell"} = [["idle", 8, 7, TRUE]]
+clips_of{"tile_first"} = [["idle", 8, 7, TRUE]]
+clips_of{"well_bucket"} = [["idle", 8, 6, TRUE]]
+clips_of{"sign_shop"} = [["idle", 8, 6, TRUE]]
+clips_of{"smoke_chimney"} = [["idle", 10, 7, TRUE]]
+clips_of{"scale"} = [["idle", 8, 6, TRUE]]
+
+FUNC Puff(cx, cy, r, n, turn) AS ARRAY
+    DIM masks AS ARRAY = [SPR.OV(cx, cy, r, r * 0.9)]
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = PI2 * k / n + turn
+        DIM s AS DOUBLE = r * (0.46 + 0.12 * SIN(k * 2.4))
+        PUSH(masks, SPR.OV(cx + COS(a) * r * 0.85, cy + SIN(a) * r * 0.75, s, s))
+    NEXT k
+    RETURN SPR.ANYOF(masks)
+ENDFUNC
+
+SUB Twinkle(x, y, size, ramp$, tone)
+    DIM k AS INTEGER
+    FOR k = 1 TO size
+        SPR.DOT(GLOW, INT(x) - k, INT(y), ramp$, tone)
+        SPR.DOT(GLOW, INT(x) + k, INT(y), ramp$, tone)
+        SPR.DOT(GLOW, INT(x), INT(y) - k, ramp$, tone)
+        SPR.DOT(GLOW, INT(x), INT(y) + k, ramp$, tone)
+    NEXT k
+    SPR.DOT(GLOW, INT(x), INT(y), "snow", 5)
+ENDSUB
+
+' A point at distance d along the direction a and w across it.
+FUNC Off(cx, cy, a, d, w) AS ARRAY
+    RETURN [cx + COS(a) * d - SIN(a) * w, cy + SIN(a) * d + COS(a) * w]
+ENDFUNC
+
+' A point with a thickness, for LI.
+FUNC Thick(p, r) AS ARRAY
+    RETURN [p[0], p[1], r]
+ENDFUNC
+
+SUB Line_(layer, p, q, ramp$, tone)
+    SPR.RAY(layer, p[0], p[1], q[0], q[1], ramp$, tone)
+ENDSUB
+
+SUB Chest(clip$, f)
+    DIM lid AS INTEGER = IIF(clip$ = "open", [0, 1, 3, 5, 5, 5][f], 0)
+    DIM k AS INTEGER
+    IF lid >= 3 THEN
+        ' the lid stands up behind, its inside is lined
+        SPR.ADD(BACK, SPR.RO([[4, 15], [4, 13 - lid], [8, 9 - lid], [23, 9 - lid], [27, 13 - lid], [27, 15]]), "wood", 3, 1)
+        SPR.ADD(BACK, SPR.RO([[7, 15], [7, 13 - lid], [10, 11 - lid], [21, 11 - lid], [24, 13 - lid], [24, 15]]), "red", 2, 1)
+        SPR.FLAT(BACK, SPR.BX(5, 11 - lid, 5, 14) + SPR.BX(26, 11 - lid, 26, 14), "gold", 3)
+        SPR.ADD(BACK, SPR.OV(15.5, 15, 11.6, 3), "wood", 0, 0)
+        ' it shines out of it: coins, a carrot, a string of pearls
+        FOR k = 0 TO 4
+            SPR.ADD(MIDDLE, SPR.OV(8 + k * 3.8, 14.6 - (k MOD 2) * 1.6, 2.7, 2.2), "gold", 3 + (k MOD 2), 0)
+        NEXT k
+        SPR.ART(MIDDLE, 18, 8, [".l.l.", "..l..", ".ooo.", ".ogo.", "..o.."])
+        SPR.ART(MIDDLE, 7, 14, ["w.w.w", ".w.w."])
+    ELSE
+        SPR.ADD(BACK, SPR.RO([[3, 16 - lid], [3.4, 11 - lid], [7, 8 - lid], [24, 8 - lid], [27.6, 11 - lid], [28, 16 - lid]]), "wood", 4, 2)
+        SPR.FLAT(BACK, SPR.BX(6, 9 - lid, 7, 15 - lid) + SPR.BX(23, 9 - lid, 24, 15 - lid), "gold", 3)
+        SPR.FLAT(BACK, SPR.BX(9, 11 - lid, 21, 11 - lid), "wood", 2)
+        IF lid > 0 THEN SPR.FLAT(BACK, SPR.BX(5, 15, 26, 15), "gold", 4)
+    ENDIF
+    ' the box
+    SPR.ADD(MIDDLE, SPR.BX(3, 16, 28, 27), "wood", 3, 2)
+    SPR.FLAT(MIDDLE, SPR.BX(5, 21, 26, 21), "wood", 1)
+    SPR.ART(MIDDLE, 10, 18, ["U.........U", "", "", "", "", "U.........U"])
+    SPR.ADD(MIDDLE, SPR.BX(5, 16, 8, 27), "gold", 3, 0)
+    SPR.ADD(MIDDLE, SPR.BX(23, 16, 26, 27), "gold", 3, 0)
+    SPR.DOT(MIDDLE, 6, 18, "gold", 5)
+    SPR.DOT(MIDDLE, 24, 18, "gold", 5)
+    ' the lock is a bunny
+    SPR.ART(FRONT, 12, 14 - IIF(lid = 1, 1, 0), [".oo..oo.", ".ogoogo.", ".ogoogo.", "oyggggGo", "ogkggkGo", "oggkkgGo", ".oGkkGo.", "..oooo.."])
+    ' moss at the foot, a daisy
+    SPR.ART(FRONT, 1, 25, [".l..", "lLl.", "LllL"])
+    SPR.ART(FRONT, 26, 24, [".w..", "wgw.", ".w..", ".l.."])
+    IF clip$ = "idle" ANDALSO f < 4 THEN
+        Twinkle(8 + f * 5, 9 + (f MOD 2) * 2, [0, 1, 2, 1][f], "gold", 5)
+    ENDIF
+    IF clip$ = "open" ANDALSO f >= 2 ANDALSO f < 5 THEN
+        FOR k = 0 TO 6
+            DIM y AS DOUBLE = 13 - ((f - 2) * 4 + k * 3) MOD 12
+            SPR.FLAT(GLOW, SPR.LI([[15.5, 12, 0.6], [4 + k * 4, 1, 0.8]]) * SPRITE_KIT.DITHER(f), "gold", 4)
+            Twinkle(4 + k * 4, CLAMP(y, 2, 14), (k + f) MOD 2, "gold", 4)
+        NEXT k
+    ENDIF
+ENDSUB
+
+SUB MillWheel(f)
+    DIM k AS INTEGER
+    DIM cx AS DOUBLE = 40
+    DIM cy AS DOUBLE = 38
+    DIM a AS DOUBLE
+    ' the axle comes out of the wall
+    SPR.ADD(BACK, SPR.BX(0, 37, 40, 42), "wood", 2, 2)
+    ' back rim, paddles, spokes, front rim
+    FOR k = 0 TO 7
+        a = PI2 * (k + f / 6) / 8
+        DIM p1 AS ARRAY = Off(cx, cy, a, 15, -2.8)
+        DIM p2 AS ARRAY = Off(cx, cy, a, 23, -2.8)
+        DIM p3 AS ARRAY = Off(cx, cy, a, 23, 2.8)
+        DIM p4 AS ARRAY = Off(cx, cy, a, 15, 2.8)
+        SPR.ADD(BACK, SPR.SH([p1, p2, p3, p4]), "wood", 3, 1)
+    NEXT k
+    SPR.ADD(MIDDLE, SPR.OV(cx, cy, 19, 19) - SPR.OV(cx, cy, 14, 14) > 0, "wood", 4, 1)
+    FOR k = 0 TO 3
+        a = PI2 * (k + 0.5 + f / 6) / 8
+        SPR.ADD(MIDDLE, SPR.LI([Thick(Off(cx, cy, a, -18, 0), 2), Thick(Off(cx, cy, a, 0, 0), 2), Thick(Off(cx, cy, a, 18, 0), 2)]), "wood", 3, 1)
+    NEXT k
+    FOR k = 0 TO 7
+        a = PI2 * (k + f / 6) / 8
+        DIM n AS ARRAY = Off(cx, cy, a, 16.6, 0)
+        SPR.DOT(MIDDLE, INT(n[0]), INT(n[1]), "stone", 4, 2, 2)
+    NEXT k
+    ' moss on the axle, which shows no turning
+    SPR.ART(BACK, 4, 36, ["..l..ll...l", ".lLllLLl.lL", "..L..L....."])
+    SPR.ADD(MIDDLE, SPR.OV(cx, cy, 5.6, 5.6), "stone", 3, 1)
+    SPR.ADD(MIDDLE, SPR.OV(cx, cy, 2.6, 2.6), "gold", 3, 0)
+    ' water runs off the paddles
+    FOR k = 0 TO 7
+        SPR.FLAT(FRONT, SPR.OV(52 + (k * 5) MOD 9, 26 + ((k * 13 + f * 5) MOD 30), 1, 1.8), "water", 4 + (k MOD 2))
+    NEXT k
+    ' the wheel dips into the brook
+    SPR.CLEAR(SPR.BX(0, 58, 63, 63))
+    FOR k = 0 TO 8
+        DIM h AS DOUBLE = 2 + ((k * 7 + f * 2) MOD 6) * 0.7
+        SPR.FLAT(FRONT, SPR.OV(29 + k * 3.4, 57.6 + (k MOD 3) * 0.9, 3.6, h * 0.8), "water", 4)
+        SPR.FLAT(GLOW, SPR.OV(29 + k * 3.4 + (f MOD 3) - 1, 57 - h * 0.4 + (k MOD 3) * 0.9, 2.2, h * 0.45), "snow", 5)
+    NEXT k
+    SPR.CLEAR(SPR.BX(0, 62, 63, 63))
+ENDSUB
+
+SUB WindSail(f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM c AS DOUBLE = 31.5
+    FOR k = 0 TO 3
+        DIM a AS DOUBLE = PI2 * (k + f / 12) / 4
+        ' cloth on one side of the arm
+        SPR.ADD(BACK, SPR.SH([Off(c, c, a, 8, 0), Off(c, c, a, 30, 0), Off(c, c, a, 29, 9), Off(c, c, a, 9, 7)]), "cream", 5, 1)
+        FOR j = 0 TO 3
+            Line_(BACK, Off(c, c, a, 11 + j * 5, 2), Off(c, c, a, 11 + j * 5, 7), "wood", 4)
+        NEXT j
+        Line_(BACK, Off(c, c, a, 10, 4.5), Off(c, c, a, 27, 4.5), "wood", 4)
+        ' the hem in colour
+        SPR.OVER(BACK, SPR.LI([Thick(Off(c, c, a, 27.6, 0), 1.3), Thick(Off(c, c, a, 27.6, 9), 1.3)]), "red", 3)
+        SPR.ADD(MIDDLE, SPR.LI([[c, c, 1.8], Thick(Off(c, c, a, 30.4, 0), 1.5)]), "wood", 3, 0)
+    NEXT k
+
+    SPR.ADD(MIDDLE, SPR.OV(c, c, 4.6, 4.6), "wood", 4, 1)
+    SPR.ADD(MIDDLE, SPR.OV(c, c, 2.2, 2.2), "gold", 3, 0)
+ENDSUB
+
+SUB Scarecrow(clip$, f)
+    DIM k AS INTEGER
+    DIM alive AS BOOLEAN = clip$ = "on"
+    DIM sway AS DOUBLE = IIF(alive, SIN(f / 8 * PI2) * 3.4, SIN(f / 6 * PI2) * 0.9)
+    DIM hop AS DOUBLE = IIF(alive, ABS(COS(f / 8 * PI2)) * 1.6, 0)
+    DIM tx AS DOUBLE = 32 + sway
+    DIM ty AS DOUBLE = 34 - hop
+    ' post and a molehill
+    SPR.ADD(BACK, SPR.LI([[32, 58, 2.2], [32 + sway * 0.4, 46, 2.1], [tx, ty, 2]]), "wood", 3, 1)
+    SPR.ADD(BACK, SPR.SH([[22, 60], [26, 55.6], [33, 54.6], [39, 56], [43, 60]]) * SPR.BX(0, 0, 63, 59), "dirt", 3, 1)
+    SPR.ART(BACK, 20, 56, ["..l...", "l.l.l.", ".lLl..", ".LLL.."])
+    ' the arms: a crossbar with straw hands
+    DIM lift AS DOUBLE = IIF(alive, COS(f / 8 * PI2) * 5, 0)
+    FOR k = 0 TO 1
+        DIM s AS INTEGER = IIF(k = 0, -1, 1)
+        DIM hx AS DOUBLE = tx + s * 21
+        DIM hy AS DOUBLE = ty - 1 + s * lift
+        FOR EACH j IN [-1, 0, 1]
+            SPR.FLAT(BACK, SPR.LI([[hx - s * 2, hy, 0.9], [hx + s * 4, hy + j * 3, 0.9]]), "mustard", 4 - ABS(j))
+        NEXT j
+        SPR.ADD(MIDDLE, SPR.LI([[tx + s * 5, ty + 1, 4.4], [tx + s * 13, ty + s * lift * 0.5, 4], [hx - s * 1, hy, 4.2]]), "blue", IIF(k = 0, 3, 2), 2)
+        SPR.FLAT(MIDDLE, SPR.LI([[hx - s * 2, hy - 3, 0.7], [hx - s * 2, hy + 3, 0.7]]), "cream", 4)
+        IF s = 1 THEN SPR.ART(MIDDLE, tx + 10, ty - 1 + lift * 0.5, ["rRr", "RrR", "rRr"])
+        IF s = -1 THEN
+            ' the flute with its four holes hangs from the arm
+            SPR.FLAT(FRONT, SPR.LI([[hx + 3, hy + 4, 0.6], [hx + 3 - sway * 0.4, hy + 8, 0.6]]), "red", 3)
+            SPR.ADD(FRONT, SPR.LI([[hx + 3 - sway * 0.4, hy + 8, 1.9], [hx + 3 - sway * 0.9, hy + 19, 1.9]]), "mustard", 4, 0)
+            FOR EACH j IN [0, 1, 2, 3]
+                SPR.DOT(FRONT, INT(hx + 3 - sway * (0.4 + j * 0.1)), INT(hy + 10 + j * 2), "mustard", 0)
+            NEXT j
+        ENDIF
+    NEXT k
+    ' coat
+    SPR.ADD(MIDDLE, SPR.RO([[tx - 8, ty - 4], [tx + 8, ty - 4], [tx + 9 - sway * 0.4, ty + 9], [tx + 10 - sway, ty + 17], [tx - 10 - sway, ty + 17], [tx - 9 - sway * 0.4, ty + 9]]), "blue", 3, 2)
+    FOR k = 0 TO 5
+        SPR.CLEAR(SPR.SH([[tx - 9 - sway + k * 4, ty + 19], [tx - 7 - sway + k * 4, ty + 14.6 + (k MOD 2) * 1.4], [tx - 5 - sway + k * 4, ty + 19]]))
+    NEXT k
+    SPR.FLAT(MIDDLE, SPR.LI([[tx - 8, ty + 7, 1.2], [tx, ty + 8.4, 1.2], [tx + 8, ty + 7, 1.2]]), "mustard", 3)
+    SPR.ART(MIDDLE, tx - 6, ty + 1, ["SSSS", "SsSs", "SSSS", "sSsS"])
+    SPR.ART(MIDDLE, tx + 1, ty - 1, ["g", ".", ".", "g", ".", "."])
+    SPR.ART(MIDDLE, tx + 2, ty + 11, ["lLlL", "LlLl", "lLlL"])
+    ' scarf and straw collar
+    SPR.FLAT(MIDDLE, SPR.LI([[tx - 7, ty - 4, 1.3], [tx, ty - 2, 1.4], [tx + 7, ty - 4, 1.3]]), "mustard", 4)
+    SPR.ADD(FRONT, SPR.LI([[tx - 5, ty - 6, 2.4], [tx + 1, ty - 4, 2.6], [tx + 6, ty - 6, 2.4]]), "red", 3, 1)
+    SPR.ADD(FRONT, SPR.LI([[tx + 5, ty - 4, 2], [tx + 8 + sway, ty + 4, 2.2]]), "red", 3, 1)
+    ' a pumpkin head
+    DIM hx2 AS DOUBLE = tx + sway * 0.5
+    DIM hy2 AS DOUBLE = ty - 14
+    SPR.ADD(FRONT, SPR.OV(hx2, hy2, 10, 8.4), "pumpkin", 3, 3)
+    FOR EACH k IN [-6, -2, 3, 7]
+        SPR.OVER(FRONT, SPR.LI([[hx2 + k * 0.7, hy2 - 8, 0.6], [hx2 + k, hy2, 0.6], [hx2 + k * 0.7, hy2 + 8, 0.6]]), "pumpkin", 2)
+    NEXT k
+    IF alive THEN
+        SPR.ART(FRONT, hx2 - 6, hy2 - 3, [".kkk....kkk.", "kyyyk..kyyyk", "kyyyk..kyyyk"])
+        SPR.ART(FRONT, hx2 - 4, hy2 + 2, IIF(f MOD 4 < 2, ["kkkkkkkk", "kyykyykk", ".kkyykk.", "..kkkk.."], ["..kkkk..", ".kyyyyk.", "..kkkk.."]))
+    ELSE
+        SPR.ART(FRONT, hx2 - 6, hy2 - 3, IIF(f = 4, ["", "kkkk....kkkk"], [".kk......kk.", "kkkk....kkkk", "kkkk....kkkk"]))
+        SPR.ART(FRONT, hx2 - 5, hy2 + 3, ["k.k.k..k.k", ".k.kkkk.k."])
+    ENDIF
+    ' hat of straw with a band, a bird's egg in a nest on it
+    SPR.ADD(GLOW, SPR.LI([[hx2 - 13, hy2 - 5.4, 1.4], [hx2, hy2 - 8, 2.4], [hx2 + 13, hy2 - 5.4, 1.4]]), "mustard", 4, 1)
+    SPR.ADD(GLOW, SPR.RO([[hx2 - 7, hy2 - 7], [hx2 - 5, hy2 - 14], [hx2 + 3, hy2 - 15.4], [hx2 + 7, hy2 - 7]]), "mustard", 4, 2)
+    SPR.FLAT(GLOW, SPR.LI([[hx2 - 6, hy2 - 8.6, 0.9], [hx2 + 6, hy2 - 8.6, 0.9]]), "red", 2)
+    SPR.ART(GLOW, hx2 + 4, hy2 - 12, [".i.", "iii", ".i.", ".L."])
+    IF alive THEN
+        FOR k = 0 TO 1
+            DIM q AS INTEGER = (f + k * 4) MOD 8
+            SPR.ART(GLOW, CLAMP(IIF(k = 0, 5, 50) + (q MOD 2) * 2, 1, 57), CLAMP(24 - q * 2 - k * 3, 1, 50), ["..VV", "..Vv", "..V.", "VVV.", "VVV."])
+        NEXT k
+    ENDIF
+ENDSUB
+
+SUB BellOf(f)
+    DIM a AS DOUBLE = SIN(f / 8 * PI2) * 0.2
+    DIM ox AS DOUBLE = 32
+    DIM oy AS DOUBLE = 23
+    DIM down_a AS DOUBLE = 1.5708 + a
+    DIM k AS INTEGER
+    ' iron strap on the beam
+    SPR.ADD(BACK, SPR.BX(28, 19, 36, 25), "stone", 2, 1)
+    ' clapper lags behind
+    DIM late AS DOUBLE = 1.5708 + SIN((f - 1.4) / 8 * PI2) * 0.26
+    DIM ball AS ARRAY = Off(ox, oy, late, 25, 0)
+    SPR.FLAT(BACK, SPR.LI([[ox, oy + 6, 1], Thick(ball, 1)]), "stone", 1)
+    SPR.ADD(BACK, SPR.OV(ball[0], ball[1], 2.9, 2.9), "stone", 3, 1)
+    ' the rope
+    DIM tail AS DOUBLE = 32 + SIN((f - 2) / 8 * PI2) * 4
+    Line_(BACK, ball, [tail, 56], "cream", 1)
+    Line_(BACK, [ball[0] + 1, ball[1]], [tail + 1, 56], "cream", 3)
+    SPR.ADD(BACK, SPR.OV(tail, 57, 2, 1.9), "red", 3, 0)
+    ' body of the bell
+    SPR.ADD(MIDDLE, SPR.RO([Off(ox, oy, down_a, 2, 4), Off(ox, oy, down_a, 2, -4), Off(ox, oy, down_a, 8, -7.4), Off(ox, oy, down_a, 16, -9), Off(ox, oy, down_a, 22, -13), Off(ox, oy, down_a, 24, -13), Off(ox, oy, down_a, 24, 13), Off(ox, oy, down_a, 22, 13), Off(ox, oy, down_a, 16, 9), Off(ox, oy, down_a, 8, 7.4)]), "gold", 3, 3)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Off(ox, oy, down_a, 20, 13), 0.8), Thick(Off(ox, oy, down_a, 21, 0), 0.8), Thick(Off(ox, oy, down_a, 20, -13), 0.8)]), "gold", 1)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Off(ox, oy, down_a, 8, 9), 0.7), Thick(Off(ox, oy, down_a, 9, 0), 0.7), Thick(Off(ox, oy, down_a, 8, -9), 0.7)]), "gold", 1)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Off(ox, oy, down_a, 6, 4), 0.9), Thick(Off(ox, oy, down_a, 17, 6), 1.1)]), "gold", 5)
+    ' a carrot in relief, a crack that was riveted
+    DIM m AS ARRAY = Off(ox, oy, down_a, 14.6, -1)
+    SPR.ART(MIDDLE, m[0] - 2, m[1] - 4, ["O.O.O", ".OOO.", ".OGO.", ".OGO.", "..O..", "..O.."])
+    SPR.ADD(MIDDLE, SPR.OV(ox, oy, 3.9, 3), "gold", 2, 1)
+    IF f = 2 ORELSE f = 6 THEN
+        SPR.ART(GLOW, IIF(f = 2, 11, 48), 38, IIF(f = 2, [".g", "g.", "g.", ".g"], ["g.", ".g", ".g", "g."]))
+        SPR.ART(GLOW, IIF(f = 2, 7, 52), 36, IIF(f = 2, [".g", "g.", "g.", "g.", "g.", ".g"], ["g.", ".g", ".g", ".g", ".g", "g."]))
+    ENDIF
+ENDSUB
+
+SUB TileFirst(f)
+    DIM up AS INTEGER = [0, 1, 2, 2, 2, 1, 0, 0][f]
+    DIM k AS INTEGER
+    FOR k = 0 TO 7
+        DIM a AS DOUBLE = k * 0.785 + f * 0.098
+        SPR.FLAT(BACK, SPR.LI([[15.5 + COS(a) * 9, 14 - up + SIN(a) * 9, 1.4], [15.5 + COS(a) * 14, 14 - up + SIN(a) * 13, 0.6]]) * SPRITE_KIT.DITHER(f), "gold", 4)
+    NEXT k
+    SPR.ADD(MIDDLE, SPR.BX(6, 5 - up, 25, 24 - up), "gold", 3, 1)
+    SPR.ART(MIDDLE, 8, 7 - up, ["cccccccccccccccc", "ccwwwccccccyyccc", "cwwwwwccccyyyycc", "cccccccccccyyccc", "cccccccrrrcccccw", "ccccccrrrrrcccww", "bcccccrrrrrrcccc", "bbbccccFFFFccbbb", "lbbbbccFUbFcbbbl", "lllbbblFUFFlblll", "ltlllllluulllltl", "llllrlluulllllll", "llrllluuullltlll", "tllllluuuulllpll", "llltluuuuullpqpl", "lllluuuuuuullpll"])
+    Twinkle([5, 26, 25, 6, 15, 24, 7, 28][f], [6, 8, 23, 22, 3, 5, 14, 15][f], 1 + f MOD 2, "gold", 4)
+    SPR.FLAT(BACK, SPR.OV(15.5, 26.6, 8 - up, 1.3) * SPRITE_KIT.DITHER(0), "gold", 3)
+ENDSUB
+
+SUB WellBucket(f)
+    DIM s AS DOUBLE = SIN(f / 8 * PI2) * 1.6
+    DIM k AS INTEGER
+    DIM x AS DOUBLE = 32 + s
+    ' the rope with its twist
+    SPR.FLAT(BACK, SPR.LI([[32, 33, 1.1], [32 + s * 0.4, 37, 1.1], [x, 41, 1.1]]), "cream", 2)
+    FOR k = 0 TO 3
+        SPR.DOT(BACK, INT(31.6 + s * k * 0.25), 33 + k * 2, "cream", 4)
+    NEXT k
+    SPR.FLAT(BACK, SPR.LI([[x - 6.4, 46, 0.9], [x, 38, 0.9], [x + 6.4, 46, 0.9]]), "stone", 1)
+    ' staves, hoops, water inside
+    SPR.ADD(MIDDLE, SPR.SH([[x - 8, 44], [x + 8, 44], [x + 6, 55], [x - 6, 55]]), "wood", 4, 2)
+    FOR EACH k IN [-4, 0, 4]
+        SPR.OVER(MIDDLE, SPR.LI([[x + k, 46, 0.6], [x + k * 0.8, 55, 0.6]]), "wood", 2)
+    NEXT k
+    SPR.OVER(MIDDLE, SPR.BX(0, 48, 63, 48) + SPR.BX(0, 52, 63, 52), "stone", 4)
+    SPR.ADD(MIDDLE, SPR.OV(x, 44.6, 8.4, 2.6), "water", 3, 0)
+    SPR.FLAT(MIDDLE, SPR.LI([[x - 4 + s, 44.8, 0.6], [x + 1 + s, 44.8, 0.6]]), "water", 5)
+    ' a frog's eye view: something green looks over the rim now and then
+    IF f >= 5 THEN SPR.ART(FRONT, INT(x) + 1, 41, [".xx.xx", "xykxyk", "xllxll", "xlllll"])
+    ' drops
+    SPR.DOT(GLOW, INT(x) - 4, 55 + (f * 2) MOD 8, "water", 5, 1, 2)
+    IF f MOD 4 < 2 THEN SPR.DOT(GLOW, INT(x) + 4, 56 + (f MOD 4) * 3, "water", 4, 1, 2)
+ENDSUB
+
+SUB SignShop(f)
+    DIM s AS DOUBLE = SIN(f / 8 * PI2) * 1.8
+    DIM j AS INTEGER
+    ' the bracket with a curl
+    SPR.ADD(BACK, SPR.BX(2, 2, 29, 5), "stone", 2, 1)
+    SPR.FLAT(BACK, SPR.LI([[4, 5, 0.8], [9, 9, 0.8], [4, 11, 0.8]]), "stone", 1)
+    FOR j = 0 TO 1
+        SPR.FLAT(BACK, SPR.LI([[9 + j * 13, 5, 0.7], [9 + j * 13 + s * 0.6, 10, 0.7]]), "gold", 2)
+    NEXT j
+    SPR.ADD(MIDDLE, SPR.RO([[4 + s * 0.6, 11], [15.5 + s * 0.6, 8.6], [27 + s * 0.6, 11], [28 + s, 22], [15.5 + s * 1.1, 28], [3 + s, 22]]), "wood", 4, 2)
+    ' a bag with a coin on it
+    DIM x AS DOUBLE = 15.5 + s * 0.8
+    SPR.ADD(MIDDLE, SPR.OV(x, 18, 9, 7.4), "cream", 4, 1)
+    SPR.ADD(FRONT, SPR.LI([[x - 0.6, 15.6, 2.8], [x - 3, 18.4, 2.2], [x - 6, 21.6, 0.8]]), "pumpkin", 3, 1)
+    SPR.ART(FRONT, x - 1, 11, ["x.x.x", "lxlxl", ".lll."])
+    SPR.ADD(FRONT, SPR.OV(x + 4.4, 19.8, 3.3, 3.3), "gold", 3, 0)
+    SPR.DOT(FRONT, INT(x + 4), 19, "gold", 1, 1, 2)
+    SPR.ART(FRONT, 6 + s, 12, ["u", ""])
+    SPR.ART(FRONT, 24 + s, 12, ["u", ""])
+    IF f MOD 4 = 1 THEN Twinkle(x + 2, 17, 1, "gold", 5)
+ENDSUB
+
+SUB SmokeChimney(f)
+    DIM k AS INTEGER
+    ' five puffs, each a fifth of the way behind the next; after ten frames
+    ' everyone stands where its neighbour began
+    FOR k = 4 TO 0 STEP -1
+        DIM age AS DOUBLE = k + f / 10
+        DIM y AS DOUBLE = 57 - age * 10.4
+        DIM x AS DOUBLE = 32 + SIN(age * 1.5) * (1 + age * 1.5) + age * 1.4
+        DIM r AS DOUBLE = [1.6, 4.4, 6, 6.6, 5][k]
+        DIM r2 AS DOUBLE = [4.4, 6, 6.6, 5, 2][k]
+        r = r + (r2 - r) * f / 10
+        IF age < 3 THEN
+            SPR.ADD(BACK, Puff(x, y, r, 6, age), "ash", 4, 2, 2)
+        ELSEIF age < 4 THEN
+            SPR.ADD(BACK, Puff(x, y, r, 6, age), "ash", 5, 1, 3)
+        ELSE
+            SPR.FLAT(BACK, Puff(x, y, r, 6, age) * SPRITE_KIT.DITHER(f), "ash", 4)
+        ENDIF
+    NEXT k
+    ' sparks from the hearth
+    FOR k = 0 TO 2
+        DIM p AS INTEGER = (f + k * 3) MOD 10
+        IF p < 5 THEN SPR.DOT(GLOW, INT(30 + k * 2 + SIN(p + k) * 2), 58 - p * 4, "pumpkin", 4 + (p MOD 2))
+    NEXT k
+ENDSUB
+
+SUB ScaleOf(f)
+    DIM tilt AS DOUBLE = SIN(f / 8 * PI2) * 2
+    DIM j AS INTEGER
+    SPR.ADD(BACK, SPR.RO([[9, 27.6], [10, 24], [21, 24], [22, 27.6]]), "wood", 4, 1)
+    SPR.ADD(BACK, SPR.LI([[15.5, 25, 1.7], [15.5, 6, 1.5]]), "gold", 3, 0)
+    SPR.ADD(BACK, SPR.LI([[4, 7 + tilt, 1.3], [15.5, 6, 1.7], [27, 7 - tilt, 1.3]]), "gold", 3, 1)
+    SPR.ADD(BACK, SPR.OV(15.5, 4.6, 2.6, 2.6), "gold", 4, 0)
+    FOR j = 0 TO 1
+        DIM x AS DOUBLE = 5.4 + j * 20.6
+        DIM y AS DOUBLE = 18 + IIF(j = 0, tilt, -tilt)
+        Line_(MIDDLE, [x, y - 10], [x - 4, y], "gold", 1)
+        Line_(MIDDLE, [x, y - 10], [x + 4, y], "gold", 1)
+        IF j = 0 THEN
+            SPR.ART(MIDDLE, x - 3, y - 5, ["l.l..", ".llSS", ".SSrS", ".SrSN", ".NN.."])
+        ELSE
+            SPR.ART(MIDDLE, x - 3, y - 4, [".ooo..", "oygGo.", "oggGoo", ".oooyo"])
+        ENDIF
+        SPR.ADD(FRONT, SPR.RO([[x - 5, y], [x + 5, y], [x + 3, y + 3.6], [x - 3, y + 3.6]]) * SPR.BX(0, 0, 31, 31), "gold", 3, 0)
+    NEXT j
+    SPR.FLAT(FRONT, SPR.LI([[15.5, 9, 0.6], [15.5 - tilt * 1.2, 13, 0.6]]), "red", 3)
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "chest"
+            Chest(clip$, f)
+        CASE "millwheel"
+            MillWheel(f)
+        CASE "windsail"
+            WindSail(f)
+        CASE "scarecrow"
+            Scarecrow(clip$, f)
+        CASE "bell"
+            BellOf(f)
+        CASE "tile_first"
+            TileFirst(f)
+        CASE "well_bucket"
+            WellBucket(f)
+        CASE "sign_shop"
+            SignShop(f)
+        CASE "smoke_chimney"
+            SmokeChimney(f)
+        CASE "scale"
+            ScaleOf(f)
+    ENDSWITCH
+ENDSUB
+
+DIM id$ AS STRING
+DIM all_clips AS ARRAY
+DIM shown AS ARRAY
+DIM c AS ARRAY
+DIM f AS INTEGER
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", MAP.KEYS(sides), SPLIT(SPR.WORD$(2, "all"), ","))
+    DIM side AS INTEGER = sides{id$}
+    SPR.OPEN(side, side)
+    SPR.FRESH()
+    shown = []
+    all_clips = []
+    FOR EACH c IN clips_of{id$}
+        FOR f = 0 TO c[1] - 1
+            Draw(id$, c[0], f)
+            PUSH(shown, SPR.TAKEN())
+        NEXT f
+        PUSH(all_clips, SPR.CLIP(c[0], c[1], c[2], c[3]))
+    NEXT c
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.SAVE(SPR.WORD$(3, "wasm/programs/bunnies") + "/prop_" + id$ + ".png", side, ["body", "clothes", "face", "tool"], shown, all_clips)
+    ELSE
+        SPR.LOOK(REPLACE$(SPR.WORD$(5, "tmp/bunnies/spr_@.png"), "@", id$), shown, side, side, VAL(SPR.WORD$(3, "3")), VAL(SPR.WORD$(4, "6")), SPR.WORD$(6, "grass"), VAL(SPR.WORD$(7, "3")))
+    ENDIF
+NEXT id$

@@ -522,6 +522,7 @@ ENDSUB
 EXPORT FUNC CLIPOF(sh, clip$)
     IF MAP.EXISTS(sh{"clips"}, clip$) THEN RETURN sh{"clips"}{clip$}
     IF MAP.EXISTS(sh{"clips"}, "idle") THEN RETURN sh{"clips"}{"idle"}
+    IF MAP.EXISTS(sh{"clips"}, "neutral") THEN RETURN sh{"clips"}{"neutral"}
     RETURN sh{"clips"}{""}
 ENDFUNC
 

@@ -212,8 +212,8 @@ SUB DrawPanels()
         IF u{"side"} = "hero" THEN
             DIM x = 196 + n * 148
             BUNNY_CORE.PANEL(IIF(k = active, "button on", "button"), x, 306 - IIF(k = active, 4, 0), 142, 50)
-            BUNNY_CORE.SAY(x + 10, 312 - IIF(k = active, 4, 0), Name$(k), Ink())
-            BUNNY_CORE.SAYRIGHT(x + 132, 312 - IIF(k = active, 4, 0), STR$(u{"hp"}) + "/" + STR$(u{"max"}), Ink())
+            BUNNY_CORE.SAY(x + 10, 312 - IIF(k = active, 4, 0), Name$(k), BUNNY_CORE.COLOR_OF("text"))
+            BUNNY_CORE.SAYRIGHT(x + 132, 312 - IIF(k = active, 4, 0), STR$(u{"hp"}) + "/" + STR$(u{"max"}), BUNNY_CORE.COLOR_OF("text"))
             RunningBar(x + 10, 326 - IIF(k = active, 4, 0), 122, 8, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF(IIF(u{"hp"} < u{"max"} * 0.3, "bad", "good")))
             BUNNY_CORE.BAR(x + 10, 337 - IIF(k = active, 4, 0), 122, 6, u{"mp"} / MAX([1, u{"maxmp"}]), [92, 150, 236])
             n = n + 1

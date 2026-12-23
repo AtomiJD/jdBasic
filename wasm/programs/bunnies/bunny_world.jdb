@@ -19,6 +19,7 @@ EXPORT DIM TOUCHED = NONE        ' the foe that has reached the player
 EXPORT DIM CAMERA = [0, 0]
 EXPORT DIM LOOKAT = NONE         ' [x, y] when a scene moves the camera
 EXPORT DIM FROZEN = FALSE        ' a talk or scene is running
+EXPORT DIM SPEAKER$ = ""         ' who is speaking
 
 DIM W = {}                       ' data_world.json
 DIM here = {}                    ' its entry of this map
@@ -124,6 +125,8 @@ SUB FreePictures()
     greys = []
     shelf_spots = {}
     live_view$ = ""
+    IF map_pic >= 0 THEN GFX.FREEIMAGE(map_pic)
+    map_pic = -1
     swaps = []
     roofs = []
     pic_under = -1
@@ -265,6 +268,8 @@ ENDFUNC
 ' door at its place.
 EXPORT DIM OPENDOOR = NONE
 DIM swaps = []
+DIM map_pic = -1
+DIM map_pic_sign$ = ""
 DIM shelf_spots = {}
 DIM live_view$ = ""            ' the cells and the moment the moving tiles were laid for
 DIM live_shown = []
@@ -347,12 +352,26 @@ ENDSUB
 
 ' ---- opening a map ----
 
-EXPORT FUNC MAPOBJECT(name$)
+DIM by_name = {}                ' the objects of the map by name and by type
+DIM by_type = {}
+DIM to_touch = []               ' those the player can look into or read
+
+SUB SortObjects()
     DIM o = NONE
+    by_name = {}
+    by_type = {}
+    to_touch = []
     FOR EACH o IN m{"objects"} ?? []
-        IF o{"name"} = name$ THEN RETURN o
+        DIM kind$ = Props(o){"type"} ?? ""
+        IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
+        IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
+        PUSH(by_type{kind$}, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
-    RETURN NONE
+ENDSUB
+
+EXPORT FUNC MAPOBJECT(name$)
+    RETURN by_name{name$}
 ENDFUNC
 
 EXPORT FUNC ACTOR(name$)
@@ -379,6 +398,7 @@ ENDSUB
 
 EXPORT SUB OPENMAP(name$, at$)
     DIM o = NONE
+    DIM k = 0
     IF name$ <> map_name$ THEN
         FreePictures
         map_name$ = name$
@@ -386,6 +406,7 @@ EXPORT SUB OPENMAP(name$, at$)
         m = BUNNY_CORE.READ(name$ + ".json")
         cols_n = m{"cols"}
         rows_n = m{"rows"}
+        SortObjects
         greys = []
         lights = []
         sounds = []
@@ -406,6 +427,11 @@ EXPORT SUB OPENMAP(name$, at$)
     BUNNY_RULES.S{"map"} = name$
     BUNNY_RULES.S{"at"} = at$
     MakeActors(at$)
+    ' Their pictures are read now, while the screen is dark.
+    DIM a = NONE
+    FOR EACH a IN ACTORS
+        IF a{"sheet"} <> "" THEN k = BUNNY_CORE.SHEET(a{"sheet"}){"w"}
+    NEXT a
     MakeAir
     LOOKAT = NONE
     dust = []
@@ -482,6 +508,15 @@ SUB MakeActors(at$)
     IF MAP.EXISTS(spot_info, "sound") THEN BUNNY_SOUND.SFX(spot_info{"sound"}, 0.5, 1)
 ENDSUB
 
+' Which picture of a person holds now: data_world.json names others for later.
+EXPORT FUNC LOOKOF$(id$)
+    DIM one = NONE
+    FOR EACH one IN W{"looks"}{id$} ?? []
+        IF BUNNY_RULES.HOLDS(one[0]) THEN RETURN one[1]
+    NEXT one
+    RETURN id$
+ENDFUNC
+
 SUB MakeOne(o)
     DIM p = Props(o)
     DIM id$ = p{"id"} ?? ""
@@ -492,7 +527,7 @@ SUB MakeOne(o)
     SWITCH p{"type"} ?? ""
         CASE "person"
             IF NOT ISNONE(BUNNY_RULES.MEMBER(id$)) THEN EXITSUB
-            a = NewActor(o{"name"}, "person", id$, IIF(MAP.EXISTS(BUNNY_RULES.D{"heroes"}, id$), "hero_" + id$ + "_walk", "npc_" + id$), mid_x, foot_y)
+            a = NewActor(o{"name"}, "person", id$, IIF(MAP.EXISTS(BUNNY_RULES.D{"heroes"}, id$), "hero_" + id$ + "_walk", "npc_" + LOOKOF$(id$)), mid_x, foot_y)
             a{"face"} = p{"face"} ?? "down"
             a{"solid"} = TRUE
             IF (p{"path"} ?? "") <> "" THEN a{"path"} = SPLIT(p{"path"}, " ")
@@ -723,8 +758,8 @@ EXPORT FUNC PLATES()
     DIM a = NONE
     DIM full = 0
     DIM all_n = 0
-    FOR EACH o IN m{"objects"} ?? []
-        IF Props(o){"type"} = "plate" ANDALSO InView(o{"x"}, o{"y"}) THEN
+    FOR EACH o IN by_type{"plate"} ?? []
+        IF InView(o{"x"}, o{"y"}) THEN
             all_n = all_n + 1
             FOR EACH a IN ACTORS
                 IF a{"kind"} = "push" ANDALSO ABS(a{"x"} - o{"x"} - (o{"w"} ?? 0) / 2) < 9 ANDALSO ABS(a{"y"} - o{"y"} - (o{"h"} ?? 0)) < 9 THEN
@@ -914,7 +949,7 @@ EXPORT FUNC NEARBY()
     DIM px = p{"x"} + ahead[0]
     DIM py = p{"y"} + ahead[1]
     DIM far = 0
-    FOR EACH a IN ACTORS
+    FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, ACTORS)
         IF NOT a{"hidden"} ANDALSO a{"kind"} <> "hero" ANDALSO a{"kind"} <> "foe" ANDALSO a{"kind"} <> "push" ANDALSO NOT (a{"follows"} ?? FALSE) THEN
             far = SQR((a{"x"} - px) ^ 2 + (a{"y"} - py) ^ 2)
             IF a{"kind"} = "prop" ANDALSO NOT MAP.EXISTS(a{"props"}, "talk") THEN far = 999
@@ -925,9 +960,9 @@ EXPORT FUNC NEARBY()
             ENDIF
         ENDIF
     NEXT a
-    FOR EACH o IN m{"objects"} ?? []
-        DIM kind$ = Props(o){"type"} ?? ""
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN
+    FOR EACH o IN to_touch
+        IF ABS(o{"x"} + (o{"w"} ?? 0) / 2 - px) < 90 ANDALSO ABS(o{"y"} + (o{"h"} ?? 0) / 2 - py) < 90 THEN
+            DIM kind$ = Props(o){"type"}
             DIM ox = CLAMP(px, o{"x"}, o{"x"} + (o{"w"} ?? 0))
             DIM oy = CLAMP(py, o{"y"}, o{"y"} + (o{"h"} ?? 0))
             far = SQR((ox - px) ^ 2 + (oy - py) ^ 2) + 3
@@ -950,8 +985,8 @@ EXPORT FUNC DOORHERE()
     DIM o = NONE
     DIM p = PLAYER
     IF NOT p{"moving"} THEN RETURN NONE
-    FOR EACH o IN m{"objects"} ?? []
-        IF Props(o){"type"} = "door" ANDALSO (Inside(o, p{"x"}, p{"y"} - 3) ORELSE (p{"face"} = "up" ANDALSO Inside(o, p{"x"}, p{"y"} - 11)) ORELSE (p{"face"} = "down" ANDALSO Inside(o, p{"x"}, p{"y"} + 5))) THEN RETURN o
+    FOR EACH o IN by_type{"door"} ?? []
+        IF (Inside(o, p{"x"}, p{"y"} - 3) ORELSE (p{"face"} = "up" ANDALSO Inside(o, p{"x"}, p{"y"} - 11)) ORELSE (p{"face"} = "down" ANDALSO Inside(o, p{"x"}, p{"y"} + 5))) THEN RETURN o
     NEXT o
     RETURN NONE
 ENDFUNC
@@ -1315,6 +1350,10 @@ FUNC ClipNow$(a)
     IF a{"clip"} <> "" THEN RETURN a{"clip"}
     SWITCH a{"kind"}
         CASE "hero", "person"
+            IF a{"kind"} = "person" ANDALSO NOT a{"moving"} ANDALSO a{"face"} = "down" THEN
+                IF a{"id"} = SPEAKER$ THEN RETURN "talk"
+                IF NOT FROZEN ANDALSO ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) > 70 THEN RETURN "work"
+            ENDIF
             RETURN IIF(a{"moving"}, "walk_", "idle_") + a{"face"}
         CASE "animal", "foe"
             RETURN IIF(a{"moving"}, "move", "idle")
@@ -1423,6 +1462,40 @@ EXPORT SUB WALKTOGOAL(a)
     IF ISNONE(a{"goal"}) THEN EXITSUB
     IF GoOn(a, a{"speed"}) ANDALSO a{"rank"} = 0 THEN PUSH(trail, [a{"x"}, a{"y"}, a{"face"}])
 ENDSUB
+
+' A picture of the whole map for the menu, and the part of it to show. It is
+' made again when a grey region has got its colours back.
+EXPORT FUNC MAPPICTURE()
+    DIM sign$ = "map" + JOIN(SELECT(LAMBDA g -> IIF(IsGrey(g), "1", "0"), greys), "")
+    DIM k = 0
+    DIM r = NONE
+    DIM g = NONE
+    IF map_pic >= 0 ANDALSO sign$ = map_pic_sign$ THEN RETURN [map_pic, view_box]
+    IF map_pic >= 0 THEN GFX.FREEIMAGE(map_pic)
+    map_pic_sign$ = sign$
+    map_pic = NewPic()
+    GFX.DRAWIMAGE(pic_under, 0, 0)
+    FOR k = 0 TO LEN(moving_layers) - 1
+        TILEMAP.CREATE("bake", tiles_img, moving_layers[k], TILE, TILE)
+        TILEMAP.DRAW("bake", 0, 0)
+    NEXT k
+    GFX.DRAWIMAGE(pic_over, 0, 0)
+    GFX.DRAWIMAGE(pic_above, 0, 0)
+    FOR EACH r IN roofs
+        GFX.DRAWIMAGE(r[0], r[1], r[2])
+    NEXT r
+    FOR EACH g IN greys
+        IF IsGrey(g) ANDALSO pic_grey >= 0 THEN
+            DIM low = GreyCut(g, pic_grey)
+            DIM high = GreyCut(g, pic_grey_above)
+            GFX.TARGET map_pic
+            GFX.DRAWIMAGE(low, g{"x"}, g{"y"})
+            GFX.DRAWIMAGE(high, g{"x"}, g{"y"})
+        ENDIF
+    NEXT g
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    RETURN [map_pic, view_box]
+ENDFUNC
 
 ' The part of the map the player is in: lower picture, its size, upper picture.
 EXPORT FUNC WHOLEMAP()

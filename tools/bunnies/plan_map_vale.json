@@ -224,9 +224,9 @@
 "object grey grey_meadow: 70,51,20,16 id=grey_meadow",
 "object prop scarecrow: 20,60 id=scarecrow talk=scarecrow",
 "object prop millwheel: 89,26 id=millwheel",
-"object prop windsail: 17,7 id=windsail front=1",
+"object prop windsail: 17,4.625 id=windsail front=1",
 "object prop bell: 39.5,23 id=bell",
-"object prop well_bucket: 42,39 id=well_bucket",
+"object prop well_bucket: 42,40.25 id=well_bucket",
 
 "object foe -: 40,8 id=blobb level=1 roam=40",
 "object foe -: 50,8 id=dustbunny level=1 roam=40 group=dustbunny~blobb",

@@ -333,16 +333,16 @@ SUB QuestPage(st)
 ENDSUB
 
 SUB MapPage()
-    DIM box = BUNNY_WORLD.WHOLEMAP()
-    DIM pw = box[1]
-    DIM ph = box[2]
+    DIM pic = BUNNY_WORLD.MAPPICTURE()
+    DIM box = pic[1]
+    DIM pw = box[2]
+    DIM ph = box[3]
     DIM times = MIN([440 / pw, 260 / ph])
     DIM x = 385 - pw * times / 2
     DIM y = 180 - ph * times / 2
     BUNNY_CORE.PANEL("paper", x - 10, y - 10, pw * times + 20, ph * times + 20)
-    GFX.DRAWIMAGE(box[0], INT(x), INT(y), INT(pw * times), INT(ph * times))
-    IF box[3] >= 0 THEN GFX.DRAWIMAGE(box[3], INT(x), INT(y), INT(pw * times), INT(ph * times))
-    IF INT(BUNNY_CORE.NOW_MS / 300) MOD 3 < 2 THEN BUNNY_CORE.ICON("icon_ui", "heart", x + BUNNY_WORLD.PLAYER{"x"} * times - 8, y + BUNNY_WORLD.PLAYER{"y"} * times - 14)
+    GFX.DRAWIMAGE_REGION(pic[0], box[0], box[1], pw, ph, INT(x), INT(y), INT(pw * times), INT(ph * times))
+    IF INT(BUNNY_CORE.NOW_MS / 300) MOD 3 < 2 THEN BUNNY_CORE.ICON("icon_ui", "heart", x + (BUNNY_WORLD.PLAYER{"x"} - box[0]) * times - 8, y + (BUNNY_WORLD.PLAYER{"y"} - box[1]) * times - 14)
     BUNNY_CORE.SAYMID(385, 322, T$(BUNNY_WORLD.PLACEINFO(){"text"} ?? BUNNY_WORLD.MAPDATA(){"text"}), Ink())
 ENDSUB
 
@@ -384,9 +384,9 @@ SUB DrawSlots(x, y, at, inside)
     IF ISNONE(slot_cache) THEN slot_cache = Slots()
     FOR k = 0 TO LEN(slot_cache) - 1
         BUNNY_CORE.PANEL(IIF(k = at ANDALSO inside, "button on", "button"), x, y + k * 72, 440, 64)
-        BUNNY_CORE.SAY(x + 16, y + 12 + k * 72, SlotText$(k + 1, slot_cache[k]), Ink())
+        BUNNY_CORE.SAY(x + 16, y + 12 + k * 72, SlotText$(k + 1, slot_cache[k]), BUNNY_CORE.COLOR_OF("text"))
         IF NOT ISNONE(slot_cache[k]) THEN
-            BUNNY_CORE.SAY(x + 16, y + 32 + k * 72, T$("quest.main") + "  " + STR$(slot_cache[k]{"coins"}) + " " + T$("ui.coins"), Pale())
+            BUNNY_CORE.SAY(x + 16, y + 32 + k * 72, T$("quest.main") + "  " + STR$(slot_cache[k]{"coins"}) + " " + T$("ui.coins"), [240, 214, 170])
             FOR j = 0 TO LEN(slot_cache[k]{"party"}) - 1
                 BUNNY_CORE.DRAWCLIP("hero_" + slot_cache[k]{"party"}[j]{"id"} + "_walk", "idle_down", BUNNY_CORE.NOW_MS, x + 290 + j * 44, y + 6 + k * 72)
             NEXT j
