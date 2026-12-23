@@ -7417,10 +7417,15 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
                          names_no_type(*stmt) && !stmt->declares_variant &&
                          (infer_tag(stmt->expr.get()) == JD_TAG_VM_HANDLE ||
-                          infer_tag(stmt->expr.get()) == JD_TAG_STR))
+                          infer_tag(stmt->expr.get()) == JD_TAG_STR ||
+                          infer_tag(stmt->expr.get()) == JD_TAG_F64 ||
+                          infer_tag(stmt->expr.get()) == JD_TAG_I64 ||
+                          infer_tag(stmt->expr.get()) == JD_TAG_BOOL))
                     // codegen_dim makes a VM value a native array; a call
                     // named with $ (REVERSE$) answers an array for an array,
                     // and a text is refused there, so the slot is no text.
+                    // A comparison reads as one truth value here, also when
+                    // it meets arrays: the declared array decides the slot.
                     tag = JD_TAG_ARR;
                 else if (stmt->kind == StmtKind::DIM && stmt->label.size() == 4 &&
                          toupper((unsigned char)stmt->label[0]) == 'D' &&

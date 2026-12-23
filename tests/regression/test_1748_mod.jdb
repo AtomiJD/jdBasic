@@ -1,0 +1,10 @@
+' IMPORT helper of test_1748_global_compare_array.jdb: a module global
+' declared AS ARRAY from a comparison of arrays, read in an exported FUNC.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1748_MOD
+
+DIM modmask AS ARRAY = (IOTA(6, 0) > 2) * 1.0
+
+EXPORT FUNC MOD_LEVEL(t AS DOUBLE) AS ARRAY
+    RETURN modmask * t
+ENDFUNC

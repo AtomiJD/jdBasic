@@ -1,0 +1,74 @@
+' A global declared AS ARRAY whose initializer is a comparison of arrays
+' (with or without arithmetic behind it) holds an array: a FUNC AS ARRAY
+' answers it times a number, a SUB and a parameter read it as an array.
+OPTION "EXPLICIT"
+IMPORT TEST_1748_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM mask AS ARRAY = (IOTA(6, 0) > 2) * 1.0
+DIM bare AS ARRAY = (IOTA(6, 0) > 2)
+DIM base AS ARRAY = [1, 5, 2, 7]
+DIM big AS ARRAY = base > 3
+DIM eqm AS ARRAY = (IOTA(4, 0) = 2)
+DIM total AS DOUBLE = 0
+
+FUNC Level(t AS DOUBLE) AS ARRAY
+    RETURN mask * t
+ENDFUNC
+
+FUNC Doubled() AS ARRAY
+    RETURN mask * 2
+ENDFUNC
+
+FUNC BareTimes(t AS DOUBLE) AS ARRAY
+    RETURN bare * t
+ENDFUNC
+
+FUNC BigOnes() AS ARRAY
+    RETURN big * 1
+ENDFUNC
+
+FUNC EqOnes() AS ARRAY
+    RETURN eqm + 0
+ENDFUNC
+
+FUNC Scale(a AS ARRAY, t AS DOUBLE) AS ARRAY
+    RETURN a * t
+ENDFUNC
+
+FUNC LocalLevel(t AS DOUBLE) AS ARRAY
+    DIM lm AS ARRAY = (IOTA(6, 0) > 2) * 1.0
+    RETURN lm * t
+ENDFUNC
+
+SUB AddLevel(t AS DOUBLE)
+    total = total + SUM(mask * t)
+ENDSUB
+
+DIM r AS ARRAY = Level(0.5)
+Check(SUM(r) = 1.5, "a FUNC AS ARRAY answers the global mask times 0.5")
+Check(LEN(r) = 6, "the answer has six cells")
+Check(r[5] = 0.5 AND r[0] = 0, "the cells follow the mask")
+Check(SUM(Doubled()) = 6, "a constant factor in the RETURN")
+Check(SUM(BareTimes(2)) = 6, "a comparison without arithmetic behind it")
+Check(SUM(BigOnes()) = 2, "a comparison of a declared array")
+Check(SUM(EqOnes()) = 1, "an equality of arrays")
+Check(SUM(mask * 2) = 6, "the global mask in an expression of the main program")
+Check(SUM(Scale(mask, 3)) = 9, "the global mask through a parameter")
+Check(SUM(LocalLevel(0.5)) = 1.5, "a local declared the same way in a FUNC")
+AddLevel(2)
+Check(total = 6, "a SUB reads the global mask as an array")
+Check(SUM(TEST_1748_MOD.MOD_LEVEL(0.5)) = 1.5, "a module global read in an exported FUNC")
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
