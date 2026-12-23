@@ -9320,6 +9320,10 @@ struct JdbObject {
     // udt_kind_in, or v for a member of no declared kind; a constant the
     // compiler writes once per TYPE.
     const char* layout = nullptr;
+    // The containers held in members AS ARRAY or AS MAP that this instance
+    // counts, by member name: the setter retains what it stores here and
+    // the free lets go of exactly these.
+    std::unordered_map<std::string, int64_t> held;
 };
 
 // An instance as the interpreter prints it: {"__TYPE__": "NAME", "MEMBER":
@@ -9412,6 +9416,26 @@ void jdb_udt_set_f64(JdbObject* obj, const char* field, double val) {
     });
 }
 
+// A container into a member AS ARRAY or AS MAP: the instance counts the new
+// one before it lets go of the one it held there, so `q.a = q.a` keeps it.
+void jdb_udt_set_container(JdbObject* obj, const char* field, int64_t bits) {
+    jdb_guard_void([&] {
+        if (!obj || !field) return;
+        union { double d; int64_t i; } u; u.i = bits;
+        obj->num_fields[field] = u.d;
+        auto it = obj->held.find(field);
+        int64_t old = it != obj->held.end() ? it->second : 0;
+        if (old == bits) return;
+        if (bits) {
+            jdb_rc_retain(bits);
+            obj->held[field] = bits;
+        } else if (it != obj->held.end()) {
+            obj->held.erase(it);
+        }
+        if (old) jdb_rc_release(old, 1);
+    });
+}
+
 void jdb_udt_set_i64(JdbObject* obj, const char* field, int64_t val) {
     jdb_guard_void([&] {
         if (!obj || !field) return;
@@ -9442,11 +9466,14 @@ static void udt_drop_text(char* s) {
     else free(s);
 }
 
-// An instance the compiler proved nobody else holds: its own texts and the
-// object go. A nested instance may be shared, so it stays.
+// An instance the compiler proved nobody else holds: its own texts, the
+// containers it counts in its members and the object go. A nested
+// instance may be shared, so it stays.
 void jdb_udt_free(JdbObject* obj) {
     if (!obj) return;
     for (auto& kv : obj->str_fields) udt_drop_text(kv.second);
+    for (auto& kv : obj->held) jdb_rc_release(kv.second, 1);
+    obj->held.clear();
     if (rc_poison()) {
         obj->num_fields.clear();
         obj->int_fields.clear();
@@ -9678,12 +9705,12 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         // The slot is read back as a JdbMap*: only a map goes in, a VM map
         // as a native copy.
         if (vtag == JD_TAG_NATIVE_MAP && vbits && !udt_is_live((void*)(intptr_t)vbits)) {
-            jdb_udt_set_f64(obj, field, u.d);
+            jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             JdbMap* m = jdb_map_new();
             map_merge_from_vm(m, vbits);
             union { double d; int64_t i; } w; w.i = (int64_t)(intptr_t)m;
-            jdb_udt_set_f64(obj, field, w.d);
+            jdb_udt_set_container(obj, field, w.i);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS MAP", 1);
         }
@@ -9691,13 +9718,13 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         // The slot is read back as a JdbArray*: only an array goes in, a VM
         // array as a native copy, NONE as an empty member.
         if (vtag == JD_TAG_ARR && !udt_is_live((void*)(intptr_t)vbits)) {
-            jdb_udt_set_f64(obj, field, u.d);
+            jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             union { double d; int64_t i; } w;
             w.i = (int64_t)(intptr_t)jdrt_handle_to_hof_array(g_jdrt_handle, vbits);
-            jdb_udt_set_f64(obj, field, w.d);
+            jdb_udt_set_container(obj, field, w.i);
         } else if (vtag == JD_TAG_NONE) {
-            jdb_udt_set_f64(obj, field, 0.0);
+            jdb_udt_set_container(obj, field, 0);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS ARRAY", 1);
         }

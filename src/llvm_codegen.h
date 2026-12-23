@@ -991,6 +991,10 @@ private:
     bool is_date_name(const std::string& name) { return named_in(date_vars, name); }
     void note_date_name(const std::string& name, bool declaring) { note_named(date_vars, name, declaring); }
     bool adopts_value(const std::string& var, const Expr* value);
+    // Whether a member AS ARRAY or AS MAP counts the container written into
+    // it: one the write made (a literal, a call, an operator) or one a
+    // variable slot counts. Any other value is held as it escapes.
+    bool member_adopts(const Expr* value);
     bool literal_cell_counts(const Expr& e);
     // cell_idx: adopt only if that cell of the array parent holds the child.
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);

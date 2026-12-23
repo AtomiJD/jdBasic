@@ -1110,6 +1110,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_udt_free",    "__udt_free",    void_type,   {i8_ptr_type}, -1);
     reg("jdb_udt_free_later", "__udt_free_later", void_type, {i8_ptr_type}, -1);
     reg("jdb_udt_set_f64", "__udt_set_f64", void_type, {i8_ptr_type, txt_p, f64_type}, -1);
+    reg("jdb_udt_set_container", "__udt_set_cont", void_type, {i8_ptr_type, txt_p, i64_type}, -1);
     reg("jdb_udt_get_f64", "__udt_get_f64", f64_type, {i8_ptr_type, txt_p}, JD_TAG_F64);
     reg("jdb_udt_set_i64", "__udt_set_i64", void_type, {i8_ptr_type, txt_p, i64_type}, -1);
     reg("jdb_udt_get_i64", "__udt_get_i64", i64_type, {i8_ptr_type, txt_p}, JD_TAG_I64);
@@ -11155,7 +11156,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, leaf.c_str(), ".fld");
                 TypedValue val;
                 {
-                    ScopedRcEscape _esc(this, true);
+                    ScopedRcEscape _esc(this, !(leaf_fld && leaf_fld->udt_type.empty() && (leaf_fld->is_map || leaf_fld->is_array) && member_adopts(stmt.expr.get())));
                     val = codegen_expr(*stmt.expr);
                 }
                 bool is_obj = leaf_fld && !leaf_fld->udt_type.empty();
@@ -13866,7 +13867,14 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     if (!stmt.print_exprs.empty() && !stmt.label.empty()) {
         TypedValue obj = udt_write_owner(*stmt.print_exprs[0]);
         TypedValue val;
-        { ScopedRcEscape _esc(this, true); val = codegen_expr(*stmt.expr); }
+        bool member_counts = false;
+        {
+            std::string owner_t = expr_udt_type(*stmt.print_exprs[0]);
+            const UDTField* cf = owner_t.empty() ? nullptr : udt_field(owner_t, stmt.label);
+            member_counts = cf && cf->udt_type.empty() && (cf->is_map || cf->is_array) &&
+                            member_adopts(stmt.expr.get());
+        }
+        { ScopedRcEscape _esc(this, !member_counts); val = codegen_expr(*stmt.expr); }
         if (expr_udt_type(*stmt.print_exprs[0]).empty() &&
             (obj.tag == JD_TAG_VM_HANDLE ||
              (obj.tag == JD_TAG_RUNTIME && member_expr(*stmt.print_exprs[0])))) {
@@ -14463,6 +14471,14 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         // with its own tag, so the entry keeps the type the cell had.
         TypedValue val_tv{ nullptr, JD_TAG_F64 };
         bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
+        bool member_counts = false;
+        if (!field_name.empty()) {
+            auto mt = var_udt_type.find(stmt.var_name);
+            const UDTField* cf = mt == var_udt_type.end() ? nullptr : udt_field(mt->second, field_name);
+            member_counts = cf && cf->udt_type.empty() && (cf->is_map || cf->is_array) &&
+                            member_adopts(stmt.expr.get());
+            if (member_counts) adopt = true;
+        }
         {
             ScopedLeafTag _vlt(this, stmt.expr->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
             ScopedRcEscape _esc(this, !adopt);
@@ -14536,7 +14552,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
 
         // UDT field assignment
-        if (adopt) rc_pin(val_tv);
+        if (adopt && !member_counts) rc_pin(val_tv);
         {
             auto tit = var_udt_type.find(stmt.var_name);
             const UDTField* fld = tit == var_udt_type.end() ? nullptr : udt_field(tit->second, field_name);
@@ -16983,12 +16999,17 @@ void LLVMCodegen::udt_set_number(LLVMValueRef obj, LLVMValueRef field, const Typ
     LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
 }
 
+// A container read out of a member. When the read escapes (stored where no
+// count follows it, returned, handed on), it is held for good, as a read of
+// a variable slot is, since the instance may let go of it first.
 LLVMCodegen::TypedValue LLVMCodegen::udt_container_read(LLVMValueRef obj, LLVMValueRef field,
                                                          const UDTField& fld) {
     auto& get_fn = runtime_funcs[fld.is_map ? "__udt_get_map" : "__udt_get_arr"];
     LLVMValueRef args[] = { obj, field };
-    return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fcont"),
-             fld.is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR };
+    TypedValue r{ LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fcont"),
+                  fld.is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR };
+    if (rc_escape) rc_pin(r);
+    return r;
 }
 
 // The member keeps a container of its declared kind: a VM one becomes a
@@ -17000,9 +17021,10 @@ void LLVMCodegen::udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedV
                                     const UDTField& fld, const Expr* src) {
     bool is_map = fld.is_map;
     int want = is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
-    auto& set_fn = runtime_funcs["__udt_set_f64"];
+    // The instance counts the container it holds in the member.
+    auto& set_fn = runtime_funcs["__udt_set_cont"];
     auto store_bits = [&](LLVMValueRef bits) {
-        LLVMValueRef args[] = { obj, field, pun_i64_to_f64(bits) };
+        LLVMValueRef args[] = { obj, field, bits };
         LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
     };
     auto set_mismatch = [&]() {
@@ -31934,6 +31956,21 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
     }
     for (auto& c : candidates)
         if (!banned.count(c)) child_owner_vars.insert(c);
+}
+
+bool LLVMCodegen::member_adopts(const Expr* value) {
+    if (!rc_on || !value) return false;
+    switch (value->kind) {
+    case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL: case ExprKind::CALL:
+    case ExprKind::BINARY: case ExprKind::UNARY:
+        return true;
+    case ExprKind::VARIABLE: {
+        VarInfo* vi = lookup_var(value->str_val);
+        return vi && rc_tag(vi->tag) && expr_udt_type(*value).empty();
+    }
+    default:
+        return false;
+    }
 }
 
 // Whether a cell of var's container counts the value written into it. A
