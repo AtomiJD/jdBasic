@@ -29730,7 +29730,7 @@ LLVMCodegen::TypedValue LLVMCodegen::key_read_on_cell(const TypedValue& cell, LL
 
 LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LLVMValueRef idx,
                                                       int leaf_hint) {
-    bool numeric = leaf_hint == JD_TAG_F64 || leaf_hint == JD_TAG_I64;
+    bool numeric = leaf_hint == JD_TAG_F64;
     LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "icell.vm");
     LLVMBasicBlockRef bb_nat = LLVMAppendBasicBlock(current_fn, "icell.nat");
     LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(current_fn, "icell.join");

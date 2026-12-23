@@ -1,0 +1,112 @@
+' A whole number read from a cell of a nested array whose kind is known only
+' at run time (rows of JSON.PARSE kept in an AS ARRAY) goes into an INTEGER:
+' the cell answers with its own kind and the store converts it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Grid() AS ARRAY
+    RETURN JSON.PARSE("[[1, 2], [3, 4], [9007199254740993, 0]]")
+ENDFUNC
+
+FUNC CellOf(a AS ARRAY, r AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM v AS INTEGER = 0
+    v = a[r][c]
+    RETURN v
+ENDFUNC
+
+FUNC SumCells(a AS ARRAY) AS INTEGER
+    DIM s AS INTEGER = 0
+    DIM v AS INTEGER = 0
+    FOR i = 0 TO LEN(a) - 2
+        FOR j = 0 TO 1
+            v = a[i][j]
+            s = s + v
+        NEXT j
+    NEXT i
+    RETURN s
+ENDFUNC
+
+DIM g AS ARRAY = Grid()
+DIM seen AS INTEGER = 0
+
+SUB ReadInSub()
+    DIM q AS INTEGER = 0
+    q = g[1][1]
+    seen = q
+ENDSUB
+
+DIM k AS INTEGER = 0
+k = g[1][1]
+Check(k = 4, "a cell of a JSON row into an INTEGER in the main program")
+Check(k + 1 = 5, "the INTEGER holds a whole number")
+k = g[0][1] * 10
+Check(k = 20, "a cell in an expression into an INTEGER")
+k = g[2][0]
+Check(k = 9007199254740993, "a whole number past 2^53 keeps every bit")
+DIM i0 AS INTEGER = 1
+DIM i1 AS INTEGER = 0
+k = g[i0][i1]
+Check(k = 3, "positions held in variables")
+ReadInSub()
+Check(seen = 4, "a cell into an INTEGER in a SUB")
+Check(CellOf(g, 0, 0) = 1, "a cell into an INTEGER through a parameter")
+Check(SumCells(g) = 10, "cells into an INTEGER in a loop of a FUNC")
+DIM d AS INTEGER = g[1][0]
+Check(d = 3, "a cell as the initializer of an INTEGER")
+
+' every kind of reader that wants a whole number
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+FUNC CellAnswer(a AS ARRAY) AS INTEGER
+    RETURN a[1][1]
+ENDFUNC
+
+FUNC Rows() AS ARRAY
+    DIM out AS ARRAY = []
+    out = APPEND(out, [[5, -6]])
+    out = APPEND(out, [[-7, 8]])
+    RETURN out
+ENDFUNC
+
+Check(Twice(g[1][1]) = 8, "a cell handed to an AS INTEGER parameter")
+Check(CellAnswer(g) = 4, "a cell answered by a FUNC AS INTEGER")
+DIM picks AS ARRAY = [10, 20, 30, 40]
+Check(picks[g[1][0]] = 40, "a cell as a position")
+DIM steps AS INTEGER = 0
+FOR n = 1 TO g[1][1]
+    steps = steps + 1
+NEXT n
+Check(steps = 4, "a cell as a FOR bound")
+IF g[1][1] = 4 THEN
+    Check(TRUE, "a cell compared in an IF")
+ELSE
+    Check(FALSE, "a cell compared in an IF")
+ENDIF
+
+' native rows: a matrix and rows built by APPEND
+DIM m AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+k = m[1][2]
+Check(k = 6, "a cell of a RESHAPE matrix into an INTEGER")
+DIM rw AS ARRAY = Rows()
+k = rw[1][0]
+Check(k = -7, "a negative cell of rows built by APPEND into an INTEGER")
+k = rw[0][1]
+Check(k = -6, "another negative cell of rows built by APPEND")
+DIM lit AS ARRAY = [[11, 12], [13, 14]]
+k = lit[1][1]
+Check(k = 14, "a cell of a literal nested array into an INTEGER")
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
