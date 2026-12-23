@@ -217,6 +217,8 @@ private:
     void compile_return(const Stmt& stmt);
     void compile_sub(const Stmt& stmt);
     void compile_function(const Stmt& stmt);
+    // Pushes what a FUNC answers when it ends without RETURN.
+    void emit_declared_zero(const Stmt& fn);
     void compile_expr_stmt(const Stmt& stmt);
     void compile_destructure(const Stmt& stmt);
 

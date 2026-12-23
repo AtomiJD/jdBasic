@@ -338,12 +338,14 @@ static int map_return_tag(const Stmt& fn) {
     for (auto& p : fn.params())
         if (p.type == VarType::OBJECT && p.type_name.empty() && p.name != "THIS")
             maps.insert(p.name);
-    bool any_return = false, all_native = true, all_handle = true;
+    bool any_return = false, all_native = true, all_handle = true, bare_exit = false;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
             (s.var_type == VarType::OBJECT ||
              (s.expr && s.expr->kind == ExprKind::MAP_LITERAL)))
             maps.insert(s.var_name);
+        if ((s.kind == StmtKind::RETURN && !s.expr) || (s.kind == StmtKind::EXIT_LOOP && s.is_while))
+            bare_exit = true;
         if (s.kind == StmtKind::RETURN && s.expr) {
             any_return = true;
             const Expr& e = *s.expr;
@@ -364,6 +366,9 @@ static int map_return_tag(const Stmt& fn) {
         for (auto& f : s.finally_body()) if (f) walk(*f);
     };
     for (auto& b : fn.body) if (b) walk(*b);
+    // A FUNC AS a TYPE that only ends at its last line answers the new
+    // instance it makes there.
+    if (!any_return && !bare_exit && !fn.return_udt().empty()) return JD_TAG_NATIVE_MAP;
     if (!any_return) return JD_TAG_VM_HANDLE;
     if (all_native) return JD_TAG_NATIVE_MAP;
     if (all_handle) return JD_TAG_VM_HANDLE;
@@ -3242,7 +3247,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (decl.return_tag != JD_TAG_F64 && !declared_date) continue;
         bool any = false, all = true;
         scan_date_returns(*decl.stmt, any, all);
-        if (any && all) decl.return_tag = JD_TAG_DATE;
+        // A declared date FUNC that never RETURNs a value answers the empty date.
+        if (all && (any || declared_date)) decl.return_tag = JD_TAG_DATE;
     }
     // `FUNC h(s) RETURN s` handed a string-tagged parameter returns a string,
     // even though the name carries no $ and the body has no literal. Without
@@ -9327,6 +9333,23 @@ void LLVMCodegen::udt_set_text(LLVMValueRef obj, LLVMValueRef field, const Typed
     }
 }
 
+// A new instance of a TYPE as `DIM x AS T` makes one: the members' defaults,
+// then SUB INIT when it takes no arguments. nullptr for a name that is no TYPE.
+LLVMValueRef LLVMCodegen::fresh_udt_instance(const std::string& type_name) {
+    auto uit = user_functions.find(type_name);
+    if (uit == user_functions.end() || !uit->second.fn || !udt_types.count(type_name)) return nullptr;
+    LLVMValueRef obj = LLVMBuildCall2(builder, LLVMGlobalGetValueType(uit->second.fn),
+                                      uit->second.fn, nullptr, 0, "obj");
+    auto init_it = user_functions.find(type_name + ".INIT");
+    if (init_it != user_functions.end() && init_it->second.fn &&
+        init_it->second.param_tags.size() == 1) {
+        LLVMValueRef args[] = { obj };
+        LLVMBuildCall2(builder, LLVMGlobalGetValueType(init_it->second.fn),
+                       init_it->second.fn, args, 1, "");
+    }
+    return obj;
+}
+
 void LLVMCodegen::emit_udt_free_locals() {
     for (auto& name : udt_free_locals) {
         VarInfo* vi = lookup_var(name);
@@ -9782,8 +9805,22 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
 
     // If no terminator yet, branch to the unified exit block. The implicit
-    // return is zero for numeric funcs, the empty text for text funcs and
-    // nullptr for the other ptr funcs.
+    // return is the zero of the declared kind: 0 or FALSE for numeric funcs,
+    // the empty text for text funcs, the empty date, an empty map, a new
+    // instance of a TYPE, and nullptr (the empty array) for an array.
+    const bool declared_map = !stmt.declares_variant && !stmt.returns_date &&
+        stmt.return_type == VarType::OBJECT && stmt.return_udt().empty();
+    const std::string& declared_udt = stmt.declares_variant ? std::string() : stmt.return_udt();
+    if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)) && current_retval_alloca &&
+        declared_map) {
+        Stmt answer;
+        answer.kind = StmtKind::RETURN;
+        answer.line = stmt.line;
+        answer.expr = std::make_unique<Expr>();
+        answer.expr->kind = ExprKind::MAP_LITERAL;
+        answer.expr->line = stmt.line;
+        codegen_return(answer);
+    }
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
         if (current_retval_alloca) {
             LLVMValueRef fallthrough = LLVMConstNull(ret_ty);
@@ -9801,6 +9838,15 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
                 auto& own = runtime_funcs["__str_own"];
                 fallthrough = LLVMBuildCall2(builder, own.fn_type, own.fn, &fallthrough, 1, "answer_empty");
             }
+            if (stmt.returns_date && ret_ty == f64_type)
+                fallthrough = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
+            // A method answers its instance in the shape a RETURN of a local gives it.
+            if (!declared_udt.empty() &&
+                (ret_ty == i8_ptr_type || ret_ty == f64_type || ret_ty == dyn_ret_ty()))
+                if (LLVMValueRef obj = fresh_udt_instance(declared_udt))
+                    fallthrough = ret_ty == i8_ptr_type ? obj
+                                : ret_ty == f64_type ? coerce_to({ obj, JD_TAG_ARR }, f64_type)
+                                : pack_dyn_ret({ obj, JD_TAG_ARR });
             LLVMBuildStore(builder, fallthrough, current_retval_alloca);
         }
         LLVMBuildBr(builder, current_exit_bb);
@@ -10349,6 +10395,9 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         auto uf = user_functions.find(current_fn_name);
         if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
             ret_out = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
+        // A bare RETURN in a date FUNC answers the empty date.
+        if (ret_ty == f64_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_DATE)
+            ret_out = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
         emit_return_through(ret_out);
     }
 }
@@ -12347,10 +12396,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 TypedValue rhs = codegen_expr(*stmt.expr);
                 if (rhs.tag == JD_TAG_STR) {
                     // Text names a date, so parse it instead of storing a
-                    // pointer where epoch seconds belong.
-                    auto& cv = runtime_funcs["CVDATE"];
-                    LLVMValueRef ca[] = { rhs.val };
-                    init = LLVMBuildCall2(builder, cv.fn_type, cv.fn, ca, 1, "dim_dt");
+                    // pointer where epoch seconds belong; empty text leaves
+                    // the date empty.
+                    init = text_into_date(rhs.val);
+                } else if (rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag) {
+                    init = runtime_into_date(rhs);
                 } else {
                     init = coerce_to(rhs, f64_type);
                 }

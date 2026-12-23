@@ -1,0 +1,346 @@
+' A FUNC declared with a kind that ends without RETURN answers the zero of
+' that kind: 0 for a number, FALSE for BOOLEAN, the empty text for STRING,
+' the empty date for DATE, an empty array for ARRAY, an empty map for MAP
+' and a new instance for a TYPE, made as DIM makes one (SUB INIT() runs).
+' The same holds for a FUNC whose RETURN is only on some paths, for a FUNC
+' of a module, for a method of a TYPE, for an ASYNC FUNC and for a call
+' through a function reference.
+OPTION "EXPLICIT"
+IMPORT TEST_1794_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+    tag AS STRING
+    SUB INIT()
+        THIS.x = 5
+    ENDSUB
+    FUNC MInt() AS INTEGER
+    ENDFUNC
+    FUNC MDbl() AS DOUBLE
+    ENDFUNC
+    FUNC MFlag() AS BOOLEAN
+    ENDFUNC
+    FUNC MText() AS STRING
+    ENDFUNC
+    FUNC MDate() AS DATE
+    ENDFUNC
+    FUNC MArr() AS ARRAY
+    ENDFUNC
+    FUNC MMap() AS MAP
+    ENDFUNC
+    FUNC MPt() AS Pt
+    ENDFUNC
+    FUNC MSomeInt(k AS INTEGER) AS INTEGER
+        IF k = 1 THEN RETURN 3
+    ENDFUNC
+ENDTYPE
+
+TYPE Plain
+    v AS INTEGER
+ENDTYPE
+
+FUNC EInt() AS INTEGER
+ENDFUNC
+FUNC EDbl() AS DOUBLE
+ENDFUNC
+FUNC EFlag() AS BOOLEAN
+ENDFUNC
+FUNC EText() AS STRING
+ENDFUNC
+FUNC EDate() AS DATE
+ENDFUNC
+FUNC EArr() AS ARRAY
+ENDFUNC
+FUNC EMap() AS MAP
+ENDFUNC
+FUNC EPt() AS Pt
+ENDFUNC
+FUNC ERefDate() AS DATE
+ENDFUNC
+FUNC EPlain() AS Plain
+ENDFUNC
+
+FUNC SomeInt(k AS INTEGER) AS INTEGER
+    IF k = 1 THEN RETURN 5
+ENDFUNC
+FUNC SomeDbl(k AS INTEGER) AS DOUBLE
+    IF k = 1 THEN RETURN 2.5
+ENDFUNC
+FUNC SomeFlag(k AS INTEGER) AS BOOLEAN
+    IF k = 1 THEN RETURN TRUE
+ENDFUNC
+FUNC SomeText(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "one"
+ENDFUNC
+FUNC SomeDate(k AS INTEGER) AS DATE
+    IF k = 1 THEN RETURN CVDATE("2024-01-15")
+ENDFUNC
+FUNC SomeArr(k AS INTEGER) AS ARRAY
+    IF k = 1 THEN RETURN [1, 2]
+ENDFUNC
+FUNC SomeMap(k AS INTEGER) AS MAP
+    IF k = 1 THEN RETURN {"a": 1}
+ENDFUNC
+FUNC SomePt(k AS INTEGER) AS Pt
+    DIM q AS Pt
+    q.x = 9
+    IF k = 1 THEN RETURN q
+ENDFUNC
+
+' The value RETURN is a parameter, a cell, a field or a call, so the kind
+' of the answer is only known when it runs.
+FUNC GivenPt(p AS Pt, k AS INTEGER) AS Pt
+    IF k = 1 THEN RETURN p
+ENDFUNC
+FUNC CellInt(a AS ARRAY, k AS INTEGER) AS INTEGER
+    IF k = 1 THEN RETURN a[0]
+ENDFUNC
+FUNC CellFlag(a AS ARRAY, k AS INTEGER) AS BOOLEAN
+    IF k = 1 THEN RETURN a[1]
+ENDFUNC
+FUNC FieldMap(m AS MAP, k AS INTEGER) AS MAP
+    IF k = 1 THEN RETURN m{"sub"}
+ENDFUNC
+FUNC FieldDate(m AS MAP, k AS INTEGER) AS DATE
+    IF k = 1 THEN RETURN m{"d"}
+ENDFUNC
+FUNC CalledPt(k AS INTEGER) AS Pt
+    IF k = 1 THEN RETURN SomePt(1)
+ENDFUNC
+FUNC FieldDateKept(m AS MAP) AS BOOLEAN
+    TRY
+        DIM d AS DATE = FieldDate(m, 2)
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC FieldMapKept(m AS MAP) AS INTEGER
+    TRY
+        DIM r AS MAP = FieldMap(m, 2)
+        RETURN LEN(r)
+    CATCH
+        RETURN -1
+    ENDTRY
+    RETURN -1
+ENDFUNC
+
+ASYNC FUNC AInt() AS INTEGER
+ENDFUNC
+ASYNC FUNC AMap() AS MAP
+ENDFUNC
+
+' A declared date variable takes the answer; TRY keeps the run going where
+' the answer cannot be kept.
+FUNC DateKept() AS BOOLEAN
+    TRY
+        DIM d AS DATE = EDate()
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC SomeDateKept() AS BOOLEAN
+    TRY
+        DIM d AS DATE = SomeDate(2)
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC ModDateKept() AS BOOLEAN
+    TRY
+        DIM d AS DATE = TEST_1794_MOD.ModDate()
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC MethodDateKept(p AS Pt) AS BOOLEAN
+    TRY
+        DIM d AS DATE = p.MDate()
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC RefDateKept() AS BOOLEAN
+    TRY
+        DIM f AS VARIANT = ERefDate@
+        DIM d AS DATE = f()
+        RETURN TYPEOF(d) = "DATE" AND STR$(d) = ""
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+FUNC MapKept() AS INTEGER
+    TRY
+        DIM m AS MAP = EMap()
+        m{"k"} = 1
+        RETURN LEN(m)
+    CATCH
+        RETURN -1
+    ENDTRY
+    RETURN -1
+ENDFUNC
+FUNC SomeMapKept() AS INTEGER
+    TRY
+        DIM m AS MAP = SomeMap(2)
+        RETURN LEN(m)
+    CATCH
+        RETURN -1
+    ENDTRY
+    RETURN -1
+ENDFUNC
+FUNC ModMapKept() AS INTEGER
+    TRY
+        DIM m AS MAP = TEST_1794_MOD.ModSomeMap(2)
+        RETURN LEN(m)
+    CATCH
+        RETURN -1
+    ENDTRY
+    RETURN -1
+ENDFUNC
+
+' empty FUNC, called where the answer is read
+Check(TYPEOF(EInt()) = "INT64" AND EInt() = 0, "AS INTEGER answers 0")
+Check(TYPEOF(EDbl()) = "FLOAT64" AND EDbl() = 0, "AS DOUBLE answers 0")
+Check(TYPEOF(EFlag()) = "BOOLEAN" AND EFlag() = FALSE, "AS BOOLEAN answers FALSE")
+Check(TYPEOF(EText()) = "STRING" AND EText() = "", "AS STRING answers the empty text")
+Check(TYPEOF(EDate()) = "DATE" AND STR$(EDate()) = "", "AS DATE answers the empty date")
+Check(TYPEOF(EArr()) = "ARRAY" AND LEN(EArr()) = 0, "AS ARRAY answers an empty array")
+Check(ISMAP(EMap()), "AS MAP answers a map")
+Check(LEN(EMap()) = 0, "AS MAP answers an empty map")
+Check(TYPEOF(EPt()) = "OBJECT", "AS a TYPE answers an instance")
+Check(EPt().x = 5, "AS a TYPE: SUB INIT() has run")
+
+' kept in a variable of the kind
+DIM vi AS INTEGER = EInt()
+Check(vi = 0, "AS INTEGER in a variable")
+DIM vf AS BOOLEAN = EFlag()
+Check(vf = FALSE, "AS BOOLEAN in a variable")
+DIM vs AS STRING = EText()
+Check(vs = "", "AS STRING in a variable")
+Check(DateKept(), "AS DATE in a DATE variable holds the empty date")
+DIM va AS ARRAY = EArr()
+va = APPEND(va, 7)
+Check(LEN(va) = 1 AND va[0] = 7, "AS ARRAY in a variable grows")
+Check(MapKept() = 1, "AS MAP in a MAP variable takes a key")
+DIM vp AS Pt = EPt()
+Check(vp.x = 5 AND vp.tag = "", "AS a TYPE in a variable: member defaults and INIT")
+vp.x = 11
+Check(vp.x = 11, "AS a TYPE in a variable is an instance of its own")
+DIM vq AS Pt = EPt()
+Check(vq.x = 5, "a second call answers a new instance")
+DIM pl AS Plain = EPlain()
+pl.v = 2
+Check(pl.v = 2, "a TYPE without INIT: the instance takes a member")
+
+' every call answers a container of its own
+DIM m1 AS MAP = SomeMap(2)
+DIM m2 AS MAP = SomeMap(2)
+m1{"z"} = 1
+Check(LEN(m2) = 0, "two empty maps are two maps")
+DIM p1 AS Pt = SomePt(2)
+DIM p2 AS Pt = SomePt(2)
+p1.x = 40
+Check(p2.x = 5, "two new instances are two instances")
+
+' RETURN only on some paths
+Check(SomeInt(1) = 5 AND SomeInt(2) = 0 AND TYPEOF(SomeInt(2)) = "INT64", "partial AS INTEGER")
+Check(SomeDbl(1) = 2.5 AND SomeDbl(2) = 0 AND TYPEOF(SomeDbl(2)) = "FLOAT64", "partial AS DOUBLE")
+Check(SomeFlag(1) AND NOT SomeFlag(2) AND TYPEOF(SomeFlag(2)) = "BOOLEAN", "partial AS BOOLEAN")
+Check(SomeText(1) = "one" AND SomeText(2) = "", "partial AS STRING")
+Check(TYPEOF(SomeDate(2)) = "DATE" AND STR$(SomeDate(2)) = "", "partial AS DATE answers the empty date")
+Check(STR$(SomeDate(1)) <> "", "partial AS DATE answers its date")
+Check(SomeDateKept(), "partial AS DATE in a DATE variable")
+Check(LEN(SomeArr(1)) = 2 AND LEN(SomeArr(2)) = 0 AND TYPEOF(SomeArr(2)) = "ARRAY", "partial AS ARRAY")
+Check(ISMAP(SomeMap(2)), "partial AS MAP answers a map")
+Check(SomeMapKept() = 0, "partial AS MAP in a MAP variable is empty")
+Check(SomePt(1).x = 9 AND SomePt(2).x = 5, "partial AS a TYPE")
+
+' RETURN of a value whose kind is known when it runs, on some paths
+DIM given AS Pt
+DIM cells AS ARRAY = [3, TRUE]
+DIM fields AS MAP = {"d": CVDATE("2024-01-15"), "sub": {"a": 1}}
+Check(TYPEOF(GivenPt(given, 2)) = "OBJECT", "RETURN of a parameter elsewhere: AS a TYPE answers an instance")
+DIM gp AS Pt = GivenPt(given, 2)
+gp.x = gp.x + 1
+Check(gp.x = 6, "RETURN of a parameter elsewhere: the instance has run INIT")
+Check(CellInt(cells, 1) = 3 AND CellInt(cells, 2) = 0 AND TYPEOF(CellInt(cells, 2)) = "INT64", "RETURN of a cell elsewhere: AS INTEGER")
+Check(CellFlag(cells, 1) AND NOT CellFlag(cells, 2) AND TYPEOF(CellFlag(cells, 2)) = "BOOLEAN", "RETURN of a cell elsewhere: AS BOOLEAN")
+Check(ISMAP(FieldMap(fields, 2)), "RETURN of a field elsewhere: AS MAP answers a map")
+Check(FieldMapKept(fields) = 0, "RETURN of a field elsewhere: AS MAP in a MAP variable is empty")
+Check(FieldDateKept(fields), "RETURN of a field elsewhere: AS DATE in a DATE variable")
+DIM cp AS Pt = CalledPt(2)
+Check(cp.x = 5, "RETURN of a call elsewhere: AS a TYPE answers a new instance")
+
+' a FUNC of a module
+Check(TYPEOF(TEST_1794_MOD.ModInt()) = "INT64" AND TEST_1794_MOD.ModInt() = 0, "module AS INTEGER")
+Check(TYPEOF(TEST_1794_MOD.ModDbl()) = "FLOAT64" AND TEST_1794_MOD.ModDbl() = 0, "module AS DOUBLE")
+Check(TYPEOF(TEST_1794_MOD.ModFlag()) = "BOOLEAN" AND NOT TEST_1794_MOD.ModFlag(), "module AS BOOLEAN")
+Check(TEST_1794_MOD.ModText() = "", "module AS STRING")
+Check(TYPEOF(TEST_1794_MOD.ModDate()) = "DATE", "module AS DATE answers a date")
+Check(ModDateKept(), "module AS DATE in a DATE variable")
+Check(TYPEOF(TEST_1794_MOD.ModArr()) = "ARRAY" AND LEN(TEST_1794_MOD.ModArr()) = 0, "module AS ARRAY")
+Check(ISMAP(TEST_1794_MOD.ModMap()) AND LEN(TEST_1794_MOD.ModMap()) = 0, "module AS MAP")
+DIM bx AS TEST_1794_MOD.Box = TEST_1794_MOD.ModBox()
+Check(bx.n = 4, "module AS a module TYPE: INIT has run")
+bx.n = 6
+Check(bx.n = 6, "module AS a module TYPE: the instance takes a member")
+Check(TEST_1794_MOD.ModSomeInt(1) = 8 AND TEST_1794_MOD.ModSomeInt(2) = 0, "module partial AS INTEGER")
+Check(ModMapKept() = 0, "module partial AS MAP in a MAP variable")
+
+' a method of a TYPE
+DIM o AS Pt
+Check(TYPEOF(o.MInt()) = "INT64" AND o.MInt() = 0, "method AS INTEGER")
+Check(o.MDbl() = 0, "method AS DOUBLE")
+Check(TYPEOF(o.MFlag()) = "BOOLEAN" AND NOT o.MFlag(), "method AS BOOLEAN")
+Check(o.MText() = "", "method AS STRING")
+Check(MethodDateKept(o), "method AS DATE in a DATE variable")
+Check(TYPEOF(o.MArr()) = "ARRAY" AND LEN(o.MArr()) = 0, "method AS ARRAY")
+Check(ISMAP(o.MMap()) AND LEN(o.MMap()) = 0, "method AS MAP")
+DIM mp AS Pt = o.MPt()
+Check(mp.x = 5, "method AS a TYPE: INIT has run")
+mp.x = mp.x + 1
+Check(mp.x = 6, "method AS a TYPE: the instance takes a member")
+Check(o.MSomeInt(1) = 3 AND o.MSomeInt(2) = 0, "method partial AS INTEGER")
+
+' an ASYNC FUNC and a call through a function reference
+DIM ti AS VARIANT = AInt()
+DIM ai AS VARIANT = AWAIT ti
+Check(TYPEOF(ai) = "INT64" AND ai = 0, "ASYNC AS INTEGER answers 0")
+DIM tm AS VARIANT = AMap()
+DIM am AS VARIANT = AWAIT tm
+Check(ISMAP(am), "ASYNC AS MAP answers a map")
+Check(RefDateKept(), "AS DATE through a function reference")
+
+' many calls: the heap of a compiled program stays whole
+DIM total AS INTEGER = 0
+FOR i = 1 TO 2000
+    DIM mm AS MAP = SomeMap(2)
+    DIM pp AS Pt = SomePt(2)
+    total = total + LEN(mm) + pp.x + SomeInt(2) + LEN(EArr())
+NEXT i
+Check(total = 10000, "2000 rounds of empty answers")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

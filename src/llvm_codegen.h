@@ -1272,6 +1272,7 @@ private:
         const std::vector<const std::vector<StmtPtr>*>& bodies);
     void emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name);
     void emit_udt_free_locals();
+    LLVMValueRef fresh_udt_instance(const std::string& type_name);
     // obj.field = text: the field keeps a copy, so a temporary goes back.
     void udt_set_text(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val, const Expr& src);
 
